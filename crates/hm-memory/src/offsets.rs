@@ -113,7 +113,10 @@ fn default_arch() -> String {
 }
 
 /// 偏移值允许写成 JSON 数字或 `"0x4d0"` 十六进制串——表是给人读的，十六进制才对得上 unityspy。
-fn parse_offset(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> Result<i64, OffsetsError> {
+fn parse_offset(
+    map: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<i64, OffsetsError> {
     let v = map
         .get(key)
         .ok_or_else(|| OffsetsError::Field(format!("missing {key}")))?;
@@ -140,7 +143,8 @@ fn parse_offset(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> 
 }
 
 pub fn parse_table(json: &str, source: OffsetsSource) -> Result<OffsetsTable, OffsetsError> {
-    let raw: RawTable = serde_json::from_str(json).map_err(|e| OffsetsError::Json(e.to_string()))?;
+    let raw: RawTable =
+        serde_json::from_str(json).map_err(|e| OffsetsError::Json(e.to_string()))?;
     if raw.schema.is_empty() || raw.schema.len() > 64 {
         return Err(OffsetsError::Schema(format!("bad schema: {}", raw.schema)));
     }
@@ -173,7 +177,9 @@ pub fn parse_table(json: &str, source: OffsetsSource) -> Result<OffsetsTable, Of
         };
         if offsets.type_definition_field_size == 0 {
             // 字段步长为 0 会让字段遍历原地打转，表写错时直接拒绝加载
-            return Err(OffsetsError::Field("TypeDefinitionFieldSize must not be 0".into()));
+            return Err(OffsetsError::Field(
+                "TypeDefinitionFieldSize must not be 0".into(),
+            ));
         }
         entries.push(OffsetsEntry {
             unity_version_prefix: e.unity_version_prefix,
@@ -212,9 +218,9 @@ impl OffsetsTable {
                     if e.arch != "x64" || !v.starts_with(&e.unity_version_prefix) {
                         continue;
                     }
-                    if hit.is_none_or(|h| {
-                        e.unity_version_prefix.len() > h.unity_version_prefix.len()
-                    }) {
+                    if hit
+                        .is_none_or(|h| e.unity_version_prefix.len() > h.unity_version_prefix.len())
+                    {
                         hit = Some(e);
                     }
                 }
@@ -332,8 +338,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hm-offsets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("offsets.json");
-        std::fs::write(&path, EMBEDDED_JSON.replace("unity2019-22/v2", "unity2019-22/v3"))
-            .expect("write");
+        std::fs::write(
+            &path,
+            EMBEDDED_JSON.replace("unity2019-22/v2", "unity2019-22/v3"),
+        )
+        .expect("write");
         let p = path.to_string_lossy().to_string();
         let t = load_file(&p).expect("load");
         assert_eq!(t.schema, "unity2019-22/v3");

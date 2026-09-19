@@ -127,6 +127,46 @@ pub fn build_window(
 /// hsWindow 采样间隔（协议 §3）。
 pub const SAMPLE_INTERVAL_MS: u64 = 150;
 
+/// 窗口跟踪器：按协议 §3 的节奏采样并做变化检测。
+///
+/// 侧车进程走 [`crate::sched::Scheduler`]（它还要和完整帧的节奏合并）；
+/// **hm-app 的进程内跟窗线程**用这个更小的面：`poll` 只在
+/// `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`，
+/// 没变就返回 `None`，调用方据此决定要不要 `set_bounds`。
+#[derive(Debug, Default)]
+pub struct WindowTracker {
+    prev: Option<HsWindow>,
+}
+
+impl WindowTracker {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 采一次；有变化返回新快照，无变化返回 `None`。`ts` 是 Unix 毫秒（协议 §3）。
+    pub fn poll(&mut self, pid: u32, ts: u64) -> Option<HsWindow> {
+        self.accept(sample(pid, ts))
+    }
+
+    /// 变化检测本身（采样已在别处完成时用；便于 host 上测）。
+    pub fn accept(&mut self, w: HsWindow) -> Option<HsWindow> {
+        let changed = w.changed_from(self.prev.as_ref());
+        self.prev = Some(w.clone());
+        changed.then_some(w)
+    }
+
+    /// 炉石退出 / 侧车重连：下一次 `poll` 必定视为变化。
+    pub fn reset(&mut self) {
+        self.prev = None;
+    }
+
+    #[must_use]
+    pub fn last(&self) -> Option<&HsWindow> {
+        self.prev.as_ref()
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -233,7 +273,10 @@ mod imp {
         let client = if unsafe { GetClientRect(hwnd, &mut cr) } != 0 {
             let mut origin = POINT { x: 0, y: 0 };
             if unsafe { ClientToScreen(hwnd, &mut origin) } != 0 {
-                client_rect((cr.right - cr.left, cr.bottom - cr.top), (origin.x, origin.y))
+                client_rect(
+                    (cr.right - cr.left, cr.bottom - cr.top),
+                    (origin.x, origin.y),
+                )
             } else {
                 rect_of(wr)
             }
@@ -454,7 +497,16 @@ mod tests {
             monitor: r(0, 0, 2560, 1440),
             ..Default::default()
         };
-        let w = build_window(42, 0xa0b2c, r(-32000, -32000, 160, 28), facts, None, 96, false, 7);
+        let w = build_window(
+            42,
+            0xa0b2c,
+            r(-32000, -32000, 160, 28),
+            facts,
+            None,
+            96,
+            false,
+            7,
+        );
         assert!(w.present);
         assert_eq!(w.minimized, Some(true));
         assert_eq!(w.foreground, Some(false));
@@ -476,5 +528,39 @@ mod tests {
         assert_eq!(w.dpi, None);
         assert_eq!(w.mode, Some(WindowMode::Borderless));
         assert_eq!(w.client, Some(r(0, 0, 2560, 1440)));
+    }
+}
+
+#[cfg(test)]
+mod tracker_tests {
+    use super::WindowTracker;
+    use crate::protocol::{HsWindow, Rect};
+
+    #[test]
+    fn tracker_emits_only_on_change() {
+        let mut t = WindowTracker::new();
+        let base = HsWindow::absent(1);
+        assert!(t.accept(base.clone()).is_some(), "首帧必须视为变化");
+        assert!(t.accept(base.clone()).is_none(), "无变化不该出帧");
+
+        let mut moved = base.clone();
+        moved.present = true;
+        moved.client = Some(Rect {
+            x: 0,
+            y: 0,
+            w: 800,
+            h: 600,
+        });
+        assert!(t.accept(moved.clone()).is_some());
+        assert!(t.accept(moved.clone()).is_none());
+
+        // ts 只是时间戳，不进变化判据（否则每 150 ms 都会出帧）
+        let mut later = moved.clone();
+        later.ts = 999;
+        assert!(t.accept(later).is_none(), "只有 ts 变不算变化");
+
+        t.reset();
+        assert!(t.last().is_none());
+        assert!(t.accept(moved).is_some(), "reset 后首帧必须视为变化");
     }
 }

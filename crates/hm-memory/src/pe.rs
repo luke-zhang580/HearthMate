@@ -14,7 +14,12 @@ fn rva_range_ok(rva: i64, len: i64, module_size: i64) -> bool {
 }
 
 /// 返回导出函数的虚拟地址（模块基址 + RVA）。
-pub fn find_export<M: Mem>(mem: &M, module_base: u64, module_size: i64, wanted: &str) -> Option<u64> {
+pub fn find_export<M: Mem>(
+    mem: &M,
+    module_base: u64,
+    module_size: i64,
+    wanted: &str,
+) -> Option<u64> {
     let base = module_base as i64;
     if module_size < 0x1000 {
         return None;
@@ -206,7 +211,10 @@ mod tests {
             find_export(&mem, BASE, size, "mono_get_root_domain"),
             Some(BASE + 0x5000)
         );
-        assert_eq!(find_export(&mem, BASE, size, "mono_free"), Some(BASE + 0x4000));
+        assert_eq!(
+            find_export(&mem, BASE, size, "mono_free"),
+            Some(BASE + 0x4000)
+        );
         assert_eq!(find_export(&mem, BASE, size, "mono_missing_export"), None);
     }
 
@@ -247,8 +255,10 @@ mod tests {
     #[test]
     fn falls_back_to_single_name_reads_outside_the_block() {
         // 字符串区在导出目录块之外时走 read_ascii 单读路径
-        let mut b = PeBuilder::default();
-        b.exports = vec![("mono_get_root_domain".to_string(), 0x7000)];
+        let b = PeBuilder {
+            exports: vec![("mono_get_root_domain".to_string(), 0x7000)],
+            ..Default::default()
+        };
         let mut img = b.build();
         // 把导出目录 Size 砍到只覆盖表头，强制名字落在块外
         img[0x100 + 0x8c..0x100 + 0x90].copy_from_slice(&0x30u32.to_le_bytes());

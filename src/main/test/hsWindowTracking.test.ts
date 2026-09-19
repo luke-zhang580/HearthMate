@@ -545,8 +545,9 @@ test('sidecarSourceFingerprint：按路径+内容的有序指纹；跳过 target
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('sidecarArtifactStale：判不出就不算过期（打包态 / 无 sidecar-rs 时不得强制重编）', () => {
-  // 本 worktree 尚无 sidecar-rs（WP-B 分支才有）：必须返回 false 而不是 true
+test('sidecarArtifactStale：判不出就不算过期（打包态 / 无侧车 crate 时不得强制重编）', () => {
+  // 本 worktree 有 crates/hm-memory 但还没发布过产物（build/sidecar-dist 为空）：
+  // 「没有任何 manifest」必须判成 false 而不是 true，否则每次启动都去跑一遍构建
   assert.equal(typeof sidecarArtifactStale(), 'boolean');
   assert.equal(sidecarArtifactStale(), false);
 });

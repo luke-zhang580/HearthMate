@@ -78,8 +78,15 @@ impl Classes {
         self.by_name.get(name).cloned()
     }
 
+    /// 类表条目数（帧里的 `classCount`）。
     pub fn len(&self) -> usize {
         self.by_name.len()
+    }
+
+    /// 类表是否为空。语义上等于「类表扫描一无所获」，
+    /// 侧车此时会按 v1 口径降级（少字段、不改 ok/attached）。
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
     }
 
     /// 按 MonoClass 地址构建字段表（含一层父类字段），只缓存有字段的结果。
@@ -147,12 +154,16 @@ pub fn find_assembly_image<M: Mem>(
         if hops > 4096 || !visited.insert(node) {
             break;
         }
-        let Some(assembly) = mem.read_ptr(node) else { break };
+        let Some(assembly) = mem.read_ptr(node) else {
+            break;
+        };
         if assembly != 0 {
             assembly_count += 1;
             if let Some(name_ptr) = mem.read_ptr(assembly + PTR_SIZE * 2) {
                 if mem.read_ascii(name_ptr).as_deref() == Some(assembly_name) {
-                    if let Some(image) = mem.read_ptr_nz(assembly.wrapping_add(off.assembly_image as u64)) {
+                    if let Some(image) =
+                        mem.read_ptr_nz(assembly.wrapping_add(off.assembly_image as u64))
+                    {
                         return Some(AssemblyScan {
                             image,
                             assembly_count,
@@ -162,7 +173,9 @@ pub fn find_assembly_image<M: Mem>(
                 }
             }
         }
-        let Some(next) = mem.read_ptr(node + PTR_SIZE) else { break };
+        let Some(next) = mem.read_ptr(node + PTR_SIZE) else {
+            break;
+        };
         node = next;
         if assembly_count > 512 {
             break;
@@ -196,7 +209,9 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
     let mut chain_warned = false;
     let mut seen: HashSet<u64> = HashSet::new();
     for i in 0..cache_size as u64 {
-        let Some(mut def) = mem.read_ptr(table + i * PTR_SIZE) else { continue };
+        let Some(mut def) = mem.read_ptr(table + i * PTR_SIZE) else {
+            continue;
+        };
         seen.clear();
         let mut hops = 0;
         while def != 0 {
@@ -215,10 +230,14 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
                     by_name.entry(ci.name.clone()).or_insert_with(|| ci.clone());
                 }
                 if !ci.full_name.is_empty() {
-                    by_name.entry(ci.full_name.clone()).or_insert_with(|| ci.clone());
+                    by_name
+                        .entry(ci.full_name.clone())
+                        .or_insert_with(|| ci.clone());
                 }
             }
-            let Some(next) = mem.read_ptr(def.wrapping_add(off.type_definition_next_class_cache as u64)) else {
+            let Some(next) =
+                mem.read_ptr(def.wrapping_add(off.type_definition_next_class_cache as u64))
+            else {
                 break;
             };
             def = next;
@@ -254,14 +273,22 @@ fn looks_like_field_name(s: &str) -> bool {
 /// 字段表探针：先找一组能读出合法首字段名的 (count, fields) 偏移。
 fn probe_fields<M: Mem>(mem: &M, def: u64, off: &MonoOffsets) -> Option<(i32, u64)> {
     for c_off in count_offsets(off) {
-        let Some(fc) = mem.read_i32(def.wrapping_add(c_off as u64)) else { continue };
+        let Some(fc) = mem.read_i32(def.wrapping_add(c_off as u64)) else {
+            continue;
+        };
         if fc <= 0 || fc > 512 {
             continue;
         }
         for f_off in fields_offsets(off) {
-            let Some(fp) = mem.read_ptr_nz(def.wrapping_add(f_off as u64)) else { continue };
-            let Some(name_probe) = mem.read_ptr(fp + PTR_SIZE) else { continue };
-            let Some(probe) = mem.read_ascii(name_probe) else { continue };
+            let Some(fp) = mem.read_ptr_nz(def.wrapping_add(f_off as u64)) else {
+                continue;
+            };
+            let Some(name_probe) = mem.read_ptr(fp + PTR_SIZE) else {
+                continue;
+            };
+            let Some(probe) = mem.read_ascii(name_probe) else {
+                continue;
+            };
             if !looks_like_field_name(&probe) {
                 continue;
             }
@@ -271,7 +298,12 @@ fn probe_fields<M: Mem>(mem: &M, def: u64, off: &MonoOffsets) -> Option<(i32, u6
     None
 }
 
-fn read_fields<M: Mem>(mem: &M, first_field: u64, field_count: i32, off: &MonoOffsets) -> Vec<FieldInfo> {
+fn read_fields<M: Mem>(
+    mem: &M,
+    first_field: u64,
+    field_count: i32,
+    off: &MonoOffsets,
+) -> Vec<FieldInfo> {
     let mut fields = Vec::new();
     for i in 0..field_count as i64 {
         let mut field_addr = first_field.wrapping_add((i * off.type_definition_field_size) as u64);
@@ -286,10 +318,18 @@ fn read_fields<M: Mem>(mem: &M, first_field: u64, field_count: i32, off: &MonoOf
                 }
             }
         };
-        let Some(fname_ptr) = mem.read_ptr(field_addr + PTR_SIZE) else { break };
-        let Some(fname) = mem.read_ascii_nonempty(fname_ptr) else { continue };
-        let Some(foff) = mem.read_i32(field_addr + PTR_SIZE * 3) else { continue };
-        let Some(attrs) = mem.read_u32(type_ptr + PTR_SIZE) else { continue };
+        let Some(fname_ptr) = mem.read_ptr(field_addr + PTR_SIZE) else {
+            break;
+        };
+        let Some(fname) = mem.read_ascii_nonempty(fname_ptr) else {
+            continue;
+        };
+        let Some(foff) = mem.read_i32(field_addr + PTR_SIZE * 3) else {
+            continue;
+        };
+        let Some(attrs) = mem.read_u32(type_ptr + PTR_SIZE) else {
+            continue;
+        };
         fields.push(FieldInfo {
             name: fname,
             offset: foff as i64,
@@ -344,7 +384,12 @@ fn read_class<M: Mem>(mem: &M, def: u64, off: &MonoOffsets) -> Option<ClassInfo>
 }
 
 fn domain_vtable<M: Mem>(mem: &M, runtime_info: u64, off: &MonoOffsets) -> Option<u64> {
-    for dv in [off.type_definition_runtime_info_domain_vtables, 0x8, 0x4, 0x0] {
+    for dv in [
+        off.type_definition_runtime_info_domain_vtables,
+        0x8,
+        0x4,
+        0x0,
+    ] {
         if let Some(vt) = mem.read_ptr_nz(runtime_info.wrapping_add(dv as u64)) {
             return Some(vt);
         }
@@ -381,7 +426,8 @@ fn build_class_shallow<M: Mem>(mem: &M, def: u64, off: &MonoOffsets) -> Vec<Fiel
     if field_count <= 0 || field_count >= 512 {
         return Vec::new();
     }
-    let Some(first_field) = mem.read_ptr_nz(def.wrapping_add(off.type_definition_fields as u64)) else {
+    let Some(first_field) = mem.read_ptr_nz(def.wrapping_add(off.type_definition_fields as u64))
+    else {
         return Vec::new();
     };
     read_fields(mem, first_field, field_count, off)
@@ -397,12 +443,17 @@ pub fn ensure_vtable<M: Mem>(mem: &M, ci: &ClassInfo, off: &MonoOffsets) -> bool
     if *ci.vtable.borrow() != 0 {
         return true;
     }
-    let Some(runtime_info) = mem.read_ptr_nz(ci.address.wrapping_add(off.type_definition_runtime_info as u64))
-    else {
+    let Some(runtime_info) = mem.read_ptr_nz(
+        ci.address
+            .wrapping_add(off.type_definition_runtime_info as u64),
+    ) else {
         return false;
     };
     let vtable_size = mem
-        .read_i32(ci.address.wrapping_add(off.type_definition_vtable_size as u64))
+        .read_i32(
+            ci.address
+                .wrapping_add(off.type_definition_vtable_size as u64),
+        )
         .unwrap_or(0);
     match domain_vtable(mem, runtime_info, off) {
         Some(vt) => {
@@ -431,7 +482,12 @@ pub fn static_data<M: Mem>(mem: &M, ci: &ClassInfo, off: &MonoOffsets) -> Option
     None
 }
 
-pub fn read_static_ptr<M: Mem>(mem: &M, ci: &ClassInfo, off: &MonoOffsets, field: &str) -> Option<u64> {
+pub fn read_static_ptr<M: Mem>(
+    mem: &M,
+    ci: &ClassInfo,
+    off: &MonoOffsets,
+    field: &str,
+) -> Option<u64> {
     let f = ci.field(field)?;
     let data = static_data(mem, ci, off)?;
     mem.read_ptr_nz(data.wrapping_add(f.offset as u64))
@@ -495,7 +551,12 @@ pub fn type_name_of_object<M: Mem>(mem: &M, obj: u64, off: &MonoOffsets) -> Opti
 
 /// 单例字段名兼容；再回退到名称含 instance 的静态引用字段（v1 TryReadSingleton）。
 pub fn read_singleton<M: Mem>(mem: &M, ci: &ClassInfo, off: &MonoOffsets) -> Option<u64> {
-    for fname in ["s_instance", "sInstance", "<s_instance>k__BackingField", "m_instance"] {
+    for fname in [
+        "s_instance",
+        "sInstance",
+        "<s_instance>k__BackingField",
+        "m_instance",
+    ] {
         if let Some(inst) = read_static_ptr(mem, ci, off, fname) {
             return Some(inst);
         }
@@ -535,13 +596,17 @@ pub fn list_contents<M: Mem>(
     if let Some(vtable) = mem.read_ptr_nz(list_obj) {
         if let Some(klass) = mem.read_ptr_nz(vtable) {
             if let Some(list_ci) = classes.build(mem, klass, off) {
-                if let Some(c) = list_contents_from_class(mem, list_obj, &list_ci, min_size, max_size) {
+                if let Some(c) =
+                    list_contents_from_class(mem, list_obj, &list_ci, min_size, max_size)
+                {
                     return Some(c);
                 }
             }
             // 泛型实例：字段在 generic_class -> container_class 上
             if let Some(def_ci) = resolve_generic_definition(mem, classes, klass, off) {
-                if let Some(c) = list_contents_from_class(mem, list_obj, &def_ci, min_size, max_size) {
+                if let Some(c) =
+                    list_contents_from_class(mem, list_obj, &def_ci, min_size, max_size)
+                {
                     return Some(c);
                 }
             }
@@ -551,12 +616,18 @@ pub fn list_contents<M: Mem>(
     // 2) 硬编码 Mono x64 List`1 布局回退：obj+0x10=_items, +0x18=_size
     //    （Firestone/HearthMirror 同布局；泛型 MonoClass 字段表经常扫不到）
     for (items_off, size_off) in [(0x10u64, 0x18u64), (0x08, 0x10), (0x18, 0x20)] {
-        let Some(sz) = mem.read_i32(list_obj + size_off) else { continue };
+        let Some(sz) = mem.read_i32(list_obj + size_off) else {
+            continue;
+        };
         if sz < min_size || sz > max_size {
             continue;
         }
-        let Some(arr) = mem.read_ptr_nz(list_obj + items_off) else { continue };
-        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else { continue };
+        let Some(arr) = mem.read_ptr_nz(list_obj + items_off) else {
+            continue;
+        };
+        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else {
+            continue;
+        };
         if count < sz {
             continue;
         }
@@ -586,8 +657,12 @@ fn list_contents_from_class<M: Mem>(
     }
     let size = size?;
     for items_name in ["_items", "m_items", "items"] {
-        let Some(arr) = read_instance_ptr_nz(mem, list_obj, list_ci, items_name) else { continue };
-        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else { continue };
+        let Some(arr) = read_instance_ptr_nz(mem, list_obj, list_ci, items_name) else {
+            continue;
+        };
+        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else {
+            continue;
+        };
         if count < size {
             continue;
         }
@@ -607,15 +682,27 @@ fn resolve_generic_definition<M: Mem>(
     off: &MonoOffsets,
 ) -> Option<Rc<ClassInfo>> {
     for g_off in [0xF0u64, 0xE8, 0x100, 0xD8] {
-        let Some(generic_class) = mem.read_ptr_nz(klass + g_off) else { continue };
+        let Some(generic_class) = mem.read_ptr_nz(klass + g_off) else {
+            continue;
+        };
         for c_off in [0x0u64, 0x8] {
-            let Some(container) = mem.read_ptr_nz(generic_class + c_off) else { continue };
+            let Some(container) = mem.read_ptr_nz(generic_class + c_off) else {
+                continue;
+            };
             if container == klass {
                 continue;
             }
-            let Some(ci) = classes.build(mem, container, off) else { continue };
-            let has_size = ci.fields.iter().any(|f| f.name == "_size" || f.name == "m_size");
-            let has_items = ci.fields.iter().any(|f| f.name == "_items" || f.name == "m_items");
+            let Some(ci) = classes.build(mem, container, off) else {
+                continue;
+            };
+            let has_size = ci
+                .fields
+                .iter()
+                .any(|f| f.name == "_size" || f.name == "m_size");
+            let has_items = ci
+                .fields
+                .iter()
+                .any(|f| f.name == "_items" || f.name == "m_items");
             if has_size && has_items {
                 return Some(ci);
             }
@@ -642,7 +729,9 @@ pub fn read_int_list<M: Mem>(
                 continue;
             }
         }
-        let Some(boxed) = mem.read_ptr_nz(c.items + i * PTR_SIZE) else { continue };
+        let Some(boxed) = mem.read_ptr_nz(c.items + i * PTR_SIZE) else {
+            continue;
+        };
         if let Some(n) = mem.read_i32(boxed + PTR_SIZE * 2) {
             if n > 0 && n < 256 {
                 acc.push(n);
@@ -659,10 +748,6 @@ pub fn read_int_list<M: Mem>(
 impl Classes {
     pub fn empty() -> Self {
         Classes::new(HashMap::new())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_name.is_empty()
     }
 }
 
@@ -700,6 +785,12 @@ pub mod fixture {
         pub name: &'static str,
         pub offset: i64,
         pub is_static: bool,
+    }
+
+    impl Default for Heap {
+        fn default() -> Self {
+            Heap::new()
+        }
     }
 
     impl Heap {
@@ -742,12 +833,18 @@ pub mod fixture {
             let klass = self.alloc(0x200);
             let name_ptr = self.cstr(name);
             let ns_ptr = self.cstr("");
-            self.mem.put_u64(klass + OFF.type_definition_name as u64, name_ptr);
-            self.mem.put_u64(klass + OFF.type_definition_namespace as u64, ns_ptr);
-            self.mem.put_i32(klass + OFF.type_definition_field_count as u64, fields.len() as i32);
+            self.mem
+                .put_u64(klass + OFF.type_definition_name as u64, name_ptr);
+            self.mem
+                .put_u64(klass + OFF.type_definition_namespace as u64, ns_ptr);
+            self.mem.put_i32(
+                klass + OFF.type_definition_field_count as u64,
+                fields.len() as i32,
+            );
 
             let field_table = self.alloc(fields.len().max(1) * 0x20 + 0x20);
-            self.mem.put_u64(klass + OFF.type_definition_fields as u64, field_table);
+            self.mem
+                .put_u64(klass + OFF.type_definition_fields as u64, field_table);
             for (i, f) in fields.iter().enumerate() {
                 let entry = field_table + (i as u64) * 0x20;
                 // MonoClassField: [0] type, [8] name, [0x18] offset
@@ -764,8 +861,12 @@ pub mod fixture {
             let runtime_info = self.alloc(0x40);
             let vtable = self.alloc(0x200);
             let static_data = self.alloc(0x200);
-            self.mem.put_u64(klass + OFF.type_definition_runtime_info as u64, runtime_info);
-            self.mem.put_i32(klass + OFF.type_definition_vtable_size as u64, 0);
+            self.mem.put_u64(
+                klass + OFF.type_definition_runtime_info as u64,
+                runtime_info,
+            );
+            self.mem
+                .put_i32(klass + OFF.type_definition_vtable_size as u64, 0);
             self.mem.put_u64(
                 runtime_info + OFF.type_definition_runtime_info_domain_vtables as u64,
                 vtable,
@@ -869,8 +970,16 @@ mod tests {
         let (klass, vtable, static_data) = h.class(
             "SceneMgr",
             &[
-                FieldSpec { name: "s_instance", offset: 0x0, is_static: true },
-                FieldSpec { name: "m_mode", offset: 0x20, is_static: false },
+                FieldSpec {
+                    name: "s_instance",
+                    offset: 0x0,
+                    is_static: true,
+                },
+                FieldSpec {
+                    name: "m_mode",
+                    offset: 0x20,
+                    is_static: false,
+                },
             ],
         );
         let inst = h.object(vtable, 0x40);
@@ -886,30 +995,75 @@ mod tests {
         // build 的类没有 vtable（v1 同），静态读取要走扫表得到的 ClassInfo
         let scanned = read_class(&h.mem, klass, &OFF).expect("scan class");
         assert_eq!(read_singleton(&h.mem, &scanned, &OFF), Some(inst));
-        assert_eq!(read_instance_i32(&h.mem, inst, &scanned, "m_mode"), Some(10));
+        assert_eq!(
+            read_instance_i32(&h.mem, inst, &scanned, "m_mode"),
+            Some(10)
+        );
         assert_eq!(read_instance_i32(&h.mem, inst, &scanned, "nope"), None);
         // 静态字段不能当实例字段读（v1 明确拒绝）
-        assert_eq!(read_instance_ptr(&h.mem, inst, &scanned, "s_instance"), None);
-        assert_eq!(type_name_of_object(&h.mem, inst, &OFF).as_deref(), Some("SceneMgr"));
-        assert_eq!(classes.class_of(&h.mem, inst, &OFF).map(|c| c.name.clone()), Some("SceneMgr".into()));
+        assert_eq!(
+            read_instance_ptr(&h.mem, inst, &scanned, "s_instance"),
+            None
+        );
+        assert_eq!(
+            type_name_of_object(&h.mem, inst, &OFF).as_deref(),
+            Some("SceneMgr")
+        );
+        assert_eq!(
+            classes.class_of(&h.mem, inst, &OFF).map(|c| c.name.clone()),
+            Some("SceneMgr".into())
+        );
     }
 
     #[test]
     fn load_classes_walks_buckets_and_survives_cycles() {
         let mut h = Heap::new();
-        let (scene_klass, ..) = h.class("SceneMgr", &[FieldSpec { name: "m_mode", offset: 0x20, is_static: false }]);
-        let (net_klass, ..) = h.class("NetCache", &[FieldSpec { name: "s_instance", offset: 0x0, is_static: true }]);
-        let (other_klass, ..) = h.class("SomeRandomClass", &[FieldSpec { name: "x", offset: 0x8, is_static: false }]);
+        let (scene_klass, ..) = h.class(
+            "SceneMgr",
+            &[FieldSpec {
+                name: "m_mode",
+                offset: 0x20,
+                is_static: false,
+            }],
+        );
+        let (net_klass, ..) = h.class(
+            "NetCache",
+            &[FieldSpec {
+                name: "s_instance",
+                offset: 0x0,
+                is_static: true,
+            }],
+        );
+        let (other_klass, ..) = h.class(
+            "SomeRandomClass",
+            &[FieldSpec {
+                name: "x",
+                offset: 0x8,
+                is_static: false,
+            }],
+        );
         // bucket0: SceneMgr -> NetCache -> 自环（必须中断而不是死循环）
-        h.mem.put_u64(scene_klass + OFF.type_definition_next_class_cache as u64, net_klass);
-        h.mem.put_u64(net_klass + OFF.type_definition_next_class_cache as u64, net_klass);
+        h.mem.put_u64(
+            scene_klass + OFF.type_definition_next_class_cache as u64,
+            net_klass,
+        );
+        h.mem.put_u64(
+            net_klass + OFF.type_definition_next_class_cache as u64,
+            net_klass,
+        );
 
         let table = h.alloc(0x40);
         h.mem.put_u64(table, scene_klass);
         h.mem.put_u64(table + 8, other_klass);
         let image = h.alloc(0x600);
-        h.mem.put_i32(image + (OFF.image_class_cache + OFF.hash_table_size) as u64, 2);
-        h.mem.put_u64(image + (OFF.image_class_cache + OFF.hash_table_table) as u64, table);
+        h.mem.put_i32(
+            image + (OFF.image_class_cache + OFF.hash_table_size) as u64,
+            2,
+        );
+        h.mem.put_u64(
+            image + (OFF.image_class_cache + OFF.hash_table_table) as u64,
+            table,
+        );
 
         let classes = load_classes(&h.mem, image, &OFF);
         assert!(classes.get("SceneMgr").is_some());
@@ -923,9 +1077,15 @@ mod tests {
     fn load_classes_rejects_absurd_cache_sizes() {
         let mut h = Heap::new();
         let image = h.alloc(0x600);
-        h.mem.put_i32(image + (OFF.image_class_cache + OFF.hash_table_size) as u64, 0);
+        h.mem.put_i32(
+            image + (OFF.image_class_cache + OFF.hash_table_size) as u64,
+            0,
+        );
         assert!(load_classes(&h.mem, image, &OFF).is_empty());
-        h.mem.put_i32(image + (OFF.image_class_cache + OFF.hash_table_size) as u64, 200_000);
+        h.mem.put_i32(
+            image + (OFF.image_class_cache + OFF.hash_table_size) as u64,
+            200_000,
+        );
         assert!(load_classes(&h.mem, image, &OFF).is_empty());
     }
 
@@ -971,7 +1131,8 @@ mod tests {
         let node1 = h.alloc(0x20);
         h.mem.put_u64(node1, asm_other);
         h.mem.put_u64(node1 + PTR_SIZE, node2);
-        h.mem.put_u64(domain + OFF.referenced_assemblies as u64, node1);
+        h.mem
+            .put_u64(domain + OFF.referenced_assemblies as u64, node1);
 
         let scan = find_assembly_image(&h.mem, domain, &OFF, "Assembly-CSharp").expect("scan");
         assert!(scan.found);
@@ -993,7 +1154,8 @@ mod tests {
         let node = h.alloc(0x20);
         h.mem.put_u64(node, asm);
         h.mem.put_u64(node + PTR_SIZE, node); // 自环
-        h.mem.put_u64(domain + OFF.referenced_assemblies as u64, node);
+        h.mem
+            .put_u64(domain + OFF.referenced_assemblies as u64, node);
         let scan = find_assembly_image(&h.mem, domain, &OFF, "Assembly-CSharp").expect("scan");
         assert!(!scan.found);
         assert_eq!(scan.assembly_count, 1);

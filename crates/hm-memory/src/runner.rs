@@ -1,30 +1,22 @@
-//! HearthMate 只读内存侧车（Rust 版，替代 sidecar/HmReader.cs）。
-//!
-//! 不注入、不调用远程函数；只有 OpenProcess(VM_READ|QUERY_INFORMATION) + ReadProcessMemory。
-//! 算法参考 https://github.com/hackf5/unityspy（MIT）AssemblyImageFactory / MonoLibraryOffsets。
+//! 侧车进程的附着状态机与主循环（原 `sidecar-rs/src/main.rs`）。
 //!
 //! stdout 逐行 JSON：首行握手，之后是快照帧；stdin 收到 `exit` 或 EOF 即退出。
-
-mod hs;
-mod mem;
-mod mono;
-mod offsets;
-mod pe;
-mod proc;
-mod protocol;
-mod sched;
-mod window;
+//! 可执行入口在 `src/bin/HmReader.rs`，只调用本模块的 [`main`]。
+//!
+//! 逻辑与协议输出与迁入前逐字节一致；改动仅限「`mod` 改成 `use crate::`」与
+//! 「`fn main()` 改成返回退出码的 `pub fn main() -> i32`」。
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use mono::Classes;
-use offsets::{MonoOffsets, OffsetsTable};
-use proc::{Attached, FindOutcome};
-use protocol::Frame;
-use sched::{Backoff, DiagState, Scheduler};
+use crate::mono::Classes;
+use crate::offsets::{MonoOffsets, OffsetsTable};
+use crate::proc::{Attached, FindOutcome};
+use crate::protocol::Frame;
+use crate::sched::{Backoff, DiagState, Scheduler};
+use crate::{hs, mem, mono, offsets, pe, proc, protocol, window};
 
 /// 类表全量重扫的最小间隔：每秒扫十万桶会把 Unity 拖死（v1 ClassCacheRescanMinMs）。
 const CLASS_CACHE_RESCAN_MS: u64 = 30_000;
@@ -40,7 +32,7 @@ fn unix_ms() -> u64 {
 }
 
 /// 附着后的每进程缓存（v1 Snapshot 的一组 static：句柄、mono 模块、根域、image、偏移方案）。
-struct Session {
+pub struct Session {
     attached: Attached,
     root_fn: u64,
     domain: u64,
@@ -109,7 +101,11 @@ impl Session {
             None => false,
         };
         if !reusable {
-            self.classes = Some(mono::load_classes(&self.attached.mem, self.image, &self.used));
+            self.classes = Some(mono::load_classes(
+                &self.attached.mem,
+                self.image,
+                &self.used,
+            ));
             self.class_cache_image = self.image;
         }
         if let Some(c) = self.classes.as_ref() {
@@ -121,7 +117,11 @@ impl Session {
     fn rescan_classes(&mut self) {
         self.classes = None;
         self.class_cache_image = 0;
-        self.classes = Some(mono::load_classes(&self.attached.mem, self.image, &self.used));
+        self.classes = Some(mono::load_classes(
+            &self.attached.mem,
+            self.image,
+            &self.used,
+        ));
         self.class_cache_image = self.image;
         if let Some(c) = self.classes.as_ref() {
             self.refresh_arena_vtables(c);
@@ -134,7 +134,10 @@ impl Session {
     }
 }
 
-struct App {
+/// 侧车运行时：附着状态机 + 诊断 + 上一帧完整 v1 字段。
+///
+/// 不派生 `Debug`：内部持有进程句柄与整张 Mono 类表，打印它没有意义也很贵。
+pub struct App {
     table: OffsetsTable,
     session: Option<Session>,
     diag: DiagState,
@@ -145,7 +148,7 @@ struct App {
 }
 
 impl App {
-    fn new(table: OffsetsTable) -> Self {
+    pub fn new(table: OffsetsTable) -> Self {
         App {
             table,
             session: None,
@@ -156,7 +159,7 @@ impl App {
         }
     }
 
-    fn attached_pid(&self) -> Option<u32> {
+    pub fn attached_pid(&self) -> Option<u32> {
         self.session.as_ref().map(|s| s.attached.pid)
     }
 
@@ -165,7 +168,7 @@ impl App {
     }
 
     /// 一次完整采样（对应 v1 `Snapshot.Capture`）。
-    fn capture(&mut self, mono_now: u64) -> Frame {
+    pub fn capture(&mut self, mono_now: u64) -> Frame {
         self.hot = false;
         // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
         let alive = self
@@ -229,7 +232,9 @@ impl App {
 
     /// 解析根域函数 / 根域 / Assembly-CSharp image（按进程只解析一次）。
     fn resolve_runtime(&mut self) -> bool {
-        let Some(s) = self.session.as_mut() else { return false };
+        let Some(s) = self.session.as_mut() else {
+            return false;
+        };
         if s.root_fn == 0 {
             match pe::find_export(
                 &s.attached.mem,
@@ -250,7 +255,8 @@ impl App {
         if !s.found_asm {
             // 版本探测命中时只有一套候选；否则按表序依次试（v1：先 2021/2022 再 2019/2020）
             for off in s.candidates.clone() {
-                let Some(scan) = mono::find_assembly_image(&s.attached.mem, s.domain, &off, "Assembly-CSharp")
+                let Some(scan) =
+                    mono::find_assembly_image(&s.attached.mem, s.domain, &off, "Assembly-CSharp")
                 else {
                     continue;
                 };
@@ -269,7 +275,9 @@ impl App {
     /// 场景 / 段位 / 战棋分 / 竞技场 / 悬停 / 商店 / 部落；返回本帧是否读到关键数据。
     fn read_game_data(&mut self, frame: &mut Frame, mono_now: u64) -> bool {
         {
-            let Some(s) = self.session.as_mut() else { return false };
+            let Some(s) = self.session.as_mut() else {
+                return false;
+            };
             s.ensure_classes(mono_now);
         }
         let off = match self.session.as_ref() {
@@ -279,8 +287,12 @@ impl App {
 
         // 第一遍：场景 / 段位 / 战棋分 + 竞技场候选与牌集
         let (mut choices, mut decks, in_draft, budget) = {
-            let Some(s) = self.session.as_ref() else { return false };
-            let Some(classes) = s.classes() else { return false };
+            let Some(s) = self.session.as_ref() else {
+                return false;
+            };
+            let Some(classes) = s.classes() else {
+                return false;
+            };
             frame.class_count = Some(classes.len());
             let reader = hs::Reader::new(&s.attached.mem, classes, off);
             frame.scene = reader.read_scene();
@@ -300,7 +312,9 @@ impl App {
 
         // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次
         let rescan = {
-            let Some(s) = self.session.as_mut() else { return has_critical };
+            let Some(s) = self.session.as_mut() else {
+                return has_critical;
+            };
             if choices.is_hit() || decks.is_hit() {
                 s.draft_rescan.clear_count();
             }
@@ -311,8 +325,12 @@ impl App {
             if let Some(s) = self.session.as_mut() {
                 s.rescan_classes();
             }
-            let Some(s) = self.session.as_ref() else { return has_critical };
-            let Some(classes) = s.classes() else { return has_critical };
+            let Some(s) = self.session.as_ref() else {
+                return has_critical;
+            };
+            let Some(classes) = s.classes() else {
+                return has_critical;
+            };
             let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget.clone());
             if !choices.is_hit() {
                 choices = reader.read_arena_choices();
@@ -323,15 +341,26 @@ impl App {
         }
 
         // 第二遍：竞技场落帧 + 悬停 / 商店 / 部落（复用同一份类表）
-        let Some(s) = self.session.as_ref() else { return has_critical };
-        let Some(classes) = s.classes() else { return has_critical };
+        let Some(s) = self.session.as_ref() else {
+            return has_critical;
+        };
+        let Some(classes) = s.classes() else {
+            return has_critical;
+        };
         let reader = hs::Reader::with_budget(&s.attached.mem, classes, off, budget);
-        finish_game_data(frame, &reader, &choices, &decks, in_draft, &mut has_critical);
+        finish_game_data(
+            frame,
+            &reader,
+            &choices,
+            &decks,
+            in_draft,
+            &mut has_critical,
+        );
         has_critical
     }
 
     /// 选秀 / 悬停等需要 200 ms 周期的热态（v1 LastHot）。
-    fn compute_hot(&mut self, frame: &Frame) {
+    pub fn compute_hot(&mut self, frame: &Frame) {
         self.hot = frame.scene == Some(hs::SCENE_DRAFT)
             || frame.arena_draft.is_some()
             || frame.hover_card.is_some();
@@ -411,7 +440,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--version" | "-V" => return Err(format!("__print__{}", protocol::SIDECAR_VERSION)),
             "--help" | "-h" => {
                 return Err(
-                    "__print__HmReader [--offsets <path>] [--once]\n  --offsets  覆盖内嵌 Mono 偏移表（JSON，见 sidecar-rs/README.md）\n  --once     只输出握手与一帧快照后退出（诊断用）"
+                    "__print__HmReader [--offsets <path>] [--once]\n  --offsets  覆盖内嵌 Mono 偏移表（JSON，见 crates/hm-memory/README.md）\n  --once     只输出握手与一帧快照后退出（诊断用）"
                         .into(),
                 )
             }
@@ -422,7 +451,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     Ok(args)
 }
 
-fn main() {
+/// 侧车主流程。返回进程退出码（0 正常 / 2 参数错误），由 `src/bin/HmReader.rs` 交给
+/// `std::process::exit`——放在 lib 里是为了 hm-app 将来能在进程内复用同一套状态机。
+pub fn main() -> i32 {
     // 崩溃也要给 Node 端留一行可解析的错误，语义同 v1 的 catch → Err(...)
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("sidecar panic: {info}");
@@ -437,10 +468,10 @@ fn main() {
         Err(msg) => {
             if let Some(text) = msg.strip_prefix("__print__") {
                 println!("{text}");
-                std::process::exit(0);
+                return 0;
             }
             eprintln!("HmReader: {msg}");
-            std::process::exit(2);
+            return 2;
         }
     };
 
@@ -514,6 +545,7 @@ fn main() {
             sched.sleep_ms(now, app.attached_pid().is_some()),
         ));
     }
+    0
 }
 
 /// stdin 收到 `exit` 或 EOF（主进程崩溃 / 管道关闭）即退出，杜绝孤儿进程（A-21）。
@@ -554,7 +586,7 @@ mod tests {
     fn detached_capture_on_host_matches_v1_line() {
         // host 上永远找不到炉石：必须稳定输出 v1 的未附着帧，且不进疑点诊断
         let mut app = App::new(offsets::embedded_table());
-        for i in 0..(sched::CRITICAL_NULL_THRESHOLD as u64 + 2) {
+        for i in 0..(crate::sched::CRITICAL_NULL_THRESHOLD as u64 + 2) {
             let f = app.capture(i * 2000);
             assert_eq!(
                 f.to_line(),

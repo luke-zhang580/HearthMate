@@ -76,7 +76,8 @@ mod imp {
     impl ProcMem {
         pub fn open(pid: u32) -> Option<Self> {
             // 仅 VM_READ | QUERY_INFORMATION，无法 WriteProcessMemory / 远程线程注入
-            let handle = unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
+            let handle =
+                unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
             if handle.is_null() {
                 return None;
             }
@@ -94,7 +95,13 @@ mod imp {
             let mut needed: u32 = 0;
             let cb = (mods.len() * std::mem::size_of::<HANDLE>()) as u32;
             if unsafe {
-                EnumProcessModulesEx(self.handle, mods.as_mut_ptr() as *mut _, cb, &mut needed, LIST_MODULES_ALL)
+                EnumProcessModulesEx(
+                    self.handle,
+                    mods.as_mut_ptr() as *mut _,
+                    cb,
+                    &mut needed,
+                    LIST_MODULES_ALL,
+                )
             } == 0
             {
                 return None;
@@ -103,7 +110,12 @@ mod imp {
             for &m in mods.iter().take(count) {
                 let mut buf = [0u16; MAX_PATH as usize * 2];
                 let n = unsafe {
-                    GetModuleFileNameExW(self.handle, m as *mut _, buf.as_mut_ptr(), buf.len() as u32)
+                    GetModuleFileNameExW(
+                        self.handle,
+                        m as *mut _,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                    )
                 };
                 if n == 0 {
                     continue;
@@ -111,11 +123,7 @@ mod imp {
                 let path = std::ffi::OsString::from_wide(&buf[..n as usize])
                     .to_string_lossy()
                     .to_string();
-                let name = path
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or(&path)
-                    .to_string();
+                let name = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();
                 if !name.eq_ignore_ascii_case(want) {
                     continue;
                 }
@@ -191,7 +199,9 @@ mod imp {
         let mut exit = creation;
         let mut kernel = creation;
         let mut user = creation;
-        if unsafe { GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        if unsafe { GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user) }
+            == 0
+        {
             return None;
         }
         let created = filetime_to_u64(creation);
@@ -242,14 +252,8 @@ mod imp {
         let root: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
         let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut len: u32 = 0;
-        if unsafe {
-            VerQueryValueW(
-                buf.as_ptr() as *const _,
-                root.as_ptr(),
-                &mut ptr,
-                &mut len,
-            )
-        } == 0
+        if unsafe { VerQueryValueW(buf.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) }
+            == 0
             || ptr.is_null()
             || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
         {
@@ -268,7 +272,9 @@ mod imp {
             return FindOutcome::NotRunning;
         };
         for pid in pids {
-            let Some(mem) = ProcMem::open(pid) else { continue };
+            let Some(mem) = ProcMem::open(pid) else {
+                continue;
+            };
             // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）
             if process_age_sec(&mem).unwrap_or(0) < MIN_PROCESS_AGE_SEC {
                 continue;
@@ -276,8 +282,12 @@ mod imp {
             if crate::window::find_main_window(pid).is_none() {
                 continue;
             }
-            let Some(mono) = mem.find_module(MONO_DLL) else { continue };
-            let unity_version = mem.find_module(UNITY_DLL).and_then(|m| unity_version(&m.path));
+            let Some(mono) = mem.find_module(MONO_DLL) else {
+                continue;
+            };
+            let unity_version = mem
+                .find_module(UNITY_DLL)
+                .and_then(|m| unity_version(&m.path));
             return FindOutcome::Attached(Box::new(Attached {
                 pid,
                 mem,

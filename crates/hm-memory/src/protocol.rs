@@ -323,8 +323,11 @@ pub fn err_line(msg: &str) -> String {
         err: &'a str,
     }
     let msg = if msg.is_empty() { "unknown" } else { msg };
-    serde_json::to_string(&Err { ok: false, err: msg })
-        .unwrap_or_else(|_| "{\"ok\":false,\"err\":\"unknown\"}".to_string())
+    serde_json::to_string(&Err {
+        ok: false,
+        err: msg,
+    })
+    .unwrap_or_else(|_| "{\"ok\":false,\"err\":\"unknown\"}".to_string())
 }
 
 #[cfg(test)]
@@ -500,8 +503,18 @@ mod tests {
             present: true,
             pid: Some(1),
             hwnd: Some("0x1".into()),
-            frame: Some(Rect { x: 0, y: 0, w: 100, h: 100 }),
-            client: Some(Rect { x: 0, y: 0, w: 100, h: 100 }),
+            frame: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 100,
+            }),
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 100,
+            }),
             monitor: None,
             dpi: Some(96),
             foreground: Some(true),
@@ -514,7 +527,12 @@ mod tests {
         assert!(!same.changed_from(Some(&base)));
         assert!(base.changed_from(None));
         let mut moved = base.clone();
-        moved.frame = Some(Rect { x: 10, y: 0, w: 100, h: 100 });
+        moved.frame = Some(Rect {
+            x: 10,
+            y: 0,
+            w: 100,
+            h: 100,
+        });
         assert!(moved.changed_from(Some(&base)));
         let mut blurred = base.clone();
         blurred.foreground = Some(false);
@@ -529,12 +547,22 @@ mod tests {
     fn rect_from_ltrb() {
         assert_eq!(
             Rect::from_ltrb(10, 20, 110, 220),
-            Rect { x: 10, y: 20, w: 100, h: 200 }
+            Rect {
+                x: 10,
+                y: 20,
+                w: 100,
+                h: 200
+            }
         );
         // 负坐标（副屏在主屏左侧）必须原样保留
         assert_eq!(
             Rect::from_ltrb(-1920, -100, 0, 980),
-            Rect { x: -1920, y: -100, w: 1920, h: 1080 }
+            Rect {
+                x: -1920,
+                y: -100,
+                w: 1920,
+                h: 1080
+            }
         );
     }
 }

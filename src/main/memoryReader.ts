@@ -805,14 +805,21 @@ function findExe(): string | null {
   return null;
 }
 
-/** Rust 侧车 crate 根目录（WP-B）；不存在（打包运行 / 尚未迁移）返回 null */
+/**
+ * Rust 侧车 crate 根目录（WP-B）；不存在（打包运行）返回 null。
+ * 2026-09-19 起 crate 在 `crates/hm-memory`（Cargo 工作区成员）；仍认老路径
+ * `sidecar-rs`，这样 Rust 重构分支与 master 之间来回切时开发态不会误判重编。
+ */
+const SIDECAR_CRATE_DIRS = [path.join('crates', 'hm-memory'), 'sidecar-rs'];
 function sidecarSourceDir(): string | null {
   for (const r of trustedRoots()) {
-    const p = path.join(r, 'sidecar-rs');
-    try {
-      if (fs.statSync(p).isDirectory()) return p;
-    } catch {
-      /* 下一个受信根 */
+    for (const rel of SIDECAR_CRATE_DIRS) {
+      const p = path.join(r, rel);
+      try {
+        if (fs.statSync(p).isDirectory()) return p;
+      } catch {
+        /* 下一个候选 */
+      }
     }
   }
   return null;
@@ -900,7 +907,7 @@ function readManifestSourceHash(dir: string): string | null {
 }
 
 /**
- * 开发态：磁盘存在 sidecar-rs/ 且已发布产物的 sourceHash 与 crate 当前指纹不一致时需重编。
+ * 开发态：磁盘存在侧车 crate 且已发布产物的 sourceHash 与 crate 当前指纹不一致时需重编。
  * 无源码（打包运行）、指纹算不出、尚无产物时返回 false，交给原有「缺失→编译」路径——
  * 判不出就不算过期，宁可用旧产物，也不要每次启动都去跑一遍构建。
  */

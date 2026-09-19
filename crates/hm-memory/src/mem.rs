@@ -177,7 +177,10 @@ mod tests {
     fn read_ascii_stops_at_nul() {
         let mut mem = FakeMem::new();
         mem.put_cstr(0x2000, "mono_get_root_domain");
-        assert_eq!(mem.read_ascii(0x2000).as_deref(), Some("mono_get_root_domain"));
+        assert_eq!(
+            mem.read_ascii(0x2000).as_deref(),
+            Some("mono_get_root_domain")
+        );
         assert_eq!(mem.read_ascii(0x9999), None);
         assert_eq!(mem.read_ascii_nonempty(0x2000 + 20), None);
     }

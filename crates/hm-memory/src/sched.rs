@@ -62,7 +62,14 @@ impl Scheduler {
         }
     }
 
-    pub fn note_full(&mut self, now: u64, attached: bool, has_critical: bool, hot: bool, suspect: bool) {
+    pub fn note_full(
+        &mut self,
+        now: u64,
+        attached: bool,
+        has_critical: bool,
+        hot: bool,
+        suspect: bool,
+    ) {
         self.full_due_at = now + full_interval_ms(attached, has_critical, hot, suspect);
     }
 
@@ -207,8 +214,18 @@ mod tests {
             present: true,
             pid: Some(1),
             hwnd: Some("0x1".into()),
-            frame: Some(Rect { x, y: 0, w: 100, h: 100 }),
-            client: Some(Rect { x, y: 0, w: 100, h: 100 }),
+            frame: Some(Rect {
+                x,
+                y: 0,
+                w: 100,
+                h: 100,
+            }),
+            client: Some(Rect {
+                x,
+                y: 0,
+                w: 100,
+                h: 100,
+            }),
             monitor: None,
             dpi: Some(96),
             foreground: Some(fg),
@@ -221,13 +238,31 @@ mod tests {
     #[test]
     fn window_frames_only_on_change_at_150ms() {
         let mut s = Scheduler::new(1000);
-        assert_eq!(s.plan(1000, true), Plan { full: true, window: true });
+        assert_eq!(
+            s.plan(1000, true),
+            Plan {
+                full: true,
+                window: true
+            }
+        );
         // 首帧总是变化（没有基线）
         assert!(s.note_window(1000, &win(0, true)));
         s.note_full(1000, true, true, false, false);
         // 150 ms 之内不采样
-        assert_eq!(s.plan(1100, true), Plan { full: false, window: false });
-        assert_eq!(s.plan(1150, true), Plan { full: false, window: true });
+        assert_eq!(
+            s.plan(1100, true),
+            Plan {
+                full: false,
+                window: false
+            }
+        );
+        assert_eq!(
+            s.plan(1150, true),
+            Plan {
+                full: false,
+                window: true
+            }
+        );
         // 同样的窗口不发帧
         assert!(!s.note_window(1150, &win(0, true)));
         // 位置变了才发
@@ -235,10 +270,28 @@ mod tests {
         // 失焦也算变化
         assert!(s.note_window(1450, &win(20, false)));
         // 完整帧仍按 1 s（有关键数据）：1900 ms 时只有窗口采样到期
-        assert_eq!(s.plan(1900, true), Plan { full: false, window: true });
-        assert_eq!(s.plan(2000, true), Plan { full: true, window: true });
+        assert_eq!(
+            s.plan(1900, true),
+            Plan {
+                full: false,
+                window: true
+            }
+        );
+        assert_eq!(
+            s.plan(2000, true),
+            Plan {
+                full: true,
+                window: true
+            }
+        );
         // 未附着时不采窗口
-        assert_eq!(s.plan(9999, false), Plan { full: true, window: false });
+        assert_eq!(
+            s.plan(9999, false),
+            Plan {
+                full: true,
+                window: false
+            }
+        );
     }
 
     #[test]

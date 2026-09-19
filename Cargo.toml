@@ -11,9 +11,6 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# sidecar-rs 尚未迁入 crates/hm-memory（见下一提交）；在那之前把它排除在工作区外，
-# 否则 `cargo build --manifest-path sidecar-rs/Cargo.toml` 会报「包不在工作区成员里」。
-exclude = ["sidecar-rs"]
 
 [workspace.package]
 version = "0.9.0"

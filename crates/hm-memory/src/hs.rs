@@ -76,7 +76,9 @@ pub struct DraftDecks {
 
 impl DraftDecks {
     pub fn is_hit(&self) -> bool {
-        self.draft.is_some() || self.underground_draft.is_some() || self.underground_redraft.is_some()
+        self.draft.is_some()
+            || self.underground_draft.is_some()
+            || self.underground_redraft.is_some()
     }
 }
 
@@ -147,10 +149,12 @@ impl<'a, M: Mem> Reader<'a, M> {
         let Some(net_cache) = self.classes.get("NetCache") else {
             return (None, None);
         };
-        let Some(nc_inst) = mono::read_static_ptr(self.mem, &net_cache, &self.off, "s_instance") else {
+        let Some(nc_inst) = mono::read_static_ptr(self.mem, &net_cache, &self.off, "s_instance")
+        else {
             return (None, None);
         };
-        let Some(map_obj) = mono::read_instance_ptr_nz(self.mem, nc_inst, &net_cache, "m_netCache") else {
+        let Some(map_obj) = mono::read_instance_ptr_nz(self.mem, nc_inst, &net_cache, "m_netCache")
+        else {
             return (None, None);
         };
         // 字典对象：用其 vtable 找类型，再找 _entries / entries 字段
@@ -190,12 +194,16 @@ impl<'a, M: Mem> Reader<'a, M> {
         for stride in [0x18u64, 0x20, 0x28] {
             for i in 0..count as u64 {
                 let entry = data_start + i * stride;
-                let Some(hash) = self.mem.read_i32(entry) else { continue };
+                let Some(hash) = self.mem.read_i32(entry) else {
+                    continue;
+                };
                 if hash < 0 {
                     continue; // 空槽
                 }
                 for val_off in [0x10u64, 0x18] {
-                    let Some(val) = self.mem.read_ptr_nz(entry + val_off) else { continue };
+                    let Some(val) = self.mem.read_ptr_nz(entry + val_off) else {
+                        continue;
+                    };
                     let Some(tname) = mono::type_name_of_object(self.mem, val, &self.off) else {
                         continue;
                     };
@@ -270,9 +278,15 @@ impl<'a, M: Mem> Reader<'a, M> {
     }
 
     fn read_medal_format(&self, fmt_obj: u64, out: &mut RankMedal) {
-        let Some(vt) = self.mem.read_ptr_nz(fmt_obj) else { return };
-        let Some(klass) = self.mem.read_ptr_nz(vt) else { return };
-        let Some(ci) = self.classes.build(self.mem, klass, &self.off) else { return };
+        let Some(vt) = self.mem.read_ptr_nz(fmt_obj) else {
+            return;
+        };
+        let Some(klass) = self.mem.read_ptr_nz(vt) else {
+            return;
+        };
+        let Some(ci) = self.classes.build(self.mem, klass, &self.off) else {
+            return;
+        };
         if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "LeagueId") {
             out.league = Some(v);
         } else if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "League") {
@@ -289,14 +303,11 @@ impl<'a, M: Mem> Reader<'a, M> {
     }
 
     fn read_bg_rating(&self, obj: u64) -> Option<i32> {
-        let ci = self
-            .classes
-            .get("NetCacheBaconRatingInfo")
-            .or_else(|| {
-                let vt = self.mem.read_ptr_nz(obj)?;
-                let klass = self.mem.read_ptr_nz(vt)?;
-                self.classes.build(self.mem, klass, &self.off)
-            })?;
+        let ci = self.classes.get("NetCacheBaconRatingInfo").or_else(|| {
+            let vt = self.mem.read_ptr_nz(obj)?;
+            let klass = self.mem.read_ptr_nz(vt)?;
+            self.classes.build(self.mem, klass, &self.off)
+        })?;
         for n in ["Rating", "m_rating", "BaconRating"] {
             if let Some(v) = mono::read_instance_i32(self.mem, obj, &ci, n) {
                 return Some(v);
@@ -376,7 +387,12 @@ impl<'a, M: Mem> Reader<'a, M> {
         &self,
         obj: u64,
         ci: &mono::ClassInfo,
-    ) -> (Option<Vec<String>>, Option<Vec<Vec<String>>>, i32, Option<String>) {
+    ) -> (
+        Option<Vec<String>>,
+        Option<Vec<Vec<String>>>,
+        i32,
+        Option<String>,
+    ) {
         let mut list_size = -1;
         let mut err = Some("noList".to_string());
         // 不含 m_chosenCards：选完后那是已选牌，不是当前三选一
@@ -387,34 +403,46 @@ impl<'a, M: Mem> Reader<'a, M> {
             "Choices",
             "<m_choices>k__BackingField",
         ] {
-            let Some(list) = mono::read_instance_ptr_nz(self.mem, obj, ci, fname) else { continue };
+            let Some(list) = mono::read_instance_ptr_nz(self.mem, obj, ci, fname) else {
+                continue;
+            };
             let bundle = self.read_choice_bundle(list);
             list_size = bundle.size;
             if let Some((choices, packages)) = bundle.ok {
                 return (Some(choices), Some(packages), list_size, None);
             }
-            err = Some(format!("{fname}:{}", bundle.err.as_deref().unwrap_or("fail")));
+            err = Some(format!(
+                "{fname}:{}",
+                bundle.err.as_deref().unwrap_or("fail")
+            ));
         }
         // 兜底：扫所有实例字段，找形状对得上的列表
         for f in &ci.fields {
             if f.is_static {
                 continue;
             }
-            let Some(list) = self.mem.read_ptr_nz(obj.wrapping_add(f.offset as u64)) else { continue };
+            let Some(list) = self.mem.read_ptr_nz(obj.wrapping_add(f.offset as u64)) else {
+                continue;
+            };
             let bundle = self.read_choice_bundle(list);
             if let Some((choices, packages)) = bundle.ok {
                 return (Some(choices), Some(packages), bundle.size, None);
             }
             if bundle.size == 3 {
                 list_size = bundle.size;
-                err = Some(format!("{}:{}", f.name, bundle.err.as_deref().unwrap_or("fail")));
+                err = Some(format!(
+                    "{}:{}",
+                    f.name,
+                    bundle.err.as_deref().unwrap_or("fail")
+                ));
             }
         }
         (None, None, list_size, err)
     }
 
     fn read_choice_bundle(&self, list_obj: u64) -> ChoiceBundle {
-        let Some(c) = mono::list_contents(self.mem, self.classes, list_obj, &self.off, 0, 16) else {
+        let Some(c) = mono::list_contents(self.mem, self.classes, list_obj, &self.off, 0, 16)
+        else {
             return ChoiceBundle::fail(0, "badList");
         };
         if c.size != 3 {
@@ -453,7 +481,9 @@ impl<'a, M: Mem> Reader<'a, M> {
             "PackageCardIds",
             "<PackageCardIds>k__BackingField",
         ] {
-            let Some(list) = mono::read_instance_ptr_nz(self.mem, choice, &ci, fname) else { continue };
+            let Some(list) = mono::read_instance_ptr_nz(self.mem, choice, &ci, fname) else {
+                continue;
+            };
             if let Some(ids) = self.read_card_id_list_flexible(list, 1, 12) {
                 return Some(ids);
             }
@@ -464,14 +494,20 @@ impl<'a, M: Mem> Reader<'a, M> {
     /// Firestone ReadPackageCardOptions：
     /// m_packageCardsPopup.m_relatedCardsTray.m_relatedCardList.m_list[*].m_CardId。
     /// 弹层未开（按钮未 enable）则不读，避免陈旧列表。
-    fn read_package_popup(&self, display: u64, display_ci: &mono::ClassInfo) -> Option<Vec<String>> {
-        let popup = mono::read_instance_ptr_nz(self.mem, display, display_ci, "m_packageCardsPopup")?;
+    fn read_package_popup(
+        &self,
+        display: u64,
+        display_ci: &mono::ClassInfo,
+    ) -> Option<Vec<String>> {
+        let popup =
+            mono::read_instance_ptr_nz(self.mem, display, display_ci, "m_packageCardsPopup")?;
         let popup_ci = self.classes.class_of(self.mem, popup, &self.off)?;
         if let Some(btn) =
             mono::read_instance_ptr_nz(self.mem, popup, &popup_ci, "m_chooseButtonVisualController")
         {
             if let Some(btn_ci) = self.classes.class_of(self.mem, btn, &self.off) {
-                if mono::read_instance_i32(self.mem, btn, &btn_ci, "m_enabledInternally") == Some(0) {
+                if mono::read_instance_i32(self.mem, btn, &btn_ci, "m_enabledInternally") == Some(0)
+                {
                     return None;
                 }
             }
@@ -568,7 +604,8 @@ impl<'a, M: Mem> Reader<'a, M> {
     ) -> Option<Vec<DeckSlot>> {
         let deck = mono::read_instance_ptr_nz(self.mem, manager, manager_ci, deck_field)?;
         let deck_ci = self.classes.class_of(self.mem, deck, &self.off)?;
-        let Some(slots_list) = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "m_slots") else {
+        let Some(slots_list) = mono::read_instance_ptr_nz(self.mem, deck, &deck_ci, "m_slots")
+        else {
             return Some(Vec::new());
         };
         // 完整构筑 30 张；槽位按牌种计通常 ≤30，放宽到 40 防地下/异常
@@ -578,8 +615,12 @@ impl<'a, M: Mem> Reader<'a, M> {
         }
         let mut acc = Vec::with_capacity(c.size as usize);
         for i in 0..c.size as u64 {
-            let Some(item) = self.mem.read_ptr_nz(c.items + i * PTR_SIZE) else { continue };
-            let Some(id) = self.card_id_from_object(item, 0, &mut HashSet::new()) else { continue };
+            let Some(item) = self.mem.read_ptr_nz(c.items + i * PTR_SIZE) else {
+                continue;
+            };
+            let Some(id) = self.card_id_from_object(item, 0, &mut HashSet::new()) else {
+                continue;
+            };
             if is_hero_power_id(&id) {
                 continue;
             }
@@ -600,8 +641,12 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     pub fn read_hover(&self) -> Option<String> {
         for class_name in ["InputManager", "GameState", "InputMgr"] {
-            let Some(ci) = self.classes.get(class_name) else { continue };
-            let Some(inst) = self.singleton(class_name) else { continue };
+            let Some(ci) = self.classes.get(class_name) else {
+                continue;
+            };
+            let Some(inst) = self.singleton(class_name) else {
+                continue;
+            };
             for field in [
                 "m_mousedOverCard",
                 "m_mousedOverEntity",
@@ -611,7 +656,9 @@ impl<'a, M: Mem> Reader<'a, M> {
                 "HoveredCard",
                 "<MousedOverCard>k__BackingField",
             ] {
-                let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else { continue };
+                let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
+                    continue;
+                };
                 if let Some(id) = self.card_id_from_object(obj, 0, &mut HashSet::new()) {
                     return Some(id);
                 }
@@ -622,10 +669,16 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     pub fn read_shop(&self) -> Option<Vec<String>> {
         for class_name in ["BaconBoard", "MinionShop", "TavernMinionBoard", "ShopBoard"] {
-            let Some(ci) = self.classes.get(class_name) else { continue };
-            let Some(inst) = self.singleton(class_name) else { continue };
+            let Some(ci) = self.classes.get(class_name) else {
+                continue;
+            };
+            let Some(inst) = self.singleton(class_name) else {
+                continue;
+            };
             for field in ["m_minions", "m_cards", "m_shopMinions", "m_board"] {
-                let Some(list) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else { continue };
+                let Some(list) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
+                    continue;
+                };
                 if let Some(ids) = self.read_card_id_list_flexible(list, 1, 7) {
                     return Some(ids);
                 }
@@ -646,8 +699,11 @@ impl<'a, M: Mem> Reader<'a, M> {
             "<AvailableRaces>k__BackingField",
             "m_AvailableRaces",
         ] {
-            let Some(list) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else { continue };
-            if let Some(races) = mono::read_int_list(self.mem, self.classes, list, &self.off, 2, 8) {
+            let Some(list) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
+                continue;
+            };
+            if let Some(races) = mono::read_int_list(self.mem, self.classes, list, &self.off, 2, 8)
+            {
                 return Some(races);
             }
         }
@@ -657,7 +713,12 @@ impl<'a, M: Mem> Reader<'a, M> {
     /* ---------------- cardId 探针 ---------------- */
 
     /// HearthMirror 经典路径：choice.m_actor.m_entityDef.m_cardId；深度 ≤3，带预算与 visited。
-    fn card_id_from_object(&self, obj: u64, depth: i32, visited: &mut HashSet<u64>) -> Option<String> {
+    fn card_id_from_object(
+        &self,
+        obj: u64,
+        depth: i32,
+        visited: &mut HashSet<u64>,
+    ) -> Option<String> {
         if obj == 0 || depth > 3 {
             return None;
         }
@@ -718,7 +779,9 @@ impl<'a, M: Mem> Reader<'a, M> {
             if f.is_static {
                 continue;
             }
-            let Some(child) = self.mem.read_ptr_nz(obj.wrapping_add(f.offset as u64)) else { continue };
+            let Some(child) = self.mem.read_ptr_nz(obj.wrapping_add(f.offset as u64)) else {
+                continue;
+            };
             if let Some(s) = mono::read_mono_string(self.mem, child) {
                 if looks_like_card_id(&s) {
                     return Some(s);
@@ -738,7 +801,9 @@ impl<'a, M: Mem> Reader<'a, M> {
             return None;
         }
         for fname in CARD_ID_FIELD_NAMES {
-            let Some(str_ptr) = mono::read_instance_ptr_nz(self.mem, obj, ci, fname) else { continue };
+            let Some(str_ptr) = mono::read_instance_ptr_nz(self.mem, obj, ci, fname) else {
+                continue;
+            };
             if let Some(s) = mono::read_mono_string(self.mem, str_ptr) {
                 if looks_like_card_id(&s) {
                     return Some(s);
@@ -783,7 +848,11 @@ pub fn build_arena_draft(choices: &ArenaChoices, decks: &DraftDecks) -> Option<A
     if let Some(c) = choices.choices.as_ref().filter(|c| c.len() == 3) {
         out.choices = Some(c.clone());
         // 礼包全空时整键省略（v1 HasAnyPackage）
-        if let Some(p) = choices.packages.as_ref().filter(|p| p.iter().any(|x| !x.is_empty())) {
+        if let Some(p) = choices
+            .packages
+            .as_ref()
+            .filter(|p| p.iter().any(|x| !x.is_empty()))
+        {
             out.packages = Some(p.clone());
         }
     }
@@ -794,7 +863,10 @@ pub fn build_arena_draft(choices: &ArenaChoices, decks: &DraftDecks) -> Option<A
     if got_decks {
         out.decks = Some(ArenaDecks {
             draft: decks.draft.clone().map(|slots| DeckSlots { slots }),
-            underground_draft: decks.underground_draft.clone().map(|slots| DeckSlots { slots }),
+            underground_draft: decks
+                .underground_draft
+                .clone()
+                .map(|slots| DeckSlots { slots }),
             underground_redraft: decks
                 .underground_redraft
                 .clone()
@@ -828,7 +900,11 @@ mod tests {
         }
 
         /// 注册一个带 s_instance 静态字段的单例类，返回 (实例地址, vtable)。
-        fn singleton_class(&mut self, name: &'static str, mut fields: Vec<FieldSpec>) -> (u64, u64) {
+        fn singleton_class(
+            &mut self,
+            name: &'static str,
+            mut fields: Vec<FieldSpec>,
+        ) -> (u64, u64) {
             fields.insert(
                 0,
                 FieldSpec {
@@ -859,9 +935,10 @@ mod tests {
                 image + (OFF.image_class_cache + OFF.hash_table_size) as u64,
                 self.klasses.len() as i32,
             );
-            self.heap
-                .mem
-                .put_u64(image + (OFF.image_class_cache + OFF.hash_table_table) as u64, table);
+            self.heap.mem.put_u64(
+                image + (OFF.image_class_cache + OFF.hash_table_table) as u64,
+                table,
+            );
             mono::load_classes(&self.heap.mem, image, &OFF)
         }
     }
@@ -884,13 +961,20 @@ mod tests {
         let mut g = Game::new();
         let (inst, _) = g.singleton_class(
             "SceneMgr",
-            vec![FieldSpec { name: "m_mode", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_mode",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         g.heap.mem.put_i32(inst + 0x20, SCENE_DRAFT);
         let classes = g.classes();
         let r = Reader::new(&g.heap.mem, &classes, OFF);
         assert_eq!(r.read_scene(), Some(SCENE_DRAFT));
-        assert!(r.scene_note().expect("note").starts_with("SceneMgr fields="));
+        assert!(r
+            .scene_note()
+            .expect("note")
+            .starts_with("SceneMgr fields="));
     }
 
     #[test]
@@ -898,15 +982,31 @@ mod tests {
         let mut g = Game::new();
         let (nc_inst, _) = g.singleton_class(
             "NetCache",
-            vec![FieldSpec { name: "m_netCache", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_netCache",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         // 段位对象：NetCacheMedalInfo{Standard,Wild} → MedalFormat{LeagueId,StarLevel,LegendRank}
         let (_, fmt_vt) = g.plain_class(
             "MedalFormat",
             vec![
-                FieldSpec { name: "LeagueId", offset: 0x10, is_static: false },
-                FieldSpec { name: "StarLevel", offset: 0x14, is_static: false },
-                FieldSpec { name: "LegendRank", offset: 0x18, is_static: false },
+                FieldSpec {
+                    name: "LeagueId",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "StarLevel",
+                    offset: 0x14,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "LegendRank",
+                    offset: 0x18,
+                    is_static: false,
+                },
             ],
         );
         let std_fmt = g.heap.object(fmt_vt, 0x40);
@@ -920,8 +1020,16 @@ mod tests {
         let (_, medal_vt) = g.plain_class(
             "NetCacheMedalInfo",
             vec![
-                FieldSpec { name: "Standard", offset: 0x10, is_static: false },
-                FieldSpec { name: "Wild", offset: 0x18, is_static: false },
+                FieldSpec {
+                    name: "Standard",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "Wild",
+                    offset: 0x18,
+                    is_static: false,
+                },
             ],
         );
         let medal = g.heap.object(medal_vt, 0x40);
@@ -930,7 +1038,11 @@ mod tests {
 
         let (_, bacon_vt) = g.plain_class(
             "NetCacheBaconRatingInfo",
-            vec![FieldSpec { name: "Rating", offset: 0x10, is_static: false }],
+            vec![FieldSpec {
+                name: "Rating",
+                offset: 0x10,
+                is_static: false,
+            }],
         );
         let bacon = g.heap.object(bacon_vt, 0x40);
         g.heap.mem.put_i32(bacon + 0x10, 4500);
@@ -945,7 +1057,11 @@ mod tests {
         g.heap.mem.put_u64(data + 0x18 + 0x10, bacon);
         let (_, map_vt) = g.plain_class(
             "Dictionary`2",
-            vec![FieldSpec { name: "_entries", offset: 0x18, is_static: false }],
+            vec![FieldSpec {
+                name: "_entries",
+                offset: 0x18,
+                is_static: false,
+            }],
         );
         let map = g.heap.object(map_vt, 0x40);
         g.heap.mem.put_u64(map + 0x18, entries);
@@ -975,8 +1091,16 @@ mod tests {
         let (_, choice_vt) = g.plain_class(
             "DraftChoice",
             vec![
-                FieldSpec { name: "m_cardId", offset: 0x10, is_static: false },
-                FieldSpec { name: "m_packageCardIds", offset: 0x18, is_static: false },
+                FieldSpec {
+                    name: "m_cardId",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "m_packageCardIds",
+                    offset: 0x18,
+                    is_static: false,
+                },
             ],
         );
         let c1 = card_object(&mut g, choice_vt, "CS2_029");
@@ -990,7 +1114,11 @@ mod tests {
 
         let (display_inst, _) = g.singleton_class(
             "DraftDisplay",
-            vec![FieldSpec { name: "m_choices", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_choices",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         g.heap.mem.put_u64(display_inst + 0x20, choices_list);
 
@@ -998,8 +1126,16 @@ mod tests {
         let (_, slot_vt) = g.plain_class(
             "DeckSlot",
             vec![
-                FieldSpec { name: "m_cardId", offset: 0x10, is_static: false },
-                FieldSpec { name: "m_count", offset: 0x18, is_static: false },
+                FieldSpec {
+                    name: "m_cardId",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "m_count",
+                    offset: 0x18,
+                    is_static: false,
+                },
             ],
         );
         let s1 = card_object(&mut g, slot_vt, "CS2_029");
@@ -1009,15 +1145,27 @@ mod tests {
         let slots_list = g.heap.list(&[s1, s2]);
         let (_, deck_vt) = g.plain_class(
             "DraftDeck",
-            vec![FieldSpec { name: "m_slots", offset: 0x10, is_static: false }],
+            vec![FieldSpec {
+                name: "m_slots",
+                offset: 0x10,
+                is_static: false,
+            }],
         );
         let deck = g.heap.object(deck_vt, 0x40);
         g.heap.mem.put_u64(deck + 0x10, slots_list);
         let (mgr_inst, _) = g.singleton_class(
             "DraftManager",
             vec![
-                FieldSpec { name: "m_undergroundActive", offset: 0x20, is_static: false },
-                FieldSpec { name: "m_draftDeck", offset: 0x28, is_static: false },
+                FieldSpec {
+                    name: "m_undergroundActive",
+                    offset: 0x20,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "m_draftDeck",
+                    offset: 0x28,
+                    is_static: false,
+                },
             ],
         );
         g.heap.mem.put_i32(mgr_inst + 0x20, 1);
@@ -1056,7 +1204,14 @@ mod tests {
     #[test]
     fn arena_miss_reports_absent_classes() {
         let mut g = Game::new();
-        g.singleton_class("SceneMgr", vec![FieldSpec { name: "m_mode", offset: 0x20, is_static: false }]);
+        g.singleton_class(
+            "SceneMgr",
+            vec![FieldSpec {
+                name: "m_mode",
+                offset: 0x20,
+                is_static: false,
+            }],
+        );
         let classes = g.classes();
         let r = Reader::new(&g.heap.mem, &classes, OFF);
         let choices = r.read_arena_choices();
@@ -1078,12 +1233,20 @@ mod tests {
         let mut g = Game::new();
         let (_, card_vt) = g.plain_class(
             "Card",
-            vec![FieldSpec { name: "m_cardId", offset: 0x10, is_static: false }],
+            vec![FieldSpec {
+                name: "m_cardId",
+                offset: 0x10,
+                is_static: false,
+            }],
         );
         let hovered = card_object(&mut g, card_vt, "CS2_029");
         let (input_inst, _) = g.singleton_class(
             "InputManager",
-            vec![FieldSpec { name: "m_mousedOverCard", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_mousedOverCard",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         g.heap.mem.put_u64(input_inst + 0x20, hovered);
 
@@ -1092,14 +1255,22 @@ mod tests {
         let shop_list = g.heap.list(&[m1, m2]);
         let (bacon_inst, _) = g.singleton_class(
             "BaconBoard",
-            vec![FieldSpec { name: "m_minions", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_minions",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         g.heap.mem.put_u64(bacon_inst + 0x20, shop_list);
 
         let races = g.heap.int_list(&[20, 14, 15]);
         let (gs_inst, _) = g.singleton_class(
             "GameState",
-            vec![FieldSpec { name: "m_availableRaces", offset: 0x20, is_static: false }],
+            vec![FieldSpec {
+                name: "m_availableRaces",
+                offset: 0x20,
+                is_static: false,
+            }],
         );
         g.heap.mem.put_u64(gs_inst + 0x20, races);
 
@@ -1120,7 +1291,11 @@ mod tests {
         let mut g = Game::new();
         let (_, vt) = g.plain_class(
             "Chain",
-            vec![FieldSpec { name: "m_next", offset: 0x10, is_static: false }],
+            vec![FieldSpec {
+                name: "m_next",
+                offset: 0x10,
+                is_static: false,
+            }],
         );
         let a = g.heap.object(vt, 0x40);
         let b = g.heap.object(vt, 0x40);
@@ -1133,7 +1308,10 @@ mod tests {
         let second = Reader::with_budget(&g.heap.mem, &classes, OFF, first.budget());
         assert_eq!(second.probe_budget.get(), PROBE_BUDGET_PER_CAPTURE - spent);
         assert_eq!(second.card_id_from_object(a, 0, &mut HashSet::new()), None);
-        assert!(first.probe_budget.get() < PROBE_BUDGET_PER_CAPTURE - spent, "两个 Reader 共用同一份预算");
+        assert!(
+            first.probe_budget.get() < PROBE_BUDGET_PER_CAPTURE - spent,
+            "两个 Reader 共用同一份预算"
+        );
     }
 
     #[test]
@@ -1142,7 +1320,11 @@ mod tests {
         // 自引用对象图：没有 visited + 预算就会无限递归
         let (_, vt) = g.plain_class(
             "Looper",
-            vec![FieldSpec { name: "m_self", offset: 0x10, is_static: false }],
+            vec![FieldSpec {
+                name: "m_self",
+                offset: 0x10,
+                is_static: false,
+            }],
         );
         let obj = g.heap.object(vt, 0x40);
         g.heap.mem.put_u64(obj + 0x10, obj);

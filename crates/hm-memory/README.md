@@ -9,7 +9,8 @@ HearthMate 的只读内存侧车。独立进程运行，stdout 逐行输出 JSON
 `x86_64-w64-mingw32-objdump -p HmReader.exe` 里只有 kernel32 / psapi / user32 / dwmapi /
 version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `CreateRemoteThread`。
 
-本目录取代了原 `sidecar/HmReader.cs`（C#，2026-09-19 删除）。算法沿用
+本目录取代了原 `sidecar/HmReader.cs`（C#，2026-09-19 删除），并于同日由仓库根的
+`sidecar-rs/` 迁入 Cargo 工作区（`crates/hm-memory`，保留 bin 名 `HmReader`）。算法沿用
 [unityspy](https://github.com/hackf5/unityspy)（MIT）的 AssemblyImageFactory / MonoLibraryOffsets，
 竞技场部分对齐 Firestone 的 `ArenaInfoReader`。
 
@@ -42,9 +43,9 @@ node scripts/build-sidecar.mjs --out-dir build/sidecar-dist
 rustup target add x86_64-pc-windows-gnu
 node scripts/build-sidecar.mjs --out-dir build/sidecar-dist
 
-# 仅编译 / 仅跑用例
-cargo build --release --target x86_64-pc-windows-gnu
-cargo test
+# 仅编译 / 仅跑用例（工作区成员，加 -p 免得把 hm-app 一起编）
+cargo build -p hm-memory --release --target x86_64-pc-windows-gnu
+cargo test -p hm-memory
 ```
 
 `scripts/build-sidecar.mjs` 发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`

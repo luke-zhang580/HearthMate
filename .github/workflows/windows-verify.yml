@@ -50,12 +50,12 @@ jobs:
       - run: npm audit --omit=dev
       - run: npm test
       - run: npm run build
-      # Rust 侧车（sidecar-rs/）：msvc 目标与产物清单只有 Windows 能按发布口径验（REVIEW §8）。
+      # Rust 侧车（crates/hm-memory/）：msvc 目标与产物清单只有 Windows 能按发布口径验（REVIEW §8）。
       # windows runner 自带 rustup，target add 幂等。
       - name: Add Rust Windows target
         run: rustup target add x86_64-pc-windows-msvc
       - name: Sidecar unit tests
-        run: cargo test --manifest-path sidecar-rs/Cargo.toml
+        run: cargo test -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
 
   package:
