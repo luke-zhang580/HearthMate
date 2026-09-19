@@ -4,7 +4,13 @@
  * Tracker 持有 cs / bg 两块，不再把字段摊在类上。
  */
 import type { PowerEvent } from './hs/powerLog';
-import type { BgBoardCardVM, BgSimResultVM, GameVM, MatchTimelinePlay } from './types';
+import type {
+  BgBoardCardVM,
+  BgSimResultVM,
+  BgSimUnknownInput,
+  GameVM,
+  MatchTimelinePlay,
+} from './types';
 import type {
   BgBoardSnap,
   BgHeroEntry,
@@ -253,6 +259,8 @@ export interface BgSession {
    * + 超级风怒，basic 引擎不懂异常、pro 引擎无该字段，两边都不能出结果。
    */
   bgSimUnsupportedReason: 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | undefined;
+  /** B4：本次模拟吃到引擎默认值的未知输入；与 bgSimResult 同批产生 */
+  bgSimUnknownInputs: BgSimUnknownInput[];
   /** 本局真出现过噩梦礼品实体/附魔（B2：判定只看实体存在性，不再按 build 号开窗） */
   bgDarkGiftSeen: boolean;
   bgSimTiers: { mine: number; opp: number } | null;
@@ -282,6 +290,21 @@ export interface BgSession {
   bgHeroPowerByPid: Map<number, { cardId: string; entityId: number; exhausted?: boolean }>;
   /** 任务奖励实体（BATTLEGROUND_QUEST_REWARD 进 PLAY）；按 eid 键便于离场清理（D5） */
   bgQuestRewardEids: Map<number, { pid: number; cardId: string }>;
+  /**
+   * B5：我方出牌流水推导的引擎全局计数（BgsPlayerGlobalInfo 子集）。
+   * 只记我方——对手的招募阶段日志不可见，对手侧一律留 0 并在 VM 里标注为未知。
+   * turn 字段是「本回合」类计数的归属回合，回合推进时惰性清零。
+   */
+  bgGlobalCounts: {
+    goldenPlayed: number;
+    piratesPlayed: number;
+    beastsPlayed: number;
+    tavernSpellsGame: number;
+    turn: number;
+    cardsPlayedTurn: number;
+    elementalsPlayedTurn: number;
+    tavernSpellsTurn: number;
+  };
 }
 
 export function emptyConstructedSession(): ConstructedSession {
@@ -485,6 +508,7 @@ export function emptyBgSession(): BgSession {
     bgSimResult: null,
     bgDuoDataReady: false,
     bgSimUnsupportedReason: undefined,
+    bgSimUnknownInputs: [],
     bgDarkGiftSeen: false,
     bgSimTiers: null,
     bgAnomalyCardId: null,
@@ -503,6 +527,16 @@ export function emptyBgSession(): BgSession {
     bgShop: new Map(),
     bgHeroPowerByPid: new Map(),
     bgQuestRewardEids: new Map(),
+    bgGlobalCounts: {
+      goldenPlayed: 0,
+      piratesPlayed: 0,
+      beastsPlayed: 0,
+      tavernSpellsGame: 0,
+      turn: 0,
+      cardsPlayedTurn: 0,
+      elementalsPlayedTurn: 0,
+      tavernSpellsTurn: 0,
+    },
   };
 }
 

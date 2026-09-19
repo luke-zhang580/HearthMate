@@ -9,6 +9,7 @@ import { CardsDb } from '../cards';
 import { defaultSettings } from '../settings';
 import { Tracker } from '../tracker';
 import { setBgEngineCardIds } from '../bgEngineCards';
+import { simMinionToBoardEntity } from '../bgSimPro';
 import { bgGameHeader, fullEntity, G, P } from './fixtures/powerLog';
 import { cardsDb } from './fixtures/cards';
 
@@ -260,4 +261,78 @@ test('B10：trinketsUnknown 只在对手侧确实有看不见的饰品时才为�
   } finally {
     setBgEngineCardIds(null);
   }
+});
+
+test('B4：被引擎默认值顶替的输入进 VM 警告表', () => {
+  // 对手等级 / 生命 / 英雄齐全 → 只剩结构性未知（对手出牌计数不可见）
+  const full = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  full.feedPower([...bgHead(), ...combatRound(5)], false);
+  assert.deepEqual(full.bgVM()!.simUnknownInputs, ['oppGlobalInfo']);
+
+  // 对手英雄只有 Player 占位（无 cardId / 无生命 / 无等级）：三项默认值全部上屏
+  const blind = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  blind.feedPower(
+    [
+      ...bgGameHeader(),
+      ...fullEntity(10, 'TB_BaconShop_HERO_01', 'PLAY', 1, 'HERO', { HEALTH: 40 }),
+      G('GameType=GT_BATTLEGROUNDS'),
+      G('PlayerID=1, PlayerName=Me#123'),
+      P('TAG_CHANGE Entity=2 tag=PLAYER_TECH_LEVEL value=3 '),
+      ...combatRound(5),
+    ],
+    false,
+  );
+  const warn = blind.bgVM()!.simUnknownInputs ?? [];
+  assert.ok(blind.bgVM()!.simResult, '前置：确实出了结果，警告才有意义');
+  for (const key of ['oppTier', 'oppHealth', 'oppHero']) {
+    assert.ok(warn.includes(key as never), `未知的 ${key} 必须上屏`);
+  }
+  assert.equal(warn.includes('myHealth' as never), false, '我方生命已知不得误报');
+});
+
+test('B5：我方出牌流水推导 globalInfo；对手侧不猜', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(30, 'BG_ELEM', 'PLAY', 1, 'MINION'),
+      ...fullEntity(31, 'BG_MY_A', 'PLAY', 1, 'MINION'),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const mine = tracker.bgOps.bgSimExtrasFor(1, true);
+  assert.equal(mine?.globalInfo?.ElementalsPlayedThisTurn, 1, '元素入场计入本回合');
+  assert.equal(mine?.globalInfo?.BeastsSummonedThisGame, 1, 'BG_MY_A 是野兽');
+  assert.equal(
+    tracker.bgOps.bgSimExtrasFor(2, false)?.globalInfo,
+    undefined,
+    '对手招募阶段不可见，不得编计数',
+  );
+});
+
+test('B5：附魔的 TAG_SCRIPT_DATA_NUM_1 与 cardId 逐下标对齐后进引擎', () => {
+  const tracker = new Tracker(makeBgDb(), () => defaultSettings('zh-CN'));
+  tracker.feedPower(
+    [
+      ...bgHead(),
+      ...fullEntity(20, 'BG_MY_A', 'PLAY', 1, 'MINION', { ATK: 5, HEALTH: 4 }),
+      ...fullEntity(80, 'E80', 'PLAY', 1, 'ENCHANTMENT'),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=ATTACHED value=20',
+      ),
+      P(
+        'TAG_CHANGE Entity=[entityName=附魔80 id=80 zone=PLAY zonePos=0 cardId=E80 player=1] tag=TAG_SCRIPT_DATA_NUM_1 value=7',
+      ),
+      P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+    ],
+    false,
+  );
+  const card = tracker.bgOps.makeBgBoardCard(20, 'BG_MY_A', '我方随从A', 1);
+  assert.deepEqual(card.enchantCardIds, ['E80']);
+  assert.deepEqual(card.enchantScriptNums, [7], '数值必须跟着附魔一起进盘面卡');
+  const sim = tracker.bgOps.cardToSim(card);
+  assert.deepEqual(sim.enchantScriptNums, [7]);
+  const entity = simMinionToBoardEntity(sim, 1, true);
+  assert.deepEqual(entity.enchantments, [{ cardId: 'E80', timing: 1, tagScriptDataNum1: 7 }]);
 });

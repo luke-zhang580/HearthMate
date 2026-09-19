@@ -6,7 +6,9 @@
  * `accountid` 是 BattleTag 的昵称部分，**不含** `#discriminator`；每页 25 行，无分页元数据。
  * Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配必须按 `#` 前昵称归一
  * （B-03）；旧实现要求完整 BattleTag 精确相等，实际几乎恒不命中。
- * 代价：昵称跨区不唯一，同名玩家取榜单顺序里的第一条（不可避免，UI 只作参考）。
+ * 代价：昵称跨区不唯一，同名玩家取榜单顺序里的第一条。
+ * B9：这份代价必须上屏——只按昵称匹配上的结果标为 approx（UI 显示「疑似」），
+ * 只有完整 BattleTag（含 `#`）逐字符相同且榜内无重名时才算 exact。
  */
 export const BG_LEADERBOARD_REGIONS = ['US', 'EU', 'AP', 'CN'] as const;
 export type BgLeaderboardRegion = (typeof BG_LEADERBOARD_REGIONS)[number];
@@ -62,49 +64,81 @@ export function leaderboardNameKey(rawName: string | undefined | null): string {
   return (hash >= 0 ? rawName.slice(0, hash) : rawName).trim().toLowerCase();
 }
 
-/** 榜单索引：按 rows 数组身份缓存（B-23：每次广播不再全表 toLowerCase） */
-const indexCache = new WeakMap<readonly BgLeaderboardRow[], Map<string, BgLeaderboardRow>>();
+/**
+ * 榜单索引：按 rows 数组身份缓存（B-23：每次广播不再全表 toLowerCase）。
+ * dupes 记同一归一昵称命中的行数（B9）：>1 说明跨区重名，命中只能算「疑似」。
+ */
+interface LeaderboardIndexEntry {
+  row: BgLeaderboardRow;
+  dupes: number;
+}
+const indexCache = new WeakMap<readonly BgLeaderboardRow[], Map<string, LeaderboardIndexEntry>>();
 
 export function leaderboardIndex(
   rows: readonly BgLeaderboardRow[],
-): ReadonlyMap<string, BgLeaderboardRow> {
+): ReadonlyMap<string, LeaderboardIndexEntry> {
   const cached = indexCache.get(rows);
   if (cached) return cached;
-  const index = new Map<string, BgLeaderboardRow>();
+  const index = new Map<string, LeaderboardIndexEntry>();
   for (const row of rows) {
     const key = leaderboardNameKey(row.name);
-    // 同名取榜单顺序里的第一条（合并时按区顺序 / 名次顺序）
-    if (key && !index.has(key)) index.set(key, row);
+    if (!key) continue;
+    const prior = index.get(key);
+    // 同名取榜单顺序里的第一条（合并时按区顺序 / 名次顺序），但把重名数记下来
+    if (prior) prior.dupes++;
+    else index.set(key, { row, dupes: 1 });
   }
   indexCache.set(rows, index);
   return index;
 }
 
+/**
+ * B9：匹配结果的确定性。
+ * - 'exact'：榜单行名与 Power.log 的完整 BattleTag（含 `#discriminator`）逐字符相同；
+ * - 'approx'：只按 `#` 前的昵称匹配上。实测公开榜的 `accountid` 本就不带
+ *   `#discriminator`，因此现实中**几乎全是 approx**；跨区重名时更只能是某一条。
+ * 展示端必须把 approx 标成「疑似」，不能把一个可能张冠李戴的分数当事实。
+ */
+export type BgLeaderboardMatchKind = 'exact' | 'approx';
+
+export interface BgLeaderboardMatch {
+  row: BgLeaderboardRow;
+  kind: BgLeaderboardMatchKind;
+  /** 同一归一昵称在榜单里的行数；>1 说明跨区重名 */
+  dupes: number;
+}
+
 export function matchLeaderboardName(
   rows: readonly BgLeaderboardRow[],
   rawName: string | undefined,
-): BgLeaderboardRow | undefined {
+): BgLeaderboardMatch | undefined {
   const want = leaderboardNameKey(rawName);
   if (!want) return undefined;
-  return leaderboardIndex(rows).get(want);
+  const entry = leaderboardIndex(rows).get(want);
+  if (!entry) return undefined;
+  const full = (rawName ?? '').trim().toLowerCase();
+  const exact =
+    entry.dupes === 1 && full.includes('#') && entry.row.name.trim().toLowerCase() === full;
+  return { row: entry.row, kind: exact ? 'exact' : 'approx', dupes: entry.dupes };
 }
 
 export function lookupOppMmr(
   rows: readonly BgLeaderboardRow[],
   names: readonly (string | undefined)[],
-): { name: string; rating: number; rank?: number }[] {
-  const out: { name: string; rating: number; rank?: number }[] = [];
+): { name: string; rating: number; rank?: number; approx?: boolean }[] {
+  const out: { name: string; rating: number; rank?: number; approx?: boolean }[] = [];
   const seen = new Set<string>();
   for (const name of names) {
     const hit = matchLeaderboardName(rows, name);
     if (!hit) continue;
-    const key = leaderboardNameKey(hit.name);
+    const key = leaderboardNameKey(hit.row.name);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
-      name: hit.name,
-      rating: hit.rating,
-      ...(hit.rank != null ? { rank: hit.rank } : {}),
+      name: hit.row.name,
+      rating: hit.row.rating,
+      ...(hit.row.rank != null ? { rank: hit.row.rank } : {}),
+      ...(hit.kind === 'approx' ? { approx: true } : {}),
     });
   }
   return out;

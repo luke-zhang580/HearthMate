@@ -658,6 +658,12 @@ export interface BgBoardCardVM extends BgMinionTraits {
    * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
    */
   enchantCardIds?: string[];
+  /**
+   * B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1（引擎
+   * BoardEnchantment.tagScriptDataNum1，如「获得 +N/+N」类附魔的 N）。
+   * 读不到的位置为 0。长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
+   */
+  enchantScriptNums?: number[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -703,6 +709,13 @@ export interface BgSimResultVM {
   /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
   damageCapUnknown?: boolean;
 }
+
+/**
+ * B4：模拟输入中被默认值顶替的未知项。
+ * 'oppGlobalInfo' 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
+ */
+export type BgSimUnknownInput =
+  'myTier' | 'myHealth' | 'myHero' | 'oppTier' | 'oppHealth' | 'oppHero' | 'oppGlobalInfo';
 
 /** 酒馆战棋：单个英雄行 */
 export interface BgHeroVM {
@@ -762,6 +775,11 @@ export interface BgVM {
    */
   simUnsupportedTrinkets?: { cardId: string; name: string }[];
   /**
+   * B4：本次模拟里被引擎默认值顶替的未知输入（酒馆等级→1 / 英雄生命→40 /
+   * 英雄身份→占位英雄 / 对手全局计数→全 0）。有值即说明结果带系统性偏差，UI 必须明示。
+   */
+  simUnknownInputs?: BgSimUnknownInput[];
+  /**
    * 伤害上限所需上下文；缺省时致死率必须隐藏。
    * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
    */
@@ -797,8 +815,12 @@ export interface BgVM {
   hpCurve?: { turn: number; mine: number; opp?: number }[];
   /** 鲍勃商店随从（控制者为 Bob） */
   shop?: CardLiteVM[];
-  /** 官方榜命中的对手 MMR；未命中或缺网缺省 */
-  oppMmr?: { name: string; rating: number; rank?: number }[];
+  /**
+   * 官方榜命中的对手 MMR；未命中或缺网缺省。
+   * B9：approx=true 表示只按 `#` 前昵称匹配上（公开榜不返回 discriminator，现实中几乎恒为真），
+   * UI 必须标「疑似」，不得把可能张冠李戴的分数当事实。
+   */
+  oppMmr?: { name: string; rating: number; rank?: number; approx?: boolean }[];
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */
@@ -1565,6 +1587,8 @@ export interface SimMinion extends BgMinionTraits {
    * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
    */
   enchantCardIds?: string[];
+  /** B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃 */
+  enchantScriptNums?: number[];
 }
 
 /* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */

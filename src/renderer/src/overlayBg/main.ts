@@ -404,8 +404,12 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   if (hasMmr && bg.oppMmr) {
     const row = document.createElement('div');
     row.className = 'bg-env-races';
+    // B9：公开榜只返回昵称、跨区重名取首条 → 只按昵称匹配上的分数标「疑似」
     row.textContent = bg.oppMmr
-      .map((m) => fmt('bg.oppMmr', { name: m.name, n: m.rating }))
+      .map((m) => {
+        const text = fmt('bg.oppMmr', { name: m.name, n: m.rating });
+        return m.approx ? `${text}（${t('bg.oppMmrApprox')}）` : text;
+      })
       .join(' · ');
     env.append(row);
   }

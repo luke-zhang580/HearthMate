@@ -21,6 +21,7 @@ export function boardCardToSimMinion(c: {
   cleave?: boolean;
   megaWindfury?: boolean;
   enchantCardIds?: string[];
+  enchantScriptNums?: number[];
 }): SimMinion {
   return {
     cardId: c.cardId,
@@ -37,6 +38,9 @@ export function boardCardToSimMinion(c: {
     cleave: c.cleave,
     megaWindfury: c.megaWindfury,
     enchantCardIds: c.enchantCardIds,
+    // B5：与 enchantCardIds 逐下标对齐；长度不符即丢弃，宁可不传也不把 N 装到别的附魔上
+    enchantScriptNums:
+      c.enchantScriptNums?.length === c.enchantCardIds?.length ? c.enchantScriptNums : undefined,
   };
 }
 

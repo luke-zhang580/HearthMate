@@ -255,10 +255,15 @@ export function simMinionToBoardEntity(
     maxHealth: health,
     maxAttack: atk,
     // timing 仅用于亡语结算先后；缺日志时间戳时用列表序。未知 cardId 不抛错。
-    enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => ({
-      cardId,
-      timing: i + 1,
-    })),
+    // B5：tagScriptDataNum1 逐下标对齐（长度不符时上游已丢弃整份数值数组）。
+    enchantments: (m.enchantCardIds ?? []).slice(0, 8).map((cardId, i) => {
+      const n1 = m.enchantScriptNums?.[i];
+      return {
+        cardId,
+        timing: i + 1,
+        ...(n1 != null && n1 > 0 ? { tagScriptDataNum1: n1 } : {}),
+      };
+    }),
     friendly,
     taunt: !!m.taunt,
     divineShield: !!m.divineShield,

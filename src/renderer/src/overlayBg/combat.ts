@@ -467,6 +467,16 @@ export function renderBgLastCombatSection(body: HTMLElement): void {
       }
       wrap.append(detail);
     }
+    // B4：被引擎默认值顶替的输入（对手酒馆等级→1 / 英雄生命→40 / 英雄→占位）
+    // 会实打实改变结果，必须明示，不能让用户把默认值当已知。
+    if (bg.simUnknownInputs?.length) {
+      const list = bg.simUnknownInputs.map((k) => t(`bg.simUnknown.${k}`)).join('、');
+      const row = document.createElement('div');
+      row.className = 'bg-unsupported-why';
+      row.textContent = fmt('bg.simUnknownInputs', { list });
+      setTip(row, fmt('bg.simUnknownInputs', { list }));
+      wrap.append(row);
+    }
   }
 
   // 重摆按钮（有我方阵容且开启模拟时）
