@@ -306,13 +306,17 @@ test('E-03：resolveRelativeImport 分别按 path.posix / path.win32 归一', as
   );
 });
 
-/* ---------------- E-04：.test-dist 增量清理同时覆盖 shared ---------------- */
+/* ---------------- E-04：.test-dist 增量清理同时覆盖 shared 与 renderer ---------------- */
 
-test('E-04：prune 覆盖 main 与 shared 两棵树；产物 → 源码映射跳过 tsbuildinfo 与 ESM 标记', async () => {
+test('E-04：prune 覆盖 main / shared / renderer 三棵树；产物 → 源码映射跳过 tsbuildinfo 与 ESM 标记', async () => {
   const lib = await loadTestDist();
   assert.deepEqual(
-    lib.TEST_DIST_TREES.map((t) => t.out),
-    ['.test-dist/main', '.test-dist/shared'],
+    lib.TEST_DIST_TREES.map((t) => [t.out, t.src]),
+    [
+      ['.test-dist/main', 'src/main'],
+      ['.test-dist/shared', 'src/shared'],
+      ['.test-dist/renderer/js', 'src/renderer/src'],
+    ],
   );
   assert.equal(lib.productSourcePath('hs/powerLog.js'), 'hs/powerLog.ts');
   assert.equal(lib.productSourcePath('hs/powerLog.js.map'), 'hs/powerLog.ts');
@@ -361,17 +365,24 @@ test('E-04：prune 脚本真删 .test-dist/shared 的陈旧产物（临时目录
 
 /* ---------------- E-05 / E-12：npm 脚本口径 ---------------- */
 
-test('E-05：npm test 只写 .test-dist（渲染层检查走 tsconfig.renderer.test.json → .test-dist/shared）', () => {
+test('E-05：npm test 只写 .test-dist（渲染层产物落 .test-dist/renderer/js，声明只取 .test-dist/shared）', () => {
   const pkg = readPkg();
   assert.doesNotMatch(pkg.scripts['build:test']!, /(^|\s)dist\/shared|tsconfig\.shared\.json\b/);
   assert.match(pkg.scripts['build:test']!, /tsconfig\.renderer\.test\.json/);
   const rendererTest = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, 'tsconfig.renderer.test.json'), 'utf8'),
-  ) as { compilerOptions: { noEmit?: boolean }; references: { path: string }[] };
-  assert.equal(rendererTest.compilerOptions.noEmit, true);
+  ) as { compilerOptions: { noEmit?: boolean; outDir?: string }; references: { path: string }[] };
+  // 渲染层 DOM 用例 import 的就是这棵树；改回 noEmit 会让它们全部找不到产物
+  assert.notEqual(rendererTest.compilerOptions.noEmit, true);
+  assert.equal(rendererTest.compilerOptions.outDir, '.test-dist/renderer/js');
   assert.deepEqual(
     rendererTest.references.map((r) => r.path),
     ['./tsconfig.shared.test.json'],
+  );
+  // Node 只认最近一层 package.json 的 "type"，缺了这一步产物会被当 CJS 解析
+  assert.match(
+    pkg.scripts['build:test']!,
+    /node scripts\/write-esm-marker\.mjs \.test-dist\/renderer\/js/,
   );
   // 独立检查生产渲染层工程：先出 shared 声明再 --noEmit
   assert.match(

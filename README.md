@@ -68,6 +68,7 @@ npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
 - `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke、不跑 `test:e2e`。
 - `.github/workflows/windows-verify.yml`：Windows 验证（手动 / 每周定时 / `v*` 标签），含本机单测与构建；不替代每次 PR 的 Ubuntu 门禁。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
+- 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/main/test/renderer*.test.ts`，经 `src/main/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
 - 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
 
 ### 更新检查源

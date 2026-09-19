@@ -1,8 +1,8 @@
 /**
  * 2026-09-10 审阅：渲染层 / 悬浮层样式 / 窗口壳分区（HM-RENDER / HM-SHELL）修复的回归锁。
  *
- * 渲染层不进 .test-dist（tsconfig.renderer.test.json 是 noEmit），Electron 也起不来，
- * 所以这里的覆盖分三档：
+ * 本文件成文时渲染层还不进 .test-dist、Electron 也起不来，所以覆盖分三档（下面第 2 档的源码锁
+ * 是那时的权宜；渲染层 TS 现已编译到 .test-dist/renderer/js，新用例请按 fixtures/dom.ts 写真 DOM 断言）：
  *   1. 抽到 src/shared/overlay.ts 的纯函数 —— 真单元测试（几何 / 百分比 / 退避 / i18n 键）；
  *   2. 渲染层与 CSS —— 源码锁（断言那条选择器/那行代码确实按修复后的形态存在）；
  *   3. 主进程侧车 —— 真进程行为测试（异步 kill + 退出超时兜底）。

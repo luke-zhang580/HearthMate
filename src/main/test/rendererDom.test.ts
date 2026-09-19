@@ -1,0 +1,294 @@
+/**
+ * 渲染层 DOM 用例的示范之一（docs/12 §5.2 Q3）：shared/dom.ts 与 ui/toast.ts 的真行为断言。
+ *
+ * 与既有「渲染层测试」的区别：这里 import 的是 tsconfig.renderer.test.json 编译出的可执行产物
+ * `.test-dist/renderer/js/**`（路径解析见 fixtures/dom.importRenderer），在 happy-dom 的文档里
+ * 调用真函数、读真 DOM，而不是对 src/renderer/src 的源码文本做正则匹配。
+ *
+ * 新增同类用例照此写：withDom(html, …) 起环境，importRenderer('<产物相对路径>') 取模块。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type {
+  Event as DomEvent,
+  EventTarget as DomEventTarget,
+  HTMLButtonElement,
+  HTMLElement,
+  HTMLImageElement,
+  HTMLSelectElement,
+} from 'happy-dom';
+import { importRenderer, withDom } from './fixtures/dom';
+
+interface TileLazyLoader {
+  prepare(row: HTMLElement, cardId: string): void;
+  reset(): void;
+}
+
+/** `.test-dist/renderer/js/shared/dom.js` 的消费面 */
+interface DomModule {
+  btnLabel(el: HTMLElement): HTMLElement;
+  bindImgSrcFallback(img: HTMLImageElement, urls: string[], onExhausted: () => void): void;
+  preserveScrollTop(el: HTMLElement | null, rebuild: () => void): void;
+  fillSelect(
+    sel: HTMLSelectElement,
+    options: { value: string; label: string }[],
+    keep: string,
+  ): void;
+  makeTileLazyLoader(rootMargin?: string): TileLazyLoader;
+  onAsync(
+    el: DomEventTarget | null | undefined,
+    type: string,
+    handler: (ev: DomEvent) => Promise<void>,
+  ): void;
+}
+
+/** `.test-dist/renderer/js/ui/toast.js` 的消费面 */
+interface ToastModule {
+  toast(
+    kind: 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown',
+    text: string,
+    opts?: {
+      action?: { label: string; onClick: () => void };
+      sticky?: boolean;
+      durationMs?: number;
+    },
+  ): () => void;
+  setButtonLoading(btn: HTMLButtonElement, on: boolean): void;
+}
+
+const loadDom = (): Promise<DomModule> => importRenderer<DomModule>('shared/dom.js');
+const loadToast = (): Promise<ToastModule> => importRenderer<ToastModule>('ui/toast.js');
+
+/* ───────────────────────── shared/dom.ts ───────────────────────── */
+
+test('btnLabel：有内层 <span> 取 span，没有则退回按钮本体', async () => {
+  await withDom(
+    '<button id="a" class="btn"><svg class="ic"></svg><span>导入</span></button>' +
+      '<button id="b" class="btn">裸文案</button>',
+    async ({ byId }) => {
+      const { btnLabel } = await loadDom();
+      const withSpan = byId('a');
+      const bare = byId('b');
+      assert.equal(btnLabel(withSpan).tagName, 'SPAN');
+      assert.equal(btnLabel(withSpan).textContent, '导入');
+      assert.equal(btnLabel(bare), bare);
+    },
+  );
+});
+
+test('fillSelect：重建选项并保留原值；原值已不在新选项里则不强留', async () => {
+  await withDom('<select id="s"></select>', async ({ byId }) => {
+    const { fillSelect } = await loadDom();
+    const sel = byId<HTMLSelectElement>('s');
+
+    fillSelect(
+      sel,
+      [
+        { value: 'a', label: '甲' },
+        { value: 'b', label: '乙' },
+      ],
+      '',
+    );
+    assert.deepEqual(
+      [...sel.options].map((o) => [o.value, o.textContent]),
+      [
+        ['a', '甲'],
+        ['b', '乙'],
+      ],
+    );
+
+    sel.value = 'b';
+    fillSelect(
+      sel,
+      [
+        { value: 'a', label: '甲' },
+        { value: 'b', label: '乙' },
+        { value: 'c', label: '丙' },
+      ],
+      '',
+    );
+    assert.equal(sel.options.length, 3, '重建后不得留下旧选项');
+    assert.equal(sel.value, 'b', 'keep 为空时按当前值保留');
+
+    fillSelect(sel, [{ value: 'x', label: '戊' }], '');
+    assert.equal(sel.value, 'x', '旧值不在新选项里时落到第一项');
+  });
+});
+
+test('preserveScrollTop：重建塌缩掉的 scrollTop 会被回写', async () => {
+  await withDom('<div id="list" style="height:100px;overflow:auto"></div>', async ({ byId }) => {
+    const { preserveScrollTop } = await loadDom();
+    const list = byId('list');
+    list.innerHTML = '<p>1</p><p>2</p><p>3</p>';
+    list.scrollTop = 120;
+
+    preserveScrollTop(list, () => {
+      // 真实浏览器里 innerHTML 清空会把 scrollTop 钳到 0；happy-dom 不做布局，这里显式复现
+      list.innerHTML = '';
+      list.scrollTop = 0;
+      list.innerHTML = '<p>1</p><p>2</p><p>3</p>';
+    });
+    assert.equal(list.scrollTop, 120);
+
+    // 目标为 null 时只跑重建，不抛
+    let rebuilt = 0;
+    preserveScrollTop(null, () => {
+      rebuilt += 1;
+    });
+    assert.equal(rebuilt, 1);
+  });
+});
+
+test('bindImgSrcFallback：按序换 src，全部失败才调 onExhausted', async () => {
+  await withDom('<img id="art" />', async ({ byId, window }) => {
+    const { bindImgSrcFallback } = await loadDom();
+    const img = byId<HTMLImageElement>('art');
+    const urls = [
+      'https://cdn.example/1.png',
+      'https://cdn.example/2.png',
+      'https://cdn.example/3.png',
+    ];
+    let exhausted = 0;
+    bindImgSrcFallback(img, urls, () => {
+      exhausted += 1;
+    });
+    assert.equal(img.src, urls[0]);
+
+    for (const next of [urls[1]!, urls[2]!]) {
+      img.dispatchEvent(new window.Event('error'));
+      assert.equal(img.src, next);
+    }
+    assert.equal(exhausted, 0);
+
+    img.dispatchEvent(new window.Event('error'));
+    assert.equal(exhausted, 1, '候选用尽才回调');
+    assert.equal(img.src, urls[2], '用尽后不再改 src');
+  });
+});
+
+test('bindImgSrcFallback：候选全空直接 onExhausted，不碰 src', async () => {
+  await withDom('<img id="art" />', async ({ byId }) => {
+    const { bindImgSrcFallback } = await loadDom();
+    const img = byId<HTMLImageElement>('art');
+    let exhausted = 0;
+    bindImgSrcFallback(img, ['', ''], () => {
+      exhausted += 1;
+    });
+    assert.equal(exhausted, 1);
+    assert.equal(img.getAttribute('src'), null);
+  });
+});
+
+test('makeTileLazyLoader：prepare 清掉同步背景并挂观察目标，reset 断开不抛', async () => {
+  await withDom('<div id="row" class="card-row"></div>', async ({ byId }) => {
+    const { makeTileLazyLoader } = await loadDom();
+    const row = byId('row');
+    row.style.backgroundImage = 'url(stale.png)';
+
+    const loader = makeTileLazyLoader();
+    loader.prepare(row, 'AT_001');
+    assert.equal(row.style.backgroundImage, '', '进视口前不得留着旧背景');
+    assert.equal(row.getAttribute('data-tile-src'), 'AT_001');
+
+    loader.reset();
+  });
+});
+
+test('onAsync：异步处理器被真事件驱动；目标为 null 时不注册也不抛', async () => {
+  await withDom('<button id="go"></button>', async ({ byId }) => {
+    const { onAsync } = await loadDom();
+    const btn = byId<HTMLButtonElement>('go');
+    const seen: string[] = [];
+    onAsync(btn, 'click', async (ev) => {
+      await Promise.resolve();
+      seen.push(ev.type);
+    });
+    onAsync(null, 'click', async () => {
+      seen.push('never');
+    });
+
+    btn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(seen, ['click']);
+  });
+});
+
+/* ───────────────────────── ui/toast.ts ───────────────────────── */
+
+test('toast：进 #toast-host、带状态图标与 aria-live，dismiss 后消失', async () => {
+  await withDom('<div id="toast-host" aria-live="polite"></div>', async ({ byId }) => {
+    const { toast } = await loadToast();
+    const dismiss = toast('ok', '已保存');
+
+    const host = byId('toast-host');
+    assert.equal(host.children.length, 1);
+    const el = host.firstElementChild!;
+    assert.equal(el.className, 'toast ok');
+    assert.equal(el.getAttribute('aria-live'), 'polite');
+    assert.equal(el.querySelector('.txt')!.textContent, '已保存');
+    assert.equal(el.querySelector('use')!.getAttribute('href'), '#i-ok-f');
+
+    dismiss();
+    assert.equal(host.children.length, 0);
+    dismiss(); // 幂等
+    assert.equal(host.children.length, 0);
+  });
+});
+
+test('toast：最多叠 3 条，第 4 条挤掉最旧的一条', async () => {
+  await withDom('<div id="toast-host"></div>', async ({ byId }) => {
+    const { toast } = await loadToast();
+    for (const text of ['一', '二', '三', '四']) toast('info', text);
+
+    const host = byId('toast-host');
+    assert.deepEqual(
+      [...host.children].map((c) => c.querySelector('.txt')!.textContent),
+      ['二', '三', '四'],
+    );
+  });
+});
+
+test('toast：err 常驻并带关闭键，点关闭才收起；action 点完自动收起', async () => {
+  await withDom('<div id="toast-host"></div>', async ({ byId, query }) => {
+    const { toast } = await loadToast();
+    toast('err', '导入失败');
+    const host = byId('toast-host');
+    assert.equal(host.firstElementChild!.getAttribute('aria-live'), 'assertive');
+    query<HTMLButtonElement>('.toast.err button.close').click();
+    assert.equal(host.children.length, 0, 'err 常驻条只能由关闭键收起');
+
+    let acted = 0;
+    toast('warn', '有冲突', {
+      action: {
+        label: '查看',
+        onClick: () => {
+          acted += 1;
+        },
+      },
+    });
+    const action = query<HTMLButtonElement>('.toast.warn button.action');
+    assert.equal(action.textContent, '查看');
+    action.click();
+    assert.equal(acted, 1);
+    assert.equal(host.children.length, 0, '动作执行后这条 toast 自行收起');
+  });
+});
+
+test('setButtonLoading：切 loading 态时禁用按钮并锁宽，恢复时清干净', async () => {
+  await withDom('<button id="save" class="btn primary">保存</button>', async ({ byId }) => {
+    const { setButtonLoading } = await loadToast();
+    const btn = byId<HTMLButtonElement>('save');
+
+    setButtonLoading(btn, true);
+    assert.ok(btn.classList.contains('is-loading'));
+    assert.equal(btn.disabled, true);
+    assert.notEqual(btn.style.minWidth, '', 'loading 期间必须锁住宽度');
+    assert.equal(btn.textContent, '保存', 'loading 不改文案（§4.3）');
+
+    setButtonLoading(btn, false);
+    assert.equal(btn.classList.contains('is-loading'), false);
+    assert.equal(btn.disabled, false);
+    assert.equal(btn.style.minWidth, '');
+  });
+});

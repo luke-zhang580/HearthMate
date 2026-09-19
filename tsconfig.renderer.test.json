@@ -1,8 +1,8 @@
 {
-  "//": "npm test 用的渲染层类型检查：只消费 .test-dist/shared 的声明（不写生产 dist/），noEmit。独立检查生产工程用 npm run typecheck:renderer（references 需要 shared 先出声明，tsc -p 不会代建，tsc -b 又不允许 --noEmit）。",
+  "//": "npm test 用的渲染层工程：类型检查 + 产出可执行 ESM 到 .test-dist/renderer/js，供 src/main/test 的 DOM 用例动态 import（产物树与生产 dist/renderer/js 同构，`.js` 说明符原样保留，`../../shared/x.js` 落到 .test-dist/shared）。只消费 .test-dist/shared 的声明，不写生产 dist/。Node 按 ESM 加载产物需要目录级标记，由 scripts/write-esm-marker.mjs 在 tsc 之后补上。独立检查生产工程用 npm run typecheck:renderer（references 需要 shared 先出声明，tsc -p 不会代建，tsc -b 又不允许 --noEmit）。",
   "extends": "./tsconfig.renderer.json",
   "compilerOptions": {
-    "noEmit": true
+    "outDir": ".test-dist/renderer/js"
   },
   "references": [
     {

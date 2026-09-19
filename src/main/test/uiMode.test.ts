@@ -1,9 +1,10 @@
 /**
  * 「普通 / 专家模式」的回归锁。
  *
- * 和 tokens.test.ts 同样是**源码锁**：渲染层进不了 .test-dist、Electron 在 CI 里起不来，
+ * 和 tokens.test.ts 同样是**源码锁**：成文时渲染层进不了 .test-dist、Electron 在 CI 里也起不来，
  * 只能断言「那条判定确实按这个形态存在」。所以每条扫描都先断言扫描面非空
  * （文件读到了、命中数 > 0），再断言内容——grep 型断言零匹配会静默全绿。
+ * 渲染层 TS 现已编译到 .test-dist/renderer/js，新增用例请按 fixtures/dom.ts 写真 DOM 断言。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
