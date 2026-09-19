@@ -134,6 +134,27 @@ test('E-06：no-misused-promises / no-unused-expressions / switch-exhaustiveness
   }
 });
 
+test('docs/12 §5：no-unused-vars / no-floating-promises / await-thenable 已升 error 且退出账本', () => {
+  const cfg = readText('eslint.config.mjs');
+  // 三条在 2026-09-19 实测均为 0 命中；warn 级的规则只会让新债务悄悄堆起来
+  assert.match(cfg, /'@typescript-eslint\/no-unused-vars': \[\s*'error',/);
+  assert.match(cfg, /'@typescript-eslint\/no-floating-promises': 'error'/);
+  assert.match(cfg, /'@typescript-eslint\/await-thenable': 'error'/);
+  // 豁免写法（前缀 _）必须保留，否则「有意不用的参数」无处安放
+  assert.match(cfg, /argsIgnorePattern: '\^_'/);
+  // node:test 的顶层 test() 返回 Promise 是框架惯用写法：测试目录仍关掉 no-floating-promises，
+  // 否则这条规则一升 error 就会把整棵测试树变红
+  assert.match(
+    cfg,
+    /files: \['src\/main\/test\/\*\*\/\*\.ts'\],\s*rules: \{\s*'@typescript-eslint\/no-floating-promises': 'off',/,
+  );
+  const ledger = /LINT_BASELINE_BEGIN[\s\S]*?LINT_BASELINE_END/.exec(cfg);
+  assert.ok(ledger, '账本块缺失');
+  for (const rule of ['no-unused-vars', 'no-floating-promises', 'await-thenable']) {
+    assert.equal(ledger[0].includes(rule), false, `${rule} 已是 error，不该留在 warn 账本里`);
+  }
+});
+
 test('E-09：三个根 tsconfig 开启 noUnusedLocals / noUnusedParameters', () => {
   for (const rel of ['tsconfig.shared.json', 'tsconfig.main.json', 'tsconfig.renderer.json']) {
     const co = readJson<TsConfig>(rel).compilerOptions ?? {};
