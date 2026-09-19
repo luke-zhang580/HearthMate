@@ -1244,5 +1244,19 @@
   "decklib.nav.add": "新增卡组",
   "session.metric.bgAvg": "场均名次",
   "session.metric.bgTop4": "前四率",
-  "session.metric.bgTop1": "第一率"
+  "session.metric.bgTop1": "第一率",
+  "a11y.langSwitch": "切换语言",
+  "a11y.updateDismiss": "关闭更新提示",
+  "a11y.copyDeckCode": "复制卡组码",
+  "a11y.settingsSearch": "搜索设置",
+  "a11y.resetBgColor": "恢复默认背景色",
+  "a11y.accentBlue": "蓝",
+  "a11y.accentCyan": "青",
+  "a11y.accentTeal": "青绿",
+  "a11y.accentAmber": "琥珀",
+  "a11y.accentMagenta": "玫红",
+  "a11y.accentIndigo": "蓝紫",
+  "a11y.resetAccent": "恢复默认强调色",
+  "a11y.toggleSecret": "显示 / 隐藏密钥",
+  "a11y.toggleToken": "显示 / 隐藏令牌"
 }

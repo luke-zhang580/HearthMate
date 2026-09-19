@@ -24,7 +24,7 @@ const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1246;
+export const EXPECTED_I18N_KEYS = 1260;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -221,6 +221,35 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     assert.ok(zh[`skin.preset.${id}.name`], `zh-CN 缺 skin.preset.${id}.name`);
     assert.ok(zh[`skin.preset.${id}.desc`], `zh-CN 缺 skin.preset.${id}.desc`);
   }
+});
+
+test('data-i18n* 引用的键在两份 locale 里都存在（含 -aria / -tip）', () => {
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  let seen = 0;
+  for (const rel of HOSTS) {
+    const html = read(rel);
+    for (const m of html.matchAll(/\bdata-i18n(?:-placeholder|-aria|-tip)?="([^"]+)"/g)) {
+      const key = m[1]!;
+      seen += 1;
+      assert.ok(zh[key], `${rel} 引用了 zh-CN 里没有的键 ${key}`);
+      assert.ok(en[key], `${rel} 引用了 en-US 里没有的键 ${key}`);
+    }
+  }
+  assert.ok(seen > 200, `只扫到 ${seen} 处 data-i18n* 引用，扫描不作数`);
+});
+
+test('index.html 不得再写字面 aria-label / data-tip（切语言不跟着变）', () => {
+  const html = read('src/renderer/index.html');
+  // 曾经的写法是把「中文 / English」双语串直接塞进属性，切语言时纹丝不动，
+  // 读屏用户两种语言各听一半。新增图标按钮请改挂 data-i18n-aria / data-i18n-tip。
+  const bad = [...html.matchAll(/\s(aria-label|data-tip)="([^"]*)"/g)].map(
+    (m) => `${m[1]}="${m[2]}"`,
+  );
+  assert.deepEqual(bad, [], `改挂 data-i18n-aria / data-i18n-tip：${bad.join(', ')}`);
+  // 零匹配守卫：替换后这些位置应当都有 data-i18n-aria
+  const ariaKeys = [...html.matchAll(/\bdata-i18n-aria="([^"]+)"/g)].length;
+  assert.ok(ariaKeys >= 12, `只扫到 ${ariaKeys} 个 data-i18n-aria，扫描不作数`);
 });
 
 test('页头与侧栏同名（§10 末段：nav 与 *.title 值统一）', () => {

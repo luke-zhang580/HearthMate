@@ -1,6 +1,6 @@
 import { initSharedState } from './shared/context.js';
 import { btnLabel, onAsync } from './shared/dom.js';
-import { t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
+import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
@@ -133,14 +133,7 @@ function sceneLabel(raw?: string): string {
 function applyI18n(): void {
   document.documentElement.lang = state?.lang ?? 'zh-CN';
   document.title = t('app.title');
-  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
-    el.textContent = t(el.dataset.i18n!);
-  });
-  document
-    .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('[data-i18n-placeholder]')
-    .forEach((el) => {
-      el.placeholder = t(el.dataset.i18nPlaceholder!);
-    });
+  applyI18nAttrs(document);
   refreshCounterModesLabels();
   fillBuilderHeroSelect();
 }

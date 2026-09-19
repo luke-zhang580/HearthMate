@@ -1244,5 +1244,19 @@
   "decklib.nav.add": "Add deck",
   "session.metric.bgAvg": "Avg place",
   "session.metric.bgTop4": "Top 4",
-  "session.metric.bgTop1": "First"
+  "session.metric.bgTop1": "First",
+  "a11y.langSwitch": "Switch language",
+  "a11y.updateDismiss": "Dismiss update notice",
+  "a11y.copyDeckCode": "Copy deck code",
+  "a11y.settingsSearch": "Search settings",
+  "a11y.resetBgColor": "Reset background color",
+  "a11y.accentBlue": "Blue",
+  "a11y.accentCyan": "Cyan",
+  "a11y.accentTeal": "Teal",
+  "a11y.accentAmber": "Amber",
+  "a11y.accentMagenta": "Magenta",
+  "a11y.accentIndigo": "Indigo",
+  "a11y.resetAccent": "Reset accent color",
+  "a11y.toggleSecret": "Show / hide secret",
+  "a11y.toggleToken": "Show / hide token"
 }

@@ -15,6 +15,7 @@ import type {
   HTMLButtonElement,
   HTMLElement,
   HTMLImageElement,
+  HTMLInputElement,
   HTMLSelectElement,
 } from 'happy-dom';
 import { importRenderer, withDom } from './fixtures/dom';
@@ -58,6 +59,75 @@ interface ToastModule {
 
 const loadDom = (): Promise<DomModule> => importRenderer<DomModule>('shared/dom.js');
 const loadToast = (): Promise<ToastModule> => importRenderer<ToastModule>('ui/toast.js');
+
+/** `.test-dist/renderer/js/shared/i18n.js` 的消费面 */
+interface I18nModule {
+  applyI18nAttrs(root?: unknown): void;
+}
+
+/** `.test-dist/renderer/js/shared/context.js` 的消费面 */
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
+
+/* ───────────────────────── shared/i18n.ts ───────────────────────── */
+
+test('applyI18nAttrs：四种标记各写各的属性，切语言后重跑会覆盖旧值', async () => {
+  await withDom(
+    '<button id="b" data-i18n-aria="a11y.langSwitch" data-i18n-tip="a11y.langSwitch"></button>' +
+      '<span id="s" data-i18n="nav.status"></span>' +
+      '<input id="i" data-i18n-placeholder="settings.searchPh" />',
+    async ({ byId }) => {
+      // 不能用 fresh：fresh 出来的 i18n 仍会 import 缓存里的 context，注入就落不到同一个模块上
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      const { applyI18nAttrs } = await importRenderer<I18nModule>('shared/i18n.js');
+      let dict: Record<string, string> = {
+        'a11y.langSwitch': '切换语言',
+        'nav.status': '状态',
+        'settings.searchPh': '过滤设置项',
+      };
+      ctx.initSharedState(() => ({ i18n: dict }));
+
+      applyI18nAttrs();
+      const btn = byId('b');
+      assert.equal(btn.getAttribute('aria-label'), '切换语言');
+      assert.equal(btn.getAttribute('data-tip'), '切换语言');
+      assert.equal(byId('s').textContent, '状态');
+      assert.equal(byId<HTMLInputElement>('i').placeholder, '过滤设置项');
+
+      dict = {
+        'a11y.langSwitch': 'Switch language',
+        'nav.status': 'Status',
+        'settings.searchPh': 'Filter settings',
+      };
+      applyI18nAttrs();
+      assert.equal(
+        btn.getAttribute('aria-label'),
+        'Switch language',
+        '切语言后 aria-label 必须跟着变',
+      );
+      assert.equal(btn.getAttribute('data-tip'), 'Switch language');
+      assert.equal(byId('s').textContent, 'Status');
+      assert.equal(byId<HTMLInputElement>('i').placeholder, 'Filter settings');
+    },
+  );
+});
+
+test('applyI18nAttrs：可只作用于子树，树外节点不动', async () => {
+  await withDom(
+    '<div id="in"><span id="a" data-i18n="nav.status"></span></div>' +
+      '<span id="b" data-i18n="nav.status">原样</span>',
+    async ({ byId }) => {
+      // 不能用 fresh：fresh 出来的 i18n 仍会 import 缓存里的 context，注入就落不到同一个模块上
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      const { applyI18nAttrs } = await importRenderer<I18nModule>('shared/i18n.js');
+      ctx.initSharedState(() => ({ i18n: { 'nav.status': '状态' } }));
+      applyI18nAttrs(byId('in'));
+      assert.equal(byId('a').textContent, '状态');
+      assert.equal(byId('b').textContent, '原样');
+    },
+  );
+});
 
 /* ───────────────────────── shared/dom.ts ───────────────────────── */
 
