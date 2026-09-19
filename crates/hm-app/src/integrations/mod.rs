@@ -23,6 +23,12 @@
 //! | `twitchBot.ts:twitchNextReconnectDelay` | [`twitch::twitch_next_reconnect_delay`] | 10 s → 5 min + 抖动 |
 //! | `twitchBot.ts:twitchDeckShare` | [`twitch::twitch_deck_share`] | 只透出卡组名 + 卡组码 |
 //! | `twitchBot.ts:TwitchBot` | [`twitch::TwitchIntegration`] | 手写最小 IRC，见 §3 |
+//! | `httpOverlay.ts:isAllowedHostHeader` | [`http_overlay::is_allowed_host_header`] | 防 DNS rebinding |
+//! | `httpOverlay.ts:httpOverlayListenPort` | [`http_overlay::http_overlay_listen_port`] | 非法 / 越界回退 9666 |
+//! | `httpOverlay.ts:buildDeckHtml` / `escapeHtml` | [`http_overlay::build_deck_html`] / [`http_overlay::escape_html`] | HTML/CSS/JS 模板整段搬 |
+//! | `httpOverlay.ts:deckToOverlayJson` | [`http_overlay::OverlayDeckJson::from_deck_vm`] | |
+//! | `httpOverlay.ts:HttpOverlayServer` | [`http_overlay::HttpOverlayIntegration`] | `axum` |
+//! | `httpOverlay.ts:maskedHttpOverlayUrl`（转出自 `shared/settingsMeta`） | [`http_overlay::masked_http_overlay_url`] | 设置页展示口径 |
 //! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!
@@ -99,6 +105,7 @@
 
 use hm_core::types::DeckVM;
 
+pub mod http_overlay;
 pub mod obs;
 pub mod streamer;
 pub mod twitch;
