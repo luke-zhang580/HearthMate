@@ -1,0 +1,589 @@
+//! 战绩落库失败的受控重试（TS：`src/main/pendingMatches.ts`，规格 T-02 / T-04）+
+//! 启动 catchup 的侧车补录队列（TS `stats.ts` 里的 `*SidecarEnrichment*`，规格 P2-20）。
+//!
+//! # `pending-matches.json` 的字节格式
+//!
+//! ```text
+//! {"v":1,
+//!  "pending":[{"record":{…},"context":{"catchup":false},"attempts":3}],
+//!  "failed":[{"record":{…},"reason":"exhausted","at":1768478400000}]}
+//! ```
+//!
+//! `reason` 三种：`invalid`（记录本身非法）/ `exhausted`（跨启动累计重试超限）/
+//! `overflow`（队列超长，最旧的一条被挤出）。`failed` 只保留最近 50 条。
+//!
+//! # 一条不变量：读不确认就不许写
+//!
+//! spill 里的记录是**已经落库失败**的战绩，磁盘上没有第二份副本。启动瞬间的一次
+//! I/O 故障（杀软独占 / 网络盘抖动）会让两个内存队列都是空的，照常回写就等于
+//! 用空队列抹掉它们。因此 [`PendingMatchSpill::read`] 没能确认「磁盘内容已被安全保留」
+//! 时置位拒写，此后 [`PendingMatchSpill::write`] 一律拒绝——既不覆盖也不删除。
+//! 「全空即删」也不是 `write()` 的隐式副作用：空队列老老实实写成
+//! `{"v":1,"pending":[],"failed":[]}`。
+
+use std::path::{Path, PathBuf};
+
+use hm_core::types::MatchRecord;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::record::match_record_key;
+use super::store::MatchStoreError;
+use crate::clock::Clock;
+use crate::fs::{read_json_object_safe, write_json_atomic, AtomicWriteOptions};
+
+/// spill 文件名（TS `PENDING_MATCHES_FILE`）。
+pub const PENDING_MATCHES_FILE: &str = "pending-matches.json";
+/// 重试队列上限；超出时最旧的一条转入 `failed`（TS `MAX_PENDING_MATCH_WRITES`）。
+pub const MAX_PENDING_MATCH_WRITES: usize = 200;
+/// 单条记录跨启动累计重试上限（TS `MAX_MATCH_WRITE_ATTEMPTS`）。
+pub const MAX_MATCH_WRITE_ATTEMPTS: u32 = 40;
+/// `failed` 列表只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`）。
+const MAX_FAILED_MATCH_WRITES: usize = 50;
+/// 读盘未确认后 `write()` 拒写的可判别错误串（TS `PENDING_SPILL_LOAD_FAILED`）。
+pub const PENDING_SPILL_LOAD_FAILED: &str =
+    "pending-spill-load-failed; refusing to overwrite pending-matches.json";
+
+/// 落库上下文（TS `PendingMatchWrite.context`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PendingContext {
+    /// 是否来自冷启动 catchup。
+    pub catchup: bool,
+}
+
+/// 一条待重投的战绩（TS `PendingMatchWrite`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingMatchWrite {
+    /// 原始记录。
+    pub record: MatchRecord,
+    /// 落库上下文。
+    pub context: PendingContext,
+    /// 已尝试落库次数（含上次进程内的）；spill 时随记录一起持久化。
+    pub attempts: u32,
+}
+
+/// 永久失败的原因（TS `FailedMatchReason`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FailedMatchReason {
+    /// 记录本身非法。
+    Invalid,
+    /// 跨启动累计重试超限。
+    Exhausted,
+    /// 队列超长被挤出。
+    Overflow,
+}
+
+/// 一条永久失败的战绩（TS `FailedMatchWrite`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FailedMatchWrite {
+    /// 原始记录。
+    pub record: MatchRecord,
+    /// 失败原因。
+    pub reason: FailedMatchReason,
+    /// 判定时刻（epoch ms）。
+    pub at: i64,
+}
+
+/// 落库结果分类（TS `MatchDeliverOutcome`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchDeliverOutcome {
+    /// 成功。
+    Ok,
+    /// 可重试。
+    Retry,
+    /// 永久失败。
+    Permanent,
+}
+
+/// 是否永久失败（TS `isPermanentMatchWriteError`）。
+///
+/// [`MatchStoreError::InvalidRecord`] 对应 TS 的 `Error('invalid match record')`：重试无意义。
+/// 其它异常（ENOSPC / EPERM / WAL 写失败）视为可重试。
+#[must_use]
+pub fn is_permanent_match_write_error(err: &MatchStoreError) -> bool {
+    matches!(err, MatchStoreError::InvalidRecord)
+}
+
+/// 失败分类（TS `classifyMatchWriteFailure`）。
+#[must_use]
+pub fn classify_match_write_failure(
+    err: &MatchStoreError,
+    attempts_so_far: u32,
+    max_attempts: u32,
+) -> (MatchDeliverOutcome, Option<FailedMatchReason>) {
+    if is_permanent_match_write_error(err) {
+        return (
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Invalid),
+        );
+    }
+    if attempts_so_far + 1 >= max_attempts {
+        return (
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Exhausted),
+        );
+    }
+    (MatchDeliverOutcome::Retry, None)
+}
+
+/// 去重键（TS `pendingMatchKey`）：`sourceKey` 优先，不再全量 `JSON.stringify`。
+#[must_use]
+pub fn pending_match_key(record: &MatchRecord) -> String {
+    match_record_key(record)
+}
+
+/// spill 文件的读结果。
+#[derive(Debug, Default)]
+pub struct PendingSpillRead {
+    /// 待重投队列。
+    pub pending: Vec<PendingMatchWrite>,
+    /// 永久失败列表。
+    pub failed: Vec<FailedMatchWrite>,
+    /// 读盘问题；有值即本实例进入拒写模式。
+    pub error: Option<String>,
+}
+
+/// `pending-matches.json` 的读写（TS `PendingMatchSpill`）。
+#[derive(Debug)]
+pub struct PendingMatchSpill {
+    file: PathBuf,
+    clock: Clock,
+    /// 读盘未确认磁盘内容安全：本实例此后拒写。
+    load_failed: bool,
+}
+
+fn is_record_like(v: &Value) -> bool {
+    v.get("ts").and_then(Value::as_f64).is_some()
+}
+
+/// TS `sanitizePending`：只要求 `record.ts` 是数字，其余字段补缺省。
+fn sanitize_pending(raw: &Value) -> Option<PendingMatchWrite> {
+    let obj = raw.as_object()?;
+    let record_value = obj.get("record")?;
+    if !is_record_like(record_value) {
+        return None;
+    }
+    // TS 这里**不**做 sanitizeMatchRecord（原样保留，落库时才清洗）；
+    // Rust 需要具体类型，因此按契约反序列化，失败即丢弃该条。
+    let record: MatchRecord = serde_json::from_value(record_value.clone()).ok()?;
+    let catchup = obj
+        .get("context")
+        .and_then(|c| c.get("catchup"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let attempts = obj
+        .get("attempts")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(0, |n| n.floor().max(0.0) as u32);
+    Some(PendingMatchWrite {
+        record,
+        context: PendingContext { catchup },
+        attempts,
+    })
+}
+
+/// TS `sanitizeFailed`：`reason` 不认识时归到 `invalid`，`at` 非数字归 0。
+fn sanitize_failed(raw: &Value) -> Option<FailedMatchWrite> {
+    let obj = raw.as_object()?;
+    let record_value = obj.get("record")?;
+    if !is_record_like(record_value) {
+        return None;
+    }
+    let record: MatchRecord = serde_json::from_value(record_value.clone()).ok()?;
+    let reason = match obj.get("reason").and_then(Value::as_str) {
+        Some("exhausted") => FailedMatchReason::Exhausted,
+        Some("overflow") => FailedMatchReason::Overflow,
+        _ => FailedMatchReason::Invalid,
+    };
+    let at = obj
+        .get("at")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(0, |n| n as i64);
+    Some(FailedMatchWrite { record, reason, at })
+}
+
+#[derive(Debug, Serialize)]
+struct PendingMatchFile<'a> {
+    v: i64,
+    pending: &'a [PendingMatchWrite],
+    failed: &'a [FailedMatchWrite],
+}
+
+impl PendingMatchSpill {
+    /// 绑定一个 spill 文件。
+    #[must_use]
+    pub fn new(file: &Path, clock: Clock) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            clock,
+            load_failed: false,
+        }
+    }
+
+    /// spill 文件路径。
+    #[must_use]
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// 本实例是否已进入拒写模式（TS `writeBlocked`）。
+    #[must_use]
+    pub fn write_blocked(&self) -> bool {
+        self.load_failed
+    }
+
+    /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
+    pub fn read(&mut self) -> PendingSpillRead {
+        let existed = self.file.exists();
+        let mut error: Option<String> = None;
+        let raw = read_json_object_safe(&self.file, &self.clock);
+        if let Some(io_error) = raw.read_error {
+            // I/O 故障不等于内容损坏：fsSafe 刻意保留了原文件，这里必须一起把写盘闸门关上。
+            self.load_failed = true;
+            error = Some(io_error.to_string());
+        }
+        if let Some(info) = raw.corrupt {
+            // 备份成功（原文件已改名 .corrupt-*）才允许后续覆盖；备份失败则原坏档还在原地。
+            match info.backup {
+                Some(backup) => {
+                    let name = backup
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    error = Some(format!("corrupt spill file (backed up as {name})"));
+                }
+                None => {
+                    self.load_failed = true;
+                    error =
+                        Some("corrupt spill file (backup failed; refusing to overwrite)".into());
+                }
+            }
+        }
+        let map = raw.value;
+        let pending_arr = map.get("pending").and_then(Value::as_array);
+        let failed_arr = map.get("failed").and_then(Value::as_array);
+        // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
+        if existed && error.is_none() && pending_arr.is_none() && failed_arr.is_none() {
+            self.load_failed = true;
+            error = Some("unrecognized spill file (refusing to overwrite)".into());
+        }
+        PendingSpillRead {
+            pending: pending_arr
+                .map(|rows| rows.iter().filter_map(sanitize_pending).collect())
+                .unwrap_or_default(),
+            failed: failed_arr
+                .map(|rows| rows.iter().filter_map(sanitize_failed).collect())
+                .unwrap_or_default(),
+            error,
+        }
+    }
+
+    /// 写队列（TS `write`）；返回错误信息（成功 `None`）。
+    ///
+    /// 空队列写成空的 v1 文件，不再隐式删档。
+    pub fn write(
+        &mut self,
+        pending: &[PendingMatchWrite],
+        failed: &[FailedMatchWrite],
+    ) -> Option<String> {
+        if self.load_failed {
+            return Some(PENDING_SPILL_LOAD_FAILED.to_string());
+        }
+        let tail = failed.len().saturating_sub(MAX_FAILED_MATCH_WRITES);
+        let body = PendingMatchFile {
+            v: 1,
+            pending,
+            failed: &failed[tail..],
+        };
+        write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())
+            .err()
+            .map(|e| {
+                let text = e.to_string();
+                text.chars().take(200).collect()
+            })
+    }
+}
+
+/* ────────────────── 启动 catchup 的侧车补录队列（stats.ts，P2-20） ────────────────── */
+
+/// 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局（TS `SIDECAR_ENRICH_MAX_AGE_MS`）。
+pub const SIDECAR_ENRICH_MAX_AGE_MS: i64 = 10 * 60 * 1000;
+/// 补录队列上限（TS `SIDECAR_ENRICH_PENDING_CAP`）。
+pub const SIDECAR_ENRICH_PENDING_CAP: usize = 20;
+
+/// 补录种类（TS `SidecarEnrichKind`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidecarEnrichKind {
+    /// 战棋 MMR。
+    Bg,
+    /// 构筑段位。
+    Ladder,
+}
+
+/// 一条待补录（TS `PendingSidecarEnrichment`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSidecarEnrichment {
+    /// 记录键（[`match_record_key`]）。
+    pub key: String,
+    /// 补哪一种分数。
+    pub kind: SidecarEnrichKind,
+    /// 赛制。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_type: Option<String>,
+    /// 入队时刻（epoch ms）。**缺省视为过期**——补录窗口内的条目一律打时间戳。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enqueued_at: Option<i64>,
+}
+
+/// 入队打时间戳（TS `stampSidecarEnrichment`）：已带 `enqueuedAt` 的原样保留。
+#[must_use]
+pub fn stamp_sidecar_enrichment(
+    mut item: PendingSidecarEnrichment,
+    now_ms: i64,
+) -> PendingSidecarEnrichment {
+    if item.enqueued_at.is_none() {
+        item.enqueued_at = Some(now_ms);
+    }
+    item
+}
+
+/// 出队前按补录窗口分流（TS `partitionSidecarEnrichment`，规格 P2-20）。
+///
+/// 入队有 10 分钟窗口、出队却完全不看时间的话，一条两小时前的战棋对局会被后来某一帧
+/// 读到的 MMR 补写上去，且「已有值不覆盖」让这个错值永久固化。窗口口径必须入队出队一致：
+/// **超时直接丢弃**，而不是无限期保留。
+#[must_use]
+pub fn partition_sidecar_enrichment(
+    queue: &[PendingSidecarEnrichment],
+    now_ms: i64,
+    max_age_ms: i64,
+) -> (Vec<PendingSidecarEnrichment>, Vec<PendingSidecarEnrichment>) {
+    let mut live = Vec::new();
+    let mut expired = Vec::new();
+    for item in queue {
+        let fresh = item
+            .enqueued_at
+            .is_some_and(|at| at <= now_ms && now_ms - at < max_age_ms);
+        if fresh {
+            live.push(item.clone());
+        } else {
+            expired.push(item.clone());
+        }
+    }
+    (live, expired)
+}
+
+/// 结束不足 10 分钟且对应分数缺失才登记（TS `shouldEnqueueSidecarEnrichment`）。
+#[must_use]
+pub fn should_enqueue_sidecar_enrichment(
+    ended_at: i64,
+    now_ms: i64,
+    kind: SidecarEnrichKind,
+    bg_rating: Option<i64>,
+    rank: Option<&hm_core::types::RankMedal>,
+) -> bool {
+    let age = now_ms - ended_at;
+    if !(0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&age) {
+        return false;
+    }
+    match kind {
+        SidecarEnrichKind::Bg => !bg_rating.is_some_and(|n| n > 0),
+        SidecarEnrichKind::Ladder => rank.is_none(),
+    }
+}
+
+/// 同 key 不重复；超出上限丢最旧（TS `enqueuePendingSidecarEnrichment`）。
+#[must_use]
+pub fn enqueue_pending_sidecar_enrichment(
+    list: &[PendingSidecarEnrichment],
+    item: PendingSidecarEnrichment,
+    cap: usize,
+) -> Vec<PendingSidecarEnrichment> {
+    if list.iter().any(|row| row.key == item.key) {
+        return list.to_vec();
+    }
+    let mut next = list.to_vec();
+    next.push(item);
+    if next.len() > cap {
+        let drop = next.len() - cap;
+        next.drain(..drop);
+    }
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rec(ts: i64) -> MatchRecord {
+        MatchRecord {
+            ts,
+            result: "WON".to_string(),
+            ..MatchRecord::default()
+        }
+    }
+
+    fn pending(ts: i64) -> PendingMatchWrite {
+        PendingMatchWrite {
+            record: rec(ts),
+            context: PendingContext { catchup: true },
+            attempts: 2,
+        }
+    }
+
+    #[test]
+    fn empty_queue_writes_an_empty_v1_file() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        assert!(spill.write(&[], &[]).is_none());
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert_eq!(text, r#"{"v":1,"pending":[],"failed":[]}"#);
+    }
+
+    #[test]
+    fn round_trip_preserves_attempts() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        assert!(spill.write(&[pending(7)], &[]).is_none());
+        let mut reader = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        let read = reader.read();
+        assert!(read.error.is_none());
+        assert_eq!(read.pending, vec![pending(7)]);
+    }
+
+    #[test]
+    fn unrecognized_file_blocks_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        std::fs::write(&file, json!({ "something": 1 }).to_string()).expect("写");
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        let read = spill.read();
+        assert!(read.error.is_some());
+        assert!(spill.write_blocked());
+        assert_eq!(
+            spill.write(&[], &[]).as_deref(),
+            Some(PENDING_SPILL_LOAD_FAILED),
+            "拒写模式下既不覆盖也不删除"
+        );
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn failed_list_is_capped_to_the_newest() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        let failed: Vec<FailedMatchWrite> = (0..60)
+            .map(|i| FailedMatchWrite {
+                record: rec(i),
+                reason: FailedMatchReason::Overflow,
+                at: i,
+            })
+            .collect();
+        assert!(spill.write(&[], &failed).is_none());
+        let read = PendingMatchSpill::new(&file, Clock::Fixed(1)).read();
+        assert_eq!(read.failed.len(), MAX_FAILED_MATCH_WRITES);
+        assert_eq!(read.failed[0].record.ts, 10, "保留最近 50 条");
+    }
+
+    #[test]
+    fn classify_splits_permanent_from_retryable() {
+        let invalid = MatchStoreError::InvalidRecord;
+        assert_eq!(
+            classify_match_write_failure(&invalid, 0, MAX_MATCH_WRITE_ATTEMPTS).0,
+            MatchDeliverOutcome::Permanent
+        );
+        let io = MatchStoreError::Unprotected;
+        assert_eq!(
+            classify_match_write_failure(&io, 0, MAX_MATCH_WRITE_ATTEMPTS).0,
+            MatchDeliverOutcome::Retry
+        );
+        assert_eq!(
+            classify_match_write_failure(
+                &io,
+                MAX_MATCH_WRITE_ATTEMPTS - 1,
+                MAX_MATCH_WRITE_ATTEMPTS
+            ),
+            (
+                MatchDeliverOutcome::Permanent,
+                Some(FailedMatchReason::Exhausted)
+            )
+        );
+    }
+
+    #[test]
+    fn sidecar_window_is_symmetric() {
+        let now = 1_000_000i64;
+        let item = |at: Option<i64>| PendingSidecarEnrichment {
+            key: format!("k{at:?}"),
+            kind: SidecarEnrichKind::Bg,
+            format_type: None,
+            enqueued_at: at,
+        };
+        let queue = vec![
+            item(Some(now - 1)),
+            item(Some(now - SIDECAR_ENRICH_MAX_AGE_MS)),
+            item(None),
+            item(Some(now + 5)),
+        ];
+        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
+        assert_eq!(live.len(), 1, "只有窗口内的活着");
+        assert_eq!(expired.len(), 3, "超时 / 无时间戳 / 未来时刻都丢弃");
+    }
+
+    #[test]
+    fn enqueue_dedupes_and_drops_oldest() {
+        let mk = |k: &str| PendingSidecarEnrichment {
+            key: k.to_string(),
+            kind: SidecarEnrichKind::Ladder,
+            format_type: None,
+            enqueued_at: Some(0),
+        };
+        let mut list = Vec::new();
+        for i in 0..25 {
+            list = enqueue_pending_sidecar_enrichment(
+                &list,
+                mk(&format!("k{i}")),
+                SIDECAR_ENRICH_PENDING_CAP,
+            );
+        }
+        assert_eq!(list.len(), SIDECAR_ENRICH_PENDING_CAP);
+        assert_eq!(list[0].key, "k5");
+        let same = enqueue_pending_sidecar_enrichment(&list, mk("k5"), SIDECAR_ENRICH_PENDING_CAP);
+        assert_eq!(same.len(), SIDECAR_ENRICH_PENDING_CAP, "同 key 不重复入队");
+    }
+
+    #[test]
+    fn should_enqueue_only_when_fresh_and_missing() {
+        let now = 1_000_000i64;
+        assert!(should_enqueue_sidecar_enrichment(
+            now - 1000,
+            now,
+            SidecarEnrichKind::Bg,
+            None,
+            None
+        ));
+        assert!(!should_enqueue_sidecar_enrichment(
+            now - 1000,
+            now,
+            SidecarEnrichKind::Bg,
+            Some(7200),
+            None
+        ));
+        assert!(!should_enqueue_sidecar_enrichment(
+            now - SIDECAR_ENRICH_MAX_AGE_MS,
+            now,
+            SidecarEnrichKind::Bg,
+            None,
+            None
+        ));
+    }
+}

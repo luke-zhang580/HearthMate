@@ -52,6 +52,51 @@ pub fn json_eq_canonical(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     }
 }
 
+/// 第一处不相等的位置（JSON Pointer 风格路径 + 两侧取值），用于金标失败时的可读报告。
+///
+/// 判等口径与 [`json_eq_canonical`] 完全相同，因此「`json_eq_canonical` 为假」
+/// 必定能在这里找到一条路径。
+#[must_use]
+pub fn first_diff(actual: &serde_json::Value, expected: &serde_json::Value) -> Option<String> {
+    fn walk(path: &str, a: &serde_json::Value, b: &serde_json::Value) -> Option<String> {
+        use serde_json::Value;
+        match (a, b) {
+            (Value::Array(x), Value::Array(y)) => {
+                if x.len() != y.len() {
+                    return Some(format!("{path}: 数组长度 {} != {}", x.len(), y.len()));
+                }
+                for (i, (xi, yi)) in x.iter().zip(y).enumerate() {
+                    if let Some(found) = walk(&format!("{path}/{i}"), xi, yi) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            (Value::Object(x), Value::Object(y)) => {
+                for (k, v) in x {
+                    match y.get(k) {
+                        None => return Some(format!("{path}/{k}: 多出字段（期望里没有）")),
+                        Some(w) => {
+                            if let Some(found) = walk(&format!("{path}/{k}"), v, w) {
+                                return Some(found);
+                            }
+                        }
+                    }
+                }
+                for k in y.keys() {
+                    if !x.contains_key(k) {
+                        return Some(format!("{path}/{k}: 缺字段"));
+                    }
+                }
+                None
+            }
+            _ if json_eq_canonical(a, b) => None,
+            _ => Some(format!("{path}: 实际 {a} != 期望 {b}")),
+        }
+    }
+    walk("", actual, expected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::json_eq_canonical;
