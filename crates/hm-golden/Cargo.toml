@@ -29,3 +29,11 @@ path = "tests/counters.rs"
 [[test]]
 name = "rules"
 path = "tests/rules.rs"
+
+[[test]]
+name = "time_vectors"
+path = "tests/time_vectors.rs"
+
+[[test]]
+name = "power_events"
+path = "tests/power_events.rs"
