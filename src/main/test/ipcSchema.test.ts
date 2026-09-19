@@ -497,10 +497,7 @@ test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} �
     src,
     /handleIpc\('set-lang'[\s\S]*?try \{[\s\S]*?host\.ctx\.settings\.set\(\{ lang: safe \}\)[\s\S]*?return ipcOkApplied\(/,
   );
-  assert.match(
-    src,
-    /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, safe\)/,
-  );
+  assert.match(src, /settingsPatchHasKey\(patch, 'lang'\)[\s\S]*?applyLanguage\(host, safe\)/);
   assert.match(
     src,
     /const persist = host\.ctx\.tracker\.flushPersistence\(\);[\s\S]*?if \(!persist\.ok\)/,

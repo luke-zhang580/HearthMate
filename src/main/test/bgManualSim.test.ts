@@ -218,7 +218,10 @@ test('R05：最佳站位回包是原输入下标，应用后只改顺序不改�
   assert.ok(r && 'win' in r);
   assert.ok(r.bestMine);
   assert.equal(r.bestMine![0], 1, '8/8 实例必须排到首位');
-  assert.deepEqual([...r.bestMine!].sort((a, b) => a - b), [0, 1, 2]);
+  assert.deepEqual(
+    [...r.bestMine!].sort((a, b) => a - b),
+    [0, 1, 2],
+  );
   const applied = applyBestMineOrder(mine, r.bestMine);
   assert.ok(applied);
   assert.equal(applied[0], mine[1]);

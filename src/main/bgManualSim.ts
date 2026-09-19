@@ -58,9 +58,7 @@ export interface BgManualSimDeps {
 }
 
 export type BgManualSimReply =
-  | (SimSummary & { bestMine?: number[] })
-  | { ok: false; error: string }
-  | null;
+  (SimSummary & { bestMine?: number[] }) | { ok: false; error: string } | null;
 
 export async function runBgManualSim(
   parsed: SanitizedSimBattle,

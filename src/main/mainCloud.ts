@@ -206,10 +206,7 @@ export function scheduleConstructedDeckRefresh(deck: DeckVM | null): void {
   // 切片段（先后手 / 对阵）变化保留旧云数据，避免换牌一开始把留牌率打成「无统计」。
   // 牌表 / 格式 / 职业变了才作废，否则刷新失败会永久展示上一套卡组的原型。
   const prevKey = host.ctx.cloudConstructedDeckKey;
-  if (
-    prevKey &&
-    constructedRefreshIdentityKey(prevKey) !== constructedRefreshIdentityKey(key)
-  ) {
+  if (prevKey && constructedRefreshIdentityKey(prevKey) !== constructedRefreshIdentityKey(key)) {
     host.ctx.cloudConstructedLoaded = false;
     host.ctx.cloudConstructedSelection = undefined;
     host.ctx.cloudStatsUpdatedAt = undefined;

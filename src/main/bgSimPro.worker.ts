@@ -99,7 +99,10 @@ async function loadCards(cachePath: string): Promise<boolean> {
     cardsStale = false;
     try {
       // 原子写（内部会建目录）：防中途崩溃留下半截 JSON 毒化缓存
-      writeFileAtomic(cachePath, JSON.stringify({ version: 1, fetchedAt: cardsFetchedAt, cards: all }));
+      writeFileAtomic(
+        cachePath,
+        JSON.stringify({ version: 1, fetchedAt: cardsFetchedAt, cards: all }),
+      );
     } catch (e) {
       console.warn('[bgSimPro.worker] cache write failed', e);
     }

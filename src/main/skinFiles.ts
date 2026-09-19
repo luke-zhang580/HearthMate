@@ -45,10 +45,7 @@ export function skinBgUniqueDest(userData: string, ext: SkinImageExt, token: str
   return path.join(skinCurrentDir(userData), `bg-${safe || 'new'}${ext}`);
 }
 
-function listSkinCurrentFiles(
-  dir: string,
-  io: { readdir: (p: string) => string[] },
-): string[] {
+function listSkinCurrentFiles(dir: string, io: { readdir: (p: string) => string[] }): string[] {
   try {
     return io.readdir(dir);
   } catch {

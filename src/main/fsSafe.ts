@@ -350,7 +350,9 @@ export function userDataRel(userData: string, rel: string): string {
 }
 
 export function backupJoin(root: string, name: string): string {
-  return name.includes('/') || name.includes('\\') ? userDataRel(root, name) : userDataFile(root, name);
+  return name.includes('/') || name.includes('\\')
+    ? userDataRel(root, name)
+    : userDataFile(root, name);
 }
 
 /** 复制 userData 下的一棵目录树；返回 POSIX 相对路径。缺目录跳过。 */

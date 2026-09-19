@@ -348,9 +348,7 @@ export function dynamicSection(det: CardDetailVM, genPoolSearch: boolean): HTMLE
     wrap.classList.add('pop-genpool');
     appendGenPoolSection(wrap, dyn, genPoolSearch);
   } else if (dyn.cards.length > 0) {
-    wrap.append(
-      ...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX)),
-    );
+    wrap.append(...popRelGroup(title, dyn.cards.slice(0, POP_REL_MAX)));
   } else if (dyn.kind === 'drawpool' || dyn.kind === 'oracle') {
     const head = document.createElement('div');
     head.className = 'pop-title';
@@ -656,8 +654,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   function reconcile(): void {
     if (!hoverCardId || pop.classList.contains('hidden')) return;
     const key = anchorCardId ?? hoverCardId;
-    const row =
-      hoverAnchor && document.contains(hoverAnchor) ? hoverAnchor : cfg.findAnchor(key);
+    const row = hoverAnchor && document.contains(hoverAnchor) ? hoverAnchor : cfg.findAnchor(key);
     if (row) {
       hoverAnchor = row;
       cfg.position(row);

@@ -328,7 +328,7 @@ test('backupManifestJson：含版本、文件列表与密钥提示', () => {
       files: ['settings.json'],
       entries: [digest],
     }),
-  ) as { format: number; entries: typeof digest[] };
+  ) as { format: number; entries: (typeof digest)[] };
   assert.equal(withEntries.format, 2);
   assert.deepEqual(withEntries.entries, [digest]);
 });

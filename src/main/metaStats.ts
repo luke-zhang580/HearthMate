@@ -154,7 +154,14 @@ function pruneMetricBundle(
 /** 规范化别名重复时也按完整指标组替换，避免新 value 继承旧 alias 的 N/reliable。 */
 function replaceMetricBundles(target: MetaCardStats, incoming: MetaCardStats): void {
   applyMetricBundle(target, incoming, 'wr', 'wrN', 'wrReliable', 'wrSliced');
-  applyMetricBundle(target, incoming, 'mullKeep', 'mullKeepN', 'mullKeepReliable', 'mullKeepSliced');
+  applyMetricBundle(
+    target,
+    incoming,
+    'mullKeep',
+    'mullKeepN',
+    'mullKeepReliable',
+    'mullKeepSliced',
+  );
   applyMetricBundle(target, incoming, 'mullWr', 'mullWrN', 'mullWrReliable', 'mullWrSliced');
 }
 

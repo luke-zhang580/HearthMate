@@ -97,13 +97,16 @@ test('R04：同卡同身材不同圣盾不得被候选榜合并', () => {
   const r = searchBestBgLineup(
     mine,
     opp,
-    (board) => (board[0]?.divineShield ? { win: 100, tie: 0, loss: 0 } : { win: 0, tie: 0, loss: 0 }),
+    (board) =>
+      board[0]?.divineShield ? { win: 100, tie: 0, loss: 0 } : { win: 0, tie: 0, loss: 0 },
     { topK: 3 },
   );
   assert.ok(r);
   assert.equal(r!.mine[0]?.divineShield, true);
   assert.equal(r!.candidates[0]![0]!.divineShield, true, '榜首必须是圣盾在前的真实盘面');
-  const keys = r!.candidates.map((c) => c.map((m) => `${m.cardId}:${m.divineShield ? 1 : 0}`).join('|'));
+  const keys = r!.candidates.map((c) =>
+    c.map((m) => `${m.cardId}:${m.divineShield ? 1 : 0}`).join('|'),
+  );
   assert.equal(new Set(keys).size, keys.length, '不同圣盾排列不得合并');
 });
 

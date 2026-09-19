@@ -231,9 +231,7 @@ export function buildCardRow(
   // 空 pct 槽平时保留 34px 占位（不抖动）（§3.5 / §6.3）
   const pct = document.createElement('div');
   pct.className =
-    'pct' +
-    (opts.pctClass ? ` ${opts.pctClass}` : '') +
-    (opts.pctUnreliable ? ' unreliable' : '');
+    'pct' + (opts.pctClass ? ` ${opts.pctClass}` : '') + (opts.pctUnreliable ? ' unreliable' : '');
   pct.textContent = opts.pct ?? '';
   if (opts.pctTitle) setTip(pct, opts.pctTitle);
   row.append(pct);
