@@ -102,6 +102,9 @@ export function defaultSettings(osLocale: string): AppSettings {
     httpOverlayPort: 9666,
     /** 联网拉取 Firestone 公开环境统计（默认开启） */
     cloudStatsEnabled: true,
+    /** 出网代理：默认跟随系统（Electron net.fetch 走 Chromium 网络栈） */
+    proxyMode: 'system',
+    proxyUrl: '',
     constructedRank: 'legend-diamond',
     constructedTime: 'last-patch',
     bgMmrSlice: 'mmr-100',

@@ -68,6 +68,8 @@ import {
   ensureArenaClassStats,
 } from './mainCloud';
 import {
+  applyNetworkFetch,
+  applyProxySettings,
   initMainIntegrations,
   maybeObsRecord,
   syncObsClient,
@@ -850,6 +852,7 @@ function registerIpc(): void {
     syncTwitchBot,
     syncHttpOverlay,
     syncCloudStats,
+    applyProxySettings,
     syncMemoryReader,
     bundledDataFiles,
     streamerMaskLabels,
@@ -885,6 +888,8 @@ function onAppReady(): void {
     broadcast,
   });
   hardenRendererSession(app.isPackaged);
+  // 出网切 Electron net.fetch 并应用代理设置（M4）：必须在任何云/卡库请求之前
+  applyNetworkFetch();
 
   const userData = app.getPath('userData');
   const appPath = app.getAppPath();

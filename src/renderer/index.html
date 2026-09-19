@@ -3805,6 +3805,31 @@
                 <span class="save-dot"></span>
               </label>
               <label class="setting-row row">
+                <span class="lbl" data-i18n="settings.proxyMode"></span>
+                <span class="hnt" data-i18n="settings.proxyHint"></span>
+                <span class="ctl">
+                  <select id="set-proxy-mode" data-setting="proxyMode">
+                    <option value="system" data-i18n="settings.proxyMode.system"></option>
+                    <option value="direct" data-i18n="settings.proxyMode.direct"></option>
+                    <option value="manual" data-i18n="settings.proxyMode.manual"></option>
+                  </select>
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row col">
+                <span class="lbl" data-i18n="settings.proxyUrl"></span>
+                <span class="ctl">
+                  <input
+                    type="text"
+                    id="set-proxy-url"
+                    data-setting="proxyUrl"
+                    spellcheck="false"
+                    placeholder="http://127.0.0.1:7890"
+                  />
+                </span>
+                <span class="save-dot"></span>
+              </label>
+              <label class="setting-row row">
                 <span class="lbl" data-i18n="settings.cloudStats"></span>
                 <span class="hnt" data-i18n="settings.cloudStatsHint"></span>
                 <span class="ctl">

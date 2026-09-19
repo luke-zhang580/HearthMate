@@ -13,6 +13,7 @@ import {
   loadCloudEndpointsConfig,
   mergeCloudEndpoints,
 } from '../cloudStats';
+import { defaultFetch } from '../fetchSafe';
 import { userDataFile, userThenBundledJson } from '../fsSafe';
 import type { AppContext } from '../mainContext';
 import { MetaStatsDb } from '../metaStats';
@@ -48,6 +49,8 @@ export function initStatsServices(
   ctx.cloudStats = new CloudStatsService(userDataFile(userData, 'cloud-cache'), {
     enabled: cloudStatsShouldEnable(ctx.settings.all.cloudStatsEnabled),
     endpoints: endpointsLoad.config,
+    // M4：延迟解析，拿到的是 main.ts 装上的 Electron net.fetch（认系统代理）
+    fetchFn: (url, init) => defaultFetch()(url, init),
   });
   ctx.cloudStats.configureSlice(cloudSliceFromSettings(ctx.settings.all));
   return archetypes;

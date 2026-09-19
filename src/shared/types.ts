@@ -1012,6 +1012,9 @@ export interface HsVM {
     sidecarVersion?: string;
     offsetsSchema?: string;
     capabilities?: string[];
+    /** 协议 v2 §2：侧车实现（rust）与偏移表来源（embedded / file:<path>） */
+    sidecarImpl?: string;
+    offsetsSource?: string;
     /**
      * A-01 影响度量：侧车 m_draftDeck 帧按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数；
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
@@ -1206,6 +1209,13 @@ export interface AppSettings {
   httpOverlayPort: number;
   /** 联网拉取 Firestone 公开环境统计（默认开启） */
   cloudStatsEnabled: boolean;
+  /**
+   * 出网代理（M4）：system=跟随系统 / 企业策略 / PAC（默认）；direct=不走代理；
+   * manual=用 proxyUrl。生产的 fetch 是 Electron net.fetch，走 Chromium 网络栈才认这些。
+   */
+  proxyMode: 'system' | 'direct' | 'manual';
+  /** 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效 */
+  proxyUrl: string;
   /** 构筑云统计段位切片（白名单） */
   constructedRank: 'legend-diamond' | 'legend';
   /** 构筑云统计时间窗（白名单） */

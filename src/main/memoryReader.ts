@@ -59,6 +59,9 @@ export interface MemReaderState {
   offsetsSchema?: string;
   /** 握手上报：侧车声明的读取能力（如 scene/rank/bgRating/arenaDraft）；老侧车缺省 */
   capabilities?: string[];
+  /** 握手上报：侧车实现（rust / 旧 C# 缺省）与偏移表来源；仅诊断用 */
+  sidecarImpl?: string;
+  offsetsSource?: string;
   /**
    * 侧车诊断：连续多次轮询 attached 但关键读取（scene/rank/bgRating/arenaDraft）全空，
    * 疑似偏移方案与当前游戏版本不匹配——UI 可据此提示「等待适配」。
@@ -109,6 +112,10 @@ export interface SidecarLine {
   offsetsSchema?: unknown;
   /** 握手：能力清单 */
   capabilities?: unknown;
+  /** 握手：侧车实现（协议 v2 §2） */
+  impl?: unknown;
+  /** 握手：偏移表来源（协议 v2 §2） */
+  offsetsSource?: unknown;
   /** 一次性诊断（如 "offsets-suspect"）；只加信息不改行为 */
   diag?: unknown;
   attached?: boolean;
@@ -161,6 +168,10 @@ export interface SidecarHandshake {
   sidecarVersion?: string;
   offsetsSchema?: string;
   capabilities?: string[];
+  /** 协议 v2 §2 新增：侧车实现（"rust" / 旧 C# 缺省） */
+  impl?: string;
+  /** 协议 v2 §2 新增：偏移表来源（embedded / file:<path>） */
+  offsetsSource?: string;
 }
 
 /**
@@ -190,6 +201,16 @@ export function parseSidecarHandshake(line: SidecarLine): SidecarHandshake | nul
       .filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= 32)
       .slice(0, 16);
     if (caps.length > 0) hs.capabilities = caps;
+  }
+  if (typeof line.impl === 'string' && line.impl.length > 0 && line.impl.length <= 32) {
+    hs.impl = line.impl;
+  }
+  if (
+    typeof line.offsetsSource === 'string' &&
+    line.offsetsSource.length > 0 &&
+    line.offsetsSource.length <= 260
+  ) {
+    hs.offsetsSource = line.offsetsSource;
   }
   return hs;
 }
@@ -386,6 +407,8 @@ function stripSidecarMeta(st: MemReaderState): MemReaderState {
   delete out.sidecarVersion;
   delete out.offsetsSchema;
   delete out.capabilities;
+  delete out.sidecarImpl;
+  delete out.offsetsSource;
   delete out.offsetsSuspect;
   delete out.arenaDeckFrameStats;
   delete out.error;
@@ -782,20 +805,62 @@ function findExe(): string | null {
   return null;
 }
 
-function sidecarSourceFile(): string | null {
+/** Rust 侧车 crate 根目录（WP-B）；不存在（打包运行 / 尚未迁移）返回 null */
+function sidecarSourceDir(): string | null {
   for (const r of trustedRoots()) {
-    const p = path.join(r, 'sidecar', 'HmReader.cs');
-    if (fs.existsSync(p)) return p;
+    const p = path.join(r, 'sidecar-rs');
+    try {
+      if (fs.statSync(p).isDirectory()) return p;
+    } catch {
+      /* 下一个受信根 */
+    }
   }
   return null;
 }
 
-function hashFileSha256(file: string): string | null {
-  try {
-    return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-  } catch {
-    return null;
-  }
+/** 不参与源码指纹的目录：cargo 产物与版本控制元数据 */
+const SIDECAR_SOURCE_SKIP_DIRS = new Set(['target', '.git', 'node_modules']);
+/** 指纹的文件数上限：crate 正常在百来个文件，超限说明扫到了产物目录，直接放弃判定 */
+export const SIDECAR_SOURCE_MAX_FILES = 2000;
+
+/**
+ * crate 全部输入的有序指纹（与 scripts/build-sidecar.mjs 写进 current.json 的 `sourceHash` 同口径）：
+ * 按 POSIX 相对路径升序，对每个文件拼 `<relPath>\0<sha256(内容)>\n`，再整体 sha256。
+ * 扫描失败 / 文件数超限时返回 null，调用方按「判不出 → 不算过期」处理。
+ */
+export function sidecarSourceFingerprint(dir: string): string | null {
+  const entries: string[] = [];
+  const walk = (current: string, rel: string): boolean => {
+    let names: fs.Dirent[];
+    try {
+      names = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const entry of names.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const childAbs = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (SIDECAR_SOURCE_SKIP_DIRS.has(entry.name)) continue;
+        if (!walk(childAbs, childRel)) return false;
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (entries.length >= SIDECAR_SOURCE_MAX_FILES) return false;
+      let hash: string;
+      try {
+        hash = createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+      } catch {
+        return false;
+      }
+      entries.push(`${childRel}\0${hash}\n`);
+    }
+    return true;
+  };
+  if (!walk(dir, '')) return null;
+  if (!entries.length) return null;
+  entries.sort();
+  return createHash('sha256').update(entries.join('')).digest('hex');
 }
 
 function readManifestSourceHash(dir: string): string | null {
@@ -812,13 +877,14 @@ function readManifestSourceHash(dir: string): string | null {
 }
 
 /**
- * 开发态：磁盘存在 HmReader.cs 且已发布产物的 sourceHash 与之不一致时需重编。
- * 无源码（打包运行）或尚无产物时返回 false，交给原有缺失→编译路径。
+ * 开发态：磁盘存在 sidecar-rs/ 且已发布产物的 sourceHash 与 crate 当前指纹不一致时需重编。
+ * 无源码（打包运行）、指纹算不出、尚无产物时返回 false，交给原有「缺失→编译」路径——
+ * 判不出就不算过期，宁可用旧产物，也不要每次启动都去跑一遍构建。
  */
 export function sidecarArtifactStale(): boolean {
-  const src = sidecarSourceFile();
-  if (!src) return false;
-  const srcHash = hashFileSha256(src);
+  const dir = sidecarSourceDir();
+  if (!dir) return false;
+  const srcHash = sidecarSourceFingerprint(dir);
   if (!srcHash) return false;
   let sawManifest = false;
   for (const dir of sidecarDirs()) {
@@ -1310,6 +1376,8 @@ export class MemoryReaderService {
       if (this.handshake.sidecarVersion) out.sidecarVersion = this.handshake.sidecarVersion;
       if (this.handshake.offsetsSchema) out.offsetsSchema = this.handshake.offsetsSchema;
       if (this.handshake.capabilities) out.capabilities = this.handshake.capabilities;
+      if (this.handshake.impl) out.sidecarImpl = this.handshake.impl;
+      if (this.handshake.offsetsSource) out.offsetsSource = this.handshake.offsetsSource;
     }
     if (this.offsetsSuspect) out.offsetsSuspect = true;
     return out;

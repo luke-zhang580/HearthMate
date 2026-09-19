@@ -73,6 +73,7 @@ import {
   SETTINGS_TWITCH_SYNC_KEYS,
   SETTINGS_HTTP_OVERLAY_SYNC_KEYS,
   SETTINGS_CLOUD_SYNC_KEYS,
+  SETTINGS_PROXY_SYNC_KEYS,
 } from './settingsSchema';
 import {
   parseArenaModePayload,
@@ -202,6 +203,8 @@ export interface MainIpcHost {
   syncTwitchBot(): void;
   syncHttpOverlay(): void;
   syncCloudStats(): void;
+  /** 代理设置变更后重配 session（M4） */
+  applyProxySettings(): Promise<void>;
   syncMemoryReader(): void;
   bundledDataFiles(fileName: string): string[];
   streamerMaskLabels(): {
@@ -346,6 +349,9 @@ function registerCoreIpc(host: MainIpcHost): void {
     }
     if (settingsPatchHasAny(patch, SETTINGS_HTTP_OVERLAY_SYNC_KEYS)) {
       steps.push(['syncHttpOverlay', () => host.syncHttpOverlay()]);
+    }
+    if (settingsPatchHasAny(patch, SETTINGS_PROXY_SYNC_KEYS)) {
+      steps.push(['applyProxySettings', () => void host.applyProxySettings()]);
     }
     if (settingsPatchHasAny(patch, SETTINGS_CLOUD_SYNC_KEYS)) {
       steps.push(['syncCloudStats', () => host.syncCloudStats()]);
@@ -1110,6 +1116,8 @@ function registerExportIpc(host: MainIpcHost): void {
                   version: mem.sidecarVersion,
                   offsetsSchema: mem.offsetsSchema,
                   capabilities: mem.capabilities,
+                  impl: mem.sidecarImpl,
+                  offsetsSource: mem.offsetsSource,
                 }
               : undefined,
             hsWindowMode: state.hs.hsWindow?.mode,

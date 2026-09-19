@@ -24,7 +24,7 @@ const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1256;
+export const EXPECTED_I18N_KEYS = 1262;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 

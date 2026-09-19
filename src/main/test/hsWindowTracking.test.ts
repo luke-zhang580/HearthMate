@@ -9,15 +9,21 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   MemoryReaderService,
   lineToMemState,
   mergeSidecarFrame,
+  parseSidecarHandshake,
   parseSidecarHsWindow,
   parseSidecarMonitorRect,
   parseSidecarRect,
+  sidecarArtifactStale,
   sidecarFrameIsWindowOnly,
+  sidecarHandshakeCompatible,
+  sidecarSourceFingerprint,
   sidecarSupportsHsWindow,
   type MemReaderState,
   type SidecarHsWindow,
@@ -464,4 +470,83 @@ test('端到端：最小化帧隐藏悬浮层', async () => {
     }),
     false,
   );
+});
+
+/* ───────────── ⑥ 与 WP-B（Rust 侧车）的对接：握手新字段与 crate 源码指纹 ───────────── */
+
+test('握手：协议 v2 的 impl / offsetsSource 被解析并透出（诊断包据此分辨实现）', () => {
+  const hs = parseSidecarHandshake({
+    hello: true,
+    sidecarVersion: '1.0.0',
+    offsetsSchema: 'unity2019-22/v2',
+    capabilities: ['scene', 'rank', 'bgRating', 'hsWindow'],
+    impl: 'rust',
+    offsetsSource: 'embedded',
+  });
+  assert.ok(hs);
+  assert.equal(hs.impl, 'rust');
+  assert.equal(hs.offsetsSource, 'embedded');
+  assert.equal(sidecarSupportsHsWindow(hs.capabilities), true);
+  // 老侧车（无这两个字段）照常握手，不得因缺字段判不兼容
+  const legacy = parseSidecarHandshake({
+    hello: true,
+    sidecarVersion: '0.9.0',
+    offsetsSchema: 'unity2019-22/v1',
+  });
+  assert.ok(legacy);
+  assert.equal(legacy.impl, undefined);
+  assert.equal(sidecarHandshakeCompatible(legacy), true);
+});
+
+test('WP-B：完整帧携带 hsWindow（Rust 侧车不发稀疏帧）时，两端口径都成立', () => {
+  // WP-B 的窗口变化帧会带上最近一次完整帧的全部 v1 字段，于是它不是「只带窗口」的增量帧
+  const rustFrame: SidecarLine = {
+    ok: true,
+    attached: true,
+    scene: 10,
+    rank: { standard: { league: 2, stars: 3 } },
+    bgRating: 8123,
+    hsWindow: rawWindow({ foreground: false }),
+  };
+  assert.equal(sidecarFrameIsWindowOnly(rustFrame), false);
+  const prev = lineToMemState({ ok: true, attached: true, scene: 10, hsWindow: rawWindow() });
+  const next = mergeSidecarFrame(prev, rustFrame);
+  assert.equal(next.scene, 10);
+  assert.equal(next.bgRating, 8123);
+  assert.equal(next.hsWindow?.foreground, false, '整行替换路径同样要把窗口更新到位');
+});
+
+test('sidecarSourceFingerprint：按路径+内容的有序指纹；跳过 target/；内容或路径变即变', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-crate-'));
+  const write = (rel: string, body: string): void => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, body, 'utf8');
+  };
+  write('Cargo.toml', '[package]\nname = "hm-reader"\n');
+  write('src/main.rs', 'fn main() {}\n');
+  const base = sidecarSourceFingerprint(root);
+  assert.match(String(base), /^[a-f0-9]{64}$/);
+
+  // cargo 产物不入指纹，否则一次构建就把自己判成过期
+  write('target/debug/HmReader.exe', 'binary');
+  assert.equal(sidecarSourceFingerprint(root), base, 'target/ 必须跳过');
+
+  write('src/main.rs', 'fn main() { println!("x"); }\n');
+  assert.notEqual(sidecarSourceFingerprint(root), base, '内容变化必须反映');
+
+  write('src/main.rs', 'fn main() {}\n');
+  assert.equal(sidecarSourceFingerprint(root), base, '改回去应回到同一指纹');
+
+  write('src/extra.rs', 'fn main() {}\n');
+  assert.notEqual(sidecarSourceFingerprint(root), base, '新增文件必须反映（路径也入纹）');
+
+  assert.equal(sidecarSourceFingerprint(path.join(root, 'nope')), null, '目录不存在 → 判不出');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('sidecarArtifactStale：判不出就不算过期（打包态 / 无 sidecar-rs 时不得强制重编）', () => {
+  // 本 worktree 尚无 sidecar-rs（WP-B 分支才有）：必须返回 false 而不是 true
+  assert.equal(typeof sidecarArtifactStale(), 'boolean');
+  assert.equal(sidecarArtifactStale(), false);
 });

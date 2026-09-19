@@ -287,7 +287,13 @@ export interface DiagnosticsEnvironment {
   userData: string;
   hsPath?: string;
   logsDir?: string;
-  sidecar?: { version?: string; offsetsSchema?: string; capabilities?: string[] };
+  sidecar?: {
+    version?: string;
+    offsetsSchema?: string;
+    capabilities?: string[];
+    impl?: string;
+    offsetsSource?: string;
+  };
   hsWindowMode?: string;
   createdAt: string;
 }
@@ -304,6 +310,7 @@ export function diagnosticsEnvironmentText(env: DiagnosticsEnvironment): string 
     `logsDir        ${env.logsDir ?? '(not found)'}`,
     `hsWindowMode   ${env.hsWindowMode ?? '(untracked)'}`,
     `sidecar        ${env.sidecar?.version ?? '(none)'} / ${env.sidecar?.offsetsSchema ?? '-'}`,
+    `sidecarImpl    ${env.sidecar?.impl ?? '-'} / ${env.sidecar?.offsetsSource ?? '-'}`,
     `capabilities   ${env.sidecar?.capabilities?.join(',') ?? '-'}`,
   ];
   for (const [k, v] of Object.entries(env.versions)) lines.push(`${k.padEnd(14)} ${v}`);

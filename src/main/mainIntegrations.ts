@@ -1,9 +1,10 @@
 /**
  * 外部集成：OBS 录像、Twitch 播报、HTTP overlay、只读内存侧车、密钥编解码。
  */
-import { app, safeStorage } from 'electron';
+import { app, net, safeStorage, session } from 'electron';
 import * as fs from 'node:fs';
 import type { AppContext } from './mainContext';
+import { proxyConfigSummary, resolveProxyConfig, setDefaultFetch } from './fetchSafe';
 import {
   OBS_STOP_DELAY_MS,
   ObsClient,
@@ -358,6 +359,31 @@ function publishArenaDeckFrameStats(now: number): void {
   host.ctx.arenaDeckFrameStatsLogKeys = keyCount;
   host.ctx.arenaDeckFrameStatsPublished = JSON.parse(JSON.stringify(stats));
   console.log(`[arena] sidecar deck frames: ${formatArenaDeckFrameStats(stats)}`);
+}
+
+/**
+ * 出网走 Electron `net.fetch` + 应用代理设置（M4）。
+ *
+ * Node 全局 fetch（undici）不认系统代理 / PAC / 企业策略，大陆玩家的云统计与卡库刷新
+ * 会静默失败。`net.fetch` 走 Chromium 网络栈，代理由 session 配置决定，所以这里既要换
+ * 实现也要把设置项应用到 defaultSession。必须在 app ready 之后调用。
+ */
+export function applyNetworkFetch(): void {
+  setDefaultFetch((url, init) => net.fetch(url, init));
+  void applyProxySettings();
+}
+
+export function applyProxySettings(): Promise<void> {
+  const s = host.ctx.settings.all;
+  const config = resolveProxyConfig(s.proxyMode, s.proxyUrl);
+  return Promise.resolve(session.defaultSession.setProxy(config))
+    .then(() => {
+      console.log(`[net] proxy = ${proxyConfigSummary(config)}`);
+    })
+    .catch((err: unknown) => {
+      // 代理配置失败不能把出网整条掐断：保留上次配置并如实记一行
+      console.warn('[net] setProxy failed', err instanceof Error ? err.message : err);
+    });
 }
 
 export function syncMemoryReader(): void {
