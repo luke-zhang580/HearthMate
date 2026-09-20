@@ -64,6 +64,11 @@ export function overlayShouldShow(opts: {
   hideWhenUnfocused?: boolean;
   /** 主播模式：遮罩必须常驻，不随失焦消失 */
   streamerMode?: boolean;
+  /**
+   * 前台是本应用窗口。侧车 GetForegroundWindow 只认炉石进程，
+   * 点开状态页会被判成 hsForeground=false；那种情况不得藏悬浮层。
+   */
+  companionForeground?: boolean;
 }): boolean {
   if (!opts.overlayEnabled) return false;
   if (opts.overlayPreview) return true;
@@ -72,8 +77,35 @@ export function overlayShouldShow(opts: {
   // 最小化：游戏画面根本不在屏幕上，盖着的只会是别的窗口，与设置项无关
   if (opts.hsMinimized === true) return false;
   if (opts.streamerMode) return true;
-  if (opts.hideWhenUnfocused && opts.hsForeground === false) return false;
+  if (overlayUnfocusedShouldHide(opts)) return false;
   return true;
+}
+
+/** 「炉石不在前台时隐藏」：真正切到其它应用才藏；本应用抢焦点不算失焦。 */
+export function overlayUnfocusedShouldHide(opts: {
+  hideWhenUnfocused?: boolean;
+  hsForeground?: boolean;
+  companionForeground?: boolean;
+}): boolean {
+  if (!opts.hideWhenUnfocused) return false;
+  if (opts.hsForeground !== false) return false;
+  if (opts.companionForeground) return false;
+  return true;
+}
+
+/** 侧车 VM 叠上「本应用在前台」；不改缓存对象，避免污染指纹。 */
+export function withCompanionForeground(
+  vm: HsWindowVM | undefined,
+  companionForeground: boolean,
+): HsWindowVM | undefined {
+  if (!vm) return undefined;
+  if (companionForeground) {
+    return vm.companionForeground ? vm : { ...vm, companionForeground: true };
+  }
+  if (!vm.companionForeground) return vm;
+  const next = { ...vm };
+  delete next.companionForeground;
+  return next;
 }
 
 /* ────────────────── 侧车跟窗（协议 v2 §4 / M2 / O1-O4） ────────────────── */

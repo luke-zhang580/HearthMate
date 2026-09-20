@@ -73,6 +73,14 @@ export function singleInstanceLockAcquired(gotLock: boolean): boolean {
   return gotLock;
 }
 
+/**
+ * 第二实例（开发态 `npm start`、再次点快捷方式）拿不到锁，只会唤醒已有窗口。
+ * 此时必须让主实例按 current.json 重拉侧车——否则会继续跑发布目录里被占用、删不掉的旧 HmReader。
+ */
+export function secondInstanceShouldRefreshSidecar(memoryReaderEnabled: boolean): boolean {
+  return memoryReaderEnabled;
+}
+
 export function smokeTimeoutPendingCount(pending: { size: number } | null | undefined): number {
   return pending?.size ?? 0;
 }

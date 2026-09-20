@@ -62,6 +62,7 @@ const SETTINGS: AppSettings = {
 let settings: AppSettings = { ...SETTINGS };
 let hsWindowRaw: SidecarHsWindow | undefined;
 let inGame = true;
+let companionForeground = false;
 
 function rawWindow(patch: Partial<SidecarHsWindow> = {}): SidecarHsWindow {
   return {
@@ -89,6 +90,7 @@ mainWindows.initMainWindows({
   arenaDraftMode: () => undefined,
   hsProcessRunning: () => true,
   hsWindow: () => hsWindowRaw,
+  companionForeground: () => companionForeground,
   startHidden: () => false,
   trayPresent: () => false,
   isQuitting: () => false,
@@ -130,6 +132,7 @@ test.beforeEach(() => {
   settings = { ...SETTINGS };
   hsWindowRaw = rawWindow();
   inGame = true;
+  companionForeground = false;
 });
 
 test('M2：hsWindowVM 按内容指纹缓存，ts 抖动不产生新的 updatedAt', () => {
@@ -183,6 +186,10 @@ test('O1：overlayShouldShow 接上侧车前台 / 最小化，并尊重设置与
 
   hsWindowRaw = rawWindow({ foreground: false });
   assert.equal(mainWindows.overlayShouldShow(), false, '切后台隐藏');
+  companionForeground = true;
+  assert.equal(mainWindows.overlayShouldShow(), true, '本应用在前台时保持显示');
+  assert.equal(mainWindows.hsWindowVM()?.companionForeground, true);
+  companionForeground = false;
 
   settings = { ...SETTINGS, overlayHideWhenUnfocused: false };
   assert.equal(mainWindows.overlayShouldShow(), true, '设置关掉即不隐藏');

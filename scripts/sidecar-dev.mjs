@@ -1,13 +1,15 @@
 /**
  * `npm start` 的侧车步骤（E-12）：内存侧车是可选功能——缺 exe 时应用自动降级为纯日志模式并在状态页提示，
  * 所以开发启动不应被它卡住。
- * - 调用 scripts/build-sidecar.mjs 走 cargo（Windows 优先 msvc、其它平台交叉编译 windows-gnu）；
+ * - 调用 scripts/build-sidecar.mjs 走 cargo（Windows 优先本机已装目标：msvc→gnu）；
+ * - cargo 不在 PATH 时仍查找 rustup 默认的 ~/.cargo/bin（编辑器终端经常没刷新用户 PATH）；
  * - Rust 工具链缺失或编译失败时告警后继续（应用以纯日志模式启动）；
  * - 设 HEARTHMATE_SIDECAR_REQUIRED=1 可把失败变成阻断（真机验证侧车时用）。
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readCargoVersion, withCargoPath } from './lib/resolveCargo.mjs';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const required = process.env.HEARTHMATE_SIDECAR_REQUIRED === '1';
@@ -24,9 +26,10 @@ function skip(reason) {
 // ELECTRON_RUN_AS_NODE 往下传。
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
+const cargoEnv = withCargoPath(env);
 
-const cargo = spawnSync('cargo', ['--version'], { encoding: 'utf8', env });
-if (cargo.error || cargo.status !== 0) {
+const cargo = readCargoVersion(cargoEnv);
+if (!cargo) {
   skip('未找到 Rust 工具链（cargo）');
 } else {
   const result = spawnSync(
@@ -36,7 +39,7 @@ if (cargo.error || cargo.status !== 0) {
       '--out-dir',
       path.join('build', 'sidecar-dev'),
     ],
-    { cwd: projectRoot, stdio: 'inherit', env },
+    { cwd: projectRoot, stdio: 'inherit', env: cargoEnv },
   );
   if (result.error) {
     skip(`无法启动构建脚本：${result.error.message}`);

@@ -1310,7 +1310,7 @@ function renderStatus(): void {
       setV('#st-hswindow', t('status.hsWindow.fullscreen'), 'err');
     } else if (win.minimized) {
       setV('#st-hswindow', t('status.hsWindow.minimized'), 'warn');
-    } else if (win.foreground === false) {
+    } else if (win.foreground === false && !win.companionForeground) {
       setV('#st-hswindow', t('status.hsWindow.background'), 'warn');
     } else {
       setV(

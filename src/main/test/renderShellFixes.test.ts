@@ -420,6 +420,8 @@ test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringM
   assert.match(mull, /arenaDraftStagePos\(saved, rect, innerWidth, innerHeight\)/);
   assert.match(mull, /mulliganSectionVisible\(/);
   assert.match(mull, /duringMulligan/);
+  assert.match(mull, /mullKeepHideAggregate\(/);
+  assert.doesNotMatch(mull, /overlay\.mullAggregate/, '起手留牌不得再标聚合数据');
 
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.mulligan-handle'));
 });

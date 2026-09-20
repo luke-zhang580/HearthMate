@@ -10,6 +10,7 @@ import {
   arenaDraftStagePos,
   arenaDraftStageRect,
   mullKeepAdviceTrusted,
+  mullKeepHideAggregate,
   mullKeepTone as mullKeepToneOf,
   mulliganOfferCards,
   mulliganSectionVisible,
@@ -77,7 +78,12 @@ function mulliganAdvice(cardId: string): {
   let advCls = 'mull-adv-none';
   let recommended = false;
   let lowData = true;
-  if (meta?.mullKeep != null) {
+  const cloudAggregate = keepSource === 'cloud' && !!state.cloud?.constructed?.aggregate;
+  const hideAggregate = mullKeepHideAggregate({
+    cloudAggregate,
+    sliced: meta?.mullKeepSliced,
+  });
+  if (meta?.mullKeep != null && !hideAggregate) {
     const k = meta.mullKeep;
     keepPct = `${metaNum(k)}%`;
     if (meta.mullWr != null) keepWr = `${metaNum(meta.mullWr)}%`;
@@ -90,19 +96,13 @@ function mulliganAdvice(cardId: string): {
       (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
     const trusted = mullKeepAdviceTrusted({
       sample: !!state.metaStatsSample,
-      cloudAggregate: keepSource === 'cloud' && !!state.cloud?.constructed?.aggregate,
+      cloudAggregate,
       reliable: meta.mullKeepReliable,
       n: meta.mullKeepN,
       sliced: meta.mullKeepSliced,
     });
     if (!trusted) {
-      advKey = state.metaStatsSample
-        ? 'overlay.mullSample'
-        : meta.mullKeepSliced === false
-          ? 'overlay.mullAggregate'
-          : meta.mullKeepReliable !== true || !meta.mullKeepN
-            ? 'overlay.mullLowSample'
-            : 'overlay.mullAggregate';
+      advKey = state.metaStatsSample ? 'overlay.mullSample' : 'overlay.mullLowSample';
       advCls = 'mull-adv-none';
     } else {
       lowData = false;

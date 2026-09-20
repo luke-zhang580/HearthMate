@@ -20,6 +20,7 @@ import {
   smokeShouldNoteRenderer,
   smokeCleanupHasTarget,
   singleInstanceLockAcquired,
+  secondInstanceShouldRefreshSidecar,
   smokeTimeoutPendingCount,
   smokeRendererNeedsPending,
   SMOKE_CLEANUP_MAX_ATTEMPTS,
@@ -73,6 +74,8 @@ test('smokeUserDataParent：空环境变量回退临时目录；超时 15s', () 
   assert.equal(smokeCleanupHasTarget(''), false);
   assert.equal(singleInstanceLockAcquired(true), true);
   assert.equal(singleInstanceLockAcquired(false), false);
+  assert.equal(secondInstanceShouldRefreshSidecar(true), true);
+  assert.equal(secondInstanceShouldRefreshSidecar(false), false);
   assert.equal(smokeTimeoutPendingCount(new Set([1, 2])), 2);
   assert.equal(smokeTimeoutPendingCount(null), 0);
   assert.equal(smokeRendererNeedsPending(new Set(['a']), 'b'), true);

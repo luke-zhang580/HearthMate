@@ -36,6 +36,7 @@ import {
   overlayIgnoreMouseOpts,
   overlaySceneFlags,
   overlayShouldShow as overlayShouldShowPolicy,
+  withCompanionForeground,
   windowContentsSendable,
   OVERLAY_HOTKEY_CHANNEL,
   type OverlayHotkeyPayload,
@@ -65,6 +66,8 @@ interface MainWindowsHooks {
   hsProcessRunning(): boolean;
   /** 侧车最近一帧的炉石窗口快照（物理像素）；未启用 / 读不到时 undefined */
   hsWindow(): SidecarHsWindow | undefined;
+  /** 测试注入：本应用是否持有前台。缺省走 BrowserWindow.getFocusedWindow() */
+  companionForeground?(): boolean;
   /** 启动时是否直接最小化到托盘（startMinimized 且有托盘） */
   startHidden(): boolean;
   /** 托盘实例是否真的建起来了：关窗改隐藏的硬前提（见 mainWindowCloseShouldHide） */
@@ -149,10 +152,27 @@ function h(): MainWindowsHooks {
 export function hsWindowVM(): HsWindowVM | undefined {
   const raw = h().hsWindow();
   const key = hsWindowFingerprint(raw);
-  if (key === hsWindowCache.key) return hsWindowCache.vm;
-  const vm = hsWindowToVM(raw, toDipRect, Date.now());
-  hsWindowCache = { key, vm };
-  return vm;
+  if (key !== hsWindowCache.key) {
+    hsWindowCache = { key, vm: hsWindowToVM(raw, toDipRect, Date.now()) };
+  }
+  return withCompanionForeground(hsWindowCache.vm, companionIsForeground());
+}
+
+function companionIsForeground(): boolean {
+  const fromHook = h().companionForeground?.();
+  if (fromHook !== undefined) return fromHook;
+  try {
+    const focused = BrowserWindow.getFocusedWindow();
+    return !!focused && !focused.isDestroyed();
+  } catch {
+    return false;
+  }
+}
+
+/** 本应用焦点变化不会改侧车帧，必须立刻重算显隐，否则切到浏览器会继续盖着。 */
+function onCompanionFocusChange(): void {
+  updateOverlayVisibility();
+  h().broadcast();
 }
 
 function toDipRect(rect: DipRect): DipRect {
@@ -182,6 +202,7 @@ export function overlayShouldShow(): boolean {
     inGame: h().gameInGame(),
     ...scene,
     hsForeground: win?.foreground,
+    companionForeground: win?.companionForeground,
     hsMinimized: win?.minimized,
     hideWhenUnfocused: s.overlayHideWhenUnfocused,
     streamerMode: s.streamerMode,
@@ -436,6 +457,10 @@ export function createMainWindow(): void {
   }
   mainWin.on('focus', () => {
     mainWin?.flashFrame(false);
+    onCompanionFocusChange();
+  });
+  mainWin.on('blur', () => {
+    onCompanionFocusChange();
   });
   mainWin.on('close', (e) => {
     if (
@@ -608,6 +633,12 @@ export function createExtraPanelWindow(panel: ExtraPanel): BrowserWindow {
   };
   win.on('move', scheduleSaveBounds);
   win.on('resize', scheduleSaveBounds);
+  win.on('focus', () => {
+    onCompanionFocusChange();
+  });
+  win.on('blur', () => {
+    onCompanionFocusChange();
+  });
   win.on('close', () => {
     if (hasActiveTimer(saveTimer)) {
       clearTimeout(saveTimer);

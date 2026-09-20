@@ -92,6 +92,7 @@ import {
   mulliganSectionVisible,
   mullKeepTone,
   mullKeepAdviceTrusted,
+  mullKeepHideAggregate,
   bgPanelShouldShow,
   bgHeroHpText,
   bgTrinketNames,
@@ -406,6 +407,10 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     mullKeepAdviceTrusted({ sample: true, cloudAggregate: false, reliable: true, n: 80 }),
     false,
   );
+  assert.equal(mullKeepHideAggregate({ cloudAggregate: true }), true);
+  assert.equal(mullKeepHideAggregate({ cloudAggregate: false, sliced: false }), true);
+  assert.equal(mullKeepHideAggregate({ cloudAggregate: false, sliced: true }), false);
+  assert.equal(mullKeepHideAggregate({ cloudAggregate: false }), false);
   assert.equal(bgPanelShouldShow(true, undefined), true);
   assert.equal(bgPanelShouldShow(true, false), false);
   assert.equal(bgHeroHpText(30, 4), '30+4');

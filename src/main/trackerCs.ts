@@ -1424,6 +1424,20 @@ export class CsOps {
     return isHsSecretZoneQuest(this.cardsDb.getByAlias(cardId));
   }
 
+  /**
+   * 任务进度标签只用来更新已在 SECRET 区的任务。
+   * 风暴城任务线（寻求指引等）的 QUEST_PROGRESS_TOTAL 写在卡面定义上，
+   * SHOW_ENTITY 在手牌/牌库就会带出来；霍格开局复制会再揭示一张同名牌。
+   * 这两次都不能进「场上」。
+   */
+  private questProgressRegistersEffect(
+    ev: Extract<PowerEvent, { type: 'entityTag' }>,
+    existing: { kind: string } | undefined,
+  ): boolean {
+    if (existing?.kind === 'quest') return true;
+    return ev.zone === 'SECRET' && this.isQuestCard(ev.cardId);
+  }
+
   /** 登记 SECRET 区任务，并清掉误收成奥秘的幽灵条目。 */
   private rememberQuest(entityId: number, cardId: string | undefined, controller: number): void {
     const cached = this.cs.questTagCache.get(entityId);
@@ -1687,7 +1701,7 @@ export class CsOps {
       else cached.total = ev.value;
       this.cs.questTagCache.set(ev.entityId, cached);
       const existing = this.cs.effects.get(ev.entityId);
-      if (existing?.kind === 'quest' || this.isQuestCard(ev.cardId)) {
+      if (this.questProgressRegistersEffect(ev, existing)) {
         this.rememberQuest(ev.entityId, ev.cardId || undefined, ev.controller);
       }
       return;

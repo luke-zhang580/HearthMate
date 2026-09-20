@@ -1037,6 +1037,11 @@ export interface HsWindowVM {
   monitorWork?: DipRect;
   /** 炉石是否在前台；侧车未给时缺省（未知不隐藏，fail-open） */
   foreground?: boolean;
+  /**
+   * 前台是 HearthMate 自己的窗口（主窗 / 独立面板）。
+   * 侧车只认炉石 HWND，打开本应用会被判成失焦；跟窗与悬浮层要把这种情况当成仍在会话内。
+   */
+  companionForeground?: boolean;
   minimized?: boolean;
   mode?: HsWindowMode;
   /** GetDpiForWindow，96 = 100% */

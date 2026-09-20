@@ -166,6 +166,14 @@ export function mullKeepTone(keep: number): 'high' | 'mid' | 'low' {
   return 'mid';
 }
 
+/** 跨原型聚合或非切片回落：起手留牌不展示，避免把全职业均值当成这套牌的建议 */
+export function mullKeepHideAggregate(opts: {
+  cloudAggregate: boolean;
+  sliced?: boolean;
+}): boolean {
+  return opts.cloudAggregate || opts.sliced === false;
+}
+
 /** 演示 / 跨原型聚合 / 未标可靠 / 无样本数 → 不当可信建议 */
 export function mullKeepAdviceTrusted(opts: {
   sample: boolean;
@@ -177,10 +185,9 @@ export function mullKeepAdviceTrusted(opts: {
 }): boolean {
   return (
     !opts.sample &&
-    !opts.cloudAggregate &&
+    !mullKeepHideAggregate(opts) &&
     opts.reliable === true &&
-    !!opts.n &&
-    opts.sliced !== false
+    !!opts.n
   );
 }
 

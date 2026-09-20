@@ -302,6 +302,46 @@ test('HSJSON 不标 QUESTLINE 的风暴城任务线：不当奥秘，进 effects
   assert.equal(quest!.total, 2);
 });
 
+/** 真机：寻求指引在手牌/牌库 SHOW 就会带 QUEST_PROGRESS_TOTAL，霍格开局再复制一张同名。 */
+function revealSeekGuidance(id: number, zone: 'HAND' | 'DECK'): string[] {
+  return [
+    P(
+      `SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=${id} zone=${zone} zonePos=0 cardId= player=1] CardID=SW_433`,
+    ),
+    P('    tag=CONTROLLER value=1'),
+    P('    tag=CARDTYPE value=SPELL'),
+    P(`    tag=ZONE value=${zone}`),
+    P(`    tag=ENTITY_ID value=${id}`),
+    P('    tag=RARITY value=LEGENDARY'),
+    P('    tag=QUEST_PROGRESS_TOTAL value=3'),
+    P('    tag=QUESTLINE value=1'),
+    P('TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY'),
+  ];
+}
+
+test('寻求指引：手牌/牌库揭示不得进场上，霍格复制也不算第二枚任务', () => {
+  const tracker = makeTracker();
+  tracker.feedPower(
+    [
+      ...fixtureHeader(),
+      ...fullEntity(62, 'SW_433', 'HAND', 1, 'SPELL'),
+      ...fullEntity(95, '', 'DECK', 1, 'SPELL'),
+      ...revealSeekGuidance(62, 'HAND'),
+      ...revealSeekGuidance(95, 'DECK'),
+    ],
+    false,
+  );
+  const before = (tracker.effectsVM()?.mine ?? []).filter((e) => e.kind === 'quest');
+  assert.equal(before.length, 0, `揭示未打出就进了场上：${before.map((e) => e.cardId).join(', ')}`);
+
+  tracker.feedPower([...playToSecret(62, '寻求指引', 'SW_433')], false);
+  const after = (tracker.effectsVM()?.mine ?? []).filter((e) => e.kind === 'quest');
+  assert.equal(after.length, 1, `打出后场上任务数应为 1，实际 ${after.length}`);
+  assert.equal(after[0]!.cardId, 'SW_433');
+  assert.equal(after[0]!.total, 3, '牌库揭示缓存的 QUEST_PROGRESS_TOTAL 打出后应带上');
+  assert.equal(after[0]!.progress, 0);
+});
+
 test('isHsSecretCard / isHsSecretZoneQuest：查不到不当奥秘，风暴城任务线当任务', () => {
   assert.equal(isHsSecretCard(undefined), false);
   assert.equal(isHsSecretCard({ type: 'SPELL', mechanics: ['SECRET'] }), true);

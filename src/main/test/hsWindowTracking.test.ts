@@ -36,6 +36,8 @@ import {
   hsWindowFresh,
   hsWindowToVM,
   overlayShouldShow,
+  overlayUnfocusedShouldHide,
+  withCompanionForeground,
   overlayTargetBounds,
 } from '../overlayPolicy';
 import { arenaDraftStageRect } from '../../shared/overlay.js';
@@ -245,6 +247,24 @@ test('O1 overlayShouldShow：炉石切后台即隐藏；未知前台状态不隐
   };
   assert.equal(overlayShouldShow({ ...base, hsForeground: true }), true);
   assert.equal(overlayShouldShow({ ...base, hsForeground: false }), false, '切后台隐藏');
+  assert.equal(
+    overlayShouldShow({ ...base, hsForeground: false, companionForeground: true }),
+    true,
+    '本应用窗口在前台不得藏悬浮层',
+  );
+  assert.equal(
+    overlayUnfocusedShouldHide({
+      hideWhenUnfocused: true,
+      hsForeground: false,
+      companionForeground: true,
+    }),
+    false,
+  );
+  assert.equal(
+    withCompanionForeground({ client: { x: 0, y: 0, width: 1, height: 1 }, updatedAt: 1 }, true)
+      ?.companionForeground,
+    true,
+  );
   assert.equal(
     overlayShouldShow({ ...base, hsForeground: undefined }),
     true,

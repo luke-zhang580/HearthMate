@@ -19,6 +19,8 @@ import {
   overlayClickThroughIgnore,
   overlayIgnoringForceRefreshSeed,
   overlayShouldShow,
+  overlayUnfocusedShouldHide,
+  withCompanionForeground,
   rendererClipboardWriteAllowed,
   rendererWebPreferences,
   shouldFlashTurn,
@@ -146,6 +148,47 @@ test('overlayShouldShow：预览优先；Windows 炉石已退必须藏', () => {
     }),
     false,
   );
+});
+
+test('本应用在前台不算炉石失焦：悬浮层保持显示', () => {
+  assert.equal(
+    overlayUnfocusedShouldHide({
+      hideWhenUnfocused: true,
+      hsForeground: false,
+      companionForeground: true,
+    }),
+    false,
+  );
+  assert.equal(
+    overlayUnfocusedShouldHide({
+      hideWhenUnfocused: true,
+      hsForeground: false,
+      companionForeground: false,
+    }),
+    true,
+  );
+  assert.equal(
+    overlayShouldShow({
+      overlayEnabled: true,
+      overlayPreview: false,
+      hideWhenHsExited: false,
+      inGame: true,
+      sceneGameplay: true,
+      hideWhenUnfocused: true,
+      hsForeground: false,
+      companionForeground: true,
+    }),
+    true,
+    '点开状态页不得把对战面板藏掉',
+  );
+  const vm = {
+    client: { x: 0, y: 0, width: 100, height: 100 },
+    updatedAt: 1,
+    foreground: false,
+  };
+  assert.equal(withCompanionForeground(vm, false), vm);
+  assert.equal(withCompanionForeground(vm, true)?.companionForeground, true);
+  assert.equal(withCompanionForeground(undefined, true), undefined);
 });
 
 test('rendererClipboardWriteAllowed：仅 file:// 的净化剪贴板写入', () => {

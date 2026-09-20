@@ -16,6 +16,15 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  cargoTargetDir,
+  installedRustTargets,
+  readCargoVersion,
+  resolveCargo,
+  resolveSidecarExe,
+  selectSidecarTargets,
+  withCargoPath,
+} from './lib/resolveCargo.mjs';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const crateDir = path.join(projectRoot, 'sidecar-rs');
@@ -93,13 +102,20 @@ function sourceHash() {
   return hash.digest('hex');
 }
 
+function cargoEnv() {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return withCargoPath(env);
+}
+
 function cargoVersion() {
-  const res = spawnSync('cargo', ['--version'], { encoding: 'utf8' });
-  if (res.error || res.status !== 0) return null;
-  return String(res.stdout || '').trim();
+  const found = readCargoVersion(cargoEnv());
+  return found?.version ?? null;
 }
 
 function runCargo(target) {
+  const cargo = resolveCargo(cargoEnv());
+  if (!cargo) return { ok: false, reason: 'cargo not found' };
   const args = [
     'build',
     '--release',
@@ -110,21 +126,15 @@ function runCargo(target) {
   ];
   const jobs = process.env.HEARTHMATE_CARGO_JOBS;
   if (jobs && /^\d+$/.test(jobs)) args.push('-j', jobs);
-  // 编辑器终端注入的 ELECTRON_RUN_AS_NODE 对 cargo 无害，但保持与其它脚本同口径剥离
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const res = spawnSync('cargo', args, { cwd: crateDir, stdio: 'inherit', env });
+  const res = spawnSync(cargo, args, { cwd: crateDir, stdio: 'inherit', env: cargoEnv() });
   if (res.error) return { ok: false, reason: res.error.message };
   if (res.status !== 0) return { ok: false, reason: `cargo exit ${res.status}` };
   return { ok: true };
 }
 
-/** 目标优先级：显式 --target > Windows 上 msvc→gnu > 其它平台交叉编译 gnu。 */
+/** 目标优先级：显式 --target > 本机已装目标 > Windows 上 msvc→gnu > 其它平台 gnu。 */
 function targetCandidates(explicit) {
-  if (explicit) return [explicit];
-  return process.platform === 'win32'
-    ? ['x86_64-pc-windows-msvc', 'x86_64-pc-windows-gnu']
-    : ['x86_64-pc-windows-gnu'];
+  return selectSidecarTargets(explicit, process.platform, installedRustTargets(cargoEnv()));
 }
 
 function publish(outDir, exePath, hashes) {
@@ -155,13 +165,17 @@ function publish(outDir, exePath, hashes) {
   fs.writeFileSync(manifestTmp, JSON.stringify(manifest), 'utf8');
   fs.renameSync(manifestTmp, path.join(outDir, 'current.json'));
 
-  // 旧不可变产物可在未被进程占用时清理；被占用（侧车正在运行）不影响新版本发布
+  // 旧不可变产物可在未被进程占用时清理；被占用（侧车正在运行）不影响新版本发布，
+  // 但必须打出来，否则单实例下的旧 HmReader 会一直占着这个残缺 exe。
   for (const entry of fs.readdirSync(outDir)) {
     if (entry === name || !ARTIFACT_RE.test(entry)) continue;
+    const stale = path.join(outDir, entry);
     try {
-      fs.rmSync(path.join(outDir, entry), { force: true });
-    } catch {
-      /* 被占用就留着，下次再清 */
+      fs.rmSync(stale, { force: true });
+    } catch (err) {
+      console.warn(
+        `[build-sidecar] 无法删除旧产物 ${entry}（${err instanceof Error ? err.message : err}）；若应用已在运行，请在状态页点「重试」或退出后重开`,
+      );
     }
   }
   return { artifact, binaryHash };
@@ -188,8 +202,11 @@ for (const target of targetCandidates(args.target)) {
 }
 if (!built) fail(`cargo 构建失败：${failures.join('；')}`);
 
-const exePath = path.join(crateDir, 'target', built, 'release', 'HmReader.exe');
-if (!fs.existsSync(exePath)) fail(`cargo 未产出预期文件：${exePath}`);
+const targetDir = cargoTargetDir(cargoEnv(), crateDir);
+const exePath = resolveSidecarExe(targetDir, built);
+if (!exePath) {
+  fail(`cargo 未产出预期文件：${path.join(targetDir, built, 'release', 'HmReader.exe')}`);
+}
 
 // 构建配方指纹：源码 + 工具链 + 目标 + profile，任一变化都应重新发布
 const buildHash = sha256(Buffer.from(`sidecar-rs-v1|${src}|${cargo}|${built}|release`, 'utf8'));

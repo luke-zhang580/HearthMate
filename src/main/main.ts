@@ -170,6 +170,7 @@ import {
   smokeShouldNoteRenderer,
   smokeCleanupHasTarget,
   singleInstanceLockAcquired,
+  secondInstanceShouldRefreshSidecar,
 } from './smokeArgs';
 import { readPackageVersion, resolveUpdateRepo, updateSourceConfigured } from './version';
 import type { AppSettings, AppState, DeckVM, GameVM, OppVM, StoreIssue } from './types';
@@ -1247,6 +1248,11 @@ function bootstrap(): void {
   });
 
   app.on('second-instance', () => {
+    // npm start 会先编新侧车再拉第二实例；主实例不重解析 current.json 就会继续跑旧 HmReader，
+    // 状态页停在「未附着 / 未跟随」，悬浮层按工作区铺满，对战面板看起来像消失了。
+    if (secondInstanceShouldRefreshSidecar(appCtx.settings.all.memoryReaderEnabled)) {
+      appCtx.memoryReader?.setEnabled(true);
+    }
     if (windowIsOpen(mainWin)) {
       if (mainWin.isMinimized()) mainWin.restore();
       mainWin.show();
