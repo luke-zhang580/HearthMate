@@ -4,7 +4,12 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ArenaStore } from '../arenaStore';
-import { arenaRunsMemoKey, arenaRunsView, arenaSeasonClock, type ArenaRunsCtx } from '../arenaRuns';
+import {
+  arenaRunsMemoKey,
+  arenaRunsView,
+  arenaSeasonClock,
+  type ArenaRunsCtx,
+} from '../arenaRuns';
 import type { ArenaCardCloudStat } from '../cloudStats';
 
 type Match = { ts: number; gameType: string; result: string };
@@ -117,7 +122,7 @@ test('arenaRunsView：同修订返回同一引用；修订变化只重算输入�
   const key1 = arenaRunsMemoKey(ctx);
   ctx.cloudArenaCards = new Map(cloud);
   assert.notEqual(arenaRunsMemoKey(ctx), key1);
-  // 删除已结束轮：其评分缓存被回收
+  // 删除已结束轮：其评分缓��被回收
   assert.equal(store.clearCompletedRuns(), 1);
   ctx.arenaRevision++;
   arenaRunsView(ctx, 10_000_000);
@@ -127,7 +132,10 @@ test('arenaRunsView：同修订返回同一引用；修订变化只重算输入�
 });
 
 test('get-arena-runs：下发列表走 arenaRunsInSeason，与赛季摘要同一窗口', () => {
-  const ipc = fs.readFileSync(path.resolve(__dirname, '../../../src/main/mainIpcHandlers.ts'), 'utf8');
+  const ipc = fs.readFileSync(
+    path.resolve(__dirname, '../../../src/main/mainIpcHandlers.ts'),
+    'utf8',
+  );
   assert.match(ipc, /arenaRunsInSeason\(/);
   assert.match(ipc, /const \{ rows, season \} = arenaRunsView\(host\.ctx\)/);
   assert.match(ipc, /arenaRunsInSeason\(rows, season\.startTs\)/);
