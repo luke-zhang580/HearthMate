@@ -1,354 +1,319 @@
-# HearthMate 技术审阅台账（滚动维护）
+# HearthMate 审阅台账（滚动维护）
 
-> **当前结论已于 2026-09-12 更新**。N01–N17 已按 [ROADMAP.md](ROADMAP.md) 修复并销项；原文证据仍可在本节历史段落与 [review-evidence/2026-09-12.json](review-evidence/2026-09-12.json) 查阅。本文后半部分保留 2026-09-10 历史快照。
-> 原有未提交的竞技场改动已并入本轮修复，未撤销。
+> 更新于 **2026-09-20**。这一份是 docs 下唯一的问题台账：2026-09-09 以来的九份审阅 / 实施 / 整改文档
+> 已在本次整并到这里，**已修复的条目直接删除，不留「已修」状态行**（原文见 git 历史，索引见 §7）。
+> 优先级与裁决在 [ROADMAP.md](ROADMAP.md)。
 
-## 2026-09-12 当前审查
+**级别**：P0 = 崩溃 / 数据丢失 / 安全；P1 = 用户可见的错误行为或核心体验缺失；P2 = 条件触发的局部问题或技术债；P3 = 小瑕疵。
 
-### 结论与范围
+**证据标记**：🔬 已用脚本或用例复现 ／ ✅ 已到源码逐行核实 ／ ○ 代码路径确定、触发条件属推断 ／ ⏳ 须真机才能判定。
 
-项目已具备较完整的日志解析、卡组跟踪、竞技场、战棋、战绩及桌面集成功能。2026-09-12 登记的 N01–N17 已按路线图修复并核验销项。当前待办只剩**真机验证矩阵**、**恢复向导 / 可选导出范围**（阶段 5），以及 N13/N14 中不阻塞正确性的持续维护项。
+**本机环境**：Linux aarch64 4 核，无 Windows、无炉石、无显示器。凡依赖这三者的结论一律进 §4，不写成「已验证」。
 
-本轮曾登记 **17 项：4 项 P1、11 项 P2、2 项 P3**；未发现有证据支持的新增 P0。独立 cardLocale 与跨归档全历史查询按计划不实施，只改正文案。
-
-检查涵盖源码调用链、当前未提交的竞技场修复、117 个单测文件、六个主窗口标签页、Electron preload/IPC、文件存储与归档、侧车构建及 Windows 打包目录。没有宣称逐行穷尽全项目，也没有把单测数量等同于功能覆盖率。
-
-### 审查当时的验证结果
-
-下表是发现问题当时的门禁快照（N04 / N17 尚未修）。结构化摘要在 [review-evidence/2026-09-12.json](review-evidence/2026-09-12.json)。
-
-| 检查                             | 审查当时                                                              | 边界                                                                               |
-| -------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 环境                             | Windows；Node 26.8.1 / npm 11.19.0；Electron 43.4.0 内置 Node 24.18.1 | 当时仓库固定基线仍是 Node 22.12.0 / npm 11.17.0；对抗审阅后已升为 26.8.1 / 11.19.0 |
-| `npm test`                       | **1490 / 1494 通过，4 失败**                                          | 4 项即 N04 平台测试                                                                |
-| `npm run format:check`           | **失败，3 个文件**                                                    | 即 N17                                                                             |
-| `npm run lint` / `lint:baseline` | **0 error / 0 warn**                                                  | 当前工作区                                                                         |
-| `npm run build`                  | **通过**                                                              | shared / main / renderer、声明检查、产物与打包范围                                 |
-| 开发版 `electron . --smoke`      | **SMOKE_OK**                                                          | 主窗 / overlay 加载、watcher、托盘、热键                                           |
-| C# 侧车                          | **编译、JSON 握手、stdin EOF 后退出通过**                             | v0.5.4，schema unity2019-22/v2；未验证游戏内存字段                                 |
-| Windows 打包目录                 | **electron-builder --win --dir 通过；包内 --smoke 为 SMOKE_OK**       | 未执行 NSIS 安装 / 卸载、portable 自解压和签名发布                                 |
-
-审查当时没有查询远端 GitHub Actions，没有连接 OBS / Twitch，也没有新开炉石对局。真实地下竞技场夹具已随单测执行；它只证明该样本。
-
-### 修复后核验（本机 Windows，2026-09-12）
-
-| 检查                          | 结果                                                                                   | 边界                                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `npm test`                    | **1533 用例 / 1532 通过 / 0 失败 / 1 平台 skip**（对抗审阅 X-01–X-07 合入后）          | 仓库固定 Node 26.8.1 / npm 11.19.0；skip 为 Windows 无可忽略 SIGTERM 的 P2-36 真实进程用例       |
-| `npm run format:check` / lint | **通过**；lint / baseline **0 error / 0 warn**                                         | `docs/09-*` 审阅附件已列入 prettierignore / eslint ignores                                       |
-| `npm run test:e2e`            | `E2E_OK logic N01 N02 N05` 与 `E2E_OK electron --smoke`（含 `ELECTRON_RUN_AS_NODE=1`） | 证据见 [review-evidence/2026-09-12-x/](review-evidence/2026-09-12-x/)；未覆盖主窗全标签 DOM 旅程 |
-| `npm run build`               | **通过**（含 `typecheck:dts` 与产物清单）                                              | 工具链 worktree 与合入后 master 各跑一次                                                         |
-| 远端 CI / Windows workflow    | **未查询、未重跑**                                                                     |                                                                                                  |
-
-实现与回归见 §10「2026-09-12 修复批次」及「对抗审阅 X-01–X-07」。
-
-### 仍未闭环（不阻塞本轮正确性销项）
-
-- **阶段 4 真机矩阵**：构筑 / 好友局 / 地下重抽 / 重连 / 战棋 Duo / 多屏 DPI / NSIS 安装运行 / OBS·Twitch 仍须真机记录，不能用 `npm test` 或 smoke 代替。
-- **阶段 5**：备份恢复向导 UI、CSV「当前筛选 / 活动集全部」可选导出、组卡草稿体验补齐。
-- **N13 其余**：未重写 `mainContext`；已做卡组统计与竞技场补偿的领域入口，以及 `npm run perf-baseline` 本地分布记录。日志追赶 / IPC / 渲染 / 侧车帧成本的退化阈值尚未约定。
-- **N14 其余**：规则表可带 `gameBuild` / `fetchedAt` / `support`，`npm run rule-diff` 出夹具差异；各表尚未逐条补 build，云端过期 / 不支持 UI 未做新的逐端点核查。
-- **N12 其余**：`npm run test:e2e` 已覆盖 N01/N02/N05 逻辑与可选 `--smoke`；真实 preload / IPC 旅程与 N03 行为测试未做。主窗全标签 DOM 旅程、屏幕阅读器与 DPI 视觉验收仍待补。
-- **N16 产品选择**：未做独立 cardLocale，README 已改为联动切换。
-
-### 保留的工程基础与未闭环事项
-
-窗口隔离 / sandbox、导航拦截、preload 白名单、IPC sender 角色控制、HTTP overlay 本地绑定与 token、文件原子写 / WAL、云请求大小限制、worker 模拟和关键故障提示已存在。本轮抽查与测试未发现应推翻这些设计的证据。
-
-仍需执行：NSIS / portable 安装运行、包内实际战棋 worker 模拟、真实多屏 / DPI / 拖动缩放 / 穿透 / 热键冲突、OBS 起停与重连、Twitch 拒连与重连、云端超时 / 离线 / 格式变化、游戏日志轮转 / 重连 / 新版本、侧车内存偏移及持续运行开销。具体场景和退出条件见 ROADMAP，不能仅用“smoke 通过”结案。
+**当前没有未修复的 P0 / P1。** 下面 §2 全部是 P2/P3，§3 是有意的契约差异，§4 是只能在真机结案的事项。
 
 ---
 
-## 历史审查快照（截至 2026-09-10）
+## 1. 本轮修复与验收（2026-09-20）
 
-以下保留原审查过程、裁决背景、未实施的计数器扩展和历史修复索引。**当前待办以本文开头「仍未闭环」与 [ROADMAP.md](ROADMAP.md) 阶段 4–5 为准。**
+| #   | 问题                                                                                                                                                         | 落地                                                                                                                                       | 回归                                                                                                                         |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **「清除全部战绩」要确认两遍**：渲染层先弹 modal，主进程（与 Tauri 版）再弹一个原生框，两段措辞几乎一样                                                      | 主进程与 Rust 侧都不再弹原生框，确认只在渲染层 modal（UI 规范 §4.3 本就要求用 modal 替换 `showMessageBox`）；备份与回滚口径搬进 modal 正文 | `domI18n.test.ts`「破坏性动作只确认一遍」（两种语言的 locales 一起锁，对两个壳同时生效）、`fsSafe.test.ts` 的 handler 结构锁 |
+| 2   | 7 个孤儿文案键（`dialog.clearMatches.*` 5 条 + `settings.resetOverlayConfirm` + `settings.httpOverlay.rotateConfirm`）                                       | 删除，`EXPECTED_I18N_KEYS` 1372 → 1365                                                                                                     | `domI18n.test.ts` 键数与键集合断言                                                                                           |
+| 3   | **Tauri 版主播模式出口脱敏没接线**：`mask_opponent_names` 定义了却没人调用，对手名 / 战网名 / 官方榜 MMR 照样进广播帧（P1，✅）                              | `build_state_map` 在叠完数据面之后、序列化之前做脱敏，顺序与 TS `buildState` 一致                                                          | `app::tests::streamer_mode_masks_the_broadcast_frame`                                                                        |
+| 4   | **Tauri 版战绩列表脱敏取了不存在的文案键**：`streamer.opponent` 在 `locales/` 里没有，`t()` 一路回落到硬编码的「对手」，英文界面显示中文（P2，✅）           | 改用 `mask.opponent`（与 TS 同键）                                                                                                         | `ipc::tests::i18n_keys_exist_in_locales`：扫 `hm-app` 全部 `i18n.t("…")` 的键，缺一个就红                                    |
+| 5   | Tauri 版缺 `deck.record`（本机同牌表战绩）                                                                                                                   | `Stores::state_lookups()` 在 `Ctx` 锁外取战绩投影，`attach_store_lookups` 按 `matchesShareDeckList` 比牌表（不是比卡组码字符串）           | `app::tests::deck_record_counts_only_matches_sharing_the_card_list` / `…absent_without_code`                                 |
+| 6   | Tauri 版缺 `opp.history`（与该对手的重逢战绩）                                                                                                               | 同上；精确 BattleTag 匹配，0-0 不填这一段                                                                                                  | `app::tests::opp_history_needs_an_exact_battle_tag_and_a_decided_game`                                                       |
+| 7   | Tauri 版缺 `discover.cards[].wr`（发现助手的抽到胜率）                                                                                                       | 锁外按 `discover_wr_from_stats` 预取一张表，锁内复现 `MetaStatsDb::get` 的归一化回退查表                                                   | `app::tests::discover_wr_falls_back_to_the_normalized_card_id`                                                               |
+| 8   | Tauri 版缺战棋云端英雄场均 / 前四 / 第一与对手 MMR                                                                                                           | 叠到已入场英雄与**英雄选择候选**两处（决策发生在选之前）；MMR 只查非我方英雄；缺分布时不透出 0                                             | `app::tests::bg_cloud_stats_land_on_both_seated_heroes_and_pick_candidates`、`…bg_opp_mmr_matches_opponent_names_only`       |
+| 9   | Tauri 版战绩不写 `bgLastCombat`（战绩详情的「复制盘面」按钮因此永远不出现，新记录永久缺这段数据）                                                            | `hm_core::bg::view` 补 `bg_board_minion_to_json` / `pick_opp_combat_board` / `snapshot_bg_board_export`，落库点接线                        | `bg::view::board_export_tests` 四条（假值不落键、附魔错配整份丢弃、对手盘面优先级、v2 字段与 simTiers 回落）                 |
+| 10  | Tauri 版 `skin-import` 少一道扩展名闸（对话框的 filter 只是默认项，用户可手打任意文件名）                                                                    | 补 `is_skin_import_name`（与 TS `isSkinImportName` 同口径）                                                                                | `ipc::shell::tests::skin_import_accepts_only_json_names`                                                                     |
+| 11  | `npm run unused-exports` 把 `src/shared/generated/`（cargo 生成、不入版本库、前端不 import 的 ts-rs 契约对照件）算进扫描面，结论因此取决于「跑没跑过 cargo」 | 扫描面与 eslint / prettier 对齐，跳过该目录：「零 import 的导出」由 220 回到真实的 58（那 162 条全是同一个生成文件里的类型别名）           | `rendererShared.test.ts` 的 O-03 用例追加「不该扫 `src/shared/generated`」断言                                               |
 
-> 本文件是唯一的审阅台账。**2026-09-09 修复批次已完成**：§4 全部条目与裁决 Q1–Q9 按 §10 落地在分支 `review-fixes`；2026-09-10 最后 5 条 P3 残项（D-22 / A-18 / R-28 / O-03 / E-06）亦已收口（f3ca8b8），`review-fixes` 已合回 `master`。**§4 现为空**，只剩 §8 的 Windows 真机事项。原始合并自 `REVIEW-2026-09-02`、`LEAN-2026-09-03`、`COUNTERS-VS-FIRESTONE-2026-09-03`、`REVIEW-2026-09-09`（含 10 份分模块附录）以及随后的 6 轮对抗式复核。**只保留 `review-fixes` 上仍未修复的问题**；已核实完成的条目已清除（§10 留索引），历史文本见 git。
-> 待办的优先级与裁决记录见 [ROADMAP.md](ROADMAP.md)；本文负责「问题是什么、证据在哪、怎么修」。
-> 修复某条后：删除该行，并在 §10 追加一行；不要保留「已修」状态行。
+### 1.1 对抗式复核后补修
 
----
+上面那批改完之后另跑了一轮对抗式复核，逐条证伪。以下是复核查实、**同一批次内补修**的：
 
-## 0. 方法、级别与可信度
+| #   | 问题                                                                                                                                                                                                                                                                                                                                                                                                              | 落地                                                                                                                                                                           | 回归                                                                                                                                    |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 12  | **`deck.record` 把 TS 的 O(1) 记忆化退化成每帧 O(n) 解码**（P1）。TS `withDeckRecord` 按 `(卡组码, matchesRevision)` 记忆化；我第一版在每帧里对活动集**每一行**调 `matches_share_deck_list`，而它两侧各跑一次 base64 解码 + 序列化，且跑在 `Ctx` 互斥锁内。复核方在本机（aarch64）用 2000 条合成卡组码测得 ~22 ms/帧（release）、~469 ms/帧（debug）——绝对值换平台会变，「每行四次解码 + 两次序列化」这个量级不会 | 指纹搬进已按版本号记忆化的 `Stores::state_lookups()`（`MatchLite.deck_fingerprint`，每个 matches 版本算一次）；帧里只剩字符串比较，新增 `MatchLite::shares_deck_list` 承载判定 | `stores::tests::shares_deck_list_matches_the_core_predicate`：8 组输入逐一与 `matches_share_deck_list` 对拍，并自证真假两种答案都出现过 |
+| 13  | `sync_cloud_stats` 先抬云代际、后 `reset()`，中间夹进来的广播帧会把**清空前**的 `bg_heroes` 缓存到新键下；关云统计那条路径直接 return，此后没有代际变化能顶掉它                                                                                                                                                                                                                                                   | 代际改到 `reset()` 之后抬。反向交错最坏只是某帧提前拿到空表，下一帧自愈                                                                                                        | 读码结论，窄窗口未复现；注释写清了两种次序的后果差别                                                                                    |
+| 14  | Tauri 版 `skin-import` 先把整个文件读进内存再判 64 KB（TS 是 `statSync` 先判）                                                                                                                                                                                                                                                                                                                                    | 体积闸挪到 `read_to_string` 之前，`metadata` 读不到时由读后那道兜住                                                                                                            | —（纯顺序调整，行为不变）                                                                                                               |
+| 15  | `pick_opp_combat_board` 专门为对齐 TS 稳定排序写的「同回合取先出现英雄」分支没有用例，退化回裸 `max_by_key` 四条测试仍全绿                                                                                                                                                                                                                                                                                        | 补用例，并换序再断言一次（否则「恒取第一个」也能蒙混过关）                                                                                                                     | `bg::view::board_export_tests::tied_turns_pick_the_first_hero_in_order`                                                                 |
+| 16  | 新加的「`unused-exports` 不该扫 `src/shared/generated`」断言在该目录不存在时空转（CI 没跑过 cargo 就永远绿）                                                                                                                                                                                                                                                                                                      | 脚本的 `--json` 输出带上 `skipDirs`，测试直接断言排除清单本身                                                                                                                  | `rendererShared.test.ts` 的 O-03 用例                                                                                                   |
 
-**产出方式**：2026-09-09 由 10 个独立子代理（Claude Opus 5）按职责分区逐文件通读代码（不读既有 docs 结论），随后由 5 个对抗式复核代理逐条到源码证伪、写脚本复现，1 个代理核对旧文档全部待办项的当前状态；主审阅者对全部 P0 / P1 回源码核对，并用已安装的依赖裁决引擎相关问题。复核共剔除 3 条误报、2 条部分误报、约 15 条降级，新增 7 条 P1 漏报（§11）。
+复核**驳回**一条：它说 `bg/view.rs` 的注释「渲染层再把 `v: 1` 拼回去」与 `BG_BOARD_EXPORT_VERSION = 2` 矛盾。
+注释说的是战绩详情的「复制盘面」按钮（`appMatches/detail.ts:134`，确实写字面量 `v: 1`），复核引的是悬浮层那条
+另一个导出路径（`overlayBg/combat.ts:597`，用常量 2）。注释无误，但两处口径不一致本身是 TS 侧既有问题，登记在 §2.2 E5。
 
-**级别**：P0 = 崩溃 / 数据丢失 / 安全；P1 = 用户可见的错误行为或必然触发的资源问题；P2 = 技术债或条件触发的问题；P3 = 小瑕疵 / 死代码 / 命名 / 微优化。
+**顺带更正的台账错误**（原文说法与代码不符，已在下文按实际情况改写）：
 
-**核实标记**：🔬 已用脚本或命令复现；✅ 已到源码逐行核实；○ 代码路径确定但触发条件属推断。
-
-**环境限制**：审阅在 Linux aarch64 上进行，Node v26.8.1（`.nvmrc` 为 22.12.0），`npm ci --ignore-scripts`（无 electron 二进制）。因此 Windows 真机、`npm run smoke`、asar 打包运行、C# 侧车运行均未验证；涉及运行时表现（卡顿、GPU、侧车带宽）的结论都基于代码推断并标注。需要真机的事项集中在 §8。
-
----
-
-## 1. 当前状态快照（2026-09-10）
-
-| 项                               | 值                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 版本 / 基线                      | 0.9.0 / `master`（2026-09-10 合入 `review-fixes`，含 2026-09-09 十模块批次、第二波、工程收口与 §4 残项收口 f3ca8b8；**已推送**）；`fix/*` / `wave2/*` 分支与 `hm-wt/*` 工作树已清理                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 规模                             | TS 非测试 58.3k 行 + html/css 6.0k；测试 43.8k 行（108 文件 / 1394 用例 / 约 8093 断言）；C# 侧车 2587 行                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 门禁（实跑）                     | `npm test` 1394/1394、`lint` 0 error / 0 warn（账本清零，`no-misused-promises` / `no-unused-expressions` / `switch-exhaustiveness-check` 已升 error）、`lint:baseline` 通过、`tsc` 单包 6.0.3（`noUnusedLocals` / `noUnusedParameters` 开启）0 错误、`typecheck:dts`（`--skipLibCheck false`）0 错误、`format:check` 通过、`build` 通过（含产物结构 / 打包面断言）、`audit --omit=dev` 0 漏洞                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 门禁盲区                         | 渲染层 DOM 行为 / Electron 编排层 / C# 侧车仍无运行时测试（纯逻辑已抽到 `src/shared` 测）；Windows 真机与打包 smoke 未跑（§8）；CI 已恢复（`.github/workflows/ci.yml`）；`master` 已于 2026-09-10 03:20 推送，该次 push 应已触发 CI，但**运行结果未在本机核实**（本机无 GitHub 凭据）。2026-09-10 新增 `.github/workflows/windows-verify.yml`：恢复 1486d9b 砍掉的 Windows 真机验证（单测 / build / `build:sidecar` csc 编译 / `npm run dist` / 便携版与 NSIS 静默装卸 smoke / 侧车清单与握手校验）。仓库保持私有、Windows runner 按 2 倍计费，故只在 `workflow_dispatch`、每周一次 `schedule` 与 `push tags v*` 触发，不进每次 push。                                                                                                                                                                    |
-| 架构                             | 日志（Power / Decks / LoadingScreen / Arena）→ `LogWatcher` 增量 tail + 有界 catchup → `Tracker`（cs / bg 会话块 + 8 个 Ops 子模块）→ 80 ms 去抖 `broadcast` → `buildState()` 全量 VM → 内容指纹去重 → IPC 到主窗 / 悬浮层 / 独立面板 / httpOverlay；侧车 `HmReader.exe` 经 stdout JSON 补充内存态；持久层原子写 + WAL + 战绩滚动归档（2000 条活动集 / `matches.archive.jsonl`）+ 落库失败 spill 重投；i18n 字典按窗口语言变化单独下发，重字段按修订键记忆化                                                                                                                                                                                                                                                                                                                                              |
-| 仍成立的安全基线（本轮逐条复核） | 三窗口 `contextIsolation / nodeIntegration:false / sandbox`，`hardenWindow` deny window-open + will-navigate，全部 `loadFile` 本地页，CSP 齐备（仅 `style-src 'unsafe-inline'`），preload 无任意通道透传，IPC 34 通道策略表 + sender ACL + 逐通道校验，httpOverlay 绑 127.0.0.1 + 128-bit token + Host 白名单 + `timingSafeEqual`，`safeStorage` 不可用时拒写密钥，出站 URL 硬编码（用户覆盖端点强制 https；**不做主机白名单**——`isValidEndpointBase` 只校验 `protocol === 'https:'`，这是 README:97 论证过的信任边界决策，非缺陷。带主机检查的 `firestoneUrlToCloudPath` 是本机 Firestone 解包的另一条路径，勿混为一谈），`fetchSafe` 体积硬上限，无 `rejectUnauthorized`，侧车只读访问掩码 + exe 内容寻址 + sha256 清单，渲染层无 `eval` / 动态 `innerHTML`，`shell.openExternal` 零使用，空 catch 2 处 |
-
----
-
-## 2. P0 / P1 总览
-
-2026-09-09 批次把本表原有 2 条 P0 与 32 条 P1（M-01、D-01、D-02、L-01、L-02、T-01、T-02、C-01、B-01、B-02、B-03、M-02、M-03、M-04、D-03、D-04、D-05、D-06、D-07、D-08、A-01、A-02、A-03、A-04、A-05、R-01、R-02、R-03、R-04、O-01、O-02、O-03、E-01、E-02）全部修复，证据见 §10；**当前无未修 P0 / P1**。真机才能结案的部分见 §8。
----
-
-## 3. 系统性主题
-
-这些主题解释了原 §4 的问题为何成簇出现。2026-09-09 批次按「机制」修复：§3.1 备份先行 + 三种损坏回调 + `storeIssues` 透出；§3.2 `AppState` 降级通道（`logIngestError` / `pendingMatchWrites` / `storeIssues` / `twitchAuthError` / `obsRemoteBlocked` / `localUnresolved`）+ 渲染层全局兜底横幅；§3.3 单源改为 import 并用源码锁守住；§3.4 每帧记忆化 + 启动 I/O 后移 + 侧车缓存；§3.5 指纹切片纯函数化 + 作用域槽位 + 类型量纲；§3.6 规则表 `src:`/`verified:` + 夹具不变量测试；§3.7 `run.mode` 由侧车回写与每局 gameType 分账。本节保留作背景。
-
-### 3.1 破坏性数据操作无保护
-
-M-01、D-01、D-02、D-09（损坏后 compact 覆盖）、A-25（`clearCompletedRuns` 无备份）、D-29（`clearAll` 中途失败留下磁盘空 / 内存满）。共同形态：**先毁数据、后写标记或后判断**，失败被 `catch` 吞。修法共同点：破坏性动作前先落备份文件，标记先于动作原子写入，失败即放弃并透出 UI；`readJsonSafe` 需要区分「I/O 失败」「根形状损坏」「元素级损坏」三种回调。
-
-### 3.2 失败路径静默
-
-L-02、L-05（`log.config` 读失败抹掉其它 section）、L-20（`handleLine` 吞下游一切异常）、T-02、D-03、D-09、M-02、R-02、O-02、R-07 / O-09（几十处 IPC 调用无 catch）、A-16（Twitch 静默断链显示已连接）、A-18（OBS 拒连无反馈）。共同形态：「局部 try/catch + console.warn + 状态不变」。缺的是统一的降级状态通道（`AppState` 已有 `logConfigError`、`hotkeyRegisterError` 先例）与渲染层全局 `unhandledrejection` 兜底。
-
-### 3.3 「单源」承诺靠注释维持
-
-O-03（153 个无生产消费者的共享导出）、R-01（`types.d.ts` 双份）、R-14（`renderer/src/shared/*` 第三份副本，主窗确实依赖）、D-17（卡牌 id 归一 5 套并存）、C-04（三态显示函数生产零引用）、T-11（`cardMarkers` 三个零消费者导出）、B-20（`MAX_SIM_ITERATIONS`、随从→引擎映射三份）、R-16（`COUNTER_MODE_IDS` 三份手抄）。后果不只是维护成本：测试大量落在不上线的那一份（§5）。
-
-### 3.4 每帧全量重建与主线程同步 I/O
-
-主进程广播周期内：M-04（整份 state）、T-06 / T-07（effects / board / playedList 各算两遍、`deckVM` 每帧解码卡组码）、C-05（`countersVM` 86 次全卡组扫描）、B-12（战棋 VM 与随从池深拷贝）、M-19（`sessionRecapFrom` 扫描全部战绩）、M-11（`gameVM()` 每帧 3 次含写副作用）、M-12（`buildArenaOffer` 缓存缺失时在 `buildState` 里发云请求）。轮询与按需：M-03（8 秒 PowerShell）、A-02 / A-03 / A-08（侧车）、A-05（`get-arena-runs`）。启动同步：D-06、M-09、A-14。渲染层：O-07（计数徽章每次推送全量重建 + 4 次强制布局）。
-
-### 3.5 隐式跨模块不变量
-
-T-08（`entries ↔ dbfByCardId` 靠 9 处清点维持、读端 6 处 `!`，且被 L-20 吞成静默）、T-09（重连快照 42 字段三处手列）、指纹切片必须覆盖 render 读到的字段（O-01、O-04、O-06、O-20、R-15、R-20 共六处漏项）、R-08 / O-11（`activeTileLoader` 全局槽位无 try/finally）、O-12（`OverlayPos` 像素与比例两种语义共用类型）、T-10（zone 七步顺序即语义）、B-04 / B-01（`activeJobId`、`placeholderMode` 被两条请求流共用）、B-13（IPC 层对异常 / 饰品 / Duo 不 fail-close，依赖渲染层按钮）。
-
-### 3.6 规则表与测试夹具
-
-近 1500 个硬编码卡牌 id 分布在 6 张表（C-12）。本轮用当前 HearthstoneJSON 全量核对：**所有 id 都存在且语义自洽**，缺的是改卡后的报警机制，不是「已经烂了」。真正的表级问题是 C-01（名称启发式优先级）、C-07（`SECRET_MANUAL_ONLY_IDS` 与 `() => false` 两份可脱节）、C-06（`excludeSelf` 缺省对 random 类不成立，418 条中 128 条错误剔除来源卡）、B-25（随从池份数表缺 T7）。夹具盲区见 §5。
-
-### 3.7 竞技场「模式」是脆弱的隐式状态
-
-A-04（含 `get-arena-runs` 与直播三选一兜底策略不同）、A-06（`pickArenaMemoryDeck` 模式优先级与注释相反）、A-07（混模式时间窗 W/L 归零且整轮无评分）。根因：`run.mode` 只在对局 gameType、重抽、手选三处写入，选秀期与冷启动重放都拿不到，而侧车已读到的 `undergroundActive` 从不回写。
+- `skin-import`「缺 `validateSkin` 的语义校验」——Electron 版主进程**同样**只验形状，语义校验在两个壳共用的渲染层
+  （导入后立即 `validateAdvanced(true)`）。这不是 Tauri 版的降级，已从 §3.2 移除。
+- `cardsDb` 分片的 `error` / `source` / `build` / `firestone`「只在 `--replay` dump 时露脸」——`run_replay` 走的也是
+  `DataPlane::collect`，分片同样完整。条目作废。
+- 「盘面 JSON 导入导出已移植到 `hm-core::bg::{view,tribes}`」——导出方向本轮才补（见上表 #9），导入方向仍未移植（§3.1）。
 
 ---
 
-## 4. 分模块未修复清单
+## 2. 未修复的问题
 
-每条：编号 | 级别 | 位置 | 问题与修法要点 | 核实。2026-09-09 批次修完全部 P0–P2，2026-09-10 收口最后 5 条 P3（D-22 / A-18 / R-28 / O-03 / E-06）；**当前无未修条目**（原条目见 §10 与 git 历史）。真机才能结案的部分见 §8。
+### 2.1 功能缺口
 
-### 4.1 日志采集与解析（`src/main/hs/*`、`hsPath.ts`、`fsSafe.ts`）— L
+| #   | 级别  | 问题                                                                                                                                                                                                     | 为什么还没修 / 修法要点                                                                                                                                                                                                                                                      |
+| --- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F1  | P2 ✅ | Tauri 版没有 `refreshFirestonePackFromInstall`：本机 Firestone 安装目录的发现、解包与热替换缺失（平台无关的三件——版本比较、括号配对扫描、`CardIds[...]` 解析——已移植）                                   | 目录发现是 Windows 专属路径逻辑，本机无法验证也无法回归。等真机阶段一并做，届时顺带确认 Firestone 的安装布局是否仍与 TS 侧假设一致                                                                                                                                           |
+| F2  | P3 ✅ | Tauri 版 `open-logs-dir` 仍用已弃用的 `tauri-plugin-shell`                                                                                                                                               | 功能可用，属依赖维护项。切 `tauri-plugin-opener` 要新增一个 crate 依赖并整包重编，单独立项做，不混进修复批次                                                                                                                                                                 |
+| F3  | P3 ✅ | Tauri 版不做战棋盘面 JSON 的**导入**（`parseBgBoardExport` / `bgSimSanitize`）                                                                                                                           | 导入的唯一去向是手动战斗模拟，而模拟按裁决 R1 不移植。除非将来恢复模拟，否则这条永久留在 §3.1                                                                                                                                                                                |
+| F4  | P3 ✅ | `createCardPop` 仍有 1000+ 行：已按状态拆成闭包 + 六段模块级纯 DOM 构件（≈400 → 284 行），但没有再拆成独立文件                                                                                           | 继续切会把「文字模式共用同一个 `#card-pop`」这条隐式耦合摊到更多文件上。留到连同 `textPopCtx` 一起处理                                                                                                                                                                       |
+| F5  | P3 ✅ | `npm run unused-exports` 仍有 58 条零 import 的导出、431 条只被测试 import（导出总数 2111）                                                                                                              | 三类：测试经 `importRenderer` / `req()` 动态加载（扫描器看不见静态 import）、刚落地待接线的跨包接口、公开签名里用到的类型。三类删了都是减分，按口径保留。整改时记的「46 条」是在 `feat/review-12-remediation` 上量的，Rust 分支新增的 golden 工具与 Tauri shim 把它抬到了 58 |
+| F6  | P2 ✅ | `hm-core::bg::leaderboard::BgLeaderboardRow` 与 `hm-data::cloud::leaderboard::BgLeaderboardRow` 是两份结构相同、返回类型不同的定义（前者出 `BgOppMmrVM`，后者出 `OppMmr`），叠加数据面时要逐字段转换一次 | 合并要动 crate 边界（hm-core 不依赖 IO，榜单抓取在 hm-data）。现状有转换代价但无正确性风险，等下一次碰战棋榜时一并收                                                                                                                                                         |
+| F7  | P2 ✅ | `locales/` 1364 个键里有 324 个在源码里查不到整串引用（扫描面：`src/**` 与 `crates/**` 下的 `.ts`/`.html`/`.css`/`.mjs`/`.rs`，排除 `*.test.ts`）                                                        | 绝大多数是动态拼键（`counter.${id}` / `class.${k}` / `modal.${id}.title` …），朴素扫描会大面积误报。要做成门禁得先把前缀族登记出来，属单独一项                                                                                                                               |
 
-本批次全部修复，见 §10；无未修条目。
+### 2.2 工程与维护
 
-### 4.2 Tracker 核心（`tracker.ts`、`trackerCs/Model/Deck/Opp/Match/Views.ts`、`gameSession.ts`、`matchRecord.ts`、`cardMarkers.ts`、`gameChangers.ts`）— T
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.3 计数器 / 奥秘 / 卡池（`trackerCounters/Secrets/Related/Pools.ts`、`hs/{specialCounters,secrets,poolRules,outFinder,oracles,handPools,deckAffect,holdChance}.ts`、`scripts/build-genpool.mjs`）— C
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.4 酒馆战棋（`trackerBg.ts`、`bgSim*.ts`、`bgBestPos.ts`、`bgBoardIo.ts`、`bgLeaderboard.ts`、`shared/bgTribes.ts`）— B
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.5 主进程生命周期 / IPC / 设置 / 窗口（`main.ts`、`mainBoot/*`、`mainContext.ts`、`mainWindows.ts`、`mainIpc*.ts`、`ipcSchema.ts`、`settings*.ts`、`overlayPolicy.ts`、`mainShell.ts`）— M
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.6 卡牌数据 / 云端统计 / 原型 / 卡组 / 战绩存储（`cards.ts`、`officialCards.ts`、`relatedData.ts`、`firestone*.ts`、`cloud*.ts`、`fetchSafe.ts`、`metaStats.ts`、`archetypes*.ts`、`deckstring.ts`、`deckLibrary.ts`、`deckAnalysis.ts`、`stats.ts`、`sessionRecap.ts`、`tools/*`）— D
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.7 竞技场 / 内存侧车 / 主播集成（`arena*.ts`、`memoryReader.ts`、`sidecar/HmReader.cs`、`build-sidecar.ps1`、`obs.ts`、`twitchBot.ts`、`httpOverlay.ts`、`mainIntegrations.ts`）— A
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.8 渲染层 · 主窗口（`app.ts`、`appDeck.ts`、`appDeckLib.ts`、`appBuilder.ts`、`appArena.ts`、`appSettings.ts`、`appMatches*.ts`、`renderer/src/shared/*`、`types.d.ts`）— R
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.9 渲染层 · 悬浮层（`overlay.ts`、`overlayFrame.ts`、`overlayHud.ts`、`overlayMath.ts`、`overlayConstructed/*`、`overlayBg/*`、`shared/cardPop.ts`、`overlay.css`、`src/shared/overlay.ts`）— O
-
-本批次全部修复，见 §10；无未修条目。
-
-### 4.10 工程 / 构建 / 依赖 / 测试体系（`package.json`、`tsconfig*.json`、`eslint.config.mjs`、`scripts/*`、`src/shared/types.ts`、`src/main/test`）— E
-
-本批次全部修复，见 §10；无未修条目。
+| #   | 级别  | 问题                                                                                                                                                                                                          | 修法要点                                                                                                                                                                                                                               |
+| --- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1  | P2 ⏳ | 真实日志夹具只有两份（地下竞技场 2 局、战棋 Duo 1 局）。标准天梯局 / 观战局 / 断线重连 / 跨日会话全是合成 DSL                                                                                                 | 见 [ROADMAP §2](ROADMAP.md) 第 2 项。这是删 `src/main` 与后续任何重构的前提，不是可选项                                                                                                                                                |
+| E2  | P2 ✅ | 工具链 Node 26.8.1 ≠ Electron 43.4.0 内置的 Node 24.18.1                                                                                                                                                      | CI 已加「Electron 内置 Node 跑一遍测试」的作业；Tauri 版没有这层断层（无 Node 运行时），迁移完成后该问题自然消失                                                                                                                       |
+| E3  | P2 ✅ | 渲染层仍有一批 `readSrc` / `[LOCK]` 正则源码锁：锁的是实现文本而非行为，重构即断                                                                                                                              | happy-dom 基础设施已就位（`src/main/test/fixtures/dom.ts`），碰到哪块就把那块的正则锁换成 DOM 行为断言，不做集中重写                                                                                                                   |
+| E5  | P3 ✅ | 战绩详情的「复制盘面」按钮写的是字面量 `v: 1`（`src/renderer/src/appMatches/detail.ts:134`），而 `bgLastCombat` 的内容其实是 v2 形态（带附魔 / 有效生命 / 异常 / 可用部落），`BG_BOARD_EXPORT_VERSION` 也是 2 | TS 侧既有问题，本轮补 Rust 落库时发现。`shared/bgView.ts:57` 自己写着「v:1 丢掉附魔却仍把导入结果标成 engine:'pro'，等于用有损输入冒充精确模拟」——改成 `BG_BOARD_EXPORT_VERSION` 即可，但要先确认外部模拟器对 v 的解读，属产品面，没动 |
+| E4  | P3 ✅ | `data/archetypes.json` 绑死补丁版本，需人工刷新                                                                                                                                                               | 已有按构筑补丁版本比对的过期提示与状态页提醒；自动生成权重 / 负信号 / 中文名不现实，维持半自动                                                                                                                                         |
 
 ---
 
-## 5. 测试体系现状与缺口
+## 3. Tauri 版与 Electron 版的已知差异
 
-**现状**：108 文件 / 1394 用例 / 约 8093 断言，0 skip，0 todo；2026-09-09 批次新增约 290 个用例，为行为测试或「单源 / 不变量」源码锁。
+两个壳共用 `src/renderer` / `src/shared` / `locales` / `data`，差异全部在主进程一侧。
 
-**结构性缺口**（按价值排序；标 ✔ 者本批次已解决）：
+### 3.1 有意不移植
 
-1. ✔ **测的是不上线的副本**（已解决：渲染层改 import 单源、`unused-exports.mjs` 断言零无消费者导出）——原文：`shared/overlay.ts` 153 个导出只被测试 import（渲染层跑的手抄版零测试）；`shouldShowCounter` / `counterVisSelectValue`、`cardMarkers` 三个导出、`version.ts` 更新链路、`firestonePack.firestoneRelatedOf` 等生产零调用。
-2. ✔ **把错误行为固化成规格的测试**（五处均已随修复改写）——原文：`arenaLive.test.ts:87`（模式未知回退地下城表，A-04）、`specialCounters.test.ts:330-335`（GDB_726 写成负例，C-02）、`bgLeaderboard.test.ts`（杜撰数据锁死 BattleTag 精确比较，B-03）、`bgEnv.test`「占位必须删除」断言在占位残留时同样通过（B-07）、`cards.test`「写盘失败时不提前切换内存关系」（D-03）。修复对应问题时必须同改。
-3. ✔ **夹具盲区**（真名夹具 `ruleCards.json`、时间戳 DSL、好友局胜负、CONCEDED、BOM、持续 I/O 故障、元素级损坏、归档去向均已补）——原文：卡库 fixture 无真实卡名（名称启发式不触发，C-01 因此漏网）；Power.log 夹具时间戳恒定（E-13）；好友局只断言条数不断言胜负（L-01）；`PLAYING → CONCEDED` 无用例（L-03）；BOM 无用例；持久 I/O 故障只有瞬时用例（L-02）；元素级损坏无用例（D-02）；5000 条截断只测压缩频率不测被挤出的记录（D-01）。
-4. **零覆盖区域**：渲染层 12.6K 行（DOM 行为；纯逻辑已抽到 `src/shared`）（模块顶层即 `window.api`，import 即崩，无 jsdom）；Electron 编排层约 2500 行（`mainBoot/*`、`mainWindows.ts`、33 个 IPC handler 函数体，无 electron stub）；C# 侧车与 PowerShell 脚本；`mainIntegrations.applyMemoryArenaDeckFromReader`；`bgSimPro` 跨请求流并发；`bootArena` 静默窗 generation 竞态；`twitchBot` 只有 1 个 test。
-5. **源码文本锁**：E-11 删除了 17 个低价值文本锁；本批次为守住「单源 import」「备份先于清空」「异步调用侧」等不变量新增了一批源码锁（约 30 处）——它们锁的是结构承诺而非实现细节，但仍是文本匹配，重构时会误报，需要维护。
+| 项                                                                                                   | 结论                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **战棋战斗模拟整族**（`bgSim*` / `bgBestPos` / `bgManualSim` / `bgSimSanitize` / `bgSimPro.worker`） | 裁决 R1。`BgVM.sim*` 保留形状恒缺省、`simUnsupportedReason` 恒 `unsupported`、`simulate-bg-battle` 恒返回 `{ok:false, error:'unsupported'}`；悬浮层沿用既有 fail-close 展示 |
+| 战棋盘面 JSON 的**导入**方向                                                                         | 随上一条。导出方向（写进战绩的 `bgLastCombat`）已补                                                                                                                         |
+| `HmReader.exe` 子进程管理整套（spawn / 握手 / 重启退避 / 杀进程升级链）                              | 改为**进程内 OS 线程**（`hm-app::memory`）。`HmReader` 二进制保留给外部工具，协议逐字节不变（[侧车协议v2](侧车协议v2.md)）                                                  |
+| `rendererWebPreferences` / `hardenWindow`                                                            | Tauri 没有 preload / sandbox 那套开关，导航由 CSP + `app.security` 管                                                                                                       |
+| OBS 跨连接多版本状态机（11 项字段 / 机制）                                                           | 只保留三条用户可见语义：开局开录、终局停录、我们开的才停                                                                                                                    |
+| Twitch 令牌刷新（refresh token）                                                                     | TS 版也没有，登记为不做                                                                                                                                                     |
+| `trayIcon.encodePng`、`smokeCleanupScript`                                                           | Tauri `Image` 直接吃 RGBA；退出前直接删临时目录                                                                                                                             |
 
-**最高性价比的补测方向**（①②④⑤ 已落地）：① 面板指纹切片抽成纯函数做「改字段 → 指纹必变」表驱动测试（一次拦住 O-01 / O-04 / O-06 / O-20 / R-15 / R-20 这一类）；② 规则表不变量测试（id 存在于卡库、类型符合表语义、`GENPOOL_RULES` 内 id 不得被名称兜底命中）；③ 最小 electron 假模块让 `registerAppIpc` 可逐条 invoke；④ 夹具补真实卡名与时间参数；⑤ 删除 `appSplit` / `testBuild` 文本锁。
+### 3.2 简化 / 降级
 
----
+**命令层面（4 条行为 / 契约差异）**：
 
-## 6. 静态数据维护
+| 命令                 | 差异                                                                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `renderer-ready`     | **有意契约变更**：Tauri webview 没有 `did-finish-load`，因此常规运行也补发整份快照（Electron 版只有 `--smoke` 消费这条）                                                                                                                   |
+| `overlay-set-ignore` | **有意契约变更**：入参由 `boolean` 改为 `{ignore, rects?}`（矩形上限 64）。`set_ignore_cursor_events(true)` 的窗口收不到 hover，只靠布尔值会死锁在「穿透了 → 收不到 hover → 永不解除」，改由 Rust 侧 60 fps 轮询 `GetCursorPos` 做命中测试 |
+| `save-share-image`   | 不写剪贴板——Tauri 剪贴板插件没有写图片的 API                                                                                                                                                                                               |
+| `export-diagnostics` | 无 `.tmp` → `rename` 的原子发布；文件名是 `settings.json`（TS 是 `settings.redacted.json`）且少一道 `redactLogText` 兜底                                                                                                                   |
 
-| 数据                                                                                                                      | 现状                                                                             | 风险与刷新方式                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `data/archetypes.json`                                                                                                    | 2026-08 快照，注明「补丁 36.2」                                                  | 每个大补丁腐化一次；`npm run refresh-archetypes` 只产草稿 + 对账报告，正式文件人工合并（权重 / 负信号 / 中文名不自动生成）                                                                                                                  |
-| `data/related-cards.json`                                                                                                 | 官网 childIds/parentId 快照                                                      | `npm run fetch-related` 或应用内「刷新卡牌数据」                                                                                                                                                                                            |
-| `data/firestone-pack.json`                                                                                                | Firestone 解包快照                                                               | 本机装有更高版本 Firestone 时开窗后后台异步重解（`extractFirestonePackFromInstallAsync`，D-06）                                                                                                                                             |
-| `data/meta-stats.json`                                                                                                    | 演示样本（`_sample: true`），只标注不给建议                                      | 云统计开启后被 `mergeExternal` 覆盖                                                                                                                                                                                                         |
-| 奥秘表 `hs/secrets.ts`、卡池 `hs/poolRules.ts` / `outFinder.ts` / `genPoolGenerated.ts`、计数器表 `hs/specialCounters.ts` | 硬编码；六张表登记 `src:` + `verified:`（C-12）                                  | `ruleTables.test.ts` 对照 `test/fixtures/ruleCards.json`（HSJSON 快照）锁 id 存在 / 类型 / 系列 / 机制；改表后 `node scripts/build-rule-fixture.mjs` 重生成夹具；`build-genpool.mjs` 支持 `--cards` 离线 / `--dry-run` / 报表并幂等（C-10） |
-| 战棋随从池份数 `BG_POOL_COPIES_BY_TIER`                                                                                   | T1–T7 = 15/15/13/11/9/7/5（2026-09-09 按 Hearthstone Wiki 重建，T1 由 16 改 15） | 单一来源、未真机核对（B-25 / Q8）；`reference-data` 无此常量可交叉；表外等级不再按 T1 估                                                                                                                                                    |
-| 标准环境卡包 `STANDARD_SETS`                                                                                              | 白名单常量 + 哨兵基线测试                                                        | 轮换时手工更新                                                                                                                                                                                                                              |
+**运行时与存储层面**：
 
-**计数器覆盖面**（对标 Firestone `libs/game-state/src/lib/counters/impl` 81 项，2026-09-03 抓取）：本地 54 项（含 4 项 HearthMate 独有：`atk` / `maxResources` / `cthunShattered` / `starshipPieces`），30 项对应 Firestone 已有、23 项 2026-09 新增（仅合成夹具证据，待真机复验）。**未做（日志可得，可按需补）23 项**：anachronos、astral-automaton、aviana-elunes-chosen、bolner-hammerbeak、bonelord-frostwhisper、chained-guardian、dark-gifts（需解析 `IS_NIGHTMARE_BONUS`）、dragoncaller-alanna、eliza-goreblade、gardens-grace、kiljaeden、outcast、protoss-spells、rafaam-time、renferal-the-malignant、runi-temporal-guardian、starships-launched、table-flip、thirsty-drifter、tyrande、wheel-of-death、windrunner-sisters、ysondre。**不做（日志不可得）4 项**：hero-power-damage、protoss-minion-reduction、sea-shanty、spell-cast-on-friendly-character。已知口径差异：`libramReduction` 武器亡语分支死路径（C-02）；`watchPost` 打出口径与 Kargal 卡文的召唤口径不同但构筑中不可触发（C-14）；`elementalStreak` / `queensguard` 在额外回合失真（C-03）；`ceaseless` 缺弃牌 / 磨牌 / 牌库摧毁项；`damageOnTurn` 不计护甲吸收；`spellMana` 对手按基础费高估。
-
----
-
-## 7. 待裁决事项
-
-| #   | 事项                                                  | 裁决（2026-09-09，用户）                                         | 落地状态                                                                                                                                                                                    |
-| --- | ----------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Q1  | 「升级即清空全部战绩」是否保留                        | a) 删除清洗；改为设置页手动清除按钮，先备份再清                  | 完成（M-01：`clear-matches` IPC，确认框 → 备份 `matches.pre-clear-<ts>.json` → 失败即放弃 → `clearAll`；`history-wiped-v1` 语义全部删除）                                                   |
-| Q2  | 战绩存储上限的语义                                    | 2000 条滚动，最旧记录移出活动集                                  | 完成（D-01：被挤出记录先原子追加到 `matches.archive.jsonl` 再裁剪，归档失败不裁剪；`page / summary / CSV` 只基于活动集；归档文件入备份白名单）                                              |
-| Q3  | CI                                                    | b) GitHub Actions 免费额度内最小 lint + test                     | 完成（E-01：`.github/workflows/ci.yml` + 可选 pre-push 钩子；尚未在 GitHub 上实跑一次）                                                                                                     |
-| Q4  | 手动重摆 / 最佳站位是否接入 extras                    | 做                                                               | 完成（B-02：payload `myExtras` / `oppExtras` 经 sanitize，缺省按 tracker 快照补齐）                                                                                                         |
-| Q5  | `src/shared/overlay.ts` 的去向                        | a) 逐步 import                                                   | 完成（O-03：渲染层手抄副本清零，无生产消费者导出 151 → 0；2026-09-10 把 `isBattlegroundsType` / `streamerMask*` / `boardToSimPayload` 搬进 `src/shared`，渲染层指向 `src/main` 的注释清零） |
-| Q6  | 侧车是否在非选秀场景仍保留 `m_draftDeck`              | 保留，但记录数据评估影响                                         | 代码完成（A-01：无轮次 / 空快照只计数不建轮；`hs.memReader.arenaDeckFrameStats` 状态页 + 60 s 日志）；**待真机跑一段时间后再裁决是否去掉非选秀读取**                                        |
-| Q7  | 好友局 Power.log 是否按 PlayerID 顺序同批打印双方真名 | 修（L-01）                                                       | 完成（调度期揭示交叉校验，冲突 `localResolved=false` 不记战绩；好友局用例证明胜负不再反转）；真实 GT_VS_FRIEND 日志仍值得补一份夹具                                                         |
-| Q8  | `BG_POOL_COPIES_BY_TIER` 与当前版本是否一致、T7 缺项  | 对照当前版本重建                                                 | 完成（15/15/13/11/9/7/5，T1 16→15，Wiki 单一来源）；**待真机核对**                                                                                                                          |
-| Q9  | 双 TypeScript 别名归一                                | 要完成（typescript-eslint 8.70 仍只支持 TS < 6.1，归一到 6.0.x） | 完成（`typescript@6.0.3` 单包，`@typescript/native` 别名删除；`tsc` 由 TS 7 原生 0.8 s 变为 TS 6 8.2 s，可接受；typescript-eslint 支持 TS ≥ 7.1 后再升）                                    |
-
----
-
-## 8. 需要 Windows 真机验证的事项
-
-本机无 Electron 二进制，以下无法用代码证据结案：
-
-1. `lean` 运行时拓扑：Electron 43 主进程 `require()` ESM 共享模块、`npm run dist` 打进 asar 后 `dist/main → ../shared` 路径、渲染层 `<script type="module">` 经 file:// 引用 `../../shared/*.js`（`node_modules/electron` 声明 `node >= 22.12.0`，`.test-dist` 在 Node 26 上跑通 1102 用例，22.12 与 asar 内行为无证据）。
-2. `bgSimPro.worker.js` 在 asar 内经 `new Worker(path.join(__dirname, …))` 加载（E-03）。
-3. 2026-09-03 新增的 23 项计数器与悬浮层重设计（玻璃面板 / 75 s 回合预算条 / 拉绳时点）从未真机渲染。
-4. 战棋模拟输入的 `HERO_POWER` / `BATTLEGROUND_QUEST_REWARD` 两个 CARDTYPE 只有合成夹具证据，需真机战棋 Power.log 复验。
-5. `npm run smoke` 与打包 smoke。
-6. Q6（侧车 `m_draftDeck` 影响度量数据）/ Q7（真实好友局日志）/ Q8（份数表）。
-7. **2026-09-09 批次新增的真机项**：C# 侧车 A-02 / A-03 / A-08–A-13 / A-19 / A-21 / A-26 与 `build-sidecar.ps1` 目录语义（本机无 csc / PowerShell，仅括号配平与两遍自审）；`clear-matches` 的 `dialog.showMessageBox` 交互；M-03 跟屏 TTL 与 PowerShell 探测；M-13 smoke 覆盖面（watcher / 托盘 / 热键）；M-23 `will-frame-navigate` / `will-attach-webview`；O-08 `.panel { contain: paint }` 是否裁切伸出面板的元素；L-15 `product.db` 与 C–Z 安装目录探测；B-27 Duo 过滤需真实 Duo 日志；R-02 / O-02 兜底横幅在真实 IPC 失败下的表现；T-02 `pending-matches.json` 跨启动重投。
-8. **2026-09-10 收口新增**：A-18 设置页开关的显示与写回（`set-obs-allow-remote` → `obsAllowRemote` → ObsClient 重连）；R-28「加载更早」带游标翻页在真实战绩页的行为（两页之间新落库一局不重叠 / 不漏）；D-22 `decks.json.wal` 在真实用户目录的追加 / 压缩与备份包收录；E-06 `onAsync` 包装后 22 个按钮的失败提示仍能显示（渲染层无 DOM 测试）。
+| 项                  | 差异                                                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 密钥存储            | `safeStorage` → `keyring`（Windows 凭据管理器）。Electron 的 `safeStorage:v1:` 密文不是公开契约，Rust 解不开 → 视为缺失要求重填，**不删原值**，便于回退 Electron |
+| 非 Windows 密钥     | 走 `secrets.json`（0600）并 `warn`，不拉 libsecret 依赖                                                                                                          |
+| 任务栏闪烁          | Tauri 无 `flashFrame` 等价 API，`maybe_flash_turn` 判定照跑但不动作                                                                                              |
+| 置顶层级            | Electron 有 `screen-saver` 档，Tauri 只有布尔 `always_on_top`                                                                                                    |
+| 自启（便携版）      | `auto_launch_login_settings` 算出了 `PORTABLE_EXECUTABLE_FILE`，但 `apply_auto_launch` 只按布尔 enable/disable，没把路径接上插件                                 |
+| 日志                | 去掉 300 ms 批量队列，每条直接 append；其余口径一致（2 MB × 5、连续 5 次失败停写、落盘前脱敏）                                                                   |
+| 定时器与运行时      | `hm-core` 无运行时：4 个定时器、`fs.statSync`、本地时区、`console.warn`、`power.reset()` 全部改注入或搬到宿主；存储的 250 ms 防抖与失败退避由 hm-app 驱动        |
+| 折日                | 一律 UTC（TS 用 `new Date(y,m,d)` 走本地时区）。金标钉 `TZ=UTC`，故对拍一致，但**真机跨时区行为与 TS 版不同**                                                    |
+| 并发                | `inflight` / `loadGeneration` / `endpointInflight` 等单飞与代际提交整体取消，改阻塞式 + 调用方串行调度                                                           |
+| `matches.json`      | 字段顺序与 TS 不同（快照字节数不同）；WAL v2 检查点靠 `count+bytes` 自洽，双向互读有金标                                                                         |
+| 解析器细节          | 事件出口由回调改返回 `Vec`；`dispatchErrorCount` 恒 0；`parseInt` 的 `NaN` → `0`；规则条目结构非法时直接丢弃该条（TS 留脏条目让匹配函数判否）                    |
+| `bgLastCombat` 读回 | 只做结构校验（TS 走 `bgSimSanitize`，属不移植的一族）——写入侧口径已与 TS 对齐                                                                                    |
+| Twitch / OBS        | 手写最小 IRC；obws 的 OBS ≥30.2 版本校验用 `DangerousConnectConfig` 跳过（每连一行 warn）                                                                        |
+| 非 Windows          | 一律占位实现，返回「不可用」而非 panic                                                                                                                           |
 
 ---
 
-## 9. 建议修复顺序
+## 4. 待真机复验（Windows + 炉石 + 显示器）
 
-2026-09-09 批次已按原第一至第四批全部完成，2026-09-10 §4 残项收口（§10）。剩余顺序：
+**CI 已自动覆盖、不必人工重列的**：`rust.yml` ubuntu 作业跑 fmt / clippy / `cargo test --workspace --all-features`；
+windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(windows)]` 分支并出 msi / nsis 产物——
+但**不安装、不启动、不跑 smoke**。`windows-verify.yml` 验的是 Electron 旧壳（含独立侧车进程握手），不覆盖 Tauri 壳。
 
-1. **Windows 真机**：§8 全部，其中 Q6 度量数据、B-25 份数、C# 侧车缓存最优先；本次收口新增的真机项见 §8 第 8 条。
-2. **CI 首跑**：推送 `master` 后确认 `.github/workflows/ci.yml` 在 GitHub 上通过。
+每条结案都要记录：版本、输入样本、预期、实际、日志或截图、操作者。「未观察到问题」不算结案；
+真机发现的缺陷转成最小匿名化回归样本再进夹具。
+
+### 4.1 侧车 / 内存读取
+
+1. 进程附着与多开：战网闪屏 8 s 内不附着；`Hearthstone.exe` 多开时选中正确 pid；退游戏后 `attached` 回落且不泄漏句柄。
+2. PE / 根域定位：在真实 `mono-2.0-bdwgc.dll` 里找到 `mono_get_root_domain`、rip 相对解码得非空根域、`Assembly-CSharp` image 命中。
+3. 偏移表选表：stderr 的 `unity=` 不是 `?`；`classCount` 非 0 且 `SceneMgr` 在表内。
+4. 逐字段与 v1 对拍：`scene` / `rank` / `bgRating` / `arenaDraft.*` / `hoverCard` / `bgShop` / `bgRaces`。
+5. `offsets-suspect` 诊断：偏移不匹配时第 10 轮出现一次，恢复即复位。
+6. 握手与协议兼容：`offsetsSchema` 以 `unity2019-22/` 开头、`capabilities` 含 `hsWindow`；窗口变化的稀疏帧要带上最近一次完整帧的 v1 字段。
+7. 收尾不留孤儿：stdin 写 `exit` 后 0 退出；主进程被杀时随 EOF 退出。
+8. 进程权限 / 杀软：普通账户下 `OpenProcess(VM_READ|QUERY_INFORMATION)` 是否成功；被拦截时按「读不到窗口」降级。
+9. 进程内线程 ≠ 侧车进程：hm-app 进程内读取的采样节奏（疑点 5 s / 热态 200 ms / 有数据 1 s / 心跳 2 s）与独立 `HmReader.exe` 一致。
+10. pid 定位：`find_hearthstone` 在闪屏期就能给 `ProcessOnly(pid)`，使跟窗先于 mono 加载起效。
+11. **Q6 的度量数据**：侧车在非选秀场景读 `m_draftDeck` 的实际影响（`hs.memReader.arenaDeckFrameStats`），跑一段时间后据此裁决是否去掉。
+
+### 4.2 悬浮层与窗口
+
+1. 穿透：`set_ignore_cursor_events(true/false)` 对 `WS_EX_LAYERED` 透明置顶 WebView2 窗的实际效果，切换无闪烁。
+2. 混合 DPI 命中测试：`GetCursorPos` 是物理像素，按窗口 `scale_factor` 换算；125% / 150% / 多显示器混合缩放下边界正确。
+   **矩形上报通路是最近才修好的**（此前形参名写错，`rects` 根本到不了 Rust），真机要从零开始看。
+3. 跟窗：150 ms 内出帧并贴合客户区，静止时不刷帧，CPU 占用可接受。
+4. 窗口 mode 判定：窗口化 / 无边框 / 独占全屏 / 最小化四态；独占全屏下置顶窗画不上去时状态页给出「改无边框」提示。
+5. 置顶层级：无 `screen-saver` 档时能否稳定盖住炉石（含 Alt-Tab 往返、其它置顶程序共存）。
+6. DPI 感知：`init_dpi_awareness` 只在侧车 bin 里调用；进程内跟窗依赖 Tauri 自身的 per-monitor v2，核对 `GetDpiForWindow` / `frame` / `client` 是否仍是物理像素。
+7. 前台状态：切走后 `foreground:false` 在 150 ms 内到达；Alt-Tab 往返不抖动。
+8. 工作区回落：跟窗失败时回落主显示器工作区，矩形正确扣掉任务栏。
+9. 四个独立面板的几何：拔插显示器后被拉回可见区；拖动 / 缩放后落盘、重启复位。
+10. 建窗即穿透的时序：推迟到 `show()` 之后下发是否仍必要、首帧有无「短暂可点 / 可穿」空窗期。
+11. 悬浮层页面与 WebView2 形态：打包后 `renderer/overlay.html` 能加载；`tauri.localhost` / `ipc.localhost` 与 CSP 匹配；`withGlobalTauri` 注入脚本不被 `script-src` 挡。
+12. 皮肤底图：`convertFileSrc` + `assetProtocol.scope`（`$APPDATA/HearthMate/skins/**`）在真机放行。
+13. **留牌舞台的纵向落位**：`16vh / 20vh / 100vh` 与四张牌时的 `6vh / 128vh` 是一组没有出处的魔数（竞技场舞台那组 `13vh / 55vh / 80vh` 是对着真机截图调的，这组没有）。内部自洽，但是否真的压在游戏换牌展示牌上只能看真机。**不要凭感觉改数值**。
+14. 三枚新图标与关键牌五类色的目视确认；浅色主题对比度按公式复算过（`#825d22` on `#f6f6f9` ≈ 5.5:1）。
+15. 悬浮层观感：0.7 缩放档下 `.pct` 列「100.0%」的可读性、30 张全灰显时的面板高度、工具条 5 枚按钮与副标题 chip 抢宽度、面板 280 px 下的卡图悬停、锁定穿透态下指针压到奥秘候选行时穿透是否按预期解除。
+
+### 4.3 系统集成
+
+1. 托盘：图标在 16 / 20 / 24 / 32 档的清晰度；浅色与深色任务栏都看得见；双击展开主窗；四项菜单与勾选态同步；托盘建不出时「关窗即退出」的降级。
+2. 全局热键：七个加速键被占用时的失败码与状态页提示；一个失败不影响其余六个；既有 `settings.json` 的加速键串不用迁移。
+3. 自启：勾选后注册表 Run 项路径正确（便携版见 §3.2 的已知缺口）、取消能删干净。
+4. 任务栏闪烁：确认是否确需提醒，再定走 `FlashWindowEx` 还是托盘气泡。
+5. 剪贴板：复制炉石卡组码后 2 s 内弹出导入；与第三方剪贴板管理器共存不抢占。**判定与载荷最近才改过，要重新走一遍。**
+6. 分享图不入剪贴板：确认用户是否依赖「保存即入剪贴板」。
+7. `open-logs-dir`：能拉起资源管理器并定位到 Logs；目录缺失时的弹框文案与 `{ok:false}` 口径。
+8. 单实例：再次双击图标时第二进程立刻退出且已有主窗被拉到前台。
+9. 退出 / 关机清理：托盘退出 / 关主窗 / Windows 注销关机三条路径都能 flush 设置与存储、停 OBS、反注册热键、拆托盘，不留僵尸进程。
+10. 密钥：Windows 凭据管理器读 / 写 / 删都通；老 `safeStorage:v1:` 密文按「已丢失」提示重填且**原值不被删**；诊断里 `secrets=windows-credential-manager`。
+11. OBS 起停与重连、Twitch 拒连与重连、HTTP 覆盖页 token 轮换与端口占用（Electron 版同样未验）。
+
+### 4.4 数据与网络
+
+1. 老密文的回退兼容：升级到 Tauri 版后再回退 Electron 版，`settings.json` 里的旧密文仍能被 Electron 解开用。
+2. 代理三档：系统 / 手动 / 直连在真机网络下生效；改设置后取数客户端重建；非法地址有日志无崩溃。
+3. 更新检查：GitHub latest 可达（含代理下）、超时与错误文案、无 release 时不误报。
+4. **安装包签名与装后能起**：msi / nsis 在真机安装、SmartScreen 提示、装完能起主窗、卸载无残留——目前完全没有自动化证据。Electron 版的 NSIS / portable 装卸同样未验。
+5. 云统计：端点可达、12 h 周期与失败退避；`cloudStatsEnabled` 关掉后确实不出网。
+6. 卡图回源：首次进卡组页时逐步补齐、界面不卡；离线时只记 debug 不写占位文件。
+7. `card-art:` 协议在 WebView2：`uri().path()` 确为 `/tile/X.png`、CSP `img-src` 放行——否则表现是「图全不显示、日志没异常」。
+8. 出包后的资源路径：安装版里 `locales/` 与 `data/`（含 `data/rules/`）真被打进 resources 且解析命中；否则会静默落到相对路径 → 空卡库 / i18n 键裸露。
+9. userData 向后兼容：真机落在 `%APPDATA%\HearthMate`，Electron 老用户的存档直接被读到。
+10. HTTP 覆盖页：127.0.0.1 端口绑定是否触发防火墙弹窗；OBS 浏览器源能取到 `/deck`，token 轮换后旧 URL 失效。
+11. 持续运行 60 分钟：日志追赶、多窗口、侧车开关下的主线程 / CPU / 内存 / IPC 记录。
+
+### 4.5 日志与追赶
+
+1. `log.config` 读改写：四段被正确补齐且用户自有 section 不被吃掉；炉石退出回写后「我已重启」（`recheck-log-config`）能重算结论。
+2. 安装目录探测：`product.db` + 125 条候选的命中率与耗时（C–Z 盘枚举会不会卡住启动）。
+3. 日志目录与进程存活：炉石启停时 `hsProcessRunning` 8 s 内翻转、悬浮层随之显隐。
+4. 会话目录切换：重开炉石产生新 `Logs/Hearthstone_<时间戳>` 时旧句柄关闭、新会话从头读、不串场。
+5. 大文件冷启动追赶：几十 MB `Power.log` 的追赶耗时、界面是否卡顿；失败降级（跳到文件尾 + `degraded=true`）是否被触发。
+6. 观战守卫：进出观战时 Begin/End 成对、观战局不进战绩。
+7. 滚动日志：`%APPDATA%\HearthMate\logs` 的滚动份数与命名；磁盘满 / 无权限时连续 5 次失败即停写不崩；脱敏后无绝对路径与 token。
+8. **只有合成夹具证据的解析口径**（用真实 `Power.log` 对拍）：战棋英雄三选一、2026-09 扩充的 23 项计数器、跨日时间锚推进、对局中 `CREATE_GAME` 的断线重连快照、战棋 `BACON_*` 玩家 tag 与酒馆法术时序、附魔 `TAG_SCRIPT_DATA_NUM_1/2`、**Q8 的随从池份数表**。
+9. 诊断包：导出的包里 `secrets=windows-credential-manager`、`memory_impl` 标进程内线程、脱敏无遗漏。
+10. `--replay` / `--smoke` 人工核对：真机 `--replay <Power.log>` 起壳后状态页 / 卡组页确实显示这一局；`--smoke` 在安装版里写出 `SMOKE_OK` 并 0 退出。
+
+### 4.6 对局内容矩阵（两个壳都要走一遍）
+
+| 范围                | 必测操作 / 条件                                                             | 验收证据                                           |
+| ------------------- | --------------------------------------------------------------------------- | -------------------------------------------------- |
+| 首启 / 离线         | 空 userData、卡库无缓存、下载失败、旧缓存、重新联网                         | 可进 UI，状态真实，重试后恢复，设置与卡库状态一致  |
+| 构筑 / 好友局       | 双方先后手、本地 PlayerID 1 / 2、换牌、投降、完整结算、返回菜单             | 卡数、硬币、胜负、对手与去重结果可对照真实日志     |
+| 竞技场 / 地下竞技场 | 新选秀、礼包复份、代码先到、卡库晚到、重抽、重新打开客户端                  | picks、权威 deck、模式、W-L 正确；旧轮不污染新轮   |
+| 重连 / 日志轮转     | 中局启动、断线重连、进程重启、新日志目录、截断、读取短暂失败                | 无重复战绩，牌数 / 历史可恢复，降级原因可见        |
+| 战棋                | 单人、Duo、身份不全、不支持异常 / 饰品、英雄三选一                          | 不支持时不显示伪概率；Tauri 版恒显示「不支持模拟」 |
+| 显示环境            | 820 / 1000 宽、满数据长列表、中英文、125% / 150% DPI、双屏、断开副屏        | 无挡住关键按钮、裁切提示、无法触达内容或失控窗口   |
+| 文件存储            | 备份取消、磁盘失败、每个清除写入点失败、恢复含 WAL / archive 的备份         | 失败不谎报成功，恢复后记录与设置逐项一致           |
+| 无障碍              | 屏幕阅读器读出 108 个计数器下拉的「计数器 + 我方 / 对手」名称；键盘焦点可见 | 逐项记录读出的文本                                 |
 
 ---
 
-## 10. 已核实完成并从台账移除的条目（2026-09-09 合并时）
+## 5. 界面待办（UI 改版遗留）
 
-以下条目在旧文档中记为未修或待办，本次逐条到代码核实为已完成，不再跟踪（证据摘要，详情见 git 历史）：
+来自 2026-09-13 ~ 09-15 的三档 UI 改版与普通 / 专家模式两轮实施。下列是当时查实、**本轮核对仍然成立**的未完成项；
+当时记的「信息量『推荐』档回写默认值」（`helpLevel` 已删）、「竞技场赛季四个短标签」（键已补）、
+「`#set-advanced` 左栏高级开关」（已加）、「设置页 modal 孤儿键」（本轮已清）等条目已核实完成，按台账规则删除。
 
-- 架构：`buildState()` 网络刷新外移到 `flushState`（但见 M-12 残留）；`onAppReady` 拆为 `mainBoot/` 六步（89 行）；`tracker.ts` 3172→1291（+6 Ops）、`appMatches.ts` →399（+9 节）、`overlayConstructed` / `overlayBg` 分节；`cloudStats.getConstructedCardStats` 拆助手。
-- 单源：超几何 `src/shared/hypergeom.ts` 单实现（主进程与渲染层均 import）；`src/main/types.ts` 两行 re-export；VM 类型别名化。
-- 修复：`collate.ts` 固定 zh 定序替换卡名排序；`hsPath` 全 `path.win32`；`unhandledRejection` / `uncaughtException` 兜底（smoke 例外）；`@firestone-hs/*` 精确 pin；`logWatcher` tick 失败去重留痕；`powerLog.handleLine` 逐行隔离；9 处 `@deprecated` 清零；热键 / 自启失败透出到状态页（ctx 字段 + VM + 渲染 + 双语 i18n）；`refresh-archetypes` 半自动刷新脚本；战棋模拟输入补全（英雄技能 / 任务奖励 / 手牌 / 血宝石，代码侧完成，真机待验）；调度数据按对阵职业 + 先后手四级切片（`cloudParse.ts:604-887` + `mainCloud.ts:184-260` + 徽章 + 测试）；计数器 31→54。
-- 工程：lint 1203→47 warn；提交信息恢复规范式；`typeContract` 工程与第四个 tsconfig 删除；测试夹具抽到 `test/fixtures/`；`UPDATE_REPO` 清空与 CI 移除均按 2026-09-03 裁决落地（旧 ROADMAP 裁决表 D1 / D3 两行与此相反，已更正）。
-- 上一轮 A1–A5 / A7 / B1 / B2 / P4-3 / P3 修复抽查仍在位。
+### 5.1 需要主进程 / IPC 配合
 
-### 2026-09-09 修复批次（10 模块并行分支合并到 `review-fixes`）
+| 项                                         | 卡点                                                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 状态页「打开备份目录」动作                 | 只有 `open-logs-dir`，没有通用的 openPath 通道；现降级为深链到设置说明 + 「恢复数据」按钮                        |
+| 首启第 3 步的卡牌库进度「12,431 / 12,431」 | `CardsDbVM` 无 `downloaded` / `total` 字段                                                                       |
+| 战棋模拟文案里的迭代数                     | `BgSimResultVM` 不回传 `iterations`，渲染侧硬编码 `BG_SIM_ITERS`。Tauri 版不支持模拟，这条只对 Electron 版有意义 |
+| 多个用户皮肤预设                           | 需要 `userData/skins/index.json` 面的 IPC，现只支持一个 `custom:` 槽                                             |
+| 规范 §6.7 对手面板改「手牌 / 牌库 / 奥秘」 | 要改 `patchHeroHp` 的数据源语义                                                                                  |
 
-按裁决 Q1–Q9 与 §4 全部条目修复；每条附测试（1102 → 1386+ 用例）。下面按模块列「做了什么」，证据在对应 commit 与 `src/main/test/*`。
+### 5.2 需要先补文案键（规范 §10 的文案表是唯一来源，渲染层不得自造键）
 
-- **L（日志采集与解析）**：L-01 调度期 `SHOW_ENTITY` 只揭示本地手牌 → 双名局交叉校验，冲突则 `localResolved=false` 不记战绩（好友局 PlayerID=2 用例证明胜负不再反转）；L-02 每文件独立 pending + 失败次数 / 时间预算，超限 `seekTo(size)` 降级并经 `hs.logIngestError` 透出状态页（与 L-20 解析异常计数共用）；L-03 `PLAYING → CONCEDED` 只在前态可覆盖时写入；L-04 / L-05 `log.config` 行内替换保留注释与未知 section，读失败非 ENOENT 中止并上报 `logConfigError`；L-06 / L-24 Decks 交错不再逐行 `anchoredLogTime`、`push` 改循环；L-07 终态实体按软上限 + 回合宽限回收；L-08 / L-16 追赶期观战守卫改为 `LogWatcher` 显式 `spectate-guard` 事件 → `tracker.setSpectateGuard`，`powerCatchupFinal` 不再默认 true；L-09 / L-10 竞技场回显窗与 catchup / 实时时间戳分离；L-11 单次正则；L-12 / L-14 counts / gameMeta 值未变不重发；L-13 四个解析入口剥 BOM；L-15 安装目录候选扩到 C–Z 五种布局 + `product.db` 兜底；L-17 `closePending` 防御分支补齐；L-18 战棋补发单出口；L-19 块栈深度上限 64；L-21 战棋 `gameOver.oppName` 只认 `NEXT_OPPONENT_PLAYER_ID`（tracker 侧同改）；L-22 `detachSession` 3 s 宽限；L-23 `localPlayer` 永不解析时弱启发 + `GameVM.localUnresolved` 透出；L-25 行长按 UTF-8 字节；L-26 注释 / 遮蔽变量归位；L-27 `.tmp` 启动清理（只删非本进程且超 1 h）+ `.corrupt-*` 上限 5 + 删 `Atomics.wait`；L-28 合成局跳过 `dropStaleBrawlDeck`；L-29 日期锚按批 `stat`；E-13 夹具 DSL 支持时间戳。
-- **T（Tracker 核心）**：T-01 合成重连快照手牌只按断线前快照恢复 `gained`；T-02 / T-04 落库失败战绩 spill 到 `pending-matches.json`（限次 40 / 限长 200 / `matchRecordKey` 去重 / 可重试与永久失败分类），启动重投，`hs.pendingMatchWrites` 状态页透出；T-03 重连快照 15 min TTL + 局结束丢弃；T-05 `replayDeckHistory` 共享；T-06 / T-07 / T-19 / T-20 `gameVM` / `deckVM` 纯读、每帧一次；T-08 `DeckIndex` 单写端、读端 `!` 清零；T-09 重连快照键表 `as const satisfies` + 循环；T-10 `onPower` / `handleGameEvent` 拆命名方法 + `ZONE_PIPELINE` 顺序测试；T-11 `src/shared/cardMarkers.ts` 单源、`markers: TrackedMechanic[]`；T-12–T-18、T-21、T-22、T-24、T-25 逐条落地；T-23 构筑热路径不写 `bg.*`，`bgPoolSeen/Counted` 迁入 `BgSession`。
-- **C（计数器 / 奥秘 / 卡池）**：C-01 表级不变量「有声明式规则的 id 不走名称兜底」+ 夹具真名 + DMF_002 / WON_057 / HERO_07at 回归；C-02 武器进墓地记 `died`（原负例改正例）；C-03 额外回合与翻边共用 `rollTurnCounters`；C-04 / C-22 三态显示、singleton / 对手不可得名单单源到 `src/shared/counters.ts`；C-05 `countersVM` 拆分 + 按卡组签名记忆化；C-06 / C-10 生成脚本 `excludeSelf` 按 kind 置默认、离线 `--cards` / `--dry-run` / 报表、幂等，`genPoolGenerated.ts` 用当日 HSJSON 重生成（418→452 条，61 条行为变化）；C-07 `SECRET_MANUAL_ONLY_IDS` 派生触发条件；C-08 / C-09 / C-11 / C-13 / C-15 / C-17–C-21 / C-23 逐条；C-12 六张规则表登记 `src:` + `verified:`，`fixtures/ruleCards.json`（1063 张）+ `ruleTables.test.ts` 锁 id 存在 / 类型 / 系列 / 机制；B-25 `BG_POOL_COPIES_BY_TIER` 重建为 15/15/13/11/9/7/5（T1 16→15，wiki 2026-09-09 抓取，单一来源）并补 T7、表外等级不再按 T1 估；C-16 死方法删除。
-- **B（酒馆战棋）**：B-01 basic 回退跑满 `FULL_BASIC_ITERS` 并标 `proFallback`；B-02 手动重摆 / 最佳站位随请求带 `myExtras` / `oppExtras`（显式入参优先，否则按 tracker 快照补齐，经 sanitize）；B-03 榜单按 `#` 前昵称归一匹配 + 真实响应形状夹具；B-23 分页 ≤8 页 + CN 区 + 索引缓存；B-04 / B-05 自动流与交互流独立 job 槽、超时只放弃等待不 terminate 热 worker；B-06–B-12、B-14–B-22、B-24 逐条（IPC handler 正文抽到 `bgManualSim.ts` 可注入测试；B-13 IPC 层 fail-close 返回 `unsupported:<reason>`，并修正校验器双重解析把被拒异常洗掉的缺陷；B-17 `TAG_RACE_INT` 与 `reference-data.Race` 自动断言）；B-27 Duo 守卫（需真实 Duo 日志）；`gameSession.BgSession.bgSimUnsupportedReason` 加 `'mega-windfury'`。
-- **M（主进程生命周期 / IPC / 设置）**：M-01 + Q1 删除首启一次性清空战绩与 `history-wiped-v1` 标记全部语义；新增 `clear-matches` IPC（确认框默认取消 → flush → `COPYFILE_EXCL` 备份 `matches.pre-clear-<ts>.json`（含 WAL）→ 备份失败即放弃 → `clearAll` → revision++ → 广播）+ 设置页按钮 + 双语；M-02 `whenReady().then(onAppReady).catch` 显式提示后退出；M-03 跟屏只在炉石进程状态变化 / display 事件或 60 s TTL 到期且悬浮层需要显示时 spawn PowerShell；M-04 i18n 字典出帧（按窗口语言变化经 `'i18n'` 通道下发，preload 合回，渲染层契约不变）、metaStats / cloud.archetypes / session / arenaSeason 按修订键记忆化；M-05–M-29 逐条（M-17 `registerAppIpc` 拆 8 个注册函数；M-24 `pos` 拆 `posPx` / `posRatio` 与 O-12 对齐；M-29 排序统一 `collate.compareKey`）；启动同步 I/O（Firestone 解包、Arena.log 修复）挪到开窗后的 `runDeferredStoreBoot`，并改用 D / A 组的异步实现。
-- **D（卡牌数据 / 云端 / 战绩存储）**：D-01 + Q2 `MAX_RECORDS=2000` 滚动，被挤出记录先原子追加到 `matches.archive.jsonl`（fsync）再写 WAL `trim` 移出内存，归档失败则不裁剪不覆盖（5200 条 / 升级 5000→2000 用例），`page/summary/CSV` 只基于活动集，归档文件入备份白名单；D-02 / D-09 元素级损坏先备份 `.corrupt-<ts>` 再重写，根级损坏禁止 compact 覆盖，`hs.storeIssues` 状态页透出，`DeckLibrary` / `QualityStore` 同改；D-03 卡库下载成功先入内存再 best-effort 落盘；D-04 `updatedAt` 只在新鲜路径累进；D-05 跨原型聚合按剥前缀 id 累加、`mergeExternal` 加权合并；D-06 解包异步分阶段；D-07 `cloud-cache/` 按 14×TTL 淘汰；D-08 `load()` single-flight + `signal` 可取消 + 64 MB 上限；D-10 `summary()` 记忆化、分页常量单源；D-11–D-21、D-23–D-36 逐条（D-17 `src/shared/cardId.ts` 成唯一归一实现，主进程行内正则清零；D-29 `clearAll` 快照→WAL→内存三步、WAL 失败回滚）；D-22 `list()` 返回快照，`persist` 全量原子重写按「写盘成功再改内存」不变量刻意保留（规模上界已注释）；L-27、C-24、M-26 由本组落地。
-- **A（竞技场 / 侧车 / 主播集成）**：A-01 + Q6 侧车帧无进行中轮次或空快照只计数不建轮（`applyAuthoritativeCardIds` 默认不建轮，日志路径显式 `createRun`），指纹按 run 复位，影响度量 `hs.memReader.arenaDeckFrameStats`（有无轮次 × 快照 × scene）状态页一行 + 60 s 汇总日志，供真机评估 Q6；A-04 / A-06 / A-07 侧车 `undergroundActive` 回写未知 mode、直播三选一 `fallbackWhenUnknown`、混模式按每局 gameType 分账、`knownNormal` 优先级修正（原固化错误行为的用例改写）；A-05 `get-arena-runs` 按 `arenaRevision + matchesRevision + 云表版本` 记忆化（`arenaRuns.ts`），赛季摘要同源供 `buildState`（M-08 / A-30，渲染层副本删除）；A-14 修复改异步读 + 跨文件重放重置；A-15 排序键修正；A-16 / A-17 Twitch 心跳 / 空闲超时 / 指数退避 / `authfail` 透出；A-18 `allowRemote` 拒连透出 + `obsAllowRemote` 设置项（默认 false，设置页 UI 待补）；A-20 侧车编译异步 + 60 s 超时；A-22 重放与卡库就绪顺序无关；A-23 / A-24 / B-26 / A-27 / A-28 / A-29 逐条；A-25 `clearCompletedRuns` 先备份 `arena.pre-clear-<ts>.json`；C# 侧车 A-02 / A-03 / A-08–A-13 / A-19 / A-21 / A-26（缓存 mono 根域函数与模块信息、退避重扫、完整 JSON 转义、hops / visited / 探测预算、EOF 无条件退出、删零读取字段，脚本 `-OutputPath` 目录语义）**代码完成、未真机验证**（括号配平核对）。
-- **R（渲染层 · 主窗口）**：R-01 删除 `types.d.ts` 371 行旧手抄声明（`--skipLibCheck false` 下 TS2300 86→0）；R-02 `main().catch` + 全局 `unhandledrejection` / `error` → 顶部横幅（`shared/fatal.ts`，悬浮层共用）；R-03 备份按钮就地复位；R-04 弹层请求序号 + 区块独立 class；R-05 facet 保留当前值；R-06 / R-07 竞技场 / 卡组 / 卡组库 / 组卡器 / 战绩全部 IPC 调用补拒绝分支与提示；R-08 / O-11 `withTileLoader` try/finally 槽位（`src/shared/scopedSlot.ts`）；R-09–R-13、R-15–R-17、R-19、R-20、R-22–R-27 逐条；R-14 渲染层 `shared/*` 副本改 import `src/shared/*`，时长分桶单源 `matchDurationBucket`；R-18 名次墙走 `summary.bg.places`（主进程已填）；R-21 `setArenaMode` 三态返回；D-10 渲染层缓存上限 = 活动集上限；O-09 / O-10 弹层 try/catch 与 `.pop-pin-hint` 穿透白名单。
-- **O（渲染层 · 悬浮层）**：O-01 删 `lastContentFp`，早退分支 `invalidateOverlayFps(['hand','arena'])`；O-02 启动 / 未处理异常兜底行；O-04 / O-06 / O-20 指纹漏项补齐并抽成 `src/shared/overlay.ts` 纯切片，`overlayFp.test.ts` 表驱动「改字段 → 指纹必变」；O-05 退出重摆清对手盘、对手列按模式门控；O-07 计数徽章按 `(id,value)` 决策 none / values / rebuild，原位改 `.counter-val`；O-08 进度条 `transform: scaleX`、有限次闪烁、`.panel { contain: paint }`（弧形舞台除外，**需真机核对裁切**）；O-12 `OverlayPixelPos` / `OverlayRatioPos` 类型 + schema 量纲（M-24）；O-13–O-19、O-21、O-22 逐条。
-- **E（工程 / 构建 / 测试体系）**：E-01 + Q3 `.github/workflows/ci.yml`（ubuntu 单作业、master push / PR、concurrency 取消、15 min 上限、`npm ci --ignore-scripts` → lint → lint:baseline → format:check → test → build）+ `scripts/pre-push.sh` 可选钩子；E-02 `build.files` 否定模式后置并用 `app-builder-lib` FileMatcher 复现打包过滤做构建期断言；E-03 三棵产物树「源文件 ↔ 产物」一一对应 + worker 入口 + 相对 import 可解析；E-04 / E-05 `.test-dist/shared` 一并清理、`npm test` 不再写 `dist/shared`；E-06 lint 账本机器生成 / 比对（`scripts/lint-baseline.mjs`）；E-07 `UPDATE_REPO` 由环境变量 / `package.json hearthmate.updateRepo` 决定；E-08 / E-14 `RankMedal` / `RankDetail` / `BgMinionTraits` / `CardLiteVM` 单源；E-11 删除 17 个源码文本锁；E-12 `npm start` 侧车步骤非 Windows 跳过、测试 glob 递归；E-15 / E-16；E-10 `scripts/unused-exports.mjs`。
+- 战棋不支持模拟的**短**原因（≤6 字，现有最长键是一整句）
+- 段位折线末点的段位名（只有传说有现成键，普通段位只画圆点）
+- `matches.filterMore` 的无计数别名（未激活时显示「更多筛选 · 0」）
+- 皮肤图片失败的三种原因（`tooBig` / `badExt` / `empty`，现统一回退 `toast.imageFailed`）
 
-- **第二波（跨组收尾）**：R-18 `summary().bg.places`；R-21 `setArenaMode` 三态；D-06 / A-14 调用侧改异步；`arenaModeShouldApplyOnMatch` 删除；`build:sidecar` 传目录；备份白名单加归档与 spill 文件；T-23 `bgPoolSeen/Counted` 迁 `BgSession`；`'mega-windfury'` 入会话联合类型；L-16 显式 `spectate-guard`；C-23 `poolRules` 不再二次导出；A-18 `obsAllowRemote` 设置项；渲染层单源化（Q5）+ T-11 / C-04 / C-22 / D-17 渲染侧 + R-24 收尾 + L-23 UI。
-- **工程收口**：Q9 TypeScript 归一为单包 6.0.3；E-06 `prefer-const` / `no-useless-assignment` 清零升 error、账本刷新（24 warn）；E-09 `noUnusedLocals` / `noUnusedParameters` 三工程开启（第一波已删净死委托，仅剩 2 处测试未用 import）；R-01 `typecheck:dts` 接入 `build` / CI / pre-push；`toolchainConfig.test.ts` 锁住这些配置。`npm run unused-exports` 全仓口径仍报零 import 269 / 仅测试 import 322 个导出（主进程内部结构与测试入口居多），未删。
-- **合并方式**：10 个模块各一个 git worktree 分支并行修复（Opus 5 子代理），主协调者逐分支审阅 diff 后依次合并到 `review-fixes` 并解决冲突（`mainIpcHandlers` 按 M 组分组结构承载 A / B 正文；赛季摘要、`tileLoader`、`errorText`、`makeScopedSlot`、`MATCH_PAGE_SIZE` 各去重为一份）。
+### 5.3 规范里划归更后一档
 
-### 2026-09-10 §4 残项收口（f3ca8b8，随后 `review-fixes` 合回 `master`）
+`.decklib-item` 四个图标按钮折进 `i-more` 菜单；竞技场 run header 的 32 px 英雄头像 tile；
+`#decklib-nav` 的 `.seg` 锚点滚动与当前区高亮；战绩指标条首格改 32/700 大数、战棋四格改 `.metric.mini`；
+回放控件迁到规范 §2.4 按钮结构；`.bar-stats` 的 label 带 16 px `.klass-tile`；战棋环境行改 `.bg-chip` 两行网格；
+规范 §6.6 计数器 hover → `#card-pop` 文字模式；竞技场空态统一到 `.waiting-card`；`#version` 旁的更新提示点。
 
-- **A-18**：设置页 OBS 段新增「允许连接非本机 OBS 地址」开关（`data-setting="obsAllowRemote"`，走既有声明式绑定）+ 双语提示（说明默认只连 loopback、密码会发往该地址）；`settingsSchema.test` 锁 index.html 与两份 locale。
-- **O-03**：`isBattlegroundsType` → `src/shared/matches.ts`（`powerLog` 只再导出）；`STREAMER_MASK_SHOW_MS` 与 `streamerMask{WithinWindow,MainVisible,BgVisible,TimerDelay}` → `src/shared/streamer.ts`（`streamerMode` 只再导出）；`boardCardToSimMinion` / `boardToSimPayload` → 新文件 `src/shared/bgSimPayload.ts`（`bgSimSanitize` 只再导出，`trackerBg` 与测试入口不变）。`overlayHud` 删本地 `STREAMER_MASK_SHOW_MS` 与手写显隐表达式，`overlayBg/combat` 删 `toSimPayload` 副本，`appMatches/charts` 两处前缀判断改调用；渲染层指向 `src/main` 的「同口径」注释 5 → 0。
-- **R-28**：`MatchStore.page(offset, limit, filter, before?)` 增游标：`before` = 客户端已持有的最旧记录键（`recordMatchesKey` 同时接受 `source:` / `legacy:` / 旧记录 `ts:`），命中则严格取其之前的 `limit` 条，两页之间追加新局不再重叠 / 错位；未命中（已归档 / 已清空 / 键漂移）回退到原「尾部倒数 offset」。`parseMatchPageQuery` 增 `before`（`parseMatchKey` 限长 128）、`preload` / `types.d.ts` 贯通，`paging.ts` 每次「加载更早」带 `matchRecordKey(matchesCache[0])`。`exportCsv.test` 覆盖命中 / 回退 / 筛选内定位 / `ts:` 游标 / 指向最旧一条返回空页。
-- **D-22**：`DeckLibrary` 改增量写盘——`save` / `update` / `remove` 只把一条 `put` / `remove` 操作 fsync 追加到 `decks.json.wal`（每条前置换行，半行可恢复），成功后才改内存（不变量不变、追加失败即抛错）；累计 `MAX_DECK_WAL_OPS`(50) 条整体压成快照并清空 WAL，压缩失败只记 `persist-failed`（数据已在 WAL）；读失败仍拒写且不压缩。启动重放 WAL（坏行跳过并重写为合法行）；`decks.json.wal` 入备份白名单。`deckLibrary.test` 覆盖「首条不重写快照 / 三次操作三行 / 到阈值压缩 / 压缩后 remove 只进 WAL / 半行与校验不过的行被跳过清理」，写失败用例改为让 WAL `openSync` 抛错。
-- **E-06**：`renderer/src/shared/dom.ts` 新增 `onAsync(el, type, handler)`（显式 `void` Promise，`null` 目标不注册），22 处 `addEventListener(..., async)` 改经它注册；`trackerOpp` 逗号表达式改语句块；`trackerCs.handleGameEvent` 把不消费的 7 类事件显式列出（不再 `default`）。`no-misused-promises` / `no-unused-expressions` / `switch-exhaustiveness-check` 升 error，账本块清空（lint 0 error / 0 warn），`lint-baseline` 空账本可解析，`toolchainConfig.test` 锁三条规则为 error。
-- 门禁：`npm test` 1394/1394、lint 0 / 0、`lint:baseline` 通过、`format:check` 通过、`build`（含 `typecheck:dts`）通过、`audit --omit=dev` 0。
+### 5.4 已知脆弱处（不是缺陷，但改动时会踩）
 
-### 2026-09-12 修复批次（N01–N17 正确性销项）
-
-对照 [ROADMAP.md](ROADMAP.md) 阶段 0–3 最小集与 N16 文案。工作区原有未提交竞技场改动一并保留。对抗审阅合入后本机 Windows 核验：`npm test` **1533 / 1532 pass / 1 skip**、`format:check` 通过、lint / baseline 0、`npm run test:e2e` 逻辑项 + `--smoke` 通过（含 `ELECTRON_RUN_AS_NODE=1`）。仓库固定工具链已改为 Node 26.8.1 / npm 11.19.0。未查询远端 CI。
-
-- **N01**：IPC `hero-dbf-for-class` 走 `heroDbfForClass` + `cardsDb.get`，不搜可收藏索引；组卡器取消当前卡组 `heroDbf` 兜底与 `searchCards('HERO_08')`。错误：`no-class` / `cards-unavailable` / `hero-missing`。
-- **N02**：`MatchStore.deckStats(deckCode)` 只聚合活动集，缓存键含 `active` 与上限；卡组库 / 对阵图走 `get-deck-stats`，不再读战绩页 `getMatchesSummary` / 分页缓存。
-- **N03**：`decodeArenaDeckstring` 返回完整度；不完整不提交、保留 pending（容量 16）；`retryPendingArenaDecks` 为卡库就绪 / 刷新 / 语言切换统一补偿。非重抽 contains 不裁短权威牌组（`finishContains` 显式 `replace:false`）；侧车 / 完整开局码恢复整表替换（见下方 X-01）。重抽须 `beginRedraft()` 才整表替换并清标志。
-- **N04**：Windows 四处门禁——目录占位写失败、`path.posix` / `path.win32` 导入解析、源码 CRLF 归一、侧车超时用受控适配器。
-- **N05**：`settingWrite` 每键序号；乱序旧失败为 `stale` 不覆盖；pending 不回写控件；失败回退并保留错误文案。
-- **N06**：`builderDraftRev` / `builderCodeRev`；加减牌 / 换职业 / 格式使旧码过期，复制前重编码。共享 `builderDraftProblems` 区分草稿、可编码与合法卡组。
-- **N07**：`clearAll` 用 journal + 归档 / 快照 / WAL / pending 备份；失败 `rollback()`，启动 `recoverInterruptedClear()`；UI 展示步骤与备份路径。
-- **N08**：卡组库 `idle | loading | ready | error`；失败保留旧缓存；在途去重；`#btn-decklib-retry`。
-- **N09**：计数器下拉 `aria-label` = 名称 + 我方/对手；每行 `display: contents`；fieldset + 搜索；导入 / 组卡 / 卡组库持久 label；设置组折叠。未做屏幕阅读器与 DPI 真机验收。
-- **N10**：README 恢复须同时处理 snapshot + WAL + archive + pending + journal；`npm run verify-restore`。恢复向导 UI 仍属阶段 5。
-- **N11**：战绩页范围说明；CSV = 活动集 2000，分享图 = 当前筛选；卡组对阵旁标注活动集。CSV 双模式仍属阶段 5。
-- **N12**：`npm run test:e2e` 覆盖 N01 / N02 / N05 逻辑与可选 smoke；侧车握手不兼容杀进程、stdin EOF。真实 preload / IPC 旅程与 N03 行为测试未做。主窗全标签 DOM 旅程未做。
-- **N13**：未重写 `mainContext`；已隔离卡组统计与竞技场补偿入口。`npm run perf-baseline` 记录 2000 条 append / summary / deckStats。未约定运行时退化阈值。
-- **N14**：`RuleTable` 可选 `gameBuild` / `fetchedAt` / `support`；`npm run rule-diff`。各表尚未逐条补 build；云端 UI 未做新的逐端点核查。
-- **N15**：地下竞技场夹具 BattleTag 改为 `PlayerOne#1001` / `PlayerTwo#1002`；对抗审阅后补全 `GameAccountId` → `hi=1 lo=1001 / lo=1002`，构筑 Deck ID → `1000000001 / 1000000002`，竞技场 Draft Deck ID → `1000000003`（Arena.log / Decks.log / deck-slots.json 同改）。README.txt 写明映射。
-- **N16**：README 中英改为界面文案与卡牌名**联动切换**；写明 Ubuntu 常规门禁与 `windows-verify.yml`、2000 条活动集、恢复四文件、`verify-restore`、`test:e2e`。未做独立 `cardLocale`。
-- **N17**：相关源文件与既有走样文件 Prettier 收口；`format:check` 全绿。
-
-#### 2026-09-12 复核修正
-
-- **问题 1（N03 回归）**：侧车 `applyMemoryArenaDeck` 改为 `clearRedrafting: false`；重抽期仍整表替换（`replace` 默认 `!!run.redrafting`），清标志只由 Arena.log `finishContains` 负责。新增 `applyMemoryArenaDeck：地下重抽侧车帧不清除 redrafting，第二帧整表替换收敛到 30 且不含旧牌`。修前第一帧即把 `redrafting` 清成 `undefined`；修后通过。
-- **问题 2**：`ensureDeckStats` 失败写入 `deckStatsFailed`，同一 `matchesRevision` 不再自动重发；`deckRecordText` 用 `decklib.recordFailed`。新增 `N02：ensureDeckStats 失败有记忆，locale 含 decklib.recordFailed`。
-- **问题 3**：重建 N01–N17 问题表；写明 2026-09-12 审查稿未提交，本表为重建。
-- **问题 4**：ROADMAP 阶段 1 的 N12 拆成已做逻辑项 / 未做 preload·IPC·N03；REVIEW 中 N12 描述与此对齐。
-- **问题 5**：`clearAll` 成功后保留 `pending-matches.pre-clear-<ts>.json` 并列入 `lastClearBackups`；`runClearMatches` 透出 `copied`，`attachClearDiagnostics` 合并全部持久备份。新增 `N07：clearAll 成功后保留 pending-matches.pre-clear 并列入 lastClearBackups`、`attachClearDiagnostics：合并 result.backups 与 extra.backups`。
-- **问题 6**：加回 `P2-36：假侧车忽略 SIGTERM 时超时后 SIGKILL 能真正杀掉`（Windows skip）。`scripts/run-tests.mjs` 无「0 skip」守卫，未改。
-- **门禁（本机 Windows，2388b9b 当时）**：`npm test` **1514 tests / 1513 pass / 0 fail / 1 skip**；lint / baseline **0 error / 0 warn**；`format:check` 通过；`npm run build` 通过；`npm run test:e2e` 输出 `E2E_OK logic N01 N02 N05` 与 `E2E_OK electron --smoke`。
-
-#### 2026-09-12 对抗审阅 X-01–X-07
-
-对照 [09-HearthMate-2388b9b-对抗审阅-2026-09-12.md](09-HearthMate-2388b9b-对抗审阅-2026-09-12.md)。按功能域提交后合入 master。Windows 证据见 [review-evidence/2026-09-12-x/](review-evidence/2026-09-12-x/)。
-
-- **X-01（P1）**：`applyAuthoritativeCardIds` 的 `replace` 默认恢复为 `true`。合并只留给非重抽 `finishContains`。侧车恒整表替换（`clearRedrafting:false` 保留）。开局码加重抽守卫 `deckstringCoversDeck` + 持久字段 `redrafted`。repro：S1 deck=30 不含 A0；S2 deck=1 / picks=1。
-- **X-02 / N15**：夹具补全匿名化（见上）。
-- **X-03（P3）**：`deckStatsRev` 并入 `deckPanelStructureSlice`，统计回包后主卡组页对阵图重建。
-- **X-04（P2）**：`clear-matches` 成功后 `discardPendingMatchWrites`，重投 / 退出 spill 不再写回已清除记录。
-- **X-05（P3）**：`e2e-electron` / `sidecar-dev` / `start-electron.mjs` 剥离 `ELECTRON_RUN_AS_NODE`。本机两次 `test:e2e`（注入该变量 / 不注入）均为 `E2E_OK logic` + `E2E_OK electron --smoke`。
-- **X-06（P3）**：变更后 `reloadDeckLib({ force: true })`；判定在 `shared/deckLibReload`。
-- **X-07（P3）**：本机卡库核对 CAP_* = `ESCAPEFROM_VIOLET_HOLD`、END_* = `TIME_TRAVEL`，均在现行 `STANDARD_SETS`。`hs.cardSetsDegraded` 透出；标准 + 哨兵降级时显示 `builder.standardSetsStale`。
-- **工具链**：`.nvmrc` / `engines` / `packageManager` / `@types/node` 升至 26.8.1 / 11.19.0 / ^26.5.1。已知风险：Electron 43 主进程仍是内置 Node 24.18.1。
-- **门禁（合入后 master，本机 Windows，nvm 26.8.1）**：`npm test` **1533 / 1532 pass / 0 fail / 1 skip**；lint / baseline **0 error / 0 warn**；`format:check` 通过。
+- 设置页导航滚动高亮的 `rootMargin: -72px` 假定 sticky 页头高 72 px，页头高度变了要同步。
+- `syncDepDisabled` 必须早于 `renderSettings` 尾部对 `#btn-http-overlay-*` 的 disabled 赋值，否则 dep 规则会把按钮重新放开。
+- 搜索高亮改写 `.lbl` 的 `textContent`，切语言后 `applyI18n` 会覆盖，需重新输入触发。
+- `tokens.css` 在两份 CSS **之前**加载，让令牌生效的办法是删掉重复与冲突的声明，不是再写一层。
+- 源码锁类的扫描一律先断言**扫描面非空**（文件读到了、选择器块找得到、命中数 > 0）再断言内容——grep 型断言零匹配时会静默全绿。
 
 ---
 
-## 11. 复核记录（台账可信度说明）
+## 6. 不确定 / 待裁决
 
-| 项                       | 数                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 原始发现（10 份附录）    | 约 250 条                                                                                                                                                                                                                                                                                                                                       |
-| 剔除的误报               | 3 条：状态页指纹漏 `showSession`（`state.session` 本身随开关在对象与 null 间切换）；`DMF_516` 抽牌池 `{}`（现行卡文即整副牌库）；`diedAfterMyLastTurn` 注释矛盾（实现与注释一致）                                                                                                                                                               |
-| 部分误报（保留其余部分） | `clampAllPicks` 空操作（`rarityOf` 构造时已注入）；`playHp/playAtk` 收录未进场随从（解析器侧已限 `ZONE=PLAY`）；`get`/`getByAlias` 混用的 bug 面（完整卡库下不可触发）；token 索引「死键」（实测 85% 有效）；`guardPopLeave` 死代码（祖先链会投递 mouseleave）；rank 形状漂移的后果段（`medalFromRaw` 已归一）；嵌套 `node_modules` glob 不命中 |
-| 降级                     | 约 15 条（如 06-P1-1 损坏后覆盖有 `.corrupt` 备份→P2；分页 500→实际 200→P2；worker 冷启动实测 1.1 s 不构成循环→P2；站位搜索实测 48–75 ms→P3；重连快照需复合前提→P2）                                                                                                                                                                            |
-| 升级 / 新增 P1           | D-02、B-02、B-03、A-05、R-03、R-04、O-02                                                                                                                                                                                                                                                                                                        |
-| 证伪的既有文档说法       | 「buildState 无网络副作用」（M-12）；「types.d.ts 单源化完成」（R-01）；「渲染层删掉 ~40 个手工副本」（O-03 / R-14）；「安全审计：错误被吞罕见」（§3.2）；旧 ROADMAP D1 / D3 状态行；「计数器 28 项 / i18n 819 键 / lint 1168 warn / 测试 1067」等过时数字                                                                                      |
-| 已实测复现的条目         | 标 🔬 者，共约 45 条                                                                                                                                                                                                                                                                                                                            |
-| 2026-09-09 修复批次核实  | 主协调者逐分支审阅全部 diff（含对照任务单核对每条是否真做、抽查测试断言是否真实）、逐次合并解决冲突并复跑全量门禁；审阅中纠正的问题：B 组校验器双重解析把被拒异常洗掉、M / A 各写一份赛季摘要记忆化、O / R 各建一份 `tileLoader` 与 `errorText`、M / T 在 `buildState` 重复取 `gameVM`（均已在合并时去重）                                      |
-| 行号可靠性               | 附录 06 原有 8 处越界行号已按复核更正；其余附录抽核命中                                                                                                                                                                                                                                                                                         |
+这些不是「还没来得及做」，是**缺判据**：拿到数据或用户拍板之前不该动代码。
 
-外部证据来源（复核期间取得）：HearthstoneJSON 当前卡库（enUS + zhCN，35 807 张）用于卡文 / 类型 / 名称启发式命中面；暴雪战棋榜 `leaderboardsData?region=US&page=1` 实际响应用于 `accountid` 形状；`simulate-bgs-battle@1.1.737` 与 `reference-data@3.0.204` 源码用于引擎行为（伤害区间 p10/p90、`applyDamageCap=false` 不封顶、`heroPowers` 优先、`Race` 枚举一致、worker 冷启动耗时）。
+| #   | 事项                                                               | 缺什么                                                                                                                                                                                                                                                                                     |
+| --- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Q6  | 侧车是否继续在非选秀场景读 `m_draftDeck`                           | 真机跑一段时间的 `arenaDeckFrameStats` 数据（§4.1 第 11 条）                                                                                                                                                                                                                               |
+| Q8  | 战棋随从池份数表 T1–T7 = 15/15/13/11/9/7/5                         | 单一来源（Wiki），`reference-data` 无此常量可交叉。需真机核对（§4.5 第 8 条）                                                                                                                                                                                                              |
+| U7  | 悬浮层面板内「缩放」档是否放行（`INPANEL_SCALE = false`）          | 产品取舍。放行要同时把 `overlayScale` 加进悬浮层角色的 `set-setting` 白名单（现有用例明确断言它**不在**白名单内），属放宽权限面                                                                                                                                                            |
+| U8  | 留牌舞台的一组纵向魔数                                             | 真机截图（§4.2 第 13 条）。**仓库里没有任何可据以判断的材料，不要凭感觉改**                                                                                                                                                                                                                |
+| U9  | 「保存分享图即入剪贴板」是否是用户依赖的行为                       | 用户意见。Tauri 版做不到（§3.2），若确实依赖就得另想办法                                                                                                                                                                                                                                   |
+| R5  | `bgLastCombat` 在 Tauri 版的实际价值                               | 数据已按 TS 口径写入，但「复制盘面」的唯一站内消费者（手动模拟）不移植。若用户只往外部模拟器粘贴，现状够用；否则要重新审视裁决 R1                                                                                                                                                          |
+| A10 | 首启是否要先征得同意再开云统计 / 内存侧车、再改游戏的 `log.config` | 产品拍板。现状：`defaultSettings` 的 `cloudStatsEnabled` / `memoryReaderEnabled` 都是 `true`（`src/main/settings.ts:128`/`:141`），`ensureLogConfig` 在启动时就写。五步引导是**事后**告知（「已写入 · 重启炉石后生效」），不是事前确认。要么补首启开关，要么把「自动开启」写成一条正式裁决 |
+| A11 | 主播模式该不该延伸到导出（CSV / 回放）                             | 产品拍板。现状：CSV 导出**有意不脱敏**，理由写在 `mainIpcHandlers.ts:1056` 的注释里（「用户主动发起的本地数据导出 = 完整个人存档」），但界面没有任何提示。屏幕上打了码、导出的文件里却是真名，这个落差目前只有读代码的人知道                                                               |
+| R6  | 折日改 UTC 对跨时区用户的影响                                      | 真机在非 UTC 时区跑一遍，看「今日会话」「月度趋势」的分界是否符合预期（§3.2）                                                                                                                                                                                                              |
+
+---
+
+## 7. 历史审阅索引
+
+以下文档已于 2026-09-20 并入本文并删除。代码与测试注释里形如 `docs/12 §4.2`、`docs/11 B05`、`WP-D` 的引用
+指向并入前的原文，可用 `git log -- docs/` 找回。编号命名空间不再复用。
+
+| 原文件                                                                                   | 编号空间                                                   | 产出时间           | 现状                                                                                                                  |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `REVIEW.md`（旧台账的历史快照段）                                                        | L / T / C / B / M / D / A / R / O / E                      | 2026-09-09 ~ 09-10 | 全部销项；裁决 Q1–Q9 收进 ROADMAP §4                                                                                  |
+| `REVIEW.md` 顶部「2026-09-12 当前审查」                                                  | N01–N17                                                    | 2026-09-12         | 全部销项                                                                                                              |
+| `09-HearthMate-2388b9b-对抗审阅-2026-09-12.md` + `09-附件/`                              | X-01–X-07                                                  | 2026-09-12         | 全部销项                                                                                                              |
+| `10-UI改版实施记录-2026-09-13.md`                                                        | —（实施记录）                                              | 2026-09-13 ~ 09-15 | 存活的未完成项收进 §5                                                                                                 |
+| `review2.md`                                                                             | A01–A16                                                    | 2026-09-16         | A01（快照缺件，非仓库缺陷）与 A02–A09 销项；**A10 / A11 是没裁决过的产品项，收进 §6**；A12–A14 的后裔见 §2 的 E3 / F4 |
+| `review-2026-09-17.md`                                                                   | R01–R06                                                    | 2026-09-17         | 全部销项                                                                                                              |
+| `11-b2885b5-审阅-2026-09-19.md`                                                          | B01–B19                                                    | 2026-09-19         | 全部销项；B10 / B19 不采纳，理由收进 ROADMAP §4（U3 / R4）                                                            |
+| `12-全量代码审阅与Rust可行性-2026-09-19.md`                                              | L1–L11 / B1–B10 / D1–D12 / M1–M11 / U1–U10 / O1–O5 / Q1–Q9 | 2026-09-19         | 全部销项；§8 的 Rust 可行性结论收进 `rust/00-架构与阶段.md` 与 ROADMAP §4（R1–R3）                                    |
+| `remediation-12/00-工作包与约束.md`                                                      | WP-A ~ WP-H                                                | 2026-09-19         | 七包 + 收尾全部合并；存活项收进 §2 / §4                                                                               |
+| `remediation-12/01-侧车协议v2.md`                                                        | —（协议规格）                                              | 2026-09-19         | 未删，移到 [`侧车协议v2.md`](侧车协议v2.md)                                                                           |
+| `rust/02-波次2收口与真机复验清单.md` §3 / §4（其余章节留在 `rust/02-装配现状与出包.md`） | —                                                          | 2026-09-19         | 差异表收进 §3，真机清单收进 §4                                                                                        |
+| `review-evidence/`                                                                       | —（门禁快照 JSON / 日志）                                  | 2026-09-12         | 对应的问题已全部销项，证据随文档删除                                                                                  |
+
+docs 下现存文件：
+
+| 文件                                                     | 性质                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [`ROADMAP.md`](ROADMAP.md)                               | 滚动台账：现状、下一步、裁决                                            |
+| `REVIEW.md`（本文）                                      | 滚动台账：问题、差异、真机清单                                          |
+| [`侧车协议v2.md`](侧车协议v2.md)                         | 规格：内存侧车的 stdout 协议（`crates/hm-memory` 引用）                 |
+| [`rust/00-架构与阶段.md`](rust/00-架构与阶段.md)         | 规格：crate 划分、序列化契约、金标口径                                  |
+| [`rust/01-前端桥.md`](rust/01-前端桥.md)                 | 规格：`window.api` shim、`IPC_ARG_NAMES` 登记面、CSP                    |
+| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md) | 记录：装配现状、49 条命令状态、Windows 出包、用户升级说明               |
+| `ui-design/`                                             | 规格：设计规范、画板与原型（`tokens.test.ts` 会读 `tokens.css` 与画板） |

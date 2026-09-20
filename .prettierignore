@@ -15,11 +15,11 @@ package-lock.json
 # 等于一份「哪些文档可以不排版」的隐形特权名单，加文档就得改名单。改成只按目录划线：
 #   · docs/ui-design/ ——设计稿与原型是按画板手写 / 装配出来的排版产物，prettier 会把宽表格
 #     撑成等宽列、把原型 HTML 整个重排（实测 prototype.html 一次 38 482 行纯排版改动、
-#     tokens.css 4 992 行），真实修订会被淹掉；
-#   · docs/09-附件/ ——一次性 CommonJS 复现脚本，与 eslint.config.mjs 的 ignores 同口径。
-# 这两个目录之外的 docs 一律纳入 format:check（不再有单文件豁免）。
+#     tokens.css 4 992 行），真实修订会被淹掉。
+# 2026-09-20：docs/09-附件/ 随那一轮审阅文档一并删除，对应的豁免规则也删掉（死规则会被
+# toolchainConfig.test 的「目录级豁免必须真的存在」挡住）。
+# 这个目录之外的 docs 一律纳入 format:check（不再有单文件豁免）。
 docs/ui-design/
-docs/09-附件/
 # 金标产物（npm run dump-golden 生成）：canonical JSON 的字节形态本身就是跨语言对拍的契约，
 # prettier 一排版就全线失配；README.md 与 input.log 同理随生成器走。
 fixtures/golden/
