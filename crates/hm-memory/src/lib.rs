@@ -16,7 +16,7 @@
 //! Win32 调用只存在于 `proc` 与 `window` 的 `#[cfg(windows)]` 分支；非 Windows 有占位
 //! 实现，`cargo test` / `cargo build` 在开发机上可跑，侧车会稳定输出未附着帧。
 //!
-//! 协议规格见 `docs/remediation-12/01-侧车协议v2.md`，构建与真机复验清单见本目录 `README.md`。
+//! 协议规格见 `docs/侧车协议v2.md`，构建与真机复验清单见本目录 `README.md`。
 
 pub mod hs;
 pub mod mem;

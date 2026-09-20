@@ -300,6 +300,16 @@ pub async fn skin_export(
     }
 }
 
+/// 皮肤 JSON 体积上限，与 `shared/skin.ts` 的 `MAX_SKIN_JSON_BYTES` 同值。
+const SKIN_JSON_MAX_BYTES: u64 = 64 * 1024;
+
+/// TS `isSkinImportName`：`*.hmskin.json` / `*.json`（大小写不敏感）。
+fn is_skin_import_name(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".json"))
+}
+
 /// 通道 `skin-import`：读一个皮肤 JSON 文件。
 #[tauri::command]
 pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
@@ -316,12 +326,21 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
     let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
         return Ok(reply::canceled());
     };
+    // 扩展名闸（TS `isSkinImportName`）：对话框的 filter 只是默认项，用户照样能手打文件名
+    if !is_skin_import_name(&path) {
+        return Ok(reply::bad_data());
+    }
+    // 体积闸在**读之前**（TS 侧是 `fs.statSync(src).size > 64 * 1024`）：用户在对话框里
+    // 挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > SKIN_JSON_MAX_BYTES) {
+        return Ok(reply::bad_data());
+    }
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => return Ok(reply::err(&reply::caught_error(&e, "error"))),
     };
-    // 体积与形状先过设置键的同一道闸（≤64 KB、顶层对象）
-    if text.len() > 64 * 1024 {
+    // 形状仍要验：metadata 读不到时不拦，这里兜住（UTF-8 字节数与 len 同口径）
+    if text.len() as u64 > SKIN_JSON_MAX_BYTES {
         return Ok(reply::bad_data());
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
@@ -330,7 +349,24 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
     if !parsed.is_object() {
         return Ok(reply::bad_data());
     }
-    // TODO(后续)：shared/skin.validateSkin 的语义校验（颜色白名单 / 对比度兜底）后提交设置；
-    // 目前只做形状校验（合法 JSON 对象），语义不合法的皮肤会原样回给渲染层
+    // 语义校验（schemaVersion / 颜色白名单 / 对比度兜底）在渲染层的 `validateSkin` 做，
+    // 导入按钮拿到 json 之后立刻 `validateAdvanced(true)`；TS 主进程这条路径同样只验形状。
     Ok(json!({ "ok": true, "error": null, "json": text }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_skin_import_name;
+    use std::path::Path;
+
+    /// 对话框的 `add_filter` 只是默认筛选项，用户仍能手打任意文件名，扩展名闸不能省。
+    #[test]
+    fn skin_import_accepts_only_json_names() {
+        assert!(is_skin_import_name(Path::new("/tmp/a.json")));
+        assert!(is_skin_import_name(Path::new("/tmp/a.hmskin.json")));
+        assert!(is_skin_import_name(Path::new("/tmp/A.JSON")));
+        assert!(!is_skin_import_name(Path::new("/tmp/a.json.exe")));
+        assert!(!is_skin_import_name(Path::new("/tmp/a.txt")));
+        assert!(!is_skin_import_name(Path::new("/tmp")));
+    }
 }

@@ -57,10 +57,13 @@ fn filter_of(query: &Value) -> MatchFilter {
 }
 
 /// 主播模式的对手名替换文案（TS `streamerMaskLabels().opponent`）。
+///
+/// 键是 `mask.opponent`——`streamer.opponent` 在 `locales/` 里根本不存在，取它只会一路
+/// 回落到硬编码的「对手」，英文界面的战绩列表于是显示中文。
 fn mask_label(ctx: &AppContext) -> Option<String> {
     ctx.with(|c| {
         crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode"))
-            .then(|| c.i18n.t("streamer.opponent", "对手").to_string())
+            .then(|| c.i18n.t("mask.opponent", "对手").to_string())
     })
 }
 
@@ -696,6 +699,10 @@ async fn confirm_dialog(
 }
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
+///
+/// 二次确认只在渲染层的 `<dialog class="hm-modal">` 里做（UI 规范 §4.3）；这里再弹一个
+/// 原生框，用户点一次按钮要连着确认两遍，两遍的措辞还几乎一样。`restore-data` 不同——
+/// 它本来就要先开目录选择器，确认框是同一条原生流程的下一步。
 #[tauri::command]
 pub async fn clear_matches(
     app: AppHandle,
@@ -705,37 +712,14 @@ pub async fn clear_matches(
     if let Some(denied) = crate::ipc::deny(window.label(), "clear-matches") {
         return Ok(denied);
     }
-    let (title, message, confirm, cancel) = ctx.with(|c| {
-        (
-            c.i18n
-                .t("dialog.clearMatches.title", "清除战绩")
-                .to_string(),
-            c.i18n
-                .t(
-                    "dialog.clearMatches.message",
-                    "这会清空全部对局记录（清除前会自动备份一份）。",
-                )
-                .to_string(),
-            c.i18n
-                .t("dialog.clearMatches.confirm", "清除全部战绩")
-                .to_string(),
-            c.i18n.t("dialog.clearMatches.cancel", "取消").to_string(),
-        )
-    });
-    if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
-        return Ok(
-            serde_json::to_value(hm_data::matches::clear::ClearMatchesResult::canceled())
-                .unwrap_or(Value::Null),
-        );
-    }
     let stores = ctx.stores();
     let handle = app.clone();
     let out = tauri::async_runtime::spawn_blocking(move || stores.clear_matches())
         .await
         .unwrap_or_else(|_| {
-            let mut fail = hm_data::matches::clear::ClearMatchesResult::canceled();
-            fail.error = Some(hm_data::matches::clear::ClearMatchesError::Write);
-            fail
+            hm_data::matches::clear::ClearMatchesResult::failed(
+                hm_data::matches::clear::ClearMatchesError::Write,
+            )
         });
     if out.ok {
         crate::app::broadcast(&handle);

@@ -1,6 +1,9 @@
 /**
- * 「手动清除战绩」的纯逻辑（无 electron 依赖，可单测）：
- * 确认框选项、备份文件名、先备份后清空的顺序与结果形态。
+ * 「手动清除战绩」的纯逻辑（无 electron 依赖，可单测）：备份文件名、先备份后清空的顺序与结果形态。
+ *
+ * 二次确认只在渲染层做（设置页的 `<dialog class="hm-modal">`，UI 规范 §4.3 把
+ * confirm() / showMessageBox 统一换成了 modal）。主进程这边原本还留着一个原生对话框，
+ * 于是用户点一次按钮要连确认两遍，第二遍的措辞几乎和第一遍一样。
  *
  * 破坏性动作原则（REVIEW §3.1）：备份先于清空；备份失败即放弃，不碰 store；
  * 结果里带上备份路径，用户随时能把 matches.pre-clear-<ts>.json 改名回 matches.json 恢复。
@@ -9,43 +12,6 @@ import * as path from 'node:path';
 
 export const MATCHES_FILE_NAME = 'matches.json';
 const MATCHES_WAL_SUFFIX = '.wal';
-
-interface ClearMatchesDialogOpts {
-  type: 'warning';
-  buttons: string[];
-  defaultId: number;
-  cancelId: number;
-  title: string;
-  message: string;
-  detail: string;
-  noLink: true;
-}
-
-/** 二次确认框：默认焦点与 Esc 都落在「取消」（index 1），只有显式点第 0 个按钮才算确认 */
-export function clearMatchesDialogOpts(
-  t: (key: string, fallback: string) => string,
-): ClearMatchesDialogOpts {
-  return {
-    type: 'warning',
-    buttons: [
-      t('dialog.clearMatches.confirm', '清除全部战绩'),
-      t('dialog.clearMatches.cancel', '取消'),
-    ],
-    defaultId: 1,
-    cancelId: 1,
-    title: t('dialog.clearMatches.title', '清除战绩'),
-    message: t('dialog.clearMatches.message', '确定要清除全部本地战绩吗？'),
-    detail: t(
-      'dialog.clearMatches.detail',
-      '清除前会先把 matches.json 备份为 matches.pre-clear-<时间戳>.json；备份失败则不会清除。',
-    ),
-    noLink: true,
-  };
-}
-
-export function clearMatchesConfirmed(response: number, opts: { cancelId: number }): boolean {
-  return response === 0 && response !== opts.cancelId;
-}
 
 /** 备份文件名：matches.pre-clear-<ts>.json（WAL 同名加 .wal 后缀），与 matches.json 同目录 */
 export function clearMatchesBackupPaths(
@@ -97,7 +63,7 @@ type ClearMatchesResult =
   | {
       ok: false;
       cleared: 0;
-      error: 'cancel' | 'backup' | 'write' | 'flush';
+      error: 'backup' | 'write' | 'flush';
       backupPath?: string;
       backups?: string[];
       steps?: string[];
@@ -124,10 +90,6 @@ export function attachClearDiagnostics(
     ...(backups.length ? { backups } : {}),
     ...(extra.detail ? { detail: extra.detail } : {}),
   };
-}
-
-export function clearMatchesCanceled(): ClearMatchesResult {
-  return { ok: false, cleared: 0, error: 'cancel' };
 }
 
 function clearMatchesBackupFailed(): ClearMatchesResult {

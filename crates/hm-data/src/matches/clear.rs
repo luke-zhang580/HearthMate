@@ -32,8 +32,6 @@ const MATCHES_WAL_SUFFIX: &str = ".wal";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClearMatchesError {
-    /// 用户在二次确认里取消。
-    Cancel,
     /// 备份失败——**store 完全没被调用**，磁盘一字未动。
     Backup,
     /// 备份已在，但 `clear_all` 抛错。
@@ -68,7 +66,10 @@ pub struct ClearMatchesResult {
 }
 
 impl ClearMatchesResult {
-    fn failed(error: ClearMatchesError) -> Self {
+    /// 一个没有任何诊断信息的失败结果。调用方在 store 之外（比如线程池 join 失败）
+    /// 判定失败时用它；store 内部的失败都会再走 [`Self::with_diagnostics`] 补上步骤与备份路径。
+    #[must_use]
+    pub fn failed(error: ClearMatchesError) -> Self {
         Self {
             ok: false,
             cleared: 0,
@@ -78,12 +79,6 @@ impl ClearMatchesResult {
             steps: None,
             detail: None,
         }
-    }
-
-    /// 用户取消（TS `clearMatchesCanceled`）。
-    #[must_use]
-    pub fn canceled() -> Self {
-        Self::failed(ClearMatchesError::Cancel)
     }
 
     /// 把 store 事务步骤与全部备份路径附到结果上（TS `attachClearDiagnostics`，规格 N07）。
@@ -294,7 +289,7 @@ mod tests {
             },
             || {
                 called.set(true);
-                ClearMatchesResult::canceled()
+                ClearMatchesResult::failed(ClearMatchesError::Backup)
             },
         );
         assert_eq!(out.error, Some(ClearMatchesError::Flush));

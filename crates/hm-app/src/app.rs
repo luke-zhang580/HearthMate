@@ -37,6 +37,7 @@ use tauri::{AppHandle, Emitter as _, Manager as _};
 use crate::context::{AppContext, AppPaths, Ctx, I18n};
 use crate::settings::SettingsStore;
 use crate::state::Emit;
+use crate::stores::StoreLookups;
 
 /// 80 ms 去抖：有一拍在排队时后续 `broadcast()` 直接返回（TS `broadcastTimer` 的语义）。
 static BROADCAST_PENDING: AtomicBool = AtomicBool::new(false);
@@ -497,7 +498,19 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
     // 真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
     // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
     // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
-    let mut state = match serde_json::to_value(c.tracker.state_snapshot()) {
+    let mut snapshot = c.tracker.state_snapshot();
+    // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
+    attach_store_lookups(&mut snapshot, &data.lookups);
+    // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
+    if crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode")) {
+        let labels = crate::integrations::streamer::MaskLabels {
+            opponent: c.i18n.t("mask.opponent", "对手").to_string(),
+            opponent_n: Some(c.i18n.t("mask.opponentN", "对手 {n}").to_string()),
+            my_name: c.tracker.local_player_name(),
+        };
+        crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
+    }
+    let mut state = match serde_json::to_value(snapshot) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
@@ -523,6 +536,102 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
         Value::from(data.arena_revision),
     );
     state
+}
+
+/// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
+///
+/// 全部是纯查表，放在 `Ctx` 锁内执行；要查什么由快照自己决定（卡组码 / 对手名 /
+/// 发现候选 / 战棋英雄），所以只能等快照出来之后再叠，不能在 [`DataPlane::collect`] 里算完。
+fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLookups) {
+    // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，
+    // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套（TS `withDeckRecord`）。
+    if let Some(deck) = snapshot.deck.as_mut() {
+        if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
+            // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
+            let code_fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            let results: Vec<&str> = lk
+                .matches
+                .iter()
+                .filter(|m| m.shares_deck_list(code, code_fingerprint.as_deref()))
+                .map(|m| m.result.as_str())
+                .collect();
+            let wl = hm_data::matches::record::match_wl_of(&results);
+            // 门限跟 TS 一样用 total 而不是 decided：整套牌只打出过平局时仍然显示 0-0，
+            // 「没有这一行」与「打过但没分出胜负」是两回事
+            deck.record = (wl.total > 0).then_some(hm_core::types::DeckRecord {
+                w: wl.w,
+                l: wl.l,
+                rate: wl.rate as f64,
+            });
+        }
+    }
+
+    // `opp.history`：与这个对手的重逢战绩（精确 BattleTag，0-0 不填）
+    if let Some(name) = snapshot.opp.name.clone().filter(|n| !n.is_empty()) {
+        let mut wins = 0_i64;
+        let mut losses = 0_i64;
+        for m in &lk.matches {
+            if m.opp_name.as_deref() != Some(name.as_str()) {
+                continue;
+            }
+            match m.result.as_str() {
+                "WON" => wins += 1,
+                "LOST" => losses += 1,
+                _ => {}
+            }
+        }
+        snapshot.opp.history =
+            (wins > 0 || losses > 0).then_some(hm_core::types::OppHistoryVM { wins, losses });
+    }
+
+    // `discover.cards[].wr`：发现助手的抽到胜率。样本库与 `wrReliable === false` 在
+    // 预取时就已经被 `discover_wr_from_stats` 挡掉了，这里查到什么就是什么。
+    if let Some(discover) = snapshot.discover.as_mut() {
+        for card in &mut discover.cards {
+            if let Some((wr, n)) = lk.discover_wr_of(&card.card_id) {
+                card.wr = Some(wr);
+                card.wr_n = n.map(|v| v as i64);
+            }
+        }
+    }
+
+    // 战棋：云端英雄场均 / 前四 / 第一叠到已入场英雄与英雄选择候选上；官方榜 MMR 按名字查。
+    if let Some(bg) = snapshot.bg.as_mut() {
+        if !lk.bg_heroes.is_empty() {
+            for hero in &mut bg.heroes {
+                if let Some(st) = lk.bg_heroes.get(&hero.hero_card_id) {
+                    hero.avg_place = Some(st.avg_place);
+                    hero.cloud_n = Some(st.n.round() as i64);
+                    // 缺分布时不透出 0：渲染层按「有没有这个字段」隐藏，插值出「0%」更糟
+                    hero.top4_pct = st.top4.filter(|v| v.is_finite());
+                    hero.top1_pct = st.top1.filter(|v| v.is_finite());
+                }
+            }
+            // 决策发生在选之前，候选也要叠同一份（WP-D）
+            if let Some(picks) = bg.hero_picks.as_mut() {
+                for pick in picks {
+                    if let Some(st) = lk.bg_heroes.get(&pick.hero_card_id) {
+                        pick.avg_place = Some(st.avg_place);
+                        pick.cloud_n = Some(st.n.round() as i64);
+                        pick.top4_pct = st.top4.filter(|v| v.is_finite());
+                        pick.top1_pct = st.top1.filter(|v| v.is_finite());
+                    }
+                }
+            }
+        }
+        if !lk.leaderboard.is_empty() {
+            let names: Vec<Option<String>> = bg
+                .heroes
+                .iter()
+                .filter(|h| h.is_mine != Some(true))
+                .map(|h| h.player_name.clone())
+                .collect();
+            let mmr = hm_core::bg::leaderboard::lookup_opp_mmr(&lk.leaderboard, &names);
+            if !mmr.is_empty() {
+                bg.opp_mmr = Some(mmr);
+            }
+        }
+    }
 }
 
 /// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`build_state_map`]）。
@@ -563,6 +672,8 @@ pub struct DataPlane {
     pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
     pub store_issues: Vec<Value>,
+    /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
+    pub lookups: std::sync::Arc<StoreLookups>,
 }
 
 impl DataPlane {
@@ -602,6 +713,7 @@ impl DataPlane {
                 .iter()
                 .filter_map(|i| serde_json::to_value(i).ok())
                 .collect(),
+            lookups: stores.state_lookups(),
         }
     }
 }
@@ -1059,10 +1171,11 @@ pub fn shutdown(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_hs_vm, build_state_map, os_locale, DataPlane};
+    use super::{attach_store_lookups, build_hs_vm, build_state_map, os_locale, DataPlane};
     use crate::context::{Ctx, I18n, StubTracker};
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
+    use crate::stores::StoreLookups;
 
     fn ctx(dir: &std::path::Path) -> Ctx {
         Ctx {
@@ -1099,6 +1212,273 @@ mod tests {
             overlay_rects: Vec::new(),
             broadcaster: Broadcaster::new(),
         }
+    }
+
+    /* ───────── 数据面叠加（attach_store_lookups） ───────── */
+
+    fn lookups() -> StoreLookups {
+        use crate::stores::MatchLite;
+        // 指纹走与 `Stores::state_lookups()` 同一个函数，用例因此能覆盖「码不同但牌表相同」那条路
+        let row = |deck: Option<&str>, opp: Option<&str>, result: &str| MatchLite {
+            deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck),
+            deck_code: deck.map(str::to_owned),
+            opp_name: opp.map(str::to_owned),
+            result: result.to_string(),
+        };
+        StoreLookups {
+            matches: vec![
+                row(Some(DECK_A), Some("Foo#1234"), "WON"),
+                row(Some(DECK_A_SHARE), Some("Foo#1234"), "LOST"),
+                row(Some(DECK_A), Some("Bar#9"), "WON"),
+                row(Some(DECK_B), Some("Foo#1234"), "WON"),
+                row(None, None, "WON"),
+            ],
+            ..StoreLookups::default()
+        }
+    }
+
+    /// 一套真卡组（德鲁伊 + 三张牌）。
+    const DECK_A: &str = "AAECAa0GAewHAoYIicMCAA==";
+    /// 同一套牌的「分享卡组」整段文本。落库时 `deckCode` 可能是用户粘贴的这一整段，
+    /// 逐字比就漏了，`matchesShareDeckList` 先抽码再比牌表。
+    const DECK_A_SHARE: &str =
+        "### 我的卡组\n# 职业：德鲁伊\nAAECAa0GAewHAoYIicMCAA==\n# 1x 蓝腮战士";
+    /// 另一套牌（同英雄、牌表不同），不得混进上面那套的战绩。
+    const DECK_B: &str = "AAECAa0GAAGGCAA=";
+
+    #[test]
+    fn deck_record_counts_only_matches_sharing_the_card_list() {
+        let mut snap = hm_core::types::AppState {
+            deck: Some(hm_core::types::DeckVM {
+                code: Some(DECK_A.to_string()),
+                ..hm_core::types::DeckVM::default()
+            }),
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lookups());
+        let record = snap
+            .deck
+            .as_ref()
+            .and_then(|d| d.record.clone())
+            .expect("应有战绩");
+        assert_eq!(
+            (record.w, record.l),
+            (2, 1),
+            "同牌表三局（含一局存的是分享文本），另一套牌与无码的那局都不算"
+        );
+        assert!(
+            (record.rate - 67.0).abs() < 1e-9,
+            "胜率是 0–100 的整数百分比"
+        );
+    }
+
+    #[test]
+    fn deck_record_absent_without_code() {
+        let mut snap = hm_core::types::AppState {
+            deck: Some(hm_core::types::DeckVM::default()),
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lookups());
+        assert!(snap.deck.as_ref().and_then(|d| d.record.as_ref()).is_none());
+    }
+
+    #[test]
+    fn opp_history_needs_an_exact_battle_tag_and_a_decided_game() {
+        let mut snap = hm_core::types::AppState {
+            opp: hm_core::types::OppVM {
+                name: Some("Foo#1234".to_string()),
+                ..hm_core::types::OppVM::default()
+            },
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lookups());
+        let h = snap.opp.history.clone().expect("交手过三局");
+        assert_eq!((h.wins, h.losses), (2, 1));
+
+        // 没交手过的对手不填这一段（不是填 0-0）
+        let mut fresh = hm_core::types::AppState {
+            opp: hm_core::types::OppVM {
+                name: Some("Nobody#1".to_string()),
+                ..hm_core::types::OppVM::default()
+            },
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut fresh, &lookups());
+        assert!(fresh.opp.history.is_none());
+    }
+
+    #[test]
+    fn discover_wr_falls_back_to_the_normalized_card_id() {
+        let mut lk = lookups();
+        lk.discover_wr
+            .insert("EX1_001".to_string(), (57.5, Some(1200.0)));
+        let mut snap = hm_core::types::AppState {
+            discover: Some(hm_core::types::DiscoverVM {
+                cards: vec![
+                    hm_core::types::DiscoverCardVM {
+                        // CORE_ 前缀归一到本体后才查得到（`MetaStatsDb::get` 的同款回退）
+                        card_id: "CORE_EX1_001".to_string(),
+                        ..hm_core::types::DiscoverCardVM::default()
+                    },
+                    hm_core::types::DiscoverCardVM {
+                        card_id: "NO_SUCH_CARD".to_string(),
+                        ..hm_core::types::DiscoverCardVM::default()
+                    },
+                ],
+                ..hm_core::types::DiscoverVM::default()
+            }),
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lk);
+        let cards = &snap.discover.as_ref().expect("有发现面板").cards;
+        assert_eq!(cards[0].wr, Some(57.5));
+        assert_eq!(cards[0].wr_n, Some(1200));
+        assert!(cards[1].wr.is_none(), "查不到就不下伪分");
+    }
+
+    fn bg_with_two_heroes() -> hm_core::types::AppState {
+        let hero = |card: &str, mine: bool, player: Option<&str>| hm_core::types::BgHeroVM {
+            hero_card_id: card.to_string(),
+            is_mine: mine.then_some(true),
+            player_name: player.map(str::to_owned),
+            ..hm_core::types::BgHeroVM::default()
+        };
+        hm_core::types::AppState {
+            bg: Some(hm_core::types::BgVM {
+                heroes: vec![
+                    hero("HERO_MINE", true, Some("Me#1")),
+                    hero("HERO_OPP", false, Some("Rival#7")),
+                ],
+                hero_picks: Some(vec![hm_core::types::BgHeroPickVM {
+                    hero_card_id: "HERO_OPP".to_string(),
+                    ..hm_core::types::BgHeroPickVM::default()
+                }]),
+                ..hm_core::types::BgVM::default()
+            }),
+            ..hm_core::types::AppState::default()
+        }
+    }
+
+    #[test]
+    fn bg_cloud_stats_land_on_both_seated_heroes_and_pick_candidates() {
+        let mut lk = lookups();
+        lk.bg_heroes.insert(
+            "HERO_OPP".to_string(),
+            hm_data::cloud::parse::BgHeroCloudStat {
+                avg_place: 4.2,
+                n: 1234.0,
+                top4: Some(52.5),
+                top1: None,
+            },
+        );
+        let mut snap = bg_with_two_heroes();
+        attach_store_lookups(&mut snap, &lk);
+        let bg = snap.bg.as_ref().expect("战棋面板");
+        assert_eq!(bg.heroes[1].avg_place, Some(4.2));
+        assert_eq!(bg.heroes[1].cloud_n, Some(1234));
+        assert_eq!(bg.heroes[1].top4_pct, Some(52.5));
+        assert!(bg.heroes[1].top1_pct.is_none(), "缺分布时不透出 0");
+        assert!(bg.heroes[0].avg_place.is_none(), "榜上没有的英雄不动");
+        // 决策发生在选之前：候选也要带同一份场均
+        let picks = bg.hero_picks.as_ref().expect("候选");
+        assert_eq!(picks[0].avg_place, Some(4.2));
+    }
+
+    #[test]
+    fn bg_opp_mmr_matches_opponent_names_only() {
+        let mut lk = lookups();
+        lk.leaderboard = vec![
+            hm_core::bg::leaderboard::BgLeaderboardRow {
+                name: "Rival".to_string(),
+                rating: 12_345,
+                rank: Some(3),
+            },
+            hm_core::bg::leaderboard::BgLeaderboardRow {
+                name: "Me".to_string(),
+                rating: 1,
+                rank: Some(9),
+            },
+        ];
+        let mut snap = bg_with_two_heroes();
+        attach_store_lookups(&mut snap, &lk);
+        let mmr = snap
+            .bg
+            .as_ref()
+            .and_then(|b| b.opp_mmr.clone())
+            .expect("应查到对手 MMR");
+        assert_eq!(mmr.len(), 1, "我自己那一格不查榜");
+        assert_eq!(mmr[0].rating, 12_345);
+    }
+
+    /// 出口脱敏此前定义了但没接线：主播模式下对手名 / 战网名 / MMR 照样进广播帧。
+    #[test]
+    fn streamer_mode_masks_the_broadcast_frame() {
+        #[derive(Debug)]
+        struct SeatedTracker;
+        impl crate::context::TrackerLike for SeatedTracker {
+            fn state_snapshot(&mut self) -> hm_core::types::AppState {
+                let base = bg_with_two_heroes();
+                hm_core::types::AppState {
+                    opp: hm_core::types::OppVM {
+                        name: Some("Rival#7".to_string()),
+                        ..base.opp
+                    },
+                    ..base
+                }
+            }
+            fn scene(&self) -> Option<String> {
+                None
+            }
+            fn in_game(&self) -> bool {
+                true
+            }
+            fn deck_code(&self) -> Option<String> {
+                None
+            }
+            fn local_player_name(&self) -> Option<String> {
+                Some("Me#1".to_string())
+            }
+            fn import_deck(&mut self, _t: &str) -> Option<String> {
+                None
+            }
+            fn import_opponent_deck(&mut self, _t: &str) -> Option<String> {
+                None
+            }
+            fn clear_manual_deck(&mut self) {}
+            fn clear_opponent_deck(&mut self) {}
+            fn toggle_secret(&mut self, _c: &str) {}
+        }
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        c.tracker = Box::new(SeatedTracker);
+        let mut lk = lookups();
+        lk.leaderboard = vec![hm_core::bg::leaderboard::BgLeaderboardRow {
+            name: "Rival".to_string(),
+            rating: 12_345,
+            rank: Some(3),
+        }];
+        let data = DataPlane {
+            lookups: std::sync::Arc::new(lk),
+            ..DataPlane::default()
+        };
+
+        // 关闭时原样下发
+        let plain = build_state_map(&mut c, 1, &data);
+        assert_eq!(plain["opp"]["name"], serde_json::json!("Rival#7"));
+        assert!(plain["bg"]["oppMmr"].is_array());
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("streamerMode".to_string(), serde_json::json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let masked = build_state_map(&mut c, 2, &data);
+        assert_eq!(masked["opp"]["name"], serde_json::json!("对手"));
+        assert!(masked["bg"]["oppMmr"].is_null(), "官方榜 MMR 整体剥掉");
+        let heroes = masked["bg"]["heroes"].as_array().expect("英雄");
+        assert!(
+            heroes.iter().all(|h| h.get("playerName").is_none()),
+            "战网名剥掉"
+        );
     }
 
     #[test]

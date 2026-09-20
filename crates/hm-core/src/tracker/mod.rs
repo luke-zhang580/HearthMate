@@ -1084,7 +1084,15 @@ impl Tracker {
                 }
                 _ => None,
             };
-            let record = self.build_match_record(result, *turns, end_ts, duration_sec);
+            let mut record = self.build_match_record(result, *turns, end_ts, duration_sec);
+            // 上一场战斗的盘面要在落库这一刻取：`bgVM()` 是 `&mut self`（BgOps 带缓存），
+            // 而 `build_match_record` 是 `&self`，所以这一段留在调用点（TS 在同一函数里）
+            if self.bg.bg_mode {
+                record.bg_last_combat = self
+                    .bg_vm()
+                    .as_ref()
+                    .and_then(crate::bg::view::snapshot_bg_board_export);
+            }
             let catchup = self.catchup;
             (self.on_match)(record, catchup);
             self.match_recorded = true;

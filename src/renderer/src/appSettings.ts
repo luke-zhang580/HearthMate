@@ -299,7 +299,6 @@ function clearMatchesResultText(res: {
       ? fmt('settings.clearMatches.ok', { n: String(res.cleared), path: res.backupPath })
       : fmt('settings.clearMatches.okNoBackup', { n: String(res.cleared) });
   }
-  if (res.error === 'cancel') return t('settings.clearMatches.cancel');
   if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
   if (res.error === 'flush') return t('settings.clearMatches.flushFailed');
   const base = res.backupPath
@@ -312,11 +311,12 @@ function clearMatchesResultText(res: {
   })}`;
 }
 
-/** 点「清除全部战绩」：禁用按钮 → 等主进程确认框与清除结果 → 回写提示 */
+/** 点「清除全部战绩」：modal 二次确认 → 禁用按钮 → 等主进程清除结果 → 回写提示 */
 async function runClearMatches(): Promise<void> {
   const btn = ui.$('#btn-clear-matches') as HTMLButtonElement;
   const msg = ui.$('#clear-matches-msg');
-  // 破坏性动作：.btn.danger + modal 二次确认（§4.3）
+  // 破坏性动作：.btn.danger + modal 二次确认（§4.3）。主进程不再另弹原生确认框，
+  // 这里是唯一的一道确认；正文写清备份与回滚口径。
   if (!(await confirmByKey('clearMatches', true))) return;
   try {
     const res = await withButtonLoading(btn, () => ui.api.clearMatches());
@@ -325,8 +325,9 @@ async function runClearMatches(): Promise<void> {
       msg.className = res.ok ? 'hint ok' : 'hint';
       msg.textContent = text;
     }
+    // 确认在上面的 modal 里做完了，主进程不再回 'cancel'：走到这里就是真失败
     if (res.ok) toastOk(text);
-    else if (res.error !== 'cancel') notifyErr(text, btn);
+    else notifyErr(text, btn);
   } catch (err) {
     console.warn('[settings] clear matches failed', err);
     if (msg) {
@@ -398,7 +399,7 @@ export function bindSettingsEvents(): void {
     }
   });
 
-  // 手动清除战绩（M-01）：二次确认在主进程弹原生对话框；结果文案含备份路径
+  // 手动清除战绩（M-01）：二次确认在上面的 modal 里；结果文案含备份路径
   ui.$('#btn-clear-matches').addEventListener('click', () => void runClearMatches());
 
   onAsync(ui.$('#btn-reset-overlay'), 'click', async () => {

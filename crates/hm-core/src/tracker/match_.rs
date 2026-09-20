@@ -335,7 +335,8 @@ impl Tracker {
                     rec.result = if place <= 4 { "WON" } else { "LOST" }.to_string();
                 }
             }
-            // `bgLastCombat` 由 `snapshotBgBoardExport(bgVM())` 组装 —— 属 W1-bg，本波留空。
+            // `bgLastCombat` 由落库点接（`bg::view::snapshot_bg_board_export`）——它要 `bgVM()`，
+            // 而 `bgVM()` 是 `&mut self`，这个函数拿的是 `&self`。
         }
         rec
     }

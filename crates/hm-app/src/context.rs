@@ -60,6 +60,10 @@ pub trait TrackerLike: std::fmt::Debug + Send {
     fn in_game(&self) -> bool;
     /// 当前卡组码（热键「下一套」要用）。
     fn deck_code(&self) -> Option<String>;
+    /// 本地玩家 BattleTag（主播模式脱敏时要保住「我」自己那一格）。
+    fn local_player_name(&self) -> Option<String> {
+        None
+    }
     /// 手动导入卡组；返回错误串（`None` = 成功），与 TS `importDeck` 同形。
     fn import_deck(&mut self, text: &str) -> Option<String>;
     /// 手动导入对手卡组。

@@ -65,7 +65,7 @@ stdin 收到 `exit` 或 EOF 即退出——主进程崩溃时不会留下孤儿�
 
 ## 与 Node 端的协议
 
-完整规格见 `docs/remediation-12/01-侧车协议v2.md`。要点：
+完整规格见 `docs/侧车协议v2.md`。要点：
 
 - 首行握手：`{"ok":true,"hello":true,"sidecarVersion":…,"offsetsSchema":"unity2019-22/v2",
 "capabilities":[…,"hsWindow"],"impl":"rust","offsetsSource":"embedded|file:<path>"}`。

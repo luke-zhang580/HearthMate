@@ -161,7 +161,7 @@ contract! {
     pub struct DeckRecord {
         pub w: i64,
         pub l: i64,
-        /// 胜率 0–1（TS 侧是比值，不是计数）
+        /// 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
         pub rate: f64,
     }
 }

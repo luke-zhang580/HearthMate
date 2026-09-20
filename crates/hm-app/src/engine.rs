@@ -927,6 +927,9 @@ impl crate::context::TrackerLike for Engine {
     fn as_engine_mut(&mut self) -> Option<&mut Engine> {
         Some(self)
     }
+    fn local_player_name(&self) -> Option<String> {
+        self.tracker.local_player_name().map(str::to_owned)
+    }
     fn scene(&self) -> Option<String> {
         self.tracker.scene.clone()
     }

@@ -453,9 +453,16 @@ test('mainIpcHandlers：首启清洗标记已整体删除；手动清除走备�
   );
   assert.doesNotMatch(src, /history-wiped|HistoryWiped/);
   assert.doesNotMatch(boot, /history-wiped|clearAll\(\)|clearCompletedRuns/);
+  // 确认框只剩渲染层的 modal 一道（UI 规范 §4.3），主进程这条路径直接冲刷 → 备份 → 清空
   assert.match(
     src,
-    /handleIpc\('clear-matches'[\s\S]*?showMessageBox[\s\S]*?runClearMatchesAfterFlush[\s\S]*?runClearMatches/,
+    /handleIpc\('clear-matches'[\s\S]*?runClearMatchesAfterFlush[\s\S]*?runClearMatches/,
+  );
+  const clearBody = src.slice(src.indexOf("handleIpc('clear-matches'"));
+  assert.doesNotMatch(
+    clearBody.slice(0, clearBody.indexOf("handleIpc('", 10)),
+    /showMessageBox/,
+    'clear-matches 不得再弹原生确认框：渲染层已经确认过一遍了',
   );
   assert.match(src, /handleIpc\('deck-lib-update'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);
   assert.match(src, /handleIpc\('deck-lib-delete'[\s\S]*?ipcErr\(ipcCaughtError\(err\)\)/);

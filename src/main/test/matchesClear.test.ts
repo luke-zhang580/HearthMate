@@ -8,8 +8,6 @@ import {
   attachClearDiagnostics,
   backupMatchesBeforeClear,
   clearMatchesBackupPaths,
-  clearMatchesConfirmed,
-  clearMatchesDialogOpts,
   runClearMatches,
   runClearMatchesAfterFlush,
 } from '../matchesClear';
@@ -24,19 +22,6 @@ function tmp(t: { after(fn: () => void): void }): string {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-
-test('clearMatchesDialogOpts：默认焦点与 Esc 都是取消，只有第 0 个按钮算确认', () => {
-  const opts = clearMatchesDialogOpts((k, f) => `${k}|${f}`);
-  assert.equal(opts.type, 'warning');
-  assert.equal(opts.buttons.length, 2);
-  assert.equal(opts.defaultId, 1);
-  assert.equal(opts.cancelId, 1);
-  assert.match(opts.buttons[0]!, /dialog\.clearMatches\.confirm/);
-  assert.match(opts.detail, /pre-clear/);
-  assert.equal(clearMatchesConfirmed(0, opts), true);
-  assert.equal(clearMatchesConfirmed(1, opts), false);
-  assert.equal(clearMatchesConfirmed(-1, opts), false);
-});
 
 test('clearMatchesBackupPaths：与 matches.json 同目录，WAL 同名加 .wal', () => {
   const p = clearMatchesBackupPaths(path.join('U', 'matches.json'), 1700000000000);

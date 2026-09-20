@@ -339,6 +339,76 @@ struct StateMemo {
     cloud: Memo,
     cards_db: Memo,
     arena_runs: Memo,
+    /// [`StoreLookups`] 的类型化缓存（`Memo` 只存 `Value`，这里存的是结构体）
+    lookups: Option<(String, Arc<StoreLookups>)>,
+}
+
+/* ─────────────────── 锁外查表面（build_state_map 用） ─────────────────── */
+
+/// 战绩行在「卡组战绩 / 重逢战绩」上只用到这几列。
+#[derive(Debug, Clone)]
+pub struct MatchLite {
+    /// 落库时的卡组码；`matchesShareDeckList` 按牌表比，不是按码逐字比
+    pub deck_code: Option<String>,
+    /// `deck_code` 的牌表指纹，**在这里算一次**。
+    ///
+    /// 直接在每帧里调 `matches_share_deck_list` 的话，活动集每一行都要 base64 解码 +
+    /// 序列化两遍（`deck_list_fingerprint` 对两侧各跑一次），2000 条实测 ~22 ms/帧（release），
+    /// 而这段跑在 `Ctx` 互斥锁内。TS 侧 `withDeckRecord` 按 `(卡组码, matchesRevision)`
+    /// 记忆化，整个扫描只在换卡组或新落库时跑一次——这里用同样的口径：指纹随版本号算一次，
+    /// 帧里只剩字符串比较。
+    pub deck_fingerprint: Option<String>,
+    pub opp_name: Option<String>,
+    pub result: String,
+}
+
+impl MatchLite {
+    /// 与当前卡组是否同牌表。语义逐条对齐 `matches_share_deck_list`：
+    /// 两边都非空 → 先逐字比码，再比指纹，且**本行指纹必须存在**（解不开的码不算命中）。
+    #[must_use]
+    pub fn shares_deck_list(&self, code: &str, code_fingerprint: Option<&str>) -> bool {
+        let Some(mine) = self.deck_code.as_deref().filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        if code.is_empty() {
+            return false;
+        }
+        if mine == code {
+            return true;
+        }
+        self.deck_fingerprint.is_some() && self.deck_fingerprint.as_deref() == code_fingerprint
+    }
+}
+
+/// `Ctx` 锁**外**取好的查表面：锁内的 [`crate::app::build_state_map`] 只做纯查表。
+///
+/// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
+/// 都出自 `Engine::state_snapshot`，而存储调用会读写磁盘，不能进 `Ctx` 锁。于是按版本号
+/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），锁内只按键查。
+#[derive(Debug, Default)]
+pub struct StoreLookups {
+    /// 活动集战绩（`MatchStore::list` 的极简投影）
+    pub matches: Vec<MatchLite>,
+    /// 发现助手抽到胜率：键与 `MetaStatsDb` 内部的 `cards` 同键，查询侧复现它的归一化回退
+    pub discover_wr: IndexMap<String, (f64, Option<f64>)>,
+    /// 云端战棋英雄场均 / 前四 / 第一
+    pub bg_heroes: IndexMap<String, BgHeroCloudStat>,
+    /// 官方战棋榜（对手 MMR）
+    pub leaderboard: Vec<hm_core::bg::leaderboard::BgLeaderboardRow>,
+}
+
+impl StoreLookups {
+    /// `MetaStatsDb::get` 的同款归一化回退：先按归一 id 查，再按原样查。
+    #[must_use]
+    pub fn discover_wr_of(&self, card_id: &str) -> Option<(f64, Option<f64>)> {
+        if card_id.is_empty() {
+            return None;
+        }
+        self.discover_wr
+            .get(hm_data::archetypes::normalize_card_id(card_id))
+            .or_else(|| self.discover_wr.get(card_id))
+            .copied()
+    }
 }
 
 /* ───────────────────────────── 版本号 ───────────────────────────── */
@@ -1255,6 +1325,71 @@ impl Stores {
     }
 
     /* ─────────────────── 状态分片 ─────────────────── */
+
+    /// 锁外取一份 [`StoreLookups`]（按四个版本号记忆化，未变则复用同一个 `Arc`）。
+    #[must_use]
+    pub fn state_lookups(&self) -> Arc<StoreLookups> {
+        let leaderboard_stamp = read_or_recover(&self.cloud_state).leaderboard_fetched_at;
+        let key = format!(
+            "{}|{}|{}|{leaderboard_stamp}",
+            self.matches_revision(),
+            self.meta_revision(),
+            self.revisions.cloud_generation.load(Ordering::Relaxed),
+        );
+        {
+            let memo = lock_or_recover(&self.memo);
+            if let Some((cached, value)) = memo.lookups.as_ref() {
+                if cached == &key {
+                    return Arc::clone(value);
+                }
+            }
+        }
+        let matches = self.with_matches(|m| {
+            m.list()
+                .into_iter()
+                .map(|r| MatchLite {
+                    deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(
+                        r.deck_code.as_deref(),
+                    ),
+                    deck_code: r.deck_code,
+                    opp_name: r.opp_name,
+                    result: r.result,
+                })
+                .collect::<Vec<_>>()
+        });
+        let discover_wr = self.with_meta(|meta| {
+            let sample = meta.is_sample();
+            meta.entries()
+                .filter_map(|(id, st)| {
+                    hm_data::meta::discover_wr_from_stats(Some(st), sample)
+                        .map(|(wr, n)| (id.clone(), (wr, n)))
+                })
+                .collect::<IndexMap<_, _>>()
+        });
+        let (bg_heroes, leaderboard) = {
+            let state = read_or_recover(&self.cloud_state);
+            (
+                state.bg_heroes.clone().unwrap_or_default(),
+                state
+                    .leaderboard_rows
+                    .iter()
+                    .map(|r| hm_core::bg::leaderboard::BgLeaderboardRow {
+                        name: r.name.clone(),
+                        rating: r.rating,
+                        rank: r.rank,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let out = Arc::new(StoreLookups {
+            matches,
+            discover_wr,
+            bg_heroes,
+            leaderboard,
+        });
+        lock_or_recover(&self.memo).lookups = Some((key, Arc::clone(&out)));
+        out
+    }
 
     /// `AppState.cardsDb`。
     #[must_use]
@@ -2361,14 +2496,17 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
 pub fn sync_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let settings = settings_snapshot(app);
-    stores
-        .revisions
-        .cloud_generation
-        .fetch_add(1, Ordering::Relaxed);
     {
         let mut state = write_or_recover(&stores.cloud_state);
         state.reset();
     }
+    // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
+    // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
+    // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
+    stores
+        .revisions
+        .cloud_generation
+        .fetch_add(1, Ordering::Relaxed);
     let slice = settings.cloud_slice();
     stores.with_cloud(|c| {
         c.enabled = settings.cloud_stats_enabled;
@@ -2858,6 +2996,50 @@ mod tests {
         assert_eq!(s.cloud_shard(false), s.cloud_shard(false));
         // 云关闭且没有原型过期信息时整块缺省
         assert!(s.cloud_shard(false).is_null() || s.cloud_shard(false).is_object());
+    }
+
+    /// `MatchLite::shares_deck_list` 是 `matches_share_deck_list` 的「指纹预算好」版本，
+    /// 两者在同一组输入上必须给同一答案——否则把指纹搬到锁外就改了口径。
+    #[test]
+    fn shares_deck_list_matches_the_core_predicate() {
+        use hm_core::deckstring::{deck_list_fingerprint, matches_share_deck_list};
+
+        const A: &str = "AAECAa0GAewHAoYIicMCAA==";
+        const A_SHARE: &str =
+            "### 我的卡组\n# 职业：德鲁伊\nAAECAa0GAewHAoYIicMCAA==\n# 1x 蓝腮战士";
+        const B: &str = "AAECAa0GAAGGCAA=";
+        // 解不开的码：`deck_list_fingerprint` 返回 None，只剩逐字相等那一条路
+        const JUNK: &str = "not-a-deck-code";
+
+        let row = |code: Option<&str>| super::MatchLite {
+            deck_fingerprint: deck_list_fingerprint(code),
+            deck_code: code.map(str::to_owned),
+            opp_name: None,
+            result: "WON".to_string(),
+        };
+        let cases: [(Option<&str>, &str); 8] = [
+            (Some(A), A),       // 逐字相等
+            (Some(A_SHARE), A), // 码不同、牌表相同（分享文本）
+            (Some(A), A_SHARE), // 反向
+            (Some(B), A),       // 另一套牌
+            (None, A),          // 旧记录没有卡组码
+            (Some(""), A),      // 空码
+            (Some(JUNK), JUNK), // 两边都解不开，但逐字相等
+            (Some(JUNK), A),    // 解不开且不相等
+        ];
+        for (stored, current) in cases {
+            let expected = matches_share_deck_list(stored, Some(current));
+            let actual = row(stored)
+                .shares_deck_list(current, deck_list_fingerprint(Some(current)).as_deref());
+            assert_eq!(actual, expected, "stored={stored:?} current={current}");
+        }
+        // 自证扫描面：这组输入里真假两种答案都出现过，不是「全 false 也全过」
+        assert!(cases
+            .iter()
+            .any(|(stored, current)| matches_share_deck_list(*stored, Some(current))));
+        assert!(cases
+            .iter()
+            .any(|(stored, current)| !matches_share_deck_list(*stored, Some(current))));
     }
 
     #[test]

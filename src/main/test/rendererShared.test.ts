@@ -481,6 +481,7 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
   const report = JSON.parse(out) as {
     zero: { file: string; name: string }[];
     testOnly: { file: string; name: string }[];
+    skipDirs: string[];
   };
   const dead = [...report.zero, ...report.testOnly]
     .filter((e) => e.file === 'src/shared/overlay.ts')
@@ -490,6 +491,18 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
     [],
     `shared/overlay.ts 有无生产消费者的导出：${dead.join(', ')}（要么让渲染层 import，要么删掉）`,
   );
+  // 扫描面必须与 eslint / prettier 一致：src/shared/generated 是 cargo 生成、不入版本库的
+  // 契约对照件，算进来会让这份报告「跑没跑过 cargo」两个数（实测 58 vs 220）。
+  // 只断言报告里没有它是不够的——那个目录在没跑过 cargo 的机器上压根不存在，断言会空转；
+  // 所以直接断言脚本的排除清单本身。
+  assert.ok(
+    report.skipDirs.includes('src/shared/generated'),
+    `unused-exports 的排除清单漏了生成物目录：${report.skipDirs.join(', ')}`,
+  );
+  const generated = [...report.zero, ...report.testOnly].filter((e) =>
+    e.file.startsWith('src/shared/generated/'),
+  );
+  assert.deepEqual(generated, [], 'unused-exports 不该扫 src/shared/generated');
 });
 
 test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {

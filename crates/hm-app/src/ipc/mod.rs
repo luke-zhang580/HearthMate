@@ -789,6 +789,64 @@ mod tests {
     /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
     /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
     /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
+    /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里。
+    ///
+    /// 取不到时 `t()` 回落到硬编码的中文 fallback，**不报错**——于是英文界面上冒出中文，
+    /// 而且只有把界面切到英文才看得见。`mask.opponent` 一度被写成 `streamer.opponent`
+    /// （仓库里没有这个键），战绩列表的对手名在英文下就是「对手」。
+    #[test]
+    fn i18n_keys_exist_in_locales() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dict: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            &std::fs::read_to_string(root.join("locales/zh-CN.json")).expect("读 zh-CN.json"),
+        )
+        .expect("解析 zh-CN.json");
+        let mut keys: Vec<(String, String)> = Vec::new();
+        let mut stack = vec![root.join("crates/hm-app/src")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("读目录").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("读源码");
+                // 形如 `i18n.t("dialog.restore.title", "恢复备份")`，允许中间换行缩进
+                let mut rest = text.as_str();
+                while let Some(at) = rest.find(".t(") {
+                    rest = &rest[at + 3..];
+                    let head = rest.trim_start();
+                    let Some(body) = head.strip_prefix('"') else {
+                        continue;
+                    };
+                    let Some(end) = body.find('"') else { continue };
+                    let key = &body[..end];
+                    if key.contains('.') && !key.contains(' ') {
+                        keys.push((key.to_string(), path.display().to_string()));
+                    }
+                }
+            }
+        }
+        assert!(
+            keys.len() >= 5,
+            "只扫到 {} 个 i18n 键，扫描面不作数",
+            keys.len()
+        );
+        let missing: Vec<String> = keys
+            .iter()
+            .filter(|(k, _)| !dict.contains_key(k.as_str()))
+            .map(|(k, f)| format!("{k}（{f}）"))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "locales 里没有这些键：{}",
+            missing.join("、")
+        );
+    }
+
     #[test]
     fn arg_names_match_frontend_shim() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -26,7 +26,7 @@ const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1372;
+export const EXPECTED_I18N_KEYS = 1364;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -170,6 +170,22 @@ test('zh-CN 与 en-US 键集合完全一致，且总数等于期望常量', () =
       .map(([k]) => k);
     assert.deepEqual(bad, [], `${lang} 有空值键：${bad.join(', ')}`);
   }
+});
+
+test('破坏性动作只确认一遍：清除战绩没有原生对话框的文案键', () => {
+  // 「清除全部战绩」原先确认两遍——渲染层 modal 一遍、主进程 dialog.showMessageBox 一遍，
+  // 两段措辞还几乎相同。确认现在只在 modal 里做（UI 规范 §4.3），原生框那组键随之删除；
+  // 键一旦回来，就说明某一侧又加回了第二道确认框。两个壳读的是同一份 locales，这条对
+  // Electron 与 Tauri 同时生效。
+  for (const lang of ['zh-CN', 'en-US'] as const) {
+    const dict = locale(lang);
+    const revived = Object.keys(dict).filter((k) => k.startsWith('dialog.clearMatches.'));
+    assert.deepEqual(revived, [], `${lang} 又出现了原生确认框的文案键`);
+    assert.ok(dict['modal.clearMatches.body'], `${lang} 缺 modal.clearMatches.body`);
+  }
+  // 备份与回滚口径从原生框的 detail 搬进了 modal 正文，不能只剩一句「将删除全部对局记录」
+  assert.match(locale('zh-CN')['modal.clearMatches.body']!, /备份|回滚/);
+  assert.match(locale('en-US')['modal.clearMatches.body']!, /back(ed)? up|rolls back/i);
 });
 
 test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）', () => {

@@ -51,9 +51,6 @@ import { arenaRunsInSeason } from '../shared/arena.js';
 import {
   afterMatchesCleared,
   attachClearDiagnostics,
-  clearMatchesCanceled,
-  clearMatchesConfirmed,
-  clearMatchesDialogOpts,
   runClearMatches,
   runClearMatchesAfterFlush,
 } from './matchesClear';
@@ -1281,16 +1278,14 @@ function registerExportIpc(host: MainIpcHost): void {
 
   /**
    * 手动清除全部战绩（M-01 / Q1a，替代已删除的首启一次性清洗）：
-   * 主进程二次确认 → 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
+   * 冲刷待落盘战绩 → 备份 matches.json + WAL 为 matches.pre-clear-<ts>.json
    * → 备份失败即放弃 → clearAll（同时备份并清空 pending-matches.json）
    * → 丢弃 Tracker 内存挂起队列（X-04，否则重投 / 退出 spill 会把旧记录写回）
    * → 抬 matchesRevision / arenaRevision 并广播。
    * 竞技场轮次不在本功能内（需要时另加独立按钮，同样先备份）。
    */
-  handleIpc('clear-matches', async () => {
-    const opts = clearMatchesDialogOpts((key, fallback) => host.ctx.i18n.t(key, fallback));
-    const res = await showMessageBoxOnMain(opts);
-    if (!clearMatchesConfirmed(res.response, opts)) return clearMatchesCanceled();
+  handleIpc('clear-matches', () => {
+    // 二次确认在渲染层的 modal 里（UI 规范 §4.3）；这里再弹一个原生框等于让用户确认两遍
     const result = runClearMatchesAfterFlush({
       flush: () => host.ctx.tracker.flushPersistence(),
       runClear: () =>

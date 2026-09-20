@@ -120,10 +120,10 @@ test('confirmModal：已经开着时再调一次直接回 false，不叠第二�
 test('confirmByKey：标题正文按 modal.<id>.title / .body 取键；danger 用 modal.danger 作确认文案', async () => {
   await withDom(INDEX_BODY, async ({ byId }) => {
     const { confirmByKey } = await loadModal();
-    const pending = confirmByKey('clearMatches');
+    const pending = confirmByKey('clearDeck');
 
-    assert.equal(byId('hm-modal-title').textContent, 'modal.clearMatches.title');
-    assert.equal(byId('hm-modal-body').textContent, 'modal.clearMatches.body');
+    assert.equal(byId('hm-modal-title').textContent, 'modal.clearDeck.title');
+    assert.equal(byId('hm-modal-body').textContent, 'modal.clearDeck.body');
     assert.equal(byId('hm-modal-confirm').textContent, 'modal.danger');
     assert.equal(byId('hm-modal-confirm').className, 'btn danger');
 

@@ -7,12 +7,12 @@
  * `export {a} from` / `export * from`（再导出，消费归到原始定义文件）。
  *
  * 用法：node scripts/unused-exports.mjs [--json] [--by-file] [--include-tests]
- *   --json           输出机器可读 JSON（zero / testOnly 两张平表 + byFile 分组，三者同源）
+ *   --json           输出机器可读 JSON（zero / testOnly 两张平表 + byFile 分组，三者同源；另带 skipDirs）
  *   --by-file        文本输出改为「按文件分组」：一个文件一段，两类合并后按条数降序，
  *                    删导出时按段推进比在两张平表之间来回跳更省事
  *   --include-tests  也统计测试文件自身的导出（默认跳过 src/main/test/**）
  *
- * 也可被 import：analyzeExports() / groupByFile() / renderText() 都是导出的纯函数，
+ * 也可被 import：analyzeExports() / groupByFile() / renderText() / SKIP_DIRS 都是导出的，
  * 模块加载本身不跑分析（CLI 只在直接执行时启动）。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -26,16 +26,25 @@ const ts = require('typescript');
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const srcRoot = path.join(projectRoot, 'src');
 const ALL = Symbol('all');
+const rel = (abs) => path.relative(projectRoot, abs).replaceAll('\\', '/');
+
+/**
+ * 扫描面之外的目录。`src/shared/generated/` 是 Rust 侧 `cargo test --features ts-export`
+ * 写出的契约对照件：不入版本库（.gitignore）、前端不 import，eslint 与 prettier 都已排除。
+ * 把它算进来会让本脚本的结论**取决于跑没跑过 cargo**——实测「零 import 的导出」会从 58 跳到 220，
+ * 其中 162 条全是那一个文件里的类型别名。
+ */
+export const SKIP_DIRS = ['src/shared/generated'];
 
 const walk = (dir, acc = []) => {
   for (const name of readdirSync(dir)) {
     const full = path.join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, acc);
-    else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) acc.push(full);
+    if (statSync(full).isDirectory()) {
+      if (!SKIP_DIRS.includes(rel(full))) walk(full, acc);
+    } else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) acc.push(full);
   }
   return acc;
 };
-const rel = (abs) => path.relative(projectRoot, abs).replaceAll('\\', '/');
 const isTest = (abs) => rel(abs).startsWith('src/main/test/');
 
 function resolveSpec(fromFile, spec) {
@@ -303,7 +312,9 @@ function main() {
   const report = analyzeExports({ includeTests: args.has('--include-tests') });
   if (args.has('--json')) {
     // byFile 与两张平表同源，消费方按自己顺手的形状取
-    console.log(JSON.stringify({ ...report, byFile: groupByFile(report) }, null, 2));
+    console.log(
+      JSON.stringify({ ...report, byFile: groupByFile(report), skipDirs: SKIP_DIRS }, null, 2),
+    );
   } else {
     console.log(renderText(report, { byFile: args.has('--by-file') }));
   }

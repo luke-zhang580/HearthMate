@@ -656,6 +656,11 @@ impl MetaStatsDb {
         self.cards.clone()
     }
 
+    /// 逐条借用遍历（不拷贝整表）；锁外预取「发现助手抽到胜率」用。
+    pub fn entries(&self) -> impl Iterator<Item = (&String, &MetaCardStats)> {
+        self.cards.iter()
+    }
+
     /// 逐卡逐指标来源。
     #[must_use]
     pub fn to_source_map(&self) -> IndexMap<String, MetaCardSources> {
