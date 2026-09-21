@@ -7,20 +7,18 @@
 
 项目同时存在两条线，**Electron/TypeScript 版仍是生产版本**，Rust/Tauri 版是正在对齐中的重写。
 
-| 线                    | 分支                | 位置                                                  | 门禁（本机实跑，Linux aarch64 4 核）                                                                                                   |
+| 线                    | 分支                | 位置                                                  | 门禁（本机实跑，Windows 10 + 炉石 6000.3 Mono）                                                                                         |
 | --------------------- | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Electron / TypeScript | `master`            | `src/main`、`src/renderer`、`src/shared`              | `npm test` **2019 / 2019**；`lint` / `lint:baseline` 0 error 0 warn；`format:check` 通过；`build`（含 `typecheck:dts` 与产物清单）通过 |
-| Rust / Tauri v2       | `feat/rust-rewrite` | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | `cargo test --workspace --all-features` **1026 / 1026**（1 项手动基准 ignored）；`cargo fmt --check`、`cargo clippy -D warnings` 通过  |
+| Electron / TypeScript | `feat/rust-rewrite` | `src/main`、`src/renderer`、`src/shared`              | `npm test` **2043 pass / 2 skipped**（2026-09-20）；`i18n:audit` 门禁 0 问题                                                            |
+| Rust / Tauri v2       | `feat/rust-rewrite` | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | 开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过                       |
 
 两条线共用 `src/renderer`、`src/shared`、`locales/`、`data/`：重写只换 `window.api` 桥，前端不重写。
 
-**Rust 版的对齐度**：49 条 IPC 命令全部登记并与前端 shim 的入参表逐条对拍；其中 1 条（`simulate-bg-battle`）
-按裁决恒返回 `unsupported`，另有 4 条与 Electron 版存在行为差异。
-金标对拍 `power` 域 421/421，`rules` / `deckstring` / `cards` / `cloud` / `matches` / `arena` / `time` / `counters` 各域全过。
+**Rust 版的对齐度**：55 条 IPC 命令全部登记并与前端 shim 的入参表逐条对拍；其中 1 条（`simulate-bg-battle`）
+按裁决恒返回 `unsupported`。Windows 真机已核：内存读取、跟窗、穿透、Firestone 本机解包、任务栏闪烁接线。
 逐项差异见 [REVIEW.md §3](REVIEW.md)。
 
-**没有验过的**：Windows 真机的一切——跟窗、穿透、托盘、热键、内存读取、安装包、真实对局日志。
-本机无 Windows、无炉石、无显示器，这一类结论一律不写进「已验证」。清单见 [REVIEW.md §4](REVIEW.md)。
+**仍未结案的真机项**：安装包装后验收、60 分钟长稳、Q6/Q8/R6/U8 缺判据项、标准/观战/重连真实日志金标。清单见 [REVIEW.md §4](REVIEW.md) 与 §6。
 
 ## 2. 下一步
 

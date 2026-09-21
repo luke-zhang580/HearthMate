@@ -702,6 +702,8 @@ export interface BgSimResultVM {
   win: number;
   tie: number;
   loss: number;
+  /** 本次结果实际完成的模拟局数；Electron 引擎填写，Tauri 不支持模拟时缺省。 */
+  iterations?: number;
   unknown?: number;
   engine?: 'pro' | 'basic';
   cardsFetchedAt?: number;
@@ -1187,6 +1189,9 @@ export interface CardsDbVM {
   status: 'idle' | 'downloading' | 'ready' | 'error';
   locale: string;
   count: number;
+  /** 卡库正文下载进度；仅 downloading 阶段提供，total 缺失时界面只显示已接收字节。 */
+  downloadedBytes?: number;
+  totalBytes?: number;
   error?: string;
   /** 最近一次衍生关系刷新失败（页码/次数）；成功或从未失败时缺省 */
   relatedError?: { message: string; page?: number; attempts?: number };

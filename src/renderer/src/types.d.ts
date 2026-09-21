@@ -35,6 +35,8 @@ type CounterSideModes = import('../../shared/counters.js').CounterSideModes;
 type CounterModes = import('../../shared/counters.js').CounterModes;
 
 type AppSettings = import('../../shared/types.js').AppSettings;
+type UserSkinPreset = import('../../shared/skin.js').UserSkinPreset;
+type UserSkinPresetSelection = import('../../shared/skin.js').UserSkinPresetSelection;
 
 type SecretCardVM = import('../../shared/types.js').SecretCardVM;
 
@@ -218,7 +220,7 @@ interface MainApi {
     mode: 'normal' | 'underground',
   ): Promise<'ok' | 'unchanged' | 'notfound'>;
   setMatchNote(key: string, note: string): Promise<boolean>;
-  /** opts.filter 省略 = 全量导出，传入即按战绩页当前筛选（与分享图同口径）；includeArchived 勾选后导出件含已归档历史（D4） */
+  /** 主播模式下默认脱敏；只有 preserveRealNames === true 才保留真实名称。 */
   exportMatchesCsv(opts?: {
     filter?: {
       gameType?: string;
@@ -233,6 +235,7 @@ interface MainApi {
       duration?: string;
     };
     includeArchived?: boolean;
+    preserveRealNames?: boolean;
   }): Promise<{ ok: boolean; path?: string; error?: string }>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
@@ -275,7 +278,10 @@ interface MainApi {
     error?: string | null;
   }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
-  exportMatchReplay(key: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  exportMatchReplay(
+    key: string,
+    preserveRealNames?: boolean,
+  ): Promise<{ ok: boolean; path?: string; error?: string }>;
   searchCards(
     query:
       | string
@@ -341,6 +347,7 @@ interface MainApi {
   deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   openLogsDir(): Promise<{ ok: boolean; error?: string }>;
+  openBackupsDir(): Promise<{ ok: boolean; error?: string }>;
   /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
   exportDiagnostics(): Promise<{
     ok: boolean;
@@ -371,6 +378,23 @@ interface MainApi {
     json: string;
   }): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
   skinImport(): Promise<{ ok: true; json: string } | { ok: false; error: string }>;
+  skinPresetList(): Promise<
+    { ok: true; schemaVersion: 1; presets: UserSkinPreset[] } | { ok: false; error: string }
+  >;
+  skinPresetSave(payload: {
+    id?: string;
+    name: string;
+    json: string;
+    image?: string;
+  }): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
+  skinPresetRename(payload: {
+    id: string;
+    name: string;
+  }): Promise<{ ok: true; preset: UserSkinPreset } | { ok: false; error: string }>;
+  skinPresetDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
+  skinPresetSelect(
+    id: string,
+  ): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
   /** 悬浮层「更多设置…」深链：跳页签并高亮目标行（§6.1 工具 1 / §4.3 深链高亮） */
   onFocusMain(cb: (target: { tab: string; anchor?: string }) => void): () => void;
   /** 悬浮层锁定穿透后的次要提示（§6.1 工具 3）：只收状态 + i18n 键 */

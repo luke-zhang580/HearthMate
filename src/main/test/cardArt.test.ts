@@ -113,7 +113,7 @@ test('parseCardArtKey：协议路径可逆解析；越界/非法路径一律拒�
 });
 
 test('cardArtFilePath：文件名压平且必须落在缓存根下', () => {
-  const root = '/tmp/hm-art';
+  const root = path.resolve('/tmp/hm-art');
   const art = normalizeCardArt({
     cardId: 'EDR_100',
     kind: 'render',

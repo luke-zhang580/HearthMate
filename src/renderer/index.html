@@ -2154,7 +2154,10 @@
           <div class="readiness-bar"><i></i></div>
         </div>
         <div id="sidebar-footer">
-          <span id="version">v0.9.0</span>
+          <span class="version-wrap">
+            <span id="version">v0.9.0</span>
+            <button type="button" id="btn-update-dot" class="update-dot hidden"></button>
+          </span>
           <button
             type="button"
             id="btn-lang-quick"
@@ -2191,7 +2194,7 @@
             </div>
           </div>
           <!-- 更新横幅（§4.3 Banner 第三条）：文案与显隐由 TS 写入 -->
-          <div id="update-banner" class="banner info hidden" role="status">
+          <div id="update-banner" class="banner info hidden" role="status" tabindex="-1">
             <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg>
             <span class="txt" id="update-banner-text"></span>
             <button type="button" id="btn-update-view" class="btn secondary">
@@ -2289,6 +2292,10 @@
               <button type="button" id="btn-open-logs" class="btn">
                 <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
                 ><span data-i18n="btn.openLogs"></span>
+              </button>
+              <button type="button" id="btn-open-backups" class="btn">
+                <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
+                ><span data-i18n="btn.openBackups"></span>
               </button>
               <button type="button" id="btn-export-diagnostics" class="btn">
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
@@ -2840,6 +2847,10 @@
           <div class="page-head">
             <h1 data-i18n="matches.title">Matches</h1>
             <div class="page-tools">
+              <label class="fb-check-row matches-export-names">
+                <input id="matches-preserve-real-names" type="checkbox" />
+                <span data-i18n="matches.preserveRealNames"></span>
+              </label>
               <button type="button" id="btn-export-csv" class="btn secondary">
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.exportCsv"></span>

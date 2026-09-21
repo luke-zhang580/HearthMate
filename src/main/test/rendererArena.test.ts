@@ -192,3 +192,30 @@ test('参考榜：样本 / 选取率 / 提供样本改为带标签的行内 mini
     assert.match(row.querySelector('.pct')!.textContent ?? '', /54%/);
   });
 });
+
+test('竞技场 run header：英雄使用 32px tile，缺图或加载失败保留安全占位', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc, window }) => {
+    const arena = await setupArena(doc, baseState({}), [
+      run({ id: 'with-art', heroCardId: 'HERO_08', heroName: '吉安娜' }),
+      run({ id: 'without-art', heroCardId: undefined, heroName: '未知英雄' }),
+    ]);
+    await arena.maybeRefetchArena(true);
+
+    const withArt = doc.querySelector(
+      '[data-run-id="with-art"] .arena-run-hero-tile',
+    ) as HTMLElement;
+    const withoutArt = doc.querySelector(
+      '[data-run-id="without-art"] .arena-run-hero-tile',
+    ) as HTMLElement;
+    assert.ok(withArt.querySelector('use[href="#i-arena"]'), 'tile 缺安全占位图标');
+    assert.ok(withArt.querySelector('img'), '有 heroCardId 时应尝试卡图');
+    assert.equal(withoutArt.querySelector('img'), null, '无卡图 id 时不得生成坏 src');
+    assert.ok(withoutArt.querySelector('use[href="#i-arena"]'));
+
+    for (let i = 0; i < 3 && withArt.querySelector('img'); i += 1) {
+      withArt.querySelector('img')!.dispatchEvent(new window.Event('error'));
+    }
+    assert.equal(withArt.querySelector('img'), null, '回退链耗尽后应移除坏图');
+    assert.ok(withArt.querySelector('use[href="#i-arena"]'), '坏图后占位图标不得被移除');
+  });
+});

@@ -62,6 +62,7 @@ import {
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow } from './ui/statusRows.js';
+import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -681,6 +682,13 @@ function syncUpdateBanner(): void {
   if (!banner || !state) return;
   const version = state.hs.updateAvailable ?? '';
   const show = !!version && state.settings.lastSeenVersion !== version;
+  const dot = document.getElementById('btn-update-dot') as HTMLButtonElement | null;
+  dot?.classList.toggle('hidden', !show);
+  if (dot && show) {
+    const label = fmt('status.updateAvailable', { v: version });
+    dot.setAttribute('aria-label', label);
+    setTip(dot, label);
+  }
   banner.classList.toggle('hidden', !show);
   if (!show) return;
   const text = document.getElementById('update-banner-text');
@@ -808,7 +816,7 @@ function onboardStepModels(): OnboardStep[] {
         db.status === 'ready'
           ? fmt('cards.ready', { count: db.count, locale: db.locale })
           : db.status === 'downloading'
-            ? t('cards.downloading')
+            ? cardsDownloadingText(db, state.lang, t, fmt)
             : db.status === 'error'
               ? fmt('cards.error', { err: db.error ?? '?' })
               : t('cards.idle'),
@@ -1043,7 +1051,8 @@ function renderStatus(): void {
   const db = state.cardsDb;
   if (db.status === 'ready')
     setV('#st-cards', fmt('cards.ready', { count: db.count, locale: db.locale }), 'ok');
-  else if (db.status === 'downloading') setV('#st-cards', t('cards.downloading'), 'warn');
+  else if (db.status === 'downloading')
+    setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
   else if (db.status === 'error')
     setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
   else setV('#st-cards', t('cards.idle'));
@@ -1249,10 +1258,9 @@ function renderStatus(): void {
   const storeRow = $('#st-store-row');
   if (hs.storeIssues?.length) {
     storeRow.classList.remove('hidden');
-    // N14「存档损坏」→「打开备份目录」；渲染层没有 openPath IPC，退而深链「备份与恢复」说明
     setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err', {
       labelKey: 'act.openBackup',
-      run: () => deepLink('settings', 'backup-restore-fold'),
+      run: () => void openBackupsDirectory(),
     });
   } else {
     storeRow.classList.add('hidden');
@@ -1611,10 +1619,20 @@ function bindNavEvents(): void {
 
 /** 更新横幅（§4.3 Banner）：永久关闭写 lastSeenVersion，查看跳设置页 */
 function bindUpdateBannerEvents(): void {
+  document.getElementById('btn-update-dot')?.addEventListener('click', () => {
+    const banner = document.getElementById('update-banner');
+    if (!banner || !state?.hs.updateAvailable) return;
+    banner.classList.remove('hidden');
+    banner.focus({ preventScroll: true });
+    banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
   document.getElementById('btn-update-dismiss')?.addEventListener('click', () => {
     const version = state?.hs.updateAvailable ?? '';
     document.getElementById('update-banner')?.classList.add('hidden');
-    if (version) void writeSetting({ lastSeenVersion: version });
+    if (version) {
+      document.getElementById('btn-update-dot')?.classList.add('hidden');
+      void writeSetting({ lastSeenVersion: version });
+    }
   });
   document.getElementById('btn-update-view')?.addEventListener('click', () => {
     deepLink('settings');
@@ -1640,6 +1658,17 @@ function flashStatusButton(btn: HTMLElement, message: string): void {
   );
 }
 
+async function openBackupsDirectory(button?: HTMLElement): Promise<void> {
+  let error = '';
+  try {
+    const res = await api.openBackupsDir();
+    if (!res.ok) error = tOr('status.openBackupsFailed', 'Could not open backup folder');
+  } catch (err) {
+    error = errorText(err);
+  }
+  if (error) statusFail(button ?? null, error);
+}
+
 function bindStatusEvents(): void {
   // 三个按钮统一：期间进 loading 态、文字不变，失败走 toast（§4.3）
   document.getElementById('btn-preview')?.addEventListener('click', runTogglePreview);
@@ -1657,6 +1686,10 @@ function bindStatusEvents(): void {
       }
       if (error) statusFail(logsBtn, error);
     });
+  });
+  const backupsBtn = document.getElementById('btn-open-backups') as HTMLButtonElement | null;
+  onAsync(backupsBtn, 'click', async () => {
+    await withButtonLoading(backupsBtn, () => openBackupsDirectory(backupsBtn ?? undefined));
   });
   // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
   const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;

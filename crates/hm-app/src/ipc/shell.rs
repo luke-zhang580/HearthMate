@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
-use tauri_plugin_shell::ShellExt as _;
+use tauri_plugin_opener::OpenerExt as _;
 
 use crate::context::AppContext;
 use crate::guard;
@@ -79,15 +79,40 @@ pub async fn open_logs_dir(
         app.dialog().message(msg).show(|_| {});
         return Ok(reply::open_dir_result(false, None));
     }
-    // tauri-plugin-shell 的 open 已标记 deprecated（官方推荐 tauri-plugin-opener）。
-    // 暂不换：多一个插件依赖就要多一份 capability 权限，而这里只用到「打开目录」这一件事。
-    // TODO(后续)：随集成包一起切到 tauri-plugin-opener。
-    #[allow(deprecated)]
-    let opened = app.shell().open(&dir, None);
+    let opened = app.opener().open_path(&dir, None::<&str>);
     match opened {
         Ok(()) => Ok(reply::open_dir_result(true, None)),
         Err(e) => {
             tracing::warn!("[shell] 打开日志目录失败：{e}");
+            Ok(reply::open_dir_result(false, Some("unavailable")))
+        }
+    }
+}
+
+/// 通道 `open-backups-dir`：确保并打开固定的 `userData/backups`。
+///
+/// 建目录或打开失败都与 Electron 统一返回 `{ ok:false, error:"unavailable" }`。
+#[tauri::command]
+pub async fn open_backups_dir(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "open-backups-dir") {
+        return Ok(denied);
+    }
+    let dir = hm_data::fs::backup::backups_dir(&ctx.paths().user_data);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        tracing::warn!("[shell] 创建备份目录失败：{e}");
+        return Ok(reply::open_dir_result(false, Some("unavailable")));
+    }
+    match app
+        .opener()
+        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+    {
+        Ok(()) => Ok(reply::open_dir_result(true, None)),
+        Err(e) => {
+            tracing::warn!("[shell] 打开备份目录失败：{e}");
             Ok(reply::open_dir_result(false, Some("unavailable")))
         }
     }
@@ -354,6 +379,205 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
     Ok(json!({ "ok": true, "error": null, "json": text }))
 }
 
+fn preset_reply<T: serde::Serialize>(value: &T) -> Value {
+    let mut out = serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    out.insert("ok".to_string(), Value::Bool(true));
+    Value::Object(out)
+}
+
+fn select_preset_settings(
+    ctx: &State<'_, AppContext>,
+    id: &str,
+    selection: &crate::skin_presets::UserSkinSelection,
+) -> Result<(), ()> {
+    let mut patch = serde_json::Map::new();
+    patch.insert(
+        "skinPreset".to_string(),
+        Value::from(format!("custom:{id}")),
+    );
+    patch.insert(
+        "skinAdvancedJson".to_string(),
+        Value::from(selection.json.clone()),
+    );
+    patch.insert(
+        "skinBgImage".to_string(),
+        Value::from(selection.image.clone()),
+    );
+    patch.insert(
+        "skinBgMode".to_string(),
+        Value::from(if selection.image.is_empty() {
+            "color"
+        } else {
+            "image"
+        }),
+    );
+    ctx.with(|c| c.settings.set(&patch)).map_err(|_| ())
+}
+
+#[tauri::command]
+pub fn skin_preset_list(window: Window, ctx: State<'_, AppContext>) -> Value {
+    guard!(window, "skin-preset-list");
+    let (preset, json, image) = ctx.with(|c| {
+        (
+            c.settings.text("skinPreset").to_string(),
+            c.settings.text("skinAdvancedJson").to_string(),
+            c.settings.text("skinBgImage").to_string(),
+        )
+    });
+    match crate::skin_presets::ensure_index(
+        &ctx.paths().user_data,
+        &preset,
+        &json,
+        &image,
+        crate::logging::now_ms(),
+    ) {
+        Ok(index) => preset_reply(&index),
+        Err(e) => {
+            tracing::warn!("[skin] 读取预设失败：{e}");
+            reply::write()
+        }
+    }
+}
+
+#[tauri::command]
+pub fn skin_preset_save(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
+    guard!(window, "skin-preset-save");
+    let Some(parsed) = validate::parse_user_skin_save_payload(payload.as_ref()) else {
+        return reply::invalid();
+    };
+    let id = parsed.get("id").and_then(Value::as_str);
+    let name = parsed["name"].as_str().unwrap_or("");
+    let body = parsed["json"].as_str().unwrap_or("{}");
+    let image = parsed["image"].as_str().unwrap_or("");
+    match crate::skin_presets::save(
+        &ctx.paths().user_data,
+        id,
+        name,
+        body,
+        image,
+        crate::logging::now_ms(),
+    ) {
+        Ok(selection) => preset_reply(&selection),
+        Err(e) => {
+            tracing::warn!("[skin] 保存预设失败：{e}");
+            reply::write()
+        }
+    }
+}
+
+#[tauri::command]
+pub fn skin_preset_rename(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
+    guard!(window, "skin-preset-rename");
+    let Some(parsed) = validate::parse_user_skin_rename_payload(payload.as_ref()) else {
+        return reply::invalid();
+    };
+    match crate::skin_presets::rename(
+        &ctx.paths().user_data,
+        parsed["id"].as_str().unwrap_or(""),
+        parsed["name"].as_str().unwrap_or(""),
+        crate::logging::now_ms(),
+    ) {
+        Ok(preset) => json!({ "ok": true, "preset": preset }),
+        Err(e) => {
+            tracing::warn!("[skin] 重命名预设失败：{e}");
+            reply::write()
+        }
+    }
+}
+
+#[tauri::command]
+pub fn skin_preset_select(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    id: Option<Value>,
+) -> Value {
+    guard!(window, "skin-preset-select");
+    let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
+        return reply::invalid();
+    };
+    match crate::skin_presets::read(&ctx.paths().user_data, &id) {
+        Ok(selection) => {
+            if select_preset_settings(&ctx, &id, &selection).is_err() {
+                return reply::write();
+            }
+            crate::app::broadcast(&app);
+            preset_reply(&selection)
+        }
+        Err(e) => {
+            tracing::warn!("[skin] 选择预设失败：{e}");
+            reply::write()
+        }
+    }
+}
+
+#[tauri::command]
+pub fn skin_preset_delete(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    id: Option<Value>,
+) -> Value {
+    guard!(window, "skin-preset-delete");
+    let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
+        return reply::invalid();
+    };
+    let selected = ctx.with(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
+    let previous = selected.then(|| {
+        ctx.with(|c| {
+            [
+                ("skinPreset", c.settings.text("skinPreset").to_string()),
+                (
+                    "skinAdvancedJson",
+                    c.settings.text("skinAdvancedJson").to_string(),
+                ),
+                ("skinBgImage", c.settings.text("skinBgImage").to_string()),
+                ("skinBgMode", c.settings.text("skinBgMode").to_string()),
+            ]
+        })
+    });
+    if selected {
+        let patch = serde_json::Map::from_iter([
+            ("skinPreset".to_string(), Value::from("slate")),
+            ("skinAdvancedJson".to_string(), Value::from("{}")),
+            ("skinBgImage".to_string(), Value::from("")),
+            ("skinBgMode".to_string(), Value::from("color")),
+        ]);
+        if ctx.with(|c| c.settings.set(&patch)).is_err() {
+            return reply::write();
+        }
+    }
+    if let Err(e) =
+        crate::skin_presets::delete(&ctx.paths().user_data, &id, crate::logging::now_ms())
+    {
+        if let Some(previous) = previous {
+            let patch = serde_json::Map::from_iter(
+                previous
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), Value::from(v))),
+            );
+            if ctx.with(|c| c.settings.set(&patch)).is_err() {
+                tracing::warn!("[skin] 删除失败后的设置回滚也失败");
+            }
+        }
+        tracing::warn!("[skin] 删除预设失败：{e}");
+        return reply::write();
+    }
+    crate::app::broadcast(&app);
+    reply::ok_flag(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_skin_import_name;
@@ -368,5 +592,25 @@ mod tests {
         assert!(!is_skin_import_name(Path::new("/tmp/a.json.exe")));
         assert!(!is_skin_import_name(Path::new("/tmp/a.txt")));
         assert!(!is_skin_import_name(Path::new("/tmp")));
+    }
+
+    #[test]
+    fn main_capability_uses_opener_instead_of_deprecated_shell() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities/main.json");
+        let text = std::fs::read_to_string(path).expect("读取主窗 capability");
+        let json: serde_json::Value = serde_json::from_str(&text).expect("合法 capability JSON");
+        let permissions = json["permissions"].as_array().expect("permissions");
+        assert!(
+            permissions
+                .iter()
+                .any(|p| p.as_str() == Some("opener:allow-open-path")),
+            "主窗必须允许 opener 打开日志目录"
+        );
+        assert!(
+            permissions
+                .iter()
+                .all(|p| p.as_str() != Some("shell:allow-open")),
+            "不得残留已弃用 shell open 权限"
+        );
     }
 }

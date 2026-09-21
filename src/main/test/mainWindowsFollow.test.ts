@@ -146,12 +146,18 @@ test('M2：hsWindowVM 按内容指纹缓存，ts 抖动不产生新的 updatedAt
   assert.equal(second?.foreground, false);
 });
 
-test('M7：非 Windows 上不调 screenToDipRect（DIP 折算只在 Windows 有意义）', () => {
-  const before = screenToDipCalls;
-  hsWindowRaw = rawWindow({ dpi: 144 });
-  mainWindows.hsWindowVM();
-  assert.equal(screenToDipCalls, before, '本机 platform 非 win32，必须走恒等分支');
-});
+test(
+  'M7：非 Windows 上不调 screenToDipRect（DIP 折算只在 Windows 有意义）',
+  {
+    skip: process.platform === 'win32' ? 'Windows 真机应调用 screenToDipRect' : false,
+  },
+  () => {
+    const before = screenToDipCalls;
+    hsWindowRaw = rawWindow({ dpi: 144 });
+    mainWindows.hsWindowVM();
+    assert.equal(screenToDipCalls, before, '本机 platform 非 win32，必须走恒等分支');
+  },
+);
 
 test('O2：悬浮层 setBounds 到炉石客户区，而不是显示器工作区', () => {
   const fake = installFakeOverlay();

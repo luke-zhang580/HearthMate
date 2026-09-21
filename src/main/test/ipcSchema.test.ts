@@ -22,11 +22,13 @@ import {
   parseDeckLibSave,
   parseDeckLibUpdate,
   parseDeckText,
+  parseCsvExportOpts,
   parseMatchFilter,
   parseCardSearch,
   parseDeckStatsQuery,
   parseHeroClass,
   parseMatchKey,
+  parseReplayExportOpts,
   parseMatchNotePayload,
   MAX_IPC_MATCH_KEY,
   parseMatchPageQuery,
@@ -325,7 +327,7 @@ function channelsWithRole(role: string): string[] {
     .sort();
 }
 
-test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（48 handle + 1 on）', () => {
+test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 none（54 handle + 1 on）', () => {
   const entries = Object.entries(POLICY);
   for (const [channel, policy] of entries) {
     assert.ok(policy.kind === 'handle' || policy.kind === 'on', `${channel} kind 非法`);
@@ -349,7 +351,7 @@ test('IPC_CHANNEL_POLICY：每通道有角色声明、校验器登记或显式 n
   // 与 REVIEW 2.3 核实口径一致；新增通道时更新计数并补齐登记（防拍脑袋绕过）
   // UI 升级（FINAL-SPEC v1.1）新增 7 条：皮肤文件面 4 + 悬浮层桥 3
   // D4 归档可查 +1（get-archive-summary）；M1/M8 +2（export-diagnostics、restore-data）；U4/U7 +2（recheck-log-config、decode-deck）
-  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 48);
+  assert.equal(entries.filter(([, p]) => p.kind === 'handle').length, 54);
   assert.equal(entries.filter(([, p]) => p.kind === 'on').length, 1);
 });
 
@@ -422,6 +424,7 @@ test('preload 暴露面与角色授权一致：overlay/extra 仅拿到 preload-o
     'deck-lib-update',
     'deck-lib-delete',
     'open-logs-dir',
+    'open-backups-dir',
   ]) {
     assert.deepEqual([...POLICY[ch].roles], ['main'], ch);
   }
@@ -486,10 +489,26 @@ test('parseMatchKey：三条对局键通道共用 128 上限与 trim（M-21）',
   assert.equal(parseMatchKey(42), '');
   assert.equal(parseMatchKey('k'.repeat(300)).length, MAX_IPC_MATCH_KEY);
   assert.equal(parseMatchNotePayload({ key: ' k ', note: 'n' })?.key, 'k');
-  for (const ch of ['import-opp-from-match', 'export-match-replay']) {
-    assert.deepEqual(POLICY[ch].validators, [parseMatchKey], ch);
-  }
+  assert.deepEqual(POLICY['import-opp-from-match'].validators, [parseMatchKey]);
+  assert.deepEqual(POLICY['export-match-replay'].validators, [parseReplayExportOpts]);
   assert.deepEqual(POLICY['set-match-note'].validators, [parseMatchNotePayload]);
+});
+
+test('导出隐私选项只接受显式 true，缺省一律不保留真实名称', () => {
+  assert.deepEqual(parseCsvExportOpts(undefined), {
+    includeArchived: false,
+    preserveRealNames: false,
+  });
+  assert.equal(parseCsvExportOpts({ preserveRealNames: 'true' }).preserveRealNames, false);
+  assert.equal(parseCsvExportOpts({ preserveRealNames: true }).preserveRealNames, true);
+  assert.deepEqual(parseReplayExportOpts(' legacy '), {
+    key: 'legacy',
+    preserveRealNames: false,
+  });
+  assert.deepEqual(parseReplayExportOpts({ key: ' k ', preserveRealNames: true }), {
+    key: 'k',
+    preserveRealNames: true,
+  });
 });
 
 test('mainIpcHandlers：语言只有一条路（set-lang 与 set-setting{lang} 共用）；分享图先存后覆盖剪贴板；浮动 Promise 有 catch（源码锁）', () => {

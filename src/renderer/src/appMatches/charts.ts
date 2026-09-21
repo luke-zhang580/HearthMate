@@ -24,13 +24,23 @@ function appendBarRow(
   container: HTMLElement,
   label: string,
   wl: { w: number; l: number; rate: number; total: number },
+  klass?: string,
 ): void {
   const { w, l, rate, total } = wl;
   const row = document.createElement('div');
   row.className = 'bar-row';
   const lab = document.createElement('div');
   lab.className = 'bar-label';
-  lab.textContent = label;
+  if (klass && klass !== '_') {
+    const tile = document.createElement('span');
+    tile.className = 'klass-tile sm';
+    tile.dataset.klass = klass.toUpperCase();
+    tile.setAttribute('aria-hidden', 'true');
+    lab.append(tile);
+  }
+  const labelText = document.createElement('span');
+  labelText.textContent = label;
+  lab.append(labelText);
   const track = document.createElement('div');
   track.className = 'bar-track';
   const fill = document.createElement('div');
@@ -66,6 +76,7 @@ function renderBarStats(
   container: HTMLElement,
   groups: Map<string, { result: string }[]>,
   labelOf: (k: string) => string,
+  klassOf?: (key: string) => string | undefined,
 ): void {
   if (!container) return;
   container.innerHTML = '';
@@ -76,7 +87,7 @@ function renderBarStats(
   }
   for (const [key, recs] of entries) {
     const { w, l, rate, total } = wlOf(recs);
-    appendBarRow(container, labelOf(key), { w, l, rate, total });
+    appendBarRow(container, labelOf(key), { w, l, rate, total }, klassOf?.(key));
   }
 }
 
@@ -88,6 +99,7 @@ export function renderBarSummary(
   container: HTMLElement,
   groups: Record<string, MatchSummaryBucket>,
   labelOf: (key: string) => string,
+  klassOf?: (key: string) => string | undefined,
 ): void {
   if (!container) return;
   container.innerHTML = '';
@@ -99,12 +111,17 @@ export function renderBarSummary(
   for (const [key, bucket] of entries) {
     const decided = bucket.w + bucket.l;
     const rate = decided ? Math.round((bucket.w / decided) * 100) : 0;
-    appendBarRow(container, labelOf(key), {
-      w: bucket.w,
-      l: bucket.l,
-      rate,
-      total: bucket.total,
-    });
+    appendBarRow(
+      container,
+      labelOf(key),
+      {
+        w: bucket.w,
+        l: bucket.l,
+        rate,
+        total: bucket.total,
+      },
+      klassOf?.(key),
+    );
   }
 }
 
@@ -146,13 +163,13 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
           ? t('matches.filter.durLong')
           : key;
   if (summary) {
-    renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass);
-    renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass);
+    renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass, (key) => key);
+    renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass, (key) => key);
     renderBarSummary(host.$('#stats-by-coin'), summary.byCoin ?? {}, labelCoin);
     renderBarSummary(host.$('#stats-by-duration'), summary.byDuration ?? {}, labelDuration);
   } else {
-    renderBarStats(host.$('#stats-by-class'), byClass, labelClass);
-    renderBarStats(host.$('#stats-vs-class'), vsClass, labelClass);
+    renderBarStats(host.$('#stats-by-class'), byClass, labelClass, (key) => key);
+    renderBarStats(host.$('#stats-vs-class'), vsClass, labelClass, (key) => key);
     const byCoin = new Map<string, MatchRecord[]>();
     const byDuration = new Map<string, MatchRecord[]>();
     for (const m of recs) {
@@ -241,12 +258,12 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   ];
   for (const [label, value] of stats) {
     const cell = document.createElement('div');
-    cell.className = 'bg-stat';
+    cell.className = 'metric mini';
     const lab = document.createElement('div');
-    lab.className = 'bg-stat-label';
+    lab.className = 'label';
     lab.textContent = label;
     const val = document.createElement('div');
-    val.className = 'bg-stat-value';
+    val.className = 'value';
     val.textContent = value;
     cell.append(lab, val);
     overview.append(cell);

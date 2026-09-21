@@ -6,7 +6,7 @@
   "permissions": [
     "core:default",
     "dialog:default",
-    "shell:allow-open",
+    "opener:allow-open-path",
     "clipboard-manager:default",
     "global-shortcut:default",
     "autostart:default",
@@ -33,6 +33,7 @@
     "allow-deck-lib-save-current",
     "allow-overlay-set-ignore",
     "allow-open-logs-dir",
+    "allow-open-backups-dir",
     "allow-recheck-log-config",
     "allow-get-card-details",
     "allow-get-http-overlay-url",
@@ -53,6 +54,11 @@
     "allow-skin-pick-image",
     "allow-skin-remove-image",
     "allow-skin-export",
-    "allow-skin-import"
+    "allow-skin-import",
+    "allow-skin-preset-list",
+    "allow-skin-preset-save",
+    "allow-skin-preset-rename",
+    "allow-skin-preset-delete",
+    "allow-skin-preset-select"
   ]
 }

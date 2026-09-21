@@ -255,7 +255,13 @@ export const BACKUP_USER_DATA_FILES = [
 /** 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名 */
 export const BACKUP_USER_DATA_TREES = ['skins'] as const;
 export const BACKUP_MANIFEST_FORMAT = 2;
+/** 新版备份统一落在 userData/backups；旧版曾直接落在 userData 根目录。 */
+export const BACKUPS_DIR_NAME = 'backups';
 // 注：旧版备份包里可能还有 history-wiped-v1（已删除的首启清洗标记）；不在白名单内即被忽略，无需特判。
+
+export function backupsDir(userData: string): string {
+  return path.join(userData, BACKUPS_DIR_NAME);
+}
 
 /** ISO 时间戳改成目录名安全片段 */
 export function backupDirStamp(iso: string): string {
@@ -360,6 +366,44 @@ const BACKUP_DIR_PREFIX = 'hearthmate-backup-';
 /** 目录名是否是本应用产出的备份包 */
 export function isBackupDirName(name: string): boolean {
   return name.startsWith(BACKUP_DIR_PREFIX);
+}
+
+/**
+ * 同时发现新版 `userData/backups/*` 与旧版 `userData/hearthmate-backup-*`。
+ * 新目录优先、各目录内按名字倒序（时间戳名即新→旧）。
+ */
+export function discoverBackupDirs(
+  userData: string,
+  readdir: (p: string) => string[] = (p) => fs.readdirSync(p),
+  isDirectory: (p: string) => boolean = (p) => fs.statSync(p).isDirectory(),
+): string[] {
+  const roots = [backupsDir(userData), userData];
+  const found: string[] = [];
+  for (const root of roots) {
+    let names: string[];
+    try {
+      names = readdir(root);
+    } catch {
+      continue;
+    }
+    for (const name of names.filter(isBackupDirName).sort().reverse()) {
+      const full = path.join(root, name);
+      try {
+        if (isDirectory(full)) found.push(full);
+      } catch {
+        /* 已被删除或无权读取：忽略该候选 */
+      }
+    }
+  }
+  return found;
+}
+
+/** 恢复目录选择器起点：发现旧根目录备份时展示 userData（也能看到 backups 子目录）。 */
+export function backupRestoreStartDir(userData: string): string {
+  const currentRoot = backupsDir(userData);
+  const found = discoverBackupDirs(userData);
+  if (!found.length) return userData;
+  return found.some((p) => path.dirname(p) === userData) ? userData : currentRoot;
 }
 
 /**

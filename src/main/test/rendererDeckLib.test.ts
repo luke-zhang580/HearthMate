@@ -226,3 +226,39 @@ test('renderDeckLib：指纹未变时不重建（节点同一性）', async () =
     assert.equal(items(doc)[0], before, '指纹未变还重建了整表');
   });
 });
+
+test('renderDeckLib：四个次级动作收进 i-more 菜单，主操作保持直出', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = { decks: [deck()], fail: false, statsCalls: [], statsResolvers: [] };
+    const mod = await setupDeckLib(doc, h);
+    await mod.reloadDeckLib({ force: true });
+
+    const actions = items(doc)[0]!.querySelector('.decklib-actions') as HTMLElement;
+    assert.equal(actions.querySelectorAll(':scope > button').length, 1, '顶层只应保留「使用」');
+    assert.equal(actions.querySelectorAll('.decklib-more > summary use[href="#i-more"]').length, 1);
+    assert.equal(actions.querySelectorAll('.decklib-more > .menu > .item').length, 4);
+    assert.equal(actions.querySelectorAll('.decklib-more > .menu > .item use').length, 4);
+  });
+});
+
+test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = { decks: [], fail: false, statsCalls: [], statsResolvers: [] };
+    await setupDeckLib(doc, h);
+    const target = doc.getElementById('decklib-form') as unknown as HTMLElement & {
+      scrollIntoView(options?: unknown): void;
+    };
+    let scrollOptions: unknown;
+    target.scrollIntoView = (options?: unknown) => {
+      scrollOptions = options;
+    };
+
+    const button = doc.querySelector(
+      '#decklib-nav [data-anchor="decklib-form"]',
+    ) as unknown as HTMLElement;
+    button.click();
+    assert.deepEqual(scrollOptions, { behavior: 'smooth', block: 'start' });
+    assert.ok(button.classList.contains('active'));
+    assert.equal(button.getAttribute('aria-current'), 'true');
+  });
+});

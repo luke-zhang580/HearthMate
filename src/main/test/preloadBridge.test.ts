@@ -242,6 +242,7 @@ test('preload / preload-overlay：两侧暴露面按角色分家，特权 API �
     'deckLibDelete',
     'rotateHttpOverlayToken',
     'openLogsDir',
+    'openBackupsDir',
   ]) {
     assert.ok(main.has(privileged), `主窗口 preload 应有特权成员 ${privileged}`);
     assert.equal(overlay.has(privileged), false, `${privileged} 不得下发悬浮层`);
@@ -283,6 +284,24 @@ test('preload：exportMatchesCsv 原样转发筛选；无参调用不得凭空�
     { channel: 'export-matches-csv', args: [{ filter: { gameType: 'GT_RANKED', result: 'WON' } }] },
     // 无参调用要真的不带参：主进程据此走「全量导出」而不是「空筛选对象」
     { channel: 'export-matches-csv', args: [undefined] },
+  ]);
+});
+
+test('preload：CSV / 回放导出显式转发保留真名选项，默认 false', async () => {
+  const b = loadPreload('../preload');
+  await call<Promise<unknown>>(b, 'exportMatchesCsv', { preserveRealNames: true });
+  await call<Promise<unknown>>(b, 'exportMatchReplay', 'source:k');
+  await call<Promise<unknown>>(b, 'exportMatchReplay', 'source:k', true);
+  assert.deepEqual(b.invokes, [
+    { channel: 'export-matches-csv', args: [{ preserveRealNames: true }] },
+    {
+      channel: 'export-match-replay',
+      args: [{ key: 'source:k', preserveRealNames: false }],
+    },
+    {
+      channel: 'export-match-replay',
+      args: [{ key: 'source:k', preserveRealNames: true }],
+    },
   ]);
 });
 

@@ -566,6 +566,18 @@ impl CardsDb {
     /// - 缓存解析 / 校验失败会删除坏文件并落入网络下载分支（自愈）；
     /// - 下载失败时：目标 locale 有可用数据（内存或磁盘）才报 `Ready`，否则 `Error`。
     pub fn load(&mut self, http: &dyn HttpClient, locale: &str, force_download: bool) {
+        self.load_with_progress(http, locale, force_download, |_, _| {});
+    }
+
+    /// [`CardsDb::load`] + 卡库正文的流式字节进度。回调只覆盖大卡库正文，
+    /// 不把 8 KiB build 探测混入同一个进度条。
+    pub fn load_with_progress(
+        &mut self,
+        http: &dyn HttpClient,
+        locale: &str,
+        force_download: bool,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) {
         self.locale = locale.to_string();
         let cache = self.cache_path(locale);
 
@@ -585,12 +597,12 @@ impl CardsDb {
                 }
                 return;
             }
-        } else {
-            self.status = CardsDbStatus::Downloading;
-            self.mark_changed();
         }
 
-        match self.download(http, locale) {
+        self.status = CardsDbStatus::Downloading;
+        self.mark_changed();
+        progress(0, None);
+        match self.download(http, locale, &mut progress) {
             Ok(raw) => {
                 // D-03：先入内存再 best-effort 落盘。
                 self.index(raw.clone());
@@ -712,14 +724,22 @@ impl CardsDb {
     }
 
     /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表。
-    fn download(&self, http: &dyn HttpClient, locale: &str) -> Result<Vec<CardDataWire>, String> {
+    fn download(
+        &self,
+        http: &dyn HttpClient,
+        locale: &str,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<CardDataWire>, String> {
         let req = HttpRequest::new(
             snapshot::hsjson_cards_url(locale),
             CARDS_JSON_MAX_BYTES,
             self.fetch_timeout,
         )
         .with_attempts(self.download_max_attempts, self.download_retry_base_delay);
-        let json = http.fetch_json_limited(&req).map_err(|e| e.to_string())?;
+        let bytes = http
+            .fetch_bytes_limited_with_progress(&req, progress)
+            .map_err(|e| e.to_string())?;
+        let json: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         map_hsjson_cards(&json).map_err(|e| e.to_string())
     }
 

@@ -294,11 +294,13 @@ function buildCombatOdds(
   const total = odds ? odds.win + odds.tie + odds.loss : 0;
   if (!odds || total <= 0) {
     // 键名走 simUnsupportedI18nKey 白名单（未知原因 fail-close 到 bg.simUnsupported.unknown）
-    const why = opts.unsupportedReason
-      ? t(simUnsupportedI18nKey(opts.unsupportedReason))
-      : opts.failed
-        ? t('bg.resimError')
-        : '';
+    const reasonKey = opts.unsupportedReason
+      ? simUnsupportedI18nKey(opts.unsupportedReason)
+      : undefined;
+    const why = reasonKey ? t(reasonKey) : opts.failed ? t('bg.resimError') : '';
+    const shortWhy = reasonKey
+      ? t(reasonKey.replace('bg.simUnsupported.', 'bg.simUnsupportedShort.'))
+      : why;
     if (!why) return out;
     const ratio = document.createElement('div');
     ratio.className = 'bg-ratio unsupported';
@@ -307,7 +309,7 @@ function buildCombatOdds(
     out.push(
       opts.failed && !opts.unsupportedReason
         ? whyLine('i-err-f', why, 'bg-sim-detail err')
-        : whyLine('i-unknown', why, 'bg-unsupported-why'),
+        : whyLine('i-unknown', shortWhy, 'bg-unsupported-why'),
     );
     // B2：只说「饰品未建模」用户无从判断影响面，直接列出是哪张
     if (opts.unsupportedTrinkets?.length) {
@@ -382,6 +384,10 @@ function buildCombatOdds(
 }
 
 /** 可折叠「上次战斗」：我方 myCombatBoard + 对手最新 boards + 胜率估算 / 重摆 */
+export function bgEngineIterations(odds: BgSimResultVM | null | undefined): number {
+  return odds?.iterations ?? BG_SIM_ITERS;
+}
+
 /** ① 标题行：折叠箭头 + 「上次战斗」+ 右侧引擎来源（§6.11 ③） */
 function buildCombatHead(odds: BgSimResultVM | null | undefined, simUi: boolean): HTMLElement {
   // ① 标题行 20px：chevron + 「上次战斗」+ 右侧 .src 引擎说明（§6.11 ③）
@@ -400,7 +406,7 @@ function buildCombatHead(odds: BgSimResultVM | null | undefined, simUi: boolean)
     if (pro) {
       const src = document.createElement('span');
       src.className = 'src';
-      src.textContent = fmt('overlay.bgEngine', { n: BG_SIM_ITERS });
+      src.textContent = fmt('overlay.bgEngine', { n: bgEngineIterations(odds) });
       setTip(src, t('bg.simNotePro'));
       head.append(src);
     } else {

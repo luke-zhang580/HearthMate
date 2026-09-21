@@ -1,8 +1,8 @@
-//! IPC 命令面：49 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：55 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
-//! Electron 版的 49 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
+//! Electron 版的 55 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
 //! 登记面见 `src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
 //! 命令名恒等于函数名。因此：
@@ -49,7 +49,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 49 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 55 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -282,6 +282,12 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
         validators: &[],
     },
+    ChannelPolicy {
+        channel: "open-backups-dir",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
     // 引导第 2 步「我已重启」：炉石退出时会重写 log.config，结论必须重算
     ChannelPolicy {
         channel: "recheck-log-config",
@@ -377,8 +383,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "export-match-replay",
         roles: MAIN_ONLY,
-        args: &["key"],
-        validators: &["parse_match_key"],
+        args: &["payload"],
+        validators: &["parse_replay_export_opts"],
     },
     ChannelPolicy {
         channel: "search-cards",
@@ -423,6 +429,36 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         validators: &[],
     },
     ChannelPolicy {
+        channel: "skin-preset-list",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "skin-preset-save",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_user_skin_save_payload"],
+    },
+    ChannelPolicy {
+        channel: "skin-preset-rename",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_user_skin_rename_payload"],
+    },
+    ChannelPolicy {
+        channel: "skin-preset-delete",
+        roles: MAIN_ONLY,
+        args: &["id"],
+        validators: &["parse_user_skin_id"],
+    },
+    ChannelPolicy {
+        channel: "skin-preset-select",
+        roles: MAIN_ONLY,
+        args: &["id"],
+        validators: &["parse_user_skin_id"],
+    },
+    ChannelPolicy {
         channel: "focus-main",
         roles: OVERLAY_WINDOWS,
         args: &["target"],
@@ -443,11 +479,11 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     },
 ];
 
-/// 全部 49 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
+/// 全部 55 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
 ///
 /// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
 /// 而 `String` 算不出 `'static`。`tests::command_list_matches_policy` 锁死两边一致。
-pub const IPC_COMMANDS: [&str; 49] = [
+pub const IPC_COMMANDS: [&str; 55] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -471,6 +507,7 @@ pub const IPC_COMMANDS: [&str; 49] = [
     "deck_lib_save_current",
     "overlay_set_ignore",
     "open_logs_dir",
+    "open_backups_dir",
     "recheck_log_config",
     "get_card_details",
     "toggle_secret",
@@ -494,6 +531,11 @@ pub const IPC_COMMANDS: [&str; 49] = [
     "skin_remove_image",
     "skin_export",
     "skin_import",
+    "skin_preset_list",
+    "skin_preset_save",
+    "skin_preset_rename",
+    "skin_preset_delete",
+    "skin_preset_select",
     "focus_main",
     "overlay_hint_shown",
     "overlay_notify",
@@ -541,7 +583,7 @@ macro_rules! guard {
     };
 }
 
-/// 把 49 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 55 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -570,6 +612,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         deck::deck_lib_save_current,
         shell::overlay_set_ignore,
         shell::open_logs_dir,
+        shell::open_backups_dir,
         shell::recheck_log_config,
         cards::get_card_details,
         cards::toggle_secret,
@@ -593,6 +636,11 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         shell::skin_remove_image,
         shell::skin_export,
         shell::skin_import,
+        shell::skin_preset_list,
+        shell::skin_preset_save,
+        shell::skin_preset_rename,
+        shell::skin_preset_delete,
+        shell::skin_preset_select,
         bridge::focus_main,
         bridge::overlay_hint_shown,
         bridge::overlay_notify,
@@ -633,7 +681,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 49 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 55 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -662,6 +710,7 @@ mod tests {
             ("deck-lib-save-current", true, false, false),
             ("overlay-set-ignore", true, true, true),
             ("open-logs-dir", true, false, false),
+            ("open-backups-dir", true, false, false),
             ("recheck-log-config", true, false, false),
             ("get-card-details", true, true, true),
             ("toggle-secret", false, true, true),
@@ -685,11 +734,16 @@ mod tests {
             ("skin-remove-image", true, false, false),
             ("skin-export", true, false, false),
             ("skin-import", true, false, false),
+            ("skin-preset-list", true, false, false),
+            ("skin-preset-save", true, false, false),
+            ("skin-preset-rename", true, false, false),
+            ("skin-preset-delete", true, false, false),
+            ("skin-preset-select", true, false, false),
             ("focus-main", false, true, true),
             ("overlay-hint-shown", false, true, true),
             ("overlay-notify", false, true, true),
         ];
-        assert_eq!(MATRIX.len(), 49);
+        assert_eq!(MATRIX.len(), 55);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -715,10 +769,10 @@ mod tests {
     }
 
     #[test]
-    fn policy_has_exactly_49_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 49);
+    fn policy_has_exactly_55_unique_channels() {
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 55);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 49, "通道名重复");
+        assert_eq!(unique.len(), 55, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -728,7 +782,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 49, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 55, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
@@ -881,7 +935,7 @@ mod tests {
                 .collect();
             from_ts.push((key.to_string(), args));
         }
-        assert_eq!(from_ts.len(), 49, "从 api.ts 解出的通道数不对");
+        assert_eq!(from_ts.len(), 55, "从 api.ts 解出的通道数不对");
         let want: std::collections::BTreeMap<&str, Vec<&str>> = IPC_CHANNEL_POLICY
             .iter()
             .map(|p| (p.channel, p.args.to_vec()))

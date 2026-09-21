@@ -6,7 +6,12 @@
  * 离线时也还有图。CDN 直连（shared/overlay.ts 的三家地址）保留为回退链的后几档。
  */
 import { cardArtCss, cardArtUrl } from '../../../shared/cardArt.js';
-import { firestoneCardRenderUrl, hsArtRenderUrl, hsArtTileCss } from '../../../shared/overlay.js';
+import {
+  firestoneCardRenderUrl,
+  hsArtRenderUrl,
+  hsArtTileCss,
+  hsArtTileUrl,
+} from '../../../shared/overlay.js';
 
 // 整卡渲染的两个 CDN 口径由本模块转发给 cardPop（回退链里仍要直连）；
 // tile 一侧只在本文件内部当回退用，不再转发。
@@ -21,6 +26,11 @@ export { firestoneCardRenderUrl, hsArtRenderUrl };
  */
 export function cardArtTileCss(cardId: string): string {
   return cardArtCss({ cardId, kind: 'tile' }) || hsArtTileCss(cardId);
+}
+
+/** 小图 `<img>` 的安全回退链：本地缓存协议失败后退 HearthstoneJSON。 */
+export function cardArtTileUrls(cardId: string): string[] {
+  return [cardArtUrl({ cardId, kind: 'tile' }), hsArtTileUrl(cardId)].filter(Boolean);
 }
 
 /**

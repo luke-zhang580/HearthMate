@@ -88,6 +88,7 @@ import {
   parseMatchNotePayload,
   parseIncludeArchived,
   parseCsvExportOpts,
+  parseReplayExportOpts,
   parseMatchPageQuery,
   parseOverlayIgnore,
   parsePremium,
@@ -128,6 +129,9 @@ import {
   parseFocusMainTarget,
   parseOverlayNotice,
   parseSkinExportPayload,
+  parseUserSkinId,
+  parseUserSkinRenamePayload,
+  parseUserSkinSavePayload,
 } from './ipcSchema';
 import {
   encodeHttpOverlayTokenForDisk,
@@ -153,6 +157,11 @@ import {
   skinCurrentDir,
   skinExportFileName,
   toFileUrl,
+  deleteUserSkinPreset,
+  listUserSkinPresets,
+  readUserSkinPreset,
+  renameUserSkinPreset,
+  saveUserSkinPreset,
 } from './skinFiles';
 import {
   BACKUP_USER_DATA_FILES,
@@ -162,12 +171,13 @@ import {
   backupDestDir,
   backupDirStamp,
   backupFileDigest,
-  backupIpcCanceled,
   backupIpcFailed,
   backupIpcOk,
   backupJoin,
   backupManifestJson,
   backupOpenDialogOpts,
+  backupRestoreStartDir,
+  backupsDir,
   restoreCanceled,
   restoreConfirmDialogOpts,
   restoreConfirmed,
@@ -181,7 +191,7 @@ import {
 } from './fsSafe';
 import { matchRecordKey, matchesFilter, matchesToCsv } from './stats';
 import { matchPageFilterOf, matchPagePayload } from './matchRecord';
-import { visibleMatchRecords } from './streamerMode';
+import { exportMatchRecords, visibleMatchRecords } from './streamerMode';
 import { hsLogsDirKnown, resolveHsLogsDir } from './hsPath';
 import { parseSimBattlePayload } from './bgSimSanitize';
 import { simulateBattleProRaced } from './bgSimPro';
@@ -846,6 +856,18 @@ function registerShellIpc(host: MainIpcHost): void {
     return ipcOpenDirResult(false);
   });
 
+  handleIpc('open-backups-dir', async () => {
+    try {
+      const dir = backupsDir(app.getPath('userData'));
+      fs.mkdirSync(dir, { recursive: true });
+      const result = await shell.openPath(dir);
+      return ipcOpenDirResult(result === '', result ? 'unavailable' : undefined);
+    } catch (err) {
+      console.warn('[shell] open backups dir', err);
+      return ipcOpenDirResult(false, 'unavailable');
+    }
+  });
+
   /**
    * OBS 浏览器源完整地址（含随机 token）。有意不进 host.buildState 广播（token 会
    * 流向悬浮层窗口与状态截图），仅主窗口 preload 暴露、用户点击复制时按需获取。
@@ -908,6 +930,23 @@ function registerBgIpc(host: MainIpcHost): void {
  * 用户原路径。换图先落到唯一文件名并提交设置，成功后再回收旧文件（A03）。
  */
 function registerSkinIpc(host: MainIpcHost): void {
+  const userData = (): string => app.getPath('userData');
+  const legacySkin = () => ({
+    preset: host.ctx.settings.all.skinPreset,
+    json: host.ctx.settings.all.skinAdvancedJson,
+    image: host.ctx.settings.all.skinBgImage,
+  });
+  const selectionPatch = (
+    id: string,
+    json: string,
+    image: string,
+  ): Partial<AppState['settings']> => ({
+    skinPreset: `custom:${id}`,
+    skinAdvancedJson: json,
+    skinBgImage: image,
+    skinBgMode: image ? 'image' : 'color',
+  });
+
   handleIpc('skin-pick-image', async () => {
     let incoming = '';
     try {
@@ -1013,6 +1052,93 @@ function registerSkinIpc(host: MainIpcHost): void {
       return ipcWrite();
     }
   });
+
+  handleIpc('skin-preset-list', () => {
+    try {
+      return { ok: true as const, ...listUserSkinPresets(userData(), legacySkin()) };
+    } catch (err) {
+      console.warn('[skin] list presets', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-preset-save', (_e, payload: unknown) => {
+    const parsed = parseUserSkinSavePayload(payload);
+    if (!parsed) return ipcInvalid();
+    try {
+      const selection = saveUserSkinPreset(userData(), parsed);
+      return { ok: true as const, ...selection };
+    } catch (err) {
+      console.warn('[skin] save preset', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-preset-rename', (_e, payload: unknown) => {
+    const parsed = parseUserSkinRenamePayload(payload);
+    if (!parsed) return ipcInvalid();
+    try {
+      return {
+        ok: true as const,
+        preset: renameUserSkinPreset(userData(), parsed.id, parsed.name),
+      };
+    } catch (err) {
+      console.warn('[skin] rename preset', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-preset-select', (_e, rawId: unknown) => {
+    const id = parseUserSkinId(rawId);
+    if (!id) return ipcInvalid();
+    try {
+      const selection = readUserSkinPreset(userData(), id);
+      host.ctx.settings.set(selectionPatch(id, selection.json, selection.image));
+      host.broadcast();
+      return { ok: true as const, ...selection };
+    } catch (err) {
+      console.warn('[skin] select preset', err);
+      return ipcWrite();
+    }
+  });
+
+  handleIpc('skin-preset-delete', (_e, rawId: unknown) => {
+    const id = parseUserSkinId(rawId);
+    if (!id) return ipcInvalid();
+    const selected = host.ctx.settings.all.skinPreset === `custom:${id}`;
+    const previous = selected
+      ? {
+          skinPreset: host.ctx.settings.all.skinPreset,
+          skinAdvancedJson: host.ctx.settings.all.skinAdvancedJson,
+          skinBgImage: host.ctx.settings.all.skinBgImage,
+          skinBgMode: host.ctx.settings.all.skinBgMode,
+        }
+      : undefined;
+    try {
+      // 先提交可回滚的设置，再删槽；删槽事务失败时把设置写回，旧槽与旧索引均仍在。
+      if (selected) {
+        host.ctx.settings.set({
+          skinPreset: 'slate',
+          skinAdvancedJson: '{}',
+          skinBgImage: '',
+          skinBgMode: 'color',
+        });
+      }
+      deleteUserSkinPreset(userData(), id);
+      host.broadcast();
+      return ipcOkFlag(true);
+    } catch (err) {
+      if (previous) {
+        try {
+          host.ctx.settings.set(previous);
+        } catch (rollbackError) {
+          console.warn('[skin] rollback deleted preset selection', rollbackError);
+        }
+      }
+      console.warn('[skin] delete preset', err);
+      return ipcWrite();
+    }
+  });
 }
 
 /**
@@ -1054,18 +1180,22 @@ function registerOverlayBridgeIpc(host: MainIpcHost): void {
 
 /** 文件对话框类：CSV / 备份 / 清除战绩 / 分享图 / 回放导出（主窗口独占的特权面） */
 function registerExportIpc(host: MainIpcHost): void {
-  // 注意：CSV 导出**有意不做**主播模式脱敏——这是用户主动发起的本地数据导出，
-  // 语义是"完整个人存档"，与屏幕/直播采集的展示口径（host.buildState/get-matches 已脱敏）不同。
   handleIpc('export-matches-csv', async (_e, raw?: unknown) => {
-    const { filter, includeArchived } = parseCsvExportOpts(raw);
+    const { filter, includeArchived, preserveRealNames } = parseCsvExportOpts(raw);
     try {
       const opts = matchesCsvSaveDialogOpts();
       const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
-      const rows = host.ctx.matches
+      const storedRows = host.ctx.matches
         .allRecords({ includeArchived })
         .filter((record) => matchesFilter(record, filter));
+      const rows = exportMatchRecords(
+        storedRows,
+        host.ctx.settings.all.streamerMode,
+        preserveRealNames,
+        host.streamerMaskLabels().opponent,
+      );
       writeFileAtomic(filePath, matchesToCsv(rows));
       return ipcSavedPath(filePath);
     } catch (err) {
@@ -1079,12 +1209,9 @@ function registerExportIpc(host: MainIpcHost): void {
     let tempDir = '';
     const copied: string[] = [];
     try {
-      const opts = backupOpenDialogOpts();
-      const res = await showOpenDialogOnMain(opts);
-      const parent = openDialogDir(res);
-      if (!ipcNonEmpty(parent)) {
-        return backupIpcCanceled(copied);
-      }
+      const userData = app.getPath('userData');
+      const parent = backupsDir(userData);
+      fs.mkdirSync(parent, { recursive: true });
       host.ctx.arenaContainsGeneration++;
       if (hasActiveTimer(host.ctx.arenaContainsTimer)) {
         clearTimeout(host.ctx.arenaContainsTimer);
@@ -1101,7 +1228,6 @@ function registerExportIpc(host: MainIpcHost): void {
       const finalDir = backupDestDir(parent, stamp);
       tempDir = backupStagingDir(parent, process.pid, Date.now());
       fs.mkdirSync(tempDir, { recursive: false });
-      const userData = app.getPath('userData');
       const copiedNames = backupCopyUserDataFiles(BACKUP_USER_DATA_FILES, userData, tempDir, {
         exists: (p) => fs.existsSync(p),
         copy: (src, dest) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL),
@@ -1250,7 +1376,11 @@ function registerExportIpc(host: MainIpcHost): void {
    */
   handleIpc('restore-data', async () => {
     try {
-      const res = await showOpenDialogOnMain(backupOpenDialogOpts());
+      const userData = app.getPath('userData');
+      const res = await showOpenDialogOnMain({
+        ...backupOpenDialogOpts(),
+        defaultPath: backupRestoreStartDir(userData),
+      });
       const dir = openDialogDir(res);
       if (!ipcNonEmpty(dir)) return restoreCanceled();
 
@@ -1259,7 +1389,6 @@ function registerExportIpc(host: MainIpcHost): void {
       );
       if (!restoreConfirmed(confirm.response)) return restoreCanceled();
 
-      const userData = app.getPath('userData');
       const restored = restoreUserDataFiles(BACKUP_USER_DATA_FILES, dir, userData, {
         exists: (p) => fs.existsSync(p),
         copy: (src, dest) => {
@@ -1351,7 +1480,7 @@ function registerExportIpc(host: MainIpcHost): void {
   });
 
   handleIpc('export-match-replay', async (_e, raw: unknown) => {
-    const key = parseMatchKey(raw);
+    const { key, preserveRealNames } = parseReplayExportOpts(raw);
     const rec = host.ctx.matches.list().find((m) => matchRecordKey(m) === key);
     if (!rec) return ipcNotFound();
     try {
@@ -1363,13 +1492,19 @@ function registerExportIpc(host: MainIpcHost): void {
       const res = await showSaveDialogOnMain(opts);
       const filePath = saveDialogFilePath(res);
       if (!ipcNonEmpty(filePath)) return ipcCanceled();
+      const [exportedRecord] = exportMatchRecords(
+        [rec],
+        host.ctx.settings.all.streamerMode,
+        preserveRealNames,
+        host.streamerMaskLabels().opponent,
+      );
       writeFileAtomic(
         filePath,
         JSON.stringify(
           {
             version: 1,
             exportedAt: Date.now(),
-            record: rec,
+            record: exportedRecord,
           },
           null,
           2,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { DEFAULT_LANG, I18n, normalizeLang } from '../i18n';
 
 /** root/locales 结构：目录外放"诱饵"文件，穿越成功才会读到 */
@@ -94,70 +95,47 @@ test('内置语言包：中英文键集合一致且无空文案', () => {
   }
 });
 
-function walkTs(dir: string, acc: string[] = []): string[] {
-  for (const name of fs.readdirSync(dir)) {
-    const full = path.join(dir, name);
-    if (fs.statSync(full).isDirectory()) {
-      if (name === 'test' || name === 'node_modules') continue;
-      walkTs(full, acc);
-    } else if (name.endsWith('.ts') || name.endsWith('.html')) acc.push(full);
-  }
-  return acc;
-}
-
-test('源码静态 i18n key 都在语言包里', () => {
+test('i18n 审计：src/crates 静态引用完整，动态前缀均显式登记', () => {
   const root = path.resolve(__dirname, '../../..');
-  const zh = JSON.parse(
-    fs.readFileSync(path.join(root, 'locales', 'zh-CN.json'), 'utf8'),
-  ) as Record<string, string>;
-  const re = /\b(?:t|fmt|tOr|fmtOr|i18n\.t)\(\s*['"]([a-zA-Z][a-zA-Z0-9.]*)['"]/g;
-  const dataRe = /data-i18n(?:-placeholder)?="([a-zA-Z][a-zA-Z0-9.]*)"/g;
-  const missing: string[] = [];
-  for (const file of [
-    ...walkTs(path.join(root, 'src', 'main')),
-    ...walkTs(path.join(root, 'src', 'renderer')),
+  const result = spawnSync(
+    process.execPath,
+    [path.join(root, 'scripts/i18n-audit.mjs'), '--json', '--check'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const report = JSON.parse(result.stdout) as {
+    totalKeys: number;
+    localeMismatch: { onlyZh: string[]; onlyEn: string[] };
+    missingStatic: unknown[];
+    unregisteredDynamic: unknown[];
+    invalidFamilies: string[];
+    families: { prefix: string; source: string; keys: string[] }[];
+    unused: string[];
+  };
+  assert.ok(report.totalKeys > 1_000, '语言包扫描面异常偏小');
+  assert.deepEqual(report.localeMismatch, { onlyZh: [], onlyEn: [] });
+  assert.deepEqual(report.missingStatic, []);
+  assert.deepEqual(report.unregisteredDynamic, []);
+  assert.deepEqual(report.invalidFamilies, []);
+  const prefixes = new Set(report.families.map((family) => family.prefix));
+  for (const prefix of [
+    'counter.',
+    'counterTip.',
+    'secretTrig.',
+    'bg.simUnsupported.',
+    'marker.',
   ]) {
-    const text = fs.readFileSync(file, 'utf8');
-    for (const m of text.matchAll(re)) {
-      if (!(m[1] in zh)) missing.push(`${path.relative(root, file)}:${m[1]}`);
-    }
-    for (const m of text.matchAll(dataRe)) {
-      if (!(m[1] in zh)) missing.push(`${path.relative(root, file)}:data-i18n:${m[1]}`);
-    }
+    assert.ok(prefixes.has(prefix), `动态键族未登记：${prefix}`);
   }
-  assert.deepEqual(missing, [], `缺失语言包 key：${missing.join(', ')}`);
-});
-
-test('动态拼接的 i18n key 全部在语言包里：counter.* / counterTip.* / secretTrig.*', () => {
-  const root = path.resolve(__dirname, '../../..');
-  const read = (lang: string): Record<string, string> =>
-    JSON.parse(fs.readFileSync(path.join(root, 'locales', `${lang}.json`), 'utf8')) as Record<
-      string,
-      string
-    >;
-  const zh = read('zh-CN');
-  const en = read('en-US');
-  // 渲染层用 t(`counter.${id}`) / tOr(`counterTip.${id}`) / tOr(`secretTrig.${trigger}`)，静态扫描看不见
-  const { SPECIAL_COUNTER_IDS } = require('../hs/specialCounters') as {
-    SPECIAL_COUNTER_IDS: readonly string[];
-  };
-  const { SECRET_TRIGGERS } = require('../hs/secrets') as {
-    SECRET_TRIGGERS: Record<string, string[]>;
-  };
-  const missing: string[] = [];
-  const need = (key: string) => {
-    if (!(key in zh)) missing.push(`zh-CN:${key}`);
-    if (!(key in en)) missing.push(`en-US:${key}`);
-  };
-  for (const id of SPECIAL_COUNTER_IDS) {
-    need(`counter.${id}`);
-    need(`counterTip.${id}`);
-  }
-  const triggers = new Set<string>();
-  for (const list of Object.values(SECRET_TRIGGERS)) for (const tr of list) triggers.add(tr);
-  assert.ok(triggers.size >= 10, '触发类型表不应为空');
-  for (const tr of triggers) need(`secretTrig.${tr}`);
-  assert.deepEqual(missing, [], `动态 key 缺失：${missing.join(', ')}`);
+  const dynamicKeys = new Set(report.families.flatMap((family) => family.keys));
+  assert.equal(
+    report.unused.some((key) => dynamicKeys.has(key)),
+    false,
+    '动态族成员不得误报为未引用',
+  );
 });
 
 test('A07：广播语言取 i18n.lang（实际字典），不是 settings 偏好', () => {

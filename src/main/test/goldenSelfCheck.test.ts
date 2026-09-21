@@ -53,6 +53,15 @@ function readMaybeGz(file: string): string {
   throw new Error(`金标文件缺失：${file}（也没有 .gz）`);
 }
 
+/**
+ * canonical JSON/JSONL 的仓库字节契约是 LF；旧 Windows 工作树可能在新增
+ * `.gitattributes` 前已被 core.autocrlf 检出成 CRLF。比较时只消除这层 checkout
+ * 变换，生成器本身若改变空白、键序或末尾换行仍会失败。
+ */
+function readCanonical(file: string): string {
+  return readMaybeGz(file).replace(/\r\n/g, '\n');
+}
+
 function caseDirs(): string[] {
   assert.ok(
     fs.existsSync(POWER),
@@ -150,13 +159,13 @@ test('金标自检：随机抽 20 个 power case 重放，events / vm 与落盘�
     const replayed = replayPower(chunks, dbOf(meta, dir), decksOf(dir, meta));
     assert.equal(
       canonicalJsonLines(replayed.events),
-      readMaybeGz(path.join(POWER, dir, 'events.jsonl')),
+      readCanonical(path.join(POWER, dir, 'events.jsonl')),
       `${dir}: events.jsonl 与重放结果不符`,
     );
     if (meta.hasVm) {
       assert.equal(
         canonicalJsonFile(replayed.vm),
-        fs.readFileSync(path.join(POWER, dir, 'vm.json'), 'utf8'),
+        readCanonical(path.join(POWER, dir, 'vm.json')),
         `${dir}: vm.json 与重放结果不符`,
       );
     } else {
@@ -182,7 +191,7 @@ test('金标自检：先喂 Decks.log 的 case 逐个重放，vm 与落盘逐字
     const replayed = replayPower(chunksOf(dir, meta), dbOf(meta, dir), decksOf(dir, meta));
     assert.equal(
       canonicalJsonFile(replayed.vm),
-      fs.readFileSync(path.join(POWER, dir, 'vm.json'), 'utf8'),
+      readCanonical(path.join(POWER, dir, 'vm.json')),
       `${dir}: vm.json 与重放结果不符`,
     );
   }
@@ -262,7 +271,7 @@ test('金标自检：其余各域的产物齐备且是合法 canonical JSON', ()
     const file = path.join(GOLDEN, rel);
     assert.ok(fs.existsSync(file), `金标缺文件：${rel}`);
     if (!rel.endsWith('.json')) continue;
-    const text = fs.readFileSync(file, 'utf8');
+    const text = readCanonical(file);
     assert.ok(text.endsWith('\n'), `${rel}: canonical 文件必须以换行结尾`);
     assert.equal(
       canonicalJsonFile(JSON.parse(text) as unknown),

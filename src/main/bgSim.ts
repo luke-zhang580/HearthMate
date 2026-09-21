@@ -66,6 +66,8 @@ export interface SimSummary {
   win: number;
   tie: number;
   loss: number;
+  /** 引擎实际完成的模拟局数，供 Electron 渲染层展示。 */
+  iterations?: number;
   /** 一局样本回放摘要（官方引擎 includeOutcomeSamples）；UI 折叠展示 */
   sample?: BgSimSample;
   unknown?: number;
@@ -171,7 +173,14 @@ export function summarizeSimResult(
     delta++;
   }
   const pct = units.map((value) => value / 100);
-  const out: SimSummary = { win: pct[0], tie: pct[1], loss: pct[2], engine: r.engine };
+  const out: SimSummary = {
+    win: pct[0],
+    tie: pct[1],
+    loss: pct[2],
+    engine: r.engine,
+    // 标题只在官方（pro）引擎路径展示迭代数；basic 没有对应标题，也避免扩大旧 VM。
+    ...(r.engine === 'pro' ? { iterations: r.iterations } : {}),
+  };
   if (r.sample) out.sample = r.sample;
   if (r.cardsFetchedAt != null) out.cardsFetchedAt = r.cardsFetchedAt;
   if (r.cardsStale) out.cardsStale = true;

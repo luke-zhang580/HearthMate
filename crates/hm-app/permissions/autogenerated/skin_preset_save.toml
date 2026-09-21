@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skin-preset-save"
+description = "Enables the skin_preset_save command without any pre-configured scope."
+commands.allow = ["skin_preset_save"]
+
+[[permission]]
+identifier = "deny-skin-preset-save"
+description = "Denies the skin_preset_save command without any pre-configured scope."
+commands.deny = ["skin_preset_save"]

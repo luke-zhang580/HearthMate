@@ -1,4 +1,4 @@
-//! Firestone 解包快照（`src/main/firestonePack.ts` + `firestoneExtract.ts` 的纯逻辑部分）。
+//! Firestone 解包快照（`src/main/firestonePack.ts` + `firestoneExtract.ts`）。
 //!
 //! `RELATED_CARDS` / `DARK_GIFTS` / 具名分组 / 公开端点的结构校验、择优加载与查询。
 //!
@@ -8,17 +8,12 @@
 //! `{ version, extractedAt, related: {cardId: cardId[]}, groups: {NAME: cardId[]}, endpoints?: {...} }`。
 //! 与 TS 逐字节兼容。
 //!
-//! # 未移植
-//!
-//! `firestoneExtract.ts` 里**读本机 Overwolf 安装目录并正则解包 JS chunk** 的部分
-//! （`findLocalFirestone` / `parseCardIds` / `parseListBody`）是 Windows 专属、且依赖
-//! 一个小型 JS 词法扫描器。本文件移植了其中与平台无关的三件：版本比较、括号配对扫描、
-//! `CardIds["X"] = "Y"` 表解析；目录发现与 chunk 定位留给 hm-app（`#[cfg(windows)]`）。
-
 use super::{card_id_lookup_keys, strip_set_prefix};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Firestone 扩展 id（Overwolf）。
 pub const FIRESTONE_EXT_ID: &str = "lnknbakkpommmjjdnelmfbjjdbocfpnpbkijjnob";
@@ -29,6 +24,24 @@ const MAX_GROUPS: usize = 400;
 const MAX_GROUP_CARDS: usize = 400;
 /// 可能牌池展示上限。
 pub const POSSIBLE_POOL_MAX: usize = 16;
+
+/// 本机 Firestone 扩展的一份可解包安装。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirestoneInstall {
+    pub version: String,
+    pub dir: PathBuf,
+    pub related_js: PathBuf,
+    pub main_js: Option<PathBuf>,
+}
+
+/// 安装发现 / chunk 读取失败。错误文本会直接进启动日志，必须带已检查的路径。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FirestoneExtractError {
+    #[error("Firestone install discovery failed: {0}")]
+    Discovery(String),
+    #[error("Firestone source read failed: {0}")]
+    Read(String),
+}
 
 /// 解包快照里记录的公开端点绝对 URL（含 `%modeFilter%` 之类的占位符）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -190,6 +203,155 @@ fn leading_int(s: &str) -> Option<i64> {
         .map(|(_, c)| c)
         .collect();
     digits.parse().ok()
+}
+
+/// Windows 的已知 Firestone 扩展根目录候选。
+#[must_use]
+pub fn windows_firestone_extension_roots(local_app_data: Option<&Path>) -> Vec<PathBuf> {
+    local_app_data
+        .map(|root| {
+            vec![root
+                .join("Overwolf")
+                .join("Extensions")
+                .join(FIRESTONE_EXT_ID)]
+        })
+        .unwrap_or_default()
+}
+
+fn is_numeric_version_dir(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn newest_js(dir: &Path, prefix: &str) -> Result<Option<PathBuf>, FirestoneExtractError> {
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        FirestoneExtractError::Read(format!("read directory {}: {e}", dir.display()))
+    })?;
+    let mut hits: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            FirestoneExtractError::Read(format!("enumerate directory {}: {e}", dir.display()))
+        })?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(prefix) || !name.ends_with(".js") {
+            continue;
+        }
+        let meta = entry.metadata().map_err(|e| {
+            FirestoneExtractError::Read(format!("stat {}: {e}", entry.path().display()))
+        })?;
+        if meta.is_file() {
+            hits.push((
+                entry.path(),
+                meta.modified().unwrap_or(UNIX_EPOCH),
+                meta.len(),
+            ));
+        }
+    }
+    hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+    Ok(hits.into_iter().next().map(|(path, _, _)| path))
+}
+
+/// 在给定扩展根目录中发现最新可解包安装。
+pub fn discover_firestone_in_roots(
+    roots: &[PathBuf],
+) -> Result<FirestoneInstall, FirestoneExtractError> {
+    if roots.is_empty() {
+        return Err(FirestoneExtractError::Discovery(
+            "no candidate roots (LOCALAPPDATA is unavailable)".to_string(),
+        ));
+    }
+    let mut installs = Vec::new();
+    let mut diagnostics = Vec::new();
+    for root in roots {
+        if !root.is_dir() {
+            diagnostics.push(format!("{}: directory not found", root.display()));
+            continue;
+        }
+        let entries = match std::fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(e) => {
+                diagnostics.push(format!("{}: cannot enumerate: {e}", root.display()));
+                continue;
+            }
+        };
+        let mut versions: Vec<String> = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().to_string();
+            if is_numeric_version_dir(&name) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                versions.push(name);
+            }
+        }
+        versions.sort_by(|a, b| compare_firestone_version(a, b));
+        let Some(version) = versions.pop() else {
+            diagnostics.push(format!(
+                "{}: no numeric version directories",
+                root.display()
+            ));
+            continue;
+        };
+        let dir = root.join(&version);
+        let files_dir = dir.join("Files");
+        let related_js = match newest_js(&files_dir, "64.") {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                diagnostics.push(format!(
+                    "{}: latest version {version} has no Files/64.*.js",
+                    root.display()
+                ));
+                continue;
+            }
+            Err(e) => {
+                diagnostics.push(e.to_string());
+                continue;
+            }
+        };
+        let main_js = match newest_js(&files_dir, "main.") {
+            Ok(path) => path,
+            Err(e) => {
+                diagnostics.push(e.to_string());
+                None
+            }
+        };
+        installs.push(FirestoneInstall {
+            version,
+            dir,
+            related_js,
+            main_js,
+        });
+    }
+    installs.sort_by(|a, b| compare_firestone_version(&a.version, &b.version));
+    installs.pop().ok_or_else(|| {
+        FirestoneExtractError::Discovery(format!(
+            "searched [{}]; {}",
+            roots
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            diagnostics.join("; ")
+        ))
+    })
+}
+
+/// 当前 Windows 用户的 Firestone 安装。非 Windows 明确返回“不支持”。
+pub fn find_local_firestone() -> Result<FirestoneInstall, FirestoneExtractError> {
+    #[cfg(windows)]
+    {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        discover_firestone_in_roots(&windows_firestone_extension_roots(local.as_deref()))
+    }
+    #[cfg(not(windows))]
+    {
+        Err(FirestoneExtractError::Discovery(
+            "local Firestone discovery is only supported on Windows".to_string(),
+        ))
+    }
 }
 
 /// 从一组候选文件里挑最优解包快照（TS 的 `loadFirestonePack`）。
@@ -359,23 +521,25 @@ pub fn matching_bracket(
     open_ch: char,
     close_ch: char,
 ) -> Option<usize> {
-    let bytes: Vec<char> = src.chars().collect();
+    let bytes = src.as_bytes();
+    let open = open_ch as u8;
+    let close = close_ch as u8;
     let mut depth = 0i32;
     let mut i = open_idx;
     while i < bytes.len() {
         let ch = bytes[i];
-        if ch == open_ch {
+        if ch == open {
             depth += 1;
-        } else if ch == close_ch {
+        } else if ch == close {
             depth -= 1;
             if depth == 0 {
                 return Some(i);
             }
-        } else if ch == '"' || ch == '\'' || ch == '`' {
+        } else if matches!(ch, b'"' | b'\'' | b'`') {
             let quote = ch;
             i += 1;
             while i < bytes.len() && bytes[i] != quote {
-                if bytes[i] == '\\' {
+                if bytes[i] == b'\\' {
                     i += 1;
                 }
                 i += 1;
@@ -384,6 +548,272 @@ pub fn matching_bracket(
         i += 1;
     }
     None
+}
+
+fn parse_list_body(
+    body: &str,
+    card_ids: &IndexMap<String, String>,
+    named: &IndexMap<String, Vec<String>>,
+) -> Option<Vec<String>> {
+    if regex::Regex::new(r"\bfunction\b|=>")
+        .expect("constant regex")
+        .is_match(body)
+    {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut seen = IndexSet::new();
+    let spread_re = regex::Regex::new(r"\.\.\.([A-Z][A-Z0-9_]*)").expect("constant regex");
+    for caps in spread_re.captures_iter(body) {
+        if let Some(group) = caps.get(1).and_then(|m| named.get(m.as_str())) {
+            for id in group {
+                if is_card_id(id) && seen.insert(id.clone()) {
+                    out.push(id.clone());
+                }
+            }
+        }
+    }
+    let ref_re =
+        regex::Regex::new(r"(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)").expect("constant regex");
+    for caps in ref_re.captures_iter(body) {
+        if let Some(id) = caps.get(1).and_then(|m| card_ids.get(m.as_str())) {
+            if is_card_id(id) && seen.insert(id.clone()) {
+                out.push(id.clone());
+            }
+        }
+    }
+    let ident = body.trim();
+    if is_group_name(ident) {
+        if let Some(group) = named.get(ident) {
+            for id in group {
+                if is_card_id(id) && seen.insert(id.clone()) {
+                    out.push(id.clone());
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+fn collect_named_list_bodies(src: &str) -> IndexMap<String, String> {
+    let re = regex::Regex::new(r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[")
+        .expect("constant regex");
+    let mut out = IndexMap::new();
+    for caps in re.captures_iter(src) {
+        let (Some(name), Some(full)) = (caps.get(1), caps.get(0)) else {
+            continue;
+        };
+        let open = full.end() - 1;
+        if let Some(close) = matching_bracket(src, open, '[', ']') {
+            out.insert(name.as_str().to_string(), src[open + 1..close].to_string());
+        }
+    }
+    out
+}
+
+fn parse_named_card_lists(
+    src: &str,
+    card_ids: &IndexMap<String, String>,
+) -> IndexMap<String, Vec<String>> {
+    let raw = collect_named_list_bodies(src);
+    let mut named: IndexMap<String, Vec<String>> = IndexMap::new();
+    for _ in 0..8 {
+        let mut progress = false;
+        for (name, body) in &raw {
+            let Some(mut resolved) = parse_list_body(body, card_ids, &named) else {
+                continue;
+            };
+            resolved.truncate(MAX_GROUP_CARDS);
+            if named
+                .get(name)
+                .is_none_or(|prev| prev.len() < resolved.len())
+            {
+                named.insert(name.clone(), resolved);
+                progress = true;
+            }
+        }
+        if !progress {
+            break;
+        }
+    }
+    named
+}
+
+fn parse_related_object(
+    src: &str,
+    export_name: &str,
+    card_ids: &IndexMap<String, String>,
+    named: &IndexMap<String, Vec<String>>,
+) -> IndexMap<String, Vec<String>> {
+    let needle = format!("exports.{export_name} = {{");
+    let Some(start) = src.find(&needle) else {
+        return IndexMap::new();
+    };
+    let Some(open) = src[start..].find('{').map(|idx| start + idx) else {
+        return IndexMap::new();
+    };
+    let Some(close) = matching_bracket(src, open, '{', '}') else {
+        return IndexMap::new();
+    };
+    let body = &src[open + 1..close];
+    let key_re =
+        regex::Regex::new(r"\[(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)\]\s*:").expect("constant regex");
+    let ident_re = regex::Regex::new(r"^([A-Z][A-Z0-9_]*)").expect("constant regex");
+    let mut out: IndexMap<String, Vec<String>> = IndexMap::new();
+    for caps in key_re.captures_iter(body) {
+        let (Some(key), Some(full)) = (caps.get(1), caps.get(0)) else {
+            continue;
+        };
+        let Some(source_id) = card_ids.get(key.as_str()) else {
+            continue;
+        };
+        let mut i = full.end();
+        while body.as_bytes().get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        let ids = match body.as_bytes().get(i) {
+            Some(b'[') => {
+                let Some(end) = matching_bracket(body, i, '[', ']') else {
+                    continue;
+                };
+                parse_list_body(&body[i + 1..end], card_ids, named)
+            }
+            _ => ident_re
+                .captures(&body[i..])
+                .and_then(|c| c.get(1))
+                .and_then(|m| named.get(m.as_str()).cloned()),
+        };
+        let Some(ids) = ids else { continue };
+        let merged = out.entry(source_id.clone()).or_default();
+        let mut seen: IndexSet<String> = merged.iter().cloned().collect();
+        for id in ids {
+            if id != *source_id && seen.insert(id.clone()) {
+                merged.push(id);
+                if merged.len() >= MAX_RELATED_PER_SOURCE {
+                    break;
+                }
+            }
+        }
+        if out.len() >= MAX_RELATED_SOURCES {
+            break;
+        }
+    }
+    out.retain(|_, ids| !ids.is_empty());
+    out
+}
+
+fn merge_related(
+    maps: impl IntoIterator<Item = IndexMap<String, Vec<String>>>,
+) -> IndexMap<String, Vec<String>> {
+    let mut out: IndexMap<String, Vec<String>> = IndexMap::new();
+    for map in maps {
+        for (source, ids) in map {
+            let merged = out.entry(source.clone()).or_default();
+            let mut seen: IndexSet<String> = merged.iter().cloned().collect();
+            for id in ids {
+                if id != source && seen.insert(id.clone()) {
+                    merged.push(id);
+                    if merged.len() >= MAX_RELATED_PER_SOURCE {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out.retain(|_, ids| !ids.is_empty());
+    out
+}
+
+fn first_https(src: &str, pattern: &str) -> Option<String> {
+    regex::Regex::new(pattern)
+        .expect("constant regex")
+        .find(src)
+        .map(|m| m.as_str().to_string())
+}
+
+#[must_use]
+pub fn extract_endpoints_from_main(src: &str) -> FirestonePackEndpoints {
+    FirestonePackEndpoints {
+        discovery_pool: first_https(
+            src,
+            r##"https://static\.zerotoheroes\.com/api/arena/stats/discover/[^\s'"`]+"##,
+        ),
+        arena_cards: first_https(
+            src,
+            r##"https://static\.zerotoheroes\.com/api/arena/stats/cards/[^\s'"`]+"##,
+        ),
+        arena_draft: first_https(
+            src,
+            r##"https://static\.zerotoheroes\.com/api/arena/stats/draft/[^\s'"`]+"##,
+        ),
+        arena_classes: first_https(
+            src,
+            r##"https://static\.zerotoheroes\.com/api/arena/stats/classes/[^\s'"`]+"##,
+        ),
+        bg_hero: first_https(
+            src,
+            r##"https://static\.zerotoheroes\.com/api/bgs/hero-stats/%mmr-folder%[^\s'"`]*"##,
+        ),
+        patches: first_https(
+            src,
+            r"https://static\.zerotoheroes\.com/hearthstone/data/patches\.json",
+        ),
+    }
+}
+
+#[must_use]
+pub fn extract_firestone_pack_from_source(
+    related_js: &str,
+    version: &str,
+    main_js: Option<&str>,
+    extracted_at: f64,
+) -> FirestonePack {
+    let card_ids = parse_card_ids(related_js);
+    let groups = parse_named_card_lists(related_js, &card_ids);
+    let related = merge_related(
+        [
+            "BG_RELATED_CARDS",
+            "JAIL_RELATED_CARDS",
+            "RELATED_CARDS_DATA",
+        ]
+        .into_iter()
+        .map(|name| parse_related_object(related_js, name, &card_ids, &groups)),
+    );
+    let endpoints = main_js
+        .map(extract_endpoints_from_main)
+        .filter(|ep| ep != &FirestonePackEndpoints::default());
+    FirestonePack {
+        version: version.to_string(),
+        extracted_at,
+        related,
+        groups,
+        endpoints,
+    }
+}
+
+pub fn extract_firestone_pack_from_install(
+    install: &FirestoneInstall,
+) -> Result<FirestonePack, FirestoneExtractError> {
+    let related_js = std::fs::read_to_string(&install.related_js).map_err(|e| {
+        FirestoneExtractError::Read(format!("{}: {e}", install.related_js.display()))
+    })?;
+    let main_js = install
+        .main_js
+        .as_ref()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| FirestoneExtractError::Read(format!("{}: {e}", path.display())))
+        })
+        .transpose()?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_millis() as f64);
+    Ok(extract_firestone_pack_from_source(
+        &related_js,
+        &install.version,
+        main_js.as_deref(),
+        now,
+    ))
 }
 
 #[cfg(test)]

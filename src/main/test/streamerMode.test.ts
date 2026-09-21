@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatMaskOpponentN,
+  exportMatchRecords,
   battleTagNick,
   looksLikeBattleTag,
   maskMatchOpponentNames,
@@ -116,6 +117,13 @@ test('visibleMatchRecords：关主播模式原样返回', () => {
   const list = [{ oppName: 'Foe#1' }];
   assert.equal(visibleMatchRecords(list, false, '对手'), list);
   assert.equal(visibleMatchRecords(list, true, '对手')[0].oppName, '对手');
+});
+
+test('exportMatchRecords：主播模式默认脱敏，只有显式保留才输出真名', () => {
+  const records = [{ oppName: 'Foe#1' }];
+  assert.equal(exportMatchRecords(records, true, false, '对手')[0]?.oppName, '对手');
+  assert.equal(exportMatchRecords(records, true, true, '对手'), records);
+  assert.equal(exportMatchRecords(records, false, false, '对手'), records);
 });
 
 test('looksLikeBattleTag: BattleTag 形态识别', () => {

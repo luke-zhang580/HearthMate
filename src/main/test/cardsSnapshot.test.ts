@@ -132,7 +132,7 @@ test('内置快照编解码：裁剪口径与在线下载一致，版本/语言�
   assert.equal(decodeCardsSnapshot(JSON.stringify({ v: 1, locale: 'zhCN', build: 1 })), undefined);
 });
 
-test('D1 首装离线：无缓存时先用随包快照置 ready 并标 source=bundled，不进 downloading', async () => {
+test('D1 首装离线：随包快照先可用，后台刷新阶段仍如实进入 downloading', async () => {
   const dir = tmp('hm-snap-cold-');
   const bundled = path.join(dir, 'data');
   writeBundled(bundled, 'zhCN', 251952);
@@ -151,7 +151,7 @@ test('D1 首装离线：无缓存时先用随包快照置 ready 并标 source=bu
     assert.equal(db.source, 'bundled');
     assert.equal(db.build, 251952);
     assert.equal(db.nameOf('AAA_001'), '火球术', '不再整屏原始 cardId');
-    assert.ok(!seen.includes('downloading'), `快照命中不应闪 downloading：${seen.join(',')}`);
+    assert.ok(seen.includes('downloading'), `后台刷新应显示 downloading：${seen.join(',')}`);
   } finally {
     globalThis.fetch = orig;
   }

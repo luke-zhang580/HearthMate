@@ -117,9 +117,12 @@ contextBridge.exposeInMainWorld('api', {
   ): Promise<'ok' | 'unchanged' | 'notfound'> =>
     ipcRenderer.invoke('set-arena-mode', { runId, mode }),
   setMatchNote: (key: string, note: string) => ipcRenderer.invoke('set-match-note', { key, note }),
-  /** opts.filter 省略 = 全量导出，传入即按战绩页当前筛选（与分享图同口径）；includeArchived 勾选后导出件含已归档历史（D4） */
-  exportMatchesCsv: (opts?: { filter?: MatchFilter; includeArchived?: boolean }) =>
-    ipcRenderer.invoke('export-matches-csv', opts),
+  /** 主播模式下默认脱敏；只有 preserveRealNames === true 才保留真实名称。 */
+  exportMatchesCsv: (opts?: {
+    filter?: MatchFilter;
+    includeArchived?: boolean;
+    preserveRealNames?: boolean;
+  }) => ipcRenderer.invoke('export-matches-csv', opts),
   backupData: () => ipcRenderer.invoke('backup-data'),
   /** 状态页「导出诊断包」：主进程弹目录选择，落 日志 + 脱敏设置 + 环境说明（M1） */
   exportDiagnostics: () => ipcRenderer.invoke('export-diagnostics'),
@@ -136,7 +139,8 @@ contextBridge.exposeInMainWorld('api', {
   /** 组卡器载入已有卡组码（可含整段分享文本） */
   decodeDeck: (text: string) => ipcRenderer.invoke('decode-deck', text),
   importOppFromMatch: (key: string) => ipcRenderer.invoke('import-opp-from-match', key),
-  exportMatchReplay: (key: string) => ipcRenderer.invoke('export-match-replay', key),
+  exportMatchReplay: (key: string, preserveRealNames = false) =>
+    ipcRenderer.invoke('export-match-replay', { key, preserveRealNames }),
   searchCards: (
     query:
       | string
@@ -170,6 +174,7 @@ contextBridge.exposeInMainWorld('api', {
   deckLibSaveCurrent: () => ipcRenderer.invoke('deck-lib-save-current'),
   overlaySetIgnore: (ignore: boolean) => ipcRenderer.invoke('overlay-set-ignore', ignore),
   openLogsDir: () => ipcRenderer.invoke('open-logs-dir'),
+  openBackupsDir: () => ipcRenderer.invoke('open-backups-dir'),
   /** 重跑 log.config 自检（引导第 2 步「我已重启」）；主进程据此重算 logConfigChanged */
   recheckLogConfig: () => ipcRenderer.invoke('recheck-log-config'),
   /** OBS 浏览器源完整地址（含 token）；未启用/失败时 null。仅主窗口可取（悬浮层 preload 不暴露） */
@@ -192,6 +197,13 @@ contextBridge.exposeInMainWorld('api', {
   skinExport: (payload: { name: string; json: string }) =>
     ipcRenderer.invoke('skin-export', payload),
   skinImport: () => ipcRenderer.invoke('skin-import'),
+  skinPresetList: () => ipcRenderer.invoke('skin-preset-list'),
+  skinPresetSave: (payload: { id?: string; name: string; json: string; image?: string }) =>
+    ipcRenderer.invoke('skin-preset-save', payload),
+  skinPresetRename: (payload: { id: string; name: string }) =>
+    ipcRenderer.invoke('skin-preset-rename', payload),
+  skinPresetDelete: (id: string) => ipcRenderer.invoke('skin-preset-delete', id),
+  skinPresetSelect: (id: string) => ipcRenderer.invoke('skin-preset-select', id),
   /** 悬浮层「更多设置…」深链落到主窗：跳页签 + 高亮锚点行（§6.1 工具 1 / §4.3 深链高亮） */
   onFocusMain: (cb: (target: { tab: string; anchor?: string }) => void) => {
     const listener = (_e: IpcRendererEvent, target: { tab: string; anchor?: string }) => cb(target);

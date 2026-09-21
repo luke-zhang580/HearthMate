@@ -35,6 +35,29 @@ test('fetchJsonLimited: 头返回后 body 挂起须在 timeoutMs 内拒绝', asy
   assert.ok(elapsed >= timeoutMs - 20, `拒绝过早（${elapsed}ms），定时器可能没罩住读体`);
 });
 
+test('fetchJsonLimited: 流式上报真实已接收字节与 Content-Length', async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Buffer.from('{"'));
+      controller.enqueue(Buffer.from('a":1}'));
+      controller.close();
+    },
+  });
+  const progress: { received: number; total?: number }[] = [];
+  const parsed = await fetchJsonLimited('https://example.invalid/progress', {
+    fetchFn: async () => new Response(body, { status: 200, headers: { 'content-length': '7' } }),
+    maxBytes: 1024,
+    maxAttempts: 1,
+    onProgress: (received, total) => progress.push({ received, total }),
+  });
+  assert.deepEqual(parsed, { a: 1 });
+  assert.deepEqual(progress, [
+    { received: 0, total: 7 },
+    { received: 2, total: 7 },
+    { received: 7, total: 7 },
+  ]);
+});
+
 test('fetchWithPolicy: 非 2xx 仍抛 HttpStatusError（头阶段语义不变）', async () => {
   await assert.rejects(
     () =>

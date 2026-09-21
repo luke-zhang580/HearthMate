@@ -55,6 +55,7 @@ import {
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
+import { hideTextPop, showTextPop } from './shared/cardPop.js';
 import {
   addMarks,
   chevronize,
@@ -400,6 +401,9 @@ export function patchHeroHp(): void {
       spellPower?: number;
       mana?: number;
       manaMax?: number;
+      handSize?: number;
+      deckCount?: number;
+      secretCount?: number;
     },
   ): void => {
     const el = document.getElementById(id);
@@ -454,6 +458,33 @@ export function patchHeroHp(): void {
         tip: [[t('overlay.hudMana'), manaText]],
       });
     }
+    if (opts.handSize != null) {
+      const text = `${t('overlay.handCount')} ${opts.handSize}`;
+      pills.push({
+        cls: 'hand',
+        iconId: 'i-hand',
+        text,
+        tip: [[t('overlay.handCount'), String(opts.handSize)]],
+      });
+    }
+    if (opts.deckCount != null) {
+      const text = `${t('overlay.deckCount')} ${opts.deckCount}`;
+      pills.push({
+        cls: 'deck',
+        iconId: 'i-deck',
+        text,
+        tip: [[t('overlay.deckCount'), String(opts.deckCount)]],
+      });
+    }
+    if (opts.secretCount != null) {
+      const text = `${t('overlay.secrets')} ${opts.secretCount}`;
+      pills.push({
+        cls: 'secret',
+        iconId: 'i-secret',
+        text,
+        tip: [[t('overlay.secrets'), String(opts.secretCount)]],
+      });
+    }
     const sig = pills.map((p) => `${p.cls}:${p.text}${p.armor ?? ''}${p.low ? '!' : ''}`).join('|');
     if (el.dataset.sig === sig) return;
     el.dataset.sig = sig;
@@ -494,10 +525,10 @@ export function patchHeroHp(): void {
   fillHud('opp-hp', {
     hp: g?.oppHeroHp,
     armor: g?.oppHeroArmor,
-    atk: g?.oppHeroAtk,
-    spellPower: g?.oppSpellPower,
-    mana: g?.oppMana,
-    manaMax: g?.oppManaMax ?? liveState()?.counters?.oppMaxResources,
+    handSize: liveState()?.opp.handSize,
+    deckCount: liveState()?.opp.deckCount,
+    // SecretVM 缺省表示当前没有权威奥秘数据；此时不把未知伪装成 0。
+    secretCount: liveState()?.secrets?.count,
   });
 }
 
@@ -1259,6 +1290,18 @@ function counterTipText(id: string, label: string, value: string): string {
   return counterBadgeTitle(label, value, tOr(`counterTip.${id}`, ''));
 }
 
+/** 计数器详情复用唯一 #card-pop；dataset 让原位数值 patch 后监听器读取最新文案。 */
+export function syncCounterTextPop(el: HTMLElement, title: string, body: string): void {
+  el.dataset.popTitle = title;
+  el.dataset.popBody = body;
+  if (el.dataset.popBound === '1') return;
+  el.dataset.popBound = '1';
+  el.addEventListener('mouseenter', () =>
+    showTextPop(el.dataset.popTitle ?? '', el.dataset.popBody ?? '', el),
+  );
+  el.addEventListener('mouseleave', () => hideTextPop());
+}
+
 /** 徽章上色 / 形状 / 零值降级的统一落点（整建与原位 patch 共用） */
 function applyCounterTone(el: HTMLElement, id: string, value: string): void {
   const { cls, tone } = counterSemantics(id, value);
@@ -1283,7 +1326,9 @@ function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   val.textContent = value;
   el.append(lab, val);
   applyCounterTone(el, spec.id, value);
-  setTip(el, counterTipText(spec.id, label, value));
+  const detail = counterTipText(spec.id, label, value);
+  setTip(el, detail);
+  syncCounterTextPop(el, label, detail);
   return el;
 }
 
@@ -1388,7 +1433,10 @@ function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[
     if (val.textContent !== item.value) {
       val.textContent = item.value;
       applyCounterTone(badge, item.id, item.value);
-      setTip(badge, counterTipText(item.id, t(`counter.${item.id}`), item.value));
+      const label = t(`counter.${item.id}`);
+      const detail = counterTipText(item.id, label, item.value);
+      setTip(badge, detail);
+      syncCounterTextPop(badge, label, detail);
     }
   }
   return true;

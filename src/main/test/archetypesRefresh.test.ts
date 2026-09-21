@@ -87,13 +87,22 @@ test('localArchetypesLite：兼容 v3 字符串/对象混排 coreCards，坏条�
         klass: 'MAGE',
         name: { zh: '法', en: 'Some Mage' },
         coreCards: ['A', { id: 'B', weight: 2 }, { weight: 3 }, 7],
+        cloudId: 10,
+        cloudIds: [10, 11, 11, -1, '12'],
       },
       { name: { en: 'no id' } },
       null,
     ],
   });
   assert.deepEqual(lite, [
-    { id: 'x-1', klass: 'MAGE', nameEn: 'Some Mage', coreCards: ['A', 'B'] },
+    {
+      id: 'x-1',
+      klass: 'MAGE',
+      nameEn: 'Some Mage',
+      coreCards: ['A', 'B'],
+      cloudId: 10,
+      cloudIds: [10, 11],
+    },
   ]);
 });
 
@@ -127,6 +136,31 @@ test('diffArchetypes：cloudId 精确匹配与核心卡重叠兜底优先于名�
   assert.deepEqual(
     report.missingLocally.map((m) => m.cloudId),
     [3],
+  );
+});
+
+test('diffArchetypes：一个本地同核条目可显式覆盖多个云端变体', () => {
+  const cloud = [
+    { id: 10, name: 'base-deck', totalGames: 900 },
+    { id: 11, name: 'sneaky-variant', totalGames: 800 },
+    { id: 12, name: 'actually-new', totalGames: 700 },
+  ];
+  const local = [
+    {
+      id: 'merged-local',
+      nameEn: 'Merged Deck',
+      coreCards: ['A', 'B'],
+      cloudId: 10,
+      cloudIds: [10, 11],
+    },
+  ];
+
+  const report = diffArchetypes(local, cloud, () => true);
+
+  assert.deepEqual(report.likelyStale, []);
+  assert.deepEqual(
+    report.missingLocally.map((item) => item.cloudId),
+    [12],
   );
 });
 

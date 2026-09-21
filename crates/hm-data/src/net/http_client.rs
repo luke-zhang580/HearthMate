@@ -214,6 +214,20 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
     /// 见 [`HttpError`]。重试已在实现内部按 `max_attempts` 完成，返回的是最后一次失败。
     fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError>;
 
+    /// 取原始字节并报告读体进度。默认实现对测试桩/离线实现保持兼容，只在完成时报告一次；
+    /// 生产 reqwest 实现会按流式分块报告。
+    fn fetch_bytes_limited_with_progress(
+        &self,
+        req: &HttpRequest,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>, HttpError> {
+        progress(0, None);
+        let bytes = self.fetch_bytes_limited(req)?;
+        let len = bytes.len() as u64;
+        progress(len, Some(len));
+        Ok(bytes)
+    }
+
     /// 取 JSON（TS 的 `fetchJsonLimited`）。默认实现 = 取字节 + `serde_json` 解析。
     ///
     /// # Errors
@@ -391,7 +405,12 @@ mod reqwest_client {
             Self { inner }
         }
 
-        fn attempt(&self, req: &HttpRequest, policy: &FetchPolicy) -> Result<Vec<u8>, HttpError> {
+        fn attempt(
+            &self,
+            req: &HttpRequest,
+            policy: &FetchPolicy,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<Vec<u8>, HttpError> {
             use std::io::Read as _;
             let mut current = req.url.clone();
             for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
@@ -419,7 +438,8 @@ mod reqwest_client {
                     return Err(HttpError::Status(status));
                 }
                 // 声明长度先判（TS：`content-length > maxBytes` 直接拒）
-                if let Some(declared) = res.content_length() {
+                let declared = res.content_length();
+                if let Some(declared) = declared {
                     if declared > req.max_bytes {
                         return Err(HttpError::TooLarge {
                             actual: declared,
@@ -427,11 +447,20 @@ mod reqwest_client {
                         });
                     }
                 }
+                progress(0, declared);
                 let mut out = Vec::new();
                 let mut reader = res.take(req.max_bytes.saturating_add(1));
-                reader
-                    .read_to_end(&mut out)
-                    .map_err(|e| HttpError::Network(e.to_string()))?;
+                let mut chunk = [0_u8; 64 * 1024];
+                loop {
+                    let n = reader
+                        .read(&mut chunk)
+                        .map_err(|e| HttpError::Network(e.to_string()))?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.extend_from_slice(&chunk[..n]);
+                    progress(out.len() as u64, declared);
+                }
                 if out.len() as u64 > req.max_bytes {
                     return Err(HttpError::TooLarge {
                         actual: out.len() as u64,
@@ -455,11 +484,19 @@ mod reqwest_client {
 
     impl HttpClient for ReqwestHttpClient {
         fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+            self.fetch_bytes_limited_with_progress(req, &mut |_, _| {})
+        }
+
+        fn fetch_bytes_limited_with_progress(
+            &self,
+            req: &HttpRequest,
+            progress: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<Vec<u8>, HttpError> {
             let policy = req.fetch_policy();
             let attempts = policy.attempts();
             let mut last = HttpError::Network("no attempt".into());
             for attempt in 1..=attempts {
-                match self.attempt(req, &policy) {
+                match self.attempt(req, &policy, progress) {
                     Ok(bytes) => return Ok(bytes),
                     Err(e) => {
                         let again = attempt < attempts && policy::retryable(&(&e).into());

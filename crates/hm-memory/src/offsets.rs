@@ -253,7 +253,14 @@ mod tests {
         let t = embedded_table();
         assert_eq!(t.schema, EMBEDDED_SCHEMA);
         assert_eq!(t.source.to_string(), "embedded");
-        assert_eq!(t.entries.len(), 4);
+        assert_eq!(t.entries.len(), 5);
+        // 2026-09-20 在 Hearthstone 6000.3.11.3145967 真进程验证：
+        // 找到 50 个程序集、Assembly-CSharp 与 SceneMgr，确认沿用 2022.3 Mono 布局。
+        let u6000 = t.select(Some("6000.3.11.3145967"));
+        assert_eq!(u6000.matched_prefix.as_deref(), Some("6000.3"));
+        assert_eq!(u6000.candidates[0].image_class_cache, 0x4d0);
+        assert_eq!(u6000.candidates[0].type_definition_field_count, 0x100);
+        assert_eq!(u6000.candidates[0].vtable, 0x48);
         // 与 HmReader.cs MonoOffsets.Unity2021_2022_x64 / Unity2019_2020_x64 逐字段对齐
         let u22 = t.select(Some("2022.3.20f1"));
         assert_eq!(u22.matched_prefix.as_deref(), Some("2022."));
@@ -277,13 +284,13 @@ mod tests {
     #[test]
     fn unknown_version_falls_back_to_table_order() {
         let t = embedded_table();
-        for probe in [None, Some(""), Some("6000.0.1f1")] {
+        for probe in [None, Some(""), Some("6000.4.1f1")] {
             let sel = t.select(probe);
             assert!(sel.matched_prefix.is_none(), "{probe:?} 不应命中");
-            assert_eq!(sel.candidates.len(), 4);
-            // 表序即 v1 的试探顺序：先 2021/2022 布局，再 2019/2020
+            assert_eq!(sel.candidates.len(), 5);
+            // 表序即试探顺序：先已验证的 Unity 6000/2021/2022 布局，再 2019/2020
             assert_eq!(sel.candidates[0].image_class_cache, 0x4d0);
-            assert_eq!(sel.candidates[3].image_class_cache, 0x4c0);
+            assert_eq!(sel.candidates[4].image_class_cache, 0x4c0);
         }
     }
 

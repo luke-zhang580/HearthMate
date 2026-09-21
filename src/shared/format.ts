@@ -22,6 +22,12 @@ export function formatMmSs(totalSec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+/** 下载进度的精确字节数；不换算 MB，避免把四舍五入值冒充真实进度。 */
+export function formatByteCount(bytes: number, locale?: string): string {
+  const value = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : 0;
+  return `${new Intl.NumberFormat(locale).format(value)} B`;
+}
+
 /** 把任意抛出值压成一行可读文案（渲染层致命提示 / 状态页用）；超长截断 */
 export function errorText(err: unknown, max = 200): string {
   let text: string;

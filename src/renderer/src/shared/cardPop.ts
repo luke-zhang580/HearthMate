@@ -16,6 +16,7 @@ import {
   svgIcon,
 } from './dom.js';
 import { premiumTier } from './cardRow.js';
+import { registerTextPopHost } from './cardPopText.js';
 import { setTip } from '../ui/tip.js';
 import {
   GEN_PAGE,
@@ -36,6 +37,7 @@ import {
 } from '../../../shared/overlay.js';
 
 export { GEN_PAGE, POP_REL_MAX };
+export { hideTextPop, showKvPop, showLegendPop, showTextPop } from './cardPopText.js';
 
 function fallbackText(name: string, cost: number | string): HTMLElement {
   const fb = document.createElement('div');
@@ -402,117 +404,6 @@ function relatedSection(det: CardDetailVM): HTMLElement | null {
   return wrap;
 }
 
-/* ---------- 文字模式（§6.10）：非卡牌锚点复用同一个 #card-pop ---------- */
-
-/**
- * 由 createCardPop 登记的弹层宿主。悬浮层不另起 `#hm-tip`（避免 `.panel` 的
- * `contain: paint` 裁切与新 z 层），计数器 / pct / sep / hud 胶囊 / 工具条「图例」
- * 这类非卡牌锚点一律走这里。没有控制器（旧 HTML / 独立面板窗）时全部静默跳过。
- */
-let textPopCtx: {
-  pop: HTMLElement;
-  position: (anchor: HTMLElement) => void;
-  hide: () => void;
-} | null = null;
-
-/** 文字模式骨架：`.pop-text`（`.t` 标题 + 调用方补的正文），宽 220 由 `.text-mode` 给 */
-function openTextPop(
-  title: string,
-  fill: (body: HTMLElement) => void,
-  anchor?: HTMLElement | null,
-): void {
-  const ctx = textPopCtx;
-  if (!ctx) return;
-  const pop = ctx.pop;
-  pop.innerHTML = '';
-  pop.classList.remove('hidden', 'two-col', 'is-pinned', 'has-related');
-  pop.classList.add('text-mode');
-  const wrap = document.createElement('div');
-  wrap.className = 'pop-text';
-  if (title) {
-    const head = document.createElement('div');
-    head.className = 't';
-    head.textContent = title;
-    wrap.append(head);
-  }
-  fill(wrap);
-  pop.append(wrap);
-  if (anchor && document.contains(anchor)) ctx.position(anchor);
-}
-
-/** 模板一：纯文本（标题 + 正文段） */
-export function showTextPop(title: string, body: string, anchor?: HTMLElement | null): void {
-  openTextPop(
-    title,
-    (wrap) => {
-      if (!body) return;
-      const p = document.createElement('div');
-      p.className = 'b';
-      p.textContent = body;
-      wrap.append(p);
-    },
-    anchor,
-  );
-}
-
-/** 模板二：键值表（`.pop-tip .kv-tbl` 的 `.key` / `.val`；>30 字的说明一律拆两列） */
-export function showKvPop(
-  title: string,
-  rows: readonly (readonly [string, string])[],
-  anchor?: HTMLElement | null,
-): void {
-  openTextPop(
-    title,
-    (wrap) => {
-      if (rows.length === 0) return;
-      const tip = document.createElement('div');
-      tip.className = 'pop-tip';
-      const tbl = document.createElement('div');
-      tbl.className = 'kv-tbl';
-      for (const [k, v] of rows) {
-        const key = document.createElement('span');
-        key.className = 'key';
-        key.textContent = k;
-        const val = document.createElement('span');
-        val.className = 'val';
-        val.textContent = v;
-        tbl.append(key, val);
-      }
-      tip.append(tbl);
-      wrap.append(tip);
-    },
-    anchor,
-  );
-}
-
-/** 模板三：图例列表（每行 14px 图标 + ≤10 字；图标 id 必须在 icons.svg 里存在） */
-export function showLegendPop(
-  title: string,
-  rows: readonly (readonly [string, string])[],
-  anchor?: HTMLElement | null,
-): void {
-  openTextPop(
-    title,
-    (wrap) => {
-      for (const [iconId, text] of rows) {
-        const row = document.createElement('div');
-        row.className = 'legend-row';
-        row.append(svgIcon(iconId));
-        const span = document.createElement('span');
-        span.textContent = text;
-        row.append(span);
-        wrap.append(row);
-      }
-    },
-    anchor,
-  );
-}
-
-/** 收起文字模式；与卡牌模式共用同一次 hide（未登记宿主时静默跳过） */
-export function hideTextPop(): void {
-  textPopCtx?.hide();
-}
-
 /* ---------- 悬停弹层控制器 ---------- */
 
 interface CardPopConfig {
@@ -786,9 +677,8 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   /** show() 请求序号：A→B→A 时迟到的 A#1 详情不得追加到 A#2 的弹层上（R-04） */
   let showSeq = 0;
   const pop = cfg.pop;
-  // 文字模式（§6.10）复用同一个 #card-pop 与同一套定位：这里登记宿主，
-  // showTextPop / showKvPop / showLegendPop 才能在没有 cardId 锚点时也工作。
-  textPopCtx = { pop, position: cfg.position, hide: () => hide() };
+  // 文字模式复用同一个宿主与同一套定位/hide 生命周期，不另建弹层。
+  registerTextPopHost({ pop, position: cfg.position, hide: () => hide() });
 
   function syncPinChrome(): void {
     applyPinChrome(pop, pinned, hide);

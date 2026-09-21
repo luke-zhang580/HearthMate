@@ -19,7 +19,13 @@ import { deepLinkSetting } from './ui/deepLink.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
+import {
+  bindImgSrcFallback,
+  cardArtTileUrls,
+  restoreScrollTop,
+  makeTileLazyLoader,
+  onAsync,
+} from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
@@ -690,8 +696,21 @@ function renderArenaContent(state: AppState): void {
     time.textContent = fmtTime(run.startTs);
     const hero = document.createElement('div');
     hero.className = 'arena-run-hero';
-    hero.textContent = run.heroName || run.heroCardId || t('arena.hero'); // arenaHeroLabel
-    setTip(hero, hero.textContent);
+    const heroTile = document.createElement('span');
+    heroTile.className = 'arena-run-hero-tile';
+    heroTile.setAttribute('aria-hidden', 'true');
+    heroTile.append(mkIcon('i-arena'));
+    if (run.heroCardId) {
+      const art = document.createElement('img');
+      art.alt = '';
+      bindImgSrcFallback(art, cardArtTileUrls(run.heroCardId), () => art.remove());
+      heroTile.append(art);
+    }
+    const heroName = document.createElement('span');
+    heroName.className = 'arena-run-hero-name';
+    heroName.textContent = run.heroName || run.heroCardId || t('arena.hero'); // arenaHeroLabel
+    hero.append(heroTile, heroName);
+    setTip(hero, heroName.textContent);
     const rec = document.createElement('div');
     rec.className = 'arena-run-record';
     // W-L 胶囊（§5.6）：≥7 胜 ok / ≤3 胜 err，套分跟在后面

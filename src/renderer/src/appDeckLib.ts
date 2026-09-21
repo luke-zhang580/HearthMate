@@ -30,6 +30,51 @@ let lastDeckLibFp = '';
 
 export function initAppDeckLib(h: AppDeckLibHost): void {
   ui = h;
+  bindDeckLibNav();
+}
+
+function markDeckLibNav(anchor: string): void {
+  document.querySelectorAll<HTMLElement>('#decklib-nav [data-anchor]').forEach((item) => {
+    const active = item.dataset.anchor === anchor;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current', 'true');
+    else item.removeAttribute('aria-current');
+  });
+}
+
+/** 卡组库页内锚点：点击滚动，滚动时同步当前区。 */
+function bindDeckLibNav(): void {
+  const nav = document.getElementById('decklib-nav');
+  if (!nav || nav.dataset.bound) return;
+  nav.dataset.bound = '1';
+  const items = [...nav.querySelectorAll<HTMLButtonElement>('[data-anchor]')];
+  for (const item of items) {
+    item.addEventListener('click', () => {
+      const anchor = item.dataset.anchor ?? '';
+      const target = anchor ? document.getElementById(anchor) : null;
+      if (!target) return;
+      target.style.scrollMarginTop = '72px';
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      markDeckLibNav(anchor);
+    });
+  }
+  const targets = items
+    .map((item) => document.getElementById(item.dataset.anchor ?? ''))
+    .filter((el): el is HTMLElement => !!el);
+  if (!targets.length) return;
+  markDeckLibNav(targets[0]!.id);
+  if (typeof IntersectionObserver !== 'function') return;
+  const io = new IntersectionObserver(
+    (entries) => {
+      const current = entries
+        .filter((entry) => entry.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      const id = (current?.target as HTMLElement | undefined)?.id;
+      if (id) markDeckLibNav(id);
+    },
+    { rootMargin: '-72px 0px -55% 0px', threshold: 0 },
+  );
+  targets.forEach((target) => io.observe(target));
 }
 
 /* ---------- 卡组 / 组卡 / 竞技场四个模块共用的小构件（§3 / §8） ----------
@@ -720,7 +765,36 @@ export function renderDeckLib(): void {
       await reloadDeckLib({ force: true });
     });
 
-    actions.append(btnUse, btnCopy, btnAnalyze, btnEdit, btnDel);
+    const more = document.createElement('details');
+    more.className = 'decklib-more';
+    const moreToggle = document.createElement('summary');
+    moreToggle.className = 'btn ghost icon';
+    moreToggle.append(mkIcon('i-more'));
+    moreToggle.setAttribute('aria-label', t('tools.moreSettings'));
+    moreToggle.setAttribute('aria-haspopup', 'menu');
+    setTip(moreToggle, t('tools.moreSettings'));
+    const menu = document.createElement('div');
+    menu.className = 'menu';
+    menu.setAttribute('role', 'menu');
+    const asMenuItem = (btn: HTMLButtonElement, label: string, danger = false) => {
+      btn.className = danger ? 'item danger' : 'item';
+      btn.setAttribute('role', 'menuitem');
+      const text = document.createElement('span');
+      text.textContent = label;
+      btn.append(text);
+      btn.addEventListener('click', () => {
+        more.open = false;
+      });
+      return btn;
+    };
+    menu.append(
+      asMenuItem(btnCopy, t('decklib.copy')),
+      asMenuItem(btnAnalyze, t('decklib.analyze')),
+      asMenuItem(btnEdit, t('decklib.edit')),
+      asMenuItem(btnDel, t('decklib.delete'), true),
+    );
+    more.append(moreToggle, menu);
+    actions.append(btnUse, more);
     body.append(actions);
 
     if (expandedAnalyzeIds.has(d.id)) {

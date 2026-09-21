@@ -1,0 +1,533 @@
+//! 命名用户皮肤预设：与 Electron `src/main/skinFiles.ts` 共用磁盘口径。
+//!
+//! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
+//! 旧 `custom:` / `current` 迁移只复制不删除，索引最后原子提交。
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+const INDEX_VERSION: i64 = 1;
+const JSON_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSkinPreset {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSkinIndex {
+    pub schema_version: i64,
+    pub presets: Vec<UserSkinPreset>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserSkinSelection {
+    pub preset: UserSkinPreset,
+    pub json: String,
+    pub image: String,
+}
+
+fn root(user_data: &Path) -> PathBuf {
+    user_data.join("skins")
+}
+
+fn index_path(user_data: &Path) -> PathBuf {
+    root(user_data).join("index.json")
+}
+
+fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    id.len() <= 48
+        && first.is_ascii_lowercase()
+        && first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn clean_name(name: &str) -> Result<String, String> {
+    let out: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    (!out.is_empty())
+        .then_some(out)
+        .ok_or_else(|| "invalid name".to_string())
+}
+
+fn clean_json(text: &str) -> Result<String, String> {
+    if text.len() > JSON_MAX_BYTES {
+        return Err("json too big".to_string());
+    }
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if !value.is_object() {
+        return Err("invalid json".to_string());
+    }
+    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+fn slot(user_data: &Path, id: &str) -> Result<PathBuf, String> {
+    valid_id(id)
+        .then(|| root(user_data).join(id))
+        .ok_or_else(|| "invalid id".to_string())
+}
+
+fn write_index(user_data: &Path, index: &UserSkinIndex) -> Result<(), String> {
+    std::fs::create_dir_all(root(user_data)).map_err(|e| e.to_string())?;
+    let body = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
+    crate::settings::write_atomic(&index_path(user_data), &body).map_err(|e| e.to_string())
+}
+
+fn load_index(user_data: &Path) -> Result<UserSkinIndex, String> {
+    let bytes = std::fs::read(index_path(user_data)).map_err(|e| e.to_string())?;
+    let mut index: UserSkinIndex = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if index.schema_version != INDEX_VERSION {
+        return Err("invalid index".to_string());
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for preset in &mut index.presets {
+        if !valid_id(&preset.id) || !ids.insert(preset.id.clone()) {
+            return Err("invalid index".to_string());
+        }
+        preset.name = clean_name(&preset.name)?;
+    }
+    Ok(index)
+}
+
+fn image_ext(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    ["png", "jpg", "jpeg", "webp"]
+        .contains(&ext.as_str())
+        .then_some(ext)
+}
+
+fn decode_file_url(url: &str) -> Option<PathBuf> {
+    let raw = url.strip_prefix("file://")?;
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let mut text = String::from_utf8(out).ok()?;
+    #[cfg(windows)]
+    if text.starts_with('/') && text.as_bytes().get(2) == Some(&b':') {
+        text.remove(0);
+    }
+    Some(PathBuf::from(text))
+}
+
+pub fn file_url(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file://");
+    if path.is_absolute() && !text.starts_with('/') {
+        // Windows 盘符路径必须是 file:///C:/...；file://C:/... 会把 C 当作主机名。
+        out.push('/');
+    }
+    for (i, seg) in text.split('/').enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        for ch in seg.chars() {
+            if ch.is_ascii_alphanumeric() || "-_.~!*'()".contains(ch) {
+                out.push(ch);
+            } else if ch == ':' && i == 0 {
+                out.push(':');
+            } else {
+                let mut buf = [0u8; 4];
+                for b in ch.encode_utf8(&mut buf).as_bytes() {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn rewrite_image(text: &str, image: &str) -> Result<String, String> {
+    let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    for section in ["surface", "overlay"] {
+        if let Some(src) = value
+            .get_mut(section)
+            .and_then(|v| v.get_mut("image"))
+            .and_then(|v| v.get_mut("src"))
+        {
+            *src = Value::from(image);
+        }
+    }
+    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+fn first_image(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name().and_then(|n| n.to_str()) != Some("skin.json") && image_ext(p).is_some()
+        })
+}
+
+fn legacy_id(preset: &str) -> String {
+    let source = preset.strip_prefix("custom:").unwrap_or("migrated");
+    let mut out = String::new();
+    let mut dash = false;
+    for c in source.to_ascii_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if valid_id(&out) {
+        out
+    } else {
+        "migrated".to_string()
+    }
+}
+
+fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> Result<String, String> {
+    if !slot(user_data, preferred)?.exists() {
+        return Ok(preferred.to_string());
+    }
+    for n in 0..1000_u32 {
+        let suffix = if n == 0 {
+            format!("-{salt:x}")
+        } else {
+            format!("-{salt:x}-{n}")
+        };
+        let keep = 48_usize.saturating_sub(suffix.len()).max(1);
+        let base = preferred
+            .get(..preferred.len().min(keep))
+            .unwrap_or("migrated")
+            .trim_end_matches('-');
+        let candidate = format!("{base}{suffix}");
+        if valid_id(&candidate) && !slot(user_data, &candidate)?.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err("could not allocate skin preset id".to_string())
+}
+
+/// 首次读时迁移旧数据。失败前不会生成索引，且不会删除 `skins/current`。
+pub fn ensure_index(
+    user_data: &Path,
+    legacy_preset: &str,
+    legacy_json: &str,
+    legacy_image: &str,
+    now: i64,
+) -> Result<UserSkinIndex, String> {
+    if index_path(user_data).exists() {
+        return load_index(user_data);
+    }
+    let mut index = UserSkinIndex {
+        schema_version: INDEX_VERSION,
+        presets: Vec::new(),
+    };
+    let old_image = decode_file_url(legacy_image);
+    let current = root(user_data).join("current");
+    let should_migrate = legacy_preset.starts_with("custom:")
+        || old_image.as_ref().is_some_and(|p| p.starts_with(&current));
+    let mut created: Option<PathBuf> = None;
+    let result = (|| {
+        if should_migrate {
+            // index 缺失时可能残留上次提交前创建的完整槽；冲突时另开槽，
+            // 避免覆盖并在失败回滚时误删用户已有目录。
+            let id = unused_id(user_data, &legacy_id(legacy_preset), now.unsigned_abs())?;
+            let dir = slot(user_data, &id)?;
+            created = Some(dir.clone());
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let json = clean_json(if legacy_json.trim().is_empty() {
+                "{}"
+            } else {
+                legacy_json
+            })?;
+            let parsed: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            let name = parsed
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map_or_else(|| id.clone(), str::to_string);
+            let mut image_url = String::new();
+            if let Some(source) = old_image.filter(|p| p.exists()) {
+                if let Some(ext) = image_ext(&source) {
+                    let dest = dir.join(format!("background.{ext}"));
+                    std::fs::copy(source, &dest).map_err(|e| e.to_string())?;
+                    image_url = file_url(&dest);
+                }
+            }
+            let body = rewrite_image(&json, &image_url)?;
+            crate::settings::write_atomic(&dir.join("skin.json"), body.as_bytes())
+                .map_err(|e| e.to_string())?;
+            index.presets.push(UserSkinPreset {
+                id,
+                name: clean_name(&name)?,
+                created_at: now,
+                updated_at: now,
+            });
+        }
+        write_index(user_data, &index)?;
+        Ok(index)
+    })();
+    if result.is_err() {
+        if let Some(dir) = created {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    result
+}
+
+pub fn read(user_data: &Path, id: &str) -> Result<UserSkinSelection, String> {
+    let index = load_index(user_data)?;
+    let preset = index
+        .presets
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "not found".to_string())?;
+    let dir = slot(user_data, id)?;
+    let json = std::fs::read_to_string(dir.join("skin.json")).map_err(|e| e.to_string())?;
+    clean_json(&json)?;
+    let image = first_image(&dir).map_or_else(String::new, |p| file_url(&p));
+    Ok(UserSkinSelection {
+        preset,
+        json,
+        image,
+    })
+}
+
+pub fn save(
+    user_data: &Path,
+    id: Option<&str>,
+    name: &str,
+    json: &str,
+    image: &str,
+    now: i64,
+) -> Result<UserSkinSelection, String> {
+    let index = load_index(user_data)?;
+    let old = id.and_then(|wanted| index.presets.iter().find(|p| p.id == wanted).cloned());
+    if id.is_some() && old.is_none() {
+        return Err("not found".to_string());
+    }
+    let id = match old.as_ref() {
+        Some(preset) => preset.id.clone(),
+        None => unused_id(
+            user_data,
+            &format!("user-{:x}-{:x}", now.unsigned_abs(), std::process::id()),
+            now.unsigned_abs(),
+        )?,
+    };
+    let dir = slot(user_data, &id)?;
+    let is_new = old.is_none();
+    let json_path = dir.join("skin.json");
+    let old_json = std::fs::read(&json_path).ok();
+    let old_image = first_image(&dir);
+    let source = decode_file_url(image).filter(|p| p.exists());
+    let mut copied: Option<PathBuf> = None;
+    let result = (|| {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut final_image = old_image.clone();
+        if let Some(source) = source {
+            if old_image.as_ref() != Some(&source) {
+                let ext = image_ext(&source).ok_or_else(|| "invalid image".to_string())?;
+                let dest = dir.join(format!("background-{now:x}.{ext}"));
+                std::fs::copy(source, &dest).map_err(|e| e.to_string())?;
+                copied = Some(dest.clone());
+                final_image = Some(dest);
+            }
+        } else if image.is_empty() {
+            final_image = None;
+        }
+        let image_url = final_image
+            .as_ref()
+            .map_or_else(String::new, |p| file_url(p));
+        let body = rewrite_image(&clean_json(json)?, &image_url)?;
+        crate::settings::write_atomic(&json_path, body.as_bytes()).map_err(|e| e.to_string())?;
+        let preset = UserSkinPreset {
+            id: id.clone(),
+            name: clean_name(name)?,
+            created_at: old.as_ref().map_or(now, |p| p.created_at),
+            updated_at: now,
+        };
+        let mut presets = index.presets.clone();
+        if let Some(pos) = presets.iter().position(|p| p.id == id) {
+            presets[pos] = preset.clone();
+        } else {
+            presets.push(preset.clone());
+        }
+        write_index(
+            user_data,
+            &UserSkinIndex {
+                schema_version: INDEX_VERSION,
+                presets,
+            },
+        )?;
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for path in entries.flatten().map(|e| e.path()) {
+                if path != json_path && final_image.as_ref() != Some(&path) {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        Ok(UserSkinSelection {
+            preset,
+            json: body,
+            image: image_url,
+        })
+    })();
+    if result.is_err() {
+        if is_new {
+            let _ = std::fs::remove_dir_all(&dir);
+        } else {
+            if let Some(bytes) = old_json {
+                let _ = crate::settings::write_atomic(&json_path, &bytes);
+            }
+            if let Some(path) = copied {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    result
+}
+
+pub fn rename(user_data: &Path, id: &str, name: &str, now: i64) -> Result<UserSkinPreset, String> {
+    let mut index = load_index(user_data)?;
+    let preset = index
+        .presets
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "not found".to_string())?;
+    preset.name = clean_name(name)?;
+    preset.updated_at = now;
+    let out = preset.clone();
+    write_index(user_data, &index)?;
+    Ok(out)
+}
+
+pub fn delete(user_data: &Path, id: &str, now: i64) -> Result<(), String> {
+    let mut index = load_index(user_data)?;
+    if !index.presets.iter().any(|p| p.id == id) {
+        return Err("not found".to_string());
+    }
+    let dir = slot(user_data, id)?;
+    let tomb = root(user_data).join(format!(".delete-{id}-{now:x}"));
+    let moved = dir.exists();
+    if moved {
+        std::fs::rename(&dir, &tomb).map_err(|e| e.to_string())?;
+    }
+    index.presets.retain(|p| p.id != id);
+    if let Err(error) = write_index(user_data, &index) {
+        if moved {
+            let _ = std::fs::rename(&tomb, &dir);
+        }
+        return Err(error);
+    }
+    if moved {
+        let _ = std::fs::remove_dir_all(tomb);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delete, ensure_index, file_url, load_index, rename, save};
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "hm-skins-{name}-{}-{}",
+            std::process::id(),
+            crate::logging::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp");
+        dir
+    }
+
+    #[test]
+    fn file_url_is_absolute_and_percent_encoded() {
+        #[cfg(windows)]
+        assert_eq!(
+            file_url(std::path::Path::new(r"C:\Skin Images\蓝.png")),
+            "file:///C:/Skin%20Images/%E8%93%9D.png"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            file_url(std::path::Path::new("/tmp/Skin Images/blue.png")),
+            "file:///tmp/Skin%20Images/blue.png"
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_without_removing_current() {
+        let user = temp("migration");
+        let current = user.join("skins/current");
+        std::fs::create_dir_all(&current).expect("current");
+        let image = current.join("bg.png");
+        std::fs::write(&image, b"png").expect("image");
+        let json =
+            r#"{"name":"Legacy","surface":{"image":{"src":""}},"overlay":{"image":{"src":""}}}"#;
+        let index = ensure_index(&user, "custom:legacy", json, &super::file_url(&image), 10)
+            .expect("migrate");
+        assert_eq!(index.presets.len(), 1);
+        assert!(image.exists(), "旧 current 数据必须保留");
+        assert!(user.join("skins/legacy/skin.json").exists());
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    #[test]
+    fn migration_does_not_overwrite_or_remove_an_unindexed_slot() {
+        let user = temp("migration-collision");
+        let orphan = user.join("skins/legacy");
+        std::fs::create_dir_all(&orphan).expect("orphan slot");
+        let marker = orphan.join("keep.txt");
+        std::fs::write(&marker, b"keep").expect("marker");
+
+        let index =
+            ensure_index(&user, "custom:legacy", r#"{"name":"Copy"}"#, "", 10).expect("migrate");
+        assert_eq!(std::fs::read(&marker).expect("marker retained"), b"keep");
+        assert_eq!(index.presets.len(), 1);
+        assert_ne!(index.presets[0].id, "legacy");
+        assert!(user
+            .join("skins")
+            .join(&index.presets[0].id)
+            .join("skin.json")
+            .exists());
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    #[test]
+    fn rename_and_delete_keep_index_consistent() {
+        let user = temp("crud");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
+        rename(&user, &saved.preset.id, "Two", 3).expect("rename");
+        assert_eq!(load_index(&user).expect("index").presets[0].name, "Two");
+        delete(&user, &saved.preset.id, 4).expect("delete");
+        assert!(load_index(&user).expect("index").presets.is_empty());
+        assert!(!user.join("skins").join(saved.preset.id).exists());
+        let _ = std::fs::remove_dir_all(user);
+    }
+}

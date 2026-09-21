@@ -153,11 +153,11 @@ pub fn parse_match_page_query(raw: Option<&Value>) -> Value {
     out
 }
 
-/// CSV 导出入参（TS `parseCsvExportOpts`）：`filter` 省略 = 全量导出（老行为）。
+/// CSV 导出入参（TS `parseCsvExportOpts`）：主播模式默认脱敏，只有显式 true 才保留真名。
 #[must_use]
 pub fn parse_csv_export_opts(raw: Option<&Value>) -> Value {
     let Some(o) = obj(raw) else {
-        return json!({ "includeArchived": false });
+        return json!({ "includeArchived": false, "preserveRealNames": false });
     };
     let mut out = Map::new();
     if let Some(f) = o.get("filter") {
@@ -167,6 +167,10 @@ pub fn parse_csv_export_opts(raw: Option<&Value>) -> Value {
         "includeArchived".to_string(),
         json!(o.get("includeArchived") == Some(&Value::Bool(true))),
     );
+    out.insert(
+        "preserveRealNames".to_string(),
+        json!(o.get("preserveRealNames") == Some(&Value::Bool(true))),
+    );
     Value::Object(out)
 }
 
@@ -174,6 +178,21 @@ pub fn parse_csv_export_opts(raw: Option<&Value>) -> Value {
 #[must_use]
 pub fn parse_match_key(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_MATCH_KEY).trim().to_string()
+}
+
+/// 回放导出入参：兼容旧标量 key；新 UI 传 `{ key, preserveRealNames }`。
+#[must_use]
+pub fn parse_replay_export_opts(raw: Option<&Value>) -> Value {
+    let Some(o) = obj(raw) else {
+        return json!({
+            "key": parse_match_key(raw),
+            "preserveRealNames": false
+        });
+    };
+    json!({
+        "key": parse_match_key(o.get("key")),
+        "preserveRealNames": o.get("preserveRealNames") == Some(&Value::Bool(true))
+    })
 }
 
 /// TS `parseMatchNotePayload`：缺 key 直接拒收。
@@ -475,6 +494,56 @@ pub fn parse_skin_export_payload(raw: Option<&Value>) -> Option<Value> {
     Some(json!({ "name": name, "json": text }))
 }
 
+fn user_skin_id(value: Option<&Value>) -> Option<&str> {
+    let id = value?.as_str()?;
+    let mut chars = id.chars();
+    let first = chars.next()?;
+    (id.len() <= 48
+        && first.is_ascii_lowercase()
+        && first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+    .then_some(id)
+}
+
+#[must_use]
+pub fn parse_user_skin_id(raw: Option<&Value>) -> Option<String> {
+    user_skin_id(raw).map(str::to_string)
+}
+
+#[must_use]
+pub fn parse_user_skin_save_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let name = o.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return None;
+    }
+    let parsed = parse_skin_export_payload(raw)?;
+    if o.get("id").is_some() && user_skin_id(o.get("id")).is_none() {
+        return None;
+    }
+    let mut out = parsed.as_object()?.clone();
+    if let Some(id) = o.get("id").and_then(|v| user_skin_id(Some(v))) {
+        out.insert("id".to_string(), Value::from(id));
+    }
+    out.insert("name".to_string(), Value::from(name));
+    out.insert(
+        "image".to_string(),
+        Value::from(o.get("image").and_then(Value::as_str).unwrap_or("")),
+    );
+    Some(Value::Object(out))
+}
+
+#[must_use]
+pub fn parse_user_skin_rename_payload(raw: Option<&Value>) -> Option<Value> {
+    let o = obj(raw)?;
+    let id = user_skin_id(o.get("id"))?;
+    let name = o.get("name")?.as_str()?.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(json!({ "id": id, "name": name }))
+}
+
 /* ───────────────────────────── 悬浮层桥 ───────────────────────────── */
 
 /// 主窗可跳转的页签（与 `index.html` 的 `section#tab-*` 同集合）。
@@ -588,8 +657,9 @@ mod tests {
         parse_deck_text, parse_encode_deck, parse_focus_main_target, parse_hero_class,
         parse_include_archived, parse_match_filter, parse_match_key, parse_match_note_payload,
         parse_match_page_query, parse_overlay_ignore, parse_overlay_notice, parse_overlay_rects,
-        parse_premium, parse_share_image_data_url, parse_skin_export_payload, share_image_size_ok,
-        share_png_default_name, RateLimiter, MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
+        parse_premium, parse_replay_export_opts, parse_share_image_data_url,
+        parse_skin_export_payload, share_image_size_ok, share_png_default_name, RateLimiter,
+        MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
     };
     use serde_json::json;
 
@@ -686,9 +756,21 @@ mod tests {
         let a = parse_csv_export_opts(None);
         assert!(a.get("filter").is_none(), "省略 filter = 全量导出");
         assert_eq!(a["includeArchived"], json!(false));
-        let b = parse_csv_export_opts(Some(&json!({"filter": {}, "includeArchived": true})));
+        assert_eq!(a["preserveRealNames"], json!(false));
+        let b = parse_csv_export_opts(Some(
+            &json!({"filter": {}, "includeArchived": true, "preserveRealNames": true}),
+        ));
         assert!(b.get("filter").is_some());
         assert_eq!(b["includeArchived"], json!(true));
+        assert_eq!(b["preserveRealNames"], json!(true));
+        assert_eq!(
+            parse_replay_export_opts(Some(&json!(" legacy "))),
+            json!({"key": "legacy", "preserveRealNames": false})
+        );
+        assert_eq!(
+            parse_replay_export_opts(Some(&json!({"key": " k ", "preserveRealNames": true}))),
+            json!({"key": "k", "preserveRealNames": true})
+        );
     }
 
     #[test]

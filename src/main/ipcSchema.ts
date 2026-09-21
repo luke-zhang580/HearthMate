@@ -56,12 +56,16 @@ export function parseIncludeArchived(raw: unknown): boolean {
 export function parseCsvExportOpts(raw: unknown): {
   filter?: ParsedMatchFilter;
   includeArchived: boolean;
+  preserveRealNames: boolean;
 } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { includeArchived: false };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { includeArchived: false, preserveRealNames: false };
+  }
   const r = raw as Record<string, unknown>;
   return {
     filter: r.filter === undefined ? undefined : parseMatchFilter(r.filter),
     includeArchived: r.includeArchived === true,
+    preserveRealNames: r.preserveRealNames === true,
   };
 }
 
@@ -276,6 +280,21 @@ export function parseEncodeDeck(raw: unknown): {
 /** 对局键（set-match-note / import-opp-from-match / export-match-replay 共用一套上限与净化） */
 export function parseMatchKey(raw: unknown): string {
   return boundedString(raw, MAX_IPC_MATCH_KEY).trim();
+}
+
+/** 回放导出入参：保留旧标量 key 兼容；新 UI 传 `{ key, preserveRealNames }`。 */
+export function parseReplayExportOpts(raw: unknown): {
+  key: string;
+  preserveRealNames: boolean;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { key: parseMatchKey(raw), preserveRealNames: false };
+  }
+  const opts = raw as Record<string, unknown>;
+  return {
+    key: parseMatchKey(opts.key),
+    preserveRealNames: opts.preserveRealNames === true,
+  };
 }
 
 export function parseMatchNotePayload(raw: unknown): { key: string; note: string } | null {
@@ -617,6 +636,43 @@ export function parseSkinExportPayload(raw: unknown): SkinExportPayload | null {
   return { name, json };
 }
 
+const USER_SKIN_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+export function parseUserSkinId(raw: unknown): string | null {
+  return typeof raw === 'string' && USER_SKIN_ID_RE.test(raw) ? raw : null;
+}
+
+export function parseUserSkinSavePayload(
+  raw: unknown,
+): { id?: string; name: string; json: string; image: string } | null {
+  const o = raw as { id?: unknown; name?: unknown; json?: unknown; image?: unknown } | null;
+  if (!o || typeof o.name !== 'string') return null;
+  const name = o.name
+    .replace(/[\u0000-\u001f]/g, '')
+    .trim()
+    .slice(0, 64);
+  if (!name) return null;
+  const parsed = parseSkinExportPayload({ name, json: o.json });
+  if (!parsed) return null;
+  const id = o.id === undefined ? undefined : parseUserSkinId(o.id);
+  if (o.id !== undefined && !id) return null;
+  const image = typeof o.image === 'string' ? o.image.slice(0, 4096) : '';
+  return { ...(id ? { id } : {}), name, json: parsed.json, image };
+}
+
+export function parseUserSkinRenamePayload(raw: unknown): { id: string; name: string } | null {
+  const o = raw as { id?: unknown; name?: unknown } | null;
+  const id = parseUserSkinId(o?.id);
+  const name =
+    typeof o?.name === 'string'
+      ? o.name
+          .replace(/[\u0000-\u001f]/g, '')
+          .trim()
+          .slice(0, 64)
+      : '';
+  return id && name ? { id, name } : null;
+}
+
 /* ---- get-card-details 的外联限流（M10） ---- */
 
 /**
@@ -729,6 +785,7 @@ export const IPC_CHANNEL_POLICY = {
   'deck-lib-save-current': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'overlay-set-ignore': { kind: 'handle', roles: ALL_WINDOWS, validators: [parseOverlayIgnore] },
   'open-logs-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'open-backups-dir': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /**
    * 引导第 2 步「我已重启」：重跑一次 log.config 自检。炉石退出时会重写这个文件，
    * 所以「改过 → 提示重启」的结论在玩家真重启后必须重算，不能只靠启动那一次。
@@ -747,7 +804,7 @@ export const IPC_CHANNEL_POLICY = {
     roles: OVERLAY_WINDOWS,
     validators: [parseSimBattlePayload],
   },
-  /** 导出 CSV。入参 { filter?, includeArchived? }：filter 省略 = 全量（与分享图口径一致），includeArchived 勾选后含已归档历史（D4） */
+  /** 导出 CSV；主播模式默认脱敏，只有 preserveRealNames === true 才保留真实名。 */
   'export-matches-csv': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCsvExportOpts] },
   'backup-data': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   /** 诊断包导出（M1）：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹 */
@@ -761,7 +818,7 @@ export const IPC_CHANNEL_POLICY = {
   /** 组卡器载入已有卡组码：解码成 { format, heroes, cards } 交给草稿 */
   'decode-deck': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckText] },
   'import-opp-from-match': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
-  'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseMatchKey] },
+  'export-match-replay': { kind: 'handle', roles: MAIN_ONLY, validators: [parseReplayExportOpts] },
   'search-cards': { kind: 'handle', roles: MAIN_ONLY, validators: [parseCardSearch] },
   'hero-dbf-for-class': { kind: 'handle', roles: MAIN_ONLY, validators: [parseHeroClass] },
   'get-deck-stats': { kind: 'handle', roles: MAIN_ONLY, validators: [parseDeckStatsQuery] },
@@ -770,6 +827,15 @@ export const IPC_CHANNEL_POLICY = {
   'skin-remove-image': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
   'skin-export': { kind: 'handle', roles: MAIN_ONLY, validators: [parseSkinExportPayload] },
   'skin-import': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-preset-list': { kind: 'handle', roles: MAIN_ONLY, validators: 'none' },
+  'skin-preset-save': { kind: 'handle', roles: MAIN_ONLY, validators: [parseUserSkinSavePayload] },
+  'skin-preset-rename': {
+    kind: 'handle',
+    roles: MAIN_ONLY,
+    validators: [parseUserSkinRenamePayload],
+  },
+  'skin-preset-delete': { kind: 'handle', roles: MAIN_ONLY, validators: [parseUserSkinId] },
+  'skin-preset-select': { kind: 'handle', roles: MAIN_ONLY, validators: [parseUserSkinId] },
   /* ---- 悬浮层就地工具条的三条退化 / 反馈通道（§6.1 / §6.13） ---- */
   'focus-main': { kind: 'handle', roles: OVERLAY_WINDOWS, validators: [parseFocusMainTarget] },
   /**

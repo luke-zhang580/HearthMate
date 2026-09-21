@@ -20,6 +20,9 @@ import { rendererWebPreferences } from '../overlayPolicy';
 import { autoLaunchNeedsWrite } from '../settingsSchema';
 import {
   BACKUP_USER_DATA_FILES,
+  backupRestoreStartDir,
+  backupsDir,
+  discoverBackupDirs,
   isBackupDirName,
   listCorruptBackups,
   restoreCanceled,
@@ -167,6 +170,25 @@ test('M8：损坏残留可被发现并按目标归类（新→旧）', () => {
   );
   assert.equal(isBackupDirName('hearthmate-backup-2026-09-19T08-00-00-000Z'), true);
   assert.equal(isBackupDirName('random-folder'), false);
+});
+
+test('备份目录迁移：优先发现 userData/backups，并兼容旧根目录备份', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-backups-discovery-'));
+  const userData = path.join(root, 'userData');
+  const current = backupsDir(userData);
+  const currentBackup = path.join(current, 'hearthmate-backup-2026-09-20');
+  const legacyBackup = path.join(userData, 'hearthmate-backup-2026-09-19');
+  fs.mkdirSync(currentBackup, { recursive: true });
+  fs.mkdirSync(legacyBackup, { recursive: true });
+  fs.mkdirSync(path.join(userData, 'unrelated'), { recursive: true });
+  assert.deepEqual(discoverBackupDirs(userData), [currentBackup, legacyBackup]);
+  assert.equal(backupRestoreStartDir(userData), userData);
+  fs.rmSync(legacyBackup, { recursive: true, force: true });
+  assert.deepEqual(discoverBackupDirs(userData), [currentBackup]);
+  assert.equal(backupRestoreStartDir(userData), current);
+  fs.rmSync(current, { recursive: true, force: true });
+  assert.equal(backupRestoreStartDir(userData), userData);
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('M8：从备份目录回填白名单文件，多余文件不搬；回执三态互不同形', () => {

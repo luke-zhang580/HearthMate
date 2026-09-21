@@ -34,7 +34,7 @@ import {
   SKIN_SETTING_DEFAULTS,
   SKIN_PRESETS,
 } from '../../shared/skin.js';
-import type { PresetId, SkinJson } from '../../shared/skin.js';
+import type { PresetId, SkinJson, UserSkinPreset } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
 import { hsPathShapeValid } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
@@ -228,6 +228,7 @@ export function renderSettings(): void {
   ensureSettingsChrome();
   // 形态先定（普通模式要搬行、建「显示内容」行），再铺值 —— 新建的行才吃得到这一轮回显
   applyUiModeLayout(s);
+  refreshSettingsFilterLanguage(liveState()!.lang);
   applyDataSettingsFromState(s);
   syncSettingErrorUi();
   // 外观组 / 依赖联动 / 密钥 / 热键：新节点缺失时各自静默跳过（独立面板窗与旧 HTML）
@@ -279,8 +280,9 @@ export function renderSettings(): void {
     urlEl.textContent = '—';
     urlEl.className = 'v';
   }
-  (ui.$('#btn-http-overlay-copy') as HTMLButtonElement).disabled = !ui.getHttpOverlayUrl();
-  (ui.$('#btn-http-overlay-rotate') as HTMLButtonElement).disabled = !ui.getHttpOverlayUrl();
+  const httpActionsDisabled = !s.httpOverlayEnabled || !ui.getHttpOverlayUrl();
+  (ui.$('#btn-http-overlay-copy') as HTMLButtonElement).disabled = httpActionsDisabled;
+  (ui.$('#btn-http-overlay-rotate') as HTMLButtonElement).disabled = httpActionsDisabled;
 }
 
 /** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */
@@ -395,7 +397,7 @@ export function bindSettingsEvents(): void {
       notifyErr(tOr('settings.saveFailed', 'Failed to save setting'), button);
     } finally {
       setButtonLoading(button, false);
-      button.disabled = !ui.getHttpOverlayUrl();
+      button.disabled = !liveState()?.settings.httpOverlayEnabled || !ui.getHttpOverlayUrl();
     }
   });
 
@@ -508,6 +510,22 @@ function ensureSettingsChrome(): void {
 
 let filterQuery = '';
 let filterNewOnly = false;
+let lastFilterLang = '';
+
+/**
+ * applyI18n 会覆盖高亮槽的 textContent，但旧 data-hl-text 仍在；切语言后先丢掉旧语种原文，
+ * 再按当前查询重建 mark，避免下一次过滤把旧文案写回来。
+ */
+function refreshSettingsFilterLanguage(lang: string): void {
+  if (lang === lastFilterLang) return;
+  lastFilterLang = lang;
+  document
+    .querySelectorAll<HTMLElement>(
+      '.settings .lbl, .settings .hnt, .settings .name, .settings .desc',
+    )
+    .forEach((slot) => delete slot.dataset.hlText);
+  applySettingsFilter();
+}
 
 /**
  * 一个折叠组里的「过滤单元」：整行优先，行内的 hint 不单独隐藏
@@ -698,6 +716,16 @@ function markNav(group: string): void {
   });
 }
 
+/** 页头 56px + 栅格间距 16px；两值与 CSS 自定义属性同源，缺样式环境退回 72。 */
+function settingsStickyOffsetPx(): number {
+  const tab = document.getElementById('tab-settings');
+  if (!tab) return 72;
+  const style = getComputedStyle(tab);
+  const head = Number.parseFloat(style.getPropertyValue('--hm-page-head-h')) || 56;
+  const gap = Number.parseFloat(style.getPropertyValue('--hm-tab-gap')) || 16;
+  return head + gap;
+}
+
 function bindSettingsNav(): void {
   const nav = document.querySelector<HTMLElement>('.settings-nav');
   if (!nav || nav.dataset.bound) return;
@@ -708,13 +736,15 @@ function bindSettingsNav(): void {
       const fold = foldOf(group);
       if (!fold) return;
       fold.open = true;
+      fold.style.scrollMarginTop = `${settingsStickyOffsetPx()}px`;
       fold.scrollIntoView({ behavior: 'smooth', block: 'start' });
       markNav(group);
     });
   });
   const folds = [...document.querySelectorAll<HTMLElement>('.settings-fold[data-group]')];
   if (!folds.length || typeof IntersectionObserver !== 'function') return;
-  // 滚动同步高亮：取当前可见的最靠上一组
+  // 页头高与栅格间距分别是 56 / 16；观察线与 sticky/锚点共用计算值，避免 56/72 漂移。
+  const stickyOffset = settingsStickyOffsetPx();
   const io = new IntersectionObserver(
     (entries) => {
       const top = entries
@@ -723,7 +753,7 @@ function bindSettingsNav(): void {
       const group = (top?.target as HTMLElement | undefined)?.dataset.group;
       if (group) markNav(group);
     },
-    { rootMargin: '-72px 0px -60% 0px', threshold: 0 },
+    { rootMargin: `-${stickyOffset}px 0px -60% 0px`, threshold: 0 },
   );
   folds.forEach((fold) => io.observe(fold));
 }
@@ -1255,11 +1285,81 @@ function applyPreset(id: string): void {
   applyLiveSkin({ ...s, ...patch } as AppSettings);
 }
 
+let userSkinPresets: UserSkinPreset[] = [];
+let userSkinPresetsLoaded = false;
+
+async function reloadUserSkinPresets(): Promise<boolean> {
+  const list = ui.api.skinPresetList;
+  // 测试宿主 / 滚动升级中的旧 preload 没有新通道时，保留内置预设而不是让整个设置页报错。
+  if (typeof list !== 'function') return false;
+  const res = await list.call(ui.api);
+  if (!res.ok) {
+    notifyErr(tOr('toast.settingFailed', 'Failed to load presets'));
+    return false;
+  }
+  userSkinPresets = res.presets;
+  userSkinPresetsLoaded = true;
+  const s = liveState()?.settings;
+  if (s) renderPresetGallery(s);
+  return true;
+}
+
+async function selectUserSkinPreset(id: string): Promise<void> {
+  const res = await ui.api.skinPresetSelect(id);
+  if (!res.ok) {
+    notifyErr(tOr('toast.settingFailed', 'Failed to select preset'));
+    return;
+  }
+  const s = liveState()?.settings;
+  if (s) {
+    applyLiveSkin({
+      ...s,
+      skinPreset: `custom:${id}`,
+      skinAdvancedJson: res.json,
+      skinBgImage: res.image,
+      skinBgMode: res.image ? 'image' : 'color',
+    } as AppSettings);
+  }
+  toastOk(tOr('toast.saved', 'Saved'));
+}
+
+async function renameUserSkin(preset: UserSkinPreset): Promise<void> {
+  const name = window.prompt(tOr('skin.presetName', 'Preset name'), preset.name)?.trim();
+  if (!name || name === preset.name) return;
+  const res = await ui.api.skinPresetRename({ id: preset.id, name });
+  if (!res.ok) {
+    notifyErr(tOr('toast.settingFailed', 'Failed to rename preset'));
+    return;
+  }
+  await reloadUserSkinPresets();
+}
+
+async function removeUserSkin(preset: UserSkinPreset): Promise<void> {
+  if (
+    !(await confirmModal({
+      title: tOr('skin.deletePreset', 'Delete preset'),
+      body: preset.name,
+      danger: true,
+    }))
+  )
+    return;
+  const res = await ui.api.skinPresetDelete(preset.id);
+  if (!res.ok) {
+    notifyErr(tOr('toast.settingFailed', 'Failed to delete preset'));
+    return;
+  }
+  await reloadUserSkinPresets();
+  toastOk(tOr('toast.cleared', 'Cleared'));
+}
+
 function renderPresetGallery(s: AppSettings): void {
   const host = byId('skin-presets');
   if (!host) return;
-  const custom = s.skinPreset.startsWith('custom:') ? s.skinPreset : '';
-  const sig = `${liveState()?.lang ?? ''}|${custom}`;
+  const custom = s.skinPreset.startsWith('custom:') ? s.skinPreset.slice('custom:'.length) : '';
+  const userSig = userSkinPresets
+    .map((item) => `${item.id}:${item.name}:${item.updatedAt}`)
+    .join('|');
+  const sig = `${liveState()?.lang ?? ''}|${custom}|${userSig}|${userSkinPresetsLoaded ? 1 : 0}`;
   if (host.dataset.sig !== sig) {
     host.dataset.sig = sig;
     host.replaceChildren();
@@ -1288,13 +1388,28 @@ function renderPresetGallery(s: AppSettings): void {
       host.append(card);
     }
 
-    if (custom) {
-      const slug = custom.slice('custom:'.length);
-      const { card, thumb } = cardShell(slug, tOr('skin.saveAsPreset', ''));
-      card.dataset.preset = custom;
-      paintThumb(thumb, deriveSimple(skinInput(s)));
-      card.addEventListener('click', () => writeSetting('skinPreset', custom));
-      host.append(card);
+    for (const preset of userSkinPresets) {
+      const wrap = document.createElement('span');
+      wrap.className = 'skin-user-preset';
+      const { card, thumb } = cardShell(preset.name, tOr('skin.userPreset', 'User preset'));
+      card.dataset.preset = `custom:${preset.id}`;
+      paintThumb(thumb, preset.id === custom ? effectiveSkin(s) : DEFAULT_SKIN);
+      card.addEventListener('click', () => void selectUserSkinPreset(preset.id));
+      const actions = document.createElement('span');
+      actions.className = 'skin-user-actions';
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'btn ghost';
+      rename.textContent = tOr('skin.renamePreset', 'Rename');
+      rename.addEventListener('click', () => void renameUserSkin(preset));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost danger';
+      remove.textContent = tOr('skin.deletePreset', 'Delete');
+      remove.addEventListener('click', () => void removeUserSkin(preset));
+      actions.append(rename, remove);
+      wrap.append(card, actions);
+      host.append(wrap);
     }
   }
   host.querySelectorAll<HTMLElement>('.skin-card').forEach((card) => {
@@ -1423,30 +1538,36 @@ function effectiveSkin(s: AppSettings): SkinJson {
   return advanced.ok ? advanced.skin : simple;
 }
 
-function slugify(raw: string): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 20);
-  return slug || 'skin';
-}
-
-/** 「另存为预设」：当前简单层 → `custom:<slug>` + skinAdvancedJson */
-function saveCurrentAsPreset(): void {
+/** 新增命名预设；当前正选中用户槽时覆盖该槽，否则创建新槽。 */
+async function saveCurrentAsPreset(): Promise<void> {
   const s = liveState()?.settings;
   if (!s) return;
-  const skin = deriveSimple(skinInput(s));
-  const stamp = `${Date.now() % 100000}`;
-  const slug = `${slugify(skin.name || s.skinPreset)}-${stamp}`.slice(0, 32);
+  const skin = effectiveSkin(s);
+  const selectedId = s.skinPreset.startsWith('custom:')
+    ? s.skinPreset.slice('custom:'.length)
+    : undefined;
+  const selected = userSkinPresets.find((item) => item.id === selectedId);
+  const suggested = selected?.name ?? skin.name ?? tOr('skin.userPreset', 'User preset');
+  const name = window.prompt(tOr('skin.presetName', 'Preset name'), suggested)?.trim();
+  if (!name) return;
   const json = JSON.stringify(skin, null, 2);
   const check = validateSkin(json, skin);
   if (!check.ok) {
     notifyErr(check.errors[0] ?? tOr('settings.saveFailed', 'Failed to save setting'));
     return;
   }
-  void writeSettings({ skinPreset: `custom:${slug}`, skinAdvancedJson: json });
-  toastOk(tOr('toast.saved', 'Saved'));
+  const res = await ui.api.skinPresetSave({
+    ...(selected ? { id: selected.id } : {}),
+    name,
+    json,
+    image: s.skinBgImage,
+  });
+  if (!res.ok) {
+    notifyErr(tOr('settings.saveFailed', 'Failed to save setting'));
+    return;
+  }
+  await reloadUserSkinPresets();
+  await selectUserSkinPreset(res.preset.id);
 }
 
 /** 「全部重置外观」：12 个 skin* 键回默认（破坏性 → modal 二次确认，§4.3） */
@@ -1480,6 +1601,7 @@ function bindAppearanceEvents(): void {
   bindSkinSeg('set-skin-bg-mode', 'skinBgMode');
   bindSkinLivePreview();
   bindColorDots();
+  if (!userSkinPresetsLoaded) void reloadUserSkinPresets();
 
   onAsync(byId('btn-skin-bg-pick'), 'click', async () => {
     const btn = byId<HTMLButtonElement>('btn-skin-bg-pick');
@@ -1564,7 +1686,7 @@ function bindAppearanceEvents(): void {
   });
 
   onAsync(byId('btn-skin-reset-all'), 'click', () => resetAppearance());
-  byId('btn-skin-save-preset')?.addEventListener('click', () => saveCurrentAsPreset());
+  onAsync(byId('btn-skin-save-preset'), 'click', () => saveCurrentAsPreset());
 }
 
 /** 外观组的两个 `.seg`：写枚举键 + 同步 aria-checked + 即时换肤 */

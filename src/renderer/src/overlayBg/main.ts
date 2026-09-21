@@ -313,7 +313,7 @@ function renderBgHeroPicks(body: HTMLElement, bg: BgVM): void {
   const picks = bg.heroPicks;
   if (!picks?.length) return;
   const block = document.createElement('div');
-  block.className = 'bg-env';
+  block.className = 'bg-hero-picks';
   const head = document.createElement('div');
   head.className = 'sep';
   head.textContent = t('bg.heroPicks');
@@ -377,10 +377,11 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   const env = document.createElement('div');
   env.className = 'bg-env';
+  let hpCurve: HTMLElement | null = null;
 
   if (hasAnomaly && bg.anomaly) {
     const row = document.createElement('div');
-    row.className = 'bg-env-anomaly';
+    row.className = 'bg-chip bg-env-anomaly';
     row.dataset.cardId = bg.anomaly.cardId;
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
@@ -394,7 +395,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasTrinkets && bg.myTrinkets) {
     const row = document.createElement('div');
-    row.className = 'bg-env-trinkets';
+    row.className = 'bg-chip bg-env-trinkets';
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.trinkets');
@@ -412,7 +413,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasRaces) {
     const row = document.createElement('div');
-    row.className = 'bg-env-races bg-env-tribes' + (tribes.approx ? ' approx' : '');
+    row.className = 'bg-chip bg-env-races bg-env-tribes' + (tribes.approx ? ' approx' : '');
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t(tribes.approx ? 'bg.races' : 'bg.tribes');
@@ -432,7 +433,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasTriples && bg.triplesNear) {
     const row = document.createElement('div');
-    row.className = 'bg-env-triples';
+    row.className = 'bg-chip bg-env-triples';
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.tripleNear');
@@ -453,7 +454,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   if (hasGold) {
     const row = document.createElement('div');
     // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）
-    row.className = 'bg-env-races bg-gold-row';
+    row.className = 'bg-chip bg-env-races bg-gold-row';
     row.textContent = bgGoldRowText(bg);
     env.append(row);
   }
@@ -462,11 +463,11 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     row.className = 'bg-hp-curve';
     setTip(row, t('bg.hpCurve'));
     fillBgHpCurve(row, bg.hpCurve);
-    env.append(row);
+    hpCurve = row;
   }
   if (hasShop && bg.shop) {
     const row = document.createElement('div');
-    row.className = 'bg-env-triples';
+    row.className = 'bg-chip bg-env-triples';
     const lab = document.createElement('span');
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.shop');
@@ -486,7 +487,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   }
   if (hasMmr && bg.oppMmr) {
     const row = document.createElement('div');
-    row.className = 'bg-env-races';
+    row.className = 'bg-chip bg-env-races';
     // B9：公开榜只返回昵称、跨区重名取首条 → 只按昵称匹配上的分数标「疑似」
     row.textContent = bg.oppMmr
       .map((m) => {
@@ -498,4 +499,5 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   }
 
   body.append(env);
+  if (hpCurve) body.append(hpCurve);
 }

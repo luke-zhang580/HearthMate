@@ -1,7 +1,29 @@
 {
   "schema": "unity2019-22/v2",
-  "note": "Mono 结构偏移（x64 PE），字段名与 HmReader.cs MonoOffsets 常量一一对应；来源 unityspy / Firestone UnitySpy MonoLibraryOffsets。条目按探测优先级排列：Unity 版本探测失败时按此顺序依次试。",
+  "note": "Mono 结构偏移（x64 PE），字段名与 HmReader.cs MonoOffsets 常量一一对应；基础字段来源 unityspy / Firestone UnitySpy MonoLibraryOffsets。Unity 6000.3 条目于 2026-09-20 在 Hearthstone 6000.3.11.3145967 真进程验证：找到 mono-2.0-bdwgc.dll、50 个程序集、Assembly-CSharp 与 SceneMgr，确认沿用 2022.3 Mono 布局。条目按探测优先级排列：Unity 版本探测失败时按此顺序依次试。",
   "entries": [
+    {
+      "unityVersionPrefix": "6000.3",
+      "arch": "x64",
+      "offsets": {
+        "AssemblyImage": "0x60",
+        "ReferencedAssemblies": "0xa0",
+        "ImageClassCache": "0x4d0",
+        "HashTableSize": "0x18",
+        "HashTableTable": "0x20",
+        "TypeDefinitionFieldSize": "0x20",
+        "TypeDefinitionParent": "0x30",
+        "TypeDefinitionName": "0x48",
+        "TypeDefinitionNamespace": "0x50",
+        "TypeDefinitionVTableSize": "0x5c",
+        "TypeDefinitionFields": "0x98",
+        "TypeDefinitionRuntimeInfo": "0xd0",
+        "TypeDefinitionFieldCount": "0x100",
+        "TypeDefinitionNextClassCache": "0x108",
+        "TypeDefinitionRuntimeInfoDomainVTables": "0x8",
+        "VTable": "0x48"
+      }
+    },
     {
       "unityVersionPrefix": "2022.",
       "arch": "x64",

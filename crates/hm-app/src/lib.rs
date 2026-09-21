@@ -68,13 +68,12 @@
 //! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR | `hm_data::cloud` 的战棋切片（`engine.rs` 的 `// W2-data: cloud`） | 后续 |
 //! | `deck.record`（卡组战绩）/ `opp.history`（重逢战绩）/ `discover` 的 meta 胜率 | 同上 | 后续 |
 //! | [`ipc::shell`] 的 `validateSkin` 语义校验（颜色白名单 / 对比度兜底） | `shared/skin` | 后续 |
-//! | [`ipc::shell::open_logs_dir`] 的 `tauri-plugin-opener`（现用已弃用的 `tauri-plugin-shell`） | 随集成包一起切 | 后续 |
+//! | [`ipc::shell::open_logs_dir`] | `tauri-plugin-opener` |
 //!
 //! # 平台与「待真机复验」清单
 //!
-//! Win32 调用一律在 `#[cfg(windows)]` 后面并提供 Linux 占位（返回「不可用」而非 panic），
-//! `cargo test` 在 Linux 全绿。本 crate 的 `unsafe` 只有一处：[`overlay::cursor_position`]
-//! 的 `GetCursorPos`（前置条件逐条写在调用点）。
+//! Win32 调用一律在 `#[cfg(windows)]` 后面并提供非 Windows 占位（返回「不可用」或安全
+//! no-op，而非 panic）。`unsafe` 只用于边界很窄的 Win32 调用，前置条件逐条写在调用点。
 //!
 //! 本机无 Windows / 炉石 / 显示器，以下几项**只在 Linux + Xvfb 上验证过「不崩」**，
 //! 行为要在真机上复验：
@@ -85,14 +84,13 @@
 //!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框（O4）。
 //! 3. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量
 //!    （[`policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
-//! 4. **任务栏闪烁**：Tauri 没有 `flashFrame` 等价 API，[`app::maybe_flash_turn`] 目前只记账；
-//!    真机上要么走 Win32 `FlashWindowEx`，要么改托盘气泡。
+//! 4. **任务栏闪烁**：[`app::maybe_flash_turn`] 已接 Win32 `FlashWindowEx`，真实任务栏行为待核。
 //! 5. **托盘**：图标在 Windows 各 DPI 档（16/20/24/32）下的清晰度；双击展开主窗。
 //! 6. **热键**：七个加速键在被别的程序占用时的失败码与提示。
 //! 7. **密钥**：`keyring` 走 Windows 凭据管理器的读写；老 `safeStorage:v1:` 密文按
 //!    「已丢失」处理（不删原值），要在真机上确认提示文案与重填流程（见 [`settings::SecretStore`]）。
-//! 8. **自启**：`tauri-plugin-autostart` 写的注册表 Run 项与便携版
-//!    `PORTABLE_EXECUTABLE_FILE` 的关系（[`settings::auto_launch_login_settings`] 的口径还没接上插件）。
+//! 8. **自启**：安装版走 `tauri-plugin-autostart`；便携版按
+//!    `PORTABLE_EXECUTABLE_FILE` 安全写当前用户 Run 项，真实注册表行为待核。
 //! 9. **安装目录探测**：`product.db` 扫描与 125 条候选在真机上的命中与耗时。
 //! 10. **`log.config`**：`%LOCALAPPDATA%` 下的读改写与炉石退出时回写的竞争。
 
@@ -114,6 +112,7 @@ pub mod overlay;
 pub mod paths;
 pub mod policy;
 pub mod settings;
+pub mod skin_presets;
 pub mod smoke;
 pub mod state;
 /// 数据层装配与编排（**W2-data**）：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
@@ -155,13 +154,14 @@ pub fn run() {
     builder
         .register_uri_scheme_protocol(card_art::SCHEME, card_art::handle)
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name(app::AUTOSTART_ENTRY_NAME)
+                .build(),
+        )
         .invoke_handler(ipc::handler())
         .on_menu_event(|app, event| tray::on_menu_event(app, event.id().as_ref()))
         .setup(move |tauri_app| {

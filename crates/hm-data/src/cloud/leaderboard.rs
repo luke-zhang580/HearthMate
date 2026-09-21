@@ -8,93 +8,38 @@
 //! 代价（跨区重名）必须上屏：只按昵称匹配上的结果标为 `approx`（UI 显示「疑似」，B9）。
 
 use crate::net::http_client::{HttpClient, HttpRequest};
-use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+pub use hm_core::bg::leaderboard::{
+    merge_bg_leaderboard_rows, parse_bg_leaderboard_rows, BgLeaderboardRow,
+};
+use hm_core::types::BgOppMmrVM;
+use indexmap::IndexMap;
 use std::time::Duration;
 
 /// 抓取的四个地区。
-pub const BG_LEADERBOARD_REGIONS: [&str; 4] = ["US", "EU", "AP", "CN"];
+pub const BG_LEADERBOARD_REGIONS: [&str; 4] = hm_core::bg::leaderboard::BG_LEADERBOARD_REGIONS;
 /// 每页固定 25 行（实测）；少于 25 行即视为最后一页。
-pub const BG_LEADERBOARD_PAGE_SIZE: usize = 25;
+pub const BG_LEADERBOARD_PAGE_SIZE: usize =
+    hm_core::bg::leaderboard::BG_LEADERBOARD_PAGE_SIZE as usize;
 /// 每区最多抓取的页数（B-23）：100 行 / 区 × 4 区 = 16 次请求。
-pub const BG_LEADERBOARD_MAX_PAGES: u32 = 4;
+pub const BG_LEADERBOARD_MAX_PAGES: u32 =
+    hm_core::bg::leaderboard::BG_LEADERBOARD_MAX_PAGES as u32;
 /// 单页响应上限。
 const PAGE_MAX_BYTES: u64 = 512_000;
 const PAGE_TIMEOUT_MS: u64 = 8_000;
 
-/// 榜单一行。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BgLeaderboardRow {
-    pub name: String,
-    pub rating: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank: Option<i64>,
-}
-
 /// 单页 URL（逐字符与 TS 一致；`page` 钳到 1..=4）。
 #[must_use]
 pub fn bg_leaderboard_url(region: &str, page: u32) -> String {
-    let p = page.clamp(1, BG_LEADERBOARD_MAX_PAGES);
-    format!(
-        "https://hearthstone.blizzard.com/en-us/api/community/leaderboardsData?region={region}&leaderboardId=battlegrounds&page={p}"
-    )
-}
-
-/// 解析一页榜单；最多 200 行。
-#[must_use]
-pub fn parse_bg_leaderboard_rows(json: &Value) -> Vec<BgLeaderboardRow> {
-    let Some(rows) = json
-        .get("leaderboard")
-        .and_then(|b| b.get("rows"))
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for row in rows {
-        if !row.is_object() {
-            continue;
-        }
-        let name = row
-            .get("accountid")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let Some(rating) = row
-            .get("rating")
-            .and_then(Value::as_f64)
-            .filter(|r| r.is_finite() && *r > 0.0)
-        else {
-            continue;
-        };
-        if name.is_empty() || name.len() > 64 {
-            continue;
-        }
-        out.push(BgLeaderboardRow {
-            name,
-            rating: rating.round() as i64,
-            rank: row
-                .get("rank")
-                .and_then(Value::as_f64)
-                .filter(|r| r.is_finite() && *r > 0.0)
-                .map(|r| r.floor() as i64),
-        });
-        if out.len() >= 200 {
-            break;
-        }
-    }
-    out
+    hm_core::bg::leaderboard::bg_leaderboard_url(region, i64::from(page))
 }
 
 /// 匹配键：去掉 `#discriminator`、去首尾空白、小写。
 #[must_use]
 pub fn leaderboard_name_key(raw_name: Option<&str>) -> String {
-    let Some(raw) = raw_name.filter(|s| !s.is_empty()) else {
-        return String::new();
-    };
-    raw.split('#').next().unwrap_or("").trim().to_lowercase()
+    match raw_name.filter(|s| !s.is_empty()) {
+        Some(raw) => hm_core::bg::leaderboard::leaderboard_name_key(raw),
+        None => String::new(),
+    }
 }
 
 /// 榜单索引条目。
@@ -176,59 +121,13 @@ pub fn match_leaderboard_name(
     })
 }
 
-/// 对手 MMR 查询结果。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OppMmr {
-    pub name: String,
-    pub rating: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank: Option<i64>,
-    /// 只按昵称匹配上（UI 必须标「疑似」）。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub approx: Option<bool>,
-}
+/// 对手 MMR 查询结果：与广播帧 `BgOppMmrVM` 同一形状，不再逐字段转换。
+pub type OppMmr = BgOppMmrVM;
 
 /// 批量查对手 MMR（按归一昵称去重）。
 #[must_use]
 pub fn lookup_opp_mmr(rows: &[BgLeaderboardRow], names: &[Option<String>]) -> Vec<OppMmr> {
-    let index = leaderboard_index(rows);
-    let mut out = Vec::new();
-    let mut seen: IndexSet<String> = IndexSet::new();
-    for name in names {
-        let Some(hit) = match_leaderboard_name(&index, name.as_deref()) else {
-            continue;
-        };
-        let key = leaderboard_name_key(Some(&hit.row.name));
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.insert(key);
-        out.push(OppMmr {
-            name: hit.row.name.clone(),
-            rating: hit.row.rating,
-            rank: hit.row.rank,
-            approx: (hit.kind == BgLeaderboardMatchKind::Approx).then_some(true),
-        });
-    }
-    out
-}
-
-/// 合并多区多页：按归一键去重（先到先得）。
-#[must_use]
-pub fn merge_bg_leaderboard_rows(pages: &[Vec<BgLeaderboardRow>]) -> Vec<BgLeaderboardRow> {
-    let mut merged = Vec::new();
-    let mut seen: IndexSet<String> = IndexSet::new();
-    for page in pages {
-        for row in page {
-            let key = leaderboard_name_key(Some(&row.name));
-            if key.is_empty() || seen.contains(&key) {
-                continue;
-            }
-            seen.insert(key);
-            merged.push(row.clone());
-        }
-    }
-    merged
+    hm_core::bg::leaderboard::lookup_opp_mmr(rows, names)
 }
 
 /// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）。
@@ -266,7 +165,7 @@ pub fn fetch_bg_leaderboard_region(
 mod tests {
     use super::*;
     use crate::net::http_client::StubHttpClient;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn page(names: &[(&str, i64)]) -> Value {
         json!({ "leaderboard": { "rows": names.iter().enumerate().map(|(i, (n, r))| {
@@ -285,16 +184,35 @@ mod tests {
     fn parse_skips_bad_rows_and_rounds_rating() {
         let rows = parse_bg_leaderboard_rows(&json!({ "leaderboard": { "rows": [
             { "accountid": "  Foo  ", "rating": 15_000.6, "rank": 1.9 },
+            { "accountid": "NoRank", "rating": 12_000.4, "rank": 0 },
             { "accountid": "", "rating": 100 },
             { "accountid": "Bad", "rating": 0 },
             { "accountid": "NoRating" },
             "nope"
         ] } }));
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        fn assert_core_rows(_: &[hm_core::bg::leaderboard::BgLeaderboardRow]) {}
+        assert_core_rows(&rows);
         assert_eq!(rows[0].name, "Foo");
         assert_eq!(rows[0].rating, 15_001);
         assert_eq!(rows[0].rank, Some(1));
+        assert_eq!(
+            serde_json::to_value(&rows[1]).expect("serialize row"),
+            json!({ "name": "NoRank", "rating": 12_000 }),
+            "rank 缺失时仍保持现有序列化契约"
+        );
         assert!(parse_bg_leaderboard_rows(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn parse_caps_each_response_at_two_hundred_rows() {
+        let source = (0..205)
+            .map(|i| json!({ "accountid": format!("Player{i}"), "rating": 10_000 + i }))
+            .collect::<Vec<_>>();
+        let rows = parse_bg_leaderboard_rows(&json!({ "leaderboard": { "rows": source } }));
+        assert_eq!(rows.len(), 200);
+        assert_eq!(rows.first().expect("first").name, "Player0");
+        assert_eq!(rows.last().expect("last").name, "Player199");
     }
 
     #[test]
@@ -340,7 +258,10 @@ mod tests {
 
     #[test]
     fn lookup_dedupes_by_normalized_name() {
-        let rows = parse_bg_leaderboard_rows(&page(&[("Foo", 15_000), ("Bar", 14_000)]));
+        let rows = parse_bg_leaderboard_rows(&json!({ "leaderboard": { "rows": [
+            { "accountid": "Foo", "rating": 15_000, "rank": 3 },
+            { "accountid": "Bar", "rating": 14_000, "rank": 7 }
+        ] } }));
         let out = lookup_opp_mmr(
             &rows,
             &[
@@ -352,7 +273,11 @@ mod tests {
         );
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].name, "Foo");
+        assert_eq!(out[0].rating, 15_000);
+        assert_eq!(out[0].rank, Some(3));
         assert_eq!(out[0].approx, Some(true));
+        assert_eq!(out[1].name, "Bar", "按查询名首次命中的顺序返回");
+        assert_eq!(out[1].rank, Some(7));
     }
 
     #[test]
@@ -361,7 +286,22 @@ mod tests {
         let b = parse_bg_leaderboard_rows(&page(&[("foo", 9_000), ("Baz", 8_000)]));
         let merged = merge_bg_leaderboard_rows(&[a, b]);
         assert_eq!(merged.len(), 2);
-        assert_eq!(merged[0].rating, 15_000);
+        assert_eq!(
+            merged,
+            vec![
+                BgLeaderboardRow {
+                    name: "Foo".into(),
+                    rating: 15_000,
+                    rank: Some(1),
+                },
+                BgLeaderboardRow {
+                    name: "Baz".into(),
+                    rating: 8_000,
+                    rank: Some(2),
+                },
+            ],
+            "大小写归一后保留跨页首次出现的完整行"
+        );
     }
 
     #[test]

@@ -432,6 +432,9 @@ export class CardsDb {
   status: CardsDbStatus = 'idle';
   locale = 'zhCN';
   count = 0;
+  /** 当前卡库正文下载进度；仅 status=downloading 时存在。 */
+  downloadedBytes?: number;
+  totalBytes?: number;
   error?: string;
   /** 卡库下载成功但写盘失败（D-03）：内存已可用，只记状态供状态页；下次成功写盘清空 */
   persistError?: string;
@@ -446,6 +449,8 @@ export class CardsDb {
   private downloadRetryBaseDelayMs: number;
   /** 每次 load 单调递增；异步响应只有 generation 仍为最新时才可提交。 */
   private loadGeneration = 0;
+  private lastProgressNoticeBytes = -1;
+  private lastProgressNoticePct = -1;
   /** Firestone 本机解包的 related 表（cardId → 可能牌 / 衍生物） */
   private firestoneRelated = new Map<string, string[]>();
   /** Firestone related 反向：衍生物 → 母卡 */
@@ -540,6 +545,7 @@ export class CardsDb {
       (fs.existsSync(legacy) && this.tryLoadCache(legacy, locale));
     if (ok) {
       this.status = 'ready';
+      this.clearDownloadProgress();
       this.error = undefined;
       this.onChange?.();
     }
@@ -568,13 +574,11 @@ export class CardsDb {
         return;
       }
       if (generation !== this.loadGeneration) return;
-    } else {
-      this.status = 'downloading';
-      this.onChange?.();
     }
 
+    this.beginDownload();
     try {
-      const raw = await this.download(locale, signal);
+      const raw = await this.download(locale, signal, generation);
       if (generation !== this.loadGeneration) return;
       // D-03：先入内存再 best-effort 落盘。此前写盘失败即丢弃整份下载，首启退化为 id 显示。
       this.index(raw);
@@ -598,6 +602,7 @@ export class CardsDb {
       } else {
         this.status = 'error';
       }
+      this.clearDownloadProgress();
     }
     this.onChange?.();
   }
@@ -630,8 +635,45 @@ export class CardsDb {
     this.source = source;
     this.build = build;
     this.status = 'ready';
+    this.clearDownloadProgress();
     this.error = undefined;
     this.onChange?.();
+  }
+
+  private beginDownload(): void {
+    this.status = 'downloading';
+    this.downloadedBytes = 0;
+    this.totalBytes = undefined;
+    this.lastProgressNoticeBytes = -1;
+    this.lastProgressNoticePct = -1;
+    this.onChange?.();
+  }
+
+  private clearDownloadProgress(): void {
+    this.downloadedBytes = undefined;
+    this.totalBytes = undefined;
+    this.lastProgressNoticeBytes = -1;
+    this.lastProgressNoticePct = -1;
+  }
+
+  private noteDownloadProgress(received: number, total?: number): void {
+    const safeReceived = Math.max(0, Math.floor(received));
+    const safeTotal =
+      total !== undefined && Number.isFinite(total) && total > 0 ? Math.floor(total) : undefined;
+    this.downloadedBytes = safeReceived;
+    this.totalBytes = safeTotal;
+    const pct = safeTotal ? Math.min(100, Math.floor((safeReceived / safeTotal) * 100)) : -1;
+    // 大正文按 1% 或 256 KiB 节流广播；首帧与完成帧始终发。
+    if (
+      this.lastProgressNoticeBytes < 0 ||
+      safeReceived === safeTotal ||
+      pct > this.lastProgressNoticePct ||
+      safeReceived - this.lastProgressNoticeBytes >= 256 * 1024
+    ) {
+      this.lastProgressNoticeBytes = safeReceived;
+      this.lastProgressNoticePct = pct;
+      this.onChange?.();
+    }
   }
 
   /**
@@ -763,7 +805,11 @@ export class CardsDb {
   }
 
   /** 从 HearthstoneJSON 下载并裁剪为 CardData 列表；失败/超时/结构异常抛错 */
-  private async download(locale: string, signal?: AbortSignal): Promise<CardData[]> {
+  private async download(
+    locale: string,
+    signal: AbortSignal | undefined,
+    generation: number,
+  ): Promise<CardData[]> {
     // 统一网络口径（P2-21c）：UA 标识 + 默认 3 次指数退避，对齐 relatedData 先例。
     // 重试只覆盖传输层（网络错误/非 2xx/截断解析失败）；映射 schema 校验是确定性失败，不重试。
     const json = await fetchJsonLimited(hsjsonCardsUrl(locale), {
@@ -772,6 +818,9 @@ export class CardsDb {
       userAgent: HEARTHMATE_USER_AGENT,
       maxAttempts: this.downloadMaxAttempts,
       retryBaseDelayMs: this.downloadRetryBaseDelayMs,
+      onProgress: (received, total) => {
+        if (generation === this.loadGeneration) this.noteDownloadProgress(received, total);
+      },
       ...(signal ? { signal } : {}),
     });
     // 裁剪规则与随包快照脚本共用同一实现（cardsSnapshot.ts），避免两侧字段口径漂移。

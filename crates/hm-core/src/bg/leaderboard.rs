@@ -26,10 +26,11 @@ pub const BG_LEADERBOARD_MAX_PAGES: i64 = 4;
 const BG_LEADERBOARD_MAX_ROWS: usize = 200;
 
 /// 榜单一行。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BgLeaderboardRow {
     pub name: String,
     pub rating: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<i64>,
 }
 

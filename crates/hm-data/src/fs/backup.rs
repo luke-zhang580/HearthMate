@@ -67,6 +67,13 @@ pub const BACKUP_USER_DATA_TREES: [&str; 1] = ["skins"];
 
 /// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
 pub const BACKUP_MANIFEST_FORMAT: u32 = 2;
+/// 新版备份统一落在 `userData/backups`；旧版曾直接落在 `userData` 根目录。
+pub const BACKUPS_DIR_NAME: &str = "backups";
+
+#[must_use]
+pub fn backups_dir(user_data: &Path) -> PathBuf {
+    user_data.join(BACKUPS_DIR_NAME)
+}
 
 /// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`）。
 pub const BACKUP_MANIFEST_NOTE: &str =
@@ -99,6 +106,39 @@ pub fn backup_staging_dir(parent: &Path, pid: u32, now_ms: i64) -> PathBuf {
 #[must_use]
 pub fn is_backup_dir_name(name: &str) -> bool {
     name.starts_with(BACKUP_DIR_PREFIX)
+}
+
+/// 同时发现新版 `userData/backups/*` 与旧版 `userData/hearthmate-backup-*`。
+/// 新目录优先、各目录内按名字倒序（时间戳名即新→旧）。
+#[must_use]
+pub fn discover_backup_dirs(user_data: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in [backups_dir(user_data), user_data.to_path_buf()] {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_str()?.to_string();
+                (is_backup_dir_name(&name) && entry.file_type().ok()?.is_dir()).then_some(name)
+            })
+            .collect();
+        names.sort_by(|a, b| b.cmp(a));
+        found.extend(names.into_iter().map(|name| root.join(name)));
+    }
+    found
+}
+
+/// 恢复目录选择器起点：发现旧根目录备份时展示 userData（也能看到 backups 子目录）。
+#[must_use]
+pub fn backup_restore_start_dir(user_data: &Path) -> PathBuf {
+    let current = backups_dir(user_data);
+    let found = discover_backup_dirs(user_data);
+    if found.is_empty() || found.iter().any(|path| path.parent() == Some(user_data)) {
+        return user_data.to_path_buf();
+    }
+    current
 }
 
 /// 用户目录下的**单层**文件/目录名；拒绝 `../` 与子路径（TS `userDataFile`）。
@@ -443,5 +483,27 @@ mod tests {
         assert_eq!(copied, vec!["matches.json".to_string()]);
         assert!(dest.join("matches.json").exists());
         assert!(!dest.join("settings.json").exists());
+    }
+
+    #[test]
+    fn discovers_new_and_legacy_backup_dirs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        let current = backups_dir(&user);
+        fs::create_dir_all(current.join("hearthmate-backup-2026-09-20")).expect("新版");
+        fs::create_dir_all(user.join("hearthmate-backup-2026-09-19")).expect("旧版");
+        fs::create_dir_all(user.join("not-a-backup")).expect("干扰");
+        assert_eq!(
+            discover_backup_dirs(&user),
+            vec![
+                current.join("hearthmate-backup-2026-09-20"),
+                user.join("hearthmate-backup-2026-09-19"),
+            ]
+        );
+        assert_eq!(backup_restore_start_dir(&user), user);
+        fs::remove_dir_all(user.join("hearthmate-backup-2026-09-19")).expect("移除旧版");
+        assert_eq!(backup_restore_start_dir(&user), current);
+        fs::remove_dir_all(&current).expect("移除新版");
+        assert_eq!(backup_restore_start_dir(&user), user);
     }
 }

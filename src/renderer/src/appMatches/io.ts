@@ -44,8 +44,10 @@ export function bindMatchesIoButtons(): void {
       const filtered = Object.values(filter).some(Boolean);
       // 范围跟着战绩页走（D4）：页面上看得到归档，导出件里就有归档
       const includeArchived = includeArchivedSelected();
+      const preserveRealNames =
+        q<HTMLInputElement>('#matches-preserve-real-names')?.checked === true;
       const res = await withButtonLoading(btn, () =>
-        host.api.exportMatchesCsv({ filter, includeArchived }),
+        host.api.exportMatchesCsv({ filter, includeArchived, preserveRealNames }),
       );
       if (res.ok && res.path) {
         // 带筛选时换一条文案：否则「导出了 12 行」看着像丢数据

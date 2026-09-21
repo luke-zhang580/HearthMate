@@ -204,7 +204,8 @@ pub struct Ctx {
     // --- 跟窗（写：memory.rs 的采样线程） ---
     /// 最近一帧炉石窗口快照（物理像素）
     pub hs_window: Option<hm_memory::protocol::HsWindow>,
-    /// 上面那帧换算成 DIP 的缓存；`key` 是内容指纹（M2：updatedAt 只在内容真变时推进）
+    /// 上面那帧换算成 DIP 的缓存；`key` 是内容指纹。几何内容只在 key 变化时重算，
+    /// `updatedAt` 则在每次成功采样时刷新，避免稳定窗口被误判为陈旧。
     pub hs_window_vm: Option<hm_core::types::HsWindowVM>,
     pub hs_window_key: String,
 

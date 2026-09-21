@@ -1,12 +1,13 @@
 //! 诊断包导出（`logFile.ts` 的第二半 + `mainIpcHandlers` 的 `export-diagnostics`，M1）。
 //!
-//! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明。
-//! **脱敏是硬要求**：诊断包是要发给别人的，密钥、http-overlay token、安装路径以外的
-//! 绝对路径都不能进去。日志在写盘那一刻就过了 [`crate::logging::redact_log_text`]，
-//! 设置走 [`crate::settings::redact_settings`]，这里再把设置里的 `hsPath` 保留、
-//! 其余照原样（它本来就是用户要给我们看的东西）。
+//! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明。整包先写同目录临时文件夹，
+//! 完成后用 rename 原子发布，调用方不会看到半包。
+//! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
+//! [`crate::logging::redact_log_text`]；设置先走 [`crate::settings::redact_settings`]，
+//! 序列化后再过同一道文本兜底。
 
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
@@ -91,16 +92,8 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
         return reply::unavailable();
     };
     let iso = crate::logging::iso_ms(crate::logging::now_ms());
-    let out_dir = dest.join(diagnostics_dir_name(&iso));
-    if let Err(e) = std::fs::create_dir_all(&out_dir) {
-        tracing::warn!("[diag] 建目录失败：{e}");
-        return reply::write();
-    }
-
-    let mut files: Vec<String> = Vec::new();
-
-    // 1. 日志（已在写盘时脱敏；这里只复制）
-    if let Some(handle) = ctx.logger() {
+    let final_name = diagnostics_dir_name(&iso);
+    let logs = if let Some(handle) = ctx.logger() {
         let (dir, names) = match handle.lock() {
             Ok(lg) => (lg.dir().to_path_buf(), lg.files()),
             Err(p) => {
@@ -108,36 +101,81 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
                 (lg.dir().to_path_buf(), lg.files())
             }
         };
-        for name in names {
-            if std::fs::copy(dir.join(&name), out_dir.join(&name)).is_ok() {
-                files.push(name);
-            }
-        }
-    }
-
-    // 2. 脱敏设置
+        names
+            .into_iter()
+            .map(|name| (dir.join(&name), name))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let redacted = ctx.with(|c| c.settings.redacted());
-    if let Ok(text) = serde_json::to_string_pretty(&redacted) {
-        if crate::settings::write_atomic(&out_dir.join("settings.json"), text.as_bytes()).is_ok() {
-            files.push("settings.json".to_string());
+    let env = collect_environment(app, &iso);
+    let environment = diagnostics_environment_text(&env);
+    match publish_diagnostics_dir(dest, &final_name, |temp| {
+        write_diagnostics_payload(temp, &logs, &redacted, &environment)
+    }) {
+        Ok((out_dir, files)) => serde_json::json!({
+            "ok": true,
+            "path": out_dir.to_string_lossy(),
+            "files": files,
+        }),
+        Err(e) => {
+            tracing::warn!("[diag] 导出失败：{e}");
+            reply::write()
+        }
+    }
+}
+
+/// 在目标目录旁写临时目录，再用同卷 rename 原子发布。
+fn publish_diagnostics_dir<T>(
+    parent: &Path,
+    final_name: &str,
+    populate: impl FnOnce(&Path) -> std::io::Result<T>,
+) -> std::io::Result<(PathBuf, T)> {
+    let final_dir = parent.join(final_name);
+    let temp_dir = parent.join(format!(".{final_name}.tmp"));
+    std::fs::create_dir(&temp_dir)?;
+    let payload = match populate(&temp_dir) {
+        Ok(payload) => payload,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(e);
+        }
+    };
+    if let Err(e) = std::fs::rename(&temp_dir, &final_dir) {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err(e);
+    }
+    Ok((final_dir, payload))
+}
+
+/// 把诊断内容写进尚未发布的临时目录；单个可选文件失败不阻断其它文件。
+fn write_diagnostics_payload(
+    out_dir: &Path,
+    logs: &[(PathBuf, String)],
+    redacted_settings: &Value,
+    environment: &str,
+) -> std::io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    for (source, name) in logs {
+        let Ok(text) = std::fs::read_to_string(source) else {
+            continue;
+        };
+        let safe = crate::logging::redact_log_text(&text);
+        if std::fs::write(out_dir.join(name), safe).is_ok() {
+            files.push(name.clone());
         }
     }
 
-    // 3. 环境说明
-    let env = collect_environment(app, &iso);
-    let text = diagnostics_environment_text(&env);
-    if crate::settings::write_atomic(&out_dir.join("environment.txt"), text.as_bytes()).is_ok() {
-        files.push("environment.txt".to_string());
-    }
+    let text = serde_json::to_string_pretty(redacted_settings)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let safe = crate::logging::redact_log_text(&text);
+    std::fs::write(out_dir.join("settings.redacted.json"), safe)?;
+    files.push("settings.redacted.json".to_string());
 
-    if files.is_empty() {
-        return reply::write();
-    }
-    serde_json::json!({
-        "ok": true,
-        "path": out_dir.to_string_lossy(),
-        "files": files,
-    })
+    std::fs::write(out_dir.join("environment.txt"), environment)?;
+    files.push("environment.txt".to_string());
+    Ok(files)
 }
 
 /// 收集环境信息。
@@ -179,7 +217,10 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
 
 #[cfg(test)]
 mod tests {
-    use super::{diagnostics_dir_name, diagnostics_environment_text, DiagnosticsEnvironment};
+    use super::{
+        diagnostics_dir_name, diagnostics_environment_text, publish_diagnostics_dir,
+        write_diagnostics_payload, DiagnosticsEnvironment,
+    };
 
     #[test]
     fn dir_name_is_filesystem_safe() {
@@ -229,5 +270,60 @@ mod tests {
         assert!(!text.contains("hunter2"));
         assert!(!text.contains("abcdef"));
         assert!(text.contains(r"C:\\HS"), "安装路径是用户要给我们看的，保留");
+    }
+
+    #[test]
+    fn payload_uses_expected_name_and_redacts_logs_again() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let source = dir.path().join("source.log");
+        std::fs::write(&source, "oauth:secret http://127.0.0.1/?token=deadbeef")
+            .expect("写日志夹具");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).expect("建输出目录");
+        let settings = serde_json::json!({ "note": "url?token=still-secret" });
+        let files = write_diagnostics_payload(
+            &out,
+            &[(source, "hearthmate.log".to_string())],
+            &settings,
+            "environment",
+        )
+        .expect("写诊断包");
+        assert!(files.contains(&"settings.redacted.json".to_string()));
+        assert!(!out.join("settings.json").exists());
+        let log = std::fs::read_to_string(out.join("hearthmate.log")).expect("读导出日志");
+        assert_eq!(log, "oauth:*** http://127.0.0.1/?token=***");
+        let settings =
+            std::fs::read_to_string(out.join("settings.redacted.json")).expect("读脱敏设置");
+        assert!(!settings.contains("still-secret"));
+        assert!(settings.contains("token=***"));
+    }
+
+    #[test]
+    fn directory_is_published_by_rename_and_failed_temp_is_cleaned() {
+        let parent = tempfile::tempdir().expect("临时目录");
+        let final_name = "hearthmate-diagnostics-T";
+        let final_dir = parent.path().join(final_name);
+        let (published, marker) = publish_diagnostics_dir(parent.path(), final_name, |temp| {
+            assert!(!final_dir.exists(), "填充期间不能暴露最终目录");
+            std::fs::write(temp.join("marker"), b"complete")?;
+            Ok(7)
+        })
+        .expect("原子发布");
+        assert_eq!(published, final_dir);
+        assert_eq!(marker, 7);
+        assert_eq!(
+            std::fs::read(published.join("marker")).expect("读发布文件"),
+            b"complete"
+        );
+        assert!(!parent.path().join(format!(".{final_name}.tmp")).exists());
+
+        let failed_name = "hearthmate-diagnostics-failed";
+        let failed = publish_diagnostics_dir(parent.path(), failed_name, |temp| {
+            std::fs::write(temp.join("partial"), b"partial")?;
+            Err::<(), _>(std::io::Error::other("boom"))
+        });
+        assert!(failed.is_err());
+        assert!(!parent.path().join(failed_name).exists());
+        assert!(!parent.path().join(format!(".{failed_name}.tmp")).exists());
     }
 }

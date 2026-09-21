@@ -125,3 +125,13 @@ export function visibleMatchRecords<T extends { oppName?: string }>(
 ): T[] {
   return streamerMode ? maskMatchOpponentNames(records, opponentLabel) : records;
 }
+
+/** CSV / 回放导出隐私契约：仅主播模式且未显式保留时脱敏。 */
+export function exportMatchRecords<T extends { oppName?: string }>(
+  records: T[],
+  streamerMode: boolean,
+  preserveRealNames: boolean,
+  opponentLabel: string,
+): T[] {
+  return visibleMatchRecords(records, streamerMode && !preserveRealNames, opponentLabel);
+}

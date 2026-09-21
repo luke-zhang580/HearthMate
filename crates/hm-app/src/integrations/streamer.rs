@@ -246,16 +246,30 @@ pub fn visible_match_records(
     }
 }
 
+/// CSV / 回放导出隐私契约：仅主播模式且未显式保留时脱敏。
+pub fn export_match_records(
+    records: &mut [MatchRecord],
+    streamer_mode: bool,
+    preserve_real_names: bool,
+    opponent_label: &str,
+) {
+    visible_match_records(
+        records,
+        streamer_mode && !preserve_real_names,
+        opponent_label,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use hm_core::types::{AppState, BgHeroVM, BgOppMmrVM, BgVM, MatchRecord};
 
     use super::{
-        battle_tag_nick, format_mask_opponent_n, looks_like_battle_tag, mask_match_opponent_names,
-        mask_opponent_names, streamer_mask_bg_visible, streamer_mask_game_start_action,
-        streamer_mask_main_visible, streamer_mask_timer_delay, streamer_mask_within_window,
-        streamer_should_mask_state, visible_match_records, MaskLabels, StreamerMaskBgOpts,
-        StreamerMaskMainOpts, StreamerMaskStartAction, STREAMER_MASK_SHOW_MS,
+        battle_tag_nick, export_match_records, format_mask_opponent_n, looks_like_battle_tag,
+        mask_match_opponent_names, mask_opponent_names, streamer_mask_bg_visible,
+        streamer_mask_game_start_action, streamer_mask_main_visible, streamer_mask_timer_delay,
+        streamer_mask_within_window, streamer_should_mask_state, visible_match_records, MaskLabels,
+        StreamerMaskBgOpts, StreamerMaskMainOpts, StreamerMaskStartAction, STREAMER_MASK_SHOW_MS,
     };
 
     fn labels() -> MaskLabels {
@@ -454,6 +468,25 @@ mod tests {
         let mut on = off.clone();
         visible_match_records(&mut on, true, "对手");
         assert_eq!(on[0].opp_name.as_deref(), Some("对手"));
+    }
+
+    #[test]
+    fn exports_mask_by_default_and_preserve_only_when_explicit() {
+        let source = MatchRecord {
+            opp_name: Some("Foe#1".to_owned()),
+            ..MatchRecord::default()
+        };
+        let mut masked = vec![source.clone()];
+        export_match_records(&mut masked, true, false, "对手");
+        assert_eq!(masked[0].opp_name.as_deref(), Some("对手"));
+
+        let mut explicit = vec![source.clone()];
+        export_match_records(&mut explicit, true, true, "对手");
+        assert_eq!(explicit[0].opp_name.as_deref(), Some("Foe#1"));
+
+        let mut normal = vec![source];
+        export_match_records(&mut normal, false, false, "对手");
+        assert_eq!(normal[0].opp_name.as_deref(), Some("Foe#1"));
     }
 
     /// `streamerMode.test.ts:121` —— BattleTag 形态识别与昵称截取。

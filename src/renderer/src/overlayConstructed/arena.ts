@@ -13,7 +13,7 @@ import {
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
-import { addMarks } from './ui.js';
+import { addMarks, icon } from './ui.js';
 
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -196,11 +196,21 @@ function renderArenaDraftListPanel(
   const body = ui.$('#arena-draft-body');
   body.innerHTML = '';
   if (!offer?.cards.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty-state';
-    empty.textContent = liveState()!.settings.memoryReaderEnabled
+    const empty = document.createElement('div');
+    empty.className = 'waiting-card';
+    const head = document.createElement('div');
+    head.className = 'head';
+    head.append(icon('i-hourglass'));
+    const title = document.createElement('span');
+    title.className = 't';
+    title.textContent = t('overlay.arenaDraft');
+    head.append(title);
+    const status = document.createElement('div');
+    status.className = 'state';
+    status.textContent = liveState()!.settings.memoryReaderEnabled
       ? t('arena.offerWaiting')
       : t('overlay.arenaDraftNeedMemory');
+    empty.append(head, status);
     body.append(empty);
     return;
   }

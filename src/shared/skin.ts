@@ -118,6 +118,26 @@ interface SkinValidation {
 /** `skinToCssVars` 的宿主：主窗 / 全屏悬浮层 / 独立面板窗 */
 export type SkinHost = 'main' | 'overlay' | 'solo';
 
+/** `userData/skins/index.json` 中对渲染层公开的命名预设摘要。 */
+export interface UserSkinPreset {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface UserSkinPresetList {
+  schemaVersion: 1;
+  presets: UserSkinPreset[];
+}
+
+export interface UserSkinPresetSelection {
+  preset: UserSkinPreset;
+  json: string;
+  /** 槽内底图的渲染层 URL；无底图时为空串。 */
+  image: string;
+}
+
 /* ═══════════════════════ 颜色工具 ═══════════════════════ */
 
 interface Rgb {

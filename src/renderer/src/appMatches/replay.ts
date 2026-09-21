@@ -8,6 +8,27 @@ import { st } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { syncMatchesReplayFp } from './fingerprint.js';
 
+function replayButton(iconName: string, label: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn secondary';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('class', 'ic');
+  icon.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#${iconName}`);
+  icon.append(use);
+  const labelEl = document.createElement('span');
+  labelEl.textContent = label;
+  button.append(icon, labelEl);
+  return button;
+}
+
+function setReplayButtonText(button: HTMLButtonElement, text: string): void {
+  const label = button.querySelector('span');
+  if (label) label.textContent = text;
+}
+
 /** 出牌列表；旧记录无数据时显示占位 */
 export function renderPlayedList(
   cards: { cardId: string; name: string; count: number }[] | undefined,
@@ -116,7 +137,7 @@ export function applyMatchReplayDom(recordKey: string): boolean {
   next.disabled = step >= events.length - 1;
   pos.textContent = fmt('matches.replayStep', { n: step + 1, total: events.length });
   const playing = st.matchReplayPlayKey === recordKey && st.matchReplayPlayTimer != null;
-  play.textContent = playing ? t('matches.replayPause') : t('matches.replayPlay');
+  setReplayButtonText(play, playing ? t('matches.replayPause') : t('matches.replayPlay'));
   const jump = replayBarEl<HTMLSelectElement>(wrap, 'jump');
   const currentTurn = events[step]?.turn;
   if (jump && currentTurn != null) jump.value = String(currentTurn);
@@ -247,29 +268,20 @@ export function renderMatchTimeline(
   if (recordKey) {
     const bar = document.createElement('div');
     bar.className = 'match-replay-bar';
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'btn';
-    toggle.textContent = stepping ? t('matches.replayAll') : t('matches.replay');
+    const toggle = replayButton('i-play', stepping ? t('matches.replayAll') : t('matches.replay'));
     toggle.addEventListener('click', () => {
       toggleMatchReplay(recordKey);
     });
     bar.append(toggle);
     if (stepping) {
-      const prev = document.createElement('button');
-      prev.type = 'button';
-      prev.className = 'btn';
+      const prev = replayButton('i-chevron-left', t('matches.replayPrev'));
       prev.dataset.replay = 'prev';
-      prev.textContent = t('matches.replayPrev');
       prev.disabled = step <= 0;
       prev.addEventListener('click', () => {
         setMatchReplayStep(recordKey, (st.matchReplayStep.get(recordKey) ?? 0) - 1);
       });
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'btn';
+      const next = replayButton('i-chevron-right', t('matches.replayNext'));
       next.dataset.replay = 'next';
-      next.textContent = t('matches.replayNext');
       next.disabled = step >= events.length - 1;
       next.addEventListener('click', () => {
         setMatchReplayStep(recordKey, (st.matchReplayStep.get(recordKey) ?? 0) + 1);
@@ -302,11 +314,11 @@ export function renderMatchTimeline(
         bar.append(jump);
       }
       const playing = st.matchReplayPlayKey === recordKey && st.matchReplayPlayTimer != null;
-      const play = document.createElement('button');
-      play.type = 'button';
-      play.className = 'btn';
+      const play = replayButton(
+        'i-timer',
+        playing ? t('matches.replayPause') : t('matches.replayPlay'),
+      );
       play.dataset.replay = 'play';
-      play.textContent = playing ? t('matches.replayPause') : t('matches.replayPlay');
       play.addEventListener('click', () => {
         const nowPlaying = st.matchReplayPlayKey === recordKey && st.matchReplayPlayTimer != null;
         if (nowPlaying) {

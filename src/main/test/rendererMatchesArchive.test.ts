@@ -112,6 +112,11 @@ test('默认不勾：分页与摘要都要 includeArchived: false，归档局数
       archived: 7,
     });
     assert.equal(filters.includeArchivedSelected(), false, '范围开关默认必须是关的');
+    assert.equal(
+      byId<HTMLInputElement>('matches-preserve-real-names').checked,
+      false,
+      '保留真实名称必须默认关闭',
+    );
 
     await matches.maybeRefetchMatches(true);
     await filters.refreshMatchSummary();
@@ -130,6 +135,7 @@ test('勾上「含归档」：分页 / 摘要 / CSV 三条路径一并换范围'
     const { matches, filters, calls } = await setup(doc, { records: [], total: 10 });
     const box = byId<HTMLInputElement>('match-filter-archived');
     box.checked = true;
+    byId<HTMLInputElement>('matches-preserve-real-names').checked = true;
     assert.equal(filters.includeArchivedSelected(), true);
 
     await matches.maybeRefetchMatches(true);
@@ -141,6 +147,7 @@ test('勾上「含归档」：分页 / 摘要 / CSV 三条路径一并换范围'
     byId('btn-export-csv').dispatchEvent(new Event('click', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(calls.csv.at(-1)!.includeArchived, true, 'CSV 没跟着页面范围走');
+    assert.equal(calls.csv.at(-1)!.preserveRealNames, true, '显式保留名称没有送到主进程');
   });
 });
 

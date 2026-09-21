@@ -331,6 +331,46 @@ test('CardsDb.load: 磁盘缓存命中不进入 downloading 状态', async () =>
   }
 });
 
+test('CardsDb.load: 下载阶段广播真实字节进度，完成后只保留卡牌数', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-progress-'));
+  const text = JSON.stringify(RAW_ONE_CARD);
+  const bytes = Buffer.from(text);
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 3));
+        controller.enqueue(bytes.subarray(3));
+        controller.close();
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-length': String(bytes.length) },
+    });
+  }) as typeof fetch;
+  try {
+    const db = new CardsDb(dir);
+    const seen: { received?: number; total?: number }[] = [];
+    db.onChange = () => {
+      if (db.status === 'downloading') {
+        seen.push({ received: db.downloadedBytes, total: db.totalBytes });
+      }
+    };
+    await db.load('zhCN');
+    assert.ok(
+      seen.some((p) => p.received === bytes.length && p.total === bytes.length),
+      `应广播完成字节，实际 ${JSON.stringify(seen)}`,
+    );
+    assert.equal(db.status, 'ready');
+    assert.equal(db.count, 1);
+    assert.equal(db.downloadedBytes, undefined);
+    assert.equal(db.totalBytes, undefined);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
 test('CardsDb.load: 仅有 v5 缓存时离线仍 ready，在线升到 v6 并清掉 v5 遗留', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-cards-v5mig-'));
   const legacy = path.join(dir, 'cards-zhCN-v5.json');

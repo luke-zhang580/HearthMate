@@ -23,6 +23,7 @@
     "lint": "eslint .",
     "lint:baseline": "node scripts/lint-baseline.mjs",
     "lint:baseline:write": "node scripts/lint-baseline.mjs --write",
+    "i18n:audit": "node scripts/i18n-audit.mjs --check",
     "unused-exports": "node scripts/unused-exports.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -57,6 +58,7 @@
       "package.json",
       "!dist/main/test{,/**/*}",
       "!dist/main/tools{,/**/*}",
+      "!dist/tauri{,/**/*}",
       "!data/archetypes.draft.json",
       "!**/*.map",
       "!node_modules/**/*.ts"

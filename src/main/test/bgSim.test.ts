@@ -230,6 +230,12 @@ test('bgSim: 伤害范围与致死率只在真实生命已知时输出', () => {
   assert.equal(r.lethalLoss, 0);
 
   const summary = summarizeSimResult(r, { mine: true, opp: true });
+  assert.equal(summary.iterations, undefined, 'basic 标题不展示迭代数，不扩大既有 VM');
+  assert.equal(
+    summarizeSimResult({ ...r, engine: 'pro' }, { mine: true, opp: true }).iterations,
+    100,
+    'pro 摘要必须把实际完成迭代数带给 Electron 渲染层',
+  );
   assert.equal(summary.lethalFor, 100);
   assert.equal(summary.lethalAgainst, 0);
   assert.equal(summary.avgDamageDealt, 3);

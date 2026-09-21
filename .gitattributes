@@ -1,0 +1,3 @@
+# 金标文件的换行字节属于跨语言契约：JSON/JSONL 为 LF，input/decks/arena.log
+# 由生成器明确写 CRLF。禁止 Windows checkout 按 core.autocrlf 改写任一方向。
+fixtures/golden/** -text

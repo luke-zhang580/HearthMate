@@ -267,11 +267,14 @@ function fakeSettings(patch: Record<string, unknown> = {}): Record<string, unkno
 async function bootSettings(
   doc: Doc,
   settings: Record<string, unknown>,
+  httpUrl: string | null = null,
 ): Promise<AppSettingsModule> {
   const ctx = await importRenderer<ContextModule>('shared/context.js');
   const state = {
     i18n: I18N,
-    lang: 'zh-CN',
+    get lang(): string {
+      return String(settings.lang ?? 'zh-CN');
+    },
     settings,
     hs: { updateSourceConfigured: true, httpOverlayReady: true },
     game: {},
@@ -287,7 +290,7 @@ async function bootSettings(
       getMatchSummary: () => new Promise(() => {}),
     },
     scheduleRender: () => {},
-    getHttpOverlayUrl: () => null,
+    getHttpOverlayUrl: () => httpUrl,
     setHttpOverlayUrl: () => {},
     clearHttpOverlayUrlKey: () => {},
     maskedHttpOverlayUrl: (u: string) => u,
@@ -495,6 +498,65 @@ test('bindPrivacyEvents 单独调用也能自己把行生成出来（主播模�
     // 故意不先调 bindSettingsEvents：隐私开关是 fail-close 的手工段，不能因为顺序就拿到 null
     mod.bindPrivacyEvents();
     assert.ok(doc.getElementById('set-streamer-mode'), '主播模式开关没被生成出来');
+  });
+});
+
+test('renderSettings：HTTP overlay 关闭时即使残留 URL，复制/轮换按钮仍按依赖禁用', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const settings = fakeSettings({ httpOverlayEnabled: false });
+    const mod = await bootSettings(doc, settings, 'http://127.0.0.1:9666/?token=old');
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+    const copy = doc.getElementById('btn-http-overlay-copy') as unknown as HTMLInputElement;
+    const rotate = doc.getElementById('btn-http-overlay-rotate') as unknown as HTMLInputElement;
+    assert.equal(copy.disabled, true, '依赖规则之后的 URL 回写又把复制按钮放开了');
+    assert.equal(rotate.disabled, true, '依赖规则之后的 URL 回写又把轮换按钮放开了');
+
+    settings.httpOverlayEnabled = true;
+    mod.renderSettings();
+    assert.equal(copy.disabled, false);
+    assert.equal(rotate.disabled, false);
+  });
+});
+
+test('设置搜索：切语言覆盖 label 后，按当前语言原文重建高亮', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc, window }) => {
+    const settings = fakeSettings();
+    const mod = await bootSettings(doc, settings);
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+
+    const search = doc.getElementById('settings-search') as unknown as HTMLInputElement;
+    search.value = 'overlay';
+    search.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const label = rowOf(doc, 'set-overlay').querySelector('.lbl') as HTMLElement;
+    assert.ok(label.querySelector('mark'), '初始搜索没有高亮');
+
+    // 模拟 app.ts 的 applyI18nAttrs：textContent 覆盖 mark，但 data-hl-text 仍是旧语种。
+    label.textContent = 'Overlay enabled';
+    settings.lang = 'en-US';
+    mod.renderSettings();
+    assert.equal(label.dataset.hlText, 'Overlay enabled');
+    assert.equal(label.querySelector('mark')?.textContent, 'Overlay');
+    assert.equal(label.textContent, 'Overlay enabled', '切语言后又写回了旧语种原文');
+  });
+});
+
+test('设置分组导航：56px 页头加 16px 栅格间距，锚点统一避让 72px', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await bootSettings(doc, fakeSettings());
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+    const fold = doc.querySelector(
+      '.settings-fold[data-group="system"]',
+    ) as unknown as HTMLElement & { scrollIntoView(options?: unknown): void };
+    let scrolled = false;
+    fold.scrollIntoView = () => {
+      scrolled = true;
+    };
+    (doc.querySelector('.settings-nav [data-group="system"]') as unknown as HTMLElement).click();
+    assert.equal(scrolled, true);
+    assert.equal(fold.style.scrollMarginTop, '72px');
   });
 });
 

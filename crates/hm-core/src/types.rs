@@ -2355,6 +2355,11 @@ contract! {
         pub status: CardsDbStatus,
         pub locale: String,
         pub count: i64,
+        /// 卡库正文下载进度；仅 `downloading` 阶段提供。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub downloaded_bytes: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub total_bytes: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]

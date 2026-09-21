@@ -629,13 +629,22 @@ fn new_cards_db(paths: &StorePaths) -> CardsDb {
     cards
 }
 
+fn firestone_pack_candidates(paths: &StorePaths) -> Vec<Value> {
+    [
+        paths.cards_cache.join("firestone-pack.json"),
+        paths.bundled_data.join("firestone-pack.json"),
+    ]
+    .into_iter()
+    .filter_map(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&text).ok()
+    })
+    .collect()
+}
+
 /// 用户目录优先的 Firestone 包（卡库与云端点两处共用）。
 fn firestone_pack(paths: &StorePaths) -> hm_data::cards::firestone::FirestonePack {
-    let candidates: Vec<Value> = user_then_bundled(paths, "firestone-pack.json")
-        .into_iter()
-        .map(|(_, json)| json)
-        .collect();
-    hm_data::cards::firestone::pick_best_firestone_pack(&candidates)
+    hm_data::cards::firestone::pick_best_firestone_pack(&firestone_pack_candidates(paths))
 }
 
 /// 文件集签名（TS 的「路径 + mtime + size」）。
@@ -655,6 +664,25 @@ fn sources_signature(paths: &StorePaths, file_name: &str) -> String {
         out.push_str(&format!("{}|{size}|{mtime};", p.to_string_lossy()));
     }
     out
+}
+
+/// 本机 Firestone 包刷新结论。诊断文本包含版本或已检查路径，可直接写启动日志。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirestoneRefreshOutcome {
+    Updated {
+        version: String,
+        related_sources: usize,
+        groups: usize,
+    },
+    Skipped(String),
+    Failed(String),
+}
+
+impl FirestoneRefreshOutcome {
+    #[must_use]
+    pub fn updated(&self) -> bool {
+        matches!(self, Self::Updated { .. })
+    }
 }
 
 impl Stores {
@@ -854,6 +882,96 @@ impl Stores {
     pub fn publish_cards_snapshot(&self, db: Arc<CardsDb>) -> Arc<CardsDb> {
         *write_or_recover(&self.cards_ro) = Arc::clone(&db);
         db
+    }
+
+    /// 从当前 Windows 用户的 Overwolf 扩展目录刷新 Firestone 包。
+    ///
+    /// 发现与 JS 解包先在临时值上完成；结构校验、劣化闸门、原子写全部通过后，才同时
+    /// 替换工作卡库和只读快照。云端点与 Electron 一致：写进包，下一次启动重建云服务。
+    pub fn refresh_firestone_pack_from_install(&self) -> FirestoneRefreshOutcome {
+        match hm_data::cards::firestone::find_local_firestone() {
+            Ok(install) => self.apply_firestone_install(&install),
+            Err(error) => FirestoneRefreshOutcome::Skipped(error.to_string()),
+        }
+    }
+
+    /// 平台无关的候选根入口，供合成安装目录测试。
+    pub fn refresh_firestone_pack_from_roots(&self, roots: &[PathBuf]) -> FirestoneRefreshOutcome {
+        match hm_data::cards::firestone::discover_firestone_in_roots(roots) {
+            Ok(install) => self.apply_firestone_install(&install),
+            Err(error) => FirestoneRefreshOutcome::Skipped(error.to_string()),
+        }
+    }
+
+    fn apply_firestone_install(
+        &self,
+        install: &hm_data::cards::firestone::FirestoneInstall,
+    ) -> FirestoneRefreshOutcome {
+        use hm_data::cards::firestone::{
+            compare_firestone_version, extract_firestone_pack_from_install, is_valid_firestone_pack,
+        };
+        use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
+
+        let current = firestone_pack(&self.paths);
+        if !compare_firestone_version(&install.version, &current.version).is_gt() {
+            return FirestoneRefreshOutcome::Skipped(format!(
+                "local Firestone {} is not newer than active pack {}",
+                install.version, current.version
+            ));
+        }
+        let extracted = match extract_firestone_pack_from_install(install) {
+            Ok(pack) => pack,
+            Err(error) => return FirestoneRefreshOutcome::Failed(error.to_string()),
+        };
+        let value = match serde_json::to_value(&extracted) {
+            Ok(value) => value,
+            Err(error) => {
+                return FirestoneRefreshOutcome::Failed(format!(
+                    "Firestone pack serialization failed: {error}"
+                ))
+            }
+        };
+        if !is_valid_firestone_pack(&value) {
+            return FirestoneRefreshOutcome::Failed(format!(
+                "Firestone pack {} failed structural validation",
+                extracted.version
+            ));
+        }
+        let next_count = hm_data::cards::db::firestone_pack_entry_count(Some(&extracted));
+        let current_count = hm_data::cards::db::firestone_pack_entry_count(Some(&current));
+        if let Some(reason) = hm_data::cards::db::snapshot_regression(
+            "firestone pack",
+            next_count,
+            current_count,
+            hm_data::cards::db::SNAPSHOT_MIN_RATIO,
+        ) {
+            return FirestoneRefreshOutcome::Failed(format!(
+                "{reason} (local version {})",
+                install.version
+            ));
+        }
+
+        let destination = self.paths.cards_cache.join("firestone-pack.json");
+        if let Err(error) = write_json_atomic(
+            &destination,
+            &extracted,
+            None,
+            AtomicWriteOptions::durable(),
+        ) {
+            return FirestoneRefreshOutcome::Failed(format!(
+                "persist {} failed: {error}",
+                destination.display()
+            ));
+        }
+
+        self.with_cards_mut(|db| db.load_firestone_pack(Some(&extracted)));
+        let locale = self.with_cards(|db| db.locale.clone());
+        self.refresh_cards_snapshot(&locale);
+        FirestoneRefreshOutcome::Updated {
+            version: extracted.version,
+            related_sources: extracted.related.len(),
+            groups: extracted.groups.len(),
+        }
     }
 
     pub fn with_matches<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
@@ -1370,15 +1488,7 @@ impl Stores {
             let state = read_or_recover(&self.cloud_state);
             (
                 state.bg_heroes.clone().unwrap_or_default(),
-                state
-                    .leaderboard_rows
-                    .iter()
-                    .map(|r| hm_core::bg::leaderboard::BgLeaderboardRow {
-                        name: r.name.clone(),
-                        rating: r.rating,
-                        rank: r.rank,
-                    })
-                    .collect::<Vec<_>>(),
+                state.leaderboard_rows.clone(),
             )
         };
         let out = Arc::new(StoreLookups {
@@ -2409,6 +2519,35 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        let stores_bg = Arc::clone(&stores);
+        let firestone = tauri::async_runtime::spawn_blocking(move || {
+            stores_bg.refresh_firestone_pack_from_install()
+        })
+        .await
+        .unwrap_or_else(|error| {
+            FirestoneRefreshOutcome::Failed(format!("Firestone refresh task failed: {error}"))
+        });
+        let firestone_updated = firestone.updated();
+        match &firestone {
+            FirestoneRefreshOutcome::Updated {
+                version,
+                related_sources,
+                groups,
+            } => {
+                tracing::info!(
+                    "[firestone] local pack {version} applied: related={related_sources}, groups={groups}"
+                );
+                let locale = CardsDb::locale_of(&settings_snapshot(&handle).lang);
+                sync_engine_cards(&handle, locale);
+            }
+            FirestoneRefreshOutcome::Skipped(diagnostic) => {
+                tracing::debug!("[firestone] refresh skipped: {diagnostic}");
+            }
+            FirestoneRefreshOutcome::Failed(diagnostic) => {
+                tracing::warn!("[firestone] pack refresh failed: {diagnostic}");
+            }
+        }
+
         let logs_root = handle
             .try_state::<AppContext>()
             .map(|ctx| {
@@ -2426,8 +2565,10 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
             tauri::async_runtime::spawn_blocking(move || repair_arena_once(&stores_bg, &logs_root))
                 .await
                 .unwrap_or(false);
-        if repaired {
-            stores.bump_arena_revision();
+        if repaired || firestone_updated {
+            if repaired {
+                stores.bump_arena_revision();
+            }
             crate::app::broadcast(&handle);
         }
     });
@@ -2925,7 +3066,7 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{test_stores, ConstructedInput, Stores};
+    use super::{test_stores, ConstructedInput, FirestoneRefreshOutcome, StorePaths, Stores};
     use crate::stores::SettingsSnapshot;
     use serde_json::json;
 
@@ -2953,6 +3094,71 @@ mod tests {
         assert_eq!(s.matches_revision(), 0);
         assert_eq!(s.with_matches(|m| m.len()), 0);
         assert!(s.pending_match_writes_vm().is_none());
+    }
+
+    #[test]
+    fn synthetic_firestone_install_persists_and_hot_swaps_both_card_dbs() {
+        let tmp = tempfile::tempdir().expect("临时目录");
+        let user = tmp.path().join("user");
+        let bundled = tmp.path().join("bundled");
+        std::fs::create_dir_all(&bundled).expect("bundled");
+        let stores = Stores::open(
+            StorePaths::new(&user, &bundled),
+            &SettingsSnapshot::default(),
+        );
+        let root = tmp.path().join("firestone-extension");
+        let files = root.join("999.1.0").join("Files");
+        std::fs::create_dir_all(&files).expect("files");
+        std::fs::write(
+            files.join("64.fixture.js"),
+            r#"
+CardIds["Parent"] = "PARENT_1";
+CardIds["Child"] = "CHILD_1";
+CardIds["Gift"] = "GIFT_1";
+const DARK_GIFTS = [cards.CardIds.Gift];
+exports.RELATED_CARDS_DATA = {
+  [cards.CardIds.Parent]: [cards.CardIds.Child],
+};
+"#,
+        )
+        .expect("related fixture");
+        std::fs::write(
+            files.join("main.fixture.js"),
+            r#"const endpoint = "https://static.zerotoheroes.com/api/arena/stats/cards/%modeFilter%";"#,
+        )
+        .expect("main fixture");
+
+        let outcome = stores.refresh_firestone_pack_from_roots(std::slice::from_ref(&root));
+        assert!(
+            matches!(
+                outcome,
+                FirestoneRefreshOutcome::Updated {
+                    ref version,
+                    related_sources: 1,
+                    groups: 1
+                } if version == "999.1.0"
+            ),
+            "{outcome:?}"
+        );
+        let persisted = user.join("cards").join("firestone-pack.json");
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&persisted).expect("persisted pack"))
+                .expect("pack json");
+        assert_eq!(json["version"], "999.1.0");
+        assert!(json["endpoints"]["arenaCards"].is_string());
+        assert_eq!(
+            stores
+                .with_cards(|db| db.firestone_version.clone())
+                .as_deref(),
+            Some("999.1.0")
+        );
+        assert_eq!(
+            stores.cards_snapshot().firestone_version.as_deref(),
+            Some("999.1.0")
+        );
+
+        let second = stores.refresh_firestone_pack_from_roots(std::slice::from_ref(&root));
+        assert!(matches!(second, FirestoneRefreshOutcome::Skipped(_)));
     }
 
     #[test]

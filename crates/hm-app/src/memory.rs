@@ -99,10 +99,15 @@ pub fn spawn_window_tracker(app: &AppHandle) {
             let now = crate::logging::now_ms();
             let ts = u64::try_from(now).unwrap_or(0);
             let Some(frame) = tracker.poll(pid, ts) else {
-                // 没变化：什么都不用做（这正是 WindowTracker 存在的意义）
+                // 没变化仍代表本拍成功确认了窗口；刷新新鲜度但不广播/重设几何。
+                // 否则稳定窗口 15 秒后会被 overlay_target_bounds 误判为陈旧，
+                // 从炉石客户区退回扣掉任务栏的 workArea。
+                ctx.with(|c| refresh_hs_window_timestamp(&mut c.hs_window_vm, now));
                 continue;
             };
-            let scale = overlay_scale_factor(&handle);
+            // 窗口帧自带 GetDpiForWindow 结果；跨显示器时必须按炉石窗口自己的 DPI
+            // 投影状态，不能沿用 overlay 尚未移动前所在显示器的 scale factor。
+            let scale = hs_window_scale_factor(&frame, overlay_scale_factor(&handle));
             ctx.with(|c| {
                 let key = policy::hs_window_fingerprint(Some(&frame));
                 if key != c.hs_window_key {
@@ -132,6 +137,21 @@ fn overlay_scale_factor(app: &AppHandle) -> f64 {
         .and_then(|w| w.scale_factor().ok())
         .filter(|s| *s > 0.0)
         .unwrap_or(1.0)
+}
+
+fn hs_window_scale_factor(frame: &hm_memory::protocol::HsWindow, fallback: f64) -> f64 {
+    frame
+        .dpi
+        .filter(|dpi| (48..=768).contains(dpi))
+        .map(|dpi| f64::from(dpi) / 96.0)
+        .or_else(|| (fallback.is_finite() && fallback > 0.0).then_some(fallback))
+        .unwrap_or(1.0)
+}
+
+fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now: i64) {
+    if let Some(vm) = vm {
+        vm.updated_at = now;
+    }
 }
 
 /// 每隔多少拍重解析一次 pid（150 ms × 13 ≈ 2 s）。
@@ -424,7 +444,10 @@ pub fn sync_memory_reader(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{arena_deck_fingerprint, expand_slots, pick_arena_memory_deck};
+    use super::{
+        arena_deck_fingerprint, expand_slots, hs_window_scale_factor, pick_arena_memory_deck,
+        refresh_hs_window_timestamp,
+    };
     use crate::policy::{hs_window_fingerprint, hs_window_to_vm};
     use hm_core::types::ArenaMode;
     use hm_memory::protocol::{ArenaDecks, DeckSlot, DeckSlots, HsWindow, Rect};
@@ -440,6 +463,32 @@ mod tests {
 
     fn first(d: Option<&DeckSlots>) -> Option<&str> {
         d.map(|d| d.slots[0].card_id.as_str())
+    }
+
+    #[test]
+    fn window_state_uses_hearthstone_dpi_before_overlay_fallback() {
+        let mut frame = HsWindow::default();
+        frame.dpi = Some(120);
+        assert_eq!(hs_window_scale_factor(&frame, 1.0), 1.25);
+        frame.dpi = Some(144);
+        assert_eq!(hs_window_scale_factor(&frame, 1.0), 1.5);
+        frame.dpi = None;
+        assert_eq!(hs_window_scale_factor(&frame, 1.25), 1.25);
+        assert_eq!(hs_window_scale_factor(&frame, 0.0), 1.0);
+    }
+
+    #[test]
+    fn unchanged_window_poll_keeps_cached_vm_fresh() {
+        let mut vm = Some(hm_core::types::HsWindowVM {
+            updated_at: 10,
+            ..hm_core::types::HsWindowVM::default()
+        });
+        refresh_hs_window_timestamp(&mut vm, 20_000);
+        assert_eq!(vm.expect("cached window").updated_at, 20_000);
+
+        let mut absent = None;
+        refresh_hs_window_timestamp(&mut absent, 20_000);
+        assert!(absent.is_none());
     }
 
     /// A-06：模式已知时禁止跨普通 / 地下回退——宁可不写，也不能写错模式的牌集。

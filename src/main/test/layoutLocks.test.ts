@@ -165,7 +165,11 @@ test('粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于
   const at = tokens.indexOf('.is-sticky {');
   assert.ok(at > 0, 'components-main.css 缺 .is-sticky');
   const block = tokens.slice(at, tokens.indexOf('}', at));
-  for (const decl of ['position: sticky', 'top: 72px', 'align-self: start'])
+  for (const decl of [
+    'position: sticky',
+    'top: calc(var(--hm-page-head-h) + var(--hm-tab-gap))',
+    'align-self: start',
+  ])
     assert.ok(block.includes(decl), `.is-sticky 缺 ${decl}`);
 
   // .settings-nav 曾经把这三条抄了一份（却没挂类名），窄屏取消规则因此扫不到它

@@ -4,7 +4,10 @@
 import { t, tOr, displayDeckName } from '../shared/i18n.js';
 import { btnLabel } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
+import { isTauriHost } from '../shared/bridge.js';
 import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
+import { BG_BOARD_EXPORT_VERSION } from '../../../shared/bgView.js';
+import type { MatchBgCombat } from '../../../shared/types.js';
 import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
@@ -12,6 +15,18 @@ import { icon, makeButton, setButtonIcon } from './ui.js';
 
 /** 笔记保存提示三态（§5.5 / §4.1）：保存中 `i-loading` / 已保存 `i-ok-f` / 失败 `i-err-f` + role=alert */
 type NoteHintState = 'saving' | 'ok' | 'err' | 'none';
+
+/** Electron 战绩详情导出的盘面与悬浮层共用 v2；Tauri 不提供该站内无消费者动作。 */
+export function matchBoardExportText(combat: MatchBgCombat): string {
+  return JSON.stringify({ v: BG_BOARD_EXPORT_VERSION, ...combat });
+}
+
+export function matchBoardCopyAvailable(
+  combat: MatchBgCombat | undefined,
+  tauri: boolean,
+): boolean {
+  return !tauri && !!combat && ((combat.mine?.length ?? 0) > 0 || (combat.opp?.length ?? 0) > 0);
+}
 
 function setNoteHint(hint: HTMLElement, state: NoteHintState, text = ''): void {
   hint.replaceChildren();
@@ -114,7 +129,11 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   });
   exportReplay.addEventListener('click', () => {
     // 成功 / 取消 / 失败都给反馈（R-07）；按钮只进 loading 态，结果走 toast（§4.3）
-    void withButtonLoading(exportReplay, () => host.api.exportMatchReplay(matchRecordKey(m)))
+    const preserveRealNames =
+      document.querySelector<HTMLInputElement>('#matches-preserve-real-names')?.checked === true;
+    void withButtonLoading(exportReplay, () =>
+      host.api.exportMatchReplay(matchRecordKey(m), preserveRealNames),
+    )
       .then((res) => {
         if (res.ok) toastOk(t('matches.exportReplayOk'));
         else if (res.error === 'cancel') toast('info', t('matches.exportReplayCancel'));
@@ -125,13 +144,13 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
       });
   });
   actions.append(exportReplay);
-  if (m.bgLastCombat && (m.bgLastCombat.mine.length || m.bgLastCombat.opp.length)) {
+  if (matchBoardCopyAvailable(m.bgLastCombat, isTauriHost())) {
     const copyBoard = makeButton(t('matches.copyBoard'), {
       className: 'btn secondary',
       icon: 'i-copy',
     });
     copyBoard.addEventListener('click', () => {
-      const json = JSON.stringify({ v: 1, ...m.bgLastCombat });
+      const json = matchBoardExportText(m.bgLastCombat!);
       void navigator.clipboard.writeText(json).then(
         () => {
           toastOk(t('matches.copyBoardOk'));

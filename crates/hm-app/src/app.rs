@@ -39,6 +39,9 @@ use crate::settings::SettingsStore;
 use crate::state::Emit;
 use crate::stores::StoreLookups;
 
+/// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
+pub const AUTOSTART_ENTRY_NAME: &str = "HearthMate";
+
 /// 80 ms 去抖：有一拍在排队时后续 `broadcast()` 直接返回（TS `broadcastTimer` 的语义）。
 static BROADCAST_PENDING: AtomicBool = AtomicBool::new(false);
 /// 400 ms 几何合并写：同上（TS `SettingsStore.deferredTimer`）。
@@ -245,6 +248,9 @@ pub fn boot_runtime(app: &AppHandle) {
     }
     tracing::info!("[boot] 就绪");
     broadcast(app);
+    // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
+    // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
+    crate::windows::show_main_window(app);
 }
 
 /// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
@@ -453,20 +459,22 @@ fn apply_start_visibility(app: &AppHandle) {
 ///
 /// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
 pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
-    use tauri_plugin_autostart::ManagerExt as _;
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
     let want = ctx.with(|c| c.settings.flag("autoLaunch"));
-    let manager = app.autolaunch();
-    // 读不到就当需要写（Linux 上可能不可用）
-    let current = manager.is_enabled().ok();
-    let result = if current == Some(want) {
-        Ok(())
-    } else if want {
-        manager.enable().map_err(|e| e.to_string())
+    let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
+    let desired = crate::settings::auto_launch_login_settings(want, portable.as_deref());
+    #[cfg(windows)]
+    let result = if desired.path.is_some() {
+        apply_portable_auto_launch(&desired)
     } else {
-        manager.disable().map_err(|e| e.to_string())
+        apply_plugin_auto_launch(app, want)
+    };
+    #[cfg(not(windows))]
+    let result = {
+        let _ = desired;
+        apply_plugin_auto_launch(app, want)
     };
     let message = result.as_ref().err().cloned();
     let changed = ctx.with(|c| {
@@ -480,6 +488,94 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
         broadcast(app);
     }
     result
+}
+
+fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    let manager = app.autolaunch();
+    // 读不到就当需要写（Linux 上可能不可用）
+    let current = manager.is_enabled().ok();
+    if current == Some(want) {
+        Ok(())
+    } else if want {
+        manager.enable().map_err(|e| e.to_string())
+    } else {
+        manager.disable().map_err(|e| e.to_string())
+    }
+}
+
+/// 把便携版 exe 变成注册表 Run 项的单一命令。
+///
+/// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数。
+pub fn portable_autostart_command(path: &str) -> Result<String, String> {
+    let trimmed = path.trim();
+    let candidate = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(trimmed);
+    if candidate.is_empty()
+        || candidate.contains('"')
+        || candidate.chars().any(char::is_control)
+        || !windows_path_is_absolute(candidate)
+    {
+        return Err("PORTABLE_EXECUTABLE_FILE 不是安全的绝对 Windows 路径".to_string());
+    }
+    Ok(format!("\"{candidate}\""))
+}
+
+fn windows_path_is_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    let unc = path.starts_with(r"\\")
+        && path[2..]
+            .split(['\\', '/'])
+            .filter(|part| !part.is_empty())
+            .count()
+            >= 2;
+    drive || unc
+}
+
+#[cfg(windows)]
+fn apply_portable_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+    use winreg::RegKey;
+
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    let value_name = AUTOSTART_ENTRY_NAME;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let current_value = hkcu
+        .open_subkey_with_flags(RUN_KEY, KEY_READ)
+        .ok()
+        .and_then(|key| key.get_value::<String, _>(value_name).ok());
+    let current = crate::settings::LoginItemSettings {
+        open_at_login: current_value.is_some(),
+        path: current_value,
+    };
+    if !crate::settings::auto_launch_needs_write(Some(&current), desired) {
+        return Ok(());
+    }
+
+    if desired.open_at_login {
+        let path = desired.path.as_deref().ok_or("便携版自启路径缺失")?;
+        let command = portable_autostart_command(path)?;
+        let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
+        key.set_value(value_name, &command)
+            .map_err(|e| e.to_string())
+    } else {
+        let key = match hkcu.open_subkey_with_flags(RUN_KEY, KEY_WRITE) {
+            Ok(key) => key,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        match key.delete_value(value_name) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
 /* ─────────────────────────────── 状态 ─────────────────────────────── */
@@ -1045,26 +1141,28 @@ pub fn schedule_settings_flush(app: &AppHandle) {
 }
 
 /// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
-///
-/// **已知差异（待真机复验）**：Electron 有 `flashFrame`，Tauri v2 没有等价 API。
-/// 现在只更新 `last_my_turn` 记账并留下接线点；真机上要么走
-/// `FlashWindowEx`（Win32，本 crate 已允许 unsafe），要么改用托盘气泡。
 pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    ctx.with(|c| {
+    let should = ctx.with(|c| {
         let my_turn = c
             .tracker
             .as_engine()
             .is_some_and(crate::engine::Engine::my_turn);
-        let _should = crate::policy::should_flash_turn(
+        let should = crate::policy::should_flash_turn(
             c.settings.flag("notifyTurnFlash"),
             my_turn,
             c.last_my_turn,
         );
         c.last_my_turn = my_turn;
+        should
     });
+    if should {
+        if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
+            tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
+        }
+    }
 }
 
 /// 炉石进程探测循环（TS `checkHsProcess`）。
@@ -1171,11 +1269,40 @@ pub fn shutdown(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{attach_store_lookups, build_hs_vm, build_state_map, os_locale, DataPlane};
+    use super::{
+        attach_store_lookups, build_hs_vm, build_state_map, os_locale, portable_autostart_command,
+        DataPlane,
+    };
     use crate::context::{Ctx, I18n, StubTracker};
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
+
+    #[test]
+    fn portable_autostart_command_accepts_only_one_absolute_executable() {
+        assert_eq!(
+            portable_autostart_command(r#"  "C:\Games\HearthMate\HearthMate.exe"  "#)
+                .expect("合法盘符路径"),
+            r#""C:\Games\HearthMate\HearthMate.exe""#
+        );
+        assert_eq!(
+            portable_autostart_command(r"\\server\share\HearthMate.exe").expect("合法 UNC 路径"),
+            r#""\\server\share\HearthMate.exe""#
+        );
+        for bad in [
+            "",
+            "HearthMate.exe",
+            r"C:HearthMate.exe",
+            "C:\\HearthMate.exe\" --evil",
+            "C:\\HearthMate.exe\r\ncalc.exe",
+            r"\\server",
+        ] {
+            assert!(
+                portable_autostart_command(bad).is_err(),
+                "必须拒绝不安全路径：{bad:?}"
+            );
+        }
+    }
 
     fn ctx(dir: &std::path::Path) -> Ctx {
         Ctx {

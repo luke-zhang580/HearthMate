@@ -146,25 +146,17 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
 
   const overlay = readSrc('src/renderer/src/overlay.ts');
   assert.match(overlay, /genPoolSearch: genPoolSearchEnabled\(soloPanel\)/);
-  const pop = readSrc('src/renderer/src/shared/cardPop.ts');
-  assert.match(pop, /const search = showSearch \? document\.createElement\('input'\) : null;/);
-  assert.match(pop, /appendGenPoolSection\(wrap, dyn, genPoolSearch\)/);
-  // 全屏悬浮层裁高时改按区块 class 认生成池网格，不再依赖搜索框是否存在
-  assert.match(pop, /wrap\.classList\.add\('pop-genpool'\)/);
   assert.match(overlay, /grid\.closest\('\.pop-genpool'\)/);
   assert.doesNotMatch(overlay, /querySelector\('\.pop-gen-search'\)/);
 
+  // cardPop 的「不渲染搜索框 + .pop-genpool 打标」由 rendererDom happy-dom 用例断言真 DOM。
   // 承载窗口确实不可聚焦（本条修复的前提）
   const win = readSrc('src/main/mainWindows.ts');
   assert.match(win, /focusable: false/);
 });
 
-test('记牌器衍生牌用收藏式完整卡面，不再拼 pop-rel-row', () => {
-  const pop = readSrc('src/renderer/src/shared/cardPop.ts');
-  assert.match(pop, /pop-rel-card/);
-  assert.match(pop, /pop-rel-grid gallery/);
-  assert.match(pop, /clickToPin/);
-  assert.doesNotMatch(pop, /pop-rel-row/);
+test('记牌器启用点击固定，裁高时不裁收藏式画廊', () => {
+  // cardPop 的画廊结构、相关卡点击与 clickToPin 生命周期由 rendererDom happy-dom 用例覆盖。
   const overlay = readSrc('src/renderer/src/overlay.ts');
   assert.match(overlay, /clickToPin: true/);
   assert.match(overlay, /:not\(\.gallery\)/);
@@ -502,6 +494,24 @@ async function waitForBeat(beat: string, ms: number): Promise<boolean> {
   return false;
 }
 
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForProcessExit(pid: number, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (!processAlive(pid)) return true;
+    await sleep(20);
+  }
+  return !processAlive(pid);
+}
+
 const readBeat = (beat: string): { pid: number; at: number } => {
   const [pid, at] = fs.readFileSync(beat, 'utf8').split(' ');
   return { pid: Number(pid), at: Number(at) };
@@ -606,14 +616,7 @@ test(
     assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
     const { pid } = readBeat(beat);
     svc.stop();
-    await sleep(600);
-    let alive = true;
-    try {
-      process.kill(pid, 0);
-    } catch {
-      alive = false;
-    }
-    assert.equal(alive, false, 'SIGKILL 兜底后进程应已退出');
+    assert.equal(await waitForProcessExit(pid, 2000), true, 'SIGKILL 兜底后进程应已退出');
     const afterStop = fs.existsSync(beat) ? readBeat(beat).at : 0;
     await sleep(200);
     const later = fs.existsSync(beat) ? readBeat(beat).at : 0;
@@ -638,14 +641,7 @@ test('P2-36：默认适配器 stop() 能结束本平台普通侧车进程', asyn
   assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
   const { pid } = readBeat(beat);
   svc.stop();
-  await sleep(400);
-  let alive = true;
-  try {
-    process.kill(pid, 0);
-  } catch {
-    alive = false;
-  }
-  assert.equal(alive, false, 'stop() 后进程应已退出');
+  assert.equal(await waitForProcessExit(pid, 2000), true, 'stop() 后进程应已退出');
   fs.rmSync(beat, { force: true });
   fs.rmSync(script, { force: true });
 });

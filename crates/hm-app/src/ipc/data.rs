@@ -345,17 +345,26 @@ pub(crate) async fn pick_save_file(
 
 /// 选目录；取消返回 `None`。
 pub(crate) async fn pick_folder(app: &AppHandle) -> Option<std::path::PathBuf> {
+    pick_folder_from(app, None).await
+}
+
+/// 选目录并可指定起始位置；取消返回 `None`。
+pub(crate) async fn pick_folder_from(
+    app: &AppHandle,
+    start: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().pick_folder(move |p| {
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = start {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_folder(move |p| {
         let _ = tx.send(p);
     });
     rx.await.ok().flatten().and_then(|p| p.into_path().ok())
 }
 
-/// 通道 `export-matches-csv`。
-///
-/// **有意不做主播模式脱敏**——这是用户主动发起的本地数据导出，语义是「完整个人存档」，
-/// 与屏幕 / 直播采集的展示口径不同。
+/// 通道 `export-matches-csv`：主播模式默认脱敏，只有显式勾选才保留真实名称。
 #[tauri::command]
 pub async fn export_matches_csv(
     app: AppHandle,
@@ -368,6 +377,7 @@ pub async fn export_matches_csv(
     }
     let parsed = validate::parse_csv_export_opts(opts.as_ref());
     let include_archived = parsed["includeArchived"] == Value::Bool(true);
+    let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
     // filter 省略 = 全量导出（老行为）
     let filter = parsed.get("filter").map(filter_of);
     let Some(path) =
@@ -375,15 +385,20 @@ pub async fn export_matches_csv(
     else {
         return Ok(reply::canceled());
     };
+    // 先读 Ctx 再拿 Matches 锁，维持全局锁顺序；反过来会与 build_state 形成 ABBA。
+    let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
     let stores = ctx.stores();
     let csv = stores.with_matches(|m| {
-        let rows: Vec<hm_core::types::MatchRecord> = m
+        let mut rows: Vec<hm_core::types::MatchRecord> = m
             .all_records(include_archived)
             .into_iter()
             .filter(|r| {
                 hm_data::matches::filter::matches_filter(r, filter.as_ref(), Default::default())
             })
             .collect();
+        if let Some(label) = export_mask.as_deref() {
+            crate::integrations::streamer::mask_match_opponent_names(&mut rows, label);
+        }
         hm_data::matches::csv::matches_to_csv(&rows, Default::default())
     });
     match crate::settings::write_atomic(&path, csv.as_bytes()) {
@@ -401,22 +416,32 @@ pub async fn export_match_replay(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
-    key: Option<Value>,
+    payload: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-match-replay") {
         return Ok(denied);
     }
-    let key = validate::parse_match_key(key.as_ref());
+    let parsed = validate::parse_replay_export_opts(payload.as_ref());
+    let key = parsed["key"].as_str().unwrap_or_default();
+    let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
     if key.is_empty() {
         return Ok(reply::not_found());
     }
-    let Some(record) = ctx.stores().with_matches(|m| {
+    // 与 CSV 相同，先读 Ctx 再拿 Matches 锁，避免与状态构建路径形成反向锁序。
+    let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
+    let Some(mut record) = ctx.stores().with_matches(|m| {
         m.list()
             .into_iter()
             .find(|r| hm_data::matches::record::match_record_key(r) == key)
     }) else {
         return Ok(reply::not_found());
     };
+    if let Some(label) = export_mask.as_deref() {
+        crate::integrations::streamer::mask_match_opponent_names(
+            std::slice::from_mut(&mut record),
+            label,
+        );
+    }
     let safe: String = key
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
@@ -529,27 +554,24 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 通道 `backup-data`：把 userData 打成一份备份。
+/// 通道 `backup-data`：把 userData 打进固定的 `userData/backups`。
 ///
 /// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
 /// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
 #[tauri::command]
-pub async fn backup_data(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn backup_data(window: Window, ctx: State<'_, AppContext>) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "backup-data") {
         return Ok(denied);
     }
-    let Some(parent) = pick_folder(&app).await else {
-        return Ok(json!({ "ok": false, "copied": [], "error": "cancel" }));
-    };
     let stores = ctx.stores();
     ctx.with(|c| c.settings.flush());
     stores.cancel_arena_contains();
     stores.flush_dirty();
     let user_data = ctx.paths().user_data.clone();
+    let parent = hm_data::fs::backup::backups_dir(&user_data);
+    if std::fs::create_dir_all(&parent).is_err() {
+        return Ok(json!({ "ok": false, "copied": [], "error": "write" }));
+    }
     let version = ctx.app_version().to_string();
     let out =
         tauri::async_runtime::spawn_blocking(move || run_backup(&parent, &user_data, &version))
@@ -632,7 +654,9 @@ pub async fn restore_data(
     if let Some(denied) = crate::ipc::deny(window.label(), "restore-data") {
         return Ok(denied);
     }
-    let Some(dir) = pick_folder(&app).await else {
+    let user_data = ctx.paths().user_data.clone();
+    let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
+    let Some(dir) = pick_folder_from(&app, Some(&start)).await else {
         return Ok(reply::canceled());
     };
     let (title, message, confirm, cancel) = ctx.with(|c| {
@@ -651,7 +675,6 @@ pub async fn restore_data(
     if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
         return Ok(reply::canceled());
     }
-    let user_data = ctx.paths().user_data.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
         match hm_data::fs::backup::restore_user_data_files(
             &hm_data::fs::backup::BACKUP_USER_DATA_FILES,

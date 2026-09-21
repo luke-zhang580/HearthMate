@@ -504,30 +504,6 @@ textarea {
   padding: 12px 0;
 }
 
-/* 战棋四格：结构仍是 .bg-stat（第 3 档换 .metric.mini），先按指标卡规格排 */
-.bg-overview .bg-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 96px;
-  flex: 1;
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.bg-overview .bg-stat-label {
-  font: 400 11px/14px var(--hm-font);
-  color: var(--text-faint);
-}
-
-.bg-overview .bg-stat-value {
-  font: 600 20px/24px var(--hm-font);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
 .bg-heroes-table td:first-child {
   max-width: 220px;
   overflow: hidden;
@@ -971,7 +947,39 @@ tr.match-detail-row td {
 .decklib-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.decklib-more {
+  position: relative;
+}
+
+.decklib-more > summary {
+  list-style: none;
+}
+
+.decklib-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.decklib-more > .menu {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 4px);
+  right: 0;
+}
+
+.decklib-more > .menu .item {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+
+.decklib-more > .menu .item.danger {
+  color: var(--hm-err-text);
 }
 
 .decklib-edit-form {
@@ -1594,11 +1602,42 @@ tr.match-detail-row td {
 }
 
 .arena-run-hero {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font: 600 14px/18px var(--hm-font);
+  min-width: 0;
+  max-width: min(360px, 100%);
+}
+
+.arena-run-hero-tile {
+  position: relative;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--hm-radius-sm);
+  border: 1px solid var(--hm-line);
+  background: var(--hm-surface-2);
+  color: var(--hm-text-3);
+}
+
+.arena-run-hero-tile > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.arena-run-hero-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: min(360px, 100%);
 }
 
 .arena-run-record {
@@ -1933,6 +1972,25 @@ tr.match-detail-row td {
 
 .skin-card .thumb {
   display: block;
+}
+
+.skin-user-preset {
+  display: grid;
+  width: 168px;
+  flex: none;
+  min-width: 0;
+}
+
+.skin-user-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.skin-user-actions .btn {
+  min-height: 24px;
+  padding: 2px 7px;
+  font-size: 11px;
 }
 
 /* 缩略图里的五个色块（父级 .thumb 已是 position:relative） */

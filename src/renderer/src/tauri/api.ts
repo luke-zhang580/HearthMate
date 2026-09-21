@@ -9,7 +9,7 @@
  * 与 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
- *    （`rename_all` 改的是参数名），所以 49 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （`rename_all` 改的是参数名），所以 55 条 kebab-case 通道名在这里统一做 `-`→`_`
  *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
  * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
@@ -70,7 +70,7 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 49 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
+ * 55 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
  * `IPC_CHANNEL_POLICY`（tauriBridge.test 逐条比对）。数组下标 i 即第 i 个位置参数的名字。
  *
  * 取名口径：Electron 侧传对象的通道一律叫 `payload`（`set-setting` 例外，沿用
@@ -101,6 +101,7 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'deck-lib-save-current': [],
   'overlay-set-ignore': ['payload'],
   'open-logs-dir': [],
+  'open-backups-dir': [],
   'recheck-log-config': [],
   'get-card-details': ['cardId', 'premium'],
   'toggle-secret': ['cardId'],
@@ -116,7 +117,7 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'encode-deck': ['payload'],
   'decode-deck': ['text'],
   'import-opp-from-match': ['key'],
-  'export-match-replay': ['key'],
+  'export-match-replay': ['payload'],
   'search-cards': ['query'],
   'hero-dbf-for-class': ['cardClass'],
   'get-deck-stats': ['payload'],
@@ -124,6 +125,11 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'skin-remove-image': [],
   'skin-export': ['payload'],
   'skin-import': [],
+  'skin-preset-list': [],
+  'skin-preset-save': ['payload'],
+  'skin-preset-rename': ['payload'],
+  'skin-preset-delete': ['id'],
+  'skin-preset-select': ['id'],
   'focus-main': ['target'],
   'overlay-hint-shown': [],
   'overlay-notify': ['notice'],
@@ -431,7 +437,7 @@ function requireTauri(g?: TauriGlobal): TauriGlobal {
 }
 
 /**
- * 主窗口暴露面（48 个成员，与 `src/main/preload.ts` 的
+ * 主窗口暴露面（54 个成员，与 `src/main/preload.ts` 的
  * `contextBridge.exposeInMainWorld('api', …)` 键集逐字相同）。
  */
 export function createTauriMainApi(g?: TauriGlobal): MainApi {
@@ -466,7 +472,8 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     encodeDeck: (payload) => call('encode-deck', payload),
     decodeDeck: (text) => call('decode-deck', text),
     importOppFromMatch: (key) => call('import-opp-from-match', key),
-    exportMatchReplay: (key) => call('export-match-replay', key),
+    exportMatchReplay: (key, preserveRealNames = false) =>
+      call('export-match-replay', { key, preserveRealNames }),
     searchCards: (query) => call('search-cards', query),
     heroDbfForClass: (cardClass) => call('hero-dbf-for-class', cardClass),
     getDeckStats: (deckCode, deckName) => call('get-deck-stats', { deckCode, deckName }),
@@ -490,6 +497,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
       return Promise.resolve();
     },
     openLogsDir: () => call('open-logs-dir'),
+    openBackupsDir: () => call('open-backups-dir'),
     recheckLogConfig: () => call('recheck-log-config'),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
@@ -501,6 +509,11 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     skinRemoveImage: () => call('skin-remove-image'),
     skinExport: (payload) => call('skin-export', payload),
     skinImport: () => call('skin-import'),
+    skinPresetList: () => call('skin-preset-list'),
+    skinPresetSave: (payload) => call('skin-preset-save', payload),
+    skinPresetRename: (payload) => call('skin-preset-rename', payload),
+    skinPresetDelete: (id) => call('skin-preset-delete', id),
+    skinPresetSelect: (id) => call('skin-preset-select', id),
     onFocusMain: createEventFanout<{ tab: string; anchor?: string }>(tauri, 'focus-main', (raw) => {
       const o = raw as { tab?: unknown; anchor?: unknown } | null;
       if (!o || typeof o.tab !== 'string') return undefined;

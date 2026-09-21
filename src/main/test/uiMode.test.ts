@@ -286,10 +286,9 @@ test('深链先摘掉整组的 .hidden 再滚 —— 普通模式下折叠组是
     '深链没过 revealSettingAnchor',
   );
 
-  // 深链锚点里真正落在折叠组（而非普通模式那 12 行）里的那几个
+  // 深链锚点里真正落在折叠组（而非普通模式那 12 行）的安装路径
   const app = read('src/renderer/src/app.ts');
-  for (const anchor of ['set-hspath', 'backup-restore-fold'])
-    assert.ok(app.includes(anchor), `app.ts 不再深链 ${anchor}？请同步本用例`);
+  assert.ok(app.includes('set-hspath'), 'app.ts 不再深链 set-hspath？请同步本用例');
 });
 
 test('普通模式的搜索会告诉用户「还有 N 项在专家模式下」', () => {

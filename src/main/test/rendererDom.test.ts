@@ -70,6 +70,41 @@ interface ContextModule {
   initSharedState(getter: () => unknown): void;
 }
 
+interface CardPopController {
+  show(cardId: string, anchor: HTMLElement): Promise<void>;
+  hide(): void;
+  activeCardId(): string | null;
+  isPinned(): boolean;
+  bindHoverContainer(container: HTMLElement): void;
+}
+
+interface CardPopModule {
+  createCardPop(config: {
+    pop: HTMLElement;
+    popSelector: string;
+    position(anchor: HTMLElement): void;
+    findAnchor(cardId: string): HTMLElement | null;
+    getCardDetails(cardId: string): Promise<unknown>;
+    hideWhenDetailAnchorLost: boolean;
+    mouseCtrlPin: boolean;
+    genPoolSearch?: boolean;
+    clickToPin?: boolean;
+    onHide?(): void;
+  }): CardPopController;
+  showTextPop(title: string, body: string, anchor?: HTMLElement | null): void;
+  showKvPop(
+    title: string,
+    rows: readonly (readonly [string, string])[],
+    anchor?: HTMLElement | null,
+  ): void;
+  showLegendPop(
+    title: string,
+    rows: readonly (readonly [string, string])[],
+    anchor?: HTMLElement | null,
+  ): void;
+  hideTextPop(): void;
+}
+
 /* ───────────────────────── shared/i18n.ts ───────────────────────── */
 
 test('applyI18nAttrs：四种标记各写各的属性，切语言后重跑会覆盖旧值', async () => {
@@ -363,6 +398,137 @@ test('setButtonLoading：切 loading 态时禁用按钮并锁宽，恢复时清�
   });
 });
 
+/* ───────────────────────── shared/cardPop.ts ───────────────────────── */
+
+test('cardPop：文字/卡牌共用唯一宿主与 hide 生命周期，生成池按配置隐藏搜索框', async () => {
+  await withDom(
+    '<button id="anchor" data-card-id="A" data-card-name="甲" data-card-cost="1"></button>' +
+      '<div id="card-pop" class="hidden"></div>',
+    async ({ byId, document: doc }) => {
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      ctx.initSharedState(() => ({
+        lang: 'zh-CN',
+        i18n: {
+          'pop.genPool': '生成池',
+          'pop.genPoolAll': '全部',
+          'pop.genPoolEmpty': '无可生成卡牌',
+        },
+      }));
+      const cardPop = await importRenderer<CardPopModule>('shared/cardPop.js');
+      const pop = byId('card-pop');
+      const anchor = byId('anchor');
+      let positioned = 0;
+      let hidden = 0;
+      const controller = cardPop.createCardPop({
+        pop,
+        popSelector: '#card-pop',
+        position: (next) => {
+          assert.equal(next, anchor);
+          positioned += 1;
+        },
+        findAnchor: () => anchor,
+        getCardDetails: async () => ({
+          card: { name: '甲', cost: 1 },
+          parents: [],
+          related: [],
+          dynamic: {
+            kind: 'genpool',
+            poolSource: 'generated',
+            cards: [{ cardId: 'B', name: '乙', cost: 2 }],
+          },
+        }),
+        hideWhenDetailAnchorLost: true,
+        mouseCtrlPin: false,
+        genPoolSearch: false,
+        onHide: () => {
+          hidden += 1;
+        },
+      });
+
+      cardPop.showTextPop('标题', '正文', anchor);
+      assert.equal(doc.querySelectorAll('#card-pop').length, 1, '不得创建第二个弹层宿主');
+      assert.equal(pop.querySelector('.pop-text .t')?.textContent, '标题');
+      assert.equal(pop.querySelector('.pop-text .b')?.textContent, '正文');
+      assert.ok(pop.classList.contains('text-mode'));
+
+      cardPop.showKvPop('详情', [['键', '值']], anchor);
+      assert.deepEqual(
+        [...pop.querySelectorAll('.kv-tbl span')].map((el) => el.textContent),
+        ['键', '值'],
+      );
+      cardPop.showLegendPop('图例', [['i-pin', '固定']], anchor);
+      assert.equal(pop.querySelector('.legend-row span')?.textContent, '固定');
+      assert.ok(pop.querySelector('.legend-row svg use'));
+
+      await controller.show('A', anchor);
+      assert.equal(controller.activeCardId(), 'A');
+      assert.equal(pop.querySelector('.pop-text'), null, '卡牌模式必须接管同一个宿主');
+      assert.ok(pop.querySelector('.pop-main .pop-art'));
+      assert.ok(pop.querySelector('.pop-genpool'));
+      assert.equal(pop.querySelector('.pop-gen-search'), null, '不可聚焦宿主不渲染搜索框');
+      assert.equal(pop.querySelector('.pop-rel-card')?.getAttribute('data-card-id'), 'B');
+
+      cardPop.hideTextPop();
+      assert.ok(pop.classList.contains('hidden'));
+      assert.equal(pop.childElementCount, 0);
+      assert.equal(hidden, 1, '文字模式 hide 必须委托同一个控制器');
+      assert.ok(positioned >= 4, '每次展示都应沿用控制器定位函数');
+    },
+  );
+});
+
+test('cardPop：相关卡使用可点击画廊，clickToPin 再点同卡收起', async () => {
+  await withDom(
+    '<div id="rows"><button id="anchor" data-card-id="A" data-card-name="甲" data-card-cost="1"></button></div>' +
+      '<div id="card-pop" class="hidden"></div>',
+    async ({ byId }) => {
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      ctx.initSharedState(() => ({ lang: 'zh-CN', i18n: { 'pop.related': '相关卡' } }));
+      const cardPop = await importRenderer<CardPopModule>('shared/cardPop.js');
+      const pop = byId('card-pop');
+      const anchor = byId('anchor');
+      const details = (cardId: string) => ({
+        card: { name: cardId, cost: 1 },
+        parents: [],
+        related: cardId === 'A' ? [{ cardId: 'B', name: '乙', cost: 2 }] : [],
+      });
+      const controller = cardPop.createCardPop({
+        pop,
+        popSelector: '#card-pop',
+        position: () => undefined,
+        findAnchor: () => anchor,
+        getCardDetails: async (cardId) => details(cardId),
+        hideWhenDetailAnchorLost: true,
+        mouseCtrlPin: false,
+        clickToPin: true,
+      });
+      const rows = byId('rows');
+      controller.hide();
+      controller.bindHoverContainer(rows);
+
+      anchor.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.ok(pop.querySelector('.pop-rel-grid.gallery'));
+      const related = pop.querySelector('.pop-rel-card') as unknown as HTMLElement;
+      assert.equal(related.dataset.cardId, 'B');
+      related.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(controller.activeCardId(), 'B');
+      assert.equal(controller.isPinned(), true);
+
+      controller.hide();
+      anchor.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(controller.isPinned(), true);
+      anchor.click();
+      assert.ok(pop.classList.contains('hidden'), '已固定时再点同卡必须收起');
+    },
+  );
+});
+
 /* ───────────────────────── appMatches/charts.ts ───────────────────────── */
 
 /** `.test-dist/renderer/js/appMatches/charts.js` 的消费面 */
@@ -371,6 +537,7 @@ interface ChartsModule {
     container: HTMLElement,
     groups: Record<string, { w: number; l: number; tied: number; total: number }>,
     labelOf: (key: string) => string,
+    klassOf?: (key: string) => string | undefined,
   ): void;
 }
 
@@ -389,6 +556,7 @@ test('renderBarSummary：桶直出横条榜，按样本量降序，胜率按 w/(
         _: { w: 0, l: 0, tied: 1, total: 1 },
       },
       (k) => k,
+      (k) => (k === '_' ? undefined : k),
     );
     const rows = [...host.querySelectorAll('.bar-row')];
     assert.deepEqual(
@@ -407,6 +575,15 @@ test('renderBarSummary：桶直出横条榜，按样本量降序，胜率按 w/(
     );
     // 全平：分母为 0 时按 0% 而不是 NaN
     assert.equal((rows[2]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width, '0%');
+    assert.equal(
+      (rows[0]!.querySelector('.klass-tile') as unknown as HTMLElement).dataset.klass,
+      'DRUID',
+    );
+    assert.equal(
+      (rows[1]!.querySelector('.klass-tile') as unknown as HTMLElement).dataset.klass,
+      'MAGE',
+    );
+    assert.equal(rows[2]!.querySelector('.klass-tile'), null, '未知/非职业桶不得补职业 tile');
   });
 });
 
@@ -419,6 +596,102 @@ test('renderBarSummary：空分组给出「无统计」占位而不是空容器'
     renderBarSummary(host, {}, (k) => k);
     assert.equal(host.querySelectorAll('.bar-row').length, 0);
     assert.ok(host.textContent?.trim(), '空态也要有文案');
+  });
+});
+
+test('战绩战棋总览：四格使用 .metric.mini 结构', async () => {
+  await withDom(
+    '<select id="match-filter-mode"><option value=""></option></select>' +
+      '<div id="matches-bg-stats"><div id="matches-bg-overview"></div>' +
+      '<table id="matches-bg-heroes"><thead><tr><th></th></tr></thead>' +
+      '<tbody id="matches-bg-heroes-body"></tbody></table></div>',
+    async ({ document: doc }) => {
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      ctx.initSharedState(() => ({ i18n: {} }));
+      const state = await importRenderer<{
+        setHost(host: Record<string, unknown>): void;
+      }>('appMatches/state.js');
+      state.setHost({ $: (sel: string) => doc.querySelector(sel) });
+      const charts = await importRenderer<{
+        renderMatchCharts(records: Record<string, unknown>[]): void;
+      }>('appMatches/charts.js');
+      charts.renderMatchCharts([
+        {
+          sourceKey: 'bg-1',
+          ts: 1,
+          result: 'WON',
+          gameType: 'GT_BATTLEGROUNDS',
+          bgPlace: 2,
+          bgHeroCardId: 'TB_BaconShop_HERO_01',
+          bgHeroName: '英雄',
+        },
+      ]);
+      assert.equal(doc.querySelectorAll('#matches-bg-overview > .metric.mini').length, 4);
+      assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .label').length, 4);
+      assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .value').length, 4);
+      assert.equal(doc.querySelectorAll('#matches-bg-overview .bg-stat').length, 0);
+    },
+  );
+});
+
+test('回放控件：按钮保持 svg + span，动态播放文案只更新 span', async () => {
+  await withDom('<table><tbody id="rows"></tbody></table>', async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: {
+        'matches.replay': '回放',
+        'matches.replayAll': '全部',
+        'matches.replayPrev': '上一步',
+        'matches.replayNext': '下一步',
+        'matches.replayPlay': '自动',
+        'matches.replayPause': '暂停',
+        'matches.replayStep': '{n} / {total}',
+      },
+    }));
+    const state = await importRenderer<{
+      st: {
+        matchesCache: Record<string, unknown>[];
+        matchReplayStep: Map<string, number>;
+        matchReplayPlayKey: string;
+        matchReplayPlayTimer: number | null;
+      };
+    }>('appMatches/state.js');
+    const replay = await importRenderer<{
+      renderMatchTimeline(events: Record<string, unknown>[], key: string): HTMLElement;
+      applyMatchReplayDom(key: string): boolean;
+    }>('appMatches/replay.js');
+    const events = [
+      { turn: 1, side: 'me', cardId: 'A', name: '甲' },
+      { turn: 2, side: 'opp', cardId: 'B', name: '乙' },
+    ];
+    state.st.matchesCache = [{ recordKey: 'r1', ts: 1, timeline: events }];
+    state.st.matchReplayStep.set('r1', 0);
+    const timeline = replay.renderMatchTimeline(events, 'r1');
+    const row = doc.createElement('tr');
+    row.className = 'match-detail-row';
+    row.dataset.matchKey = 'r1';
+    const cell = doc.createElement('td');
+    cell.className = 'match-detail';
+    cell.append(timeline);
+    row.append(cell);
+    doc.getElementById('rows')!.append(row);
+
+    const buttons = [...timeline.querySelectorAll('button')];
+    assert.ok(buttons.length >= 4);
+    for (const button of buttons) {
+      assert.ok(button.querySelector('svg use'), '回放按钮缺 svg 图标');
+      assert.ok(button.querySelector('span'), '回放按钮缺文案 span');
+    }
+
+    state.st.matchReplayPlayKey = 'r1';
+    state.st.matchReplayPlayTimer = 1;
+    assert.equal(replay.applyMatchReplayDom('r1'), true);
+    const play = timeline.querySelector('[data-replay="play"]')!;
+    assert.equal(play.querySelector('span')!.textContent, '暂停');
+    assert.ok(play.querySelector('svg use[href="#i-timer"]'), '更新文案时图标被 textContent 抹掉');
+    state.st.matchReplayPlayTimer = null;
+    state.st.matchReplayPlayKey = '';
+    state.st.matchReplayStep.clear();
   });
 });
 

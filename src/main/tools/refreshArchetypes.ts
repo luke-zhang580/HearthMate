@@ -180,10 +180,12 @@ async function main(): Promise<void> {
   const local = localArchetypesLite(JSON.parse(fs.readFileSync(localPath, 'utf8')));
   const report = diffArchetypes(local, top, cardExists, cloudCoreIds);
   console.log('\n=== 对账报告（人工核对，脚本不改 archetypes.json）===');
-  console.log('匹配启发式：cloudId 精确 → 规范名（含 dh/dk/lock 缩写展开）→ 核心卡重叠≥3；');
+  console.log(
+    '匹配启发式：cloudId/cloudIds 精确 → 规范名（含 dh/dk/lock 缩写展开）→ 核心卡重叠≥3；',
+  );
   console.log('云端 slug 与人写 en 名口径不同仍可能漏配——「疑似过期」只是核对线索，不是结论。');
   console.log(
-    '建议人工合并草稿时把 cloud.archetypeId 一并写入正式条目的 cloudId 字段，下次即可精确对账。',
+    '建议人工合并草稿时把主 cloud.archetypeId 写入 cloudId；同核变体写入 cloudIds，避免重复建模。',
   );
   console.log(`本地条目 ${local.length}；云端 top ${top.length}（${FORMAT}/${RANK}/${TIME}）`);
   if (detailFailures.length) {

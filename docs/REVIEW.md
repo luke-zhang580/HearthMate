@@ -8,7 +8,7 @@
 
 **证据标记**：🔬 已用脚本或用例复现 ／ ✅ 已到源码逐行核实 ／ ○ 代码路径确定、触发条件属推断 ／ ⏳ 须真机才能判定。
 
-**本机环境**：Linux aarch64 4 核，无 Windows、无炉石、无显示器。凡依赖这三者的结论一律进 §4，不写成「已验证」。
+**本机环境**：Windows 10（26200），MSVC + stable-msvc Rust + Tauri CLI；炉石 `6000.3.11.3145967` Mono（`mono-2.0-bdwgc.dll`）；本机有 Firestone Overwolf 扩展。双屏物理拔插不具备。未装入的 MSI/NSIS 与未满 60 分钟长稳仍进 §4，不写成「已验证」。
 
 **当前没有未修复的 P0 / P1。** 下面 §2 全部是 P2/P3，§3 是有意的契约差异，§4 是只能在真机结案的事项。
 
@@ -54,6 +54,19 @@
   `DataPlane::collect`，分片同样完整。条目作废。
 - 「盘面 JSON 导入导出已移植到 `hm-core::bg::{view,tribes}`」——导出方向本轮才补（见上表 #9），导入方向仍未移植（§3.1）。
 
+### 1.2 Windows 真机批次（2026-09-20）
+
+| #   | 问题 | 落地 | 回归 |
+| --- | --- | --- | --- |
+| 17  | 开发版 `npm run build` 清掉 `dist/tauri` 导致 WebView 白屏 | `clean-dist` 保留 live stage；`publishStage` 先覆盖资源、最后换 HTML | `tauriBridge.test.ts` 的清理 / 发布用例 |
+| 18  | Unity 6000.3 跟窗 15 s 后被标 stale、回落到工作区 | 窗口几何不变时仍刷新 `hs_window_vm.updated_at` | `memory::tests::unchanged_window_poll_keeps_cached_vm_fresh`；真机炉石客户区 2560×1440 稳定跟窗 |
+| 19  | 主播模式 CSV/回放默认未脱敏；备份散落 userData 根 | 默认脱敏 + 显式保留真名；备份进 `userData/backups`，旧根目录仍可发现 | IPC 契约与 `fsSafe` 发现用例 |
+| 20  | 无限命名皮肤预设与 `custom:/current` 迁移 | 两壳 `userData/skins/index.json`，碰撞不覆盖已有槽 | `skinFiles.test.ts` / `skin_presets` 迁移用例 |
+| 21  | 卡库进度伪造 N/N；Electron 盘面导出标 v1 | 下载显示字节/百分比，解析后显示张数；Electron 用 `BG_BOARD_EXPORT_VERSION`；Tauri 隐藏无消费者的复制盘面 | `cardsStatus` / `rendererMatchBoardExport` |
+| 22  | REVIEW §5 文案与界面待办 | 短原因、段位名、筛选别名、皮肤图片错误、HUD/chip/waiting-card/更新点 | `rendererReviewUi.test.ts`、`EXPECTED_I18N_KEYS = 1389` |
+| 23  | F6 两份 `BgLeaderboardRow` | `hm-data` 再导出 `hm-core` 行类型，`OppMmr = BgOppMmrVM` | `hm-data` leaderboard 12 条 |
+| 24  | 安装包未打 `locales/` / `data/` | `tauri.conf.json` `bundle.resources` 映射到 `$RESOURCE/locales` 与 `$RESOURCE/data` | 配置已核；**尚未用新资源重打并装包验收** |
+
 ---
 
 ## 2. 未修复的问题
@@ -62,13 +75,8 @@
 
 | #   | 级别  | 问题                                                                                                                                                                                                     | 为什么还没修 / 修法要点                                                                                                                                                                                                                                                      |
 | --- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| F1  | P2 ✅ | Tauri 版没有 `refreshFirestonePackFromInstall`：本机 Firestone 安装目录的发现、解包与热替换缺失（平台无关的三件——版本比较、括号配对扫描、`CardIds[...]` 解析——已移植）                                   | 目录发现是 Windows 专属路径逻辑，本机无法验证也无法回归。等真机阶段一并做，届时顺带确认 Firestone 的安装布局是否仍与 TS 侧假设一致                                                                                                                                           |
-| F2  | P3 ✅ | Tauri 版 `open-logs-dir` 仍用已弃用的 `tauri-plugin-shell`                                                                                                                                               | 功能可用，属依赖维护项。切 `tauri-plugin-opener` 要新增一个 crate 依赖并整包重编，单独立项做，不混进修复批次                                                                                                                                                                 |
 | F3  | P3 ✅ | Tauri 版不做战棋盘面 JSON 的**导入**（`parseBgBoardExport` / `bgSimSanitize`）                                                                                                                           | 导入的唯一去向是手动战斗模拟，而模拟按裁决 R1 不移植。除非将来恢复模拟，否则这条永久留在 §3.1                                                                                                                                                                                |
-| F4  | P3 ✅ | `createCardPop` 仍有 1000+ 行：已按状态拆成闭包 + 六段模块级纯 DOM 构件（≈400 → 284 行），但没有再拆成独立文件                                                                                           | 继续切会把「文字模式共用同一个 `#card-pop`」这条隐式耦合摊到更多文件上。留到连同 `textPopCtx` 一起处理                                                                                                                                                                       |
-| F5  | P3 ✅ | `npm run unused-exports` 仍有 58 条零 import 的导出、431 条只被测试 import（导出总数 2111）                                                                                                              | 三类：测试经 `importRenderer` / `req()` 动态加载（扫描器看不见静态 import）、刚落地待接线的跨包接口、公开签名里用到的类型。三类删了都是减分，按口径保留。整改时记的「46 条」是在 `feat/review-12-remediation` 上量的，Rust 分支新增的 golden 工具与 Tauri shim 把它抬到了 58 |
-| F6  | P2 ✅ | `hm-core::bg::leaderboard::BgLeaderboardRow` 与 `hm-data::cloud::leaderboard::BgLeaderboardRow` 是两份结构相同、返回类型不同的定义（前者出 `BgOppMmrVM`，后者出 `OppMmr`），叠加数据面时要逐字段转换一次 | 合并要动 crate 边界（hm-core 不依赖 IO，榜单抓取在 hm-data）。现状有转换代价但无正确性风险，等下一次碰战棋榜时一并收                                                                                                                                                         |
-| F7  | P2 ✅ | `locales/` 1364 个键里有 324 个在源码里查不到整串引用（扫描面：`src/**` 与 `crates/**` 下的 `.ts`/`.html`/`.css`/`.mjs`/`.rs`，排除 `*.test.ts`）                                                        | 绝大多数是动态拼键（`counter.${id}` / `class.${k}` / `modal.${id}.title` …），朴素扫描会大面积误报。要做成门禁得先把前缀族登记出来，属单独一项                                                                                                                               |
+| F5  | P3 ✅ | `npm run unused-exports` 仍有零静态 import 导出与只被测试消费的导出                                                                                                                                      | 三类：测试经 `importRenderer` / `req()` 动态加载、跨包接口、公开签名类型。扫描器现带 classification；不机械删除。`npm run i18n:audit` 已把门禁做成动态键族登记                                                                                                             |
 
 ### 2.2 工程与维护
 
@@ -77,8 +85,7 @@
 | E1  | P2 ⏳ | 真实日志夹具只有两份（地下竞技场 2 局、战棋 Duo 1 局）。标准天梯局 / 观战局 / 断线重连 / 跨日会话全是合成 DSL                                                                                                 | 见 [ROADMAP §2](ROADMAP.md) 第 2 项。这是删 `src/main` 与后续任何重构的前提，不是可选项                                                                                                                                                |
 | E2  | P2 ✅ | 工具链 Node 26.8.1 ≠ Electron 43.4.0 内置的 Node 24.18.1                                                                                                                                                      | CI 已加「Electron 内置 Node 跑一遍测试」的作业；Tauri 版没有这层断层（无 Node 运行时），迁移完成后该问题自然消失                                                                                                                       |
 | E3  | P2 ✅ | 渲染层仍有一批 `readSrc` / `[LOCK]` 正则源码锁：锁的是实现文本而非行为，重构即断                                                                                                                              | happy-dom 基础设施已就位（`src/main/test/fixtures/dom.ts`），碰到哪块就把那块的正则锁换成 DOM 行为断言，不做集中重写                                                                                                                   |
-| E5  | P3 ✅ | 战绩详情的「复制盘面」按钮写的是字面量 `v: 1`（`src/renderer/src/appMatches/detail.ts:134`），而 `bgLastCombat` 的内容其实是 v2 形态（带附魔 / 有效生命 / 异常 / 可用部落），`BG_BOARD_EXPORT_VERSION` 也是 2 | TS 侧既有问题，本轮补 Rust 落库时发现。`shared/bgView.ts:57` 自己写着「v:1 丢掉附魔却仍把导入结果标成 engine:'pro'，等于用有损输入冒充精确模拟」——改成 `BG_BOARD_EXPORT_VERSION` 即可，但要先确认外部模拟器对 v 的解读，属产品面，没动 |
-| E4  | P3 ✅ | `data/archetypes.json` 绑死补丁版本，需人工刷新                                                                                                                                                               | 已有按构筑补丁版本比对的过期提示与状态页提醒；自动生成权重 / 负信号 / 中文名不现实，维持半自动                                                                                                                                         |
+| E4  | P3 ✅ | `data/archetypes.json` 绑死补丁版本，需人工刷新                                                                                                                                                               | 2026-09-20 半自动刷新：本地 28 条 / 云端 top 24，核心卡全部通过 HSJSON。新增候选未写入正式库（权重与中文名需人工定）。过期提示机制保留                                                                                                 |
 
 ---
 
@@ -107,7 +114,7 @@
 | `renderer-ready`     | **有意契约变更**：Tauri webview 没有 `did-finish-load`，因此常规运行也补发整份快照（Electron 版只有 `--smoke` 消费这条）                                                                                                                   |
 | `overlay-set-ignore` | **有意契约变更**：入参由 `boolean` 改为 `{ignore, rects?}`（矩形上限 64）。`set_ignore_cursor_events(true)` 的窗口收不到 hover，只靠布尔值会死锁在「穿透了 → 收不到 hover → 永不解除」，改由 Rust 侧 60 fps 轮询 `GetCursorPos` 做命中测试 |
 | `save-share-image`   | 不写剪贴板——Tauri 剪贴板插件没有写图片的 API                                                                                                                                                                                               |
-| `export-diagnostics` | 无 `.tmp` → `rename` 的原子发布；文件名是 `settings.json`（TS 是 `settings.redacted.json`）且少一道 `redactLogText` 兜底                                                                                                                   |
+| `export-diagnostics` | 已对齐原子发布与 `settings.redacted.json`；日志二次脱敏。**安装包内导出仍待装后手验**                                                                                                                                                      |
 
 **运行时与存储层面**：
 
@@ -115,7 +122,7 @@
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 密钥存储            | `safeStorage` → `keyring`（Windows 凭据管理器）。Electron 的 `safeStorage:v1:` 密文不是公开契约，Rust 解不开 → 视为缺失要求重填，**不删原值**，便于回退 Electron |
 | 非 Windows 密钥     | 走 `secrets.json`（0600）并 `warn`，不拉 libsecret 依赖                                                                                                          |
-| 任务栏闪烁          | Tauri 无 `flashFrame` 等价 API，`maybe_flash_turn` 判定照跑但不动作                                                                                              |
+| 任务栏闪烁          | 已接 `FlashWindowEx`；真实任务栏观感仍待对局中手验                                                                                                                |
 | 置顶层级            | Electron 有 `screen-saver` 档，Tauri 只有布尔 `always_on_top`                                                                                                    |
 | 自启（便携版）      | `auto_launch_login_settings` 算出了 `PORTABLE_EXECUTABLE_FILE`，但 `apply_auto_launch` 只按布尔 enable/disable，没把路径接上插件                                 |
 | 日志                | 去掉 300 ms 批量队列，每条直接 append；其余口径一致（2 MB × 5、连续 5 次失败停写、落盘前脱敏）                                                                   |
@@ -230,33 +237,7 @@ windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(
 
 ## 5. 界面待办（UI 改版遗留）
 
-来自 2026-09-13 ~ 09-15 的三档 UI 改版与普通 / 专家模式两轮实施。下列是当时查实、**本轮核对仍然成立**的未完成项；
-当时记的「信息量『推荐』档回写默认值」（`helpLevel` 已删）、「竞技场赛季四个短标签」（键已补）、
-「`#set-advanced` 左栏高级开关」（已加）、「设置页 modal 孤儿键」（本轮已清）等条目已核实完成，按台账规则删除。
-
-### 5.1 需要主进程 / IPC 配合
-
-| 项                                         | 卡点                                                                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| 状态页「打开备份目录」动作                 | 只有 `open-logs-dir`，没有通用的 openPath 通道；现降级为深链到设置说明 + 「恢复数据」按钮                        |
-| 首启第 3 步的卡牌库进度「12,431 / 12,431」 | `CardsDbVM` 无 `downloaded` / `total` 字段                                                                       |
-| 战棋模拟文案里的迭代数                     | `BgSimResultVM` 不回传 `iterations`，渲染侧硬编码 `BG_SIM_ITERS`。Tauri 版不支持模拟，这条只对 Electron 版有意义 |
-| 多个用户皮肤预设                           | 需要 `userData/skins/index.json` 面的 IPC，现只支持一个 `custom:` 槽                                             |
-| 规范 §6.7 对手面板改「手牌 / 牌库 / 奥秘」 | 要改 `patchHeroHp` 的数据源语义                                                                                  |
-
-### 5.2 需要先补文案键（规范 §10 的文案表是唯一来源，渲染层不得自造键）
-
-- 战棋不支持模拟的**短**原因（≤6 字，现有最长键是一整句）
-- 段位折线末点的段位名（只有传说有现成键，普通段位只画圆点）
-- `matches.filterMore` 的无计数别名（未激活时显示「更多筛选 · 0」）
-- 皮肤图片失败的三种原因（`tooBig` / `badExt` / `empty`，现统一回退 `toast.imageFailed`）
-
-### 5.3 规范里划归更后一档
-
-`.decklib-item` 四个图标按钮折进 `i-more` 菜单；竞技场 run header 的 32 px 英雄头像 tile；
-`#decklib-nav` 的 `.seg` 锚点滚动与当前区高亮；战绩指标条首格改 32/700 大数、战棋四格改 `.metric.mini`；
-回放控件迁到规范 §2.4 按钮结构；`.bar-stats` 的 label 带 16 px `.klass-tile`；战棋环境行改 `.bg-chip` 两行网格；
-规范 §6.6 计数器 hover → `#card-pop` 文字模式；竞技场空态统一到 `.waiting-card`；`#version` 旁的更新提示点。
+§5.1–§5.3 已在 2026-09-20 Windows 批次落地（见 §1.2 #22）。下面只保留改动时仍会踩的脆弱处。
 
 ### 5.4 已知脆弱处（不是缺陷，但改动时会踩）
 

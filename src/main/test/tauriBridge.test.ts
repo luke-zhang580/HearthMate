@@ -11,6 +11,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { withDom, importRenderer } from './fixtures/dom';
@@ -125,10 +127,10 @@ const call = <T>(
 
 /* ═══════════════ 通道名 / 参数名映射 ═══════════════ */
 
-test('命令名映射：49 条通道逐条登记，`-`→`_` 为单射，无一落空', async () => {
+test('命令名映射：55 条通道逐条登记，`-`→`_` 为单射，无一落空', async () => {
   const { ipcCommandName, IPC_ARG_NAMES } = await loadApi();
   const channels = Object.keys(IPC_CHANNEL_POLICY);
-  assert.equal(channels.length, 49, 'IPC_CHANNEL_POLICY 的通道数变了，shim 的登记面要同步');
+  assert.equal(channels.length, 55, 'IPC_CHANNEL_POLICY 的通道数变了，shim 的登记面要同步');
   assert.deepEqual(
     Object.keys(IPC_ARG_NAMES).sort(),
     [...channels].sort(),
@@ -142,7 +144,7 @@ test('命令名映射：49 条通道逐条登记，`-`→`_` 为单射，无一�
     assert.equal(commands.has(cmd), false, `命令名冲突：${cmd}`);
     commands.add(cmd);
   }
-  assert.equal(commands.size, 49, '49 条通道必须映射到 49 个互不相同的命令');
+  assert.equal(commands.size, 55, '55 条通道必须映射到 55 个互不相同的命令');
 });
 
 test('位置参数 → 具名参数：按登记名装箱，undefined 整键省略', async () => {
@@ -323,11 +325,11 @@ function preloadKeys(relative: '../preload' | '../preload-overlay'): string[] {
   return Object.keys(exposed).sort();
 }
 
-test('暴露面：Tauri 主窗 shim 与 preload.ts 的 48 个成员逐字相同', async () => {
+test('暴露面：Tauri 主窗 shim 与 preload.ts 的 54 个成员逐字相同', async () => {
   const mod = await loadApi();
   const api = mod.createTauriMainApi(fakeTauri().tauri);
   const keys = Object.keys(api).sort();
-  assert.equal(keys.length, 48);
+  assert.equal(keys.length, 54);
   assert.deepEqual(keys, preloadKeys('../preload'), '两套桥的主窗暴露面必须一致');
 });
 
@@ -338,7 +340,13 @@ test('暴露面：Tauri 悬浮层 shim 与 preload-overlay.ts 的 14 个成员�
   assert.equal(keys.length, 14);
   assert.deepEqual(keys, preloadKeys('../preload-overlay'), '两套桥的悬浮层暴露面必须一致');
   // 特权面不得下发悬浮层（与 preloadBridge.test 的反向断言同口径）
-  for (const privileged of ['exportMatchesCsv', 'backupData', 'clearMatches', 'deckLibSave']) {
+  for (const privileged of [
+    'exportMatchesCsv',
+    'backupData',
+    'clearMatches',
+    'deckLibSave',
+    'openBackupsDir',
+  ]) {
     assert.equal(keys.includes(privileged), false, `${privileged} 不得出现在悬浮层 shim`);
   }
 });
@@ -356,6 +364,9 @@ test('主窗 shim：常用通道的命令名与具名参数', async () => {
   await call<Promise<unknown>>(api, 'getDeckStats', 'AAECAQ==', '快攻');
   await call<Promise<unknown>>(api, 'getCardDetails', 'EX1_001', 1);
   await call<Promise<unknown>>(api, 'exportMatchesCsv');
+  await call<Promise<unknown>>(api, 'exportMatchReplay', 'source:k');
+  await call<Promise<unknown>>(api, 'exportMatchReplay', 'source:k', true);
+  await call<Promise<unknown>>(api, 'openBackupsDir');
   await call<Promise<unknown>>(api, 'decodeDeck', 'AAECAQ==');
   await call<Promise<unknown>>(api, 'recheckLogConfig');
   assert.deepEqual(host.invokes, [
@@ -367,6 +378,15 @@ test('主窗 shim：常用通道的命令名与具名参数', async () => {
     { cmd: 'get_deck_stats', args: { payload: { deckCode: 'AAECAQ==', deckName: '快攻' } } },
     { cmd: 'get_card_details', args: { cardId: 'EX1_001', premium: 1 } },
     { cmd: 'export_matches_csv', args: {} },
+    {
+      cmd: 'export_match_replay',
+      args: { payload: { key: 'source:k', preserveRealNames: false } },
+    },
+    {
+      cmd: 'export_match_replay',
+      args: { payload: { key: 'source:k', preserveRealNames: true } },
+    },
+    { cmd: 'open_backups_dir', args: {} },
     { cmd: 'decode_deck', args: { text: 'AAECAQ==' } },
     { cmd: 'recheck_log_config', args: {} },
   ]);
@@ -647,8 +667,8 @@ test('bridge：Tauri/Linux 宿主注入 card-art://localhost/ 前缀，底图走
         bridge.hostBgImageCss('url("data:image/png;base64,AA")'),
         'url("data:image/png;base64,AA")',
       );
-      // shim 被真正选上（暴露面是 48 / 14 个成员而不是 window.api）
-      assert.equal(Object.keys(bridge.initMainBridge()).length, 48);
+      // shim 被真正选上（暴露面是 54 / 14 个成员而不是 window.api）
+      assert.equal(Object.keys(bridge.initMainBridge()).length, 54);
       assert.equal(Object.keys(bridge.initOverlayBridge()).length, 14);
     } finally {
       cardArt.setArtScheme(''); // 模块级状态，复位给同进程的后续用例
@@ -679,6 +699,7 @@ test('bridge：Tauri/Windows 宿主注入 http://card-art.localhost/ 前缀（We
 interface StageModule {
   tauriCsp(csp: string): string;
   stageHtml(html: string): string;
+  publishStage(nextRoot: string, stageRoot: string): void;
   TAURI_CSP_ADDITIONS: Record<string, string[]>;
   STAGE_DIR: string;
 }
@@ -728,4 +749,43 @@ test('装配：stageHtml 只改 CSP meta，缺 CSP 的 HTML 直接失败（静�
   assert.match(out, /connect-src[^"]*ipc:/);
   assert.match(out, /<div id="x"><\/div>/);
   assert.throws(() => stageHtml('<!doctype html><body></body>'), /CSP meta/);
+});
+
+test('装配：发布新树时覆盖入口并清理残骸，不要求先删除 live stage', async () => {
+  const { publishStage } = await loadStage();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stage-'));
+  const next = path.join(root, 'next');
+  const live = path.join(root, 'live');
+  fs.mkdirSync(path.join(next, 'renderer'), { recursive: true });
+  fs.mkdirSync(path.join(next, 'shared'), { recursive: true });
+  fs.mkdirSync(path.join(live, 'renderer'), { recursive: true });
+  fs.writeFileSync(path.join(next, 'renderer', 'index.html'), 'new-index');
+  fs.writeFileSync(path.join(next, 'renderer', 'overlay.html'), 'new-overlay');
+  fs.writeFileSync(path.join(next, 'shared', 'app.js'), 'new-js');
+  fs.writeFileSync(path.join(live, 'renderer', 'index.html'), 'old-index');
+  fs.writeFileSync(path.join(live, 'stale.js'), 'stale');
+
+  publishStage(next, live);
+
+  assert.equal(fs.readFileSync(path.join(live, 'renderer', 'index.html'), 'utf8'), 'new-index');
+  assert.equal(fs.readFileSync(path.join(live, 'shared', 'app.js'), 'utf8'), 'new-js');
+  assert.equal(fs.existsSync(path.join(live, 'stale.js')), false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('构建清理：保留 live Tauri 资产，删除其它 dist 产物', async () => {
+  const { cleanDist } = (await import(
+    pathToFileURL(path.resolve(__dirname, '../../../scripts/clean-dist.mjs')).href
+  )) as { cleanDist(root: string): void };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-clean-'));
+  fs.mkdirSync(path.join(root, 'tauri'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'renderer'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tauri', 'index.html'), 'live');
+  fs.writeFileSync(path.join(root, 'renderer', 'index.html'), 'build');
+
+  cleanDist(root);
+
+  assert.equal(fs.readFileSync(path.join(root, 'tauri', 'index.html'), 'utf8'), 'live');
+  assert.equal(fs.existsSync(path.join(root, 'renderer')), false);
+  fs.rmSync(root, { recursive: true, force: true });
 });

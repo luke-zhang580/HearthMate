@@ -37,6 +37,8 @@ export interface FetchPolicy {
   maxAttempts?: number;
   /** 重试指数退避基数：500ms、1s、2s…封顶 30s */
   retryBaseDelayMs?: number;
+  /** 响应体读取进度；每次重试从 0 重新开始，total 仅在可信 Content-Length 存在时提供。 */
+  onProgress?: (received: number, total?: number) => void;
   /** 可注入 fetch（测试用）；缺省用 defaultFetch()（生产是 Electron net.fetch） */
   fetchFn?: FetchImpl;
 }
@@ -260,7 +262,12 @@ export async function fetchJsonLimited(
   return withRetry(opts, async () => {
     const attempt = await fetchAttempt(url, opts);
     try {
-      return await readJsonResponseLimited(attempt.response, opts.maxBytes, attempt.signal);
+      return await readJsonResponseLimited(
+        attempt.response,
+        opts.maxBytes,
+        attempt.signal,
+        opts.onProgress,
+      );
     } finally {
       attempt.dispose();
     }
@@ -278,7 +285,12 @@ export async function fetchBytesLimited(
   return withRetry(opts, async () => {
     const attempt = await fetchAttempt(url, opts);
     try {
-      return await readResponseBytesLimited(attempt.response, opts.maxBytes, attempt.signal);
+      return await readResponseBytesLimited(
+        attempt.response,
+        opts.maxBytes,
+        attempt.signal,
+        opts.onProgress,
+      );
     } finally {
       attempt.dispose();
     }
@@ -290,12 +302,15 @@ async function readResponseBytesLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
+  onProgress?: (received: number, total?: number) => void,
 ): Promise<Buffer> {
   throwIfAborted(signal);
   const declared = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw new Error(`response too large (${declared} > ${maxBytes})`);
   }
+  const total = Number.isFinite(declared) && declared >= 0 ? declared : undefined;
+  onProgress?.(0, total);
   const body = response.body;
   if (!body) {
     throwIfAborted(signal);
@@ -303,36 +318,39 @@ async function readResponseBytesLimited(
     throwIfAborted(signal);
     if (bytes.length > maxBytes)
       throw new Error(`response too large (${bytes.length} > ${maxBytes})`);
+    onProgress?.(bytes.length, total);
     return bytes;
   }
   const reader = body.getReader();
   const chunks: Buffer[] = [];
-  let total = 0;
+  let received = 0;
   try {
     for (;;) {
       const { done, value } = await readStreamChunk(reader, signal);
       if (done) break;
       if (!value?.byteLength) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
+      received += value.byteLength;
+      if (received > maxBytes) {
         await reader.cancel('response too large');
-        throw new Error(`response too large (${total} > ${maxBytes})`);
+        throw new Error(`response too large (${received} > ${maxBytes})`);
       }
       chunks.push(Buffer.from(value));
+      onProgress?.(received, total);
     }
   } finally {
     reader.releaseLock();
   }
-  return Buffer.concat(chunks, total);
+  return Buffer.concat(chunks, received);
 }
 
 async function readJsonResponseLimited(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
+  onProgress?: (received: number, total?: number) => void,
 ): Promise<unknown> {
   return JSON.parse(
-    (await readResponseBytesLimited(response, maxBytes, signal)).toString('utf8'),
+    (await readResponseBytesLimited(response, maxBytes, signal, onProgress)).toString('utf8'),
   ) as unknown;
 }
 

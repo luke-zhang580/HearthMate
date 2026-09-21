@@ -1,7 +1,7 @@
 {
   "version": 3,
   "patch": "36.6",
-  "_comment": "2026-09（圣甲虫年，逃离紫罗兰监狱 36.4.2–36.6 环境，标注补丁 36.6）标准环境原型库。数据来源：Firestone 公开统计 legend-diamond / last-patch 切片 top 32（npm run refresh-archetypes 于 2026-09-19 抓取），coreCards 全部经 HearthstoneJSON latest 校验存在，同职业各原型的核心卡互不相交。维护方法：1) 随天梯环境增删 archetypes 条目，cloudId 填 Firestone 原型 id 便于下次对账；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造，经典系列（EX1/CS1/CS2/NEW1）不入核心；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
+  "_comment": "2026-09（圣甲虫年，逃离紫罗兰监狱 36.4.2–36.6 环境，标注补丁 36.6）标准环境原型库。数据来源：Firestone 公开统计 legend-diamond / last-patch 切片 top 24（npm run refresh-archetypes 于 2026-09-20 抓取），coreCards 全部经 HearthstoneJSON latest 校验存在，同职业各原型的核心卡互不相交。维护方法：1) 随天梯环境增删 archetypes 条目，cloudId 填主 Firestone 原型 id；同核变体填入 cloudIds，便于下次对账且避免重复建模；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造，经典系列（EX1/CS1/CS2/NEW1）不入核心；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
   "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡 / 海盗龙包这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。",
   "archetypes": [
     {
@@ -233,7 +233,8 @@
         "en": "Harold Rogue"
       },
       "cloudId": 41851,
-      "_comment": "暮光祭礼+癫狂的追随者+暮光主母/古神的眼线的古神包（云端 harold-rogue 4.0 万局），含带军情七处补给官/杀手与间谍女郎的潜行变体 sneaky-harold-rogue（cloudId 42505，11.3 万局）；权重：暮光祭礼（CATA_785）为体系招牌 ×2",
+      "cloudIds": [41851, 42505],
+      "_comment": "暮光祭礼+癫狂的追随者+暮光主母/古神的眼线的古神包（云端 harold-rogue 4.2 万局），含带军情七处补给官/杀手与间谍女郎的潜行变体 sneaky-harold-rogue（cloudId 42505，11.8 万局）；权重：暮光祭礼（CATA_785）为体系招牌 ×2",
       "coreCards": [
         {
           "id": "CATA_785",
@@ -476,7 +477,8 @@
         "en": "Rafaam Warlock"
       },
       "cloudId": 41148,
-      "_comment": "秘密监控+笼中颅骨+孤守晶塔+诅咒之链/暗誓信徒的术士主干，覆盖云端 xl-rafaamlock（11.3 万局）、harold-warlock（cloudId 41865，9.0 万局）、demon-warlock（666）、drake-warlock（42547）四条同核变体，取代 36.2 的先驱术；权重：秘密监控（JAIL_514）与笼中颅骨（JAIL_513）双招牌 ×2",
+      "cloudIds": [41148, 41865, 666, 42547],
+      "_comment": "秘密监控+笼中颅骨+孤守晶塔+诅咒之链/暗誓信徒的术士主干，覆盖云端 xl-rafaamlock（12.8 万局）、harold-warlock（cloudId 41865，10.6 万局）、demon-warlock（666）、drake-warlock（42547）四条同核变体，取代 36.2 的先驱术；权重：秘密监控（JAIL_514）与笼中颅骨（JAIL_513）双招牌 ×2",
       "coreCards": [
         {
           "id": "JAIL_514",

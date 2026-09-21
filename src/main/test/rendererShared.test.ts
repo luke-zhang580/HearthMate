@@ -479,8 +479,9 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
     { cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
   );
   const report = JSON.parse(out) as {
-    zero: { file: string; name: string }[];
-    testOnly: { file: string; name: string }[];
+    zero: { file: string; name: string; classification: string; reason: string }[];
+    testOnly: { file: string; name: string; classification: string; reason: string }[];
+    classificationCounts: Record<string, number>;
     skipDirs: string[];
   };
   const dead = [...report.zero, ...report.testOnly]
@@ -503,6 +504,14 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
     e.file.startsWith('src/shared/generated/'),
   );
   assert.deepEqual(generated, [], 'unused-exports 不该扫 src/shared/generated');
+  assert.ok(report.classificationCounts['unreferenced-export'] > 0);
+  assert.ok(report.classificationCounts['unreferenced-type-contract'] > 0);
+  assert.ok(report.classificationCounts['test-seam'] > 0);
+  assert.deepEqual(
+    [...report.zero, ...report.testOnly].filter((item) => !item.classification || !item.reason),
+    [],
+    '每个低消费导出都必须带可解释分类，不能把零 import 机械等同于可删除',
+  );
 });
 
 test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {
@@ -518,7 +527,6 @@ test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本
     'renderer/src/overlayBg/combat.ts',
     'renderer/src/overlayConstructed/deck.ts',
     'renderer/src/overlayConstructed/opp.ts',
-    'renderer/src/shared/cardPop.ts',
     'renderer/src/shared/format.ts',
     'renderer/src/shared/i18n.ts',
   ];

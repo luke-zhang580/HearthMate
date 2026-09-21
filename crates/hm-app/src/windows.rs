@@ -48,6 +48,25 @@ const EXTRA_PANEL_DEFAULT_HEIGHT: f64 = 600.0;
 /// 面板 move / resize 后的落盘防抖（TS `EXTRA_PANEL_BOUNDS_SAVE_MS`）。
 pub const EXTRA_PANEL_BOUNDS_SAVE_MS: u64 = 500;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TaskbarFlashSpec {
+    flags: u32,
+    count: u32,
+}
+
+/// `FlashWindowEx` 参数规划：开始时闪标题栏与任务栏，直到窗口回到前台；停止时复原。
+fn taskbar_flash_spec(flashing: bool) -> TaskbarFlashSpec {
+    if flashing {
+        TaskbarFlashSpec {
+            // FLASHW_ALL | FLASHW_TIMERNOFG
+            flags: 0x0000_0003 | 0x0000_000C,
+            count: u32::MAX,
+        }
+    } else {
+        TaskbarFlashSpec { flags: 0, count: 0 }
+    }
+}
+
 /* ─────────────────────────── 几何纯函数 ─────────────────────────── */
 
 /// 把请求宽高夹进工作区，并保证窗口左上角仍落在工作区内（TS `fitBoundsToWorkArea`）。
@@ -219,6 +238,37 @@ pub fn overlay_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(OVERLAY_LABEL)
 }
 
+/// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
+#[cfg(windows)]
+pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
+
+    let window = main_window(app).ok_or_else(|| "主窗不存在".to_string())?;
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let spec = taskbar_flash_spec(flashing);
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd: hwnd.0 as windows_sys::Win32::Foundation::HWND,
+        dwFlags: spec.flags,
+        uCount: spec.count,
+        dwTimeout: 0,
+    };
+    // SAFETY:
+    // - hwnd 来自仍存活的 Tauri 主窗；
+    // - info 在调用期间有效，cbSize 是当前结构大小；
+    // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
+    unsafe {
+        let _ = FlashWindowEx(&info);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), String> {
+    let _ = (app, flashing);
+    Ok(())
+}
+
 /// 把主窗拉到前台（TS `showMainWindow`）。
 pub fn show_main_window(app: &AppHandle) {
     let Some(w) = main_window(app) else { return };
@@ -258,8 +308,9 @@ pub fn attach_main_window(app: &AppHandle) {
             }
         }
         tauri::WindowEvent::Focused(true) => {
-            // Electron 版这里 flashFrame(false) 停掉任务栏闪烁；Tauri 没有等价 API，
-            // 闪烁本身也没有（见 crate::app::maybe_flash_turn 的说明）
+            if let Err(e) = set_main_taskbar_flashing(&handle, false) {
+                tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+            }
         }
         _ => {}
     });
@@ -509,7 +560,7 @@ pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
 mod tests {
     use super::{
         extra_panel_requested_size, fit_bounds_to_work_area, resolve_extra_panel_bounds,
-        SavedBounds, EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
+        taskbar_flash_spec, SavedBounds, EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
     };
     use crate::policy::ExtraPanel;
     use hm_core::types::DipRect;
@@ -522,6 +573,28 @@ mod tests {
             width: 1920.0,
             height: 1040.0,
         }
+    }
+
+    #[test]
+    fn taskbar_flash_plan_starts_until_foreground_and_stops_cleanly() {
+        let start = taskbar_flash_spec(true);
+        assert_eq!(start.flags, 0x0f);
+        assert_eq!(start.count, u32::MAX);
+        assert_eq!(
+            taskbar_flash_spec(false),
+            super::TaskbarFlashSpec { flags: 0, count: 0 }
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn taskbar_flash_plan_matches_win32_constants() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FLASHW_ALL, FLASHW_STOP, FLASHW_TIMERNOFG,
+        };
+        let start = taskbar_flash_spec(true);
+        assert_eq!(start.flags, FLASHW_ALL | FLASHW_TIMERNOFG);
+        assert_eq!(taskbar_flash_spec(false).flags, FLASHW_STOP);
     }
 
     #[test]

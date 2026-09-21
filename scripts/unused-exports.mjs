@@ -7,7 +7,8 @@
  * `export {a} from` / `export * from`（再导出，消费归到原始定义文件）。
  *
  * 用法：node scripts/unused-exports.mjs [--json] [--by-file] [--include-tests]
- *   --json           输出机器可读 JSON（zero / testOnly 两张平表 + byFile 分组，三者同源；另带 skipDirs）
+ *   --json           输出机器可读 JSON（zero / testOnly 两张平表 + byFile / classificationCounts；
+ *                    每项带 kind / classification / reason；另带 skipDirs）
  *   --by-file        文本输出改为「按文件分组」：一个文件一段，两类合并后按条数降序，
  *                    删导出时按段推进比在两张平表之间来回跳更省事
  *   --include-tests  也统计测试文件自身的导出（默认跳过 src/main/test/**）
@@ -57,7 +58,8 @@ function resolveSpec(fromFile, spec) {
   return null;
 }
 
-/** @typedef {{ exports: Set<string>; reexportAll: string[]; reexportNamed: Map<string, {from: string; name: string}>; uses: {target: string; names: string[] | typeof ALL}[] }} FileInfo */
+/** @typedef {'type' | 'runtime' | 'default' | 'reexport'} ExportKind */
+/** @typedef {{ exports: Set<string>; exportKinds: Map<string, ExportKind>; reexportAll: string[]; reexportNamed: Map<string, {from: string; name: string}>; uses: {target: string; names: string[] | typeof ALL}[] }} FileInfo */
 
 function bindingNames(name, acc) {
   if (ts.isIdentifier(name)) acc.push(name.text);
@@ -70,7 +72,7 @@ function bindingNames(name, acc) {
 /**
  * 扫描全仓导出与消费关系。
  * @param {{ includeTests?: boolean }} [opts] includeTests：是否也统计测试文件自身的导出
- * @returns {{ zero: {file: string; name: string}[]; testOnly: {file: string; name: string; tests: string[]}[]; totalExports: number }}
+ * @returns {{ zero: {file: string; name: string; kind: ExportKind; classification: string; reason: string}[]; testOnly: {file: string; name: string; tests: string[]; kind: ExportKind; classification: string; reason: string}[]; totalExports: number }}
  */
 export function analyzeExports({ includeTests = false } = {}) {
   /** @type {Map<string, FileInfo>} */
@@ -80,7 +82,17 @@ export function analyzeExports({ includeTests = false } = {}) {
     const text = readFileSync(file, 'utf8');
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     /** @type {FileInfo} */
-    const info = { exports: new Set(), reexportAll: [], reexportNamed: new Map(), uses: [] };
+    const info = {
+      exports: new Set(),
+      exportKinds: new Map(),
+      reexportAll: [],
+      reexportNamed: new Map(),
+      uses: [],
+    };
+    const addExport = (name, kind) => {
+      info.exports.add(name);
+      info.exportKinds.set(name, kind);
+    };
     const hasExport = (node) => (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
     const isDefault = (node) =>
       (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Default) !== 0;
@@ -140,7 +152,7 @@ export function analyzeExports({ includeTests = false } = {}) {
           for (const el of node.exportClause.elements) {
             const exported = el.name.text;
             const local = (el.propertyName ?? el.name).text;
-            info.exports.add(exported);
+            addExport(exported, 'reexport');
             if (spec) {
               const target = resolveSpec(file, spec);
               if (target) {
@@ -153,7 +165,7 @@ export function analyzeExports({ includeTests = false } = {}) {
         return;
       }
       if (ts.isExportAssignment(node)) {
-        info.exports.add('default');
+        addExport('default', 'default');
         return;
       }
       if (
@@ -165,11 +177,13 @@ export function analyzeExports({ includeTests = false } = {}) {
           ts.isModuleDeclaration(node)) &&
         hasExport(node)
       ) {
-        if (isDefault(node)) info.exports.add('default');
-        else if (node.name) info.exports.add(node.name.text);
+        const kind =
+          ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ? 'type' : 'runtime';
+        if (isDefault(node)) addExport('default', 'default');
+        else if (node.name) addExport(node.name.text, kind);
       } else if (ts.isVariableStatement(node) && hasExport(node)) {
         for (const d of node.declarationList.declarations) {
-          for (const n of bindingNames(d.name, [])) info.exports.add(n);
+          for (const n of bindingNames(d.name, [])) addExport(n, 'runtime');
         }
       }
       ts.forEachChild(node, visit);
@@ -237,10 +251,27 @@ export function analyzeExports({ includeTests = false } = {}) {
       const by = consumers.get(`${file}::${name}`) ?? new Set();
       const nonTest = [...by].filter((f) => !isTest(f) && f !== file);
       const tests = [...by].filter((f) => isTest(f));
+      const kind = info.exportKinds.get(name) ?? 'runtime';
       if (by.size === 0 || (nonTest.length === 0 && tests.length === 0)) {
-        report.zero.push({ file: rel(file), name });
+        report.zero.push({
+          file: rel(file),
+          name,
+          kind,
+          classification: kind === 'type' ? 'unreferenced-type-contract' : 'unreferenced-export',
+          reason:
+            kind === 'type'
+              ? '类型导出在仓库 import 图中无消费者；可能是声明/API 契约，不能据此删除实现'
+              : '运行时导出在仓库 import 图中无消费者；只能作为人工核验候选',
+        });
       } else if (nonTest.length === 0) {
-        report.testOnly.push({ file: rel(file), name, tests: tests.map(rel) });
+        report.testOnly.push({
+          file: rel(file),
+          name,
+          tests: tests.map(rel),
+          kind,
+          classification: 'test-seam',
+          reason: '仅测试消费，通常是可测试性边界，不等于无用代码',
+        });
       }
     }
   }
@@ -280,6 +311,12 @@ export function groupByFile(report) {
  */
 export function renderText(report, { byFile = false } = {}) {
   const out = [`导出总数 ${report.totalExports}（不含测试文件自身的导出）`];
+  const classifications = classificationCounts(report);
+  out.push(
+    `分类：${Object.entries(classifications)
+      .map(([name, count]) => `${name} ${count}`)
+      .join(' / ')}`,
+  );
   if (byFile) {
     const groups = groupByFile(report);
     out.push(
@@ -307,13 +344,31 @@ export function renderText(report, { byFile = false } = {}) {
   return out.join('\n');
 }
 
+/** 报告分类计数：明确区分删除候选、类型契约与测试缝，避免把“零 import”机械等同于死代码。 */
+export function classificationCounts(report) {
+  const counts = {};
+  for (const item of [...report.zero, ...report.testOnly]) {
+    counts[item.classification] = (counts[item.classification] ?? 0) + 1;
+  }
+  return counts;
+}
+
 function main() {
   const args = new Set(process.argv.slice(2));
   const report = analyzeExports({ includeTests: args.has('--include-tests') });
   if (args.has('--json')) {
     // byFile 与两张平表同源，消费方按自己顺手的形状取
     console.log(
-      JSON.stringify({ ...report, byFile: groupByFile(report), skipDirs: SKIP_DIRS }, null, 2),
+      JSON.stringify(
+        {
+          ...report,
+          byFile: groupByFile(report),
+          classificationCounts: classificationCounts(report),
+          skipDirs: SKIP_DIRS,
+        },
+        null,
+        2,
+      ),
     );
   } else {
     console.log(renderText(report, { byFile: args.has('--by-file') }));

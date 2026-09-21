@@ -150,6 +150,8 @@ interface LocalArchetypeLite {
   coreCards: string[];
   /** 云端原型 id（人工从草稿的 cloud.archetypeId 合并入正式文件后可稳定对账） */
   cloudId?: number;
+  /** 与本地同一原型合并展示的云端变体 id；避免刷新报告把已覆盖变体误报为新增。 */
+  cloudIds?: number[];
 }
 
 /** 从 data/archetypes.json 的 JSON 值提取对账所需字段（结构错误的条目跳过）。 */
@@ -176,6 +178,16 @@ export function localArchetypesLite(json: unknown): LocalArchetypeLite[] {
       }
     }
     const cloudIdRaw = (a as { cloudId?: unknown }).cloudId;
+    const cloudIdsRaw = (a as { cloudIds?: unknown }).cloudIds;
+    const cloudIds = Array.isArray(cloudIdsRaw)
+      ? [
+          ...new Set(
+            cloudIdsRaw.filter(
+              (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0,
+            ),
+          ),
+        ]
+      : [];
     out.push({
       id: row.id,
       klass: typeof row.klass === 'string' ? row.klass : undefined,
@@ -184,6 +196,7 @@ export function localArchetypesLite(json: unknown): LocalArchetypeLite[] {
       ...(typeof cloudIdRaw === 'number' && Number.isFinite(cloudIdRaw)
         ? { cloudId: cloudIdRaw }
         : {}),
+      ...(cloudIds.length ? { cloudIds } : {}),
     });
   }
   return out;
@@ -239,11 +252,18 @@ export function diffArchetypes(
   const matchedCloudIds = new Set<number>();
   const likelyStale: { id: string; nameEn?: string }[] = [];
   for (const l of local) {
-    const hit =
-      (l.cloudId != null ? cloudById.get(l.cloudId) : undefined) ??
-      (l.nameEn ? cloudByName.get(canonicalArchetypeName(l.nameEn)) : undefined) ??
-      overlapMatch(l);
-    if (hit) matchedCloudIds.add(hit.id);
+    const exactIds = new Set([...(l.cloudId != null ? [l.cloudId] : []), ...(l.cloudIds ?? [])]);
+    let exact = false;
+    for (const id of exactIds) {
+      if (!cloudById.has(id)) continue;
+      matchedCloudIds.add(id);
+      exact = true;
+    }
+    if (exact) continue;
+
+    const fallback =
+      (l.nameEn ? cloudByName.get(canonicalArchetypeName(l.nameEn)) : undefined) ?? overlapMatch(l);
+    if (fallback) matchedCloudIds.add(fallback.id);
     else likelyStale.push({ id: l.id, nameEn: l.nameEn });
   }
   const missingLocally = cloudTop
