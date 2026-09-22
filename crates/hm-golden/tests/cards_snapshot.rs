@@ -200,3 +200,55 @@ fn snapshot_round_trips_through_rust() {
     assert_eq!(back.cards.len(), snap.cards.len());
     assert_eq!(back.cards, snap.cards);
 }
+
+/// CR-15：随包快照（build 251952）没有 `battlegroundsNormalDbfId`，池内随从的金卡
+/// `TB_BaconUps_*` 靠「同名 + 同 techLevel 的池卡」归一；实查 15 只全部命中、且只有这 15 只。
+#[test]
+fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {
+    let Some(snap) = bundled_snapshot() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("hm-golden-cards-ups-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let mut db = CardsDb::new(&dir, CardsDbOptions::default());
+    let ups: Vec<String> = snap
+        .cards
+        .iter()
+        .filter(|c| c.id.starts_with("TB_BaconUps_"))
+        .map(|c| c.id.clone())
+        .collect();
+    db.load_from_array(snap.cards);
+    let mapped: Vec<(String, String)> = ups
+        .iter()
+        .filter_map(|id| {
+            let (base, golden) = hm_core::bg::pool::bg_pool_base_of(id, false, &db);
+            (base != *id).then(|| {
+                assert!(golden, "{id} 归一后按金卡计");
+                (id.clone(), base)
+            })
+        })
+        .collect();
+    let want = [
+        ("TB_BaconUps_045", "BG_LOE_077"),
+        ("TB_BaconUps_079", "BGS_004"),
+        ("TB_BaconUps_085", "BGS_018"),
+        ("TB_BaconUps_087", "BGS_012"),
+        ("TB_BaconUps_089", "BGS_020"),
+        ("TB_BaconUps_099", "BG_BOT_911"),
+        ("TB_BaconUps_109", "BGS_041"),
+        ("TB_BaconUps_123", "BGS_071"),
+        ("TB_BaconUps_156", "BGS_115"),
+        ("TB_BaconUps_159", "BGS_119"),
+        ("TB_BaconUps_162", "BGS_123"),
+        ("TB_BaconUps_166", "BGS_126"),
+        ("TB_BaconUps_167", "BGS_116"),
+        ("TB_BaconUps_201", "BGS_104"),
+        ("TB_BaconUps_251", "BGS_131"),
+    ];
+    let want: Vec<(String, String)> = want
+        .iter()
+        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+        .collect();
+    assert_eq!(mapped, want);
+    let _ = std::fs::remove_dir_all(&dir);
+}

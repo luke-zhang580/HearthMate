@@ -18,7 +18,7 @@ use indexmap::IndexMap;
 
 use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
-use crate::bg::pool::{bg_pool_base_id, build_bg_pool_vm, BgPoolCache};
+use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
     bg_hero_eliminated, bg_hero_hp, bg_is_duo, is_battlegrounds_type, is_bg_anomaly_card,
     is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
@@ -1050,9 +1050,12 @@ impl BgOps {
         if !is_minion {
             return;
         }
-        let base = bg_pool_base_id(card_id);
-        let golden =
-            self.session.bg_premium_entities.contains(entity_id) || is_golden_card_id(card_id);
+        // 金卡 TB_BaconUps_* 按同名同等级池卡归一（CR-15）
+        let (base, golden) = bg_pool_base_of(
+            card_id,
+            self.session.bg_premium_entities.contains(entity_id),
+            ctx.cards,
+        );
         let copies = if golden { BG_GOLDEN_POOL_COPIES } else { 1 };
         self.session.bg_pool_held.insert(
             *entity_id,
@@ -2847,5 +2850,61 @@ mod tests {
         h.feed(&db, &zone(50, "BG_K", 1, "HAND", "PLAY"));
         let bg = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
         assert_eq!(bg.seen_races, Some(vec!["MECH".to_string()]));
+    }
+
+    /// 金卡 `TB_BaconUps_*`：同名同 techLevel、不在池里。
+    fn with_ups_golden(mut db: FakeDb, golden_id: &str, base_id: &str) -> FakeDb {
+        let base = db.cards.get(base_id).expect("先建普通卡").clone();
+        db.cards.insert(
+            golden_id.to_string(),
+            CardData {
+                id: golden_id.to_string(),
+                ..base
+            },
+        );
+        db.not_pool.push(golden_id.to_string());
+        db
+    }
+
+    /// CR-15：池内随从的金卡 id 是 `TB_BaconUps_*`，只剥 `_G` 归一不了；
+    /// 快照没有 `battlegroundsNormalDbfId`，按「同名 + 同 techLevel 的池卡」归一，且按金卡记 3 份。
+    #[test]
+    fn tb_bacon_ups_golden_normalizes_to_pool_card() {
+        let db = with_ups_golden(
+            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            "TB_BaconUps_079",
+            "BGS_004",
+        );
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "SETASIDE", "HAND"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BGS_004"),
+            Some(&BG_GOLDEN_POOL_COPIES),
+            "金卡记到池卡的键上"
+        );
+        assert_eq!(h.ops.session().bg_pool_seen.get("TB_BaconUps_079"), None);
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        assert_eq!(vm.tiers[0].minions[0].card_id, "BGS_004");
+        assert_eq!(vm.tiers[0].minions[0].remaining, Some(12));
+        // 离场释放同一个键
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "HAND", "SETASIDE"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
+    }
+
+    /// CR-15：同名但 techLevel 不同的不是同一只随从，不归一（宁可不扣也不扣错）。
+    #[test]
+    fn golden_normalization_requires_same_tier() {
+        let mut db = with_ups_golden(
+            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            "TB_BaconUps_079",
+            "BGS_004",
+        );
+        db.cards
+            .get_mut("TB_BaconUps_079")
+            .expect("金卡")
+            .tech_level = Some(2);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "SETASIDE", "HAND"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
     }
 }

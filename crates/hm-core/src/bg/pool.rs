@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use crate::bg::session::{is_golden_card_id, BgSession};
 use crate::bg::view::{bg_minion_in_available_races, bg_pool_remaining_doubt};
-use crate::cards_db::{BgCard, BgMinionPool};
+use crate::cards_db::{BgCard, BgMinionPool, CardsDb};
 use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 
 /// 战棋共享池每酒馆等级份数（T1–T7）。
@@ -47,6 +47,49 @@ pub fn bg_pool_base_id(card_id: &str) -> String {
     } else {
         card_id.to_string()
     }
+}
+
+/// 金卡 id 前缀：池内随从的金卡多数是 `TB_BaconUps_<n>`（与普通卡 id 无字面关系）。
+const BACON_UPS_PREFIX: &str = "TB_BaconUps_";
+
+/// 占用记账用的归一（CR-15）：返回 `(池卡根 id, 是否金卡)`。
+///
+/// 1. `_G` 后缀 → 剥后缀，金卡；
+/// 2. 金卡实体（`premium`）或 `TB_BaconUps_*`：快照没有 `battlegroundsNormalDbfId`
+///    （build 251952 实查），兜底按「同名 + 同 techLevel 的池卡」归一，命中即按金卡计；
+///    同等级里找不到同名池卡就原样返回（宁可不扣也不扣错）；
+/// 3. 其余原样。
+///
+/// 快照 build 251952 里 127 张 `TB_BaconUps_*` 中能这样归一的是 15 只池内随从（zhCN / enUS 一致），
+/// 其余是已退池随从、衍生物与附魔，本就不在池里。
+#[must_use]
+pub fn bg_pool_base_of(card_id: &str, premium: bool, cards: &dyn CardsDb) -> (String, bool) {
+    if is_golden_card_id(card_id) {
+        return (bg_pool_base_id(card_id), true);
+    }
+    let ups = card_id.starts_with(BACON_UPS_PREFIX);
+    if premium || ups {
+        if let Some(base) = pool_card_by_name_and_tier(card_id, cards) {
+            return (base, true);
+        }
+    }
+    (card_id.to_string(), premium)
+}
+
+/// 同名 + 同 techLevel 的池卡 id（不含自身）。
+fn pool_card_by_name_and_tier(card_id: &str, cards: &dyn CardsDb) -> Option<String> {
+    let card = cards.bg_card(card_id)?;
+    let tier = card.tech_level?;
+    let pool = cards.bg_minions_by_tier();
+    let bucket = pool.get(&tier)?;
+    if bucket.iter().any(|c| c.id == card_id) {
+        // 自己就是池卡
+        return None;
+    }
+    bucket
+        .iter()
+        .find(|c| c.name == card.name)
+        .map(|c| c.id.clone())
 }
 
 /// 某等级的池份数。`tier` 缺省 → 默认份数；表外等级（0、8+）→ `None`，
