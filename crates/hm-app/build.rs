@@ -71,7 +71,31 @@ const IPC_COMMANDS: &[&str] = &[
     "overlay_notify",
 ];
 
+/// 前端产物缺失时给出可读报错（EN-16）。
+///
+/// 否则 `tauri::generate_context!` 会在编译 lib 时报一句「proc macro panicked」，
+/// 看不出要先装配前端。判据选主窗入口（`tauri.conf.json` 的 `app.windows[0].url`）。
+fn ensure_frontend_dist() {
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
+    );
+    let dist = manifest_dir.join("../../dist/tauri");
+    let entry = dist.join("renderer/index.html");
+    if entry.is_file() {
+        return;
+    }
+    eprintln!(
+        "\n\nerror: 缺少前端产物 {}\n\n\
+         hm-app 在编译期内嵌 frontendDist（tauri.conf.json 的 build.frontendDist = ../../dist/tauri），\n\
+         请先在仓库根执行：\n\n    npm run build && npm run stage:tauri\n\n\
+         （npm run build 只出 dist/{{renderer,shared}}，stage:tauri 才把两棵树并成 dist/tauri）\n",
+        entry.display()
+    );
+    std::process::exit(1);
+}
+
 fn main() {
+    ensure_frontend_dist();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
     // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由 W1-frontend 定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
