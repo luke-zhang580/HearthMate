@@ -4,7 +4,8 @@
  * - 结构（E-03）：两棵产物树与源码树一一对应（源文件数 == 产物数，无缺失无僵尸）；
  * - 可解析性：dist/shared 与 dist/renderer/js（均为 ESM，说明符必须原样存在）的相对 import
  *   全部能落到文件；
- * - HTML 引用的脚本存在且为 type=module。
+ * - HTML 引用的脚本存在且为 type=module；
+ * - 随包资源（EN-01）：tauri.conf.json 的 bundle.resources 覆盖 data/ 与 locales/ 的全部文件。
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
@@ -42,10 +43,26 @@ const rootLock = lock.packages?.[''];
 
 assert.equal(lock.version, pkg.version, 'package-lock 顶层版本必须与 package.json 一致');
 assert.equal(rootLock?.version, pkg.version, 'package-lock 根包版本必须与 package.json 一致');
+// TD-04：运行时是 Tauri 的 WebView + Rust 宿主，node_modules 不进安装包，生产依赖应为零。
+// reference-data 只剩 bgTribes 测试拿它的 Race 枚举交叉核对，属于开发依赖。
+assert.deepEqual(
+  Object.keys(pkg.dependencies ?? {}),
+  [],
+  'package.json 不应再有生产依赖（node_modules 不进 Tauri 安装包）',
+);
+assert.deepEqual(
+  Object.keys(rootLock?.dependencies ?? {}),
+  [],
+  'package-lock 根包不应再有生产依赖',
+);
+assert.ok(
+  pkg.devDependencies?.['@firestone-hs/reference-data'],
+  'reference-data 应在 devDependencies（bgTribes 测试的交叉核对源）',
+);
 assert.equal(
-  rootLock?.dependencies?.['@firestone-hs/reference-data'],
-  pkg.dependencies?.['@firestone-hs/reference-data'],
-  'reference-data 必须是同步到 lockfile 的直接依赖',
+  rootLock?.devDependencies?.['@firestone-hs/reference-data'],
+  pkg.devDependencies?.['@firestone-hs/reference-data'],
+  'reference-data 必须是同步到 lockfile 的直接开发依赖',
 );
 assert.equal(rootLock?.engines?.node, pkg.engines?.node, 'Node engines 必须同步到 lockfile');
 
@@ -62,6 +79,63 @@ for (const locale of ['zhCN', 'enUS']) {
   assert.ok(
     bytes > 0 && bytes <= CARDS_SNAPSHOT_MAX_BYTES,
     `内置卡库快照 ${locale} 体积 ${bytes} 字节超出 ${CARDS_SNAPSHOT_MAX_BYTES}`,
+  );
+}
+
+/* ---------- 随包资源（EN-01）：tauri.conf 的 bundle.resources 必须覆盖运行期要读的全部文件 ---------- */
+// hm-app 在 release 构建里只认 resource 目录（CARGO_MANIFEST_DIR 回落仅限 debug），
+// 漏打一项 = 安装版离线首启就缺那份数据。这里按「运行期相对路径」逐文件核对：
+//   · data/ 与 locales/ 下的每个文件都要被某条 resources 映射到**同名**的包内路径；
+//   · 另点名 hm-data / hm-app 按文件名去读的几项，文件被误删时报错更可读。
+const TAURI_CONF_DIR = 'crates/hm-app';
+const tauriConf = readJson(`${TAURI_CONF_DIR}/tauri.conf.json`);
+const resources = tauriConf.bundle?.resources;
+assert.ok(
+  resources && typeof resources === 'object' && !Array.isArray(resources),
+  'tauri.conf.json 的 bundle.resources 必须是 { 源路径: 包内路径 } 映射',
+);
+const resourceMap = Object.entries(resources).map(([src, dest]) => {
+  const srcRel = path.posix.normalize(path.posix.join(TAURI_CONF_DIR, src.replaceAll('\\', '/')));
+  assert.ok(existsSync(path.join(projectRoot, srcRel)), `bundle.resources 的源不存在: ${src}`);
+  return { srcRel, dest: String(dest).replace(/\/+$/, '') };
+});
+/** 仓库相对路径 → 打进包里的相对路径（未覆盖返回 null）。 */
+const bundledPathOf = (repoRel) => {
+  for (const { srcRel, dest } of resourceMap) {
+    if (repoRel === srcRel) return dest;
+    if (repoRel.startsWith(`${srcRel}/`)) return `${dest}/${repoRel.slice(srcRel.length + 1)}`;
+  }
+  return null;
+};
+const RUNTIME_RESOURCES = [
+  'data/cards-snapshot-zhCN.json.gz',
+  'data/cards-snapshot-enUS.json.gz',
+  'data/archetypes.json',
+  'data/related-cards.json',
+  'data/meta-stats.json',
+  'data/firestone-pack.json',
+  'data/rules/secrets.json',
+  'data/rules/genPool.json',
+  'data/rules/deckAffect.json',
+  'data/rules/specialCounters.json',
+  'data/rules/oracles.json',
+  'data/rules/poolRules.json',
+  'locales/zh-CN.json',
+  'locales/en-US.json',
+];
+const resourceFiles = new Set([
+  ...RUNTIME_RESOURCES,
+  ...walk(path.join(projectRoot, 'data')).map(rel),
+  ...walk(path.join(projectRoot, 'locales')).map(rel),
+]);
+for (const repoRel of resourceFiles) {
+  assert.ok(existsSync(path.join(projectRoot, repoRel)), `运行期资源缺失: ${repoRel}`);
+  const bundled = bundledPathOf(repoRel);
+  assert.ok(bundled, `${repoRel} 没有进 tauri.conf.json 的 bundle.resources（安装版会缺这份数据）`);
+  assert.equal(
+    bundled,
+    repoRel,
+    `${repoRel} 在包内的路径必须与仓库相对路径一致（实为 ${bundled}）`,
   );
 }
 

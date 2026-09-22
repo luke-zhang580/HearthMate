@@ -525,7 +525,6 @@ impl ArenaLogParser {
     }
 
     /// 喂一行，返回该行产生的事件。`now_ms` 是墙钟（TS 构造函数注入的 `nowMs()`）。
-    #[allow(clippy::too_many_lines)]
     pub fn handle_line(&mut self, raw: &str, catchup: bool, now_ms: i64) -> Vec<ArenaEvent> {
         let mut out = Vec::new();
         self.current_catchup = catchup;

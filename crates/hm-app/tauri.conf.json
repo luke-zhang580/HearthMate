@@ -31,8 +31,7 @@
     "security": {
       "csp": null,
       "assetProtocol": {
-        "enable": true,
-        "scope": ["$APPDATA/HearthMate/skins/**"]
+        "enable": true
       }
     }
   },
@@ -49,11 +48,17 @@
       "../../data/related-cards.json": "data/related-cards.json",
       "../../data/meta-stats.json": "data/meta-stats.json",
       "../../data/firestone-pack.json": "data/firestone-pack.json",
+      "../../data/cards-snapshot-zhCN.json.gz": "data/cards-snapshot-zhCN.json.gz",
+      "../../data/cards-snapshot-enUS.json.gz": "data/cards-snapshot-enUS.json.gz",
       "../../data/rules": "data/rules"
     },
     "windows": {
       "nsis": {
-        "installMode": "both"
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"]
+      },
+      "wix": {
+        "language": "zh-CN"
       }
     }
   },

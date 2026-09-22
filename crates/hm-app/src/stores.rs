@@ -169,7 +169,7 @@ impl StorePaths {
             decks: user_data.join("decks.json"),
             arena: user_data.join("arena.json"),
             quality: user_data.join("quality.json"),
-            skins: user_data.join("skins"),
+            skins: crate::paths::skins_dir(user_data),
             arena_repair_flag: user_data.join(ARENA_REPAIR_FLAG),
             user_data: user_data.to_path_buf(),
         }
@@ -1833,7 +1833,6 @@ impl Stores {
         (rows, season)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn build_arena_run_rows(&self, cloud_enabled: bool) -> Vec<Value> {
         use hm_data::arena::runs as runs_mod;
         use hm_data::arena_pick_score as score_mod;

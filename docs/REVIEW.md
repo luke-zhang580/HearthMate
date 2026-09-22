@@ -234,7 +234,7 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 9. 四个独立面板的几何：拔插显示器后被拉回可见区；拖动 / 缩放后落盘、重启复位。
 10. 建窗即穿透的时序：推迟到 `show()` 之后下发是否仍必要、首帧有无「短暂可点 / 可穿」空窗期。
 11. 悬浮层页面与 WebView2 形态：打包后 `renderer/overlay.html` 能加载；`tauri.localhost` / `ipc.localhost` 与 CSP 匹配；`withGlobalTauri` 注入脚本不被 `script-src` 挡。
-12. 皮肤底图：`convertFileSrc` + `assetProtocol.scope`（`$APPDATA/HearthMate/skins/**`）在真机放行。
+12. 皮肤底图：`convertFileSrc` + asset 协议在真机放行。原静态 scope `$APPDATA/HearthMate/skins/**` 从代码即可判定会拒（`$APPDATA` = identifier 目录），已改为 boot 时 `allow_directory(<userData>/skins)`（改进计划 EN-02），待真机确认放行。
 13. **留牌舞台的纵向落位**：`16vh / 20vh / 100vh` 与四张牌时的 `6vh / 128vh` 是一组没有出处的魔数（竞技场舞台那组 `13vh / 55vh / 80vh` 是对着真机截图调的，这组没有）。内部自洽，但是否真的压在游戏换牌展示牌上只能看真机。**不要凭感觉改数值**。
 14. 三枚新图标与关键牌五类色的目视确认；浅色主题对比度按公式复算过（`#825d22` on `#f6f6f9` ≈ 5.5:1）。
 15. 悬浮层观感：0.7 缩放档下 `.pct` 列「100.0%」的可读性、30 张全灰显时的面板高度、工具条 5 枚按钮与副标题 chip 抢宽度、面板 280 px 下的卡图悬停、锁定穿透态下指针压到奥秘候选行时穿透是否按预期解除。

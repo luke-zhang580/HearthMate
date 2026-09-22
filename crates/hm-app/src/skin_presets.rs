@@ -34,7 +34,7 @@ pub struct UserSkinSelection {
 }
 
 fn root(user_data: &Path) -> PathBuf {
-    user_data.join("skins")
+    crate::paths::skins_dir(user_data)
 }
 
 fn index_path(user_data: &Path) -> PathBuf {

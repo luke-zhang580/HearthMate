@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 default = []
 # 生产网络实现（`hm_data::net::http_client::reqwest_client`）。
@@ -30,8 +33,6 @@ reqwest = { workspace = true, optional = true }
 # std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算走本包自己的
 # civil-from-days，避免把格式化口径也交给第三方。
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# 异步原子写（writeFileAtomicAsync：云缓存可达 16 MB，不在主线程同步写）。
-tokio.workspace = true
 sha2 = "0.10"
 # 重定向白名单与代理地址清洗要正经的 URL 解析（同主机判定不能靠字符串前缀）
 url = "2"

@@ -1,3 +1,18 @@
+# EN-18：全仓统一 LF（Windows runner 默认 core.autocrlf=true，checkout 成 CRLF 后
+# Rust 读 TS 源码的跨语言锁、prettier 与 include_str! 的字节口径都可能漂）。
+# 规则自上而下，后写的覆盖先写的：先定全局默认，再标二进制，最后是金标例外。
+* text=auto eol=lf
+
+# 二进制：不做换行转换、不按文本 diff
+*.gz binary
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.exe binary
+*.dll binary
+
 # 金标文件的换行字节属于跨语言契约：JSON/JSONL 为 LF，input/decks/arena.log
 # 由生成器明确写 CRLF。禁止 Windows checkout 按 core.autocrlf 改写任一方向。
 fixtures/golden/** -text

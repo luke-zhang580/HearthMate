@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub use atomic::{
     cleanup_stale_temp_files, is_not_found_error, read_text_file_with_retry, to_json_bytes,
-    write_file_atomic, write_file_atomic_async, write_json_atomic, write_json_atomic_async,
-    AtomicWriteOptions, StaleTempOptions, STALE_TEMP_MAX_AGE_MS,
+    write_file_atomic, write_json_atomic, AtomicWriteOptions, StaleTempOptions,
+    STALE_TEMP_MAX_AGE_MS,
 };
 pub use safe_json::{
     backup_corrupt, copy_corrupt, copy_exclusive, prune_corrupt_backups, read_json_array_safe,

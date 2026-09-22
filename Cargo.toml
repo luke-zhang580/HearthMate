@@ -50,7 +50,12 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-log = "2"
+
+# 「生产代码 0 unwrap」从约定升级为门禁（EN-19）。测试豁免由 clippy.toml 的
+# `allow-unwrap-in-tests` 给出；`expect("理由")` 不受限——它强制写出不变量。
+# 成员 crate 用 `[lints] workspace = true` 继承。
+[workspace.lints.clippy]
+unwrap_used = "deny"
 
 # 发布档：面向 Windows 分发，体积优先（规格 P0-A）。
 #

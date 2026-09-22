@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 # 库 + 可执行：tauri 的移动端入口约定（run() 在 lib，main.rs 只调用它）。
 # 名字用下划线，`hm-app` 作 crate 名时 rustc 会自动改写，显式写出免得两处不一致。
 [lib]
@@ -35,13 +38,13 @@ reqwest = { workspace = true, optional = true }
 hm-memory = { path = "../hm-memory" }
 # tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
 # protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
-#   （自定义底图经 convertFileSrc 走 asset: 协议读 `$APPDATA/HearthMate/skins/**`）。
+#   （自定义底图经 convertFileSrc 走 asset: 协议读 `<userData>/skins/**`；放行根由 boot 时
+#   `asset_protocol_scope().allow_directory` 动态加，见 paths::skins_dir / EN-02）。
 tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-global-shortcut.workspace = true
-tauri-plugin-log.workspace = true
 tauri-plugin-opener.workspace = true
 serde.workspace = true
 serde_json.workspace = true

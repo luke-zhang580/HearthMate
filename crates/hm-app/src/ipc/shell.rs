@@ -202,7 +202,7 @@ pub async fn skin_pick_image(
     if size > SKIN_IMAGE_MAX_BYTES {
         return Ok(reply::err("tooBig"));
     }
-    let current_dir = ctx.paths().user_data.join("skins").join("current");
+    let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
     if std::fs::create_dir_all(&current_dir).is_err() {
         return Ok(reply::write());
     }
@@ -287,7 +287,10 @@ pub fn skin_remove_image(app: AppHandle, window: Window, ctx: State<'_, AppConte
     if ctx.with(|c| c.settings.set(&patch)).is_err() {
         return reply::write();
     }
-    cleanup_skins_except(&ctx.paths().user_data.join("skins").join("current"), None);
+    cleanup_skins_except(
+        &crate::paths::skins_dir(&ctx.paths().user_data).join("current"),
+        None,
+    );
     crate::app::broadcast(&app);
     reply::ok_flag(true)
 }
@@ -594,23 +597,19 @@ mod tests {
         assert!(!is_skin_import_name(Path::new("/tmp")));
     }
 
+    /// 打开日志 / 备份目录走 Rust 侧的 `tauri-plugin-opener`（不经 JS ACL），因此主窗
+    /// capability 既不需要 opener 权限（EN-08 最小化），也不得残留已弃用的 shell 权限。
     #[test]
-    fn main_capability_uses_opener_instead_of_deprecated_shell() {
+    fn main_capability_has_no_shell_or_opener_permission() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities/main.json");
         let text = std::fs::read_to_string(path).expect("读取主窗 capability");
         let json: serde_json::Value = serde_json::from_str(&text).expect("合法 capability JSON");
         let permissions = json["permissions"].as_array().expect("permissions");
         assert!(
-            permissions
-                .iter()
-                .any(|p| p.as_str() == Some("opener:allow-open-path")),
-            "主窗必须允许 opener 打开日志目录"
-        );
-        assert!(
-            permissions
-                .iter()
-                .all(|p| p.as_str() != Some("shell:allow-open")),
-            "不得残留已弃用 shell open 权限"
+            permissions.iter().all(|p| p
+                .as_str()
+                .is_some_and(|s| !s.starts_with("shell:") && !s.starts_with("opener:"))),
+            "主窗 capability 不应下发 shell / opener 权限（Rust 侧直接调用插件）"
         );
     }
 }

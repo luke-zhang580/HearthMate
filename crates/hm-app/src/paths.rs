@@ -8,7 +8,7 @@
 //! Linux 只是开发宿主，按 XDG 走 `$XDG_CONFIG_HOME/HearthMate`（未设则
 //! `$HOME/.config/HearthMate`）——与 Electron 在 Linux 上的 `~/.config/<name>` 同形。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 产品名。同时是 `%APPDATA%` 下的目录名，改它等于让老用户的数据「消失」。
 pub const PRODUCT_NAME: &str = "HearthMate";
@@ -64,9 +64,35 @@ pub fn logs_dir() -> Option<PathBuf> {
     user_data_dir().map(|d| d.join("logs"))
 }
 
+/// 皮肤目录：`<userData>/skins`（当前底图在 `current/`，预设各占一个子目录）。
+///
+/// 这是渲染层经 `asset:` 协议读自定义底图的**唯一**放行根（EN-02）：`tauri.conf.json` 里不写
+/// 静态 scope——Tauri v2 的 `$APPDATA` 解析成 `%APPDATA%\<identifier>`（`com.hearthmate.app`），
+/// 与 [`user_data_dir`] 的 `%APPDATA%\HearthMate` 不是一处，静态写法会把底图全部拒掉。
+#[must_use]
+pub fn skins_dir(user_data: &Path) -> PathBuf {
+    user_data.join("skins")
+}
+
+/// boot 时交给 `asset_protocol_scope().allow_directory(_, true)` 的目录（EN-02）。
+///
+/// Tauri 判定时会先把请求路径 canonicalize 再匹配，而 userData 可能经过符号链接 / 8.3 短名，
+/// 所以原样路径与 canonicalize 后的路径（目录已存在时）都放行；两者相同则只留一条。
+#[must_use]
+pub fn asset_scope_dirs(user_data: &Path) -> Vec<PathBuf> {
+    let raw = skins_dir(user_data);
+    let mut dirs = vec![raw.clone()];
+    if let Ok(canonical) = raw.canonicalize() {
+        if canonical != raw {
+            dirs.push(canonical);
+        }
+    }
+    dirs
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{user_data_dir_from, EnvVars, PRODUCT_NAME};
+    use super::{asset_scope_dirs, skins_dir, user_data_dir_from, EnvVars, PRODUCT_NAME};
 
     fn env(appdata: &str, xdg: &str, home: &str) -> EnvVars {
         EnvVars {
@@ -108,6 +134,65 @@ mod tests {
         // XDG_CONFIG_HOME 为空串按「未设置」处理（POSIX 口径），否则会落到 "/HearthMate"
         let dir = user_data_dir_from(&env("", "", "/home/me")).expect("路径");
         assert!(dir.starts_with("/home/me"));
+    }
+
+    /// EN-02：asset 协议放行的是 `user_data_dir()/skins`，不是 Tauri 的 `$APPDATA`（= identifier 目录）。
+    #[test]
+    fn asset_scope_covers_user_data_skins() {
+        let env = if cfg!(windows) {
+            env(r"C:\Users\me\AppData\Roaming", "", "")
+        } else {
+            env("", "/home/me/.cfg", "/home/me")
+        };
+        let user_data = user_data_dir_from(&env).expect("路径");
+        let skins = skins_dir(&user_data);
+        assert_eq!(skins, user_data.join("skins"));
+        assert!(skins.starts_with(&user_data));
+        assert!(
+            !skins.to_string_lossy().contains("com.hearthmate.app"),
+            "不能落到 Tauri identifier 目录"
+        );
+        // 目录不存在时只有原样路径一条
+        assert_eq!(asset_scope_dirs(&user_data), vec![skins]);
+    }
+
+    /// 目录存在时原样路径排第一，canonicalize 结果与之不同才追加。
+    #[test]
+    fn asset_scope_dirs_adds_canonical_form_when_different() {
+        let tmp = tempfile::tempdir().expect("临时目录");
+        let user_data = tmp.path().join("a").join("..").join("HearthMate");
+        std::fs::create_dir_all(skins_dir(&user_data)).expect("建目录");
+        let dirs = asset_scope_dirs(&user_data);
+        assert_eq!(dirs[0], skins_dir(&user_data));
+        let canonical = skins_dir(&user_data).canonicalize().expect("canonicalize");
+        assert!(dirs.contains(&canonical));
+        assert_eq!(dirs.len(), 2);
+        // 已是规范路径时不重复
+        let clean = tmp
+            .path()
+            .canonicalize()
+            .expect("canonicalize")
+            .join("HearthMate");
+        std::fs::create_dir_all(skins_dir(&clean)).expect("建目录");
+        assert_eq!(asset_scope_dirs(&clean), vec![skins_dir(&clean)]);
+    }
+
+    /// EN-02：`tauri.conf.json` 不得再写静态 assetProtocol scope（`$APPDATA` 解析错位）。
+    #[test]
+    fn tauri_conf_has_no_static_asset_scope() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let asset = &conf["app"]["security"]["assetProtocol"];
+        assert_eq!(asset["enable"], serde_json::Value::Bool(true));
+        let scope_empty = match &asset["scope"] {
+            serde_json::Value::Null => true,
+            serde_json::Value::Array(a) => a.is_empty(),
+            _ => false,
+        };
+        assert!(
+            scope_empty,
+            "静态 scope 应删除，改由 boot 时 allow_directory 放行"
+        );
     }
 
     #[test]

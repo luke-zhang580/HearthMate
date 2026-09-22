@@ -1,35 +1,30 @@
 # Rust 工作区门禁（docs/rust/00-架构与阶段.md §5.2）。
 #
-# 与既有 ci.yml 分开：TS 侧的六项门禁仍由 ci.yml 跑，这里只管 crates/**。
+# 与既有 ci.yml 分开：TS 侧的六项门禁仍由 ci.yml 跑，这里跑 crates/** 的门禁与出包（触发面见 on:）。
 # 成本控制与 ci.yml 同口径：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
 # windows 作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
 # 且这是本项目唯一的分发目标，值这个钱。
 name: Rust
 
 on:
+  # EN-03：原来的 paths 白名单漏掉金标、data/rules、卡库快照、locales、src/**（Rust 测试读 TS 源码做
+  # 跨语言自锁）与前端构建链，跨语言锁在 CI 形同虚设、纯前端改动也不重出安装包。改成反向排除：
+  # 只有纯文档 / 归档 / 另两份工作流的改动不触发，其余一律跑。
   push:
     branches: ['**']
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'rustfmt.toml'
-      - 'clippy.toml'
-      - '.cargo/**'
-      - 'scripts/cross-build-windows.mjs'
-      - '.github/workflows/rust.yml'
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'archive/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-verify.yml'
   pull_request:
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'rustfmt.toml'
-      - 'clippy.toml'
-      - '.cargo/**'
-      - 'scripts/cross-build-windows.mjs'
-      - '.github/workflows/rust.yml'
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'archive/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-verify.yml'
 
 permissions:
   contents: read
@@ -64,8 +59,14 @@ jobs:
       # 少了第二步 hm-app 直接编不过。
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
-      - uses: dtolnay/rust-toolchain@stable
+      # EN-10：工具链版本只在 rust-toolchain.toml 写一处，这里读出来交给安装动作
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -78,13 +79,24 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev libssl-dev patchelf
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --workspace --all-features
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
       # 契约守卫会把 ts-rs 导出物写进 src/shared/generated/（未入版本库）。
-      # 它不该让工作区变脏——脏了说明有东西写到了别处。
+      # 它不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
+      # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
       - name: Working tree must stay clean
-        run: git diff --exit-code
+        shell: bash
+        run: |
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            echo "::error::测试 / 构建让工作区变脏（含未跟踪文件）："
+            echo "$dirty"
+            exit 1
+          fi
 
+  # 编译两遍是有意的（EN-14 评估后保留）：`cargo test` 是 debug 档，`cargo tauri build` 是
+  # release 档（opt-level z + LTO + custom-protocol 特性），两者产物不能复用；把测试挪到 release
+  # 档会让每个测试二进制都跑一遍 LTO，更慢。能省的只有 tauri-cli 本身（已缓存）。
   windows:
     name: test + tauri build (windows)
     runs-on: windows-latest
@@ -97,7 +109,13 @@ jobs:
           cache: npm
       - name: Install node deps
         run: npm ci --ignore-scripts
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
@@ -106,14 +124,24 @@ jobs:
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
-      - run: cargo test --workspace --all-features
+      - run: cargo test --locked --workspace --all-features
+      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。版本与 Cargo.lock 里的
+      # tauri 2.11.5 对齐；升级 tauri 时一并改这里。rust-cache 默认缓存 ~/.cargo/bin，
+      # 命中后这一步直接跳过编译。
       - name: Install tauri-cli
-        run: cargo install tauri-cli --version "^2" --locked
-      # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build && npm run stage:tauri`
+        shell: bash
+        run: |
+          if cargo tauri --version 2>/dev/null | grep -qx 'tauri-cli 2.11.5'; then
+            echo "tauri-cli 2.11.5 已在缓存里"
+          else
+            cargo install tauri-cli --version 2.11.5 --locked
+          fi
+      # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build && npm run stage:tauri`；
+      # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
-        run: cargo tauri build --config crates/hm-app/tauri.conf.json
+        run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）
       - name: Upload installers
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hearthmate-windows-installers

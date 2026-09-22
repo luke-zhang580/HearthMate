@@ -31,6 +31,13 @@ pub const UPDATE_CHECK_TIMEOUT_MS: u64 = 12_000;
 pub const UPDATE_CHECK_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// 运行期覆盖更新检查源的环境变量名（开发 / 自建发布仓库时用）。
 pub const UPDATE_REPO_ENV: &str = "HEARTHMATE_UPDATE_REPO";
+/// 编译期内嵌的仓库根 `package.json`（EN-04）。
+///
+/// 此前 boot 在**运行期**按 `CARGO_MANIFEST_DIR` 读编译机上的绝对路径，发布件里恒读不到，
+/// D3 的「package.json 分支」形同虚设。改成 `include_str!` 后 cargo 会跟踪该文件，
+/// 改 `hearthmate.updateRepo` 即触发重编；优先级仍是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空。
+pub const BUNDLED_PACKAGE_JSON: &str = include_str!("../../../package.json");
+
 /// 请求头（TS `githubReleasesFetchHeaders`）。
 pub const GITHUB_HEADERS: [(&str, &str); 2] = [
     ("Accept", "application/vnd.github+json"),
@@ -348,7 +355,7 @@ mod tests {
         github_release_tag_name, github_releases_latest_url, is_newer_version, newer_release_tag,
         read_package_update_repo, release_should_notify, resolve_update_repo, run_update_check,
         update_check_allowed, update_check_error_message, update_source_configured, JsonFetcher,
-        UnavailableFetcher, UpdateCheckResult,
+        UnavailableFetcher, UpdateCheckResult, BUNDLED_PACKAGE_JSON,
     };
     use serde_json::{json, Value};
 
@@ -407,6 +414,33 @@ mod tests {
         assert!(!update_check_allowed(None, true));
         assert!(!update_check_allowed(Some("https://x"), false));
         assert!(update_check_allowed(Some("https://x"), true));
+    }
+
+    /// EN-04：内嵌的就是仓库根 package.json，且解析口径与运行期读文件一致。
+    #[test]
+    fn bundled_package_json_is_repo_root_manifest() {
+        let v: serde_json::Value =
+            serde_json::from_str(BUNDLED_PACKAGE_JSON).expect("package.json");
+        assert_eq!(v["name"], "hearthmate");
+        assert!(
+            v["hearthmate"].get("updateRepo").is_some(),
+            "hearthmate.updateRepo 字段须保留（D3）"
+        );
+        let expected = read_package_update_repo(BUNDLED_PACKAGE_JSON);
+        let resolved = resolve_update_repo(|_| None, || Some(BUNDLED_PACKAGE_JSON.to_string()));
+        if update_source_configured(&expected) {
+            assert_eq!(resolved, expected);
+        } else {
+            assert_eq!(resolved, "");
+        }
+        // 环境变量仍优先于内嵌值
+        assert_eq!(
+            resolve_update_repo(
+                |_| Some("env/repo".to_string()),
+                || Some(BUNDLED_PACKAGE_JSON.to_string())
+            ),
+            "env/repo"
+        );
     }
 
     #[test]

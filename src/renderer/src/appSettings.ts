@@ -20,7 +20,13 @@ import { confirmByKey, confirmModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
-import { applySkinFromSettings, clearSkin, onSkinImageFailed, prefersLightScheme } from './skin.js';
+import {
+  applySkinFromSettings,
+  clearSkin,
+  onSkinImageFailed,
+  prefersLightScheme,
+  skinImageCss,
+} from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
   classColor,
@@ -1461,7 +1467,7 @@ function syncAppearanceUi(s: AppSettings): void {
     const src = s.skinBgImage.replace(/["\\\n\r]/g, '');
     // 尺寸与描边在 main.css 的 .skin-bg-thumb；这里只喂「哪张图」这一个动态量
     thumb.classList.toggle('has-image', !!src);
-    thumb.style.backgroundImage = src ? `url("${src}")` : '';
+    thumb.style.backgroundImage = skinImageCss(src);
   }
   const remove = byId<HTMLButtonElement>('btn-skin-bg-remove');
   if (remove && s.skinBgMode === 'image') remove.disabled = !s.skinBgImage;

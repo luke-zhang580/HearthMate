@@ -117,6 +117,16 @@ interface SkinApplyResult {
 }
 
 /**
+ * 单张底图地址 → 可直接写进 `background-image` 的值（设置页缩略图用）。
+ *
+ * 与 `--hm-panel-image` 同一条宿主改写：Tauri 下 `file://` 换成资产协议地址（EN-17 删掉
+ * CSP 的 `file:` 之后，直接写 `url("file://…")` 必然被拦）；`data:` / `asset:` 原样。
+ */
+export function skinImageCss(src: string): string {
+  return src ? hostBgImageCss(`url("${src}")`) : '';
+}
+
+/**
  * 简单层 + 高级层 → 生效皮肤。
  * 顺序即 §7.8 的三层回退：预设打底 → 简单层 → 高级层（`validateSkin.ok` 才采纳）。
  */
