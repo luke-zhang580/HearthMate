@@ -43,6 +43,8 @@ jobs:
       - run: npm run lint
       - run: npm run lint:baseline
       - run: npm run format:check
+      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）——ROADMAP 写成门禁但此前 CI 从不跑
+      - run: npm run i18n:audit
       # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
       - run: npm run typecheck:dts
       # --coverage 只产出 lcov，不设阈值、不参与判绿：渲染层现状是零执行测试（docs/12 §5 Q3），
