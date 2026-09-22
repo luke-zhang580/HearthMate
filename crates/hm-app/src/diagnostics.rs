@@ -1,6 +1,8 @@
 //! 诊断包导出（`logFile.ts` 的第二半 + `mainIpcHandlers` 的 `export-diagnostics`，M1）。
 //!
-//! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明。整包先写同目录临时文件夹，
+//! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明 + 状态快照
+//! （`state.redacted.json`：HsVM 与 memReader，EN-05；验收计划 §2.2 E 看 `hoverCardId`、
+//! §5 Q6 看 `hs.memReader.arenaDeckFrameStats`）。整包先写同目录临时文件夹，
 //! 完成后用 rename 原子发布，调用方不会看到半包。
 //! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
 //! [`crate::logging::redact_log_text`]；设置先走 [`crate::settings::redact_settings`]，
@@ -84,6 +86,176 @@ pub fn diagnostics_environment_text(env: &DiagnosticsEnvironment) -> String {
     lines.join("\n")
 }
 
+/* ─────────────────────── state.redacted.json（EN-05） ─────────────────────── */
+
+/// 诊断快照的文件名。
+pub const STATE_SNAPSHOT_FILE: &str = "state.redacted.json";
+/// BattleTag 的占位符。
+pub const BATTLE_TAG_PLACEHOLDER: &str = "<BattleTag>";
+/// 玩家名类字段的占位符。
+pub const NAME_PLACEHOLDER: &str = "<redacted>";
+
+/// 值整体换成 [`NAME_PLACEHOLDER`] 的键：玩家名 / 对手名 / 战网名 / 官方榜 MMR。
+/// 与主播模式出口脱敏（`integrations::streamer::mask_opponent_names`）剥掉的是同一批东西，
+/// 只是诊断包**不看开关**——包是要发给别人的，一律按主播模式开启的口径处理。
+const NAME_KEYS: &[&str] = &[
+    "playerName",
+    "oppName",
+    "opponentName",
+    "myName",
+    "localPlayerName",
+    "battleTag",
+    "oppMmr",
+];
+
+/// 值整体换成 `***` 的键：凡是名字里带这些片段的（大小写不敏感）。
+const SECRET_KEY_PARTS: &[&str] = &["password", "token", "oauth", "secret", "apikey"];
+
+fn is_secret_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    SECRET_KEY_PARTS.iter().any(|p| lower.contains(p))
+}
+
+/// BattleTag 名字部分允许的字符（战网规则：字母数字，含非 ASCII）。
+fn is_tag_name_char(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+/// 文本里的 `名字#1234`（3–8 位数字）换成 [`BATTLE_TAG_PLACEHOLDER`]。
+/// `#` 前没有名字（`#123456` 色值、`#1` 序号）不动。
+#[must_use]
+pub fn mask_battle_tags(text: &str) -> String {
+    if !text.contains('#') {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut emitted = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '#' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            let digits = j - i - 1;
+            let boundary = j == chars.len() || !chars[j].is_alphanumeric();
+            let mut k = i;
+            while k > emitted && is_tag_name_char(chars[k - 1]) {
+                k -= 1;
+            }
+            if (3..=8).contains(&digits) && boundary && k < i {
+                out.extend(&chars[emitted..k]);
+                out.push_str(BATTLE_TAG_PLACEHOLDER);
+                emitted = j;
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.extend(&chars[emitted..]);
+    out
+}
+
+/// 单个字符串的脱敏：密钥三形态 + 主目录前缀（[`crate::logging::redact_log_text`]）
+/// → BattleTag → 已知玩家名（本机玩家名不一定带 `#`，逐个按原文替换）。
+fn redact_state_string(s: &str, known_names: &[String]) -> String {
+    let mut out = mask_battle_tags(&crate::logging::redact_log_text(s));
+    for name in known_names.iter().filter(|n| n.chars().count() >= 2) {
+        if out.contains(name.as_str()) {
+            out = out.replace(name.as_str(), NAME_PLACEHOLDER);
+        }
+    }
+    out
+}
+
+/// 诊断快照整棵树脱敏（EN-05）：键名命中玩家名 / 密钥的整值替换，其余字符串逐个过
+/// [`redact_state_string`]。在 `Value` 层做而不是序列化后做，Windows 路径的反斜杠
+/// 不会先被 JSON 转义成 `\\` 再去匹配。
+#[must_use]
+pub fn redact_state_value(value: Value, known_names: &[String]) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| {
+                    let v = if v.is_null() {
+                        v
+                    } else if NAME_KEYS.iter().any(|n| n.eq_ignore_ascii_case(&k)) {
+                        Value::from(NAME_PLACEHOLDER)
+                    } else if is_secret_key(&k) {
+                        Value::from("***")
+                    } else {
+                        redact_state_value(v, known_names)
+                    };
+                    (k, v)
+                })
+                .collect(),
+        ),
+        Value::Array(list) => Value::Array(
+            list.into_iter()
+                .map(|v| redact_state_value(v, known_names))
+                .collect(),
+        ),
+        Value::String(s) => Value::String(redact_state_string(&s, known_names)),
+        other => other,
+    }
+}
+
+/// 快照的原始内容（脱敏前）。
+#[derive(Debug, Clone, Default)]
+pub struct DiagnosticsState {
+    pub created_at: String,
+    pub app_version: String,
+    /// 导出时主播模式开关（只作记录；脱敏不看它）
+    pub streamer_mode: bool,
+    /// `HsVM` 全量（含 `memReader`：`arenaDeckFrameStats`、`hoverCardId` 等）
+    pub hs: Value,
+    /// `renderer-log` 通道计数（EN-07）
+    pub renderer_log: Value,
+    /// 最近一次发布的 `arenaDeckFrameStats`（不随 `memReader` 断开而消失；Q6 取证用）
+    pub arena_deck_frame_stats: Value,
+    /// 需要按原文替换的玩家名（本机 BattleTag 等）
+    pub known_names: Vec<String>,
+}
+
+/// 组装并脱敏 `state.redacted.json` 的内容。
+#[must_use]
+pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
+    let raw = serde_json::json!({
+        "createdAt": state.created_at,
+        "appVersion": state.app_version,
+        "streamerMode": state.streamer_mode,
+        "hs": state.hs,
+        "rendererLog": state.renderer_log,
+        "arenaDeckFrameStats": state.arena_deck_frame_stats,
+    });
+    redact_state_value(raw, &state.known_names)
+}
+
+/// 采一份诊断快照（数据面锁外采，`HsVM` 在 `Ctx` 锁内组装，与 `get-state` 同口径）。
+fn collect_state(ctx: &AppContext, iso: &str) -> Value {
+    let data = crate::app::DataPlane::collect(ctx);
+    let state = ctx.with(|c| {
+        let mut known_names: Vec<String> = c.tracker.local_player_name().into_iter().collect();
+        if let Some(opp) = c.tracker.state_snapshot().opp.name {
+            known_names.push(opp);
+        }
+        DiagnosticsState {
+            created_at: iso.to_string(),
+            app_version: ctx.app_version().to_string(),
+            streamer_mode: c.settings.flag("streamerMode"),
+            hs: crate::app::build_hs_vm(c, &data),
+            renderer_log: crate::ipc::renderer_log::renderer_log_stats(),
+            arena_deck_frame_stats: crate::memory::published_arena_deck_frame_stats()
+                .and_then(|s| serde_json::to_value(s).ok())
+                .unwrap_or(Value::Null),
+            known_names,
+        }
+    });
+    diagnostics_state_json(&state)
+}
+
 /// 导出到 `dest/<诊断目录名>/`（TS `export-diagnostics` 的主体）。
 ///
 /// 返回 IPC 形状：成功 `{ ok:true, path, files }`，失败 `{ ok:false, error:'write' }`。
@@ -111,8 +283,9 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
     let redacted = ctx.with(|c| c.settings.redacted());
     let env = collect_environment(app, &iso);
     let environment = diagnostics_environment_text(&env);
+    let state = collect_state(&ctx, &iso);
     match publish_diagnostics_dir(dest, &final_name, |temp| {
-        write_diagnostics_payload(temp, &logs, &redacted, &environment)
+        write_diagnostics_payload(temp, &logs, &redacted, &environment, &state)
     }) {
         Ok((out_dir, files)) => serde_json::json!({
             "ok": true,
@@ -155,6 +328,7 @@ fn write_diagnostics_payload(
     logs: &[(PathBuf, String)],
     redacted_settings: &Value,
     environment: &str,
+    state: &Value,
 ) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
     for (source, name) in logs {
@@ -179,6 +353,16 @@ fn write_diagnostics_payload(
         crate::logging::redact_log_text(environment),
     )?;
     files.push("environment.txt".to_string());
+
+    // EN-05：HsVM + memReader 快照。`state` 已在 Value 层脱敏（diagnostics_state_json），
+    // 这里只是序列化；可选文件，失败不阻断整包
+    if !state.is_null() {
+        if let Ok(text) = serde_json::to_string_pretty(state) {
+            if std::fs::write(out_dir.join(STATE_SNAPSHOT_FILE), text).is_ok() {
+                files.push(STATE_SNAPSHOT_FILE.to_string());
+            }
+        }
+    }
     Ok(files)
 }
 
@@ -222,8 +406,10 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
 #[cfg(test)]
 mod tests {
     use super::{
-        diagnostics_dir_name, diagnostics_environment_text, publish_diagnostics_dir,
-        write_diagnostics_payload, DiagnosticsEnvironment,
+        diagnostics_dir_name, diagnostics_environment_text, diagnostics_state_json,
+        mask_battle_tags, publish_diagnostics_dir, redact_state_value, write_diagnostics_payload,
+        DiagnosticsEnvironment, DiagnosticsState, BATTLE_TAG_PLACEHOLDER, NAME_PLACEHOLDER,
+        STATE_SNAPSHOT_FILE,
     };
 
     #[test]
@@ -290,6 +476,7 @@ mod tests {
             &[(source, "hearthmate.log".to_string())],
             &settings,
             "environment",
+            &serde_json::Value::Null,
         )
         .expect("写诊断包");
         assert!(files.contains(&"settings.redacted.json".to_string()));
@@ -315,8 +502,14 @@ mod tests {
             ..DiagnosticsEnvironment::default()
         };
         let settings = serde_json::json!({ "skinImage": r"C:\Users\alice\Pictures\bg.png" });
-        write_diagnostics_payload(&out, &[], &settings, &diagnostics_environment_text(&env))
-            .expect("写诊断包");
+        write_diagnostics_payload(
+            &out,
+            &[],
+            &settings,
+            &diagnostics_environment_text(&env),
+            &serde_json::Value::Null,
+        )
+        .expect("写诊断包");
         let text = std::fs::read_to_string(out.join("environment.txt")).expect("读环境");
         assert!(!text.contains("alice"), "{text}");
         assert!(text.contains(r"userData       <HOME>\AppData\Roaming\HearthMate"));
@@ -326,6 +519,122 @@ mod tests {
             std::fs::read_to_string(out.join("settings.redacted.json")).expect("读脱敏设置");
         assert!(!settings.contains("alice"), "{settings}");
         assert!(settings.contains("<HOME>"));
+    }
+
+    /// EN-05：诊断包带 state.redacted.json——HsVM 与 memReader（含 `arenaDeckFrameStats`、
+    /// `hoverCardId`）原样在，BattleTag / 玩家名 / 密钥 / 主目录路径都不在。
+    #[test]
+    fn payload_writes_redacted_state_snapshot() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).expect("建输出目录");
+        let hs = serde_json::json!({
+            "hsPath": r"C:\Users\alice\Games\Hearthstone",
+            "logsDir": r"C:\Users\alice\AppData\Local\Blizzard\Hearthstone\Logs",
+            "memReader": {
+                "attached": true,
+                "hoverCardId": "CORE_CS2_029",
+                "offsetsSource": r"file:C:\Users\alice\offsets.json",
+                "error": "read failed for Alice#1234 at /home/alice/x",
+                "arenaDeckFrameStats": { "run:nonEmpty:DRAFT": { "frames": 3 } },
+            },
+            "storeIssues": [{
+                "store": "matches",
+                "detail": "Bob#99887 corrupt; LocalHero last seen",
+                "backup": r"C:\Users\alice\AppData\Roaming\HearthMate\matches.corrupt-1.json",
+            }],
+            "playerName": "MyName#5555",
+            "obsPassword": "hunter2",
+            "note": "url?token=deadbeef color #123456",
+        });
+        let state = DiagnosticsState {
+            created_at: "T".to_string(),
+            app_version: "0.9.0".to_string(),
+            streamer_mode: false,
+            hs,
+            renderer_log: serde_json::json!({ "accepted": 1, "dropped": 2 }),
+            arena_deck_frame_stats: serde_json::json!({ "run:nonEmpty:DRAFT": { "frames": 3 } }),
+            known_names: vec!["LocalHero".to_string()],
+        };
+        let files = write_diagnostics_payload(
+            &out,
+            &[],
+            &serde_json::json!({}),
+            "env",
+            &diagnostics_state_json(&state),
+        )
+        .expect("写诊断包");
+        assert!(
+            files.contains(&STATE_SNAPSHOT_FILE.to_string()),
+            "{files:?}"
+        );
+        let text = std::fs::read_to_string(out.join(STATE_SNAPSHOT_FILE)).expect("读快照");
+        for leaked in [
+            "alice",
+            "Alice#1234",
+            "Bob#99887",
+            "MyName",
+            "hunter2",
+            "deadbeef",
+            "LocalHero",
+        ] {
+            assert!(!text.contains(leaked), "{leaked} 泄露：{text}");
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).expect("合法 JSON");
+        let mem = &v["hs"]["memReader"];
+        assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
+        assert_eq!(
+            mem["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"],
+            3
+        );
+        assert_eq!(v["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"], 3);
+        assert_eq!(v["rendererLog"]["dropped"], 2);
+        assert_eq!(v["streamerMode"], false);
+        assert_eq!(v["hs"]["playerName"], NAME_PLACEHOLDER);
+        assert_eq!(v["hs"]["obsPassword"], "***");
+        assert_eq!(
+            v["hs"]["logsDir"],
+            r"<HOME>\AppData\Local\Blizzard\Hearthstone\Logs"
+        );
+        assert_eq!(
+            mem["error"],
+            format!("read failed for {BATTLE_TAG_PLACEHOLDER} at <HOME>/x")
+        );
+        assert_eq!(v["hs"]["note"], "url?token=*** color #123456");
+    }
+
+    #[test]
+    fn battle_tags_are_masked_but_hex_colors_and_ordinals_are_not() {
+        assert_eq!(mask_battle_tags("vs Alice#1234."), "vs <BattleTag>.");
+        assert_eq!(
+            mask_battle_tags("对手 张三#51234 胜"),
+            "对手 <BattleTag> 胜"
+        );
+        assert_eq!(
+            mask_battle_tags("#123456 #1 x#12 y#123456789"),
+            "#123456 #1 x#12 y#123456789"
+        );
+        assert_eq!(mask_battle_tags("a#1234b"), "a#1234b");
+        assert_eq!(mask_battle_tags("A#1234,B#5678"), "<BattleTag>,<BattleTag>");
+    }
+
+    /// 玩家名类键整值替换（大小写不敏感），null 保持 null；数组里逐项处理。
+    #[test]
+    fn state_value_redacts_name_keys_and_walks_arrays() {
+        let v = redact_state_value(
+            serde_json::json!({
+                "OppName": "X",
+                "bgHeroes": [{ "playerName": "Y" }, { "playerName": null }],
+                "twitchOauth": "oauth:abc",
+                "count": 3,
+            }),
+            &[],
+        );
+        assert_eq!(v["OppName"], NAME_PLACEHOLDER);
+        assert_eq!(v["bgHeroes"][0]["playerName"], NAME_PLACEHOLDER);
+        assert!(v["bgHeroes"][1]["playerName"].is_null());
+        assert_eq!(v["twitchOauth"], "***");
+        assert_eq!(v["count"], 3);
     }
 
     #[test]

@@ -918,7 +918,7 @@ impl DataPlane {
 }
 
 /// `AppState.hs`（状态页的数据源）。
-fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
+pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
     let mut hs = Map::new();
     let put = |m: &mut Map<String, Value>, k: &str, v: Option<Value>| {
         if let Some(v) = v {
@@ -1646,6 +1646,52 @@ mod tests {
             .expect("应查到对手 MMR");
         assert_eq!(mmr.len(), 1, "我自己那一格不查榜");
         assert_eq!(mmr[0].rating, 12_345);
+    }
+
+    /// EN-05：诊断快照走真 `build_hs_vm`——引擎里的 memReader（`hoverCardId`、
+    /// `arenaDeckFrameStats`）进 `state.redacted.json`，路径里的主目录换成 `<HOME>`。
+    #[test]
+    fn diagnostics_state_carries_mem_reader_from_engine() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        c.hs_install_dir = r"C:\Users\alice\Games\Hearthstone".to_string();
+        let db = hm_data::cards::CardsDb::new(
+            dir.path().join("cards"),
+            hm_data::cards::db::CardsDbOptions::default(),
+        );
+        let rules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+        let mut engine = crate::engine::Engine::new(std::sync::Arc::new(db), "zhCN", &rules);
+        let mut stats = indexmap::IndexMap::new();
+        stats.insert(
+            "run:nonEmpty:DRAFT".to_string(),
+            hm_core::types::ArenaDeckFrameStat {
+                frames: 7,
+                first_ts: 1,
+                last_ts: 2,
+            },
+        );
+        engine.set_mem_reader(
+            Some(hm_core::types::MemReaderVM {
+                attached: true,
+                hover_card_id: Some("CORE_CS2_029".to_string()),
+                arena_deck_frame_stats: Some(stats),
+                ..Default::default()
+            }),
+            None,
+        );
+        c.tracker = Box::new(engine);
+        let hs = build_hs_vm(&c, &DataPlane::default());
+        let state =
+            crate::diagnostics::diagnostics_state_json(&crate::diagnostics::DiagnosticsState {
+                hs,
+                ..Default::default()
+            });
+        let mem = &state["hs"]["memReader"];
+        assert_eq!(mem["attached"], true);
+        assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
+        // 进程内别的用例可能已发布过一份计数（会整份覆盖引擎里的），这里只断言字段在
+        assert!(mem["arenaDeckFrameStats"].is_object(), "{mem}");
+        assert_eq!(state["hs"]["hsPath"], r"<HOME>\Games\Hearthstone");
     }
 
     /// 出口脱敏此前定义了但没接线：主播模式下对手名 / 战网名 / MMR 照样进广播帧。
