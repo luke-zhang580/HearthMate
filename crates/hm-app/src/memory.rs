@@ -45,7 +45,11 @@ use crate::policy;
 
 /// 起跟窗采样线程。`memoryReaderEnabled` 关掉时线程照常在，只是每拍什么都不做
 /// ——这样用户在设置页来回扳开关不会反复起线程。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后退避并换一个
+/// 全新的 [`hm_memory::WindowTracker`]。
 pub fn spawn_window_tracker(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut tracker = hm_memory::WindowTracker::new();
@@ -56,74 +60,86 @@ pub fn spawn_window_tracker(app: &AppHandle) {
             let Some(ctx) = handle.try_state::<AppContext>() else {
                 continue;
             };
-            let (quitting, enabled) =
-                ctx.with(|c| (c.is_quitting, c.settings.flag("memoryReaderEnabled")));
-            if quitting {
+            if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            if !enabled {
-                // 关掉时把上一帧清掉：否则悬浮层会一直贴在一个不再更新的矩形上
-                let had = ctx.with(|c| {
-                    let had = c.hs_window.is_some();
-                    c.hs_window = None;
-                    c.hs_window_vm = None;
-                    c.hs_window_key = "\u{0}".to_string();
-                    had
-                });
-                if had {
-                    tracker.reset();
-                    crate::overlay::update_overlay_visibility(&handle);
-                }
-                continue;
-            }
-            // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
-            // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
-            let Some(pid) = ctx.with(|c| c.hs_pid) else {
-                // 炉石没在跑：与上面同理，清掉上一帧
-                let had = ctx.with(|c| {
-                    let had = c.hs_window.is_some();
-                    c.hs_window = None;
-                    c.hs_window_vm = None;
-                    had
-                });
-                if had {
-                    tracker.reset();
-                    crate::overlay::update_overlay_visibility(&handle);
-                }
-                continue;
-            };
             let now = crate::logging::now_ms();
-            let ts = u64::try_from(now).unwrap_or(0);
-            let Some(frame) = tracker.poll(pid, ts) else {
-                // 没变化仍代表本拍成功确认了窗口；刷新新鲜度但不广播/重设几何。
-                // 否则稳定窗口 15 秒后会被 overlay_target_bounds 误判为陈旧，
-                // 从炉石客户区退回扣掉任务栏的 workArea。
-                ctx.with(|c| refresh_hs_window_timestamp(&mut c.hs_window_vm, now));
-                continue;
-            };
-            // 窗口帧自带 GetDpiForWindow 结果；跨显示器时必须按炉石窗口自己的 DPI
-            // 投影状态，不能沿用 overlay 尚未移动前所在显示器的 scale factor。
-            let scale = hs_window_scale_factor(&frame, overlay_scale_factor(&handle));
-            ctx.with(|c| {
-                let key = policy::hs_window_fingerprint(Some(&frame));
-                if key != c.hs_window_key {
-                    c.hs_window_key = key;
-                    c.hs_window_vm = policy::hs_window_to_vm(
-                        Some(&frame),
-                        |r| hm_core::types::DipRect {
-                            x: r.x / scale,
-                            y: r.y / scale,
-                            width: r.width / scale,
-                            height: r.height / scale,
-                        },
-                        now,
-                    );
-                }
-                c.hs_window = Some(frame);
+            let tick = ctx.supervisor().tick(LoopId::WindowTracker, now, || {
+                window_tracker_tick(&handle, &mut tracker, now);
             });
-            crate::overlay::update_overlay_visibility(&handle);
+            if let Tick::Panicked { backoff_ms } = tick {
+                tracker = hm_memory::WindowTracker::new();
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+            }
         }
     });
+}
+
+/// 跟窗采样的一拍。
+fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracker, now: i64) {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return;
+    };
+    if !ctx.with(|c| c.settings.flag("memoryReaderEnabled")) {
+        // 关掉时把上一帧清掉：否则悬浮层会一直贴在一个不再更新的矩形上
+        let had = ctx.with(|c| {
+            let had = c.hs_window.is_some();
+            c.hs_window = None;
+            c.hs_window_vm = None;
+            c.hs_window_key = "\u{0}".to_string();
+            had
+        });
+        if had {
+            tracker.reset();
+            crate::overlay::update_overlay_visibility(handle);
+        }
+        return;
+    }
+    // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
+    // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
+    let Some(pid) = ctx.with(|c| c.hs_pid) else {
+        // 炉石没在跑：与上面同理，清掉上一帧
+        let had = ctx.with(|c| {
+            let had = c.hs_window.is_some();
+            c.hs_window = None;
+            c.hs_window_vm = None;
+            had
+        });
+        if had {
+            tracker.reset();
+            crate::overlay::update_overlay_visibility(handle);
+        }
+        return;
+    };
+    let ts = u64::try_from(now).unwrap_or(0);
+    let Some(frame) = tracker.poll(pid, ts) else {
+        // 没变化仍代表本拍成功确认了窗口；刷新新鲜度但不广播/重设几何。
+        // 否则稳定窗口 15 秒后会被 overlay_target_bounds 误判为陈旧，
+        // 从炉石客户区退回扣掉任务栏的 workArea。
+        ctx.with(|c| refresh_hs_window_timestamp(&mut c.hs_window_vm, now));
+        return;
+    };
+    // 窗口帧自带 GetDpiForWindow 结果；跨显示器时必须按炉石窗口自己的 DPI
+    // 投影状态，不能沿用 overlay 尚未移动前所在显示器的 scale factor。
+    let scale = hs_window_scale_factor(&frame, overlay_scale_factor(handle));
+    ctx.with(|c| {
+        let key = policy::hs_window_fingerprint(Some(&frame));
+        if key != c.hs_window_key {
+            c.hs_window_key = key;
+            c.hs_window_vm = policy::hs_window_to_vm(
+                Some(&frame),
+                |r| hm_core::types::DipRect {
+                    x: r.x / scale,
+                    y: r.y / scale,
+                    width: r.width / scale,
+                    height: r.height / scale,
+                },
+                now,
+            );
+        }
+        c.hs_window = Some(frame);
+    });
+    crate::overlay::update_overlay_visibility(handle);
 }
 
 /// 悬浮层所在显示器的缩放系数（物理 → 逻辑）。读不到按 1.0。
@@ -198,6 +214,7 @@ pub fn spawn_memory_reader(app: &AppHandle) {
 }
 
 fn memory_reader_loop(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let table = hm_memory::offsets::embedded_table();
     let schema = table.schema.clone();
     let source = match &table.source {
@@ -212,63 +229,89 @@ fn memory_reader_loop(app: &AppHandle) {
             std::thread::sleep(std::time::Duration::from_millis(DISABLED_IDLE_MS));
             continue;
         };
-        let (quitting, enabled) =
-            ctx.with(|c| (c.is_quitting, c.settings.flag("memoryReaderEnabled")));
-        if quitting {
+        if ctx.with(|c| c.is_quitting) {
             return;
         }
-        if !enabled {
-            // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
-            if was_enabled {
-                was_enabled = false;
-                let changed = ctx
-                    .with(|c| {
-                        c.tracker
-                            .as_engine_mut()
-                            .map(|e| e.set_mem_reader(None, None))
-                    })
-                    .is_some();
-                if changed {
-                    crate::app::broadcast(app);
-                }
+        // 每拍隔离 panic（AR-05）：panic 后退避，并换一个全新的 reader（附着 / 类表缓存从头来）
+        let tick = ctx
+            .supervisor()
+            .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
+                memory_reader_tick(app, &mut reader, &mut was_enabled, start, &schema, &source)
+            });
+        let wait = match tick {
+            Tick::Ok(wait) => wait,
+            Tick::Panicked { backoff_ms } => {
+                reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+                crate::app::broadcast(app);
+                backoff_ms
             }
-            std::thread::sleep(std::time::Duration::from_millis(DISABLED_IDLE_MS));
-            continue;
-        }
-        was_enabled = true;
-
-        let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
-        let frame = reader.capture(now);
-        let vm = crate::engine::frame_to_mem_reader(&frame, &schema, &source);
-        let arena_deck = frame.arena_draft.clone();
-        let attached = frame.attached;
-        let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
-        let hot = frame.scene == Some(SCENE_DRAFT)
-            || frame.arena_draft.is_some()
-            || frame.hover_card.is_some();
-        let has_critical = frame.scene.is_some()
-            || frame.rank.is_some()
-            || frame.bg_rating.is_some()
-            || frame.arena_draft.is_some();
-
-        let changed = ctx
-            .with(|c| {
-                c.tracker.as_engine_mut().map(|e| {
-                    // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
-                    e.set_mem_reader(Some(vm), arena_deck);
-                    e.take_changed()
-                })
-            })
-            .unwrap_or(false);
-        if changed {
-            crate::app::broadcast(app);
-        }
-
-        let wait = hm_memory::sched::full_interval_ms(attached, has_critical, hot, suspect);
-        // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
-        std::thread::sleep(std::time::Duration::from_millis(wait.min(DISABLED_IDLE_MS)));
+        };
+        std::thread::sleep(std::time::Duration::from_millis(wait));
     }
+}
+
+/// 内存读取的一拍；返回距下一拍该睡多久。
+fn memory_reader_tick(
+    app: &AppHandle,
+    reader: &mut hm_memory::runner::App,
+    was_enabled: &mut bool,
+    start: std::time::Instant,
+    schema: &str,
+    source: &str,
+) -> u64 {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return DISABLED_IDLE_MS;
+    };
+    if !ctx.with(|c| c.settings.flag("memoryReaderEnabled")) {
+        // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
+        if *was_enabled {
+            *was_enabled = false;
+            let changed = ctx
+                .with(|c| {
+                    c.tracker
+                        .as_engine_mut()
+                        .map(|e| e.set_mem_reader(None, None))
+                })
+                .is_some();
+            if changed {
+                crate::app::broadcast(app);
+            }
+        }
+        return DISABLED_IDLE_MS;
+    }
+    *was_enabled = true;
+
+    let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
+    let frame = reader.capture(now);
+    let vm = crate::engine::frame_to_mem_reader(&frame, schema, source);
+    let arena_deck = frame.arena_draft.clone();
+    let attached = frame.attached;
+    let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
+    let hot = frame.scene == Some(SCENE_DRAFT)
+        || frame.arena_draft.is_some()
+        || frame.hover_card.is_some();
+    let has_critical = frame.scene.is_some()
+        || frame.rank.is_some()
+        || frame.bg_rating.is_some()
+        || frame.arena_draft.is_some();
+
+    let changed = ctx
+        .with(|c| {
+            c.tracker.as_engine_mut().map(|e| {
+                // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
+                e.set_mem_reader(Some(vm), arena_deck);
+                e.take_changed()
+            })
+        })
+        .unwrap_or(false);
+    if changed {
+        crate::app::broadcast(app);
+    }
+
+    let wait = hm_memory::sched::full_interval_ms(attached, has_critical, hot, suspect);
+    // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
+    wait.min(DISABLED_IDLE_MS)
 }
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */

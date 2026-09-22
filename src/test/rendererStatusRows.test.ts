@@ -31,6 +31,11 @@ interface StatusRowsModule {
     },
     input: { stale: boolean; patch?: string },
   ): void;
+  renderLoopHealthRow(
+    write: (sel: string, text: string, cls?: string) => void,
+    i18n: { t(k: string): string; fmt(k: string, v: Record<string, string | number>): string },
+    input: { restarts: number },
+  ): void;
 }
 
 /** 记录 setV 调用；文案用 `键|参数` 形式，便于断言「说了哪一句、填了什么」 */
@@ -124,5 +129,25 @@ test('原型库：补丁号缺失也要露出警告，只是填破折号', async
     mod.renderArchetypesRow(write, I18N, { stale: true });
     assert.equal(doc.querySelector('#st-archetypes-row')!.classList.contains('hidden'), false);
     assert.equal(calls[0]!.text, 'status.archetypes.stale|p=—');
+  });
+});
+
+test('追踪线程（AR-05）：重启过才露出「已重启 N 次」，没重启过收起', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const row = doc.querySelector('#st-loops-row')!;
+    assert.ok(row.classList.contains('hidden'), '默认应当是收起的');
+
+    const restarted = writer();
+    mod.renderLoopHealthRow(restarted.write, I18N, { restarts: 3 });
+    assert.equal(row.classList.contains('hidden'), false);
+    assert.deepEqual(restarted.calls, [
+      { sel: '#st-loops', text: 'status.loopRestarts|n=3', cls: 'warn' },
+    ]);
+
+    const healthy = writer();
+    mod.renderLoopHealthRow(healthy.write, I18N, { restarts: 0 });
+    assert.ok(row.classList.contains('hidden'));
+    assert.deepEqual(healthy.calls, []);
   });
 });

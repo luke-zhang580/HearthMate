@@ -324,6 +324,8 @@ pub struct AppContext {
     broadcast: Mutex<Broadcaster>,
     /// 原进程级 static（AR-15）
     runtime: RuntimeFlags,
+    /// 常驻循环的健康记账（AR-05，全原子、锁外）
+    supervisor: crate::supervise::Supervisor,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
     smoke: bool,
@@ -385,6 +387,7 @@ impl AppContext {
             seq: AtomicI64::new(0),
             broadcast: Mutex::new(Broadcaster::new()),
             runtime: RuntimeFlags::default(),
+            supervisor: crate::supervise::Supervisor::new(),
             paths,
             smoke,
             logger,
@@ -433,6 +436,12 @@ impl AppContext {
     #[must_use]
     pub fn runtime(&self) -> &RuntimeFlags {
         &self.runtime
+    }
+
+    /// 常驻循环的 panic 隔离与健康记账（AR-05）。
+    #[must_use]
+    pub fn supervisor(&self) -> &crate::supervise::Supervisor {
+        &self.supervisor
     }
 
     #[must_use]

@@ -950,6 +950,8 @@ pub struct DataPlane {
     pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
     pub store_issues: Vec<Value>,
+    /// `hs.loopHealth`（AR-05；住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
+    pub loop_health: Option<Value>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
 }
@@ -991,6 +993,7 @@ impl DataPlane {
                 .iter()
                 .filter_map(|i| serde_json::to_value(i).ok())
                 .collect(),
+            loop_health: serde_json::to_value(ctx.supervisor().vm()).ok(),
             lookups: stores.state_lookups(),
         }
     }
@@ -1055,6 +1058,8 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
             .or_else(|| c.log_ingest_error.clone())
             .map(Value::from),
     );
+    // 常驻循环健康度（AR-05）：状态页据 restarts 露出「追踪线程已重启 N 次」
+    put(&mut hs, "loopHealth", data.loop_health.clone());
     put(
         &mut hs,
         "updateAvailable",
@@ -1450,6 +1455,7 @@ pub fn maybe_flash_turn(app: &AppHandle) {
 /// 其它平台不跟进程走（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 循环仍在但恒判「在跑」，免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉。
 pub fn spawn_hs_process_check(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
@@ -1463,32 +1469,50 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let probe = tauri::async_runtime::spawn_blocking(crate::memory::hearthstone_pid).await;
-            let detection_error = probe.is_err();
-            let pid = probe.ok().flatten();
-            let running = crate::hs_path::hs_process_running_from_probe(
-                crate::policy::Platform::current(),
-                pid,
-            );
-            let should_broadcast = ctx.with(|c| {
-                let changed = crate::hs_path::hs_process_state_should_broadcast(
-                    running,
-                    c.hs_process_running,
-                    c.hs_process_detection_error,
-                ) || detection_error != c.hs_process_detection_error;
-                c.hs_pid = pid;
-                c.hs_process_running = running;
-                c.hs_process_detection_error = detection_error;
-                changed
-            });
-            // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
-            refresh_hs_install_dir(&handle);
-            if should_broadcast {
-                crate::clipboard::sync_clipboard_watch(&handle);
+            // 每拍隔离 panic（AR-05）
+            let tick = ctx
+                .supervisor()
+                .tick_async(
+                    LoopId::ProcessCheck,
+                    crate::logging::now_ms,
+                    hs_process_check_tick(&handle),
+                )
+                .await;
+            if let Tick::Panicked { backoff_ms } = tick {
                 broadcast(&handle);
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
         }
     });
+}
+
+/// 进程探测的一拍。
+async fn hs_process_check_tick(handle: &AppHandle) {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return;
+    };
+    let probe = tauri::async_runtime::spawn_blocking(crate::memory::hearthstone_pid).await;
+    let detection_error = probe.is_err();
+    let pid = probe.ok().flatten();
+    let running =
+        crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
+    let should_broadcast = ctx.with(|c| {
+        let changed = crate::hs_path::hs_process_state_should_broadcast(
+            running,
+            c.hs_process_running,
+            c.hs_process_detection_error,
+        ) || detection_error != c.hs_process_detection_error;
+        c.hs_pid = pid;
+        c.hs_process_running = running;
+        c.hs_process_detection_error = detection_error;
+        changed
+    });
+    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
+    refresh_hs_install_dir(handle);
+    if should_broadcast {
+        crate::clipboard::sync_clipboard_watch(handle);
+        broadcast(handle);
+    }
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。

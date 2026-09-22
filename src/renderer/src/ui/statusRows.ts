@@ -79,3 +79,21 @@ export function renderArchetypesRow(
   row?.classList.remove('hidden');
   write('#st-archetypes', i18n.fmt('status.archetypes.stale', { p: input.patch ?? '—' }), 'warn');
 }
+
+/**
+ * 常驻循环行（AR-05）：日志轮询 / 穿透 / 内存读取等后台循环 panic 后会被退避重启，
+ * 只在重启过（`restarts > 0`）时露出「追踪线程已重启 N 次」——此前一次 panic 就永久停摆且毫无提示。
+ */
+export function renderLoopHealthRow(
+  write: StatusRowWriter,
+  i18n: Pick<StatusRowsI18n, 't' | 'fmt'>,
+  input: { restarts: number },
+): void {
+  const row = document.querySelector('#st-loops-row');
+  if (!(input.restarts > 0)) {
+    row?.classList.add('hidden');
+    return;
+  }
+  row?.classList.remove('hidden');
+  write('#st-loops', i18n.fmt('status.loopRestarts', { n: input.restarts }), 'warn');
+}

@@ -194,7 +194,11 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
 /// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
 ///
 /// 锁定态直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
+/// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
 pub fn spawn_click_through_loop(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
@@ -208,30 +212,62 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let Some(win) = crate::windows::overlay_window(&handle) else {
-                continue;
-            };
-            if !win.is_visible().unwrap_or(false) {
-                continue;
+            let now = crate::logging::now_ms();
+            let tick = ctx
+                .supervisor()
+                .tick(LoopId::ClickThrough, now, || click_through_tick(&handle));
+            if let Tick::Panicked { backoff_ms } = tick {
+                // 兜底下发本身也可能再 panic（窗口正在销毁等）：同样接住，不让循环整条死掉
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    force_click_through(&handle);
+                }));
+                crate::app::broadcast(&handle);
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
-            let Some(origin) = current_logical_bounds(&win) else {
-                continue;
-            };
-            let scale = win.scale_factor().unwrap_or(1.0);
-            // 光标是物理像素，矩形是逻辑像素且相对窗口左上角
-            let cursor =
-                cursor_position().map(|(px, py)| (px / scale - origin.x, py / scale - origin.y));
-            let ignore = ctx.with(|c| {
-                policy::click_through_should_ignore(
-                    c.settings.flag("clickThroughLocked"),
-                    &c.overlay_rects,
-                    cursor,
-                )
-            });
-            // apply 自带去重，只有状态真变了才下发
-            apply_overlay_ignore(&handle, ignore);
         }
     });
+}
+
+/// 穿透轮询的一拍。
+fn click_through_tick(handle: &AppHandle) {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return;
+    };
+    let Some(win) = crate::windows::overlay_window(handle) else {
+        return;
+    };
+    if !win.is_visible().unwrap_or(false) {
+        return;
+    }
+    let Some(origin) = current_logical_bounds(&win) else {
+        return;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    // 光标是物理像素，矩形是逻辑像素且相对窗口左上角
+    let cursor = cursor_position().map(|(px, py)| (px / scale - origin.x, py / scale - origin.y));
+    let ignore = ctx.with(|c| {
+        policy::click_through_should_ignore(
+            c.settings.flag("clickThroughLocked"),
+            &c.overlay_rects,
+            cursor,
+        )
+    });
+    // apply 自带去重，只有状态真变了才下发
+    apply_overlay_ignore(handle, ignore);
+}
+
+/// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
+///
+/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。
+pub fn force_click_through(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.with(|c| {
+        c.overlay_ignoring = true;
+        c.overlay_ignoring_applied = None;
+    });
+    sync_overlay_ignore_after_show(app);
 }
 
 /// 屏幕坐标下的光标位置（**物理像素**）。读不到返回 `None`。
