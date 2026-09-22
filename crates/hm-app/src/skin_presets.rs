@@ -186,6 +186,29 @@ fn rewrite_image(text: &str, image: &str) -> Result<String, String> {
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
 }
 
+/// 槽里 `skin.json` 记录的那张底图（CR-42）：优先 `surface.image.src`，再 `overlay.image.src`。
+///
+/// 只认槽目录**内**、按文件名找得到的图片——`src` 指到槽外（手改过的 skin.json）一律不用。
+/// 找不到（没记录 / 记录的图已被删）时回落目录里的任意一张，保持旧行为。
+fn recorded_image(dir: &Path, json: &str) -> Option<PathBuf> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    ["surface", "overlay"].iter().find_map(|section| {
+        let src = value.get(section)?.get("image")?.get("src")?.as_str()?;
+        let name = decode_file_url(src)?.file_name()?.to_os_string();
+        let candidate = dir.join(name);
+        (candidate.is_file()
+            && image_ext(&candidate).is_some()
+            && candidate.file_name().and_then(|n| n.to_str()) != Some("skin.json"))
+        .then_some(candidate)
+    })
+}
+
+/// 槽里当前生效的底图：`skin.json` 记录的那张，缺失时回落目录里的第一张。
+fn slot_image(dir: &Path, json: Option<&str>) -> Option<PathBuf> {
+    json.and_then(|j| recorded_image(dir, j))
+        .or_else(|| first_image(dir))
+}
+
 fn first_image(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
@@ -327,7 +350,7 @@ pub fn read(user_data: &Path, id: &str) -> Result<UserSkinSelection, String> {
     let dir = slot(user_data, id)?;
     let json = std::fs::read_to_string(dir.join("skin.json")).map_err(|e| e.to_string())?;
     clean_json(&json)?;
-    let image = first_image(&dir).map_or_else(String::new, |p| file_url(&p));
+    let image = slot_image(&dir, Some(&json)).map_or_else(String::new, |p| file_url(&p));
     Ok(UserSkinSelection {
         preset,
         json,
@@ -360,7 +383,12 @@ pub fn save(
     let is_new = old.is_none();
     let json_path = dir.join("skin.json");
     let old_json = std::fs::read(&json_path).ok();
-    let old_image = first_image(&dir);
+    let old_image = slot_image(
+        &dir,
+        old_json
+            .as_deref()
+            .and_then(|b| std::str::from_utf8(b).ok()),
+    );
     let source = decode_file_url(image).filter(|p| p.exists());
     let mut copied: Option<PathBuf> = None;
     let result = (|| {
@@ -478,7 +506,7 @@ pub fn delete(user_data: &Path, id: &str, now: i64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{delete, ensure_index, file_url, load_index, rename, save};
+    use super::{delete, ensure_index, file_url, load_index, read, rename, save};
 
     fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -539,6 +567,40 @@ mod tests {
             .join(&index.presets[0].id)
             .join("skin.json")
             .exists());
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    #[test]
+    fn read_returns_the_image_recorded_in_skin_json() {
+        // CR-42：槽里残留多张图（上次保存中途崩溃）时，取 skin.json 记录的那张，而不是目录里第一张
+        let user = temp("read-recorded");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        let src = user.join("pick.png");
+        std::fs::write(&src, b"png").expect("源图");
+        let saved = save(
+            &user,
+            None,
+            "One",
+            r#"{"surface":{"image":{"src":""}}}"#,
+            &file_url(&src),
+            2,
+        )
+        .expect("save");
+        let dir = user.join("skins").join(&saved.preset.id);
+        for i in 0..8 {
+            std::fs::write(dir.join(format!("background-stale{i}.png")), b"old").expect("残留");
+        }
+        let got = read(&user, &saved.preset.id).expect("read");
+        assert_eq!(got.image, saved.image, "必须是 skin.json 里那张");
+        // skin.json 指向的图没了：回落目录里的图，而不是空
+        let recorded = dir.join("background-2.png");
+        std::fs::remove_file(&recorded).expect("删记录的图");
+        let fallback = read(&user, &saved.preset.id).expect("read");
+        assert!(
+            fallback.image.contains("background-stale"),
+            "{}",
+            fallback.image
+        );
         let _ = std::fs::remove_dir_all(user);
     }
 
