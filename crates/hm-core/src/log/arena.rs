@@ -27,7 +27,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::time::{
-    day_start_ms, split_log_line, DAY_ROLLBACK_MS, FUTURE_TOLERANCE_MS, RE_LOG_TIME_PART,
+    day_start_ms, split_log_line, LocalOffset, DAY_ROLLBACK_MS, FUTURE_TOLERANCE_MS,
+    RE_LOG_TIME_PART,
 };
 
 /// TS `type ArenaEvent` 的判别联合（`type` 为判别键，变体字段逐一对应）。
@@ -219,7 +220,8 @@ fn time_of_day_ms(time_part: Option<&str>) -> i64 {
     super::time::log_time_of_day_ms(time_part).unwrap_or(-1)
 }
 
-/// 从会话目录名解析炉石启动时刻（UTC，见模块头注释的时区差异）。
+/// 从会话目录名解析炉石启动时刻（**墙钟帧**：本地年月日时分秒按 UTC 读出，
+/// 与行内时刻同帧；换 epoch 走 [`LocalOffset::from_wall`]）。
 ///
 /// 完整 `Hearthstone_YYYY_MM_DD_HH_MM_SS` 优先；只有日期时取当天 00:00
 /// （不作正午：正午当下一天 00:xx 会被误判成回退 +24h）。解析失败返回 0。
@@ -344,6 +346,9 @@ pub struct ArenaLogParser {
     current_line_ts: Option<i64>,
     /// 最近一次 `handle_line` 的 catchup 标志（供 store `beginRun` 重置 picks）。
     current_catchup: bool,
+    /// 本地 UTC 偏移（CR-01）：会话目录名与行内时刻是本地墙钟，mtime / now 是 epoch。
+    /// 不随 [`ArenaLogParser::reset_with_anchor`] 清除。
+    tz: LocalOffset,
 }
 
 impl ArenaLogParser {
@@ -354,6 +359,18 @@ impl ArenaLogParser {
             catchup_last_tod_ms: -1,
             ..Default::default()
         }
+    }
+
+    /// 注入本地偏移（与 Tracker 的 `local_offset` 同源）；缺省 UTC。
+    #[must_use]
+    pub fn with_local_offset(mut self, tz: LocalOffset) -> Self {
+        self.tz = tz;
+        self
+    }
+
+    /// 同 [`ArenaLogParser::with_local_offset`]，原地替换。
+    pub fn set_local_offset(&mut self, tz: LocalOffset) {
+        self.tz = tz;
     }
 
     /// 最近一次 `handle_line` 的 catchup 标志。
@@ -407,7 +424,8 @@ impl ArenaLogParser {
             return;
         }
         let Some(scan) = scan else { return };
-        let anchor_day_ms = day_start_ms(self.session_anchor_ms);
+        // 游标在墙钟帧（目录名 = 本地时间），mtime 先换进同一帧再折日（CR-01）
+        let anchor_day_ms = day_start_ms(self.tz.to_wall(self.session_anchor_ms));
         let base_day_ms = anchor_day_ms - scan.rollbacks * DAY_MS;
         if base_day_ms <= self.catchup_cursor_day_ms {
             return;
@@ -428,8 +446,22 @@ impl ArenaLogParser {
         self.catchup_last_tod_ms = self.session_start_ms - self.catchup_cursor_day_ms;
     }
 
-    /// 行内时间 → 绝对 ms（口径见文件头注释）；不可得返回 `None`。
+    /// 行内时间 → 绝对 ms（epoch；口径见文件头注释）；不可得返回 `None`。
+    ///
+    /// 内部一律在**墙钟帧**里算（CR-01）：会话目录名与行内时刻是本地时间，
+    /// `now` / mtime 先 [`LocalOffset::to_wall`]，单调水位也存墙钟帧，出口再换回 epoch。
     fn resolve_line_ts(&mut self, time_part: Option<&str>, catchup: bool, now: i64) -> Option<i64> {
+        let wall = self.resolve_line_wall(time_part, catchup, self.tz.anchor_to_wall(now))?;
+        Some(self.tz.from_wall(wall))
+    }
+
+    /// [`ArenaLogParser::resolve_line_ts`] 的墙钟帧内核（`now` 已换帧）。
+    fn resolve_line_wall(
+        &mut self,
+        time_part: Option<&str>,
+        catchup: bool,
+        now: i64,
+    ) -> Option<i64> {
         RE_LOG_TIME_PART.captures(time_part.unwrap_or(""))?;
         let tod = super::time::log_time_of_day_ms(time_part)?;
 
@@ -464,7 +496,11 @@ impl ArenaLogParser {
         }
 
         // 实时行必须锚到当前墙钟（会话可跨日）；catchup 且目录名失败才用 mtime 单次午夜回卷
-        let anchor = if catchup { self.session_anchor_ms } else { now };
+        let anchor = if catchup {
+            self.tz.anchor_to_wall(self.session_anchor_ms)
+        } else {
+            now
+        };
         if anchor == 0 {
             return None;
         }

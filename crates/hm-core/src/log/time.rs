@@ -4,14 +4,23 @@
 //! - 实时行锚当前墙钟（会话可跨日，启动时的 mtime 会逐渐过期）；
 //! - 追赶行锚会话起始日（目录名日期）并按时刻回退前向推进，推不动时才回落 mtime 单次回卷。
 //!
-//! # 与 TS 的一处语义差异（已登记）
+//! # 本地时区：两个时间帧与 [`LocalOffset`]
 //!
-//! TS 的 [`day_start_ms`] / [`session_day_start_ms`] 用 `new Date(y, m, d)`，即**本地时区**；
-//! `hm-core` 不依赖任何日历 crate，这里一律按 **UTC** 折日。金标导出进程自身钉死
-//! `TZ=UTC`（`fixtures/golden/README.md`「已消除的非确定性」一节），故对拍逐位一致。
-//! 需要本地时区口径时由 `hm-app` 侧把偏移量并进锚点后再调用本模块（波次 2 接线）。
+//! 炉石日志行的时分秒、会话目录名 `Hearthstone_YYYY_MM_DD_HH_MM_SS` 都是**本地墙钟**；
+//! 文件 mtime、系统「现在」、落库的 `ts` 是 **epoch**。两者差一个本地 UTC 偏移。
+//!
+//! 本模块的折日函数（[`day_start_ms`] / [`session_day_start_ms`] / [`civil_day_start_ms`]）
+//! 只做纯算术，按「把输入当 UTC」折日——喂 epoch 就是 UTC 折日，喂**墙钟帧**
+//! （`epoch + 偏移`，见 [`LocalOffset::to_wall`]）就是本地折日。
+//! 凡是把「日志时刻」与「epoch 锚点」拼到一起的地方，都必须先把锚点换进墙钟帧、
+//! 拼完再用 [`LocalOffset::from_wall`] 换回 epoch（CR-01～03：UTC+8 下曾整体偏 8 / 16 h）。
+//!
+//! `hm-core` 不依赖时区数据：偏移由调用方注入（`hm-app` 注入系统时区，
+//! `hm_data::clock::LocalTz::local_offset`）。缺省 [`LocalOffset::utc`]，两个帧重合——
+//! 金标导出进程钉死 `TZ=UTC`（`fixtures/golden/README.md`「已消除的非确定性」一节），
+//! 故缺省口径与金标逐位一致。
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
@@ -44,6 +53,94 @@ pub const DAY_ROLLBACK_MS: i64 = 60 * 60 * 1000;
 pub const FUTURE_TOLERANCE_MS: i64 = 60 * 60 * 1000;
 /// 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天。
 const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// 本地 UTC 偏移的来源（分钟，东为正；对应 JS 的 `-new Date(ts).getTimezoneOffset()`）。
+///
+/// 一份实例贯穿 Tracker / Arena 解析器 / tail 归并，保证三处折日同源。
+/// 克隆是 `Arc` 共享，开销可忽略。
+#[derive(Clone, Default)]
+pub struct LocalOffset {
+    /// `None` = UTC（缺省、金标口径）。
+    source: Option<Arc<dyn Fn(i64) -> i32 + Send + Sync>>,
+}
+
+impl std::fmt::Debug for LocalOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            None => f.write_str("LocalOffset(UTC)"),
+            Some(_) => f.write_str("LocalOffset(injected)"),
+        }
+    }
+}
+
+impl LocalOffset {
+    /// UTC（墙钟帧 = epoch）。
+    #[must_use]
+    pub fn utc() -> Self {
+        Self::default()
+    }
+
+    /// 固定偏移（测试用；`+480` = UTC+8）。
+    #[must_use]
+    pub fn fixed(minutes: i32) -> Self {
+        if minutes == 0 {
+            return Self::utc();
+        }
+        Self::from_fn(move |_| minutes)
+    }
+
+    /// 由调用方给出「某 epoch 时刻的本地偏移（分钟）」。
+    #[must_use]
+    pub fn from_fn(f: impl Fn(i64) -> i32 + Send + Sync + 'static) -> Self {
+        Self {
+            source: Some(Arc::new(f)),
+        }
+    }
+
+    /// `epoch_ms` 时刻的偏移（毫秒）。
+    #[must_use]
+    pub fn offset_ms(&self, epoch_ms: i64) -> i64 {
+        self.source
+            .as_ref()
+            .map_or(0, |f| i64::from(f(epoch_ms)) * 60_000)
+    }
+
+    /// epoch → 本地墙钟帧（把本地年月日时分秒当 UTC 读出的毫秒数）。
+    #[must_use]
+    pub fn to_wall(&self, epoch_ms: i64) -> i64 {
+        epoch_ms + self.offset_ms(epoch_ms)
+    }
+
+    /// 本地墙钟帧 → epoch。偏移按「近似 epoch」再取一次，夏令时跳变日边缘的误差不超过一次跳变。
+    #[must_use]
+    pub fn from_wall(&self, wall_ms: i64) -> i64 {
+        if self.source.is_none() {
+            return wall_ms;
+        }
+        let guess = wall_ms - self.offset_ms(wall_ms);
+        wall_ms - self.offset_ms(guess)
+    }
+
+    /// 与 [`LocalOffset::to_wall`] 相同，但 `0`（= 锚点不可用）原样保留。
+    #[must_use]
+    pub fn anchor_to_wall(&self, epoch_ms: i64) -> i64 {
+        if epoch_ms == 0 {
+            0
+        } else {
+            self.to_wall(epoch_ms)
+        }
+    }
+
+    /// 该时刻所在**本地**自然日 00:00 的 epoch。
+    ///
+    /// 与 `hm_data::clock::local_day_start_ms` 同口径：偏移按**原时刻**取
+    /// （JS `setHours(0,0,0,0)` 的行为）。
+    #[must_use]
+    pub fn local_day_start_ms(&self, epoch_ms: i64) -> i64 {
+        let off = self.offset_ms(epoch_ms);
+        day_start_ms(epoch_ms + off) - off
+    }
+}
 
 /// 把整行按 [`RE_LOG_LINE`] 拆成 `(时间段, 正文)`；不匹配返回 `None`。
 #[must_use]
@@ -101,7 +198,7 @@ pub fn log_time_ticks(line: &str) -> Option<i64> {
     Some((h * 3600 + m * 60 + s) * 10_000_000 + fraction)
 }
 
-/// 某个时刻所在自然日的 00:00（UTC，见模块头注释的差异登记）。
+/// 某个时刻所在自然日的 00:00，按「输入即 UTC」折日（喂墙钟帧即本地折日，见模块头）。
 #[must_use]
 pub fn day_start_ms(at_ms: i64) -> i64 {
     at_ms.div_euclid(DAY_MS) * DAY_MS
@@ -279,6 +376,28 @@ mod tests {
         );
         assert_eq!(session_day_start_ms("Hearthstone_no_date"), 0);
         assert_eq!(civil_day_start_ms(1970, 1, 1), 0);
+    }
+
+    #[test]
+    fn local_offset_converts_between_frames() {
+        let utc = LocalOffset::utc();
+        let cst = LocalOffset::fixed(480);
+        // 2026-09-17 20:00 UTC+8 = 12:00Z
+        let epoch = 1_789_603_200_000 + 12 * 3_600_000;
+        assert_eq!(utc.to_wall(epoch), epoch);
+        assert_eq!(cst.to_wall(epoch), 1_789_603_200_000 + 20 * 3_600_000);
+        assert_eq!(cst.from_wall(cst.to_wall(epoch)), epoch);
+        assert_eq!(cst.anchor_to_wall(0), 0, "0 = 锚点不可用，原样保留");
+        // 本地 00:00 = 前一天 16:00Z
+        assert_eq!(
+            cst.local_day_start_ms(epoch),
+            1_789_603_200_000 - 8 * 3_600_000
+        );
+        assert_eq!(utc.local_day_start_ms(epoch), day_start_ms(epoch));
+        // 目录名日期（墙钟帧）→ 本地 00:00 epoch
+        let wall = session_day_start_ms("Hearthstone_2026_09_17_20_00_00");
+        assert_eq!(cst.from_wall(wall), 1_789_603_200_000 - 8 * 3_600_000);
+        assert_eq!(LocalOffset::fixed(-330).offset_ms(0), -330 * 60_000);
     }
 
     #[test]

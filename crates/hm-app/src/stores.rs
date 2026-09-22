@@ -2592,7 +2592,8 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         let Ok(text) = std::fs::read_to_string(&arena_log) else {
             continue;
         };
-        let mut parser = hm_core::log::arena::ArenaLogParser::new();
+        let mut parser = hm_core::log::arena::ArenaLogParser::new()
+            .with_local_offset(LocalTz::System.local_offset());
         let anchor_ms = std::fs::metadata(&arena_log)
             .and_then(|m| m.modified())
             .ok()

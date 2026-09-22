@@ -48,7 +48,7 @@
 //! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
 //! | `with_deckstring` | [`hm_core::tracker::deckstring_impl::HmDeckstring`] |
 //! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
-//! | `with_now` / `local_day_start` / `log_anchor` | `hm_data::clock` / 系统时区 / 锁外读好的 mtime |
+//! | `with_now` / `local_offset` / `log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / 锁外读好的 mtime |
 //! | `with_archetypes` / `quality` | [`Engine::set_archetypes`] / [`Engine::set_quality`]（都由 `crate::stores` 提供） |
 //!
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
@@ -390,9 +390,10 @@ impl Engine {
             }))
             .with_now(Box::new(hm_data::clock::system_now_ms));
         let mut tracker = tracker;
-        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）
-        tracker.local_day_start =
-            Box::new(|ts| hm_data::clock::local_day_start_ms(ts, hm_data::clock::LocalTz::System));
+        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
+        // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
+        let local_offset = hm_data::clock::LocalTz::System.local_offset();
+        tracker.local_offset = local_offset.clone();
         // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
         tracker.log_anchor = Box::new(move |_key| anchor_read.lock().map(|v| *v).unwrap_or(0));
         tracker.on_change = Box::new(move || {
@@ -413,7 +414,7 @@ impl Engine {
             decks,
             deck_block_sink,
             rules,
-            arena: ArenaLogParser::new(),
+            arena: ArenaLogParser::new().with_local_offset(local_offset),
             loading: LoadingScreenParser::new(),
             cards,
             cards_locale: locale.to_string(),

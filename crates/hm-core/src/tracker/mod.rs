@@ -80,7 +80,7 @@
 //!    [`Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`；限次 / 限长 / 落盘归 hm-app。
 //! 3. **`refreshLogAnchor` 的 `fs.statSync` 改为注入**（[`Tracker::log_anchor`]），
 //!    默认返回 0（= TS 里 stat 失败的分支）。
-//! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::local_day_start`]），默认 UTC。
+//! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::local_offset`]），默认 UTC。
 //!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
 //! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
@@ -122,7 +122,7 @@
 //! | [`Tracker::with_decks`] | [`crate::log::decks::DecksLogParser`]（行经 [`Tracker::feed_decks`]） | 自动绑定卡组失效 |
 //! | [`Tracker::with_deckstring`] | [`deckstring_impl::HmDeckstring`] | **卡组一张都绑不上**（`applyActiveDeck` 解不开码） |
 //! | [`Tracker::with_power_reset`] | 宿主那份 `PowerLogParser::reset` | 跨局实体 id 复用把上一局卡面带进新局 |
-//! | [`Tracker::with_now`] / `local_day_start` / `log_anchor` | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
+//! | [`Tracker::with_now`] / `local_offset` / `log_anchor` | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
 //! | [`Tracker::with_archetypes`] / `quality` | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
 //!
 //! 另有两处不经 [`Tracker`]：卡库要用 `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
@@ -304,8 +304,9 @@ pub struct Tracker {
     pub settings: AppSettings,
     /// 墙钟注入点（P0-B 金标导出）。生产恒为「现在」，金标注入 `meta.json.nowMs`。
     pub now: Box<dyn Fn() -> i64 + Send + Sync>,
-    /// `hs/logTime.dayStartMs` 的本地时区实现。默认 UTC；hm-app 注入真实时区。
-    pub local_day_start: Box<dyn Fn(i64) -> i64 + Send + Sync>,
+    /// 本地 UTC 偏移（`hs/logTime.dayStartMs` 的本地时区、追赶起始日的目录名换算同源）。
+    /// 默认 UTC；hm-app 注入系统时区。
+    pub local_offset: crate::log::time::LocalOffset,
     /// `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`。默认 0（= stat 失败分支）。
     pub log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>,
     /// TS `onChange`。
@@ -401,7 +402,7 @@ impl Tracker {
             archetypes: None,
             settings: AppSettings::default(),
             now: Box::new(|| 0),
-            local_day_start: Box::new(crate::log::time::day_start_ms),
+            local_offset: crate::log::time::LocalOffset::utc(),
             log_anchor: Box::new(|_| 0),
             on_change: Box::new(|| {}),
             on_match: Box::new(|_, _| {}),

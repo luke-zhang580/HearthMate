@@ -16,7 +16,7 @@
 //!
 //! 只有 `anchoredLogTimeMs` 留在本文件：它的折日要走**本地时区**
 //! （TS `new Date(y, m, d)`），Rust 无 tz 数据，改为注入
-//! （[`super::Tracker::local_day_start`]，默认 UTC 午夜）；
+//! （[`super::Tracker::local_offset`]，默认 UTC）；
 //! [`crate::log::time::anchored_log_time_ms`] 是它的 UTC 特化版。
 
 use crate::collate::compare_card_name;
@@ -208,19 +208,19 @@ impl Tracker {
         self.anchored_log_time_ms(tod, anchor)
     }
 
-    /// TS `anchoredLogTimeMs`（本地时区经 `local_day_start` 注入）。
+    /// TS `anchoredLogTimeMs`（本地时区经 `local_offset` 注入）。
     fn anchored_log_time_ms(&self, tod_ms: i64, anchor_ms: i64) -> Option<i64> {
         if anchor_ms <= 0 {
             return None;
         }
-        let mut candidate = (self.local_day_start)(anchor_ms) + tod_ms;
+        let mut candidate = self.local_offset.local_day_start_ms(anchor_ms) + tod_ms;
         if candidate > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
             candidate -= DAY_MS;
         }
         Some(candidate)
     }
 
-    /// 追赶基准日（TS `catchupStartDayMs`）。
+    /// 追赶基准日（TS `catchupStartDayMs`）：会话首日**本地** 00:00 的 epoch。
     fn catchup_start_day_ms(&self) -> i64 {
         if !self.log_session_key.is_empty() {
             let base = self
@@ -229,13 +229,16 @@ impl Tracker {
                 .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or(&self.log_session_key);
+            // 目录名日期是**本地**日历日：换成本地 00:00 的 epoch，游标才能与
+            // 本地时刻相加（CR-02：按 UTC 折日时 UTC+8 下偏 +8 h 后被钳成 mtime）
             let from_dir = session_day_start_ms(base);
             if from_dir != 0 {
-                return from_dir;
+                return self.local_offset.from_wall(from_dir);
             }
         }
         if self.log_session_anchor_ts != 0 {
-            (self.local_day_start)(self.log_session_anchor_ts)
+            self.local_offset
+                .local_day_start_ms(self.log_session_anchor_ts)
         } else {
             0
         }
@@ -465,7 +468,7 @@ fn match_streak_from(rows: &[SessionMatchRow<'_>]) -> Option<StreakVM> {
 
 /// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
 ///
-/// `local_day_start` 与 [`Tracker::local_day_start`] 同一注入口径
+/// `local_day_start` 与 [`Tracker::local_offset`] 同一注入口径
 /// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
 #[must_use]
 pub fn session_recap_from(
@@ -540,7 +543,9 @@ impl Tracker {
     /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
     #[must_use]
     pub fn session_vm(&self, matches: &[SessionMatchRow<'_>]) -> SessionRecapVM {
-        session_recap_from(matches, self.now_ms(), &*self.local_day_start)
+        session_recap_from(matches, self.now_ms(), &|ts| {
+            self.local_offset.local_day_start_ms(ts)
+        })
     }
 
     /// 组装一条战绩（TS `buildMatchRecord(result, turns)` 的常用形）。

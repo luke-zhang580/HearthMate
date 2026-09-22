@@ -77,6 +77,21 @@ impl LocalTz {
     }
 }
 
+impl LocalTz {
+    /// 换成 `hm-core` 的偏移注入件（Tracker / 竞技场解析器 / tail 锚点共用同一来源）。
+    ///
+    /// `Fixed(0)` 退化为 [`hm_core::log::time::LocalOffset::utc`]，与金标口径一致。
+    #[must_use]
+    pub fn local_offset(self) -> hm_core::log::time::LocalOffset {
+        match self {
+            Self::Fixed(min) => hm_core::log::time::LocalOffset::fixed(min),
+            Self::System => {
+                hm_core::log::time::LocalOffset::from_fn(move |ts| self.offset_minutes(ts))
+            }
+        }
+    }
+}
+
 /// 本地日历字段（年、月 1–12、日 1–31、时、分、秒、毫秒）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CivilTime {
