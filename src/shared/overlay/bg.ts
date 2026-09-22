@@ -1,6 +1,6 @@
 /**
  * 酒馆战棋视图口径：英雄 / 战斗 / 随从池 / 模拟闸门的纯函数。
- * 注意归属：本文件只放「怎么显示」，战棋模拟与卡池推断在 src/main/bg*.ts。
+ * 注意归属：本文件只放「怎么显示」；卡池推断在 Rust `hm-core::bg`，战斗模拟按裁决 R1 不移植。
  */
 import { stripSetPrefix } from '../cardId.js';
 import { gameRound } from './panel.js';
@@ -8,45 +8,6 @@ import { gameRound } from './panel.js';
 /** 战棋玩家感知的酒馆轮数；与 gameRound 同口径，保留旧名给战棋调用点 */
 export function bgRound(turn: number): number {
   return gameRound(turn);
-}
-
-export function bgHeroMine<T extends { isMine?: boolean }>(heroes: readonly T[]): T | undefined {
-  return heroes.find((h) => h.isMine);
-}
-
-export function bgHeroOpp<T extends { isLastCombatOpponent?: boolean; isNextOpponent?: boolean }>(
-  heroes: readonly T[],
-): T | undefined {
-  return heroes.find((h) => h.isLastCombatOpponent) ?? heroes.find((h) => h.isNextOpponent);
-}
-
-/** overlay VM：health 已是剩余生命；≤0 视为未见。与 tracker 读 tag 的 health−damage+armor 不同 */
-export function bgHeroEffectiveHealth(
-  h: { health: number; armor: number } | undefined,
-): number | undefined {
-  if (!h || h.health <= 0) return undefined;
-  return h.health + h.armor;
-}
-
-export function bgTierFromHeroes(
-  bg: {
-    simTiers?: { mine: number; opp: number } | null;
-    heroes: readonly {
-      isMine?: boolean;
-      isLastCombatOpponent?: boolean;
-      isNextOpponent?: boolean;
-      techLevel?: number;
-    }[];
-  },
-  mine: boolean,
-): number {
-  if (bg.simTiers) return mine ? bg.simTiers.mine : bg.simTiers.opp;
-  const hero = mine ? bgHeroMine(bg.heroes) : bgHeroOpp(bg.heroes);
-  return bgTechLevelOrDefault(hero?.techLevel);
-}
-
-function bgTechLevelOrDefault(techLevel?: number): number {
-  return techLevel && techLevel > 0 ? techLevel : 1;
 }
 
 export function latestHeroBoard<T extends { turn: number }>(
@@ -79,42 +40,6 @@ export function bgPoolSignature(
     sig += `${g.tier}:${g.minions.length}:${bgPoolTierHash(ids).toString(36)}:${rem};`;
   }
   return sig;
-}
-
-/** 重摆：无 fail-close、非 Duo、双方有随从、且 IPC 在 */
-export function bgResimAllowed(opts: {
-  simUnsupportedReason?: string;
-  hasDuoBoards?: boolean;
-  mineLen: number;
-  oppLen: number;
-  apiPresent: boolean;
-}): boolean {
-  return (
-    !opts.simUnsupportedReason &&
-    !opts.hasDuoBoards &&
-    opts.mineLen > 0 &&
-    opts.oppLen > 0 &&
-    opts.apiPresent
-  );
-}
-
-/** overlay 重摆按钮：未折叠 + 双方有盘 + 可模拟（不含 apiPresent，那是实际发请求时） */
-export function bgResimButtonVisible(opts: {
-  collapsed: boolean;
-  mineLen: number;
-  oppLen: number;
-  simUnsupportedReason?: string;
-  hasDuoBoards?: boolean;
-  showBgSim?: boolean;
-}): boolean {
-  return (
-    !opts.collapsed &&
-    opts.mineLen > 0 &&
-    opts.oppLen > 0 &&
-    !opts.simUnsupportedReason &&
-    !opts.hasDuoBoards &&
-    bgSimUiEnabled(opts.showBgSim)
-  );
 }
 
 export function bgCombatAtkHp(atk?: number, health?: number): string {
@@ -155,90 +80,6 @@ export function pickOppCombatBoard<
     })();
   if (!pick) return null;
   return { turn: pick.latest.turn, cards: pick.latest.cards, label: pick.hero.name };
-}
-
-function bgCombatCardFields(c: {
-  cardId: string;
-  atk?: number;
-  health?: number;
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  cleave?: boolean;
-  megaWindfury?: boolean;
-}): unknown[] {
-  return [
-    c.cardId,
-    c.atk,
-    c.health,
-    c.taunt,
-    c.divineShield,
-    c.poisonous,
-    c.venomous,
-    c.windfury,
-    c.reborn,
-    c.cleave,
-    c.megaWindfury,
-  ];
-}
-
-type BgCombatCardLike = Parameters<typeof bgCombatCardFields>[0];
-
-function bgCombatCardsSig(list: readonly BgCombatCardLike[] | undefined): unknown[][] {
-  return (list ?? []).map((c) => bgCombatCardFields(c));
-}
-
-/** overlay 战斗快照指纹：我方盘 / 对手盘 / Duo 队友 / 英雄血甲等级 */
-export function bgCombatSignature(opts: {
-  mine?: { turn?: number; cards?: readonly BgCombatCardLike[] } | null;
-  opp?: { turn?: number; label?: string; cards?: readonly BgCombatCardLike[] } | null;
-  duo?: {
-    myTeammate?: {
-      playerId?: unknown;
-      heroCardId?: unknown;
-      board: { turn?: number; cards?: readonly BgCombatCardLike[] };
-    } | null;
-    oppTeammate?: {
-      playerId?: unknown;
-      heroCardId?: unknown;
-      board: { turn?: number; cards?: readonly BgCombatCardLike[] };
-    } | null;
-  } | null;
-  me?: { heroCardId?: string; health?: number; armor?: number; techLevel?: number };
-  opponent?: { heroCardId?: string; health?: number; armor?: number; techLevel?: number };
-  unsupported?: string;
-  simContext?: unknown;
-}): string {
-  const cards = (list?: readonly BgCombatCardLike[]) => bgCombatCardsSig(list);
-  return JSON.stringify({
-    mine: [opts.mine?.turn, cards(opts.mine?.cards)],
-    opp: [opts.opp?.label, opts.opp?.turn, cards(opts.opp?.cards)],
-    duo: [
-      opts.duo?.myTeammate?.playerId,
-      opts.duo?.myTeammate?.heroCardId,
-      opts.duo?.myTeammate?.board.turn,
-      cards(opts.duo?.myTeammate?.board.cards),
-      opts.duo?.oppTeammate?.playerId,
-      opts.duo?.oppTeammate?.heroCardId,
-      opts.duo?.oppTeammate?.board.turn,
-      cards(opts.duo?.oppTeammate?.board.cards),
-    ],
-    heroes: [
-      opts.me?.heroCardId,
-      opts.me?.health,
-      opts.me?.armor,
-      opts.me?.techLevel,
-      opts.opponent?.heroCardId,
-      opts.opponent?.health,
-      opts.opponent?.armor,
-      opts.opponent?.techLevel,
-    ],
-    unsupported: opts.unsupported,
-    simContext: opts.simContext,
-  });
 }
 
 export function bgPanelShouldShow(hasBg: boolean, showBgPanel: boolean | undefined): boolean {
@@ -366,16 +207,4 @@ export function bgPoolFilterMinions<T extends { races: readonly string[] }>(
   selected: string | null,
 ): T[] {
   return selected == null ? [...minions] : minions.filter((m) => m.races.includes(selected));
-}
-
-/**
- * O-05：对手列显示的盘面——只有重摆模式内才用导入的假对手盘；退出重摆立即回到真实对手。
- */
-export function bgCombatOppColumn<Card>(
-  resimMode: boolean,
-  resimOpp: readonly Card[] | null,
-  opp: { turn: number; cards: readonly Card[] } | null,
-): { turn: number; cards: readonly Card[] } | null {
-  if (resimMode && resimOpp) return { turn: opp?.turn ?? 0, cards: resimOpp };
-  return opp;
 }

@@ -905,15 +905,6 @@ body[data-phase='nodeck'] .panel-counters {
 .bg-sim-detail.err {
   color: var(--hm-err-text);
 }
-.bg-combat-tools {
-  display: flex;
-  gap: 4px;
-}
-.bg-combat-tools .btn {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 0.81em;
-}
 .bg-combat-cols {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -921,12 +912,6 @@ body[data-phase='nodeck'] .panel-counters {
 }
 .bg-combat-cols .row {
   --row-h: 26px;
-}
-.bg-board-io {
-  display: none;
-} /* 仅 solo 渲染（focusable:false 合规） */
-body.solo-panel .bg-board-io {
-  display: block;
 }
 .bg-pool-block .tier-head {
   height: 22px;

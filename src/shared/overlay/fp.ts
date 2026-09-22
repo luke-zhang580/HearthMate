@@ -33,37 +33,6 @@ export function invalidateFps<T extends Record<string, string>>(
   return cleared;
 }
 
-/** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
-interface BgCombatLocalState<Card, Odds> {
-  bgCombatCollapsed: boolean;
-  bgResimMode: boolean;
-  bgResimMine: readonly Card[] | null;
-  bgResimOpp: readonly Card[] | null;
-  bgResimOdds: Odds | null;
-  /** O-04：错误 / loading 态不进指纹时 resimError 永不显示、odds 已为 null 时 loading 也不显示 */
-  bgResimStatus: 'idle' | 'loading' | 'error';
-  bgBoardIoOpen: boolean;
-  bgBoardIoText: string;
-  bgBoardIoMsg: string;
-}
-
-/** O-04：战棋「上次战斗」本地状态 → 指纹切片（键序固定；每个字段都被 render 读到） */
-export function bgCombatFpSlice<Card, Odds>(
-  st: BgCombatLocalState<Card, Odds>,
-): BgCombatLocalState<Card, Odds> {
-  return {
-    bgCombatCollapsed: st.bgCombatCollapsed,
-    bgResimMode: st.bgResimMode,
-    bgResimMine: st.bgResimMine,
-    bgResimOpp: st.bgResimOpp,
-    bgResimOdds: st.bgResimOdds,
-    bgResimStatus: st.bgResimStatus,
-    bgBoardIoOpen: st.bgBoardIoOpen,
-    bgBoardIoText: st.bgBoardIoText,
-    bgBoardIoMsg: st.bgBoardIoMsg,
-  };
-}
-
 /** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */
 interface OppPanelFpInput<Opp extends OppFpVmLike, Secrets, Cloud> {
   lang: string;
