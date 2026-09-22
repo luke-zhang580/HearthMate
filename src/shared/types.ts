@@ -30,8 +30,8 @@ export interface SideboardGroupVM {
 }
 
 /**
- * 我方当前手牌一张（`DeckVM.hand`，对局中逐帧上线）。
- * 悬浮层「手牌」区按它逐张成行，也是「悬停一张牌 → 记牌器里受影响的行发光」的高亮目标。
+ * 我方当前手牌一张（`DeckVM.hand` 的元素）。
+ * 悬浮层「手牌」区与手牌 → 记牌器高亮的行都用它；对局中且手牌非空时逐帧产出。
  */
 export interface OwnHandCardVM {
   cardId: string;
@@ -39,6 +39,8 @@ export interface OwnHandCardVM {
   /** 当前费用（手牌 COST 标签优先） */
   cost: number;
   pos?: number;
+  /** 入手回合（TURN 标签；调度期入手为 0） */
+  turn?: number;
   /** 卡库基础费用；仅在与当前费用不同时给出（减费/加费提示） */
   baseCost?: number;
   /** 非本人牌库正常抽到：发现 / 偷取 / 复制 / 生成 / 卡组码外 */
@@ -50,9 +52,7 @@ export interface OwnHandCardVM {
   turnsInHand?: number;
   /** 锻造完成 */
   forged?: boolean;
-  /** 入手回合（TURN 标签，半回合；调度期入手为 0） */
-  turn?: number;
-  /** 从对手处偷到 */
+  /** 从对手手上偷来 */
   stolen?: boolean;
 }
 
@@ -72,7 +72,10 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: CardLiteVM[];
-  /** 我方当前手牌（inGame 且手牌非空时给出；按 pos → cost → 卡名排序）。悬浮层「手牌」区与高亮目标用它 */
+  /**
+   * 我方当前手牌（inGame 且手牌非空时给出；按 pos → cost → 卡名排序）。
+   * 悬浮层「手牌」区与高亮目标用它
+   */
   hand?: OwnHandCardVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；

@@ -38,6 +38,26 @@
 //! `simUnknownInputs` / `simUnsupportedTrinkets` 一律缺省、`simUnsupportedReason`
 //! 恒 `"unsupported"`。口径与 `tests/bg_vm.rs` 同一份（[`strip_sim_fields`]），
 //! 只剔 `bg` 顶层的 `sim*`，别的字段一条都不放过。
+//!
+//! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
+//!
+//! TS 导出器归档后，金标不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
+//! 于是 `DeckVM.hand` 这类新增字段没有第二个实现可以重跑——只能把当前 Rust 产出
+//! 写回 `vm.json`。开关是环境变量，不设时行为一字不变：
+//!
+//! ```text
+//! HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm -j2   # 重写
+//! node scripts/golden-diff-check.mjs deck.hand                      # 核对 diff
+//! cargo test -p hm-golden --test tracker_vm -j2                     # 重写后必须全绿
+//! ```
+//!
+//! 写回用 [`hm_golden::canonical_json_file`]（键按 UTF-16 码元序、`-0` → `0`、
+//! 整数不写小数尾、末尾一个换行），与当初 TS 导出器的 `canonicalJson.ts` 逐字节同口径；
+//! 否则整棵树会因为排版差异而"全变"，diff 核对也就失去意义。`bg` 的 `sim*` 保留金标
+//! 原值（见 [`blessed_value`]）。
+//!
+//! **bless 不是门禁的一部分**：它跳过比对，把结果写进工作区，由人看 `git diff`
+//! 与核对脚本的结论决定收不收。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -53,6 +73,46 @@ use serde_json::{json, Value};
 
 /// `BgVM` 里属于战斗模拟、本版本不产出的字段前缀（同 `tests/bg_vm.rs`）。
 const SIM_FIELD_PREFIX: &str = "sim";
+
+/// 重写金标的开关（`HM_GOLDEN_BLESS=1`）。
+///
+/// TS 导出器（`npm run dump-golden`）归档后金标就只剩 **Rust 的回归快照**：
+/// 契约加字段时没有第二个实现可以重跑，只能把当前 Rust 产出写回去。
+/// 因此 bless 是**有意为之的一次性动作**，必须人工核对 diff（见
+/// `scripts/golden-diff-check.mjs`），不在 CI 里跑。
+fn bless_requested() -> bool {
+    matches!(
+        std::env::var("HM_GOLDEN_BLESS").as_deref(),
+        Ok("1" | "true")
+    )
+}
+
+/// bless 写回的内容：十一个键以 Rust 产出为准，只有 `bg` 的 `sim*` 保留金标原值。
+///
+/// 那几个字段是契约差异而不是回归（战斗模拟不移植，见文件头），比对时两边一起剔除；
+/// 写回时若照抄 Rust 的 `simUnsupportedReason: "unsupported"`，每个战棋 case 都会
+/// 无谓地变动，把真正的 schema 变更淹掉。
+fn blessed_value(expected: &Value, actual: &Value) -> Value {
+    let mut out = actual.clone();
+    if let (Some(exp_bg), Some(act_bg)) = (
+        expected.get("bg").and_then(Value::as_object),
+        actual.get("bg").and_then(Value::as_object),
+    ) {
+        let mut bg = serde_json::Map::new();
+        for (k, v) in act_bg {
+            if !k.starts_with(SIM_FIELD_PREFIX) {
+                bg.insert(k.clone(), v.clone());
+            }
+        }
+        for (k, v) in exp_bg {
+            if k.starts_with(SIM_FIELD_PREFIX) {
+                bg.insert(k.clone(), v.clone());
+            }
+        }
+        out["bg"] = Value::Object(bg);
+    }
+    out
+}
 
 /// 导出时的 case 数；扫描面塌了要红（§9.1：零匹配不算通过）。
 const EXPECTED_CASES: usize = 421;
@@ -341,8 +401,10 @@ fn tracker_vm_matches_golden() {
         dirs.len()
     );
 
+    let bless = bless_requested();
     let mut total = 0usize;
     let mut passed = 0usize;
+    let mut rewritten: Vec<String> = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut errors: Vec<(String, String)> = Vec::new();
 
@@ -356,10 +418,15 @@ fn tracker_vm_matches_golden() {
             continue;
         }
         total += 1;
-        let expected: Value = match std::fs::read_to_string(dir.join("vm.json"))
-            .map_err(|e| e.to_string())
-            .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
-        {
+        let vm_path = dir.join("vm.json");
+        let raw = match std::fs::read_to_string(&vm_path) {
+            Ok(s) => s,
+            Err(e) => {
+                errors.push((name, format!("读 vm.json: {e}")));
+                continue;
+            }
+        };
+        let expected: Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
             Err(e) => {
                 errors.push((name, format!("读 vm.json: {e}")));
@@ -373,12 +440,35 @@ fn tracker_vm_matches_golden() {
                 continue;
             }
         };
+        if bless {
+            let text = hm_golden::canonical_json_file(&blessed_value(&expected, &actual));
+            if text != raw {
+                if let Err(e) = std::fs::write(&vm_path, &text) {
+                    errors.push((name, format!("写 vm.json: {e}")));
+                    continue;
+                }
+                rewritten.push(name);
+            }
+            passed += 1;
+            continue;
+        }
         match compare(&expected, &actual) {
             None => passed += 1,
             Some(path) => failures.push((name, path)),
         }
     }
 
+    if bless {
+        println!("── HM_GOLDEN_BLESS=1：金标已被重写，不是一次对拍 ──");
+        println!(
+            "重放 {total} 个 case，改写 {} 份 vm.json：",
+            rewritten.len()
+        );
+        for name in &rewritten {
+            println!("  {name}");
+        }
+        println!("下一步：node scripts/golden-diff-check.mjs 核对 diff 只落在预期路径上");
+    }
     println!("── W2-core 构筑 VM 金标对拍（全集，无掩码）──");
     println!(
         "通过 {passed}/{total}（{:.2}%）",

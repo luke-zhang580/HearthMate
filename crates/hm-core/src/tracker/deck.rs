@@ -6,7 +6,7 @@ use crate::card_id::card_id_lookup_keys;
 use crate::collate::compare_card_name;
 use crate::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
-    SideboardGroupVM,
+    OwnHandCardVM, SideboardGroupVM,
 };
 
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
@@ -371,6 +371,8 @@ impl Tracker {
                 None
             };
 
+        let hand = self.own_hand_vms();
+
         let deck_known = deck_known_vms(&self.cs.my_deck_known, &*self.cards);
 
         Some(DeckVM {
@@ -392,9 +394,81 @@ impl Tracker {
             top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
             bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
             mulligan_hand,
+            hand,
             runes,
             record: None,
         })
+    }
+
+    /// `DeckVM.hand`：我方当前手牌逐张（TS 939437e 之前的 `currentHand` 块）。
+    ///
+    /// 条件是「对局中且手牌非空」——不再要求 `turn > 1`：调度舞台也要能按手牌高亮
+    /// （`mulligan_hand` 是同一批牌的轻量形状，两者并存，各自的消费方不同）。
+    fn own_hand_vms(&self) -> Option<Vec<OwnHandCardVM>> {
+        if !self.cs.game.in_game || self.cs.my_hand.is_empty() {
+            return None;
+        }
+        let mut list: Vec<OwnHandCardVM> = Vec::new();
+        for (eid, card_id) in &self.cs.my_hand {
+            if card_id.is_empty() {
+                continue;
+            }
+            let card = self.cards.get(card_id);
+            let base_cost = card.map(|c| c.cost);
+            // 手牌 COST 标签优先；没有标签就用卡库费用（都没有按 0）
+            let cost = self
+                .cs
+                .entity_cost
+                .get(eid)
+                .copied()
+                .or(base_cost)
+                .unwrap_or(0);
+            let mut item = OwnHandCardVM {
+                card_id: card_id.clone(),
+                name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                cost,
+                pos: self.cs.entity_pos.get(eid).copied(),
+                ..OwnHandCardVM::default()
+            };
+            // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、入手回合、锻造、偷取
+            if base_cost.is_some_and(|b| b != cost) {
+                item.base_cost = base_cost;
+            }
+            if self.cs.my_hand_gained.contains_key(eid) {
+                item.gained = Some(true);
+            }
+            if let Some(creator) = self.cs.my_hand_creator.get(eid) {
+                item.creator_card_id = Some(creator.clone());
+                if let Some(c) = self.cards.get_by_alias(creator) {
+                    item.creator_name = Some(c.name.clone());
+                }
+            }
+            let enter = self.cs.my_hand_enter_turn.get(eid).copied();
+            // 调度期入手记 0（Firestone 的「M」标），其余按记录到的回合
+            item.turn = enter.map(|e| if e.from_mulligan { 0 } else { e.turn });
+            let inferred = enter
+                .filter(|e| !e.from_mulligan && self.cs.game.turn > 0 && e.turn > 0)
+                .map_or(0, |e| (self.cs.game.turn - e.turn).max(0));
+            let turns = self.cs.turns_in_hand.get(eid).copied().unwrap_or(inferred);
+            if turns > 0 {
+                item.turns_in_hand = Some(turns);
+            }
+            if self.cs.forged_entities.contains(eid) {
+                item.forged = Some(true);
+            }
+            if self.cs.stolen_hand.contains(eid) {
+                item.stolen = Some(true);
+            }
+            list.push(item);
+        }
+        list.sort_by(|a, b| {
+            a.pos
+                .unwrap_or(99)
+                .cmp(&b.pos.unwrap_or(99))
+                .then_with(|| a.cost.cmp(&b.cost))
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
+        (!list.is_empty()).then_some(list)
     }
 
     /// TS `sideboardPlayed`。

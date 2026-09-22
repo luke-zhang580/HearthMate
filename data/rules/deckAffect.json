@@ -3,7 +3,7 @@
   "gameBuild": "244584",
   "generatedAt": "2026-09-19",
   "src": "HSJSON enUS cards.json",
-  "verified": "2026-09-09",
+  "verified": "2026-09-22",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -23,6 +23,39 @@
       "affect": "costReduce",
       "source": "hand",
       "type": "MINION"
+    },
+    "REV_246": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true,
+      "foreign": true,
+      "includeDeck": true
+    },
+    "JAIL_434": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true,
+      "foreign": true
+    },
+    "LOOT_537": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true
+    },
+    "TLC_364": {
+      "affect": "costReduce",
+      "source": "hand",
+      "gained": true
+    },
+    "KAR_070": {
+      "affect": "costReduce",
+      "source": "hand",
+      "foreign": true
+    },
+    "VAC_463": {
+      "affect": "costReduce",
+      "source": "hand",
+      "foreign": true
     },
     "SW_315": {
       "affect": "buff",

@@ -11,6 +11,14 @@
 //! | `deckAffectOf` | [`DeckAffectTables::deck_affect_of`] |
 //! | `deckAffectHeadingKey` | [`deck_affect_heading_key`] |
 //! | `cardMatchesDeckAffect` | [`card_matches_deck_affect`] |
+//! | （无，Rust 新增） | [`entity_matches_deck_affect`] / [`HandAffectEntity`] |
+//!
+//! # 来源谓词（`gained` / `foreign` / `includeDeck`）
+//!
+//! TS 侧的规则只能描述卡面形态，于是「神秘访客 REV_246」这类按**来源**取牌的卡
+//! 只能在 `trackerPools.ts` 里硬编码一支分支。Rust 侧把来源提成三个可选谓词，
+//! 那支分支随之收敛成 `deckAffect.json` 里的一条普通规则——要不要进「受影响」
+//! 列表，从此只由规则表说了算。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -35,12 +43,71 @@ pub enum DeckAffectSource {
 ///
 /// TS 里是 `interface DeckAffectRule extends DrawPoolFilter`；Rust 用
 /// `#[serde(flatten)]` 把过滤器字段平铺回同一层 JSON。
+///
+/// `filter` 只能描述**卡面形态**（类型 / 种族 / 费用 / 学派…），
+/// 而「不在你的牌库中」「另一个职业的牌」这类卡说的是**来源**——同一张火球术
+/// 发现来的受影响、卡组里带的不受影响。三个可选的来源谓词补这一维，
+/// 只对 `source: hand` 生效（`source: deck` 走剩余牌库，那里没有来源可谈）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeckAffectRule {
     pub affect: AffectKind,
     pub source: DeckAffectSource,
+    /// 非本人牌库起始牌：发现 / 生成 / 偷取 / 复制。
+    /// 例：`LOOT_537` 魔网操控者「如果你的手牌中有你的套牌之外的牌，则这些牌的
+    /// 法力值消耗减少（2）点」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gained: Option<bool>,
+    /// 来自其它职业 / 对手。
+    /// 例：`KAR_070` 虚灵商人「如果你的手牌中有另一职业的卡牌，则其法力值消耗
+    /// 减少（2）点」。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreign: Option<bool>,
+    /// 效果不限于手牌：牌库里**已知**的获得牌（`createdCards`）一并列出，
+    /// 并给出身份未知的复制数（`unknownCount`）。
+    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（3）点」
+    /// ——卡文不限区域，裂魂者洗进牌库的那几张同样受影响；
+    /// `JAIL_434` 被奴役的影魔写的是「使你**手牌中**……」，就不开这一项。
+    #[serde(
+        default,
+        rename = "includeDeck",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub include_deck: Option<bool>,
     #[serde(flatten)]
     pub filter: DrawPoolFilter,
+}
+
+/// 手牌 / 「获得账」里的一个实体，供来源谓词判定。
+///
+/// 谓词是实体级的而不是卡级的：同一张卡可以既在卡组里又是发现来的，
+/// 只有实体才知道自己的来路。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HandAffectEntity {
+    pub card_id: String,
+    /// 非本人牌库起始牌（登记在 `myHandGained` / `created` 上）
+    pub gained: bool,
+    /// 来自其它职业 / 对手
+    pub foreign: bool,
+    /// 实体就在手牌里；`false` = 只在「获得账」上（已洗入牌库的敌方复制等），
+    /// 只有 `includeDeck` 规则看得到
+    pub in_hand: bool,
+}
+
+/// 实体的**来源**是否满足规则（卡面形态另由 [`card_matches_deck_affect`] 判）。
+#[must_use]
+pub fn entity_matches_deck_affect(entity: &HandAffectEntity, rule: &DeckAffectRule) -> bool {
+    // 不在手牌里的获得牌只对 includeDeck 规则可见：否则「手牌中……」那类卡
+    // 会把已经洗进牌库的复制也列出来
+    if !entity.in_hand && rule.include_deck != Some(true) {
+        return false;
+    }
+    if rule.gained.is_some_and(|want| want != entity.gained) {
+        return false;
+    }
+    if rule.foreign.is_some_and(|want| want != entity.foreign) {
+        return false;
+    }
+    true
 }
 
 impl AffectKind {
@@ -128,7 +195,116 @@ impl DeckAffectTables {
 
 #[cfg(test)]
 mod tests {
-    use super::{deck_affect_heading_key, AffectKind, DeckAffectRule, DeckAffectSource};
+    use super::{
+        deck_affect_heading_key, entity_matches_deck_affect, AffectKind, DeckAffectRule,
+        DeckAffectSource, HandAffectEntity,
+    };
+
+    fn rule(json: serde_json::Value) -> DeckAffectRule {
+        serde_json::from_value(json).expect("应能反序列化")
+    }
+
+    fn entity(gained: bool, foreign: bool, in_hand: bool) -> HandAffectEntity {
+        HandAffectEntity {
+            card_id: "X".to_owned(),
+            gained,
+            foreign,
+            in_hand,
+        }
+    }
+
+    #[test]
+    fn provenance_predicates_round_trip() {
+        let r = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand",
+            "gained": true, "foreign": true, "includeDeck": true
+        }));
+        assert_eq!(r.gained, Some(true));
+        assert_eq!(r.foreign, Some(true));
+        assert_eq!(r.include_deck, Some(true));
+        let back = serde_json::to_value(&r).expect("应能序列化");
+        assert_eq!(back["includeDeck"], true, "落盘键名是 camelCase");
+
+        // 三项都缺省时不写出来（旧规则的 JSON 一字不变）
+        let plain = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "type": "SPELL"
+        }));
+        assert_eq!(
+            (plain.gained, plain.foreign, plain.include_deck),
+            (None, None, None)
+        );
+        let back = serde_json::to_value(&plain).expect("应能序列化");
+        assert!(back.get("gained").is_none() && back.get("includeDeck").is_none());
+    }
+
+    #[test]
+    fn rules_without_predicates_take_every_hand_entity() {
+        let r = rule(serde_json::json!({ "affect": "costReduce", "source": "hand" }));
+        for (gained, foreign) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert!(entity_matches_deck_affect(
+                &entity(gained, foreign, true),
+                &r
+            ));
+        }
+        assert!(
+            !entity_matches_deck_affect(&entity(true, true, false), &r),
+            "没开 includeDeck 就看不见牌库侧的获得牌"
+        );
+    }
+
+    #[test]
+    fn gained_and_foreign_are_independent_filters() {
+        let gained_only = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "gained": true
+        }));
+        assert!(entity_matches_deck_affect(
+            &entity(true, false, true),
+            &gained_only
+        ));
+        assert!(!entity_matches_deck_affect(
+            &entity(false, true, true),
+            &gained_only
+        ));
+
+        let foreign_only = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "foreign": true
+        }));
+        assert!(entity_matches_deck_affect(
+            &entity(false, true, true),
+            &foreign_only
+        ));
+        assert!(!entity_matches_deck_affect(
+            &entity(true, false, true),
+            &foreign_only
+        ));
+
+        // `false` 是有意义的取值，不等于缺省
+        let never_gained = rule(serde_json::json!({
+            "affect": "buff", "source": "hand", "gained": false
+        }));
+        assert!(entity_matches_deck_affect(
+            &entity(false, false, true),
+            &never_gained
+        ));
+        assert!(!entity_matches_deck_affect(
+            &entity(true, false, true),
+            &never_gained
+        ));
+    }
+
+    #[test]
+    fn include_deck_opens_the_ledger_side() {
+        let r = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand",
+            "gained": true, "foreign": true, "includeDeck": true
+        }));
+        assert!(entity_matches_deck_affect(&entity(true, true, false), &r));
+        assert!(entity_matches_deck_affect(&entity(true, true, true), &r));
+        assert!(
+            !entity_matches_deck_affect(&entity(true, false, false), &r),
+            "来源谓词照样要过"
+        );
+    }
 
     #[test]
     fn heading_keys_match_ts() {
