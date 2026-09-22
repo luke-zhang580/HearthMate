@@ -115,6 +115,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         paths.user_data.display()
     );
 
+    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）
+    apply_pending_restore(&paths.user_data);
+
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
     let mut settings = SettingsStore::load(
@@ -495,6 +498,31 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
         }
     });
     true
+}
+
+/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；只留痕，不阻塞启动。
+///
+/// 失败时 hm-data 已撤销到恢复前并丢弃标记——照旧数据启动，不会每次启动反复失败。
+fn apply_pending_restore(user_data: &std::path::Path) {
+    use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
+    match apply_pending_restore(user_data) {
+        Ok(RestoreOutcome::Nothing) => {}
+        Ok(RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        }) => tracing::warn!(
+            "[restore] 已从备份换入 {} 个文件（{}）；挪走旧 WAL {:?}；换入前的原文件在 {}",
+            files.len(),
+            files.join(", "),
+            displaced,
+            previous_dir.display()
+        ),
+        Ok(RestoreOutcome::Discarded(why)) => {
+            tracing::error!("[restore] 待换入的备份标记无效，已丢弃（数据未动）：{why}");
+        }
+        Err(e) => tracing::error!("[restore] 换入备份失败，已回退到恢复前的数据：{e}"),
+    }
 }
 
 /// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上（TS `withArenaDeckFrameStats`，CR-28）：

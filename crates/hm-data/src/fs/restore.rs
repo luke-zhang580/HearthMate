@@ -1,0 +1,497 @@
+//! 「从备份恢复」的两段式换入（CR-44）。
+//!
+//! # 为什么不能直接覆盖
+//!
+//! 进程内的各个 store（战绩 / 竞技场 / 卡组库 / 设置…）都持有内存态，且会在退出 flush、
+//! 设置变更、下一局落库时整份回写。恢复时直接把备份拷进 userData，下一次回写就会用内存里的
+//! 旧态把刚恢复的文件盖掉。因此恢复拆成两段：
+//!
+//! 1. **暂存**（[`stage_restore`]，运行中的进程调用）：备份文件只拷进
+//!    `userData/.restore-staging/`，再原子写标记 `userData/.restore-pending.json`；
+//!    userData 本身一个字节都不动。随后应用重启——退出 flush 写的仍是旧目录，无害。
+//! 2. **换入**（[`apply_pending_restore`]，下次启动、任何 store 打开之前调用）：
+//!    逐个把原文件挪进 `.restore-rollback/`、把暂存文件改名进 userData。
+//!
+//! # 失败与中断都能回退
+//!
+//! - 换入中途任何一步失败：按逆序撤销（暂存文件挪回暂存目录、原文件挪回原位），
+//!   丢弃标记，userData 回到恢复前的样子；
+//! - 换入中途进程被杀：标记停在 `swapping` 阶段，下次启动先按同一套撤销规则回到换入前，
+//!   再重新换入。撤销只依赖「文件在哪个目录」这一事实，不依赖内存状态：
+//!   暂存目录里缺了某个文件 ⇔ 它已经被改名进 userData。
+//! - 成功后原文件整体留在 `.restore-previous/`（只保留最近一次），误恢复还能手工找回。
+//!
+//! # WAL 伴生文件
+//!
+//! `matches.json` / `decks.json` 各有一个 `.wal` 增量日志，开档时叠在快照上重放。
+//! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
+//! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::atomic::{write_json_atomic, AtomicWriteOptions};
+use super::backup::{backup_copy_user_data_files, backup_join};
+use super::FsError;
+
+/// 暂存目录（相对 userData）。
+pub const RESTORE_STAGING_DIR: &str = ".restore-staging";
+/// 换入期间放原文件的目录（相对 userData）。
+pub const RESTORE_ROLLBACK_DIR: &str = ".restore-rollback";
+/// 最近一次成功换入前的原文件（相对 userData）。
+pub const RESTORE_PREVIOUS_DIR: &str = ".restore-previous";
+/// 待换入标记（相对 userData）。
+pub const RESTORE_MARKER_FILE: &str = ".restore-pending.json";
+/// 标记格式版本。
+pub const RESTORE_MARKER_VERSION: u32 = 1;
+
+/// 快照 → 它的增量日志。
+const WAL_COMPANIONS: [(&str, &str); 2] = [
+    ("matches.json", "matches.json.wal"),
+    ("decks.json", "decks.json.wal"),
+];
+
+/// 标记所处阶段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestorePhase {
+    /// 暂存完成，等下次启动换入。
+    Staged,
+    /// 换入进行中（启动时见到它 = 上次换入被中断）。
+    Swapping,
+}
+
+/// `.restore-pending.json` 的内容。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreMarker {
+    /// 格式版本（[`RESTORE_MARKER_VERSION`]）。
+    pub v: u32,
+    /// 阶段。
+    pub phase: RestorePhase,
+    /// 暂存目录里、要换进 userData 的文件名。
+    pub files: Vec<String>,
+    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL）。
+    #[serde(default)]
+    pub displaced: Vec<String>,
+}
+
+/// [`apply_pending_restore`] 的结论。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// 没有待换入的恢复。
+    Nothing,
+    /// 已换入。
+    Applied {
+        /// 换进 userData 的文件。
+        files: Vec<String>,
+        /// 实际挪走的旧 WAL。
+        displaced: Vec<String>,
+        /// 换入前的原文件放在哪。
+        previous_dir: PathBuf,
+    },
+    /// 标记读不懂（版本不认识 / 损坏）：已丢弃标记与暂存，userData 未动。
+    Discarded(String),
+}
+
+fn staging_dir(user_data: &Path) -> PathBuf {
+    user_data.join(RESTORE_STAGING_DIR)
+}
+
+fn rollback_dir(user_data: &Path) -> PathBuf {
+    user_data.join(RESTORE_ROLLBACK_DIR)
+}
+
+fn marker_path(user_data: &Path) -> PathBuf {
+    user_data.join(RESTORE_MARKER_FILE)
+}
+
+fn remove_dir_if_present(dir: &Path) -> Result<(), FsError> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(FsError::io("rmdir", dir, e)),
+    }
+}
+
+fn remove_file_if_present(file: &Path) -> Result<(), FsError> {
+    match fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(FsError::io("unlink", file, e)),
+    }
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), FsError> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+    }
+    fs::rename(from, to).map_err(|e| FsError::io("rename", from, e))
+}
+
+fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
+    write_json_atomic(
+        &marker_path(user_data),
+        marker,
+        None,
+        AtomicWriteOptions::durable(),
+    )
+}
+
+/// 第一段：把备份暂存进 `userData/.restore-staging/` 并写标记；**不动 userData 里的现有文件**。
+///
+/// 返回暂存了哪些文件；备份里一个白名单文件都没有时返回空列表且不留标记。
+/// 已有的待换入恢复会被这一次替换（以最后一次用户操作为准）。
+///
+/// # Errors
+/// 复制或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
+pub fn stage_restore(
+    names: &[&str],
+    backup_dir: &Path,
+    user_data: &Path,
+) -> Result<Vec<String>, FsError> {
+    let staging = staging_dir(user_data);
+    remove_file_if_present(&marker_path(user_data))?;
+    remove_dir_if_present(&staging)?;
+    let staged = (|| -> Result<Vec<String>, FsError> {
+        let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
+        if files.is_empty() {
+            return Ok(files);
+        }
+        let displaced: Vec<String> = WAL_COMPANIONS
+            .iter()
+            .filter(|(base, wal)| {
+                files.iter().any(|f| f == base) && !files.iter().any(|f| f == wal)
+            })
+            .map(|(_, wal)| (*wal).to_string())
+            .collect();
+        write_marker(
+            user_data,
+            &RestoreMarker {
+                v: RESTORE_MARKER_VERSION,
+                phase: RestorePhase::Staged,
+                files: files.clone(),
+                displaced,
+            },
+        )?;
+        Ok(files)
+    })();
+    match staged {
+        Ok(files) if !files.is_empty() => Ok(files),
+        other => {
+            let _ = remove_file_if_present(&marker_path(user_data));
+            let _ = remove_dir_if_present(&staging);
+            other
+        }
+    }
+}
+
+/// 撤销（部分）换入：回到「暂存目录齐全、userData 是原样」。只看文件在哪，可重复执行。
+fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
+    let staging = staging_dir(user_data);
+    let rollback = rollback_dir(user_data);
+    let mut first_err: Option<FsError> = None;
+    let mut keep = |r: Result<(), FsError>| {
+        if let Err(e) = r {
+            first_err.get_or_insert(e);
+        }
+    };
+    for name in marker.displaced.iter().rev() {
+        let (Ok(saved), Ok(live)) = (backup_join(&rollback, name), backup_join(user_data, name))
+        else {
+            continue;
+        };
+        if saved.exists() {
+            keep(rename(&saved, &live));
+        }
+    }
+    for name in marker.files.iter().rev() {
+        let (Ok(staged), Ok(saved), Ok(live)) = (
+            backup_join(&staging, name),
+            backup_join(&rollback, name),
+            backup_join(user_data, name),
+        ) else {
+            continue;
+        };
+        // 暂存里缺它 ⇔ 它已被改名进 userData：挪回暂存
+        if !staged.exists() && live.exists() {
+            keep(rename(&live, &staged));
+        }
+        if saved.exists() {
+            keep(rename(&saved, &live));
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+/// 换入；返回实际挪走的旧 WAL（标记里列的是「可能存在」的全部伴生 WAL——暂存之后、
+/// 重启之前内存里的旧 store 仍可能新建它们，所以标记不按暂存那一刻的现状裁剪）。
+fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsError> {
+    let staging = staging_dir(user_data);
+    let rollback = rollback_dir(user_data);
+    for name in &marker.files {
+        let staged = backup_join(&staging, name)?;
+        let saved = backup_join(&rollback, name)?;
+        let live = backup_join(user_data, name)?;
+        if live.exists() {
+            rename(&live, &saved)?;
+        }
+        rename(&staged, &live)?;
+    }
+    let mut moved = Vec::new();
+    for name in &marker.displaced {
+        let saved = backup_join(&rollback, name)?;
+        let live = backup_join(user_data, name)?;
+        if live.exists() {
+            rename(&live, &saved)?;
+            moved.push(name.clone());
+        }
+    }
+    Ok(moved)
+}
+
+/// 丢弃待换入的恢复（标记 + 暂存）；userData 不动。
+fn discard(user_data: &Path) {
+    let _ = remove_file_if_present(&marker_path(user_data));
+    let _ = remove_dir_if_present(&staging_dir(user_data));
+}
+
+/// 第二段：启动时、**任何 store 打开之前**把暂存的备份换进 userData。
+///
+/// 没有标记 → [`RestoreOutcome::Nothing`]；标记读不懂 → 丢弃并 [`RestoreOutcome::Discarded`]。
+///
+/// # Errors
+/// 换入失败。此时已撤销到恢复前的样子、标记与暂存已丢弃（不会在每次启动反复失败）；
+/// 撤销本身也失败时错误里带的是换入那一步的原因，残留文件留在 `.restore-rollback/` 供人工处理。
+pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError> {
+    let marker_file = marker_path(user_data);
+    let bytes = match fs::read(&marker_file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(RestoreOutcome::Nothing),
+        Err(e) => return Err(FsError::io("read", &marker_file, e)),
+    };
+    let marker = match serde_json::from_slice::<RestoreMarker>(&bytes) {
+        Ok(m) if m.v == RESTORE_MARKER_VERSION => m,
+        Ok(m) => {
+            discard(user_data);
+            return Ok(RestoreOutcome::Discarded(format!(
+                "标记版本 {} 不认识",
+                m.v
+            )));
+        }
+        Err(e) => {
+            discard(user_data);
+            return Ok(RestoreOutcome::Discarded(format!("标记损坏：{e}")));
+        }
+    };
+    let rollback = rollback_dir(user_data);
+    if marker.phase == RestorePhase::Swapping {
+        // 上次换入被中断：先回到换入前，再从头换
+        undo_swap(user_data, &marker)?;
+    }
+    remove_dir_if_present(&rollback)?;
+    let swapping = RestoreMarker {
+        phase: RestorePhase::Swapping,
+        ..marker.clone()
+    };
+    write_marker(user_data, &swapping)?;
+    let displaced = match swap_in(user_data, &swapping) {
+        Ok(moved) => moved,
+        Err(e) => {
+            let undone = undo_swap(user_data, &swapping);
+            if undone.is_ok() {
+                discard(user_data);
+                let _ = remove_dir_if_present(&rollback);
+            }
+            return Err(e);
+        }
+    };
+    let previous = user_data.join(RESTORE_PREVIOUS_DIR);
+    // 标记先删：此后再中断也只是回滚目录没挪成 previous，数据已经是恢复后的样子
+    remove_file_if_present(&marker_file)?;
+    let _ = remove_dir_if_present(&staging_dir(user_data));
+    let _ = remove_dir_if_present(&previous);
+    let previous_dir = if fs::rename(&rollback, &previous).is_ok() {
+        previous
+    } else {
+        rollback
+    };
+    Ok(RestoreOutcome::Applied {
+        files: marker.files,
+        displaced,
+        previous_dir,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, name: &str, text: &str) {
+        fs::create_dir_all(dir).expect("mkdir");
+        fs::write(dir.join(name), text).expect("write");
+    }
+
+    fn read(dir: &Path, name: &str) -> Option<String> {
+        fs::read_to_string(dir.join(name)).ok()
+    }
+
+    const NAMES: [&str; 4] = [
+        "matches.json",
+        "matches.json.wal",
+        "decks.json",
+        "settings.json",
+    ];
+
+    /// 当前数据：战绩快照 + WAL + 设置；备份：战绩快照（无 WAL）+ 卡组库。
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, "matches.json.wal", "old-wal");
+        write(&ud, "settings.json", "old-settings");
+        write(&bk, "matches.json", "new-matches");
+        write(&bk, "decks.json", "new-decks");
+        (root, ud, bk)
+    }
+
+    /// 暂存阶段一个字节都不动 userData（CR-44：运行中的 store 回写不会盖掉恢复结果）。
+    #[test]
+    fn staging_leaves_user_data_untouched() {
+        let (_root, ud, bk) = fixture();
+        let staged = stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        assert_eq!(staged, vec!["matches.json", "decks.json"]);
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+        assert_eq!(read(&ud, "matches.json.wal").as_deref(), Some("old-wal"));
+        assert!(read(&ud, "decks.json").is_none());
+        assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "要留标记");
+        assert_eq!(
+            read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
+            Some("new-matches")
+        );
+    }
+
+    /// 备份里一个白名单文件都没有：不留标记、不留暂存。
+    #[test]
+    fn empty_backup_stages_nothing() {
+        let (root, ud, _bk) = fixture();
+        let empty = root.path().join("empty");
+        fs::create_dir_all(&empty).expect("mkdir");
+        assert!(stage_restore(&NAMES, &empty, &ud).expect("暂存").is_empty());
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists());
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists());
+    }
+
+    /// 下次启动换入：新文件就位、旧 WAL 挪走、原文件留在 `.restore-previous`，标记与暂存清掉。
+    #[test]
+    fn apply_swaps_in_and_keeps_previous() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let out = apply_pending_restore(&ud).expect("换入");
+        let RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        } = out
+        else {
+            panic!("应已换入：{out:?}");
+        };
+        assert_eq!(files, vec!["matches.json", "decks.json"]);
+        assert_eq!(displaced, vec!["matches.json.wal"]);
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert!(
+            read(&ud, "matches.json.wal").is_none(),
+            "旧 WAL 不得叠进恢复后的快照"
+        );
+        assert_eq!(read(&ud, "settings.json").as_deref(), Some("old-settings"));
+        assert_eq!(previous_dir, ud.join(RESTORE_PREVIOUS_DIR));
+        assert_eq!(
+            read(&previous_dir, "matches.json").as_deref(),
+            Some("old-matches")
+        );
+        assert_eq!(
+            read(&previous_dir, "matches.json.wal").as_deref(),
+            Some("old-wal")
+        );
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists());
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists());
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+        // 再启动一次：什么也不做
+        assert_eq!(
+            apply_pending_restore(&ud).expect("二次"),
+            RestoreOutcome::Nothing
+        );
+    }
+
+    /// 换入中途失败：撤销到恢复前，丢弃标记（不会每次启动反复失败）。
+    #[test]
+    fn failed_swap_rolls_back_to_the_original() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        // 让第二个文件的暂存副本凭空消失 → 改名失败
+        fs::remove_file(ud.join(RESTORE_STAGING_DIR).join("decks.json")).expect("删暂存");
+        assert!(apply_pending_restore(&ud).is_err(), "换入应失败");
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some("old-matches"),
+            "已换入的要撤回"
+        );
+        assert_eq!(read(&ud, "matches.json.wal").as_deref(), Some("old-wal"));
+        assert!(read(&ud, "decks.json").is_none());
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "失败后丢弃标记");
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+    }
+
+    /// 上次换入被杀在半路（第一个文件已换、标记停在 swapping）：先撤销再从头换，结果与一次成功相同。
+    #[test]
+    fn interrupted_swap_resumes_cleanly() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let rb = ud.join(RESTORE_ROLLBACK_DIR);
+        fs::create_dir_all(&rb).expect("mkdir");
+        fs::rename(ud.join("matches.json"), rb.join("matches.json")).expect("挪原件");
+        fs::rename(
+            ud.join(RESTORE_STAGING_DIR).join("matches.json"),
+            ud.join("matches.json"),
+        )
+        .expect("换入第一个");
+        let marker: RestoreMarker =
+            serde_json::from_slice(&fs::read(ud.join(RESTORE_MARKER_FILE)).expect("读标记"))
+                .expect("解析标记");
+        write_marker(
+            &ud,
+            &RestoreMarker {
+                phase: RestorePhase::Swapping,
+                ..marker
+            },
+        )
+        .expect("改阶段");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("续换"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert!(read(&ud, "matches.json.wal").is_none());
+        let prev = ud.join(RESTORE_PREVIOUS_DIR);
+        assert_eq!(read(&prev, "matches.json").as_deref(), Some("old-matches"));
+    }
+
+    /// 标记损坏：丢弃，不动 userData。
+    #[test]
+    fn corrupt_marker_is_discarded() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        fs::write(ud.join(RESTORE_MARKER_FILE), "{not json").expect("写坏");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("丢弃"),
+            RestoreOutcome::Discarded(_)
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists());
+    }
+}

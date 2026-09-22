@@ -1707,7 +1707,8 @@ function bindStatusEvents(): void {
       if (error) statusFail(diagBtn, error);
     });
   });
-  // 从备份恢复（M8）：成功后必须提示重启，内存里的 store 仍是旧的
+  // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
+  // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
   const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
   onAsync(restoreBtn, 'click', async () => {
     await withButtonLoading(restoreBtn, async () => {

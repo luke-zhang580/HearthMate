@@ -359,10 +359,11 @@ interface MainApi {
     files?: string[];
     error?: string;
   }>;
-  /** 从备份恢复（M8）：ok 时 restored 为回填的文件名，需重启应用 */
+  /** 从备份恢复（M8 / CR-44）：ok 时 restored 为已暂存的文件名，restarting 为真表示应用即将自动重启换入 */
   restoreData(): Promise<{
     ok: boolean;
     restored?: string[];
+    restarting?: boolean;
     error?: string;
   }>;
   /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */

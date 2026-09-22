@@ -1,15 +1,17 @@
 //! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `src/main/fsSafe.ts`）。
 //!
-//! 三个子模块各管一段：
+//! 四个子模块各管一段：
 //!
 //! | 子模块 | 管什么 | TS 对应 |
 //! | --- | --- | --- |
 //! | [`atomic`] | 原子写、fsync 档位、rename 退避、临时文件清理、带重试的读 | `writeFileAtomic*` / `cleanupStaleTempFiles` / `readTextFileWithRetry` |
 //! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 | `readJson*Safe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups` |
 //! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 | `BACKUP_USER_DATA_FILES` / `backup*` / `restoreUserDataFiles` / `listCorruptBackups` |
+//! | [`restore`] | 恢复备份的两段式换入：暂存 + 标记，下次启动 store 打开前原子换入（CR-44） | —（Electron 版直接覆盖） |
 
 pub mod atomic;
 pub mod backup;
+pub mod restore;
 pub mod safe_json;
 
 use std::io;
