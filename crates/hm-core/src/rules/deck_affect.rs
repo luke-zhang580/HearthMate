@@ -9,7 +9,6 @@
 //! | `DeckAffectRule` | [`DeckAffectRule`] |
 //! | `DECK_AFFECT_RULES` | [`DeckAffectTables::rules`] |
 //! | `deckAffectOf` | [`DeckAffectTables::deck_affect_of`] |
-//! | `deckAffectHeadingKey` | [`deck_affect_heading_key`] |
 //! | `cardMatchesDeckAffect` | [`card_matches_deck_affect`] |
 //! | （无，Rust 新增） | [`entity_matches_deck_affect`] / [`HandAffectEntity`] |
 //!
@@ -121,16 +120,6 @@ impl AffectKind {
     }
 }
 
-/// 弹层标题的 i18n 键。
-#[must_use]
-pub fn deck_affect_heading_key(kind: Option<AffectKind>) -> &'static str {
-    match kind {
-        Some(AffectKind::CostReduce) => "pop.costReduce",
-        Some(AffectKind::Buff) => "pop.deckBuff",
-        None => "pop.affected",
-    }
-}
-
 /// 卡是否落在该联动规则的过滤器里（与抽牌池同口径）。
 #[must_use]
 pub fn card_matches_deck_affect(card: &DrawPoolCard, rule: &DeckAffectRule) -> bool {
@@ -196,8 +185,7 @@ impl DeckAffectTables {
 #[cfg(test)]
 mod tests {
     use super::{
-        deck_affect_heading_key, entity_matches_deck_affect, AffectKind, DeckAffectRule,
-        DeckAffectSource, HandAffectEntity,
+        entity_matches_deck_affect, AffectKind, DeckAffectRule, DeckAffectSource, HandAffectEntity,
     };
 
     fn rule(json: serde_json::Value) -> DeckAffectRule {
@@ -304,19 +292,6 @@ mod tests {
             !entity_matches_deck_affect(&entity(true, false, false), &r),
             "来源谓词照样要过"
         );
-    }
-
-    #[test]
-    fn heading_keys_match_ts() {
-        assert_eq!(
-            deck_affect_heading_key(Some(AffectKind::CostReduce)),
-            "pop.costReduce"
-        );
-        assert_eq!(
-            deck_affect_heading_key(Some(AffectKind::Buff)),
-            "pop.deckBuff"
-        );
-        assert_eq!(deck_affect_heading_key(None), "pop.affected");
     }
 
     #[test]

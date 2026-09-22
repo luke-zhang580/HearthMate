@@ -100,18 +100,7 @@ impl std::fmt::Debug for BgCtx<'_> {
     }
 }
 
-impl<'a> BgCtx<'a> {
-    /// 降级成只读上下文（可写路径里要调 `&self` 方法时用）。
-    #[must_use]
-    pub fn as_read(&'a self) -> BgReadCtx<'a> {
-        BgReadCtx {
-            bg: self.bg,
-            cs: self.cs,
-            cards: self.cards,
-            settings: self.settings,
-        }
-    }
-}
+impl<'a> BgCtx<'a> {}
 
 impl std::fmt::Debug for dyn BgOps {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

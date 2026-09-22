@@ -464,12 +464,6 @@ impl MatchStore {
         self.issue_list.clone()
     }
 
-    /// 归档文件路径（TS `archivePath()`）。
-    #[must_use]
-    pub fn archive_path(&self) -> &Path {
-        &self.archive_file
-    }
-
     /// 活动集只读快照（TS `list()`；返回副本，调用方随便排序也不会破坏内部不变量）。
     #[must_use]
     pub fn list(&self) -> Vec<MatchRecord> {

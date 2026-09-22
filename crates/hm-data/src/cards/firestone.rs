@@ -384,12 +384,6 @@ pub fn pick_best_firestone_pack(candidates: &[Value]) -> FirestonePack {
     best.unwrap_or_else(empty_firestone_pack)
 }
 
-/// 取一个具名分组（TS 的 `firestoneGroup`）。
-#[must_use]
-pub fn firestone_group<'a>(pack: &'a FirestonePack, name: &str) -> &'a [String] {
-    pack.groups.get(name).map_or(&[], Vec::as_slice)
-}
-
 /// 牌池是否「看起来是黑暗馈赠」：命中数 ≥ min(3, 池大小)，1–2 张的小池要全中。
 #[must_use]
 pub fn dark_gift_pool_hit(ids: &[&str], is_gift: impl Fn(&str) -> bool) -> bool {

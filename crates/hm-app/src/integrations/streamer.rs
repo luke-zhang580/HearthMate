@@ -21,104 +21,6 @@
 
 use hm_core::types::{AppState, MatchRecord};
 
-/* ═══════════════════ 遮罩显隐 / 窗口期 / 定时器（shared/streamer.ts） ═══════════════════ */
-
-/// `inGame` / `streamerMode` 沿上的遮罩起点动作。
-///
-/// 对应 `src/shared/streamer.ts:StreamerMaskStartAction`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamerMaskStartAction {
-    /// 记下起点（首次进局）
-    Set,
-    /// 重置起点（局中打开开关）
-    Reset,
-    /// 清掉起点（离局）
-    Clear,
-    /// 保持不动
-    Keep,
-}
-
-/// `shared/streamer.ts:streamerMaskGameStartAction`。
-///
-/// 无起点则记、中途开开关则重置、离局则清。
-#[must_use]
-pub fn streamer_mask_game_start_action(
-    in_game: bool,
-    has_start: bool,
-    streamer_mode_on: bool,
-    last_streamer_mode_on: Option<bool>,
-) -> StreamerMaskStartAction {
-    if !in_game {
-        return StreamerMaskStartAction::Clear;
-    }
-    if !has_start {
-        return StreamerMaskStartAction::Set;
-    }
-    if streamer_mode_on && last_streamer_mode_on == Some(false) {
-        return StreamerMaskStartAction::Reset;
-    }
-    StreamerMaskStartAction::Keep
-}
-
-/// 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面。
-///
-/// `shared/streamer.ts:STREAMER_MASK_SHOW_MS`。
-pub const STREAMER_MASK_SHOW_MS: i64 = 20_000;
-
-/// `shared/streamer.ts:streamerMaskWithinWindow`。
-#[must_use]
-pub fn streamer_mask_within_window(start_ts: i64, now: i64, window_ms: i64) -> bool {
-    start_ts > 0 && now - start_ts < window_ms
-}
-
-/// 主窗 / 悬浮层遮罩显隐（`shared/streamer.ts:streamerMaskMainVisible`）的入参。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StreamerMaskMainOpts {
-    /// 主播模式开关
-    pub enabled: bool,
-    /// 设置页预览中
-    pub preview: bool,
-    /// 对局中
-    pub in_game: bool,
-    /// 「始终遮挡」档
-    pub always: bool,
-    /// 处于开局窗口期内
-    pub within_window: bool,
-}
-
-/// `shared/streamer.ts:streamerMaskMainVisible`。
-#[must_use]
-pub fn streamer_mask_main_visible(opts: StreamerMaskMainOpts) -> bool {
-    opts.enabled && (opts.preview || (opts.in_game && (opts.always || opts.within_window)))
-}
-
-/// 战棋遮罩显隐（`shared/streamer.ts:streamerMaskBgVisible`）的入参。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StreamerMaskBgOpts {
-    /// 主播模式开关
-    pub enabled: bool,
-    /// 设置页预览中
-    pub preview: bool,
-    /// 对局中
-    pub in_game: bool,
-    /// 有战棋面板数据
-    pub has_bg: bool,
-}
-
-/// `shared/streamer.ts:streamerMaskBgVisible`。
-#[must_use]
-pub fn streamer_mask_bg_visible(opts: StreamerMaskBgOpts) -> bool {
-    opts.enabled && (opts.preview || (opts.in_game && opts.has_bg))
-}
-
-/// `shared/streamer.ts:streamerMaskTimerDelay`：到窗口期结束还差多久重算显隐。
-///
-/// `pad` 是两端各留的余量（TS 默认 250 ms），返回值下限也是 `pad`。
-#[must_use]
-pub fn streamer_mask_timer_delay(start_ts: i64, now: i64, window_ms: i64, pad: i64) -> i64 {
-    (start_ts + window_ms - now + pad).max(pad)
-}
-
 /* ═══════════════════════════ 对手名脱敏（streamerMode.ts） ═══════════════════════════ */
 
 /// `streamerMode.ts:streamerShouldMaskState`。
@@ -140,12 +42,6 @@ pub fn looks_like_battle_tag(name: &str) -> bool {
         .iter()
         .enumerate()
         .any(|(i, &b)| b == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
-}
-
-/// 展示用昵称：剥掉 `#数字`（TS `name.split('#')[0]`）。
-#[must_use]
-pub fn battle_tag_nick(name: &str) -> &str {
-    name.split('#').next().unwrap_or(name)
 }
 
 /// i18n 模板 `对手 {n}` → `对手 2`（TS `template.split('{n}').join(String(n))`，替换**全部**占位）。
@@ -246,30 +142,13 @@ pub fn visible_match_records(
     }
 }
 
-/// CSV / 回放导出隐私契约：仅主播模式且未显式保留时脱敏。
-pub fn export_match_records(
-    records: &mut [MatchRecord],
-    streamer_mode: bool,
-    preserve_real_names: bool,
-    opponent_label: &str,
-) {
-    visible_match_records(
-        records,
-        streamer_mode && !preserve_real_names,
-        opponent_label,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use hm_core::types::{AppState, BgHeroVM, BgOppMmrVM, BgVM, MatchRecord};
 
     use super::{
-        battle_tag_nick, export_match_records, format_mask_opponent_n, looks_like_battle_tag,
-        mask_match_opponent_names, mask_opponent_names, streamer_mask_bg_visible,
-        streamer_mask_game_start_action, streamer_mask_main_visible, streamer_mask_timer_delay,
-        streamer_mask_within_window, streamer_should_mask_state, visible_match_records, MaskLabels,
-        StreamerMaskBgOpts, StreamerMaskMainOpts, StreamerMaskStartAction, STREAMER_MASK_SHOW_MS,
+        format_mask_opponent_n, looks_like_battle_tag, mask_match_opponent_names,
+        mask_opponent_names, streamer_should_mask_state, visible_match_records, MaskLabels,
     };
 
     fn labels() -> MaskLabels {
@@ -470,25 +349,6 @@ mod tests {
         assert_eq!(on[0].opp_name.as_deref(), Some("对手"));
     }
 
-    #[test]
-    fn exports_mask_by_default_and_preserve_only_when_explicit() {
-        let source = MatchRecord {
-            opp_name: Some("Foe#1".to_owned()),
-            ..MatchRecord::default()
-        };
-        let mut masked = vec![source.clone()];
-        export_match_records(&mut masked, true, false, "对手");
-        assert_eq!(masked[0].opp_name.as_deref(), Some("对手"));
-
-        let mut explicit = vec![source.clone()];
-        export_match_records(&mut explicit, true, true, "对手");
-        assert_eq!(explicit[0].opp_name.as_deref(), Some("Foe#1"));
-
-        let mut normal = vec![source];
-        export_match_records(&mut normal, false, false, "对手");
-        assert_eq!(normal[0].opp_name.as_deref(), Some("Foe#1"));
-    }
-
     /// `streamerMode.test.ts:121` —— BattleTag 形态识别与昵称截取。
     #[test]
     fn battle_tag_shape() {
@@ -499,83 +359,12 @@ mod tests {
         // `#` 后不是数字不算（与 TS 的 /#\d+/ 一致）
         assert!(!looks_like_battle_tag("tag#"));
         assert!(!looks_like_battle_tag("#abc"));
-        assert_eq!(battle_tag_nick("Player#1234"), "Player");
-        assert_eq!(battle_tag_nick("拉格纳罗斯"), "拉格纳罗斯");
     }
 
-    /// `streamerMode.test.ts:130` —— 占位替换、窗口期、显隐、定时器口径。
+    /// `streamerMode.test.ts:130` —— 占位替换（窗口期 / 显隐 / 定时器归渲染层 `shared/streamer.ts`）。
     #[test]
-    fn mask_window_and_visibility() {
+    fn mask_opponent_n_template() {
         assert_eq!(format_mask_opponent_n("对手 {n}", 2), "对手 2");
         assert_eq!(format_mask_opponent_n("Opp {n} ({n})", 3), "Opp 3 (3)");
-        assert_eq!(STREAMER_MASK_SHOW_MS, 20_000);
-
-        assert_eq!(
-            streamer_mask_game_start_action(false, true, true, Some(true)),
-            StreamerMaskStartAction::Clear
-        );
-        assert_eq!(
-            streamer_mask_game_start_action(true, false, false, None),
-            StreamerMaskStartAction::Set
-        );
-        assert_eq!(
-            streamer_mask_game_start_action(true, true, true, Some(false)),
-            StreamerMaskStartAction::Reset
-        );
-        assert_eq!(
-            streamer_mask_game_start_action(true, true, true, Some(true)),
-            StreamerMaskStartAction::Keep
-        );
-
-        assert!(streamer_mask_within_window(
-            1000,
-            20_999,
-            STREAMER_MASK_SHOW_MS
-        ));
-        assert!(!streamer_mask_within_window(
-            1000,
-            21_000,
-            STREAMER_MASK_SHOW_MS
-        ));
-        assert!(!streamer_mask_within_window(0, 1000, STREAMER_MASK_SHOW_MS));
-
-        assert!(streamer_mask_main_visible(StreamerMaskMainOpts {
-            enabled: true,
-            preview: true,
-            ..StreamerMaskMainOpts::default()
-        }));
-        assert!(!streamer_mask_main_visible(StreamerMaskMainOpts {
-            enabled: true,
-            in_game: true,
-            ..StreamerMaskMainOpts::default()
-        }));
-        assert!(streamer_mask_main_visible(StreamerMaskMainOpts {
-            enabled: true,
-            in_game: true,
-            always: true,
-            ..StreamerMaskMainOpts::default()
-        }));
-
-        assert!(streamer_mask_bg_visible(StreamerMaskBgOpts {
-            enabled: true,
-            in_game: true,
-            has_bg: true,
-            preview: false,
-        }));
-        assert!(!streamer_mask_bg_visible(StreamerMaskBgOpts {
-            enabled: true,
-            in_game: true,
-            has_bg: false,
-            preview: false,
-        }));
-
-        assert_eq!(
-            streamer_mask_timer_delay(1000, 20_800, STREAMER_MASK_SHOW_MS, 250),
-            450
-        );
-        assert_eq!(
-            streamer_mask_timer_delay(1000, 21_000, STREAMER_MASK_SHOW_MS, 250),
-            250
-        );
     }
 }

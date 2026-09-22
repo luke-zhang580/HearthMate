@@ -160,24 +160,6 @@ pub fn arena_run_record_from_matches(
     }
 }
 
-/// 兼容签名：先按时间窗过滤再记账（TS `arenaRunWindowRecord`）。
-///
-/// 批量场景请用 [`group_arena_matches_by_run`] 避免 O(轮次 × 战绩)。
-#[must_use]
-pub fn arena_run_window_record(
-    start_ts: i64,
-    next_start_ts: i64,
-    stored_mode: Option<ArenaMode>,
-    matches: &[ArenaMatchRef<'_>],
-) -> ArenaRunRecord {
-    let window: Vec<ArenaMatchRef<'_>> = matches
-        .iter()
-        .copied()
-        .filter(|m| m.ts >= start_ts && m.ts < next_start_ts)
-        .collect();
-    arena_run_record_from_matches(stored_mode, &window)
-}
-
 /// 把竞技场战绩按轮次分组（TS `groupArenaMatchesByRun`）。
 ///
 /// `runs` 必须已按 `startTs` 升序（[`sort_arena_runs_chronologically`]）。

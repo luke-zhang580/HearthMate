@@ -675,18 +675,6 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// 测试用：本局是否由合成 gameStart 开始（L-28 守卫状态）。
-    #[must_use]
-    pub fn debug_synthesized_bind(&self) -> bool {
-        self.synthesized_bind
-    }
-
-    /// 测试用：额外回合候选是否挂起。
-    #[must_use]
-    pub fn debug_extra_turn_candidate(&self) -> bool {
-        self.cs.extra_turn_candidate
-    }
-
     /* ═══════════════════ 事件分派 ═══════════════════ */
 
     /// 解析器事件入口（TS `onPower`）。

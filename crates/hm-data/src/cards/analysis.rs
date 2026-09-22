@@ -54,16 +54,6 @@ pub fn mana_curve_bucket(cost: f64) -> usize {
     (cost.floor() as i64).clamp(0, 7) as usize
 }
 
-/// 已选牌费用汇总为 0–7+ 八档（与 [`analyze_deck`] 的 `curve` 同桶）。
-#[must_use]
-pub fn picks_to_curve(costs: &[f64]) -> Vec<i64> {
-    let mut curve = vec![0i64; 8];
-    for cost in costs {
-        curve[mana_curve_bucket(*cost)] += 1;
-    }
-    curve
-}
-
 fn dust_of(card: &CardData, rarity_key: &str) -> i64 {
     if card
         .set
@@ -175,20 +165,6 @@ mod tests {
             set: Some(set.into()),
             ..CardData::default()
         }
-    }
-
-    #[test]
-    fn curve_buckets_clamp_at_seven() {
-        assert_eq!(mana_curve_bucket(0.0), 0);
-        assert_eq!(mana_curve_bucket(6.9), 6);
-        assert_eq!(mana_curve_bucket(7.0), 7);
-        assert_eq!(mana_curve_bucket(25.0), 7);
-        assert_eq!(mana_curve_bucket(-3.0), 0);
-        assert_eq!(mana_curve_bucket(f64::NAN), 0);
-        assert_eq!(
-            picks_to_curve(&[0.0, 7.0, 9.0]),
-            vec![1, 0, 0, 0, 0, 0, 0, 2]
-        );
     }
 
     #[test]

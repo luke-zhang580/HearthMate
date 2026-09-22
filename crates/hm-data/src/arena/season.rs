@@ -213,30 +213,6 @@ pub fn arena_runs_in_season<T: Clone>(
         .collect()
 }
 
-/// 「高胜场次」列表口径（TS `arenaSeasonHighWinRuns`，规格 R-27）：
-/// 与摘要的 `highWins` **同一窗口**。
-#[must_use]
-pub fn arena_season_high_win_runs(
-    runs: &[ArenaSeasonRow],
-    season_start: i64,
-    min_wins: i64,
-) -> Vec<ArenaSeasonRow> {
-    let in_season = arena_runs_in_season(runs, season_start, &|r: &ArenaSeasonRow| r.start_ts);
-    arena_high_win_runs(&in_season, min_wins)
-}
-
-/// overlay 胜率色阶（TS `src/shared/arena.ts` 的 `arenaOfferWrTone`）：≥56 高 / ≥45 中 / 其余低。
-#[must_use]
-pub fn arena_offer_wr_tone(wr: f64) -> &'static str {
-    if wr >= 56.0 {
-        "wr-high"
-    } else if wr >= 45.0 {
-        "wr-mid"
-    } else {
-        "wr-low"
-    }
-}
-
 /// Firestone 职业分表文件名（全小写；TS `ARENA_CLASS_CONTEXTS`）。
 pub const ARENA_CLASS_CONTEXTS: [&str; 11] = [
     "deathknight",
@@ -326,15 +302,6 @@ mod tests {
     }
 
     #[test]
-    fn high_win_list_uses_the_same_window_as_the_recap() {
-        let runs = vec![row(50, 11, 1, true, None), row(200, 10, 1, true, None)];
-        let recap = arena_season_recap(&runs, 100);
-        let listed = arena_season_high_win_runs(&runs, 100, 10);
-        assert_eq!(recap.high_wins as usize, listed.len(), "两处数字必须对得上");
-        assert_eq!(listed.len(), 1);
-    }
-
-    #[test]
     fn score_avg_prefers_projected_then_rank() {
         assert_eq!(
             arena_run_score_avg(&[(Some(60.0), Some(1.0)), (None, Some(50.0))]),
@@ -342,13 +309,5 @@ mod tests {
         );
         assert_eq!(arena_run_score_avg(&[]), None);
         assert_eq!(arena_run_score_avg(&[(None, None)]), None);
-    }
-
-    #[test]
-    fn wr_tone_thresholds() {
-        assert_eq!(arena_offer_wr_tone(56.0), "wr-high");
-        assert_eq!(arena_offer_wr_tone(55.9), "wr-mid");
-        assert_eq!(arena_offer_wr_tone(45.0), "wr-mid");
-        assert_eq!(arena_offer_wr_tone(44.9), "wr-low");
     }
 }

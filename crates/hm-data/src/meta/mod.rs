@@ -16,7 +16,6 @@
 //! | `sanitizeStats` / `pruneMetricBundle` | [`sanitize_stats`] |
 //! | `mergeMetricBundlesWeighted` / `replaceMetricBundles` / `applyMetricBundle` | [`MetaCardStats`] 的三个 `*_bundle` 方法 |
 //! | `discoverWrFromStats` | [`discover_wr_from_stats`] |
-//! | `metaSampleNeedsTag` | [`meta_sample_needs_tag`] |
 //! | `loadFromFiles` 的 `signature` 记忆化（M-26） | [`MetaStatsDb::load_from_sources`] 的 `signature` 参数 |
 
 use indexmap::IndexMap;
@@ -275,12 +274,6 @@ pub struct MetaCardSources {
     pub mull_keep: Option<MetaMetricSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mull_wr: Option<MetaMetricSource>,
-}
-
-/// tooltip「示例数据」：该指标标了 `sample`，或未标且整库是演示样本。
-#[must_use]
-pub fn meta_sample_needs_tag(metric_source: Option<MetaMetricSource>, sample_flag: bool) -> bool {
-    metric_source == Some(MetaMetricSource::Sample) || (metric_source.is_none() && sample_flag)
 }
 
 /// 空库时返回 `None`（TS 的 `metaStatsOrNull`）。
@@ -973,18 +966,6 @@ mod tests {
         };
         assert!(discover_wr_from_stats(Some(&unreliable), false).is_none());
         assert!(discover_wr_from_stats(None, false).is_none());
-    }
-
-    #[test]
-    fn sample_tag_rules() {
-        assert!(meta_sample_needs_tag(Some(MetaMetricSource::Sample), false));
-        assert!(meta_sample_needs_tag(None, true));
-        assert!(!meta_sample_needs_tag(Some(MetaMetricSource::Cloud), true));
-        assert!(!meta_sample_needs_tag(None, false));
-        assert_eq!(meta_stats_or_null(true, 1), None);
-        assert_eq!(meta_stats_or_null(false, 1), Some(1));
-        assert!(!meta_stats_sample_flag(true, true));
-        assert!(meta_stats_sample_flag(false, true));
     }
 
     #[test]

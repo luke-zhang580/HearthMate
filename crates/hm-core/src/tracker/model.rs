@@ -154,12 +154,6 @@ pub fn should_persist_match(game_type: Option<&str>, record_friendly_matches: bo
     game_type != Some("GT_VS_FRIEND") || record_friendly_matches
 }
 
-/// `power-lines` 的 `catchupFinal` 归一（TS `powerCatchupFinal`）。
-#[must_use]
-pub fn power_catchup_final(catchup_final: Option<bool>) -> bool {
-    catchup_final == Some(true)
-}
-
 /// 空 `GameVM`（TS `emptyGame`）。
 #[must_use]
 pub fn empty_game(in_game: bool) -> GameVM {
@@ -288,11 +282,6 @@ impl DeckIndex {
         &self.map
     }
 
-    /// 可写视图。只许改 `remaining` / `premium`（成员未变不违反不变量）。
-    pub fn entries_mut(&mut self) -> &mut IndexMap<i64, DeckEntry> {
-        &mut self.map
-    }
-
     #[must_use]
     pub fn len(&self) -> usize {
         self.map.len()
@@ -373,18 +362,6 @@ impl DeckIndex {
     pub fn entry_of_mut(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<&mut DeckEntry> {
         let dbf = self.dbf_of(cards, card_id)?;
         self.map.get_mut(&dbf)
-    }
-
-    /// 测试用：缓存条目数。
-    #[must_use]
-    pub fn debug_lookup_size(&self) -> usize {
-        self.by_card_id.len()
-    }
-
-    /// 测试用：缓存里的值（外层 `None` = 未缓存，内层 `None` = 负缓存）。
-    #[must_use]
-    pub fn debug_lookup_get(&self, card_id: &str) -> Option<Option<i64>> {
-        self.by_card_id.get(card_id).copied()
     }
 }
 
@@ -472,8 +449,8 @@ pub fn known_at_deck_edge(
 mod tests {
     use super::{
         bg_tag_effective_health, effect_kind_order, grave_kind_order, is_battlegrounds_type,
-        is_unrecorded_game_type, power_catchup_final, replay_deck_history, schools_to_list,
-        should_persist_match, sideboard_remaining, unsupported_game_mode, GraveEntry, ReplayPath,
+        is_unrecorded_game_type, replay_deck_history, schools_to_list, should_persist_match,
+        sideboard_remaining, unsupported_game_mode, GraveEntry, ReplayPath,
     };
     use crate::types::{EffectKind, GraveKind, UnsupportedMode};
     use indexmap::{IndexMap, IndexSet};
@@ -515,9 +492,6 @@ mod tests {
         assert!(!should_persist_match(Some("GT_VS_FRIEND"), false));
         assert!(should_persist_match(Some("GT_VS_FRIEND"), true));
         assert!(should_persist_match(Some("GT_RANKED"), false));
-        assert!(power_catchup_final(Some(true)));
-        assert!(!power_catchup_final(Some(false)));
-        assert!(!power_catchup_final(None));
         assert_eq!(grave_kind_order(GraveKind::Milled), 2);
         assert_eq!(effect_kind_order(EffectKind::Location), 2);
     }

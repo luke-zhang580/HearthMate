@@ -1114,10 +1114,6 @@ impl Stores {
         f(&read_or_recover(&self.archetypes))
     }
 
-    pub fn with_cloud<R>(&self, f: impl FnOnce(&mut CloudStatsService) -> R) -> R {
-        f(&mut lock_or_recover(&self.cloud))
-    }
-
     pub fn with_cloud_state<R>(&self, f: impl FnOnce(&CloudState) -> R) -> R {
         f(&read_or_recover(&self.cloud_state))
     }

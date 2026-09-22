@@ -7,7 +7,7 @@
 //! | `stateShards.STATE_SHARD_KEYS` | [`STATE_SHARD_KEYS`]（直接引 `hm_core::types` 的那份，单源） |
 //! | `stateShards.splitStateShards` | [`split_state_shards`] |
 //! | `stateShards.stateShardDelta` | [`Broadcaster::flush`] 里按 revision 求增量（见下「AR-06」） |
-//! | `stateShards.mergeStateShards` | [`merge_state_shards`]（前端 shim 侧的合并，这里保留用于对拍） |
+//! | `stateShards.mergeStateShards` | 不移植：只在渲染层（前端 shim）合并 |
 //! | `overlayPolicy.stateContentKey` | [`hot_fingerprint`] |
 //! | `main.ts:flushState / broadcast` | [`Broadcaster`] |
 //! | `main.ts:ensureI18nPushed` | [`Broadcaster::i18n_pending`] |
@@ -72,23 +72,6 @@ pub fn split_state_shards(state: &Map<String, Value>) -> (Map<String, Value>, St
         }
     }
     (hot, shards)
-}
-
-/// 渲染层侧的合并（TS `mergeStateShards`）：热帧缺哪个分片就从缓存补哪个，自带的不覆盖。
-///
-/// 前端 shim（W1-frontend）内联同一份逻辑；这里保留是为了让两边的口径能在 Rust 侧对拍。
-#[must_use]
-pub fn merge_state_shards(hot: &Map<String, Value>, cache: &StateShards) -> Map<String, Value> {
-    let mut out = hot.clone();
-    for key in STATE_SHARD_KEYS {
-        if out.contains_key(key) {
-            continue;
-        }
-        if let Some(v) = cache.get(key) {
-            out.insert(key.to_string(), v.clone());
-        }
-    }
-    out
 }
 
 /// 字节串指纹（进程内稳定即可：只用于「与上一帧比」，不落盘、不跨进程）。
@@ -425,9 +408,8 @@ impl Broadcaster {
 #[cfg(test)]
 mod tests {
     use super::{
-        hot_fingerprint, merge_state_shards, splice_seq, split_state_shards, Broadcaster,
-        ShardValue, StateFrame, StateShards, I18N_CHANNEL, STATE_CHANNEL, STATE_SHARD_CHANNEL,
-        STATE_SHARD_KEYS,
+        hot_fingerprint, splice_seq, split_state_shards, Broadcaster, ShardValue, StateFrame,
+        I18N_CHANNEL, STATE_CHANNEL, STATE_SHARD_CHANNEL, STATE_SHARD_KEYS,
     };
     use serde_json::{json, Map, Value};
     use std::sync::Arc;
@@ -503,19 +485,6 @@ mod tests {
         assert_eq!(payload["seq"], json!(42));
         assert_eq!(payload["game"]["turn"], json!(3));
         assert_eq!(splice_seq(5, "{}"), r#"{"seq":5}"#);
-    }
-
-    #[test]
-    fn renderer_merge_does_not_overwrite_present_keys() {
-        let Value::Object(hot) = json!({ "game": 1, "settings": { "self": true } }) else {
-            unreachable!()
-        };
-        let mut cache = StateShards::new();
-        cache.insert("settings".to_string(), json!({ "cached": true }));
-        cache.insert("cloud".to_string(), json!({ "x": 1 }));
-        let merged = merge_state_shards(&hot, &cache);
-        assert_eq!(merged["settings"], json!({ "self": true }));
-        assert_eq!(merged["cloud"], json!({ "x": 1 }));
     }
 
     #[test]

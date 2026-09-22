@@ -6,7 +6,7 @@
 //! | `newerReleaseTag` | [`newer_release_tag`] |
 //! | `githubReleasesLatestUrl` | [`github_releases_latest_url`] |
 //! | `githubReleaseTagName` | [`github_release_tag_name`] |
-//! | `updateCheckAllowed` / `githubReleaseShouldNotify` | [`update_check_allowed`] / [`release_should_notify`] |
+//! | `updateCheckAllowed` / `githubReleaseShouldNotify` | 内联在 [`schedule_update_check`] / [`run_update_check`] |
 //! | `githubReleasesFetchHeaders` | [`GITHUB_HEADERS`] |
 //! | `readPackageUpdateRepo` / `resolveUpdateRepo` / `UPDATE_REPO_ENV` | [`read_package_update_repo`] / [`resolve_update_repo`] / [`UPDATE_REPO_ENV`] |
 //! | `updateCheckErrorMessage` | [`update_check_error_message`] |
@@ -139,18 +139,6 @@ pub fn github_release_tag_name(data: &Value) -> Option<&Value> {
 #[must_use]
 pub fn update_source_configured(owner_repo: &str) -> bool {
     github_releases_latest_url(owner_repo).is_some()
-}
-
-/// 允许发起检查：URL 合法 **且** 用户打开了 `checkUpdates`。
-#[must_use]
-pub fn update_check_allowed(url: Option<&str>, check_updates: bool) -> bool {
-    url.is_some_and(|u| !u.is_empty()) && check_updates
-}
-
-/// 有新版本才通知。
-#[must_use]
-pub fn release_should_notify(tag: Option<&str>) -> bool {
-    tag.is_some_and(|t| !t.is_empty())
 }
 
 /// `package.json` 里的构建期常量 `hearthmate.updateRepo`；缺省 / 非字符串回空串。
@@ -353,9 +341,9 @@ pub fn schedule_update_check(app: &AppHandle) {
 mod tests {
     use super::{
         github_release_tag_name, github_releases_latest_url, is_newer_version, newer_release_tag,
-        read_package_update_repo, release_should_notify, resolve_update_repo, run_update_check,
-        update_check_allowed, update_check_error_message, update_source_configured, JsonFetcher,
-        UnavailableFetcher, UpdateCheckResult, BUNDLED_PACKAGE_JSON,
+        read_package_update_repo, resolve_update_repo, run_update_check,
+        update_check_error_message, update_source_configured, JsonFetcher, UnavailableFetcher,
+        UpdateCheckResult, BUNDLED_PACKAGE_JSON,
     };
     use serde_json::{json, Value};
 
@@ -392,9 +380,6 @@ mod tests {
         assert!(newer_release_tag(Some(&json!("")), "0.9.0").is_none());
         assert!(newer_release_tag(Some(&json!(7)), "0.9.0").is_none());
         assert!(newer_release_tag(None, "0.9.0").is_none());
-        assert!(release_should_notify(Some("v1.0.0")));
-        assert!(!release_should_notify(None));
-        assert!(!release_should_notify(Some("")));
     }
 
     #[test]
@@ -410,10 +395,6 @@ mod tests {
         assert!(github_releases_latest_url("me/repo?x=1").is_none());
         assert!(!update_source_configured(""));
         assert!(update_source_configured(" me/repo "));
-        // 未配置 / 开关关掉都不发网
-        assert!(!update_check_allowed(None, true));
-        assert!(!update_check_allowed(Some("https://x"), false));
-        assert!(update_check_allowed(Some("https://x"), true));
     }
 
     /// EN-04：内嵌的就是仓库根 package.json，且解析口径与运行期读文件一致。

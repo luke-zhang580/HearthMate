@@ -71,14 +71,6 @@ pub fn is_encrypted_secret(value: &str) -> bool {
     value.starts_with(ENCRYPTED_SECRET_PREFIX)
 }
 
-/// 剥掉 `safeStorage:v1:` 前缀（`settings.ts:23 unwrapEncryptedSecret`）。
-///
-/// 只用于诊断与迁移判断——载荷本身 Rust 解不开。
-#[must_use]
-pub fn unwrap_encrypted_secret(value: &str) -> Option<&str> {
-    value.strip_prefix(ENCRYPTED_SECRET_PREFIX)
-}
-
 /// 从 `settings.json` 里读出的密钥值 → 可用的明文。
 ///
 /// Electron 密文（`safeStorage:v1:…`）一律返回 `None`（视为缺失，见模块头），
@@ -422,8 +414,8 @@ pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, Integrati
 mod tests {
     use super::{
         decode_settings_secret, is_encrypted_secret, load_overlay_token, rotate_overlay_token,
-        unwrap_encrypted_secret, FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS,
-        ENCRYPTED_SECRET_PREFIX, KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
+        FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS, ENCRYPTED_SECRET_PREFIX,
+        KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
     use crate::integrations::http_overlay::token_is_well_formed;
@@ -434,8 +426,6 @@ mod tests {
     fn electron_ciphertext_is_treated_as_missing() {
         assert!(is_encrypted_secret("safeStorage:v1:AQID"));
         assert!(!is_encrypted_secret("plain"));
-        assert_eq!(unwrap_encrypted_secret("safeStorage:v1:AQID"), Some("AQID"));
-        assert_eq!(unwrap_encrypted_secret("plain"), None);
         // 解不开的密文一律视为缺失，不能把密文当明文用
         assert_eq!(decode_settings_secret("safeStorage:v1:AQID"), None);
         assert_eq!(decode_settings_secret(""), None);

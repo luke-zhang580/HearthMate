@@ -13,8 +13,7 @@
 //! `<userData>/cards/art/<压平的缓存键>.png`，裸 PNG/JPEG/WebP 字节。与 TS 逐字节兼容。
 
 use super::url::{
-    card_art_cache_key, card_art_file_name, card_art_upstream_urls, parse_card_art_key,
-    NormalizedCardArt,
+    card_art_cache_key, card_art_file_name, card_art_upstream_urls, NormalizedCardArt,
 };
 use crate::net::http_client::{HttpClient, HttpRequest};
 use std::path::{Path, PathBuf};
@@ -26,9 +25,6 @@ pub const CARD_ART_MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub const CARD_ART_MAX_FILES: usize = 1200;
 /// 每次落盘后按 1/32 概率做一次淘汰扫描，避免每张图都 readdir。
 const CARD_ART_SWEEP_EVERY: u64 = 32;
-/// 只接受 PNG / JPEG / WebP：上游全是 PNG，收窄类型免得把 HTML 错误页当图存下来。
-const CARD_ART_CONTENT_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
-
 /// 缓存根目录。
 #[must_use]
 pub fn card_art_dir(user_data: &Path) -> PathBuf {
@@ -48,22 +44,6 @@ pub fn card_art_file_path(root: &Path, art: &NormalizedCardArt) -> Option<PathBu
         .filter(|c| !matches!(c, std::path::Component::CurDir))
         .collect();
     (normalized == file && file.starts_with(root)).then_some(file)
-}
-
-/// 响应头是否可接受（类型在白名单、体积未超限）。
-#[must_use]
-pub fn card_art_response_acceptable(content_type: Option<&str>, byte_length: u64) -> bool {
-    if byte_length == 0 || byte_length > CARD_ART_MAX_BYTES {
-        return false;
-    }
-    let ty = content_type
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    CARD_ART_CONTENT_TYPES.contains(&ty.as_str())
 }
 
 /// 超出上限时该删哪些文件（按 mtime 最旧优先）。
@@ -171,14 +151,6 @@ impl CardArtCache {
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.root
-    }
-
-    /// 协议处理器入口：`card-art://<key>.png` 的路径 → 字节。非法路径返回 `None`。
-    ///
-    /// 直接传 `request.uri().path()`，前导 `/` 与平台差异由 [`parse_card_art_key`] 吸收。
-    pub fn resolve_path(&mut self, http: &dyn HttpClient, pathname: &str) -> Option<CardArtHit> {
-        let art = parse_card_art_key(pathname)?;
-        self.get(http, &art)
     }
 
     /// 取一张图：先读磁盘，未命中才回源。
@@ -333,22 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn response_header_gate() {
-        assert!(card_art_response_acceptable(Some("image/png"), 100));
-        assert!(card_art_response_acceptable(
-            Some("IMAGE/PNG; charset=x"),
-            100
-        ));
-        assert!(!card_art_response_acceptable(Some("text/html"), 100));
-        assert!(!card_art_response_acceptable(Some("image/png"), 0));
-        assert!(!card_art_response_acceptable(
-            Some("image/png"),
-            CARD_ART_MAX_BYTES + 1
-        ));
-        assert!(!card_art_response_acceptable(None, 100));
-    }
-
-    #[test]
     fn evictions_take_oldest_first() {
         let entries = vec![
             ("c.png".to_string(), 30.0),
@@ -447,22 +403,6 @@ mod tests {
         assert!(cache.last_error.is_some());
         let file = card_art_file_path(cache.dir(), &art).expect("path");
         assert!(!file.exists(), "一次断网不得变成永久空图");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn resolve_path_accepts_protocol_pathname() {
-        let dir = tmp_dir("protocol");
-        let mut cache = CardArtCache::new(&dir);
-        let stub = StubHttpClient::new();
-        stub.route_bytes(
-            "https://art.hearthstonejson.com/v1/tiles/CS2_029.png",
-            PNG.to_vec(),
-        );
-        // WebKitGTK / WebView2 两种形态的 pathname 都是这一串
-        let hit = cache.resolve_path(&stub, "/tile/CS2_029.png").expect("hit");
-        assert_eq!(hit.bytes, PNG);
-        assert!(cache.resolve_path(&stub, "/bogus").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

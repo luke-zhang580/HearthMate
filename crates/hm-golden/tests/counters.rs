@@ -1,13 +1,11 @@
 //! 计数器纯函数金标对拍（`fixtures/golden/counters/vectors.json`）。
 //!
-//! 覆盖 `src/shared/counters.ts` 的 id 表与三态可见性，以及 `hs/specialCounters.ts` 里
+//! 覆盖 `src/shared/counters.ts` 的 id 表（三态可见性只在渲染层，不再对拍），以及 `hs/specialCounters.ts` 里
 //! 与对局状态无关的算术（克苏恩件数 / 泰坦技能 / 战棋池份数）。
 //! 对局内的计数值走 `power/**/vm.json`，由 W1-tracker 对拍。
 
 use hm_core::counters::{
-    counter_side_available, counter_vis_select_value, default_counter_modes,
-    sanitize_counter_modes, should_show_counter, CounterSide, CounterVis, SpecialCounterId,
-    SINGLETON_COUNTER_IDS, SPECIAL_COUNTER_IDS,
+    default_counter_modes, sanitize_counter_modes, SpecialCounterId, SPECIAL_COUNTER_IDS,
 };
 use hm_core::rules::special_counters::{
     bg_pool_copies_for_tier, bg_pool_remaining, cthun_pieces_count, titan_abilities_used,
@@ -24,68 +22,10 @@ fn id_tables_match() {
         &serde_json::to_value(&ids).expect("序列化不应失败"),
         &doc["specialCounterIds"],
     );
-    let singles: Vec<&str> = SINGLETON_COUNTER_IDS.iter().map(|c| c.as_str()).collect();
-    assert_json_eq(
-        "singletonCounterIds",
-        &serde_json::to_value(&singles).expect("序列化不应失败"),
-        &doc["singletonCounterIds"],
-    );
     assert_json_eq(
         "defaultCounterModes",
         &serde_json::to_value(default_counter_modes()).expect("序列化不应失败"),
         &doc["defaultCounterModes"],
-    );
-}
-
-#[test]
-fn visibility_helpers_match() {
-    let doc = read_golden("counters/vectors.json");
-
-    let mut rows = Vec::new();
-    for mode in [
-        Some(CounterVis::Auto),
-        Some(CounterVis::Always),
-        Some(CounterVis::Never),
-        None,
-    ] {
-        for auto in [true, false] {
-            rows.push(json!({
-                "mode": mode.map(CounterVis::as_str),
-                "auto": auto,
-                "out": should_show_counter(mode, auto),
-            }));
-        }
-    }
-    assert_json_eq(
-        "shouldShowCounter",
-        &Value::Array(rows),
-        &doc["shouldShowCounter"],
-    );
-
-    let rows: Vec<Value> = ["auto", "always", "never", "nonsense", ""]
-        .into_iter()
-        .map(|v| json!({ "input": v, "out": counter_vis_select_value(v).as_str() }))
-        .collect();
-    assert_json_eq(
-        "counterVisSelectValue",
-        &Value::Array(rows),
-        &doc["counterVisSelectValue"],
-    );
-
-    let mut rows = Vec::new();
-    for id in SPECIAL_COUNTER_IDS {
-        for (side, name) in [(CounterSide::Mine, "mine"), (CounterSide::Opp, "opp")] {
-            rows.push(json!({
-                "id": id.as_str(),
-                "side": name,
-                "out": counter_side_available(id, side),
-            }));
-        }
-    }
-    assert_json_eq(
-        "counterSideAvailable",
-        &Value::Array(rows),
-        &doc["counterSideAvailable"],
     );
 }
 

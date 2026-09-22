@@ -28,7 +28,6 @@
 //! | `httpOverlay.ts:buildDeckHtml` / `escapeHtml` | [`http_overlay::build_deck_html`] / [`http_overlay::escape_html`] | HTML/CSS/JS 模板整段搬 |
 //! | `httpOverlay.ts:deckToOverlayJson` | [`http_overlay::OverlayDeckJson::from_deck_vm`] | |
 //! | `httpOverlay.ts:HttpOverlayServer` | [`http_overlay::HttpOverlayIntegration`] | `axum` |
-//! | `httpOverlay.ts:maskedHttpOverlayUrl`（转出自 `shared/settingsMeta`） | [`http_overlay::masked_http_overlay_url`] | 设置页展示口径 |
 //! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!

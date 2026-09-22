@@ -13,7 +13,7 @@
 //! | `extractDeckstring` | [`extract_deckstring`] |
 //! | `preferredDeckstring` | [`preferred_deckstring`] |
 //! | `clipboardDeckIfChanged` | [`clipboard_deck_if_changed`] |
-//! | `clipboardDeckShouldNotify` | [`clipboard_deck_should_notify`] |
+//! | `clipboardDeckShouldNotify` | 不移植：Rust 侧就是 `Option::is_some` |
 //! | `BASIC_HERO_CARD_ID` | [`BASIC_HERO_CARD_ID`] / [`basic_hero_card_id`] |
 //! | `heroDbfForClass` | [`hero_dbf_for_class`] |
 //! | `playedToDeckCards` | [`played_to_deck_cards`] |
@@ -686,12 +686,6 @@ pub fn clipboard_deck_if_changed(
         last_text: text.to_owned(),
         notify: Some(code),
     }
-}
-
-/// TS 同名类型守卫；Rust 侧就是「有值」。
-#[must_use]
-pub fn clipboard_deck_should_notify(notify: Option<&str>) -> bool {
-    notify.is_some_and(|s| !s.is_empty())
 }
 
 /* ─────────────────────────── 英雄与战绩辅助 ─────────────────────────── */

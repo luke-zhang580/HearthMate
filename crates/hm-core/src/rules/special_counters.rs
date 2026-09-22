@@ -726,19 +726,6 @@ pub fn count_played_other_class<'a>(
         .sum()
 }
 
-/// 场上指定 controller 带某 mechanic 的随从数（星舰零件）。
-pub fn count_in_play_with_mechanic<'a>(
-    minions: impl IntoIterator<Item = (i64, &'a str)>,
-    controller: i64,
-    mechanic: &str,
-    lookup: impl Fn(&str) -> Option<Vec<String>>,
-) -> i64 {
-    minions
-        .into_iter()
-        .filter(|(c, id)| *c == controller && card_has_mechanic(lookup(id).as_deref(), mechanic))
-        .count() as i64
-}
-
 /// 墓地一条记账（`kind` / `cardId` / `count`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraveCountLite<'a> {
@@ -852,9 +839,6 @@ pub fn elemental_streak_display(completed: i64, this_turn: i64) -> i64 {
     completed.max(0) + i64::from(this_turn > 0)
 }
 
-/// 无界空宇基础费。
-pub const CEASELESS_BASE_COST: i64 = 100;
-
 /// 无界空宇本局事件数：双方已打出 + 已抽 + 阵亡随从（Firestone 同口径近似，缺弃 / 磨）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CeaselessInput {
@@ -872,12 +856,6 @@ pub fn ceaseless_events(o: CeaselessInput) -> i64 {
     o.my_played + o.opp_played + o.my_drawn + o.opp_drawn + o.my_died + o.opp_died
 }
 
-/// 无界空宇当前费用 = `max(0, 100 − 事件数)`。
-#[must_use]
-pub fn ceaseless_cost(events: i64) -> i64 {
-    (CEASELESS_BASE_COST - events.max(0)).max(0)
-}
-
 /// 计数表求和。
 #[must_use]
 pub fn sum_counts(map: &IndexMap<String, i64>) -> i64 {
@@ -887,10 +865,10 @@ pub fn sum_counts(map: &IndexMap<String, i64>) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, ceaseless_cost,
-        ceaseless_events, count_played_against, cthun_pieces_count, elemental_streak_display,
-        ids_touch_counter, libram_reduction_total, titan_abilities_used, unique_minion_races,
-        CeaselessInput, GraveCountLite, COUNTER_TABLE_NAMES,
+        bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, ceaseless_events,
+        count_played_against, cthun_pieces_count, elemental_streak_display, ids_touch_counter,
+        libram_reduction_total, titan_abilities_used, unique_minion_races, CeaselessInput,
+        GraveCountLite, COUNTER_TABLE_NAMES,
     };
     use indexmap::IndexSet;
 
@@ -932,17 +910,14 @@ mod tests {
         assert_eq!(cthun_pieces_count(0, 0, 0, 0), 0);
         assert_eq!(titan_abilities_used(1, 0, 1), 2);
         assert_eq!(elemental_streak_display(-3, 1), 1);
+        assert_eq!(ceaseless_events(CeaselessInput::default()), 0);
         assert_eq!(
-            ceaseless_cost(ceaseless_events(CeaselessInput::default())),
-            100
-        );
-        assert_eq!(
-            ceaseless_cost(ceaseless_events(CeaselessInput {
+            ceaseless_events(CeaselessInput {
                 my_played: 60,
                 opp_played: 60,
                 ..CeaselessInput::default()
-            })),
-            0
+            }),
+            120
         );
     }
 

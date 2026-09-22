@@ -209,26 +209,6 @@ pub enum ObsRecordAction {
     None,
 }
 
-impl ObsRecordAction {
-    /// `obs.ts:145 obsRecordShouldStart`。
-    #[must_use]
-    pub fn should_start(self) -> bool {
-        self == Self::Start
-    }
-
-    /// `obs.ts:149 obsRecordShouldStop`。
-    #[must_use]
-    pub fn should_stop(self) -> bool {
-        matches!(self, Self::StopNow | Self::StopDelayed)
-    }
-
-    /// `obs.ts:153 obsRecordShouldStopDelayed`。
-    #[must_use]
-    pub fn should_stop_delayed(self) -> bool {
-        self == Self::StopDelayed
-    }
-}
-
 /// `obs.ts:135 obsRecordTransition`：只认 `inGame` 的上下沿。
 #[must_use]
 pub fn obs_record_transition(
@@ -289,14 +269,6 @@ pub enum ObsAuthError {
     AuthRequired,
     /// 密码不对 / 被 4007-4009 踢下线
     AuthFailed,
-}
-
-impl ObsAuthError {
-    /// 状态页 i18n key（TS `authErrorI18nKey`，两种成因共用一条文案）。
-    #[must_use]
-    pub fn i18n_key(self) -> &'static str {
-        OBS_AUTH_FAILED_I18N
-    }
 }
 
 /// 广播给 `AppState.hs` 的 OBS 状态。
@@ -875,15 +847,6 @@ mod tests {
             obs_record_transition(false, false, true),
             ObsRecordAction::None
         );
-
-        assert!(ObsRecordAction::Start.should_start());
-        assert!(!ObsRecordAction::Start.should_stop());
-        assert!(ObsRecordAction::StopNow.should_stop());
-        assert!(!ObsRecordAction::StopNow.should_stop_delayed());
-        assert!(ObsRecordAction::StopDelayed.should_stop());
-        assert!(ObsRecordAction::StopDelayed.should_stop_delayed());
-        assert!(!ObsRecordAction::None.should_start());
-        assert!(!ObsRecordAction::None.should_stop());
     }
 
     #[test]

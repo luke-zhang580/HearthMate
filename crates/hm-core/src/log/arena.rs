@@ -368,17 +368,6 @@ impl ArenaLogParser {
         self
     }
 
-    /// 同 [`ArenaLogParser::with_local_offset`]，原地替换。
-    pub fn set_local_offset(&mut self, tz: LocalOffset) {
-        self.tz = tz;
-    }
-
-    /// 最近一次 `handle_line` 的 catchup 标志。
-    #[must_use]
-    pub fn is_catchup(&self) -> bool {
-        self.current_catchup
-    }
-
     /// 会话重建（无锚点：实时口径，锚到传入的墙钟）。
     pub fn reset(&mut self) {
         self.reset_with_anchor(None);

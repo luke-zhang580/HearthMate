@@ -89,7 +89,7 @@ pub enum IpcRole {
 ///
 /// label 约定与 capabilities 一致：`main` / `overlay` / `panel-<deck|opp|bg|arena>`。
 /// **注意**：`panel-` 前缀在这里只做粗匹配，真正的四个面板名由
-/// [`crate::policy::ExtraPanel::from_label`] 收口——`role_of` 宽一点没关系，
+/// [`crate::policy::EXTRA_PANELS`] 收口——`role_of` 宽一点没关系，
 /// 因为除了这四个，别的 `panel-*` 窗口我们根本不会创建。
 #[must_use]
 pub fn role_of(label: &str) -> Option<IpcRole> {

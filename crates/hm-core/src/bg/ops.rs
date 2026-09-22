@@ -1495,11 +1495,6 @@ impl BgOps {
         (!out.card_ids.is_empty()).then_some(out)
     }
 
-    /// 挂在某随从上的附魔 cardId（TS `enchantIdsFor`）。
-    pub fn enchant_ids_for(&mut self, entity_id: i64, ctx: &BgContext<'_>) -> Option<Vec<String>> {
-        self.enchants_for(entity_id, ctx).map(|e| e.card_ids)
-    }
-
     /* ═════════════════════ 盘面快照 ═════════════════════ */
 
     /// 盘面卡组装（TS `makeBgBoardCard`）。

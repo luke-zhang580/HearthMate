@@ -251,20 +251,6 @@ pub fn card_art_url(art: Option<&NormalizedCardArt>, direct: bool) -> String {
     format!("{CARD_ART_SCHEME}://{}.png", card_art_cache_key(art))
 }
 
-/// 背景图 CSS 值。
-///
-/// 双引号包裹的理由同 `shared/overlay.hsArtTileCss`：`encodeURIComponent` 不转义
-/// `(` `)` `'`，裸 `url(...)` 里一个 `)` 就能截断声明。
-#[must_use]
-pub fn card_art_css(art: Option<&NormalizedCardArt>, direct: bool) -> String {
-    let url = card_art_url(art, direct);
-    if url.is_empty() {
-        String::new()
-    } else {
-        format!("url(\"{url}\")")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,11 +376,6 @@ mod tests {
             "card-art://render/zhCN/256/CS2_029.png"
         );
         assert!(card_art_url(Some(&art), true).starts_with("https://art.hearthstonejson.com/"));
-        assert_eq!(
-            card_art_css(Some(&art), false),
-            r#"url("card-art://render/zhCN/256/CS2_029.png")"#
-        );
         assert_eq!(card_art_url(None, false), "");
-        assert_eq!(card_art_css(None, false), "");
     }
 }

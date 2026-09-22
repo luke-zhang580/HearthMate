@@ -23,7 +23,6 @@ use crate::collate::compare_card_name;
 use crate::log::time::{log_time_of_day_ms, session_day_start_ms};
 use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
 
-use super::model::is_battlegrounds_type;
 use super::Tracker;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -343,12 +342,6 @@ impl Tracker {
         }
         rec
     }
-
-    /// 当前对局是否战棋（组装战绩用，TS `isBattlegroundsType(meta.gameType)`）。
-    #[must_use]
-    pub fn match_is_bg(&self) -> bool {
-        is_battlegrounds_type(self.cs.meta.game_type.as_deref())
-    }
 }
 
 #[cfg(test)]
@@ -546,12 +539,6 @@ impl Tracker {
         session_recap_from(matches, self.now_ms(), &|ts| {
             self.local_offset.local_day_start_ms(ts)
         })
-    }
-
-    /// 组装一条战绩（TS `buildMatchRecord(result, turns)` 的常用形）。
-    #[must_use]
-    pub fn match_record(&self, result: &str, turns: i64) -> MatchRecord {
-        self.build_match_record(result, turns, None, None)
     }
 }
 

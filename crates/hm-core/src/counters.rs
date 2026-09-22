@@ -4,31 +4,19 @@
 //! | --- | --- |
 //! | `CounterVis` / `CounterSideModes` / `CounterModes` | [`CounterVis`] / [`CounterSideModes`] / [`CounterModes`]（均在 [`crate::types`]） |
 //! | `SPECIAL_COUNTER_IDS` / `SpecialCounterId` | [`SPECIAL_COUNTER_IDS`] / [`SpecialCounterId`] |
-//! | `shouldShowCounter` | [`should_show_counter`] |
-//! | `counterVisSelectValue` | [`counter_vis_select_value`] |
-//! | `SINGLETON_COUNTER_IDS` | [`SINGLETON_COUNTER_IDS`] |
-//! | `OPP_UNAVAILABLE_COUNTER_IDS` | [`OPP_UNAVAILABLE_COUNTER_IDS`] |
-//! | `counterSideAvailable` | [`counter_side_available`] |
 //! | `defaultCounterModes`（`hs/specialCounters`） | [`crate::types::default_counter_modes`] |
 //! | `sanitizeCounterModes`（`hs/specialCounters`） | [`sanitize_counter_modes`] |
 //!
 //! TS 侧 `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源；Rust 侧两者都在
-//! [`crate::types`]（P0-A 契约），本模块只补纯函数与两张子集表。
-
-use serde::{Deserialize, Serialize};
+//! [`crate::types`]（P0-A 契约），本模块只补 id 的字符串往返与设置清洗。
+//!
+//! 三态可见性（`shouldShowCounter` / `counterVisSelectValue`）、`SINGLETON_COUNTER_IDS` /
+//! `OPP_UNAVAILABLE_COUNTER_IDS` 与 `counterSideAvailable` 只有渲染层消费，不在 Rust 侧重复。
 
 pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
     SPECIAL_COUNTER_IDS,
 };
-
-/// 计数器的「我方 / 对手」两侧（TS 的 `'mine' | 'opp'`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CounterSide {
-    Mine,
-    Opp,
-}
 
 impl SpecialCounterId {
     /// 序列化名（= TS 数组里的字面量，camelCase）。
@@ -115,49 +103,6 @@ impl CounterVis {
     }
 }
 
-/// 三态可见性：`never` 压过一切，`always` 显示 0，`auto` 交给协同判定。
-///
-/// `mode` 缺省（TS 的 `undefined`）等价于 `auto`。
-#[must_use]
-pub fn should_show_counter(mode: Option<CounterVis>, auto: bool) -> bool {
-    match mode {
-        Some(CounterVis::Never) => false,
-        Some(CounterVis::Always) => true,
-        _ => auto,
-    }
-}
-
-/// 设置页下拉：只认 `always` / `never`，其余当 `auto`。
-#[must_use]
-pub fn counter_vis_select_value(value: &str) -> CounterVis {
-    match value {
-        "always" => CounterVis::Always,
-        "never" => CounterVis::Never,
-        _ => CounterVis::Auto,
-    }
-}
-
-/// 只有一份、不分敌我的计数器（无界空宇：双方事件合计，费用对双方同值）。
-///
-/// 悬浮层不渲染对手侧徽章，设置页不给对手侧下拉。
-pub const SINGLETON_COUNTER_IDS: [SpecialCounterId; 1] = [SpecialCounterId::Ceaseless];
-
-/// 对手侧日志不可得的计数器：悬浮层与设置页同表（C-22 之前是两份手抄）。
-///
-/// 口径以悬浮层实际渲染为准：发现次数与手牌龙数在对手侧无从得知；`drawn` 的对手抽牌
-/// **张数**是可得的，只有抽到的**身份**不可知，因此不在表内。
-pub const OPP_UNAVAILABLE_COUNTER_IDS: [SpecialCounterId; 2] =
-    [SpecialCounterId::Discovers, SpecialCounterId::DragonsInHand];
-
-/// 该侧是否存在可设置 / 可渲染的计数器（singleton 与对手侧不可得都只有我方一份）。
-#[must_use]
-pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
-    if side == CounterSide::Mine {
-        return true;
-    }
-    !SINGLETON_COUNTER_IDS.contains(&id) && !OPP_UNAVAILABLE_COUNTER_IDS.contains(&id)
-}
-
 /// 读取设置里的计数器模式表（TS `hs/specialCounters.sanitizeCounterModes`）。
 ///
 /// 非对象（含 `null` / 数组 / 字符串）返回 `None`；对象则在全 `auto` 的默认表上
@@ -186,7 +131,7 @@ pub fn sanitize_counter_modes(raw: Option<&serde_json::Value>) -> Option<Counter
     Some(out)
 }
 
-/// 严格解析（`counter_vis_select_value` 会把未知值当 auto，这里要「未知则不覆盖」）。
+/// 严格解析（渲染层 `counterVisSelectValue` 会把未知值当 auto，这里要「未知则不覆盖」）。
 fn vis_of(s: &str) -> Option<CounterVis> {
     match s {
         "auto" => Some(CounterVis::Auto),
@@ -198,10 +143,7 @@ fn vis_of(s: &str) -> Option<CounterVis> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        counter_side_available, counter_vis_select_value, sanitize_counter_modes,
-        should_show_counter, CounterSide, CounterVis, SpecialCounterId, SPECIAL_COUNTER_IDS,
-    };
+    use super::{sanitize_counter_modes, CounterVis, SpecialCounterId, SPECIAL_COUNTER_IDS};
 
     #[test]
     fn ids_are_unique_and_round_trip() {
@@ -210,35 +152,6 @@ mod tests {
         }
         assert_eq!(SPECIAL_COUNTER_IDS.len(), 54);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
-    }
-
-    #[test]
-    fn visibility_precedence() {
-        assert!(!should_show_counter(Some(CounterVis::Never), true));
-        assert!(should_show_counter(Some(CounterVis::Always), false));
-        assert!(should_show_counter(Some(CounterVis::Auto), true));
-        assert!(!should_show_counter(None, false));
-        assert_eq!(counter_vis_select_value("nonsense"), CounterVis::Auto);
-    }
-
-    #[test]
-    fn opp_side_hides_singleton_and_unavailable() {
-        assert!(counter_side_available(
-            SpecialCounterId::Ceaseless,
-            CounterSide::Mine
-        ));
-        assert!(!counter_side_available(
-            SpecialCounterId::Ceaseless,
-            CounterSide::Opp
-        ));
-        assert!(!counter_side_available(
-            SpecialCounterId::Discovers,
-            CounterSide::Opp
-        ));
-        assert!(counter_side_available(
-            SpecialCounterId::Drawn,
-            CounterSide::Opp
-        ));
     }
 
     #[test]

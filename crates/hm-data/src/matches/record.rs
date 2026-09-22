@@ -38,7 +38,7 @@
 //! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
 //! | `matchStreakFrom` / `todayRecordFrom` | [`match_streak_from`] / [`today_record_from`] |
-//! | `matchRankScore` | [`match_rank_score`] |
+//! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
     CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchPlayedCard, MatchRecord, MatchSide,
@@ -340,12 +340,6 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
             _ => None,
         },
     })
-}
-
-/// 便捷入口：先清洗再序列化回 `Value`（WAL 重放与测试用）。
-#[must_use]
-pub fn sanitize_match_record_value(raw: &Value) -> Option<Value> {
-    serde_json::to_value(sanitize_match_record(raw)?).ok()
 }
 
 fn opt_str(value: &Option<String>) -> Value {
@@ -660,17 +654,6 @@ const MATCH_RANK_LEAGUE_SCORE_MAX: i64 = 100;
 /// 传奇分基数（TS `MATCH_RANK_LEGEND_BASE`，规格 P2-31）。
 pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
 
-/// 段位曲线分（TS `matchRankScore`）：两个分域互不重叠（传奇恒 ≥ 101，非传奇恒 ≤ 100）。
-#[must_use]
-pub fn match_rank_score(rank: Option<&RankMedal>) -> Option<i64> {
-    let rank = rank?;
-    if let Some(legend) = rank.legend.filter(|n| *n > 0) {
-        return Some(MATCH_RANK_LEGEND_BASE - legend.min(MATCH_RANK_LEGEND_MAX));
-    }
-    let league = rank.league?;
-    Some(league * 10 - rank.stars.unwrap_or(0))
-}
-
 /// 是否战棋类对局（TS `isBattlegroundsType`）：覆盖全部战棋变体。
 #[must_use]
 pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
@@ -812,23 +795,6 @@ mod tests {
         assert!(match_opp_name_hits(Some("Foo#1234"), "#12"));
         assert!(!match_opp_name_hits(None, "foo"));
         assert!(match_opp_name_hits(None, "  "), "空查询恒真");
-    }
-
-    #[test]
-    fn rank_score_domains_do_not_overlap() {
-        let legend = RankMedal {
-            legend: Some(12_000),
-            ..RankMedal::default()
-        };
-        let bronze = RankMedal {
-            league: Some(1),
-            stars: Some(0),
-            ..RankMedal::default()
-        };
-        let a = match_rank_score(Some(&legend)).expect("传奇有分");
-        let b = match_rank_score(Some(&bronze)).expect("青铜有分");
-        assert!(a > b, "传奇 #12000 必须高于青铜（P2-31）");
-        assert!(a >= 101 && b <= 100);
     }
 
     #[test]

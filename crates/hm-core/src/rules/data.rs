@@ -25,7 +25,7 @@
 //!    与文件头的 fail-close 口径一致。
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use indexmap::{IndexMap, IndexSet};
 use serde::de::DeserializeOwned;
@@ -307,12 +307,6 @@ pub fn src_and_verified(section: Option<&Value>) -> (Option<String>, Option<Stri
         .and_then(Value::as_str)
         .map(str::to_owned);
     (src, verified)
-}
-
-/// 规则表目录的默认候选：`<base>/data/rules`。
-#[must_use]
-pub fn default_rules_dir(base: &Path) -> PathBuf {
-    base.join("data").join("rules")
 }
 
 #[cfg(test)]

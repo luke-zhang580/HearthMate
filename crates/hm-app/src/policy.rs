@@ -15,7 +15,6 @@
 //! | `hsWindowToVM` | [`hs_window_to_vm`] |
 //! | `hsWindowFresh` / `HS_WINDOW_STALE_MS` | [`hs_window_fresh`] / [`HS_WINDOW_STALE_MS`] |
 //! | `overlayTargetBounds` | [`overlay_target_bounds`] |
-//! | `hsWindowExclusiveFullscreen` | [`hs_window_exclusive_fullscreen`] |
 //! | `overlayClickThroughIgnore` | [`overlay_click_through_ignore`] |
 //! | `overlayIgnoringForceRefreshSeed` | [`overlay_ignoring_force_refresh_seed`] |
 //! | `windowVisibilityAction` | [`WindowVisibilityAction`] / [`window_visibility_action`] |
@@ -26,7 +25,7 @@
 //! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`] |
 //! | `nextDeckCode` | [`next_deck_code`] |
 //! | `EXTRA_PANELS` / `extraPanel*` | [`ExtraPanel`] 及其方法 |
-//! | `OVERLAY_HOTKEY_BINDINGS` / `parseOverlayHotkeyPayload` | [`OVERLAY_HOTKEY_BINDINGS`] / [`parse_overlay_hotkey_payload`] |
+//! | `OVERLAY_HOTKEY_BINDINGS` | [`OVERLAY_HOTKEY_BINDINGS`]（`parseOverlayHotkeyPayload` 是接收端校验，归渲染层） |
 //! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
 //! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
 //! | `stateContentKey` | [`crate::state::hot_fingerprint`] |
@@ -336,12 +335,6 @@ pub fn overlay_target_bounds(
     fallback_work_area.clone()
 }
 
-/// 独占全屏：置顶窗画不上去，状态页据此提示改无边框窗口（O4，TS `hsWindowExclusiveFullscreen`）。
-#[must_use]
-pub fn hs_window_exclusive_fullscreen(vm: Option<&HsWindowVM>) -> bool {
-    vm.and_then(|v| v.mode) == Some(HsWindowMode::Fullscreen)
-}
-
 /// 两个矩形是否已经相等（TS `overlayBoundsMatchWorkArea`）：相等就别再 `set_bounds`。
 #[must_use]
 pub fn overlay_bounds_match(current: &DipRect, target: &DipRect) -> bool {
@@ -623,12 +616,6 @@ impl ExtraPanel {
             ExtraPanel::Arena => 340.0,
         }
     }
-
-    /// label → 面板（未登记 label 返回 `None`）。
-    #[must_use]
-    pub fn from_label(label: &str) -> Option<Self> {
-        EXTRA_PANELS.into_iter().find(|p| p.label() == label)
-    }
 }
 
 /* ───────────────────────────── 热键组（O5） ───────────────────────────── */
@@ -701,31 +688,6 @@ pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkeyPayload); 6] = [
         },
     ),
 ];
-
-/// 推送载荷的形状检查（TS `parseOverlayHotkeyPayload`）；`toggle-panel` 必须带合法 panel。
-#[must_use]
-pub fn parse_overlay_hotkey_payload(raw: &serde_json::Value) -> Option<OverlayHotkeyPayload> {
-    let action = match raw.get("action").and_then(serde_json::Value::as_str)? {
-        "toggle-lock" => OverlayHotkeyAction::ToggleLock,
-        "toggle-panel" => OverlayHotkeyAction::TogglePanel,
-        "next-deck" => OverlayHotkeyAction::NextDeck,
-        _ => return None,
-    };
-    if action != OverlayHotkeyAction::TogglePanel {
-        return Some(OverlayHotkeyPayload {
-            action,
-            panel: None,
-        });
-    }
-    let panel = raw.get("panel").and_then(serde_json::Value::as_str)?;
-    let panel = EXTRA_PANELS
-        .into_iter()
-        .find(|p| p.label().trim_start_matches("panel-") == panel)?;
-    Some(OverlayHotkeyPayload {
-        action,
-        panel: Some(panel),
-    })
-}
 
 /// 热键加速键：空白视为未配置（TS `overlayHotkeyAccel`）。
 #[must_use]
@@ -1019,8 +981,8 @@ mod tests {
         click_through_should_ignore, clipboard_poll_interval_ms, hs_window_fingerprint,
         hs_window_to_vm, lost_window_rebuild_allowed, main_window_close_should_hide,
         next_deck_code, overlay_click_through_ignore, overlay_scene_flags, overlay_should_show,
-        overlay_target_bounds, parse_overlay_hotkey_payload, window_visibility_action, ExtraPanel,
-        InteractiveRect, LostWindowRebuildGate, OverlayHotkeyAction, OverlayShowInput,
+        overlay_target_bounds, window_visibility_action, ExtraPanel, InteractiveRect,
+        LostWindowRebuildGate, OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput,
         RebuildDecision, WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
@@ -1482,30 +1444,15 @@ mod tests {
         assert_eq!(ExtraPanel::Bg.search(), "panel=bg");
         assert_eq!(ExtraPanel::Bg.bounds_setting_key(), "extraWinBgBounds");
         assert_eq!(ExtraPanel::Arena.offset_x(), 340.0);
-        assert_eq!(ExtraPanel::from_label("panel-opp"), Some(ExtraPanel::Opp));
-        assert_eq!(ExtraPanel::from_label("panel"), None);
     }
 
     #[test]
     fn hotkey_bindings_cover_six_settings() {
         assert_eq!(OVERLAY_HOTKEY_BINDINGS.len(), 6);
-        let p = parse_overlay_hotkey_payload(
-            &serde_json::json!({"action":"toggle-panel","panel":"bg"}),
-        )
-        .expect("合法");
-        assert_eq!(p.action, OverlayHotkeyAction::TogglePanel);
-        assert_eq!(p.panel, Some(ExtraPanel::Bg));
-        assert!(
-            parse_overlay_hotkey_payload(&serde_json::json!({"action":"toggle-panel"})).is_none()
-        );
-        assert!(parse_overlay_hotkey_payload(
-            &serde_json::json!({"action":"toggle-panel","panel":"x"})
-        )
-        .is_none());
-        assert!(parse_overlay_hotkey_payload(&serde_json::json!({"action":"nope"})).is_none());
-        let lock = parse_overlay_hotkey_payload(&serde_json::json!({"action":"toggle-lock"}))
-            .expect("合法");
-        assert_eq!(lock.panel, None);
+        let lock = OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::ToggleLock,
+            panel: None,
+        };
         // 序列化形状与 TS 一致（kebab-case + 省略 panel）
         assert_eq!(
             serde_json::to_string(&lock).expect("序列化"),

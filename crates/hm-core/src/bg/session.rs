@@ -180,15 +180,6 @@ impl BgSession {
         self.heroes_bg.get(&eid)
     }
 
-    /// 同上，可变版。
-    pub fn hero_entry_for_player_mut(&mut self, player_id: i64) -> Option<&mut BgHeroEntry> {
-        if player_id <= 0 {
-            return None;
-        }
-        let eid = *self.bg_player_hero.get(&player_id)?;
-        self.heroes_bg.get_mut(&eid)
-    }
-
     /// 该玩家的英雄 cardId。
     #[must_use]
     pub fn hero_card_for_player(&self, player_id: i64) -> Option<&str> {

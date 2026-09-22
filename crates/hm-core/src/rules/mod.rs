@@ -312,20 +312,6 @@ impl RuleSet {
         }
         (ok, bad)
     }
-
-    /// TS `ruleTables.allRuleCardIds()`：全部表引用的 id 去重集合，按码点序。
-    #[must_use]
-    pub fn all_rule_card_ids(&self) -> Vec<String> {
-        let mut set: indexmap::IndexSet<String> = indexmap::IndexSet::new();
-        for table in self.rule_tables() {
-            for id in table.ids {
-                set.insert(id);
-            }
-        }
-        let mut out: Vec<String> = set.into_iter().collect();
-        out.sort_unstable();
-        out
-    }
 }
 
 #[cfg(test)]
@@ -400,7 +386,6 @@ mod tests {
         assert!(tables
             .iter()
             .all(|t| t.game_build.as_deref() == Some("244584")));
-        assert!(!rules.all_rule_card_ids().is_empty());
     }
 
     #[test]

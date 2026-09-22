@@ -9,7 +9,6 @@
 //! | `RuleTable` / `RuleExpect` | [`RuleTable`] / [`RuleExpect`] |
 //! | `ruleTable(...)` | [`rule_table`] |
 //! | `ALL_RULE_TABLES` | [`super::RuleSet::rule_tables`] |
-//! | `allRuleCardIds()` | [`super::RuleSet::all_rule_card_ids`] |
 //!
 //! # 与 TS 的差异（已登记）
 //!

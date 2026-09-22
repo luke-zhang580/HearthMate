@@ -4,9 +4,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`TRACKED_MECHANICS`] / [`TrackedMechanic`]（在 [`crate::types`]） |
-//! | `MARKER_I18N` | [`TrackedMechanic::i18n_key`] |
-//! | `isTrackedMechanic` | [`is_tracked_mechanic`] |
-//! | `showPossibleCount` | [`show_possible_count`] |
+//! | `MARKER_I18N` / `isTrackedMechanic` / `showPossibleCount` | 只在渲染层（`shared/cardMarkers.ts`），不在 Rust 侧重复 |
 //! | `mechanicMarkers` | [`mechanic_markers`] |
 //! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
 //! | `clipPossibleCards` | [`clip_possible_cards`] |
@@ -67,24 +65,6 @@ impl TrackedMechanic {
             .copied()
             .find(|m| m.as_str() == tag)
     }
-
-    /// 标记 → i18n 键（TS `MARKER_I18N`）。渲染层应用它而不是手拼 `marker.${m}`。
-    #[must_use]
-    pub fn i18n_key(self) -> String {
-        format!("marker.{}", self.as_str())
-    }
-}
-
-/// 该 mechanic 是否在展示白名单内。
-#[must_use]
-pub fn is_tracked_mechanic(id: &str) -> bool {
-    TrackedMechanic::from_tag(id).is_some()
-}
-
-/// 身份已知时行上不写「可能 N」，悬停仍可用 `possibleJson`。
-#[must_use]
-pub fn show_possible_count(known_card_id: Option<&str>, pool_len: usize) -> bool {
-    known_card_id.is_none_or(str::is_empty) && pool_len > 0
 }
 
 /// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序取前 `max` 个。
@@ -264,9 +244,9 @@ pub fn hand_buff_vms(
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_possible_cards, hand_buff_vms, is_tracked_mechanic, mechanic_markers,
-        mechanic_markers_from_pool, possible_pool_worth_showing, show_possible_count,
-        PossibleCardInput, PossibleCardLite, TrackedMechanic, MECHANIC_MARKER_MAX,
+        clip_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
+        possible_pool_worth_showing, PossibleCardInput, PossibleCardLite, TrackedMechanic,
+        MECHANIC_MARKER_MAX,
     };
 
     #[test]
@@ -284,9 +264,6 @@ mod tests {
             ]
         );
         assert!(mechanic_markers::<&str>(&[], 3).is_empty());
-        assert!(is_tracked_mechanic("TAUNT"));
-        assert!(!is_tracked_mechanic("taunt"));
-        assert_eq!(TrackedMechanic::Taunt.i18n_key(), "marker.TAUNT");
     }
 
     #[test]
@@ -349,8 +326,6 @@ mod tests {
         assert!(possible_pool_worth_showing(&pool, Some("EX1_002")));
         assert!(possible_pool_worth_showing(&pool, None));
         assert!(!possible_pool_worth_showing(&[], None));
-        assert!(show_possible_count(None, 2));
-        assert!(!show_possible_count(Some("EX1_001"), 2));
     }
 
     #[test]

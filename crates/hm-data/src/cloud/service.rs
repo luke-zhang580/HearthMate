@@ -289,12 +289,6 @@ impl CloudStatsService {
         self.enabled = round.enabled;
     }
 
-    /// 当前切片。
-    #[must_use]
-    pub fn current_slice(&self) -> CloudSlice {
-        self.slice.clone()
-    }
-
     fn arena_time(&self) -> String {
         self.slice
             .arena_time_slice

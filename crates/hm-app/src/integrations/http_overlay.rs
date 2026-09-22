@@ -67,8 +67,6 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// 并发连接上限（Node 的 `server.maxConnections`）。
 pub const MAX_CONNECTIONS: usize = 32;
-/// 设置页掩码占位符（`shared/settingsMeta.ts:16 SECRET_PLACEHOLDER`）。
-pub const SECRET_PLACEHOLDER: &str = "••••••";
 /// token 的十六进制长度（16 字节随机数）。
 pub const TOKEN_HEX_LEN: usize = 32;
 
@@ -220,18 +218,6 @@ pub fn http_overlay_url_if_ready(enabled: bool, failed: bool, url: Option<&str>)
     url.filter(|u| !u.is_empty()).map(str::to_owned)
 }
 
-/// `httpOverlay.ts:96 httpOverlayListenReady`：失败或尚无 URL 都算未就绪。
-#[must_use]
-pub fn http_overlay_listen_ready(failed: bool, url: Option<&str>) -> bool {
-    !failed && url.is_some_and(|u| !u.is_empty())
-}
-
-/// `httpOverlay.ts:101 httpOverlayListenLooksFailed`。
-#[must_use]
-pub fn http_overlay_listen_looks_failed(failed: bool, url: Option<&str>) -> bool {
-    failed || !url.is_some_and(|u| !u.is_empty())
-}
-
 /// token 合法形状：32 位十六进制（大小写不限）。
 #[must_use]
 pub fn token_is_well_formed(token: &str) -> bool {
@@ -265,59 +251,6 @@ pub fn token_matches(provided: &str, expected: &str) -> bool {
     let a = Sha256::digest(provided.as_bytes());
     let b = Sha256::digest(expected.as_bytes());
     a.as_slice().ct_eq(b.as_slice()).into()
-}
-
-/// 设置页展示用：query token 只留末 6 位，非法 URL 整段占位
-/// （`shared/settingsMeta.ts:46 maskedHttpOverlayUrl`）。
-#[must_use]
-pub fn masked_http_overlay_url(url: &str) -> String {
-    // HTTP_URL_SHAPE = /^https?:\/\/[^\s/?#]+[^\s]*$/i
-    let lower = url.to_ascii_lowercase();
-    let rest = match lower.strip_prefix("http://") {
-        Some(r) => r,
-        None => match lower.strip_prefix("https://") {
-            Some(r) => r,
-            None => return SECRET_PLACEHOLDER.to_owned(),
-        },
-    };
-    let authority_len = rest
-        .find(|c: char| c.is_whitespace() || c == '/' || c == '?' || c == '#')
-        .unwrap_or(rest.len());
-    if authority_len == 0 || url.chars().any(char::is_whitespace) {
-        return SECRET_PLACEHOLDER.to_owned();
-    }
-    // 只替换第一处 `?token=` / `&token=`（与 TS 的非全局正则一致）
-    let Some(start) = find_token_param(url) else {
-        return url.to_owned();
-    };
-    let value_start = start + "?token=".len();
-    let value_end = url[value_start..]
-        .find(['&', '#'])
-        .map_or(url.len(), |i| value_start + i);
-    let token = &url[value_start..value_end];
-    let masked = if token.is_empty() {
-        String::new()
-    } else {
-        let tail: String = token
-            .chars()
-            .rev()
-            .take(6)
-            .collect::<Vec<char>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("{SECRET_PLACEHOLDER}{tail}")
-    };
-    format!("{}{}{}", &url[..value_start], masked, &url[value_end..])
-}
-
-/// 找到 `?token=` / `&token=` 的起始下标（大小写不敏感）。
-fn find_token_param(url: &str) -> Option<usize> {
-    let lower = url.to_ascii_lowercase();
-    lower
-        .match_indices("token=")
-        .find(|&(i, _)| i > 0 && matches!(lower.as_bytes()[i - 1], b'?' | b'&'))
-        .map(|(i, _)| i - 1)
 }
 
 /// 元素文本与属性值通用转义：含单引号（A-27），供单引号属性插入点也安全
@@ -664,7 +597,7 @@ pub struct HttpOverlayStatus {
     /// 监听失败（端口被占用等）
     pub failed: bool,
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
-    /// `get-http-overlay-url` 命令与设置页（后者显示 [`masked_http_overlay_url`] 的结果）
+    /// `get-http-overlay-url` 命令与设置页（后者由渲染层 `shared/settingsMeta.ts:maskedHttpOverlayUrl` 掩码）
     pub url: Option<String>,
     /// `hs.httpOverlayTokenReset`：曾持久化但本机解不开而被重新生成（M-28）
     pub token_reset: bool,
@@ -1020,13 +953,12 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        build_deck_html, build_router, deck_url, escape_html, http_overlay_listen_looks_failed,
-        http_overlay_listen_port, http_overlay_listen_ready, http_overlay_token_needs_persist,
-        http_overlay_url_if_ready, is_allowed_host_header, masked_http_overlay_url, new_token,
-        normalize_or_new_token, token_is_well_formed, token_matches, HttpOverlayConfig,
+        build_deck_html, build_router, deck_url, escape_html, http_overlay_listen_port,
+        http_overlay_token_needs_persist, http_overlay_url_if_ready, is_allowed_host_header,
+        new_token, normalize_or_new_token, token_is_well_formed, token_matches, HttpOverlayConfig,
         HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
         OverlaySideboardCardJson, OverlaySideboardJson, OverlayState, DEFAULT_HTTP_OVERLAY_PORT,
-        HTTP_OVERLAY_READY_POLL_MS, SECRET_PLACEHOLDER,
+        HTTP_OVERLAY_READY_POLL_MS,
     };
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -1282,55 +1214,7 @@ mod tests {
             Some("http://127.0.0.1:9666")
         );
 
-        assert!(!http_overlay_listen_ready(
-            true,
-            Some("http://127.0.0.1:9666")
-        ));
-        assert!(!http_overlay_listen_ready(false, None));
-        assert!(!http_overlay_listen_ready(false, Some("")));
-        assert!(http_overlay_listen_ready(
-            false,
-            Some("http://127.0.0.1:9666")
-        ));
-
         assert_eq!(HTTP_OVERLAY_READY_POLL_MS, 150);
-        assert!(http_overlay_listen_looks_failed(
-            true,
-            Some("http://127.0.0.1:9666")
-        ));
-        assert!(http_overlay_listen_looks_failed(false, None));
-        assert!(http_overlay_listen_looks_failed(false, Some("")));
-        assert!(!http_overlay_listen_looks_failed(
-            false,
-            Some("http://127.0.0.1:9666")
-        ));
-    }
-
-    /// `httpOverlay.test.ts:362` —— 设置页展示用地址只留 token 末 6 位。
-    #[test]
-    fn masked_url() {
-        assert_eq!(masked_http_overlay_url("not-a-url"), SECRET_PLACEHOLDER);
-        assert_eq!(masked_http_overlay_url(""), SECRET_PLACEHOLDER);
-        let masked = masked_http_overlay_url("http://127.0.0.1:9666/deck?token=abcdefghij");
-        assert!(masked.contains("efghij"));
-        assert!(!masked.contains("abcdefghij"));
-        assert!(masked.contains(SECRET_PLACEHOLDER));
-        // 没有 token 参数的地址原样返回
-        assert!(!masked_http_overlay_url("http://127.0.0.1:9666/deck").contains("token="));
-        assert_eq!(
-            masked_http_overlay_url("http://127.0.0.1:9666/deck"),
-            "http://127.0.0.1:9666/deck"
-        );
-        // token 在中间、后面还有别的参数
-        assert_eq!(
-            masked_http_overlay_url("http://127.0.0.1:9666/deck?a=1&token=abcdefghij&b=2"),
-            format!("http://127.0.0.1:9666/deck?a=1&token={SECRET_PLACEHOLDER}efghij&b=2")
-        );
-        // 空 token 值原样
-        assert_eq!(
-            masked_http_overlay_url("http://127.0.0.1:9666/deck?token="),
-            "http://127.0.0.1:9666/deck?token="
-        );
     }
 
     /// `httpOverlay.test.ts:229` —— 旧形态数据（无 cost / 无 sideboards）兼容渲染。
