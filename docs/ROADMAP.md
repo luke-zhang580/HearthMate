@@ -7,10 +7,10 @@
 
 项目同时存在两条线，**Electron/TypeScript 版仍是生产版本**，Rust/Tauri 版是正在对齐中的重写。
 
-| 线                    | 分支                | 位置                                                  | 门禁（本机实跑，Windows 10 + 炉石 6000.3 Mono）                                                                                         |
-| --------------------- | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Electron / TypeScript | `feat/rust-rewrite` | `src/main`、`src/renderer`、`src/shared`              | `npm test` **2043 pass / 2 skipped**（2026-09-20）；`i18n:audit` 门禁 0 问题                                                            |
-| Rust / Tauri v2       | `feat/rust-rewrite` | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | 开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过                       |
+| 线                    | 分支                | 位置                                                  | 门禁（本机实跑，Windows 10 + 炉石 6000.3 Mono）                                                                      |
+| --------------------- | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Electron / TypeScript | `feat/rust-rewrite` | `src/main`、`src/renderer`、`src/shared`              | `npm test` **2043 pass / 2 skipped**（2026-09-20）；`i18n:audit` 门禁 0 问题                                         |
+| Rust / Tauri v2       | `feat/rust-rewrite` | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | 开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过 |
 
 两条线共用 `src/renderer`、`src/shared`、`locales/`、`data/`：重写只换 `window.api` 桥，前端不重写。
 
