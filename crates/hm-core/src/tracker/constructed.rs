@@ -1668,7 +1668,8 @@ impl Tracker {
             return;
         }
         // 非起始卡组牌打出计数：登记删除前采样
-        let played_now = ev.being_played || ev.to == "PLAY" || ev.to == "SECRET";
+        // 被效果从手牌拉上场（无 PLAY 块）不是「打出」：HAND→PLAY 只认 being_played（CR-47）
+        let played_now = ev.being_played || ev.to == "SECRET";
         if played_now && !self.bg.bg_mode && !ev.card_id.is_empty() {
             if from_mine {
                 if self.cs.my_hand_gained.contains_key(&ev.entity_id) {
@@ -1792,7 +1793,7 @@ impl Tracker {
         // 我方已打出
         if from_mine
             && ev.from == "HAND"
-            && (ev.being_played || ev.to == "PLAY" || ev.to == "SECRET")
+            && (ev.being_played || ev.to == "SECRET")
             && !ev.card_id.is_empty()
         {
             let cur = self.cs.my_played.get(&ev.card_id).copied().unwrap_or(0);
@@ -1858,7 +1859,7 @@ impl Tracker {
         }
         let played = !from_mine
             && ev.from == "HAND"
-            && (ev.being_played || ev.to == "PLAY" || ev.to == "SECRET");
+            && (ev.being_played || ev.to == "SECRET");
         if played && !ev.card_id.is_empty() {
             let cur = self.cs.opp_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.opp_played.insert(ev.card_id.clone(), cur + 1);
