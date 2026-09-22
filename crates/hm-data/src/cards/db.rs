@@ -611,8 +611,11 @@ impl CardsDb {
                 // D-03：先入内存再 best-effort 落盘。
                 self.index(raw.clone());
                 self.loaded_locale = Some(locale.to_string());
-                // 下载成功即证明网络可用：探测失败时补一次。
-                let build = self.latest_build.or_else(|| self.fetch_latest_build(http));
+                // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
+                // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再下一遍 20 MB。
+                // 重探失败才回落到已知值。
+                let build = self.fetch_latest_build(http).or(self.latest_build);
+                self.latest_build = build;
                 self.mark_loaded(CardsDbSource::Network, build);
                 self.persist_cards(&cache, locale, &raw, build);
             }
@@ -2477,6 +2480,40 @@ mod tests {
             downloads,
             "build 未变不该重新下载"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn forced_refresh_reprobes_build_after_download() {
+        // CR-35：强制刷新不能拿启动时缓存的 latest_build 盖章（跨补丁后下次启动会再下一遍）
+        let dir = tmp_dir("force-build");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/251952/\">".to_vec(),
+        );
+        stub.route_json(
+            snapshot::hsjson_cards_url("zhCN"),
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }]),
+        );
+        db_in(&dir).load(&stub, "zhCN", false);
+        // 启动：缓存命中，探测把 latest_build 记成 251952
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Cache));
+        assert_eq!(db.build, Some(251_952));
+        // 会话中途上线新补丁，用户点「刷新卡库」
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/260000/\">".to_vec(),
+        );
+        db.load(&stub, "zhCN", true);
+        assert_eq!(db.build, Some(260_000), "下载成功后必须重探 build");
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+        )
+        .expect("meta json");
+        assert_eq!(meta["build"], json!(260_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
