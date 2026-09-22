@@ -5866,6 +5866,19 @@
       "text": "Prepare After you play a card, get a random Battlecry minion. It costs (2) less."
     },
     {
+      "id": "JAIL_434",
+      "name": "Enthralled Shade",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PRIEST",
+      "mechanics": ["DEATHRATTLE"],
+      "races": ["UNDEAD"],
+      "rarity": "EPIC",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Deathrattle: Reduce the Cost of cards in your hand that were copied from your opponent by (1)."
+    },
+    {
       "id": "JAIL_451",
       "name": "Blood Clone",
       "type": "SPELL",
@@ -6202,6 +6215,18 @@
       "set": "KARA",
       "collectible": true,
       "text": "Battlecry: Add a random card from another class to your hand."
+    },
+    {
+      "id": "KAR_070",
+      "name": "Ethereal Peddler",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "KARA",
+      "collectible": true,
+      "text": "Battlecry: If you're holding any cards from another class, reduce their Cost by (2)."
     },
     {
       "id": "KAR_073",
@@ -6740,6 +6765,19 @@
       "rarity": "RARE",
       "set": "LOOTAPALOOZA",
       "text": "Resurrect 4 different friendly minions."
+    },
+    {
+      "id": "LOOT_537",
+      "name": "Leyline Manipulator",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "RARE",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Battlecry: If you're holding any cards that didn't start in your deck, reduce their Cost by (2)."
     },
     {
       "id": "LOOT_539",
@@ -7594,6 +7632,18 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Battlecry: Discover a weapon. If your opponent guesses your choice, they get a copy."
+    },
+    {
+      "id": "REV_246",
+      "name": "Mysterious Visitor",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Reduce the Cost of cards copied from your opponent by (3)."
     },
     {
       "id": "REV_308",
@@ -9203,6 +9253,17 @@
       "set": "THE_LOST_CITY",
       "collectible": true,
       "text": "Discover a spell from any class that costs (8) or more. It costs (1)."
+    },
+    {
+      "id": "TLC_364",
+      "name": "Story of the Waygate",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "rarity": "RARE",
+      "set": "THE_LOST_CITY",
+      "collectible": true,
+      "text": "Reduce the Cost of cards in your hand that didn't start in your deck by (1)."
     },
     {
       "id": "TLC_430",
@@ -11363,6 +11424,19 @@
       "set": "ISLAND_VACATION",
       "collectible": true,
       "text": "Each player summons their highest Cost minion that died this game."
+    },
+    {
+      "id": "VAC_463",
+      "name": "Concierge",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["AURA"],
+      "races": ["PIRATE"],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Your cards from another class cost (1) less."
     },
     {
       "id": "VAC_506",

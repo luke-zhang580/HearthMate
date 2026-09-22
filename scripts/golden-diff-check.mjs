@@ -62,7 +62,11 @@ function readBase(rel) {
 function diffPaths(a, b, prefix, out) {
   if (Object.is(a, b)) return out;
   const bothObjects =
-    a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) === !Array.isArray(b);
+    a &&
+    b &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    !Array.isArray(a) === !Array.isArray(b);
   if (!bothObjects) {
     if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ kind: 'changed', path: prefix });
     return out;
@@ -86,7 +90,10 @@ function diffPaths(a, b, prefix, out) {
 
 /** 允许：在允许路径上**新增**子树（`deck.hand` 允许 `deck.hand` 本身，不允许 `deck.cards`）。 */
 function isAllowed(entry) {
-  return entry.kind === 'added' && allowed.some((a) => entry.path === a || entry.path.startsWith(`${a}.`));
+  return (
+    entry.kind === 'added' &&
+    allowed.some((a) => entry.path === a || entry.path.startsWith(`${a}.`))
+  );
 }
 
 const files = changedVmFiles();
@@ -122,7 +129,8 @@ for (const rel of files) {
 console.log(`[golden-diff-check] 基线 ${base}，变动文件 ${files.length} 份`);
 console.log(`[golden-diff-check] 允许路径：${allowed.join(' / ')}（只允许「新增」）`);
 const summary = [...perPath.entries()].sort((x, y) => y[1] - x[1]);
-for (const [key, n] of summary.slice(0, 20)) console.log(`    ${n.toString().padStart(4)} × ${key}`);
+for (const [key, n] of summary.slice(0, 20))
+  console.log(`    ${n.toString().padStart(4)} × ${key}`);
 if (summary.length > 20) console.log(`    …另有 ${summary.length - 20} 类路径`);
 
 if (bad) {
