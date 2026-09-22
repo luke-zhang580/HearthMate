@@ -1,7 +1,7 @@
 import { initMainBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
 import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
-import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
+import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
 import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
@@ -596,7 +596,7 @@ function renderStatusHero(health: HealthCounts): void {
   lead.textContent = health.err
     ? t('status.hero.err')
     : health.warn
-      ? fmt('status.hero.warn', { n: health.warn })
+      ? fmtPlural('status.hero.warn', health.warn)
       : t('status.hero.ok');
 }
 

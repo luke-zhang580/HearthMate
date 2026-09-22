@@ -2,7 +2,7 @@
  * 对手面板与手牌标记：内容指纹切片、手牌 chip（面板列表 / 顶部弧形标记条共用）、对手牌库推断行。
  */
 import { currentState as liveState } from '../shared/context.js';
-import { t, fmt, fmtOr } from '../shared/i18n.js';
+import { t, fmt, fmtOr, fmtPlural } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
@@ -184,9 +184,11 @@ export function renderOppPanel(): boolean {
     subChips.push({ text: label, prio: 4, cls: 'sample' });
   }
   if (opp.history) {
-    const rematch = fmt('overlay.rematch', { w: opp.history.wins, l: opp.history.losses });
-    parts.push(fmtOr('overlay.rematchBadge', '{text}', { text: rematch }));
-    subChips.push({ text: rematch, prio: 3 });
+    const wl = { w: opp.history.wins, l: opp.history.losses };
+    // 完整句进 tooltip；chip 里是 i-sword 图标 + 短版战绩（UI-16：原先拿 ⚔ 字符当图标，
+    // 英文「vs you 3W-2L」在 280px 面板的副标题里放不下）
+    parts.push(fmt('overlay.rematch', wl));
+    subChips.push({ text: fmt('overlay.rematchShort', wl), prio: 3, icon: 'i-sword' });
   }
   const oppSub = ui.$('#opp-sub');
   const subText = parts.join(' · ');
@@ -374,7 +376,7 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
     if (aged)
       marks.push({
         id: 'i-hourglass',
-        label: fmt('overlay.oppHandAged', { n: c.turnsInHand ?? 0 }),
+        label: fmtPlural('overlay.oppHandAged', c.turnsInHand ?? 0),
       });
     const turn = oppHandTurnLabel(c);
     const row = ui.mkRow({
@@ -426,7 +428,7 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
     // 久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格，
     // 把整句塞进键位、值留空，屏幕阅读器与窄屏截断都只剩半句
     if (aged) {
-      rows.push([t('overlay.oppHandHeld'), fmt('overlay.oppHandAged', { n: c.turnsInHand ?? 0 })]);
+      rows.push([t('overlay.oppHandHeld'), fmtPlural('overlay.oppHandAged', c.turnsInHand ?? 0)]);
     }
     if (poolName) rows.push([t('pop.possiblePool'), poolName]);
     if (c.creatorName) {

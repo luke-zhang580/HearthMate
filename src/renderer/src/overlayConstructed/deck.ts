@@ -2,7 +2,7 @@
  * 卡组面板：结构/数值双指纹、抽牌概率区块、DK 符文、主列表与备牌/衍生行、原位数值 patch。
  */
 import { currentState as liveState } from '../shared/context.js';
-import { t, fmt, tOr, displayDeckName } from '../shared/i18n.js';
+import { t, fmt, fmtPlural, tOr, displayDeckName } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
@@ -516,7 +516,7 @@ function deckHandTipRows(c: OwnHandCardVM): [string, string][] {
       turn.kind === 'start' ? t('overlay.oppHandStart') : fmt('overlay.turn', { n: turn.round }),
     ]);
   }
-  if (c.turnsInHand) rows.push([fmt('overlay.oppHandAged', { n: c.turnsInHand }), '']);
+  if (c.turnsInHand) rows.push([fmtPlural('overlay.oppHandAged', c.turnsInHand), '']);
   return rows;
 }
 

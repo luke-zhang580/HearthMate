@@ -1,7 +1,7 @@
 /**
  * 战绩明细行：卡组名/格式/时间轴/操作按钮/双方出牌/笔记。
  */
-import { t, tOr, displayDeckName } from '../shared/i18n.js';
+import { t, fmt, tOr, displayDeckName } from '../shared/i18n.js';
 import { btnLabel } from '../shared/dom.js';
 import { tEnum } from '../shared/format.js';
 import { isTauriHost } from '../shared/bridge.js';
@@ -79,15 +79,20 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
     // matchFormatKnown
     const ftLine = document.createElement('div');
     ftLine.className = 'match-format-line';
-    ftLine.textContent = `${tOr('matches.format', 'Format')}：${tEnum('ft', m.formatType)}`;
+    // 「标签：值」走 locale 模板（UI-16）：英文是半角冒号 + 空格，不能写死全角冒号
+    ftLine.textContent = fmt('matches.detailField', {
+      label: tOr('matches.format', 'Format'),
+      value: tEnum('ft', m.formatType),
+    });
     td.append(ftLine);
   }
   if (m.coinPlay === 'play' || m.coinPlay === 'coin') {
     const coinLine = document.createElement('div');
     coinLine.className = 'match-format-line';
-    coinLine.textContent = `${t('matches.coinPlay')}：${t(
-      m.coinPlay === 'play' ? 'matches.filter.play' : 'matches.filter.coin',
-    )}`;
+    coinLine.textContent = fmt('matches.detailField', {
+      label: t('matches.coinPlay'),
+      value: t(m.coinPlay === 'play' ? 'matches.filter.play' : 'matches.filter.coin'),
+    });
     td.append(coinLine);
   }
 

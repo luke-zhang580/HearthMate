@@ -193,6 +193,8 @@ export interface SubChip {
   /** 保留优先级：数字越小越先被截掉（职业 1 < 格式 2 < W-L 3 < 先后手 4） */
   prio: number;
   cls?: string;
+  /** 前置 12px 图标（icons.svg 的 symbol id）；不用 ⚔ 之类的字符当图标（§2.4 铁律） */
+  icon?: string;
 }
 
 /**
@@ -208,7 +210,14 @@ export function renderSubChips(host: HTMLElement | null, chips: readonly SubChip
     if (!c.text) continue;
     const el = document.createElement('span');
     el.className = c.cls ? `sub-chip ${c.cls}` : 'sub-chip';
-    el.textContent = c.text;
+    if (c.icon) {
+      el.append(icon(c.icon, 'ic xs'));
+      const label = document.createElement('span');
+      label.textContent = c.text;
+      el.append(label);
+    } else {
+      el.textContent = c.text;
+    }
     el.dataset.prio = String(c.prio);
     host.append(el);
     els.push({ el, prio: c.prio });

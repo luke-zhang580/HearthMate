@@ -1,6 +1,6 @@
 import { initOverlayBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
+import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
 import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
@@ -304,8 +304,16 @@ function renderOverlayBoard(secOn: boolean): void {
  * 十几次属性写入，比为它们各维护一份指纹便宜；皮肤要 JSON 解析高级层、写几十个 token、
  * 落 localStorage，单独走 skin.applySkinIfChanged 的设置指纹守卫（UI-05）。
  */
+/** 上次回写 data-i18n-aria 时的语言：只在切语言时重扫整棵 DOM */
+let lastI18nAttrsLang = '';
+
 function applyFrameChrome(s: AppSettings): void {
   document.documentElement.lang = state!.lang;
+  // 工具条按钮 / 拖柄的 aria-label 走 data-i18n-aria（UI-16：此前 16 处英文写死）
+  if (state!.lang !== lastI18nAttrsLang) {
+    lastI18nAttrsLang = state!.lang;
+    applyI18nAttrs(document);
+  }
   // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
   // skin.ts，渲染层不再另写 --panel-alpha，避免两处打架。指纹守卫与主窗同一份
   // （SKIN_FP_KEYS + 系统深浅色 + 宿主）：皮肤设置没变的帧不重算、不写 localStorage（UI-05）。

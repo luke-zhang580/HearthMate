@@ -621,7 +621,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 ### 6.7 对手面板与手牌 chip
 
-`#opp-panel`：header 行 1 = 空心职业点 + `#opp-title`「对手」+ 昵称 chip「Rexxar#3124」（streamerMode 时「对手」）+ 右 `#opp-hp`（♥18 · 手牌 4 · 牌库 21 · 奥秘 2）；行 2 `#opp-sub` = 「疑似 · 野兽猎 78%」sample chip ○ + 「1-2」历史交手胶囊。body：
+`#opp-panel`：header 行 1 = 空心职业点 + `#opp-title`「对手」+ 昵称 chip「Rexxar#3124」（streamerMode 时「对手」）+ 右 `#opp-hp`（♥18 · 手牌 4 · 牌库 21 · 奥秘 2）；行 2 `#opp-sub` = 「疑似 · 野兽猎 78%」sample chip ○ + 历史交手胶囊（`i-sword` 12px + 短版战绩 `overlay.rematchShort`「1胜2负」/「1W-2L」，完整句「交手 1胜2负」进副标题 tooltip——2026-09-22 UI-16）。body：
 - 奥秘助手（§6.8）置顶。
 - 手牌 `.hand-block`（L1 常显）：B 级标题「手牌 4」+ `i-question`；chips 行 flex-wrap gap 4，`.hand-chip` 22×22 radius 4：中心回合数字 .885em/700 或卡图 tile；角标 10px；`.chip-label '✦N'` → `i-sparkle` + N（TS）；可能池「?n」；`data-tip`「回合 3 入手 · 来自 X · 可能 5 张」。示例：#1「M」（起手，久持 ≥4 回合 → 数字 `--hm-text-3`）· #2「3」· #3 食腐鬣狗卡图 + `i-sparkle`（动物伙伴生成）· #4「6」。
 - 已使用的牌（L2，A 级列表）：奥术射击 ×1 · 食腐鬣狗 ×1 · 动物伙伴 ×1 · 杀戮命令 ×1 · 饥饿的秃鹫 ×1。

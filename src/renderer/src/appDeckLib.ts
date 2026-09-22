@@ -2,7 +2,7 @@
  * 主窗卡组库。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, fmt } from './shared/i18n.js';
+import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveFocus, restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
 import { tEnum, wrTone } from './shared/format.js';
@@ -359,7 +359,7 @@ export function renderDeckMatchup(deck: DeckVM): void {
     // 跨牌表聚合时把口径说清楚，否则样本数比「这一版牌表」多出来的部分没有出处
     sampleSlot.textContent = stats.byNameCount
       ? fmt('deck.matchupSampleByName', { n: stats.total, k: stats.byNameCount })
-      : fmt('deck.matchupSample', { n: stats.total });
+      : fmtPlural('deck.matchupSample', stats.total);
   } else {
     // 旧壳没有 h2 槽位：保留原来的行内标题，别让这块失去标题
     const title = document.createElement('div');

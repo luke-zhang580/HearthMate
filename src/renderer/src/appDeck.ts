@@ -2,7 +2,7 @@
  * 主窗实时卡组页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, fmt, displayDeckName } from './shared/i18n.js';
+import { t, fmt, fmtPlural, displayDeckName } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop, makeTileLazyLoader, onAsync } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
@@ -126,12 +126,12 @@ function deckMetaRestText(deck: DeckVM): string {
   if (inMatch) {
     // 对局中：显示实时剩余与手牌
     metaParts.push(
-      fmt('deck.remaining', { n: deck.totalRemaining }),
+      fmtPlural('deck.remaining', deck.totalRemaining),
       fmt('deck.hand', { n: deck.handSize }),
     );
   } else {
     // 非对局：显示卡组总张数
-    metaParts.push(fmt('deck.cards', { n: deckInitialTotal(deck.cards) }));
+    metaParts.push(fmtPlural('deck.cards', deckInitialTotal(deck.cards)));
   }
   // 有卡组码且分析已缓存时追加尘成本与 DK 符文
   const code = deck.code;
@@ -182,10 +182,10 @@ function fillDeckMetaRest(rest: HTMLElement, deck: DeckVM): void {
 
   const inMatch = !!game && deckMetaInMatch(game.inGame, !!game.result);
   if (inMatch) {
-    rest.append(mkChip(fmt('deck.remaining', { n: deck.totalRemaining })));
+    rest.append(mkChip(fmtPlural('deck.remaining', deck.totalRemaining)));
     rest.append(mkChip(fmt('deck.hand', { n: deck.handSize })));
   } else {
-    rest.append(mkChip(fmt('deck.cards', { n: deckInitialTotal(deck.cards) })));
+    rest.append(mkChip(fmtPlural('deck.cards', deckInitialTotal(deck.cards))));
   }
 
   const code = deck.code;

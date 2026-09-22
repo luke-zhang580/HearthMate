@@ -2,7 +2,7 @@
  * 主窗组卡器。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, fmt } from './shared/i18n.js';
+import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { mkCurveChart, mkIcon, mkKlassTile, reloadDeckLib } from './appDeckLib.js';
 import { fillSelect, onAsync } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
@@ -414,7 +414,7 @@ async function loadBuilderCode(): Promise<void> {
   setBuilderMsg(
     sideboards
       ? fmt('builder.loadedWithSideboard', { n: builderTotal(), side: sideboards })
-      : fmt('builder.loaded', { n: builderTotal() }),
+      : fmtPlural('builder.loaded', builderTotal()),
     sideboards ? 'warn' : 'ok',
   );
 }

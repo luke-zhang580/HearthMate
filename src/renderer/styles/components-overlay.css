@@ -174,6 +174,7 @@
 .sub-chip {
   display: inline-flex;
   align-items: center;
+  gap: 2px; /* 前置图标（如历史交手的 i-sword）与文字之间 */
   height: 14px;
   padding: 0 4px;
   border-radius: var(--hm-radius-xs);

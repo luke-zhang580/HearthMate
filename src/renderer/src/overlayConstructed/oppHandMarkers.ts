@@ -254,7 +254,7 @@ export function renderOppHandMarkers(): boolean {
   const handle = document.getElementById(HANDLE_ID);
   if (handle) {
     const label = tracked
-      ? tOr('overlay.dragHandle', 'Drag hand-arc hints')
+      ? tOr('overlay.dragHandle', 'Drag opponent hand markers')
       : t('overlay.oppHandMarkUntracked');
     setTip(handle, label);
     handle.setAttribute('aria-label', label);
