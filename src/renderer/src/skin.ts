@@ -21,8 +21,8 @@ import {
 import { hostBgImageCss } from './shared/bridge.js';
 
 /**
- * 系统深浅色偏好。Electron 会把宿主 OS 的主题透给 Chromium，所以 matchMedia 够用，
- * 不必为此再开一条 nativeTheme IPC。取不到（旧宿主 / 测试环境无 matchMedia）时按深色算。
+ * 系统深浅色偏好。Tauri 的 webview（WebView2 / WebKitGTK）会把宿主 OS 的主题透给
+ * `prefers-color-scheme`，所以 matchMedia 够用，不必再开一条主题 IPC。取不到（测试环境无 matchMedia）时按深色算。
  */
 export function prefersLightScheme(): boolean {
   try {
@@ -137,7 +137,7 @@ function resolveSkin(s: SkinApplyInput): SkinApplyResult {
   const warnings = [...advanced.warnings];
   const vars = skinToCssVars(skin, currentHost(), { warnings });
   // 宿主注入点之二（其一是 shared/cardArt 的协议前缀）：底图 URL 在 Tauri 下要走
-  // convertFileSrc，Electron 下原样返回。见 shared/bridge.hostBgImageCss。
+  // convertFileSrc，无宿主（单测）时原样返回。见 shared/bridge.hostBgImageCss。
   const image = vars['--hm-panel-image'];
   if (image) vars['--hm-panel-image'] = hostBgImageCss(image);
   return { skin, vars, warnings, errors: advanced.errors };

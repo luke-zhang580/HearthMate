@@ -252,15 +252,7 @@ test('docs/12 §6-E：.prettierignore 只按目录划线，不再逐文件点名
   // 目录级豁免必须真的存在，避免留下指向已删目录的死规则
   for (const line of lines.filter((l) => l.endsWith('/') && !l.includes('*'))) {
     // 构建产物 / 本地缓存：干净检出上可以不存在
-    const artifacts = [
-      'node_modules/',
-      'dist/',
-      '.test-dist/',
-      'release/',
-      'build/',
-      'coverage/',
-      '.cache/',
-    ];
+    const artifacts = ['node_modules/', 'dist/', '.test-dist/', 'build/', 'coverage/', '.cache/'];
     if (artifacts.includes(line)) continue;
     assert.ok(
       fs.existsSync(path.join(REPO_ROOT, line)),

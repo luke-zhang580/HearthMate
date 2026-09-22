@@ -6,8 +6,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bgCombatFpSlice,
-  bgCombatOppColumn,
   cardLinkedToOppSet,
   contentFingerprint,
   counterBadgeTitle,
@@ -68,48 +66,9 @@ test('invalidateFps：默认全清；指定键只清指定；未知键忽略', (
   assert.notEqual(fp({ hand: [1] }), partial.hand);
 });
 
-/* ---------- O-04：战棋「上次战斗」本地状态切片 ---------- */
-
-type CombatState = Parameters<typeof bgCombatFpSlice<{ cardId: string }, { win: number }>>[0];
-const combatBase = (): CombatState => ({
-  bgCombatCollapsed: false,
-  bgResimMode: true,
-  bgResimMine: [{ cardId: 'A' }],
-  bgResimOpp: null,
-  bgResimOdds: null,
-  bgResimStatus: 'idle',
-  bgBoardIoOpen: false,
-  bgBoardIoText: '',
-  bgBoardIoMsg: '',
-});
-
-test('bgCombatFpSlice：每个本地状态字段（含 bgResimStatus）都进指纹', () => {
-  assertEveryFieldChangesFp('bgCombatFpSlice', combatBase, bgCombatFpSlice, {
-    bgCombatCollapsed: (s) => (s.bgCombatCollapsed = true),
-    bgResimMode: (s) => (s.bgResimMode = false),
-    bgResimMine: (s) => (s.bgResimMine = [{ cardId: 'B' }]),
-    bgResimOpp: (s) => (s.bgResimOpp = [{ cardId: 'C' }]),
-    bgResimOdds: (s) => (s.bgResimOdds = { win: 50 }),
-    // O-04 本体：odds 已为 null 时进入 loading，以及请求失败进入 error，都必须换指纹
-    'bgResimStatus=loading': (s) => (s.bgResimStatus = 'loading'),
-    'bgResimStatus=error': (s) => (s.bgResimStatus = 'error'),
-    bgBoardIoOpen: (s) => (s.bgBoardIoOpen = true),
-    bgBoardIoText: (s) => (s.bgBoardIoText = '{}'),
-    bgBoardIoMsg: (s) => (s.bgBoardIoMsg = 'x'),
-  });
-  // 键序固定（主区指纹展开时与其它字段不串位）
-  assert.deepEqual(Object.keys(bgCombatFpSlice(combatBase())), [
-    'bgCombatCollapsed',
-    'bgResimMode',
-    'bgResimMine',
-    'bgResimOpp',
-    'bgResimOdds',
-    'bgResimStatus',
-    'bgBoardIoOpen',
-    'bgBoardIoText',
-    'bgBoardIoMsg',
-  ]);
-});
+/** 战棋「上次战斗」本地状态（overlayBg/combat.combatSliceState 的形状）：折叠 / 样本展开 */
+type CombatState = { bgCombatCollapsed: boolean; bgSampleOpen: boolean };
+const combatBase = (): CombatState => ({ bgCombatCollapsed: false, bgSampleOpen: false });
 
 /* ---------- docs/12 §4.4：战棋主区结构 / 数值双指纹（含 O-20 的两个切片） ---------- */
 
@@ -143,7 +102,7 @@ test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () 
     // O-20：两者渲染进英雄场均 tooltip
     bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
     bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
-    'combat.bgResimStatus': (s) => (s.combat.bgResimStatus = 'error'),
+    'combat.bgSampleOpen': (s) => (s.combat.bgSampleOpen = true),
     'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
     // 数值行的「有无」属于结构：首次出现 / 消失必须整建
     hasGold: (s) => (s.bg = { ...s.bg, gold: undefined, goldNext: undefined }),
@@ -296,16 +255,6 @@ test('oppPanelFpSlice：关掉的区块其数据不进指纹（不因不可见�
   b.secrets = { count: 9 };
   b.grave = ['gr9'];
   assert.equal(fp(oppPanelFpSlice(b)), a);
-});
-
-test('bgCombatOppColumn：只有重摆模式内才用导入的假对手盘', () => {
-  const real = { turn: 6, cards: [{ cardId: 'R' }] };
-  const fake = [{ cardId: 'F' }];
-  assert.deepEqual(bgCombatOppColumn(true, fake, real), { turn: 6, cards: fake });
-  assert.equal(bgCombatOppColumn(false, fake, real), real);
-  assert.equal(bgCombatOppColumn(true, null, real), real);
-  assert.deepEqual(bgCombatOppColumn(true, fake, null), { turn: 0, cards: fake });
-  assert.equal(bgCombatOppColumn(false, null, null), null);
 });
 
 /* ---------- O-07：计数徽章 patch 决策 ---------- */

@@ -77,9 +77,8 @@ let state: AppState | null = null;
 initSharedState(() => state);
 
 /**
- * 本窗口的宿主桥（一次性收窄为 MainApi，见 types.d.ts Window.api）：
- * Electron 下是 preload.ts 注入的 window.api，Tauri 下是 src/renderer/src/tauri/api.ts 的 shim。
- * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ * 本窗口的宿主桥（MainApi）：src/renderer/src/tauri/api.ts 的 shim。
+ * 取桥逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
  */
 const api = initMainBridge();
 // 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
@@ -101,8 +100,7 @@ function maybeRefetchHttpOverlayUrl(): void {
   if (key === httpOverlayUrlKey) return;
   httpOverlayUrlKey = key;
   const seq = ++httpOverlayUrlSeq;
-  // 与 overlay 的 simulateBgBattle 同款防御：主进程/preload 版本尚未同步时不抛错
-  if (!ready || !api.getHttpOverlayUrl) {
+  if (!ready) {
     httpOverlayUrl = null;
     return;
   }

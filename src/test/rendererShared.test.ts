@@ -17,7 +17,6 @@ import {
   replayArrowTarget,
   settleMatchSummaryReq,
 } from '../shared/matches.js';
-import { applyBestMineOrder } from '../shared/bgSimPayload.js';
 import { setBounded } from '../shared/cache.js';
 import {
   BUILDER_FORMAT_STANDARD,
@@ -588,15 +587,6 @@ test('X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时�
   assert.equal(builderStandardSetsStaleVisible(2, true), true);
 });
 
-test('R05：悬浮层按 applyBestMineOrder 重排，不再按 cardId 拼实例', () => {
-  const src = fs.readFileSync(
-    path.resolve(__dirname, '../../src/renderer/src/overlayBg/combat.ts'),
-    'utf8',
-  );
-  assert.match(src, /applyBestMineOrder\(/);
-  assert.doesNotMatch(src, /unused\.findIndex\(\(c\) => c\.cardId === m\.cardId\)/);
-});
-
 test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
   const SRC = path.resolve(__dirname, '../../src');
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
@@ -617,35 +607,6 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
     assert.ok(dict['overlay.localUnresolved'], `${locale} 缺 overlay.localUnresolved`);
     assert.ok(dict['status.localUnresolved'], `${locale} 缺 status.localUnresolved`);
   }
-});
-
-test('R05 applyBestMineOrder：按原下标重排，同卡异特征与完全相同实例都只改顺序', () => {
-  const stats = [
-    { cardId: 'A', atk: 3, health: 3, divineShield: true },
-    { cardId: 'A', atk: 8, health: 8 },
-  ];
-  const byStats = applyBestMineOrder(stats, [1, 0]);
-  assert.deepEqual(byStats, [stats[1], stats[0]]);
-  assert.equal(byStats?.[0], stats[1]);
-
-  const shields = [
-    { cardId: 'A', atk: 3, health: 3, divineShield: true, tag: 'first' },
-    { cardId: 'A', atk: 3, health: 3, tag: 'second' },
-  ];
-  const byShield = applyBestMineOrder(shields, [1, 0]);
-  assert.equal(byShield?.[0]?.tag, 'second');
-  assert.equal(byShield?.[0]?.divineShield, undefined);
-  assert.equal(byShield?.[1]?.divineShield, true);
-
-  const twins = [
-    { cardId: 'A', atk: 3, health: 3, id: 1 },
-    { cardId: 'A', atk: 3, health: 3, id: 2 },
-  ];
-  const same = applyBestMineOrder(twins, [1, 0]);
-  assert.equal(same?.[0]?.id, 2);
-  assert.equal(same?.[1]?.id, 1);
-  assert.equal(applyBestMineOrder(twins, [0, 0]), null);
-  assert.equal(applyBestMineOrder(twins, [0]), null);
 });
 
 test('R06：同键失效后释放在途所有权；旧回包不能清新请求的标记', async () => {

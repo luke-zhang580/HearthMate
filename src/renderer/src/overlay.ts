@@ -96,9 +96,8 @@ let state: AppState | null = null;
 initSharedState(() => state);
 
 /**
- * 本窗口的宿主桥（一次性收窄为 OverlayApi 最小面，见 types.d.ts Window.api）：
- * Electron 下是 preload-overlay.ts 注入的 window.api，Tauri 下是 tauri/api.ts 的 shim。
- * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ * 本窗口的宿主桥（OverlayApi 最小面）：tauri/api.ts 的 shim。
+ * 取桥逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
  */
 const api = initOverlayBridge();
 // 悬浮层异常同时落主进程日志（EN-07）：悬浮层没有 devtools 可看，release 下这是唯一的现场
@@ -1484,12 +1483,12 @@ function unknownRow(count: number): HTMLElement {
   return buildUnknownRow('row', count);
 }
 
-/* ---------- 全局热键（WP-A 推送 `overlay-hotkey`；docs/12 §4.1 O5） ---------- */
+/* ---------- 全局热键（宿主推送 `overlay-hotkey`；docs/12 §4.1 O5） ---------- */
 
 /**
  * 被热键临时收起的面板。
  *
- * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（preload 只放行
+ * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（`tauri/api.ts` 的悬浮层桥只放行
  * overlayPos* / overlaySize* 与就地工具条三键），写了也会被丢掉。逐面板热键要的是
  * 「这一局先把它收起来」，本来也不该落盘——退出重开回到设置里的那份配置才合理。
  */
@@ -1627,7 +1626,7 @@ async function main(): Promise<void> {
   });
   // 全局热键（WP-A 的 `overlay-hotkey` 推送）。可选链守卫：主进程还没带这条通道时
   // 悬浮层照常工作，不会因为少一个成员整窗挂掉。
-  api.onOverlayHotkey?.((e) => handleOverlayHotkey(e));
+  api.onOverlayHotkey((e) => handleOverlayHotkey(e));
   api.rendererReady();
 }
 

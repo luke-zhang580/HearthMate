@@ -53,14 +53,14 @@ jobs:
       - run: npm audit --omit=dev
       - run: npm test
       - run: npm run build
-      # Rust 侧车（crates/hm-memory/）：msvc 目标与产物清单只有 Windows 能按发布口径验（REVIEW §8）。
-      # windows runner 自带 rustup，target add 幂等。
+      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
+      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。windows runner 自带 rustup，target add 幂等。
       - name: Add Rust Windows target
         run: rustup target add x86_64-pc-windows-msvc
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
-      # EN-14：按发布口径出的侧车（HmReader.<hash>.exe + current.json）此前只建不传，证据留不下来
+      # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
         uses: actions/upload-artifact@v4
         with:

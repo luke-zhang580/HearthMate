@@ -2,7 +2,7 @@
 // 基线原则：务实宽松 —— 现有代码零 error；有价值但存量尚未清零的规则降为 warn 作为还债清单。
 // 门禁：`npm run lint`（0 error）+ `npm run lint:baseline`（warn 数逐规则不得高于下方账本；
 // 本地 pre-push 钩子与 .github/workflows/ci.yml 都跑这两步）。收紧任何规则前先跑 `npm run lint` 确认不引入新 error。
-// 旧注释引用的 P2-18 与 docs/REVIEW-2026-08.md 在仓库里已不存在（docs/ 目录 8ce6488 起重建），现行台账是 docs/REVIEW.md（E-06）。
+// 现行台账是 docs/REVIEW.md（E-06）。
 //
 // TypeScript 单包布局（2026-09-09 Q9 归一，此前是 typescript6 / @typescript/native 双别名）：
 //   devDependencies["typescript"] = ^6.0.3 —— 唯一一份 TS，同时供 tsc 构建与 typescript-eslint 取类型 API；
@@ -22,8 +22,6 @@ export default tseslint.config(
       'node_modules/**',
       'dist/**',
       '.test-dist/**',
-      'release/**',
-      'release-audit-*/**',
       'build/**',
       '.cache/**',
       'data/**',

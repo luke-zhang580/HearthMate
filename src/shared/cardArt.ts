@@ -1,10 +1,10 @@
 /**
- * 卡图地址与磁盘缓存键的**唯一纯函数实现**（主进程协议处理与渲染层共用）。
+ * 卡图地址与磁盘缓存键的渲染层纯函数实现（Rust 宿主的 `card-art` 协议按同一键口径落盘）。
  *
  * 现状：渲染层每次渲染都直接指向 CDN（art.hearthstonejson.com / static.firestoneapp.com），
  * 同一张卡在牌库面板、对手面板、悬停浮窗里反复走网络；离线时整屏空白。
- * 本模块给出稳定的缓存键（cardId + 品质 + 语言 + 尺寸），主进程按键落盘到
- * userData/cards/art 并通过 `card-art://` 自定义协议回给渲染层，未命中时由主进程回源。
+ * 本模块给出稳定的缓存键（cardId + 品质 + 语言 + 尺寸），宿主按键落盘到
+ * userData/cards/art 并通过 `card-art` 自定义协议回给渲染层，未命中时由宿主回源。
  *
  * 注意：小图（tile）没有语言也没有品质维度，键里不带这两项——否则同一张小图会被
  * 按语言 × 品质缓存出 8 份。
@@ -27,36 +27,35 @@ interface CardArtRequest {
   size?: number;
 }
 
-/** 自定义协议名：主进程 protocol.handle 注册，renderer 的 img-src CSP 需放行 */
+/** 自定义协议名：Rust 宿主 `register_uri_scheme_protocol` 注册，renderer 的 img-src CSP 需放行 */
 export const CARD_ART_SCHEME = 'card-art';
 
 /**
  * 卡图协议 URL 的**来源前缀**（含末尾分隔符），由宿主在启动时注入。
  *
- * 三种形态（差异表见 docs/rust/01-前端桥.md）：
- *   · Electron：`card-art://` —— registerSchemesAsPrivileged({ standard: true }) 后
- *     `card-art://tile/X.png` 的首段 `tile` 落在 host 上，主进程按 `host + pathname` 还原键；
- *   · Tauri（Linux / macOS）：`card-art://localhost/` —— wry 的自定义协议固定带 host；
- *   · Tauri（Windows / Android）：`http://card-art.localhost/` —— WebView2 不支持自定义 scheme，
+ * 两种形态（差异表见 docs/rust/01-前端桥.md）：
+ *   · Linux / macOS：`card-art://localhost/` —— wry 的自定义协议固定带 host；
+ *   · Windows / Android：`http://card-art.localhost/` —— WebView2 不支持自定义 scheme，
  *     Tauri 把它降级成 `.localhost` 子域（tauri 2.11.5 `src/plugin.rs:632` 的文档，
  *     形态由 `window.__TAURI__.core.convertFileSrc(path, 'card-art')` 产出）。
  *
- * 两种 Tauri 形态下键都整段落在 pathname 上，Rust 侧 `register_uri_scheme_protocol`
+ * 两种形态下键都整段落在 pathname 上，Rust 侧 `register_uri_scheme_protocol`
  * 统一取 `request.uri().path()` 去掉前导 `/` 即缓存键，不必分平台判 host。
  */
-let artOrigin = `${CARD_ART_SCHEME}://`;
+const DEFAULT_ART_ORIGIN = `${CARD_ART_SCHEME}://localhost/`;
+let artOrigin = DEFAULT_ART_ORIGIN;
 
-/** 当前生效的来源前缀（默认 Electron 形态）。 */
+/** 当前生效的来源前缀（未注入时为 Linux / macOS 形态，单测即走这一支）。 */
 export function artScheme(): string {
   return artOrigin;
 }
 
 /**
- * 注入来源前缀。唯一调用点是 `src/renderer/src/shared/bridge.ts`（按宿主选桥的那一处）；
- * 主进程从不调用，因此 Electron 侧恒为默认值。传空串即复位为默认。
+ * 注入来源前缀。唯一调用点是 `src/renderer/src/shared/bridge.ts`（模块加载即注入）。
+ * 传空串即复位为默认。
  */
 export function setArtScheme(origin: string): void {
-  artOrigin = origin || `${CARD_ART_SCHEME}://`;
+  artOrigin = origin || DEFAULT_ART_ORIGIN;
 }
 
 /** 允许的 render 尺寸；其余一律夹到 256，避免缓存键被任意数字撑爆 */

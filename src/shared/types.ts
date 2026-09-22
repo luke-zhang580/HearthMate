@@ -713,7 +713,7 @@ export interface BgSimResultVM {
   win: number;
   tie: number;
   loss: number;
-  /** 本次结果实际完成的模拟局数；Electron 引擎填写，Tauri 不支持模拟时缺省。 */
+  /** 本次结果实际完成的模拟局数；Rust 宿主不移植模拟（裁决 R1），恒缺省。 */
   iterations?: number;
   unknown?: number;
   engine?: 'pro' | 'basic';
@@ -1034,7 +1034,7 @@ export interface StoreIssue {
   detail?: string;
 }
 
-/** DIP（Electron 逻辑像素）矩形；与 BrowserWindow.setBounds 同形 */
+/** DIP（逻辑像素）矩形；与 Tauri 的 LogicalPosition / LogicalSize 同口径 */
 export interface DipRect {
   x: number;
   y: number;
@@ -1382,8 +1382,8 @@ export interface AppSettings {
    */
   twitchNick: string;
   /**
-   * Twitch OAuth token。内存中是明文；落盘经 Electron safeStorage 加密
-   *（settings.json 里为 safeStorage:v1: 前缀）。加密不可用时才可能仍是明文。
+   * Twitch OAuth token。内存中是明文；落盘进系统密钥库（Windows 凭据管理器，
+   * 非 Windows 走 0600 的 secrets.json），见 REVIEW §3.2「密钥存储」。
    */
   twitchOauth: string;
   /** OBS 浏览器源 HTTP 服务开关 */
@@ -1400,7 +1400,7 @@ export interface AppSettings {
   metaDemoMode: boolean;
   /**
    * 出网代理（M4）：system=跟随系统 / 企业策略 / PAC（默认）；direct=不走代理；
-   * manual=用 proxyUrl。生产的 fetch 是 Electron net.fetch，走 Chromium 网络栈才认这些。
+   * manual=用 proxyUrl。Rust 宿主按此建 reqwest 客户端（`hm-app::stores::build_http_client`）。
    */
   proxyMode: 'system' | 'direct' | 'manual';
   /** 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效 */
@@ -1540,7 +1540,7 @@ export interface MatchRecord {
 }
 
 export interface AppState {
-  /** 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照 */
+  /** 单调递增序号：宿主桥（tauri/api.ts）/ 渲染端据此丢弃乱序到达的旧快照 */
   seq: number;
   arenaRevision: number;
   /** 战绩存储发生追加/补全时递增；包括启动 catchup，不依赖 game.result 边沿。 */

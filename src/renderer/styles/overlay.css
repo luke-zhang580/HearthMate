@@ -532,26 +532,6 @@ body.solo-panel .resize-grip {
   padding-bottom: calc(1px * var(--body-zoom, 1));
 }
 
-.bg-board-io {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4px * var(--body-zoom, 1));
-  margin-top: calc(4px * var(--body-zoom, 1));
-}
-
-.bg-board-io textarea {
-  width: 100%;
-  min-height: calc(64px * var(--body-zoom, 1));
-  font: inherit;
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  resize: vertical;
-  background: var(--hm-surface-3);
-  color: inherit;
-  border: 1px solid var(--hm-line);
-  border-radius: var(--hm-radius-sm);
-}
-
 .bg-env-tribes {
   display: flex;
   flex-wrap: wrap;
@@ -1062,12 +1042,6 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-.bg-combat-tools {
-  display: flex;
-  justify-content: flex-end;
-  margin: 2px 0 4px;
-}
-
 .bg-resim-btn {
   font-family: inherit;
   --fs: 0.81em;
@@ -1092,34 +1066,6 @@ body.solo-panel .resize-grip {
 
 .bg-resim-btn:active {
   opacity: 0.72;
-}
-
-.bg-resim-moves {
-  display: inline-flex;
-  flex-direction: column;
-  margin-left: 4px;
-  gap: 0;
-}
-
-.bg-resim-moves button {
-  --fs: 0.7em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  line-height: 1;
-  padding: 0 3px;
-  border: none;
-  background: transparent;
-  color: var(--hm-text-2);
-  cursor: pointer;
-  transition: color var(--hm-motion-fast) ease;
-}
-
-.bg-resim-moves button:hover:not(:disabled) {
-  color: var(--hm-accent);
-}
-
-.bg-resim-moves button:disabled {
-  opacity: 0.3;
-  cursor: default;
 }
 
 /* ===== 战棋环境 / 饰品 / 种族 ===== */
