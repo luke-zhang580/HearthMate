@@ -171,7 +171,8 @@ pub struct MatchStoreOptions {
     pub clock: Clock,
     /// 本地时区（月份键、CSV、今日战绩）。
     pub tz: LocalTz,
-    /// 卡组码 → 牌表指纹。缺省 [`NoDeckFingerprint`]（W1-rules 的 deckstring 落地前）。
+    /// 卡组码 → 牌表指纹。缺省 [`NoDeckFingerprint`]（按码原文聚合）；生产注入
+    /// [`super::CoreDeckFingerprint`]（`hm-app` 的 `Stores::open`，CR-24）。
     pub fingerprint: Option<Arc<dyn DeckFingerprint>>,
 }
 

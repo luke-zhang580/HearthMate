@@ -706,7 +706,8 @@ impl Stores {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
                 tz: LocalTz::System,
-                fingerprint: None,
+                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（byDeckList / deckStats）
+                fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );
         let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
@@ -3349,5 +3350,43 @@ exports.RELATED_CARDS_DATA = {
             ..super::ArenaOfferInput::default()
         };
         assert!(s.build_arena_offer(&only_scene, true).is_none());
+    }
+
+    fn deck_code(cards: Vec<(i64, i64)>) -> String {
+        hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards,
+            sideboards: vec![],
+        })
+        .expect("编码卡组码")
+    }
+
+    /// 同一牌表的「游戏官方」写法：无备牌区时尾部还带一个 `0x00`（本仓编码器不写，见 CR-36），
+    /// 两串码文本不同、牌表相同。
+    fn official_variant(code: &str) -> String {
+        use base64::Engine as _;
+        let mut bytes = base64::engine::general_purpose::STANDARD
+            .decode(code)
+            .expect("解 base64");
+        bytes.push(0);
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// CR-24：同一牌表的两串不同卡组码，卡组战绩要并成一桶（生产注入真实牌表指纹）。
+    #[test]
+    fn deck_stats_merge_different_codes_of_the_same_list() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let a = deck_code(vec![(315, 2), (1007, 2)]);
+        let b = official_variant(&a);
+        assert_ne!(a, b, "前提：两串码文本不同");
+        for (ts, code) in [(1_000, &a), (2_000, &b)] {
+            let mut rec = record(ts);
+            rec["deckCode"] = json!(code);
+            assert!(s.on_match(&rec, false).appended);
+        }
+        let stats = s.with_matches(|m| m.deck_stats(&a, None));
+        assert_eq!(stats.total, 2, "同牌表两串码应并成一桶：{stats:?}");
     }
 }
