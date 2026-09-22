@@ -438,12 +438,15 @@ impl Tracker {
                     );
                     if from_controller > 0 && from_controller != self.cs.my_player_id {
                         self.cs.reconnect_held_replay.shift_remove(&entity_id);
+                        // 确实是从对手手里换控过来的：这张记「我偷来的」
+                        self.cs.my_stolen_hand.insert(entity_id);
                     }
                     self.cs.reconnect_opp_hand_replay.shift_remove(&entity_id);
                     self.touch_held_oracle(entity_id, card_id, true);
                 } else if from_me {
                     // 我的手牌被偷/换到对手手
                     self.cs.my_hand_gained.shift_remove(&entity_id);
+                    self.cs.my_stolen_hand.shift_remove(&entity_id);
                     self.cs.my_hand.shift_remove(&entity_id);
                     self.cs.my_hand_creator.shift_remove(&entity_id);
                     self.cs.my_hand_enter_turn.shift_remove(&entity_id);
@@ -1701,6 +1704,8 @@ impl Tracker {
             self.cs.my_hand_gained.shift_remove(&ev.entity_id);
             self.cs.my_hand.shift_remove(&ev.entity_id);
             self.cs.my_hand_creator.shift_remove(&ev.entity_id);
+            // 离开我方手牌即不再是「偷来在手」（对称于下面对手那本账）
+            self.cs.my_stolen_hand.shift_remove(&ev.entity_id);
             if !ev.being_played {
                 self.cs.held_spell_casts.shift_remove(&ev.entity_id);
             }

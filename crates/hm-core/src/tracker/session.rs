@@ -297,7 +297,13 @@ pub struct ConstructedSession {
     pub discover: Option<DiscoverSession>,
     pub forged_entities: IndexSet<i64>,
     pub turns_in_hand: IndexMap<i64, i64>,
+    /// 我方手牌被对手偷走 —— 标的是**对手手里**那张（`OppHandCardVM.stolen`）。
     pub stolen_hand: IndexSet<i64>,
+    /// 对手手牌被我偷来 —— 标的是**我手里**那张（`OwnHandCardVM.stolen`）。
+    ///
+    /// 与 `stolen_hand` 分成两本账：同一个实体换控后会先后落在两边手里，合用一本账
+    /// 会让对手面板把「我偷来的牌」也标成偷走的。
+    pub my_stolen_hand: IndexSet<i64>,
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,

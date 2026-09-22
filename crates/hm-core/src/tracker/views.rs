@@ -128,8 +128,9 @@ fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> Gr
     }
 }
 
-/// TS `myPoolsVMFrom`。
-fn my_pools_vm_from(
+/// TS `myPoolsVMFrom`，但两侧墓地各算一份：对手的复活 / 亡语 / 鱼人池同样要能看到
+/// （`GraveVM.oppPools`）。函数本身只认传进来的那一份墓地，与哪边无关。
+fn pools_vm_from(
     grave: &IndexMap<String, GraveEntry>,
     cards: &dyn CardsDb,
 ) -> Option<GravePoolsVM> {
@@ -165,7 +166,8 @@ pub fn grave_vm_from(
     Some(GraveVM {
         mine: side_grave_vm(my_grave, cards),
         opp: side_grave_vm(opp_grave, cards),
-        pools: my_pools_vm_from(my_grave, cards),
+        pools: pools_vm_from(my_grave, cards),
+        opp_pools: pools_vm_from(opp_grave, cards),
     })
 }
 
@@ -264,8 +266,155 @@ pub fn board_vm_from(
 
 #[cfg(test)]
 mod tests {
-    use super::{constructed_hero_vitals, remaining_mana, titan_abilities_used};
+    use indexmap::IndexMap;
+
+    use super::{constructed_hero_vitals, grave_vm_from, remaining_mana, titan_abilities_used};
+    use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+    use crate::rules::gen_pool::GenPoolFilter;
+    use crate::tracker::model::GraveEntry;
     use crate::tracker::session::HeroVitals;
+    use crate::types::GraveKind;
+
+    /// 只认 `get` / `get_by_alias` 的最小卡库（机制池只查卡面的 `mechanics` / `races`）。
+    #[derive(Debug, Default)]
+    struct TinyDb {
+        by_id: IndexMap<String, CardData>,
+    }
+
+    impl CardsDb for TinyDb {
+        fn get(&self, card_id: &str) -> Option<&CardData> {
+            self.by_id.get(card_id)
+        }
+        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+            self.by_id.get(card_id)
+        }
+        fn get_by_dbf(&self, _dbf_id: i64) -> Option<&CardData> {
+            None
+        }
+        fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
+            RelatedGroups::default()
+        }
+        fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
+            Vec::new()
+        }
+        fn collectible_pool(
+            &self,
+            _filter: &GenPoolFilter,
+            _format: CardPoolFormat,
+            _klass: Option<&str>,
+        ) -> Vec<CardData> {
+            Vec::new()
+        }
+        fn class_of(&self, _card_id: &str) -> Option<String> {
+            None
+        }
+        fn is_dark_gift(&self, _card_id: &str) -> bool {
+            false
+        }
+        fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
+            false
+        }
+        fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
+            None
+        }
+        fn is_standard_set(&self, _set: &str) -> bool {
+            true
+        }
+        fn bg_minions_by_tier(&self) -> BgMinionPool {
+            BgMinionPool::default()
+        }
+    }
+
+    fn minion(id: &str, name: &str, cost: i64, mechanics: &[&str], races: &[&str]) -> CardData {
+        CardData {
+            id: id.into(),
+            name: name.into(),
+            cost,
+            card_type: Some("MINION".into()),
+            mechanics: (!mechanics.is_empty())
+                .then(|| mechanics.iter().map(|m| (*m).to_string()).collect()),
+            races: (!races.is_empty()).then(|| races.iter().map(|r| (*r).to_string()).collect()),
+            ..CardData::default()
+        }
+    }
+
+    fn db() -> TinyDb {
+        TinyDb {
+            by_id: [
+                minion("MUR", "亡语鱼人", 2, &["DEATHRATTLE"], &["MURLOC"]),
+                minion("PLAIN", "白板随从", 4, &[], &[]),
+                minion("SPELLY", "法术", 1, &[], &[]),
+            ]
+            .into_iter()
+            .map(|c| (c.id.clone(), c))
+            .collect(),
+        }
+    }
+
+    fn died(card_id: &str, count: i64) -> (String, GraveEntry) {
+        (
+            format!("{card_id}\0died"),
+            GraveEntry {
+                card_id: card_id.into(),
+                count,
+                kind: GraveKind::Died,
+                died_turns: None,
+                last_seq: None,
+            },
+        )
+    }
+
+    fn discarded(card_id: &str) -> (String, GraveEntry) {
+        (
+            format!("{card_id}\0discarded"),
+            GraveEntry {
+                card_id: card_id.into(),
+                count: 1,
+                kind: GraveKind::Discarded,
+                died_turns: None,
+                last_seq: None,
+            },
+        )
+    }
+
+    /// 两侧墓地各算一份机制池：`pools` 只看我方，`oppPools` 只看对手。
+    #[test]
+    fn grave_vm_counts_both_sides_pools() {
+        let cards = db();
+        let mine: IndexMap<String, GraveEntry> = [died("PLAIN", 1)].into_iter().collect();
+        let opp: IndexMap<String, GraveEntry> =
+            [died("MUR", 2), died("PLAIN", 1)].into_iter().collect();
+
+        let vm = grave_vm_from(&mine, &opp, &cards).expect("两边都有牌，墓地面板不缺省");
+        let my_pools = vm.pools.expect("我方有阵亡随从");
+        assert_eq!(my_pools.resurrect.count, 1);
+        assert_eq!(my_pools.deathrattle.count, 0);
+        assert_eq!(my_pools.murloc.count, 0);
+
+        let opp_pools = vm.opp_pools.expect("对手有阵亡随从");
+        assert_eq!(opp_pools.resurrect.count, 3, "可复活池 = 全部阵亡随从");
+        assert_eq!(opp_pools.deathrattle.count, 2);
+        assert_eq!(opp_pools.murloc.count, 2);
+        assert_eq!(opp_pools.murloc.names, vec!["亡语鱼人".to_string()]);
+    }
+
+    /// 三池皆 0（只有弃牌 / 没有随从阵亡）时 `oppPools` 缺省，我方那份不受影响。
+    #[test]
+    fn opp_pools_absent_when_all_three_are_zero() {
+        let cards = db();
+        let mine: IndexMap<String, GraveEntry> = [died("MUR", 1)].into_iter().collect();
+        let opp: IndexMap<String, GraveEntry> = [discarded("PLAIN")].into_iter().collect();
+
+        let vm = grave_vm_from(&mine, &opp, &cards).expect("我方有牌");
+        assert!(vm.pools.is_some());
+        assert_eq!(vm.opp_pools, None, "对手只有弃牌，三池皆 0 → 缺省");
+
+        // 两边都空：整个墓地面板缺省
+        assert_eq!(
+            grave_vm_from(&IndexMap::new(), &IndexMap::new(), &cards),
+            None
+        );
+    }
 
     #[test]
     fn hero_vitals_need_health() {

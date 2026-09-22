@@ -1,8 +1,8 @@
 //! `DeckVM.hand`（我方手牌逐张）的单点断言。
 //!
 //! 金标 `vm.json` 是终局快照，绝大多数 case 的 `inGame` 已经是 `false`，手牌形状
-//! 在那里只有零星覆盖；这里把六条语义逐条钉死：抽牌 / 生成（CREATOR）/ 减费
-//! （COST 标签）/ 偷牌 / 离手后移除 / 终局为空。
+//! 在那里只有零星覆盖；这里把语义逐条钉死：抽牌 / 生成（CREATOR）/ 减费（COST 标签）/
+//! 滞留回合（游戏回合口径，两侧同单位）/ 双向偷牌 / 离手后移除 / 终局为空。
 //!
 //! 夹具风格同 `tests/dynamic_related.rs`：最小卡库 + 真卡组码导入 + 逐事件喂。
 
@@ -118,6 +118,18 @@ fn import_deck(t: &mut Tracker, entries: &[(i64, i64)]) {
     t.set_active_deck(&code).expect("导入卡组码");
 }
 
+/// 推进 TURN（半回合）。
+fn turn_to(t: &mut Tracker, turn: i64) {
+    t.feed_power_events(
+        &[PowerEvent::Turn {
+            turn,
+            current_player_id: if turn % 2 == 1 { 1 } else { 2 },
+        }],
+        false,
+        true,
+    );
+}
+
 fn start(t: &mut Tracker, turn: i64) {
     t.feed_power_events(
         &[
@@ -161,6 +173,26 @@ fn zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
         card_type: None,
         identity_changed: None,
         synthesized_snapshot: None,
+    }
+}
+
+/// 同 [`zone`]，但归对手控制（`controller = 2`）。
+fn opp_zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
+    let mut ev = zone(entity_id, card_id, from, to);
+    if let PowerEvent::Zone { controller, .. } = &mut ev {
+        *controller = 2;
+    }
+    ev
+}
+
+/// 手牌换控（偷牌）：`from_controller` → `to_controller`。
+fn steal(entity_id: i64, card_id: &str, from_controller: i64, to_controller: i64) -> PowerEvent {
+    PowerEvent::ControlChange {
+        entity_id,
+        card_id: card_id.into(),
+        from_controller,
+        to_controller,
+        zone: "HAND".into(),
     }
 }
 
@@ -255,22 +287,99 @@ fn cost_tag_wins_and_exposes_base_cost() {
     assert_eq!(list[0].base_cost, None);
 }
 
-/// 偷牌标记取自会话账 `stolenHand`。
+/// `turnsInHand` 的单位是**游戏回合**（双方各走一次 = 1 回合），不是 TURN 半回合。
 ///
-/// 该账目前只由 `onControlChange` 的「我方手牌被偷走」分支写入（标的是**对手**手里
-/// 那张牌），反向的「我从对手偷来」没有写入点——所以这里直接写账来锁 VM 侧的接线，
-/// 等那个写入点补上时本断言不用改。
+/// 口径与真实夹具 `real-arena-underground-2026-09-10` 对齐：TURN 1 入手、终局 TURN 12
+/// → 5 个游戏回合（`ceil(12/2) − ceil(1/2)`），不是 11。
 #[test]
-fn stolen_flag_comes_from_the_session_ledger() {
+fn turns_in_hand_counts_game_rounds_not_half_turns() {
     let mut t = tracker();
-    import_deck(&mut t, &[(203, 1)]);
-    start(&mut t, 5);
-    t.feed_power_events(&[zone(41, "OPPX", "DECK", "HAND")], false, true);
-    t.cs.stolen_hand.insert(41);
+    import_deck(&mut t, &[(101, 2), (102, 1)]);
+    start(&mut t, 1);
+    t.feed_power_events(&[zone(11, "A1", "DECK", "HAND")], false, true);
 
+    // 同一个游戏回合内的后半（对手那半回合）不算一回合
+    turn_to(&mut t, 2);
+    assert_eq!(
+        hand(&t)[0].turns_in_hand,
+        None,
+        "TURN 2 仍是第 1 个游戏回合"
+    );
+
+    turn_to(&mut t, 3);
+    assert_eq!(hand(&t)[0].turns_in_hand, Some(1));
+    turn_to(&mut t, 4);
+    assert_eq!(hand(&t)[0].turns_in_hand, Some(1));
+    turn_to(&mut t, 12);
+    assert_eq!(hand(&t)[0].turns_in_hand, Some(5), "不是 11");
+}
+
+/// 对手手牌走同一条口径（`OppHandCardVM.turnsInHand`），与我方手牌一个单位。
+#[test]
+fn opp_hand_turns_in_hand_uses_the_same_unit() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2)]);
+    start(&mut t, 1);
+    t.feed_power_events(&[opp_zone(61, "OPPX", "DECK", "HAND")], false, true);
+    turn_to(&mut t, 12);
+
+    let opp_hand = t.opp_vm().hand;
+    assert_eq!(opp_hand.len(), 1);
+    assert_eq!(opp_hand[0].turn, 1, "入手 TURN 照记半回合");
+    assert_eq!(opp_hand[0].turns_in_hand, Some(5), "滞留时长按游戏回合");
+}
+
+/// 我从对手手里偷来一张：`deck.hand[i].stolen` 为真，打出后随该行一起消失。
+#[test]
+fn cards_stolen_from_the_opponent_are_flagged_until_played() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2)]);
+    start(&mut t, 5);
+    // 对手先抽到那张牌，再被我换控过来
+    t.feed_power_events(&[opp_zone(41, "OPPX", "DECK", "HAND")], false, true);
+    assert_eq!(t.opp_vm().hand.len(), 1, "换控前它在对手手里");
+
+    t.feed_power_events(&[steal(41, "OPPX", 2, 1)], false, true);
     let list = hand(&t);
     assert_eq!(list.len(), 1);
-    assert_eq!(list[0].stolen, Some(true));
+    assert_eq!(list[0].card_id, "OPPX");
+    assert_eq!(list[0].stolen, Some(true), "从对手手里偷来的");
+    assert!(t.opp_vm().hand.is_empty(), "对手手里那张已经走了");
+
+    // 打出后连行带账一起清掉
+    t.feed_power_events(&[zone(41, "OPPX", "HAND", "PLAY")], false, true);
+    assert!(
+        t.deck_vm().expect("仍有卡组").hand.is_none(),
+        "手牌空了就不给 hand 键"
+    );
+    assert!(!t.cs.my_stolen_hand.contains(&41), "离手即销账");
+}
+
+/// 反向：我的牌被对手偷走，标记落在**对手**手牌那一行，我方这边不受影响。
+#[test]
+fn cards_stolen_by_the_opponent_only_mark_the_opponent_row() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2), (102, 1)]);
+    start(&mut t, 5);
+    t.feed_power_events(
+        &[
+            zone(51, "A1", "DECK", "HAND"),
+            zone(52, "A2", "DECK", "HAND"),
+        ],
+        false,
+        true,
+    );
+    t.feed_power_events(&[steal(51, "A1", 1, 2)], false, true);
+
+    let opp_hand = t.opp_vm().hand;
+    assert_eq!(opp_hand.len(), 1);
+    assert_eq!(opp_hand[0].stolen, Some(true), "对手手里那张标「偷走」");
+
+    let list = hand(&t);
+    assert_eq!(list.len(), 1, "被偷走的那张已不在我手里");
+    assert_eq!(list[0].card_id, "A2");
+    assert_eq!(list[0].stolen, None, "我方剩下的牌不该被污染");
+    assert!(t.cs.my_stolen_hand.is_empty(), "两本账互不串味");
 }
 
 /// 离手（打出）后立刻从 VM 里消失；手牌清空时整个 `hand` 缺省。

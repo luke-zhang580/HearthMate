@@ -128,7 +128,7 @@ contract! {
         pub creator_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_name: Option<String>,
-        /// 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 − 入手回合）
+        /// 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turns_in_hand: Option<i64>,
         /// 锻造完成
@@ -323,7 +323,7 @@ contract! {
         pub creator_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub creator_name: Option<String>,
-        /// 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 - 入手回合）
+        /// 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turns_in_hand: Option<i64>,
         /// 锻造完成
@@ -601,7 +601,7 @@ contract! {
 }
 
 contract! {
-    /// 我方机制池统计（可复活 / 亡语 / 鱼人）。
+    /// 一侧墓地的机制池统计（可复活 / 亡语 / 鱼人）。
     pub struct GravePoolsVM {
         pub resurrect: GravePoolBadgeVM,
         pub deathrattle: GravePoolBadgeVM,
@@ -617,6 +617,9 @@ contract! {
         /// 我方机制池统计（可复活 / 亡语 / 鱼人）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pools: Option<GravePoolsVM>,
+        /// 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_pools: Option<GravePoolsVM>,
     }
 }
 

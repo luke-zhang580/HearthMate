@@ -14,7 +14,7 @@ use crate::types::{
 };
 
 use super::model::{deck_known_vms, replay_deck_history, DeckEntry};
-use super::Tracker;
+use super::{hand_age_rounds, Tracker};
 
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
@@ -213,13 +213,12 @@ impl Tracker {
                 }
                 ids.extend(pool_ids.iter().copied());
                 let pool_key = self.cards.special_pool_key(&ids);
-                let tagged_turns = self.cs.turns_in_hand.get(&rec.entity_id).copied();
-                let inferred = if self.cs.game.turn > 0 && rec.turn > 0 {
-                    (self.cs.game.turn - rec.turn).max(0)
-                } else {
-                    0
-                };
-                let turns = tagged_turns.unwrap_or(inferred);
+                // 单位是游戏回合，不是 TURN 半回合（见 `super::hand_age_rounds`）
+                let turns = hand_age_rounds(
+                    self.cs.game.turn,
+                    Some(rec.turn),
+                    self.cs.turns_in_hand.get(&rec.entity_id).copied(),
+                );
                 OppHandCardVM {
                     turn: rec.turn,
                     origin: rec.origin,

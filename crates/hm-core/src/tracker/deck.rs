@@ -10,7 +10,7 @@ use crate::types::{
 };
 
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
-use super::{DeckCandidate, Tracker};
+use super::{hand_age_rounds, DeckCandidate, Tracker};
 
 /// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -446,17 +446,20 @@ impl Tracker {
             let enter = self.cs.my_hand_enter_turn.get(eid).copied();
             // 调度期入手记 0（Firestone 的「M」标），其余按记录到的回合
             item.turn = enter.map(|e| if e.from_mulligan { 0 } else { e.turn });
-            let inferred = enter
-                .filter(|e| !e.from_mulligan && self.cs.game.turn > 0 && e.turn > 0)
-                .map_or(0, |e| (self.cs.game.turn - e.turn).max(0));
-            let turns = self.cs.turns_in_hand.get(eid).copied().unwrap_or(inferred);
+            // 单位是游戏回合，不是 TURN 半回合（见 `super::hand_age_rounds`）；
+            // 调度期入手没有有意义的入手 TURN，走标签那条
+            let turns = hand_age_rounds(
+                self.cs.game.turn,
+                enter.filter(|e| !e.from_mulligan).map(|e| e.turn),
+                self.cs.turns_in_hand.get(eid).copied(),
+            );
             if turns > 0 {
                 item.turns_in_hand = Some(turns);
             }
             if self.cs.forged_entities.contains(eid) {
                 item.forged = Some(true);
             }
-            if self.cs.stolen_hand.contains(eid) {
+            if self.cs.my_stolen_hand.contains(eid) {
                 item.stolen = Some(true);
             }
             list.push(item);

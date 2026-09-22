@@ -48,7 +48,7 @@ export interface OwnHandCardVM {
   /** 生成该牌的创建者（CREATOR / CREATOR_DBID） */
   creatorCardId?: string;
   creatorName?: string;
-  /** 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 − 入手回合） */
+  /** 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合） */
   turnsInHand?: number;
   /** 锻造完成 */
   forged?: boolean;
@@ -135,7 +135,7 @@ export interface OppHandCardVM {
   /** 生成该牌的创建者卡牌 id（来自日志 CREATOR） */
   creatorCardId?: string;
   creatorName?: string;
-  /** 已在手中的回合数（NUM_TURNS_IN_HAND 或 当前回合 - 入手回合） */
+  /** 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合） */
   turnsInHand?: number;
   /** 锻造完成 */
   forged?: boolean;
@@ -266,6 +266,8 @@ export interface GraveVM {
   opp: GraveCardVM[];
   /** 我方机制池统计（可复活 / 亡语 / 鱼人） */
   pools?: GravePoolsVM;
+  /** 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省 */
+  oppPools?: GravePoolsVM;
 }
 
 /** 场上随从（入场序号 = 亡语触发顺序近似） */

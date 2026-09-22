@@ -8,7 +8,7 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 41 项（标量 / Map / Set / 深拷贝） | 合成局无条件恢复 |
+//! | history | 42 项（标量 / Map / Set / 深拷贝） | 合成局无条件恢复 |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId` | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit` | 仅当 `activeCode` 与快照一致 |
 //!
@@ -98,6 +98,7 @@ pub struct ReconnectHistory {
     pub opp_deck_debited: IndexSet<i64>,
     pub opp_deck_generated: IndexSet<i64>,
     pub stolen_hand: IndexSet<i64>,
+    pub my_stolen_hand: IndexSet<i64>,
     pub secret_manual_excluded: IndexSet<String>,
     // ── 深拷贝（TS `RECONNECT_HISTORY_DEEP_KEYS`）──
     pub my_grave: IndexMap<String, super::model::GraveEntry>,
@@ -189,6 +190,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_deck_debited: cs.opp_deck_debited.clone(),
         opp_deck_generated: cs.opp_deck_generated.clone(),
         stolen_hand: cs.stolen_hand.clone(),
+        my_stolen_hand: cs.my_stolen_hand.clone(),
         secret_manual_excluded: cs.secret_manual_excluded.clone(),
         my_grave: cs.my_grave.clone(),
         opp_grave: cs.opp_grave.clone(),
@@ -247,6 +249,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_deck_debited = h.opp_deck_debited.clone();
     cs.opp_deck_generated = h.opp_deck_generated.clone();
     cs.stolen_hand = h.stolen_hand.clone();
+    cs.my_stolen_hand = h.my_stolen_hand.clone();
     cs.secret_manual_excluded = h.secret_manual_excluded.clone();
     cs.my_grave = h.my_grave.clone();
     cs.opp_grave = h.opp_grave.clone();
