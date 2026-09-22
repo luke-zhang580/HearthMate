@@ -366,6 +366,27 @@ pub fn drain_engine(app: &AppHandle) -> bool {
     let Some(drain) = taken else { return false };
     let stores = ctx.stores();
     let mut changed = deliver_drain(&stores, &drain);
+    // 2'. 追赶期积压的竞技场事件分块投完（CR-29）：每块在锁内只做一次取走，投递在锁外。
+    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
+    loop {
+        let chunk = ctx.with(|c| {
+            c.tracker
+                .as_engine_mut()
+                .filter(|e| e.arena_backlog() > 0)
+                .map(crate::engine::Engine::take_arena_chunk)
+        });
+        let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
+            break;
+        };
+        changed |= deliver_drain(
+            &stores,
+            &crate::engine::EngineDrain {
+                arena_events,
+                mem: drain.mem.clone(),
+                ..crate::engine::EngineDrain::default()
+            },
+        );
+    }
     // 5. 今日战绩切片 → session VM
     changed |= sync_session_rows(&ctx, &stores);
     changed

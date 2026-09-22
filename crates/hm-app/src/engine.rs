@@ -80,6 +80,7 @@
 //! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
 //! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，得留到 `build_state_map` 那层叠。
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -105,7 +106,52 @@ use hm_core::types::{
 /// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的（TS 的 `MAX_PENDING` 同理）。
 const MATCH_QUEUE_MAX: usize = 256;
 /// 竞技场事件队列上限（同上；W2-data 每拍取走）。
+///
+/// 现在只剩 Decks.log 卡组块两处沿用它；竞技场事件本身改为 [`ARENA_QUEUE_HARD_MAX`] + 分块投递。
 const ARENA_QUEUE_MAX: usize = 4096;
+/// 竞技场事件队列的**硬**上限（CR-29）。
+///
+/// 正常情况下永远碰不到：[`crate::app::drain_engine`] 每拍按 [`ARENA_DRAIN_CHUNK`] 分块把积压投完，
+/// 追赶期整读的 Arena.log 至多 8 MiB（约十万行）。只有投递长时间停摆才会触顶，此时按
+/// [`push_arena_event_bounded`] 的口径整份丢最旧的，并在 `hs.logIngestError` 标降级。
+pub const ARENA_QUEUE_HARD_MAX: usize = 131_072;
+/// 每次 [`Engine::drain`] 最多带出多少条竞技场事件（CR-29 分块投递）。
+pub const ARENA_DRAIN_CHUNK: usize = 4096;
+
+/// 入队竞技场事件；触顶时丢最旧的**一整份**，返回丢了几条（CR-29）。
+///
+/// 「一整份」= 队头若是牌集快照头 `ContainsBegin`，连同其后的快照体（`Contains` 与
+/// `Hero { snapshot: true }`）一起丢；队头残留的孤儿快照体同样清掉——孤儿 `Contains` 没有快照头定轮次，
+/// 投下去会污染当前轮或建幽灵轮，比少一份快照更糟。
+pub fn push_arena_event_bounded(
+    queue: &mut VecDeque<(ArenaEvent, bool)>,
+    event: (ArenaEvent, bool),
+    cap: usize,
+) -> usize {
+    // 快照体：逐张 `Contains` 与快照头行带出的 `Hero { snapshot: true }`
+    fn snapshot_body(e: &ArenaEvent) -> bool {
+        matches!(
+            e,
+            ArenaEvent::Contains { .. }
+                | ArenaEvent::Hero {
+                    snapshot: Some(true),
+                    ..
+                }
+        )
+    }
+    let mut dropped = 0;
+    if queue.len() >= cap.max(1) {
+        if queue.pop_front().is_some() {
+            dropped += 1;
+        }
+        while queue.front().is_some_and(|(e, _)| snapshot_body(e)) {
+            queue.pop_front();
+            dropped += 1;
+        }
+    }
+    queue.push_back(event);
+    dropped
+}
 
 /// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
 ///
@@ -279,8 +325,10 @@ pub struct Engine {
     mem: Option<MemReaderVM>,
     /// 内存读到的竞技场牌集，等 [`crate::app::drain_engine`] 取走。
     mem_arena_deck: Option<hm_memory::protocol::ArenaDraft>,
-    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::app::drain_engine`] 取走。
-    arena_events: Vec<(ArenaEvent, bool)>,
+    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::app::drain_engine`] 分块取走（CR-29）。
+    arena_events: VecDeque<(ArenaEvent, bool)>,
+    /// 队列触顶后整份丢弃的事件数（降级标记，进 `hs.logIngestError`）。
+    arena_dropped: usize,
     /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
@@ -430,7 +478,8 @@ impl Engine {
             catchup: None,
             mem: None,
             mem_arena_deck: None,
-            arena_events: Vec::new(),
+            arena_events: VecDeque::new(),
+            arena_dropped: 0,
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
@@ -606,10 +655,19 @@ impl Engine {
                 if let ArenaEvent::Mode { mode, .. } = &ev {
                     self.arena_draft_mode = Some(mode.clone());
                 }
-                if self.arena_events.len() >= ARENA_QUEUE_MAX {
-                    self.arena_events.remove(0);
+                let dropped = push_arena_event_bounded(
+                    &mut self.arena_events,
+                    (ev, catchup),
+                    ARENA_QUEUE_HARD_MAX,
+                );
+                if dropped > 0 {
+                    if self.arena_dropped == 0 {
+                        tracing::warn!(
+                            "[arena] 事件积压触顶（{ARENA_QUEUE_HARD_MAX}），开始整份丢弃最旧的快照"
+                        );
+                    }
+                    self.arena_dropped += dropped;
                 }
-                self.arena_events.push((ev, catchup));
             }
         }
     }
@@ -706,9 +764,21 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// 取走待消费的竞技场事件与各自的 `catchup` 旗标（→ `Stores::on_arena_event`）。
+    /// 取走**全部**待消费的竞技场事件与各自的 `catchup` 旗标（→ `Stores::on_arena_event`）。
     pub fn take_arena_events(&mut self) -> Vec<(ArenaEvent, bool)> {
-        std::mem::take(&mut self.arena_events)
+        std::mem::take(&mut self.arena_events).into()
+    }
+
+    /// 取走最旧的至多 [`ARENA_DRAIN_CHUNK`] 条竞技场事件（[`Engine::drain`] 与追赶期分块投递用）。
+    pub fn take_arena_chunk(&mut self) -> Vec<(ArenaEvent, bool)> {
+        let n = self.arena_events.len().min(ARENA_DRAIN_CHUNK);
+        self.arena_events.drain(..n).collect()
+    }
+
+    /// 还有多少条竞技场事件没取走（[`crate::app::drain_engine`] 据此继续分块投递）。
+    #[must_use]
+    pub fn arena_backlog(&self) -> usize {
+        self.arena_events.len()
     }
 
     /// 取走 Decks.log 解析出的卡组块（→ `Stores::bind_arena_queue_deck`）。
@@ -756,7 +826,7 @@ impl Engine {
     pub fn drain(&mut self) -> EngineDrain {
         EngineDrain {
             matches: self.take_matches(),
-            arena_events: self.take_arena_events(),
+            arena_events: self.take_arena_chunk(),
             deck_blocks: self.take_deck_blocks(),
             memory_deck: self.take_memory_arena_deck(),
             skip_friendly_matches: !self.tracker.settings.record_friendly_matches,
@@ -776,7 +846,16 @@ impl Engine {
     #[must_use]
     pub fn log_ingest_error(&self) -> Option<String> {
         let report = self.power.lock().ok().and_then(|p| p.parse_error_report());
-        tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref())
+        let text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
+        if self.arena_dropped == 0 {
+            return text;
+        }
+        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照
+        let note = format!(
+            "竞技场事件积压，已整份丢弃 {} 条最旧事件",
+            self.arena_dropped
+        );
+        Some(text.map_or_else(|| note.clone(), |t| format!("{t}；{note}")))
     }
 
     /// watcher 侧的降级文案。
@@ -1186,5 +1265,80 @@ mod tests {
         assert!(!e.tick_timers(1_500), "宽限未到不触发");
         assert!(e.tick_timers(1_000 + 3_000), "到点解绑");
         assert!(!e.tick_timers(99_999), "只触发一次");
+    }
+
+    /// CR-29：追赶期一次喂进整份 Arena.log（牌集快照逐张一行，轻松超过 4096 条事件），
+    /// 一条都不能丢——旧实现丢最旧，恰好丢掉快照头 `ContainsBegin`，剩下的孤儿 `Contains`
+    /// 会污染当前轮或建幽灵轮。现在按块取走（每块不超过 [`super::ARENA_DRAIN_CHUNK`]）。
+    #[test]
+    fn catchup_arena_backlog_is_drained_in_chunks_without_loss() {
+        use hm_core::log::arena::ArenaEvent;
+        let mut e = engine();
+        let mut lines = vec![
+            "D 10:00:00.0 DraftManager.OnChoicesAndContents - Draft Deck ID: 42, Hero Card = HERO_06"
+                .to_string(),
+        ];
+        for _ in 0..5_000 {
+            lines.push(
+                "D 10:00:00.0 DraftManager.OnChoicesAndContents - Draft deck contains card CS2_029"
+                    .to_string(),
+            );
+        }
+        e.feed_arena(&lines, true, 1_789_819_200_000);
+        let mut chunks = Vec::new();
+        loop {
+            let d = e.drain();
+            if d.arena_events.is_empty() {
+                break;
+            }
+            chunks.push(d.arena_events);
+        }
+        let total: usize = chunks.iter().map(Vec::len).sum();
+        assert_eq!(total, 5_002, "快照头 + 英雄 + 5000 张，一条不丢");
+        assert!(
+            matches!(chunks[0][0].0, ArenaEvent::ContainsBegin { .. }),
+            "快照头不能被挤掉"
+        );
+        assert!(chunks.len() > 1, "超过一块要分块取");
+        assert!(chunks.iter().all(|c| c.len() <= super::ARENA_DRAIN_CHUNK));
+    }
+
+    /// 硬上限触顶：整份丢最旧的快照（头 + 英雄快照 + 逐张），绝不留孤儿 `Contains`。
+    #[test]
+    fn hard_cap_drops_a_whole_snapshot_never_an_orphan_contains() {
+        use super::push_arena_event_bounded;
+        use hm_core::log::arena::ArenaEvent;
+        use std::collections::VecDeque;
+        let contains = |id: &str| ArenaEvent::Contains {
+            card_id: id.to_string(),
+            ts: None,
+        };
+        let mut q: VecDeque<(ArenaEvent, bool)> = VecDeque::new();
+        for ev in [
+            ArenaEvent::ContainsBegin {
+                run_key: Some("draft:1".into()),
+                related_run_key: None,
+                ts: None,
+            },
+            ArenaEvent::Hero {
+                hero_card_id: "HERO_06".into(),
+                snapshot: Some(true),
+                ts: None,
+            },
+            contains("A"),
+            contains("B"),
+            ArenaEvent::Pick {
+                card_id: "C".into(),
+                name: String::new(),
+                ts: None,
+            },
+        ] {
+            assert_eq!(push_arena_event_bounded(&mut q, (ev, true), 16), 0);
+        }
+        // 上限压到当前长度：下一条入队要腾位
+        let dropped = push_arena_event_bounded(&mut q, (contains("D"), true), 5);
+        assert_eq!(dropped, 4, "快照头 + 英雄快照 + 两张 Contains 整份丢");
+        assert!(matches!(q.front(), Some((ArenaEvent::Pick { .. }, _))));
+        assert_eq!(q.len(), 2);
     }
 }
