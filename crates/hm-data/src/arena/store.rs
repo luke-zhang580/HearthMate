@@ -1611,7 +1611,10 @@ mod tests {
         assert_eq!(store.list().len(), 1);
         let issue = &store.issues()[0];
         assert_eq!(issue.kind, StoreIssueKind::Corrupt);
-        assert_eq!(issue.detail.as_deref(), Some(crate::fs::INVALID_UTF8_DETAIL));
+        assert_eq!(
+            issue.detail.as_deref(),
+            Some(crate::fs::INVALID_UTF8_DETAIL)
+        );
         assert_eq!(
             std::fs::read(dir.path().join("arena.json.corrupt-1789819200000")).expect("留底"),
             body

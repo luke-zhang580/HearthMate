@@ -47,8 +47,8 @@ use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, is_not_found_error, read_json_array_safe, split_jsonl_lines,
-    write_file_atomic,
-    write_json_atomic, ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
+    write_file_atomic, write_json_atomic, ArrayReadOptions, AtomicWriteOptions, FsError,
+    JsonCorruptKind,
 };
 use crate::matches::record::clip_utf16;
 
@@ -645,9 +645,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("decks.json");
         let wal = deck_library_wal_path(&file);
-        let mut body = "\n{\"op\":\"put\",\"deck\":{\"id\":\"a\",\"name\":\"速攻\",\"code\":\"AAEB\"}}\n\n"
-            .as_bytes()
-            .to_vec();
+        let mut body =
+            "\n{\"op\":\"put\",\"deck\":{\"id\":\"a\",\"name\":\"速攻\",\"code\":\"AAEB\"}}\n\n"
+                .as_bytes()
+                .to_vec();
         body.extend_from_slice("{\"op\":\"put\",\"deck\":{\"id\":\"b\",\"name\":\"".as_bytes());
         body.extend_from_slice(&"速".as_bytes()[..2]); // 半个汉字，进程在这里被杀
         fs::write(&wal, &body).expect("写 WAL");
@@ -680,7 +681,10 @@ mod tests {
             .into_iter()
             .find(|i| i.kind == StoreIssueKind::Corrupt)
             .expect("记 issue");
-        assert_eq!(issue.backup.as_deref(), Some("decks.json.corrupt-1768478400000"));
+        assert_eq!(
+            issue.backup.as_deref(),
+            Some("decks.json.corrupt-1768478400000")
+        );
         lib.save(&patch("新", "AAEC")).expect("仍可写");
     }
 

@@ -91,9 +91,8 @@ use crate::clock::{Clock, LocalTz};
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
-    split_jsonl_lines,
-    to_json_bytes, write_file_atomic, write_json_atomic, ArrayReadOptions, AtomicWriteOptions,
-    FsError, JsonCorruptKind,
+    split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic, ArrayReadOptions,
+    AtomicWriteOptions, FsError, JsonCorruptKind,
 };
 
 /// WAL 累计到这么多条就压缩快照（TS `MAX_WAL_OPS`）。
@@ -1849,7 +1848,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let wal = dir.path().join("matches.json.wal");
-        let mut body = format!("\n{}\n\n", json!({ "op": "append", "rec": rec_json(1) })).into_bytes();
+        let mut body =
+            format!("\n{}\n\n", json!({ "op": "append", "rec": rec_json(1) })).into_bytes();
         body.extend_from_slice("{\"op\":\"append\",\"rec\":{\"myClass\":\"".as_bytes());
         body.extend_from_slice(&"法".as_bytes()[..1]);
         fs::write(&wal, &body).expect("写 WAL");
@@ -1857,7 +1857,10 @@ mod tests {
         assert!(!store.snapshot_load_failed(), "坏尾巴不等于读失败");
         assert_eq!(store.len(), 1);
         assert!(
-            store.issues().iter().all(|i| i.kind != StoreIssueKind::ReadError),
+            store
+                .issues()
+                .iter()
+                .all(|i| i.kind != StoreIssueKind::ReadError),
             "{:?}",
             store.issues()
         );
