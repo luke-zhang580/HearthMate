@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 # 库 + 可执行：tauri 的移动端入口约定（run() 在 lib，main.rs 只调用它）。
 # 名字用下划线，`hm-app` 作 crate 名时 rustc 会自动改写，显式写出免得两处不一致。
 [lib]

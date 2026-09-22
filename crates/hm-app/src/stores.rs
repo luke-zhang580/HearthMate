@@ -1833,7 +1833,6 @@ impl Stores {
         (rows, season)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn build_arena_run_rows(&self, cloud_enabled: bool) -> Vec<Value> {
         use hm_data::arena::runs as runs_mod;
         use hm_data::arena_pick_score as score_mod;

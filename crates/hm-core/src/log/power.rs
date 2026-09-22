@@ -1617,7 +1617,6 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ 标签应用 */
 
 impl PowerLogParser {
-    #[allow(clippy::too_many_lines)]
     fn apply_tag(
         &mut self,
         id: i64,
@@ -2319,7 +2318,6 @@ impl PowerLogParser {
 
     /* -------------------------------------------------- 定义块收尾 */
 
-    #[allow(clippy::too_many_lines)]
     fn close_pending(&mut self) {
         let Some(id) = self.pending_def_id else {
             return;

@@ -3,3 +3,5 @@
 cognitive-complexity-threshold = 40
 # 本仓库跟随 rust-toolchain.toml 的 stable
 msrv = "1.85"
+# EN-19：workspace 级 `unwrap_used = "deny"` 只管生产代码；#[test] / #[cfg(test)] 内照常可用
+allow-unwrap-in-tests = true
