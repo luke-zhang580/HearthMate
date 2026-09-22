@@ -147,6 +147,9 @@ function renderMulliganOnCards(
     const advice = mulliganAdvice(c.cardId);
     const widget = document.createElement('section');
     widget.className = 'mulligan-card-widget';
+    // 协同高亮的锚点（overlay.ts 把 #mulligan-options 也登记成悬停容器）：
+    // 调度期悬停一张起手牌，记牌器里受影响的行同样要亮
+    widget.dataset.cardId = c.cardId;
     if (advice.recommended) widget.classList.add('mull-offer-best');
     if (advice.lowData) widget.classList.add('mull-offer-low-data');
     setTip(widget, [c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · '));

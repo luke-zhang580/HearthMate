@@ -581,6 +581,66 @@ export function oppHandTurnLabel(card: {
   return { kind: 'turn', round: gameRound(card.turn) };
 }
 
+/* ---- 我方手牌逐张（`DeckVM.hand`；WP-3 手牌 → 记牌器高亮）---- */
+
+/**
+ * 我方手牌的来源四分类。优先级 偷取 > 生成 > 牌库外获得 > 正常抽到：
+ * 「从对手那儿偷来的」比「是谁生成的」更强，而 `gained`（非本人牌库起始牌）是
+ * 前两者都不成立时才剩下的兜底档（发现、卡组码外洗入等）。
+ */
+export type OwnHandSource = 'drawn' | 'gained' | 'created' | 'stolen';
+
+export function ownHandSource(card: {
+  gained?: boolean;
+  creatorCardId?: string;
+  creatorName?: string;
+  stolen?: boolean;
+}): OwnHandSource {
+  if (card.stolen) return 'stolen';
+  if (card.creatorCardId || card.creatorName) return 'created';
+  return card.gained ? 'gained' : 'drawn';
+}
+
+/**
+ * 来源 → `.marks` 槽图标。正常抽到是默认路径，不占标记位（空串 = 不加标记）。
+ * `gained` 复用 `i-link`：它与「关联」同一枚图标、不同语境，故文案键另给一条。
+ */
+export const OWN_HAND_SOURCE_ICON: Readonly<Record<OwnHandSource, string>> = {
+  drawn: '',
+  gained: 'i-link',
+  created: 'i-sparkle',
+  stolen: 'i-steal',
+};
+
+/**
+ * 来源 → 文案键。`drawn` 借用对手手牌那条：两边都只是「抽到」二字，文案与阵营无关，
+ * 不为同一个词再开一个键。
+ */
+export const OWN_HAND_SOURCE_I18N: Readonly<Record<OwnHandSource, string>> = {
+  drawn: 'overlay.oppHandDrawn',
+  gained: 'legend.mark.gained',
+  created: 'legend.mark.created',
+  stolen: 'legend.mark.stolen',
+};
+
+/** 费用变化档（口径与 CardRowOpts.costDelta 一致）：没给 baseCost 或与当前费用相同都是 null */
+export function ownHandCostDelta(card: { cost: number; baseCost?: number }): 'down' | 'up' | null {
+  if (card.baseCost == null || card.baseCost === card.cost) return null;
+  return card.cost < card.baseCost ? 'down' : 'up';
+}
+
+/**
+ * 入手回合标签。TURN tag 是半回合，必须过 `gameRound`（与对手手牌同一个单位口径）；
+ * 调度期入手（0）显示成「起手」而不是「回合 0」；没有该字段时不显示这一列。
+ */
+export function ownHandTurnLabel(card: {
+  turn?: number;
+}): { kind: 'start' } | { kind: 'turn'; round: number } | null {
+  if (card.turn == null) return null;
+  if (card.turn <= 0) return { kind: 'start' };
+  return { kind: 'turn', round: gameRound(card.turn) };
+}
+
 /* ---- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---- */
 
 /**

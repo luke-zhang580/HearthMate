@@ -357,12 +357,37 @@ body.solo-panel .resize-grip {
   pointer-events: none;
   z-index: 2;
 }
-/* 关联高亮走通道 ⑤（1px inset 外框），不再用金色彩底 */
+/* 关联高亮走通道 ⑤（1px inset 外框），不再用金色彩底。
+   三档分开是因为它们回答三个问题（renderer/src/shared/synergy.ts）：
+     · `.synergy`        这一行受影响 —— 细描边 + 柔底；
+     · `.synergy-src`    这一行就是来源（被悬停 / 钉住的那张）—— 2px 强描边；
+     · `.synergy-locked` 整组被钉住 —— 再加一圈外发光，与「鼠标还在动」的悬停态区分。
+   同特异性下后写的规则胜出，故「来源 + 钉住」必须单列一条，否则 2px 强描边会被 locked 覆盖掉。 */
 .card-row.synergy,
 [data-card-id].synergy {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
   /* 只用 background-color：background 简写会清掉行上的卡图 background-image */
   background-color: var(--hm-accent-soft);
+}
+
+.card-row.synergy-src,
+[data-card-id].synergy-src {
+  box-shadow: inset 0 0 0 2px var(--hm-accent);
+  background-color: var(--hm-accent-soft);
+}
+
+.card-row.synergy-locked,
+[data-card-id].synergy-locked {
+  box-shadow:
+    inset 0 0 0 1px var(--hm-accent-line),
+    0 0 6px 1px var(--hm-accent-line);
+}
+
+.card-row.synergy-src.synergy-locked,
+[data-card-id].synergy-src.synergy-locked {
+  box-shadow:
+    inset 0 0 0 2px var(--hm-accent),
+    0 0 8px 1px var(--hm-accent-line);
 }
 
 .placeholder {
