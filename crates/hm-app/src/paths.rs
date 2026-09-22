@@ -13,10 +13,31 @@ use std::path::{Path, PathBuf};
 /// 产品名。同时是 `%APPDATA%` 下的目录名，改它等于让老用户的数据「消失」。
 pub const PRODUCT_NAME: &str = "HearthMate";
 
+/// 进程级 userData 覆盖（TS `app.setPath('userData', …)`）：只有 `--smoke` 用，把本次运行
+/// 整个隔离到临时目录（CR-55），免得 CI 装包自检写进真实 userData。
+static USER_DATA_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// 设进程级 userData 覆盖。必须在第一次读 [`user_data_dir`] 之前调（日志初始化之前）；
+/// 只能设一次，已设过返回 `false`。
+pub fn set_user_data_override(dir: PathBuf) -> bool {
+    USER_DATA_OVERRIDE.set(dir).is_ok()
+}
+
 /// 用户数据目录。取不到平台基目录时返回 `None`（调用方据此降级并提示，不要 panic）。
 #[must_use]
 pub fn user_data_dir() -> Option<PathBuf> {
-    user_data_dir_from(&EnvVars::from_process())
+    user_data_dir_with(
+        USER_DATA_OVERRIDE.get().map(PathBuf::as_path),
+        &EnvVars::from_process(),
+    )
+}
+
+/// 依赖注入版：覆盖优先，否则按平台基目录（[`user_data_dir_from`]）。
+#[must_use]
+pub fn user_data_dir_with(override_dir: Option<&Path>, env: &EnvVars) -> Option<PathBuf> {
+    override_dir
+        .map(Path::to_path_buf)
+        .or_else(|| user_data_dir_from(env))
 }
 
 /// 依赖注入版：把三个环境变量显式传进来，便于在任意平台上跑用例。
@@ -101,7 +122,9 @@ pub fn early_logs_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_scope_dirs, skins_dir, user_data_dir_from, EnvVars, PRODUCT_NAME};
+    use super::{
+        asset_scope_dirs, skins_dir, user_data_dir_from, user_data_dir_with, EnvVars, PRODUCT_NAME,
+    };
 
     fn env(appdata: &str, xdg: &str, home: &str) -> EnvVars {
         EnvVars {
@@ -109,6 +132,15 @@ mod tests {
             xdg_config_home: (!xdg.is_empty()).then(|| xdg.to_string()),
             home: (!home.is_empty()).then(|| home.to_string()),
         }
+    }
+
+    /// CR-55：冒烟的临时 userData 覆盖平台基目录；没有覆盖时照旧。
+    #[test]
+    fn override_wins_over_platform_dir() {
+        let e = env(r"C:\Users\me\AppData\Roaming", "/home/me/.cfg", "/home/me");
+        let tmp = std::path::Path::new("/tmp/hearthmate-smoke-1-00");
+        assert_eq!(user_data_dir_with(Some(tmp), &e).as_deref(), Some(tmp));
+        assert_eq!(user_data_dir_with(None, &e), user_data_dir_from(&e));
     }
 
     /// 目录名是老用户数据的坐标，锁死字符串。
