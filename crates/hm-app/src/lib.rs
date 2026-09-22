@@ -105,6 +105,7 @@ pub mod card_art;
 pub mod clipboard;
 pub mod context;
 pub mod diagnostics;
+pub mod drain;
 pub mod engine;
 pub mod hotkeys;
 pub mod hs_path;
