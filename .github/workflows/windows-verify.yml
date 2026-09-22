@@ -58,5 +58,5 @@ jobs:
       - name: Add Rust Windows target
         run: rustup target add x86_64-pc-windows-msvc
       - name: Sidecar unit tests
-        run: cargo test -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
+        run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
