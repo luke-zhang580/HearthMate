@@ -15,12 +15,12 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const HOSTS = ['src/renderer/index.html', 'src/renderer/overlay.html'] as const;
 
-import { SETTING_ROWS } from '../../shared/settingsMeta';
+import { SETTING_ROWS } from '../shared/settingsMeta';
 
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;

@@ -12,7 +12,7 @@ import {
   raceFromTagRaceInt,
   racesToValidTribes,
   tribesForDisplay,
-} from '../../shared/bgTribes.js';
+} from '../shared/bgTribes.js';
 
 test('raceFromBaconSubsetTag：白名单与别名；未知丢弃', () => {
   assert.equal(raceFromBaconSubsetTag('BACON_SUBSET_MURLOC'), 'MURLOC');

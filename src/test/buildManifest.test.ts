@@ -5,26 +5,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 
-/** 编译产物在 .test-dist/main/test 下，回溯三层到仓库根 */
-const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+/** 编译产物在 .test-dist/test 下，回溯两层到仓库根 */
+const REPO_ROOT = path.join(__dirname, '..', '..');
 const scriptUrl = (rel: string) => pathToFileURL(path.join(REPO_ROOT, 'scripts', rel)).href;
 
-interface PackageFilesLib {
-  verifyPackageFiles(build: { files: string[]; directories?: Record<string, string> }): string[];
-  createAppFilter(files: string[]): (file: string, stat: { isDirectory(): boolean }) => boolean;
-  packageIncludes(filter: unknown, rel: string): boolean;
-  PACKAGE_FILE_EXPECTATIONS: { appIncluded: string[]; appExcluded: string[] };
-  verifyPackageLayout(build: unknown, scripts?: Record<string, string>): string[];
-  createExtraResourceFilter(fromDir: string, patterns: string[]): (rel: string) => boolean;
-  SIDECAR_LAYOUT: {
-    resourcesDir: string;
-    buildDir: string;
-    mustShip: string[];
-    mustNotShip: string[];
-  };
-}
 interface BuildTreeLib {
   BUILD_TREES: { src: string; out: string; esm: boolean; exclude?: (rel: string) => boolean }[];
   expectedProducts(tree: { exclude?: (rel: string) => boolean }, sources: string[]): string[];
@@ -56,23 +41,6 @@ interface RunTestsLib {
     counts?: { tests: number | null; fail: number | null };
   }): string[];
 }
-interface GlobFilterLib {
-  EXCLUDED_EXTS: string;
-  EXCLUDED_NAMES: string;
-  expandBraces(pattern: string): string[];
-  hasMagic(pattern: string): boolean;
-  FileMatcher: new (
-    from: string,
-    patterns?: string[],
-  ) => {
-    patterns: string[];
-    isEmpty(): boolean;
-    containsOnlyIgnore(): boolean;
-    addPattern(p: string): void;
-    prependPattern(p: string): void;
-    createFilter(): (file: string, stat: { isDirectory(): boolean }) => boolean;
-  };
-}
 interface UnusedExportsLib {
   groupByFile(report: {
     zero: { file: string; name: string }[];
@@ -93,274 +61,16 @@ interface TestDistLib {
   stalePaths(products: string[], sourceExists: (srcRel: string) => boolean): string[];
 }
 
-const loadPackageFiles = () =>
-  import(scriptUrl('lib/packageFiles.mjs')) as Promise<PackageFilesLib>;
 const loadBuildTree = () => import(scriptUrl('lib/buildTree.mjs')) as Promise<BuildTreeLib>;
 const loadTestDist = () => import(scriptUrl('lib/testDist.mjs')) as Promise<TestDistLib>;
 const loadRunTests = () => import(scriptUrl('run-tests.mjs')) as Promise<RunTestsLib>;
-const loadGlobFilter = () => import(scriptUrl('lib/globFilter.mjs')) as Promise<GlobFilterLib>;
 const loadUnusedExports = () =>
   import(scriptUrl('unused-exports.mjs')) as Promise<UnusedExportsLib>;
 
 const readPkg = () =>
   JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
-    build: { files: string[]; directories?: Record<string, string> };
     scripts: Record<string, string>;
   };
-
-/** package.json build 里 files 之外的打包布局字段（E-14 用） */
-interface BuildLayout {
-  directories: { output?: string };
-  asar?: boolean;
-  asarUnpack?: string[];
-  extraResources: { from: string; to: string; filter: string[] }[];
-  win: { target: string[] };
-  nsis: { oneClick: boolean; allowToChangeInstallationDirectory: boolean };
-}
-/** 每次返回一份独立深拷贝，改坏用例之间互不影响 */
-const readBuildLayout = (): BuildLayout =>
-  JSON.parse(JSON.stringify(readPkg().build)) as BuildLayout;
-
-/* ---------------- E-02：electron-builder files 过滤 ---------------- */
-
-test('E-02：当前 package.json 的 build.files 通过打包面断言（草稿 / 工具 / 测试 / .map 不入包）', async () => {
-  const lib = await loadPackageFiles();
-  assert.deepEqual(lib.verifyPackageFiles(readPkg().build), []);
-});
-
-test('E-02：基线 cce267f 的排序（"!" 在正向模式之前）会被断言抓住——draft / tools / .map 漏进包', async () => {
-  const lib = await loadPackageFiles();
-  const baseline = [
-    'dist/**/*',
-    '!dist/main/test{,/**/*}',
-    '!data/archetypes.draft.json',
-    '!**/*.map',
-    '!node_modules/**/*.ts',
-    'locales/**/*',
-    'data/**/*',
-    'package.json',
-  ];
-  const violations = lib.verifyPackageFiles({ files: baseline });
-  const joined = violations.join('\n');
-  assert.match(joined, /data\/archetypes\.draft\.json/);
-  assert.match(joined, /dist\/main\/tools\/replay\.js/);
-  assert.match(joined, /locales\/zh-CN\.json\.map/);
-  assert.match(joined, /"!" 模式必须全部排在正向模式之后/);
-});
-
-test('E-02：缺少 !**/*.map 时 dist 与 node_modules 的 .map 都会被打进包（该模式不是空规则）', async () => {
-  const lib = await loadPackageFiles();
-  const files = readPkg().build.files.filter((p) => p !== '!**/*.map');
-  const joined = lib.verifyPackageFiles({ files }).join('\n');
-  assert.match(joined, /dist\/main\/main\.js\.map/);
-  assert.match(joined, /node_modules\/rxjs\/dist\/cjs\/index\.js\.map/);
-});
-
-test('E-02：缺少 !dist/main/tools 时开发工具会入包；electron-builder 默认排除 .d.ts / lockfile', async () => {
-  const lib = await loadPackageFiles();
-  const files = readPkg().build.files.filter((p) => !p.startsWith('!dist/main/tools'));
-  const joined = lib.verifyPackageFiles({ files }).join('\n');
-  assert.match(joined, /dist\/main\/tools\/fetchRelated\.js/);
-  const filter = lib.createAppFilter(readPkg().build.files);
-  assert.equal(lib.packageIncludes(filter, 'dist/shared/types.d.ts'), false);
-  assert.equal(lib.packageIncludes(filter, 'package-lock.json'), false);
-  assert.equal(lib.packageIncludes(filter, 'dist/main/main.js'), true);
-});
-
-/* ---------------- E-14：files 之外的打包布局（asar / extraResources / win） ---------------- */
-
-test('E-14：当前 package.json 的打包布局通过断言（asar / 输出目录 / 侧车 extraResources / win 目标）', async () => {
-  const lib = await loadPackageFiles();
-  const pkg = readPkg();
-  assert.deepEqual(lib.verifyPackageLayout(pkg.build, pkg.scripts), []);
-  // 侧车目录名是三处共同的硬契约：build-sidecar.mjs 的输出、extraResources.to、
-  // 以及 memoryReader 的 path.join(process.resourcesPath, 'sidecar')
-  assert.equal(lib.SIDECAR_LAYOUT.resourcesDir, 'sidecar');
-  assert.equal(lib.SIDECAR_LAYOUT.buildDir, 'build/sidecar-dist');
-  assert.match(pkg.scripts['build:sidecar']!, /build[\\/]sidecar-dist/);
-});
-
-test('E-14：侧车 filter 只放行不可变产物与 manifest（源码 / pdb / 旧命名 / 临时文件挡在包外）', async () => {
-  const lib = await loadPackageFiles();
-  const entry = readBuildLayout().extraResources[0]!;
-  const matches = lib.createExtraResourceFilter(entry.from, entry.filter);
-  assert.equal(matches('HmReader.0123456789abcdef.exe'), true);
-  assert.equal(matches('current.json'), true);
-  // 崩溃残留的 .HmReader.<pid>.<guid>.tmp.exe 与旧命名 HmReader.exe 都不匹配 HmReader.*.exe
-  assert.equal(matches('HmReader.exe'), false);
-  assert.equal(matches('.HmReader.4242.0123456789abcdef0123456789abcdef.tmp.exe'), false);
-  assert.equal(matches('HmReader.cs'), false);
-  assert.equal(matches('HmReader.pdb'), false);
-});
-
-test('E-14：打包布局断言不是空转——逐项改坏都必须被抓住', async () => {
-  const lib = await loadPackageFiles();
-  const pkg = readPkg();
-  const mutate = (fn: (b: BuildLayout) => void): string[] => {
-    const build = readBuildLayout();
-    fn(build);
-    return lib.verifyPackageLayout(build, pkg.scripts);
-  };
-  // 侧车落到别的 resources 子目录 → 打包版 findExe() 永远找不到
-  assert.notEqual(mutate((b) => (b.extraResources[0].to = 'sidecar-bin')).length, 0);
-  // 侧车从别的目录取 → npm run build:sidecar 的产物根本没进包
-  assert.notEqual(mutate((b) => (b.extraResources[0].from = 'build/sidecar-dev')).length, 0);
-  // filter 放宽 → 源码 / pdb 一起进安装包
-  assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['*'])).length, 0);
-  // manifest 漏掉 → resolveSidecarManifest 读不到 current.json，侧车整体降级
-  assert.notEqual(mutate((b) => (b.extraResources[0].filter = ['HmReader.*.exe'])).length, 0);
-  // directories.output 缺省即 'dist'，会让 electron-builder 把 tsc 产物整个排除出包
-  assert.notEqual(mutate((b) => delete b.directories.output).length, 0);
-  assert.notEqual(mutate((b) => (b.directories.output = 'dist')).length, 0);
-  assert.notEqual(mutate((b) => (b.asar = false)).length, 0);
-  assert.notEqual(mutate((b) => (b.asarUnpack = ['**/*.node'])).length, 0);
-  assert.notEqual(mutate((b) => (b.win.target = ['nsis'])).length, 0);
-  assert.notEqual(mutate((b) => (b.nsis.oneClick = true)).length, 0);
-  assert.notEqual(mutate((b) => (b.nsis.allowToChangeInstallationDirectory = false)).length, 0);
-});
-
-/* ---------------- Q8：打包过滤器不再依赖 electron-builder 内部路径 ---------------- */
-
-const FILE = { isDirectory: () => false };
-const DIR = { isDirectory: () => true };
-
-test('Q8：打包过滤器不再引用 electron-builder 的内部模块 / 未声明的依赖', () => {
-  // 只看代码，不看注释——两个文件的注释里都写着当初 require 的是哪条内部路径
-  const codeOf = (rel: string) =>
-    fs
-      .readFileSync(path.join(REPO_ROOT, rel), 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*\/\/.*$/gm, '');
-  for (const rel of ['scripts/lib/packageFiles.mjs', 'scripts/lib/globFilter.mjs']) {
-    const code = codeOf(rel);
-    assert.doesNotMatch(
-      code,
-      /app-builder-lib/,
-      `${rel}：app-builder-lib/out/* 是内部路径，升级即碎（docs/12 §5 Q8）`,
-    );
-    // minimatch 只是 electron-builder 的传递依赖，没写进 package.json，同样不能直接用
-    assert.doesNotMatch(code, /['"]minimatch['"]/, `${rel}：minimatch 不是本仓库的直接依赖`);
-  }
-});
-
-test('Q8：自实现 glob —— 花括号展开、通配判定、`**` 与目录 partial、否定取反', async () => {
-  const lib = await loadGlobFilter();
-  // `{,/**/*}` 的空分支：electron-builder 用它表达「目录本身 + 目录下全部」
-  assert.deepEqual(lib.expandBraces('build{,/**/*}'), ['build', 'build/**/*']);
-  assert.deepEqual(lib.expandBraces('a.{js,d.ts}'), ['a.js', 'a.d.ts']);
-  assert.deepEqual(lib.expandBraces('plain/path'), ['plain/path']);
-  // 无配对的 } 按字面量处理，不得悄悄吞掉模式
-  assert.deepEqual(lib.expandBraces('a{b'), ['a{b']);
-  assert.equal(lib.hasMagic('dist'), false);
-  assert.equal(lib.hasMagic('dist/**/*'), true);
-  assert.equal(lib.hasMagic('build{,/**/*}'), true);
-
-  const root = path.resolve(path.sep, 'hm-app');
-  const abs = (rel: string) => path.join(root, ...rel.split('/'));
-  const filter = new lib.FileMatcher(root, ['dist/**/*', '!dist/**/*.map']).createFilter();
-  // 目录必须 partial 命中，否则 walk 到 dist 就被剪掉、dist/** 永远走不到
-  assert.equal(filter(abs('dist'), DIR), true);
-  assert.equal(filter(abs('dist/main/main.js'), FILE), true);
-  assert.equal(filter(abs('dist/main/main.js.map'), FILE), false);
-  assert.equal(filter(abs('src/main.ts'), FILE), false);
-  // 点开头的文件同样算（dot: true）
-  assert.equal(filter(abs('dist/.hidden/x.js'), FILE), true);
-  // 根 node_modules 恒被剔除；子目录里的 node_modules 交给模式判断
-  const nm = new lib.FileMatcher(root, ['**/*']).createFilter();
-  assert.equal(nm(abs('node_modules'), DIR), false);
-  assert.equal(nm(abs('a/node_modules/b.js'), FILE), true);
-  // 无点号无通配的模式会自动补 `<pattern>/**/*`（electron-builder issue #545）
-  const bare = new lib.FileMatcher(root, ['locales']).createFilter();
-  assert.equal(bare(abs('locales'), DIR), true);
-  assert.equal(bare(abs('locales/zh-CN.json'), FILE), true);
-  // minimatch-all：`!` 排在它要否定的正向模式之前就会被静默忽略
-  const wrongOrder = new lib.FileMatcher(root, ['!dist/**/*.map', 'dist/**/*']).createFilter();
-  assert.equal(wrongOrder(abs('dist/main/main.js.map'), FILE), true);
-});
-
-test('Q8：与 app-builder-lib 的实现逐条比对（解析得到内部模块时才跑，用于升级漂移报警）', async (t) => {
-  const lib = await loadGlobFilter();
-  const req = createRequire(__filename);
-  let old: {
-    FileMatcher: new (
-      from: string,
-      to: string,
-      macroExpander: (s: string) => string,
-      patterns?: string[],
-    ) => { createFilter(): (file: string, stat: { isDirectory(): boolean }) => boolean };
-    excludedExts: string;
-    excludedNames: string;
-  };
-  try {
-    old = req('app-builder-lib/out/fileMatcher') as typeof old;
-  } catch {
-    // 正是这条 require 会随 electron-builder 升级消失——所以生产代码不再用它，这里只做差分
-    t.skip('app-builder-lib/out/fileMatcher 不可解析，跳过差分');
-    return;
-  }
-  assert.equal(lib.EXCLUDED_EXTS, old.excludedExts, 'electron-builder 的默认排除扩展名变了');
-  assert.equal(lib.EXCLUDED_NAMES, old.excludedNames, 'electron-builder 的默认排除文件名变了');
-
-  const root = path.resolve(path.sep, 'hm-app');
-  const patternSets: string[][] = [
-    readPkg().build.files,
-    [
-      '**/*',
-      '!**/node_modules/**',
-      `!**/*.{${lib.EXCLUDED_EXTS},pdb}`,
-      `!**/{${lib.EXCLUDED_NAMES}}`,
-    ],
-    ['dist', 'locales', 'data'],
-    ['!build{,/**/*}', '!release{,/**/*}', 'dist/**/*', 'package.json'],
-    ['HmReader.*.exe', 'current.json'],
-    ['*'],
-  ];
-  const corpus = [
-    'package.json',
-    'package-lock.json',
-    '.github/workflows/ci.yml',
-    'dist',
-    'dist/main',
-    'dist/main/main.js',
-    'dist/main/main.js.map',
-    'dist/main/test/tracker.test.js',
-    'dist/main/tools/replay.js',
-    'dist/shared/types.d.ts',
-    'dist/._hidden.js',
-    'dist/main/.hidden/secret.js',
-    'locales/zh-CN.json',
-    'data/archetypes.draft.json',
-    'build/sidecar-dist/HmReader.exe',
-    'release/win-unpacked/HearthMate.exe',
-    'src/main/main.ts',
-    'node_modules',
-    'node_modules/rxjs/dist/cjs/index.js',
-    'node_modules/rxjs/src/Observable.ts',
-    'node_modules/a/node_modules/b/index.js',
-    'a/b/c.pdb',
-    'HmReader.0123456789abcdef.exe',
-    '.HmReader.4242.0123456789abcdef0123456789abcdef.tmp.exe',
-    'current.json',
-    'notes.txt',
-  ];
-  let compared = 0;
-  for (const patterns of patternSets) {
-    const a = new old.FileMatcher(root, root, (x) => x, [...patterns]).createFilter();
-    const b = new lib.FileMatcher(root, [...patterns]).createFilter();
-    for (const rel of corpus) {
-      const abs = path.join(root, ...rel.split('/'));
-      for (const stat of [FILE, DIR]) {
-        compared += 1;
-        assert.equal(
-          b(abs, stat),
-          a(abs, stat),
-          `模式 [${patterns.join(' ')}] 对 ${rel}（${stat.isDirectory() ? '目录' : '文件'}）判定不一致`,
-        );
-      }
-    }
-  }
-  assert.ok(compared >= 300, `差分语料太小：${compared}`);
-});
 
 /* ---------------- E-10：unused-exports 的按文件分组（WP-H2 的输入） ---------------- */
 
@@ -374,8 +84,8 @@ test('E-10：unused-exports 可被 import（加载不触发分析），按文件
       { file: 'src/b.ts', name: 'z' },
     ],
     testOnly: [
-      { file: 'src/b.ts', name: 'w', tests: ['src/main/test/t.test.ts'] },
-      { file: 'src/c.ts', name: 'q', tests: ['src/main/test/t.test.ts'] },
+      { file: 'src/b.ts', name: 'w', tests: ['src/test/t.test.ts'] },
+      { file: 'src/c.ts', name: 'q', tests: ['src/test/t.test.ts'] },
     ],
     totalExports: 10,
   };
@@ -541,12 +251,12 @@ test('E-03：resolveRelativeImport 分别按 path.posix / path.win32 归一', as
 
 /* ---------------- E-04：.test-dist 增量清理同时覆盖 shared 与 renderer ---------------- */
 
-test('E-04：prune 覆盖 main / shared / renderer 三棵树；产物 → 源码映射跳过 tsbuildinfo 与 ESM 标记', async () => {
+test('E-04：prune 覆盖 test / shared / renderer 三棵树；产物 → 源码映射跳过 tsbuildinfo 与 ESM 标记', async () => {
   const lib = await loadTestDist();
   assert.deepEqual(
     lib.TEST_DIST_TREES.map((t) => [t.out, t.src]),
     [
-      ['.test-dist/main', 'src/main'],
+      ['.test-dist/test', 'src/test'],
       ['.test-dist/shared', 'src/shared'],
       ['.test-dist/renderer/js', 'src/renderer/src'],
     ],

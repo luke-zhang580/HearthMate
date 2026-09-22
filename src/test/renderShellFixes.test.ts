@@ -5,12 +5,11 @@
  * 是那时的权宜；渲染层 TS 现已编译到 .test-dist/renderer/js，新用例请按 fixtures/dom.ts 写真 DOM 断言）：
  *   1. 抽到 src/shared/overlay.ts 的纯函数 —— 真单元测试（几何 / 百分比 / 退避 / i18n 键）；
  *   2. 渲染层与 CSS —— 源码锁（断言那条选择器/那行代码确实按修复后的形态存在）；
- *   3. 主进程侧车 —— 真进程行为测试（异步 kill + 退出超时兜底）。
+ *   3. 主进程侧车相关的三档已随 src/main 归档到 archive/electron-ts（2026-09-22）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   OVERLAY_IGNORE_CLOSEST_SEL,
@@ -21,11 +20,9 @@ import {
   bgPlaceBarHeightPx,
   genPoolSearchEnabled,
   isSoloPanelName,
-} from '../../shared/overlay.js';
-import { EXTRA_PANELS } from '../overlayPolicy';
-import { MemoryReaderService, SIDECAR_KILL_TIMEOUT_MS } from '../memoryReader';
+} from '../shared/overlay.js';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const readSrc = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const locale = (lang: string): Record<string, string> =>
@@ -36,9 +33,9 @@ const locale = (lang: string): Record<string, string> =>
 
 /* ───────────────────────── P1-2 / P2-30：独立面板窗口可拖 ───────────────────────── */
 
-test('P1-2：solo 面板名单与主进程 EXTRA_PANELS 逐字一致，四种窗口都进 body.solo-panel', () => {
-  assert.deepEqual([...SOLO_PANEL_NAMES], [...EXTRA_PANELS]);
-  for (const p of EXTRA_PANELS) assert.equal(isSoloPanelName(p), true, p);
+test('P1-2：solo 面板名单单源在 shared/overlay，四种窗口都进 body.solo-panel', () => {
+  assert.ok(SOLO_PANEL_NAMES.length >= 4, 'solo 面板名单为空，扫描不作数');
+  for (const p of SOLO_PANEL_NAMES) assert.equal(isSoloPanelName(p), true, p);
   for (const bad of [null, undefined, '', 'deck ', 'DECK', 'streamer'])
     assert.equal(isSoloPanelName(bad), false, String(bad));
 
@@ -142,7 +139,7 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
   assert.equal(genPoolSearchEnabled(null), false);
   assert.equal(genPoolSearchEnabled(undefined), false);
   assert.equal(genPoolSearchEnabled(''), false);
-  for (const p of EXTRA_PANELS) assert.equal(genPoolSearchEnabled(p), true, p);
+  for (const p of SOLO_PANEL_NAMES) assert.equal(genPoolSearchEnabled(p), true, p);
 
   const overlay = readSrc('src/renderer/src/overlay.ts');
   assert.match(overlay, /genPoolSearch: genPoolSearchEnabled\(soloPanel\)/);
@@ -150,9 +147,6 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
   assert.doesNotMatch(overlay, /querySelector\('\.pop-gen-search'\)/);
 
   // cardPop 的「不渲染搜索框 + .pop-genpool 打标」由 rendererDom happy-dom 用例断言真 DOM。
-  // 承载窗口确实不可聚焦（本条修复的前提）
-  const win = readSrc('src/main/mainWindows.ts');
-  assert.match(win, /focusable: false/);
 });
 
 test('记牌器启用点击固定，裁高时不裁收藏式画廊', () => {
@@ -194,9 +188,6 @@ test('N01 / N02：组卡器走职业英雄 IPC，卡组库不读战绩页筛选'
   assert.match(deckLib, /getDeckStats/);
   assert.doesNotMatch(deckLib, /getMatchesSummary/);
   assert.doesNotMatch(deckLib, /getMatchesCache/);
-  const ipc = readSrc('src/main/mainIpcHandlers.ts');
-  assert.match(ipc, /handleIpc\('hero-dbf-for-class'/);
-  assert.match(ipc, /heroDbfForClass\(klass, \(id\) => host\.ctx\.cardsDb\.get\(id\)\)/);
 });
 
 test('X-03 / X-06：卡组统计修订进结构指纹，变更后重载强制 force', () => {
@@ -225,11 +216,6 @@ test('X-07：组卡器标准过滤过期提示接线', () => {
   const builder = readSrc('src/renderer/src/appBuilder.ts');
   assert.match(builder, /renderBuilderStandardStaleHint/);
   assert.match(builder, /builderStandardSetsStaleVisible/);
-  const main = readSrc('src/main/main.ts');
-  assert.match(
-    main,
-    /cardSetsDegraded:\s*whenEnabled\(appCtx\.cardsDb\.arenaSetsStatus\(\)\.degraded,\s*true\)/,
-  );
   for (const lang of ['zh-CN', 'en-US']) {
     const dict = locale(lang);
     assert.ok(dict['builder.standardSetsStale'], `${lang} 缺 builder.standardSetsStale`);
@@ -434,232 +420,6 @@ test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringM
 
 /* ───────────── P2-34 的 PowerShell 跟屏探测已随 M2 删除；退避纯函数保留在 shared/overlay ───────── */
 
-/* ───────────────────────── P2-35：主窗崩溃 / 加载失败的恢复与透出 ─────────────── */
-
-test('P2-35：主窗补上 render-process-gone / did-fail-load，loadFile 不再 fire-and-forget', () => {
-  const src = readSrc('src/main/mainWindows.ts');
-  const start = src.indexOf('function attachMainWindowRecovery(');
-  assert.ok(start > 0, '缺 attachMainWindowRecovery');
-  const fn = src.slice(start, src.indexOf('\n}\n', start));
-  assert.match(fn, /webContents\.on\('render-process-gone'/);
-  assert.match(fn, /webContents\.on\('did-fail-load'/);
-  // 重载走与悬浮层/独立面板同一套限频闸门，崩溃风暴不会无限重载
-  assert.match(fn, /mainReloadGate\.request\(/);
-  assert.match(fn, /win\.reload\(\)/);
-  // ERR_ABORTED 不当成加载失败（hardenWindow 拦下的导航）
-  assert.match(fn, /code === -3/);
-  assert.match(fn, /isMainFrame/);
-
-  // createMainWindow 里确实挂上了，且三处 loadFile 都接管了 rejection
-  assert.match(src, /attachMainWindowRecovery\(mainWin\)/);
-  assert.doesNotMatch(src, /void \w+\.loadFile\(/);
-  assert.equal((src.match(/loadRendererPage\(/g) ?? []).length, 4); // 定义 + 主窗/悬浮层/独立面板
-  assert.match(src, /mainReloadGate\.cancelPending\(\)/);
-
-  // 错误透出用的两个 key 两份 locale 都要有
-  for (const lang of ['zh-CN', 'en-US']) {
-    const dict = locale(lang);
-    assert.ok(dict['win.mainLoadFailedTitle'], `${lang} 缺 win.mainLoadFailedTitle`);
-    assert.ok(dict['win.mainLoadFailedBody'], `${lang} 缺 win.mainLoadFailedBody`);
-  }
-});
-
-/* ───────────────────────── P2-36：侧车 kill 不再冻结主线程 ───────────────────── */
-
-test('P2-36：memoryReader 全文件不再有 spawnSync（taskkill 改异步 spawn + unref）', () => {
-  const src = readSrc('src/main/memoryReader.ts');
-  assert.doesNotMatch(src, /spawnSync\(/);
-  assert.doesNotMatch(src, /import \{[^}]*spawnSync/);
-  const start = src.indexOf('  private killChild(): void {');
-  const kill = src.slice(start, src.indexOf('\n  /**', start));
-  assert.match(kill, /this\.killAdapter\.terminate\(c\)/);
-  assert.match(kill, /this\.killAdapter\.killTree\?\./);
-  assert.match(kill, /this\.scheduleKillEscalation\(c\)/);
-  assert.match(src, /function defaultSidecarKillAdapter\(/);
-  assert.match(src, /taskkill\.exe/);
-  // 观察窗默认 3s：与原 spawnSync 的 timeout 同量级，但不再阻塞事件循环
-  assert.equal(SIDECAR_KILL_TIMEOUT_MS, 3000);
-});
-
-/** 普通假侧车：握手后写心跳，不拦截信号（Windows 上 SIGTERM 即终止） */
-function writeHeartbeatSidecar(): string {
-  const file = path.join(os.tmpdir(), `hm-heartbeat-sidecar-${process.pid}.js`);
-  fs.writeFileSync(
-    file,
-    [
-      "const fs = require('fs');",
-      'const beat = process.argv[2];',
-      'process.stdin.resume();',
-      "process.stdout.write(JSON.stringify({ ok: true, attached: true }) + '\\n');",
-      'setInterval(() => { fs.writeFileSync(beat, process.pid + " " + Date.now()); }, 30);',
-    ].join('\n'),
-  );
-  return file;
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-async function waitForBeat(beat: string, ms: number): Promise<boolean> {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (fs.existsSync(beat)) return true;
-    await sleep(20);
-  }
-  return false;
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function waitForProcessExit(pid: number, ms: number): Promise<boolean> {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (!processAlive(pid)) return true;
-    await sleep(20);
-  }
-  return !processAlive(pid);
-}
-
-const readBeat = (beat: string): { pid: number; at: number } => {
-  const [pid, at] = fs.readFileSync(beat, 'utf8').split(' ');
-  return { pid: Number(pid), at: Number(at) };
-};
-
-test('P2-36：受控适配器在超时后升级 forceKill（不依赖 POSIX SIGTERM）', async () => {
-  const script = writeHeartbeatSidecar();
-  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-escalate.txt`);
-  fs.rmSync(beat, { force: true });
-  const calls: string[] = [];
-  const svc = new MemoryReaderService({
-    spawnCommand: process.execPath,
-    spawnArgs: [script, beat],
-    allowBuildSidecar: false,
-    killTimeoutMs: 80,
-    restartDelayMs: 10_000,
-    killAdapter: {
-      terminate: () => {
-        calls.push('term');
-      },
-      forceKill: (child) => {
-        calls.push('kill');
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          /* 已退出 */
-        }
-      },
-    },
-  });
-  svc.setEnabled(true);
-  assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-  svc.stop();
-  await sleep(250);
-  assert.deepEqual(calls, ['term', 'kill']);
-  fs.rmSync(beat, { force: true });
-  fs.rmSync(script, { force: true });
-});
-
-test('P2-36：killTimeoutMs=0 时适配器只 terminate、不升级', async () => {
-  const script = writeHeartbeatSidecar();
-  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-noesc.txt`);
-  fs.rmSync(beat, { force: true });
-  const calls: string[] = [];
-  const svc = new MemoryReaderService({
-    spawnCommand: process.execPath,
-    spawnArgs: [script, beat],
-    allowBuildSidecar: false,
-    killTimeoutMs: 0,
-    restartDelayMs: 10_000,
-    killAdapter: {
-      terminate: () => {
-        calls.push('term');
-      },
-      forceKill: () => {
-        calls.push('kill');
-      },
-    },
-  });
-  svc.setEnabled(true);
-  assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-  svc.stop();
-  await sleep(200);
-  assert.deepEqual(calls, ['term']);
-  const a = readBeat(beat);
-  try {
-    process.kill(a.pid, 'SIGKILL');
-  } catch {
-    /* 已经没了 */
-  }
-  await sleep(80);
-  fs.rmSync(beat, { force: true });
-  fs.rmSync(script, { force: true });
-});
-
-test(
-  'P2-36：假侧车忽略 SIGTERM 时超时后 SIGKILL 能真正杀掉',
-  { skip: process.platform === 'win32' ? 'Windows 无可忽略的 SIGTERM' : false },
-  async () => {
-    const file = path.join(os.tmpdir(), `hm-ignore-term-sidecar-${process.pid}.js`);
-    const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-sigkill.txt`);
-    fs.writeFileSync(
-      file,
-      [
-        "const fs = require('fs');",
-        'const beat = process.argv[2];',
-        "process.on('SIGTERM', () => {});",
-        'process.stdin.resume();',
-        "process.stdout.write(JSON.stringify({ ok: true, attached: true }) + '\\n');",
-        'setInterval(() => { fs.writeFileSync(beat, process.pid + " " + Date.now()); }, 30);',
-      ].join('\n'),
-    );
-    fs.rmSync(beat, { force: true });
-    const svc = new MemoryReaderService({
-      spawnCommand: process.execPath,
-      spawnArgs: [file, beat],
-      allowBuildSidecar: false,
-      killTimeoutMs: 150,
-      restartDelayMs: 10_000,
-    });
-    svc.setEnabled(true);
-    assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-    const { pid } = readBeat(beat);
-    svc.stop();
-    assert.equal(await waitForProcessExit(pid, 2000), true, 'SIGKILL 兜底后进程应已退出');
-    const afterStop = fs.existsSync(beat) ? readBeat(beat).at : 0;
-    await sleep(200);
-    const later = fs.existsSync(beat) ? readBeat(beat).at : 0;
-    assert.equal(later, afterStop, '心跳应已停止');
-    fs.rmSync(beat, { force: true });
-    fs.rmSync(file, { force: true });
-  },
-);
-
-test('P2-36：默认适配器 stop() 能结束本平台普通侧车进程', async () => {
-  const script = writeHeartbeatSidecar();
-  const beat = path.join(os.tmpdir(), `hm-sidecar-beat-${process.pid}-real.txt`);
-  fs.rmSync(beat, { force: true });
-  const svc = new MemoryReaderService({
-    spawnCommand: process.execPath,
-    spawnArgs: [script, beat],
-    allowBuildSidecar: false,
-    killTimeoutMs: 200,
-    restartDelayMs: 10_000,
-  });
-  svc.setEnabled(true);
-  assert.ok(await waitForBeat(beat, 4000), '假侧车没起来');
-  const { pid } = readBeat(beat);
-  svc.stop();
-  assert.equal(await waitForProcessExit(pid, 2000), true, 'stop() 后进程应已退出');
-  fs.rmSync(beat, { force: true });
-  fs.rmSync(script, { force: true });
-});
-
 /* ───────────────────────── P3：DeckVM.source 三态 ───────────────────────── */
 
 test("P3：deck.source==='none' 不再显示成「自动检测」", () => {
@@ -680,9 +440,7 @@ test("P3：deck.source==='none' 不再显示成「自动检测」", () => {
     assert.notEqual(dict['deck.source.none'], dict['deck.source.auto']);
   }
 
-  // 三态确实来自主进程（trackerDeck 会在没有卡组码时把 source 留成 'none'）
+  // 三态由契约给出（Rust hm-core 的 trackerDeck 迁移件在没有卡组码时把 source 留成 'none'）
   const types = readSrc('src/shared/types.ts');
   assert.match(types, /source: 'auto' \| 'manual' \| 'none';/);
-  const tracker = readSrc('src/main/trackerDeck.ts');
-  assert.match(tracker, /let source: 'auto' \| 'manual' \| 'none' = 'none';/);
 });

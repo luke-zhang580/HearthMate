@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import type { Element, HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 
 interface TipModule {
   installTips(): void;

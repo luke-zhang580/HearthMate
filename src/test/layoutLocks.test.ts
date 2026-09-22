@@ -31,7 +31,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => {
   const text = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(text.length > 200, `${rel} 内容异常（${text.length} 字节），扫描不作数`);

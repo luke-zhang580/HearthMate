@@ -12,7 +12,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 
-const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const REPO_ROOT = path.join(__dirname, '..', '..');
 /**
  * semver 已在 package-lock 根层（dev，7.8.x），但仓库没装 @types/semver，
  * 所以这里只声明本文件用到的三个入口，避免为一条门禁再加一个 devDependency。
@@ -146,7 +146,7 @@ test('docs/12 §5：no-unused-vars / no-floating-promises / await-thenable 已�
   // 否则这条规则一升 error 就会把整棵测试树变红
   assert.match(
     cfg,
-    /files: \['src\/main\/test\/\*\*\/\*\.ts'\],\s*rules: \{\s*'@typescript-eslint\/no-floating-promises': 'off',/,
+    /files: \['src\/test\/\*\*\/\*\.ts'\],\s*rules: \{\s*'@typescript-eslint\/no-floating-promises': 'off',/,
   );
   const ledger = /LINT_BASELINE_BEGIN[\s\S]*?LINT_BASELINE_END/.exec(cfg);
   assert.ok(ledger, '账本块缺失');

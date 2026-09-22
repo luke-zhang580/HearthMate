@@ -12,16 +12,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as barrelNs from '../../shared/overlay.js';
-import * as geometry from '../../shared/overlay/geometry.js';
-import * as counters from '../../shared/overlay/counters.js';
-import * as bg from '../../shared/overlay/bg.js';
-import * as pop from '../../shared/overlay/pop.js';
-import * as fp from '../../shared/overlay/fp.js';
-import * as panel from '../../shared/overlay/panel.js';
-import * as prob from '../../shared/overlay/prob.js';
+import * as barrelNs from '../shared/overlay.js';
+import * as geometry from '../shared/overlay/geometry.js';
+import * as counters from '../shared/overlay/counters.js';
+import * as bg from '../shared/overlay/bg.js';
+import * as pop from '../shared/overlay/pop.js';
+import * as fp from '../shared/overlay/fp.js';
+import * as panel from '../shared/overlay/panel.js';
+import * as prob from '../shared/overlay/prob.js';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 
 /** 与 overlay.ts 的 `export *` 列表一致；新增模块时两处一起改 */
 const MODULES: readonly (readonly [string, Record<string, unknown>])[] = [

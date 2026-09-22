@@ -1,12 +1,12 @@
 /**
  * .test-dist 增量清理的纯逻辑（E-04）。
- * 三棵产物树：.test-dist/main ← src/main（含 test/）、.test-dist/shared ← src/shared、
+ * 三棵产物树：.test-dist/test ← src/test（唯一一棵 TS 测试树）、.test-dist/shared ← src/shared、
  * .test-dist/renderer/js ← src/renderer/src（渲染层 DOM 用例动态 import 的可执行产物）。
  */
 
 /** @type {readonly { out: string; src: string }[]} */
 export const TEST_DIST_TREES = Object.freeze([
-  { out: '.test-dist/main', src: 'src/main' },
+  { out: '.test-dist/test', src: 'src/test' },
   { out: '.test-dist/shared', src: 'src/shared' },
   { out: '.test-dist/renderer/js', src: 'src/renderer/src' },
 ]);
@@ -14,7 +14,7 @@ export const TEST_DIST_TREES = Object.freeze([
 /**
  * 产物相对路径 → 对应源码相对路径；不是 tsc 产物（tsbuildinfo、ESM 标记 package.json）返回 null。
  * shared 的 tsbuildinfo 就在 .test-dist/shared/.tsbuildinfo（outRoot 之内），必须跳过；
- * main 的在 .test-dist/main.tsbuildinfo（outRoot 之外），walk 不会遇到。
+ * test 的在 .test-dist/test.tsbuildinfo（outRoot 之外），walk 不会遇到。
  * renderer 的 ESM 标记 .test-dist/renderer/js/package.json 同样走 package.json 这条跳过分支。
  */
 export function productSourcePath(productRel) {

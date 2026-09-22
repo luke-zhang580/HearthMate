@@ -1,7 +1,7 @@
 /**
  * 导出消费统计（E-10 / O-03 的第二波输入）：按 src/**\/*.ts 的 import 图列出
  *   - 零 import 的导出（没有任何文件 import 这个名字）；
- *   - 只被测试 import 的导出（全部消费者都在 src/main/test/ 下）。
+ *   - 只被测试 import 的导出（全部消费者都在 src/test/ 下）。
  * 只做统计不改代码。识别的消费形式：`import {a, b as c} from`、`import * as ns`（视为整文件全消费）、
  * `import x from`（default）、`import x = require()` / `require()` / `import()`（整文件全消费）、
  * `export {a} from` / `export * from`（再导出，消费归到原始定义文件）。
@@ -11,7 +11,7 @@
  *                    每项带 kind / classification / reason；另带 skipDirs）
  *   --by-file        文本输出改为「按文件分组」：一个文件一段，两类合并后按条数降序，
  *                    删导出时按段推进比在两张平表之间来回跳更省事
- *   --include-tests  也统计测试文件自身的导出（默认跳过 src/main/test/**）
+ *   --include-tests  也统计测试文件自身的导出（默认跳过 src/test/**）
  *
  * 也可被 import：analyzeExports() / groupByFile() / renderText() / SKIP_DIRS 都是导出的，
  * 模块加载本身不跑分析（CLI 只在直接执行时启动）。
@@ -46,7 +46,7 @@ const walk = (dir, acc = []) => {
   }
   return acc;
 };
-const isTest = (abs) => rel(abs).startsWith('src/main/test/');
+const isTest = (abs) => rel(abs).startsWith('src/test/');
 
 function resolveSpec(fromFile, spec) {
   if (!spec.startsWith('.')) return null;

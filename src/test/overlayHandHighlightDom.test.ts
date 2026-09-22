@@ -21,15 +21,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
-import type { AppState, CardVM, OwnHandCardVM } from '../../shared/types';
+import type { AppState, CardVM, OwnHandCardVM } from '../shared/types';
 import {
   ownHandCostDelta,
   ownHandSource,
   ownHandTurnLabel,
   OWN_HAND_SOURCE_ICON,
-} from '../../shared/overlay';
+} from '../shared/overlay';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const ZH: Record<string, string> = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'locales/zh-CN.json'), 'utf8'),
 ) as Record<string, string>;

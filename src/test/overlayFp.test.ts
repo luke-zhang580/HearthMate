@@ -25,8 +25,8 @@ import {
   turnProgressScale,
   turnTickDelayMs,
   turnTimerShouldRun,
-} from '../../shared/overlay.js';
-import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
+} from '../shared/overlay.js';
+import { bgMainStructureSlice, bgMainValuesSlice } from '../shared/bgView.js';
 
 /**
  * O-03：切片的入参类型不再单独导出（导出只保留有生产消费者的名字），

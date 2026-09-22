@@ -10,18 +10,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { defaultSettings } from '../settings';
-import { SETTING_SCHEMA, SETTING_ENUM_VALUES } from '../settingsSchema';
-import { migrateV2toV3, CURRENT_SETTINGS_VERSION } from '../settingsMigrate';
 import {
   NORMAL_MODULE_OFF,
   UI_MODE_SHOW_KEYS,
   uiModeCounterModes,
   uiModeShowPatch,
-} from '../../shared/uiMode.js';
-import { SPECIAL_COUNTER_IDS } from '../../shared/counters.js';
+} from '../shared/uiMode.js';
+import { SPECIAL_COUNTER_IDS } from '../shared/counters.js';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => {
   const text = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(text.length > 200, `${rel} 内容异常（${text.length} 字节），扫描不作数`);
@@ -38,25 +35,29 @@ const walk = (dir: string, out: string[] = []): string[] => {
 
 /* ───────────────── 设置键本身 ───────────────── */
 
-test('uiMode：全新安装默认 normal，老用户迁移落 expert', () => {
-  assert.equal(defaultSettings('zh-CN').uiMode, 'normal');
+test('uiMode：默认值 / 迁移 / 枚举值已归 Rust 设置层（源码锁）', () => {
+  // TS 主进程 2026-09-22 归档到 archive/electron-ts 后，settings / settingsSchema / settingsMigrate
+  // 三个模块随之消失，这三条口径由 crates/hm-app/src/settings.rs 独占（行为断言在
+  // `cargo test -p hm-app settings`）。这里留一条源码锁，免得渲染层两档界面与设置层悄悄分叉。
+  const rust = read('crates/hm-app/src/settings.rs');
+  assert.ok(rust.includes('("uiMode", SettingKind::Enum)'), 'Rust SETTING_SCHEMA 缺 uiMode');
+  assert.match(rust, /"uiMode" => &\["normal", "expert"\]/, 'Rust 侧 uiMode 枚举值变了');
   // 升级不得把老用户习惯的完整界面悄悄砍简（沿用 v1→v2「不得被改现状」口径）
-  assert.equal(migrateV2toV3({}).uiMode, 'expert');
-  assert.equal(CURRENT_SETTINGS_VERSION, 3);
-});
-
-test('uiMode：schema 只认两个值', () => {
-  assert.equal(SETTING_SCHEMA.uiMode, 'enum');
-  assert.deepEqual([...SETTING_ENUM_VALUES.uiMode], ['normal', 'expert']);
+  assert.match(
+    rust,
+    /raw\.insert\("uiMode"\.to_string\(\), Value::from\("expert"\)\)/,
+    'v2→v3 迁移不再把老用户落到 expert',
+  );
+  assert.match(rust, /pub const CURRENT_SETTINGS_VERSION: i64 = 3;/);
 });
 
 test('helpLevel 已彻底删除（留着会和模式开关重复调同一个复杂度）', () => {
-  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
+  const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  // 遍历时不能用 read() 的体积守卫：src/main/types.ts 只是个 110 字节的再导出桩，
-  // 合法地小。这里该守的是「文件数」（上面已断言 > 100），不是每个文件的大小。
+  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  // 遍历时不能用 read() 的体积守卫：两棵树里合法地存在只有几行的再导出桩，
+  // 套 200 字节门槛会无关地红。这里该守的是「文件数」（上面已断言 > 80），不是每个文件的大小。
   const hits = files.filter((f) => /helpLevel/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用 helpLevel：${hits.join(', ')}`);
   for (const rel of ['locales/zh-CN.json', 'locales/en-US.json', 'src/renderer/index.html']) {
@@ -89,10 +90,10 @@ test('模式判定一律写 !== expert —— 缺 state 时必须安全地落到
 /* ───────────────── 关键牌已彻底移除 ───────────────── */
 
 test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟', () => {
-  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
+  const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const hits = files.filter((f) =>
     /gameChanger/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')),
   );
@@ -115,10 +116,10 @@ test('抽牌概率只回来「每行下一抽 %」这一处，整块记牌器区
   // + overlayProb.test.ts + overlayDeckDom.test.ts 锁行为）。不恢复的是当年一起删掉的另外三样：
   // 面板里那块独立的「记牌器统计」区块、按费用分段的 COST_BUCKETS、以及迷你法力曲线——
   // 它们在 280px 面板里占掉半屏，且与主窗卡组页的曲线图重复。
-  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
+  const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const banned = /drawStats|drawBucket|COST_BUCKETS|manaCurveMini/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用已删的记牌器区块 / 费用段：${hits.join(', ')}`);
@@ -180,29 +181,12 @@ test('贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹', 
 
 /* ───────────────── 模式补丁的口径单源（D4 / D5） ───────────────── */
 
-test('全新安装的默认值就是 normal 的那套模块开关 —— 不能等用户点完引导第 5 步', () => {
-  const d = defaultSettings('zh-CN');
-  assert.equal(d.uiMode, 'normal');
-  const patch = uiModeShowPatch('normal') as Record<string, boolean>;
-  const rec = d as unknown as Record<string, unknown>;
-  for (const [key, want] of Object.entries(patch)) {
-    assert.equal(rec[key], want, `defaultSettings.${key} 与 uiModeShowPatch('normal') 不一致`);
-  }
-  // 普通模式关掉的四项确实落在默认值里（这条是 D4 的正题：否则新用户拿到 54 项计数器）
-  assert.ok(NORMAL_MODULE_OFF.length >= 4, '普通模式关掉的模块清单为空，扫描不作数');
-  for (const key of NORMAL_MODULE_OFF) assert.equal(rec[key], false, `默认值里 ${key} 仍是 true`);
-  // showSession 普通模式不动（它同时管状态页今日会话摘要）
-  assert.equal(d.showSession, true);
-  assert.ok(!(('showSession' as string) in patch), 'showSession 不该进普通模式的补丁');
-  // counterModes 默认全 auto，与 uiModeCounterModes('normal', …) 等价
-  assert.deepEqual(
-    d.counterModes,
-    uiModeCounterModes('normal', () => 'always'),
-  );
-});
-
 test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
-  assert.equal(UI_MODE_SHOW_KEYS.length, 13, 'show* 全集数量变了，请同步 defaultSettings');
+  assert.equal(
+    UI_MODE_SHOW_KEYS.length,
+    13,
+    'show* 全集数量变了，请同步 Rust AppSettings 的默认值',
+  );
   const expert = uiModeShowPatch('expert') as Record<string, boolean>;
   assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
   assert.ok(
@@ -214,6 +198,8 @@ test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', (
     .filter(([, v]) => !v)
     .map(([k]) => k);
   assert.deepEqual([...off].sort(), [...NORMAL_MODULE_OFF].sort());
+  // showSession 同时管状态页「今日会话」摘要，普通模式一律不碰（专家仍会把它打开）
+  assert.ok(!('showSession' in normal), 'showSession 不该进普通模式的补丁');
 });
 
 test('uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never', () => {
@@ -331,15 +317,17 @@ test('对手手牌标记层两档都出 —— 不进 NORMAL_MODULE_OFF，也不
   );
   assert.equal(uiModeShowPatch('normal').showOppHandMarkers, true);
   assert.equal(uiModeShowPatch('expert').showOppHandMarkers, true);
-  assert.equal(defaultSettings('zh-CN').showOppHandMarkers, true, '全新安装默认要开');
 
-  // 两个设置键在四处登记面上齐全（TS schema / 默认值 / 设置行 / Rust 白名单）
-  assert.equal(SETTING_SCHEMA.showOppHandMarkers, 'bool');
-  assert.equal(SETTING_SCHEMA.overlayPosOppHandMarkers, 'posPx');
-  assert.deepEqual(defaultSettings('zh-CN').overlayPosOppHandMarkers, { x: -1, y: -1 });
+  // 两个设置键在三处登记面上齐全（Rust SETTING_SCHEMA / 设置行 / 模式补丁）
   const rustSchema = read('crates/hm-app/src/settings.rs');
-  for (const key of ['showOppHandMarkers', 'overlayPosOppHandMarkers'])
-    assert.ok(rustSchema.includes(`("${key}", SettingKind::`), `Rust SETTING_SCHEMA 缺 ${key}`);
+  for (const [key, kind] of [
+    ['showOppHandMarkers', 'Bool'],
+    ['overlayPosOppHandMarkers', 'PosPx'],
+  ] as const)
+    assert.ok(
+      rustSchema.includes(`("${key}", SettingKind::${kind})`),
+      `Rust SETTING_SCHEMA 里 ${key} 缺失或 kind 不是 ${kind}`,
+    );
 
   // 34e2bb7 的三条理由逐条有对应物
   const geom = read('src/shared/overlay/geometry.ts');

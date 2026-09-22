@@ -1,12 +1,12 @@
 /**
  * `npm test` 的测试运行器 + 用例数下限守卫（E-13）。
  *
- * 为什么不直接 `node --test ".test-dist/main/test/**\/*.test.js"`：
+ * 为什么不直接 `node --test ".test-dist/test/**\/*.test.js"`：
  * glob 零命中时 node --test 打印 `tests 0 / pass 0 / fail 0` 并**退出 0**。整条门禁链
  * （.github/workflows/ci.yml 的 `npm test`、scripts/pre-push.sh）只看退出码，于是任何让
- * `.test-dist/main/test` 不出 .js 的改动——把 tsconfig.main.test.json 的 extends 指向
- * 排除了 test 的 tsconfig.main.prod.json、重命名 test 目录、tsbuildinfo 认为已产出而产物
- * 被外部删除——都会让整套回归保护静默归零而 CI 全绿。
+ * `.test-dist/test` 不出 .js 的改动——把 tsconfig.test.json 的 include / outDir 改歪、
+ * 重命名 src/test 目录、tsbuildinfo 认为已产出而产物被外部删除——都会让整套回归保护
+ * 静默归零而 CI 全绿。
  *
  * 本脚本因此做两层下限：
  *   1. 收集到的 .test.js 文件数 < MIN_TEST_FILES → 直接失败（连跑都不跑）；
@@ -29,15 +29,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** 编译产物里主进程测试的根目录（相对仓库根） */
-export const TEST_ROOT = '.test-dist/main/test';
+/** 编译产物里测试树的根目录（相对仓库根） */
+export const TEST_ROOT = '.test-dist/test';
 
 /**
- * 下限。当前实测 108 个文件 / 1394 个用例（2026-09-10），留出正常增删的余量。
- * 调低必须是一次有意的、写进提交信息的决定。
+ * 下限。2026-09-22 归档 Electron 主进程后实测 42 个文件 / 349 个用例（此前 108 / 1394——
+ * 那套数字里有 128 个只测 src/main 的用例文件，已随主进程移到 archive/electron-ts）。
+ * 调低必须是一次有意的、写进提交信息的决定。这就是那一次。
  */
-export const MIN_TEST_FILES = 100;
-export const MIN_TESTS = 1300;
+export const MIN_TEST_FILES = 40;
+export const MIN_TESTS = 320;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的
@@ -119,7 +120,7 @@ export function guardViolations({ fileCount, counts }) {
   if (fileCount < MIN_TEST_FILES) {
     problems.push(
       `${TEST_ROOT} 下只收集到 ${fileCount} 个 *.test.js，低于下限 ${MIN_TEST_FILES}——` +
-        `多半是 build:test 没产出测试（检查 tsconfig.main.test.json 的 extends / outDir 与 test 目录名），` +
+        `多半是 build:test 没产出测试（检查 tsconfig.test.json 的 extends / outDir 与 test 目录名），` +
         `而不是真的没有测试。`,
     );
   }

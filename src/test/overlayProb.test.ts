@@ -13,7 +13,7 @@ import {
   drawWithinChance,
   formatDrawPct,
   nextDrawChance,
-} from '../../shared/overlay/prob';
+} from '../shared/overlay/prob';
 
 /** 小数比较到 1e-9：这些值都是几步有理数运算，不该有更大误差 */
 const near = (a: number, b: number, msg?: string): void => {

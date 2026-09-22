@@ -16,10 +16,9 @@ import {
   matchesTotalFromPage,
   replayArrowTarget,
   settleMatchSummaryReq,
-} from '../../shared/matches.js';
-import { applyBestMineOrder } from '../../shared/bgSimPayload.js';
-import { matchDurationBucket as mainDurationBucket } from '../matchRecord';
-import { setBounded } from '../../shared/cache.js';
+} from '../shared/matches.js';
+import { applyBestMineOrder } from '../shared/bgSimPayload.js';
+import { setBounded } from '../shared/cache.js';
 import {
   BUILDER_FORMAT_STANDARD,
   BUILDER_FORMAT_WILD,
@@ -34,34 +33,29 @@ import {
   builderMaxCopies,
   builderStandardSetsStaleVisible,
   builderTotal,
-} from '../../shared/deckBuilder.js';
+} from '../shared/deckBuilder.js';
 import {
   deckLibReloadIsCurrent,
   deckLibReloadReusesInflight,
   newDeckLibReloadCtl,
   runDeckLibReload,
-} from '../../shared/deckLibReload.js';
-import { parseEncodeDeck } from '../ipcSchema';
-import { errorText } from '../../shared/format.js';
+} from '../shared/deckLibReload.js';
+import { errorText } from '../shared/format.js';
 import {
   arenaPanelSlice,
   deckPanelStructureSlice,
   deckPanelValueSlice,
   type ArenaPanelInput,
   type DeckPanelStructureInput,
-} from '../../shared/fpSlices.js';
-import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../../shared/overlay.js';
-import { makeScopedSlot } from '../../shared/scopedSlot.js';
-import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../../shared/arena.js';
-import { arenaSeasonRecap } from '../arenaSeason';
-import type { DeckVM } from '../../shared/types.js';
+} from '../shared/fpSlices.js';
+import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../shared/overlay.js';
+import { makeScopedSlot } from '../shared/scopedSlot.js';
+import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../shared/arena.js';
+import type { DeckVM } from '../shared/types.js';
 
 /* ---------- R-14：时长分桶单源 ---------- */
 
-test('matchDurationBucket：渲染层与主进程 matchRecord 同口径（边界 0 / 299 / 300 / 900 / 901）', () => {
-  for (const sec of [0, 1, 299, 300, 301, 899, 900, 901, 5000]) {
-    assert.equal(matchDurationBucket(sec), mainDurationBucket(sec), `sec=${sec}`);
-  }
+test('matchDurationBucket：分桶边界（0 / 299 / 300 / 900 / 901）', () => {
   assert.equal(matchDurationBucket(0), 'short');
   assert.equal(matchDurationBucket(300), 'mid');
   assert.equal(matchDurationBucket(900), 'mid');
@@ -146,7 +140,7 @@ test('setBounded：超过上限按插入顺序淘汰，重写已有键视为最�
   assert.deepEqual([...m.keys()], ['d']);
 });
 
-/* ---------- R-11：组卡器总量上限，与 parseEncodeDeck 口径一致 ---------- */
+/* ---------- R-11：组卡器总量上限，与卡组码的卡种 / 张数口径一致 ---------- */
 
 test('builderCanAdd / builderCapFor：单卡份数与 40 张硬上限', () => {
   assert.equal(builderMaxCopies('LEGENDARY'), 1);
@@ -168,31 +162,23 @@ test('builderCanAdd / builderCapFor：单卡份数与 40 张硬上限', () => {
   assert.equal(builderCapFor(31), DECK_MAX_SIZE);
 });
 
-test('builderEncodeProblem：本地预检与主进程 parseEncodeDeck 的拒绝条件一致，并加总量上限', () => {
-  const hero = [7];
-  const encode = (cards: { dbfId: number; count: number }[]) =>
-    parseEncodeDeck({ format: 2, heroes: hero, cards: cards.map((c) => [c.dbfId, c.count]) });
+test('builderEncodeProblem：拒绝条件与总量上限（空 / 张数 / 卡种 / 总量）', () => {
   assert.equal(builderEncodeProblem([]), 'empty');
   const ok = Array.from({ length: 15 }, (_, i) => ({ dbfId: i + 1, count: 2 }));
   assert.equal(builderEncodeProblem(ok), null);
-  assert.ok(encode(ok));
-  // 41 张（21 种 ×2 − 1）：主进程会接受但组卡器拒绝（总量上限）
+  // 41 张（21 种 ×2 − 1）：卡组码本身可编码，组卡器按总量上限拒绝
   const over = Array.from({ length: 21 }, (_, i) => ({ dbfId: i + 1, count: i === 20 ? 1 : 2 }));
   assert.equal(builderTotal(over), 41);
   assert.equal(builderEncodeProblem(over), 'tooMany');
-  // 主进程拒绝的形状本地也拒绝
+  // 卡组码层面非法的形状，本地预检同样拒绝
   const badCount = [{ dbfId: 1, count: 0 }];
   assert.equal(builderEncodeProblem(badCount), 'badCount');
-  assert.equal(encode(badCount), null);
   const tooManyCopies = [{ dbfId: 1, count: 41 }];
   assert.equal(builderEncodeProblem(tooManyCopies), 'badCount');
-  assert.equal(encode(tooManyCopies), null);
   const badId = [{ dbfId: 0, count: 1 }];
   assert.equal(builderEncodeProblem(badId), 'badCount');
-  assert.equal(encode(badId), null);
   const kinds = Array.from({ length: 121 }, (_, i) => ({ dbfId: i + 1, count: 1 }));
   assert.equal(builderEncodeProblem(kinds), 'tooManyKinds');
-  assert.equal(encode(kinds), null);
 });
 
 test('builderDraftProblems：职业冲突与未完成草稿可编码但不是合法卡组', () => {
@@ -412,9 +398,9 @@ test('makeScopedSlot：嵌套按层恢复，body 抛出也不泄漏槽位', () =
   );
 });
 
-/* ---------- R-27：主列表 / 高胜场次与赛季摘要同一窗口 ---------- */
+/* ---------- R-27：主列表 / 高胜场次与赛季窗口同一口径（摘要侧在 Rust hm-data::arena） ---------- */
 
-test('arenaRunsInSeason：只取赛季窗口内的轮次，条数与 arenaSeasonRecap.games 一致', () => {
+test('arenaRunsInSeason：只取赛季窗口内的轮次', () => {
   const runs = [
     { id: 'old', startTs: 100, wins: 12, losses: 1 },
     { id: 'in', startTs: 1000, wins: 4, losses: 2 },
@@ -426,7 +412,6 @@ test('arenaRunsInSeason：只取赛季窗口内的轮次，条数与 arenaSeason
     visible.map((r) => r.id),
     ['in', 'in2'],
   );
-  assert.equal(visible.length, arenaSeasonRecap(runs, seasonStart).games);
   assert.deepEqual(
     arenaRunsInSeason(runs, 0).map((r) => r.id),
     ['old', 'in', 'in2'],
@@ -434,7 +419,7 @@ test('arenaRunsInSeason：只取赛季窗口内的轮次，条数与 arenaSeason
   );
 });
 
-test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜，数量与 arenaSeasonRecap.highWins 一致', () => {
+test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜', () => {
   const runs = [
     { id: 'old-high', startTs: 100, wins: 12, losses: 1 },
     { id: 'in-high', startTs: 1000, wins: 10, losses: 3 },
@@ -447,7 +432,6 @@ test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜，数量与 ar
     high.map((r) => r.id),
     ['in-high', 'in-high2'],
   );
-  assert.equal(high.length, arenaSeasonRecap(runs, seasonStart).highWins);
   // 无赛季信息（startTs 0）退化为全部
   assert.equal(arenaSeasonHighWinRuns(runs, 0).length, 3);
 });
@@ -475,8 +459,8 @@ test('hsArtTileCss：url() 值加引号，含 ) 的 cardId 不会截断 CSS 声�
 test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是只被测试引用）', () => {
   const out = execFileSync(
     process.execPath,
-    [path.resolve(__dirname, '../../../scripts/unused-exports.mjs'), '--json'],
-    { cwd: path.resolve(__dirname, '../../..'), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+    [path.resolve(__dirname, '../../scripts/unused-exports.mjs'), '--json'],
+    { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
   );
   const report = JSON.parse(out) as {
     zero: { file: string; name: string; classification: string; reason: string }[];
@@ -515,7 +499,7 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
 });
 
 test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {
-  const SRC = path.resolve(__dirname, '../../../src');
+  const SRC = path.resolve(__dirname, '../../src');
   const owned = [
     'renderer/src/overlay.ts',
     'renderer/src/overlayHud.ts',
@@ -606,7 +590,7 @@ test('X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时�
 
 test('R05：悬浮层按 applyBestMineOrder 重排，不再按 cardId 拼实例', () => {
   const src = fs.readFileSync(
-    path.resolve(__dirname, '../../../src/renderer/src/overlayBg/combat.ts'),
+    path.resolve(__dirname, '../../src/renderer/src/overlayBg/combat.ts'),
     'utf8',
   );
   assert.match(src, /applyBestMineOrder\(/);
@@ -614,7 +598,7 @@ test('R05：悬浮层按 applyBestMineOrder 重排，不再按 cardId 拼实例'
 });
 
 test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
-  const SRC = path.resolve(__dirname, '../../../src');
+  const SRC = path.resolve(__dirname, '../../src');
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
   const app = fs.readFileSync(path.join(SRC, 'renderer/src/app.ts'), 'utf8');
   const html = fs.readFileSync(path.join(SRC, 'renderer/index.html'), 'utf8');
@@ -628,7 +612,7 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
   assert.match(html, /id="st-local-unresolved-row"/);
   for (const locale of ['zh-CN', 'en-US']) {
     const dict = JSON.parse(
-      fs.readFileSync(path.resolve(__dirname, `../../../locales/${locale}.json`), 'utf8'),
+      fs.readFileSync(path.resolve(__dirname, `../../locales/${locale}.json`), 'utf8'),
     ) as Record<string, string>;
     assert.ok(dict['overlay.localUnresolved'], `${locale} 缺 overlay.localUnresolved`);
     assert.ok(dict['status.localUnresolved'], `${locale} 缺 status.localUnresolved`);

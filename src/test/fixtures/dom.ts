@@ -28,8 +28,8 @@ import { pathToFileURL } from 'node:url';
 import { GlobalWindow } from 'happy-dom';
 import type { Element, HTMLElement } from 'happy-dom';
 
-/** `.test-dist/main/test/fixtures` → `.test-dist` */
-const TEST_DIST_ROOT = path.resolve(__dirname, '../../..');
+/** `.test-dist/test/fixtures` → `.test-dist` */
+const TEST_DIST_ROOT = path.resolve(__dirname, '../..');
 /** 仓库根（`.test-dist` 的上一层），用于读 src/renderer 下的宿主 HTML */
 const REPO_ROOT = path.resolve(TEST_DIST_ROOT, '..');
 /** 渲染层测试产物根，与生产 dist/renderer/js 同构 */

@@ -68,7 +68,7 @@ export default tseslint.config(
   },
   {
     // 测试按设计用 require() 在用例内动态加载产物/隔离实例（9 处）；生产代码维持 error
-    files: ['src/main/test/**/*.ts'],
+    files: ['src/test/**/*.ts'],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
@@ -84,7 +84,12 @@ export default tseslint.config(
     files: ['src/**/*.ts'],
     languageOptions: {
       parserOptions: {
-        project: ['./tsconfig.shared.json', './tsconfig.main.json', './tsconfig.renderer.json'],
+        project: [
+          './tsconfig.shared.json',
+          './tsconfig.main.json',
+          './tsconfig.renderer.json',
+          './tsconfig.test.json',
+        ],
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -97,8 +102,17 @@ export default tseslint.config(
   },
   {
     // node:test 的顶层 test()/describe() 调用返回 Promise 是框架惯用写法，不是泄漏（负责人 2026-08-29 审阅同此结论）；须排在上面类型感知块之后才能覆盖其 warn
+    files: ['src/test/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+    },
+  },
+  {
+    // 归档在途（2026-09-22 WP-5）：src/main/test 在 src/main 被删除前仍在树上，沿用与 src/test 同一份豁免。
+    // 这一块随 src/main 一起删除。
     files: ['src/main/test/**/*.ts'],
     rules: {
+      '@typescript-eslint/no-require-imports': 'off',
       '@typescript-eslint/no-floating-promises': 'off',
     },
   },

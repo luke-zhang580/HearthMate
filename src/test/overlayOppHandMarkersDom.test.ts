@@ -22,10 +22,10 @@ import {
   oppHandMarkersShouldShow,
   oppHandMarkerTurn,
   OVERLAY_IGNORE_CLOSEST_SEL,
-} from '../../shared/overlay';
-import type { AppState, OppHandCardVM, OppVM } from '../../shared/types';
+} from '../shared/overlay';
+import type { AppState, OppHandCardVM, OppVM } from '../shared/types';
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '../..');
 const ZH: Record<string, string> = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'locales/zh-CN.json'), 'utf8'),
 ) as Record<string, string>;

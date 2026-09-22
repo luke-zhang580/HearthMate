@@ -18,21 +18,13 @@ import type {
   RankDetail,
   RankMedal,
   SimMinion,
-} from '../../shared/types.js';
-import { MATCH_RANK_LEGEND_BASE, matchRankScore } from '../../shared/matches.js';
-import { rankDetailFromLine, rankForFormat } from '../memoryReader';
+} from '../shared/types.js';
+import { MATCH_RANK_LEGEND_BASE, matchRankScore } from '../shared/matches.js';
 
-test('E-08：rank 形状单源——memoryReader / MatchRecord / matchRankScore 共用 RankMedal', () => {
+test('E-08：rank 形状单源——RankDetail / MatchRecord / matchRankScore 共用 RankMedal', () => {
   const medal: RankMedal = { league: 5, stars: 3 };
   const detail: RankDetail = { standard: medal, wild: { legend: 120 } };
-  const fromLine = rankDetailFromLine({
-    standard: { league: 5, stars: 3, legend: null },
-    wild: { legend: 120 },
-  });
-  assert.deepEqual(fromLine, detail);
-  const forWild: RankMedal | undefined = rankForFormat(fromLine, 'FT_WILD');
-  assert.deepEqual(forWild, { legend: 120 });
-  const record: Pick<MatchRecord, 'rank'> = { rank: rankForFormat(detail, 'FT_STANDARD') };
+  const record: Pick<MatchRecord, 'rank'> = { rank: detail.standard };
   assert.equal(matchRankScore(record.rank), 5 * 10 - 3);
   assert.equal(matchRankScore(detail.wild), MATCH_RANK_LEGEND_BASE - 120);
 });

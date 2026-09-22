@@ -1,0 +1,26 @@
+{
+  "//": "src/test：渲染层 / 共享层 / 工具链的门禁用例。Electron 主进程（src/main）2026-09-22 归档到 archive/electron-ts 之后，这是仓库里唯一一棵 TS 测试树：CJS 产物落 .test-dist/test，由 scripts/run-tests.mjs 收集执行；渲染层源码由 tsconfig.renderer.test.json 另编到 .test-dist/renderer/js，用例经 fixtures/dom.ts 的 importRenderer() 动态 import 那棵产物树。",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "outDir": ".test-dist/test",
+    "rootDir": "src/test",
+    "incremental": true,
+    "tsBuildInfoFile": ".test-dist/test.tsbuildinfo",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"]
+  },
+  "include": ["src/test/**/*.ts"],
+  "references": [
+    {
+      "path": "./tsconfig.shared.test.json"
+    }
+  ]
+}

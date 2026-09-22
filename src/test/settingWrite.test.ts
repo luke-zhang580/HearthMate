@@ -5,7 +5,7 @@ import {
   createSettingWriteBook,
   finishSettingWrite,
   settingWriteFingerprint,
-} from '../../shared/settingWrite.js';
+} from '../shared/settingWrite.js';
 
 test('设置写回：失败只回退最新请求，乱序旧失败不覆盖新值', () => {
   const book = createSettingWriteBook();

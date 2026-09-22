@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
 import { Event } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { SETTING_ROWS, type SettingRowMeta } from '../../shared/settingsMeta';
+import { SETTING_ROWS, type SettingRowMeta } from '../shared/settingsMeta';
 
 type Doc = DomContext['document'];
 

@@ -14,8 +14,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
-import { OVERLAY_IGNORE_CLOSEST_SEL } from '../../shared/overlay';
-import type { AppState, SecretVM } from '../../shared/types';
+import { OVERLAY_IGNORE_CLOSEST_SEL } from '../shared/overlay';
+import type { AppState, SecretVM } from '../shared/types';
 
 interface ContextModule {
   initSharedState(getter: () => AppState | null): void;
@@ -40,7 +40,7 @@ const SECRETS = {
 } as unknown as SecretVM;
 
 const ZH: Record<string, string> = JSON.parse(
-  fs.readFileSync(path.join(path.resolve(__dirname, '../../..'), 'locales/zh-CN.json'), 'utf8'),
+  fs.readFileSync(path.join(path.resolve(__dirname, '../..'), 'locales/zh-CN.json'), 'utf8'),
 ) as Record<string, string>;
 
 test('贴屏奥秘浮窗：候选行可点可排除、右键出大图，已确认行只读', async () => {

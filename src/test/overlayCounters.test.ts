@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { costBucketIndex, formatMmSs } from '../../shared/format.js';
-import { bgPoolRemaining, cthunPiecesCount } from '../hs/specialCounters';
-import { tribesForDisplay } from '../../shared/bgTribes.js';
+import { costBucketIndex, formatMmSs } from '../shared/format.js';
+import { tribesForDisplay } from '../shared/bgTribes.js';
 import {
   counterHostNeedsRefit,
   playedThisTurnVisible,
@@ -155,7 +154,7 @@ import {
   nextDeckIndex,
   parseOverlayHotkey,
   OVERLAY_HOTKEY_ACTIONS,
-} from '../../shared/overlay.js';
+} from '../shared/overlay.js';
 
 test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(playedThisTurnVisible(true, 2), true);
@@ -605,10 +604,7 @@ test('heroPower / menagerie auto 显隐', () => {
   assert.deepEqual(cthunBodyStats(4, 2), { atk: 10, hp: 8 });
   assert.equal(nextJadeSize(0), 1);
   assert.equal(nextJadeSize(4), 5);
-  assert.equal(cthunPiecesCount(1, 1, 1, 1), 4);
   assert.deepEqual(boardKeywordMarks({ taunt: true, silenced: true }), ['taunt', 'silence']);
-  assert.equal(bgPoolRemaining(4, 15), 11, 'T1 现行 15 份（B-25）');
-  assert.equal(bgPoolRemaining(4, undefined), undefined, '份数未知则剩余未知');
 });
 
 test('构筑英雄剩余生命 / 本回合计数后缀', () => {

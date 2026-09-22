@@ -30,8 +30,8 @@ import {
   skinToCssVars,
   utf8Bytes,
   validateSkin,
-} from '../../shared/skin.js';
-import type { SkinSettings } from '../../shared/skin.js';
+} from '../shared/skin.js';
+import type { SkinSettings } from '../shared/skin.js';
 
 const simple = (patch: Partial<SkinSettings> = {}): SkinSettings => ({
   skinPreset: 'slate',
@@ -436,7 +436,7 @@ test('局内 alpha 钳制：浅色 ≥.55、高对比 ≥.7、主播干净固定
   // CSS 侧自证：tokens.css 与 overlay.css 的 --hm-glass 必须留字面 .4（§3.9 / §5.2）
   const fs = require('node:fs') as typeof import('node:fs');
   const path = require('node:path') as typeof import('node:path');
-  const root = path.resolve(__dirname, '../../..');
+  const root = path.resolve(__dirname, '../..');
   for (const rel of ['src/renderer/styles/tokens.css', 'src/renderer/styles/overlay.css']) {
     const css = fs.readFileSync(path.join(root, rel), 'utf8');
     const line = css.split('\n').find((l) => l.includes('--hm-glass:'));
