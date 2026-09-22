@@ -306,6 +306,8 @@ struct PendingPlayZone {
     from: String,
     to: String,
     from_controller: Option<i64>,
+    /// 挂起期间块内嵌套了奥秘的 TRIGGER（如法术反制）：这次打出已被奥秘响应（CR-46）
+    secret_triggered_in_play: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -379,6 +381,8 @@ pub struct PowerLogParser {
     /// 的独立 `TAG_CHANGE` 把起始休眠当成普通打出。
     /// 栈而非单槽（L10）：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
     pending_play_zones: Vec<PendingPlayZone>,
+    /// 下一次 `emit_zone_change` 带上 `secret_triggered_in_play`（只由挂起打出区移动置位，发完即清）
+    emit_secret_triggered_in_play: bool,
     /// 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件）。
     pending_ctrl: Option<PendingCtrl>,
     /// 定义块内出现过的战斗标签；收尾时按最终身份 / 区域仅发一次（保序）。
@@ -1273,6 +1277,15 @@ impl PowerLogParser {
                     entity_id: actor.unwrap_or(0),
                     target_entity_id: None,
                 });
+                // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
+                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）
+                if block_type == "TRIGGER"
+                    && actor.is_some_and(|id| self.tag_str(id, "ZONE") == "SECRET")
+                {
+                    for pz in &mut self.pending_play_zones {
+                        pz.secret_triggered_in_play = true;
+                    }
+                }
                 if block_type == "ATTACK" {
                     if let Some(actor_id) = actor {
                         let target_ref = RE_BLOCK_TARGET
@@ -2008,6 +2021,7 @@ impl PowerLogParser {
                 from: from_zone,
                 to: value.to_owned(),
                 from_controller: if fc != 0 { Some(fc) } else { None },
+                secret_triggered_in_play: false,
             });
             return;
         }
@@ -2246,6 +2260,8 @@ impl PowerLogParser {
             } else {
                 None
             },
+            secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play)
+                .then_some(true),
         };
         self.emit(ev);
         self.emit_counts();
@@ -2275,6 +2291,7 @@ impl PowerLogParser {
         if !self.entities.contains_key(&pending.entity_id) {
             return;
         }
+        self.emit_secret_triggered_in_play = pending.secret_triggered_in_play;
         self.emit_zone_change(
             pending.entity_id,
             &pending.from,

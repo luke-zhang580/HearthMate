@@ -65,6 +65,7 @@ pub struct ZoneEv {
     pub card_type: Option<String>,
     pub identity_changed: Option<bool>,
     pub synthesized_snapshot: Option<bool>,
+    pub secret_triggered_in_play: Option<bool>,
 }
 
 impl ZoneEv {
@@ -89,6 +90,7 @@ impl ZoneEv {
             card_type,
             identity_changed,
             synthesized_snapshot,
+            secret_triggered_in_play,
         } = ev
         else {
             return None;
@@ -113,6 +115,7 @@ impl ZoneEv {
             card_type: card_type.clone(),
             identity_changed: *identity_changed,
             synthesized_snapshot: *synthesized_snapshot,
+            secret_triggered_in_play: *secret_triggered_in_play,
         })
     }
 }
@@ -1831,12 +1834,16 @@ impl Tracker {
                     played_entered_hand_this_turn,
                     ..SecretTriggerCtx::default()
                 };
-                self.fire_secret_trigger(SecretTrigger::CardPlayed, Some(&extra), None);
-                // 休眠入场不触发点名系奥秘
-                if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
-                    self.fire_secret_trigger(SecretTrigger::MinionPlayed, None, None);
-                } else if card_type.as_deref() == Some("SPELL") {
-                    self.fire_secret_trigger(SecretTrigger::SpellPlayed, None, None);
+                // PLAY 块内已有奥秘 TRIGGER（法术反制等）：这次打出被奥秘响应了，
+                // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）
+                if ev.secret_triggered_in_play != Some(true) {
+                    self.fire_secret_trigger(SecretTrigger::CardPlayed, Some(&extra), None);
+                    // 休眠入场不触发点名系奥秘
+                    if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
+                        self.fire_secret_trigger(SecretTrigger::MinionPlayed, None, None);
+                    } else if card_type.as_deref() == Some("SPELL") {
+                        self.fire_secret_trigger(SecretTrigger::SpellPlayed, None, None);
+                    }
                 }
                 let effective_type = card_type.clone().or_else(|| ev.card_type.clone());
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
@@ -3053,5 +3060,6 @@ fn zone_event_of(ev: &ZoneEv) -> PowerEvent {
         card_type: ev.card_type.clone(),
         identity_changed: ev.identity_changed,
         synthesized_snapshot: ev.synthesized_snapshot,
+        secret_triggered_in_play: ev.secret_triggered_in_play,
     }
 }

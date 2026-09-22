@@ -2487,6 +2487,7 @@ mod tests {
             card_type: Some("MINION".to_string()),
             identity_changed: None,
             synthesized_snapshot: None,
+            secret_triggered_in_play: None,
         }
     }
 

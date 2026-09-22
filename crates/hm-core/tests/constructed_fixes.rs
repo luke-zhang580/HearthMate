@@ -111,6 +111,7 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         card_type: None,
         identity_changed: None,
         synthesized_snapshot: None,
+        secret_triggered_in_play: None,
     }
 }
 
@@ -520,4 +521,112 @@ fn cr45_l2_drops_opp_hand_entries_missing_from_snapshot() {
     );
     assert!(t.cs.opp_hand.contains_key(&20));
     assert!(!t.cs.opp_hand.contains_key(&21), "快照里没有的不留");
+}
+
+/* ─────────────── CR-46 ─────────────── */
+
+/// 只有一条规则的桩：我方施放法术 → 排除 `S_CAT`（猫戏法一类）；其余同 `NoRules`。
+struct SpellRules(hm_core::tracker::rules_api::NoRules);
+
+mod spell_rules {
+    use super::SpellRules;
+    use hm_core::cards_db::CardData;
+    use hm_core::tracker::rules_api::{
+        CounterTable, PlayerCounterTagKind, PoolKind, RulesProvider, SecretTrigger,
+        SecretTriggerCtx, SecretTriggerInfo,
+    };
+    use hm_core::types::OracleKind;
+
+    impl RulesProvider for SpellRules {
+        fn oracle_base_id(&self, c: &str) -> String {
+            self.0.oracle_base_id(c)
+        }
+        fn oracle_of(&self, c: &str) -> Option<OracleKind> {
+            self.0.oracle_of(c)
+        }
+        fn held_oracle_cap(&self, c: &str) -> Option<usize> {
+            self.0.held_oracle_cap(c)
+        }
+        fn secrets_eliminated_by(&self, t: SecretTrigger, _c: &SecretTriggerCtx) -> Vec<String> {
+            if t == SecretTrigger::SpellPlayed {
+                vec!["S_CAT".into()]
+            } else {
+                Vec::new()
+            }
+        }
+        fn normalize_secret_id(&self, c: &str) -> String {
+            self.0.normalize_secret_id(c)
+        }
+        fn secret_ids_from_related_cards(&self, r: &[CardData]) -> Option<Vec<String>> {
+            self.0.secret_ids_from_related_cards(r)
+        }
+        fn secret_source_eliminations(&self, p: &[String], a: Option<&[String]>) -> Vec<String> {
+            self.0.secret_source_eliminations(p, a)
+        }
+        fn secret_trigger_info(&self, c: &str) -> SecretTriggerInfo {
+            self.0.secret_trigger_info(c)
+        }
+        fn player_counter_tag(&self, t: &str) -> Option<PlayerCounterTagKind> {
+            self.0.player_counter_tag(t)
+        }
+        fn counter_table_contains(&self, t: CounterTable, c: &str) -> bool {
+            self.0.counter_table_contains(t, c)
+        }
+        fn libram_reduction_on_play(&self, c: &str) -> Option<i64> {
+            self.0.libram_reduction_on_play(c)
+        }
+        fn libram_reduction_on_death(&self, c: &str) -> Option<i64> {
+            self.0.libram_reduction_on_death(c)
+        }
+        fn pool_kind_of(&self, c: &str, n: Option<&str>, t: Option<&str>) -> Option<PoolKind> {
+            self.0.pool_kind_of(c, n, t)
+        }
+    }
+}
+
+fn spell_played(entity_id: i64, secret_triggered_in_play: Option<bool>) -> PowerEvent {
+    let mut ev = played(entity_id, "FB", 1, "PLAY");
+    if let PowerEvent::Zone {
+        secret_triggered_in_play: flag,
+        ..
+    } = &mut ev
+    {
+        *flag = secret_triggered_in_play;
+    }
+    ev
+}
+
+fn secret_tracker() -> Tracker {
+    let mut t = started(vec![card("FB", 13, "SPELL")]);
+    t = t.with_rules(Box::new(SpellRules(hm_core::tracker::rules_api::NoRules)));
+    feed(&mut t, &[zone(50, "", 2, "HAND", "SECRET")]);
+    t
+}
+
+/// CR-46：法术被法术反制（PLAY 块内嵌套奥秘 TRIGGER）时，不按「已施放」排除其它奥秘。
+#[test]
+fn cr46_countered_spell_does_not_eliminate_other_secrets() {
+    let mut t = secret_tracker();
+    feed(
+        &mut t,
+        &[
+            zone(12, "FB", 1, "DECK", "HAND"),
+            spell_played(12, Some(true)),
+        ],
+    );
+    assert!(
+        !t.cs.active_secrets[&50].contains("S_CAT"),
+        "被反制的法术不算施放"
+    );
+}
+
+/// CR-46 对照：正常施放照常排除。
+#[test]
+fn cr46_resolved_spell_still_eliminates() {
+    let mut t = secret_tracker();
+    feed(
+        &mut t,
+        &[zone(12, "FB", 1, "DECK", "HAND"), spell_played(12, None)],
+    );
+    assert!(t.cs.active_secrets[&50].contains("S_CAT"));
 }
