@@ -35,7 +35,8 @@ reqwest = { workspace = true, optional = true }
 hm-memory = { path = "../hm-memory" }
 # tray-icon：托盘由本 crate 自己建（mainShell.createTray 对位）。
 # protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
-#   （自定义底图经 convertFileSrc 走 asset: 协议读 `$APPDATA/HearthMate/skins/**`）。
+#   （自定义底图经 convertFileSrc 走 asset: 协议读 `<userData>/skins/**`；放行根由 boot 时
+#   `asset_protocol_scope().allow_directory` 动态加，见 paths::skins_dir / EN-02）。
 tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true

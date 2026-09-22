@@ -31,8 +31,7 @@
     "security": {
       "csp": null,
       "assetProtocol": {
-        "enable": true,
-        "scope": ["$APPDATA/HearthMate/skins/**"]
+        "enable": true
       }
     }
   },

@@ -66,6 +66,19 @@ fn resolve_paths(app: &AppHandle) -> AppPaths {
     AppPaths::from_user_data(user_data, locales)
 }
 
+/// 把 `<userData>/skins` 放进 asset 协议 scope（EN-02）。先建目录，让 canonicalize 后的形态也能放行。
+fn allow_skin_asset_scope(app: &AppHandle, user_data: &std::path::Path) {
+    if let Err(e) = std::fs::create_dir_all(crate::paths::skins_dir(user_data)) {
+        tracing::warn!("[boot] 建皮肤目录失败：{e}");
+    }
+    let scope = app.asset_protocol_scope();
+    for dir in crate::paths::asset_scope_dirs(user_data) {
+        if let Err(e) = scope.allow_directory(&dir, true) {
+            tracing::warn!("[boot] asset 协议放行 {} 失败：{e}", dir.display());
+        }
+    }
+}
+
 /// 开发档回落：仓库根下的 `rel` 目录（`cargo run` / `cargo test` 没有打包后的 resource 目录）。
 ///
 /// **只在 debug 构建生效**（EN-01）：`CARGO_MANIFEST_DIR` 是编译机的绝对路径，release 里回落
@@ -128,6 +141,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         env!("CARGO_PKG_VERSION"),
         paths.user_data.display()
     );
+
+    // 1.2 asset 协议只放行 `<userData>/skins`（EN-02：静态 `$APPDATA` scope 落在 identifier 目录）
+    allow_skin_asset_scope(app, &paths.user_data);
 
     // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）
     apply_pending_restore(&paths.user_data);

@@ -169,7 +169,7 @@ impl StorePaths {
             decks: user_data.join("decks.json"),
             arena: user_data.join("arena.json"),
             quality: user_data.join("quality.json"),
-            skins: user_data.join("skins"),
+            skins: crate::paths::skins_dir(user_data),
             arena_repair_flag: user_data.join(ARENA_REPAIR_FLAG),
             user_data: user_data.to_path_buf(),
         }

@@ -202,7 +202,7 @@ pub async fn skin_pick_image(
     if size > SKIN_IMAGE_MAX_BYTES {
         return Ok(reply::err("tooBig"));
     }
-    let current_dir = ctx.paths().user_data.join("skins").join("current");
+    let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
     if std::fs::create_dir_all(&current_dir).is_err() {
         return Ok(reply::write());
     }
@@ -287,7 +287,10 @@ pub fn skin_remove_image(app: AppHandle, window: Window, ctx: State<'_, AppConte
     if ctx.with(|c| c.settings.set(&patch)).is_err() {
         return reply::write();
     }
-    cleanup_skins_except(&ctx.paths().user_data.join("skins").join("current"), None);
+    cleanup_skins_except(
+        &crate::paths::skins_dir(&ctx.paths().user_data).join("current"),
+        None,
+    );
     crate::app::broadcast(&app);
     reply::ok_flag(true)
 }
