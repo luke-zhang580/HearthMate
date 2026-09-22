@@ -5,6 +5,7 @@ import {
   applyBaconSubsetTag,
   BG_TAG_RACE_INT,
   BG_TRIBE_RACES,
+  BG_TRIBES_WITHOUT_RACE_INT,
   isBgTribeRaceInt,
   MAX_VALID_TRIBES,
   parseMemRaceInts,
@@ -73,12 +74,25 @@ test('B-17：TAG_RACE_INT 与 @firestone-hs/reference-data Race 逐值一致；p
     assert.equal(Race[Number(n)], race, `Race[${n}] 应为 ${race}`);
   }
   assert.equal(MAX_VALID_TRIBES, BG_TRIBE_RACES.length, '上限 = 会进酒馆的部落数');
-  assert.equal(Object.keys(BG_TAG_RACE_INT).length, BG_TRIBE_RACES.length, '映射表覆盖全部部落');
+  const withInt = BG_TRIBE_RACES.length - BG_TRIBES_WITHOUT_RACE_INT.length;
+  assert.equal(Object.keys(BG_TAG_RACE_INT).length, withInt, '映射表覆盖全部已知整型的部落');
   const all = Object.keys(BG_TAG_RACE_INT).map(Number);
-  assert.equal(
-    parseMemRaceInts(all).length,
-    BG_TRIBE_RACES.length,
-    '10 个部落全部保留（以前写死 8 会截断）',
-  );
-  assert.equal(parseMemRaceInts([...all, ...all]).length, BG_TRIBE_RACES.length, '重复不撑大');
+  assert.equal(parseMemRaceInts(all).length, withInt, '有整型的部落全部保留（以前写死 8 会截断）');
+  assert.equal(parseMemRaceInts([...all, ...all]).length, withInt, '重复不撑大');
+});
+
+test('CR-16：ABERRATION（畸变）按名字层进白名单；整型待真机', () => {
+  assert.equal(raceFromBaconSubsetTag('BACON_SUBSET_ABERRATION'), 'ABERRATION');
+  assert.ok(BG_TRIBE_RACES.includes('ABERRATION'));
+  assert.deepEqual(tribesForDisplay(['ABERRATION', 'MECH'], []), {
+    races: ['ABERRATION', 'MECH'],
+    approx: false,
+  });
+  for (const race of BG_TRIBES_WITHOUT_RACE_INT) {
+    assert.equal(
+      race in Race,
+      false,
+      `${race} 在 reference-data 里有了整型，该补进 BG_TAG_RACE_INT`,
+    );
+  }
 });

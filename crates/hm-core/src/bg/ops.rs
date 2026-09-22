@@ -26,7 +26,7 @@ use crate::bg::session::{
     BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
     BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
-use crate::bg::tribes::apply_bacon_subset_tag;
+use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
@@ -900,7 +900,10 @@ impl BgOps {
         let Some(card) = card else { return };
         for race in &card.races {
             if !race.is_empty() && race != "ALL" {
-                self.session.bg_seen_races.insert(race.clone());
+                // 与 BACON_SUBSET_* 同一口径（MECHANICAL → MECH，CR-16）
+                self.session
+                    .bg_seen_races
+                    .insert(normalize_bg_race(race).to_string());
             }
         }
     }
@@ -2823,5 +2826,26 @@ mod tests {
             Some(&1),
             "克隆从未计入，战后离场也不该扣回"
         );
+    }
+
+    /// CR-16：`BACON_SUBSET_MECHANICAL` 归一成 `MECH`，卡库随从种族是 `MECHANICAL`——
+    /// 本局有机械时机械随从不能整档消失；「已见种族」也按同一口径记。
+    #[test]
+    fn mech_subset_keeps_mechanical_minions_in_pool() {
+        let db = FakeDb::default()
+            .with_races("BG_K", 1, &["MECHANICAL"])
+            .with_races("BG_M", 1, &["MURLOC"]);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &tag(1, 1, "", "BACON_SUBSET_MECHANICAL", 1));
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        let ids: Vec<&str> = vm.tiers[0]
+            .minions
+            .iter()
+            .map(|m| m.card_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["BG_K"], "机械在本局，机械随从必须留着");
+        h.feed(&db, &zone(50, "BG_K", 1, "HAND", "PLAY"));
+        let bg = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert_eq!(bg.seen_races, Some(vec!["MECH".to_string()]));
     }
 }

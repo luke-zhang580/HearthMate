@@ -174,30 +174,6 @@ pub fn constructed_hero_vital_field(tag: &str) -> Option<HeroVitalField> {
     }
 }
 
-/// `BACON_SUBSET_*` → 战棋部落（TS `src/shared/bgTribes.ts` 的 `raceFromBaconSubsetTag`）。
-///
-/// W1-bg 会在 `hm-core::bg` 提供同一张表；这里只为保住 `onEntityTag` 的早退分支
-/// 与种族集合维护，波次 2 合并。
-fn race_from_bacon_subset_tag(tag: &str) -> Option<&'static str> {
-    let rest = tag.trim().strip_prefix("BACON_SUBSET_")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(match rest.to_ascii_uppercase().as_str() {
-        "BEAST" | "PET" => "BEAST",
-        "DEMON" => "DEMON",
-        "DRAGON" => "DRAGON",
-        "ELEMENTAL" => "ELEMENTAL",
-        "MECH" | "MECHANICAL" => "MECH",
-        "MURLOC" => "MURLOC",
-        "NAGA" => "NAGA",
-        "PIRATE" => "PIRATE",
-        "QUILBOAR" => "QUILBOAR",
-        "UNDEAD" => "UNDEAD",
-        _ => return None,
-    })
-}
-
 impl Tracker {
     /* ═══════════ 卡库小工具（避免在借用冲突处克隆整张卡） ═══════════ */
 
@@ -664,7 +640,8 @@ impl Tracker {
             return;
         };
         if ev.tag.starts_with("BACON_SUBSET_") {
-            if let Some(race) = race_from_bacon_subset_tag(&ev.tag) {
+            // 与 bg::tribes 同一张表（含 MECHANICAL → MECH、ABERRATION，CR-16）
+            if let Some(race) = crate::bg::tribes::race_from_bacon_subset_tag(&ev.tag) {
                 if ev.value > 0 {
                     self.bg.bg_available_races.insert(race.to_string());
                 } else {
