@@ -431,3 +431,21 @@ test('UI-08：primary 实底三档与 err 文字在两种基底上都达 AA 4.5:
   // 反证：accent 本身压白字确实不达标（这才需要单独一档 fill）
   assert.ok(wcag(white, tokenHex(dark, '--hm-accent', 'A 段')) < 4.5);
 });
+
+test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（浅色主题下不再整片消失）', () => {
+  const css = read(TOKENS);
+  const dark = ruleBody(css, ':root {', 'A 段');
+  const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
+  const alphaOf = (body: string, name: string, label: string): { rgb: string; a: number } => {
+    const m = new RegExp(`${name}:\\s*rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\)`).exec(body);
+    assert.ok(m, `${label} 缺 ${name}（或不是 rgba 字面）`);
+    return { rgb: `${m[1]} ${m[2]} ${m[3]}`, a: Number(m[4]) };
+  };
+  for (const name of ['--hm-scroll-thumb', '--hm-skel', '--hm-grid', '--hm-track']) {
+    const d = alphaOf(dark, name, 'A 段');
+    const l = alphaOf(light, name, 'B 段');
+    assert.equal(d.rgb, '255 255 255', `${name} 深色应是白 alpha`);
+    assert.equal(l.rgb, '0 0 0', `${name} 浅色应是黑 alpha`);
+    assert.ok(d.a > 0 && d.a < 0.5 && l.a > 0 && l.a < 0.5, `${name} alpha 越界`);
+  }
+});

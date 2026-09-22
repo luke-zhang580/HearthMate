@@ -111,7 +111,7 @@
 
 下面 §2.1.1–2.1.4 各表的「旧名映射」列自此只作历史出处，列出的名字不再等于「现在声明着」——以本节名单为准。
 
-**面积色两条铁律**：① 凡「必须随 `--panel-alpha` 变透明」或「必须带皮肤基底色相」的面（面板底、行底、chip、弹层、舞台、solo 底、遮罩以外）一律写 `rgba(var(--hm-surface-rgb) / α)` 或 `rgba(var(--hm-row-rgb) / …)`；② 薄叠加层（hover / active / 卡片浮起 / 骨架）用白或黑 alpha（`rgba(255,255,255,.045)` 等），它们不承载基底色相——这解决了 A 内部「`--hm-surface-1` 与 surface-rgb 原则矛盾」（落地评审弱项）。
+**面积色两条铁律**：① 凡「必须随 `--panel-alpha` 变透明」或「必须带皮肤基底色相」的面（面板底、行底、chip、弹层、舞台、solo 底、遮罩以外）一律写 `rgba(var(--hm-surface-rgb) / α)` 或 `rgba(var(--hm-row-rgb) / …)`；② 薄叠加层（hover / active / 卡片浮起 / 骨架 / 滚动条 / 网格 / 空轨道）用白或黑 alpha（`rgba(255,255,255,.045)` 等），它们不承载基底色相；**但必须经令牌写**（深色白 alpha、浅色黑 alpha 各一份），组件里直接写白 alpha 在浅色主题下会整片消失（2026-09-22 UI-09 补 `--hm-scroll-thumb / --hm-skel / --hm-grid / --hm-track`）——这解决了 A 内部「`--hm-surface-1` 与 surface-rgb 原则矛盾」（落地评审弱项）。
 
 #### 2.1.1 基底与表面
 
@@ -146,6 +146,10 @@
 |---|---|---|---|---|
 | `--hm-line` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.09)` | 默认 1px 线 | `--border`、`--hm-hairline`（原 .1）、`--hm-divider` |
 | `--hm-line-strong` | `rgba(255,255,255,.14)` | `rgba(0,0,0,.16)` | 分组线、表头线、弹层边 | 新 |
+| `--hm-scroll-thumb` | `rgba(255,255,255,.22)` | `rgba(0,0,0,.22)` | 滚动条滑块（主窗静止态 `color-mix` 64%、悬浮层 hover 混 15% `--hm-text`） | 新（2026-09-22 UI-09：原写死白 alpha，浅色下消失） |
+| `--hm-skel` | `rgba(255,255,255,.06)` | `rgba(0,0,0,.07)` | 骨架屏占位、「计算中」灰条 | 新（UI-09） |
+| `--hm-grid` | `rgba(255,255,255,.06)` | `rgba(0,0,0,.07)` | 图表网格线 | 新（UI-09） |
+| `--hm-track` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.08)` | 进度 / 胜率条 / 柱图 / 生命曲线的空轨道 | 新（UI-09） |
 | `--hm-line-focus` | `var(--hm-accent)` | 同 | focus-visible outline | 新 |
 | `--hm-text` | `#f2f2f4`（16.3:1 于 base） | `#1c1c1e`（15.2:1） | 一级文字 | `--text`、`--hm-label` |
 | `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.64)`（实效 `#5f5f66`，5.7:1） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
@@ -462,7 +466,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - 布局 ≥1100：两列 7/5，左 `#deck-info + #deck-cards`；右 sticky：导入我方卡组码卡、对手卡组码卡、本套对阵 `#deck-matchup`。<1100 单列：deck-info → 列表 → 对阵 → 导入 → 对手导入。
 - `#deck-meta`：`b` 卡组名 17/600 单行省略（`data-tip` 全名）——示例「冰法 · 标准」；`span.deck-meta-rest` 第一档 12 `--hm-text-2`，第三档 `appDeck.ts:84-128` 输出 `.chip` 序列：来源「自动识别」、`.klass-tile` 24 + 「法师」、「标准」、「30 张」、「剩余 19」、「手牌 5」、「尘 n」、DK `.rune-chip`×3、本机战绩 W-L 胶囊；`p.hint` 概率不可靠 → `.note.unknown`。
 - `#deck-cards`：`.deck-row` 用 `.hm-cardrow` 34px 规范（gem 28×34 数字 13/700、name 13/500、marks、cnt 20 高「×2」、pct 40px 11/700 tabular）；备牌 / 获得洗入 `.deck-sep` → `.sep` 20px 11/600 `--hm-text-2` + 上 1px 线；`.unknown` 宝石「?」；`depleted` opacity .5 + 删除线（法力浮龙）；示例第一行「镜像 1 ×1 · marks `i-sparkle`」。空态 `.empty-state`：`i-deck` 32 + 「尚未检测到卡组」+ 说明 + 主动作「粘贴卡组码」（滚到导入卡并聚焦 textarea）。
-- `#deck-matchup`：`.bar-row` 72px | 1fr | auto 保留；`.bar-label` 前 `.klass-tile` 16（`renderBarStats` 写 `data-klass`，TS 小改）；轨 6px radius 4 底 `rgba(255,255,255,.08)`；fill `--hm-wr-*`；text 11 tabular；标题「本套对阵」h2 + 右「样本 n 场」。示例：vs 猎人 48% ●（41）、vs 战士 62% ▲（37）、vs 法师 55% ●（33）。
+- `#deck-matchup`：`.bar-row` 72px | 1fr | auto 保留；`.bar-label` 前 `.klass-tile` 16（`renderBarStats` 写 `data-klass`，TS 小改）；轨 6px radius 4 底 `--hm-track`；fill `--hm-wr-*`；text 11 tabular；标题「本套对阵」h2 + 右「样本 n 场」。示例：vs 猎人 48% ●（41）、vs 战士 62% ▲（37）、vs 法师 55% ●（33）。
 - 导入卡：h2「导入卡组码」+ `textarea#deck-import`（min-height 72、12px、placeholder 保留）+ `#btn-import`（primary `i-download`）/ `#btn-clear-manual`（secondary `i-trash`，无卡组 disabled）+ `#import-msg`（`.form-msg`）。对手卡同构（`#opp-deck-import / #btn-import-opp / #btn-clear-opp / #opp-import-msg`），`#btn-clear-opp` 无对手卡组时 disabled。导入成功：`#import-msg` ok + toast「已导入为当前卡组」。
 
 ### 5.4 卡组库与组卡器（`#tab-decklib`）
@@ -807,8 +811,8 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 卡片 `.card` | 底 surface-1、1px line、radius 12、padding 16 18、**无阴影**；h2 15/600 + `.card-tools`；卡内不嵌套卡片，二级只用 hairline + h3（D） | `.is-sticky` 右列 | `--hm-surface-1 / --hm-line` |
 | 指标卡 `.metric` | min-width 160、padding 14 16、底 surface-1、1px line、radius 12；label 11/400 text-3 上、value 32/700 `--hm-font-num` tabular、副行 12 text-2 + 形状；`.mini` 20/600 | 空值「—」text-3 / 骨架 / 只在有语义时上色 | `--hm-wr-* / --hm-ok / --hm-err` |
 | 表格 `.table` | 100% collapse 13；th 11/500 text-2 padding 8 10 上下 1px line-strong sticky top；td padding 8 10 下 1px line；行 36 | hover surface-hover / `tr[role=button]` focus-visible inset 2px accent / 展开行底 surface-1 radius 8 / 空态 td `.note` / 横向溢出容器 `overflow-x:auto` | |
-| 条形统计 `.bar-stats` | 行 24 grid 72px 1fr 64px；label 12 text-2 + `.klass-tile` 16；track 6 radius 4 底 `rgba(255,255,255,.08)`；fill wr 三色；text 11 tabular 右 + 形状 | 空 `.note` | `--hm-wr-*` |
-| 图表 | 柱 radius 2 gap 6、底轴 1px line-strong、网格 `rgba(255,255,255,.06)`、标签 10–11 text-3、图例 8px 方块 + 11 文字、hover `data-tip`；颜色只用 accent（数量）、ok / tie / err（构成）；折线 stroke 2 accent + area 12%；无 3D / 渐变 / 阴影 / 纹理 | 空态 `.note` / 骨架 | |
+| 条形统计 `.bar-stats` | 行 24 grid 72px 1fr 64px；label 12 text-2 + `.klass-tile` 16；track 6 radius 4 底 `--hm-track`；fill wr 三色；text 11 tabular 右 + 形状 | 空 `.note` | `--hm-wr-*` |
+| 图表 | 柱 radius 2 gap 6、底轴 1px line-strong、网格 `--hm-grid`、标签 11 text-3、图例 8px 方块 + 11 文字、hover `data-tip`；颜色只用 accent（数量）、ok / tie / err（构成）；折线 stroke 2 accent + area 12%；无 3D / 渐变 / 阴影 / 纹理 | 空态 `.note` / 骨架 | |
 | 徽章 `.badge` | 18 高 radius 4 padding 0 6 11/600；状态 `-soft` 底 + `-text` 字；≤4 字 | ok / warn / err / info / sample / unknown（「实验」「示例」「重抽中」「进行中」「推荐」「样本少」） | 六态 token |
 | 胶囊 `.pill` | radius 999；W-L / 连胜 / ×N / foot-pill / hud-pill | | |
 | chip `.chip` | 20 高 radius 4 底 `--hm-base-elevated` 1px line 11/500 text-2；`.sub-chip`（悬浮层）.81em | active accent-soft / disabled | |
@@ -823,7 +827,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 横幅 `.banner` | 高 44、padding 0 16、左 20 图标、文字 13、右按钮组、`-soft` 底 + 下 1px `-line` | fatal err 常驻 / clipboard info（成功变 ok 1.6s）/ update info 可永久关 | |
 | 备注 `.note` / `.hint` | 12 text-2（`.note` 带 16 图标：info / warn / err / sample / unknown）上边距 8；`.hint` 纯文字 text-3；不再用 `.hint.ok` 绿字表达成功 | | |
 | 空态 `.empty-state` | 居中 padding 36 16；图标 32 text-3；标题 14/600；说明 12 text-2（说明体）；≤2 动作按钮；inline 版单行 `i-info-f` + 12 | `.err` 变体 `i-err-f` + 重试 | |
-| 加载态 | `.skel`（`rgba(255,255,255,.06)` radius 4，不动画）、`.skel-row`（34px 行含 gem 方块 + 名条）、按钮 loading、表格 `.is-loading` 5 行、悬浮层灰条 + `i-loading` | | |
+| 加载态 | `.skel`（`--hm-skel` radius 4，不动画）、`.skel-row`（34px 行含 gem 方块 + 名条）、按钮 loading、表格 `.is-loading` 5 行、悬浮层灰条 + `i-loading` | | |
 | 分区标题 `.sep`（悬浮层 A/B/C）/ `.section-title`（主窗 13/600 text-2 上 24 下 8） | 折叠 chevron 12px `i-chevron-right → -down` 旋转 90° 120ms | | |
 | 菜单 / 弹出 `.menu / .tools-pop` | radius 8 底 pop-bg 1px line-strong shadow-2 padding 4；项 28 高 radius 4 13 text | hover surface-hover / danger 项 err-text；悬浮层 `.tools-pop` 在 `.panel` 内 | |
 | 就绪旅程 `#onboard-card` | §5.2；行 40；序号圆 20 | 未完成 / 完成 / 出错 / 折叠行 32 | |

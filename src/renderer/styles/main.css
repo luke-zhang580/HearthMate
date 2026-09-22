@@ -585,7 +585,7 @@ textarea {
   flex-direction: column;
   border-radius: 2px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-track);
 }
 
 .trend-fill {
@@ -1228,21 +1228,21 @@ tr.match-detail-row td {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 滚动条（薄叠加层，允许白 alpha） ---------- */
+/* ---------- 滚动条（薄叠加层，走 --hm-scroll-thumb：浅色主题下是黑 alpha，UI-09） ---------- */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--hm-scroll-thumb) 64%, transparent);
   border-radius: var(--hm-radius-xs);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--hm-scroll-thumb);
   background-clip: padding-box;
 }
 
