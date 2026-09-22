@@ -1201,16 +1201,6 @@ impl Tracker {
         }
     }
 
-    /// 当前对局模式（TS `gameTypeNow`）。
-    #[must_use]
-    pub fn game_type_now(&self) -> Option<String> {
-        self.cs
-            .meta
-            .game_type
-            .clone()
-            .or_else(|| self.cs.game.game_type.clone())
-    }
-
     /// 本地玩家名（TS `get localPlayerName`）。
     #[must_use]
     pub fn local_player_name(&self) -> Option<&str> {
