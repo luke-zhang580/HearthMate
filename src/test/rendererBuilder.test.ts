@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MouseEvent } from 'happy-dom';
+import { Event, MouseEvent } from 'happy-dom';
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 
@@ -194,5 +194,129 @@ test('载入卡组码：空输入与解码失败都给错误提示，且不动�
     await settle();
     assert.match(msgOf(doc).textContent ?? '', /builder\.loadFail/);
     assert.equal(draftNames(doc).length, 2);
+  });
+});
+
+/* ───────────────────────── 搜索提示与加载态（UI-11） ───────────────────────── */
+
+type SearchHit = { dbfId: number; cardId: string; name: string; cost: number };
+
+test('组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一次的「无结果 / 已截断」；乱序旧回包作废', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      game: { myClass: '' },
+      hs: {},
+      settings: {},
+    }));
+    const builder = await importRenderer<BuilderModule & { BUILDER_SEARCH_LIMIT: number }>(
+      'appBuilder.js',
+      { fresh: true },
+    );
+    const pending: ((hits: SearchHit[]) => void)[] = [];
+    builder.initAppBuilder({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        searchCards: () => new Promise<SearchHit[]>((r) => pending.push(r)),
+        decodeDeck: () => Promise.resolve({ ok: false }),
+      },
+      scheduleRender: () => {},
+    });
+    builder.bindBuilderEvents();
+    const results = doc.getElementById('builder-results') as HTMLElement;
+    const search = doc.getElementById('builder-search') as unknown as HTMLInputElement;
+    const fire = (q: string): void => {
+      search.value = q;
+      // change 路径不走 200 ms 防抖
+      doc.getElementById('builder-type')!.dispatchEvent(new Event('change'));
+    };
+
+    /* ① 第一次搜索：在途骨架；回包为空 → 「无结果」 */
+    fire('火球');
+    assert.equal(results.getAttribute('aria-busy'), 'true');
+    assert.equal(results.querySelectorAll('.skel-row').length, 3, '在途应有骨架行');
+    pending.shift()!([]);
+    await settle();
+    assert.equal(results.hasAttribute('aria-busy'), false);
+    assert.equal(msgOf(doc).textContent, 'builder.searchEmpty');
+
+    /* ② 第二次搜索回包有结果：过时的「无结果」必须清掉 */
+    fire('寒冰');
+    pending.shift()!([{ dbfId: 1, cardId: 'CS2_024', name: '寒冰箭', cost: 2 }]);
+    await settle();
+    assert.equal(msgOf(doc).textContent, '', '上一轮的「无结果」残留了');
+    assert.equal(results.querySelectorAll('.card-row').length, 1);
+
+    /* ③ 回包正好到上限 → 截断提示；再搜一次不到上限 → 截断提示清掉 */
+    fire('随从');
+    const many = Array.from({ length: builder.BUILDER_SEARCH_LIMIT }, (_, i) => ({
+      dbfId: i + 1,
+      cardId: `C${i}`,
+      name: `卡${i}`,
+      cost: 1,
+    }));
+    pending.shift()!(many);
+    await settle();
+    assert.equal(msgOf(doc).textContent, 'builder.searchTruncated');
+    fire('随从甲');
+    pending.shift()!([{ dbfId: 9, cardId: 'X', name: '甲', cost: 1 }]);
+    await settle();
+    assert.equal(msgOf(doc).textContent, '', '过时的「已截断」残留了');
+
+    /* ④ 乱序：先发的 A 后回包，不得覆盖 B 的结果与提示 */
+    fire('甲甲');
+    fire('乙乙');
+    const [ra, rb] = [pending.shift()!, pending.shift()!];
+    rb([{ dbfId: 2, cardId: 'B', name: '乙', cost: 1 }]);
+    await settle();
+    ra([]);
+    await settle();
+    assert.equal(results.querySelectorAll('.card-row').length, 1);
+    assert.equal(msgOf(doc).textContent, '', '乱序旧回包写进了「无结果」');
+
+    /* ⑤ 新搜索一开跑就撤掉上一轮的搜索提示：骨架旁边不该还挂着「无结果」 */
+    fire('随从');
+    pending.shift()!([]);
+    await settle();
+    assert.equal(msgOf(doc).textContent, 'builder.searchEmpty');
+    fire('随从乙');
+    assert.equal(results.getAttribute('aria-busy'), 'true');
+    assert.equal(msgOf(doc).textContent, '', '在途期间还挂着上一轮的「无结果」');
+    pending.shift()!([]);
+    await settle();
+  });
+});
+
+test('组卡器搜索：草稿类提示（如载入结果）不归搜索管，有结果的搜索回包不清它', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      game: { myClass: '' },
+      hs: {},
+      settings: {},
+    }));
+    const builder = await importRenderer<BuilderModule>('appBuilder.js', { fresh: true });
+    builder.initAppBuilder({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        searchCards: () => Promise.resolve([{ dbfId: 1, cardId: 'A', name: '甲', cost: 1 }]),
+        decodeDeck: () => Promise.resolve({ ok: true, format: 2, heroClass: 'MAGE', cards: CARDS }),
+      },
+      scheduleRender: () => {},
+    });
+    builder.bindBuilderEvents();
+    clickLoad(doc, 'AAECAQ==');
+    await settle();
+    const before = msgOf(doc).textContent;
+    assert.ok(before, '用例前提：载入后有一条非搜索提示');
+    (doc.getElementById('builder-search') as unknown as HTMLInputElement).value = '寒冰';
+    doc.getElementById('builder-type')!.dispatchEvent(new Event('change'));
+    await settle();
+    assert.equal(doc.querySelectorAll('#builder-results .card-row').length, 1);
+    assert.equal(msgOf(doc).textContent, before, '搜索把不归它管的提示清掉了');
   });
 });

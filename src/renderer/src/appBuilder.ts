@@ -55,8 +55,19 @@ function builderTotal(): number {
  * `#builder-msg` 三态（§4.1：成功与失败永远不能长得一样）。
  * tone 缺省按内容归 neutral —— 清空文案时连同状态类一起清掉。
  */
-function setBuilderMsg(text: string, tone: 'ok' | 'err' | 'warn' | '' = ''): void {
+/**
+ * 当前提示条是不是搜索自己写的（「无结果 / 已截断 / 搜索失败」）。只有这类会在下一次
+ * 搜索回包时被清掉；加牌超限、职业冲突这类草稿提示不归搜索管（UI-11）。
+ */
+let builderMsgFromSearch = false;
+
+function setBuilderMsg(
+  text: string,
+  tone: 'ok' | 'err' | 'warn' | '' = '',
+  fromSearch = false,
+): void {
   const msg = document.getElementById('builder-msg');
+  builderMsgFromSearch = fromSearch && !!text;
   if (!msg) return;
   msg.className = tone ? `form-msg ${tone}` : 'form-msg';
   msg.replaceChildren();
@@ -229,6 +240,34 @@ function applyBuilderStatus(): void {
 
 let builderSearchSeq = 0;
 
+/**
+ * 搜索结果条数上限 = 主进程 `search_collectible(text, 80, …)` 的 limit
+ * （crates/hm-app/src/ipc/cards.rs）。回包正好这么多条就当作「已截断」提示。
+ * TODO(WP-3A)：search-cards IPC 直接回 `truncated` 字段，渲染层不再按条数猜；
+ * 在那之前两边的数字必须一起改。
+ */
+export const BUILDER_SEARCH_LIMIT = 80;
+
+/** 上一次搜索留下的提示：新搜索开跑与回包时都清，不让过时的「无结果」挂着 */
+function clearSearchMsg(): void {
+  if (builderMsgFromSearch) setBuilderMsg('');
+}
+
+/** 请求在途：结果区铺 3 条骨架行 + aria-busy，别让旧结果冒充新查询的结果 */
+function showSearchLoading(results: HTMLElement): void {
+  const rows: HTMLElement[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const row = document.createElement('div');
+    row.className = 'skel-row';
+    row.setAttribute('aria-hidden', 'true');
+    rows.push(row);
+  }
+  results.replaceChildren(...rows);
+  results.setAttribute('aria-busy', 'true');
+  // 上一轮的「无结果 / 已截断 / 失败」说的是旧查询，骨架旁边不该还挂着
+  clearSearchMsg();
+}
+
 async function runBuilderSearch(): Promise<void> {
   const results = document.getElementById('builder-results');
   if (!results) return;
@@ -243,22 +282,32 @@ async function runBuilderSearch(): Promise<void> {
   const seq = ++builderSearchSeq;
   if (query.length < 2 && !cardClass) {
     results.innerHTML = '';
+    results.removeAttribute('aria-busy');
+    clearSearchMsg();
     return;
   }
+  showSearchLoading(results);
   let hits: Awaited<ReturnType<MainApi['searchCards']>>;
   try {
     hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });
   } catch {
-    if (seq === builderSearchSeq) setBuilderMsg(t('builder.searchFailed'), 'err');
+    if (seq !== builderSearchSeq) return;
+    results.replaceChildren();
+    results.removeAttribute('aria-busy');
+    setBuilderMsg(t('builder.searchFailed'), 'err', true);
     return;
   }
   if (seq !== builderSearchSeq) return;
+  // 通过序号校验才动提示：乱序旧回包不得清掉新查询的提示
+  results.removeAttribute('aria-busy');
+  clearSearchMsg();
   results.innerHTML = '';
   if (!hits.length) {
-    setBuilderMsg(query.length >= 2 || cardClass ? t('builder.searchEmpty') : '');
+    setBuilderMsg(t('builder.searchEmpty'), '', true);
     return;
   }
-  if (hits.length >= 80) setBuilderMsg(t('builder.searchTruncated'), 'warn');
+  if (hits.length >= BUILDER_SEARCH_LIMIT)
+    setBuilderMsg(t('builder.searchTruncated'), 'warn', true);
   for (const c of hits) {
     if (!c.dbfId) continue;
     const dbfId = c.dbfId;
