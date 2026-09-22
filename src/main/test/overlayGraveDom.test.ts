@@ -43,7 +43,31 @@ const MINE: GraveCardVM[] = [
   { cardId: 'B', name: '晦鳞巢母', cost: 5, count: 1, kind: 'died' },
   { cardId: 'C', name: '奥术飞弹', cost: 1, count: 1, kind: 'discarded' },
 ];
-const OPP: GraveCardVM[] = [{ cardId: 'D', name: '铸龙师', cost: 4, count: 1, kind: 'died' }];
+const OPP: GraveCardVM[] = [
+  { cardId: 'D', name: '铸龙师', cost: 4, count: 1, kind: 'died' },
+  { cardId: 'E', name: 'depths 鱼人', cost: 2, count: 2, kind: 'died' },
+];
+/** 对手墓地机制池（契约 2 `grave.oppPools`）：铸龙师带亡语、E 是鱼人 */
+const OPP_POOLS: GravePoolsVM = {
+  resurrect: {
+    count: 3,
+    names: ['铸龙师', 'depths 鱼人'],
+    cards: [
+      { cardId: 'D', name: '铸龙师', cost: 4, count: 1 },
+      { cardId: 'E', name: 'depths 鱼人', cost: 2, count: 2 },
+    ],
+  },
+  deathrattle: {
+    count: 1,
+    names: ['铸龙师'],
+    cards: [{ cardId: 'D', name: '铸龙师', cost: 4, count: 1 }],
+  },
+  murloc: {
+    count: 2,
+    names: ['depths 鱼人'],
+    cards: [{ cardId: 'E', name: 'depths 鱼人', cost: 2, count: 2 }],
+  },
+};
 /** resurrect 池 = 全部阵亡随从（A×2 + B×1），正是旧实现重复铺列表的来源 */
 const POOLS: GravePoolsVM = {
   resurrect: {
@@ -66,13 +90,14 @@ const POOLS: GravePoolsVM = {
   },
 };
 
-function makeState(): AppState {
+/** `oppPools` 缺省 = 对手三池皆 0（契约 2）；给了就与我方走同一套渲染 */
+function makeState(oppPools?: GravePoolsVM): AppState {
   return {
     lang: 'zh-CN',
     i18n: ZH,
     settings: { uiMode: 'normal', showGrave: true },
     game: { inGame: true, gameType: 'GT_RANKED' },
-    grave: { mine: MINE, opp: OPP, pools: POOLS },
+    grave: { mine: MINE, opp: OPP, pools: POOLS, ...(oppPools ? { oppPools } : {}) },
   } as unknown as AppState;
 }
 
@@ -96,7 +121,7 @@ test('墓地展开态：阵亡随从只列一次，池归属改走徽章 + 行�
     const { initOverlayHud, graveSection, setGraveCollapsed } =
       await importRenderer<HudModule>('overlayHud.js');
 
-    const state = makeState();
+    let state = makeState();
     initSharedState(() => state);
     initOverlayHud({
       soloPanel: null,
@@ -193,15 +218,59 @@ test('墓地展开态：阵亡随从只列一次，池归属改走徽章 + 行�
     );
     setGraveCollapsed('mine', false);
 
-    /* ⑦ 对手侧：VM 不统计对手机制池，既无徽章也无行内标记 */
+    /* ⑦ 对手侧无 oppPools（三池皆 0）：既无徽章，也不得挂我方池的标记 */
     const opp = mount('opp');
     const oppRows = [...(opp.querySelectorAll('.row[data-card-id]') as unknown as HTMLElement[])];
-    assert.equal(oppRows.length, 1);
+    assert.equal(oppRows.length, 2);
     assert.deepEqual(rowInfo(oppRows[0]!)[3], [], '对手行不该挂我方池的标记');
     assert.equal(
       [...(opp.querySelectorAll('.grave-pool-badge') as unknown as HTMLElement[])].length,
       0,
-      '对手侧不该出机制池徽章',
+      '没有 oppPools 时不该出机制池徽章',
+    );
+
+    /* ⑧ WP-4b #8：给了 grave.oppPools（契约 2）之后，对手侧与我方走同一套徽章 + 行内标记。
+       「对面墓地里还有几只能被复活的随从」与我方一样是要当场算的牌，没有理由只给一侧。 */
+    state = makeState(OPP_POOLS);
+    const oppWithPools = mount('opp');
+    const oppBadges = [
+      ...(oppWithPools.querySelectorAll('.grave-pool-badge') as unknown as HTMLElement[]),
+    ].map((b) => b.textContent ?? '');
+    assert.deepEqual(
+      oppBadges,
+      [
+        ZH['grave.pool.resurrect']!.replace('{n}', '3'),
+        ZH['grave.pool.deathrattle']!.replace('{n}', '1'),
+        ZH['grave.pool.murloc']!.replace('{n}', '2'),
+      ],
+      '对手徽章 = grave.pool.* + oppPools 各池数量',
+    );
+    const oppInfo = [
+      ...(oppWithPools.querySelectorAll('.row[data-card-id]') as unknown as HTMLElement[]),
+    ].map(rowInfo);
+    assert.equal(oppInfo.length, 2, '阵亡随从仍然只列一次（对手侧同样不铺池子子列表）');
+    assert.deepEqual(oppInfo[0]![3], ['#i-skull'], 'D 属于对手 deathrattle 池');
+    assert.deepEqual(oppInfo[1]![3], ['#i-tribe'], 'E 属于对手 murloc 池');
+    assert.deepEqual(
+      [...(oppWithPools.querySelectorAll('.grave-sub') as unknown as HTMLElement[])].map(
+        (x) => x.textContent ?? '',
+      ),
+      [],
+      '对手墓地没有被弃 / 被磨，不该凭空多出分隔行',
+    );
+
+    /* ⑨ 我方那一侧不受 oppPools 影响：仍读 grave.pools（两侧各读各的） */
+    const mineAgain = mount('mine');
+    assert.deepEqual(
+      [...(mineAgain.querySelectorAll('.grave-pool-badge') as unknown as HTMLElement[])].map(
+        (b) => b.textContent ?? '',
+      ),
+      [
+        ZH['grave.pool.resurrect']!.replace('{n}', '3'),
+        ZH['grave.pool.deathrattle']!.replace('{n}', '2'),
+        ZH['grave.pool.murloc']!.replace('{n}', '1'),
+      ],
+      '我方徽章必须仍然读 grave.pools，不能被 oppPools 串了',
     );
   });
 });

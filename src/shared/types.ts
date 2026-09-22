@@ -266,6 +266,8 @@ export interface GraveVM {
   opp: GraveCardVM[];
   /** 我方机制池统计（可复活 / 亡语 / 鱼人） */
   pools?: GravePoolsVM;
+  /** 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省 */
+  oppPools?: GravePoolsVM;
 }
 
 /** 场上随从（入场序号 = 亡语触发顺序近似） */
