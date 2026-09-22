@@ -179,14 +179,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     );
 
     // 5. 上下文
+    // D3：运行期环境变量 > 编译期内嵌的 package.json（EN-04）> 空
     let update_repo = crate::update::resolve_update_repo(
         |k| std::env::var(k).ok(),
-        || {
-            std::fs::read_to_string(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../package.json"),
-            )
-            .ok()
-        },
+        || Some(crate::update::BUNDLED_PACKAGE_JSON.to_string()),
     );
     app.manage(AppContext::new(
         paths,
