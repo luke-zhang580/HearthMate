@@ -13,6 +13,7 @@ import {
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
+import { isPointerHeld } from '../overlayFrame.js';
 import { addMarks, icon } from './ui.js';
 
 function hideArenaDraftUi(): void {
@@ -81,6 +82,8 @@ let lastStageGeom = '';
  * 用户拖过则用保存的 overlayPosArena。
  */
 function layoutArenaDraftStage(stage: HTMLElement): void {
+  // 拖动中的舞台归指针管：几何键也不更新，松手后按回显补写（UI-04）
+  if (isPointerHeld(stage)) return;
   const saved = liveState()?.settings.overlayPosArena;
   const rect = arenaDraftStageRect(innerWidth, innerHeight);
   const { x, y } = arenaDraftStagePos(saved, rect, innerWidth, innerHeight);

@@ -16,6 +16,7 @@ import {
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
+import { isPointerHeld } from '../overlayFrame.js';
 
 function hideMulliganStage(): void {
   const stage = ui.mulliganStage;
@@ -28,6 +29,8 @@ function hideMulliganStage(): void {
 let lastStageGeom = '';
 
 function layoutMulliganStage(stage: HTMLElement): void {
+  // 拖动中的舞台归指针管：几何键也不更新，松手后按回显补写（UI-04）
+  if (isPointerHeld(stage)) return;
   const saved = liveState()?.settings.overlayPosMulligan;
   const rect = arenaDraftStageRect(innerWidth, innerHeight);
   const { x, y } = arenaDraftStagePos(saved, rect, innerWidth, innerHeight);

@@ -55,6 +55,7 @@ import {
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
+import { isPointerHeld, resolvePendingPos } from './overlayFrame.js';
 import { hideTextPop, showTextPop } from './shared/cardPop.js';
 import {
   addMarks,
@@ -1657,6 +1658,9 @@ function positionMaskTile(
   pos: OverlayRatioPos | undefined,
   def: OverlayRatioPos,
 ): void {
+  // 拖动中不回写；松手后到回显之前用已提交的比例坐标，不闪回旧位（UI-04）
+  if (isPointerHeld(el)) return;
+  pos = resolvePendingPos(el, pos);
   // 比例/像素换算单源：shared/overlay.maskTileRatio / maskTilePixel；>1 不再静默回退而是告警（O-12）
   const state = ratioPosState(pos);
   if (state === 'invalid' && !ratioPosWarned.has(el)) {
