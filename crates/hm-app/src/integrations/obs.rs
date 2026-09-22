@@ -172,8 +172,11 @@ pub fn parse_obs_endpoint(raw: &str) -> Option<(String, u16)> {
 /// Windows 上炉石进程必须在跑才允许录像；其它平台不拦
 /// （`obs.ts:88 obsProcessAllowsRecording` → `hsPath.ts:229 hsProcessAllowsAction`）。
 #[must_use]
-pub fn obs_process_allows_recording(is_windows: bool, hs_process_running: bool) -> bool {
-    !is_windows || hs_process_running
+pub fn obs_process_allows_recording(
+    platform: crate::policy::Platform,
+    hs_process_running: bool,
+) -> bool {
+    crate::hs_path::hs_process_allows_action(platform, hs_process_running)
 }
 
 /// `obs.ts:111 obsEffectiveInGame`。
@@ -594,7 +597,10 @@ async fn run_session(
             _ = tick.tick() => {
                 let in_game = obs_effective_in_game(
                     host.in_game(),
-                    obs_process_allows_recording(cfg!(windows), host.hs_process_running()),
+                    obs_process_allows_recording(
+                        crate::policy::Platform::current(),
+                        host.hs_process_running(),
+                    ),
                     host.awaiting_fresh_game_state(),
                 );
                 let action = obs_record_transition(last_in_game, in_game, host.game_has_result());
@@ -828,10 +834,11 @@ mod tests {
 
     #[test]
     fn process_gate_is_windows_only() {
-        assert!(!obs_process_allows_recording(true, false));
-        assert!(obs_process_allows_recording(true, true));
+        use crate::policy::Platform;
+        assert!(!obs_process_allows_recording(Platform::Windows, false));
+        assert!(obs_process_allows_recording(Platform::Windows, true));
         // 非 Windows 不拦
-        assert!(obs_process_allows_recording(false, false));
+        assert!(obs_process_allows_recording(Platform::Other, false));
     }
 
     #[test]

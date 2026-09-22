@@ -127,10 +127,48 @@ pub fn overlay_scene_flags(
     }
 }
 
+/// 运行平台（AR-07）。
+///
+/// 取代与 `std::env::consts::OS` 的字符串比较：那张表是 Node 的 `process.platform`
+/// 口径（`"win32"`），Rust 的是 `"windows"`——照抄过来的 `== "win32"` 在 Windows 上恒假，
+/// `hideWhenHsExited` 因此是死代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Other,
+}
+
+impl Platform {
+    /// 编译目标平台。
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Other
+        }
+    }
+
+    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。
+    #[must_use]
+    pub fn from_os(os: &str) -> Self {
+        if os == "windows" {
+            Platform::Windows
+        } else {
+            Platform::Other
+        }
+    }
+
+    #[must_use]
+    pub const fn is_windows(self) -> bool {
+        matches!(self, Platform::Windows)
+    }
+}
+
 /// Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走（TS `hideOverlayWhenHsExited`）。
 #[must_use]
-pub fn hide_overlay_when_hs_exited(platform: &str, hs_process_running: bool) -> bool {
-    platform == "win32" && !hs_process_running
+pub fn hide_overlay_when_hs_exited(platform: Platform, hs_process_running: bool) -> bool {
+    platform.is_windows() && !hs_process_running
 }
 
 /// TS `fullscreenOverlayShouldShow`：独立面板与全屏层**可并存**，全屏层只按 `overlayShouldShow` 走。
@@ -754,6 +792,29 @@ mod tests {
             in_game: true,
             ..OverlayShowInput::default()
         }
+    }
+
+    /// AR-07 回归：Rust 的 `std::env::consts::OS` 在 Windows 上是 `"windows"` 不是 `"win32"`，
+    /// 旧实现按 `"win32"` 比较 → `hideWhenHsExited` 在 Windows 上是死代码。
+    #[test]
+    fn hs_exited_hides_overlay_on_the_real_windows_platform() {
+        use super::{hide_overlay_when_hs_exited, Platform};
+        let windows_os = "windows";
+        assert!(
+            hide_overlay_when_hs_exited(Platform::from_os(windows_os), false),
+            "Windows 上炉石退出必须隐藏悬浮层"
+        );
+        assert!(!hide_overlay_when_hs_exited(Platform::Windows, true));
+        assert!(
+            !hide_overlay_when_hs_exited(Platform::Other, false),
+            "其它平台不跟进程走"
+        );
+        assert_eq!(Platform::from_os("linux"), Platform::Other);
+        assert_eq!(
+            Platform::current(),
+            Platform::from_os(std::env::consts::OS),
+            "cfg!(windows) 与 consts::OS 必须同口径"
+        );
     }
 
     /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。

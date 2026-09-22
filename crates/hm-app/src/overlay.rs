@@ -62,7 +62,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
             overlay_enabled: c.settings.flag("overlayEnabled"),
             overlay_preview: c.settings.flag("overlayPreview"),
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
-                std::env::consts::OS,
+                policy::Platform::current(),
                 c.hs_process_running,
             ),
             in_game: c.tracker.in_game(),

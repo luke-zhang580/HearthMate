@@ -1355,7 +1355,12 @@ pub fn maybe_flash_turn(app: &AppHandle) {
 
 /// 炉石进程探测循环（TS `checkHsProcess`）。
 ///
-/// Windows 上 8 s 一次；其它平台不跟进程走（[`crate::hs_path::hs_process_allows_action`]），
+/// **独立循环，2 s 一拍，不受 `memoryReaderEnabled` 门控**（AR-07）。旧实现 8 s 一拍且取
+/// 跟窗帧的 `present`，而跟窗被内存读取开关门控 → 关掉内存读取后 `processRunning` 恒假：
+/// OBS 永不开录、状态页显示炉石未运行。现在自己探 pid（阻塞调用进 `spawn_blocking`），
+/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用（跟窗是否受门控维持现状）。
+///
+/// 其它平台不跟进程走（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 循环仍在但恒判「在跑」，免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉。
 pub fn spawn_hs_process_check(app: &AppHandle) {
     let handle = app.clone();
@@ -1371,20 +1376,22 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let running = if cfg!(windows) {
-                ctx.with(|c| c.hs_window.as_ref().is_some_and(|w| w.present))
-            } else {
-                // 非 Windows：不跟进程走
-                true
-            };
+            let probe = tauri::async_runtime::spawn_blocking(crate::memory::hearthstone_pid).await;
+            let detection_error = probe.is_err();
+            let pid = probe.ok().flatten();
+            let running = crate::hs_path::hs_process_running_from_probe(
+                crate::policy::Platform::current(),
+                pid,
+            );
             let should_broadcast = ctx.with(|c| {
                 let changed = crate::hs_path::hs_process_state_should_broadcast(
                     running,
                     c.hs_process_running,
                     c.hs_process_detection_error,
-                );
+                ) || detection_error != c.hs_process_detection_error;
+                c.hs_pid = pid;
                 c.hs_process_running = running;
-                c.hs_process_detection_error = false;
+                c.hs_process_detection_error = detection_error;
                 changed
             });
             // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
@@ -1508,6 +1515,7 @@ mod tests {
             tracker: Box::new(StubTracker),
             hs_process_running: false,
             hs_process_detection_error: false,
+            hs_pid: None,
             log_config_changed: false,
             log_config_error: None,
             log_ingest_error: None,

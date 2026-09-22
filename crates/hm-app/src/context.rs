@@ -189,6 +189,8 @@ pub struct Ctx {
     // --- 炉石进程 / 日志（写：watcher.rs / hs_path.rs / log_config.rs） ---
     pub hs_process_running: bool,
     pub hs_process_detection_error: bool,
+    /// 最近一次进程探测得到的炉石 pid（写：`app::spawn_hs_process_check`；读：跟窗采样）
+    pub hs_pid: Option<u32>,
     /// `log.config` 被我们改过（需要重启炉石）
     pub log_config_changed: bool,
     pub log_config_error: Option<String>,
@@ -279,6 +281,7 @@ impl AppContext {
                 tracker: Box::new(StubTracker),
                 hs_process_running: false,
                 hs_process_detection_error: false,
+                hs_pid: None,
                 log_config_changed: false,
                 log_config_error: None,
                 log_ingest_error: None,

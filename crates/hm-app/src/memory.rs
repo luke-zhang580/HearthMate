@@ -49,8 +49,6 @@ pub fn spawn_window_tracker(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut tracker = hm_memory::WindowTracker::new();
-        let mut pid: Option<u32> = None;
-        let mut tick: u64 = 0;
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(policy::HS_WINDOW_POLL_MS));
         loop {
@@ -78,12 +76,9 @@ pub fn spawn_window_tracker(app: &AppHandle) {
                 }
                 continue;
             }
-            // pid 解析比跟窗贵得多（进程快照 + 模块扫描），按 PID_RESOLVE_EVERY 拍一次
-            tick = tick.wrapping_add(1);
-            if pid.is_none() || tick % PID_RESOLVE_EVERY == 0 {
-                pid = hearthstone_pid();
-            }
-            let Some(pid) = pid else {
+            // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
+            // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
+            let Some(pid) = ctx.with(|c| c.hs_pid) else {
                 // 炉石没在跑：与上面同理，清掉上一帧
                 let had = ctx.with(|c| {
                     let had = c.hs_window.is_some();
@@ -155,15 +150,13 @@ fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now:
     }
 }
 
-/// 每隔多少拍重解析一次 pid（150 ms × 13 ≈ 2 s）。
-const PID_RESOLVE_EVERY: u64 = 13;
-
 /// 炉石进程 pid。
 ///
 /// 走 [`hm_memory::proc::find_hearthstone`]：它连「进程在但 mono 还没加载」
 /// （闪屏期）都会给出 pid，而跟窗只要 pid 就够了。
 #[cfg(windows)]
-fn hearthstone_pid() -> Option<u32> {
+#[must_use]
+pub fn hearthstone_pid() -> Option<u32> {
     match hm_memory::proc::find_hearthstone() {
         hm_memory::proc::FindOutcome::Attached(a) => Some(a.pid),
         hm_memory::proc::FindOutcome::ProcessOnly(pid) => Some(pid),
@@ -173,7 +166,8 @@ fn hearthstone_pid() -> Option<u32> {
 
 /// Linux 占位：返回「找不到」而非 panic（规格 §2.4）。
 #[cfg(not(windows))]
-fn hearthstone_pid() -> Option<u32> {
+#[must_use]
+pub fn hearthstone_pid() -> Option<u32> {
     None
 }
 

@@ -285,7 +285,8 @@ pub fn resolve_hs_logs_dir(
 
 /* ---- 进程探测 ---- */
 
-pub const HS_PROCESS_CHECK_MS: u64 = 8000;
+/// 进程探测节拍（AR-07：独立循环，不受 `memoryReaderEnabled` 门控；旧值 8 s 且依赖跟窗）。
+pub const HS_PROCESS_CHECK_MS: u64 = 2000;
 pub const HS_TASKLIST_TIMEOUT_MS: u64 = 5000;
 
 /// `tasklist /NH` 输出是否含炉石进程（大小写不敏感）。
@@ -322,8 +323,21 @@ pub fn powershell_exe_path(system_root: Option<&str>) -> String {
 
 /// Windows 上炉石必须在跑才跟进程走；其它平台不拦（日志 / OBS / overlay 共用）。
 #[must_use]
-pub fn hs_process_allows_action(platform: &str, hs_process_running: bool) -> bool {
-    platform != "win32" || hs_process_running
+pub fn hs_process_allows_action(
+    platform: crate::policy::Platform,
+    hs_process_running: bool,
+) -> bool {
+    !platform.is_windows() || hs_process_running
+}
+
+/// 进程探测一拍的结论（AR-07）：Windows 上看 pid 找没找到；其它平台不跟进程走，恒「在跑」
+/// （免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉）。
+///
+/// 与跟窗 / `memoryReaderEnabled` 无关——旧实现取 `hs_window.present`，关掉内存读取后
+/// 跟窗不再采样，`processRunning` 恒假：OBS 永不开录、状态页显示炉石未运行。
+#[must_use]
+pub fn hs_process_running_from_probe(platform: crate::policy::Platform, pid: Option<u32>) -> bool {
+    !platform.is_windows() || pid.is_some()
 }
 
 /// 进程状态变化或曾探测失败时才广播（TS `hsProcessStateShouldBroadcast`）。
@@ -508,9 +522,19 @@ G:/HearthstoneBeta\x00" as &[u8];
             powershell_exe_path(Some(r"D:\Win")),
             r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe"
         );
-        assert!(hs_process_allows_action("linux", false));
-        assert!(!hs_process_allows_action("win32", false));
-        assert!(hs_process_allows_action("win32", true));
+        use crate::policy::Platform;
+        assert!(hs_process_allows_action(Platform::Other, false));
+        assert!(!hs_process_allows_action(Platform::Windows, false));
+        assert!(hs_process_allows_action(Platform::Windows, true));
+        assert!(super::hs_process_running_from_probe(
+            Platform::Windows,
+            Some(42)
+        ));
+        assert!(!super::hs_process_running_from_probe(
+            Platform::Windows,
+            None
+        ));
+        assert!(super::hs_process_running_from_probe(Platform::Other, None));
         assert!(hs_process_state_should_broadcast(true, false, false));
         assert!(!hs_process_state_should_broadcast(true, true, false));
         assert!(
