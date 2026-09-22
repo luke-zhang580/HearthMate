@@ -532,15 +532,15 @@ test('设置行的键与 id 全局唯一（生成的 + index.html 手写的合�
   assert.deepEqual(dupIds, [], `id 重复：${dupIds.join(', ')}`);
 });
 
-test('两份 HTML 的 CSP 都放行了 file:（皮肤底图走 file://，§7.5）', () => {
+test('EN-17：两份 HTML 的 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）', () => {
   for (const rel of HOSTS) {
     const html = read(rel);
     const csp = /content="([^"]*img-src[^"]*)"/.exec(html)?.[1];
     assert.ok(csp, `${rel} 缺 CSP meta`);
     const imgSrc = /img-src([^;]*)/.exec(csp)?.[1] ?? '';
     assert.ok(imgSrc.includes('data:'), `${rel} 的 img-src 丢了 data:`);
-    assert.ok(imgSrc.includes('file:'), `${rel} 的 img-src 未放行 file:`);
-    // style-src 不改（§0.2 #31：setProperty 走 inline，无需 file:）
-    assert.doesNotMatch(csp, /style-src[^;]*file:/, `${rel} 的 style-src 不该放行 file:`);
+    // file:// 在 Tauri 页面源（tauri: / http://tauri.localhost）下本就被 webview 按跨源拦截，
+    // 留着只是多开一个口子；asset: 来源由 stage-tauri-frontend 的 TAURI_CSP_ADDITIONS 追加
+    assert.doesNotMatch(csp, /(^|[\s;])file:/, `${rel} 的 CSP 不该再放行 file:`);
   }
 });
