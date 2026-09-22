@@ -1,35 +1,30 @@
 # Rust 工作区门禁（docs/rust/00-架构与阶段.md §5.2）。
 #
-# 与既有 ci.yml 分开：TS 侧的六项门禁仍由 ci.yml 跑，这里只管 crates/**。
+# 与既有 ci.yml 分开：TS 侧的六项门禁仍由 ci.yml 跑，这里跑 crates/** 的门禁与出包（触发面见 on:）。
 # 成本控制与 ci.yml 同口径：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
 # windows 作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
 # 且这是本项目唯一的分发目标，值这个钱。
 name: Rust
 
 on:
+  # EN-03：原来的 paths 白名单漏掉金标、data/rules、卡库快照、locales、src/**（Rust 测试读 TS 源码做
+  # 跨语言自锁）与前端构建链，跨语言锁在 CI 形同虚设、纯前端改动也不重出安装包。改成反向排除：
+  # 只有纯文档 / 归档 / 另两份工作流的改动不触发，其余一律跑。
   push:
     branches: ['**']
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'rustfmt.toml'
-      - 'clippy.toml'
-      - '.cargo/**'
-      - 'scripts/cross-build-windows.mjs'
-      - '.github/workflows/rust.yml'
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'archive/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-verify.yml'
   pull_request:
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'rustfmt.toml'
-      - 'clippy.toml'
-      - '.cargo/**'
-      - 'scripts/cross-build-windows.mjs'
-      - '.github/workflows/rust.yml'
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'archive/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/windows-verify.yml'
 
 permissions:
   contents: read
