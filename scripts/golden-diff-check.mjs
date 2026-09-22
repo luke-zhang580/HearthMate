@@ -22,6 +22,9 @@
  *   node scripts/golden-diff-check.mjs                 # 默认只允许 deck.hand 新增
  *   node scripts/golden-diff-check.mjs deck.hand opp.x # 自定义允许路径（可多个）
  *   node scripts/golden-diff-check.mjs --base <ref>    # 与别的基线比（默认 HEAD）
+ *   # 其它金标目录（CR-36：deckstring 编码补尾部 0x00）：--dir 下所有变动的 .json 都参与比对
+ *   node scripts/golden-diff-check.mjs --dir fixtures/golden/deckstring \
+ *     'changed:vectors[*].reencoded' 'changed:cases[*].code'
  *   # WP-4a：turnsInHand 改按游戏回合计 + grave.oppPools / deck.hand[].stolen 新增
  *   node scripts/golden-diff-check.mjs \
  *     'changed+removed:opp.hand[*].turnsInHand' \
@@ -37,31 +40,38 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
-const GOLDEN_DIR = 'fixtures/golden/power';
+const POWER_DIR = 'fixtures/golden/power';
 
 const argv = process.argv.slice(2);
 let base = 'HEAD';
+let GOLDEN_DIR = POWER_DIR;
 const allowed = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--base') {
     base = argv[++i];
     continue;
   }
+  if (argv[i] === '--dir') {
+    GOLDEN_DIR = argv[++i].replace(/\/+$/, '');
+    continue;
+  }
   allowed.push(argv[i]);
 }
+/** power 目录只比 vm.json（events / meta 不是 bless 产物）；其它目录比全部 .json。 */
+const FILE_SUFFIX = GOLDEN_DIR === POWER_DIR ? '/vm.json' : '.json';
 if (allowed.length === 0) allowed.push('deck.hand');
 
 function git(args) {
   return execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8', maxBuffer: 1 << 30 });
 }
 
-/** 工作区里相对 base 有改动的 vm.json（含未跟踪的新文件不在此列——金标不新增 case）。 */
+/** 工作区里相对 base 有改动的金标文件（含未跟踪的新文件不在此列——金标不新增 case）。 */
 function changedVmFiles() {
   const out = git(['diff', '--name-only', base, '--', GOLDEN_DIR]);
   return out
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.endsWith('/vm.json'));
+    .filter((l) => l.endsWith(FILE_SUFFIX));
 }
 
 /** base 版本的文件内容（文件在 base 不存在时返回 null）。 */
@@ -157,7 +167,7 @@ for (const rel of files) {
   const entries = diffPaths(before, after, '', []);
   const offenders = entries.filter((e) => !isAllowed(e));
   for (const e of entries) {
-    const key = `${e.kind} ${e.path}`;
+    const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]')}`;
     perPath.set(key, (perPath.get(key) ?? 0) + 1);
   }
   if (offenders.length) {

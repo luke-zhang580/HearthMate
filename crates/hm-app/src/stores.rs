@@ -3601,14 +3601,14 @@ exports.RELATED_CARDS_DATA = {
         .expect("编码卡组码")
     }
 
-    /// 同一牌表的「游戏官方」写法：无备牌区时尾部还带一个 `0x00`（本仓编码器不写，见 CR-36），
-    /// 两串码文本不同、牌表相同。
-    fn official_variant(code: &str) -> String {
+    /// 同一牌表的另一种写法：无备牌区时省掉尾部 `0x00`（CR-36 之前本仓编码器的产物，
+    /// 老用户战绩 / 竞技场存档里还留着这种码），两串码文本不同、牌表相同。
+    fn legacy_variant(code: &str) -> String {
         use base64::Engine as _;
         let mut bytes = base64::engine::general_purpose::STANDARD
             .decode(code)
             .expect("解 base64");
-        bytes.push(0);
+        assert_eq!(bytes.pop(), Some(0), "编码器应以备牌区标志 0 收尾");
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
@@ -3618,7 +3618,7 @@ exports.RELATED_CARDS_DATA = {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         let a = deck_code(vec![(315, 2), (1007, 2)]);
-        let b = official_variant(&a);
+        let b = legacy_variant(&a);
         assert_ne!(a, b, "前提：两串码文本不同");
         for (ts, code) in [(1_000, &a), (2_000, &b)] {
             let mut rec = record(ts);
@@ -3643,10 +3643,10 @@ exports.RELATED_CARDS_DATA = {
             a.begin_run(Some("draft:2"), Some(now - 2 * 3_600_000), false);
             a.note_queued_arena_deck_code("2", &code_b);
         });
-        // 时间上落在第 2 轮的窗口里，但开局码（官方写法，文本不同）属于第 1 轮
+        // 时间上落在第 2 轮的窗口里，但开局码（旧写法，文本不同）属于第 1 轮
         let mut rec = record(now - 3_600_000);
         rec["gameType"] = json!("GT_ARENA");
-        rec["deckCode"] = json!(official_variant(&code_a));
+        rec["deckCode"] = json!(legacy_variant(&code_a));
         assert!(s.on_match(&rec, false).appended);
         let rows = s.build_arena_run_rows(false);
         assert_eq!(rows.len(), 2);
