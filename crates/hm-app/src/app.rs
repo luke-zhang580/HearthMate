@@ -1595,6 +1595,8 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let should_broadcast = ctx.with(|c| note_hs_process_probe(c, pid, running, detection_error));
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
+    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
+    crate::windows::refit_on_display_change(handle);
     if should_broadcast {
         crate::clipboard::sync_clipboard_watch(handle);
         broadcast(handle);

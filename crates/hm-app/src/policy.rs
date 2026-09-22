@@ -483,6 +483,44 @@ pub fn should_stay_alive_for_tray(has_tray: bool, is_quitting: bool) -> bool {
     has_tray && !is_quitting
 }
 
+/* ───────────────────────── 显示器增删 / 缩放（CR-54） ───────────────────────── */
+
+/// 一台显示器的几何指纹：物理位置 / 尺寸、工作区、缩放（缩放按位存，便于 `Eq`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DisplaySig {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_width: u32,
+    pub work_height: u32,
+    pub scale_bits: u64,
+}
+
+/// 显示器布局变化探测（Electron `screen` 的 `display-added` / `display-removed` /
+/// `display-metrics-changed` 三个事件；Tauri 没有对应事件，由进程探测那一拍轮询）。
+#[derive(Debug, Default)]
+pub struct DisplayWatch {
+    last: Option<Vec<DisplaySig>>,
+}
+
+impl DisplayWatch {
+    /// 记一次采样；与上一次不同（且不是第一次）返回 `true` = 该重排窗口。
+    /// 顺序无关（枚举顺序可能随驱动变）；空采样（读不到显示器）不算变化、也不覆盖上一次。
+    pub fn observe(&mut self, mut next: Vec<DisplaySig>) -> bool {
+        if next.is_empty() {
+            return false;
+        }
+        next.sort_unstable();
+        match self.last.replace(next) {
+            Some(prev) => self.last.as_ref() != Some(&prev),
+            None => false,
+        }
+    }
+}
+
 /// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitRequestPlan {
@@ -1026,9 +1064,9 @@ mod tests {
         hs_window_fingerprint, hs_window_to_vm, lost_window_rebuild_allowed,
         main_window_close_should_hide, next_deck_code, overlay_click_through_ignore,
         overlay_scene_flags, overlay_should_show, overlay_target_bounds, window_visibility_action,
-        ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect, LostWindowRebuildGate,
-        OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput, RebuildDecision,
-        WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
+        DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect,
+        LostWindowRebuildGate, OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput,
+        RebuildDecision, WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
     use hm_memory::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
@@ -1455,10 +1493,39 @@ mod tests {
         );
     }
 
+    /// CR-54：显示器布局变化探测（TS `screen` 三事件 → 这里轮询比对）。
     #[test]
-    fn close_to_tray_requires_tray() {
-        assert!(main_window_close_should_hide(false, true, true));
-        // CR-52 / CR-53：ExitRequested 的三种去向
+    fn display_watch_detects_add_remove_and_scale() {
+        let sig = |x: i32, scale: f64| DisplaySig {
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            work_x: x,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+            scale_bits: scale.to_bits(),
+        };
+        let mut watch = DisplayWatch::default();
+        assert!(!watch.observe(vec![sig(0, 1.0)]), "第一次只记基线");
+        assert!(!watch.observe(vec![sig(0, 1.0)]));
+        assert!(watch.observe(vec![sig(0, 1.0), sig(1920, 1.0)]), "插上副屏");
+        assert!(
+            !watch.observe(vec![sig(1920, 1.0), sig(0, 1.0)]),
+            "顺序无关"
+        );
+        assert!(!watch.observe(Vec::new()), "读不到不算变化");
+        assert!(
+            watch.observe(vec![sig(0, 1.0)]),
+            "拔掉副屏（空采样没覆盖基线）"
+        );
+        assert!(watch.observe(vec![sig(0, 1.5)]), "缩放变化");
+    }
+
+    /// CR-52 / CR-53：`ExitRequested` 的三种去向。
+    #[test]
+    fn exit_request_plan_covers_tray_obs_and_restart() {
         let base = ExitRequestInput {
             all_windows_closed: true,
             has_tray: true,
@@ -1514,6 +1581,11 @@ mod tests {
             ExitRequestPlan::Shutdown,
             "restart 拦不住"
         );
+    }
+
+    #[test]
+    fn close_to_tray_requires_tray() {
+        assert!(main_window_close_should_hide(false, true, true));
         assert!(
             !main_window_close_should_hide(false, true, false),
             "托盘缺失必须真关"

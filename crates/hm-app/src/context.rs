@@ -273,6 +273,8 @@ pub struct RuntimeFlags {
     shutdown_done: AtomicBool,
     /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
     obs_quit_settled: AtomicBool,
+    /// 显示器布局基线（CR-54：变了就重贴悬浮层、重排独立面板）
+    pub display_watch: Mutex<crate::policy::DisplayWatch>,
 }
 
 impl Default for RuntimeFlags {
@@ -284,6 +286,7 @@ impl Default for RuntimeFlags {
             hs_dir_cache: Mutex::new(crate::hs_path::HsDirCache::default()),
             shutdown_done: AtomicBool::new(false),
             obs_quit_settled: AtomicBool::new(false),
+            display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
         }
     }
 }

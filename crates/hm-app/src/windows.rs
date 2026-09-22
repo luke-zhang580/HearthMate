@@ -706,6 +706,54 @@ pub fn destroy_extra_windows(app: &AppHandle) {
     }
 }
 
+/// 当前显示器布局的指纹（读不到给空表）。
+fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
+    let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
+        return Vec::new();
+    };
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let wa = m.work_area();
+            crate::policy::DisplaySig {
+                x: m.position().x,
+                y: m.position().y,
+                width: m.size().width,
+                height: m.size().height,
+                work_x: wa.position.x,
+                work_y: wa.position.y,
+                work_width: wa.size.width,
+                work_height: wa.size.height,
+                scale_bits: m.scale_factor().to_bits(),
+            }
+        })
+        .collect()
+}
+
+/// 显示器增删 / 分辨率 / 缩放变了：悬浮层重贴跟窗目标、独立面板重新夹进工作区
+/// （TS `main.ts:1046 refitOverlayDisplay`，挂在 `screen` 的三个事件上；这里由进程探测那一拍轮询，CR-54）。
+pub fn refit_on_display_change(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if ctx.with(|c| c.is_quitting) {
+        return;
+    }
+    let sig = display_signature(app);
+    let changed = ctx
+        .runtime()
+        .display_watch
+        .lock()
+        .map(|mut w| w.observe(sig))
+        .unwrap_or(false);
+    if changed {
+        tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
+        crate::overlay::apply_overlay_geometry(app);
+        refit_extra_windows_to_displays(app);
+    }
+}
+
 /// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
 pub fn refit_extra_windows_to_displays(app: &AppHandle) {
     let wa = primary_work_area(app);
