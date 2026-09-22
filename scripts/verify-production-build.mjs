@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 /**
  * 生产构建自检（npm run build 末步）。
  * - 清单：package.json / lockfile 的一致性；
@@ -123,10 +124,25 @@ const RUNTIME_RESOURCES = [
   'locales/zh-CN.json',
   'locales/en-US.json',
 ];
+/**
+ * 纳入核对的是**版本库跟踪的**数据文件：本机被 .gitignore 的草稿（如 `data/archetypes.draft.json`）
+ * 不随包发布，也不该让 build 变红。拿不到 git（源码包构建）时退回整目录扫描。
+ */
+const trackedUnder = (dir) => {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--', dir], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+    });
+    return out.split('\0').filter(Boolean);
+  } catch {
+    return walk(path.join(projectRoot, dir)).map(rel);
+  }
+};
 const resourceFiles = new Set([
   ...RUNTIME_RESOURCES,
-  ...walk(path.join(projectRoot, 'data')).map(rel),
-  ...walk(path.join(projectRoot, 'locales')).map(rel),
+  ...trackedUnder('data'),
+  ...trackedUnder('locales'),
 ]);
 for (const repoRel of resourceFiles) {
   assert.ok(existsSync(path.join(projectRoot, repoRel)), `运行期资源缺失: ${repoRel}`);
