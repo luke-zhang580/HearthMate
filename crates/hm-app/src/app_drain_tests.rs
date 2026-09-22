@@ -1,0 +1,313 @@
+//! [`super::deliver_drain`] 的接线测试（CR-21 起）。
+//!
+//! 全部走真 `Stores`（临时 userData），不起 Tauri：`deliver_drain` 本来就是
+//! 「无 `Ctx`、无 `AppHandle`」的那一半。
+
+use super::deliver_drain;
+use crate::engine::EngineDrain;
+use crate::stores::test_stores;
+use hm_core::types::{MatchRecord, MemReaderVM};
+
+fn now_ms() -> i64 {
+    hm_data::clock::system_now_ms()
+}
+
+fn record(ts: i64, game_type: &str) -> MatchRecord {
+    MatchRecord {
+        ts,
+        source_key: Some(format!("test:{game_type}:{ts}")),
+        game_type: Some(game_type.to_string()),
+        format_type: Some("FT_STANDARD".to_string()),
+        my_class: Some("MAGE".to_string()),
+        opp_class: Some("DRUID".to_string()),
+        result: "WON".to_string(),
+        turns: 8,
+        duration_sec: 300,
+        ..MatchRecord::default()
+    }
+}
+
+/// CR-21：「记录好友对战」关掉时好友局不落库、不进重试队列，但仍要广播（对局内结果展示照常）。
+#[test]
+fn friendly_match_is_skipped_but_still_broadcasts_when_setting_off() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let drain = EngineDrain {
+        matches: vec![(record(now, "GT_VS_FRIEND"), false)],
+        skip_friendly_matches: true,
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain), "被过滤的好友局仍要广播");
+    assert_eq!(stores.with_matches(|m| m.len()), 0, "好友局不得落库");
+    assert!(
+        stores.pending_match_writes_vm().is_none(),
+        "被过滤的不是失败，不进重试队列"
+    );
+    assert_eq!(stores.matches_revision(), 0, "战绩版本号不动");
+
+    // 同一批里的天梯局照常落库
+    let drain = EngineDrain {
+        matches: vec![
+            (record(now + 1, "GT_VS_FRIEND"), false),
+            (record(now + 2, "GT_RANKED"), false),
+        ],
+        skip_friendly_matches: true,
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let rows = stores.with_matches(|m| m.list());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].game_type.as_deref(), Some("GT_RANKED"));
+}
+
+/// CR-21：开关打开（缺省）时好友局照常落库。
+#[test]
+fn friendly_match_lands_when_setting_on() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let drain = EngineDrain {
+        matches: vec![(record(now_ms(), "GT_VS_FRIEND"), false)],
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    assert_eq!(stores.with_matches(|m| m.len()), 1);
+}
+
+fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
+    hm_core::types::RankMedal {
+        league: Some(league),
+        stars: Some(stars),
+        legend: None,
+    }
+}
+
+fn mem(bg_rating: Option<i64>, standard: Option<hm_core::types::RankMedal>) -> MemReaderVM {
+    MemReaderVM {
+        attached: true,
+        bg_rating,
+        rank_detail: standard.map(|m| hm_core::types::RankDetail {
+            standard: Some(m),
+            wild: None,
+        }),
+        ..MemReaderVM::default()
+    }
+}
+
+/// CR-22：落库前叠内存帧——战棋局写 `bgRating`，构筑局写按赛制取的段位徽章。
+#[test]
+fn match_lands_with_sidecar_bg_rating_and_rank() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let mut bg = record(now, "GT_BATTLEGROUNDS");
+    bg.bg_place = Some(2);
+    let drain = EngineDrain {
+        matches: vec![(bg, false), (record(now + 1, "GT_RANKED"), false)],
+        mem: Some(mem(Some(6543), Some(medal(5, 3)))),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let rows = stores.with_matches(|m| m.list());
+    let bg = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(6543), "战棋局该带内存帧的 MMR");
+    assert!(bg.rank.is_none());
+    let ranked = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
+        .expect("天梯局");
+    assert_eq!(ranked.rank, Some(medal(5, 3)), "天梯局该带段位徽章");
+    assert!(ranked.bg_rating.is_none());
+}
+
+/// CR-22：落库时侧车还没读到分数 → 挂补录队列；之后的内存帧读到了再补写（只补一次、已有不覆盖）。
+#[test]
+fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let drain = EngineDrain {
+        matches: vec![
+            (record(now - 2, "GT_BATTLEGROUNDS"), true),
+            // 结束时刻不能晚于「现在」：补录窗口不信未来时刻
+            (record(now - 1, "GT_RANKED"), true),
+        ],
+        mem: Some(mem(None, None)),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    assert!(stores
+        .with_matches(|m| m.list())
+        .iter()
+        .all(|r| r.bg_rating.is_none() && r.rank.is_none()));
+
+    let revision = stores.matches_revision();
+    let later = EngineDrain {
+        mem: Some(mem(Some(7000), Some(medal(4, 1)))),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &later), "补写要报有变化");
+    assert!(stores.matches_revision() > revision, "补写要抬战绩版本号");
+    let rows = stores.with_matches(|m| m.list());
+    let bg = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(7000));
+    let ranked = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
+        .expect("天梯局");
+    assert_eq!(ranked.rank, Some(medal(4, 1)));
+
+    // 队列已清空：再来一帧不同分数也不覆盖
+    let again = EngineDrain {
+        mem: Some(mem(Some(9999), Some(medal(1, 1)))),
+        ..EngineDrain::default()
+    };
+    assert!(!deliver_drain(&stores, &again));
+    let bg = stores
+        .with_matches(|m| m.list())
+        .into_iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(7000), "已补过的不再覆盖");
+}
+
+/// 追赶重放的**旧**对局（超出补录窗口）既不叠当前帧、也不挂补录队列：
+/// 否则每次冷启动都会把此刻的 MMR 写进几天前的战棋局。
+#[test]
+fn stale_catchup_match_never_takes_the_current_frame() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let old = now_ms() - 3 * 24 * 3_600_000;
+    let drain = EngineDrain {
+        matches: vec![(record(old, "GT_BATTLEGROUNDS"), true)],
+        mem: Some(mem(Some(6543), None)),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let later = EngineDrain {
+        mem: Some(mem(Some(7000), None)),
+        ..EngineDrain::default()
+    };
+    let _ = deliver_drain(&stores, &later);
+    let rows = stores.with_matches(|m| m.list());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].bg_rating, None);
+}
+
+/// CR-25：三选一礼包（传说团队）提交时，面卡带的子卡要按内存侧车的 `arenaChoices` /
+/// `arenaPackages` 映射进 picks（TS `bootArena` 在每个 Pick 前 `setPackageMembersOf`）。
+#[test]
+fn arena_package_members_follow_the_memory_choices() {
+    use hm_core::log::arena::ArenaEvent;
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let card = |id: &str, rarity: &str| {
+        serde_json::json!({ "id": id, "dbfId": 0, "name": id, "cost": 1, "type": "MINION",
+            "rarity": rarity, "cardClass": "NEUTRAL", "set": "CORE", "collectible": true })
+    };
+    crate::stores::test_load_cards(
+        &stores,
+        &serde_json::json!([
+            card("LEG_A", "LEGENDARY"),
+            card("LEG_B", "LEGENDARY"),
+            card("LEG_C", "LEGENDARY"),
+            card("SUB_1", "COMMON"),
+            card("SUB_2", "COMMON"),
+            card("PLAIN", "COMMON"),
+        ]),
+    );
+    let pick = |id: &str| {
+        (
+            ArenaEvent::Pick {
+                card_id: id.to_string(),
+                name: id.to_string(),
+                ts: None,
+            },
+            false,
+        )
+    };
+    let memory = MemReaderVM {
+        attached: true,
+        arena_choices: Some(vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()]),
+        arena_packages: Some(vec![
+            vec!["SUB_9".into()],
+            vec!["SUB_1".into(), "SUB_2".into()],
+            vec![],
+        ]),
+        ..MemReaderVM::default()
+    };
+    let drain = EngineDrain {
+        arena_events: vec![
+            (
+                ArenaEvent::Begin {
+                    run_key: Some("draft:9".into()),
+                    ts: Some(now_ms()),
+                },
+                false,
+            ),
+            // 传说团队预览：先后看了两张面卡，最后确认 LEG_B
+            pick("LEG_A"),
+            pick("LEG_B"),
+            // 下一张普通牌触发结算
+            pick("PLAIN"),
+        ],
+        mem: Some(memory),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let picks: Vec<String> = stores.with_arena(|a| {
+        a.current()
+            .map(|r| r.picks.iter().map(|p| p.card_id.clone()).collect())
+            .unwrap_or_default()
+    });
+    assert_eq!(picks, vec!["LEG_B", "SUB_1", "SUB_2", "PLAIN"]);
+}
+
+/// 礼包映射的门槛：候选与礼包都恰好 3 项才给；面卡不在候选里查不到。
+#[test]
+fn arena_package_members_need_three_choices_and_packages() {
+    use crate::stores::arena_package_members;
+    let choices: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
+    let packages: Vec<Vec<String>> = vec![vec!["a".into()], vec![], vec!["c1".into(), "c2".into()]];
+    let lookup = arena_package_members(Some(&choices), Some(&packages)).expect("整三张给映射");
+    assert_eq!(
+        lookup.members_of("C"),
+        Some(vec!["c1".to_string(), "c2".to_string()])
+    );
+    assert_eq!(lookup.members_of("B"), Some(Vec::new()));
+    assert_eq!(lookup.members_of("Z"), None);
+    assert!(arena_package_members(Some(&choices[..2]), Some(&packages)).is_none());
+    assert!(arena_package_members(Some(&choices), None).is_none());
+}
+
+/// CR-28：帧计数快照随 `hs.memReader.arenaDeckFrameStats` 下发（渲染层状态页在读）；无数据不挂字段。
+#[test]
+fn frame_stats_ride_on_the_mem_reader_vm() {
+    let vm = MemReaderVM {
+        attached: true,
+        ..MemReaderVM::default()
+    };
+    let json = serde_json::to_value(super::with_arena_deck_frame_stats(&vm, None)).expect("序列化");
+    assert!(json.get("arenaDeckFrameStats").is_none());
+    let mut stats = crate::memory::ArenaDeckFrameStats::new();
+    stats.insert(
+        "run/nonEmpty/scene10".to_string(),
+        hm_core::types::ArenaDeckFrameStat {
+            frames: 120,
+            first_ts: 1,
+            last_ts: 2,
+        },
+    );
+    let json =
+        serde_json::to_value(super::with_arena_deck_frame_stats(&vm, Some(stats))).expect("序列化");
+    assert_eq!(
+        json["arenaDeckFrameStats"]["run/nonEmpty/scene10"],
+        serde_json::json!({ "frames": 120, "firstTs": 1, "lastTs": 2 })
+    );
+}

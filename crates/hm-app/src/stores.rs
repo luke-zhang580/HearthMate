@@ -102,11 +102,14 @@ use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
 use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
-    classify_match_write_failure, pending_match_key, FailedMatchReason, FailedMatchWrite,
-    MatchDeliverOutcome, PendingContext, PendingMatchSpill, PendingMatchWrite,
-    MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
+    classify_match_write_failure, enqueue_pending_sidecar_enrichment, partition_sidecar_enrichment,
+    pending_match_key, rank_for_format, should_enqueue_sidecar_enrichment, sidecar_enrich_kind,
+    stamp_sidecar_enrichment, FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome,
+    PendingContext, PendingMatchSpill, PendingMatchWrite, PendingSidecarEnrichment,
+    SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
+    SIDECAR_ENRICH_MAX_AGE_MS, SIDECAR_ENRICH_PENDING_CAP,
 };
-use hm_data::matches::record::sanitize_match_record;
+use hm_data::matches::record::{match_record_key, sanitize_match_record};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
 use hm_data::meta::{MetaStatsDb, MetaStatsSource};
 use hm_data::net::http_client::HttpClient;
@@ -550,6 +553,9 @@ pub struct Stores {
     matches: Mutex<MatchStore>,
     spill: Mutex<PendingMatchSpill>,
     queue: Mutex<PendingQueue>,
+    /// 侧车补录队列（TS `mainIntegrations.pendingSidecarEnrichment`，进程内有效，CR-22）：
+    /// 落库时侧车还没读到 MMR / 段位的近期对局，等后续内存帧补写。
+    sidecar_enrich: Mutex<Vec<PendingSidecarEnrichment>>,
     arena: Mutex<ArenaStore>,
     deck_lib: Mutex<DeckLibrary>,
     quality: Mutex<QualityStore>,
@@ -706,7 +712,8 @@ impl Stores {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
                 tz: LocalTz::System,
-                fingerprint: None,
+                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（byDeckList / deckStats）
+                fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );
         let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
@@ -794,6 +801,7 @@ impl Stores {
             matches: Mutex::new(matches),
             spill: Mutex::new(spill),
             queue: Mutex::new(PendingQueue::default()),
+            sidecar_enrich: Mutex::new(Vec::new()),
             arena: Mutex::new(arena),
             deck_lib: Mutex::new(deck_lib),
             quality: Mutex::new(quality),
@@ -1084,6 +1092,8 @@ impl Stores {
     ///
     /// 顺序是硬要求：**落库先于一切副作用**（T-25）——`append_unique` 失败进重试队列时
     /// 不能已经把竞技场模式改了、版本号抬了、侧车补录排了队。
+    ///
+    /// 落库成功（新增或重放合并）后才登记侧车补录（CR-22）；重试队列里的重投不再登记（TS 同）。
     pub fn on_match(&self, record: &Value, catchup: bool) -> MatchLanded {
         let Some(clean) = sanitize_match_record(record) else {
             tracing::warn!("[matches] 记录非法，直接判永久失败");
@@ -1092,7 +1102,105 @@ impl Stores {
                 ..MatchLanded::default()
             };
         };
-        self.deliver_match(&clean, catchup, 0)
+        let landed = self.deliver_match(&clean, catchup, 0);
+        if !landed.queued && !landed.failed {
+            self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
+        }
+        landed
+    }
+
+    /// 结束不足补录窗口且缺分数的对局登记进补录队列（TS `rememberPendingSidecarEnrichment`）。
+    fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
+        let kind = sidecar_enrich_kind(record.game_type.as_deref());
+        if !should_enqueue_sidecar_enrichment(
+            record.ts,
+            now,
+            kind,
+            record.bg_rating,
+            record.rank.as_ref(),
+        ) {
+            return;
+        }
+        let item = stamp_sidecar_enrichment(
+            PendingSidecarEnrichment {
+                key: match_record_key(record),
+                kind,
+                format_type: record.format_type.clone(),
+                enqueued_at: None,
+            },
+            now,
+        );
+        let mut queue = lock_or_recover(&self.sidecar_enrich);
+        *queue = enqueue_pending_sidecar_enrichment(&queue, item, SIDECAR_ENRICH_PENDING_CAP);
+    }
+
+    /// 内存帧到达时一次性补写补录队列（TS `applyPendingSidecarEnrichment`，规格 P2-20）。
+    ///
+    /// 每条补一次即出队；超出补录窗口的直接丢弃（晚到的分数会被「已有值不覆盖」永久固化）；
+    /// 本帧仍没读到对应分数的留在队列里。写盘失败的也留下，下一帧再试。
+    /// 返回是否补写了任何记录（调用方据此广播）。
+    pub fn apply_pending_sidecar_enrichment(
+        &self,
+        bg_rating: Option<i64>,
+        rank_detail: Option<&hm_core::types::RankDetail>,
+        now: i64,
+    ) -> bool {
+        let queue: Vec<PendingSidecarEnrichment> = {
+            let mut q = lock_or_recover(&self.sidecar_enrich);
+            if q.is_empty() {
+                return false;
+            }
+            std::mem::take(&mut *q)
+        };
+        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
+        if !expired.is_empty() {
+            tracing::warn!("[stats] 侧车补录：丢弃 {} 条过期项", expired.len());
+        }
+        let rating = bg_rating.filter(|r| *r > 0);
+        let mut keep = Vec::new();
+        let mut changed = false;
+        for item in live {
+            let patched = match item.kind {
+                SidecarEnrichKind::Bg => {
+                    let Some(r) = rating else {
+                        keep.push(item);
+                        continue;
+                    };
+                    #[allow(clippy::cast_precision_loss)] // MMR 上限 30000，f64 精确
+                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, Some(r as f64), None))
+                }
+                SidecarEnrichKind::Ladder => {
+                    let Some(medal) = rank_for_format(rank_detail, item.format_type.as_deref())
+                    else {
+                        keep.push(item);
+                        continue;
+                    };
+                    let value = serde_json::to_value(&medal).unwrap_or(Value::Null);
+                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, None, Some(&value)))
+                }
+            };
+            match patched {
+                Ok(hit) => changed |= hit,
+                Err(e) => {
+                    tracing::warn!("[stats] 侧车补录写盘失败，下一帧再试：{e}");
+                    keep.push(item);
+                }
+            }
+        }
+        if !keep.is_empty() {
+            let mut q = lock_or_recover(&self.sidecar_enrich);
+            // 取走之后新登记的排在后面；合并时仍按 key 去重、按上限裁旧
+            let mut merged = keep;
+            for item in std::mem::take(&mut *q) {
+                merged =
+                    enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
+            }
+            *q = merged;
+        }
+        if changed {
+            self.bump_matches_revision();
+        }
+        changed
     }
 
     /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。
@@ -1335,11 +1443,19 @@ impl Stores {
         if card_ids.is_empty() {
             return false;
         }
-        // replace = true 是默认：整表替换，错一帧下一帧即纠正（X-01）；
-        // create_run = false：侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）。
-        let changed = self.with_arena(|a| {
-            a.apply_authoritative_card_ids(card_ids, run_id, None, true, false, true)
-        });
+        // TS `applyMemoryArenaDeck` 的 `{ clearRedrafting: false }`（CR-26）：侧车是完整牌集来源，
+        // 但**不是**「重抽结束」的信号——结束重抽只由 Arena.log 的 finish_contains 负责，
+        // 否则陈旧侧车帧会提前关掉重抽，地下竞技场重抽后退回旧牌组。
+        let opts = hm_data::arena::AuthoritativeDeckOpts {
+            run_id,
+            ts: None,
+            clear_redrafting: false,
+            // 侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）
+            create_run: false,
+            // 整表替换：错一帧下一帧即纠正（X-01）
+            replace: true,
+        };
+        let changed = self.with_arena(|a| a.apply_authoritative_card_ids(card_ids, opts));
         if changed {
             self.bump_arena_revision();
         }
@@ -1347,6 +1463,9 @@ impl Stores {
     }
 
     /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。
+    ///
+    /// 由 [`crate::app::deliver_drain`] 在每个 `Pick` 事件前按当拍内存帧设置
+    /// （[`arena_package_members`]；TS `bootArena` 的 pick 分支）。
     pub fn set_arena_package_members(
         &self,
         lookup: Option<Arc<dyn hm_data::arena::store::PackageMembers>>,
@@ -1733,7 +1852,19 @@ impl Stores {
                 deck_code: r.deck_code.as_deref(),
             })
             .collect();
-        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, None);
+        // D3：开局码指纹优先归轮（CR-23），时间窗只兜底。同一串码在轮次表与战绩里反复出现，
+        // 按码记忆化（本次构建内有效；外层整份结果另有 revision 记忆化）
+        let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
+            std::cell::RefCell::default();
+        let fingerprint_of = |code: &str| -> Option<String> {
+            if let Some(hit) = fp_memo.borrow().get(code) {
+                return hit.clone();
+            }
+            let fp = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            fp_memo.borrow_mut().insert(code.to_string(), fp.clone());
+            fp
+        };
+        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, Some(&fingerprint_of));
         let state = read_or_recover(&self.cloud_state);
         let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
         let normal_bundle = score_mod::ArenaStatBundle {
@@ -3042,6 +3173,41 @@ fn refresh_leaderboard_blocking(stores: &Stores, now: i64) -> bool {
     true
 }
 
+/// 内存侧车三选一的面卡 → 礼包子卡（TS `bootArena` 里传给 `setPackageMembersOf` 的闭包）。
+#[derive(Debug)]
+struct ChoicePackageMembers {
+    choices: Vec<String>,
+    packages: Vec<Vec<String>>,
+}
+
+impl hm_data::arena::store::PackageMembers for ChoicePackageMembers {
+    fn members_of(&self, face_card_id: &str) -> Option<Vec<String>> {
+        let idx = self.choices.iter().position(|c| c == face_card_id)?;
+        self.packages.get(idx).cloned()
+    }
+}
+
+/// 当拍的 `arenaChoices` / `arenaPackages` → 礼包映射（CR-25）。
+///
+/// 与 TS 同一门槛：**两者都恰好 3 项**才给映射，否则清空（`None`）——
+/// 陈旧或残缺的候选不能把别的礼包子卡塞进 picks。
+#[must_use]
+pub fn arena_package_members(
+    choices: Option<&[String]>,
+    packages: Option<&[Vec<String>]>,
+) -> Option<Arc<dyn hm_data::arena::store::PackageMembers>> {
+    let (Some(choices), Some(packages)) = (choices, packages) else {
+        return None;
+    };
+    if choices.len() != 3 || packages.len() != 3 {
+        return None;
+    }
+    Some(Arc::new(ChoicePackageMembers {
+        choices: choices.to_vec(),
+        packages: packages.to_vec(),
+    }))
+}
+
 /// 单测用：在临时 userData 目录上开一整套真存储（随包数据目录指向仓库的 `data/`）。
 #[cfg(test)]
 #[must_use]
@@ -3350,5 +3516,68 @@ exports.RELATED_CARDS_DATA = {
             ..super::ArenaOfferInput::default()
         };
         assert!(s.build_arena_offer(&only_scene, true).is_none());
+    }
+
+    fn deck_code(cards: Vec<(i64, i64)>) -> String {
+        hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards,
+            sideboards: vec![],
+        })
+        .expect("编码卡组码")
+    }
+
+    /// 同一牌表的「游戏官方」写法：无备牌区时尾部还带一个 `0x00`（本仓编码器不写，见 CR-36），
+    /// 两串码文本不同、牌表相同。
+    fn official_variant(code: &str) -> String {
+        use base64::Engine as _;
+        let mut bytes = base64::engine::general_purpose::STANDARD
+            .decode(code)
+            .expect("解 base64");
+        bytes.push(0);
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// CR-24：同一牌表的两串不同卡组码，卡组战绩要并成一桶（生产注入真实牌表指纹）。
+    #[test]
+    fn deck_stats_merge_different_codes_of_the_same_list() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let a = deck_code(vec![(315, 2), (1007, 2)]);
+        let b = official_variant(&a);
+        assert_ne!(a, b, "前提：两串码文本不同");
+        for (ts, code) in [(1_000, &a), (2_000, &b)] {
+            let mut rec = record(ts);
+            rec["deckCode"] = json!(code);
+            assert!(s.on_match(&rec, false).appended);
+        }
+        let stats = s.with_matches(|m| m.deck_stats(&a, None));
+        assert_eq!(stats.total, 2, "同牌表两串码应并成一桶：{stats:?}");
+    }
+
+    /// CR-23：竞技场 W/L 归轮按开局码指纹优先（D3），时间窗只兜底。
+    #[test]
+    fn arena_match_groups_by_opening_code_fingerprint_first() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let code_a = deck_code(vec![(315, 2), (1007, 2)]);
+        let code_b = deck_code(vec![(315, 1), (1007, 1)]);
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now - 3 * 3_600_000), false);
+            a.note_queued_arena_deck_code("1", &code_a);
+            a.begin_run(Some("draft:2"), Some(now - 2 * 3_600_000), false);
+            a.note_queued_arena_deck_code("2", &code_b);
+        });
+        // 时间上落在第 2 轮的窗口里，但开局码（官方写法，文本不同）属于第 1 轮
+        let mut rec = record(now - 3_600_000);
+        rec["gameType"] = json!("GT_ARENA");
+        rec["deckCode"] = json!(official_variant(&code_a));
+        assert!(s.on_match(&rec, false).appended);
+        let rows = s.build_arena_run_rows(false);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
+        assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
     }
 }

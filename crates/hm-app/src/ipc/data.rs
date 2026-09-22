@@ -642,9 +642,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// 通道 `restore-data`：从备份目录回填 userData，随后要求重启（M8）。
+/// 通道 `restore-data`：从备份目录恢复（M8 / CR-44）。
 ///
-/// 回填**不改内存 store**：盘上的文件换了，内存里那份还是旧的，必须重启。
+/// 两段式（[`hm_data::fs::restore`]）：这里只把备份**暂存**进 `userData/.restore-staging/`
+/// 并写标记，随即自动重启；下次启动在任何 store 打开之前换入（[`crate::app::boot`]）。
+/// 直接覆盖 userData 不行：内存里的旧 store 在重启前的退出 flush、设置变更、下一局落库
+/// 都会把刚恢复的文件盖回旧态。
 #[tauri::command]
 pub async fn restore_data(
     app: AppHandle,
@@ -665,7 +668,7 @@ pub async fn restore_data(
             c.i18n
                 .t(
                     "dialog.restore.message",
-                    "这会用备份覆盖当前数据，且需要重启应用。",
+                    "确定要用该备份覆盖当前数据吗？HearthMate 会随即自动重启以完成恢复。",
                 )
                 .to_string(),
             c.i18n.t("dialog.restore.confirm", "覆盖并恢复").to_string(),
@@ -675,26 +678,45 @@ pub async fn restore_data(
     if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
         return Ok(reply::canceled());
     }
-    let out = tauri::async_runtime::spawn_blocking(move || {
-        match hm_data::fs::backup::restore_user_data_files(
-            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
-            &dir,
-            &user_data,
-        ) {
-            Ok(names) if names.is_empty() => json!({ "ok": false, "error": "empty" }),
-            Ok(names) => {
-                tracing::warn!("[restore] 已从备份恢复 {} 个文件", names.len());
-                json!({ "ok": true, "restored": names })
-            }
-            Err(e) => {
-                tracing::warn!("[restore] 失败：{e}");
-                json!({ "ok": false, "error": "write" })
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| json!({ "ok": false, "error": "write" }));
+    let out =
+        tauri::async_runtime::spawn_blocking(move || restore_backup_blocking(&dir, &user_data))
+            .await
+            .unwrap_or_else(|_| json!({ "ok": false, "error": "write" }));
+    if out["restarting"] == json!(true) {
+        // 先让这次回复回到渲染层（toast「即将重启」），再请求重启；
+        // 退出流程照常 flush（写的是旧目录，换入在下次启动 store 打开之前）
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS)).await;
+            tracing::warn!("[restore] 备份已暂存，重启以换入");
+            handle.request_restart();
+        });
+    }
     Ok(out)
+}
+
+/// 暂存成功到自动重启之间留给渲染层显示 toast 的时间。
+const RESTORE_RESTART_DELAY_MS: u64 = 1_500;
+
+/// `restore-data` 的落盘那一半（无 `AppHandle`，便于单测）：只暂存 + 写标记，不动 userData。
+///
+/// 成功时 `restarting: true`（调用方据此请求重启）；失败时暂存与标记都已清掉。
+fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -> Value {
+    match hm_data::fs::restore::stage_restore(
+        &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
+        dir,
+        user_data,
+    ) {
+        Ok(names) if names.is_empty() => json!({ "ok": false, "error": "empty" }),
+        Ok(names) => {
+            tracing::warn!("[restore] 已暂存备份 {} 个文件，等重启换入", names.len());
+            json!({ "ok": true, "restored": names, "restarting": true })
+        }
+        Err(e) => {
+            tracing::warn!("[restore] 失败：{e}");
+            json!({ "ok": false, "error": "write" })
+        }
+    }
 }
 
 /// 主进程二次确认框；点第一个按钮（index 0）才算确认。
@@ -1022,5 +1044,41 @@ mod tests {
         )
         .expect("空目录");
         assert!(none.is_empty(), "空备份目录 → error:'empty'");
+    }
+
+    /// CR-44：恢复只暂存 + 写标记，**不动** userData——内存里的旧 store 在重启前的任何回写
+    /// （退出 flush / 设置变更 / 下一局落库）都写不到恢复结果上；下次启动 store 打开前才换入。
+    #[test]
+    fn restore_stages_and_swaps_in_before_stores_open() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        std::fs::create_dir_all(&ud).expect("mkdir");
+        std::fs::create_dir_all(&bk).expect("mkdir");
+        std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
+        std::fs::write(bk.join("arena.json"), "{\"restored\":true}").expect("写备份");
+        let out = super::restore_backup_blocking(&bk, &ud);
+        assert_eq!(out["ok"], json!(true), "{out}");
+        assert_eq!(out["restored"], json!(["arena.json"]));
+        assert_eq!(
+            std::fs::read_to_string(ud.join("arena.json")).expect("读"),
+            "{\"current\":true}",
+            "重启前 userData 不得被改写"
+        );
+        assert_eq!(out["restarting"], json!(true), "成功后要自动重启");
+        // 下次启动：Stores::open 之前换入
+        assert!(matches!(
+            hm_data::fs::restore::apply_pending_restore(&ud).expect("换入"),
+            hm_data::fs::restore::RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(
+            std::fs::read_to_string(ud.join("arena.json")).expect("读"),
+            "{\"restored\":true}"
+        );
+        // 空目录：不暂存、不重启
+        let empty = root.path().join("empty");
+        std::fs::create_dir_all(&empty).expect("mkdir");
+        let out = super::restore_backup_blocking(&empty, &ud);
+        assert_eq!(out, json!({ "ok": false, "error": "empty" }));
     }
 }

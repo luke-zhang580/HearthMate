@@ -115,6 +115,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         paths.user_data.display()
     );
 
+    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）
+    apply_pending_restore(&paths.user_data);
+
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
     let mut settings = SettingsStore::load(
@@ -350,6 +353,8 @@ static SESSION_ROWS_REVISION: AtomicI64 = AtomicI64::new(-1);
 /// 顺序是有意的，与 TS 一致：
 ///
 /// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
+///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
+///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
 /// 2. 竞技场事件（含 contains 静默窗）；
 /// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
 /// 4. 内存侧的权威牌集；
@@ -364,6 +369,27 @@ pub fn drain_engine(app: &AppHandle) -> bool {
     let Some(drain) = taken else { return false };
     let stores = ctx.stores();
     let mut changed = deliver_drain(&stores, &drain);
+    // 2'. 追赶期积压的竞技场事件分块投完（CR-29）：每块在锁内只做一次取走，投递在锁外。
+    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
+    loop {
+        let chunk = ctx.with(|c| {
+            c.tracker
+                .as_engine_mut()
+                .filter(|e| e.arena_backlog() > 0)
+                .map(crate::engine::Engine::take_arena_chunk)
+        });
+        let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
+            break;
+        };
+        changed |= deliver_drain(
+            &stores,
+            &crate::engine::EngineDrain {
+                arena_events,
+                mem: drain.mem.clone(),
+                ..crate::engine::EngineDrain::default()
+            },
+        );
+    }
     // 5. 今日战绩切片 → session VM
     changed |= sync_session_rows(&ctx, &stores);
     changed
@@ -374,11 +400,29 @@ pub fn drain_engine(app: &AppHandle) -> bool {
 /// 返回是否有数据变化。
 #[must_use]
 pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::EngineDrain) -> bool {
+    use hm_data::matches::pending::{enrich_match_from_sidecar, sidecar_enrich_allowed};
     let mut changed = false;
+    let now = hm_data::clock::system_now_ms();
+    let mem = drain.mem.as_ref();
 
     // 1. 战绩落库
     for (rec, catchup) in &drain.matches {
-        match serde_json::to_value(rec) {
+        // 好友挑战按设置过滤（TS `shouldPersistMatch`，CR-21）：不落库、不进重试队列，
+        // 但仍要广播——对局内记牌与结果展示不受影响
+        if !hm_core::tracker::model::should_persist_match(
+            rec.game_type.as_deref(),
+            !drain.skip_friendly_matches,
+        ) {
+            changed = true;
+            continue;
+        }
+        // 落库前叠内存帧的 MMR / 段位（TS `bootTracker.onMatch`，CR-22）；
+        // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
+        let mut rec = rec.clone();
+        if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
+            enrich_match_from_sidecar(&mut rec, m.bg_rating, m.rank_detail.as_ref());
+        }
+        match serde_json::to_value(&rec) {
             Ok(v) => {
                 let landed = stores.on_match(&v, *catchup);
                 changed |= landed.appended || landed.queued || landed.failed;
@@ -388,8 +432,25 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         }
     }
 
-    // 2. 竞技场事件
+    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局（TS `applyPendingSidecarEnrichment`）
+    // 时刻现取：上面刚登记的条目带的是登记那一刻，早于它的 `now` 会被补录窗口当成「未来」丢掉
+    if let Some(m) = mem {
+        changed |= stores.apply_pending_sidecar_enrichment(
+            m.bg_rating,
+            m.rank_detail.as_ref(),
+            hm_data::clock::system_now_ms(),
+        );
+    }
+
+    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
+    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次
     for (ev, catchup) in &drain.arena_events {
+        if matches!(ev, hm_core::log::arena::ArenaEvent::Pick { .. }) {
+            stores.set_arena_package_members(crate::stores::arena_package_members(
+                mem.and_then(|m| m.arena_choices.as_deref()),
+                mem.and_then(|m| m.arena_packages.as_deref()),
+            ));
+        }
         changed |= stores.on_arena_event(ev, *catchup);
     }
 
@@ -402,7 +463,12 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 
     // 4. 内存侧车的权威牌集 / 模式回写
     if let Some(draft) = drain.memory_deck.as_ref() {
-        changed |= crate::memory::apply_memory_arena_deck(stores, draft);
+        changed |= crate::memory::apply_memory_arena_deck(
+            stores,
+            draft,
+            mem.and_then(|m| m.scene),
+            hm_data::clock::system_now_ms(),
+        );
     }
     changed
 }
@@ -432,6 +498,44 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
         }
     });
     true
+}
+
+/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；只留痕，不阻塞启动。
+///
+/// 失败时 hm-data 已撤销到恢复前并丢弃标记——照旧数据启动，不会每次启动反复失败。
+fn apply_pending_restore(user_data: &std::path::Path) {
+    use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
+    match apply_pending_restore(user_data) {
+        Ok(RestoreOutcome::Nothing) => {}
+        Ok(RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        }) => tracing::warn!(
+            "[restore] 已从备份换入 {} 个文件（{}）；挪走旧 WAL {:?}；换入前的原文件在 {}",
+            files.len(),
+            files.join(", "),
+            displaced,
+            previous_dir.display()
+        ),
+        Ok(RestoreOutcome::Discarded(why)) => {
+            tracing::error!("[restore] 待换入的备份标记无效，已丢弃（数据未动）：{why}");
+        }
+        Err(e) => tracing::error!("[restore] 换入备份失败，已回退到恢复前的数据：{e}"),
+    }
+}
+
+/// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上（TS `withArenaDeckFrameStats`，CR-28）：
+/// 没有计数时原样返回（不挂空字段）。
+fn with_arena_deck_frame_stats(
+    vm: &hm_core::types::MemReaderVM,
+    stats: Option<crate::memory::ArenaDeckFrameStats>,
+) -> hm_core::types::MemReaderVM {
+    let mut out = vm.clone();
+    if let Some(stats) = stats.filter(|s| !s.is_empty()) {
+        out.arena_deck_frame_stats = Some(stats);
+    }
+    out
 }
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
@@ -917,6 +1021,9 @@ fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         "memReader",
         engine
             .and_then(crate::engine::Engine::mem_reader)
+            .map(|m| {
+                with_arena_deck_frame_stats(m, crate::memory::published_arena_deck_frame_stats())
+            })
             .and_then(|m| serde_json::to_value(m).ok()),
     );
     // 数据面（竞技场 / 落库队列 / 云统计时间戳 / 卡牌库哨兵）
@@ -1266,6 +1373,11 @@ pub fn shutdown(app: &AppHandle) {
     crate::tray::destroy_tray(app);
     tracing::info!("[shutdown] 清理完成");
 }
+
+/// 落库链（[`deliver_drain`]）的接线测试：好友局开关、段位 / 战棋分补录、礼包面卡、侧车牌集。
+#[cfg(test)]
+#[path = "app_drain_tests.rs"]
+mod drain_tests;
 
 #[cfg(test)]
 mod tests {

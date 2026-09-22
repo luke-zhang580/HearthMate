@@ -416,6 +416,68 @@ pub fn enqueue_pending_sidecar_enrichment(
     next
 }
 
+/// 对局结束时刻的补录种类（TS `m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder'`）。
+#[must_use]
+pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
+    if game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS")) {
+        SidecarEnrichKind::Bg
+    } else {
+        SidecarEnrichKind::Ladder
+    }
+}
+
+/// 按赛制取段位（TS `rankForFormat`）：狂野取 `wild`，其余取 `standard`，缺哪个退另一个。
+#[must_use]
+pub fn rank_for_format(
+    detail: Option<&hm_core::types::RankDetail>,
+    format_type: Option<&str>,
+) -> Option<hm_core::types::RankMedal> {
+    let detail = detail?;
+    if format_type == Some("FT_WILD") {
+        detail.wild.clone().or_else(|| detail.standard.clone())
+    } else {
+        detail.standard.clone().or_else(|| detail.wild.clone())
+    }
+}
+
+/// 这一局落库前能不能叠「当前」内存帧的分数。
+///
+/// 实时局一律可以（TS `bootTracker.onMatch` 同）。追赶重放的是**历史**对局：
+/// 内存帧是此刻的分数，只有结束不足补录窗口（[`SIDECAR_ENRICH_MAX_AGE_MS`]）的那几局
+/// 才可信——否则每次冷启动都会把当前 MMR 写进几天前的战棋局，而重放合并「新字段覆盖旧字段」
+/// 会让错值逐次漂移。窗口与补录队列同口径。
+#[must_use]
+pub fn sidecar_enrich_allowed(ended_at: i64, now_ms: i64, catchup: bool) -> bool {
+    !catchup || (0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&(now_ms - ended_at))
+}
+
+/// 落库前叠内存帧的 `bgRating` / `rank`（TS `bootTracker.onMatch` 的补写段）。返回是否改了记录。
+///
+/// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；
+/// - 其余（天梯 / 竞技场 / 好友…，TS 的 `else` 分支同样不分模式）：按赛制取段位徽章。
+pub fn enrich_match_from_sidecar(
+    record: &mut MatchRecord,
+    bg_rating: Option<i64>,
+    rank_detail: Option<&hm_core::types::RankDetail>,
+) -> bool {
+    match sidecar_enrich_kind(record.game_type.as_deref()) {
+        SidecarEnrichKind::Bg => {
+            let Some(rating) = bg_rating.filter(|r| *r > 0) else {
+                return false;
+            };
+            record.bg_rating = Some(rating.clamp(0, 30_000));
+            true
+        }
+        SidecarEnrichKind::Ladder => {
+            let Some(medal) = rank_for_format(rank_detail, record.format_type.as_deref()) else {
+                return false;
+            };
+            record.rank = Some(medal);
+            true
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,6 +621,71 @@ mod tests {
         assert_eq!(list[0].key, "k5");
         let same = enqueue_pending_sidecar_enrichment(&list, mk("k5"), SIDECAR_ENRICH_PENDING_CAP);
         assert_eq!(same.len(), SIDECAR_ENRICH_PENDING_CAP, "同 key 不重复入队");
+    }
+
+    /// CR-22：落库前叠内存帧——战棋写 MMR（夹上限），其余按赛制取段位。
+    #[test]
+    fn enrich_writes_bg_rating_or_rank_by_kind() {
+        use hm_core::types::{RankDetail, RankMedal};
+        let medal = |league: i64| RankMedal {
+            league: Some(league),
+            stars: Some(3),
+            legend: None,
+        };
+        let detail = RankDetail {
+            standard: Some(medal(5)),
+            wild: Some(medal(2)),
+        };
+        let mut bg = rec(1);
+        bg.game_type = Some("GT_BATTLEGROUNDS".into());
+        assert!(enrich_match_from_sidecar(
+            &mut bg,
+            Some(45_000),
+            Some(&detail)
+        ));
+        assert_eq!(bg.bg_rating, Some(30_000), "夹到 30000");
+        assert!(bg.rank.is_none(), "战棋不写段位");
+        let mut bg0 = rec(2);
+        bg0.game_type = Some("GT_BATTLEGROUNDS_FRIENDLY".into());
+        assert!(
+            !enrich_match_from_sidecar(&mut bg0, Some(0), None),
+            "0 分不算读到"
+        );
+        assert!(bg0.bg_rating.is_none());
+
+        let mut ranked = rec(3);
+        ranked.game_type = Some("GT_RANKED".into());
+        ranked.format_type = Some("FT_WILD".into());
+        assert!(enrich_match_from_sidecar(
+            &mut ranked,
+            Some(6000),
+            Some(&detail)
+        ));
+        assert_eq!(ranked.rank, Some(medal(2)), "狂野取 wild");
+        assert!(ranked.bg_rating.is_none(), "天梯不写 MMR");
+        let only_std = RankDetail {
+            standard: Some(medal(5)),
+            wild: None,
+        };
+        assert_eq!(
+            rank_for_format(Some(&only_std), Some("FT_WILD")),
+            Some(medal(5)),
+            "缺 wild 退 standard"
+        );
+        assert_eq!(rank_for_format(None, Some("FT_STANDARD")), None);
+    }
+
+    /// 追赶重放只对补录窗口内的对局叠当前帧；实时局一律叠。
+    #[test]
+    fn enrich_window_only_gates_catchup() {
+        let now = 100 * 60 * 1000;
+        assert!(sidecar_enrich_allowed(0, now, false));
+        assert!(!sidecar_enrich_allowed(0, now, true));
+        assert!(sidecar_enrich_allowed(now - 1000, now, true));
+        assert!(
+            !sidecar_enrich_allowed(now + 1000, now, true),
+            "未来时刻不信"
+        );
     }
 
     #[test]

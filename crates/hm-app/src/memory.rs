@@ -37,6 +37,7 @@
 //!   混合 DPI 多显示器下要在真机核对；
 //! - 附着失败（权限 / 杀软）时按「读不到窗口」处理，悬浮层回落显示器工作区。
 
+use indexmap::IndexMap;
 use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
@@ -337,6 +338,15 @@ fn arena_deck_fingerprint(slots: &[hm_memory::protocol::DeckSlot]) -> String {
         .join("|")
 }
 
+/// 轮次已存牌集的指纹，与 [`arena_deck_fingerprint`] 同口径（TS `arenaDeckFingerprint(run.deck)`）。
+#[must_use]
+fn run_deck_fingerprint(deck: &[hm_core::types::ArenaDeckEntry]) -> String {
+    deck.iter()
+        .map(|d| format!("{}x{}", d.card_id, d.count))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 /// `DeckSlots` → `apply_authoritative_card_ids` 要的逐张 id 列表。
 #[must_use]
 fn expand_slots(slots: &[hm_memory::protocol::DeckSlot]) -> Vec<String> {
@@ -349,11 +359,25 @@ fn expand_slots(slots: &[hm_memory::protocol::DeckSlot]) -> Vec<String> {
     out
 }
 
-/// TS `applyMemoryArenaDeck` 的去重状态（TS 的 `ctx.arenaMemoryDeckApply`）。
+/// 帧计数表（`HsVM.memoryReader.arenaDeckFrameStats`）：键 → 帧数与首末时刻。
+pub type ArenaDeckFrameStats = IndexMap<String, hm_core::types::ArenaDeckFrameStat>;
+
+/// 汇总日志节流（TS `ARENA_DECK_FRAME_LOG_MS`）：每 60 s 或键集合变化时打一条。
+pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
+
+/// TS `applyMemoryArenaDeck` 的去重状态与 A-01 影响度量（TS 的 `ctx.arenaMemoryDeckApply`
+/// + `arenaDeckFrameStats*` 三个字段）。
 #[derive(Debug, Default)]
 pub struct ArenaMemoryDeckApply {
     last_run_id: String,
     last_fp: String,
+    /// 帧计数（Q6 的裁决依据，CR-28）：进程内累计。
+    stats: ArenaDeckFrameStats,
+    /// 上次打汇总日志 / 发布快照的时刻与当时的键数。
+    log_at: i64,
+    log_keys: usize,
+    /// 低频快照（随 `hs.memReader.arenaDeckFrameStats` 下发）；`None` = 还没发布过。
+    published: Option<ArenaDeckFrameStats>,
 }
 
 impl ArenaMemoryDeckApply {
@@ -361,15 +385,24 @@ impl ArenaMemoryDeckApply {
     ///
     /// 门禁与 TS 一致：无进行中轮次 / 空快照**只读不写、绝不建轮**（A-01）；
     /// 侧车的 `m_undergroundActive` 只补写模式未知的进行中轮次，不覆盖手选与对局 gameType。
+    ///
+    /// `scene` 是同一拍 `hs.memReader.scene`（帧计数的第三维），`now` 是 epoch ms。
     pub fn apply(
         &mut self,
         stores: &crate::stores::Stores,
         draft: &hm_memory::protocol::ArenaDraft,
+        scene: Option<i64>,
+        now: i64,
     ) -> bool {
         use hm_core::types::ArenaMode;
-        let (run_id, run_mode, redrafting) = stores.with_arena(|a| {
-            a.current().map_or((None, None, false), |r| {
-                (Some(r.id.clone()), r.mode, r.redrafting == Some(true))
+        let (run_id, run_mode, redrafting, run_deck_fp) = stores.with_arena(|a| {
+            a.current().map_or((None, None, false, String::new()), |r| {
+                (
+                    Some(r.id.clone()),
+                    r.mode,
+                    r.redrafting == Some(true),
+                    run_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
+                )
             })
         });
         let mut changed = false;
@@ -390,10 +423,10 @@ impl ArenaMemoryDeckApply {
         let Some(decks) = draft.decks.as_ref() else {
             return changed;
         };
-        let Some(slots) =
-            pick_arena_memory_deck(decks, draft.underground_active, redrafting, run_mode)
-                .filter(|d| !d.slots.is_empty())
-        else {
+        let picked = pick_arena_memory_deck(decks, draft.underground_active, redrafting, run_mode);
+        // A-01 影响度量（CR-28）：门禁之前计数，挡下的帧也要记（Q6 要看的正是这部分）
+        changed |= self.note_frame(&arena_deck_frame_key(run_id.is_some(), picked, scene), now);
+        let Some(slots) = picked.filter(|d| !d.slots.is_empty()) else {
             return changed;
         };
         // 无进行中轮次：只读不写（建幽灵轮会截胡后续 add_pick）
@@ -404,18 +437,102 @@ impl ArenaMemoryDeckApply {
             self.last_fp.clear();
         }
         let fp = arena_deck_fingerprint(&slots.slots);
-        if fp == self.last_fp {
+        // 跳过条件与 TS 同（CR-27）：与上次写入相同**且**轮次当前牌集也相同。
+        // 只比 last_fp 的话，牌集被开局码 / 日志快照改写后同一侧车帧永远不会再纠正
+        if fp == self.last_fp && run_deck_fp == fp {
             return changed;
         }
+        // 只在真的写入后记指纹：没写成（内容相同 / 门禁挡下）的下一帧还要再试
         if stores.apply_memory_arena_deck(&expand_slots(&slots.slots), Some(&run_id)) {
             self.last_fp = fp;
             changed = true;
-        } else {
-            // 未写入（门禁挡下 / 内容相同）也记下指纹，免得每帧重算
-            self.last_fp = fp;
         }
         changed
     }
+}
+
+impl ArenaMemoryDeckApply {
+    /// 记一帧并按节流发布快照、打汇总日志（TS `noteArenaDeckFrame` + `publishArenaDeckFrameStats`）。
+    /// 返回快照是否刚更新（调用方据此广播，让状态页拿到新数字）。
+    fn note_frame(&mut self, key: &str, now: i64) -> bool {
+        match self.stats.get_mut(key) {
+            Some(cur) => {
+                cur.frames += 1;
+                cur.last_ts = now;
+            }
+            None => {
+                self.stats.insert(
+                    key.to_string(),
+                    hm_core::types::ArenaDeckFrameStat {
+                        frames: 1,
+                        first_ts: now,
+                        last_ts: now,
+                    },
+                );
+            }
+        }
+        let keys = self.stats.len();
+        if !arena_deck_frame_stats_should_log(now, self.log_at, keys, self.log_keys) {
+            return false;
+        }
+        self.log_at = now;
+        self.log_keys = keys;
+        self.published = Some(self.stats.clone());
+        tracing::info!(
+            "[arena] sidecar deck frames: {}",
+            format_arena_deck_frame_stats(&self.stats)
+        );
+        true
+    }
+
+    /// 最近一次发布的帧计数快照（TS `ctx.arenaDeckFrameStatsPublished`）。
+    #[must_use]
+    pub fn published(&self) -> Option<&ArenaDeckFrameStats> {
+        self.published.as_ref()
+    }
+}
+
+/// 汇总日志 / 状态页一行（TS `formatArenaDeckFrameStats`）：按帧数降序（同数保持出现顺序），
+/// `键×帧数` 以 ` · ` 相连。
+#[must_use]
+pub fn format_arena_deck_frame_stats(stats: &ArenaDeckFrameStats) -> String {
+    let mut rows: Vec<(&String, i64)> = stats.iter().map(|(k, v)| (k, v.frames)).collect();
+    // 稳定排序：同帧数保持出现顺序（JS `Array.prototype.sort` 同样稳定）
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+    rows.iter()
+        .map(|(k, n)| format!("{k}×{n}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// 汇总日志节流（TS `arenaDeckFrameStatsShouldLog`）。
+#[must_use]
+pub fn arena_deck_frame_stats_should_log(
+    now: i64,
+    last_log_at: i64,
+    key_count: usize,
+    last_key_count: usize,
+) -> bool {
+    key_count != last_key_count || now - last_log_at >= ARENA_DECK_FRAME_LOG_MS
+}
+
+/// 帧计数的键（TS `arenaDeckFrameStatKey`）：`<run|noRun>/<none|empty|nonEmpty>/scene<n|?>`。
+#[must_use]
+fn arena_deck_frame_key(
+    has_run: bool,
+    slots: Option<&hm_memory::protocol::DeckSlots>,
+    scene: Option<i64>,
+) -> String {
+    let slots = match slots {
+        None => "none",
+        Some(d) if d.slots.is_empty() => "empty",
+        Some(_) => "nonEmpty",
+    };
+    let scene = scene.map_or_else(|| "?".to_string(), |n| n.to_string());
+    format!(
+        "{}/{slots}/scene{scene}",
+        if has_run { "run" } else { "noRun" }
+    )
 }
 
 /// 进程内那一份去重状态（TS 里挂在 `AppContext` 上）。
@@ -425,13 +542,37 @@ static ARENA_MEM_DECK: std::sync::Mutex<Option<ArenaMemoryDeckApply>> = std::syn
 pub fn apply_memory_arena_deck(
     stores: &crate::stores::Stores,
     draft: &hm_memory::protocol::ArenaDraft,
+    scene: Option<i64>,
+    now: i64,
 ) -> bool {
     let mut guard = ARENA_MEM_DECK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guard
-        .get_or_insert_with(ArenaMemoryDeckApply::default)
-        .apply(stores, draft)
+    let state = guard.get_or_insert_with(ArenaMemoryDeckApply::default);
+    let changed = state.apply(stores, draft, scene, now);
+    if changed {
+        // 快照另存一份：状态帧在 `Ctx` 锁内读它，不能去等这把会跨磁盘写的锁
+        *PUBLISHED_FRAME_STATS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = state.published().cloned();
+    }
+    changed
+}
+
+/// [`published_arena_deck_frame_stats`] 的数据源（只在发布时整份换新）。
+static PUBLISHED_FRAME_STATS: std::sync::Mutex<Option<ArenaDeckFrameStats>> =
+    std::sync::Mutex::new(None);
+
+/// 最近一次发布的帧计数快照（状态帧 `hs.memReader.arenaDeckFrameStats` 的数据源）。
+/// 还没有任何计数时为 `None`（TS `withArenaDeckFrameStats`：无数据不挂字段）。
+#[must_use]
+pub fn published_arena_deck_frame_stats() -> Option<ArenaDeckFrameStats> {
+    PUBLISHED_FRAME_STATS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .cloned()
 }
 
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
@@ -640,6 +781,165 @@ mod tests {
         assert_eq!(hs_window_fingerprint(Some(&later)), key1, "ts 变不算变");
         // 指纹相同 → 线程不会重算，updatedAt 停在 1000
         assert_eq!(vm1.updated_at, 1000);
+    }
+
+    fn run_state(s: &crate::stores::Stores) -> (Option<bool>, Vec<String>) {
+        s.with_arena(|a| {
+            a.current().map_or((None, Vec::new()), |r| {
+                (
+                    r.redrafting,
+                    r.deck
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|d| format!("{}x{}", d.card_id, d.count))
+                        .collect(),
+                )
+            })
+        })
+    }
+
+    /// CR-26：侧车牌集写入**不得**结束重抽（TS `clearRedrafting: false`）——
+    /// 结束重抽只由 Arena.log 的 `finishContains` 负责，否则陈旧侧车帧会提前关掉重抽，
+    /// 地下竞技场重抽后退回旧牌组。
+    #[test]
+    fn sidecar_deck_write_keeps_redrafting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+            a.begin_redraft(Some(now));
+        });
+        assert_eq!(run_state(&s).0, Some(true), "前提：重抽中");
+        let draft = hm_memory::protocol::ArenaDraft {
+            underground_active: Some(true),
+            decks: Some(ArenaDecks {
+                underground_redraft: Some(slots("CS2_029")),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let mut st = super::ArenaMemoryDeckApply::default();
+        assert!(st.apply(&s, &draft, None, 0), "侧车牌集该写入");
+        let (redrafting, deck) = run_state(&s);
+        assert_eq!(deck, vec!["CS2_029x2".to_string()]);
+        assert_eq!(redrafting, Some(true), "侧车写入不得清掉 redrafting");
+    }
+
+    /// CR-27：同一帧侧车牌集被别的来源（开局码 / 日志快照）改写后，下一帧仍要纠正回来——
+    /// 去重条件是「与上次写入相同 **且** 轮次当前牌集也相同」（TS 同）。
+    #[test]
+    fn sidecar_deck_is_rewritten_after_another_source_changed_the_run() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+        });
+        let draft = hm_memory::protocol::ArenaDraft {
+            underground_active: Some(false),
+            decks: Some(ArenaDecks {
+                draft: Some(slots("CS2_029")),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let mut st = super::ArenaMemoryDeckApply::default();
+        assert!(st.apply(&s, &draft, None, 0));
+        assert_eq!(run_state(&s).1, vec!["CS2_029x2".to_string()]);
+        // 别的来源把牌集改了
+        s.with_arena(|a| {
+            a.apply_authoritative_card_ids(
+                &["CS2_213".to_string()],
+                hm_data::arena::AuthoritativeDeckOpts {
+                    run_id: None,
+                    ts: None,
+                    clear_redrafting: false,
+                    create_run: false,
+                    replace: true,
+                },
+            )
+        });
+        assert_eq!(run_state(&s).1, vec!["CS2_213x1".to_string()]);
+        // 同一侧车帧再来：要纠正回来
+        assert!(
+            st.apply(&s, &draft, None, 0),
+            "轮次牌集已被改写，同指纹也要重写"
+        );
+        assert_eq!(run_state(&s).1, vec!["CS2_029x2".to_string()]);
+        // 这回真的相同：跳过
+        assert!(!st.apply(&s, &draft, None, 0));
+    }
+
+    /// CR-28：Q6 的裁决依据——按「有无轮次 × slots none/empty/nonEmpty × scene」计数，
+    /// 首帧（键集合变化）立即发布，之后每 60 s 或出现新键才再发布。
+    #[test]
+    fn frame_stats_count_by_run_slots_and_scene() {
+        use super::{format_arena_deck_frame_stats, ArenaMemoryDeckApply, ARENA_DECK_FRAME_LOG_MS};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let with_draft = |d: Option<DeckSlots>| hm_memory::protocol::ArenaDraft {
+            decks: Some(ArenaDecks {
+                draft: d,
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let mut st = ArenaMemoryDeckApply::default();
+        let t0 = 1_000_000;
+        // 无轮次、有牌集：只计数不建轮
+        assert!(st.apply(&s, &with_draft(Some(slots("CS2_029"))), Some(10), t0));
+        assert!(s.with_arena(|a| a.current().is_none()), "绝不建轮");
+        let published = st.published().expect("首帧即发布").clone();
+        assert_eq!(published["noRun/nonEmpty/scene10"].frames, 1);
+        // 同键再来一帧：计数涨，但 60 s 内不重发布
+        assert!(!st.apply(
+            &s,
+            &with_draft(Some(slots("CS2_029"))),
+            Some(10),
+            t0 + 1_000
+        ));
+        assert_eq!(
+            st.published().expect("快照")["noRun/nonEmpty/scene10"].frames,
+            1
+        );
+        // 有轮次、空 slots、场景未知：新键 → 立即再发布
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(t0), false);
+        });
+        let empty = DeckSlots { slots: Vec::new() };
+        assert!(st.apply(&s, &with_draft(Some(empty)), None, t0 + 2_000));
+        let published = st.published().expect("快照").clone();
+        assert_eq!(published["noRun/nonEmpty/scene10"].frames, 2);
+        assert_eq!(published["run/empty/scene?"].frames, 1);
+        // 有 decks 但本模式挑不出牌集：none
+        let _ = st.apply(
+            &s,
+            &with_draft(None),
+            Some(10),
+            t0 + ARENA_DECK_FRAME_LOG_MS + 2_000,
+        );
+        let published = st.published().expect("快照").clone();
+        let none = &published["run/none/scene10"];
+        assert_eq!(
+            (none.frames, none.first_ts),
+            (1, t0 + ARENA_DECK_FRAME_LOG_MS + 2_000)
+        );
+        assert_eq!(
+            format_arena_deck_frame_stats(&published),
+            "noRun/nonEmpty/scene10×2 · run/empty/scene?×1 · run/none/scene10×1"
+        );
+    }
+
+    /// 汇总日志节流：键数变化立即打，否则满 60 s 才打。
+    #[test]
+    fn frame_stats_log_throttle() {
+        use super::arena_deck_frame_stats_should_log as should;
+        assert!(should(0, 0, 1, 0), "首个键");
+        assert!(!should(59_999, 0, 1, 1));
+        assert!(should(60_000, 0, 1, 1));
+        assert!(should(10, 0, 2, 1), "新键立即打");
     }
 
     #[cfg(not(windows))]
