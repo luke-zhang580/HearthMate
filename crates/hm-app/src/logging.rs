@@ -37,6 +37,13 @@ pub const LOG_KEEP_FILES: usize = 5;
 pub const LOG_MAX_ENTRY: usize = 8192;
 /// 连续写失败达到此数即停写（磁盘满 / 无权限）。
 pub const LOG_MAX_WRITE_ERRORS: u32 = 5;
+/// 同消息折叠窗口（EN-15）：窗口内同一条（去掉时间戳后逐字相同）只落首条，
+/// 窗口过后（或被挤出、或关闭时）补一行「重复 N 次」。
+pub const LOG_DEDUP_WINDOW_MS: i64 = 30_000;
+/// 同时跟踪的不同消息数；满了先结算最老的一条。
+pub const LOG_DEDUP_SLOTS: usize = 16;
+/// 「重复 N 次」一行里带出的原文预览长度（字符）。
+const LOG_DEDUP_PREVIEW_CHARS: usize = 160;
 
 /// 日志级别，与 TS `LogLevel` 同集合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,9 +400,31 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// 折叠中的一条消息。
+#[derive(Debug)]
+struct RepeatSlot {
+    /// 去掉时间戳后的整行（级别 + 正文）
+    key: String,
+    /// 首条落盘的时刻
+    since_ms: i64,
+    /// 窗口内被吞掉的次数
+    suppressed: u64,
+}
+
+/// 折叠键：去掉行首时间戳（`tracing` fmt 层每行都不同），其余逐字比较。
+fn dedup_key(line: &str) -> &str {
+    if line.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        if let Some((_, rest)) = line.split_once(char::is_whitespace) {
+            return rest.trim_start();
+        }
+    }
+    line
+}
+
 /// 按大小轮转的文件 appender（TS `RollingFileLogger`）。
 ///
 /// 任何 I/O 失败只计数，绝不抛回调用方——日志落盘不能反过来打断业务。
+/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条（EN-15，TS 版没有这一步）。
 #[derive(Debug)]
 pub struct RollingFileLogger {
     dir: PathBuf,
@@ -407,6 +436,10 @@ pub struct RollingFileLogger {
     write_errors: u32,
     closed: bool,
     last_error: Option<String>,
+    /// 时钟（测试注入；生产是 [`now_ms`]）
+    clock: fn() -> i64,
+    /// 折叠中的消息（按首条时刻从旧到新）
+    repeats: Vec<RepeatSlot>,
 }
 
 impl RollingFileLogger {
@@ -437,7 +470,16 @@ impl RollingFileLogger {
             write_errors: 0,
             closed: false,
             last_error: None,
+            clock: now_ms,
+            repeats: Vec::new(),
         }
+    }
+
+    /// 换时钟（测试用：驱动折叠窗口而不真等 30 秒）。
+    #[must_use]
+    pub fn with_clock(mut self, clock: fn() -> i64) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// 当前日志文件的绝对路径。
@@ -464,25 +506,83 @@ impl RollingFileLogger {
         self.write_errors >= LOG_MAX_WRITE_ERRORS
     }
 
-    /// 写一条（自带时间戳、级别、脱敏与截断）。
+    /// 写一条（自带时间戳、级别、脱敏与截断；窗口内重复的折叠掉）。
     pub fn write(&mut self, level: LogLevel, body: &str) {
-        let line = format_log_line(
-            level,
-            &iso_ms(now_ms()),
-            &format_log_body(body, self.max_entry),
-        );
+        let now = (self.clock)();
+        let body = format_log_body(body, self.max_entry);
+        let key = format!("[{}] {body}", level.as_upper());
+        if !self.admit(&key, now) {
+            return;
+        }
+        let line = format_log_line(level, &iso_ms(now), &body);
         self.append(line.as_bytes());
     }
 
-    /// 写已经成行的原始字节（`tracing` 的 fmt 层走这条）。仍然过脱敏与截断。
+    /// 写已经成行的原始字节（`tracing` 的 fmt 层走这条）。仍然过脱敏、截断与折叠。
     pub fn append_formatted(&mut self, raw: &[u8]) {
         let text = String::from_utf8_lossy(raw);
         let trimmed = text.trim_end_matches(['\n', '\r']);
         if trimmed.is_empty() {
             return;
         }
+        let now = (self.clock)();
         let mut line = format_log_body(trimmed, self.max_entry);
+        let key = dedup_key(&line).to_string();
+        if !self.admit(&key, now) {
+            return;
+        }
         line.push('\n');
+        self.append(line.as_bytes());
+    }
+
+    /// 折叠闸：先结算过期的槽位；同键在窗口内 → 计数并吞掉；否则占一个新槽位放行。
+    fn admit(&mut self, key: &str, now: i64) -> bool {
+        if self.closed || self.stopped() {
+            return false;
+        }
+        self.settle_repeats(now, false);
+        if let Some(slot) = self.repeats.iter_mut().find(|s| s.key == key) {
+            slot.suppressed += 1;
+            return false;
+        }
+        if self.repeats.len() >= LOG_DEDUP_SLOTS {
+            let oldest = self.repeats.remove(0);
+            self.write_repeat_summary(&oldest, now);
+        }
+        self.repeats.push(RepeatSlot {
+            key: key.to_string(),
+            since_ms: now,
+            suppressed: 0,
+        });
+        true
+    }
+
+    /// 结算槽位：`all` 为真时全部结算（关闭时），否则只结算窗口已过的。
+    fn settle_repeats(&mut self, now: i64, all: bool) {
+        if self.repeats.is_empty() {
+            return;
+        }
+        let (done, keep): (Vec<RepeatSlot>, Vec<RepeatSlot>) = std::mem::take(&mut self.repeats)
+            .into_iter()
+            .partition(|s| all || now - s.since_ms >= LOG_DEDUP_WINDOW_MS);
+        self.repeats = keep;
+        for slot in &done {
+            self.write_repeat_summary(slot, now);
+        }
+    }
+
+    /// 「重复 N 次」一行（有被吞掉的才写）。直接 append，不再过折叠闸。
+    fn write_repeat_summary(&mut self, slot: &RepeatSlot, now: i64) {
+        if slot.suppressed == 0 {
+            return;
+        }
+        let preview: String = slot.key.chars().take(LOG_DEDUP_PREVIEW_CHARS).collect();
+        let secs = (now - slot.since_ms).max(0) / 1000;
+        let body = format!(
+            "[log] 上一条重复 {} 次（{secs} 秒内已折叠）：{preview}",
+            slot.suppressed
+        );
+        let line = format_log_line(LogLevel::Info, &iso_ms(now), &body);
         self.append(line.as_bytes());
     }
 
@@ -526,8 +626,12 @@ impl RollingFileLogger {
         self.size = 0;
     }
 
-    /// 关闭（此后 [`Self::write`] 静默丢弃）。
+    /// 关闭（此后 [`Self::write`] 静默丢弃）。折叠中的计数先结算落盘。
     pub fn close(&mut self) {
+        if !self.closed {
+            let now = (self.clock)();
+            self.settle_repeats(now, true);
+        }
         self.closed = true;
     }
 
@@ -645,12 +749,38 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
         let payload = panic_payload_text(info.payload());
         let body = format!("[panic] {location}: {payload}");
         if let Some(h) = handle.as_ref() {
-            if let Ok(mut lg) = h.lock() {
-                lg.write(LogLevel::Error, &body);
-            }
+            let _ = log_panic_line(h, &body);
         }
         previous(info);
     }));
+}
+
+/// panic 时取 logger 的重试次数与间隔：别的线程正在写一行时稍等，同线程持锁（panic 发生在
+/// 写日志途中）时放弃——`lock()` 在那种情况下会自锁，整个进程卡死在 panic hook 里（EN-15）。
+const PANIC_LOCK_ATTEMPTS: u32 = 20;
+const PANIC_LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// 把 panic 那一行写进日志；拿不到锁返回 `false`（stderr 那一份仍由上一个 hook 打出）。
+pub fn log_panic_line(handle: &LogHandle, body: &str) -> bool {
+    for attempt in 0..PANIC_LOCK_ATTEMPTS {
+        match handle.try_lock() {
+            Ok(mut lg) => {
+                lg.write(LogLevel::Error, body);
+                return true;
+            }
+            // 毒化：上一个持锁者已经 panic 退出，数据仍可用
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                p.into_inner().write(LogLevel::Error, body);
+                return true;
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if attempt + 1 < PANIC_LOCK_ATTEMPTS {
+                    std::thread::sleep(PANIC_LOCK_BACKOFF);
+                }
+            }
+        }
+    }
+    false
 }
 
 fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
@@ -666,9 +796,9 @@ fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        civil_from_days, format_log_body, format_log_line, home_variants, iso_ms,
-        redact_home_paths, redact_log_text, rotated_log_name, rotation_plan, LogLevel,
-        RollingFileLogger,
+        civil_from_days, dedup_key, format_log_body, format_log_line, home_variants, iso_ms,
+        log_panic_line, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
+        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
     };
 
     #[test]
@@ -839,6 +969,145 @@ mod tests {
         }
         assert!(lg.last_error().is_none());
         assert!(!lg.stopped());
+    }
+
+    /// EN-15：同一条日志在折叠窗口内重复只落首条（穿透失败每 16 ms 一条 warn 曾在半小时内刷满 10 MB）。
+    #[test]
+    fn repeated_line_is_written_once_within_window() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2);
+        for _ in 0..50 {
+            lg.write(LogLevel::Warn, "[overlay] 穿透设置失败：x");
+        }
+        // tracing 的 fmt 层每行时间戳不同，去掉时间戳后同文即同一条
+        for i in 0..50 {
+            lg.append_formatted(
+                format!(
+                    "2026-09-22T00:00:{:02}.000000Z  WARN hm_app::overlay: same\n",
+                    i % 60
+                )
+                .as_bytes(),
+            );
+        }
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches("穿透设置失败").count(), 1, "{text}");
+        assert_eq!(text.matches("hm_app::overlay: same").count(), 1, "{text}");
+    }
+
+    thread_local! {
+        static FAKE_NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(1_000_000) };
+    }
+    fn fake_now() -> i64 {
+        FAKE_NOW.with(std::cell::Cell::get)
+    }
+    fn set_now(ms: i64) {
+        FAKE_NOW.with(|c| c.set(ms));
+    }
+
+    /// 窗口过后补一行「重复 N 次」，同一条再来时重新落首条；关闭时结算未到期的计数。
+    #[test]
+    fn repeat_summary_is_written_after_window_and_on_close() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        set_now(1_000_000);
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2)
+            .with_clock(fake_now);
+        for i in 0..100 {
+            set_now(1_000_000 + i * 16);
+            lg.write(LogLevel::Warn, "spam");
+        }
+        lg.write(LogLevel::Info, "other");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches("[WARN] spam").count(), 1);
+        assert!(!text.contains("重复"), "窗口没过不结算：{text}");
+
+        // 窗口过后：先结算上一段（99 次），再把这条当新的首条落盘
+        set_now(1_000_000 + LOG_DEDUP_WINDOW_MS + 1);
+        lg.write(LogLevel::Warn, "spam");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(
+            text.contains("[log] 上一条重复 99 次（30 秒内已折叠）：[WARN] spam"),
+            "{text}"
+        );
+        assert_eq!(text.matches(" [WARN] spam\n").count(), 2, "{text}");
+        let summary_at = text.find("上一条重复 99 次").expect("有结算行");
+        let second_at = text.rfind(" [WARN] spam\n").expect("有第二条");
+        assert!(summary_at < second_at, "结算行必须在新首条之前");
+
+        // 关闭时未到期的计数也要落盘
+        lg.write(LogLevel::Warn, "spam");
+        lg.write(LogLevel::Warn, "spam");
+        lg.close();
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(text.contains("上一条重复 2 次"), "{text}");
+    }
+
+    /// 不同消息各占一个槽位；槽位满了挤出最老的并结算它。
+    #[test]
+    fn dedup_slots_are_bounded_and_evicted_oldest_first() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        set_now(5_000_000);
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2)
+            .with_clock(fake_now);
+        lg.write(LogLevel::Warn, "first");
+        lg.write(LogLevel::Warn, "first");
+        for i in 0..LOG_DEDUP_SLOTS {
+            lg.write(LogLevel::Info, &format!("distinct {i}"));
+        }
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(
+            text.contains("上一条重复 1 次（0 秒内已折叠）：[WARN] first"),
+            "{text}"
+        );
+        // 被挤出后同一条再来，按新消息落盘
+        lg.write(LogLevel::Warn, "first");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches(" [WARN] first\n").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn dedup_key_strips_leading_timestamp_only() {
+        assert_eq!(
+            dedup_key("2026-09-22T00:00:01.000000Z  WARN a: b"),
+            "WARN a: b"
+        );
+        assert_eq!(dedup_key("WARN a: b"), "WARN a: b");
+    }
+
+    /// EN-15：panic hook 用 try_lock——同线程已持锁（panic 发生在写日志途中）时放弃而不是自锁；
+    /// 锁空出来后照常落盘。
+    #[test]
+    fn panic_line_does_not_deadlock_when_lock_is_held() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2),
+        ));
+        let guard = handle.lock().expect("持锁");
+        let started = std::time::Instant::now();
+        assert!(!log_panic_line(&handle, "[panic] held"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        drop(guard);
+        assert!(log_panic_line(&handle, "[panic] free"));
+        let file = handle.lock().expect("持锁").file();
+        let text = std::fs::read_to_string(file).expect("读日志");
+        assert!(text.contains("[ERROR] [panic] free"));
+        assert!(!text.contains("held"));
+    }
+
+    /// 毒化的锁照样能写（上一个持锁线程 panic 退出）。
+    #[test]
+    fn panic_line_writes_through_poisoned_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2),
+        ));
+        let h2 = std::sync::Arc::clone(&handle);
+        let _ = std::thread::spawn(move || {
+            let _g = h2.lock().expect("持锁");
+            panic!("poison");
+        })
+        .join();
+        assert!(handle.is_poisoned());
+        assert!(log_panic_line(&handle, "[panic] after poison"));
     }
 
     #[test]
