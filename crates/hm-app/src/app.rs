@@ -341,6 +341,8 @@ fn install_engine(app: &AppHandle) {
     engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
     // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
+    // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
+    crate::stores::sync_engine_arena_discover(&ctx.stores(), &mut engine);
     ctx.with(|c| c.tracker = Box::new(engine));
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }

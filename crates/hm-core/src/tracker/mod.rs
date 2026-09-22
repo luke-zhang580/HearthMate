@@ -1235,6 +1235,12 @@ impl Tracker {
         self.arena_discover_ids = if next.is_empty() { None } else { Some(next) };
     }
 
+    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭）。
+    #[must_use]
+    pub fn arena_discover_pool_size(&self) -> usize {
+        self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
+    }
+
     /// TS `arenaDiscoverHas`。
     fn arena_discover_has(&self, card_id: &str) -> bool {
         let Some(ids) = &self.arena_discover_ids else {

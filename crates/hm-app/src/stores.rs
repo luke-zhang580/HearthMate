@@ -268,6 +268,8 @@ pub struct CloudState {
     pub degraded: bool,
     pub upstream_constructed_patch: Option<String>,
     pub arena_patch_start_ms: Option<i64>,
+    /// 最近一次拿到的竞技场发现池（非空才记；经 [`sync_engine_arena_discover`] 挂进引擎）。
+    pub arena_discover_ids: Option<Vec<String>>,
     pub leaderboard_rows: Vec<hm_data::cloud::leaderboard::BgLeaderboardRow>,
     pub leaderboard_fetched_at: i64,
     pub leaderboard_failed_at: i64,
@@ -1145,6 +1147,14 @@ impl Stores {
 
     pub fn with_cloud_state<R>(&self, f: impl FnOnce(&CloudState) -> R) -> R {
         f(&read_or_recover(&self.cloud_state))
+    }
+
+    /// 最近一次拿到的竞技场发现池（CR-56）。
+    #[must_use]
+    pub fn arena_discover_ids(&self) -> Option<Vec<String>> {
+        read_or_recover(&self.cloud_state)
+            .arena_discover_ids
+            .clone()
     }
 
     /// 单测用：直接摆一份云状态（生产路径一律经 [`refresh_cloud_stats_blocking`]）。
@@ -2737,6 +2747,18 @@ pub fn sync_engine_cards(app: &AppHandle, locale: &str) {
     });
 }
 
+/// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎（TS `refreshCloudStats` 里的
+/// `tracker.setArenaDiscoverIds(arenaDiscover)`，CR-56）。还没拿到过就不动（与 TS 同：只在非空时设）。
+pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
+    apply_arena_discover(engine, stores.arena_discover_ids().as_deref());
+}
+
+fn apply_arena_discover(engine: &mut crate::engine::Engine, ids: Option<&[String]>) {
+    if let Some(ids) = ids.filter(|v| !v.is_empty()) {
+        engine.tracker_mut().set_arena_discover_ids(Some(ids));
+    }
+}
+
 /// 卡库改过之后：重建只读快照（读磁盘，**在 `Ctx` 锁之外**）再推给对局引擎。
 pub fn push_cards_snapshot(app: &AppHandle, locale: &str) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -3132,6 +3154,15 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
     if done {
         // 竞技场派生系列可能换过快照（`apply_arena_discover_pool`）
         sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
+        // 先取出发现池再进 `Ctx` 锁（不在 `Ctx` 锁里拿存储层的锁）
+        let discover = stores.arena_discover_ids();
+        if let Some(ctx) = app.try_state::<AppContext>() {
+            ctx.with(|c| {
+                if let Some(e) = c.tracker.as_engine_mut() {
+                    apply_arena_discover(e, discover.as_deref());
+                }
+            });
+        }
         crate::app::broadcast(app);
     }
 }
@@ -3202,6 +3233,8 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         service_stale,
     );
     if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
+        // 引擎侧的发现池过滤（CR-56）：同样与切片无关，出了阻塞线程后挂进引擎
+        write_or_recover(&stores.cloud_state).arena_discover_ids = Some(ids.clone());
         // 与切片无关的全局派生：不随代际作废，照旧在提交前做（锁外读盘重建快照）
         if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
             // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
@@ -3670,6 +3703,48 @@ mod tests {
         assert!(
             stores.with_cloud_state(|s| s.bg_heroes.is_some()),
             "陈旧数据要回落上屏"
+        );
+    }
+
+    /// CR-56：云刷新拿到的竞技场发现池要挂进对局引擎（TS `tracker.setArenaDiscoverIds`），
+    /// 否则发现池过滤恒关。离线时走陈旧缓存回落，同样生效；新装配的引擎也补挂。
+    #[test]
+    fn arena_discover_pool_reaches_engine_tracker() {
+        use crate::test_support::GatedHttp;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, _entered) = GatedHttp::failing();
+        http.open();
+        stores.set_http_for_test(http);
+        let on = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        };
+        stores.apply_cloud_settings(&on);
+        std::fs::create_dir_all(&stores.paths().cloud_cache).expect("建目录");
+        std::fs::write(
+            stores
+                .paths()
+                .cloud_cache
+                .join("arena-discover-latest.json"),
+            json!({
+                "fetchedAt": hm_data::clock::system_now_ms() as f64 - 1000.0,
+                "data": { "cards": [{ "cardId": "CORE_CS2_029" }, { "cardId": "EX1_001" }] }
+            })
+            .to_string(),
+        )
+        .expect("写缓存");
+        let _ = super::refresh_cloud_stats_blocking(&stores, &on);
+        let mut engine = crate::engine::Engine::new(
+            stores.cards_snapshot(),
+            "zhCN",
+            &stores.paths().bundled_data.join("rules"),
+        );
+        assert_eq!(engine.tracker().arena_discover_pool_size(), 0);
+        super::sync_engine_arena_discover(&stores, &mut engine);
+        assert!(
+            engine.tracker().arena_discover_pool_size() >= 2,
+            "发现池没挂进引擎"
         );
     }
 
