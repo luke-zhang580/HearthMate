@@ -529,6 +529,51 @@ test('cardPop：相关卡使用可点击画廊，clickToPin 再点同卡收起',
   );
 });
 
+test('cardPop：键盘 Tab 到卡牌行出大图，焦点离开且未固定即收起；鼠标按下引发的 focusin 不接管（UI-17）', async () => {
+  await withDom(
+    '<div id="rows"><button id="a" data-card-id="A" data-card-name="甲" data-card-cost="1"></button>' +
+      '<button id="b"></button></div><div id="card-pop" class="hidden"></div>',
+    async ({ byId, window: win }) => {
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      ctx.initSharedState(() => ({ lang: 'zh-CN', i18n: {} }));
+      const cardPop = await importRenderer<CardPopModule>('shared/cardPop.js');
+      const pop = byId('card-pop');
+      const anchor = byId('a');
+      const asked: string[] = [];
+      const controller = cardPop.createCardPop({
+        pop,
+        popSelector: '#card-pop',
+        position: () => undefined,
+        findAnchor: () => anchor,
+        getCardDetails: async (cardId) => {
+          asked.push(cardId);
+          return { card: { name: cardId, cost: 1 }, parents: [], related: [] };
+        },
+        hideWhenDetailAnchorLost: true,
+        mouseCtrlPin: false,
+      });
+      controller.hide();
+      controller.bindHoverContainer(byId('rows'));
+
+      anchor.focus();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(controller.activeCardId(), 'A', '键盘聚焦没有出大图');
+      assert.equal(pop.classList.contains('hidden'), false);
+
+      byId('b').focus();
+      assert.ok(pop.classList.contains('hidden'), '焦点离开后大图没收起');
+
+      // 鼠标按下紧跟的 focusin：不接管（悬停 / 点击固定各有自己的路）
+      asked.length = 0;
+      anchor.dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true }));
+      anchor.focus();
+      await Promise.resolve();
+      assert.deepEqual(asked, [], '鼠标按下引发的 focusin 也去拉了卡牌详情');
+    },
+  );
+});
+
 /* ───────────────────────── appMatches/charts.ts ───────────────────────── */
 
 /** `.test-dist/renderer/js/appMatches/charts.js` 的消费面 */

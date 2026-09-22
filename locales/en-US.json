@@ -167,6 +167,8 @@
   "matches.streakWin": "{n}-win streak",
   "matches.streakLoss": "{n}-loss streak",
   "matches.monthBar": "{ym}: {n} games {rate}%",
+  "matches.trendAria": "Monthly trend: {list}",
+  "matches.rankTrendAria": "Rank curve: {n} points, latest {last}",
   "matches.export.ok": "Exported to {path}",
   "matches.export.cancel": "Export cancelled",
   "matches.export.err": "Export failed; check folder permissions and free space",

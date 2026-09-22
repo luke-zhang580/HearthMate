@@ -10,7 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MouseEvent } from 'happy-dom';
+import { KeyboardEvent, MouseEvent } from 'happy-dom';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 
@@ -246,5 +246,22 @@ test('前缀对不上（不是纯追加）时退回整表重建，不错位', as
     assert.equal(after.length, 5);
     assert.notEqual(after[0], before[0], '前缀变了必须重建，不能拿旧节点顶着');
     assert.equal(new Set(after.map((tr) => tr.dataset.matchKey)).size, 5, '重建后仍有重复行');
+  });
+});
+
+test('战绩行保持表格行语义：不挂 role=button，可展开性走 aria-expanded，Enter 可展开（UI-17）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { matches } = await setupMatches(doc, fakeMatches(3), 20);
+    matches.renderMatches();
+    const rows = rowsOf(doc);
+    assert.equal(rows.length, 3);
+    for (const r of rows) {
+      assert.equal(r.getAttribute('role'), null, 'role=button 会把整行从表格语义里摘掉');
+      assert.equal(r.getAttribute('aria-expanded'), 'false');
+      assert.equal(r.tabIndex, 0, '行仍要能被 Tab 到');
+      assert.ok(r.querySelectorAll('td').length > 3, '单元格还在');
+    }
+    rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(rows[0]!.getAttribute('aria-expanded'), 'true');
   });
 });

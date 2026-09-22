@@ -167,6 +167,8 @@
   "matches.streakWin": "连胜 {n}",
   "matches.streakLoss": "连败 {n}",
   "matches.monthBar": "{ym}：{n}场 {rate}%",
+  "matches.trendAria": "按月趋势：{list}",
+  "matches.rankTrendAria": "段位曲线：{n} 个点，最近一次 {last}",
   "matches.export.ok": "已导出到 {path}",
   "matches.export.cancel": "已取消导出",
   "matches.export.err": "导出失败，请检查目录权限与磁盘空间",

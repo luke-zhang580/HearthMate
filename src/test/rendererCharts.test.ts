@@ -124,3 +124,31 @@ test('段位折线：svg 非等比铺满、线宽不随缩放变；末点圆与�
     assert.match(dot.style.top, /%$/);
   });
 });
+
+test('图表有文字替代：趋势图逐月一句、段位折线点数 + 最近段位；空态不留旧文字（UI-17）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    charts.renderMatchCharts(
+      rankedRecs(),
+      summaryOf({ '2026-07': bucket(2, 1), '2026-08': bucket(4, 3) }),
+    );
+    const trend = doc.getElementById('matches-trend-chart')!;
+    assert.equal(trend.getAttribute('role'), 'img');
+    assert.equal(
+      trend.getAttribute('aria-label'),
+      '按月趋势：2026-07 · 3 场 · 67% · 2026-08 · 7 场 · 57%',
+    );
+    const spark = doc.querySelector('#matches-rank-chart .rank-spark-wrap')!;
+    assert.equal(spark.getAttribute('role'), 'img');
+    assert.match(spark.getAttribute('aria-label') ?? '', /^段位走势：3 个点，最近 /);
+    assert.equal(spark.querySelector('svg')?.getAttribute('aria-hidden'), 'true');
+
+    charts.renderMatchCharts([], summaryOf({}));
+    charts.renderMatchCharts([{ ts: 1, result: 'WON' }]);
+    assert.equal(
+      doc.getElementById('matches-trend-chart')!.getAttribute('aria-label')?.includes('2026-07'),
+      false,
+      '数据换了，文字替代还是旧的',
+    );
+  });
+});

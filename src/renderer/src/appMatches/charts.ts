@@ -479,6 +479,9 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   if (streakEl) renderStreakMetric(streakEl, streak);
   if (!chart) return;
   chart.innerHTML = '';
+  // 空态 / 重建：上一轮的文字替代作废，有数据时在末尾重写
+  chart.removeAttribute('role');
+  chart.removeAttribute('aria-label');
 
   const byMonth = new Map<string, MatchRecord[]>();
   for (const m of recs) {
@@ -498,6 +501,8 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     1,
   );
   let lastYear = '';
+  /** 图表的文字替代（UI-17）：每月一句「2026-08：47场 59%」，读屏整段念 */
+  const ariaParts: string[] = [];
   for (const ym of months) {
     const list = byMonth.get(ym) ?? [];
     const bucket = summary?.months[ym];
@@ -511,7 +516,9 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     const rate = decided ? Math.round((w / decided) * 100) : 0;
     const col = document.createElement('div');
     col.className = 'trend-col';
-    setTip(col, fmt('matches.monthBar', { ym, n: total, rate }));
+    const monthText = fmt('matches.monthBar', { ym, n: total, rate });
+    setTip(col, monthText);
+    ariaParts.push(monthText);
 
     const bar = document.createElement('div');
     bar.className = 'trend-bar';
@@ -540,6 +547,8 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     chart.append(col);
   }
   renderTrendGrid(chart, maxN);
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', fmt('matches.trendAria', { list: ariaParts.join(' · ') }));
   renderRankSparkline(recs);
 }
 
@@ -606,12 +615,22 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   svg.append(poly);
   const wrap = document.createElement('div');
   wrap.className = 'rank-spark-wrap';
+  // 文字替代（UI-17）：点数 + 最近一次段位；svg 与点 / 标注对读屏隐藏，只念这一句
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute(
+    'aria-label',
+    fmt('matches.rankTrendAria', {
+      n: points.length,
+      last: rankEndLabel(points[points.length - 1]!.rank) || '—',
+    }),
+  );
   wrap.append(svg);
   // 末点 4px 圆 + 段位名标注（§5.5）：HTML 按百分比定位，不跟着 svg 被拉成椭圆 / 扁字
   const last = coords[coords.length - 1]!;
   const pct = (v: number, of: number): string => `${((v / of) * 100).toFixed(2)}%`;
   const dot = document.createElement('span');
   dot.className = 'rank-spark-dot';
+  dot.setAttribute('aria-hidden', 'true');
   dot.style.left = pct(last.x, w);
   dot.style.top = pct(last.y, h);
   wrap.append(dot);
@@ -619,6 +638,7 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   if (label) {
     const text = document.createElement('span');
     text.className = 'rank-spark-label';
+    text.setAttribute('aria-hidden', 'true');
     text.style.left = pct(last.x - 4, w);
     text.style.top = pct(Math.max(10, last.y - 6), h);
     text.textContent = label;
