@@ -1734,7 +1734,19 @@ impl Stores {
                 deck_code: r.deck_code.as_deref(),
             })
             .collect();
-        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, None);
+        // D3：开局码指纹优先归轮（CR-23），时间窗只兜底。同一串码在轮次表与战绩里反复出现，
+        // 按码记忆化（本次构建内有效；外层整份结果另有 revision 记忆化）
+        let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
+            std::cell::RefCell::default();
+        let fingerprint_of = |code: &str| -> Option<String> {
+            if let Some(hit) = fp_memo.borrow().get(code) {
+                return hit.clone();
+            }
+            let fp = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            fp_memo.borrow_mut().insert(code.to_string(), fp.clone());
+            fp
+        };
+        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, Some(&fingerprint_of));
         let state = read_or_recover(&self.cloud_state);
         let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
         let normal_bundle = score_mod::ArenaStatBundle {
@@ -3388,5 +3400,30 @@ exports.RELATED_CARDS_DATA = {
         }
         let stats = s.with_matches(|m| m.deck_stats(&a, None));
         assert_eq!(stats.total, 2, "同牌表两串码应并成一桶：{stats:?}");
+    }
+
+    /// CR-23：竞技场 W/L 归轮按开局码指纹优先（D3），时间窗只兜底。
+    #[test]
+    fn arena_match_groups_by_opening_code_fingerprint_first() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let code_a = deck_code(vec![(315, 2), (1007, 2)]);
+        let code_b = deck_code(vec![(315, 1), (1007, 1)]);
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now - 3 * 3_600_000), false);
+            a.note_queued_arena_deck_code("1", &code_a);
+            a.begin_run(Some("draft:2"), Some(now - 2 * 3_600_000), false);
+            a.note_queued_arena_deck_code("2", &code_b);
+        });
+        // 时间上落在第 2 轮的窗口里，但开局码（官方写法，文本不同）属于第 1 轮
+        let mut rec = record(now - 3_600_000);
+        rec["gameType"] = json!("GT_ARENA");
+        rec["deckCode"] = json!(official_variant(&code_a));
+        assert!(s.on_match(&rec, false).appended);
+        let rows = s.build_arena_run_rows(false);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
+        assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
     }
 }
