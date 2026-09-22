@@ -22,7 +22,7 @@
  *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。原 preload 是同步注册，无此问题。
  *
  * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
- * `archive/electron-ts:src/main/preload.ts:14-55`（归档分支上由 `src/main/test/tauriBridge.test.ts`
+ * `archive/electron-ts:src/main/preload.ts:14-55`（归档分支上由 `archive/electron-ts:src/main/test/tauriBridge.test.ts`
  * 与 `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定）；主线上参数名由 Rust
  * `hm-app::ipc` 的 `arg_names_match_frontend_shim` 读本文件对拍，分片键单源在
  * `hm_core::types::STATE_SHARD_KEYS`。

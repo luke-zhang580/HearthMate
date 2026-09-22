@@ -7,7 +7,7 @@
  * mkRow / mkDeckRow 经 activeTileLoader() 读取当前值。
  *
  * 语义（含嵌套与异常恢复）由 src/shared/scopedSlot.makeScopedSlot 提供并在
- * src/main/test/rendererShared.test.ts 里被测试锁住。
+ * src/test/rendererShared.test.ts 里被测试锁住。
  * 与 O 组 src/renderer/src/shared/tileLoader.ts 同路径同签名（合并时保留其一并去重）。
  */
 import { makeScopedSlot } from '../../../shared/scopedSlot.js';
