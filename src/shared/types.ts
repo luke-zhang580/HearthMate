@@ -30,8 +30,8 @@ export interface SideboardGroupVM {
 }
 
 /**
- * 我方当前手牌一张（对局中 turn>1）。
- * 悬浮层已不再展示我方手牌；此形状留给 HTTP 悬浮层 / 调试导出，不再逐帧上线。
+ * 我方当前手牌一张（`DeckVM.hand`，对局中逐帧上线）。
+ * 悬浮层「手牌」区按它逐张成行，也是「悬停一张牌 → 记牌器里受影响的行发光」的高亮目标。
  */
 export interface OwnHandCardVM {
   cardId: string;
@@ -50,6 +50,10 @@ export interface OwnHandCardVM {
   turnsInHand?: number;
   /** 锻造完成 */
   forged?: boolean;
+  /** 入手回合（TURN 标签，半回合；调度期入手为 0） */
+  turn?: number;
+  /** 从对手处偷到 */
+  stolen?: boolean;
 }
 
 export interface DeckVM {
@@ -68,6 +72,8 @@ export interface DeckVM {
   sideboards: SideboardGroupVM[];
   /** 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新 */
   mulliganHand?: CardLiteVM[];
+  /** 我方当前手牌（inGame 且手牌非空时给出；按 pos → cost → 卡名排序）。悬浮层「手牌」区与高亮目标用它 */
+  hand?: OwnHandCardVM[];
   /**
    * 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
    * 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。

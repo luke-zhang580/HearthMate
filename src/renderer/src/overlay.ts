@@ -32,10 +32,14 @@ import {
   fitPopKeepItems,
   popArtMaxHeightVh,
   synergyKeySet,
-  synergyLinked,
   turnChimeVolume,
 } from '../../shared/overlay.js';
-import { stripSetPrefix } from '../../shared/cardId.js';
+import {
+  applySynergyKeys,
+  clearSynergy,
+  createPopSynergy,
+  type SynergyDetail,
+} from './shared/synergy.js';
 import {
   initOverlayConstructed,
   invalidateOverlayFps,
@@ -100,6 +104,8 @@ const overlayFold = {
   poOpp: false,
   /** 备牌区：默认展开，允许手动收起；跨局重置为展开 */
   spare: false,
+  /** 我方手牌区：与备牌同档——默认展开、允许手动收起，场景切换不得替用户重新展开 */
+  myHand: false,
 };
 type OverlayFoldKey = keyof typeof overlayFold;
 
@@ -431,7 +437,12 @@ function renderOverlayFrame(): void {
   markJustShown();
 
   const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty;
-  if (anyDirty) reconcileCardPop();
+  if (anyDirty) {
+    reconcileCardPop();
+    // 面板整建（body.innerHTML = ''）把三档 class 一起清掉了：弹层路径按缓存键集合重涂，
+    // 钉住态照旧是钉住态（内存悬停那条路走 applyMemHover 自己的缓存）
+    popSynergy.repaint(cardPopCtl.isPinned());
+  }
   // 内存读卡悬停高亮：只在 DOM 重建或悬停卡变化时重涂（O-13）
   void applyMemHover(anyDirty);
 }
@@ -468,6 +479,9 @@ function applyDefaultBlockSets(s: AppSettings): void {
     // 备牌默认展开（允许手动收起），不跟 C 级助手区块一起折起来。
     setAllFolds(true);
     overlayFold.spare = false;
+    // 手牌区不跟 C 级助手区块一起折起来：普通模式下 mull / mine 两个场景直接早退，
+    // 折了就整局都展不开，而它是对局事实类区块（ROADMAP U2）。
+    overlayFold.myHand = false;
     setGraveCollapsed('mine', false);
     setGraveCollapsed('opp', false);
   }
@@ -477,8 +491,8 @@ function applyDefaultBlockSets(s: AppSettings): void {
   lastScenePhase = phase;
   const expert = s.uiMode === 'expert';
   if (expert || locked) {
-    // 备牌允许手动收起，场景切换不得把 spare 重新展开。
-    setAllFolds(false, new Set(['spare']));
+    // 备牌与手牌允许手动收起，场景切换不得把它们重新展开。
+    setAllFolds(false, new Set(['spare', 'myHand']));
     return;
   }
   // 普通模式按最精简档：助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，
@@ -673,6 +687,7 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
   });
   if (name === 'deck') {
     return [
+      foldRow(t('overlay.hand'), 'myHand'),
       foldRow(t('deck.sideboard'), 'spare'),
       foldRow(t('overlay.effects'), 'fxMine'),
       foldRow(t('overlay.playOrderMine'), 'poMine'),
@@ -1179,39 +1194,17 @@ function buildPopMetaLine(cardId: string): HTMLElement | null {
   return line;
 }
 
-/** 按键集合给全文档 [data-card-id] 涂 .synergy（键集合由 shared synergyKeySet 计算） */
-function applySynergyKeys(
-  hoverCardId: string,
-  keys: ReadonlySet<string>,
-  includeSelf: boolean,
-): void {
-  const hoverKey = stripSetPrefix(hoverCardId);
-  document.querySelectorAll<HTMLElement>('[data-card-id]').forEach((el) => {
-    el.classList.toggle(
-      'synergy',
-      synergyLinked({
-        elCardId: el.dataset.cardId,
-        elPossibleIds: el.dataset.possibleIds,
-        hoverKey,
-        keys,
-        includeSelf,
-      }),
-    );
-  });
-}
+/**
+ * 弹层路径的高亮会话（键集合缓存 + 三档视觉在 shared/synergy.ts）。
+ * onDetails 只涂一次的老毛病由它接管：面板重建后 repaint、钉住时 setLocked、收起才 clear。
+ */
+const popSynergy = createPopSynergy();
 
-function applyDeckSynergy(
-  cardId: string,
-  det: {
-    related: { cardId: string }[];
-    parents: { cardId: string }[];
-    dynamic?: { cards?: { cardId: string }[] } | null;
-  },
-  possibleIds: string,
-  opts?: { includeSelf?: boolean },
-): ReadonlySet<string> {
-  const keys = synergyKeySet(cardId, det, possibleIds);
-  applySynergyKeys(cardId, keys, !!opts?.includeSelf);
+/** 内存读卡悬停：同款「只留 Set」的缓存（不长期持有整份 CardDetailVM，O-21） */
+function applyMemSynergy(cardId: string, det: SynergyDetail): ReadonlySet<string> {
+  const keys = synergyKeySet(cardId, det, '');
+  // 游戏里悬停的那张自己也要亮（includeSelf）：它在记牌器里对应的行就是来源行
+  applySynergyKeys(cardId, keys, { includeSelf: true });
   return keys;
 }
 
@@ -1227,10 +1220,14 @@ const cardPopCtl = createCardPop({
   findAnchor: findCardRow,
   getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
   onDetails: (cardId, det, anchor) => {
-    applyDeckSynergy(cardId, det, anchor.dataset.possibleIds ?? '');
+    popSynergy.note(cardId, det, anchor.dataset.possibleIds ?? '', cardPopCtl.isPinned());
+  },
+  // 点击固定发生在 show() 之后：钉住这一刻整组换成 locked 档，不必重新取详情
+  onPinChange: (pinned) => {
+    popSynergy.setLocked(pinned);
   },
   onHide: () => {
-    document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+    popSynergy.clear();
     lastMemHover = '';
     lastMemHoverKeys = null;
   },
@@ -1251,8 +1248,14 @@ function hideCardPop(): void {
 }
 
 /**
- * 内存读卡悬停协同高亮。同一张卡且本帧无面板重建时什么都不做（O-13：不再每帧全文档扫 class）；
- * 只有 DOM 重建（dirty）或悬停卡变化时才重涂。
+ * 内存读卡悬停协同高亮（游戏内把鼠标停在一张牌上，记牌器里受影响的行发光）。
+ *
+ * 与弹层的优先级：弹层在显示（`activeCardId()`）时它一概不涂——未钉住时那是用户正拿鼠标
+ * 指着的那张，优先级本就更高；钉住时更不能被顶掉。弹层 `onHide` 会把这里的缓存一并清空，
+ * 下一帧重新取详情补涂，所以「弹层收起后游戏内悬停还亮着」这条路不会断。
+ *
+ * 同一张卡且本帧无面板重建时什么都不做（O-13：不再每帧全文档扫 class）；
+ * 只有 DOM 重建（dirty）或悬停卡变化时才重涂。命中我方手牌里的牌时，手牌区那一行就是来源行。
  */
 async function applyMemHover(dirty: boolean): Promise<void> {
   if (!state || cardPopCtl.activeCardId()) return;
@@ -1261,24 +1264,24 @@ async function applyMemHover(dirty: boolean): Promise<void> {
     if (lastMemHover) {
       lastMemHover = '';
       lastMemHoverKeys = null;
-      document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+      clearSynergy();
     }
     return;
   }
-  // DOM 重建后 .synergy 会丢：同一张卡用缓存键集合重涂，避免每帧 IPC 与全文档扫描
+  // DOM 重建后三档 class 会丢：同一张卡用缓存键集合重涂，避免每帧 IPC 与全文档扫描
   if (id === lastMemHover && lastMemHoverKeys) {
-    if (dirty) applySynergyKeys(id, lastMemHoverKeys, true);
+    if (dirty) applySynergyKeys(id, lastMemHoverKeys, { includeSelf: true });
     return;
   }
   if (id !== lastMemHover) {
-    document.querySelectorAll('.synergy').forEach((el) => el.classList.remove('synergy'));
+    clearSynergy();
     lastMemHoverKeys = null;
     lastMemHover = id;
   }
   try {
     const det = await api.getCardDetails(id, 0);
     if (lastMemHover !== id || cardPopCtl.activeCardId()) return;
-    lastMemHoverKeys = applyDeckSynergy(id, det, '', { includeSelf: true });
+    lastMemHoverKeys = applyMemSynergy(id, det);
   } catch {
     if (lastMemHover === id) lastMemHoverKeys = null;
   }
@@ -1498,6 +1501,11 @@ async function main(): Promise<void> {
   // 悬停大图：事件委托绑在各稳定 body 容器上（滚动时收起）
   cardPopCtl.bindHoverContainer($('#deck-body'));
   cardPopCtl.bindHoverContainer($('#opp-body'));
+  // 调度舞台的贴牌评分块也带 data-card-id：悬停起手牌同样能高亮记牌器里受影响的行
+  if (mulliganStage) {
+    const mulliganOptions = document.getElementById('mulligan-options');
+    if (mulliganOptions) cardPopCtl.bindHoverContainer(mulliganOptions);
+  }
   if (bgPanel) cardPopCtl.bindHoverContainer($('#bg-body'));
   if (arenaDraftPanel) cardPopCtl.bindHoverContainer($('#arena-draft-body'));
   // 捕获阶段监听 img load：卡条若改为 <img> 或弹窗外图片撑高时重测缩放（只绑一次）

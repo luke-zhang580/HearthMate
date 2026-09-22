@@ -16,6 +16,11 @@ import {
   gameRound,
   gravePanelVisible,
   oppCreatedLinkKeySet,
+  ownHandCostDelta,
+  ownHandSource,
+  ownHandTurnLabel,
+  OWN_HAND_SOURCE_ICON,
+  OWN_HAND_SOURCE_I18N,
   pendingOverflowShouldShow,
   secretsFallbackToDeck,
   timesCountLabel,
@@ -29,6 +34,7 @@ import {
   metaSourceOf,
   metaSampleSuffix,
 } from '../overlayMath.js';
+import type { RowMark } from '../shared/cardRow.js';
 import { ui, lastFp } from './state.js';
 import { appendSectionHost, renderSectionHost } from './sections.js';
 import { setTip, setTipKv } from '../ui/tip.js';
@@ -66,6 +72,8 @@ type DeckStructureMustCover = {
     /** 普通模式整段不渲染「获得」分节，此时置 null（见 deckStructureSlice） */
     createdCards: DeckVM['createdCards'] | null;
     cards: unknown;
+    /** 我方手牌：张数 / 身份 / 来源 / 入手回合是结构性的（费用与久持走数值指纹） */
+    hand: unknown;
     record: NonNullable<DeckVM['record']> | null;
   } | null;
   game: {
@@ -150,6 +158,15 @@ function deckStructureSlice(): unknown {
             c.premium ?? 0,
             c.initial,
           ]),
+          // 手牌区：进出手牌、身份与来源变化都要整建；当前费用 / 久持回合数走数值指纹原位 patch
+          hand: (deck.hand ?? []).map((c) => [
+            c.cardId,
+            c.name,
+            ownHandSource(c),
+            c.forged ? 1 : 0,
+            c.creatorName ?? '',
+            c.turn ?? -1,
+          ]),
           record: deck.record ?? null,
         }
       : null,
@@ -206,6 +223,8 @@ function deckValueSlice(): unknown {
     ),
     total: deck.totalRemaining,
     hand: deck.handSize,
+    // 手牌行的费用（减费/加费）与久持回合数：行集合不变，走原位 patch
+    handRows: (deck.hand ?? []).map((c) => [c.cost, c.baseCost ?? -1, c.turnsInHand ?? 0]),
     // 对手生成/衍生物可能牌变化时原位刷新「卡组联动」高亮
     link: liveState()?.opp ? oppCreatedLinkKeys(liveState()!.opp) : [],
   };
@@ -424,7 +443,8 @@ function buildSessionRecap(body: HTMLElement): void {
  *
  * 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
  * 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
- * 我方手牌、我方奥秘都不展示（游戏里能看见）；传说任务不得再冒充奥秘上屏。
+ * 我方手牌两档都渲染（buildDeckHandSection，紧跟在本段之后）：它是高亮的落点，
+ * 「游戏里看得见」不等于「有一行可以悬停」。我方奥秘仍不展示；传说任务不得再冒充奥秘上屏。
  */
 function buildDeckStageSections(body: HTMLElement, normal: boolean): void {
   // §6.4 阶段区块（B 级）：发现。调度助手已搬到换牌展示牌上方的贴牌舞台。
@@ -462,10 +482,97 @@ function buildDeckStageSections(body: HTMLElement, normal: boolean): void {
   }
 }
 
+/** 手牌行右端：有费用变化时给「现费←原费」，否则给入手回合（都没有就留空） */
+function deckHandRight(c: OwnHandCardVM): string {
+  if (ownHandCostDelta(c) && c.baseCost != null) return `${c.cost}←${c.baseCost}`;
+  const turn = ownHandTurnLabel(c);
+  if (!turn) return '';
+  return turn.kind === 'start' ? t('overlay.oppHandStart') : fmt('overlay.turn', { n: turn.round });
+}
+
+/** 手牌行的 tooltip 键值表（整建与原位 patch 共用，保证两条路径一致） */
+function deckHandTipRows(c: OwnHandCardVM): [string, string][] {
+  const rows: [string, string][] = [
+    [t('overlay.oppHandSource'), t(OWN_HAND_SOURCE_I18N[ownHandSource(c)])],
+  ];
+  if (c.creatorName) {
+    rows.push([t('legend.mark.created'), fmt('overlay.createdBy', { name: c.creatorName })]);
+  }
+  if (ownHandCostDelta(c) && c.baseCost != null) {
+    rows.push([t('builder.cost'), `${c.cost} ← ${c.baseCost}`]);
+  }
+  const turn = ownHandTurnLabel(c);
+  if (turn) {
+    rows.push([
+      t('overlay.oppHandEntered'),
+      turn.kind === 'start' ? t('overlay.oppHandStart') : fmt('overlay.turn', { n: turn.round }),
+    ]);
+  }
+  if (c.turnsInHand) rows.push([fmt('overlay.oppHandAged', { n: c.turnsInHand }), '']);
+  return rows;
+}
+
+/**
+ * 我方手牌逐张（契约 `DeckVM.hand`）。
+ *
+ * 记牌器回答「牌库里还剩什么」，手上这几张游戏里本来看得见——单独成区不是为了再看一遍，
+ * 而是为了给「悬停 / 钉住一张牌 → 记牌器里受影响的行发光」提供**可悬停、可定位的一行**：
+ * 内存侧车上报的游戏内悬停与弹层钉住都要在这里找到对应行涂 `.synergy-src`（overlay.ts）。
+ * 结构与对手手牌区（opp.ts buildOppHandSection）对称；普通 / 专家两档都渲染（对局事实类）。
+ *
+ * 一行读法：宝石 = 当前费用（变过费的走 `.cost-down` / `.cost-up` 角标），卡名，
+ * marks = 来源（生成 / 偷取 / 牌库外获得）与锻造，右端 = 「现费←原费」或入手回合。
+ */
+function buildDeckHandSection(body: HTMLElement, deck: DeckVM): void {
+  const hand = deck.hand ?? [];
+  if (!hand.length) return;
+  const collapsed = !!ui.overlayFold.myHand;
+  const block: HTMLElement[] = [];
+  const sep = document.createElement('div');
+  sep.className = 'sep deck-hand-head';
+  const label = document.createElement('span');
+  label.className = 'sep-label';
+  label.textContent = fmt('deck.hand', { n: hand.length });
+  sep.append(label);
+  setTipKv(sep, [[t('overlay.hand'), t('overlay.myHandTip')]]);
+  chevronize(sep, collapsed);
+  ui.bindOverlayFold(sep, 'myHand');
+  block.push(sep);
+  body.append(sep);
+  if (collapsed) {
+    orderAll(block, DECK_ORDER.hand);
+    return;
+  }
+  for (const c of hand) {
+    const source = ownHandSource(c);
+    const marks: RowMark[] = [];
+    const sourceIcon = OWN_HAND_SOURCE_ICON[source];
+    // 正常抽到不占标记位（默认路径）；生成 / 偷取 / 牌库外获得各一枚，锻造再加一枚
+    if (sourceIcon) marks.push({ id: sourceIcon, label: t(OWN_HAND_SOURCE_I18N[source]) });
+    if (c.forged) marks.push({ id: 'i-forge', label: t('legend.mark.forged') });
+    const row = ui.mkRow({
+      cost: c.cost,
+      name: c.name,
+      right: deckHandRight(c),
+      cardId: c.cardId,
+      marks,
+      costDelta: ownHandCostDelta(c) ?? undefined,
+    });
+    // 手牌行标记：原位 patch 与用例都按它定位（区别于主列表 / 备牌 / 衍生行）
+    row.dataset.myHand = '1';
+    setTipKv(row, deckHandTipRows(c));
+    block.push(row);
+    body.append(row);
+  }
+  orderAll(block, DECK_ORDER.hand);
+}
+
 function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
   buildDeckAlerts(body, game);
   const normal = liveState()!.settings.uiMode !== 'expert';
   buildDeckStageSections(body, normal);
+  // 手牌区在「无卡组」早退之前：牌库没解析出来（身份未知的对局）时，手上这几张仍是实打实的事实
+  if (deck) buildDeckHandSection(body, deck);
 
   if (!deck || deck.cards.length === 0) {
     const ph = document.createElement('div');
@@ -634,6 +741,33 @@ function renderDeckFooter(deck: DeckVM): void {
 }
 
 /**
+ * 手牌行的原位 patch：只回写当前费用（宝石数字与费用变化角标）、右端标签与 tooltip。
+ * 行集合、顺序与来源标记由结构指纹保证不变；折叠态没有行可写，直接算通过。
+ * DOM 与 VM 对不上时返回 false，由调用方落回整面板重建。
+ */
+function patchDeckHandRows(deck: DeckVM): boolean {
+  const hand = deck.hand ?? [];
+  const rows = ui.$('#deck-body').querySelectorAll<HTMLElement>('.row[data-my-hand]');
+  if (rows.length === 0) return hand.length === 0 || !!ui.overlayFold.myHand;
+  if (rows.length !== hand.length) return false;
+  for (let i = 0; i < hand.length; i++) {
+    const c = hand[i]!;
+    const row = rows[i]!;
+    if (row.dataset.cardId !== c.cardId) return false;
+    const gem = row.querySelector<HTMLElement>('.gem');
+    const cnt = row.querySelector<HTMLElement>('.cnt');
+    if (!gem || !cnt) return false;
+    gem.textContent = String(c.cost);
+    const delta = ownHandCostDelta(c);
+    gem.classList.toggle('cost-down', delta === 'down');
+    gem.classList.toggle('cost-up', delta === 'up');
+    cnt.textContent = deckHandRight(c);
+    setTipKv(row, deckHandTipRows(c));
+  }
+  return true;
+}
+
+/**
  * 数值指纹变化时的原位 patch（P2-15b）：行集合与顺序由结构指纹保证不变，
  * 只回写每行 ×remaining / pct / depleted、抽牌概率区块与底栏计数。
  * DOM 与 VM 对不上（防御性兜底）时返回 false，调用方落回整面板重建。
@@ -641,6 +775,7 @@ function renderDeckFooter(deck: DeckVM): void {
 export function patchDeckPanelValues(deck: DeckVM): boolean {
   // 空卡组走占位分支（底栏为空），与主列表路径结构不同：交回整建处理
   if (deck.cards.length === 0) return false;
+  if (!patchDeckHandRows(deck)) return false;
   const visible = deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn);
   const oddsOn = !!liveState()?.settings.overlayDrawOdds;
   const body = ui.$('#deck-body');

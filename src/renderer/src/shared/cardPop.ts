@@ -428,6 +428,13 @@ interface CardPopConfig {
   hideWhenDetailAnchorLost: boolean;
   /** 详情到达后回调（协同高亮；anchor 用于读取 possibleIds） */
   onDetails?: (cardId: string, det: CardDetailVM, anchor: HTMLElement) => void;
+  /**
+   * 固定态变化（点击 / Ctrl 固定，或固定后被移开保持）。
+   * 协同高亮要据此在「悬停态」与「钉住态」之间换档：clickToPin 的固定发生在
+   * `show()` 之后，`onDetails` 那一刻还没钉住，只看 onDetails 会永远画成悬停态。
+   * 收起走 `onHide`，不再重复发一次 false。
+   */
+  onPinChange?: (pinned: boolean) => void;
   onHide?: () => void;
   /**
    * 用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl（悬浮层 focusable:false 需要；缺省 true）。
@@ -685,8 +692,10 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
   }
 
   function setPinned(next: boolean): void {
+    const changed = pinned !== next;
     pinned = next;
     syncPinChrome();
+    if (changed) cfg.onPinChange?.(next);
   }
 
   function popVisible(): boolean {

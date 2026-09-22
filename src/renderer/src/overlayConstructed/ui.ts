@@ -253,6 +253,8 @@ export const DECK_ORDER = {
   placeholder: -2,
   stage: -1,
   session: -1,
+  /** 我方手牌区：与 OPP_ORDER.hand 对称，排在主列表之前（同档内按 append 顺序落在阶段区块之后） */
+  hand: -1,
   main: 0,
   spare: 2,
   gained: 3,
