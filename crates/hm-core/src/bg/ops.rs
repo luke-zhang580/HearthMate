@@ -1302,7 +1302,11 @@ impl BgOps {
                 self.apply_bg_player_tag(*entity_id, *controller, card_id, tag, *value, ctx);
             }
             "NEXT_OPPONENT_PLAYER_ID" => {
-                // 日志挂在我方玩家实体；值=对手 playerId。拿不准映射时仅记录，不强行猜
+                // 日志挂在我方玩家实体；值=对手 playerId。Duo 里队友的 Player 实体也带这个标签，
+                // 只收本地玩家那条，否则队友的交手对手会覆盖我的（CR-19）
+                if ctx.my_player_id <= 0 || *controller != ctx.my_player_id {
+                    return;
+                }
                 self.session.bg_next_opp_pid = *value;
                 self.refresh_bg_next_opp_flags();
             }
@@ -2965,5 +2969,20 @@ mod tests {
             .map(|x| x.hero_card_id.as_str())
             .collect();
         assert_eq!(mine, vec!["TB_BaconShop_HERO_12"]);
+    }
+
+    /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
+    /// 否则队友的交手对手会覆盖我的，对手随从全被拒收。
+    #[test]
+    fn next_opponent_only_from_local_player_entity() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 3));
+        h.feed(&db, &tag(5, 4, "", "NEXT_OPPONENT_PLAYER_ID", 7));
+        assert_eq!(
+            h.ops.session().bg_next_opp_pid,
+            3,
+            "队友实体（controller=4）的值不得覆盖"
+        );
     }
 }
