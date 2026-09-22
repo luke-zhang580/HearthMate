@@ -1,9 +1,16 @@
 //! `src/main/trackerPools.ts` 的机械翻译：`graveVM` 入口 + `dynamicRelated`。
 //!
-//! # `dynamicRelated` 的分派顺序（六支，W2-core 已补齐）
+//! # `dynamicRelated` 的分派顺序（五支）
 //!
-//! 备牌区 → `REV_246` → 机制池（`poolKindOf`）→ 牌库加成 / 抽牌池
+//! 备牌区 → 机制池（`poolKindOf`）→ 牌库加成 / 抽牌池
 //! （`deckAffectOf` + `drawPoolOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
+//!
+//! 曾经排在第二位的 `REV_246`（神秘访客）硬编码分支已收敛成 `deckAffect.json`
+//! 里的一条普通规则（`{ costReduce, hand, gained, foreign, includeDeck }`），
+//! 于是第三支就能覆盖它——一张卡要不要进「受影响」列表，从此只由规则表说了算。
+//! 分派位置随之从第二位移到第三位：`REV_246` 不在 `poolRules` / `genPool` 里，
+//! 卡名「神秘访客 / Mysterious Visitor」也不命中墓地池的名称兜底正则，
+//! 顺序变化对它不产生影响。
 //!
 //! 波次 1 只落地了第 1、2、3、6 支——第 4、5 支的入参是 `DeckAffectRule` /
 //! `GenPoolFilter`，形状当时还属 W1-rules 未定。**顺序本身是语义**：命中前面任何一支
@@ -19,10 +26,10 @@
 //! 按 C-09 隐藏而不是显示空池。
 
 use crate::card_id::strip_set_prefix;
-use crate::collate::compare_card_name;
 use indexmap::IndexMap;
 
 use crate::cards_db::CardData;
+use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{gen_pool_needs_klass, GenPoolFilter, GenPoolSource};
 use crate::rules::pools::DrawPoolFilter;
 use crate::types::{
@@ -105,56 +112,6 @@ impl Tracker {
             }
         }
         let base_id = strip_set_prefix(card_id);
-        if base_id == "REV_246" {
-            // 神秘访客：来源确定的敌方复制 + 异职业启发式
-            let my_klass = self.class_of_player(self.cs.my_player_id);
-            let mut certain: Vec<String> = Vec::new();
-            let mut fuzzy: Vec<String> = Vec::new();
-            for g in self.cs.my_hand_gained.values() {
-                let bucket = if g.foreign { &mut certain } else { &mut fuzzy };
-                if !bucket.contains(&g.card_id) {
-                    bucket.push(g.card_id.clone());
-                }
-            }
-            for (id, n) in &self.cs.created {
-                if id != "?" && *n > 0 && !fuzzy.contains(id) {
-                    fuzzy.push(id.clone());
-                }
-            }
-            let mut cards: Vec<crate::cards_db::CardData> = Vec::new();
-            for id in &certain {
-                if let Some(c) = self.cards.get(id) {
-                    cards.push(c.clone());
-                }
-            }
-            for id in &fuzzy {
-                if certain.contains(id) {
-                    continue;
-                }
-                let Some(c) = self.cards.get(id) else {
-                    continue;
-                };
-                let klass = c.card_class.as_deref().unwrap_or("");
-                if !klass.is_empty() && klass != "NEUTRAL" && Some(klass) != my_klass.as_deref() {
-                    cards.push(c.clone());
-                }
-            }
-            cards.sort_by(|a, b| {
-                a.cost
-                    .cmp(&b.cost)
-                    .then_with(|| compare_card_name(&a.name, &b.name))
-            });
-            let unknown_count = self.unknown_in_deck_count();
-            if cards.is_empty() && unknown_count == 0 {
-                return None;
-            }
-            return Some(DynamicRelatedVM {
-                kind: DynamicRelatedKind::Affected,
-                cards: cards.iter().map(|c| c.to_lite()).collect(),
-                unknown_count: Some(unknown_count),
-                ..DynamicRelatedVM::default()
-            });
-        }
         // 墓地机制池
         let pool_kind = self.rules.pool_kind_of(
             base_id,
@@ -177,6 +134,7 @@ impl Tracker {
             return hit.map(|r| DynamicRelatedVM {
                 kind: r.kind,
                 affect_kind: r.affect_kind,
+                unknown_count: r.unknown_count,
                 cards: r
                     .cards
                     .iter()
@@ -215,19 +173,82 @@ impl Tracker {
         &self,
         card_id: &str,
     ) -> Option<Option<super::related::DeckAffectRelated>> {
+        let rule = self.rules.deck_affect_of(card_id);
+        // 实体上下文只在真有手牌规则时才建（每次弹层查询都要遍历手牌 + 获得账）
+        let entities = rule
+            .filter(|r| r.source == DeckAffectSource::Hand)
+            .map(|_| self.hand_affect_entities())
+            .unwrap_or_default();
         resolve_deck_affect_related(
-            self.rules.deck_affect_of(card_id),
+            rule,
             self.rules.draw_pool_of(card_id),
             self.has_imported_deck(),
             &|f| self.remaining_draw_pool(f),
-            &|rule| {
-                hand_affect_cards(
-                    self.cs.my_hand.values().map(String::as_str),
-                    &*self.cards,
-                    rule,
-                )
-            },
+            &|rule| hand_affect_cards(entities.iter(), &*self.cards, rule),
+            &|rule| (rule.include_deck == Some(true)).then(|| self.unknown_in_deck_count()),
         )
+    }
+
+    /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `foreign` 的输入）。
+    ///
+    /// 三段来源，与它取代的 `REV_246` 硬编码分支逐条对应：
+    ///
+    /// | 这里的一段 | 旧分支里的 |
+    /// | --- | --- |
+    /// | `my_hand` 里的实体（`in_hand`） | `myHandGained` 与手牌的交集 |
+    /// | 只在 `my_hand_gained` 上、已不在手牌的实体 | `myHandGained` 的其余部分 |
+    /// | `created`（已知洗入牌库的获得牌） | `fuzzy` 里来自 `created` 的那批 |
+    ///
+    /// `foreign` 是两件事的**并集**，同样照搬旧分支：来源确定的敌方复制
+    /// （`HandGained.foreign`，内战同职业也算），或「卡牌职业既非中立也非本人
+    /// 职业」的启发式判定。
+    fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
+        let my_klass = self.class_of_player(self.cs.my_player_id);
+        let foreign_by_class = |card_id: &str| {
+            let klass = self
+                .cards
+                .get(card_id)
+                .and_then(|c| c.card_class.as_deref())
+                .unwrap_or_default();
+            !klass.is_empty() && klass != "NEUTRAL" && Some(klass) != my_klass.as_deref()
+        };
+        let mut out: Vec<HandAffectEntity> = Vec::new();
+        for (eid, card_id) in &self.cs.my_hand {
+            if card_id.is_empty() {
+                continue;
+            }
+            let gained = self.cs.my_hand_gained.get(eid);
+            out.push(HandAffectEntity {
+                card_id: card_id.clone(),
+                gained: gained.is_some(),
+                foreign: gained.is_some_and(|g| g.foreign) || foreign_by_class(card_id),
+                in_hand: true,
+            });
+        }
+        for (eid, g) in &self.cs.my_hand_gained {
+            if g.card_id.is_empty() || self.cs.my_hand.contains_key(eid) {
+                continue;
+            }
+            out.push(HandAffectEntity {
+                card_id: g.card_id.clone(),
+                gained: true,
+                foreign: g.foreign || foreign_by_class(&g.card_id),
+                in_hand: false,
+            });
+        }
+        // '?' 是隐藏洗入（身份未知），并入 unknownCount 而不是逐张列
+        for (card_id, n) in &self.cs.created {
+            if card_id == "?" || *n <= 0 {
+                continue;
+            }
+            out.push(HandAffectEntity {
+                card_id: card_id.clone(),
+                gained: true,
+                foreign: foreign_by_class(card_id),
+                in_hand: false,
+            });
+        }
+        out
     }
 
     /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */

@@ -1,4 +1,4 @@
-//! `Tracker::dynamic_related` 六支分派的单点断言（W2-core 补齐 drawpool / genpool /
+//! `Tracker::dynamic_related` 五支分派的单点断言（W2-core 补齐 drawpool / genpool /
 //! affected 三支之后）。
 //!
 //! 金标 `vm.json` 只比 11 个 VM 键，**不含** `dynamicRelated`（它是卡图弹层的按需查询，
@@ -6,8 +6,13 @@
 //!
 //! 规则表用**仓库里的真表**（`data/rules`）而不是合成表：分派顺序的对错只有在真表的
 //! 「同一张卡同时登记了两类规则」上才看得出来，合成表容易把 bug 一起合成没了。
-//! 用到的四张卡（`EX1_145` / `DAL_752` / `LOOT_211` / `DAL_173` / `AV_207`）的规则在
+//! 用到的五张卡（`EX1_145` / `DAL_752` / `LOOT_211` / `DAL_173` / `AV_207`）的规则在
 //! 文件头逐条注明，赛季改表时这些断言会红——那正是要人看一眼的时候。
+//!
+//! 文件后半段是**来源谓词**（`gained` / `foreign` / `includeDeck`）的六张卡，
+//! 它们取代了 `tracker/pools.rs` 里的 `REV_246` 硬编码分支。每条断言的文档注释
+//! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
+//! 卡文，说明这条规则凭什么这么写。
 
 use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
@@ -127,6 +132,11 @@ fn with_mechanic(mut c: CardData, m: &str) -> CardData {
     c
 }
 
+fn with_class(mut c: CardData, klass: &str) -> CardData {
+    c.card_class = Some(klass.into());
+    c
+}
+
 fn deck_cards() -> Vec<CardData> {
     vec![
         // 查询卡本身（弹层里点的那张）
@@ -135,11 +145,25 @@ fn deck_cards() -> Vec<CardData> {
         card("LOOT_211", 903, "抽随从", 2, "SPELL"),
         card("DAL_173", 904, "既抽又发现", 4, "SPELL"),
         card("AV_207", 905, "复活亡语", 5, "SPELL"),
+        // 来源谓词的六张查询卡（名称取自随包快照 zhCN，见各断言的文档注释）
+        with_class(card("REV_246", 906, "神秘访客", 2, "MINION"), "PRIEST"),
+        with_class(card("JAIL_434", 907, "被奴役的影魔", 2, "MINION"), "PRIEST"),
+        card("LOOT_537", 908, "魔网操控者", 4, "MINION"),
+        card("TLC_364", 909, "时空之门的故事", 2, "SPELL"),
+        with_class(card("KAR_070", 910, "虚灵商人", 5, "MINION"), "ROGUE"),
+        with_class(card("VAC_463", 911, "前台礼宾", 3, "MINION"), "NEUTRAL"),
         // 池里的牌
         card("M_1", 101, "随从甲", 1, "MINION"),
         card("M_2", 102, "随从乙", 4, "MINION"),
         with_mechanic(card("M_DR", 103, "亡语随从", 6, "MINION"), "DEATHRATTLE"),
         card("S_1", 201, "法术甲", 2, "SPELL"),
+        // 来源各异的手牌：同职业的敌方复制 / 异职业 / 中立 / 洗进牌库的异职业复制
+        card("COPY_M", 301, "同职业复制", 3, "MINION"),
+        with_class(card("P_1", 302, "牧师的牌", 5, "MINION"), "PRIEST"),
+        with_class(card("N_1", 303, "中立的牌", 2, "MINION"), "NEUTRAL"),
+        with_class(card("P_2", 304, "牌库里的牧师牌", 7, "MINION"), "PRIEST"),
+        // 我方英雄（决定 classOfPlayer，异职业启发式靠它）
+        with_class(card("HERO_08", 637, "吉安娜", 0, "HERO"), "MAGE"),
     ]
 }
 
@@ -285,6 +309,166 @@ fn draw_pool_wins_over_gen_pool() {
     assert!(vm.pool_source.is_none(), "抽牌池块不带 poolSource");
 }
 
+/* ─────────── 来源谓词（gained / foreign / includeDeck） ─────────── */
+
+/// `REV_246` 神秘访客（PRIEST 随从 2 费，随包快照 zhCN）：
+/// 「<b>战吼：</b>使你从对手处复制的卡牌的法力值消耗减少（3）点。」
+///
+/// 卡文不限区域，所以 `{ gained, foreign, includeDeck }` 三项全开：手牌里的敌方
+/// 复制 + 牌库里已知的复制 + 身份未知的复制数。这条规则取代了 `tracker/pools.rs`
+/// 原先的硬编码分支，列表与 `unknownCount` 的语义都与它一致。
+#[test]
+fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+
+    let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
+    assert_eq!(
+        names(&vm),
+        vec!["COPY_M", "P_1", "P_2"],
+        "同职业的敌方复制靠来源账进来，异职业靠启发式；\
+         自己牌库抽到的 M_1 与中立的 N_1 都不算"
+    );
+    assert_eq!(
+        vm.unknown_count,
+        Some(t.unknown_in_deck_count()),
+        "牌库里身份未知的复制数要给出来（语义同旧分支：unknownInDeckCount）"
+    );
+
+    // 核心系列变体同样命中（规则表按剥前缀后的 id 查）
+    assert!(t.dynamic_related("CORE_REV_246").is_some());
+}
+
+/// `JAIL_434` 被奴役的影魔（PRIEST 随从 2 费）：
+/// 「<b>亡语：</b>使你手牌中\n从对手处复制的牌的法力值消耗减少（1）点。」
+///
+/// 与神秘访客同样是 `gained + foreign`，但卡文写死了「手牌中」——所以**不开**
+/// `includeDeck`：洗进牌库的那张 `P_2` 不进列表，也不报未知数。
+#[test]
+fn jail434_stays_inside_the_hand() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+
+    let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
+    assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
+    assert_eq!(names(&vm), vec!["COPY_M", "P_1"], "牌库里的复制不算");
+    assert_eq!(vm.unknown_count, None, "只看手牌的卡不谈牌库未知数");
+}
+
+/// 只认「不是牌库起始牌」，不论职业：
+///
+/// * `LOOT_537` 魔网操控者（MAGE 随从 4 费）：「<b>战吼：</b>如果你的手牌中有你的
+///   套牌之外的牌，则这些牌的法力值消耗减少（2）点。」
+/// * `TLC_364` 时空之门的故事（MAGE 法术 2 费）：「使你手牌中套牌之外的牌的
+///   法力值消耗减少（1）点。」
+#[test]
+fn gained_only_rules_ignore_class() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+
+    for id in ["LOOT_537", "TLC_364"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出列表"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+        assert_eq!(
+            names(&vm),
+            vec!["N_1", "COPY_M", "P_1"],
+            "{id}：中立的 N_1 也是套牌之外的牌；只有卡组码里抽到的 M_1 不算"
+        );
+        assert_eq!(vm.unknown_count, None, "{id}：没开 includeDeck");
+    }
+}
+
+/// 只认「另一个职业 / 对手」，不论是不是牌库起始牌：
+///
+/// * `KAR_070` 虚灵商人（ROGUE 随从 5 费）：「<b>战吼：</b>如果你的手牌中有另一
+///   职业的卡牌，则其法力值消耗减少（2）点。」
+/// * `VAC_463` 前台礼宾（NEUTRAL 随从 3 费）：「你的其他职业的\n牌法力值消耗
+///   减少（1）点。」
+#[test]
+fn foreign_only_rules_ignore_provenance() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+
+    for id in ["KAR_070", "VAC_463"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出列表"));
+        assert_eq!(
+            names(&vm),
+            vec!["COPY_M", "P_1"],
+            "{id}：中立的 N_1 不是「其他职业」，自己牌库的 M_1 也不是"
+        );
+    }
+}
+
+/// 手牌与获得账都空时整块隐藏——包括神秘访客（未知复制数为 0 时没得可说）。
+#[test]
+fn provenance_rules_hide_when_nothing_qualifies() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(&[zone(11, "M_1", 1, "DECK", "HAND")], false, true);
+    assert_eq!(t.unknown_in_deck_count(), 0, "没有未知复制");
+
+    for id in [
+        "REV_246", "JAIL_434", "LOOT_537", "TLC_364", "KAR_070", "VAC_463",
+    ] {
+        assert!(
+            t.dynamic_related(id).is_none(),
+            "{id}：手牌里一张都不符合时隐藏，而不是显示空列表"
+        );
+    }
+}
+
+/// `includeDeck` 的另一半语义：一张已知的都没有，但牌库里还有身份未知的复制时，
+/// 神秘访客照样出块（旧硬编码分支的 `cards.length === 0 && unknownCount === 0`
+/// 才隐藏）；不开 `includeDeck` 的同族规则则继续隐藏。
+#[test]
+fn rev246_shows_up_for_unknown_copies_alone() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    // 实时牌库计数比「已知剩余」多 2 张 → 两张身份未知的复制
+    t.feed_power_events(
+        &[PowerEvent::Counts {
+            hand: IndexMap::new(),
+            deck: IndexMap::from([("1".to_string(), 4_i64)]),
+        }],
+        false,
+        true,
+    );
+    assert_eq!(t.unknown_in_deck_count(), 2);
+
+    let vm = t.dynamic_related("REV_246").expect("只有未知数也要出块");
+    assert!(vm.cards.is_empty(), "一张已知的都没有");
+    assert_eq!(vm.unknown_count, Some(2));
+
+    assert!(
+        t.dynamic_related("JAIL_434").is_none(),
+        "只看手牌的卡不因牌库未知数而出块"
+    );
+}
+
 /// 空规则表（`NoRules`）下这三支一律不出：宁可什么都不显示，也不按残表乱显示。
 #[test]
 fn without_rules_the_three_branches_stay_silent() {
@@ -297,6 +481,42 @@ fn without_rules_the_three_branches_stay_silent() {
     for id in ["EX1_145", "LOOT_211", "DAL_752", "DAL_173", "AV_207"] {
         assert!(t.dynamic_related(id).is_none(), "{id} 在空规则表下应静默");
     }
+}
+
+/// 铺一局「各种来源的手牌都有一张」的局面，六条来源谓词规则共用。
+///
+/// 全部走真事件，不直接写 `cs`：`myHandGained.foreign` 只有在
+/// 「从自己牌库抽到、却不在卡组码里」这条路径上才会被置真，写死会把它绕过去。
+///
+/// | 实体 | 卡 | 怎么来的 | gained | foreign |
+/// | --- | --- | --- | --- | --- |
+/// | 11 | `M_1` 法师 | 卡组码里的牌，正常抽到 | 否 | 否 |
+/// | 12 | `COPY_M` 法师 | 从牌库抽到但不在卡组码里（敌方复制） | 是 | **是**（来源确定） |
+/// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成） | 是 | 是（异职业启发式） |
+/// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否（中立不算异职业） |
+/// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入的复制） | 是 | 是 |
+fn seed_mixed_hand(t: &mut Tracker) {
+    start(t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(t, &[(101, 2), (201, 2)]);
+    t.feed_power_events(
+        &[
+            zone(11, "M_1", 1, "DECK", "HAND"),
+            zone(12, "COPY_M", 1, "DECK", "HAND"),
+            zone(13, "P_1", 1, "", "HAND"),
+            zone(14, "N_1", 1, "", "HAND"),
+            zone(15, "P_2", 1, "", "DECK"),
+        ],
+        false,
+        true,
+    );
 }
 
 fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {

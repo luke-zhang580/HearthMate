@@ -16,7 +16,10 @@ use indexmap::IndexMap;
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::{CardData, CardsDb};
 use crate::collate::compare_card_name;
-use crate::rules::deck_affect::{card_matches_deck_affect, DeckAffectRule, DeckAffectSource};
+use crate::rules::deck_affect::{
+    card_matches_deck_affect, entity_matches_deck_affect, DeckAffectRule, DeckAffectSource,
+    HandAffectEntity,
+};
 use crate::rules::gen_pool::{
     card_matches_gen_pool, card_matches_gen_pool_shape, gen_pool_card_of, GenPoolFilter,
 };
@@ -161,16 +164,24 @@ pub fn remaining_draw_pool_cards<'a>(
 }
 
 /// TS `handAffectCards`：当前手牌中仍受减费 / 加成影响的牌（按 cardId 去重）。
+///
+/// 入参是**实体级**上下文而不是一串 cardId：来源谓词（`gained` / `foreign` /
+/// `includeDeck`）问的是「这一张是怎么到我手里的」，只有实体答得上来。
+/// 形态判定仍走 [`card_matches_deck_affect`]，两道筛都过才算受影响。
 #[must_use]
 pub fn hand_affect_cards<'a>(
-    hand_ids: impl Iterator<Item = &'a str>,
+    entities: impl Iterator<Item = &'a HandAffectEntity>,
     cards: &dyn CardsDb,
     rule: &DeckAffectRule,
 ) -> Vec<CardData> {
     let mut out: Vec<CardData> = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
-    for id in hand_ids {
+    for entity in entities {
+        let id = entity.card_id.as_str();
         if id.is_empty() || seen.contains(&id) {
+            continue;
+        }
+        if !entity_matches_deck_affect(entity, rule) {
             continue;
         }
         let Some(c) = cards.get(id) else { continue };
@@ -188,6 +199,9 @@ pub struct DeckAffectRelated {
     pub kind: DynamicRelatedKind,
     pub affect_kind: Option<AffectKind>,
     pub cards: Vec<CardData>,
+    /// 牌库里身份未知、可能也受影响的张数（只有 `includeDeck` 规则给；
+    /// 为 0 也要写出来——「已知 0 张未知」和「没这回事」不是一个意思）
+    pub unknown_count: Option<i64>,
 }
 
 /// TS `resolveDeckAffectRelated`：手牌减费 / 加成优先于抽牌池。
@@ -199,6 +213,10 @@ pub struct DeckAffectRelated {
 /// | `None` | `undefined` | 不是减费 / 抽牌查询卡，调用方继续走 genpool / oracle |
 /// | `Some(None)` | `null` | 是这类卡，但当前无从展开（没导入卡组 / 手牌里一张都不受影响）→ 隐藏 |
 /// | `Some(Some(x))` | 对象 | 展示 |
+///
+/// `hand_unknown` 只对 `includeDeck` 规则返回 `Some`：那类卡（神秘访客）连牌库里
+/// 身份未知的复制也影响，「一张已知的都没有」不等于「没得可说」——
+/// 未知数 > 0 时照样出块。
 #[must_use]
 pub fn resolve_deck_affect_related(
     affect: Option<&DeckAffectRule>,
@@ -206,14 +224,17 @@ pub fn resolve_deck_affect_related(
     has_imported_deck: bool,
     remaining_draw: &dyn Fn(&DrawPoolFilter) -> Vec<CardData>,
     hand_cards: &dyn Fn(&DeckAffectRule) -> Vec<CardData>,
+    hand_unknown: &dyn Fn(&DeckAffectRule) -> Option<i64>,
 ) -> Option<Option<DeckAffectRelated>> {
     if let Some(rule) = affect.filter(|a| a.source == DeckAffectSource::Hand) {
         let cards = hand_cards(rule);
-        if !cards.is_empty() {
+        let unknown = hand_unknown(rule);
+        if !cards.is_empty() || unknown.is_some_and(|n| n > 0) {
             return Some(Some(DeckAffectRelated {
                 kind: DynamicRelatedKind::Affected,
                 affect_kind: Some(rule.affect),
                 cards,
+                unknown_count: unknown,
             }));
         }
         if let Some(draw) = draw_filter.filter(|_| has_imported_deck) {
@@ -221,6 +242,7 @@ pub fn resolve_deck_affect_related(
                 kind: DynamicRelatedKind::Drawpool,
                 affect_kind: None,
                 cards: remaining_draw(draw),
+                unknown_count: None,
             }));
         }
         return Some(None);
@@ -233,6 +255,7 @@ pub fn resolve_deck_affect_related(
             kind: DynamicRelatedKind::Drawpool,
             affect_kind: affect.map(|a| a.affect),
             cards: remaining_draw(draw),
+            unknown_count: None,
         }));
     }
     if let Some(rule) = affect.filter(|a| a.source == DeckAffectSource::Deck) {
@@ -247,6 +270,7 @@ pub fn resolve_deck_affect_related(
             kind: DynamicRelatedKind::Affected,
             affect_kind: Some(rule.affect),
             cards,
+            unknown_count: None,
         }));
     }
     None
