@@ -88,7 +88,6 @@ use tauri::{AppHandle, Manager as _};
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
 use hm_core::types::StoreIssue;
 use hm_data::archetypes::db::ArchetypeDb;
-use hm_data::arena::events::ArenaEvent as DataArenaEvent;
 use hm_data::arena::repair::{apply_arena_event, ARENA_REPAIR_FLAG};
 use hm_data::arena::runs::arena_mode_from_game_type;
 use hm_data::arena::store::{ArenaStore, ArenaStoreOptions, RarityLookup};
@@ -1555,8 +1554,7 @@ impl Stores {
 
     /// `Arena.log` 事件入口（TS `bootArena.initArenaParser` 的 `onEvent` 体）。
     ///
-    /// 入参是 **`hm_core::log::arena::ArenaEvent`**（解析器的产物，W2-engine 手里那个），
-    /// 由 [`data_arena_event`] 折成 hm-data 的输入事件；两边的字段一一对应。
+    /// 入参是 **`hm_core::log::arena::ArenaEvent`**（解析器的产物）；hm-data 直接消费同一类型（TD-02）。
     ///
     /// 返回 `true` = 数据变了、该广播。牌集快照（`contains*`）走静默窗：逐行不广播，
     /// 由 [`Stores::flush_arena_contains`] 在 `ARENA_CONTAINS_SETTLE_MS` 后一次性提交。
@@ -1567,8 +1565,7 @@ impl Stores {
             self.arena_contains_due.store(0, Ordering::Relaxed);
             self.with_arena(|a| a.finish_contains());
         }
-        let data_event = data_arena_event(event);
-        self.with_arena(|a| apply_arena_event(a, &data_event, catchup));
+        self.with_arena(|a| apply_arena_event(a, event, catchup));
         match event {
             CoreArenaEvent::ContainsBegin { .. } | CoreArenaEvent::Contains { .. } => {
                 self.arena_contains_due.store(
@@ -2525,54 +2522,6 @@ fn arena_lookup_info(
     })
 }
 
-/* ───────────────────────── 事件折叠 ───────────────────────── */
-
-/// `hm_core::log::arena::ArenaEvent` → `hm_data::arena::events::ArenaEvent`。
-///
-/// 两边字段一一对应，差别只有 `Hero.snapshot`：hm-core 是 `Option<bool>`（缺省不写），
-/// hm-data 是 `bool`（缺省 false）。W2-engine 只认解析器那一个类型，折叠在这里做。
-#[must_use]
-pub fn data_arena_event(event: &CoreArenaEvent) -> DataArenaEvent {
-    match event {
-        CoreArenaEvent::Begin { run_key, ts } => DataArenaEvent::Begin {
-            run_key: run_key.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::RedraftBegin { ts } => DataArenaEvent::RedraftBegin { ts: *ts },
-        CoreArenaEvent::Hero {
-            hero_card_id,
-            snapshot,
-            ts,
-        } => DataArenaEvent::Hero {
-            hero_card_id: hero_card_id.clone(),
-            snapshot: snapshot.unwrap_or(false),
-            ts: *ts,
-        },
-        CoreArenaEvent::Pick { card_id, name, ts } => DataArenaEvent::Pick {
-            card_id: card_id.clone(),
-            name: name.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::ContainsBegin {
-            run_key,
-            related_run_key,
-            ts,
-        } => DataArenaEvent::ContainsBegin {
-            run_key: run_key.clone(),
-            related_run_key: related_run_key.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::Contains { card_id, ts } => DataArenaEvent::Contains {
-            card_id: card_id.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::Mode { mode, ts } => DataArenaEvent::Mode {
-            mode: mode.clone(),
-            ts: *ts,
-        },
-    }
-}
-
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
 
 fn build_cloud_value(state: &CloudState, enabled: bool, archetypes: &ArchetypeDb) -> Value {
@@ -2956,10 +2905,9 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
             scan: None,
         }));
         let now = Clock::System.now_ms();
-        let events: Vec<DataArenaEvent> = text
+        let events: Vec<CoreArenaEvent> = text
             .lines()
             .flat_map(|line| parser.handle_line(line, true, now))
-            .map(|ev| data_arena_event(&ev))
             .collect();
         stores.with_arena(|store| {
             hm_data::arena::repair::replay_arena_events(store, &events, true);

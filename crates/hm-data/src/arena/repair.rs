@@ -99,7 +99,7 @@ pub fn apply_arena_event(store: &mut ArenaStore, event: &ArenaEvent, reset_picks
             hero_card_id,
             snapshot,
             ts,
-        } => store.set_hero(hero_card_id, *snapshot, *ts),
+        } => store.set_hero(hero_card_id, *snapshot == Some(true), *ts),
         ArenaEvent::Pick { card_id, name, ts } => store.add_pick(card_id, name, *ts),
         ArenaEvent::ContainsBegin {
             run_key,

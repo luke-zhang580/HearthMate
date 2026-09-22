@@ -21,16 +21,14 @@
 //! # 走生产链路（EN-13a）
 //!
 //! 解析器是生产的 [`hm_core::log::arena::ArenaLogParser`]（曾经是 hm-golden 自带的
-//! `MiniArenaLogParser`，生产解析器因此零金标覆盖）。事件经 [`to_data_event`] 折成
-//! hm-data 的输入事件——它与 `hm_app::stores::data_arena_event` 逐变体等价（hm-golden
-//! 不依赖 hm-app：那会把 tauri 整棵树拖进每次 `cargo test -p hm-golden`），
-//! 再交给生产的 [`replay_arena_events`]。
+//! `MiniArenaLogParser`，生产解析器因此零金标覆盖）。事件原样交给生产的
+//! [`replay_arena_events`]——hm-data 直接消费解析器的 `ArenaEvent`（TD-02），中间不再折叠。
 
 use std::path::Path;
 
-use hm_core::log::arena::{ArenaEvent as CoreArenaEvent, ArenaLogParser};
+use hm_core::log::arena::{ArenaEvent, ArenaLogParser};
 use hm_core::log::time::LocalOffset;
-use hm_data::arena::{replay_arena_events, ArenaEvent, ArenaStore, ArenaStoreOptions};
+use hm_data::arena::{replay_arena_events, ArenaStore, ArenaStoreOptions};
 use hm_data::clock::Clock;
 use serde_json::{json, Map, Value};
 
@@ -93,52 +91,6 @@ fn read_log_lines(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `hm_core` 的解析器事件 → `hm_data` 的 store 输入事件。
-///
-/// 与 `hm_app::stores::data_arena_event` 逐变体等价：字段一一对应，唯一的折叠是
-/// `Hero.snapshot`（`Option<bool>` → `bool`，缺省 false）。**穷举 match、不写通配臂**，
-/// 解析器加变体时这里编译不过，逼着同步两处。
-fn to_data_event(event: &CoreArenaEvent) -> ArenaEvent {
-    match event {
-        CoreArenaEvent::Begin { run_key, ts } => ArenaEvent::Begin {
-            run_key: run_key.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::RedraftBegin { ts } => ArenaEvent::RedraftBegin { ts: *ts },
-        CoreArenaEvent::Hero {
-            hero_card_id,
-            snapshot,
-            ts,
-        } => ArenaEvent::Hero {
-            hero_card_id: hero_card_id.clone(),
-            snapshot: snapshot.unwrap_or(false),
-            ts: *ts,
-        },
-        CoreArenaEvent::Pick { card_id, name, ts } => ArenaEvent::Pick {
-            card_id: card_id.clone(),
-            name: name.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::ContainsBegin {
-            run_key,
-            related_run_key,
-            ts,
-        } => ArenaEvent::ContainsBegin {
-            run_key: run_key.clone(),
-            related_run_key: related_run_key.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::Contains { card_id, ts } => ArenaEvent::Contains {
-            card_id: card_id.clone(),
-            ts: *ts,
-        },
-        CoreArenaEvent::Mode { mode, ts } => ArenaEvent::Mode {
-            mode: mode.clone(),
-            ts: *ts,
-        },
-    }
-}
-
 /// 生产解析器、实时口径（`reset()` 不带锚点，逐行 `catchup = false`，墙钟 `now_ms`）。
 fn parse_live(lines: &[String], tz: LocalOffset, now_ms: i64) -> Vec<ArenaEvent> {
     let mut parser = ArenaLogParser::new().with_local_offset(tz);
@@ -146,7 +98,6 @@ fn parse_live(lines: &[String], tz: LocalOffset, now_ms: i64) -> Vec<ArenaEvent>
     lines
         .iter()
         .flat_map(|line| parser.handle_line(line, false, now_ms))
-        .map(|ev| to_data_event(&ev))
         .collect()
 }
 
