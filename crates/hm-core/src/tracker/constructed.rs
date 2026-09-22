@@ -1875,20 +1875,32 @@ impl Tracker {
                     .opp_premium
                     .insert(ev.card_id.clone(), prev.max(ev.premium));
             }
-            // 对手牌库扣减「二选一」
-            if self
-                .cs
-                .pending_deck_exit
-                .shift_remove(&ev.entity_id)
-                .is_some()
-            {
-                self.cs
-                    .opp_deck_origin
-                    .insert(ev.entity_id, ev.card_id.clone());
-                if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
-                    self.opp_dec_remaining(&ev.card_id);
+            // 对手牌库扣减「二选一」。挂账按离库时的牌库归边（p.mine）：我方牌库隐藏离开、
+            // 进了对手手牌再被打出的，销的是我方那本账（CR-49）
+            match self.cs.pending_deck_exit.shift_remove(&ev.entity_id) {
+                Some(p) if !p.mine => {
+                    self.cs
+                        .opp_deck_origin
+                        .insert(ev.entity_id, ev.card_id.clone());
+                    if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
+                        self.opp_dec_remaining(&ev.card_id);
+                    }
+                    self.cs.opp_deck_debited.insert(ev.entity_id);
                 }
-                self.cs.opp_deck_debited.insert(ev.entity_id);
+                Some(_) => {
+                    self.cs
+                        .my_deck_origin
+                        .insert(ev.entity_id, ev.card_id.clone());
+                    if !self.cs.my_deck_debited.contains(&ev.entity_id) {
+                        if self.cs.my_deck_generated.contains(&ev.entity_id) {
+                            self.dec_created_only(&ev.card_id);
+                        } else {
+                            self.dec_remaining(&ev.card_id);
+                        }
+                        self.cs.my_deck_debited.insert(ev.entity_id);
+                    }
+                }
+                None => {}
             }
             let card = self.cards.get_by_alias(&ev.card_id).cloned();
             if ev.being_played {

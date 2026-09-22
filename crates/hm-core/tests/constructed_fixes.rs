@@ -319,6 +319,26 @@ fn cr13_control_change_of_original_opp_deck_card_debits_once() {
     assert_eq!(t.cs.opp_entries[&11].remaining, 1);
 }
 
+/* ─────────────── CR-49 ─────────────── */
+
+/// CR-49：我方牌库隐藏离开、进了对手手牌，对手打出后揭示身份——扣的是**我方**的账，
+/// 不能记到对手卡组上。
+#[test]
+fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    import_opp_deck(&mut t, 11);
+    feed(
+        &mut t,
+        &[with_from_controller(zone(40, "", 2, "DECK", "HAND"), 1)],
+    );
+    assert!(t.cs.pending_deck_exit.contains_key(&40), "前置：挂账");
+    feed(&mut t, &[played(40, "A", 2, "PLAY")]);
+    assert_eq!(t.cs.opp_entries[&11].remaining, 2, "对手卡组剩余不动");
+    assert!(!t.cs.opp_deck_debited.contains(&40));
+    assert!(t.cs.my_deck_debited.contains(&40), "我方那本账销掉");
+    assert!(!t.cs.pending_deck_exit.contains_key(&40));
+}
+
 /* ─────────────── CR-48 ─────────────── */
 
 fn secret_setup() -> Tracker {
