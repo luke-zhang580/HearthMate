@@ -251,6 +251,8 @@ pub struct Ctx {
     pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
     pub overlay_rects: Vec<InteractiveRect>,
+    /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
+    pub own_overlay_foreground: bool,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
@@ -330,6 +332,8 @@ pub struct AppContext {
     overlay_geom: Mutex<Option<crate::policy::OverlayGeom>>,
     /// 窗口丢失后的补建闸门（AR-10）。纯状态机；**持锁期间不得调窗口 API**。
     recovery: Mutex<crate::policy::WindowRecovery>,
+    /// 本进程悬浮层 / 独立面板的原生窗口句柄（UI-01：label → HWND 整数值；只有 Windows 会登记）
+    own_overlay_hwnds: Mutex<Vec<(String, isize)>>,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
     smoke: bool,
@@ -387,6 +391,7 @@ impl AppContext {
                 overlay_ignoring: true,
                 overlay_ignoring_applied: None,
                 overlay_rects: Vec::new(),
+                own_overlay_foreground: false,
             }),
             seq: AtomicI64::new(0),
             broadcast: Mutex::new(Broadcaster::new()),
@@ -394,6 +399,7 @@ impl AppContext {
             supervisor: crate::supervise::Supervisor::new(),
             overlay_geom: Mutex::new(None),
             recovery: Mutex::new(crate::policy::WindowRecovery::new()),
+            own_overlay_hwnds: Mutex::new(Vec::new()),
             paths,
             smoke,
             logger,
@@ -464,6 +470,29 @@ impl AppContext {
         self.recovery
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 登记 / 注销一扇悬浮层或面板的原生句柄（UI-01）。`hwnd = None` 即注销。
+    pub fn set_own_overlay_hwnd(&self, label: &str, hwnd: Option<isize>) {
+        let mut v = self
+            .own_overlay_hwnds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        v.retain(|(l, _)| l != label);
+        if let Some(h) = hwnd {
+            v.push((label.to_string(), h));
+        }
+    }
+
+    /// 已登记的悬浮层 / 面板句柄。
+    #[must_use]
+    pub fn own_overlay_hwnds(&self) -> Vec<isize> {
+        self.own_overlay_hwnds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(_, h)| *h)
+            .collect()
     }
 
     /// 改写几何缓存（建窗 / 设几何 / 显隐 / 窗口事件）。

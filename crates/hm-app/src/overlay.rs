@@ -71,6 +71,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
             hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),
             hs_minimized: c.hs_window_vm.as_ref().and_then(|w| w.minimized),
             hide_when_unfocused: c.settings.flag("overlayHideWhenUnfocused"),
+            own_overlay_foreground: c.own_overlay_foreground,
             streamer_mode: c.settings.flag("streamerMode"),
         })
     })

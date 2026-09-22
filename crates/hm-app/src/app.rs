@@ -1652,6 +1652,7 @@ mod tests {
             overlay_ignoring: true,
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
+            own_overlay_foreground: false,
         }
     }
 

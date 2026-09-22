@@ -95,6 +95,17 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         }
         return;
     }
+    // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
+    // 炉石失焦（被悬浮层抢走）的那一帧和这个结论要在同一次显隐刷新里生效
+    let own_fg = policy::foreground_is_own_overlay(
+        crate::windows::foreground_window_handle(),
+        &ctx.own_overlay_hwnds(),
+    );
+    let own_fg_changed = ctx.with(|c| {
+        let changed = c.own_overlay_foreground != own_fg;
+        c.own_overlay_foreground = own_fg;
+        changed
+    });
     // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
     // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
     let Some(pid) = ctx.with(|c| c.hs_pid) else {
@@ -117,6 +128,10 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         // 否则稳定窗口 15 秒后会被 overlay_target_bounds 误判为陈旧，
         // 从炉石客户区退回扣掉任务栏的 workArea。
         ctx.with(|c| refresh_hs_window_timestamp(&mut c.hs_window_vm, now));
+        // 炉石那一侧没变，但前台在「自家悬浮层 ↔ 主窗 / 别的程序」之间切了：照样要刷显隐
+        if own_fg_changed {
+            crate::overlay::update_overlay_visibility(handle);
+        }
         return;
     };
     // 窗口帧自带 GetDpiForWindow 结果；跨显示器时必须按炉石窗口自己的 DPI

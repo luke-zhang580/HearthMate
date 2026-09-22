@@ -79,6 +79,12 @@ pub struct OverlayShowInput {
     pub hs_minimized: Option<bool>,
     /// 设置项 `overlayHideWhenUnfocused`
     pub hide_when_unfocused: bool,
+    /// 前台窗口是**本进程的悬浮层 / 独立面板窗**（UI-01）。
+    ///
+    /// 悬浮层只设了 `.focused(false)`，未锁定时一点它，前台就变成 HearthMate：
+    /// 若仍按「炉石不在前台」处理，150 ms 后失焦隐藏，面板闪没、炉石也丢了键盘焦点。
+    /// 这种情况下用户仍在「玩炉石」，按炉石在前台算。主窗不在此列（切到主窗就是离开了游戏）。
+    pub own_overlay_foreground: bool,
     /// 主播模式：遮罩必须常驻，不随失焦消失
     pub streamer_mode: bool,
 }
@@ -105,10 +111,20 @@ pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
     if o.streamer_mode {
         return true;
     }
-    if o.hide_when_unfocused && o.hs_foreground == Some(false) {
+    // 前台是自家悬浮层 / 面板时按「炉石在前台」算（UI-01）
+    if o.hide_when_unfocused && o.hs_foreground == Some(false) && !o.own_overlay_foreground {
         return false;
     }
     true
+}
+
+/// 前台窗口句柄是不是本进程的悬浮层 / 独立面板之一（UI-01）。
+///
+/// 句柄按 `isize` 比（Win32 `HWND` 的整数值）；`0` / 缺省 = 没有前台窗口，不算。
+/// 主窗**不**在 `own` 里：切到主窗就是离开了游戏，照常失焦隐藏。
+#[must_use]
+pub fn foreground_is_own_overlay(foreground: Option<isize>, own: &[isize]) -> bool {
+    foreground.is_some_and(|h| h != 0 && own.contains(&h))
 }
 
 /// 场景标志（TS `overlaySceneFlags`）。
@@ -1095,6 +1111,43 @@ mod tests {
         // 逻辑外框可以从缓存还原（跟窗比对用）
         let back = geom.logical_bounds().expect("缩放合法");
         assert!((back.x - 1_000.0).abs() < 1e-9 && (back.height - 720.0).abs() < 1e-9);
+    }
+
+    /// UI-01：点了一下悬浮层 / 独立面板（前台变成本进程的这扇窗）不算失焦，不隐藏。
+    #[test]
+    fn clicking_our_own_overlay_does_not_count_as_unfocused() {
+        let o = OverlayShowInput {
+            hide_when_unfocused: true,
+            hs_foreground: Some(false),
+            own_overlay_foreground: true,
+            ..base()
+        };
+        assert!(overlay_should_show(&o), "前台是自家悬浮层时按炉石在前台算");
+        // 前台真是别的程序：照常失焦隐藏
+        let away = OverlayShowInput {
+            own_overlay_foreground: false,
+            ..o
+        };
+        assert!(!overlay_should_show(&away));
+        // 最小化与设置开关的语义不变
+        let minimized = OverlayShowInput {
+            hs_minimized: Some(true),
+            ..o
+        };
+        assert!(!overlay_should_show(&minimized));
+
+        // 前台句柄比对：只认登记过的悬浮层 / 面板句柄
+        use super::foreground_is_own_overlay;
+        assert!(foreground_is_own_overlay(Some(0x1234), &[0x1234, 0x5678]));
+        assert!(
+            !foreground_is_own_overlay(Some(0x9999), &[0x1234]),
+            "主窗 / 别的程序"
+        );
+        assert!(
+            !foreground_is_own_overlay(Some(0), &[0]),
+            "0 = 没有前台窗口"
+        );
+        assert!(!foreground_is_own_overlay(None, &[0x1234]));
     }
 
     /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。

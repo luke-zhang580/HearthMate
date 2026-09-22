@@ -370,6 +370,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
         });
         ctx.recovery()
             .note_created(crate::policy::LostWindow::Overlay);
+        ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
     Ok(())
@@ -415,6 +416,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
     ctx.recovery()
         .note_created(crate::policy::LostWindow::Panel(panel));
+    ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
     Ok(())
 }
@@ -446,6 +448,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
             if let Some(ctx) = handle.try_state::<AppContext>() {
                 // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
                 ctx.broadcaster().forget(&label);
+                ctx.set_own_overlay_hwnd(&label, None);
                 if panel.is_none() {
                     ctx.update_overlay_geom(|g| *g = None);
                 }
@@ -464,6 +467,36 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         }
         _ => {}
     });
+}
+
+/// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
+///
+/// 只在建窗时取一次（`hwnd()` 要跨线程问主线程），之后前台比对只读登记表。
+#[cfg(windows)]
+fn native_handle(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn native_handle(_win: &WebviewWindow) -> Option<isize> {
+    None
+}
+
+/// 当前前台窗口的原生句柄（`GetForegroundWindow`）；没有 / 非 Windows 为 `None`。
+#[cfg(windows)]
+#[must_use]
+pub fn foreground_window_handle() -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: GetForegroundWindow 无参数、无前置条件，只返回一个句柄值（可能为空），
+    // 这里只把它当整数比较，不解引用。
+    let h = unsafe { GetForegroundWindow() };
+    (!h.is_null()).then_some(h as isize)
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn foreground_window_handle() -> Option<isize> {
+    None
 }
 
 /// 独立面板丢失后的补建（AR-10）：四个面板共用一道闸门，同一阵里丢的几扇合成一次补建。
