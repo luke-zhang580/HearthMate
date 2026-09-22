@@ -282,6 +282,27 @@ mod tests {
         );
     }
 
+    /// 自 hm-data 侧重复实现并入（TD-01）：单次响应最多留 200 行；同名取榜单顺序第一条。
+    #[test]
+    fn parse_caps_each_response_at_two_hundred_rows() {
+        let source = (0..205)
+            .map(|i| json!({ "accountid": format!("Player{i}"), "rating": 10_000 + i }))
+            .collect::<Vec<_>>();
+        let rows = parse_bg_leaderboard_rows(&json!({ "leaderboard": { "rows": source } }));
+        assert_eq!(rows.len(), 200);
+        assert_eq!(rows.first().expect("first").name, "Player0");
+        assert_eq!(rows.last().expect("last").name, "Player199");
+    }
+
+    #[test]
+    fn duplicate_names_keep_first_row() {
+        let index = LeaderboardIndex::build(&rows());
+        let hit = index.match_name("alpha").expect("命中");
+        assert_eq!(hit.row.rating, 16000, "同名取榜单顺序第一条");
+        assert!(index.match_name("Nobody").is_none());
+        assert!(index.match_name("").is_none());
+    }
+
     #[test]
     fn lookup_dedupes_and_marks_approx() {
         let out = lookup_opp_mmr(
