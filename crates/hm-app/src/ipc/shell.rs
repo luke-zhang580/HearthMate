@@ -8,7 +8,7 @@
 // 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
 #![allow(clippy::result_unit_err)]
 use serde_json::{json, Value};
-use tauri::{AppHandle, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
@@ -26,13 +26,26 @@ use crate::ipc::{reply, validate};
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
 /// 「前端请求的穿透状态」，与锁定态一起过 [`crate::policy::overlay_click_through_ignore`]。
 #[tauri::command]
-pub fn overlay_set_ignore(
+pub async fn overlay_set_ignore(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        overlay_set_ignore_blocking(app.clone(), window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn overlay_set_ignore_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
 ) -> Value {
     guard!(window, "overlay-set-ignore");
+    // AR-01：矩形与穿透请求按上报顺序生效（见 `AppContext::overlay_serial`）
+    let _serial = ctx.overlay_serial();
     let ignore = payload.as_ref().and_then(|p| p.get("ignore"));
     let rects = payload.as_ref().and_then(|p| p.get("rects"));
     let want_ignore = validate::parse_overlay_ignore(ignore);
@@ -52,18 +65,20 @@ pub fn overlay_set_ignore(
 ///
 /// 优先 watcher 已定位的目录；否则回退安装目录下的 `Logs` **子目录**（而非炉石根目录）。
 #[tauri::command]
-pub async fn open_logs_dir(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn open_logs_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "open-logs-dir") {
         return Ok(denied);
     }
-    let dir = ctx.with(|c| {
-        crate::hs_path::resolve_hs_logs_dir(c.watcher_logs_dir.as_deref(), &c.hs_install_dir, |p| {
-            std::path::Path::new(p).exists()
-        })
+    // AR-01：读 Ctx + 逐个探测候选目录（磁盘）放阻塞线程池；锁内只取路径，探测在锁外
+    crate::ipc::blocking(app, open_logs_dir_blocking).await
+}
+
+fn open_logs_dir_blocking(app: AppHandle) -> Value {
+    let ctx = app.state::<AppContext>();
+    let (watcher_dir, install_dir) =
+        ctx.with(|c| (c.watcher_logs_dir.clone(), c.hs_install_dir.clone()));
+    let dir = crate::hs_path::resolve_hs_logs_dir(watcher_dir.as_deref(), &install_dir, |p| {
+        std::path::Path::new(p).exists()
     });
     if dir.is_empty() {
         // 没找到时给一句提示（TS 在主窗上弹 message box），然后回 { ok:false }（无 error 字段）
@@ -75,16 +90,16 @@ pub async fn open_logs_dir(
                 )
                 .to_string()
         });
-        // 非阻塞：命令跑在异步运行时上，blocking_show 会把它钉住
+        // 非阻塞：blocking_show 会把命令线程钉住
         app.dialog().message(msg).show(|_| {});
-        return Ok(reply::open_dir_result(false, None));
+        return reply::open_dir_result(false, None);
     }
     let opened = app.opener().open_path(&dir, None::<&str>);
     match opened {
-        Ok(()) => Ok(reply::open_dir_result(true, None)),
+        Ok(()) => reply::open_dir_result(true, None),
         Err(e) => {
             tracing::warn!("[shell] 打开日志目录失败：{e}");
-            Ok(reply::open_dir_result(false, Some("unavailable")))
+            reply::open_dir_result(false, Some("unavailable"))
         }
     }
 }
@@ -93,29 +108,28 @@ pub async fn open_logs_dir(
 ///
 /// 建目录或打开失败都与 Electron 统一返回 `{ ok:false, error:"unavailable" }`。
 #[tauri::command]
-pub async fn open_backups_dir(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "open-backups-dir") {
         return Ok(denied);
     }
-    let dir = hm_data::fs::backup::backups_dir(&ctx.paths().user_data);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        tracing::warn!("[shell] 创建备份目录失败：{e}");
-        return Ok(reply::open_dir_result(false, Some("unavailable")));
-    }
-    match app
-        .opener()
-        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
-    {
-        Ok(()) => Ok(reply::open_dir_result(true, None)),
-        Err(e) => {
-            tracing::warn!("[shell] 打开备份目录失败：{e}");
-            Ok(reply::open_dir_result(false, Some("unavailable")))
+    crate::ipc::blocking(app, |app| {
+        let dir = hm_data::fs::backup::backups_dir(&app.state::<AppContext>().paths().user_data);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("[shell] 创建备份目录失败：{e}");
+            return reply::open_dir_result(false, Some("unavailable"));
         }
-    }
+        match app
+            .opener()
+            .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+        {
+            Ok(()) => reply::open_dir_result(true, None),
+            Err(e) => {
+                tracing::warn!("[shell] 打开备份目录失败：{e}");
+                reply::open_dir_result(false, Some("unavailable"))
+            }
+        }
+    })
+    .await
 }
 
 /// 通道 `recheck-log-config`：引导第 2 步「我已重启」。
@@ -123,7 +137,18 @@ pub async fn open_backups_dir(
 /// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
 /// 不能只靠启动那一次。返回形状是 `ipcOk()` **加两个字段**（TS 就是这么展开的）。
 #[tauri::command]
-pub fn recheck_log_config(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn recheck_log_config(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        recheck_log_config_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn recheck_log_config_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Value {
     guard!(window, "recheck-log-config");
     let smoke = ctx.smoke();
     let (changed, error) = ctx.with(|c| {
@@ -139,15 +164,29 @@ pub fn recheck_log_config(app: AppHandle, window: Window, ctx: State<'_, AppCont
 /// 有意**不进 state 广播**（token 会流向悬浮层窗口与状态截图），只在主窗按需获取。
 /// 未启用 / 启动失败 / 尚未监听时返回 `null`。**返回裸 `string | null`，不是信封对象。**
 #[tauri::command]
-pub fn get_http_overlay_url(app: AppHandle, window: Window) -> Value {
+pub async fn get_http_overlay_url(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| get_http_overlay_url_blocking(app, window)).await
+}
+
+fn get_http_overlay_url_blocking(app: AppHandle, window: Window) -> Value {
     guard!(window, "get-http-overlay-url");
     crate::integrations::host::overlay_url(&app).map_or(Value::Null, Value::from)
 }
 
 /// 通道 `rotate-http-overlay-token`：`{ ok:true, url, error:null }` / `unavailable` / `write`。
 #[tauri::command]
-pub fn rotate_http_overlay_token(app: AppHandle, window: Window) -> Value {
+pub async fn rotate_http_overlay_token(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        rotate_http_overlay_token_blocking(app, window)
+    })
+    .await
+}
+
+fn rotate_http_overlay_token_blocking(app: AppHandle, window: Window) -> Value {
     guard!(window, "rotate-http-overlay-token");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let ctx = app.state::<AppContext>();
+    let _serial = ctx.settings_serial();
     match crate::integrations::host::rotate_overlay_token(&app) {
         Ok(url) => {
             crate::app::broadcast(&app);
@@ -163,7 +202,18 @@ pub fn rotate_http_overlay_token(app: AppHandle, window: Window) -> Value {
 /// 悬浮层沿用既有 fail-close 展示（`BgVM.simUnsupportedReason = 'unsupported'`）。
 /// 入参连解析都不做——无论传什么，答案都一样。
 #[tauri::command]
-pub fn simulate_bg_battle(window: Window, _payload: Option<Value>) -> Value {
+pub async fn simulate_bg_battle(
+    app: AppHandle,
+    window: Window,
+    _payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |_app| {
+        simulate_bg_battle_blocking(window, _payload)
+    })
+    .await
+}
+
+fn simulate_bg_battle_blocking(window: Window, _payload: Option<Value>) -> Value {
     guard!(window, "simulate-bg-battle");
     json!({ "ok": false, "error": "unsupported" })
 }
@@ -174,11 +224,7 @@ pub fn simulate_bg_battle(window: Window, _payload: Option<Value>) -> Value {
 ///
 /// 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存用户原路径。
 #[tauri::command]
-pub async fn skin_pick_image(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "skin-pick-image") {
         return Ok(denied);
     }
@@ -192,29 +238,37 @@ pub async fn skin_pick_image(
     let Some(picked) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
         return Ok(reply::canceled());
     };
-    let Some(ext) = skin_image_ext(&picked) else {
-        return Ok(reply::err("badExt"));
+    // AR-01：复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
+    crate::ipc::blocking(app, move |app| skin_install_image(&app, &picked)).await
+}
+
+/// `skin-pick-image` 选完图之后的落盘段。
+fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
+    let ctx = app.state::<AppContext>();
+    let _serial = ctx.settings_serial();
+    let Some(ext) = skin_image_ext(picked) else {
+        return reply::err("badExt");
     };
-    let size = std::fs::metadata(&picked).map(|m| m.len()).unwrap_or(0);
+    let size = std::fs::metadata(picked).map(|m| m.len()).unwrap_or(0);
     if size == 0 {
-        return Ok(reply::err("empty"));
+        return reply::err("empty");
     }
     if size > SKIN_IMAGE_MAX_BYTES {
-        return Ok(reply::err("tooBig"));
+        return reply::err("tooBig");
     }
     let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
     if std::fs::create_dir_all(&current_dir).is_err() {
-        return Ok(reply::write());
+        return reply::write();
     }
     // 底图**一律复制**进 userData：设置里永远不存用户原路径
     let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
-    let Ok(bytes) = std::fs::read(&picked) else {
-        return Ok(reply::write());
+    let Ok(bytes) = std::fs::read(picked) else {
+        return reply::write();
     };
     if hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
         .is_err()
     {
-        return Ok(reply::write());
+        return reply::write();
     }
     let url = file_url(&dest);
     let mut patch = serde_json::Map::new();
@@ -223,12 +277,12 @@ pub async fn skin_pick_image(
     if ctx.with(|c| c.settings.set(&patch)).is_err() {
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
         let _ = std::fs::remove_file(&dest);
-        return Ok(reply::write());
+        return reply::write();
     }
     cleanup_skins_except(&current_dir, Some(&dest));
-    crate::app::broadcast(&app);
+    crate::app::broadcast(app);
     // 成功返回 { ok:true, url }（**没有 error 字段**，与 TS 同）
-    Ok(json!({ "ok": true, "url": url }))
+    json!({ "ok": true, "url": url })
 }
 
 /// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
@@ -281,8 +335,17 @@ fn cleanup_skins_except(dir: &std::path::Path, keep: Option<&std::path::Path>) {
 
 /// 通道 `skin-remove-image`：移除底图并回收文件。成功返回 `{ ok:true, error:null }`。
 #[tauri::command]
-pub fn skin_remove_image(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn skin_remove_image(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_remove_image_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn skin_remove_image_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "skin-remove-image");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
     patch.insert("skinBgMode".to_string(), Value::from("color"));
@@ -320,20 +383,23 @@ pub async fn skin_export(
     else {
         return Ok(reply::canceled());
     };
-    let body = parsed["json"].as_str().unwrap_or("{}");
-    match hm_data::fs::write_file_atomic(
-        &path,
-        body.as_bytes(),
-        hm_data::fs::AtomicWriteOptions::fast(),
-    )
-    .map_err(hm_data::fs::FsError::into_io)
-    {
-        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
-        Err(e) => {
-            tracing::warn!("[skin] 导出失败：{e}");
-            Ok(reply::err(&reply::caught_error(&e, "write")))
+    let body = parsed["json"].as_str().unwrap_or("{}").to_string();
+    crate::ipc::blocking(app, move |_app| {
+        match hm_data::fs::write_file_atomic(
+            &path,
+            body.as_bytes(),
+            hm_data::fs::AtomicWriteOptions::fast(),
+        )
+        .map_err(hm_data::fs::FsError::into_io)
+        {
+            Ok(()) => reply::saved_path(&path.to_string_lossy()),
+            Err(e) => {
+                tracing::warn!("[skin] 导出失败：{e}");
+                reply::err(&reply::caught_error(&e, "write"))
+            }
         }
-    }
+    })
+    .await
 }
 
 /// 皮肤 JSON 体积上限，与 `shared/skin.ts` 的 `MAX_SKIN_JSON_BYTES` 同值。
@@ -362,32 +428,37 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
     let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
         return Ok(reply::canceled());
     };
+    crate::ipc::blocking(app, move |_app| skin_read_import(&path)).await
+}
+
+/// `skin-import` 选完文件之后的读盘段。
+fn skin_read_import(path: &std::path::Path) -> Value {
     // 扩展名闸（TS `isSkinImportName`）：对话框的 filter 只是默认项，用户照样能手打文件名
-    if !is_skin_import_name(&path) {
-        return Ok(reply::bad_data());
+    if !is_skin_import_name(path) {
+        return reply::bad_data();
     }
     // 体积闸在**读之前**（TS 侧是 `fs.statSync(src).size > 64 * 1024`）：用户在对话框里
     // 挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > SKIN_JSON_MAX_BYTES) {
-        return Ok(reply::bad_data());
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > SKIN_JSON_MAX_BYTES) {
+        return reply::bad_data();
     }
-    let text = match std::fs::read_to_string(&path) {
+    let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) => return Ok(reply::err(&reply::caught_error(&e, "error"))),
+        Err(e) => return reply::err(&reply::caught_error(&e, "error")),
     };
     // 形状仍要验：metadata 读不到时不拦，这里兜住（UTF-8 字节数与 len 同口径）
     if text.len() as u64 > SKIN_JSON_MAX_BYTES {
-        return Ok(reply::bad_data());
+        return reply::bad_data();
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-        return Ok(reply::bad_data());
+        return reply::bad_data();
     };
     if !parsed.is_object() {
-        return Ok(reply::bad_data());
+        return reply::bad_data();
     }
     // 语义校验（schemaVersion / 颜色白名单 / 对比度兜底）在渲染层的 `validateSkin` 做，
     // 导入按钮拿到 json 之后立刻 `validateAdvanced(true)`；TS 主进程这条路径同样只验形状。
-    Ok(json!({ "ok": true, "error": null, "json": text }))
+    json!({ "ok": true, "error": null, "json": text })
 }
 
 fn preset_reply<T: serde::Serialize>(value: &T) -> Value {
@@ -429,8 +500,17 @@ fn select_preset_settings(
 }
 
 #[tauri::command]
-pub fn skin_preset_list(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn skin_preset_list(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_preset_list_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn skin_preset_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "skin-preset-list");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let (preset, json, image) = ctx.with(|c| {
         (
             c.settings.text("skinPreset").to_string(),
@@ -454,12 +534,25 @@ pub fn skin_preset_list(window: Window, ctx: State<'_, AppContext>) -> Value {
 }
 
 #[tauri::command]
-pub fn skin_preset_save(
+pub async fn skin_preset_save(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_preset_save_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn skin_preset_save_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
 ) -> Value {
     guard!(window, "skin-preset-save");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let Some(parsed) = validate::parse_user_skin_save_payload(payload.as_ref()) else {
         return reply::invalid();
     };
@@ -484,12 +577,25 @@ pub fn skin_preset_save(
 }
 
 #[tauri::command]
-pub fn skin_preset_rename(
+pub async fn skin_preset_rename(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_preset_rename_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn skin_preset_rename_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
 ) -> Value {
     guard!(window, "skin-preset-rename");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let Some(parsed) = validate::parse_user_skin_rename_payload(payload.as_ref()) else {
         return reply::invalid();
     };
@@ -508,13 +614,26 @@ pub fn skin_preset_rename(
 }
 
 #[tauri::command]
-pub fn skin_preset_select(
+pub async fn skin_preset_select(
+    app: AppHandle,
+    window: Window,
+    id: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_preset_select_blocking(app.clone(), window, app.state::<AppContext>(), id)
+    })
+    .await
+}
+
+fn skin_preset_select_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> Value {
     guard!(window, "skin-preset-select");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
         return reply::invalid();
     };
@@ -534,13 +653,26 @@ pub fn skin_preset_select(
 }
 
 #[tauri::command]
-pub fn skin_preset_delete(
+pub async fn skin_preset_delete(
+    app: AppHandle,
+    window: Window,
+    id: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        skin_preset_delete_blocking(app.clone(), window, app.state::<AppContext>(), id)
+    })
+    .await
+}
+
+fn skin_preset_delete_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> Value {
     guard!(window, "skin-preset-delete");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
         return reply::invalid();
     };

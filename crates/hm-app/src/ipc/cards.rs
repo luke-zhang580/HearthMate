@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -34,14 +34,16 @@ pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 #[tauri::command]
-pub async fn refresh_cards(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "refresh-cards") {
         return Ok(denied);
     }
+    // AR-01：整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
+    crate::ipc::blocking(app, refresh_cards_blocking).await
+}
+
+fn refresh_cards_blocking(app: AppHandle) -> Value {
+    let ctx = app.state::<AppContext>();
     let stores = ctx.stores();
     let (lang, demo_mode) = ctx.with(|c| {
         (
@@ -65,14 +67,9 @@ pub async fn refresh_cards(
         }
     });
 
-    // 2. 强制重拉卡库
-    let load_stores = std::sync::Arc::clone(&stores);
-    let loc = locale.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let http = load_stores.http();
-        load_stores.load_cards(http.as_ref(), &loc, true);
-    })
-    .await;
+    // 2. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
+    let http = stores.http();
+    stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
     crate::stores::push_cards_snapshot(&app, &locale);
 
@@ -84,7 +81,7 @@ pub async fn refresh_cards(
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);
     crate::app::broadcast(&app);
-    Ok(Value::Null)
+    Value::Null
 }
 
 /// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
@@ -96,17 +93,29 @@ pub async fn refresh_cards(
 pub async fn get_card_details(
     app: AppHandle,
     window: Window,
-    ctx: State<'_, AppContext>,
     card_id: Option<Value>,
     premium: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "get-card-details") {
         return Ok(denied);
     }
-    let id = validate::parse_card_id(card_id.as_ref());
-    let premium = validate::parse_premium(premium.as_ref());
+    // AR-01：读 Ctx / 卡库与官网插画外联都在阻塞线程池里
+    crate::ipc::blocking(app, move |app| {
+        get_card_details_blocking(&app, card_id.as_ref(), premium.as_ref())
+    })
+    .await
+}
+
+fn get_card_details_blocking(
+    app: &AppHandle,
+    card_id: Option<&Value>,
+    premium: Option<&Value>,
+) -> Value {
+    let ctx = app.state::<AppContext>();
+    let id = validate::parse_card_id(card_id);
+    let premium = validate::parse_premium(premium);
     if id.is_empty() {
-        return Ok(Value::Null);
+        return Value::Null;
     }
     let stores = ctx.stores();
     let lang = ctx.with(|c| c.settings.text("lang").to_string());
@@ -134,38 +143,25 @@ pub async fn get_card_details(
     let eligible = hm_data::cards::official::official_premium_image_eligible(premium, dbf_id);
     let mut gold_image: Option<String> = None;
     let mut premium_image: Option<String> = None;
-    if eligible && allow_art_fetch(&app) {
+    if eligible && allow_art_fetch(app) {
         let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
-            return Ok(details_payload(card, parents, related, None, None, dynamic));
+            return details_payload(card, parents, related, None, None, dynamic);
         };
-        let fetch_stores = std::sync::Arc::clone(&stores);
-        let images = tauri::async_runtime::spawn_blocking(move || {
-            let http = fetch_stores.http();
-            fetch_stores.with_official(|cache| {
-                cache.images(
-                    http.as_ref(),
-                    dbf_id,
-                    &name,
-                    &lang,
-                    crate::logging::now_ms(),
-                )
-            })
-        })
-        .await
-        .ok()
-        .flatten();
+        let http = stores.http();
+        let images = stores.with_official(|cache| {
+            cache.images(
+                http.as_ref(),
+                dbf_id,
+                &name,
+                &lang,
+                crate::logging::now_ms(),
+            )
+        });
         gold_image = images.as_ref().and_then(|i| i.image_gold.clone());
         premium_image =
             hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
     }
-    Ok(details_payload(
-        card,
-        parents,
-        related,
-        gold_image,
-        premium_image,
-        dynamic,
-    ))
+    details_payload(card, parents, related, gold_image, premium_image, dynamic)
 }
 
 fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<Value> {
@@ -215,7 +211,18 @@ fn allow_art_fetch(app: &AppHandle) -> bool {
 
 /// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘。
 #[tauri::command]
-pub fn toggle_secret(
+pub async fn toggle_secret(
+    app: AppHandle,
+    window: Window,
+    card_id: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        toggle_secret_blocking(app.clone(), window, app.state::<AppContext>(), card_id)
+    })
+    .await
+}
+
+fn toggle_secret_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -236,7 +243,22 @@ pub fn toggle_secret(
 ///
 /// 上限固定 80 条；`format === 2`（标准）在这一层再过一次系列闸门（与 TS 同）。
 #[tauri::command]
-pub fn search_cards(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub async fn search_cards(
+    app: AppHandle,
+    window: Window,
+    query: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        search_cards_blocking(window, app.state::<AppContext>(), query)
+    })
+    .await
+}
+
+fn search_cards_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    query: Option<Value>,
+) -> Value {
     guard!(window, "search-cards");
     search_payload(&ctx.stores(), &validate::parse_card_search(query.as_ref()))
 }
@@ -290,7 +312,18 @@ fn non_empty(s: &str) -> Option<String> {
 ///
 /// 三个错误码是自定义的（不走 errno 映射）：`no-class` / `cards-unavailable` / `hero-missing`。
 #[tauri::command]
-pub fn hero_dbf_for_class(
+pub async fn hero_dbf_for_class(
+    app: AppHandle,
+    window: Window,
+    card_class: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        hero_dbf_for_class_blocking(window, app.state::<AppContext>(), card_class)
+    })
+    .await
+}
+
+fn hero_dbf_for_class_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     card_class: Option<Value>,
@@ -323,7 +356,22 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> V
 
 /// 通道 `get-deck-stats`：某套卡组的本地表现（只按活动集，不受战绩页筛选影响）。
 #[tauri::command]
-pub fn get_deck_stats(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
+pub async fn get_deck_stats(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_deck_stats_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn get_deck_stats_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
     guard!(window, "get-deck-stats");
     let q = validate::parse_deck_stats_query(payload.as_ref());
     let code = q["deckCode"].as_str().unwrap_or("").to_string();

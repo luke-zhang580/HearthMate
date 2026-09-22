@@ -24,7 +24,7 @@
 // 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
 #![allow(clippy::result_unit_err)]
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
 
 use hm_data::matches::filter::MatchFilter;
@@ -74,7 +74,22 @@ fn mask_label(ctx: &AppContext) -> Option<String> {
 /// `recordKey` 取自**未脱敏**的原始记录（下标对齐）——主播模式只改 `oppName`，
 /// 键必须还是能定位到那条记录的那个，否则「写备注」会落空。
 #[tauri::command]
-pub fn get_match_page(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub async fn get_match_page(
+    app: AppHandle,
+    window: Window,
+    query: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_match_page_blocking(window, app.state::<AppContext>(), query)
+    })
+    .await
+}
+
+fn get_match_page_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    query: Option<Value>,
+) -> Value {
     guard!(window, "get-match-page");
     let q = validate::parse_match_page_query(query.as_ref());
     let include_archived = validate::parse_include_archived(query.as_ref());
@@ -142,7 +157,18 @@ pub(crate) fn match_page_payload(
 
 /// 通道 `get-match-summary`（**裸 `MatchSummary`**，无信封）。
 #[tauri::command]
-pub fn get_match_summary(
+pub async fn get_match_summary(
+    app: AppHandle,
+    window: Window,
+    query: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_match_summary_blocking(window, app.state::<AppContext>(), query)
+    })
+    .await
+}
+
+fn get_match_summary_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     query: Option<Value>,
@@ -158,7 +184,14 @@ pub fn get_match_summary(
 
 /// 通道 `get-archive-summary`（**裸 `{ total, months }`**）。
 #[tauri::command]
-pub fn get_archive_summary(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn get_archive_summary(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_archive_summary_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn get_archive_summary_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-archive-summary");
     archive_summary_payload(&ctx.stores())
 }
@@ -174,7 +207,22 @@ pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> Value {
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
 #[tauri::command]
-pub fn set_match_note(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
+pub async fn set_match_note(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        set_match_note_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn set_match_note_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
     guard!(window, "set-match-note");
     let Some(p) = validate::parse_match_note_payload(payload.as_ref()) else {
         return Value::Bool(false);
@@ -189,7 +237,18 @@ pub fn set_match_note(window: Window, ctx: State<'_, AppContext>, payload: Optio
 
 /// 通道 `import-opp-from-match`：把某条战绩里的对手卡组载入追踪器。
 #[tauri::command]
-pub fn import_opp_from_match(
+pub async fn import_opp_from_match(
+    app: AppHandle,
+    window: Window,
+    key: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        import_opp_from_match_blocking(app.clone(), window, app.state::<AppContext>(), key)
+    })
+    .await
+}
+
+fn import_opp_from_match_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -252,7 +311,14 @@ pub fn import_opp_from_match(
 /// 进行中的那一轮额外挂 `offer`（内存三选一候选 + `arena_pick_score` 评分）——
 /// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加（TS `arenaCurrentOffer`，M-08）。
 #[tauri::command]
-pub fn get_arena_runs(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn get_arena_runs(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_arena_runs_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn get_arena_runs_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-arena-runs");
     let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
     let stores = ctx.stores();
@@ -290,7 +356,18 @@ pub fn get_arena_runs(window: Window, ctx: State<'_, AppContext>) -> Value {
 
 /// 通道 `set-arena-mode`（**裸三态串**）：手工纠正某轮的普通 / 地下模式。
 #[tauri::command]
-pub fn set_arena_mode(
+pub async fn set_arena_mode(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        set_arena_mode_blocking(app.clone(), window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn set_arena_mode_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -369,7 +446,6 @@ pub(crate) async fn pick_folder_from(
 pub async fn export_matches_csv(
     app: AppHandle,
     window: Window,
-    ctx: State<'_, AppContext>,
     opts: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-matches-csv") {
@@ -385,16 +461,36 @@ pub async fn export_matches_csv(
     else {
         return Ok(reply::canceled());
     };
+    // AR-01：读战绩 + 生成 CSV + 写盘在阻塞线程池里
+    crate::ipc::blocking(app, move |app| {
+        let ctx = app.state::<AppContext>();
+        write_matches_csv(
+            &ctx,
+            &path,
+            filter.as_ref(),
+            include_archived,
+            preserve_real_names,
+        )
+    })
+    .await
+}
+
+/// `export-matches-csv` 选完路径之后的落盘段。
+fn write_matches_csv(
+    ctx: &AppContext,
+    path: &std::path::Path,
+    filter: Option<&MatchFilter>,
+    include_archived: bool,
+    preserve_real_names: bool,
+) -> Value {
     // 先读 Ctx 再拿 Matches 锁，维持全局锁顺序；反过来会与 build_state 形成 ABBA。
-    let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
+    let export_mask = (!preserve_real_names).then(|| mask_label(ctx)).flatten();
     let stores = ctx.stores();
     let csv = stores.with_matches(|m| {
         let mut rows: Vec<hm_core::types::MatchRecord> = m
             .all_records(include_archived)
             .into_iter()
-            .filter(|r| {
-                hm_data::matches::filter::matches_filter(r, filter.as_ref(), Default::default())
-            })
+            .filter(|r| hm_data::matches::filter::matches_filter(r, filter, Default::default()))
             .collect();
         if let Some(label) = export_mask.as_deref() {
             crate::integrations::streamer::mask_match_opponent_names(&mut rows, label);
@@ -402,14 +498,14 @@ pub async fn export_matches_csv(
         hm_data::matches::csv::matches_to_csv(&rows, Default::default())
     });
     match hm_data::fs::write_file_atomic(
-        &path,
+        path,
         csv.as_bytes(),
         hm_data::fs::AtomicWriteOptions::fast(),
     ) {
-        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
+        Ok(()) => reply::saved_path(&path.to_string_lossy()),
         Err(e) => {
             tracing::warn!("[export] csv 写盘失败：{e}");
-            Ok(reply::write())
+            reply::write()
         }
     }
 }
@@ -419,25 +515,38 @@ pub async fn export_matches_csv(
 pub async fn export_match_replay(
     app: AppHandle,
     window: Window,
-    ctx: State<'_, AppContext>,
     payload: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "export-match-replay") {
         return Ok(denied);
     }
     let parsed = validate::parse_replay_export_opts(payload.as_ref());
-    let key = parsed["key"].as_str().unwrap_or_default();
+    let key = parsed["key"].as_str().unwrap_or_default().to_string();
     let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
     if key.is_empty() {
         return Ok(reply::not_found());
     }
-    // 与 CSV 相同，先读 Ctx 再拿 Matches 锁，避免与状态构建路径形成反向锁序。
-    let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
-    let Some(mut record) = ctx.stores().with_matches(|m| {
-        m.list()
-            .into_iter()
-            .find(|r| hm_data::matches::record::match_record_key(r) == key)
-    }) else {
+    // AR-01：查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
+    let lookup_key = key.clone();
+    let found = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let ctx = app.state::<AppContext>();
+            // 与 CSV 相同，先读 Ctx 再拿 Matches 锁，避免与状态构建路径形成反向锁序。
+            let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
+            ctx.stores()
+                .with_matches(|m| {
+                    m.list()
+                        .into_iter()
+                        .find(|r| hm_data::matches::record::match_record_key(r) == lookup_key)
+                })
+                .map(|record| (record, export_mask))
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some((mut record, export_mask)) = found else {
         return Ok(reply::not_found());
     };
     if let Some(label) = export_mask.as_deref() {
@@ -464,17 +573,20 @@ pub async fn export_match_replay(
         "record": record,
     });
     let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
-    match hm_data::fs::write_file_atomic(
-        &path,
-        text.as_bytes(),
-        hm_data::fs::AtomicWriteOptions::fast(),
-    ) {
-        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
-        Err(e) => {
-            tracing::warn!("[export] replay 写盘失败：{e}");
-            Ok(reply::write())
+    crate::ipc::blocking(app, move |_app| {
+        match hm_data::fs::write_file_atomic(
+            &path,
+            text.as_bytes(),
+            hm_data::fs::AtomicWriteOptions::fast(),
+        ) {
+            Ok(()) => reply::saved_path(&path.to_string_lossy()),
+            Err(e) => {
+                tracing::warn!("[export] replay 写盘失败：{e}");
+                reply::write()
+            }
         }
-    }
+    })
+    .await
 }
 
 /// PNG 的 `IHDR` 宽高（前 8 字节是签名，之后 4 字节长度 + `IHDR` + 8 字节宽高）。
@@ -521,14 +633,17 @@ pub async fn save_share_image(
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(reply::canceled());
     };
-    match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
-        Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
-        Err(e) => {
-            tracing::warn!("[share] 保存失败：{e}");
-            // TS 这一条的兜底码是 'error' 而不是 'write'
-            Ok(reply::err("error"))
+    crate::ipc::blocking(app, move |_app| {
+        match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
+            Ok(()) => reply::saved_path(&path.to_string_lossy()),
+            Err(e) => {
+                tracing::warn!("[share] 保存失败：{e}");
+                // TS 这一条的兜底码是 'error' 而不是 'write'
+                reply::err("error")
+            }
         }
-    }
+    })
+    .await
 }
 
 /// 标准 base64 解码（分享图 dataURL 的正文；非法字符一律判失败）。
@@ -567,24 +682,26 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 /// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
 /// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
 #[tauri::command]
-pub async fn backup_data(window: Window, ctx: State<'_, AppContext>) -> Result<Value, ()> {
+pub async fn backup_data(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "backup-data") {
         return Ok(denied);
     }
-    let stores = ctx.stores();
-    ctx.with(|c| c.settings.flush());
-    stores.cancel_arena_contains();
-    stores.flush_dirty();
-    let user_data = ctx.paths().user_data.clone();
-    let parent = hm_data::fs::backup::backups_dir(&user_data);
-    if std::fs::create_dir_all(&parent).is_err() {
-        return Ok(json!({ "ok": false, "copied": [], "error": "write" }));
-    }
-    let version = ctx.app_version().to_string();
-    let out =
-        tauri::async_runtime::spawn_blocking(move || run_backup(&parent, &user_data, &version))
-            .await
-            .unwrap_or_else(|_| json!({ "ok": false, "copied": [], "error": "write" }));
+    // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
+    let out = crate::ipc::blocking(app, |app| {
+        let ctx = app.state::<AppContext>();
+        let stores = ctx.stores();
+        ctx.with(|c| c.settings.flush());
+        stores.cancel_arena_contains();
+        stores.flush_dirty();
+        let user_data = ctx.paths().user_data.clone();
+        let parent = hm_data::fs::backup::backups_dir(&user_data);
+        if std::fs::create_dir_all(&parent).is_err() {
+            return json!({ "ok": false, "copied": [], "error": "write" });
+        }
+        run_backup(&parent, &user_data, ctx.app_version())
+    })
+    .await
+    .unwrap_or_else(|()| json!({ "ok": false, "copied": [], "error": "write" }));
     Ok(out)
 }
 
@@ -794,7 +911,8 @@ pub async fn export_diagnostics(app: AppHandle, window: Window) -> Result<Value,
     let Some(dir) = pick_folder(&app).await else {
         return Ok(reply::canceled());
     };
-    Ok(crate::diagnostics::export(&app, &dir))
+    // AR-01：打包日志 / 快照要读写不少文件，放阻塞线程池
+    crate::ipc::blocking(app, move |app| crate::diagnostics::export(&app, &dir)).await
 }
 
 #[cfg(test)]

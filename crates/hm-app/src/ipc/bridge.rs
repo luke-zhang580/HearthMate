@@ -3,8 +3,10 @@
 //! 全部是**无自由文本**的窄接口：深链只收页签 + id，提示只收状态 + i18n 键。
 //! 这三条是 W1-shell 的完整实现，没有 W2 占位。
 
+// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+#![allow(clippy::result_unit_err)]
 use serde_json::Value;
-use tauri::{AppHandle, Emitter as _, State, Window};
+use tauri::{AppHandle, Emitter as _, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -15,7 +17,15 @@ pub const OVERLAY_HINTS_MAX: i64 = 9;
 
 /// 通道 `focus-main`：把主窗拉到前台并跳到某页签 / 锚点。
 #[tauri::command]
-pub fn focus_main(app: AppHandle, window: Window, target: Option<Value>) -> Value {
+pub async fn focus_main(
+    app: AppHandle,
+    window: Window,
+    target: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| focus_main_blocking(app, window, target)).await
+}
+
+fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) -> Value {
     guard!(window, "focus-main");
     let Some(parsed) = validate::parse_focus_main_target(target.as_ref()) else {
         return reply::invalid();
@@ -36,8 +46,32 @@ pub fn focus_main(app: AppHandle, window: Window, target: Option<Value>) -> Valu
 /// 悬浮层**不直写** `overlayHintsSeen`（它不在写入白名单里），只发这条无参命令，
 /// 由主进程自增并落盘，上限 9。
 #[tauri::command]
-pub fn overlay_hint_shown(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn overlay_hint_shown(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        overlay_hint_shown_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn overlay_hint_shown_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Value {
     guard!(window, "overlay-hint-shown");
+    let (out, changed) = record_overlay_hint_shown(&ctx);
+    if changed {
+        crate::app::broadcast(&app);
+    }
+    out
+}
+
+/// `overlay-hint-shown` 的业务体：计数 +1（上限 9）并落盘。返回 `(回复, 是否改了)`。
+///
+/// 读-改-写两次进出 `Ctx`：必须在 [`AppContext::settings_serial`] 下做（AR-01），否则两条
+/// 并发的调用读到同一个旧值，丢一次计数。
+pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (Value, bool) {
+    let _serial = ctx.settings_serial();
     let seen = ctx.with(|c| {
         c.settings
             .get("overlayHintsSeen")
@@ -45,7 +79,7 @@ pub fn overlay_hint_shown(app: AppHandle, window: Window, ctx: State<'_, AppCont
             .unwrap_or(0)
     });
     if seen >= OVERLAY_HINTS_MAX {
-        return reply::ok();
+        return (reply::ok(), false);
     }
     let mut patch = serde_json::Map::new();
     patch.insert(
@@ -54,15 +88,22 @@ pub fn overlay_hint_shown(app: AppHandle, window: Window, ctx: State<'_, AppCont
     );
     if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
         tracing::warn!("[overlay] 提示计数落盘失败：{e}");
-        return reply::write();
+        return (reply::write(), false);
     }
-    crate::app::broadcast(&app);
-    reply::ok()
+    (reply::ok(), true)
 }
 
 /// 通道 `overlay-notify`：悬浮层让主窗弹一句次要提示（锁定穿透 toast 等）。
 #[tauri::command]
-pub fn overlay_notify(app: AppHandle, window: Window, notice: Option<Value>) -> Value {
+pub async fn overlay_notify(
+    app: AppHandle,
+    window: Window,
+    notice: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| overlay_notify_blocking(app, window, notice)).await
+}
+
+fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>) -> Value {
     guard!(window, "overlay-notify");
     let Some(parsed) = validate::parse_overlay_notice(notice.as_ref()) else {
         return reply::invalid();
@@ -75,4 +116,59 @@ pub fn overlay_notify(app: AppHandle, window: Window, notice: Option<Value>) -> 
         return reply::unavailable();
     }
     reply::ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record_overlay_hint_shown;
+    use crate::context::{AppContext, AppPaths, I18n};
+    use crate::settings::{FileSecretStore, SettingsStore};
+
+    fn ctx(dir: &std::path::Path) -> AppContext {
+        let paths = AppPaths::from_user_data(dir.to_path_buf(), dir.join("locales"));
+        let settings = SettingsStore::load(
+            paths.settings_file.clone(),
+            Box::new(FileSecretStore::new(dir)),
+            0,
+        );
+        AppContext::new(
+            paths,
+            settings,
+            I18n::default(),
+            false,
+            None,
+            String::new(),
+            crate::stores::test_stores(dir),
+        )
+    }
+
+    /// AR-01：命令异步化后，两条并发的 `overlay-hint-shown` 不再被主线程隐式串行；
+    /// 计数的读-改-写要靠命令级互斥，否则丢计数。8 条并发 × 10 轮，每轮都必须恰好 +8。
+    #[test]
+    fn concurrent_hint_bumps_do_not_lose_counts() {
+        for round in 0..10 {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let ctx = std::sync::Arc::new(ctx(dir.path()));
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    let (ctx, barrier) =
+                        (std::sync::Arc::clone(&ctx), std::sync::Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        record_overlay_hint_shown(&ctx);
+                    })
+                })
+                .collect();
+            for w in workers {
+                w.join().expect("线程");
+            }
+            let seen = ctx.with(|c| {
+                c.settings
+                    .get("overlayHintsSeen")
+                    .and_then(serde_json::Value::as_i64)
+            });
+            assert_eq!(seen, Some(8), "第 {round} 轮丢了计数");
+        }
+    }
 }

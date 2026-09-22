@@ -9,10 +9,12 @@
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
 
+// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+#![allow(clippy::result_unit_err)]
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::{json, Value};
-use tauri::Window;
+use tauri::{AppHandle, Window};
 
 use crate::guard;
 use crate::ipc::{reply, validate::RateLimiter};
@@ -131,7 +133,15 @@ pub fn renderer_log_stats() -> Value {
 ///
 /// 返回 `{ ok:true }`；被限流时 `{ ok:false, error:'rate' }`；入参不合法 `invalid`。
 #[tauri::command]
-pub fn renderer_log(window: Window, payload: Option<Value>) -> Value {
+pub async fn renderer_log(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |_app| renderer_log_blocking(window, payload)).await
+}
+
+fn renderer_log_blocking(window: Window, payload: Option<Value>) -> Value {
     guard!(window, "renderer-log");
     let Some(entry) = parse_renderer_log(payload.as_ref()) else {
         return reply::invalid();
