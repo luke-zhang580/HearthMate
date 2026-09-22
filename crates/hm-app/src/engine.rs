@@ -551,10 +551,13 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// TS `spectate-guard` → `power.setSpectating(begin)`（L-08：Begin/End 必须配对）。
+    /// TS `spectate-guard`（L-08：Begin/End 必须配对）。
+    ///
+    /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`（CR-06）：收口撤销守卫时
+    /// 不能冲掉追赶回放里真实读到的「正在观战」。
     pub fn set_spectate_guard(&mut self, begin: bool) {
         if let Ok(mut p) = self.power.lock() {
-            p.set_spectating(begin);
+            p.set_catchup_guard(begin);
         }
     }
 

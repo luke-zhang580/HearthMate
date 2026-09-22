@@ -403,6 +403,9 @@ pub struct PowerLogParser {
     /// 观战模式。客户端会话级状态：一次观战可跨多局，故 `reset_game` / `reset` 不清除，
     /// 仅标记行与 [`PowerLogParser::reset_spectating`]（日志会话重建）改变它。
     spectating: bool,
+    /// 冷启动追赶的观战守卫（CR-06）：与 `spectating` 分开存，收口撤销守卫时
+    /// 不会冲掉回放里真实读到的「正在观战」。门禁判 `spectating || catchup_guard`。
+    catchup_guard: bool,
     /// localPlayer 是否由玩家名解析（false = 未解析或仅靠 turn≤1 揭示的弱启发）。
     local_via_names: bool,
     /// 双方 BattleTag 同批打印（好友局 / 观战）时按「先被命名」暂定本地玩家；调度期只有本地手牌会被
@@ -498,10 +501,16 @@ impl PowerLogParser {
         self.spectating = on;
     }
 
+    /// 冷启动追赶的观战守卫（L-08 / CR-06）：窗口内无法确认观战状态时，本次追赶一律不记战绩。
+    pub fn set_catchup_guard(&mut self, on: bool) {
+        self.catchup_guard = on;
+    }
+
     /// 清除观战标记。观战是客户端会话级状态（一次观战跨多局），对局级 reset 不清；
     /// 仅在日志会话重建（炉石重启 / 换目录）时调用。
     pub fn reset_spectating(&mut self) {
         self.set_spectating(false);
+        self.catchup_guard = false;
     }
 
     /// 测试用：跨局内存回归，暴露内部集合尺寸。
@@ -2476,8 +2485,13 @@ impl PowerLogParser {
             && self.local_via_names
             && self.local_conflict_pid == 0
             && !self.spectating
+            && !self.catchup_guard
             && !self.synthesized_start;
-        let spectated = if self.spectating { Some(true) } else { None };
+        let spectated = if self.spectating || self.catchup_guard {
+            Some(true)
+        } else {
+            None
+        };
         self.emit(PowerEvent::GameOver {
             result,
             turns: self.last_turn,
@@ -2627,6 +2641,49 @@ mod tests {
             })
             .expect("应发 GameOver");
         assert_eq!(over, ("UNKNOWN".to_string(), false));
+    }
+
+    /// CR-06：追赶守卫收口（`set_catchup_guard(false)`）不得冲掉回放中读到的「正在观战」。
+    #[test]
+    fn catchup_guard_release_keeps_replayed_spectating() {
+        let mut p = PowerLogParser::new();
+        p.set_catchup_guard(true);
+        feed(
+            &mut p,
+            &["D 09:59:59.0000000 ==== Begin Spectating 1st player ===="],
+        );
+        p.set_catchup_guard(false);
+        let events = feed(
+            &mut p,
+            &[
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+                "D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED",
+                "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Me#123",
+                "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=Me#123 tag=PLAYSTATE value=WON",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE",
+            ],
+        );
+        let over = events
+            .iter()
+            .find_map(|e| match e {
+                PowerEvent::GameOver {
+                    local_resolved,
+                    spectated,
+                    ..
+                } => Some((*local_resolved, *spectated)),
+                _ => None,
+            })
+            .expect("应发 GameOver");
+        assert_eq!(over, (false, Some(true)), "观战局不得记战绩");
     }
 
     #[test]
