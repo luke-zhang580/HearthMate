@@ -526,12 +526,112 @@ export function cardLinkedToOppSet(cardId: string, linkKeys: ReadonlySet<string>
   return !!key && linkKeys.has(key);
 }
 
+/* ---- 牌库已知牌（`OppVM.deckKnown` / `DeckVM.topKnown` / `DeckVM.bottomKnown`）---- */
+
+/** 已知来源 → 文案键（`DeckKnownCardVM.source` 五值齐全，缺一个会显示成裸键名） */
+export const DECK_KNOWN_SOURCE_I18N: Readonly<Record<string, string>> = {
+  reveal: 'overlay.deckKnown.reveal',
+  joust: 'overlay.deckKnown.joust',
+  copied: 'overlay.deckKnown.copied',
+  shuffledByMe: 'overlay.deckKnown.shuffledByMe',
+  dredge: 'overlay.deckKnown.dredge',
+};
+
+/**
+ * 牌库位置标签的形态：牌库顶 / 牌库底是效果显式指定的，序号是日志里的原始位置。
+ * 返回 null 表示「位置不可知」——不写一个假的序号，那会被当成抽牌顺序读。
+ */
+export function deckKnownPositionLabel(
+  position?: 'top' | 'bottom' | number,
+): { kind: 'top' } | { kind: 'bottom' } | { kind: 'nth'; n: number } | null {
+  if (position === 'top') return { kind: 'top' };
+  if (position === 'bottom') return { kind: 'bottom' };
+  if (typeof position === 'number' && Number.isFinite(position)) {
+    return { kind: 'nth', n: position };
+  }
+  return null;
+}
+
+/* ---- 悬浮层折叠键族与场景默认展开集（overlay.ts applyDefaultBlockSets） ---- */
+
+/** 四场景（§6.4）：等待 / 调度 / 我方回合 / 对方回合；`''` = 本局尚未落过场景 */
+export type ScenePhase = 'wait' | 'mull' | 'mine' | 'opp';
+
+export interface AutoExpandInput {
+  phase: ScenePhase;
+  /** 上一帧场景；跨局重置后为 `''` */
+  prevPhase: ScenePhase | '';
+  expert: boolean;
+  locked: boolean;
+  showEffects: boolean;
+  showPlayOrder: boolean;
+  /** 本局已自动展开过的键（含被豁免的族基键，如 spare / myHand） */
+  autoExpanded: ReadonlySet<string>;
+  /** 当前存在的全部折叠键（含按组动态追加的 `spare:<ownerCardId>`） */
+  keys: readonly string[];
+}
+
+/**
+ * 本帧应当**自动展开**哪些折叠键（§6.4）。
+ *
+ * 三条不变量：
+ *   · 只增不减——返回的键一律置为展开，永远不返回「该折起」的键；
+ *   · 每个键本局只自动展开一次——已在 `autoExpanded` 里的不再返回，于是用户手动
+ *     折起的区块不会被下一次回合切换重新打开（此前专家 / 锁定态每换一次场景就
+ *     `setAllFolds(false)` 一遍，那个开关关掉了又会自己回来）；
+ *   · 备牌与我方手牌两族由调用方在跨局重置时预先登记进 `autoExpanded`，因此永不返回。
+ *
+ * 普通模式的补充（审阅 #11）：`showEffects` / `showPlayOrder` 开着时，
+ * 在**第一次离开等待场景**（= 本局开打那一帧）把持续物 / 入场序各展开一次。
+ * 此前普通模式在 mull / mine 直接早退，这两块的开关开着、面板里却永远是折叠标题。
+ */
+export function autoExpandKeys(input: AutoExpandInput): string[] {
+  const fresh = (keys: readonly string[]): string[] =>
+    keys.filter((k) => !input.autoExpanded.has(k) && !input.autoExpanded.has(overlayFoldFamily(k)));
+  // 专家档与锁定穿透档都按 more 档渲染：本局还没自动展开过的键一次性展开
+  if (input.expert || input.locked) return fresh(input.keys);
+  const out: string[] = [];
+  if ((input.prevPhase === '' || input.prevPhase === 'wait') && input.phase !== 'wait') {
+    if (input.showEffects) out.push('fxMine', 'fxOpp');
+    if (input.showPlayOrder) out.push('poMine', 'poOpp');
+  }
+  // 普通模式的助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，没有什么可自动展开；
+  // 对方回合额外展开一次奥秘助手
+  if (input.phase === 'opp') out.push('secrets');
+  return fresh(out);
+}
+
+/* ---- 悬浮层折叠键族（overlay.ts overlayFold；备牌区按组动态追加） ---- */
+
+/** 备牌区折叠键族的前缀：每组一把钥匙 `spare:<ownerCardId>` */
+const SPARE_FOLD_PREFIX = 'spare:';
+
+/**
+ * 某一组备牌的折叠键。乐队经理 / 千变机甲可以同时存在多组，
+ * 此前共用一把 `spare` 钥匙：折起其中一组，另外几组跟着一起没了。
+ */
+export function spareFoldKey(ownerCardId: string): string {
+  return `${SPARE_FOLD_PREFIX}${ownerCardId}`;
+}
+
+/**
+ * 折叠键所属的族。带后缀的动态键（`spare:<ownerCardId>`）归到基键 `spare` 下，
+ * 于是「跨局重置」「场景默认展开集」这类按族处理的逻辑不必逐个枚举组。
+ */
+export function overlayFoldFamily(key: string): string {
+  return key.startsWith(SPARE_FOLD_PREFIX) ? 'spare' : key;
+}
+
 /* ---- 对手手牌逐张（docs/12 §4.2「有数据无出口」）---- */
 
 /**
- * 久持阈值：在手满 4 个回合还没打出来的牌。
+ * 久持阈值：在手满 4 个**游戏回合**（双方各走一次算一回合）还没打出来的牌。
  * 对记牌的人来说这是最有用的一条推断——多半是打不出的高费牌、或在等某个条件，
  * 阈值太小（2）会把正常的留牌全标上，太大（6）基本等不到。
+ *
+ * 单位由契约 1 锁死：`turnsInHand` 在 Rust 侧就是游戏回合
+ * （`max(0, gameRound(game.turn) − gameRound(enterTurn))`，NUM_TURNS_IN_HAND 折算后同口径），
+ * 所以这里的 4 与回合行「回合 N」是同一把尺子，不再出现「回合 5 / 在手 10 回合」。
  */
 export const OPP_HAND_AGED_TURNS = 4;
 
@@ -554,7 +654,7 @@ export const OPP_HAND_SOURCE_I18N: Readonly<Record<OppHandSource, string>> = {
   stolen: 'legend.mark.stolen',
 };
 
-/** 久持角标是否上屏；turnsInHand 缺省（刚入手 / 无 tag）按 0 计 */
+/** 久持角标是否上屏；turnsInHand 单位为游戏回合（契约 1），缺省（刚入手 / 无 tag）按 0 计 */
 export function oppHandAged(turnsInHand?: number): boolean {
   return (turnsInHand ?? 0) >= OPP_HAND_AGED_TURNS;
 }

@@ -159,7 +159,9 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
     const sparkle = unknown.querySelector('.marks use');
     assert.equal(sparkle?.getAttribute('href'), '#i-sparkle');
 
-    /* ③ 久持（≥4 回合）：整行不压暗，只加 .age-old + 沙漏角标 */
+    /* ③ 久持（满 4 个**游戏回合**，契约 1）：整行不压暗，只加 .age-old + 沙漏角标。
+       真实夹具 real-arena-underground-2026-09-10 终局 game.turn=12、入手 TURN 1 的那张
+       turnsInHand 是 5（不是 11 个半回合），与回合行的「回合 N」同一把尺子。 */
     render(
       makeState({
         handSize: 1,
@@ -173,6 +175,36 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
     assert.ok(!aged.classList.contains('depleted'), '久持不是「不可用」，不得整行压暗');
     const markIds = [...aged.querySelectorAll('.marks use')].map((u) => u.getAttribute('href'));
     assert.ok(markIds.includes('#i-hourglass'), `久持缺沙漏角标，实际 ${markIds.join(',')}`);
+    assert.equal(
+      aged.querySelector('.marks use')?.parentElement?.getAttribute('title'),
+      ZH['overlay.oppHandAged']!.replace('{n}', '5'),
+      '沙漏角标文案按游戏回合数写',
+    );
+    /* WP-4b #17：久持在键值表里是「在手 · 已在手 5 回合」——
+       整句塞进键位、值留空的写法在窄屏与读屏器下只剩半句 */
+    assert.equal(
+      aged.getAttribute('data-tip-kv'),
+      JSON.stringify([
+        [ZH['overlay.oppHandSource'], ZH['overlay.oppHandDrawn']],
+        [ZH['overlay.oppHandEntered'], ZH['overlay.turn']!.replace('{n}', '1')],
+        [ZH['overlay.oppHandHeld'], ZH['overlay.oppHandAged']!.replace('{n}', '5')],
+      ]),
+    );
+    /* 边界：3 个游戏回合不算久持（阈值 OPP_HAND_AGED_TURNS = 4 个游戏回合） */
+    render(
+      makeState({
+        handSize: 1,
+        hand: [
+          card({ turn: 1, origin: 'drawn', cardId: 'C', name: '炎爆术', cost: 10, turnsInHand: 3 }),
+        ],
+      }),
+    );
+    const young = document.querySelector('#opp-body .row[data-opp-hand]') as unknown as HTMLElement;
+    assert.ok(!young.classList.contains('age-old'), '3 个游戏回合不该算久持');
+    assert.deepEqual(
+      [...young.querySelectorAll('.marks use')].map((u) => u.getAttribute('href')),
+      [],
+    );
 
     /* ④ 调度换牌数：换过才出，0 张不占位 */
     render(
@@ -261,7 +293,10 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
             origin: 'created',
             forged: true,
             gift: true,
-            buffs: [{ cardId: 'B1', name: '增益' }],
+            buffs: [
+              { cardId: 'B1', name: '力量祝福' },
+              { cardId: 'B2', name: '王者祝福' },
+            ],
             turnsInHand: 6,
           }),
         ],
@@ -279,6 +314,172 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
       overflow?.textContent,
       '+3',
       `礼物 / 增益 / 久持三枚应进溢出：${overflow?.textContent}`,
+    );
+    /* WP-4b #14：附魔只靠 marks 槽说得出「有几个」，名字必须在键值表里给全 */
+    const kv = JSON.parse(marked.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
+    assert.deepEqual(
+      kv.find(([k]) => k === ZH['legend.mark.buffed']),
+      [ZH['legend.mark.buffed'], '力量祝福 · 王者祝福'],
+      '手牌行 tooltip 缺附魔名（marks 槽只说得出数量）',
+    );
+  });
+});
+/* ───────────────────────── WP-4b #6 / #9 / #13 / #18 / #19 ───────────────────────── */
+
+test('对手面板：牌库已知分节 / 存疑套路 / 池名标签 / 已知 M-N 计数', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { initOverlayConstructed, invalidateOverlayFps } = await importRenderer<StateModule>(
+      'overlayConstructed/state.js',
+    );
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { renderOppPanel } = await importRenderer<OppModule>('overlayConstructed/opp.js');
+
+    let state: AppState | null = null;
+    initSharedState(() => state);
+    const noSection = (): null => null;
+    initOverlayConstructed({
+      soloPanel: null,
+      oppPanel: document.querySelector('#opp-panel'),
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
+      secretSection: noSection,
+      graveSection: noSection,
+      effectsSection: noSection,
+      playOrderSection: noSection,
+      bindOverlayFold: () => {},
+      overlayFold: {},
+      graveOppCollapsed: false,
+    });
+    const render = (s: AppState): void => {
+      state = s;
+      invalidateOverlayFps(['opp']);
+      renderOppPanel();
+    };
+
+    /* (1) 牌库已知（L3）：挖掘 / 斗蛐蛐 / 我方洗入——位置可知时右端写位置，否则写来源。
+       这一段是事实，不跟「牌库推测」开关走，两档都出。 */
+    render(
+      makeState({
+        handSize: 0,
+        hand: [],
+        deckKnown: [
+          { cardId: 'D1', name: '寒冰箭', cost: 2, source: 'dredge', position: 'top' },
+          { cardId: 'D2', name: '变形术', cost: 4, source: 'joust' },
+          { cardId: 'D3', name: '奥术智慧', cost: 3, source: 'shuffledByMe', position: 7 },
+        ],
+      } as unknown as Partial<OppVM>),
+    );
+    const knownRows = [
+      ...(document.querySelectorAll('#opp-body .row[data-deck-known]') as unknown as HTMLElement[]),
+    ];
+    assert.deepEqual(
+      knownRows.map((r) => [
+        r.getAttribute('data-card-id'),
+        r.querySelector('.name')?.textContent,
+        r.querySelector('.cnt')?.textContent,
+      ]),
+      [
+        ['D1', '寒冰箭', ZH['overlay.deckPosTop']],
+        ['D2', '变形术', ZH['overlay.deckKnown.joust']],
+        ['D3', '奥术智慧', ZH['overlay.deckPosNth']!.replace('{n}', '7')],
+      ],
+    );
+    const knownHead = document.querySelector(
+      '#opp-body .sep[data-deck-known]',
+    ) as unknown as HTMLElement;
+    assert.equal(knownHead.querySelector('.sep-label')?.textContent, ZH['overlay.oppDeckKnown']);
+    assert.equal(knownHead.querySelector('.sep-count')?.textContent, '×3');
+    assert.deepEqual(JSON.parse(knownRows[0]!.getAttribute('data-tip-kv') ?? '[]'), [
+      [ZH['overlay.deckKnownSource'], ZH['overlay.deckKnown.dredge']],
+      [ZH['overlay.deckKnownPosition'], ZH['overlay.deckPosTop']],
+    ]);
+    // 空数组：整段不出（不留空标题占位）
+    render(makeState({ handSize: 0, hand: [], deckKnown: [] } as unknown as Partial<OppVM>));
+    assert.equal(document.querySelector('#opp-body [data-deck-known]'), null);
+
+    /* (2) #9：ambiguous 的套路名写成「疑似：X（存疑）」，并在副标题提示里说明理由 */
+    render(
+      makeState({
+        handSize: 0,
+        hand: [],
+        archetype: { name: '奇迹贼', matchedCount: 5, ambiguous: true },
+      } as unknown as Partial<OppVM>),
+    );
+    const sub = document.querySelector('#opp-sub') as unknown as HTMLElement;
+    const chips = [...(sub.querySelectorAll('.sub-chip') as unknown as HTMLElement[])].map(
+      (c) => c.textContent ?? '',
+    );
+    assert.ok(
+      chips.includes('疑似：奇迹贼（存疑）（5）'),
+      `存疑套路 chip 文案不对：${chips.join(' | ')}`,
+    );
+    assert.ok(
+      (sub.getAttribute('data-tip') ?? '').includes(ZH['overlay.archetypeAmbiguousTip']!),
+      '副标题提示没写明「与次名分差很小」',
+    );
+    // 不存疑时仍是老文案，不得平白给每局都加「（存疑）」
+    render(
+      makeState({
+        handSize: 0,
+        hand: [],
+        archetype: { name: '奇迹贼', matchedCount: 5 },
+      } as unknown as Partial<OppVM>),
+    );
+    assert.ok(
+      [...(document.querySelectorAll('#opp-sub .sub-chip') as unknown as HTMLElement[])].some(
+        (c) => c.textContent === '疑似：奇迹贼（5）',
+      ),
+    );
+
+    /* (3) #13 / #19：未知手牌行的池名标签 + 「已知 M / N」计数 */
+    render(
+      makeState({
+        handSize: 4,
+        hand: [
+          card({ turn: 2, origin: 'created', pos: 1, poolKey: 'CONCOCTIONS' }),
+          card({ turn: 3, origin: 'drawn', cardId: 'H', name: '火球术', cost: 4, pos: 2 }),
+        ],
+      }),
+    );
+    const handRowEls = [
+      ...(document.querySelectorAll('#opp-body .row[data-opp-hand]') as unknown as HTMLElement[]),
+    ];
+    assert.equal(
+      handRowEls[0]!.querySelector('.pool-tag')?.textContent,
+      ZH['pool.CONCOCTIONS'],
+      '未知生成牌有具名池时必须显示池名（身份不知道，出自哪个池知道）',
+    );
+    assert.equal(handRowEls[1]!.querySelector('.pool-tag'), null, '已知身份的牌不挂池名标签');
+    assert.equal(
+      document.querySelector('#opp-body .sep .sep-count')?.textContent,
+      ZH['overlay.oppHandKnownOf']!.replace('{m}', '2').replace('{n}', '4'),
+      '逐张列表漏了两张时要直说「已知 2 / 4」，不拿已知数冒充总数',
+    );
+    // 两个数一致时回到 ×N
+    render(makeState({ handSize: 1, hand: [card({ cardId: 'H', name: '火球术', cost: 4 })] }));
+    assert.equal(document.querySelector('#opp-body .sep .sep-count')?.textContent, '×1');
+
+    /* (4) #18：衍生 / 召唤行的机制标记用空格分隔，不连写成一个词 */
+    render(
+      makeState({
+        handSize: 0,
+        hand: [],
+        summoned: [
+          { cardId: 'S1', name: '石化蜥蜴', cost: 2, count: 1, markers: ['TAUNT', 'DEATHRATTLE'] },
+        ] as unknown as OppVM['summoned'],
+      }),
+    );
+    const summonedRow = [
+      ...(document.querySelectorAll('#opp-body .row') as unknown as HTMLElement[]),
+    ].find((r) => r.getAttribute('data-card-id') === 'S1');
+    assert.ok(summonedRow, '缺衍生 / 召唤行');
+    assert.equal(
+      summonedRow!.querySelector('.cnt')?.textContent,
+      `${ZH['marker.TAUNT']} ${ZH['marker.DEATHRATTLE']} ×1`,
+      '机制标记连写会把「嘲讽亡语」糊成一个词',
     );
   });
 });

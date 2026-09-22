@@ -256,6 +256,8 @@ export const DECK_ORDER = {
   /** 我方手牌区：与 OPP_ORDER.hand 对称，排在主列表之前（同档内按 append 顺序落在阶段区块之后） */
   hand: -1,
   main: 0,
+  /** 牌库顶 / 底已知牌：紧跟主列表（说的是「下一抽是什么」，离剩余列表越近越有用） */
+  known: 1,
   spare: 2,
   gained: 3,
   board: 5,
@@ -269,6 +271,11 @@ export const OPP_ORDER = {
   secrets: -2,
   hand: -1,
   played: 0,
+  /**
+   * 对手牌库已知牌：与牌库推算同档，靠 append 顺序排在它之前
+   * （「已经确定在牌库里的」先于「按原型猜的」）。
+   */
+  deckKnown: 1,
   guess: 1,
   summoned: 2,
   board: 5,

@@ -43,7 +43,11 @@ interface Doc {
 const card = (cardId: string, cost: number, name: string, remaining: number): CardVM =>
   ({ cardId, cost, name, remaining, initial: 2 }) as CardVM;
 
-function makeState(cards: CardVM[], settings: Record<string, unknown> = {}): AppState {
+function makeState(
+  cards: CardVM[],
+  settings: Record<string, unknown> = {},
+  deckOver: Record<string, unknown> = {},
+): AppState {
   return {
     lang: 'zh-CN',
     i18n: ZH,
@@ -72,6 +76,9 @@ function makeState(cards: CardVM[], settings: Record<string, unknown> = {}): App
       cards,
       totalRemaining: cards.reduce((n, c) => n + c.remaining, 0),
       handSize: 4,
+      topKnown: [],
+      bottomKnown: [],
+      ...deckOver,
     },
     opp: { handSize: 0, deckCount: 20, played: [], summoned: [], hand: [], deck: [] },
     secrets: null,
@@ -242,6 +249,200 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一�
     assert.ok(
       (graveHost.textContent ?? '').includes('冰枪术'),
       `墓地宿主没更新：${graveHost.textContent}`,
+    );
+  });
+});
+/* ───────────────────────── WP-4b #5 / #7 / #20 ───────────────────────── */
+
+test('卡组面板：普通模式保留衍生牌裸行 / 牌库顶底已知 / 备牌每组独立折叠', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { initOverlayConstructed, invalidateOverlayFps } = await importRenderer<StateModule>(
+      'overlayConstructed/state.js',
+    );
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { renderDeckPanel } = await importRenderer<DeckModule>('overlayConstructed/deck.js');
+
+    let state: AppState | null = null;
+    initSharedState(() => state);
+    const none = (): null => null;
+    /** 面板内点折叠标题时真正写进去的那份键表（与 overlay.ts 的 overlayFold 同形） */
+    const overlayFold: Record<string, boolean> = {};
+    initOverlayConstructed({
+      soloPanel: null,
+      deckPanel: document.querySelector('#deck-panel'),
+      oppPanel: document.querySelector('#opp-panel'),
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
+      discoverSection: none,
+      secretSection: none,
+      graveSection: none,
+      effectsSection: none,
+      playOrderSection: none,
+      sessionFootPill: none,
+      unknownRow: () => {
+        const el = document.createElement('div');
+        el.className = 'row';
+        el.dataset.unknownRow = '1';
+        return el;
+      },
+      fillFooterThink: () => {},
+      updateTurnElapsed: () => {},
+      ensureTurnElapsedTimer: () => {},
+      bindOverlayFold: (head: HTMLElement, key: string) => {
+        head.dataset.foldKey = key;
+      },
+      overlayFoldMark: () => '',
+      overlayFold,
+      graveMineCollapsed: false,
+      metaForIds: () => ({}),
+      metaSourcesForIds: () => ({}),
+    });
+    const render = (st: AppState): void => {
+      state = st;
+      invalidateOverlayFps(['deck']);
+      renderDeckPanel();
+    };
+
+    const cards = [card('A', 1, '奥术飞弹', 2), card('C', 10, '炎爆术', 1)];
+    const created = [
+      { cardId: 'G1', name: '幸运币', cost: 0, count: 1 },
+      { cardId: 'G2', name: '奥术智慧', cost: 3, count: 2 },
+    ];
+
+    /* (1) #5：普通模式不出「获得」分节标题，但衍生牌**行**要留 ——
+       它们就在牌库里，底栏「牌库 N」把它们算在内，整段不渲染会让列表张数与底栏对不上。 */
+    render(makeState(cards, { uiMode: 'normal' }, { createdCards: created, unknownCount: 1 }));
+    assert.deepEqual(
+      [
+        ...(document.querySelectorAll(
+          '#deck-body .row[data-deck-gained]',
+        ) as unknown as HTMLElement[]),
+      ].map((r) => [r.querySelector('.name')?.textContent, r.querySelector('.cnt')?.textContent]),
+      [
+        ['幸运币', '×1'],
+        ['奥术智慧', '×2'],
+      ],
+      '普通模式必须保留衍生牌裸行',
+    );
+    assert.equal(
+      (document.querySelector('#deck-body')?.textContent ?? '').includes(ZH['overlay.created']!),
+      false,
+      '普通模式不出「获得」分节标题（B 级信息）',
+    );
+    assert.equal(
+      document.querySelectorAll('#deck-body .row[data-unknown-row]').length,
+      1,
+      '未知身份的牌仍是一条裸行',
+    );
+    // 专家模式：分节标题回来，行还是那两条
+    render(makeState(cards, { uiMode: 'expert' }, { createdCards: created, unknownCount: 1 }));
+    assert.equal(
+      (document.querySelector('#deck-body')?.textContent ?? '').includes(ZH['overlay.created']!),
+      true,
+    );
+    assert.equal(document.querySelectorAll('#deck-body .row[data-deck-gained]').length, 2);
+
+    /* (2) #7：牌库顶 / 底已知（L4）—— 主列表回答「还剩什么」，这两段回答「下一抽是什么」。
+       顺序即抽到顺序；右端写来源（位置已由分节标题说明）。 */
+    render(
+      makeState(
+        cards,
+        { uiMode: 'normal' },
+        {
+          topKnown: [
+            { cardId: 'T1', name: '寒冰箭', cost: 2, source: 'dredge', position: 'top' },
+            { cardId: 'T2', name: '变形术', cost: 4, source: 'reveal' },
+          ],
+          bottomKnown: [
+            { cardId: 'B1', name: '奥术飞弹', cost: 1, source: 'dredge', position: 'bottom' },
+          ],
+        },
+      ),
+    );
+    assert.deepEqual(
+      [
+        ...(document.querySelectorAll(
+          '#deck-body .row[data-deck-known="top"]',
+        ) as unknown as HTMLElement[]),
+      ].map((r) => [r.getAttribute('data-card-id'), r.querySelector('.cnt')?.textContent]),
+      [
+        ['T1', ZH['overlay.deckKnown.dredge']],
+        ['T2', ZH['overlay.deckKnown.reveal']],
+      ],
+      '牌库顶两行按抽到顺序，右端写已知来源',
+    );
+    assert.deepEqual(
+      [
+        ...(document.querySelectorAll(
+          '#deck-body .row[data-deck-known="bottom"]',
+        ) as unknown as HTMLElement[]),
+      ].map((r) => r.getAttribute('data-card-id')),
+      ['B1'],
+    );
+    const heads = [
+      ...(document.querySelectorAll(
+        '#deck-body .sep[data-deck-known]',
+      ) as unknown as HTMLElement[]),
+    ];
+    assert.deepEqual(
+      heads.map((h) => [
+        h.querySelector('.sep-label')?.textContent,
+        h.querySelector('.sep-count')?.textContent,
+      ]),
+      [
+        [ZH['overlay.deckTopKnown'], '×2'],
+        [ZH['overlay.deckBottomKnown'], '×1'],
+      ],
+    );
+    // 两段都排在主列表之后、备牌之前（DECK_ORDER.known = 1）
+    assert.equal(heads[0]!.style.order, '1');
+    // 空数组：整段不出
+    render(makeState(cards, { uiMode: 'normal' }));
+    assert.equal(document.querySelector('#deck-body [data-deck-known]'), null);
+
+    /* (3) #20：备牌区每组一把折叠钥匙 `spare:<ownerCardId>`；没有自己那把时落回基键 spare */
+    const sideboards = [
+      {
+        ownerCardId: 'ETC_080',
+        ownerName: '乐队经理',
+        cards: [card('S1', 2, '钢铁之翼', 1)],
+      },
+      {
+        ownerCardId: 'TOY_530',
+        ownerName: '千变机甲',
+        cards: [card('S2', 3, '模块', 1)],
+      },
+    ];
+    render(makeState(cards, { uiMode: 'normal' }, { sideboards }));
+    const sepKeys = [
+      ...(document.querySelectorAll('#deck-body .sideboard-head') as unknown as HTMLElement[]),
+    ].map((h) => h.getAttribute('data-fold-key'));
+    assert.deepEqual(
+      sepKeys,
+      ['spare:ETC_080', 'spare:TOY_530'],
+      '每组必须有自己的折叠键，共用一把会「折起一组，另外几组跟着没了」',
+    );
+    // 只折起第一组：第二组的行照常铺
+    overlayFold['spare:ETC_080'] = true;
+    render(makeState(cards, { uiMode: 'normal' }, { sideboards }));
+    const blocks = [
+      ...(document.querySelectorAll('#deck-body .sideboard-block') as unknown as HTMLElement[]),
+    ];
+    assert.equal(blocks[0]!.querySelectorAll('.row').length, 0, '折起的那一组不铺行');
+    assert.equal(blocks[1]!.querySelectorAll('.row').length, 1, '另一组不得跟着被折起');
+    // 基键 spare 作为缺省：没有自己那把钥匙的组跟着它走（工具面板的「备牌」开关写的就是它）
+    delete overlayFold['spare:ETC_080'];
+    overlayFold.spare = true;
+    render(makeState(cards, { uiMode: 'normal' }, { sideboards }));
+    assert.deepEqual(
+      [
+        ...(document.querySelectorAll('#deck-body .sideboard-block') as unknown as HTMLElement[]),
+      ].map((b) => b.querySelectorAll('.row').length),
+      [0, 0],
+      '两组都没有各自的键时，落回基键 spare',
     );
   });
 });

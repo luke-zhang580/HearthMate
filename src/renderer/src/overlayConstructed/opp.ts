@@ -16,6 +16,7 @@ import {
   oppHandKnown,
   oppHandSource,
   oppHandTurnLabel,
+  i18nKeyOrRaw,
   OPP_HAND_SOURCE_I18N,
   timesCountLabel,
   oppPanelFpSlice,
@@ -24,6 +25,7 @@ import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import type { RowMark } from '../shared/cardRow.js';
 import { ui, lastFp } from './state.js';
 import { appendSectionHost, renderSectionHost } from './sections.js';
+import { buildDeckKnownSection } from './deckKnown.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
   addMarks,
@@ -39,6 +41,20 @@ import {
 } from './ui.js';
 
 const oppTiles = makeTileLazyLoader();
+
+/**
+ * Firestone 具名生成池（`OppHandCardVM.poolKey`）→ 池名文案。
+ *
+ * 键族是 `pool.<SPECIAL_HAND_POOLS 成员>`：这 13 条文案本来就在两份 locales 里、
+ * 且刻意写得极短（「药剂」「跟班」），正是给行内标签用的，只是自 34e2bb7 删掉手牌
+ * chip 之后没有任何读者。弹层那族 `pop.pool_*` 是生成池浏览器的**属性**分支标签
+ * （野兽 / 法术 / 2 攻…），语义不同，不混用。
+ * 表里没有这个池时退回原始键名：显示 `CREWMATES` 也比一片空白说得出更多。
+ */
+function poolKeyLabel(poolKey: string): string {
+  const key = `pool.${poolKey}`;
+  return i18nKeyOrRaw(t(key), key, poolKey);
+}
 
 /**
  * 对手面板指纹切片：切片本体是 shared 纯函数（表驱动测试锁字段）。
@@ -153,9 +169,14 @@ export function renderOppPanel(): boolean {
   if (klass) subChips.push({ text: klass, prio: 1 });
   if (name) subChips.push({ text: name, prio: 2 });
   const parts = [klass, name].filter(Boolean);
+  const ambiguous = !!opp.archetype?.ambiguous;
   if (opp.archetype) {
+    // ambiguous = 与次名原型的分差很小：首名只是「排在前面」，不是「就是它」。
+    // 文案自己把这层不确定说出来，不让一个并列第一的猜测冒充结论。
     const label = fmtOr('overlay.archetypeCount', '{label} ({n})', {
-      label: fmt('overlay.archetype', { name: opp.archetype.name }),
+      label: ambiguous
+        ? fmt('overlay.archetypeAmbiguous', { name: opp.archetype.name })
+        : fmt('overlay.archetype', { name: opp.archetype.name }),
       n: opp.archetype.matchedCount,
     });
     parts.push(label);
@@ -180,6 +201,11 @@ export function renderOppPanel(): boolean {
   // 副标题窄时省略号截断：完整信息（职业+昵称+疑似套路+历史战绩）常驻 title；
   // 云端原型环境胜率有数据时追加一行（按英文 slug / 本地名双向尝试）
   let subTitle = subText;
+  if (ambiguous) {
+    subTitle = subTitle
+      ? `${subTitle}\n${t('overlay.archetypeAmbiguousTip')}`
+      : t('overlay.archetypeAmbiguousTip');
+  }
   const archetypes = liveState()?.cloud?.archetypes;
   if (opp.archetype && archetypes) {
     const stat = lookupArchetypeStat(opp.archetype.name, archetypes);
@@ -313,7 +339,13 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
   sep.append(label);
   const count = document.createElement('span');
   count.className = 'sep-count';
-  count.textContent = timesCountLabel(hand.length);
+  // 计数以 `handSize`（对手实际手牌数）为准：逐张列表可能漏掉未跟踪的牌
+  // （重连、日志缺口），此前写 hand.length，于是面板说「×3」而底栏说「手牌 5」。
+  // 两个数不一致时直说「已知 M / N」，不拿已知数冒充总数。
+  const known = hand.length;
+  const total = Math.max(opp.handSize, known);
+  count.textContent =
+    known < total ? fmt('overlay.oppHandKnownOf', { m: known, n: total }) : timesCountLabel(total);
   sep.append(count);
   // 调度换了几张：只在真换过牌时出，0 张不占位
   if (opp.mulliganCount > 0) {
@@ -374,18 +406,38 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
       row.dataset.possibleIds = c.possibleCards.map((pc) => pc.cardId).join(',');
       row.dataset.possibleJson = JSON.stringify(c.possibleCards);
     }
+    // 具名生成池（调制品 / 动物伙伴 / 爪牙…）：身份未知，但「出自哪个池」本身就是信息。
+    // 键族 `pop.pool_<key>` 与弹层里那份池名同源；表里没有的池退回原始键名而不是空白。
+    const poolName = c.poolKey ? poolKeyLabel(c.poolKey) : '';
+    if (poolName) {
+      const tag = document.createElement('span');
+      tag.className = 'pool-tag';
+      tag.textContent = poolName;
+      const cntEl = row.querySelector('.cnt');
+      if (cntEl) row.insertBefore(tag, cntEl);
+      else row.append(tag);
+    }
     const rows: [string, string][] = [
       [t('overlay.oppHandSource'), t(OPP_HAND_SOURCE_I18N[source])],
     ];
     if (turn.kind === 'turn') {
       rows.push([t('overlay.oppHandEntered'), fmt('overlay.turn', { n: turn.round })]);
     }
-    if (aged) rows.push([t('overlay.oppHandAged').replace('{n}', String(c.turnsInHand ?? 0)), '']);
+    // 久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格，
+    // 把整句塞进键位、值留空，屏幕阅读器与窄屏截断都只剩半句
+    if (aged) {
+      rows.push([t('overlay.oppHandHeld'), fmt('overlay.oppHandAged', { n: c.turnsInHand ?? 0 })]);
+    }
+    if (poolName) rows.push([t('pop.possiblePool'), poolName]);
     if (c.creatorName) {
       rows.push([t('legend.mark.created'), fmt('overlay.createdBy', { name: c.creatorName })]);
     }
+    // 附魔（手牌上的 buff）：标记只说得出「有几个」，名字得在提示里给全
+    if (c.buffs?.length) {
+      rows.push([t('legend.mark.buffed'), c.buffs.map((b) => b.name).join(' · ')]);
+    }
     const marker = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join(' ');
-    if (marker) rows.push([t('overlay.oppHand'), marker]);
+    if (marker) rows.push([t('overlay.oppHandMarkers'), marker]);
     setTipKv(row, rows);
     block.push(row);
     body.append(row);
@@ -420,6 +472,14 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
       body.append(po);
     }
   }
+
+  // 牌库已知（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入 / 挖掘——这些是**确定**在对手牌库里的牌，
+  // 与下面按原型推算的「牌库推测」是两件事，两档都出（它不是助手推断，是事实）。
+  buildDeckKnownSection(body, opp.deckKnown ?? [], {
+    titleKey: 'overlay.oppDeckKnown',
+    order: OPP_ORDER.deckKnown,
+    flag: 'opp',
+  });
 
   if (oppDeckGuessVisible(s.showOppDeckGuess, opp.deckImported, (opp.guess?.length ?? 0) > 0)) {
     const guessBlock: HTMLElement[] = [];
@@ -535,7 +595,8 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     summonedBlock.push(sep);
     body.append(sep);
     for (const c of opp.summoned) {
-      const marks = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join('');
+      // 用空格分隔：连写会把「嘲讽亡语」糊成一个词
+      const marks = (c.markers ?? []).map((m) => t(MARKER_I18N[m])).join(' ');
       const right = [c.gift ? t('overlay.gift') : '', marks, timesCountLabel(c.count)]
         .filter(Boolean)
         .join(' ');

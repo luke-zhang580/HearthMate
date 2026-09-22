@@ -110,6 +110,8 @@ interface OppFpVmLike {
   archetype?: unknown;
   guess?: unknown;
   history?: unknown;
+  /** 牌库已知牌（L3）：整段行集合，漏进指纹这一段就会冻在第一次揭示那一屏 */
+  deckKnown?: unknown;
 }
 
 export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
@@ -137,6 +139,8 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       archetype: opp.archetype,
       guess: st.showOppDeckGuess ? opp.guess : null,
       history: opp.history,
+      // 「牌库已知」是事实类分节，不跟推测开关走：两档、开关两态都渲染
+      deckKnown: opp.deckKnown ?? null,
     },
     inGame: input.inGame,
     gameType: input.gameType,

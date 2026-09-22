@@ -1397,5 +1397,22 @@
   "arena.seasonHighWinsLabel": "10+ 胜套数",
   "matches.filter.includeArchived": "含归档",
   "matches.archivedCount": "已归档 {n} 局",
-  "status.archetypes": "原型库"
+  "status.archetypes": "原型库",
+  "overlay.oppDeckKnown": "牌库已知",
+  "overlay.deckTopKnown": "牌库顶已知",
+  "overlay.deckBottomKnown": "牌库底已知",
+  "overlay.deckKnownSource": "已知来源",
+  "overlay.deckKnownPosition": "牌库位置",
+  "overlay.deckKnown.reveal": "被揭示",
+  "overlay.deckKnown.joust": "斗蛐蛐",
+  "overlay.deckKnown.copied": "复制",
+  "overlay.deckKnown.shuffledByMe": "我方洗入",
+  "overlay.deckKnown.dredge": "挖掘",
+  "overlay.deckPosTop": "牌库顶",
+  "overlay.deckPosBottom": "牌库底",
+  "overlay.deckPosNth": "第 {n} 张",
+  "overlay.archetypeAmbiguous": "疑似：{name}（存疑）",
+  "overlay.archetypeAmbiguousTip": "与次名原型的分差很小，本局已见到的牌两边都算得上",
+  "overlay.oppHandMarkers": "标记",
+  "overlay.oppHandKnownOf": "已知 {m} / {n}"
 }

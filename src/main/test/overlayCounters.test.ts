@@ -51,6 +51,11 @@ import {
   turnProgressPct,
   sortSecretCandidates,
   secretPossibleCount,
+  autoExpandKeys,
+  spareFoldKey,
+  overlayFoldFamily,
+  deckKnownPositionLabel,
+  DECK_KNOWN_SOURCE_I18N,
   DEMO_SECRET_IDS,
   i18nEnumValue,
   FMT_TIME_OPTS,
@@ -142,6 +147,7 @@ import {
   arenaOfferScoreLabel,
   isArenaLiveGameType,
   oppHandSource,
+  gameRound,
   oppHandAged,
   oppHandKnown,
   oppHandTurnLabel,
@@ -761,4 +767,175 @@ test('parseOverlayHotkey：三种动作认得出，认不出的一律 null（不
   assert.equal(parseOverlayHotkey(null), null);
   assert.equal(parseOverlayHotkey('toggle-lock'), null);
   assert.deepEqual([...OVERLAY_HOTKEY_ACTIONS], ['toggle-lock', 'toggle-panel', 'next-deck']);
+});
+
+/* ───────── WP-4b #1：对手手牌久持阈值的单位是游戏回合（契约 1） ───────── */
+
+test('OPP_HAND_AGED_TURNS 与 oppHandTurnLabel 同一把尺子 —— 都是游戏回合', () => {
+  // 契约 1：turnsInHand 由 Rust 侧按 gameRound 差值给出，界面上的「回合 N」也是 gameRound。
+  // 真实夹具 real-arena-underground-2026-09-10 终局 game.turn=12、opp.hand[0] 入手 TURN 1：
+  // 折算后是 5 个游戏回合（不是 11 个半回合），所以久持成立而不是「久持了两倍」。
+  const enteredTurn = 1;
+  const nowTurn = 12;
+  const turnsInHand = Math.max(0, gameRound(nowTurn) - gameRound(enteredTurn));
+  assert.equal(turnsInHand, 5, 'turnsInHand 必须是游戏回合差，不是 TURN 标签差');
+  assert.equal(oppHandAged(turnsInHand), true);
+  // 同一张牌的「入手回合」标签也必须落在同一把尺子上
+  assert.deepEqual(oppHandTurnLabel({ origin: 'drawn', turn: enteredTurn }), {
+    kind: 'turn',
+    round: 1,
+  });
+  // 阈值恰好在 4 个游戏回合：3 不亮、4 亮
+  assert.equal(oppHandAged(OPP_HAND_AGED_TURNS - 1), false);
+  assert.equal(oppHandAged(OPP_HAND_AGED_TURNS), true);
+});
+
+/* ───────── WP-4b #20：折叠键族（备牌区每组一把钥匙） ───────── */
+
+test('spareFoldKey / overlayFoldFamily：按组的动态键归到基键 spare 下', () => {
+  assert.equal(spareFoldKey('ETC_080'), 'spare:ETC_080');
+  assert.equal(overlayFoldFamily('spare:ETC_080'), 'spare');
+  assert.equal(overlayFoldFamily('spare'), 'spare');
+  // 其余键就是自己一族（不能把 myHand / secrets 误并进来）
+  assert.equal(overlayFoldFamily('myHand'), 'myHand');
+  assert.equal(overlayFoldFamily('secrets'), 'secrets');
+  // 前缀必须带冒号：一个恰好以 spare 开头的键不归 spare 族
+  assert.equal(overlayFoldFamily('spareSomethingElse'), 'spareSomethingElse');
+});
+
+/* ───────── WP-4b #10 / #11：场景默认展开集只增不减、每键一次 ───────── */
+
+const FOLD_KEYS = ['secrets', 'fxMine', 'fxOpp', 'poMine', 'poOpp', 'spare', 'myHand'];
+/** 跨局重置后调用方预先登记的两族（备牌 / 我方手牌只由用户说了算） */
+const RESET_EXPANDED = (): Set<string> => new Set(['spare', 'myHand']);
+
+test('autoExpandKeys：专家 / 锁定态只展开「本局还没自动展开过」的键', () => {
+  const autoExpanded = RESET_EXPANDED();
+  const base = {
+    phase: 'mull' as const,
+    prevPhase: '' as const,
+    expert: true,
+    locked: false,
+    showEffects: true,
+    showPlayOrder: true,
+    autoExpanded,
+    keys: FOLD_KEYS,
+  };
+  // 首次：除备牌 / 手牌外全部展开
+  assert.deepEqual(autoExpandKeys(base), ['secrets', 'fxMine', 'fxOpp', 'poMine', 'poOpp']);
+  // 调用方登记之后再换场景：一个都不再返回 —— 用户手动折起的区块不会被回合切换重新打开
+  for (const k of ['secrets', 'fxMine', 'fxOpp', 'poMine', 'poOpp']) autoExpanded.add(k);
+  assert.deepEqual(autoExpandKeys({ ...base, phase: 'opp', prevPhase: 'mull' }), []);
+  assert.deepEqual(autoExpandKeys({ ...base, phase: 'mine', prevPhase: 'opp' }), []);
+  // 锁定穿透档与专家档同一条路径
+  assert.deepEqual(
+    autoExpandKeys({ ...base, expert: false, locked: true, autoExpanded: RESET_EXPANDED() }),
+    ['secrets', 'fxMine', 'fxOpp', 'poMine', 'poOpp'],
+  );
+});
+
+test('autoExpandKeys：备牌与我方手牌两族永不自动展开（含按组的动态键）', () => {
+  const keys = [...FOLD_KEYS, 'spare:ETC_080', 'spare:MODULE_1'];
+  const out = autoExpandKeys({
+    phase: 'mull',
+    prevPhase: '',
+    expert: true,
+    locked: false,
+    showEffects: true,
+    showPlayOrder: true,
+    autoExpanded: RESET_EXPANDED(),
+    keys,
+  });
+  assert.equal(
+    out.some((k) => overlayFoldFamily(k) === 'spare' || k === 'myHand'),
+    false,
+    '备牌 / 手牌折起后不得被场景切换重新展开',
+  );
+});
+
+test('autoExpandKeys：普通模式进入对局时把开着的持续物 / 入场序各展开一次', () => {
+  const common = {
+    expert: false,
+    locked: false,
+    autoExpanded: RESET_EXPANDED(),
+    keys: FOLD_KEYS,
+  };
+  // 等待 → 调度：两个开关都开着，四个键一次性展开（此前普通模式在这里直接早退，
+  // 于是开关开着、面板里永远是折叠标题）
+  assert.deepEqual(
+    autoExpandKeys({
+      ...common,
+      phase: 'mull',
+      prevPhase: 'wait',
+      showEffects: true,
+      showPlayOrder: true,
+    }),
+    ['fxMine', 'fxOpp', 'poMine', 'poOpp'],
+  );
+  // 开关关着就不展开：自动展开不得替用户打开他关掉的模块
+  assert.deepEqual(
+    autoExpandKeys({
+      ...common,
+      phase: 'mull',
+      prevPhase: 'wait',
+      showEffects: false,
+      showPlayOrder: false,
+    }),
+    [],
+  );
+  // 只在「第一次离开等待」那一帧：局中回合切换不再重复展开
+  assert.deepEqual(
+    autoExpandKeys({
+      ...common,
+      phase: 'mine',
+      prevPhase: 'mull',
+      showEffects: true,
+      showPlayOrder: true,
+    }),
+    [],
+  );
+  // 对方回合额外展开奥秘助手一次
+  assert.deepEqual(
+    autoExpandKeys({
+      ...common,
+      phase: 'opp',
+      prevPhase: 'mine',
+      showEffects: true,
+      showPlayOrder: true,
+    }),
+    ['secrets'],
+  );
+  // 已经自动展开过就不再返回（手动折起的奥秘不会被下一个对方回合掰开）
+  assert.deepEqual(
+    autoExpandKeys({
+      ...common,
+      autoExpanded: new Set(['spare', 'myHand', 'secrets']),
+      phase: 'opp',
+      prevPhase: 'mine',
+      showEffects: true,
+      showPlayOrder: true,
+    }),
+    [],
+  );
+});
+
+/* ───────── WP-4b #6 / #7：牌库已知牌的来源与位置 ───────── */
+
+test('deckKnownPositionLabel：牌库顶 / 底是显式位置，数字是序号，缺省不编一个', () => {
+  assert.deepEqual(deckKnownPositionLabel('top'), { kind: 'top' });
+  assert.deepEqual(deckKnownPositionLabel('bottom'), { kind: 'bottom' });
+  assert.deepEqual(deckKnownPositionLabel(3), { kind: 'nth', n: 3 });
+  // 位置不可知时返回 null：写一个假序号会被当成抽牌顺序读
+  assert.equal(deckKnownPositionLabel(undefined), null);
+  assert.equal(deckKnownPositionLabel(Number.NaN), null);
+});
+
+test('DECK_KNOWN_SOURCE_I18N：DeckKnownCardVM.source 五个取值一个不缺', () => {
+  assert.deepEqual(Object.keys(DECK_KNOWN_SOURCE_I18N).sort(), [
+    'copied',
+    'dredge',
+    'joust',
+    'reveal',
+    'shuffledByMe',
+  ]);
 });

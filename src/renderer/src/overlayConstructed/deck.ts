@@ -14,6 +14,7 @@ import {
   deckTrackerVisibleCards,
   deckRunesVisible,
   gameRound,
+  spareFoldKey,
   gravePanelVisible,
   oppCreatedLinkKeySet,
   ownHandCostDelta,
@@ -37,6 +38,7 @@ import {
 import type { RowMark } from '../shared/cardRow.js';
 import { ui, lastFp } from './state.js';
 import { appendSectionHost, renderSectionHost } from './sections.js';
+import { buildDeckKnownSection } from './deckKnown.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import {
   fallbackAlertPlaceholders,
@@ -69,8 +71,11 @@ type DeckStructureMustCover = {
     unknownCount: number;
     runes: DeckVM['runes'] | null;
     sideboards: DeckVM['sideboards'];
-    /** 普通模式整段不渲染「获得」分节，此时置 null（见 deckStructureSlice） */
-    createdCards: DeckVM['createdCards'] | null;
+    /** 两档都渲染（普通模式只是不出分节标题，行仍在），见 buildDeckGained */
+    createdCards: DeckVM['createdCards'];
+    /** 牌库顶 / 底已知牌：行集合与顺序都是结构性的 */
+    topKnown: DeckVM['topKnown'];
+    bottomKnown: DeckVM['bottomKnown'];
     cards: unknown;
     /** 我方手牌：张数 / 身份 / 来源 / 入手回合是结构性的（费用与久持走数值指纹） */
     hand: unknown;
@@ -144,8 +149,11 @@ function deckStructureSlice(): unknown {
           unknownCount: deck.unknownCount,
           runes: deck.runes ?? null,
           sideboards: deck.sideboards,
-          // 「获得」分节普通模式整段不出：留在指纹里会让每张衍生牌变化白重建整个面板
-          createdCards: normal ? null : deck.createdCards,
+          // 普通模式不出分节标题，但衍生牌仍逐行渲染（否则列表张数与底栏「牌库 N」对不上），
+          // 因此两档都要进指纹
+          createdCards: deck.createdCards,
+          topKnown: deck.topKnown ?? [],
+          bottomKnown: deck.bottomKnown ?? [],
           // 主列表只渲染 remaining>0：抽光（在手/离库）进出列表是结构性的；
           // 仍可见行的张数变化走数值指纹。
           // 灰显档下 remaining=0 的行留在列表里：进出列表的口径由 overlayShowDrawn 决定，
@@ -612,16 +620,38 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     setOrder(rowEl, DECK_ORDER.main);
     body.append(rowEl);
   }
+  // 牌库顶 / 底已知牌：主列表回答「还剩什么」，这两段回答「下一抽是什么」（顺序即抽到顺序）
+  buildDeckKnownSection(body, deck.topKnown ?? [], {
+    titleKey: 'overlay.deckTopKnown',
+    order: DECK_ORDER.known,
+    flag: 'top',
+    preferSource: true,
+  });
+  buildDeckKnownSection(body, deck.bottomKnown ?? [], {
+    titleKey: 'overlay.deckBottomKnown',
+    order: DECK_ORDER.known,
+    flag: 'bottom',
+    preferSource: true,
+  });
   buildDeckSideboards(body, deck);
   buildDeckGained(body, deck, normal);
   appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
   renderDeckFooter(deck);
 }
 
-/** 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开 */
+/**
+ * 备牌区（乐队经理 ETC 的乐队 / 千变机甲的模块）：C 级可折叠，默认展开。
+ *
+ * 每组一把折叠钥匙 `spare:<ownerCardId>`（shared/overlay.spareFoldKey）：
+ * 一局里可以同时有好几组备牌，共用一把 `spare` 时折起其中一组、另外几组跟着一起没了。
+ * 该组还没有自己的键时落回基键 `spare` —— 工具面板里那个「备牌」开关写的就是它，
+ * 于是「全部折起」仍然是一次点击的事。
+ */
 function buildDeckSideboards(body: HTMLElement, deck: DeckVM): void {
-  const spareCollapsed = !!ui.overlayFold.spare;
+  const spareDefault = !!ui.overlayFold.spare;
   for (const g of deck.sideboards) {
+    const foldKey = spareFoldKey(g.ownerCardId);
+    const spareCollapsed = ui.overlayFold[foldKey] ?? spareDefault;
     const wrap = document.createElement('div');
     wrap.className = 'sideboard-block';
     const sep = document.createElement('div');
@@ -636,7 +666,8 @@ function buildDeckSideboards(body: HTMLElement, deck: DeckVM): void {
     cnt.textContent = timesCountLabel(remain);
     sep.append(cnt);
     chevronize(sep, spareCollapsed);
-    ui.bindOverlayFold(sep, 'spare');
+    ui.bindOverlayFold(sep, foldKey);
+    sep.dataset.spareKey = foldKey;
     wrap.append(sep);
     if (!spareCollapsed) {
       for (const c of g.cards) {
@@ -657,11 +688,27 @@ function buildDeckSideboards(body: HTMLElement, deck: DeckVM): void {
   }
 }
 
-/** 「获得 / 洗入」分节；普通模式整段不出，只留未知身份那一条裸行 */
+/**
+ * 「获得 / 洗入」分节；普通模式不出分节标题，但行要留。
+ *
+ * 衍生 / 洗入的牌**就在牌库里**，底栏「牌库 N」把它们算在内。普通模式此前整段不渲染，
+ * 于是列表张数与底栏那个数对不上——用户唯一能做的解释是「记牌器漏了几张」。
+ * 分节标题（B 级信息）仍然不出，行沿用 gained 档位裸着排，位置不动。
+ */
 function buildDeckGained(body: HTMLElement, deck: DeckVM, normal: boolean): void {
   if (normal) {
-    // 「获得」分节整段不出；但未知身份的牌仍在牌库里，是「还剩什么」的一部分，
-    // 保留成一条裸行（沿用 gained 档位，位置不动），否则底栏牌库数会对不上列表。
+    for (const c of deck.createdCards) {
+      const row = ui.mkRow({
+        cost: c.cost,
+        name: c.name,
+        right: timesCountLabel(c.count),
+        cardId: c.cardId,
+      });
+      row.dataset.deckGained = '1';
+      setOrder(row, DECK_ORDER.gained);
+      body.append(row);
+    }
+    // 未知身份的牌同理：也是「还剩什么」的一部分
     if (deck.unknownCount > 0) {
       const unknown = ui.unknownRow(deck.unknownCount);
       setOrder(unknown, DECK_ORDER.gained);
@@ -682,6 +729,7 @@ function buildDeckGained(body: HTMLElement, deck: DeckVM, normal: boolean): void
       right: timesCountLabel(c.count),
       cardId: c.cardId,
     });
+    row.dataset.deckGained = '1';
     gained.push(row);
     body.append(row);
   }
