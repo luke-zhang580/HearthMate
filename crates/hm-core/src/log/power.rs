@@ -1463,6 +1463,24 @@ impl PowerLogParser {
             .filter(|p| p.name.is_some())
             .map(|p| p.player_id)
             .collect();
+        if named.len() >= 2 {
+            // 好友局真实行序：调度期揭示先锁定本地（弱启发），双方真名随后才到。揭示只发生在
+            // 本地玩家身上，本地槽也被命名 → 与名字解析同等可信（CR-09）。名字先到的旧行序
+            // 走下面单名分支、由 note_setup_reveal 交叉校验，不受影响
+            let local_named = self
+                .players
+                .get(&self.local_player_id)
+                .is_some_and(|p| p.name.is_some());
+            if self.local_player_id != 0
+                && !self.local_via_names
+                && self.local_conflict_pid == 0
+                && local_named
+                && !self.is_bg()
+            {
+                self.local_via_names = true;
+            }
+            return;
+        }
         if named.len() != 1 {
             return;
         }
