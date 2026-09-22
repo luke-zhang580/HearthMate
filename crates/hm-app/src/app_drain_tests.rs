@@ -276,9 +276,38 @@ fn arena_package_members_need_three_choices_and_packages() {
     let choices: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
     let packages: Vec<Vec<String>> = vec![vec!["a".into()], vec![], vec!["c1".into(), "c2".into()]];
     let lookup = arena_package_members(Some(&choices), Some(&packages)).expect("整三张给映射");
-    assert_eq!(lookup.members_of("C"), Some(vec!["c1".to_string(), "c2".to_string()]));
+    assert_eq!(
+        lookup.members_of("C"),
+        Some(vec!["c1".to_string(), "c2".to_string()])
+    );
     assert_eq!(lookup.members_of("B"), Some(Vec::new()));
     assert_eq!(lookup.members_of("Z"), None);
     assert!(arena_package_members(Some(&choices[..2]), Some(&packages)).is_none());
     assert!(arena_package_members(Some(&choices), None).is_none());
+}
+
+/// CR-28：帧计数快照随 `hs.memReader.arenaDeckFrameStats` 下发（渲染层状态页在读）；无数据不挂字段。
+#[test]
+fn frame_stats_ride_on_the_mem_reader_vm() {
+    let vm = MemReaderVM {
+        attached: true,
+        ..MemReaderVM::default()
+    };
+    let json = serde_json::to_value(super::with_arena_deck_frame_stats(&vm, None)).expect("序列化");
+    assert!(json.get("arenaDeckFrameStats").is_none());
+    let mut stats = crate::memory::ArenaDeckFrameStats::new();
+    stats.insert(
+        "run/nonEmpty/scene10".to_string(),
+        hm_core::types::ArenaDeckFrameStat {
+            frames: 120,
+            first_ts: 1,
+            last_ts: 2,
+        },
+    );
+    let json =
+        serde_json::to_value(super::with_arena_deck_frame_stats(&vm, Some(stats))).expect("序列化");
+    assert_eq!(
+        json["arenaDeckFrameStats"]["run/nonEmpty/scene10"],
+        serde_json::json!({ "frames": 120, "firstTs": 1, "lastTs": 2 })
+    );
 }

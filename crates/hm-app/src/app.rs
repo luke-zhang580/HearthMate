@@ -439,7 +439,12 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 
     // 4. 内存侧车的权威牌集 / 模式回写
     if let Some(draft) = drain.memory_deck.as_ref() {
-        changed |= crate::memory::apply_memory_arena_deck(stores, draft);
+        changed |= crate::memory::apply_memory_arena_deck(
+            stores,
+            draft,
+            mem.and_then(|m| m.scene),
+            hm_data::clock::system_now_ms(),
+        );
     }
     changed
 }
@@ -469,6 +474,19 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
         }
     });
     true
+}
+
+/// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上（TS `withArenaDeckFrameStats`，CR-28）：
+/// 没有计数时原样返回（不挂空字段）。
+fn with_arena_deck_frame_stats(
+    vm: &hm_core::types::MemReaderVM,
+    stats: Option<crate::memory::ArenaDeckFrameStats>,
+) -> hm_core::types::MemReaderVM {
+    let mut out = vm.clone();
+    if let Some(stats) = stats.filter(|s| !s.is_empty()) {
+        out.arena_deck_frame_stats = Some(stats);
+    }
+    out
 }
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
@@ -954,6 +972,9 @@ fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         "memReader",
         engine
             .and_then(crate::engine::Engine::mem_reader)
+            .map(|m| {
+                with_arena_deck_frame_stats(m, crate::memory::published_arena_deck_frame_stats())
+            })
             .and_then(|m| serde_json::to_value(m).ok()),
     );
     // 数据面（竞技场 / 落库队列 / 云统计时间戳 / 卡牌库哨兵）
