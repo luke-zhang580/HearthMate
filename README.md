@@ -23,7 +23,7 @@
 - **机制计数器**（54 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力。2026-09 新增的 23 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
 - **场上持续物**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标
 - **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
-- **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后展示的是该原型的签名牌 seen/unseen 列表（非整副牌库推测），且原型库为静态快照，环境版本更迭后需自行更新，否则可能过时误判。刷新辅助：`npm run refresh-archetypes` 会按 Firestone 公开统计生成 `data/archetypes.draft.json` 草稿并打印本地条目过期/缺失对账报告——只产草稿与报告，正式文件仍由人工合并（权重/负信号/中文名不自动生成）
+- **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），面板显示「疑似：XX」；命中后展示的是该原型的签名牌 seen/unseen 列表（非整副牌库推测），且原型库为静态快照，环境版本更迭后需自行更新，否则可能过时误判。刷新辅助：按 Firestone 公开统计生成草稿并对账的纯逻辑在 `hm-data::archetypes::refresh`（只产草稿与报告，权重/负信号/中文名不自动生成），原 `refresh-archetypes` 命令行入口随 TS 主进程归档、尚未在 Rust 侧重做，目前正式文件由人工维护
 - **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其牌库剩余，并在模型可信时显示每张牌的下一抽概率
 - **对手牌库知识模型**：不导入卡组码时也按日志累积「已确知在对手牌库里的牌」（洗入 / 被展示 / 复制来源），并追踪**牌库顶 / 底的已知牌**（`ZONE_POSITION`、探底类效果），在对手面板上单列
 - **卡牌大图与衍生卡**：悬停或点击悬浮层、主窗口中的任意卡牌行，弹出整卡大图及其衍生物/相关卡。关系数据多源合并：
@@ -31,7 +31,7 @@
   - 反向索引：点一张衍生物（如米莎）能看到所有会产生它的卡（动物伙伴、兽群呼唤…）
   - HearthstoneJSON entourage 与 token 命名规则（`母卡id + t` 前缀）兜底
   - 对局动态池：OutFinder 式发现/生成池（含多职业卡、Carrier Whelp 等声明式规则与费用分布）以及 Tess、Mixtape、Sivara/Tidepool Pupil、Fizzle、Macaw 的已观测 Oracle；Fizzle 的快照牌保留原手牌顺序与重复，且每局只冻结首次快照
-  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系，或运行 `npm run fetch-related` 更新内置快照
+  - 数据更新：应用内点「刷新卡牌数据」自动同步官网最新关系（写入用户目录，不改内置快照；原 `fetch-related` 更新内置快照的脚本随 TS 主进程归档，尚未在 Rust 侧重做）
   - **卡图磁盘缓存**：按 cardId + 品质 + 语言 + 尺寸落盘到 `%APPDATA%\hearthmate\cards\art\`，渲染层经 `card-art://` 协议读取（命中即本地读，未命中才回源），离线时不再整屏空白
 - **卡组自动检测**：排队进入对局时自动从游戏日志识别当前套牌（构筑 / 竞技场 / 地下竞技场都支持），也可手动粘贴卡组码；在收藏界面编辑卡组点「完成」后立即同步为当前卡组；对局结束返回菜单时自动清空上一局的残留状态（剩余/手牌计数、对手数据、奥秘、墓地、计数器），卡组恢复满编显示
 - **卡牌品质展示**：金色 ★ / 钻石 ◆ / 异画 ✦ 自动识别——对局中从日志的 PREMIUM 标签学习你实际使用的品质，记入品质档案（`quality.json`，按卡组持久化），之后静态卡组列表也带品质框与标记；悬停弹层显示品质标签，金色卡自动换用官网金色卡图；对手打出的金卡/异画同样标注。说明：卡组码本身不含品质信息，所以每张卡的品质在它首次于对局中露面后被记住
@@ -41,15 +41,15 @@
 - **酒馆战棋**：对局内显示各英雄血量 / 护甲 / 酒馆等级 / 名次、下个对手标记；悬停回看**历次交手阵容**（含回合标记）；**随从池浏览器**（按酒馆等级 1-7 分组、种族筛选，剩余份数按各等级共享池份数表结合本局已见扣减估算）；本局**异常 / 饰品 / 已见种族**环境信息；「上次战斗」双方阵容快照与**「查看一局样本」**回放摘要；**英雄选择阶段**列出手牌里的候选英雄并叠云端场均名次 / 前四率；战绩页有战棋专属统计（**场均名次 / 前四率 / 第一率、按英雄表现**），战棋对局按最终名次记录
 - **健壮的结算引擎**：换控类效果（精神控制 / 偷手牌 / 换手换库 / 洗进对方牌库）分边正确结算；「先移区后揭示」的日志时序用挂账机制精确处理；裂魂者阿扎莉娜的敌方复制凭创建者标记精确归属并显示「未知牌」行；乐队经理 E.T.C. / 千变机甲的**备牌区**完整展示；神秘访客等卡牌有**动态受影响牌**提示
 - **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存侧车（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记、套牌包提示与低样本标记；关闭侧车或读不到候选时只保留上面的 Top 30 参考榜
-- **系统集成**：轮到你时任务栏闪烁提醒、开机自启、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
+- **系统集成**：轮到你时任务栏闪烁提醒、开机自启（安装版；Tauri 只出 msi / nsis，不出便携版，便携版自启不在支持范围，见 docs/REVIEW.md §3.2）、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
   - **全局热键组**：显示隐藏悬浮层、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；被其它程序占用时状态页如实提示，不静默失效
   - **出网走宿主的 HTTP 客户端**（认系统代理），另有手动代理设置（`proxyMode` / `proxyUrl`）
   - **可取证**：滚动文件日志、状态页「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与子进程消亡记录、「从备份恢复」入口（选备份目录回填 userData 后提示重启）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`poolRules.ts` 表驱动可扩充）
 - **卡组分析**：法力曲线、类型分布、合成尘成本、死亡骑士符文需求（卡组库与当前卡组页）
-- **战棋战斗模拟器**：接入 [Firestone 官方开源引擎](https://www.npmjs.com/package/@firestone-hs/simulate-bgs-battle)（MIT，含逐卡结算与亡语召唤），worker 线程本地模拟给出胜/平/负概率；手动重摆重算仅支持单人模式。Duo 在日志能确定四人归属后使用官方接力输入（存活空盘按空数组处理），身份不全或引擎失败则明确隐藏而不伪报 1v1。模拟输入已包含本局可用种族、随从附魔效果（磁力、临时亡语等，含两个 tagScriptDataNum）、双方英雄技能与任务奖励、我方手牌（卡库基础身材）、血宝石加成、双方可见饰品与日志可得的引擎 globalInfo 计数；上屏时会标注哪些输入是未知的——技能/任务/手牌均取自日志实体（HERO_POWER / BATTLEGROUND_QUEST_REWARD），读不到即缺省不猜（2026-09 新增，待真机日志复验）；白名单内的对局异常也会传入引擎。日志仍拿不到对手手牌、战棋奥秘、技能的内部数值（info）与手牌内增益；白名单外的异常、已知但引擎尚不支持的饰品会关闭概率。这些交互在 pro/Duo 也可能不精确；单人引擎不可用时的内置简化回退限制更多
-- **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图
+- **战棋战斗模拟**：**Rust 版不提供**（ROADMAP R1：不引入 Node / V8 / QuickJS 运行 Firestone 的 JS 引擎）。`simulate-bg-battle` 恒返回 `unsupported`，悬浮层按既有 fail-close 口径隐藏胜/平/负概率，不伪报；原 Electron 版的模拟接入随 TS 主进程归档在 `archive/electron-ts`
+- **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图（经保存对话框存为 PNG；Tauri 版**不写剪贴板**——剪贴板插件没有写图片的 API，见 docs/REVIEW.md §3.2）
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章；只有同时提供样本量与可靠性标记时才生成「留 / 换」建议，否则只展示数值，无数据时自动隐藏。内置 `meta-stats.json` 是合成占位样本，**默认不上屏**，只有打开「设置 → 数据 → 演示模式」才显示
 - **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone 公开统计（数据来源致谢 [Firestone / Zero-to-Heroes](https://github.com/Zero-to-Heroes)）——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落（全部端点回落到过期缓存时状态页如实写「离线缓存，缓存于 …」，不冒充「更新于 …」）。本地原型库标注补丁落后于上游主版本时，状态页给出「原型库待更新」提醒
 - **内存读取侧车（默认开启，可在设置中关闭，实验性）**：Rust 只读侧车进程（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），读取当前场景、竞技场三选一候选等日志拿不到的信息，并上报炉石窗口矩形、DPI 与前台状态——主进程据此实现真跟窗与失焦 / 最小化隐藏（PowerShell 探测已删除）；Mono 偏移表外置（`crates/hm-memory/offsets/`，支持 `--offsets` 覆盖），找不到侧车 exe 时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)
@@ -95,22 +95,22 @@ npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<
 
 归档前由主进程承担、现已迁到 Rust 侧的几件维护工具（原脚本在 `archive/electron-ts` 上可查）：
 
-| 归档前                                                               | 现在                                                      |
-| -------------------------------------------------------------------- | --------------------------------------------------------- |
-| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照，重录 / bless 走 Rust 侧金标工具     |
-| `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放 |
-| `npm run build:cards-snapshot`                                       | `hm-data::cards::snapshot`（读写口径同一份）              |
-| `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`              |
-| `npm run fetch-related` / `refresh-archetypes` / `extract-firestone` | 待在 Rust 侧重做（数据模块在 `crates/hm-data`）           |
-| `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）           |
+| 归档前                                                               | 现在                                                                                                                                                                               |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照：`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `node scripts/golden-diff-check.mjs` 核对（ROADMAP R7，见 `fixtures/golden/README.md`） |
+| `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放                                                                                                                          |
+| `npm run build:cards-snapshot`                                       | `hm-data::cards::snapshot`（读写口径同一份）                                                                                                                                       |
+| `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`                                                                                                                                       |
+| `npm run fetch-related` / `refresh-archetypes` / `extract-firestone` | 待在 Rust 侧重做（数据模块在 `crates/hm-data`）                                                                                                                                    |
+| `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）                                                                                                                                    |
 
 ### 质量门禁与 CI
 
-- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言两棵源码树 ↔ 产物树一一对应、相对 import 可解析、`dist/main` 不再生成）。
-- `.github/workflows/ci.yml`：TypeScript 侧的单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts` 后依次跑上述门禁。
-- `.github/workflows/rust.yml`：`crates/**` 的 fmt / clippy / test，以及 Windows 上的 `cargo tauri build`（出 msi + nsis 并上传 artifact）。
+- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run i18n:audit`（文案键缺失 / 占位符不一致即红）、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言两棵源码树 ↔ 产物树一一对应、相对 import 可解析、`dist/main` 不再生成、生产依赖为零、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件）。
+- `.github/workflows/ci.yml`：TypeScript 侧的单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts` 后依次跑上述门禁，末步断言工作区无改动（含未跟踪文件）。
+- `.github/workflows/rust.yml`：除纯文档改动（`docs/**`、`*.md`、`archive/**`）外一律触发；Ubuntu 跑 fmt / clippy / test（`--locked`，工具链按 `rust-toolchain.toml` 钉死的版本），Windows 跑测试与 `cargo tauri build`（tauri-cli 精确版本，出 msi + nsis 并上传 artifact）。
 - `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与侧车产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
-- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
+- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + format:check + i18n:audit + typecheck:dts + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
 - 测试树：TS 用例统一在 `src/test/`（`tsconfig.test.json` → `.test-dist/test/`），覆盖渲染层、共享层与工具链；主进程业务的用例随 `src/main` 归档到 `archive/electron-ts`。
 - 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/test/renderer*.test.ts`，经 `src/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
 - 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
@@ -119,14 +119,14 @@ npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<
 
 启动后的 GitHub releases 更新检查默认关闭（仓库私有、无发行版；ROADMAP D3）。要启用，提供 `owner/repo` 形状的仓库名，二选一：
 
-- 构建期常量：`package.json` 的 `hearthmate.updateRepo`（随 `npm run tauri:build` 打进安装包）；
+- 构建期常量：`package.json` 的 `hearthmate.updateRepo`（hm-app 编译期 `include_str!` 内嵌，随 `npm run tauri:build` 打进安装包，改后需重编）；
 - 运行期覆盖：环境变量 `HEARTHMATE_UPDATE_REPO`（优先于 package.json；填了非法值则明确关闭，不回落）。
 
 两者都为空或不合形状时维持现状：不发网、设置页更新开关呈禁用态。
 
 ### 安装包体积说明
 
-生产依赖只有 `@firestone-hs/reference-data` 与 `@firestone-hs/simulate-bgs-battle`，但后者的依赖闭包带上 `rxjs` 与 `zone.js`：node_modules 里 7 个包磁盘占用约 24 MB（2026-09-09 实测口径：zone.js ≈3.0 MB、reference-data ≈2.8 MB、rxjs ≈1.8 MB、simulate-bgs-battle ≈1.3 MB）。这几个包只被战棋模拟这条 JS 路径用到；Tauri 的 `frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不整棵进包，体积口径待 Windows 真机出包后按 msi / nsis 实测重记。
+`package.json` 已无生产依赖（`scripts/verify-production-build.mjs` 断言；2026-09-22 删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`，`@firestone-hs/reference-data` 降为只供测试交叉核对的开发依赖）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不进安装包；随包资源为 `locales/` 与 `data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）。安装包实际体积待 Windows 真机出包后按 msi / nsis 实测记录。
 
 首次启动会：
 
@@ -156,7 +156,7 @@ npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<
 
 ## 冒烟测试覆盖面
 
-`npm run smoke` 在一次性临时 userData 里启动：验证主窗 / 悬浮层能加载、`renderer-ready`、打包版侧车 manifest，并实际启动日志 watcher、创建托盘、注册全局热键（任一步抛错即 `SMOKE_FAIL`；热键被其它程序占用只标注不判失败）。覆盖面以 `SMOKE_COVERAGE watcher=… tray=… hotkey=… skipped=…` 一行如实打印；云统计、内存侧车、OBS / Twitch、炉石进程轮询以及单实例互斥（smoke 的 userData 唯一，锁按 userData 建立）**不在** smoke 内，需要 Windows 真机或外部服务。
+没有 `npm run smoke` 脚本；冒烟入口是安装后的可执行文件本身：`hearthmate.exe --smoke [--smoke-result=<绝对路径>]`（`crates/hm-app/src/smoke.rs`）。它在一次性临时 userData 里起主窗，**不**起常驻服务（托盘 / 热键 / 剪贴板 / 进程探测 / 更新检查一律跳过，也不碰 `log.config`），等 15 s 后只判「主窗对象仍在」即写结果文件并退出，覆盖面以 `SMOKE_COVERAGE window=… runtime=skipped` 一行打印。**局限**：白屏也会通过（不等 `renderer-ready`、不查悬浮层），CI 目前也不装包、不跑 smoke——两者都登记为改进计划 EN-06（批 4）。
 
 ## 离线回放调试
 

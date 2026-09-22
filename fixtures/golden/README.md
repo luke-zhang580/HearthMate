@@ -1,12 +1,29 @@
-<!-- 本文件由 `npm run dump-golden` 生成，勿手改 -->
+# fixtures/golden —— Rust 回归快照（初版由 TypeScript 实现导出）
 
-# fixtures/golden —— TypeScript 实现的金标产物
+Rust 重构（docs/rust/00-架构与阶段.md §2.3）的逐字段对拍基准：`crates/hm-golden` 读这里的每个
+case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 
-Rust 重构（docs/rust/00-架构与阶段.md §2.3）的逐字段对拍基准。**先出金标再写实现**：
-`crates/hm-golden` 读这里的每个 case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
+**口径（ROADMAP R7）**：TS 主进程与导出器（原 `npm run dump-golden`）已归档到分支
+`archive/electron-ts`，这些文件不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
+没有第二个实现可以重跑，契约变动只能把当前 Rust 产出写回，再逐路径核对只动了该动的地方。
+下文「Power case 是怎么收集来的」「已消除的非确定性」「本次导出」描述的是初版 TS 导出，
+保留作来源说明。
 
-再生：`npm run dump-golden`（内部会 `npm run build` + `npm run build:test`，再跑一遍
-带录制钩子的全量 `node --test`）。产物是**可重复**的：同一份源码跑两次字节相同。
+## 重写（bless）流程
+
+```text
+HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm   # 1. 把当前 Rust 产出写回 power/<case>/vm.json
+node scripts/golden-diff-check.mjs '[kinds:]path' …           # 2. 与 HEAD 逐路径求差，只放行允许清单
+cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关重跑，必须全绿
+```
+
+- 写回用 `hm_golden::canonical_json_file`，与初版导出器的 canonical JSON 逐字节同口径；
+- `golden-diff-check` 的规则写法、`added` / `removed` / `changed` 的含义见脚本头注释；
+  改口径（而不是加字段）的轮次必须显式写出 `changed`（缺省值的键不出现，常要连带 `removed`）；
+- bless 不是门禁的一部分：它跳过比对直接写工作区，由人看 `git diff` 与核对结论决定收不收，
+  提交信息里写明允许清单与理由；
+- 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
+  改动需手工编辑并在提交信息里逐条说明。
 
 ## 目录
 
@@ -34,8 +51,8 @@ fixtures/golden/
 ## 格式
 
 - 所有 `.json` / `.jsonl` 都是 **canonical JSON**：对象键按 UTF-16 码元序、`-0` 写作 `0`、
-  无任何多余空白、文件末尾一个换行。实现见 `src/main/tools/canonicalJson.ts`，
-  口径锁在 `src/main/test/canonicalJson.test.ts`。
+  无任何多余空白、文件末尾一个换行。Rust 实现是 `hm_golden::canonical_json_file`
+  （初版 TS 实现 `src/main/tools/canonicalJson.ts` 在 `archive/electron-ts`）。
 - `vm.json` 的键固定为
   `game / deck / opp / secrets / grave / board / counters / effects / discover / bg / bgPool`，
   取自 `Tracker` 的同名 VM getter。值为 `null` 表示该 getter 返回 null（不是「字段缺省」）。
@@ -87,7 +104,7 @@ fixtures/golden/
 交叉校验见 `src/main/test/goldenSelfCheck.test.ts`：随机抽 20 个 power case 重放并断言与
 落盘一致，且同一 case 连续重放两次字节相同。
 
-## 本次导出
+## 初版导出（TS，2026-09-19）
 
 - power：421 个 case（真实日志 1 个），事件 24208 条，
   合并重复输入 45 条，超长跳过 1 条，无 vm 的 0 个。
@@ -103,5 +120,6 @@ fixtures/golden/
 
 ## TS 侧已知偏差
 
-发现 TS 有 bug 时不得在导出器里绕过：在对应 `meta.json` 写 `knownDivergence` 并同步修 TS。
-本次导出没有登记任何 `knownDivergence`。
+初版导出时的约定：发现 TS 有 bug 时不得在导出器里绕过，在对应 `meta.json` 写 `knownDivergence`。
+初版没有登记任何 `knownDivergence`。此后的口径修正（如 CR-11、CR-47）走上面的 bless 流程，
+理由记在提交信息与 docs/改进计划 的状态表里。

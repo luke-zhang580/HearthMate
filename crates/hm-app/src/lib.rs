@@ -34,8 +34,7 @@
 //!
 //! W2-data / W2-engine / W2-core 都已合入：数据层住在 [`stores::Stores`]（挂在
 //! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（经 [`context::TrackerLike`]
-//! 挂在 `Ctx` 锁内），两者的接线全在 [`app::drain_engine`]。余下占位逐处带
-//! `// W2-data:` 注释（`rg "// W2-data:" crates/hm-app` 一次列全）。
+//! 挂在 `Ctx` 锁内），两者的接线全在 [`app::drain_engine`]。原占位的去向见下文「原占位的去向」。
 //!
 //! ## 已落地
 //!
@@ -61,14 +60,19 @@
 //! | 引擎 → 存储的落库链 | [`app::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
 //! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | W2-core 的真实现，逐项见 [`engine`] 模块头「注入件装配」 |
 //!
-//! ## 仍是占位
+//! ## 原占位的去向（2026-09-22 核对，TD-14）
 //!
-//! | 位置 | 换成什么 | 谁 |
-//! | --- | --- | --- |
-//! | `bg` 的云端英雄场均 / 前四、英雄选择候选、对手 MMR | `hm_data::cloud` 的战棋切片（`engine.rs` 的 `// W2-data: cloud`） | 后续 |
-//! | `deck.record`（卡组战绩）/ `opp.history`（重逢战绩）/ `discover` 的 meta 胜率 | 同上 | 后续 |
-//! | [`ipc::shell`] 的 `validateSkin` 语义校验（颜色白名单 / 对比度兜底） | `shared/skin` | 后续 |
-//! | [`ipc::shell::open_logs_dir`] | `tauri-plugin-opener` |
+//! 波次 2 时列在这里的四项占位均已落地，本节不再有未接的占位：
+//!
+//! | 原占位 | 现在 |
+//! | --- | --- |
+//! | `bg` 的云端英雄场均 / 前四、对手 MMR | `app::attach_store_lookups` 从 [`stores::StoreLookups`] 叠加（`hm_data::cloud` 战棋切片 + 排行榜） |
+//! | `deck.record` / `opp.history` / `discover` 的 meta 胜率 | 同上（战绩库的卡组 W-L、重逢战绩、`discover_wr_of`） |
+//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | **有意留在渲染层**：导入后立即 `validateAdvanced(true)`，Rust 只验形状（REVIEW §3.2 已移除该项） |
+//! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限，EN-08） |
+//!
+//! `engine.rs` 里残留的 `// W2-data: cloud` 注释标的是**叠加点**（引擎只出对局态，数据面在
+//! `attach_store_lookups` 里补），不是未接的占位。
 //!
 //! # 平台与「待真机复验」清单
 //!
