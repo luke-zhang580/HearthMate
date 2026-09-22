@@ -2517,9 +2517,13 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
     if config.mode == Some("direct") {
         builder = builder.no_proxy();
     } else if let Some(rules) = &config.proxy_rules {
-        match reqwest::Proxy::all(rules) {
+        // CR-37：socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
+        // reqwest 的逗号口径，否则分号串整条被当成一个域名、本机地址也走代理。
+        match reqwest::Proxy::all(hm_data::net::policy::reqwest_proxy_url(rules)) {
             Ok(proxy) => {
-                let bypass = config.proxy_bypass_rules.clone().unwrap_or_default();
+                let bypass = hm_data::net::policy::reqwest_no_proxy_list(
+                    config.proxy_bypass_rules.as_deref().unwrap_or_default(),
+                );
                 builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&bypass)));
             }
             Err(e) => tracing::warn!("[net] 手动代理地址不可用，回落系统代理：{e}"),
@@ -3274,6 +3278,46 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
+    #[cfg(feature = "reqwest-net")]
+    #[test]
+    fn manual_socks5_proxy_speaks_socks() {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        listener.set_nonblocking(true).expect("非阻塞");
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if let Ok((mut conn, _)) = listener.accept() {
+                    let _ = conn.set_nonblocking(false);
+                    let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                    let mut first = [0u8; 1];
+                    return conn.read_exact(&mut first).ok().map(|()| first[0]);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None
+        });
+        let settings = SettingsSnapshot {
+            proxy_mode: "manual".to_string(),
+            proxy_url: format!("socks5://127.0.0.1:{port}"),
+            ..SettingsSnapshot::default()
+        };
+        let http = super::build_http_client(&settings);
+        let req = hm_data::net::http_client::HttpRequest::new(
+            "https://example.invalid/",
+            1024,
+            std::time::Duration::from_secs(3),
+        );
+        let _ = http.fetch_bytes_limited(&req);
+        assert_eq!(
+            server.join().expect("线程"),
+            Some(0x05),
+            "首字节应是 SOCKS5 版本号"
+        );
     }
 
     #[test]
