@@ -887,7 +887,9 @@ impl Tracker {
             self.bg.bg_mode = true;
         }
         // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
-        if game_type.as_deref() == Some("GT_TAVERNBRAWL") && !self.synthesized_bind {
+        if crate::game_type::GameType::TavernBrawl.is(game_type.as_deref())
+            && !self.synthesized_bind
+        {
             self.drop_stale_brawl_deck();
         }
     }
@@ -898,12 +900,7 @@ impl Tracker {
         // TEAM_ID 可能晚于首攻冻结盘；补齐关系后立即重建四盘输入。
         if previous != Some(team_id)
             && self.bg.bg_board_frozen
-            && self
-                .cs
-                .meta
-                .game_type
-                .as_deref()
-                .is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"))
+            && crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref())
         {
             self.with_bg_ctx(|ops, ctx| {
                 ops.complete_frozen_duo_team_boards(ctx);
@@ -1390,10 +1387,7 @@ impl Tracker {
             .as_deref()
             .and_then(|id| self.cards.get_by_alias(id));
         let arena_gate = self.arena_discover_ids.is_some()
-            && matches!(
-                self.cs.game.game_type.as_deref(),
-                Some("GT_ARENA") | Some("GT_UNDERGROUND_ARENA")
-            );
+            && crate::game_type::is_arena_type(self.cs.game.game_type.as_deref());
         Some(DiscoverVM {
             source_card_id: d.source_card_id.clone(),
             source_name: d

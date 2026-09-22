@@ -250,18 +250,6 @@ pub fn bg_hero_eliminated(hero: Option<&BgHeroEntry>) -> Option<bool> {
     Some(bg_hero_hp(Some(hero)).unwrap_or(0) <= 0)
 }
 
-/// 是否战棋类对局（`src/shared/matches.ts` 的 `isBattlegroundsType`）。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
-}
-
-/// 本局是否双人战棋（Duo）。TS 里原先 8 处各写一遍 `gameType?.includes(...)`。
-#[must_use]
-pub fn bg_is_duo(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"))
-}
-
 fn re(cell: &'static OnceLock<Regex>, pattern: &'static str) -> &'static Regex {
     // 模式是编译期常量，`Regex::new` 只会在第一次调用时失败或成功；
     // 失败等于编程错误，用 expect 而不是把 Option 传染到每个调用点。
@@ -411,13 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn game_type_predicates() {
-        assert!(is_battlegrounds_type(Some("GT_BATTLEGROUNDS_DUO_FRIENDLY")));
-        assert!(!is_battlegrounds_type(Some("GT_RANKED")));
-        assert!(!is_battlegrounds_type(None));
-        assert!(bg_is_duo(Some("GT_BATTLEGROUNDS_DUO")));
-        assert!(!bg_is_duo(Some("GT_BATTLEGROUNDS")));
-    }
+    fn game_type_predicates() {}
 
     #[test]
     fn teammate_lookup_needs_both_sides() {

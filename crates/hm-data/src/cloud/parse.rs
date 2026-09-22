@@ -1195,11 +1195,10 @@ pub fn constructed_cloud_format(
     if !in_game {
         return CONSTRUCTED_FORMAT.into();
     }
-    let gt = game_type.unwrap_or("");
-    if gt == "GT_ARENA"
-        || gt == "GT_UNDERGROUND_ARENA"
-        || gt.starts_with("GT_BATTLEGROUNDS")
-        || gt == "GT_TAVERNBRAWL"
+    use hm_core::game_type::{is_arena_type, is_battlegrounds_type, GameType};
+    if is_arena_type(game_type)
+        || is_battlegrounds_type(game_type)
+        || GameType::TavernBrawl.is(game_type)
     {
         return CONSTRUCTED_FORMAT.into();
     }

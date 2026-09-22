@@ -648,11 +648,8 @@ const MATCH_RANK_LEAGUE_SCORE_MAX: i64 = 100;
 /// 传奇分基数（TS `MATCH_RANK_LEGEND_BASE`，规格 P2-31）。
 pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
 
-/// 是否战棋类对局（TS `isBattlegroundsType`）：覆盖全部战棋变体。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS"))
-}
+/// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`，AR-13）。
+pub use hm_core::game_type::is_battlegrounds_type;
 
 #[cfg(test)]
 mod tests {

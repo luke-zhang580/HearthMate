@@ -1,0 +1,69 @@
+// 全部应用命令名（snake_case）——**唯一一份清单**（AR-13）。
+//
+// 这个文件不是模块：`build.rs`（ACL 清单 `AppManifest::commands`）与 `ipc/mod.rs`
+// 各自 `include!` 它，两边因此不可能漂移。加一条命令只改这里 + `IPC_CHANNEL_POLICY`
+// （`ipc::tests::command_list_matches_policy` 锁死两者顺序 / 内容一致）。
+//
+// 写成常量而不是从 `IPC_CHANNEL_POLICY` 算：`AppManifest::commands` 要
+// `&'static [&'static str]`，而 `String` 算不出 `'static`；build 脚本也拿不到库里的表。
+// 这里只能用普通注释：`include!` 进来的是条目，内层文档注释（`//!`）会编译失败。
+
+/// 全部应用命令名（snake_case），顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`。
+pub const IPC_COMMANDS: [&str; 56] = [
+    "get_state",
+    "renderer_ready",
+    "set_lang",
+    "set_setting",
+    "import_deck",
+    "clear_deck",
+    "import_opp_deck",
+    "clear_opp_deck",
+    "refresh_cards",
+    "get_match_page",
+    "get_match_summary",
+    "get_archive_summary",
+    "get_arena_runs",
+    "set_arena_mode",
+    "set_match_note",
+    "deck_lib_list",
+    "analyze_deck",
+    "deck_lib_save",
+    "deck_lib_update",
+    "deck_lib_delete",
+    "deck_lib_save_current",
+    "overlay_set_ignore",
+    "open_logs_dir",
+    "open_backups_dir",
+    "recheck_log_config",
+    "get_card_details",
+    "toggle_secret",
+    "get_http_overlay_url",
+    "rotate_http_overlay_token",
+    "simulate_bg_battle",
+    "export_matches_csv",
+    "backup_data",
+    "export_diagnostics",
+    "restore_data",
+    "clear_matches",
+    "save_share_image",
+    "encode_deck",
+    "decode_deck",
+    "import_opp_from_match",
+    "export_match_replay",
+    "search_cards",
+    "hero_dbf_for_class",
+    "get_deck_stats",
+    "skin_pick_image",
+    "skin_remove_image",
+    "skin_export",
+    "skin_import",
+    "skin_preset_list",
+    "skin_preset_save",
+    "skin_preset_rename",
+    "skin_preset_delete",
+    "skin_preset_select",
+    "focus_main",
+    "overlay_hint_shown",
+    "overlay_notify",
+    "renderer_log",
+];

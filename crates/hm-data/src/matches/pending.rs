@@ -419,7 +419,7 @@ pub fn enqueue_pending_sidecar_enrichment(
 /// 对局结束时刻的补录种类（TS `m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder'`）。
 #[must_use]
 pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
-    if game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS")) {
+    if hm_core::game_type::is_battlegrounds_type(game_type) {
         SidecarEnrichKind::Bg
     } else {
         SidecarEnrichKind::Ladder

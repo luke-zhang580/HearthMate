@@ -63,4 +63,7 @@ pub mod types;
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 
+/// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
+pub mod game_type;
+
 pub use cards_db::CardsDb;

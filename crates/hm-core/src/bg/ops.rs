@@ -20,16 +20,16 @@ use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
-    bg_hero_eliminated, bg_hero_hp, bg_is_duo, is_battlegrounds_type, is_bg_anomaly_card,
-    is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
-    looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry, BgHeroPower, BgPlayMinion, BgPoolHold,
-    BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
-    BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
+    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_trinket_card, is_bob_hero_card,
+    is_golden_card_id, looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry,
+    BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX,
+    BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
+use crate::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
 use crate::types::{
     BgBoardCardVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroVM, BgHpCurvePointVM, BgPoolVM,
     BgSimUnsupportedReason, BgTierUpVM, BgVM, CardLiteVM,
@@ -272,7 +272,10 @@ impl BgOps {
         // 战棋 Duo 队伍归属；与 localPlayer 解析无关，立即入表（不进 pending 缓冲）
         let previous = self.session.bg_team_by_pid.insert(player_id, team_id);
         // TEAM_ID 可能晚于首攻冻结盘；冻结盘仍按 playerId 保留，补齐关系后立即重建四盘输入
-        if previous != Some(team_id) && self.session.bg_board_frozen && bg_is_duo(ctx.game_type) {
+        if previous != Some(team_id)
+            && self.session.bg_board_frozen
+            && is_battlegrounds_duo(ctx.game_type)
+        {
             self.complete_frozen_duo_team_boards(ctx);
         }
     }
@@ -466,7 +469,7 @@ impl BgOps {
         }
         let to_me = *to_controller == ctx.my_player_id;
         let from_me = *from_controller == ctx.my_player_id;
-        let is_duo = bg_is_duo(ctx.game_type);
+        let is_duo = is_battlegrounds_duo(ctx.game_type);
         let mine_before_move = self.session.bg_my_play_minions.get(entity_id).cloned();
         if self.session.bg_board_collecting && is_duo {
             let mut moved: Option<BgBoardCardVM> = None;
@@ -699,7 +702,7 @@ impl BgOps {
         }
         let name = card_name(card.as_ref(), card_id);
         let cost = card.as_ref().map_or(0, |c| c.cost);
-        if bg_is_duo(ctx.game_type) {
+        if is_battlegrounds_duo(ctx.game_type) {
             if self.session.bg_board_frozen {
                 return;
             }
@@ -850,7 +853,7 @@ impl BgOps {
     /// 本局是否双人战棋（TS `BgOps.bgIsDuo`）。
     #[must_use]
     pub fn bg_is_duo(&self, ctx: &BgContext<'_>) -> bool {
-        bg_is_duo(ctx.game_type)
+        is_battlegrounds_duo(ctx.game_type)
     }
 
     /// 该 pid 的英雄是不是酒馆老板 Bob。
@@ -1699,7 +1702,7 @@ impl BgOps {
     }
 
     fn commit_bg_duo_boards(&mut self, ctx: &BgContext<'_>) {
-        if !bg_is_duo(ctx.game_type) {
+        if !is_battlegrounds_duo(ctx.game_type) {
             return;
         }
         self.session.bg_duo_combat_boards.clear();
@@ -1994,7 +1997,7 @@ impl BgOps {
         if self.session.my_combat_board.is_some() {
             out.my_combat_board = self.session.my_combat_board.clone();
         }
-        if bg_is_duo(ctx.game_type) {
+        if is_battlegrounds_duo(ctx.game_type) {
             out.duo_boards = self.duo_boards_vm(ctx);
         }
         if let Some(anomaly) = self.session.bg_anomaly_card_id.as_deref() {
@@ -2190,7 +2193,7 @@ impl BgOps {
             return None;
         }
         let by_tier = ctx.cards.bg_minions_by_tier();
-        let is_duo = bg_is_duo(ctx.game_type);
+        let is_duo = is_battlegrounds_duo(ctx.game_type);
         let vm = build_bg_pool_vm(
             &self.session,
             &by_tier,

@@ -37,9 +37,10 @@ pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// `gameType` → 竞技场模式（TS `arenaModeFromGameType`）。
 #[must_use]
 pub fn arena_mode_from_game_type(game_type: Option<&str>) -> Option<ArenaMode> {
-    match game_type {
-        Some("GT_UNDERGROUND_ARENA") => Some(ArenaMode::Underground),
-        Some("GT_ARENA") => Some(ArenaMode::Normal),
+    use hm_core::game_type::GameType;
+    match GameType::of(game_type)? {
+        GameType::UndergroundArena => Some(ArenaMode::Underground),
+        GameType::Arena => Some(ArenaMode::Normal),
         _ => None,
     }
 }

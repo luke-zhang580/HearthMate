@@ -487,68 +487,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     },
 ];
 
-/// 全部 56 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
-///
-/// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
-/// 而 `String` 算不出 `'static`。`tests::command_list_matches_policy` 锁死两边一致。
-pub const IPC_COMMANDS: [&str; 56] = [
-    "get_state",
-    "renderer_ready",
-    "set_lang",
-    "set_setting",
-    "import_deck",
-    "clear_deck",
-    "import_opp_deck",
-    "clear_opp_deck",
-    "refresh_cards",
-    "get_match_page",
-    "get_match_summary",
-    "get_archive_summary",
-    "get_arena_runs",
-    "set_arena_mode",
-    "set_match_note",
-    "deck_lib_list",
-    "analyze_deck",
-    "deck_lib_save",
-    "deck_lib_update",
-    "deck_lib_delete",
-    "deck_lib_save_current",
-    "overlay_set_ignore",
-    "open_logs_dir",
-    "open_backups_dir",
-    "recheck_log_config",
-    "get_card_details",
-    "toggle_secret",
-    "get_http_overlay_url",
-    "rotate_http_overlay_token",
-    "simulate_bg_battle",
-    "export_matches_csv",
-    "backup_data",
-    "export_diagnostics",
-    "restore_data",
-    "clear_matches",
-    "save_share_image",
-    "encode_deck",
-    "decode_deck",
-    "import_opp_from_match",
-    "export_match_replay",
-    "search_cards",
-    "hero_dbf_for_class",
-    "get_deck_stats",
-    "skin_pick_image",
-    "skin_remove_image",
-    "skin_export",
-    "skin_import",
-    "skin_preset_list",
-    "skin_preset_save",
-    "skin_preset_rename",
-    "skin_preset_delete",
-    "skin_preset_select",
-    "focus_main",
-    "overlay_hint_shown",
-    "overlay_notify",
-    "renderer_log",
-];
+// `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
+include!("commands.rs");
 
 /// 通道 → 登记项。
 #[must_use]
