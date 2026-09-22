@@ -455,11 +455,12 @@ test('E-12：typecheck:dts 独立存在；Electron 时代的脚本与配置一�
     'scripts/start-electron.mjs',
     'scripts/e2e-electron.mjs',
     'scripts/sidecar-dev.mjs',
+    'scripts/build-sidecar.ps1',
     'scripts/lib/packageFiles.mjs',
   ]) {
     assert.equal(fs.existsSync(path.join(REPO_ROOT, rel)), false, `${rel} 不该再存在`);
   }
-  // 侧车（crates/hm-memory）不随 Electron 走，构建脚本必须还在
+  // HmReader（crates/hm-memory 的 bin）保留给外部工具，跨平台构建脚本必须还在；PowerShell 备选入口已删
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'build-sidecar.mjs')));
   assert.match(pkg.scripts['build:sidecar']!, /scripts\/build-sidecar\.mjs/);
 });

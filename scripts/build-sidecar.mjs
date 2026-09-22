@@ -4,9 +4,13 @@
  * 跨平台：Linux/macOS 交叉编译 x86_64-pc-windows-gnu（本仓库开发机已装 mingw-w64）；
  * Windows 优先 msvc 目标，工具链缺失时回落 gnu。产物落
  *   <outDir>/HmReader.<binaryHash 前 16 位>.exe + current.json
- * 清单字段与旧 build-sidecar.ps1 完全一致（file / sourceHash / buildHash / binaryHash），
- * 主进程 memoryReader.resolveSidecarManifest 的校验逻辑不需要改动：
- *   file 必须匹配 ^HmReader\.[a-f0-9]{16}\.exe$ 且前 16 位等于 binaryHash 前 16 位。
+ * 清单字段 file / sourceHash / buildHash / binaryHash；file 恒匹配 ^HmReader\.[a-f0-9]{16}\.exe$
+ * 且前 16 位等于 binaryHash 前 16 位。
+ *
+ * 现状（REVIEW §3.1）：应用本体已改用进程内内存读取（`hm-app::memory`），不再 spawn HmReader，
+ * 安装包也不带它；`current.json` 在仓库内没有消费者（原消费者 `memoryReader.resolveSidecarManifest` /
+ * `tryBuildSidecar` 已归档到 `archive/electron-ts:src/main/memoryReader.ts`）。本脚本保留给
+ * 外部工具与 windows-verify 的真机证据产物：清单格式不变，便于按哈希核对拿到的是哪一版。
  *
  * 用法：node scripts/build-sidecar.mjs [--out-dir build/sidecar-dist] [--target <triple>]
  * 环境变量 HEARTHMATE_CARGO_JOBS=<n> 可限制 cargo 并行度（低配开发机用）。
@@ -30,8 +34,7 @@ function parseArgs(argv) {
   const out = { outDir: path.join('build', 'sidecar-dist'), target: '' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    // 兼容旧 PowerShell 调用风格（-OutputPath build\sidecar-dist）
-    if (arg === '--out-dir' || arg === '--out' || arg === '-OutputPath') {
+    if (arg === '--out-dir' || arg === '--out') {
       const value = argv[++i];
       if (!value) fail(`${arg} 需要一个目录参数`);
       out.outDir = value;
@@ -46,7 +49,7 @@ function parseArgs(argv) {
   return out;
 }
 
-/** 旧脚本允许把 .exe 路径当输出参数传，这里同样只取其目录。 */
+/** 输出参数若是 .exe 路径，只取其目录。 */
 function resolveOutDir(raw) {
   const abs = path.isAbsolute(raw) ? raw : path.join(projectRoot, raw);
   return path.extname(abs).toLowerCase() === '.exe' ? path.dirname(abs) : abs;
