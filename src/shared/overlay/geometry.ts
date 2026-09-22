@@ -134,6 +134,104 @@ export function arenaDraftStagePos(
   };
 }
 
+/* ---- 对手手牌标记层（WP-2；Firestone opponent-card-infos 逐字口径） ---- */
+
+/**
+ * Firestone `opponent-card-infos` 扇形落位表（原始整数 × 0.2 → vh）。
+ * 索引是**手牌数组下标**（0 起，数组已按 ZONE_POSITION 排好），手牌数钳到 1–12。
+ * 34e2bb7 连表一起删掉，这里按 spec-common 的逐字抄本复原。
+ */
+const HAND_ARC_LEFT_RAW: Record<number, readonly number[]> = {
+  1: [-31],
+  2: [-58, -4],
+  3: [-75, -25, 23],
+  4: [-95, -52, -7, 39],
+  5: [-99, -65, -29, 6, 42],
+  6: [-103, -75, -45, -15, 17, 45],
+  7: [-106, -81, -56, -29, -3, 22, 46],
+  8: [-104, -84, -62, -40, -17, 6, 28, 48],
+  9: [-106, -87, -69, -49, -30, -10, 9, 29, 49],
+  10: [-108, -90, -74, -56, -39, -21, -3, 15, 33, 50],
+  11: [-109, -92, -76, -60, -44, -28, -13, 3, 20, 35, 50],
+  12: [-109, -95, -80, -66, -51, -37, -22, -7, 9, 23, 38, 53],
+};
+
+const HAND_ARC_TOP_RAW: Record<number, readonly number[]> = {
+  1: [29],
+  2: [28, 29],
+  3: [28, 28, 28],
+  4: [14, 24, 29, 25],
+  5: [15, 23, 30, 27, 21],
+  6: [10, 21, 27, 31, 29, 23],
+  7: [11, 21, 28, 31, 30, 26, 19],
+  8: [9, 19, 25, 29, 31, 30, 26, 19],
+  9: [3, 14, 23, 29, 31, 30, 28, 23, 15],
+  10: [5, 14, 21, 26, 31, 32, 31, 29, 23, 16],
+  11: [7, 15, 22, 28, 32, 34, 34, 32, 28, 23, 19],
+  12: [3, 11, 18, 25, 29, 32, 33, 33, 31, 28, 23, 18],
+};
+
+/** 原始整数 → vh 的换算系数（Firestone 逐字） */
+const HAND_ARC_VH_SCALE = 0.2;
+
+/** 落位表覆盖的最大手牌数；超出按比例映射回 12 张表 */
+export const HAND_ARC_MAX_N = 12;
+
+/**
+ * 第 index 张对手手牌相对舞台中线的 vh 偏移（Firestone 同口径）。
+ *
+ * `handSize > 12`（惊魂到家 / 无面操纵者一类的爆手牌）在 Firestone 没有表，
+ * 这里按比例把下标映射回 12 张表：两端仍贴着扇形两端，中间均匀落。
+ * 参数不合法（handSize<=0 或 index<0）时给一个位于中线的保底点，不抛。
+ */
+export function handArcOffsetVh(
+  handSize: number,
+  index: number,
+): { leftVh: number; topVh: number } {
+  if (handSize <= 0 || index < 0) return { leftVh: 0, topVh: 5.8 };
+  const tableN = Math.max(1, Math.min(HAND_ARC_MAX_N, handSize));
+  const leftTable = HAND_ARC_LEFT_RAW[tableN]!;
+  const topTable = HAND_ARC_TOP_RAW[tableN]!;
+  let i = index;
+  if (handSize > HAND_ARC_MAX_N) {
+    i = Math.round((index / Math.max(1, handSize - 1)) * (tableN - 1));
+  }
+  i = Math.max(0, Math.min(leftTable.length - 1, i));
+  const round1 = (n: number): number => Math.round(n * 10) / 10;
+  return {
+    leftVh: round1(leftTable[i]! * HAND_ARC_VH_SCALE),
+    topVh: round1(topTable[i]! * HAND_ARC_VH_SCALE),
+  };
+}
+
+/**
+ * 对手手牌标记舞台的矩形（Firestone `opponent-hand-widget`）。
+ *
+ * 宽 = min(W, H)（正方形条）、高 = 0.1×H、水平居中 —— 上表的 vh 偏移正是在
+ * 这个坐标系下与游戏手牌扇形对齐的。34e2bb7 把整块删掉的第一条理由是
+ * 「按屏幕宽绝对定位」；这里改成：悬浮层窗口本身就是炉石**客户区**
+ * （hm-app policy.overlay_target_bounds），于是 vh = 客户区高度的 1%，
+ * 标记落位与分辨率、窗口化与否都无关。
+ *
+ * 缺省原点取窗口水平中线（`0.5(W−H)`）。spec-common 记下的 Firestone 缺省是
+ * 客户区宽度的 0.53 处（≈ +0.03W），两者差 ≈58px @1080p —— 那份数字标了
+ * 「待真机校准」，本机没有炉石，故先取中线这个中性缺省，差额交给拖柄。
+ */
+export function handMarkersStageRect(
+  innerW: number,
+  innerH: number,
+): { width: number; height: number; defaultX: number; defaultY: number } {
+  const h = Math.max(1, innerH);
+  const w = Math.max(1, innerW);
+  const width = Math.min(w, h);
+  return {
+    width,
+    height: Math.round(h * 0.1),
+    defaultX: Math.max(0, Math.round(0.5 * (w - h))),
+    defaultY: 0,
+  };
+}
+
 export function curveBarHeightPct(count: number, max: number): number {
   return Math.round((count / Math.max(1, max)) * 100);
 }
@@ -208,9 +306,14 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
  * 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10）。
  * `.secret-cands .row` 是贴屏奥秘浮窗里的候选行——宿主整块仍 pointer-events:none
  * （不能吞掉战场中央的游戏点击），只有行本身要能被点到（左键排除 / 右键大图）。
+ *
+ * `.ohm-chips .ohm-chip` / `.ohm-handle` 同理：对手手牌标记层的舞台是一条横跨客户区
+ * 上缘的透明带，整块可命中会把游戏里点对手手牌 / 英雄的操作全吞掉，只有胶囊本身与
+ * 拖柄要能被点到。舞台宿主刻意**不挂 `.panel`**——Tauri 侧按矩形做命中测试，
+ * 一个 `.panel` 就等于把整条带报成点击黑洞。
  */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .secret-cands .row, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands .row, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
 /** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
 export function turnProgressScale(pct: number): number {

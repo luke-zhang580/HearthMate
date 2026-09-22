@@ -160,3 +160,44 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
     cloudConstructed: input.cloudConstructed ?? null,
   };
 }
+
+/** 对手手牌标记层指纹输入：手牌整份 + 决定显隐与落位的设置项 */
+interface OppHandMarkersFpInput<Card> {
+  lang: string;
+  /** `opp.hand`，按数组序（= ZONE_POSITION 序）整份进指纹 */
+  hand: readonly Card[];
+  inGame: boolean;
+  gameType: string | undefined;
+  settings: {
+    showOppHandMarkers: boolean;
+    overlayEnabled: boolean;
+    /** 缩放只作用到胶囊自身（CSS `--ohm-scale`），但它一变胶囊就得重建 */
+    overlayScale: number;
+  };
+  /** 跟窗快照缺省时拖柄换提示文案，属于会上屏的内容 */
+  hsWindowTracked: boolean;
+}
+
+/**
+ * 对手手牌标记层指纹切片（WP-2）。
+ *
+ * 标记层每帧按 `opp.hand` 整体重建（扇形落位与张数强耦合，逐张 patch 省不下什么），
+ * 因此漏一个字段的代价是「屏幕上那排标记冻在开局那一帧」——手牌整份进指纹，
+ * 不做投影。几何（舞台宽高与落位）不在此列：它由 `lastStageGeom` 字符串单独短路，
+ * 与内容重建解耦，拖拽中的舞台不会被一次状态推送拽回原位。
+ */
+export function oppHandMarkersFpSlice<Card>(
+  input: OppHandMarkersFpInput<Card>,
+): Record<string, unknown> {
+  const st = input.settings;
+  return {
+    lang: input.lang,
+    hand: input.hand,
+    inGame: input.inGame,
+    gameType: input.gameType,
+    showOppHandMarkers: st.showOppHandMarkers,
+    overlayEnabled: st.overlayEnabled,
+    overlayScale: st.overlayScale,
+    hsWindowTracked: input.hsWindowTracked,
+  };
+}

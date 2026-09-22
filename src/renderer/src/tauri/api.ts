@@ -321,7 +321,7 @@ export interface OverlayIgnorePayload {
  * 且 tauriBridge.test 会断言两者逐字相同（改一处必红）。
  */
 export const OVERLAY_RECT_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .secret-cands .row, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands .row, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
 /** 两次上报之间的最小间隔（~60 fps）。 */
 export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;

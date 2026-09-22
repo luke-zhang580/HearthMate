@@ -641,6 +641,75 @@ export function ownHandTurnLabel(card: {
   return { kind: 'turn', round: gameRound(card.turn) };
 }
 
+/* ---- 对手手牌标记层（WP-2）：显示口径与胶囊文案 ---- */
+
+/**
+ * 标记层是否上屏。
+ *
+ * 与「对手面板里那份逐张列表」（`buildOppHandSection`）是两个出口，各有各的开关：
+ * 面板里那份回答「对手手上有哪些牌」，标记层回答「**屏幕上那一张**是什么」。
+ * 战棋没有对手手牌扇形（手牌是自己的酒馆牌），整块不出。
+ * `soloPanel`（`?panel=` 独立面板窗）是一块普通窗口，贴不到游戏画面上，也不出。
+ */
+export function oppHandMarkersShouldShow(opts: {
+  soloPanel: string | null;
+  overlayEnabled: boolean;
+  showOppHandMarkers: boolean;
+  inGame: boolean;
+  battlegrounds: boolean;
+  handLen: number;
+}): boolean {
+  return (
+    !opts.soloPanel &&
+    opts.overlayEnabled &&
+    opts.showOppHandMarkers &&
+    opts.inGame &&
+    !opts.battlegrounds &&
+    opts.handLen > 0
+  );
+}
+
+/**
+ * 胶囊左端的入手回合标记。
+ *
+ * 起手牌与「turn 标签还没来得及落」的牌（`turn <= 0`）都归调度期：它们不是某个
+ * 回合抽到的，写「回合 0」是假精度。其余给游戏回合数（TURN tag 是半回合，
+ * 必须过 `gameRound`——真机报过「回合 5 / 在手 10 回合」那一类同屏两套单位）。
+ */
+export function oppHandMarkerTurn(card: {
+  origin: 'start' | 'drawn' | 'created';
+  turn: number;
+}): { kind: 'mulligan' } | { kind: 'turn'; round: number } {
+  if (card.origin === 'start' || card.turn <= 0) return { kind: 'mulligan' };
+  return { kind: 'turn', round: gameRound(card.turn) };
+}
+
+/**
+ * 胶囊上的卡名缩写。
+ *
+ * 胶囊贴在游戏手牌扇形上，横向预算只有几个字：按「全宽字符记 1、其余记 0.5」
+ * 的宽度预算裁剪，中文四字、英文八字符各自正好用满，不会一套长度把两种文字
+ * 都裁坏。裁过就补省略号，提示「这不是完整卡名」——完整卡名在 tooltip 与卡图弹层里。
+ */
+export function oppHandMarkerName(name: string, budget = 4): string {
+  const chars = [...name];
+  let used = 0;
+  let cut = 0;
+  for (const ch of chars) {
+    // 全宽区间：CJK 统一表意文字 / 假名 / 谚文 / 全角标点
+    const wide =
+      /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(
+        ch,
+      );
+    const w = wide ? 1 : 0.5;
+    if (used + w > budget) break;
+    used += w;
+    cut += 1;
+  }
+  if (cut >= chars.length) return name;
+  return `${chars.slice(0, Math.max(1, cut)).join('')}…`;
+}
+
 /* ---- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---- */
 
 /**

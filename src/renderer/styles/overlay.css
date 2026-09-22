@@ -1974,3 +1974,171 @@ body.solo-panel .resize-grip {
 /* 已排除的候选**留在原地不移除**（位置是用户的记忆锚点，抽走会让整列上移、让人对错行）；
    「压暗 + 灰度 + 删除线」直接吃 .row.secret-row.excluded —— 那两条规则在 overlay.css
    与 tokens.css 里都没有 .panel 限定，浮窗里现成可用，不必另造同义类名。 */
+
+/* ===== 对手手牌标记层（WP-2，§6.9 弧形标记 / §6.5 chip 状态映射） =====
+   与 .secret-cands 同类：**不在 .panel 里**，不吃 .panel 的 transform: scale()、
+   不吃玻璃底与职业色带，直接贴在游戏画面上。宿主刻意不挂 .panel ——
+   Tauri 侧按矩形做命中测试，.panel 会把整条横跨客户区的透明带报成点击黑洞。
+
+   [LOCK] .ohm-stage 规则体不得含 max-width / transform:，且必须含 pointer-events: none。
+   舞台的宽高与落位由 JS 按像素写（shared/overlay.handMarkersStageRect），标记按 vh
+   落在这个坐标系里；整条 transform 会把弧心从 defaultX+w/2 推到 defaultX+scale·w/2，
+   与游戏手牌扇形脱开（P2-23）。 */
+.ohm-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: var(--z-arena-stage);
+  animation: none;
+  /* 字号走 vh：块内一切盒子用 em，整块才会跟着分辨率缩（与 .secret-cands 同口径）。
+     「悬浮层大小」不乘在这里——它只放大胶囊自身（--ohm-scale），舞台恒 1:1。 */
+  --fs: calc(1.15vh * var(--overlay-font-scale, 1));
+  --fs-min: 9px;
+  font-size: max(var(--fs), var(--fs-min));
+  font-family: var(--hm-font);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text);
+}
+
+/* JS 清空胶囊后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
+.ohm-stage.hidden {
+  display: none;
+}
+
+/* §6.9 拖柄：22×22 圆底，与竞技场 / 留牌舞台同款。本机无真机，缺省几何只能取中性值，
+   这枚拖柄是校准的唯一手段，因此常驻半透明可见而不是 hover 才浮现。
+   [LOCK] pointer-events: auto 必须保留，否则鼠标压根点不到它。 */
+.ohm-stage .ohm-handle {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--hm-text-2);
+  --fs: 0.846em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  opacity: 0.5;
+  background: rgba(var(--hm-surface-rgb) / 0.8);
+  border: 1px solid var(--hm-line);
+  transition:
+    color var(--hm-motion-fast) ease,
+    opacity var(--hm-motion-fast) ease,
+    background var(--hm-motion-fast) ease;
+}
+
+.ohm-stage .ohm-handle:hover {
+  color: var(--hm-text);
+  opacity: 1;
+}
+
+.ohm-stage .ohm-handle:active {
+  cursor: grabbing;
+}
+
+.ohm-chips {
+  position: absolute;
+  inset: 0;
+  display: block;
+  min-width: 0;
+  pointer-events: none;
+}
+
+/* 一枚标记胶囊。34e2bb7 删掉的是「30px 圆球只装一个数字」——这里是胶囊：
+   入手回合（两位数可容）+ 来源图标 + 身份已知时的费用宝石与卡名缩写 + 增益计数。
+   [LOCK] transform / transform-origin 两条一个字都不能改（P2-23）：
+   translateX(-50%) 使胶囊中心恒等于 left 值，与 --ohm-scale 无关；
+   scale 只作用到胶囊自身，舞台不参与缩放。 */
+.ohm-chips .ohm-chip {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+  max-width: 14em;
+  padding: 0.16em 0.4em;
+  border-radius: 999px;
+  border: 1px solid var(--hm-line);
+  background: rgba(var(--hm-surface-rgb) / 0.9);
+  --fs: 0.95em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--hm-shadow-chip);
+  transform: translateX(-50%) scale(var(--ohm-scale, 1));
+  transform-origin: center center;
+  pointer-events: auto;
+  /* 叠序由 JS 按张数写进 --ohm-z（中间的牌在上，贴近游戏扇形的遮挡关系）。
+     走自定义属性而不是内联 z-index：内联声明压过任何选择器，下面那条 hover 规则
+     就永远生效不了，只能靠 !important 抢回来——那正是要避免的。 */
+  z-index: var(--ohm-z, 1);
+}
+
+/* hover 不覆写 transform（否则 --ohm-scale 的圆心补偿失效），只抬压层 + 加 1px 外框（§6.9） */
+.ohm-chips .ohm-chip:hover {
+  z-index: 20;
+  box-shadow:
+    0 0 0 1px var(--hm-accent-line),
+    var(--hm-shadow-chip);
+}
+
+/* 入手回合：胶囊的第一格，永远在（M = 调度期入手） */
+.ohm-chips .ohm-chip .ohm-turn {
+  color: var(--hm-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 来源 / 增益角标：单色图标，不再一种修饰一种彩色环（§6.5 五通道同映射） */
+.ohm-chips .ohm-chip .ohm-src,
+.ohm-chips .ohm-chip .ohm-buff {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.12em;
+  color: var(--hm-mark);
+}
+
+/* §6.5 通道 ①：身份已知 = 左缘 2px accent，一眼把「确定的牌」挑出来 */
+.ohm-chips .ohm-chip.known {
+  box-shadow:
+    inset 2px 0 0 var(--hm-accent),
+    var(--hm-shadow-chip);
+}
+
+.ohm-chips .ohm-chip .ohm-gem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35em;
+  height: 1.35em;
+  padding: 0 0.2em;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--hm-gem-common);
+  text-shadow: var(--hm-gem-text-shadow);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ohm-chips .ohm-chip .ohm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 久持只压一档字色，不整枚压暗：它不是「不可用」，是「对手在等条件」 */
+.ohm-chips .ohm-chip.aged .ohm-turn {
+  color: var(--hm-text-3);
+}

@@ -22,6 +22,7 @@ export type UiMode = 'normal' | 'expert';
 export const UI_MODE_SHOW_KEYS = [
   'showOpponentPanel',
   'showSecrets',
+  'showOppHandMarkers',
   'showCounters',
   'showGrave',
   'showTimer',
@@ -39,6 +40,7 @@ type UiModeShowKey = (typeof UI_MODE_SHOW_KEYS)[number];
 /**
  * 普通模式关掉的模块：持续物 / 入场顺序 / 发现助手 / 机制计数器。
  * 墓地不在此列：普通 / 专家都显示（`gravePanelVisible`），简洁档也不得关掉。
+ * 对手手牌标记层同理（ROADMAP U2：对手手牌是对局事实类，两档都显示）。
  * 其余助手类内容（奥秘候选、调度舞台）不靠这张表——见 overlayConstructed/deck.ts 与 opp.ts。
  */
 export const NORMAL_MODULE_OFF: readonly UiModeShowKey[] = [
@@ -57,7 +59,7 @@ const NORMAL_UNTOUCHED: readonly UiModeShowKey[] = ['showSession'];
 
 /**
  * 模式 → `show*` 补丁。给出的每个键都写死值，不留「看当前值」的余地：
- * 专家 = 14 键全开；普通 = NORMAL_MODULE_OFF 四项关、其余 9 项开、showSession 不动。
+ * 专家 = 13 键全开；普通 = NORMAL_MODULE_OFF 四项关、其余 8 项开、showSession 不动。
  * 因此专家切普通后「显示内容」档位必然正好落在「标准」，不会落进「三档都不命中」。
  */
 export function uiModeShowPatch(mode: UiMode): Partial<Record<UiModeShowKey, boolean>> {
