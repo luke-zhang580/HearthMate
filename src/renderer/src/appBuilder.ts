@@ -240,14 +240,6 @@ function applyBuilderStatus(): void {
 
 let builderSearchSeq = 0;
 
-/**
- * 搜索结果条数上限 = 主进程 `search_collectible(text, 80, …)` 的 limit
- * （crates/hm-app/src/ipc/cards.rs）。回包正好这么多条就当作「已截断」提示。
- * TODO(WP-3A)：search-cards IPC 直接回 `truncated` 字段，渲染层不再按条数猜；
- * 在那之前两边的数字必须一起改。
- */
-export const BUILDER_SEARCH_LIMIT = 80;
-
 /** 上一次搜索留下的提示：新搜索开跑与回包时都清，不让过时的「无结果」挂着 */
 function clearSearchMsg(): void {
   if (builderMsgFromSearch) setBuilderMsg('');
@@ -287,9 +279,9 @@ async function runBuilderSearch(): Promise<void> {
     return;
   }
   showSearchLoading(results);
-  let hits: Awaited<ReturnType<MainApi['searchCards']>>;
+  let reply: Awaited<ReturnType<MainApi['searchCards']>>;
   try {
-    hits = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });
+    reply = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });
   } catch {
     if (seq !== builderSearchSeq) return;
     results.replaceChildren();
@@ -302,12 +294,13 @@ async function runBuilderSearch(): Promise<void> {
   results.removeAttribute('aria-busy');
   clearSearchMsg();
   results.innerHTML = '';
+  const hits = reply.cards;
   if (!hits.length) {
     setBuilderMsg(t('builder.searchEmpty'), '', true);
     return;
   }
-  if (hits.length >= BUILDER_SEARCH_LIMIT)
-    setBuilderMsg(t('builder.searchTruncated'), 'warn', true);
+  // 截断与否由主进程说了算（search-cards 的 `truncated`），渲染层不再按条数猜
+  if (reply.truncated) setBuilderMsg(t('builder.searchTruncated'), 'warn', true);
   for (const c of hits) {
     if (!c.dbfId) continue;
     const dbfId = c.dbfId;

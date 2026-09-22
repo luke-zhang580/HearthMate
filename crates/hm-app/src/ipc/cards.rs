@@ -263,13 +263,19 @@ fn search_cards_blocking(
     search_payload(&ctx.stores(), &validate::parse_card_search(query.as_ref()))
 }
 
+/// 组卡器搜索结果上限（渲染层不再保存这个数，截断与否看回包的 `truncated`）。
+pub const SEARCH_CARDS_LIMIT: usize = 80;
+
 /// `search-cards` 的业务体（与命令分开，便于用真卡库做行为测试）。
+///
+/// 回 `{ cards, truncated }`：多取一条判断是否还有更多（`truncated`），渲染层据此提示
+/// 「结果已截断」，不再自己按条数猜。
 pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value {
     let text = q["query"].as_str().unwrap_or("");
     let card_class = q["cardClass"].as_str().unwrap_or("");
     // 两个字符以下且没选职业时不搜（否则整库扫描）
     if text.chars().count() < 2 && card_class.is_empty() {
-        return Value::Array(Vec::new());
+        return json!({ "cards": [], "truncated": false });
     }
     let filter = hm_data::cards::db::SearchFilter {
         card_class: non_empty(card_class),
@@ -278,8 +284,11 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
         cost: non_empty(q["cost"].as_str().unwrap_or("")),
     };
     let standard_only = q["format"].as_i64() == Some(2);
-    let rows = stores.with_cards(|db| {
-        db.search_collectible(text, 80, &filter)
+    let (rows, truncated) = stores.with_cards(|db| {
+        let mut hits = db.search_collectible(text, SEARCH_CARDS_LIMIT + 1, &filter);
+        let truncated = hits.len() > SEARCH_CARDS_LIMIT;
+        hits.truncate(SEARCH_CARDS_LIMIT);
+        let rows = hits
             .into_iter()
             .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
             .map(|c| {
@@ -299,9 +308,10 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
                 }
                 Value::Object(row)
             })
-            .collect::<Vec<Value>>()
+            .collect::<Vec<Value>>();
+        (rows, truncated)
     });
-    Value::Array(rows)
+    json!({ "cards": rows, "truncated": truncated })
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -415,14 +425,43 @@ mod tests {
         let s = test_stores(dir.path());
         test_load_cards(&s, &fixture());
         let one_char = search_payload(&s, &validate::parse_card_search(Some(&json!("火"))));
-        assert_eq!(one_char, json!([]), "少于两字且没选职业不搜");
+        assert_eq!(
+            one_char,
+            json!({ "cards": [], "truncated": false }),
+            "少于两字且没选职业不搜"
+        );
         let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
-        let rows = hit.as_array().expect("数组");
+        assert_eq!(hit["truncated"], json!(false));
+        let rows = hit["cards"].as_array().expect("数组");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["cardId"], json!("CS2_029"));
         assert_eq!(rows[0]["dbfId"], json!(315));
         assert_eq!(rows[0]["cardClass"], json!("MAGE"));
         assert!(rows[0].get("health").is_none(), "搜索结果不带攻血");
+    }
+
+    /// WP-1D 遗留：截断与否由主进程直接告诉渲染层（`truncated`），渲染层不再按条数猜
+    /// （以前两边各写一份 80，改一边就对不上）。
+    #[test]
+    fn search_reports_truncation_explicitly() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let many: Vec<serde_json::Value> = (0..=super::SEARCH_CARDS_LIMIT)
+            .map(|i| {
+                json!({ "id": format!("TST_{i:03}"), "dbfId": 90_000 + i, "name": format!("测试卡{i}"),
+                        "cost": 1, "type": "MINION", "rarity": "COMMON", "cardClass": "NEUTRAL",
+                        "set": "CORE", "collectible": true })
+            })
+            .collect();
+        test_load_cards(&s, &serde_json::Value::Array(many));
+        let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("测试"))));
+        assert_eq!(hit["truncated"], json!(true), "多于上限的结果要标截断");
+        assert_eq!(
+            hit["cards"].as_array().map(Vec::len),
+            Some(super::SEARCH_CARDS_LIMIT)
+        );
+        let exact = search_payload(&s, &validate::parse_card_search(Some(&json!("测试卡7"))));
+        assert_eq!(exact["truncated"], json!(false), "没到上限不算截断");
     }
 
     #[test]
@@ -432,7 +471,7 @@ mod tests {
         test_load_cards(&s, &fixture());
         let q = validate::parse_card_search(Some(&json!({ "cardClass": "mage" })));
         let rows = search_payload(&s, &q);
-        let ids: Vec<&str> = rows
+        let ids: Vec<&str> = rows["cards"]
             .as_array()
             .expect("数组")
             .iter()
