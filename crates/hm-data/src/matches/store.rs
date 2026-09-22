@@ -1160,8 +1160,8 @@ impl MatchStore {
         Ok(true)
     }
 
-    /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey` 与用户笔记
-    /// （TS `mergeReplayInto`）。指纹无变化则不写 WAL（重复 catchup 不膨胀日志）。
+    /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
+    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。指纹无变化则不写 WAL（重复 catchup 不膨胀日志）。
     fn merge_replay_into(
         &mut self,
         index: usize,
@@ -1170,6 +1170,12 @@ impl MatchStore {
         let existing = self.records[index].clone();
         let mut merged = clean.clone();
         merged.source_key = existing.source_key.clone();
+        // CR-02b：时刻以先落库的那条为准（实时记录的 ts / 时长是墙钟直接算的，
+        // 追赶重放只能靠日志时刻折日，错一个时区就会改写正确值）；原记录缺时长才由重放补
+        merged.ts = existing.ts;
+        if existing.duration_sec > 0 {
+            merged.duration_sec = existing.duration_sec;
+        }
         if existing.note.is_some() && clean.note.is_none() {
             merged.note = existing.note.clone();
         }

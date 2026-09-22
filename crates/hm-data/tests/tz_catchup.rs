@@ -287,3 +287,55 @@ fn utc8_catchup_arena_events_land_on_local_epoch() {
         ]
     );
 }
+
+fn rec(ts: i64, duration: Option<i64>, deck_name: Option<&str>) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "ts": ts,
+        "sourceKey": "k-cr02b",
+        "result": "WON",
+        "turns": 9,
+        "gameType": "GT_RANKED",
+        "formatType": "FT_STANDARD",
+    });
+    if let Some(d) = duration {
+        v["durationSec"] = serde_json::json!(d);
+    }
+    if let Some(n) = deck_name {
+        v["deckName"] = serde_json::json!(n);
+    }
+    v
+}
+
+/// CR-02b（兜底）：追赶重放命中同 sourceKey 的已有记录时，`ts` / `durationSec`
+/// 以原记录为准，追赶只补缺失字段——否则错时区的追赶 ts 会改写正确的实时 ts。
+#[test]
+fn replay_merge_keeps_original_ts_and_duration() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut store = match_store(dir.path());
+    let t = LOCAL_0910 + 20 * HOUR;
+    assert!(store.append_unique(&rec(t, Some(240), None)).expect("实时"));
+    // 追赶重放：ts 偏了 20 s（仍在同局判定窗口内）、时长算错，但带来了卡组名
+    assert!(!store
+        .append_unique(&rec(t + 20_000, Some(0), Some("快攻贼")))
+        .expect("追赶"));
+    let list = store.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].ts, t, "ts 以原记录为准");
+    assert_eq!(list[0].duration_sec, 240, "时长以原记录为准");
+    assert_eq!(
+        list[0].deck_name.as_deref(),
+        Some("快攻贼"),
+        "其余字段照旧由重放补齐"
+    );
+
+    // 原记录缺时长（落库口径为 0）：追赶补上
+    let dir2 = tempfile::tempdir().expect("临时目录");
+    let mut store2 = match_store(dir2.path());
+    assert!(store2.append_unique(&rec(t, None, None)).expect("实时"));
+    assert!(!store2
+        .append_unique(&rec(t + 1_000, Some(230), None))
+        .expect("追赶"));
+    let list = store2.list();
+    assert_eq!(list[0].ts, t);
+    assert_eq!(list[0].duration_sec, 230, "缺失（0）由追赶补齐");
+}
