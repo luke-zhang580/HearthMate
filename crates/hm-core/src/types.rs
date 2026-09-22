@@ -104,9 +104,9 @@ contract! {
 }
 
 contract! {
-    /// 我方当前手牌一张（对局中 turn>1）。
+    /// 我方当前手牌一张（`DeckVM.hand` 的元素）。
     ///
-    /// 悬浮层已不再展示我方手牌；此形状留给 HTTP 悬浮层 / 调试导出，不再逐帧上线。
+    /// 悬浮层「手牌」区与手牌 → 记牌器高亮的行都用它；对局中且手牌非空时逐帧产出。
     pub struct OwnHandCardVM {
         pub card_id: String,
         pub name: String,
@@ -114,6 +114,9 @@ contract! {
         pub cost: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,
+        /// 入手回合（TURN 标签；调度期入手为 0）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub turn: Option<i64>,
         /// 卡库基础费用；仅在与当前费用不同时给出（减费/加费提示）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub base_cost: Option<i64>,
@@ -131,6 +134,9 @@ contract! {
         /// 锻造完成
         #[serde(skip_serializing_if = "Option::is_none")]
         pub forged: Option<bool>,
+        /// 从对手手上偷来
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub stolen: Option<bool>,
     }
 }
 
@@ -187,6 +193,10 @@ contract! {
         /// 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新
         #[serde(skip_serializing_if = "Option::is_none")]
         pub mulligan_hand: Option<Vec<CardLiteVM>>,
+        /// 我方当前手牌（inGame 且手牌非空时给出；按 pos → cost → 卡名排序）。
+        /// 悬浮层「手牌」区与高亮目标用它
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hand: Option<Vec<OwnHandCardVM>>,
         /// 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
         /// 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1449,6 +1459,9 @@ contract! {
         pub win: f64,
         pub tie: f64,
         pub loss: f64,
+        /// 本次结果实际完成的模拟局数；Electron 引擎填写，Tauri 不支持模拟时缺省。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub iterations: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub unknown: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
