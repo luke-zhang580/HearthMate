@@ -1611,21 +1611,10 @@ fn parse_iso8601_ms(s: &str) -> Option<f64> {
             offset_min = sign * (h * 60 + m);
         }
     }
-    let days = days_from_civil(year, month, day);
+    let days = hm_core::util::days_from_civil(year, month, day);
     let total = days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis
         - offset_min * 60_000;
     Some(total as f64)
-}
-
-/// Howard Hinnant 的 `days_from_civil`（公历 → 自 1970-01-01 起的天数）。
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// 一轮云刷新各切片的产出量。

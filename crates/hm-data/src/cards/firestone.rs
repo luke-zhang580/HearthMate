@@ -8,7 +8,7 @@
 //! `{ version, extractedAt, related: {cardId: cardId[]}, groups: {NAME: cardId[]}, endpoints?: {...} }`。
 //! 与 TS 逐字节兼容。
 //!
-use super::{card_id_lookup_keys, strip_set_prefix};
+use super::strip_set_prefix;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -444,28 +444,8 @@ pub const SPECIAL_HAND_POOLS: [&str; 13] = [
     "CREWMATES",
 ];
 
-fn group_id_set(ids: &[String]) -> IndexSet<String> {
-    let mut out = IndexSet::new();
-    for id in ids {
-        for key in card_id_lookup_keys(id) {
-            out.insert(key);
-        }
-    }
-    out
-}
-
-/// 池内每一张都在组里才算；缺一张就不标，避免大发现池误撞。
-#[must_use]
-pub fn pool_matches_group(ids: &[&str], group: &IndexSet<String>) -> bool {
-    if ids.is_empty() || group.is_empty() {
-        return false;
-    }
-    ids.iter().all(|id| {
-        card_id_lookup_keys(id)
-            .iter()
-            .any(|key| group.contains(key) || group.contains(strip_set_prefix(key)))
-    })
-}
+/// 池内每一张都在组里才算（单源在 `hm_core::rules::hand_pools`，TD-03）。
+pub use hm_core::rules::hand_pools::pool_matches_group;
 
 /// 这组牌属于哪个具名池（TS 的 `specialPoolKeyOf`）；按白名单顺序取第一个全中的。
 #[must_use]
@@ -477,7 +457,7 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
         let Some(list) = groups.get(name) else {
             continue;
         };
-        if pool_matches_group(ids, &group_id_set(list)) {
+        if pool_matches_group(ids, &hm_core::card_id::group_id_set(list)) {
             return Some(name.to_string());
         }
     }

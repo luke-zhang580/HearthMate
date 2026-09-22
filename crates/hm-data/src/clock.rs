@@ -111,31 +111,6 @@ pub struct CivilTime {
     pub millis: u32,
 }
 
-/// 天数（自 1970-01-01）→ 公历年月日（Howard Hinnant `civil_from_days`）。
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-/// 公历年月日 → 天数（自 1970-01-01）（Howard Hinnant `days_from_civil`）。
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64; // [0, 399]
-    let mp = if m > 2 { m - 3 } else { m + 9 } as u64; // [0, 11]
-    let doy = (153 * mp + 2) / 5 + u64::from(d) - 1; // [0, 365]
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
-    era * 146_097 + doe as i64 - 719_468
-}
-
 /// 欧几里得除法（向下取整），负毫秒也能正确落到前一天。
 fn div_floor(a: i64, b: i64) -> i64 {
     let q = a / b;
@@ -158,11 +133,12 @@ pub fn civil_from_ms(ts_ms: i64, offset_minutes: i32) -> CivilTime {
     let local = ts_ms + i64::from(offset_minutes) * 60_000;
     let days = div_floor(local, MS_PER_DAY);
     let ms_of_day = rem_floor(local, MS_PER_DAY);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = hm_core::util::civil_from_days(days);
+    // 月 1..=12、日 1..=31，不会截断
     CivilTime {
         year,
-        month,
-        day,
+        month: month as u32,
+        day: day as u32,
         hour: (ms_of_day / 3_600_000) as u32,
         minute: ((ms_of_day / 60_000) % 60) as u32,
         second: ((ms_of_day / 1_000) % 60) as u32,
@@ -173,7 +149,8 @@ pub fn civil_from_ms(ts_ms: i64, offset_minutes: i32) -> CivilTime {
 /// 本地日历字段 → epoch 毫秒（给定偏移）。
 #[must_use]
 pub fn ms_from_civil(civil: &CivilTime, offset_minutes: i32) -> i64 {
-    let days = days_from_civil(civil.year, civil.month, civil.day);
+    let days =
+        hm_core::util::days_from_civil(civil.year, i64::from(civil.month), i64::from(civil.day));
     days * MS_PER_DAY
         + i64::from(civil.hour) * 3_600_000
         + i64::from(civil.minute) * 60_000

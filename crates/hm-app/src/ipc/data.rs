@@ -743,7 +743,7 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
             Some(bk::BackupManifestEntry {
                 name: name.clone(),
                 bytes: bytes.len() as u64,
-                sha256: sha256_hex(&bytes),
+                sha256: hm_core::util::sha256_hex(&bytes),
             })
         })
         .collect();
@@ -763,13 +763,6 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
         return json!({ "ok": false, "copied": [], "error": "write" });
     }
     json!({ "ok": true, "copied": copied, "path": final_dir.to_string_lossy() })
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest as _;
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
 }
 
 /// 通道 `restore-data`：从备份目录恢复（M8 / CR-44）。

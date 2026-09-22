@@ -23,5 +23,6 @@ indexmap.workspace = true
 icu_collator.workspace = true
 icu_locale_core.workspace = true
 regex.workspace = true
+sha2 = "0.10"
 thiserror.workspace = true
 ts-rs = { workspace = true, optional = true }

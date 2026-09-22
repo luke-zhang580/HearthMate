@@ -37,7 +37,7 @@ use crate::cards::snapshot::{
 };
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpRequest};
 use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
-use hm_core::rules::gen_pool::{card_matches_gen_pool, GenPoolCard, GenPoolFilter};
+use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -1596,17 +1596,6 @@ impl hm_core::CardsDb for CardsDb {
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         self.bg_minions_by_tier()
     }
-}
-
-/// [`CardData`] → `hm_core::rules` 看的卡面投影（[`GenPoolCard`]）。
-///
-/// TS 侧 `cardMatchesGenPool` 直接吃 `CardData`；Rust 侧规则层不认识卡库类型，
-/// 用这个只读子集传参。字段一一对应，没有任何口径转换。
-#[must_use]
-pub fn gen_pool_card_of(c: &CardData) -> GenPoolCard {
-    // 本体在 hm-core（W2-core 把它挪过去了：`dynamicRelated` 的生成池支也要同一份投影，
-    // 两边各写一份迟早会漂）。这里保留同名薄封装，不动既有调用点。
-    hm_core::rules::gen_pool::gen_pool_card_of(c)
 }
 
 /* ═══════════════════════ 内部类型与工具 ═══════════════════════ */

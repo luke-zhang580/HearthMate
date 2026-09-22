@@ -31,9 +31,8 @@ flate2.workspace = true
 reqwest = { workspace = true, optional = true }
 # 本地时区偏移（matchMonthKey / CSV formatLocalIso / 今日战绩都按本地日历算）。
 # std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算走本包自己的
-# civil-from-days，避免把格式化口径也交给第三方。
+# civil-from-days（`hm_core::util`），避免把格式化口径也交给第三方。
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-sha2 = "0.10"
 # 重定向白名单与代理地址清洗要正经的 URL 解析（同主机判定不能靠字符串前缀）
 url = "2"
 

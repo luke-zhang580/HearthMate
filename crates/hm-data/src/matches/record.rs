@@ -45,7 +45,6 @@ use hm_core::types::{
     MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
 
@@ -384,12 +383,7 @@ pub fn match_identity_payload(record: &MatchRecord) -> String {
 }
 
 fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
+    hm_core::util::sha256_hex(input.as_bytes())
 }
 
 /// WAL / 归档去重用的稳定键（TS `matchRecordKey`）。

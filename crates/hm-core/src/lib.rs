@@ -60,4 +60,7 @@ pub mod tracker;
 /// 与 `src/shared/types.ts` 逐字段对应的视图模型。
 pub mod types;
 
+/// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
+pub mod util;
+
 pub use cards_db::CardsDb;

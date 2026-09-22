@@ -104,25 +104,14 @@ impl SpecialHandPool {
     }
 }
 
-/// 把一组 id 展成多键集合（`CORE_` / `VAN_` 互查键）。
-fn group_id_set(ids: &[String]) -> IndexSet<String> {
-    let mut out = IndexSet::new();
-    for id in ids {
-        for key in card_id_lookup_keys(id) {
-            out.insert(key);
-        }
-    }
-    out
-}
-
 /// 池内每一张都在组里才算；缺一张就不标，避免大发现池误撞。
 #[must_use]
-pub fn pool_matches_group(ids: &[String], group: &IndexSet<String>) -> bool {
+pub fn pool_matches_group<S: AsRef<str>>(ids: &[S], group: &IndexSet<String>) -> bool {
     if ids.is_empty() || group.is_empty() {
         return false;
     }
     ids.iter().all(|id| {
-        card_id_lookup_keys(id)
+        card_id_lookup_keys(id.as_ref())
             .iter()
             .any(|key| group.contains(key) || group.contains(strip_set_prefix(key)))
     })
@@ -141,7 +130,7 @@ pub fn special_pool_key_of(
     SPECIAL_HAND_POOLS.into_iter().find(|name| {
         let set = groups
             .get(name.as_str())
-            .map(|ids| group_id_set(ids))
+            .map(|ids| crate::card_id::group_id_set(ids))
             .unwrap_or_default();
         pool_matches_group(ids, &set)
     })
@@ -301,7 +290,7 @@ mod tests {
         let group: IndexSet<String> = ids(&["A", "B"]).into_iter().collect();
         assert!(pool_matches_group(&ids(&["A", "B"]), &group));
         assert!(!pool_matches_group(&ids(&["A", "C"]), &group));
-        assert!(!pool_matches_group(&[], &group));
+        assert!(!pool_matches_group::<String>(&[], &group));
         assert!(!pool_matches_group(&ids(&["A"]), &IndexSet::new()));
         // CORE_ 复刻也应命中基础 id 的组。
         assert!(pool_matches_group(&ids(&["CORE_A", "B"]), &group));
