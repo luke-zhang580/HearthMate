@@ -580,16 +580,17 @@ impl Engine {
         }
     }
 
-    /// TS `loading.onChange` → `tracker.onScene`。
+    /// TS `loading.onChange` → `tracker.onScene`：每次场景变化都交给 Tracker（CR-12：
+    /// 只交最后一个会丢掉同一批里「离场 → 回场」的离场，上一局残留不清）。
     pub fn feed_loading(&mut self, lines: &[String]) {
-        let mut next: Option<String> = None;
+        let mut changed = false;
         for line in lines {
             if let Some(scene) = self.loading.handle_line(line) {
-                next = Some(scene);
+                self.tracker.on_scene(Some(scene));
+                changed = true;
             }
         }
-        if let Some(scene) = next {
-            self.tracker.on_scene(Some(scene));
+        if changed {
             self.arm_timers();
         }
     }
@@ -1171,6 +1172,27 @@ mod tests {
             rules.rule_data_issues()
         );
         assert!(!rules.rule_game_build().is_empty(), "规则表该带 gameBuild");
+    }
+
+    /// CR-12：同一批 Loading 行里「离场 → 回场」两次场景变化都要交给 Tracker，
+    /// 只处理最后一个会丢掉中间的离场（上一局的结算残留不清）。
+    #[test]
+    fn loading_batch_replays_every_scene_change() {
+        let mut e = engine();
+        let line = |prev: &str, curr: &str| {
+            format!("D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode={prev} currMode={curr}")
+        };
+        e.feed_loading(&[line("HUB", "GAMEPLAY")]);
+        assert_eq!(e.tracker().scene.as_deref(), Some("GAMEPLAY"));
+        // 上一局已结算、停留在结算界面
+        e.tracker_mut().cs.game.in_game = false;
+        e.tracker_mut().cs.game.result = Some("WON".to_string());
+        e.feed_loading(&[line("GAMEPLAY", "HUB"), line("HUB", "GAMEPLAY")]);
+        assert_eq!(e.tracker().scene.as_deref(), Some("GAMEPLAY"));
+        assert!(
+            e.tracker().cs.game.result.is_none(),
+            "中间那次离场必须触发清场"
+        );
     }
 
     #[test]
