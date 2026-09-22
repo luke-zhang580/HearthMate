@@ -136,6 +136,9 @@ pub struct TailState {
     anchor_ms: i64,
     /// 本轮有没有新增内容。
     grew: bool,
+    /// 本次读检测到截断（CR-04）：每次 [`TailState::read_new`] 开头清零，截断分支置位。
+    /// 不能用 `offset == 0` 推断——截断后同一次读若读到新内容，offset 已经前进了。
+    truncated: bool,
     /// 连续读失败次数（ENOENT 不计）。
     failures: u32,
     last_error: Option<String>,
@@ -150,6 +153,7 @@ impl TailState {
             splitter: CatchupLineSplitter::new(0, MAX_CATCHUP_LINE_CHARS),
             anchor_ms: 0,
             grew: false,
+            truncated: false,
             failures: 0,
             last_error: None,
         }
@@ -171,6 +175,12 @@ impl TailState {
     #[must_use]
     pub fn grew(&self) -> bool {
         self.grew
+    }
+
+    /// 本次 [`TailState::read_new`] 有没有检测到截断（炉石重开了同名文件）。
+    #[must_use]
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     #[must_use]
@@ -204,6 +214,7 @@ impl TailState {
     /// 读出新增的完整行。单次最多读 [`MAX_TAIL_READ_BYTES`]，剩下的下一拍继续。
     pub fn read_new(&mut self) -> Vec<String> {
         self.grew = false;
+        self.truncated = false;
         let meta = match std::fs::metadata(&self.path) {
             Ok(m) => m,
             Err(e) => {
@@ -218,6 +229,7 @@ impl TailState {
             tracing::info!("[watcher] {} 被截断，从头重读", self.path.display());
             self.seek_to(0);
             self.grew = true;
+            self.truncated = true;
         }
         if size == self.offset {
             self.failures = 0;
@@ -547,7 +559,7 @@ impl LogWatcher {
         let loading_lines = self.tail(LOADING).read_new();
         let arena_lines = self.tail(ARENA).read_new();
         let power_lines = self.tail(POWER).read_new();
-        let truncated = self.tails.iter().any(|t| t.grew && t.offset == 0);
+        let truncated = self.tails.iter().any(TailState::truncated);
         let (pa, la, da) = (
             self.tails[POWER].anchor_ms,
             self.tails[LOADING].anchor_ms,
@@ -1169,6 +1181,24 @@ mod tests {
         std::fs::write(&path, "fresh\n").expect("重写");
         assert_eq!(tail.read_new(), vec!["fresh"]);
         assert_eq!(tail.offset(), 6);
+    }
+
+    /// CR-04：截断后**同一次**读就读到了新内容（offset 已前进），也必须报告截断，
+    /// 否则调用方不重置解析器、沿用旧实体表。
+    #[test]
+    fn truncation_with_fresh_content_is_reported() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("Power.log");
+        std::fs::write(&path, "one\ntwo\nthree\n").expect("写夹具");
+        let mut tail = TailState::new(path.clone());
+        assert_eq!(tail.read_new().len(), 3);
+        assert!(!tail.truncated(), "首读不是截断");
+        std::fs::write(&path, "fresh\n").expect("重写");
+        assert_eq!(tail.read_new(), vec!["fresh"]);
+        assert!(tail.truncated(), "截断后读到新内容也要置位");
+        // 下一次读开头清零
+        assert!(tail.read_new().is_empty());
+        assert!(!tail.truncated(), "标志只活一次读");
     }
 
     #[test]
