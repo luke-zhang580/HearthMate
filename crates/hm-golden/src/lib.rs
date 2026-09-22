@@ -71,6 +71,94 @@ pub fn rules_dir() -> PathBuf {
     repo_root().join("data").join("rules")
 }
 
+/// canonical JSON 文本，与 `src/main/tools/canonicalJson.ts` **逐字节**同口径。
+///
+/// 金标文件当初由 TS 导出器写出，重写（bless）时必须还原同一份序列化规则，
+/// 否则整棵树都会因为排版差异而"变动"，diff 核对也就失去意义：
+///
+/// 1. 对象键按 **UTF-16 码元序**升序（JS `Array.prototype.sort` 的默认序），
+///    与 `serde_json` 的插入序 / Rust 的 `str` 序都不是一回事；
+/// 2. `-0` 写作 `0`；非有限数写 `null`；
+/// 3. 整数值不写小数尾（JS `String(50.0) === "50"`）；
+/// 4. 无任何多余空白。
+#[must_use]
+pub fn canonical_json(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+/// 落盘用：canonical JSON + 末尾换行（POSIX 文本文件口径，同 `canonicalJsonFile`）。
+#[must_use]
+pub fn canonical_json_file(value: &serde_json::Value) -> String {
+    let mut text = canonical_json(value);
+    text.push('\n');
+    text
+}
+
+/// JS `String(n)`：整数不带小数尾，`-0` 归一为 `0`，非有限数写 `null`。
+fn write_number(n: &serde_json::Number, out: &mut String) {
+    if let Some(i) = n.as_i64() {
+        out.push_str(&i.to_string());
+        return;
+    }
+    if let Some(u) = n.as_u64() {
+        out.push_str(&u.to_string());
+        return;
+    }
+    let Some(f) = n.as_f64() else {
+        out.push_str("null");
+        return;
+    };
+    if !f.is_finite() {
+        out.push_str("null");
+        return;
+    }
+    // 2^53：超过这个量级 JS 的 String(n) 也开始用指数写法，VM 里不会出现
+    if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
+        #[allow(clippy::cast_possible_truncation)]
+        let i = f as i64;
+        out.push_str(&i.to_string());
+        return;
+    }
+    out.push_str(&f.to_string());
+}
+
+fn write_canonical(value: &serde_json::Value, out: &mut String) {
+    use serde_json::Value;
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => write_number(n, out),
+        // 字符串转义口径与 JSON.stringify 一致，交给 serde_json
+        Value::String(s) => out.push_str(&Value::String(s.clone()).to_string()),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort_by_key(|k| k.encode_utf16().collect::<Vec<u16>>());
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                write_canonical(&map[k.as_str()], out);
+            }
+            out.push('}');
+        }
+    }
+}
+
 /// 读一份金标 JSON；读不到 / 解析失败直接 panic（测试期望文件在仓库里）。
 ///
 /// # Panics
@@ -213,5 +301,28 @@ mod tests {
     #[test]
     fn negative_zero_matches_zero() {
         assert!(json_eq_canonical(&json!(-0.0), &json!(0)));
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys_and_drops_whitespace() {
+        // 插入序是 b → a → A，输出必须按 UTF-16 码元序（大写在小写前）
+        let v = json!({ "b": 1, "a": [1, 2], "A": null });
+        assert_eq!(super::canonical_json(&v), r#"{"A":null,"a":[1,2],"b":1}"#);
+    }
+
+    #[test]
+    fn canonical_json_writes_numbers_like_js() {
+        assert_eq!(super::canonical_json(&json!(-0.0)), "0");
+        assert_eq!(super::canonical_json(&json!(50.0)), "50");
+        assert_eq!(super::canonical_json(&json!(0.7)), "0.7");
+        assert_eq!(
+            super::canonical_json(&json!(1_789_812_000_000_i64)),
+            "1789812000000"
+        );
+    }
+
+    #[test]
+    fn canonical_json_file_ends_with_one_newline() {
+        assert_eq!(super::canonical_json_file(&json!({})), "{}\n");
     }
 }

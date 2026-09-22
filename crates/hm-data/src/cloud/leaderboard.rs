@@ -18,11 +18,9 @@ use std::time::Duration;
 /// 抓取的四个地区。
 pub const BG_LEADERBOARD_REGIONS: [&str; 4] = hm_core::bg::leaderboard::BG_LEADERBOARD_REGIONS;
 /// 每页固定 25 行（实测）；少于 25 行即视为最后一页。
-pub const BG_LEADERBOARD_PAGE_SIZE: usize =
-    hm_core::bg::leaderboard::BG_LEADERBOARD_PAGE_SIZE as usize;
+pub const BG_LEADERBOARD_PAGE_SIZE: usize = hm_core::bg::leaderboard::BG_LEADERBOARD_PAGE_SIZE;
 /// 每区最多抓取的页数（B-23）：100 行 / 区 × 4 区 = 16 次请求。
-pub const BG_LEADERBOARD_MAX_PAGES: u32 =
-    hm_core::bg::leaderboard::BG_LEADERBOARD_MAX_PAGES as u32;
+pub const BG_LEADERBOARD_MAX_PAGES: u32 = hm_core::bg::leaderboard::BG_LEADERBOARD_MAX_PAGES as u32;
 /// 单页响应上限。
 const PAGE_MAX_BYTES: u64 = 512_000;
 const PAGE_TIMEOUT_MS: u64 = 8_000;
