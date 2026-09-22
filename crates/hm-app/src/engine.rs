@@ -306,6 +306,11 @@ pub struct EngineDrain {
     pub deck_blocks: Vec<DeckBlock>,
     /// 内存侧车读到的竞技场牌集。
     pub memory_deck: Option<hm_memory::protocol::ArenaDraft>,
+    /// 「记录好友对战」关着（TS `shouldPersistMatch` 的设置半边）：`GT_VS_FRIEND` 不落库。
+    ///
+    /// 反着命名是有意的：`EngineDrain::default()` 必须是「全部落库」，
+    /// 免得测试 / 重放路径漏写这一项就把好友局静默吞掉。
+    pub skip_friendly_matches: bool,
 }
 
 /// [`Engine::constructed_cloud_keys`] 的产出。
@@ -751,6 +756,7 @@ impl Engine {
             arena_events: self.take_arena_events(),
             deck_blocks: self.take_deck_blocks(),
             memory_deck: self.take_memory_arena_deck(),
+            skip_friendly_matches: !self.tracker.settings.record_friendly_matches,
         }
     }
 

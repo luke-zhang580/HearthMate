@@ -350,6 +350,7 @@ static SESSION_ROWS_REVISION: AtomicI64 = AtomicI64::new(-1);
 /// 顺序是有意的，与 TS 一致：
 ///
 /// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
+///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
 /// 2. 竞技场事件（含 contains 静默窗）；
 /// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
 /// 4. 内存侧的权威牌集；
@@ -378,6 +379,15 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 
     // 1. 战绩落库
     for (rec, catchup) in &drain.matches {
+        // 好友挑战按设置过滤（TS `shouldPersistMatch`，CR-21）：不落库、不进重试队列，
+        // 但仍要广播——对局内记牌与结果展示不受影响
+        if !hm_core::tracker::model::should_persist_match(
+            rec.game_type.as_deref(),
+            !drain.skip_friendly_matches,
+        ) {
+            changed = true;
+            continue;
+        }
         match serde_json::to_value(rec) {
             Ok(v) => {
                 let landed = stores.on_match(&v, *catchup);
@@ -1266,6 +1276,11 @@ pub fn shutdown(app: &AppHandle) {
     crate::tray::destroy_tray(app);
     tracing::info!("[shutdown] 清理完成");
 }
+
+/// 落库链（[`deliver_drain`]）的接线测试：好友局开关、段位 / 战棋分补录、礼包面卡、侧车牌集。
+#[cfg(test)]
+#[path = "app_drain_tests.rs"]
+mod drain_tests;
 
 #[cfg(test)]
 mod tests {
