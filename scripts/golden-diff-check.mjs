@@ -9,10 +9,25 @@
  * 本脚本把每份变动文件的 HEAD 版本与工作区版本都解析成 JSON，逐路径求差，
  * 再拿允许清单卡一遍：只允许"在允许路径上新增子树"，其余任何增 / 删 / 改都算失败。
  *
+ * 允许清单的一条规则写成 `[kinds:]path`：
+ *   - `kinds` 是 `added` / `removed` / `changed` 的 `+` 分隔子集，缺省 `added`
+ *     （WP-3a 的「只允许新增」口径因此原样成立）；
+ *   - `path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树。
+ *
+ * 改口径（而不是加字段）的轮次要显式写出 `changed`：值本身变了，git 那边同样看不出
+ * 变的是哪条路径。缺省值的键在 `vm.json` 里不出现，所以「新口径算出 0」表现为 `removed`
+ * ——同一条规则要把 `changed+removed` 一起放行，否则半数变动会被误判成越界。
+ *
  * 用法：
  *   node scripts/golden-diff-check.mjs                 # 默认只允许 deck.hand 新增
  *   node scripts/golden-diff-check.mjs deck.hand opp.x # 自定义允许路径（可多个）
  *   node scripts/golden-diff-check.mjs --base <ref>    # 与别的基线比（默认 HEAD）
+ *   # WP-4a：turnsInHand 改按游戏回合计 + grave.oppPools / deck.hand[].stolen 新增
+ *   node scripts/golden-diff-check.mjs \
+ *     'changed+removed:opp.hand[*].turnsInHand' \
+ *     'changed+removed:deck.hand[*].turnsInHand' \
+ *     'added:deck.hand[*].stolen' \
+ *     added:grave.oppPools
  *
  * 退出码：0 = 全部变动都在允许范围内；1 = 有越界变动（逐条打印路径）。
  */
@@ -88,12 +103,38 @@ function diffPaths(a, b, prefix, out) {
   return out;
 }
 
-/** 允许：在允许路径上**新增**子树（`deck.hand` 允许 `deck.hand` 本身，不允许 `deck.cards`）。 */
+const KINDS = ['added', 'removed', 'changed'];
+
+/**
+ * 把一条 `[kinds:]path` 规则编译成 `{ kinds, text, re }`。
+ *
+ * 路径里的 `[*]` 编译成 `\[\d+\]`；其余字符全部转义，故 `deck.hand` 只认 `deck.hand`，
+ * 不认 `deckXhand`。尾部允许 `.子键` 或 `[下标]…`，即命中整棵子树。
+ */
+function compileRule(text) {
+  const colon = text.indexOf(':');
+  let kinds = ['added'];
+  let pattern = text;
+  if (colon > 0) {
+    const head = text.slice(0, colon);
+    const parts = head.split('+');
+    if (parts.length > 0 && parts.every((k) => KINDS.includes(k))) {
+      kinds = parts;
+      pattern = text.slice(colon + 1);
+    }
+  }
+  const body = pattern
+    .split('[*]')
+    .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('\\[\\d+\\]');
+  return { kinds, text, re: new RegExp(`^${body}(\\..+|\\[\\d+\\].*)?$`) };
+}
+
+const rules = allowed.map(compileRule);
+
+/** 允许：某条规则同时命中这次变动的 kind 与路径。 */
 function isAllowed(entry) {
-  return (
-    entry.kind === 'added' &&
-    allowed.some((a) => entry.path === a || entry.path.startsWith(`${a}.`))
-  );
+  return rules.some((r) => r.kinds.includes(entry.kind) && r.re.test(entry.path));
 }
 
 const files = changedVmFiles();
@@ -127,7 +168,9 @@ for (const rel of files) {
 }
 
 console.log(`[golden-diff-check] 基线 ${base}，变动文件 ${files.length} 份`);
-console.log(`[golden-diff-check] 允许路径：${allowed.join(' / ')}（只允许「新增」）`);
+console.log(
+  `[golden-diff-check] 允许规则：${rules.map((r) => `${r.kinds.join('+')} @ ${r.text.slice(r.text.indexOf(':') + 1)}`).join(' / ')}`,
+);
 const summary = [...perPath.entries()].sort((x, y) => y[1] - x[1]);
 for (const [key, n] of summary.slice(0, 20))
   console.log(`    ${n.toString().padStart(4)} × ${key}`);
@@ -137,4 +180,4 @@ if (bad) {
   console.error(`[golden-diff-check] 失败：${bad} 份文件有允许范围外的变动`);
   process.exit(1);
 }
-console.log('[golden-diff-check] 通过：全部变动都只是允许路径上的新增');
+console.log('[golden-diff-check] 通过：全部变动都落在允许规则内');
