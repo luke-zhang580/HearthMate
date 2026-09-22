@@ -91,10 +91,46 @@ fn bundled_data_dir(app: &AppHandle) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("data"))
 }
 
-/// 系统 locale（TS 的 `app.getLocale()`）。读环境变量，读不到按 `en-US`。
+/// 系统 locale（TS 的 `app.getLocale()`）。
+///
+/// CR-43：Windows 上 `LC_ALL` / `LANG` 通常根本不存在，只读环境变量会让中文系统首启落成英文；
+/// 先取系统 API（`GetUserDefaultLocaleName`），拿不到再读环境变量，最后按 `en-US`。
+/// Linux / macOS 没有平台分支，行为与以前一致。
 fn os_locale() -> String {
+    pick_os_locale(platform_locale(), |k| std::env::var(k).ok())
+}
+
+/// Windows：当前用户的 locale 名（如 `zh-CN`）；失败返回 `None`。
+#[cfg(windows)]
+fn platform_locale() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    /// `LOCALE_NAME_MAX_LENGTH`（winnls.h，含结尾 NUL）。
+    const LOCALE_NAME_MAX_LENGTH: usize = 85;
+    let mut buf = [0u16; LOCALE_NAME_MAX_LENGTH];
+    // SAFETY 前置条件：
+    // - `buf` 是本函数栈上的可写 u16 数组，长度如实传入（85 远小于 i32::MAX）；
+    // - 该 API 只在返回前写入不超过 `cchlocalename` 个 WCHAR（含结尾 NUL），不保存指针；
+    // - 返回值是写入的字符数（含 NUL），0 = 失败，此时不读 `buf`。
+    let written =
+        unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), LOCALE_NAME_MAX_LENGTH as i32) };
+    let len = usize::try_from(written).ok()?.checked_sub(1)?;
+    let name = String::from_utf16(buf.get(..len)?).ok()?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// 非 Windows 没有平台 locale API，交给环境变量。
+#[cfg(not(windows))]
+fn platform_locale() -> Option<String> {
+    None
+}
+
+/// 纯函数部分：平台 locale（非空）优先，其次 `LC_ALL` > `LC_MESSAGES` > `LANG`，最后 `en-US`。
+fn pick_os_locale(platform: Option<String>, env: impl Fn(&str) -> Option<String>) -> String {
+    if let Some(name) = platform.filter(|n| !n.is_empty()) {
+        return name;
+    }
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(v) = std::env::var(key) {
+        if let Some(v) = env(key) {
             if !v.is_empty() {
                 return v;
             }
@@ -1382,8 +1418,8 @@ mod drain_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        attach_store_lookups, build_hs_vm, build_state_map, os_locale, portable_autostart_command,
-        DataPlane,
+        attach_store_lookups, build_hs_vm, build_state_map, os_locale, pick_os_locale,
+        portable_autostart_command, DataPlane,
     };
     use crate::context::{Ctx, I18n, StubTracker};
     use crate::settings::{FileSecretStore, SettingsStore};
@@ -1899,6 +1935,29 @@ mod tests {
             "hearthmate/hearthmate"
         ));
         assert!(!crate::update::update_source_configured(""));
+    }
+
+    #[test]
+    fn os_locale_prefers_the_platform_locale() {
+        // CR-43：Windows 上 LANG / LC_ALL 通常不存在，必须以系统 API 给的 locale 为准
+        let no_env = |_: &str| None;
+        assert_eq!(pick_os_locale(Some("zh-CN".into()), no_env), "zh-CN");
+        assert_eq!(
+            crate::settings::default_lang_for_locale(&pick_os_locale(Some("zh-CN".into()), no_env)),
+            "zh-CN"
+        );
+        // 平台给空串 / 没有 → 退回环境变量（Linux 现状）→ 再退 en-US
+        let env = |k: &str| (k == "LANG").then(|| "zh_CN.UTF-8".to_string());
+        assert_eq!(pick_os_locale(Some(String::new()), env), "zh_CN.UTF-8");
+        assert_eq!(pick_os_locale(None, env), "zh_CN.UTF-8");
+        assert_eq!(pick_os_locale(None, no_env), "en-US");
+        // 环境变量优先级不变：LC_ALL > LC_MESSAGES > LANG
+        let all = |k: &str| match k {
+            "LC_ALL" => Some("en_GB.UTF-8".to_string()),
+            "LANG" => Some("zh_CN.UTF-8".to_string()),
+            _ => None,
+        };
+        assert_eq!(pick_os_locale(None, all), "en_GB.UTF-8");
     }
 
     #[test]
