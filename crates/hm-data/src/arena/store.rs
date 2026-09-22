@@ -398,8 +398,8 @@ impl ArenaStore {
         if !self.file.exists() {
             return;
         }
-        let text = match read_text_file_with_retry(&self.file) {
-            Ok(text) => text,
+        let read = match read_text_file_with_retry(&self.file) {
+            Ok(read) => read,
             Err(error) => {
                 // 瞬时 / 持续 I/O 故障不等于 JSON 损坏；不得改名合法存档。
                 self.load_failed = true;
@@ -413,7 +413,7 @@ impl ArenaStore {
                 return;
             }
         };
-        let Ok(raw) = serde_json::from_str::<Value>(&text) else {
+        let Ok(raw) = serde_json::from_str::<Value>(&read.text) else {
             self.runs = Vec::new();
             self.on_root_corrupt();
             return;
@@ -427,7 +427,22 @@ impl ArenaStore {
                 return;
             }
         };
-        self.adopt_sanitized_runs(&candidates);
+        let backed_up = self.adopt_sanitized_runs(&candidates);
+        if read.lossy && !backed_up {
+            // CR-31：含非法 UTF-8 → 有损读，原始字节复制留底；留底失败则本次拒写
+            let backup = self.copy_corrupt();
+            if backup.is_none() {
+                self.snapshot_unprotected = true;
+            }
+            let name = backup.as_deref().map(base_name);
+            self.note_issue(
+                StoreIssueKind::Corrupt,
+                name,
+                None,
+                None,
+                Some(crate::fs::INVALID_UTF8_DETAIL.to_string()),
+            );
+        }
     }
 
     /// 清洗后采纳（TS `adoptSanitizedRuns`）。
@@ -437,7 +452,9 @@ impl ArenaStore {
     /// 或第一次 `add_pick` 就会把丢条后的 runs 原子写回，被丢掉的轮次再也找不回来。
     ///
     /// 超上限的滚动裁剪只是容量策略，**不是损坏**。
-    fn adopt_sanitized_runs(&mut self, candidates: &[Value]) {
+    ///
+    /// 返回是否已尝试复制留底（有损读的留底据此避免重复复制）。
+    fn adopt_sanitized_runs(&mut self, candidates: &[Value]) -> bool {
         let sane: Vec<ArenaRun> = candidates.iter().filter_map(sanitize_arena_run).collect();
         let dropped = candidates.len() - sane.len();
         self.runs = if sane.len() > MAX_ARENA_RUNS {
@@ -446,7 +463,7 @@ impl ArenaStore {
             sane
         };
         if self.runs.len() == candidates.len() {
-            return;
+            return false;
         }
         let backup = self.copy_corrupt();
         match &backup {
@@ -471,6 +488,7 @@ impl ArenaStore {
                 None,
             );
         }
+        true
     }
 
     /// 根级损坏（形状不认识 / JSON 解析失败）：先改名备份让位，备份失败即进入拒写模式。
@@ -1577,6 +1595,30 @@ mod tests {
         assert_eq!(issue.total, Some(3));
         assert!(issue.backup.is_some(), "必须先复制备份再重写");
         assert!(dir.path().join("arena.json.corrupt-1789819200000").exists());
+    }
+
+    #[test]
+    fn invalid_utf8_is_read_lossily_and_backed_up() {
+        // CR-31：共用读函数改有损解码后，竞技场存档同样不因非法 UTF-8 整会话拒写
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut body = br#"{"runs":[{"id":"a","startTs":1,"picks":[],"note":""#.to_vec();
+        body.extend_from_slice(&[0xc9, 0xe8]);
+        body.extend_from_slice(br#""}]}"#);
+        std::fs::write(&file, &body).expect("写");
+        let store = ArenaStore::open(&file, opts());
+        assert!(!store.snapshot_unprotected);
+        assert_eq!(store.list().len(), 1);
+        let issue = &store.issues()[0];
+        assert_eq!(issue.kind, StoreIssueKind::Corrupt);
+        assert_eq!(
+            issue.detail.as_deref(),
+            Some(crate::fs::INVALID_UTF8_DETAIL)
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("arena.json.corrupt-1789819200000")).expect("留底"),
+            body
+        );
     }
 
     #[test]

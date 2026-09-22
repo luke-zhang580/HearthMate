@@ -9,6 +9,7 @@
 //! | I/O 读失败（EACCES / EIO / EISDIR） | **保留原文件** | 无（走 `read_error`） | 本次启动拒写 |
 //! | JSON 解析失败 / 根形状不符 | 原文件 **改名** 为 `<file>.corrupt-<ts>` 让位 | `Parse` / `Shape` | 备份缺省 → 拒写 |
 //! | 根合法但部分元素通不过清洗 | 原文件 **复制** 一份为 `<file>.corrupt-<ts>` 后原位保留；`rewrite` 时再用清洗结果原子重写 | `Elements` | 备份缺省或要求重写却没重写 → 拒写 |
+//! | 含非法 UTF-8（有损解码后 JSON 合法） | 原文件 **复制** 一份为 `<file>.corrupt-<ts>` 后原位保留 | `Encoding` | 备份缺省 → 拒写 |
 //!
 //! 「拒写」的含义见 `matches::store::MatchStore::snapshot_unprotected` 与
 //! `arena::store::ArenaStore`：磁盘上可能还有内存里没有、也没有备份的历史，
@@ -48,6 +49,9 @@ pub enum JsonCorruptKind {
     Shape,
     /// 根合法但部分元素通不过清洗——原文件复制备份后原位保留。
     Elements,
+    /// 文件含非法 UTF-8、已有损解码（CR-31）——原文件复制备份后原位保留；
+    /// 有备份即可正常运行（后续落盘写的是替换字符，原始字节在备份里）。
+    Encoding,
 }
 
 /// 内容损坏的结构化信息（TS `JsonCorruptInfo`，规格 D-02 / D-09）。
@@ -112,54 +116,75 @@ impl Default for ArrayReadOptions {
 /// 读根级 JSON 值：不存在 / I/O 失败 / 解析失败 / 形状不符都退回 `None`。
 ///
 /// `is_valid` 判定根形状；不符即按 [`JsonCorruptKind::Shape`] 改名备份。
+/// 返回值的第二项：文件含非法 UTF-8、按有损解码读出（CR-31），调用方据此留底。
 fn read_json_root(
     file: &Path,
     is_valid: fn(&Value) -> bool,
     clock: &Clock,
-) -> SafeRead<Option<Value>> {
+) -> (SafeRead<Option<Value>>, bool) {
     if !file.exists() {
-        return SafeRead {
-            value: None,
-            read_error: None,
-            corrupt: None,
-        };
+        return (
+            SafeRead {
+                value: None,
+                read_error: None,
+                corrupt: None,
+            },
+            false,
+        );
     }
-    let text = match read_text_file_with_retry(file) {
-        Ok(text) => text,
+    let (text, lossy) = match read_text_file_with_retry(file) {
+        Ok(read) => (read.text, read.lossy),
         Err(error) => {
             // I/O 故障不等于内容损坏；保留原文件，后续启动仍可恢复。
             // （ENOENT 在 exists() 与读之间被删掉也走这里，与 TS 一致地视为读失败。）
-            return SafeRead {
-                value: None,
-                read_error: Some(error),
-                corrupt: None,
-            };
+            return (
+                SafeRead {
+                    value: None,
+                    read_error: Some(error),
+                    corrupt: None,
+                },
+                false,
+            );
         }
     };
     let parsed: Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(_) => {
             let backup = backup_corrupt(file, clock);
-            return SafeRead {
-                value: None,
-                read_error: None,
-                corrupt: Some(JsonCorruptInfo::root(JsonCorruptKind::Parse, backup)),
-            };
+            return (
+                SafeRead {
+                    value: None,
+                    read_error: None,
+                    corrupt: Some(JsonCorruptInfo::root(JsonCorruptKind::Parse, backup)),
+                },
+                false,
+            );
         }
     };
     if is_valid(&parsed) {
-        return SafeRead {
-            value: Some(parsed),
-            read_error: None,
-            corrupt: None,
-        };
+        return (
+            SafeRead {
+                value: Some(parsed),
+                read_error: None,
+                corrupt: None,
+            },
+            lossy,
+        );
     }
     let backup = backup_corrupt(file, clock);
-    SafeRead {
-        value: None,
-        read_error: None,
-        corrupt: Some(JsonCorruptInfo::root(JsonCorruptKind::Shape, backup)),
-    }
+    (
+        SafeRead {
+            value: None,
+            read_error: None,
+            corrupt: Some(JsonCorruptInfo::root(JsonCorruptKind::Shape, backup)),
+        },
+        false,
+    )
+}
+
+/// 有损解码读出的内容：复制留底并报 [`JsonCorruptKind::Encoding`]。
+fn encoding_corrupt(file: &Path, clock: &Clock) -> JsonCorruptInfo {
+    JsonCorruptInfo::root(JsonCorruptKind::Encoding, copy_corrupt(file, clock))
 }
 
 /// 安全读取 JSON 数组并逐元素清洗（TS `readJsonArraySafe`）。
@@ -180,7 +205,7 @@ where
     T: Serialize,
     F: Fn(&Value) -> Option<T>,
 {
-    let root = read_json_root(file, |v| v.is_array(), &opts.clock);
+    let (root, lossy) = read_json_root(file, |v| v.is_array(), &opts.clock);
     let Some(Value::Array(raw)) = root.value else {
         return SafeRead {
             value: Vec::new(),
@@ -201,9 +226,10 @@ where
         return SafeRead {
             value: kept,
             read_error: None,
-            corrupt: None,
+            corrupt: lossy.then(|| encoding_corrupt(file, &opts.clock)),
         };
     }
+    // 元素级损坏同时含非法 UTF-8：下面那份复制备份已经留了原始字节，按 Elements 报即可
     let backup = copy_corrupt(file, &opts.clock);
     let mut rewritten = false;
     if backup.is_some() && opts.rewrite {
@@ -226,15 +252,18 @@ where
 
 /// 安全读取 JSON 对象（TS `readJsonObjectSafe`）：根为 null / 数组 / 非对象视为损坏。
 pub fn read_json_object_safe(file: &Path, clock: &Clock) -> SafeRead<Map<String, Value>> {
-    let root = read_json_root(file, |v| v.is_object(), clock);
+    let (root, lossy) = read_json_root(file, |v| v.is_object(), clock);
     let value = match root.value {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
     };
+    let corrupt = root
+        .corrupt
+        .or_else(|| lossy.then(|| encoding_corrupt(file, clock)));
     SafeRead {
         value,
         read_error: root.read_error,
-        corrupt: root.corrupt,
+        corrupt,
     }
 }
 

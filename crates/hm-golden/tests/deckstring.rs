@@ -4,6 +4,21 @@
 //!   逐条比对 `decoded` / `reencoded` / `fingerprint`；
 //! - `random-valid.json` —— 固定 seed 的 200 条合法定义，**编解码对偶**都锁住；
 //! - `invalid.json` —— 20 条非法码及其**错误消息**（消息本身是契约，ipc 层按它分流）。
+//!
+//! # `HM_GOLDEN_BLESS=1`：编码口径变更时重写金标
+//!
+//! 与 `tests/tracker_vm.rs` 同一开关（R7）。只重写**编码产物**——`vectors.json` 的
+//! `reencoded` 与 `random-valid.json` 的 `code`；解码 / 指纹 / 错误消息照常比对，不受 bless 影响。
+//!
+//! ```text
+//! HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test deckstring -j2        # 重写
+//! node scripts/golden-diff-check.mjs --dir fixtures/golden/deckstring \
+//!   'changed:vectors[*].reencoded' 'changed:cases[*].code'               # 核对 diff
+//! cargo test -p hm-golden --test deckstring -j2                          # 重写后必须全绿
+//! ```
+//!
+//! CR-36（2026-09-22）：编码器无备牌区时补写尾部 `varint(0)`，与游戏官方码逐字一致，
+//! 两个编码字段因此 bless 过一次。
 
 use hm_core::deckstring::{
     basic_hero_card_id, deck_list_fingerprint, decode_deckstring, encode_deckstring,
@@ -12,6 +27,22 @@ use hm_core::deckstring::{
 };
 use hm_golden::{assert_json_eq, read_golden};
 use serde_json::{json, Value};
+
+/// 重写金标的开关（`HM_GOLDEN_BLESS=1`，同 `tests/tracker_vm.rs`）。
+fn bless_requested() -> bool {
+    matches!(
+        std::env::var("HM_GOLDEN_BLESS").as_deref(),
+        Ok("1" | "true")
+    )
+}
+
+/// bless：把改过的金标以 canonical JSON 写回 `fixtures/golden/<rel>`。
+fn write_golden(rel: &str, value: &Value) {
+    let path = hm_golden::golden_root().join(rel);
+    std::fs::write(&path, hm_golden::canonical_json_file(value))
+        .unwrap_or_else(|err| panic!("写金标 {} 失败：{err}", path.display()));
+    println!("── HM_GOLDEN_BLESS=1：{rel} 已被重写，不是一次对拍 ──");
+}
 
 /// 金标里超过 200 字符的非法码只存 `<N chars>` 与 sha256，这里按 TS 侧同样的构造法重建。
 fn rebuild_long_invalid(label: &str) -> Option<String> {
@@ -86,7 +117,9 @@ fn vectors_decode_reencode_and_fingerprint() {
     let doc = read_golden("deckstring/vectors.json");
     let vectors = doc["vectors"].as_array().expect("vectors 应是数组");
     assert!(!vectors.is_empty());
-    for v in vectors {
+    let bless = bless_requested();
+    let mut blessed = doc.clone();
+    for (i, v) in vectors.iter().enumerate() {
         let label = as_str(v, "label");
         let code = as_str(v, "code");
         match decode_deckstring(&code) {
@@ -103,7 +136,11 @@ fn vectors_decode_reencode_and_fingerprint() {
                 let reencoded = encode_deckstring(&def)
                     .ok()
                     .map_or(Value::Null, Value::from);
-                assert_json_eq(&format!("{label}.reencoded"), &reencoded, &v["reencoded"]);
+                if bless {
+                    blessed["vectors"][i]["reencoded"] = reencoded;
+                } else {
+                    assert_json_eq(&format!("{label}.reencoded"), &reencoded, &v["reencoded"]);
+                }
                 let fp = deck_list_fingerprint(Some(&code)).map_or(Value::Null, Value::from);
                 assert_json_eq(&format!("{label}.fingerprint"), &fp, &v["fingerprint"]);
             }
@@ -111,6 +148,9 @@ fn vectors_decode_reencode_and_fingerprint() {
                 assert_eq!(err.to_string(), as_str(v, "error"), "{label}：错误消息不符");
             }
         }
+    }
+    if bless {
+        write_golden("deckstring/vectors.json", &blessed);
     }
 }
 
@@ -172,22 +212,31 @@ fn random_valid_cases_round_trip_both_ways() {
     let doc = read_golden("deckstring/random-valid.json");
     let cases = doc["cases"].as_array().expect("cases 应是数组");
     assert_eq!(cases.len(), 200);
-    for case in cases {
+    let bless = bless_requested();
+    let mut blessed = doc.clone();
+    for (i, case) in cases.iter().enumerate() {
         let index = case["index"].as_i64().unwrap_or(-1);
         let def: DeckDefinition =
             serde_json::from_value(case["definition"].clone()).expect("definition 应可反序列化");
         let code = encode_deckstring(&def).expect("合法定义应能编码");
-        assert_eq!(
-            Value::from(code.clone()),
-            case["code"],
-            "random#{index}：编码结果与金标不符"
-        );
+        if bless {
+            blessed["cases"][i]["code"] = Value::from(code.clone());
+        } else {
+            assert_eq!(
+                Value::from(code.clone()),
+                case["code"],
+                "random#{index}：编码结果与金标不符"
+            );
+        }
         let decoded = decode_deckstring(&code).expect("自己编出的码应能解回");
         assert_json_eq(
             &format!("random#{index}.decoded"),
             &serde_json::to_value(&decoded).expect("序列化不应失败"),
             &case["decoded"],
         );
+    }
+    if bless {
+        write_golden("deckstring/random-valid.json", &blessed);
     }
 }
 

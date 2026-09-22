@@ -38,7 +38,8 @@ tracing = "0.1"
 flate2 = "1"
 # 受限 fetch 的生产实现（hm-data 的 `reqwest-client` feature 才启用）。
 # rustls：不依赖系统 OpenSSL，Windows 交叉编译一条命令就能出 exe。
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip", "http2", "system-proxy"] }
+# `socks`（CR-37）：设置页手动代理放行 socks4 / socks5，不开这个特性 reqwest 只在连接期报错。
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking", "gzip", "http2", "system-proxy", "socks"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["indexmap-impl", "no-serde-warnings"] }
 windows-sys = "0.60"

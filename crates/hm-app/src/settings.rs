@@ -983,7 +983,7 @@ impl SecretStore for FileSecretStore {
             all.insert(key.to_string(), Value::from(value));
         }
         let body = serde_json::to_string_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
-        write_atomic(&self.file, body.as_bytes()).map_err(|e| e.to_string())
+        write_settings_file(&self.file, body.as_bytes()).map_err(|e| e.to_string())
     }
 }
 
@@ -1003,27 +1003,15 @@ pub fn default_secret_store(user_data_dir: &Path) -> Box<dyn SecretStore> {
 
 /* ─────────────────────────────── 原子写 ─────────────────────────────── */
 
-/// 原子写（TS `fsSafe.writeJsonAtomic`）：临时文件 + rename。
+/// 设置落盘（TS `fsSafe.writeJsonAtomic`）：走 `hm_data::fs::atomic` 的共享实现（CR-39）——
+/// 临时文件名 `.<base>.<pid>.<hex>.tmp`、Windows 杀软 / 句柄占用时 rename 有限重试、
+/// 失败清掉残留；启动时由 [`SettingsStore::load`] 清理别的进程留下的过期临时文件。
 ///
 /// M6：设置**不** fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
-/// 战绩 / 竞技场这类不可再生的记录仍走 fsync 路径（那部分在 hm-data）。
-pub fn write_atomic(file: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(body)?;
-    }
-    match std::fs::rename(&tmp, file) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+/// 战绩 / 竞技场这类不可再生的记录仍走 fsync 档。
+fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
+    hm_data::fs::write_file_atomic(file, body, hm_data::fs::AtomicWriteOptions::fast())
+        .map_err(hm_data::fs::FsError::into_io)
 }
 
 /* ─────────────────────────────── Store ─────────────────────────────── */
@@ -1069,6 +1057,8 @@ pub struct SettingsStore {
     load_failed_at: Option<i64>,
     corrupt_backup: Option<String>,
     corrupt_at: Option<i64>,
+    /// 坏档的细分原因（`invalid-utf8` = 有损读入，原文件仍在、留了副本）
+    corrupt_detail: Option<&'static str>,
     initial_save_error: Option<String>,
     initial_save_error_at: Option<i64>,
     /// 盘上还留着 Electron safeStorage 密文（本实现解不开）
@@ -1084,6 +1074,16 @@ impl SettingsStore {
     /// →（首装 / 迁移 / 密钥迁移时）机会主义回写。
     #[must_use]
     pub fn load(file: PathBuf, secrets: Box<dyn SecretStore>, now_ms: i64) -> Self {
+        // CR-39：上次崩溃在「写临时文件 → rename」之间留下的残留（别的进程、超过 1 h 的才删）
+        if let Some(base) = file.file_name().and_then(|n| n.to_str()) {
+            let _ = hm_data::fs::cleanup_stale_temp_files(
+                file.parent().unwrap_or_else(|| Path::new(".")),
+                &hm_data::fs::StaleTempOptions {
+                    base_name: Some(base),
+                    ..hm_data::fs::StaleTempOptions::default()
+                },
+            );
+        }
         let fresh = !file.exists();
         let mut store = SettingsStore {
             file,
@@ -1096,6 +1096,7 @@ impl SettingsStore {
             load_failed_at: None,
             corrupt_backup: None,
             corrupt_at: None,
+            corrupt_detail: None,
             initial_save_error: None,
             initial_save_error_at: None,
             secret_migration_pending: false,
@@ -1159,8 +1160,10 @@ impl SettingsStore {
         if fresh {
             return Map::new();
         }
-        let text = match std::fs::read_to_string(&self.file) {
-            Ok(t) => t,
+        // CR-31：按字节读 + 有损解码。GBK 记事本存过的文件以前在这里报 InvalidData，
+        // 整个会话拒写设置（TS 是有损解码，属移植回归）。
+        let read = match hm_data::fs::read_text_file_with_retry(&self.file) {
+            Ok(read) => read,
             Err(e) => {
                 self.load_failed = true;
                 self.load_failed_at = Some(now_ms);
@@ -1168,24 +1171,47 @@ impl SettingsStore {
                 return Map::new();
             }
         };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(m)) => m,
+        match serde_json::from_str::<Value>(&read.text) {
+            Ok(Value::Object(m)) => {
+                if read.lossy {
+                    self.note_lossy_read(now_ms);
+                }
+                m
+            }
             _ => {
-                let backup = self.file.with_extension(format!("corrupt-{now_ms}"));
+                // CR-39：共享的 backup_corrupt——备份名与 TS 一致（`settings.json.corrupt-<ts>`，
+                // 以前是 `settings.corrupt-<ts>`），且同一目标只留最新 5 份
                 self.corrupt_at = Some(now_ms);
-                match std::fs::rename(&self.file, &backup) {
-                    Ok(()) => {
+                match hm_data::fs::backup_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms))
+                {
+                    Some(backup) => {
                         self.corrupt_backup =
                             backup.file_name().map(|n| n.to_string_lossy().into_owned());
                     }
-                    Err(e) => {
+                    None => {
                         // 没有成功备份时内存是默认值、原文件仍在：后续 set() 必须拒写
-                        tracing::warn!("[settings] 坏档备份失败：{e}");
+                        tracing::warn!("[settings] 坏档备份失败");
                         self.load_failed = true;
                         self.load_failed_at = Some(now_ms);
                     }
                 }
                 Map::new()
+            }
+        }
+    }
+
+    /// 有损读入（非法 UTF-8）：原始字节复制留底，状态页记 `corrupt`；留底失败则本次拒写。
+    fn note_lossy_read(&mut self, now_ms: i64) {
+        self.corrupt_at = Some(now_ms);
+        self.corrupt_detail = Some(hm_data::fs::INVALID_UTF8_DETAIL);
+        match hm_data::fs::copy_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms)) {
+            Some(backup) => {
+                self.corrupt_backup = backup.file_name().map(|n| n.to_string_lossy().into_owned());
+            }
+            None => {
+                tracing::warn!("[settings] 非 UTF-8 设置文件留底失败，本次会话拒写");
+                self.load_failed = true;
+                self.load_failed_at = Some(now_ms);
             }
         }
     }
@@ -1269,7 +1295,7 @@ impl SettingsStore {
             out.push(SettingsIssue {
                 kind: "corrupt",
                 ts: self.corrupt_at.unwrap_or(0),
-                detail: None,
+                detail: self.corrupt_detail.map(str::to_string),
                 backup: self.corrupt_backup.clone(),
             });
         }
@@ -1362,7 +1388,7 @@ impl SettingsStore {
         let (body, next_secrets) = self.persist_payload()?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
             .map_err(|e| SettingsError::Write(e.to_string()))?;
-        write_atomic(&self.file, text.as_bytes())
+        write_settings_file(&self.file, text.as_bytes())
             .map_err(|e| SettingsError::Write(e.to_string()))?;
         for (k, v) in next_secrets {
             self.persisted_secrets.insert(k, v);
@@ -2000,6 +2026,77 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(s.text("uiMode"), "normal", "回落默认值");
+    }
+
+    #[test]
+    fn invalid_utf8_file_is_read_lossily_backed_up_and_writable() {
+        // CR-31：GBK 记事本存过的 settings.json 不能让整个会话拒写设置
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let mut body = br#"{"settingsVersion":3,"lang":"en-US","hsLogDir":"D:\\"#.to_vec();
+        body.extend_from_slice(&[0xc9, 0xe8, 0xd6, 0xc3]); // GBK「设置」（不是合法 UTF-8）
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写夹具");
+        let mut s = store_in(dir.path());
+        assert!(!s.read_failed(), "非法 UTF-8 走有损读，不是读失败");
+        assert_eq!(s.text("lang"), "en-US", "其余键照读");
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("记 issue");
+        let backup = dir.path().join(issue.backup.expect("留底"));
+        assert_eq!(
+            std::fs::read(&backup).expect("读留底"),
+            body,
+            "原始字节留底"
+        );
+        s.set(&patch(json!({"overlayEnabled": false})))
+            .expect("仍可写");
+    }
+
+    #[test]
+    fn corrupt_backup_uses_ts_naming_and_is_pruned() {
+        // CR-39：坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
+        let dir = tempfile::tempdir().expect("临时目录");
+        for ts in 1..=6 {
+            std::fs::write(dir.path().join(format!("settings.json.corrupt-{ts}")), "{")
+                .expect("旧备份");
+        }
+        std::fs::write(dir.path().join("settings.json"), "{ not json").expect("写夹具");
+        let s = store_in(dir.path());
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("有 corrupt");
+        assert_eq!(
+            issue.backup.as_deref(),
+            Some("settings.json.corrupt-1700000000000")
+        );
+        let backups: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("列目录")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("settings.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 5, "{backups:?}");
+    }
+
+    #[test]
+    fn stale_temp_files_from_crashed_writes_are_cleaned() {
+        // CR-39：共享原子写的临时文件残留（别的进程、超过 1 h）启动时清掉
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stale = dir.path().join(".settings.json.99999999.deadbeef.tmp");
+        std::fs::write(&stale, "{").expect("残留");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|f| f.set_modified(old))
+            .expect("改 mtime");
+        let _s = store_in(dir.path());
+        assert!(!stale.exists(), "残留临时文件应被清理");
     }
 
     #[test]

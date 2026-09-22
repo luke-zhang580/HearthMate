@@ -421,7 +421,30 @@ struct Revisions {
     matches: AtomicI64,
     arena: AtomicI64,
     meta: AtomicI64,
+    /// 云数据代际：每轮刷新落地、每次开关重配都 +1，供分片记忆化判「云数据变了」。
     cloud_generation: AtomicI64,
+    /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`] 起新循环时 +1。
+    ///
+    /// 以前循环拿 `cloud_generation` 判「自己是不是最新那条」，而每轮刷新成功都会抬
+    /// `cloud_generation` → 首轮成功后循环自行退出，12 h 周期刷新与部分失败退避全部失效。
+    cloud_loop_epoch: AtomicI64,
+}
+
+impl Revisions {
+    /// 起一条新的云统计循环，返回它的代际；旧循环在下一次检查时退出。
+    fn begin_cloud_loop(&self) -> i64 {
+        self.cloud_loop_epoch.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// `epoch` 这条循环是否仍是最新的（不受每轮刷新抬 `cloud_generation` 的影响）。
+    fn cloud_loop_current(&self, epoch: i64) -> bool {
+        self.cloud_loop_epoch.load(Ordering::Relaxed) == epoch
+    }
+
+    /// 一轮云数据落地 / 重配后抬云数据代际（分片记忆化键）。
+    fn bump_cloud_generation(&self) {
+        self.cloud_generation.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /* ───────────────────────── 重试队列 ───────────────────────── */
@@ -1517,6 +1540,8 @@ impl Stores {
         if invalidated {
             // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着。
             // `demo_mode` 必须照传设置里那一份：写死 false 会顺手把演示模式关掉。
+            // CR-34：重载默认保留云端条目（刷新卡库 / 切演示模式不丢），这里是真要作废。
+            write_or_recover(&self.meta).clear_external();
             self.reload_local_meta(demo_mode);
         }
         self.constructed_due.store(
@@ -1542,6 +1567,9 @@ impl Stores {
     /// 重载本地 meta（用户目录优先、内置模板兜底）并抬版本号。
     ///
     /// TS `reloadLocalMetaStats`：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
+    ///
+    /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
+    /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self, demo_mode: bool) {
         let sources: Vec<MetaStatsSource> = user_then_bundled(&self.paths, "meta-stats.json")
             .into_iter()
@@ -2488,9 +2516,13 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
     if config.mode == Some("direct") {
         builder = builder.no_proxy();
     } else if let Some(rules) = &config.proxy_rules {
-        match reqwest::Proxy::all(rules) {
+        // CR-37：socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
+        // reqwest 的逗号口径，否则分号串整条被当成一个域名、本机地址也走代理。
+        match reqwest::Proxy::all(hm_data::net::policy::reqwest_proxy_url(rules)) {
             Ok(proxy) => {
-                let bypass = config.proxy_bypass_rules.clone().unwrap_or_default();
+                let bypass = hm_data::net::policy::reqwest_no_proxy_list(
+                    config.proxy_bypass_rules.as_deref().unwrap_or_default(),
+                );
                 builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&bypass)));
             }
             Err(e) => tracing::warn!("[net] 手动代理地址不可用，回落系统代理：{e}"),
@@ -2775,10 +2807,9 @@ pub fn sync_cloud_stats(app: &AppHandle) {
     // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
     // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
     // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
-    stores
-        .revisions
-        .cloud_generation
-        .fetch_add(1, Ordering::Relaxed);
+    stores.revisions.bump_cloud_generation();
+    // 关云统计也要让旧循环退出，故在判开关之前起新代际
+    let epoch = stores.revisions.begin_cloud_loop();
     let slice = settings.cloud_slice();
     stores.with_cloud(|c| {
         c.enabled = settings.cloud_stats_enabled;
@@ -2788,7 +2819,6 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         crate::app::broadcast(app);
         return;
     }
-    let generation = stores.revisions.cloud_generation.load(Ordering::Relaxed);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let Some(stores) = stores_of(&handle) else {
@@ -2810,7 +2840,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         let delay = startup_delay_ms(age).max(0) as u64;
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         loop {
-            if stores.revisions.cloud_generation.load(Ordering::Relaxed) != generation {
+            if !stores.revisions.cloud_loop_current(epoch) {
                 return;
             }
             refresh_cloud_stats(&handle).await;
@@ -3092,10 +3122,7 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         CloudRoundAction::RetryAll => {}
     }
     drop(state);
-    stores
-        .revisions
-        .cloud_generation
-        .fetch_add(1, Ordering::Relaxed);
+    stores.revisions.bump_cloud_generation();
     true
 }
 
@@ -3250,6 +3277,62 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
+    #[cfg(feature = "reqwest-net")]
+    #[test]
+    fn manual_socks5_proxy_speaks_socks() {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        listener.set_nonblocking(true).expect("非阻塞");
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if let Ok((mut conn, _)) = listener.accept() {
+                    let _ = conn.set_nonblocking(false);
+                    let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                    let mut first = [0u8; 1];
+                    return conn.read_exact(&mut first).ok().map(|()| first[0]);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None
+        });
+        let settings = SettingsSnapshot {
+            proxy_mode: "manual".to_string(),
+            proxy_url: format!("socks5://127.0.0.1:{port}"),
+            ..SettingsSnapshot::default()
+        };
+        let http = super::build_http_client(&settings);
+        let req = hm_data::net::http_client::HttpRequest::new(
+            "https://example.invalid/",
+            1024,
+            std::time::Duration::from_secs(3),
+        );
+        let _ = http.fetch_bytes_limited(&req);
+        assert_eq!(
+            server.join().expect("线程"),
+            Some(0x05),
+            "首字节应是 SOCKS5 版本号"
+        );
+    }
+
+    #[test]
+    fn cloud_loop_survives_refresh_generation_bumps() {
+        // CR-30：每轮刷新都抬 cloud_generation，循环不能因此自行退出
+        let rev = super::Revisions::default();
+        rev.bump_cloud_generation(); // sync_cloud_stats 的重配
+        let epoch = rev.begin_cloud_loop();
+        assert!(rev.cloud_loop_current(epoch));
+        rev.bump_cloud_generation(); // 第一轮刷新成功
+        rev.bump_cloud_generation(); // 第二轮
+        assert!(rev.cloud_loop_current(epoch), "刷新落地不应让循环退出");
+        // 重新 sync（开关 / 切片变化）才让旧循环退出
+        let next = rev.begin_cloud_loop();
+        assert!(!rev.cloud_loop_current(epoch));
+        assert!(rev.cloud_loop_current(next));
     }
 
     #[test]
@@ -3502,6 +3585,40 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
+    /// CR-34：刷新卡库（同路径重载本地 meta）保留已合并的云 meta；换牌表作废时才退回纯本地。
+    #[test]
+    fn reload_local_meta_keeps_cloud_until_deck_invalidates() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.reload_local_meta(false);
+        let mut cloud = indexmap::IndexMap::new();
+        cloud.insert(
+            "CLOUD_ONLY_1".to_string(),
+            hm_data::meta::MetaCardStats {
+                wr: Some(61.0),
+                wr_n: Some(500.0),
+                wr_reliable: Some(true),
+                ..hm_data::meta::MetaCardStats::default()
+            },
+        );
+        super::write_or_recover(&s.meta).merge_external(&cloud);
+        let wr = |s: &Stores| s.with_meta(|m| m.get("CLOUD_ONLY_1").and_then(|st| st.wr));
+        assert_eq!(wr(&s), Some(61.0));
+        s.reload_local_meta(false); // refresh-cards
+        assert_eq!(wr(&s), Some(61.0), "刷新卡库不丢云 meta");
+        assert!(s.set_meta_demo_mode(true));
+        assert_eq!(wr(&s), Some(61.0), "切演示模式不丢云 meta");
+        let input = |card: &str| ConstructedInput {
+            preferred_card_ids: vec![card.to_string()],
+            mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(None, None),
+            format: "standard".to_string(),
+            hero_class: "MAGE".to_string(),
+        };
+        assert!(s.schedule_constructed_refresh(input("A"), true, 1_000));
+        assert!(s.schedule_constructed_refresh(input("B"), true, 2_000));
+        assert_eq!(wr(&s), None, "牌表变化作废云 meta");
+    }
+
     /// 没有本帧候选、也没有可回放的上一帧：三选一直接缺省，不打分。
     #[test]
     fn arena_offer_is_absent_without_memory_candidates() {
@@ -3527,14 +3644,14 @@ exports.RELATED_CARDS_DATA = {
         .expect("编码卡组码")
     }
 
-    /// 同一牌表的「游戏官方」写法：无备牌区时尾部还带一个 `0x00`（本仓编码器不写，见 CR-36），
-    /// 两串码文本不同、牌表相同。
-    fn official_variant(code: &str) -> String {
+    /// 同一牌表的另一种写法：无备牌区时省掉尾部 `0x00`（CR-36 之前本仓编码器的产物，
+    /// 老用户战绩 / 竞技场存档里还留着这种码），两串码文本不同、牌表相同。
+    fn legacy_variant(code: &str) -> String {
         use base64::Engine as _;
         let mut bytes = base64::engine::general_purpose::STANDARD
             .decode(code)
             .expect("解 base64");
-        bytes.push(0);
+        assert_eq!(bytes.pop(), Some(0), "编码器应以备牌区标志 0 收尾");
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
@@ -3544,7 +3661,7 @@ exports.RELATED_CARDS_DATA = {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         let a = deck_code(vec![(315, 2), (1007, 2)]);
-        let b = official_variant(&a);
+        let b = legacy_variant(&a);
         assert_ne!(a, b, "前提：两串码文本不同");
         for (ts, code) in [(1_000, &a), (2_000, &b)] {
             let mut rec = record(ts);
@@ -3569,10 +3686,10 @@ exports.RELATED_CARDS_DATA = {
             a.begin_run(Some("draft:2"), Some(now - 2 * 3_600_000), false);
             a.note_queued_arena_deck_code("2", &code_b);
         });
-        // 时间上落在第 2 轮的窗口里，但开局码（官方写法，文本不同）属于第 1 轮
+        // 时间上落在第 2 轮的窗口里，但开局码（旧写法，文本不同）属于第 1 轮
         let mut rec = record(now - 3_600_000);
         rec["gameType"] = json!("GT_ARENA");
-        rec["deckCode"] = json!(official_variant(&code_a));
+        rec["deckCode"] = json!(legacy_variant(&code_a));
         assert!(s.on_match(&rec, false).appended);
         let rows = s.build_arena_run_rows(false);
         assert_eq!(rows.len(), 2);

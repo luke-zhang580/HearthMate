@@ -143,7 +143,11 @@ pub fn finish(result_file: Option<&Path>, ok: bool, detail: Option<&str>) -> i32
         tracing::info!("{}", smoke_exit_log_line(true, ok, detail));
         return process_exit_code(ok);
     };
-    match crate::settings::write_atomic(file, body.as_bytes()) {
+    match hm_data::fs::write_file_atomic(
+        file,
+        body.as_bytes(),
+        hm_data::fs::AtomicWriteOptions::fast(),
+    ) {
         Ok(()) => {
             tracing::info!("{}", smoke_exit_log_line(true, ok, detail));
             process_exit_code(ok)

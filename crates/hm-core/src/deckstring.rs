@@ -526,7 +526,11 @@ pub fn encode_deckstring(def: &DeckDefinition) -> Result<String> {
         w.write_varint(id)?;
         w.write_varint(count)?;
     }
-    if !def.sideboards.is_empty() {
+    // CR-36：备牌区标志。游戏官方码没有备牌区时也写 varint(0) 收尾；以前省掉这个字节，
+    // 编出的码与官方码文本不同，按文本比较的地方会误判「不同卡组」。解码两种形态都认。
+    if def.sideboards.is_empty() {
+        w.write_varint(0)?;
+    } else {
         let mut sb_total: i64 = 0;
         let mut sb1: Vec<(i64, i64)> = Vec::new();
         let mut sb2: Vec<(i64, i64)> = Vec::new();
@@ -757,6 +761,19 @@ mod tests {
 
     const SAMPLE: &str =
         "AAEBAZ8FAvYC7Z8EDqECtAKcnwTrnwTJoATWoASe1AS6xwW8jwa0nga1ngalswbt5gaa/AcAAA==";
+
+    #[test]
+    fn encoder_writes_empty_sideboard_flag_like_the_game() {
+        // CR-36：游戏官方码无备牌区时也以 varint(0) 收尾；缺了它按文本比较会误判「不同卡组」
+        let d = decode_deckstring(SAMPLE).expect("样例码应能解出");
+        assert_eq!(encode_deckstring(&d).expect("编码"), SAMPLE);
+        // 没有尾字节的旧码照样能解（R2：老用户存档里的码）
+        let legacy = encode_deckstring(&d).expect("编码");
+        let mut bytes = super::b64_decode(legacy.trim_end_matches('=').as_bytes()).expect("base64");
+        assert_eq!(bytes.pop(), Some(0), "末字节是备牌区标志 0");
+        let trimmed = b64_encode(&bytes);
+        assert_eq!(decode_deckstring(&trimmed).expect("旧码可解"), d);
+    }
 
     #[test]
     fn decodes_real_code() {

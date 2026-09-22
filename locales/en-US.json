@@ -617,6 +617,7 @@
   "race.NAGA": "Naga",
   "race.UNDEAD": "Undead",
   "race.DRAENEI": "Draenei",
+  "race.ABERRATION": "Aberration",
   "overlay.archetype": "Likely: {name}",
   "meta.wr": "WR {wr}%",
   "meta.sampleTag": "Sample data (not live stats)",

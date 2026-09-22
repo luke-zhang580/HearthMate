@@ -289,6 +289,41 @@ pub fn resolve_proxy_config(mode: Option<&str>, url: Option<&str>) -> ProxyConfi
     }
 }
 
+/// Chromium 口径的绕过串（[`PROXY_BYPASS_RULES`]，`;` 分隔）→ reqwest `NoProxy::from_string`
+/// 口径（CR-37）。
+///
+/// reqwest 按 `,` 切；原样传分号串会被当成**一个**域名，本机地址（OBS / 自建覆盖页）
+/// 也走代理。逐条换算：
+/// - `<local>`（Chromium：不含点的主机名）reqwest 没有对应物，丢弃——`localhost` 已单列；
+/// - `[::1]` 去方括号：reqwest 按 `IpAddr` 解析条目，带括号会落进域名表、永不命中。
+#[must_use]
+pub fn reqwest_no_proxy_list(chromium_rules: &str) -> String {
+    chromium_rules
+        .split([';', ','])
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty() && *rule != "<local>")
+        .map(|rule| {
+            rule.strip_prefix('[')
+                .and_then(|r| r.strip_suffix(']'))
+                .unwrap_or(rule)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// 手动代理地址（[`sanitize_proxy_url`] 的产物）→ 交给 reqwest 的代理 URL（CR-37）。
+///
+/// Chromium 的 `socks5://` 由代理端解析域名；reqwest 的 `socks5://` 是本地解析，
+/// 要写成 `socks5h://` 才同口径（内网 DNS 解析不了外网域名的环境里，本地解析直接失败）。
+/// 其余协议原样。
+#[must_use]
+pub fn reqwest_proxy_url(rules: &str) -> String {
+    match rules.strip_prefix("socks5://") {
+        Some(rest) => format!("socks5h://{rest}"),
+        None => rules.to_string(),
+    }
+}
+
 /// 设置页展示用：当前生效的代理口径一句话（TS `proxyConfigSummary`）。
 #[must_use]
 pub fn proxy_config_summary(config: &ProxyConfig) -> String {
@@ -400,6 +435,29 @@ mod tests {
         assert_eq!(sanitize_proxy_url("ftp://h"), "");
         assert_eq!(sanitize_proxy_url("   "), "");
         assert_eq!(sanitize_proxy_url(&"x".repeat(600)), "");
+    }
+
+    #[test]
+    fn bypass_rules_are_translated_for_reqwest() {
+        // CR-37：reqwest 按逗号切，Chromium 口径的分号串整条当成一个「域名」→ 本机不绕过
+        let list = reqwest_no_proxy_list(PROXY_BYPASS_RULES);
+        let parts: Vec<&str> = list.split(',').map(str::trim).collect();
+        assert!(parts.contains(&"127.0.0.1"), "{list}");
+        assert!(parts.contains(&"localhost"), "{list}");
+        assert!(
+            parts.contains(&"::1"),
+            "IPv6 去方括号才能被 IpAddr 解析：{list}"
+        );
+        assert!(!list.contains(';'), "{list}");
+        assert!(!list.contains("<local>"), "reqwest 不认 <local>：{list}");
+    }
+
+    #[test]
+    fn socks5_resolves_hostnames_on_the_proxy() {
+        // Chromium 的 socks5:// 由代理端解析域名；reqwest 要写成 socks5h 才同口径
+        assert_eq!(reqwest_proxy_url("socks5://h:1080"), "socks5h://h:1080");
+        assert_eq!(reqwest_proxy_url("socks4://h:1080"), "socks4://h:1080");
+        assert_eq!(reqwest_proxy_url("http://h:1"), "http://h:1");
     }
 
     #[test]

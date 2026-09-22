@@ -617,6 +617,7 @@
   "race.NAGA": "娜迦",
   "race.UNDEAD": "亡灵",
   "race.DRAENEI": "德莱尼",
+  "race.ABERRATION": "畸变",
   "overlay.archetype": "疑似：{name}",
   "meta.wr": "胜率 {wr}%",
   "meta.sampleTag": "示例数据（非实时统计）",

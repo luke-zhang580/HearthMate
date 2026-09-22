@@ -427,17 +427,17 @@ impl CloudStatsService {
         oldest.map(|o| self.now() - o)
     }
 
-    /// 时钟回拨容忍：未来 ≤7 天按「刚抓取」，更远视为损坏。
+    /// 时钟回拨容忍：未来 ≤7 天**保留原值**（新鲜度判定会把它判过期 → 重拉），更远视为损坏。
+    ///
+    /// CR-33：以前把未来值夹成 now，时钟回拨后云缓存最长约 7.5 天不刷新且显示「刚更新」。
+    /// 现在 [`is_cache_fresh`] 对 `fetched_at > now` 恒判不新鲜，网络失败时仍可作陈旧数据回落；
+    /// 启动调度拿到负年龄时按「立即刷新」处理（`cloud_startup_delay_ms`）。
     fn clamp_fetched_at(&self, fetched_at: f64) -> Option<f64> {
         if !fetched_at.is_finite() || fetched_at < 0.0 {
             return None;
         }
-        let now = self.now();
-        if fetched_at > now {
-            if fetched_at - now > CLOCK_SKEW_MAX_MS {
-                return None;
-            }
-            return Some(now);
+        if fetched_at - self.now() > CLOCK_SKEW_MAX_MS {
+            return None;
         }
         Some(fetched_at)
     }
@@ -1449,6 +1449,30 @@ mod tests {
     }
 
     #[test]
+    fn future_fetched_at_within_week_counts_as_expired() {
+        // CR-33：时钟回拨后未来 ≤7 天的 fetchedAt 不能被夹成 now 当新鲜数据
+        let dir = tmp_dir("skew-near");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock);
+        let future = NOW + 3.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+        std::fs::write(
+            dir.join("arena-discover-latest.json"),
+            json!({ "fetchedAt": future, "data": { "cards": [{ "cardId": "A" }] } }).to_string(),
+        )
+        .expect("write");
+        assert!(
+            svc.read_cache("arena-discover-latest").is_none(),
+            "未来时间戳必须判过期、触发重拉"
+        );
+        assert!(
+            svc.read_cache_stale("arena-discover-latest").is_some(),
+            "网络失败时仍可作陈旧数据回落"
+        );
+        assert_eq!(svc.updated_at, None, "不得显示「刚更新」");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn clock_skew_beyond_a_week_invalidates_cache() {
         let dir = tmp_dir("skew");
         let clock = Arc::new(FixedClock::new(NOW));
@@ -1464,7 +1488,7 @@ mod tests {
             svc.arena_discover_pool(&stub).is_none(),
             "远未来时间戳视为损坏"
         );
-        // 未来但 ≤7 天：按「刚抓取」
+        // 未来但 ≤7 天：保留原值、判过期（CR-33）；离线时仍作陈旧数据回落
         std::fs::write(
             dir.join("arena-discover-latest.json"),
             json!({ "fetchedAt": NOW + 1000.0, "data": { "cards": [{ "cardId": "A" }] } })

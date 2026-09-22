@@ -37,6 +37,10 @@ pub struct IntegrationsState {
     pub secrets: Box<dyn super::secrets::SecretStore>,
     /// 注入给集成的真值宿主
     pub host: Arc<dyn IntegrationHost>,
+    /// Electron 版覆盖页 token 文件（`userData/http-overlay.token`，CR-38 迁移源）
+    pub legacy_token_file: std::path::PathBuf,
+    /// 本会话在用的覆盖页 token：密钥库写不进去时沿用它，OBS 地址不漂移（CR-40）
+    pub session_token: Mutex<Option<String>>,
 }
 
 impl IntegrationsState {
@@ -47,6 +51,8 @@ impl IntegrationsState {
             inner: Mutex::new(Integrations::default()),
             secrets: super::secrets::open_default(user_data),
             host: Arc::new(AppHost { app: app.clone() }),
+            legacy_token_file: user_data.join(super::secrets::LEGACY_OVERLAY_TOKEN_FILE),
+            session_token: Mutex::new(None),
         }
     }
 
@@ -142,13 +148,22 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
         return Err("上下文未装配".to_string());
     };
     let settings = ctx.with(|c| c.settings.typed());
-    let loaded = super::secrets::load_overlay_token(state.secrets.as_ref());
-    let (token, reset) = match loaded {
-        Ok(t) => (t.token, t.reset),
-        Err(e) => {
-            tracing::warn!("[integrations] 覆盖页 token 落盘失败：{e}");
-            (super::http_overlay::new_token(), false)
+    let (token, reset) = {
+        let mut session = state
+            .session_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let loaded = super::secrets::load_overlay_token(
+            state.secrets.as_ref(),
+            Some(&state.legacy_token_file),
+            session.as_deref(),
+        );
+        if let Some(e) = &loaded.persist_error {
+            // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
+            tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
         }
+        *session = Some(loaded.token.clone());
+        (loaded.token, loaded.reset)
     };
     let host = Arc::clone(&state.host);
     let errs = state.with(|integrations| {
@@ -210,6 +225,10 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
         });
         return Err("write");
     }
+    *state
+        .session_token
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
     // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）
     state.with(|i| i.http_overlay.set_token_reset(false));
     Ok(state.with(|i| i.http_overlay.status().url.clone()))

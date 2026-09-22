@@ -21,12 +21,13 @@ const read = (rel: string): string =>
 const HOSTS = ['src/renderer/index.html', 'src/renderer/overlay.html'] as const;
 
 import { SETTING_ROWS } from '../shared/settingsMeta';
+import { BG_TRIBE_RACES } from '../shared/bgTribes';
 
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1424;
+export const EXPECTED_I18N_KEYS = 1425;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -170,6 +171,17 @@ test('zh-CN 与 en-US 键集合完全一致，且总数等于期望常量', () =
       .map(([k]) => k);
     assert.deepEqual(bad, [], `${lang} 有空值键：${bad.join(', ')}`);
   }
+});
+
+test('战棋种族白名单每一族都有 race.* 文案键（缺键时随从池 chip 走 tEnum 回退）', () => {
+  assert.ok(BG_TRIBE_RACES.length > 0, '扫描面非空');
+  for (const lang of ['zh-CN', 'en-US']) {
+    const dict = locale(lang);
+    const missing = BG_TRIBE_RACES.filter((r) => !(`race.${r}` in dict));
+    assert.deepEqual(missing, [], `${lang} 缺 race.* 键`);
+  }
+  assert.equal(locale('zh-CN')['race.ABERRATION'], '畸变');
+  assert.equal(locale('en-US')['race.ABERRATION'], 'Aberration');
 });
 
 test('破坏性动作只确认一遍：清除战绩没有原生对话框的文案键', () => {

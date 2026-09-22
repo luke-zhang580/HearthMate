@@ -30,7 +30,7 @@ use crate::cards::firestone::{self, FirestonePack};
 use crate::cards::related::{self, related_data_entry_count, RelatedData, RelatedFetchError};
 use crate::cards::sets::{
     self, CardSetsPoolStatus, CardSetsSource, CardSetsStatus, ARENA_SETS_MIN_MATCHED,
-    CARD_SETS_CACHE_VERSION, STANDARD_SETS_MIN_MATCHED,
+    STANDARD_SETS_MIN_MATCHED,
 };
 use crate::cards::snapshot::{
     self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
@@ -401,7 +401,10 @@ pub struct CardsDb {
     derived_arena: Option<IndexSet<String>>,
     standard_sets_state: PoolState,
     arena_sets_state: PoolState,
-    card_sets_build: Option<i64>,
+    /// 标准系列上次派生时的 build（CR-32：与竞技场派生分开记，互不冒签）。
+    standard_sets_build: Option<i64>,
+    /// 竞技场系列上次派生时的 build（只记录，不做跳过判据）。
+    arena_sets_build: Option<i64>,
 
     arena_sentinel: ArenaSetsSentinelResult,
     secret_pool: Mutex<IndexMap<String, Vec<String>>>,
@@ -476,7 +479,8 @@ impl CardsDb {
             derived_arena: None,
             standard_sets_state: PoolState::default(),
             arena_sets_state: PoolState::default(),
-            card_sets_build: None,
+            standard_sets_build: None,
+            arena_sets_build: None,
             arena_sentinel: ArenaSetsSentinelResult::default(),
             secret_pool: Mutex::new(IndexMap::new()),
             gen_pool_cache: Mutex::new(IndexMap::new()),
@@ -607,8 +611,11 @@ impl CardsDb {
                 // D-03：先入内存再 best-effort 落盘。
                 self.index(raw.clone());
                 self.loaded_locale = Some(locale.to_string());
-                // 下载成功即证明网络可用：探测失败时补一次。
-                let build = self.latest_build.or_else(|| self.fetch_latest_build(http));
+                // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
+                // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再下一遍 20 MB。
+                // 重探失败才回落到已知值。
+                let build = self.fetch_latest_build(http).or(self.latest_build);
+                self.latest_build = build;
                 self.mark_loaded(CardsDbSource::Network, build);
                 self.persist_cards(&cache, locale, &raw, build);
             }
@@ -1365,7 +1372,8 @@ impl CardsDb {
         let Some(cache) = sets::decode_card_sets_cache(&text) else {
             return;
         };
-        self.card_sets_build = cache.build;
+        self.standard_sets_build = cache.standard_build;
+        self.arena_sets_build = cache.arena_build;
         if let Some(standard) = cache.standard {
             self.derived_standard = Some(standard.into_iter().collect());
             self.standard_sets_state.source = CardSetsSource::Cache;
@@ -1376,7 +1384,8 @@ impl CardsDb {
         }
     }
 
-    fn save_card_sets_cache(&mut self) {
+    /// `pool` 是本次刚派生的那一份：只给它盖当前 build 的章，另一份沿用原章。
+    fn save_card_sets_cache(&mut self, pool: sets::CardSetsPool) {
         let sorted = |set: &Option<IndexSet<String>>| -> Option<Vec<String>> {
             set.as_ref().map(|s| {
                 let mut v: Vec<String> = s.iter().cloned().collect();
@@ -1384,14 +1393,21 @@ impl CardsDb {
                 v
             })
         };
-        let cache = sets::CardSetsCache {
-            v: CARD_SETS_CACHE_VERSION,
-            build: self.build,
-            standard: sorted(&self.derived_standard),
-            arena: sorted(&self.derived_arena),
+        let (standard_build, arena_build) = match pool {
+            sets::CardSetsPool::Standard => (self.build, self.arena_sets_build),
+            sets::CardSetsPool::Arena => (self.standard_sets_build, self.build),
         };
+        let cache = sets::CardSetsCache::new(
+            standard_build,
+            arena_build,
+            sorted(&self.derived_standard),
+            sorted(&self.derived_arena),
+        );
         match super::write_json_atomic(&self.card_sets_path(), &cache) {
-            Ok(()) => self.card_sets_build = self.build,
+            Ok(()) => {
+                self.standard_sets_build = standard_build;
+                self.arena_sets_build = arena_build;
+            }
             Err(err) => tracing::warn!("[cards] card sets cache persist failed: {err}"),
         }
     }
@@ -1421,7 +1437,7 @@ impl CardsDb {
                 if changed {
                     self.clear_pool_caches();
                 }
-                self.save_card_sets_cache();
+                self.save_card_sets_cache(sets::CardSetsPool::Arena);
                 changed
             }
         }
@@ -1437,7 +1453,7 @@ impl CardsDb {
         if !force
             && self.derived_standard.is_some()
             && self.build.is_some()
-            && self.card_sets_build == self.build
+            && self.standard_sets_build == self.build
         {
             return false;
         }
@@ -1471,7 +1487,7 @@ impl CardsDb {
                 if changed {
                     self.clear_pool_caches();
                 }
-                self.save_card_sets_cache();
+                self.save_card_sets_cache(sets::CardSetsPool::Standard);
                 if changed {
                     self.mark_changed();
                 }
@@ -2468,6 +2484,40 @@ mod tests {
     }
 
     #[test]
+    fn forced_refresh_reprobes_build_after_download() {
+        // CR-35：强制刷新不能拿启动时缓存的 latest_build 盖章（跨补丁后下次启动会再下一遍）
+        let dir = tmp_dir("force-build");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/251952/\">".to_vec(),
+        );
+        stub.route_json(
+            snapshot::hsjson_cards_url("zhCN"),
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }]),
+        );
+        db_in(&dir).load(&stub, "zhCN", false);
+        // 启动：缓存命中，探测把 latest_build 记成 251952
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Cache));
+        assert_eq!(db.build, Some(251_952));
+        // 会话中途上线新补丁，用户点「刷新卡库」
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/260000/\">".to_vec(),
+        );
+        db.load(&stub, "zhCN", true);
+        assert_eq!(db.build, Some(260_000), "下载成功后必须重探 build");
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+        )
+        .expect("meta json");
+        assert_eq!(meta["build"], json!(260_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn load_offline_with_no_data_reports_error() {
         let dir = tmp_dir("offline");
         let stub = StubHttpClient::new();
@@ -2518,6 +2568,44 @@ mod tests {
         let db2 = db_in(&dir);
         assert_eq!(db2.arena_sets().len(), 4);
         assert_eq!(db2.card_sets_status().arena.source, CardSetsSource::Cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arena_derivation_does_not_stamp_standard_build() {
+        // CR-32：竞技场派生落盘时不能把标准系列的 build 盖章一起刷新
+        let dir = tmp_dir("sets-stamp");
+        std::fs::write(
+            dir.join("card-sets-v1.json"),
+            r#"{"v":1,"build":1,"standardBuild":1,"standard":["S_0","S_1","S_2"]}"#,
+        )
+        .expect("write");
+        let mut db = db_in(&dir);
+        let mut cards = Vec::new();
+        for i in 0..ARENA_SETS_MIN_MATCHED {
+            let mut c = card(&format!("A_{i}"), i as i64 + 1, 1.0);
+            c.set = Some(format!("SET_{}", i % 4));
+            cards.push(c);
+        }
+        db.load_from_array(cards);
+        db.build = Some(2); // 跨补丁：标准系列按 build 1 派生，理应重拉
+        let ids: Vec<String> = (0..ARENA_SETS_MIN_MATCHED)
+            .map(|i| format!("A_{i}"))
+            .collect();
+        assert!(db.apply_arena_discover_pool(&ids));
+        // 桩客户端没有路由官网 → 真去拉就会记一次失败
+        let stub = StubHttpClient::new();
+        assert!(!db.refresh_standard_sets(&stub, false));
+        assert_eq!(
+            db.card_sets_status().standard.failures,
+            1,
+            "标准系列必须在新 build 下重新派生"
+        );
+        // 盘上：竞技场盖新 build，标准仍是旧 build
+        let text = std::fs::read_to_string(dir.join("card-sets-v1.json")).expect("read");
+        let cache = sets::decode_card_sets_cache(&text).expect("decode");
+        assert_eq!(cache.standard_build, Some(1));
+        assert_eq!(cache.arena_build, Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
