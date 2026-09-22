@@ -98,7 +98,8 @@ pub struct RotationPlan {
     pub renames: Vec<(String, String)>,
 }
 
-/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth。
+/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth，
+/// 以及用户主目录前缀（EN-12，见 [`redact_home_paths`]；TS 版没有这一步）。
 ///
 /// 诊断包是要发给别人的，这三类必须在写盘那一刻就抹掉。用手写扫描而不是 `regex`：
 /// 这个函数在每一条日志上跑，不该为三条固定模式去过一遍正则引擎。
@@ -131,6 +132,166 @@ pub fn redact_log_text(text: &str) -> String {
             continue;
         }
         // 非 ASCII 起始字节：整个 UTF-8 序列一起搬，别把字符切碎
+        let step = utf8_len(bytes[i]);
+        out.push_str(&text[i..(i + step).min(text.len())]);
+        i += step;
+    }
+    // EN-12：最后把主目录前缀换成占位符（userData / hsPath / logsDir 等启动日志都经过这里）
+    redact_home_paths(&out, process_homes())
+}
+
+/// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
+pub const HOME_PLACEHOLDER: &str = "<HOME>";
+
+/// 一个主目录的几种书写形态：原样、`\`→`/`（file URL / 正斜杠 API）、`\`→`\\`
+/// （`{:?}` 与 JSON 转义）。去掉尾随分隔符；根目录与盘符根（`/`、`C:\`）返回空——
+/// 拿它当前缀会把整段日志里所有路径换掉。
+#[must_use]
+pub fn home_variants(home: &str) -> Vec<String> {
+    let trimmed = home.trim().trim_end_matches(['\\', '/']);
+    let rest = trimmed.trim_start_matches(['\\', '/']);
+    let rest = match rest.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => &rest[2..],
+        _ => rest,
+    };
+    if rest.trim_matches(['\\', '/']).is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![trimmed.to_string()];
+    if trimmed.contains('\\') {
+        for v in [trimmed.replace('\\', "/"), trimmed.replace('\\', "\\\\")] {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    // 长的先试：`\\` 形态比单反斜杠形态长，先匹配才不会只吃掉半截
+    out.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    out
+}
+
+/// 本进程的主目录前缀（`%USERPROFILE%`、`$HOME`），首次用到时读一次环境变量。
+fn process_homes() -> &'static [String] {
+    static HOMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    HOMES.get_or_init(|| {
+        let mut out: Vec<String> = Vec::new();
+        for key in ["USERPROFILE", "HOME"] {
+            let Ok(v) = std::env::var(key) else { continue };
+            for h in home_variants(&v) {
+                if !out.contains(&h) {
+                    out.push(h);
+                }
+            }
+        }
+        out.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        out
+    })
+}
+
+/// 路径开头允许出现的前一个字节：行首、空白、引号、赋值 / 括号 / 分隔标点，以及 `/`
+/// （`file:///C:/Users/…`）。前一个是字母数字时不算路径开头——`https://x.com/home/page`
+/// 里的 `/home/` 是 URL 路径段，不是主目录。
+fn path_start_ok(bytes: &[u8], at: usize) -> bool {
+    at == 0
+        || matches!(
+            bytes[at - 1],
+            b' ' | b'\t'
+                | b'\n'
+                | b'\r'
+                | b'"'
+                | b'\''
+                | b'`'
+                | b'='
+                | b'('
+                | b'['
+                | b'{'
+                | b'<'
+                | b','
+                | b';'
+                | b':'
+                | b'/'
+        )
+}
+
+/// 前缀后面必须是路径边界：结尾、分隔符或非名字字符（`/home/me` 不能吃掉 `/home/meg`）。
+fn path_boundary(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at).is_none_or(|b| {
+        !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.') || *b >= 0x80)
+    })
+}
+
+/// 分隔符：`/`、`\` 或转义后的 `\\`。
+fn sep_len(bytes: &[u8], at: usize) -> Option<usize> {
+    match bytes.get(at) {
+        Some(b'/') => Some(1),
+        Some(b'\\') => Some(if bytes.get(at + 1) == Some(&b'\\') {
+            2
+        } else {
+            1
+        }),
+        _ => None,
+    }
+}
+
+/// 用户名那一段：到下一个分隔符 / 引号 / 空白 / 闭括号为止（非 ASCII 用户名整段吃掉）。
+fn user_segment_len(bytes: &[u8], from: usize) -> usize {
+    let mut n = 0usize;
+    while let Some(&b) = bytes.get(from + n) {
+        if matches!(
+            b,
+            b'\\' | b'/' | b'"' | b'\'' | b'`' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
+        ) || b.is_ascii_whitespace()
+            || b.is_ascii_control()
+        {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// 不依赖环境变量的通用形态：`X:\Users\<名>`、`/home/<名>`、`/Users/<名>`。
+/// 返回整段（含用户名、不含其后的分隔符）的字节数。
+fn generic_user_dir_len(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = at;
+    if bytes.get(j).is_some_and(u8::is_ascii_alphabetic) && bytes.get(j + 1) == Some(&b':') {
+        j += 2;
+        j += sep_len(bytes, j)?;
+        j += match_prefix_ci(text, j, "users")?;
+    } else {
+        if bytes.get(j) != Some(&b'/') {
+            return None;
+        }
+        j += 1;
+        j += match_prefix_ci(text, j, "home").or_else(|| match_prefix_ci(text, j, "users"))?;
+    }
+    j += sep_len(bytes, j)?;
+    let seg = user_segment_len(bytes, j);
+    (seg > 0).then_some(j + seg - at)
+}
+
+/// 把主目录前缀换成 [`HOME_PLACEHOLDER`]（EN-12）。
+///
+/// 两种来源：`homes`（本进程的 `%USERPROFILE%` / `$HOME` 及其变体，覆盖改过位置的主目录）
+/// 与通用的 `X:\Users\<名>` / `/home/<名>` / `/Users/<名>`（覆盖别的账户、别的机器的路径）。
+/// 不在主目录下的绝对路径（如 `D:\Games\Hearthstone`）保留——安装目录是排查要看的。
+#[must_use]
+pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if text.is_char_boundary(i) && path_start_ok(bytes, i) {
+            let env_hit = homes
+                .iter()
+                .find_map(|h| match_prefix_ci(text, i, h).filter(|n| path_boundary(bytes, i + n)));
+            if let Some(len) = env_hit.or_else(|| generic_user_dir_len(text, i)) {
+                out.push_str(HOME_PLACEHOLDER);
+                i += len;
+                continue;
+            }
+        }
         let step = utf8_len(bytes[i]);
         out.push_str(&text[i..(i + step).min(text.len())]);
         i += step;
@@ -505,8 +666,9 @@ fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        civil_from_days, format_log_body, format_log_line, iso_ms, redact_log_text,
-        rotated_log_name, rotation_plan, LogLevel, RollingFileLogger,
+        civil_from_days, format_log_body, format_log_line, home_variants, iso_ms,
+        redact_home_paths, redact_log_text, rotated_log_name, rotation_plan, LogLevel,
+        RollingFileLogger,
     };
 
     #[test]
@@ -556,6 +718,81 @@ mod tests {
         assert_eq!(redact_log_text("没有密钥的中文行"), "没有密钥的中文行");
         // `oauth:` 后面没有值时不动（TS 的 `[A-Za-z0-9]+` 要求至少一个字符）
         assert_eq!(redact_log_text("oauth: "), "oauth: ");
+    }
+
+    /// EN-12：用户主目录前缀换成 `<HOME>`，诊断包与日志里不留 Windows 用户名。
+    #[test]
+    fn redaction_replaces_user_home_with_placeholder() {
+        // 通用形态：不依赖本机环境变量
+        assert_eq!(
+            redact_log_text(r"userData=C:\Users\alice\AppData\Roaming\HearthMate"),
+            r"userData=<HOME>\AppData\Roaming\HearthMate"
+        );
+        assert_eq!(
+            redact_log_text("logs /home/bob/.config/HearthMate/logs"),
+            "logs <HOME>/.config/HearthMate/logs"
+        );
+        assert_eq!(
+            redact_log_text("mac /Users/carol/Library"),
+            "mac <HOME>/Library"
+        );
+        // Debug 格式（`{:?}`）里的双反斜杠同样认
+        assert_eq!(
+            redact_log_text(r#"path="C:\\Users\\dave\\x""#),
+            r#"path="<HOME>\\x""#
+        );
+        // 不是路径开头的 `/home/` 不动（URL 路径段）
+        assert_eq!(
+            redact_log_text("https://example.com/home/page"),
+            "https://example.com/home/page"
+        );
+        // 安装目录不在主目录下：保留（用户要给我们看的）
+        assert_eq!(
+            redact_log_text(r"hsPath D:\Games\Hearthstone"),
+            r"hsPath D:\Games\Hearthstone"
+        );
+    }
+
+    /// 环境变量给出的主目录（改过名的 `%USERPROFILE%` 等）按前缀整段替换，大小写不敏感、要求边界。
+    #[test]
+    fn redaction_replaces_env_home_prefix() {
+        let homes = home_variants(r"E:\Profiles\eve");
+        assert_eq!(
+            redact_home_paths(r"a E:\profiles\EVE\AppData b", &homes),
+            r"a <HOME>\AppData b"
+        );
+        assert_eq!(
+            redact_home_paths("a E:/Profiles/eve/x", &homes),
+            "a <HOME>/x"
+        );
+        // 前缀相同但不是同一个目录：不替换
+        assert_eq!(
+            redact_home_paths(r"E:\Profiles\evelyn\x", &homes),
+            r"E:\Profiles\evelyn\x"
+        );
+        // 过短 / 根目录不作为主目录，免得整段日志被替换
+        assert!(home_variants("/").is_empty());
+        assert!(home_variants("").is_empty());
+        assert!(home_variants(r"C:\").is_empty());
+    }
+
+    /// 启动日志那一行（`app::boot` 的 `[boot] … 启动（userData=…）`）落盘时已是占位符；
+    /// 非 ASCII 用户名整段吃掉。
+    #[test]
+    fn boot_line_is_written_with_home_placeholder() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2);
+        let line = format!(
+            "2026-09-22T00:00:00.000000Z  INFO hm_app::app: [boot] HearthMate {} 启动（userData={}）\n",
+            "0.9.0", r"C:\Users\张三\AppData\Roaming\HearthMate"
+        );
+        lg.append_formatted(line.as_bytes());
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(!text.contains("张三"), "{text}");
+        assert!(
+            text.contains(r"userData=<HOME>\AppData\Roaming\HearthMate）"),
+            "{text}"
+        );
     }
 
     #[test]

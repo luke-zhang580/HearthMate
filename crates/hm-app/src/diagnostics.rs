@@ -4,7 +4,7 @@
 //! 完成后用 rename 原子发布，调用方不会看到半包。
 //! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
 //! [`crate::logging::redact_log_text`]；设置先走 [`crate::settings::redact_settings`]，
-//! 序列化后再过同一道文本兜底。
+//! 序列化后再过同一道文本兜底；环境说明同样过一次（EN-12：主目录前缀换成 `<HOME>`）。
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -173,7 +173,11 @@ fn write_diagnostics_payload(
     std::fs::write(out_dir.join("settings.redacted.json"), safe)?;
     files.push("settings.redacted.json".to_string());
 
-    std::fs::write(out_dir.join("environment.txt"), environment)?;
+    // EN-12：userData / logsDir 等路径里的主目录前缀换成 `<HOME>`
+    std::fs::write(
+        out_dir.join("environment.txt"),
+        crate::logging::redact_log_text(environment),
+    )?;
     files.push("environment.txt".to_string());
     Ok(files)
 }
@@ -296,6 +300,32 @@ mod tests {
             std::fs::read_to_string(out.join("settings.redacted.json")).expect("读脱敏设置");
         assert!(!settings.contains("still-secret"));
         assert!(settings.contains("token=***"));
+    }
+
+    /// EN-12：environment.txt 与设置里的主目录前缀换成 `<HOME>`（REVIEW §4.5 #7「脱敏后无绝对路径」）。
+    #[test]
+    fn payload_replaces_home_prefix_in_environment_and_settings() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).expect("建输出目录");
+        let env = DiagnosticsEnvironment {
+            user_data: r"C:\Users\alice\AppData\Roaming\HearthMate".to_string(),
+            hs_path: Some(r"D:\Games\Hearthstone".to_string()),
+            logs_dir: Some(r"C:\Users\alice\AppData\Local\Blizzard\Hearthstone\Logs".to_string()),
+            ..DiagnosticsEnvironment::default()
+        };
+        let settings = serde_json::json!({ "skinImage": r"C:\Users\alice\Pictures\bg.png" });
+        write_diagnostics_payload(&out, &[], &settings, &diagnostics_environment_text(&env))
+            .expect("写诊断包");
+        let text = std::fs::read_to_string(out.join("environment.txt")).expect("读环境");
+        assert!(!text.contains("alice"), "{text}");
+        assert!(text.contains(r"userData       <HOME>\AppData\Roaming\HearthMate"));
+        assert!(text.contains(r"logsDir        <HOME>\AppData\Local"));
+        assert!(text.contains(r"hsPath         D:\Games\Hearthstone"));
+        let settings =
+            std::fs::read_to_string(out.join("settings.redacted.json")).expect("读脱敏设置");
+        assert!(!settings.contains("alice"), "{settings}");
+        assert!(settings.contains("<HOME>"));
     }
 
     #[test]
