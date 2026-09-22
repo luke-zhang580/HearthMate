@@ -18,7 +18,7 @@ use indexmap::IndexMap;
 
 use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
-use crate::bg::pool::{bg_pool_base_id, build_bg_pool_vm, BgPoolCache};
+use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
     bg_hero_eliminated, bg_hero_hp, bg_is_duo, is_battlegrounds_type, is_bg_anomaly_card,
     is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
@@ -26,7 +26,7 @@ use crate::bg::session::{
     BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
     BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
-use crate::bg::tribes::apply_bacon_subset_tag;
+use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
@@ -290,6 +290,7 @@ impl BgOps {
         }
         // 我方回合开始 → 结束收集，把缓冲提交到交手英雄 / 全局槽；解冻三连提示
         if !was_my_turn && now_my_turn {
+            self.session.bg_in_combat = false;
             self.session.bg_triples_frozen = false;
             self.commit_bg_board_snap(ctx);
             self.refresh_bg_triples_near(ctx);
@@ -298,6 +299,9 @@ impl BgOps {
     }
 
     fn on_attack(&mut self, ctx: &BgContext<'_>) {
+        if self.session.bg_mode {
+            self.session.bg_in_combat = true;
+        }
         if self.session.bg_mode && self.session.bg_board_collecting && !self.session.bg_board_frozen
         {
             // 开战触发可能在 begin_bg_board_snap 后、首攻前改属性；双方都在同一冻结点重采样
@@ -896,7 +900,10 @@ impl BgOps {
         let Some(card) = card else { return };
         for race in &card.races {
             if !race.is_empty() && race != "ALL" {
-                self.session.bg_seen_races.insert(race.clone());
+                // 与 BACON_SUBSET_* 同一口径（MECHANICAL → MECH，CR-16）
+                self.session
+                    .bg_seen_races
+                    .insert(normalize_bg_race(race).to_string());
             }
         }
     }
@@ -996,8 +1003,10 @@ impl BgOps {
         let to_held_zone = to == "PLAY" || to == "HAND";
         if let Some(held) = held {
             if !to_held_zone {
-                // 战斗窗口内的离场是过程态（阵亡 / 收尾），不释放份额
-                if self.session.bg_board_collecting || self.session.bg_board_frozen {
+                // 战斗窗口内的离场是过程态（阵亡 / 收尾），不释放份额。只看 bg_in_combat：
+                // bg_board_frozen 首攻置位后留到下场战斗才复位，拿它当守卫会拦下整个
+                // 商店阶段的卖出 / 三连（CR-14）
+                if self.session.bg_in_combat {
                     return;
                 }
                 self.session.bg_pool_held.shift_remove(entity_id);
@@ -1021,6 +1030,11 @@ impl BgOps {
         if !mine || !to_held_zone || card_id.is_empty() {
             return;
         }
+        // 战斗期间我方新进 PLAY 的是战斗克隆 / 召唤物，不占池（CR-14）；
+        // 战斗中入手的牌（亡语给牌等）会带进商店，照常计
+        if self.session.bg_in_combat && to == "PLAY" {
+            return;
+        }
         if self.is_bg_bob_controller(*controller) {
             return;
         }
@@ -1036,9 +1050,12 @@ impl BgOps {
         if !is_minion {
             return;
         }
-        let base = bg_pool_base_id(card_id);
-        let golden =
-            self.session.bg_premium_entities.contains(entity_id) || is_golden_card_id(card_id);
+        // 金卡 TB_BaconUps_* 按同名同等级池卡归一（CR-15）
+        let (base, golden) = bg_pool_base_of(
+            card_id,
+            self.session.bg_premium_entities.contains(entity_id),
+            ctx.cards,
+        );
         let copies = if golden { BG_GOLDEN_POOL_COPIES } else { 1 };
         self.session.bg_pool_held.insert(
             *entity_id,
@@ -1233,7 +1250,7 @@ impl BgOps {
             tag,
             value,
             card_type,
-            ..
+            zone,
         } = ev
         else {
             return;
@@ -1250,6 +1267,12 @@ impl BgOps {
                     || card_type.as_deref() == Some("HERO")
                     || (card_type.is_none() && !card_id.is_empty() && looks_like_bg_hero(card_id));
                 if as_hero {
+                    // 英雄三选一候选在 HAND 里带印刷 HEALTH：只有在场（PLAY）的英雄才登记，
+                    // 否则第一个候选会被当成「我的英雄」、真选的反被拒收（CR-17）。
+                    // 区缺省（日志没给 ZONE）按旧口径放行
+                    if zone.as_deref().is_some_and(|z| z != "PLAY") {
+                        return;
+                    }
                     let Some(eid) = self.ensure_bg_hero(*entity_id, card_id, *controller, ctx)
                     else {
                         return;
@@ -1279,7 +1302,11 @@ impl BgOps {
                 self.apply_bg_player_tag(*entity_id, *controller, card_id, tag, *value, ctx);
             }
             "NEXT_OPPONENT_PLAYER_ID" => {
-                // 日志挂在我方玩家实体；值=对手 playerId。拿不准映射时仅记录，不强行猜
+                // 日志挂在我方玩家实体；值=对手 playerId。Duo 里队友的 Player 实体也带这个标签，
+                // 只收本地玩家那条，否则队友的交手对手会覆盖我的（CR-19）
+                if ctx.my_player_id <= 0 || *controller != ctx.my_player_id {
+                    return;
+                }
                 self.session.bg_next_opp_pid = *value;
                 self.refresh_bg_next_opp_flags();
             }
@@ -1541,6 +1568,8 @@ impl BgOps {
         }
         self.session.bg_board_collecting = true;
         self.session.bg_board_frozen = false;
+        // 开始收集对手盘面 = 进入战斗阶段（我方回合结束，或战斗中对手随从先到）
+        self.session.bg_in_combat = true;
         self.session.bg_board_owner_pid = self.session.bg_next_opp_pid;
         // 冻结战斗回合号：commit 时 TURN 可能已前进
         self.session.bg_board_snap_turn = ctx.turn;
@@ -2292,6 +2321,8 @@ mod tests {
     struct FakeDb {
         cards: IndexMap<String, CardData>,
         dark_gifts: Vec<String>,
+        /// 带 techLevel 但不在随从池里的卡（金卡 `TB_BaconUps_*` 之类）。
+        not_pool: Vec<String>,
     }
 
     impl FakeDb {
@@ -2369,6 +2400,9 @@ mod tests {
         fn bg_minions_by_tier(&self) -> BgMinionPool {
             let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
             for card in self.cards.values() {
+                if self.not_pool.contains(&card.id) {
+                    continue;
+                }
                 let Some(tier) = card.tech_level else {
                     continue;
                 };
@@ -2453,6 +2487,7 @@ mod tests {
             card_type: Some("MINION".to_string()),
             identity_changed: None,
             synthesized_snapshot: None,
+            secret_triggered_in_play: None,
         }
     }
 
@@ -2514,14 +2549,14 @@ mod tests {
         let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
-        h.ops.session_mut().bg_board_collecting = true;
+        h.ops.session_mut().bg_in_combat = true;
         h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
         assert_eq!(
             h.ops.session().bg_pool_seen.get("BG_A"),
             Some(&1),
             "战斗中阵亡不回补"
         );
-        h.ops.session_mut().bg_board_collecting = false;
+        h.ops.session_mut().bg_in_combat = false;
         h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), None);
     }
@@ -2707,5 +2742,248 @@ mod tests {
         assert!(h.ops.session().bg_pool_seen.is_empty());
         assert!(!h.ops.bg_mode());
         assert!(h.ops.session().heroes_bg.is_empty());
+    }
+
+    fn turn(current_player_id: i64) -> PowerEvent {
+        PowerEvent::Turn {
+            turn: 0,
+            current_player_id,
+        }
+    }
+
+    fn attack() -> PowerEvent {
+        PowerEvent::Attack {
+            attacker_controller: 1,
+            attacker_is_hero: false,
+            target_controller: 2,
+            target_is_hero: false,
+            target_has_divine_shield: None,
+        }
+    }
+
+    /// 一轮「商店 → 战斗 → 商店」：返回时已回到我方回合（商店阶段）。
+    fn run_one_combat(h: &mut Harness, db: &dyn CardsDb) {
+        h.feed(db, &turn(2)); // 我方回合结束 → 战斗
+        h.feed(db, &attack()); // 首攻冻结盘面
+        h.feed(db, &turn(1)); // 我方回合开始 → 商店
+    }
+
+    /// CR-14：首攻置位的 `bg_board_frozen` 一直留到下个战斗，商店阶段卖出也被当成
+    /// 「战斗过程态」拦下 → 卖出不回补。释放守卫只看 `bg_in_combat`。
+    #[test]
+    fn shop_phase_after_combat_refunds_sold_minion() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn(1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        run_one_combat(&mut h, &db);
+        assert!(!h.ops.session().bg_in_combat, "回到商店即出战斗");
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            None,
+            "战后商店阶段卖出必须回补"
+        );
+    }
+
+    /// CR-14：战后商店阶段三连——3 张普通离场 −3、金卡入手 +3，净 3 份（余 12，不是 9）。
+    #[test]
+    fn triple_in_shop_after_combat_holds_three_copies() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn(1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        h.feed(&db, &zone(51, "BG_A", 1, "HAND", "PLAY"));
+        run_one_combat(&mut h, &db);
+        h.feed(&db, &zone(52, "BG_A", 1, "SETASIDE", "HAND"));
+        for eid in [50, 51, 52] {
+            h.feed(
+                &db,
+                &zone(
+                    eid,
+                    "BG_A",
+                    1,
+                    if eid == 52 { "HAND" } else { "PLAY" },
+                    "SETASIDE",
+                ),
+            );
+        }
+        h.feed(&db, &zone(60, "BG_A_G", 1, "SETASIDE", "HAND"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&BG_GOLDEN_POOL_COPIES)
+        );
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        assert_eq!(vm.tiers[0].minions[0].remaining, Some(12));
+    }
+
+    /// CR-14：战斗窗口内我方新进 PLAY 的实体是战斗克隆 / 召唤物，不新增占用；
+    /// 战斗中阵亡的原占用照旧不释放。
+    #[test]
+    fn combat_clones_do_not_add_holding() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn(1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        h.feed(&db, &turn(2));
+        assert!(h.ops.session().bg_in_combat, "我方回合结束即进战斗");
+        h.feed(&db, &zone(90, "BG_A", 1, "SETASIDE", "PLAY"));
+        h.feed(&db, &attack());
+        h.feed(&db, &zone(91, "BG_A", 1, "SETASIDE", "PLAY"));
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        h.feed(&db, &zone(90, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
+        h.feed(&db, &turn(1));
+        h.feed(&db, &zone(91, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&1),
+            "克隆从未计入，战后离场也不该扣回"
+        );
+    }
+
+    /// CR-16：`BACON_SUBSET_MECHANICAL` 归一成 `MECH`，卡库随从种族是 `MECHANICAL`——
+    /// 本局有机械时机械随从不能整档消失；「已见种族」也按同一口径记。
+    #[test]
+    fn mech_subset_keeps_mechanical_minions_in_pool() {
+        let db = FakeDb::default()
+            .with_races("BG_K", 1, &["MECHANICAL"])
+            .with_races("BG_M", 1, &["MURLOC"]);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &tag(1, 1, "", "BACON_SUBSET_MECHANICAL", 1));
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        let ids: Vec<&str> = vm.tiers[0]
+            .minions
+            .iter()
+            .map(|m| m.card_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["BG_K"], "机械在本局，机械随从必须留着");
+        h.feed(&db, &zone(50, "BG_K", 1, "HAND", "PLAY"));
+        let bg = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert_eq!(bg.seen_races, Some(vec!["MECH".to_string()]));
+    }
+
+    /// 金卡 `TB_BaconUps_*`：同名同 techLevel、不在池里。
+    fn with_ups_golden(mut db: FakeDb, golden_id: &str, base_id: &str) -> FakeDb {
+        let base = db.cards.get(base_id).expect("先建普通卡").clone();
+        db.cards.insert(
+            golden_id.to_string(),
+            CardData {
+                id: golden_id.to_string(),
+                ..base
+            },
+        );
+        db.not_pool.push(golden_id.to_string());
+        db
+    }
+
+    /// CR-15：池内随从的金卡 id 是 `TB_BaconUps_*`，只剥 `_G` 归一不了；
+    /// 快照没有 `battlegroundsNormalDbfId`，按「同名 + 同 techLevel 的池卡」归一，且按金卡记 3 份。
+    #[test]
+    fn tb_bacon_ups_golden_normalizes_to_pool_card() {
+        let db = with_ups_golden(
+            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            "TB_BaconUps_079",
+            "BGS_004",
+        );
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "SETASIDE", "HAND"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BGS_004"),
+            Some(&BG_GOLDEN_POOL_COPIES),
+            "金卡记到池卡的键上"
+        );
+        assert_eq!(h.ops.session().bg_pool_seen.get("TB_BaconUps_079"), None);
+        let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
+        assert_eq!(vm.tiers[0].minions[0].card_id, "BGS_004");
+        assert_eq!(vm.tiers[0].minions[0].remaining, Some(12));
+        // 离场释放同一个键
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "HAND", "SETASIDE"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
+    }
+
+    /// CR-15：同名但 techLevel 不同的不是同一只随从，不归一（宁可不扣也不扣错）。
+    #[test]
+    fn golden_normalization_requires_same_tier() {
+        let mut db = with_ups_golden(
+            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            "TB_BaconUps_079",
+            "BGS_004",
+        );
+        db.cards
+            .get_mut("TB_BaconUps_079")
+            .expect("金卡")
+            .tech_level = Some(2);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "SETASIDE", "HAND"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
+    }
+
+    fn hero_tag(
+        entity_id: i64,
+        card_id: &str,
+        tag_name: &str,
+        value: i64,
+        zone: &str,
+    ) -> PowerEvent {
+        PowerEvent::EntityTag {
+            entity_id,
+            controller: 1,
+            card_id: card_id.to_string(),
+            tag: tag_name.to_string(),
+            value,
+            card_type: Some("HERO".to_string()),
+            zone: Some(zone.to_string()),
+        }
+    }
+
+    /// CR-17：英雄三选一候选在 HAND 里带印刷 HEALTH；不判区就走英雄路径会把第一个候选
+    /// 登记成「我的英雄」，真选的那个反被当成重复拒收。
+    #[test]
+    fn hero_candidates_in_hand_do_not_claim_my_hero() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &hero_tag(70, "TB_BaconShop_HERO_11", "HEALTH", 30, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(71, "TB_BaconShop_HERO_12", "HEALTH", 40, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(71, "TB_BaconShop_HERO_12", "ARMOR", 5, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(80, "TB_BaconShop_HERO_12", "HEALTH", 40, "PLAY"),
+        );
+        assert_eq!(h.ops.session().bg_my_hero_eid, 80, "场上的英雄才是我的英雄");
+        assert!(!h.ops.session().heroes_bg.contains_key(&70));
+        assert!(!h.ops.session().heroes_bg.contains_key(&71));
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let mine: Vec<&str> = vm
+            .heroes
+            .iter()
+            .filter(|x| x.is_mine == Some(true))
+            .map(|x| x.hero_card_id.as_str())
+            .collect();
+        assert_eq!(mine, vec!["TB_BaconShop_HERO_12"]);
+    }
+
+    /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
+    /// 否则队友的交手对手会覆盖我的，对手随从全被拒收。
+    #[test]
+    fn next_opponent_only_from_local_player_entity() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 3));
+        h.feed(&db, &tag(5, 4, "", "NEXT_OPPONENT_PLAYER_ID", 7));
+        assert_eq!(
+            h.ops.session().bg_next_opp_pid,
+            3,
+            "队友实体（controller=4）的值不得覆盖"
+        );
     }
 }

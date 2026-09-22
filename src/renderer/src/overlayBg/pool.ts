@@ -59,6 +59,12 @@ export function renderBgPoolIfChanged(): boolean {
     }
     return false;
   }
+  // CR-20：筛选状态跨局保留；选中的种族不在本局池里（轮空）时回落「全部」，
+  // 否则整池空白、也没有任何 chip 高亮
+  const selectedRace = bgPoolSelectedRace(bgPoolRaceFilter);
+  if (selectedRace != null && !bgPoolRaces(pool.tiers).includes(selectedRace)) {
+    bgPoolRaceFilter = null;
+  }
   const pfp = bgPoolRenderKey({
     lang: liveState()?.lang ?? '',
     collapsed: bgPoolCollapsed,

@@ -9,7 +9,12 @@
 use std::collections::BTreeSet;
 
 /// 酒馆战棋当前会轮换的随从种族（HearthstoneJSON `races` 字符串），按 TS 声明序。
-pub const BG_TRIBE_RACES: [&str; 10] = [
+///
+/// `ABERRATION`（畸变）只按名字层收录（CR-16）：`@firestone-hs/reference-data` 3.0.204 的
+/// `Race` 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名待真机核对，
+/// 见 [`BG_TRIBES_WITHOUT_RACE_INT`]。
+pub const BG_TRIBE_RACES: [&str; 11] = [
+    "ABERRATION",
     "BEAST",
     "DEMON",
     "DRAGON",
@@ -21,6 +26,9 @@ pub const BG_TRIBE_RACES: [&str; 10] = [
     "QUILBOAR",
     "UNDEAD",
 ];
+
+/// 白名单里尚无 `TAG_RACE` 整型的部落（与 TS `BG_TRIBES_WITHOUT_RACE_INT` 同表）。
+pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 1] = ["ABERRATION"];
 
 /// 战棋部落 Race 整型上限（= 当前会轮换的部落数）；IPC / 内存侧车防撑大。
 pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
@@ -43,7 +51,8 @@ pub const BG_TAG_RACE_INT: [(i64, &str); 10] = [
 ];
 
 /// `BACON_SUBSET_<KEY>` 的别名表（`MECHANICAL` → `MECH`、`PET` → `BEAST`）。
-const SUBSET_ALIAS: [(&str, &str); 12] = [
+const SUBSET_ALIAS: [(&str, &str); 13] = [
+    ("ABERRATION", "ABERRATION"),
     ("BEAST", "BEAST"),
     ("PET", "BEAST"),
     ("DEMON", "DEMON"),
@@ -57,6 +66,18 @@ const SUBSET_ALIAS: [(&str, &str); 12] = [
     ("QUILBOAR", "QUILBOAR"),
     ("UNDEAD", "UNDEAD"),
 ];
+
+/// 卡库 `races` 原样字符串 → 战棋部落口径（CR-16）。
+///
+/// HearthstoneJSON 给机械是 `MECHANICAL`，`BACON_SUBSET_*` / 白名单用 `MECH`；比较、
+/// 记「已见种族」前都要先过这里。其余名字原样返回。
+#[must_use]
+pub fn normalize_bg_race(raw: &str) -> &str {
+    match raw {
+        "MECHANICAL" => "MECH",
+        other => other,
+    }
+}
 
 /// 是否白名单内的战棋部落名。
 #[must_use]
@@ -189,6 +210,25 @@ mod tests {
         assert!(apply_bacon_subset_tag(&mut set, "BACON_SUBSET_NAGA", 0));
         assert_eq!(set.iter().cloned().collect::<Vec<_>>(), vec!["MECH"]);
         assert!(!apply_bacon_subset_tag(&mut set, "HEALTH", 1));
+    }
+
+    /// CR-16：ABERRATION（畸变）在白名单内。`@firestone-hs/reference-data` 3.0.204 的 `Race`
+    /// 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名只能按名字层
+    /// 先收，待真机核对。
+    #[test]
+    fn aberration_is_whitelisted_by_name() {
+        assert!(is_bg_tribe_race("ABERRATION"));
+        assert_eq!(
+            race_from_bacon_subset_tag("BACON_SUBSET_ABERRATION"),
+            Some("ABERRATION")
+        );
+        let mut set = BTreeSet::new();
+        assert!(apply_bacon_subset_tag(
+            &mut set,
+            "BACON_SUBSET_ABERRATION",
+            1
+        ));
+        assert!(set.contains("ABERRATION"));
     }
 
     #[test]

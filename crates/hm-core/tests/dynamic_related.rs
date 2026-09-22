@@ -540,5 +540,6 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         card_type: None,
         identity_changed: None,
         synthesized_snapshot: None,
+        secret_triggered_in_play: None,
     }
 }

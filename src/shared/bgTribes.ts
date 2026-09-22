@@ -5,6 +5,7 @@
 
 /** 酒馆战棋当前会轮换的随从种族（HearthstoneJSON races 字符串） */
 export const BG_TRIBE_RACES = [
+  'ABERRATION',
   'BEAST',
   'DEMON',
   'DRAGON',
@@ -18,6 +19,13 @@ export const BG_TRIBE_RACES = [
 ] as const;
 
 type BgTribeRace = (typeof BG_TRIBE_RACES)[number];
+
+/**
+ * 白名单里尚无 TAG_RACE 整型的部落（CR-16）：@firestone-hs/reference-data 3.0.204 的 `Race`
+ * 枚举与 GameTag 都查不到 ABERRATION，只按名字层收（卡库 races 与 BACON_SUBSET_ABERRATION），
+ * 整型与子集标签名待真机核对。
+ */
+export const BG_TRIBES_WITHOUT_RACE_INT: readonly BgTribeRace[] = ['ABERRATION'];
 
 const TRIBE_SET = new Set<string>(BG_TRIBE_RACES);
 
@@ -40,6 +48,7 @@ export const BG_TAG_RACE_INT: Readonly<Record<number, BgTribeRace>> = {
 };
 
 const SUBSET_ALIAS: Record<string, BgTribeRace> = {
+  ABERRATION: 'ABERRATION',
   BEAST: 'BEAST',
   PET: 'BEAST',
   DEMON: 'DEMON',

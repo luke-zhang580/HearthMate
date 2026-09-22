@@ -65,6 +65,7 @@ pub struct ZoneEv {
     pub card_type: Option<String>,
     pub identity_changed: Option<bool>,
     pub synthesized_snapshot: Option<bool>,
+    pub secret_triggered_in_play: Option<bool>,
 }
 
 impl ZoneEv {
@@ -89,6 +90,7 @@ impl ZoneEv {
             card_type,
             identity_changed,
             synthesized_snapshot,
+            secret_triggered_in_play,
         } = ev
         else {
             return None;
@@ -113,6 +115,7 @@ impl ZoneEv {
             card_type: card_type.clone(),
             identity_changed: *identity_changed,
             synthesized_snapshot: *synthesized_snapshot,
+            secret_triggered_in_play: *secret_triggered_in_play,
         })
     }
 }
@@ -172,30 +175,6 @@ pub fn constructed_hero_vital_field(tag: &str) -> Option<HeroVitalField> {
         "ARMOR" => Some(HeroVitalField::Armor),
         _ => None,
     }
-}
-
-/// `BACON_SUBSET_*` → 战棋部落（TS `src/shared/bgTribes.ts` 的 `raceFromBaconSubsetTag`）。
-///
-/// W1-bg 会在 `hm-core::bg` 提供同一张表；这里只为保住 `onEntityTag` 的早退分支
-/// 与种族集合维护，波次 2 合并。
-fn race_from_bacon_subset_tag(tag: &str) -> Option<&'static str> {
-    let rest = tag.trim().strip_prefix("BACON_SUBSET_")?;
-    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(match rest.to_ascii_uppercase().as_str() {
-        "BEAST" | "PET" => "BEAST",
-        "DEMON" => "DEMON",
-        "DRAGON" => "DRAGON",
-        "ELEMENTAL" => "ELEMENTAL",
-        "MECH" | "MECHANICAL" => "MECH",
-        "MURLOC" => "MURLOC",
-        "NAGA" => "NAGA",
-        "PIRATE" => "PIRATE",
-        "QUILBOAR" => "QUILBOAR",
-        "UNDEAD" => "UNDEAD",
-        _ => return None,
-    })
 }
 
 impl Tracker {
@@ -470,7 +449,13 @@ impl Tracker {
                 // 换库通常成对且临时：不动逐张模型
                 if !from_me && to_me {
                     if !card_id.is_empty() {
-                        self.opp_dec_remaining(card_id);
+                        // 与 apply_deck_zone 同一判定：已扣过账 / 生成牌不再扣对手剩余（CR-13）
+                        if !self.cs.opp_deck_debited.contains(&entity_id) {
+                            if !self.cs.opp_deck_generated.contains(&entity_id) {
+                                self.opp_dec_remaining(card_id);
+                            }
+                            self.cs.opp_deck_debited.insert(entity_id);
+                        }
                         self.inc_created(card_id);
                     }
                     self.cs.my_deck_origin.insert(entity_id, card_id.clone());
@@ -664,7 +649,8 @@ impl Tracker {
             return;
         };
         if ev.tag.starts_with("BACON_SUBSET_") {
-            if let Some(race) = race_from_bacon_subset_tag(&ev.tag) {
+            // 与 bg::tribes 同一张表（含 MECHANICAL → MECH、ABERRATION，CR-16）
+            if let Some(race) = crate::bg::tribes::race_from_bacon_subset_tag(&ev.tag) {
                 if ev.value > 0 {
                     self.bg.bg_available_races.insert(race.to_string());
                 } else {
@@ -951,6 +937,9 @@ impl Tracker {
             *target_controller,
             *target_is_hero,
         );
+        if self.bg.bg_mode {
+            self.bg.bg_in_combat = true;
+        }
         if self.bg.bg_mode && self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
             self.with_bg_ctx(|ops, ctx| {
                 ops.snapshot_my_combat_board(ctx);
@@ -1118,6 +1107,7 @@ impl Tracker {
         if zone != "SECRET" && self.cs.active_secrets.contains_key(&entity_id) {
             self.cs.pending_secret_elims.clear();
         }
+        self.exclude_revealed_secret(entity_id, card_id);
         self.cs.active_secrets.shift_remove(&entity_id);
         self.cs.secret_creators.shift_remove(&entity_id);
         self.cs.opp_known_secrets.shift_remove(&entity_id);
@@ -1688,7 +1678,8 @@ impl Tracker {
             return;
         }
         // 非起始卡组牌打出计数：登记删除前采样
-        let played_now = ev.being_played || ev.to == "PLAY" || ev.to == "SECRET";
+        // 被效果从手牌拉上场（无 PLAY 块）不是「打出」：HAND→PLAY 只认 being_played（CR-47）
+        let played_now = ev.being_played || ev.to == "SECRET";
         if played_now && !self.bg.bg_mode && !ev.card_id.is_empty() {
             if from_mine {
                 if self.cs.my_hand_gained.contains_key(&ev.entity_id) {
@@ -1755,13 +1746,18 @@ impl Tracker {
         // 我方手牌实体登记
         if ev.to == "HAND" {
             self.cs.my_hand.insert(ev.entity_id, ev.card_id.clone());
-            self.cs.my_hand_enter_turn.insert(
-                ev.entity_id,
-                HandEnterTurn {
-                    turn: self.cs.game.turn,
-                    from_mulligan: ev.during_mulligan || ev.setup_phase,
-                },
-            );
+            // 重连快照重放的是已在手的牌：已有入手回合就保留（CR-45）
+            let keep_enter_turn = ev.synthesized_snapshot == Some(true)
+                && self.cs.my_hand_enter_turn.contains_key(&ev.entity_id);
+            if !keep_enter_turn {
+                self.cs.my_hand_enter_turn.insert(
+                    ev.entity_id,
+                    HandEnterTurn {
+                        turn: self.cs.game.turn,
+                        from_mulligan: ev.during_mulligan || ev.setup_phase,
+                    },
+                );
+            }
             self.note_my_hand_creator(
                 ev.entity_id,
                 ev.creator_card_id.as_deref(),
@@ -1812,7 +1808,7 @@ impl Tracker {
         // 我方已打出
         if from_mine
             && ev.from == "HAND"
-            && (ev.being_played || ev.to == "PLAY" || ev.to == "SECRET")
+            && (ev.being_played || ev.to == "SECRET")
             && !ev.card_id.is_empty()
         {
             let cur = self.cs.my_played.get(&ev.card_id).copied().unwrap_or(0);
@@ -1838,12 +1834,16 @@ impl Tracker {
                     played_entered_hand_this_turn,
                     ..SecretTriggerCtx::default()
                 };
-                self.fire_secret_trigger(SecretTrigger::CardPlayed, Some(&extra), None);
-                // 休眠入场不触发点名系奥秘
-                if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
-                    self.fire_secret_trigger(SecretTrigger::MinionPlayed, None, None);
-                } else if card_type.as_deref() == Some("SPELL") {
-                    self.fire_secret_trigger(SecretTrigger::SpellPlayed, None, None);
+                // PLAY 块内已有奥秘 TRIGGER（法术反制等）：这次打出被奥秘响应了，
+                // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）
+                if ev.secret_triggered_in_play != Some(true) {
+                    self.fire_secret_trigger(SecretTrigger::CardPlayed, Some(&extra), None);
+                    // 休眠入场不触发点名系奥秘
+                    if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
+                        self.fire_secret_trigger(SecretTrigger::MinionPlayed, None, None);
+                    } else if card_type.as_deref() == Some("SPELL") {
+                        self.fire_secret_trigger(SecretTrigger::SpellPlayed, None, None);
+                    }
                 }
                 let effective_type = card_type.clone().or_else(|| ev.card_type.clone());
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
@@ -1876,9 +1876,7 @@ impl Tracker {
             self.cs.opp_cards_drawn += 1;
             self.cs.opp_cards_drawn_this_turn += 1;
         }
-        let played = !from_mine
-            && ev.from == "HAND"
-            && (ev.being_played || ev.to == "PLAY" || ev.to == "SECRET");
+        let played = !from_mine && ev.from == "HAND" && (ev.being_played || ev.to == "SECRET");
         if played && !ev.card_id.is_empty() {
             let cur = self.cs.opp_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.opp_played.insert(ev.card_id.clone(), cur + 1);
@@ -1889,20 +1887,32 @@ impl Tracker {
                     .opp_premium
                     .insert(ev.card_id.clone(), prev.max(ev.premium));
             }
-            // 对手牌库扣减「二选一」
-            if self
-                .cs
-                .pending_deck_exit
-                .shift_remove(&ev.entity_id)
-                .is_some()
-            {
-                self.cs
-                    .opp_deck_origin
-                    .insert(ev.entity_id, ev.card_id.clone());
-                if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
-                    self.opp_dec_remaining(&ev.card_id);
+            // 对手牌库扣减「二选一」。挂账按离库时的牌库归边（p.mine）：我方牌库隐藏离开、
+            // 进了对手手牌再被打出的，销的是我方那本账（CR-49）
+            match self.cs.pending_deck_exit.shift_remove(&ev.entity_id) {
+                Some(p) if !p.mine => {
+                    self.cs
+                        .opp_deck_origin
+                        .insert(ev.entity_id, ev.card_id.clone());
+                    if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
+                        self.opp_dec_remaining(&ev.card_id);
+                    }
+                    self.cs.opp_deck_debited.insert(ev.entity_id);
                 }
-                self.cs.opp_deck_debited.insert(ev.entity_id);
+                Some(_) => {
+                    self.cs
+                        .my_deck_origin
+                        .insert(ev.entity_id, ev.card_id.clone());
+                    if !self.cs.my_deck_debited.contains(&ev.entity_id) {
+                        if self.cs.my_deck_generated.contains(&ev.entity_id) {
+                            self.dec_created_only(&ev.card_id);
+                        } else {
+                            self.dec_remaining(&ev.card_id);
+                        }
+                        self.cs.my_deck_debited.insert(ev.entity_id);
+                    }
+                }
+                None => {}
             }
             let card = self.cards.get_by_alias(&ev.card_id).cloned();
             if ev.being_played {
@@ -1923,12 +1933,13 @@ impl Tracker {
                 }
             }
         }
-        // 衍生/召唤进场提醒
+        // 衍生/召唤进场提醒（重连快照重放在场随从不是召唤，CR-45）
         if ev.to == "PLAY"
             && ev.from != "HAND"
             && ev.from != "PLAY"
             && !ev.card_id.is_empty()
             && !ev.setup_phase
+            && ev.synthesized_snapshot != Some(true)
             && !self.bg.bg_mode
         {
             let t = self.card_type_alias(&ev.card_id);
@@ -1998,11 +2009,15 @@ impl Tracker {
                 }
                 self.cs.opp_hand.insert(ev.entity_id, rec);
             } else {
+                // 曾离开过对手牌库的非生成实体是原卡组牌：弹回手（PLAY→HAND）等回手不是「生成」，
+                // 否则重打会误计 opp_not_in_deck_played（CR-10）
+                let original_deck_card = self.cs.opp_deck_origin.contains_key(&ev.entity_id)
+                    && !self.cs.opp_deck_generated.contains(&ev.entity_id);
                 let origin = if ev.from == "CREATED" {
                     OppHandOrigin::Created
                 } else if ev.during_mulligan || ev.setup_phase {
                     OppHandOrigin::Start
-                } else if ev.from == "DECK" && !from_mine {
+                } else if (ev.from == "DECK" && !from_mine) || original_deck_card {
                     OppHandOrigin::Drawn
                 } else {
                     OppHandOrigin::Created
@@ -2038,6 +2053,23 @@ impl Tracker {
             return false;
         };
         is_hs_secret_zone_quest(self.cards.get_by_alias(card_id))
+    }
+
+    /// 同一玩家在场奥秘不可同名（CR-48）：`entity_id` 这个在场未知奥秘揭示为 `card_id` 时，
+    /// 与它同时在场的其余未知奥秘都不可能是它。
+    fn exclude_revealed_secret(&mut self, entity_id: i64, card_id: &str) {
+        if card_id.is_empty()
+            || !self.cs.active_secrets.contains_key(&entity_id)
+            || !self.is_secret_card(Some(card_id))
+        {
+            return;
+        }
+        let nid = self.rules.normalize_secret_id(card_id);
+        for (eid, set) in &mut self.cs.active_secrets {
+            if *eid != entity_id {
+                set.insert(nid.clone());
+            }
+        }
     }
 
     /// TS `rememberQuest`。
@@ -2102,8 +2134,12 @@ impl Tracker {
         {
             // 我方奥秘 SHOW_ENTITY 迟到（T-15）：身份等 reveal 补登记
         } else if ev.to == "SECRET" && ev.card_id.is_empty() {
-            // 对手侧盖下时无身份，只能先按奥秘收着
-            self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
+            // 对手侧盖下时无身份，只能先按奥秘收着；重连快照重放同一个奥秘不清掉已有排除（CR-45）
+            if ev.synthesized_snapshot != Some(true)
+                || !self.cs.active_secrets.contains_key(&ev.entity_id)
+            {
+                self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
+            }
             let creator = ev
                 .creator_card_id
                 .clone()
@@ -2116,6 +2152,7 @@ impl Tracker {
             if ev.secret_triggered == Some(true) {
                 self.cs.pending_secret_elims.clear();
             }
+            self.exclude_revealed_secret(ev.entity_id, &ev.card_id);
             self.cs.active_secrets.shift_remove(&ev.entity_id);
             self.cs.secret_creators.shift_remove(&ev.entity_id);
             self.cs.opp_known_secrets.shift_remove(&ev.entity_id);
@@ -3023,5 +3060,6 @@ fn zone_event_of(ev: &ZoneEv) -> PowerEvent {
         card_type: ev.card_type.clone(),
         identity_changed: ev.identity_changed,
         synthesized_snapshot: ev.synthesized_snapshot,
+        secret_triggered_in_play: ev.secret_triggered_in_play,
     }
 }

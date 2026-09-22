@@ -121,6 +121,10 @@ pub struct BgSession {
     pub bg_duo_combat_boards: IndexMap<i64, BgBoardSnap>,
     pub bg_board_collecting: bool,
     pub bg_board_frozen: bool,
+    /// 战斗阶段（我方回合结束 → 我方下个回合开始）。随从池占用的释放守卫只看它：
+    /// `bg_board_frozen` 是阵容快照的冻结位，首攻置位后要留到下场战斗开始才复位，
+    /// 拿它当守卫会把整个商店阶段的卖出 / 三连一起拦下（CR-14）。
+    pub bg_in_combat: bool,
     pub bg_triples_frozen: bool,
     pub bg_play_pos: IndexMap<i64, i64>,
     pub bg_board_snap_turn: i64,

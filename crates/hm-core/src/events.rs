@@ -109,6 +109,10 @@ pub enum PowerEvent {
         /// TS 声明为字面量 `true`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         synthesized_snapshot: Option<bool>,
+        /// 这次打出的 PLAY 块内嵌套了奥秘的 TRIGGER（法术反制等先于延迟发出的 ZONE=PLAY 到达）：
+        /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。只写 `Some(true)`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        secret_triggered_in_play: Option<bool>,
     },
 
     /// 控制权变更（精神控制/偷手牌/换手牌等），zone 不变。
@@ -487,6 +491,7 @@ mod tests {
                 card_type: None,
                 identity_changed: None,
                 synthesized_snapshot: None,
+                secret_triggered_in_play: None,
             },
             PowerEvent::ControlChange {
                 entity_id: 1,

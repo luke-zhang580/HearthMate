@@ -33,6 +33,14 @@ impl Tracker {
             .map(|k| self.cards.secrets_of_class(k, format))
             .unwrap_or_default();
         let pool_ids: Vec<String> = pool.iter().map(|c| c.id.clone()).collect();
+        // 身份已知的在场奥秘：同名奥秘不可同时在场，其余未知奥秘都排除它们（CR-48）
+        let known_ids: Vec<String> = self
+            .cs
+            .opp_known_secrets
+            .iter()
+            .filter(|(eid, _)| self.cs.active_secrets.contains_key(*eid))
+            .map(|(_, card_id)| self.rules.normalize_secret_id(card_id))
+            .collect();
         // 身份已知的奥秘（被偷走的我方奥秘）不参与候选推断
         let sets: Vec<IndexSet<String>> = self
             .cs
@@ -40,8 +48,10 @@ impl Tracker {
             .iter()
             .filter(|(eid, _)| !self.cs.opp_known_secrets.contains_key(*eid))
             .map(|(eid, elim)| {
+                let mut elim = elim.clone();
+                elim.extend(known_ids.iter().cloned());
                 let Some(creator) = self.cs.secret_creators.get(eid) else {
-                    return elim.clone();
+                    return elim;
                 };
                 let related = self.cards.related_groups_of(creator);
                 let allowed = self.rules.secret_ids_from_related_cards(&related.tokens);
@@ -49,9 +59,9 @@ impl Tracker {
                     .rules
                     .secret_source_eliminations(&pool_ids, allowed.as_deref());
                 if extra.is_empty() {
-                    return elim.clone();
+                    return elim;
                 }
-                let mut merged = elim.clone();
+                let mut merged = elim;
                 for id in extra {
                     merged.insert(id);
                 }

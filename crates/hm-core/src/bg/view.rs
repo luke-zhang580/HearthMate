@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::bg::tribes::normalize_bg_race;
+
 use crate::types::{
     BgBoardCardVM, BgBoardSnapVM, BgHeroVM, BgPoolRemainingDoubt, BgVM, MatchBgCombat,
     MatchBgCombatMinion,
@@ -32,9 +34,11 @@ pub fn bg_minion_in_available_races(races: &[String], available: &BTreeSet<Strin
     if races.is_empty() {
         return true;
     }
-    races
-        .iter()
-        .any(|race| race == "ALL" || available.contains(race))
+    // 卡库给 `MECHANICAL`、部落集合是 `MECH`：比较前统一口径（CR-16）
+    races.iter().any(|race| {
+        let race = normalize_bg_race(race);
+        race == "ALL" || available.contains(race)
+    })
 }
 
 /// 「余 n」是否可信。
@@ -79,6 +83,31 @@ mod tests {
             &races(&["MURLOC", "MECH"]),
             &av
         ));
+        assert!(!bg_minion_in_available_races(&races(&["MURLOC"]), &av));
+    }
+
+    /// CR-16：卡库原样给 `MECHANICAL`，`BACON_SUBSET_*` 归一成 `MECH`——比较前必须统一口径，
+    /// 否则本局有机械时机械随从整档消失。
+    #[test]
+    fn card_db_mechanical_matches_mech_subset() {
+        let av = available(&["MECH"]);
+        assert!(bg_minion_in_available_races(&races(&["MECHANICAL"]), &av));
+        assert!(bg_minion_in_available_races(
+            &races(&["MECHANICAL", "BEAST"]),
+            &av
+        ));
+        let beasts = available(&["BEAST"]);
+        assert!(!bg_minion_in_available_races(
+            &races(&["MECHANICAL"]),
+            &beasts
+        ));
+    }
+
+    /// CR-16：ABERRATION（畸变）进白名单后同样按名字比对。
+    #[test]
+    fn aberration_minions_follow_the_subset() {
+        let av = available(&["ABERRATION"]);
+        assert!(bg_minion_in_available_races(&races(&["ABERRATION"]), &av));
         assert!(!bg_minion_in_available_races(&races(&["MURLOC"]), &av));
     }
 
