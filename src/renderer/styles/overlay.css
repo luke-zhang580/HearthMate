@@ -2140,6 +2140,14 @@ body.solo-panel .resize-grip {
     inset 2px 0 0 var(--hm-accent),
     var(--hm-shadow-chip);
 }
+/* 已知 + 悬停：上一条与 hover 同特异性且在后，会把 hover 的 1px 外框整条盖掉（UI-14）。
+   box-shadow 不能叠加，只能三层写全：左缘线 + 外框 + 投影 */
+.ohm-chips .ohm-chip.known:hover {
+  box-shadow:
+    inset 2px 0 0 var(--hm-accent),
+    0 0 0 1px var(--hm-accent-line),
+    var(--hm-shadow-chip);
+}
 
 .ohm-chips .ohm-chip .ohm-gem {
   display: inline-flex;
