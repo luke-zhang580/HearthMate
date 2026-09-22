@@ -96,7 +96,7 @@
 
 **文件与加载**：新建 `src/renderer/styles/tokens.css`，`index.html` 与 `overlay.html` 都在各自 css 之前引入。文件分三段：A 段 `--hm-*` 原语（深色默认值）；B 段 `html[data-base="light"]` 浅色覆盖（只覆盖本表标「浅」列有值的 token）；C 段旧名派生（`--surface: var(--hm-surface-1)` 等）。`main.css` 与 `overlay.css` 的 `:root` 块删除本地值，改为引用 tokens.css（仍在用的同名声明保留以便测试 grep，值改为 `var(--hm-*)`）。
 
-**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 13 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --red / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删。
+**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 12 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删（2026-09-22：`--red` 的最后一处引用 `td.loss` 改走 `--hm-err-text`，已删）。
 
 被删 30 个（实测口径，`src/renderer/styles/*.css` 五份全扫）：
 
@@ -161,8 +161,10 @@
 
 | token | 深色值（对比度 vs `#151517`） | 浅色值（vs `#f2f2f5`） | 用途 | 旧名映射 |
 |---|---|---|---|---|
-| `--hm-accent` | `#3b8de0`（5.3:1） | `#2468c4`（4.9:1） | 可交互 / 当前 / 关联；primary 按钮底；回合预算条 normal 段 | `--accent`、`--hm-accent` |
-| `--hm-accent-hover` | `#5aa0e8`（6.6:1） | `#1f5cb0` | primary hover | `--accent-hover` |
+| `--hm-accent` | `#3b8de0`（5.3:1） | `#2468c4`（4.9:1） | 可交互 / 当前 / 关联；回合预算条 normal 段（**不再作 primary 按钮底**：白字压在上面只有 3.46:1） | `--accent`、`--hm-accent` |
+| `--hm-accent-hover` | `#5aa0e8`（6.6:1） | `#1f5cb0` | 链接 hover | `--accent-hover` |
+| `--hm-accent-fill` | `#2a72c8`（白字 4.84:1） | `#2468c4`（白字 5.45:1） | primary 按钮底（压 `--hm-text-on-accent`）。表中字面值是 tokens.css 的静态兜底（皮肤回退开关关闭时生效）；皮肤注入时一律由 `skinToCssVars` 从生效 accent 同色相往深推到白字 ≥4.5:1（默认 `#3b8de0` → `#2277d1`，4.54:1），hover / active 再各深 4% / 8% | 新（2026-09-22 UI-08） |
+| `--hm-accent-fill-hover` / `-active` | `#2668b7`（5.61:1）/ `#235fa6`（6.44:1） | `#1f5cb0`（6.53:1）/ `#1a4f99`（8.01:1） | primary hover / active：只往深走，任何一档白字都不低于 fill | 新 |
 | `--hm-accent-soft` | `color-mix(in srgb, var(--hm-accent) 14%, transparent)` | 同式 | 选中底、B 级区块底 2% | 新 |
 | `--hm-accent-line` | `color-mix(in srgb, var(--hm-accent) 45%, transparent)` | 同式 | 关联 / hover 1px inset | 新 |
 | `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1f5cb0` | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
@@ -170,7 +172,7 @@
 | `--hm-ok-text` | `#8fcf98`（10.0:1） | `#2e7a40` | 深底上 ok 文字 | 新 |
 | `--hm-warn` | `#d9a441`（8.1:1） | `#93601a`（4.8:1） | 需要处理；回合 ≥55s 段 | `--orange`、`--hm-orange`、`--hm-yellow`（原 `#ffd60a` 废） |
 | `--hm-warn-text` | `#e6bb62`（10.1:1） | `#93601a` | 深底上 warn 文字 | 新 |
-| `--hm-err` | `#d05a4e`（4.6:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段 | `--red`、`--hm-red`、`--danger`（原未定义） |
+| `--hm-err` | `#d05a4e`（4.6:1；悬浮层行底 `#23242b` 上 3.87:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段；**作文字一律用 `--hm-err-text`** | `--red`、`--hm-red`、`--danger`（原未定义） |
 | `--hm-err-text` | `#e88579`（7.0:1） | `#b5453a` | 深底上 err 文字 | 新 |
 | `--hm-info` | `var(--hm-accent)` | 同 | 信息提示（独立 token，不与 accent 混用于语义） | 新 |
 | `--hm-sample` | `#9a8fb0`（6.0:1） | `#6f6390`（4.9:1） | 示例 / 样本不足 / 估算 / 疑似 | `--hm-purple`（原 `#bf5af2`） |
@@ -333,7 +335,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 ### 3.4 费用变化
 
-`--hm-cost-down #7ee2a0`（11.5:1）宝石数字变绿 + 宝石内下角 6px ▼；`--hm-cost-up #ff8a80`（8.0:1）变红 + 上角 ▲。手牌 chip 同色同形。宝石底不换色（否决 C 的「宝石底 = 费用变化」大面积绿，改为数字 + 形状——通道 ③ 的载体是**数字色 + 角标**）。
+`--hm-cost-down #7ee2a0`（11.5:1）宝石 2px 外环变绿 + 宝石内下角 6px ▼；`--hm-cost-up #ff8a80`（8.0:1）外环变红 + 上角 ▲。手牌 chip 同色同形。宝石底与数字色都不换（否决 C 的「宝石底 = 费用变化」大面积绿；2026-09-22 UI-08 又否掉「数字换色」：`#ff8a80` 压在传说宝石金渐变上只有 1.01:1——通道 ③ 的载体改为**外环 + 角标**，外环走 `outline` + `outline-offset:-2px`，与品质内圈的 `box-shadow` 叠加不冲突）。
 
 ### 3.5 留 / 换 / 中（全屏留牌舞台，三态带字）
 
@@ -341,7 +343,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 ### 3.6 胜 / 负 / 平与胜率阈值
 
-胜 `--hm-ok` 700「胜」/ 负 `--hm-err` 700「负」/ 平 `--hm-tie`「平」——永远带字（B）。胜率三档 `wrTone(rate)`：≥56 `--hm-wr-high` ▲ / 45–56 `--hm-wr-mid`（灰，主窗与悬浮层统一，不再黄）● / <45 `--hm-wr-low` ▼；样本 <200 叠 ○ + 「样本 n」（C）。战棋名次 1–4 ok、5–8 err、第 1 名加 `i-star-f`；场均名次 ≤3.5 ok / ≥5 err（C）。示例：战绩页 56.3% ▲；对阵 vs 猎人 48% ●（41 场）；vs 战士 62% ▲。
+胜 `--hm-ok` 700「胜」/ 负 `--hm-err-text` 700「负」/ 平 `--hm-tie`「平」——永远带字（B）。胜率三档 `wrTone(rate)`：≥56 `--hm-wr-high` ▲ / 45–56 `--hm-wr-mid`（灰，主窗与悬浮层统一，不再黄）● / <45 `--hm-wr-low` ▼；样本 <200 叠 ○ + 「样本 n」（C）。战棋名次 1–4 ok、5–8 err、第 1 名加 `i-star-f`；场均名次 ≤3.5 ok / ≥5 err（C）。示例：战绩页 56.3% ▲；对阵 vs 猎人 48% ●（41 场）；vs 战士 62% ▲。
 
 ### 3.7 DK 符文
 
@@ -600,7 +602,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 |---|---|---|---|
 | ① | 左缘 2px 竖线 | 关联 / 已知（`--hm-accent`）、已确认奥秘（`--hm-ok`，唯一例外，恒带 `i-ok-f`） | `.linked`、`.secret-known`、`.hand-chip.known` |
 | ② | 宝石 2px 内环 | 金 / 钻 / 异画 | `.q-1/2/3` |
-| ③ | 宝石数字色 + 6px 角标 | 减费 ▼ `--hm-cost-down` / 加费 ▲ `--hm-cost-up` | `.cost-down / .cost-up`、手牌 chip |
+| ③ | 宝石 2px 外环 + 6px 角标 | 减费 ▼ `--hm-cost-down` / 加费 ▲ `--hm-cost-up` | `.cost-down / .cost-up`、手牌 chip |
 | ④ | 整行淡化 + 删除线 | 已用尽 / 已排除 / 已见（opacity .5 / .32 / .5） | `.depleted / .excluded / .guessSeen`；不可靠数字 → `--hm-unknown` + 「≤」 |
 | ⑤ | 1px 外框 inset | 推荐（`--hm-ok-line` + 「推荐」胶囊）/ 下个对手（`--hm-accent-line` + `i-arrow-right-f`）/ 当前回放（`--hm-accent-line`）/ hover（`--hm-accent-line`） | `.arena-offer-best`、`.next-opp`、`.current` |
 | — | marks 槽 14px 单色图标 | 生成 / 礼物 / 锻造 / 偷取 / buff / 关联链（≤2 枚） | `.marks` |
@@ -796,7 +798,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 | 组件 | 尺寸与规格 | 状态 | 主要 token |
 |---|---|---|---|
-| 按钮 `.btn` | 高 32、padding 0 14、**`border-radius: var(--hm-radius-sm)`（6，不是旧名 `--radius-sm` 8）**、13/500、gap 6（图标 16）；icon-only 28 / 24（悬浮层 20）；**结构**：`<svg class="ic">` + `<span data-i18n>`，`data-i18n` 永不挂在 `<button>` 本体（§2.4 按钮结构） | primary（底 accent 字 `#fff`；hover accent-hover；active `#2a72c0`）/ secondary（底 surface-1 + 1px line；hover surface-hover；active surface-active）/ ghost（无底无边 text-2；hover surface-hover 字 text）/ danger（ghost 变体字 err-text + 1px err-line；hover err-soft）/ disabled .45 / loading（`i-loading` + disabled 保宽）/ focus-visible 2px accent outline offset 2 / toggle（secondary + `aria-pressed` + accent-soft 底 accent-text 字） | `--hm-accent* / --hm-surface-* / --hm-err*` |
+| 按钮 `.btn` | 高 32、padding 0 14、**`border-radius: var(--hm-radius-sm)`（6，不是旧名 `--radius-sm` 8）**、13/500、gap 6（图标 16）；icon-only 28 / 24（悬浮层 20）；**结构**：`<svg class="ic">` + `<span data-i18n>`，`data-i18n` 永不挂在 `<button>` 本体（§2.4 按钮结构） | primary（底 `--hm-accent-fill` 字 `#fff`；hover `--hm-accent-fill-hover`；active `--hm-accent-fill-active`——三档白字都 ≥4.5:1）/ secondary（底 surface-1 + 1px line；hover surface-hover；active surface-active）/ ghost（无底无边 text-2；hover surface-hover 字 text）/ danger（ghost 变体字 err-text + 1px err-line；hover err-soft）/ disabled .45 / loading（`i-loading` + disabled 保宽）/ focus-visible 2px accent outline offset 2 / toggle（secondary + `aria-pressed` + accent-soft 底 accent-text 字） | `--hm-accent* / --hm-surface-* / --hm-err*` |
 | 文本输入 / textarea | 高 32（textarea min 72）、padding 0 10、radius 6、底 surface-3、1px line、13 text、placeholder text-3 | hover line-strong / focus 1px accent + `0 0 0 3px accent-soft` / disabled .45 / invalid 1px err + `.form-msg.err` / readonly 透明 + 虚线 / search 前缀 `i-search` + 右 `i-close` / password 右 `i-eye` 兄弟按钮 + 已设置态 / hotkey 捕获态 1px accent + placeholder | `--hm-surface-3 / --hm-line* / --hm-accent*` |
 | select | 高 32、radius 6、底 surface-3、1px line、右 `i-chevron-down` 12 text-3（data-URI mask）、option 底 `--hm-base-elevated` | 同输入；`.seg-like`（计数器矩阵）always 字 accent-text / never 字 text-3 | 同上 |
 | 开关 `.switch` | 轨 36×20 radius 999 底 `rgba(120,120,128,.36)`、knob 16 白 shadow-1 | on 轨 accent / disabled .45 / focus-visible 轨外 2px accent / 右侧 16px 保存点 | `--hm-accent / --hm-shadow-1` |

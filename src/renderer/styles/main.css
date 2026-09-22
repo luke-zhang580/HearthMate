@@ -21,7 +21,6 @@
   --muted: var(--hm-text-3);
   --accent: var(--hm-accent);
   --green: var(--hm-ok);
-  --red: var(--hm-err);
   --radius: var(--hm-radius-lg);
   --radius-sm: var(--hm-radius-md);
 }
@@ -621,7 +620,7 @@ td.win {
   font-weight: 700;
 }
 td.loss {
-  color: var(--red);
+  color: var(--hm-err-text); /* 文字走 -text：--hm-err 作字不达 AA（UI-08） */
   font-weight: 700;
 }
 

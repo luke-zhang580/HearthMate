@@ -404,7 +404,7 @@ body.solo-panel .panel-tools {
   color: var(--hm-ok);
 }
 .turn-result.loss {
-  color: var(--hm-err);
+  color: var(--hm-err-text); /* 文字走 -text（UI-08） */
 }
 
 /* ---- ④ 告警行 22 ---- */

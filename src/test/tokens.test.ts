@@ -246,7 +246,6 @@ const LIVE_LEGACY = [
   '--muted',
   '--accent',
   '--green',
-  '--red',
   '--radius',
   '--radius-sm',
 ] as const;
@@ -290,6 +289,8 @@ const DELETED_VARS = [
   '--hm-ease',
   // 组件局部（非旧名）：色点已废，值色走 --tone-text
   '--tone',
+  // 2026-09-22 UI-08：最后一处引用 td.loss 改走 --hm-err-text（--hm-err 作字不达 AA），随之删除
+  '--red',
   // 间距阶 --hm-sp-1..7：产品 CSS 从未引用，间距一律写字面值
   '--hm-sp-1',
   '--hm-sp-2',
@@ -314,9 +315,10 @@ function walkTs(dir: string, out: string[]): string[] {
   return out;
 }
 
-test('被删的 37 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外）', () => {
-  // 30 个是 src/renderer/styles 实测的零 var() 引用声明，7 个是只活在设计系统副本里的间距阶
-  assert.equal(DELETED_VARS.length, 37, '被删名单被改动过，请同步规范 §2.1');
+test('被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注释除外）', () => {
+  // 30 个是 src/renderer/styles 实测的零 var() 引用声明，7 个是只活在设计系统副本里的间距阶，
+  // 1 个（--red）是 2026-09-22 最后一处引用改掉后跟着删的
+  assert.equal(DELETED_VARS.length, 38, '被删名单被改动过，请同步规范 §2.1');
   const files = [
     TOKENS,
     MAIN,
@@ -364,4 +366,68 @@ test('窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）', ()
   assert.ok(hits.length >= 1, `tauri.conf.json 里没有 #151517 的窗口底色，实际 ${hits.length} 处`);
   assert.doesNotMatch(conf, /#131120/, '仍残留旧底色 #131120');
   assert.match(read(TOKENS), /--hm-base:\s*#151517/);
+});
+
+/* ───────────────────────── 对比度（数值复核） ───────────────────────── */
+
+/** WCAG 2.x 相对亮度对比度（只收 #rrggbb）；解析失败抛错而不是返回 0 让断言静默通过 */
+function wcag(fg: string, bg: string): number {
+  const rgb = (hex: string): number[] => {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+    assert.ok(m, `不是 #rrggbb：${hex}`);
+    return [0, 2, 4].map((i) => parseInt(m[1]!.slice(i, i + 2), 16));
+  };
+  const lin = (c: number): number => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (c: number[]): number =>
+    0.2126 * lin(c[0]!) + 0.7152 * lin(c[1]!) + 0.0722 * lin(c[2]!);
+  const a = lum(rgb(fg));
+  const b = lum(rgb(bg));
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** 从一条规则体里取 `--name: #hex` 的值；取不到就失败 */
+function tokenHex(body: string, name: string, label: string): string {
+  const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})\\b`).exec(body);
+  assert.ok(m, `${label} 里找不到 ${name} 的十六进制值`);
+  return m[1]!;
+}
+
+test('UI-08：primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1', () => {
+  const css = read(TOKENS);
+  const dark = ruleBody(css, ':root {', 'A 段');
+  const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
+  const white = tokenHex(dark, '--hm-text-on-accent', 'A 段');
+  const rows: [string, string, string, number][] = [];
+  for (const [label, body] of [
+    ['深', dark],
+    ['浅', light],
+  ] as const) {
+    for (const name of ['--hm-accent-fill', '--hm-accent-fill-hover', '--hm-accent-fill-active'])
+      rows.push([label, name, 'on-accent 白字', wcag(white, tokenHex(body, name, label))]);
+  }
+  // err 文字：主窗底、悬浮层行底（#23242b = --hm-row-rgb 35 36 43）、浅色底
+  const errDark = tokenHex(dark, '--hm-err-text', 'A 段');
+  rows.push([
+    '深',
+    '--hm-err-text',
+    '--hm-base',
+    wcag(errDark, tokenHex(dark, '--hm-base', 'A 段')),
+  ]);
+  rows.push(['深', '--hm-err-text', '悬浮层行底 #23242b', wcag(errDark, '#23242b')]);
+  const errLight = tokenHex(light, '--hm-err-text', 'B 段');
+  rows.push([
+    '浅',
+    '--hm-err-text',
+    '--hm-base',
+    wcag(errLight, tokenHex(light, '--hm-base', 'B 段')),
+  ]);
+  const bad = rows
+    .filter((r) => r[3] < 4.5)
+    .map((r) => `${r[0]} ${r[1]} on ${r[2]}: ${r[3].toFixed(2)}`);
+  assert.deepEqual(bad, [], `不达 AA：\n${bad.join('\n')}`);
+  // 反证：accent 本身压白字确实不达标（这才需要单独一档 fill）
+  assert.ok(wcag(white, tokenHex(dark, '--hm-accent', 'A 段')) < 4.5);
 });

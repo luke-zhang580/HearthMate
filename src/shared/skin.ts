@@ -907,6 +907,24 @@ function textVariant(color: Rgb, bg: Rgb): string {
   return rgbToHex(cur);
 }
 
+/** 实底填充上压的字色（tokens.css `--hm-text-on-accent`，两种基底都是白） */
+const ON_ACCENT: Rgb = { r: 255, g: 255, b: 255, a: 1 };
+/** AA 正文门槛：primary 按钮 13px 字不是大字号，按 4.5:1 算 */
+export const FILL_MIN_CONTRAST = 4.5;
+
+/**
+ * accent → 实底填充色（UI-08）：同色相往深推，直到白字 ≥4.5:1 或到头。
+ * accent 本身够深（浅色基底的 #2468c4）就原样用。
+ */
+function fillVariant(color: Rgb): Rgb {
+  // 按落盘后的十六进制值判定：取整可能把 4.50 抹成 4.49
+  const snap = (c: Rgb): Rgb => parseColor(rgbToHex(c)) ?? c;
+  let cur = snap(color);
+  for (let i = 0; i < 40 && contrast(ON_ACCENT, cur) < FILL_MIN_CONTRAST; i += 1)
+    cur = snap(adjustLightness(cur, false, 0.01));
+  return cur;
+}
+
 /** 对比度兜底（§7.2）：<3:1 时同色相 L±20，仍不足回默认 */
 function ensureContrast(
   value: string,
@@ -1087,6 +1105,12 @@ export function skinToCssVars(
   out['--hm-accent-line'] = `color-mix(in srgb, ${accent} ${skin.accent.linePct}%, transparent)`;
   out['--hm-accent-text'] =
     resolveColor(skin.accent.text, base, '') || textVariant(accentRgb2, contrastBg);
+  // primary 按钮底：accent 对白字常常不到 4.5:1（默认 #3b8de0 只有 3.46:1），另派生一档实底；
+  // hover / active 只往深走，三档白字都不低于 fill 本身（UI-08）
+  const fill = fillVariant(accentRgb2);
+  out['--hm-accent-fill'] = rgbToHex(fill);
+  out['--hm-accent-fill-hover'] = rgbToHex(adjustLightness(fill, false, 0.04));
+  out['--hm-accent-fill-active'] = rgbToHex(adjustLightness(fill, false, 0.08));
 
   /* ---- 状态六色 + 派生 ---- */
   const statusVars: [string, string][] = [
