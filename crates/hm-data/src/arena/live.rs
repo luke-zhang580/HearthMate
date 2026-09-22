@@ -1,5 +1,5 @@
 //! 直播选秀态：哪一轮在「进行中」、已入组的牌有哪些、三选一取哪一份
-//! （TS：`src/main/arenaLive.ts` + `arenaPickScore.ts` 里与存储相邻的那几个纯函数）。
+//! （TS：`archive/electron-ts:src/main/arenaLive.ts` + `arenaPickScore.ts` 里与存储相邻的那几个纯函数）。
 //!
 //! # 本波次的边界
 //!

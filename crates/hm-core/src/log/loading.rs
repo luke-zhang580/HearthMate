@@ -1,4 +1,4 @@
-//! `src/main/hs/loadingScreen.ts` 的机械翻译：
+//! `archive/electron-ts:src/main/hs/loadingScreen.ts` 的机械翻译：
 //! LoadingScreen.log 解析，追踪当前游戏场景（主界面 / 构筑 / 竞技场 / 对局中…）。
 
 use std::sync::LazyLock;

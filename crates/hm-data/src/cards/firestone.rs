@@ -1,4 +1,4 @@
-//! Firestone 解包快照（`src/main/firestonePack.ts` + `firestoneExtract.ts`）。
+//! Firestone 解包快照（`archive/electron-ts:src/main/firestonePack.ts` + `firestoneExtract.ts`）。
 //!
 //! `RELATED_CARDS` / `DARK_GIFTS` / 具名分组 / 公开端点的结构校验、择优加载与查询。
 //!
@@ -429,7 +429,7 @@ where
 
 /* ───────── hs/handPools.ts 的具名池判定（CardsDb::special_pool_key 依赖） ───────── */
 
-/// 对手手牌特殊池白名单（`src/main/hs/handPools.ts` 的 `SPECIAL_HAND_POOLS`，保序）。
+/// 对手手牌特殊池白名单（`archive/electron-ts:src/main/hs/handPools.ts` 的 `SPECIAL_HAND_POOLS`，保序）。
 pub const SPECIAL_HAND_POOLS: [&str; 13] = [
     "CONCOCTIONS",
     "DARK_GIFTS",

@@ -1,4 +1,4 @@
-//! 卡组库（TS：`src/main/deckLibrary.ts` 的 `DeckLibrary`）。
+//! 卡组库（TS：`archive/electron-ts:src/main/deckLibrary.ts` 的 `DeckLibrary`）。
 //!
 //! # 磁盘格式
 //!

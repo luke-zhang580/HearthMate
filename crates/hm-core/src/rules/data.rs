@@ -1,4 +1,4 @@
-//! 规则表的外置载入（TS: `src/main/hs/ruleData.ts`）。
+//! 规则表的外置载入（TS: `archive/electron-ts:src/main/hs/ruleData.ts`）。
 //!
 //! | TS | Rust |
 //! | --- | --- |

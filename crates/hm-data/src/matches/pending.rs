@@ -1,4 +1,4 @@
-//! 战绩落库失败的受控重试（TS：`src/main/pendingMatches.ts`，规格 T-02 / T-04）+
+//! 战绩落库失败的受控重试（TS：`archive/electron-ts:src/main/pendingMatches.ts`，规格 T-02 / T-04）+
 //! 启动 catchup 的侧车补录队列（TS `stats.ts` 里的 `*SidecarEnrichment*`，规格 P2-20）。
 //!
 //! # `pending-matches.json` 的字节格式

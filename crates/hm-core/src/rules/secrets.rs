@@ -1,4 +1,4 @@
-//! 奥秘助手的触发规则表与条件 DSL（TS: `src/main/hs/secrets.ts`）。
+//! 奥秘助手的触发规则表与条件 DSL（TS: `archive/electron-ts:src/main/hs/secrets.ts`）。
 //!
 //! 记录「我做了某动作而奥秘没有触发」时可以排除的奥秘。key 为基础 cardId
 //!（`CORE_` / `VAN_` 前缀在匹配时会被归一化）。不在表里的奥秘不会被自动排除

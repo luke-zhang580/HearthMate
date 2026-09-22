@@ -1,4 +1,4 @@
-//! OutFinder 式生成 / 发现池（TS: `src/main/hs/outFinder.ts`）。
+//! OutFinder 式生成 / 发现池（TS: `archive/electron-ts:src/main/hs/outFinder.ts`）。
 //!
 //! 查询卡 → 符合规则的确定集合。`source` 缺省为收藏；牌库 / 手牌 / 已亡 / 对手已亡 /
 //! 对手牌库 / 对手职业 / 本局已打出 / 对手已打出 / 本局弃牌为对局内集合。

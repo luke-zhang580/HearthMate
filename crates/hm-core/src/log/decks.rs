@@ -1,4 +1,4 @@
-//! `src/main/hs/decksLog.ts` 的机械翻译。
+//! `archive/electron-ts:src/main/hs/decksLog.ts` 的机械翻译。
 //!
 //! Decks.log 解析：排队进入对局时游戏会打印当前使用的套牌（含卡组码），
 //! 这是「自动检测当前卡组」的数据来源（构筑 / 竞技场都适用）。

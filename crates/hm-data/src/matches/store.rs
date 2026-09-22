@@ -1,4 +1,4 @@
-//! 战绩存储（TS：`src/main/stats.ts` 的 `MatchStore`）。
+//! 战绩存储（TS：`archive/electron-ts:src/main/stats.ts` 的 `MatchStore`）。
 //!
 //! # 磁盘布局与字节级格式
 //!

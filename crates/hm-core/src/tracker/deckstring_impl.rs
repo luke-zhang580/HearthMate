@@ -19,7 +19,7 @@ use crate::deckstring::{decode_deckstring, extract_deckstring};
 
 use super::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
 
-/// hm-core 自带的卡组码编解码（`src/main/deckstring.ts`）。
+/// hm-core 自带的卡组码编解码（`archive/electron-ts:src/main/deckstring.ts`）。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HmDeckstring;
 

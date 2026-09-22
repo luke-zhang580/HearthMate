@@ -1,6 +1,6 @@
 //! 内置原型库对拍（W1-cards-cloud）。
 //!
-//! 重放 `src/main/test/archetypes.test.ts` 里「内置数据」那一组断言的**语义**，
+//! 重放 `archive/electron-ts:src/main/test/archetypes.test.ts` 里「内置数据」那一组断言的**语义**，
 //! 数据源是仓库里的 `data/archetypes.json` 本体（不另造夹具——人工策展的那份文件
 //! 就是金标，复制一份只会漂移）。覆盖：
 //!

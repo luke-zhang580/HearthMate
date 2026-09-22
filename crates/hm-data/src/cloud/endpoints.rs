@@ -1,4 +1,4 @@
-//! Firestone 公开统计端点配置（`src/main/cloudEndpoints.ts`）：内置默认 + 用户覆盖 + 本机解包热修。
+//! Firestone 公开统计端点配置（`archive/electron-ts:src/main/cloudEndpoints.ts`）：内置默认 + 用户覆盖 + 本机解包热修。
 //!
 //! # 磁盘格式
 //!

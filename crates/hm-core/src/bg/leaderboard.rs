@@ -1,4 +1,4 @@
-//! 战棋官方榜 MMR（`src/main/bgLeaderboard.ts`）的**纯逻辑**部分。
+//! 战棋官方榜 MMR（`archive/electron-ts:src/main/bgLeaderboard.ts`）的**纯逻辑**部分。
 //!
 //! 【真实响应形状】（2026-09-09 实测 hearthstone.blizzard.com，US / CN 均可）：
 //! `{ seasonId, leaderboard: { rows: [{ rank, accountid, rating }, …] }, regions, region }`。

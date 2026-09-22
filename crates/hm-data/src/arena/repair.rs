@@ -1,5 +1,5 @@
 //! 一次性历史修复：用磁盘上的 `Arena.log` / `Decks.log` 重放修好 `arena.json`
-//! （TS：`src/main/arenaRepair.ts`）。
+//! （TS：`archive/electron-ts:src/main/arenaRepair.ts`）。
 //!
 //! # 它修的是什么
 //!

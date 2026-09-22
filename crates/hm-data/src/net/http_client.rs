@@ -1,4 +1,4 @@
-//! 受限 fetch 的注入接口（`src/main/fetchSafe.ts` 的 Rust 侧收口）。
+//! 受限 fetch 的注入接口（`archive/electron-ts:src/main/fetchSafe.ts` 的 Rust 侧收口）。
 //!
 //! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数，W1-stores），
 //! > 本文件只管注入面与传输。[`ReqwestHttpClient`] 每次请求先把 [`HttpRequest`]
@@ -8,7 +8,7 @@
 //!
 //! # TS → Rust 对应
 //!
-//! | TS（`src/main/fetchSafe.ts`） | Rust |
+//! | TS（`archive/electron-ts:src/main/fetchSafe.ts`） | Rust |
 //! | --- | --- |
 //! | `fetchBytesLimited(url, { maxBytes, timeoutMs, userAgent, maxAttempts, retryBaseDelayMs, headers, redirectHosts })` | [`HttpClient::fetch_bytes_limited`] + [`HttpRequest`] |
 //! | `FetchPolicy.fetchFn`（测试注入） | 实现 [`HttpClient`] 的任意类型（[`StubHttpClient`] 即测试桩） |

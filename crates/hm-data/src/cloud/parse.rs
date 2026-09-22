@@ -1,4 +1,4 @@
-//! Firestone 云统计的**纯**解析、切片选择与展示辅助（`src/main/cloudParse.ts`）。不含网络 / 磁盘。
+//! Firestone 云统计的**纯**解析、切片选择与展示辅助（`archive/electron-ts:src/main/cloudParse.ts`）。不含网络 / 磁盘。
 //!
 //! 金标：`fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}` 七组由
 //! `crates/hm-golden/tests/cloud_parse.rs` 逐条对拍。

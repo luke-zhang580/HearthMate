@@ -1,4 +1,4 @@
-//! 竞技场赛季窗口与摘要（TS：`src/main/arenaSeason.ts` + `src/shared/arena.ts`）。
+//! 竞技场赛季窗口与摘要（TS：`archive/electron-ts:src/main/arenaSeason.ts` + `src/shared/arena.ts`）。
 //!
 //! # 窗口口径只有一处
 //!

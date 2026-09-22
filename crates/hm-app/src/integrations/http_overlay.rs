@@ -1,4 +1,4 @@
-//! OBS 浏览器源 HTTP 覆盖页（`src/main/httpOverlay.ts` → `axum` + `hyper`）。
+//! OBS 浏览器源 HTTP 覆盖页（`archive/electron-ts:src/main/httpOverlay.ts` → `axum` + `hyper`）。
 //!
 //! 只绑 `127.0.0.1`，两条路由：
 //!

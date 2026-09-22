@@ -1,4 +1,4 @@
-//! `src/main/hs/powerLog.ts` 的逐函数机械翻译。
+//! `archive/electron-ts:src/main/hs/powerLog.ts` 的逐函数机械翻译。
 //!
 //! Power.log 解析器：把炉石输出的 `GameState.DebugPrintPower()` 日志流还原成
 //! 实体（entity）/ 标签（tag）状态机，并对外发出语义化事件

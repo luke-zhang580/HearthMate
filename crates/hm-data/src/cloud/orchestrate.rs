@@ -1,4 +1,4 @@
-//! 云统计编排的**纯策略层**（`src/main/mainCloud.ts`）。
+//! 云统计编排的**纯策略层**（`archive/electron-ts:src/main/mainCloud.ts`）。
 //!
 //! TS 的 `mainCloud.ts` 一半是 Electron 定时器与 `AppContext` 读写（那部分归 hm-app），
 //! 一半是「此刻该不该刷 / 刷完怎么记时间戳 / 退避多久」的判定。本模块只移植后者，

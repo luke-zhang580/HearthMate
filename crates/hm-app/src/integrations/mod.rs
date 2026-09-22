@@ -1,6 +1,6 @@
 //! # 外部集成：OBS 录像 / Twitch 聊天机器人 / OBS 浏览器源 HTTP 覆盖页 / 主播模式脱敏 / 密钥存储
 //!
-//! 对应 TS 的 `src/main/{obs,twitchBot,httpOverlay,mainIntegrations,streamerMode}.ts`
+//! 对应 TS 的 `archive/electron-ts:src/main/{obs,twitchBot,httpOverlay,mainIntegrations,streamerMode}.ts`
 //! 与 `src/shared/streamer.ts`（规格 `docs/rust/00-架构与阶段.md` §3 倒数第四行）。
 //!
 //! ## 1. TS → Rust 对应表
@@ -37,14 +37,14 @@
 //!
 //! ## 2. 砍掉的 OBS 状态位清单
 //!
-//! 审阅结论：`src/main/obs.ts` 的 `ObsClient` 为了「端点迁移期间不丢录像所有权」堆了
+//! 审阅结论：`archive/electron-ts:src/main/obs.ts` 的 `ObsClient` 为了「端点迁移期间不丢录像所有权」堆了
 //! 一套跨连接的多版本状态机，实际只服务三条用户可见语义。本移植**只保留**：
 //!
 //! 1. **开局开录**（`inGame` 上沿 → `StartRecord`）；
 //! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`]）；
 //! 3. **我们开的才停**（`owned` 为真才发 `StopRecord`；他人录像只置提示位不打断）。
 //!
-//! 逐条砍掉的 TS 字段 / 机制（`src/main/obs.ts` 行号为 d4448bb 时的位置）：
+//! 逐条砍掉的 TS 字段 / 机制（`archive/electron-ts:src/main/obs.ts` 行号为 d4448bb 时的位置）：
 //!
 //! | TS 字段 / 机制 | 行 | 砍掉的理由 |
 //! | --- | --- | --- |
@@ -111,7 +111,7 @@ pub mod secrets;
 pub mod streamer;
 pub mod twitch;
 
-/// 今日战绩（`src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`）。
+/// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`）。
 ///
 /// Twitch 的 `!wr` 用它作 `{w}` / `{l}` 的替换值。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

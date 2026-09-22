@@ -149,7 +149,7 @@ fn counter_modes_cover_all_ids_in_order() {
     );
 }
 
-/// 默认设置必须与 `src/main/settings.ts` 的 `defaultSettings` 逐字段一致
+/// 默认设置必须与 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings` 逐字段一致
 ///（夹具里的 settings 段就是从那边导出来的；`lang` 依系统 locale 变化，单独排除）。
 #[test]
 fn default_settings_match_ts() {

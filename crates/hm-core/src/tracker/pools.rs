@@ -1,4 +1,4 @@
-//! `src/main/trackerPools.ts` 的机械翻译：`graveVM` 入口 + `dynamicRelated`。
+//! `archive/electron-ts:src/main/trackerPools.ts` 的机械翻译：`graveVM` 入口 + `dynamicRelated`。
 //!
 //! # `dynamicRelated` 的分派顺序（五支）
 //!

@@ -1,5 +1,5 @@
 //! 开局码 / 侧车牌集 → 权威牌集，以及选牌的张数与传说团队预览规范化
-//! （TS：`src/main/arenaDeckSync.ts` + `arenaStore.ts` 里的 `*ArenaPicks*` 一组）。
+//! （TS：`archive/electron-ts:src/main/arenaDeckSync.ts` + `arenaStore.ts` 里的 `*ArenaPicks*` 一组）。
 //!
 //! # 提交优先级（规格 N03 / X-01）
 //!

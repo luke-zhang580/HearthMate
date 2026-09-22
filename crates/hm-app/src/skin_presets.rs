@@ -1,4 +1,4 @@
-//! 命名用户皮肤预设：与 Electron `src/main/skinFiles.ts` 共用磁盘口径。
+//! 命名用户皮肤预设：与 Electron `archive/electron-ts:src/main/skinFiles.ts` 共用磁盘口径。
 //!
 //! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
 //! 旧 `custom:` / `current` 迁移只复制不删除，索引最后原子提交。

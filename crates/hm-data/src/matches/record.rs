@@ -1,4 +1,4 @@
-//! 单条战绩的清洗、身份键与纯汇总（TS：`src/main/stats.ts` 的 `sanitizeMatchRecord` /
+//! 单条战绩的清洗、身份键与纯汇总（TS：`archive/electron-ts:src/main/stats.ts` 的 `sanitizeMatchRecord` /
 //! `matchRecordKey` / `matchIdentityPayload` 一组，外加 `src/shared/matches.ts` 的纯函数）。
 //!
 //! # 身份键有三套，互不替代

@@ -1,4 +1,4 @@
-//! 声明式专用计数器的表与纯函数（TS: `src/main/hs/specialCounters.ts`）。
+//! 声明式专用计数器的表与纯函数（TS: `archive/electron-ts:src/main/hs/specialCounters.ts`）。
 //!
 //! Auto：职业 / 已观测数值，外加已核实协同卡白名单（卡组或已打出）。
 //! 玩家标签名来自 HearthSim GameTag（`CORPSES` / `JADE_GOLEM` / `INVOKE_COUNTER` /

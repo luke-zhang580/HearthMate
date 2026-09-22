@@ -2,8 +2,8 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `src/main/archetypes.ts` | [`db`] |
-//! | `src/main/archetypesRefresh.ts` | [`refresh`] |
+//! | `archive/electron-ts:src/main/archetypes.ts` | [`db`] |
+//! | `archive/electron-ts:src/main/archetypesRefresh.ts` | [`refresh`] |
 
 pub mod db;
 pub mod refresh;

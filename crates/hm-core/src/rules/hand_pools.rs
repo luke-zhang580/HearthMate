@@ -1,4 +1,4 @@
-//! 对手手牌特殊池与附魔（TS: `src/main/hs/handPools.ts`）。
+//! 对手手牌特殊池与附魔（TS: `archive/electron-ts:src/main/hs/handPools.ts`）。
 //!
 //! Firestone 具名组 + `ATTACHED` 附魔。只认解包 `groups` 白名单，不猜卡名。
 //! 组表由 `hm-data`（`data/firestone-pack.json` 的 `groups`）提供，本模块只做匹配。

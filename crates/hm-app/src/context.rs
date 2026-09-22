@@ -1,4 +1,4 @@
-//! 主进程运行时状态（`src/main/mainContext.ts` 的 `AppContext`）。
+//! 主进程运行时状态（`archive/electron-ts:src/main/mainContext.ts` 的 `AppContext`）。
 //!
 //! TS 版把 40+ 个模块级 `let` 收进一个对象并按「谁拥有写权」分组；这里沿用同一分组，
 //! 但把它放进 `tauri::State<AppContext>`，内部用一把 [`Mutex`] 保护。

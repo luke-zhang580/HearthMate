@@ -1,6 +1,6 @@
 //! 日志解析：Power.log / Decks.log / Arena.log / LoadingScreen.log 与 tail 纯算法。
 //!
-//! 本模块是 TS 侧 `src/main/hs/**` 的逐函数机械翻译。W1-parser 交付。
+//! 本模块是 TS 侧 `archive/electron-ts:src/main/hs/**` 的逐函数机械翻译。W1-parser 交付。
 //!
 //! # 与 TS 的对应表
 //!

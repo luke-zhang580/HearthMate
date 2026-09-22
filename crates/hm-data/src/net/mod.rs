@@ -1,4 +1,4 @@
-//! 受限 fetch（TS：`src/main/fetchSafe.ts`）。
+//! 受限 fetch（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
 //!
 //! # 本包只提供策略，不发请求
 //!

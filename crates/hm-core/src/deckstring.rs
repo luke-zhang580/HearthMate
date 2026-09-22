@@ -1,4 +1,4 @@
-//! 炉石卡组码（deckstring）编解码（TS: `src/main/deckstring.ts`）。
+//! 炉石卡组码（deckstring）编解码（TS: `archive/electron-ts:src/main/deckstring.ts`）。
 //!
 //! 格式：`base64( 0x00, varint version, varint format, heroes[], x1 卡列表, x2 卡列表,
 //! (dbfId,count) 列表, 可选备牌区 )`。参考 HearthSim 社区对格式的公开描述。

@@ -1,4 +1,4 @@
-//! 品质档案（TS：`src/main/quality.ts` 的 `QualityStore`）。
+//! 品质档案（TS：`archive/electron-ts:src/main/quality.ts` 的 `QualityStore`）。
 //!
 //! 记住「某张卡（dbfId）见过的最高品质」：1 金色 / 2 钻石 / 3 异画。
 //! 对局中从 `Power.log` 的 `PREMIUM` 标签学习，跨对局持久化——

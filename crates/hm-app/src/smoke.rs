@@ -1,4 +1,4 @@
-//! `--smoke` 冒烟模式（`src/main/smokeArgs.ts` + `main.ts` 的 smoke 段）。
+//! `--smoke` 冒烟模式（`archive/electron-ts:src/main/smokeArgs.ts` + `main.ts` 的 smoke 段）。
 //!
 //! 打包件的自检：起主窗与悬浮层、等两者的渲染层都发出 `renderer-ready`（上限
 //! [`SMOKE_RENDERER_TIMEOUT_MS`]），写一行结果文件、退出。

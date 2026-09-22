@@ -1,4 +1,4 @@
-//! 原子写（TS：`src/main/fsSafe.ts` 的 `writeFileAtomic` / `writeFileAtomicAsync` /
+//! 原子写（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `writeFileAtomic` / `writeFileAtomicAsync` /
 //! `writeJsonAtomic` / `writeJsonAtomicAsync` / `cleanupStaleTempFiles`）。
 //!
 //! # 磁盘上发生了什么

@@ -1,5 +1,5 @@
 //! 卡图磁盘缓存（`<userData>/cards/art`）+ `card-art://` 协议的数据层
-//! （`src/main/cardArtCache.ts`）。
+//! （`archive/electron-ts:src/main/cardArtCache.ts`）。
 //!
 //! 职责边界：路径 / 校验 / 淘汰这些纯逻辑放这里并单测，Tauri 的
 //! `register_uri_scheme_protocol` 注册留在 hm-app（只做最小接线，见 [`super::url`] 模块头）。

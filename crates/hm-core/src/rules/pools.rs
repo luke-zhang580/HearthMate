@@ -1,4 +1,4 @@
-//! 墓地机制池与抽牌池规则表（TS: `src/main/hs/poolRules.ts`）。
+//! 墓地机制池与抽牌池规则表（TS: `archive/electron-ts:src/main/hs/poolRules.ts`）。
 //!
 //! 白名单覆盖「查询墓地的牌」（复活术 / 恩佐斯 / 任何鳍等），不是池内成员本身。
 //! 未知新卡用名称启发式兜底（恩佐斯 / Anyfin / 明确复活法术名），

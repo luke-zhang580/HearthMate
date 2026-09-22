@@ -1,6 +1,6 @@
 //! Tracker ↔ 战棋（W1-bg）的唯一接缝。
 //!
-//! # 方法表：`src/main/trackerBg.ts` 的 `BgOps` 里**被构筑侧调用**的那些
+//! # 方法表：`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps` 里**被构筑侧调用**的那些
 //!
 //! TS 的 `BgOps` 有 80 余个方法，但只有下面这些被 `trackerBg.ts` 之外的生产代码调用；
 //! 其余（`computeBgTriplesNear` / `applyBgBoardSnap` / `bgSimBlock` …）是内部实现，

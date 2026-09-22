@@ -1,4 +1,4 @@
-//! 战棋随从池（`src/main/hs/specialCounters.ts` 的 `bgPool*` + `BgOps.noteBgPoolHolding`
+//! 战棋随从池（`archive/electron-ts:src/main/hs/specialCounters.ts` 的 `bgPool*` + `BgOps.noteBgPoolHolding`
 //! / `bgPoolVM`）。
 //!
 //! # 占用口径（B1）

@@ -1,4 +1,4 @@
-//! `src/main/gameSession.ts` 的机械翻译：对局会话两块状态与其工厂。
+//! `archive/electron-ts:src/main/gameSession.ts` 的机械翻译：对局会话两块状态与其工厂。
 //!
 //! TS 侧 `emptyConstructedSession()` / `emptyBgSession()` 是「整体换新实例」的重置口径，
 //! Rust 侧直接用 `Default`（字段一一对应，漏赋值由类型系统兜住，与 TS 的工厂同义）。

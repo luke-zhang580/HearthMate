@@ -1,4 +1,4 @@
-//! `src/main/trackerCs.ts` 的机械翻译：构筑会话的事件处理。
+//! `archive/electron-ts:src/main/trackerCs.ts` 的机械翻译：构筑会话的事件处理。
 //!
 //! TS 的 `CsOps` 持一个 `host: CsHost` 反向引用；Rust 侧全部并进 `impl Tracker`，
 //! 方法名与 TS 同名（`onZone` → `on_zone` …），方法体逐行对照。

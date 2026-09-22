@@ -1,5 +1,5 @@
-//! 轮次排序、对局归属与 W/L 记账（TS：`src/main/arenaStore.ts` 里的纯函数
-//! + `src/main/arenaRuns.ts` 中与云统计无关的那部分）。
+//! 轮次排序、对局归属与 W/L 记账（TS：`archive/electron-ts:src/main/arenaStore.ts` 里的纯函数
+//! + `archive/electron-ts:src/main/arenaRuns.ts` 中与云统计无关的那部分）。
 //!
 //! # 对局怎么钉到轮次上（规格 D3）
 //!

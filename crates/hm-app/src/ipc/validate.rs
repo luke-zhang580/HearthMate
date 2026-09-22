@@ -1,4 +1,4 @@
-//! 入参校验器（`src/main/ipcSchema.ts` 的 `parse*` 一族，逐条移植）。
+//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族，逐条移植）。
 //!
 //! **渲染进程不可信**：类型、长度、白名单在这里收口，命令体再碰 store / 文件系统。
 //! 每个函数都保留 TS 侧的「宽松归一化 vs 直接拒收」取舍——两者语义不同，

@@ -1,6 +1,6 @@
 //! Tracker ↔ 规则表（W1-rules）的唯一接缝。
 //!
-//! # 方法表：每一项都对应 `src/main/hs/*` 的一个导出，逐处列出 TS 调用点
+//! # 方法表：每一项都对应 `archive/electron-ts:src/main/hs/*` 的一个导出，逐处列出 TS 调用点
 //!
 //! | `RulesProvider` 方法 | TS 导出（文件:行） | tracker 侧调用点 |
 //! | --- | --- | --- |

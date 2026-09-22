@@ -1,4 +1,4 @@
-//! 战棋会话操作（`src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
+//! 战棋会话操作（`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
 //!
 //! TS 侧 `BgOps` 只负责「读写 Tracker 的 bg/cs 会话块」，而战棋事件的分派散在
 //! `trackerCs.onZone/onEntityTag/onPlayerTag/onControlChange/onReveal/onAttack` 与

@@ -1,4 +1,4 @@
-//! 密钥存储（`src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
+//! 密钥存储（`archive/electron-ts:src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
 //!
 //! 需要长期保存的三个密钥：
 //!
@@ -56,7 +56,7 @@ pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_H
 /// 凭据管理器里的服务名（Windows 凭据的 Target Name 前缀）。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
-/// Electron `safeStorage` 密文的前缀（`src/main/settings.ts:17`）。
+/// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
 pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
 
 /// Electron 版覆盖页 token 的独立文件（`userData/http-overlay.token`，CR-38 迁移源）。

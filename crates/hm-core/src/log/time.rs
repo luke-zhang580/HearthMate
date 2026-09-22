@@ -1,4 +1,4 @@
-//! `src/main/hs/logTime.ts` 的机械翻译：炉石日志的时间锚（L7）。
+//! `archive/electron-ts:src/main/hs/logTime.ts` 的机械翻译：炉石日志的时间锚（L7）。
 //!
 //! 日志行只有时分秒、没有日期，所以任何绝对时刻都要靠一个「锚」：
 //! - 实时行锚当前墙钟（会话可跨日，启动时的 mtime 会逐渐过期）；

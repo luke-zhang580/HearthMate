@@ -1,4 +1,4 @@
-//! 竞技场轮次存储与相关纯逻辑（TS：`src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
+//! 竞技场轮次存储与相关纯逻辑（TS：`archive/electron-ts:src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
 //! + `src/shared/arena.ts`）。
 //!
 //! | 子模块 | 管什么 |

@@ -7,7 +7,7 @@
 //!
 //! P0-A 的骨架让 `get_by_alias` / `get_by_dbf` 返回 [`crate::types::CardLiteVM`]。
 //! `CardLiteVM` 是**渲染契约**（`src/shared/types.ts`），只有 9 个字段；而 TS 侧
-//! `CardsDb.get*` 返回的是 `src/main/cards.ts` 的 `CardData`（21 个字段），tracker
+//! `CardsDb.get*` 返回的是 `archive/electron-ts:src/main/cards.ts` 的 `CardData`（21 个字段），tracker
 //! 逐事件路径要读其中的 `dbfId` / `cardClass` / `classes` / `races` / `spellSchool` /
 //! `runeCost` / `set` / `collectible` —— 这些在 `CardLiteVM` 里根本不存在，
 //! 骨架签名无法支撑状态机。据此：
@@ -51,7 +51,7 @@ pub struct RuneCost {
     pub unholy: i64,
 }
 
-/// 卡库里的一张牌（`src/main/cards.ts` 的 `CardData` 逐字段翻译）。
+/// 卡库里的一张牌（`archive/electron-ts:src/main/cards.ts` 的 `CardData` 逐字段翻译）。
 ///
 /// 字段名按 TS 同名字段转写；`type` 是 Rust 关键字，改名 `card_type`。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -149,7 +149,7 @@ pub struct RelatedGroups {
     pub tokens: Vec<CardData>,
 }
 
-/// TS `CardPoolFormat`（`src/main/cards.ts`）：奥秘候选 / 生成池的格式裁剪档。
+/// TS `CardPoolFormat`（`archive/electron-ts:src/main/cards.ts`）：奥秘候选 / 生成池的格式裁剪档。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardPoolFormat {
     /// 只取标准合法系列。

@@ -1,4 +1,4 @@
-//! OBS 自动录制（`src/main/obs.ts` → `obws`）。
+//! OBS 自动录制（`archive/electron-ts:src/main/obs.ts` → `obws`）。
 //!
 //! 传输与协议由 [`obws`] 负责：Hello (op 0) → Identify (op 1) → Identified (op 2)、
 //! `StartRecord` / `StopRecord` / `GetRecordStatus` 的请求-响应对账、以及

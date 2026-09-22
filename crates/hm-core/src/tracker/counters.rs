@@ -1,4 +1,4 @@
-//! `src/main/trackerCounters.ts` 的机械翻译：`CountersVM` + 协同判定与记忆化。
+//! `archive/electron-ts:src/main/trackerCounters.ts` 的机械翻译：`CountersVM` + 协同判定与记忆化。
 //!
 //! 规则表相关的部分经 [`super::rules_api::RulesProvider`]；吃卡库闭包的计数
 //! （`countPlayedWithMechanic` / `countPlayedSpellSchool` / `countPlayedWithType` /

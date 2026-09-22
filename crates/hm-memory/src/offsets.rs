@@ -12,7 +12,9 @@ use serde::Deserialize;
 pub const EMBEDDED_JSON: &str = include_str!("../offsets/unity-mono-x64.json");
 
 /// 内嵌表的方案标识；真正上报的是表里的 `schema` 字段，这里只作门禁对照
-/// （Node 端 `sidecarHandshakeCompatible` 要求以 `unity2019-22/` 开头）。
+/// （以 `unity2019-22/` 开头：源自已归档的
+/// `archive/electron-ts:src/main/memoryReader.ts` 的 `sidecarHandshakeCompatible`，
+/// Rust 宿主在进程内直连本 crate，已不再做握手校验）。
 #[cfg(test)]
 pub const EMBEDDED_SCHEMA: &str = "unity2019-22/v2";
 

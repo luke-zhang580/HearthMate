@@ -1,4 +1,4 @@
-//! `src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
+//! `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
 //!
 //! TS 侧是**判别联合**（discriminated union），判别键是 `type`：
 //!

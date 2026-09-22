@@ -1,4 +1,4 @@
-//! 主播模式脱敏（`src/main/streamerMode.ts` + `src/shared/streamer.ts`）。
+//! 主播模式脱敏（`archive/electron-ts:src/main/streamerMode.ts` + `src/shared/streamer.ts`）。
 //!
 //! 纯函数，无 IO、无 tokio。只在 `streamerMode` 开启时由广播出口
 //! （`buildState` / `get-matches`）对**下发副本**做选择性替换，

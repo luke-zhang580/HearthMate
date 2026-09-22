@@ -1,4 +1,4 @@
-//! 定序器（`src/main/collate.ts`）。
+//! 定序器（`archive/electron-ts:src/main/collate.ts`）。
 //!
 //! 仓库只有两种定序口径（TS 侧注释 M-29）：
 //!

@@ -1,4 +1,4 @@
-//! 战绩归档与按月索引（TS：`src/main/stats.ts` 的 `matchArchivePath` /
+//! 战绩归档与按月索引（TS：`archive/electron-ts:src/main/stats.ts` 的 `matchArchivePath` /
 //! `appendMatchArchive` / `readMatchArchive` / `decodeArchiveIndex` / `archiveIndexFrom`）。
 //!
 //! # 文件与字节

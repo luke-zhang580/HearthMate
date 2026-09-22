@@ -1,4 +1,4 @@
-//! 战棋会话状态（`src/main/gameSession.ts` 的 `BgSession` 段 + `trackerModel.ts` 的战棋条目）。
+//! 战棋会话状态（`archive/electron-ts:src/main/gameSession.ts` 的 `BgSession` 段 + `trackerModel.ts` 的战棋条目）。
 //!
 //! 字段名与 TS 一一对应（蛇形化）。**只**有战棋局写这些字段，构筑热路径不碰（T-23）。
 //!

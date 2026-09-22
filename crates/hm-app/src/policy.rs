@@ -1,8 +1,8 @@
-//! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**（`src/main/overlayPolicy.ts` 的 Rust 对位）。
+//! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**（`archive/electron-ts:src/main/overlayPolicy.ts` 的 Rust 对位）。
 //!
 //! 这里不碰 Tauri、不碰文件系统：与 TS 侧一样，所有判定都是可直接单测的纯函数，
 //! `overlay.rs` / `windows.rs` / `clipboard.rs` 只负责把事实喂进来、把结论作用到窗口上。
-//! 用例与 `src/main/test/overlayPolicy.test.ts` 逐条对照。
+//! 用例与 `archive/electron-ts:src/main/test/overlayPolicy.test.ts` 逐条对照。
 //!
 //! # TS → Rust 对应
 //!

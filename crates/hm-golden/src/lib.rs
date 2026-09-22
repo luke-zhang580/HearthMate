@@ -69,7 +69,7 @@ pub fn rules_dir() -> PathBuf {
     repo_root().join("data").join("rules")
 }
 
-/// canonical JSON 文本，与 `src/main/tools/canonicalJson.ts` **逐字节**同口径。
+/// canonical JSON 文本，与 `archive/electron-ts:src/main/tools/canonicalJson.ts` **逐字节**同口径。
 ///
 /// 金标文件当初由 TS 导出器写出，重写（bless）时必须还原同一份序列化规则，
 /// 否则整棵树都会因为排版差异而"变动"，diff 核对也就失去意义：

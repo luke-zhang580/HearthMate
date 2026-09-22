@@ -1,4 +1,4 @@
-//! 规则表来源规范（TS: `src/main/hs/ruleMeta.ts` + `ruleTables.ts`，C-12）。
+//! 规则表来源规范（TS: `archive/electron-ts:src/main/hs/ruleMeta.ts` + `ruleTables.ts`，C-12）。
 //!
 //! 每张硬编码卡牌 id 表都登记为一条 [`RuleTable`]，带 `src`（数据来源）与 `verified`
 //!（最近一次逐 id 核对日期）。TS 侧 `ruleTables.test` 用 `fixtures/ruleCards.json`

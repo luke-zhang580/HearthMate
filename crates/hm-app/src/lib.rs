@@ -3,7 +3,7 @@
 //! HearthMate 的 Tauri v2 壳：窗口 / 悬浮层 / 托盘 / 热键 / 自启 / 剪贴板 / 设置 /
 //! IPC 命令 / 状态广播 / 日志 / 诊断 / 集成 / 更新检查。
 //!
-//! 本 crate 承担原 `src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
+//! 本 crate 承担原 `archive/electron-ts:src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
 //! 并且是唯一允许出现 Win32 `unsafe` 调用的地方（另一处是 hm-memory 的 FFI）。
 //!
 //! # 模块地图（TS → Rust）

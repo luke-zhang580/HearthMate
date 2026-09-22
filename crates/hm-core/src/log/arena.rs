@@ -1,4 +1,4 @@
-//! `src/main/hs/arenaLog.ts` 的机械翻译（去掉 `node:fs` / `node:path`）。
+//! `archive/electron-ts:src/main/hs/arenaLog.ts` 的机械翻译（去掉 `node:fs` / `node:path`）。
 //!
 //! Arena.log 解析：轮抽开始、重抽（地下竞技场）、选英雄、选牌、
 //! 以及已有牌集重放（`OnChoicesAndContents`，用于恢复进行中的轮抽）。

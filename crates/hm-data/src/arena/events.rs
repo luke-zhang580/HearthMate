@@ -1,5 +1,5 @@
-//! 竞技场存储的**输入**事件（TS：`src/main/hs/arenaLog.ts` 的 `ArenaEvent`
-//! 与 `src/main/hs/decksLog.ts` 的 `DeckBlock`）。
+//! 竞技场存储的**输入**事件（TS：`archive/electron-ts:src/main/hs/arenaLog.ts` 的 `ArenaEvent`
+//! 与 `archive/electron-ts:src/main/hs/decksLog.ts` 的 `DeckBlock`）。
 //!
 //! # 为什么在这里而不是在解析器里
 //!

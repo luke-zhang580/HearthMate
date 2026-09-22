@@ -1,4 +1,4 @@
-//! 启动顺序、状态装配、广播与退出清理（`src/main/main.ts` 的 Rust 对位）。
+//! 启动顺序、状态装配、广播与退出清理（`archive/electron-ts:src/main/main.ts` 的 Rust 对位）。
 //!
 //! | TS (`main.ts`) | Rust |
 //! | --- | --- |

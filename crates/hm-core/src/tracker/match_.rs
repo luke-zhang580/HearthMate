@@ -1,4 +1,4 @@
-//! `src/main/trackerMatch.ts` 的机械翻译：日志时间锚 + `MatchRecord` 组装。
+//! `archive/electron-ts:src/main/trackerMatch.ts` 的机械翻译：日志时间锚 + `MatchRecord` 组装。
 //!
 //! # 本波未移植的部分
 //!
@@ -272,7 +272,7 @@ mod tests {
     }
 }
 
-/* ═══════════ 今日会话摘要（src/main/sessionRecap.ts） ═══════════ */
+/* ═══════════ 今日会话摘要（archive/electron-ts:src/main/sessionRecap.ts） ═══════════ */
 
 /// [`session_recap_from`] 需要的战绩行（TS 的
 /// `{ ts, result, bgPlace?, bgRating? }` 结构化子集）。

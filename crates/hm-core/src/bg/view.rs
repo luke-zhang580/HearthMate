@@ -14,8 +14,8 @@ use crate::types::{
     MatchBgCombatMinion,
 };
 
-/// 盘面导出格式版本（TS `BG_BOARD_EXPORT_VERSION`）。写进战绩时不带 `v`，
-/// 渲染层「复制盘面」按钮再补回去。
+/// 盘面导出格式版本（`archive/electron-ts:src/shared/bgView.ts` 的 `BG_BOARD_EXPORT_VERSION`；渲染层副本已随 TD-06 删除）。
+/// 写进战绩时不带 `v`；渲染层的「复制盘面」按钮已随 TD-05 删除，现无消费者补回。
 pub const BG_BOARD_EXPORT_VERSION: i64 = 2;
 
 /// 单张随从最多导出的附魔数（TS `MAX_EXPORT_ENCHANTS`）。

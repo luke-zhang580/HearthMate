@@ -1,6 +1,6 @@
 //! HearthstoneJSON 原始 `cards.json` → [`CardDataWire`] 的裁剪与校验，以及内置卡库快照的编解码。
 //!
-//! 对应 `src/main/cardsSnapshot.ts`。裁剪规则与随包快照脚本共用同一实现，避免
+//! 对应 `archive/electron-ts:src/main/cardsSnapshot.ts`。裁剪规则与随包快照脚本共用同一实现，避免
 //! 「内置快照」与「在线刷新后的缓存」字段口径漂移。
 //!
 //! # 磁盘格式

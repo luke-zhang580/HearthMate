@@ -1,4 +1,4 @@
-//! `src/main/trackerOpp.ts` 的机械翻译：对手卡组导入 / `oppVM`。
+//! `archive/electron-ts:src/main/trackerOpp.ts` 的机械翻译：对手卡组导入 / `oppVM`。
 //!
 //! 对手手牌与牌库的事件维护在 [`super::constructed`]；这里只读会话状态组装视图。
 

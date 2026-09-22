@@ -1,4 +1,4 @@
-//! 竞技场轮次存储（TS：`src/main/arenaStore.ts` 的 `ArenaStore`）。
+//! 竞技场轮次存储（TS：`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaStore`）。
 //!
 //! # 文件格式（`arena.json`）
 //!

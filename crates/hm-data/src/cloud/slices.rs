@@ -1,4 +1,4 @@
-//! Firestone 公开统计切片白名单（`src/main/cloudSlices.ts`）。
+//! Firestone 公开统计切片白名单（`archive/electron-ts:src/main/cloudSlices.ts`）。
 //!
 //! 时间窗来自 Firestone 开发者文档：`last-patch` / `past-seven` / `past-three`（构筑与战棋）。
 //! 竞技场时间窗不同（`past-3` / `past-7` / `past-20`，构筑拼写会 403），见 [`ARENA_TIME_SLICES`]。

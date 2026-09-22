@@ -3,7 +3,7 @@
 //! 夹具 `fixtures/ts-default-settings.json` 是**真的从 TS 侧跑出来的**，不是手抄：
 //!
 //! ```sh
-//! ./node_modules/.bin/tsc src/main/settings.ts --outDir /tmp/tsout \
+//! ./node_modules/.bin/tsc archive/electron-ts:src/main/settings.ts --outDir /tmp/tsout \
 //!   --module commonjs --target es2022 --moduleResolution node \
 //!   --esModuleInterop --skipLibCheck --resolveJsonModule
 //! node -e "process.stdout.write(JSON.stringify(require('/tmp/tsout/main/settings.js').defaultSettings('en-US'), null, 2))" \

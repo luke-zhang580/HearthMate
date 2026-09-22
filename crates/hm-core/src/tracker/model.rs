@@ -1,4 +1,4 @@
-//! `src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
+//! `archive/electron-ts:src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
 
 use indexmap::{IndexMap, IndexSet};
 

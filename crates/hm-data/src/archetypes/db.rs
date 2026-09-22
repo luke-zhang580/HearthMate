@@ -1,4 +1,4 @@
-//! 对手原型库（`src/main/archetypes.ts`）：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
+//! 对手原型库（`archive/electron-ts:src/main/archetypes.ts`）：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
 //!
 //! # 磁盘格式
 //!

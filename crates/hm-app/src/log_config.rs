@@ -1,4 +1,4 @@
-//! `log.config` 自检与最小行内修正（`src/main/hs/logConfig.ts` 的 Rust 对位）。
+//! `log.config` 自检与最小行内修正（`archive/electron-ts:src/main/hs/logConfig.ts` 的 Rust 对位）。
 //!
 //! 确保 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 打开了我们需要的四个日志开关。
 //! 该文件被修改后需要**重启炉石客户端**才会生效；炉石退出时又会重写它，

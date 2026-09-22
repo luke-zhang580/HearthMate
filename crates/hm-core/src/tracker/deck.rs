@@ -1,4 +1,4 @@
-//! `src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
+//! `archive/electron-ts:src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
 
 use indexmap::IndexMap;
 
@@ -30,7 +30,7 @@ pub struct SideboardCard {
     pub count: i64,
 }
 
-/// 卡组码编解码（`src/main/deckstring.ts` 被 tracker 用到的那一面）。
+/// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts` 被 tracker 用到的那一面）。
 ///
 /// 实现属 W1-rules 的 `hm-core::deckstring`；这里只声明接缝。
 pub trait DeckstringCodec: Send + Sync {

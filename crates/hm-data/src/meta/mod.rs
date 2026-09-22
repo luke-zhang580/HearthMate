@@ -1,4 +1,4 @@
-//! 本地 meta 卡牌表现（`src/main/metaStats.ts`）。
+//! 本地 meta 卡牌表现（`archive/electron-ts:src/main/metaStats.ts`）。
 //!
 //! 用户目录优先、内置 `data/meta-stats.json` 兜底；可合入云端统计。
 //!

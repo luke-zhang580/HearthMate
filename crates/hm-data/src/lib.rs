@@ -33,26 +33,26 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `src/main/cards.ts`（`CardsDb` 类） | [`cards::db`] |
-//! | `src/main/cardsSnapshot.ts` | [`cards::snapshot`] |
-//! | `src/main/cardSets.ts` | [`cards::sets`] |
-//! | `src/main/officialCards.ts` | [`cards::official`] |
-//! | `src/main/relatedData.ts` | [`cards::related`] |
-//! | `src/main/firestonePack.ts` / `firestoneExtract.ts` | [`cards::firestone`] |
-//! | `src/main/deckAnalysis.ts` | [`cards::analysis`] |
+//! | `archive/electron-ts:src/main/cards.ts`（`CardsDb` 类） | [`cards::db`] |
+//! | `archive/electron-ts:src/main/cardsSnapshot.ts` | [`cards::snapshot`] |
+//! | `archive/electron-ts:src/main/cardSets.ts` | [`cards::sets`] |
+//! | `archive/electron-ts:src/main/officialCards.ts` | [`cards::official`] |
+//! | `archive/electron-ts:src/main/relatedData.ts` | [`cards::related`] |
+//! | `archive/electron-ts:src/main/firestonePack.ts` / `firestoneExtract.ts` | [`cards::firestone`] |
+//! | `archive/electron-ts:src/main/deckAnalysis.ts` | [`cards::analysis`] |
 //! | `src/shared/cardArt.ts` | [`art::url`] |
-//! | `src/main/cardArtCache.ts` | [`art::cache`] |
-//! | `src/main/cloudParse.ts` | [`cloud::parse`] |
-//! | `src/main/cloudSlices.ts` | [`cloud::slices`] |
-//! | `src/main/cloudEndpoints.ts` | [`cloud::endpoints`] |
-//! | `src/main/cloudStats.ts`（`CloudStatsService`） | [`cloud::service`] |
-//! | `src/main/mainCloud.ts` 的编排 | [`cloud::orchestrate`] |
-//! | `src/main/bgLeaderboard.ts` | [`cloud::leaderboard`] |
-//! | `src/main/metaStats.ts` | [`meta`] |
-//! | `src/main/archetypes.ts` | [`archetypes::db`] |
-//! | `src/main/archetypesRefresh.ts` | [`archetypes::refresh`] |
-//! | `src/main/arenaPickScore.ts` | [`arena_pick_score`] |
-//! | `src/main/fetchSafe.ts`（受限 fetch 的注入面） | [`net::http_client`] |
+//! | `archive/electron-ts:src/main/cardArtCache.ts` | [`art::cache`] |
+//! | `archive/electron-ts:src/main/cloudParse.ts` | [`cloud::parse`] |
+//! | `archive/electron-ts:src/main/cloudSlices.ts` | [`cloud::slices`] |
+//! | `archive/electron-ts:src/main/cloudEndpoints.ts` | [`cloud::endpoints`] |
+//! | `archive/electron-ts:src/main/cloudStats.ts`（`CloudStatsService`） | [`cloud::service`] |
+//! | `archive/electron-ts:src/main/mainCloud.ts` 的编排 | [`cloud::orchestrate`] |
+//! | `archive/electron-ts:src/main/bgLeaderboard.ts` | [`cloud::leaderboard`] |
+//! | `archive/electron-ts:src/main/metaStats.ts` | [`meta`] |
+//! | `archive/electron-ts:src/main/archetypes.ts` | [`archetypes::db`] |
+//! | `archive/electron-ts:src/main/archetypesRefresh.ts` | [`archetypes::refresh`] |
+//! | `archive/electron-ts:src/main/arenaPickScore.ts` | [`arena_pick_score`] |
+//! | `archive/electron-ts:src/main/fetchSafe.ts`（受限 fetch 的注入面） | [`net::http_client`] |
 //!
 //! # 缓存文件名与格式（**必须与 TS 逐字节兼容**）
 //!

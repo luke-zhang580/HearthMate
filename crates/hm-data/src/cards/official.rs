@@ -1,4 +1,4 @@
-//! 官网卡牌库 API 的单卡卡图查询（`src/main/officialCards.ts`）。
+//! 官网卡牌库 API 的单卡卡图查询（`archive/electron-ts:src/main/officialCards.ts`）。
 //!
 //! 没有公开的按 id 单查端点，用「按名称检索 + dbfId 精确匹配」实现，带内存 LRU 缓存、
 //! 负缓存 TTL、指数退避重试与熔断。

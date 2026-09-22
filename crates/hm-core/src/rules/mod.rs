@@ -1,4 +1,4 @@
-//! 规则表与 DSL（TS: `src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
+//! 规则表与 DSL（TS: `archive/electron-ts:src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
 //! handPools,oracles,deckAffect,ruleMeta,ruleTables}.ts` + `data/rules/*.json`）。
 //!
 //! 奥秘触发 / 复活与抽牌池 / 计数器 / 生成池 / oracle / 手牌联动这些表每个新系列都要改，

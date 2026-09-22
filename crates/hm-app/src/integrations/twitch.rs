@@ -1,4 +1,4 @@
-//! Twitch 聊天机器人（`src/main/twitchBot.ts` → 手写最小 IRC + `tokio-rustls`）。
+//! Twitch 聊天机器人（`archive/electron-ts:src/main/twitchBot.ts` → 手写最小 IRC + `tokio-rustls`）。
 //!
 //! 连 `irc.chat.twitch.tv:6697`（TLS），`PASS oauth:… / NICK / JOIN #channel`，
 //! 回 `PING` 的 `PONG`，只认 `!deck`（含 `!卡组`）与 `!wr` 两条命令，每条 10 s 冷却。

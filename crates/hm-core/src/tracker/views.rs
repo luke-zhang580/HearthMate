@@ -1,4 +1,4 @@
-//! `src/main/trackerViews.ts` 的机械翻译：墓地 / 场面 / 机制池徽章的纯拼装。
+//! `archive/electron-ts:src/main/trackerViews.ts` 的机械翻译：墓地 / 场面 / 机制池徽章的纯拼装。
 //!
 //! 另含 `src/shared/overlay/{panel,counters}.ts` 里被 `gameVM` 用到的两个纯函数
 //! （`constructedHeroVitals` / `remainingMana`）—— 它们属渲染层共享工具，

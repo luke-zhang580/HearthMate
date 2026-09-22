@@ -8,7 +8,7 @@
 //! | `hm_data::cards::CardsDb` | W1-cards-cloud | 生产卡库，hm-app 真正用的那个 |
 //!
 //! 金标对拍跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
-//! 夹具是照着 `src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件把两者喂同一份
+//! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件把两者喂同一份
 //! `data/cards-snapshot-zhCN.json.gz`，再逐项比：
 //!
 //! 1. **战棋随从池**：`bg_minions_by_tier()` 全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；
@@ -314,7 +314,7 @@ fn production_and_fixture_agree_on_tracker_vm() {
 /// 覆盖面比手写几个过滤器大得多——递归 `any`、`ids`、职业限定、费用区间都在真表里。
 ///
 /// 只比 `Wild`：`Standard` 的合法系列在生产库来自 `card-sets-v1.json`（可被运行期刷新），
-/// 在夹具库是 `src/main/cards.ts` 的硬编码常量，两者本就不保证同步，比了是假红。
+/// 在夹具库是 `archive/electron-ts:src/main/cards.ts` 的硬编码常量，两者本就不保证同步，比了是假红。
 #[test]
 fn collectible_pool_agrees_between_the_two_dbs() {
     if !snapshot_file().is_file() {

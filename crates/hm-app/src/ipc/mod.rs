@@ -3,7 +3,7 @@
 //! # 通道名 ↔ 命令名的映射
 //!
 //! Electron 版的 55 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
-//! 登记面见 `src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
+//! 登记面见 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
 //! 命令名恒等于函数名。因此：
 //!
@@ -73,7 +73,7 @@ pub mod validate;
 
 use serde::Serialize;
 
-/// 窗口角色，与 `src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
+/// 窗口角色，与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IpcRole {

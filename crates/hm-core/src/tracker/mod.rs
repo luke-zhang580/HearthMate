@@ -1,6 +1,6 @@
 //! # `hm-core::tracker` —— 构筑对局状态机、会话、VM 组装与编排
 //!
-//! `src/main/gameSession.ts` + `src/main/tracker*.ts`（约 6.4k 行，不含 `trackerBg`）的
+//! `archive/electron-ts:src/main/gameSession.ts` + `archive/electron-ts:src/main/tracker*.ts`（约 6.4k 行，不含 `trackerBg`）的
 //! 逐函数翻译。TS 侧把状态全留在 `Tracker` 上、行为切成八个 `*Ops` 子类，每个子类持一个
 //! `host` 反向引用；Rust 没有这种双向别名，改为**状态与行为都挂 [`Tracker`]**，
 //! 行为按同一套文件边界拆成多个 `impl Tracker` 块。子类的私有 getter（`get cs()` 等）

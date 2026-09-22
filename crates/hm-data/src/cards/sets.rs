@@ -1,4 +1,4 @@
-//! 标准 / 竞技场卡池的运行期派生（`src/main/cardSets.ts`）。
+//! 标准 / 竞技场卡池的运行期派生（`archive/electron-ts:src/main/cardSets.ts`）。
 //!
 //! 派生 + 回落：标准取官网卡牌库 `?set=standard` 的 dbfId 回查本地卡表 set 码；
 //! 竞技场复用已抓的 Firestone 发现池卡 id 反推。派生失败一律回落 `cards.rs` 的常量。

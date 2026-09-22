@@ -1,4 +1,4 @@
-//! 卡组分析（`src/main/deckAnalysis.ts`）。
+//! 卡组分析（`archive/electron-ts:src/main/deckAnalysis.ts`）。
 //!
 //! D-25 口径：`curve` / `types` / `rarity` / `dust` / `runes` 为主卡组 + 备牌区合计；
 //! `sideboard` 单列备牌区的张数 / 曲线 / 尘。卡牌库查不到的 dbfId **不计入曲线**，
@@ -10,7 +10,7 @@
 //! | --- | --- |
 //! | `analyzeDeck(def, cardsDb)` | [`analyze_deck`] |
 //! | `src/shared/curve.ts` 的 `manaCurveBucket` | [`mana_curve_bucket`] |
-//! | `DeckDefinition`（`src/main/deckstring.ts`，归 W1-rules） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
+//! | `DeckDefinition`（`archive/electron-ts:src/main/deckstring.ts`，归 W1-rules） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
 //!
 //! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 

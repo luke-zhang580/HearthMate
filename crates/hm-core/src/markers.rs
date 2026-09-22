@@ -1,5 +1,5 @@
 //! 卡牌机制标记与「可能牌池」裁剪
-//!（TS: `src/shared/cardMarkers.ts` + `src/main/cardMarkers.ts`）。
+//!（TS: `src/shared/cardMarkers.ts` + `archive/electron-ts:src/main/cardMarkers.ts`）。
 //!
 //! | TS | Rust |
 //! | --- | --- |

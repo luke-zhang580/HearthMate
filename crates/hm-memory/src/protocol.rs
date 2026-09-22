@@ -1,7 +1,7 @@
 //! stdout 协议（v2）。
 //!
 //! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，
-//! Node 端 `src/main/memoryReader.ts` 不改一行也必须能解析。新增的只有握手行的 `impl` /
+//! Node 端 `archive/electron-ts:src/main/memoryReader.ts` 不改一行也必须能解析。新增的只有握手行的 `impl` /
 //! `offsetsSource` 与帧里的 `hsWindow`，老解析器会直接忽略。
 //! 序列化用 serde 的结构体字段序 = v1 的拼接顺序，因此输出与 v1 在字节层面同形。
 
@@ -334,7 +334,7 @@ pub fn err_line(msg: &str) -> String {
 mod tests {
     use super::*;
 
-    /// 协议向量全部抄自 src/main/test/memoryReader.test.ts，确保 Rust 输出能被现有 Node 解析器吃下。
+    /// 协议向量全部抄自 archive/electron-ts:src/main/test/memoryReader.test.ts，确保 Rust 输出能被现有 Node 解析器吃下。
     #[test]
     fn hello_line_matches_v1_shape() {
         let line = hello_line("unity2019-22/v2", "embedded".to_string());
@@ -342,10 +342,11 @@ mod tests {
             line,
             "{\"ok\":true,\"hello\":true,\"sidecarVersion\":\"1.0.0\",\"offsetsSchema\":\"unity2019-22/v2\",\"capabilities\":[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\",\"hsWindow\"],\"impl\":\"rust\",\"offsetsSource\":\"embedded\"}"
         );
-        // Node 的 parseSidecarHandshake 限制：每个 capability ≤32 字符、最多 16 项
+        // 原 Node 宿主 parseSidecarHandshake 的限制（archive/electron-ts:src/main/memoryReader.ts）：
+        // 每个 capability ≤32 字符、最多 16 项；独立侧车 exe 的握手行仍按此口径
         assert!(CAPABILITIES.len() <= 16);
         assert!(CAPABILITIES.iter().all(|c| !c.is_empty() && c.len() <= 32));
-        // sidecarHandshakeCompatible 要求 offsetsSchema 以 unity2019-22/ 开头
+        // 同上（sidecarHandshakeCompatible）：offsetsSchema 以 unity2019-22/ 开头
         assert!(crate::offsets::EMBEDDED_SCHEMA.starts_with("unity2019-22/"));
         assert!(SIDECAR_VERSION.len() <= 64);
     }

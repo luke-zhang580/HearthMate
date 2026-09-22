@@ -1610,7 +1610,7 @@ mod tests {
     }
 
     /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
-    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `src/main/settings.ts` 归档
+    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档
     /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
     #[test]
     fn defaults_match_normal_ui_mode_show_patch() {

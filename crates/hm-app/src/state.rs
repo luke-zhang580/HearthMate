@@ -1,4 +1,4 @@
-//! 状态装配、分片与广播（`src/main/stateShards.ts` + `main.ts` 的 flushState / broadcast）。
+//! 状态装配、分片与广播（`archive/electron-ts:src/main/stateShards.ts` + `main.ts` 的 flushState / broadcast）。
 //!
 //! # TS → Rust 对应
 //!

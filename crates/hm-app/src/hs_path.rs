@@ -1,4 +1,4 @@
-//! 炉石安装目录探测与进程存活判定（`src/main/hsPath.ts` 的 Rust 对位）。
+//! 炉石安装目录探测与进程存活判定（`archive/electron-ts:src/main/hsPath.ts` 的 Rust 对位）。
 //!
 //! | TS | Rust |
 //! | --- | --- |

@@ -1,4 +1,4 @@
-//! 卡牌库（`src/main/cards.ts` 的 `CardsDb` 类）。
+//! 卡牌库（`archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类）。
 //!
 //! 来自 HearthstoneJSON（<https://hearthstonejson.com>），按语言缓存到本地；冷启动可用随包
 //! 裁剪快照兜底。实现 [`hm_core::CardsDb`]，供 hm-core 的解析与 VM 组装查询。
@@ -1528,7 +1528,7 @@ pub fn pick_newest_related(candidates: &[(Value, i64)], now_ms: i64) -> Option<R
 
 impl hm_core::CardsDb for CardsDb {
     /* 下面的转发都调到**同名固有方法**上（固有方法优先于 trait 方法解析），
-    不会自递归；语义与 TS `src/main/cards.ts` 的同名方法逐条对应。 */
+    不会自递归；语义与 TS `archive/electron-ts:src/main/cards.ts` 的同名方法逐条对应。 */
 
     fn get(&self, card_id: &str) -> Option<&CardData> {
         self.get(card_id)

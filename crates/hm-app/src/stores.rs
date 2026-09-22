@@ -1,4 +1,4 @@
-//! 存储装配（`src/main/mainBoot/{bootStores,bootStats,bootArena}.ts` 的 Rust 对位）。
+//! 存储装配（`archive/electron-ts:src/main/mainBoot/{bootStores,bootStats,bootArena}.ts` 的 Rust 对位）。
 //!
 //! # 1. TS → Rust 对应表
 //!

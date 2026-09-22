@@ -1,4 +1,4 @@
-//! GitHub Releases 更新检查（`src/main/version.ts` 的 Rust 对位）。
+//! GitHub Releases 更新检查（`archive/electron-ts:src/main/version.ts` 的 Rust 对位）。
 //!
 //! | TS | Rust |
 //! | --- | --- |

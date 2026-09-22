@@ -4,17 +4,17 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `src/main/cards.ts` 的 `CardData` | [`CardData`]（= [`hm_core::cards_db::CardData`]），磁盘形态见 [`CardDataWire`] |
-//! | `src/main/cards.ts` 的 `CardsDb` 类 | [`db::CardsDb`] |
-//! | `src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`db::card_details_lite`] 等 |
-//! | `src/main/cardsSnapshot.ts` | [`snapshot`] |
-//! | `src/main/cardSets.ts` | [`sets`] |
-//! | `src/main/officialCards.ts` | [`official`] |
-//! | `src/main/relatedData.ts` | [`related`] |
-//! | `src/main/firestonePack.ts` + `firestoneExtract.ts` | [`firestone`] |
-//! | `src/main/deckAnalysis.ts` | [`analysis`] |
+//! | `archive/electron-ts:src/main/cards.ts` 的 `CardData` | [`CardData`]（= [`hm_core::cards_db::CardData`]），磁盘形态见 [`CardDataWire`] |
+//! | `archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类 | [`db::CardsDb`] |
+//! | `archive/electron-ts:src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`db::card_details_lite`] 等 |
+//! | `archive/electron-ts:src/main/cardsSnapshot.ts` | [`snapshot`] |
+//! | `archive/electron-ts:src/main/cardSets.ts` | [`sets`] |
+//! | `archive/electron-ts:src/main/officialCards.ts` | [`official`] |
+//! | `archive/electron-ts:src/main/relatedData.ts` | [`related`] |
+//! | `archive/electron-ts:src/main/firestonePack.ts` + `firestoneExtract.ts` | [`firestone`] |
+//! | `archive/electron-ts:src/main/deckAnalysis.ts` | [`analysis`] |
 //! | `src/shared/cardId.ts` | [`strip_set_prefix`] / [`card_id_lookup_keys`] / [`is_the_coin`]（转自 [`hm_core::card_id`]） |
-//! | `src/main/collate.ts` | [`compare_card_name`] / [`compare_key`]（转自 [`hm_core::collate`]，ICU4X zh 定序） |
+//! | `archive/electron-ts:src/main/collate.ts` | [`compare_card_name`] / [`compare_key`]（转自 [`hm_core::collate`]，ICU4X zh 定序） |
 
 //! # 内存形态与磁盘形态是两个类型
 //!
@@ -52,7 +52,7 @@ pub use hm_core::collate::{compare_card_name, compare_key};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// 卡牌库条目的**磁盘 / 网络形态**（`src/main/cards.ts` 的 `CardData`）。
+/// 卡牌库条目的**磁盘 / 网络形态**（`archive/electron-ts:src/main/cards.ts` 的 `CardData`）。
 ///
 /// **磁盘格式**：`cards-<locale>-v6.json` 就是这个结构的数组；字段名与 TS 完全一致
 /// （camelCase），可选字段缺省即不写。老缓存能被本结构直接读回来。
@@ -267,7 +267,7 @@ pub(crate) fn serialize_opt_f64_compact<S: serde::Serializer>(
 
 /// 原子写 JSON（同目录临时文件 + `rename`）。
 ///
-/// > **临时实现**。`src/main/fsSafe.ts` → `hm_data::fs` 归 **W1-stores**；那个模块落地后
+/// > **临时实现**。`archive/electron-ts:src/main/fsSafe.ts` → `hm_data::fs` 归 **W1-stores**；那个模块落地后
 /// > 本函数改为转发（签名刻意保持一致：`Result<(), String>`，错误文本进
 /// > `persistError` / `relatedPersistError` 一类的状态字段）。
 /// > 这里只做本包必须的最小口径：同目录 `.tmp-<pid>-<nanos>` + `rename`，
@@ -310,7 +310,7 @@ pub(crate) fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result
     }
 }
 
-/* ───────────────────── src/shared/cardId.ts / src/main/collate.ts ─────────────────────
+/* ───────────────────── src/shared/cardId.ts / archive/electron-ts:src/main/collate.ts ─────────────────────
 
    两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
    顶部 re-export，不再自己实现：

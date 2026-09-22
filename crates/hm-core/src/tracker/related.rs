@@ -1,4 +1,4 @@
-//! `src/main/trackerRelated.ts` 的机械翻译：`dynamicRelated` 的纯函数。
+//! `archive/electron-ts:src/main/trackerRelated.ts` 的机械翻译：`dynamicRelated` 的纯函数。
 //!
 //! 波次 1 只落地了**不依赖规则层入参形状**的那些（费用分桶、生成池排序、
 //! Fizzle 手牌预览、按 id 取卡）；W2-core 把其余的补齐：`remainingDrawPoolCards` /

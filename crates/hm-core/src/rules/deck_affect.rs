@@ -1,4 +1,4 @@
-//! 手牌 / 场面「减费或改牌库」联动（TS: `src/main/hs/deckAffect.ts`）。
+//! 手牌 / 场面「减费或改牌库」联动（TS: `archive/electron-ts:src/main/hs/deckAffect.ts`）。
 //!
 //! 列出当前仍受影响的牌（剩余牌库或手牌）。只收录能用声明式过滤器编码的卡；
 //! 查询 id 不含 `CORE_` / `VAN_`（与抽牌池同口径）。

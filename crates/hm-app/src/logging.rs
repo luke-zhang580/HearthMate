@@ -1,4 +1,4 @@
-//! 滚动文件日志与脱敏（`src/main/logFile.ts` 的 Rust 对位）。
+//! 滚动文件日志与脱敏（`archive/electron-ts:src/main/logFile.ts` 的 Rust 对位）。
 //!
 //! # TS → Rust 对应
 //!

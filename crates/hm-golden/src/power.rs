@@ -4,7 +4,7 @@
 //! `this.cs.*`。Rust 侧战棋包不含构筑状态机（那是 W1-tracker 的活），所以对拍要有一份
 //! **自己从事件流推出来**的上下文。
 //!
-//! # 取舍（与 `src/main/tracker.ts` / `trackerCs.ts` 的对照）
+//! # 取舍（与 `archive/electron-ts:src/main/tracker.ts` / `trackerCs.ts` 的对照）
 //!
 //! | 字段 | 来源 | 与 TS 的差异 |
 //! | --- | --- | --- |

@@ -9,9 +9,9 @@
 //! | 模块 | TS 对应 | 阶段 |
 //! | --- | --- | --- |
 //! | [`types`]  | `src/shared/types.ts` | P0-A |
-//! | [`events`] | `src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
-//! | [`cards_db`] | `src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A + W1-tracker/W1-bg 扩面 |
-//! | [`collate`] | `src/main/collate.ts`（ICU zh 定序，卡名序即契约） | W1-bg |
+//! | [`events`] | `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
+//! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A + W1-tracker/W1-bg 扩面 |
+//! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | W1-bg |
 //! | [`log`]    | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
 //! | [`tracker`] | `gameSession` / `tracker*` | W1-tracker |
 //! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
@@ -24,7 +24,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-/// 卡牌机制标记与「可能牌池」裁剪（`src/shared/cardMarkers.ts` + `src/main/cardMarkers.ts`）。
+/// 卡牌机制标记与「可能牌池」裁剪（`src/shared/cardMarkers.ts` + `archive/electron-ts:src/main/cardMarkers.ts`）。
 pub mod markers;
 
 /// cardId 归一化（`src/shared/cardId.ts`）。
@@ -36,16 +36,16 @@ pub mod bg;
 /// 卡库查询接口：`hm-core` 对卡库的唯一需求面。
 pub mod cards_db;
 
-/// 定序器（`src/main/collate.ts`）：卡名按 ICU `zh-Hans-CN` 拼音，键按码点。
+/// 定序器（`archive/electron-ts:src/main/collate.ts`）：卡名按 ICU `zh-Hans-CN` 拼音，键按码点。
 pub mod collate;
 
 /// 共享计数器定义与三态可见性（`src/shared/counters.ts`）。
 pub mod counters;
 
-/// 卡组码编解码（`src/main/deckstring.ts`）。
+/// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts`）。
 pub mod deckstring;
 
-/// `PowerEvent` 等解析器出口事件（`src/main/hs/powerLog.ts`）。
+/// `PowerEvent` 等解析器出口事件（`archive/electron-ts:src/main/hs/powerLog.ts`）。
 pub mod events;
 
 /// 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。

@@ -1,4 +1,4 @@
-//! 战绩存储（TS：`src/main/{stats,matchRecord,matchesClear,pendingMatches}.ts` +
+//! 战绩存储（TS：`archive/electron-ts:src/main/{stats,matchRecord,matchesClear,pendingMatches}.ts` +
 //! `src/shared/matches.ts`）。
 //!
 //! | 子模块 | 管什么 |
@@ -14,7 +14,7 @@
 //! # 卡组码 → 牌表指纹
 //!
 //! `summary().byDeckList` 与 `deckStats()` 要把「同一副牌的多个卡组码」并到一起，
-//! 这需要 `deckListFingerprint`（TS `src/main/deckstring.ts`）。本包声明 [`DeckFingerprint`]
+//! 这需要 `deckListFingerprint`（TS `archive/electron-ts:src/main/deckstring.ts`）。本包声明 [`DeckFingerprint`]
 //! 这个注入点：生产（`hm-app` 的 `Stores::open`）注入 [`CoreDeckFingerprint`]，
 //! 即转调 `hm_core::deckstring::deck_list_fingerprint`；`MatchStoreOptions::fingerprint`
 //! 缺省时仍是 [`NoDeckFingerprint`]（按卡组码原文聚合，只给单测与工具用）。
