@@ -3,7 +3,7 @@
 //!
 //! # 磁盘格式
 //!
-//! `data/related-cards.json` 与 `<userData>/related-cards.json`：
+//! `data/related-cards.json` 与 `<userData>/cards/related-cards.json`：
 //! `{ "children": { "<dbfId>": number[] }, "parents": { "<dbfId>": number } }`。
 //! 键是**字符串化的 dbfId**（TS `String(c.id)`），与 TS 逐字节兼容。
 

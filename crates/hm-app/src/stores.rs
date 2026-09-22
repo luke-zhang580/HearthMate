@@ -682,6 +682,38 @@ fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)
     .collect()
 }
 
+/// 衍生关系文件名。
+const RELATED_FILE: &str = "related-cards.json";
+
+/// 用户侧衍生关系缓存：`<userData>/cards/related-cards.json`（TS `relatedCardsJsonPaths(..)[0]`，
+/// 也是 `refresh-related` 的落盘处，R2）。
+pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
+    paths.cards_cache.join(RELATED_FILE)
+}
+
+/// 衍生关系候选（TS `relatedCardsJsonPaths`：用户缓存、随包快照），外加旧 Rust 版误写的
+/// `<userData>/related-cards.json`（读兼容；按 mtime 择优后自然被新缓存淘汰）。
+fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
+    [
+        user_related_file(paths),
+        paths.user_data.join(RELATED_FILE),
+        paths.bundled_data.join(RELATED_FILE),
+    ]
+    .into_iter()
+    .filter_map(|p| {
+        let mtime = std::fs::metadata(&p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        let text = std::fs::read_to_string(&p).ok()?;
+        let json = serde_json::from_str::<Value>(&text).ok()?;
+        Some((json, mtime))
+    })
+    .collect()
+}
+
 /// 建一个带衍生关系与 Firestone 包的空卡库（工作库与只读快照共用这段初始化）。
 fn new_cards_db(paths: &StorePaths) -> CardsDb {
     let mut cards = CardsDb::new(
@@ -691,13 +723,11 @@ fn new_cards_db(paths: &StorePaths) -> CardsDb {
             ..CardsDbOptions::default()
         },
     );
-    for (_, json) in user_then_bundled(paths, "related-cards.json") {
-        if hm_data::cards::related::is_valid_related_data(&json) {
-            if let Ok(data) = serde_json::from_value(json) {
-                cards.set_related(data);
-                break;
-            }
-        }
+    // 全部合法候选按 mtime 择优（CR-57，TS `loadRelated`）：旧用户缓存不会永久遮蔽新版内置快照
+    if let Some(data) =
+        hm_data::cards::db::pick_newest_related(&related_candidates(paths), Clock::System.now_ms())
+    {
+        cards.set_related(data);
     }
     cards.load_firestone_pack(Some(&firestone_pack(paths)));
     cards
@@ -3428,6 +3458,67 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    /// 写一份衍生关系文件并把 mtime 钉到 `mtime_s`（epoch 秒）。`entries` 条母卡各带一张衍生卡。
+    fn write_related(path: &std::path::Path, entries: usize, mtime_s: u64) {
+        let mut children = serde_json::Map::new();
+        let mut parents = serde_json::Map::new();
+        for i in 0..entries {
+            let parent = 1000 + i as i64;
+            let kid = 2000 + i as i64;
+            children.insert(parent.to_string(), json!([kid]));
+            parents.insert(kid.to_string(), json!(parent));
+        }
+        std::fs::create_dir_all(path.parent().expect("父目录")).expect("建目录");
+        std::fs::write(
+            path,
+            serde_json::to_string(&json!({ "children": children, "parents": parents }))
+                .expect("序列化"),
+        )
+        .expect("写关系");
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime_s);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|f| f.set_modified(when))
+            .expect("设 mtime");
+    }
+
+    /// CR-57：衍生关系在全部合法候选里按 mtime 择优（TS `loadRelated`）。旧实现「用户目录优先」：
+    /// 老用户缓存会永久遮蔽新版安装包里更新的内置快照。
+    #[test]
+    fn related_picks_newest_candidate_over_stale_user_cache() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("user");
+        let bundled = dir.path().join("bundled");
+        // 旧 Rust 版写在 userData 根下的缓存（1 组，2020 年）vs 新装包的内置快照（3 组，2026 年）
+        write_related(&user.join("related-cards.json"), 1, 1_600_000_000);
+        write_related(&bundled.join("related-cards.json"), 3, 1_780_000_000);
+        let db = super::new_cards_db(&StorePaths::new(&user, &bundled));
+        assert_eq!(db.related_entry_count(), 6, "更新的内置快照胜出");
+    }
+
+    /// CR-57（R2）：用户侧缓存在 TS 同形路径 `<userData>/cards/related-cards.json`；
+    /// 比内置新时照样胜出，刷新也写到这里。
+    #[test]
+    fn related_reads_ts_path_under_cards_and_saves_there() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("user");
+        let bundled = dir.path().join("bundled");
+        write_related(&bundled.join("related-cards.json"), 3, 1_600_000_000);
+        write_related(
+            &user.join("cards").join("related-cards.json"),
+            2,
+            1_700_000_000,
+        );
+        let paths = StorePaths::new(&user, &bundled);
+        let db = super::new_cards_db(&paths);
+        assert_eq!(db.related_entry_count(), 4, "TS 版写下的较新缓存胜出");
+        assert_eq!(
+            super::user_related_file(&paths),
+            user.join("cards").join("related-cards.json")
+        );
     }
 
     /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
