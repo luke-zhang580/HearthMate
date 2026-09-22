@@ -389,6 +389,71 @@ pub fn click_through_should_ignore(
     !rects.iter().any(|r| r.contains(x, y))
 }
 
+/// 悬浮层窗口几何的缓存（AR-09）：**物理像素**的外框左上角 + 内容区尺寸、缩放、可见性。
+///
+/// 穿透轮询 60 fps，旧实现每拍 4 次跨线程往返主线程（`is_visible` / `scale_factor` /
+/// `outer_position` / `inner_size`），主线程一卡穿透就跟着停。现在只在建窗 / 设几何 /
+/// 显隐时，以及窗口事件（Moved / Resized / ScaleFactorChanged）里写缓存，轮询只读缓存。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OverlayGeom {
+    pub visible: bool,
+    pub scale: f64,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl OverlayGeom {
+    /// 由逻辑像素矩形 + 缩放得出（建窗 / 设几何之后立即写缓存用）。
+    #[must_use]
+    pub fn from_logical(rect: &DipRect, scale: f64, visible: bool) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let px = |v: f64| (v * scale).round();
+        OverlayGeom {
+            visible,
+            scale,
+            x: px(rect.x) as i32,
+            y: px(rect.y) as i32,
+            width: px(rect.width).max(0.0) as u32,
+            height: px(rect.height).max(0.0) as u32,
+        }
+    }
+
+    /// 逻辑像素外框（跟窗比对用）。缩放非法时 `None`。
+    #[must_use]
+    pub fn logical_bounds(&self) -> Option<DipRect> {
+        (self.scale.is_finite() && self.scale > 0.0).then(|| DipRect {
+            x: f64::from(self.x) / self.scale,
+            y: f64::from(self.y) / self.scale,
+            width: f64::from(self.width) / self.scale,
+            height: f64::from(self.height) / self.scale,
+        })
+    }
+}
+
+/// 穿透轮询一拍的结论（AR-09：只吃缓存的几何）。
+///
+/// `None` = 这一拍什么都不做（没有悬浮层 / 未显示 / 缩放非法）；否则 `Some(ignore)`。
+/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。
+#[must_use]
+pub fn click_through_decision(
+    geom: Option<&OverlayGeom>,
+    locked: bool,
+    rects: &[InteractiveRect],
+    cursor_physical: Option<(f64, f64)>,
+) -> Option<bool> {
+    let geom = geom.filter(|g| g.visible)?;
+    let origin = geom.logical_bounds()?;
+    let cursor =
+        cursor_physical.map(|(px, py)| (px / geom.scale - origin.x, py / geom.scale - origin.y));
+    Some(click_through_should_ignore(locked, rects, cursor))
+}
+
 /* ───────────────────────── 主窗 / 托盘 / 剪贴板 ───────────────────────── */
 
 /// 托盘模式：非退出关闭改隐藏（TS `mainWindowCloseShouldHide`）。
@@ -815,6 +880,62 @@ mod tests {
             Platform::from_os(std::env::consts::OS),
             "cfg!(windows) 与 consts::OS 必须同口径"
         );
+    }
+
+    /// AR-09：穿透轮询只吃缓存的几何——窗口未显示 / 缓存缺失时不动作，
+    /// 混合 DPI（1.5）与非零原点下命中换算正确。
+    #[test]
+    fn click_through_decision_uses_cached_geometry_only() {
+        use super::{click_through_decision, OverlayGeom};
+        let rects = [InteractiveRect {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 100.0,
+        }];
+        let geom = OverlayGeom::from_logical(
+            &DipRect {
+                x: 1_000.0,
+                y: 200.0,
+                width: 1_280.0,
+                height: 720.0,
+            },
+            1.5,
+            true,
+        );
+        assert_eq!(
+            (geom.x, geom.y, geom.width, geom.height),
+            (1_500, 300, 1_920, 1_080)
+        );
+        // 光标（物理）落在矩形里：逻辑 (1000+150, 200+80) → 窗内 (150, 80)
+        let inside = Some((1_150.0 * 1.5, 280.0 * 1.5));
+        assert_eq!(
+            click_through_decision(Some(&geom), false, &rects, inside),
+            Some(false)
+        );
+        let outside = Some((1_000.0 * 1.5, 200.0 * 1.5));
+        assert_eq!(
+            click_through_decision(Some(&geom), false, &rects, outside),
+            Some(true)
+        );
+        // 锁定：不做命中测试，恒穿透
+        assert_eq!(
+            click_through_decision(Some(&geom), true, &rects, inside),
+            Some(true)
+        );
+        // 未显示 / 没有缓存：这一拍什么都不做（不去问主线程）
+        let hidden = OverlayGeom {
+            visible: false,
+            ..geom
+        };
+        assert_eq!(
+            click_through_decision(Some(&hidden), false, &rects, inside),
+            None
+        );
+        assert_eq!(click_through_decision(None, false, &rects, inside), None);
+        // 逻辑外框可以从缓存还原（跟窗比对用）
+        let back = geom.logical_bounds().expect("缩放合法");
+        assert!((back.x - 1_000.0).abs() < 1e-9 && (back.height - 720.0).abs() < 1e-9);
     }
 
     /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。

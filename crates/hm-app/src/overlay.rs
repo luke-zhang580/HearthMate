@@ -85,7 +85,12 @@ pub fn apply_overlay_geometry(app: &AppHandle) {
         return;
     };
     let target = overlay_bounds_target(app);
-    let current = current_logical_bounds(&win);
+    let ctx = app.try_state::<AppContext>();
+    // 先读几何缓存（AR-09），缓存缺失才问窗口（跨线程往返主线程）
+    let cached = ctx.as_ref().and_then(|c| c.overlay_geom());
+    let current = cached
+        .and_then(|g| g.logical_bounds())
+        .or_else(|| current_logical_bounds(&win));
     if current.is_some_and(|c| policy::overlay_bounds_match(&c, &target)) {
         return;
     }
@@ -96,6 +101,18 @@ pub fn apply_overlay_geometry(app: &AppHandle) {
     }
     if let Err(e) = win.set_size(LogicalSize::new(target.width, target.height)) {
         tracing::warn!("[overlay] 跟窗缩放失败：{e}");
+        return;
+    }
+    // 设完即写缓存（Moved / Resized 事件随后还会再校一次）
+    if let Some(ctx) = ctx {
+        let scale = cached
+            .map(|g| g.scale)
+            .or_else(|| win.scale_factor().ok())
+            .unwrap_or(1.0);
+        let visible = cached.is_some_and(|g| g.visible);
+        ctx.update_overlay_geom(|g| {
+            *g = Some(policy::OverlayGeom::from_logical(&target, scale, visible));
+        });
     }
 }
 
@@ -172,12 +189,16 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
     let Some(win) = crate::windows::overlay_window(app) else {
         return;
     };
-    if !win.is_visible().unwrap_or(false) {
-        return;
-    }
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    // 可见性读几何缓存（AR-09：穿透轮询每拍都走到这里，不能每拍问一次主线程）
+    let visible = ctx
+        .overlay_geom()
+        .map_or_else(|| win.is_visible().unwrap_or(false), |g| g.visible);
+    if !visible {
+        return;
+    }
     let next = ctx.with(|c| {
         if c.overlay_ignoring_applied == Some(c.overlay_ignoring) {
             return None;
@@ -229,31 +250,30 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
 }
 
 /// 穿透轮询的一拍。
+///
+/// **只读几何缓存**（AR-09）：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
+/// `inner_size` 四次跨线程往返主线程，主线程一卡穿透就跟着停。
 fn click_through_tick(handle: &AppHandle) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    let Some(win) = crate::windows::overlay_window(handle) else {
-        return;
-    };
-    if !win.is_visible().unwrap_or(false) {
+    let geom = ctx.overlay_geom();
+    if !geom.is_some_and(|g| g.visible) {
         return;
     }
-    let Some(origin) = current_logical_bounds(&win) else {
-        return;
-    };
-    let scale = win.scale_factor().unwrap_or(1.0);
-    // 光标是物理像素，矩形是逻辑像素且相对窗口左上角
-    let cursor = cursor_position().map(|(px, py)| (px / scale - origin.x, py / scale - origin.y));
-    let ignore = ctx.with(|c| {
-        policy::click_through_should_ignore(
+    let cursor = cursor_position();
+    let decision = ctx.with(|c| {
+        policy::click_through_decision(
+            geom.as_ref(),
             c.settings.flag("clickThroughLocked"),
             &c.overlay_rects,
             cursor,
         )
     });
     // apply 自带去重，只有状态真变了才下发
-    apply_overlay_ignore(handle, ignore);
+    if let Some(ignore) = decision {
+        apply_overlay_ignore(handle, ignore);
+    }
 }
 
 /// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。

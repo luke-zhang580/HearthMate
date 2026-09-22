@@ -361,6 +361,13 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
             c.overlay_ignoring = true;
             c.overlay_ignoring_applied = None;
         });
+        // 几何缓存（AR-09）：建窗时问一次缩放，之后全靠事件与设几何时写入
+        let scale = win.scale_factor().unwrap_or(1.0);
+        ctx.update_overlay_geom(|g| {
+            *g = Some(crate::policy::OverlayGeom::from_logical(
+                &target, scale, false,
+            ));
+        });
     }
     attach_lost_window_watcher(app, &win, None);
     Ok(())
@@ -416,17 +423,55 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
             if let Some(p) = panel {
                 schedule_save_bounds(&handle, p);
+            } else {
+                note_overlay_geometry_event(&handle, event);
             }
+        }
+        tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
+            note_overlay_geometry_event(&handle, event);
         }
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
                 // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
                 ctx.broadcaster().forget(&label);
+                if panel.is_none() {
+                    ctx.update_overlay_geom(|g| *g = None);
+                }
             }
             // 再建由 overlay::update_overlay_visibility 的下一拍负责（它本来就每帧检查
             // 「该显示却没有窗口」），闸门与预算在 policy::LostWindowRebuildGate
         }
         _ => {}
+    });
+}
+
+/// 悬浮层的窗口事件 → 几何缓存（AR-09）。事件里带的都是物理像素。
+fn note_overlay_geometry_event(app: &AppHandle, event: &tauri::WindowEvent) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.update_overlay_geom(|g| {
+        let Some(geom) = g.as_mut() else { return };
+        match event {
+            tauri::WindowEvent::Moved(p) => {
+                geom.x = p.x;
+                geom.y = p.y;
+            }
+            tauri::WindowEvent::Resized(s) => {
+                geom.width = s.width;
+                geom.height = s.height;
+            }
+            tauri::WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                new_inner_size,
+                ..
+            } => {
+                geom.scale = *scale_factor;
+                geom.width = new_inner_size.width;
+                geom.height = new_inner_size.height;
+            }
+            _ => {}
+        }
     });
 }
 
@@ -556,12 +601,30 @@ pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
     match crate::policy::window_visibility_action(should_show, visible) {
         // 悬浮层不能抢焦点：Tauri 的 show() 不聚焦（focused(false) 已在建窗时设过）
         A::Show => {
-            let _ = win.show();
+            if win.show().is_ok() {
+                note_overlay_visible(win, true);
+            }
         }
         A::Hide => {
-            let _ = win.hide();
+            if win.hide().is_ok() {
+                note_overlay_visible(win, false);
+            }
         }
-        A::None => {}
+        A::None => note_overlay_visible(win, visible),
+    }
+}
+
+/// 悬浮层显隐 → 几何缓存（AR-09）。别的窗口不记。
+fn note_overlay_visible(win: &WebviewWindow, visible: bool) {
+    if win.label() != OVERLAY_LABEL {
+        return;
+    }
+    if let Some(ctx) = win.try_state::<AppContext>() {
+        ctx.update_overlay_geom(|g| {
+            if let Some(geom) = g.as_mut() {
+                geom.visible = visible;
+            }
+        });
     }
 }
 

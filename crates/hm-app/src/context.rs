@@ -326,6 +326,8 @@ pub struct AppContext {
     runtime: RuntimeFlags,
     /// 常驻循环的健康记账（AR-05，全原子、锁外）
     supervisor: crate::supervise::Supervisor,
+    /// 悬浮层几何缓存（AR-09）。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
+    overlay_geom: Mutex<Option<crate::policy::OverlayGeom>>,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
     smoke: bool,
@@ -388,6 +390,7 @@ impl AppContext {
             broadcast: Mutex::new(Broadcaster::new()),
             runtime: RuntimeFlags::default(),
             supervisor: crate::supervise::Supervisor::new(),
+            overlay_geom: Mutex::new(None),
             paths,
             smoke,
             logger,
@@ -442,6 +445,24 @@ impl AppContext {
     #[must_use]
     pub fn supervisor(&self) -> &crate::supervise::Supervisor {
         &self.supervisor
+    }
+
+    /// 悬浮层几何缓存（AR-09）；没有悬浮层时 `None`。
+    #[must_use]
+    pub fn overlay_geom(&self) -> Option<crate::policy::OverlayGeom> {
+        *self
+            .overlay_geom
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 改写几何缓存（建窗 / 设几何 / 显隐 / 窗口事件）。
+    pub fn update_overlay_geom(&self, f: impl FnOnce(&mut Option<crate::policy::OverlayGeom>)) {
+        let mut g = self
+            .overlay_geom
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut g);
     }
 
     #[must_use]
