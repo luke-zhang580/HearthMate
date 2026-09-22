@@ -28,6 +28,7 @@
  * `hm_core::types::STATE_SHARD_KEYS`。
  */
 import { OVERLAY_IGNORE_CLOSEST_SEL } from '../../../shared/overlay/geometry.js';
+import { parseOverlayHotkey, type OverlayHotkeyEvent } from '../../../shared/overlay/panel.js';
 
 /* ═══════════════════════ Tauri 全局面（withGlobalTauri: true） ═══════════════════════ */
 
@@ -628,22 +629,12 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     focusMain: (tab, anchor) => call('focus-main', { tab, anchor }),
     overlayHintShown: () => call('overlay-hint-shown'),
     notifyMain: (kind, key) => call('overlay-notify', { kind, key }),
-    // 载荷校验与原 preload-overlay.ts:130-143 同口径（非法帧直接丢弃）
-    onOverlayHotkey: createEventFanout<{ action: string; panel?: string }>(
+    // 载荷校验与原 preload-overlay.ts:130-143 同口径（非法帧直接丢弃，CR-60）；
+    // 判据只有一份：shared/overlay/panel.parseOverlayHotkey（overlay.ts 收到后还会再过一遍）
+    onOverlayHotkey: createEventFanout<OverlayHotkeyEvent>(
       tauri,
       'overlay-hotkey',
-      (raw) => {
-        const PANELS = ['deck', 'opp', 'bg', 'arena'];
-        const o = raw as { action?: unknown; panel?: unknown } | null;
-        const action = o?.action;
-        if (action !== 'toggle-lock' && action !== 'toggle-panel' && action !== 'next-deck') {
-          return undefined;
-        }
-        if (action !== 'toggle-panel') return { action };
-        const panel = o?.panel;
-        if (typeof panel !== 'string' || !PANELS.includes(panel)) return undefined;
-        return { action, panel };
-      },
+      (raw) => parseOverlayHotkey(raw) ?? undefined,
     ),
     overlaySetIgnore: (value) => {
       ignore.report(value);
