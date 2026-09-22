@@ -361,6 +361,16 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
             c.overlay_ignoring = true;
             c.overlay_ignoring_applied = None;
         });
+        // 几何缓存（AR-09）：建窗时问一次缩放，之后全靠事件与设几何时写入
+        let scale = win.scale_factor().unwrap_or(1.0);
+        ctx.update_overlay_geom(|g| {
+            *g = Some(crate::policy::OverlayGeom::from_logical(
+                &target, scale, false,
+            ));
+        });
+        ctx.recovery()
+            .note_created(crate::policy::LostWindow::Overlay);
+        ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
     Ok(())
@@ -404,11 +414,15 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .build()
     .map_err(|e| e.to_string())?;
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    ctx.recovery()
+        .note_created(crate::policy::LostWindow::Panel(panel));
+    ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
     Ok(())
 }
 
-/// 面板 move / resize 的落盘 + 窗口丢失后的再建（TS `attachLostWindowWatchers` + `scheduleSaveBounds`）。
+/// 面板 move / resize 的落盘、悬浮层几何缓存、窗口丢失后的补建
+/// （TS `attachLostWindowWatchers` + `scheduleSaveBounds`）。
 fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Option<ExtraPanel>) {
     let handle = app.clone();
     let label = win.label().to_string();
@@ -416,17 +430,154 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
             if let Some(p) = panel {
                 schedule_save_bounds(&handle, p);
+            } else {
+                note_overlay_geometry_event(&handle, event);
+            }
+        }
+        tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
+            note_overlay_geometry_event(&handle, event);
+        }
+        tauri::WindowEvent::CloseRequested { .. } => {
+            // 用户关的（Alt+F4 等）：记下来，随后的 Destroyed 不补建
+            if let (Some(p), Some(ctx)) = (panel, handle.try_state::<AppContext>()) {
+                ctx.recovery()
+                    .note_user_close(crate::policy::LostWindow::Panel(p));
             }
         }
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
                 // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
-                ctx.with(|c| c.broadcaster.forget(&label));
+                ctx.broadcaster().forget(&label);
+                ctx.set_own_overlay_hwnd(&label, None);
+                if panel.is_none() {
+                    ctx.update_overlay_geom(|g| *g = None);
+                }
             }
-            // 再建由 overlay::update_overlay_visibility 的下一拍负责（它本来就每帧检查
-            // 「该显示却没有窗口」），闸门与预算在 policy::LostWindowRebuildGate
+            // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
+            // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。
+            // 悬浮层另有 overlay::update_overlay_visibility 的「该显示却没有窗口」兜底，
+            // 走的是同一道闸门。
+            match panel {
+                None => {
+                    let show = crate::overlay::overlay_should_show(&handle);
+                    crate::overlay::request_overlay_rebuild(&handle, show);
+                }
+                Some(p) => request_panel_rebuild(&handle, p),
+            }
         }
         _ => {}
+    });
+}
+
+/// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
+///
+/// 只在建窗时取一次（`hwnd()` 要跨线程问主线程），之后前台比对只读登记表。
+#[cfg(windows)]
+fn native_handle(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn native_handle(_win: &WebviewWindow) -> Option<isize> {
+    None
+}
+
+/// 当前前台窗口的原生句柄（`GetForegroundWindow`）；没有 / 非 Windows 为 `None`。
+#[cfg(windows)]
+#[must_use]
+pub fn foreground_window_handle() -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: GetForegroundWindow 无参数、无前置条件，只返回一个句柄值（可能为空），
+    // 这里只把它当整数比较，不解引用。
+    let h = unsafe { GetForegroundWindow() };
+    (!h.is_null()).then_some(h as isize)
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn foreground_window_handle() -> Option<isize> {
+    None
+}
+
+/// 独立面板丢失后的补建（AR-10）：四个面板共用一道闸门，同一阵里丢的几扇合成一次补建。
+fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
+    use crate::policy::{LostWindow, RecoveryPlan};
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let (quitting, wanted) = ctx.with(|c| (c.is_quitting, c.settings.flag("extraWindows")));
+    let now = crate::logging::now_ms();
+    let plan = ctx
+        .recovery()
+        .on_lost(LostWindow::Panel(panel), quitting, wanted, now);
+    match plan {
+        RecoveryPlan::Schedule(ms) => {
+            tracing::warn!("[windows] 面板 {} 丢失，{ms} ms 后补建", panel.label());
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                let panels = ctx.recovery().fire_panels();
+                let (quitting, wanted) =
+                    ctx.with(|c| (c.is_quitting, c.settings.flag("extraWindows")));
+                if quitting || !wanted {
+                    return;
+                }
+                for p in panels {
+                    if handle.get_webview_window(p.label()).is_some() {
+                        continue;
+                    }
+                    if let Err(e) = create_extra_panel_window(&handle, p) {
+                        tracing::warn!("[windows] 面板 {} 补建失败：{e}", p.label());
+                    }
+                }
+                crate::overlay::update_overlay_visibility(&handle);
+            });
+        }
+        // 面板没有「首建」语义（首建走 sync_extra_windows），这一支只为穷尽匹配
+        RecoveryPlan::CreateNow => {
+            if let Err(e) = create_extra_panel_window(app, panel) {
+                tracing::warn!("[windows] 面板 {} 补建失败：{e}", panel.label());
+            }
+        }
+        RecoveryPlan::AlreadyPending => {}
+        RecoveryPlan::Skip(reason) => {
+            if reason != crate::policy::SKIP_STORM || ctx.recovery().should_log_storm() {
+                tracing::info!("[windows] 面板 {} 丢失，不补建：{reason}", panel.label());
+            }
+        }
+    }
+}
+
+/// 悬浮层的窗口事件 → 几何缓存（AR-09）。事件里带的都是物理像素。
+fn note_overlay_geometry_event(app: &AppHandle, event: &tauri::WindowEvent) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.update_overlay_geom(|g| {
+        let Some(geom) = g.as_mut() else { return };
+        match event {
+            tauri::WindowEvent::Moved(p) => {
+                geom.x = p.x;
+                geom.y = p.y;
+            }
+            tauri::WindowEvent::Resized(s) => {
+                geom.width = s.width;
+                geom.height = s.height;
+            }
+            tauri::WindowEvent::ScaleFactorChanged {
+                scale_factor,
+                new_inner_size,
+                ..
+            } => {
+                geom.scale = *scale_factor;
+                geom.width = new_inner_size.width;
+                geom.height = new_inner_size.height;
+            }
+            _ => {}
+        }
     });
 }
 
@@ -505,10 +656,17 @@ pub fn destroy_extra_windows(app: &AppHandle) {
         }
         open.push(win);
     }
-    if !patch.is_empty() {
-        if let Some(ctx) = app.try_state::<AppContext>() {
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        if !patch.is_empty() {
             if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
                 tracing::warn!("[windows] 面板几何落盘失败：{e}");
+            }
+        }
+        // 我方主动销毁：随后的 Destroyed 不补建（AR-10）
+        let mut recovery = ctx.recovery();
+        for panel in EXTRA_PANELS {
+            if app.get_webview_window(panel.label()).is_some() {
+                recovery.note_owned_close(crate::policy::LostWindow::Panel(panel));
             }
         }
     }
@@ -556,12 +714,30 @@ pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
     match crate::policy::window_visibility_action(should_show, visible) {
         // 悬浮层不能抢焦点：Tauri 的 show() 不聚焦（focused(false) 已在建窗时设过）
         A::Show => {
-            let _ = win.show();
+            if win.show().is_ok() {
+                note_overlay_visible(win, true);
+            }
         }
         A::Hide => {
-            let _ = win.hide();
+            if win.hide().is_ok() {
+                note_overlay_visible(win, false);
+            }
         }
-        A::None => {}
+        A::None => note_overlay_visible(win, visible),
+    }
+}
+
+/// 悬浮层显隐 → 几何缓存（AR-09）。别的窗口不记。
+fn note_overlay_visible(win: &WebviewWindow, visible: bool) {
+    if win.label() != OVERLAY_LABEL {
+        return;
+    }
+    if let Some(ctx) = win.try_state::<AppContext>() {
+        ctx.update_overlay_geom(|g| {
+            if let Some(geom) = g.as_mut() {
+                geom.visible = visible;
+            }
+        });
     }
 }
 

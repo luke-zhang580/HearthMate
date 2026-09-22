@@ -19,7 +19,7 @@
 //! 命令体改成先 [`AppContext::stores`] 再调用存储。
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use hm_core::types::AppState;
@@ -137,6 +137,8 @@ impl AppPaths {
 pub struct I18n {
     lang: String,
     dict: Map<String, Value>,
+    /// 字典的 JSON（载入时序列化一次，`i18n` 事件直接用，AR-06）
+    json: Option<std::sync::Arc<str>>,
 }
 
 impl I18n {
@@ -153,6 +155,9 @@ impl I18n {
                 tracing::warn!("[i18n] 读不到 {lang}.json，按空字典运行");
                 Map::new()
             });
+        self.json = serde_json::to_string(&self.dict)
+            .ok()
+            .map(std::sync::Arc::from);
     }
 
     /// 取一条文案；缺失时回落到 `fallback`（TS `t(key, fallback)`）。
@@ -164,10 +169,18 @@ impl I18n {
             .unwrap_or(fallback)
     }
 
-    /// 整本字典（随 `i18n` 事件下发）。
+    /// 整本字典（`get-state` 的完整快照里带这一份）。
     #[must_use]
     pub fn all(&self) -> Value {
         Value::Object(self.dict.clone())
+    }
+
+    /// 整本字典的 JSON（随 `i18n` 事件下发；载入时已序列化好，每帧不再克隆 + 序列化）。
+    #[must_use]
+    pub fn json(&self) -> std::sync::Arc<str> {
+        self.json
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::from("{}"))
     }
 
     #[must_use]
@@ -189,6 +202,8 @@ pub struct Ctx {
     // --- 炉石进程 / 日志（写：watcher.rs / hs_path.rs / log_config.rs） ---
     pub hs_process_running: bool,
     pub hs_process_detection_error: bool,
+    /// 最近一次进程探测得到的炉石 pid（写：`app::spawn_hs_process_check`；读：跟窗采样）
+    pub hs_pid: Option<u32>,
     /// `log.config` 被我们改过（需要重启炉石）
     pub log_config_changed: bool,
     pub log_config_error: Option<String>,
@@ -236,9 +251,63 @@ pub struct Ctx {
     pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
     pub overlay_rects: Vec<InteractiveRect>,
+    /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
+    pub own_overlay_foreground: bool,
+}
 
-    // --- 状态广播（写：state.rs） ---
-    pub broadcaster: Broadcaster,
+/// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
+/// 测试之间不再串味，也能直接单测。
+#[derive(Debug)]
+pub struct RuntimeFlags {
+    /// 80 ms 去抖：有一拍在排队时后续 `broadcast()` 直接返回（原 `app::BROADCAST_PENDING`）
+    broadcast_pending: AtomicBool,
+    /// 400 ms 几何合并写（原 `app::SETTINGS_FLUSH_PENDING`）
+    settings_flush_pending: AtomicBool,
+    /// 上一次喂给 `Engine::set_session_rows` 的战绩版本号；初值 -1 = 启动后第一拍必喂
+    /// （原 `app::SESSION_ROWS_REVISION`，语义不变）
+    pub session_rows_revision: AtomicI64,
+    /// 安装目录解析缓存（原 `app::refresh_hs_install_dir` 里的 `static CACHE`）
+    pub hs_dir_cache: Mutex<crate::hs_path::HsDirCache>,
+    /// 退出清理只跑一次（原 `app::shutdown` 里的 `static DONE`）
+    shutdown_done: AtomicBool,
+}
+
+impl Default for RuntimeFlags {
+    fn default() -> Self {
+        RuntimeFlags {
+            broadcast_pending: AtomicBool::new(false),
+            settings_flush_pending: AtomicBool::new(false),
+            session_rows_revision: AtomicI64::new(-1),
+            hs_dir_cache: Mutex::new(crate::hs_path::HsDirCache::default()),
+            shutdown_done: AtomicBool::new(false),
+        }
+    }
+}
+
+impl RuntimeFlags {
+    /// 占一个广播去抖槽；已有一拍在排队返回 `false`。
+    pub fn claim_broadcast(&self) -> bool {
+        !self.broadcast_pending.swap(true, Ordering::AcqRel)
+    }
+
+    /// 去抖到点：放开槽位（随后那一拍的 flush 会看到此刻之前的全部变化）。
+    pub fn release_broadcast(&self) {
+        self.broadcast_pending.store(false, Ordering::Release);
+    }
+
+    /// 占一个几何合并写槽；已排过返回 `false`。
+    pub fn claim_settings_flush(&self) -> bool {
+        !self.settings_flush_pending.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn release_settings_flush(&self) {
+        self.settings_flush_pending.store(false, Ordering::Release);
+    }
+
+    /// 退出清理的「只跑一次」：第一次调用返回 `true`。
+    pub fn claim_shutdown(&self) -> bool {
+        !self.shutdown_done.swap(true, Ordering::AcqRel)
+    }
 }
 
 /// 进程内共享上下文。
@@ -246,6 +315,25 @@ pub struct Ctx {
 pub struct AppContext {
     inner: Mutex<Ctx>,
     seq: AtomicI64,
+    /// 广播记账 + **串行化锁**（AR-14）。
+    ///
+    /// 凡是要取 `seq` 的路径（广播 / `get-state` / `renderer-ready` / `--replay`）都排在这把锁上：
+    /// 持锁 → 进 `Ctx` 锁构建并**在那一刻**取 `seq` → 出 `Ctx` 锁序列化 → 投递 → 放锁。
+    /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现「新 seq 带旧对局态」或旧帧的分片
+    /// 晚于新帧到达。锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
+    /// 数据面（[`crate::app::DataPlane`]，会碰磁盘）在取本锁**之前**采，主线程上的
+    /// `get-state` 不会因为别的广播在等 IO 而跟着卡住。
+    broadcast: Mutex<Broadcaster>,
+    /// 原进程级 static（AR-15）
+    runtime: RuntimeFlags,
+    /// 常驻循环的健康记账（AR-05，全原子、锁外）
+    supervisor: crate::supervise::Supervisor,
+    /// 悬浮层几何缓存（AR-09）。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
+    overlay_geom: Mutex<Option<crate::policy::OverlayGeom>>,
+    /// 窗口丢失后的补建闸门（AR-10）。纯状态机；**持锁期间不得调窗口 API**。
+    recovery: Mutex<crate::policy::WindowRecovery>,
+    /// 本进程悬浮层 / 独立面板的原生窗口句柄（UI-01：label → HWND 整数值；只有 Windows 会登记）
+    own_overlay_hwnds: Mutex<Vec<(String, isize)>>,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
     smoke: bool,
@@ -283,6 +371,7 @@ impl AppContext {
                 tracker: Box::new(StubTracker),
                 hs_process_running: false,
                 hs_process_detection_error: false,
+                hs_pid: None,
                 log_config_changed: false,
                 log_config_error: None,
                 log_ingest_error: None,
@@ -306,9 +395,15 @@ impl AppContext {
                 overlay_ignoring: true,
                 overlay_ignoring_applied: None,
                 overlay_rects: Vec::new(),
-                broadcaster: Broadcaster::new(),
+                own_overlay_foreground: false,
             }),
             seq: AtomicI64::new(0),
+            broadcast: Mutex::new(Broadcaster::new()),
+            runtime: RuntimeFlags::default(),
+            supervisor: crate::supervise::Supervisor::new(),
+            overlay_geom: Mutex::new(None),
+            recovery: Mutex::new(crate::policy::WindowRecovery::new()),
+            own_overlay_hwnds: Mutex::new(Vec::new()),
             paths,
             smoke,
             logger,
@@ -345,6 +440,74 @@ impl AppContext {
     #[must_use]
     pub fn seq(&self) -> i64 {
         self.seq.load(Ordering::Relaxed)
+    }
+
+    /// 广播记账 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
+    pub fn broadcaster(&self) -> MutexGuard<'_, Broadcaster> {
+        self.broadcast.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("[ctx] 广播锁曾被 panic 毒化，继续使用既有记账");
+            poisoned.into_inner()
+        })
+    }
+
+    /// 原进程级 static 的去处（AR-15）。
+    #[must_use]
+    pub fn runtime(&self) -> &RuntimeFlags {
+        &self.runtime
+    }
+
+    /// 常驻循环的 panic 隔离与健康记账（AR-05）。
+    #[must_use]
+    pub fn supervisor(&self) -> &crate::supervise::Supervisor {
+        &self.supervisor
+    }
+
+    /// 悬浮层几何缓存（AR-09）；没有悬浮层时 `None`。
+    #[must_use]
+    pub fn overlay_geom(&self) -> Option<crate::policy::OverlayGeom> {
+        *self
+            .overlay_geom
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 补建闸门（AR-10）。只在算结论时短暂持锁，建窗在锁外。
+    pub fn recovery(&self) -> MutexGuard<'_, crate::policy::WindowRecovery> {
+        self.recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 登记 / 注销一扇悬浮层或面板的原生句柄（UI-01）。`hwnd = None` 即注销。
+    pub fn set_own_overlay_hwnd(&self, label: &str, hwnd: Option<isize>) {
+        let mut v = self
+            .own_overlay_hwnds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        v.retain(|(l, _)| l != label);
+        if let Some(h) = hwnd {
+            v.push((label.to_string(), h));
+        }
+    }
+
+    /// 已登记的悬浮层 / 面板句柄。
+    #[must_use]
+    pub fn own_overlay_hwnds(&self) -> Vec<isize> {
+        self.own_overlay_hwnds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(_, h)| *h)
+            .collect()
+    }
+
+    /// 改写几何缓存（建窗 / 设几何 / 显隐 / 窗口事件）。
+    pub fn update_overlay_geom(&self, f: impl FnOnce(&mut Option<crate::policy::OverlayGeom>)) {
+        let mut g = self
+            .overlay_geom
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut g);
     }
 
     #[must_use]
@@ -408,27 +571,59 @@ impl AppContext {
     }
 }
 
+/// 测试用的完整上下文（`StubTracker`、临时目录里的设置与存储）。
+#[cfg(test)]
+pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {
+    use crate::settings::FileSecretStore;
+    let paths = AppPaths::from_user_data(dir.to_path_buf(), dir.join("locales"));
+    let settings = SettingsStore::load(
+        paths.settings_file.clone(),
+        Box::new(FileSecretStore::new(dir)),
+        0,
+    );
+    AppContext::new(
+        paths,
+        settings,
+        I18n::default(),
+        false,
+        None,
+        String::new(),
+        crate::stores::test_stores(dir),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AppContext, AppPaths, I18n, StubTracker, TrackerLike};
-    use crate::settings::{FileSecretStore, SettingsStore};
+    use super::{test_context as ctx, I18n, StubTracker, TrackerLike};
 
-    fn ctx(dir: &std::path::Path) -> AppContext {
-        let paths = AppPaths::from_user_data(dir.to_path_buf(), dir.join("locales"));
-        let settings = SettingsStore::load(
-            paths.settings_file.clone(),
-            Box::new(FileSecretStore::new(dir)),
-            0,
+    /// AR-15：去抖槽 / 合并写槽 / 退出闸门都是**每个上下文各一份**（原先是进程级 static，
+    /// 一条测试占了槽另一条就永远排不上）。
+    #[test]
+    fn runtime_flags_are_per_context() {
+        let d1 = tempfile::tempdir().expect("临时目录");
+        let d2 = tempfile::tempdir().expect("临时目录");
+        let (a, b) = (ctx(d1.path()), ctx(d2.path()));
+        assert!(a.runtime().claim_broadcast());
+        assert!(!a.runtime().claim_broadcast(), "排队中再申请要被合并");
+        assert!(b.runtime().claim_broadcast(), "别的上下文不受影响");
+        a.runtime().release_broadcast();
+        assert!(a.runtime().claim_broadcast());
+
+        assert!(a.runtime().claim_settings_flush());
+        assert!(!a.runtime().claim_settings_flush());
+        assert!(b.runtime().claim_settings_flush());
+
+        assert!(a.runtime().claim_shutdown());
+        assert!(!a.runtime().claim_shutdown());
+        assert!(b.runtime().claim_shutdown());
+
+        assert_eq!(
+            a.runtime()
+                .session_rows_revision
+                .load(std::sync::atomic::Ordering::Relaxed),
+            -1,
+            "初值 -1：启动后第一拍必喂今日战绩"
         );
-        AppContext::new(
-            paths,
-            settings,
-            I18n::default(),
-            false,
-            None,
-            String::new(),
-            crate::stores::test_stores(dir),
-        )
     }
 
     #[test]

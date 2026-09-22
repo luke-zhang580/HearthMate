@@ -2168,6 +2168,26 @@ contract! {
 }
 
 contract! {
+    /// 常驻循环健康度（`HsVM.loopHealth`，AR-05）。
+    pub struct LoopHealthVM {
+        /// 各循环 panic 后被退避重启的累计次数
+        pub restarts: i64,
+        pub loops: Vec<LoopHealthEntryVM>,
+    }
+}
+
+contract! {
+    /// 一条常驻循环（`HsVM.loopHealth.loops[]`）。
+    pub struct LoopHealthEntryVM {
+        pub name: String,
+        /// 最近一次成功一拍（epoch ms，按 5 s 取整）；从未跑过时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub last_tick_at: Option<i64>,
+        pub restarts: i64,
+    }
+}
+
+contract! {
     /// 战绩落库受控重试队列（`HsVM.pendingMatchWrites`，T-02/T-04）。
     pub struct PendingMatchWritesVM {
         pub retrying: i64,
@@ -2236,6 +2256,9 @@ contract! {
         /// 日志摄入故障；正常时缺省。i18n: status.logIngestError
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_ingest_error: Option<String>,
+        /// 常驻循环健康度（AR-05）。i18n: status.loopRestarts
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub loop_health: Option<LoopHealthVM>,
         /// 检测到的新版本号（如 v1.2.3）；无更新时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub update_available: Option<String>,

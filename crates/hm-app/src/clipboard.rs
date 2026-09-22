@@ -19,7 +19,7 @@
 //! 判定同样不自己写：形状判定挡不住「`AAE` 开头但解不开的 base64」，而 TS 用的是
 //! `extractDeckstring`（逐行找出**能真正解码**的那一行），hm-core 的同名函数是它的逐行翻译。
 
-use tauri::{AppHandle, Emitter as _, Manager as _};
+use tauri::{AppHandle, Manager as _};
 use tauri_plugin_clipboard_manager::ClipboardExt as _;
 
 use crate::context::AppContext;
@@ -47,7 +47,8 @@ pub fn poll_clipboard(app: &AppHandle) {
     let Some(main) = crate::windows::main_window(app) else {
         return;
     };
-    if let Err(e) = main.emit("clipboard-deck", &code) {
+    // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
+    if let Err(e) = crate::app::emit_to_window(app, main.label(), "clipboard-deck", &code) {
         tracing::warn!("[clipboard] 推送失败：{e}");
     }
 }

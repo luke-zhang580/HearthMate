@@ -1144,7 +1144,12 @@ fn sibling_log(dir: &Path, canonical: &str, fixture: &str) -> PathBuf {
 }
 
 /// 起日志轮询任务（TS `watcher.start()`）。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（AR-05）：panic 后按退避
+/// 等一会儿、**换一个全新的 [`LogWatcher`]**（旧的可能停在追赶半途）再继续——下一拍按
+/// 「会话目录变了」重新 `init_session`，与冷启动同一条路。
 pub fn spawn_log_watcher(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut w = LogWatcher::new();
@@ -1162,7 +1167,15 @@ pub fn spawn_log_watcher(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            w.tick(&handle).await;
+            let tick = ctx
+                .supervisor()
+                .tick_async(LoopId::LogWatcher, crate::logging::now_ms, w.tick(&handle))
+                .await;
+            if let Tick::Panicked { backoff_ms } = tick {
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+                w = LogWatcher::new();
+                crate::app::broadcast(&handle);
+            }
         }
     });
 }

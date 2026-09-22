@@ -53,8 +53,64 @@ export interface TauriGlobal {
     convertFileSrc(filePath: string, protocol?: string): string;
   };
   event: {
-    listen<T>(event: string, handler: (e: TauriEvent<T>) => void): Promise<UnlistenFn>;
+    /**
+     * `options.target` 缺省为 `{ kind: 'Any' }`。**Any 监听器会收到发往任何窗口的定向事件**
+     * （tauri 2.11.5 `event/listener.rs::match_any_or_filter`），所以本桥一律带本窗口目标，
+     * 见 `listenOwn`。
+     */
+    listen<T>(
+      event: string,
+      handler: (e: TauriEvent<T>) => void,
+      options?: { target?: TauriEventTarget },
+    ): Promise<UnlistenFn>;
   };
+  /** `withGlobalTauri` 注入的窗口面；本桥只用它取当前窗口 label。 */
+  webviewWindow?: {
+    getCurrentWebviewWindow(): { label: string };
+  };
+}
+
+/** `event.listen` 的目标（tauri `EventTarget` 的 JS 形状，本桥只用到这两种）。 */
+export type TauriEventTarget = { kind: 'Any' } | { kind: 'WebviewWindow'; label: string };
+
+/**
+ * 当前窗口 label：优先 `__TAURI__.webviewWindow.getCurrentWebviewWindow()`，
+ * 其次 `__TAURI_INTERNALS__.metadata.currentWebview`（前者的数据源，tauri 在建 webview 时注入）。
+ * 都取不到返回 undefined。
+ */
+export function currentWindowLabel(g: TauriGlobal): string | undefined {
+  try {
+    const label = g.webviewWindow?.getCurrentWebviewWindow().label;
+    if (typeof label === 'string' && label) return label;
+  } catch {
+    // 退到 metadata
+  }
+  if (typeof window === 'undefined') return undefined;
+  const meta = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: { metadata?: { currentWebview?: { label?: unknown } } };
+    }
+  ).__TAURI_INTERNALS__?.metadata?.currentWebview?.label;
+  return typeof meta === 'string' && meta ? meta : undefined;
+}
+
+/**
+ * 只收发给**本窗口**的事件（AR-04）。
+ *
+ * Rust 侧全部改成 `emit_to(EventTarget::webview_window(label))`；监听器若仍是 Any，
+ * 每扇窗会把发给别的窗口的那一份也收下——广播时每窗收 N 份、热键在「悬浮层 + k 个面板」
+ * 下被翻 k+1 次（偶数次等于没翻）。两边必须同改。
+ *
+ * 取不到 label（配置错 / 非 webview 宿主）时退回 Any：宁可重复收，也不要一条都收不到。
+ */
+function listenOwn<T>(
+  g: TauriGlobal,
+  channel: string,
+  handler: (e: TauriEvent<T>) => void,
+): Promise<UnlistenFn> {
+  const label = currentWindowLabel(g);
+  if (!label) return g.event.listen<T>(channel, handler);
+  return g.event.listen<T>(channel, handler, { target: { kind: 'WebviewWindow', label } });
 }
 
 /** 取 `window.__TAURI__`；非 Tauri 宿主返回 undefined（调用方据此选 Electron 桥）。 */
@@ -218,15 +274,15 @@ function createStateBridge(g: TauriGlobal): StateBridge {
 
   // 三条状态流在构造时即订阅；Promise 用于把 rendererReady 排在订阅之后（见文件头注释 3）
   const ready = Promise.all([
-    g.event.listen<unknown>(I18N_CHANNEL, (e) => {
+    listenOwn<unknown>(g, I18N_CHANNEL, (e) => {
       if (e.payload && typeof e.payload === 'object') {
         lastI18n = e.payload as Record<string, string>;
       }
     }),
-    g.event.listen<unknown>(STATE_SHARD_CHANNEL, (e) => {
+    listenOwn<unknown>(g, STATE_SHARD_CHANNEL, (e) => {
       adoptShards(e.payload);
     }),
-    g.event.listen<unknown>(STATE_CHANNEL, (e) => {
+    listenOwn<unknown>(g, STATE_CHANNEL, (e) => {
       keepNewest(e.payload);
       // 快照在 Set 上迭代期间可能被 unsubscribe 改写，先拷一份
       for (const fn of [...subscribers]) fn(lastPushed);
@@ -284,7 +340,7 @@ function createEventFanout<T>(
   return (cb) => {
     if (!bound) {
       bound = true;
-      void g.event.listen<unknown>(channel, (e) => {
+      void listenOwn<unknown>(g, channel, (e) => {
         const value = accept(e.payload);
         if (value === undefined) return;
         for (const fn of [...subscribers]) fn(value);

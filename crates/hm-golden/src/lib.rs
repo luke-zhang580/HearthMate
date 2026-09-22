@@ -9,8 +9,6 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-pub mod arena_log;
-
 use std::path::{Path, PathBuf};
 
 /// 金标重放用的内存卡库（`FixtureCardsDb` / `SharedCardsDb`，两份对拍共用）。

@@ -6,7 +6,7 @@
 // 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
 #![allow(clippy::result_unit_err)]
 use serde_json::Value;
-use tauri::{AppHandle, Emitter as _, Manager as _, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -34,7 +34,7 @@ fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) ->
     let Some(main) = super::core::main_window(&app) else {
         return reply::unavailable();
     };
-    if let Err(e) = main.emit("focus-main", &parsed) {
+    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "focus-main", &parsed) {
         tracing::warn!("[bridge] focus-main 推送失败：{e}");
         return reply::unavailable();
     }
@@ -111,7 +111,7 @@ fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>
     let Some(main) = super::core::main_window(&app) else {
         return reply::unavailable();
     };
-    if let Err(e) = main.emit("overlay-notify", &parsed) {
+    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "overlay-notify", &parsed) {
         tracing::warn!("[bridge] overlay-notify 推送失败：{e}");
         return reply::unavailable();
     }

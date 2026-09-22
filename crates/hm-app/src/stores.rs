@@ -337,25 +337,36 @@ pub struct CloudRound {
 
 /// 按版本号记忆化的重字段（TS `main.ts` 的 `MemoCell` 一族）。
 ///
-/// 分片广播按**内容**判变（[`crate::state::state_shard_delta`]），这里的记忆化只为省
-/// 重建开销；但两者叠在一起的效果与 TS 的「按引用判变」一致：键没变 → 同一份 `Value`。
+/// 每次重建 `rev` +1：分片广播按 revision 判变（[`crate::state::ShardValue`]，AR-06），
+/// 与 TS 的「按引用判变」同义——键没变 → 同一个 `rev`、同一个 `Arc<Value>`，不深拷贝、不深比较。
 #[derive(Debug, Default)]
 struct Memo {
     key: String,
-    value: Value,
+    value: Arc<Value>,
+    rev: u64,
     primed: bool,
 }
 
 impl Memo {
-    fn get(&mut self, key: &str, build: impl FnOnce() -> Value) -> Value {
-        if self.primed && self.key == key {
-            return self.value.clone();
-        }
-        let value = build();
+    /// 键命中时返回缓存（**先比键**：调用方据此决定要不要构建，AR-06）。
+    fn hit(&self, key: &str) -> Option<crate::state::ShardValue> {
+        (self.primed && self.key == key)
+            .then(|| crate::state::ShardValue::versioned(self.rev, Arc::clone(&self.value)))
+    }
+
+    fn store(&mut self, key: &str, value: Value) -> crate::state::ShardValue {
         self.key = key.to_string();
-        self.value = value.clone();
+        self.value = Arc::new(value);
+        self.rev += 1;
         self.primed = true;
-        value
+        crate::state::ShardValue::versioned(self.rev, Arc::clone(&self.value))
+    }
+
+    fn get(&mut self, key: &str, build: impl FnOnce() -> Value) -> Value {
+        if let Some(hit) = self.hit(key) {
+            return (*hit.value).clone();
+        }
+        (*self.store(key, build()).value).clone()
     }
 }
 
@@ -1870,33 +1881,41 @@ impl Stores {
     }
 
     /// `AppState.metaStats`（按 `metaStatsRevision` 记忆化）。
+    ///
+    /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
     #[must_use]
-    pub fn meta_shard(&self) -> Value {
+    pub fn meta_shard(&self) -> crate::state::ShardValue {
         let key = format!("{}", self.meta_revision());
-        let meta = read_or_recover(&self.meta);
-        let empty = meta.is_empty();
-        let map = (!empty).then(|| meta.to_vm_map());
-        drop(meta);
-        lock_or_recover(&self.memo).meta.get(&key, || match map {
+        if let Some(hit) = lock_or_recover(&self.memo).meta.hit(&key) {
+            return hit;
+        }
+        let map = {
+            let meta = read_or_recover(&self.meta);
+            (!meta.is_empty()).then(|| meta.to_vm_map())
+        };
+        let value = match map {
             Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
             None => Value::Null,
-        })
+        };
+        lock_or_recover(&self.memo).meta.store(&key, value)
     }
 
-    /// `AppState.metaStatsSources`。
+    /// `AppState.metaStatsSources`（同上）。
     #[must_use]
-    pub fn meta_sources_shard(&self) -> Value {
+    pub fn meta_sources_shard(&self) -> crate::state::ShardValue {
         let key = format!("{}", self.meta_revision());
-        let meta = read_or_recover(&self.meta);
-        let empty = meta.is_empty();
-        let map = (!empty).then(|| meta.to_source_map());
-        drop(meta);
-        lock_or_recover(&self.memo)
-            .meta_sources
-            .get(&key, || match map {
-                Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
-                None => Value::Null,
-            })
+        if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
+            return hit;
+        }
+        let map = {
+            let meta = read_or_recover(&self.meta);
+            (!meta.is_empty()).then(|| meta.to_source_map())
+        };
+        let value = match map {
+            Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+        lock_or_recover(&self.memo).meta_sources.store(&key, value)
     }
 
     /// `AppState.metaStatsSample`。
@@ -1907,8 +1926,13 @@ impl Stores {
     }
 
     /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
+    ///
+    /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
+    /// 取锁顺序按模块头的锁序：`archetypes` → `cloud_state` → `memo`（旧实现持 `cloud_state`
+    /// 再取 `archetypes`，与声明的锁序相反）。
     #[must_use]
-    pub fn cloud_shard(&self, cloud_enabled: bool) -> Value {
+    pub fn cloud_shard(&self, cloud_enabled: bool) -> crate::state::ShardValue {
+        let archetypes = read_or_recover(&self.archetypes);
         let state = read_or_recover(&self.cloud_state);
         let archetypes_len = state.archetypes.as_ref().map_or(0, IndexMap::len);
         let key = format!(
@@ -1923,9 +1947,12 @@ impl Stores {
             state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
             state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
         );
-        let built = build_cloud_value(&state, cloud_enabled, &read_or_recover(&self.archetypes));
-        drop(state);
-        lock_or_recover(&self.memo).cloud.get(&key, || built)
+        let mut memo = lock_or_recover(&self.memo);
+        if let Some(hit) = memo.cloud.hit(&key) {
+            return hit;
+        }
+        let built = build_cloud_value(&state, cloud_enabled, &archetypes);
+        memo.cloud.store(&key, built)
     }
 
     /* ─────────────────── 竞技场轮次视图 ─────────────────── */
@@ -3779,10 +3806,22 @@ exports.RELATED_CARDS_DATA = {
     fn meta_and_cloud_shards_are_stable_across_frames() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        assert_eq!(s.meta_shard(), s.meta_shard());
-        assert_eq!(s.cloud_shard(false), s.cloud_shard(false));
+        // 键没变 → 同一个 revision、同一个 Arc（不深拷贝，AR-06）
+        let (a, b) = (s.meta_shard(), s.meta_shard());
+        assert_eq!(a.rev, b.rev);
+        assert!(std::sync::Arc::ptr_eq(&a.value, &b.value));
+        let (c, d) = (s.cloud_shard(false), s.cloud_shard(false));
+        assert_eq!(c.rev, d.rev);
+        assert!(std::sync::Arc::ptr_eq(&c.value, &d.value));
         // 云关闭且没有原型过期信息时整块缺省
-        assert!(s.cloud_shard(false).is_null() || s.cloud_shard(false).is_object());
+        assert!(c.value.is_null() || c.value.is_object());
+        // 输入键变了（云开关）→ 新 revision
+        assert_ne!(s.cloud_shard(true).rev, c.rev);
+        // meta 版本号抬了 → 新 revision
+        s.revisions
+            .meta
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_ne!(s.meta_shard().rev, a.rev);
     }
 
     /// `MatchLite::shares_deck_list` 是 `matches_share_deck_list` 的「指纹预算好」版本，

@@ -60,7 +60,7 @@ import {
 } from './skin.js';
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
-import { renderArchetypesRow, renderCloudStatsRow } from './ui/statusRows.js';
+import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
@@ -1208,6 +1208,9 @@ function renderStatus(): void {
   if (hs.logIngestError) {
     setV('#st-ingest', fmt('status.logIngestError', { err: hs.logIngestError }), 'err');
   }
+
+  // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
+  renderLoopHealthRow(setV, { t, fmt }, { restarts: hs.loopHealth?.restarts ?? 0 });
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');

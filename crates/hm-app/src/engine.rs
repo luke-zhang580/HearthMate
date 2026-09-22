@@ -1156,7 +1156,11 @@ pub const ENGINE_TIMER_TICK_MS: u64 = 250;
 
 /// 驱动 `fire_post_game_clear` / `detach_session` 与落库链（[`crate::app::drain_engine`]）的
 /// tokio 任务。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后按退避继续。
+/// 本循环没有私有状态要重建：定时器状态住在引擎里（`Ctx` 锁毒化按「继续使用」处理）。
 pub fn spawn_engine_timers(app: &tauri::AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     use tauri::Manager as _;
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1171,17 +1175,23 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
                 return;
             }
             let now = hm_data::clock::system_now_ms();
-            let fired = ctx.with(|c| {
-                let Some(engine) = c.tracker.as_engine_mut() else {
-                    return false;
-                };
-                let fired = engine.tick_timers(now);
-                fired || engine.take_changed()
+            let tick = ctx.supervisor().tick(LoopId::EngineTimers, now, || {
+                let fired = ctx.with(|c| {
+                    let Some(engine) = c.tracker.as_engine_mut() else {
+                        return false;
+                    };
+                    let fired = engine.tick_timers(now);
+                    fired || engine.take_changed()
+                });
+                // 落库链在**锁外**（存储调用会读写磁盘）
+                let drained = crate::app::drain_engine(&handle);
+                if fired || drained {
+                    crate::app::broadcast(&handle);
+                }
             });
-            // 落库链在**锁外**（存储调用会读写磁盘）
-            let drained = crate::app::drain_engine(&handle);
-            if fired || drained {
+            if let Tick::Panicked { backoff_ms } = tick {
                 crate::app::broadcast(&handle);
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
         }
     });

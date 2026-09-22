@@ -65,9 +65,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
+use hm_core::log::time::LocalOffset;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
+use hm_core::types::MatchRecord;
 use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
 use serde_json::{json, Value};
 
@@ -204,8 +206,18 @@ fn snapshot_db() -> Arc<FixtureCardsDb> {
     .clone()
 }
 
-/// 跑一个 case，返回它的 VM 快照。
+/// 跑一个 case，返回它的 VM 快照（金标口径：UTC、墙钟 = `meta.nowMs`）。
 fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
+    run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms).map(|(vm, _)| vm)
+}
+
+/// 同 [`run_case`]，但注入本地偏移与墙钟，并收集 `on_match` 投出的战绩（时区变体用）。
+fn run_case_with(
+    dir: &Path,
+    meta: &CaseMeta,
+    tz: LocalOffset,
+    now_ms: i64,
+) -> Result<(Value, Vec<MatchRecord>), String> {
     let rules = rule_set();
     let cards: Box<dyn hm_core::CardsDb> = match meta.cards_db.as_str() {
         "fake" => Box::new(
@@ -218,7 +230,8 @@ fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
     // 解析器归调用方（= 这里的宿主），Tracker 只在 clearAfterGame 时通知它清空。
     let parser = Arc::new(Mutex::new(PowerLogParser::new()));
     let on_reset = Arc::clone(&parser);
-    let now_ms = meta.now_ms;
+    let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&records);
     let mut tracker = Tracker::new(cards)
         .with_now(Box::new(move || now_ms))
         .with_rules(Box::new(rules.as_ref().clone()))
@@ -230,6 +243,12 @@ fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
                 p.reset();
             }
         }));
+    tracker.local_offset = tz;
+    tracker.on_match = Box::new(move |rec, _catchup| {
+        if let Ok(mut out) = sink.lock() {
+            out.push(rec);
+        }
+    });
 
     // 额外输入：顺序即 meta.inputs 的顺序（导出器按同一顺序 feed）。
     for input in &meta.inputs {
@@ -281,7 +300,7 @@ fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
         tracker.feed_power_events(&events, chunk.catchup, chunk.catchup_final);
     }
 
-    Ok(json!({
+    let vm = json!({
         "game": tracker.game_vm(),
         "deck": tracker.deck_vm(),
         "opp": tracker.opp_vm(),
@@ -293,7 +312,10 @@ fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
         "discover": tracker.discover_vm(),
         "bg": tracker.bg_vm(),
         "bgPool": tracker.bg_pool_vm(),
-    }))
+    });
+    drop(tracker);
+    let records = std::mem::take(&mut *records.lock().map_err(|_| "战绩锁中毒".to_string())?);
+    Ok((vm, records))
 }
 
 /// 剔除 `bg` 顶层的 `sim*` 字段（战斗模拟不移植；同 `tests/bg_vm.rs`）。
@@ -496,6 +518,115 @@ fn tracker_vm_matches_golden() {
         "全集必须 100% 通过，当前 {passed}/{total}"
     );
     assert_eq!(total, EXPECTED_CASES, "有 vm 的 case 数与导出时不符");
+}
+
+/// EN-13b 时区变体：注入的本地偏移（UTC+8，分钟）。
+const TZ_OFFSET_MIN: i32 = 480;
+const TZ_OFFSET_MS: i64 = TZ_OFFSET_MIN as i64 * 60_000;
+
+/// 时区变体必须覆盖到的 case（各自至少投出一条 ts 来自行内时间的战绩）：
+/// 真实竞技场长日志（11507 行，地下竞技场）、真实格式 Power.log、LogWatcher 分批喂入、
+/// 带 catchup 批次的追赶口径。其余投出战绩的 case（导出时 37 个）同样逐条断言。
+const TZ_REQUIRED_CASES: &[&str] = &[
+    "real-arena-underground-2026-09-10",
+    "powerLogRealFormat-eff5e32342eb",
+    "logWatcher-43cf6517189b",
+    "powerLog-964f6ac82ecd",
+];
+
+/// EN-13b：同一份 `input.log` 在 UTC+8 下重放，战绩 `ts` 必须恰好早 8 h，其余字段逐字相等。
+///
+/// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `nowMs − 8h`，于是两轮的本地墙钟
+/// 读数完全相同（行内 `HH:MM:SS` 是本地时刻），折日 / 跨午夜回卷 / 单调钳制走的是
+/// 同一条分支，差别只剩「墙钟帧 → epoch」的出口换算。若偏移在某处被漏乘、按 UTC 折日
+/// （CR-01 / CR-02 那一族），差值就不再是恰好 8 h。时长（`durationSec`）与 `sourceKey`
+/// 取自行内时刻与墙钟差，必须一字不变。
+#[test]
+fn tracker_tz_variant_shifts_match_ts_by_offset() {
+    if !hm_golden::golden_available() {
+        println!("skip: 金标尚未导出");
+        return;
+    }
+    let mut covered: Vec<String> = Vec::new();
+    let mut log_ts: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for dir in case_dirs() {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let meta = read_meta(&dir);
+        if !meta.has_vm {
+            continue;
+        }
+        let (_, utc) = run_case_with(&dir, &meta, LocalOffset::utc(), meta.now_ms)
+            .unwrap_or_else(|e| panic!("{name} UTC 重放出错：{e}"));
+        if utc.is_empty() {
+            continue;
+        }
+        let (_, tz) = run_case_with(
+            &dir,
+            &meta,
+            LocalOffset::fixed(TZ_OFFSET_MIN),
+            meta.now_ms - TZ_OFFSET_MS,
+        )
+        .unwrap_or_else(|e| panic!("{name} UTC+8 重放出错：{e}"));
+        covered.push(name.clone());
+        if utc.len() != tz.len() {
+            failures.push(format!("{name}: 战绩条数 {} != {}", utc.len(), tz.len()));
+            continue;
+        }
+        for (i, (a, b)) in utc.iter().zip(&tz).enumerate() {
+            if a.ts != meta.now_ms && !log_ts.contains(&name) {
+                log_ts.push(name.clone());
+            }
+            if b.ts != a.ts - TZ_OFFSET_MS {
+                failures.push(format!(
+                    "{name}#{i}: ts 差 {} ms，应为 -{TZ_OFFSET_MS}",
+                    b.ts - a.ts
+                ));
+                continue;
+            }
+            let mut b = b.clone();
+            b.ts = a.ts;
+            let (ja, jb) = (
+                serde_json::to_value(a).expect("序列化战绩"),
+                serde_json::to_value(&b).expect("序列化战绩"),
+            );
+            if let Some(path) = first_diff(&ja, &jb, "") {
+                failures.push(format!("{name}#{i}: ts 之外的字段不等 {path}"));
+            }
+        }
+    }
+    println!(
+        "── EN-13b 时区变体（UTC+8）：{} 个 case 投出战绩，{} 个的 ts 来自行内时间 ──",
+        covered.len(),
+        log_ts.len()
+    );
+    for name in &covered {
+        let tag = if log_ts.contains(name) {
+            "行内"
+        } else {
+            "墙钟"
+        };
+        println!("  [{tag}] {name}");
+    }
+    assert!(
+        failures.is_empty(),
+        "时区变体不符：\n{}",
+        failures.join("\n")
+    );
+    for want in TZ_REQUIRED_CASES {
+        assert!(
+            log_ts.iter().any(|c| c == want),
+            "{want} 必须在时区变体里投出 ts 来自行内时间的战绩（扫描面塌了）"
+        );
+    }
+    assert!(
+        log_ts.len() >= 3,
+        "行内时间派生战绩的 case 只有 {}",
+        log_ts.len()
+    );
 }
 
 #[cfg(test)]

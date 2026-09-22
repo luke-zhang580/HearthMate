@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 /**
  * 生产构建自检（npm run build 末步）。
- * - 清单：package.json / lockfile 的一致性；
+ * - 清单：package.json / lockfile 的一致性；版本号三方一致（EN-11：package.json == Cargo 工作区
+ *   == tauri.conf，见 scripts/check-versions.mjs，发版工作流另加 tag）；
  * - 结构（E-03）：两棵产物树与源码树一一对应（源文件数 == 产物数，无缺失无僵尸）；
  * - 可解析性：dist/shared 与 dist/renderer/js（均为 ESM，说明符必须原样存在）的相对 import
  *   全部能落到文件；
@@ -16,6 +17,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readVersionSources, versionMismatches } from './check-versions.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -66,6 +68,8 @@ assert.equal(
   'reference-data 必须是同步到 lockfile 的直接开发依赖',
 );
 assert.equal(rootLock?.engines?.node, pkg.engines?.node, 'Node engines 必须同步到 lockfile');
+// EN-11：三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致
+assert.deepEqual(versionMismatches(readVersionSources(projectRoot)), [], '版本号三方不一致');
 
 /* ---------- 内置卡库快照（D1）：文件在位且没有悄悄撑大安装包 ---------- */
 const CARDS_SNAPSHOT_MAX_BYTES = 3 * 1024 * 1024;
