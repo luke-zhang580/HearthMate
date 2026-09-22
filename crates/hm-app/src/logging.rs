@@ -799,7 +799,7 @@ pub fn log_panic_line(handle: &LogHandle, body: &str) -> bool {
     false
 }
 
-fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&'static str>() {
         (*s).to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {

@@ -29,7 +29,7 @@
 //! | `OVERLAY_HOTKEY_BINDINGS` / `parseOverlayHotkeyPayload` | [`OVERLAY_HOTKEY_BINDINGS`] / [`parse_overlay_hotkey_payload`] |
 //! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
 //! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
-//! | `stateContentKey` | [`crate::state::state_content_key`] |
+//! | `stateContentKey` | [`crate::state::hot_fingerprint`] |
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 //! | `fullscreenOverlayShouldShow` | [`fullscreen_overlay_should_show`]（TS 已退化为恒等，保留以锁语义） |
 
@@ -79,6 +79,12 @@ pub struct OverlayShowInput {
     pub hs_minimized: Option<bool>,
     /// 设置项 `overlayHideWhenUnfocused`
     pub hide_when_unfocused: bool,
+    /// 前台窗口是**本进程的悬浮层 / 独立面板窗**（UI-01）。
+    ///
+    /// 悬浮层只设了 `.focused(false)`，未锁定时一点它，前台就变成 HearthMate：
+    /// 若仍按「炉石不在前台」处理，150 ms 后失焦隐藏，面板闪没、炉石也丢了键盘焦点。
+    /// 这种情况下用户仍在「玩炉石」，按炉石在前台算。主窗不在此列（切到主窗就是离开了游戏）。
+    pub own_overlay_foreground: bool,
     /// 主播模式：遮罩必须常驻，不随失焦消失
     pub streamer_mode: bool,
 }
@@ -105,10 +111,20 @@ pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
     if o.streamer_mode {
         return true;
     }
-    if o.hide_when_unfocused && o.hs_foreground == Some(false) {
+    // 前台是自家悬浮层 / 面板时按「炉石在前台」算（UI-01）
+    if o.hide_when_unfocused && o.hs_foreground == Some(false) && !o.own_overlay_foreground {
         return false;
     }
     true
+}
+
+/// 前台窗口句柄是不是本进程的悬浮层 / 独立面板之一（UI-01）。
+///
+/// 句柄按 `isize` 比（Win32 `HWND` 的整数值）；`0` / 缺省 = 没有前台窗口，不算。
+/// 主窗**不**在 `own` 里：切到主窗就是离开了游戏，照常失焦隐藏。
+#[must_use]
+pub fn foreground_is_own_overlay(foreground: Option<isize>, own: &[isize]) -> bool {
+    foreground.is_some_and(|h| h != 0 && own.contains(&h))
 }
 
 /// 场景标志（TS `overlaySceneFlags`）。
@@ -127,10 +143,48 @@ pub fn overlay_scene_flags(
     }
 }
 
+/// 运行平台（AR-07）。
+///
+/// 取代与 `std::env::consts::OS` 的字符串比较：那张表是 Node 的 `process.platform`
+/// 口径（`"win32"`），Rust 的是 `"windows"`——照抄过来的 `== "win32"` 在 Windows 上恒假，
+/// `hideWhenHsExited` 因此是死代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Other,
+}
+
+impl Platform {
+    /// 编译目标平台。
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Other
+        }
+    }
+
+    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。
+    #[must_use]
+    pub fn from_os(os: &str) -> Self {
+        if os == "windows" {
+            Platform::Windows
+        } else {
+            Platform::Other
+        }
+    }
+
+    #[must_use]
+    pub const fn is_windows(self) -> bool {
+        matches!(self, Platform::Windows)
+    }
+}
+
 /// Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走（TS `hideOverlayWhenHsExited`）。
 #[must_use]
-pub fn hide_overlay_when_hs_exited(platform: &str, hs_process_running: bool) -> bool {
-    platform == "win32" && !hs_process_running
+pub fn hide_overlay_when_hs_exited(platform: Platform, hs_process_running: bool) -> bool {
+    platform.is_windows() && !hs_process_running
 }
 
 /// TS `fullscreenOverlayShouldShow`：独立面板与全屏层**可并存**，全屏层只按 `overlayShouldShow` 走。
@@ -349,6 +403,71 @@ pub fn click_through_should_ignore(
         return true;
     };
     !rects.iter().any(|r| r.contains(x, y))
+}
+
+/// 悬浮层窗口几何的缓存（AR-09）：**物理像素**的外框左上角 + 内容区尺寸、缩放、可见性。
+///
+/// 穿透轮询 60 fps，旧实现每拍 4 次跨线程往返主线程（`is_visible` / `scale_factor` /
+/// `outer_position` / `inner_size`），主线程一卡穿透就跟着停。现在只在建窗 / 设几何 /
+/// 显隐时，以及窗口事件（Moved / Resized / ScaleFactorChanged）里写缓存，轮询只读缓存。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OverlayGeom {
+    pub visible: bool,
+    pub scale: f64,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl OverlayGeom {
+    /// 由逻辑像素矩形 + 缩放得出（建窗 / 设几何之后立即写缓存用）。
+    #[must_use]
+    pub fn from_logical(rect: &DipRect, scale: f64, visible: bool) -> Self {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let px = |v: f64| (v * scale).round();
+        OverlayGeom {
+            visible,
+            scale,
+            x: px(rect.x) as i32,
+            y: px(rect.y) as i32,
+            width: px(rect.width).max(0.0) as u32,
+            height: px(rect.height).max(0.0) as u32,
+        }
+    }
+
+    /// 逻辑像素外框（跟窗比对用）。缩放非法时 `None`。
+    #[must_use]
+    pub fn logical_bounds(&self) -> Option<DipRect> {
+        (self.scale.is_finite() && self.scale > 0.0).then(|| DipRect {
+            x: f64::from(self.x) / self.scale,
+            y: f64::from(self.y) / self.scale,
+            width: f64::from(self.width) / self.scale,
+            height: f64::from(self.height) / self.scale,
+        })
+    }
+}
+
+/// 穿透轮询一拍的结论（AR-09：只吃缓存的几何）。
+///
+/// `None` = 这一拍什么都不做（没有悬浮层 / 未显示 / 缩放非法）；否则 `Some(ignore)`。
+/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。
+#[must_use]
+pub fn click_through_decision(
+    geom: Option<&OverlayGeom>,
+    locked: bool,
+    rects: &[InteractiveRect],
+    cursor_physical: Option<(f64, f64)>,
+) -> Option<bool> {
+    let geom = geom.filter(|g| g.visible)?;
+    let origin = geom.logical_bounds()?;
+    let cursor =
+        cursor_physical.map(|(px, py)| (px / geom.scale - origin.x, py / geom.scale - origin.y));
+    Some(click_through_should_ignore(locked, rects, cursor))
 }
 
 /* ───────────────────────── 主窗 / 托盘 / 剪贴板 ───────────────────────── */
@@ -735,6 +854,165 @@ impl LostWindowRebuildGate {
     }
 }
 
+/// 丢了哪一扇窗。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostWindow {
+    Overlay,
+    Panel(ExtraPanel),
+}
+
+impl LostWindow {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            LostWindow::Overlay => "overlay",
+            LostWindow::Panel(p) => p.label(),
+        }
+    }
+}
+
+/// [`WindowRecovery`] 的结论。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryPlan {
+    /// 从没建过：立即建（冷启动的第一扇悬浮层不是「丢失」，不吃防抖）
+    CreateNow,
+    /// 起一个 `ms` 后的定时器，到点调 [`WindowRecovery::fire_overlay`] / [`WindowRecovery::fire_panels`]
+    Schedule(u64),
+    /// 已经排过一次，什么都不用做
+    AlreadyPending,
+    /// 不补建，附理由（写进日志）
+    Skip(&'static str),
+}
+
+/// 窗口丢失后的补建编排（AR-10）：[`LostWindowRebuildGate`] 真正接进来的那一层。
+///
+/// 口径与 TS `mainWindows.ts` 一致：悬浮层一道闸门，四个独立面板**共用**一道闸门
+/// （400 ms 防抖把同一阵崩溃里丢的几扇合成一次补建，60 s 内至多 5 次）。
+/// 我方主动销毁（设置关掉独立面板 / 退出清理）与用户关窗不补建；退出中不补建；
+/// 此刻本就不该显示的不补建。
+#[derive(Debug, Default)]
+pub struct WindowRecovery {
+    overlay_gate: LostWindowRebuildGate,
+    panel_gate: LostWindowRebuildGate,
+    panels_pending: Vec<ExtraPanel>,
+    owned_closing: Vec<&'static str>,
+    user_closed: Vec<&'static str>,
+    overlay_created: bool,
+    /// 崩溃风暴的日志只打一次，别每 150 ms 刷屏
+    storm_logged: bool,
+}
+
+/// 补建闸门拒绝时的理由（日志用）。
+pub const SKIP_QUITTING: &str = "应用正在退出";
+pub const SKIP_OWNED: &str = "我方主动销毁（设置关掉独立面板 / 退出清理）";
+pub const SKIP_USER: &str = "用户关闭了这扇窗";
+pub const SKIP_NOT_WANTED: &str = "此刻本就不该显示";
+pub const SKIP_STORM: &str = "60 s 内已补建 5 次（崩溃风暴），不再补建";
+
+impl WindowRecovery {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 记一次「窗口建出来了」：清掉该窗的主动 / 用户关闭标记。
+    pub fn note_created(&mut self, which: LostWindow) {
+        let label = which.label();
+        self.owned_closing.retain(|l| *l != label);
+        self.user_closed.retain(|l| *l != label);
+        if which == LostWindow::Overlay {
+            self.overlay_created = true;
+        }
+    }
+
+    /// 我方要 `destroy()` 这扇窗了（在调 destroy 之前记）。
+    pub fn note_owned_close(&mut self, which: LostWindow) {
+        let label = which.label();
+        if !self.owned_closing.contains(&label) {
+            self.owned_closing.push(label);
+        }
+        if let LostWindow::Panel(p) = which {
+            self.panels_pending.retain(|q| *q != p);
+        }
+    }
+
+    /// 用户关了这扇窗（`CloseRequested`）。
+    pub fn note_user_close(&mut self, which: LostWindow) {
+        let label = which.label();
+        if !self.user_closed.contains(&label) {
+            self.user_closed.push(label);
+        }
+    }
+
+    /// 窗口没了（`Destroyed`）或「该显示却没有窗口」：要不要补建、怎么补。
+    pub fn on_lost(
+        &mut self,
+        which: LostWindow,
+        is_quitting: bool,
+        should_be_visible: bool,
+        now_ms: i64,
+    ) -> RecoveryPlan {
+        let label = which.label();
+        let owned = self.owned_closing.contains(&label);
+        let user = self.user_closed.contains(&label);
+        if !lost_window_rebuild_allowed(is_quitting, owned, user, should_be_visible) {
+            return RecoveryPlan::Skip(if is_quitting {
+                SKIP_QUITTING
+            } else if owned {
+                SKIP_OWNED
+            } else if user {
+                SKIP_USER
+            } else {
+                SKIP_NOT_WANTED
+            });
+        }
+        if which == LostWindow::Overlay && !self.overlay_created {
+            return RecoveryPlan::CreateNow;
+        }
+        let gate = match which {
+            LostWindow::Overlay => &mut self.overlay_gate,
+            LostWindow::Panel(_) => &mut self.panel_gate,
+        };
+        let plan = match gate.request(now_ms) {
+            RebuildDecision::Schedule(ms) => {
+                self.storm_logged = false;
+                RecoveryPlan::Schedule(ms)
+            }
+            RebuildDecision::AlreadyPending => RecoveryPlan::AlreadyPending,
+            RebuildDecision::Suppressed => return RecoveryPlan::Skip(SKIP_STORM),
+        };
+        if let LostWindow::Panel(p) = which {
+            if !self.panels_pending.contains(&p) {
+                self.panels_pending.push(p);
+            }
+        }
+        plan
+    }
+
+    /// 崩溃风暴的日志该不该打（每轮风暴只打一次）。
+    pub fn should_log_storm(&mut self) -> bool {
+        !std::mem::replace(&mut self.storm_logged, true)
+    }
+
+    /// 悬浮层的防抖定时器到点：记一次尝试。
+    pub fn fire_overlay(&mut self) {
+        self.overlay_gate.fire();
+    }
+
+    /// 面板的防抖定时器到点：记一次尝试，交出这一阵里丢掉的全部面板。
+    pub fn fire_panels(&mut self) -> Vec<ExtraPanel> {
+        self.panel_gate.fire();
+        std::mem::take(&mut self.panels_pending)
+    }
+
+    /// 退出：取消一切待建。
+    pub fn cancel_all(&mut self) {
+        self.overlay_gate.cancel_pending();
+        self.panel_gate.cancel_pending();
+        self.panels_pending.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -754,6 +1032,122 @@ mod tests {
             in_game: true,
             ..OverlayShowInput::default()
         }
+    }
+
+    /// AR-07 回归：Rust 的 `std::env::consts::OS` 在 Windows 上是 `"windows"` 不是 `"win32"`，
+    /// 旧实现按 `"win32"` 比较 → `hideWhenHsExited` 在 Windows 上是死代码。
+    #[test]
+    fn hs_exited_hides_overlay_on_the_real_windows_platform() {
+        use super::{hide_overlay_when_hs_exited, Platform};
+        let windows_os = "windows";
+        assert!(
+            hide_overlay_when_hs_exited(Platform::from_os(windows_os), false),
+            "Windows 上炉石退出必须隐藏悬浮层"
+        );
+        assert!(!hide_overlay_when_hs_exited(Platform::Windows, true));
+        assert!(
+            !hide_overlay_when_hs_exited(Platform::Other, false),
+            "其它平台不跟进程走"
+        );
+        assert_eq!(Platform::from_os("linux"), Platform::Other);
+        assert_eq!(
+            Platform::current(),
+            Platform::from_os(std::env::consts::OS),
+            "cfg!(windows) 与 consts::OS 必须同口径"
+        );
+    }
+
+    /// AR-09：穿透轮询只吃缓存的几何——窗口未显示 / 缓存缺失时不动作，
+    /// 混合 DPI（1.5）与非零原点下命中换算正确。
+    #[test]
+    fn click_through_decision_uses_cached_geometry_only() {
+        use super::{click_through_decision, OverlayGeom};
+        let rects = [InteractiveRect {
+            x: 100.0,
+            y: 50.0,
+            w: 200.0,
+            h: 100.0,
+        }];
+        let geom = OverlayGeom::from_logical(
+            &DipRect {
+                x: 1_000.0,
+                y: 200.0,
+                width: 1_280.0,
+                height: 720.0,
+            },
+            1.5,
+            true,
+        );
+        assert_eq!(
+            (geom.x, geom.y, geom.width, geom.height),
+            (1_500, 300, 1_920, 1_080)
+        );
+        // 光标（物理）落在矩形里：逻辑 (1000+150, 200+80) → 窗内 (150, 80)
+        let inside = Some((1_150.0 * 1.5, 280.0 * 1.5));
+        assert_eq!(
+            click_through_decision(Some(&geom), false, &rects, inside),
+            Some(false)
+        );
+        let outside = Some((1_000.0 * 1.5, 200.0 * 1.5));
+        assert_eq!(
+            click_through_decision(Some(&geom), false, &rects, outside),
+            Some(true)
+        );
+        // 锁定：不做命中测试，恒穿透
+        assert_eq!(
+            click_through_decision(Some(&geom), true, &rects, inside),
+            Some(true)
+        );
+        // 未显示 / 没有缓存：这一拍什么都不做（不去问主线程）
+        let hidden = OverlayGeom {
+            visible: false,
+            ..geom
+        };
+        assert_eq!(
+            click_through_decision(Some(&hidden), false, &rects, inside),
+            None
+        );
+        assert_eq!(click_through_decision(None, false, &rects, inside), None);
+        // 逻辑外框可以从缓存还原（跟窗比对用）
+        let back = geom.logical_bounds().expect("缩放合法");
+        assert!((back.x - 1_000.0).abs() < 1e-9 && (back.height - 720.0).abs() < 1e-9);
+    }
+
+    /// UI-01：点了一下悬浮层 / 独立面板（前台变成本进程的这扇窗）不算失焦，不隐藏。
+    #[test]
+    fn clicking_our_own_overlay_does_not_count_as_unfocused() {
+        let o = OverlayShowInput {
+            hide_when_unfocused: true,
+            hs_foreground: Some(false),
+            own_overlay_foreground: true,
+            ..base()
+        };
+        assert!(overlay_should_show(&o), "前台是自家悬浮层时按炉石在前台算");
+        // 前台真是别的程序：照常失焦隐藏
+        let away = OverlayShowInput {
+            own_overlay_foreground: false,
+            ..o
+        };
+        assert!(!overlay_should_show(&away));
+        // 最小化与设置开关的语义不变
+        let minimized = OverlayShowInput {
+            hs_minimized: Some(true),
+            ..o
+        };
+        assert!(!overlay_should_show(&minimized));
+
+        // 前台句柄比对：只认登记过的悬浮层 / 面板句柄
+        use super::foreground_is_own_overlay;
+        assert!(foreground_is_own_overlay(Some(0x1234), &[0x1234, 0x5678]));
+        assert!(
+            !foreground_is_own_overlay(Some(0x9999), &[0x1234]),
+            "主窗 / 别的程序"
+        );
+        assert!(
+            !foreground_is_own_overlay(Some(0), &[0]),
+            "0 = 没有前台窗口"
+        );
+        assert!(!foreground_is_own_overlay(None, &[0x1234]));
     }
 
     /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。
@@ -1135,6 +1529,93 @@ mod tests {
         assert_eq!(gate.request(1_000 + 60_001), RebuildDecision::Schedule(400));
         gate.cancel_pending();
         assert!(!gate.pending());
+    }
+
+    /// AR-10：闸门真正接进补建路径——首建不吃防抖；丢失后 400 ms 防抖、60 s 内至多 5 次；
+    /// 同一阵里丢的几个面板合成一次补建；主动销毁 / 用户关闭 / 退出 / 不该显示时写明理由不补建。
+    #[test]
+    fn window_recovery_debounces_budgets_and_explains_skips() {
+        use super::{
+            LostWindow, RecoveryPlan, WindowRecovery, SKIP_NOT_WANTED, SKIP_OWNED, SKIP_QUITTING,
+            SKIP_STORM, SKIP_USER,
+        };
+        let mut r = WindowRecovery::new();
+        // 冷启动第一扇悬浮层：立即建
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 1_000),
+            RecoveryPlan::CreateNow
+        );
+        r.note_created(LostWindow::Overlay);
+        // 之后丢了：防抖补建，150 ms 一拍的「该显示却没有窗口」不会每拍建一次
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_000),
+            RecoveryPlan::Schedule(400)
+        );
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_150),
+            RecoveryPlan::AlreadyPending
+        );
+        r.fire_overlay();
+        for i in 1..5 {
+            assert_eq!(
+                r.on_lost(LostWindow::Overlay, false, true, 2_000 + i * 1_000),
+                RecoveryPlan::Schedule(400)
+            );
+            r.fire_overlay();
+        }
+        // WebView2 反复崩溃：60 s 内第 6 次拒绝，日志只打一次
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 9_000),
+            RecoveryPlan::Skip(SKIP_STORM)
+        );
+        assert!(r.should_log_storm());
+        assert!(!r.should_log_storm());
+        // 跨过统计窗口后预算恢复
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_000 + 60_001),
+            RecoveryPlan::Schedule(400)
+        );
+
+        // 面板：同一阵里丢的两扇合成一次补建
+        let deck = LostWindow::Panel(ExtraPanel::Deck);
+        let opp = LostWindow::Panel(ExtraPanel::Opp);
+        assert_eq!(
+            r.on_lost(deck, false, true, 5_000),
+            RecoveryPlan::Schedule(400)
+        );
+        assert_eq!(
+            r.on_lost(opp, false, true, 5_010),
+            RecoveryPlan::AlreadyPending
+        );
+        assert_eq!(r.fire_panels(), vec![ExtraPanel::Deck, ExtraPanel::Opp]);
+        assert!(r.fire_panels().is_empty(), "交出去就清空");
+
+        // 不补建的四种理由
+        assert_eq!(
+            r.on_lost(deck, true, true, 6_000),
+            RecoveryPlan::Skip(SKIP_QUITTING)
+        );
+        assert_eq!(
+            r.on_lost(deck, false, false, 6_000),
+            RecoveryPlan::Skip(SKIP_NOT_WANTED)
+        );
+        r.note_owned_close(deck);
+        assert_eq!(
+            r.on_lost(deck, false, true, 6_000),
+            RecoveryPlan::Skip(SKIP_OWNED)
+        );
+        r.note_created(deck);
+        r.note_user_close(opp);
+        assert_eq!(
+            r.on_lost(opp, false, true, 6_000),
+            RecoveryPlan::Skip(SKIP_USER)
+        );
+        // 重新建出来之后标记清掉，再丢照常补建
+        r.note_created(opp);
+        assert!(matches!(
+            r.on_lost(opp, false, true, 70_000),
+            RecoveryPlan::Schedule(_)
+        ));
     }
 
     #[test]

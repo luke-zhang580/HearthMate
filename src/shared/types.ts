@@ -1073,6 +1073,16 @@ export interface HsVM {
   logConfigError?: string;
   /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
   logIngestError?: string;
+  /**
+   * 常驻循环健康度（AR-05）：日志轮询 / 穿透 / 内存读取 / 引擎定时器 / 跟窗 / 进程探测。
+   * `restarts` 是各循环 panic 后被退避重启的累计次数；`loops[].lastTickAt` 是最近一次成功一拍的
+   * 时间（epoch ms，按 5 s 取整——原值每 16 ms 变一次会让热帧去重失效），从未跑过的缺省。
+   * i18n: status.loopRestarts
+   */
+  loopHealth?: {
+    restarts: number;
+    loops: { name: string; lastTickAt?: number; restarts: number }[];
+  };
   /** 检测到的新版本号（如 v1.2.3）；无更新时为 undefined */
   updateAvailable?: string;
   /** 最近一次更新检查失败原因（超时/网络/解析）；成功后清掉，不弹窗打扰用户 */

@@ -4,7 +4,7 @@
 //! 这三条是 W1-shell 的完整实现，没有 W2 占位。
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter as _, State, Window};
+use tauri::{AppHandle, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -24,7 +24,7 @@ pub fn focus_main(app: AppHandle, window: Window, target: Option<Value>) -> Valu
     let Some(main) = super::core::main_window(&app) else {
         return reply::unavailable();
     };
-    if let Err(e) = main.emit("focus-main", &parsed) {
+    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "focus-main", &parsed) {
         tracing::warn!("[bridge] focus-main 推送失败：{e}");
         return reply::unavailable();
     }
@@ -70,7 +70,7 @@ pub fn overlay_notify(app: AppHandle, window: Window, notice: Option<Value>) -> 
     let Some(main) = super::core::main_window(&app) else {
         return reply::unavailable();
     };
-    if let Err(e) = main.emit("overlay-notify", &parsed) {
+    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "overlay-notify", &parsed) {
         tracing::warn!("[bridge] overlay-notify 推送失败：{e}");
         return reply::unavailable();
     }

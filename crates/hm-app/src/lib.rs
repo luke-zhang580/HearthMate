@@ -122,10 +122,16 @@ pub mod state;
 /// 数据层装配与编排（**W2-data**）：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给 W2-engine 的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
+/// 常驻循环的 panic 隔离与退避重启（AR-05）。
+pub mod supervise;
 pub mod tray;
 pub mod update;
 pub mod watcher;
 pub mod windows;
+
+/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）。
+#[cfg(test)]
+pub(crate) mod test_support;
 
 /// OBS / Twitch / HTTP 覆盖页 / 主播模式脱敏 / 密钥存储（`obs` / `twitchBot` /
 /// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。本体在 `src/integrations/`（W1-integrations）；

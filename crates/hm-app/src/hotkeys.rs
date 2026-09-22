@@ -125,15 +125,18 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
 /// 把热键事件推给悬浮层与独立面板（TS `sendOverlayHotkey`）。
 ///
 /// 主窗不在收件人里：它自己有完整界面，用不着热键事件。
-pub fn send_overlay_hotkey(app: &AppHandle, payload: OverlayHotkeyPayload) {
-    use tauri::Emitter as _;
+/// 每扇窗**定向**发一份（[`crate::app::emit_to_window`]，AR-04）：旧实现逐窗 `win.emit`
+/// 实为全局广播，「悬浮层 + k 个面板」时悬浮层收 k+1 份，偶数次 toggle-panel 等于没翻。
+pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, payload: OverlayHotkeyPayload) {
     let mut targets = vec![crate::windows::OVERLAY_LABEL.to_string()];
     targets.extend(policy::EXTRA_PANELS.iter().map(|p| p.label().to_string()));
     for label in targets {
-        let Some(win) = app.get_webview_window(&label) else {
+        if app.get_webview_window(&label).is_none() {
             continue;
-        };
-        if let Err(e) = win.emit(policy::OVERLAY_HOTKEY_CHANNEL, payload) {
+        }
+        if let Err(e) =
+            crate::app::emit_to_window(app, &label, policy::OVERLAY_HOTKEY_CHANNEL, payload)
+        {
             tracing::warn!("[hotkey] 推送失败 {label}：{e}");
         }
     }
@@ -185,6 +188,35 @@ mod tests {
         // 手改坏的设置值按「未配置」处理，注册流程继续跑完其余六个
         assert!(parse_accelerator("NotAKey+++").is_none());
         assert!(parse_accelerator("💥").is_none());
+    }
+
+    /// AR-04 回归：悬浮层 + 1 个独立面板时，一次热键每扇悬浮窗**只收一份**。
+    ///
+    /// 旧实现对每扇窗 `win.emit(..)`，而 Tauri v2 的 `WebviewWindow::emit` 是全局广播
+    /// （所有监听器都收）→ 悬浮层收 2 份，toggle-panel 翻两次等于没翻；主窗也被波及。
+    #[test]
+    fn hotkey_reaches_each_overlay_window_exactly_once() {
+        use crate::policy::{OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_CHANNEL};
+        let app = crate::test_support::mock_app(&["main", "overlay", "panel-deck"]);
+        let got = crate::test_support::count_window_events(
+            app.handle(),
+            &["main", "overlay", "panel-deck"],
+            OVERLAY_HOTKEY_CHANNEL,
+        );
+        super::send_overlay_hotkey(
+            app.handle(),
+            OverlayHotkeyPayload {
+                action: OverlayHotkeyAction::TogglePanel,
+                panel: Some(crate::policy::ExtraPanel::Deck),
+            },
+        );
+        assert_eq!(crate::test_support::count(&got, "overlay"), 1);
+        assert_eq!(crate::test_support::count(&got, "panel-deck"), 1);
+        assert_eq!(
+            crate::test_support::count(&got, "main"),
+            0,
+            "主窗不在收件人里"
+        );
     }
 
     #[test]

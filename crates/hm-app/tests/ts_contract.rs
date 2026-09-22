@@ -208,6 +208,8 @@ fn exported_types() -> Vec<Exported> {
         OppArchetypeVM,
         OppGuessCardVM,
         OppHistoryVM,
+        LoopHealthEntryVM,
+        LoopHealthVM,
         PendingMatchWritesVM,
         SpellSchoolCountVM,
         StreakVM,

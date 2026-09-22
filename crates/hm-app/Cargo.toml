@@ -98,6 +98,9 @@ winreg = "0.55"
 
 [dev-dependencies]
 hm-core = { path = "../hm-core", features = ["ts-export"] }
+# `test`：MockRuntime（`tauri::test::mock_builder`）。只为 AR-04 的定向投递回归——
+# 在不起真 webview 的前提下验证 `emit_to` 只到目标窗口（旧 `win.emit` 是全局广播）。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "test"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
 tempfile = "3"

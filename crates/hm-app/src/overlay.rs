@@ -62,7 +62,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
             overlay_enabled: c.settings.flag("overlayEnabled"),
             overlay_preview: c.settings.flag("overlayPreview"),
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
-                std::env::consts::OS,
+                policy::Platform::current(),
                 c.hs_process_running,
             ),
             in_game: c.tracker.in_game(),
@@ -71,6 +71,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
             hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),
             hs_minimized: c.hs_window_vm.as_ref().and_then(|w| w.minimized),
             hide_when_unfocused: c.settings.flag("overlayHideWhenUnfocused"),
+            own_overlay_foreground: c.own_overlay_foreground,
             streamer_mode: c.settings.flag("streamerMode"),
         })
     })
@@ -85,7 +86,12 @@ pub fn apply_overlay_geometry(app: &AppHandle) {
         return;
     };
     let target = overlay_bounds_target(app);
-    let current = current_logical_bounds(&win);
+    let ctx = app.try_state::<AppContext>();
+    // 先读几何缓存（AR-09），缓存缺失才问窗口（跨线程往返主线程）
+    let cached = ctx.as_ref().and_then(|c| c.overlay_geom());
+    let current = cached
+        .and_then(|g| g.logical_bounds())
+        .or_else(|| current_logical_bounds(&win));
     if current.is_some_and(|c| policy::overlay_bounds_match(&c, &target)) {
         return;
     }
@@ -96,6 +102,18 @@ pub fn apply_overlay_geometry(app: &AppHandle) {
     }
     if let Err(e) = win.set_size(LogicalSize::new(target.width, target.height)) {
         tracing::warn!("[overlay] 跟窗缩放失败：{e}");
+        return;
+    }
+    // 设完即写缓存（Moved / Resized 事件随后还会再校一次）
+    if let Some(ctx) = ctx {
+        let scale = cached
+            .map(|g| g.scale)
+            .or_else(|| win.scale_factor().ok())
+            .unwrap_or(1.0);
+        let visible = cached.is_some_and(|g| g.visible);
+        ctx.update_overlay_geom(|g| {
+            *g = Some(policy::OverlayGeom::from_logical(&target, scale, visible));
+        });
     }
 }
 
@@ -113,7 +131,8 @@ fn current_logical_bounds(win: &tauri::WebviewWindow) -> Option<DipRect> {
 
 /// 刷新全屏层与四个面板的显隐（TS `updateOverlayVisibility`）。
 ///
-/// 全屏层该显示却不存在时会补建一次——窗口崩过之后不靠用户重启应用。
+/// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
+/// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
     let show = overlay_should_show(app);
     for panel in EXTRA_PANELS {
@@ -123,10 +142,8 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     }
     let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
     let Some(win) = crate::windows::overlay_window(app) else {
-        if overlay_show && !is_quitting(app) {
-            if let Err(e) = crate::windows::create_overlay_window(app) {
-                tracing::warn!("[overlay] 补建失败：{e}");
-            }
+        if overlay_show {
+            request_overlay_rebuild(app, overlay_show);
         }
         return;
     };
@@ -144,6 +161,60 @@ pub fn update_overlay_visibility(app: &AppHandle) {
 fn is_quitting(app: &AppHandle) -> bool {
     app.try_state::<AppContext>()
         .is_some_and(|ctx| ctx.with(|c| c.is_quitting))
+}
+
+/// 悬浮层「该显示却没有窗口」/ 窗口被销毁：经 [`policy::WindowRecovery`] 决定怎么补建（AR-10）。
+///
+/// 冷启动第一扇立即建；之后的丢失 400 ms 防抖、60 s 内至多 5 次；超预算只记一条日志。
+pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
+    use policy::{LostWindow, RecoveryPlan};
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let quitting = ctx.with(|c| c.is_quitting);
+    let now = crate::logging::now_ms();
+    let plan = ctx
+        .recovery()
+        .on_lost(LostWindow::Overlay, quitting, should_show, now);
+    match plan {
+        RecoveryPlan::CreateNow => {
+            if let Err(e) = crate::windows::create_overlay_window(app) {
+                tracing::warn!("[overlay] 创建失败：{e}");
+            }
+        }
+        RecoveryPlan::Schedule(ms) => {
+            tracing::warn!("[overlay] 悬浮层窗口丢失，{ms} ms 后补建");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                ctx.recovery().fire_overlay();
+                if is_quitting(&handle) || crate::windows::overlay_window(&handle).is_some() {
+                    return;
+                }
+                if !overlay_should_show(&handle) {
+                    tracing::info!("[overlay] 补建取消：{}", policy::SKIP_NOT_WANTED);
+                    return;
+                }
+                match crate::windows::create_overlay_window(&handle) {
+                    Ok(()) => update_overlay_visibility(&handle),
+                    Err(e) => tracing::warn!("[overlay] 补建失败：{e}"),
+                }
+            });
+        }
+        RecoveryPlan::AlreadyPending => {}
+        RecoveryPlan::Skip(reason) => {
+            if reason == policy::SKIP_STORM {
+                if ctx.recovery().should_log_storm() {
+                    tracing::error!("[overlay] 悬浮层不再补建：{reason}");
+                }
+            } else {
+                tracing::debug!("[overlay] 悬浮层不补建：{reason}");
+            }
+        }
+    }
 }
 
 /// 下发穿透状态（TS `applyOverlayIgnore`）。
@@ -172,12 +243,16 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
     let Some(win) = crate::windows::overlay_window(app) else {
         return;
     };
-    if !win.is_visible().unwrap_or(false) {
-        return;
-    }
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    // 可见性读几何缓存（AR-09：穿透轮询每拍都走到这里，不能每拍问一次主线程）
+    let visible = ctx
+        .overlay_geom()
+        .map_or_else(|| win.is_visible().unwrap_or(false), |g| g.visible);
+    if !visible {
+        return;
+    }
     let next = ctx.with(|c| {
         if c.overlay_ignoring_applied == Some(c.overlay_ignoring) {
             return None;
@@ -194,7 +269,11 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
 /// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
 ///
 /// 锁定态直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
+/// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
 pub fn spawn_click_through_loop(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
@@ -208,30 +287,61 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let Some(win) = crate::windows::overlay_window(&handle) else {
-                continue;
-            };
-            if !win.is_visible().unwrap_or(false) {
-                continue;
+            let now = crate::logging::now_ms();
+            let tick = ctx
+                .supervisor()
+                .tick(LoopId::ClickThrough, now, || click_through_tick(&handle));
+            if let Tick::Panicked { backoff_ms } = tick {
+                // 兜底下发本身也可能再 panic（窗口正在销毁等）：同样接住，不让循环整条死掉
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    force_click_through(&handle);
+                }));
+                crate::app::broadcast(&handle);
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
-            let Some(origin) = current_logical_bounds(&win) else {
-                continue;
-            };
-            let scale = win.scale_factor().unwrap_or(1.0);
-            // 光标是物理像素，矩形是逻辑像素且相对窗口左上角
-            let cursor =
-                cursor_position().map(|(px, py)| (px / scale - origin.x, py / scale - origin.y));
-            let ignore = ctx.with(|c| {
-                policy::click_through_should_ignore(
-                    c.settings.flag("clickThroughLocked"),
-                    &c.overlay_rects,
-                    cursor,
-                )
-            });
-            // apply 自带去重，只有状态真变了才下发
-            apply_overlay_ignore(&handle, ignore);
         }
     });
+}
+
+/// 穿透轮询的一拍。
+///
+/// **只读几何缓存**（AR-09）：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
+/// `inner_size` 四次跨线程往返主线程，主线程一卡穿透就跟着停。
+fn click_through_tick(handle: &AppHandle) {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return;
+    };
+    let geom = ctx.overlay_geom();
+    if !geom.is_some_and(|g| g.visible) {
+        return;
+    }
+    let cursor = cursor_position();
+    let decision = ctx.with(|c| {
+        policy::click_through_decision(
+            geom.as_ref(),
+            c.settings.flag("clickThroughLocked"),
+            &c.overlay_rects,
+            cursor,
+        )
+    });
+    // apply 自带去重，只有状态真变了才下发
+    if let Some(ignore) = decision {
+        apply_overlay_ignore(handle, ignore);
+    }
+}
+
+/// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
+///
+/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。
+pub fn force_click_through(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.with(|c| {
+        c.overlay_ignoring = true;
+        c.overlay_ignoring_applied = None;
+    });
+    sync_overlay_ignore_after_show(app);
 }
 
 /// 屏幕坐标下的光标位置（**物理像素**）。读不到返回 `None`。
