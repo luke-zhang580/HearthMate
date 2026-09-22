@@ -221,3 +221,89 @@ fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
     );
     assert_eq!(t.cs.my_not_in_deck_played, 0);
 }
+
+/* ─────────────── CR-48 ─────────────── */
+
+fn secret_setup() -> Tracker {
+    let mut t = started(vec![
+        secret("S1", 101),
+        secret("S2", 102),
+        secret("S3", 103),
+        CardData {
+            card_class: Some("MAGE".into()),
+            ..card("HERO_08", 900, "HERO")
+        },
+    ]);
+    t.cs.heroes.insert(2, "HERO_08".into());
+    t
+}
+
+fn candidates(t: &Tracker) -> Vec<(String, bool)> {
+    t.secrets_vm()
+        .expect("有活跃奥秘")
+        .candidates
+        .into_iter()
+        .map(|c| (c.card_id, c.possible))
+        .collect()
+}
+
+/// CR-48：同一玩家在场奥秘不可同名——揭示出 S1 后，其余与它同时在场的未知奥秘不可能是 S1。
+#[test]
+fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
+    let mut t = secret_setup();
+    feed(
+        &mut t,
+        &[
+            zone(50, "", 2, "HAND", "SECRET"),
+            zone(51, "", 2, "HAND", "SECRET"),
+        ],
+    );
+    feed(
+        &mut t,
+        &[
+            PowerEvent::Reveal {
+                entity_id: 50,
+                card_id: "S1".into(),
+                controller: 2,
+                zone: "SECRET".into(),
+                premium: 0,
+                identity_changed: None,
+                creator_dbf_id: None,
+                creator_card_id: None,
+            },
+            zone(50, "S1", 2, "SECRET", "GRAVEYARD"),
+        ],
+    );
+    assert!(
+        t.cs.active_secrets
+            .get(&51)
+            .is_some_and(|s| s.contains("S1")),
+        "与 S1 同时在场的奥秘排除 S1"
+    );
+}
+
+/// CR-48：身份已知的在场奥秘（被偷来的我方奥秘）同样并入其余未知奥秘的排除。
+#[test]
+fn cr48_known_secret_is_excluded_from_unknown_candidates() {
+    let mut t = secret_setup();
+    feed(&mut t, &[zone(51, "", 2, "HAND", "SECRET")]);
+    // 我方 S2 被对手偷走：身份已知
+    feed(&mut t, &[zone(52, "S2", 1, "HAND", "SECRET")]);
+    feed(
+        &mut t,
+        &[PowerEvent::ControlChange {
+            entity_id: 52,
+            card_id: "S2".into(),
+            from_controller: 1,
+            to_controller: 2,
+            zone: "SECRET".into(),
+        }],
+    );
+    assert!(t.cs.opp_known_secrets.contains_key(&52), "前置：已知奥秘");
+    let got = candidates(&t);
+    assert!(
+        got.contains(&("S2".to_string(), false)),
+        "未知奥秘不可能与已知的 S2 同名：{got:?}"
+    );
+    assert!(got.contains(&("S1".to_string(), true)));
+}

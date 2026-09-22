@@ -1098,6 +1098,7 @@ impl Tracker {
         if zone != "SECRET" && self.cs.active_secrets.contains_key(&entity_id) {
             self.cs.pending_secret_elims.clear();
         }
+        self.exclude_revealed_secret(entity_id, card_id);
         self.cs.active_secrets.shift_remove(&entity_id);
         self.cs.secret_creators.shift_remove(&entity_id);
         self.cs.opp_known_secrets.shift_remove(&entity_id);
@@ -1857,9 +1858,7 @@ impl Tracker {
             self.cs.opp_cards_drawn += 1;
             self.cs.opp_cards_drawn_this_turn += 1;
         }
-        let played = !from_mine
-            && ev.from == "HAND"
-            && (ev.being_played || ev.to == "SECRET");
+        let played = !from_mine && ev.from == "HAND" && (ev.being_played || ev.to == "SECRET");
         if played && !ev.card_id.is_empty() {
             let cur = self.cs.opp_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.opp_played.insert(ev.card_id.clone(), cur + 1);
@@ -2021,6 +2020,23 @@ impl Tracker {
         is_hs_secret_zone_quest(self.cards.get_by_alias(card_id))
     }
 
+    /// 同一玩家在场奥秘不可同名（CR-48）：`entity_id` 这个在场未知奥秘揭示为 `card_id` 时，
+    /// 与它同时在场的其余未知奥秘都不可能是它。
+    fn exclude_revealed_secret(&mut self, entity_id: i64, card_id: &str) {
+        if card_id.is_empty()
+            || !self.cs.active_secrets.contains_key(&entity_id)
+            || !self.is_secret_card(Some(card_id))
+        {
+            return;
+        }
+        let nid = self.rules.normalize_secret_id(card_id);
+        for (eid, set) in &mut self.cs.active_secrets {
+            if *eid != entity_id {
+                set.insert(nid.clone());
+            }
+        }
+    }
+
     /// TS `rememberQuest`。
     fn remember_quest(&mut self, entity_id: i64, card_id: Option<&str>, controller: i64) {
         let cached = self.cs.quest_tag_cache.get(&entity_id).copied();
@@ -2097,6 +2113,7 @@ impl Tracker {
             if ev.secret_triggered == Some(true) {
                 self.cs.pending_secret_elims.clear();
             }
+            self.exclude_revealed_secret(ev.entity_id, &ev.card_id);
             self.cs.active_secrets.shift_remove(&ev.entity_id);
             self.cs.secret_creators.shift_remove(&ev.entity_id);
             self.cs.opp_known_secrets.shift_remove(&ev.entity_id);
