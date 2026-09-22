@@ -1,5 +1,5 @@
 /**
- * 主进程与渲染层共用的纯函数（无 node / electron / DOM 依赖）。
+ * 渲染层共用的纯函数（无 node / 宿主 API / DOM 依赖）。
  * 本目录以 ESM 单独编译到 dist/shared（测试树为 .test-dist/shared）：渲染层原生
  * import；CommonJS 的主进程经 Node ≥22.12 的 require(esm) 同步加载。
  */

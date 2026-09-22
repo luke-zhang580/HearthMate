@@ -4,7 +4,7 @@
  * 主进程 `settingsSchema.SETTING_SCHEMA` 只说每个键「是什么类型」（83 项 kind），
  * 设置页此前把「叫什么、归哪组、用什么控件」全写死在 index.html 里，于是同一条规则在
  * 两边各有一份：安装目录的合法形状、密钥占位符、浏览器源地址的脱敏方式……
- * 这个模块存放那些**两侧都要用到、且与 electron / DOM 无关**的口径，
+ * 这个模块存放那些**两侧都要用到、且与宿主 / DOM 无关**的口径，
  * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
  */
 

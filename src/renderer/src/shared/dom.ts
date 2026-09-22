@@ -20,9 +20,9 @@ export { firestoneCardRenderUrl, hsArtRenderUrl };
 /**
  * 列表行的小图背景。
  *
- * 背景图没有 error 事件，给不了 `<img>` 那样的多级回退：协议未注册（非 Electron 宿主、
- * 或 cardId 不合法被 cardArtUrl 拒掉）时退回 CDN 直连，其余情况一律走缓存协议——
- * 主进程在缓存未命中时会自己回源，所以「协议可用但磁盘没有」并不需要渲染层兜底。
+ * 背景图没有 error 事件，给不了 `<img>` 那样的多级回退：cardId 不合法被 cardArtUrl 拒掉
+ * 时退回 CDN 直连，其余情况一律走缓存协议——
+ * 宿主在缓存未命中时会自己回源，所以「协议可用但磁盘没有」并不需要渲染层兜底。
  */
 export function cardArtTileCss(cardId: string): string {
   return cardArtCss({ cardId, kind: 'tile' }) || hsArtTileCss(cardId);
@@ -36,7 +36,7 @@ export function cardArtTileUrls(cardId: string): string[] {
 /**
  * 整卡渲染图的回退链（交给 bindImgSrcFallback 逐档尝试）：
  * `card-art://` → 品质卡的 Firestone 两档 → HearthstoneJSON 普图。
- * 第一档在协议不可用（非 Electron 宿主）或主进程回源全失败时才轮空，随后的 CDN 直连
+ * 第一档在协议不可用或宿主回源全失败时才轮空，随后的 CDN 直连
  * 与接这一版之前的行为逐字相同。
  */
 export function cardArtRenderUrls(

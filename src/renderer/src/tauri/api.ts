@@ -1,12 +1,13 @@
 /**
- * Tauri v2 前端桥（Electron `preload.ts` / `preload-overlay.ts` 的同形替代）。
+ * Tauri v2 前端桥（取代已归档的 Electron preload：`archive/electron-ts:src/main/preload.ts` /
+ * `preload-overlay.ts`，暴露面与之逐字段同形）。
  *
- * 职责边界：本文件只做「把 Tauri 的 invoke / event 包成与 preload 逐字段相同的
+ * 职责边界：本文件只做「把 Tauri 的 invoke / event 包成与原 preload 逐字段相同的
  * `MainApi` / `OverlayApi`」，不含任何业务逻辑。渲染层（`app.ts` / `overlay.ts` 及其
  * 下游全部模块）看到的仍是同一份暴露面，契约不变——差异全部收敛在这里与
  * `shared/bridge.ts` 两个文件里（差异表见 `docs/rust/01-前端桥.md`）。
  *
- * 与 preload 的三处结构性差异（行为等价，机制不同）：
+ * 与原 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
  *    （`rename_all` 改的是参数名），所以 56 条 kebab-case 通道名在这里统一做 `-`→`_`
@@ -15,14 +16,16 @@
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
  *    Rust 侧命令的形参名必须与之逐条一致（Tauri 默认 `rename_all = "camelCase"`）。
  *    `undefined` 的位置参数整键省略，Rust 侧 `Option<T>` 收到 `None`——
- *    对应 preload 里 `exportMatchesCsv()` 无参调用「不得凭空造一个空筛选」的口径。
+ *    对应原 preload 里 `exportMatchesCsv()` 无参调用「不得凭空造一个空筛选」的口径。
  * 3. **事件订阅是异步的**：`event.listen()` 要走一次 IPC 才真正挂上。因此本桥在**构造时**
- *    立刻发起三条状态流的订阅，并把 `rendererReady()` 排在订阅完成之后——主进程按
- *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。preload 是同步注册，无此问题。
+ *    立刻发起三条状态流的订阅，并把 `rendererReady()` 排在订阅完成之后——Rust 宿主按
+ *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。原 preload 是同步注册，无此问题。
  *
  * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
- * `src/main/preload.ts:14-55`，由 `src/main/test/tauriBridge.test.ts` 与既有
- * `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定。
+ * `archive/electron-ts:src/main/preload.ts:14-55`（归档分支上由 `src/main/test/tauriBridge.test.ts`
+ * 与 `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定）；主线上参数名由 Rust
+ * `hm-app::ipc` 的 `arg_names_match_frontend_shim` 读本文件对拍，分片键单源在
+ * `hm_core::types::STATE_SHARD_KEYS`。
  */
 import { OVERLAY_IGNORE_CLOSEST_SEL } from '../../../shared/overlay/geometry.js';
 
@@ -113,7 +116,7 @@ function listenOwn<T>(
   return g.event.listen<T>(channel, handler, { target: { kind: 'WebviewWindow', label } });
 }
 
-/** 取 `window.__TAURI__`；非 Tauri 宿主返回 undefined（调用方据此选 Electron 桥）。 */
+/** 取 `window.__TAURI__`；无宿主（单测）返回 undefined。 */
 export function tauriGlobal(): TauriGlobal | undefined {
   if (typeof window === 'undefined') return undefined;
   return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
@@ -127,10 +130,11 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 56 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
- * `IPC_CHANNEL_POLICY`（tauriBridge.test 逐条比对）。数组下标 i 即第 i 个位置参数的名字。
+ * 56 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
+ * `hm-app::ipc` 的通道登记（`arg_names_match_frontend_shim` 逐条比对；TS 时代的对照面是
+ * `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。数组下标 i 即第 i 个位置参数的名字。
  *
- * 取名口径：Electron 侧传对象的通道一律叫 `payload`（`set-setting` 例外，沿用
+ * 取名口径：传对象的通道一律叫 `payload`（`set-setting` 例外，沿用
  * `sanitizeSettingsPatch` 的语义叫 `patch`），传标量的按 `MainApi` / `OverlayApi`
  * 的形参名。Rust 侧 `#[tauri::command] fn set_arena_mode(payload: ArenaModePayload)` 照此写。
  */
@@ -209,11 +213,11 @@ export function ipcArgs(channel: string, args: readonly unknown[]): Record<strin
   return out;
 }
 
-/* ═══════════════════════ 状态流合并（preload.ts:14-55 的逐行复刻） ═══════════════════════ */
+/* ═══════════════════════ 状态流合并（原 preload.ts:14-55 的逐行复刻） ═══════════════════════ */
 
 /**
- * 低频分片键表，与 `src/main/stateShards.ts` 的 `STATE_SHARD_KEYS` 一一对应
- * （tauriBridge.test 锁定两边一致，口径同 preload 的同名常量）。
+ * 低频分片键表，与 Rust `hm_core::types::STATE_SHARD_KEYS` 一一对应
+ * （TS 时代的对照面是 `archive/electron-ts:src/main/stateShards.ts`）。
  */
 const SHARD_KEYS = [
   'settings',
@@ -224,7 +228,7 @@ const SHARD_KEYS = [
   'bgPool',
 ] as const;
 
-/** 状态通道名（与 `src/main/stateShards.ts` 的 `STATE_SHARD_CHANNEL` 同值）。 */
+/** 状态通道名（与 Rust `hm-app::state::STATE_SHARD_CHANNEL` 同值）。 */
 const STATE_CHANNEL = 'state';
 const STATE_SHARD_CHANNEL = 'state-shard';
 const I18N_CHANNEL = 'i18n';
@@ -236,7 +240,7 @@ interface StateBridge {
 }
 
 function createStateBridge(g: TauriGlobal): StateBridge {
-  /** 已知最新的主进程快照（按 state.seq 单调合并），晚订阅时立刻回放 */
+  /** 已知最新的宿主快照（按 state.seq 单调合并），晚订阅时立刻回放 */
   let lastPushed: unknown;
   /** i18n 字典不随每帧 state 下发（M-04）：缓存最近一份，合回每个交付给渲染层的 state */
   let lastI18n: Record<string, string> | undefined;
@@ -324,7 +328,7 @@ function createStateBridge(g: TauriGlobal): StateBridge {
 /* ═══════════════════════ 单播事件订阅（clipboard-deck / focus-main / …） ═══════════════════════ */
 
 /**
- * 把一条 Tauri 事件包成 preload 那样「同步返回 unsubscribe」的订阅函数。
+ * 把一条 Tauri 事件包成原 preload 那样「同步返回 unsubscribe」的订阅函数。
  *
  * `event.listen` 返回 Promise，而渲染层拿到的必须是同步的退订句柄；因此这里维护一份
  * 本地订阅集，真正的 listen 只挂一次。退订即从集合里摘掉，与
@@ -416,7 +420,7 @@ interface IgnoreReporter {
 /**
  * 穿透上报器。
  *
- * Electron 版只发一个布尔（主进程 `setIgnoreMouseEvents(ignore, { forward: true })`），
+ * 已归档的 Electron 版只发一个布尔（主进程 `setIgnoreMouseEvents(ignore, { forward: true })`），
  * 命中测试由 Chromium 在 webview 内做。Tauri 版把命中测试挪到 Rust（`overlayFrame` 的
  * `elementFromPoint` 在窗口整体穿透后收不到事件，无法自愈），因此前端负责把可交互区域
  * 的矩形列表报上去。
@@ -498,7 +502,7 @@ function requireTauri(g?: TauriGlobal): TauriGlobal {
 }
 
 /**
- * 主窗口暴露面（55 个成员，与 `src/main/preload.ts` 的
+ * 主窗口暴露面（55 个成员，与 `archive/electron-ts:src/main/preload.ts` 的
  * `contextBridge.exposeInMainWorld('api', …)` 键集逐字相同）。
  */
 export function createTauriMainApi(g?: TauriGlobal): MainApi {
@@ -539,7 +543,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     searchCards: (query) => call('search-cards', query),
     heroDbfForClass: (cardClass) => call('hero-dbf-for-class', cardClass),
     getDeckStats: (deckCode, deckName) => call('get-deck-stats', { deckCode, deckName }),
-    // 体积 / 前缀守卫与 preload.ts:156-162 同口径：坏数据不占一次 IPC
+    // 体积 / 前缀守卫与原 preload.ts:156-162 同口径：坏数据不占一次 IPC
     saveShareImage: (dataURL) => {
       const raw = String(dataURL ?? '');
       if (!raw.startsWith('data:image/png;base64,') || raw.length > 12 * 1024 * 1024) {
@@ -553,7 +557,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     deckLibUpdate: (payload) => call('deck-lib-update', payload),
     deckLibDelete: (id) => call('deck-lib-delete', id),
     deckLibSaveCurrent: () => call('deck-lib-save-current'),
-    // 语义适配：Electron 发布尔，Tauri 发 { ignore, rects }（见 createIgnoreReporter）
+    // 语义适配：渲染层给布尔，宿主收 { ignore, rects }（见 createIgnoreReporter）
     overlaySetIgnore: (value) => {
       ignore.report(value);
       return Promise.resolve();
@@ -594,7 +598,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
 }
 
 /**
- * 悬浮层 / 独立面板窗口的最小暴露面（15 个成员，与 `src/main/preload-overlay.ts` 键集逐字相同）。
+ * 悬浮层 / 独立面板窗口的最小暴露面（15 个成员，与 `archive/electron-ts:src/main/preload-overlay.ts` 键集逐字相同）。
  * 特权 API（文件对话框 / 导出 / 备份 / 卡组库写 / 剪贴板订阅）一概不在此面上——
  * Rust 侧还会按窗口 label 再拒一次（`ipc/mod.rs` 的 `role_of` / `OVERLAY_WINDOWS`），构成纵深。
  */
@@ -610,7 +614,7 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     rendererReady: state.rendererReady,
     onState: state.onState,
     rendererLog: (level, message) => call('renderer-log', { level, message }),
-    // 键白名单与 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置
+    // 键白名单与原 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置
     setSetting: (patch) => {
       const inPanel = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'];
       const filtered: Record<string, unknown> = {};
@@ -624,7 +628,7 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     focusMain: (tab, anchor) => call('focus-main', { tab, anchor }),
     overlayHintShown: () => call('overlay-hint-shown'),
     notifyMain: (kind, key) => call('overlay-notify', { kind, key }),
-    // 载荷校验与 preload-overlay.ts:130-143 同口径（非法帧直接丢弃）
+    // 载荷校验与原 preload-overlay.ts:130-143 同口径（非法帧直接丢弃）
     onOverlayHotkey: createEventFanout<{ action: string; panel?: string }>(
       tauri,
       'overlay-hotkey',

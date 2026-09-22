@@ -1,6 +1,6 @@
 /**
  * 渲染层全局类型：与主进程共享的 VM 形状直接来自 src/shared/types.ts（import() 类型别名，
- * 不再手工镜像）；本文件只保留渲染层独有的声明（ArenaPickVM/ArenaRunVM、preload 桥 API、Window）。
+ * 不再手工镜像）；本文件只保留渲染层独有的声明（ArenaPickVM/ArenaRunVM、宿主桥 API）。
  */
 type CardVM = import('../../shared/types.js').CardVM;
 
@@ -166,7 +166,7 @@ interface ArenaRunVM {
 type AppState = import('../../shared/types.js').AppState;
 
 /**
- * 主窗口 preload（preload.ts）的真实暴露面。
+ * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。
  * toggleSecret / simulateBgBattle 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
  */
 interface MainApi {
@@ -177,7 +177,7 @@ interface MainApi {
    * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
    */
   rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
-  /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
+  /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
   setSetting(
@@ -375,11 +375,11 @@ interface MainApi {
   }>;
   /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
   recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
-  /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗 preload 暴露） */
+  /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
-  /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 preload 实现一致） */
+  /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 `tauri/api.ts` 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
   /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
@@ -414,7 +414,7 @@ interface MainApi {
 }
 
 /**
- * 悬浮层 / 独立面板窗口 preload（preload-overlay.ts）的最小暴露面。
+ * 悬浮层 / 独立面板窗口宿主桥（`tauri/api.ts` 的 `createTauriOverlayApi`）的最小暴露面。
  * 文件对话框、CSV 导出、卡组库 CRUD、剪贴板订阅等特权 API 不在此面上，
  * 类型层面即不可调用（消除旧「并集声明」的误导）。
  */
@@ -426,11 +426,11 @@ interface OverlayApi {
    * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
    */
   rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
-  /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
+  /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   /**
    * 仅 overlayPos* / overlaySize* 与就地工具条三键（overlayOpacity / overlayFontScale /
-   * clickThroughLocked，FINAL-SPEC §6.1）会透传（preload 层过滤）；
+   * clickThroughLocked，FINAL-SPEC §6.1）会透传（桥内过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
   setSetting(
@@ -446,16 +446,15 @@ interface OverlayApi {
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
   /**
-   * 全局热键推送（主进程 `overlay-hotkey`，WP-A 提供）。
-   * 声明成**可选**：本包与 WP-A 各自独立可构建，悬浮层侧一律 `api.onOverlayHotkey?.(…)`
-   * 守卫；载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
+   * 全局热键推送（宿主事件 `overlay-hotkey`）。
+   * 载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
    */
-  onOverlayHotkey?(cb: (event: unknown) => void): (() => void) | void;
+  onOverlayHotkey(cb: (event: unknown) => void): (() => void) | void;
   /** 悬浮层内切换卡组：列出卡组库（只读） */
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
-  /** 战棋本地战斗模拟（重摆时重跑；仅悬浮层 preload 暴露） */
+  /** 战棋战斗模拟：Rust 宿主按裁决 R1 恒返回 unsupported，渲染层已无调用方，形状保留作契约 */
   simulateBgBattle(payload: {
     mine: SimPayloadMinion[];
     opp: SimPayloadMinion[];
@@ -476,12 +475,4 @@ interface OverlayApi {
     /** 已映射的 Race 整型；与 availableRaces 二选一，空/未知不传 */
     validTribes?: number[];
   }): Promise<BgSimResultVM>;
-}
-
-interface Window {
-  /**
-   * 运行时每个窗口只有其中一个面（由加载的 preload 决定）：
-   * app.ts 在模块顶部收窄为 MainApi，overlay.ts 收窄为 OverlayApi。
-   */
-  api: MainApi | OverlayApi;
 }
