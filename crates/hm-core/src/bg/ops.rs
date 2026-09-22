@@ -1,9 +1,9 @@
-//! 战棋会话操作（`src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
+//! 战棋会话操作（`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
 //!
 //! TS 侧 `BgOps` 只负责「读写 Tracker 的 bg/cs 会话块」，而战棋事件的分派散在
 //! `trackerCs.onZone/onEntityTag/onPlayerTag/onControlChange/onReveal/onAttack` 与
 //! `tracker.onGameMeta/onPlayerTeam/onTurn` 里。Rust 侧把这些分支**全部收进**
-//! [`BgOps::handle_game_event`]：战棋状态机因此只有一个入口，W1-tracker 不必再抄一遍。
+//! [`BgOps::handle_game_event`]：战棋状态机因此只有一个入口，tracker 不必再抄一遍。
 //!
 //! 调用方要保证的时序（与 `trackerCs` 一致）：
 //!
@@ -20,16 +20,16 @@ use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
-    bg_hero_eliminated, bg_hero_hp, bg_is_duo, is_battlegrounds_type, is_bg_anomaly_card,
-    is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
-    looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry, BgHeroPower, BgPlayMinion, BgPoolHold,
-    BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
-    BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
+    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_trinket_card, is_bob_hero_card,
+    is_golden_card_id, looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry,
+    BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX,
+    BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
+use crate::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
 use crate::types::{
     BgBoardCardVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroVM, BgHpCurvePointVM, BgPoolVM,
     BgSimUnsupportedReason, BgTierUpVM, BgVM, CardLiteVM,
@@ -69,7 +69,7 @@ pub struct BgContext<'a> {
     /// 冷启动追赶重放中。
     ///
     /// TS 侧唯一的消费者是 `refreshBgSim`（追赶期把模拟压成一次防抖），模拟不移植后
-    /// 本包没有读它的地方；字段保留是为了 W1-tracker 的 `BgOps` trait 面不必因此变形，
+    /// 本包没有读它的地方；字段保留是为了 tracker 侧的 `BgOps` trait 面不必因此变形，
     /// 也给日后「追赶期跳过高开销组装」留一个现成的开关。
     pub catchup: bool,
 }
@@ -137,7 +137,7 @@ struct Enchants {
 /// 战棋会话操作。
 ///
 /// 持有 [`BgSession`] 与两份缓存（随从池 VM、附魔反向索引）。方法名与 TS `BgOps` 的公开
-/// 面一一对应（蛇形化）；波次 2 由 W1-tracker 在 `tracker/bg_api.rs` 上加
+/// 面一一对应（蛇形化）；`bg::tracker_bridge` 在 `tracker/bg_api.rs` 上加
 /// `impl BgOps for …` 收口。
 #[derive(Debug, Default)]
 pub struct BgOps {
@@ -155,13 +155,13 @@ impl BgOps {
         Self::default()
     }
 
-    /// 只读访问会话（W1-tracker 的视图层 / 战绩落盘需要）。
+    /// 只读访问会话（tracker 的视图层 / 战绩落盘需要）。
     #[must_use]
     pub fn session(&self) -> &BgSession {
         &self.session
     }
 
-    /// **借入**调用方持有的会话跑一次调用（W2-core 的所有权收口）。
+    /// **借入**调用方持有的会话跑一次调用（所有权收口）。
     ///
     /// `bg_api` 定的所有权是「[`crate::tracker::Tracker`] 持 [`BgSession`]，每次调用借
     /// 出」：`trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` 等，
@@ -272,7 +272,10 @@ impl BgOps {
         // 战棋 Duo 队伍归属；与 localPlayer 解析无关，立即入表（不进 pending 缓冲）
         let previous = self.session.bg_team_by_pid.insert(player_id, team_id);
         // TEAM_ID 可能晚于首攻冻结盘；冻结盘仍按 playerId 保留，补齐关系后立即重建四盘输入
-        if previous != Some(team_id) && self.session.bg_board_frozen && bg_is_duo(ctx.game_type) {
+        if previous != Some(team_id)
+            && self.session.bg_board_frozen
+            && is_battlegrounds_duo(ctx.game_type)
+        {
             self.complete_frozen_duo_team_boards(ctx);
         }
     }
@@ -466,7 +469,7 @@ impl BgOps {
         }
         let to_me = *to_controller == ctx.my_player_id;
         let from_me = *from_controller == ctx.my_player_id;
-        let is_duo = bg_is_duo(ctx.game_type);
+        let is_duo = is_battlegrounds_duo(ctx.game_type);
         let mine_before_move = self.session.bg_my_play_minions.get(entity_id).cloned();
         if self.session.bg_board_collecting && is_duo {
             let mut moved: Option<BgBoardCardVM> = None;
@@ -699,7 +702,7 @@ impl BgOps {
         }
         let name = card_name(card.as_ref(), card_id);
         let cost = card.as_ref().map_or(0, |c| c.cost);
-        if bg_is_duo(ctx.game_type) {
+        if is_battlegrounds_duo(ctx.game_type) {
             if self.session.bg_board_frozen {
                 return;
             }
@@ -841,16 +844,10 @@ impl BgOps {
     /// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`，被 `trackerCs` 直接调用）。
     ///
     /// 判定本身无状态，实现在 [`crate::bg::session::looks_like_bg_hero`]；这里保留实例方法，
-    /// 好让波次 2 的 `impl BgOps for …` 与 TS 的公开面逐条对上。
+    /// 好让 `impl BgOps for …`（`bg::tracker_bridge`）与 TS 的公开面逐条对上。
     #[must_use]
     pub fn looks_like_bg_hero(&self, card_id: &str) -> bool {
         looks_like_bg_hero(card_id)
-    }
-
-    /// 本局是否双人战棋（TS `BgOps.bgIsDuo`）。
-    #[must_use]
-    pub fn bg_is_duo(&self, ctx: &BgContext<'_>) -> bool {
-        bg_is_duo(ctx.game_type)
     }
 
     /// 该 pid 的英雄是不是酒馆老板 Bob。
@@ -1495,11 +1492,6 @@ impl BgOps {
         (!out.card_ids.is_empty()).then_some(out)
     }
 
-    /// 挂在某随从上的附魔 cardId（TS `enchantIdsFor`）。
-    pub fn enchant_ids_for(&mut self, entity_id: i64, ctx: &BgContext<'_>) -> Option<Vec<String>> {
-        self.enchants_for(entity_id, ctx).map(|e| e.card_ids)
-    }
-
     /* ═════════════════════ 盘面快照 ═════════════════════ */
 
     /// 盘面卡组装（TS `makeBgBoardCard`）。
@@ -1704,7 +1696,7 @@ impl BgOps {
     }
 
     fn commit_bg_duo_boards(&mut self, ctx: &BgContext<'_>) {
-        if !bg_is_duo(ctx.game_type) {
+        if !is_battlegrounds_duo(ctx.game_type) {
             return;
         }
         self.session.bg_duo_combat_boards.clear();
@@ -1923,7 +1915,7 @@ impl BgOps {
 
     /// pid 是否与我同队（TS `isBgTeammate`）。
     ///
-    /// 本体是自由函数 [`is_bg_teammate_of`]：W2-core 的 `tracker_bridge` 在 `&self`
+    /// 本体是自由函数 [`is_bg_teammate_of`]：`tracker_bridge` 在 `&self`
     /// 路径（`Tracker::resolve_opp_pid`）上拿不到出借中的会话，必须按 `&BgSession` 调。
     #[must_use]
     pub fn is_bg_teammate(&self, pid: i64, ctx: &BgContext<'_>) -> bool {
@@ -1999,7 +1991,7 @@ impl BgOps {
         if self.session.my_combat_board.is_some() {
             out.my_combat_board = self.session.my_combat_board.clone();
         }
-        if bg_is_duo(ctx.game_type) {
+        if is_battlegrounds_duo(ctx.game_type) {
             out.duo_boards = self.duo_boards_vm(ctx);
         }
         if let Some(anomaly) = self.session.bg_anomaly_card_id.as_deref() {
@@ -2195,7 +2187,7 @@ impl BgOps {
             return None;
         }
         let by_tier = ctx.cards.bg_minions_by_tier();
-        let is_duo = bg_is_duo(ctx.game_type);
+        let is_duo = is_battlegrounds_duo(ctx.game_type);
         let vm = build_bg_pool_vm(
             &self.session,
             &by_tier,
@@ -2315,7 +2307,7 @@ mod tests {
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
     ///
-    /// 合并 W1-tracker 后 [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
+    /// [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
     /// `bg_card` / `bg_card_by_alias` 由 trait 默认实现从它投影，这里只存 `CardData`。
     #[derive(Debug, Default)]
     struct FakeDb {

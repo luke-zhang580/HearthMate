@@ -1,4 +1,4 @@
-//! 卡组库（TS：`src/main/deckLibrary.ts` 的 `DeckLibrary`）。
+//! 卡组库（TS：`archive/electron-ts:src/main/deckLibrary.ts` 的 `DeckLibrary`）。
 //!
 //! # 磁盘格式
 //!
@@ -34,7 +34,7 @@
 //! | `deckLibraryWalPath` | [`deck_library_wal_path`] |
 //! | `DECK_LIBRARY_LOAD_FAILED` | [`DeckLibraryError::LoadFailed`] |
 //! | `MAX_SAVED_DECKS` / `MAX_DECK_WAL_OPS` | 同名大写常量 |
-//! | `deckLibDisplayName` / `deckHeroClassFromDbf` | [`deck_lib_display_name`] / [`deck_hero_class_from_dbf`] |
+//! | `deckLibDisplayName` / `deckHeroClassFromDbf` | [`deck_lib_display_name`] / 内联在 `hm-app` 的 `ipc::deck`（英雄 dbfId → 卡库查职业） |
 
 use std::fs;
 use std::io::Write;
@@ -93,15 +93,6 @@ pub fn deck_lib_display_name(name: Option<&str>, fallback: &str) -> String {
         Some(n) => n.to_string(),
         None => fallback.to_string(),
     }
-}
-
-/// 英雄 dbfId → 职业（TS `deckHeroClassFromDbf`）。
-#[must_use]
-pub fn deck_hero_class_from_dbf(
-    hero_dbf: Option<i64>,
-    lookup: &dyn Fn(i64) -> Option<String>,
-) -> Option<String> {
-    lookup(hero_dbf?)
 }
 
 /// 一条卡组的清洗（TS `sanitizeSavedDeck`）。

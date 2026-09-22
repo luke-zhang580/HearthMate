@@ -1,9 +1,9 @@
 //! 金标对拍用的内存卡库（**仅测试**）。
 //!
-//! 正式实现属 W1-cards-cloud（`hm-data::cards`）；这里只把 `src/main/cards.ts` 里
+//! 正式实现是 `hm_data::cards`；这里只把 `archive/electron-ts:src/main/cards.ts` 里
 //! 被 tracker / 战棋用到的那一面照搬，好让 `vm.json` 能在没有 hm-data 的情况下重放。
 //!
-//! 合并 W1-tracker 时**统一成这一份**：W1-bg 的 `cards.rs`（`GoldenCardsDb`，只实现
+//! 已**统一成这一份**：原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现
 //! 战棋三项、构筑面留空）与本文件功能重叠，已删除；`tests/tracker_vm.rs`、
 //! `tests/bg_vm.rs` 与 `src/power.rs`（`ConstructedStub`）现在共用 [`FixtureCardsDb`]。
 //!
@@ -30,7 +30,7 @@ use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolF
 use hm_core::rules::RuleSet;
 use indexmap::IndexMap;
 
-/// `src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
+/// `archive/electron-ts:src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
 const STANDARD_SETS: [&str; 7] = [
     "CORE",
     "EVENT",
@@ -41,7 +41,7 @@ const STANDARD_SETS: [&str; 7] = [
     "ESCAPEFROM_VIOLET_HOLD",
 ];
 
-/// `src/main/hs/handPools.ts:9 SPECIAL_HAND_POOLS`（顺序即优先级）。
+/// `archive/electron-ts:src/main/hs/handPools.ts:9 SPECIAL_HAND_POOLS`（顺序即优先级）。
 const SPECIAL_HAND_POOLS: [&str; 13] = [
     "CONCOCTIONS",
     "DARK_GIFTS",
@@ -58,7 +58,7 @@ const SPECIAL_HAND_POOLS: [&str; 13] = [
     "CREWMATES",
 ];
 
-/// `src/main/cards.ts:1489 RELATED_PARENTS_MAX`。
+/// `archive/electron-ts:src/main/cards.ts:1489 RELATED_PARENTS_MAX`。
 const RELATED_PARENTS_MAX: usize = 8;
 
 /// 内存卡库。
@@ -66,7 +66,7 @@ const RELATED_PARENTS_MAX: usize = 8;
 pub struct FixtureCardsDb {
     by_id: IndexMap<String, CardData>,
     by_dbf: HashMap<i64, String>,
-    /// `src/main/cards.ts:841 tokenByBase`：id 里每个小写 `t` 的切分前缀 → 以它开头的非附魔卡。
+    /// `archive/electron-ts:src/main/cards.ts:841 tokenByBase`：id 里每个小写 `t` 的切分前缀 → 以它开头的非附魔卡。
     token_by_base: HashMap<String, Vec<String>>,
     /// Firestone `related`：源卡各别名键 → 衍生 id 列表。
     firestone_related: HashMap<String, Vec<String>>,
@@ -395,7 +395,7 @@ fn i64_field(v: &serde_json::Value, key: &str) -> Option<i64> {
     v.get(key).and_then(serde_json::Value::as_i64)
 }
 
-/// HSJSON 卡面 JSON → [`CardData`]（字段名与 `src/main/cards.ts` 的 `CardData` 一致）。
+/// HSJSON 卡面 JSON → [`CardData`]（字段名与 `archive/electron-ts:src/main/cards.ts` 的 `CardData` 一致）。
 fn card_from_json(v: &serde_json::Value) -> CardData {
     CardData {
         id: str_field(v, "id").unwrap_or_default(),
@@ -574,7 +574,7 @@ impl CardsDb for FixtureCardsDb {
         out
     }
 
-    /// TS `collectiblePool(filter, format, klass?)`（W2-core 收口后的签名）。
+    /// TS `collectiblePool(filter, format, klass?)`。
     ///
     /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
     /// 可收藏、非 `VANILLA`、格式合法、`card_matches_gen_pool` 命中；按卡名去重，

@@ -1,4 +1,4 @@
-//! 滚动文件日志与脱敏（`src/main/logFile.ts` 的 Rust 对位）。
+//! 滚动文件日志与脱敏（`archive/electron-ts:src/main/logFile.ts` 的 Rust 对位）。
 //!
 //! # TS → Rust 对应
 //!
@@ -367,7 +367,7 @@ pub fn format_log_line(level: LogLevel, ts_iso: &str, body: &str) -> String {
 pub fn iso_ms(epoch_ms: i64) -> String {
     let days = epoch_ms.div_euclid(86_400_000);
     let rem = epoch_ms.rem_euclid(86_400_000);
-    let (y, m, d) = civil_from_days(days);
+    let (y, m, d) = hm_core::util::civil_from_days(days);
     let ms = rem % 1000;
     let secs = rem / 1000;
     format!(
@@ -376,20 +376,6 @@ pub fn iso_ms(epoch_ms: i64) -> String {
         (secs / 60) % 60,
         secs % 60
     )
-}
-
-/// 1970-01-01 起的天数 → (年, 月, 日)（Hinnant `civil_from_days`）。
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// 当前 epoch 毫秒。系统时钟早于 1970 时返回 0（不 panic）。
@@ -812,9 +798,9 @@ pub(crate) fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String
 #[cfg(test)]
 mod tests {
     use super::{
-        civil_from_days, dedup_key, format_log_body, format_log_line, home_variants, iso_ms,
-        log_panic_line, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
-        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
+        dedup_key, format_log_body, format_log_line, home_variants, iso_ms, log_panic_line,
+        redact_home_paths, redact_log_text, rotated_log_name, rotation_plan, LogLevel,
+        RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
     };
 
     #[test]
@@ -963,7 +949,7 @@ mod tests {
         assert_eq!(iso_ms(1_758_240_000_000), "2025-09-19T00:00:00.000Z");
         assert_eq!(iso_ms(1_758_240_000_005), "2025-09-19T00:00:00.005Z");
         // 闰年 2 月末
-        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        assert_eq!(hm_core::util::civil_from_days(19_782), (2024, 2, 29));
     }
 
     #[test]

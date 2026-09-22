@@ -1,5 +1,5 @@
-//! 轮次排序、对局归属与 W/L 记账（TS：`src/main/arenaStore.ts` 里的纯函数
-//! + `src/main/arenaRuns.ts` 中与云统计无关的那部分）。
+//! 轮次排序、对局归属与 W/L 记账（TS：`archive/electron-ts:src/main/arenaStore.ts` 里的纯函数
+//! + `archive/electron-ts:src/main/arenaRuns.ts` 中与云统计无关的那部分）。
 //!
 //! # 对局怎么钉到轮次上（规格 D3）
 //!
@@ -21,15 +21,15 @@
 //! （普通 / 地下**不可互相回退**）；未标明时取局数多的一方，
 //! 局数相同则模式未知、W/L 为两模式合计（不再归零）。
 //!
-//! # 本波次没做的部分
+//! # 不在本模块的部分
 //!
 //! `arenaRuns.ts` 的行构建（`buildArenaRunRows`）要 `cardsDb` / 云统计 / 每抓评分，
-//! 属 **W1-cards-cloud** 与波次 2 的装配；这里只提供它依赖的纯函数。
+//! 装配在 `hm-app` 的 `Stores::build_arena_run_rows`；这里只提供它依赖的纯函数。
 
 use hm_core::types::{ArenaMode, ArenaPick, ArenaRun};
 use indexmap::IndexMap;
 
-/// 卡组码 → 牌表指纹（TS `deckListFingerprint`，属 W1-rules）。
+/// 卡组码 → 牌表指纹（TS `deckListFingerprint`，实现在 `hm_core::deckstring`）。
 ///
 /// 取 `None` 表示「这串码解不出牌表」，归属退回纯时间窗。
 pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -37,9 +37,10 @@ pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// `gameType` → 竞技场模式（TS `arenaModeFromGameType`）。
 #[must_use]
 pub fn arena_mode_from_game_type(game_type: Option<&str>) -> Option<ArenaMode> {
-    match game_type {
-        Some("GT_UNDERGROUND_ARENA") => Some(ArenaMode::Underground),
-        Some("GT_ARENA") => Some(ArenaMode::Normal),
+    use hm_core::game_type::GameType;
+    match GameType::of(game_type)? {
+        GameType::UndergroundArena => Some(ArenaMode::Underground),
+        GameType::Arena => Some(ArenaMode::Normal),
         _ => None,
     }
 }
@@ -158,24 +159,6 @@ pub fn arena_run_record_from_matches(
             underground,
         },
     }
-}
-
-/// 兼容签名：先按时间窗过滤再记账（TS `arenaRunWindowRecord`）。
-///
-/// 批量场景请用 [`group_arena_matches_by_run`] 避免 O(轮次 × 战绩)。
-#[must_use]
-pub fn arena_run_window_record(
-    start_ts: i64,
-    next_start_ts: i64,
-    stored_mode: Option<ArenaMode>,
-    matches: &[ArenaMatchRef<'_>],
-) -> ArenaRunRecord {
-    let window: Vec<ArenaMatchRef<'_>> = matches
-        .iter()
-        .copied()
-        .filter(|m| m.ts >= start_ts && m.ts < next_start_ts)
-        .collect();
-    arena_run_record_from_matches(stored_mode, &window)
 }
 
 /// 把竞技场战绩按轮次分组（TS `groupArenaMatchesByRun`）。

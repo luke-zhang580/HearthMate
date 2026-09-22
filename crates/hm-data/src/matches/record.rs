@@ -1,4 +1,4 @@
-//! 单条战绩的清洗、身份键与纯汇总（TS：`src/main/stats.ts` 的 `sanitizeMatchRecord` /
+//! 单条战绩的清洗、身份键与纯汇总（TS：`archive/electron-ts:src/main/stats.ts` 的 `sanitizeMatchRecord` /
 //! `matchRecordKey` / `matchIdentityPayload` 一组，外加 `src/shared/matches.ts` 的纯函数）。
 //!
 //! # 身份键有三套，互不替代
@@ -38,14 +38,13 @@
 //! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
 //! | `matchStreakFrom` / `todayRecordFrom` | [`match_streak_from`] / [`today_record_from`] |
-//! | `matchRankScore` | [`match_rank_score`] |
+//! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
     CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchPlayedCard, MatchRecord, MatchSide,
     MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
 
@@ -186,7 +185,7 @@ pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
 /// **与 TS 的已知差异**：TS 走 `parseBgBoardExport` → `bgSimSanitize.sanitizeSimBoard`，
 /// 而 `bgSimSanitize` 属于用户已定案**不移植**的战斗模拟一族（规格 §0.1 第 1 条）。
 /// 这里只做与存储相关的结构校验（双方阵容、英雄、等级、有效生命、异常、部落），
-/// 语义等价、不做模拟器专用的深度校验。完整口径待波次 2 与 W1-bg 对齐。
+/// 语义等价、不做模拟器专用的深度校验（战斗模拟不移植，差异是定案）。
 fn sanitize_bg_last_combat(raw: Option<&Value>) -> Option<MatchBgCombat> {
     let raw = raw?;
     // TS 也接受「文本形式」的盘面导出；先尝试按 JSON 文本解析。
@@ -342,12 +341,6 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
     })
 }
 
-/// 便捷入口：先清洗再序列化回 `Value`（WAL 重放与测试用）。
-#[must_use]
-pub fn sanitize_match_record_value(raw: &Value) -> Option<Value> {
-    serde_json::to_value(sanitize_match_record(raw)?).ok()
-}
-
 fn opt_str(value: &Option<String>) -> Value {
     value.as_ref().map_or(Value::Null, |s| json!(s))
 }
@@ -390,12 +383,7 @@ pub fn match_identity_payload(record: &MatchRecord) -> String {
 }
 
 fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
+    hm_core::util::sha256_hex(input.as_bytes())
 }
 
 /// WAL / 归档去重用的稳定键（TS `matchRecordKey`）。
@@ -653,29 +641,8 @@ pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> (
     (w, l)
 }
 
-/// 传奇名次的 sanitize 上限（TS `MATCH_RANK_LEGEND_MAX`）。
-const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
-/// 非传奇分域上界（TS `MATCH_RANK_LEAGUE_SCORE_MAX`）。
-const MATCH_RANK_LEAGUE_SCORE_MAX: i64 = 100;
-/// 传奇分基数（TS `MATCH_RANK_LEGEND_BASE`，规格 P2-31）。
-pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
-
-/// 段位曲线分（TS `matchRankScore`）：两个分域互不重叠（传奇恒 ≥ 101，非传奇恒 ≤ 100）。
-#[must_use]
-pub fn match_rank_score(rank: Option<&RankMedal>) -> Option<i64> {
-    let rank = rank?;
-    if let Some(legend) = rank.legend.filter(|n| *n > 0) {
-        return Some(MATCH_RANK_LEGEND_BASE - legend.min(MATCH_RANK_LEGEND_MAX));
-    }
-    let league = rank.league?;
-    Some(league * 10 - rank.stars.unwrap_or(0))
-}
-
-/// 是否战棋类对局（TS `isBattlegroundsType`）：覆盖全部战棋变体。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS"))
-}
+/// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`，AR-13）。
+pub use hm_core::game_type::is_battlegrounds_type;
 
 #[cfg(test)]
 mod tests {
@@ -812,23 +779,6 @@ mod tests {
         assert!(match_opp_name_hits(Some("Foo#1234"), "#12"));
         assert!(!match_opp_name_hits(None, "foo"));
         assert!(match_opp_name_hits(None, "  "), "空查询恒真");
-    }
-
-    #[test]
-    fn rank_score_domains_do_not_overlap() {
-        let legend = RankMedal {
-            legend: Some(12_000),
-            ..RankMedal::default()
-        };
-        let bronze = RankMedal {
-            league: Some(1),
-            stars: Some(0),
-            ..RankMedal::default()
-        };
-        let a = match_rank_score(Some(&legend)).expect("传奇有分");
-        let b = match_rank_score(Some(&bronze)).expect("青铜有分");
-        assert!(a > b, "传奇 #12000 必须高于青铜（P2-31）");
-        assert!(a >= 101 && b <= 100);
     }
 
     #[test]

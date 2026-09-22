@@ -1,4 +1,4 @@
-//! `src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
+//! `archive/electron-ts:src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -45,18 +45,18 @@ pub struct EffectEntry {
     pub cooldown: Option<i64>,
 }
 
-// ───────────────────────── 战棋模型（W2-core 收口） ─────────────────────────
+// ───────────────────────── 战棋模型（已收口） ─────────────────────────
 //
-// 波次 1 两个包并行，`trackerModel.ts` 的四个战棋结构在
+// 迁移时两个包并行，`trackerModel.ts` 的四个战棋结构在
 // `tracker::model` 与 [`crate::bg::session`] 里各翻译了一遍：字段同名，但
-// W1-tracker 把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
-// `boolean | undefined` 写成了 `Option<bool>`，W1-bg 写成 `bool`（TS 的
+// tracker 包把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
+// `boolean | undefined` 写成了 `Option<bool>`，战棋包写成 `bool`（TS 的
 // `!!x` 读法，`undefined` 与 `false` 在全部读点同义）。两份定义会让
 // `BgSession` 变成两个互不兼容的类型，战棋实现因此接不上追踪器。
 //
-// W2-core 统一到 W1-bg 那份（它是 2.6k 行状态机的自用类型，且已由
+// 已统一到战棋包那份（它是 2.6k 行状态机的自用类型，且已由
 // `bg_vm` 金标 107/107 锁住），本模块只保留**再导出**。`BgHeroTrinket` 在
-// W1-bg 叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
+// 战棋包叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
 pub use crate::bg::session::{
     BgBoardSnap, BgHeroEntry, BgMinionCombat, BgTrinketRef as BgHeroTrinket,
 };
@@ -105,11 +105,8 @@ pub fn effect_kind_order(kind: EffectKind) -> i64 {
     }
 }
 
-/// 战棋对局类型（TS `isBattlegroundsType`，实现在 `src/shared/matches.ts`）。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
-}
+pub use crate::game_type::is_battlegrounds_type;
+use crate::game_type::{is_mercenaries_type, GameType};
 
 /// 不记战绩的对局类型（TS `isUnrecordedGameType`）。
 #[must_use]
@@ -118,8 +115,8 @@ pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
     if gt.is_empty() {
         return false;
     }
-    gt == "GT_VS_AI"
-        || gt == "GT_TUTORIAL"
+    gt == GameType::VsAi.as_str()
+        || gt == GameType::Tutorial.as_str()
         || gt.ends_with("_AI")
         || gt.contains("_VS_AI")
         || gt.contains("_AI_VS_")
@@ -128,9 +125,7 @@ pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
 /// 日志不可完整跟踪的模式（TS `unsupportedGameMode`）。
 #[must_use]
 pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode> {
-    game_type
-        .filter(|gt| gt.starts_with("GT_MERCENARIES"))
-        .map(|_| UnsupportedMode::Mercenaries)
+    is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
 }
 
 /// 战棋英雄有效生命（TS `bgTagEffectiveHealth`）。
@@ -151,13 +146,7 @@ pub fn bg_tag_effective_health(
 /// 战绩是否落库（TS `shouldPersistMatch`）。
 #[must_use]
 pub fn should_persist_match(game_type: Option<&str>, record_friendly_matches: bool) -> bool {
-    game_type != Some("GT_VS_FRIEND") || record_friendly_matches
-}
-
-/// `power-lines` 的 `catchupFinal` 归一（TS `powerCatchupFinal`）。
-#[must_use]
-pub fn power_catchup_final(catchup_final: Option<bool>) -> bool {
-    catchup_final == Some(true)
+    !GameType::VsFriend.is(game_type) || record_friendly_matches
 }
 
 /// 空 `GameVM`（TS `emptyGame`）。
@@ -288,11 +277,6 @@ impl DeckIndex {
         &self.map
     }
 
-    /// 可写视图。只许改 `remaining` / `premium`（成员未变不违反不变量）。
-    pub fn entries_mut(&mut self) -> &mut IndexMap<i64, DeckEntry> {
-        &mut self.map
-    }
-
     #[must_use]
     pub fn len(&self) -> usize {
         self.map.len()
@@ -373,18 +357,6 @@ impl DeckIndex {
     pub fn entry_of_mut(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<&mut DeckEntry> {
         let dbf = self.dbf_of(cards, card_id)?;
         self.map.get_mut(&dbf)
-    }
-
-    /// 测试用：缓存条目数。
-    #[must_use]
-    pub fn debug_lookup_size(&self) -> usize {
-        self.by_card_id.len()
-    }
-
-    /// 测试用：缓存里的值（外层 `None` = 未缓存，内层 `None` = 负缓存）。
-    #[must_use]
-    pub fn debug_lookup_get(&self, card_id: &str) -> Option<Option<i64>> {
-        self.by_card_id.get(card_id).copied()
     }
 }
 
@@ -471,19 +443,15 @@ pub fn known_at_deck_edge(
 #[cfg(test)]
 mod tests {
     use super::{
-        bg_tag_effective_health, effect_kind_order, grave_kind_order, is_battlegrounds_type,
-        is_unrecorded_game_type, power_catchup_final, replay_deck_history, schools_to_list,
-        should_persist_match, sideboard_remaining, unsupported_game_mode, GraveEntry, ReplayPath,
+        bg_tag_effective_health, effect_kind_order, grave_kind_order, is_unrecorded_game_type,
+        replay_deck_history, schools_to_list, should_persist_match, sideboard_remaining,
+        unsupported_game_mode, GraveEntry, ReplayPath,
     };
     use crate::types::{EffectKind, GraveKind, UnsupportedMode};
     use indexmap::{IndexMap, IndexSet};
 
     #[test]
     fn game_type_predicates_match_ts() {
-        assert!(is_battlegrounds_type(Some("GT_BATTLEGROUNDS_DUO")));
-        assert!(!is_battlegrounds_type(Some("GT_RANKED")));
-        assert!(!is_battlegrounds_type(None));
-
         assert!(is_unrecorded_game_type(Some("GT_VS_AI")));
         assert!(is_unrecorded_game_type(Some("GT_TUTORIAL")));
         assert!(is_unrecorded_game_type(Some("GT_ARENA_AI")));
@@ -515,9 +483,6 @@ mod tests {
         assert!(!should_persist_match(Some("GT_VS_FRIEND"), false));
         assert!(should_persist_match(Some("GT_VS_FRIEND"), true));
         assert!(should_persist_match(Some("GT_RANKED"), false));
-        assert!(power_catchup_final(Some(true)));
-        assert!(!power_catchup_final(Some(false)));
-        assert!(!power_catchup_final(None));
         assert_eq!(grave_kind_order(GraveKind::Milled), 2);
         assert_eq!(effect_kind_order(EffectKind::Location), 2);
     }

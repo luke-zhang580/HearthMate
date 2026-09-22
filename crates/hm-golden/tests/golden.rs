@@ -53,9 +53,9 @@ fn power_cases_have_required_files() {
     assert!(cases > 0, "fixtures/golden/power 下没有任何用例");
 }
 
-// 逐事件 / 逐 VM 的对拍断言由波次 1 的各包补齐：
-//   W1-parser  → events.jsonl
-//   W1-tracker → vm.json
-//   W1-rules   → deckstring/ + rules/
-//   W1-cards-cloud → cloud/
-//   W1-stores  → matches/ + arena/
+// 逐事件 / 逐 VM 的对拍断言在各自的测试文件里：
+//   events.jsonl → tests/power_events.rs
+//   vm.json      → tests/tracker_vm.rs / tests/bg_vm.rs
+//   deckstring/ + rules/ → tests/deckstring.rs / tests/rules.rs
+//   cloud/       → tests/cloud_parse.rs
+//   matches/ + arena/ → tests/matches.rs / tests/arena.rs

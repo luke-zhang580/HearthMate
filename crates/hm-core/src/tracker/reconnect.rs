@@ -1,4 +1,4 @@
-//! `src/main/trackerReconnect.ts` 的机械翻译：一份重连快照 + 三张白名单。
+//! `archive/electron-ts:src/main/trackerReconnect.ts` 的机械翻译：一份重连快照 + 三张白名单。
 //!
 //! TS 侧用 `as const satisfies readonly (keyof ConstructedSession)[]` 三张键清单 +
 //! 按清单循环拷贝；Rust 有结构体字段，直接**逐字段写出**即可，漏字段由

@@ -1,4 +1,4 @@
-//! `--smoke` 冒烟模式（`src/main/smokeArgs.ts` + `main.ts` 的 smoke 段）。
+//! `--smoke` 冒烟模式（`archive/electron-ts:src/main/smokeArgs.ts` + `main.ts` 的 smoke 段）。
 //!
 //! 打包件的自检：起主窗与悬浮层、等两者的渲染层都发出 `renderer-ready`（上限
 //! [`SMOKE_RENDERER_TIMEOUT_MS`]），写一行结果文件、退出。
@@ -25,7 +25,7 @@
 //! | `smokeResultFileBody` / `smokeExitLogLine` | [`smoke_result_body`] / [`smoke_exit_log_line`] |
 //! | `smokeCoverageLine` | [`smoke_coverage_line`] |
 //! | `SMOKE_RENDERER_TIMEOUT_MS` | [`SMOKE_RENDERER_TIMEOUT_MS`] |
-//! | `smokeSingleInstanceExitCode` / `smokeProcessExitCode` | [`single_instance_exit_code`] / [`process_exit_code`] |
+//! | `smokeProcessExitCode` | [`process_exit_code`]（第二实例由 `tauri-plugin-single-instance` 转交后退出） |
 //! | `smokeCleanupScript`（独立 node 子进程删临时目录） | **不移植**：Rust 版直接在退出前删，没有「父进程还活着」的竞争 |
 
 use std::collections::BTreeSet;
@@ -209,12 +209,6 @@ pub fn smoke_coverage_line(coverage: &[(&str, &str)]) -> String {
     format!("SMOKE_COVERAGE {}", parts.join(" "))
 }
 
-/// 第二个实例：冒烟时算失败（1），常规运行算成功（0）。
-#[must_use]
-pub fn single_instance_exit_code(smoke: bool) -> i32 {
-    i32::from(smoke)
-}
-
 #[must_use]
 pub fn process_exit_code(ok: bool) -> i32 {
     i32::from(!ok)
@@ -272,8 +266,7 @@ mod tests {
 
     use super::{
         finish, is_smoke, parse_smoke_result_file, process_exit_code, runtime_should_start,
-        single_instance_exit_code, smoke_coverage_line, smoke_exit_log_line, smoke_result_body,
-        smoke_user_data_parent,
+        smoke_coverage_line, smoke_exit_log_line, smoke_result_body, smoke_user_data_parent,
     };
     use std::path::Path;
 
@@ -335,8 +328,6 @@ mod tests {
         );
         assert_eq!(process_exit_code(true), 0);
         assert_eq!(process_exit_code(false), 1);
-        assert_eq!(single_instance_exit_code(true), 1);
-        assert_eq!(single_instance_exit_code(false), 0);
         assert!(!runtime_should_start(true));
         assert!(runtime_should_start(false));
     }

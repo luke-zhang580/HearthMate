@@ -1,11 +1,11 @@
-//! 受限 fetch（TS：`src/main/fetchSafe.ts`）。
+//! 受限 fetch（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
 //!
 //! # 本包只提供策略，不发请求
 //!
 //! [`policy`] 里一行网络 IO 都没有：重定向白名单、重试判据、指数退避时长、
 //! 体积上限、代理规则全是可单测的纯函数。
 //!
-//! [`http_client`]（`HttpClient` trait 与 reqwest 实现）由 W1-cards-cloud 落地，
+//! [`http_client`]（`HttpClient` trait 与 reqwest 实现）
 //! 提供 `fetch_bytes_limited(req) -> Result<Vec<u8>, HttpError>`，
 //! 含 `StubHttpClient` / `OfflineHttpClient`，真实传输在 `reqwest-client` feature 后。
 //!
@@ -47,7 +47,7 @@
 //! | `REDIRECT_STATUSES` / `RETRYABLE_CLIENT_STATUSES` / `MAX_REDIRECTS` | 同名大写常量 |
 //! | `HEARTHMATE_USER_AGENT` | [`HEARTHMATE_USER_AGENT`] |
 //! | `sanitizeProxyUrl` / `resolveProxyConfig` / `proxyConfigSummary` | 同名 snake_case |
-//! | `fetchBytesLimited` / `fetchJsonLimited` / `setDefaultFetch` | W1-cards-cloud 的 `http_client.rs` |
+//! | `fetchBytesLimited` / `fetchJsonLimited` / `setDefaultFetch` | [`http_client`] |
 //! | `parseMaybeGzJson` | 同上（gzip 解码属云缓存路径） |
 
 pub mod http_client;

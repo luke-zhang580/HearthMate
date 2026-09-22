@@ -3,7 +3,7 @@
 //! HearthMate 的 Tauri v2 壳：窗口 / 悬浮层 / 托盘 / 热键 / 自启 / 剪贴板 / 设置 /
 //! IPC 命令 / 状态广播 / 日志 / 诊断 / 集成 / 更新检查。
 //!
-//! 本 crate 承担原 `src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
+//! 本 crate 承担原 `archive/electron-ts:src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
 //! 并且是唯一允许出现 Win32 `unsafe` 调用的地方（另一处是 hm-memory 的 FFI）。
 //!
 //! # 模块地图（TS → Rust）
@@ -11,7 +11,7 @@
 //! | TS | Rust | 说明 |
 //! | --- | --- | --- |
 //! | `main.ts` | [`app`] | 启动顺序 / 状态装配 / 广播 / 退出清理 |
-//! | `mainContext.ts` | [`context`] | `AppContext`、W2 trait 占位、i18n |
+//! | `mainContext.ts` | [`context`] | `AppContext`、`TrackerLike`（引擎的借出接缝）、i18n |
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
@@ -23,16 +23,16 @@
 //! | `hs/logConfig.ts` | [`log_config`] | `log.config` 自检 |
 //! | `hs/logWatcher.ts`（IO 部分） | [`watcher`] | 目录轮询与四文件 tail |
 //! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 + 内存读取线程 |
-//! | `mainBoot/bootTracker.ts` + `tracker.ts` 的宿主侧 | [`engine`] | **W2-engine**：`hm_core::tracker::Tracker` + 四个解析器的装配 |
+//! | `mainBoot/bootTracker.ts` + `tracker.ts` 的宿主侧 | [`engine`] | `hm_core::tracker::Tracker` + 四个解析器的装配 |
 //! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
 //! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
 //! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
-//! | `mainBoot/{bootStores,bootStats,bootArena}.ts` + `mainCloud.ts` | [`stores`] | **W2-data** 数据层装配与编排 |
-//! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | **W1-integrations 填充** |
+//! | `mainBoot/{bootStores,bootStats,bootArena}.ts` + `mainCloud.ts` | [`stores`] | 数据层装配与编排 |
+//! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | 三个集成 |
 //!
-//! # W2 占位点清单
+//! # 注入件与占位点
 //!
-//! W2-data / W2-engine / W2-core 都已合入：数据层住在 [`stores::Stores`]（挂在
+//! 数据层、引擎与规则 / 战棋接缝都已接上：数据层住在 [`stores::Stores`]（挂在
 //! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（经 [`context::TrackerLike`]
 //! 挂在 `Ctx` 锁内），两者的接线全在 [`app::drain_engine`]。原占位的去向见下文「原占位的去向」。
 //!
@@ -58,11 +58,11 @@
 //! | [`update::UnavailableFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
 //! | [`overlay::overlay_should_show`] 的 `arena_drafting` | [`engine::Engine::arena_has_draft_choices`] |
 //! | 引擎 → 存储的落库链 | [`app::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
-//! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | W2-core 的真实现，逐项见 [`engine`] 模块头「注入件装配」 |
+//! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | 真实现，逐项见 [`engine`] 模块头「注入件装配」 |
 //!
 //! ## 原占位的去向（2026-09-22 核对，TD-14）
 //!
-//! 波次 2 时列在这里的四项占位均已落地，本节不再有未接的占位：
+//! 早先列在这里的四项占位均已落地，本节不再有未接的占位：
 //!
 //! | 原占位 | 现在 |
 //! | --- | --- |
@@ -71,7 +71,7 @@
 //! | [`ipc::shell`] 的 `validateSkin` 语义校验 | **有意留在渲染层**：导入后立即 `validateAdvanced(true)`，Rust 只验形状（REVIEW §3.2 已移除该项） |
 //! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限，EN-08） |
 //!
-//! `engine.rs` 里残留的 `// W2-data: cloud` 注释标的是**叠加点**（引擎只出对局态，数据面在
+//! `engine.rs` 里的「叠加点」注释标的是**数据面叠加位置**（引擎只出对局态，数据面在
 //! `attach_store_lookups` 里补），不是未接的占位。
 //!
 //! # 平台与「待真机复验」清单
@@ -120,8 +120,8 @@ pub mod settings;
 pub mod skin_presets;
 pub mod smoke;
 pub mod state;
-/// 数据层装配与编排（**W2-data**）：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
-/// 以及给 W2-engine 的落库链与竞技场事件入口。本体在 `src/stores.rs`。
+/// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
+/// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
 /// 常驻循环的 panic 隔离与退避重启（AR-05）。
 pub mod supervise;
@@ -136,9 +136,9 @@ pub mod windows;
 pub(crate) mod test_support;
 
 /// OBS / Twitch / HTTP 覆盖页 / 主播模式脱敏 / 密钥存储（`obs` / `twitchBot` /
-/// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。本体在 `src/integrations/`（W1-integrations）；
+/// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。本体在 `src/integrations/`；
 /// 壳侧接线点在 [`crate::ipc::core::SideEffect`]（`SyncObs` / `SyncTwitch` / `SyncHttpOverlay`）与
-/// [`crate::ipc::shell`]（`get-http-overlay-url` / `rotate-http-overlay-token`），波次 2 接通。
+/// [`crate::ipc::shell`]（`get-http-overlay-url` / `rotate-http-overlay-token`）已接通。
 pub mod integrations;
 
 /// 组装并运行 Tauri 应用。

@@ -1,5 +1,5 @@
 //! 开局码 / 侧车牌集 → 权威牌集，以及选牌的张数与传说团队预览规范化
-//! （TS：`src/main/arenaDeckSync.ts` + `arenaStore.ts` 里的 `*ArenaPicks*` 一组）。
+//! （TS：`archive/electron-ts:src/main/arenaDeckSync.ts` + `arenaStore.ts` 里的 `*ArenaPicks*` 一组）。
 //!
 //! # 提交优先级（规格 N03 / X-01）
 //!
@@ -13,23 +13,19 @@
 //! | 4 | contains 快照（非重抽） | 否 | 否 | 张数只升不降，不删未列出的牌 |
 //! | 5 | 部分解码 / 空映射 | 否 | 否 | 不提交，保留 pending |
 //!
-//! # 卡组码解码是注入点
+//! # 开局码的解码
 //!
-//! `decodeDeckstring` 属 **W1-rules**（`hm_core::deckstring`）。本包声明
-//! [`DeckstringDecoder`] 与 [`DbfToCardId`] 两个 trait，波次 2 接上真实实现；
-//! 在那之前 `noteQueuedArenaDeckCode` 这条「只存码不解牌」的路径就已经能工作——
-//! 这正是 TS 侧 D3 把「记开局码」与「解牌集」拆开的理由。
+//! 「记开局码」与「解牌集」拆开（TS D3）：开局码先记到轮次上，解码与挂起重投在
+//! [`super::store::ArenaStore`] 内部（`note_queued_arena_deck_code` /
+//! `flush_pending_queued_decks`）。本模块只留两者共用的纯函数。
 
 use hm_core::types::{ArenaDeckEntry, ArenaPick};
 use indexmap::IndexMap;
 
-use super::store::{ArenaStore, RarityLookup};
+use super::store::RarityLookup;
 
 /// 面卡礼包归属查询（TS `packageOwnerOf`）：子卡 id → 它所属面卡 id。
 pub type PackageOwnerFn<'a> = &'a dyn Fn(&str) -> Option<String>;
-
-/// 挂起中的开局码上限（TS `MAX_PENDING_ARENA_CODES`）。
-pub const MAX_PENDING_ARENA_CODES: usize = 16;
 
 /// 一条牌集来源的提交规则（TS `ARENA_DECK_SOURCE_RULES`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,138 +73,6 @@ pub const ARENA_DECK_SOURCE_RULES: [ArenaDeckSourceRule; 5] = [
         redraft_guard: false,
     },
 ];
-
-/// 卡组码解码（TS `decodeDeckstring`，属 W1-rules 的 `hm_core::deckstring`）。
-pub trait DeckstringDecoder: std::fmt::Debug + Send + Sync {
-    /// 解出 `(dbfId, count)` 列表；非法码返回 `None`。
-    fn decode(&self, code: &str) -> Option<Vec<(i64, i64)>>;
-}
-
-/// dbfId → cardId（TS `cardsDb.getByDbf(dbf)?.id`，属 W1-cards-cloud）。
-pub trait DbfToCardId: std::fmt::Debug + Send + Sync {
-    /// 查 cardId；查不到返回 `None`。
-    fn card_id_of(&self, dbf: i64) -> Option<String>;
-}
-
-/// 开局码解码结果（TS `ArenaDeckDecode`）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ArenaDeckDecode {
-    /// 已映射到 cardId 的槽位。
-    pub slots: Vec<ArenaDeckEntry>,
-    /// 码里声明的总张数。
-    pub total_cards: i64,
-    /// 成功映射的张数。
-    pub mapped_cards: i64,
-    /// 卡库里查不到的 dbfId。
-    pub missing_dbfs: Vec<i64>,
-    /// 是否完整（有牌且一个 dbf 都不缺）——**只有完整才允许整表替换**。
-    pub complete: bool,
-}
-
-/// 解码开局码（TS `decodeArenaDeckstring`）。
-#[must_use]
-pub fn decode_arena_deckstring(
-    code: &str,
-    decoder: &dyn DeckstringDecoder,
-    card_ids: &dyn DbfToCardId,
-) -> ArenaDeckDecode {
-    let Some(cards) = decoder.decode(code) else {
-        return ArenaDeckDecode::default();
-    };
-    let mut out = ArenaDeckDecode::default();
-    for (dbf, count) in cards {
-        let n = count.min(30);
-        if n <= 0 {
-            continue;
-        }
-        out.total_cards += n;
-        match card_ids.card_id_of(dbf) {
-            None => out.missing_dbfs.push(dbf),
-            Some(card_id) => {
-                out.mapped_cards += n;
-                out.slots.push(ArenaDeckEntry { card_id, count: n });
-            }
-        }
-    }
-    out.complete = out.total_cards > 0 && out.missing_dbfs.is_empty();
-    out
-}
-
-/// 记住一条尚不能解码的开局码；超上限丢最旧（TS `rememberPendingArenaCode`）。
-pub fn remember_pending_arena_code(
-    pending_codes: &mut IndexMap<String, String>,
-    deck_id: &str,
-    code: &str,
-    cap: usize,
-) {
-    if !pending_codes.contains_key(deck_id) && pending_codes.len() >= cap {
-        pending_codes.shift_remove_index(0);
-    }
-    pending_codes.insert(deck_id.to_string(), code.to_string());
-}
-
-/// Decks.log 竞技场排队块 → store（TS `bindArenaQueueDeck`）。
-///
-/// **开局码本身先记到轮次上**（不依赖卡库）：对局靠牌表指纹钉轮次，时间窗只当兜底（D3）。
-/// 解不全就把码挂起，卡库就绪后由 [`flush_pending_arena_queue_codes`] 重投。
-pub fn bind_arena_queue_deck(
-    store: &mut ArenaStore,
-    deck_id: &str,
-    code: &str,
-    decoder: &dyn DeckstringDecoder,
-    card_ids: &dyn DbfToCardId,
-    pending_codes: &mut IndexMap<String, String>,
-) -> bool {
-    let deck_id = deck_id.trim();
-    let code = code.trim();
-    if deck_id.is_empty() || code.is_empty() {
-        return false;
-    }
-    let noted = store.note_queued_arena_deck_code(deck_id, code);
-    let decoded = decode_arena_deckstring(code, decoder, card_ids);
-    if !decoded.complete {
-        remember_pending_arena_code(pending_codes, deck_id, code, MAX_PENDING_ARENA_CODES);
-        return noted;
-    }
-    pending_codes.shift_remove(deck_id);
-    store.apply_queued_arena_deck(deck_id, &decoded.slots) || noted
-}
-
-/// 卡库就绪 / 刷新 / 切语言后重投全部挂起开局码（TS `flushPendingArenaQueueCodes`）。
-pub fn flush_pending_arena_queue_codes(
-    store: &mut ArenaStore,
-    decoder: &dyn DeckstringDecoder,
-    card_ids: &dyn DbfToCardId,
-    pending_codes: &mut IndexMap<String, String>,
-) -> bool {
-    let snapshot: Vec<(String, String)> = pending_codes
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let mut any = false;
-    for (deck_id, code) in snapshot {
-        if bind_arena_queue_deck(store, &deck_id, &code, decoder, card_ids, pending_codes) {
-            any = true;
-        }
-    }
-    any
-}
-
-/// 卡库就绪后的统一补偿入口（TS `retryPendingArenaDecks`，规格 N03）。
-pub fn retry_pending_arena_decks(
-    store: &mut ArenaStore,
-    decoder: &dyn DeckstringDecoder,
-    card_ids: &dyn DbfToCardId,
-    pending_codes: &mut IndexMap<String, String>,
-    rarity: Option<std::sync::Arc<dyn RarityLookup>>,
-) -> bool {
-    if rarity.is_some() {
-        store.set_rarity_of(rarity);
-    }
-    let queued = flush_pending_arena_queue_codes(store, decoder, card_ids, pending_codes);
-    let clamped = store.clamp_all_picks();
-    queued || clamped
-}
 
 /* ───────────────────────── 选牌规范化 ───────────────────────── */
 
@@ -463,54 +327,5 @@ mod tests {
         );
         assert!(deckstring_covers_deck(&[], None), "没有可比对象视为覆盖");
         assert!(deckstring_covers_deck(&[], Some(&[])));
-    }
-
-    #[derive(Debug)]
-    struct FakeDecoder;
-    impl DeckstringDecoder for FakeDecoder {
-        fn decode(&self, code: &str) -> Option<Vec<(i64, i64)>> {
-            match code {
-                "FULL" => Some(vec![(1, 2), (2, 1)]),
-                "PARTIAL" => Some(vec![(1, 2), (99, 1)]),
-                _ => None,
-            }
-        }
-    }
-
-    #[derive(Debug)]
-    struct FakeDbf;
-    impl DbfToCardId for FakeDbf {
-        fn card_id_of(&self, dbf: i64) -> Option<String> {
-            (dbf < 10).then(|| format!("C{dbf}"))
-        }
-    }
-
-    #[test]
-    fn decode_reports_completeness() {
-        let full = decode_arena_deckstring("FULL", &FakeDecoder, &FakeDbf);
-        assert!(full.complete);
-        assert_eq!(full.total_cards, 3);
-        assert_eq!(full.mapped_cards, 3);
-        let partial = decode_arena_deckstring("PARTIAL", &FakeDecoder, &FakeDbf);
-        assert!(!partial.complete, "缺 dbf 映射即不完整，不得整表替换");
-        assert_eq!(partial.missing_dbfs, vec![99]);
-        let bad = decode_arena_deckstring("NOPE", &FakeDecoder, &FakeDbf);
-        assert_eq!(bad, ArenaDeckDecode::default());
-    }
-
-    #[test]
-    fn pending_codes_drop_oldest_over_cap() {
-        let mut pending = IndexMap::new();
-        for i in 0..20 {
-            remember_pending_arena_code(
-                &mut pending,
-                &format!("d{i}"),
-                "AAEB",
-                MAX_PENDING_ARENA_CODES,
-            );
-        }
-        assert_eq!(pending.len(), MAX_PENDING_ARENA_CODES);
-        assert!(!pending.contains_key("d0"));
-        assert!(pending.contains_key("d19"));
     }
 }

@@ -1,4 +1,4 @@
-//! 衍生卡关系数据（`src/main/relatedData.ts`）：官网卡牌库内部 API 的
+//! 衍生卡关系数据（`archive/electron-ts:src/main/relatedData.ts`）：官网卡牌库内部 API 的
 //! `childIds`（母卡 → 衍生卡）与 `parentId`（衍生卡 → 母卡），均以 dbfId 表示。
 //!
 //! # 磁盘格式

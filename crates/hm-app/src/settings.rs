@@ -298,7 +298,7 @@ pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
 /// 净化后的数值落进设置表时的 JSON 形态。
 ///
 /// **整值必须写成整数**：TS 的 `JSON.stringify(4)` 出 `4`，而 `Value::from(4.0_f64)` 出 `4.0`。
-/// 两处后果都真实发生过（W2-engine 装配时照出来的）：
+/// 两处后果都真实发生过（引擎装配时照出来的）：
 ///
 /// 1. `AppSettings` 里 `httpOverlayPort` / `onboardingStep` / `overlayHintsSeen` 是 `i64`，
 ///    `4.0` 反序列化直接报 `invalid type: floating point`，[`SettingsStore::typed`] 整份
@@ -1550,7 +1550,7 @@ mod tests {
         assert_eq!(edge["y"], serde_json::json!(1));
     }
 
-    /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（W2-engine 的追踪器靠它）。
+    /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（引擎的追踪器靠它）。
     #[test]
     fn patched_integer_settings_survive_typed() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1610,7 +1610,7 @@ mod tests {
     }
 
     /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
-    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `src/main/settings.ts` 归档
+    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档
     /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
     #[test]
     fn defaults_match_normal_ui_mode_show_patch() {

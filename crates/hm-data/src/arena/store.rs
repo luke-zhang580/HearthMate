@@ -1,4 +1,4 @@
-//! 竞技场轮次存储（TS：`src/main/arenaStore.ts` 的 `ArenaStore`）。
+//! 竞技场轮次存储（TS：`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaStore`）。
 //!
 //! # 文件格式（`arena.json`）
 //!
@@ -333,7 +333,7 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     ///
-    /// 类型是 `ArenaOfferVM`（W1-cards-cloud 的 `arenaPickScore`），本包只中转，
+    /// 类型是 `ArenaOfferVM`（`arena_pick_score`），本包只中转，
     /// 因此存成未解释的 JSON。
     live_offer: Option<Value>,
     id_seq: u64,

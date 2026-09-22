@@ -1,4 +1,4 @@
-//! W2-engine 的端到端：把真实竞技场对局整份喂进 [`hm_app::engine::Engine`]，
+//! 引擎的端到端：把真实竞技场对局整份喂进 [`hm_app::engine::Engine`]，
 //! 断言 `state` 帧里出现真实对局态。
 //!
 //! 跑的是**与实时轮询完全相同的那条路**（`hm_app::watcher::replay_log_file`）：
@@ -146,27 +146,27 @@ fn real_arena_game_replays_into_app_state() {
     assert_eq!(state.opp.deck_count, 20, "vm.json 的 opp.deckCount");
     assert!(state.counters.is_some(), "计数器 VM 该有");
 
-    // ── W2-data 的接口：竞技场事件确实产出了 ──
+    // ── 交给数据面的接口：竞技场事件确实产出了 ──
     let arena = engine.take_arena_events();
     assert!(
         !arena.is_empty(),
-        "arena.log 该解析出事件交给 W2-data 的 ArenaStore"
+        "arena.log 该解析出事件交给数据面的 ArenaStore"
     );
     assert!(engine.take_arena_events().is_empty(), "take 之后队列清空");
 
-    // ── W2-data 的接口：战绩投递 ──
+    // ── 交给数据面的接口：战绩投递 ──
     let matches = engine.take_matches();
     assert!(
         !matches.is_empty(),
-        "对局结算后该有 MatchRecord 投给 W2-data 的 MatchStore"
+        "对局结算后该有 MatchRecord 投给数据面的 MatchStore"
     );
     let last = matches.last().expect("有记录");
     assert_eq!(last.0.result, "WON");
 }
 
-/// W2-core 接线验收：**规则表驱动**的字段不再是空的。
+/// 规则表接线验收：**规则表驱动**的字段不再是空的。
 ///
-/// 波次 1 按 `NoRules` 装配时，下面两组的取数路径各自断在规则表上：
+/// 按 `NoRules` 装配时，下面两组的取数路径各自断在规则表上：
 ///
 /// | 字段 | 断在哪 | `NoRules` 下的值 |
 /// | --- | --- | --- |
@@ -212,9 +212,9 @@ fn rules_backed_counters_and_pools_fill_in() {
     assert_eq!(pools.murloc.count, 0);
 }
 
-/// W2-core 接线验收：战棋夹具经 `--replay` 跑通，`bg` 面板不再恒空。
+/// 战棋接线验收：战棋夹具经 `--replay` 跑通，`bg` 面板不再恒空。
 ///
-/// 波次 1 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
+/// 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
 /// 这里挑金标里那个 Duo 合成局（`battlegrounds-d309b204a999`：首攻前
 /// `CHANGE_ENTITY` 同步刷新交手双方与两名队友四盘），直接拿夹具的 `input.log`
 /// 当 `Power.log` 喂（`replay_log_file` 认夹具的小写文件名）。
@@ -261,7 +261,7 @@ fn replayed_state_serializes_for_the_renderer() {
     assert!(json["deck"]["cards"]
         .as_array()
         .is_some_and(|a| a.len() == 25));
-    // 卡库状态也随帧下发（W2-data 会补 source / build / firestone）
+    // 卡库状态也随帧下发（数据面那份另补 source / build / firestone）
     assert_eq!(json["cardsDb"]["locale"], serde_json::json!("zhCN"));
     assert!(json["cardsDb"]["count"].as_i64().unwrap_or(0) > 0);
     assert_eq!(json["cardsDb"]["status"], serde_json::json!("ready"));
@@ -384,5 +384,5 @@ fn replay_reports_missing_power_log() {
     let cards = snapshot_cards(&tmp.path().join("cache"));
     let mut engine = Engine::new(cards, "zhCN", &rules_dir());
     let err = replay_log_file(&mut engine, &tmp.path().join("nope/Power.log")).expect_err("该报错");
-    assert!(err.contains("Power.log"), "{err}");
+    assert!(err.to_string().contains("Power.log"), "{err}");
 }

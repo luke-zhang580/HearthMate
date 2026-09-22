@@ -1,6 +1,6 @@
 //! 日志解析：Power.log / Decks.log / Arena.log / LoadingScreen.log 与 tail 纯算法。
 //!
-//! 本模块是 TS 侧 `src/main/hs/**` 的逐函数机械翻译。W1-parser 交付。
+//! 本模块是 TS 侧 `archive/electron-ts:src/main/hs/**` 的逐函数机械翻译。
 //!
 //! # 与 TS 的对应表
 //!
@@ -12,7 +12,6 @@
 //! | [`arena`] | `hs/arenaLog.ts` | [`arena::ArenaLogParser`]：轮抽事件 + 多日前向推进的时间锚 |
 //! | [`loading`] | `hs/loadingScreen.ts` | [`loading::LoadingScreenParser`]：`currMode` 场景跟踪 |
 //! | [`tail`] | `hs/logWatcher.ts`（纯算法部分） | 跨文件按日志时间归并、反扫 / 正扫标记、分块计划、BOM / CRLF / 超长行 |
-//! | [`config`] | `hs/logConfig.ts`（纯函数部分） | `log.config` 最小行内编辑（保留未知 section） |
 //!
 //! # 取舍
 //!
@@ -34,7 +33,7 @@
 //!
 //! 1. **时区**：`hs/logTime` 与 `hs/arenaLog` 的折日用 `new Date(y, m, d)`（本地时区），
 //!    `hm-core` 不引日历 crate，一律按 UTC 折日。金标导出进程钉死 `TZ=UTC`，对拍一致；
-//!    真机本地时区口径由 `hm-app` 在传入锚点前并入偏移量（波次 2 接线）。见 [`time`] 头注释。
+//!    真机本地时区由 `hm-app` 注入 [`time::LocalOffset`]（WP-1A 已接线）。见 [`time`] 头注释。
 //! 2. **`parseInt` 的 NaN**：TS 里 `parseInt(tags.get('CONTROLLER') ?? '0', 10)` 在标签值非数字时
 //!    得到 `NaN`，序列化成 JSON 的 `null`；Rust 的 `i64` 表达不了 NaN，统一落 `0`。
 //!    只有畸形日志才触发，金标 421 例无一命中。
@@ -46,7 +45,6 @@
 //!    由 `crates/hm-golden/tests/power_events.rs` 的 421 例逐事件对拍锁住（421/421）。
 
 pub mod arena;
-pub mod config;
 pub mod decks;
 pub mod loading;
 pub mod power;

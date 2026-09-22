@@ -1,4 +1,4 @@
-//! 安全读 JSON（TS：`src/main/fsSafe.ts` 的 `readJsonSafe` / `readJsonArraySafe` /
+//! 安全读 JSON（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `readJsonSafe` / `readJsonArraySafe` /
 //! `readJsonObjectSafe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups`）。
 //!
 //! # 三条失败路径，三种处置

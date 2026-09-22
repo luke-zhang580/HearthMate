@@ -1,4 +1,4 @@
-//! 战绩落库失败的受控重试（TS：`src/main/pendingMatches.ts`，规格 T-02 / T-04）+
+//! 战绩落库失败的受控重试（TS：`archive/electron-ts:src/main/pendingMatches.ts`，规格 T-02 / T-04）+
 //! 启动 catchup 的侧车补录队列（TS `stats.ts` 里的 `*SidecarEnrichment*`，规格 P2-20）。
 //!
 //! # `pending-matches.json` 的字节格式
@@ -419,7 +419,7 @@ pub fn enqueue_pending_sidecar_enrichment(
 /// 对局结束时刻的补录种类（TS `m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder'`）。
 #[must_use]
 pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
-    if game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS")) {
+    if hm_core::game_type::is_battlegrounds_type(game_type) {
         SidecarEnrichKind::Bg
     } else {
         SidecarEnrichKind::Ladder

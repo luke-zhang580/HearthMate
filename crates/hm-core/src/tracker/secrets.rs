@@ -1,4 +1,4 @@
-//! `src/main/trackerSecrets.ts` 的机械翻译：候选池的手动排除状态与 `SecretVM`。
+//! `archive/electron-ts:src/main/trackerSecrets.ts` 的机械翻译：候选池的手动排除状态与 `SecretVM`。
 //!
 //! 触发 / 排除的事件处理在 [`super::constructed`]。
 

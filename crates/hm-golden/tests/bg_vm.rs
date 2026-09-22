@@ -1,4 +1,4 @@
-//! 战棋 VM 对拍（W1-bg）。
+//! 战棋 VM 对拍。
 //!
 //! 遍历 `fixtures/golden/power/*/`，取 `vm.json` 里 `bg != null` 的 case，把
 //! `events.jsonl` 逐条喂给 [`BgOps`]，再把 `bg_vm()` / `bg_pool_vm()` 的产物与金标

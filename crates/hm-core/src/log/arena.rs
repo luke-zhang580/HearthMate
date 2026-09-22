@@ -1,4 +1,4 @@
-//! `src/main/hs/arenaLog.ts` 的机械翻译（去掉 `node:fs` / `node:path`）。
+//! `archive/electron-ts:src/main/hs/arenaLog.ts` 的机械翻译（去掉 `node:fs` / `node:path`）。
 //!
 //! Arena.log 解析：轮抽开始、重抽（地下竞技场）、选英雄、选牌、
 //! 以及已有牌集重放（`OnChoicesAndContents`，用于恢复进行中的轮抽）。
@@ -368,17 +368,6 @@ impl ArenaLogParser {
         self
     }
 
-    /// 同 [`ArenaLogParser::with_local_offset`]，原地替换。
-    pub fn set_local_offset(&mut self, tz: LocalOffset) {
-        self.tz = tz;
-    }
-
-    /// 最近一次 `handle_line` 的 catchup 标志。
-    #[must_use]
-    pub fn is_catchup(&self) -> bool {
-        self.current_catchup
-    }
-
     /// 会话重建（无锚点：实时口径，锚到传入的墙钟）。
     pub fn reset(&mut self) {
         self.reset_with_anchor(None);
@@ -713,6 +702,51 @@ fn is_hero_power_id(card_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 以下三条随 TD-02 从 hm-data 的镜像枚举并入（`Hero.snapshot` 改为 `Option<bool>` 口径）。
+    #[test]
+    fn mode_end_signals() {
+        assert!(arena_draft_mode_ends_run("IN_REWARDS"));
+        assert!(arena_draft_mode_ends_run("NO_ACTIVE_DRAFT"));
+        assert!(!arena_draft_mode_ends_run("DRAFTING"));
+        assert!(!arena_draft_mode_ends_run("ACTIVE_DRAFT_DECK"));
+    }
+
+    #[test]
+    fn offer_ui_only_while_drafting_but_unknown_is_permissive() {
+        assert!(arena_offer_ui_drafting(None));
+        assert!(arena_offer_ui_drafting(Some("")));
+        assert!(arena_offer_ui_drafting(Some("DRAFTING")));
+        assert!(!arena_offer_ui_drafting(Some("ACTIVE_DRAFT_DECK")));
+        assert!(!arena_offer_ui_drafting(Some("IN_REWARDS")));
+    }
+
+    #[test]
+    fn snapshot_hero_does_not_flush_the_batch() {
+        let hero = |snapshot| ArenaEvent::Hero {
+            hero_card_id: "HERO_01".into(),
+            snapshot,
+            ts: None,
+        };
+        assert!(!arena_should_flush_contains_on_event(
+            &hero(Some(true)),
+            true
+        ));
+        assert!(arena_should_flush_contains_on_event(
+            &hero(Some(false)),
+            true
+        ));
+        assert!(arena_should_flush_contains_on_event(&hero(None), true));
+        assert!(
+            !arena_should_flush_contains_on_event(&hero(None), false),
+            "没有在跑的批次就无所谓提交"
+        );
+        let contains = ArenaEvent::Contains {
+            card_id: "X".into(),
+            ts: None,
+        };
+        assert!(!arena_should_flush_contains_on_event(&contains, true));
+    }
 
     #[test]
     fn session_dir_start_parses_full_and_date_only() {

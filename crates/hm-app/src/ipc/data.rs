@@ -1,6 +1,6 @@
 //! 战绩 / 竞技场 / 备份导出（TS `registerMatchIpc` + `registerArenaIpc` + `registerExportIpc`）。
 //!
-//! 存储层是 [`crate::stores::Stores`]（W2-data 装配）。命令体一律在 `Ctx` 锁**之外**
+//! 存储层是 [`crate::stores::Stores`]。命令体一律在 `Ctx` 锁**之外**
 //! 调存储（`Ctx` 锁内禁止 IO，见 [`crate::context`] 的锁约定）。
 //!
 //! # 返回形状：不是所有命令都有 `{ok,error}` 信封
@@ -743,7 +743,7 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
             Some(bk::BackupManifestEntry {
                 name: name.clone(),
                 bytes: bytes.len() as u64,
-                sha256: sha256_hex(&bytes),
+                sha256: hm_core::util::sha256_hex(&bytes),
             })
         })
         .collect();
@@ -763,13 +763,6 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
         return json!({ "ok": false, "copied": [], "error": "write" });
     }
     json!({ "ok": true, "copied": copied, "path": final_dir.to_string_lossy() })
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest as _;
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
 }
 
 /// 通道 `restore-data`：从备份目录恢复（M8 / CR-44）。

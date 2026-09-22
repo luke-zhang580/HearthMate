@@ -1,16 +1,18 @@
 //! 直播选秀态：哪一轮在「进行中」、已入组的牌有哪些、三选一取哪一份
-//! （TS：`src/main/arenaLive.ts` + `arenaPickScore.ts` 里与存储相邻的那几个纯函数）。
+//! （TS：`archive/electron-ts:src/main/arenaLive.ts` + `arenaPickScore.ts` 里与存储相邻的那几个纯函数）。
 //!
-//! # 本波次的边界
+//! # 本模块的边界
 //!
 //! `arenaLive.ts` 的主体（`buildArenaOfferFrom` / `scoreArenaRunPicks`）要
-//! Firestone 云统计表、卡库与每抓评分，属 **W1-cards-cloud**（`hm_data::cloud`
-//! 与 `arenaPickScore`）。这里只收本包自己就能定的三件事：
+//! Firestone 云统计表、卡库与每抓评分，在 `hm_data::cloud`
+//! 与 `arenaPickScore`）。这里只收本包自己就能定的两件事：
 //!
 //! 1. 哪一轮算「进行中的选秀」（[`arena_active_draft_run`]）；
 //! 2. 评分要用的「已入组牌」序列——有权威牌集就按牌集展开，否则退回选牌流水
-//!    （[`arena_live_deck_card_ids`]）；
-//! 3. 三选一 VM 的取用优先级（[`arena_offer_prefer_live`] / [`arena_current_offer`]）。
+//!    （[`arena_live_deck_card_ids`]）。
+//!
+//! 三选一挂到哪一行（TS `arenaCurrentOffer`）内联在 `hm-app` 的 `get-arena-runs`；
+//! 直播优先于快照（`arenaOfferPreferLive`）只在渲染层。
 //!
 //! 直播三选一本身（`ArenaOfferVM`）存在 [`super::store::ArenaStore::live_offer`] 里，
 //! **仅进程内、不落盘**——选秀中途短暂读空时回放，避免 UI 闪烁。
@@ -52,26 +54,6 @@ pub fn arena_live_deck_card_ids(
         return ids;
     }
     arena_picked_card_ids(picks)
-}
-
-/// 主窗竞技场页：直播三选一优先于 run 快照（TS `arenaOfferPreferLive`）。
-#[must_use]
-pub fn arena_offer_prefer_live<T: Clone>(live: Option<&T>, run_offer: Option<&T>) -> Option<T> {
-    live.or(run_offer).cloned()
-}
-
-/// 只有「进行中且正是当前轮」才给三选一（TS `arenaCurrentOffer`）。
-#[must_use]
-pub fn arena_current_offer<T>(
-    run_done: bool,
-    run_id: &str,
-    current_id: Option<&str>,
-    make: impl FnOnce() -> T,
-) -> Option<T> {
-    if run_done || current_id != Some(run_id) {
-        return None;
-    }
-    Some(make())
 }
 
 #[cfg(test)]
@@ -136,20 +118,5 @@ mod tests {
             },
         ];
         assert_eq!(arena_live_deck_card_ids(&[], Some(&deck)).len(), 30);
-    }
-
-    #[test]
-    fn offer_is_only_for_the_current_unfinished_run() {
-        assert_eq!(arena_current_offer(false, "a", Some("a"), || 1), Some(1));
-        assert_eq!(arena_current_offer(true, "a", Some("a"), || 1), None);
-        assert_eq!(arena_current_offer(false, "a", Some("b"), || 1), None);
-        assert_eq!(arena_current_offer(false, "a", None, || 1), None);
-    }
-
-    #[test]
-    fn live_offer_wins() {
-        assert_eq!(arena_offer_prefer_live(Some(&1), Some(&2)), Some(1));
-        assert_eq!(arena_offer_prefer_live(None, Some(&2)), Some(2));
-        assert_eq!(arena_offer_prefer_live::<i32>(None, None), None);
     }
 }

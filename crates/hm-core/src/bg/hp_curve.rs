@@ -1,4 +1,4 @@
-//! 战棋血线采样（`src/main/bgHpCurve.ts`）。
+//! 战棋血线采样（`archive/electron-ts:src/main/bgHpCurve.ts`）。
 //!
 //! 同回合同数值不重复采样。TS 版「无变化时返回同一引用，便于上游按引用判断脏」的
 //! 优化在 Rust 侧表现为 [`snapshot_bg_hp`] 返回 `false`（未改动），调用方据此跳过写回。

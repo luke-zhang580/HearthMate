@@ -1,7 +1,7 @@
 //! 悬浮层 → 主窗的三条桥（TS `registerOverlayBridgeIpc`，§6.1 工具 1/3、§6.13）。
 //!
 //! 全部是**无自由文本**的窄接口：深链只收页签 + id，提示只收状态 + i18n 键。
-//! 这三条是 W1-shell 的完整实现，没有 W2 占位。
+//! 这三条是完整实现，没有占位。
 
 // 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
 #![allow(clippy::result_unit_err)]

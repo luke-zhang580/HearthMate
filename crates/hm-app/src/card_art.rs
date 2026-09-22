@@ -1,7 +1,7 @@
-//! `card-art:` 自定义协议（`src/main/cardArtCache.ts` 的协议侧）。
+//! `card-art:` 自定义协议（`archive/electron-ts:src/main/cardArtCache.ts` 的协议侧）。
 //!
 //! 渲染层把卡图当普通图片用：`<img src="card-art://localhost/tile/EX1_001.png">`。
-//! 磁盘缓存本体在 hm-data（W1-cards-cloud 的 `hm_data::art`）；这里只做**协议接线**：
+//! 磁盘缓存本体在 hm-data（`hm_data::art`）；这里只做**协议接线**：
 //! 从请求 URI 取缓存键、交给缓存层、把字节拼成 HTTP 响应。
 //!
 //! # 为什么只看 path、不看 host

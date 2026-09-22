@@ -1,4 +1,4 @@
-//! 竞技场逐 pick 评分（`src/main/arenaPickScore.ts`）：Firestone overlay 口径 + 透明卡组修正。
+//! 竞技场逐 pick 评分（`archive/electron-ts:src/main/arenaPickScore.ts`）：Firestone overlay 口径 + 透明卡组修正。
 //!
 //! 三张候选只认内存侧车读到的 cardId，不从牌池或参考榜推断。
 //! 分数只来自已拉取的 Firestone 公开统计；缺样本不下伪分、不推荐。

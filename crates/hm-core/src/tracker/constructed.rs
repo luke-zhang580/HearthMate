@@ -1,4 +1,4 @@
-//! `src/main/trackerCs.ts` 的机械翻译：构筑会话的事件处理。
+//! `archive/electron-ts:src/main/trackerCs.ts` 的机械翻译：构筑会话的事件处理。
 //!
 //! TS 的 `CsOps` 持一个 `host: CsHost` 反向引用；Rust 侧全部并进 `impl Tracker`，
 //! 方法名与 TS 同名（`onZone` → `on_zone` …），方法体逐行对照。
@@ -532,12 +532,7 @@ impl Tracker {
         to_me: bool,
         to_controller: i64,
     ) {
-        let is_duo = self
-            .cs
-            .meta
-            .game_type
-            .as_deref()
-            .is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"));
+        let is_duo = crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref());
         let mine_before_move = self.bg.bg_my_play_minions.get(&entity_id).cloned();
         if self.bg.bg_board_collecting && is_duo {
             let mut moved = None;
@@ -2820,8 +2815,8 @@ impl Tracker {
     /// TS `constructedFormat`。
     #[must_use]
     pub fn constructed_format(&self) -> CardPoolFormat {
-        let gt = self.cs.meta.game_type.as_deref().unwrap_or("");
-        if gt == "GT_ARENA" || gt == "GT_UNDERGROUND_ARENA" || gt == "GT_TAVERNBRAWL" {
+        let gt = self.cs.meta.game_type.as_deref();
+        if crate::game_type::is_arena_type(gt) || crate::game_type::GameType::TavernBrawl.is(gt) {
             return CardPoolFormat::Wild;
         }
         if self.cs.game.format_type.as_deref() == Some("FT_STANDARD") {

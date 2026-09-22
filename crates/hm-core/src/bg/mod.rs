@@ -1,4 +1,4 @@
-//! 酒馆战棋对局追踪（`src/main/trackerBg.ts` / `bgLeaderboard.ts` / `bgHpCurve.ts`
+//! 酒馆战棋对局追踪（`archive/electron-ts:src/main/trackerBg.ts` / `bgLeaderboard.ts` / `bgHpCurve.ts`
 //! / `src/shared/bgTribes.ts` / `src/shared/bgView.ts` 的纯函数）。
 //!
 //! # 用户定案：战斗模拟不支持

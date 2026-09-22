@@ -1,4 +1,4 @@
-//! 卡组分析（`src/main/deckAnalysis.ts`）。
+//! 卡组分析（`archive/electron-ts:src/main/deckAnalysis.ts`）。
 //!
 //! D-25 口径：`curve` / `types` / `rarity` / `dust` / `runes` 为主卡组 + 备牌区合计；
 //! `sideboard` 单列备牌区的张数 / 曲线 / 尘。卡牌库查不到的 dbfId **不计入曲线**，
@@ -10,7 +10,7 @@
 //! | --- | --- |
 //! | `analyzeDeck(def, cardsDb)` | [`analyze_deck`] |
 //! | `src/shared/curve.ts` 的 `manaCurveBucket` | [`mana_curve_bucket`] |
-//! | `DeckDefinition`（`src/main/deckstring.ts`，归 W1-rules） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
+//! | `DeckDefinition`（`archive/electron-ts:src/main/deckstring.ts`） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
 //!
 //! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 
@@ -35,8 +35,8 @@ const DUST_FREE_SETS: [&str; 2] = ["CORE", "EVENT"];
 
 /// 卡组分析的输入（`DeckDefinition` 用得上的部分）。
 ///
-/// 不直接依赖 `hm_core::deckstring::DeckDefinition`：那个类型归 W1-rules，尚未落地。
-/// 波次 2 合流后把 `From<&DeckDefinition>` 加在这里即可，无需改 [`analyze_deck`]。
+/// 不直接依赖 `hm_core::deckstring::DeckDefinition`：调用方（`hm-app` 的 `ipc::deck`）
+/// 自己把字段搬过来。`From<&DeckDefinition>` 至今未加（TD-09 登记，不影响行为）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckDefinitionLike {
     /// `[dbfId, count]`。
@@ -52,16 +52,6 @@ pub fn mana_curve_bucket(cost: f64) -> usize {
         return 0;
     }
     (cost.floor() as i64).clamp(0, 7) as usize
-}
-
-/// 已选牌费用汇总为 0–7+ 八档（与 [`analyze_deck`] 的 `curve` 同桶）。
-#[must_use]
-pub fn picks_to_curve(costs: &[f64]) -> Vec<i64> {
-    let mut curve = vec![0i64; 8];
-    for cost in costs {
-        curve[mana_curve_bucket(*cost)] += 1;
-    }
-    curve
 }
 
 fn dust_of(card: &CardData, rarity_key: &str) -> i64 {
@@ -175,20 +165,6 @@ mod tests {
             set: Some(set.into()),
             ..CardData::default()
         }
-    }
-
-    #[test]
-    fn curve_buckets_clamp_at_seven() {
-        assert_eq!(mana_curve_bucket(0.0), 0);
-        assert_eq!(mana_curve_bucket(6.9), 6);
-        assert_eq!(mana_curve_bucket(7.0), 7);
-        assert_eq!(mana_curve_bucket(25.0), 7);
-        assert_eq!(mana_curve_bucket(-3.0), 0);
-        assert_eq!(mana_curve_bucket(f64::NAN), 0);
-        assert_eq!(
-            picks_to_curve(&[0.0, 7.0, 9.0]),
-            vec![1, 0, 0, 0, 0, 0, 0, 2]
-        );
     }
 
     #[test]

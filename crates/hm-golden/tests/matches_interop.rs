@@ -34,8 +34,8 @@
 //!
 //! `bgLastCombat`：TS 侧走 `parseBgBoardExport` → `bgSimSanitize`，
 //! 而 `bgSimSanitize` 属用户已定案**不移植**的战斗模拟一族（规格 §0.1 第 1 条）。
-//! Rust 侧只做结构校验，两边对畸形输入的取舍可能不同，因此本测试不构造该字段。
-//! 完整口径待波次 2 与 W1-bg 对齐。
+//! Rust 侧只做结构校验，两边对畸形输入的取舍可能不同，因此本测试不构造该字段
+//!（战斗模拟不移植，这一差异是定案，不再对齐）。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

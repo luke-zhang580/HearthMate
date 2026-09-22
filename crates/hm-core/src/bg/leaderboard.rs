@@ -1,4 +1,4 @@
-//! 战棋官方榜 MMR（`src/main/bgLeaderboard.ts`）的**纯逻辑**部分。
+//! 战棋官方榜 MMR（`archive/electron-ts:src/main/bgLeaderboard.ts`）的**纯逻辑**部分。
 //!
 //! 【真实响应形状】（2026-09-09 实测 hearthstone.blizzard.com，US / CN 均可）：
 //! `{ seasonId, leaderboard: { rows: [{ rank, accountid, rating }, …] }, regions, region }`。
@@ -280,6 +280,27 @@ mod tests {
             index.match_name("Gamma").expect("命中").kind,
             BgLeaderboardMatchKind::Approx
         );
+    }
+
+    /// 自 hm-data 侧重复实现并入（TD-01）：单次响应最多留 200 行；同名取榜单顺序第一条。
+    #[test]
+    fn parse_caps_each_response_at_two_hundred_rows() {
+        let source = (0..205)
+            .map(|i| json!({ "accountid": format!("Player{i}"), "rating": 10_000 + i }))
+            .collect::<Vec<_>>();
+        let rows = parse_bg_leaderboard_rows(&json!({ "leaderboard": { "rows": source } }));
+        assert_eq!(rows.len(), 200);
+        assert_eq!(rows.first().expect("first").name, "Player0");
+        assert_eq!(rows.last().expect("last").name, "Player199");
+    }
+
+    #[test]
+    fn duplicate_names_keep_first_row() {
+        let index = LeaderboardIndex::build(&rows());
+        let hit = index.match_name("alpha").expect("命中");
+        assert_eq!(hit.row.rating, 16000, "同名取榜单顺序第一条");
+        assert!(index.match_name("Nobody").is_none());
+        assert!(index.match_name("").is_none());
     }
 
     #[test]

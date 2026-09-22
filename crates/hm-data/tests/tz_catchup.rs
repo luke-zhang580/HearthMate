@@ -178,18 +178,9 @@ fn utc8_live_then_catchup_dedupes_to_one_record() {
     assert_eq!(store.len(), 1, "不得复制战绩");
 }
 
-/// 把 hm-core 的竞技场事件接到 store（与 `hm-app::stores::data_arena_event` 同一张表的子集）。
+/// 把 hm-core 的竞技场事件接到 store：直接走生产接线（TD-02 后两边同一个类型）。
 fn apply(store: &mut ArenaStore, ev: &ArenaEvent) {
-    match ev {
-        ArenaEvent::Begin { run_key, ts } => {
-            store.begin_run(run_key.as_deref(), *ts, false);
-        }
-        ArenaEvent::Pick { card_id, name, ts } => store.add_pick(card_id, name, *ts),
-        ArenaEvent::Hero {
-            hero_card_id, ts, ..
-        } => store.set_hero(hero_card_id, false, *ts),
-        _ => {}
-    }
+    hm_data::arena::repair::apply_arena_event(store, ev, false);
 }
 
 fn arena_store(dir: &Path, now: i64) -> ArenaStore {

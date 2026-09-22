@@ -1,4 +1,4 @@
-//! 对局 Oracle：查询卡 → 已观测集合（TS: `src/main/hs/oracles.ts`）。
+//! 对局 Oracle：查询卡 → 已观测集合（TS: `archive/electron-ts:src/main/hs/oracles.ts`）。
 //!
 //! **不是**发现 / 生成池。id 不含 `CORE_` / `VAN_`（查询时归一化）。无名称启发式。
 //!

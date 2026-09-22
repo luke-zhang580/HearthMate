@@ -1,4 +1,4 @@
-//! Firestone 云统计的**纯**解析、切片选择与展示辅助（`src/main/cloudParse.ts`）。不含网络 / 磁盘。
+//! Firestone 云统计的**纯**解析、切片选择与展示辅助（`archive/electron-ts:src/main/cloudParse.ts`）。不含网络 / 磁盘。
 //!
 //! 金标：`fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}` 七组由
 //! `crates/hm-golden/tests/cloud_parse.rs` 逐条对拍。
@@ -12,8 +12,10 @@
 use crate::cards::strip_set_prefix;
 use crate::meta::MetaCardStats;
 use indexmap::IndexMap;
+use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// 云缓存 TTL：12 小时。
 pub const CLOUD_CACHE_TTL_MS: i64 = 12 * 60 * 60 * 1000;
@@ -1195,11 +1197,10 @@ pub fn constructed_cloud_format(
     if !in_game {
         return CONSTRUCTED_FORMAT.into();
     }
-    let gt = game_type.unwrap_or("");
-    if gt == "GT_ARENA"
-        || gt == "GT_UNDERGROUND_ARENA"
-        || gt.starts_with("GT_BATTLEGROUNDS")
-        || gt == "GT_TAVERNBRAWL"
+    use hm_core::game_type::{is_arena_type, is_battlegrounds_type, GameType};
+    if is_arena_type(game_type)
+        || is_battlegrounds_type(game_type)
+        || GameType::TavernBrawl.is(game_type)
     {
         return CONSTRUCTED_FORMAT.into();
     }
@@ -1252,8 +1253,9 @@ pub fn build_constructed_refresh_key(
 /// 刷新键去掉切片段，只留牌表 / 环境 / 职业。切片变化不得作废旧云数据。
 #[must_use]
 pub fn constructed_refresh_identity_key(key: &str) -> String {
-    let re = regex::Regex::new("\0#slice:[^\0]*").expect("常量正则必然可编译");
-    re.replace(key, "").into_owned()
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("\0#slice:[^\0]*").expect("常量正则必然可编译"));
+    RE.replace(key, "").into_owned()
 }
 
 /// 从概览里挑要加载明细的原型。
@@ -1611,21 +1613,10 @@ fn parse_iso8601_ms(s: &str) -> Option<f64> {
             offset_min = sign * (h * 60 + m);
         }
     }
-    let days = days_from_civil(year, month, day);
+    let days = hm_core::util::days_from_civil(year, month, day);
     let total = days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis
         - offset_min * 60_000;
     Some(total as f64)
-}
-
-/// Howard Hinnant 的 `days_from_civil`（公历 → 自 1970-01-01 起的天数）。
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// 一轮云刷新各切片的产出量。

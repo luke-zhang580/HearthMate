@@ -1,4 +1,4 @@
-//! 战绩筛选（TS：`src/main/stats.ts` 的 `MatchFilter` / `matchesFilter`）。
+//! 战绩筛选（TS：`archive/electron-ts:src/main/stats.ts` 的 `MatchFilter` / `matchesFilter`）。
 //!
 //! 页 / 汇总 / CSV 导出共用这一处口径。**空串等于不筛**——TS 里靠 `if (filter?.x && …)`
 //! 的真值判断表达，渲染层的 `matchPageFilterOf` 正是把缺省项补成空串再传过来的，

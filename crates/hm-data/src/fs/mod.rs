@@ -1,4 +1,4 @@
-//! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `src/main/fsSafe.ts`）。
+//! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `archive/electron-ts:src/main/fsSafe.ts`）。
 //!
 //! 四个子模块各管一段：
 //!

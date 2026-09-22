@@ -1,5 +1,5 @@
 //! 一次性历史修复：用磁盘上的 `Arena.log` / `Decks.log` 重放修好 `arena.json`
-//! （TS：`src/main/arenaRepair.ts`）。
+//! （TS：`archive/electron-ts:src/main/arenaRepair.ts`）。
 //!
 //! # 它修的是什么
 //!
@@ -21,9 +21,9 @@
 //! 顺序也不是随意的：**先 Arena.log 再 Decks.log**。轮次由前者建起来，
 //! 开局码才落得到对应轮；反过来只会全部挂起。
 //!
-//! # 本波次的边界
+//! # 本模块的边界
 //!
-//! 逐行解析属 **W1-parser**。这里提供「会话目录枚举 + 门禁 + 事件重放接线」，
+//! 逐行解析在 `hm_core::log::arena`。这里提供「会话目录枚举 + 门禁 + 事件重放接线」，
 //! 由调用方（hm-app / 金标测试）把行喂给解析器、再把事件交给 [`replay_arena_events`]。
 
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ pub fn apply_arena_event(store: &mut ArenaStore, event: &ArenaEvent, reset_picks
             hero_card_id,
             snapshot,
             ts,
-        } => store.set_hero(hero_card_id, *snapshot, *ts),
+        } => store.set_hero(hero_card_id, *snapshot == Some(true), *ts),
         ArenaEvent::Pick { card_id, name, ts } => store.add_pick(card_id, name, *ts),
         ArenaEvent::ContainsBegin {
             run_key,

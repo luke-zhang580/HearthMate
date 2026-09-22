@@ -1,5 +1,5 @@
-//! `impl DecksSource for DecksLogParser`：把 Decks.log 解析器（W1-parser）接到
-//! 追踪器的卡组来源接缝上（W2-core 的接线之三）。
+//! `impl DecksSource for DecksLogParser`：把 Decks.log 解析器接到
+//! 追踪器的卡组来源接缝上（四条接线之三）。
 //!
 //! # 逐项对照
 //!

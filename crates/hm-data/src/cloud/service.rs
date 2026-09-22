@@ -1,4 +1,4 @@
-//! Firestone 公开静态统计服务（`src/main/cloudStats.ts` 的 `CloudStatsService`）。
+//! Firestone 公开静态统计服务（`archive/electron-ts:src/main/cloudStats.ts` 的 `CloudStatsService`）。
 //!
 //! S3 gzip JSON，无需鉴权。磁盘缓存 `<cacheDir>/<key>.json`，TTL 12 h；
 //! 网络失败静默回落缓存或 `None`。数据来源致谢：Firestone / Zero-to-Heroes。
@@ -287,12 +287,6 @@ impl CloudStatsService {
         }
         self.slice = round.slice;
         self.enabled = round.enabled;
-    }
-
-    /// 当前切片。
-    #[must_use]
-    pub fn current_slice(&self) -> CloudSlice {
-        self.slice.clone()
     }
 
     fn arena_time(&self) -> String {

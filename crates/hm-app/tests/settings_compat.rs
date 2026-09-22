@@ -3,7 +3,7 @@
 //! 夹具 `fixtures/ts-default-settings.json` 是**真的从 TS 侧跑出来的**，不是手抄：
 //!
 //! ```sh
-//! ./node_modules/.bin/tsc src/main/settings.ts --outDir /tmp/tsout \
+//! ./node_modules/.bin/tsc archive/electron-ts:src/main/settings.ts --outDir /tmp/tsout \
 //!   --module commonjs --target es2022 --moduleResolution node \
 //!   --esModuleInterop --skipLibCheck --resolveJsonModule
 //! node -e "process.stdout.write(JSON.stringify(require('/tmp/tsout/main/settings.js').defaultSettings('en-US'), null, 2))" \
@@ -133,7 +133,7 @@ fn factory_values_match_ts_default_settings() {
 
 /// 落盘顺序 = `AppSettings` 的声明顺序 = TS `defaultSettings()` 的书写顺序。
 ///
-/// 键顺序在 JSON 上没有语义，但「逐字节兼容」是本波次的硬约束：顺序一致才能让
+/// 键顺序在 JSON 上没有语义，但「逐字节兼容」是迁移的硬约束：顺序一致才能让
 /// 升级前后的 settings.json 做纯文本 diff（用户报问题时靠这个）。
 #[test]
 fn key_order_matches_ts() {

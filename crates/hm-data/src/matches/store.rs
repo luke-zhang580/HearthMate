@@ -1,4 +1,4 @@
-//! 战绩存储（TS：`src/main/stats.ts` 的 `MatchStore`）。
+//! 战绩存储（TS：`archive/electron-ts:src/main/stats.ts` 的 `MatchStore`）。
 //!
 //! # 磁盘布局与字节级格式
 //!
@@ -298,14 +298,17 @@ fn match_clear_journal_path(file: &Path) -> PathBuf {
 }
 
 /// 读后直写，避免 `copy` 在部分平台 / mock 下走 rename 撞上 WAL 故障注入（TS `restoreFileFromBackup`）。
-fn restore_file_from_backup(dest: &Path, backup: Option<&PathBuf>) {
-    let Some(backup) = backup else { return };
+///
+/// 没有副本（未登记或已不存在）视为无事可做；读副本或写回失败返回 `Err`（TD-11：不再吞掉）。
+fn restore_file_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<(), String> {
+    let Some(backup) = backup else {
+        return Ok(());
+    };
     if !backup.exists() {
-        return;
+        return Ok(());
     }
-    if let Ok(data) = fs::read(backup) {
-        let _ = fs::write(dest, data);
-    }
+    let data = fs::read(backup).map_err(|e| format!("{}: read backup: {e}", base_name(dest)))?;
+    fs::write(dest, data).map_err(|e| format!("{}: write: {e}", base_name(dest)))
 }
 
 fn base_name(path: &Path) -> String {
@@ -462,12 +465,6 @@ impl MatchStore {
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
         self.issue_list.clone()
-    }
-
-    /// 归档文件路径（TS `archivePath()`）。
-    #[must_use]
-    pub fn archive_path(&self) -> &Path {
-        &self.archive_file
     }
 
     /// 活动集只读快照（TS `list()`；返回副本，调用方随便排序也不会破坏内部不变量）。
@@ -1408,25 +1405,70 @@ impl MatchStore {
 
     /* ─────────────────────────── 清空 ─────────────────────────── */
 
+    /// 启动时收尾上次中断的 `clear_all`（TS `recoverInterruptedClear`）。
+    ///
+    /// TD-11：只有**全部还原成功**或 journal 本身损坏（非 JSON / 版本或阶段不认识）才删 journal；
+    /// 任一还原失败则记 [`StoreIssueKind::PersistFailed`]（`detail` 以 `clear-recovery` 开头），
+    /// 并把 journal 改写成只含失败项，下次启动继续重试——已还原成功的文件不会再被旧副本覆盖。
+    /// journal 读不出来（权限 / 占用）同样保留原样、记 issue。
     fn recover_interrupted_clear(&mut self) {
         let journal_file = match_clear_journal_path(&self.file);
         if !journal_file.exists() {
             return;
         }
-        // 日志损坏时仍删 journal，避免启动死循环
-        if let Ok(text) = fs::read_to_string(&journal_file) {
-            if let Ok(raw) = serde_json::from_str::<ClearJournal>(&text) {
-                if raw.v == 1 && raw.phase == "mutating" {
-                    restore_file_from_backup(&self.file, raw.snapshot_backup.as_ref());
-                    restore_file_from_backup(&self.wal_file, raw.wal_backup.as_ref());
-                    restore_file_from_backup(&self.archive_file, raw.archive_backup.as_ref());
-                    if let Some(pending) = self.pending_file.clone() {
-                        restore_file_from_backup(&pending, raw.pending_backup.as_ref());
-                    }
-                }
+        let text = match fs::read_to_string(&journal_file) {
+            Ok(text) => text,
+            Err(error) => {
+                self.note_clear_recovery_issue(&[format!("journal: read: {error}")]);
+                return;
             }
+        };
+        let raw = match serde_json::from_str::<ClearJournal>(&text) {
+            Ok(raw) if raw.v == 1 && raw.phase == "mutating" => raw,
+            // 日志损坏：删 journal，避免启动死循环
+            _ => {
+                let _ = fs::remove_file(&journal_file);
+                return;
+            }
+        };
+        let (left, failures) = rollback_clear(
+            &raw,
+            &self.file,
+            &self.wal_file,
+            &self.archive_file,
+            self.pending_file.as_deref(),
+        );
+        self.finish_clear_journal(&journal_file, &left, &failures);
+    }
+
+    /// 还原收尾：无失败删 journal；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
+    fn finish_clear_journal(
+        &mut self,
+        journal_file: &Path,
+        left: &ClearJournal,
+        failures: &[String],
+    ) {
+        if failures.is_empty() {
+            let _ = fs::remove_file(journal_file);
+            return;
         }
-        let _ = fs::remove_file(&journal_file);
+        if let Err(error) =
+            write_json_atomic(journal_file, left, Some(1), AtomicWriteOptions::durable())
+        {
+            tracing::warn!("[matches] 清空事务日志改写失败，保留原 journal：{error}");
+        }
+        self.note_clear_recovery_issue(failures);
+    }
+
+    fn note_clear_recovery_issue(&mut self, failures: &[String]) {
+        tracing::warn!("[matches] 清空中断的还原未完成：{}", failures.join("; "));
+        self.note_issue(
+            StoreIssueKind::PersistFailed,
+            None,
+            None,
+            None,
+            Some(format!("clear-recovery: {}", failures.join("; "))),
+        );
     }
 
     /// 清空全部对局记录（含 WAL 与归档），返回删除条数（TS `clearAll`）。
@@ -1475,7 +1517,7 @@ impl MatchStore {
             }
             Err(error) => {
                 self.last_clear_error = Some(error.to_string());
-                rollback_clear(
+                let (left, failures) = rollback_clear(
                     &journal,
                     &self.file,
                     &self.wal_file,
@@ -1485,7 +1527,8 @@ impl MatchStore {
                 // 磁盘恢复副本已尽量还原；内存仍是 prev
                 let _ =
                     write_json_atomic(&self.file, &prev, Some(1), AtomicWriteOptions::durable());
-                let _ = fs::remove_file(&journal_file);
+                // TD-11：还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
+                self.finish_clear_journal(&journal_file, &left, &failures);
                 Err(error)
             }
         }
@@ -1563,13 +1606,7 @@ impl MatchStore {
         match write_file_atomic(&self.wal_file, b"", AtomicWriteOptions::durable()) {
             Ok(()) => self.last_clear_steps.push("wal".to_string()),
             Err(error) => {
-                rollback_clear(
-                    journal,
-                    &self.file,
-                    &self.wal_file,
-                    &self.archive_file,
-                    self.pending_file.as_deref(),
-                );
+                // 回滚由 clear_all 的 Err 分支统一做（并按结果决定 journal 去留）
                 self.last_clear_error = Some(error.to_string());
                 return Err(error.into());
             }
@@ -1595,19 +1632,47 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// 按 journal 把四个文件从恢复副本写回。
+///
+/// 返回「仍未还原的项」组成的 journal（成功项已摘掉）与失败原因；失败为空即全部还原。
 fn rollback_clear(
     journal: &ClearJournal,
     file: &Path,
     wal_file: &Path,
     archive_file: &Path,
     pending_file: Option<&Path>,
-) {
-    restore_file_from_backup(file, journal.snapshot_backup.as_ref());
-    restore_file_from_backup(wal_file, journal.wal_backup.as_ref());
-    restore_file_from_backup(archive_file, journal.archive_backup.as_ref());
+) -> (ClearJournal, Vec<String>) {
+    let mut left = ClearJournal {
+        v: journal.v,
+        phase: journal.phase.clone(),
+        ..ClearJournal::default()
+    };
+    let mut failures = Vec::new();
+    let mut restore = |dest: &Path, backup: Option<&PathBuf>, slot: &mut Option<PathBuf>| {
+        if let Err(error) = restore_file_from_backup(dest, backup) {
+            failures.push(error);
+            *slot = backup.cloned();
+        }
+    };
+    restore(
+        file,
+        journal.snapshot_backup.as_ref(),
+        &mut left.snapshot_backup,
+    );
+    restore(wal_file, journal.wal_backup.as_ref(), &mut left.wal_backup);
+    restore(
+        archive_file,
+        journal.archive_backup.as_ref(),
+        &mut left.archive_backup,
+    );
     if let Some(pending) = pending_file {
-        restore_file_from_backup(pending, journal.pending_backup.as_ref());
+        restore(
+            pending,
+            journal.pending_backup.as_ref(),
+            &mut left.pending_backup,
+        );
     }
+    (left, failures)
 }
 
 /// `MatchSummary` 自身也是一个胜负桶（TS 里 `interface MatchSummary extends MatchSummaryBucket`）。
@@ -1912,6 +1977,100 @@ mod tests {
         assert!(store.last_clear_steps.contains(&"wal".to_string()));
         assert_eq!(fs::read_to_string(&file).expect("读快照"), "[]");
         assert!(!match_clear_journal_path(&file).exists(), "事务日志须清掉");
+    }
+
+    /// 写一份「清空进行到一半」的事务日志（TS `MatchClearJournal`，phase = mutating）。
+    fn write_mutating_journal(file: &Path, journal: &serde_json::Value) {
+        fs::write(
+            match_clear_journal_path(file),
+            serde_json::to_string(journal).expect("序列化"),
+        )
+        .expect("写 journal");
+    }
+
+    #[test]
+    fn interrupted_clear_is_rolled_back_and_journal_removed() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let backup = dir.path().join("matches.json.clear-restore-1");
+        fs::write(
+            &backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("序列化"),
+        )
+        .expect("写备份");
+        fs::write(&file, "[]").expect("清空到一半的快照");
+        write_mutating_journal(
+            &file,
+            &json!({ "v": 1, "phase": "mutating", "snapshot_backup": backup }),
+        );
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1, "快照从恢复副本还原");
+        assert!(
+            !match_clear_journal_path(&file).exists(),
+            "全部还原成功才删 journal"
+        );
+        assert!(store.issues().is_empty(), "{:?}", store.issues());
+    }
+
+    /// TD-11：还原写失败不得被吞——记 issue、保留 journal（只留下没还原成功的那几项），
+    /// 下次启动继续重试；已还原成功的文件不再被旧副本覆盖。
+    #[test]
+    fn interrupted_clear_rollback_failure_keeps_journal_and_notes_issue() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let snap_backup = dir.path().join("matches.json.clear-restore-1");
+        let wal_backup = dir.path().join("matches.json.wal.clear-restore-1");
+        fs::write(
+            &snap_backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("序列化"),
+        )
+        .expect("写备份");
+        fs::write(&wal_backup, "").expect("写 WAL 备份");
+        // 让 WAL 的还原必然失败：目标路径是个目录
+        fs::create_dir(dir.path().join("matches.json.wal")).expect("占位目录");
+        write_mutating_journal(
+            &file,
+            &json!({
+                "v": 1,
+                "phase": "mutating",
+                "snapshot_backup": snap_backup,
+                "wal_backup": wal_backup,
+            }),
+        );
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1, "能还原的照样还原");
+        let journal = match_clear_journal_path(&file);
+        assert!(journal.exists(), "还原失败必须保留 journal");
+        let kept: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&journal).expect("读 journal")).expect("JSON");
+        assert_eq!(kept["phase"], json!("mutating"));
+        assert!(
+            kept.get("snapshot_backup").is_none(),
+            "已还原的项从 journal 里摘掉：{kept}"
+        );
+        assert_eq!(kept["wal_backup"], json!(wal_backup));
+        let issue = store
+            .issues()
+            .into_iter()
+            .find(|i| {
+                i.detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("clear-recovery"))
+            })
+            .unwrap_or_else(|| panic!("须记 issue：{:?}", store.issues()));
+        assert_eq!(issue.kind, StoreIssueKind::PersistFailed);
+    }
+
+    #[test]
+    fn corrupt_clear_journal_is_discarded() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(match_clear_journal_path(&file), "{ 半截").expect("写坏 journal");
+        let _store = MatchStore::open(&file, opts());
+        assert!(
+            !match_clear_journal_path(&file).exists(),
+            "损坏的 journal 删除，避免启动死循环"
+        );
     }
 
     #[test]

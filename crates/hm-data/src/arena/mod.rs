@@ -1,4 +1,4 @@
-//! 竞技场轮次存储与相关纯逻辑（TS：`src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
+//! 竞技场轮次存储与相关纯逻辑（TS：`archive/electron-ts:src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
 //! + `src/shared/arena.ts`）。
 //!
 //! | 子模块 | 管什么 |
@@ -27,8 +27,7 @@ pub mod store;
 
 pub use deck_sync::{
     arena_pick_max_copies, clamp_arena_picks_by_copy_limits,
-    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, decode_arena_deckstring,
-    normalize_arena_picks, ArenaDeckDecode, DbfToCardId, DeckstringDecoder,
+    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, normalize_arena_picks,
     ARENA_DECK_SOURCE_RULES,
 };
 pub use events::{

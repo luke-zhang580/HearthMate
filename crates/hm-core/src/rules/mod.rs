@@ -1,4 +1,4 @@
-//! 规则表与 DSL（TS: `src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
+//! 规则表与 DSL（TS: `archive/electron-ts:src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
 //! handPools,oracles,deckAffect,ruleMeta,ruleTables}.ts` + `data/rules/*.json`）。
 //!
 //! 奥秘触发 / 复活与抽牌池 / 计数器 / 生成池 / oracle / 手牌联动这些表每个新系列都要改，
@@ -28,7 +28,7 @@
 //! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`RuleSet`] 里，因此
 //! **需要查表**的函数是 [`RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
 //! `cardMatchesGenPool` / `cthunPiecesCount` …）仍是自由函数。函数名一律是 TS 名的
-//! snake_case，波次 2 的 `RulesProvider` trait 可以逐条接上。
+//! snake_case，`RulesProvider` 由 [`provider`] 逐条接上。
 //!
 //! # IO 例外
 //!
@@ -312,20 +312,6 @@ impl RuleSet {
         }
         (ok, bad)
     }
-
-    /// TS `ruleTables.allRuleCardIds()`：全部表引用的 id 去重集合，按码点序。
-    #[must_use]
-    pub fn all_rule_card_ids(&self) -> Vec<String> {
-        let mut set: indexmap::IndexSet<String> = indexmap::IndexSet::new();
-        for table in self.rule_tables() {
-            for id in table.ids {
-                set.insert(id);
-            }
-        }
-        let mut out: Vec<String> = set.into_iter().collect();
-        out.sort_unstable();
-        out
-    }
 }
 
 #[cfg(test)]
@@ -400,7 +386,6 @@ mod tests {
         assert!(tables
             .iter()
             .all(|t| t.game_build.as_deref() == Some("244584")));
-        assert!(!rules.all_rule_card_ids().is_empty());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Firestone 公开统计端点配置（`src/main/cloudEndpoints.ts`）：内置默认 + 用户覆盖 + 本机解包热修。
+//! Firestone 公开统计端点配置（`archive/electron-ts:src/main/cloudEndpoints.ts`）：内置默认 + 用户覆盖 + 本机解包热修。
 //!
 //! # 磁盘格式
 //!
@@ -6,8 +6,10 @@
 //! 非法字段回退内置）。与 TS 逐字节兼容：老用户已有的覆盖文件继续生效。
 
 use crate::cards::firestone::FirestonePack;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// Firestone 公开端点统一配置。路径为模板，占位符
 /// `{mmr}` / `{time}` / `{mode}` / `{format}` / `{rank}` / `{id}` / `{context}`
@@ -227,8 +229,9 @@ pub fn load_cloud_endpoints_config(
 /// 模板占位符填充；未知占位符原样保留（便于测试与排错时暴露配置问题）。
 #[must_use]
 pub fn fill_endpoint_template(template: &str, vars: &[(&str, &str)]) -> String {
-    let re = regex::Regex::new(r"\{(\w+)\}").expect("常量正则必然可编译");
-    re.replace_all(template, |caps: &regex::Captures<'_>| {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{(\w+)\}").expect("常量正则必然可编译"));
+    RE.replace_all(template, |caps: &regex::Captures<'_>| {
         let key = &caps[1];
         vars.iter()
             .find(|(k, _)| *k == key)
@@ -280,8 +283,9 @@ pub fn firestone_url_to_cloud_path(raw: &str) -> Option<(String, String)> {
     for (from, to) in FIRESTONE_PLACEHOLDERS {
         path = path.replace(from, to);
     }
-    let collapse = regex::Regex::new(r"/{2,}").expect("常量正则必然可编译");
-    path = collapse.replace_all(&path, "/").into_owned();
+    static COLLAPSE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"/{2,}").expect("常量正则必然可编译"));
+    path = COLLAPSE.replace_all(&path, "/").into_owned();
     if path.is_empty() || path.contains('%') || path.starts_with('/') || path.contains("..") {
         return None;
     }

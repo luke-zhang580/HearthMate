@@ -1,7 +1,7 @@
-//! `src/main/trackerRelated.ts` 的机械翻译：`dynamicRelated` 的纯函数。
+//! `archive/electron-ts:src/main/trackerRelated.ts` 的机械翻译：`dynamicRelated` 的纯函数。
 //!
-//! 波次 1 只落地了**不依赖规则层入参形状**的那些（费用分桶、生成池排序、
-//! Fizzle 手牌预览、按 id 取卡）；W2-core 把其余的补齐：`remainingDrawPoolCards` /
+//! 早期只落地了**不依赖规则层入参形状**的那些（费用分桶、生成池排序、
+//! Fizzle 手牌预览、按 id 取卡）；其余的已补齐：`remainingDrawPoolCards` /
 //! `handAffectCards` / `resolveDeckAffectRelated` / `excludeGenPoolSelf` /
 //! `zoneMatchesGenPool` / `refineDiedGenPool` / `diedAfterMyLastTurn` /
 //! `collectGraveGenPoolCards` / `tessOracleCards` / `mixtapeOracleCards`。
@@ -137,7 +137,7 @@ pub fn oracle_cards_from_ids(
     }
 }
 
-/* ══════════════ 抽牌池 / 牌库加成（W2-core 补） ══════════════ */
+/* ══════════════ 抽牌池 / 牌库加成 ══════════════ */
 
 /// TS `remainingDrawPoolCards`：已导入卡组中 `remaining > 0` 且符合抽牌过滤的牌。
 ///
@@ -276,7 +276,7 @@ pub fn resolve_deck_affect_related(
     None
 }
 
-/* ══════════════ 生成池纯函数（W2-core 补） ══════════════ */
+/* ══════════════ 生成池纯函数 ══════════════ */
 
 /// TS `excludeGenPoolSelf`：除非 `excludeSelf: false`，否则剔掉查询卡自身。
 #[must_use]
@@ -407,7 +407,7 @@ pub fn collect_grave_gen_pool_cards(
     ))
 }
 
-/* ══════════════ 两个 oracle 的取卡（W2-core 对齐 TS） ══════════════ */
+/* ══════════════ 两个 oracle 的取卡（对齐 TS） ══════════════ */
 
 /// TS `tessOracleCards`：本局我方打出的**其他职业**牌。
 ///

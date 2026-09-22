@@ -1,6 +1,6 @@
 //! 对局引擎装配：`hm_core::tracker::Tracker` + 四个日志解析器 + 内存读取快照。
 //!
-//! 波次 1 的 [`crate::context::StubTracker`] 把接缝画了出来（命令照常跑通 ACL / 校验 /
+//! [`crate::context::StubTracker`] 把接缝画了出来（命令照常跑通 ACL / 校验 /
 //! 返回形状，业务结果为空）；本模块把真实的 hm-core 装进去，`state` 帧里因此出现
 //! 真正的对局态。
 //!
@@ -12,7 +12,7 @@
 //! | `tracker.ts` 的 `feedPower(lines, catchup, catchupFinal)` | [`Engine::feed_power`] |
 //! | `tracker.ts` 的 `decks.handleLine` → `syncDeck` | [`Engine::feed_decks`] |
 //! | `tracker.ts` 的 `loading.onChange` → `onScene` | [`Engine::feed_loading`] |
-//! | `arenaStore` 的 `ArenaLogParser.handleLine` 接线 | [`Engine::feed_arena`]（事件出口留给 W2-data） |
+//! | `arenaStore` 的 `ArenaLogParser.handleLine` 接线 | [`Engine::feed_arena`]（事件经 `take_arena_chunk` 交给 `Stores::on_arena_event`） |
 //! | `main.ts:buildState` 的对局态那一半（`game`/`deck`/`opp`/…） | [`Engine::state_snapshot`] |
 //! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`spawn_engine_timers`] |
 //! | `memoryReader.ts` 的 `lineToMemState` | [`frame_to_mem_reader`] |
@@ -75,10 +75,11 @@
 //! | [`Engine::set_quality`] ← | `crate::stores::QualityBridge`（`Stores::with_quality`） |
 //! | 当前卡组 / 先后手 / 环境 / 职业 | `Stores::schedule_constructed_refresh`（500 ms 合并的构筑云刷新） |
 //!
-//! 仍缺的两处（`// W2-data:` 标注）：`cardsDb` 分片的 `error`/`source`/`build`/`firestone`
+//! 不在引擎里、由数据面叠加的两处（代码里标「叠加点」）：`cardsDb` 分片的 `error`/`source`/`build`/`firestone`
 //! （热帧里已由 [`crate::app::DataPlane`] 整片覆盖，这里那一份只在 `--replay` dump 时露脸），
 //! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
-//! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，得留到 `build_state_map` 那层叠。
+//! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，由 `app::attach_store_lookups` 在
+//! `build_state_map` 那层叠上（已接线）。
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -105,7 +106,7 @@ use hm_core::types::{
 
 /// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的（TS 的 `MAX_PENDING` 同理）。
 const MATCH_QUEUE_MAX: usize = 256;
-/// 竞技场事件队列上限（同上；W2-data 每拍取走）。
+/// 竞技场事件队列上限（同上；数据面每拍取走）。
 ///
 /// 现在只剩 Decks.log 卡组块两处沿用它；竞技场事件本身改为 [`ARENA_QUEUE_HARD_MAX`] + 分块投递。
 const ARENA_QUEUE_MAX: usize = 4096;
@@ -237,7 +238,7 @@ impl hm_core::CardsDb for SharedCards {
 /// 解析器归 [`Engine`]（`reset_parsers` / 换会话要清它），`Tracker` 又要读它的两个候选
 /// ——TS 里两者本就是同一个对象，Rust 侧靠 `Arc<Mutex<_>>` 共享。
 ///
-/// 五个方法**全部直通 W2-core 的 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
+/// 五个方法**全部直通 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
 /// 一把锁，以及把 `handle_line` 顺带产出的 [`DeckBlock`] 攒进 `sink`——竞技场开局码绑定
 /// （`Stores::bind_arena_queue_deck`）要块本身，而 [`DecksSource::handle_line`] 只返回
 /// 「要不要 `syncDeck`」这一个布尔。那个布尔的口径共用
@@ -335,7 +336,7 @@ pub struct Engine {
     arena_draft_mode: Option<String>,
     /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，锁外读好。
     log_anchor_ms: Arc<Mutex<i64>>,
-    /// 当日战绩行（`session` 的输入）。W2-data 每次战绩变动时写。
+    /// 当日战绩行（`session` 的输入）。数据面每次战绩变动时写。
     session_rows: Vec<SessionRow>,
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
@@ -518,7 +519,7 @@ impl Engine {
 
     /* ────────────────────── 注入件的后续替换 ────────────────────── */
 
-    /// 卡库换了一份（`refresh-cards` / 切语言后 W2-data 调）。
+    /// 卡库换了一份（`refresh-cards` / 切语言后数据面调）。
     pub fn set_cards(&mut self, cards: Arc<hm_data::cards::CardsDb>, locale: &str) {
         self.cards = Arc::clone(&cards);
         self.cards_locale = locale.to_string();
@@ -968,21 +969,21 @@ impl Engine {
                     }
                 }
             }
-            // W2-data: cloud —— 云端英雄场均 / 前四、英雄选择候选、对手 MMR
+            // 叠加点：云端英雄场均 / 前四、英雄选择候选、对手 MMR 由 `app::attach_store_lookups` 补
         }
 
         AppState {
             game: self.tracker.game_vm(),
-            // W2-data: cloud —— `deck.record`（卡组战绩）由 `hm_data::matches` 挂
+            // 叠加点：`deck.record`（卡组战绩）由 `app::attach_store_lookups` 从战绩库挂
             deck: self.tracker.deck_vm(),
-            // W2-data: cloud —— `opp.history`（重逢战绩）同上
+            // 叠加点：`opp.history`（重逢战绩）同上
             opp: self.tracker.opp_vm(),
             secrets: self.tracker.secrets_vm(),
             grave: self.tracker.grave_vm(),
             board: self.tracker.board_vm(),
             counters: self.tracker.counters_vm(),
             effects: self.tracker.effects_vm(),
-            // W2-data: cloud —— `discover.cards` 上叠 metaStats 胜率
+            // 叠加点：`discover.cards` 上叠 metaStats 胜率（同上）
             discover: self.tracker.discover_vm(),
             session,
             bg,
@@ -1003,7 +1004,7 @@ impl Engine {
             },
             locale: self.cards_locale.clone(),
             count: i64::try_from(count).unwrap_or(i64::MAX),
-            // W2-data: cards-vm —— error / relatedError / firestone / source / build
+            // 叠加点：error / relatedError / firestone / source / build 由数据面那份 `cardsDb` 整体覆盖
             ..CardsDbVM::default()
         }
     }

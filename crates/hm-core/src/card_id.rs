@@ -5,6 +5,7 @@
 //! | `stripSetPrefix` | [`strip_set_prefix`] |
 //! | `isTheCoin` | [`is_the_coin`] |
 //! | `cardIdLookupKeys` | [`card_id_lookup_keys`] |
+//! | `groupIdSet`（`hs/handPools.ts` / `cards.ts` 各一份） | [`group_id_set`] |
 //!
 //! D-17 的唯一实现：别处不得再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
 
@@ -74,6 +75,20 @@ pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
         }
     }
     keys
+}
+
+/// 把一组 id 展成多键集合（每个 id 的 [`card_id_lookup_keys`] 求并，保序去重）。
+///
+/// 手牌具名池（`hm_core::rules::hand_pools`）与卡库的 Firestone 分组判定共用（TD-03）。
+#[must_use]
+pub fn group_id_set<S: AsRef<str>>(ids: &[S]) -> indexmap::IndexSet<String> {
+    let mut out = indexmap::IndexSet::new();
+    for id in ids {
+        for key in card_id_lookup_keys(id.as_ref()) {
+            out.insert(key);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

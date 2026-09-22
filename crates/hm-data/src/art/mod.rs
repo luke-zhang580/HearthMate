@@ -3,7 +3,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `src/shared/cardArt.ts` | [`url`] |
-//! | `src/main/cardArtCache.ts` | [`cache`] |
+//! | `archive/electron-ts:src/main/cardArtCache.ts` | [`cache`] |
 
 pub mod cache;
 pub mod url;

@@ -1,4 +1,4 @@
-//! 战绩 CSV 导出（TS：`src/main/stats.ts` 的 `CSV_HEADERS` / `csvEscape` /
+//! 战绩 CSV 导出（TS：`archive/electron-ts:src/main/stats.ts` 的 `CSV_HEADERS` / `csvEscape` /
 //! `matchesToCsv` / `formatLocalIso`）。
 //!
 //! # 字节级格式

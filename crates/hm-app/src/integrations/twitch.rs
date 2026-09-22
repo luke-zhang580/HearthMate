@@ -1,4 +1,4 @@
-//! Twitch 聊天机器人（`src/main/twitchBot.ts` → 手写最小 IRC + `tokio-rustls`）。
+//! Twitch 聊天机器人（`archive/electron-ts:src/main/twitchBot.ts` → 手写最小 IRC + `tokio-rustls`）。
 //!
 //! 连 `irc.chat.twitch.tv:6697`（TLS），`PASS oauth:… / NICK / JOIN #channel`，
 //! 回 `PING` 的 `PONG`，只认 `!deck`（含 `!卡组`）与 `!wr` 两条命令，每条 10 s 冷却。
@@ -379,10 +379,12 @@ pub fn twitch_next_reconnect_delay(
     (delay_ms, (base * 2).min(max_ms))
 }
 
-/// 每命令冷却判定（`twitchBot.ts:502`）：`now - last < COOLDOWN_MS` 就不回。
+/// 每命令冷却判定（`twitchBot.ts:502`）：距上次回复 `< COOLDOWN_MS` 就不回。
+///
+/// `elapsed` 是距上次回复的时长；从未回复过为 `None`（放行）。
 #[must_use]
-pub fn cooldown_allows(last_ms: Option<i64>, now_ms: i64, cooldown_ms: i64) -> bool {
-    last_ms.is_none_or(|last| now_ms - last >= cooldown_ms)
+pub fn cooldown_allows(elapsed: Option<Duration>, cooldown: Duration) -> bool {
+    elapsed.is_none_or(|e| e >= cooldown)
 }
 
 /// `!deck` 只分享卡组名和卡组码（`twitchBot.ts:128 twitchDeckShare`）。
@@ -829,7 +831,7 @@ async fn handle_line<W: tokio::io::AsyncWrite + Unpin>(
             };
             let cooldown =
                 Duration::from_millis(u64::try_from(TWITCH_COOLDOWN_MS).unwrap_or(10_000));
-            if slot.is_some_and(|last| now.duration_since(last) < cooldown) {
+            if !cooldown_allows(slot.map(|last| now.duration_since(last)), cooldown) {
                 return Ok(());
             }
             *slot = Some(now);
@@ -1203,10 +1205,12 @@ mod tests {
     #[test]
     fn per_command_cooldown() {
         assert_eq!(TWITCH_COOLDOWN_MS, 10_000);
-        assert!(cooldown_allows(None, 0, TWITCH_COOLDOWN_MS));
-        assert!(!cooldown_allows(Some(0), 9_999, TWITCH_COOLDOWN_MS));
-        assert!(cooldown_allows(Some(0), 10_000, TWITCH_COOLDOWN_MS));
-        assert!(cooldown_allows(Some(0), 10_001, TWITCH_COOLDOWN_MS));
+        use std::time::Duration;
+        let cd = Duration::from_millis(u64::try_from(TWITCH_COOLDOWN_MS).expect("正数"));
+        assert!(cooldown_allows(None, cd));
+        assert!(!cooldown_allows(Some(Duration::from_millis(9_999)), cd));
+        assert!(cooldown_allows(Some(Duration::from_millis(10_000)), cd));
+        assert!(cooldown_allows(Some(Duration::from_millis(10_001)), cd));
     }
 
     /// `twitchBot.ts:128 / 507` —— `!deck` 只透出卡组名与卡组码。

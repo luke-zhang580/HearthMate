@@ -1,8 +1,8 @@
-//! 云统计解析金标对拍（W1-cards-cloud）。
+//! 云统计解析金标对拍。
 //!
 //! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`——由 TS 侧
-//! `npm run dump-golden`（`src/main/tools/goldenDomains.ts` 的 `dumpCloud`）产出，
-//! 输入是写死的确定性载荷，期望是 `src/main/cloudParse.ts` 的**真实产物**。
+//! `npm run dump-golden`（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的 `dumpCloud`）产出，
+//! 输入是写死的确定性载荷，期望是 `archive/electron-ts:src/main/cloudParse.ts` 的**真实产物**。
 //!
 //! 对拍口径（规格 §2.3）：canonical JSON 逐字段相等，`1` 与 `1.0` 视为相等，
 //! 浮点允许 `abs < 1e-9` 的末位差（由 [`hm_golden::json_eq_canonical`] 实现）。

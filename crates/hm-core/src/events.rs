@@ -1,4 +1,4 @@
-//! `src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
+//! `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
 //!
 //! TS 侧是**判别联合**（discriminated union），判别键是 `type`：
 //!
@@ -14,7 +14,7 @@
 //!
 //! 数字口径同 [`crate::types`]：实体 id / 玩家 id / 回合 / 计数一律 `i64`。
 //!
-//! 事件流本身由 W1-parser 产出；本模块只定义形状，好让并行的 tracker 包先写状态机。
+//! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

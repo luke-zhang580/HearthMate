@@ -1,4 +1,4 @@
-//! 对手原型库（`src/main/archetypes.ts`）：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
+//! 对手原型库（`archive/electron-ts:src/main/archetypes.ts`）：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
 //!
 //! # 磁盘格式
 //!
@@ -17,8 +17,10 @@
 //! - `confidence = evidence × (0.6 + 0.4 × coverage) × (0.8 + 0.2 × sample)`。
 
 use indexmap::IndexSet;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 const MAX_ARCHETYPES: usize = 1000;
 const MAX_CORE_CARDS: usize = 100;
@@ -126,9 +128,10 @@ pub struct ArchetypeCoreCard {
 /// 构建号（`251952` 之类）解析不出来，返回 `None`。
 #[must_use]
 pub fn archetype_patch_number(patch: Option<&str>) -> Option<i64> {
-    let re = regex::Regex::new(r"^(\d{1,3})(?:\.(\d{1,2}))?(?:\.\d{1,3})?$")
-        .expect("常量正则必然可编译");
-    let caps = re.captures(patch.unwrap_or("").trim())?;
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(\d{1,3})(?:\.(\d{1,2}))?(?:\.\d{1,3})?$").expect("常量正则必然可编译")
+    });
+    let caps = RE.captures(patch.unwrap_or("").trim())?;
     let major: i64 = caps.get(1)?.as_str().parse().ok()?;
     let minor: i64 = caps
         .get(2)

@@ -1,4 +1,4 @@
-//! `src/main/trackerOpp.ts` 的机械翻译：对手卡组导入 / `oppVM`。
+//! `archive/electron-ts:src/main/trackerOpp.ts` 的机械翻译：对手卡组导入 / `oppVM`。
 //!
 //! 对手手牌与牌库的事件维护在 [`super::constructed`]；这里只读会话状态组装视图。
 
@@ -368,8 +368,8 @@ impl Tracker {
         if tokens.is_empty() {
             return None;
         }
-        // W1-rules 的 `clip_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
-        // （合并裁决：markers 以 W1-rules 那份为准）。
+        // `markers::clip_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
+        // （合并裁决：markers 以规则包那份为准）。
         let inputs: Vec<PossibleCardInput> = tokens
             .iter()
             .map(|c| PossibleCardInput {

@@ -79,12 +79,6 @@ pub fn normalize_bg_race(raw: &str) -> &str {
     }
 }
 
-/// 是否白名单内的战棋部落名。
-#[must_use]
-pub fn is_bg_tribe_race(raw: &str) -> bool {
-    BG_TRIBE_RACES.contains(&raw)
-}
-
 /// `BACON_SUBSET_MURLOC` / `BACON_SUBSET_MECHANICAL` → `MURLOC` / `MECH`；其它 `None`。
 ///
 /// TS 的正则是 `/^BACON_SUBSET_([A-Z][A-Z0-9]*)$/i`：标签先 trim，再大小写不敏感匹配，
@@ -116,12 +110,6 @@ pub fn race_from_tag_race_int(n: i64) -> Option<&'static str> {
         .iter()
         .find(|(k, _)| *k == n)
         .map(|(_, race)| *race)
-}
-
-/// 是否为会进酒馆的 Race 整型（11=UNDEAD … 92=NAGA）。
-#[must_use]
-pub fn is_bg_tribe_race_int(n: i64) -> bool {
-    race_from_tag_race_int(n).is_some()
 }
 
 /// 按 `BACON_SUBSET_*` 标签增删可用部落；返回该标签是否被识别。
@@ -217,7 +205,7 @@ mod tests {
     /// 先收，待真机核对。
     #[test]
     fn aberration_is_whitelisted_by_name() {
-        assert!(is_bg_tribe_race("ABERRATION"));
+        assert!(BG_TRIBE_RACES.contains(&"ABERRATION"));
         assert_eq!(
             race_from_bacon_subset_tag("BACON_SUBSET_ABERRATION"),
             Some("ABERRATION")
@@ -235,15 +223,15 @@ mod tests {
     fn race_ints_round_trip() {
         assert_eq!(race_from_tag_race_int(92), Some("NAGA"));
         assert_eq!(race_from_tag_race_int(1), None);
-        assert!(is_bg_tribe_race_int(20));
-        assert!(!is_bg_tribe_race_int(0));
+        assert!(race_from_tag_race_int(20).is_some());
+        assert!(race_from_tag_race_int(0).is_none());
         assert_eq!(
             parse_mem_race_ints(&[24, 14, 24, 999]),
             vec!["DRAGON".to_string(), "MURLOC".to_string()]
         );
         // 表里每个整型都必须映射到白名单部落
         for (n, race) in BG_TAG_RACE_INT {
-            assert!(is_bg_tribe_race(race), "{race} 不在 BG_TRIBE_RACES");
+            assert!(BG_TRIBE_RACES.contains(&race), "{race} 不在 BG_TRIBE_RACES");
             assert_eq!(race_from_tag_race_int(n), Some(race));
         }
     }

@@ -1,4 +1,4 @@
-//! `src/main/hs/logWatcher.ts` 的**纯算法**部分：跨文件按日志时间归并、反向 / 正向标记扫描、
+//! `archive/electron-ts:src/main/hs/logWatcher.ts` 的**纯算法**部分：跨文件按日志时间归并、反向 / 正向标记扫描、
 //! 分块追赶计划、BOM / CRLF / 超长行处理。
 //!
 //! fs 轮询、目录扫描、fd 生命周期、自适应 tick 留给 `hm-app::watcher`（规格 §3「IO 与算法分离」）。

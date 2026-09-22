@@ -1,4 +1,4 @@
-//! `src/main/gameSession.ts` 的机械翻译：对局会话两块状态与其工厂。
+//! `archive/electron-ts:src/main/gameSession.ts` 的机械翻译：对局会话两块状态与其工厂。
 //!
 //! TS 侧 `emptyConstructedSession()` / `emptyBgSession()` 是「整体换新实例」的重置口径，
 //! Rust 侧直接用 `Default`（字段一一对应，漏赋值由类型系统兜住，与 TS 的工厂同义）。
@@ -407,20 +407,20 @@ pub struct ConstructedSession {
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
 }
 
-// ───────────────────────── 战棋会话（W2-core 收口） ─────────────────────────
+// ───────────────────────── 战棋会话（已收口） ─────────────────────────
 //
 // 理由同 [`super::model`] 的战棋模型：`gameSession.ts` 的 `BgSession` 与
 // `bgMyPlayMinions` / `bgPoolHeld` / `bgHeroPowerByPid` / `bgQuestRewardEids`
-// 四个内联值类型，在波次 1 被两个包各翻译了一遍。W2-core 统一到 W1-bg 那份
+// 四个内联值类型，在迁移时被两个包各翻译了一遍，已统一到战棋包那份
 // （[`crate::bg::session`]），本模块只保留再导出；[`super::Tracker`] 仍是
 // **唯一**的持有者，每次调用经 [`super::bg_api::BgCtx`] 借给战棋实现。
 //
-// 两份定义的实质差异只有三处，全部按 W1-bg 为准：
+// 两份定义的实质差异只有三处，全部按战棋包为准：
 //
-// | 字段 | W1-tracker | W1-bg（采用） | 说明 |
+// | 字段 | tracker 包 | 战棋包（采用） | 说明 |
 // | --- | --- | --- | --- |
 // | `bg_seen_races` / `bg_available_races` | `IndexSet<String>` | `BTreeSet<String>` | 进 `BgVM.seenRaces` 时 TS 侧要排序，码点序直接由容器给出 |
-// | `bg_my_turn` | 无 | 有 | W1-bg 自持「上一拍是否我方回合」，免掉「先调 bg 再更新 `game.my_turn`」的隐式时序 |
+// | `bg_my_turn` | 无 | 有 | 战棋包自持「上一拍是否我方回合」，免掉「先调 bg 再更新 `game.my_turn`」的隐式时序 |
 // | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植（规格 §0.1），这些字段本就没有读点 |
 pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
 

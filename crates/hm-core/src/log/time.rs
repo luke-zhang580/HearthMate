@@ -1,4 +1,4 @@
-//! `src/main/hs/logTime.ts` 的机械翻译：炉石日志的时间锚（L7）。
+//! `archive/electron-ts:src/main/hs/logTime.ts` 的机械翻译：炉石日志的时间锚（L7）。
 //!
 //! 日志行只有时分秒、没有日期，所以任何绝对时刻都要靠一个「锚」：
 //! - 实时行锚当前墙钟（会话可跨日，启动时的 mtime 会逐渐过期）；
@@ -228,18 +228,7 @@ pub fn civil_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
     let month0 = month - 1;
     let year = year + month0.div_euclid(12);
     let month = month0.rem_euclid(12) + 1;
-    days_from_civil(year, month, day) * DAY_MS
-}
-
-/// 民用日历 → Unix 纪元日数（Howard Hinnant, `chrono`-free）。`month` ∈ 1..=12。
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 }.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    crate::util::days_from_civil(year, month, day) * DAY_MS
 }
 
 /// 锚定折叠：把日内时刻贴到锚点所在的自然日；落在锚点之后太远就回卷一天。

@@ -1,8 +1,8 @@
-//! 云统计编排的**纯策略层**（`src/main/mainCloud.ts`）。
+//! 云统计编排的**纯策略层**（`archive/electron-ts:src/main/mainCloud.ts`）。
 //!
 //! TS 的 `mainCloud.ts` 一半是 Electron 定时器与 `AppContext` 读写（那部分归 hm-app），
 //! 一半是「此刻该不该刷 / 刷完怎么记时间戳 / 退避多久」的判定。本模块只移植后者，
-//! 让波次 2 的 hm-app 拿现成的判定函数接定时器，不必把策略再抄一遍。
+//! hm-app 的 `Stores` 直接拿这些判定函数接定时器，不再抄一遍策略。
 //!
 //! # TS → Rust
 //!
@@ -34,7 +34,7 @@ pub const BG_LEADERBOARD_RETRY_MS: i64 = 2 * 60 * 1000;
 /// `game_type` 覆盖 bgVM 尚未成形（刚进本局、英雄选择之前）的窗口。
 #[must_use]
 pub fn bg_leaderboard_wanted(bg_present: bool, game_type: Option<&str>) -> bool {
-    bg_present || game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
+    bg_present || hm_core::game_type::is_battlegrounds_type(game_type)
 }
 
 /// 榜单刷新是否被退避挡住。

@@ -1,4 +1,4 @@
-//! 命名用户皮肤预设：与 Electron `src/main/skinFiles.ts` 共用磁盘口径。
+//! 命名用户皮肤预设：与 Electron `archive/electron-ts:src/main/skinFiles.ts` 共用磁盘口径。
 //!
 //! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
 //! 旧 `custom:` / `current` 迁移只复制不删除，索引最后原子提交。
@@ -8,6 +8,38 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const INDEX_VERSION: i64 = 1;
+
+/// 皮肤预设读写的失败原因（TD-12）。
+///
+/// IPC 边界（`ipc::shell` 的 `skin-preset-*`）一律回 `reply::write()`（错误码 `write`，前端依赖），
+/// 这里的 `Display` 只进日志，文本与改造前的错误串逐字相同。
+#[derive(Debug, thiserror::Error)]
+pub enum SkinPresetError {
+    #[error("invalid name")]
+    InvalidName,
+    #[error("json too big")]
+    JsonTooBig,
+    #[error("invalid json")]
+    InvalidJson,
+    #[error("invalid id")]
+    InvalidId,
+    #[error("invalid index")]
+    InvalidIndex,
+    #[error("invalid image")]
+    InvalidImage,
+    #[error("not found")]
+    NotFound,
+    #[error("could not allocate skin preset id")]
+    IdExhausted,
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Fs(#[from] hm_data::fs::FsError),
+}
+
+type SkinResult<T> = Result<T, SkinPresetError>;
 const JSON_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,7 +84,7 @@ fn valid_id(id: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn clean_name(name: &str) -> Result<String, String> {
+fn clean_name(name: &str) -> SkinResult<String> {
     let out: String = name
         .chars()
         .filter(|c| !c.is_control())
@@ -62,47 +94,47 @@ fn clean_name(name: &str) -> Result<String, String> {
         .to_string();
     (!out.is_empty())
         .then_some(out)
-        .ok_or_else(|| "invalid name".to_string())
+        .ok_or(SkinPresetError::InvalidName)
 }
 
-fn clean_json(text: &str) -> Result<String, String> {
+fn clean_json(text: &str) -> SkinResult<String> {
     if text.len() > JSON_MAX_BYTES {
-        return Err("json too big".to_string());
+        return Err(SkinPresetError::JsonTooBig);
     }
-    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(text)?;
     if !value.is_object() {
-        return Err("invalid json".to_string());
+        return Err(SkinPresetError::InvalidJson);
     }
-    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&value).map_err(SkinPresetError::from)
 }
 
-fn slot(user_data: &Path, id: &str) -> Result<PathBuf, String> {
+fn slot(user_data: &Path, id: &str) -> SkinResult<PathBuf> {
     valid_id(id)
         .then(|| root(user_data).join(id))
-        .ok_or_else(|| "invalid id".to_string())
+        .ok_or(SkinPresetError::InvalidId)
 }
 
-fn write_index(user_data: &Path, index: &UserSkinIndex) -> Result<(), String> {
-    std::fs::create_dir_all(root(user_data)).map_err(|e| e.to_string())?;
-    let body = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
+fn write_index(user_data: &Path, index: &UserSkinIndex) -> SkinResult<()> {
+    std::fs::create_dir_all(root(user_data))?;
+    let body = serde_json::to_vec_pretty(index)?;
     hm_data::fs::write_file_atomic(
         &index_path(user_data),
         &body,
         hm_data::fs::AtomicWriteOptions::fast(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(SkinPresetError::from)
 }
 
-fn load_index(user_data: &Path) -> Result<UserSkinIndex, String> {
-    let bytes = std::fs::read(index_path(user_data)).map_err(|e| e.to_string())?;
-    let mut index: UserSkinIndex = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+fn load_index(user_data: &Path) -> SkinResult<UserSkinIndex> {
+    let bytes = std::fs::read(index_path(user_data))?;
+    let mut index: UserSkinIndex = serde_json::from_slice(&bytes)?;
     if index.schema_version != INDEX_VERSION {
-        return Err("invalid index".to_string());
+        return Err(SkinPresetError::InvalidIndex);
     }
     let mut ids = std::collections::BTreeSet::new();
     for preset in &mut index.presets {
         if !valid_id(&preset.id) || !ids.insert(preset.id.clone()) {
-            return Err("invalid index".to_string());
+            return Err(SkinPresetError::InvalidIndex);
         }
         preset.name = clean_name(&preset.name)?;
     }
@@ -172,8 +204,8 @@ pub fn file_url(path: &Path) -> String {
     out
 }
 
-fn rewrite_image(text: &str, image: &str) -> Result<String, String> {
-    let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+fn rewrite_image(text: &str, image: &str) -> SkinResult<String> {
+    let mut value: Value = serde_json::from_str(text)?;
     for section in ["surface", "overlay"] {
         if let Some(src) = value
             .get_mut(section)
@@ -183,7 +215,7 @@ fn rewrite_image(text: &str, image: &str) -> Result<String, String> {
             *src = Value::from(image);
         }
     }
-    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&value).map_err(SkinPresetError::from)
 }
 
 /// 槽里 `skin.json` 记录的那张底图（CR-42）：优先 `surface.image.src`，再 `overlay.image.src`。
@@ -245,7 +277,7 @@ fn legacy_id(preset: &str) -> String {
     }
 }
 
-fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> Result<String, String> {
+fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> SkinResult<String> {
     if !slot(user_data, preferred)?.exists() {
         return Ok(preferred.to_string());
     }
@@ -265,7 +297,7 @@ fn unused_id(user_data: &Path, preferred: &str, salt: u64) -> Result<String, Str
             return Ok(candidate);
         }
     }
-    Err("could not allocate skin preset id".to_string())
+    Err(SkinPresetError::IdExhausted)
 }
 
 /// 首次读时迁移旧数据。失败前不会生成索引，且不会删除 `skins/current`。
@@ -275,7 +307,7 @@ pub fn ensure_index(
     legacy_json: &str,
     legacy_image: &str,
     now: i64,
-) -> Result<UserSkinIndex, String> {
+) -> SkinResult<UserSkinIndex> {
     if index_path(user_data).exists() {
         return load_index(user_data);
     }
@@ -295,13 +327,13 @@ pub fn ensure_index(
             let id = unused_id(user_data, &legacy_id(legacy_preset), now.unsigned_abs())?;
             let dir = slot(user_data, &id)?;
             created = Some(dir.clone());
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&dir)?;
             let json = clean_json(if legacy_json.trim().is_empty() {
                 "{}"
             } else {
                 legacy_json
             })?;
-            let parsed: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            let parsed: Value = serde_json::from_str(&json)?;
             let name = parsed
                 .get("name")
                 .and_then(Value::as_str)
@@ -311,7 +343,7 @@ pub fn ensure_index(
             if let Some(source) = old_image.filter(|p| p.exists()) {
                 if let Some(ext) = image_ext(&source) {
                     let dest = dir.join(format!("background.{ext}"));
-                    std::fs::copy(source, &dest).map_err(|e| e.to_string())?;
+                    std::fs::copy(source, &dest)?;
                     image_url = file_url(&dest);
                 }
             }
@@ -320,8 +352,7 @@ pub fn ensure_index(
                 &dir.join("skin.json"),
                 body.as_bytes(),
                 hm_data::fs::AtomicWriteOptions::fast(),
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             index.presets.push(UserSkinPreset {
                 id,
                 name: clean_name(&name)?,
@@ -340,15 +371,15 @@ pub fn ensure_index(
     result
 }
 
-pub fn read(user_data: &Path, id: &str) -> Result<UserSkinSelection, String> {
+pub fn read(user_data: &Path, id: &str) -> SkinResult<UserSkinSelection> {
     let index = load_index(user_data)?;
     let preset = index
         .presets
         .into_iter()
         .find(|p| p.id == id)
-        .ok_or_else(|| "not found".to_string())?;
+        .ok_or(SkinPresetError::NotFound)?;
     let dir = slot(user_data, id)?;
-    let json = std::fs::read_to_string(dir.join("skin.json")).map_err(|e| e.to_string())?;
+    let json = std::fs::read_to_string(dir.join("skin.json"))?;
     clean_json(&json)?;
     let image = slot_image(&dir, Some(&json)).map_or_else(String::new, |p| file_url(&p));
     Ok(UserSkinSelection {
@@ -365,11 +396,11 @@ pub fn save(
     json: &str,
     image: &str,
     now: i64,
-) -> Result<UserSkinSelection, String> {
+) -> SkinResult<UserSkinSelection> {
     let index = load_index(user_data)?;
     let old = id.and_then(|wanted| index.presets.iter().find(|p| p.id == wanted).cloned());
     if id.is_some() && old.is_none() {
-        return Err("not found".to_string());
+        return Err(SkinPresetError::NotFound);
     }
     let id = match old.as_ref() {
         Some(preset) => preset.id.clone(),
@@ -392,13 +423,13 @@ pub fn save(
     let source = decode_file_url(image).filter(|p| p.exists());
     let mut copied: Option<PathBuf> = None;
     let result = (|| {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir)?;
         let mut final_image = old_image.clone();
         if let Some(source) = source {
             if old_image.as_ref() != Some(&source) {
-                let ext = image_ext(&source).ok_or_else(|| "invalid image".to_string())?;
+                let ext = image_ext(&source).ok_or(SkinPresetError::InvalidImage)?;
                 let dest = dir.join(format!("background-{now:x}.{ext}"));
-                std::fs::copy(source, &dest).map_err(|e| e.to_string())?;
+                std::fs::copy(source, &dest)?;
                 copied = Some(dest.clone());
                 final_image = Some(dest);
             }
@@ -413,8 +444,7 @@ pub fn save(
             &json_path,
             body.as_bytes(),
             hm_data::fs::AtomicWriteOptions::fast(),
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         let preset = UserSkinPreset {
             id: id.clone(),
             name: clean_name(name)?,
@@ -466,13 +496,13 @@ pub fn save(
     result
 }
 
-pub fn rename(user_data: &Path, id: &str, name: &str, now: i64) -> Result<UserSkinPreset, String> {
+pub fn rename(user_data: &Path, id: &str, name: &str, now: i64) -> SkinResult<UserSkinPreset> {
     let mut index = load_index(user_data)?;
     let preset = index
         .presets
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or_else(|| "not found".to_string())?;
+        .ok_or(SkinPresetError::NotFound)?;
     preset.name = clean_name(name)?;
     preset.updated_at = now;
     let out = preset.clone();
@@ -480,16 +510,16 @@ pub fn rename(user_data: &Path, id: &str, name: &str, now: i64) -> Result<UserSk
     Ok(out)
 }
 
-pub fn delete(user_data: &Path, id: &str, now: i64) -> Result<(), String> {
+pub fn delete(user_data: &Path, id: &str, now: i64) -> SkinResult<()> {
     let mut index = load_index(user_data)?;
     if !index.presets.iter().any(|p| p.id == id) {
-        return Err("not found".to_string());
+        return Err(SkinPresetError::NotFound);
     }
     let dir = slot(user_data, id)?;
     let tomb = root(user_data).join(format!(".delete-{id}-{now:x}"));
     let moved = dir.exists();
     if moved {
-        std::fs::rename(&dir, &tomb).map_err(|e| e.to_string())?;
+        std::fs::rename(&dir, &tomb)?;
     }
     index.presets.retain(|p| p.id != id);
     if let Err(error) = write_index(user_data, &index) {
@@ -615,5 +645,24 @@ mod tests {
         assert!(load_index(&user).expect("index").presets.is_empty());
         assert!(!user.join("skins").join(saved.preset.id).exists());
         let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// TD-12：枚举化后的 `Display` 与原错误串逐字相同（日志口径不变）。
+    #[test]
+    fn error_display_matches_legacy_strings() {
+        use super::SkinPresetError as E;
+        assert_eq!(E::InvalidName.to_string(), "invalid name");
+        assert_eq!(E::JsonTooBig.to_string(), "json too big");
+        assert_eq!(E::InvalidJson.to_string(), "invalid json");
+        assert_eq!(E::InvalidId.to_string(), "invalid id");
+        assert_eq!(E::InvalidIndex.to_string(), "invalid index");
+        assert_eq!(E::InvalidImage.to_string(), "invalid image");
+        assert_eq!(E::NotFound.to_string(), "not found");
+        assert_eq!(
+            E::IdExhausted.to_string(),
+            "could not allocate skin preset id"
+        );
+        let io = std::io::Error::other("boom");
+        assert_eq!(E::from(io).to_string(), "boom");
     }
 }

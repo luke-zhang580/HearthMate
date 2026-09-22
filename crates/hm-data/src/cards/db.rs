@@ -1,4 +1,4 @@
-//! 卡牌库（`src/main/cards.ts` 的 `CardsDb` 类）。
+//! 卡牌库（`archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类）。
 //!
 //! 来自 HearthstoneJSON（<https://hearthstonejson.com>），按语言缓存到本地；冷启动可用随包
 //! 裁剪快照兜底。实现 [`hm_core::CardsDb`]，供 hm-core 的解析与 VM 组装查询。
@@ -37,7 +37,7 @@ use crate::cards::snapshot::{
 };
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpRequest};
 use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
-use hm_core::rules::gen_pool::{card_matches_gen_pool, GenPoolCard, GenPoolFilter};
+use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -821,7 +821,7 @@ impl CardsDb {
 
     /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列。
     ///
-    /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表归 W1-rules）：
+    /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表在 `hm_core::rules`）：
     /// 同名多版本时优先保留触发规则表覆盖的版本。传 `|_| false` 即退化为「先到先得」。
     pub fn secrets_of_class_with(
         &self,
@@ -870,7 +870,7 @@ impl CardsDb {
     /// 生成 / 发现池：可收藏、非 VANILLA、格式合法、符合 `matches` 过滤；按卡名去重。
     /// 标准模式同名优先保留 CORE 系列。
     ///
-    /// `matches` 对应 TS 的 `cardMatchesGenPool(c, filter, klass)`（`hs/outFinder`，归 W1-rules）。
+    /// `matches` 对应 TS 的 `cardMatchesGenPool(c, filter, klass)`（`hs/outFinder`，在 `hm_core::rules::gen_pool`）。
     /// `cache_key` 由调用方给出（TS 用 `JSON.stringify(filter)`），确保不同过滤条件不串缓存。
     pub fn collectible_pool_with(
         &self,
@@ -1528,7 +1528,7 @@ pub fn pick_newest_related(candidates: &[(Value, i64)], now_ms: i64) -> Option<R
 
 impl hm_core::CardsDb for CardsDb {
     /* 下面的转发都调到**同名固有方法**上（固有方法优先于 trait 方法解析），
-    不会自递归；语义与 TS `src/main/cards.ts` 的同名方法逐条对应。 */
+    不会自递归；语义与 TS `archive/electron-ts:src/main/cards.ts` 的同名方法逐条对应。 */
 
     fn get(&self, card_id: &str) -> Option<&CardData> {
         self.get(card_id)
@@ -1559,7 +1559,7 @@ impl hm_core::CardsDb for CardsDb {
         self.secrets_of_class_with(class, format.into(), |_| false)
     }
 
-    /// 生成 / 发现池（W2-core 收口后的签名，直通 [`CardsDb::collectible_pool_filtered`]）。
+    /// 生成 / 发现池（直通 [`CardsDb::collectible_pool_filtered`]）。
     fn collectible_pool(
         &self,
         filter: &GenPoolFilter,
@@ -1596,17 +1596,6 @@ impl hm_core::CardsDb for CardsDb {
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         self.bg_minions_by_tier()
     }
-}
-
-/// [`CardData`] → `hm_core::rules` 看的卡面投影（[`GenPoolCard`]）。
-///
-/// TS 侧 `cardMatchesGenPool` 直接吃 `CardData`；Rust 侧规则层不认识卡库类型，
-/// 用这个只读子集传参。字段一一对应，没有任何口径转换。
-#[must_use]
-pub fn gen_pool_card_of(c: &CardData) -> GenPoolCard {
-    // 本体在 hm-core（W2-core 把它挪过去了：`dynamicRelated` 的生成池支也要同一份投影，
-    // 两边各写一份迟早会漂）。这里保留同名薄封装，不动既有调用点。
-    hm_core::rules::gen_pool::gen_pool_card_of(c)
 }
 
 /* ═══════════════════════ 内部类型与工具 ═══════════════════════ */
@@ -2455,7 +2444,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// trait 侧的 `collectible_pool`（W2-core 签名）与本包的
+    /// trait 侧的 `collectible_pool` 与本包的
     /// `collectible_pool_filtered` 同口径：格式裁剪照旧，过滤器为空即全卡池。
     #[test]
     fn trait_collectible_pool_applies_format_and_filter() {

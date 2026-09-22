@@ -1,10 +1,10 @@
 //! 构筑 VM 金标对拍：`fixtures/golden/power/<case>/` → [`hm_core::tracker::Tracker`]。
 //!
-//! # 全集严格比对（W2-core 去掩码）
+//! # 全集严格比对（无掩码）
 //!
-//! 波次 1 的规则表与战棋还是 `NoRules` / `NoBg` 空实现，依赖它们的 VM 字段
+//! 早期规则表与战棋还是 `NoRules` / `NoBg` 空实现，依赖它们的 VM 字段
 //! （`bg` / `bgPool` / `secrets.candidates` / 86 个 `*Synergy` / 54 组计数 /
-//! 战棋局的 `opp`）当时从比对中剔除，掩码外 413/413。W2-core 把三条接缝接上之后
+//! 战棋局的 `opp`）当时从比对中剔除，掩码外 413/413。三条接缝接上之后
 //! **掩码全部撤除**：`game` / `deck` / `opp` / `secrets` / `grave` / `board` /
 //! `counters` / `effects` / `discover` / `bg` / `bgPool` 十一个键逐字段相等，
 //! 目标 421/421。
@@ -22,14 +22,14 @@
 //!
 //! # 两个曾经「无法复现输入」的桶都已消失
 //!
-//! 1. **分块归属**（曾 7 个 case）。`meta.chunks` 按**行数**切批，而波次 1 的
+//! 1. **分块归属**（曾 7 个 case）。`meta.chunks` 按**行数**切批，而早期的
 //!    tracker 只能吃事件流（行 → 事件不是一对一），混批 case 还原不出切点，只好整串喂。
 //!    现在按 `chunks[].lines` 切 `input.log`、逐批过解析器再喂 tracker，批次标志
 //!    （`catchup` / `catchupFinal`）与导出时逐批一致——顺带把「解析器 + 追踪器」端到端接了起来。
 //! 2. **输入未完整导出**（曾 1 个：`real-arena-underground-2026-09-10`）。该 case 还喂了
 //!    Decks.log 与 Arena.log；金标其实一直有这两份文件，只是 `meta` 没登记、重放器没喂。
 //!    导出器现在写 `meta.inputs`，本测试按它逐份喂。**Arena.log 不进 Tracker**：
-//!    导出器那边它喂的是 `ArenaStore`（hm-data / W1-stores），与构筑 VM 无关，
+//!    导出器那边它喂的是 `ArenaStore`（hm-data），与构筑 VM 无关，
 //!    对应的对拍在 `tests/arena.rs`。
 //!
 //! # `sim*` 字段：契约差异，两侧一起剔除
@@ -491,7 +491,7 @@ fn tracker_vm_matches_golden() {
         }
         println!("下一步：node scripts/golden-diff-check.mjs 核对 diff 只落在预期路径上");
     }
-    println!("── W2-core 构筑 VM 金标对拍（全集，无掩码）──");
+    println!("── 构筑 VM 金标对拍（全集，无掩码）──");
     println!(
         "通过 {passed}/{total}（{:.2}%）",
         if total == 0 {

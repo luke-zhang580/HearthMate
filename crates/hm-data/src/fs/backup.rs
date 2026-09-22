@@ -1,4 +1,4 @@
-//! 备份包与恢复入口（TS：`src/main/fsSafe.ts` 的 `BACKUP_*` / `backup*` /
+//! 备份包与恢复入口（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `BACKUP_*` / `backup*` /
 //! `listCorruptBackups` / `restoreUserDataFiles` / `userDataFile`）。
 //!
 //! # 备份包长什么样

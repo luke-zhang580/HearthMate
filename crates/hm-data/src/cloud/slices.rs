@@ -1,4 +1,4 @@
-//! Firestone 公开统计切片白名单（`src/main/cloudSlices.ts`）。
+//! Firestone 公开统计切片白名单（`archive/electron-ts:src/main/cloudSlices.ts`）。
 //!
 //! 时间窗来自 Firestone 开发者文档：`last-patch` / `past-seven` / `past-three`（构筑与战棋）。
 //! 竞技场时间窗不同（`past-3` / `past-7` / `past-20`，构筑拼写会 403），见 [`ARENA_TIME_SLICES`]。
@@ -179,47 +179,6 @@ pub fn default_cloud_slice() -> CloudSlice {
     }
 }
 
-/// overlay 云切片尾注：先后手 + 对手职业键（职业名由 renderer 翻译）。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConstructedSliceFlags {
-    pub play: bool,
-    pub coin: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vs_class: Option<String>,
-}
-
-/// TS 的 `constructedSliceFlags`。
-#[must_use]
-pub fn constructed_slice_flags(
-    coin_play: Option<&str>,
-    opponent_class: Option<&str>,
-) -> ConstructedSliceFlags {
-    let klass: Option<String> = opponent_class
-        .map(|s| {
-            s.chars()
-                .filter(char::is_ascii_alphabetic)
-                .collect::<String>()
-                .to_ascii_uppercase()
-        })
-        .filter(|s| !s.is_empty());
-    ConstructedSliceFlags {
-        play: coin_play == Some("play"),
-        coin: coin_play == Some("coin"),
-        vs_class: klass,
-    }
-}
-
-/// 云切片尾注文案：有 bits 才加 ` · a · b`。
-#[must_use]
-pub fn constructed_slice_suffix_text(bits: &[String]) -> String {
-    if bits.is_empty() {
-        String::new()
-    } else {
-        format!(" · {}", bits.join(" · "))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,24 +264,5 @@ mod tests {
         assert_eq!(s.bg_mmr_slice, "mmr-100");
         assert_eq!(s.arena_time_slice.as_deref(), Some("last-patch"));
         assert!(s.constructed_format.is_none());
-    }
-
-    #[test]
-    fn slice_flags_normalize_class_key() {
-        let flags = constructed_slice_flags(Some("coin"), Some("death-knight"));
-        assert!(flags.coin && !flags.play);
-        assert_eq!(flags.vs_class.as_deref(), Some("DEATHKNIGHT"));
-        let none = constructed_slice_flags(None, Some("123"));
-        assert!(!none.coin && !none.play);
-        assert!(none.vs_class.is_none());
-    }
-
-    #[test]
-    fn suffix_text_only_when_bits_present() {
-        assert_eq!(constructed_slice_suffix_text(&[]), "");
-        assert_eq!(
-            constructed_slice_suffix_text(&["先手".into(), "对法师".into()]),
-            " · 先手 · 对法师"
-        );
     }
 }

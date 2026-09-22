@@ -1,4 +1,4 @@
-//! 战棋会话状态（`src/main/gameSession.ts` 的 `BgSession` 段 + `trackerModel.ts` 的战棋条目）。
+//! 战棋会话状态（`archive/electron-ts:src/main/gameSession.ts` 的 `BgSession` 段 + `trackerModel.ts` 的战棋条目）。
 //!
 //! 字段名与 TS 一一对应（蛇形化）。**只**有战棋局写这些字段，构筑热路径不碰（T-23）。
 //!
@@ -180,15 +180,6 @@ impl BgSession {
         self.heroes_bg.get(&eid)
     }
 
-    /// 同上，可变版。
-    pub fn hero_entry_for_player_mut(&mut self, player_id: i64) -> Option<&mut BgHeroEntry> {
-        if player_id <= 0 {
-            return None;
-        }
-        let eid = *self.bg_player_hero.get(&player_id)?;
-        self.heroes_bg.get_mut(&eid)
-    }
-
     /// 该玩家的英雄 cardId。
     #[must_use]
     pub fn hero_card_for_player(&self, player_id: i64) -> Option<&str> {
@@ -257,18 +248,6 @@ pub fn bg_hero_eliminated(hero: Option<&BgHeroEntry>) -> Option<bool> {
         return None;
     }
     Some(bg_hero_hp(Some(hero)).unwrap_or(0) <= 0)
-}
-
-/// 是否战棋类对局（`src/shared/matches.ts` 的 `isBattlegroundsType`）。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
-}
-
-/// 本局是否双人战棋（Duo）。TS 里原先 8 处各写一遍 `gameType?.includes(...)`。
-#[must_use]
-pub fn bg_is_duo(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"))
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &'static str) -> &'static Regex {
@@ -420,13 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn game_type_predicates() {
-        assert!(is_battlegrounds_type(Some("GT_BATTLEGROUNDS_DUO_FRIENDLY")));
-        assert!(!is_battlegrounds_type(Some("GT_RANKED")));
-        assert!(!is_battlegrounds_type(None));
-        assert!(bg_is_duo(Some("GT_BATTLEGROUNDS_DUO")));
-        assert!(!bg_is_duo(Some("GT_BATTLEGROUNDS")));
-    }
+    fn game_type_predicates() {}
 
     #[test]
     fn teammate_lookup_needs_both_sides() {

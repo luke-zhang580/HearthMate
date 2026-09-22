@@ -1,4 +1,4 @@
-//! 密钥存储（`src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
+//! 密钥存储（`archive/electron-ts:src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
 //!
 //! 需要长期保存的三个密钥：
 //!
@@ -37,7 +37,7 @@
 //!    状态页提示「旧的 OBS 浏览器源地址已失效，请重新复制」）——TS 版在跨机器恢复
 //!    safeStorage 密文时走的就是这条路径，用户对它的表现已经熟悉。
 //!
-//! 这条口径由 [`decode_settings_secret`] 单点实现，W1-shell 的设置加载直接调用。
+//! 这条口径由 [`decode_settings_secret`] 单点实现，设置加载（`settings.rs`）直接调用。
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -56,7 +56,7 @@ pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_H
 /// 凭据管理器里的服务名（Windows 凭据的 Target Name 前缀）。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
-/// Electron `safeStorage` 密文的前缀（`src/main/settings.ts:17`）。
+/// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
 pub const ENCRYPTED_SECRET_PREFIX: &str = "safeStorage:v1:";
 
 /// Electron 版覆盖页 token 的独立文件（`userData/http-overlay.token`，CR-38 迁移源）。
@@ -69,14 +69,6 @@ pub const SECRETS_FILE_NAME: &str = "secrets.json";
 #[must_use]
 pub fn is_encrypted_secret(value: &str) -> bool {
     value.starts_with(ENCRYPTED_SECRET_PREFIX)
-}
-
-/// 剥掉 `safeStorage:v1:` 前缀（`settings.ts:23 unwrapEncryptedSecret`）。
-///
-/// 只用于诊断与迁移判断——载荷本身 Rust 解不开。
-#[must_use]
-pub fn unwrap_encrypted_secret(value: &str) -> Option<&str> {
-    value.strip_prefix(ENCRYPTED_SECRET_PREFIX)
 }
 
 /// 从 `settings.json` 里读出的密钥值 → 可用的明文。
@@ -422,8 +414,8 @@ pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, Integrati
 mod tests {
     use super::{
         decode_settings_secret, is_encrypted_secret, load_overlay_token, rotate_overlay_token,
-        unwrap_encrypted_secret, FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS,
-        ENCRYPTED_SECRET_PREFIX, KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
+        FileStore, MemoryStore, SecretStore, ALL_SECRET_KEYS, ENCRYPTED_SECRET_PREFIX,
+        KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
     use crate::integrations::http_overlay::token_is_well_formed;
@@ -434,8 +426,6 @@ mod tests {
     fn electron_ciphertext_is_treated_as_missing() {
         assert!(is_encrypted_secret("safeStorage:v1:AQID"));
         assert!(!is_encrypted_secret("plain"));
-        assert_eq!(unwrap_encrypted_secret("safeStorage:v1:AQID"), Some("AQID"));
-        assert_eq!(unwrap_encrypted_secret("plain"), None);
         // 解不开的密文一律视为缺失，不能把密文当明文用
         assert_eq!(decode_settings_secret("safeStorage:v1:AQID"), None);
         assert_eq!(decode_settings_secret(""), None);

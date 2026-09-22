@@ -9,68 +9,12 @@
 //! 该有的那些——这样「谁能调哪条命令」在**进入命令体之前**就被 Tauri 拦下一道，
 //! 与命令体内按 `Window::label()` 的自查构成纵深（见 `src/ipc/mod.rs` 头注释）。
 //!
-//! 清单与 `hm_app::ipc::IPC_COMMANDS` 必须一致；两边的对齐由
+//! 命令清单与 `hm_app::ipc::IPC_COMMANDS` 是**同一个文件**（`src/ipc/commands.rs`，两边
+//! `include!`）；它与 `IPC_CHANNEL_POLICY` / capabilities 的对齐由
 //! `ipc::tests::command_list_matches_policy` 与 `ipc::tests::capabilities_match_policy` 锁死。
 
-/// 56 条命令（snake_case）。顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`。
-const IPC_COMMANDS: &[&str] = &[
-    "get_state",
-    "renderer_ready",
-    "set_lang",
-    "set_setting",
-    "import_deck",
-    "clear_deck",
-    "import_opp_deck",
-    "clear_opp_deck",
-    "refresh_cards",
-    "get_match_page",
-    "get_match_summary",
-    "get_archive_summary",
-    "get_arena_runs",
-    "set_arena_mode",
-    "set_match_note",
-    "deck_lib_list",
-    "analyze_deck",
-    "deck_lib_save",
-    "deck_lib_update",
-    "deck_lib_delete",
-    "deck_lib_save_current",
-    "overlay_set_ignore",
-    "open_logs_dir",
-    "open_backups_dir",
-    "recheck_log_config",
-    "get_card_details",
-    "toggle_secret",
-    "get_http_overlay_url",
-    "rotate_http_overlay_token",
-    "simulate_bg_battle",
-    "export_matches_csv",
-    "backup_data",
-    "export_diagnostics",
-    "restore_data",
-    "clear_matches",
-    "save_share_image",
-    "encode_deck",
-    "decode_deck",
-    "import_opp_from_match",
-    "export_match_replay",
-    "search_cards",
-    "hero_dbf_for_class",
-    "get_deck_stats",
-    "skin_pick_image",
-    "skin_remove_image",
-    "skin_export",
-    "skin_import",
-    "skin_preset_list",
-    "skin_preset_save",
-    "skin_preset_rename",
-    "skin_preset_delete",
-    "skin_preset_select",
-    "focus_main",
-    "overlay_hint_shown",
-    "overlay_notify",
-    "renderer_log",
-];
+// `IPC_COMMANDS`：与 `hm_app::ipc` 同源（`src/ipc/commands.rs`，AR-13）。
+include!("src/ipc/commands.rs");
 
 /// 前端产物缺失时给出可读报错（EN-16）。
 ///
@@ -98,12 +42,12 @@ fn ensure_frontend_dist() {
 fn main() {
     ensure_frontend_dist();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
-    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由 W1-frontend 定
+    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端构建（`scripts/stage-tauri-frontend.mjs`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
     println!("cargo:rerun-if-changed=../../dist/tauri");
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(IPC_COMMANDS)),
+            .app_manifest(tauri_build::AppManifest::new().commands(&IPC_COMMANDS)),
     )
     .expect("tauri-build 失败");
 }

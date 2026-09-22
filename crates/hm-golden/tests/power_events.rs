@@ -1,7 +1,7 @@
 //! Power.log 逐事件金标对拍：`fixtures/golden/power/<case>/events.jsonl`
 //! ←→ `hm_core::log::power::PowerLogParser`。
 //!
-//! 重放口径与导出器（`src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
+//! 重放口径与导出器（`archive/electron-ts:src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
 //! 按 `meta.json.chunks` 把 `input.log` 切回当初 `Tracker.feedPower` 的批次，逐行喂解析器。
 //!
 //! `catchup` / `catchupFinal` 两个标志 **TS 侧并不传给 `PowerLogParser`**

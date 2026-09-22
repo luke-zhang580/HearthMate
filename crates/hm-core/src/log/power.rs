@@ -1,4 +1,4 @@
-//! `src/main/hs/powerLog.ts` 的逐函数机械翻译。
+//! `archive/electron-ts:src/main/hs/powerLog.ts` 的逐函数机械翻译。
 //!
 //! Power.log 解析器：把炉石输出的 `GameState.DebugPrintPower()` 日志流还原成
 //! 实体（entity）/ 标签（tag）状态机，并对外发出语义化事件
@@ -51,11 +51,7 @@ fn int_or_none(s: &str) -> Option<i64> {
     }
 }
 
-/// 战棋类对局判定单源在 `src/shared/matches.ts`（O-03）。
-#[must_use]
-pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
-}
+use crate::game_type::is_battlegrounds_type;
 
 /// 英雄判定：CARDTYPE 已知时只信标签（避免 id 启发误伤随从）；
 /// 无标签时按 id 启发（战棋英雄常为 `TB_BaconShop_HERO_*` / `BGDUO_HERO_*`，不带 `HERO_` 前缀）。
@@ -2588,7 +2584,7 @@ impl PowerLogParser {
 
 #[cfg(test)]
 mod tests {
-    use super::{entity_is_hero, is_battlegrounds_type, js_parse_int, PowerLogParser};
+    use super::{entity_is_hero, js_parse_int, PowerLogParser};
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
@@ -2618,8 +2614,6 @@ mod tests {
         let mut with_type = IndexMap::new();
         with_type.insert("CARDTYPE".to_owned(), "MINION".to_owned());
         assert!(!entity_is_hero("HERO_01", &with_type));
-        assert!(is_battlegrounds_type(Some("GT_BATTLEGROUNDS_DUO")));
-        assert!(!is_battlegrounds_type(None));
     }
 
     #[test]

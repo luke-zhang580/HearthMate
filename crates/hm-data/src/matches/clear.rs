@@ -1,4 +1,4 @@
-//! 「手动清除战绩」的纯逻辑（TS：`src/main/matchesClear.ts`）。
+//! 「手动清除战绩」的纯逻辑（TS：`archive/electron-ts:src/main/matchesClear.ts`）。
 //!
 //! 破坏性动作原则（规格 §3.1）：**备份先于清空；备份失败即放弃，不碰 store**；
 //! 结果里带上备份路径，用户随时能把 `matches.pre-clear-<ts>.json` 改名回

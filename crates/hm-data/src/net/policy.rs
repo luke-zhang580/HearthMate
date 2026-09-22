@@ -1,4 +1,4 @@
-//! 受限 fetch 的**策略纯函数**（TS：`src/main/fetchSafe.ts`）。
+//! 受限 fetch 的**策略纯函数**（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
 //!
 //! 这里一行网络 IO 都没有：重定向白名单、重试判据、退避时长、体积上限、代理规则
 //! 全是可单测的纯函数。真正发请求的那一层在 [`super::http_client`]。

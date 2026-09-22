@@ -1,4 +1,4 @@
-//! 炉石安装目录探测与进程存活判定（`src/main/hsPath.ts` 的 Rust 对位）。
+//! 炉石安装目录探测与进程存活判定（`archive/electron-ts:src/main/hsPath.ts` 的 Rust 对位）。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -11,7 +11,7 @@
 //! | `hsDirCacheTtlMs` / `hsDirCacheFresh` / `HsDirCacheEntry` | [`hs_dir_cache_ttl_ms`] / [`HsDirCache`] |
 //! | `pickHsInstallDir` | [`pick_hs_install_dir`] |
 //! | `resolveHsLogsDir` | [`resolve_hs_logs_dir`] |
-//! | `hsProcessListedInTasklist` / `tasklistExePath` / … | [`hs_process_listed_in_tasklist`] / [`tasklist_exe_path`] / … |
+//! | `hsProcessListedInTasklist` / `tasklistExePath` | 不移植：进程探测走 `memory::hearthstone_pid`（Toolhelp 快照），不再 fork `tasklist` |
 //!
 //! 本模块拼的全是 Windows 盘符 / System32 路径，固定用 `\` 语义，
 //! 避免在非 Windows 机器上（离线回放、跑测试）产出混合分隔符。
@@ -287,40 +287,6 @@ pub fn resolve_hs_logs_dir(
 
 /// 进程探测节拍（AR-07：独立循环，不受 `memoryReaderEnabled` 门控；旧值 8 s 且依赖跟窗）。
 pub const HS_PROCESS_CHECK_MS: u64 = 2000;
-pub const HS_TASKLIST_TIMEOUT_MS: u64 = 5000;
-
-/// `tasklist /NH` 输出是否含炉石进程（大小写不敏感）。
-#[must_use]
-pub fn hs_process_listed_in_tasklist(stdout: &str) -> bool {
-    stdout.to_ascii_lowercase().contains("hearthstone.exe")
-}
-
-#[must_use]
-pub fn windows_system32_path(system_root: Option<&str>, parts: &[&str]) -> String {
-    let base = system_root
-        .filter(|s| !s.is_empty())
-        .unwrap_or(r"C:\Windows");
-    let mut out = format!("{}\\System32", base.trim_end_matches('\\'));
-    for p in parts {
-        out.push('\\');
-        out.push_str(p);
-    }
-    out
-}
-
-#[must_use]
-pub fn tasklist_exe_path(system_root: Option<&str>) -> String {
-    windows_system32_path(system_root, &["tasklist.exe"])
-}
-
-#[must_use]
-pub fn powershell_exe_path(system_root: Option<&str>) -> String {
-    windows_system32_path(
-        system_root,
-        &["WindowsPowerShell", "v1.0", "powershell.exe"],
-    )
-}
-
 /// Windows 上炉石必须在跑才跟进程走；其它平台不拦（日志 / OBS / overlay 共用）。
 #[must_use]
 pub fn hs_process_allows_action(
@@ -350,21 +316,13 @@ pub fn hs_process_state_should_broadcast(
     running != last_running || had_detection_error
 }
 
-/// 炉石刚刚退出（用于关悬浮层 / 停 OBS）。
-#[must_use]
-pub fn hs_process_just_exited(was_running: bool, running: bool) -> bool {
-    was_running && !running
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         detect_hs_install_dirs, hs_dir_cache_ttl_ms, hs_install_candidates,
         hs_install_candidates_static, hs_install_dirs_from_product_db, hs_process_allows_action,
-        hs_process_just_exited, hs_process_listed_in_tasklist, hs_process_state_should_broadcast,
-        is_hs_install_dir, pick_hs_install_dir, powershell_exe_path, product_db_path,
-        resolve_hs_logs_dir, tasklist_exe_path, HsDirCache, HS_DIR_HIT_TTL_MS,
-        HS_DIR_MISS_MAX_TTL_MS,
+        hs_process_state_should_broadcast, is_hs_install_dir, pick_hs_install_dir, product_db_path,
+        resolve_hs_logs_dir, HsDirCache, HS_DIR_HIT_TTL_MS, HS_DIR_MISS_MAX_TTL_MS,
     };
 
     #[test]
@@ -513,15 +471,6 @@ G:/HearthstoneBeta\x00" as &[u8];
 
     #[test]
     fn process_helpers() {
-        assert!(hs_process_listed_in_tasklist(
-            "HEARTHSTONE.EXE  1234 Console"
-        ));
-        assert!(!hs_process_listed_in_tasklist("explorer.exe"));
-        assert_eq!(tasklist_exe_path(None), r"C:\Windows\System32\tasklist.exe");
-        assert_eq!(
-            powershell_exe_path(Some(r"D:\Win")),
-            r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe"
-        );
         use crate::policy::Platform;
         assert!(hs_process_allows_action(Platform::Other, false));
         assert!(!hs_process_allows_action(Platform::Windows, false));
@@ -541,7 +490,5 @@ G:/HearthstoneBeta\x00" as &[u8];
             hs_process_state_should_broadcast(true, true, true),
             "曾探测失败也要补一帧"
         );
-        assert!(hs_process_just_exited(true, false));
-        assert!(!hs_process_just_exited(false, false));
     }
 }

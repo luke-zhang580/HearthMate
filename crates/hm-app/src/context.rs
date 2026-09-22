@@ -1,4 +1,4 @@
-//! 主进程运行时状态（`src/main/mainContext.ts` 的 `AppContext`）。
+//! 主进程运行时状态（`archive/electron-ts:src/main/mainContext.ts` 的 `AppContext`）。
 //!
 //! TS 版把 40+ 个模块级 `let` 收进一个对象并按「谁拥有写权」分组；这里沿用同一分组，
 //! 但把它放进 `tauri::State<AppContext>`，内部用一把 [`Mutex`] 保护。
@@ -9,11 +9,12 @@
 //! 所有命令都走 [`AppContext::with`]：在闭包里算出「要做什么」，出闭包后再做。
 //! 广播同理：[`crate::state::Broadcaster::flush`] 在锁内算出 `Vec<Emit>`，锁外发。
 //!
-//! # W2 占位
+//! # `TrackerLike`：引擎的借出接缝
 //!
-//! hm-core 的对局追踪器在本波次（W2-engine）并行开发，这里仍用 [`TrackerLike`] 占位。
+//! 生产装配的是 [`crate::engine::Engine`]；[`TrackerLike`] 只剩「借出引擎」一个用途（`--replay`
+//! 重放在锁外跑时临时换进 [`StubTracker`]），以及引擎装配前的启动窗口。
 //!
-//! 数据层已在 W2-data 落地：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / meta / 云统计一律住在
+//! 数据层：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / meta / 云统计一律住在
 //! [`crate::stores::Stores`] 里，挂在 [`AppContext`] 的**锁外**（`Ctx` 锁内不得做 IO）。
 //! 原先的 `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已随之删除，
 //! 命令体改成先 [`AppContext::stores`] 再调用存储。
@@ -30,9 +31,9 @@ use crate::policy::InteractiveRect;
 use crate::settings::SettingsStore;
 use crate::state::Broadcaster;
 
-/* ─────────────────────────── W2 trait 占位 ─────────────────────────── */
+/* ─────────────────────────── TrackerLike ─────────────────────────── */
 
-/// 对局追踪器（W2-engine 的真实现是 [`crate::engine::Engine`]）。
+/// 对局追踪器（真实现是 [`crate::engine::Engine`]）。
 ///
 /// # 为什么还留着这个 trait
 ///
@@ -74,7 +75,7 @@ pub trait TrackerLike: std::fmt::Debug + Send {
     fn toggle_secret(&mut self, card_id: &str);
 }
 
-/// 空实现：命令链路可跑通，业务结果为空（W2-engine 换 `hm_core::tracker::Tracker`）。
+/// 空实现：命令链路可跑通，业务结果为空（引擎装配前 / 被 `--replay` 借出时的占位）。
 #[derive(Debug, Default)]
 pub struct StubTracker;
 

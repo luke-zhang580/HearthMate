@@ -1,8 +1,8 @@
 //! `impl RulesProvider for RuleSet`：把 [`super::RuleSet`] 接到
-//! [`crate::tracker::rules_api::RulesProvider`] 上（W2-core 的接线之一）。
+//! [`crate::tracker::rules_api::RulesProvider`] 上（四条接线之一）。
 //!
-//! 波次 1 两个包并行：W1-tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
-//! 空实现，W1-rules 只落地了表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**
+//! tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
+//! 空实现，规则层只提供表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**
 //! —— 每一项都是「trait 方法 → `RuleSet` 同名函数」的直通，外加三类机械转换：
 //!
 //! | 转换 | 原因 |

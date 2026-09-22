@@ -3,14 +3,14 @@
 //! # 通道名 ↔ 命令名的映射
 //!
 //! Electron 版的 55 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
-//! 登记面见 `src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
+//! 登记面见 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
 //! 命令名恒等于函数名。因此：
 //!
 //! **函数名 = 通道名的 snake_case 形式**，前端 shim 在 `invoke()` 里把 `-` 换成 `_`：
 //!
 //! ```ts
-//! // src/renderer/src/tauri/api.ts（W1-frontend 交付）
+//! // src/renderer/src/tauri/api.ts
 //! const cmd = (channel: string) => channel.replace(/-/g, '_');
 //! export const invokeIpc = (channel: string, args?: Record<string, unknown>) =>
 //!   window.__TAURI__.core.invoke(cmd(channel), args);
@@ -44,7 +44,7 @@
 //!   `set_ignore_cursor_events(true)` 的窗口上根本不会到达，只靠前端上报布尔值会死锁在
 //!   「穿透了 → 收不到 hover → 永远不解除穿透」。矩形上限 64 条。
 //!
-//! 与 W1-frontend 的约定：面板显隐 / 拖动 / 缩放后各上报一次全量矩形；
+//! 与渲染层的约定：面板显隐 / 拖动 / 缩放后各上报一次全量矩形；
 //! 空列表 = 「没有可交互区域」= 整层穿透。
 //!
 //! # 角色 ACL（两道，纵深）
@@ -73,7 +73,7 @@ pub mod validate;
 
 use serde::Serialize;
 
-/// 窗口角色，与 `src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
+/// 窗口角色，与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IpcRole {
@@ -89,7 +89,7 @@ pub enum IpcRole {
 ///
 /// label 约定与 capabilities 一致：`main` / `overlay` / `panel-<deck|opp|bg|arena>`。
 /// **注意**：`panel-` 前缀在这里只做粗匹配，真正的四个面板名由
-/// [`crate::policy::ExtraPanel::from_label`] 收口——`role_of` 宽一点没关系，
+/// [`crate::policy::EXTRA_PANELS`] 收口——`role_of` 宽一点没关系，
 /// 因为除了这四个，别的 `panel-*` 窗口我们根本不会创建。
 #[must_use]
 pub fn role_of(label: &str) -> Option<IpcRole> {
@@ -487,68 +487,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     },
 ];
 
-/// 全部 56 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
-///
-/// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
-/// 而 `String` 算不出 `'static`。`tests::command_list_matches_policy` 锁死两边一致。
-pub const IPC_COMMANDS: [&str; 56] = [
-    "get_state",
-    "renderer_ready",
-    "set_lang",
-    "set_setting",
-    "import_deck",
-    "clear_deck",
-    "import_opp_deck",
-    "clear_opp_deck",
-    "refresh_cards",
-    "get_match_page",
-    "get_match_summary",
-    "get_archive_summary",
-    "get_arena_runs",
-    "set_arena_mode",
-    "set_match_note",
-    "deck_lib_list",
-    "analyze_deck",
-    "deck_lib_save",
-    "deck_lib_update",
-    "deck_lib_delete",
-    "deck_lib_save_current",
-    "overlay_set_ignore",
-    "open_logs_dir",
-    "open_backups_dir",
-    "recheck_log_config",
-    "get_card_details",
-    "toggle_secret",
-    "get_http_overlay_url",
-    "rotate_http_overlay_token",
-    "simulate_bg_battle",
-    "export_matches_csv",
-    "backup_data",
-    "export_diagnostics",
-    "restore_data",
-    "clear_matches",
-    "save_share_image",
-    "encode_deck",
-    "decode_deck",
-    "import_opp_from_match",
-    "export_match_replay",
-    "search_cards",
-    "hero_dbf_for_class",
-    "get_deck_stats",
-    "skin_pick_image",
-    "skin_remove_image",
-    "skin_export",
-    "skin_import",
-    "skin_preset_list",
-    "skin_preset_save",
-    "skin_preset_rename",
-    "skin_preset_delete",
-    "skin_preset_select",
-    "focus_main",
-    "overlay_hint_shown",
-    "overlay_notify",
-    "renderer_log",
-];
+// `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
+include!("commands.rs");
 
 /// 通道 → 登记项。
 #[must_use]
@@ -873,7 +813,7 @@ mod tests {
 
     /// 入参名与前端 shim 的唯一登记面逐条对拍。
     ///
-    /// 这条用例是补出来的：本波次收口时发现五条通道的形参名与
+    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
     /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
     /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
     /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）

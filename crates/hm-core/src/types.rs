@@ -1540,10 +1540,10 @@ pub enum BgSimUnknownInput {
 /// 本项目恒为 [`Unsupported`](Self::Unsupported)：战斗模拟不移植（规格 §0.1）。
 /// 另外五个值是 TS 版的判定结果，读旧战绩 / 旧缓存时还会遇到，故整份保留。
 ///
-/// **契约变更（W1-bg）**：`'unsupported'` 是本包新加的，已同步进
-/// `src/shared/types.ts` 的联合、`src/shared/overlay/bg.ts` 的
-/// `SIM_UNSUPPORTED_REASONS` 白名单与 `locales/{zh-CN,en-US}.json` 的
-/// `bg.simUnsupported.unsupported`。
+/// **契约**：`'unsupported'` 是 Rust 版新加的取值，与 `src/shared/types.ts` 的联合、
+/// `src/shared/overlay/bg.ts` 的 `SIM_UNSUPPORTED_REASONS` 白名单与
+/// `locales/{zh-CN,en-US}.json` 的 `bg.simUnsupported.unsupported` 一致。
+/// 渲染层的模拟交互（重算 / 战斗工具 / 盘面导入导出）已随 TD-06 删除，只剩 fail-close 提示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgSimUnsupportedReason {
@@ -2822,7 +2822,7 @@ pub fn default_counter_modes() -> CounterModes {
 contract_custom_default! {
     /// 应用设置。字段与 TS `AppSettings` 逐条对应（98 项，全部必填）。
     ///
-    /// [`Default`] 实现照抄 `src/main/settings.ts` 的 `defaultSettings('en-US')`
+    /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
     pub struct AppSettings {
         pub lang: Lang,
@@ -3036,7 +3036,7 @@ contract_custom_default! {
 }
 
 impl Default for AppSettings {
-    /// 照抄 `src/main/settings.ts` 的 `defaultSettings('en-US')`。
+    /// 照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`。
     ///
     /// `lang` 在 TS 侧按 OS locale 选 zh-CN / en-US；Rust 侧的 `Default` 没有 locale
     /// 可读，取 `ZhCn`（与 `Lang::default()` 一致），真实值由 hm-app 启动时按系统
@@ -3169,7 +3169,7 @@ impl Default for AppSettings {
     }
 }
 
-/// 磁盘 settings.json 的当前版本（`src/main/settingsMigrate.ts` 的 `CURRENT_SETTINGS_VERSION`）。
+/// 磁盘 settings.json 的当前版本（`archive/electron-ts:src/main/settingsMigrate.ts` 的 `CURRENT_SETTINGS_VERSION`）。
 pub const CURRENT_SETTINGS_VERSION: i64 = 3;
 
 /* ═════════════════════════ 战绩 / 统计 / 卡组库 / 竞技场 ═════════════════════════ */
@@ -3554,7 +3554,7 @@ contract! {
 /* ═════════════════════════ 竞技场轮次存档 ═════════════════════════ */
 
 contract! {
-    /// 竞技场一次三选一的结果（`src/main/arenaStore.ts` 的 `ArenaPick`）。
+    /// 竞技场一次三选一的结果（`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaPick`）。
     pub struct ArenaPick {
         pub card_id: String,
         pub name: String,
@@ -3581,7 +3581,7 @@ pub enum ArenaMode {
 }
 
 contract! {
-    /// 一轮竞技场（`src/main/arenaStore.ts` 的 `ArenaRun`；`get-arena-runs` IPC 的元素）。
+    /// 一轮竞技场（`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaRun`；`get-arena-runs` IPC 的元素）。
     ///
     /// 不在 `src/shared/types.ts` 里，因此不参与 ts-rs 字段集合比对；
     /// 迁移时以 `arenaStore.ts` 为准。
@@ -3885,7 +3885,7 @@ contract! {
     }
 }
 
-/// 低频分片键（`src/main/stateShards.ts` 的 `STATE_SHARD_KEYS`，preload 的合并语义依赖它）。
+/// 低频分片键（`archive/electron-ts:src/main/stateShards.ts` 的 `STATE_SHARD_KEYS`，preload 的合并语义依赖它）。
 pub const STATE_SHARD_KEYS: [&str; 6] = [
     "settings",
     "metaStats",
