@@ -279,17 +279,21 @@ pub struct MatchStore {
 }
 
 /// `clearAll` 的事务日志（TS `MatchClearJournal`）。
+///
+/// 写出与 TS 同形（驼峰，R2）；读时另认旧 Rust 版写出的蛇形键（CR-59：只认蛇形时，
+/// TS 版中途中断留下的 journal 读得出但备份字段全空、什么都不还原就被删掉）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ClearJournal {
     v: i64,
     phase: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "snapshot_backup")]
     snapshot_backup: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "wal_backup")]
     wal_backup: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "archive_backup")]
     archive_backup: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "pending_backup")]
     pending_backup: Option<PathBuf>,
 }
 
@@ -2012,6 +2016,58 @@ mod tests {
         assert!(store.issues().is_empty(), "{:?}", store.issues());
     }
 
+    /// CR-59（R2）：TS 版中途中断清空留下的 journal 是驼峰键（`snapshotBackup` 等），
+    /// Rust 须照样读出并还原；旧行为是字段全空、什么都不还原却删掉 journal。
+    #[test]
+    fn interrupted_clear_ts_camel_case_journal_is_rolled_back() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let backup = dir.path().join("matches.pre-clear-1.json");
+        fs::write(
+            &backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("序列化"),
+        )
+        .expect("写备份");
+        fs::write(&file, "[]").expect("清空到一半的快照");
+        write_mutating_journal(
+            &file,
+            &json!({ "v": 1, "phase": "mutating", "snapshotBackup": backup }),
+        );
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1, "驼峰 journal 的快照副本也要还原");
+        assert!(!match_clear_journal_path(&file).exists());
+        assert!(store.issues().is_empty(), "{:?}", store.issues());
+    }
+
+    /// CR-59：journal 统一按 TS 同形（驼峰）写出；读到蛇形（旧 Rust 写出）改写时也转成驼峰。
+    #[test]
+    fn clear_journal_serializes_camel_case_and_reads_both_forms() {
+        let camel: ClearJournal = serde_json::from_value(json!({
+            "v": 1, "phase": "mutating",
+            "snapshotBackup": "/a", "walBackup": "/b", "archiveBackup": "/c", "pendingBackup": "/d",
+        }))
+        .expect("驼峰");
+        let snake: ClearJournal = serde_json::from_value(json!({
+            "v": 1, "phase": "mutating",
+            "snapshot_backup": "/a", "wal_backup": "/b", "archive_backup": "/c", "pending_backup": "/d",
+        }))
+        .expect("蛇形");
+        for j in [&camel, &snake] {
+            assert_eq!(j.snapshot_backup.as_deref(), Some(Path::new("/a")));
+            assert_eq!(j.wal_backup.as_deref(), Some(Path::new("/b")));
+            assert_eq!(j.archive_backup.as_deref(), Some(Path::new("/c")));
+            assert_eq!(j.pending_backup.as_deref(), Some(Path::new("/d")));
+        }
+        let out = serde_json::to_value(&snake).expect("序列化");
+        assert_eq!(
+            out,
+            json!({
+                "v": 1, "phase": "mutating",
+                "snapshotBackup": "/a", "walBackup": "/b", "archiveBackup": "/c", "pendingBackup": "/d",
+            })
+        );
+    }
+
     /// TD-11：还原写失败不得被吞——记 issue、保留 journal（只留下没还原成功的那几项），
     /// 下次启动继续重试；已还原成功的文件不再被旧副本覆盖。
     #[test]
@@ -2045,10 +2101,14 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&journal).expect("读 journal")).expect("JSON");
         assert_eq!(kept["phase"], json!("mutating"));
         assert!(
-            kept.get("snapshot_backup").is_none(),
+            kept.get("snapshotBackup").is_none() && kept.get("snapshot_backup").is_none(),
             "已还原的项从 journal 里摘掉：{kept}"
         );
-        assert_eq!(kept["wal_backup"], json!(wal_backup));
+        assert_eq!(
+            kept["walBackup"],
+            json!(wal_backup),
+            "改写统一为驼峰（CR-59）"
+        );
         let issue = store
             .issues()
             .into_iter()
