@@ -337,6 +337,15 @@ fn arena_deck_fingerprint(slots: &[hm_memory::protocol::DeckSlot]) -> String {
         .join("|")
 }
 
+/// 轮次已存牌集的指纹，与 [`arena_deck_fingerprint`] 同口径（TS `arenaDeckFingerprint(run.deck)`）。
+#[must_use]
+fn run_deck_fingerprint(deck: &[hm_core::types::ArenaDeckEntry]) -> String {
+    deck.iter()
+        .map(|d| format!("{}x{}", d.card_id, d.count))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 /// `DeckSlots` → `apply_authoritative_card_ids` 要的逐张 id 列表。
 #[must_use]
 fn expand_slots(slots: &[hm_memory::protocol::DeckSlot]) -> Vec<String> {
@@ -367,9 +376,14 @@ impl ArenaMemoryDeckApply {
         draft: &hm_memory::protocol::ArenaDraft,
     ) -> bool {
         use hm_core::types::ArenaMode;
-        let (run_id, run_mode, redrafting) = stores.with_arena(|a| {
-            a.current().map_or((None, None, false), |r| {
-                (Some(r.id.clone()), r.mode, r.redrafting == Some(true))
+        let (run_id, run_mode, redrafting, run_deck_fp) = stores.with_arena(|a| {
+            a.current().map_or((None, None, false, String::new()), |r| {
+                (
+                    Some(r.id.clone()),
+                    r.mode,
+                    r.redrafting == Some(true),
+                    run_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
+                )
             })
         });
         let mut changed = false;
@@ -404,15 +418,15 @@ impl ArenaMemoryDeckApply {
             self.last_fp.clear();
         }
         let fp = arena_deck_fingerprint(&slots.slots);
-        if fp == self.last_fp {
+        // 跳过条件与 TS 同（CR-27）：与上次写入相同**且**轮次当前牌集也相同。
+        // 只比 last_fp 的话，牌集被开局码 / 日志快照改写后同一侧车帧永远不会再纠正
+        if fp == self.last_fp && run_deck_fp == fp {
             return changed;
         }
+        // 只在真的写入后记指纹：没写成（内容相同 / 门禁挡下）的下一帧还要再试
         if stores.apply_memory_arena_deck(&expand_slots(&slots.slots), Some(&run_id)) {
             self.last_fp = fp;
             changed = true;
-        } else {
-            // 未写入（门禁挡下 / 内容相同）也记下指纹，免得每帧重算
-            self.last_fp = fp;
         }
         changed
     }
@@ -684,6 +698,48 @@ mod tests {
         let (redrafting, deck) = run_state(&s);
         assert_eq!(deck, vec!["CS2_029x2".to_string()]);
         assert_eq!(redrafting, Some(true), "侧车写入不得清掉 redrafting");
+    }
+
+    /// CR-27：同一帧侧车牌集被别的来源（开局码 / 日志快照）改写后，下一帧仍要纠正回来——
+    /// 去重条件是「与上次写入相同 **且** 轮次当前牌集也相同」（TS 同）。
+    #[test]
+    fn sidecar_deck_is_rewritten_after_another_source_changed_the_run() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+        });
+        let draft = hm_memory::protocol::ArenaDraft {
+            underground_active: Some(false),
+            decks: Some(ArenaDecks {
+                draft: Some(slots("CS2_029")),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let mut st = super::ArenaMemoryDeckApply::default();
+        assert!(st.apply(&s, &draft));
+        assert_eq!(run_state(&s).1, vec!["CS2_029x2".to_string()]);
+        // 别的来源把牌集改了
+        s.with_arena(|a| {
+            a.apply_authoritative_card_ids(
+                &["CS2_213".to_string()],
+                hm_data::arena::AuthoritativeDeckOpts {
+                    run_id: None,
+                    ts: None,
+                    clear_redrafting: false,
+                    create_run: false,
+                    replace: true,
+                },
+            )
+        });
+        assert_eq!(run_state(&s).1, vec!["CS2_213x1".to_string()]);
+        // 同一侧车帧再来：要纠正回来
+        assert!(st.apply(&s, &draft), "轮次牌集已被改写，同指纹也要重写");
+        assert_eq!(run_state(&s).1, vec!["CS2_029x2".to_string()]);
+        // 这回真的相同：跳过
+        assert!(!st.apply(&s, &draft));
     }
 
     #[cfg(not(windows))]
