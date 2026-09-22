@@ -709,7 +709,7 @@ dialog.hm-modal::backdrop { background: rgba(0,0,0,.5); }
 .chart { position: relative; }
 .chart .axis { border-top: 1px solid var(--hm-line-strong); }
 .chart .grid-line { border-top: 1px solid var(--hm-grid); }
-.chart .tick { font: 400 10px/1 var(--hm-font); color: var(--hm-text-3); }
+.chart .tick { font: 400 11px/1 var(--hm-font); color: var(--hm-text-3); }
 .chart .cols { display: flex; align-items: flex-end; gap: 6px; }
 .bar { width: 18px; border-radius: 2px; background: color-mix(in srgb, var(--hm-accent) 70%, transparent); }   /* 数量：accent .7，最高柱 1.0 */
 .bar.max { background: var(--hm-accent); }

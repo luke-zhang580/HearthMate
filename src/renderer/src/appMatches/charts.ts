@@ -394,13 +394,28 @@ function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number }
  * 方块底色 CSS 没给（`.chart .legend i` 只定尺寸），这里按 token 写行内色。
  */
 /**
- * 底轴 + 三条网格线 + 0 / 50% / max 标签（§5.5 / §8）。
+ * 趋势图纵轴刻度（UI-12）：纵轴是**场次**，所以中间刻度写 round(max/2) 而不是「50%」，
+ * 并按该值的真实比例定位（max 为奇数时 round 后不在正中）。max 太小导致中值与两端重合时省掉。
+ * @returns [frac, 文本]，frac 0 = 柱图顶（max）、1 = 底（0）
+ */
+export function trendTicks(maxN: number): [number, string][] {
+  const max = Math.max(1, Math.round(maxN));
+  const mid = Math.round(max / 2);
+  const ticks: [number, string][] = [[0, String(max)]];
+  if (mid > 0 && mid < max) ticks.push([1 - mid / max, String(mid)]);
+  ticks.push([1, '0']);
+  return ticks;
+}
+
+/**
+ * 底轴 + 网格线 + 0 / 中值 / max 标签（§5.5 / §8）。
  * 网格线绝对定位挂在柱图容器上（脱离 flex 流，不影响柱子排布）；
  * 底轴由 `#matches-trend-axis` 的 `.axis` border-top 画。
  */
 function renderTrendGrid(chart: HTMLElement, maxN: number): void {
   chart.style.position = 'relative';
-  for (const frac of [0, 0.5, 1]) {
+  const ticks = trendTicks(maxN);
+  for (const [frac] of ticks) {
     const line = document.createElement('div');
     line.className = 'grid-line';
     line.setAttribute('aria-hidden', 'true');
@@ -413,27 +428,22 @@ function renderTrendGrid(chart: HTMLElement, maxN: number): void {
   // 刻度是 y 轴值标签，必须和网格线同一个坐标系，所以挂进柱图容器里按同一 frac 定位。
   // 柱图每次渲染都 innerHTML = ''，HTML 里那个 #matches-trend-ticks 第一次会被搬进来、
   // 之后被清掉 —— 所以这里「找不到就重建」，两种情形都成立。
-  let ticks = document.getElementById('matches-trend-ticks');
-  if (!ticks) {
-    ticks = document.createElement('div');
-    ticks.id = 'matches-trend-ticks';
-    ticks.className = 'chart-ticks';
-    ticks.setAttribute('aria-hidden', 'true');
+  let tickHost = document.getElementById('matches-trend-ticks');
+  if (!tickHost) {
+    tickHost = document.createElement('div');
+    tickHost.id = 'matches-trend-ticks';
+    tickHost.className = 'chart-ticks';
+    tickHost.setAttribute('aria-hidden', 'true');
   }
-  ticks.replaceChildren();
-  // top:0 是柱图顶 = 最大值，top:100% 是底 = 0
-  for (const [frac, text] of [
-    [0, String(maxN)],
-    [0.5, '50%'],
-    [1, '0'],
-  ] as const) {
+  tickHost.replaceChildren();
+  for (const [frac, text] of ticks) {
     const tick = document.createElement('span');
     tick.className = 'tick';
     tick.style.top = `${frac * 100}%`;
     tick.textContent = text;
-    ticks.append(tick);
+    tickHost.append(tick);
   }
-  chart.append(ticks);
+  chart.append(tickHost);
 }
 
 /** 连胜 / 连败胶囊（§5.5 指标卡③）：`.pill.ok` + `i-ok-f`；无连胜写空值态「—」 */

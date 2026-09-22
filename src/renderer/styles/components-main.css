@@ -888,7 +888,7 @@ dialog.hm-modal .actions {
   border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 10px/1 var(--hm-font);
+  font: 400 11px/1 var(--hm-font); /* 规范最小标注字号 11（UI-12） */
   color: var(--hm-text-3);
 }
 .chart .cols {
