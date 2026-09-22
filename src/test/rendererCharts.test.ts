@@ -87,3 +87,40 @@ test('trendTicks：max=1 时中值与顶重合，省掉；max=2 中值 1 正中'
     ]);
   });
 });
+
+/** 两条带段位的记录（matchRankScore 能算出分），时间递增 */
+function rankedRecs(): unknown[] {
+  const base = {
+    result: 'WON',
+    myClass: 'MAGE',
+    oppClass: 'HUNTER',
+    turns: 5,
+    gameType: 'GT_RANKED',
+  };
+  return [
+    { ...base, ts: 1_750_000_000_000, rank: { league: 3, stars: 2 } },
+    { ...base, ts: 1_750_000_100_000, rank: { league: 2, stars: 5 } },
+    { ...base, ts: 1_750_000_200_000, rank: { league: 1, stars: 0, legend: 1234 } },
+  ];
+}
+
+test('段位折线：svg 非等比铺满、线宽不随缩放变；末点圆与标注是 HTML 百分比定位（UI-13）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    charts.renderMatchCharts(rankedRecs());
+    const chart = doc.getElementById('matches-rank-chart') as HTMLElement;
+    assert.notEqual(chart.style.display, 'none', '用例前提：记录足够画折线');
+    const svg = chart.querySelector('svg.rank-spark');
+    assert.ok(svg, '缺 svg.rank-spark');
+    assert.equal(svg.getAttribute('preserveAspectRatio'), 'none');
+    assert.equal(
+      svg.querySelector('polyline')?.getAttribute('vector-effect'),
+      'non-scaling-stroke',
+    );
+    assert.equal(svg.querySelector('circle, text'), null, 'svg 里不该再有会被拉变形的圆 / 字');
+    const dot = chart.querySelector('.rank-spark-wrap > .rank-spark-dot') as HTMLElement | null;
+    assert.ok(dot, '末点圆应是 HTML 节点');
+    assert.match(dot.style.left, /%$/);
+    assert.match(dot.style.top, /%$/);
+  });
+});

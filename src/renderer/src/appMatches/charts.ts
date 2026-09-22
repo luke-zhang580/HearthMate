@@ -578,7 +578,10 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   const h = 48;
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  // 非等比铺满卡宽（UI-13）：原先按 meet 等比缩放，宽屏只占中间三分之一
+  svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('class', 'rank-spark');
+  svg.setAttribute('aria-hidden', 'true');
   const coords = points.map((p, i) => ({
     x: (i / (points.length - 1)) * (w - 4) + 2,
     y: h - 4 - ((p.score - min) / span) * (h - 8),
@@ -598,25 +601,28 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   svg.append(area);
   const poly = document.createElementNS(SVG_NS, 'polyline');
   poly.setAttribute('points', pts.join(' '));
+  // 线宽不随非等比缩放变形（CSS 里也写了，属性兜底给不吃该 CSS 的宿主）
+  poly.setAttribute('vector-effect', 'non-scaling-stroke');
   svg.append(poly);
-  // 末点 4px 圆 + 段位名标注（§5.5）
+  const wrap = document.createElement('div');
+  wrap.className = 'rank-spark-wrap';
+  wrap.append(svg);
+  // 末点 4px 圆 + 段位名标注（§5.5）：HTML 按百分比定位，不跟着 svg 被拉成椭圆 / 扁字
   const last = coords[coords.length - 1]!;
-  const dot = document.createElementNS(SVG_NS, 'circle');
-  dot.setAttribute('cx', last.x.toFixed(1));
-  dot.setAttribute('cy', last.y.toFixed(1));
-  dot.setAttribute('r', '2');
-  dot.setAttribute('fill', 'currentColor');
-  svg.append(dot);
+  const pct = (v: number, of: number): string => `${((v / of) * 100).toFixed(2)}%`;
+  const dot = document.createElement('span');
+  dot.className = 'rank-spark-dot';
+  dot.style.left = pct(last.x, w);
+  dot.style.top = pct(last.y, h);
+  wrap.append(dot);
   const label = rankEndLabel(points[points.length - 1]!.rank);
   if (label) {
-    const text = document.createElementNS(SVG_NS, 'text');
-    text.setAttribute('x', (last.x - 4).toFixed(1));
-    text.setAttribute('y', Math.max(10, last.y - 6).toFixed(1));
-    text.setAttribute('text-anchor', 'end');
-    text.setAttribute('font-size', '11');
-    text.setAttribute('fill', 'currentColor');
+    const text = document.createElement('span');
+    text.className = 'rank-spark-label';
+    text.style.left = pct(last.x - 4, w);
+    text.style.top = pct(Math.max(10, last.y - 6), h);
     text.textContent = label;
-    svg.append(text);
+    wrap.append(text);
   }
-  chartEl.append(title, svg);
+  chartEl.append(title, wrap);
 }

@@ -556,10 +556,50 @@ textarea {
   color: var(--accent);
 }
 
+/* 段位折线（UI-13）：svg 按 preserveAspectRatio="none" 铺满卡宽，线宽用 non-scaling-stroke
+   保持 2px；末点圆与段位标注会被非等比缩放拉成椭圆 / 扁字，改成 HTML 按百分比定位。
+   polyline / .area 两条规则 f6b9e23 误当重复删掉过（折线变成默认黑色填充），这里补回。 */
+.rank-spark-wrap {
+  position: relative;
+  height: 56px;
+}
 .rank-spark {
   width: 100%;
   height: 56px;
   display: block;
+}
+.rank-spark-wrap > .rank-spark {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+.rank-spark polyline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.rank-spark .area {
+  fill: color-mix(in srgb, currentColor 12%, transparent);
+  stroke: none;
+}
+.rank-spark-dot {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.rank-spark-label {
+  position: absolute;
+  transform: translate(-100%, -100%);
+  font: 400 11px/1 var(--hm-font);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* 柱图：flex/gap 由 tokens.css 的 .chart .cols 给出，这里只定高与轴线 */
