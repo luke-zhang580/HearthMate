@@ -489,7 +489,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - **明细行**：底 `--hm-surface-1` radius 8 padding 16；≥1100 三列（我打出的牌 | 对手打出的牌 | 笔记）；顶 `.match-deck-name` 14/600 + `.match-format-line` chips + `.btn-row`（导入对手已用牌 secondary，成功态加 `i-ok-f`）；时间轴 `.match-timeline-turn` sticky 11/600、`.match-timeline-play` 24px（`.side` 胶囊「我方」accent-soft / 「对手」`--hm-surface-hover` + `.name`），`.current` 1px accent inset，`.dim` .45。
 - **回放**：secondary 28px 组（逐步 / 上一步 / 下一步 / 自动）+ 进度 11「3 / 18」；自动播放时按钮 `aria-pressed`。
 - **笔记**：textarea 100 + `.match-note-hint` 三态（`i-loading` 保存中 / `i-ok-f` 已保存 / `i-err-f` 失败 `role=alert`）。
-- **分享图 `share.ts`**：canvas 调色板从 `getComputedStyle` 读 `--hm-base / --hm-text / --hm-accent / --hm-ok / --hm-err`；布局：左上「HearthMate」20/600、日期范围 12、总场次 / 胜率两大数 40/600、分职业横条、月度柱，1px 线分格，无渐变。
+- **分享图 `share.ts`**：canvas 调色板从 `getComputedStyle` 读 `--hm-base / --hm-text / --hm-text-2 / --hm-accent / --hm-ok / --hm-err`，字体栈读 `--hm-font`（不在 TS 里另写）；逻辑尺寸 900×500、画布 ×2 出图（`SHARE_SCALE`，1x 在高分屏发糊）；布局：左上「HearthMate」20/600、日期范围 12、总场次 / 胜率两大数 40/600、分职业横条（胜率三档与 `wrTone` 同口径：≥56 ok / 45–56 **text-2** / <45 err，中档不用 accent）、月度柱，1px 线分格，无渐变（2026-09-22 UI-20）。
 
 ### 5.6 竞技场页（`#tab-arena`）
 
