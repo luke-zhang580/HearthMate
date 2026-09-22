@@ -196,6 +196,8 @@
 
 ## 4. 待真机复验（Windows + 炉石 + 显示器）
 
+> 2026-09-22 批次的可执行测试计划（步骤 / 预期 / 记录方式）见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)；结论回填本节，编号沿用。
+
 **CI 已自动覆盖、不必人工重列的**：`rust.yml` ubuntu 作业跑 fmt / clippy / `cargo test --workspace --all-features`；
 windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(windows)]` 分支并出 msi / nsis 产物——
 但**不安装、不启动、不跑 smoke**。`windows-verify.yml` 在 2026-09-22 删掉了 electron-builder 的打包 /

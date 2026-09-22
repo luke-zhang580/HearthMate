@@ -28,7 +28,7 @@
 
 按依赖顺序，前一项不结案不开下一项。
 
-1. **Windows 真机复验**（阻塞项，只能在真机做）。按 [REVIEW.md §4](REVIEW.md) 逐条走，
+1. **Windows 真机复验**（阻塞项，只能在真机做）。可执行清单见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)。按 [REVIEW.md §4](REVIEW.md) 逐条走，
    每条记录版本、输入样本、预期、实际、日志或截图、操作者；「未观察到问题」不算结案。
    优先级：侧车与内存读取 → 跟窗与穿透 → 日志追赶与真实对局 → 系统集成 → 安装包。
 2. **真实日志金标扩样**。当前只有一份真实地下竞技场日志与一份战棋 Duo 夹具，
@@ -83,8 +83,8 @@
 | R2  | 用户数据格式         | Rust 版与已归档的 Electron 版**向后兼容**：settings / matches + WAL + archive / arena / decklib / quality / 卡库快照 / 云缓存全部沿用现有格式与路径（归档不改变这条约束）                                                                                                                                 |
 | R3  | 迁移路线             | Tauri v2 + 保留前端（可行性评估的路线 A）；迁移期功能冻结，不并行大改                                                                                                                                                                                                                                     |
 | R4  | 提交历史             | 已推送的提交不 rebase、不 amend（B19）；信息不符的那次在后续提交里写清楚                                                                                                                                                                                                                                  |
-| U7  | 对手手牌标记层       | **2026-09-22 用户裁决恢复**（推翻 34e2bb7 的移除）：贴在游戏对手手牌扇形上的胶囊标记，Firestone `opponent-card-infos` 落位表 × 0.2 vh；普通 / 专家两档都显示（同 U2）；`showOppHandMarkers` 主窗控制显隐、`overlayPosOppHandMarkers` 拖柄校准；缺省几何待真机校准                                         |
-| R5  | 金标口径             | TS 主进程归档后 `fixtures/golden` 是 **Rust 回归快照**：schema 变更走 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写，再用 `node scripts/golden-diff-check.mjs '[kinds:]path'` 核对只有允许路径变动（docs/rust/00 §2.3）                                                              |
+| U10 | 对手手牌标记层       | **2026-09-22 用户裁决恢复**（推翻 34e2bb7 的移除）：贴在游戏对手手牌扇形上的胶囊标记，Firestone `opponent-card-infos` 落位表 × 0.2 vh；普通 / 专家两档都显示（同 U2）；`showOppHandMarkers` 主窗控制显隐、`overlayPosOppHandMarkers` 拖柄校准；缺省几何待真机校准                                         |
+| R7  | 金标口径             | TS 主进程归档后 `fixtures/golden` 是 **Rust 回归快照**：schema 变更走 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写，再用 `node scripts/golden-diff-check.mjs '[kinds:]path'` 核对只有允许路径变动（docs/rust/00 §2.3）                                                              |
 
 ## 5. 明确非目标
 
