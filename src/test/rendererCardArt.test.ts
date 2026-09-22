@@ -34,7 +34,7 @@ test('小图背景走 card-art://，url() 值仍被引号包裹', async () => {
   await withDom('<div></div>', async () => {
     const dom = await importRenderer<DomModule>('shared/dom.js');
     const css = dom.cardArtTileCss('CS2_029');
-    assert.equal(css, 'url("card-art://tile/CS2_029.png")');
+    assert.equal(css, 'url("card-art://localhost/tile/CS2_029.png")');
     // 非法 cardId 拿不到缓存键：退回 CDN 直连，且引号包裹一个都不能少（R-24）
     const evil = dom.cardArtTileCss('a)b;background:red;url(x');
     assert.ok(evil.startsWith('url("') && evil.endsWith('")'));
@@ -46,11 +46,11 @@ test('整卡渲染：第一档是 card-art://，CDN 直连留在后面当回退'
   await withDom('<div></div>', async () => {
     const dom = await importRenderer<DomModule>('shared/dom.js');
     const plain = dom.cardArtRenderUrls('zhCN', 'EX1_145');
-    assert.equal(plain[0], 'card-art://render/zhCN/512/EX1_145.png');
+    assert.equal(plain[0], 'card-art://localhost/render/zhCN/512/EX1_145.png');
     assert.ok(plain[1]!.startsWith(CDN_RENDER), '回退链丢了 HSJSON 普图');
 
     const premium = dom.cardArtRenderUrls('zhCN', 'EX1_145', 3);
-    assert.equal(premium[0], 'card-art://render/zhCN/512/EX1_145_signature.png');
+    assert.equal(premium[0], 'card-art://localhost/render/zhCN/512/EX1_145_signature.png');
     assert.ok(
       premium.some((u) => u.startsWith(CDN_FIRESTONE)),
       '品质卡的 Firestone 直连仍要留在回退链里',
@@ -67,7 +67,7 @@ test('卡行背景（同步路径）写的是缓存协议地址，不再直连 C
     );
     byId('host').append(row);
     const bg = row.style.backgroundImage;
-    assert.ok(bg.includes('card-art://tile/CS2_029.png'), `卡行背景仍是 ${bg}`);
+    assert.ok(bg.includes('card-art://localhost/tile/CS2_029.png'), `卡行背景仍是 ${bg}`);
     assert.ok(!bg.includes('hearthstonejson.com'), '卡行背景还在直连 CDN');
   });
 });
@@ -83,7 +83,7 @@ test('懒加载器进入视口后回填的同样是缓存协议地址', async ()
     const bg = row.style.backgroundImage;
     const pending = row.dataset.tileSrc;
     assert.ok(
-      bg.includes('card-art://tile/CS2_029.png') || pending === 'CS2_029',
+      bg.includes('card-art://localhost/tile/CS2_029.png') || pending === 'CS2_029',
       `既没写缓存地址也没挂待回填标记：${bg}`,
     );
     loader.reset();

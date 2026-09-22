@@ -18,7 +18,7 @@
   - 回合指示（我的回合/对方回合）、**当前回合秒表（含 75 秒回合预算进度条：最后 20 秒预警、超时拉绳提示）与双方累计思考时间**、对局结果；面板按职业着色
   - 面板可拖动、**可拖拽边缘自由调整大小**、可缩放、可调透明度，支持完全鼠标穿透锁定；**每个功能区块可单独开关、字号可调**；支持**独立面板窗口模式**（双屏玩家把面板拖到第二显示器），独立面板与全屏悬浮层可并存
   - 悬浮层自带工具条：**层内切换卡组**（下一套 / 卡组库弹层）、自绘 tooltip（锁定穿透时按住 Alt 看解释）
-  - **跟随炉石窗口**：内存侧车上报窗口矩形与 DPI 后，悬浮层按客户区逐像素跟随并在炉石失焦 / 最小化时自动隐藏；侧车不可用时回落为按显示器工作区铺满；独占全屏会给出「改为无边框窗口」的指引
+  - **跟随炉石窗口**：内存读取上报窗口矩形与 DPI 后，悬浮层按客户区逐像素跟随并在炉石失焦 / 最小化时自动隐藏；内存读取不可用时回落为按显示器工作区铺满；独占全屏会给出「改为无边框窗口」的指引
 - **奥秘助手**：对手盖下奥秘后自动列出该职业所有可能的奥秘（**按标准 / 狂野自动过滤卡池**）；你的行动（下随从/施法/攻击英雄或随从等）会按规则表自动排除不可能的奥秘；也可左键手动排除/恢复，右键查看卡牌大图——**普通模式下的贴屏奥秘浮窗同样可交互**，不是只读展示。每个候选标注会被哪类动作检验（随从 / 法术 / 打脸 / 回合结束…），条件型标「?」、日志无法判定的仅手动项标「✋」；可能项置顶、已排除沉底，标题显示「可能 x/y」
 - **机制计数器**（54 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力。2026-09 新增的 23 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
 - **场上持续物**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标
@@ -40,7 +40,7 @@
 - **战绩记录**：模式、双方职业、对手 ID、胜负、回合数、时长，本地保存；按模式 / 职业 / 结果筛选，分职业与对阵职业的胜率图表、**按月趋势图与连胜徽章**；列表按 200 条分页加载；胜率图表 / 摘要与 CSV 导出由主进程在**最近 2000 条活动集**上聚合——超出上限的旧对局滚动追加进归档文件 `matches.archive.jsonl`。筛选栏「更多筛选」里的**「含归档」**勾上之后，分页、摘要与 CSV 一并切到含归档的范围（未勾选时在开关旁显示已归档局数）；**CSV 导出跟随战绩页当前筛选**，与分享图同口径；**每局可展开双方已用牌明细、可写笔记**；再次匹配到同一对手时悬浮层显示**历史交手战绩**；一键数据备份
 - **酒馆战棋**：对局内显示各英雄血量 / 护甲 / 酒馆等级 / 名次、下个对手标记；悬停回看**历次交手阵容**（含回合标记）；**随从池浏览器**（按酒馆等级 1-7 分组、种族筛选，剩余份数按各等级共享池份数表结合本局已见扣减估算）；本局**异常 / 饰品 / 已见种族**环境信息；「上次战斗」双方阵容快照与**「查看一局样本」**回放摘要；**英雄选择阶段**列出手牌里的候选英雄并叠云端场均名次 / 前四率；战绩页有战棋专属统计（**场均名次 / 前四率 / 第一率、按英雄表现**），战棋对局按最终名次记录
 - **健壮的结算引擎**：换控类效果（精神控制 / 偷手牌 / 换手换库 / 洗进对方牌库）分边正确结算；「先移区后揭示」的日志时序用挂账机制精确处理；裂魂者阿扎莉娜的敌方复制凭创建者标记精确归属并显示「未知牌」行；乐队经理 E.T.C. / 千变机甲的**备牌区**完整展示；神秘访客等卡牌有**动态受影响牌**提示
-- **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存侧车（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记、套牌包提示与低样本标记；关闭侧车或读不到候选时只保留上面的 Top 30 参考榜
+- **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存读取（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记、套牌包提示与低样本标记；关闭内存读取或读不到候选时只保留上面的 Top 30 参考榜
 - **系统集成**：轮到你时任务栏闪烁提醒、开机自启（安装版；Tauri 只出 msi / nsis，不出便携版，便携版自启不在支持范围，见 docs/REVIEW.md §3.2）、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
   - **全局热键组**：显示隐藏悬浮层、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；被其它程序占用时状态页如实提示，不静默失效
@@ -52,12 +52,12 @@
 - **主播套件**：OBS 自动录制联动（obs-websocket v5）、Twitch 聊天机器人（`!deck` / `!wr`）、OBS 浏览器源（本地 HTTP 卡组覆盖页）、回合提示音、一键生成战绩分享图（经保存对话框存为 PNG；Tauri 版**不写剪贴板**——剪贴板插件没有写图片的 API，见 docs/REVIEW.md §3.2）
 - **本地 meta 数据层**：放入 `meta-stats.json`（社区/自制数据）即可在卡组行显示卡牌胜率与调度期留牌率徽章；只有同时提供样本量与可靠性标记时才生成「留 / 换」建议，否则只展示数值，无数据时自动隐藏。内置 `meta-stats.json` 是合成占位样本，**默认不上屏**，只有打开「设置 → 数据 → 演示模式」才显示
 - **云端环境数据（默认开启，可在设置中关闭）**：接入 Firestone 公开统计（数据来源致谢 [Firestone / Zero-to-Heroes](https://github.com/Zero-to-Heroes)）——战棋英雄场均名次/前四率、竞技场卡牌胜率与选率、构筑原型环境胜率；12 小时磁盘缓存，离线自动回落（全部端点回落到过期缓存时状态页如实写「离线缓存，缓存于 …」，不冒充「更新于 …」）。本地原型库标注补丁落后于上游主版本时，状态页给出「原型库待更新」提醒
-- **内存读取侧车（默认开启，可在设置中关闭，实验性）**：Rust 只读侧车进程（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），读取当前场景、竞技场三选一候选等日志拿不到的信息，并上报炉石窗口矩形、DPI 与前台状态——主进程据此实现真跟窗与失焦 / 最小化隐藏（PowerShell 探测已删除）；Mono 偏移表外置（`crates/hm-memory/offsets/`，支持 `--offsets` 覆盖），找不到侧车 exe 时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)
+- **内存读取（默认开启，可在设置中关闭，实验性）**：Rust 只读内存读取（unityspy 算法，`OpenProcess`+`ReadProcessMemory`，不注入、不修改游戏），在应用进程内的独立线程里读取当前场景、竞技场三选一候选等日志拿不到的信息，并上报炉石窗口矩形、DPI 与前台状态——宿主据此实现真跟窗与失焦 / 最小化隐藏（PowerShell 探测已删除）；Mono 偏移表外置（`crates/hm-memory/offsets/`），附着失败时自动降级为纯日志模式并在状态页提示；源码见 [`crates/hm-memory/`](crates/hm-memory/README.md)（同一 crate 另出 `HmReader.exe` 独立二进制，保留给外部工具，应用本体不用）
 - **内置卡库快照**：随包附带裁剪过的 zhCN / enUS 卡牌数据（gz），首次启动离线也能出名字与卡图信息；联网后按 HSJSON build 号判定过期再增量更新。标准 / 竞技场卡池由运行期数据派生（轮换当天即生效），派生失败才回落内置常量
 - **中英双语**：界面语言与卡牌名**联动切换**（设置里只有一个 `lang`；切换时同时重载 [HearthstoneJSON](https://hearthstonejson.com) 卡牌缓存）
 - **外观**：深色 / 浅色 / **跟随系统**三档基底，强调色与背景底图可换，字号与缩放独立可调
 - **普通 / 专家两档界面**：普通模式收起持续物 / 打出顺序 / 发现 / 计数器四块并把设置页压成 12 行平铺，专家模式全开；两档之间只差「显示内容」，不藏功能入口
-- **数据边界**：核心功能只读取炉石官方输出的日志文件；云统计只拉取公开聚合数据（不上传你的对局）；内存侧车只读、不注入、不修改游戏、不自动操作。云统计与侧车均可在设置中一键关闭，关闭后回到纯日志模式
+- **数据边界**：核心功能只读取炉石官方输出的日志文件；云统计只拉取公开聚合数据（不上传你的对局）；内存读取只读、不注入、不修改游戏、不自动操作。云统计与内存读取均可在设置中一键关闭，关闭后回到纯日志模式
 
 ## 快速开始
 
@@ -68,10 +68,9 @@
 
 开发/打包要求：Node.js `26.8.1`（`.nvmrc`；`engines` 为 `>=26.8.1`）、npm `11.19.0`、Rust 工具链
 （[rustup](https://rustup.rs)；Windows 上用 `x86_64-pc-windows-msvc` 目标）。正式安装包在 Windows
-真机上由 `npm run tauri:build` 产出 msi / nsis；内存侧车（`crates/hm-memory/`）在 Linux/macOS 开发机上
-可交叉编译 `x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`）。
-侧车是可选功能——工具链缺失或编译失败只告警不阻断（应用以纯日志模式启动并在状态页提示；
-设 `HEARTHMATE_SIDECAR_REQUIRED=1` 可改为阻断）。
+真机上由 `npm run tauri:build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
+不再有单独的侧车 exe 要随包分发。外部工具用的 `HmReader.exe` 可在 Linux/macOS 开发机上交叉编译
+`x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`），见下方 `build:sidecar`。
 
 ```powershell
 npm install
@@ -90,7 +89,7 @@ npm run rust:test      # cargo test --workspace --all-features
 npm run rust:lint      # cargo fmt --check + cargo clippy -D warnings
 npm run rust:fixture   # 重新生成契约往返夹具
 npm run rust:cross-win # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
-npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<hash>.exe + current.json）
+npm run build:sidecar  # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
 ```
 
 归档前由主进程承担、现已迁到 Rust 侧的几件维护工具（原脚本在 `archive/electron-ts` 上可查）：
@@ -109,7 +108,7 @@ npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<
 - `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run i18n:audit`（文案键缺失 / 占位符不一致即红）、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言两棵源码树 ↔ 产物树一一对应、相对 import 可解析、`dist/main` 不再生成、生产依赖为零、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件）。
 - `.github/workflows/ci.yml`：TypeScript 侧的单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts` 后依次跑上述门禁，末步断言工作区无改动（含未跟踪文件）。
 - `.github/workflows/rust.yml`：除纯文档改动（`docs/**`、`*.md`、`archive/**`）外一律触发；Ubuntu 跑 fmt / clippy / test（`--locked`，工具链按 `rust-toolchain.toml` 钉死的版本），Windows 跑测试与 `cargo tauri build`（tauri-cli 精确版本，出 msi + nsis 并上传 artifact）。
-- `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与侧车产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
+- `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与 `HmReader.exe` 证据产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + format:check + i18n:audit + typecheck:dts + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
 - 测试树：TS 用例统一在 `src/test/`（`tsconfig.test.json` → `.test-dist/test/`），覆盖渲染层、共享层与工具链；主进程业务的用例随 `src/main` 归档到 `archive/electron-ts`。
 - 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/test/renderer*.test.ts`，经 `src/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
@@ -176,7 +175,7 @@ src/test/            TS 门禁用例（渲染层 DOM / 共享层契约 / 工具�
 crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
   hm-core/           日志解析状态机、追踪器、视图模型、规则表
   hm-data/           卡牌库、战绩存储、云统计、竞技场与卡组库
-  hm-memory/         只读内存侧车（协议 v2，偏移表外置；bin 名 HmReader）
+  hm-memory/         只读内存读取（hm-app 进程内调用的 lib + 外部工具用的 bin HmReader，协议 v2，偏移表外置）
   hm-app/            Tauri 宿主：窗口、设置、IPC 命令、悬浮层策略
   hm-golden/         金标回归（fixtures/golden 的整局回放对拍）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
@@ -197,7 +196,7 @@ locales/             zh-CN / en-US 界面文案
 
 ## 免责声明
 
-本工具核心功能只读取炉石官方写出的本地日志文件与公开聚合数据。内存读取侧车默认开启（可在设置中关闭）：独立侧车通过 `ReadProcessMemory` 只读访问游戏进程，不注入、不写内存、不代替玩家操作。请遵守暴雪服务条款并自行评估、承担使用风险。
+本工具核心功能只读取炉石官方写出的本地日志文件与公开聚合数据。内存读取默认开启（可在设置中关闭）：通过 `ReadProcessMemory` 只读访问游戏进程，不注入、不写内存、不代替玩家操作。请遵守暴雪服务条款并自行评估、承担使用风险。
 
 ---
 
@@ -205,7 +204,7 @@ locales/             zh-CN / en-US 界面文案
 
 HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (renderer in plain TypeScript). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
-Core features parse local logs only. Cloud stats (Firestone public aggregates; nothing is uploaded) and an experimental read-only memory-reader sidecar are enabled by default and can be turned off in Settings; the sidecar uses `ReadProcessMemory` read-only, without injection, memory modification, or automated play, and degrades gracefully to log-only mode when its executable is missing.
+Core features parse local logs only. Cloud stats (Firestone public aggregates; nothing is uploaded) and an experimental read-only memory reader are enabled by default and can be turned off in Settings; the memory reader runs on an in-process thread and uses `ReadProcessMemory` read-only, without injection, memory modification, or automated play, and degrades gracefully to log-only mode when it cannot attach.
 
 - In-game overlay: your deck with live remaining counts, cumulative draw odds and mana curve, opponent's played cards, turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock, detached-window mode for a 2nd monitor
 - Opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools, mulligan count), format-aware secret helper, in-play effects (weapons / quest progress / locations), graveyard panels, mechanic counters, opponent archetype detection (local data-driven)
@@ -214,7 +213,7 @@ Core features parse local logs only. Cloud stats (Firestone public aggregates; n
 - Deck library (tags, notes, per-deck win rate aggregated by name ∪ card list); deck builder with deck-code import; match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup
 - Battlegrounds panel (heroes' hp/armor/tier/place, last seen boards, minion pool browser with per-tier remaining estimates) with a local battle simulator powered by the official Firestone engine (win/tie/loss odds, incl. available tribes, enchantments and whitelisted anomalies); Arena draft recording with run stats and cloud pick-rate hints
 - QoL: turn taskbar flash, a global hotkey group (show/hide, click-through lock, per-panel toggles, next deck), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click diagnostics bundle; update checks activate only after a real release repository is configured
-- Card art is cached on disk and served to the renderer through a `card-art://` protocol, so repeated renders and offline sessions no longer hit the CDN; the sidecar-reported window rect drives true window following and focus-loss hiding
+- Card art is cached on disk and served to the renderer through a `card-art://` protocol, so repeated renders and offline sessions no longer hit the CDN; the memory-reader window rect drives true window following and focus-loss hiding
 - Bilingual UI and card names switch together (one `lang` setting; HearthstoneJSON cache reloads with it)
 
-Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the sidecar in `crates/hm-memory/`). The memory sidecar is optional: a missing toolchain or a failed build only warns, and the app falls back to log-only mode. CI is split in two: `.github/workflows/ci.yml` runs lint / format / test / build for the TypeScript side on Ubuntu, and `.github/workflows/rust.yml` runs fmt / clippy / test for `crates/**` plus `cargo tauri build` (msi + nsis) on Windows. `.github/workflows/windows-verify.yml` adds real-machine unit tests, a frontend build and the sidecar artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm run build && npm run stage:tauri && npm run tauri:dev` runs the app; `npm run tauri:build` produces the Windows installers. Run Hearthstone in windowed/borderless mode so the overlay can appear above it. Match stats and CSV export cover the latest 2000 active records by default; tick "include archived" in the filter bar to widen paging, summaries and CSV to the archive as well. Restore after a clear must put back snapshot, WAL, archive, and pending files together (`npm run verify-restore`).
+Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only). The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer. CI is split in two: `.github/workflows/ci.yml` runs lint / format / test / build for the TypeScript side on Ubuntu, and `.github/workflows/rust.yml` runs fmt / clippy / test for `crates/**` plus `cargo tauri build` (msi + nsis) on Windows. `.github/workflows/windows-verify.yml` adds real-machine unit tests, a frontend build and the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm run build && npm run stage:tauri && npm run tauri:dev` runs the app; `npm run tauri:build` produces the Windows installers. Run Hearthstone in windowed/borderless mode so the overlay can appear above it. Match stats and CSV export cover the latest 2000 active records by default; tick "include archived" in the filter bar to widen paging, summaries and CSV to the archive as well. Restore after a clear must put back snapshot, WAL, archive, and pending files together (`npm run verify-restore`).

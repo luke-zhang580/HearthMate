@@ -15,7 +15,7 @@ export function contentFingerprint(slice: unknown): string | undefined {
 /* ======================================================================
  * 悬浮层指纹切片与原位 patch 的纯逻辑（2026-09 审阅 O-01/O-04/O-06/O-07/O-20 等）。
  * 渲染层无测试框架：切片在这里定义成不依赖 window 的纯函数，
- * src/main/test/overlayFp.test.ts 做「改字段 → 指纹必变」表驱动锁定，
+ * src/test/overlayFp.test.ts 做「改字段 → 指纹必变」表驱动锁定，
  * 渲染层只负责把 state 喂进来，不再各自手抄切片。
  * ====================================================================== */
 
@@ -31,37 +31,6 @@ export function invalidateFps<T extends Record<string, string>>(
     cleared.push(k);
   }
   return cleared;
-}
-
-/** 战棋「上次战斗」区块本地状态（折叠 / 重摆 / 盘面 IO）——全部进主区指纹 */
-interface BgCombatLocalState<Card, Odds> {
-  bgCombatCollapsed: boolean;
-  bgResimMode: boolean;
-  bgResimMine: readonly Card[] | null;
-  bgResimOpp: readonly Card[] | null;
-  bgResimOdds: Odds | null;
-  /** O-04：错误 / loading 态不进指纹时 resimError 永不显示、odds 已为 null 时 loading 也不显示 */
-  bgResimStatus: 'idle' | 'loading' | 'error';
-  bgBoardIoOpen: boolean;
-  bgBoardIoText: string;
-  bgBoardIoMsg: string;
-}
-
-/** O-04：战棋「上次战斗」本地状态 → 指纹切片（键序固定；每个字段都被 render 读到） */
-export function bgCombatFpSlice<Card, Odds>(
-  st: BgCombatLocalState<Card, Odds>,
-): BgCombatLocalState<Card, Odds> {
-  return {
-    bgCombatCollapsed: st.bgCombatCollapsed,
-    bgResimMode: st.bgResimMode,
-    bgResimMine: st.bgResimMine,
-    bgResimOpp: st.bgResimOpp,
-    bgResimOdds: st.bgResimOdds,
-    bgResimStatus: st.bgResimStatus,
-    bgBoardIoOpen: st.bgBoardIoOpen,
-    bgBoardIoText: st.bgBoardIoText,
-    bgBoardIoMsg: st.bgBoardIoMsg,
-  };
 }
 
 /** 对手面板指纹输入：settings 显隐开关 + 对手 VM + 面板读到的其它 state 片段 */

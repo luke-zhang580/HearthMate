@@ -1,10 +1,8 @@
-# 与 eslint.config.mjs ignores 保持同口径（sidecar/ 随 C# 侧车删除于 23c0a12 一并去掉，
-# Rust 侧车的 sidecar-rs/ 里只有 Cargo/README/偏移表，照常纳入 format:check）
+# 与 eslint.config.mjs ignores 保持同口径（sidecar/ 随 C# 侧车删除于 23c0a12 一并去掉；
+# electron-builder 的 release/、release-audit-*/ 随打包链归档于 2026-09-22 去掉）
 node_modules/
 dist/
 .test-dist/
-release/
-release-audit-*/
 build/
 coverage/
 .cache/

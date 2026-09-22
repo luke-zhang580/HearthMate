@@ -2,7 +2,7 @@
  * 状态页「云端数据」与「原型库」两行的取舍（D-04 / D12）。
  *
  * 抽成模块而不是留在 app.ts 里，是为了能在 happy-dom 里直接驱动这两行：app.ts 是入口模块，
- * import 即 `main()`、即 `api.getState()`，测试里没有 preload 桥可用。这里只做「说哪一句、
+ * import 即 `main()`、即 `api.getState()`，测试里没有宿主桥可用。这里只做「说哪一句、
  * 什么色档、行显不显」的决定，六态写行仍由 app.ts 的 setV 完成（图标 / `.kv` 行类都在那儿）。
  */
 import { cloudStatusClock } from '../../../shared/overlay.js';

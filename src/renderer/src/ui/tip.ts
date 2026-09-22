@@ -205,8 +205,9 @@ export function installTips(): void {
 /**
  * 按坐标命中并**立即**显示（无 350ms 延迟）。
  *
- * 给穿透悬浮层用：锁定穿透时 Electron 只转发 mousemove，mouseover / mouseenter
- * 一个都不来，事件委托那条路整条失效（同 cardPop 用 mousemove.ctrlKey 模拟 Ctrl 的处境）。
+ * 给穿透悬浮层用：锁定穿透时 webview 收不到 mouseover / mouseenter（Tauri 的
+ * `set_ignore_cursor_events` 下只靠 Rust 侧轮询光标做命中测试），事件委托那条路整条失效
+ *（同 cardPop 用 mousemove.ctrlKey 模拟 Ctrl 的处境）。
  * 调用方在 mousemove 上判「按住了 Alt」再调这里，坐标交给 elementFromPoint 定位。
  * 不走延迟是因为用户已经主动按住 Alt 了——那本身就是「我现在就要看」。
  *

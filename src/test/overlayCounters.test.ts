@@ -17,15 +17,9 @@ import {
   genPoolEmptyKey,
   overlayMetaNum,
   oraclePopKeys,
-  bgHeroMine,
-  bgHeroOpp,
-  bgHeroEffectiveHealth,
-  bgTierFromHeroes,
   latestHeroBoard,
   sceneI18nKey,
   bgPoolSignature,
-  bgResimAllowed,
-  bgResimButtonVisible,
   bgCombatAtkHp,
   bgCombatColHasTurn,
   deckRunesVisible,
@@ -59,7 +53,6 @@ import {
   i18nEnumValue,
   FMT_TIME_OPTS,
   pickOppCombatBoard,
-  bgCombatSignature,
   cardPopPosition,
   fitPopKeepItems,
   fatigueAutoVisible,
@@ -230,17 +223,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     unknown: 'pop.oracleUnknown',
   });
   assert.equal(oraclePopKeys(undefined).empty, 'pop.oracleEmpty');
-  assert.equal(bgHeroMine([{ isMine: true, id: 1 }, { id: 2 }])?.id, 1);
-  assert.equal(
-    bgHeroOpp([
-      { isNextOpponent: true, id: 2 },
-      { isLastCombatOpponent: true, id: 3 },
-    ])?.id,
-    3,
-  );
-  assert.equal(bgHeroEffectiveHealth({ health: 12, armor: 4 }), 16);
-  assert.equal(bgHeroEffectiveHealth({ health: 0, armor: 4 }), undefined);
-  assert.equal(bgTierFromHeroes({ simTiers: { mine: 4, opp: 5 }, heroes: [] }, true), 4);
   assert.equal(latestHeroBoard([{ turn: 1 }, { turn: 3 }, { turn: 2 }])?.turn, 3);
   assert.equal(sceneI18nKey(), 'misc.unknown');
   assert.equal(sceneI18nKey('TOURNAMENT'), 'scene.TOURNAMENT');
@@ -252,11 +234,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
     bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 5, seen: 1 }] }]),
     bgPoolSignature([{ tier: 1, minions: [{ cardId: 'A', remaining: 4, seen: 2 }] }]),
     'remaining/seen 变化必须改签名（与 overlayBg.bgPoolFp 同口径）',
-  );
-  assert.equal(bgResimAllowed({ mineLen: 1, oppLen: 1, apiPresent: true }), true);
-  assert.equal(
-    bgResimAllowed({ simUnsupportedReason: 'trinket', mineLen: 1, oppLen: 1, apiPresent: true }),
-    false,
   );
   assert.equal(deckRunesVisible({ blood: 1, frost: 0, unholy: 0 }), true);
   assert.equal(deckRunesVisible({ blood: 0, frost: 0, unholy: 0 }), false);
@@ -303,7 +280,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(pickOppCombatBoard([{ name: 'C', lastBoard: [{ id: 'z' }] }])?.turn, 0);
   assert.equal(pickOppCombatBoard([]), null);
-  assert.ok(bgCombatSignature({ mine: { turn: 3, cards: [{ cardId: 'A' }] } }).includes('"A"'));
   assert.deepEqual(
     cardPopPosition({
       prefer: 'left',
@@ -575,8 +551,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(relatedHiddenCount(20, 16, 0), 4);
   assert.equal(appVersionLabel('v0.9.0'), 'v0.9.0');
   assert.equal(appVersionLabel('0.9.0'), 'v0.9.0');
-  assert.equal(bgResimButtonVisible({ collapsed: false, mineLen: 1, oppLen: 1 }), true);
-  assert.equal(bgResimButtonVisible({ collapsed: true, mineLen: 1, oppLen: 1 }), false);
   assert.equal(bgCombatAtkHp(2, 3), '2/3');
   assert.equal(bgCombatAtkHp(undefined, 3), '');
   assert.equal(bgCombatColHasTurn(0), false);

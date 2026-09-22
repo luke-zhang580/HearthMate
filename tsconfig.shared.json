@@ -1,5 +1,5 @@
 {
-  "//": "src/shared：主进程与渲染层共用的纯 TS（ESM，见 src/shared/package.json）。composite 工程，其它 tsconfig 通过 references 引用其声明输出。",
+  "//": "src/shared：渲染层与 src/test 共用的纯 TS（ESM，见 src/shared/package.json）。composite 工程，其它 tsconfig 通过 references 引用其声明输出。",
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",

@@ -1,5 +1,5 @@
 /**
- * 悬浮层 / 主窗口共用的纯函数与常量（无 DOM、无 node/electron）的**再导出桶**。
+ * 悬浮层 / 主窗口共用的纯函数与常量（无 DOM、无 node / 宿主 API）的**再导出桶**。
  *
  * 实现已按用途拆进 `src/shared/overlay/`：
  *   geometry 几何与落位 · counters 机制计数器 · bg 酒馆战棋 · pop 卡牌弹层 ·

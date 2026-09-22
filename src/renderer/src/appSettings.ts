@@ -1296,7 +1296,7 @@ let userSkinPresetsLoaded = false;
 
 async function reloadUserSkinPresets(): Promise<boolean> {
   const list = ui.api.skinPresetList;
-  // 测试宿主 / 滚动升级中的旧 preload 没有新通道时，保留内置预设而不是让整个设置页报错。
+  // 测试宿主的假 api 没有这条通道时，保留内置预设而不是让整个设置页报错。
   if (typeof list !== 'function') return false;
   const res = await list.call(ui.api);
   if (!res.ok) {
@@ -1831,7 +1831,7 @@ function mainKeyOf(e: KeyboardEvent): string {
   return named[code] ?? '';
 }
 
-/** KeyboardEvent → Electron accelerator；纯修饰键或裸字母（F 键除外）返回空串 */
+/** KeyboardEvent → accelerator 字符串（Tauri global-shortcut 同一写法）；纯修饰键或裸字母（F 键除外）返回空串 */
 function accelFromEvent(e: KeyboardEvent): string {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push('Ctrl');

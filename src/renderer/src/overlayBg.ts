@@ -7,7 +7,7 @@ import { contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './overlayBg/state.js';
 import { patchBgMainValues, renderBgMain } from './overlayBg/main.js';
-import { combatSliceState, syncBgCombatSignature } from './overlayBg/combat.js';
+import { combatSliceState } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
 import { bgPanelShouldShow } from '../../shared/overlay.js';
 import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
@@ -64,8 +64,6 @@ export function renderBgPanel(): boolean {
   // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const bgBody = host.$('#bg-body');
   const prevScroll = bgBody.scrollTop;
-  // 新一轮战斗先重置重摆状态，再取指纹：否则 lastBgFp.bg 存的是重置前指纹，下一帧再整建一次（O-19）
-  syncBgCombatSignature(bg);
   const fp = contentFp(bgStructureSlice());
   const valueFp = contentFp(bgMainValuesSlice(bg));
   if (fp !== lastBgFp.bg) {

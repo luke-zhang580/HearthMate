@@ -1,8 +1,15 @@
 # HmReader（Rust 内存侧车）
 
-HearthMate 的只读内存侧车。独立进程运行，stdout 逐行输出 JSON，主进程
-（`src/main/memoryReader.ts`）解析后补充日志拿不到的信息：当前场景、天梯段位、战棋分、
+HearthMate 的只读内存读取库 + 侧车二进制。读的是日志拿不到的信息：当前场景、天梯段位、战棋分、
 竞技场三选一与权威牌集、悬停卡、战棋商店、可用部落，以及炉石窗口矩形 / DPI / 前台状态。
+
+**两种用法**（REVIEW §3.1）：
+
+- **应用本体（lib）**：`hm-app::memory` 在进程内 OS 线程里直接调本 crate 的
+  `runner::App` / `WindowTracker`，**不 spawn 子进程**，安装包也不带 `HmReader.exe`。
+- **外部工具（bin `HmReader`）**：独立进程，stdout 逐行输出 JSON（协议见 `docs/侧车协议v2.md`，
+  逐字节不变）。Electron 版曾以子进程方式消费它，该实现已归档到
+  `archive/electron-ts:src/main/memoryReader.ts`；主线上没有 bin 的消费者。
 
 **边界**：只做 `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)` + `ReadProcessMemory`，
 不注入、不写内存、不创建远程线程、不调用游戏内函数。交叉编译产物的导入表可自证：
@@ -49,9 +56,9 @@ cargo test -p hm-memory
 ```
 
 `scripts/build-sidecar.mjs` 发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`
-（`file` / `sourceHash` / `buildHash` / `binaryHash`）。产物名与哈希前缀的对应关系是主进程
-`resolveSidecarManifest` 的硬校验，不要手工改名。低配开发机可用
-`HEARTHMATE_CARGO_JOBS=2` 限制 cargo 并行度。
+（`file` / `sourceHash` / `buildHash` / `binaryHash`），供外部工具与 `windows-verify.yml` 的证据产物使用；
+`current.json` 在仓库内没有消费者（归档分支上的 `resolveSidecarManifest` 曾对产物名与哈希前缀做硬校验，
+格式因此保持不变，不要手工改名）。低配开发机可用 `HEARTHMATE_CARGO_JOBS=2` 限制 cargo 并行度。
 
 ## 命令行
 
@@ -61,23 +68,23 @@ HmReader [--offsets <path>] [--once]
   --once     只输出握手与一帧快照后退出（诊断用）
 ```
 
-stdin 收到 `exit` 或 EOF 即退出——主进程崩溃时不会留下孤儿进程。
+stdin 收到 `exit` 或 EOF 即退出——父进程崩溃时不会留下孤儿进程。
 
-## 与 Node 端的协议
+## 二进制的输出协议
 
 完整规格见 `docs/侧车协议v2.md`。要点：
 
 - 首行握手：`{"ok":true,"hello":true,"sidecarVersion":…,"offsetsSchema":"unity2019-22/v2",
 "capabilities":[…,"hsWindow"],"impl":"rust","offsetsSource":"embedded|file:<path>"}`。
-  Node 端要求 `offsetsSchema` 以 `unity2019-22/` 开头，否则判协议不兼容并杀掉侧车。
+  消费方应要求 `offsetsSchema` 以 `unity2019-22/` 开头（归档的 Node 端即如此，不符则判协议不兼容并杀掉侧车）。
 - 帧：v1 字段（`ok/attached/pid/module/assemblies/assemblyCSharp/classCount/scene/rank/
 bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、类型、出现条件不变；
   新增可选 `hsWindow`。
 - 节奏：完整帧按 v1——疑点 5 s＞选秀 / 悬停热态 200 ms＞附着且有关键数据 1 s＞默认 2 s
   （默认周期即协议要求的 2 s 心跳）；`hsWindow` 每 150 ms 采样，只在
   `present/frame/client/foreground/minimized/mode` 任一变化时发帧。
-- **窗口变化帧会带上最近一次完整帧的 v1 字段**。Node 端 `lineToMemState` 是「整行替换状态」，
-  只发 `hsWindow` 的稀疏帧会把 `scene`/`rank` 抹掉；重复已知值对 Node 端是幂等的。
+- **窗口变化帧会带上最近一次完整帧的 v1 字段**。归档的 Node 端 `lineToMemState` 是「整行替换状态」，
+  只发 `hsWindow` 的稀疏帧会把 `scene`/`rank` 抹掉；重复已知值对这类消费方是幂等的。
 - 诊断：连续 10 次「已附着但关键读取全空」时在该帧附 `"diag":"offsets-suspect"`，只发一次，
   任一关键字段恢复即复位。
 
@@ -110,12 +117,13 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 
 **更新流程**：炉石升级 Unity 后，① 用 `--offsets` 指向改好的表现场验证（不必重新发版）；
 ② 验证通过后把条目并回 `offsets/unity-mono-x64.json`；③ 若结构语义变了（不只是数值），
-`schema` 升位并同步 `src/main/memoryReader.ts` 的 `SIDECAR_OFFSETS_FAMILY`——两边不一致时
-Node 端会按「协议不兼容」处理。
+`schema` 升位（`offsets.rs` 的 `EMBEDDED_SCHEMA`），并在 `docs/侧车协议v2.md` 登记——外部消费方按
+`offsetsSchema` 前缀判兼容。主线上已无需同步的 TS 常量（原 `SIDECAR_OFFSETS_FAMILY` 随
+`archive/electron-ts:src/main/memoryReader.ts` 归档）。
 
 ## 测试
 
-`cargo test` 全部在 host 上跑（无 Win32）：协议向量（抄自 `src/main/test/memoryReader.test.ts`）、
+`cargo test` 全部在 host 上跑（无 Win32）：协议向量（抄自 `archive/electron-ts:src/main/test/memoryReader.test.ts`）、
 偏移表加载与选表、PE 导出表（合成 PE 夹具）、rip 相对地址解码、Mono 对象图（合成堆：类表、
 静态区、MonoString、List、NetCache 字典、竞技场三选一与牌集、悬停 / 商店 / 部落）、
 `hsWindow` 的 mode 判定与矩形范围校验、采样节奏与变化检测（时间注入）。
@@ -136,9 +144,9 @@ Node 端会按「协议不兼容」处理。
 5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` 串可读。
 6. **窗口跟踪**：`hsWindow.frame` / `client` 与实际窗口一致（物理像素）；移动 / 缩放 / 换显示器时
    150 ms 内出帧且静止时不刷帧。
-7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素，Node 端
-   `screenToDipRect` 换算后悬浮层贴合。
+7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素，`hm-app::memory`
+   按显示器 `scale_factor` 换算成 DIP 后悬浮层贴合。
 8. **mode 判定**：窗口化 → `windowed`；无边框全屏 → `borderless`；独占全屏 → 期望 `fullscreen`
    （DWM cloaked 特征是尽力值，若判成 `borderless` 需记录并调整判据）；最小化 → `minimized:true`。
 9. **前台状态**：切到别的窗口后 `foreground:false` 在 150 ms 内到达；Alt-Tab 往返不抖动。
-10. **收尾**：stdin 写 `exit` 后进程 0 退出；主进程被杀时侧车随 EOF 退出，不留孤儿。
+10. **收尾**（仅 bin）：stdin 写 `exit` 后进程 0 退出；父进程被杀时侧车随 EOF 退出，不留孤儿。
