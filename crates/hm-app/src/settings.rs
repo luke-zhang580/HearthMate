@@ -1550,6 +1550,61 @@ mod tests {
         assert_eq!(SETTING_SCHEMA.len(), defaults.len());
     }
 
+    /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
+    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `src/main/settings.ts` 归档
+    /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
+    #[test]
+    fn defaults_match_normal_ui_mode_show_patch() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/uiMode.ts");
+        let src = std::fs::read_to_string(&path).expect("读 src/shared/uiMode.ts");
+        let show_keys = ts_string_array(&src, "export const UI_MODE_SHOW_KEYS = [");
+        let off_keys = ts_string_array(
+            &src,
+            "export const NORMAL_MODULE_OFF: readonly UiModeShowKey[] = [",
+        );
+        // 扫描面非空才算数（零匹配会静默全绿）
+        assert!(
+            show_keys.len() >= 10,
+            "UI_MODE_SHOW_KEYS 扫描面塌了：{show_keys:?}"
+        );
+        assert!(
+            off_keys.len() >= 4,
+            "NORMAL_MODULE_OFF 扫描面塌了：{off_keys:?}"
+        );
+        let defaults = default_settings_map();
+        assert_eq!(defaults.get("uiMode"), Some(&json!("normal")));
+        for key in &show_keys {
+            let want = !off_keys.contains(key);
+            assert_eq!(
+                defaults.get(key.as_str()),
+                Some(&json!(want)),
+                "AppSettings::default().{key} 与 uiModeShowPatch('normal') 不一致"
+            );
+        }
+        for key in &off_keys {
+            assert!(
+                show_keys.contains(key),
+                "NORMAL_MODULE_OFF 的 {key} 不在 UI_MODE_SHOW_KEYS 里"
+            );
+        }
+    }
+
+    /// 从 TS 源码里取某个字符串数组字面量的元素（`'a', 'b'`），到第一个 `]` 为止。
+    fn ts_string_array(src: &str, decl: &str) -> Vec<String> {
+        let start = src
+            .find(decl)
+            .unwrap_or_else(|| panic!("uiMode.ts 里找不到 {decl}"))
+            + decl.len();
+        let body = &src[start..];
+        let end = body.find(']').expect("数组字面量没有闭合");
+        body[..end]
+            .split(',')
+            .map(|s| s.trim().trim_matches('\'').trim_matches('"').to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
     #[test]
     fn unknown_and_mistyped_keys_are_dropped() {
         let p = patch(json!({

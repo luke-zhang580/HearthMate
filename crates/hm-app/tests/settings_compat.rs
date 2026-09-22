@@ -10,6 +10,9 @@
 //!   > crates/hm-app/tests/fixtures/ts-default-settings.json
 //! ```
 //!
+//! 2026-09-22 起 TS 主进程已归档到分支 `archive/electron-ts`，上面这条生成命令只能在该分支上跑；
+//! 本夹具自此是**冻结参照**：新增设置键时按 TS 语义手工追加（WP-2 的两个悬浮层标记键即如此）。
+//!
 //! 它锁住三件事：
 //!
 //! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（98 键）；
