@@ -22,7 +22,7 @@
 //! | `shouldFlashTurn` | [`should_flash_turn`] |
 //! | `clipboardPollIntervalMs` / `clipboardHiddenToTray` | [`clipboard_poll_interval_ms`] / [`clipboard_hidden_to_tray`] |
 //! | `trayDisabledShouldRevealMain` | [`tray_disabled_should_reveal_main`] |
-//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`] |
+//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`]（经 [`exit_request_plan`] 接到 `ExitRequested`） |
 //! | `nextDeckCode` | [`next_deck_code`] |
 //! | `EXTRA_PANELS` / `extraPanel*` | [`ExtraPanel`] 及其方法 |
 //! | `OVERLAY_HOTKEY_BINDINGS` | [`OVERLAY_HOTKEY_BINDINGS`]（`parseOverlayHotkeyPayload` 是接收端校验，归渲染层） |
@@ -481,6 +481,50 @@ pub fn main_window_close_should_hide(
 #[must_use]
 pub fn should_stay_alive_for_tray(has_tray: bool, is_quitting: bool) -> bool {
     has_tray && !is_quitting
+}
+
+/// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitRequestPlan {
+    /// 窗口全关但托盘还在：拦下退出，进程驻留托盘（TS `window-all-closed` 里 `return`）。
+    StayAliveForTray,
+    /// 拦下退出，先等 OBS 停掉本端开的录像（≤ `OBS_SETTLE_QUIT_MS`），再清理并退出。
+    SettleObsThenExit,
+    /// 直接清理退出。
+    Shutdown,
+}
+
+/// 退出请求的输入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // 六个独立的是非量，拆枚举反而难对照 TS
+pub struct ExitRequestInput {
+    /// 这次请求是「最后一扇窗关了」触发的（Tauri `ExitRequested { code: None }`），
+    /// 而不是显式 `app.exit(code)`（托盘「退出」/ 冒烟 / 恢复备份）。
+    pub all_windows_closed: bool,
+    /// 托盘实例真的在（[`main_window_close_should_hide`] 的同一前提）。
+    pub has_tray: bool,
+    pub is_quitting: bool,
+    /// OBS 集成在跑（TS `ctx.obsClient` 非空）。
+    pub obs_running: bool,
+    /// 已经为 OBS 拦过一次（TS `obsQuitSettled`）。
+    pub obs_settled: bool,
+    /// 这次退出拦得住（Tauri 的 `restart()` 拦不住）。
+    pub can_prevent: bool,
+}
+
+/// 退出请求的决策（纯函数）。
+#[must_use]
+pub fn exit_request_plan(input: ExitRequestInput) -> ExitRequestPlan {
+    if !input.can_prevent {
+        return ExitRequestPlan::Shutdown;
+    }
+    if input.all_windows_closed && should_stay_alive_for_tray(input.has_tray, input.is_quitting) {
+        return ExitRequestPlan::StayAliveForTray;
+    }
+    if crate::integrations::obs::obs_should_hold_quit(input.obs_settled, input.obs_running) {
+        return ExitRequestPlan::SettleObsThenExit;
+    }
+    ExitRequestPlan::Shutdown
 }
 
 /// 关掉「最小化到托盘」时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）。
@@ -978,12 +1022,13 @@ impl WindowRecovery {
 #[cfg(test)]
 mod tests {
     use super::{
-        click_through_should_ignore, clipboard_poll_interval_ms, hs_window_fingerprint,
-        hs_window_to_vm, lost_window_rebuild_allowed, main_window_close_should_hide,
-        next_deck_code, overlay_click_through_ignore, overlay_scene_flags, overlay_should_show,
-        overlay_target_bounds, window_visibility_action, ExtraPanel, InteractiveRect,
-        LostWindowRebuildGate, OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput,
-        RebuildDecision, WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
+        click_through_should_ignore, clipboard_poll_interval_ms, exit_request_plan,
+        hs_window_fingerprint, hs_window_to_vm, lost_window_rebuild_allowed,
+        main_window_close_should_hide, next_deck_code, overlay_click_through_ignore,
+        overlay_scene_flags, overlay_should_show, overlay_target_bounds, window_visibility_action,
+        ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect, LostWindowRebuildGate,
+        OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput, RebuildDecision,
+        WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
     use hm_memory::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
@@ -1413,6 +1458,62 @@ mod tests {
     #[test]
     fn close_to_tray_requires_tray() {
         assert!(main_window_close_should_hide(false, true, true));
+        // CR-52 / CR-53：ExitRequested 的三种去向
+        let base = ExitRequestInput {
+            all_windows_closed: true,
+            has_tray: true,
+            is_quitting: false,
+            obs_running: false,
+            obs_settled: false,
+            can_prevent: true,
+        };
+        assert_eq!(exit_request_plan(base), ExitRequestPlan::StayAliveForTray);
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                is_quitting: true,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "退出中不驻留"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                has_tray: false,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "没有托盘：窗口全关就退出"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                all_windows_closed: false,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "显式 exit（托盘「退出」）不因托盘驻留"
+        );
+        let obs = ExitRequestInput {
+            all_windows_closed: false,
+            obs_running: true,
+            ..base
+        };
+        assert_eq!(exit_request_plan(obs), ExitRequestPlan::SettleObsThenExit);
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                obs_settled: true,
+                ..obs
+            }),
+            ExitRequestPlan::Shutdown,
+            "收尾完第二次退出请求直接放行"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                can_prevent: false,
+                ..obs
+            }),
+            ExitRequestPlan::Shutdown,
+            "restart 拦不住"
+        );
         assert!(
             !main_window_close_should_hide(false, true, false),
             "托盘缺失必须真关"

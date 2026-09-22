@@ -195,6 +195,23 @@ pub fn stop_all(app: &AppHandle) {
     state.with(Integrations::stop_all);
 }
 
+/// OBS 集成在跑吗（退出决策用）。
+#[must_use]
+pub fn obs_running(app: &AppHandle) -> bool {
+    app.try_state::<IntegrationsState>()
+        .is_some_and(|state| state.with(|i| i.obs.is_running()))
+}
+
+/// 退出前等 OBS 收尾（TS `obs.settleAndDisconnect(OBS_SETTLE_QUIT_MS)`，CR-52）：
+/// 把 OBS 实例从锁里**换出来**再等，不持 `IntegrationsState` 锁跨 await。
+pub async fn settle_obs(app: &AppHandle, timeout: std::time::Duration) {
+    let Some(state) = app.try_state::<IntegrationsState>() else {
+        return;
+    };
+    let mut obs = state.with(|i| std::mem::take(&mut i.obs));
+    obs.stop_and_settle(timeout).await;
+}
+
 /// `get-http-overlay-url` 的取值（未启用 / 失败 / 未监听一律 `None`）。
 #[must_use]
 pub fn overlay_url(app: &AppHandle) -> Option<String> {

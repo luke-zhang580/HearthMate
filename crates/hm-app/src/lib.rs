@@ -218,7 +218,7 @@ pub fn run() {
     tauri_app.run(move |app, event| match event {
         // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
         tauri::RunEvent::Ready => app::boot_runtime(app),
-        tauri::RunEvent::ExitRequested { .. } => app::shutdown(app),
+        tauri::RunEvent::ExitRequested { code, api, .. } => app::on_exit_requested(app, code, &api),
         tauri::RunEvent::Exit => {
             app::shutdown(app);
             // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果

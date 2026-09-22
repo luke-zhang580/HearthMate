@@ -1651,6 +1651,53 @@ fn refresh_hs_install_dir(app: &AppHandle) {
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
 
+/// `RunEvent::ExitRequested`（TS `before-quit` + `window-all-closed`，CR-52 / CR-53）。
+///
+/// - 窗口全关（`code == None`）且托盘在、非退出中：拦下，驻留托盘；
+/// - OBS 在跑且还没拦过：拦下、置退出中，锁外等 OBS 收尾（≤ 5.5 s）后清理并以原退出码重发退出；
+/// - 其余直接清理（随后 Tauri 真正退出）。
+pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        shutdown(app);
+        return;
+    };
+    let (has_tray, is_quitting) = ctx.with(|c| (c.tray_present, c.is_quitting));
+    let plan = crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
+        all_windows_closed: code.is_none(),
+        has_tray,
+        is_quitting,
+        obs_running: crate::integrations::host::obs_running(app),
+        obs_settled: ctx.runtime().obs_quit_settled(),
+        can_prevent: code != Some(tauri::RESTART_EXIT_CODE),
+    });
+    match plan {
+        crate::policy::ExitRequestPlan::StayAliveForTray => {
+            tracing::info!("[shutdown] 窗口已全关，托盘驻留");
+            api.prevent_exit();
+        }
+        crate::policy::ExitRequestPlan::SettleObsThenExit => {
+            if !ctx.runtime().claim_obs_quit_settle() {
+                shutdown(app);
+                return;
+            }
+            api.prevent_exit();
+            ctx.with(|c| c.is_quitting = true);
+            tracing::info!("[shutdown] 等 OBS 收尾后退出");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::integrations::host::settle_obs(
+                    &handle,
+                    std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
+                )
+                .await;
+                shutdown(&handle);
+                handle.exit(code.unwrap_or(0));
+            });
+        }
+        crate::policy::ExitRequestPlan::Shutdown => shutdown(app),
+    }
+}
+
 /// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
 pub fn shutdown(app: &AppHandle) {
     // 只跑一次（AR-15：闸门在上下文里；上下文都没装配上时没有可重复的清理，照跑一遍无害）

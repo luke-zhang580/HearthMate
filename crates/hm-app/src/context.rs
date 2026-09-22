@@ -271,6 +271,8 @@ pub struct RuntimeFlags {
     pub hs_dir_cache: Mutex<crate::hs_path::HsDirCache>,
     /// 退出清理只跑一次（原 `app::shutdown` 里的 `static DONE`）
     shutdown_done: AtomicBool,
+    /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
+    obs_quit_settled: AtomicBool,
 }
 
 impl Default for RuntimeFlags {
@@ -281,6 +283,7 @@ impl Default for RuntimeFlags {
             session_rows_revision: AtomicI64::new(-1),
             hs_dir_cache: Mutex::new(crate::hs_path::HsDirCache::default()),
             shutdown_done: AtomicBool::new(false),
+            obs_quit_settled: AtomicBool::new(false),
         }
     }
 }
@@ -303,6 +306,17 @@ impl RuntimeFlags {
 
     pub fn release_settings_flush(&self) {
         self.settings_flush_pending.store(false, Ordering::Release);
+    }
+
+    /// 退出时的 OBS 收尾只拦一次（TS `obsQuitSettled`）：第一次调用返回 `true`。
+    pub fn claim_obs_quit_settle(&self) -> bool {
+        !self.obs_quit_settled.swap(true, Ordering::AcqRel)
+    }
+
+    /// OBS 收尾是否已经拦过一次退出。
+    #[must_use]
+    pub fn obs_quit_settled(&self) -> bool {
+        self.obs_quit_settled.load(Ordering::Acquire)
     }
 
     /// 退出清理的「只跑一次」：第一次调用返回 `true`。

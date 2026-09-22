@@ -230,6 +230,12 @@ pub fn obs_escalate_on_latch(
     }
 }
 
+/// 退出时先等 OBS 停录；已 settle 过就不再拦（`obs.ts:170 obsShouldHoldQuit`）。
+#[must_use]
+pub fn obs_should_hold_quit(already_settled: bool, has_client: bool) -> bool {
+    !already_settled && has_client
+}
+
 /// 录像动作（`obs.ts:81 ObsRecordAction`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObsRecordAction {
@@ -447,6 +453,12 @@ impl ObsIntegration {
             tracing::warn!("OBS 停机超时，放弃等待");
         }
         self.idle = ObsStatus::default();
+    }
+
+    /// 任务在跑（TS `ctx.obsClient` 非空）：退出时要不要为它拦一次（CR-52）。
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
     }
 
     /// 当前状态（未运行时给静态状态，例如拒连提示）。
