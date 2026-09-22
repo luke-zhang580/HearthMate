@@ -52,8 +52,9 @@ jobs:
       # 口径提示：测试树不产 sourcemap，lcov 里的 SF: 指向 .test-dist 下的编译产物而非 src/。
       # 本机实测带 --coverage 的一次完整跑约 48 s（不带约 46 s）。
       - run: npm test -- --coverage
+      # EN-14：测试红了也照样传覆盖率（便于看是哪块掉了），但 lcov 没生成时（编译就挂了）不再报噪声
       - name: Upload coverage (lcov, no threshold)
-        if: always()
+        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: coverage-lcov
@@ -61,3 +62,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - run: npm run build
+      # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
+      - name: Working tree must stay clean
+        shell: bash
+        run: |
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            echo "::error::CI 步骤让工作区变脏（含未跟踪文件）："
+            echo "$dirty"
+            exit 1
+          fi

@@ -82,10 +82,21 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
       # 契约守卫会把 ts-rs 导出物写进 src/shared/generated/（未入版本库）。
-      # 它不该让工作区变脏——脏了说明有东西写到了别处。
+      # 它不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
+      # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
       - name: Working tree must stay clean
-        run: git diff --exit-code
+        shell: bash
+        run: |
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            echo "::error::测试 / 构建让工作区变脏（含未跟踪文件）："
+            echo "$dirty"
+            exit 1
+          fi
 
+  # 编译两遍是有意的（EN-14 评估后保留）：`cargo test` 是 debug 档，`cargo tauri build` 是
+  # release 档（opt-level z + LTO + custom-protocol 特性），两者产物不能复用；把测试挪到 release
+  # 档会让每个测试二进制都跑一遍 LTO，更慢。能省的只有 tauri-cli 本身（已缓存）。
   windows:
     name: test + tauri build (windows)
     runs-on: windows-latest
@@ -129,8 +140,8 @@ jobs:
       # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）
       - name: Upload installers
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hearthmate-windows-installers

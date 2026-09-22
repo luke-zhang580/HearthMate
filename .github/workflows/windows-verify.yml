@@ -60,3 +60,11 @@ jobs:
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
+      # EN-14：按发布口径出的侧车（HmReader.<hash>.exe + current.json）此前只建不传，证据留不下来
+      - name: Upload sidecar
+        uses: actions/upload-artifact@v4
+        with:
+          name: hearthmate-sidecar-windows
+          path: build/sidecar-dist/
+          if-no-files-found: error
+          retention-days: 14
