@@ -49,5 +49,5 @@ pub use season::{
 };
 pub use store::{
     arena_pre_clear_backup_file, merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions,
-    PackageMembers, RarityLookup, SetRunModeResult, DEFAULT_PERSIST_DEBOUNCE_MS,
+    AuthoritativeDeckOpts, PackageMembers, RarityLookup, SetRunModeResult, DEFAULT_PERSIST_DEBOUNCE_MS,
 };

@@ -102,6 +102,27 @@ pub trait PackageMembers: std::fmt::Debug + Send + Sync {
     fn members_of(&self, face_card_id: &str) -> Option<Vec<String>>;
 }
 
+/// [`ArenaStore::apply_authoritative_card_ids`] / [`ArenaStore::apply_authoritative_slots`]
+/// 的具名参数（TS 的 `opts` 对象，CR-26）。
+///
+/// **刻意不实现 `Default`**：TS 里 `clearRedrafting` / `replace` 缺省为真、`createRun` 缺省为假，
+/// 位置参数版本正是把「侧车写入不许结束重抽」这一项传反了（CR-26）。每个调用点都必须
+/// 把四个开关逐一写明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthoritativeDeckOpts<'a> {
+    /// 目标轮次 id；找不到时退回当前轮次。
+    pub run_id: Option<&'a str>,
+    /// 兜底新建轮次时的开始时刻（只在 `create_run` 时用）。
+    pub ts: Option<i64>,
+    /// 写入后结束重抽（清 `redrafting`）。**只有 Arena.log 的 `finish_contains` 可以传真**：
+    /// 侧车 / 开局码是权威牌集来源，但不是「重抽结束」的信号。
+    pub clear_redrafting: bool,
+    /// 没有进行中轮次时兜底新建。侧车每帧调用，必须传假（建幽灵轮会截胡后续 `add_pick`，A-01）。
+    pub create_run: bool,
+    /// 整表替换（真）或按 [`merge_arena_snapshot_counts`] 合并（假，只给非重抽 contains 快照）。
+    pub replace: bool,
+}
+
 /// `setRunMode` 的三态结果（TS `SetRunModeResult`，规格 R-21）。
 ///
 /// 调用方（IPC → 渲染层下拉）**只在 `NotFound` 时回滚显示值**。
@@ -1045,26 +1066,37 @@ impl ArenaStore {
         let target = run_index.or_else(|| self.current_index());
         let replace = target.is_some_and(|i| self.runs[i].redrafting == Some(true));
         let run_id = run_index.map(|i| self.runs[i].id.clone());
-        self.apply_authoritative_card_ids(&ids, run_id.as_deref(), staging_ts, true, true, replace);
+        self.apply_authoritative_card_ids(
+            &ids,
+            AuthoritativeDeckOpts {
+                run_id: run_id.as_deref(),
+                ts: staging_ts,
+                clear_redrafting: true,
+                create_run: true,
+                replace,
+            },
+        );
         self.flush_pending_queued_decks();
     }
 
     /// 用权威 cardId 列表写入 run 的 `deck`，并按数量对齐 `picks`
     /// （TS `applyAuthoritativeCardIds`）。返回是否写入。
     ///
-    /// `replace = true` 是默认：整表替换，错一帧下一帧即纠正（规格 X-01）；
-    /// 只有 `finish_contains` 的非重抽快照传 `false` 走合并。
-    /// `create_run = false`（缺省）时不新建轮次——侧车每帧调用，
-    /// 无进行中轮次时建幽灵轮会截胡后续 `add_pick`（规格 A-01）。
+    /// 开关见 [`AuthoritativeDeckOpts`]：`replace` 整表替换，错一帧下一帧即纠正（规格 X-01），
+    /// 只有 `finish_contains` 的非重抽快照走合并；`create_run = false` 时不新建轮次——
+    /// 侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 `add_pick`（规格 A-01）。
     pub fn apply_authoritative_card_ids(
         &mut self,
         ids: &[String],
-        run_id: Option<&str>,
-        ts: Option<i64>,
-        clear_redrafting: bool,
-        create_run: bool,
-        replace: bool,
+        opts: AuthoritativeDeckOpts<'_>,
     ) -> bool {
+        let AuthoritativeDeckOpts {
+            run_id,
+            ts,
+            clear_redrafting,
+            create_run,
+            replace,
+        } = opts;
         let mut index = run_id.and_then(|id| self.runs.iter().position(|r| r.id == id));
         if index.is_none() {
             index = self.current_index();
@@ -1148,12 +1180,12 @@ impl ArenaStore {
     }
 
     /// 按 Firestone slots（cardId × count）写入权威牌集（TS `applyAuthoritativeSlots`）。
+    ///
+    /// 与 TS 同：这条路径从不兜底建轮（`opts.create_run` 被忽略，按假处理）。
     pub fn apply_authoritative_slots(
         &mut self,
         slots: &[ArenaDeckEntry],
-        run_id: Option<&str>,
-        clear_redrafting: bool,
-        replace: bool,
+        opts: AuthoritativeDeckOpts<'_>,
     ) -> bool {
         let mut ids: Vec<String> = Vec::new();
         for s in slots {
@@ -1168,7 +1200,14 @@ impl ArenaStore {
                 i += 1;
             }
         }
-        self.apply_authoritative_card_ids(&ids, run_id, None, clear_redrafting, false, replace)
+        self.apply_authoritative_card_ids(
+            &ids,
+            AuthoritativeDeckOpts {
+                ts: None,
+                create_run: false,
+                ..opts
+            },
+        )
     }
 
     /* ─────────────────────── Decks.log 开局码（D3） ─────────────────────── */
@@ -1270,7 +1309,14 @@ impl ArenaStore {
                 continue;
             }
             let run_id = run.id.clone();
-            if self.apply_authoritative_slots(&slots, Some(&run_id), false, true) {
+            let opts = AuthoritativeDeckOpts {
+                run_id: Some(&run_id),
+                ts: None,
+                clear_redrafting: false,
+                create_run: false,
+                replace: true,
+            };
+            if self.apply_authoritative_slots(&slots, opts) {
                 any = true;
             }
         }
@@ -1588,9 +1634,13 @@ mod tests {
                     count: 1,
                 },
             ],
-            None,
-            false,
-            true,
+            AuthoritativeDeckOpts {
+                run_id: None,
+                ts: None,
+                clear_redrafting: false,
+                create_run: false,
+                replace: true,
+            },
         );
         // contains 快照只报了 A×1（缺复份）：不得把 A 压回 1，也不得删掉 B
         store.begin_contains(None, None, Some(200));
@@ -1615,9 +1665,13 @@ mod tests {
                 card_id: "A".into(),
                 count: 2,
             }],
-            None,
-            false,
-            true,
+            AuthoritativeDeckOpts {
+                run_id: None,
+                ts: None,
+                clear_redrafting: false,
+                create_run: false,
+                replace: true,
+            },
         );
         store.begin_redraft(Some(150));
         assert_eq!(store.current().and_then(|r| r.redrafting), Some(true));

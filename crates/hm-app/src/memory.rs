@@ -642,6 +642,50 @@ mod tests {
         assert_eq!(vm1.updated_at, 1000);
     }
 
+    fn run_state(s: &crate::stores::Stores) -> (Option<bool>, Vec<String>) {
+        s.with_arena(|a| {
+            a.current().map_or((None, Vec::new()), |r| {
+                (
+                    r.redrafting,
+                    r.deck
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|d| format!("{}x{}", d.card_id, d.count))
+                        .collect(),
+                )
+            })
+        })
+    }
+
+    /// CR-26：侧车牌集写入**不得**结束重抽（TS `clearRedrafting: false`）——
+    /// 结束重抽只由 Arena.log 的 `finishContains` 负责，否则陈旧侧车帧会提前关掉重抽，
+    /// 地下竞技场重抽后退回旧牌组。
+    #[test]
+    fn sidecar_deck_write_keeps_redrafting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+            a.begin_redraft(Some(now));
+        });
+        assert_eq!(run_state(&s).0, Some(true), "前提：重抽中");
+        let draft = hm_memory::protocol::ArenaDraft {
+            underground_active: Some(true),
+            decks: Some(ArenaDecks {
+                underground_redraft: Some(slots("CS2_029")),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let mut st = super::ArenaMemoryDeckApply::default();
+        assert!(st.apply(&s, &draft), "侧车牌集该写入");
+        let (redrafting, deck) = run_state(&s);
+        assert_eq!(deck, vec!["CS2_029x2".to_string()]);
+        assert_eq!(redrafting, Some(true), "侧车写入不得清掉 redrafting");
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn linux_has_no_hearthstone_pid() {

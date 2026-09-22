@@ -1443,11 +1443,19 @@ impl Stores {
         if card_ids.is_empty() {
             return false;
         }
-        // replace = true 是默认：整表替换，错一帧下一帧即纠正（X-01）；
-        // create_run = false：侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）。
-        let changed = self.with_arena(|a| {
-            a.apply_authoritative_card_ids(card_ids, run_id, None, true, false, true)
-        });
+        // TS `applyMemoryArenaDeck` 的 `{ clearRedrafting: false }`（CR-26）：侧车是完整牌集来源，
+        // 但**不是**「重抽结束」的信号——结束重抽只由 Arena.log 的 finish_contains 负责，
+        // 否则陈旧侧车帧会提前关掉重抽，地下竞技场重抽后退回旧牌组。
+        let opts = hm_data::arena::AuthoritativeDeckOpts {
+            run_id,
+            ts: None,
+            clear_redrafting: false,
+            // 侧车每帧调用，无进行中轮次时建幽灵轮会截胡后续 add_pick（A-01）
+            create_run: false,
+            // 整表替换：错一帧下一帧即纠正（X-01）
+            replace: true,
+        };
+        let changed = self.with_arena(|a| a.apply_authoritative_card_ids(card_ids, opts));
         if changed {
             self.bump_arena_revision();
         }
