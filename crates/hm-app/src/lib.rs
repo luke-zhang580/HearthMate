@@ -127,6 +127,10 @@ pub mod update;
 pub mod watcher;
 pub mod windows;
 
+/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）。
+#[cfg(test)]
+pub(crate) mod test_support;
+
 /// OBS / Twitch / HTTP 覆盖页 / 主播模式脱敏 / 密钥存储（`obs` / `twitchBot` /
 /// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。本体在 `src/integrations/`（W1-integrations）；
 /// 壳侧接线点在 [`crate::ipc::core::SideEffect`]（`SyncObs` / `SyncTwitch` / `SyncHttpOverlay`）与

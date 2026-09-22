@@ -1160,13 +1160,33 @@ fn non_null(v: Value) -> Option<Value> {
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
 
-/// 把算好的消息按顺序发出去（i18n → state-shard → state）。
-pub fn dispatch(app: &AppHandle, emits: &[Emit]) {
+/// 定向投递（AR-04）：只发给 `label` 这一扇 webview 窗口。
+///
+/// **不要用 `WebviewWindow::emit`**：Tauri v2 里它是全局广播（tauri 2.11.5
+/// `webview/webview_window.rs` 的 `Emitter` 实现走 `manager.emit`，所有监听器都收），
+/// 对 N 扇窗逐个 `emit` 就是每扇窗收 N 份——热键在「悬浮层 + 1 个面板」下翻两次等于没翻。
+/// 前端 shim 的 `listen` 同样带 `{ target: { kind: 'WebviewWindow', label } }`：
+/// 目标为 Any 的监听器会吃掉**所有**定向事件（`event/listener.rs::match_any_or_filter`），两边必须同改。
+///
+/// # Errors
+///
+/// 事件名非法 / 载荷序列化失败时返回 tauri 的错误。
+pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
+    app: &AppHandle<R>,
+    label: &str,
+    channel: &str,
+    payload: S,
+) -> tauri::Result<()> {
+    app.emit_to(tauri::EventTarget::webview_window(label), channel, payload)
+}
+
+/// 把算好的消息按顺序发出去（i18n → state-shard → state），每条只到它的目标窗口。
+pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) {
     for e in emits {
-        let Some(win) = app.get_webview_window(&e.label) else {
+        if app.get_webview_window(&e.label).is_none() {
             continue;
-        };
-        if let Err(err) = win.emit(e.channel, &e.payload) {
+        }
+        if let Err(err) = emit_to_window(app, &e.label, e.channel, &e.payload) {
             tracing::warn!("[broadcast] 发送 {} 到 {} 失败：{err}", e.channel, e.label);
         }
     }
@@ -2006,6 +2026,36 @@ mod tests {
             "hearthmate/hearthmate"
         ));
         assert!(!crate::update::update_source_configured(""));
+    }
+
+    /// AR-04 回归：一次广播（三扇窗各一份热帧）每扇窗只收到自己那一份。
+    ///
+    /// 旧实现 `win.emit` 是全局广播：N 扇窗 × N 份。
+    #[test]
+    fn dispatch_delivers_one_frame_per_window() {
+        let labels = ["main", "overlay", "panel-deck"];
+        let app = crate::test_support::mock_app(&labels);
+        let got = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::STATE_CHANNEL,
+        );
+        let mut b = Broadcaster::new();
+        let serde_json::Value::Object(state) =
+            serde_json::json!({ "seq": 1, "lang": "zh-CN", "game": {} })
+        else {
+            unreachable!()
+        };
+        let owned: Vec<String> = labels.iter().map(|l| (*l).to_string()).collect();
+        let emits = b.flush(&owned, &state, &serde_json::json!({}), &[]);
+        super::dispatch(app.handle(), &emits);
+        for label in labels {
+            assert_eq!(
+                crate::test_support::count(&got, label),
+                1,
+                "{label} 收到的热帧份数"
+            );
+        }
     }
 
     #[test]
