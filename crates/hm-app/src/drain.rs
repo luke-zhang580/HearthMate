@@ -83,12 +83,12 @@ impl DrainPersister {
     /// 入队一份。**调用方应在取走它的同一次持锁内调用**，入队顺序才等于取走顺序。
     ///
     /// 线程已退出时把原份退回（`Err`），调用方改为同步投递。
-    pub fn send(&self, drain: EngineDrain) -> Result<(), EngineDrain> {
+    pub fn send(&self, drain: EngineDrain) -> Result<(), Box<EngineDrain>> {
         self.tx
             .send(DrainMsg::Deliver(Box::new(drain)))
             .map_err(|e| match e.0 {
-                DrainMsg::Deliver(d) => *d,
-                DrainMsg::Flush(_) => EngineDrain::default(),
+                DrainMsg::Deliver(d) => d,
+                DrainMsg::Flush(_) => Box::default(),
             })
     }
 

@@ -443,7 +443,7 @@ pub fn drain_engine(app: &AppHandle) -> bool {
         let drain = engine.drain();
         let mem = drain.mem.clone();
         if let Err(d) = persister.send(drain) {
-            fallback.push(d);
+            fallback.push(*d);
         }
         Some(mem)
     });
@@ -466,7 +466,7 @@ pub fn drain_engine(app: &AppHandle) -> bool {
                 ..crate::engine::EngineDrain::default()
             };
             if let Err(d) = persister.send(chunk) {
-                fallback.push(d);
+                fallback.push(*d);
             }
             Some(())
         });
