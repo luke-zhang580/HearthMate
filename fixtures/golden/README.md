@@ -25,11 +25,38 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 - 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
   改动需手工编辑并在提交信息里逐条说明。
 
+### CI 审计：`BLESS.allow`（EN-13c）
+
+`.github/workflows/rust.yml` 的 `golden-audit` 作业在每次 push / PR 上跑
+
+```text
+node scripts/golden-diff-check.mjs --audit --base <PR base | push before | 与默认分支的 merge-base>
+```
+
+- `fixtures/golden/**` 相对基线**没有变动**（`BLESS.allow` 与本 README 不算）→ 打印跳过，绿；
+- **有变动** → 本次改动里必须同时改了 [`BLESS.allow`](BLESS.allow)（上一轮留下的清单不能自动
+  放行这一轮），且每一处变动都要被清单覆盖，否则红：
+  - `power/<case>/vm.json` 与其它子目录下的 `.json` 按清单规则逐路径求差（同上面的手工核对）；
+    某个子目录变了、清单里却没有它的规则 → 越界（**不会**退回「只允许 `deck.hand`」的缺省）；
+  - JSON 比对管不到的文件（`input.log` / `events.jsonl` / `meta.json` / `Arena.log`、新增或删除的
+    case）必须显式写 `raw <glob>` 放行。
+- 清单语法（每行一条，`#` 之后是注释）：
+
+  ```text
+  added:deck.hand                              # 缺省作用于 power/<case>/vm.json
+  deckstring changed:vectors[*].reencoded      # <子目录> <规则>
+  raw power/*/events.jsonl                     # glob 相对 fixtures/golden/，* 不跨目录、** 跨
+  ```
+
+- 每一轮 bless **覆盖重写**整份 `BLESS.allow`，只写这一轮的规则；历史看 `git log -p BLESS.allow`
+  与提交信息。本地提交前可先跑 `node scripts/golden-diff-check.mjs --audit --base origin/<目标分支>`。
+
 ## 目录
 
 ```
 fixtures/golden/
   MANIFEST.json                 本次导出的统计与卡库快照 build 号
+  BLESS.allow                   本轮金标变动的允许清单（CI 审计用，见上）
   power/<case>/input.log        输入行（CRLF；按 meta.chunks 切回 feedPower 的批次）
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
   power/<case>/vm.json          喂完全部行后的 VM 快照（11 个键，见下）
@@ -44,6 +71,7 @@ fixtures/golden/
   cloud/<endpoint>/{input.json,parsed.json}
   matches/<case>/{snapshot.json,wal.jsonl,archive.jsonl?,expected.json}
   arena/<case>/{Arena.log,Decks.log?,runs.json}
+                                Arena.log 由生产 ArenaLogParser 解析（EN-13a；另有 UTC+8 变体断言）
   time/vectors.json
   counters/vectors.json
 ```

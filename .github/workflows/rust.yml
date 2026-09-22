@@ -39,10 +39,50 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # EN-13c：金标 bless 审计。fixtures/golden/** 有变动时必须同时提交 fixtures/golden/BLESS.allow，
+  # 并让 golden-diff-check 逐路径核对「只动了清单允许的地方」；无变动时脚本自己打印跳过。
+  # 只要 Node + git 历史，不装 Rust，ubuntu 1x 计费、通常 1 分钟内。
+  golden-audit:
+    name: golden bless audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 要 PR base / push before 那个提交的对象，浅克隆拿不到
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # 基线：PR 用 base 分支的提交（检出的是 refs/pull/N/merge，与 base 的差正好是本 PR 的改动）；
+      # push 用 before；新分支首推（before 全 0）退到与默认分支的 merge-base。
+      - name: Resolve audit base
+        id: base
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            base="$PR_BASE"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          else
+            base="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"
+          fi
+          echo "审计基线：$base"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: golden-diff-check --audit
+        run: node scripts/golden-diff-check.mjs --audit --base "${{ steps.base.outputs.sha }}"
+
   linux:
     name: fmt + clippy + test (ubuntu)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
+    # 30 → 45 分钟
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,10 +107,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-          components: rustfmt, clippy
+          # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
+          components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+      # 预编译二进制，不走 cargo install 源码编译
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
       # Tauri v2 的 Linux 依赖（WebKitGTK 4.1 / libsoup3 / appindicator / rsvg）
       - name: Install Tauri Linux deps
         run: |
@@ -81,6 +126,21 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
+      # EN-13c：Rust 覆盖率只作 artifact、不设阈值、不参与判绿（同 ci.yml 的 TS 覆盖率口径）。
+      # 放在 cargo test 之后单独跑而不是替换它：llvm-cov 缺省不跑 doctest，替换会悄悄缩小门禁面。
+      # 产物写进 target/（已 .gitignore），不影响下面的「工作区必须干净」。
+      # continue-on-error：测试已由上一步判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
+      - name: Coverage (cargo llvm-cov, lcov, no threshold)
+        continue-on-error: true
+        run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
+      - name: Upload Rust coverage (lcov)
+        if: ${{ !cancelled() && hashFiles('target/lcov.info') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-lcov
+          path: target/lcov.info
+          if-no-files-found: warn
+          retention-days: 14
       # 契约守卫会把 ts-rs 导出物写进 src/shared/generated/（未入版本库）。
       # 它不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
