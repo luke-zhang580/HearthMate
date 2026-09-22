@@ -175,7 +175,10 @@ pub struct ConstructedStatsOutcome {
 }
 
 /// 云统计服务。
-#[derive(Debug)]
+///
+/// `Clone`：hm-app 按「持锁取一份工作副本 → 锁外出网 → 持锁 [`Self::absorb_round`] 提交」
+/// 编排一轮刷新（AR-01 / FN-D-02），出网期间不占服务锁。
+#[derive(Debug, Clone)]
 pub struct CloudStatsService {
     cache_dir: PathBuf,
     endpoints: CloudEndpointsConfig,
@@ -257,6 +260,33 @@ impl CloudStatsService {
         // 旧切片键下的端点状态不再描述当前配置，一并清空
         self.endpoint_status_by_name.clear();
         self.slice.clone()
+    }
+
+    /// 把锁外跑完的工作副本记回来（AR-01 / FN-D-02）。
+    ///
+    /// - `full_round = true`（整轮刷新）：端点状态整份换成副本的——与以前「每轮先
+    ///   `configure_slice` 清空再逐个记」同口径；
+    /// - `false`（按需补拉，如竞技场职业分表）：只按键覆盖副本碰过的端点。
+    ///
+    /// 两个时间戳只累进（D-04），告警去重集合取并集；切片与开关以副本为准。
+    pub fn absorb_round(&mut self, round: Self, full_round: bool) {
+        if full_round {
+            self.endpoint_status_by_name = round.endpoint_status_by_name;
+        } else {
+            for (name, status) in round.endpoint_status_by_name {
+                self.endpoint_status_by_name.insert(name, status);
+            }
+        }
+        self.persist_failed_warned
+            .extend(round.persist_failed_warned);
+        if let Some(at) = round.updated_at {
+            self.note_fresh(at);
+        }
+        if let Some(at) = round.stale_updated_at {
+            self.note_stale(at);
+        }
+        self.slice = round.slice;
+        self.enabled = round.enabled;
     }
 
     /// 当前切片。
@@ -1320,6 +1350,27 @@ mod tests {
         );
         assert_eq!(parse_envelope_head(r#" { "fetchedAt" : 1.5 , "#), Some(1.5));
         assert!(parse_envelope_head(r#"{"data":{},"fetchedAt":1}"#).is_none());
+    }
+
+    /// 工作副本回来提交：时间戳只累进，切片与开关以副本为准（hm-app 的锁外刷新，AR-01）。
+    #[test]
+    fn absorb_round_keeps_timestamps_monotonic() {
+        let dir = tmp_dir("absorb");
+        let clock = Arc::new(FixedClock::new(1_000.0));
+        let mut live = service(&dir, clock);
+        live.updated_at = Some(500.0);
+        let mut round = live.clone();
+        round.updated_at = Some(400.0);
+        round.stale_updated_at = Some(300.0);
+        round.enabled = false;
+        live.absorb_round(round, true);
+        assert_eq!(live.updated_at, Some(500.0), "旧副本不得让 updated_at 倒退");
+        assert_eq!(live.stale_updated_at, Some(300.0));
+        assert!(!live.enabled);
+        let mut round = live.clone();
+        round.updated_at = Some(900.0);
+        live.absorb_round(round, false);
+        assert_eq!(live.updated_at, Some(900.0));
     }
 
     #[test]
