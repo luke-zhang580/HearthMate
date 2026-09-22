@@ -122,6 +122,8 @@ pub mod state;
 /// 数据层装配与编排（**W2-data**）：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给 W2-engine 的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod tray;
 pub mod update;
 pub mod watcher;

@@ -298,7 +298,7 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
                 let loc = locale.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
                     let http = stores_bg.http();
-                    stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+                    stores_bg.load_cards(http.as_ref(), &loc, false);
                 })
                 .await;
                 crate::stores::push_cards_snapshot(&handle, &locale);

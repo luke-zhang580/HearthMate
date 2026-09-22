@@ -543,16 +543,8 @@ impl CardsDb {
 
     /// 只读本地缓存（不下载）：离线回放工具用（D-32）。成功返回 `true`。
     pub fn load_cache_only(&mut self, locale: &str) -> bool {
-        self.locale = locale.to_string();
-        let cache = self.cache_path(locale);
-        let legacy = self.legacy_cache_path(locale);
-        let ok = self.try_load_cache(&cache, locale) || self.try_load_cache(&legacy, locale);
-        if ok {
-            self.status = CardsDbStatus::Ready;
-            self.error = None;
-            self.mark_changed();
-        }
-        ok
+        let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
+        load_cards_cache_only_phased(&cell, locale)
     }
 
     /// 测试 / 离线场景：不经网络与缓存，直接注入卡牌数据。
@@ -569,6 +561,9 @@ impl CardsDb {
     /// - 磁盘命中为同步读取，不进入 `Downloading` 状态（该状态仅表示真的在走网络）；
     /// - 缓存解析 / 校验失败会删除坏文件并落入网络下载分支（自愈）；
     /// - 下载失败时：目标 locale 有可用数据（内存或磁盘）才报 `Ready`，否则 `Error`。
+    ///
+    /// 这是独占借用的便捷入口；共享库（`RwLock<CardsDb>`）走 [`load_cards_phased`]，
+    /// 两者是**同一段**分段流程（AR-02），只是「锁」换成了 `&mut`。
     pub fn load(&mut self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         self.load_with_progress(http, locale, force_download, |_, _| {});
     }
@@ -580,255 +575,49 @@ impl CardsDb {
         http: &dyn HttpClient,
         locale: &str,
         force_download: bool,
-        mut progress: impl FnMut(u64, Option<u64>),
+        progress: impl FnMut(u64, Option<u64>),
     ) {
+        let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
+        load_cards_phased(&cell, http, locale, force_download, progress);
+    }
+
+    /// 分段加载的第一步（锁内、纯内存）：记下目标语言，取一份路径与超时配置。
+    fn begin_load(&mut self, locale: &str) -> CardsLoadPlan {
         self.locale = locale.to_string();
-        let cache = self.cache_path(locale);
-
-        let local = if force_download {
-            None
-        } else {
-            self.load_local_data(locale)
-        };
-        if let Some(local) = local {
-            self.mark_loaded(local.source, local.build);
-            if self.local_data_is_current(&cache, &local, http) {
-                // 随包快照正好等于线上 build：落成用户缓存，之后启动不必再解压一遍。
-                if local.source == CardsDbSource::Bundled {
-                    if let Some(cards) = local.cards {
-                        self.persist_cards(&cache, locale, &cards, local.build);
-                    }
-                }
-                return;
-            }
+        CardsLoadPlan {
+            locale: locale.to_string(),
+            cache: self.cache_path(locale),
+            legacy: self.legacy_cache_path(locale),
+            meta: self.meta_path(locale),
+            bundled_dir: self.bundled_dir.clone(),
+            fetch_timeout: self.fetch_timeout,
+            cache_ttl_ms: self.cache_ttl_ms,
+            download_max_attempts: self.download_max_attempts,
+            download_retry_base_delay: self.download_retry_base_delay,
         }
-
-        self.status = CardsDbStatus::Downloading;
-        self.mark_changed();
-        progress(0, None);
-        match self.download(http, locale, &mut progress) {
-            Ok(raw) => {
-                // D-03：先入内存再 best-effort 落盘。
-                self.index(raw.clone());
-                self.loaded_locale = Some(locale.to_string());
-                // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
-                // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再下一遍 20 MB。
-                // 重探失败才回落到已知值。
-                let build = self.fetch_latest_build(http).or(self.latest_build);
-                self.latest_build = build;
-                self.mark_loaded(CardsDbSource::Network, build);
-                self.persist_cards(&cache, locale, &raw, build);
-            }
-            Err(e) => {
-                self.error = Some(e);
-                if self.loaded_locale.as_deref() == Some(locale) && !self.cards.is_empty() {
-                    // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
-                    self.status = CardsDbStatus::Ready;
-                } else if self.try_load_cache(&cache, locale) {
-                    self.source = Some(CardsDbSource::Cache);
-                    self.build = self.read_cache_meta(locale).and_then(|m| m.build);
-                    self.status = CardsDbStatus::Ready;
-                } else {
-                    self.status = CardsDbStatus::Error;
-                }
-            }
-        }
-        self.mark_changed();
     }
 
-    fn load_local_data(&mut self, locale: &str) -> Option<LocalCardsLoad> {
-        let cache = self.cache_path(locale);
-        let legacy = self.legacy_cache_path(locale);
-        if self.try_load_cache(&cache, locale) {
-            return Some(LocalCardsLoad {
-                source: CardsDbSource::Cache,
-                build: self.read_cache_meta(locale).and_then(|m| m.build),
-                upgradable: false,
-                cards: None,
-            });
-        }
-        // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
-        if self.try_load_cache(&legacy, locale) {
-            return Some(LocalCardsLoad {
-                source: CardsDbSource::Cache,
-                build: None,
-                upgradable: true,
-                cards: None,
-            });
-        }
-        let snapshot = self.load_bundled_snapshot(locale)?;
-        self.index(snapshot.cards.clone());
+    /// 换上一份在锁外建好的索引（锁内只做字段交换 + 清池缓存）。
+    fn install_index(&mut self, index: CardIndex, locale: &str) {
+        self.cards = index.cards;
+        self.by_id = index.by_id;
+        self.by_dbf = index.by_dbf;
+        self.token_by_base = index.token_by_base;
+        self.search_index = index.search_index;
+        self.arena_sentinel = index.arena_sentinel;
+        self.clear_pool_caches();
         self.loaded_locale = Some(locale.to_string());
-        Some(LocalCardsLoad {
-            source: CardsDbSource::Bundled,
-            build: Some(snapshot.build),
-            upgradable: false,
-            cards: Some(snapshot.cards),
-        })
     }
 
-    /// 首装离线兜底（D1）：解压随包裁剪快照，卡名立即可用。
-    fn load_bundled_snapshot(&self, locale: &str) -> Option<snapshot::CardsSnapshot> {
-        let dir = self.bundled_dir.as_ref()?;
-        let file = dir.join(cards_snapshot_file_name(locale));
-        let gz = match std::fs::read(&file) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                if err.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!("[cards] bundled snapshot unreadable: {err}");
-                }
-                return None;
-            }
-        };
-        let plain = match gunzip_limited(&gz, CARDS_JSON_MAX_BYTES) {
-            Ok(p) => p,
-            Err(err) => {
-                tracing::warn!("[cards] bundled snapshot unreadable: {err}");
-                return None;
-            }
-        };
-        let text = String::from_utf8_lossy(&plain);
-        let snapshot = snapshot::decode_cards_snapshot(&text);
-        match snapshot {
-            Some(s) if s.locale == locale => Some(s),
-            _ => {
-                tracing::warn!("[cards] bundled snapshot rejected (locale {locale})");
-                None
-            }
-        }
-    }
-
-    /// 过期判定（D2）：以 HearthstoneJSON 的 build 号为准；探测不到才回落 mtime TTL。
-    fn local_data_is_current(
-        &mut self,
-        cache_file: &Path,
-        local: &LocalCardsLoad,
-        http: &dyn HttpClient,
-    ) -> bool {
-        if local.upgradable {
-            return false;
-        }
-        let latest = self.fetch_latest_build(http);
-        self.latest_build = latest;
-        match latest {
-            None => {
-                // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
-                local.source != CardsDbSource::Bundled && self.is_cache_fresh(cache_file)
-            }
-            Some(latest) => local.build == Some(latest),
-        }
-    }
-
-    /// 线上当前 build 号：8 KB 的目录索引，一次尝试 + 短超时。
-    fn fetch_latest_build(&self, http: &dyn HttpClient) -> Option<i64> {
-        let req = HttpRequest::new(
-            snapshot::HSJSON_LATEST_INDEX_URL,
-            LATEST_INDEX_MAX_BYTES,
-            self.fetch_timeout.min(Duration::from_millis(8_000)),
-        );
-        let body = http.fetch_bytes_limited(&req).ok()?;
-        parse_hsjson_build(&String::from_utf8_lossy(&body))
-    }
-
-    /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表。
-    fn download(
-        &self,
-        http: &dyn HttpClient,
-        locale: &str,
-        progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<Vec<CardDataWire>, String> {
-        let req = HttpRequest::new(
-            snapshot::hsjson_cards_url(locale),
-            CARDS_JSON_MAX_BYTES,
-            self.fetch_timeout,
-        )
-        .with_attempts(self.download_max_attempts, self.download_retry_base_delay);
-        let bytes = http
-            .fetch_bytes_limited_with_progress(&req, progress)
-            .map_err(|e| e.to_string())?;
-        let json: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        map_hsjson_cards(&json).map_err(|e| e.to_string())
-    }
-
-    /// 落盘卡表 + build 元数据；失败只记 `persist_error`（内存已可用，不能丢整份数据）。
-    fn persist_cards(
-        &mut self,
-        cache: &Path,
-        locale: &str,
-        raw: &[CardDataWire],
-        build: Option<i64>,
-    ) {
-        let meta = CardsCacheMeta {
-            v: CARDS_META_VERSION,
-            build,
-            fetched_at: Some(now_ms()),
-        };
-        let result = super::write_json_atomic(cache, raw)
-            .and_then(|()| super::write_json_atomic(&self.meta_path(locale), &meta));
+    /// 落盘结果记账（D-03：失败只记 `persist_error`，内存已可用）。
+    fn note_persist(&mut self, result: Result<(), String>) {
         match result {
-            Ok(()) => {
-                self.persist_error = None;
-                // v6 写盘成功后立即清掉同语言 v5 遗留（P2-21b）
-                let _ = std::fs::remove_file(self.legacy_cache_path(locale));
-            }
+            Ok(()) => self.persist_error = None,
             Err(err) => {
-                self.persist_error = Some(err.clone());
                 tracing::warn!("[cards] cache persist failed: {err}");
+                self.persist_error = Some(err);
             }
         }
-    }
-
-    /// mtime TTL：只在探测不到 build 号时兜底。
-    fn is_cache_fresh(&self, cache: &Path) -> bool {
-        let Ok(meta) = std::fs::metadata(cache) else {
-            return false;
-        };
-        let Some(mtime) = file_mtime_ms(&meta) else {
-            return false;
-        };
-        is_card_cache_fresh(mtime, now_ms(), self.cache_ttl_ms)
-    }
-
-    /// 缓存元数据（build 号）；缺失 / 损坏返回 `None`。
-    fn read_cache_meta(&self, locale: &str) -> Option<CardsCacheMeta> {
-        let text = std::fs::read_to_string(self.meta_path(locale)).ok()?;
-        let parsed: Value = serde_json::from_str(&text).ok()?;
-        let o = parsed.as_object()?;
-        if o.get("v").and_then(Value::as_i64) != Some(CARDS_META_VERSION) {
-            return None;
-        }
-        let build = o
-            .get("build")
-            .and_then(Value::as_i64)
-            .filter(|b| *b > 0 && *b <= 9_007_199_254_740_991);
-        Some(CardsCacheMeta {
-            v: CARDS_META_VERSION,
-            build,
-            fetched_at: o.get("fetchedAt").and_then(Value::as_i64),
-        })
-    }
-
-    /// 读取并索引一份磁盘缓存；损坏时删除坏文件并返回 `false`（自愈）。
-    fn try_load_cache(&mut self, cache: &Path, locale: &str) -> bool {
-        if !cache.exists() {
-            return false;
-        }
-        let parsed = std::fs::read_to_string(cache)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        let valid = parsed.as_ref().is_some_and(is_valid_cards_array);
-        if !valid {
-            let _ = std::fs::remove_file(cache);
-            return false;
-        }
-        let Some(cards) = parsed.and_then(|v| serde_json::from_value::<Vec<CardDataWire>>(v).ok())
-        else {
-            let _ = std::fs::remove_file(cache);
-            return false;
-        };
-        self.index(cards);
-        self.loaded_locale = Some(locale.to_string());
-        true
     }
 
     fn mark_loaded(&mut self, source: CardsDbSource, build: Option<i64>) {
@@ -844,48 +633,16 @@ impl CardsDb {
     /// 整表重建索引：磁盘形态 [`CardDataWire`] 在这里、也只在这里转成内存形态
     /// [`CardData`]（`hm_core::cards_db::CardData`）。
     fn index(&mut self, raw: Vec<CardDataWire>) {
-        self.cards.clear();
-        self.by_id.clear();
-        self.by_dbf.clear();
+        let locale = self.loaded_locale.clone();
+        let index = CardIndex::build(raw);
+        self.cards = index.cards;
+        self.by_id = index.by_id;
+        self.by_dbf = index.by_dbf;
+        self.token_by_base = index.token_by_base;
+        self.search_index = index.search_index;
+        self.arena_sentinel = index.arena_sentinel;
         self.clear_pool_caches();
-        for c in raw.iter().map(CardDataWire::to_core) {
-            // JS `Map.set` 语义：键已存在时保持位置、替换值
-            match self.by_id.get(&c.id).copied() {
-                Some(idx) => {
-                    if c.dbf_id != 0 {
-                        self.by_dbf.insert(c.dbf_id, idx);
-                    }
-                    self.cards[idx] = c;
-                }
-                None => {
-                    let idx = self.cards.len();
-                    self.by_id.insert(c.id.clone(), idx);
-                    if c.dbf_id != 0 {
-                        self.by_dbf.insert(c.dbf_id, idx);
-                    }
-                    self.cards.push(c);
-                }
-            }
-        }
-        self.build_token_index();
-        self.build_search_index();
-        self.arena_sentinel = arena_sets_sentinel(
-            self.cards.iter(),
-            &sentinel_known_sets(),
-            ARENA_SENTINEL_MIN_NEW_SET_CARDS,
-        );
-        if self.arena_sentinel.degraded {
-            let sets = self
-                .arena_sentinel
-                .suspect_sets
-                .iter()
-                .map(|(set, n)| format!("{set}({n})"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            tracing::warn!(
-                "[cards] 竞技场/标准白名单疑似过期：检测到未知新系列 {sets}；赛季轮换后需更新 ARENA_SETS_36_0 / STANDARD_SETS / KNOWN_COLLECTIBLE_SETS_2026_08"
-            );
-        }
+        self.loaded_locale = locale;
     }
 
     fn clear_pool_caches(&self) {
@@ -898,70 +655,6 @@ impl CardsDb {
         if let Ok(mut m) = self.bg_minions_cache.lock() {
             *m = None;
         }
-    }
-
-    /// token 命名兜底的反向索引（P2-21a）：id 中每个小写 `t` 之前的前缀 → 以
-    /// `<前缀>t…` 命名的非魔法效果卡。`t` 之后只允许短小写 / 数字尾巴（D-31）。
-    fn build_token_index(&mut self) {
-        self.token_by_base.clear();
-        let mut adds: Vec<(String, usize)> = Vec::new();
-        for (idx, c) in self.cards.iter().enumerate() {
-            if c.card_type.as_deref() == Some("ENCHANTMENT") {
-                continue;
-            }
-            for (i, byte) in c.id.as_bytes().iter().enumerate() {
-                if *byte != b't' {
-                    continue;
-                }
-                if !token_suffix_ok(&c.id[i + 1..]) {
-                    continue;
-                }
-                let base = &c.id[..i];
-                if base.is_empty() {
-                    continue;
-                }
-                adds.push((base.to_string(), idx));
-                let stripped = strip_set_prefix(base);
-                if stripped != base && !stripped.is_empty() {
-                    adds.push((stripped.to_string(), idx));
-                }
-            }
-        }
-        for (key, idx) in adds {
-            self.token_by_base.entry(key).or_default().push(idx);
-        }
-    }
-
-    /// 组卡器搜索索引（D-20）：只含可收藏卡，字段大小写化一次。
-    fn build_search_index(&mut self) {
-        self.search_index = self
-            .cards
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.collectible && c.dbf_id != 0)
-            .map(|(idx, c)| {
-                let rarity_upper = c.rarity.as_deref().unwrap_or("").to_ascii_uppercase();
-                SearchEntry {
-                    idx,
-                    name_lower: c.name.to_lowercase(),
-                    id_lower: c.id.to_lowercase(),
-                    type_upper: type_upper(c),
-                    class_upper: c.card_class.as_deref().unwrap_or("").to_ascii_uppercase(),
-                    classes_upper: c
-                        .classes
-                        .as_deref()
-                        .unwrap_or(&[])
-                        .iter()
-                        .map(|x| x.to_ascii_uppercase())
-                        .collect(),
-                    rarity_bucket: if rarity_upper == "FREE" {
-                        "COMMON".to_string()
-                    } else {
-                        rarity_upper
-                    },
-                }
-            })
-            .collect();
     }
 
     /* ---------------- 查询 ---------------- */
@@ -1446,18 +1139,30 @@ impl CardsDb {
     /// 从官网卡牌库 `?set=standard` 派生当前标准系列。
     ///
     /// `build` 未变且已有派生结果时直接跳过——一次轮换只值得拉一遍。
+    /// 共享库走 [`refresh_standard_sets_phased`]（出网不持锁，AR-02）。
     pub fn refresh_standard_sets(&mut self, http: &dyn HttpClient, force: bool) -> bool {
+        let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
+        refresh_standard_sets_phased(&cell, http, force)
+    }
+
+    /// 标准系列刷新的 plan 段：该跳过时 `None`，否则给出抓取用的超时与重试间隔。
+    fn standard_sets_plan(&self, force: bool) -> Option<(Duration, Duration)> {
         if self.cards.is_empty() {
-            return false;
+            return None;
         }
         if !force
             && self.derived_standard.is_some()
             && self.build.is_some()
             && self.standard_sets_build == self.build
         {
-            return false;
+            return None;
         }
-        let dbf_ids = match self.fetch_official_standard_dbf_ids(http) {
+        Some((self.fetch_timeout, self.download_retry_base_delay))
+    }
+
+    /// 标准系列刷新的 commit 段（锁内：派生 + 写 `card-sets-v1.json` 小缓存）。
+    fn commit_standard_sets(&mut self, fetched: Result<Vec<i64>, String>) -> bool {
+        let dbf_ids = match fetched {
             Ok(ids) => ids,
             Err(err) => {
                 self.standard_sets_state.failures += 1;
@@ -1494,27 +1199,6 @@ impl CardsDb {
                 changed
             }
         }
-    }
-
-    fn fetch_official_standard_dbf_ids(&self, http: &dyn HttpClient) -> Result<Vec<i64>, String> {
-        let mut ids = Vec::new();
-        let mut page_count = 1i64;
-        let mut page = 1i64;
-        while page <= page_count {
-            let req = HttpRequest::new(
-                sets::official_standard_page_url(page as u32),
-                sets::OFFICIAL_STANDARD_MAX_BYTES,
-                self.fetch_timeout,
-            )
-            .with_attempts(2, self.download_retry_base_delay);
-            let json = http.fetch_json_limited(&req).map_err(|e| e.to_string())?;
-            let parsed = sets::parse_official_cards_page(&json)
-                .ok_or_else(|| "unexpected official cards payload".to_string())?;
-            ids.extend(parsed.dbf_ids);
-            page_count = parsed.page_count;
-            page += 1;
-        }
-        Ok(ids)
     }
 
     /* ---------------- 衍生关系 ---------------- */
@@ -1631,11 +1315,18 @@ impl CardsDb {
     ///
     /// 抓取成功即切换内存（D-03），落盘只是 best-effort：写失败记
     /// [`CardsDb::related_persist_error`]，仍返回 `true`。劣化闸门见 [`snapshot_regression`]。
+    /// 共享库走 [`refresh_related_phased`]（出网 / 落盘不持锁，AR-02）。
     pub fn refresh_related(&mut self, http: &dyn HttpClient, save_to: &Path) -> bool {
-        let mut reported_page_count: Option<i64> = None;
-        let fetched = related::fetch_related_from_blizzard(http, |_page, page_count| {
-            reported_page_count.get_or_insert(page_count);
-        });
+        let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
+        refresh_related_phased(&cell, http, save_to)
+    }
+
+    /// 衍生关系刷新的 commit 段：过劣化闸门就换内存，返回待落盘的那一份。
+    fn commit_related(
+        &mut self,
+        fetched: Result<RelatedData, RelatedFetchError>,
+        reported_page_count: Option<i64>,
+    ) -> Option<RelatedData> {
         match fetched {
             Ok(data) => {
                 let regression = snapshot_regression(
@@ -1654,19 +1345,12 @@ impl CardsDb {
                         page: None,
                         attempts: None,
                     });
-                    return false;
+                    return None;
                 }
                 self.related = data;
                 self.build_related_reverse();
                 self.last_related_error = None;
-                match super::write_json_atomic(save_to, &self.related) {
-                    Ok(()) => self.related_persist_error = None,
-                    Err(err) => {
-                        tracing::warn!("[cards] related cache persist failed: {err}");
-                        self.related_persist_error = Some(err);
-                    }
-                }
-                true
+                Some(self.related.clone())
             }
             Err(RelatedFetchError {
                 message,
@@ -1678,7 +1362,7 @@ impl CardsDb {
                     page: Some(page),
                     attempts: Some(attempts),
                 });
-                false
+                None
             }
         }
     }
@@ -1927,17 +1611,554 @@ pub fn gen_pool_card_of(c: &CardData) -> GenPoolCard {
 
 /* ═══════════════════════ 内部类型与工具 ═══════════════════════ */
 
+/* ═══════════════════════ 分段加载（AR-02） ═══════════════════════ */
+
+/// 分段操作要借用卡库的那把「锁」。
+///
+/// AR-02：`load` / `refresh_standard_sets` / `refresh_related` 以前整段在 `RwLock` 写锁内跑，
+/// 探测 + 下载最长 8 s + 3×15 s，期间广播 / `get-state` / 组卡器搜索全部排队。
+/// 现在拆成 **plan（锁内、纯内存）→ fetch（无锁：磁盘读 / 出网 / 建索引）→ commit（锁内、字段交换）**，
+/// 每一次 [`CardsDbAccess::with_db`] 都只持锁做内存操作。
+///
+/// 独占借用走 [`ExclusiveCardsDb`]（`CardsDb::load` 等便捷入口），共享库直接用
+/// `std::sync::RwLock<CardsDb>`（写锁、毒化继续用）。
+pub trait CardsDbAccess {
+    /// 在锁内对卡库做一次**纯内存**操作。
+    fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R;
+}
+
+impl CardsDbAccess for std::sync::RwLock<CardsDb> {
+    fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
+        let mut guard = self.write().unwrap_or_else(|p| {
+            tracing::error!("[cards] 卡库写锁曾被 panic 毒化，继续使用既有数据");
+            p.into_inner()
+        });
+        f(&mut guard)
+    }
+}
+
+/// `&mut CardsDb` 的「锁」：独占借用下分段流程与整段执行等价。
+#[derive(Debug)]
+pub struct ExclusiveCardsDb<'a>(pub std::cell::RefCell<&'a mut CardsDb>);
+
+impl CardsDbAccess for ExclusiveCardsDb<'_> {
+    fn with_db<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
+        let mut guard = self.0.borrow_mut();
+        f(&mut guard)
+    }
+}
+
+/// 一次加载在锁外要用到的全部配置（[`CardsDb::begin_load`] 取出）。
 #[derive(Debug, Clone)]
-struct LocalCardsLoad {
+struct CardsLoadPlan {
+    locale: String,
+    cache: PathBuf,
+    legacy: PathBuf,
+    meta: PathBuf,
+    bundled_dir: Option<PathBuf>,
+    fetch_timeout: Duration,
+    cache_ttl_ms: i64,
+    download_max_attempts: u32,
+    download_retry_base_delay: Duration,
+}
+
+/// 锁外读到的本地数据（v6 缓存 → v5 缓存 → 随包快照，先到先得）。
+#[derive(Debug)]
+struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
     /// v5 旧缓存缺 attack：无论 build 如何都要升级到 v6。
     upgradable: bool,
-    /// 随包快照命中时保留卡表，便于 build 相等时直接落成用户缓存。
-    ///
-    /// 保留的是**磁盘形态**：这份数据的去向就是 `cards-<locale>-v6.json`，
-    /// 不经内存形态往返，`bgPool` 之类「HSJSON 没给就不写」的字段才不会被摊平。
-    cards: Option<Vec<CardDataWire>>,
+    /// 卡表本体（磁盘形态）。
+    cards: Vec<CardDataWire>,
+}
+
+impl CardsLoadPlan {
+    /// 读本地数据（**无锁**）：损坏的缓存文件就地删除（自愈），与旧 `load_local_data` 同序。
+    fn read_local(&self) -> Option<LocalCardsRead> {
+        if let Some(cards) = read_cards_cache_file(&self.cache) {
+            return Some(LocalCardsRead {
+                source: CardsDbSource::Cache,
+                build: read_cache_meta_at(&self.meta).and_then(|m| m.build),
+                upgradable: false,
+                cards,
+            });
+        }
+        // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
+        if let Some(cards) = read_cards_cache_file(&self.legacy) {
+            return Some(LocalCardsRead {
+                source: CardsDbSource::Cache,
+                build: None,
+                upgradable: true,
+                cards,
+            });
+        }
+        let snapshot = load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)?;
+        Some(LocalCardsRead {
+            source: CardsDbSource::Bundled,
+            build: Some(snapshot.build),
+            upgradable: false,
+            cards: snapshot.cards,
+        })
+    }
+
+    /// 线上当前 build 号：8 KB 的目录索引，一次尝试 + 短超时（**无锁**）。
+    fn fetch_latest_build(&self, http: &dyn HttpClient) -> Option<i64> {
+        let req = HttpRequest::new(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            LATEST_INDEX_MAX_BYTES,
+            self.fetch_timeout.min(Duration::from_millis(8_000)),
+        );
+        let body = http.fetch_bytes_limited(&req).ok()?;
+        parse_hsjson_build(&String::from_utf8_lossy(&body))
+    }
+
+    /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表（**无锁**）。
+    fn download(
+        &self,
+        http: &dyn HttpClient,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<CardDataWire>, String> {
+        let req = HttpRequest::new(
+            snapshot::hsjson_cards_url(&self.locale),
+            CARDS_JSON_MAX_BYTES,
+            self.fetch_timeout,
+        )
+        .with_attempts(self.download_max_attempts, self.download_retry_base_delay);
+        let bytes = http
+            .fetch_bytes_limited_with_progress(&req, progress)
+            .map_err(|e| e.to_string())?;
+        let json: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        map_hsjson_cards(&json).map_err(|e| e.to_string())
+    }
+
+    /// mtime TTL：只在探测不到 build 号时兜底（**无锁**）。
+    fn cache_is_fresh(&self) -> bool {
+        let Ok(meta) = std::fs::metadata(&self.cache) else {
+            return false;
+        };
+        let Some(mtime) = file_mtime_ms(&meta) else {
+            return false;
+        };
+        is_card_cache_fresh(mtime, now_ms(), self.cache_ttl_ms)
+    }
+
+    /// 落盘卡表 + build 元数据（**无锁**）；成功后清掉同语言 v5 遗留（P2-21b）。
+    fn persist(&self, raw: &[CardDataWire], build: Option<i64>) -> Result<(), String> {
+        let meta = CardsCacheMeta {
+            v: CARDS_META_VERSION,
+            build,
+            fetched_at: Some(now_ms()),
+        };
+        super::write_json_atomic(&self.cache, raw)
+            .and_then(|()| super::write_json_atomic(&self.meta, &meta))?;
+        let _ = std::fs::remove_file(&self.legacy);
+        Ok(())
+    }
+}
+
+/// 读一份 `cards-*.json` 缓存；缺失返回 `None`，解析 / 校验失败删除坏文件后返回 `None`（自愈）。
+fn read_cards_cache_file(cache: &Path) -> Option<Vec<CardDataWire>> {
+    if !cache.exists() {
+        return None;
+    }
+    let parsed = std::fs::read_to_string(cache)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    if !parsed.as_ref().is_some_and(is_valid_cards_array) {
+        let _ = std::fs::remove_file(cache);
+        return None;
+    }
+    let Some(cards) = parsed.and_then(|v| serde_json::from_value::<Vec<CardDataWire>>(v).ok())
+    else {
+        let _ = std::fs::remove_file(cache);
+        return None;
+    };
+    Some(cards)
+}
+
+/// 缓存元数据（build 号）；缺失 / 损坏返回 `None`。
+fn read_cache_meta_at(meta_path: &Path) -> Option<CardsCacheMeta> {
+    let text = std::fs::read_to_string(meta_path).ok()?;
+    let parsed: Value = serde_json::from_str(&text).ok()?;
+    let o = parsed.as_object()?;
+    if o.get("v").and_then(Value::as_i64) != Some(CARDS_META_VERSION) {
+        return None;
+    }
+    let build = o
+        .get("build")
+        .and_then(Value::as_i64)
+        .filter(|b| *b > 0 && *b <= 9_007_199_254_740_991);
+    Some(CardsCacheMeta {
+        v: CARDS_META_VERSION,
+        build,
+        fetched_at: o.get("fetchedAt").and_then(Value::as_i64),
+    })
+}
+
+/// 首装离线兜底（D1）：解压随包裁剪快照，卡名立即可用。
+fn load_bundled_snapshot_at(dir: Option<&Path>, locale: &str) -> Option<snapshot::CardsSnapshot> {
+    let dir = dir?;
+    let file = dir.join(cards_snapshot_file_name(locale));
+    let gz = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("[cards] bundled snapshot unreadable: {err}");
+            }
+            return None;
+        }
+    };
+    let plain = match gunzip_limited(&gz, CARDS_JSON_MAX_BYTES) {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!("[cards] bundled snapshot unreadable: {err}");
+            return None;
+        }
+    };
+    let text = String::from_utf8_lossy(&plain);
+    match snapshot::decode_cards_snapshot(&text) {
+        Some(s) if s.locale == locale => Some(s),
+        _ => {
+            tracing::warn!("[cards] bundled snapshot rejected (locale {locale})");
+            None
+        }
+    }
+}
+
+/// 在锁外建好的整份索引（[`CardsDb::install_index`] 在锁内一次换上）。
+#[derive(Debug)]
+struct CardIndex {
+    cards: Vec<CardData>,
+    by_id: IndexMap<String, usize>,
+    by_dbf: IndexMap<i64, usize>,
+    token_by_base: IndexMap<String, Vec<usize>>,
+    search_index: Vec<SearchEntry>,
+    arena_sentinel: ArenaSetsSentinelResult,
+}
+
+impl CardIndex {
+    fn build(raw: Vec<CardDataWire>) -> Self {
+        let mut cards: Vec<CardData> = Vec::with_capacity(raw.len());
+        let mut by_id: IndexMap<String, usize> = IndexMap::new();
+        let mut by_dbf: IndexMap<i64, usize> = IndexMap::new();
+        for c in raw.iter().map(CardDataWire::to_core) {
+            // JS `Map.set` 语义：键已存在时保持位置、替换值
+            match by_id.get(&c.id).copied() {
+                Some(idx) => {
+                    if c.dbf_id != 0 {
+                        by_dbf.insert(c.dbf_id, idx);
+                    }
+                    cards[idx] = c;
+                }
+                None => {
+                    let idx = cards.len();
+                    by_id.insert(c.id.clone(), idx);
+                    if c.dbf_id != 0 {
+                        by_dbf.insert(c.dbf_id, idx);
+                    }
+                    cards.push(c);
+                }
+            }
+        }
+        let token_by_base = build_token_index(&cards);
+        let search_index = build_search_index(&cards);
+        let arena_sentinel = arena_sets_sentinel(
+            cards.iter(),
+            &sentinel_known_sets(),
+            ARENA_SENTINEL_MIN_NEW_SET_CARDS,
+        );
+        if arena_sentinel.degraded {
+            let sets = arena_sentinel
+                .suspect_sets
+                .iter()
+                .map(|(set, n)| format!("{set}({n})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            tracing::warn!(
+                "[cards] 竞技场/标准白名单疑似过期：检测到未知新系列 {sets}；赛季轮换后需更新 ARENA_SETS_36_0 / STANDARD_SETS / KNOWN_COLLECTIBLE_SETS_2026_08"
+            );
+        }
+        Self {
+            cards,
+            by_id,
+            by_dbf,
+            token_by_base,
+            search_index,
+            arena_sentinel,
+        }
+    }
+}
+
+/// token 命名兜底的反向索引（P2-21a）：id 中每个小写 `t` 之前的前缀 → 以
+/// `<前缀>t…` 命名的非魔法效果卡。`t` 之后只允许短小写 / 数字尾巴（D-31）。
+fn build_token_index(cards: &[CardData]) -> IndexMap<String, Vec<usize>> {
+    let mut token_by_base: IndexMap<String, Vec<usize>> = IndexMap::new();
+    let mut adds: Vec<(String, usize)> = Vec::new();
+    for (idx, c) in cards.iter().enumerate() {
+        if c.card_type.as_deref() == Some("ENCHANTMENT") {
+            continue;
+        }
+        for (i, byte) in c.id.as_bytes().iter().enumerate() {
+            if *byte != b't' {
+                continue;
+            }
+            if !token_suffix_ok(&c.id[i + 1..]) {
+                continue;
+            }
+            let base = &c.id[..i];
+            if base.is_empty() {
+                continue;
+            }
+            adds.push((base.to_string(), idx));
+            let stripped = strip_set_prefix(base);
+            if stripped != base && !stripped.is_empty() {
+                adds.push((stripped.to_string(), idx));
+            }
+        }
+    }
+    for (key, idx) in adds {
+        token_by_base.entry(key).or_default().push(idx);
+    }
+    token_by_base
+}
+
+/// 组卡器搜索索引（D-20）：只含可收藏卡，字段大小写化一次。
+fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
+    cards
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.collectible && c.dbf_id != 0)
+        .map(|(idx, c)| {
+            let rarity_upper = c.rarity.as_deref().unwrap_or("").to_ascii_uppercase();
+            SearchEntry {
+                idx,
+                name_lower: c.name.to_lowercase(),
+                id_lower: c.id.to_lowercase(),
+                type_upper: type_upper(c),
+                class_upper: c.card_class.as_deref().unwrap_or("").to_ascii_uppercase(),
+                classes_upper: c
+                    .classes
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|x| x.to_ascii_uppercase())
+                    .collect(),
+                rarity_bucket: if rarity_upper == "FREE" {
+                    "COMMON".to_string()
+                } else {
+                    rarity_upper
+                },
+            }
+        })
+        .collect()
+}
+
+/// 分段加载（AR-02）：与旧的整段 `load` 逐步同义，但**每次持锁只做内存操作**。
+///
+/// | 段 | 持锁 | 做什么 |
+/// | --- | --- | --- |
+/// | plan | 是 | 记目标语言、取路径与超时 |
+/// | 读本地 | 否 | v6 → v5 → 随包快照；坏文件就地删 |
+/// | 建索引 | 否 | [`CardIndex::build`] |
+/// | commit 本地 | 是 | 换索引 + `mark_loaded` |
+/// | 探 build | 否 | 8 KB 目录索引 |
+/// | 标 `Downloading` | 是 | 读者此刻能看到「下载中」 |
+/// | 下载 + 重探 build + 建索引 | 否 | 最长 3×15 s |
+/// | commit 下载 | 是 | 换索引 + `mark_loaded(Network)` |
+/// | 落盘 | 否 | 卡表 + meta，结果回锁内记账 |
+///
+/// 并发的两次 load 由调用方串行（hm-app 的 `cards_load_gate`）；本函数不自带互斥，
+/// 以免读者被加载者挡住。
+pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
+    db: &A,
+    http: &dyn HttpClient,
+    locale: &str,
+    force_download: bool,
+    mut progress: impl FnMut(u64, Option<u64>),
+) {
+    let plan = db.with_db(|d| d.begin_load(locale));
+
+    let local = if force_download {
+        None
+    } else {
+        plan.read_local()
+    };
+    if let Some(local) = local {
+        let bundled_cards = (local.source == CardsDbSource::Bundled).then(|| local.cards.clone());
+        let index = CardIndex::build(local.cards);
+        db.with_db(|d| {
+            d.install_index(index, locale);
+            d.mark_loaded(local.source, local.build);
+        });
+        // 过期判定（D2）：以 HearthstoneJSON 的 build 号为准；探测不到才回落 mtime TTL。
+        let current = if local.upgradable {
+            false
+        } else {
+            let latest = plan.fetch_latest_build(http);
+            // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
+            let fresh_by_mtime =
+                latest.is_none() && local.source != CardsDbSource::Bundled && plan.cache_is_fresh();
+            db.with_db(|d| d.latest_build = latest);
+            match latest {
+                None => fresh_by_mtime,
+                Some(latest) => local.build == Some(latest),
+            }
+        };
+        if current {
+            // 随包快照正好等于线上 build：落成用户缓存，之后启动不必再解压一遍。
+            if let Some(cards) = bundled_cards {
+                let result = plan.persist(&cards, local.build);
+                db.with_db(|d| d.note_persist(result));
+            }
+            return;
+        }
+    }
+
+    db.with_db(|d| {
+        d.status = CardsDbStatus::Downloading;
+        d.mark_changed();
+    });
+    progress(0, None);
+    match plan.download(http, &mut progress) {
+        Ok(raw) => {
+            // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
+            // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再下一遍 20 MB。
+            // 重探失败才回落到已知值。
+            let probed = plan.fetch_latest_build(http);
+            let index = CardIndex::build(raw.clone());
+            // D-03：先入内存再 best-effort 落盘。
+            let build = db.with_db(|d| {
+                d.install_index(index, locale);
+                let build = probed.or(d.latest_build);
+                d.latest_build = build;
+                d.mark_loaded(CardsDbSource::Network, build);
+                build
+            });
+            let result = plan.persist(&raw, build);
+            db.with_db(|d| {
+                d.note_persist(result);
+                d.mark_changed();
+            });
+        }
+        Err(e) => {
+            let kept = db.with_db(|d| {
+                d.error = Some(e);
+                // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
+                let kept = d.loaded_locale.as_deref() == Some(locale) && !d.cards.is_empty();
+                if kept {
+                    d.status = CardsDbStatus::Ready;
+                    d.mark_changed();
+                }
+                kept
+            });
+            if kept {
+                return;
+            }
+            let fallback = read_cards_cache_file(&plan.cache).map(CardIndex::build);
+            let build = fallback
+                .as_ref()
+                .and_then(|_| read_cache_meta_at(&plan.meta))
+                .and_then(|m| m.build);
+            db.with_db(|d| {
+                match fallback {
+                    Some(index) => {
+                        d.install_index(index, locale);
+                        d.source = Some(CardsDbSource::Cache);
+                        d.build = build;
+                        d.status = CardsDbStatus::Ready;
+                    }
+                    None => d.status = CardsDbStatus::Error,
+                }
+                d.mark_changed();
+            });
+        }
+    }
+}
+
+/// [`CardsDb::load_cache_only`] 的分段版：读文件与建索引都在锁外（AR-02）。
+pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &str) -> bool {
+    let plan = db.with_db(|d| d.begin_load(locale));
+    let index = read_cards_cache_file(&plan.cache)
+        .or_else(|| read_cards_cache_file(&plan.legacy))
+        .map(CardIndex::build);
+    let Some(index) = index else {
+        return false;
+    };
+    db.with_db(|d| {
+        d.install_index(index, locale);
+        d.status = CardsDbStatus::Ready;
+        d.error = None;
+        d.mark_changed();
+    });
+    true
+}
+
+/// 分段刷新标准系列（AR-02）：判跳过（锁内）→ 抓官网分页（无锁）→ 派生 + 落盘小缓存（锁内）。
+///
+/// 语义与 [`CardsDb::refresh_standard_sets`] 相同（后者就是走这里）。
+pub fn refresh_standard_sets_phased<A: CardsDbAccess + ?Sized>(
+    db: &A,
+    http: &dyn HttpClient,
+    force: bool,
+) -> bool {
+    let Some((timeout, retry_delay)) = db.with_db(|d| d.standard_sets_plan(force)) else {
+        return false;
+    };
+    let fetched = fetch_official_standard_dbf_ids_with(http, timeout, retry_delay);
+    db.with_db(|d| d.commit_standard_sets(fetched))
+}
+
+/// 分段刷新衍生卡关系（AR-02）：抓取（无锁）→ 劣化闸门 + 换内存（锁内）→ 落盘（无锁）→ 记账（锁内）。
+///
+/// 语义与 [`CardsDb::refresh_related`] 相同（后者就是走这里）。
+pub fn refresh_related_phased<A: CardsDbAccess + ?Sized>(
+    db: &A,
+    http: &dyn HttpClient,
+    save_to: &Path,
+) -> bool {
+    let mut reported_page_count: Option<i64> = None;
+    let fetched = related::fetch_related_from_blizzard(http, |_page, page_count| {
+        reported_page_count.get_or_insert(page_count);
+    });
+    let accepted = db.with_db(|d| d.commit_related(fetched, reported_page_count));
+    let Some(data) = accepted else {
+        return false;
+    };
+    let result = super::write_json_atomic(save_to, &data);
+    db.with_db(|d| match result {
+        Ok(()) => d.related_persist_error = None,
+        Err(err) => {
+            tracing::warn!("[cards] related cache persist failed: {err}");
+            d.related_persist_error = Some(err);
+        }
+    });
+    true
+}
+
+fn fetch_official_standard_dbf_ids_with(
+    http: &dyn HttpClient,
+    timeout: Duration,
+    retry_delay: Duration,
+) -> Result<Vec<i64>, String> {
+    let mut ids = Vec::new();
+    let mut page_count = 1i64;
+    let mut page = 1i64;
+    while page <= page_count {
+        let req = HttpRequest::new(
+            sets::official_standard_page_url(page as u32),
+            sets::OFFICIAL_STANDARD_MAX_BYTES,
+            timeout,
+        )
+        .with_attempts(2, retry_delay);
+        let json = http.fetch_json_limited(&req).map_err(|e| e.to_string())?;
+        let parsed = sets::parse_official_cards_page(&json)
+            .ok_or_else(|| "unexpected official cards payload".to_string())?;
+        ids.extend(parsed.dbf_ids);
+        page_count = parsed.page_count;
+        page += 1;
+    }
+    Ok(ids)
 }
 
 /// `cards-<locale>-v6.meta.json` 的正文。

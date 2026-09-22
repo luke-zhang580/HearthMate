@@ -593,6 +593,10 @@ pub struct Stores {
     revisions: Revisions,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
     arena_contains_due: AtomicI64,
+    /// 卡库加载者之间的互斥（AR-02）：`load` / `refresh_*` 分段执行、写锁只在换索引时短持，
+    /// 两个加载者交错会互相覆盖，所以加载者之间串行——**读者不经过这把锁**。
+    /// 锁序在 `cards` 之前。
+    cards_load_gate: Mutex<()>,
     /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
     cards_loading: AtomicBool,
     cloud_refreshing: AtomicBool,
@@ -838,6 +842,7 @@ impl Stores {
             memo: Mutex::new(StateMemo::default()),
             revisions: Revisions::default(),
             arena_contains_due: AtomicI64::new(0),
+            cards_load_gate: Mutex::new(()),
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
             constructed_due: AtomicI64::new(0),
@@ -870,6 +875,39 @@ impl Stores {
         f(&mut write_or_recover(&self.cards))
     }
 
+    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。
+    ///
+    /// AR-02：分段执行（[`hm_data::cards::db::load_cards_phased`]），出网与读盘都不持写锁——
+    /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
+    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::load_cards_phased(
+            self.cards.as_ref(),
+            http,
+            locale,
+            force_download,
+            |_, _| {},
+        );
+    }
+
+    /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
+    pub fn load_cards_cache_only(&self, locale: &str) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::load_cards_cache_only_phased(self.cards.as_ref(), locale)
+    }
+
+    /// 从官网派生标准系列（出网不持写锁，AR-02）。
+    pub fn refresh_standard_sets(&self, http: &dyn HttpClient, force: bool) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::refresh_standard_sets_phased(self.cards.as_ref(), http, force)
+    }
+
+    /// 重抓官网衍生卡关系（出网 / 落盘不持写锁，AR-02）。
+    pub fn refresh_related(&self, http: &dyn HttpClient, save_to: &Path) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::refresh_related_phased(self.cards.as_ref(), http, save_to)
+    }
+
     /// 不可变卡库快照。
     ///
     /// # 为什么要单独一份
@@ -889,9 +927,7 @@ impl Stores {
     ///
     /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
-        self.with_cards_mut(|db| {
-            db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
-        });
+        self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
     }
 
@@ -2646,7 +2682,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let loc = locale.clone();
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            stores_bg.with_cards_mut(|db| db.load_cache_only(&loc));
+            stores_bg.load_cards_cache_only(&loc);
         });
         // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推
         let _ = handle;
@@ -2661,9 +2697,9 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let loc = locale.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
-            stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+            stores_bg.load_cards(http.as_ref(), &loc, false);
             // L5：标准系列从官网卡牌库派生；失败保留内置常量
-            stores_bg.with_cards_mut(|db| db.refresh_standard_sets(http.as_ref(), false));
+            stores_bg.refresh_standard_sets(http.as_ref(), false);
         })
         .await;
         stores.cards_loading.store(false, Ordering::Release);
@@ -3277,6 +3313,41 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
+    /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
+    #[test]
+    fn card_download_does_not_block_readers() {
+        use crate::test_support::{within, GatedHttp};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, entered) = GatedHttp::failing();
+        let loader = {
+            let stores = std::sync::Arc::clone(&stores);
+            let http = std::sync::Arc::clone(&http);
+            std::thread::spawn(move || stores.load_cards(http.as_ref(), "enUS", true))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("下载请求没发出去");
+        let reader = std::sync::Arc::clone(&stores);
+        let read = within(Duration::from_millis(100), move || {
+            reader.cards_db_vm()["status"].clone()
+        });
+        let busy = within(Duration::from_millis(100), {
+            let reader = std::sync::Arc::clone(&stores);
+            move || reader.with_cards(|db| db.count())
+        });
+        http.open();
+        loader.join().expect("加载线程");
+        let (status, elapsed) = read.expect("下载期间读卡库状态被写锁挡住（>100 ms）");
+        assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
+        assert_eq!(status, json!("downloading"));
+        assert!(busy.is_some(), "下载期间查卡被挡住");
+        // 下载失败且无缓存：落到 Error，读者随后看得到
+        assert_ne!(stores.cards_db_vm()["status"], json!("downloading"));
     }
 
     /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。

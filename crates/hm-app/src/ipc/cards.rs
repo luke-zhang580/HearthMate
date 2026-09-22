@@ -58,8 +58,7 @@ pub async fn refresh_cards(
     let related_locale = locale.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let http = related_stores.http();
-        let changed =
-            related_stores.with_cards_mut(|db| db.refresh_related(http.as_ref(), &related_file));
+        let changed = related_stores.refresh_related(http.as_ref(), &related_file);
         if changed {
             crate::stores::push_cards_snapshot(&related_app, &related_locale);
             crate::app::broadcast(&related_app);
@@ -71,7 +70,7 @@ pub async fn refresh_cards(
     let loc = locale.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let http = load_stores.http();
-        load_stores.with_cards_mut(|db| db.load(http.as_ref(), &loc, true));
+        load_stores.load_cards(http.as_ref(), &loc, true);
     })
     .await;
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
