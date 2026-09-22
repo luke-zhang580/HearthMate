@@ -222,6 +222,41 @@ fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
     assert_eq!(t.cs.my_not_in_deck_played, 0);
 }
 
+/* ─────────────── CR-10 ─────────────── */
+
+/// CR-10：对手被弹回手的原卡组牌不是「生成」，重打不计 `opp_not_in_deck_played`。
+#[test]
+fn cr10_bounced_opp_card_is_not_marked_created() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "A", 2, "DECK", "HAND"),
+            played(20, "A", 2, "PLAY"),
+            zone(20, "A", 2, "PLAY", "HAND"),
+        ],
+    );
+    let rec = t.cs.opp_hand.get(&20).expect("弹回手的牌在对手手里");
+    assert_ne!(rec.origin, OppHandOrigin::Created, "原卡组牌弹回不是生成");
+    feed(&mut t, &[played(20, "A", 2, "PLAY")]);
+    assert_eq!(t.cs.opp_not_in_deck_played, 0);
+    assert_eq!(t.cs.opp_played.get("A"), Some(&2));
+}
+
+/// CR-10 对照：真生成的牌（CREATED→HAND）重打照常计。
+#[test]
+fn cr10_created_opp_card_still_counts() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "A", 2, "CREATED", "HAND"),
+            played(20, "A", 2, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.opp_not_in_deck_played, 1);
+}
+
 /* ─────────────── CR-48 ─────────────── */
 
 fn secret_setup() -> Tracker {

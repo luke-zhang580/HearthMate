@@ -1978,11 +1978,15 @@ impl Tracker {
                 }
                 self.cs.opp_hand.insert(ev.entity_id, rec);
             } else {
+                // 曾离开过对手牌库的非生成实体是原卡组牌：弹回手（PLAY→HAND）等回手不是「生成」，
+                // 否则重打会误计 opp_not_in_deck_played（CR-10）
+                let original_deck_card = self.cs.opp_deck_origin.contains_key(&ev.entity_id)
+                    && !self.cs.opp_deck_generated.contains(&ev.entity_id);
                 let origin = if ev.from == "CREATED" {
                     OppHandOrigin::Created
                 } else if ev.during_mulligan || ev.setup_phase {
                     OppHandOrigin::Start
-                } else if ev.from == "DECK" && !from_mine {
+                } else if (ev.from == "DECK" && !from_mine) || original_deck_card {
                     OppHandOrigin::Drawn
                 } else {
                     OppHandOrigin::Created
