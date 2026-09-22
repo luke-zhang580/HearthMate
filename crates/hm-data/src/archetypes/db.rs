@@ -152,8 +152,14 @@ pub fn archetypes_stale(library_patch: Option<&str>, upstream_patch: Option<&str
     up / 100 > lib / 100
 }
 
+/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（CR-41：与 TS `s.length` 同口径——
+/// 以前按 UTF-8 字节计，67 个汉字 = 201 字节就超了 200 的上限，整条原型被丢）。
+fn str_len_in(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.encode_utf16().count() <= max
+}
+
 fn is_valid_card_id(v: &Value) -> bool {
-    v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 128)
+    v.as_str().is_some_and(|s| str_len_in(s, 128))
 }
 
 /// v2 纯字符串或 v3 `{ id, weight? }` 均合法；`weight` 若存在须为 `[1, 10]` 的有限数。
@@ -186,7 +192,7 @@ pub fn is_valid_archetype(v: &Value) -> bool {
     };
     let str_in = |v: Option<&Value>, max: usize| {
         v.and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty() && s.len() <= max)
+            .is_some_and(|s| str_len_in(s, max))
     };
     if !str_in(a.get("id"), 128)
         || !str_in(a.get("klass"), 64)
@@ -543,6 +549,21 @@ mod tests {
         );
         assert!(!is_valid_archetype(&arch("m", "MAGE", json!([]), 1)));
         assert!(!is_valid_archetype(&json!({ "id": "x" })));
+    }
+
+    #[test]
+    fn name_length_counts_utf16_units_like_ts() {
+        // CR-41：TS 按 UTF-16 码元计长；67 个汉字 = 67 码元（UTF-8 却是 201 字节）
+        let mut long = arch("zh", "MAGE", json!(["A"]), 1);
+        long["name"]["zh"] = json!("术".repeat(67));
+        assert!(is_valid_archetype(&long), "67 个汉字没超 200 上限");
+        long["name"]["zh"] = json!("术".repeat(201));
+        assert!(!is_valid_archetype(&long), "201 码元超限");
+        // 增补平面字符在 UTF-16 里占 2 码元
+        long["name"]["zh"] = json!("😀".repeat(100));
+        assert!(is_valid_archetype(&long), "100 个 emoji = 200 码元");
+        long["name"]["zh"] = json!("😀".repeat(101));
+        assert!(!is_valid_archetype(&long));
     }
 
     #[test]
