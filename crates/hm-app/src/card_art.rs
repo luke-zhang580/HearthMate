@@ -19,7 +19,7 @@
 //! `hm_data::art::parse_card_art_key` 对带 / 不带前导斜杠都兼容。
 
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{Manager as _, Runtime, UriSchemeContext};
+use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder};
 
 /// 协议名（与渲染层的 `card-art://` 一致）。
 pub const SCHEME: &str = "card-art";
@@ -77,36 +77,185 @@ pub fn content_type_for(key: &str) -> &'static str {
     }
 }
 
-/// 协议处理器。
+/// 回源工作线程数（AR-03：有界，2–4）。
+pub const ART_FETCH_WORKERS: usize = 3;
+
+/// 卡图回源池（AR-03）：**单飞集合**（同一缓存键在途只回源一次）+ **有界工作线程**。
 ///
-/// **磁盘命中即返回字节；未命中只排一个后台回源，本次回 404**（与 TS `cardArtCache` 同口径）。
-/// 协议处理器跑在 webview 线程上，而 `hm_data::net::HttpClient` 是阻塞接口——
-/// 在这里直接回源会把整个界面卡住十几秒。下一次渲染层重试同一张图时缓存已在。
-pub fn handle<R: Runtime>(
+/// 以前每次未命中新起一条 OS 线程、无去重，且回源全程持着 `Stores.art` 锁——
+/// 同步协议处理器在 UI 线程上算路径也要拿这把锁，于是悬浮层一屏卡图未命中就能把界面卡住。
+/// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream`]），只有落盘 / 淘汰
+/// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
+///
+/// 工作线程懒启动；任务自带 `Arc<Stores>`，池本身不持有它（`Stores` 析构即关通道、线程退出）。
+#[derive(Debug, Default)]
+pub struct ArtFetchPool {
+    inflight: std::sync::Mutex<std::collections::HashSet<String>>,
+    tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
+}
+
+#[derive(Debug)]
+struct ArtJob {
+    key: String,
+    art: hm_data::art::url::NormalizedCardArt,
+    stores: std::sync::Arc<crate::stores::Stores>,
+}
+
+impl ArtFetchPool {
+    /// 排一次回源。同键已在途返回 `false`（去重）。
+    pub fn request(
+        &self,
+        stores: &std::sync::Arc<crate::stores::Stores>,
+        art: hm_data::art::url::NormalizedCardArt,
+    ) -> bool {
+        let key = hm_data::art::url::card_art_cache_key(&art);
+        {
+            let mut inflight = self
+                .inflight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !inflight.insert(key.clone()) {
+                return false;
+            }
+        }
+        let job = ArtJob {
+            key: key.clone(),
+            art,
+            stores: std::sync::Arc::clone(stores),
+        };
+        let sent = self.sender().is_some_and(|tx| tx.send(job).is_ok());
+        if !sent {
+            self.finish(&key);
+            tracing::warn!("[card-art] 回源池不可用，本次跳过：{key}");
+        }
+        sent
+    }
+
+    /// 在途键数（测试 / 诊断用）。
+    #[must_use]
+    pub fn inflight(&self) -> usize {
+        self.inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    fn finish(&self, key: &str) {
+        self.inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(key);
+    }
+
+    /// 取发送端；第一次调用时起 [`ART_FETCH_WORKERS`] 条工作线程。
+    fn sender(&self) -> Option<std::sync::mpsc::Sender<ArtJob>> {
+        let mut tx = self
+            .tx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if tx.is_none() {
+            let (sender, receiver) = std::sync::mpsc::channel::<ArtJob>();
+            let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+            let mut started = 0usize;
+            for i in 0..ART_FETCH_WORKERS {
+                let rx = std::sync::Arc::clone(&receiver);
+                let spawned = std::thread::Builder::new()
+                    .name(format!("card-art-fetch-{i}"))
+                    .spawn(move || art_worker(&rx));
+                match spawned {
+                    Ok(_) => started += 1,
+                    Err(e) => tracing::warn!("[card-art] 起回源线程失败：{e}"),
+                }
+            }
+            if started == 0 {
+                return None;
+            }
+            *tx = Some(sender);
+        }
+        tx.clone()
+    }
+}
+
+fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
+    loop {
+        let job = {
+            let guard = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.recv()
+        };
+        let Ok(job) = job else {
+            return; // 池已析构
+        };
+        run_art_job(&job);
+        job.stores.art_fetch().finish(&job.key);
+    }
+}
+
+/// 一次回源：锁外下载，只有落盘取 `art` 锁。
+fn run_art_job(job: &ArtJob) {
+    let stores = &job.stores;
+    let Some(file) = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &job.art)
+    else {
+        return;
+    };
+    // 排队期间别的请求可能已经落过盘
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > 0) {
+        return;
+    }
+    let http = stores.http();
+    let timeout = stores.with_art(|cache| cache.fetch_timeout());
+    match hm_data::art::cache::fetch_card_art_upstream(http.as_ref(), &job.art, timeout) {
+        Ok(bytes) => stores.with_art(|cache| cache.store_fetched(&file, &bytes)),
+        Err(err) => {
+            tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
+            if let Some(err) = err {
+                stores.with_art(|cache| cache.note_fetch_error(err));
+            }
+        }
+    }
+}
+
+/// 协议处理器（**异步**版，AR-03）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
+pub fn handle_async<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let stores = ctx
+        .app_handle()
+        .try_state::<crate::context::AppContext>()
+        .map(|c| c.stores());
+    let path = request.uri().path().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        responder.respond(respond(stores.as_ref(), &path));
+    });
+}
+
+/// 协议的业务体（无 Tauri，便于测试）。
+///
+/// **磁盘命中即返回字节；未命中只排一个后台回源，本次回 404**（与 TS `cardArtCache` 同口径）。
+/// 缓存根目录不可变、算路径不取锁；下一次渲染层重试同一张图时缓存已在。
+#[must_use]
+pub fn respond(
+    stores: Option<&std::sync::Arc<crate::stores::Stores>>,
+    path: &str,
 ) -> Response<Vec<u8>> {
-    let key = cache_key_from_path(request.uri().path());
+    let key = cache_key_from_path(path);
     if key.is_empty() {
         return error_response(StatusCode::BAD_REQUEST);
     }
-    let Some(stores) = ctx
-        .app_handle()
-        .try_state::<crate::context::AppContext>()
-        .map(|c| c.stores())
-    else {
+    let Some(stores) = stores else {
         return error_response(StatusCode::NOT_FOUND);
     };
     let Some(art) = hm_data::art::url::parse_card_art_key(&key) else {
         return error_response(StatusCode::BAD_REQUEST);
     };
-    let file = stores.with_art(|cache| hm_data::art::cache::card_art_file_path(cache.dir(), &art));
+    let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
     let bytes = file
         .as_ref()
         .and_then(|f| std::fs::read(f).ok())
         .filter(|b| !b.is_empty());
     let Some(bytes) = bytes else {
-        spawn_card_art_fetch(&stores, art);
+        stores.request_card_art(art);
         return error_response(StatusCode::NOT_FOUND);
     };
     Response::builder()
@@ -116,27 +265,6 @@ pub fn handle<R: Runtime>(
         .header("Cache-Control", "public, max-age=31536000, immutable")
         .body(bytes)
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR))
-}
-
-/// 后台回源一张卡图（阻塞取数放进专用线程；失败只记一次 debug，不写占位文件）。
-fn spawn_card_art_fetch(
-    stores: &std::sync::Arc<crate::stores::Stores>,
-    art: hm_data::art::url::NormalizedCardArt,
-) {
-    let stores = std::sync::Arc::clone(stores);
-    std::thread::Builder::new()
-        .name("card-art-fetch".to_string())
-        .spawn(move || {
-            let http = stores.http();
-            if stores
-                .with_art(|cache| cache.get(http.as_ref(), &art))
-                .is_none()
-            {
-                tracing::debug!("[card-art] 回源未命中：{}", art.card_id);
-            }
-        })
-        .map(|_| ())
-        .unwrap_or_else(|e| tracing::warn!("[card-art] 起后台线程失败：{e}"));
 }
 
 fn error_response(status: StatusCode) -> Response<Vec<u8>> {
@@ -149,6 +277,95 @@ fn error_response(status: StatusCode) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{cache_key_from_path, content_type_for};
+
+    const PNG: [u8; 16] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+    ];
+
+    fn tile(id: &str) -> hm_data::art::url::NormalizedCardArt {
+        hm_data::art::url::parse_card_art_key(&format!("tile/{id}.png")).expect("合法键")
+    }
+
+    fn wait_until(what: &str, mut ok: impl FnMut() -> bool) {
+        let started = std::time::Instant::now();
+        while !ok() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "等不到：{what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// AR-03：同一张图并发未命中只回源一次（单飞）；不同的图同时在途不超过工作线程数（有界）。
+    /// 以前每次未命中新起一条线程、无去重：5 次同键 = 5 次回源，9 张图 = 9 条线程同时在途。
+    #[test]
+    fn art_fetch_is_single_flight_and_bounded() {
+        use crate::test_support::GatedHttp;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let (http, _entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
+        stores.set_http_for_test(http.clone());
+        for _ in 0..5 {
+            stores.request_card_art(tile("EX1_001"));
+        }
+        for i in 0..8 {
+            stores.request_card_art(tile(&format!("CS2_{i:03}")));
+        }
+        // 闸门关着：给工作线程时间把能拿的任务都拿起来
+        wait_until("工作线程拿起任务", || {
+            http.calls.load(std::sync::atomic::Ordering::SeqCst) >= super::ART_FETCH_WORKERS
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let in_flight = http.max_in_flight.load(std::sync::atomic::Ordering::SeqCst);
+        http.open();
+        wait_until("回源全部落盘", || stores.art_fetch().inflight() == 0);
+        assert!(
+            in_flight <= super::ART_FETCH_WORKERS,
+            "同时在途 {in_flight} 条，超过工作线程数"
+        );
+        assert_eq!(
+            http.calls.load(std::sync::atomic::Ordering::SeqCst),
+            9,
+            "同键未去重（或漏了某张）"
+        );
+        let file =
+            hm_data::art::cache::card_art_file_path(stores.card_art_root(), &tile("EX1_001"))
+                .expect("路径");
+        assert_eq!(std::fs::read(file).expect("已落盘"), PNG.to_vec());
+    }
+
+    /// AR-03：回源在途（HTTP 桩卡在闸门上）时，已缓存卡图的协议请求 100 ms 内返回。
+    /// 以前回源全程持 `art` 锁，而协议处理器算路径也要这把锁。
+    #[test]
+    fn cached_art_is_served_while_another_fetch_is_in_flight() {
+        use crate::test_support::{within, GatedHttp};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let cached =
+            hm_data::art::cache::card_art_file_path(stores.card_art_root(), &tile("CACHED_1"))
+                .expect("路径");
+        std::fs::create_dir_all(cached.parent().expect("父目录")).expect("建目录");
+        std::fs::write(&cached, PNG).expect("写缓存");
+        let (http, entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
+        stores.set_http_for_test(http.clone());
+        assert_eq!(
+            super::respond(Some(&stores), "/tile/MISS_1.png").status(),
+            tauri::http::StatusCode::NOT_FOUND
+        );
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("回源没发出去");
+        let served = within(Duration::from_millis(100), {
+            let stores = std::sync::Arc::clone(&stores);
+            move || super::respond(Some(&stores), "/tile/CACHED_1.png").status()
+        });
+        http.open();
+        let (status, _) = served.expect("回源在途时已缓存的卡图被挡住（>100 ms）");
+        assert_eq!(status, tauri::http::StatusCode::OK);
+        wait_until("回源收尾", || stores.art_fetch().inflight() == 0);
+    }
 
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。
     #[test]

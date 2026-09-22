@@ -1,5 +1,7 @@
 //! 状态快照 / 就绪信号 / 语言 / 设置补丁（TS `mainIpcHandlers.registerCoreIpc`）。
 
+// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+#![allow(clippy::result_unit_err)]
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -10,7 +12,14 @@ use crate::settings::{self, SettingsError};
 
 /// 通道 `get-state`：完整快照（含 i18n 字典），渲染层首帧用。
 #[tauri::command]
-pub fn get_state(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn get_state(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_state_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-state");
     // 与广播同一条串行路径：seq 在构建时才取（AR-14）
     crate::app::state_snapshot(&ctx, window.label())
@@ -22,7 +31,14 @@ pub fn get_state(window: Window, ctx: State<'_, AppContext>) -> Value {
 /// 补发快照。Tauri 的 webview 没有等价事件，所以这里**常规运行下也补发**——
 /// 页面刷新 / 独立面板新建之后不靠下一次 broadcast 才有内容。
 #[tauri::command]
-pub fn renderer_ready(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn renderer_ready(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        renderer_ready_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn renderer_ready_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "renderer-ready");
     crate::app::push_renderer_ready(&app, &ctx, window.label());
     Value::Null
@@ -32,13 +48,22 @@ pub fn renderer_ready(app: AppHandle, window: Window, ctx: State<'_, AppContext>
 ///
 /// 白名单归一化：非法值回退默认语言，不抛异常、不拼路径。
 #[tauri::command]
-pub fn set_lang(
+pub async fn set_lang(app: AppHandle, window: Window, lang: Option<Value>) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        set_lang_blocking(app.clone(), window, app.state::<AppContext>(), lang)
+    })
+    .await
+}
+
+fn set_lang_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
     lang: Option<Value>,
 ) -> Value {
     guard!(window, "set-lang");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let safe = settings::normalize_lang(lang.as_ref());
     let mut patch = Map::new();
     patch.insert("lang".to_string(), Value::from(safe));
@@ -60,13 +85,26 @@ pub fn set_lang(
 /// 1. **只有「设置本身没写成」才回 `ipcWrite`**——`set` 失败时内存已回滚，确实等于没落盘；
 /// 2. 落盘之后的副作用逐个隔离执行，单步失败只记名字，经 `applyErrors` 回给渲染层。
 #[tauri::command]
-pub fn set_setting(
+pub async fn set_setting(
+    app: AppHandle,
+    window: Window,
+    patch: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        set_setting_blocking(app.clone(), window, app.state::<AppContext>(), patch)
+    })
+    .await
+}
+
+fn set_setting_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
     patch: Option<Value>,
 ) -> Value {
     guard!(window, "set-setting");
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    let _serial = ctx.settings_serial();
     let raw = patch.unwrap_or(Value::Null);
     // P1-7 纵深：主进程不信任前端——非主窗角色只允许写 overlayPos* / overlaySize* 与
     // 三个就地工具条键，其余（含密钥 / 集成开关）丢弃
@@ -280,7 +318,7 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
                 let loc = locale.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
                     let http = stores_bg.http();
-                    stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+                    stores_bg.load_cards(http.as_ref(), &loc, false);
                 })
                 .await;
                 crate::stores::push_cards_snapshot(&handle, &locale);

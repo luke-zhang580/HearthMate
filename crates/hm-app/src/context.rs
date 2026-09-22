@@ -345,6 +345,10 @@ pub struct AppContext {
     app_version: String,
     /// 数据层存储（**锁外**：每个存储调用都可能读写磁盘，见 [`crate::stores`] 的锁模型）
     stores: std::sync::Arc<crate::stores::Stores>,
+    /// 设置类命令的命令级互斥（AR-01）：见 [`AppContext::settings_serial`]。
+    settings_serial: Mutex<()>,
+    /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
+    overlay_serial: Mutex<()>,
 }
 
 impl AppContext {
@@ -406,6 +410,8 @@ impl AppContext {
             update_repo,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             stores,
+            settings_serial: Mutex::new(()),
+            overlay_serial: Mutex::new(()),
         }
     }
 
@@ -527,6 +533,34 @@ impl AppContext {
     #[must_use]
     pub fn app_version(&self) -> &str {
         &self.app_version
+    }
+
+    /// 设置类命令的串行闸（AR-01）。
+    ///
+    /// 命令异步化之前，所有同步命令在 UI 主线程上隐式串行；现在它们跑在阻塞线程池里、可以并行。
+    /// 下面这些命令的正确性依赖串行，命令体开头取这把锁、**持到副作用跑完**：
+    ///
+    /// - `set-setting` / `set-lang`：`prev_hotkey` 读 → 写盘 → 副作用（`ApplyLanguage(lang)` 用的是
+    ///   补丁里的值，两次交错会让字典与设置不一致；云统计 / 托盘 / 热键同理按先后生效）；
+    /// - `overlay-hint-shown`：计数读-改-写；
+    /// - `skin-*`（选图 / 移除 / 预设存取选删）：设置与 `userData/skins` 文件的组合读-改-写；
+    /// - `rotate-http-overlay-token`：换 token 与重启覆盖页服务。
+    ///
+    /// 锁序：**先**取它、再进 `Ctx`；持有期间可以进出 `Ctx` 与各存储，但不得等 UI 主线程以外的
+    /// 另一条命令（没有这种路径）。**只在命令线程上取**——托盘 / 窗口事件跑在主线程上，
+    /// 而设置副作用会同步等主线程（建窗 / 托盘菜单 / 热键），主线程等这把锁会死锁。
+    pub fn settings_serial(&self) -> MutexGuard<'_, ()> {
+        self.settings_serial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸（AR-01）：矩形与穿透请求要按上报顺序生效，
+    /// 不能与设置命令共用一把（后者可能跑几秒的副作用，悬浮层 hover 不该排在它后面）。
+    pub fn overlay_serial(&self) -> MutexGuard<'_, ()> {
+        self.overlay_serial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// 数据层存储。**在 [`AppContext::with`] 的闭包之外**调用：存储操作会读写磁盘，

@@ -302,8 +302,8 @@ interface MainApi {
           cost?: string;
           format?: number;
         },
-  ): Promise<
-    {
+  ): Promise<{
+    cards: {
       cardId: string;
       name: string;
       cost: number;
@@ -311,8 +311,10 @@ interface MainApi {
       rarity?: string;
       cardClass?: string;
       type?: string;
-    }[]
-  >;
+    }[];
+    /** 主进程按上限截断了结果（还有更多匹配） */
+    truncated: boolean;
+  }>;
   heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
   /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
   getDeckStats(

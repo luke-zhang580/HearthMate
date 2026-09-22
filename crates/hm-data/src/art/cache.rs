@@ -96,6 +96,32 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
     &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
 }
 
+/// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按 [`card_art_upstream_urls`]
+/// 依次尝试，第一张像图片的即返回。
+///
+/// # Errors
+/// 全部候选失败：`Err(Some(最后一次传输错误))`；都是非图片响应时 `Err(None)`。
+pub fn fetch_card_art_upstream(
+    http: &dyn HttpClient,
+    art: &NormalizedCardArt,
+    timeout: Duration,
+) -> Result<Vec<u8>, Option<String>> {
+    let mut last_error = None;
+    for url in card_art_upstream_urls(art) {
+        let req = HttpRequest::new(&url, CARD_ART_MAX_BYTES, timeout);
+        match http.fetch_bytes_limited(&req) {
+            Ok(bytes) => {
+                if looks_like_image(&bytes) {
+                    return Ok(bytes);
+                }
+            }
+            // 逐个候选往下试（品质图缺失时回退普图是正常路径，不该当故障）
+            Err(err) => last_error = Some(err.to_string()),
+        }
+    }
+    Err(last_error)
+}
+
 /// 一次命中。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardArtHit {
@@ -172,28 +198,39 @@ impl CardArtCache {
         art: &NormalizedCardArt,
         file: &Path,
     ) -> Option<CardArtHit> {
-        for url in card_art_upstream_urls(art) {
-            let req = HttpRequest::new(&url, CARD_ART_MAX_BYTES, self.fetch_timeout);
-            match http.fetch_bytes_limited(&req) {
-                Ok(bytes) => {
-                    if !looks_like_image(&bytes) {
-                        continue;
-                    }
-                    self.store(file, &bytes);
-                    self.last_error = None;
-                    return Some(CardArtHit {
-                        file: file.to_path_buf(),
-                        bytes,
-                    });
+        match fetch_card_art_upstream(http, art, self.fetch_timeout) {
+            Ok(bytes) => {
+                self.store_fetched(file, &bytes);
+                Some(CardArtHit {
+                    file: file.to_path_buf(),
+                    bytes,
+                })
+            }
+            Err(err) => {
+                // 全部候选失败：不写占位文件，下次仍会重试
+                if let Some(err) = err {
+                    self.last_error = Some(err);
                 }
-                Err(err) => {
-                    // 逐个候选往下试（品质图缺失时回退普图是正常路径，不该当故障）
-                    self.last_error = Some(err.to_string());
-                }
+                None
             }
         }
-        // 全部候选失败：不写占位文件，下次仍会重试
-        None
+    }
+
+    /// 单次回源超时（调用方在锁外回源时用，见 [`fetch_card_art_upstream`]）。
+    #[must_use]
+    pub fn fetch_timeout(&self) -> Duration {
+        self.fetch_timeout
+    }
+
+    /// 锁外回源成功后的落盘段（原子写 + 按概率淘汰）；写失败只记 `last_error`。
+    pub fn store_fetched(&mut self, file: &Path, bytes: &[u8]) {
+        self.last_error = None;
+        self.store(file, bytes);
+    }
+
+    /// 锁外回源全失败时记一笔原因（状态页 / 排障）。
+    pub fn note_fetch_error(&mut self, err: String) {
+        self.last_error = Some(err);
     }
 
     fn store(&mut self, file: &Path, bytes: &[u8]) {

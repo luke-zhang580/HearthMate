@@ -592,6 +592,30 @@ macro_rules! guard {
     };
 }
 
+/// AR-01：把同步命令体搬出 UI 主线程，放进 tokio 的阻塞线程池跑。
+///
+/// Tauri v2 的非 async 命令在主线程内联执行；命令体要抢 `Ctx` 锁（被追赶解析长期占用）、
+/// 写设置 / 凭据、读写存储——主线程一卡，窗口消息与 `card-art:` 协议全停。
+/// 现在每条命令都是 `async fn`，阻塞部分经这里进 `spawn_blocking`。
+///
+/// 返回 `Err(())` 只在阻塞体 panic 时出现（渲染层拿到被拒的 promise），正常失败一律走
+/// `reply::*` 的形状。
+///
+/// # 顺序语义
+///
+/// 以前所有同步命令在主线程上**隐式串行**；异步化后两次调用可以并行。读-改-写设置、
+/// 设置副作用有先后依赖的那一批命令改为在命令体开头取 [`crate::context::AppContext::settings_serial`]；
+/// 悬浮层穿透上报取 [`crate::context::AppContext::overlay_serial`]。其余命令都是单次持锁的
+/// 原子操作，并行无害。
+pub(crate) async fn blocking(
+    app: tauri::AppHandle,
+    body: impl FnOnce(tauri::AppHandle) -> serde_json::Value + Send + 'static,
+) -> Result<serde_json::Value, ()> {
+    tauri::async_runtime::spawn_blocking(move || body(app))
+        .await
+        .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
+}
+
 /// 把 56 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
@@ -909,6 +933,48 @@ mod tests {
             missing.is_empty(),
             "locales 里没有这些键：{}",
             missing.join("、")
+        );
+    }
+
+    /// AR-01：**没有一条**命令跑在 UI 主线程上。
+    ///
+    /// Tauri v2 的非 async `#[tauri::command]` 在主线程内联执行；而命令体要抢被追赶解析、
+    /// 设置写盘、凭据写入长期占用的 `Ctx` 锁——界面随之卡住。这里读命令源文件，
+    /// 每个 `#[tauri::command]` 之后的函数都必须是 `async fn`（阻塞体经 [`blocking`] 进阻塞线程池）。
+    #[test]
+    fn every_command_is_async() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+        let mut sync = Vec::new();
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(&dir).expect("读 src/ipc") {
+            let path = entry.expect("目录项").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("读源文件");
+            let mut lines = text.lines().map(str::trim);
+            while let Some(line) = lines.next() {
+                if !line.starts_with("#[tauri::command") {
+                    continue;
+                }
+                let Some(sig) = lines.find(|l| l.starts_with("pub ")) else {
+                    continue;
+                };
+                seen += 1;
+                if !sig.starts_with("pub async fn ") {
+                    sync.push(format!(
+                        "{}: {sig}",
+                        path.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+                    ));
+                }
+            }
+        }
+        assert_eq!(seen, IPC_COMMANDS.len(), "扫到的命令数与登记面不一致");
+        assert!(
+            sync.is_empty(),
+            "仍有 {} 条同步命令：\n{}",
+            sync.len(),
+            sync.join("\n")
         );
     }
 

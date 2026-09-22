@@ -18,10 +18,12 @@
 //! 的两条（`analyze-deck` / `decode-deck`）取的是
 //! [`crate::stores::Stores::cards_snapshot`] 给的**不可变快照 `Arc`**。
 
+// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+#![allow(clippy::result_unit_err)]
 use std::sync::Arc;
 
 use serde_json::Value;
-use tauri::{AppHandle, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -37,7 +39,14 @@ fn cards_db(ctx: &State<'_, AppContext>) -> Arc<hm_data::cards::CardsDb> {
 
 /// 通道 `import-deck`：手动导入我方卡组（悬浮层也可调，WP-G）。
 #[tauri::command]
-pub fn import_deck(
+pub async fn import_deck(app: AppHandle, window: Window, text: Option<Value>) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        import_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
+    })
+    .await
+}
+
+fn import_deck_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -55,7 +64,14 @@ pub fn import_deck(
 
 /// 通道 `clear-deck`：清掉手动卡组，回到自动识别。
 #[tauri::command]
-pub fn clear_deck(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn clear_deck(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        clear_deck_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "clear-deck");
 
     ctx.with(|c| c.tracker.clear_manual_deck());
@@ -66,7 +82,18 @@ pub fn clear_deck(app: AppHandle, window: Window, ctx: State<'_, AppContext>) ->
 
 /// 通道 `import-opp-deck`：手动导入对手卡组。
 #[tauri::command]
-pub fn import_opp_deck(
+pub async fn import_opp_deck(
+    app: AppHandle,
+    window: Window,
+    text: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        import_opp_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
+    })
+    .await
+}
+
+fn import_opp_deck_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -84,7 +111,14 @@ pub fn import_opp_deck(
 
 /// 通道 `clear-opp-deck`。
 #[tauri::command]
-pub fn clear_opp_deck(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        clear_opp_deck_blocking(app.clone(), window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn clear_opp_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "clear-opp-deck");
 
     ctx.with(|c| c.tracker.clear_opponent_deck());
@@ -94,7 +128,14 @@ pub fn clear_opp_deck(app: AppHandle, window: Window, ctx: State<'_, AppContext>
 
 /// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G）。
 #[tauri::command]
-pub fn deck_lib_list(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn deck_lib_list(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        deck_lib_list_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-list");
     let decks = ctx.stores().with_deck_lib(|lib| lib.list());
     serde_json::to_value(decks).unwrap_or_else(|_| Value::Array(Vec::new()))
@@ -105,7 +146,18 @@ pub fn deck_lib_list(window: Window, ctx: State<'_, AppContext>) -> Value {
 /// 口径同 TS：入参允许整段分享文本（`preferredDeckstring` 先抠码），解码失败一律 `null`
 /// （不是错误壳——组卡器每敲一个字符都会调它）。
 #[tauri::command]
-pub fn analyze_deck(window: Window, ctx: State<'_, AppContext>, code: Option<Value>) -> Value {
+pub async fn analyze_deck(
+    app: AppHandle,
+    window: Window,
+    code: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        analyze_deck_blocking(window, app.state::<AppContext>(), code)
+    })
+    .await
+}
+
+fn analyze_deck_blocking(window: Window, ctx: State<'_, AppContext>, code: Option<Value>) -> Value {
     guard!(window, "analyze-deck");
     let raw = validate::parse_deck_text(code.as_ref());
     let extracted = hm_core::deckstring::preferred_deckstring(&raw);
@@ -126,7 +178,22 @@ pub fn analyze_deck(window: Window, ctx: State<'_, AppContext>, code: Option<Val
 
 /// 通道 `deck-lib-save`：新增一条卡组库记录。
 #[tauri::command]
-pub fn deck_lib_save(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
+pub async fn deck_lib_save(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        deck_lib_save_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn deck_lib_save_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
     guard!(window, "deck-lib-save");
     // 载荷不合法与「抽不出卡组码」同归 badcode（卡组码不容半份）
     let Some(parsed) = validate::parse_deck_lib_save(payload.as_ref()) else {
@@ -179,7 +246,18 @@ fn decklib_error_code(err: &hm_data::decklib::DeckLibraryError) -> String {
 
 /// 通道 `deck-lib-update`：按 id 局部更新。
 #[tauri::command]
-pub fn deck_lib_update(
+pub async fn deck_lib_update(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        deck_lib_update_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn deck_lib_update_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
@@ -210,7 +288,22 @@ pub fn deck_lib_update(
 
 /// 通道 `deck-lib-delete`。
 #[tauri::command]
-pub fn deck_lib_delete(window: Window, ctx: State<'_, AppContext>, id: Option<Value>) -> Value {
+pub async fn deck_lib_delete(
+    app: AppHandle,
+    window: Window,
+    id: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        deck_lib_delete_blocking(window, app.state::<AppContext>(), id)
+    })
+    .await
+}
+
+fn deck_lib_delete_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    id: Option<Value>,
+) -> Value {
     guard!(window, "deck-lib-delete");
     let id = validate::parse_card_id(id.as_ref());
     // 删不到也是 `{ ok:false, error:null }`（TS `ipcOkFlag`），与其它错误码不同构
@@ -222,7 +315,14 @@ pub fn deck_lib_delete(window: Window, ctx: State<'_, AppContext>, id: Option<Va
 
 /// 通道 `deck-lib-save-current`：把当前追踪到的卡组存进库。
 #[tauri::command]
-pub fn deck_lib_save_current(window: Window, ctx: State<'_, AppContext>) -> Value {
+pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        deck_lib_save_current_blocking(window, app.state::<AppContext>())
+    })
+    .await
+}
+
+fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-save-current");
     // 当前没有卡组时 TS 回 ipcNoDeck
     let (raw_code, deck_name, my_class) = ctx.with(|c| {
@@ -266,7 +366,22 @@ pub fn deck_lib_save_current(window: Window, ctx: State<'_, AppContext>) -> Valu
 
 /// 通道 `encode-deck`：组卡器把草稿编成卡组码。
 #[tauri::command]
-pub fn encode_deck(window: Window, _ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
+pub async fn encode_deck(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        encode_deck_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn encode_deck_blocking(
+    window: Window,
+    _ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
     guard!(window, "encode-deck");
     let Some(parsed) = validate::parse_encode_deck(payload.as_ref()) else {
         return reply::bad_data();
@@ -334,7 +449,14 @@ fn encode_input(parsed: &Value) -> Option<hm_core::deckstring::DeckDefinition> {
 /// 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 `card` 字段为空，
 /// 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
 #[tauri::command]
-pub fn decode_deck(window: Window, ctx: State<'_, AppContext>, text: Option<Value>) -> Value {
+pub async fn decode_deck(app: AppHandle, window: Window, text: Option<Value>) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        decode_deck_blocking(window, app.state::<AppContext>(), text)
+    })
+    .await
+}
+
+fn decode_deck_blocking(window: Window, ctx: State<'_, AppContext>, text: Option<Value>) -> Value {
     guard!(window, "decode-deck");
     let text = validate::parse_deck_text(text.as_ref());
     // 允许粘贴整段分享文本：extract_deckstring 先把卡组码抠出来，再解码

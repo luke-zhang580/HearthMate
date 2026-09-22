@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, State, Window};
+use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::guard;
@@ -34,14 +34,16 @@ pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 #[tauri::command]
-pub async fn refresh_cards(
-    app: AppHandle,
-    window: Window,
-    ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
+pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "refresh-cards") {
         return Ok(denied);
     }
+    // AR-01：整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
+    crate::ipc::blocking(app, refresh_cards_blocking).await
+}
+
+fn refresh_cards_blocking(app: AppHandle) -> Value {
+    let ctx = app.state::<AppContext>();
     let stores = ctx.stores();
     let (lang, demo_mode) = ctx.with(|c| {
         (
@@ -58,22 +60,16 @@ pub async fn refresh_cards(
     let related_locale = locale.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let http = related_stores.http();
-        let changed =
-            related_stores.with_cards_mut(|db| db.refresh_related(http.as_ref(), &related_file));
+        let changed = related_stores.refresh_related(http.as_ref(), &related_file);
         if changed {
             crate::stores::push_cards_snapshot(&related_app, &related_locale);
             crate::app::broadcast(&related_app);
         }
     });
 
-    // 2. 强制重拉卡库
-    let load_stores = std::sync::Arc::clone(&stores);
-    let loc = locale.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let http = load_stores.http();
-        load_stores.with_cards_mut(|db| db.load(http.as_ref(), &loc, true));
-    })
-    .await;
+    // 2. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
+    let http = stores.http();
+    stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
     crate::stores::push_cards_snapshot(&app, &locale);
 
@@ -85,7 +81,7 @@ pub async fn refresh_cards(
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);
     crate::app::broadcast(&app);
-    Ok(Value::Null)
+    Value::Null
 }
 
 /// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
@@ -97,17 +93,29 @@ pub async fn refresh_cards(
 pub async fn get_card_details(
     app: AppHandle,
     window: Window,
-    ctx: State<'_, AppContext>,
     card_id: Option<Value>,
     premium: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "get-card-details") {
         return Ok(denied);
     }
-    let id = validate::parse_card_id(card_id.as_ref());
-    let premium = validate::parse_premium(premium.as_ref());
+    // AR-01：读 Ctx / 卡库与官网插画外联都在阻塞线程池里
+    crate::ipc::blocking(app, move |app| {
+        get_card_details_blocking(&app, card_id.as_ref(), premium.as_ref())
+    })
+    .await
+}
+
+fn get_card_details_blocking(
+    app: &AppHandle,
+    card_id: Option<&Value>,
+    premium: Option<&Value>,
+) -> Value {
+    let ctx = app.state::<AppContext>();
+    let id = validate::parse_card_id(card_id);
+    let premium = validate::parse_premium(premium);
     if id.is_empty() {
-        return Ok(Value::Null);
+        return Value::Null;
     }
     let stores = ctx.stores();
     let lang = ctx.with(|c| c.settings.text("lang").to_string());
@@ -135,38 +143,25 @@ pub async fn get_card_details(
     let eligible = hm_data::cards::official::official_premium_image_eligible(premium, dbf_id);
     let mut gold_image: Option<String> = None;
     let mut premium_image: Option<String> = None;
-    if eligible && allow_art_fetch(&app) {
+    if eligible && allow_art_fetch(app) {
         let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
-            return Ok(details_payload(card, parents, related, None, None, dynamic));
+            return details_payload(card, parents, related, None, None, dynamic);
         };
-        let fetch_stores = std::sync::Arc::clone(&stores);
-        let images = tauri::async_runtime::spawn_blocking(move || {
-            let http = fetch_stores.http();
-            fetch_stores.with_official(|cache| {
-                cache.images(
-                    http.as_ref(),
-                    dbf_id,
-                    &name,
-                    &lang,
-                    crate::logging::now_ms(),
-                )
-            })
-        })
-        .await
-        .ok()
-        .flatten();
+        let http = stores.http();
+        let images = stores.with_official(|cache| {
+            cache.images(
+                http.as_ref(),
+                dbf_id,
+                &name,
+                &lang,
+                crate::logging::now_ms(),
+            )
+        });
         gold_image = images.as_ref().and_then(|i| i.image_gold.clone());
         premium_image =
             hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
     }
-    Ok(details_payload(
-        card,
-        parents,
-        related,
-        gold_image,
-        premium_image,
-        dynamic,
-    ))
+    details_payload(card, parents, related, gold_image, premium_image, dynamic)
 }
 
 fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<Value> {
@@ -216,7 +211,18 @@ fn allow_art_fetch(app: &AppHandle) -> bool {
 
 /// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘。
 #[tauri::command]
-pub fn toggle_secret(
+pub async fn toggle_secret(
+    app: AppHandle,
+    window: Window,
+    card_id: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        toggle_secret_blocking(app.clone(), window, app.state::<AppContext>(), card_id)
+    })
+    .await
+}
+
+fn toggle_secret_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
@@ -237,18 +243,39 @@ pub fn toggle_secret(
 ///
 /// 上限固定 80 条；`format === 2`（标准）在这一层再过一次系列闸门（与 TS 同）。
 #[tauri::command]
-pub fn search_cards(window: Window, ctx: State<'_, AppContext>, query: Option<Value>) -> Value {
+pub async fn search_cards(
+    app: AppHandle,
+    window: Window,
+    query: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        search_cards_blocking(window, app.state::<AppContext>(), query)
+    })
+    .await
+}
+
+fn search_cards_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    query: Option<Value>,
+) -> Value {
     guard!(window, "search-cards");
     search_payload(&ctx.stores(), &validate::parse_card_search(query.as_ref()))
 }
 
+/// 组卡器搜索结果上限（渲染层不再保存这个数，截断与否看回包的 `truncated`）。
+pub const SEARCH_CARDS_LIMIT: usize = 80;
+
 /// `search-cards` 的业务体（与命令分开，便于用真卡库做行为测试）。
+///
+/// 回 `{ cards, truncated }`：多取一条判断是否还有更多（`truncated`），渲染层据此提示
+/// 「结果已截断」，不再自己按条数猜。
 pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value {
     let text = q["query"].as_str().unwrap_or("");
     let card_class = q["cardClass"].as_str().unwrap_or("");
     // 两个字符以下且没选职业时不搜（否则整库扫描）
     if text.chars().count() < 2 && card_class.is_empty() {
-        return Value::Array(Vec::new());
+        return json!({ "cards": [], "truncated": false });
     }
     let filter = hm_data::cards::db::SearchFilter {
         card_class: non_empty(card_class),
@@ -257,8 +284,11 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
         cost: non_empty(q["cost"].as_str().unwrap_or("")),
     };
     let standard_only = q["format"].as_i64() == Some(2);
-    let rows = stores.with_cards(|db| {
-        db.search_collectible(text, 80, &filter)
+    let (rows, truncated) = stores.with_cards(|db| {
+        let mut hits = db.search_collectible(text, SEARCH_CARDS_LIMIT + 1, &filter);
+        let truncated = hits.len() > SEARCH_CARDS_LIMIT;
+        hits.truncate(SEARCH_CARDS_LIMIT);
+        let rows = hits
             .into_iter()
             .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
             .map(|c| {
@@ -278,9 +308,10 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
                 }
                 Value::Object(row)
             })
-            .collect::<Vec<Value>>()
+            .collect::<Vec<Value>>();
+        (rows, truncated)
     });
-    Value::Array(rows)
+    json!({ "cards": rows, "truncated": truncated })
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -291,7 +322,18 @@ fn non_empty(s: &str) -> Option<String> {
 ///
 /// 三个错误码是自定义的（不走 errno 映射）：`no-class` / `cards-unavailable` / `hero-missing`。
 #[tauri::command]
-pub fn hero_dbf_for_class(
+pub async fn hero_dbf_for_class(
+    app: AppHandle,
+    window: Window,
+    card_class: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        hero_dbf_for_class_blocking(window, app.state::<AppContext>(), card_class)
+    })
+    .await
+}
+
+fn hero_dbf_for_class_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     card_class: Option<Value>,
@@ -324,7 +366,22 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> V
 
 /// 通道 `get-deck-stats`：某套卡组的本地表现（只按活动集，不受战绩页筛选影响）。
 #[tauri::command]
-pub fn get_deck_stats(window: Window, ctx: State<'_, AppContext>, payload: Option<Value>) -> Value {
+pub async fn get_deck_stats(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<Value, ()> {
+    crate::ipc::blocking(app, move |app| {
+        get_deck_stats_blocking(window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn get_deck_stats_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> Value {
     guard!(window, "get-deck-stats");
     let q = validate::parse_deck_stats_query(payload.as_ref());
     let code = q["deckCode"].as_str().unwrap_or("").to_string();
@@ -368,14 +425,43 @@ mod tests {
         let s = test_stores(dir.path());
         test_load_cards(&s, &fixture());
         let one_char = search_payload(&s, &validate::parse_card_search(Some(&json!("火"))));
-        assert_eq!(one_char, json!([]), "少于两字且没选职业不搜");
+        assert_eq!(
+            one_char,
+            json!({ "cards": [], "truncated": false }),
+            "少于两字且没选职业不搜"
+        );
         let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
-        let rows = hit.as_array().expect("数组");
+        assert_eq!(hit["truncated"], json!(false));
+        let rows = hit["cards"].as_array().expect("数组");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["cardId"], json!("CS2_029"));
         assert_eq!(rows[0]["dbfId"], json!(315));
         assert_eq!(rows[0]["cardClass"], json!("MAGE"));
         assert!(rows[0].get("health").is_none(), "搜索结果不带攻血");
+    }
+
+    /// WP-1D 遗留：截断与否由主进程直接告诉渲染层（`truncated`），渲染层不再按条数猜
+    /// （以前两边各写一份 80，改一边就对不上）。
+    #[test]
+    fn search_reports_truncation_explicitly() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let many: Vec<serde_json::Value> = (0..=super::SEARCH_CARDS_LIMIT)
+            .map(|i| {
+                json!({ "id": format!("TST_{i:03}"), "dbfId": 90_000 + i, "name": format!("测试卡{i}"),
+                        "cost": 1, "type": "MINION", "rarity": "COMMON", "cardClass": "NEUTRAL",
+                        "set": "CORE", "collectible": true })
+            })
+            .collect();
+        test_load_cards(&s, &serde_json::Value::Array(many));
+        let hit = search_payload(&s, &validate::parse_card_search(Some(&json!("测试"))));
+        assert_eq!(hit["truncated"], json!(true), "多于上限的结果要标截断");
+        assert_eq!(
+            hit["cards"].as_array().map(Vec::len),
+            Some(super::SEARCH_CARDS_LIMIT)
+        );
+        let exact = search_payload(&s, &validate::parse_card_search(Some(&json!("测试卡7"))));
+        assert_eq!(exact["truncated"], json!(false), "没到上限不算截断");
     }
 
     #[test]
@@ -385,7 +471,7 @@ mod tests {
         test_load_cards(&s, &fixture());
         let q = validate::parse_card_search(Some(&json!({ "cardClass": "mage" })));
         let rows = search_payload(&s, &q);
-        let ids: Vec<&str> = rows
+        let ids: Vec<&str> = rows["cards"]
             .as_array()
             .expect("数组")
             .iter()

@@ -1025,8 +1025,13 @@ pub struct SettingsIssue {
     pub backup: Option<String>,
 }
 
-/// [`SettingsStore::persist_payload`] 的产物：落盘体 + 本次写成功的密钥磁盘形态。
-type PersistPayload = (Map<String, Value>, BTreeMap<String, String>);
+/// [`SettingsStore::persist_payload`] 的产物：落盘体 + 本次写成功的密钥磁盘形态 +
+/// 此后凭据后端里确定存着的明文（AR-11 的「未变化不重写」判据）。
+type PersistPayload = (
+    Map<String, Value>,
+    BTreeMap<String, String>,
+    BTreeMap<String, String>,
+);
 
 /// `set` 失败的原因。
 #[derive(Debug, thiserror::Error)]
@@ -1051,6 +1056,11 @@ pub struct SettingsStore {
     /// 最近一次成功 / 原始磁盘形态；后端暂不可用时必须原样保留
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
+    /// 凭据后端里**确定**存着的明文（加载时读回的 / 本进程写成功的）。
+    ///
+    /// AR-11：保存时明文与这里一致、且磁盘占位已是 `keyring:v1:` 的密钥不再重写——
+    /// 以前每次 `set`（含几何合并写的 flush）都把全部密钥重写一遍凭据管理器。
+    synced_secrets: BTreeMap<String, String>,
     /// 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回
     future_unknown: Map<String, Value>,
     load_failed: bool,
@@ -1091,6 +1101,7 @@ impl SettingsStore {
             secrets,
             persisted_secrets: BTreeMap::new(),
             dirty_secrets: BTreeMap::new(),
+            synced_secrets: BTreeMap::new(),
             future_unknown: Map::new(),
             load_failed: false,
             load_failed_at: None,
@@ -1121,6 +1132,9 @@ impl SettingsStore {
                 .insert(key.to_string(), value.clone());
             if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
                 let plain = store.secrets.get(id).unwrap_or_default();
+                if !plain.is_empty() {
+                    store.synced_secrets.insert(key.to_string(), plain.clone());
+                }
                 clean.insert(key.to_string(), Value::from(plain));
             } else if value.starts_with(ENCRYPTED_SECRET_PREFIX) {
                 // Electron safeStorage 密文：本实现解不开，按「已丢失」处理（不删原值）
@@ -1385,7 +1399,7 @@ impl SettingsStore {
         if self.load_failed {
             return Err(SettingsError::LoadFailed);
         }
-        let (body, next_secrets) = self.persist_payload()?;
+        let (body, next_secrets, next_synced) = self.persist_payload()?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
             .map_err(|e| SettingsError::Write(e.to_string()))?;
         write_settings_file(&self.file, text.as_bytes())
@@ -1393,14 +1407,19 @@ impl SettingsStore {
         for (k, v) in next_secrets {
             self.persisted_secrets.insert(k, v);
         }
+        self.synced_secrets = next_synced;
         self.dirty_secrets.clear();
         Ok(())
     }
 
     /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
+    ///
+    /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
+    /// 已空又被清空一次的也不再删第二遍。
     fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
         let mut persisted = self.data.clone();
         let mut next_secrets = BTreeMap::new();
+        let mut next_synced = self.synced_secrets.clone();
         for key in SECRET_KEYS {
             let plain = persisted
                 .get(key)
@@ -1408,17 +1427,31 @@ impl SettingsStore {
                 .unwrap_or("")
                 .to_string();
             let dirty = self.dirty_secrets.contains_key(key);
+            let placeholder = format!("{KEYRING_SECRET_PREFIX}{key}");
+            let on_disk = self.persisted_secrets.get(key).map(String::as_str);
             let disk_value = if plain.is_empty() {
                 // 读不出来产生的运行时空值 ≠ 用户主动清空
-                if dirty {
+                if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
                     self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    next_synced.remove(key);
+                    String::new()
+                } else if dirty {
+                    // 盘上本来就是空：没有东西可删
                     String::new()
                 } else {
-                    self.persisted_secrets.get(key).cloned().unwrap_or_default()
+                    on_disk.unwrap_or_default().to_string()
                 }
+            } else if on_disk == Some(placeholder.as_str())
+                && self.synced_secrets.get(key) == Some(&plain)
+            {
+                // 后端里已经是这个值：不重写
+                placeholder
             } else {
                 match self.secrets.set(key, &plain) {
-                    Ok(()) => format!("{KEYRING_SECRET_PREFIX}{key}"),
+                    Ok(()) => {
+                        next_synced.insert(key.to_string(), plain.clone());
+                        placeholder
+                    }
                     Err(e) if dirty => return Err(SettingsError::Write(e)),
                     Err(e) => {
                         // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
@@ -1434,7 +1467,7 @@ impl SettingsStore {
         for (k, v) in persisted {
             body.insert(k, v);
         }
-        Ok((body, next_secrets))
+        Ok((body, next_secrets, next_synced))
     }
 
     /// 下发给渲染层的设置（密钥脱敏）。
@@ -2176,5 +2209,115 @@ mod tests {
         .expect("合法 JSON");
         assert_eq!(v["lang"], json!("en-US"));
         assert_eq!(v["overlayPosOpp"], json!({"x": 1, "y": 1}));
+    }
+
+    /// 数凭据后端写入次数的 [`FileSecretStore`] 包装（AR-11）。
+    #[derive(Debug)]
+    struct CountingSecrets {
+        inner: FileSecretStore,
+        writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl super::SecretStore for CountingSecrets {
+        fn backend(&self) -> &'static str {
+            "counting"
+        }
+        fn get(&self, key: &str) -> Option<String> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.writes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.set(key, value)
+        }
+    }
+
+    fn counting_store_in(
+        dir: &std::path::Path,
+    ) -> (
+        SettingsStore,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let writes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let store = SettingsStore::load(
+            dir.join("settings.json"),
+            Box::new(CountingSecrets {
+                inner: FileSecretStore::new(dir),
+                writes: std::sync::Arc::clone(&writes),
+            }),
+            1_700_000_000_000,
+        );
+        (store, writes)
+    }
+
+    /// AR-11：保存设置只写 dirty 且值确实变了的密钥。以前每次 `set`（含几何合并写的 flush）
+    /// 都把两个密钥整份重写进凭据管理器——Windows 上每次都是一次 `CredWriteW`，还在 `Ctx` 锁内。
+    #[test]
+    fn saving_settings_only_rewrites_changed_secrets() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().expect("临时目录");
+        {
+            let (mut s, _) = counting_store_in(dir.path());
+            s.set(&patch(
+                json!({"twitchOauth": "oauth:abc", "obsPassword": "pw"}),
+            ))
+            .expect("写盘");
+        }
+        // 重新加载：两个密钥都在凭据后端里
+        let (mut s, writes) = counting_store_in(dir.path());
+        assert_eq!(s.text("twitchOauth"), "oauth:abc");
+        assert_eq!(writes.load(SeqCst), 0, "加载不写凭据");
+
+        // 1. 与密钥无关的补丁：一次都不该写
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        assert_eq!(writes.load(SeqCst), 0, "非密钥补丁重写了凭据");
+        // 几何合并写的 flush 同理
+        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
+        s.flush();
+        assert_eq!(writes.load(SeqCst), 0, "几何 flush 重写了凭据");
+
+        // 2. 密钥在补丁里但值没变：不写
+        s.set(&patch(json!({"twitchOauth": "oauth:abc"})))
+            .expect("写盘");
+        assert_eq!(writes.load(SeqCst), 0, "值没变的密钥被重写");
+
+        // 3. 真的变了：只写那一个
+        s.set(&patch(json!({"twitchOauth": "oauth:new"})))
+            .expect("写盘");
+        assert_eq!(writes.load(SeqCst), 1);
+        // 4. 清空：删一次；再清一次（已经是空）不再动后端
+        s.set(&patch(json!({"obsPassword": ""}))).expect("写盘");
+        assert_eq!(writes.load(SeqCst), 2);
+        s.set(&patch(json!({"obsPassword": ""}))).expect("写盘");
+        assert_eq!(writes.load(SeqCst), 2, "已空的密钥又删了一遍");
+
+        // 落盘形态与读回都不受影响
+        let v: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(v["twitchOauth"], json!("keyring:v1:twitchOauth"));
+        assert_eq!(v["obsPassword"], json!(""));
+        drop(s);
+        let (again, _) = counting_store_in(dir.path());
+        assert_eq!(again.text("twitchOauth"), "oauth:new");
+        assert_eq!(again.text("obsPassword"), "");
+    }
+
+    /// AR-11 的反面：盘上还是明文（老形态）时，第一次保存必须把它搬进凭据后端。
+    #[test]
+    fn plaintext_secret_on_disk_is_still_migrated_once() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string(&json!({"settingsVersion": 3, "obsPassword": "plain"}))
+                .expect("序列化"),
+        )
+        .expect("写夹具");
+        let (mut s, writes) = counting_store_in(dir.path());
+        assert_eq!(writes.load(SeqCst), 1, "加载时的机会主义回写要迁明文");
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        assert_eq!(writes.load(SeqCst), 1, "迁过之后不再重写");
     }
 }

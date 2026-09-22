@@ -232,6 +232,8 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     // 5.5 卡库与对局引擎（W2-engine；卡库本体在 `Stores`，这里只取一份快照）
     tracing::debug!("[boot] 对局引擎");
     install_engine(app);
+    // 落库链的单一持久化线程（AR-08）：`--replay` 也要走它，故在重放之前起
+    spawn_drain_persister(app);
     maybe_replay(app);
 
     // 6. 窗口 / 托盘 / 热键 / 自启
@@ -377,8 +379,10 @@ fn maybe_replay(app: &AppHandle) {
         }
     };
     ctx.with(|c| c.tracker = taken);
-    // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）
+    // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）；
+    // 投递在持久化线程里，dump 之前等它排空
     drain_engine(app);
+    flush_drains(app, std::time::Duration::from_secs(30));
     let state = serial_frame(&ctx, false).frame.to_state_map();
     if ok {
         println!(
@@ -394,30 +398,87 @@ fn maybe_replay(app: &AppHandle) {
 /// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
 /// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
 ///
-/// **必须在 [`AppContext::with`] 的闭包之外调**：`Stores` 的每个调用都可能读写磁盘，
-/// 而 `Ctx` 锁内禁止 IO。锁内只做一件事——把四个队列搬走（纯内存）。
+/// **必须在 [`AppContext::with`] 的闭包之外调**。锁内只做两件纯内存的事：把队列搬走、
+/// 送进 [`crate::drain::DrainPersister`] 的 mpsc——**取走与入队在同一次持锁内**，于是
+/// watcher / 定时器 / replay 三处并发调用时，落库顺序 == 取走顺序（AR-08）。
+/// 真正的投递（[`deliver_drain`]，读写磁盘）在单一持久化线程上 FIFO 执行，
+/// 投完由它自己做「今日战绩切片回喂 + 广播」。
 ///
-/// 顺序是有意的，与 TS 一致：
+/// 顺序是有意的，与 TS 一致（每份 drain 内）：
 ///
 /// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
 ///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
 ///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
-/// 2. 竞技场事件（含 contains 静默窗）；
+/// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投（CR-29），每块同样「锁内取走 + 入队」；
 /// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
 /// 4. 内存侧的权威牌集；
 /// 5. 今日战绩切片回喂引擎（`session` VM 的输入）。
 ///
-/// 返回是否该广播。
+/// 返回「调用方是否该立刻广播」：交给持久化线程后恒为 `false`（它投完自己广播）；
+/// 持久化线程不在（单测 / 启动失败）时退回同步投递，返回是否有数据变化。
 pub fn drain_engine(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
+    let Some(persister) = app.try_state::<crate::drain::DrainPersister>() else {
+        return drain_engine_inline(&ctx);
+    };
+    let mut fallback: Vec<crate::engine::EngineDrain> = Vec::new();
+    let mem = ctx.with(|c| {
+        let engine = c.tracker.as_engine_mut()?;
+        let drain = engine.drain();
+        let mem = drain.mem.clone();
+        if let Err(d) = persister.send(drain) {
+            fallback.push(*d);
+        }
+        Some(mem)
+    });
+    let Some(mem) = mem else { return false };
+    // 2'. 追赶期积压的竞技场事件分块续投（CR-29）：每块在锁内取走并入队。
+    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
+    loop {
+        let more = ctx.with(|c| {
+            let engine = c
+                .tracker
+                .as_engine_mut()
+                .filter(|e| e.arena_backlog() > 0)?;
+            let arena_events = engine.take_arena_chunk();
+            if arena_events.is_empty() {
+                return None;
+            }
+            let chunk = crate::engine::EngineDrain {
+                arena_events,
+                mem: mem.clone(),
+                ..crate::engine::EngineDrain::default()
+            };
+            if let Err(d) = persister.send(chunk) {
+                fallback.push(*d);
+            }
+            Some(())
+        });
+        if more.is_none() {
+            break;
+        }
+    }
+    if fallback.is_empty() {
+        return false;
+    }
+    // 持久化线程已退出（只可能是它 panic 了）：按原序同步投完，别丢数据
+    tracing::error!("[drain] 持久化线程不可用，同步投递 {} 份", fallback.len());
+    let stores = ctx.stores();
+    let mut changed = false;
+    for d in &fallback {
+        changed |= deliver_drain(&stores, d);
+    }
+    changed | sync_session_rows(&ctx, &stores)
+}
+
+/// 同步投递（持久化线程不在时的退路；与 AR-08 之前的行为相同）。
+fn drain_engine_inline(ctx: &AppContext) -> bool {
     let taken = ctx.with(|c| c.tracker.as_engine_mut().map(crate::engine::Engine::drain));
     let Some(drain) = taken else { return false };
     let stores = ctx.stores();
     let mut changed = deliver_drain(&stores, &drain);
-    // 2'. 追赶期积压的竞技场事件分块投完（CR-29）：每块在锁内只做一次取走，投递在锁外。
-    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
     loop {
         let chunk = ctx.with(|c| {
             c.tracker
@@ -437,9 +498,42 @@ pub fn drain_engine(app: &AppHandle) -> bool {
             },
         );
     }
-    // 5. 今日战绩切片 → session VM
-    changed |= sync_session_rows(&ctx, &stores);
-    changed
+    changed | sync_session_rows(ctx, &stores)
+}
+
+/// 起落库链的单一持久化线程并挂进 `app.manage`（AR-08）。
+fn spawn_drain_persister(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let stores = ctx.stores();
+    let handle = app.clone();
+    let after_stores = std::sync::Arc::clone(&stores);
+    let persister = crate::drain::DrainPersister::spawn(
+        move |d| deliver_drain(&stores, d),
+        move |changed| {
+            let Some(ctx) = handle.try_state::<AppContext>() else {
+                return;
+            };
+            // 5. 今日战绩切片 → session VM（只在这条线程上做，版本号判重不会乱序）
+            let rows = sync_session_rows(&ctx, &after_stores);
+            if changed || rows {
+                broadcast(&handle);
+            }
+        },
+    );
+    if let Some(p) = persister {
+        app.manage(p);
+    }
+}
+
+/// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
+pub fn flush_drains(app: &AppHandle, timeout: std::time::Duration) {
+    if let Some(p) = app.try_state::<crate::drain::DrainPersister>() {
+        if !p.flush(timeout) {
+            tracing::warn!("[drain] 等持久化线程排空超时（{timeout:?}）");
+        }
+    }
 }
 
 /// [`drain_engine`] 的前四步（无 `Ctx`、无 `AppHandle`，便于端到端测试直接调）。
@@ -1558,7 +1652,8 @@ pub fn shutdown(app: &AppHandle) {
         });
         // 退出中不补建任何窗口（AR-10）
         ctx.recovery().cancel_all();
-        // 存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+        // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+        flush_drains(app, std::time::Duration::from_secs(3));
         ctx.stores().shutdown();
         if let Some(h) = ctx.logger() {
             if let Ok(mut lg) = h.lock() {

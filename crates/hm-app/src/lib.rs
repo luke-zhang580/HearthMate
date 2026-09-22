@@ -54,7 +54,7 @@
 //! | [`ipc::shell`] 的皮肤两条 | 底图复制到 `userData/skins/current` 并回 `file://` |
 //! | [`ipc::shell::get_http_overlay_url`] / [`ipc::shell::rotate_http_overlay_token`] | [`integrations::host`] |
 //! | [`ipc::core::SideEffect`] 的六条 | [`integrations::host::sync`] / [`stores`] |
-//! | [`card_art::handle`] | 磁盘命中即字节，未命中排后台回源并回 404 |
+//! | [`card_art::handle_async`] | 异步协议：磁盘命中即字节，未命中排后台回源（单飞 + 有界线程）并回 404 |
 //! | [`update::UnavailableFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
 //! | [`overlay::overlay_should_show`] 的 `arena_drafting` | [`engine::Engine::arena_has_draft_choices`] |
 //! | 引擎 → 存储的落库链 | [`app::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
@@ -105,6 +105,7 @@ pub mod card_art;
 pub mod clipboard;
 pub mod context;
 pub mod diagnostics;
+pub mod drain;
 pub mod engine;
 pub mod hotkeys;
 pub mod hs_path;
@@ -129,7 +130,8 @@ pub mod update;
 pub mod watcher;
 pub mod windows;
 
-/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）。
+/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）、
+/// 闸门 HTTP 桩（WP-3A 的锁外出网回归）。
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -167,7 +169,7 @@ pub fn run() {
     }
 
     let built = builder
-        .register_uri_scheme_protocol(card_art::SCHEME, card_art::handle)
+        .register_asynchronous_uri_scheme_protocol(card_art::SCHEME, card_art::handle_async)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())

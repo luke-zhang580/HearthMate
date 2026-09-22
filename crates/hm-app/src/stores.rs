@@ -45,8 +45,13 @@
 //!
 //! 每个存储各一把锁，**锁序**固定为下表自上而下，跨存储操作必须按序取、且尽量不嵌套：
 //!
-//! `cards` → `matches` → `pending` → `arena` → `deck_lib` → `quality` → `meta` →
-//! `archetypes` → `cloud` → `cloud_state` → `art` → `official` → `memo`
+//! `cards_load_gate` → `cards` → `matches` → `pending` → `arena` → `deck_lib` → `quality` →
+//! `cloud_config` → `meta` → `archetypes` → `cloud` → `cloud_state` → `art` → `official` → `memo`
+//!
+//! 云统计三把锁（AR-01 / FN-D-02）：`cloud_config`（开关 / 切片 / 代际）与 `cloud`（服务本体）
+//! **都不跨网络持有**——一轮刷新是「持 `cloud` 取工作副本 → 锁外出网 → 持 `cloud_config`
+//! 核对代际后提交进 `cloud` / `cloud_state` / `meta`」。改云设置只动 `cloud_config` 与 `cloud_state`，
+//! 不再等在服务锁上。
 //!
 //! 锁被毒化时一律 `into_inner()` 继续用（与 [`crate::context::AppContext::with`] 同口径）：
 //! 存储本身在 panic 之后仍是一致的，丢掉整个存储反而更糟。
@@ -307,6 +312,25 @@ impl CloudState {
         self.leaderboard_rows = leaderboard;
         self.leaderboard_fetched_at = fetched;
     }
+}
+
+/// 云统计的设置面（`cloudStatsEnabled` + 切片）与提交代际。
+///
+/// 每次 [`Stores::apply_cloud_settings`] 抬一次 `generation`；锁外跑的一轮刷新在提交前核对它，
+/// 对不上就整轮作废——设置已经变了，旧切片的结果不能写进新状态。
+#[derive(Debug, Clone)]
+struct CloudConfig {
+    enabled: bool,
+    slice: CloudSlice,
+    generation: u64,
+}
+
+/// 锁外跑一轮用的工作副本（[`Stores::cloud_working_copy`]）。
+#[derive(Debug)]
+pub struct CloudRound {
+    /// 服务副本：开关与切片已按取副本那一刻的设置摆好。
+    pub service: CloudStatsService,
+    generation: u64,
 }
 
 /* ───────────────────────────── 记忆化 ───────────────────────────── */
@@ -595,15 +619,26 @@ pub struct Stores {
     quality: Mutex<QualityStore>,
     meta: RwLock<MetaStatsDb>,
     archetypes: RwLock<ArchetypeDb>,
+    /// 云统计开关 / 切片 / 代际（AR-01 / FN-D-02 的独立小锁，从不跨 IO 持有）。
+    cloud_config: Mutex<CloudConfig>,
+    /// 服务本体：只在「取工作副本」与「提交一轮」时短持，出网在副本上做。
     cloud: Mutex<CloudStatsService>,
     cloud_state: RwLock<CloudState>,
     art: Mutex<CardArtCache>,
+    /// 卡图缓存根目录（不可变：协议处理器算路径不取锁，AR-03）。
+    art_root: PathBuf,
+    /// 卡图回源池（单飞 + 有界工作线程，AR-03）。
+    art_fetch: crate::card_art::ArtFetchPool,
     official: Mutex<OfficialImagesCache>,
     http: RwLock<Arc<dyn HttpClient>>,
     memo: Mutex<StateMemo>,
     revisions: Revisions,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
     arena_contains_due: AtomicI64,
+    /// 卡库加载者之间的互斥（AR-02）：`load` / `refresh_*` 分段执行、写锁只在换索引时短持，
+    /// 两个加载者交错会互相覆盖，所以加载者之间串行——**读者不经过这把锁**。
+    /// 锁序在 `cards` 之前。
+    cards_load_gate: Mutex<()>,
     /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
     cards_loading: AtomicBool,
     cloud_refreshing: AtomicBool,
@@ -841,14 +876,22 @@ impl Stores {
             quality: Mutex::new(quality),
             meta: RwLock::new(meta),
             archetypes: RwLock::new(archetypes),
+            cloud_config: Mutex::new(CloudConfig {
+                enabled: settings.cloud_stats_enabled,
+                slice: settings.cloud_slice(),
+                generation: 0,
+            }),
             cloud: Mutex::new(cloud),
             cloud_state: RwLock::new(CloudState::default()),
+            art_root: art.dir().to_path_buf(),
             art: Mutex::new(art),
+            art_fetch: crate::card_art::ArtFetchPool::default(),
             official: Mutex::new(OfficialImagesCache::new()),
             http: RwLock::new(http),
             memo: Mutex::new(StateMemo::default()),
             revisions: Revisions::default(),
             arena_contains_due: AtomicI64::new(0),
+            cards_load_gate: Mutex::new(()),
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
             constructed_due: AtomicI64::new(0),
@@ -881,6 +924,39 @@ impl Stores {
         f(&mut write_or_recover(&self.cards))
     }
 
+    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。
+    ///
+    /// AR-02：分段执行（[`hm_data::cards::db::load_cards_phased`]），出网与读盘都不持写锁——
+    /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
+    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::load_cards_phased(
+            self.cards.as_ref(),
+            http,
+            locale,
+            force_download,
+            |_, _| {},
+        );
+    }
+
+    /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
+    pub fn load_cards_cache_only(&self, locale: &str) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::load_cards_cache_only_phased(self.cards.as_ref(), locale)
+    }
+
+    /// 从官网派生标准系列（出网不持写锁，AR-02）。
+    pub fn refresh_standard_sets(&self, http: &dyn HttpClient, force: bool) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::refresh_standard_sets_phased(self.cards.as_ref(), http, force)
+    }
+
+    /// 重抓官网衍生卡关系（出网 / 落盘不持写锁，AR-02）。
+    pub fn refresh_related(&self, http: &dyn HttpClient, save_to: &Path) -> bool {
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        hm_data::cards::db::refresh_related_phased(self.cards.as_ref(), http, save_to)
+    }
+
     /// 不可变卡库快照。
     ///
     /// # 为什么要单独一份
@@ -900,9 +976,7 @@ impl Stores {
     ///
     /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
-        self.with_cards_mut(|db| {
-            db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
-        });
+        self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
     }
 
@@ -1054,8 +1128,95 @@ impl Stores {
         f(&mut write_or_recover(&self.cloud_state))
     }
 
+    /// 取一份云服务工作副本（短持 `cloud_config` 与 `cloud`，都不跨 IO）。
+    #[must_use]
+    pub fn cloud_working_copy(&self) -> CloudRound {
+        let cfg = lock_or_recover(&self.cloud_config).clone();
+        let mut service = lock_or_recover(&self.cloud).clone();
+        service.enabled = cfg.enabled;
+        service.configure_slice(&cfg.slice);
+        CloudRound {
+            service,
+            generation: cfg.generation,
+        }
+    }
+
+    /// 在 `cloud_config` 锁内核对代际并提交一轮（`commit` 里只做内存写）。
+    ///
+    /// 代际对不上（期间改过云设置）返回 `None`，整轮作废。
+    fn commit_cloud_round<R>(
+        &self,
+        round: CloudRound,
+        full_round: bool,
+        commit: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let cfg = lock_or_recover(&self.cloud_config);
+        if cfg.generation != round.generation {
+            tracing::debug!(
+                "[cloud] 设置在本轮期间变了（代际 {} → {}），结果作废",
+                round.generation,
+                cfg.generation
+            );
+            return None;
+        }
+        lock_or_recover(&self.cloud).absorb_round(round.service, full_round);
+        let out = commit();
+        drop(cfg);
+        Some(out)
+    }
+
+    /// 云统计设置变了（TS `syncCloudStats` 的同步段）：换开关 / 切片、清内存态、抬代际。
+    ///
+    /// **不碰服务锁**（AR-01 / FN-D-02）：以前这里 `with_cloud` 改开关，云刷新在跑时要在
+    /// 调用线程（主线程）上等满一整轮（单端点 15 s × 8）。
+    ///
+    /// 关掉云统计时恢复纯本地 meta（TS `reloadLocalMetaStats`，批 2 遗留）：已合并的云端条目清掉、
+    /// 重读 `meta-stats.json` 并抬 `metaStatsRevision`。返回新代际。
+    pub fn apply_cloud_settings(&self, settings: &SettingsSnapshot) -> u64 {
+        let generation = {
+            let mut cfg = lock_or_recover(&self.cloud_config);
+            cfg.enabled = settings.cloud_stats_enabled;
+            cfg.slice = settings.cloud_slice();
+            cfg.generation += 1;
+            write_or_recover(&self.cloud_state).reset();
+            cfg.generation
+        };
+        // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
+        // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
+        // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
+        self.revisions.bump_cloud_generation();
+        if !settings.cloud_stats_enabled && read_or_recover(&self.meta).has_external() {
+            write_or_recover(&self.meta).clear_external();
+            self.reload_local_meta(settings.meta_demo_mode);
+        }
+        generation
+    }
+
+    /// 单测用：换取数客户端（生产路径经 [`Stores::apply_proxy`]）。
+    #[cfg(test)]
+    pub fn set_http_for_test(&self, http: Arc<dyn HttpClient>) {
+        *write_or_recover(&self.http) = http;
+    }
+
     pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
         f(&mut lock_or_recover(&self.art))
+    }
+
+    /// 卡图缓存根目录（不可变，无锁）。
+    #[must_use]
+    pub fn card_art_root(&self) -> &Path {
+        &self.art_root
+    }
+
+    /// 卡图回源池。
+    #[must_use]
+    pub fn art_fetch(&self) -> &crate::card_art::ArtFetchPool {
+        &self.art_fetch
+    }
+
+    /// 排一次卡图回源（同键在途去重）；返回是否真的排上了。
+    pub fn request_card_art(self: &Arc<Self>, art: hm_data::art::url::NormalizedCardArt) -> bool {
+        self.art_fetch.request(self, art)
     }
 
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
@@ -2673,7 +2834,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let loc = locale.clone();
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            stores_bg.with_cards_mut(|db| db.load_cache_only(&loc));
+            stores_bg.load_cards_cache_only(&loc);
         });
         // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推
         let _ = handle;
@@ -2688,9 +2849,9 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let loc = locale.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
-            stores_bg.with_cards_mut(|db| db.load(http.as_ref(), &loc, false));
+            stores_bg.load_cards(http.as_ref(), &loc, false);
             // L5：标准系列从官网卡牌库派生；失败保留内置常量
-            stores_bg.with_cards_mut(|db| db.refresh_standard_sets(http.as_ref(), false));
+            stores_bg.refresh_standard_sets(http.as_ref(), false);
         })
         .await;
         stores.cards_loading.store(false, Ordering::Release);
@@ -2827,21 +2988,9 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
 pub fn sync_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let settings = settings_snapshot(app);
-    {
-        let mut state = write_or_recover(&stores.cloud_state);
-        state.reset();
-    }
-    // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
-    // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
-    // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
-    stores.revisions.bump_cloud_generation();
+    stores.apply_cloud_settings(&settings);
     // 关云统计也要让旧循环退出，故在判开关之前起新代际
     let epoch = stores.revisions.begin_cloud_loop();
-    let slice = settings.cloud_slice();
-    stores.with_cloud(|c| {
-        c.enabled = settings.cloud_stats_enabled;
-        c.configure_slice(&slice);
-    });
     if !settings.cloud_stats_enabled {
         crate::app::broadcast(app);
         return;
@@ -2853,13 +3002,13 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         };
         let stores_bg = Arc::clone(&stores);
         let age = tauri::async_runtime::spawn_blocking(move || {
-            stores_bg.with_cloud(|c| {
-                c.prune_cache(
-                    hm_data::cloud::service::CLOUD_CACHE_PRUNE_AGE_MS,
-                    Clock::System.now_ms() as f64,
-                );
-                c.oldest_cache_age_ms()
-            })
+            // 读盘在工作副本上做，不占服务锁
+            let c = stores_bg.cloud_working_copy().service;
+            c.prune_cache(
+                hm_data::cloud::service::CLOUD_CACHE_PRUNE_AGE_MS,
+                Clock::System.now_ms() as f64,
+            );
+            c.oldest_cache_age_ms()
         })
         .await
         .ok()
@@ -2943,23 +3092,33 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
         let ctx_key = class_ctx.clone();
         let fetched = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
+            // 锁外在工作副本上出网，回来再提交（AR-01 / FN-D-02）
+            let mut round = stores_bg.cloud_working_copy();
             let normal = need_normal
                 .then(|| {
-                    stores_bg.with_cloud(|c| c.arena_card_stats(http.as_ref(), "arena", &ctx_key))
+                    round
+                        .service
+                        .arena_card_stats(http.as_ref(), "arena", &ctx_key)
                 })
                 .flatten();
             let ug = need_ug
                 .then(|| {
-                    stores_bg
-                        .with_cloud(|c| c.arena_card_stats(http.as_ref(), "underground", &ctx_key))
+                    round
+                        .service
+                        .arena_card_stats(http.as_ref(), "underground", &ctx_key)
                 })
                 .flatten();
-            (normal, ug)
+            Some((round, normal, ug))
         })
         .await
-        .unwrap_or((None, None));
-        let mut changed = false;
-        {
+        .ok()
+        .flatten();
+        let Some((round, normal, ug)) = fetched else {
+            return;
+        };
+        let fetched = (normal, ug);
+        let committed = stores.commit_cloud_round(round, false, || {
+            let mut changed = false;
             let mut state = write_or_recover(&stores.cloud_state);
             if let Some(m) = fetched.0.filter(|m| !m.is_empty()) {
                 state.arena_by_class_normal.insert(class_ctx.clone(), m);
@@ -2973,8 +3132,9 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
             if state.arena_class_fetch_key == key {
                 state.arena_class_fetch_key.clear();
             }
-        }
-        if changed {
+            changed
+        });
+        if committed == Some(true) {
             stores.bump_arena_revision();
             crate::app::broadcast(&handle);
         }
@@ -3003,19 +3163,21 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
 }
 
 /// 一轮云统计的同步体（阻塞；测试可直接调）。返回是否该广播。
+///
+/// AR-01 / FN-D-02：先取服务工作副本（短持锁），**全部出网在副本上、锁外**做完，最后在
+/// `cloud_config` 锁内核对代际、一次提交进 `cloud` / `cloud_state` / `meta`。期间改云设置
+/// （[`Stores::apply_cloud_settings`]）不再等这一轮；代际变了这一轮整体作废、返回 `false`。
 pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot) -> bool {
     if !settings.cloud_stats_enabled {
         return false;
     }
     let http = stores.http();
     let now = Clock::System.now_ms();
+    let mut round = stores.cloud_working_copy();
+    let c = &mut round.service;
     // 补丁信息：竞技场时间窗与原型库过期判定都靠它
-    let (arena_patch, constructed_patch) = stores.with_cloud(|c| {
-        (
-            c.load_arena_meta_patch(http.as_ref()),
-            c.load_constructed_meta_patch(http.as_ref()),
-        )
-    });
+    let arena_patch = c.load_arena_meta_patch(http.as_ref());
+    let constructed_patch = c.load_constructed_meta_patch(http.as_ref());
     let patch_date_ms = hm_data::arena::season::arena_patch_date_ms(
         arena_patch.as_ref().map(|p| p.date.as_str()),
         now,
@@ -3034,25 +3196,20 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     if !input.format.is_empty() {
         resolved.constructed_format = Some(input.format.clone());
     }
-    stores.with_cloud(|c| {
-        c.configure_slice(&resolved);
-    });
-    let bg = stores.with_cloud(|c| c.bg_hero_stats(http.as_ref()));
-    let arena = stores.with_cloud(|c| c.arena_card_stats(http.as_ref(), "arena", "global"));
-    let arena_ug =
-        stores.with_cloud(|c| c.arena_card_stats(http.as_ref(), "underground", "global"));
-    let archetypes = stores.with_cloud(|c| c.constructed_archetypes(http.as_ref()));
-    let arena_class = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "arena"));
-    let arena_class_ug = stores.with_cloud(|c| c.arena_class_stats(http.as_ref(), "underground"));
-    let arena_discover = stores.with_cloud(|c| c.arena_discover_pool(http.as_ref()));
-    let constructed = stores.with_cloud(|c| {
-        c.get_constructed_card_stats(
-            http.as_ref(),
-            &input.preferred_card_ids,
-            (!input.mulligan.is_empty()).then_some(&input.mulligan),
-            Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
-        )
-    });
+    c.configure_slice(&resolved);
+    let bg = c.bg_hero_stats(http.as_ref());
+    let arena = c.arena_card_stats(http.as_ref(), "arena", "global");
+    let arena_ug = c.arena_card_stats(http.as_ref(), "underground", "global");
+    let archetypes = c.constructed_archetypes(http.as_ref());
+    let arena_class = c.arena_class_stats(http.as_ref(), "arena");
+    let arena_class_ug = c.arena_class_stats(http.as_ref(), "underground");
+    let arena_discover = c.arena_discover_pool(http.as_ref());
+    let constructed = c.get_constructed_card_stats(
+        http.as_ref(),
+        &input.preferred_card_ids,
+        (!input.mulligan.is_empty()).then_some(&input.mulligan),
+        Some(input.hero_class.as_str()).filter(|k| !k.is_empty()),
+    );
     let has_constructed = constructed.stats.as_ref().is_some_and(|m| !m.is_empty());
     let sizes = CloudFetchSizes {
         bg: bg.as_ref().map_or(0, IndexMap::len),
@@ -3062,7 +3219,7 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         constructed: has_constructed,
     };
     let (service_updated, service_stale, degraded) =
-        stores.with_cloud(|c| (c.updated_at, c.stale_updated_at, c.cloud_degraded()));
+        (c.updated_at, c.stale_updated_at, c.cloud_degraded());
     let outcome = CloudRefreshOutcome::from_round(
         sizes,
         constructed.constructed_source_updated_at,
@@ -3071,6 +3228,7 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         service_stale,
     );
     if let Some(ids) = arena_discover.as_ref().filter(|v| !v.is_empty()) {
+        // 与切片无关的全局派生：不随代际作废，照旧在提交前做（锁外读盘重建快照）
         if stores.with_cards_mut(|db| db.apply_arena_discover_pool(ids)) {
             // 派生竞技场系列变了 → 池子缓存要作废：只读快照整份换新
             // （挂进引擎那一步由 `refresh_cloud_stats` 出了阻塞线程后做）
@@ -3078,79 +3236,101 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
             stores.bump_arena_revision();
         }
     }
-    let mut state = write_or_recover(&stores.cloud_state);
-    state.degraded = degraded;
-    if let Some(p) = constructed_patch.as_ref().and_then(|p| p.version.clone()) {
-        state.upstream_constructed_patch = Some(p);
-    }
-    if let Some(ms) = patch_date_ms {
-        if state.arena_patch_start_ms != Some(ms) {
-            state.arena_patch_start_ms = Some(ms);
-            stores.bump_arena_revision();
+    let committed = stores.commit_cloud_round(round, true, || {
+        let mut state = write_or_recover(&stores.cloud_state);
+        state.degraded = degraded;
+        if let Some(p) = constructed_patch.as_ref().and_then(|p| p.version.clone()) {
+            state.upstream_constructed_patch = Some(p);
         }
-    }
-    if outcome.action == CloudRoundAction::RetryAll {
-        state.retry.next_delay_ms();
-        tracing::warn!("[cloud] 本轮全失败，进入退避重试");
-        return true;
-    }
-    if bg.is_some() {
-        state.bg_heroes = bg;
-    }
-    let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
-    if arena.is_some() {
-        state.arena_cards = arena;
-    }
-    if arena_ug.is_some() {
-        state.arena_ug_cards = arena_ug;
-    }
-    if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
-        state.arena_class_normal = arena_class;
-    }
-    if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
-        state.arena_class_ug = arena_class_ug;
-    }
-    // TS `refreshCloudStats`：新一轮全职业表到手时职业分表一并作废，
-    // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
-    // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
-    if fresh_arena_tables {
-        state.arena_by_class_normal.clear();
-        state.arena_by_class_ug.clear();
-        state.arena_class_fetch_key.clear();
-    }
-    if archetypes.is_some() {
-        state.archetypes = archetypes;
-    }
-    state.constructed_format.clone_from(&input.format);
-    state.constructed_deck_key = hm_data::cloud::parse::build_constructed_refresh_key(
-        &input.preferred_card_ids,
-        &input.mulligan,
-        &input.format,
-        &input.hero_class,
-    );
-    if has_constructed {
-        state.constructed_loaded = true;
-        state.constructed_selection = constructed.selection.clone();
-        if let Some(map) = constructed.stats.as_ref() {
-            drop(state);
-            write_or_recover(&stores.meta).merge_external(map);
-            stores.bump_meta_revision();
-            state = write_or_recover(&stores.cloud_state);
+        if let Some(ms) = patch_date_ms {
+            if state.arena_patch_start_ms != Some(ms) {
+                state.arena_patch_start_ms = Some(ms);
+                stores.bump_arena_revision();
+            }
         }
-    }
-    state.stats_updated_at = outcome.updated_at;
-    state.stats_fetched_at = outcome.fetched_at;
-    state.stats_stale_at = outcome.stale_at;
-    match outcome.action {
-        CloudRoundAction::Done => state.retry.reset(),
-        CloudRoundAction::RetryPartial => {
+        if outcome.action == CloudRoundAction::RetryAll {
             state.retry.next_delay_ms();
+            tracing::warn!("[cloud] 本轮全失败，进入退避重试");
+            // 全失败：只推进退避，不抬云代际（与改前同口径）
+            return false;
         }
-        CloudRoundAction::RetryAll => {}
+        if bg.is_some() {
+            state.bg_heroes = bg;
+        }
+        let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
+        if arena.is_some() {
+            state.arena_cards = arena;
+        }
+        if arena_ug.is_some() {
+            state.arena_ug_cards = arena_ug;
+        }
+        if arena_class.as_ref().is_some_and(|m| !m.is_empty()) {
+            state.arena_class_normal = arena_class;
+        }
+        if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
+            state.arena_class_ug = arena_class_ug;
+        }
+        // TS `refreshCloudStats`：新一轮全职业表到手时职业分表一并作废，
+        // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
+        // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
+        if fresh_arena_tables {
+            state.arena_by_class_normal.clear();
+            state.arena_by_class_ug.clear();
+            state.arena_class_fetch_key.clear();
+        }
+        if archetypes.is_some() {
+            state.archetypes = archetypes;
+        }
+        state.constructed_format.clone_from(&input.format);
+        state.constructed_deck_key = hm_data::cloud::parse::build_constructed_refresh_key(
+            &input.preferred_card_ids,
+            &input.mulligan,
+            &input.format,
+            &input.hero_class,
+        );
+        let mut merge_meta = None;
+        if has_constructed {
+            state.constructed_loaded = true;
+            state.constructed_selection = constructed.selection.clone();
+            merge_meta = constructed.stats.as_ref();
+        }
+        state.stats_updated_at = outcome.updated_at;
+        state.stats_fetched_at = outcome.fetched_at;
+        // CR-33 遗留：陈旧缓存的落盘时间可能在未来（时钟回拨后保留原值，见 `clamp_fetched_at`），
+        // 界面拿它显示「缓存于 …」，夹到不晚于 now，免得出现「未来时刻」。
+        state.stats_stale_at = clamp_not_after(outcome.stale_at, now as f64);
+        match outcome.action {
+            CloudRoundAction::Done => state.retry.reset(),
+            CloudRoundAction::RetryPartial => {
+                state.retry.next_delay_ms();
+            }
+            CloudRoundAction::RetryAll => {}
+        }
+        drop(state);
+        // meta 在 cloud_state 之前（锁序），先放掉状态锁再合并。
+        // 整轮换（TS 的 `reloadLocalMetaStats(); mergeExternal(..)`）：上一轮的云端卡不残留
+        if let Some(map) = merge_meta {
+            write_or_recover(&stores.meta).replace_external(map);
+            stores.bump_meta_revision();
+        }
+        true
+    });
+    match committed {
+        // 代际变了：整轮作废
+        None => false,
+        Some(bump) => {
+            if bump {
+                stores.revisions.bump_cloud_generation();
+            }
+            true
+        }
     }
-    drop(state);
-    stores.revisions.bump_cloud_generation();
-    true
+}
+
+/// 时间戳夹到不晚于 `now`（CR-33 遗留：界面上的「缓存于 …」不能是未来时刻）。
+#[must_use]
+pub fn clamp_not_after(at: Option<f64>, now: f64) -> Option<f64> {
+    at.map(|v| v.min(now))
 }
 
 /// 战棋榜：只在战棋对局里刷，每区最多 4 页，成功后 60 min 内不再刷。
@@ -3304,6 +3484,158 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
+    /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
+    #[test]
+    fn card_download_does_not_block_readers() {
+        use crate::test_support::{within, GatedHttp};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, entered) = GatedHttp::failing();
+        let loader = {
+            let stores = std::sync::Arc::clone(&stores);
+            let http = std::sync::Arc::clone(&http);
+            std::thread::spawn(move || stores.load_cards(http.as_ref(), "enUS", true))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("下载请求没发出去");
+        let reader = std::sync::Arc::clone(&stores);
+        let read = within(Duration::from_millis(100), move || {
+            reader.cards_db_vm()["status"].clone()
+        });
+        let busy = within(Duration::from_millis(100), {
+            let reader = std::sync::Arc::clone(&stores);
+            move || reader.with_cards(|db| db.count())
+        });
+        http.open();
+        loader.join().expect("加载线程");
+        let (status, elapsed) = read.expect("下载期间读卡库状态被写锁挡住（>100 ms）");
+        assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
+        assert_eq!(status, json!("downloading"));
+        assert!(busy.is_some(), "下载期间查卡被挡住");
+        // 下载失败且无缓存：落到 Error，读者随后看得到
+        assert_ne!(stores.cards_db_vm()["status"], json!("downloading"));
+    }
+
+    /// AR-01 / FN-D-02：云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置 100 ms 内返回；
+    /// 那一轮随后因代际变化整体作废，不把旧设置下的结果（这里是退避计数）写进新状态。
+    /// 以前 `sync_cloud_stats` 要在调用线程上 `with_cloud`，等满整轮（单端点 15 s × 8）。
+    #[test]
+    fn cloud_settings_change_does_not_wait_for_refresh_round() {
+        use crate::test_support::{within, GatedHttp};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, entered) = GatedHttp::failing();
+        stores.set_http_for_test(http.clone());
+        let on = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        };
+        stores.apply_cloud_settings(&on);
+        let round = {
+            let stores = std::sync::Arc::clone(&stores);
+            let on = on.clone();
+            std::thread::spawn(move || super::refresh_cloud_stats_blocking(&stores, &on))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("云刷新没出网");
+        let off = SettingsSnapshot::default();
+        let applied = within(Duration::from_millis(100), {
+            let stores = std::sync::Arc::clone(&stores);
+            move || stores.apply_cloud_settings(&off)
+        });
+        http.open();
+        let broadcast = round.join().expect("刷新线程");
+        assert!(
+            applied.is_some(),
+            "云刷新出网期间改云设置被服务锁挡住（>100 ms）"
+        );
+        assert!(!broadcast, "代际已变的一轮不该提交");
+        assert_eq!(
+            stores.with_cloud_state(|s| s.retry.fail_count()),
+            0,
+            "作废的一轮把退避写进了新状态"
+        );
+    }
+
+    /// 批 2 遗留（TS 三处 `reloadLocalMetaStats` 之一）：关掉云统计时已合并的云端 meta 要退回纯本地。
+    #[test]
+    fn turning_cloud_off_restores_local_meta() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let mut map = indexmap::IndexMap::new();
+        map.insert(
+            "CS2_029".to_string(),
+            hm_data::meta::MetaCardStats {
+                wr: Some(55.0),
+                wr_n: Some(1000.0),
+                ..hm_data::meta::MetaCardStats::default()
+            },
+        );
+        super::write_or_recover(&stores.meta).merge_external(&map);
+        assert!(stores.with_meta(hm_data::meta::MetaStatsDb::has_external));
+        let before = stores.meta_revision();
+        stores.apply_cloud_settings(&SettingsSnapshot::default());
+        assert!(
+            !stores.with_meta(hm_data::meta::MetaStatsDb::has_external),
+            "关云统计后云端 meta 还挂着"
+        );
+        assert!(
+            stores.meta_revision() > before,
+            "meta 版本号没抬，界面不会重算"
+        );
+    }
+
+    /// CR-33 遗留：陈旧回落所用缓存的 `fetchedAt` 在未来（时钟回拨）时，
+    /// 界面用的 `stats_stale_at` 夹到不晚于 now。
+    #[test]
+    fn stale_cache_time_shown_in_ui_is_not_in_the_future() {
+        use crate::test_support::GatedHttp;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, _entered) = GatedHttp::failing();
+        http.open();
+        stores.set_http_for_test(http);
+        let on = SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        };
+        stores.apply_cloud_settings(&on);
+        let name = stores
+            .cloud_working_copy()
+            .service
+            .current_slice_cache_keys()[1]
+            .clone();
+        assert!(name.starts_with("bg-hero-stats-"), "{name}");
+        let future = hm_data::clock::system_now_ms() as f64 + 24.0 * 3600.0 * 1000.0;
+        std::fs::create_dir_all(&stores.paths().cloud_cache).expect("建目录");
+        std::fs::write(
+            stores.paths().cloud_cache.join(format!("{name}.json")),
+            json!({
+                "fetchedAt": future,
+                "data": { "lastUpdated": 1_700_000_000, "heroStats": [
+                    { "heroCardId": "BG_HERO_A", "averagePosition": 3.42, "dataPoints": 1000 }
+                ] }
+            })
+            .to_string(),
+        )
+        .expect("写缓存");
+        assert!(super::refresh_cloud_stats_blocking(&stores, &on));
+        let now = hm_data::clock::system_now_ms() as f64;
+        let stale = stores
+            .with_cloud_state(|s| s.stats_stale_at)
+            .expect("陈旧回落应记 stale_at");
+        assert!(stale <= now, "stale_at 在未来：{stale} > {now}");
+        assert!(
+            stores.with_cloud_state(|s| s.bg_heroes.is_some()),
+            "陈旧数据要回落上屏"
+        );
     }
 
     /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
