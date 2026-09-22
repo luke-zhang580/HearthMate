@@ -2399,6 +2399,24 @@
       </div>
     </div>
 
+    <!-- 对手手牌标记层：贴在游戏对手手牌扇形上，每张一枚胶囊（Firestone 落位表）。
+       舞台宽高与落位由 JS 写像素（shared/overlay.handMarkersStageRect），标记按 vh 落在
+       客户区坐标系里；缺省几何取窗口中线，左上角拖柄用于真机校准，位置持久化到
+       overlayPosOppHandMarkers。
+       [LOCK] 宿主不得挂 .panel —— Tauri 侧按矩形做命中测试，.panel 会把整条透明带
+       报成点击黑洞，游戏里就点不到对手手牌与英雄了。 -->
+    <div id="opp-hand-markers" class="ohm-stage hidden" aria-hidden="true">
+      <div
+        class="ohm-handle"
+        id="opp-hand-markers-handle"
+        role="button"
+        aria-label="Drag opponent hand markers"
+      >
+        <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
+      </div>
+      <div class="ohm-chips" id="opp-hand-markers-chips"></div>
+    </div>
+
     <!-- 奥秘候选：已排除项压暗 + 删除线，留在原地不移除，
        否则每排除一条整列上移会让人对错行（§4.1 形状/位置都是识别通道） -->
     <div id="secret-cands" class="secret-cands hidden"></div>

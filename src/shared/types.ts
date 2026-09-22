@@ -1230,7 +1230,12 @@ export interface OverlayRatioPos extends OverlayPos {
 }
 /** 以像素记忆位置的悬浮层设置键 */
 export type OverlayPixelPosKey =
-  'overlayPosDeck' | 'overlayPosOpp' | 'overlayPosBg' | 'overlayPosArena' | 'overlayPosMulligan';
+  | 'overlayPosDeck'
+  | 'overlayPosOpp'
+  | 'overlayPosBg'
+  | 'overlayPosArena'
+  | 'overlayPosMulligan'
+  | 'overlayPosOppHandMarkers';
 /** 以 0–1 屏幕比例记忆位置的悬浮层设置键（主播遮罩贴片） */
 export type OverlayRatioPosKey = 'overlayPosStreamerMask' | 'overlayPosStreamerMaskBg';
 
@@ -1249,8 +1254,8 @@ export interface AppSettings {
   showOpponentPanel: boolean;
   /** 悬浮层模块：奥秘助手 */
   showSecrets: boolean;
-  /** 悬浮层模块：对手手牌 chips */
-  /** 游戏画面顶部的对手手牌标记条 */
+  /** 悬浮层模块：对手手牌标记层（贴在游戏对手手牌扇形上，Firestone 口径） */
+  showOppHandMarkers: boolean;
   /** 悬浮层模块：机制计数器 */
   showCounters: boolean;
   /** 各计数器双方 Auto/Always/Never；缺省全 auto */
@@ -1287,7 +1292,8 @@ export interface AppSettings {
   overlayPosArena: OverlayPixelPos;
   /** 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中 */
   overlayPosMulligan: OverlayPixelPos;
-  /** 对手手牌标记条位置 */
+  /** 对手手牌标记层舞台位置；{-1,-1} 表示用缺省几何（居中方形舞台） */
+  overlayPosOppHandMarkers: OverlayPixelPos;
   overlaySizeDeck: OverlaySize;
   overlaySizeOpp: OverlaySize;
   /**

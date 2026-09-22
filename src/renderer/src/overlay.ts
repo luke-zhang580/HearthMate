@@ -43,6 +43,8 @@ import {
   renderMulliganStage,
   renderDeckPanel,
   renderOppPanel,
+  renderOppHandMarkers,
+  hideOppHandMarkers,
 } from './overlayConstructed.js';
 import {
   initOverlayFrame,
@@ -137,6 +139,7 @@ const bgPanel = $('#bg-panel');
 const arenaDraftPanel = document.getElementById('arena-draft-panel');
 const arenaDraftStage = document.getElementById('arena-draft-stage');
 const mulliganStage = document.getElementById('mulligan-stage');
+const oppHandMarkersStage = document.getElementById('opp-hand-markers');
 const cardPop = $('#card-pop');
 const streamerMask = document.getElementById('streamer-mask');
 const streamerMaskBg = document.getElementById('streamer-mask-bg');
@@ -330,7 +333,9 @@ function renderStreamerOnlyFrame(s: AppSettings): boolean {
   }
   // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
   invalidateOverlayFps(['arena', 'mulligan']);
-  // 主播模式全屏层只承载遮罩：贴屏浮窗跟 deck/opp 一样收起
+  // 主播模式全屏层只承载遮罩：贴屏浮窗与对手手牌标记层跟 deck/opp 一样收起
+  //（hideOppHandMarkers 自己清 hand 指纹与几何键，不必再进 invalidateOverlayFps）
+  hideOppHandMarkers();
   renderOverlayBoard(false);
   if (cardPopCtl.activeCardId()) hideCardPop();
   renderStreamerMasks();
@@ -408,6 +413,9 @@ function renderOverlayFrame(): void {
   // 对局结束回到炉石主界面时它会继续糊在屏幕中央。showSecrets 关掉时也必须真的不出。
   const boardBase = normal && !soloPanel && !drafting && !!s.overlayEnabled && state.game.inGame;
   renderOverlayBoard(boardBase && !!s.showSecrets);
+  // 对手手牌标记层：显隐口径在 shared/overlay.oppHandMarkersShouldShow（普通 / 专家两档都出，
+  // ROADMAP U2「对手手牌是对局事实类」）；选秀期整屏是三选一舞台，标记层让位
+  const handMarksDirty = drafting ? false : renderOppHandMarkers();
   renderStreamerMasks();
 
   // 思考时间每秒变，不进内容指纹；跳过重建时只改这一行文本
@@ -430,7 +438,7 @@ function renderOverlayFrame(): void {
   applyHotkeyPanelHides();
   markJustShown();
 
-  const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty;
+  const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty || handMarksDirty;
   if (anyDirty) reconcileCardPop();
   // 内存读卡悬停高亮：只在 DOM 重建或悬停卡变化时重涂（O-13）
   void applyMemHover(anyDirty);
@@ -1488,6 +1496,12 @@ async function main(): Promise<void> {
     const mullHandle = document.getElementById('mulligan-handle');
     if (mullHandle) bindDrag(mulliganStage, 'overlayPosMulligan', mullHandle);
   }
+  // 对手手牌标记层：舞台 pointer-events:none 穿透游戏，只有左上角拖柄与胶囊可命中。
+  // 拖柄是本机唯一的校准手段（缺省几何取窗口中线，真机扇形位置还没量过）。
+  if (oppHandMarkersStage) {
+    const ohmHandle = document.getElementById('opp-hand-markers-handle');
+    if (ohmHandle) bindDrag(oppHandMarkersStage, 'overlayPosOppHandMarkers', ohmHandle);
+  }
   if (streamerMask) bindDrag(streamerMask, 'overlayPosStreamerMask');
   if (streamerMaskBg) bindDrag(streamerMaskBg, 'overlayPosStreamerMaskBg');
   // 独立窗口由 OS 缩放，不再绑面板内拉伸把手
@@ -1500,6 +1514,8 @@ async function main(): Promise<void> {
   cardPopCtl.bindHoverContainer($('#opp-body'));
   if (bgPanel) cardPopCtl.bindHoverContainer($('#bg-body'));
   if (arenaDraftPanel) cardPopCtl.bindHoverContainer($('#arena-draft-body'));
+  // 标记层：绑在稳定的舞台宿主上（胶囊每帧整体重建，绑在胶囊上会随重建丢失）
+  if (oppHandMarkersStage) cardPopCtl.bindHoverContainer(oppHandMarkersStage);
   // 捕获阶段监听 img load：卡条若改为 <img> 或弹窗外图片撑高时重测缩放（只绑一次）
   bindBodyLoadRefit(deckPanel);
   bindBodyLoadRefit(oppPanel);

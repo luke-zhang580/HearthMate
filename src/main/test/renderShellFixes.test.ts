@@ -319,27 +319,41 @@ test('P2-28：.panel-title 补 min-width:0，ellipsis 真正生效', () => {
   assert.ok(css.slice(subStart, css.indexOf('}', subStart)).includes('min-width: 0;'));
 });
 
-test('P2-29 的后继：手牌 chip 样式已随行式改造整套删除，通道映射交给 .row', () => {
-  // P2-29 当年锁的是「`.hand-chip.derived` 不得用 box-shadow:none 把锻造/赠予/增益标记抹掉」。
-  // 2026-09-19 对手手牌逐张改用卡牌行 `.row` 渲染（overlayOppDom.test.ts 锁行为），
-  // `.hand-chip*` 整套（约 190 行）确认无人使用后删除，那条冲突因此不复存在。
-  // 这里改锁「不许长回来」，并确认五通道映射真的落在 `.row` 那套上。
-  for (const rel of [
-    'src/renderer/styles/overlay.css',
-    'src/renderer/styles/components-overlay.css',
-    'src/renderer/styles/tokens.css',
-  ]) {
-    const css = readSrc(rel);
-    assert.ok(css.length > 1000, `${rel} 扫描面为空，断言不作数`);
-    assert.doesNotMatch(css, /\.hand-chip[.\s:[]/, `${rel} 仍有 .hand-chip 样式`);
-  }
+test('P2-29 的后继：面板行走 .row 五通道，屏上标记层走 .ohm-chip 胶囊（两套各司其职）', () => {
+  // P2-29 当年锁的是「`.hand-chip.derived` 不得用 box-shadow:none 把锻造/赠予/增益标记抹掉」，
+  // 2026-09-19 对手手牌逐张改用卡牌行 `.row` 渲染后 `.hand-chip*` 整套删除，这里曾退化成
+  // 一条「`.hand-chip` 不许长回来」的产品决策锁。2026-09-22 用户裁决让屏上标记层回归，
+  // 那条禁令随之作废——改锁两套表现各自成立、且**不互相冒充**：
+  //   · 面板里的逐张列表仍是 `.row`（五通道映射不许被搬去别处）；
+  //   · 屏上标记层是 `.ohm-chip` 胶囊，不是当年那个「只装得下一个数字」的 30px 圆球。
   const css = readSrc('src/renderer/styles/overlay.css');
+  assert.ok(css.length > 1000, '扫描面为空，断言不作数');
   // 通道 ①：身份已知 / 卡组联动都走行的左缘 2px accent
   assert.match(css, /\.row\.linked::before,\s*\n\.row\.known::before \{/);
   // 礼物仍是行上的表现（对手衍生 / 召唤行会挂 .gift）
   assert.match(css, /\.row\.gift \{/);
   // 久持只压右端胶囊，不整行压暗
   assert.match(css, /\.row\.age-old \.cnt \{/);
+
+  // 标记层：胶囊不是圆球——同一枚里同时容得下回合、来源、费用宝石与卡名
+  const chipStart = css.indexOf('.ohm-chips .ohm-chip {');
+  assert.ok(chipStart > 0, 'overlay.css 缺 .ohm-chip 规则');
+  const chipRule = css.slice(chipStart, css.indexOf('}', chipStart));
+  assert.ok(chipRule.includes('display: flex;'), '胶囊要能横排多格，不是单字符圆球');
+  assert.ok(chipRule.includes('border-radius: 999px;'), '胶囊是全圆角');
+  assert.doesNotMatch(chipRule, /border-radius:\s*50%/, '50% 圆角等于退回 30px 圆球');
+  // 缩放只作用到胶囊自身，舞台恒 1:1（P2-23：整条 transform 会把弧心推离游戏扇形）
+  assert.ok(chipRule.includes('transform: translateX(-50%) scale(var(--ohm-scale, 1));'));
+  assert.ok(chipRule.includes('transform-origin: center center;'));
+  for (const sel of ['.ohm-chip .ohm-gem', '.ohm-chip .ohm-name', '.ohm-chip .ohm-turn'])
+    assert.ok(css.includes(sel), `缺 ${sel}（胶囊四格里少一格）`);
+  // 舞台自身不得被整体缩放 / 夹宽：几何全由 JS 按像素写
+  const stageStart = css.indexOf('.ohm-stage {');
+  assert.ok(stageStart > 0, 'overlay.css 缺 .ohm-stage 规则');
+  const stageRule = css.slice(stageStart, css.indexOf('}', stageStart));
+  assert.ok(stageRule.includes('pointer-events: none;'), '舞台整块吃鼠标会吞掉游戏点击');
+  assert.doesNotMatch(stageRule, /max-width:/, '舞台不得被 max-width 夹宽（P2-30 的教训）');
+  assert.doesNotMatch(stageRule, /transform:/, '舞台不得整体 transform（P2-23）');
 });
 
 /* ───────────────────────── P2-30：竞技场评分舞台几何 + 可拖 ───────────────────── */

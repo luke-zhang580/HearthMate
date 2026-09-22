@@ -2442,6 +2442,8 @@ pub enum OverlayPixelPosKey {
     OverlayPosArena,
     #[serde(rename = "overlayPosMulligan")]
     OverlayPosMulligan,
+    #[serde(rename = "overlayPosOppHandMarkers")]
+    OverlayPosOppHandMarkers,
 }
 
 /// 以 0–1 屏幕比例记忆位置的悬浮层设置键（TS `OverlayRatioPosKey`）。
@@ -2779,7 +2781,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（96 项，全部必填）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（98 项，全部必填）。
     ///
     /// [`Default`] 实现照抄 `src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -2795,8 +2797,8 @@ contract_custom_default! {
         pub show_opponent_panel: bool,
         /// 悬浮层模块：奥秘助手
         pub show_secrets: bool,
-        /// 悬浮层模块：对手手牌 chips
-        /// 游戏画面顶部的对手手牌标记条
+        /// 悬浮层模块：对手手牌标记层（贴在游戏对手手牌扇形上，Firestone 口径）
+        pub show_opp_hand_markers: bool,
         /// 悬浮层模块：机制计数器
         pub show_counters: bool,
         /// 各计数器双方 Auto/Always/Never；缺省全 auto
@@ -2833,7 +2835,8 @@ contract_custom_default! {
         pub overlay_pos_arena: OverlayPixelPos,
         /// 留牌助手贴牌舞台位置；{-1,-1} 表示用默认居中
         pub overlay_pos_mulligan: OverlayPixelPos,
-        /// 对手手牌标记条位置
+        /// 对手手牌标记层舞台位置；{-1,-1} 表示用缺省几何（居中方形舞台）
+        pub overlay_pos_opp_hand_markers: OverlayPixelPos,
         pub overlay_size_deck: OverlaySize,
         pub overlay_size_opp: OverlaySize,
         /// 炉石不在前台时隐藏悬浮层（O1）。默认 true：Alt+Tab 出去后面板不该继续盖在别的窗口上。
@@ -3012,6 +3015,7 @@ impl Default for AppSettings {
             // 模块开关按 uiMode='normal' 落，口径单源 shared/uiMode.uiModeShowPatch
             show_opponent_panel: true,
             show_secrets: true,
+            show_opp_hand_markers: true,
             show_counters: false,
             counter_modes: default_counter_modes(),
             show_grave: true,
@@ -3032,6 +3036,7 @@ impl Default for AppSettings {
             overlay_pos_bg: OverlayPixelPos { x: -1.0, y: -1.0 },
             overlay_pos_arena: OverlayPixelPos { x: -1.0, y: -1.0 },
             overlay_pos_mulligan: OverlayPixelPos { x: -1.0, y: -1.0 },
+            overlay_pos_opp_hand_markers: OverlayPixelPos { x: -1.0, y: -1.0 },
             overlay_size_deck: OverlaySize { w: 280.0, h: -1.0 },
             overlay_size_opp: OverlaySize { w: 280.0, h: -1.0 },
             overlay_hide_when_unfocused: true,

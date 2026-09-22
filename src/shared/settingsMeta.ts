@@ -576,6 +576,17 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     before: [{ kind: 'sectionTitle', labelKey: 'settings.modules.oppBg' }],
   },
   {
+    key: 'showOppHandMarkers',
+    id: 'set-show-opp-hand-markers',
+    group: 'modules',
+    labelKey: 'settings.showOppHandMarkers',
+    hintKey: 'settings.showOppHandMarkersHint',
+    hintClass: 'hint',
+    rowClass: 'dep dep-overlay',
+    tag: 'label',
+    control: { kind: 'switch' },
+  },
+  {
     key: 'showOppDeckGuess',
     id: 'set-show-oppdeckguess',
     group: 'modules',

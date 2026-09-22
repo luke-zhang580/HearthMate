@@ -59,6 +59,7 @@ export function defaultSettings(osLocale: string): AppSettings {
        `{ ...defaults, ...clean }` 里 clean 压过默认值。 */
     showOpponentPanel: true,
     showSecrets: true,
+    showOppHandMarkers: true,
     showCounters: false,
     counterModes: defaultCounterModes(), // 全 auto = uiModeCounterModes('normal', …)
     showGrave: true,
@@ -80,6 +81,7 @@ export function defaultSettings(osLocale: string): AppSettings {
     overlayPosBg: { x: -1, y: -1 },
     overlayPosArena: { x: -1, y: -1 },
     overlayPosMulligan: { x: -1, y: -1 },
+    overlayPosOppHandMarkers: { x: -1, y: -1 },
     overlaySizeDeck: { w: 280, h: -1 },
     overlaySizeOpp: { w: 280, h: -1 },
     /** O1：炉石切后台即隐藏悬浮层；主播模式 / 预览例外 */

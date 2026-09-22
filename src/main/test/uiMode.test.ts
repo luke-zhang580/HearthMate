@@ -202,12 +202,12 @@ test('全新安装的默认值就是 normal 的那套模块开关 —— 不能�
 });
 
 test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
-  assert.equal(UI_MODE_SHOW_KEYS.length, 12, 'show* 全集数量变了，请同步 defaultSettings');
+  assert.equal(UI_MODE_SHOW_KEYS.length, 13, 'show* 全集数量变了，请同步 defaultSettings');
   const expert = uiModeShowPatch('expert') as Record<string, boolean>;
   assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
   assert.ok(
     Object.values(expert).every(Boolean),
-    '专家模式必须把 14 个模块全打开（uiModeHint 就是这么写的）',
+    '专家模式必须把 13 个模块全打开（uiModeHint 就是这么写的）',
   );
   const normal = uiModeShowPatch('normal') as Record<string, boolean>;
   const off = Object.entries(normal)
@@ -313,31 +313,45 @@ test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同
   assert.doesNotMatch(read('src/renderer/styles/overlay.css'), /\.secret-cands \.row\.out/);
 });
 
-/* ───────────────── 对手手牌推测已移除 / 回合单位 ───────────────── */
+/* ───────────────── 对手手牌标记层（两档都出） / 回合单位 ───────────────── */
 
-test('对手手牌的屏幕弧形条与它的两个设置键不再回来（面板内逐张 chip 另有行为测试）', () => {
-  // 2026-09-19：对手手牌逐张按 docs/12 §4.2 在**面板里**恢复了（overlayOppDom.test.ts 锁行为），
-  // 但贴在游戏画面上的那条弧形标记条不恢复：它按屏幕宽绝对定位、30px 圆球只装得下一个数字，
-  // 且要多养一个可拖宿主与两个设置键。这条用例只锁「弧形条与它的设置键不许回来」。
-  const files = [...walk('src/main'), ...walk('src/shared'), ...walk('src/renderer/src')].filter(
-    (f) => !f.endsWith('uiMode.test.ts'),
+test('对手手牌标记层两档都出 —— 不进 NORMAL_MODULE_OFF，也不进「显示内容」的简洁例外', () => {
+  // 2026-09-22 用户裁决推翻 34e2bb7 的移除：标记层回归（Firestone 口径）。
+  // 原来这里是一条**产品决策锁**（全库不得出现 handMarks / showOppHand / overlayPosHandMarks），
+  // 裁决一变它就只剩「挡住已批准的功能」这一个作用，故按新行为改写。
+  // 锁的是裁决本身的两半：ROADMAP U2「对手手牌是对局事实类」→ 普通 / 专家都显示；
+  // 34e2bb7 列的三条移除理由 → 新实现里各有对应物（vh 客户区坐标 / 胶囊 / 拖柄）。
+  assert.ok(
+    UI_MODE_SHOW_KEYS.includes('showOppHandMarkers'),
+    '标记层开关没进模块开关全集，两处模式补丁就覆盖不到它',
   );
-  assert.ok(files.length > 100, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  const banned = /handMarks|showOppHand|overlayPosHandMarks/;
-  const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
-  assert.deepEqual(hits, [], `仍引用手牌弧形条：${hits.join(', ')}`);
-  // 宿主节点与两个设置行也要一起走
+  assert.ok(
+    !(NORMAL_MODULE_OFF as readonly string[]).includes('showOppHandMarkers'),
+    '普通模式补丁不得关掉对手手牌标记层（对局事实类）',
+  );
+  assert.equal(uiModeShowPatch('normal').showOppHandMarkers, true);
+  assert.equal(uiModeShowPatch('expert').showOppHandMarkers, true);
+  assert.equal(defaultSettings('zh-CN').showOppHandMarkers, true, '全新安装默认要开');
+
+  // 两个设置键在四处登记面上齐全（TS schema / 默认值 / 设置行 / Rust 白名单）
+  assert.equal(SETTING_SCHEMA.showOppHandMarkers, 'bool');
+  assert.equal(SETTING_SCHEMA.overlayPosOppHandMarkers, 'posPx');
+  assert.deepEqual(defaultSettings('zh-CN').overlayPosOppHandMarkers, { x: -1, y: -1 });
+  const rustSchema = read('crates/hm-app/src/settings.rs');
+  for (const key of ['showOppHandMarkers', 'overlayPosOppHandMarkers'])
+    assert.ok(rustSchema.includes(`("${key}", SettingKind::`), `Rust SETTING_SCHEMA 缺 ${key}`);
+
+  // 34e2bb7 的三条理由逐条有对应物
+  const geom = read('src/shared/overlay/geometry.ts');
+  assert.match(geom, /export function handMarkersStageRect\(/, '缺舞台几何纯函数');
+  assert.match(geom, /export function handArcOffsetVh\(/, '缺 Firestone 扇形落位表');
   const overlayHtml = read('src/renderer/overlay.html');
-  assert.doesNotMatch(overlayHtml, /id="hand-marks"/, 'overlay.html 仍有弧形条宿主');
-  const indexHtml = read('src/renderer/index.html');
-  assert.doesNotMatch(indexHtml, /showOppHand/, 'index.html 仍有对手手牌设置行');
-  // 弧形条的样式也随之清零（留着就是 260 行没人用的 CSS）
-  for (const rel of [
-    'src/renderer/styles/overlay.css',
-    'src/renderer/styles/components-overlay.css',
-    'src/renderer/styles/tokens.css',
-  ])
-    assert.doesNotMatch(read(rel), /hand-marks|hand-chip-arc|--arc-scale/, `${rel} 仍有弧形条样式`);
+  assert.match(overlayHtml, /id="opp-hand-markers"/, 'overlay.html 缺标记层宿主');
+  assert.match(overlayHtml, /id="opp-hand-markers-handle"/, '缺校准拖柄（本机唯一校准手段）');
+  // 宿主不得挂 .panel：Tauri 侧按矩形做命中测试，会把整条透明带变成点击黑洞
+  const host = /<div id="opp-hand-markers"[^>]*>/.exec(overlayHtml);
+  assert.ok(host, '找不到标记层宿主开标签');
+  assert.doesNotMatch(host[0], /class="[^"]*\bpanel\b/, '标记层宿主不得挂 .panel');
 });
 
 test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
