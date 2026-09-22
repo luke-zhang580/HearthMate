@@ -160,7 +160,8 @@ jobs:
   windows:
     name: test + tauri build (windows)
     runs-on: windows-latest
-    timeout-minutes: 60
+    # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -200,7 +201,8 @@ jobs:
       # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
-      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）
+      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
+      # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
@@ -210,3 +212,104 @@ jobs:
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
+      # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
+      # 静默装 NSIS 包到 %RUNNER_TEMP%（不装进 Program Files，免得和别的作业 / 残留互相污染）。
+      # installMode=both 的包在静默模式下用 /CURRENTUSER 免 UAC；/D= 必须是最后一个参数且不带引号。
+      - name: Install NSIS package (silent)
+        id: install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'target/release/bundle/nsis 下找不到 *-setup.exe' }
+          $dir = Join-Path $env:RUNNER_TEMP 'hm-install'
+          Write-Host "安装 $($setup.Name) → $dir"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S', "/D=$dir" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "安装器退出码 $($p.ExitCode)" }
+          # 主程序名 = cargo 的 [[bin]] 名（tauri.conf 没设 mainBinaryName）
+          $exe = Join-Path $dir 'hearthmate.exe'
+          if (-not (Test-Path $exe)) {
+            Get-ChildItem -Recurse $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            throw "安装目录里没有 hearthmate.exe"
+          }
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+          "exe=$exe" >> $env:GITHUB_OUTPUT
+      # --smoke：主窗 + 悬浮层都发出 renderer-ready 才写 SMOKE_OK（上限 30 s，见 smoke.rs）。
+      # 这里再套 120 s 外层超时，防止进程卡死把作业拖到 timeout-minutes。
+      - name: Smoke (installed build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $result = Join-Path $env:RUNNER_TEMP 'hm-smoke.txt'
+          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' -ArgumentList '--smoke', "--smoke-result=$result" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'smoke 120 s 未退出' }
+          $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
+          Write-Host "退出码 $($p.ExitCode)，结果：$body"
+          if ($body -ne 'SMOKE_OK' -or $p.ExitCode -ne 0) { throw "smoke 失败：$body" }
+      # --replay 跑真实竞技场金标（与 crates/hm-app/tests/replay_e2e.rs 同一份夹具、同一组断言）。
+      # 带 --smoke 让进程判完即退；REPLAY_STATE 一行写到被重定向的 stdout（GUI 子系统进程在
+      # STARTF_USESTDHANDLES 下照样能写）。mtime 钉死同 replay_e2e：它是跨文件归并的日期锚。
+      - name: Replay golden (installed build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fx = 'fixtures/golden/power/real-arena-underground-2026-09-10'
+          $session = Join-Path $env:RUNNER_TEMP 'hm-replay/Logs/Hearthstone_2026_09_10_21_35_00'
+          New-Item -ItemType Directory -Force $session | Out-Null
+          foreach ($pair in @(@('input.log', 'Power.log'), @('decks.log', 'Decks.log'), @('arena.log', 'Arena.log'))) {
+            $to = Join-Path $session $pair[1]
+            Copy-Item (Join-Path $fx $pair[0]) $to
+            (Get-Item $to).LastWriteTimeUtc = [datetime]::new(2026, 9, 10, 23, 0, 0, [DateTimeKind]::Utc)
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'hm-replay.out'
+          $err = Join-Path $env:RUNNER_TEMP 'hm-replay.err'
+          $result = Join-Path $env:RUNNER_TEMP 'hm-replay-smoke.txt'
+          $power = Join-Path $session 'Power.log'
+          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' `
+            -ArgumentList '--smoke', "--smoke-result=$result", "--replay=$power" `
+            -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'replay 180 s 未退出' }
+          $line = Get-Content $out | Where-Object { $_.StartsWith('REPLAY_STATE ') } | Select-Object -First 1
+          if (-not $line) {
+            Write-Host '── stdout ──'; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -First 50
+            Write-Host '── stderr ──'; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 50
+            throw 'stdout 里没有 REPLAY_STATE 行'
+          }
+          $state = $line.Substring('REPLAY_STATE '.Length) | ConvertFrom-Json -Depth 100
+          $want = [ordered]@{
+            'game.result'   = @($state.game.result, 'WON')
+            'game.turn'     = @($state.game.turn, 12)
+            'game.gameType' = @($state.game.gameType, 'GT_UNDERGROUND_ARENA')
+            'game.inGame'   = @($state.game.inGame, $false)
+            'deck.source'   = @($state.deck.source, 'auto')
+            'deck.code'     = @($state.deck.code, 'AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA')
+            'deck.cards'    = @($state.deck.cards.Count, 25)
+          }
+          $bad = 0
+          foreach ($k in $want.Keys) {
+            $got, $exp = $want[$k]
+            if ("$got" -ne "$exp") { Write-Host "::error::$k = $got，期望 $exp"; $bad++ } else { Write-Host "ok $k = $got" }
+          }
+          if ($bad) { throw "REPLAY_STATE 有 $bad 项不符" }
+          $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
+          if ($body -ne 'SMOKE_OK') { throw "replay 附带的 smoke 失败：$body" }
+      # 静默卸载后安装目录必须删净。NSIS 卸载器会把自己拷到 %TEMP% 再异步执行，
+      # 原进程立即返回，所以轮询目录消失（上限 60 s）。
+      - name: Uninstall (silent) and verify clean
+        if: ${{ always() && steps.install.outputs.dir != '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = '${{ steps.install.outputs.dir }}'
+          $un = Join-Path $dir 'uninstall.exe'
+          if (-not (Test-Path $un)) { throw "找不到卸载器 $un" }
+          $p = Start-Process -FilePath $un -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
+          Write-Host "卸载器退出码 $($p.ExitCode)"
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $dir) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $dir) {
+            Write-Host '残留：'
+            Get-ChildItem -Recurse -Force $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            throw "卸载后安装目录未删净：$dir"
+          }
+          Write-Host "安装目录已删净：$dir"
