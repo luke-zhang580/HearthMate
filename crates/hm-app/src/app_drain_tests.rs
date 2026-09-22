@@ -199,3 +199,86 @@ fn stale_catchup_match_never_takes_the_current_frame() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].bg_rating, None);
 }
+
+/// CR-25：三选一礼包（传说团队）提交时，面卡带的子卡要按内存侧车的 `arenaChoices` /
+/// `arenaPackages` 映射进 picks（TS `bootArena` 在每个 Pick 前 `setPackageMembersOf`）。
+#[test]
+fn arena_package_members_follow_the_memory_choices() {
+    use hm_core::log::arena::ArenaEvent;
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let card = |id: &str, rarity: &str| {
+        serde_json::json!({ "id": id, "dbfId": 0, "name": id, "cost": 1, "type": "MINION",
+            "rarity": rarity, "cardClass": "NEUTRAL", "set": "CORE", "collectible": true })
+    };
+    crate::stores::test_load_cards(
+        &stores,
+        &serde_json::json!([
+            card("LEG_A", "LEGENDARY"),
+            card("LEG_B", "LEGENDARY"),
+            card("LEG_C", "LEGENDARY"),
+            card("SUB_1", "COMMON"),
+            card("SUB_2", "COMMON"),
+            card("PLAIN", "COMMON"),
+        ]),
+    );
+    let pick = |id: &str| {
+        (
+            ArenaEvent::Pick {
+                card_id: id.to_string(),
+                name: id.to_string(),
+                ts: None,
+            },
+            false,
+        )
+    };
+    let memory = MemReaderVM {
+        attached: true,
+        arena_choices: Some(vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()]),
+        arena_packages: Some(vec![
+            vec!["SUB_9".into()],
+            vec!["SUB_1".into(), "SUB_2".into()],
+            vec![],
+        ]),
+        ..MemReaderVM::default()
+    };
+    let drain = EngineDrain {
+        arena_events: vec![
+            (
+                ArenaEvent::Begin {
+                    run_key: Some("draft:9".into()),
+                    ts: Some(now_ms()),
+                },
+                false,
+            ),
+            // 传说团队预览：先后看了两张面卡，最后确认 LEG_B
+            pick("LEG_A"),
+            pick("LEG_B"),
+            // 下一张普通牌触发结算
+            pick("PLAIN"),
+        ],
+        mem: Some(memory),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let picks: Vec<String> = stores.with_arena(|a| {
+        a.current()
+            .map(|r| r.picks.iter().map(|p| p.card_id.clone()).collect())
+            .unwrap_or_default()
+    });
+    assert_eq!(picks, vec!["LEG_B", "SUB_1", "SUB_2", "PLAIN"]);
+}
+
+/// 礼包映射的门槛：候选与礼包都恰好 3 项才给；面卡不在候选里查不到。
+#[test]
+fn arena_package_members_need_three_choices_and_packages() {
+    use crate::stores::arena_package_members;
+    let choices: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
+    let packages: Vec<Vec<String>> = vec![vec!["a".into()], vec![], vec!["c1".into(), "c2".into()]];
+    let lookup = arena_package_members(Some(&choices), Some(&packages)).expect("整三张给映射");
+    assert_eq!(lookup.members_of("C"), Some(vec!["c1".to_string(), "c2".to_string()]));
+    assert_eq!(lookup.members_of("B"), Some(Vec::new()));
+    assert_eq!(lookup.members_of("Z"), None);
+    assert!(arena_package_members(Some(&choices[..2]), Some(&packages)).is_none());
+    assert!(arena_package_members(Some(&choices), None).is_none());
+}

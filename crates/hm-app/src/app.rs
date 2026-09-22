@@ -418,8 +418,15 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         );
     }
 
-    // 2. 竞技场事件
+    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
+    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次
     for (ev, catchup) in &drain.arena_events {
+        if matches!(ev, hm_core::log::arena::ArenaEvent::Pick { .. }) {
+            stores.set_arena_package_members(crate::stores::arena_package_members(
+                mem.and_then(|m| m.arena_choices.as_deref()),
+                mem.and_then(|m| m.arena_packages.as_deref()),
+            ));
+        }
         changed |= stores.on_arena_event(ev, *catchup);
     }
 

@@ -1455,6 +1455,9 @@ impl Stores {
     }
 
     /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。
+    ///
+    /// 由 [`crate::app::deliver_drain`] 在每个 `Pick` 事件前按当拍内存帧设置
+    /// （[`arena_package_members`]；TS `bootArena` 的 pick 分支）。
     pub fn set_arena_package_members(
         &self,
         lookup: Option<Arc<dyn hm_data::arena::store::PackageMembers>>,
@@ -3159,6 +3162,41 @@ fn refresh_leaderboard_blocking(stores: &Stores, now: i64) -> bool {
     state.leaderboard_fetched_at = now;
     state.leaderboard_failed_at = 0;
     true
+}
+
+/// 内存侧车三选一的面卡 → 礼包子卡（TS `bootArena` 里传给 `setPackageMembersOf` 的闭包）。
+#[derive(Debug)]
+struct ChoicePackageMembers {
+    choices: Vec<String>,
+    packages: Vec<Vec<String>>,
+}
+
+impl hm_data::arena::store::PackageMembers for ChoicePackageMembers {
+    fn members_of(&self, face_card_id: &str) -> Option<Vec<String>> {
+        let idx = self.choices.iter().position(|c| c == face_card_id)?;
+        self.packages.get(idx).cloned()
+    }
+}
+
+/// 当拍的 `arenaChoices` / `arenaPackages` → 礼包映射（CR-25）。
+///
+/// 与 TS 同一门槛：**两者都恰好 3 项**才给映射，否则清空（`None`）——
+/// 陈旧或残缺的候选不能把别的礼包子卡塞进 picks。
+#[must_use]
+pub fn arena_package_members(
+    choices: Option<&[String]>,
+    packages: Option<&[Vec<String>]>,
+) -> Option<Arc<dyn hm_data::arena::store::PackageMembers>> {
+    let (Some(choices), Some(packages)) = (choices, packages) else {
+        return None;
+    };
+    if choices.len() != 3 || packages.len() != 3 {
+        return None;
+    }
+    Some(Arc::new(ChoicePackageMembers {
+        choices: choices.to_vec(),
+        packages: packages.to_vec(),
+    }))
 }
 
 /// 单测用：在临时 userData 目录上开一整套真存储（随包数据目录指向仓库的 `data/`）。
