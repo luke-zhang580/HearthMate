@@ -810,6 +810,17 @@ impl Tracker {
             self.cs.game.during_mulligan = Some(false);
             self.synthesized_bind = false;
             self.match_recorded = false;
+            // 随后的全量快照会把整手牌重放成 CREATED→HAND：与崩溃重连同一套 replay 表逐张
+            // 命中时恢复入手回合 / 来源 / 获得 / held-oracle，快照里没有的（断线期间离手）不留（CR-45）
+            self.cs.reconnect_opp_hand_replay = std::mem::take(&mut self.cs.opp_hand);
+            self.cs.reconnect_my_hand_gained_replay = std::mem::take(&mut self.cs.my_hand_gained);
+            self.cs.reconnect_held_replay = self
+                .cs
+                .held_spell_casts
+                .keys()
+                .copied()
+                .filter(|eid| self.cs.my_hand.contains_key(eid))
+                .collect();
             return;
         }
         let synthesized = *synthesized == Some(true);

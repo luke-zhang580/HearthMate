@@ -1743,13 +1743,18 @@ impl Tracker {
         // 我方手牌实体登记
         if ev.to == "HAND" {
             self.cs.my_hand.insert(ev.entity_id, ev.card_id.clone());
-            self.cs.my_hand_enter_turn.insert(
-                ev.entity_id,
-                HandEnterTurn {
-                    turn: self.cs.game.turn,
-                    from_mulligan: ev.during_mulligan || ev.setup_phase,
-                },
-            );
+            // 重连快照重放的是已在手的牌：已有入手回合就保留（CR-45）
+            let keep_enter_turn = ev.synthesized_snapshot == Some(true)
+                && self.cs.my_hand_enter_turn.contains_key(&ev.entity_id);
+            if !keep_enter_turn {
+                self.cs.my_hand_enter_turn.insert(
+                    ev.entity_id,
+                    HandEnterTurn {
+                        turn: self.cs.game.turn,
+                        from_mulligan: ev.during_mulligan || ev.setup_phase,
+                    },
+                );
+            }
             self.note_my_hand_creator(
                 ev.entity_id,
                 ev.creator_card_id.as_deref(),
@@ -1921,12 +1926,13 @@ impl Tracker {
                 }
             }
         }
-        // 衍生/召唤进场提醒
+        // 衍生/召唤进场提醒（重连快照重放在场随从不是召唤，CR-45）
         if ev.to == "PLAY"
             && ev.from != "HAND"
             && ev.from != "PLAY"
             && !ev.card_id.is_empty()
             && !ev.setup_phase
+            && ev.synthesized_snapshot != Some(true)
             && !self.bg.bg_mode
         {
             let t = self.card_type_alias(&ev.card_id);
@@ -2121,8 +2127,12 @@ impl Tracker {
         {
             // 我方奥秘 SHOW_ENTITY 迟到（T-15）：身份等 reveal 补登记
         } else if ev.to == "SECRET" && ev.card_id.is_empty() {
-            // 对手侧盖下时无身份，只能先按奥秘收着
-            self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
+            // 对手侧盖下时无身份，只能先按奥秘收着；重连快照重放同一个奥秘不清掉已有排除（CR-45）
+            if ev.synthesized_snapshot != Some(true)
+                || !self.cs.active_secrets.contains_key(&ev.entity_id)
+            {
+                self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
+            }
             let creator = ev
                 .creator_card_id
                 .clone()

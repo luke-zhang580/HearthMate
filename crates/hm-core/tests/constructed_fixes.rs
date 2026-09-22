@@ -424,3 +424,100 @@ fn cr48_known_secret_is_excluded_from_unknown_candidates() {
     );
     assert!(got.contains(&("S1".to_string(), true)));
 }
+
+/* ─────────────── CR-45 ─────────────── */
+
+fn snap(mut ev: PowerEvent) -> PowerEvent {
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        ..
+    } = &mut ev
+    {
+        *synthesized_snapshot = Some(true);
+    }
+    ev
+}
+
+/// CR-45：客户端内断线重连（L2）同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
+/// 入手回合与来源、我方入手回合、对手奥秘排除集，也不得重复计对手召唤。
+#[test]
+fn cr45_l2_snapshot_replay_keeps_live_model() {
+    let mut t = started(vec![card("A", 11, "MINION"), card("B", 12, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "", 2, "DECK", "HAND"),
+            zone(10, "A", 1, "DECK", "HAND"),
+            zone(50, "", 2, "HAND", "SECRET"),
+            zone(60, "B", 2, "CREATED", "PLAY"),
+        ],
+    );
+    t.cs.active_secrets
+        .get_mut(&50)
+        .expect("前置：对手奥秘在场")
+        .insert("S1".into());
+    assert_eq!(t.cs.opp_summoned.get("B").map(|r| r.count), Some(1));
+    feed(
+        &mut t,
+        &[
+            PowerEvent::Turn {
+                turn: 7,
+                current_player_id: 1,
+            },
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            },
+            snap(zone(20, "", 2, "CREATED", "HAND")),
+            snap(zone(10, "A", 1, "CREATED", "HAND")),
+            snap(zone(50, "", 2, "CREATED", "SECRET")),
+            snap(zone(60, "B", 2, "CREATED", "PLAY")),
+        ],
+    );
+    let rec = t.cs.opp_hand.get(&20).expect("对手手牌还在");
+    assert_eq!(rec.turn, 3, "对手入手回合保留");
+    assert_eq!(rec.origin, OppHandOrigin::Drawn, "对手来源保留");
+    assert_eq!(
+        t.cs.my_hand_enter_turn.get(&10).map(|e| e.turn),
+        Some(3),
+        "我方入手回合保留"
+    );
+    assert!(
+        t.cs.active_secrets
+            .get(&50)
+            .is_some_and(|s| s.contains("S1")),
+        "奥秘排除集保留"
+    );
+    assert_eq!(
+        t.cs.opp_summoned.get("B").map(|r| r.count),
+        Some(1),
+        "快照重放不是召唤"
+    );
+}
+
+/// CR-45：断线期间已离手的对手手牌，不在快照里就不该留成幽灵条目。
+#[test]
+fn cr45_l2_drops_opp_hand_entries_missing_from_snapshot() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "", 2, "DECK", "HAND"),
+            zone(21, "", 2, "DECK", "HAND"),
+        ],
+    );
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            },
+            snap(zone(20, "", 2, "CREATED", "HAND")),
+        ],
+    );
+    assert!(t.cs.opp_hand.contains_key(&20));
+    assert!(!t.cs.opp_hand.contains_key(&21), "快照里没有的不留");
+}
