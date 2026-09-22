@@ -638,18 +638,29 @@ mod tests {
         };
         let mut bg = rec(1);
         bg.game_type = Some("GT_BATTLEGROUNDS".into());
-        assert!(enrich_match_from_sidecar(&mut bg, Some(45_000), Some(&detail)));
+        assert!(enrich_match_from_sidecar(
+            &mut bg,
+            Some(45_000),
+            Some(&detail)
+        ));
         assert_eq!(bg.bg_rating, Some(30_000), "夹到 30000");
         assert!(bg.rank.is_none(), "战棋不写段位");
         let mut bg0 = rec(2);
         bg0.game_type = Some("GT_BATTLEGROUNDS_FRIENDLY".into());
-        assert!(!enrich_match_from_sidecar(&mut bg0, Some(0), None), "0 分不算读到");
+        assert!(
+            !enrich_match_from_sidecar(&mut bg0, Some(0), None),
+            "0 分不算读到"
+        );
         assert!(bg0.bg_rating.is_none());
 
         let mut ranked = rec(3);
         ranked.game_type = Some("GT_RANKED".into());
         ranked.format_type = Some("FT_WILD".into());
-        assert!(enrich_match_from_sidecar(&mut ranked, Some(6000), Some(&detail)));
+        assert!(enrich_match_from_sidecar(
+            &mut ranked,
+            Some(6000),
+            Some(&detail)
+        ));
         assert_eq!(ranked.rank, Some(medal(2)), "狂野取 wild");
         assert!(ranked.bg_rating.is_none(), "天梯不写 MMR");
         let only_std = RankDetail {
@@ -671,7 +682,10 @@ mod tests {
         assert!(sidecar_enrich_allowed(0, now, false));
         assert!(!sidecar_enrich_allowed(0, now, true));
         assert!(sidecar_enrich_allowed(now - 1000, now, true));
-        assert!(!sidecar_enrich_allowed(now + 1000, now, true), "未来时刻不信");
+        assert!(
+            !sidecar_enrich_allowed(now + 1000, now, true),
+            "未来时刻不信"
+        );
     }
 
     #[test]

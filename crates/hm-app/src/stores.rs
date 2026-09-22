@@ -102,13 +102,12 @@ use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
 use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
-    classify_match_write_failure, enqueue_pending_sidecar_enrichment,
-    partition_sidecar_enrichment, pending_match_key, rank_for_format, sidecar_enrich_kind,
-    should_enqueue_sidecar_enrichment, stamp_sidecar_enrichment, FailedMatchReason,
-    FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill, PendingMatchWrite,
-    PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
-    MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
-    SIDECAR_ENRICH_PENDING_CAP,
+    classify_match_write_failure, enqueue_pending_sidecar_enrichment, partition_sidecar_enrichment,
+    pending_match_key, rank_for_format, should_enqueue_sidecar_enrichment, sidecar_enrich_kind,
+    stamp_sidecar_enrichment, FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome,
+    PendingContext, PendingMatchSpill, PendingMatchWrite, PendingSidecarEnrichment,
+    SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
+    SIDECAR_ENRICH_MAX_AGE_MS, SIDECAR_ENRICH_PENDING_CAP,
 };
 use hm_data::matches::record::{match_record_key, sanitize_match_record};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
@@ -1193,7 +1192,8 @@ impl Stores {
             // 取走之后新登记的排在后面；合并时仍按 key 去重、按上限裁旧
             let mut merged = keep;
             for item in std::mem::take(&mut *q) {
-                merged = enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
+                merged =
+                    enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
             }
             *q = merged;
         }
