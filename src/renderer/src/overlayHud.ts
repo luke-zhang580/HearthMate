@@ -55,6 +55,8 @@ import {
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
+import { isPointerHeld, resolvePendingPos } from './overlayFrame.js';
+import { refocusKey } from './shared/dom.js';
 import { hideTextPop, showTextPop } from './shared/cardPop.js';
 import {
   addMarks,
@@ -84,7 +86,6 @@ interface OverlayHudHost {
   scheduleRender(): void;
   makeKeyboardClickable(el: HTMLElement): void;
   bindOverlayFold(head: HTMLElement, key: string): void;
-  overlayFoldMark(key: string): string;
   overlayFold: Record<string, boolean>;
   tEnum(prefix: string, raw?: string): string;
   streamerMask: HTMLElement | null;
@@ -183,7 +184,7 @@ export function secretSection(): HTMLElement | null {
   }
   const label = document.createElement('span');
   label.className = 'sep-label';
-  label.textContent = `${ui.overlayFoldMark('secrets')} ${secretsTitle}`;
+  label.textContent = secretsTitle;
   head.append(label);
   const { possible: possibleN, total: totalN } = secretPossibleCount(sec.candidates);
   if (totalN > 0) {
@@ -587,11 +588,16 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   head.textContent = fmt('overlay.graveyard', { n: total });
   chevronize(head, collapsed);
   ui.makeKeyboardClickable(head);
+  head.setAttribute('aria-expanded', String(!collapsed));
+  head.dataset.focusKey = `fold:grave:${side}`;
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     if (side === 'mine') graveMineCollapsed = !graveMineCollapsed;
     else graveOppCollapsed = !graveOppCollapsed;
+    // 整面板重建会换掉这枚标题：焦点在它身上就按键聚焦新节点（UI-10）
+    const keep = document.activeElement === head;
     ui.render();
+    if (keep && !head.isConnected) refocusKey(document, `fold:grave:${side}`);
   });
   wrap.append(head);
 
@@ -1657,6 +1663,9 @@ function positionMaskTile(
   pos: OverlayRatioPos | undefined,
   def: OverlayRatioPos,
 ): void {
+  // 拖动中不回写；松手后到回显之前用已提交的比例坐标，不闪回旧位（UI-04）
+  if (isPointerHeld(el)) return;
+  pos = resolvePendingPos(el, pos);
   // 比例/像素换算单源：shared/overlay.maskTileRatio / maskTilePixel；>1 不再静默回退而是告警（O-12）
   const state = ratioPosState(pos);
   if (state === 'invalid' && !ratioPosWarned.has(el)) {

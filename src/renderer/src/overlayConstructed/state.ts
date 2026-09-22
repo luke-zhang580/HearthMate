@@ -20,7 +20,6 @@ export interface OverlayConstructedHost {
   render(): void;
   makeKeyboardClickable(el: HTMLElement): void;
   bindOverlayFold(head: HTMLElement, key: string): void;
-  overlayFoldMark(key: string): string;
   secretSection(): HTMLElement | null;
   graveSection(side: 'mine' | 'opp'): HTMLElement | null;
   effectsSection(side: 'mine' | 'opp'): HTMLElement | null;

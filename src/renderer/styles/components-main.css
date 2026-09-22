@@ -111,7 +111,7 @@
 .readiness-bar {
   height: 4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
   margin-top: 4px;
   overflow: hidden;
 }
@@ -857,7 +857,7 @@ dialog.hm-modal .actions {
 .bar-track {
   height: 6px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
   overflow: hidden;
 }
 .bar-stats .fill,
@@ -885,10 +885,10 @@ dialog.hm-modal .actions {
   border-top: 1px solid var(--hm-line-strong);
 }
 .chart .grid-line {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 10px/1 var(--hm-font);
+  font: 400 11px/1 var(--hm-font); /* 规范最小标注字号 11（UI-12） */
   color: var(--hm-text-3);
 }
 .chart .cols {
@@ -996,7 +996,7 @@ dialog.hm-modal .actions {
 }
 .skel {
   display: inline-block;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 4px;
   height: 12px;
   width: 60px;
@@ -1011,14 +1011,14 @@ dialog.hm-modal .actions {
   content: '';
   width: 28px;
   height: 34px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 6px 0 0 6px;
 }
 .skel-row::after {
   content: '';
   flex: 1;
   height: 12px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-skel);
   border-radius: 4px;
 }
 

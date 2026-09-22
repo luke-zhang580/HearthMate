@@ -537,3 +537,32 @@ test('三个文字令牌对真实底色都 ≥3:1 —— 基底与自定义背�
   }
   assert.deepEqual(bad, [], '这些组合的文字在真实底色上看不见：\n' + bad.join('\n'));
 });
+
+test('primary 实底 --hm-accent-fill：任何预设 / 强调色 / 基底下白字都 ≥4.5:1，hover / active 不更浅（UI-08）', () => {
+  const accents = [...ACCENT_POINTS, '#3b8de0', '#4cc3ff', '#e0a13a', '#9ad0ff', '#2468c4'];
+  const cases: { label: string; patch: Partial<SkinSettings> }[] = [];
+  for (const preset of PRESET_IDS) {
+    for (const skinBase of ['dark', 'light'] as const) {
+      for (const skinAccent of accents) {
+        cases.push({
+          label: `${preset} / ${skinBase} / ${skinAccent}`,
+          patch: { skinPreset: preset, skinBase, skinAccent },
+        });
+      }
+    }
+  }
+  assert.ok(cases.length >= 100, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  const bad: string[] = [];
+  for (const { label, patch } of cases) {
+    const vars = skinToCssVars(deriveSimple(simple(patch)), 'main', {});
+    const fill = contrastRatio('#ffffff', vars['--hm-accent-fill']!);
+    const hover = contrastRatio('#ffffff', vars['--hm-accent-fill-hover']!);
+    const active = contrastRatio('#ffffff', vars['--hm-accent-fill-active']!);
+    assert.ok(fill != null && hover != null && active != null, `${label} 的 fill 三档解析不出颜色`);
+    if (fill! < 4.5) bad.push(`${label} fill ${vars['--hm-accent-fill']} → ${fill!.toFixed(2)}:1`);
+    if (hover! < fill! || active! < fill!) bad.push(`${label} hover / active 比 fill 还浅`);
+  }
+  assert.deepEqual(bad, [], '这些组合的 primary 按钮白字不达 AA：\n' + bad.join('\n'));
+  // 默认强调色（#3b8de0）本身对白字只有 3.46:1——正是它需要另一档实底的原因
+  assert.ok(contrastRatio('#ffffff', '#3b8de0')! < 4.5);
+});

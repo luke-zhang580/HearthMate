@@ -529,6 +529,51 @@ test('cardPop：相关卡使用可点击画廊，clickToPin 再点同卡收起',
   );
 });
 
+test('cardPop：键盘 Tab 到卡牌行出大图，焦点离开且未固定即收起；鼠标按下引发的 focusin 不接管（UI-17）', async () => {
+  await withDom(
+    '<div id="rows"><button id="a" data-card-id="A" data-card-name="甲" data-card-cost="1"></button>' +
+      '<button id="b"></button></div><div id="card-pop" class="hidden"></div>',
+    async ({ byId, window: win }) => {
+      const ctx = await importRenderer<ContextModule>('shared/context.js');
+      ctx.initSharedState(() => ({ lang: 'zh-CN', i18n: {} }));
+      const cardPop = await importRenderer<CardPopModule>('shared/cardPop.js');
+      const pop = byId('card-pop');
+      const anchor = byId('a');
+      const asked: string[] = [];
+      const controller = cardPop.createCardPop({
+        pop,
+        popSelector: '#card-pop',
+        position: () => undefined,
+        findAnchor: () => anchor,
+        getCardDetails: async (cardId) => {
+          asked.push(cardId);
+          return { card: { name: cardId, cost: 1 }, parents: [], related: [] };
+        },
+        hideWhenDetailAnchorLost: true,
+        mouseCtrlPin: false,
+      });
+      controller.hide();
+      controller.bindHoverContainer(byId('rows'));
+
+      anchor.focus();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(controller.activeCardId(), 'A', '键盘聚焦没有出大图');
+      assert.equal(pop.classList.contains('hidden'), false);
+
+      byId('b').focus();
+      assert.ok(pop.classList.contains('hidden'), '焦点离开后大图没收起');
+
+      // 鼠标按下紧跟的 focusin：不接管（悬停 / 点击固定各有自己的路）
+      asked.length = 0;
+      anchor.dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true }));
+      anchor.focus();
+      await Promise.resolve();
+      assert.deepEqual(asked, [], '鼠标按下引发的 focusin 也去拉了卡牌详情');
+    },
+  );
+});
+
 /* ───────────────────────── appMatches/charts.ts ───────────────────────── */
 
 /** `.test-dist/renderer/js/appMatches/charts.js` 的消费面 */
@@ -759,6 +804,46 @@ test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（
   const detached = { ...hs, hsPath: undefined };
   assert.notEqual(JSON.stringify(sidebarStatusHsSlice(detached)), JSON.stringify(slice));
   assert.deepEqual(sidebarStatusHsSlice({ ...hs, memReader: undefined }).memReader, null);
+});
+
+test('UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，四窗口不再各抄一份', async () => {
+  await withDom('<div></div>', async () => {
+    const dom = await importRenderer<{ svgIcon: unknown }>('shared/dom.js');
+    const ui = await importRenderer<{ icon: unknown }>('overlayConstructed/ui.js');
+    const matchesUi = await importRenderer<{ icon: unknown }>('appMatches/ui.js');
+    const deckLib = await importRenderer<{ mkIcon: unknown }>('appDeckLib.js');
+    assert.equal(typeof dom.svgIcon, 'function');
+    assert.equal(ui.icon, dom.svgIcon, 'overlayConstructed/ui 又长出了自己的图标实现');
+    assert.equal(matchesUi.icon, dom.svgIcon);
+    assert.equal(deckLib.mkIcon, dom.svgIcon);
+  });
+});
+
+test('UI-19：Tauri 命中矩形白名单与 webview 穿透白名单是同一张表', async () => {
+  await withDom('<div></div>', async () => {
+    const api = await importRenderer<{ OVERLAY_RECT_SEL: string }>('tauri/api.js');
+    const { OVERLAY_IGNORE_CLOSEST_SEL } = await import('../shared/overlay/geometry.js');
+    assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.panel'), '扫描面为空，断言不作数');
+    assert.equal(api.OVERLAY_RECT_SEL, OVERLAY_IGNORE_CLOSEST_SEL);
+  });
+});
+
+test('UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / ▾ 字符', async () => {
+  await withDom(
+    '<div id="h" class="sep"><span class="sep-label">奥秘 ×2</span></div>',
+    async ({ byId }) => {
+      const ui = await importRenderer<{ chevronize(h: HTMLElement, collapsed: boolean): void }>(
+        'overlayConstructed/ui.js',
+      );
+      const head = byId('h');
+      ui.chevronize(head, true);
+      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-right');
+      ui.chevronize(head, false);
+      assert.equal(head.querySelectorAll('.chev').length, 1, '重复调用要幂等');
+      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-down');
+      assert.equal(head.textContent, '奥秘 ×2');
+    },
+  );
 });
 
 /* ───────────────────────── appMatches/filters.ts ───────────────────────── */

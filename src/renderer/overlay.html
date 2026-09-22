@@ -2113,7 +2113,8 @@
     <!-- icons:end -->
     <!-- 标题由 render() 按 state.lang 填充；HTML 内保持中性占位，避免 enUS 首帧闪中文。
        面板初始 hidden，首次 render 后按状态揭示（带淡入）。
-       悬浮层不消费 data-i18n 属性（各 render 已用 t() 写标题），故本文件不使用该属性。 -->
+       标题 / 文本由各 render 用 t() 写，本文件不用 data-i18n；纯图标按钮与拖柄的读屏名走
+       data-i18n-aria，由 overlay.ts 在语言变化时统一回写（UI-16）。 -->
 
     <!-- 主播模式遮罩贴片：完全不透明，盖住游戏画面内对手名。
        压层不走 DOM 序：z-index 高于所有 .panel（半透明面板压上来会透出名字）、
@@ -2140,7 +2141,7 @@
               class="btn icon xs"
               id="deck-tool-deck"
               data-tool="deck"
-              aria-label="Switch deck"
+              data-i18n-aria="tools.deck"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg>
@@ -2150,7 +2151,7 @@
               class="btn icon xs"
               id="deck-tool-adjust"
               data-tool="adjust"
-              aria-label="Adjust overlay"
+              data-i18n-aria="tools.adjust"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
@@ -2160,7 +2161,7 @@
               class="btn icon xs"
               id="deck-tool-blocks"
               data-tool="blocks"
-              aria-label="Toggle blocks"
+              data-i18n-aria="tools.blocks"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
@@ -2170,7 +2171,7 @@
               class="btn icon xs"
               id="deck-tool-lock"
               data-tool="lock"
-              aria-label="Lock click-through"
+              data-i18n-aria="tools.lock"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
@@ -2180,7 +2181,7 @@
               class="btn icon xs"
               id="deck-tool-legend"
               data-tool="legend"
-              aria-label="Legend"
+              data-i18n-aria="tools.legend"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
@@ -2232,7 +2233,7 @@
               class="btn icon xs"
               id="opp-tool-adjust"
               data-tool="adjust"
-              aria-label="Adjust overlay"
+              data-i18n-aria="tools.adjust"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
@@ -2242,7 +2243,7 @@
               class="btn icon xs"
               id="opp-tool-blocks"
               data-tool="blocks"
-              aria-label="Toggle blocks"
+              data-i18n-aria="tools.blocks"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
@@ -2252,7 +2253,7 @@
               class="btn icon xs"
               id="opp-tool-lock"
               data-tool="lock"
-              aria-label="Lock click-through"
+              data-i18n-aria="tools.lock"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
@@ -2262,7 +2263,7 @@
               class="btn icon xs"
               id="opp-tool-legend"
               data-tool="legend"
-              aria-label="Legend"
+              data-i18n-aria="tools.legend"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
@@ -2307,7 +2308,7 @@
         class="arena-draft-handle"
         id="arena-draft-handle"
         role="button"
-        aria-label="Drag arena pick scores"
+        data-i18n-aria="a11y.dragArenaScores"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
       </div>
@@ -2322,7 +2323,7 @@
         class="mulligan-handle"
         id="mulligan-handle"
         role="button"
-        aria-label="Drag mulligan scores"
+        data-i18n-aria="a11y.dragMulliganScores"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
       </div>
@@ -2342,7 +2343,7 @@
               class="btn icon xs"
               id="bg-tool-adjust"
               data-tool="adjust"
-              aria-label="Adjust overlay"
+              data-i18n-aria="tools.adjust"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg>
@@ -2352,7 +2353,7 @@
               class="btn icon xs"
               id="bg-tool-blocks"
               data-tool="blocks"
-              aria-label="Toggle blocks"
+              data-i18n-aria="tools.blocks"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg>
@@ -2362,7 +2363,7 @@
               class="btn icon xs"
               id="bg-tool-lock"
               data-tool="lock"
-              aria-label="Lock click-through"
+              data-i18n-aria="tools.lock"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg>
@@ -2372,7 +2373,7 @@
               class="btn icon xs"
               id="bg-tool-legend"
               data-tool="legend"
-              aria-label="Legend"
+              data-i18n-aria="tools.legend"
               tabindex="-1"
             >
               <svg class="ic" aria-hidden="true"><use href="#i-question"></use></svg>
@@ -2410,7 +2411,7 @@
         class="ohm-handle"
         id="opp-hand-markers-handle"
         role="button"
-        aria-label="Drag opponent hand markers"
+        data-i18n-aria="overlay.dragHandle"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
       </div>

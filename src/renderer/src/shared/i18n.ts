@@ -26,6 +26,40 @@ export function fmt(key: string, vars: Record<string, string | number>): string 
   return s;
 }
 
+/** 每种语言一份 PluralRules（构造不便宜，按语言缓存） */
+const pluralRulesByLang = new Map<string, Intl.PluralRules>();
+
+function pluralCategory(lang: string, n: number): Intl.LDMLPluralRule {
+  let rules = pluralRulesByLang.get(lang);
+  if (!rules) {
+    try {
+      rules = new Intl.PluralRules(lang);
+    } catch {
+      rules = new Intl.PluralRules('en-US');
+    }
+    pluralRulesByLang.set(lang, rules);
+  }
+  return rules.select(n);
+}
+
+/**
+ * 带复数的 fmt（UI-16）：按 `Intl.PluralRules(lang).select(n)` 取 `<key>.<类别>`
+ * （`one` / `two` / `few` / `many` / `zero`），locale 没有这一档就退回 `<key>`（= other）。
+ * 中文只有 other 一档，于是永远走 `<key>`；英文 n = 1 走 `<key>.one`（「1 card」而不是「1 cards」）。
+ * `{n}` 自动注入，vars 里再给 n 会覆盖它（比如要传格式化过的字符串）。
+ */
+export function fmtPlural(
+  key: string,
+  n: number,
+  vars: Record<string, string | number> = {},
+): string {
+  const st = currentState();
+  const cat = pluralCategory(st?.lang ?? 'zh-CN', n);
+  const variant = `${key}.${cat}`;
+  const chosen = cat !== 'other' && st?.i18n[variant] != null ? variant : key;
+  return fmt(chosen, { n, ...vars });
+}
+
 /** t() 变体：locales 尚未收录该 key 时回退到给定文案（避免界面出现原始 key 名） */
 export function tOr(key: string, fallback: string): string {
   return currentState()?.i18n[key] ?? fallback;

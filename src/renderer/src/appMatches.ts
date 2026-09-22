@@ -338,7 +338,9 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
   tr.className = 'match-row';
   tr.dataset.matchKey = recordKey;
   tr.tabIndex = 0;
-  tr.setAttribute('role', 'button');
+  // 不挂 role=button（UI-17）：那会把整行从表格语义里摘掉，读屏读不到列头与单元格。
+  // 行保持 row 语义，可展开性由 aria-expanded 表达（ARIA 1.2 的 row 支持该属性），
+  // Enter / 空格由下面的 keydown 接管
   const expanded = st.expandedMatchKeys.has(recordKey);
   tr.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   const hasNote = !!(m.note && m.note.trim()); // matchRowHasNote

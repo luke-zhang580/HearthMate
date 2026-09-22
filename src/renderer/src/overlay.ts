@@ -1,10 +1,11 @@
 import { initOverlayBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
-import { t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
-import { applySkinFromSettings } from './skin.js';
+import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
+import { applySkinIfChanged } from './skin.js';
 import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
+import { refocusKey } from './shared/dom.js';
 import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
@@ -124,15 +125,24 @@ type OverlayFoldKey = string;
 function bindOverlayFold(head: HTMLElement, key: OverlayFoldKey): void {
   head.style.cursor = 'pointer';
   makeKeyboardClickable(head);
+  // 标题每帧随面板重建：展开态直接按当前折叠表写（UI-17），焦点身份给重建后找回用（UI-10）
+  head.setAttribute('aria-expanded', String(!overlayFold[key]));
+  head.dataset.focusKey = `fold:${key}`;
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     overlayFold[key] = !overlayFold[key];
-    render();
+    rerenderKeepingFocus(head);
   });
 }
 
-function overlayFoldMark(key: OverlayFoldKey): string {
-  return overlayFold[key] ? '▸' : '▾';
+/**
+ * 折叠标题点击 / 回车后整面板重建：旧标题节点被换掉，键盘焦点会掉回 <body>。
+ * 重建前焦点在它身上，就按 data-focus-key 聚焦新节点（UI-10）。
+ */
+function rerenderKeepingFocus(head: HTMLElement): void {
+  const key = document.activeElement === head ? head.dataset.focusKey : undefined;
+  render();
+  if (key && !head.isConnected) refocusKey(document, key);
 }
 
 /** 上一帧 myTurn（对局中），用于回合提示音 */
@@ -214,7 +224,6 @@ initOverlayHud({
   scheduleRender,
   makeKeyboardClickable,
   bindOverlayFold,
-  overlayFoldMark,
   overlayFold,
   tEnum,
   streamerMask,
@@ -235,7 +244,6 @@ initOverlayConstructed({
   render,
   makeKeyboardClickable,
   bindOverlayFold,
-  overlayFoldMark,
   secretSection,
   graveSection,
   effectsSection,
@@ -286,15 +294,25 @@ function renderOverlayBoard(secOn: boolean): void {
 
 /**
  * 每帧都要重刷的「窗壳」：语言、皮肤 token、缩放分母、穿透锁定标记、阶段与默认展开集、
- * 面板根字号。与面板内容无关，因而不看任何指纹，永远整段跑一遍——这几样加起来只是
- * 十几次属性写入，比为它们各维护一份指纹便宜。
+ * 面板根字号。与面板内容无关，不看面板指纹，整段跑一遍——除皮肤外这几样加起来只是
+ * 十几次属性写入，比为它们各维护一份指纹便宜；皮肤要 JSON 解析高级层、写几十个 token、
+ * 落 localStorage，单独走 skin.applySkinIfChanged 的设置指纹守卫（UI-05）。
  */
+/** 上次回写 data-i18n-aria 时的语言：只在切语言时重扫整棵 DOM */
+let lastI18nAttrsLang = '';
+
 function applyFrameChrome(s: AppSettings): void {
   document.documentElement.lang = state!.lang;
+  // 工具条按钮 / 拖柄的 aria-label 走 data-i18n-aria（UI-16：此前 16 处英文写死）
+  if (state!.lang !== lastI18nAttrsLang) {
+    lastI18nAttrsLang = state!.lang;
+    applyI18nAttrs(document);
+  }
   // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
-  // applySkinFromSettings，渲染层不再另写 --panel-alpha，避免两处打架。
+  // skin.ts，渲染层不再另写 --panel-alpha，避免两处打架。指纹守卫与主窗同一份
+  // （SKIN_FP_KEYS + 系统深浅色 + 宿主）：皮肤设置没变的帧不重算、不写 localStorage（UI-05）。
   try {
-    applySkinFromSettings({ ...s, overlayOpacity: s.overlayOpacity });
+    applySkinIfChanged({ ...s, overlayOpacity: s.overlayOpacity });
   } catch (err) {
     // 皮肤是装饰层：解析失败不能连累整帧渲染（否则悬浮层直接白屏挂 fatal 横幅）
     console.error('[overlay] applySkin failed:', err);

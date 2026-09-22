@@ -42,6 +42,7 @@ import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import type { OppHandCardVM } from '../../../shared/types.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
+import { isPointerHeld } from '../overlayFrame.js';
 import { icon } from './ui.js';
 
 const STAGE_ID = 'opp-hand-markers';
@@ -156,6 +157,8 @@ function buildMarkerChip(c: OppHandCardVM): HTMLElement {
 let lastStageGeom = '';
 
 function layoutStage(stage: HTMLElement): void {
+  // 拖动中的舞台归指针管：几何键也不更新，松手后按回显补写（UI-04）
+  if (isPointerHeld(stage)) return;
   const saved = liveState()?.settings.overlayPosOppHandMarkers;
   const rect = handMarkersStageRect(innerWidth, innerHeight);
   const { x, y } = arenaDraftStagePos(saved, rect, innerWidth, innerHeight);
@@ -251,7 +254,7 @@ export function renderOppHandMarkers(): boolean {
   const handle = document.getElementById(HANDLE_ID);
   if (handle) {
     const label = tracked
-      ? tOr('overlay.dragHandle', 'Drag hand-arc hints')
+      ? tOr('overlay.dragHandle', 'Drag opponent hand markers')
       : t('overlay.oppHandMarkUntracked');
     setTip(handle, label);
     handle.setAttribute('aria-label', label);

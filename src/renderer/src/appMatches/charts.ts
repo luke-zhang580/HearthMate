@@ -394,13 +394,28 @@ function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number }
  * 方块底色 CSS 没给（`.chart .legend i` 只定尺寸），这里按 token 写行内色。
  */
 /**
- * 底轴 + 三条网格线 + 0 / 50% / max 标签（§5.5 / §8）。
+ * 趋势图纵轴刻度（UI-12）：纵轴是**场次**，所以中间刻度写 round(max/2) 而不是「50%」，
+ * 并按该值的真实比例定位（max 为奇数时 round 后不在正中）。max 太小导致中值与两端重合时省掉。
+ * @returns [frac, 文本]，frac 0 = 柱图顶（max）、1 = 底（0）
+ */
+export function trendTicks(maxN: number): [number, string][] {
+  const max = Math.max(1, Math.round(maxN));
+  const mid = Math.round(max / 2);
+  const ticks: [number, string][] = [[0, String(max)]];
+  if (mid > 0 && mid < max) ticks.push([1 - mid / max, String(mid)]);
+  ticks.push([1, '0']);
+  return ticks;
+}
+
+/**
+ * 底轴 + 网格线 + 0 / 中值 / max 标签（§5.5 / §8）。
  * 网格线绝对定位挂在柱图容器上（脱离 flex 流，不影响柱子排布）；
  * 底轴由 `#matches-trend-axis` 的 `.axis` border-top 画。
  */
 function renderTrendGrid(chart: HTMLElement, maxN: number): void {
   chart.style.position = 'relative';
-  for (const frac of [0, 0.5, 1]) {
+  const ticks = trendTicks(maxN);
+  for (const [frac] of ticks) {
     const line = document.createElement('div');
     line.className = 'grid-line';
     line.setAttribute('aria-hidden', 'true');
@@ -413,27 +428,22 @@ function renderTrendGrid(chart: HTMLElement, maxN: number): void {
   // 刻度是 y 轴值标签，必须和网格线同一个坐标系，所以挂进柱图容器里按同一 frac 定位。
   // 柱图每次渲染都 innerHTML = ''，HTML 里那个 #matches-trend-ticks 第一次会被搬进来、
   // 之后被清掉 —— 所以这里「找不到就重建」，两种情形都成立。
-  let ticks = document.getElementById('matches-trend-ticks');
-  if (!ticks) {
-    ticks = document.createElement('div');
-    ticks.id = 'matches-trend-ticks';
-    ticks.className = 'chart-ticks';
-    ticks.setAttribute('aria-hidden', 'true');
+  let tickHost = document.getElementById('matches-trend-ticks');
+  if (!tickHost) {
+    tickHost = document.createElement('div');
+    tickHost.id = 'matches-trend-ticks';
+    tickHost.className = 'chart-ticks';
+    tickHost.setAttribute('aria-hidden', 'true');
   }
-  ticks.replaceChildren();
-  // top:0 是柱图顶 = 最大值，top:100% 是底 = 0
-  for (const [frac, text] of [
-    [0, String(maxN)],
-    [0.5, '50%'],
-    [1, '0'],
-  ] as const) {
+  tickHost.replaceChildren();
+  for (const [frac, text] of ticks) {
     const tick = document.createElement('span');
     tick.className = 'tick';
     tick.style.top = `${frac * 100}%`;
     tick.textContent = text;
-    ticks.append(tick);
+    tickHost.append(tick);
   }
-  chart.append(ticks);
+  chart.append(tickHost);
 }
 
 /** 连胜 / 连败胶囊（§5.5 指标卡③）：`.pill.ok` + `i-ok-f`；无连胜写空值态「—」 */
@@ -469,6 +479,9 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   if (streakEl) renderStreakMetric(streakEl, streak);
   if (!chart) return;
   chart.innerHTML = '';
+  // 空态 / 重建：上一轮的文字替代作废，有数据时在末尾重写
+  chart.removeAttribute('role');
+  chart.removeAttribute('aria-label');
 
   const byMonth = new Map<string, MatchRecord[]>();
   for (const m of recs) {
@@ -488,6 +501,8 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     1,
   );
   let lastYear = '';
+  /** 图表的文字替代（UI-17）：每月一句「2026-08：47场 59%」，读屏整段念 */
+  const ariaParts: string[] = [];
   for (const ym of months) {
     const list = byMonth.get(ym) ?? [];
     const bucket = summary?.months[ym];
@@ -501,7 +516,9 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     const rate = decided ? Math.round((w / decided) * 100) : 0;
     const col = document.createElement('div');
     col.className = 'trend-col';
-    setTip(col, fmt('matches.monthBar', { ym, n: total, rate }));
+    const monthText = fmt('matches.monthBar', { ym, n: total, rate });
+    setTip(col, monthText);
+    ariaParts.push(monthText);
 
     const bar = document.createElement('div');
     bar.className = 'trend-bar';
@@ -530,6 +547,8 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     chart.append(col);
   }
   renderTrendGrid(chart, maxN);
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', fmt('matches.trendAria', { list: ariaParts.join(' · ') }));
   renderRankSparkline(recs);
 }
 
@@ -568,7 +587,10 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   const h = 48;
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  // 非等比铺满卡宽（UI-13）：原先按 meet 等比缩放，宽屏只占中间三分之一
+  svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('class', 'rank-spark');
+  svg.setAttribute('aria-hidden', 'true');
   const coords = points.map((p, i) => ({
     x: (i / (points.length - 1)) * (w - 4) + 2,
     y: h - 4 - ((p.score - min) / span) * (h - 8),
@@ -588,25 +610,39 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   svg.append(area);
   const poly = document.createElementNS(SVG_NS, 'polyline');
   poly.setAttribute('points', pts.join(' '));
+  // 线宽不随非等比缩放变形（CSS 里也写了，属性兜底给不吃该 CSS 的宿主）
+  poly.setAttribute('vector-effect', 'non-scaling-stroke');
   svg.append(poly);
-  // 末点 4px 圆 + 段位名标注（§5.5）
+  const wrap = document.createElement('div');
+  wrap.className = 'rank-spark-wrap';
+  // 文字替代（UI-17）：点数 + 最近一次段位；svg 与点 / 标注对读屏隐藏，只念这一句
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute(
+    'aria-label',
+    fmt('matches.rankTrendAria', {
+      n: points.length,
+      last: rankEndLabel(points[points.length - 1]!.rank) || '—',
+    }),
+  );
+  wrap.append(svg);
+  // 末点 4px 圆 + 段位名标注（§5.5）：HTML 按百分比定位，不跟着 svg 被拉成椭圆 / 扁字
   const last = coords[coords.length - 1]!;
-  const dot = document.createElementNS(SVG_NS, 'circle');
-  dot.setAttribute('cx', last.x.toFixed(1));
-  dot.setAttribute('cy', last.y.toFixed(1));
-  dot.setAttribute('r', '2');
-  dot.setAttribute('fill', 'currentColor');
-  svg.append(dot);
+  const pct = (v: number, of: number): string => `${((v / of) * 100).toFixed(2)}%`;
+  const dot = document.createElement('span');
+  dot.className = 'rank-spark-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  dot.style.left = pct(last.x, w);
+  dot.style.top = pct(last.y, h);
+  wrap.append(dot);
   const label = rankEndLabel(points[points.length - 1]!.rank);
   if (label) {
-    const text = document.createElementNS(SVG_NS, 'text');
-    text.setAttribute('x', (last.x - 4).toFixed(1));
-    text.setAttribute('y', Math.max(10, last.y - 6).toFixed(1));
-    text.setAttribute('text-anchor', 'end');
-    text.setAttribute('font-size', '11');
-    text.setAttribute('fill', 'currentColor');
+    const text = document.createElement('span');
+    text.className = 'rank-spark-label';
+    text.setAttribute('aria-hidden', 'true');
+    text.style.left = pct(last.x - 4, w);
+    text.style.top = pct(Math.max(10, last.y - 6), h);
     text.textContent = label;
-    svg.append(text);
+    wrap.append(text);
   }
-  chartEl.append(title, svg);
+  chartEl.append(title, wrap);
 }

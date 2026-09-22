@@ -963,6 +963,50 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       if (shouldKeepOnLeave(to, e)) return;
       hide();
     });
+    // 键盘聚焦（UI-17）：Tab 到一张可聚焦的卡牌行（组卡器结果按钮、tabindex 行）时同样出大图，
+    // 焦点离开且未固定时收起。鼠标按下也会引发 focusin——那条路 mouseover / clickToPin 已经
+    // 管了，按下后紧跟的那次 focusin 不接管，免得和点击固定打架。
+    let pointerFocus = false;
+    container.addEventListener(
+      'pointerdown',
+      () => {
+        pointerFocus = true;
+      },
+      true,
+    );
+    // 标记只由下一次 focusin 消费；按下落在不可聚焦处时，下一次按键（Tab）把它作废，
+    // 免得键盘聚焦被一次无关的点击吞掉
+    document.addEventListener(
+      'keydown',
+      () => {
+        pointerFocus = false;
+      },
+      true,
+    );
+    container.addEventListener('focusin', (e) => {
+      if (pointerFocus) {
+        pointerFocus = false;
+        return;
+      }
+      const row = (e.target as HTMLElement).closest(CARD_POP_ANCHOR_SEL) as HTMLElement | null;
+      if (!row || !container.contains(row)) return;
+      const cardId = row.dataset.cardId ?? '';
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+      show(cardId, row).catch(() => {
+        if (hoverCardId === cardId) hide();
+      });
+    });
+    container.addEventListener('focusout', (e) => {
+      const row = (e.target as HTMLElement).closest(CARD_POP_ANCHOR_SEL) as HTMLElement | null;
+      if (!row || !container.contains(row)) return;
+      const to = e.relatedTarget as HTMLElement | null;
+      if (to && (row.contains(to) || to.closest?.(cfg.popSelector))) return;
+      if (pinned) return;
+      hide();
+    });
     // scroll 不冒泡：用捕获阶段同时覆盖 .table-scroll / .match-timeline-list 等内层滚动容器；
     // 未固定收起，已固定则跟随锚点重定位，不再与锚点脱节（R-17）
     container.addEventListener(

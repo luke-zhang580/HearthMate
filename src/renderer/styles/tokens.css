@@ -50,6 +50,11 @@
   /* ---- 2.1.2 线与文字 ---- */
   --hm-line: rgba(255, 255, 255, 0.08); /* 默认 1px 线 */
   --hm-line-strong: rgba(255, 255, 255, 0.14); /* 分组线、表头线、弹层边 */
+  /* 薄叠加层四件（UI-09）：原先各处写死白 alpha，浅色主题下直接消失；B 段给黑 alpha */
+  --hm-scroll-thumb: rgba(255, 255, 255, 0.22); /* 滚动条滑块（主窗静止态再按 64% 淡化） */
+  --hm-skel: rgba(255, 255, 255, 0.06); /* 骨架屏占位条 */
+  --hm-grid: rgba(255, 255, 255, 0.06); /* 图表网格线 */
+  --hm-track: rgba(255, 255, 255, 0.08); /* 进度 / 胜率条 / 柱图的空轨道 */
   --hm-text: #f2f2f4; /* 一级文字 16.3:1 */
   --hm-text-2: rgba(242, 242, 244, 0.64); /* 二级（实效 #a2a2a4，7.2:1） */
   --hm-text-3: rgba(
@@ -74,6 +79,11 @@
   --hm-accent-hover: #5aa0e8; /* 6.6:1 */
   --hm-accent-active: #2a72c0; /* §8 primary active */
   --hm-accent-text: #8fbfef; /* 9.4:1 深底上强调文字（替换 #8cc4ff / #9cc7ff / #7ab8ff） */
+  /* 实底填充（primary 按钮底，上压 --hm-text-on-accent 白字）：accent 本身对白字只有 3.46:1，
+     不达 AA 4.5（改进计划 UI-08）。三档都按「白字 ≥4.5:1」取值，hover / active 只往深走 */
+  --hm-accent-fill: #2a72c8; /* 白字 4.84:1 */
+  --hm-accent-fill-hover: #2668b7; /* 白字 5.61:1 */
+  --hm-accent-fill-active: #235fa6; /* 白字 6.44:1 */
   --hm-ok: #6fb07a; /* 7.1:1；= 语义 good */
   --hm-ok-text: #8fcf98; /* 10.0:1 */
   --hm-warn: #d9a441; /* 8.1:1；回合 ≥55s 段 */
@@ -222,6 +232,10 @@ html[data-base='light'] {
   --hm-tile-text-bg: rgba(0, 0, 0, 0.55);
   --hm-line: rgba(0, 0, 0, 0.09);
   --hm-line-strong: rgba(0, 0, 0, 0.16);
+  --hm-scroll-thumb: rgba(0, 0, 0, 0.22);
+  --hm-skel: rgba(0, 0, 0, 0.07);
+  --hm-grid: rgba(0, 0, 0, 0.07);
+  --hm-track: rgba(0, 0, 0, 0.08);
   --hm-text: #1c1c1e; /* 15.2:1 */
   --hm-text-2: rgba(28, 28, 30, 0.64); /* 实效 #5f5f66 5.7:1 */
   --hm-text-3: rgba(28, 28, 30, 0.62); /* 实效 #6d6d70 4.6:1（.45 实测仅 2.8:1） */
@@ -233,6 +247,9 @@ html[data-base='light'] {
   --hm-accent-hover: #1f5cb0;
   --hm-accent-active: #1a4f99;
   --hm-accent-text: #1f5cb0;
+  --hm-accent-fill: #2468c4; /* 白字 5.45:1（浅色 accent 本身已达 AA） */
+  --hm-accent-fill-hover: #1f5cb0; /* 白字 6.53:1 */
+  --hm-accent-fill-active: #1a4f99; /* 白字 8.01:1 */
   --hm-ok: #2e7a40;
   --hm-ok-text: #2e7a40;
   --hm-warn: #93601a;
@@ -279,7 +296,6 @@ html[data-base='light'] body {
   --muted: var(--hm-text-3);
   --accent: var(--hm-accent);
   --green: var(--hm-ok);
-  --red: var(--hm-err);
   --radius: var(--hm-radius-lg); /* 12，保持不变 */
   --radius-sm: var(--hm-radius-md); /* 8，保持不变（否决 A 的 →6 错位） */
 }
@@ -509,7 +525,8 @@ a:hover {
   font-weight: 700;
 }
 .res-loss {
-  color: var(--hm-err);
+  /* 文字走 -text：--hm-err 作字在悬浮层行底上只有 3.87:1（UI-08） */
+  color: var(--hm-err-text);
   font-weight: 700;
 }
 .res-tie {
@@ -764,14 +781,19 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .marks .ic.q-3 {
   color: var(--hm-q-signature);
 }
-/* 费用变化（通道 ③）：数字换色 + 6px 角标；宝石底不换色 */
+/* 费用变化（通道 ③）：宝石 2px 外环 + 6px 角标；宝石底与数字色都不换（UI-08：
+   数字换成 --hm-cost-up 后压在传说宝石的金渐变上只有 1.01:1，根本读不出来）。
+   外环走 outline 而不是 box-shadow：品质内圈（.gem.q-*）已占了 box-shadow，两者叠加互不覆盖；
+   outline-offset 取负值让环画在宝石盒内，行首宝石贴面板左缘也不会被裁掉。 */
 .cost-down > .gem,
 .gem.cost-down {
-  color: var(--hm-cost-down);
+  outline: 2px solid var(--hm-cost-down);
+  outline-offset: -2px;
 }
 .cost-up > .gem,
 .gem.cost-up {
-  color: var(--hm-cost-up);
+  outline: 2px solid var(--hm-cost-up);
+  outline-offset: -2px;
 }
 .cost-down > .gem::before,
 .gem.cost-down::before {
@@ -867,15 +889,15 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-surface-active);
 }
 .btn.primary {
-  background: var(--hm-accent);
+  background: var(--hm-accent-fill);
   color: var(--hm-text-on-accent);
   border-color: transparent;
 }
 .btn.primary:hover {
-  background: var(--hm-accent-hover);
+  background: var(--hm-accent-fill-hover);
 }
 .btn.primary:active {
-  background: var(--hm-accent-active);
+  background: var(--hm-accent-fill-active);
 }
 .btn.secondary {
   background: var(--hm-surface-1);

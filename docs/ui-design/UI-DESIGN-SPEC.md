@@ -96,7 +96,7 @@
 
 **文件与加载**：新建 `src/renderer/styles/tokens.css`，`index.html` 与 `overlay.html` 都在各自 css 之前引入。文件分三段：A 段 `--hm-*` 原语（深色默认值）；B 段 `html[data-base="light"]` 浅色覆盖（只覆盖本表标「浅」列有值的 token）；C 段旧名派生（`--surface: var(--hm-surface-1)` 等）。`main.css` 与 `overlay.css` 的 `:root` 块删除本地值，改为引用 tokens.css（仍在用的同名声明保留以便测试 grep，值改为 `var(--hm-*)`）。
 
-**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 13 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --red / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删。
+**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 12 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删（2026-09-22：`--red` 的最后一处引用 `td.loss` 改走 `--hm-err-text`，已删）。
 
 被删 30 个（实测口径，`src/renderer/styles/*.css` 五份全扫）：
 
@@ -111,7 +111,7 @@
 
 下面 §2.1.1–2.1.4 各表的「旧名映射」列自此只作历史出处，列出的名字不再等于「现在声明着」——以本节名单为准。
 
-**面积色两条铁律**：① 凡「必须随 `--panel-alpha` 变透明」或「必须带皮肤基底色相」的面（面板底、行底、chip、弹层、舞台、solo 底、遮罩以外）一律写 `rgba(var(--hm-surface-rgb) / α)` 或 `rgba(var(--hm-row-rgb) / …)`；② 薄叠加层（hover / active / 卡片浮起 / 骨架）用白或黑 alpha（`rgba(255,255,255,.045)` 等），它们不承载基底色相——这解决了 A 内部「`--hm-surface-1` 与 surface-rgb 原则矛盾」（落地评审弱项）。
+**面积色两条铁律**：① 凡「必须随 `--panel-alpha` 变透明」或「必须带皮肤基底色相」的面（面板底、行底、chip、弹层、舞台、solo 底、遮罩以外）一律写 `rgba(var(--hm-surface-rgb) / α)` 或 `rgba(var(--hm-row-rgb) / …)`；② 薄叠加层（hover / active / 卡片浮起 / 骨架 / 滚动条 / 网格 / 空轨道）用白或黑 alpha（`rgba(255,255,255,.045)` 等），它们不承载基底色相；**但必须经令牌写**（深色白 alpha、浅色黑 alpha 各一份），组件里直接写白 alpha 在浅色主题下会整片消失（2026-09-22 UI-09 补 `--hm-scroll-thumb / --hm-skel / --hm-grid / --hm-track`）——这解决了 A 内部「`--hm-surface-1` 与 surface-rgb 原则矛盾」（落地评审弱项）。
 
 #### 2.1.1 基底与表面
 
@@ -146,6 +146,10 @@
 |---|---|---|---|---|
 | `--hm-line` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.09)` | 默认 1px 线 | `--border`、`--hm-hairline`（原 .1）、`--hm-divider` |
 | `--hm-line-strong` | `rgba(255,255,255,.14)` | `rgba(0,0,0,.16)` | 分组线、表头线、弹层边 | 新 |
+| `--hm-scroll-thumb` | `rgba(255,255,255,.22)` | `rgba(0,0,0,.22)` | 滚动条滑块（主窗静止态 `color-mix` 64%、悬浮层 hover 混 15% `--hm-text`） | 新（2026-09-22 UI-09：原写死白 alpha，浅色下消失） |
+| `--hm-skel` | `rgba(255,255,255,.06)` | `rgba(0,0,0,.07)` | 骨架屏占位、「计算中」灰条 | 新（UI-09） |
+| `--hm-grid` | `rgba(255,255,255,.06)` | `rgba(0,0,0,.07)` | 图表网格线 | 新（UI-09） |
+| `--hm-track` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.08)` | 进度 / 胜率条 / 柱图 / 生命曲线的空轨道 | 新（UI-09） |
 | `--hm-line-focus` | `var(--hm-accent)` | 同 | focus-visible outline | 新 |
 | `--hm-text` | `#f2f2f4`（16.3:1 于 base） | `#1c1c1e`（15.2:1） | 一级文字 | `--text`、`--hm-label` |
 | `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.64)`（实效 `#5f5f66`，5.7:1） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
@@ -161,8 +165,10 @@
 
 | token | 深色值（对比度 vs `#151517`） | 浅色值（vs `#f2f2f5`） | 用途 | 旧名映射 |
 |---|---|---|---|---|
-| `--hm-accent` | `#3b8de0`（5.3:1） | `#2468c4`（4.9:1） | 可交互 / 当前 / 关联；primary 按钮底；回合预算条 normal 段 | `--accent`、`--hm-accent` |
-| `--hm-accent-hover` | `#5aa0e8`（6.6:1） | `#1f5cb0` | primary hover | `--accent-hover` |
+| `--hm-accent` | `#3b8de0`（5.3:1） | `#2468c4`（4.9:1） | 可交互 / 当前 / 关联；回合预算条 normal 段（**不再作 primary 按钮底**：白字压在上面只有 3.46:1） | `--accent`、`--hm-accent` |
+| `--hm-accent-hover` | `#5aa0e8`（6.6:1） | `#1f5cb0` | 链接 hover | `--accent-hover` |
+| `--hm-accent-fill` | `#2a72c8`（白字 4.84:1） | `#2468c4`（白字 5.45:1） | primary 按钮底（压 `--hm-text-on-accent`）。表中字面值是 tokens.css 的静态兜底（皮肤回退开关关闭时生效）；皮肤注入时一律由 `skinToCssVars` 从生效 accent 同色相往深推到白字 ≥4.5:1（默认 `#3b8de0` → `#2277d1`，4.54:1），hover / active 再各深 4% / 8% | 新（2026-09-22 UI-08） |
+| `--hm-accent-fill-hover` / `-active` | `#2668b7`（5.61:1）/ `#235fa6`（6.44:1） | `#1f5cb0`（6.53:1）/ `#1a4f99`（8.01:1） | primary hover / active：只往深走，任何一档白字都不低于 fill | 新 |
 | `--hm-accent-soft` | `color-mix(in srgb, var(--hm-accent) 14%, transparent)` | 同式 | 选中底、B 级区块底 2% | 新 |
 | `--hm-accent-line` | `color-mix(in srgb, var(--hm-accent) 45%, transparent)` | 同式 | 关联 / hover 1px inset | 新 |
 | `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1f5cb0` | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
@@ -170,7 +176,7 @@
 | `--hm-ok-text` | `#8fcf98`（10.0:1） | `#2e7a40` | 深底上 ok 文字 | 新 |
 | `--hm-warn` | `#d9a441`（8.1:1） | `#93601a`（4.8:1） | 需要处理；回合 ≥55s 段 | `--orange`、`--hm-orange`、`--hm-yellow`（原 `#ffd60a` 废） |
 | `--hm-warn-text` | `#e6bb62`（10.1:1） | `#93601a` | 深底上 warn 文字 | 新 |
-| `--hm-err` | `#d05a4e`（4.6:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段 | `--red`、`--hm-red`、`--danger`（原未定义） |
+| `--hm-err` | `#d05a4e`（4.6:1；悬浮层行底 `#23242b` 上 3.87:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段；**作文字一律用 `--hm-err-text`** | `--red`、`--hm-red`、`--danger`（原未定义） |
 | `--hm-err-text` | `#e88579`（7.0:1） | `#b5453a` | 深底上 err 文字 | 新 |
 | `--hm-info` | `var(--hm-accent)` | 同 | 信息提示（独立 token，不与 accent 混用于语义） | 新 |
 | `--hm-sample` | `#9a8fb0`（6.0:1） | `#6f6390`（4.9:1） | 示例 / 样本不足 / 估算 / 疑似 | `--hm-purple`（原 `#bf5af2`） |
@@ -333,7 +339,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 ### 3.4 费用变化
 
-`--hm-cost-down #7ee2a0`（11.5:1）宝石数字变绿 + 宝石内下角 6px ▼；`--hm-cost-up #ff8a80`（8.0:1）变红 + 上角 ▲。手牌 chip 同色同形。宝石底不换色（否决 C 的「宝石底 = 费用变化」大面积绿，改为数字 + 形状——通道 ③ 的载体是**数字色 + 角标**）。
+`--hm-cost-down #7ee2a0`（11.5:1）宝石 2px 外环变绿 + 宝石内下角 6px ▼；`--hm-cost-up #ff8a80`（8.0:1）外环变红 + 上角 ▲。手牌 chip 同色同形。宝石底与数字色都不换（否决 C 的「宝石底 = 费用变化」大面积绿；2026-09-22 UI-08 又否掉「数字换色」：`#ff8a80` 压在传说宝石金渐变上只有 1.01:1——通道 ③ 的载体改为**外环 + 角标**，外环走 `outline` + `outline-offset:-2px`，与品质内圈的 `box-shadow` 叠加不冲突）。
 
 ### 3.5 留 / 换 / 中（全屏留牌舞台，三态带字）
 
@@ -341,7 +347,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 ### 3.6 胜 / 负 / 平与胜率阈值
 
-胜 `--hm-ok` 700「胜」/ 负 `--hm-err` 700「负」/ 平 `--hm-tie`「平」——永远带字（B）。胜率三档 `wrTone(rate)`：≥56 `--hm-wr-high` ▲ / 45–56 `--hm-wr-mid`（灰，主窗与悬浮层统一，不再黄）● / <45 `--hm-wr-low` ▼；样本 <200 叠 ○ + 「样本 n」（C）。战棋名次 1–4 ok、5–8 err、第 1 名加 `i-star-f`；场均名次 ≤3.5 ok / ≥5 err（C）。示例：战绩页 56.3% ▲；对阵 vs 猎人 48% ●（41 场）；vs 战士 62% ▲。
+胜 `--hm-ok` 700「胜」/ 负 `--hm-err-text` 700「负」/ 平 `--hm-tie`「平」——永远带字（B）。胜率三档 `wrTone(rate)`：≥56 `--hm-wr-high` ▲ / 45–56 `--hm-wr-mid`（灰，主窗与悬浮层统一，不再黄）● / <45 `--hm-wr-low` ▼；样本 <200 叠 ○ + 「样本 n」（C）。战棋名次 1–4 ok、5–8 err、第 1 名加 `i-star-f`；场均名次 ≤3.5 ok / ≥5 err（C）。示例：战绩页 56.3% ▲；对阵 vs 猎人 48% ●（41 场）；vs 战士 62% ▲。
 
 ### 3.7 DK 符文
 
@@ -460,7 +466,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - 布局 ≥1100：两列 7/5，左 `#deck-info + #deck-cards`；右 sticky：导入我方卡组码卡、对手卡组码卡、本套对阵 `#deck-matchup`。<1100 单列：deck-info → 列表 → 对阵 → 导入 → 对手导入。
 - `#deck-meta`：`b` 卡组名 17/600 单行省略（`data-tip` 全名）——示例「冰法 · 标准」；`span.deck-meta-rest` 第一档 12 `--hm-text-2`，第三档 `appDeck.ts:84-128` 输出 `.chip` 序列：来源「自动识别」、`.klass-tile` 24 + 「法师」、「标准」、「30 张」、「剩余 19」、「手牌 5」、「尘 n」、DK `.rune-chip`×3、本机战绩 W-L 胶囊；`p.hint` 概率不可靠 → `.note.unknown`。
 - `#deck-cards`：`.deck-row` 用 `.hm-cardrow` 34px 规范（gem 28×34 数字 13/700、name 13/500、marks、cnt 20 高「×2」、pct 40px 11/700 tabular）；备牌 / 获得洗入 `.deck-sep` → `.sep` 20px 11/600 `--hm-text-2` + 上 1px 线；`.unknown` 宝石「?」；`depleted` opacity .5 + 删除线（法力浮龙）；示例第一行「镜像 1 ×1 · marks `i-sparkle`」。空态 `.empty-state`：`i-deck` 32 + 「尚未检测到卡组」+ 说明 + 主动作「粘贴卡组码」（滚到导入卡并聚焦 textarea）。
-- `#deck-matchup`：`.bar-row` 72px | 1fr | auto 保留；`.bar-label` 前 `.klass-tile` 16（`renderBarStats` 写 `data-klass`，TS 小改）；轨 6px radius 4 底 `rgba(255,255,255,.08)`；fill `--hm-wr-*`；text 11 tabular；标题「本套对阵」h2 + 右「样本 n 场」。示例：vs 猎人 48% ●（41）、vs 战士 62% ▲（37）、vs 法师 55% ●（33）。
+- `#deck-matchup`：`.bar-row` 72px | 1fr | auto 保留；`.bar-label` 前 `.klass-tile` 16（`renderBarStats` 写 `data-klass`，TS 小改）；轨 6px radius 4 底 `--hm-track`；fill `--hm-wr-*`；text 11 tabular；标题「本套对阵」h2 + 右「样本 n 场」。示例：vs 猎人 48% ●（41）、vs 战士 62% ▲（37）、vs 法师 55% ●（33）。
 - 导入卡：h2「导入卡组码」+ `textarea#deck-import`（min-height 72、12px、placeholder 保留）+ `#btn-import`（primary `i-download`）/ `#btn-clear-manual`（secondary `i-trash`，无卡组 disabled）+ `#import-msg`（`.form-msg`）。对手卡同构（`#opp-deck-import / #btn-import-opp / #btn-clear-opp / #opp-import-msg`），`#btn-clear-opp` 无对手卡组时 disabled。导入成功：`#import-msg` ok + toast「已导入为当前卡组」。
 
 ### 5.4 卡组库与组卡器（`#tab-decklib`）
@@ -477,13 +483,13 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - 页头 `.page-tools`：`#btn-export-csv / #btn-backup / #btn-share-image` secondary 图标按钮；`#matches-io-msg` toast + 行内双写。`#matches-scope` → `.note.info`「基于最近 2000 条活动集」（「更早记录在归档」`data-tip`；`matches.exportScope` 文案进导出按钮的 `data-tip`——引导评审点名）。
 - **筛选条 `.filter-bar`**：一行 40 常显 `#match-filter-mode / -class / -oppclass / -result` + `#btn-filter-more`（加节点，「更多筛选 · 2」显示已激活数）展开第二行 `#match-filter-format / -month / -coinplay / -duration / -opp / -note`；右端「清除筛选」ghost（TS：十个控件置空 + `bumpMatchFilters`）。select 32；label 浮动前缀 11 `--hm-text-3`（`for` 关系保留）。**`.matches-filters input[type='search']` 规则必须保留字面 `width: auto; height: auto; margin-bottom: 0;`**（测试锁）。加载态：`bumpMatchFilters` 期间表格区 `.is-loading` 5 行骨架。
 - **指标卡 `.metric-row`**（4 格，加节点；数据源不变）：① 胜率 `#winrate`（第三档拆 32/700「56.3%」▲ + 副行 12「131-100（2 平）」）② 场次「233」+ 副行「最近 2000 条」③ 连胜 `#matches-streak`（「4 连胜」ok 胶囊 + `i-ok-f`）④ 战棋场均名次「3.6」（有 bg 时；否则「—」，`charts.ts:90` 的 `display:none` 改空值态）。指标卡规格：标签 11/400 `--hm-text-3` 上、值 32/700 `--hm-font-num` tabular、副行 12 `--hm-text-2`（C）。
-- **趋势卡**：h2「趋势」+ 图例（胜 ok / 平 `--hm-tie` / 负 err 三个 8px 方块 + 文字，与实际色一致）；`.trend-col` 柱宽 18 gap 6 radius 2 堆叠（胜 / 平 / 负）、底轴 1px `--hm-line-strong`、三条 `rgba(255,255,255,.06)` 网格 + 左 0 / 50% / max 10 `--hm-text-3`；`.trend-label` 月 MM，跨年首月加「'26」；hover `data-tip`「2026-08 · 47 场 · 59%」。示例六柱：04 31/52%、05 42/55%、06 38/58%、07 44/54%、08 47/59%、09 31/58%。段位折线 `#matches-rank-chart`：`svg.rank-spark` 高 56，polyline 2px accent + area 12%，末点 4px 圆 + 「钻石 5」11px，极值标注。
+- **趋势卡**：h2「趋势」+ 图例（胜 ok / 平 `--hm-tie` / 负 err 三个 8px 方块 + 文字，与实际色一致）；`.trend-col` 柱宽 18 gap 6 radius 2 堆叠（胜 / 平 / 负）、底轴 1px `--hm-line-strong`、三条 `--hm-grid` 网格 + 左 0 / 中值 / max 11 `--hm-text-3`（纵轴是场次：中值写 `round(max/2)` 并按其真实比例定位，不写「50%」；max 太小、中值与两端重合时省掉——2026-09-22 UI-12）；`.trend-label` 月 MM，跨年首月加「'26」；hover `data-tip`「2026-08 · 47 场 · 59%」。示例六柱：04 31/52%、05 42/55%、06 38/58%、07 44/54%、08 47/59%、09 31/58%。段位折线 `#matches-rank-chart`：`svg.rank-spark` 高 56、`preserveAspectRatio="none"` 铺满卡宽，polyline 2px accent（`vector-effect: non-scaling-stroke`，拉伸不变粗）+ area 12%，末点 4px 圆 + 「钻石 5」11px 改为 HTML 按百分比叠在 `.rank-spark-wrap` 上（非等比缩放下 svg 里的圆和字会变形——2026-09-22 UI-13），极值标注。
 - **四宫格 `.stats-grid`**（≥1100 四列，否则两列）：每卡 h2 13/600 + `.bar-stats` 24px 行（label 72 带 `.klass-tile` 16、track 6、text 11 tabular 右 64）；示例「按我方职业」：法师 61% ▲（75）、猎人 52% ●（44）、术士 49% ●（38）、牧师 58% ▲（31）、德鲁伊 55% ●（22）、其他 50% ●（23）。战棋卡：`.bg-stat` ×4 `.metric.mini`（场均 3.6 / 前四 68% / 第一 19% / 32 场）+ 名次墙 `.bg-place-wall`（**保留 `height: 60px` 与 `.col i { flex-shrink: 0 }` 字面**，测试锁；1–4 ok 5–8 err）+ 英雄表 `.table`（首列 20px 圆头像 tile）。
-- **对局表 `.table`**：行 36 hover `--hm-surface-hover`；`tr.match-row` 保持 `role=button / tabindex`；结果列 700 胜 ok / 负 err / 平 `--hm-text-3` / 战棋「#2」；`.match-note-mark` ✎ → `i-note` 14 `--hm-text-3`；`#matches-cap` 移到表卡 header 右 11；`#btn-matches-more` 整宽 ghost「加载更早记录」+ loading；`#matches-click-hint` 表头右 11；`#matches-empty` `.empty-state`（有筛选：`i-filter`「没有符合筛选条件的对局」+「清除筛选」；无记录：`i-matches`「还没有对局记录」+「开一局后自动出现」——说明体）。示例 6 行见 MOCK-DATA（09-12 14:32 排名 法师 vs 猎人 Rexxar#3124 胜 9 回合 07:12 先手 `i-note`…）。
+- **对局表 `.table`**：行 36 hover `--hm-surface-hover`；`tr.match-row` 保持 `tabindex=0` + `aria-expanded`、Enter / 空格展开，**不挂 `role=button`**（会把整行从表格语义里摘掉，读屏读不到列头——2026-09-22 UI-17）；趋势柱图与段位折线各给 `role=img` + `aria-label` 文字替代（逐月一句 / 点数 + 最近段位）；结果列 700 胜 ok / 负 err / 平 `--hm-text-3` / 战棋「#2」；`.match-note-mark` ✎ → `i-note` 14 `--hm-text-3`；`#matches-cap` 移到表卡 header 右 11；`#btn-matches-more` 整宽 ghost「加载更早记录」+ loading；`#matches-click-hint` 表头右 11；`#matches-empty` `.empty-state`（有筛选：`i-filter`「没有符合筛选条件的对局」+「清除筛选」；无记录：`i-matches`「还没有对局记录」+「开一局后自动出现」——说明体）。示例 6 行见 MOCK-DATA（09-12 14:32 排名 法师 vs 猎人 Rexxar#3124 胜 9 回合 07:12 先手 `i-note`…）。
 - **明细行**：底 `--hm-surface-1` radius 8 padding 16；≥1100 三列（我打出的牌 | 对手打出的牌 | 笔记）；顶 `.match-deck-name` 14/600 + `.match-format-line` chips + `.btn-row`（导入对手已用牌 secondary，成功态加 `i-ok-f`）；时间轴 `.match-timeline-turn` sticky 11/600、`.match-timeline-play` 24px（`.side` 胶囊「我方」accent-soft / 「对手」`--hm-surface-hover` + `.name`），`.current` 1px accent inset，`.dim` .45。
 - **回放**：secondary 28px 组（逐步 / 上一步 / 下一步 / 自动）+ 进度 11「3 / 18」；自动播放时按钮 `aria-pressed`。
 - **笔记**：textarea 100 + `.match-note-hint` 三态（`i-loading` 保存中 / `i-ok-f` 已保存 / `i-err-f` 失败 `role=alert`）。
-- **分享图 `share.ts`**：canvas 调色板从 `getComputedStyle` 读 `--hm-base / --hm-text / --hm-accent / --hm-ok / --hm-err`；布局：左上「HearthMate」20/600、日期范围 12、总场次 / 胜率两大数 40/600、分职业横条、月度柱，1px 线分格，无渐变。
+- **分享图 `share.ts`**：canvas 调色板从 `getComputedStyle` 读 `--hm-base / --hm-text / --hm-text-2 / --hm-accent / --hm-ok / --hm-err`，字体栈读 `--hm-font`（不在 TS 里另写）；逻辑尺寸 900×500、画布 ×2 出图（`SHARE_SCALE`，1x 在高分屏发糊）；布局：左上「HearthMate」20/600、日期范围 12、总场次 / 胜率两大数 40/600、分职业横条（胜率三档与 `wrTone` 同口径：≥56 ok / 45–56 **text-2** / <45 err，中档不用 accent）、月度柱，1px 线分格，无渐变（2026-09-22 UI-20）。
 
 ### 5.6 竞技场页（`#tab-arena`）
 
@@ -600,7 +606,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 |---|---|---|---|
 | ① | 左缘 2px 竖线 | 关联 / 已知（`--hm-accent`）、已确认奥秘（`--hm-ok`，唯一例外，恒带 `i-ok-f`） | `.linked`、`.secret-known`、`.hand-chip.known` |
 | ② | 宝石 2px 内环 | 金 / 钻 / 异画 | `.q-1/2/3` |
-| ③ | 宝石数字色 + 6px 角标 | 减费 ▼ `--hm-cost-down` / 加费 ▲ `--hm-cost-up` | `.cost-down / .cost-up`、手牌 chip |
+| ③ | 宝石 2px 外环 + 6px 角标 | 减费 ▼ `--hm-cost-down` / 加费 ▲ `--hm-cost-up` | `.cost-down / .cost-up`、手牌 chip |
 | ④ | 整行淡化 + 删除线 | 已用尽 / 已排除 / 已见（opacity .5 / .32 / .5） | `.depleted / .excluded / .guessSeen`；不可靠数字 → `--hm-unknown` + 「≤」 |
 | ⑤ | 1px 外框 inset | 推荐（`--hm-ok-line` + 「推荐」胶囊）/ 下个对手（`--hm-accent-line` + `i-arrow-right-f`）/ 当前回放（`--hm-accent-line`）/ hover（`--hm-accent-line`） | `.arena-offer-best`、`.next-opp`、`.current` |
 | — | marks 槽 14px 单色图标 | 生成 / 礼物 / 锻造 / 偷取 / buff / 关联链（≤2 枚） | `.marks` |
@@ -615,7 +621,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 ### 6.7 对手面板与手牌 chip
 
-`#opp-panel`：header 行 1 = 空心职业点 + `#opp-title`「对手」+ 昵称 chip「Rexxar#3124」（streamerMode 时「对手」）+ 右 `#opp-hp`（♥18 · 手牌 4 · 牌库 21 · 奥秘 2）；行 2 `#opp-sub` = 「疑似 · 野兽猎 78%」sample chip ○ + 「1-2」历史交手胶囊。body：
+`#opp-panel`：header 行 1 = 空心职业点 + `#opp-title`「对手」+ 昵称 chip「Rexxar#3124」（streamerMode 时「对手」）+ 右 `#opp-hp`（♥18 · 手牌 4 · 牌库 21 · 奥秘 2）；行 2 `#opp-sub` = 「疑似 · 野兽猎 78%」sample chip ○ + 历史交手胶囊（`i-sword` 12px + 短版战绩 `overlay.rematchShort`「1胜2负」/「1W-2L」，完整句「交手 1胜2负」进副标题 tooltip——2026-09-22 UI-16）。body：
 - 奥秘助手（§6.8）置顶。
 - 手牌 `.hand-block`（L1 常显）：B 级标题「手牌 4」+ `i-question`；chips 行 flex-wrap gap 4，`.hand-chip` 22×22 radius 4：中心回合数字 .885em/700 或卡图 tile；角标 10px；`.chip-label '✦N'` → `i-sparkle` + N（TS）；可能池「?n」；`data-tip`「回合 3 入手 · 来自 X · 可能 5 张」。示例：#1「M」（起手，久持 ≥4 回合 → 数字 `--hm-text-3`）· #2「3」· #3 食腐鬣狗卡图 + `i-sparkle`（动物伙伴生成）· #4「6」。
 - 已使用的牌（L2，A 级列表）：奥术射击 ×1 · 食腐鬣狗 ×1 · 动物伙伴 ×1 · 杀戮命令 ×1 · 饥饿的秃鹫 ×1。
@@ -796,7 +802,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 | 组件 | 尺寸与规格 | 状态 | 主要 token |
 |---|---|---|---|
-| 按钮 `.btn` | 高 32、padding 0 14、**`border-radius: var(--hm-radius-sm)`（6，不是旧名 `--radius-sm` 8）**、13/500、gap 6（图标 16）；icon-only 28 / 24（悬浮层 20）；**结构**：`<svg class="ic">` + `<span data-i18n>`，`data-i18n` 永不挂在 `<button>` 本体（§2.4 按钮结构） | primary（底 accent 字 `#fff`；hover accent-hover；active `#2a72c0`）/ secondary（底 surface-1 + 1px line；hover surface-hover；active surface-active）/ ghost（无底无边 text-2；hover surface-hover 字 text）/ danger（ghost 变体字 err-text + 1px err-line；hover err-soft）/ disabled .45 / loading（`i-loading` + disabled 保宽）/ focus-visible 2px accent outline offset 2 / toggle（secondary + `aria-pressed` + accent-soft 底 accent-text 字） | `--hm-accent* / --hm-surface-* / --hm-err*` |
+| 按钮 `.btn` | 高 32、padding 0 14、**`border-radius: var(--hm-radius-sm)`（6，不是旧名 `--radius-sm` 8）**、13/500、gap 6（图标 16）；icon-only 28 / 24（悬浮层 20）；**结构**：`<svg class="ic">` + `<span data-i18n>`，`data-i18n` 永不挂在 `<button>` 本体（§2.4 按钮结构） | primary（底 `--hm-accent-fill` 字 `#fff`；hover `--hm-accent-fill-hover`；active `--hm-accent-fill-active`——三档白字都 ≥4.5:1）/ secondary（底 surface-1 + 1px line；hover surface-hover；active surface-active）/ ghost（无底无边 text-2；hover surface-hover 字 text）/ danger（ghost 变体字 err-text + 1px err-line；hover err-soft）/ disabled .45 / loading（`i-loading` + disabled 保宽）/ focus-visible 2px accent outline offset 2 / toggle（secondary + `aria-pressed` + accent-soft 底 accent-text 字） | `--hm-accent* / --hm-surface-* / --hm-err*` |
 | 文本输入 / textarea | 高 32（textarea min 72）、padding 0 10、radius 6、底 surface-3、1px line、13 text、placeholder text-3 | hover line-strong / focus 1px accent + `0 0 0 3px accent-soft` / disabled .45 / invalid 1px err + `.form-msg.err` / readonly 透明 + 虚线 / search 前缀 `i-search` + 右 `i-close` / password 右 `i-eye` 兄弟按钮 + 已设置态 / hotkey 捕获态 1px accent + placeholder | `--hm-surface-3 / --hm-line* / --hm-accent*` |
 | select | 高 32、radius 6、底 surface-3、1px line、右 `i-chevron-down` 12 text-3（data-URI mask）、option 底 `--hm-base-elevated` | 同输入；`.seg-like`（计数器矩阵）always 字 accent-text / never 字 text-3 | 同上 |
 | 开关 `.switch` | 轨 36×20 radius 999 底 `rgba(120,120,128,.36)`、knob 16 白 shadow-1 | on 轨 accent / disabled .45 / focus-visible 轨外 2px accent / 右侧 16px 保存点 | `--hm-accent / --hm-shadow-1` |
@@ -805,8 +811,8 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 卡片 `.card` | 底 surface-1、1px line、radius 12、padding 16 18、**无阴影**；h2 15/600 + `.card-tools`；卡内不嵌套卡片，二级只用 hairline + h3（D） | `.is-sticky` 右列 | `--hm-surface-1 / --hm-line` |
 | 指标卡 `.metric` | min-width 160、padding 14 16、底 surface-1、1px line、radius 12；label 11/400 text-3 上、value 32/700 `--hm-font-num` tabular、副行 12 text-2 + 形状；`.mini` 20/600 | 空值「—」text-3 / 骨架 / 只在有语义时上色 | `--hm-wr-* / --hm-ok / --hm-err` |
 | 表格 `.table` | 100% collapse 13；th 11/500 text-2 padding 8 10 上下 1px line-strong sticky top；td padding 8 10 下 1px line；行 36 | hover surface-hover / `tr[role=button]` focus-visible inset 2px accent / 展开行底 surface-1 radius 8 / 空态 td `.note` / 横向溢出容器 `overflow-x:auto` | |
-| 条形统计 `.bar-stats` | 行 24 grid 72px 1fr 64px；label 12 text-2 + `.klass-tile` 16；track 6 radius 4 底 `rgba(255,255,255,.08)`；fill wr 三色；text 11 tabular 右 + 形状 | 空 `.note` | `--hm-wr-*` |
-| 图表 | 柱 radius 2 gap 6、底轴 1px line-strong、网格 `rgba(255,255,255,.06)`、标签 10–11 text-3、图例 8px 方块 + 11 文字、hover `data-tip`；颜色只用 accent（数量）、ok / tie / err（构成）；折线 stroke 2 accent + area 12%；无 3D / 渐变 / 阴影 / 纹理 | 空态 `.note` / 骨架 | |
+| 条形统计 `.bar-stats` | 行 24 grid 72px 1fr 64px；label 12 text-2 + `.klass-tile` 16；track 6 radius 4 底 `--hm-track`；fill wr 三色；text 11 tabular 右 + 形状 | 空 `.note` | `--hm-wr-*` |
+| 图表 | 柱 radius 2 gap 6、底轴 1px line-strong、网格 `--hm-grid`、标签 11 text-3、图例 8px 方块 + 11 文字、hover `data-tip`；颜色只用 accent（数量）、ok / tie / err（构成）；折线 stroke 2 accent + area 12%；无 3D / 渐变 / 阴影 / 纹理 | 空态 `.note` / 骨架 | |
 | 徽章 `.badge` | 18 高 radius 4 padding 0 6 11/600；状态 `-soft` 底 + `-text` 字；≤4 字 | ok / warn / err / info / sample / unknown（「实验」「示例」「重抽中」「进行中」「推荐」「样本少」） | 六态 token |
 | 胶囊 `.pill` | radius 999；W-L / 连胜 / ×N / foot-pill / hud-pill | | |
 | chip `.chip` | 20 高 radius 4 底 `--hm-base-elevated` 1px line 11/500 text-2；`.sub-chip`（悬浮层）.81em | active accent-soft / disabled | |
@@ -821,7 +827,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 横幅 `.banner` | 高 44、padding 0 16、左 20 图标、文字 13、右按钮组、`-soft` 底 + 下 1px `-line` | fatal err 常驻 / clipboard info（成功变 ok 1.6s）/ update info 可永久关 | |
 | 备注 `.note` / `.hint` | 12 text-2（`.note` 带 16 图标：info / warn / err / sample / unknown）上边距 8；`.hint` 纯文字 text-3；不再用 `.hint.ok` 绿字表达成功 | | |
 | 空态 `.empty-state` | 居中 padding 36 16；图标 32 text-3；标题 14/600；说明 12 text-2（说明体）；≤2 动作按钮；inline 版单行 `i-info-f` + 12 | `.err` 变体 `i-err-f` + 重试 | |
-| 加载态 | `.skel`（`rgba(255,255,255,.06)` radius 4，不动画）、`.skel-row`（34px 行含 gem 方块 + 名条）、按钮 loading、表格 `.is-loading` 5 行、悬浮层灰条 + `i-loading` | | |
+| 加载态 | `.skel`（`--hm-skel` radius 4，不动画）、`.skel-row`（34px 行含 gem 方块 + 名条）、按钮 loading、表格 `.is-loading` 5 行、悬浮层灰条 + `i-loading` | | |
 | 分区标题 `.sep`（悬浮层 A/B/C）/ `.section-title`（主窗 13/600 text-2 上 24 下 8） | 折叠 chevron 12px `i-chevron-right → -down` 旋转 90° 120ms | | |
 | 菜单 / 弹出 `.menu / .tools-pop` | radius 8 底 pop-bg 1px line-strong shadow-2 padding 4；项 28 高 radius 4 13 text | hover surface-hover / danger 项 err-text；悬浮层 `.tools-pop` 在 `.panel` 内 | |
 | 就绪旅程 `#onboard-card` | §5.2；行 40；序号圆 20 | 未完成 / 完成 / 出错 / 折叠行 32 | |

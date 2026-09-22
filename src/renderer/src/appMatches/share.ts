@@ -1,5 +1,5 @@
 /**
- * 分享图：离屏 canvas 绘制 900×500 战绩卡。
+ * 分享图：离屏 canvas 绘制 900×500（逻辑像素）战绩卡，按 SHARE_SCALE 倍出图。
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
@@ -12,6 +12,30 @@ import { cssVarColor } from './ui.js';
  * --hm-accent / --hm-ok / --hm-err`，换肤后分享图跟着变；读不到（无 CSS / 测试环境）
  * 回退到原来的硬编码值。
  */
+/** 出图倍率（UI-20）：1x 在高分屏与聊天软件缩略图里发糊；画布 ×2，坐标系仍按 900×500 写 */
+export const SHARE_SCALE = 2;
+/** 逻辑尺寸 */
+export const SHARE_W = 900;
+export const SHARE_H = 500;
+
+/** 系统字体栈：读 `--hm-font`（与界面同源，不再在这里写死三套不同的栈） */
+const FONT_FALLBACK =
+  '-apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+function shareFont(): string {
+  return cssVarColor('--hm-font', FONT_FALLBACK);
+}
+
+/**
+ * 胜率条的颜色（UI-20，与 wrTone / 规范 §3.6 同阈值同口径）：≥56 ok / <45 err / 其余
+ * **text-2**——中档是「无结论」，不是强调，规范里是灰，原先误用了 accent。
+ */
+export function shareRateColor(
+  rate: number,
+  palette: { ok: string; err: string; muted: string },
+): string {
+  return rate >= 56 ? palette.ok : rate < 45 ? palette.err : palette.muted;
+}
+
 function sharePalette(): {
   accent: string;
   accentDim: string;
@@ -39,13 +63,18 @@ function sharePalette(): {
 
 /** 离屏 canvas 绘制 900×500 战绩分享图（底色/强调色跟随当前皮肤） */
 export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSummary): string {
-  const W = 900;
-  const H = 500;
+  const W = SHARE_W;
+  const H = SHARE_H;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * SHARE_SCALE;
+  canvas.height = H * SHARE_SCALE;
   const ctx = canvas.getContext('2d')!;
+  // 之后一律按逻辑像素画，倍率只在这里出现一次
+  ctx.scale(SHARE_SCALE, SHARE_SCALE);
   const palette = sharePalette();
+  const font = shareFont();
+  /** 字号 / 字重 + 界面同源字体栈 */
+  const f = (size: number, weight = 400): string => `${weight} ${size}px ${font}`;
   const gold = palette.accent;
   const goldDim = palette.accentDim;
   const bg = palette.bg;
@@ -64,11 +93,10 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.lineWidth = 1;
   ctx.strokeRect(20, 20, W - 40, H - 40);
 
-  // 标题
+  // 标题（§5.5：20/600）
   ctx.fillStyle = gold;
-  ctx.font =
-    'bold 36px -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
-  ctx.fillText('HearthMate', 48, 68);
+  ctx.font = f(20, 600);
+  ctx.fillText('HearthMate', 48, 64);
 
   const local = wlOf(recs);
   const w = summary?.w ?? local.w;
@@ -92,10 +120,10 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
       });
     rangeText = fmt('share.range', { from: fmtD(times[0]!), to: fmtD(times[times.length - 1]!) });
   }
+  // 日期范围（§5.5：12）
   ctx.fillStyle = muted;
-  ctx.font =
-    '16px -apple-system, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
-  ctx.fillText(rangeText, 48, 98);
+  ctx.font = f(12);
+  ctx.fillText(rangeText, 48, 90);
 
   // 大数字：场次 / 胜率
   ctx.fillStyle = panel;
@@ -104,10 +132,11 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.strokeStyle = goldDim;
   ctx.stroke();
   ctx.fillStyle = muted;
-  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(14);
   ctx.fillText(t('share.games'), 68, 148);
+  // 两大数（§5.5：40/600）
   ctx.fillStyle = text;
-  ctx.font = 'bold 48px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(40, 600);
   ctx.fillText(String(total), 68, 204);
 
   ctx.fillStyle = panel;
@@ -116,21 +145,21 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.strokeStyle = goldDim;
   ctx.stroke();
   ctx.fillStyle = muted;
-  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(14);
   ctx.fillText(t('share.winrate'), 328, 148);
   ctx.fillStyle = gold;
-  ctx.font = 'bold 48px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(40, 600);
   const rateText = `${rate}%`;
   const rateWidth = ctx.measureText(rateText).width;
   ctx.fillText(rateText, 328, 204);
   ctx.fillStyle = muted;
-  ctx.font = '14px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(14);
   const record = tied ? `${w}-${l}-${tied}T` : `${w}-${l}`;
   ctx.fillText(record, 328 + rateWidth + 16, 204);
 
   // 分职业胜率前 5
   ctx.fillStyle = gold;
-  ctx.font = 'bold 16px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(16, 600);
   ctx.fillText(t('share.byClass'), 48, 270);
 
   const localByClass: Record<string, MatchSummaryBucket> = Object.create(null) as Record<
@@ -158,7 +187,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     };
     const label = klass === '_' ? t('misc.unknown') : tEnum('class', klass);
     ctx.fillStyle = text;
-    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = f(13);
     ctx.fillText(label, 48, y + 12);
     // 条背景
     ctx.fillStyle = palette.track;
@@ -166,8 +195,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     ctx.fill();
     // 胜率填充
     if (st.rate > 0) {
-      // wrTone 同阈值（§3.6）：≥56 ok / <45 err / 其余 accent
-      ctx.fillStyle = st.rate >= 56 ? palette.ok : st.rate < 45 ? palette.err : palette.accent;
+      ctx.fillStyle = shareRateColor(st.rate, palette);
       roundRect(ctx, 160, y, Math.max(4, (280 * st.rate) / 100), 14, 4);
       ctx.fill();
     }
@@ -177,13 +205,13 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   }
   if (!topClasses.length) {
     ctx.fillStyle = muted;
-    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = f(13);
     ctx.fillText(t('share.noData'), 48, y + 12);
   }
 
   // 月度趋势迷你条
   ctx.fillStyle = gold;
-  ctx.font = 'bold 16px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.font = f(16, 600);
   ctx.fillText(t('share.trend'), 580, 270);
 
   const localByMonth: Record<string, MatchSummaryBucket> = Object.create(null) as Record<
@@ -224,12 +252,12 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
       ctx.fill();
     }
     ctx.fillStyle = muted;
-    ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = f(11);
     ctx.fillText(ym.slice(5), x + 4, baseY + 16);
   });
   if (!months.length) {
     ctx.fillStyle = muted;
-    ctx.font = '13px "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.font = f(13);
     ctx.fillText(t('share.noData'), 580, 300);
   }
 

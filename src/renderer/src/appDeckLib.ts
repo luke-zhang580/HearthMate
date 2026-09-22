@@ -2,9 +2,9 @@
  * 主窗卡组库。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, fmt } from './shared/i18n.js';
+import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
+import { preserveFocus, restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
 import { tEnum, wrTone } from './shared/format.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
@@ -359,7 +359,7 @@ export function renderDeckMatchup(deck: DeckVM): void {
     // 跨牌表聚合时把口径说清楚，否则样本数比「这一版牌表」多出来的部分没有出处
     sampleSlot.textContent = stats.byNameCount
       ? fmt('deck.matchupSampleByName', { n: stats.total, k: stats.byNameCount })
-      : fmt('deck.matchupSample', { n: stats.total });
+      : fmtPlural('deck.matchupSample', stats.total);
   } else {
     // 旧壳没有 h2 槽位：保留原来的行内标题，别让这块失去标题
     const title = document.createElement('div');
@@ -599,6 +599,26 @@ export function renderDeckLib(): void {
     restoreScrollTop(ui.$('#content'), contentScroll);
     return;
   }
+  // 整表重建会把焦点从刚点过的按钮上抹掉（UI-10）：按 data-focus-key 找回；那一项被删了
+  // 就落到列表里第一张卡组的「使用」，列表空了落到卡组库标题
+  preserveFocus(
+    list,
+    () => rebuildDeckLibList(list, empty),
+    () =>
+      list.querySelector<HTMLElement>('[data-focus-key^="decklib:use:"]') ??
+      headingOf(document.getElementById('tab-decklib')),
+  );
+  restoreScrollTop(ui.$('#content'), contentScroll);
+}
+
+/** 卡组库标题（找不到返回 null），补 tabindex 让它可程序化聚焦 */
+function headingOf(scope: HTMLElement | null): HTMLElement | null {
+  const h = scope?.querySelector<HTMLElement>('h1');
+  if (h && !h.hasAttribute('tabindex')) h.tabIndex = -1;
+  return h ?? null;
+}
+
+function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void {
   list.innerHTML = '';
   // 首次加载（缓存还空）：3 条 `.skel-row` 占位，别闪一下空态再闪出列表（§5.4）
   const skeleton = deckLibState === 'loading' && deckLibCache.length === 0;
@@ -609,7 +629,6 @@ export function renderDeckLib(): void {
       row.className = 'skel-row';
       list.append(row);
     }
-    restoreScrollTop(ui.$('#content'), contentScroll);
     return;
   }
 
@@ -676,6 +695,7 @@ export function renderDeckLib(): void {
     const btnUse = document.createElement('button');
     btnUse.type = 'button';
     btnUse.className = 'btn primary';
+    btnUse.dataset.focusKey = `decklib:use:${d.id}`;
     btnUse.append(mkIcon('i-play'));
     const useLabel = document.createElement('span');
     useLabel.textContent = t('decklib.use');
@@ -769,6 +789,7 @@ export function renderDeckLib(): void {
     more.className = 'decklib-more';
     const moreToggle = document.createElement('summary');
     moreToggle.className = 'btn ghost icon';
+    moreToggle.dataset.focusKey = `decklib:more:${d.id}`;
     moreToggle.append(mkIcon('i-more'));
     moreToggle.setAttribute('aria-label', t('tools.moreSettings'));
     moreToggle.setAttribute('aria-haspopup', 'menu');
@@ -779,6 +800,8 @@ export function renderDeckLib(): void {
     const asMenuItem = (btn: HTMLButtonElement, label: string, danger = false) => {
       btn.className = danger ? 'item danger' : 'item';
       btn.setAttribute('role', 'menuitem');
+      // 菜单点完即收起，重建后焦点回到「更多」按钮而不是一个看不见的菜单项
+      btn.dataset.focusReturn = `decklib:more:${d.id}`;
       const text = document.createElement('span');
       text.textContent = label;
       btn.append(text);
@@ -848,6 +871,8 @@ export function renderDeckLib(): void {
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'btn primary';
+      // 保存 / 取消后表单收起：焦点回到该卡组的「更多」
+      saveBtn.dataset.focusReturn = `decklib:more:${d.id}`;
       const saveLab = document.createElement('span');
       saveLab.textContent = t('decklib.save');
       saveBtn.append(saveLab);
@@ -887,6 +912,7 @@ export function renderDeckLib(): void {
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
       cancelBtn.className = 'btn';
+      cancelBtn.dataset.focusReturn = `decklib:more:${d.id}`;
       const cancelLab = document.createElement('span');
       cancelLab.textContent = t('modal.cancel');
       cancelBtn.append(cancelLab);
@@ -908,7 +934,6 @@ export function renderDeckLib(): void {
     item.append(bar, body);
     list.append(item);
   }
-  restoreScrollTop(ui.$('#content'), contentScroll);
 }
 
 /**

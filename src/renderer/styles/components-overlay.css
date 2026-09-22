@@ -174,6 +174,7 @@
 .sub-chip {
   display: inline-flex;
   align-items: center;
+  gap: 2px; /* 前置图标（如历史交手的 i-sword）与文字之间 */
   height: 14px;
   padding: 0 4px;
   border-radius: var(--hm-radius-xs);
@@ -376,7 +377,7 @@ body.solo-panel .panel-tools {
   right: 0;
   bottom: 0;
   height: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-track);
   overflow: hidden;
 }
 .turn-progress > i {
@@ -404,7 +405,7 @@ body.solo-panel .panel-tools {
   color: var(--hm-ok);
 }
 .turn-result.loss {
-  color: var(--hm-err);
+  color: var(--hm-err-text); /* 文字走 -text（UI-08） */
 }
 
 /* ---- ④ 告警行 22 ---- */
@@ -848,7 +849,7 @@ body[data-phase='nodeck'] .panel-counters {
   background: repeating-linear-gradient(90deg, var(--hm-unknown) 0 4px, transparent 4px 8px);
 }
 .bg-ratio.computing {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--hm-skel);
 }
 .bg-bignums {
   display: flex;
@@ -1100,7 +1101,7 @@ body.solo-panel .bg-board-io {
 .arena-picked > i {
   flex: 1;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hm-track);
 }
 .arena-picked > i.on {
   background: var(--hm-accent);

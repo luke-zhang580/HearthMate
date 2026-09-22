@@ -4,6 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { hideTip, showTipAtPoint } from './ui/tip.js';
 import { clampBodyZoom } from './overlayMath.js';
+import { svgIcon } from './shared/dom.js';
 import {
   bodyZoomFromMeasure,
   bodyZoomNeedsFix,
@@ -81,6 +82,69 @@ export function isOverlayPointerBusy(): boolean {
   return !!(drag || resize);
 }
 
+/**
+ * 这块节点正被指针拖着 / 拉着（UI-04）。每帧 render 都会按设置值重写位置与尺寸，
+ * 而设置值要等 pointerup 提交、主进程回显之后才更新——拖动中照写就会把面板一帧一帧
+ * 拽回旧位置（一跳一跳），所以拖动 / 缩放中的那块节点整帧不碰。
+ */
+export function isPointerHeld(el: Element | null | undefined): boolean {
+  return !!el && (drag?.el === el || resize?.el === el);
+}
+
+/**
+ * 已提交、尚未回显的位置 / 尺寸（UI-04）。
+ *
+ * pointerup 时 setSetting 是异步的：松手后的头几帧 state 里还是旧值，照旧值落位就会
+ * 「松手闪回」一下再跳到新位置。提交值记在这里，直到 state 回显出同值（或超时——
+ * 主进程可能拒写 / 夹取，不能让本地值永远压着设置）才让位。
+ */
+interface PendingGeom<T> {
+  value: T;
+  at: number;
+}
+/** 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值 */
+export const PENDING_ECHO_TIMEOUT_MS = 1500;
+const pendingPos = new WeakMap<Element, PendingGeom<{ x: number; y: number }>>();
+const pendingSize = new WeakMap<Element, PendingGeom<{ w: number; h: number }>>();
+
+function samePoint(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  // 比例坐标（0–1）落盘后可能有浮点抖动，1e-6 以内算同值；像素坐标是整数，不受影响
+  return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+}
+
+/**
+ * 取本帧该用的位置：有未回显的提交值且 state 还没追上 → 用提交值；
+ * state 已回显同值或已超时 → 清掉记忆，用 state。
+ */
+export function resolvePendingPos<T extends { x: number; y: number }>(
+  el: Element,
+  saved: T | undefined,
+): T | undefined {
+  const p = pendingPos.get(el);
+  if (!p) return saved;
+  if ((saved && samePoint(saved, p.value)) || Date.now() - p.at > PENDING_ECHO_TIMEOUT_MS) {
+    pendingPos.delete(el);
+    return saved;
+  }
+  return { ...saved, ...p.value } as T;
+}
+
+function resolvePendingSize(
+  el: Element,
+  saved: { w: number; h: number },
+): { w: number; h: number } {
+  const p = pendingSize.get(el);
+  if (!p) return saved;
+  if (
+    (saved.w === p.value.w && saved.h === p.value.h) ||
+    Date.now() - p.at > PENDING_ECHO_TIMEOUT_MS
+  ) {
+    pendingSize.delete(el);
+    return saved;
+  }
+  return p.value;
+}
+
 export function positionPanel(
   panel: HTMLElement,
   pos: OverlayPixelPos,
@@ -89,14 +153,20 @@ export function positionPanel(
 ): OverlayPixelPos | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (ui.soloPanel) return null;
-  const { x, y } = clampOverlayPanelPos(pos, defX, defY, innerWidth, innerHeight);
+  // 拖动 / 缩放中：位置归指针管，本帧不回写（UI-04）
+  if (isPointerHeld(panel)) return { x: panel.offsetLeft, y: panel.offsetTop };
+  const want = resolvePendingPos(panel, pos) ?? pos;
+  const { x, y } = clampOverlayPanelPos(want, defX, defY, innerWidth, innerHeight);
   panel.style.left = `${x}px`;
   panel.style.top = `${y}px`;
   return { x, y };
 }
 
 /** 宽默认 280；固定高夹进视口（单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight） */
-export function applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void {
+export function applySize(panel: HTMLElement, saved: { w: number; h: number }, top?: number): void {
+  // 拉伸中：宽高归指针管（UI-04）
+  if (isPointerHeld(panel)) return;
+  const size = resolvePendingSize(panel, saved);
   const w = overlayPanelWidth(size.w);
   panel.style.width = `${w}px`;
   // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
@@ -305,13 +375,7 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
   if (!existing) {
     grip.className = 'resize-grip';
     grip.setAttribute('aria-hidden', 'true');
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'ic xs');
-    svg.setAttribute('aria-hidden', 'true');
-    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', '#i-resize');
-    svg.append(use);
-    grip.append(svg);
+    grip.append(svgIcon('i-resize', 'ic xs'));
   }
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -359,10 +423,12 @@ function commitDrag(): void {
       x: Math.max(0, Math.min(1, el.offsetLeft / Math.max(1, innerWidth))),
       y: Math.max(0, Math.min(1, el.offsetTop / Math.max(1, innerHeight))),
     };
+    pendingPos.set(el, { value: ratio, at: Date.now() });
     void ui.api.setSetting({ [key]: ratio } as Partial<AppSettings>);
     return;
   }
   const px: OverlayPixelPos = { x: el.offsetLeft, y: el.offsetTop };
+  pendingPos.set(el, { value: px, at: Date.now() });
   void ui.api.setSetting({ [key]: px } as Partial<AppSettings>);
 }
 
@@ -378,6 +444,7 @@ function commitResize(): void {
       ? liveState()?.settings.overlaySizeDeck
       : liveState()?.settings.overlaySizeOpp;
   const h = hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1);
+  pendingSize.set(el, { value: { w, h }, at: Date.now() });
   void ui.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
 }
 

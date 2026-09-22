@@ -124,6 +124,71 @@ export function restoreScrollTop(el: HTMLElement, st: number): void {
   if (st > 0 && el.scrollTop !== st) el.scrollTop = st;
 }
 
+/* ---------- 整块重建时的键盘焦点（改进计划 UI-10） ---------- */
+
+/**
+ * 焦点身份：`data-focus-key` 是「重建前后指同一个东西」的稳定键（如 `decklib:use:<id>`）。
+ * `data-focus-return` 用于菜单项这类重建后会被收起的节点：焦点回到它指定的键（通常是
+ * 打开菜单的那枚按钮），而不是一个看不见、聚焦不了的菜单项。
+ */
+export function focusKeyOf(el: Element | null): string | null {
+  const owner = el?.closest<HTMLElement>('[data-focus-return], [data-focus-key]');
+  if (!owner) return null;
+  return owner.dataset.focusReturn || owner.dataset.focusKey || null;
+}
+
+/** 在 root 里按键找节点并聚焦；返回焦点是否真的落上去了 */
+export function refocusKey(root: ParentNode, key: string): boolean {
+  for (const el of root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
+    if (el.dataset.focusKey !== key) continue;
+    el.focus({ preventScroll: true });
+    if (document.activeElement === el) return true;
+  }
+  return false;
+}
+
+/**
+ * 聚焦一页（或一个区块）的标题：`<h1>` 本不可聚焦，补 `tabindex="-1"`（只能程序化聚焦，
+ * 不进 Tab 序）。切 tab、modal 返回目标丢失时用它，读屏会先念新页标题。
+ */
+export function focusHeading(scope: ParentNode | null): boolean {
+  const h = scope?.querySelector<HTMLElement>('h1, h2');
+  if (!h) return false;
+  if (!h.hasAttribute('tabindex')) h.tabIndex = -1;
+  h.focus({ preventScroll: true });
+  return document.activeElement === h;
+}
+
+/**
+ * 整块重建（`innerHTML = ''` + 重新 append）时保住键盘焦点。
+ *
+ * 焦点在容器内才接管：重建前按 focusKeyOf 记下身份，重建后在容器里按键找回；
+ * 找不到（那一项被删了）就交给 fallback，再不行聚焦容器本身——总之不掉回 `<body>`，
+ * 否则键盘用户要从页首重新 Tab 过来。焦点不在容器内时原样重建，不抢焦点。
+ */
+export function preserveFocus(
+  container: HTMLElement,
+  rebuild: () => void,
+  fallback?: () => HTMLElement | null,
+): void {
+  const active = document.activeElement;
+  const inside =
+    active instanceof HTMLElement && active !== container && container.contains(active);
+  const key = inside ? focusKeyOf(active) : null;
+  rebuild();
+  if (!inside) return;
+  // 原节点还在（重建没动它）就什么都不用做
+  if (active.isConnected && document.activeElement === active) return;
+  if (key && refocusKey(container, key)) return;
+  const fb = fallback?.();
+  if (fb) {
+    fb.focus({ preventScroll: true });
+    if (document.activeElement === fb) return;
+  }
+  if (!container.hasAttribute('tabindex')) container.tabIndex = -1;
+  container.focus({ preventScroll: true });
+}
+
 /** 重建 <select> 选项并尽量保留当前值 */
 export function fillSelect(
   sel: HTMLSelectElement,

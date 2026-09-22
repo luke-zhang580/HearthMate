@@ -146,7 +146,6 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一�
       updateTurnElapsed: () => {},
       ensureTurnElapsedTimer: () => {},
       bindOverlayFold: () => {},
-      overlayFoldMark: () => '',
       overlayFold: {},
       graveMineCollapsed: false,
       metaForIds: () => ({}),
@@ -294,7 +293,6 @@ test('卡组面板：普通模式保留衍生牌裸行 / 牌库顶底已知 / �
       bindOverlayFold: (head: HTMLElement, key: string) => {
         head.dataset.foldKey = key;
       },
-      overlayFoldMark: () => '',
       overlayFold,
       graveMineCollapsed: false,
       metaForIds: () => ({}),

@@ -99,7 +99,26 @@ function staticCallKey(node) {
       ts.isIdentifier(callee.expression) &&
       /i18n/i.test(callee.expression.text));
   if (!recognizedReceiver) return null;
-  if (!['t', 'fmt', 'tOr', 'fmtOr'].includes(name)) return null;
+  if (!['t', 'fmt', 'tOr', 'fmtOr', 'fmtPlural'].includes(name)) return null;
+  const first = node.arguments[0];
+  return first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
+    ? first.text
+    : null;
+}
+
+/** Intl.PluralRules 的非 other 类别：fmtPlural(key, n) 会按类别查 `<key>.<类别>` */
+const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many'];
+
+/** fmtPlural('<key>', …) 的字面键；其余调用返回 null */
+function pluralCallKey(node) {
+  if (!ts.isCallExpression(node)) return null;
+  const callee = node.expression;
+  const name = ts.isIdentifier(callee)
+    ? callee.text
+    : ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : '';
+  if (name !== 'fmtPlural') return null;
   const first = node.arguments[0];
   return first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
     ? first.text
@@ -162,6 +181,14 @@ export function analyzeI18n() {
       const visit = (node) => {
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
           if (localeKeySet.has(node.text)) addUse(uses, node.text, file);
+        }
+        // fmtPlural 的复数变体键（`<key>.one` 等）由调用点隐式引用
+        const pluralKey = pluralCallKey(node);
+        if (pluralKey) {
+          for (const cat of PLURAL_CATEGORIES) {
+            const variant = `${pluralKey}.${cat}`;
+            if (localeKeySet.has(variant)) addUse(uses, variant, file);
+          }
         }
         const callKey = staticCallKey(node);
         if (callKey?.includes('.') && !isTestFile(file) && !localeKeySet.has(callKey)) {

@@ -4,6 +4,7 @@
 import { t, fmt } from '../shared/i18n.js';
 import { countPlaysByCard, playsThroughStep } from '../../../shared/matches.js';
 import { setTip } from '../ui/tip.js';
+import { svgIcon } from '../shared/dom.js';
 import { st } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { syncMatchesReplayFp } from './fingerprint.js';
@@ -12,12 +13,7 @@ function replayButton(iconName: string, label: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'btn secondary';
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.setAttribute('class', 'ic');
-  icon.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', `#${iconName}`);
-  icon.append(use);
+  const icon = svgIcon(iconName);
   const labelEl = document.createElement('span');
   labelEl.textContent = label;
   button.append(icon, labelEl);

@@ -186,7 +186,7 @@ body.solo-panel .resize-grip {
 /* 滚动区的 flex / padding / gap 在 tokens.css；这里只加滚动条外观与 §6.4 区块顺序。 */
 .panel-body {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  scrollbar-color: var(--hm-scroll-thumb) transparent;
 }
 
 /* §6.4 区块层级（第 1 档 CSS order；第 3 档由 shared/overlay.ts 直接排 DOM）：
@@ -408,12 +408,12 @@ body.solo-panel .resize-grip {
 }
 
 .panel-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--hm-scroll-thumb);
   border-radius: var(--hm-radius-sm);
 }
 
 .panel-body::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.32);
+  background: color-mix(in srgb, var(--hm-scroll-thumb), var(--hm-text) 15%);
 }
 
 /* 品质（§6.5 通道 ②）只走两处：宝石 2px 内环（tokens.css 的 `.q-1 > .gem` 等）
@@ -1230,7 +1230,7 @@ body.solo-panel .resize-grip {
   display: flex;
   align-items: flex-end;
   gap: 1px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hm-track);
   border-radius: 2px 2px 0 0;
 }
 .bg-hp-col i {
@@ -2138,6 +2138,14 @@ body.solo-panel .resize-grip {
 .ohm-chips .ohm-chip.known {
   box-shadow:
     inset 2px 0 0 var(--hm-accent),
+    var(--hm-shadow-chip);
+}
+/* 已知 + 悬停：上一条与 hover 同特异性且在后，会把 hover 的 1px 外框整条盖掉（UI-14）。
+   box-shadow 不能叠加，只能三层写全：左缘线 + 外框 + 投影 */
+.ohm-chips .ohm-chip.known:hover {
+  box-shadow:
+    inset 2px 0 0 var(--hm-accent),
+    0 0 0 1px var(--hm-accent-line),
     var(--hm-shadow-chip);
 }
 
