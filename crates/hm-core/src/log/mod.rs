@@ -12,7 +12,6 @@
 //! | [`arena`] | `hs/arenaLog.ts` | [`arena::ArenaLogParser`]：轮抽事件 + 多日前向推进的时间锚 |
 //! | [`loading`] | `hs/loadingScreen.ts` | [`loading::LoadingScreenParser`]：`currMode` 场景跟踪 |
 //! | [`tail`] | `hs/logWatcher.ts`（纯算法部分） | 跨文件按日志时间归并、反扫 / 正扫标记、分块计划、BOM / CRLF / 超长行 |
-//! | [`config`] | `hs/logConfig.ts`（纯函数部分） | `log.config` 最小行内编辑（保留未知 section） |
 //!
 //! # 取舍
 //!
@@ -46,7 +45,6 @@
 //!    由 `crates/hm-golden/tests/power_events.rs` 的 421 例逐事件对拍锁住（421/421）。
 
 pub mod arena;
-pub mod config;
 pub mod decks;
 pub mod loading;
 pub mod power;
