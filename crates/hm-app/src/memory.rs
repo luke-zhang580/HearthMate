@@ -467,8 +467,10 @@ mod tests {
 
     #[test]
     fn window_state_uses_hearthstone_dpi_before_overlay_fallback() {
-        let mut frame = HsWindow::default();
-        frame.dpi = Some(120);
+        let mut frame = HsWindow {
+            dpi: Some(120),
+            ..HsWindow::default()
+        };
         assert_eq!(hs_window_scale_factor(&frame, 1.0), 1.25);
         frame.dpi = Some(144);
         assert_eq!(hs_window_scale_factor(&frame, 1.0), 1.5);

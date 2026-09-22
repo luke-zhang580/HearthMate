@@ -48,6 +48,12 @@ const EXTRA_PANEL_DEFAULT_HEIGHT: f64 = 600.0;
 /// 面板 move / resize 后的落盘防抖（TS `EXTRA_PANEL_BOUNDS_SAVE_MS`）。
 pub const EXTRA_PANEL_BOUNDS_SAVE_MS: u64 = 500;
 
+/// `FlashWindowEx` 的入参规划结果。
+///
+/// 唯一的生产调用点在下面 `set_main_taskbar_flashing` 的 `#[cfg(windows)]` 实现里，
+/// 非 Windows 目标的 lib 里确实无人构造（只有 `#[cfg(test)]` 的两条断言用它），
+/// 故按平台放行 `dead_code`，而不是无条件压掉。
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TaskbarFlashSpec {
     flags: u32,
@@ -55,6 +61,9 @@ struct TaskbarFlashSpec {
 }
 
 /// `FlashWindowEx` 参数规划：开始时闪标题栏与任务栏，直到窗口回到前台；停止时复原。
+///
+/// 同上：非 Windows 目标的 lib 里没有调用点。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn taskbar_flash_spec(flashing: bool) -> TaskbarFlashSpec {
     if flashing {
         TaskbarFlashSpec {

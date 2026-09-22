@@ -126,11 +126,17 @@ fn decode_file_url(url: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    let mut text = String::from_utf8(out).ok()?;
+    let text = String::from_utf8(out).ok()?;
+    // Windows 上 `file:///C:/…` 解出来是 `/C:/…`，得去掉前导斜杠；别的平台原样保留
+    // （影子绑定而非 `let mut`：否则非 Windows 目标上那个 `mut` 无人使用）。
     #[cfg(windows)]
-    if text.starts_with('/') && text.as_bytes().get(2) == Some(&b':') {
-        text.remove(0);
-    }
+    let text = {
+        let mut text = text;
+        if text.starts_with('/') && text.as_bytes().get(2) == Some(&b':') {
+            text.remove(0);
+        }
+        text
+    };
     Some(PathBuf::from(text))
 }
 
