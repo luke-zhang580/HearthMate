@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use hm_core::log::tail::{
     self, CatchupLineSplitter, LineBatch, LogKind, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
-    GAME_ENTITY_MARK, MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES,
+    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES,
     SPECTATE_BEGIN_MARK, SPECTATE_END_MARK,
 };
 use hm_core::types::{CatchupPhase, CatchupVM};
@@ -731,27 +731,17 @@ impl LogWatcher {
         self.begin_phase(CatchupPhase::Scan, size - scan_min);
         self.publish_progress(app, true);
 
-        // 正扫窗口内**全部** CREATE_GAME，取最早一局（启动前已打完的局也要补记，L1）
-        let create_games =
-            tail::scan_create_game_offsets(&mut file, size, scan_min).map_err(|e| e.to_string())?;
-        let mark_pos = create_games.first().copied();
+        // 正扫窗口内**全部** CREATE_GAME 取最早一局（L1）；没有就回退 GameState 的
+        // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`（CR-05）。
+        let located = tail::locate_power_catchup_start(&mut file, size, scan_min)
+            .map_err(|e| e.to_string())?;
         self.note_chunk(size - scan_min);
         self.publish_progress(app, false);
         tokio::task::yield_now().await;
-
-        let mark_pos = match mark_pos {
-            Some(p) => Some(p),
-            None => {
-                // 回退：最后一个 `GameEntity EntityID=`（powerLog 会合成伪对局，不记战绩）
-                tail::scan_last_marker(&mut file, size, GAME_ENTITY_MARK, scan_min)
-                    .map_err(|e| e.to_string())?
-            }
-        };
-        let Some(mark_pos) = mark_pos else {
-            return self.skip_power(app, size);
-        };
-        let Some(line_start) =
-            tail::find_line_start(&mut file, mark_pos, scan_min).map_err(|e| e.to_string())?
+        let Some(tail::PowerCatchupStart {
+            line_start,
+            create_games,
+        }) = located
         else {
             return self.skip_power(app, size);
         };
@@ -764,7 +754,7 @@ impl LogWatcher {
             "[watcher] 冷启动追赶：{} 从 {line_start} 起回放 {} 字节（窗口内 {} 局）",
             path.display(),
             size - line_start,
-            create_games.len()
+            create_games
         );
         self.begin_phase(CatchupPhase::Replay, size - line_start);
         self.publish_progress(app, true);

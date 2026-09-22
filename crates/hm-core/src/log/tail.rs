@@ -27,6 +27,8 @@ pub const CATCHUP_FAIL_BUDGET_MS: i64 = 8000;
 pub const CREATE_GAME_MARK: &str = "GameState.DebugPrintPower() - CREATE_GAME";
 /// 重连恢复锚点：`GameEntity` 定义行只出现在每局实体快照头部（无 CREATE_GAME 的续写日志）。
 pub const GAME_ENTITY_MARK: &str = "GameEntity EntityID=";
+/// GameState 路径的 Power 行前缀（解析器不在对局中时只认这一路）。
+pub const GAMESTATE_POWER_MARK: &str = "GameState.DebugPrintPower()";
 /// 观战标记（独立行，无 GameState 前缀；见 [`super::power`] 的观战识别）。
 pub const SPECTATE_BEGIN_MARK: &str = "==== Begin Spectat";
 pub const SPECTATE_END_MARK: &str = "==== End Spectator";
@@ -671,6 +673,72 @@ pub fn find_line_start<R: Read + Seek>(
     Ok(if line_min == 0 { Some(0) } else { None })
 }
 
+/// 最后一个 **GameState** 路径上的 `GameEntity EntityID=` 定义行（CR-05）。
+///
+/// 同一个快照 PowerTaskList 会原样回显一遍（真实日志第 3 行 GameState、第 506 行回显），
+/// 反扫先撞上的是回显；而解析器不在对局中时只认 GameState 路径，从回显起放会整局丢失。
+/// 所以命中后看所在行是不是 GameState，不是就从该行首继续往前扫。
+pub fn scan_last_gamestate_game_entity<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    min_pos: u64,
+) -> Result<Option<u64>, TailError> {
+    let mut end = size;
+    while let Some(pos) = scan_last_marker(reader, end, GAME_ENTITY_MARK, min_pos)? {
+        let Some(line_start) = find_line_start(reader, pos, min_pos)? else {
+            return Ok(None);
+        };
+        let head = read_range(reader, line_start, pos)?;
+        if index_of(&head, GAMESTATE_POWER_MARK.as_bytes(), 0).is_some() {
+            return Ok(Some(pos));
+        }
+        if line_start <= min_pos {
+            return Ok(None);
+        }
+        end = line_start;
+    }
+    Ok(None)
+}
+
+/// 冷启动 Power 追赶的起点（[`locate_power_catchup_start`] 的结果）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerCatchupStart {
+    /// 回放起点（行首字节偏移）。
+    pub line_start: u64,
+    /// 窗口内找到的 `CREATE_GAME` 局数（0 = 走了 `GameEntity` 回退）。
+    pub create_games: usize,
+}
+
+/// 定位冷启动 Power 追赶的回放起点（TS `catchupPowerLog` 的定位那一半）：
+///
+/// 1. 正扫窗口内**全部** `CREATE_GAME`，取最早一局（L1）；
+/// 2. 一个都没有时回退到最后一个 **GameState** `GameEntity EntityID=` 定义行
+///    （续写日志的重连快照；PowerTaskList 的回显不算，见 [`scan_last_gamestate_game_entity`]）；
+/// 3. 都没有 / 行首超出有界窗口 → `None`（调用方跳到文件尾）。
+///
+/// `scan_min` 是有界反扫的下界（`size - MAX_REVERSE_SCAN_BYTES`）。
+pub fn locate_power_catchup_start<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    scan_min: u64,
+) -> Result<Option<PowerCatchupStart>, TailError> {
+    let create_games = scan_create_game_offsets(reader, size, scan_min)?;
+    let mark_pos = match create_games.first() {
+        Some(p) => Some(*p),
+        None => scan_last_gamestate_game_entity(reader, size, scan_min)?,
+    };
+    let Some(mark_pos) = mark_pos else {
+        return Ok(None);
+    };
+    let Some(line_start) = find_line_start(reader, mark_pos, scan_min)? else {
+        return Ok(None);
+    };
+    Ok(Some(PowerCatchupStart {
+        line_start,
+        create_games: create_games.len(),
+    }))
+}
+
 /* ------------------------------------------------------------ 分块计划 */
 
 /// 一个 64 KiB 追赶窗口。
@@ -968,6 +1036,55 @@ mod tests {
             Some(13)
         );
         assert_eq!(find_line_start(&mut cur, 3, 0).expect("定位失败"), Some(0));
+    }
+
+    /// CR-05：没有 `CREATE_GAME` 时回退定位必须落在 **GameState** 的 `GameEntity` 定义行，
+    /// 而不是其后 PowerTaskList 的回显（真实日志第 3 行 vs 第 506 行）——
+    /// 解析器不在对局中时只认 GameState 路径，从回显行起放会**整局丢失**。
+    #[test]
+    fn locate_start_falls_back_to_gamestate_game_entity() {
+        let text = "D 21:37:31.5476207 GameState.DebugPrintPower() - BLOCK_START junk\n\
+                    D 21:37:31.5476207 GameState.DebugPrintPower() -     GameEntity EntityID=1\n\
+                    D 21:37:31.5476207 GameState.DebugPrintPower() -         tag=STEP value=MAIN_ACTION\n\
+                    D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -         GameEntity EntityID=1\n\
+                    D 21:37:31.5476207 PowerTaskList.DebugPrintPower() -             tag=STEP value=MAIN_ACTION\n";
+        let expect = text
+            .find("D 21:37:31.5476207 GameState.DebugPrintPower() -     GameEntity")
+            .expect("夹具") as u64;
+        let size = text.len() as u64;
+        let mut cur = Cursor::new(text.as_bytes().to_vec());
+        let got = locate_power_catchup_start(&mut cur, size, 0).expect("定位失败");
+        assert_eq!(
+            got,
+            Some(PowerCatchupStart {
+                line_start: expect,
+                create_games: 0
+            })
+        );
+        // 只有回显、没有 GameState 定义行：不能从回显起放
+        let echo_only =
+            "D 1 x\nD 21:37:31.5 PowerTaskList.DebugPrintPower() -     GameEntity EntityID=1\n";
+        let size = echo_only.len() as u64;
+        let mut cur = Cursor::new(echo_only.as_bytes().to_vec());
+        assert_eq!(
+            locate_power_catchup_start(&mut cur, size, 0).expect("定位失败"),
+            None
+        );
+    }
+
+    #[test]
+    fn locate_start_prefers_earliest_create_game() {
+        let text = format!("x\nD 1 {CREATE_GAME_MARK}\nD 2 {CREATE_GAME_MARK}\n");
+        let size = text.len() as u64;
+        let mut cur = Cursor::new(text.into_bytes());
+        let got = locate_power_catchup_start(&mut cur, size, 0).expect("定位失败");
+        assert_eq!(
+            got,
+            Some(PowerCatchupStart {
+                line_start: 2,
+                create_games: 2
+            })
+        );
     }
 
     #[test]
