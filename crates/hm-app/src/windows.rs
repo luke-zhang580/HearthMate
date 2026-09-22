@@ -421,7 +421,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
                 // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
-                ctx.with(|c| c.broadcaster.forget(&label));
+                ctx.broadcaster().forget(&label);
             }
             // 再建由 overlay::update_overlay_visibility 的下一拍负责（它本来就每帧检查
             // 「该显示却没有窗口」），闸门与预算在 policy::LostWindowRebuildGate

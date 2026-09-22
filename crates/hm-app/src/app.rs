@@ -29,7 +29,7 @@
 //!
 //! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
 
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter as _, Manager as _};
@@ -41,11 +41,6 @@ use crate::stores::StoreLookups;
 
 /// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
 pub const AUTOSTART_ENTRY_NAME: &str = "HearthMate";
-
-/// 80 ms 去抖：有一拍在排队时后续 `broadcast()` 直接返回（TS `broadcastTimer` 的语义）。
-static BROADCAST_PENDING: AtomicBool = AtomicBool::new(false);
-/// 400 ms 几何合并写：同上（TS `SettingsStore.deferredTimer`）。
-static SETTINGS_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
 
 /* ─────────────────────────────── 装配 ─────────────────────────────── */
 
@@ -384,10 +379,7 @@ fn maybe_replay(app: &AppHandle) {
     ctx.with(|c| c.tracker = taken);
     // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）
     drain_engine(app);
-    let seq = ctx.next_seq();
-    // 数据面必须在锁外采（存储调用会读写磁盘）
-    let data = DataPlane::collect(&ctx);
-    let state = ctx.with(|c| build_state_map(c, seq, &data));
+    let state = serial_frame(&ctx, false).frame.to_state_map();
     if ok {
         println!(
             "{}{}",
@@ -398,12 +390,6 @@ fn maybe_replay(app: &AppHandle) {
 }
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
-
-/// 上一次喂给 [`crate::engine::Engine::set_session_rows`] 的战绩版本号。
-///
-/// 今日战绩切片只在战绩真变过时重算（`MatchStore::list` 会克隆整份列表）。
-/// 初值 `-1`：启动后第一拍必定喂一次（存量战绩也要进 `session` VM）。
-static SESSION_ROWS_REVISION: AtomicI64 = AtomicI64::new(-1);
 
 /// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
 /// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
@@ -540,7 +526,13 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 /// 每 250 ms 一次的定时器上不能这么干。
 fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     let revision = stores.matches_revision();
-    if SESSION_ROWS_REVISION.swap(revision, Ordering::Relaxed) == revision {
+    // 版本号水位住在上下文里（AR-15，原进程级 static；初值 -1 = 启动后第一拍必喂）
+    if ctx
+        .runtime()
+        .session_rows_revision
+        .swap(revision, Ordering::Relaxed)
+        == revision
+    {
         return false;
     }
     let rows: Vec<crate::engine::SessionRow> = stores
@@ -1229,16 +1221,74 @@ pub fn flush_now(app: &AppHandle) {
     // 云侧的刷新调度挂在每次状态下发上（TS `flushState`；`buildState` 里不许有网络副作用）
     schedule_cloud_refreshes(app, &ctx);
     let labels = crate::windows::live_labels(app);
-    let seq = ctx.next_seq();
-    // 数据面必须在锁外采（存储调用会读写磁盘，`Ctx` 锁内禁止 IO）
-    let data = DataPlane::collect(&ctx);
-    let emits = ctx.with(|c| {
-        let frame = build_frame(c, seq, &data);
-        let i18n = c.i18n.json();
-        c.broadcaster.flush(&labels, &frame, &i18n)
-    });
+    let mut sf = serial_frame(&ctx, false);
+    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序
+    let emits = sf.broadcaster.flush(&labels, &sf.frame, &sf.i18n);
     dispatch(app, &emits);
+    drop(sf);
     maybe_flash_turn(app);
+}
+
+/// [`serial_frame`] 的产物：广播锁仍持着（投递完再放），外加这一帧与字典。
+#[derive(Debug)]
+pub struct SerialFrame<'a> {
+    pub broadcaster: std::sync::MutexGuard<'a, crate::state::Broadcaster>,
+    pub frame: crate::state::StateFrame,
+    /// 字典 JSON（`i18n` 事件载荷）
+    pub i18n: std::sync::Arc<str>,
+    pub lang: String,
+    /// 整本字典（只有 `get-state` 要，`want_dict = true` 时才克隆）
+    pub dict: Option<Value>,
+}
+
+/// 串行构建一帧（AR-14）。
+///
+/// 1. 锁外采数据面（会碰磁盘；放在取广播锁**之前**，别的路径不会因为这里在等 IO 而排队）；
+/// 2. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
+/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**（旧实现先取 seq 再采数据，并发时
+///    后构建的帧可能拿到更小的 seq 被前端丢掉，或者「新 seq 带旧对局态」）。
+///
+/// 返回时广播锁仍持着：调用方在锁内 `flush` / 投递，投递顺序因此也与 seq 同序。
+pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
+    let data = DataPlane::collect(ctx);
+    let broadcaster = ctx.broadcaster();
+    let (frame, i18n, lang, dict) = ctx.with(|c| {
+        let seq = ctx.next_seq();
+        (
+            build_frame(c, seq, &data),
+            c.i18n.json(),
+            c.i18n.lang().to_string(),
+            want_dict.then(|| c.i18n.all()),
+        )
+    });
+    SerialFrame {
+        broadcaster,
+        frame,
+        i18n,
+        lang,
+        dict,
+    }
+}
+
+/// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
+#[must_use]
+pub fn state_snapshot(ctx: &AppContext, label: &str) -> Value {
+    let mut sf = serial_frame(ctx, true);
+    // get-state 把字典一并给出，于是这个窗口就不欠 i18n 了（TS `noteI18nPushed`）
+    sf.broadcaster.note_i18n_pushed(label, &sf.lang);
+    let mut state = sf.frame.to_state_map();
+    state.insert(
+        "i18n".to_string(),
+        sf.dict.take().unwrap_or_else(|| Value::Object(Map::new())),
+    );
+    Value::Object(state)
+}
+
+/// `renderer-ready`：给这一扇窗补发完整快照，经同一条串行路径（AR-14）。
+pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
+    let mut sf = serial_frame(ctx, false);
+    let emits = sf.broadcaster.on_renderer_ready(label, &sf.frame, &sf.i18n);
+    dispatch(app, &emits);
 }
 
 /// 内存侧车那一帧的三选一候选 + 当前场景（[`crate::stores::Stores::build_arena_offer`] 的入参）。
@@ -1324,7 +1374,10 @@ fn constructed_cloud_input(
 
 /// 80 ms 去抖广播（TS `broadcast`）。
 pub fn broadcast(app: &AppHandle) {
-    if BROADCAST_PENDING.swap(true, Ordering::AcqRel) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if !ctx.runtime().claim_broadcast() {
         return;
     }
     let handle = app.clone();
@@ -1333,7 +1386,9 @@ pub fn broadcast(app: &AppHandle) {
             crate::policy::BROADCAST_DEBOUNCE_MS,
         ))
         .await;
-        BROADCAST_PENDING.store(false, Ordering::Release);
+        if let Some(ctx) = handle.try_state::<AppContext>() {
+            ctx.runtime().release_broadcast();
+        }
         flush_now(&handle);
         crate::overlay::update_overlay_visibility(&handle);
     });
@@ -1341,7 +1396,10 @@ pub fn broadcast(app: &AppHandle) {
 
 /// 排一次 400 ms 的几何合并写（TS `SettingsStore.setDeferred` 里的定时器）。
 pub fn schedule_settings_flush(app: &AppHandle) {
-    if SETTINGS_FLUSH_PENDING.swap(true, Ordering::AcqRel) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if !ctx.runtime().claim_settings_flush() {
         return;
     }
     let handle = app.clone();
@@ -1350,8 +1408,8 @@ pub fn schedule_settings_flush(app: &AppHandle) {
             crate::settings::SETTINGS_WRITE_DEBOUNCE_MS,
         ))
         .await;
-        SETTINGS_FLUSH_PENDING.store(false, Ordering::Release);
         if let Some(ctx) = handle.try_state::<AppContext>() {
+            ctx.runtime().release_settings_flush();
             ctx.with(|c| c.settings.flush());
         }
     });
@@ -1435,16 +1493,15 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
 fn refresh_hs_install_dir(app: &AppHandle) {
-    use std::sync::Mutex;
-    use std::sync::OnceLock;
-    static CACHE: OnceLock<Mutex<crate::hs_path::HsDirCache>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(crate::hs_path::HsDirCache::default()));
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
     let custom = ctx.with(|c| c.settings.text("hsPath").to_string());
     let now = crate::logging::now_ms();
-    let Ok(mut cache) = cache.lock() else { return };
+    // 缓存住在上下文里（AR-15，原函数内 static）
+    let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
+        return;
+    };
     if cache.fresh(&custom, now) {
         return;
     }
@@ -1462,9 +1519,11 @@ fn refresh_hs_install_dir(app: &AppHandle) {
 
 /// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
 pub fn shutdown(app: &AppHandle) {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::AcqRel) {
-        return;
+    // 只跑一次（AR-15：闸门在上下文里；上下文都没装配上时没有可重复的清理，照跑一遍无害）
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        if !ctx.runtime().claim_shutdown() {
+            return;
+        }
     }
     tracing::info!("[shutdown] 开始清理");
     if let Some(ctx) = app.try_state::<AppContext>() {
@@ -1567,7 +1626,6 @@ mod tests {
             overlay_ignoring: true,
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
-            broadcaster: Broadcaster::new(),
         }
     }
 
@@ -2065,6 +2123,45 @@ mod tests {
             "hearthmate/hearthmate"
         ));
         assert!(!crate::update::update_source_configured(""));
+    }
+
+    /// AR-14：并发构建时 seq 顺序必须等于构建（也即投递）顺序。
+    ///
+    /// 旧口径先取 seq、再采数据面、再进锁：先取到 seq 的线程可能后构建，前端按 seq 单调
+    /// 合并时把**更新**的那一帧当旧帧丢掉。
+    #[test]
+    fn serial_frames_take_seq_in_build_order() {
+        use std::sync::atomic::AtomicI64;
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = Arc::new(crate::context::test_context(dir.path()));
+        let order = Arc::new(AtomicI64::new(0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let (ctx, order, seen) = (Arc::clone(&ctx), Arc::clone(&order), Arc::clone(&seen));
+                std::thread::spawn(move || {
+                    for _ in 0..100 {
+                        let sf = super::serial_frame(&ctx, false);
+                        // 仍持广播锁：这里的先后就是构建 / 投递的先后
+                        let o = order.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        seen.lock().expect("锁").push((o, sf.frame.seq));
+                        drop(sf);
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().expect("线程");
+        }
+        let mut seen = seen.lock().expect("锁").clone();
+        seen.sort_unstable();
+        let seqs: Vec<i64> = seen.iter().map(|(_, s)| *s).collect();
+        assert!(
+            seqs.windows(2).all(|w| w[0] < w[1]),
+            "seq 与构建顺序不一致：{:?}",
+            &seqs[..seqs.len().min(40)]
+        );
     }
 
     /// AR-04 回归：一次广播（三扇窗各一份热帧）每扇窗只收到自己那一份。

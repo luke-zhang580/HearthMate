@@ -12,18 +12,8 @@ use crate::settings::{self, SettingsError};
 #[tauri::command]
 pub fn get_state(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-state");
-    let seq = ctx.next_seq();
-    let label = window.label().to_string();
-    // 数据面在锁外采（`Ctx` 锁内禁止 IO）
-    let data = crate::app::DataPlane::collect(&ctx);
-    ctx.with(|c| {
-        let mut state = crate::app::build_state_map(c, seq, &data);
-        // get-state 把字典一并给出，于是这个窗口就不欠 i18n 了（TS `noteI18nPushed`）
-        state.insert("i18n".to_string(), c.i18n.all());
-        let lang = c.i18n.lang().to_string();
-        c.broadcaster.note_i18n_pushed(&label, &lang);
-        Value::Object(state)
-    })
+    // 与广播同一条串行路径：seq 在构建时才取（AR-14）
+    crate::app::state_snapshot(&ctx, window.label())
 }
 
 /// 通道 `renderer-ready`：渲染层就绪。
@@ -34,15 +24,7 @@ pub fn get_state(window: Window, ctx: State<'_, AppContext>) -> Value {
 #[tauri::command]
 pub fn renderer_ready(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "renderer-ready");
-    let seq = ctx.next_seq();
-    let label = window.label().to_string();
-    let data = crate::app::DataPlane::collect(&ctx);
-    let emits = ctx.with(|c| {
-        let frame = crate::app::build_frame(c, seq, &data);
-        let i18n = c.i18n.json();
-        c.broadcaster.on_renderer_ready(&label, &frame, &i18n)
-    });
-    crate::app::dispatch(&app, &emits);
+    crate::app::push_renderer_ready(&app, &ctx, window.label());
     Value::Null
 }
 
