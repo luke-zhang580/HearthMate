@@ -328,6 +328,8 @@ pub struct AppContext {
     supervisor: crate::supervise::Supervisor,
     /// 悬浮层几何缓存（AR-09）。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
     overlay_geom: Mutex<Option<crate::policy::OverlayGeom>>,
+    /// 窗口丢失后的补建闸门（AR-10）。纯状态机；**持锁期间不得调窗口 API**。
+    recovery: Mutex<crate::policy::WindowRecovery>,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
     smoke: bool,
@@ -391,6 +393,7 @@ impl AppContext {
             runtime: RuntimeFlags::default(),
             supervisor: crate::supervise::Supervisor::new(),
             overlay_geom: Mutex::new(None),
+            recovery: Mutex::new(crate::policy::WindowRecovery::new()),
             paths,
             smoke,
             logger,
@@ -452,6 +455,13 @@ impl AppContext {
     pub fn overlay_geom(&self) -> Option<crate::policy::OverlayGeom> {
         *self
             .overlay_geom
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 补建闸门（AR-10）。只在算结论时短暂持锁，建窗在锁外。
+    pub fn recovery(&self) -> MutexGuard<'_, crate::policy::WindowRecovery> {
+        self.recovery
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }

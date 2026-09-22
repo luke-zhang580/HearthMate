@@ -130,7 +130,8 @@ fn current_logical_bounds(win: &tauri::WebviewWindow) -> Option<DipRect> {
 
 /// 刷新全屏层与四个面板的显隐（TS `updateOverlayVisibility`）。
 ///
-/// 全屏层该显示却不存在时会补建一次——窗口崩过之后不靠用户重启应用。
+/// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
+/// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
     let show = overlay_should_show(app);
     for panel in EXTRA_PANELS {
@@ -140,10 +141,8 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     }
     let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
     let Some(win) = crate::windows::overlay_window(app) else {
-        if overlay_show && !is_quitting(app) {
-            if let Err(e) = crate::windows::create_overlay_window(app) {
-                tracing::warn!("[overlay] 补建失败：{e}");
-            }
+        if overlay_show {
+            request_overlay_rebuild(app, overlay_show);
         }
         return;
     };
@@ -161,6 +160,60 @@ pub fn update_overlay_visibility(app: &AppHandle) {
 fn is_quitting(app: &AppHandle) -> bool {
     app.try_state::<AppContext>()
         .is_some_and(|ctx| ctx.with(|c| c.is_quitting))
+}
+
+/// 悬浮层「该显示却没有窗口」/ 窗口被销毁：经 [`policy::WindowRecovery`] 决定怎么补建（AR-10）。
+///
+/// 冷启动第一扇立即建；之后的丢失 400 ms 防抖、60 s 内至多 5 次；超预算只记一条日志。
+pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
+    use policy::{LostWindow, RecoveryPlan};
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let quitting = ctx.with(|c| c.is_quitting);
+    let now = crate::logging::now_ms();
+    let plan = ctx
+        .recovery()
+        .on_lost(LostWindow::Overlay, quitting, should_show, now);
+    match plan {
+        RecoveryPlan::CreateNow => {
+            if let Err(e) = crate::windows::create_overlay_window(app) {
+                tracing::warn!("[overlay] 创建失败：{e}");
+            }
+        }
+        RecoveryPlan::Schedule(ms) => {
+            tracing::warn!("[overlay] 悬浮层窗口丢失，{ms} ms 后补建");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                ctx.recovery().fire_overlay();
+                if is_quitting(&handle) || crate::windows::overlay_window(&handle).is_some() {
+                    return;
+                }
+                if !overlay_should_show(&handle) {
+                    tracing::info!("[overlay] 补建取消：{}", policy::SKIP_NOT_WANTED);
+                    return;
+                }
+                match crate::windows::create_overlay_window(&handle) {
+                    Ok(()) => update_overlay_visibility(&handle),
+                    Err(e) => tracing::warn!("[overlay] 补建失败：{e}"),
+                }
+            });
+        }
+        RecoveryPlan::AlreadyPending => {}
+        RecoveryPlan::Skip(reason) => {
+            if reason == policy::SKIP_STORM {
+                if ctx.recovery().should_log_storm() {
+                    tracing::error!("[overlay] 悬浮层不再补建：{reason}");
+                }
+            } else {
+                tracing::debug!("[overlay] 悬浮层不补建：{reason}");
+            }
+        }
+    }
 }
 
 /// 下发穿透状态（TS `applyOverlayIgnore`）。

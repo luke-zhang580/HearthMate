@@ -838,6 +838,165 @@ impl LostWindowRebuildGate {
     }
 }
 
+/// 丢了哪一扇窗。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostWindow {
+    Overlay,
+    Panel(ExtraPanel),
+}
+
+impl LostWindow {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            LostWindow::Overlay => "overlay",
+            LostWindow::Panel(p) => p.label(),
+        }
+    }
+}
+
+/// [`WindowRecovery`] 的结论。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryPlan {
+    /// 从没建过：立即建（冷启动的第一扇悬浮层不是「丢失」，不吃防抖）
+    CreateNow,
+    /// 起一个 `ms` 后的定时器，到点调 [`WindowRecovery::fire_overlay`] / [`WindowRecovery::fire_panels`]
+    Schedule(u64),
+    /// 已经排过一次，什么都不用做
+    AlreadyPending,
+    /// 不补建，附理由（写进日志）
+    Skip(&'static str),
+}
+
+/// 窗口丢失后的补建编排（AR-10）：[`LostWindowRebuildGate`] 真正接进来的那一层。
+///
+/// 口径与 TS `mainWindows.ts` 一致：悬浮层一道闸门，四个独立面板**共用**一道闸门
+/// （400 ms 防抖把同一阵崩溃里丢的几扇合成一次补建，60 s 内至多 5 次）。
+/// 我方主动销毁（设置关掉独立面板 / 退出清理）与用户关窗不补建；退出中不补建；
+/// 此刻本就不该显示的不补建。
+#[derive(Debug, Default)]
+pub struct WindowRecovery {
+    overlay_gate: LostWindowRebuildGate,
+    panel_gate: LostWindowRebuildGate,
+    panels_pending: Vec<ExtraPanel>,
+    owned_closing: Vec<&'static str>,
+    user_closed: Vec<&'static str>,
+    overlay_created: bool,
+    /// 崩溃风暴的日志只打一次，别每 150 ms 刷屏
+    storm_logged: bool,
+}
+
+/// 补建闸门拒绝时的理由（日志用）。
+pub const SKIP_QUITTING: &str = "应用正在退出";
+pub const SKIP_OWNED: &str = "我方主动销毁（设置关掉独立面板 / 退出清理）";
+pub const SKIP_USER: &str = "用户关闭了这扇窗";
+pub const SKIP_NOT_WANTED: &str = "此刻本就不该显示";
+pub const SKIP_STORM: &str = "60 s 内已补建 5 次（崩溃风暴），不再补建";
+
+impl WindowRecovery {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 记一次「窗口建出来了」：清掉该窗的主动 / 用户关闭标记。
+    pub fn note_created(&mut self, which: LostWindow) {
+        let label = which.label();
+        self.owned_closing.retain(|l| *l != label);
+        self.user_closed.retain(|l| *l != label);
+        if which == LostWindow::Overlay {
+            self.overlay_created = true;
+        }
+    }
+
+    /// 我方要 `destroy()` 这扇窗了（在调 destroy 之前记）。
+    pub fn note_owned_close(&mut self, which: LostWindow) {
+        let label = which.label();
+        if !self.owned_closing.contains(&label) {
+            self.owned_closing.push(label);
+        }
+        if let LostWindow::Panel(p) = which {
+            self.panels_pending.retain(|q| *q != p);
+        }
+    }
+
+    /// 用户关了这扇窗（`CloseRequested`）。
+    pub fn note_user_close(&mut self, which: LostWindow) {
+        let label = which.label();
+        if !self.user_closed.contains(&label) {
+            self.user_closed.push(label);
+        }
+    }
+
+    /// 窗口没了（`Destroyed`）或「该显示却没有窗口」：要不要补建、怎么补。
+    pub fn on_lost(
+        &mut self,
+        which: LostWindow,
+        is_quitting: bool,
+        should_be_visible: bool,
+        now_ms: i64,
+    ) -> RecoveryPlan {
+        let label = which.label();
+        let owned = self.owned_closing.contains(&label);
+        let user = self.user_closed.contains(&label);
+        if !lost_window_rebuild_allowed(is_quitting, owned, user, should_be_visible) {
+            return RecoveryPlan::Skip(if is_quitting {
+                SKIP_QUITTING
+            } else if owned {
+                SKIP_OWNED
+            } else if user {
+                SKIP_USER
+            } else {
+                SKIP_NOT_WANTED
+            });
+        }
+        if which == LostWindow::Overlay && !self.overlay_created {
+            return RecoveryPlan::CreateNow;
+        }
+        let gate = match which {
+            LostWindow::Overlay => &mut self.overlay_gate,
+            LostWindow::Panel(_) => &mut self.panel_gate,
+        };
+        let plan = match gate.request(now_ms) {
+            RebuildDecision::Schedule(ms) => {
+                self.storm_logged = false;
+                RecoveryPlan::Schedule(ms)
+            }
+            RebuildDecision::AlreadyPending => RecoveryPlan::AlreadyPending,
+            RebuildDecision::Suppressed => return RecoveryPlan::Skip(SKIP_STORM),
+        };
+        if let LostWindow::Panel(p) = which {
+            if !self.panels_pending.contains(&p) {
+                self.panels_pending.push(p);
+            }
+        }
+        plan
+    }
+
+    /// 崩溃风暴的日志该不该打（每轮风暴只打一次）。
+    pub fn should_log_storm(&mut self) -> bool {
+        !std::mem::replace(&mut self.storm_logged, true)
+    }
+
+    /// 悬浮层的防抖定时器到点：记一次尝试。
+    pub fn fire_overlay(&mut self) {
+        self.overlay_gate.fire();
+    }
+
+    /// 面板的防抖定时器到点：记一次尝试，交出这一阵里丢掉的全部面板。
+    pub fn fire_panels(&mut self) -> Vec<ExtraPanel> {
+        self.panel_gate.fire();
+        std::mem::take(&mut self.panels_pending)
+    }
+
+    /// 退出：取消一切待建。
+    pub fn cancel_all(&mut self) {
+        self.overlay_gate.cancel_pending();
+        self.panel_gate.cancel_pending();
+        self.panels_pending.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1317,6 +1476,93 @@ mod tests {
         assert_eq!(gate.request(1_000 + 60_001), RebuildDecision::Schedule(400));
         gate.cancel_pending();
         assert!(!gate.pending());
+    }
+
+    /// AR-10：闸门真正接进补建路径——首建不吃防抖；丢失后 400 ms 防抖、60 s 内至多 5 次；
+    /// 同一阵里丢的几个面板合成一次补建；主动销毁 / 用户关闭 / 退出 / 不该显示时写明理由不补建。
+    #[test]
+    fn window_recovery_debounces_budgets_and_explains_skips() {
+        use super::{
+            LostWindow, RecoveryPlan, WindowRecovery, SKIP_NOT_WANTED, SKIP_OWNED, SKIP_QUITTING,
+            SKIP_STORM, SKIP_USER,
+        };
+        let mut r = WindowRecovery::new();
+        // 冷启动第一扇悬浮层：立即建
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 1_000),
+            RecoveryPlan::CreateNow
+        );
+        r.note_created(LostWindow::Overlay);
+        // 之后丢了：防抖补建，150 ms 一拍的「该显示却没有窗口」不会每拍建一次
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_000),
+            RecoveryPlan::Schedule(400)
+        );
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_150),
+            RecoveryPlan::AlreadyPending
+        );
+        r.fire_overlay();
+        for i in 1..5 {
+            assert_eq!(
+                r.on_lost(LostWindow::Overlay, false, true, 2_000 + i * 1_000),
+                RecoveryPlan::Schedule(400)
+            );
+            r.fire_overlay();
+        }
+        // WebView2 反复崩溃：60 s 内第 6 次拒绝，日志只打一次
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 9_000),
+            RecoveryPlan::Skip(SKIP_STORM)
+        );
+        assert!(r.should_log_storm());
+        assert!(!r.should_log_storm());
+        // 跨过统计窗口后预算恢复
+        assert_eq!(
+            r.on_lost(LostWindow::Overlay, false, true, 2_000 + 60_001),
+            RecoveryPlan::Schedule(400)
+        );
+
+        // 面板：同一阵里丢的两扇合成一次补建
+        let deck = LostWindow::Panel(ExtraPanel::Deck);
+        let opp = LostWindow::Panel(ExtraPanel::Opp);
+        assert_eq!(
+            r.on_lost(deck, false, true, 5_000),
+            RecoveryPlan::Schedule(400)
+        );
+        assert_eq!(
+            r.on_lost(opp, false, true, 5_010),
+            RecoveryPlan::AlreadyPending
+        );
+        assert_eq!(r.fire_panels(), vec![ExtraPanel::Deck, ExtraPanel::Opp]);
+        assert!(r.fire_panels().is_empty(), "交出去就清空");
+
+        // 不补建的四种理由
+        assert_eq!(
+            r.on_lost(deck, true, true, 6_000),
+            RecoveryPlan::Skip(SKIP_QUITTING)
+        );
+        assert_eq!(
+            r.on_lost(deck, false, false, 6_000),
+            RecoveryPlan::Skip(SKIP_NOT_WANTED)
+        );
+        r.note_owned_close(deck);
+        assert_eq!(
+            r.on_lost(deck, false, true, 6_000),
+            RecoveryPlan::Skip(SKIP_OWNED)
+        );
+        r.note_created(deck);
+        r.note_user_close(opp);
+        assert_eq!(
+            r.on_lost(opp, false, true, 6_000),
+            RecoveryPlan::Skip(SKIP_USER)
+        );
+        // 重新建出来之后标记清掉，再丢照常补建
+        r.note_created(opp);
+        assert!(matches!(
+            r.on_lost(opp, false, true, 70_000),
+            RecoveryPlan::Schedule(_)
+        ));
     }
 
     #[test]

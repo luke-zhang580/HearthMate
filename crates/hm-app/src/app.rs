@@ -1556,6 +1556,8 @@ pub fn shutdown(app: &AppHandle) {
             // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）
             c.settings.flush();
         });
+        // 退出中不补建任何窗口（AR-10）
+        ctx.recovery().cancel_all();
         // 存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
         ctx.stores().shutdown();
         if let Some(h) = ctx.logger() {
