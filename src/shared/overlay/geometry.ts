@@ -304,8 +304,11 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
 
 /**
  * 可交互命中：面板内，或池浏览器挂在 #card-pop 上的控件；固定态提示条可点击关闭（O-10）。
- * `.secret-cands .row` 是贴屏奥秘浮窗里的候选行——宿主整块仍 pointer-events:none
- * （不能吞掉战场中央的游戏点击），只有行本身要能被点到（左键排除 / 右键大图）。
+ * `.secret-cands-list` 是贴屏奥秘浮窗里那层可滚动的候选列表——宿主整块仍
+ * pointer-events:none（不能吞掉战场中央的游戏点击），只有这层要能被点到与滚动
+ * （左键排除 / 右键大图 / 滚轮翻候选）。选到容器而不是逐行 `.secret-cands .row`：
+ * 命中走 closest()，祖先在表里即可；而矩形上报按命中节点逐个上报，
+ * 十几张候选就是十几个矩形，容器只占一个（64 矩形预算）。
  *
  * `.ohm-chips .ohm-chip` / `.ohm-handle` 同理：对手手牌标记层的舞台是一条横跨客户区
  * 上缘的透明带，整块可命中会把游戏里点对手手牌 / 英雄的操作全吞掉，只有胶囊本身与
@@ -313,7 +316,7 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
  * 一个 `.panel` 就等于把整条带报成点击黑洞。
  */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands .row, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
 /** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
 export function turnProgressScale(pct: number): number {

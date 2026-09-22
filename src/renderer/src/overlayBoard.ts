@@ -11,8 +11,9 @@
  *
  * 穿透与交互（docs/12 §4.2「奥秘助手左键排除 / 恢复仅专家模式」）：
  * 宿主 `.secret-cands` 仍然 `pointer-events: none`——它是一块贴在战场中央的透明区域，
- * 整块吃鼠标会把游戏点击全吞了。只有候选行本身 `pointer-events: auto`，并进
- * `OVERLAY_IGNORE_CLOSEST_SEL` 白名单，于是指针压在行上时才解除穿透。
+ * 整块吃鼠标会把游戏点击全吞了。承担 `pointer-events: auto` 的是内层可滚动列表
+ * `.secret-cands-list`，它进 `OVERLAY_IGNORE_CLOSEST_SEL` 白名单，于是指针压在
+ * 列表（含其中任一行）上时才解除穿透，指针落在标题行或浮窗留白上仍然穿透。
  * 行上挂三件事：左键排除 / 恢复（与专家模式面板内那份同一个 toggleSecret）、右键出大图、
  * 触发条件的 tooltip。tooltip 此前刻意不挂，理由是「锁定穿透时根本触发不了」——
  * 自绘 tip 落地后这条理由不成立了：锁定态按住 Alt 就能由坐标唤出（overlayFrame.updateAltTip）。
@@ -26,9 +27,21 @@ import { buildCardRow, type CardRowStyle } from './shared/cardRow.js';
 import { addMarks } from './overlayConstructed/ui.js';
 import { setTip } from './ui/tip.js';
 import { fmt, fmtOr, t, tOr } from './shared/i18n.js';
+import { secretPossibleCount, sortSecretCandidates } from '../../shared/overlay.js';
 import type { SecretVM } from '../../shared/types.js';
 
 const SECRET_HOST_ID = 'secret-cands';
+/**
+ * 浮窗里可滚动的候选列表。外层 `.secret-cands` 继续 `pointer-events: none`
+ * （它是贴在战场中央的一块透明区域，整块吃鼠标会把游戏点击全吞了），
+ * 由这一层承担 `pointer-events: auto` 与 `overflow-y: auto`：候选超过一屏时
+ * 此前被外层的 `overflow: hidden` 直接裁掉，后面几张连滚动条都没有。
+ *
+ * 它同时替下了白名单里的 `.secret-cands .row`：穿透命中走 `closest()`，
+ * 行的祖先在白名单里就够；而矩形上报是**逐个选择器命中节点**各报一个矩形，
+ * 换成容器后由 12 张候选的 12 个矩形收敛成 1 个（64 矩形预算）。
+ */
+const SECRET_LIST_CLASS = 'secret-cands-list';
 
 /**
  * 浮窗需要的外部能力。本模块不碰 window.api，也不自己造键盘可达性，
@@ -127,9 +140,21 @@ function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
 }
 
 /**
- * 奥秘候选浮窗。已排除的候选**留在原地**压暗，不从列表里移除：
- * 「排除了什么」和「还剩什么」一样有用，而且位置本身就是用户的记忆锚点，
- * 抽走一行会让整列上移、让人对错行。
+ * 浮窗标题行「可能 x/y」：x = 仍可能的候选数、y = 候选总数（算法复用
+ * shared 的 secretPossibleCount，与专家模式面板里那枚 `.sep-count.pill.sample` 同一个数）。
+ * 排除到只剩一张时，这一行就是答案本身；没有它，用户得自己数删除线。
+ */
+function buildSecretHead(candidates: readonly SecretVM['candidates'][number][]): HTMLElement {
+  const head = document.createElement('div');
+  head.className = 'secret-cands-head';
+  const { possible, total } = secretPossibleCount(candidates);
+  head.textContent = fmt('overlay.secretsPossible', { x: possible, y: total });
+  return head;
+}
+
+/**
+ * 奥秘候选浮窗。已排除的候选**不从列表里移除**，只沉底压暗：
+ * 「排除了什么」和「还剩什么」一样有用。
  */
 export function renderSecretCandidates(sec: SecretVM | null, on: boolean): void {
   const host = document.getElementById(SECRET_HOST_ID);
@@ -167,7 +192,15 @@ export function renderSecretCandidates(sec: SecretVM | null, on: boolean): void 
     bindSecretRow(row, k.cardId, false);
     rows.push(row);
   }
-  // 候选保持 VM 给的顺序（不把已排除的沉底）—— 见函数头：位置是锚点
-  for (const c of candidates) rows.push(buildSecretRow(c));
-  host.replaceChildren(...rows);
+  // 仍可能的在前、已排除沉底压暗（sortSecretCandidates，与专家面板里那份同一个函数）。
+  // 「位置是锚点」这条理由只在「排除几张就到头」时成立：浮窗一屏放不下十几张候选，
+  // 把已排除的留在中间等于让人在可滚动列表里绕过一堆删除线去找还剩谁。
+  for (const c of sortSecretCandidates(candidates)) rows.push(buildSecretRow(c));
+
+  const list = document.createElement('div');
+  list.className = SECRET_LIST_CLASS;
+  list.append(...rows);
+  // 候选为空（只有已确认的奥秘）时不写「可能 0/0」——那一行没有信息
+  const head = candidates.length > 0 ? buildSecretHead(candidates) : null;
+  host.replaceChildren(...(head ? [head, list] : [list]));
 }
