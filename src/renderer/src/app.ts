@@ -53,10 +53,9 @@ import {
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
 import {
-  applySkinFromSettings,
+  applySkinIfChanged as applyLiveSkinIfChanged,
   onSkinImageFailed,
   onSystemSchemeChange,
-  prefersLightScheme,
   primeSkinFromCache,
 } from './skin.js';
 import { deepLink, initDeepLink } from './ui/deepLink.js';
@@ -483,36 +482,10 @@ function toToastKind(kind: string): ToastKind {
 
 /* ---------- 皮肤注入点（§7.5「主窗」：render 循环 + 设置指纹守卫） ---------- */
 
-/**
- * 皮肤相关设置键：只有它们变了才重算 token 表并写 documentElement。
- * 与 shared/skin.SkinSettings 同表（12 键）+ overlayOpacity（`.skin-preview` 与 alpha 钳制要用）。
- */
-const SKIN_FP_KEYS: readonly (keyof AppSettings)[] = [
-  'skinPreset',
-  'skinBase',
-  'skinBgMode',
-  'skinBgColor',
-  'skinBgImage',
-  'skinBgMask',
-  'skinBgBlur',
-  'skinBgFit',
-  'skinAccent',
-  'skinClassScheme',
-  'skinSemanticScheme',
-  'skinAdvancedJson',
-  'overlayOpacity',
-];
-let lastSkinFp = '';
-
+/** 主窗注入点：指纹守卫（键表与系统深浅色、宿主一起）单源在 skin.applySkinIfChanged */
 function applySkinIfChanged(): void {
   if (!state) return;
-  const s = state.settings;
-  // 系统深浅色进指纹：skinBase === 'auto' 时它就是实际生效的基底，设置键一个都没变
-  // 也必须重算 token（媒体查询只管 CSS，本仓库的颜色全是 JS 注入的）。
-  const fp = [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme()].join('|');
-  if (fp === lastSkinFp) return;
-  lastSkinFp = fp;
-  applySkinFromSettings({ ...s, overlayOpacity: s.overlayOpacity });
+  applyLiveSkinIfChanged({ ...state.settings, overlayOpacity: state.settings.overlayOpacity });
 }
 
 /* ---------- 反馈通道（§4.3 四通道） ---------- */

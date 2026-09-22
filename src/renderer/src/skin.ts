@@ -67,11 +67,26 @@ function readLocal(key: string): string | null {
   }
 }
 
-function writeLocal(key: string, value: string): void {
+/**
+ * 本窗口最近一次写进（或读到）localStorage 的值。localStorage 是同步 IO：悬浮层每帧都会
+ * 走到皮肤注入，内容没变还照写两次，就是每帧两次同步磁盘写（UI-05）。
+ */
+const localMemo = new Map<string, string>();
+
+/** 内容变化才写；返回是否真的发生了写入 */
+function writeLocal(key: string, value: string): boolean {
+  const known = localMemo.has(key) ? localMemo.get(key) : readLocal(key);
+  if (known === value) {
+    localMemo.set(key, value);
+    return false;
+  }
   try {
     localStorage.setItem(key, value);
+    localMemo.set(key, value);
+    return true;
   } catch {
     /* 隐私模式 / 配额满：缓存只是防闪色的优化，失败不影响功能 */
+    return false;
   }
 }
 
@@ -125,10 +140,55 @@ function currentHost(): SkinHost {
 }
 
 /**
- * 应用皮肤。主窗在 render 循环的设置指纹守卫后调用；悬浮层在写 `--panel-alpha` 的同一处调用。
+ * 皮肤指纹的设置键：只有它们变了才需要重算 token 表并写 documentElement。
+ * 与 shared/skin.SkinSettings 同表（12 键）+ overlayOpacity（`.skin-preview` 与 alpha 钳制要用）。
+ * 主窗与悬浮层共用这一份（UI-05：悬浮层此前每帧整套重算）。
+ */
+export const SKIN_FP_KEYS = [
+  'skinPreset',
+  'skinBase',
+  'skinBgMode',
+  'skinBgColor',
+  'skinBgImage',
+  'skinBgMask',
+  'skinBgBlur',
+  'skinBgFit',
+  'skinAccent',
+  'skinClassScheme',
+  'skinSemanticScheme',
+  'skinAdvancedJson',
+  'overlayOpacity',
+] as const satisfies readonly (keyof SkinApplyInput)[];
+
+/**
+ * 皮肤输入指纹。系统深浅色进指纹：skinBase === 'auto' 时它就是实际生效的基底，设置键
+ * 一个都没变也必须重算（媒体查询只管 CSS，本仓库的颜色全是 JS 注入的）；宿主进指纹：
+ * 同一套设置在主窗 / 悬浮层 / 独立面板窗产出的表面 RGB 与 alpha 钳制不同。
+ */
+export function skinFingerprint(s: SkinApplyInput): string {
+  return [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme(), currentHost()].join('|');
+}
+
+/** 最近一次真正注入时的指纹（任何调用方注入都会更新它） */
+let lastSkinFp = '';
+
+/**
+ * 指纹守卫版的注入：与上次注入的指纹相同就什么都不做，返回 null。
+ * 主窗 render 循环与悬浮层每帧的窗壳刷新都走这里。
+ */
+export function applySkinIfChanged(s: SkinApplyInput): SkinApplyResult | null {
+  if (skinFingerprint(s) === lastSkinFp) return null;
+  return applySkinFromSettings(s);
+}
+
+/**
+ * 应用皮肤（无守卫，总是重算）。设置页外观组要拿回退原因时直接调；render 循环走
+ * applySkinIfChanged。
  * @returns 回退原因，供设置页外观组渲染 `.note.warn`
  */
 export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
+  // 先记指纹再算：解析抛错时同一份坏输入不会每帧重试、每帧刷 console
+  lastSkinFp = skinFingerprint(s);
   const result = resolveSkin(s);
   if (!skinEnabled()) return result;
 
@@ -233,6 +293,7 @@ export function primeSkinFromCache(): void {
 
 /** 设置页「全部重置外观」用：把注入痕迹清干净，回到 tokens.css 静态默认 */
 export function clearSkin(): void {
+  lastSkinFp = '';
   const root = document.documentElement;
   for (const key of lastKeys) root.style.removeProperty(key);
   lastKeys = [];
