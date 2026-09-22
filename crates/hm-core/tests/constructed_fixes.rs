@@ -257,6 +257,68 @@ fn cr10_created_opp_card_still_counts() {
     assert_eq!(t.cs.opp_not_in_deck_played, 1);
 }
 
+/* ─────────────── CR-13 ─────────────── */
+
+/// CR-13：对手牌库里的「生成牌」被换控进我方牌库，不能扣对手卡组剩余。
+#[test]
+fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    import_opp_deck(&mut t, 11);
+    // 对手本局洗入一张 A（生成牌）
+    feed(&mut t, &[zone(30, "A", 2, "CREATED", "DECK")]);
+    assert!(t.cs.opp_deck_generated.contains(&30));
+    feed(
+        &mut t,
+        &[PowerEvent::ControlChange {
+            entity_id: 30,
+            card_id: "A".into(),
+            from_controller: 2,
+            to_controller: 1,
+            zone: "DECK".into(),
+        }],
+    );
+    assert_eq!(t.cs.opp_entries[&11].remaining, 2, "生成牌不占原卡组");
+}
+
+/// CR-13：已扣过账的实体换控不再二次扣。
+#[test]
+fn cr13_control_change_does_not_double_debit() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    import_opp_deck(&mut t, 11);
+    t.cs.opp_deck_origin.insert(31, "A".into());
+    t.cs.opp_deck_debited.insert(31);
+    t.cs.opp_entries.get_mut(&11).expect("条目").remaining = 1;
+    feed(
+        &mut t,
+        &[PowerEvent::ControlChange {
+            entity_id: 31,
+            card_id: "A".into(),
+            from_controller: 2,
+            to_controller: 1,
+            zone: "DECK".into(),
+        }],
+    );
+    assert_eq!(t.cs.opp_entries[&11].remaining, 1);
+}
+
+/// CR-13 对照：原卡组牌换控照常扣一次。
+#[test]
+fn cr13_control_change_of_original_opp_deck_card_debits_once() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    import_opp_deck(&mut t, 11);
+    feed(
+        &mut t,
+        &[PowerEvent::ControlChange {
+            entity_id: 32,
+            card_id: "A".into(),
+            from_controller: 2,
+            to_controller: 1,
+            zone: "DECK".into(),
+        }],
+    );
+    assert_eq!(t.cs.opp_entries[&11].remaining, 1);
+}
+
 /* ─────────────── CR-48 ─────────────── */
 
 fn secret_setup() -> Tracker {

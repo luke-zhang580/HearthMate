@@ -446,7 +446,13 @@ impl Tracker {
                 // 换库通常成对且临时：不动逐张模型
                 if !from_me && to_me {
                     if !card_id.is_empty() {
-                        self.opp_dec_remaining(card_id);
+                        // 与 apply_deck_zone 同一判定：已扣过账 / 生成牌不再扣对手剩余（CR-13）
+                        if !self.cs.opp_deck_debited.contains(&entity_id) {
+                            if !self.cs.opp_deck_generated.contains(&entity_id) {
+                                self.opp_dec_remaining(card_id);
+                            }
+                            self.cs.opp_deck_debited.insert(entity_id);
+                        }
                         self.inc_created(card_id);
                     }
                     self.cs.my_deck_origin.insert(entity_id, card_id.clone());
