@@ -61,34 +61,48 @@ fn resolve_paths(app: &AppHandle) -> AppPaths {
         .resolve("locales", tauri::path::BaseDirectory::Resource)
         .ok()
         .filter(|p| p.is_dir())
-        .or_else(|| {
-            // 开发档：仓库根的 locales/
-            let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../locales")
-                .canonicalize()
-                .ok();
-            dev.filter(|p| p.is_dir())
-        })
+        .or_else(|| dev_repo_dir("locales"))
         .unwrap_or_else(|| user_data.join("locales"));
     AppPaths::from_user_data(user_data, locales)
 }
 
-/// 随包数据目录（`<appPath>/data`：卡库快照 / 衍生关系 / Firestone 包 / meta / 原型）。
+/// 开发档回落：仓库根下的 `rel` 目录（`cargo run` / `cargo test` 没有打包后的 resource 目录）。
 ///
-/// 与 [`resolve_paths`] 里的 `locales` 同口径：先 Tauri resource 目录，开发档回落仓库根。
+/// **只在 debug 构建生效**（EN-01）：`CARGO_MANIFEST_DIR` 是编译机的绝对路径，release 里回落
+/// 过去在用户机器上本来就不存在，而在出包机器上又恰好存在——曾经就是这样掩盖了「内置卡库快照
+/// 没打进安装包」。release 取不到 resource 目录就如实降级，由调用方报出来。
+fn dev_repo_dir(rel: &str) -> Option<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel)
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = rel;
+        None
+    }
+}
+
+/// 随包数据目录（`<appPath>/data`：卡库快照 / 衍生关系 / Firestone 包 / meta / 原型 / 规则表）。
+///
+/// 与 [`resolve_paths`] 里的 `locales` 同口径：先 Tauri resource 目录，debug 构建回落仓库根。
+/// 需要哪些文件由 `tauri.conf.json` 的 `bundle.resources` 保证，`scripts/verify-production-build.mjs`
+/// 逐项断言覆盖。
 fn bundled_data_dir(app: &AppHandle) -> std::path::PathBuf {
     app.path()
         .resolve("data", tauri::path::BaseDirectory::Resource)
         .ok()
         .filter(|p| p.is_dir())
-        .or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../data")
-                .canonicalize()
-                .ok()
-                .filter(|p| p.is_dir())
+        .or_else(|| dev_repo_dir("data"))
+        .unwrap_or_else(|| {
+            tracing::error!("[boot] 找不到随包数据目录（resource/data），卡库只能靠在线下载");
+            std::path::PathBuf::from("data")
         })
-        .unwrap_or_else(|| std::path::PathBuf::from("data"))
 }
 
 /// 系统 locale（TS 的 `app.getLocale()`）。读环境变量，读不到按 `en-US`。
