@@ -10,18 +10,15 @@
  *   · 所有 helper 在节点缺失（旧 HTML / 独立面板窗）时静默跳过，不抛。
  */
 
+import { svgIcon } from '../shared/dom.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** `<svg class="ic"><use href="#i-x"></use></svg>`；cls 可加尺寸档（'ic xs' / 'ic sm'） */
-export function icon(id: string, cls = 'ic'): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('class', cls);
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${id}`);
-  svg.append(use);
-  return svg;
-}
+/**
+ * `<svg class="ic"><use href="#i-x"></use></svg>`；cls 可加尺寸档（'ic xs' / 'ic sm'）。
+ * 单源 shared/dom.svgIcon（UI-19：此前这里是第四份逐字相同的实现）。
+ */
+export const icon: (id: string, cls?: string) => SVGSVGElement = svgIcon;
 
 /** 原位换 `<use href>`（不重建节点，保留 class 与位置）；缺 use 时补一个 */
 export function setIconId(svg: Element | null, id: string): void {
@@ -54,11 +51,9 @@ export function iconText(iconId: string, text: string, cls?: string): HTMLElemen
   return el;
 }
 
-const CHEV_MARKS = /^\s*[▸▾▶▼]\s*/;
-
 /**
- * 折叠标题的字符箭头 → `<svg class="chev">`（§6.4）。
- * 把 head（或其 `.sep-label`）首个文本节点开头的 ▸ / ▾ 摘掉，再在最前面插图标。
+ * 折叠标题前插 `<svg class="chev">`（§6.4）。
+ * 调用方直接写标题文字、不再先拼 ▸ / ▾ 字符再由这里正则换掉（UI-19）。
  * 幂等：已经有 `.chev` 时只换 `href`。
  */
 export function chevronize(head: HTMLElement | null, collapsed: boolean): void {
@@ -68,14 +63,6 @@ export function chevronize(head: HTMLElement | null, collapsed: boolean): void {
   if (existing) {
     setIconId(existing, id);
     return;
-  }
-  const host = head.querySelector<HTMLElement>('.sep-label') ?? head;
-  for (const node of host.childNodes) {
-    if (node.nodeType !== Node.TEXT_NODE) continue;
-    const text = node.textContent ?? '';
-    if (!CHEV_MARKS.test(text)) continue;
-    node.textContent = text.replace(CHEV_MARKS, '');
-    break;
   }
   const svg = icon(id, 'ic chev');
   head.prepend(svg);

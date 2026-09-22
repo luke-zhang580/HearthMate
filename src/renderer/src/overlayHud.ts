@@ -86,7 +86,6 @@ interface OverlayHudHost {
   scheduleRender(): void;
   makeKeyboardClickable(el: HTMLElement): void;
   bindOverlayFold(head: HTMLElement, key: string): void;
-  overlayFoldMark(key: string): string;
   overlayFold: Record<string, boolean>;
   tEnum(prefix: string, raw?: string): string;
   streamerMask: HTMLElement | null;
@@ -185,7 +184,7 @@ export function secretSection(): HTMLElement | null {
   }
   const label = document.createElement('span');
   label.className = 'sep-label';
-  label.textContent = `${ui.overlayFoldMark('secrets')} ${secretsTitle}`;
+  label.textContent = secretsTitle;
   head.append(label);
   const { possible: possibleN, total: totalN } = secretPossibleCount(sec.candidates);
   if (totalN > 0) {

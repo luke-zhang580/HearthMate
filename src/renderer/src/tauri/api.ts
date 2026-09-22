@@ -24,6 +24,7 @@
  * `src/main/preload.ts:14-55`，由 `src/main/test/tauriBridge.test.ts` 与既有
  * `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定。
  */
+import { OVERLAY_IGNORE_CLOSEST_SEL } from '../../../shared/overlay/geometry.js';
 
 /* ═══════════════════════ Tauri 全局面（withGlobalTauri: true） ═══════════════════════ */
 
@@ -316,12 +317,15 @@ export interface OverlayIgnorePayload {
 }
 
 /**
- * 白名单选择器，与 `src/shared/overlay/geometry.ts` 的 `OVERLAY_IGNORE_CLOSEST_SEL` 同源。
- * 这里不 import 该常量：本模块要能在**没有 DOM 依赖**的前提下被 Rust 侧文档引用，
- * 且 tauriBridge.test 会断言两者逐字相同（改一处必红）。
+ * 命中矩形上报的白名单选择器 = 悬浮层 webview 自己判穿透用的 `OVERLAY_IGNORE_CLOSEST_SEL`
+ * （src/shared/overlay/geometry.ts）。两者必须是同一张表：webview 认为「可点」而 Rust 侧
+ * 没收到矩形，点击就会穿到游戏里；反之则多出一块吃点击的黑洞。
+ *
+ * 此前这里抄了一份字面量，注释声称有 tauriBridge.test 做逐字相等断言——那条用例并不存在
+ * （UI-19）。geometry.ts 是无 DOM 依赖的纯模块，直接引用即可；另有 overlayRectSel.test
+ * 断言两个导出是同一个值。
  */
-export const OVERLAY_RECT_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+export const OVERLAY_RECT_SEL: string = OVERLAY_IGNORE_CLOSEST_SEL;
 
 /** 两次上报之间的最小间隔（~60 fps）。 */
 export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;

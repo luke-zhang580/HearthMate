@@ -132,7 +132,6 @@ test('墓地展开态：阵亡随从只列一次，池归属改走徽章 + 行�
       scheduleRender: () => {},
       makeKeyboardClickable: () => {},
       bindOverlayFold: () => {},
-      overlayFoldMark: () => '',
       overlayFold: {},
       tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
       streamerMask: null,
@@ -302,7 +301,6 @@ test('墓地区头：aria-expanded 跟折叠态；回车折叠后整块重建，
         el.tabIndex = 0;
       },
       bindOverlayFold: () => {},
-      overlayFoldMark: () => '',
       overlayFold: {},
       tEnum: (_p: string, raw?: string) => raw ?? '',
       streamerMask: null,

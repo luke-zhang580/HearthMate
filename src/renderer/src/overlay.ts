@@ -145,10 +145,6 @@ function rerenderKeepingFocus(head: HTMLElement): void {
   if (key && !head.isConnected) refocusKey(document, key);
 }
 
-function overlayFoldMark(key: OverlayFoldKey): string {
-  return overlayFold[key] ? '▸' : '▾';
-}
-
 /** 上一帧 myTurn（对局中），用于回合提示音 */
 let lastOverlayMyTurn = false;
 
@@ -228,7 +224,6 @@ initOverlayHud({
   scheduleRender,
   makeKeyboardClickable,
   bindOverlayFold,
-  overlayFoldMark,
   overlayFold,
   tEnum,
   streamerMask,
@@ -249,7 +244,6 @@ initOverlayConstructed({
   render,
   makeKeyboardClickable,
   bindOverlayFold,
-  overlayFoldMark,
   secretSection,
   graveSection,
   effectsSection,

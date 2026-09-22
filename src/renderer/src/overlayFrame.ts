@@ -4,6 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { hideTip, showTipAtPoint } from './ui/tip.js';
 import { clampBodyZoom } from './overlayMath.js';
+import { svgIcon } from './shared/dom.js';
 import {
   bodyZoomFromMeasure,
   bodyZoomNeedsFix,
@@ -374,13 +375,7 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
   if (!existing) {
     grip.className = 'resize-grip';
     grip.setAttribute('aria-hidden', 'true');
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'ic xs');
-    svg.setAttribute('aria-hidden', 'true');
-    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', '#i-resize');
-    svg.append(use);
-    grip.append(svg);
+    grip.append(svgIcon('i-resize', 'ic xs'));
   }
   grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;

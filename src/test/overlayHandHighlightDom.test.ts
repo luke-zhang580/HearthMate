@@ -187,7 +187,6 @@ test('卡组面板：我方手牌逐张成行，三档协同高亮跨重建与�
       updateTurnElapsed: () => {},
       ensureTurnElapsedTimer: () => {},
       bindOverlayFold: () => {},
-      overlayFoldMark: () => '',
       overlayFold: {},
       graveMineCollapsed: false,
       metaForIds: () => ({}),

@@ -806,6 +806,46 @@ test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（
   assert.deepEqual(sidebarStatusHsSlice({ ...hs, memReader: undefined }).memReader, null);
 });
 
+test('UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，四窗口不再各抄一份', async () => {
+  await withDom('<div></div>', async () => {
+    const dom = await importRenderer<{ svgIcon: unknown }>('shared/dom.js');
+    const ui = await importRenderer<{ icon: unknown }>('overlayConstructed/ui.js');
+    const matchesUi = await importRenderer<{ icon: unknown }>('appMatches/ui.js');
+    const deckLib = await importRenderer<{ mkIcon: unknown }>('appDeckLib.js');
+    assert.equal(typeof dom.svgIcon, 'function');
+    assert.equal(ui.icon, dom.svgIcon, 'overlayConstructed/ui 又长出了自己的图标实现');
+    assert.equal(matchesUi.icon, dom.svgIcon);
+    assert.equal(deckLib.mkIcon, dom.svgIcon);
+  });
+});
+
+test('UI-19：Tauri 命中矩形白名单与 webview 穿透白名单是同一张表', async () => {
+  await withDom('<div></div>', async () => {
+    const api = await importRenderer<{ OVERLAY_RECT_SEL: string }>('tauri/api.js');
+    const { OVERLAY_IGNORE_CLOSEST_SEL } = await import('../shared/overlay/geometry.js');
+    assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.panel'), '扫描面为空，断言不作数');
+    assert.equal(api.OVERLAY_RECT_SEL, OVERLAY_IGNORE_CLOSEST_SEL);
+  });
+});
+
+test('UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / ▾ 字符', async () => {
+  await withDom(
+    '<div id="h" class="sep"><span class="sep-label">奥秘 ×2</span></div>',
+    async ({ byId }) => {
+      const ui = await importRenderer<{ chevronize(h: HTMLElement, collapsed: boolean): void }>(
+        'overlayConstructed/ui.js',
+      );
+      const head = byId('h');
+      ui.chevronize(head, true);
+      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-right');
+      ui.chevronize(head, false);
+      assert.equal(head.querySelectorAll('.chev').length, 1, '重复调用要幂等');
+      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-down');
+      assert.equal(head.textContent, '奥秘 ×2');
+    },
+  );
+});
+
 /* ───────────────────────── appMatches/filters.ts ───────────────────────── */
 
 /** `.test-dist/renderer/js/appMatches/filters.js` 的消费面 */

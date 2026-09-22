@@ -8,6 +8,7 @@
  */
 import { fmtOr, tOr } from './i18n.js';
 import { errorText } from '../../../shared/format.js';
+import { svgIcon } from './dom.js';
 
 type FatalKind = 'init' | 'unhandled';
 
@@ -29,12 +30,7 @@ function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
     'background:var(--hm-err-soft,rgba(120,24,32,.94));color:var(--hm-err-text,#fff);' +
     'border-bottom:1px solid var(--hm-err-line,transparent);' +
     'font:13px/1.4 var(--hm-font,sans-serif)';
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.setAttribute('class', 'ic lg f');
-  icon.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', '#i-err-f');
-  icon.append(use);
+  const icon = svgIcon('i-err-f', 'ic lg f');
   text = document.createElement('span');
   text.id = 'fatal-banner-text';
   text.className = 'txt';
@@ -43,12 +39,7 @@ function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
   dismiss.id = 'fatal-banner-dismiss';
   dismiss.className = 'btn ghost';
   // 文案槽结构与 index.html 一致：图标是兄弟 <svg>，文案在内层 <span>（§2.4 按钮结构）
-  const closeIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  closeIcon.setAttribute('class', 'ic');
-  closeIcon.setAttribute('aria-hidden', 'true');
-  const closeUse = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  closeUse.setAttribute('href', '#i-close');
-  closeIcon.append(closeUse);
+  const closeIcon = svgIcon('i-close');
   const label = document.createElement('span');
   label.textContent = tOr('fatal.dismiss', 'Dismiss');
   dismiss.append(closeIcon, label);
