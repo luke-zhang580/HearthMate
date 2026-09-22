@@ -17,6 +17,7 @@
     "clickThroughLocked": false,
     "showOpponentPanel": true,
     "showSecrets": true,
+    "showOppHandMarkers": true,
     "showCounters": false,
     "counterModes": {
       "fatigue": {
@@ -266,6 +267,10 @@
       "y": -1
     },
     "overlayPosMulligan": {
+      "x": -1,
+      "y": -1
+    },
+    "overlayPosOppHandMarkers": {
       "x": -1,
       "y": -1
     },
