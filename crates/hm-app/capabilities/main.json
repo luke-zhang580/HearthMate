@@ -55,6 +55,7 @@
     "allow-skin-preset-save",
     "allow-skin-preset-rename",
     "allow-skin-preset-delete",
-    "allow-skin-preset-select"
+    "allow-skin-preset-select",
+    "allow-renderer-log"
   ]
 }

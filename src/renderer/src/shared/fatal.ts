@@ -5,12 +5,63 @@
  * 提示落在页面顶部可见横幅；state 可能为 null（getState 失败），文案走 fmtOr 英文回退，
  * locale 就绪时双语（fatal.init / fatal.unhandled / fatal.dismiss）。
  * 页面没有 #fatal-banner 节点时动态创建（悬浮层 HTML 无需改动，样式由各窗口 CSS 的 .fatal-banner 提供）。
+ *
+ * EN-07：release 包没有 stderr，渲染层异常只在 devtools 里可见。入口模块拿到 api 后调一次
+ * `setRendererLogSink`，此后横幅之外每条异常同时经 `renderer-log` 落到主进程滚动日志
+ * （主进程侧按条数 / 秒限流，超额只计数）。sink 就位前的异常先排进一个小缓冲，就位时补发。
  */
 import { fmtOr, tOr } from './i18n.js';
 import { errorText } from '../../../shared/format.js';
 import { svgIcon } from './dom.js';
 
 type FatalKind = 'init' | 'unhandled';
+
+/** 渲染层日志出口：`api.rendererLog`。 */
+export type RendererLogSink = (level: 'error' | 'warn', message: string) => unknown;
+
+/** 单条上报的长度上限（主进程另有截断；这里先截，免得一条巨型栈占满 IPC）。 */
+export const RENDERER_LOG_MAX_CHARS = 4000;
+/** sink 就位前最多缓冲几条（入口模块初始化期的异常）。 */
+const PENDING_MAX = 10;
+
+let logSink: RendererLogSink | null = null;
+const pending: Array<[level: 'error' | 'warn', message: string]> = [];
+
+function deliver(sink: RendererLogSink, level: 'error' | 'warn', message: string): void {
+  try {
+    const out = sink(level, message);
+    // 日志通道自己失败不能再制造一条未处理拒绝（否则 unhandledrejection → 上报 → 拒绝 … 循环）
+    if (out && typeof (out as Promise<unknown>).catch === 'function') {
+      (out as Promise<unknown>).catch(() => undefined);
+    }
+  } catch {
+    // 同上：吞掉
+  }
+}
+
+/** 设定 / 清除日志出口；设定时把缓冲里的早期异常按序补发。 */
+export function setRendererLogSink(sink: RendererLogSink | null): void {
+  logSink = sink;
+  if (!sink) return;
+  for (const [level, message] of pending.splice(0)) deliver(sink, level, message);
+}
+
+/** 一条异常的上报正文：`<kind>: <消息>` + 栈（有则附），截到上限。 */
+export function rendererLogText(kind: string, err: unknown): string {
+  const stack = err instanceof Error && typeof err.stack === 'string' ? `\n${err.stack}` : '';
+  return `${kind}: ${errorText(err)}${stack}`.slice(0, RENDERER_LOG_MAX_CHARS);
+}
+
+/** 把一条渲染层异常交给主进程日志（sink 未就位时缓冲，满了丢最老的）。 */
+export function reportRendererError(kind: string, err: unknown): void {
+  const message = rendererLogText(kind, err);
+  if (logSink) {
+    deliver(logSink, 'error', message);
+    return;
+  }
+  if (pending.length >= PENDING_MAX) pending.shift();
+  pending.push(['error', message]);
+}
 
 function ensureBanner(): { banner: HTMLElement; text: HTMLElement } {
   let banner = document.getElementById('fatal-banner');
@@ -61,6 +112,7 @@ function bindDismiss(btn: HTMLElement | null): void {
 /** 页面顶部可见提示；重复调用覆盖为最新一条 */
 export function showFatalBanner(err: unknown, kind: FatalKind = 'init'): void {
   console.error('[renderer] fatal', kind, err);
+  reportRendererError(`[renderer] ${kind}`, err);
   let nodes: { banner: HTMLElement; text: HTMLElement };
   try {
     nodes = ensureBanner();

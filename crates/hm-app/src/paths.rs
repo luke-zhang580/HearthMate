@@ -90,6 +90,15 @@ pub fn asset_scope_dirs(user_data: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// 启动最早期（还没有 `AppHandle`）用的日志目录（EN-07）。取不到平台基目录时与
+/// `app::resolve_paths` 同口径退到临时目录，保证 `run()` 与 `boot()` 写的是同一处。
+#[must_use]
+pub fn early_logs_dir() -> PathBuf {
+    user_data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join(PRODUCT_NAME))
+        .join(crate::logging::LOG_DIR_NAME)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{asset_scope_dirs, skins_dir, user_data_dir_from, EnvVars, PRODUCT_NAME};

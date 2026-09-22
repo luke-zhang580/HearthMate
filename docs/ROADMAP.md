@@ -20,7 +20,7 @@
 `src/renderer/src/tauri/api.ts`。**金标从此是 Rust 回归快照**（`fixtures/golden/**` 由 `hm-golden`
 整局回放对拍，重录 / bless 走 Rust 侧的金标工具），不再由 TS 的 `dump-golden` 产出。
 
-**Rust 版的对齐度**：55 条 IPC 命令全部登记并与前端 shim 的入参表逐条对拍；其中 1 条（`simulate-bg-battle`）
+**Rust 版的对齐度**：56 条 IPC 命令全部登记并与前端 shim 的入参表逐条对拍；其中 1 条（`simulate-bg-battle`）
 按裁决恒返回 `unsupported`。Windows 真机已核：内存读取、跟窗、穿透、Firestone 本机解包、任务栏闪烁接线。
 逐项差异见 [REVIEW.md §3](REVIEW.md)。
 

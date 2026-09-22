@@ -1,0 +1,227 @@
+//! 渲染层日志通道 `renderer-log`（EN-07）。
+//!
+//! release 包没有 stderr、悬浮层没有 devtools：渲染层的 `error` / `unhandledrejection`
+//! 此前只画横幅，不落盘，诊断包里看不到。这条通道把它们写进主进程的滚动日志
+//! （随即经 [`crate::logging`] 的脱敏、截断与同消息折叠）。
+//!
+//! 所有窗口角色可用，因此必须限流：一个死循环里抛错的面板每帧都会来一条。
+//! 进程内一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`] 条 / [`RENDERER_LOG_WINDOW_MS`]），
+//! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
+//! 累计数进诊断包的 `state.redacted.json`。
+
+use std::sync::{LazyLock, Mutex};
+
+use serde_json::{json, Value};
+use tauri::Window;
+
+use crate::guard;
+use crate::ipc::{reply, validate::RateLimiter};
+
+/// 限流窗口。
+pub const RENDERER_LOG_WINDOW_MS: i64 = 1000;
+/// 每个窗口最多放行几条。
+pub const RENDERER_LOG_MAX_PER_WINDOW: usize = 20;
+/// 单条正文上限（字符）；前端先截一次，这里再兜底。
+pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
+
+/// 日志级别：渲染层只报这三档。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RendererLogLevel {
+    Error,
+    Warn,
+    Info,
+}
+
+/// 校验后的一条渲染层日志。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RendererLogEntry {
+    pub level: RendererLogLevel,
+    pub message: String,
+}
+
+/// `{ level, message }` → [`RendererLogEntry`]。级别不认识、正文不是字符串或为空都拒。
+///
+/// 正文是自由文本，要防日志注入：控制字符换成空格，换行保留但续行前缀 `  | `，
+/// 伪造不出一整行带时间戳的日志。
+#[must_use]
+pub fn parse_renderer_log(raw: Option<&Value>) -> Option<RendererLogEntry> {
+    let obj = raw?.as_object()?;
+    let level = match obj.get("level")?.as_str()? {
+        "error" => RendererLogLevel::Error,
+        "warn" => RendererLogLevel::Warn,
+        "info" => RendererLogLevel::Info,
+        _ => return None,
+    };
+    let text = obj.get("message")?.as_str()?;
+    let mut message = String::with_capacity(text.len().min(RENDERER_LOG_MAX_CHARS));
+    for (n, c) in text.chars().enumerate() {
+        if n >= RENDERER_LOG_MAX_CHARS {
+            message.push_str("…[truncated]");
+            break;
+        }
+        match c {
+            '\n' => message.push_str("\n  | "),
+            '\r' => {}
+            c if c.is_control() => message.push(' '),
+            c => message.push(c),
+        }
+    }
+    let message = message.trim_end().to_string();
+    (!message.is_empty()).then_some(RendererLogEntry { level, message })
+}
+
+/// 限流闸 + 计数。
+#[derive(Debug)]
+pub struct RendererLogGate {
+    limiter: RateLimiter,
+    accepted: u64,
+    dropped: u64,
+    dropped_since_accept: u64,
+}
+
+impl Default for RendererLogGate {
+    fn default() -> Self {
+        RendererLogGate {
+            limiter: RateLimiter::new(RENDERER_LOG_WINDOW_MS, RENDERER_LOG_MAX_PER_WINDOW),
+            accepted: 0,
+            dropped: 0,
+            dropped_since_accept: 0,
+        }
+    }
+}
+
+impl RendererLogGate {
+    /// 放行返回 `Some(自上一条放行以来丢了几条)`；超额返回 `None` 并计一次 `dropped`。
+    pub fn admit(&mut self, now_ms: i64) -> Option<u64> {
+        if self.limiter.allow(now_ms) {
+            self.accepted += 1;
+            Some(std::mem::take(&mut self.dropped_since_accept))
+        } else {
+            self.dropped += 1;
+            self.dropped_since_accept += 1;
+            None
+        }
+    }
+
+    /// `{ accepted, dropped }`（诊断包用）。
+    #[must_use]
+    pub fn stats(&self) -> Value {
+        json!({ "accepted": self.accepted, "dropped": self.dropped })
+    }
+}
+
+/// 进程内唯一的闸。放在静态里而不是 `manage`：诊断包导出与命令体都要读，且不依赖装配顺序。
+static GATE: LazyLock<Mutex<RendererLogGate>> =
+    LazyLock::new(|| Mutex::new(RendererLogGate::default()));
+
+fn with_gate<T>(f: impl FnOnce(&mut RendererLogGate) -> T) -> T {
+    match GATE.lock() {
+        Ok(mut g) => f(&mut g),
+        Err(p) => f(&mut p.into_inner()),
+    }
+}
+
+/// 当前计数快照（`state.redacted.json` 的 `rendererLog`）。
+#[must_use]
+pub fn renderer_log_stats() -> Value {
+    with_gate(|g| g.stats())
+}
+
+/// 通道 `renderer-log`：渲染层异常 / 警告落主进程日志。
+///
+/// 返回 `{ ok:true }`；被限流时 `{ ok:false, error:'rate' }`；入参不合法 `invalid`。
+#[tauri::command]
+pub fn renderer_log(window: Window, payload: Option<Value>) -> Value {
+    guard!(window, "renderer-log");
+    let Some(entry) = parse_renderer_log(payload.as_ref()) else {
+        return reply::invalid();
+    };
+    let Some(skipped) = with_gate(|g| g.admit(crate::logging::now_ms())) else {
+        return reply::err("rate");
+    };
+    let label = window.label();
+    let suffix = if skipped > 0 {
+        format!("（此前限流丢弃 {skipped} 条）")
+    } else {
+        String::new()
+    };
+    let msg = &entry.message;
+    match entry.level {
+        RendererLogLevel::Error => tracing::error!("[renderer:{label}] {msg}{suffix}"),
+        RendererLogLevel::Warn => tracing::warn!("[renderer:{label}] {msg}{suffix}"),
+        RendererLogLevel::Info => tracing::info!("[renderer:{label}] {msg}{suffix}"),
+    }
+    reply::ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        parse_renderer_log, RendererLogGate, RendererLogLevel, RENDERER_LOG_MAX_CHARS,
+        RENDERER_LOG_MAX_PER_WINDOW, RENDERER_LOG_WINDOW_MS,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn parse_accepts_three_levels_and_rejects_junk() {
+        let e = parse_renderer_log(Some(&json!({ "level": "error", "message": "boom" })))
+            .expect("合法");
+        assert_eq!(e.level, RendererLogLevel::Error);
+        assert_eq!(e.message, "boom");
+        assert!(parse_renderer_log(Some(&json!({ "level": "warn", "message": "w" }))).is_some());
+        assert!(parse_renderer_log(Some(&json!({ "level": "info", "message": "i" }))).is_some());
+        for bad in [
+            json!(null),
+            json!("boom"),
+            json!({ "level": "fatal", "message": "x" }),
+            json!({ "level": "error" }),
+            json!({ "level": "error", "message": 5 }),
+            json!({ "level": "error", "message": "   " }),
+        ] {
+            assert!(parse_renderer_log(Some(&bad)).is_none(), "{bad}");
+        }
+        assert!(parse_renderer_log(None).is_none());
+    }
+
+    /// 自由文本不能伪造日志行：换行后加续行前缀，控制字符抹成空格，超长截断。
+    #[test]
+    fn parse_neutralises_line_injection_and_truncates() {
+        let e = parse_renderer_log(Some(&json!({
+            "level": "error",
+            "message": "a\r\n2026-01-01T00:00:00.000Z [ERROR] forged\u{7}x",
+        })))
+        .expect("合法");
+        assert_eq!(
+            e.message,
+            "a\n  | 2026-01-01T00:00:00.000Z [ERROR] forged x"
+        );
+        let long = "x".repeat(RENDERER_LOG_MAX_CHARS + 50);
+        let e =
+            parse_renderer_log(Some(&json!({ "level": "warn", "message": long }))).expect("合法");
+        assert!(e.message.ends_with("…[truncated]"));
+        assert_eq!(
+            e.message.chars().count(),
+            RENDERER_LOG_MAX_CHARS + "…[truncated]".chars().count()
+        );
+    }
+
+    /// 条数 / 秒限流：超额只计数，下一条放行时带出丢了几条；窗口滑过后恢复。
+    #[test]
+    fn gate_limits_per_second_and_counts_dropped() {
+        let mut g = RendererLogGate::default();
+        for _ in 0..RENDERER_LOG_MAX_PER_WINDOW {
+            assert_eq!(g.admit(1_000), Some(0));
+        }
+        assert_eq!(g.admit(1_000), None);
+        assert_eq!(g.admit(1_500), None);
+        assert_eq!(g.admit(1_999), None);
+        assert_eq!(
+            g.stats(),
+            json!({ "accepted": RENDERER_LOG_MAX_PER_WINDOW, "dropped": 3 })
+        );
+        // 窗口滑过：放行，并报告此前丢的 3 条（只报一次）
+        assert_eq!(g.admit(1_000 + RENDERER_LOG_WINDOW_MS + 1), Some(3));
+        assert_eq!(g.admit(1_000 + RENDERER_LOG_WINDOW_MS + 2), Some(0));
+        assert_eq!(g.stats()["dropped"], 3);
+    }
+}

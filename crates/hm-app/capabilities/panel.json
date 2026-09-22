@@ -17,6 +17,7 @@
     "allow-simulate-bg-battle",
     "allow-focus-main",
     "allow-overlay-hint-shown",
-    "allow-overlay-notify"
+    "allow-overlay-notify",
+    "allow-renderer-log"
   ]
 }

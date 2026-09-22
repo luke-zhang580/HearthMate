@@ -37,6 +37,13 @@ pub const LOG_KEEP_FILES: usize = 5;
 pub const LOG_MAX_ENTRY: usize = 8192;
 /// 连续写失败达到此数即停写（磁盘满 / 无权限）。
 pub const LOG_MAX_WRITE_ERRORS: u32 = 5;
+/// 同消息折叠窗口（EN-15）：窗口内同一条（去掉时间戳后逐字相同）只落首条，
+/// 窗口过后（或被挤出、或关闭时）补一行「重复 N 次」。
+pub const LOG_DEDUP_WINDOW_MS: i64 = 30_000;
+/// 同时跟踪的不同消息数；满了先结算最老的一条。
+pub const LOG_DEDUP_SLOTS: usize = 16;
+/// 「重复 N 次」一行里带出的原文预览长度（字符）。
+const LOG_DEDUP_PREVIEW_CHARS: usize = 160;
 
 /// 日志级别，与 TS `LogLevel` 同集合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +105,8 @@ pub struct RotationPlan {
     pub renames: Vec<(String, String)>,
 }
 
-/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth。
+/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth，
+/// 以及用户主目录前缀（EN-12，见 [`redact_home_paths`]；TS 版没有这一步）。
 ///
 /// 诊断包是要发给别人的，这三类必须在写盘那一刻就抹掉。用手写扫描而不是 `regex`：
 /// 这个函数在每一条日志上跑，不该为三条固定模式去过一遍正则引擎。
@@ -131,6 +139,166 @@ pub fn redact_log_text(text: &str) -> String {
             continue;
         }
         // 非 ASCII 起始字节：整个 UTF-8 序列一起搬，别把字符切碎
+        let step = utf8_len(bytes[i]);
+        out.push_str(&text[i..(i + step).min(text.len())]);
+        i += step;
+    }
+    // EN-12：最后把主目录前缀换成占位符（userData / hsPath / logsDir 等启动日志都经过这里）
+    redact_home_paths(&out, process_homes())
+}
+
+/// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
+pub const HOME_PLACEHOLDER: &str = "<HOME>";
+
+/// 一个主目录的几种书写形态：原样、`\`→`/`（file URL / 正斜杠 API）、`\`→`\\`
+/// （`{:?}` 与 JSON 转义）。去掉尾随分隔符；根目录与盘符根（`/`、`C:\`）返回空——
+/// 拿它当前缀会把整段日志里所有路径换掉。
+#[must_use]
+pub fn home_variants(home: &str) -> Vec<String> {
+    let trimmed = home.trim().trim_end_matches(['\\', '/']);
+    let rest = trimmed.trim_start_matches(['\\', '/']);
+    let rest = match rest.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => &rest[2..],
+        _ => rest,
+    };
+    if rest.trim_matches(['\\', '/']).is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![trimmed.to_string()];
+    if trimmed.contains('\\') {
+        for v in [trimmed.replace('\\', "/"), trimmed.replace('\\', "\\\\")] {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    // 长的先试：`\\` 形态比单反斜杠形态长，先匹配才不会只吃掉半截
+    out.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    out
+}
+
+/// 本进程的主目录前缀（`%USERPROFILE%`、`$HOME`），首次用到时读一次环境变量。
+fn process_homes() -> &'static [String] {
+    static HOMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    HOMES.get_or_init(|| {
+        let mut out: Vec<String> = Vec::new();
+        for key in ["USERPROFILE", "HOME"] {
+            let Ok(v) = std::env::var(key) else { continue };
+            for h in home_variants(&v) {
+                if !out.contains(&h) {
+                    out.push(h);
+                }
+            }
+        }
+        out.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        out
+    })
+}
+
+/// 路径开头允许出现的前一个字节：行首、空白、引号、赋值 / 括号 / 分隔标点，以及 `/`
+/// （`file:///C:/Users/…`）。前一个是字母数字时不算路径开头——`https://x.com/home/page`
+/// 里的 `/home/` 是 URL 路径段，不是主目录。
+fn path_start_ok(bytes: &[u8], at: usize) -> bool {
+    at == 0
+        || matches!(
+            bytes[at - 1],
+            b' ' | b'\t'
+                | b'\n'
+                | b'\r'
+                | b'"'
+                | b'\''
+                | b'`'
+                | b'='
+                | b'('
+                | b'['
+                | b'{'
+                | b'<'
+                | b','
+                | b';'
+                | b':'
+                | b'/'
+        )
+}
+
+/// 前缀后面必须是路径边界：结尾、分隔符或非名字字符（`/home/me` 不能吃掉 `/home/meg`）。
+fn path_boundary(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at).is_none_or(|b| {
+        !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.') || *b >= 0x80)
+    })
+}
+
+/// 分隔符：`/`、`\` 或转义后的 `\\`。
+fn sep_len(bytes: &[u8], at: usize) -> Option<usize> {
+    match bytes.get(at) {
+        Some(b'/') => Some(1),
+        Some(b'\\') => Some(if bytes.get(at + 1) == Some(&b'\\') {
+            2
+        } else {
+            1
+        }),
+        _ => None,
+    }
+}
+
+/// 用户名那一段：到下一个分隔符 / 引号 / 空白 / 闭括号为止（非 ASCII 用户名整段吃掉）。
+fn user_segment_len(bytes: &[u8], from: usize) -> usize {
+    let mut n = 0usize;
+    while let Some(&b) = bytes.get(from + n) {
+        if matches!(
+            b,
+            b'\\' | b'/' | b'"' | b'\'' | b'`' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
+        ) || b.is_ascii_whitespace()
+            || b.is_ascii_control()
+        {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+/// 不依赖环境变量的通用形态：`X:\Users\<名>`、`/home/<名>`、`/Users/<名>`。
+/// 返回整段（含用户名、不含其后的分隔符）的字节数。
+fn generic_user_dir_len(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = at;
+    if bytes.get(j).is_some_and(u8::is_ascii_alphabetic) && bytes.get(j + 1) == Some(&b':') {
+        j += 2;
+        j += sep_len(bytes, j)?;
+        j += match_prefix_ci(text, j, "users")?;
+    } else {
+        if bytes.get(j) != Some(&b'/') {
+            return None;
+        }
+        j += 1;
+        j += match_prefix_ci(text, j, "home").or_else(|| match_prefix_ci(text, j, "users"))?;
+    }
+    j += sep_len(bytes, j)?;
+    let seg = user_segment_len(bytes, j);
+    (seg > 0).then_some(j + seg - at)
+}
+
+/// 把主目录前缀换成 [`HOME_PLACEHOLDER`]（EN-12）。
+///
+/// 两种来源：`homes`（本进程的 `%USERPROFILE%` / `$HOME` 及其变体，覆盖改过位置的主目录）
+/// 与通用的 `X:\Users\<名>` / `/home/<名>` / `/Users/<名>`（覆盖别的账户、别的机器的路径）。
+/// 不在主目录下的绝对路径（如 `D:\Games\Hearthstone`）保留——安装目录是排查要看的。
+#[must_use]
+pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if text.is_char_boundary(i) && path_start_ok(bytes, i) {
+            let env_hit = homes
+                .iter()
+                .find_map(|h| match_prefix_ci(text, i, h).filter(|n| path_boundary(bytes, i + n)));
+            if let Some(len) = env_hit.or_else(|| generic_user_dir_len(text, i)) {
+                out.push_str(HOME_PLACEHOLDER);
+                i += len;
+                continue;
+            }
+        }
         let step = utf8_len(bytes[i]);
         out.push_str(&text[i..(i + step).min(text.len())]);
         i += step;
@@ -232,9 +400,31 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// 折叠中的一条消息。
+#[derive(Debug)]
+struct RepeatSlot {
+    /// 去掉时间戳后的整行（级别 + 正文）
+    key: String,
+    /// 首条落盘的时刻
+    since_ms: i64,
+    /// 窗口内被吞掉的次数
+    suppressed: u64,
+}
+
+/// 折叠键：去掉行首时间戳（`tracing` fmt 层每行都不同），其余逐字比较。
+fn dedup_key(line: &str) -> &str {
+    if line.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        if let Some((_, rest)) = line.split_once(char::is_whitespace) {
+            return rest.trim_start();
+        }
+    }
+    line
+}
+
 /// 按大小轮转的文件 appender（TS `RollingFileLogger`）。
 ///
 /// 任何 I/O 失败只计数，绝不抛回调用方——日志落盘不能反过来打断业务。
+/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条（EN-15，TS 版没有这一步）。
 #[derive(Debug)]
 pub struct RollingFileLogger {
     dir: PathBuf,
@@ -246,6 +436,10 @@ pub struct RollingFileLogger {
     write_errors: u32,
     closed: bool,
     last_error: Option<String>,
+    /// 时钟（测试注入；生产是 [`now_ms`]）
+    clock: fn() -> i64,
+    /// 折叠中的消息（按首条时刻从旧到新）
+    repeats: Vec<RepeatSlot>,
 }
 
 impl RollingFileLogger {
@@ -276,7 +470,16 @@ impl RollingFileLogger {
             write_errors: 0,
             closed: false,
             last_error: None,
+            clock: now_ms,
+            repeats: Vec::new(),
         }
+    }
+
+    /// 换时钟（测试用：驱动折叠窗口而不真等 30 秒）。
+    #[must_use]
+    pub fn with_clock(mut self, clock: fn() -> i64) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// 当前日志文件的绝对路径。
@@ -303,25 +506,83 @@ impl RollingFileLogger {
         self.write_errors >= LOG_MAX_WRITE_ERRORS
     }
 
-    /// 写一条（自带时间戳、级别、脱敏与截断）。
+    /// 写一条（自带时间戳、级别、脱敏与截断；窗口内重复的折叠掉）。
     pub fn write(&mut self, level: LogLevel, body: &str) {
-        let line = format_log_line(
-            level,
-            &iso_ms(now_ms()),
-            &format_log_body(body, self.max_entry),
-        );
+        let now = (self.clock)();
+        let body = format_log_body(body, self.max_entry);
+        let key = format!("[{}] {body}", level.as_upper());
+        if !self.admit(&key, now) {
+            return;
+        }
+        let line = format_log_line(level, &iso_ms(now), &body);
         self.append(line.as_bytes());
     }
 
-    /// 写已经成行的原始字节（`tracing` 的 fmt 层走这条）。仍然过脱敏与截断。
+    /// 写已经成行的原始字节（`tracing` 的 fmt 层走这条）。仍然过脱敏、截断与折叠。
     pub fn append_formatted(&mut self, raw: &[u8]) {
         let text = String::from_utf8_lossy(raw);
         let trimmed = text.trim_end_matches(['\n', '\r']);
         if trimmed.is_empty() {
             return;
         }
+        let now = (self.clock)();
         let mut line = format_log_body(trimmed, self.max_entry);
+        let key = dedup_key(&line).to_string();
+        if !self.admit(&key, now) {
+            return;
+        }
         line.push('\n');
+        self.append(line.as_bytes());
+    }
+
+    /// 折叠闸：先结算过期的槽位；同键在窗口内 → 计数并吞掉；否则占一个新槽位放行。
+    fn admit(&mut self, key: &str, now: i64) -> bool {
+        if self.closed || self.stopped() {
+            return false;
+        }
+        self.settle_repeats(now, false);
+        if let Some(slot) = self.repeats.iter_mut().find(|s| s.key == key) {
+            slot.suppressed += 1;
+            return false;
+        }
+        if self.repeats.len() >= LOG_DEDUP_SLOTS {
+            let oldest = self.repeats.remove(0);
+            self.write_repeat_summary(&oldest, now);
+        }
+        self.repeats.push(RepeatSlot {
+            key: key.to_string(),
+            since_ms: now,
+            suppressed: 0,
+        });
+        true
+    }
+
+    /// 结算槽位：`all` 为真时全部结算（关闭时），否则只结算窗口已过的。
+    fn settle_repeats(&mut self, now: i64, all: bool) {
+        if self.repeats.is_empty() {
+            return;
+        }
+        let (done, keep): (Vec<RepeatSlot>, Vec<RepeatSlot>) = std::mem::take(&mut self.repeats)
+            .into_iter()
+            .partition(|s| all || now - s.since_ms >= LOG_DEDUP_WINDOW_MS);
+        self.repeats = keep;
+        for slot in &done {
+            self.write_repeat_summary(slot, now);
+        }
+    }
+
+    /// 「重复 N 次」一行（有被吞掉的才写）。直接 append，不再过折叠闸。
+    fn write_repeat_summary(&mut self, slot: &RepeatSlot, now: i64) {
+        if slot.suppressed == 0 {
+            return;
+        }
+        let preview: String = slot.key.chars().take(LOG_DEDUP_PREVIEW_CHARS).collect();
+        let secs = (now - slot.since_ms).max(0) / 1000;
+        let body = format!(
+            "[log] 上一条重复 {} 次（{secs} 秒内已折叠）：{preview}",
+            slot.suppressed
+        );
+        let line = format_log_line(LogLevel::Info, &iso_ms(now), &body);
         self.append(line.as_bytes());
     }
 
@@ -365,8 +626,12 @@ impl RollingFileLogger {
         self.size = 0;
     }
 
-    /// 关闭（此后 [`Self::write`] 静默丢弃）。
+    /// 关闭（此后 [`Self::write`] 静默丢弃）。折叠中的计数先结算落盘。
     pub fn close(&mut self) {
+        if !self.closed {
+            let now = (self.clock)();
+            self.settle_repeats(now, true);
+        }
         self.closed = true;
     }
 
@@ -472,6 +737,22 @@ pub fn init_tracing(dir: Option<PathBuf>) -> Option<LogHandle> {
     Some(handle)
 }
 
+/// 进程级一次性初始化：`tracing` + panic hook（EN-07）。
+///
+/// [`crate::run`] 在建 `tauri::Builder` 之前就调它（不依赖 `AppHandle`），于是插件初始化
+/// panic、`Builder::build` 失败都能落盘；[`crate::app::boot`] 再调一次时直接拿回同一个
+/// 句柄——`init_tracing` 本身不可重入（全局 subscriber 只能设一次，第二次返回 `None`）。
+pub fn init_logging_once(dir: Option<PathBuf>) -> Option<LogHandle> {
+    static GLOBAL: std::sync::OnceLock<Option<LogHandle>> = std::sync::OnceLock::new();
+    GLOBAL
+        .get_or_init(|| {
+            let handle = init_tracing(dir);
+            install_panic_hook(handle.clone());
+            handle
+        })
+        .clone()
+}
+
 /// 崩溃兜底（TS `main.ts` 的 `uncaughtException` / `unhandledRejection` 续命分支）：
 /// panic 落盘后**不**中止进程——Electron 版是抓住异常继续跑的，而 `panic = "unwind"`
 /// 下单条 Tauri 命令 panic 只该废掉那条命令。
@@ -484,12 +765,38 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
         let payload = panic_payload_text(info.payload());
         let body = format!("[panic] {location}: {payload}");
         if let Some(h) = handle.as_ref() {
-            if let Ok(mut lg) = h.lock() {
-                lg.write(LogLevel::Error, &body);
-            }
+            let _ = log_panic_line(h, &body);
         }
         previous(info);
     }));
+}
+
+/// panic 时取 logger 的重试次数与间隔：别的线程正在写一行时稍等，同线程持锁（panic 发生在
+/// 写日志途中）时放弃——`lock()` 在那种情况下会自锁，整个进程卡死在 panic hook 里（EN-15）。
+const PANIC_LOCK_ATTEMPTS: u32 = 20;
+const PANIC_LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// 把 panic 那一行写进日志；拿不到锁返回 `false`（stderr 那一份仍由上一个 hook 打出）。
+pub fn log_panic_line(handle: &LogHandle, body: &str) -> bool {
+    for attempt in 0..PANIC_LOCK_ATTEMPTS {
+        match handle.try_lock() {
+            Ok(mut lg) => {
+                lg.write(LogLevel::Error, body);
+                return true;
+            }
+            // 毒化：上一个持锁者已经 panic 退出，数据仍可用
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                p.into_inner().write(LogLevel::Error, body);
+                return true;
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if attempt + 1 < PANIC_LOCK_ATTEMPTS {
+                    std::thread::sleep(PANIC_LOCK_BACKOFF);
+                }
+            }
+        }
+    }
+    false
 }
 
 fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
@@ -505,8 +812,9 @@ fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        civil_from_days, format_log_body, format_log_line, iso_ms, redact_log_text,
-        rotated_log_name, rotation_plan, LogLevel, RollingFileLogger,
+        civil_from_days, dedup_key, format_log_body, format_log_line, home_variants, iso_ms,
+        log_panic_line, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
+        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
     };
 
     #[test]
@@ -558,6 +866,81 @@ mod tests {
         assert_eq!(redact_log_text("oauth: "), "oauth: ");
     }
 
+    /// EN-12：用户主目录前缀换成 `<HOME>`，诊断包与日志里不留 Windows 用户名。
+    #[test]
+    fn redaction_replaces_user_home_with_placeholder() {
+        // 通用形态：不依赖本机环境变量
+        assert_eq!(
+            redact_log_text(r"userData=C:\Users\alice\AppData\Roaming\HearthMate"),
+            r"userData=<HOME>\AppData\Roaming\HearthMate"
+        );
+        assert_eq!(
+            redact_log_text("logs /home/bob/.config/HearthMate/logs"),
+            "logs <HOME>/.config/HearthMate/logs"
+        );
+        assert_eq!(
+            redact_log_text("mac /Users/carol/Library"),
+            "mac <HOME>/Library"
+        );
+        // Debug 格式（`{:?}`）里的双反斜杠同样认
+        assert_eq!(
+            redact_log_text(r#"path="C:\\Users\\dave\\x""#),
+            r#"path="<HOME>\\x""#
+        );
+        // 不是路径开头的 `/home/` 不动（URL 路径段）
+        assert_eq!(
+            redact_log_text("https://example.com/home/page"),
+            "https://example.com/home/page"
+        );
+        // 安装目录不在主目录下：保留（用户要给我们看的）
+        assert_eq!(
+            redact_log_text(r"hsPath D:\Games\Hearthstone"),
+            r"hsPath D:\Games\Hearthstone"
+        );
+    }
+
+    /// 环境变量给出的主目录（改过名的 `%USERPROFILE%` 等）按前缀整段替换，大小写不敏感、要求边界。
+    #[test]
+    fn redaction_replaces_env_home_prefix() {
+        let homes = home_variants(r"E:\Profiles\eve");
+        assert_eq!(
+            redact_home_paths(r"a E:\profiles\EVE\AppData b", &homes),
+            r"a <HOME>\AppData b"
+        );
+        assert_eq!(
+            redact_home_paths("a E:/Profiles/eve/x", &homes),
+            "a <HOME>/x"
+        );
+        // 前缀相同但不是同一个目录：不替换
+        assert_eq!(
+            redact_home_paths(r"E:\Profiles\evelyn\x", &homes),
+            r"E:\Profiles\evelyn\x"
+        );
+        // 过短 / 根目录不作为主目录，免得整段日志被替换
+        assert!(home_variants("/").is_empty());
+        assert!(home_variants("").is_empty());
+        assert!(home_variants(r"C:\").is_empty());
+    }
+
+    /// 启动日志那一行（`app::boot` 的 `[boot] … 启动（userData=…）`）落盘时已是占位符；
+    /// 非 ASCII 用户名整段吃掉。
+    #[test]
+    fn boot_line_is_written_with_home_placeholder() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2);
+        let line = format!(
+            "2026-09-22T00:00:00.000000Z  INFO hm_app::app: [boot] HearthMate {} 启动（userData={}）\n",
+            "0.9.0", r"C:\Users\张三\AppData\Roaming\HearthMate"
+        );
+        lg.append_formatted(line.as_bytes());
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(!text.contains("张三"), "{text}");
+        assert!(
+            text.contains(r"userData=<HOME>\AppData\Roaming\HearthMate）"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn body_is_truncated_after_redaction() {
         let long = "x".repeat(20);
@@ -602,6 +985,145 @@ mod tests {
         }
         assert!(lg.last_error().is_none());
         assert!(!lg.stopped());
+    }
+
+    /// EN-15：同一条日志在折叠窗口内重复只落首条（穿透失败每 16 ms 一条 warn 曾在半小时内刷满 10 MB）。
+    #[test]
+    fn repeated_line_is_written_once_within_window() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2);
+        for _ in 0..50 {
+            lg.write(LogLevel::Warn, "[overlay] 穿透设置失败：x");
+        }
+        // tracing 的 fmt 层每行时间戳不同，去掉时间戳后同文即同一条
+        for i in 0..50 {
+            lg.append_formatted(
+                format!(
+                    "2026-09-22T00:00:{:02}.000000Z  WARN hm_app::overlay: same\n",
+                    i % 60
+                )
+                .as_bytes(),
+            );
+        }
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches("穿透设置失败").count(), 1, "{text}");
+        assert_eq!(text.matches("hm_app::overlay: same").count(), 1, "{text}");
+    }
+
+    thread_local! {
+        static FAKE_NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(1_000_000) };
+    }
+    fn fake_now() -> i64 {
+        FAKE_NOW.with(std::cell::Cell::get)
+    }
+    fn set_now(ms: i64) {
+        FAKE_NOW.with(|c| c.set(ms));
+    }
+
+    /// 窗口过后补一行「重复 N 次」，同一条再来时重新落首条；关闭时结算未到期的计数。
+    #[test]
+    fn repeat_summary_is_written_after_window_and_on_close() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        set_now(1_000_000);
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2)
+            .with_clock(fake_now);
+        for i in 0..100 {
+            set_now(1_000_000 + i * 16);
+            lg.write(LogLevel::Warn, "spam");
+        }
+        lg.write(LogLevel::Info, "other");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches("[WARN] spam").count(), 1);
+        assert!(!text.contains("重复"), "窗口没过不结算：{text}");
+
+        // 窗口过后：先结算上一段（99 次），再把这条当新的首条落盘
+        set_now(1_000_000 + LOG_DEDUP_WINDOW_MS + 1);
+        lg.write(LogLevel::Warn, "spam");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(
+            text.contains("[log] 上一条重复 99 次（30 秒内已折叠）：[WARN] spam"),
+            "{text}"
+        );
+        assert_eq!(text.matches(" [WARN] spam\n").count(), 2, "{text}");
+        let summary_at = text.find("上一条重复 99 次").expect("有结算行");
+        let second_at = text.rfind(" [WARN] spam\n").expect("有第二条");
+        assert!(summary_at < second_at, "结算行必须在新首条之前");
+
+        // 关闭时未到期的计数也要落盘
+        lg.write(LogLevel::Warn, "spam");
+        lg.write(LogLevel::Warn, "spam");
+        lg.close();
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(text.contains("上一条重复 2 次"), "{text}");
+    }
+
+    /// 不同消息各占一个槽位；槽位满了挤出最老的并结算它。
+    #[test]
+    fn dedup_slots_are_bounded_and_evicted_oldest_first() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        set_now(5_000_000);
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2)
+            .with_clock(fake_now);
+        lg.write(LogLevel::Warn, "first");
+        lg.write(LogLevel::Warn, "first");
+        for i in 0..LOG_DEDUP_SLOTS {
+            lg.write(LogLevel::Info, &format!("distinct {i}"));
+        }
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(
+            text.contains("上一条重复 1 次（0 秒内已折叠）：[WARN] first"),
+            "{text}"
+        );
+        // 被挤出后同一条再来，按新消息落盘
+        lg.write(LogLevel::Warn, "first");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert_eq!(text.matches(" [WARN] first\n").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn dedup_key_strips_leading_timestamp_only() {
+        assert_eq!(
+            dedup_key("2026-09-22T00:00:01.000000Z  WARN a: b"),
+            "WARN a: b"
+        );
+        assert_eq!(dedup_key("WARN a: b"), "WARN a: b");
+    }
+
+    /// EN-15：panic hook 用 try_lock——同线程已持锁（panic 发生在写日志途中）时放弃而不是自锁；
+    /// 锁空出来后照常落盘。
+    #[test]
+    fn panic_line_does_not_deadlock_when_lock_is_held() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2),
+        ));
+        let guard = handle.lock().expect("持锁");
+        let started = std::time::Instant::now();
+        assert!(!log_panic_line(&handle, "[panic] held"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        drop(guard);
+        assert!(log_panic_line(&handle, "[panic] free"));
+        let file = handle.lock().expect("持锁").file();
+        let text = std::fs::read_to_string(file).expect("读日志");
+        assert!(text.contains("[ERROR] [panic] free"));
+        assert!(!text.contains("held"));
+    }
+
+    /// 毒化的锁照样能写（上一个持锁线程 panic 退出）。
+    #[test]
+    fn panic_line_writes_through_poisoned_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2),
+        ));
+        let h2 = std::sync::Arc::clone(&handle);
+        let _ = std::thread::spawn(move || {
+            let _g = h2.lock().expect("持锁");
+            panic!("poison");
+        })
+        .join();
+        assert!(handle.is_poisoned());
+        assert!(log_panic_line(&handle, "[panic] after poison"));
     }
 
     #[test]
