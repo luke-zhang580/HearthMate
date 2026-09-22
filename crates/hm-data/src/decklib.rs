@@ -46,7 +46,8 @@ use serde_json::{json, Value};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
-    cleanup_stale_temp_files, is_not_found_error, read_json_array_safe, write_file_atomic,
+    cleanup_stale_temp_files, is_not_found_error, read_json_array_safe, split_jsonl_lines,
+    write_file_atomic,
     write_json_atomic, ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
 };
 use crate::matches::record::clip_utf16;
@@ -246,6 +247,7 @@ impl DeckLibrary {
             );
         }
         if let Some(info) = read.corrupt {
+            // Encoding（CR-31，非法 UTF-8 有损读入）：已复制留底即可正常运行
             if info.backup.is_none() || (info.kind == JsonCorruptKind::Elements && !info.rewritten)
             {
                 lib.load_failed = true;
@@ -255,7 +257,8 @@ impl DeckLibrary {
                 info.backup.as_deref().map(base_name),
                 info.dropped.map(|n| n as i64),
                 info.total.map(|n| n as i64),
-                None,
+                (info.kind == JsonCorruptKind::Encoding)
+                    .then(|| crate::fs::INVALID_UTF8_DETAIL.to_string()),
             );
         }
         // 快照之后的增量操作（D-22）；**读失败时也重放**——
@@ -442,8 +445,9 @@ impl DeckLibrary {
 
     /// 把 WAL 逐条套到快照上（TS `replayWal`）；坏行跳过，末尾坏行会被去掉。
     fn replay_wal(&mut self, now_ms: i64) {
-        let text = match fs::read_to_string(&self.wal_file) {
-            Ok(text) => text,
+        // CR-31：按字节读、按字节切行；截在多字节字符中间的行只算坏行
+        let bytes = match fs::read(&self.wal_file) {
+            Ok(bytes) => bytes,
             Err(error) => {
                 // ENOENT = 首次使用；其它读失败按快照读失败同口径拒写，
                 // 禁止用不完整内存压缩覆盖 WAL。
@@ -463,8 +467,11 @@ impl DeckLibrary {
         };
         let mut valid_lines: Vec<&str> = Vec::new();
         let mut invalid = false;
-        for raw_line in text.split('\n') {
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        for line in split_jsonl_lines(&bytes) {
+            let Some(line) = line else {
+                invalid = true;
+                continue;
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -630,6 +637,51 @@ mod tests {
             2,
             "坏行应被剔除并原子重写"
         );
+    }
+
+    #[test]
+    fn wal_tail_cut_inside_utf8_char_is_a_bad_line_not_a_read_error() {
+        // CR-31：WAL 截在多字节 UTF-8 中间不能让整个卡组库永久拒写
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        let wal = deck_library_wal_path(&file);
+        let mut body = "\n{\"op\":\"put\",\"deck\":{\"id\":\"a\",\"name\":\"速攻\",\"code\":\"AAEB\"}}\n\n"
+            .as_bytes()
+            .to_vec();
+        body.extend_from_slice("{\"op\":\"put\",\"deck\":{\"id\":\"b\",\"name\":\"".as_bytes());
+        body.extend_from_slice(&"速".as_bytes()[..2]); // 半个汉字，进程在这里被杀
+        fs::write(&wal, &body).expect("写 WAL");
+        let mut lib = DeckLibrary::open(&file, clock());
+        assert!(!lib.load_failed(), "坏尾巴只算坏行");
+        assert_eq!(lib.len(), 1);
+        assert_eq!(lib.list()[0].name, "速攻");
+        lib.save(&patch("新", "AAEC")).expect("仍可写");
+        let healed = fs::read(&wal).expect("读回");
+        assert!(std::str::from_utf8(&healed).is_ok(), "坏行已剔除");
+    }
+
+    #[test]
+    fn snapshot_with_invalid_utf8_is_read_lossily_and_backed_up() {
+        // CR-31：用户用 GBK 记事本存过 decks.json → 有损读 + 留底 + 记 issue，而不是永久拒写
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        let mut body = br#"[{"id":"a","name":""#.to_vec();
+        body.extend_from_slice(&[0xcb, 0xd9, 0xb9, 0xa5]); // 「速攻」的 GBK 字节
+        body.extend_from_slice(br#"","code":"AAEB"}]"#);
+        fs::write(&file, &body).expect("写");
+        let mut lib = DeckLibrary::open(&file, clock());
+        assert!(!lib.load_failed(), "有备份即可正常运行");
+        assert_eq!(lib.len(), 1);
+        assert!(lib.list()[0].name.contains('\u{fffd}'));
+        let backup = dir.path().join("decks.json.corrupt-1768478400000");
+        assert_eq!(fs::read(&backup).expect("留底"), body, "原始字节原样留底");
+        let issue = lib
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
+            .expect("记 issue");
+        assert_eq!(issue.backup.as_deref(), Some("decks.json.corrupt-1768478400000"));
+        lib.save(&patch("新", "AAEC")).expect("仍可写");
     }
 
     #[test]

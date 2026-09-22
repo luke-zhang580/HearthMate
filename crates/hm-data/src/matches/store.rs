@@ -91,6 +91,7 @@ use crate::clock::{Clock, LocalTz};
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
+    split_jsonl_lines,
     to_json_bytes, write_file_atomic, write_json_atomic, ArrayReadOptions, AtomicWriteOptions,
     FsError, JsonCorruptKind,
 };
@@ -384,16 +385,26 @@ impl MatchStore {
             );
         }
         if let Some(info) = read.corrupt {
-            if info.kind == JsonCorruptKind::Elements {
-                // 备份 + 重写都成功：磁盘已是清洗后的合法快照，可正常运行；
-                // 否则本次启动只追加 WAL。
-                if info.backup.is_none() || !info.rewritten {
+            match info.kind {
+                JsonCorruptKind::Elements => {
+                    // 备份 + 重写都成功：磁盘已是清洗后的合法快照，可正常运行；
+                    // 否则本次启动只追加 WAL。
+                    if info.backup.is_none() || !info.rewritten {
+                        store.snapshot_load_failed = true;
+                    }
+                }
+                JsonCorruptKind::Encoding => {
+                    // CR-31：非法 UTF-8 已有损读入、原始字节已复制留底 → 正常运行；
+                    // 留底失败时本次启动只追加 WAL（下面同时置 unprotected）。
+                    if info.backup.is_none() {
+                        store.snapshot_load_failed = true;
+                    }
+                }
+                JsonCorruptKind::Parse | JsonCorruptKind::Shape => {
+                    // 根级损坏：原文件已改名让位。本次启动禁止 compact，
+                    // 用户可把 .corrupt 改回原名后重启，WAL 会在其上重放本次新增对局。
                     store.snapshot_load_failed = true;
                 }
-            } else {
-                // 根级损坏：原文件已改名让位。本次启动禁止 compact，
-                // 用户可把 .corrupt 改回原名后重启，WAL 会在其上重放本次新增对局。
-                store.snapshot_load_failed = true;
             }
             if info.backup.is_none() {
                 store.snapshot_unprotected = true;
@@ -403,7 +414,8 @@ impl MatchStore {
                 info.backup.as_deref().map(base_name),
                 info.dropped.map(|n| n as i64),
                 info.total.map(|n| n as i64),
-                None,
+                (info.kind == JsonCorruptKind::Encoding)
+                    .then(|| crate::fs::INVALID_UTF8_DETAIL.to_string()),
             );
         }
         store.replay_wal();
@@ -1244,8 +1256,9 @@ impl MatchStore {
     /* ─────────────────────────── WAL 重放 ─────────────────────────── */
 
     fn replay_wal(&mut self) {
-        let text = match fs::read_to_string(&self.wal_file) {
-            Ok(text) => text,
+        // CR-31：按字节读、按字节切行；截在多字节字符中间的尾行只算坏行
+        let bytes = match fs::read(&self.wal_file) {
+            Ok(bytes) => bytes,
             Err(error) => {
                 // ENOENT = 首次使用，没有增量；
                 // EACCES / EIO / EISDIR 等必须拒压，否则不完整内存会清空 WAL。
@@ -1266,8 +1279,11 @@ impl MatchStore {
         };
         let mut parsed: Vec<(String, WalOp)> = Vec::new();
         let mut invalid_tail = false;
-        for raw_line in text.split('\n') {
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        for line in split_jsonl_lines(&bytes) {
+            let Some(line) = line else {
+                invalid_tail = true;
+                continue;
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -1825,6 +1841,50 @@ mod tests {
             2,
             "坏行应被剔除并原子重写"
         );
+    }
+
+    #[test]
+    fn wal_tail_cut_inside_utf8_char_does_not_block_compaction() {
+        // CR-31：WAL 截在多字节 UTF-8 中间 → 只算坏尾行，战绩库照常压缩
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let mut body = format!("\n{}\n\n", json!({ "op": "append", "rec": rec_json(1) })).into_bytes();
+        body.extend_from_slice("{\"op\":\"append\",\"rec\":{\"myClass\":\"".as_bytes());
+        body.extend_from_slice(&"法".as_bytes()[..1]);
+        fs::write(&wal, &body).expect("写 WAL");
+        let store = MatchStore::open(&file, opts());
+        assert!(!store.snapshot_load_failed(), "坏尾巴不等于读失败");
+        assert_eq!(store.len(), 1);
+        assert!(
+            store.issues().iter().all(|i| i.kind != StoreIssueKind::ReadError),
+            "{:?}",
+            store.issues()
+        );
+    }
+
+    #[test]
+    fn snapshot_with_invalid_utf8_is_read_lossily_and_backed_up() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut rec = rec_json(1);
+        rec["oppName"] = json!("PLACEHOLDER");
+        let text = serde_json::to_string(&json!([rec])).expect("序列化");
+        let (head, tail) = text.split_once("PLACEHOLDER").expect("占位");
+        let mut body = head.as_bytes().to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]); // GBK「张三」
+        body.extend_from_slice(tail.as_bytes());
+        fs::write(&file, &body).expect("写");
+        let store = MatchStore::open(&file, opts());
+        assert!(!store.snapshot_load_failed(), "已留底即可正常压缩");
+        assert_eq!(store.len(), 1);
+        let issue = store
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
+            .expect("记 issue");
+        let backup = dir.path().join(issue.backup.expect("有备份"));
+        assert_eq!(fs::read(&backup).expect("留底"), body);
     }
 
     #[test]

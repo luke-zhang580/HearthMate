@@ -362,17 +362,25 @@ pub async fn write_json_atomic_async<T: Serialize>(
     write_file_atomic_async(file, &bytes, opts).await
 }
 
-/// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
-///
-/// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。
+/// 有损解码后的整文件文本（CR-31）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LossyText {
+    /// 文本；非法 UTF-8 字节已换成 U+FFFD（TS `readFileSync(file, 'utf8')` 同口径）。
+    pub text: String,
+    /// 原文件含非法 UTF-8（GBK 记事本保存 / 半截写入）。调用方须**留底**原始字节并记 issue，
+    /// 否则下一次落盘就会把替换字符写回去、原始字节再也找不回来。
+    pub lossy: bool,
+}
+
+/// 字节读 + 有限同步重试（杀毒扫描 / 网络盘瞬时占用）。
 ///
 /// # Errors
 /// 重试耗尽后返回最后一次 I/O 错误。
-pub fn read_text_file_with_retry(file: &Path) -> Result<String, io::Error> {
+pub fn read_bytes_with_retry(file: &Path) -> Result<Vec<u8>, io::Error> {
     let mut attempt = 1;
     loop {
-        match fs::read_to_string(file) {
-            Ok(text) => return Ok(text),
+        match fs::read(file) {
+            Ok(bytes) => return Ok(bytes),
             Err(e) => {
                 if attempt >= READ_MAX_ATTEMPTS || !retryable_read_error(&e) {
                     return Err(e);
@@ -381,6 +389,42 @@ pub fn read_text_file_with_retry(file: &Path) -> Result<String, io::Error> {
             }
         }
     }
+}
+
+/// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
+///
+/// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。
+///
+/// CR-31：按字节读、**有损解码**。以前用 `read_to_string`，文件里只要有一个非法 UTF-8
+/// 字节就报 `InvalidData`，被调用方当成读失败 → 该存储整个会话拒写（TS 是有损解码，
+/// 属移植回归）。现在非法字节换成 U+FFFD 并置 [`LossyText::lossy`]。
+///
+/// # Errors
+/// 重试耗尽后返回最后一次 I/O 错误。
+pub fn read_text_file_with_retry(file: &Path) -> Result<LossyText, io::Error> {
+    let bytes = read_bytes_with_retry(file)?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => LossyText { text, lossy: false },
+        Err(e) => LossyText {
+            text: String::from_utf8_lossy(e.as_bytes()).into_owned(),
+            lossy: true,
+        },
+    })
+}
+
+/// JSONL（WAL）按**字节**切行（CR-31）：`\n` 分隔、去行尾 `\r`、跳过空白行。
+///
+/// 每行单独 `from_utf8`：失败的行给 `None`（调用方按坏行处理），不影响其它行。
+/// 进程在 append 中途被杀时 WAL 可能截在多字节字符中间，整文件 `read_to_string`
+/// 会因此报错、把整个存储打成「读失败」。
+#[must_use]
+pub fn split_jsonl_lines(bytes: &[u8]) -> Vec<Option<&str>> {
+    bytes
+        .split(|b| *b == b'\n')
+        .map(|raw| raw.strip_suffix(b"\r").unwrap_or(raw))
+        .filter(|raw| !raw.iter().all(u8::is_ascii_whitespace))
+        .map(|raw| std::str::from_utf8(raw).ok())
+        .collect()
 }
 
 /// 文件不存在（首次使用）；其它 I/O（EACCES / EIO / EISDIR）必须当读失败，

@@ -18,15 +18,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use atomic::{
-    cleanup_stale_temp_files, is_not_found_error, read_text_file_with_retry, to_json_bytes,
-    write_file_atomic, write_file_atomic_async, write_json_atomic, write_json_atomic_async,
-    AtomicWriteOptions, StaleTempOptions, STALE_TEMP_MAX_AGE_MS,
+    cleanup_stale_temp_files, is_not_found_error, read_bytes_with_retry, read_text_file_with_retry,
+    split_jsonl_lines, to_json_bytes, write_file_atomic, write_file_atomic_async,
+    write_json_atomic, write_json_atomic_async, AtomicWriteOptions, LossyText, StaleTempOptions,
+    STALE_TEMP_MAX_AGE_MS,
 };
 pub use safe_json::{
     backup_corrupt, copy_corrupt, copy_exclusive, prune_corrupt_backups, read_json_array_safe,
     read_json_object_safe, ArrayReadOptions, JsonCorruptInfo, JsonCorruptKind, SafeRead,
     CORRUPT_BACKUP_KEEP,
 };
+
+/// 有损读（非法 UTF-8）记 issue 时的 `detail`（CR-31）；状态页据此提示「文件编码不是 UTF-8」。
+pub const INVALID_UTF8_DETAIL: &str = "invalid-utf8";
 
 /// 文件层错误。运行期路径一律返回它，不 `unwrap`。
 #[derive(Debug, thiserror::Error)]

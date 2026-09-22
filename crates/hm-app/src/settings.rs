@@ -1069,6 +1069,8 @@ pub struct SettingsStore {
     load_failed_at: Option<i64>,
     corrupt_backup: Option<String>,
     corrupt_at: Option<i64>,
+    /// 坏档的细分原因（`invalid-utf8` = 有损读入，原文件仍在、留了副本）
+    corrupt_detail: Option<&'static str>,
     initial_save_error: Option<String>,
     initial_save_error_at: Option<i64>,
     /// 盘上还留着 Electron safeStorage 密文（本实现解不开）
@@ -1096,6 +1098,7 @@ impl SettingsStore {
             load_failed_at: None,
             corrupt_backup: None,
             corrupt_at: None,
+            corrupt_detail: None,
             initial_save_error: None,
             initial_save_error_at: None,
             secret_migration_pending: false,
@@ -1159,8 +1162,10 @@ impl SettingsStore {
         if fresh {
             return Map::new();
         }
-        let text = match std::fs::read_to_string(&self.file) {
-            Ok(t) => t,
+        // CR-31：按字节读 + 有损解码。GBK 记事本存过的文件以前在这里报 InvalidData，
+        // 整个会话拒写设置（TS 是有损解码，属移植回归）。
+        let read = match hm_data::fs::read_text_file_with_retry(&self.file) {
+            Ok(read) => read,
             Err(e) => {
                 self.load_failed = true;
                 self.load_failed_at = Some(now_ms);
@@ -1168,8 +1173,13 @@ impl SettingsStore {
                 return Map::new();
             }
         };
-        match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(m)) => m,
+        match serde_json::from_str::<Value>(&read.text) {
+            Ok(Value::Object(m)) => {
+                if read.lossy {
+                    self.note_lossy_read(now_ms);
+                }
+                m
+            }
             _ => {
                 let backup = self.file.with_extension(format!("corrupt-{now_ms}"));
                 self.corrupt_at = Some(now_ms);
@@ -1186,6 +1196,22 @@ impl SettingsStore {
                     }
                 }
                 Map::new()
+            }
+        }
+    }
+
+    /// 有损读入（非法 UTF-8）：原始字节复制留底，状态页记 `corrupt`；留底失败则本次拒写。
+    fn note_lossy_read(&mut self, now_ms: i64) {
+        self.corrupt_at = Some(now_ms);
+        self.corrupt_detail = Some(hm_data::fs::INVALID_UTF8_DETAIL);
+        match hm_data::fs::copy_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms)) {
+            Some(backup) => {
+                self.corrupt_backup = backup.file_name().map(|n| n.to_string_lossy().into_owned());
+            }
+            None => {
+                tracing::warn!("[settings] 非 UTF-8 设置文件留底失败，本次会话拒写");
+                self.load_failed = true;
+                self.load_failed_at = Some(now_ms);
             }
         }
     }
@@ -1269,7 +1295,7 @@ impl SettingsStore {
             out.push(SettingsIssue {
                 kind: "corrupt",
                 ts: self.corrupt_at.unwrap_or(0),
-                detail: None,
+                detail: self.corrupt_detail.map(str::to_string),
                 backup: self.corrupt_backup.clone(),
             });
         }
@@ -2000,6 +2026,29 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(s.text("uiMode"), "normal", "回落默认值");
+    }
+
+    #[test]
+    fn invalid_utf8_file_is_read_lossily_backed_up_and_writable() {
+        // CR-31：GBK 记事本存过的 settings.json 不能让整个会话拒写设置
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let mut body = br#"{"settingsVersion":3,"lang":"en-US","hsLogDir":"D:\\"#.to_vec();
+        body.extend_from_slice(&[0xc9, 0xe8, 0xd6, 0xc3]); // GBK「设置」（不是合法 UTF-8）
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写夹具");
+        let mut s = store_in(dir.path());
+        assert!(!s.read_failed(), "非法 UTF-8 走有损读，不是读失败");
+        assert_eq!(s.text("lang"), "en-US", "其余键照读");
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("记 issue");
+        let backup = dir.path().join(issue.backup.expect("留底"));
+        assert_eq!(std::fs::read(&backup).expect("读留底"), body, "原始字节留底");
+        s.set(&patch(json!({"overlayEnabled": false})))
+            .expect("仍可写");
     }
 
     #[test]
