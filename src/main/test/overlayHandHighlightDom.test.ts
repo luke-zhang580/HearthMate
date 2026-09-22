@@ -22,6 +22,12 @@ import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 import type { AppState, CardVM, OwnHandCardVM } from '../../shared/types';
+import {
+  ownHandCostDelta,
+  ownHandSource,
+  ownHandTurnLabel,
+  OWN_HAND_SOURCE_ICON,
+} from '../../shared/overlay';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const ZH: Record<string, string> = JSON.parse(
@@ -433,4 +439,26 @@ test('overlay.ts 接线：弹层高亮缓存 / 钉住换档 / 重建重涂 / 调
   );
   assert.ok(dirtyBlock.length > 80, 'anyDirty 分支没找到，扫描不作数');
   assert.ok(dirtyBlock.includes('popSynergy.repaint('), '重建后的重涂没挂在 anyDirty 分支上');
+});
+
+test('我方手牌的三个纯函数：来源优先级、费用变化档、入手回合单位', () => {
+  // 来源优先级 偷取 > 生成 > 牌库外获得 > 正常抽到
+  assert.equal(ownHandSource({}), 'drawn');
+  assert.equal(ownHandSource({ gained: true }), 'gained');
+  assert.equal(ownHandSource({ gained: true, creatorName: '神秘访客' }), 'created');
+  assert.equal(ownHandSource({ gained: true, creatorName: '神秘访客', stolen: true }), 'stolen');
+  assert.equal(OWN_HAND_SOURCE_ICON.drawn, '', '正常抽到不占标记位');
+
+  // 费用变化：没给 baseCost 或与当前费用相同都不算
+  assert.equal(ownHandCostDelta({ cost: 3 }), null);
+  assert.equal(ownHandCostDelta({ cost: 3, baseCost: 3 }), null);
+  assert.equal(ownHandCostDelta({ cost: 3, baseCost: 5 }), 'down');
+  assert.equal(ownHandCostDelta({ cost: 5, baseCost: 3 }), 'up');
+
+  // TURN tag 是半回合，必须过 gameRound；调度期入手（0）显示成「起手」而不是「回合 0」
+  assert.equal(ownHandTurnLabel({}), null);
+  assert.deepEqual(ownHandTurnLabel({ turn: 0 }), { kind: 'start' });
+  assert.deepEqual(ownHandTurnLabel({ turn: 1 }), { kind: 'turn', round: 1 });
+  assert.deepEqual(ownHandTurnLabel({ turn: 4 }), { kind: 'turn', round: 2 });
+  assert.deepEqual(ownHandTurnLabel({ turn: 9 }), { kind: 'turn', round: 5 });
 });
