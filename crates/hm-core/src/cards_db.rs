@@ -3,7 +3,7 @@
 //! `hm-core` 不做 IO，对卡库的全部需求收口在 [`CardsDb`] 这一个 trait 上，由 `hm-data`
 //! 实现。测试里用内存实现（`hm-golden::cards_fixture`）即可。
 //!
-//! # 契约变更（W1-tracker，合并时定案）
+//! # 契约变更（合并时定案）
 //!
 //! P0-A 的骨架让 `get_by_alias` / `get_by_dbf` 返回 [`crate::types::CardLiteVM`]。
 //! `CardLiteVM` 是**渲染契约**（`src/shared/types.ts`），只有 9 个字段；而 TS 侧
@@ -23,13 +23,13 @@
 //!   新增 `pool_looks_like_dark_gifts`；
 //! - `name_of` 改返回 `String`（TS 查不到时回落 cardId 本身，不返回 `undefined`）。
 //!
-//! `collectible_pool` 的签名由 W2-core 重整成 TS 的
-//! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`：`GenPoolFilter`
-//! 属规则层（W1-rules），等它落地后才能定形。
+//! `collectible_pool` 的签名已重整成 TS 的
+//! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`（`GenPoolFilter`
+//! 在 [`crate::rules::gen_pool`]）。
 //!
-//! # 战棋三项（W1-bg）
+//! # 战棋三项
 //!
-//! W1-bg 在 P0-A 的旧签名上追加了 `bg_card` / `bg_card_by_alias` / `bg_minions_by_tier`
+//! 战棋包在 P0-A 的旧签名上追加了 `bg_card` / `bg_card_by_alias` / `bg_minions_by_tier`
 //! 与 [`BgCard`] / [`BgMinionPool`]。合并后 [`CardData`] 已含 `races` / `tech_level` /
 //! `bg_pool` / `attack` / `health`，因此前两项降为**默认实现**（由 `get` / `get_by_alias`
 //! 投影出 [`BgCard`]），实现方只需再写 `bg_minions_by_tier` 一项——它要按酒馆等级分桶
@@ -212,10 +212,10 @@ pub trait CardsDb: Send + Sync {
 
     /// 生成 / 发现池（TS `CardsDb.collectiblePool(filter, format, klass?)`）。
     ///
-    /// **W2-core 契约变更**：阶段 0 的骨架签名是
+    /// **契约变更**：阶段 0 的骨架签名是
     /// `collectible_pool(format: Option<i64>) -> Vec<String>`（只按格式裁剪、返回 id），
     /// 唯一的消费者 `dynamicRelated` 的生成池支要的却是
-    /// 「按 [`GenPoolFilter`] 裁剪后的整张卡」。W1-cards-cloud 当时把真实现放在
+    /// 「按 [`GenPoolFilter`] 裁剪后的整张卡」。hm-data 当时把真实现放在
     /// `hm_data::cards::db::CardsDb::collectible_pool_filtered` 上等签名收口，
     /// 现在连调用点一起改过来。
     ///
@@ -250,7 +250,7 @@ pub trait CardsDb: Send + Sync {
             .map_or_else(|| card_id.to_string(), |c| c.name.clone())
     }
 
-    /* ── 以下三项由 W1-bg 追加（规格 §5.1：跨包接口变更记在提交信息里） ── */
+    /* ── 以下三项由战棋包追加（规格 §5.1：跨包接口变更记在提交信息里） ── */
 
     /// 战棋卡面，**精确 id**，不做别名归一（对应 TS `CardsDb.get`）。
     fn bg_card(&self, card_id: &str) -> Option<BgCard> {

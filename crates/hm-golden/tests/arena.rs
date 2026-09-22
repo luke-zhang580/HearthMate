@@ -1,4 +1,4 @@
-//! `fixtures/golden/arena/<case>/` 的逐字段对拍（W1-stores）。
+//! `fixtures/golden/arena/<case>/` 的逐字段对拍。
 //!
 //! 每个 case 由 TS 侧 `npm run dump-golden`（`goldenDomains.ts` 的 `dumpArena`）产出：
 //!

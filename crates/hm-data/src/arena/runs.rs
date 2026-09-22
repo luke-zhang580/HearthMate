@@ -21,15 +21,15 @@
 //! （普通 / 地下**不可互相回退**）；未标明时取局数多的一方，
 //! 局数相同则模式未知、W/L 为两模式合计（不再归零）。
 //!
-//! # 本波次没做的部分
+//! # 不在本模块的部分
 //!
 //! `arenaRuns.ts` 的行构建（`buildArenaRunRows`）要 `cardsDb` / 云统计 / 每抓评分，
-//! 属 **W1-cards-cloud** 与波次 2 的装配；这里只提供它依赖的纯函数。
+//! 装配在 `hm-app` 的 `Stores::build_arena_run_rows`；这里只提供它依赖的纯函数。
 
 use hm_core::types::{ArenaMode, ArenaPick, ArenaRun};
 use indexmap::IndexMap;
 
-/// 卡组码 → 牌表指纹（TS `deckListFingerprint`，属 W1-rules）。
+/// 卡组码 → 牌表指纹（TS `deckListFingerprint`，实现在 `hm_core::deckstring`）。
 ///
 /// 取 `None` 表示「这串码解不出牌表」，归属退回纯时间窗。
 pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;

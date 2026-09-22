@@ -6,7 +6,7 @@
 //! 计数器 **id 表**不再比冻结向量：`hm_core::counters` 的
 //! `ids_match_ts_source_one_by_one` 直接读 `src/shared/counters.ts` 逐项比对（AR-13）；
 //! 三态可见性只在渲染层，不再对拍。
-//! 对局内的计数值走 `power/**/vm.json`，由 W1-tracker 对拍。
+//! 对局内的计数值走 `power/**/vm.json`，由 `tests/tracker_vm.rs` 对拍。
 
 use hm_core::counters::{default_counter_modes, sanitize_counter_modes};
 use hm_core::rules::special_counters::{

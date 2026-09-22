@@ -46,7 +46,7 @@ pub const OVERLAY_LABEL: &str = "overlay";
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
-/// W1-frontend 定的产物布局是 `dist/tauri/renderer/{index,overlay}.html`
+/// 前端产物布局是 `dist/tauri/renderer/{index,overlay}.html`
 /// （主窗的 `app.windows[0].url` 同样是 `renderer/index.html`）。
 /// 这两个窗口是运行期建的，路径只能写在这里——改前端布局要跟着改这一行。
 pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
@@ -300,7 +300,7 @@ pub fn show_main_window(app: &AppHandle) {
 
 /// 主窗接线（TS `createMainWindow` 里挂的那些事件）。
 ///
-/// 窗口本体由 `tauri.conf.json` 声明（`app.windows[]` 归 W1-frontend，`url` 不动），
+/// 窗口本体由 `tauri.conf.json` 声明（`app.windows[]` 由前端布局决定，`url` 不动），
 /// 这里只补：关窗改隐藏、显隐时同步剪贴板轮询、聚焦时停闪。
 pub fn attach_main_window(app: &AppHandle) {
     let Some(win) = main_window(app) else {

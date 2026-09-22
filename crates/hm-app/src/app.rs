@@ -229,7 +229,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         &user_data_for_integrations,
     ));
 
-    // 5.5 卡库与对局引擎（W2-engine；卡库本体在 `Stores`，这里只取一份快照）
+    // 5.5 卡库与对局引擎（卡库本体在 `Stores`，这里只取一份快照）
     tracing::debug!("[boot] 对局引擎");
     install_engine(app);
     // 落库链的单一持久化线程（AR-08）：`--replay` 也要走它，故在重放之前起
@@ -1040,7 +1040,7 @@ pub struct DataPlane {
     /// `hs.updateSourceConfigured`（`hearthmate.updateRepo` / 环境变量解析得出）。
     ///
     /// **不在 `Ctx` 里**：`update_repo` 挂在 `AppContext` 上，而 [`build_hs_vm`] 只拿得到
-    /// 锁内状态——W1-shell 遗留的缺口（状态页恒显示「更新源未配置」），随数据面补上。
+    /// 锁内状态——早先的缺口（状态页恒显示「更新源未配置」），已随数据面补上。
     pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
     pub store_issues: Vec<Value>,
@@ -1145,7 +1145,7 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         &mut hs,
         "logIngestError",
         // `hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
-        // 引擎未装配时退回 `Ctx` 上那份（波次 1 的占位写入点）
+        // 引擎未装配时退回 `Ctx` 上那份（占位写入点）
         c.tracker
             .as_engine()
             .and_then(crate::engine::Engine::log_ingest_error)
@@ -1181,7 +1181,7 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
             .as_ref()
             .and_then(|w| serde_json::to_value(w).ok()),
     );
-    // ── W2-engine：引擎侧的三项 ──
+    // ── 引擎侧的三项 ──
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
     //   正是它，两者同源而后者带历史。）
@@ -2225,7 +2225,7 @@ mod tests {
     }
 
     /// `hs.updateSourceConfigured` 不是恒 false：`update_repo` 在 `AppContext` 上，
-    /// 经 [`DataPlane`] 带进锁内（原 W1-shell 缺口）。
+    /// 经 [`DataPlane`] 带进锁内（早先的缺口）。
     #[test]
     fn update_source_configured_comes_from_the_data_plane() {
         let dir = tempfile::tempdir().expect("临时目录");

@@ -44,7 +44,7 @@
 //! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
 //! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
 //!
-//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of`（W2-core 补，都带默认实现） | `drawPoolOf` / `genPoolOf` / `deckAffectOf` |
+//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of`（都带默认实现） | `drawPoolOf` / `genPoolOf` / `deckAffectOf` |
 //!
 //! 判定用的纯函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
 //! `genPoolNeedsKlass` / `cardMatchesDeckAffect`）不查表，因此**不进 trait**：
@@ -65,7 +65,7 @@
 //! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
 //! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
 //! 实现方不能独占它。每次调用经 [`bg_api::BgCtx`]（可写）/ [`bg_api::BgReadCtx`]（只读）借出。
-//! W2-core 把 `tracker::session::BgSession` 与 [`model`] 里的四个战棋结构统一成了
+//! `tracker::session::BgSession` 与 [`model`] 里的四个战棋结构统一成了
 //! [`crate::bg::session`] 的那份（此前两包各翻译了一遍、类型互不兼容），本包只留再导出；
 //! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
 //!
@@ -84,21 +84,21 @@
 //!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
 //! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
-//! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**（W2-core 接线）：解析器的实体表
+//! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**：解析器的实体表
 //!    归宿主（hm-app 的 watcher 线程）所有，[`Tracker`] 只在一局收尾时通知它清空。
 //!    用 [`Tracker::with_power_reset`] 注入，默认空操作。**宿主必须接**：不接的话跨局的
 //!    实体 id 复用会把上一局的卡面带进新局。顺序与 TS 一致：`resetAfterGame()` →
 //!    `power.reset()` → 按 reason 丢重连快照。
 //! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
-//!    读的是战绩存档（`hm-data::matches`，W1-stores），不是对局状态；Rust 侧
+//!    读的是战绩存档（`hm-data::matches`），不是对局状态；Rust 侧
 //!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
 //! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
-//! ## 金标：全集 421/421（W2-core 去掩码）
+//! ## 金标：全集 421/421（无掩码）
 //!
-//! 波次 1 的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
+//! 早期的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
 //! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除，结果是「掩码外 413/413、
-//! 掩码内 25/421」。W2-core 把接缝接上之后**六处掩码与两个免检桶全部撤除**，
+//! 掩码内 25/421」。接缝接上之后**六处掩码与两个免检桶全部撤除**，
 //! 十一个 VM 键逐字段严格比对，**421/421（100%）**：
 //!
 //! | 原掩码 / 免检桶 | 解掩方式 |
@@ -185,7 +185,7 @@ pub struct DeckCandidate {
 
 /// Decks.log 侧的卡组来源（TS `DecksLogParser` 被 tracker 用到的那一面）。
 ///
-/// 解析器本体属 W1-parser；这里只声明 tracker 需要的五项。
+/// 解析器本体在 [`crate::log::decks`]；这里只声明 tracker 需要的五项。
 /// hm-core 自带的实现见 [`decks_impl`]（`impl DecksSource for DecksLogParser`）。
 pub trait DecksSource: Send + Sync {
     /// TS `decks.bindableQueued`：可绑定的排队卡组。
@@ -296,7 +296,7 @@ pub struct Tracker {
     pub rules: Box<dyn RulesProvider>,
     pub bg_ops: Box<dyn BgOps>,
     pub decks: Box<dyn DecksSource>,
-    /// 卡组码编解码（W1-rules 的 `hm-core::deckstring`）。
+    /// 卡组码编解码（[`crate::deckstring`]）。
     pub deckstring: Box<dyn DeckstringCodec>,
     pub quality: Box<dyn QualityStore>,
     pub archetypes: Option<Box<dyn ArchetypeDb>>,
@@ -437,14 +437,14 @@ impl Tracker {
         }
     }
 
-    /// 注入规则表（W1-rules）。
+    /// 注入规则表（[`crate::rules`]）。
     #[must_use]
     pub fn with_rules(mut self, rules: Box<dyn RulesProvider>) -> Self {
         self.rules = rules;
         self
     }
 
-    /// 注入战棋实现（W1-bg）。
+    /// 注入战棋实现（[`crate::bg`]）。
     #[must_use]
     pub fn with_bg(mut self, bg_ops: Box<dyn BgOps>) -> Self {
         self.bg_ops = bg_ops;
@@ -469,14 +469,14 @@ impl Tracker {
         self
     }
 
-    /// 注入 Decks.log 卡组来源（W1-parser）。
+    /// 注入 Decks.log 卡组来源（[`crate::log::decks`]）。
     #[must_use]
     pub fn with_decks(mut self, decks: Box<dyn DecksSource>) -> Self {
         self.decks = decks;
         self
     }
 
-    /// 注入卡组码编解码（W1-rules）。
+    /// 注入卡组码编解码（[`crate::deckstring`]）。
     #[must_use]
     pub fn with_deckstring(mut self, deckstring: Box<dyn DeckstringCodec>) -> Self {
         self.deckstring = deckstring;
@@ -504,9 +504,9 @@ impl Tracker {
 
     /// TS `feedPower(lines, catchup, catchupFinal)` 的**事件版**。
     ///
-    /// 波次 1 没有解析器：本方法直接吃 `PowerEvent` 序列，与 TS 里
-    /// `this.power.onEvent = (ev) => this.onPower(ev)` 的入口等价。
-    /// 波次 2 接上 W1-parser 后，`feed_power(lines, …)` 在这里多一层「行 → 事件」。
+    /// 本方法直接吃 `PowerEvent` 序列，与 TS 里
+    /// `this.power.onEvent = (ev) => this.onPower(ev)` 的入口等价；「行 → 事件」那一层在
+    /// `hm-app` 的 `Engine::feed_power`（解析器与 tracker 分开持有）。
     pub fn feed_power_events(&mut self, events: &[PowerEvent], catchup: bool, catchup_final: bool) {
         if catchup {
             self.refresh_log_anchor();
@@ -641,7 +641,7 @@ impl Tracker {
     /// 对局结束后的完整回收（TS `clearAfterGame`）。
     ///
     /// 解析器不归本结构所有，`this.power.reset()` 因此走
-    /// [`Tracker::on_power_reset`] 回调（W2-core 接线，见本模块头第 7 条）。
+    /// [`Tracker::on_power_reset`] 回调（见本模块头第 7 条）。
     /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
     fn clear_after_game(&mut self, reason: ClearReason) {
         self.synthesized_bind = false;

@@ -1,6 +1,6 @@
 //! 受限 fetch 的注入接口（`archive/electron-ts:src/main/fetchSafe.ts` 的 Rust 侧收口）。
 //!
-//! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数，W1-stores），
+//! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数），
 //! > 本文件只管注入面与传输。[`ReqwestHttpClient`] 每次请求先把 [`HttpRequest`]
 //! > 投影成 [`FetchPolicy`]（[`HttpRequest::fetch_policy`]），头部合并、重定向判定与
 //! > 目标校验、重试判据、退避时长、尝试次数上限逐项调 `policy` 的函数，

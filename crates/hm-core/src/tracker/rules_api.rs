@@ -1,4 +1,4 @@
-//! Tracker ↔ 规则表（W1-rules）的唯一接缝。
+//! Tracker ↔ 规则表（[`crate::rules`]）的唯一接缝。
 //!
 //! # 方法表：每一项都对应 `archive/electron-ts:src/main/hs/*` 的一个导出，逐处列出 TS 调用点
 //!
@@ -20,12 +20,12 @@
 //! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
 //! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
 //!
-//! ## 声明式过滤器三件（W2-core 补上）
+//! ## 声明式过滤器三件
 //!
-//! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 波次 1 没进 trait，理由是它们的返回值
+//! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 早期没进 trait，理由是它们的返回值
 //! 形状（`GenPoolFilter` 34 个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
-//! `DeckAffectRule`）属规则层，在这里替 W1-rules 定死等于替它做设计。W1-rules 落地后
-//! 形状已定，W2-core 直接用规则层自己的类型接进来，**不另造一份投影**：
+//! `DeckAffectRule`）属规则层，在这里替规则层定死等于替它做设计。规则层落地后
+//! 形状已定，直接用规则层自己的类型接进来，**不另造一份投影**：
 //! [`RulesProvider::draw_pool_of`] / [`RulesProvider::gen_pool_of`] /
 //! [`RulesProvider::deck_affect_of`]，三者都带「返回 `None`」的默认实现。
 //!
@@ -385,7 +385,7 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 44] = {
     ]
 };
 
-/// 规则表查询面。由 W1-rules 实现；本包只声明形状并提供 [`NoRules`] 空实现。
+/// 规则表查询面。由 [`crate::rules::RuleSet`] 实现（`rules::provider`）；本模块只声明形状并提供 [`NoRules`] 空实现。
 pub trait RulesProvider: Send + Sync {
     /* ───────────── hs/oracles ───────────── */
 
@@ -450,11 +450,11 @@ pub trait RulesProvider: Send + Sync {
         card_type: Option<&str>,
     ) -> Option<PoolKind>;
 
-    /* ─────── 声明式过滤器三件（W2-core 补，`dynamicRelated` 的三支用） ─────── */
+    /* ─────── 声明式过滤器三件（`dynamicRelated` 的三支用） ─────── */
 
     /// TS `poolRules.drawPoolOf`。
     ///
-    /// 波次 1 没进 trait，理由是 `DrawPoolFilter` 的形状属规则层；W2-core 接线时
+    /// 早期没进 trait，理由是 `DrawPoolFilter` 的形状属规则层；接线时
     /// 直接用规则层自己的类型（`hm_core::rules::pools::DrawPoolFilter`），
     /// 不在这里另造一份。默认实现返回 `None` = 「没有这张表」。
     fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {

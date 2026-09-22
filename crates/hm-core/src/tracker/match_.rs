@@ -7,12 +7,11 @@
 //! 依赖 `setTimeout` 与磁盘 spill（`pendingMatches.ts`），属 hm-app 的 IO 层；
 //! [`super::Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`。
 //!
-//! # `hs/logTime` 走 W1-parser 的实现
+//! # `hs/logTime` 走 [`crate::log::time`]
 //!
-//! `logTimeOfDayMs` / `dayStartMs` / `sessionDayStartMs` / `LogDayCursor` 按规格属
-//! `hm-core::log::time`（W1-parser）。本包落地时那边还没合入，先在这里实现了一份；
-//! 合并 W1-tracker 时**删掉重复实现，一律改调 [`crate::log::time`]**（两份行为对拍一致：
-//! 小数秒、会话目录日期、跨日游标的用例两边都留着）。
+//! `logTimeOfDayMs` / `dayStartMs` / `sessionDayStartMs` / `LogDayCursor` 只有
+//! [`crate::log::time`] 一份实现（早先的重复实现已删；小数秒、会话目录日期、跨日游标的
+//! 用例两边都留着）。
 //!
 //! 只有 `anchoredLogTimeMs` 留在本文件：它的折日要走**本地时区**
 //! （TS `new Date(y, m, d)`），Rust 无 tz 数据，改为注入
@@ -378,7 +377,7 @@ pub fn session_recap_from(
 impl Tracker {
     /// 今日会话摘要（TS `sessionRecapFrom(matches.list(), now)`）。
     ///
-    /// 战绩来自 `hm-data::matches`（W1-stores），故由调用方把行喂进来；
+    /// 战绩来自 `hm-data::matches`，故由调用方把行喂进来；
     /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
     #[must_use]
     pub fn session_vm(&self, matches: &[SessionMatchRow<'_>]) -> SessionRecapVM {

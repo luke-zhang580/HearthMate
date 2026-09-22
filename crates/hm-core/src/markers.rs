@@ -9,7 +9,7 @@
 //! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
 //! | `clipPossibleCards` | [`clip_possible_cards`] |
 //! | `possiblePoolWorthShowing` | [`possible_pool_worth_showing`] |
-//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`hand_buff_vms`]（合并 W1-tracker 时搬入） |
+//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`hand_buff_vms`] |
 //!
 //! `clipPossibleCards` / `handBuffVMs` 在 TS 里用 `compareCardName`（ICU `zh-Hans-CN`
 //! 拼音定序）排序。本模块一律**由调用方传入卡名比较器**（`name_cmp`），

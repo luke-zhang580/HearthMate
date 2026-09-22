@@ -1,6 +1,6 @@
 //! 日志解析：Power.log / Decks.log / Arena.log / LoadingScreen.log 与 tail 纯算法。
 //!
-//! 本模块是 TS 侧 `archive/electron-ts:src/main/hs/**` 的逐函数机械翻译。W1-parser 交付。
+//! 本模块是 TS 侧 `archive/electron-ts:src/main/hs/**` 的逐函数机械翻译。
 //!
 //! # 与 TS 的对应表
 //!
@@ -33,7 +33,7 @@
 //!
 //! 1. **时区**：`hs/logTime` 与 `hs/arenaLog` 的折日用 `new Date(y, m, d)`（本地时区），
 //!    `hm-core` 不引日历 crate，一律按 UTC 折日。金标导出进程钉死 `TZ=UTC`，对拍一致；
-//!    真机本地时区口径由 `hm-app` 在传入锚点前并入偏移量（波次 2 接线）。见 [`time`] 头注释。
+//!    真机本地时区由 `hm-app` 注入 [`time::LocalOffset`]（WP-1A 已接线）。见 [`time`] 头注释。
 //! 2. **`parseInt` 的 NaN**：TS 里 `parseInt(tags.get('CONTROLLER') ?? '0', 10)` 在标签值非数字时
 //!    得到 `NaN`，序列化成 JSON 的 `null`；Rust 的 `i64` 表达不了 NaN，统一落 `0`。
 //!    只有畸形日志才触发，金标 421 例无一命中。

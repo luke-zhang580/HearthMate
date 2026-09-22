@@ -37,7 +37,7 @@
 //!    状态页提示「旧的 OBS 浏览器源地址已失效，请重新复制」）——TS 版在跨机器恢复
 //!    safeStorage 密文时走的就是这条路径，用户对它的表现已经熟悉。
 //!
-//! 这条口径由 [`decode_settings_secret`] 单点实现，W1-shell 的设置加载直接调用。
+//! 这条口径由 [`decode_settings_secret`] 单点实现，设置加载（`settings.rs`）直接调用。
 
 use std::{collections::BTreeMap, path::PathBuf};
 

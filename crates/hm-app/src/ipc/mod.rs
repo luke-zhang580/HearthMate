@@ -10,7 +10,7 @@
 //! **函数名 = 通道名的 snake_case 形式**，前端 shim 在 `invoke()` 里把 `-` 换成 `_`：
 //!
 //! ```ts
-//! // src/renderer/src/tauri/api.ts（W1-frontend 交付）
+//! // src/renderer/src/tauri/api.ts
 //! const cmd = (channel: string) => channel.replace(/-/g, '_');
 //! export const invokeIpc = (channel: string, args?: Record<string, unknown>) =>
 //!   window.__TAURI__.core.invoke(cmd(channel), args);
@@ -44,7 +44,7 @@
 //!   `set_ignore_cursor_events(true)` 的窗口上根本不会到达，只靠前端上报布尔值会死锁在
 //!   「穿透了 → 收不到 hover → 永远不解除穿透」。矩形上限 64 条。
 //!
-//! 与 W1-frontend 的约定：面板显隐 / 拖动 / 缩放后各上报一次全量矩形；
+//! 与渲染层的约定：面板显隐 / 拖动 / 缩放后各上报一次全量矩形；
 //! 空列表 = 「没有可交互区域」= 整层穿透。
 //!
 //! # 角色 ACL（两道，纵深）
@@ -813,7 +813,7 @@ mod tests {
 
     /// 入参名与前端 shim 的唯一登记面逐条对拍。
     ///
-    /// 这条用例是补出来的：本波次收口时发现五条通道的形参名与
+    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
     /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
     /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
     /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）

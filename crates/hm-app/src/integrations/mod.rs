@@ -32,8 +32,8 @@
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!
 //! 未搬（属于别的包）：`mainIntegrations.ts` 里的 `MemoryReaderService` 编排（→ `hm-memory` /
-//! W1-shell）、`applyNetworkFetch` / `applyProxySettings`（→ `hm-data::net`）、
-//! `applyPendingSidecarEnrichment` / `applyMemoryArenaDeckFromReader`（→ W1-shell）。
+//! `app.rs` / `ipc`）、`applyNetworkFetch` / `applyProxySettings`（→ `hm-data::net`）、
+//! `applyPendingSidecarEnrichment` / `applyMemoryArenaDeckFromReader`（→ `stores.rs` / `memory.rs`）。
 //!
 //! ## 2. 砍掉的 OBS 状态位清单
 //!
@@ -57,7 +57,7 @@
 //! | `configureChain` + `configureGeneration` | 209 / 210 | 串行化 configure 的链式 Promise；Rust 侧 configure 是发一条命令给单个任务，天然串行 |
 //! | `reconcilePromise` / `reconcileRequested` / `scheduleRecordingReconcile` | 206 / 207 / 208 | 重入保护与失败重试；对账改为任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的一次 `GetRecordStatus`，无重入可能 |
 //! | `settleAndDisconnect` / `orderedStop` | 454 / 467 | 退出前抢在 `StartRecord` 之后插入有序 `StopRecord`；改为 `stop()` 里一次 best-effort `StopRecord` + 超时 |
-//! | `obsShouldHoldQuit` / `obsHoldQuitShouldBlock` | 165 / 160 | 退出流程的 `preventDefault`，属于窗口/生命周期，归 W1-shell |
+//! | `obsShouldHoldQuit` / `obsHoldQuitShouldBlock` | 165 / 160 | 退出流程的 `preventDefault`，属于窗口/生命周期，归 `app.rs` |
 //!
 //! 保留但换实现：握手超时（`obws` 的 `connect_timeout`）、认证熔断（`obws` 的
 //! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009）、非回环拒连、
@@ -96,9 +96,9 @@
 //!
 //! ## 5. 生命周期
 //!
-//! 三个集成都是 `start(settings, host) / stop() / status()` 三件套，由 W1-shell 的
+//! 三个集成都是 `start(settings, host) / stop() / status()` 三件套，由 `app.rs` 的
 //! `AppContext` 持有并在设置变更时重新 `start`。真值经 [`IntegrationHost`] 注入：
-//! 本波次给的是 trait 与桩实现，W2 换成 hm-core 的 tracker / hm-data 的战绩库。
+//! 本模块给 trait 与桩实现；真值由 [`host`] 接到引擎与 `Stores`。
 
 #![deny(unsafe_code)]
 
@@ -128,7 +128,7 @@ pub struct WinrateSummary {
 /// （`ctx.tracker?.deckVM()` / `todayRecordFrom(ctx.matches.list())` /
 /// `gameIsInProgress(ctx.tracker?.gameVM())`）。Rust 侧收敛成一个 trait：
 ///
-/// - 本包不依赖 hm-core 的 tracker（W1-tracker 还没落地），也不依赖 hm-data 的战绩库；
+/// - 本包不依赖 hm-core 的 tracker，也不依赖 hm-data 的战绩库；
 /// - 集成任务在自己的 tokio 任务里跑，需要 `Send + Sync + 'static`；
 /// - 单测可以塞一个固定值的假实现。
 ///
@@ -146,7 +146,7 @@ pub struct WinrateSummary {
 /// | [`awaiting_fresh_game_state`](IntegrationHost::awaiting_fresh_game_state) | `ctx.obsAwaitingFreshGameState` | `false` | 重连后等新对局，避免残留状态误开录 |
 /// | [`text`](IntegrationHost::text) | `ctx.i18n.t(key, fallback)` | 返回 `fallback` | Twitch 回复文案走 locales（A-29） |
 ///
-/// 带默认实现的四条是为了让桩实现与单测只写前三条；W2 必须逐条接真值，
+/// 带默认实现的四条是为了让桩实现与单测只写前三条；[`host`] 必须逐条接真值，
 /// 否则 `hsProcessRunning` 恒真会让「炉石没开也录像」回归。
 pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     /// 当前我方卡组面板；无对局 / 无卡组时 `None`。
@@ -236,7 +236,7 @@ pub struct IntegrationsStatus {
     pub http_overlay: http_overlay::HttpOverlayStatus,
 }
 
-/// 三个集成的持有者。W1-shell 的 `AppContext` 持一份。
+/// 三个集成的持有者。`AppContext` 持一份。
 ///
 /// 只是个便利聚合：三个集成各自独立，互不通信。
 #[derive(Debug, Default)]

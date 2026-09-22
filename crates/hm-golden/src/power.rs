@@ -1,7 +1,7 @@
 //! 驱动 [`BgOps`] 所需的**最小构筑上下文**（`gameSession.ConstructedSession` 的一小块）。
 //!
 //! 金标 `vm.json` 是 TS `Tracker` 喂完整条 Power.log 之后取的，`BgOps` 在那里读的是
-//! `this.cs.*`。Rust 侧战棋包不含构筑状态机（那是 W1-tracker 的活），所以对拍要有一份
+//! `this.cs.*`。Rust 侧战棋包不含构筑状态机（那在 `hm_core::tracker`），所以对拍要有一份
 //! **自己从事件流推出来**的上下文。
 //!
 //! # 取舍（与 `archive/electron-ts:src/main/tracker.ts` / `trackerCs.ts` 的对照）

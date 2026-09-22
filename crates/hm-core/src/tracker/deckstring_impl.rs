@@ -1,7 +1,7 @@
-//! `impl DeckstringCodec for HmDeckstring`：把卡组码编解码（W1-rules 的
-//! [`crate::deckstring`]）接到追踪器的卡组绑定接缝上（W2-core 的接线之四）。
+//! `impl DeckstringCodec for HmDeckstring`：把卡组码编解码（
+//! [`crate::deckstring`]）接到追踪器的卡组绑定接缝上（四条接线之四）。
 //!
-//! 波次 1 的 [`super::deck::DeckstringCodec`] 只有 [`super::deck::NoDeckstring`]
+//! 早期 [`super::deck::DeckstringCodec`] 只有 [`super::deck::NoDeckstring`]
 //! 一个「任何码都解不开」的空实现，于是 `applyActiveDeck` 永远绑不上卡组。
 //! 构筑 VM 金标当时看不出来：只有 `real-arena-underground-2026-09-10` 这一个 case
 //! 喂了 Decks.log，而它恰好落在「输入未完整导出」的免检桶里。

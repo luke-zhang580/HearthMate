@@ -3,7 +3,7 @@
 //! TS 侧 `BgOps` 只负责「读写 Tracker 的 bg/cs 会话块」，而战棋事件的分派散在
 //! `trackerCs.onZone/onEntityTag/onPlayerTag/onControlChange/onReveal/onAttack` 与
 //! `tracker.onGameMeta/onPlayerTeam/onTurn` 里。Rust 侧把这些分支**全部收进**
-//! [`BgOps::handle_game_event`]：战棋状态机因此只有一个入口，W1-tracker 不必再抄一遍。
+//! [`BgOps::handle_game_event`]：战棋状态机因此只有一个入口，tracker 不必再抄一遍。
 //!
 //! 调用方要保证的时序（与 `trackerCs` 一致）：
 //!
@@ -69,7 +69,7 @@ pub struct BgContext<'a> {
     /// 冷启动追赶重放中。
     ///
     /// TS 侧唯一的消费者是 `refreshBgSim`（追赶期把模拟压成一次防抖），模拟不移植后
-    /// 本包没有读它的地方；字段保留是为了 W1-tracker 的 `BgOps` trait 面不必因此变形，
+    /// 本包没有读它的地方；字段保留是为了 tracker 侧的 `BgOps` trait 面不必因此变形，
     /// 也给日后「追赶期跳过高开销组装」留一个现成的开关。
     pub catchup: bool,
 }
@@ -137,7 +137,7 @@ struct Enchants {
 /// 战棋会话操作。
 ///
 /// 持有 [`BgSession`] 与两份缓存（随从池 VM、附魔反向索引）。方法名与 TS `BgOps` 的公开
-/// 面一一对应（蛇形化）；波次 2 由 W1-tracker 在 `tracker/bg_api.rs` 上加
+/// 面一一对应（蛇形化）；`bg::tracker_bridge` 在 `tracker/bg_api.rs` 上加
 /// `impl BgOps for …` 收口。
 #[derive(Debug, Default)]
 pub struct BgOps {
@@ -155,13 +155,13 @@ impl BgOps {
         Self::default()
     }
 
-    /// 只读访问会话（W1-tracker 的视图层 / 战绩落盘需要）。
+    /// 只读访问会话（tracker 的视图层 / 战绩落盘需要）。
     #[must_use]
     pub fn session(&self) -> &BgSession {
         &self.session
     }
 
-    /// **借入**调用方持有的会话跑一次调用（W2-core 的所有权收口）。
+    /// **借入**调用方持有的会话跑一次调用（所有权收口）。
     ///
     /// `bg_api` 定的所有权是「[`crate::tracker::Tracker`] 持 [`BgSession`]，每次调用借
     /// 出」：`trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` 等，
@@ -844,7 +844,7 @@ impl BgOps {
     /// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`，被 `trackerCs` 直接调用）。
     ///
     /// 判定本身无状态，实现在 [`crate::bg::session::looks_like_bg_hero`]；这里保留实例方法，
-    /// 好让波次 2 的 `impl BgOps for …` 与 TS 的公开面逐条对上。
+    /// 好让 `impl BgOps for …`（`bg::tracker_bridge`）与 TS 的公开面逐条对上。
     #[must_use]
     pub fn looks_like_bg_hero(&self, card_id: &str) -> bool {
         looks_like_bg_hero(card_id)
@@ -1915,7 +1915,7 @@ impl BgOps {
 
     /// pid 是否与我同队（TS `isBgTeammate`）。
     ///
-    /// 本体是自由函数 [`is_bg_teammate_of`]：W2-core 的 `tracker_bridge` 在 `&self`
+    /// 本体是自由函数 [`is_bg_teammate_of`]：`tracker_bridge` 在 `&self`
     /// 路径（`Tracker::resolve_opp_pid`）上拿不到出借中的会话，必须按 `&BgSession` 调。
     #[must_use]
     pub fn is_bg_teammate(&self, pid: i64, ctx: &BgContext<'_>) -> bool {
@@ -2307,7 +2307,7 @@ mod tests {
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
     ///
-    /// 合并 W1-tracker 后 [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
+    /// [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
     /// `bg_card` / `bg_card_by_alias` 由 trait 默认实现从它投影，这里只存 `CardData`。
     #[derive(Debug, Default)]
     struct FakeDb {

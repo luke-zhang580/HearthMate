@@ -1,5 +1,5 @@
-//! `impl tracker::bg_api::BgOps for bg::BgOps`：把战棋状态机（W1-bg）接到
-//! 构筑追踪器的战棋接缝（W1-tracker）上（W2-core 的接线之二）。
+//! `impl tracker::bg_api::BgOps for bg::BgOps`：把战棋状态机接到
+//! 构筑追踪器的战棋接缝上（四条接线之二）。
 //!
 //! # 两包并行留下的三处落差
 //!
@@ -7,7 +7,7 @@
 //!
 //! `bg_api` 的定案是「[`BgSession`] 留在 `Tracker` 上，每次调用借给实现方」——理由是
 //! `trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` /
-//! `bg.bg_board_frozen`，与 `bgOps.*` 调用交织，实现方不能独占它。而 W1-bg 的
+//! `bg.bg_board_frozen`，与 `bgOps.*` 调用交织，实现方不能独占它。而战棋包的
 //! [`BgOps`] 为了能被 `bg_vm` 金标独立驱动，自己也持了一份。
 //!
 //! 收口办法是 [`BgOps::with_session`]：本 `impl` 的每个方法都先把 `ctx.bg`（=
@@ -17,14 +17,14 @@
 //! 实现方，这正是 `bg_api` 要的「只持缓存与派生状态」。
 //!
 //! 两个 `&self` 方法（`is_bg_teammate` / `latest_opp_board_cards`）借不到会话——
-//! `Tracker::resolve_opp_pid` 是只读路径——改调 W1-bg 的同名自由函数
+//! `Tracker::resolve_opp_pid` 是只读路径——改调战棋包的同名自由函数
 //! [`is_bg_teammate_of`] / [`latest_opp_board_cards_of`]，直接吃 `ctx.bg`。
 //!
 //! ## 2. 事件分派：用细口，不用 `handle_game_event`
 //!
-//! W1-bg 把所有会写 `bg.*` 的分支收进了 [`BgOps::handle_game_event`]（含
+//! 战棋包把所有会写 `bg.*` 的分支收进了 [`BgOps::handle_game_event`]（含
 //! `trackerCs` 的外层部分：`premium` 实体表、手牌类型、`ZONE_POSITION`、玩家标签、
-//! 开战冻结…）。W1-tracker 则照 TS 原样把外层留在 `constructed.rs` / `mod.rs` 里，
+//! 开战冻结…）。tracker 则照 TS 原样把外层留在 `constructed.rs` / `mod.rs` 里，
 //! 只在 `trackerCs.ts:258/260/566/742` 等处调细口方法。
 //!
 //! 本 `impl` **只接细口**（`track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` /
@@ -77,7 +77,7 @@ use crate::types::{BgBoardCardVM, BgPoolVM, BgSimUnsupportedReason, BgVM};
 use super::ops::{is_bg_teammate_of, latest_opp_board_cards_of, BgContext, BgOps};
 use super::session::BgSession;
 
-/// 构筑会话 + 卡库 → W1-bg 的 [`BgContext`]。
+/// 构筑会话 + 卡库 → 战棋包的 [`BgContext`]。
 ///
 /// 字段逐一对应 `BgContext` 文档表里的 `cs.*`；`catchup` 由调用方透传
 ///（本包没有读它的地方，见 `BgContext::catchup` 的注释）。

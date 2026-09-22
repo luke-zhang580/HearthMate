@@ -1,4 +1,4 @@
-//! `fixtures/golden/matches/<case>/` 的逐字段对拍（W1-stores）。
+//! `fixtures/golden/matches/<case>/` 的逐字段对拍。
 //!
 //! 每个 case 由 TS 侧 `npm run dump-golden`（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的
 //! `dumpMatches`）产出：

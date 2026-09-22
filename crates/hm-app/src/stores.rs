@@ -60,7 +60,7 @@
 //! （卡库下载 / 云统计 / 卡图回源 / 官网品质图）必须在 `spawn_blocking` 或专用线程里跑，
 //! 不能占着 tokio 的工作线程。
 //!
-//! # 4. 给 W2-engine（`engine.rs` / `ipc/deck.rs` / `memory.rs`）的接口清单
+//! # 4. 给引擎侧（`engine.rs` / `ipc/deck.rs` / `memory.rs`）的接口清单
 //!
 //! | 入口 | 用途 |
 //! | --- | --- |
@@ -75,7 +75,7 @@
 //! | [`Stores::with_arena`] / [`Stores::with_matches`] | 其余直接借用 |
 //! | [`Stores::bump_arena_revision`] | 改了竞技场数据后抬版本号（`arenaRevision` 进状态帧） |
 //!
-//! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，W2-engine 不直接持有存储。
+//! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，引擎不直接持有存储。
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -904,7 +904,7 @@ impl Stores {
         &self.paths
     }
 
-    /// 卡库（W2-engine 的 Tracker 共用这一份）。
+    /// 卡库（引擎的 Tracker 共用这一份）。
     #[must_use]
     pub fn cards(&self) -> &Arc<RwLock<CardsDb>> {
         &self.cards
@@ -1276,7 +1276,7 @@ impl Stores {
         out
     }
 
-    /* ─────────────────── 落库链（W2-engine 调用） ─────────────────── */
+    /* ─────────────────── 落库链（引擎侧调用） ─────────────────── */
 
     /// Tracker 的 `onMatch` 投递（TS `bootTracker.ts` 的副作用顺序）。
     ///
@@ -1550,7 +1550,7 @@ impl Stores {
         Some(Value::Object(out))
     }
 
-    /* ─────────────────── 竞技场入口（W2-engine 调用） ─────────────────── */
+    /* ─────────────────── 竞技场入口（引擎侧调用） ─────────────────── */
 
     /// `Arena.log` 事件入口（TS `bootArena.initArenaParser` 的 `onEvent` 体）。
     ///

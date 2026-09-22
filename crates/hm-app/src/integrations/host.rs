@@ -1,6 +1,6 @@
 //! [`IntegrationHost`] 的真实现与三个集成的宿主装配（TS `mainIntegrations.ts` 的接线段）。
 //!
-//! W1-integrations 只给出 trait 与桩；这里把七个方法逐条接到真值上，并把
+//! `integrations/mod.rs` 只给出 trait 与桩；这里把七个方法逐条接到真值上，并把
 //! [`Integrations`] 收进一份 Tauri 托管状态，供设置副作用（`SyncObs` / `SyncTwitch` /
 //! `SyncHttpOverlay`）与两条 IPC（`get-http-overlay-url` / `rotate-http-overlay-token`）调用。
 //!

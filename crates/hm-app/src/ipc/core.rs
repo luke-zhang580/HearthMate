@@ -148,7 +148,7 @@ fn set_setting_blocking(
 /// `set-setting` 之后要跑的副作用（TS 的 `steps` 数组）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideEffect {
-    /// 重载字典 → 重建托盘文案 → 广播（→ 后台切卡库语言，W2）
+    /// 重载字典 → 重建托盘文案 → 广播（→ 后台切卡库语言）
     ApplyLanguage(&'static str),
     /// 锁定穿透：先把 ignoring 置成与目标相反，再强制下发一次
     ClickThroughLocked(bool),
@@ -159,7 +159,7 @@ pub enum SideEffect {
     SyncClipboardWatch,
     ScheduleUpdateCheck,
     SyncExtraWindows,
-    /// W1-integrations：OBS / Twitch / HTTP 覆盖页
+    /// 三个集成：OBS / Twitch / HTTP 覆盖页
     SyncObs,
     SyncTwitch,
     SyncHttpOverlay,
@@ -354,11 +354,11 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
         SideEffect::SyncExtraWindows => {
             crate::windows::sync_extra_windows(app).map_err(|e| e.to_string())
         }
-        // W1-integrations：接线点留在这里，实现进 crate::integrations
+        // 三个集成：接线点在这里，实现在 crate::integrations
         SideEffect::SyncObs | SideEffect::SyncTwitch | SideEffect::SyncHttpOverlay => {
             crate::integrations::host::sync(app)
         }
-        // 代理 / 云统计 / 演示模式（W2-data）
+        // 代理 / 云统计 / 演示模式（数据面）
         SideEffect::ApplyProxy => {
             let snapshot = ctx.with(|c| crate::stores::SettingsSnapshot::of(&c.settings));
             ctx.stores().apply_proxy(&snapshot);

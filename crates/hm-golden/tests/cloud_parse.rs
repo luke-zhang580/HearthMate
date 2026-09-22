@@ -1,4 +1,4 @@
-//! 云统计解析金标对拍（W1-cards-cloud）。
+//! 云统计解析金标对拍。
 //!
 //! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`——由 TS 侧
 //! `npm run dump-golden`（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的 `dumpCloud`）产出，

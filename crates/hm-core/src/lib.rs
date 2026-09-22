@@ -10,13 +10,13 @@
 //! | --- | --- | --- |
 //! | [`types`]  | `src/shared/types.ts` | P0-A |
 //! | [`events`] | `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
-//! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A + W1-tracker/W1-bg 扩面 |
-//! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | W1-bg |
-//! | [`log`]    | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | W1-parser |
-//! | [`tracker`] | `gameSession` / `tracker*` | W1-tracker |
-//! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | W1-rules |
-//! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | W1-bg |
-//! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | W1-rules |
+//! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A，后随 tracker / 战棋扩面 |
+//! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | 战棋起步 |
+//! | [`log`]    | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | 解析 |
+//! | [`tracker`] | `gameSession` / `tracker*` | 追踪 |
+//! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | 规则 |
+//! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | 战棋 |
+//! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。

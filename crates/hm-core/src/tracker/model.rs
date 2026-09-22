@@ -45,18 +45,18 @@ pub struct EffectEntry {
     pub cooldown: Option<i64>,
 }
 
-// ───────────────────────── 战棋模型（W2-core 收口） ─────────────────────────
+// ───────────────────────── 战棋模型（已收口） ─────────────────────────
 //
-// 波次 1 两个包并行，`trackerModel.ts` 的四个战棋结构在
+// 迁移时两个包并行，`trackerModel.ts` 的四个战棋结构在
 // `tracker::model` 与 [`crate::bg::session`] 里各翻译了一遍：字段同名，但
-// W1-tracker 把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
-// `boolean | undefined` 写成了 `Option<bool>`，W1-bg 写成 `bool`（TS 的
+// tracker 包把 `taunt` / `healthKnown` / `isNextOpponent` 这些 TS 侧的
+// `boolean | undefined` 写成了 `Option<bool>`，战棋包写成 `bool`（TS 的
 // `!!x` 读法，`undefined` 与 `false` 在全部读点同义）。两份定义会让
 // `BgSession` 变成两个互不兼容的类型，战棋实现因此接不上追踪器。
 //
-// W2-core 统一到 W1-bg 那份（它是 2.6k 行状态机的自用类型，且已由
+// 已统一到战棋包那份（它是 2.6k 行状态机的自用类型，且已由
 // `bg_vm` 金标 107/107 锁住），本模块只保留**再导出**。`BgHeroTrinket` 在
-// W1-bg 叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
+// 战棋包叫 `BgTrinketRef`，这里保留旧名以免动 `tracker` 侧调用点。
 pub use crate::bg::session::{
     BgBoardSnap, BgHeroEntry, BgMinionCombat, BgTrinketRef as BgHeroTrinket,
 };

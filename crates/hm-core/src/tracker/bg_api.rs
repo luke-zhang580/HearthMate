@@ -1,10 +1,10 @@
-//! Tracker ↔ 战棋（W1-bg）的唯一接缝。
+//! Tracker ↔ 战棋（[`crate::bg`]）的唯一接缝。
 //!
 //! # 方法表：`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps` 里**被构筑侧调用**的那些
 //!
 //! TS 的 `BgOps` 有 80 余个方法，但只有下面这些被 `trackerBg.ts` 之外的生产代码调用；
 //! 其余（`computeBgTriplesNear` / `applyBgBoardSnap` / `bgSimBlock` …）是内部实现，
-//! W1-bg 可以自由组织。
+//! 战棋包可以自由组织。
 //!
 //! | `BgOps` 方法 | TS（`trackerBg.ts:行`） | 构筑侧调用点 |
 //! | --- | --- | --- |
@@ -108,7 +108,7 @@ impl std::fmt::Debug for dyn BgOps {
     }
 }
 
-/// 战棋追踪面。由 W1-bg 实现；本包只声明形状并提供 [`NoBg`] 空实现。
+/// 战棋追踪面。由 [`crate::bg::BgOps`] 实现（`bg::tracker_bridge`）；本模块只声明形状并提供 [`NoBg`] 空实现。
 ///
 /// 全部 `&mut self`：TS 侧 `BgOps` 持有 `bgPoolCache` / `enchIdx` / `boardsVmMemo`
 /// 等记忆化缓存，VM getter 也会写缓存。
@@ -142,7 +142,7 @@ pub trait BgOps: Send + Sync {
 
     /// 盘面卡组装（TS `makeBgBoardCard`）。
     ///
-    /// **W2-core 契约变更**：由 `&self` + [`BgReadCtx`] 改为 `&mut self` +
+    /// **契约变更**：由 `&self` + [`BgReadCtx`] 改为 `&mut self` +
     /// [`BgCtx`]。实现方要读 `bg.bg_minion_combat` 里的战斗属性，并维护附魔反向索引
     /// （`ATTACHED` 表单局单调膨胀，每张卡全表扫是 O(n·m)）——前者要会话、后者要写缓存，
     /// `&self` 两样都给不了。三处调用点（`trackerCs` 的换控 / 揭示 / Duo 补盘）

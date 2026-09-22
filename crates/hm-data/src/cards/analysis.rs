@@ -10,7 +10,7 @@
 //! | --- | --- |
 //! | `analyzeDeck(def, cardsDb)` | [`analyze_deck`] |
 //! | `src/shared/curve.ts` 的 `manaCurveBucket` | [`mana_curve_bucket`] |
-//! | `DeckDefinition`（`archive/electron-ts:src/main/deckstring.ts`，归 W1-rules） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
+//! | `DeckDefinition`（`archive/electron-ts:src/main/deckstring.ts`） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
 //!
 //! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 
@@ -35,8 +35,8 @@ const DUST_FREE_SETS: [&str; 2] = ["CORE", "EVENT"];
 
 /// 卡组分析的输入（`DeckDefinition` 用得上的部分）。
 ///
-/// 不直接依赖 `hm_core::deckstring::DeckDefinition`：那个类型归 W1-rules，尚未落地。
-/// 波次 2 合流后把 `From<&DeckDefinition>` 加在这里即可，无需改 [`analyze_deck`]。
+/// 不直接依赖 `hm_core::deckstring::DeckDefinition`：调用方（`hm-app` 的 `ipc::deck`）
+/// 自己把字段搬过来。`From<&DeckDefinition>` 至今未加（TD-09 登记，不影响行为）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckDefinitionLike {
     /// `[dbfId, count]`。

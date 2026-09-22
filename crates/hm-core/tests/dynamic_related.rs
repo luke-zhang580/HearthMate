@@ -1,4 +1,4 @@
-//! `Tracker::dynamic_related` 五支分派的单点断言（W2-core 补齐 drawpool / genpool /
+//! `Tracker::dynamic_related` 五支分派的单点断言（补齐 drawpool / genpool /
 //! affected 三支之后）。
 //!
 //! 金标 `vm.json` 只比 11 个 VM 键，**不含** `dynamicRelated`（它是卡图弹层的按需查询，
@@ -292,7 +292,7 @@ fn gen_pool_reads_the_graveyard() {
     );
 }
 
-/// 分派顺序（W2-core 修的语义差异）：`DAL_173` 同时登记了
+/// 分派顺序（修过的语义差异）：`DAL_173` 同时登记了
 /// `drawPool { type: MINION }` 与 `genPool { source: deck, … }`。
 /// 抽牌池在前，命中就 `return`；继续往后派会显示生成池，是错的。
 #[test]

@@ -368,8 +368,8 @@ impl Tracker {
         if tokens.is_empty() {
             return None;
         }
-        // W1-rules 的 `clip_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
-        // （合并裁决：markers 以 W1-rules 那份为准）。
+        // `markers::clip_possible_cards` 取 `PossibleCardInput` 并由调用方传定序器
+        // （合并裁决：markers 以规则包那份为准）。
         let inputs: Vec<PossibleCardInput> = tokens
             .iter()
             .map(|c| PossibleCardInput {

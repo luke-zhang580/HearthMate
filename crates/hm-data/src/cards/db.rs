@@ -821,7 +821,7 @@ impl CardsDb {
 
     /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列。
     ///
-    /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表归 W1-rules）：
+    /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表在 `hm_core::rules`）：
     /// 同名多版本时优先保留触发规则表覆盖的版本。传 `|_| false` 即退化为「先到先得」。
     pub fn secrets_of_class_with(
         &self,
@@ -870,7 +870,7 @@ impl CardsDb {
     /// 生成 / 发现池：可收藏、非 VANILLA、格式合法、符合 `matches` 过滤；按卡名去重。
     /// 标准模式同名优先保留 CORE 系列。
     ///
-    /// `matches` 对应 TS 的 `cardMatchesGenPool(c, filter, klass)`（`hs/outFinder`，归 W1-rules）。
+    /// `matches` 对应 TS 的 `cardMatchesGenPool(c, filter, klass)`（`hs/outFinder`，在 `hm_core::rules::gen_pool`）。
     /// `cache_key` 由调用方给出（TS 用 `JSON.stringify(filter)`），确保不同过滤条件不串缓存。
     pub fn collectible_pool_with(
         &self,
@@ -1559,7 +1559,7 @@ impl hm_core::CardsDb for CardsDb {
         self.secrets_of_class_with(class, format.into(), |_| false)
     }
 
-    /// 生成 / 发现池（W2-core 收口后的签名，直通 [`CardsDb::collectible_pool_filtered`]）。
+    /// 生成 / 发现池（直通 [`CardsDb::collectible_pool_filtered`]）。
     fn collectible_pool(
         &self,
         filter: &GenPoolFilter,
@@ -2444,7 +2444,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// trait 侧的 `collectible_pool`（W2-core 签名）与本包的
+    /// trait 侧的 `collectible_pool` 与本包的
     /// `collectible_pool_filtered` 同口径：格式裁剪照旧，过滤器为空即全卡池。
     #[test]
     fn trait_collectible_pool_applies_format_and_filter() {

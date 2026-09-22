@@ -5,7 +5,7 @@
 //! | 实现 | 出处 | 用途 |
 //! | --- | --- | --- |
 //! | [`FixtureCardsDb`] | `hm-golden/src/cards_fixture.rs` | 金标重放（`bg_vm` / `tracker_vm`） |
-//! | `hm_data::cards::CardsDb` | W1-cards-cloud | 生产卡库，hm-app 真正用的那个 |
+//! | `hm_data::cards::CardsDb` | hm-data | 生产卡库，hm-app 真正用的那个 |
 //!
 //! 金标对拍跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
 //! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件把两者喂同一份
@@ -19,7 +19,7 @@
 //!
 //! 抽样是**确定性**的：case 目录名排序后按固定步长取，不用随机数。
 //!
-//! `collectible_pool` 的签名已由 W2-core 收口成 `(filter, format, klass) -> Vec<CardData>`，
+//! `collectible_pool` 的签名已收口成 `(filter, format, klass) -> Vec<CardData>`，
 //! 两边实现口径相同（可收藏 / 非 VANILLA / 格式合法 / `card_matches_gen_pool` 命中，
 //! 按卡名去重且 CORE 优先），本文件末尾单列一组对拍。
 
@@ -307,7 +307,7 @@ fn production_and_fixture_agree_on_tracker_vm() {
     );
 }
 
-/// `collectible_pool`（W2-core 收口后的签名）两库同口径。
+/// `collectible_pool` 两库同口径。
 ///
 /// 喂的是**仓库真表里的过滤器**：`genPool.json` 的 `generated` + `manual` 按键序
 /// 等距抽 40 条，每条在两个库上各跑一次，返回的卡（id 序列，含顺序）必须逐个相等。

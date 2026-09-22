@@ -42,7 +42,7 @@ fn ensure_frontend_dist() {
 fn main() {
     ensure_frontend_dist();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
-    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由 W1-frontend 定
+    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端构建（`scripts/stage-tauri-frontend.mjs`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
     println!("cargo:rerun-if-changed=../../dist/tauri");
     tauri_build::try_build(

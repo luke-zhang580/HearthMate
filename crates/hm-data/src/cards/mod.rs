@@ -267,11 +267,10 @@ pub(crate) fn serialize_opt_f64_compact<S: serde::Serializer>(
 
 /// 原子写 JSON（同目录临时文件 + `rename`）。
 ///
-/// > **临时实现**。`archive/electron-ts:src/main/fsSafe.ts` → `hm_data::fs` 归 **W1-stores**；那个模块落地后
-/// > 本函数改为转发（签名刻意保持一致：`Result<(), String>`，错误文本进
-/// > `persistError` / `relatedPersistError` 一类的状态字段）。
-/// > 这里只做本包必须的最小口径：同目录 `.tmp-<pid>-<nanos>` + `rename`，
-/// > 不含 fsync 档位与 `.corrupt-<ts>` 备份（那两件是 W1-stores 的职责）。
+/// > **未接线的临时实现**（TD-09 登记）：本应转发到 [`crate::fs::write_json_atomic`]
+/// > （签名刻意保持一致：`Result<(), String>`，错误文本进 `persistError` /
+/// > `relatedPersistError` 一类的状态字段），至今仍是最小口径：同目录
+/// > `.tmp-<pid>-<nanos>` + `rename`，不含 fsync 档位与 `.corrupt-<ts>` 备份。
 ///
 /// # Errors
 /// 序列化失败、建目录失败、写临时文件失败、`rename` 失败。
@@ -315,7 +314,7 @@ pub(crate) fn write_bytes_atomic(path: &std::path::Path, bytes: &[u8]) -> Result
    两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
    顶部 re-export，不再自己实现：
 
-   - `strip_set_prefix` / `card_id_lookup_keys` / `is_the_coin`：W1-rules 的
+   - `strip_set_prefix` / `card_id_lookup_keys` / `is_the_coin`：
      `hm_core::card_id`，与本包原实现逐条同口径（单测在 hm-core 那边）。
    - `compare_card_name` / `compare_key`：`hm_core::collate`，走 ICU4X 的 zh 默认
      （拼音）整理，与 Node `Intl.Collator(['zh-Hans-CN','zh'])` 逐字一致。

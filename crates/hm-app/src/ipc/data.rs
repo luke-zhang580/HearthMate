@@ -1,6 +1,6 @@
 //! 战绩 / 竞技场 / 备份导出（TS `registerMatchIpc` + `registerArenaIpc` + `registerExportIpc`）。
 //!
-//! 存储层是 [`crate::stores::Stores`]（W2-data 装配）。命令体一律在 `Ctx` 锁**之外**
+//! 存储层是 [`crate::stores::Stores`]。命令体一律在 `Ctx` 锁**之外**
 //! 调存储（`Ctx` 锁内禁止 IO，见 [`crate::context`] 的锁约定）。
 //!
 //! # 返回形状：不是所有命令都有 `{ok,error}` 信封

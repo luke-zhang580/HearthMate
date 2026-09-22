@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(compare_key("NAGA", "MECH"), Ordering::Greater);
     }
 
-    /// 取自 W1-tracker 金标里「码点序会排反」的抽样，与 Node
+    /// 取自构筑 VM 金标里「码点序会排反」的抽样，与 Node
     /// `Intl.Collator(['zh-Hans-CN','zh'])` 的实测结果逐对一致。
     #[test]
     fn card_names_follow_pinyin_not_code_points() {

@@ -32,7 +32,7 @@ pub struct SideboardCard {
 
 /// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts` 被 tracker 用到的那一面）。
 ///
-/// 实现属 W1-rules 的 `hm-core::deckstring`；这里只声明接缝。
+/// 实现是 [`super::deckstring_impl`]（包着 [`crate::deckstring`]）；这里只声明接缝。
 pub trait DeckstringCodec: Send + Sync {
     /// TS `extractDeckstring(text)`：从粘贴文本里抠出卡组码。
     fn extract(&self, text: &str) -> Option<String>;
