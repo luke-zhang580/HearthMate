@@ -737,6 +737,22 @@ pub fn init_tracing(dir: Option<PathBuf>) -> Option<LogHandle> {
     Some(handle)
 }
 
+/// 进程级一次性初始化：`tracing` + panic hook（EN-07）。
+///
+/// [`crate::run`] 在建 `tauri::Builder` 之前就调它（不依赖 `AppHandle`），于是插件初始化
+/// panic、`Builder::build` 失败都能落盘；[`crate::app::boot`] 再调一次时直接拿回同一个
+/// 句柄——`init_tracing` 本身不可重入（全局 subscriber 只能设一次，第二次返回 `None`）。
+pub fn init_logging_once(dir: Option<PathBuf>) -> Option<LogHandle> {
+    static GLOBAL: std::sync::OnceLock<Option<LogHandle>> = std::sync::OnceLock::new();
+    GLOBAL
+        .get_or_init(|| {
+            let handle = init_tracing(dir);
+            install_panic_hook(handle.clone());
+            handle
+        })
+        .clone()
+}
+
 /// 崩溃兜底（TS `main.ts` 的 `uncaughtException` / `unhandledRejection` 续命分支）：
 /// panic 落盘后**不**中止进程——Electron 版是抓住异常继续跑的，而 `panic = "unwind"`
 /// 下单条 Tauri 命令 panic 只该废掉那条命令。

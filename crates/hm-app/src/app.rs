@@ -106,9 +106,8 @@ fn os_locale() -> String {
 /// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
 pub fn boot(app: &AppHandle, smoke: bool) {
     let paths = resolve_paths(app);
-    // 1. 日志（最先）
-    let logger = crate::logging::init_tracing(Some(paths.logs.clone()));
-    crate::logging::install_panic_hook(logger.clone());
+    // 1. 日志（`run()` 已在建 Builder 之前装好，EN-07；这里拿回同一个句柄）
+    let logger = crate::logging::init_logging_once(Some(paths.logs.clone()));
     tracing::info!(
         "[boot] HearthMate {} 启动（userData={}）",
         env!("CARGO_PKG_VERSION"),

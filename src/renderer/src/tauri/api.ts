@@ -9,7 +9,7 @@
  * 与 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
- *    （`rename_all` 改的是参数名），所以 55 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （`rename_all` 改的是参数名），所以 56 条 kebab-case 通道名在这里统一做 `-`→`_`
  *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
  * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
@@ -71,7 +71,7 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 55 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
+ * 56 条通道的**位置参数 → 具名参数**登记面，键集必须等于 `src/main/ipcSchema.ts` 的
  * `IPC_CHANNEL_POLICY`（tauriBridge.test 逐条比对）。数组下标 i 即第 i 个位置参数的名字。
  *
  * 取名口径：Electron 侧传对象的通道一律叫 `payload`（`set-setting` 例外，沿用
@@ -134,6 +134,7 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'focus-main': ['target'],
   'overlay-hint-shown': [],
   'overlay-notify': ['notice'],
+  'renderer-log': ['payload'],
 };
 
 /**
@@ -441,7 +442,7 @@ function requireTauri(g?: TauriGlobal): TauriGlobal {
 }
 
 /**
- * 主窗口暴露面（54 个成员，与 `src/main/preload.ts` 的
+ * 主窗口暴露面（55 个成员，与 `src/main/preload.ts` 的
  * `contextBridge.exposeInMainWorld('api', …)` 键集逐字相同）。
  */
 export function createTauriMainApi(g?: TauriGlobal): MainApi {
@@ -455,6 +456,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     getState: state.getState,
     rendererReady: state.rendererReady,
     onState: state.onState,
+    rendererLog: (level, message) => call('renderer-log', { level, message }),
     setLang: (lang) => call('set-lang', lang),
     setSetting: (patch) => call('set-setting', patch),
     importDeck: (text) => call('import-deck', text),
@@ -536,7 +538,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
 }
 
 /**
- * 悬浮层 / 独立面板窗口的最小暴露面（14 个成员，与 `src/main/preload-overlay.ts` 键集逐字相同）。
+ * 悬浮层 / 独立面板窗口的最小暴露面（15 个成员，与 `src/main/preload-overlay.ts` 键集逐字相同）。
  * 特权 API（文件对话框 / 导出 / 备份 / 卡组库写 / 剪贴板订阅）一概不在此面上——
  * Rust 侧还会按窗口 label 再拒一次（`ipc/mod.rs` 的 `role_of` / `OVERLAY_WINDOWS`），构成纵深。
  */
@@ -551,6 +553,7 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     getState: state.getState,
     rendererReady: state.rendererReady,
     onState: state.onState,
+    rendererLog: (level, message) => call('renderer-log', { level, message }),
     // 键白名单与 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置
     setSetting: (patch) => {
       const inPanel = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'];

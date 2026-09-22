@@ -172,6 +172,11 @@ type AppState = import('../../shared/types.js').AppState;
 interface MainApi {
   getState(): Promise<AppState>;
   rendererReady(): void;
+  /**
+   * 渲染层异常落主进程日志（EN-07，`renderer-log`）：所有窗口可用，主进程按条数 / 秒限流，
+   * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
+   */
+  rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
@@ -414,6 +419,11 @@ interface MainApi {
 interface OverlayApi {
   getState(): Promise<AppState>;
   rendererReady(): void;
+  /**
+   * 渲染层异常落主进程日志（EN-07，`renderer-log`）：所有窗口可用，主进程按条数 / 秒限流，
+   * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
+   */
+  rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
   /** 订阅状态推送；返回 unsubscribe（与 preload 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   /**

@@ -1,4 +1,5 @@
 import { initOverlayBridge } from './shared/bridge.js';
+import { reportRendererError, setRendererLogSink } from './shared/fatal.js';
 import { initSharedState } from './shared/context.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
@@ -100,6 +101,8 @@ initSharedState(() => state);
  * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
  */
 const api = initOverlayBridge();
+// 悬浮层异常同时落主进程日志（EN-07）：悬浮层没有 devtools 可看，release 下这是唯一的现场
+setRendererLogSink((level, message) => api.rendererLog(level, message));
 /**
  * 悬浮层分区折叠（默认展开）。
  *
@@ -1638,6 +1641,7 @@ let fatalHideTimer: ReturnType<typeof setTimeout> | null = null;
 function showFatalBanner(kind: 'boot' | 'unhandled', err: unknown): void {
   const msg = errorText(err);
   console.error(`[overlay] ${kind}:`, err);
+  reportRendererError(`[overlay] ${kind}`, err);
   let el = document.getElementById('overlay-fatal');
   if (!el) {
     el = document.createElement('div');

@@ -8,7 +8,7 @@ import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
-import { bindFatalHandlers, showFatalBanner } from './shared/fatal.js';
+import { bindFatalHandlers, setRendererLogSink, showFatalBanner } from './shared/fatal.js';
 import {
   SPECIAL_COUNTER_IDS,
   counterSideAvailable,
@@ -82,6 +82,8 @@ initSharedState(() => state);
  * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
  */
 const api = initMainBridge();
+// 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
+setRendererLogSink((level, message) => api.rendererLog(level, message));
 
 /* ---------- OBS 浏览器源地址（拉取式） ---------- */
 /** getHttpOverlayUrl 拉取结果缓存；服务未就绪/失败时为 null */

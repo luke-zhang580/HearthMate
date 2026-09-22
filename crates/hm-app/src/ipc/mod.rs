@@ -1,4 +1,4 @@
-//! IPC 命令面：55 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：56 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -66,6 +66,7 @@ pub mod cards;
 pub mod core;
 pub mod data;
 pub mod deck;
+pub mod renderer_log;
 pub mod reply;
 pub mod shell;
 pub mod validate;
@@ -477,13 +478,20 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["notice"],
         validators: &["parse_overlay_notice"],
     },
+    // EN-07：渲染层异常落主进程日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
+    ChannelPolicy {
+        channel: "renderer-log",
+        roles: ALL_WINDOWS,
+        args: &["payload"],
+        validators: &["parse_renderer_log"],
+    },
 ];
 
-/// 全部 55 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
+/// 全部 56 条命令名（snake_case），`build.rs` 与 `generate_handler!` 共用同一份顺序。
 ///
 /// 写成常量而不是从 [`IPC_CHANNEL_POLICY`] 算：`AppManifest::commands` 要 `&'static [&'static str]`，
 /// 而 `String` 算不出 `'static`。`tests::command_list_matches_policy` 锁死两边一致。
-pub const IPC_COMMANDS: [&str; 55] = [
+pub const IPC_COMMANDS: [&str; 56] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -539,6 +547,7 @@ pub const IPC_COMMANDS: [&str; 55] = [
     "focus_main",
     "overlay_hint_shown",
     "overlay_notify",
+    "renderer_log",
 ];
 
 /// 通道 → 登记项。
@@ -583,7 +592,7 @@ macro_rules! guard {
     };
 }
 
-/// 把 55 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 56 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -644,6 +653,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         bridge::focus_main,
         bridge::overlay_hint_shown,
         bridge::overlay_notify,
+        renderer_log::renderer_log,
     ]
 }
 
@@ -681,7 +691,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 55 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 56 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -742,8 +752,9 @@ mod tests {
             ("focus-main", false, true, true),
             ("overlay-hint-shown", false, true, true),
             ("overlay-notify", false, true, true),
+            ("renderer-log", true, true, true),
         ];
-        assert_eq!(MATRIX.len(), 55);
+        assert_eq!(MATRIX.len(), 56);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -769,10 +780,10 @@ mod tests {
     }
 
     #[test]
-    fn policy_has_exactly_55_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 55);
+    fn policy_has_exactly_56_unique_channels() {
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 56);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 55, "通道名重复");
+        assert_eq!(unique.len(), 56, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -782,7 +793,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 55, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 56, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
@@ -935,7 +946,7 @@ mod tests {
                 .collect();
             from_ts.push((key.to_string(), args));
         }
-        assert_eq!(from_ts.len(), 55, "从 api.ts 解出的通道数不对");
+        assert_eq!(from_ts.len(), 56, "从 api.ts 解出的通道数不对");
         let want: std::collections::BTreeMap<&str, Vec<&str>> = IPC_CHANNEL_POLICY
             .iter()
             .map(|p| (p.channel, p.args.to_vec()))

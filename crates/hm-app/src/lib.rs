@@ -131,11 +131,14 @@ pub mod integrations;
 
 /// 组装并运行 Tauri 应用。
 ///
-/// # Panics
-///
-/// 只有 `tauri::Builder::run` 会 panic——WebView2 缺失、窗口创建失败等，此时应用
-/// 无论如何起不来，让它带栈退出比静默失败更容易排查。运行期的错误一律走 `Result`。
+/// 日志与 panic hook 在最前面装（EN-07，不依赖 `AppHandle`）：release 包没有 stderr，
+/// 插件初始化 panic 与 `Builder::build` 失败（WebView2 缺失、窗口创建失败）此前都不落盘。
+/// `build` 失败时写日志、在 Windows 上弹原生错误框，然后以退出码 1 结束。
 pub fn run() {
+    let logger = logging::init_logging_once(Some(paths::early_logs_dir()));
+    if logger.is_none() {
+        eprintln!("[boot] 文件日志不可用，只有 stderr");
+    }
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
     let smoke_result = smoke::parse_smoke_result_file(&argv);
@@ -151,7 +154,7 @@ pub fn run() {
         }));
     }
 
-    builder
+    let built = builder
         .register_uri_scheme_protocol(card_art::SCHEME, card_art::handle)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -171,14 +174,62 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("Tauri 应用启动失败")
-        .run(move |app, event| match event {
-            // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
-            tauri::RunEvent::Ready => app::boot_runtime(app),
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => app::shutdown(app),
-            _ => {}
-        });
+        .build(tauri::generate_context!());
+    let tauri_app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            report_startup_failure(&e.to_string());
+            std::process::exit(1);
+        }
+    };
+    tauri_app.run(move |app, event| match event {
+        // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
+        tauri::RunEvent::Ready => app::boot_runtime(app),
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => app::shutdown(app),
+        _ => {}
+    });
+}
+
+/// 原生错误框的标题（此时 i18n 还没加载，固定双语）。
+pub const STARTUP_FAILURE_TITLE: &str = "HearthMate";
+
+/// 启动失败时给用户看的正文（纯函数，便于测试）：原因 + WebView2 提示 + 日志位置。
+#[must_use]
+pub fn startup_failure_text(detail: &str, logs_dir: &std::path::Path) -> String {
+    format!(
+        "HearthMate 启动失败 / HearthMate failed to start.\n\n{detail}\n\n\
+         若提示缺少 WebView2，请安装 Microsoft Edge WebView2 Runtime 后重试。\n\
+         If WebView2 is missing, install the Microsoft Edge WebView2 Runtime and retry.\n\n\
+         日志 / Logs: {}",
+        logs_dir.display()
+    )
+}
+
+/// `Builder::build` 失败（EN-07）：写日志；Windows 上再弹原生错误框——此时没有窗口也没有
+/// webview，用户否则只会看到「双击没反应」。Linux 只有日志（与 stderr）。
+fn report_startup_failure(detail: &str) {
+    tracing::error!("[boot] Tauri 应用启动失败：{detail}");
+    let text = startup_failure_text(detail, &paths::early_logs_dir());
+    eprintln!("{text}");
+    #[cfg(windows)]
+    show_native_error(STARTUP_FAILURE_TITLE, &text);
+}
+
+/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。
+#[cfg(windows)]
+fn show_native_error(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: 两个缓冲都以 NUL 结尾、在调用期间存活；hwnd 为空 = 无父窗口，MessageBoxW 允许。
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
 }
 
 /// `--smoke`：等渲染层起来（或超时）后写结果文件并退出。
@@ -201,4 +252,23 @@ fn spawn_smoke_exit(app: tauri::AppHandle, result_file: Option<std::path::PathBu
         app::shutdown(&app);
         app.exit(code);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::startup_failure_text;
+
+    /// EN-07：启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
+    #[test]
+    fn startup_failure_text_names_cause_webview2_and_logs() {
+        let text = startup_failure_text(
+            "failed to create webview: WebView2 not found",
+            std::path::Path::new("/tmp/HearthMate/logs"),
+        );
+        assert!(text.contains("HearthMate 启动失败"));
+        assert!(text.contains("failed to start"));
+        assert!(text.contains("failed to create webview: WebView2 not found"));
+        assert!(text.contains("WebView2 Runtime"));
+        assert!(text.ends_with("日志 / Logs: /tmp/HearthMate/logs"));
+    }
 }
