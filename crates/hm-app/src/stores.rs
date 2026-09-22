@@ -421,7 +421,30 @@ struct Revisions {
     matches: AtomicI64,
     arena: AtomicI64,
     meta: AtomicI64,
+    /// 云数据代际：每轮刷新落地、每次开关重配都 +1，供分片记忆化判「云数据变了」。
     cloud_generation: AtomicI64,
+    /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`] 起新循环时 +1。
+    ///
+    /// 以前循环拿 `cloud_generation` 判「自己是不是最新那条」，而每轮刷新成功都会抬
+    /// `cloud_generation` → 首轮成功后循环自行退出，12 h 周期刷新与部分失败退避全部失效。
+    cloud_loop_epoch: AtomicI64,
+}
+
+impl Revisions {
+    /// 起一条新的云统计循环，返回它的代际；旧循环在下一次检查时退出。
+    fn begin_cloud_loop(&self) -> i64 {
+        self.cloud_loop_epoch.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// `epoch` 这条循环是否仍是最新的（不受每轮刷新抬 `cloud_generation` 的影响）。
+    fn cloud_loop_current(&self, epoch: i64) -> bool {
+        self.cloud_loop_epoch.load(Ordering::Relaxed) == epoch
+    }
+
+    /// 一轮云数据落地 / 重配后抬云数据代际（分片记忆化键）。
+    fn bump_cloud_generation(&self) {
+        self.cloud_generation.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /* ───────────────────────── 重试队列 ───────────────────────── */
@@ -2776,10 +2799,9 @@ pub fn sync_cloud_stats(app: &AppHandle) {
     // 代际必须在 reset **之后**抬：反过来的话，夹在两条语句之间的广播帧会读到新代际 +
     // 旧 `cloud_state`，把清空前的 `bg_heroes` 缓存到新键下——之后再没有代际变化把它顶掉
     // （关云统计那条路径直接 broadcast 返回）。这个次序下最坏只是某一帧提前拿到空表，下一帧自愈。
-    stores
-        .revisions
-        .cloud_generation
-        .fetch_add(1, Ordering::Relaxed);
+    stores.revisions.bump_cloud_generation();
+    // 关云统计也要让旧循环退出，故在判开关之前起新代际
+    let epoch = stores.revisions.begin_cloud_loop();
     let slice = settings.cloud_slice();
     stores.with_cloud(|c| {
         c.enabled = settings.cloud_stats_enabled;
@@ -2789,7 +2811,6 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         crate::app::broadcast(app);
         return;
     }
-    let generation = stores.revisions.cloud_generation.load(Ordering::Relaxed);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let Some(stores) = stores_of(&handle) else {
@@ -2811,7 +2832,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
         let delay = startup_delay_ms(age).max(0) as u64;
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         loop {
-            if stores.revisions.cloud_generation.load(Ordering::Relaxed) != generation {
+            if !stores.revisions.cloud_loop_current(epoch) {
                 return;
             }
             refresh_cloud_stats(&handle).await;
@@ -3093,10 +3114,7 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         CloudRoundAction::RetryAll => {}
     }
     drop(state);
-    stores
-        .revisions
-        .cloud_generation
-        .fetch_add(1, Ordering::Relaxed);
+    stores.revisions.bump_cloud_generation();
     true
 }
 
@@ -3251,6 +3269,22 @@ mod tests {
             "formatType": "FT_STANDARD",
             "sourceKey": format!("test:{ts}"),
         })
+    }
+
+    #[test]
+    fn cloud_loop_survives_refresh_generation_bumps() {
+        // CR-30：每轮刷新都抬 cloud_generation，循环不能因此自行退出
+        let rev = super::Revisions::default();
+        rev.bump_cloud_generation(); // sync_cloud_stats 的重配
+        let epoch = rev.begin_cloud_loop();
+        assert!(rev.cloud_loop_current(epoch));
+        rev.bump_cloud_generation(); // 第一轮刷新成功
+        rev.bump_cloud_generation(); // 第二轮
+        assert!(rev.cloud_loop_current(epoch), "刷新落地不应让循环退出");
+        // 重新 sync（开关 / 切片变化）才让旧循环退出
+        let next = rev.begin_cloud_loop();
+        assert!(!rev.cloud_loop_current(epoch));
+        assert!(rev.cloud_loop_current(next));
     }
 
     #[test]
