@@ -341,6 +341,8 @@ fn install_engine(app: &AppHandle) {
     engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
     // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
+    // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
+    crate::stores::sync_engine_arena_discover(&ctx.stores(), &mut engine);
     ctx.with(|c| c.tracker = Box::new(engine));
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }
@@ -1590,23 +1592,39 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let pid = probe.ok().flatten();
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
-    let should_broadcast = ctx.with(|c| {
-        let changed = crate::hs_path::hs_process_state_should_broadcast(
-            running,
-            c.hs_process_running,
-            c.hs_process_detection_error,
-        ) || detection_error != c.hs_process_detection_error;
-        c.hs_pid = pid;
-        c.hs_process_running = running;
-        c.hs_process_detection_error = detection_error;
-        changed
-    });
+    let should_broadcast = ctx.with(|c| note_hs_process_probe(c, pid, running, detection_error));
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
+    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
+    crate::windows::refit_on_display_change(handle);
     if should_broadcast {
         crate::clipboard::sync_clipboard_watch(handle);
         broadcast(handle);
     }
+}
+
+/// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
+pub(crate) fn note_hs_process_probe(
+    c: &mut Ctx,
+    pid: Option<u32>,
+    running: bool,
+    detection_error: bool,
+) -> bool {
+    let changed = crate::hs_path::hs_process_state_should_broadcast(
+        running,
+        c.hs_process_running,
+        c.hs_process_detection_error,
+    ) || detection_error != c.hs_process_detection_error;
+    // 炉石刚退出：置 OBS「等新对局」闩（CR-51，TS `main.ts:894`）；解闩在 OBS 那一拍
+    c.obs_awaiting_fresh_game_state = crate::integrations::obs::obs_awaiting_fresh_after_probe(
+        c.obs_awaiting_fresh_game_state,
+        c.hs_process_running,
+        running,
+    );
+    c.hs_pid = pid;
+    c.hs_process_running = running;
+    c.hs_process_detection_error = detection_error;
+    changed
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
@@ -1634,6 +1652,53 @@ fn refresh_hs_install_dir(app: &AppHandle) {
 }
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
+
+/// `RunEvent::ExitRequested`（TS `before-quit` + `window-all-closed`，CR-52 / CR-53）。
+///
+/// - 窗口全关（`code == None`）且托盘在、非退出中：拦下，驻留托盘；
+/// - OBS 在跑且还没拦过：拦下、置退出中，锁外等 OBS 收尾（≤ 5.5 s）后清理并以原退出码重发退出；
+/// - 其余直接清理（随后 Tauri 真正退出）。
+pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        shutdown(app);
+        return;
+    };
+    let (has_tray, is_quitting) = ctx.with(|c| (c.tray_present, c.is_quitting));
+    let plan = crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
+        all_windows_closed: code.is_none(),
+        has_tray,
+        is_quitting,
+        obs_running: crate::integrations::host::obs_running(app),
+        obs_settled: ctx.runtime().obs_quit_settled(),
+        can_prevent: code != Some(tauri::RESTART_EXIT_CODE),
+    });
+    match plan {
+        crate::policy::ExitRequestPlan::StayAliveForTray => {
+            tracing::info!("[shutdown] 窗口已全关，托盘驻留");
+            api.prevent_exit();
+        }
+        crate::policy::ExitRequestPlan::SettleObsThenExit => {
+            if !ctx.runtime().claim_obs_quit_settle() {
+                shutdown(app);
+                return;
+            }
+            api.prevent_exit();
+            ctx.with(|c| c.is_quitting = true);
+            tracing::info!("[shutdown] 等 OBS 收尾后退出");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::integrations::host::settle_obs(
+                    &handle,
+                    std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
+                )
+                .await;
+                shutdown(&handle);
+                handle.exit(code.unwrap_or(0));
+            });
+        }
+        crate::policy::ExitRequestPlan::Shutdown => shutdown(app),
+    }
+}
 
 /// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
 pub fn shutdown(app: &AppHandle) {
@@ -1749,6 +1814,23 @@ mod tests {
             overlay_rects: Vec::new(),
             own_overlay_foreground: false,
         }
+    }
+
+    /// CR-51：炉石进程刚退出（在跑 → 不在跑）时置 OBS「等新对局」闩（TS `main.ts:894`），
+    /// 残留的「对局中」状态不得在炉石重开后误触发开录。探测失败 / 本来就没跑不置。
+    #[test]
+    fn hs_process_exit_arms_obs_awaiting_fresh_latch() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        c.hs_process_running = true;
+        assert!(super::note_hs_process_probe(&mut c, None, false, false));
+        assert!(c.obs_awaiting_fresh_game_state, "炉石退出要置闩");
+        // 重开炉石不解闩（解闩归 OBS 那一拍：tracker 不在对局中时）
+        assert!(super::note_hs_process_probe(&mut c, Some(42), true, false));
+        assert!(c.obs_awaiting_fresh_game_state);
+        let mut idle = ctx(dir.path());
+        assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
+        assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
     }
 
     /* ───────── 数据面叠加（attach_store_lookups） ───────── */

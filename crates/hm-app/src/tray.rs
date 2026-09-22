@@ -278,7 +278,7 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
             if let Some(ctx) = app.try_state::<AppContext>() {
                 ctx.with(|c| c.is_quitting = true);
             }
-            crate::app::shutdown(app);
+            // 清理交给 ExitRequested（app::on_exit_requested）：OBS 在录时先等它收尾（CR-52）
             app.exit(0);
         }
         _ => {}

@@ -1201,16 +1201,6 @@ impl Tracker {
         }
     }
 
-    /// 当前对局模式（TS `gameTypeNow`）。
-    #[must_use]
-    pub fn game_type_now(&self) -> Option<String> {
-        self.cs
-            .meta
-            .game_type
-            .clone()
-            .or_else(|| self.cs.game.game_type.clone())
-    }
-
     /// 本地玩家名（TS `get localPlayerName`）。
     #[must_use]
     pub fn local_player_name(&self) -> Option<&str> {
@@ -1233,6 +1223,12 @@ impl Tracker {
             }
         }
         self.arena_discover_ids = if next.is_empty() { None } else { Some(next) };
+    }
+
+    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭）。
+    #[must_use]
+    pub fn arena_discover_pool_size(&self) -> usize {
+        self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
     }
 
     /// TS `arenaDiscoverHas`。

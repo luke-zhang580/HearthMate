@@ -147,12 +147,14 @@ pub mod integrations;
 /// 插件初始化 panic 与 `Builder::build` 失败（WebView2 缺失、窗口创建失败）此前都不落盘。
 /// `build` 失败时写日志、在 Windows 上弹原生错误框，然后以退出码 1 结束。
 pub fn run() {
+    let argv: Vec<String> = std::env::args().collect();
+    let smoke = smoke::is_smoke(&argv);
+    // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
+    let smoke_user_data = smoke.then(isolate_smoke_user_data).flatten();
     let logger = logging::init_logging_once(Some(paths::early_logs_dir()));
     if logger.is_none() {
         eprintln!("[boot] 文件日志不可用，只有 stderr");
     }
-    let argv: Vec<String> = std::env::args().collect();
-    let smoke = smoke::is_smoke(&argv);
     let smoke_result = smoke::parse_smoke_result_file(&argv);
     // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();
@@ -216,9 +218,36 @@ pub fn run() {
     tauri_app.run(move |app, event| match event {
         // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
         tauri::RunEvent::Ready => app::boot_runtime(app),
-        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => app::shutdown(app),
+        tauri::RunEvent::ExitRequested { code, api, .. } => app::on_exit_requested(app, code, &api),
+        tauri::RunEvent::Exit => {
+            app::shutdown(app);
+            // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果
+            if let Some((dir, parent)) = &smoke_user_data {
+                if !smoke::remove_smoke_user_data_dir(dir, parent) {
+                    eprintln!("[smoke] 临时 userData 未删净：{}", dir.display());
+                }
+            }
+        }
         _ => {}
     });
+}
+
+/// `--smoke`：在 `HEARTHMATE_SMOKE_USER_DATA`（缺省系统临时目录）下新建独占的临时 userData，
+/// 设为进程级覆盖。返回 `(临时目录, 父目录)` 供退出时删除；建不出来时退回真实 userData 并告警。
+fn isolate_smoke_user_data() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let env = std::env::var("HEARTHMATE_SMOKE_USER_DATA").ok();
+    let parent = smoke::smoke_user_data_parent(env.as_deref(), &std::env::temp_dir());
+    match smoke::create_smoke_user_data_dir(&parent) {
+        Ok(dir) => {
+            paths::set_user_data_override(dir.clone());
+            eprintln!("[smoke] userData 隔离到 {}", dir.display());
+            Some((dir, parent))
+        }
+        Err(e) => {
+            eprintln!("[smoke] 建临时 userData 失败（{}）：{e}", parent.display());
+            None
+        }
+    }
 }
 
 /// 原生错误框的标题（此时 i18n 还没加载，固定双语）。

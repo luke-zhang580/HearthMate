@@ -22,11 +22,12 @@
 //! | --- | --- |
 //! | `parseSmokeResultFile` | [`parse_smoke_result_file`] |
 //! | `smokeUserDataParent` | [`smoke_user_data_parent`] |
+//! | `mkdtempSync(parent/hearthmate-smoke-)` + `app.setPath('userData')` | [`create_smoke_user_data_dir`] + [`crate::paths::set_user_data_override`]（CR-55） |
 //! | `smokeResultFileBody` / `smokeExitLogLine` | [`smoke_result_body`] / [`smoke_exit_log_line`] |
 //! | `smokeCoverageLine` | [`smoke_coverage_line`] |
 //! | `SMOKE_RENDERER_TIMEOUT_MS` | [`SMOKE_RENDERER_TIMEOUT_MS`] |
 //! | `smokeProcessExitCode` | [`process_exit_code`]（第二实例由 `tauri-plugin-single-instance` 转交后退出） |
-//! | `smokeCleanupScript`（独立 node 子进程删临时目录） | **不移植**：Rust 版直接在退出前删，没有「父进程还活着」的竞争 |
+//! | `smokeCleanupScript`（独立 node 子进程删临时目录） | [`remove_smoke_user_data_dir`]：Rust 版在 `RunEvent::Exit` 收尾后直接删，没有「父进程还活着」的竞争 |
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -182,6 +183,47 @@ pub fn smoke_user_data_parent(env_dir: Option<&str>, tmpdir: &Path) -> PathBuf {
     }
 }
 
+/// 冒烟临时 userData 目录名前缀（TS `mkdtempSync(path.join(parent, 'hearthmate-smoke-'))`）。
+pub const SMOKE_USER_DATA_PREFIX: &str = "hearthmate-smoke-";
+
+/// 在 `parent` 下新建一个本次冒烟独占的 userData 目录（TS `mkdtempSync`，CR-55）。
+///
+/// 目录名 `hearthmate-smoke-<pid>-<序号><纳秒>`，用 `create_dir`（不是 `create_dir_all`）独占创建：
+/// 撞名就换一个，绝不复用已存在的目录。
+///
+/// # Errors
+/// 建父目录失败，或连试 64 次都撞名 / 失败。
+pub fn create_smoke_user_data_dir(parent: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(parent)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let mut last_err = None;
+    for attempt in 0..64u32 {
+        let dir = parent.join(format!(
+            "{SMOKE_USER_DATA_PREFIX}{}-{attempt:02x}{nanos:08x}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("smoke userData")))
+}
+
+/// 冒烟结束删临时 userData：只删 [`create_smoke_user_data_dir`] 建的那种目录
+/// （名字带前缀、且不是调用方给的父目录本身）——环境变量指定的路径永不递归删除。
+/// 返回是否真的删掉了。失败不覆盖冒烟结果。
+pub fn remove_smoke_user_data_dir(dir: &Path, parent: &Path) -> bool {
+    let owned = dir.parent() == Some(parent)
+        && dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(SMOKE_USER_DATA_PREFIX));
+    owned && std::fs::remove_dir_all(dir).is_ok()
+}
+
 /// 结果文件正文（TS `smokeResultFileBody`）。
 #[must_use]
 pub fn smoke_result_body(ok: bool, detail: Option<&str>) -> String {
@@ -265,8 +307,9 @@ mod tests {
     }
 
     use super::{
-        finish, is_smoke, parse_smoke_result_file, process_exit_code, runtime_should_start,
-        smoke_coverage_line, smoke_exit_log_line, smoke_result_body, smoke_user_data_parent,
+        create_smoke_user_data_dir, finish, is_smoke, parse_smoke_result_file, process_exit_code,
+        remove_smoke_user_data_dir, runtime_should_start, smoke_coverage_line, smoke_exit_log_line,
+        smoke_result_body, smoke_user_data_parent, SMOKE_USER_DATA_PREFIX,
     };
     use std::path::Path;
 
@@ -311,6 +354,33 @@ mod tests {
             smoke_user_data_parent(Some("/data/smoke"), Path::new("/tmp")),
             Path::new("/data/smoke")
         );
+    }
+
+    /// CR-55：`HEARTHMATE_SMOKE_USER_DATA` 只作父目录，冒烟在其下独占新建一个临时 userData，
+    /// 收尾只删自己建的那个（父目录与别的目录一概不碰）。
+    #[test]
+    fn smoke_user_data_dir_is_fresh_and_cleanup_only_touches_own_dir() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let parent = smoke_user_data_parent(
+            Some(root.path().join("ci").to_str().expect("utf8")),
+            Path::new("/unused"),
+        );
+        let a = create_smoke_user_data_dir(&parent).expect("建目录");
+        let b = create_smoke_user_data_dir(&parent).expect("再建");
+        assert_ne!(a, b, "每次都是新目录");
+        assert_eq!(a.parent(), Some(parent.as_path()));
+        assert!(a
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(SMOKE_USER_DATA_PREFIX)));
+        std::fs::write(a.join("settings.json"), "{}").expect("写");
+        // 父目录本身、不带前缀的兄弟目录都不删
+        assert!(!remove_smoke_user_data_dir(&parent, root.path()));
+        let other = parent.join("keep-me");
+        std::fs::create_dir(&other).expect("兄弟目录");
+        assert!(!remove_smoke_user_data_dir(&other, &parent));
+        assert!(remove_smoke_user_data_dir(&a, &parent));
+        assert!(!a.exists() && other.exists() && b.exists());
     }
 
     #[test]

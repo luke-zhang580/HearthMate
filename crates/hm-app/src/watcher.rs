@@ -38,8 +38,8 @@ use std::path::{Path, PathBuf};
 
 use hm_core::log::tail::{
     self, CatchupLineSplitter, LineBatch, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
-    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES, SPECTATE_BEGIN_MARK,
-    SPECTATE_END_MARK,
+    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_TAIL_LINE_BYTES, MAX_WHOLE_CATCHUP_BYTES,
+    SPECTATE_BEGIN_MARK, SPECTATE_END_MARK,
 };
 use hm_core::log::time::LocalOffset;
 use hm_core::types::{CatchupPhase, CatchupVM};
@@ -127,7 +127,8 @@ pub fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
 /* ─────────────────────────────── Tail ─────────────────────────────── */
 
 /// 单个文件的 tail 游标。行切分（BOM / CRLF / NUL / 超长行 / 跨块 UTF-8）全托给
-/// `hm_core::log::tail::CatchupLineSplitter`。
+/// `hm_core::log::tail::CatchupLineSplitter` 的字节档（超长按 UTF-8 字节判，
+/// 与 TS `Tail.read` 的 `lineExceedsBytes(l, MAX_TAIL_LINE_BYTES)` 同口径，CR-58）。
 #[derive(Debug)]
 pub struct TailState {
     path: PathBuf,
@@ -151,7 +152,7 @@ impl TailState {
         TailState {
             path,
             offset: 0,
-            splitter: CatchupLineSplitter::new(0, MAX_CATCHUP_LINE_CHARS),
+            splitter: CatchupLineSplitter::with_byte_limit(0, MAX_TAIL_LINE_BYTES),
             anchor_ms: 0,
             grew: false,
             truncated: false,
@@ -192,7 +193,7 @@ impl TailState {
     /// 把增量起点钉到已解析的行边界（TS `Tail.seekTo`）。
     pub fn seek_to(&mut self, offset: u64) {
         self.offset = offset;
-        self.splitter = CatchupLineSplitter::new(offset, MAX_CATCHUP_LINE_CHARS);
+        self.splitter = CatchupLineSplitter::with_byte_limit(offset, MAX_TAIL_LINE_BYTES);
     }
 
     /// 跳到文件末尾（追赶降级 / 跳过时用）。
@@ -1222,6 +1223,21 @@ mod tests {
         );
         assert!(newest_session_dir(&["Other".to_string()]).is_none());
         assert!(newest_session_dir(&[]).is_none());
+    }
+
+    /// CR-58：增量 tail 的超长行按 **UTF-8 字节**判（TS `Tail.read` → `lineExceedsBytes`，
+    /// `MAX_TAIL_LINE_BYTES` = 1 MiB）。旧实现按 UTF-16 码元：40 万个汉字（1.2 MB）的一行照收不误。
+    #[test]
+    fn tail_drops_line_over_byte_budget_even_if_utf16_short() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("Power.log");
+        let cjk = "中".repeat(400_000);
+        std::fs::write(&path, format!("before\n{cjk}\nafter\n")).expect("写夹具");
+        let mut tail = TailState::new(path);
+        assert_eq!(
+            tail.read_new(),
+            vec!["before".to_string(), "after".to_string()]
+        );
     }
 
     #[test]

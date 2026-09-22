@@ -328,6 +328,9 @@ pub fn attach_main_window(app: &AppHandle) {
                 crate::clipboard::sync_clipboard_watch(&handle);
             }
         }
+        // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
+        // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
+        tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
         tauri::WindowEvent::Focused(true) => {
             if let Err(e) = set_main_taskbar_flashing(&handle, false) {
                 tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
@@ -335,6 +338,24 @@ pub fn attach_main_window(app: &AppHandle) {
         }
         _ => {}
     });
+}
+
+/// 主窗销毁后的收尾（TS `mainWin.on('closed')`）：取消待补建、悬浮层记为我方销毁后销毁、
+/// 独立面板收齐几何后销毁。否则隐藏的悬浮层让 Tauri 永远等不到「最后一扇窗关了」，
+/// 关掉主窗后进程无窗无托盘地活着（CR-53）。
+fn on_main_window_closed(app: &AppHandle) {
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        // 守卫在销毁之前放掉：destroy 随后派发的 Destroyed 也要拿这把锁
+        let mut recovery = ctx.recovery();
+        recovery.cancel_all();
+        if overlay_window(app).is_some() {
+            recovery.note_owned_close(crate::policy::LostWindow::Overlay);
+        }
+    }
+    if let Some(w) = overlay_window(app) {
+        let _ = w.destroy();
+    }
+    destroy_extra_windows(app);
 }
 
 /// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
@@ -682,6 +703,54 @@ pub fn destroy_extra_windows(app: &AppHandle) {
     }
     for win in open {
         let _ = win.destroy();
+    }
+}
+
+/// 当前显示器布局的指纹（读不到给空表）。
+fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
+    let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
+        return Vec::new();
+    };
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let wa = m.work_area();
+            crate::policy::DisplaySig {
+                x: m.position().x,
+                y: m.position().y,
+                width: m.size().width,
+                height: m.size().height,
+                work_x: wa.position.x,
+                work_y: wa.position.y,
+                work_width: wa.size.width,
+                work_height: wa.size.height,
+                scale_bits: m.scale_factor().to_bits(),
+            }
+        })
+        .collect()
+}
+
+/// 显示器增删 / 分辨率 / 缩放变了：悬浮层重贴跟窗目标、独立面板重新夹进工作区
+/// （TS `main.ts:1046 refitOverlayDisplay`，挂在 `screen` 的三个事件上；这里由进程探测那一拍轮询，CR-54）。
+pub fn refit_on_display_change(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if ctx.with(|c| c.is_quitting) {
+        return;
+    }
+    let sig = display_signature(app);
+    let changed = ctx
+        .runtime()
+        .display_watch
+        .lock()
+        .map(|mut w| w.observe(sig))
+        .unwrap_or(false);
+    if changed {
+        tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
+        crate::overlay::apply_overlay_geometry(app);
+        refit_extra_windows_to_displays(app);
     }
 }
 

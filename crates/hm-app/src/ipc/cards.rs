@@ -56,7 +56,7 @@ fn refresh_cards_blocking(app: AppHandle) -> Value {
     // 1. 衍生卡关系：不阻塞本条命令
     let related_stores = std::sync::Arc::clone(&stores);
     let related_app = app.clone();
-    let related_file = stores.paths().user_data.join("related-cards.json");
+    let related_file = crate::stores::user_related_file(stores.paths());
     let related_locale = locale.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let http = related_stores.http();

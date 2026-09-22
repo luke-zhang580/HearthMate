@@ -196,6 +196,46 @@ pub fn obs_should_clear_awaiting_fresh(awaiting: bool, tracker_in_game: bool) ->
     awaiting && !tracker_in_game
 }
 
+/// 进程探测一拍后「等新对局」闩的新值：炉石刚退出（在跑 → 不在跑）置真，其余保持
+/// （`main.ts:894`：`hsProcessJustExited(wasRunning, running)` → `obsAwaitingFreshGameState = true`）。
+#[must_use]
+pub fn obs_awaiting_fresh_after_probe(awaiting: bool, was_running: bool, running: bool) -> bool {
+    awaiting || (was_running && !running)
+}
+
+/// OBS 每拍读闩前先按 [`obs_should_clear_awaiting_fresh`] 解闩（`mainIntegrations.ts:106`），
+/// 返回解闩后的值。
+pub fn settle_awaiting_fresh(latch: &mut bool, tracker_in_game: bool) -> bool {
+    if obs_should_clear_awaiting_fresh(*latch, tracker_in_game) {
+        *latch = false;
+    }
+    *latch
+}
+
+/// 闩生效期间的停录一律立刻停（TS 炉石一退出就清掉延迟停录定时器并 `stopRecord()`）：
+/// 延迟停录升级为立即停；已排着的延迟停录（`stop_pending`）也立刻执行。
+#[must_use]
+pub fn obs_escalate_on_latch(
+    action: ObsRecordAction,
+    awaiting: bool,
+    stop_pending: bool,
+) -> ObsRecordAction {
+    if !awaiting {
+        return action;
+    }
+    match action {
+        ObsRecordAction::StopDelayed => ObsRecordAction::StopNow,
+        ObsRecordAction::None if stop_pending => ObsRecordAction::StopNow,
+        other => other,
+    }
+}
+
+/// 退出时先等 OBS 停录；已 settle 过就不再拦（`obs.ts:170 obsShouldHoldQuit`）。
+#[must_use]
+pub fn obs_should_hold_quit(already_settled: bool, has_client: bool) -> bool {
+    !already_settled && has_client
+}
+
 /// 录像动作（`obs.ts:81 ObsRecordAction`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObsRecordAction {
@@ -415,6 +455,12 @@ impl ObsIntegration {
         self.idle = ObsStatus::default();
     }
 
+    /// 任务在跑（TS `ctx.obsClient` 非空）：退出时要不要为它拦一次（CR-52）。
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// 当前状态（未运行时给静态状态，例如拒连提示）。
     #[must_use]
     pub fn status(&self) -> ObsStatus {
@@ -567,15 +613,21 @@ async fn run_session(
                 }
             }
             _ = tick.tick() => {
+                // 闩的读取（含「不在对局中就解闩」）由宿主做（CR-51）
+                let awaiting = host.awaiting_fresh_game_state();
                 let in_game = obs_effective_in_game(
                     host.in_game(),
                     obs_process_allows_recording(
                         crate::policy::Platform::current(),
                         host.hs_process_running(),
                     ),
-                    host.awaiting_fresh_game_state(),
+                    awaiting,
                 );
-                let action = obs_record_transition(last_in_game, in_game, host.game_has_result());
+                let action = obs_escalate_on_latch(
+                    obs_record_transition(last_in_game, in_game, host.game_has_result()),
+                    awaiting,
+                    stop_at.is_some(),
+                );
                 last_in_game = in_game;
                 match action {
                     ObsRecordAction::Start => {
@@ -690,12 +742,13 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        apply_reconnect_jitter, is_loopback_obs_url, obs_auth_string, obs_close_is_fatal_auth,
-        obs_effective_in_game, obs_process_allows_recording, obs_record_transition,
-        obs_should_clear_awaiting_fresh, obws_close_code_matches_ts, parse_obs_endpoint, ObsConfig,
-        ObsIntegration, ObsRecordAction, ObsStatus, OBS_AUTH_FAILED_I18N,
-        OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT,
-        OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
+        apply_reconnect_jitter, is_loopback_obs_url, obs_auth_string,
+        obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth, obs_effective_in_game,
+        obs_escalate_on_latch, obs_process_allows_recording, obs_record_transition,
+        obs_should_clear_awaiting_fresh, obws_close_code_matches_ts, parse_obs_endpoint,
+        settle_awaiting_fresh, ObsConfig, ObsIntegration, ObsRecordAction, ObsStatus,
+        OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED,
+        OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
         OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
 
@@ -820,6 +873,41 @@ mod tests {
         assert!(!obs_effective_in_game(true, false, false));
         assert!(!obs_effective_in_game(true, true, true));
         assert!(obs_should_clear_awaiting_fresh(true, false));
+        // CR-51：置闩 / 解闩 / 升级停录
+        assert!(
+            obs_awaiting_fresh_after_probe(false, true, false),
+            "刚退出置闩"
+        );
+        assert!(!obs_awaiting_fresh_after_probe(false, false, false));
+        assert!(!obs_awaiting_fresh_after_probe(false, true, true));
+        assert!(
+            obs_awaiting_fresh_after_probe(true, false, true),
+            "重开不解闩"
+        );
+        let mut latch = true;
+        assert!(settle_awaiting_fresh(&mut latch, true), "残留对局中：保持");
+        assert!(
+            !settle_awaiting_fresh(&mut latch, false),
+            "不在对局中：解闩"
+        );
+        assert!(!latch);
+        assert_eq!(
+            obs_escalate_on_latch(ObsRecordAction::StopDelayed, true, false),
+            ObsRecordAction::StopNow
+        );
+        assert_eq!(
+            obs_escalate_on_latch(ObsRecordAction::None, true, true),
+            ObsRecordAction::StopNow,
+            "已排的延迟停录立刻执行"
+        );
+        assert_eq!(
+            obs_escalate_on_latch(ObsRecordAction::None, true, false),
+            ObsRecordAction::None
+        );
+        assert_eq!(
+            obs_escalate_on_latch(ObsRecordAction::StopDelayed, false, true),
+            ObsRecordAction::StopDelayed
+        );
         assert!(!obs_should_clear_awaiting_fresh(true, true));
         assert!(!obs_should_clear_awaiting_fresh(false, false));
     }

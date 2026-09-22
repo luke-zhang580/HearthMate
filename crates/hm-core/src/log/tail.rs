@@ -995,6 +995,17 @@ pub fn plan_chunks(start: u64, end: u64) -> Vec<ChunkPlan> {
     out
 }
 
+/// 增量 tail 的单行上限（UTF-8 字节，TS `logWatcher.ts` 的 `MAX_TAIL_LINE_BYTES`）。
+pub const MAX_TAIL_LINE_BYTES: usize = 1024 * 1024;
+
+/// 超长行的判据：追赶按 UTF-16 码元（TS `splitCatchupLogLines` 的 `line.length`），
+/// 增量 tail 按 UTF-8 字节（TS `Tail.read` 的 [`line_exceeds_bytes`]，CR-58）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineLimit {
+    Utf16Units(usize),
+    Bytes(usize),
+}
+
 /// 流式「字节块 → 日志行」：跨块的不完整 UTF-8 序列、CRLF、BOM、NUL 与超长行
 /// 全部在这里收口（TS 的 `StringDecoder` + `pumpCatchupRange` 内层循环）。
 #[derive(Debug, Clone)]
@@ -1005,14 +1016,24 @@ pub struct CatchupLineSplitter {
     dropping_oversized: bool,
     first_chunk: bool,
     from_file_head: bool,
-    max_chars: usize,
+    limit: LineLimit,
     line_boundary: u64,
 }
 
 impl CatchupLineSplitter {
-    /// `start` 是本次追赶的起始字节偏移（为 0 时首块要剥 BOM）。
+    /// `start` 是本次追赶的起始字节偏移（为 0 时首块要剥 BOM）；超长按 UTF-16 码元数判。
     #[must_use]
     pub fn new(start: u64, max_chars: usize) -> Self {
+        Self::with_limit(start, LineLimit::Utf16Units(max_chars))
+    }
+
+    /// 增量 tail 用：超长按 UTF-8 字节数判（TS `Tail.read`，CR-58）。
+    #[must_use]
+    pub fn with_byte_limit(start: u64, max_bytes: usize) -> Self {
+        Self::with_limit(start, LineLimit::Bytes(max_bytes))
+    }
+
+    fn with_limit(start: u64, limit: LineLimit) -> Self {
         Self {
             carry: Vec::new(),
             pending: String::new(),
@@ -1020,8 +1041,19 @@ impl CatchupLineSplitter {
             dropping_oversized: false,
             first_chunk: true,
             from_file_head: start == 0,
-            max_chars,
+            limit,
             line_boundary: start,
+        }
+    }
+
+    /// 把 `segment` 接到当前半行之后是否超限。
+    fn exceeds(&self, segment: &str) -> bool {
+        match self.limit {
+            LineLimit::Utf16Units(max) => self.pending_units + utf16_len(segment) > max,
+            LineLimit::Bytes(max) => match max.checked_sub(self.pending.len()) {
+                Some(room) => line_exceeds_bytes(segment, room),
+                None => true,
+            },
         }
     }
 
@@ -1053,9 +1085,7 @@ impl CatchupLineSplitter {
                 if terminated {
                     self.dropping_oversized = false;
                 }
-            } else if segment.contains('\0')
-                || self.pending_units + utf16_len(segment) > self.max_chars
-            {
+            } else if segment.contains('\0') || self.exceeds(segment) {
                 // 正常 Power.log 不含 NUL，单行也远小于 1 MiB；损坏行整行丢弃而不拆成伪行。
                 self.pending.clear();
                 self.pending_units = 0;
@@ -1224,6 +1254,28 @@ mod tests {
         let mut sp = CatchupLineSplitter::new(0, 1024);
         let out = sp.push(0, b"a\0b\nkeep\n");
         assert_eq!(out, vec!["keep"]);
+    }
+
+    /// CR-58：字节档按 UTF-8 字节判超长（跨块续接的半行也算进去），码元档保持按 UTF-16。
+    #[test]
+    fn splitter_byte_limit_counts_utf8_bytes() {
+        // 4 个汉字 = 4 码元 / 12 字节
+        let mut units = CatchupLineSplitter::new(0, 10);
+        assert_eq!(
+            units.push(0, "中中中中\nok\n".as_bytes()),
+            vec!["中中中中", "ok"]
+        );
+        let mut bytes = CatchupLineSplitter::with_byte_limit(0, 10);
+        assert_eq!(bytes.push(0, "中中中中\nok\n".as_bytes()), vec!["ok"]);
+        // 恰好 10 字节不算超
+        let mut edge = CatchupLineSplitter::with_byte_limit(0, 10);
+        assert_eq!(edge.push(0, b"0123456789\n"), vec!["0123456789"]);
+        // 跨块：前半 6 字节 + 后半 6 字节 = 12 > 10，整行丢弃，不拆伪行
+        let mut split = CatchupLineSplitter::with_byte_limit(0, 10);
+        let raw = "中中中中\nnext\n".as_bytes();
+        let mut out = split.push(0, &raw[..6]);
+        out.extend(split.push(6, &raw[6..]));
+        assert_eq!(out, vec!["next"]);
     }
 
     #[test]

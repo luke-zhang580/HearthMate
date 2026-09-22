@@ -22,7 +22,7 @@
 //! | `shouldFlashTurn` | [`should_flash_turn`] |
 //! | `clipboardPollIntervalMs` / `clipboardHiddenToTray` | [`clipboard_poll_interval_ms`] / [`clipboard_hidden_to_tray`] |
 //! | `trayDisabledShouldRevealMain` | [`tray_disabled_should_reveal_main`] |
-//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`] |
+//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`]（经 [`exit_request_plan`] 接到 `ExitRequested`） |
 //! | `nextDeckCode` | [`next_deck_code`] |
 //! | `EXTRA_PANELS` / `extraPanel*` | [`ExtraPanel`] 及其方法 |
 //! | `OVERLAY_HOTKEY_BINDINGS` | [`OVERLAY_HOTKEY_BINDINGS`]（`parseOverlayHotkeyPayload` 是接收端校验，归渲染层） |
@@ -481,6 +481,88 @@ pub fn main_window_close_should_hide(
 #[must_use]
 pub fn should_stay_alive_for_tray(has_tray: bool, is_quitting: bool) -> bool {
     has_tray && !is_quitting
+}
+
+/* ───────────────────────── 显示器增删 / 缩放（CR-54） ───────────────────────── */
+
+/// 一台显示器的几何指纹：物理位置 / 尺寸、工作区、缩放（缩放按位存，便于 `Eq`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DisplaySig {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_width: u32,
+    pub work_height: u32,
+    pub scale_bits: u64,
+}
+
+/// 显示器布局变化探测（Electron `screen` 的 `display-added` / `display-removed` /
+/// `display-metrics-changed` 三个事件；Tauri 没有对应事件，由进程探测那一拍轮询）。
+#[derive(Debug, Default)]
+pub struct DisplayWatch {
+    last: Option<Vec<DisplaySig>>,
+}
+
+impl DisplayWatch {
+    /// 记一次采样；与上一次不同（且不是第一次）返回 `true` = 该重排窗口。
+    /// 顺序无关（枚举顺序可能随驱动变）；空采样（读不到显示器）不算变化、也不覆盖上一次。
+    pub fn observe(&mut self, mut next: Vec<DisplaySig>) -> bool {
+        if next.is_empty() {
+            return false;
+        }
+        next.sort_unstable();
+        match self.last.replace(next) {
+            Some(prev) => self.last.as_ref() != Some(&prev),
+            None => false,
+        }
+    }
+}
+
+/// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitRequestPlan {
+    /// 窗口全关但托盘还在：拦下退出，进程驻留托盘（TS `window-all-closed` 里 `return`）。
+    StayAliveForTray,
+    /// 拦下退出，先等 OBS 停掉本端开的录像（≤ `OBS_SETTLE_QUIT_MS`），再清理并退出。
+    SettleObsThenExit,
+    /// 直接清理退出。
+    Shutdown,
+}
+
+/// 退出请求的输入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // 六个独立的是非量，拆枚举反而难对照 TS
+pub struct ExitRequestInput {
+    /// 这次请求是「最后一扇窗关了」触发的（Tauri `ExitRequested { code: None }`），
+    /// 而不是显式 `app.exit(code)`（托盘「退出」/ 冒烟 / 恢复备份）。
+    pub all_windows_closed: bool,
+    /// 托盘实例真的在（[`main_window_close_should_hide`] 的同一前提）。
+    pub has_tray: bool,
+    pub is_quitting: bool,
+    /// OBS 集成在跑（TS `ctx.obsClient` 非空）。
+    pub obs_running: bool,
+    /// 已经为 OBS 拦过一次（TS `obsQuitSettled`）。
+    pub obs_settled: bool,
+    /// 这次退出拦得住（Tauri 的 `restart()` 拦不住）。
+    pub can_prevent: bool,
+}
+
+/// 退出请求的决策（纯函数）。
+#[must_use]
+pub fn exit_request_plan(input: ExitRequestInput) -> ExitRequestPlan {
+    if !input.can_prevent {
+        return ExitRequestPlan::Shutdown;
+    }
+    if input.all_windows_closed && should_stay_alive_for_tray(input.has_tray, input.is_quitting) {
+        return ExitRequestPlan::StayAliveForTray;
+    }
+    if crate::integrations::obs::obs_should_hold_quit(input.obs_settled, input.obs_running) {
+        return ExitRequestPlan::SettleObsThenExit;
+    }
+    ExitRequestPlan::Shutdown
 }
 
 /// 关掉「最小化到托盘」时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）。
@@ -978,10 +1060,11 @@ impl WindowRecovery {
 #[cfg(test)]
 mod tests {
     use super::{
-        click_through_should_ignore, clipboard_poll_interval_ms, hs_window_fingerprint,
-        hs_window_to_vm, lost_window_rebuild_allowed, main_window_close_should_hide,
-        next_deck_code, overlay_click_through_ignore, overlay_scene_flags, overlay_should_show,
-        overlay_target_bounds, window_visibility_action, ExtraPanel, InteractiveRect,
+        click_through_should_ignore, clipboard_poll_interval_ms, exit_request_plan,
+        hs_window_fingerprint, hs_window_to_vm, lost_window_rebuild_allowed,
+        main_window_close_should_hide, next_deck_code, overlay_click_through_ignore,
+        overlay_scene_flags, overlay_should_show, overlay_target_bounds, window_visibility_action,
+        DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect,
         LostWindowRebuildGate, OverlayHotkeyAction, OverlayHotkeyPayload, OverlayShowInput,
         RebuildDecision, WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
@@ -1407,6 +1490,96 @@ mod tests {
         assert_eq!(
             window_visibility_action(false, false),
             WindowVisibilityAction::None
+        );
+    }
+
+    /// CR-54：显示器布局变化探测（TS `screen` 三事件 → 这里轮询比对）。
+    #[test]
+    fn display_watch_detects_add_remove_and_scale() {
+        let sig = |x: i32, scale: f64| DisplaySig {
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            work_x: x,
+            work_y: 0,
+            work_width: 1920,
+            work_height: 1040,
+            scale_bits: scale.to_bits(),
+        };
+        let mut watch = DisplayWatch::default();
+        assert!(!watch.observe(vec![sig(0, 1.0)]), "第一次只记基线");
+        assert!(!watch.observe(vec![sig(0, 1.0)]));
+        assert!(watch.observe(vec![sig(0, 1.0), sig(1920, 1.0)]), "插上副屏");
+        assert!(
+            !watch.observe(vec![sig(1920, 1.0), sig(0, 1.0)]),
+            "顺序无关"
+        );
+        assert!(!watch.observe(Vec::new()), "读不到不算变化");
+        assert!(
+            watch.observe(vec![sig(0, 1.0)]),
+            "拔掉副屏（空采样没覆盖基线）"
+        );
+        assert!(watch.observe(vec![sig(0, 1.5)]), "缩放变化");
+    }
+
+    /// CR-52 / CR-53：`ExitRequested` 的三种去向。
+    #[test]
+    fn exit_request_plan_covers_tray_obs_and_restart() {
+        let base = ExitRequestInput {
+            all_windows_closed: true,
+            has_tray: true,
+            is_quitting: false,
+            obs_running: false,
+            obs_settled: false,
+            can_prevent: true,
+        };
+        assert_eq!(exit_request_plan(base), ExitRequestPlan::StayAliveForTray);
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                is_quitting: true,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "退出中不驻留"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                has_tray: false,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "没有托盘：窗口全关就退出"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                all_windows_closed: false,
+                ..base
+            }),
+            ExitRequestPlan::Shutdown,
+            "显式 exit（托盘「退出」）不因托盘驻留"
+        );
+        let obs = ExitRequestInput {
+            all_windows_closed: false,
+            obs_running: true,
+            ..base
+        };
+        assert_eq!(exit_request_plan(obs), ExitRequestPlan::SettleObsThenExit);
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                obs_settled: true,
+                ..obs
+            }),
+            ExitRequestPlan::Shutdown,
+            "收尾完第二次退出请求直接放行"
+        );
+        assert_eq!(
+            exit_request_plan(ExitRequestInput {
+                can_prevent: false,
+                ..obs
+            }),
+            ExitRequestPlan::Shutdown,
+            "restart 拦不住"
         );
     }
 

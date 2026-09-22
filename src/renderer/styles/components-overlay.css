@@ -902,9 +902,6 @@ body[data-phase='nodeck'] .panel-counters {
 .bg-sim-detail.ok {
   color: var(--hm-ok-text);
 }
-.bg-sim-detail.err {
-  color: var(--hm-err-text);
-}
 .bg-combat-cols {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

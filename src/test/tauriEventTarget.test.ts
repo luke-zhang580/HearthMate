@@ -168,3 +168,31 @@ test('AR-04：一次广播每扇窗只交付自己那一帧', async () => {
     assert.deepEqual(got.get('panel-deck'), [12]);
   });
 });
+
+test('CR-60：热键推送载荷非法的一律丢弃，合法的原样交付', async () => {
+  await withDom('<main></main>', async () => {
+    const api = await importRenderer<ApiModule>('tauri/api.js');
+    const bus = new FakeBus();
+    const win = api.createTauriOverlayApi(bus.globalFor('overlay'));
+    const got: { action: string; panel?: string }[] = [];
+    win.onOverlayHotkey((p) => got.push(p));
+    await flush();
+    for (const bad of [
+      null,
+      'toggle-lock',
+      42,
+      {},
+      { action: 'reload' },
+      { action: 42 },
+      { action: 'toggle-panel' },
+      { action: 'toggle-panel', panel: 'mulligan' },
+      { action: 'toggle-panel', panel: '#deck-panel, script' },
+    ]) {
+      bus.emitTo('overlay', 'overlay-hotkey', bad);
+    }
+    assert.deepEqual(got, [], '非法载荷漏到了回调');
+    bus.emitTo('overlay', 'overlay-hotkey', { action: 'toggle-panel', panel: 'opp' });
+    bus.emitTo('overlay', 'overlay-hotkey', { action: 'next-deck', panel: 'deck' });
+    assert.deepEqual(got, [{ action: 'toggle-panel', panel: 'opp' }, { action: 'next-deck' }]);
+  });
+});

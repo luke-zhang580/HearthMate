@@ -65,7 +65,7 @@
 //! | `<cacheDir>/cards-<locale>-v5.json` | 旧版（缺 `attack`） | 只读兼容；v6 写盘成功后删除 | [`cards::db`] |
 //! | `<cacheDir>/card-sets-v1.json` | `{ v: 1, build?, standard?: string[], arena?: string[] }`（两表写前排序） | `v != 1` 忽略 | [`cards::sets`] |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 的 `{ v, locale, build, generatedAt, cards }` | `v != 1` 忽略 | [`cards::snapshot`] |
-//! | `<userData>/related-cards.json`、`data/related-cards.json` | `{ children: {dbfId: number[]}, parents: {dbfId: number} }`（键是字符串化 dbfId） | 无版本；深校验 + 条目数闸门 | [`cards::related`] |
+//! | `<userData>/cards/related-cards.json`、`data/related-cards.json` | `{ children: {dbfId: number[]}, parents: {dbfId: number} }`（键是字符串化 dbfId） | 无版本；深校验 + 条目数闸门 | [`cards::related`] |
 //! | `<userData>/firestone-pack.json`、`data/firestone-pack.json` | `{ version, extractedAt, related, groups, endpoints? }` | 按 `version` 择优 | [`cards::firestone`] |
 //! | `<userData>/meta-stats.json`、`data/meta-stats.json` | `{ version?, _sample?, cards: {id: MetaCardStats} }` | 无版本；逐条 sanitize | [`meta`] |
 //! | `<userData>/archetypes.json`、`data/archetypes.json` | `{ version?, patch?, archetypes: [] }`（`coreCards` 兼容 v2/v3） | 无版本；逐条校验，半合法条目整条丢 | [`archetypes::db`] |
