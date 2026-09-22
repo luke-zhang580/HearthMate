@@ -1,18 +1,22 @@
 # HearthMate 路线图（滚动维护，只记最新状态）
 
-> 更新于 **2026-09-20**。本文只写「现在在哪、下一步做什么、已经定过什么」。
+> 更新于 **2026-09-22**。本文只写「现在在哪、下一步做什么、已经定过什么」。
 > 问题清单、待真机清单与已知差异在 [REVIEW.md](REVIEW.md)，两份文档是 docs 下仅有的滚动台账。
 
 ## 1. 当前状态
 
-项目同时存在两条线，**Electron/TypeScript 版仍是生产版本**，Rust/Tauri 版是正在对齐中的重写。
+**Rust/Tauri 是唯一主线。** 2026-09-22：Electron/TypeScript 主进程（`src/main/`）连同 electron-builder
+打包链归档到分支 **`archive/electron-ts`**（建于 `dab45be`），主线上已删除；两条线并行的阶段结束。
 
-| 线                    | 分支                | 位置                                                  | 门禁（本机实跑，Windows 10 + 炉石 6000.3 Mono）                                                                      |
-| --------------------- | ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Electron / TypeScript | `feat/rust-rewrite` | `src/main`、`src/renderer`、`src/shared`              | `npm test` **2043 pass / 2 skipped**（2026-09-20）；`i18n:audit` 门禁 0 问题                                         |
-| Rust / Tauri v2       | `feat/rust-rewrite` | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | 开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过 |
+| 面                 | 位置                                                  | 门禁（本机实跑）                                                                                                     |
+| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| 前端（TS）         | `src/renderer`、`src/shared`、`src/test`              | `npm test` **349 pass / 0 fail**（42 个文件，2026-09-22）；`i18n:audit` 门禁 0 问题                                  |
+| 宿主与业务（Rust） | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | 开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过 |
+| 归档（只读）       | 分支 `archive/electron-ts`                            | 冻结在 `dab45be`：`npm test` 2043 pass / 2 skipped（2026-09-20 口径）                                                |
 
-两条线共用 `src/renderer`、`src/shared`、`locales/`、`data/`：重写只换 `window.api` 桥，前端不重写。
+前端不重写：`src/renderer`、`src/shared`、`locales/`、`data/` 原样保留，只把 `window.api` 桥换成
+`src/renderer/src/tauri/api.ts`。**金标从此是 Rust 回归快照**（`fixtures/golden/**` 由 `hm-golden`
+整局回放对拍，重录 / bless 走 Rust 侧的金标工具），不再由 TS 的 `dump-golden` 产出。
 
 **Rust 版的对齐度**：55 条 IPC 命令全部登记并与前端 shim 的入参表逐条对拍；其中 1 条（`simulate-bg-battle`）
 按裁决恒返回 `unsupported`。Windows 真机已核：内存读取、跟窗、穿透、Firestone 本机解包、任务栏闪烁接线。
@@ -28,9 +32,12 @@
    每条记录版本、输入样本、预期、实际、日志或截图、操作者；「未观察到问题」不算结案。
    优先级：侧车与内存读取 → 跟窗与穿透 → 日志追赶与真实对局 → 系统集成 → 安装包。
 2. **真实日志金标扩样**。当前只有一份真实地下竞技场日志与一份战棋 Duo 夹具，
-   标准天梯局 / 观战局 / 断线重连 / 跨日会话全靠合成 DSL。这些是后续任何重构（含删 `src/main`）的唯一安全网。
-3. **决定是否删除 `src/main`**。出口条件不变：§4 清单在 Windows 真机跑通。在此之前 TS 实现不动。
-4. **§2 之后**：[REVIEW.md §2](REVIEW.md) 的未修复项与 §5 的界面待办按需排期，不阻塞上面三项。
+   标准天梯局 / 观战局 / 断线重连 / 跨日会话全靠合成 DSL。这是 Rust 实现唯一的真实日志安全网。
+3. **§2 之后**：[REVIEW.md §2](REVIEW.md) 的未修复项与 §5 的界面待办按需排期，不阻塞上面两项。
+
+> 原第 3 项「决定是否删除 `src/main`」已于 2026-09-22 执行：出口条件（§4 在 Windows 真机跑通）
+> 尚未全部结案，但用户裁决后续只推 Rust/Tauri 版，故先归档再复验——TS 实现冻结在
+> `archive/electron-ts`，真机若发现 Rust 侧缺口，按那条分支比对实现即可。
 
 ## 3. 已完成的批次（不再跟踪，留作索引）
 
@@ -54,27 +61,27 @@
 
 改动这些需要重新拍板，不要在实施中顺手推翻。
 
-| #   | 事项                 | 裁决                                                                                                                                                                                                                                                                 |
-| --- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | CI                   | GitHub Actions 免费额度内：`ci.yml` 覆盖全部分支（lint → baseline → format → test → build → dts，另加 Electron 内置 Node 作业与覆盖率产物）；`rust.yml` ubuntu 跑 fmt/clippy/test、windows 真编译并出 msi/nsis；`windows-verify.yml` 只在 dispatch / 每周 / tag 触发 |
-| D2  | docs 治理            | 只保留 `ROADMAP.md` + `REVIEW.md` 两份滚动台账；`ui-design/`、`rust/00`~`02`、`侧车协议v2.md` 是规格与记录，不是台账。新一轮审阅的结论直接并进 `REVIEW.md`，不再新开编号文档                                                                                         |
-| D3  | 更新检查源           | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `package.json hearthmate.updateRepo`，缺省空 = 不检查）                                                                                                                                             |
-| Q1  | 升级即清空战绩       | 删除；改设置页「清除战绩」按钮：**渲染层 modal 二次确认**（唯一一道）→ 先备份 → 失败即放弃 → 清空                                                                                                                                                                    |
-| Q2  | 战绩上限语义         | 2000 条滚动；最旧记录先追加到 `matches.archive.jsonl` 再移出活动集，归档失败不裁剪；归档可查（摘要 / 分页 / CSV 均有「含归档」档）                                                                                                                                   |
-| Q5  | `src/shared/overlay` | 逐步 import；已拆为 `shared/overlay/{geometry,counters,bg,pop,fp}`，`src/shared/overlay.ts` 保留为再导出桶                                                                                                                                                           |
-| Q6  | 侧车 `m_draftDeck`   | 保留非选秀读取，不建幽灵轮次，用 `arenaDeckFrameStats` 记录影响；**真机跑一段时间后再裁决是否去掉**                                                                                                                                                                  |
-| Q8  | 战棋随从池份数       | T1–T7 = 15/15/13/11/9/7/5（Wiki 单一来源）；**待真机核对**                                                                                                                                                                                                           |
-| Q9  | TypeScript           | 单包 `typescript@6.0.3`（typescript-eslint 8.70 上限 TS < 6.1）；支持 TS ≥ 7.1 后再升                                                                                                                                                                                |
-| U1  | 普通 / 专家模式      | 「显示内容」只两档（简洁 / 标准）；设置深链**就地露出**那一组而非提示切模式；`defaultSettings` 必须与 `uiModeShowPatch('normal')` 逐键一致                                                                                                                           |
-| U2  | 对手手牌逐张         | 普通 / 专家**两档都显示**——普通模式收敛的是推断辅助类信息，对手手牌是对局事实类                                                                                                                                                                                      |
-| U3  | 留牌舞台             | 普通 / 专家都显示，战棋与竞技场不加隐藏门禁（B10 的「补门禁」建议不采纳）                                                                                                                                                                                            |
-| U4  | 卡图铺法             | auto 100% 贴右等比；`.shade` 站点必须咬住 `--art-w`                                                                                                                                                                                                                  |
-| U5  | `minimizeToTray`     | 缺省 `true`，但**只改 `defaultSettings`**，不加 v3→v4 迁移；`mainWindowCloseShouldHide` 要求托盘实例真的存在                                                                                                                                                         |
-| U6  | 设计令牌旧名         | 只保留仍被 `var()` 引用的；旧名「永久保留」口径已作废                                                                                                                                                                                                                |
-| R1  | 战棋战斗模拟         | **Rust 版不移植**（不引 Node / V8 / QuickJS）。`simulate-bg-battle` 恒 `unsupported`，悬浮层沿用既有 fail-close 展示                                                                                                                                                 |
-| R2  | 用户数据格式         | Rust 版与 Electron 版**向后兼容**：settings / matches + WAL + archive / arena / decklib / quality / 卡库快照 / 云缓存全部沿用现有格式与路径                                                                                                                          |
-| R3  | 迁移路线             | Tauri v2 + 保留前端（可行性评估的路线 A）；迁移期功能冻结，不并行大改                                                                                                                                                                                                |
-| R4  | 提交历史             | 已推送的提交不 rebase、不 amend（B19）；信息不符的那次在后续提交里写清楚                                                                                                                                                                                             |
+| #   | 事项                 | 裁决                                                                                                                                                                                                                                                                                                      |
+| --- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | CI                   | GitHub Actions 免费额度内：`ci.yml` 覆盖全部分支（lint → baseline → format → dts → test → build，含覆盖率产物）；`rust.yml` ubuntu 跑 fmt/clippy/test、windows 真编译并出 msi/nsis；`windows-verify.yml` 只在 dispatch / 每周 / tag 触发（2026-09-22 起不再有 Electron 作业与 electron-builder 打包作业） |
+| D2  | docs 治理            | 只保留 `ROADMAP.md` + `REVIEW.md` 两份滚动台账；`ui-design/`、`rust/00`~`02`、`侧车协议v2.md` 是规格与记录，不是台账。新一轮审阅的结论直接并进 `REVIEW.md`，不再新开编号文档                                                                                                                              |
+| D3  | 更新检查源           | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `package.json hearthmate.updateRepo`，缺省空 = 不检查）                                                                                                                                                                                  |
+| Q1  | 升级即清空战绩       | 删除；改设置页「清除战绩」按钮：**渲染层 modal 二次确认**（唯一一道）→ 先备份 → 失败即放弃 → 清空                                                                                                                                                                                                         |
+| Q2  | 战绩上限语义         | 2000 条滚动；最旧记录先追加到 `matches.archive.jsonl` 再移出活动集，归档失败不裁剪；归档可查（摘要 / 分页 / CSV 均有「含归档」档）                                                                                                                                                                        |
+| Q5  | `src/shared/overlay` | 逐步 import；已拆为 `shared/overlay/{geometry,counters,bg,pop,fp}`，`src/shared/overlay.ts` 保留为再导出桶                                                                                                                                                                                                |
+| Q6  | 侧车 `m_draftDeck`   | 保留非选秀读取，不建幽灵轮次，用 `arenaDeckFrameStats` 记录影响；**真机跑一段时间后再裁决是否去掉**                                                                                                                                                                                                       |
+| Q8  | 战棋随从池份数       | T1–T7 = 15/15/13/11/9/7/5（Wiki 单一来源）；**待真机核对**                                                                                                                                                                                                                                                |
+| Q9  | TypeScript           | 单包 `typescript@6.0.3`（typescript-eslint 8.70 上限 TS < 6.1）；支持 TS ≥ 7.1 后再升                                                                                                                                                                                                                     |
+| U1  | 普通 / 专家模式      | 「显示内容」只两档（简洁 / 标准）；设置深链**就地露出**那一组而非提示切模式；`defaultSettings` 必须与 `uiModeShowPatch('normal')` 逐键一致                                                                                                                                                                |
+| U2  | 对手手牌逐张         | 普通 / 专家**两档都显示**——普通模式收敛的是推断辅助类信息，对手手牌是对局事实类                                                                                                                                                                                                                           |
+| U3  | 留牌舞台             | 普通 / 专家都显示，战棋与竞技场不加隐藏门禁（B10 的「补门禁」建议不采纳）                                                                                                                                                                                                                                 |
+| U4  | 卡图铺法             | auto 100% 贴右等比；`.shade` 站点必须咬住 `--art-w`                                                                                                                                                                                                                                                       |
+| U5  | `minimizeToTray`     | 缺省 `true`，但**只改 `defaultSettings`**，不加 v3→v4 迁移；`mainWindowCloseShouldHide` 要求托盘实例真的存在                                                                                                                                                                                              |
+| U6  | 设计令牌旧名         | 只保留仍被 `var()` 引用的；旧名「永久保留」口径已作废                                                                                                                                                                                                                                                     |
+| R1  | 战棋战斗模拟         | **Rust 版不移植**（不引 Node / V8 / QuickJS）。`simulate-bg-battle` 恒 `unsupported`，悬浮层沿用既有 fail-close 展示                                                                                                                                                                                      |
+| R2  | 用户数据格式         | Rust 版与已归档的 Electron 版**向后兼容**：settings / matches + WAL + archive / arena / decklib / quality / 卡库快照 / 云缓存全部沿用现有格式与路径（归档不改变这条约束）                                                                                                                                 |
+| R3  | 迁移路线             | Tauri v2 + 保留前端（可行性评估的路线 A）；迁移期功能冻结，不并行大改                                                                                                                                                                                                                                     |
+| R4  | 提交历史             | 已推送的提交不 rebase、不 amend（B19）；信息不符的那次在后续提交里写清楚                                                                                                                                                                                                                                  |
 
 ## 5. 明确非目标
 
@@ -86,7 +93,7 @@
 ## 6. 维护提醒
 
 - 大补丁后审核规则表 / 卡池 / 战棋份数 / 支持列表与原型库；夹具更新需要外部差异证据。
-- 工具链升级单独立项，验证 eslint / TypeScript / Electron / Tauri 兼容性与 Windows 行为，不在修业务时顺手升全部依赖。
+- 工具链升级单独立项，验证 eslint / TypeScript / Rust / Tauri 兼容性与 Windows 行为，不在修业务时顺手升全部依赖。
 - 持久化变更采用带版本的向前迁移，旧数据先备份；回退方案必须包含数据形态，不能只回退代码。
 - 业务修复先写能复现旧行为的测试，再改代码，确认测试从红变绿；格式与文档改动不需要镜像测试。
 - 两条线都动到的改动（`locales/`、`src/shared`、`src/renderer`）要同时跑 npm 与 cargo 两套门禁，

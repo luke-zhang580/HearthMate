@@ -44,7 +44,7 @@
 - **系统集成**：轮到你时任务栏闪烁提醒、开机自启、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
   - **全局热键组**：显示隐藏悬浮层、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；被其它程序占用时状态页如实提示，不静默失效
-  - **出网走 Electron `net.fetch`**（认系统代理），另有手动代理设置（`proxyMode` / `proxyUrl`）
+  - **出网走宿主的 HTTP 客户端**（认系统代理），另有手动代理设置（`proxyMode` / `proxyUrl`）
   - **可取证**：滚动文件日志、状态页「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与子进程消亡记录、「从备份恢复」入口（选备份目录回填 userData 后提示重启）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`poolRules.ts` 表驱动可扩充）
 - **卡组分析**：法力曲线、类型分布、合成尘成本、死亡骑士符文需求（卡组库与当前卡组页）
@@ -61,51 +61,72 @@
 
 ## 快速开始
 
-开发/打包要求：Windows、Node.js `26.8.1`（`.nvmrc`；`engines` 为 `>=26.8.1`）、npm `11.19.0`。正式安装包（`npm run dist`）需要 Rust 工具链（[rustup](https://rustup.rs)，Windows 上用 `x86_64-pc-windows-msvc` 目标）编译内存侧车；在 Linux/macOS 开发机上可交叉编译 `x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`）。`npm start` 会尝试构建开发侧车，但侧车是可选功能——工具链缺失或编译失败只告警不阻断（应用以纯日志模式启动并在状态页提示；设 `HEARTHMATE_SIDECAR_REQUIRED=1` 可改为阻断）。
+> **2026-09-22：宿主换成 Rust / Tauri。** TypeScript 的 Electron 主进程（`src/main/`）连同
+> `npm start` / `npm run dist` / electron-builder 打包链一并归档到分支 **`archive/electron-ts`**
+> （建于 `dab45be`，代码完整可查），主线上已删除。前端仍是 `src/renderer` + `src/shared`（TS），
+> 宿主与业务逻辑在 `crates/`，出包走 `cargo tauri build`。下面的命令是现状口径。
+
+开发/打包要求：Node.js `26.8.1`（`.nvmrc`；`engines` 为 `>=26.8.1`）、npm `11.19.0`、Rust 工具链
+（[rustup](https://rustup.rs)；Windows 上用 `x86_64-pc-windows-msvc` 目标）。正式安装包在 Windows
+真机上由 `npm run tauri:build` 产出 msi / nsis；内存侧车（`crates/hm-memory/`）在 Linux/macOS 开发机上
+可交叉编译 `x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`）。
+侧车是可选功能——工具链缺失或编译失败只告警不阻断（应用以纯日志模式启动并在状态页提示；
+设 `HEARTHMATE_SIDECAR_REQUIRED=1` 可改为阻断）。
 
 ```powershell
 npm install
-# 如果 electron 二进制没有自动下载（国内网络常见）：
-# $env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'; node node_modules/electron/install.js
 
-npm start        # 开发模式运行
-npm test         # 单元测试（递归 .test-dist/main/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
-npm run test:e2e # 可选：N01/N02/N05 逻辑检查；本机有 electron 且已 build 时再跑 --smoke（不进常规 CI）
-npm run dist     # 打包安装版 + 便携版（输出在 release/ 目录）
+npm test               # 单元测试（递归 .test-dist/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
+npm run build          # 编 src/shared + src/renderer 到 dist/，末步跑构建自检
+npm run stage:tauri    # 把 dist/{renderer,shared} 并成 dist/tauri（tauri.conf.json 的 frontendDist）
+npm run tauri:dev      # Tauri 壳开发模式（需先 build + stage:tauri）
+npm run tauri:build    # Tauri 壳打包（Windows 上出 msi / nsis）
 ```
 
-Rust 重构（`feat/rust-rewrite` 分支，设计见 [`docs/rust/00-架构与阶段.md`](docs/rust/00-架构与阶段.md)）另有一组脚本，与上面的 Electron 口径互不影响：
+Rust 工作区的其余脚本：
 
 ```powershell
 npm run rust:test      # cargo test --workspace --all-features
 npm run rust:lint      # cargo fmt --check + cargo clippy -D warnings
-npm run rust:fixture   # 重新生成契约往返夹具（先 npm run build:test）
-npm run tauri:dev      # Tauri 壳开发模式（需先 npm run build 出 dist/renderer）
-npm run tauri:build    # Tauri 壳打包（Windows 上出 msi / nsis）
+npm run rust:fixture   # 重新生成契约往返夹具
 npm run rust:cross-win # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
+npm run build:sidecar  # 构建内存侧车并发布不可变产物（HmReader.<hash>.exe + current.json）
 ```
+
+归档前由主进程承担、现已迁到 Rust 侧的几件维护工具（原脚本在 `archive/electron-ts` 上可查）：
+
+| 归档前                                                               | 现在                                                      |
+| -------------------------------------------------------------------- | --------------------------------------------------------- |
+| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照，重录 / bless 走 Rust 侧金标工具     |
+| `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放 |
+| `npm run build:cards-snapshot`                                       | `hm-data::cards::snapshot`（读写口径同一份）              |
+| `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`              |
+| `npm run fetch-related` / `refresh-archetypes` / `extract-firestone` | 待在 Rust 侧重做（数据模块在 `crates/hm-data`）           |
+| `npm run perf-baseline`                                              | 待在 Rust 侧重做（战绩存储在 `crates/hm-data`）           |
 
 ### 质量门禁与 CI
 
-- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言源码树 ↔ 产物树一一对应、相对 import 可解析，并用 electron-builder 自带的文件匹配器复现 `build.files`，保证 `dist/main/test`、`dist/main/tools`、`data/archetypes.draft.json`、`*.map` 不进安装包）。
-- `.github/workflows/ci.yml`：单个 Ubuntu 作业，只在 `master` push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts`（不下载 electron 二进制）后依次跑上述门禁；不打包、不跑侧车、不 smoke、不跑 `test:e2e`。
-- `.github/workflows/windows-verify.yml`：Windows 验证（手动 / 每周定时 / `v*` 标签），含本机单测与构建；不替代每次 PR 的 Ubuntu 门禁。
+- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`、`npm run build`（末步 `scripts/verify-production-build.mjs` 断言两棵源码树 ↔ 产物树一一对应、相对 import 可解析、`dist/main` 不再生成）。
+- `.github/workflows/ci.yml`：TypeScript 侧的单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts` 后依次跑上述门禁。
+- `.github/workflows/rust.yml`：`crates/**` 的 fmt / clippy / test，以及 Windows 上的 `cargo tauri build`（出 msi + nsis 并上传 artifact）。
+- `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与侧车产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 lint + lint:baseline + test；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。
-- 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/main/test/renderer*.test.ts`，经 `src/main/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
+- 测试树：TS 用例统一在 `src/test/`（`tsconfig.test.json` → `.test-dist/test/`），覆盖渲染层、共享层与工具链；主进程业务的用例随 `src/main` 归档到 `archive/electron-ts`。
+- 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/test/renderer*.test.ts`，经 `src/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
 - 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型——`references` 需要先出 shared 声明，所以裸跑 `tsc -p tsconfig.renderer.json --noEmit` 只在 `npm run build` 之后有效）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
 
 ### 更新检查源
 
 启动后的 GitHub releases 更新检查默认关闭（仓库私有、无发行版；ROADMAP D3）。要启用，提供 `owner/repo` 形状的仓库名，二选一：
 
-- 构建期常量：`package.json` 的 `hearthmate.updateRepo`（随 `npm run dist` 打进安装包）；
+- 构建期常量：`package.json` 的 `hearthmate.updateRepo`（随 `npm run tauri:build` 打进安装包）；
 - 运行期覆盖：环境变量 `HEARTHMATE_UPDATE_REPO`（优先于 package.json；填了非法值则明确关闭，不回落）。
 
 两者都为空或不合形状时维持现状：不发网、设置页更新开关呈禁用态。
 
 ### 安装包体积说明
 
-生产依赖只有 `@firestone-hs/reference-data` 与 `@firestone-hs/simulate-bgs-battle`，但后者的依赖闭包带上 `rxjs` 与 `zone.js`：node_modules 里 7 个包磁盘占用约 24 MB，扣除 electron-builder 默认排除（`.d.ts`、`*.map`、`*.ts` 源码、文档与测试目录）后约 9 MB 进入 asar（zone.js ≈3.0 MB、reference-data ≈2.8 MB、rxjs ≈1.8 MB、simulate-bgs-battle ≈1.3 MB；2026-09-09 实测口径）。`build.files` 里的 `!**/*.map` 与 `!node_modules/**/*.ts` 就是为依赖树准备的（electron-builder 会把 `files` 的否定模式套到 node_modules 上：前者挡掉约 2000 个 source map ≈9.7 MB，后者挡掉 rxjs 的 `src/*.ts`）。
+生产依赖只有 `@firestone-hs/reference-data` 与 `@firestone-hs/simulate-bgs-battle`，但后者的依赖闭包带上 `rxjs` 与 `zone.js`：node_modules 里 7 个包磁盘占用约 24 MB（2026-09-09 实测口径：zone.js ≈3.0 MB、reference-data ≈2.8 MB、rxjs ≈1.8 MB、simulate-bgs-battle ≈1.3 MB）。这几个包只被战棋模拟这条 JS 路径用到；Tauri 的 `frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不整棵进包，体积口径待 Windows 真机出包后按 msi / nsis 实测重记。
 
 首次启动会：
 
@@ -139,38 +160,33 @@ npm run rust:cross-win # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，
 
 ## 离线回放调试
 
-拿任意一份 `Power.log` 验证解析器（开发用）：
-
-```powershell
-npm run build
-node dist/main/tools/replay.js "C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_xxxx\Power.log" `
-  --decks "C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_xxxx\Decks.log" `
-  --cards .cache --locale zhCN
-```
+TypeScript 的 `tools/replay.ts` 随主进程归档到 `archive/electron-ts`。现在的回放面在 Rust 侧：
+`crates/hm-app/tests/replay_e2e.rs` 与 `crates/hm-golden` 直接吃 `fixtures/golden/power/**` 里的
+日志原件跑整局回放并与金标快照逐字段对拍（`cargo test -p hm-golden`）。要验证一份新日志，把它
+按现有 case 的形状放进 `fixtures/golden/power/` 并用 Rust 侧的金标工具录一次。
 
 ## 目录结构
 
 ```
-src/main/            Electron 主进程（无 UI 的核心逻辑均可独立测试）
-  hs/logWatcher.ts   日志目录监控与增量读取
-  hs/powerLog.ts     Power.log 实体/标签状态机解析器
-  hs/decksLog.ts     Decks.log 卡组码检测
-  hs/loadingScreen.ts 场景检测
-  hs/logConfig.ts    log.config 自动配置
-  tracker.ts         事件聚合 → UI 视图状态
-  deckstring.ts      卡组码解码
-  cards.ts           HearthstoneJSON 卡牌数据库（双语缓存）
-  stats.ts           战绩存储（活动集 + 归档，按范围取数）
-  cardArtCache.ts    卡图磁盘缓存 + card-art:// 协议数据层
-  logFile.ts         滚动文件日志与诊断包
-  tools/replay.ts    离线日志回放验证工具
 src/renderer/        主窗口 + 悬浮层界面（原生 TS，无框架；设置页的行由 shared/settingsMeta.SETTING_ROWS 生成）
+  src/tauri/api.ts   前端 → Rust 的调用桥（命令名与参数名由 hm-app 的 ipc 测试锁住）
 src/shared/          两侧共用的纯函数与类型（口径单源；overlay/ 下按 geometry / counters / bg / pop / fp 分片）
-crates/             Rust 工作区（hm-core / hm-data / hm-memory / hm-app / hm-golden；见 docs/rust/00-架构与阶段.md）
-crates/hm-memory/   Rust 只读内存侧车（协议 v2，偏移表外置；bin 名 HmReader）
+  types.ts           唯一契约：Rust 结构体在 crates/hm-core/src/types.rs，ts_contract 测试比对字段集合
+src/test/            TS 门禁用例（渲染层 DOM / 共享层契约 / 工具链形状），编到 .test-dist/test/
+crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
+  hm-core/           日志解析状态机、追踪器、视图模型、规则表
+  hm-data/           卡牌库、战绩存储、云统计、竞技场与卡组库
+  hm-memory/         只读内存侧车（协议 v2，偏移表外置；bin 名 HmReader）
+  hm-app/            Tauri 宿主：窗口、设置、IPC 命令、悬浮层策略
+  hm-golden/         金标回归（fixtures/golden 的整局回放对拍）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
+fixtures/golden/     金标快照与日志原件（Rust 回归基准）
 locales/             zh-CN / en-US 界面文案
 ```
+
+> Electron 主进程时代的 `src/main/`（日志监控、tracker、cards、stats、窗口与打包链）在分支
+> `archive/electron-ts` 上完整保留；上面这些 Rust crate 的模块注释里仍写着对应的 `src/main/xxx.ts`
+> 出处，按那条线索去归档分支查即可。
 
 ## 已知限制
 
@@ -187,7 +203,7 @@ locales/             zh-CN / en-US 界面文案
 
 ## English
 
-HearthMate is a local Hearthstone deck tracker for Windows, built with Electron + TypeScript. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
+HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (renderer in plain TypeScript). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
 Core features parse local logs only. Cloud stats (Firestone public aggregates; nothing is uploaded) and an experimental read-only memory-reader sidecar are enabled by default and can be turned off in Settings; the sidecar uses `ReadProcessMemory` read-only, without injection, memory modification, or automated play, and degrades gracefully to log-only mode when its executable is missing.
 
@@ -201,4 +217,4 @@ Core features parse local logs only. Cloud stats (Firestone public aggregates; n
 - Card art is cached on disk and served to the renderer through a `card-art://` protocol, so repeated renders and offline sessions no longer hit the CDN; the sidecar-reported window rect drives true window following and focus-loss hiding
 - Bilingual UI and card names switch together (one `lang` setting; HearthstoneJSON cache reloads with it)
 
-Requires Windows, Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`; packaging (`npm run dist`) also needs a Rust toolchain for the sidecar (`x86_64-pc-windows-msvc` on Windows, or a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere; sources in `crates/hm-memory/`). `npm start` tries to build the development sidecar and only warns when the toolchain is missing or the build fails (the app falls back to log-only mode). Regular CI (`.github/workflows/ci.yml`) runs lint / format / test / build on Ubuntu without the electron binary. Windows packaging, sidecar, and smoke evidence live in `.github/workflows/windows-verify.yml` (manual / weekly / `v*` tags), not in every PR. An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm start` runs the app; `npm run dist` builds the installer and portable target in `release/`. Run Hearthstone in windowed/borderless mode so the overlay can appear above it. Match stats and CSV export cover the latest 2000 active records by default; tick "include archived" in the filter bar to widen paging, summaries and CSV to the archive as well. Restore after a clear must put back snapshot, WAL, archive, and pending files together (`npm run verify-restore`).
+Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the sidecar in `crates/hm-memory/`). The memory sidecar is optional: a missing toolchain or a failed build only warns, and the app falls back to log-only mode. CI is split in two: `.github/workflows/ci.yml` runs lint / format / test / build for the TypeScript side on Ubuntu, and `.github/workflows/rust.yml` runs fmt / clippy / test for `crates/**` plus `cargo tauri build` (msi + nsis) on Windows. `.github/workflows/windows-verify.yml` adds real-machine unit tests, a frontend build and the sidecar artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `hearthmate.updateRepo` in package.json or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. `npm install && npm run build && npm run stage:tauri && npm run tauri:dev` runs the app; `npm run tauri:build` produces the Windows installers. Run Hearthstone in windowed/borderless mode so the overlay can appear above it. Match stats and CSV export cover the latest 2000 active records by default; tick "include archived" in the filter bar to widen paging, summaries and CSV to the archive as well. Restore after a clear must put back snapshot, WAL, archive, and pending files together (`npm run verify-restore`).
