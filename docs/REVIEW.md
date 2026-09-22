@@ -67,6 +67,41 @@
 | 23  | F6 两份 `BgLeaderboardRow`                                 | `hm-data` 再导出 `hm-core` 行类型，`OppMmr = BgOppMmrVM`                                                 | `hm-data` leaderboard 12 条                                                                     |
 | 24  | 安装包未打 `locales/` / `data/`                            | `tauri.conf.json` `bundle.resources` 映射到 `$RESOURCE/locales` 与 `$RESOURCE/data`                      | 配置已核；**尚未用新资源重打并装包验收**                                                        |
 
+### 1.3 渲染层扫雷批次（2026-09-22，WP-4b）
+
+对抗式审阅查实的 20 条渲染层缺陷。契约两条由 WP-4a 落 Rust：
+① `turnsInHand` 单位统一为**游戏回合**（`gameRound(t) = ceil(t/2)`，双方各走一次算一回合）；
+② `GraveVM.oppPools`（对手墓地的可复活 / 亡语 / 鱼人池，形状同 `pools`）。
+本批只改渲染层（含 `src/shared/overlay`、样式、locales、`src/main/test` 的渲染层用例）。
+
+| #   | 级别 | 问题与修法                                                                                                                                                             | 证据                                                 |
+| --- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| 1   | P1   | 久持沙漏的单位口径：`OPP_HAND_AGED_TURNS = 4` 改述为「4 个游戏回合」，与回合行同一把尺子；用例按契约 1 的数值重写                                                      | `overlayCounters.test.ts`、`overlayOppDom.test.ts`   |
+| 2   | P1   | 贴屏奥秘浮窗：候选改走 `sortSecretCandidates`（已排除沉底压暗）、加「可能 x/y」标题行、内层 `.secret-cands-list` 承担滚动与命中（替下白名单里的 `.secret-cands .row`） | `overlayBoardDom.test.ts`                            |
+| 3   | P2   | 对手 HUD 只有生命 / 手牌 / 牌库 / 奥秘；补攻 / 法伤 / 法力，与我方对称                                                                                                 | `rendererReviewUi.test.ts` 两条                      |
+| 4   | P1   | 未知身份的行只有「可能的牌」池、没有 `data-card-id`，`bindHoverContainer` 的 `closest('[data-card-id]')` 把它们整批挡在弹层之外；锚点放宽 + `show()` 纯池子分支        | `overlayCardPopPoolDom.test.ts`                      |
+| 5   | P2   | 普通模式整段不渲染「获得」分节，列表张数与底栏「牌库 N」对不上；标题仍不出，衍生牌改为裸行                                                                             | `overlayDeckDom.test.ts`                             |
+| 6   | P2   | `OppVM.deckKnown`（L3 已知牌）无出口；新增「牌库已知」分节并收进 `oppPanelFpSlice`                                                                                     | `overlayOppDom.test.ts`                              |
+| 7   | P2   | `DeckVM.topKnown` / `bottomKnown`（L4）无出口；新增「牌库顶 / 底已知」两段并进结构指纹                                                                                 | `overlayDeckDom.test.ts`                             |
+| 8   | P1   | 墓地机制池徽章与行内标记只给我方；按 side 取池（`pools` / `oppPools`）后两侧同一套渲染，`sections.ts` 指纹一并带上对手池                                               | `overlayGraveDom.test.ts`                            |
+| 9   | P2   | `archetype.ambiguous` 从未上屏，并列第一的猜测冒充结论；文案改「疑似：X（存疑）」，理由进副标题提示                                                                    | `overlayOppDom.test.ts`                              |
+| 10  | P1   | 专家 / 锁定态每换一次场景就 `setAllFolds(false)`，手动折起的区块被回合切换重新打开；锁定态还每帧执行。改为「每键本局只自动展开一次」+ 锁定态并入早退条件               | `overlayCounters.test.ts`（`autoExpandKeys` 表驱动） |
+| 11  | P2   | 普通模式在 mull / mine 直接早退，`showEffects` / `showPlayOrder` 开着却永远是折叠标题；进入对局时各展开一次                                                            | 同上                                                 |
+| 12  | P2   | 疲劳徽章危险色两侧都读我方 `deck.totalRemaining`；`deckLeft` 随 `CounterBadgeItem` 走，按各自牌库判断                                                                  | `overlayHudDom.test.ts`                              |
+| 13  | P3   | 未知手牌行不显示具名生成池；`poolKey` 有值时挂 `.pool-tag`，复用既有 `pool.<SPECIAL_HAND_POOLS>` 文案（13 条此前无读者）                                               | `overlayOppDom.test.ts`                              |
+| 14  | P3   | 手牌行 tooltip 只有附魔数量、没有名字；键值表补一行 `buffs.map(b => b.name).join(' · ')`                                                                               | `overlayOppDom.test.ts`                              |
+| 15  | P3   | `counterSemantics` 的 quest 分支是死代码（计数器表里没有含 quest 的 id）；删掉，改为给 `EffectVM.kind==='quest'` 且 `progress>=total` 的持续物行加达成态               | `overlayHudDom.test.ts`                              |
+| 16  | P3   | `abyssalCurse` 是 40 余项卡牌计数里唯一不看协同的一项（`my/oppAbyssalSynergy` 无读者）；auto 接上协同门控，`value` 仍在缺标签时整侧隐藏                                | `overlayHudDom.test.ts`                              |
+| 17  | P3   | 久持整句塞进键值表的**键位**、值留空；改成「在手 · 已在手 N 回合」，机制标记那行的键换 `overlay.oppHandMarkers`                                                        | `overlayOppDom.test.ts`                              |
+| 18  | P3   | 衍生 / 召唤行的机制标记 `.join('')` 把「嘲讽亡语」糊成一个词；改 `' '`                                                                                                 | `overlayOppDom.test.ts`                              |
+| 19  | P2   | 手牌分节计数用 `hand.length`，与底栏 `handSize` 对不上；以 `handSize` 为准，漏张时写「已知 M / N」                                                                     | `overlayOppDom.test.ts`                              |
+| 20  | P2   | 备牌区多组共用一把 `spare` 钥匙，折起一组其余跟着没；每组一把 `spare:<ownerCardId>`，基键作缺省，`overlayFold` 键集放开为字符串键                                      | `overlayDeckDom.test.ts`、`overlayCounters.test.ts`  |
+
+同批清掉基线既有的门禁红：`npm run format:check` 的 `docs/REVIEW.md` / `docs/ROADMAP.md` 表格列宽（单独一个纯排版提交）。
+`EXPECTED_I18N_KEYS` 1399 → 1416（新增 17 条静态键；13 条池名复用既有 `pool.*`，该族已登记进 `DYNAMIC_I18N_FAMILIES`）。
+
+---
+
 ---
 
 ## 2. 未修复的问题
@@ -198,6 +233,17 @@ windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(
     30px 圆球），以及锁定穿透态下指针压在胶囊上时穿透是否按预期解除（`.ohm-chips .ohm-chip`
     与 `.ohm-handle` 已进 `OVERLAY_IGNORE_CLOSEST_SEL` / `OVERLAY_RECT_SEL`，10 张牌 + 拖柄
     共 11 个矩形，在 hm-app 的 64 上限内）。
+
+18. **奥秘候选浮窗的滚动手感（锁定穿透态）**（WP-4b #2）。候选列表现在由内层
+    `.secret-cands-list` 承担 `overflow-y: auto` 与 `pointer-events: auto`，并顶替
+    `.secret-cands .row` 进了 `OVERLAY_IGNORE_CLOSEST_SEL` / `OVERLAY_RECT_SEL`（12 张候选
+    从 12 个矩形收敛成 1 个）。本机无炉石无显示器，要验三件事：锁定穿透态下指针压在列表上时
+    穿透确实解除、滚轮能翻候选且不把滚动透传给游戏、列表的空白间隙现在也可命中（此前只有行本身
+    可命中）会不会让人觉得「浮窗变成了一块吃鼠标的板子」。
+19. **对手 HUD 胶囊的拥挤度**（WP-4b #3）。对手侧现在最多七枚胶囊（生命+护甲 / 攻 / 法伤 /
+    法力 / 手牌 / 牌库 / 奥秘），与我方对称但对手面板默认宽 280px。要看的是窗口化小分辨率与
+    0.7 缩放档下会不会换行或互相压住；真挤的话优先砍「牌库」（底栏已有同一个数），而不是砍
+    法力——那是「他这回合能打出多少」的唯一出口。
 
 ### 4.3 系统集成
 
