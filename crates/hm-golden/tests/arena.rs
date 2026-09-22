@@ -283,3 +283,114 @@ fn live_line_after_rollback_window_lands_on_previous_day() {
         other => panic!("应是单个 begin 事件：{other:?}"),
     }
 }
+
+/* ───────────────────────── EN-13b：时区变体 ───────────────────────── */
+
+/// 注入的本地偏移（UTC+8）。
+const TZ_OFFSET_MIN: i32 = 480;
+const TZ_OFFSET_MS: i64 = TZ_OFFSET_MIN as i64 * 60_000;
+
+fn event_ts(ev: &ArenaEvent) -> Option<i64> {
+    match ev {
+        ArenaEvent::Begin { ts, .. }
+        | ArenaEvent::RedraftBegin { ts }
+        | ArenaEvent::Hero { ts, .. }
+        | ArenaEvent::Pick { ts, .. }
+        | ArenaEvent::ContainsBegin { ts, .. }
+        | ArenaEvent::Contains { ts, .. }
+        | ArenaEvent::Mode { ts, .. } => *ts,
+    }
+}
+
+fn with_ts(ev: &ArenaEvent, value: Option<i64>) -> ArenaEvent {
+    let mut out = ev.clone();
+    match &mut out {
+        ArenaEvent::Begin { ts, .. }
+        | ArenaEvent::RedraftBegin { ts }
+        | ArenaEvent::Hero { ts, .. }
+        | ArenaEvent::Pick { ts, .. }
+        | ArenaEvent::ContainsBegin { ts, .. }
+        | ArenaEvent::Contains { ts, .. }
+        | ArenaEvent::Mode { ts, .. } => *ts = value,
+    }
+    out
+}
+
+/// 把金标形状 JSON 里的 epoch 字段（`runs[].startTs` / `current.startTs` / `nowMs`）平移。
+fn shift_epoch_fields(value: &Value, delta: i64) -> Value {
+    match value {
+        Value::Object(obj) => Value::Object(
+            obj.iter()
+                .map(|(k, v)| {
+                    let v = match (k.as_str(), v.as_i64()) {
+                        ("startTs" | "nowMs", Some(n)) => json!(n + delta),
+                        _ => shift_epoch_fields(v, delta),
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| shift_epoch_fields(v, delta)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// EN-13b：五个竞技场 case（含真实 `Arena.log`）在 UTC+8 下重放。
+///
+/// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `GOLDEN_NOW_MS − 8h`，两轮的本地
+/// 墙钟读数相同，跨午夜回卷 / 单调钳制走同一条分支。于是
+///
+/// 1. 逐事件：除 `ts` 外逐字相等，`ts` 恰好早 8 h（有 ts 的事件一条不漏）；
+/// 2. store：轮次表（去重、合并、重抽、牌集）逐字相等，`startTs` 恰好早 8 h。
+///
+/// 偏移在任何一处被漏乘、按 UTC 折日（CR-01 那一族）都会让差值不再恰好 8 h。
+#[test]
+fn arena_tz_variant_shifts_ts_by_offset() {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cases_dir())
+        .expect("读 fixtures/golden/arena 失败")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    entries.sort();
+    assert_eq!(entries.len(), 5, "arena 金标应有 5 组");
+    let mut stamped = 0usize;
+    for case in &entries {
+        let name = case
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let lines = read_log_lines(&case.join("Arena.log"));
+        let utc = parse_live(&lines, LocalOffset::utc(), GOLDEN_NOW_MS);
+        let tz_now = GOLDEN_NOW_MS - TZ_OFFSET_MS;
+        let tz = parse_live(&lines, LocalOffset::fixed(TZ_OFFSET_MIN), tz_now);
+        assert_eq!(utc.len(), tz.len(), "{name}: 事件条数");
+        for (i, (a, b)) in utc.iter().zip(&tz).enumerate() {
+            let want = event_ts(a).map(|t| t - TZ_OFFSET_MS);
+            assert_eq!(event_ts(b), want, "{name}#{i}: ts 应恰好早 8 h");
+            assert_eq!(&with_ts(b, event_ts(a)), a, "{name}#{i}: ts 之外的字段");
+            stamped += usize::from(want.is_some());
+        }
+        let store_utc = replay_events(&utc, GOLDEN_NOW_MS);
+        let store_tz = replay_events(&tz, tz_now);
+        let back = shift_epoch_fields(&store_tz, TZ_OFFSET_MS);
+        if !hm_golden::json_eq_canonical(&back, &store_utc) {
+            panic!(
+                "{name}: UTC+8 轮次表平移 8 h 后与 UTC 不等：{}",
+                hm_golden::first_diff(&back, &store_utc).unwrap_or_default()
+            );
+        }
+        // UTC 这一轮本身就是金标（防止两边一起错）
+        let expected: Value = serde_json::from_str(
+            &std::fs::read_to_string(case.join("runs.json")).expect("读 runs.json"),
+        )
+        .expect("解析 runs.json");
+        assert!(
+            hm_golden::json_eq_canonical(&store_utc, &expected),
+            "{name}: UTC 轮次表与金标不等"
+        );
+    }
+    assert!(stamped >= 50, "带 ts 的事件只有 {stamped} 条，扫描面塌了");
+}
