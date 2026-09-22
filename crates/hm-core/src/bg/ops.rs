@@ -850,12 +850,6 @@ impl BgOps {
         looks_like_bg_hero(card_id)
     }
 
-    /// 本局是否双人战棋（TS `BgOps.bgIsDuo`）。
-    #[must_use]
-    pub fn bg_is_duo(&self, ctx: &BgContext<'_>) -> bool {
-        is_battlegrounds_duo(ctx.game_type)
-    }
-
     /// 该 pid 的英雄是不是酒馆老板 Bob。
     #[must_use]
     pub fn is_bg_bob_controller(&self, pid: i64) -> bool {

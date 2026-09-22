@@ -233,24 +233,6 @@ pub fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
     ]
 }
 
-/// 渲染层用的卡图地址。
-///
-/// `direct = false` 给 `card-art://` 协议地址（主进程命中磁盘缓存即本地读，离线也有图）；
-/// `direct = true` 直接给上游 CDN 地址。参数非法返回空串。
-#[must_use]
-pub fn card_art_url(art: Option<&NormalizedCardArt>, direct: bool) -> String {
-    let Some(art) = art else {
-        return String::new();
-    };
-    if direct {
-        return card_art_upstream_urls(art)
-            .first()
-            .cloned()
-            .unwrap_or_default();
-    }
-    format!("{CARD_ART_SCHEME}://{}.png", card_art_cache_key(art))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,14 +350,13 @@ mod tests {
         );
     }
 
+    /// 渲染层 `shared/cardArt.ts` 拼的 `card-art://<key>.png` 必须能被协议处理器解回同一张图。
     #[test]
-    fn url_and_css_helpers() {
+    fn protocol_url_round_trips_through_cache_key() {
         let art = render("CS2_029", 0, "zhCN", 256);
-        assert_eq!(
-            card_art_url(Some(&art), false),
-            "card-art://render/zhCN/256/CS2_029.png"
-        );
-        assert!(card_art_url(Some(&art), true).starts_with("https://art.hearthstonejson.com/"));
-        assert_eq!(card_art_url(None, false), "");
+        let url = format!("{CARD_ART_SCHEME}://{}.png", card_art_cache_key(&art));
+        assert_eq!(url, "card-art://render/zhCN/256/CS2_029.png");
+        let path = url.trim_start_matches("card-art://");
+        assert_eq!(parse_card_art_key(path), Some(art));
     }
 }

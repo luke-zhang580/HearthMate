@@ -56,15 +56,6 @@ impl TrackedMechanic {
             M::Titan => "TITAN",
         }
     }
-
-    /// 反查；不在 [`TRACKED_MECHANICS`] 里返回 `None`（大小写敏感，与 TS `Set.has` 同）。
-    #[must_use]
-    pub fn from_tag(tag: &str) -> Option<Self> {
-        TRACKED_MECHANICS
-            .iter()
-            .copied()
-            .find(|m| m.as_str() == tag)
-    }
 }
 
 /// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序取前 `max` 个。

@@ -186,15 +186,6 @@ pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSe
     }
 }
 
-/// 10 胜以上的轮次（TS `arenaHighWinRuns`）。
-#[must_use]
-pub fn arena_high_win_runs(runs: &[ArenaSeasonRow], min_wins: i64) -> Vec<ArenaSeasonRow> {
-    runs.iter()
-        .copied()
-        .filter(|r| r.wins >= min_wins)
-        .collect()
-}
-
 /// 竞技场页主列表口径（TS `arenaRunsInSeason`）：只取赛季起点之后的跑次。
 ///
 /// `season_start <= 0`（无赛季信息）时退化为全部。

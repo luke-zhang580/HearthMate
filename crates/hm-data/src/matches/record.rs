@@ -641,13 +641,6 @@ pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> (
     (w, l)
 }
 
-/// 传奇名次的 sanitize 上限（TS `MATCH_RANK_LEGEND_MAX`）。
-const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
-/// 非传奇分域上界（TS `MATCH_RANK_LEAGUE_SCORE_MAX`）。
-const MATCH_RANK_LEAGUE_SCORE_MAX: i64 = 100;
-/// 传奇分基数（TS `MATCH_RANK_LEGEND_BASE`，规格 P2-31）。
-pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
-
 /// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`，AR-13）。
 pub use hm_core::game_type::is_battlegrounds_type;
 
