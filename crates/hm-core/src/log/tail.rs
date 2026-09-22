@@ -34,6 +34,9 @@ pub const SPECTATE_BEGIN_MARK: &str = "==== Begin Spectat";
 pub const SPECTATE_END_MARK: &str = "==== End Spectator";
 
 const DAY_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// [`super::time::DAY_ROLLBACK_MS`] 的 ticks 口径（100 ns）。
+const DAY_ROLLBACK_TICKS: i64 = super::time::DAY_ROLLBACK_MS * 10_000;
 
 /// 分块读取失败。
 #[derive(Debug, thiserror::Error)]
@@ -488,6 +491,219 @@ pub fn interleave_decks_into_batches(
     if deck_index < decks_lines.len() {
         let rest: Vec<String> = decks_lines[deck_index..].to_vec();
         push(&mut out, LogKind::Decks, &rest);
+    }
+    out
+}
+
+/* ------------------------------------------------------------ 追赶期 Decks 交错 */
+
+/// 冷启动追赶时把存量 Decks 行按日志时间插进 Power 回放（TS `streamCatchupPower` 的内层）。
+///
+/// 逐块喂 Power 行（[`CatchupDeckInterleave::interleave`]），返回插好 Decks 的批次；
+/// Decks 全部发完后不再逐行算时间（L-06）。
+///
+/// 锚点（`*_anchor_ms`）必须已换进**墙钟帧**（`LocalOffset::anchor_to_wall`）：
+/// 行内时刻是本地时间，拿 epoch 锚折日在非 UTC 时区会整体错位（CR-03）。
+#[derive(Debug, Clone)]
+pub struct CatchupDeckInterleave {
+    decks: Vec<String>,
+    times: Vec<Option<f64>>,
+    index: usize,
+    power: PowerClock,
+}
+
+/// Power 行的绝对时刻来源。
+#[derive(Debug, Clone)]
+enum PowerClock {
+    /// 未预扫：锚点所在日单次午夜回卷（只对 ≤18 h 的会话成立）。
+    Anchored(i64),
+    /// 预扫过回退次数：与 Decks 同一套前向展开（CR-03）。
+    Forward(ForwardDayUnfold),
+}
+
+impl CatchupDeckInterleave {
+    /// `power_scan`：回放区间内 Power 行的日内时刻回退统计（[`TickRollbackCounter`]）；
+    /// `None` = 未预扫。
+    #[must_use]
+    pub fn new(
+        decks: Vec<String>,
+        decks_anchor_ms: i64,
+        power_anchor_ms: i64,
+        power_scan: Option<&TickRollbackCounter>,
+    ) -> Self {
+        // Decks 与 Power 同一套「文件尾锚定 + 前向展开」（CR-03）
+        let times = unfolded_forward_log_times(&decks, decks_anchor_ms);
+        let power = match power_scan.and_then(|c| c.start_day_ms(power_anchor_ms)) {
+            Some(day) => PowerClock::Forward(ForwardDayUnfold::new(day)),
+            None => PowerClock::Anchored(power_anchor_ms),
+        };
+        Self {
+            decks,
+            times,
+            index: 0,
+            power,
+        }
+    }
+
+    /// 还有没发出的 Decks 行。
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        self.index < self.decks.len()
+    }
+
+    /// 一块 Power 行 → 插好 Decks 的批次（按到期先后）。
+    pub fn interleave(&mut self, lines: Vec<String>) -> Vec<LineBatch> {
+        let mut out: Vec<LineBatch> = Vec::new();
+        let mut pending_power: Vec<String> = Vec::new();
+        for line in lines {
+            if self.has_pending() {
+                let ticks = log_time_ticks(&line);
+                let event_at = match &mut self.power {
+                    PowerClock::Anchored(anchor) => anchored_ticks(ticks, *anchor),
+                    PowerClock::Forward(unfold) => unfold.resolve(ticks),
+                };
+                let mut due: Vec<String> = Vec::new();
+                while self.has_pending() && deck_line_due_at(self.times[self.index], event_at) {
+                    due.push(self.decks[self.index].clone());
+                    self.index += 1;
+                }
+                if !due.is_empty() {
+                    if !pending_power.is_empty() {
+                        out.push(LineBatch {
+                            kind: LogKind::Power,
+                            lines: std::mem::take(&mut pending_power),
+                        });
+                    }
+                    out.push(LineBatch {
+                        kind: LogKind::Decks,
+                        lines: due,
+                    });
+                }
+            }
+            pending_power.push(line);
+        }
+        if !pending_power.is_empty() {
+            out.push(LineBatch {
+                kind: LogKind::Power,
+                lines: pending_power,
+            });
+        }
+        out
+    }
+
+    /// 取走剩余未发的 Decks 行（回放收尾一次补发）。
+    pub fn take_rest(&mut self) -> Vec<String> {
+        let rest = self.decks[self.index..].to_vec();
+        self.index = self.decks.len();
+        rest
+    }
+
+    /// 全部 Decks 行（含已发出的）：回放失败重试时整份放回（CR-07）。
+    #[must_use]
+    pub fn into_decks(self) -> Vec<String> {
+        self.decks
+    }
+}
+
+/// 一串日志行的「日内时刻回退 > 1 h」次数与末行时刻（CR-03）。
+///
+/// 判据与 [`super::time::LogDayCursor`]、竞技场的 `scan_catchup_day_rollbacks` 相同：
+/// 回退超过 [`super::time::DAY_ROLLBACK_MS`] 才算跨日（PowerTaskList 落后 GameState 几秒不算）。
+/// 预扫一遍回放区间，就能把文件尾（mtime）锚死到最后一行，再**前向**展开整段。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TickRollbackCounter {
+    rollbacks: i64,
+    last: Option<i64>,
+}
+
+impl TickRollbackCounter {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 喂一行的日内 ticks（无时间的行传 `None`，不参与判定）。
+    pub fn push(&mut self, ticks: Option<i64>) {
+        let Some(t) = ticks else { return };
+        if let Some(prev) = self.last {
+            if prev - t > DAY_ROLLBACK_TICKS {
+                self.rollbacks += 1;
+            }
+        }
+        self.last = Some(t);
+    }
+
+    /// 回退次数。
+    #[must_use]
+    pub fn rollbacks(&self) -> i64 {
+        self.rollbacks
+    }
+
+    /// 以文件尾锚（墙钟帧 mtime）反推首行所在日的 00:00；没有带时间的行或锚不可用返回 `None`。
+    #[must_use]
+    pub fn start_day_ms(&self, anchor_ms: i64) -> Option<i64> {
+        let last_at = anchored_ticks(self.last, anchor_ms)?;
+        Some(day_start_ms(last_at.floor() as i64) - self.rollbacks * DAY_MS)
+    }
+}
+
+/// 前向日期展开（CR-03）：从 `start_day_ms` 起，日内时刻回退 > 1 h 即进一天。
+/// 无时间的行继承上一行的绝对时刻。
+#[derive(Debug, Clone)]
+pub struct ForwardDayUnfold {
+    day_ms: i64,
+    last_ticks: Option<i64>,
+    last_value: Option<f64>,
+}
+
+impl ForwardDayUnfold {
+    #[must_use]
+    pub fn new(start_day_ms: i64) -> Self {
+        Self {
+            day_ms: start_day_ms,
+            last_ticks: None,
+            last_value: None,
+        }
+    }
+
+    /// 日内 ticks → 绝对毫秒（墙钟帧）。
+    pub fn resolve(&mut self, ticks: Option<i64>) -> Option<f64> {
+        let Some(t) = ticks else {
+            return self.last_value;
+        };
+        if let Some(prev) = self.last_ticks {
+            if prev - t > DAY_ROLLBACK_TICKS {
+                self.day_ms += DAY_MS;
+            }
+        }
+        self.last_ticks = Some(t);
+        let value = self.day_ms as f64 + t as f64 / 10_000.0;
+        self.last_value = Some(value);
+        Some(value)
+    }
+}
+
+/// 整段日志行的前向展开：先数回退、以文件尾锚定首日，再逐行前向推进（与 Power 回放同一套）。
+/// 锚不可用时退回 [`unfolded_anchored_log_times`]。
+#[must_use]
+pub fn unfolded_forward_log_times(lines: &[String], anchor_ms: i64) -> Vec<Option<f64>> {
+    let ticks: Vec<Option<i64>> = lines.iter().map(|l| log_time_ticks(l)).collect();
+    let mut counter = TickRollbackCounter::new();
+    for t in &ticks {
+        counter.push(*t);
+    }
+    let Some(start) = counter.start_day_ms(anchor_ms) else {
+        return unfolded_anchored_log_times(lines, anchor_ms);
+    };
+    let mut unfold = ForwardDayUnfold::new(start);
+    let mut out: Vec<Option<f64>> = ticks.iter().map(|t| unfold.resolve(*t)).collect();
+    // 开头无时间的行向后继承（与 unfolded_anchored_log_times 同口径）
+    let first = out.iter().find_map(|v| *v);
+    for v in &mut out {
+        if v.is_some() {
+            break;
+        }
+        *v = first;
     }
     out
 }
@@ -1085,6 +1301,108 @@ mod tests {
                 create_games: 2
             })
         );
+    }
+
+    /// CR-03：追赶期 Power 与 Decks 必须用同一套单调展开。会话 >18 h 时，Power 行按
+    /// 「单日锚定」会把前一天的对局折到锚点当天，于是第二天才排的卡组被提前发出、
+    /// 前一局绑到后来排队的卡组。
+    #[test]
+    fn catchup_interleave_unfolds_power_and_decks_alike() {
+        const DAY1: i64 = 1_789_603_200_000; // 2026-09-17 00:00（墙钟帧）
+        let hour = 3_600_000;
+        let power = lines(&[
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 10:30:00.0000000 A",
+            "D 09:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 09:30:00.0000000 B",
+        ]);
+        let decks = lines(&["I 09:59:00.0000000 X", "I 08:30:00.0000000 Y"]);
+        let mut scan = TickRollbackCounter::new();
+        for l in &power {
+            scan.push(log_time_ticks(l));
+        }
+        assert_eq!(scan.rollbacks(), 1);
+        let power_anchor = DAY1 + 24 * hour + 9 * hour + 31 * 60_000;
+        let decks_anchor = DAY1 + 24 * hour + 9 * hour;
+        let mut il = CatchupDeckInterleave::new(decks, decks_anchor, power_anchor, Some(&scan));
+        let out = il.interleave(power);
+        let shape: Vec<(LogKind, Vec<String>)> =
+            out.into_iter().map(|b| (b.kind, b.lines)).collect();
+        assert_eq!(
+            shape,
+            vec![
+                (LogKind::Decks, lines(&["I 09:59:00.0000000 X"])),
+                (
+                    LogKind::Power,
+                    lines(&[
+                        "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                        "D 10:30:00.0000000 A"
+                    ])
+                ),
+                (LogKind::Decks, lines(&["I 08:30:00.0000000 Y"])),
+                (
+                    LogKind::Power,
+                    lines(&[
+                        "D 09:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                        "D 09:30:00.0000000 B"
+                    ])
+                ),
+            ]
+        );
+        assert!(!il.has_pending());
+    }
+
+    /// CR-03（UTC+8 必现那一半）：mtime 是 epoch、行内时刻是本地时间，锚点不换进墙钟帧时
+    /// 单次午夜回卷的 6 h 窗口切在错的位置：本地 20:00 的 Power 行留在当天、21:00 的离场
+    /// 被折到前一天，归并顺序颠倒。watcher 一律传 `LocalOffset::anchor_to_wall` 之后的锚。
+    #[test]
+    fn merge_needs_wall_clock_anchors_off_utc() {
+        let tz = crate::log::time::LocalOffset::fixed(480);
+        // 本地 2026-09-17 22:31 = 14:31Z
+        let mtime = 1_789_603_200_000 + 14 * 3_600_000 + 31 * 60_000;
+        let power = lines(&["D 20:00:00.0000000 GameState.DebugPrintPower() - p"]);
+        let loading = lines(&[
+            "D 21:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB",
+        ]);
+        let kinds = |pa: i64, la: i64| -> Vec<LogKind> {
+            merge_lines_by_time(&power, &loading, pa, la)
+                .into_iter()
+                .map(|b| b.kind)
+                .collect()
+        };
+        assert_eq!(
+            kinds(mtime, mtime),
+            vec![LogKind::Loading, LogKind::Power],
+            "epoch 锚：顺序颠倒（旧行为）"
+        );
+        let wall = tz.anchor_to_wall(mtime);
+        assert_eq!(kinds(wall, wall), vec![LogKind::Power, LogKind::Loading]);
+    }
+
+    #[test]
+    fn forward_unfold_tolerates_small_backsteps() {
+        let mut u = ForwardDayUnfold::new(0);
+        let t = |h: i64, m: i64| Some((h * 60 + m) * 60 * 10_000_000);
+        assert_eq!(u.resolve(t(23, 0)), Some(23.0 * 3_600_000.0));
+        // PowerTaskList 落后几秒 / 几分钟：不算跨日
+        assert_eq!(u.resolve(t(22, 58)), Some((22.0 * 60.0 + 58.0) * 60_000.0));
+        // 回退 >1 h：跨日
+        assert_eq!(u.resolve(t(0, 5)), Some(86_400_000.0 + 5.0 * 60_000.0));
+        assert_eq!(
+            u.resolve(None),
+            Some(86_400_000.0 + 5.0 * 60_000.0),
+            "无时间行继承"
+        );
+    }
+
+    #[test]
+    fn interleave_into_decks_returns_everything_for_retry() {
+        let decks = lines(&["I 09:00:00.0000000 X", "I 11:00:00.0000000 Y"]);
+        let anchor = 1_789_603_200_000 + 12 * 3_600_000;
+        let mut il = CatchupDeckInterleave::new(decks.clone(), anchor, anchor, None);
+        let _ = il.interleave(lines(&["D 10:00:00.0000000 p"]));
+        assert!(il.has_pending(), "Y 还没到期");
+        assert_eq!(il.into_decks(), decks, "失败重试要把已发出的也放回");
     }
 
     #[test]

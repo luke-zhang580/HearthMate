@@ -37,10 +37,11 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use hm_core::log::tail::{
-    self, CatchupLineSplitter, LineBatch, LogKind, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
-    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES,
-    SPECTATE_BEGIN_MARK, SPECTATE_END_MARK,
+    self, CatchupLineSplitter, LineBatch, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
+    MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_WHOLE_CATCHUP_BYTES, SPECTATE_BEGIN_MARK,
+    SPECTATE_END_MARK,
 };
+use hm_core::log::time::LocalOffset;
 use hm_core::types::{CatchupPhase, CatchupVM};
 use tauri::{AppHandle, Manager as _};
 
@@ -339,6 +340,9 @@ pub struct LogWatcher {
     progress_at: i64,
     /// 本次追赶因无法有界确认观战状态而置了守卫，收口时必须配对撤销（L-08）。
     spectate_guard: bool,
+    /// 本地偏移（与 Engine 里 Tracker / 竞技场解析器同源）：tail 归并的 mtime 锚点
+    /// 必须先换进墙钟帧再与行内本地时刻折日（CR-03）。
+    tz: LocalOffset,
 }
 
 impl Default for LogWatcher {
@@ -361,6 +365,7 @@ impl LogWatcher {
             progress: None,
             progress_at: 0,
             spectate_guard: false,
+            tz: hm_data::clock::LocalTz::System.local_offset(),
         }
     }
 
@@ -560,10 +565,12 @@ impl LogWatcher {
         let arena_lines = self.tail(ARENA).read_new();
         let power_lines = self.tail(POWER).read_new();
         let truncated = self.tails.iter().any(TailState::truncated);
-        let (pa, la, da) = (
-            self.tails[POWER].anchor_ms,
-            self.tails[LOADING].anchor_ms,
-            self.tails[DECKS].anchor_ms,
+        let pa = self.tails[POWER].anchor_ms;
+        // 归并只比先后：锚点在墙钟帧里折日（CR-03）；`set_log_anchor` 仍给 epoch
+        let (pw, lw, dw) = (
+            self.tz.anchor_to_wall(pa),
+            self.tz.anchor_to_wall(self.tails[LOADING].anchor_ms),
+            self.tz.anchor_to_wall(self.tails[DECKS].anchor_ms),
         );
         if self.tails.iter().any(TailState::grew) {
             self.last_growth_at = crate::logging::now_ms();
@@ -571,11 +578,11 @@ impl LogWatcher {
         let watcher_error = self.ingest_error();
 
         let batches = tail::interleave_decks_into_batches(
-            &tail::merge_lines_by_time(&power_lines, &loading_lines, pa, la),
+            &tail::merge_lines_by_time(&power_lines, &loading_lines, pw, lw),
             &decks_lines,
-            da,
-            pa,
-            la,
+            dw,
+            pw,
+            lw,
         );
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
             // 无新行：仅在故障文案变化时才广播
@@ -782,76 +789,39 @@ impl LogWatcher {
         end: u64,
         power_anchor: i64,
     ) -> Result<u64, String> {
-        let decks: Vec<String> = std::mem::take(&mut self.pending_decks);
-        let decks_at = tail::unfolded_anchored_log_times(&decks, self.pending_decks_anchor);
-        let mut deck_index = 0usize;
-        let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
-
-        for plan in tail::plan_chunks(start, end) {
-            let len = usize::try_from(plan.len()).unwrap_or(0);
-            file.seek(SeekFrom::Start(plan.start))
-                .map_err(|e| error_label(&e))?;
-            let mut buf = vec![0u8; len];
-            let read = file.read(&mut buf).map_err(|e| error_label(&e))?;
-            buf.truncate(read);
-            let lines = splitter.push(plan.start, &buf);
-            if !lines.is_empty() {
-                // 逐行判 Decks 是否该先发（`deckLineDueAt`）；Decks 发完后不再算时间（L-06）
-                let mut pending_power: Vec<String> = Vec::new();
-                let mut out: Vec<LineBatch> = Vec::new();
-                for line in lines {
-                    if deck_index < decks.len() {
-                        let event_at = tail::anchored_ticks(
-                            hm_core::log::time::log_time_ticks(&line),
-                            power_anchor,
-                        );
-                        let mut due: Vec<String> = Vec::new();
-                        while deck_index < decks.len()
-                            && tail::deck_line_due_at(decks_at[deck_index], event_at)
-                        {
-                            due.push(decks[deck_index].clone());
-                            deck_index += 1;
-                        }
-                        if !due.is_empty() {
-                            if !pending_power.is_empty() {
-                                out.push(LineBatch {
-                                    kind: LogKind::Power,
-                                    lines: std::mem::take(&mut pending_power),
-                                });
-                            }
-                            out.push(LineBatch {
-                                kind: LogKind::Decks,
-                                lines: due,
-                            });
-                        }
-                    }
-                    pending_power.push(line);
-                }
-                if !pending_power.is_empty() {
-                    out.push(LineBatch {
-                        kind: LogKind::Power,
-                        lines: pending_power,
+        let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
+        let decks_anchor = self.tz.anchor_to_wall(self.pending_decks_anchor);
+        let power_wall = self.tz.anchor_to_wall(power_anchor);
+        let result = replay_power_stream(
+            file,
+            start,
+            end,
+            &mut decks,
+            decks_anchor,
+            power_wall,
+            &mut |out| match out {
+                ReplayOut::Batches(batches) => {
+                    with_engine(app, |e| {
+                        e.set_log_anchor(power_anchor);
+                        e.feed_batches(&batches, true);
                     });
                 }
-                with_engine(app, |e| {
-                    e.set_log_anchor(power_anchor);
-                    e.feed_batches(&out, true);
-                });
-            }
-            self.note_chunk(read as u64);
-            self.publish_progress(app, false);
-            // 每块让出一次：追赶期间单次占用 = 一个 64 KiB 块的解析（L1）
-            tokio::task::yield_now().await;
-            if read < len {
-                break;
-            }
+                ReplayOut::RestDecks(rest) => {
+                    with_engine(app, |e| e.feed_decks(&rest));
+                }
+            },
+            &mut |bytes| {
+                self.note_chunk(bytes);
+                self.publish_progress(app, false);
+            },
+        )
+        .await;
+        if result.is_err() {
+            // CR-07：Decks 整份放回、解析器清掉已回放的半截状态，下次从头重试
+            self.pending_decks = decks;
+            with_engine(app, crate::engine::Engine::reset_parsers);
         }
-        // 剩余 Decks 末尾一次补发
-        if deck_index < decks.len() {
-            let rest = decks[deck_index..].to_vec();
-            with_engine(app, |e| e.feed_decks(&rest));
-        }
-        Ok(splitter.line_boundary())
+        result
     }
 
     /// TS `replaySpectateMarker`：回放起点之前最近的 Begin/End 观战标记。
@@ -932,6 +902,103 @@ impl LogWatcher {
         self.progress_at = 0;
         crate::app::broadcast(app);
     }
+}
+
+/// [`replay_power_stream`] 的出口：一块插好 Decks 的批次，或收尾补发的剩余 Decks 行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayOut {
+    Batches(Vec<LineBatch>),
+    RestDecks(Vec<String>),
+}
+
+/// 追赶回放的 IO 驱动（与 `AppHandle` 解耦，便于用失败读者测试）：`[start, end)` 按 64 KiB
+/// 分块读、切行、插 Decks，每块经 `feed` 交出并让出一次（L1）。
+///
+/// `decks` 进来是整份存量 Decks 行；成功返回时已全部发出（清空），**读失败时整份放回**，
+/// 调用方重置解析器后从头重试（CR-07）。
+///
+/// 有 Decks 要插时先预扫一遍 `[start, end)` 数 Power 行的跨日回退（CR-03），
+/// 让 Power 与 Decks 走同一套「文件尾锚定 + 前向展开」。两个锚点都须已在墙钟帧。
+#[allow(clippy::too_many_arguments)]
+pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+    decks: &mut Vec<String>,
+    decks_anchor: i64,
+    power_anchor: i64,
+    feed: &mut (dyn FnMut(ReplayOut) + Send),
+    on_chunk: &mut (dyn FnMut(u64) + Send),
+) -> Result<u64, String> {
+    let power_scan = if decks.is_empty() {
+        None
+    } else {
+        Some(scan_power_rollbacks(reader, start, end).await?)
+    };
+    let mut interleave = tail::CatchupDeckInterleave::new(
+        std::mem::take(decks),
+        decks_anchor,
+        power_anchor,
+        power_scan.as_ref(),
+    );
+    let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
+    for plan in tail::plan_chunks(start, end) {
+        let len = usize::try_from(plan.len()).unwrap_or(0);
+        let mut buf = vec![0u8; len];
+        let read = reader
+            .seek(SeekFrom::Start(plan.start))
+            .and_then(|_| reader.read(&mut buf));
+        let read = match read {
+            Ok(n) => n,
+            Err(e) => {
+                *decks = interleave.into_decks();
+                return Err(error_label(&e));
+            }
+        };
+        buf.truncate(read);
+        let lines = splitter.push(plan.start, &buf);
+        if !lines.is_empty() {
+            feed(ReplayOut::Batches(interleave.interleave(lines)));
+        }
+        on_chunk(read as u64);
+        // 每块让出一次：追赶期间单次占用 = 一个 64 KiB 块的解析（L1）
+        tokio::task::yield_now().await;
+        if read < len {
+            break;
+        }
+    }
+    // 剩余 Decks 末尾一次补发
+    if interleave.has_pending() {
+        feed(ReplayOut::RestDecks(interleave.take_rest()));
+    }
+    Ok(splitter.line_boundary())
+}
+
+/// 预扫回放区间里 Power 行的日内时刻回退（与回放同一个切行器，行序逐一对应）。
+async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+) -> Result<tail::TickRollbackCounter, String> {
+    let mut counter = tail::TickRollbackCounter::new();
+    let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
+    for plan in tail::plan_chunks(start, end) {
+        let len = usize::try_from(plan.len()).unwrap_or(0);
+        let mut buf = vec![0u8; len];
+        let read = reader
+            .seek(SeekFrom::Start(plan.start))
+            .and_then(|_| reader.read(&mut buf))
+            .map_err(|e| error_label(&e))?;
+        buf.truncate(read);
+        for line in splitter.push(plan.start, &buf) {
+            counter.push(hm_core::log::time::log_time_ticks(&line));
+        }
+        tokio::task::yield_now().await;
+        if read < len {
+            break;
+        }
+    }
+    Ok(counter)
 }
 
 /* ─────────────────────────── 驱动 ─────────────────────────── */
@@ -1035,12 +1102,19 @@ pub fn replay_log_file(engine: &mut crate::engine::Engine, power_log: &Path) -> 
     if !arena_lines.is_empty() {
         engine.feed_arena(&arena_lines, true, crate::logging::now_ms());
     }
+    // 与实时轮询同一口径：锚点换进墙钟帧再归并（CR-03）
+    let tz = hm_data::clock::LocalTz::System.local_offset();
+    let (pw, lw, dw) = (
+        tz.anchor_to_wall(pa),
+        tz.anchor_to_wall(la),
+        tz.anchor_to_wall(da),
+    );
     let batches = tail::interleave_decks_into_batches(
-        &tail::merge_lines_by_time(&power_lines, &loading_lines, pa, la),
+        &tail::merge_lines_by_time(&power_lines, &loading_lines, pw, lw),
         &decks_lines,
-        da,
-        pa,
-        la,
+        dw,
+        pw,
+        lw,
     );
     engine.feed_batches(&batches, false);
     tracing::info!(
@@ -1280,6 +1354,79 @@ mod tests {
         let lines = w.read_whole(super::DECKS).expect("整读");
         assert_eq!(lines, vec!["D 10:00:00.0 header"]);
         assert_eq!(w.tails[super::DECKS].offset(), 20);
+    }
+
+    /// 第 `fail_on` 次（从 0 数）起读就报错的读者（模拟追赶中途被杀软锁文件 / 句柄失效）。
+    struct FlakyReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        reads: usize,
+        fail_on: usize,
+    }
+
+    impl std::io::Read for FlakyReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.reads;
+            self.reads += 1;
+            if n >= self.fail_on {
+                return Err(std::io::Error::other("flaky"));
+            }
+            std::io::Read::read(&mut self.inner, buf)
+        }
+    }
+
+    impl std::io::Seek for FlakyReader {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    /// CR-07：Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），
+    /// 否则已发出的那部分永久丢失、重试时前面的对局绑不上卡组。
+    #[tokio::test]
+    async fn replay_failure_puts_decks_back() {
+        let mut text = String::new();
+        let mut t = 0;
+        while text.len() < (hm_core::log::tail::CATCHUP_CHUNK as usize) * 2 {
+            t += 1;
+            text.push_str(&format!(
+                "D 10:{:02}:{:02}.0000000 GameState.DebugPrintPower() - filler {t}\n",
+                (t / 60) % 60,
+                t % 60
+            ));
+        }
+        let size = text.len() as u64;
+        // 预扫（每块一次读）全部成功，回放的第二块失败
+        let chunks = hm_core::log::tail::plan_chunks(0, size).len();
+        let mut reader = FlakyReader {
+            inner: std::io::Cursor::new(text.into_bytes()),
+            reads: 0,
+            fail_on: chunks + 1,
+        };
+        let original = vec![
+            "I 09:00:00.0000000 early".to_string(),
+            "I 23:00:00.0000000 late".to_string(),
+        ];
+        let mut decks = original.clone();
+        let anchor = 1_789_603_200_000 + 23 * 3_600_000;
+        let mut fed: Vec<super::ReplayOut> = Vec::new();
+        let result = super::replay_power_stream(
+            &mut reader,
+            0,
+            size,
+            &mut decks,
+            anchor,
+            anchor,
+            &mut |out| fed.push(out),
+            &mut |_| {},
+        )
+        .await;
+        assert!(result.is_err(), "第二块读失败");
+        assert!(
+            fed.iter().any(|o| matches!(o, super::ReplayOut::Batches(b)
+                if b.iter().any(|x| x.kind == hm_core::log::tail::LogKind::Decks))),
+            "失败前已发出过 early"
+        );
+        assert_eq!(decks, original, "失败后整份 Decks 放回，等重试从头回放");
     }
 
     #[test]
