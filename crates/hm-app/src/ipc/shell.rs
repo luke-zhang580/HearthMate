@@ -211,7 +211,9 @@ pub async fn skin_pick_image(
     let Ok(bytes) = std::fs::read(&picked) else {
         return Ok(reply::write());
     };
-    if crate::settings::write_atomic(&dest, &bytes).is_err() {
+    if hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
+        .is_err()
+    {
         return Ok(reply::write());
     }
     let url = file_url(&dest);
@@ -316,7 +318,13 @@ pub async fn skin_export(
         return Ok(reply::canceled());
     };
     let body = parsed["json"].as_str().unwrap_or("{}");
-    match crate::settings::write_atomic(&path, body.as_bytes()) {
+    match hm_data::fs::write_file_atomic(
+        &path,
+        body.as_bytes(),
+        hm_data::fs::AtomicWriteOptions::fast(),
+    )
+    .map_err(hm_data::fs::FsError::into_io)
+    {
         Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
         Err(e) => {
             tracing::warn!("[skin] 导出失败：{e}");

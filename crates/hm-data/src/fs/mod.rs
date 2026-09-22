@@ -75,4 +75,14 @@ impl FsError {
     pub(crate) fn json(source: serde_json::Error) -> Self {
         Self::Json(source)
     }
+
+    /// 转回 `io::Error`：`Io` 变体保留原始 `kind()`（调用方据此出 `EACCES` / `EBUSY` 等码），
+    /// 其余变体按 `Other` 包一层。
+    #[must_use]
+    pub fn into_io(self) -> io::Error {
+        match self {
+            Self::Io { source, .. } => source,
+            other => io::Error::other(other),
+        }
+    }
 }

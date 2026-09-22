@@ -263,7 +263,12 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
     };
     let (edited, changed) = edit_log_config_text(&text);
     if changed {
-        crate::settings::write_atomic(std::path::Path::new(&file), edited.as_bytes())?;
+        hm_data::fs::write_file_atomic(
+            std::path::Path::new(&file),
+            edited.as_bytes(),
+            hm_data::fs::AtomicWriteOptions::fast(),
+        )
+        .map_err(hm_data::fs::FsError::into_io)?;
     }
     Ok((file, changed))
 }

@@ -983,7 +983,7 @@ impl SecretStore for FileSecretStore {
             all.insert(key.to_string(), Value::from(value));
         }
         let body = serde_json::to_string_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
-        write_atomic(&self.file, body.as_bytes()).map_err(|e| e.to_string())
+        write_settings_file(&self.file, body.as_bytes()).map_err(|e| e.to_string())
     }
 }
 
@@ -1003,27 +1003,15 @@ pub fn default_secret_store(user_data_dir: &Path) -> Box<dyn SecretStore> {
 
 /* ─────────────────────────────── 原子写 ─────────────────────────────── */
 
-/// 原子写（TS `fsSafe.writeJsonAtomic`）：临时文件 + rename。
+/// 设置落盘（TS `fsSafe.writeJsonAtomic`）：走 `hm_data::fs::atomic` 的共享实现（CR-39）——
+/// 临时文件名 `.<base>.<pid>.<hex>.tmp`、Windows 杀软 / 句柄占用时 rename 有限重试、
+/// 失败清掉残留；启动时由 [`SettingsStore::load`] 清理别的进程留下的过期临时文件。
 ///
 /// M6：设置**不** fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
-/// 战绩 / 竞技场这类不可再生的记录仍走 fsync 路径（那部分在 hm-data）。
-pub fn write_atomic(file: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(body)?;
-    }
-    match std::fs::rename(&tmp, file) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+/// 战绩 / 竞技场这类不可再生的记录仍走 fsync 档。
+fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
+    hm_data::fs::write_file_atomic(file, body, hm_data::fs::AtomicWriteOptions::fast())
+        .map_err(hm_data::fs::FsError::into_io)
 }
 
 /* ─────────────────────────────── Store ─────────────────────────────── */
@@ -1086,6 +1074,16 @@ impl SettingsStore {
     /// →（首装 / 迁移 / 密钥迁移时）机会主义回写。
     #[must_use]
     pub fn load(file: PathBuf, secrets: Box<dyn SecretStore>, now_ms: i64) -> Self {
+        // CR-39：上次崩溃在「写临时文件 → rename」之间留下的残留（别的进程、超过 1 h 的才删）
+        if let Some(base) = file.file_name().and_then(|n| n.to_str()) {
+            let _ = hm_data::fs::cleanup_stale_temp_files(
+                file.parent().unwrap_or_else(|| Path::new(".")),
+                &hm_data::fs::StaleTempOptions {
+                    base_name: Some(base),
+                    ..hm_data::fs::StaleTempOptions::default()
+                },
+            );
+        }
         let fresh = !file.exists();
         let mut store = SettingsStore {
             file,
@@ -1181,16 +1179,18 @@ impl SettingsStore {
                 m
             }
             _ => {
-                let backup = self.file.with_extension(format!("corrupt-{now_ms}"));
+                // CR-39：共享的 backup_corrupt——备份名与 TS 一致（`settings.json.corrupt-<ts>`，
+                // 以前是 `settings.corrupt-<ts>`），且同一目标只留最新 5 份
                 self.corrupt_at = Some(now_ms);
-                match std::fs::rename(&self.file, &backup) {
-                    Ok(()) => {
+                match hm_data::fs::backup_corrupt(&self.file, &hm_data::clock::Clock::Fixed(now_ms))
+                {
+                    Some(backup) => {
                         self.corrupt_backup =
                             backup.file_name().map(|n| n.to_string_lossy().into_owned());
                     }
-                    Err(e) => {
+                    None => {
                         // 没有成功备份时内存是默认值、原文件仍在：后续 set() 必须拒写
-                        tracing::warn!("[settings] 坏档备份失败：{e}");
+                        tracing::warn!("[settings] 坏档备份失败");
                         self.load_failed = true;
                         self.load_failed_at = Some(now_ms);
                     }
@@ -1388,7 +1388,7 @@ impl SettingsStore {
         let (body, next_secrets) = self.persist_payload()?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
             .map_err(|e| SettingsError::Write(e.to_string()))?;
-        write_atomic(&self.file, text.as_bytes())
+        write_settings_file(&self.file, text.as_bytes())
             .map_err(|e| SettingsError::Write(e.to_string()))?;
         for (k, v) in next_secrets {
             self.persisted_secrets.insert(k, v);
@@ -2046,9 +2046,57 @@ mod tests {
             .find(|i| i.kind == "corrupt")
             .expect("记 issue");
         let backup = dir.path().join(issue.backup.expect("留底"));
-        assert_eq!(std::fs::read(&backup).expect("读留底"), body, "原始字节留底");
+        assert_eq!(
+            std::fs::read(&backup).expect("读留底"),
+            body,
+            "原始字节留底"
+        );
         s.set(&patch(json!({"overlayEnabled": false})))
             .expect("仍可写");
+    }
+
+    #[test]
+    fn corrupt_backup_uses_ts_naming_and_is_pruned() {
+        // CR-39：坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
+        let dir = tempfile::tempdir().expect("临时目录");
+        for ts in 1..=6 {
+            std::fs::write(dir.path().join(format!("settings.json.corrupt-{ts}")), "{")
+                .expect("旧备份");
+        }
+        std::fs::write(dir.path().join("settings.json"), "{ not json").expect("写夹具");
+        let s = store_in(dir.path());
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "corrupt")
+            .expect("有 corrupt");
+        assert_eq!(
+            issue.backup.as_deref(),
+            Some("settings.json.corrupt-1700000000000")
+        );
+        let backups: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("列目录")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("settings.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 5, "{backups:?}");
+    }
+
+    #[test]
+    fn stale_temp_files_from_crashed_writes_are_cleaned() {
+        // CR-39：共享原子写的临时文件残留（别的进程、超过 1 h）启动时清掉
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stale = dir.path().join(".settings.json.99999999.deadbeef.tmp");
+        std::fs::write(&stale, "{").expect("残留");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|f| f.set_modified(old))
+            .expect("改 mtime");
+        let _s = store_in(dir.path());
+        assert!(!stale.exists(), "残留临时文件应被清理");
     }
 
     #[test]

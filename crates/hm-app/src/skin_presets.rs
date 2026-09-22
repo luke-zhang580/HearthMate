@@ -85,7 +85,12 @@ fn slot(user_data: &Path, id: &str) -> Result<PathBuf, String> {
 fn write_index(user_data: &Path, index: &UserSkinIndex) -> Result<(), String> {
     std::fs::create_dir_all(root(user_data)).map_err(|e| e.to_string())?;
     let body = serde_json::to_vec_pretty(index).map_err(|e| e.to_string())?;
-    crate::settings::write_atomic(&index_path(user_data), &body).map_err(|e| e.to_string())
+    hm_data::fs::write_file_atomic(
+        &index_path(user_data),
+        &body,
+        hm_data::fs::AtomicWriteOptions::fast(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn load_index(user_data: &Path) -> Result<UserSkinIndex, String> {
@@ -288,8 +293,12 @@ pub fn ensure_index(
                 }
             }
             let body = rewrite_image(&json, &image_url)?;
-            crate::settings::write_atomic(&dir.join("skin.json"), body.as_bytes())
-                .map_err(|e| e.to_string())?;
+            hm_data::fs::write_file_atomic(
+                &dir.join("skin.json"),
+                body.as_bytes(),
+                hm_data::fs::AtomicWriteOptions::fast(),
+            )
+            .map_err(|e| e.to_string())?;
             index.presets.push(UserSkinPreset {
                 id,
                 name: clean_name(&name)?,
@@ -372,7 +381,12 @@ pub fn save(
             .as_ref()
             .map_or_else(String::new, |p| file_url(p));
         let body = rewrite_image(&clean_json(json)?, &image_url)?;
-        crate::settings::write_atomic(&json_path, body.as_bytes()).map_err(|e| e.to_string())?;
+        hm_data::fs::write_file_atomic(
+            &json_path,
+            body.as_bytes(),
+            hm_data::fs::AtomicWriteOptions::fast(),
+        )
+        .map_err(|e| e.to_string())?;
         let preset = UserSkinPreset {
             id: id.clone(),
             name: clean_name(name)?,
@@ -410,7 +424,11 @@ pub fn save(
             let _ = std::fs::remove_dir_all(&dir);
         } else {
             if let Some(bytes) = old_json {
-                let _ = crate::settings::write_atomic(&json_path, &bytes);
+                let _ = hm_data::fs::write_file_atomic(
+                    &json_path,
+                    &bytes,
+                    hm_data::fs::AtomicWriteOptions::fast(),
+                );
             }
             if let Some(path) = copied {
                 let _ = std::fs::remove_file(path);

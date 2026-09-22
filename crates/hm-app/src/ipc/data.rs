@@ -401,7 +401,11 @@ pub async fn export_matches_csv(
         }
         hm_data::matches::csv::matches_to_csv(&rows, Default::default())
     });
-    match crate::settings::write_atomic(&path, csv.as_bytes()) {
+    match hm_data::fs::write_file_atomic(
+        &path,
+        csv.as_bytes(),
+        hm_data::fs::AtomicWriteOptions::fast(),
+    ) {
         Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
         Err(e) => {
             tracing::warn!("[export] csv 写盘失败：{e}");
@@ -460,7 +464,11 @@ pub async fn export_match_replay(
         "record": record,
     });
     let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
-    match crate::settings::write_atomic(&path, text.as_bytes()) {
+    match hm_data::fs::write_file_atomic(
+        &path,
+        text.as_bytes(),
+        hm_data::fs::AtomicWriteOptions::fast(),
+    ) {
         Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
         Err(e) => {
             tracing::warn!("[export] replay 写盘失败：{e}");
@@ -513,7 +521,7 @@ pub async fn save_share_image(
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(reply::canceled());
     };
-    match crate::settings::write_atomic(&path, &png) {
+    match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
         Ok(()) => Ok(reply::saved_path(&path.to_string_lossy())),
         Err(e) => {
             tracing::warn!("[share] 保存失败：{e}");
@@ -626,7 +634,12 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
         cleanup(&staging);
         return json!({ "ok": false, "copied": [], "error": "write" });
     };
-    if crate::settings::write_atomic(&staging.join("manifest.json"), manifest.as_bytes()).is_err()
+    if hm_data::fs::write_file_atomic(
+        &staging.join("manifest.json"),
+        manifest.as_bytes(),
+        hm_data::fs::AtomicWriteOptions::fast(),
+    )
+    .is_err()
         || std::fs::rename(&staging, &final_dir).is_err()
     {
         cleanup(&staging);
