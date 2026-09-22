@@ -10,9 +10,11 @@
 //!
 use super::strip_set_prefix;
 use indexmap::{IndexMap, IndexSet};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Firestone 扩展 id（Overwolf）。
@@ -471,9 +473,10 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
 pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
     // TS：/CardIds\["([^"]+)"\]\s*=\s*"([^"]+)"/g
-    let re =
-        regex::Regex::new(r#"CardIds\["([^"]+)"\]\s*=\s*"([^"]+)""#).expect("常量正则必然可编译");
-    for caps in re.captures_iter(src) {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"CardIds\["([^"]+)"\]\s*=\s*"([^"]+)""#).expect("常量正则必然可编译")
+    });
+    for caps in RE.captures_iter(src) {
         let (Some(name), Some(id)) = (caps.get(1), caps.get(2)) else {
             continue;
         };
@@ -529,16 +532,19 @@ fn parse_list_body(
     card_ids: &IndexMap<String, String>,
     named: &IndexMap<String, Vec<String>>,
 ) -> Option<Vec<String>> {
-    if regex::Regex::new(r"\bfunction\b|=>")
-        .expect("constant regex")
-        .is_match(body)
-    {
+    static FN_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bfunction\b|=>").expect("constant regex"));
+    static SPREAD_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\.\.\.([A-Z][A-Z0-9_]*)").expect("constant regex"));
+    static REF_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)").expect("constant regex")
+    });
+    if FN_RE.is_match(body) {
         return None;
     }
     let mut out = Vec::new();
     let mut seen = IndexSet::new();
-    let spread_re = regex::Regex::new(r"\.\.\.([A-Z][A-Z0-9_]*)").expect("constant regex");
-    for caps in spread_re.captures_iter(body) {
+    for caps in SPREAD_RE.captures_iter(body) {
         if let Some(group) = caps.get(1).and_then(|m| named.get(m.as_str())) {
             for id in group {
                 if is_card_id(id) && seen.insert(id.clone()) {
@@ -547,9 +553,7 @@ fn parse_list_body(
             }
         }
     }
-    let ref_re =
-        regex::Regex::new(r"(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)").expect("constant regex");
-    for caps in ref_re.captures_iter(body) {
+    for caps in REF_RE.captures_iter(body) {
         if let Some(id) = caps.get(1).and_then(|m| card_ids.get(m.as_str())) {
             if is_card_id(id) && seen.insert(id.clone()) {
                 out.push(id.clone());
@@ -570,10 +574,11 @@ fn parse_list_body(
 }
 
 fn collect_named_list_bodies(src: &str) -> IndexMap<String, String> {
-    let re = regex::Regex::new(r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[")
-        .expect("constant regex");
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:const\s+|exports\.)([A-Z][A-Z0-9_]*)\s*=\s*\[").expect("constant regex")
+    });
     let mut out = IndexMap::new();
-    for caps in re.captures_iter(src) {
+    for caps in RE.captures_iter(src) {
         let (Some(name), Some(full)) = (caps.get(1), caps.get(0)) else {
             continue;
         };
@@ -630,9 +635,12 @@ fn parse_related_object(
         return IndexMap::new();
     };
     let body = &src[open + 1..close];
-    let key_re =
-        regex::Regex::new(r"\[(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)\]\s*:").expect("constant regex");
-    let ident_re = regex::Regex::new(r"^([A-Z][A-Z0-9_]*)").expect("constant regex");
+    static KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\[(?:[\w$]+)\.CardIds\.([A-Za-z0-9_]+)\]\s*:").expect("constant regex")
+    });
+    static IDENT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([A-Z][A-Z0-9_]*)").expect("constant regex"));
+    let (key_re, ident_re) = (&*KEY_RE, &*IDENT_RE);
     let mut out: IndexMap<String, Vec<String>> = IndexMap::new();
     for caps in key_re.captures_iter(body) {
         let (Some(key), Some(full)) = (caps.get(1), caps.get(0)) else {
@@ -698,40 +706,34 @@ fn merge_related(
     out
 }
 
-fn first_https(src: &str, pattern: &str) -> Option<String> {
-    regex::Regex::new(pattern)
-        .expect("constant regex")
-        .find(src)
-        .map(|m| m.as_str().to_string())
+fn first_https(src: &str, re: &Regex) -> Option<String> {
+    re.find(src).map(|m| m.as_str().to_string())
 }
+
+/// 解包主 chunk 里六个云端点的 URL 形状（按 [`FirestonePackEndpoints`] 字段序）。
+static ENDPOINT_RES: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+    [
+        r##"https://static\.zerotoheroes\.com/api/arena/stats/discover/[^\s'"`]+"##,
+        r##"https://static\.zerotoheroes\.com/api/arena/stats/cards/[^\s'"`]+"##,
+        r##"https://static\.zerotoheroes\.com/api/arena/stats/draft/[^\s'"`]+"##,
+        r##"https://static\.zerotoheroes\.com/api/arena/stats/classes/[^\s'"`]+"##,
+        r##"https://static\.zerotoheroes\.com/api/bgs/hero-stats/%mmr-folder%[^\s'"`]*"##,
+        r"https://static\.zerotoheroes\.com/hearthstone/data/patches\.json",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("constant regex"))
+});
 
 #[must_use]
 pub fn extract_endpoints_from_main(src: &str) -> FirestonePackEndpoints {
+    let [discovery_pool, arena_cards, arena_draft, arena_classes, bg_hero, patches] =
+        &*ENDPOINT_RES;
     FirestonePackEndpoints {
-        discovery_pool: first_https(
-            src,
-            r##"https://static\.zerotoheroes\.com/api/arena/stats/discover/[^\s'"`]+"##,
-        ),
-        arena_cards: first_https(
-            src,
-            r##"https://static\.zerotoheroes\.com/api/arena/stats/cards/[^\s'"`]+"##,
-        ),
-        arena_draft: first_https(
-            src,
-            r##"https://static\.zerotoheroes\.com/api/arena/stats/draft/[^\s'"`]+"##,
-        ),
-        arena_classes: first_https(
-            src,
-            r##"https://static\.zerotoheroes\.com/api/arena/stats/classes/[^\s'"`]+"##,
-        ),
-        bg_hero: first_https(
-            src,
-            r##"https://static\.zerotoheroes\.com/api/bgs/hero-stats/%mmr-folder%[^\s'"`]*"##,
-        ),
-        patches: first_https(
-            src,
-            r"https://static\.zerotoheroes\.com/hearthstone/data/patches\.json",
-        ),
+        discovery_pool: first_https(src, discovery_pool),
+        arena_cards: first_https(src, arena_cards),
+        arena_draft: first_https(src, arena_draft),
+        arena_classes: first_https(src, arena_classes),
+        bg_hero: first_https(src, bg_hero),
+        patches: first_https(src, patches),
     }
 }
 

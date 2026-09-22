@@ -12,8 +12,10 @@
 use crate::cards::strip_set_prefix;
 use crate::meta::MetaCardStats;
 use indexmap::IndexMap;
+use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// 云缓存 TTL：12 小时。
 pub const CLOUD_CACHE_TTL_MS: i64 = 12 * 60 * 60 * 1000;
@@ -1251,8 +1253,9 @@ pub fn build_constructed_refresh_key(
 /// 刷新键去掉切片段，只留牌表 / 环境 / 职业。切片变化不得作废旧云数据。
 #[must_use]
 pub fn constructed_refresh_identity_key(key: &str) -> String {
-    let re = regex::Regex::new("\0#slice:[^\0]*").expect("常量正则必然可编译");
-    re.replace(key, "").into_owned()
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("\0#slice:[^\0]*").expect("常量正则必然可编译"));
+    RE.replace(key, "").into_owned()
 }
 
 /// 从概览里挑要加载明细的原型。
