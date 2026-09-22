@@ -13,7 +13,7 @@
 //! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 快照的 `game.in_game` |
 //! | `game_has_result` | `gameHasResult(game)` | 快照的 `game.result` 非空 |
 //! | `hs_process_running` | `ctx.hsProcessRunning` | `Ctx.hs_process_running` |
-//! | `awaiting_fresh_game_state` | `ctx.obsAwaitingFreshGameState` | `Ctx.obs_awaiting_fresh_game_state` |
+//! | `awaiting_fresh_game_state` | `ctx.obsAwaitingFreshGameState`（读前 `obsShouldClearAwaitingFresh` 解闩） | `Ctx.obs_awaiting_fresh_game_state`（同，[`super::obs::settle_awaiting_fresh`]） |
 //! | `text` | `ctx.i18n.t(key, fallback)` | `Ctx.i18n.t` |
 //!
 //! **带默认实现的四条（`game_has_result` / `hs_process_running` /
@@ -123,8 +123,13 @@ impl IntegrationHost for AppHost {
     }
 
     fn awaiting_fresh_game_state(&self) -> bool {
-        self.ctx()
-            .is_some_and(|ctx| ctx.with(|c| c.obs_awaiting_fresh_game_state))
+        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头，CR-51）
+        self.ctx().is_some_and(|ctx| {
+            ctx.with(|c| {
+                let in_game = c.tracker.in_game();
+                super::obs::settle_awaiting_fresh(&mut c.obs_awaiting_fresh_game_state, in_game)
+            })
+        })
     }
 
     fn text(&self, key: &str, fallback: &str) -> String {

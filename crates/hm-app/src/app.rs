@@ -1592,23 +1592,37 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let pid = probe.ok().flatten();
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
-    let should_broadcast = ctx.with(|c| {
-        let changed = crate::hs_path::hs_process_state_should_broadcast(
-            running,
-            c.hs_process_running,
-            c.hs_process_detection_error,
-        ) || detection_error != c.hs_process_detection_error;
-        c.hs_pid = pid;
-        c.hs_process_running = running;
-        c.hs_process_detection_error = detection_error;
-        changed
-    });
+    let should_broadcast = ctx.with(|c| note_hs_process_probe(c, pid, running, detection_error));
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
     if should_broadcast {
         crate::clipboard::sync_clipboard_watch(handle);
         broadcast(handle);
     }
+}
+
+/// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
+pub(crate) fn note_hs_process_probe(
+    c: &mut Ctx,
+    pid: Option<u32>,
+    running: bool,
+    detection_error: bool,
+) -> bool {
+    let changed = crate::hs_path::hs_process_state_should_broadcast(
+        running,
+        c.hs_process_running,
+        c.hs_process_detection_error,
+    ) || detection_error != c.hs_process_detection_error;
+    // 炉石刚退出：置 OBS「等新对局」闩（CR-51，TS `main.ts:894`）；解闩在 OBS 那一拍
+    c.obs_awaiting_fresh_game_state = crate::integrations::obs::obs_awaiting_fresh_after_probe(
+        c.obs_awaiting_fresh_game_state,
+        c.hs_process_running,
+        running,
+    );
+    c.hs_pid = pid;
+    c.hs_process_running = running;
+    c.hs_process_detection_error = detection_error;
+    changed
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
@@ -1751,6 +1765,23 @@ mod tests {
             overlay_rects: Vec::new(),
             own_overlay_foreground: false,
         }
+    }
+
+    /// CR-51：炉石进程刚退出（在跑 → 不在跑）时置 OBS「等新对局」闩（TS `main.ts:894`），
+    /// 残留的「对局中」状态不得在炉石重开后误触发开录。探测失败 / 本来就没跑不置。
+    #[test]
+    fn hs_process_exit_arms_obs_awaiting_fresh_latch() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        c.hs_process_running = true;
+        assert!(super::note_hs_process_probe(&mut c, None, false, false));
+        assert!(c.obs_awaiting_fresh_game_state, "炉石退出要置闩");
+        // 重开炉石不解闩（解闩归 OBS 那一拍：tracker 不在对局中时）
+        assert!(super::note_hs_process_probe(&mut c, Some(42), true, false));
+        assert!(c.obs_awaiting_fresh_game_state);
+        let mut idle = ctx(dir.path());
+        assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
+        assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
     }
 
     /* ───────── 数据面叠加（attach_store_lookups） ───────── */
