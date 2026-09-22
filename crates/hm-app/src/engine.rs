@@ -311,6 +311,9 @@ pub struct EngineDrain {
     /// 反着命名是有意的：`EngineDrain::default()` 必须是「全部落库」，
     /// 免得测试 / 重放路径漏写这一项就把好友局静默吞掉。
     pub skip_friendly_matches: bool,
+    /// 取走这一拍时的内存侧车快照（`hs.memReader` 那一份）：战绩落库前叠 `bgRating` / `rank`
+    /// 与补录队列（CR-22）、竞技场 Pick 前的礼包面卡映射（CR-25）、侧车牌集帧计数的场景（CR-28）。
+    pub mem: Option<MemReaderVM>,
 }
 
 /// [`Engine::constructed_cloud_keys`] 的产出。
@@ -757,6 +760,7 @@ impl Engine {
             deck_blocks: self.take_deck_blocks(),
             memory_deck: self.take_memory_arena_deck(),
             skip_friendly_matches: !self.tracker.settings.record_friendly_matches,
+            mem: self.mem.clone(),
         }
     }
 

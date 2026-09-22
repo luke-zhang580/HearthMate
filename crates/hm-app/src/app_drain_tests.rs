@@ -6,7 +6,7 @@
 use super::deliver_drain;
 use crate::engine::EngineDrain;
 use crate::stores::test_stores;
-use hm_core::types::MatchRecord;
+use hm_core::types::{MatchRecord, MemReaderVM};
 
 fn now_ms() -> i64 {
     hm_data::clock::system_now_ms()
@@ -72,4 +72,130 @@ fn friendly_match_lands_when_setting_on() {
     };
     assert!(deliver_drain(&stores, &drain));
     assert_eq!(stores.with_matches(|m| m.len()), 1);
+}
+
+fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
+    hm_core::types::RankMedal {
+        league: Some(league),
+        stars: Some(stars),
+        legend: None,
+    }
+}
+
+fn mem(bg_rating: Option<i64>, standard: Option<hm_core::types::RankMedal>) -> MemReaderVM {
+    MemReaderVM {
+        attached: true,
+        bg_rating,
+        rank_detail: standard.map(|m| hm_core::types::RankDetail {
+            standard: Some(m),
+            wild: None,
+        }),
+        ..MemReaderVM::default()
+    }
+}
+
+/// CR-22：落库前叠内存帧——战棋局写 `bgRating`，构筑局写按赛制取的段位徽章。
+#[test]
+fn match_lands_with_sidecar_bg_rating_and_rank() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let mut bg = record(now, "GT_BATTLEGROUNDS");
+    bg.bg_place = Some(2);
+    let drain = EngineDrain {
+        matches: vec![(bg, false), (record(now + 1, "GT_RANKED"), false)],
+        mem: Some(mem(Some(6543), Some(medal(5, 3)))),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let rows = stores.with_matches(|m| m.list());
+    let bg = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(6543), "战棋局该带内存帧的 MMR");
+    assert!(bg.rank.is_none());
+    let ranked = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
+        .expect("天梯局");
+    assert_eq!(ranked.rank, Some(medal(5, 3)), "天梯局该带段位徽章");
+    assert!(ranked.bg_rating.is_none());
+}
+
+/// CR-22：落库时侧车还没读到分数 → 挂补录队列；之后的内存帧读到了再补写（只补一次、已有不覆盖）。
+#[test]
+fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let drain = EngineDrain {
+        matches: vec![
+            (record(now - 2, "GT_BATTLEGROUNDS"), true),
+            // 结束时刻不能晚于「现在」：补录窗口不信未来时刻
+            (record(now - 1, "GT_RANKED"), true),
+        ],
+        mem: Some(mem(None, None)),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    assert!(stores
+        .with_matches(|m| m.list())
+        .iter()
+        .all(|r| r.bg_rating.is_none() && r.rank.is_none()));
+
+    let revision = stores.matches_revision();
+    let later = EngineDrain {
+        mem: Some(mem(Some(7000), Some(medal(4, 1)))),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &later), "补写要报有变化");
+    assert!(stores.matches_revision() > revision, "补写要抬战绩版本号");
+    let rows = stores.with_matches(|m| m.list());
+    let bg = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(7000));
+    let ranked = rows
+        .iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
+        .expect("天梯局");
+    assert_eq!(ranked.rank, Some(medal(4, 1)));
+
+    // 队列已清空：再来一帧不同分数也不覆盖
+    let again = EngineDrain {
+        mem: Some(mem(Some(9999), Some(medal(1, 1)))),
+        ..EngineDrain::default()
+    };
+    assert!(!deliver_drain(&stores, &again));
+    let bg = stores
+        .with_matches(|m| m.list())
+        .into_iter()
+        .find(|r| r.game_type.as_deref() == Some("GT_BATTLEGROUNDS"))
+        .expect("战棋局");
+    assert_eq!(bg.bg_rating, Some(7000), "已补过的不再覆盖");
+}
+
+/// 追赶重放的**旧**对局（超出补录窗口）既不叠当前帧、也不挂补录队列：
+/// 否则每次冷启动都会把此刻的 MMR 写进几天前的战棋局。
+#[test]
+fn stale_catchup_match_never_takes_the_current_frame() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let old = now_ms() - 3 * 24 * 3_600_000;
+    let drain = EngineDrain {
+        matches: vec![(record(old, "GT_BATTLEGROUNDS"), true)],
+        mem: Some(mem(Some(6543), None)),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let later = EngineDrain {
+        mem: Some(mem(Some(7000), None)),
+        ..EngineDrain::default()
+    };
+    let _ = deliver_drain(&stores, &later);
+    let rows = stores.with_matches(|m| m.list());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].bg_rating, None);
 }

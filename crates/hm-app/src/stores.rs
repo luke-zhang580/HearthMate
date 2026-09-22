@@ -102,11 +102,15 @@ use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
 use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
-    classify_match_write_failure, pending_match_key, FailedMatchReason, FailedMatchWrite,
-    MatchDeliverOutcome, PendingContext, PendingMatchSpill, PendingMatchWrite,
-    MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
+    classify_match_write_failure, enqueue_pending_sidecar_enrichment,
+    partition_sidecar_enrichment, pending_match_key, rank_for_format, sidecar_enrich_kind,
+    should_enqueue_sidecar_enrichment, stamp_sidecar_enrichment, FailedMatchReason,
+    FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill, PendingMatchWrite,
+    PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
+    MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
+    SIDECAR_ENRICH_PENDING_CAP,
 };
-use hm_data::matches::record::sanitize_match_record;
+use hm_data::matches::record::{match_record_key, sanitize_match_record};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
 use hm_data::meta::{MetaStatsDb, MetaStatsSource};
 use hm_data::net::http_client::HttpClient;
@@ -550,6 +554,9 @@ pub struct Stores {
     matches: Mutex<MatchStore>,
     spill: Mutex<PendingMatchSpill>,
     queue: Mutex<PendingQueue>,
+    /// 侧车补录队列（TS `mainIntegrations.pendingSidecarEnrichment`，进程内有效，CR-22）：
+    /// 落库时侧车还没读到 MMR / 段位的近期对局，等后续内存帧补写。
+    sidecar_enrich: Mutex<Vec<PendingSidecarEnrichment>>,
     arena: Mutex<ArenaStore>,
     deck_lib: Mutex<DeckLibrary>,
     quality: Mutex<QualityStore>,
@@ -795,6 +802,7 @@ impl Stores {
             matches: Mutex::new(matches),
             spill: Mutex::new(spill),
             queue: Mutex::new(PendingQueue::default()),
+            sidecar_enrich: Mutex::new(Vec::new()),
             arena: Mutex::new(arena),
             deck_lib: Mutex::new(deck_lib),
             quality: Mutex::new(quality),
@@ -1085,6 +1093,8 @@ impl Stores {
     ///
     /// 顺序是硬要求：**落库先于一切副作用**（T-25）——`append_unique` 失败进重试队列时
     /// 不能已经把竞技场模式改了、版本号抬了、侧车补录排了队。
+    ///
+    /// 落库成功（新增或重放合并）后才登记侧车补录（CR-22）；重试队列里的重投不再登记（TS 同）。
     pub fn on_match(&self, record: &Value, catchup: bool) -> MatchLanded {
         let Some(clean) = sanitize_match_record(record) else {
             tracing::warn!("[matches] 记录非法，直接判永久失败");
@@ -1093,7 +1103,104 @@ impl Stores {
                 ..MatchLanded::default()
             };
         };
-        self.deliver_match(&clean, catchup, 0)
+        let landed = self.deliver_match(&clean, catchup, 0);
+        if !landed.queued && !landed.failed {
+            self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
+        }
+        landed
+    }
+
+    /// 结束不足补录窗口且缺分数的对局登记进补录队列（TS `rememberPendingSidecarEnrichment`）。
+    fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
+        let kind = sidecar_enrich_kind(record.game_type.as_deref());
+        if !should_enqueue_sidecar_enrichment(
+            record.ts,
+            now,
+            kind,
+            record.bg_rating,
+            record.rank.as_ref(),
+        ) {
+            return;
+        }
+        let item = stamp_sidecar_enrichment(
+            PendingSidecarEnrichment {
+                key: match_record_key(record),
+                kind,
+                format_type: record.format_type.clone(),
+                enqueued_at: None,
+            },
+            now,
+        );
+        let mut queue = lock_or_recover(&self.sidecar_enrich);
+        *queue = enqueue_pending_sidecar_enrichment(&queue, item, SIDECAR_ENRICH_PENDING_CAP);
+    }
+
+    /// 内存帧到达时一次性补写补录队列（TS `applyPendingSidecarEnrichment`，规格 P2-20）。
+    ///
+    /// 每条补一次即出队；超出补录窗口的直接丢弃（晚到的分数会被「已有值不覆盖」永久固化）；
+    /// 本帧仍没读到对应分数的留在队列里。写盘失败的也留下，下一帧再试。
+    /// 返回是否补写了任何记录（调用方据此广播）。
+    pub fn apply_pending_sidecar_enrichment(
+        &self,
+        bg_rating: Option<i64>,
+        rank_detail: Option<&hm_core::types::RankDetail>,
+        now: i64,
+    ) -> bool {
+        let queue: Vec<PendingSidecarEnrichment> = {
+            let mut q = lock_or_recover(&self.sidecar_enrich);
+            if q.is_empty() {
+                return false;
+            }
+            std::mem::take(&mut *q)
+        };
+        let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
+        if !expired.is_empty() {
+            tracing::warn!("[stats] 侧车补录：丢弃 {} 条过期项", expired.len());
+        }
+        let rating = bg_rating.filter(|r| *r > 0);
+        let mut keep = Vec::new();
+        let mut changed = false;
+        for item in live {
+            let patched = match item.kind {
+                SidecarEnrichKind::Bg => {
+                    let Some(r) = rating else {
+                        keep.push(item);
+                        continue;
+                    };
+                    #[allow(clippy::cast_precision_loss)] // MMR 上限 30000，f64 精确
+                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, Some(r as f64), None))
+                }
+                SidecarEnrichKind::Ladder => {
+                    let Some(medal) = rank_for_format(rank_detail, item.format_type.as_deref())
+                    else {
+                        keep.push(item);
+                        continue;
+                    };
+                    let value = serde_json::to_value(&medal).unwrap_or(Value::Null);
+                    self.with_matches(|m| m.patch_missing_sidecar(&item.key, None, Some(&value)))
+                }
+            };
+            match patched {
+                Ok(hit) => changed |= hit,
+                Err(e) => {
+                    tracing::warn!("[stats] 侧车补录写盘失败，下一帧再试：{e}");
+                    keep.push(item);
+                }
+            }
+        }
+        if !keep.is_empty() {
+            let mut q = lock_or_recover(&self.sidecar_enrich);
+            // 取走之后新登记的排在后面；合并时仍按 key 去重、按上限裁旧
+            let mut merged = keep;
+            for item in std::mem::take(&mut *q) {
+                merged = enqueue_pending_sidecar_enrichment(&merged, item, SIDECAR_ENRICH_PENDING_CAP);
+            }
+            *q = merged;
+        }
+        if changed {
+            self.bump_matches_revision();
+        }
+        changed
     }
 
     /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。

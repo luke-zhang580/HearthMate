@@ -351,6 +351,7 @@ static SESSION_ROWS_REVISION: AtomicI64 = AtomicI64::new(-1);
 ///
 /// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
 ///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
+///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
 /// 2. 竞技场事件（含 contains 静默窗）；
 /// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
 /// 4. 内存侧的权威牌集；
@@ -375,7 +376,10 @@ pub fn drain_engine(app: &AppHandle) -> bool {
 /// 返回是否有数据变化。
 #[must_use]
 pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::EngineDrain) -> bool {
+    use hm_data::matches::pending::{enrich_match_from_sidecar, sidecar_enrich_allowed};
     let mut changed = false;
+    let now = hm_data::clock::system_now_ms();
+    let mem = drain.mem.as_ref();
 
     // 1. 战绩落库
     for (rec, catchup) in &drain.matches {
@@ -388,7 +392,13 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             changed = true;
             continue;
         }
-        match serde_json::to_value(rec) {
+        // 落库前叠内存帧的 MMR / 段位（TS `bootTracker.onMatch`，CR-22）；
+        // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
+        let mut rec = rec.clone();
+        if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
+            enrich_match_from_sidecar(&mut rec, m.bg_rating, m.rank_detail.as_ref());
+        }
+        match serde_json::to_value(&rec) {
             Ok(v) => {
                 let landed = stores.on_match(&v, *catchup);
                 changed |= landed.appended || landed.queued || landed.failed;
@@ -396,6 +406,16 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             // 结构上不可能（MatchRecord 全是可序列化字段），但不值得为它 panic
             Err(e) => tracing::error!("[matches] 战绩序列化失败，本条丢弃：{e}"),
         }
+    }
+
+    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局（TS `applyPendingSidecarEnrichment`）
+    // 时刻现取：上面刚登记的条目带的是登记那一刻，早于它的 `now` 会被补录窗口当成「未来」丢掉
+    if let Some(m) = mem {
+        changed |= stores.apply_pending_sidecar_enrichment(
+            m.bg_rating,
+            m.rank_detail.as_ref(),
+            hm_data::clock::system_now_ms(),
+        );
     }
 
     // 2. 竞技场事件
