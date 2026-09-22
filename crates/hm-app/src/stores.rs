@@ -614,6 +614,10 @@ pub struct Stores {
     cloud: Mutex<CloudStatsService>,
     cloud_state: RwLock<CloudState>,
     art: Mutex<CardArtCache>,
+    /// 卡图缓存根目录（不可变：协议处理器算路径不取锁，AR-03）。
+    art_root: PathBuf,
+    /// 卡图回源池（单飞 + 有界工作线程，AR-03）。
+    art_fetch: crate::card_art::ArtFetchPool,
     official: Mutex<OfficialImagesCache>,
     http: RwLock<Arc<dyn HttpClient>>,
     memo: Mutex<StateMemo>,
@@ -868,7 +872,9 @@ impl Stores {
             }),
             cloud: Mutex::new(cloud),
             cloud_state: RwLock::new(CloudState::default()),
+            art_root: art.dir().to_path_buf(),
             art: Mutex::new(art),
+            art_fetch: crate::card_art::ArtFetchPool::default(),
             official: Mutex::new(OfficialImagesCache::new()),
             http: RwLock::new(http),
             memo: Mutex::new(StateMemo::default()),
@@ -1183,6 +1189,23 @@ impl Stores {
 
     pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
         f(&mut lock_or_recover(&self.art))
+    }
+
+    /// 卡图缓存根目录（不可变，无锁）。
+    #[must_use]
+    pub fn card_art_root(&self) -> &Path {
+        &self.art_root
+    }
+
+    /// 卡图回源池。
+    #[must_use]
+    pub fn art_fetch(&self) -> &crate::card_art::ArtFetchPool {
+        &self.art_fetch
+    }
+
+    /// 排一次卡图回源（同键在途去重）；返回是否真的排上了。
+    pub fn request_card_art(self: &Arc<Self>, art: hm_data::art::url::NormalizedCardArt) -> bool {
+        self.art_fetch.request(self, art)
     }
 
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
