@@ -29,7 +29,7 @@
 //! | `OVERLAY_HOTKEY_BINDINGS` / `parseOverlayHotkeyPayload` | [`OVERLAY_HOTKEY_BINDINGS`] / [`parse_overlay_hotkey_payload`] |
 //! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
 //! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
-//! | `stateContentKey` | [`crate::state::state_content_key`] |
+//! | `stateContentKey` | [`crate::state::hot_fingerprint`] |
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 //! | `fullscreenOverlayShouldShow` | [`fullscreen_overlay_should_show`]（TS 已退化为恒等，保留以锁语义） |
 

@@ -137,6 +137,8 @@ impl AppPaths {
 pub struct I18n {
     lang: String,
     dict: Map<String, Value>,
+    /// 字典的 JSON（载入时序列化一次，`i18n` 事件直接用，AR-06）
+    json: Option<std::sync::Arc<str>>,
 }
 
 impl I18n {
@@ -153,6 +155,9 @@ impl I18n {
                 tracing::warn!("[i18n] 读不到 {lang}.json，按空字典运行");
                 Map::new()
             });
+        self.json = serde_json::to_string(&self.dict)
+            .ok()
+            .map(std::sync::Arc::from);
     }
 
     /// 取一条文案；缺失时回落到 `fallback`（TS `t(key, fallback)`）。
@@ -164,10 +169,18 @@ impl I18n {
             .unwrap_or(fallback)
     }
 
-    /// 整本字典（随 `i18n` 事件下发）。
+    /// 整本字典（`get-state` 的完整快照里带这一份）。
     #[must_use]
     pub fn all(&self) -> Value {
         Value::Object(self.dict.clone())
+    }
+
+    /// 整本字典的 JSON（随 `i18n` 事件下发；载入时已序列化好，每帧不再克隆 + 序列化）。
+    #[must_use]
+    pub fn json(&self) -> std::sync::Arc<str> {
+        self.json
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::from("{}"))
     }
 
     #[must_use]

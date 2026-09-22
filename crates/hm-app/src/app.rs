@@ -745,17 +745,28 @@ fn apply_portable_auto_launch(desired: &crate::settings::LoginItemSettings) -> R
 
 /* ─────────────────────────────── 状态 ─────────────────────────────── */
 
-/// 装配一帧 `AppState`（TS `buildState`）。
+/// 装配一帧完整 `AppState`（TS `buildState`）：[`build_frame`] 合回一张 `Map`。
+///
+/// `get-state` / `--replay` / 测试用；广播走 [`build_frame`]，不合回。
+#[must_use]
+pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
+    build_frame(c, seq, data).to_state_map()
+}
+
+/// 装配一帧待广播的状态（TS `buildState` + `splitStateShards`）。
 ///
 /// 对局态来自 [`crate::engine::Engine::state_snapshot`]（`hm_core::tracker`）；
 /// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
-/// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**——
-/// 分片广播按内容判变（[`crate::state::state_shard_delta`]），键没变就是同一份 `Value`，
-/// 与 TS 的「按引用判变」等效。
+/// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**。
+///
+/// 分片直接带 revision 出来（AR-06）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
+/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` / `bgPool` / `metaStatsSample`
+/// 这几片小的按序列化内容取指纹。热帧里不再夹着分片，广播时不必再拆一次。
 ///
 /// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
 #[must_use]
-pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
+pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
+    use crate::state::ShardValue;
     // 真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
     // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
     // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
@@ -771,32 +782,46 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
         };
         crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
     }
-    let mut state = match serde_json::to_value(snapshot) {
+    let mut hot = match serde_json::to_value(snapshot) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    state.insert("seq".to_string(), Value::from(seq));
-    state.insert("lang".to_string(), Value::from(c.i18n.lang()));
-    // i18n 字典另走 `i18n` 事件（M-04），热帧里不带
-    state.remove("i18n");
-    // 下发的设置永远是脱敏副本
-    state.insert("settings".to_string(), c.settings.redacted());
-    state.insert("hs".to_string(), build_hs_vm(c, data));
+    // 对局态里唯一的分片是 bgPool；其余分片键在快照里只是契约缺省值，一并摘掉
+    let bg_pool = hot.remove("bgPool").unwrap_or(Value::Null);
+    for key in crate::state::STATE_SHARD_KEYS {
+        hot.remove(key);
+    }
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）
+    hot.remove("seq");
+    hot.remove("i18n");
+    hot.insert("lang".to_string(), Value::from(c.i18n.lang()));
+    hot.insert("hs".to_string(), build_hs_vm(c, data));
     // 数据面
-    state.insert("cardsDb".to_string(), data.cards_db.clone());
-    state.insert("cloud".to_string(), data.cloud.clone());
-    state.insert("metaStats".to_string(), data.meta.clone());
-    state.insert("metaStatsSources".to_string(), data.meta_sources.clone());
-    state.insert("metaStatsSample".to_string(), Value::from(data.meta_sample));
-    state.insert(
+    hot.insert("cardsDb".to_string(), data.cards_db.clone());
+    hot.insert(
         "matchesRevision".to_string(),
         Value::from(data.matches_revision),
     );
-    state.insert(
+    hot.insert(
         "arenaRevision".to_string(),
         Value::from(data.arena_revision),
     );
-    state
+    crate::state::StateFrame {
+        seq,
+        hot,
+        shards: vec![
+            // 下发的设置永远是脱敏副本
+            ("settings", ShardValue::by_content(c.settings.redacted())),
+            ("metaStats", data.meta.clone()),
+            ("metaStatsSources", data.meta_sources.clone()),
+            (
+                "metaStatsSample",
+                ShardValue::by_content(Value::from(data.meta_sample)),
+            ),
+            ("cloud", data.cloud.clone()),
+            ("bgPool", ShardValue::by_content(bg_pool)),
+        ],
+    }
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -900,12 +925,12 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
 pub struct DataPlane {
     /// `AppState.cardsDb`（含 source / build / status）
     pub cards_db: Value,
-    /// `AppState.cloud`（`buildCloudState` 的记忆化口径）
-    pub cloud: Value,
-    /// `AppState.metaStats`
-    pub meta: Value,
-    /// `AppState.metaStatsSources`
-    pub meta_sources: Value,
+    /// `AppState.cloud`（`buildCloudState` 的记忆化口径，带 revision）
+    pub cloud: crate::state::ShardValue,
+    /// `AppState.metaStats`（带 revision）
+    pub meta: crate::state::ShardValue,
+    /// `AppState.metaStatsSources`（带 revision）
+    pub meta_sources: crate::state::ShardValue,
     /// `AppState.metaStatsSample`
     pub meta_sample: bool,
     pub matches_revision: i64,
@@ -1181,12 +1206,16 @@ pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
 }
 
 /// 把算好的消息按顺序发出去（i18n → state-shard → state），每条只到它的目标窗口。
+///
+/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str_to`：
+/// 同一批热帧只序列化一次（AR-06），这里不再逐窗口 `to_string`。
 pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) {
     for e in emits {
         if app.get_webview_window(&e.label).is_none() {
             continue;
         }
-        if let Err(err) = emit_to_window(app, &e.label, e.channel, &e.payload) {
+        let target = tauri::EventTarget::webview_window(&e.label);
+        if let Err(err) = app.emit_str_to(target, e.channel, e.payload.to_string()) {
             tracing::warn!("[broadcast] 发送 {} 到 {} 失败：{err}", e.channel, e.label);
         }
     }
@@ -1204,9 +1233,9 @@ pub fn flush_now(app: &AppHandle) {
     // 数据面必须在锁外采（存储调用会读写磁盘，`Ctx` 锁内禁止 IO）
     let data = DataPlane::collect(&ctx);
     let emits = ctx.with(|c| {
-        let state = build_state_map(c, seq, &data);
-        let i18n = c.i18n.all();
-        c.broadcaster.flush(&labels, &state, &i18n, &[])
+        let frame = build_frame(c, seq, &data);
+        let i18n = c.i18n.json();
+        c.broadcaster.flush(&labels, &frame, &i18n)
     });
     dispatch(app, &emits);
     maybe_flash_turn(app);
@@ -1930,9 +1959,11 @@ mod tests {
         let mut c = ctx(dir.path());
         let data = DataPlane {
             cards_db: serde_json::json!({ "status": "idle", "locale": "zhCN", "count": 0 }),
-            cloud: serde_json::json!({ "degraded": true }),
-            meta: serde_json::json!({ "CS2_029": { "wr": 55.0 } }),
-            meta_sources: serde_json::Value::Null,
+            cloud: crate::state::ShardValue::by_content(serde_json::json!({ "degraded": true })),
+            meta: crate::state::ShardValue::by_content(
+                serde_json::json!({ "CS2_029": { "wr": 55.0 } }),
+            ),
+            meta_sources: crate::state::ShardValue::by_content(serde_json::Value::Null),
             meta_sample: true,
             matches_revision: 7,
             arena_revision: 9,
@@ -2055,7 +2086,8 @@ mod tests {
             unreachable!()
         };
         let owned: Vec<String> = labels.iter().map(|l| (*l).to_string()).collect();
-        let emits = b.flush(&owned, &state, &serde_json::json!({}), &[]);
+        let frame = crate::state::StateFrame::from_state_map(&state);
+        let emits = b.flush(&owned, &frame, &std::sync::Arc::from("{}"));
         super::dispatch(app.handle(), &emits);
         for label in labels {
             assert_eq!(

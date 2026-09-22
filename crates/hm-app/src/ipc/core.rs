@@ -38,9 +38,9 @@ pub fn renderer_ready(app: AppHandle, window: Window, ctx: State<'_, AppContext>
     let label = window.label().to_string();
     let data = crate::app::DataPlane::collect(&ctx);
     let emits = ctx.with(|c| {
-        let state = crate::app::build_state_map(c, seq, &data);
-        let i18n = c.i18n.all();
-        c.broadcaster.on_renderer_ready(&label, &state, &i18n, &[])
+        let frame = crate::app::build_frame(c, seq, &data);
+        let i18n = c.i18n.json();
+        c.broadcaster.on_renderer_ready(&label, &frame, &i18n)
     });
     crate::app::dispatch(&app, &emits);
     Value::Null
