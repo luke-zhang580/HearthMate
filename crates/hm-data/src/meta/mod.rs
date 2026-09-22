@@ -411,6 +411,22 @@ impl MetaStatsDb {
         self.cloud_overlay.clear();
     }
 
+    /// 换一整轮云端条目（TS `refreshCloudStats` 的 `reloadLocalMetaStats(); mergeExternal(..)`）：
+    /// 先退回纯本地视图（内存里的上次加载结果，不读盘），再合并这一轮。
+    ///
+    /// 与逐次 [`MetaStatsDb::merge_external`] 的区别：上一轮有、这一轮没有的卡不会残留。
+    pub fn replace_external(&mut self, map: &IndexMap<String, MetaCardStats>) {
+        self.cloud_overlay.clear();
+        if let Some(loaded) = self.last_loaded.clone() {
+            self.restore_local(&loaded);
+        } else {
+            self.cards.clear();
+            self.provenance.clear();
+            self.metric_sources.clear();
+        }
+        self.merge_external(map);
+    }
+
     /// 是否挂着云端条目。
     #[must_use]
     pub fn has_external(&self) -> bool {
@@ -844,6 +860,32 @@ mod tests {
         // 换签名才重新解析
         db.load_from_sources(&other, "sig-2", Some(false));
         assert!(db.get("B").is_some());
+    }
+
+    /// TS 在整轮拿到新构筑数据时先 `reloadLocalMetaStats` 再合并：上一轮的云端卡不能残留。
+    #[test]
+    fn replace_external_drops_previous_round() {
+        let mut db = MetaStatsDb::new();
+        db.load_from_sources(
+            &[source("user", json!({ "cards": { "L": { "wr": 50 } } }))],
+            "sig",
+            Some(false),
+        );
+        let stat = |wr: f64| MetaCardStats {
+            wr: Some(wr),
+            wr_n: Some(500.0),
+            ..MetaCardStats::default()
+        };
+        let mut first = IndexMap::new();
+        first.insert("X".to_string(), stat(61.0));
+        db.replace_external(&first);
+        let mut second = IndexMap::new();
+        second.insert("Y".to_string(), stat(62.0));
+        db.replace_external(&second);
+        assert!(db.get("X").is_none(), "上一轮的云端条目残留");
+        assert_eq!(db.get("Y").and_then(|s| s.wr), Some(62.0));
+        assert_eq!(db.get("L").and_then(|s| s.wr), Some(50.0), "本地条目要在");
+        assert!(db.has_external());
     }
 
     #[test]

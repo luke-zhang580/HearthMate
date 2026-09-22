@@ -3257,9 +3257,10 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
             CloudRoundAction::RetryAll => {}
         }
         drop(state);
-        // meta 在 cloud_state 之前（锁序），先放掉状态锁再合并
+        // meta 在 cloud_state 之前（锁序），先放掉状态锁再合并。
+        // 整轮换（TS 的 `reloadLocalMetaStats(); mergeExternal(..)`）：上一轮的云端卡不残留
         if let Some(map) = merge_meta {
-            write_or_recover(&stores.meta).merge_external(map);
+            write_or_recover(&stores.meta).replace_external(map);
             stores.bump_meta_revision();
         }
         true
