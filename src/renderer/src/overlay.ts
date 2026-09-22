@@ -23,7 +23,9 @@ import {
   genPoolSearchEnabled,
   graveTotalCount,
   isSoloPanelName,
+  autoExpandKeys,
   nextDeckIndex,
+  overlayFoldFamily,
   parseOverlayHotkey,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
@@ -97,19 +99,27 @@ initSharedState(() => state);
  * 选择逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
  */
 const api = initOverlayBridge();
-/** 悬浮层分区折叠（默认展开） */
-const overlayFold = {
+/**
+ * 悬浮层分区折叠（默认展开）。
+ *
+ * 键集是**开放**的：除了下面这几把固定钥匙，备牌区还会按组动态追加
+ * `spare:<ownerCardId>`（shared/overlay.spareFoldKey）——一局里可以有好几组备牌，
+ * 共用一把钥匙时折起一组会把其余几组一起折掉。按族处理的逻辑一律过
+ * `overlayFoldFamily()`，于是动态键跟着基键 `spare` 的语义走。
+ */
+const overlayFold: Record<string, boolean> = {
   secrets: false,
   fxMine: false,
   fxOpp: false,
   poMine: false,
   poOpp: false,
-  /** 备牌区：默认展开，允许手动收起；跨局重置为展开 */
+  /** 备牌区：默认展开，允许手动收起；跨局重置为展开。按组动态键的缺省值也读它 */
   spare: false,
   /** 我方手牌区：与备牌同档——默认展开、允许手动收起，场景切换不得替用户重新展开 */
   myHand: false,
 };
-type OverlayFoldKey = keyof typeof overlayFold;
+/** 折叠键：上面的固定键，或 `spare:<ownerCardId>` 这类带后缀的动态键 */
+type OverlayFoldKey = string;
 
 function bindOverlayFold(head: HTMLElement, key: OverlayFoldKey): void {
   head.style.cursor = 'pointer';
@@ -456,15 +466,44 @@ function renderOverlayFrame(): void {
 }
 
 /* ---------- §6.4 四场景默认展开集（本局内只增不减，跨局重置） ---------- */
-type ScenePhase = 'wait' | 'mull' | 'mine' | 'opp';
+/** 场景枚举与「本帧该展开哪些键」的决策都在 shared（纯函数，表驱动用例锁死） */
+type ScenePhase = import('../../shared/overlay.js').ScenePhase;
 /** 本局标识：matchStartedAt 变了就算新一局 */
 let lastMatchKey = '';
 let lastScenePhase: ScenePhase | '' = '';
 
-function setAllFolds(collapsed: boolean, except?: ReadonlySet<OverlayFoldKey>): void {
-  for (const key of Object.keys(overlayFold) as OverlayFoldKey[]) {
-    if (except?.has(key)) continue;
+/** 本局已**自动**展开过的键：自动展开每键只发生一次，此后手动折叠说了算（见下） */
+const autoExpanded = new Set<OverlayFoldKey>();
+/** 上一帧的穿透锁定态；与 lastScenePhase 一起决定本函数要不要真干活 */
+let lastLocked: boolean | null = null;
+
+function setAllFolds(collapsed: boolean, except?: ReadonlySet<string>): void {
+  for (const key of Object.keys(overlayFold)) {
+    // 动态键按族对齐：`spare:<id>` 跟着 `spare` 一起被豁免
+    if (except?.has(overlayFoldFamily(key))) continue;
     overlayFold[key] = collapsed;
+  }
+}
+
+/** 把一整族（基键 + 全部带后缀的动态键）写成同一个折叠态 */
+function setFoldFamily(family: string, collapsed: boolean): void {
+  overlayFold[family] = collapsed;
+  for (const key of Object.keys(overlayFold)) {
+    if (overlayFoldFamily(key) === family) overlayFold[key] = collapsed;
+  }
+}
+
+/**
+ * 自动展开：只对本局尚未自动展开过的键生效，且只会置 false。
+ *
+ * 此前专家 / 锁定态每换一次场景就 `setAllFolds(false)` 一遍，于是用户手动折起的
+ * 持续物 / 入场序在下一次回合切换时又被打开——一个「关掉了又自己回来」的开关。
+ */
+function autoExpand(keys: readonly OverlayFoldKey[]): void {
+  for (const key of keys) {
+    if (autoExpanded.has(key)) continue;
+    autoExpanded.add(key);
+    overlayFold[key] = false;
   }
 }
 
@@ -483,33 +522,42 @@ function applyDefaultBlockSets(s: AppSettings): void {
   if (matchKey !== lastMatchKey) {
     lastMatchKey = matchKey;
     lastScenePhase = '';
+    lastLocked = null;
+    autoExpanded.clear();
     // 跨局重置：等待场景全折，进对局后按下面的场景集逐步展开。
-    // 备牌默认展开（允许手动收起），不跟 C 级助手区块一起折起来。
+    // 备牌默认展开（允许手动收起），不跟 C 级助手区块一起折起来；
+    // 按组的动态键（spare:<ownerCardId>）跟着一起回到展开。
     setAllFolds(true);
-    overlayFold.spare = false;
+    setFoldFamily('spare', false);
     // 手牌区不跟 C 级助手区块一起折起来：普通模式下 mull / mine 两个场景直接早退，
     // 折了就整局都展不开，而它是对局事实类区块（ROADMAP U2）。
     overlayFold.myHand = false;
+    // 这两族本局不再参与自动展开：它们的折叠态从此只由用户说了算
+    autoExpanded.add('spare');
+    autoExpanded.add('myHand');
     setGraveCollapsed('mine', false);
     setGraveCollapsed('opp', false);
   }
   const phase: ScenePhase = !g?.inGame ? 'wait' : g.turn <= 1 ? 'mull' : g.myTurn ? 'mine' : 'opp';
   const locked = !!s.clickThroughLocked;
-  if (phase === lastScenePhase && !locked) return;
+  // 锁定态此前不参与早退判定，于是锁定期间**每一帧**都走一遍全量展开。
+  // 锁定翻转本身是要重算的，所以把它一起并进短路条件，而不是整条早退去掉。
+  if (phase === lastScenePhase && locked === lastLocked) return;
+  const prevPhase = lastScenePhase;
   lastScenePhase = phase;
-  const expert = s.uiMode === 'expert';
-  if (expert || locked) {
-    // 备牌与手牌允许手动收起，场景切换不得把它们重新展开。
-    setAllFolds(false, new Set(['spare', 'myHand']));
-    return;
-  }
-  // 普通模式按最精简档：助手区块（调度 / 抽牌概率 / 关键牌）根本不进面板，
-  // 没有什么可以自动展开——调度与我方回合两个场景在这里就是无操作。
-  if (phase === 'mull' || phase === 'mine') return;
-  if (phase === 'opp') {
-    // 对方回合：奥秘展开；已展开的区块不回折（只增不减）
-    overlayFold.secrets = false;
-  }
+  lastLocked = locked;
+  autoExpand(
+    autoExpandKeys({
+      phase,
+      prevPhase,
+      expert: s.uiMode === 'expert',
+      locked,
+      showEffects: !!s.showEffects,
+      showPlayOrder: !!s.showPlayOrder,
+      autoExpanded,
+      keys: Object.keys(overlayFold),
+    }),
+  );
 }
 
 /* ---------- §2.5 面板进入动画：只在真正由隐到显时播一次 ---------- */
@@ -696,7 +744,12 @@ function blockToggles(name: ToolPanelName): BlockToggle[] {
   if (name === 'deck') {
     return [
       foldRow(t('overlay.hand'), 'myHand'),
-      foldRow(t('deck.sideboard'), 'spare'),
+      // 备牌是一族（每组一把钥匙）：工具面板里这一格管整族，逐组的钥匙在面板内的组标题上
+      {
+        label: t('deck.sideboard'),
+        collapsed: () => !!overlayFold.spare,
+        toggle: () => setFoldFamily('spare', !overlayFold.spare),
+      },
       foldRow(t('overlay.effects'), 'fxMine'),
       foldRow(t('overlay.playOrderMine'), 'poMine'),
       {

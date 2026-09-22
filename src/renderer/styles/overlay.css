@@ -1953,16 +1953,39 @@ body.solo-panel .resize-grip {
   overflow: hidden;
 }
 
+/* 标题行「可能 x/y」：样本 / 不确定语义走 --hm-text-2，与面板里那枚 .sep-count.pill.sample
+   同一个数（shared/overlay.secretPossibleCount）。它不可点，穿透照旧。 */
+.secret-cands-head {
+  flex: 0 0 auto;
+  padding: 0 0.3em 0.15em;
+  color: var(--hm-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 内层可滚动列表。外层 .secret-cands 是 overflow: hidden 的定尺盒子：候选超过
+   max-height 时后面几张此前被直接裁掉，连滚动条都没有。滚动与命中都落在这一层：
+   配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL —— 少了那一项，
+   指针压在列表上时穿透不会解除，事件根本到不了这里。
+   [LOCK] 本规则体必须含 pointer-events: auto 与 overflow-y: auto。 */
+.secret-cands-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+  /* 外层 max-height 是 34vh，减去标题行与内距后留给列表 */
+  max-height: 34vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
 /* 行高与宝石宽在 tokens.css 里是 30/26 px 死值，且**声明在 .row 自身**（就近声明胜过继承），
    所以必须在这里按 .secret-cands .row 重写成 em，行才会跟着上面的 vh 字号缩放。 */
 .secret-cands .row {
   --row-h: 2.3em;
   --gem-w: 2em;
-  /* 容器保持 pointer-events: none（整块吃鼠标会吞掉战场中央的游戏点击），
-     只有候选行本身可点：左键排除 / 恢复、右键出大图。
-     配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL——
-     少了那一项，指针压在行上时穿透不会解除，事件根本到不了这里。 */
-  pointer-events: auto;
+  flex: 0 0 auto;
   cursor: pointer;
 }
 

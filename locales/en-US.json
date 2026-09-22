@@ -1397,5 +1397,22 @@
   "arena.seasonHighWinsLabel": "10+ win runs",
   "matches.filter.includeArchived": "Include archived",
   "matches.archivedCount": "{n} archived",
-  "status.archetypes": "Archetype library"
+  "status.archetypes": "Archetype library",
+  "overlay.oppDeckKnown": "Known in deck",
+  "overlay.deckTopKnown": "Known on top",
+  "overlay.deckBottomKnown": "Known on bottom",
+  "overlay.deckKnownSource": "Known via",
+  "overlay.deckKnownPosition": "Deck position",
+  "overlay.deckKnown.reveal": "Revealed",
+  "overlay.deckKnown.joust": "Joust",
+  "overlay.deckKnown.copied": "Copied",
+  "overlay.deckKnown.shuffledByMe": "Shuffled in by me",
+  "overlay.deckKnown.dredge": "Dredge",
+  "overlay.deckPosTop": "Top of deck",
+  "overlay.deckPosBottom": "Bottom of deck",
+  "overlay.deckPosNth": "Card #{n}",
+  "overlay.archetypeAmbiguous": "Likely: {name} (uncertain)",
+  "overlay.archetypeAmbiguousTip": "Score gap to the runner-up archetype is tiny; the cards seen fit both",
+  "overlay.oppHandMarkers": "Markers",
+  "overlay.oppHandKnownOf": "{m} of {n} known"
 }

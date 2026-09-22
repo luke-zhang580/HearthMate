@@ -139,6 +139,12 @@ export function overloadLabel(owed: number, locked: number): string {
 export interface CounterBadgeItem {
   id: string;
   value: string;
+  /**
+   * 本侧牌库剩余张数。疲劳徽章的危险色按「各自的牌库」判断：对手侧徽章此前
+   * 读的是我方 `deck.totalRemaining`，于是我方牌库见底时对手那枚也跟着变红。
+   * 跟着 item 走（而不是渲染时现查 state），原位 patch 与整建两条路径才是同一个数。
+   */
+  deckLeft?: number;
 }
 
 type CountersPatchPlan = 'none' | 'values' | 'rebuild';
@@ -160,7 +166,8 @@ export function countersPatchPlan(
     const a = prev[i]!;
     const b = next[i]!;
     if (a.id !== b.id) return 'rebuild';
-    if (a.value !== b.value) valuesChanged = true;
+    // deckLeft 只影响上色（疲劳危险色阈值 left<=3），值不变也要重涂
+    if (a.value !== b.value || a.deckLeft !== b.deckLeft) valuesChanged = true;
   }
   return valuesChanged ? 'values' : 'none';
 }

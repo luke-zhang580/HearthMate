@@ -74,8 +74,11 @@ export function renderSectionHost(kind: Kind, side: Side): void {
           ? ui.graveMineCollapsed
           : ui.graveOppCollapsed
         : !!ui.overlayFold[side === 'mine' ? 'fxMine' : 'fxOpp'],
-    // 我方墓地还带机制池徽章（可复活 / 亡语 / 鱼人）
-    pools: kind === 'grave' && side === 'mine' && visible ? (s.grave?.pools ?? null) : null,
+    // 墓地两侧都带机制池徽章（可复活 / 亡语 / 鱼人）：我方读 pools，对手读 oppPools
+    pools:
+      kind === 'grave' && visible
+        ? ((side === 'mine' ? s.grave?.pools : s.grave?.oppPools) ?? null)
+        : null,
   });
   if (fp === lastFps.get(key)) return;
   lastFps.set(key, fp);

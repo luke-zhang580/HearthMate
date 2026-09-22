@@ -38,6 +38,7 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'modal.', source: 'src/renderer/src/ui/modal.ts' },
   { prefix: 'onboard.uiMode.', source: 'src/renderer/src/app.ts' },
   { prefix: 'overlay.unsupported.', source: 'src/renderer/src/overlayConstructed/deck.ts' },
+  { prefix: 'pool.', source: 'src/renderer/src/overlayConstructed/opp.ts' },
   { prefix: 'pop.pool_', source: 'src/renderer/src/shared/cardPop.ts' },
   { prefix: 'quality.', source: 'src/renderer/src/shared/cardRow.ts' },
   { prefix: 'race.', source: 'src/renderer/src/overlayBg/pool.ts' },

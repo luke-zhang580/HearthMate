@@ -600,6 +600,19 @@ function buildPopSideBlocks(
   return blocks;
 }
 
+/**
+ * 悬停 / 点击能唤出弹层的锚点：带卡面身份的行，或**只有**一组「可能的牌」的锚点
+ * （对手未知手牌行、贴屏手牌标记的未知胶囊）。后者没有 data-card-id，
+ * 此前 `closest('[data-card-id]')` 直接把它们排除在外——池子建好了却没有出口。
+ */
+export const CARD_POP_ANCHOR_SEL = '[data-card-id],[data-possible-pool]';
+
+/**
+ * 纯池子锚点在 `show()` 里的占位身份。`hoverCardId` 参与 popVisible / reconcile 判定，
+ * 空串会让弹层「显示着却判定为不可见」；用一个不可能与真实 cardId 相撞的哨兵。
+ */
+export const POOL_ONLY_CARD_ID = '__pool_only__';
+
 function clearPopRelated(pop: HTMLElement): void {
   pop.querySelector('.pop-side')?.remove();
   pop.querySelectorAll('.pop-related-wrap').forEach((el) => el.remove());
@@ -737,12 +750,45 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     }
   }
 
+  /**
+   * 只有「可能的牌」池、没有卡面身份的锚点。内容全部现成
+   * （`dataset.possibleJson`），不发 IPC、不建卡图区，故是同步的。
+   * 池子为空（锚点标了 possiblePool 却没给 json）时收起，不留一个空壳弹层。
+   */
+  function showPoolOnly(anchor: HTMLElement): void {
+    const blocks = cfg.possiblePool
+      ? buildPopSideBlocks({ related: [] } as unknown as CardDetailVM, anchor, {
+          usePossible: true,
+          genPoolSearch: cfg.genPoolSearch !== false,
+        })
+      : [];
+    if (blocks.length === 0) {
+      hide();
+      return;
+    }
+    hoverCardId = POOL_ONLY_CARD_ID;
+    hoverAnchor = anchor;
+    anchorCardId = POOL_ONLY_CARD_ID;
+    pop.innerHTML = '';
+    pop.classList.remove('text-mode', 'has-related');
+    pop.classList.remove('hidden');
+    mountPopRelated(pop, blocks);
+    cfg.position(anchor);
+    if (pinned) syncPinChrome();
+  }
+
   async function show(
     cardId: string,
     anchor: HTMLElement,
     opts?: { retainAnchor?: boolean },
   ): Promise<void> {
     const seq = ++showSeq;
+    // 纯池子锚点（未知的对手手牌 / 生成牌）：没有卡面身份可查，
+    // 空 id 调 get-card-detail 必然落空，直接铺「可能的牌」网格就是全部内容。
+    if (!cardId || cardId === POOL_ONLY_CARD_ID) {
+      showPoolOnly(anchor);
+      return;
+    }
     hoverCardId = cardId;
     if (!opts?.retainAnchor) {
       hoverAnchor = anchor;
@@ -827,7 +873,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       setPinned(true);
       return true;
     }
-    if (to?.closest?.('[data-card-id]')) return true;
+    if (to?.closest?.(CARD_POP_ANCHOR_SEL)) return true;
     if (to?.closest?.(cfg.popSelector)) return true;
     return false;
   }
@@ -891,11 +937,12 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
 
   function bindHoverContainer(container: HTMLElement): void {
     container.addEventListener('mouseover', (e) => {
-      const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+      const row = (e.target as HTMLElement).closest(CARD_POP_ANCHOR_SEL) as HTMLElement | null;
       if (!row || !container.contains(row)) return;
       const from = e.relatedTarget as HTMLElement | null;
       if (from && row.contains(from)) return;
-      const cardId = row.dataset.cardId!;
+      // 未知牌只有池子：走 show() 的纯池子分支（cardId 为空）
+      const cardId = row.dataset.cardId ?? '';
       if (hoverTimer) clearTimeout(hoverTimer);
       hoverTimer = setTimeout(() => {
         show(cardId, row).catch(() => {
@@ -905,7 +952,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
       }, 250);
     });
     container.addEventListener('mouseout', (e) => {
-      const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+      const row = (e.target as HTMLElement).closest(CARD_POP_ANCHOR_SEL) as HTMLElement | null;
       if (!row || !container.contains(row)) return;
       const to = e.relatedTarget as HTMLElement | null;
       if (to && row.contains(to)) return;
@@ -928,11 +975,10 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     );
     if (cfg.clickToPin) {
       container.addEventListener('click', (e) => {
-        const row = (e.target as HTMLElement).closest('[data-card-id]') as HTMLElement | null;
+        const row = (e.target as HTMLElement).closest(CARD_POP_ANCHOR_SEL) as HTMLElement | null;
         if (!row || !container.contains(row)) return;
         e.stopPropagation();
-        const cardId = row.dataset.cardId;
-        if (!cardId) return;
+        const cardId = row.dataset.cardId || POOL_ONLY_CARD_ID;
         if (hoverTimer) {
           clearTimeout(hoverTimer);
           hoverTimer = null;

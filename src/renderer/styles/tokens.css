@@ -1790,6 +1790,20 @@ body.has-bg-image::after {
   font-weight: 400;
 }
 
+/* 行内池名标签（对手未知手牌：身份不知道，但「出自哪个池」知道）。
+   与 .sep .sample-tag 同一档次级字，贴在右端计数之前，不抢卡名的位置。 */
+.row .pool-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-right: 4px;
+  font-size: 0.81em;
+  color: var(--hm-text-3);
+  white-space: nowrap;
+}
+.row .marks + .pool-tag {
+  margin-left: 0;
+}
+
 /* ---------------------------------------------------------------------
    H 段 · 动效（§2.5）：三类；transform / opacity only；reduced-motion 全 0
    --------------------------------------------------------------------- */

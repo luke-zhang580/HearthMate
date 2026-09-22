@@ -66,7 +66,7 @@ test('战棋模拟标题：优先展示引擎实际 iterations，旧结果才回
   assert.equal(combat.bgEngineIterations({}), 2000);
 });
 
-test('对手 HUD：只使用生命、手牌、牌库与权威场上奥秘语义', async () => {
+test('对手 HUD：生命 / 攻 / 法伤 / 法力与我方对称，奥秘只认权威计数', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {
     const state = {
       i18n: {
@@ -75,6 +75,9 @@ test('对手 HUD：只使用生命、手牌、牌库与权威场上奥秘语义'
         'overlay.handCount': '手牌',
         'overlay.deckCount': '牌库',
         'overlay.secrets': '奥秘',
+        'overlay.heroAtk': '英雄攻击',
+        'overlay.spellPower': '法术伤害',
+        'overlay.hudMana': '法力',
       },
       game: {
         inGame: true,
@@ -82,6 +85,7 @@ test('对手 HUD：只使用生命、手牌、牌库与权威场上奥秘语义'
         oppHeroHp: 18,
         oppHeroArmor: 2,
         oppHeroAtk: 9,
+        oppSpellPower: 2,
         oppMana: 7,
         oppManaMax: 10,
       },
@@ -109,8 +113,54 @@ test('对手 HUD：只使用生命、手牌、牌库与权威场上奥秘语义'
     assert.match(opp.textContent ?? '', /手牌 4/);
     assert.match(opp.textContent ?? '', /牌库 21/);
     assert.match(opp.textContent ?? '', /奥秘 2/);
-    assert.equal(opp.querySelector('.hud-pill.atk'), null, '对手攻击不属于 §6.7 HUD');
-    assert.equal(opp.querySelector('.hud-pill.mana'), null, '对手法力不属于 §6.7 HUD');
+    /* WP-4b #3：对手英雄的攻 / 法伤 / 法力与我方对称。
+       「他这回合能打出多少」正是决定我方留不留嘲讽的那个数，
+       只给我方一侧等于让人自己去数对面的水晶。 */
+    assert.equal(
+      opp.querySelector('.hud-pill.atk')?.textContent,
+      '9',
+      '对手英雄攻击（武器 / buff）没上 HUD',
+    );
+    assert.equal(opp.querySelector('.hud-pill.spell')?.textContent, '+2', '对手法伤没上 HUD');
+    assert.equal(opp.querySelector('.hud-pill.mana')?.textContent, '7/10', '对手法力没上 HUD');
+    // 胶囊顺序与我方一致：生命 → 攻 → 法伤 → 法力 → 手牌 → 牌库 → 奥秘
+    assert.deepEqual(
+      [...opp.querySelectorAll('.hud-pill')].map((el) =>
+        (el as unknown as HTMLElement).className.replace('hud-pill ', ''),
+      ),
+      ['hp', 'atk', 'spell', 'mana', 'hand', 'deck', 'secret'],
+    );
+  });
+});
+
+test('对手 HUD：法力上限缺省时回退 counters.oppMaxResources，无数据不造胶囊', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {
+    const state = {
+      i18n: { 'overlay.hudHp': '生命', 'overlay.hudMana': '法力' },
+      game: { inGame: true, oppHeroHp: 30 },
+      opp: { handSize: 0, deckCount: 0 },
+      secrets: null,
+      counters: { oppMaxResources: 8 },
+    };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => state);
+    const hud = await importRenderer<{
+      initOverlayHud(host: Record<string, unknown>): void;
+      patchHeroHp(): void;
+    }>('overlayHud.js');
+    hud.initOverlayHud({
+      soloPanel: null,
+      $: (sel: string) => doc.querySelector(sel),
+      overlayFold: {},
+      streamerMask: null,
+      streamerMaskBg: null,
+    });
+    hud.patchHeroHp();
+    const opp = doc.getElementById('opp-hp')!;
+    // oppMana 缺省 + oppManaMax 缺省 → 回退 counters.oppMaxResources，只写上限
+    assert.equal(opp.querySelector('.hud-pill.mana')?.textContent, '8');
+    assert.equal(opp.querySelector('.hud-pill.atk'), null, '攻击为 0 / 缺省时不造胶囊');
+    assert.equal(opp.querySelector('.hud-pill.spell'), null, '法伤为 0 / 缺省时不造胶囊');
   });
 });
 

@@ -73,7 +73,7 @@ import {
   streamerMaskWithinWindow,
 } from '../../shared/streamer.js';
 import { isBattlegroundsType } from '../../shared/matches.js';
-import type { GravePoolBadgeVM, OverlayRatioPos } from '../../shared/types.js';
+import type { GravePoolBadgeVM, GravePoolsVM, OverlayRatioPos } from '../../shared/types.js';
 
 interface OverlayHudHost {
   soloPanel: string | null;
@@ -301,7 +301,15 @@ export function effectsSection(side: 'mine' | 'opp'): HTMLElement | null {
                 .filter(Boolean)
                 .join(' ')
             : '';
-    wrap.append(ui.mkRow({ cost: e.cost, name: e.name, right, cardId: e.cardId }));
+    const row = ui.mkRow({ cost: e.cost, name: e.name, right, cardId: e.cardId });
+    // 任务达成（progress ≥ total）：进度数字本身读不出「已经成了」——
+    // 右端计数走 .cnt.best 的 ok 色，并补一枚 i-ok-f（形状通道，不只靠颜色）
+    if (e.kind === 'quest' && (e.progress ?? 0) >= (e.total ?? 0) && (e.total ?? 0) > 0) {
+      row.dataset.questDone = '1';
+      row.querySelector('.cnt')?.classList.add('best');
+      addMarks(row, ['i-ok-f']);
+    }
+    wrap.append(row);
   }
   return wrap;
 }
@@ -525,6 +533,12 @@ export function patchHeroHp(): void {
   fillHud('opp-hp', {
     hp: g?.oppHeroHp,
     armor: g?.oppHeroArmor,
+    // 攻 / 法伤 / 法力与我方对称：对手英雄有武器或受了法伤 buff 时，
+    // 「他这回合能打出多少」正是决定我方留不留嘲讽的那个数，只给我方一侧等于让人自己去数水晶
+    atk: g?.oppHeroAtk,
+    spellPower: g?.oppSpellPower,
+    mana: g?.oppMana,
+    manaMax: g?.oppManaMax ?? liveState()?.counters?.oppMaxResources,
     handSize: liveState()?.opp.handSize,
     deckCount: liveState()?.opp.deckCount,
     // SecretVM 缺省表示当前没有权威奥秘数据；此时不把未知伪装成 0。
@@ -539,15 +553,22 @@ const GRAVE_POOL_SPECS: readonly { key: (typeof GRAVE_POOL_KEYS)[number]; locale
 const EMPTY_CARD_IDS: ReadonlySet<string> = new Set<string>();
 
 /**
- * 机制池的 cardId 集合，供阵亡行挂标记。对手侧没有池数据（VM 只统计我方），
- * 返回空集合让 `has()` 恒假，调用处不必再写一次 side 判断。
+ * 机制池的 cardId 集合，供阵亡行挂标记。该侧没有池数据时返回空集合让 `has()` 恒假，
+ * 调用处不必再写一次判断。
  */
-function gravePoolCardIds(
-  side: 'mine' | 'opp',
-  pool: GravePoolBadgeVM | undefined,
-): ReadonlySet<string> {
-  if (side !== 'mine' || !pool?.cards?.length) return EMPTY_CARD_IDS;
+function gravePoolCardIds(pool: GravePoolBadgeVM | undefined): ReadonlySet<string> {
+  if (!pool?.cards?.length) return EMPTY_CARD_IDS;
   return new Set(pool.cards.map((c) => c.cardId));
+}
+
+/**
+ * 按 side 取机制池（契约 2）：我方读 `grave.pools`，对手读 `grave.oppPools`。
+ * 两侧此后走同一套徽章 + 行内标记渲染——对手墓地的「可复活 / 亡语 / 鱼人」
+ * 与我方一样是要当场算的牌，没有理由只给一侧。
+ */
+function gravePoolsOf(side: 'mine' | 'opp'): GravePoolsVM | undefined {
+  const grave = liveState()?.grave;
+  return side === 'mine' ? grave?.pools : grave?.oppPools;
 }
 
 /** 面板末尾的可折叠墓地区块 */
@@ -574,9 +595,9 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   });
   wrap.append(head);
 
-  // 我方机制池徽章（可复活 / 亡语 / 鱼人）；仅 N>0 显示
-  const pools = liveState()?.grave?.pools;
-  if (side === 'mine' && pools) {
+  // 机制池徽章（可复活 / 亡语 / 鱼人）；两侧同一套，仅 N>0 显示
+  const pools = gravePoolsOf(side);
+  if (pools) {
     const badges = document.createElement('div');
     badges.className = 'grave-pool-badges';
     let any = false;
@@ -599,8 +620,8 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
     const milled = cards.filter((c) => c.kind === 'milled');
     // 机制池不再各铺一遍子列表（resurrect 池 = 全部阵亡随从，逐池铺会让每只随从至少
     // 出现两次、亡语鱼人四次）。改为一只随从只列一次，池归属退化成行内标记 + 区头徽章。
-    const deathrattleIds = gravePoolCardIds(side, pools?.deathrattle);
-    const murlocIds = gravePoolCardIds(side, pools?.murloc);
+    const deathrattleIds = gravePoolCardIds(pools?.deathrattle);
+    const murlocIds = gravePoolCardIds(pools?.murloc);
     for (const c of died) {
       const marks: RowMark[] = [];
       if (deathrattleIds.has(c.cardId)) {
@@ -1056,8 +1077,13 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
       const v = s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse;
       return v == null ? null : String(v);
     },
+    // 协同门控接上 `my/oppAbyssalSynergy`：这两个字段一直由主进程算、却没有任何读者，
+    // 于是 abyssalCurse 是全部 40 余项卡牌计数里唯一不看协同的一项（Firestone 同名计数
+    // 有 `cards` 门控）。`value` 仍在缺 TAG 时返回 null 整侧隐藏，所以协同只能让
+    // 「已有标签但当前为 0」的那一侧亮出来，不会凭空造一个 0（abyssalAutoVisible 的顾虑）。
     auto: (c, s, x) =>
-      abyssalAutoVisible(s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse, x.bg),
+      abyssalAutoVisible(s === 'mine' ? c.myAbyssalCurse : c.oppAbyssalCurse, x.bg) ||
+      synergyOnlyAuto(x.bg, flag(c, s, 'myAbyssalSynergy', 'oppAbyssalSynergy')),
   },
   cardCounter('imbue', 'card', 'myImbue', 'oppImbue', 'myImbueSynergy', 'oppImbueSynergy'),
   cardCounter(
@@ -1276,16 +1302,23 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
  * §6.6 / §0.1 #6：计数徽章默认中性（`--tone-text` 不上色、无形状）；
  * 只有「值本身带语义」的两种情况才上色并补形状——疲劳即将致命（err ▼）、进度达成（ok ▲）。
  */
-function counterSemantics(id: string, value: string): { cls?: 'good' | 'bad'; tone?: ShapeTone } {
+/**
+ * 徽章的语义上色。`deckLeft` 是**本侧**牌库剩余（CounterBadgeItem 带过来）：
+ * 疲劳危险色要按各自的牌库判断，此前两侧都读我方 `deck.totalRemaining`，
+ * 我方牌库见底时对手那枚疲劳徽章也跟着红一片。
+ *
+ * 这里没有 quest 分支：计数器表（COUNTER_SPECS）里没有 id 含 quest 的项，
+ * 任务进度是持续物行（EffectVM.kind==='quest'）的事，见 effectsSection。
+ */
+function counterSemantics(
+  id: string,
+  value: string,
+  deckLeft?: number,
+): { cls?: 'good' | 'bad'; tone?: ShapeTone } {
   if (id === 'fatigue') {
-    const left = liveState()?.deck?.totalRemaining ?? 99;
+    const left = deckLeft ?? 99;
     const dmg = Number(value);
     if (Number.isFinite(dmg) && (dmg > 1 || left <= 3)) return { cls: 'bad', tone: 'bad' };
-    return {};
-  }
-  if (id.toLowerCase().includes('quest')) {
-    const m = /^(\d+)\s*\/\s*(\d+)$/.exec(value);
-    if (m && Number(m[1]) >= Number(m[2])) return { cls: 'good', tone: 'good' };
   }
   return {};
 }
@@ -1307,8 +1340,8 @@ export function syncCounterTextPop(el: HTMLElement, title: string, body: string)
 }
 
 /** 徽章上色 / 形状 / 零值降级的统一落点（整建与原位 patch 共用） */
-function applyCounterTone(el: HTMLElement, id: string, value: string): void {
-  const { cls, tone } = counterSemantics(id, value);
+function applyCounterTone(el: HTMLElement, id: string, value: string, deckLeft?: number): void {
+  const { cls, tone } = counterSemantics(id, value, deckLeft);
   el.classList.toggle('good', cls === 'good');
   el.classList.toggle('bad', cls === 'bad');
   el.classList.toggle('zero', value === '0');
@@ -1317,7 +1350,7 @@ function applyCounterTone(el: HTMLElement, id: string, value: string): void {
   if (tone) el.append(shape(tone));
 }
 
-function counterBadge(spec: CounterSpec, value: string): HTMLElement {
+function counterBadge(spec: CounterSpec, value: string, deckLeft?: number): HTMLElement {
   const el = document.createElement('span');
   el.className = `counter-badge tone-${spec.tone}`;
   el.dataset.counter = spec.id;
@@ -1329,7 +1362,8 @@ function counterBadge(spec: CounterSpec, value: string): HTMLElement {
   val.className = 'counter-val';
   val.textContent = value;
   el.append(lab, val);
-  applyCounterTone(el, spec.id, value);
+  el.dataset.deckLeft = String(deckLeft ?? '');
+  applyCounterTone(el, spec.id, value, deckLeft);
   const detail = counterTipText(spec.id, label, value);
   setTip(el, detail);
   syncCounterTextPop(el, label, detail);
@@ -1363,7 +1397,7 @@ function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
     const value = spec.value(c, side, ctx);
     if (value == null) continue;
     if (!counterVis(spec.id, side, spec.auto(c, side, ctx))) continue;
-    out.push({ id: spec.id, value });
+    out.push({ id: spec.id, value, deckLeft: ctx.deckLeft });
   }
   return out;
 }
@@ -1416,7 +1450,7 @@ function renderCounterItems(
   for (const item of items.slice(0, shown)) {
     const spec = COUNTER_SPEC_BY_ID.get(item.id);
     if (!spec) continue;
-    const badge = counterBadge(spec, item.value);
+    const badge = counterBadge(spec, item.value, item.deckLeft);
     if (more) host.insertBefore(badge, more);
     else host.append(badge);
   }
@@ -1434,9 +1468,11 @@ function patchCounterValues(host: HTMLElement, items: readonly CounterBadgeItem[
     if (badge.dataset.counter !== item.id) return false;
     const val = badge.querySelector<HTMLElement>('.counter-val');
     if (!val) return false;
-    if (val.textContent !== item.value) {
+    // deckLeft 不上屏但决定上色：值没变也要重涂一次（疲劳危险色随本侧牌库）
+    if (val.textContent !== item.value || badge.dataset.deckLeft !== String(item.deckLeft ?? '')) {
       val.textContent = item.value;
-      applyCounterTone(badge, item.id, item.value);
+      badge.dataset.deckLeft = String(item.deckLeft ?? '');
+      applyCounterTone(badge, item.id, item.value, item.deckLeft);
       const label = t(`counter.${item.id}`);
       const detail = counterTipText(item.id, label, item.value);
       setTip(badge, detail);

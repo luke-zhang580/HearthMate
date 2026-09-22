@@ -22,6 +22,8 @@ type OppSummonedVM = import('../../shared/types.js').OppSummonedVM;
 
 type OppVM = import('../../shared/types.js').OppVM;
 
+type DeckKnownCardVM = import('../../shared/types.js').DeckKnownCardVM;
+
 type GameVM = import('../../shared/types.js').GameVM;
 
 type DiscoverCardVM = import('../../shared/types.js').DiscoverCardVM;
