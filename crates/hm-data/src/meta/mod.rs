@@ -368,6 +368,12 @@ pub struct MetaStatsDb {
     provenance: IndexMap<String, MetaMetricSource>,
     metric_sources: IndexMap<String, MetaCardSources>,
     last_loaded: Option<LoadedMeta>,
+    /// 已合入的云端条目（归一化 id → 已清洗的统计，逐次 [`MetaStatsDb::merge_external`] 累积）。
+    ///
+    /// CR-34：切演示模式 / 刷新卡库都会从 `last_loaded` 重建可见视图；以前重建即丢掉云 meta，
+    /// 而协调层的 `constructed_loaded` 仍为 true、不会重拉。现在重建后把这份重新套上；
+    /// 真要退回纯本地（换卡组作废云数据）时调 [`MetaStatsDb::clear_external`]。
+    cloud_overlay: IndexMap<String, MetaCardStats>,
     /// 演示模式（D5）：关闭（默认）时内置 `_sample` 合成数不进可见视图。
     demo_mode: bool,
     cap_warned: bool,
@@ -398,6 +404,17 @@ impl MetaStatsDb {
             self.restore(&loaded);
         }
         true
+    }
+
+    /// 丢掉已合入的云端条目（下一次重建可见视图时即退回纯本地）。
+    pub fn clear_external(&mut self) {
+        self.cloud_overlay.clear();
+    }
+
+    /// 是否挂着云端条目。
+    #[must_use]
+    pub fn has_external(&self) -> bool {
+        !self.cloud_overlay.is_empty()
     }
 
     /// 当前是否演示模式。
@@ -518,7 +535,17 @@ impl MetaStatsDb {
         entries.into_iter().take(MAX_META_CARDS).collect()
     }
 
+    /// 从一次加载结果重建可见视图，再把已合入的云端条目重新套上（CR-34）。
     fn restore(&mut self, loaded: &LoadedMeta) {
+        self.restore_local(loaded);
+        if !self.cloud_overlay.is_empty() {
+            let overlay = std::mem::take(&mut self.cloud_overlay);
+            self.apply_external(&overlay);
+            self.cloud_overlay = overlay;
+        }
+    }
+
+    fn restore_local(&mut self, loaded: &LoadedMeta) {
         // D5：演示模式关闭时 `_sample` 条目一律不进可见视图
         let hidden = |id: &str, loaded: &LoadedMeta| {
             !self.demo_mode && loaded.provenance.get(id) == Some(&MetaMetricSource::Sample)
@@ -609,7 +636,17 @@ impl MetaStatsDb {
         if external.is_empty() {
             return;
         }
-        for (id, entry) in &external {
+        self.apply_external(&external);
+        for (id, entry) in external {
+            let mut kept = self.cloud_overlay.shift_remove(&id).unwrap_or_default();
+            kept.replace_bundles(&entry);
+            self.cloud_overlay.insert(id, kept);
+        }
+    }
+
+    /// 把一批已清洗、已归一化的外部条目套到当前可见视图上。
+    fn apply_external(&mut self, external: &IndexMap<String, MetaCardStats>) {
+        for (id, entry) in external {
             let was_sample = self.provenance.get(id) == Some(&MetaMetricSource::Sample);
             // 样本字段不能混进真实条目：样本命中时从空对象开始
             let mut cur = if was_sample {
@@ -839,6 +876,36 @@ mod tests {
         );
         assert!(db.get("B").is_none(), "未覆盖的样本必须清掉");
         assert!(!db.is_sample());
+    }
+
+    #[test]
+    fn cloud_overlay_survives_demo_toggle_and_reload() {
+        // CR-34：切演示模式 / 刷新卡库（同签名重载）不能丢掉已合并的云 meta
+        let mut db = MetaStatsDb::new();
+        let src = [source("user", json!({ "cards": { "A": { "wr": 50 } } }))];
+        db.load_from_sources(&src, "sig", Some(false));
+        let mut cloud = IndexMap::new();
+        cloud.insert(
+            "A".to_string(),
+            MetaCardStats {
+                wr: Some(61.0),
+                wr_n: Some(500.0),
+                wr_reliable: Some(true),
+                ..MetaCardStats::default()
+            },
+        );
+        db.merge_external(&cloud);
+        assert_eq!(db.get("A").and_then(|s| s.wr), Some(61.0));
+        assert!(db.set_demo_mode(true));
+        assert_eq!(db.get("A").and_then(|s| s.wr), Some(61.0), "切演示模式");
+        db.load_from_sources(&src, "sig", Some(true));
+        assert_eq!(db.get("A").and_then(|s| s.wr), Some(61.0), "同签名重载");
+        db.load_from_sources(&src, "sig-2", Some(true));
+        assert_eq!(db.get("A").and_then(|s| s.wr), Some(61.0), "换签名重载");
+        assert_eq!(
+            db.to_source_map().get("A").and_then(|s| s.wr),
+            Some(MetaMetricSource::Cloud)
+        );
     }
 
     #[test]

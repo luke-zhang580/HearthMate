@@ -1540,6 +1540,8 @@ impl Stores {
         if invalidated {
             // 云端合并过的 meta 要退回纯本地，否则上一套卡组的原型会一直挂着。
             // `demo_mode` 必须照传设置里那一份：写死 false 会顺手把演示模式关掉。
+            // CR-34：重载默认保留云端条目（刷新卡库 / 切演示模式不丢），这里是真要作废。
+            write_or_recover(&self.meta).clear_external();
             self.reload_local_meta(demo_mode);
         }
         self.constructed_due.store(
@@ -1565,6 +1567,9 @@ impl Stores {
     /// 重载本地 meta（用户目录优先、内置模板兜底）并抬版本号。
     ///
     /// TS `reloadLocalMetaStats`：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
+    ///
+    /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
+    /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self, demo_mode: bool) {
         let sources: Vec<MetaStatsSource> = user_then_bundled(&self.paths, "meta-stats.json")
             .into_iter()
@@ -3535,6 +3540,40 @@ exports.RELATED_CARDS_DATA = {
             s.with_cloud_state(|st| !st.constructed_loaded && st.stats_fetched_at.is_none()),
             "牌表变化要作废旧云数据"
         );
+    }
+
+    /// CR-34：刷新卡库（同路径重载本地 meta）保留已合并的云 meta；换牌表作废时才退回纯本地。
+    #[test]
+    fn reload_local_meta_keeps_cloud_until_deck_invalidates() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.reload_local_meta(false);
+        let mut cloud = indexmap::IndexMap::new();
+        cloud.insert(
+            "CLOUD_ONLY_1".to_string(),
+            hm_data::meta::MetaCardStats {
+                wr: Some(61.0),
+                wr_n: Some(500.0),
+                wr_reliable: Some(true),
+                ..hm_data::meta::MetaCardStats::default()
+            },
+        );
+        super::write_or_recover(&s.meta).merge_external(&cloud);
+        let wr = |s: &Stores| s.with_meta(|m| m.get("CLOUD_ONLY_1").and_then(|st| st.wr));
+        assert_eq!(wr(&s), Some(61.0));
+        s.reload_local_meta(false); // refresh-cards
+        assert_eq!(wr(&s), Some(61.0), "刷新卡库不丢云 meta");
+        assert!(s.set_meta_demo_mode(true));
+        assert_eq!(wr(&s), Some(61.0), "切演示模式不丢云 meta");
+        let input = |card: &str| ConstructedInput {
+            preferred_card_ids: vec![card.to_string()],
+            mulligan: hm_data::cloud::parse::constructed_mulligan_slice_from(None, None),
+            format: "standard".to_string(),
+            hero_class: "MAGE".to_string(),
+        };
+        assert!(s.schedule_constructed_refresh(input("A"), true, 1_000));
+        assert!(s.schedule_constructed_refresh(input("B"), true, 2_000));
+        assert_eq!(wr(&s), None, "牌表变化作废云 meta");
     }
 
     /// 没有本帧候选、也没有可回放的上一帧：三选一直接缺省，不打分。
