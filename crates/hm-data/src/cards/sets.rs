@@ -149,13 +149,51 @@ pub fn parse_official_cards_page(json: &Value) -> Option<OfficialCardsPage> {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CardSetsCache {
     pub v: i64,
-    /// 派生时的 HearthstoneJSON build；build 未变就不必重新派生。
+    /// 旧字段：派生时的 HearthstoneJSON build。
+    ///
+    /// CR-32：以前标准 / 竞技场两份共用这一个章，竞技场派生落盘时会把它刷成当前 build，
+    /// 标准系列因此在整个 build 周期内不再刷新。现在读侧**不再信任**它（只认
+    /// `standardBuild` / `arenaBuild`，旧文件升级后标准系列重拉一次），写侧照旧写
+    /// `standardBuild` 的值，供回退到旧版本时沿用原口径（R2）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<i64>,
+    /// 标准系列派生时的 build；未变就不必重拉官网卡牌库。
+    #[serde(rename = "standardBuild", skip_serializing_if = "Option::is_none")]
+    pub standard_build: Option<i64>,
+    /// 竞技场系列派生时的 build（诊断用）。
+    #[serde(rename = "arenaBuild", skip_serializing_if = "Option::is_none")]
+    pub arena_build: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standard: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arena: Option<Vec<String>>,
+}
+
+/// 卡池种类（盖章时区分标准 / 竞技场）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardSetsPool {
+    Standard,
+    Arena,
+}
+
+impl CardSetsCache {
+    /// 当前版本的缓存体；旧字段 `build` 写成标准系列的章（R2：旧版本照读）。
+    #[must_use]
+    pub fn new(
+        standard_build: Option<i64>,
+        arena_build: Option<i64>,
+        standard: Option<Vec<String>>,
+        arena: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            v: CARD_SETS_CACHE_VERSION,
+            build: standard_build,
+            standard_build,
+            arena_build,
+            standard,
+            arena,
+        }
+    }
 }
 
 fn sanitize_set_list(v: Option<&Value>) -> Option<Vec<String>> {
@@ -182,7 +220,8 @@ pub fn decode_card_sets_cache(text: &str) -> Option<CardSetsCache> {
     if o.get("v").and_then(Value::as_i64) != Some(CARD_SETS_CACHE_VERSION) {
         return None;
     }
-    let build = o.get("build").and_then(Value::as_i64).filter(|n| *n > 0);
+    let stamp = |key: &str| o.get(key).and_then(Value::as_i64).filter(|n| *n > 0);
+    let build = stamp("build");
     let standard = sanitize_set_list(o.get("standard"));
     let arena = sanitize_set_list(o.get("arena"));
     if standard.is_none() && arena.is_none() {
@@ -191,6 +230,8 @@ pub fn decode_card_sets_cache(text: &str) -> Option<CardSetsCache> {
     Some(CardSetsCache {
         v: CARD_SETS_CACHE_VERSION,
         build,
+        standard_build: stamp("standardBuild"),
+        arena_build: stamp("arenaBuild"),
         standard,
         arena,
     })
@@ -317,15 +358,44 @@ mod tests {
 
     #[test]
     fn cache_serializes_without_absent_fields() {
-        let cache = CardSetsCache {
-            v: CARD_SETS_CACHE_VERSION,
-            build: None,
-            standard: Some(vec!["A".into(), "B".into(), "C".into()]),
-            arena: None,
-        };
+        let cache = CardSetsCache::new(
+            None,
+            None,
+            Some(vec!["A".into(), "B".into(), "C".into()]),
+            None,
+        );
         assert_eq!(
             serde_json::to_string(&cache).expect("serialize"),
             r#"{"v":1,"standard":["A","B","C"]}"#
+        );
+    }
+
+    #[test]
+    fn per_pool_build_stamps_round_trip_and_legacy_build_is_not_trusted() {
+        // CR-32：两份卡池各盖各的章；旧文件只有共用的 build 时，标准系列不认它
+        let cache = CardSetsCache::new(
+            Some(10),
+            Some(20),
+            Some(vec!["A".into(), "B".into(), "C".into()]),
+            None,
+        );
+        let text = serde_json::to_string(&cache).expect("serialize");
+        assert_eq!(
+            text,
+            r#"{"v":1,"build":10,"standardBuild":10,"arenaBuild":20,"standard":["A","B","C"]}"#,
+            "旧字段 build 写标准系列的章，旧版本照读"
+        );
+        let back = decode_card_sets_cache(&text).expect("decode");
+        assert_eq!(
+            (back.standard_build, back.arena_build),
+            (Some(10), Some(20))
+        );
+        let legacy = decode_card_sets_cache(r#"{"v":1,"build":10,"standard":["A","B","C"]}"#)
+            .expect("旧文件照读");
+        assert_eq!(legacy.standard.as_ref().map(Vec::len), Some(3));
+        assert_eq!(
+            legacy.standard_build, None,
+            "旧章可能被竞技场冒签，升级后重拉一次"
         );
     }
 }

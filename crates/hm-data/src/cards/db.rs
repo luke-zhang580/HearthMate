@@ -30,7 +30,7 @@ use crate::cards::firestone::{self, FirestonePack};
 use crate::cards::related::{self, related_data_entry_count, RelatedData, RelatedFetchError};
 use crate::cards::sets::{
     self, CardSetsPoolStatus, CardSetsSource, CardSetsStatus, ARENA_SETS_MIN_MATCHED,
-    CARD_SETS_CACHE_VERSION, STANDARD_SETS_MIN_MATCHED,
+    STANDARD_SETS_MIN_MATCHED,
 };
 use crate::cards::snapshot::{
     self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
@@ -401,7 +401,10 @@ pub struct CardsDb {
     derived_arena: Option<IndexSet<String>>,
     standard_sets_state: PoolState,
     arena_sets_state: PoolState,
-    card_sets_build: Option<i64>,
+    /// 标准系列上次派生时的 build（CR-32：与竞技场派生分开记，互不冒签）。
+    standard_sets_build: Option<i64>,
+    /// 竞技场系列上次派生时的 build（只记录，不做跳过判据）。
+    arena_sets_build: Option<i64>,
 
     arena_sentinel: ArenaSetsSentinelResult,
     secret_pool: Mutex<IndexMap<String, Vec<String>>>,
@@ -476,7 +479,8 @@ impl CardsDb {
             derived_arena: None,
             standard_sets_state: PoolState::default(),
             arena_sets_state: PoolState::default(),
-            card_sets_build: None,
+            standard_sets_build: None,
+            arena_sets_build: None,
             arena_sentinel: ArenaSetsSentinelResult::default(),
             secret_pool: Mutex::new(IndexMap::new()),
             gen_pool_cache: Mutex::new(IndexMap::new()),
@@ -1365,7 +1369,8 @@ impl CardsDb {
         let Some(cache) = sets::decode_card_sets_cache(&text) else {
             return;
         };
-        self.card_sets_build = cache.build;
+        self.standard_sets_build = cache.standard_build;
+        self.arena_sets_build = cache.arena_build;
         if let Some(standard) = cache.standard {
             self.derived_standard = Some(standard.into_iter().collect());
             self.standard_sets_state.source = CardSetsSource::Cache;
@@ -1376,7 +1381,8 @@ impl CardsDb {
         }
     }
 
-    fn save_card_sets_cache(&mut self) {
+    /// `pool` 是本次刚派生的那一份：只给它盖当前 build 的章，另一份沿用原章。
+    fn save_card_sets_cache(&mut self, pool: sets::CardSetsPool) {
         let sorted = |set: &Option<IndexSet<String>>| -> Option<Vec<String>> {
             set.as_ref().map(|s| {
                 let mut v: Vec<String> = s.iter().cloned().collect();
@@ -1384,14 +1390,21 @@ impl CardsDb {
                 v
             })
         };
-        let cache = sets::CardSetsCache {
-            v: CARD_SETS_CACHE_VERSION,
-            build: self.build,
-            standard: sorted(&self.derived_standard),
-            arena: sorted(&self.derived_arena),
+        let (standard_build, arena_build) = match pool {
+            sets::CardSetsPool::Standard => (self.build, self.arena_sets_build),
+            sets::CardSetsPool::Arena => (self.standard_sets_build, self.build),
         };
+        let cache = sets::CardSetsCache::new(
+            standard_build,
+            arena_build,
+            sorted(&self.derived_standard),
+            sorted(&self.derived_arena),
+        );
         match super::write_json_atomic(&self.card_sets_path(), &cache) {
-            Ok(()) => self.card_sets_build = self.build,
+            Ok(()) => {
+                self.standard_sets_build = standard_build;
+                self.arena_sets_build = arena_build;
+            }
             Err(err) => tracing::warn!("[cards] card sets cache persist failed: {err}"),
         }
     }
@@ -1421,7 +1434,7 @@ impl CardsDb {
                 if changed {
                     self.clear_pool_caches();
                 }
-                self.save_card_sets_cache();
+                self.save_card_sets_cache(sets::CardSetsPool::Arena);
                 changed
             }
         }
@@ -1437,7 +1450,7 @@ impl CardsDb {
         if !force
             && self.derived_standard.is_some()
             && self.build.is_some()
-            && self.card_sets_build == self.build
+            && self.standard_sets_build == self.build
         {
             return false;
         }
@@ -1471,7 +1484,7 @@ impl CardsDb {
                 if changed {
                     self.clear_pool_caches();
                 }
-                self.save_card_sets_cache();
+                self.save_card_sets_cache(sets::CardSetsPool::Standard);
                 if changed {
                     self.mark_changed();
                 }
@@ -2518,6 +2531,44 @@ mod tests {
         let db2 = db_in(&dir);
         assert_eq!(db2.arena_sets().len(), 4);
         assert_eq!(db2.card_sets_status().arena.source, CardSetsSource::Cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arena_derivation_does_not_stamp_standard_build() {
+        // CR-32：竞技场派生落盘时不能把标准系列的 build 盖章一起刷新
+        let dir = tmp_dir("sets-stamp");
+        std::fs::write(
+            dir.join("card-sets-v1.json"),
+            r#"{"v":1,"build":1,"standardBuild":1,"standard":["S_0","S_1","S_2"]}"#,
+        )
+        .expect("write");
+        let mut db = db_in(&dir);
+        let mut cards = Vec::new();
+        for i in 0..ARENA_SETS_MIN_MATCHED {
+            let mut c = card(&format!("A_{i}"), i as i64 + 1, 1.0);
+            c.set = Some(format!("SET_{}", i % 4));
+            cards.push(c);
+        }
+        db.load_from_array(cards);
+        db.build = Some(2); // 跨补丁：标准系列按 build 1 派生，理应重拉
+        let ids: Vec<String> = (0..ARENA_SETS_MIN_MATCHED)
+            .map(|i| format!("A_{i}"))
+            .collect();
+        assert!(db.apply_arena_discover_pool(&ids));
+        // 桩客户端没有路由官网 → 真去拉就会记一次失败
+        let stub = StubHttpClient::new();
+        assert!(!db.refresh_standard_sets(&stub, false));
+        assert_eq!(
+            db.card_sets_status().standard.failures,
+            1,
+            "标准系列必须在新 build 下重新派生"
+        );
+        // 盘上：竞技场盖新 build，标准仍是旧 build
+        let text = std::fs::read_to_string(dir.join("card-sets-v1.json")).expect("read");
+        let cache = sets::decode_card_sets_cache(&text).expect("decode");
+        assert_eq!(cache.standard_build, Some(1));
+        assert_eq!(cache.arena_build, Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
