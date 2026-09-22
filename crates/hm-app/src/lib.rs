@@ -146,6 +146,8 @@ pub fn run() {
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
     let smoke_result = smoke::parse_smoke_result_file(&argv);
+    // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
+    let smoke_probe = smoke::SmokeProbe::default();
 
     let mut builder = tauri::Builder::default();
 
@@ -169,12 +171,29 @@ pub fn run() {
                 .app_name(app::AUTOSTART_ENTRY_NAME)
                 .build(),
         )
-        .invoke_handler(ipc::handler())
+        .invoke_handler({
+            // 冒烟时在分发前记下就绪信号（只读命令名与窗口 label，不改命令本身）
+            let dispatch = ipc::handler();
+            let probe = smoke_probe.clone();
+            move |invoke| {
+                if smoke {
+                    probe.note_invoke(
+                        invoke.message.command(),
+                        invoke.message.webview_ref().label(),
+                    );
+                }
+                dispatch(invoke)
+            }
+        })
         .on_menu_event(|app, event| tray::on_menu_event(app, event.id().as_ref()))
         .setup(move |tauri_app| {
             app::boot(&tauri_app.handle().clone(), smoke);
             if smoke {
-                spawn_smoke_exit(tauri_app.handle().clone(), smoke_result.clone());
+                spawn_smoke_exit(
+                    tauri_app.handle().clone(),
+                    smoke_result.clone(),
+                    smoke_probe.clone(),
+                );
             }
             Ok(())
         })
@@ -236,23 +255,80 @@ fn show_native_error(title: &str, text: &str) {
     }
 }
 
-/// `--smoke`：等渲染层起来（或超时）后写结果文件并退出。
-fn spawn_smoke_exit(app: tauri::AppHandle, result_file: Option<std::path::PathBuf>) {
+/// `--smoke`：建悬浮层、显示两窗，等两者的渲染层都发出 `renderer-ready`（或超时）后写结果文件并退出。
+///
+/// 常规运行里悬浮层由 `app::boot_runtime`（事件循环 Ready 之后）按显隐策略补建；冒烟不起第二阶段，
+/// 所以这里直接排到主线程上建出来。两窗都 `show()`：隐藏的 webview 在部分平台上不导航 / 被节流，
+/// 判的是「装好的包能把两个页面跑起来」，不是显隐策略。
+fn spawn_smoke_exit(
+    app: tauri::AppHandle,
+    result_file: Option<std::path::PathBuf>,
+    probe: smoke::SmokeProbe,
+) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if let Err(e) = windows::create_overlay_window(&handle) {
+            tracing::error!("[smoke] 悬浮层建窗失败：{e}");
+        }
+        windows::show_main_window(&handle);
+        if let Some(w) = windows::overlay_window(&handle) {
+            let _ = w.show();
+        }
+    }) {
+        tracing::error!("[smoke] 排不进主线程：{e}");
+    }
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(
-            smoke::SMOKE_RENDERER_TIMEOUT_MS,
-        ))
-        .await;
-        // 主窗还在 = 页面没把进程带崩，算通过（渲染层真的画没画由截图测试管）
-        let ok = windows::main_window(&app).is_some();
+        let started = std::time::Instant::now();
+        let timeout = std::time::Duration::from_millis(smoke::SMOKE_RENDERER_TIMEOUT_MS);
+        let verdict = loop {
+            let ready = probe.ready_labels();
+            let verdict = smoke::smoke_verdict(
+                |l| tauri::Manager::get_webview_window(&app, l).is_some(),
+                &ready,
+            );
+            match verdict {
+                Ok(()) => break Ok(()),
+                Err(reason) if started.elapsed() >= timeout => {
+                    break Err(smoke::smoke_timeout_detail(
+                        smoke::SMOKE_RENDERER_TIMEOUT_MS,
+                        &reason,
+                    ))
+                }
+                Err(_) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        smoke::SMOKE_POLL_INTERVAL_MS,
+                    ))
+                    .await;
+                }
+            }
+        };
+        let ok = verdict.is_ok();
+        let ready = probe.ready_labels();
+        let mark = |label: &str| {
+            if ready.contains(label) {
+                "ok"
+            } else {
+                "fail"
+            }
+        };
         tracing::info!(
             "{}",
             smoke::smoke_coverage_line(&[
-                ("window", if ok { "ok" } else { "fail" }),
+                ("main", mark(windows::MAIN_LABEL)),
+                ("overlay", mark(windows::OVERLAY_LABEL)),
                 ("runtime", "skipped"),
             ])
         );
-        let code = smoke::finish(result_file.as_deref(), ok, (!ok).then_some("no-window"));
+        tracing::info!(
+            "[smoke] 用时 {} ms：{}",
+            started.elapsed().as_millis(),
+            verdict.as_ref().err().map_or("到齐", String::as_str)
+        );
+        let code = smoke::finish(
+            result_file.as_deref(),
+            ok,
+            verdict.as_ref().err().map(String::as_str),
+        );
         app::shutdown(&app);
         app.exit(code);
     });

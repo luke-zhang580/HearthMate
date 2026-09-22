@@ -39,10 +39,50 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # EN-13c：金标 bless 审计。fixtures/golden/** 有变动时必须同时提交 fixtures/golden/BLESS.allow，
+  # 并让 golden-diff-check 逐路径核对「只动了清单允许的地方」；无变动时脚本自己打印跳过。
+  # 只要 Node + git 历史，不装 Rust，ubuntu 1x 计费、通常 1 分钟内。
+  golden-audit:
+    name: golden bless audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 要 PR base / push before 那个提交的对象，浅克隆拿不到
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # 基线：PR 用 base 分支的提交（检出的是 refs/pull/N/merge，与 base 的差正好是本 PR 的改动）；
+      # push 用 before；新分支首推（before 全 0）退到与默认分支的 merge-base。
+      - name: Resolve audit base
+        id: base
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            base="$PR_BASE"
+          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          else
+            base="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"
+          fi
+          echo "审计基线：$base"
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: golden-diff-check --audit
+        run: node scripts/golden-diff-check.mjs --audit --base "${{ steps.base.outputs.sha }}"
+
   linux:
     name: fmt + clippy + test (ubuntu)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
+    # 30 → 45 分钟
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,10 +107,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-          components: rustfmt, clippy
+          # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
+          components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+      # 预编译二进制，不走 cargo install 源码编译
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
       # Tauri v2 的 Linux 依赖（WebKitGTK 4.1 / libsoup3 / appindicator / rsvg）
       - name: Install Tauri Linux deps
         run: |
@@ -81,6 +126,21 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
+      # EN-13c：Rust 覆盖率只作 artifact、不设阈值、不参与判绿（同 ci.yml 的 TS 覆盖率口径）。
+      # 放在 cargo test 之后单独跑而不是替换它：llvm-cov 缺省不跑 doctest，替换会悄悄缩小门禁面。
+      # 产物写进 target/（已 .gitignore），不影响下面的「工作区必须干净」。
+      # continue-on-error：测试已由上一步判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
+      - name: Coverage (cargo llvm-cov, lcov, no threshold)
+        continue-on-error: true
+        run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
+      - name: Upload Rust coverage (lcov)
+        if: ${{ !cancelled() && hashFiles('target/lcov.info') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage-lcov
+          path: target/lcov.info
+          if-no-files-found: warn
+          retention-days: 14
       # 契约守卫会把 ts-rs 导出物写进 src/shared/generated/（未入版本库）。
       # 它不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
@@ -100,7 +160,8 @@ jobs:
   windows:
     name: test + tauri build (windows)
     runs-on: windows-latest
-    timeout-minutes: 60
+    # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -140,7 +201,8 @@ jobs:
       # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
-      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）
+      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
+      # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
@@ -150,3 +212,104 @@ jobs:
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
+      # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
+      # 静默装 NSIS 包到 %RUNNER_TEMP%（不装进 Program Files，免得和别的作业 / 残留互相污染）。
+      # installMode=both 的包在静默模式下用 /CURRENTUSER 免 UAC；/D= 必须是最后一个参数且不带引号。
+      - name: Install NSIS package (silent)
+        id: install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'target/release/bundle/nsis 下找不到 *-setup.exe' }
+          $dir = Join-Path $env:RUNNER_TEMP 'hm-install'
+          Write-Host "安装 $($setup.Name) → $dir"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S', "/D=$dir" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "安装器退出码 $($p.ExitCode)" }
+          # 主程序名 = cargo 的 [[bin]] 名（tauri.conf 没设 mainBinaryName）
+          $exe = Join-Path $dir 'hearthmate.exe'
+          if (-not (Test-Path $exe)) {
+            Get-ChildItem -Recurse $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            throw "安装目录里没有 hearthmate.exe"
+          }
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+          "exe=$exe" >> $env:GITHUB_OUTPUT
+      # --smoke：主窗 + 悬浮层都发出 renderer-ready 才写 SMOKE_OK（上限 30 s，见 smoke.rs）。
+      # 这里再套 120 s 外层超时，防止进程卡死把作业拖到 timeout-minutes。
+      - name: Smoke (installed build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $result = Join-Path $env:RUNNER_TEMP 'hm-smoke.txt'
+          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' -ArgumentList '--smoke', "--smoke-result=$result" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'smoke 120 s 未退出' }
+          $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
+          Write-Host "退出码 $($p.ExitCode)，结果：$body"
+          if ($body -ne 'SMOKE_OK' -or $p.ExitCode -ne 0) { throw "smoke 失败：$body" }
+      # --replay 跑真实竞技场金标（与 crates/hm-app/tests/replay_e2e.rs 同一份夹具、同一组断言）。
+      # 带 --smoke 让进程判完即退；REPLAY_STATE 一行写到被重定向的 stdout（GUI 子系统进程在
+      # STARTF_USESTDHANDLES 下照样能写）。mtime 钉死同 replay_e2e：它是跨文件归并的日期锚。
+      - name: Replay golden (installed build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fx = 'fixtures/golden/power/real-arena-underground-2026-09-10'
+          $session = Join-Path $env:RUNNER_TEMP 'hm-replay/Logs/Hearthstone_2026_09_10_21_35_00'
+          New-Item -ItemType Directory -Force $session | Out-Null
+          foreach ($pair in @(@('input.log', 'Power.log'), @('decks.log', 'Decks.log'), @('arena.log', 'Arena.log'))) {
+            $to = Join-Path $session $pair[1]
+            Copy-Item (Join-Path $fx $pair[0]) $to
+            (Get-Item $to).LastWriteTimeUtc = [datetime]::new(2026, 9, 10, 23, 0, 0, [DateTimeKind]::Utc)
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'hm-replay.out'
+          $err = Join-Path $env:RUNNER_TEMP 'hm-replay.err'
+          $result = Join-Path $env:RUNNER_TEMP 'hm-replay-smoke.txt'
+          $power = Join-Path $session 'Power.log'
+          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' `
+            -ArgumentList '--smoke', "--smoke-result=$result", "--replay=$power" `
+            -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'replay 180 s 未退出' }
+          $line = Get-Content $out | Where-Object { $_.StartsWith('REPLAY_STATE ') } | Select-Object -First 1
+          if (-not $line) {
+            Write-Host '── stdout ──'; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -First 50
+            Write-Host '── stderr ──'; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 50
+            throw 'stdout 里没有 REPLAY_STATE 行'
+          }
+          $state = $line.Substring('REPLAY_STATE '.Length) | ConvertFrom-Json -Depth 100
+          $want = [ordered]@{
+            'game.result'   = @($state.game.result, 'WON')
+            'game.turn'     = @($state.game.turn, 12)
+            'game.gameType' = @($state.game.gameType, 'GT_UNDERGROUND_ARENA')
+            'game.inGame'   = @($state.game.inGame, $false)
+            'deck.source'   = @($state.deck.source, 'auto')
+            'deck.code'     = @($state.deck.code, 'AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA')
+            'deck.cards'    = @($state.deck.cards.Count, 25)
+          }
+          $bad = 0
+          foreach ($k in $want.Keys) {
+            $got, $exp = $want[$k]
+            if ("$got" -ne "$exp") { Write-Host "::error::$k = $got，期望 $exp"; $bad++ } else { Write-Host "ok $k = $got" }
+          }
+          if ($bad) { throw "REPLAY_STATE 有 $bad 项不符" }
+          $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
+          if ($body -ne 'SMOKE_OK') { throw "replay 附带的 smoke 失败：$body" }
+      # 静默卸载后安装目录必须删净。NSIS 卸载器会把自己拷到 %TEMP% 再异步执行，
+      # 原进程立即返回，所以轮询目录消失（上限 60 s）。
+      - name: Uninstall (silent) and verify clean
+        if: ${{ always() && steps.install.outputs.dir != '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = '${{ steps.install.outputs.dir }}'
+          $un = Join-Path $dir 'uninstall.exe'
+          if (-not (Test-Path $un)) { throw "找不到卸载器 $un" }
+          $p = Start-Process -FilePath $un -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
+          Write-Host "卸载器退出码 $($p.ExitCode)"
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path $dir) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $dir) {
+            Write-Host '残留：'
+            Get-ChildItem -Recurse -Force $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            throw "卸载后安装目录未删净：$dir"
+          }
+          Write-Host "安装目录已删净：$dir"

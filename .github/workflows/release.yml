@@ -1,0 +1,112 @@
+# 发布流水线（EN-11）：推 `v*` tag → 断言版本一致 → 出 msi + nsis → SHA256SUMS → draft Release。
+#
+# - 版本号：tag（去掉 v）== package.json == Cargo 工作区 == crates/hm-app/tauri.conf.json，
+#   由 scripts/check-versions.mjs 断言（三方一致平时也由 npm run build 末步的
+#   verify-production-build 锁住，这里只多一条 tag）；
+# - 只建 **draft**：人看过产物与校验和再手动发布。更新检查读的是 `releases/latest`，
+#   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
+# - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
+# - 门禁不在这里重跑：tag 指向的提交在推分支时已由 rust.yml（含 Windows 装包 smoke）与
+#   ci.yml 判过；windows-verify.yml 也在 v* tag 上触发。发布前确认那几条是绿的。
+#
+# 成本：windows runner 2x 计费，单次约 20–30 分钟真实时长；只在打 tag 时跑。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  # gh release create 要写 Release
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  # 发版不能半路被新推的同名 tag 取消掉（那样会留下半截 draft）
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  release:
+    name: build + draft release (windows)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 最先断言：版本不一致时不值得花二十分钟编译
+      - name: Verify tag == package.json == Cargo == tauri.conf
+        run: node scripts/check-versions.mjs --tag "${{ github.ref_name }}"
+      - name: Install node deps
+        run: npm ci --ignore-scripts
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+      # 版本与 rust.yml 同一处（升级 tauri 时两处一起改）
+      - name: Install tauri-cli
+        shell: bash
+        run: |
+          if cargo tauri --version 2>/dev/null | grep -qx 'tauri-cli 2.11.5'; then
+            echo "tauri-cli 2.11.5 已在缓存里"
+          else
+            cargo install tauri-cli --version 2.11.5 --locked
+          fi
+      # beforeBuildCommand 会先跑 `npm run build && npm run stage:tauri`（含 verify-production-build）
+      - name: tauri build (msi + nsis)
+        run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # 收集产物 + SHA256SUMS（`sha256sum -c` 兼容格式：小写十六进制、两个空格、LF、无 BOM）
+      - name: Collect installers and SHA256SUMS
+        id: collect
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'hm-release'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $files = @(Get-ChildItem target/release/bundle/msi/*.msi) + @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -lt 2) { throw "应有 msi + nsis 两个安装包，实得 $($files.Count)" }
+          $lines = foreach ($f in $files) {
+            Copy-Item $f.FullName $out
+            $hash = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          $sums = Join-Path $out 'SHA256SUMS'
+          [IO.File]::WriteAllText($sums, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+          Get-Content $sums | Write-Host
+          "dir=$out" >> $env:GITHUB_OUTPUT
+      - name: Upload release assets (workflow artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hearthmate-${{ github.ref_name }}
+          path: ${{ steps.collect.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 30
+      # --verify-tag：tag 必须已在远端（防止 gh 顺手在别的提交上新建一个同名 tag）
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ github.ref_name }}'
+          $dir = '${{ steps.collect.outputs.dir }}'
+          $assets = Get-ChildItem $dir | ForEach-Object { $_.FullName }
+          $notes = @"
+          HearthMate $tag（草稿，由 release.yml 自动生成）。
+
+          - 安装包未签名（签名是非目标，见 docs/ROADMAP.md §5），Windows SmartScreen 会提示「未知发布者」；
+          - 校验：下载后与 SHA256SUMS 比对（PowerShell：Get-FileHash -Algorithm SHA256 <文件>）。
+          "@
+          gh release create $tag --draft --verify-tag --title "HearthMate $tag" --notes $notes @assets
