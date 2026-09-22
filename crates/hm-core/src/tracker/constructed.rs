@@ -951,6 +951,9 @@ impl Tracker {
             *target_controller,
             *target_is_hero,
         );
+        if self.bg.bg_mode {
+            self.bg.bg_in_combat = true;
+        }
         if self.bg.bg_mode && self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
             self.with_bg_ctx(|ops, ctx| {
                 ops.snapshot_my_combat_board(ctx);

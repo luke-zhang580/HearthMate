@@ -1016,6 +1016,8 @@ impl Tracker {
         }
         // 战棋：我方回合开始 → 结束收集
         if self.bg.bg_mode && !was_my_turn && now_my_turn {
+            // 回到商店：出战斗，随从池占用恢复释放（CR-14）
+            self.bg.bg_in_combat = false;
             self.bg.bg_triples_frozen = false;
             self.with_bg_ctx(|ops, ctx| {
                 ops.commit_bg_board_snap(ctx);
