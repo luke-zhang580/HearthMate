@@ -983,8 +983,31 @@ mod tests {
                 .map(|p| format!("allow-{}", p.channel))
                 .collect();
             assert_eq!(perms, want, "{file} 的命令权限与登记面不一致");
+            // EN-08：非命令权限只准出现白名单里的几项（前端 `tauri/api.ts` 只用 core.invoke /
+            // convertFileSrc / event.listen；前两者不经 ACL），`core:default` 与任何插件权限都算越权。
+            let extra: BTreeSet<String> = json["permissions"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{file} 缺 permissions"))
+                .iter()
+                .map(|v| {
+                    v.as_str().unwrap_or_else(|| {
+                        panic!("{file} 的权限项必须是字符串（不接受带 scope 的对象）")
+                    })
+                })
+                .filter(|s| !s.starts_with("allow-"))
+                .map(str::to_string)
+                .collect();
+            let allowed: BTreeSet<String> = NON_COMMAND_PERMISSIONS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+            assert_eq!(extra, allowed, "{file} 的非命令权限超出白名单");
         }
     }
+
+    /// 三个窗口共用的非命令权限白名单（EN-08）。加一项之前先确认前端真的调用了对应 JS API。
+    const NON_COMMAND_PERMISSIONS: &[&str] =
+        &["core:event:allow-listen", "core:event:allow-unlisten"];
 
     #[test]
     fn policy_lookup_reports_args_and_validators() {
