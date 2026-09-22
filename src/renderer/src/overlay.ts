@@ -5,6 +5,7 @@ import { applySkinIfChanged } from './skin.js';
 import { installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
+import { refocusKey } from './shared/dom.js';
 import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import {
@@ -124,11 +125,24 @@ type OverlayFoldKey = string;
 function bindOverlayFold(head: HTMLElement, key: OverlayFoldKey): void {
   head.style.cursor = 'pointer';
   makeKeyboardClickable(head);
+  // 标题每帧随面板重建：展开态直接按当前折叠表写（UI-17），焦点身份给重建后找回用（UI-10）
+  head.setAttribute('aria-expanded', String(!overlayFold[key]));
+  head.dataset.focusKey = `fold:${key}`;
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     overlayFold[key] = !overlayFold[key];
-    render();
+    rerenderKeepingFocus(head);
   });
+}
+
+/**
+ * 折叠标题点击 / 回车后整面板重建：旧标题节点被换掉，键盘焦点会掉回 <body>。
+ * 重建前焦点在它身上，就按 data-focus-key 聚焦新节点（UI-10）。
+ */
+function rerenderKeepingFocus(head: HTMLElement): void {
+  const key = document.activeElement === head ? head.dataset.focusKey : undefined;
+  render();
+  if (key && !head.isConnected) refocusKey(document, key);
 }
 
 function overlayFoldMark(key: OverlayFoldKey): string {

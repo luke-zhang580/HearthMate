@@ -274,3 +274,49 @@ test('墓地展开态：阵亡随从只列一次，池归属改走徽章 + 行�
     );
   });
 });
+
+test('墓地区头：aria-expanded 跟折叠态；回车折叠后整块重建，键盘焦点落到新区头（UI-10 / UI-17）', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { initOverlayHud, graveSection, setGraveCollapsed } =
+      await importRenderer<HudModule>('overlayHud.js');
+    const state = makeState();
+    initSharedState(() => state);
+    const holder = (document.querySelector('#deck-body') ?? document.body) as HTMLElement;
+    /** 同 render：整块换掉区块节点 */
+    const mount = (): void => {
+      holder.replaceChildren();
+      const sec = graveSection('mine');
+      assert.ok(sec);
+      holder.append(sec);
+    };
+    initOverlayHud({
+      soloPanel: null,
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      render: mount,
+      scheduleRender: () => {},
+      makeKeyboardClickable: (el: HTMLElement) => {
+        el.tabIndex = 0;
+      },
+      bindOverlayFold: () => {},
+      overlayFoldMark: () => '',
+      overlayFold: {},
+      tEnum: (_p: string, raw?: string) => raw ?? '',
+      streamerMask: null,
+      streamerMaskBg: null,
+    });
+    setGraveCollapsed('mine', false);
+    mount();
+    const head = holder.querySelector<HTMLElement>('.grave-head')!;
+    assert.equal(head.getAttribute('aria-expanded'), 'true');
+    head.focus();
+    head.click();
+    const next = holder.querySelector<HTMLElement>('.grave-head')!;
+    assert.notEqual(next, head, '用例前提：区头节点确实被换掉了');
+    assert.equal(next.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, next, '折叠后焦点掉出了区头');
+  });
+});

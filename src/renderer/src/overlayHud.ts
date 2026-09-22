@@ -56,6 +56,7 @@ import {
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { isPointerHeld, resolvePendingPos } from './overlayFrame.js';
+import { refocusKey } from './shared/dom.js';
 import { hideTextPop, showTextPop } from './shared/cardPop.js';
 import {
   addMarks,
@@ -588,11 +589,16 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   head.textContent = fmt('overlay.graveyard', { n: total });
   chevronize(head, collapsed);
   ui.makeKeyboardClickable(head);
+  head.setAttribute('aria-expanded', String(!collapsed));
+  head.dataset.focusKey = `fold:grave:${side}`;
   head.addEventListener('click', (e) => {
     e.stopPropagation();
     if (side === 'mine') graveMineCollapsed = !graveMineCollapsed;
     else graveOppCollapsed = !graveOppCollapsed;
+    // 整面板重建会换掉这枚标题：焦点在它身上就按键聚焦新节点（UI-10）
+    const keep = document.activeElement === head;
     ui.render();
+    if (keep && !head.isConnected) refocusKey(document, `fold:grave:${side}`);
   });
   wrap.append(head);
 

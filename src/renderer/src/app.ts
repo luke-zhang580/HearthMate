@@ -1,6 +1,6 @@
 import { initMainBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
-import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
+import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
@@ -1569,6 +1569,8 @@ function bindNavEvents(): void {
   document.querySelectorAll<HTMLButtonElement>('.nav-btn[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activateTab(btn.dataset.tab ?? 'status');
+      // 切页后焦点落到新页 h1（UI-10）：否则键盘 / 读屏用户停在侧栏，不知道内容区换了
+      focusHeading(document.querySelector('.tab.active'));
     });
   });
   // 首屏把 aria-current 同步到 HTML 里已经 .active 的那一枚（§5.1）
