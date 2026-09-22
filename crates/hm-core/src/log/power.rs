@@ -2423,6 +2423,8 @@ impl PowerLogParser {
             Some(m) if m != "PLAYING" && m != "INVALID" => {
                 result = if m == "CONCEDED" { "LOST" } else { m }.to_owned();
             }
+            // 本地玩家都没认出来时没有「对手」可言：取第一个玩家的结果取反等于随机猜边（CR-11）
+            _ if local_pid == 0 => {}
             _ => {
                 // 反推：用对手的结果取反（对手投降 / 离开 = 我方胜）
                 for (pid, v) in &self.results_by_pid {
@@ -2589,6 +2591,42 @@ mod tests {
         );
         assert!(matches!(events.first(), Some(PowerEvent::GameStart { .. })));
         assert_eq!(p.debug_stats().players, 1);
+    }
+
+    /// CR-11：没认出本地玩家（`local_pid == 0`）时不能拿「第一个玩家的结果取反」当我方结果——
+    /// 那等于随机猜边，本地输了会显示「胜」。
+    #[test]
+    fn game_over_without_local_player_is_unknown() {
+        let mut p = PowerLogParser::new();
+        let events = feed(
+            &mut p,
+            &[
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=PLAYSTATE value=LOST",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE",
+            ],
+        );
+        let over = events
+            .iter()
+            .find_map(|e| match e {
+                PowerEvent::GameOver {
+                    result,
+                    local_resolved,
+                    ..
+                } => Some((result.clone(), *local_resolved)),
+                _ => None,
+            })
+            .expect("应发 GameOver");
+        assert_eq!(over, ("UNKNOWN".to_string(), false));
     }
 
     #[test]
