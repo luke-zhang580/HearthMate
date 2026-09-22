@@ -27,8 +27,7 @@ pub mod store;
 
 pub use deck_sync::{
     arena_pick_max_copies, clamp_arena_picks_by_copy_limits,
-    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, decode_arena_deckstring,
-    normalize_arena_picks, ArenaDeckDecode, DbfToCardId, DeckstringDecoder,
+    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, normalize_arena_picks,
     ARENA_DECK_SOURCE_RULES,
 };
 pub use events::{
