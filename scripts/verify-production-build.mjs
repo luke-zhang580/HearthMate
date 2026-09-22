@@ -42,10 +42,26 @@ const rootLock = lock.packages?.[''];
 
 assert.equal(lock.version, pkg.version, 'package-lock 顶层版本必须与 package.json 一致');
 assert.equal(rootLock?.version, pkg.version, 'package-lock 根包版本必须与 package.json 一致');
+// TD-04：运行时是 Tauri 的 WebView + Rust 宿主，node_modules 不进安装包，生产依赖应为零。
+// reference-data 只剩 bgTribes 测试拿它的 Race 枚举交叉核对，属于开发依赖。
+assert.deepEqual(
+  Object.keys(pkg.dependencies ?? {}),
+  [],
+  'package.json 不应再有生产依赖（node_modules 不进 Tauri 安装包）',
+);
+assert.deepEqual(
+  Object.keys(rootLock?.dependencies ?? {}),
+  [],
+  'package-lock 根包不应再有生产依赖',
+);
+assert.ok(
+  pkg.devDependencies?.['@firestone-hs/reference-data'],
+  'reference-data 应在 devDependencies（bgTribes 测试的交叉核对源）',
+);
 assert.equal(
-  rootLock?.dependencies?.['@firestone-hs/reference-data'],
-  pkg.dependencies?.['@firestone-hs/reference-data'],
-  'reference-data 必须是同步到 lockfile 的直接依赖',
+  rootLock?.devDependencies?.['@firestone-hs/reference-data'],
+  pkg.devDependencies?.['@firestone-hs/reference-data'],
+  'reference-data 必须是同步到 lockfile 的直接开发依赖',
 );
 assert.equal(rootLock?.engines?.node, pkg.engines?.node, 'Node engines 必须同步到 lockfile');
 

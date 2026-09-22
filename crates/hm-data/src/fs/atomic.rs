@@ -18,7 +18,7 @@
 //!
 //! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
 //! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
-//! 同步版连续重试 4 次（与 TS 一致：同步路径不 sleep），异步版按 5ms、10ms、20ms 退避。
+//! 连续重试 4 次（与 TS 同步版一致：不 sleep）。
 //!
 //! # TS → Rust 对应表
 //!
@@ -26,8 +26,7 @@
 //! | --- | --- |
 //! | `writeFileAtomic(file, data, {fsync})` | [`write_file_atomic`] |
 //! | `writeJsonAtomic(file, value, indent, opts)` | [`write_json_atomic`] |
-//! | `writeFileAtomicAsync` | [`write_file_atomic_async`] |
-//! | `writeJsonAtomicAsync` | [`write_json_atomic_async`] |
+//! | `writeFileAtomicAsync` / `writeJsonAtomicAsync` | 不移植（TD-04：Rust 侧无调用方；需要时在 `spawn_blocking` 里调同步版） |
 //! | `cleanupStaleTempFiles(dir, {baseName, nowMs, pid})` | [`cleanup_stale_temp_files`] |
 //! | `STALE_TEMP_MAX_AGE_MS` | [`STALE_TEMP_MAX_AGE_MS`] |
 
@@ -43,8 +42,6 @@ use super::FsError;
 
 /// rename 最多尝试次数（TS `RENAME_MAX_ATTEMPTS`）。
 const RENAME_MAX_ATTEMPTS: u32 = 4;
-/// 异步版 rename 退避基数（TS `RENAME_RETRY_BASE_DELAY_MS`）；同步版不 sleep。
-const RENAME_RETRY_BASE_DELAY_MS: u64 = 5;
 /// 读重试次数（TS `READ_MAX_ATTEMPTS`）。
 const READ_MAX_ATTEMPTS: u32 = 3;
 
@@ -281,85 +278,6 @@ pub fn write_json_atomic<T: Serialize>(
 ) -> Result<(), FsError> {
     let bytes = to_json_bytes(value, indent)?;
     write_file_atomic(file, &bytes, opts)
-}
-
-/// 异步原子写（TS `writeFileAtomicAsync`）：大文件不在主线程同步写；
-/// rename 退避用真正的定时器而非阻塞等待。语义与 [`write_file_atomic`] 相同。
-///
-/// # Errors
-/// 同 [`write_file_atomic`]。
-pub async fn write_file_atomic_async(
-    file: &Path,
-    data: &[u8],
-    opts: AtomicWriteOptions,
-) -> Result<(), FsError> {
-    let dir = parent_dir(file);
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| FsError::io("mkdir", &dir, e))?;
-    let tmp = temp_path(file)?;
-    let result = write_file_atomic_async_inner(file, &tmp, data, opts).await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&tmp).await;
-    }
-    result
-}
-
-async fn write_file_atomic_async_inner(
-    file: &Path,
-    tmp: &Path,
-    data: &[u8],
-    opts: AtomicWriteOptions,
-) -> Result<(), FsError> {
-    {
-        use tokio::io::AsyncWriteExt;
-        let mut handle = tokio::fs::File::create(tmp)
-            .await
-            .map_err(|e| FsError::io("create", tmp, e))?;
-        handle
-            .write_all(data)
-            .await
-            .map_err(|e| FsError::io("write", tmp, e))?;
-        if opts.fsync {
-            if let Err(e) = handle.sync_all().await {
-                let tolerated = matches!(e.kind(), io::ErrorKind::PermissionDenied)
-                    || e.raw_os_error()
-                        .is_some_and(|c| c == 1 || c == 9 || c == 13 || c == 5);
-                if !tolerated {
-                    return Err(FsError::io("fsync", tmp, e));
-                }
-            }
-        }
-    }
-    let mut attempt = 1;
-    loop {
-        match tokio::fs::rename(tmp, file).await {
-            Ok(()) => break,
-            Err(e) => {
-                if attempt >= RENAME_MAX_ATTEMPTS || !retryable_rename_error(&e) {
-                    return Err(FsError::io("rename", file, e));
-                }
-                let delay = RENAME_RETRY_BASE_DELAY_MS * (1u64 << (attempt - 1));
-                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-                attempt += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// 异步原子写 JSON（TS `writeJsonAtomicAsync`）。
-///
-/// # Errors
-/// 同 [`write_json_atomic`]。
-pub async fn write_json_atomic_async<T: Serialize>(
-    file: &Path,
-    value: &T,
-    indent: Option<usize>,
-    opts: AtomicWriteOptions,
-) -> Result<(), FsError> {
-    let bytes = to_json_bytes(value, indent)?;
-    write_file_atomic_async(file, &bytes, opts).await
 }
 
 /// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。

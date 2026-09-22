@@ -48,7 +48,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --ignore-scripts
-      # 生产依赖只有 2 个（Firestone 引擎与参考数据），保持阻塞门禁。
+      # 生产依赖为零（TD-04：node_modules 不进 Tauri 安装包，reference-data 已降为开发依赖）；
+      # 保留这一步作阻塞门禁，防止有人把运行时依赖加回 dependencies。
       - run: npm audit --omit=dev
       - run: npm test
       - run: npm run build
