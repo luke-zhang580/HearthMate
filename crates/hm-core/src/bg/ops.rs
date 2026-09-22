@@ -1250,7 +1250,7 @@ impl BgOps {
             tag,
             value,
             card_type,
-            ..
+            zone,
         } = ev
         else {
             return;
@@ -1267,6 +1267,12 @@ impl BgOps {
                     || card_type.as_deref() == Some("HERO")
                     || (card_type.is_none() && !card_id.is_empty() && looks_like_bg_hero(card_id));
                 if as_hero {
+                    // 英雄三选一候选在 HAND 里带印刷 HEALTH：只有在场（PLAY）的英雄才登记，
+                    // 否则第一个候选会被当成「我的英雄」、真选的反被拒收（CR-17）。
+                    // 区缺省（日志没给 ZONE）按旧口径放行
+                    if zone.as_deref().is_some_and(|z| z != "PLAY") {
+                        return;
+                    }
                     let Some(eid) = self.ensure_bg_hero(*entity_id, card_id, *controller, ctx)
                     else {
                         return;
@@ -2906,5 +2912,58 @@ mod tests {
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(60, "TB_BaconUps_079", 1, "SETASIDE", "HAND"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
+    }
+
+    fn hero_tag(
+        entity_id: i64,
+        card_id: &str,
+        tag_name: &str,
+        value: i64,
+        zone: &str,
+    ) -> PowerEvent {
+        PowerEvent::EntityTag {
+            entity_id,
+            controller: 1,
+            card_id: card_id.to_string(),
+            tag: tag_name.to_string(),
+            value,
+            card_type: Some("HERO".to_string()),
+            zone: Some(zone.to_string()),
+        }
+    }
+
+    /// CR-17：英雄三选一候选在 HAND 里带印刷 HEALTH；不判区就走英雄路径会把第一个候选
+    /// 登记成「我的英雄」，真选的那个反被当成重复拒收。
+    #[test]
+    fn hero_candidates_in_hand_do_not_claim_my_hero() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &hero_tag(70, "TB_BaconShop_HERO_11", "HEALTH", 30, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(71, "TB_BaconShop_HERO_12", "HEALTH", 40, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(71, "TB_BaconShop_HERO_12", "ARMOR", 5, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(80, "TB_BaconShop_HERO_12", "HEALTH", 40, "PLAY"),
+        );
+        assert_eq!(h.ops.session().bg_my_hero_eid, 80, "场上的英雄才是我的英雄");
+        assert!(!h.ops.session().heroes_bg.contains_key(&70));
+        assert!(!h.ops.session().heroes_bg.contains_key(&71));
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let mine: Vec<&str> = vm
+            .heroes
+            .iter()
+            .filter(|x| x.is_mine == Some(true))
+            .map(|x| x.hero_card_id.as_str())
+            .collect();
+        assert_eq!(mine, vec!["TB_BaconShop_HERO_12"]);
     }
 }
