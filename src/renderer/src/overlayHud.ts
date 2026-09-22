@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFp } from './shared/schedule.js';
-import type { CardRowOpts } from './shared/cardRow.js';
+import type { CardRowOpts, RowMark } from './shared/cardRow.js';
 import { metaOf, turnTimerTone, turnProgressPct } from './overlayMath.js';
 import { formatMmSs } from '../../shared/format.js';
 import {
@@ -73,7 +73,7 @@ import {
   streamerMaskWithinWindow,
 } from '../../shared/streamer.js';
 import { isBattlegroundsType } from '../../shared/matches.js';
-import type { OverlayRatioPos } from '../../shared/types.js';
+import type { GravePoolBadgeVM, OverlayRatioPos } from '../../shared/types.js';
 
 interface OverlayHudHost {
   soloPanel: string | null;
@@ -532,9 +532,23 @@ export function patchHeroHp(): void {
   });
 }
 
-/** 墓地机制池徽章 / 子列表规格：键表来自 shared GRAVE_POOL_KEYS（单源，O-18） */
+/** 墓地机制池徽章规格：键表来自 shared GRAVE_POOL_KEYS（单源，O-18） */
 const GRAVE_POOL_SPECS: readonly { key: (typeof GRAVE_POOL_KEYS)[number]; locale: string }[] =
   GRAVE_POOL_KEYS.map((key) => ({ key, locale: `grave.pool.${key}` }));
+
+const EMPTY_CARD_IDS: ReadonlySet<string> = new Set<string>();
+
+/**
+ * 机制池的 cardId 集合，供阵亡行挂标记。对手侧没有池数据（VM 只统计我方），
+ * 返回空集合让 `has()` 恒假，调用处不必再写一次 side 判断。
+ */
+function gravePoolCardIds(
+  side: 'mine' | 'opp',
+  pool: GravePoolBadgeVM | undefined,
+): ReadonlySet<string> {
+  if (side !== 'mine' || !pool?.cards?.length) return EMPTY_CARD_IDS;
+  return new Set(pool.cards.map((c) => c.cardId));
+}
 
 /** 面板末尾的可折叠墓地区块 */
 export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
@@ -580,36 +594,26 @@ export function graveSection(side: 'mine' | 'opp'): HTMLElement | null {
   }
 
   if (!collapsed) {
-    if (side === 'mine' && pools) {
-      for (const s of GRAVE_POOL_SPECS) {
-        const p = pools[s.key];
-        if (!p?.cards?.length) continue;
-        const sub = document.createElement('div');
-        sub.className = 'sep grave-sub';
-        sub.textContent = fmt(s.locale, { n: p.count });
-        wrap.append(sub);
-        for (const c of p.cards) {
-          wrap.append(
-            ui.mkRow({
-              cost: c.cost,
-              name: c.name,
-              right: timesCountLabel(c.count),
-              cardId: c.cardId,
-            }),
-          );
-        }
-      }
-    }
     const died = cards.filter((c) => c.kind === 'died');
     const discarded = cards.filter((c) => c.kind === 'discarded');
     const milled = cards.filter((c) => c.kind === 'milled');
+    // 机制池不再各铺一遍子列表（resurrect 池 = 全部阵亡随从，逐池铺会让每只随从至少
+    // 出现两次、亡语鱼人四次）。改为一只随从只列一次，池归属退化成行内标记 + 区头徽章。
+    const deathrattleIds = gravePoolCardIds(side, pools?.deathrattle);
+    const murlocIds = gravePoolCardIds(side, pools?.murloc);
     for (const c of died) {
+      const marks: RowMark[] = [];
+      if (deathrattleIds.has(c.cardId)) {
+        marks.push({ id: 'i-skull', label: t('grave.mark.deathrattle') });
+      }
+      if (murlocIds.has(c.cardId)) marks.push({ id: 'i-tribe', label: t('grave.mark.murloc') });
       wrap.append(
         ui.mkRow({
           cost: c.cost,
           name: c.name,
           right: timesCountLabel(c.count),
           cardId: c.cardId,
+          marks: marks.length ? marks : undefined,
         }),
       );
     }

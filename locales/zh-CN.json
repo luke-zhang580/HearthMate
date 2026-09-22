@@ -625,6 +625,8 @@
   "grave.pool.resurrect": "可复活随从 {n}",
   "grave.pool.deathrattle": "亡语 {n}",
   "grave.pool.murloc": "鱼人 {n}",
+  "grave.mark.deathrattle": "亡语",
+  "grave.mark.murloc": "鱼人",
   "pop.related": "衍生牌",
   "pop.pinnedHint": "已固定 · Ctrl 或点击取消",
   "pop.sources": "来源",

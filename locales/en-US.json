@@ -625,6 +625,8 @@
   "grave.pool.resurrect": "Resurrectable {n}",
   "grave.pool.deathrattle": "Deathrattle {n}",
   "grave.pool.murloc": "Murloc {n}",
+  "grave.mark.deathrattle": "Deathrattle",
+  "grave.mark.murloc": "Murloc",
   "pop.related": "Generated",
   "pop.pinnedHint": "Pinned · Ctrl or click to close",
   "pop.sources": "Created by",
