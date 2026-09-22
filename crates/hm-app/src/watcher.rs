@@ -273,6 +273,23 @@ fn error_label(e: &std::io::Error) -> String {
         .map_or_else(|| e.to_string(), |c| format!("os error {c}"))
 }
 
+/// 冷启动追赶 / 整文件重放的失败原因（TD-12）。
+///
+/// `Display` 与改造前的错误串逐字相同：它进 `Slot::last_error`，随 `hs.logIngestError`
+/// 上屏，也是 `--replay` 冒烟的报错行。
+#[derive(Debug, thiserror::Error)]
+pub enum CatchupError {
+    /// 读文件失败：有 errno 时只给 `os error N`（[`error_label`]，避免把本机路径带上屏）。
+    #[error("{}", error_label(.0))]
+    Read(std::io::Error),
+    /// 行首 / 标记扫描失败（`hm_core::log::tail` 的错误原文）。
+    #[error("{0}")]
+    Scan(hm_core::log::tail::TailError),
+    /// `--replay` 指向的 `Power.log` 不存在。
+    #[error("读不到 {}", .0.display())]
+    MissingPowerLog(PathBuf),
+}
+
 /* ─────────────────────────── 追赶槽 ─────────────────────────── */
 
 /// 一个文件的冷启动追赶状态（TS `CatchupSlot`）。
@@ -307,9 +324,9 @@ impl Slot {
     }
 
     /// 记一次失败；用完预算（5 次或 8 s）返回 `true`，调用方跳到文件尾只做增量。
-    fn note_failure(&mut self, error: String, now: i64) -> bool {
+    fn note_failure(&mut self, error: CatchupError, now: i64) -> bool {
         self.failures = self.failures.saturating_add(1);
-        self.last_error = Some(error);
+        self.last_error = Some(error.to_string());
         if self.first_failure_at == 0 {
             self.first_failure_at = now;
         }
@@ -686,7 +703,7 @@ impl LogWatcher {
     }
 
     /// 整读一个小文件（TS `readCatchupWholeFile`）：超 8 MiB 只取尾部。
-    fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, String> {
+    fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, CatchupError> {
         let path = self.tails[idx].path.clone();
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
@@ -694,23 +711,23 @@ impl LogWatcher {
                 self.tail(idx).seek_to(0);
                 return Ok(Vec::new());
             }
-            Err(e) => return Err(error_label(&e)),
+            Err(e) => return Err(CatchupError::Read(e)),
         };
         self.tails[idx].anchor_ms = mtime_ms(&meta);
         let size = meta.len();
-        let mut file = File::open(&path).map_err(|e| error_label(&e))?;
+        let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let hinted = tail::whole_catchup_start(size, MAX_WHOLE_CATCHUP_BYTES);
         let start = if hinted == 0 {
             0
         } else {
             tail::find_line_start(&mut file, hinted, hinted.saturating_sub(64 * 1024))
-                .map_err(|e| e.to_string())?
+                .map_err(CatchupError::Scan)?
                 .unwrap_or(hinted)
         };
         file.seek(SeekFrom::Start(start))
-            .map_err(|e| error_label(&e))?;
+            .map_err(CatchupError::Read)?;
         let mut buf = Vec::new();
-        file.read_to_end(&mut buf).map_err(|e| error_label(&e))?;
+        file.read_to_end(&mut buf).map_err(CatchupError::Read)?;
         let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
         let lines = splitter.push(start, &buf);
         self.tail(idx).seek_to(splitter.line_boundary().max(start));
@@ -718,7 +735,7 @@ impl LogWatcher {
     }
 
     /// TS `catchupPowerLog`：定位回放起点，再分块回放。
-    async fn catchup_power(&mut self, app: &AppHandle) -> Result<(), String> {
+    async fn catchup_power(&mut self, app: &AppHandle) -> Result<(), CatchupError> {
         let path = self.tails[POWER].path.clone();
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
@@ -727,12 +744,12 @@ impl LogWatcher {
                 self.finish_catchup(app);
                 return Ok(());
             }
-            Err(e) => return Err(error_label(&e)),
+            Err(e) => return Err(CatchupError::Read(e)),
         };
         let size = meta.len();
         let power_anchor = mtime_ms(&meta);
         self.tails[POWER].anchor_ms = power_anchor;
-        let mut file = File::open(&path).map_err(|e| error_label(&e))?;
+        let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let scan_min = size.saturating_sub(MAX_REVERSE_SCAN_BYTES);
 
         self.begin_phase(CatchupPhase::Scan, size - scan_min);
@@ -741,7 +758,7 @@ impl LogWatcher {
         // 正扫窗口内**全部** CREATE_GAME 取最早一局（L1）；没有就回退 GameState 的
         // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`（CR-05）。
         let located = tail::locate_power_catchup_start(&mut file, size, scan_min)
-            .map_err(|e| e.to_string())?;
+            .map_err(CatchupError::Scan)?;
         self.note_chunk(size - scan_min);
         self.publish_progress(app, false);
         tokio::task::yield_now().await;
@@ -774,7 +791,7 @@ impl LogWatcher {
     }
 
     /// 窗口内没有任何对局标记：跳到文件尾，只发存量 Decks（TS `finishSkip`）。
-    fn skip_power(&mut self, app: &AppHandle, size: u64) -> Result<(), String> {
+    fn skip_power(&mut self, app: &AppHandle, size: u64) -> Result<(), CatchupError> {
         self.tail(POWER).seek_to(size);
         self.finish_catchup(app);
         Ok(())
@@ -788,7 +805,7 @@ impl LogWatcher {
         start: u64,
         end: u64,
         power_anchor: i64,
-    ) -> Result<u64, String> {
+    ) -> Result<u64, CatchupError> {
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
         let decks_anchor = self.tz.anchor_to_wall(self.pending_decks_anchor);
         let power_wall = self.tz.anchor_to_wall(power_anchor);
@@ -831,14 +848,14 @@ impl LogWatcher {
         file: &mut File,
         before: u64,
         scan_min: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), CatchupError> {
         let latest = tail::scan_last_any_marker(
             file,
             before,
             &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK],
             scan_min,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(CatchupError::Scan)?;
         tokio::task::yield_now().await;
         let Some((marker, pos)) = latest else {
             if scan_min > 0 {
@@ -852,7 +869,7 @@ impl LogWatcher {
             return Ok(());
         }
         let Some(line_start) =
-            tail::find_line_start(file, pos, scan_min).map_err(|e| e.to_string())?
+            tail::find_line_start(file, pos, scan_min).map_err(CatchupError::Scan)?
         else {
             self.spectate_guard = true;
             with_engine(app, |e| e.set_spectate_guard(true));
@@ -860,9 +877,9 @@ impl LogWatcher {
         };
         // 真实观战 Begin 行：作为追赶的**开头**重放一行
         file.seek(SeekFrom::Start(line_start))
-            .map_err(|e| error_label(&e))?;
+            .map_err(CatchupError::Read)?;
         let mut buf = vec![0u8; usize::try_from(pos - line_start + 256).unwrap_or(256)];
-        let read = file.read(&mut buf).map_err(|e| error_label(&e))?;
+        let read = file.read(&mut buf).map_err(CatchupError::Read)?;
         buf.truncate(read);
         let text = String::from_utf8_lossy(&buf);
         if let Some(line) = text.lines().next().filter(|l| !l.is_empty()) {
@@ -929,7 +946,7 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     power_anchor: i64,
     feed: &mut (dyn FnMut(ReplayOut) + Send),
     on_chunk: &mut (dyn FnMut(u64) + Send),
-) -> Result<u64, String> {
+) -> Result<u64, CatchupError> {
     let power_scan = if decks.is_empty() {
         None
     } else {
@@ -952,7 +969,7 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
             Ok(n) => n,
             Err(e) => {
                 *decks = interleave.into_decks();
-                return Err(error_label(&e));
+                return Err(CatchupError::Read(e));
             }
         };
         buf.truncate(read);
@@ -979,7 +996,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     start: u64,
     end: u64,
-) -> Result<tail::TickRollbackCounter, String> {
+) -> Result<tail::TickRollbackCounter, CatchupError> {
     let mut counter = tail::TickRollbackCounter::new();
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
@@ -988,7 +1005,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
         let read = reader
             .seek(SeekFrom::Start(plan.start))
             .and_then(|_| reader.read(&mut buf))
-            .map_err(|e| error_label(&e))?;
+            .map_err(CatchupError::Read)?;
         buf.truncate(read);
         for line in splitter.push(plan.start, &buf) {
             counter.push(hm_core::log::time::log_time_ticks(&line));
@@ -1072,10 +1089,13 @@ pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionA
 ///
 /// # Errors
 ///
-/// 读不到 `Power.log` 时返回错误串；其余三个文件缺失按空处理（炉石不一定生成）。
-pub fn replay_log_file(engine: &mut crate::engine::Engine, power_log: &Path) -> Result<(), String> {
+/// 读不到 `Power.log` 时返回 [`CatchupError::MissingPowerLog`]；其余三个文件缺失按空处理（炉石不一定生成）。
+pub fn replay_log_file(
+    engine: &mut crate::engine::Engine,
+    power_log: &Path,
+) -> Result<(), CatchupError> {
     if !power_log.is_file() {
-        return Err(format!("读不到 {}", power_log.display()));
+        return Err(CatchupError::MissingPowerLog(power_log.to_path_buf()));
     }
     let dir = power_log.parent().unwrap_or(Path::new("."));
     let drain = |path: PathBuf| -> (Vec<String>, i64) {
@@ -1338,17 +1358,32 @@ mod tests {
         s.reset();
         for i in 1..5 {
             assert!(
-                !s.note_failure("boom".to_string(), 1000 + i),
+                !s.note_failure(
+                    super::CatchupError::Read(std::io::Error::other("boom")),
+                    1000 + i
+                ),
                 "第 {i} 次不该降级"
             );
         }
-        assert!(s.note_failure("boom".to_string(), 1005), "第 5 次用完预算");
+        assert!(
+            s.note_failure(
+                super::CatchupError::Read(std::io::Error::other("boom")),
+                1005
+            ),
+            "第 5 次用完预算"
+        );
         assert!(s.degraded && !s.pending);
         // 时间预算：一次失败但超过 8 s 也降级
         let mut s2 = super::Slot::new("Decks.log");
         s2.reset();
-        assert!(!s2.note_failure("boom".to_string(), 1_000));
-        assert!(s2.note_failure("boom".to_string(), 1_000 + super::CATCHUP_FAIL_BUDGET_MS));
+        assert!(!s2.note_failure(
+            super::CatchupError::Read(std::io::Error::other("boom")),
+            1_000
+        ));
+        assert!(s2.note_failure(
+            super::CatchupError::Read(std::io::Error::other("boom")),
+            1_000 + super::CATCHUP_FAIL_BUDGET_MS
+        ));
     }
 
     #[test]
@@ -1448,5 +1483,19 @@ mod tests {
         assert_eq!(error_label(&e), "os error 13");
         let e2 = std::io::Error::other("boom");
         assert_eq!(error_label(&e2), "boom");
+    }
+
+    /// TD-12：`CatchupError` 的 `Display` 与原错误串逐字相同（进 `logIngestError` 上屏）。
+    #[test]
+    fn catchup_error_display_matches_legacy_strings() {
+        use super::CatchupError;
+        let read = CatchupError::Read(std::io::Error::from_raw_os_error(13));
+        assert_eq!(read.to_string(), "os error 13");
+        let scan = CatchupError::Scan(hm_core::log::tail::TailError::Io(std::io::Error::other(
+            "x",
+        )));
+        assert_eq!(scan.to_string(), "读日志分块失败：x");
+        let missing = CatchupError::MissingPowerLog(std::path::PathBuf::from("/nope/Power.log"));
+        assert_eq!(missing.to_string(), "读不到 /nope/Power.log");
     }
 }

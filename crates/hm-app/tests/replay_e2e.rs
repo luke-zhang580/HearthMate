@@ -384,5 +384,5 @@ fn replay_reports_missing_power_log() {
     let cards = snapshot_cards(&tmp.path().join("cache"));
     let mut engine = Engine::new(cards, "zhCN", &rules_dir());
     let err = replay_log_file(&mut engine, &tmp.path().join("nope/Power.log")).expect_err("该报错");
-    assert!(err.contains("Power.log"), "{err}");
+    assert!(err.to_string().contains("Power.log"), "{err}");
 }

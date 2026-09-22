@@ -526,11 +526,15 @@ fn skin_preset_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Valu
         crate::logging::now_ms(),
     ) {
         Ok(index) => preset_reply(&index),
-        Err(e) => {
-            tracing::warn!("[skin] 读取预设失败：{e}");
-            reply::write()
-        }
+        Err(e) => skin_error_reply("读取预设", &e),
     }
+}
+
+/// `skin-preset-*` 的统一出口（TD-12）：任何 [`crate::skin_presets::SkinPresetError`]
+/// 都回错误码 `write`（前端依赖），原因只进日志。
+fn skin_error_reply(action: &str, e: &crate::skin_presets::SkinPresetError) -> Value {
+    tracing::warn!("[skin] {action}失败：{e}");
+    reply::write()
 }
 
 #[tauri::command]
@@ -569,10 +573,7 @@ fn skin_preset_save_blocking(
         crate::logging::now_ms(),
     ) {
         Ok(selection) => preset_reply(&selection),
-        Err(e) => {
-            tracing::warn!("[skin] 保存预设失败：{e}");
-            reply::write()
-        }
+        Err(e) => skin_error_reply("保存预设", &e),
     }
 }
 
@@ -606,10 +607,7 @@ fn skin_preset_rename_blocking(
         crate::logging::now_ms(),
     ) {
         Ok(preset) => json!({ "ok": true, "preset": preset }),
-        Err(e) => {
-            tracing::warn!("[skin] 重命名预设失败：{e}");
-            reply::write()
-        }
+        Err(e) => skin_error_reply("重命名预设", &e),
     }
 }
 
@@ -645,10 +643,7 @@ fn skin_preset_select_blocking(
             crate::app::broadcast(&app);
             preset_reply(&selection)
         }
-        Err(e) => {
-            tracing::warn!("[skin] 选择预设失败：{e}");
-            reply::write()
-        }
+        Err(e) => skin_error_reply("选择预设", &e),
     }
 }
 
@@ -714,8 +709,7 @@ fn skin_preset_delete_blocking(
                 tracing::warn!("[skin] 删除失败后的设置回滚也失败");
             }
         }
-        tracing::warn!("[skin] 删除预设失败：{e}");
-        return reply::write();
+        return skin_error_reply("删除预设", &e);
     }
     crate::app::broadcast(&app);
     reply::ok_flag(true)
@@ -725,6 +719,14 @@ fn skin_preset_delete_blocking(
 mod tests {
     use super::is_skin_import_name;
     use std::path::Path;
+
+    /// TD-12：皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
+    #[test]
+    fn skin_errors_reply_write_code() {
+        let out =
+            super::skin_error_reply("保存预设", &crate::skin_presets::SkinPresetError::NotFound);
+        assert_eq!(out, serde_json::json!({ "ok": false, "error": "write" }));
+    }
 
     /// 对话框的 `add_filter` 只是默认筛选项，用户仍能手打任意文件名，扩展名闸不能省。
     #[test]

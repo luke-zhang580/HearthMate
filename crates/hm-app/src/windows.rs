@@ -27,6 +27,18 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, W
 use crate::context::AppContext;
 use crate::policy::{ExtraPanel, EXTRA_PANELS};
 
+/// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
+/// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
+#[derive(Debug, thiserror::Error)]
+pub enum WindowError {
+    #[error("主窗不存在")]
+    MainMissing,
+    #[error("上下文未装配")]
+    NoContext,
+    #[error("{0}")]
+    Tauri(#[from] tauri::Error),
+}
+
 /// 主窗 label（与 `tauri.conf.json` 一致）。
 pub const MAIN_LABEL: &str = "main";
 /// 全屏悬浮层 label（与 `capabilities/overlay.json` 一致）。
@@ -249,11 +261,11 @@ pub fn overlay_window(app: &AppHandle) -> Option<WebviewWindow> {
 
 /// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
 #[cfg(windows)]
-pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), String> {
+pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
 
-    let window = main_window(app).ok_or_else(|| "主窗不存在".to_string())?;
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let window = main_window(app).ok_or(WindowError::MainMissing)?;
+    let hwnd = window.hwnd()?;
     let spec = taskbar_flash_spec(flashing);
     let info = FLASHWINFO {
         cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
@@ -273,7 +285,7 @@ pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), 
 }
 
 #[cfg(not(windows))]
-pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), String> {
+pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
     let _ = (app, flashing);
     Ok(())
 }
@@ -333,7 +345,7 @@ pub fn attach_main_window(app: &AppHandle) {
 /// # Errors
 ///
 /// 窗口创建失败（WebView2 缺失 / 显示器刚被拔掉）时返回错误串，调用方降级不 panic。
-pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
+pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
     if overlay_window(app).is_some() {
         return Ok(());
     }
@@ -350,8 +362,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
             .visible(false)
             .inner_size(target.width, target.height)
             .position(target.x, target.y)
-            .build()
-            .map_err(|e| e.to_string())?;
+            .build()?;
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
     // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
     // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
@@ -381,12 +392,12 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), String> {
 /// # Errors
 ///
 /// 同 [`create_overlay_window`]。
-pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(), String> {
+pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(), WindowError> {
     if app.get_webview_window(panel.label()).is_some() {
         return Ok(());
     }
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(WindowError::NoContext);
     };
     let (saved, title) = ctx.with(|c| {
         (
@@ -411,8 +422,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .inner_size(b.width, b.height)
     .position(b.x, b.y)
     .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .build()?;
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
     ctx.recovery()
         .note_created(crate::policy::LostWindow::Panel(panel));
@@ -620,9 +630,9 @@ fn current_bounds(win: &WebviewWindow) -> Option<SavedBounds> {
 /// # Errors
 ///
 /// 任一面板建不出来时返回第一个错误；其余面板照常处理（一个失败不该整组瘫痪）。
-pub fn sync_extra_windows(app: &AppHandle) -> Result<(), String> {
+pub fn sync_extra_windows(app: &AppHandle) -> Result<(), WindowError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(WindowError::NoContext);
     };
     if !ctx.with(|c| c.settings.flag("extraWindows")) {
         destroy_extra_windows(app);

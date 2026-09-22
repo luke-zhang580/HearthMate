@@ -351,7 +351,9 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             crate::update::schedule_update_check(app);
             Ok(())
         }
-        SideEffect::SyncExtraWindows => crate::windows::sync_extra_windows(app),
+        SideEffect::SyncExtraWindows => {
+            crate::windows::sync_extra_windows(app).map_err(|e| e.to_string())
+        }
         // W1-integrations：接线点留在这里，实现进 crate::integrations
         SideEffect::SyncObs | SideEffect::SyncTwitch | SideEffect::SyncHttpOverlay => {
             crate::integrations::host::sync(app)
