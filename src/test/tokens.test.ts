@@ -356,10 +356,12 @@ test('被删的 37 个变量名不再出现在任何 CSS / HTML / TS 里（注�
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */
 
-test('BrowserWindow.backgroundColor 与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）', () => {
-  const win = read('src/main/mainWindows.ts');
-  const hits = win.match(/backgroundColor: '#151517'/g) ?? [];
-  assert.equal(hits.length, 2, `期望两处窗口底色改成 #151517，实际 ${hits.length} 处`);
-  assert.doesNotMatch(win, /#131120/, '仍残留旧底色 #131120');
+test('窗口底色与 --hm-base 同值（消首屏闪色，§5.1 / §9.1）', () => {
+  // Electron 时代这条锁的是 BrowserWindow 的两处 backgroundColor；主进程归档到
+  // archive/electron-ts 后，窗口底色由 Tauri 的窗口声明给出。
+  const conf = read('crates/hm-app/tauri.conf.json');
+  const hits = conf.match(/"backgroundColor": "#151517"/g) ?? [];
+  assert.ok(hits.length >= 1, `tauri.conf.json 里没有 #151517 的窗口底色，实际 ${hits.length} 处`);
+  assert.doesNotMatch(conf, /#131120/, '仍残留旧底色 #131120');
   assert.match(read(TOKENS), /--hm-base:\s*#151517/);
 });

@@ -5,13 +5,12 @@ import path from 'node:path';
 
 /**
  * `esm` 标记产物树的模块格式，决定相对说明符按哪套规则判「可解析」：
- *   false（CJS，dist/main）—— 允许 Node CJS 的 `.js` / `.json` / `index.js` 兜底；
- *   true （ESM，dist/shared 与 dist/renderer/js）—— 说明符必须原样落到文件，无任何兜底。
+ *   true （ESM，dist/shared 与 dist/renderer/js）—— 说明符必须原样落到文件，无任何兜底；
+ *   false（CJS）—— 允许 Node CJS 的 `.js` / `.json` / `index.js` 兜底。2026-09-22 归档
+ *   Electron 主进程后本仓库已没有 CJS 产物树，这条分支只剩 resolveRelativeImport 的能力。
  * @type {readonly { src: string; out: string; esm: boolean; exclude?: (rel: string) => boolean }[]}
  */
 export const BUILD_TREES = Object.freeze([
-  // tsconfig.main.prod.json：src/main 去掉 test/；无 type=module 标记，产物是 CJS
-  { src: 'src/main', out: 'dist/main', esm: false, exclude: (rel) => rel.startsWith('test/') },
   // tsconfig.shared.json：src/shared/package.json 带 "type": "module"，产物按 ESM 加载。
   // generated/ 是 `cargo test -p hm-app --test ts_contract` 写出的 Rust↔TS 契约对照件
   //（未入版本库、前端不 import），tsconfig.shared.json 的 exclude 同样跳过它——

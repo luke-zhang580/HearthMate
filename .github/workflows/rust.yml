@@ -56,10 +56,10 @@ jobs:
           cache: npm
       # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri，
       # `tauri::generate_context!` 在**编译期**就要求该目录存在——所以 Rust 作业
-      # 也得先把前端产物生出来。`--ignore-scripts` 跳过 electron 二进制下载。
-      - name: Install node deps (no electron binary)
+      # 也得先把前端产物生出来。
+      - name: Install node deps
         run: npm ci --ignore-scripts
-      # `npm run build` 只出 dist/{renderer,shared,main}；frontendDist 指的是
+      # `npm run build` 只出 dist/{renderer,shared}；frontendDist 指的是
       # `stage:tauri` 并出来的 dist/tauri（两棵树并一棵，见 scripts/stage-tauri-frontend.mjs）。
       # 少了第二步 hm-app 直接编不过。
       - name: Build renderer (frontendDist)
@@ -95,7 +95,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Install node deps (no electron binary)
+      - name: Install node deps
         run: npm ci --ignore-scripts
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

@@ -74,22 +74,17 @@ export default tseslint.config(
     },
   },
   {
-    // TS 源码（main + renderer + shared）：启用类型感知规则。
+    // TS 源码（shared + renderer + test）：启用类型感知规则。
     // 这些规则对本库价值高（fail-close 哲学 + 大量 async 边界）；四条均已清零并升 error
     //（no-misused-promises / switch-exhaustiveness-check 见 E-06；no-floating-promises /
     // await-thenable 2026-09-19 实测 0 命中后升级，docs/12 §5 Q1 段的门禁收口）。
-    // 未 await 的 Promise 在主进程里意味着错误被静默吞掉，值得阻断而不是记账。
+    // 未 await 的 Promise 意味着错误被静默吞掉，值得阻断而不是记账。
     // 注意：src 下每个 .ts 必须归属于下列某个 tsconfig，否则此处会报
     // "not found in any of the provided project(s)"——这是特性：孤儿文件意味着它未被任何工程编译。
     files: ['src/**/*.ts'],
     languageOptions: {
       parserOptions: {
-        project: [
-          './tsconfig.shared.json',
-          './tsconfig.main.json',
-          './tsconfig.renderer.json',
-          './tsconfig.test.json',
-        ],
+        project: ['./tsconfig.shared.json', './tsconfig.renderer.json', './tsconfig.test.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -104,15 +99,6 @@ export default tseslint.config(
     // node:test 的顶层 test()/describe() 调用返回 Promise 是框架惯用写法，不是泄漏（负责人 2026-08-29 审阅同此结论）；须排在上面类型感知块之后才能覆盖其 warn
     files: ['src/test/**/*.ts'],
     rules: {
-      '@typescript-eslint/no-floating-promises': 'off',
-    },
-  },
-  {
-    // 归档在途（2026-09-22 WP-5）：src/main/test 在 src/main 被删除前仍在树上，沿用与 src/test 同一份豁免。
-    // 这一块随 src/main 一起删除。
-    files: ['src/main/test/**/*.ts'],
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off',
       '@typescript-eslint/no-floating-promises': 'off',
     },
   },

@@ -2,24 +2,18 @@
   "name": "hearthmate",
   "version": "0.9.0",
   "description": "炉石传说卡组跟踪与对局助手（类 Firestone，无 Overwolf）/ Hearthstone deck tracker & companion, no Overwolf required",
-  "main": "dist/main/main.js",
   "author": "HearthMate",
   "license": "MIT",
   "private": true,
   "packageManager": "npm@11.19.0",
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
-    "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.main.prod.json && tsc -p tsconfig.renderer.json && npm run typecheck:dts && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
+    "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json && npm run typecheck:dts && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs",
     "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.test.json && tsc -p tsconfig.renderer.test.json && node scripts/write-esm-marker.mjs .test-dist/renderer/js",
     "typecheck:renderer": "tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json --noEmit",
     "typecheck:dts": "tsc -p tsconfig.dts.json",
-    "start": "npm run build && node scripts/sidecar-dev.mjs && node scripts/start-electron.mjs",
-    "smoke": "npm run build && node scripts/start-electron.mjs --smoke",
     "test": "npm run build:test && node scripts/run-tests.mjs",
-    "test:e2e": "node scripts/e2e-electron.mjs",
     "verify-restore": "node scripts/verify-restore.mjs",
-    "rule-diff": "node scripts/rule-diff.mjs",
-    "perf-baseline": "node scripts/perf-baseline.mjs",
     "lint": "eslint .",
     "lint:baseline": "node scripts/lint-baseline.mjs",
     "lint:baseline:write": "node scripts/lint-baseline.mjs --write",
@@ -28,12 +22,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build:genpool": "node scripts/build-genpool.mjs",
-    "build:cards-snapshot": "node scripts/build-cards-snapshot.mjs",
-    "replay": "node dist/main/tools/replay.js",
-    "dump-golden": "npm run build && npm run build:test && node dist/main/tools/dumpGolden.js",
-    "fetch-related": "npm run build && node dist/main/tools/fetchRelated.js",
-    "refresh-archetypes": "npm run build && node dist/main/tools/refreshArchetypes.js",
-    "extract-firestone": "npm run build && node dist/main/tools/extractFirestone.js",
     "build:sidecar": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dist",
     "build:sidecar:dev": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dev",
     "rust:test": "cargo test --workspace --all-features",
@@ -42,47 +30,7 @@
     "rust:fixture": "node scripts/gen-rust-contract-fixture.mjs",
     "stage:tauri": "node scripts/stage-tauri-frontend.mjs",
     "tauri:dev": "cargo tauri dev --config crates/hm-app/tauri.conf.json",
-    "tauri:build": "cargo tauri build --config crates/hm-app/tauri.conf.json",
-    "dist": "npm run build && npm run build:sidecar && electron-builder --win"
-  },
-  "build": {
-    "appId": "com.hearthmate.app",
-    "productName": "HearthMate",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "locales/**/*",
-      "data/**/*",
-      "package.json",
-      "!dist/main/test{,/**/*}",
-      "!dist/main/tools{,/**/*}",
-      "!dist/tauri{,/**/*}",
-      "!data/archetypes.draft.json",
-      "!**/*.map",
-      "!node_modules/**/*.ts"
-    ],
-    "extraResources": [
-      {
-        "from": "build/sidecar-dist",
-        "to": "sidecar",
-        "filter": [
-          "HmReader.*.exe",
-          "current.json"
-        ]
-      }
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
+    "tauri:build": "cargo tauri build --config crates/hm-app/tauri.conf.json"
   },
   "engines": {
     "node": ">=26.8.1"
@@ -93,8 +41,6 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.5.1",
-    "electron": "^43.4.0",
-    "electron-builder": "^26.15.3",
     "eslint": "^10.8.1",
     "globals": "^17.11.0",
     "happy-dom": "20.14.5",

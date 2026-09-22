@@ -1,19 +1,19 @@
 /**
  * 生产构建自检（npm run build 末步）。
- * - 清单：package.json / lockfile / tsconfig 的一致性；
- * - 打包面（E-02）：用 app-builder-lib 复现 electron-builder 的 files 过滤，断言测试 / 工具 / 草稿 / .map 不入包；
- * - 打包布局（E-14）：asar、输出目录、侧车 extraResources（from/to/filter）与 win/nsis 目标——
- *   这些是真机 `npm run dist` 才会暴露的路径契约，这里按声明做静态核对；
- * - 结构（E-03）：三棵产物树与源码树一一对应（源文件数 == 产物数，无缺失无僵尸），worker 入口必在；
- * - 可解析性：dist/main（CJS，允许 .js / index.js 兜底）与 dist/shared、dist/renderer/js
- *   （ESM，说明符必须原样存在）的相对 import / require 全部能落到文件；
+ * - 清单：package.json / lockfile 的一致性；
+ * - 结构（E-03）：两棵产物树与源码树一一对应（源文件数 == 产物数，无缺失无僵尸）；
+ * - 可解析性：dist/shared 与 dist/renderer/js（均为 ESM，说明符必须原样存在）的相对 import
+ *   全部能落到文件；
  * - HTML 引用的脚本存在且为 type=module。
+ *
+ * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
+ * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
+ * 的 windows 作业（cargo tauri build，msi + nsis）。
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyPackageFiles, verifyPackageLayout } from './lib/packageFiles.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -38,7 +38,6 @@ const rel = (abs) => path.relative(projectRoot, abs).replaceAll('\\', '/');
 /* ---------- 清单一致性 ---------- */
 const pkg = readJson('package.json');
 const lock = readJson('package-lock.json');
-const prodTsconfig = readJson('tsconfig.main.prod.json');
 const rootLock = lock.packages?.[''];
 
 assert.equal(lock.version, pkg.version, 'package-lock 顶层版本必须与 package.json 一致');
@@ -49,26 +48,6 @@ assert.equal(
   'reference-data 必须是同步到 lockfile 的直接依赖',
 );
 assert.equal(rootLock?.engines?.node, pkg.engines?.node, 'Node engines 必须同步到 lockfile');
-assert.ok(
-  prodTsconfig.exclude?.includes('src/main/test/**/*'),
-  '生产 tsconfig 必须明确排除主进程测试',
-);
-
-/* ---------- 打包面（E-02） ---------- */
-const packageViolations = verifyPackageFiles(pkg.build);
-assert.equal(
-  packageViolations.length,
-  0,
-  `electron-builder files 过滤不符合预期:\n  ${packageViolations.join('\n  ')}`,
-);
-
-/* ---------- 打包布局（E-14）：asar / 输出目录 / 侧车 extraResources / win 目标 ---------- */
-const layoutViolations = verifyPackageLayout(pkg.build, pkg.scripts);
-assert.equal(
-  layoutViolations.length,
-  0,
-  `electron-builder 打包布局不符合预期:\n  ${layoutViolations.join('\n  ')}`,
-);
 
 /* ---------- 内置卡库快照（D1）：文件在位且没有悄悄撑大安装包 ---------- */
 const CARDS_SNAPSHOT_MAX_BYTES = 3 * 1024 * 1024;
@@ -76,7 +55,8 @@ for (const locale of ['zhCN', 'enUS']) {
   const snapshot = path.join(projectRoot, 'data', `cards-snapshot-${locale}.json.gz`);
   assert.ok(
     existsSync(snapshot),
-    `缺内置卡库快照 data/cards-snapshot-${locale}.json.gz（npm run build:cards-snapshot 生成）`,
+    `缺内置卡库快照 data/cards-snapshot-${locale}.json.gz（生成器已随 src/main 归档，` +
+      `Rust 侧的读写口径在 hm-data::cards::snapshot）`,
   );
   const bytes = statSync(snapshot).size;
   assert.ok(
@@ -115,13 +95,6 @@ for (const tree of BUILD_TREES) {
 
 /* ---------- 关键入口（结构断言之外的显式点名，便于失败可读） ---------- */
 for (const [relativePath, description] of [
-  ['dist/main/main.js', '主进程入口'],
-  ['dist/main/preload.js', '主窗口 preload'],
-  ['dist/main/preload-overlay.js', 'overlay preload'],
-  [
-    'dist/main/bgSimPro.worker.js',
-    '战棋 pro 模拟 worker（bgSimPro.ts 以文件名硬引用，asar 内 worker_threads 有历史坑）',
-  ],
   ['dist/renderer/index.html', '主窗口 HTML'],
   ['dist/renderer/overlay.html', 'overlay HTML'],
   ['dist/renderer/js/app.js', '主窗口脚本'],
@@ -138,18 +111,13 @@ for (const [relativePath, description] of [
 ]) {
   assert.ok(existsSync(path.join(projectRoot, relativePath)), `生产构建缺少${description}`);
 }
-assert.match(
-  readFileSync(path.join(projectRoot, 'dist/main/bgSimPro.js'), 'utf8'),
-  /bgSimPro\.worker\.js/,
-  'bgSimPro.js 必须按文件名引用 bgSimPro.worker.js',
-);
 assert.equal(
-  existsSync(path.join(projectRoot, 'dist', 'main', 'test')),
+  existsSync(path.join(projectRoot, 'dist', 'main')),
   false,
-  '生产构建不得生成 dist/main/test',
+  '生产构建不得再生成 dist/main（Electron 主进程已归档到 archive/electron-ts）',
 );
 
-/* ---------- 相对 import 可解析性（三棵树） ---------- */
+/* ---------- 相对 import 可解析性（两棵树） ---------- */
 const missingImports = [];
 for (const tree of BUILD_TREES) {
   const outRoot = path.join(projectRoot, tree.out);

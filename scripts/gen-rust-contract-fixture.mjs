@@ -2,28 +2,40 @@
  * 生成 hm-core 契约往返测试的 AppState 夹具
  * （`crates/hm-core/tests/fixtures/appstate.sample.json`）。
  *
- * 两段来源：
- * - `settings` 取自 TS 真实的 `defaultSettings('en-US')`（先跑 `npm run build:test`）；
+ * 三段来源：
+ * - `settings` 沿用夹具里已有的那一段（2026-09-22 之前由 TS `defaultSettings('en-US')` 生成；
+ *   TS 主进程归档到 archive/electron-ts 后，设置默认值由 Rust `crates/hm-app/src/settings.rs`
+ *   的 `AppSettings::default()` 独占，改动它时按 `cargo test -p hm-app settings` 的结果手工同步
+ *   这一段，或直接用 `crates/hm-app/tests/fixtures/ts-default-settings.json` 替换）；
  * - `counters` 由 `src/shared/types.ts` 的 `CountersVM` 逐字段铺满；
  * - 其余各 VM 手写成「每个可选字段都有值」的饱和样本。
  *
  * Rust 侧 `cargo test -p hm-core --test contract_roundtrip` 反序列化后再序列化，
  * 与本文件逐字段比对：字段名对不上会被 serde 当未知字段丢掉，比对随即变红。
  *
- * 用法：npm run build:test && node scripts/gen-rust-contract-fixture.mjs
+ * 用法：node scripts/gen-rust-contract-fixture.mjs
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const outFile = path.join(projectRoot, 'crates/hm-core/tests/fixtures/appstate.sample.json');
-const settingsModule = path.join(projectRoot, '.test-dist/main/settings.js');
 
-const { defaultSettings } = await import(pathToFileURL(settingsModule).href).catch(() => {
-  console.error('[gen-fixture] 找不到 .test-dist/main/settings.js —— 先跑 npm run build:test');
+/** 夹具里已有的 `settings` 段：唯一来源已是 Rust，本脚本只负责把它原样带过去 */
+function existingSettings() {
+  try {
+    const prev = JSON.parse(readFileSync(outFile, 'utf8'));
+    if (prev && typeof prev.settings === 'object' && prev.settings !== null) return prev.settings;
+  } catch {
+    // 落到下面的报错
+  }
+  console.error(
+    `[gen-fixture] ${path.relative(projectRoot, outFile)} 缺少可复用的 settings 段 —— ` +
+      '设置默认值现由 Rust crates/hm-app/src/settings.rs 独占，请先从那里导出一份再重跑',
+  );
   process.exit(1);
-});
+}
 
 /** 从 src/shared/types.ts 里把 CountersVM 的字段铺满（198 项）。 */
 function saturatedCounters() {
@@ -81,7 +93,7 @@ const state = {
   matchesRevision: 42,
   lang: 'zh-CN',
   i18n: { 'status.title': '状态', 'deck.title': '我的卡组' },
-  settings: defaultSettings('en-US'),
+  settings: existingSettings(),
   hs: {
     appVersion: '0.9.0',
     hsPath: 'C:/Hearthstone',

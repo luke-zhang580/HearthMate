@@ -8,8 +8,7 @@ release-audit-*/
 # node --test --experimental-test-coverage 的 lcov 产物（npm test -- --coverage / CI artifact）
 coverage/
 *.log
-!src/main/test/fixtures/**/*.log
-# 金标产物里的日志输入（npm run dump-golden 生成，随仓库提交）
+# 金标产物里的日志输入（随仓库提交；bless / 重录由 Rust 侧的金标工具负责）
 !fixtures/golden/**/*.log
 .DS_Store
 # Rust 工作区构建产物。开发机把 CARGO_TARGET_DIR 指到仓库外共用，默认构建仍落仓库根 target/。

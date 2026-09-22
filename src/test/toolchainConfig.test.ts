@@ -2,7 +2,8 @@
  * 第二波 W3「工程收口」的仓库配置锁：
  *   Q9  —— TypeScript 归一为单包（不再有 typescript6 / @typescript/native 双别名）；
  *   E-06 —— prefer-const / no-useless-assignment 已升回 error 且退出 lint 账本；
- *   E-09 —— 三个根 tsconfig 开启 noUnusedLocals / noUnusedParameters，变体靠 extends 继承；
+ *   E-09 —— 三个根 tsconfig（shared / renderer / test）开启 noUnusedLocals / noUnusedParameters，
+ *           变体靠 extends 继承；
  *   R-01 —— typecheck:dts 门禁接入 npm run build、CI 与 pre-push。
  * 这些是构建/门禁形状，改坏了不会被普通用例发现，所以在这里单独上锁。
  */
@@ -81,10 +82,9 @@ test('Q9：@types/node 主版本必须与 .nvmrc / engines / CI 的 Node 主版�
   // 本条只锁「@types/node 主版本 = .nvmrc / engines 主版本」（当前均为 26；.nvmrc 与 CI 同为 26.8.1，
   // npm 11.19.0 随附），保证开发 / CI 的 Node 与类型面一致。
   //
-  // 已知风险（2026-09-12 用户裁决「严格」方案时明确接受，不要为此放宽规则）：
-  // Electron 43 主进程实际运行在其内置 Node 24.18.1（node_modules/electron 的 engines 仍是 >= 22.12.0），
-  // 比 @types/node 26 旧——Node 26 独有的 API 在这里会编译通过，但打包后主进程运行时缺失。
-  // 主进程代码新用 node: API 时须对照 Node 24 文档，不能只看 tsc 是否通过。
+  // 2026-09-12 裁决里记的那条风险（Electron 43 内置 Node 24.18.1 比 @types/node 26 旧）
+  // 随主进程归档到 archive/electron-ts 一并消失：现在吃 node: API 的只有 scripts/ 与
+  // src/test，两者都跑在工具链 Node 上；宿主侧是 Rust，不经 Node。
   const nvmrcMajor = semver.major(semver.coerce(readText('.nvmrc').trim())!.version);
   const enginesMajor = semver.major(semver.coerce(pkg.engines.node)!.version);
   const typesMajor = semver.major(semver.minVersion(pkg.devDependencies['@types/node'])!.version);
@@ -155,18 +155,16 @@ test('docs/12 §5：no-unused-vars / no-floating-promises / await-thenable 已�
   }
 });
 
-test('E-09：三个根 tsconfig 开启 noUnusedLocals / noUnusedParameters', () => {
-  for (const rel of ['tsconfig.shared.json', 'tsconfig.main.json', 'tsconfig.renderer.json']) {
+test('E-09：三个根 tsconfig（shared / renderer / test）开启 noUnusedLocals / noUnusedParameters', () => {
+  for (const rel of ['tsconfig.shared.json', 'tsconfig.renderer.json', 'tsconfig.test.json']) {
     const co = readJson<TsConfig>(rel).compilerOptions ?? {};
     assert.equal(co.noUnusedLocals, true, `${rel} 缺 noUnusedLocals`);
     assert.equal(co.noUnusedParameters, true, `${rel} 缺 noUnusedParameters`);
   }
 });
 
-test('E-09：prod / test 变体靠 extends 继承根配置，不得自行关掉这两项', () => {
+test('E-09：test 变体靠 extends 继承根配置，不得自行关掉这两项', () => {
   const variants: Record<string, string> = {
-    'tsconfig.main.prod.json': './tsconfig.main.json',
-    'tsconfig.main.test.json': './tsconfig.main.json',
     'tsconfig.shared.test.json': './tsconfig.shared.json',
     'tsconfig.renderer.test.json': './tsconfig.renderer.json',
   };
@@ -213,30 +211,30 @@ test('Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同�
   assert.match(ci, /cancel-in-progress:\s*true/);
 });
 
-test('Q2：CI 有一个用 Electron 内置 Node 跑单测的作业（不起 Chromium，不需要 xvfb）', () => {
+test('Q2：CI 与仓库里不再有任何 Electron 面（归档到 archive/electron-ts 之后）', () => {
   const ci = readText('.github/workflows/ci.yml');
-  const job = ci.slice(ci.indexOf('electron-node:'));
-  assert.ok(job.length > 0, 'ci.yml 缺少 electron-node 作业');
-  // 工具链 Node 26.8.1 ≠ 运行时 Node 24.18.1（Electron 43）：这个作业就是那段覆盖
-  assert.match(
-    job,
-    /ELECTRON_RUN_AS_NODE=1 node_modules\/electron\/dist\/electron scripts\/run-tests\.mjs/,
-  );
-  // 这个作业必须装 electron 二进制，不能沿用 check 作业的 --ignore-scripts
-  //（只看 `- run:` 行，注释里提到 --ignore-scripts 是说明而不是步骤）
-  const runs = [...job.matchAll(/^\s*- run: (.+)$/gm)].map((m) => m[1]!.trim());
-  assert.ok(runs.includes('npm ci'), `electron-node 作业的 run 步骤：${runs.join(' | ')}`);
-  assert.equal(runs.includes('npm ci --ignore-scripts'), false);
-  // Electron 43 去掉了 postinstall，npm ci 不会下载二进制；漏掉这一步就会 127
-  assert.ok(
-    runs.includes('node node_modules/electron/install.js'),
-    `electron-node 作业必须显式下载 Electron 二进制，当前 run 步骤：${runs.join(' | ')}`,
-  );
-  assert.ok(runs.includes('npm run build:test'));
-  // check 作业仍然不下载二进制（省额度）
-  assert.match(ci.slice(0, ci.indexOf('electron-node:')), /run: npm ci --ignore-scripts/);
-  // 依据必须留在注释里，否则下一个人会以为漏了 xvfb / --no-sandbox
-  assert.match(job, /chrome-sandbox/);
+  // electron-node 作业曾用 Electron 43 内置的 Node 24.18.1 复跑一遍单测。运行时换成
+  // Tauri 的 WebView + Rust 宿主之后，那个 Node 版本不再是任何生产口径，作业随之删除。
+  assert.doesNotMatch(ci, /electron-node:/);
+  assert.doesNotMatch(ci, /ELECTRON_RUN_AS_NODE/);
+  assert.doesNotMatch(ci, /node_modules\/electron/);
+  // check 作业仍然 --ignore-scripts（省额度，也是供应链习惯）
+  assert.match(ci, /run: npm ci --ignore-scripts/);
+  // 依赖面：electron / electron-builder 不得再出现在 package.json
+  const pkg = readJson<{
+    main?: string;
+    build?: unknown;
+    devDependencies?: Record<string, string>;
+    dependencies?: Record<string, string>;
+  }>('package.json');
+  assert.equal(pkg.main, undefined, 'package.json 不该再有 Electron 入口 main 字段');
+  assert.equal(pkg.build, undefined, 'package.json 不该再有 electron-builder 配置块');
+  for (const dep of ['electron', 'electron-builder']) {
+    assert.equal(pkg.devDependencies?.[dep], undefined, `devDependencies 仍有 ${dep}`);
+    assert.equal(pkg.dependencies?.[dep], undefined, `dependencies 仍有 ${dep}`);
+  }
+  // lockfile 同步（npm ci 会按 lockfile 装，忘了同步就会把 electron 又拉回来）
+  assert.doesNotMatch(readText('package-lock.json'), /"node_modules\/electron"/);
 });
 
 test('docs/12 §6-E：.prettierignore 只按目录划线，不再逐文件点名', () => {

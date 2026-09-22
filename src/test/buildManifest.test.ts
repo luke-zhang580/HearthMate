@@ -122,42 +122,29 @@ test('E-10：unused-exports 可被 import（加载不触发分析），按文件
 
 /* ---------------- E-03：源码树 ↔ 产物树 ---------------- */
 
-test('E-03：三棵构建树覆盖全部 tsconfig 输出，worker 入口在 main 树的期望产物里', async () => {
+test('E-03：两棵构建树覆盖全部 tsconfig 输出，.d.ts 不产 .js', async () => {
   const lib = await loadBuildTree();
-  // out 顺序 + 模块格式（esm 决定可解析性用哪套规则，见下一条用例）
+  // out 顺序 + 模块格式（esm 决定可解析性用哪套规则，见下一条用例）。
+  // 2026-09-22 归档 Electron 主进程后 dist/main（CJS）那棵树整个消失，只剩两棵 ESM 树。
   assert.deepEqual(
     lib.BUILD_TREES.map((t) => [t.out, t.esm]),
     [
-      ['dist/main', false],
       ['dist/shared', true],
       ['dist/renderer/js', true],
     ],
   );
-  const main = lib.BUILD_TREES[0]!;
-  const products = lib.expectedProducts(main, [
-    'main.ts',
-    'bgSimPro.worker.ts',
-    'hs/powerLog.ts',
-    'test/tracker.test.ts',
-    'test/fixtures/powerLog.ts',
-    'tools/replay.ts',
-    'globals.d.ts',
-    'notes.md',
-  ]);
-  assert.deepEqual(products, [
-    'main.js',
-    'bgSimPro.worker.js',
-    'hs/powerLog.js',
-    'tools/replay.js',
-  ]);
-  // .d.ts 是纯声明，tsc 不会为它产出 .js —— 三棵树口径一致，且与 tsconfig.dts.json
+  // .d.ts 是纯声明，tsc 不会为它产出 .js —— 两棵树口径一致，且与 tsconfig.dts.json
   //（include: src/**/*.d.ts，即 src 下任意位置都可以放）不冲突
-  const shared = lib.BUILD_TREES[1]!;
-  assert.deepEqual(lib.expectedProducts(shared, ['format.ts', 'env.d.ts']), ['format.js']);
-  const renderer = lib.BUILD_TREES[2]!;
+  const shared = lib.BUILD_TREES[0]!;
+  assert.deepEqual(lib.expectedProducts(shared, ['format.ts', 'env.d.ts', 'notes.md']), [
+    'format.js',
+  ]);
+  // shared 的 exclude 跳过 generated/（ts-rs 契约导出物，未入版本库）
+  assert.deepEqual(lib.expectedProducts(shared, ['generated/AppState.ts', 'types.ts']), [
+    'types.js',
+  ]);
+  const renderer = lib.BUILD_TREES[1]!;
   assert.deepEqual(lib.expectedProducts(renderer, ['app.ts', 'types.d.ts']), ['app.js']);
-  // 真实源码树里 worker 确实存在（bgSimPro.ts 以文件名硬引用）
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'src', 'main', 'bgSimPro.worker.ts')));
 });
 
 test('E-03：相对 import 抽取覆盖 CJS require / ESM from / 动态 import()；CJS 树兜底、ESM 树不兜底', async () => {
@@ -442,10 +429,37 @@ test('Q3：npm test -- --coverage 产出 lcov，CI 按同一路径收 artifact�
   assert.match(fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8'), /^coverage\/$/m);
 });
 
-test('E-12：npm start 的侧车步骤可选；typecheck:dts 独立存在', () => {
+test('E-12：typecheck:dts 独立存在；Electron 时代的脚本与配置一个不剩', () => {
   const pkg = readPkg();
-  assert.match(pkg.scripts.start!, /scripts\/sidecar-dev\.mjs/);
-  assert.doesNotMatch(pkg.scripts.start!, /build:sidecar/);
   assert.equal(pkg.scripts['typecheck:dts'], 'tsc -p tsconfig.dts.json');
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'sidecar-dev.mjs')));
+  // 2026-09-22：TS 主进程归档到 archive/electron-ts。下面这些脚本 / 配置一旦复活，
+  // 说明有人把 Electron 那条线又接了回来——那要走一次明确的决策，而不是悄悄加回 package.json。
+  for (const name of [
+    'start',
+    'smoke',
+    'dist',
+    'test:e2e',
+    'replay',
+    'dump-golden',
+    'fetch-related',
+    'refresh-archetypes',
+    'extract-firestone',
+  ]) {
+    assert.equal(pkg.scripts[name], undefined, `package.json 不该再有 ${name} 脚本`);
+  }
+  for (const rel of [
+    'src/main',
+    'tsconfig.main.json',
+    'tsconfig.main.prod.json',
+    'tsconfig.main.test.json',
+    'scripts/start-electron.mjs',
+    'scripts/e2e-electron.mjs',
+    'scripts/sidecar-dev.mjs',
+    'scripts/lib/packageFiles.mjs',
+  ]) {
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, rel)), false, `${rel} 不该再存在`);
+  }
+  // 侧车（crates/hm-memory）不随 Electron 走，构建脚本必须还在
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'build-sidecar.mjs')));
+  assert.match(pkg.scripts['build:sidecar']!, /scripts\/build-sidecar\.mjs/);
 });
