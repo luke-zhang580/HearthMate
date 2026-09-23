@@ -255,6 +255,20 @@ pub struct Ctx {
     pub overlay_rects: Vec<InteractiveRect>,
     /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
     pub own_overlay_foreground: bool,
+
+    // --- 首启诊断（写：log_config.rs / app::hs_process_check_tick / hs_path） ---
+    pub onboard: OnboardDiag,
+}
+
+/// 首启诊断状态（F2-01 / F2-05）。收成一个带 `Default` 的子结构：各处 `Ctx` 字面量只多一行。
+#[derive(Debug, Clone, Default)]
+pub struct OnboardDiag {
+    /// 本会话最近一次**真正改写** `log.config` 的记录；「需要重启」据它与进程创建时间判定
+    pub log_config_write: Option<crate::log_config::LogConfigWrite>,
+    /// 最近一拍进程探测的炉石快照（pid + 创建时间）
+    pub hs_launch: crate::log_config::HsLaunch,
+    /// 炉石在跑过了宽限期、最新会话目录里却没有 Power.log / LoadingScreen.log
+    pub hs_logs_silent: bool,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
@@ -415,6 +429,7 @@ impl AppContext {
                 overlay_ignoring_applied: None,
                 overlay_rects: Vec::new(),
                 own_overlay_foreground: false,
+                onboard: OnboardDiag::default(),
             }),
             seq: AtomicI64::new(0),
             broadcast: Mutex::new(Broadcaster::new()),

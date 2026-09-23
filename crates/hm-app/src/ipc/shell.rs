@@ -132,10 +132,13 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<Value, (
     .await
 }
 
-/// 通道 `recheck-log-config`：引导第 2 步「我已重启」。
+/// 通道 `recheck-log-config`：引导第 2 步「我已重启」、状态页「重试」「复制配置」。
 ///
 /// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
-/// 不能只靠启动那一次。返回形状是 `ipcOk()` **加两个字段**（TS 就是这么展开的）。
+/// 不能只靠启动那一次。F2-01 起「需要重启」只按炉石进程创建时间与写入时间判定：这里先**当场
+/// 探一次进程**（玩家刚重启，别等下一拍 2 s），再重跑自检；文件已合规不再等于「已生效」。
+/// 返回形状是 `ipcOk()` 加 `changed`（= 仍需重启），另带 `path` / `config`（写入失败时
+/// 「复制配置」给玩家手动粘贴用）。
 #[tauri::command]
 pub async fn recheck_log_config(app: AppHandle, window: Window) -> Result<Value, ()> {
     crate::ipc::blocking(app, move |app| {
@@ -151,12 +154,23 @@ fn recheck_log_config_blocking(
 ) -> Value {
     guard!(window, "recheck-log-config");
     let smoke = ctx.smoke();
+    let known = ctx.with(|c| c.onboard.hs_launch);
+    let (pid, created_ms) = crate::app::probe_hs_launch(known);
     let (changed, error) = ctx.with(|c| {
+        crate::app::note_hs_launch(c, pid, created_ms);
         crate::log_config::ensure_hs_log_config(c, smoke);
         (c.log_config_changed, c.log_config_error.clone())
     });
     crate::app::broadcast(&app);
-    json!({ "ok": true, "error": error, "changed": changed })
+    let path =
+        crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));
+    json!({
+        "ok": true,
+        "error": error,
+        "changed": changed,
+        "path": path,
+        "config": crate::log_config::required_log_config_text(),
+    })
 }
 
 /// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。

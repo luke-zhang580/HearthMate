@@ -180,6 +180,71 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test(
+      '日志配置行（F2-01）：写失败给「重试 / 复制配置」，沉默给告警，「我已重启」按回包说话',
+      async () => {
+        const row = (): HTMLElement =>
+          h.el('#st-logconfig').closest('.kv') as unknown as HTMLElement;
+        const acts = (): string[] =>
+          [...(row().querySelectorAll('.kv-act button') as unknown as HTMLElement[])].map((b) =>
+            (b.textContent ?? '').trim(),
+          );
+        // 写失败（只读 / 杀软拦截）：err + 重试 + 复制配置
+        h.show(baseState({ hs: { logConfigError: 'EPERM: operation not permitted' } }));
+        assert.ok(row().classList.contains('err'));
+        assert.deepEqual(acts(), [ZH['act.retry'], ZH['act.copyConfig']]);
+        const copied: string[] = [];
+        const nav = ctx.window.navigator as unknown as {
+          clipboard: { writeText(v: string): Promise<void> };
+        };
+        nav.clipboard.writeText = (v: string) => {
+          copied.push(v);
+          return Promise.resolve();
+        };
+        h.bridge.reply('recheckLogConfig', () =>
+          Promise.resolve({
+            ok: true,
+            changed: false,
+            error: 'EPERM',
+            path: 'C:\\Users\\me\\AppData\\Local\\Blizzard\\Hearthstone\\log.config',
+            config: '[Power]\r\nLogLevel=1\r\n',
+          }),
+        );
+        const copyBtn = [
+          ...(row().querySelectorAll('.kv-act button') as unknown as HTMLElement[]),
+        ][1]!;
+        copyBtn.click();
+        await flush();
+        assert.deepEqual(
+          copied,
+          ['[Power]\r\nLogLevel=1\r\n'],
+          '「复制配置」应把所需配置放进剪贴板',
+        );
+        // 炉石在跑却没有对局日志：warn，不再全绿
+        h.show(baseState({ hs: { logsSilent: true } }));
+        assert.ok(row().classList.contains('warn'));
+        assert.equal(h.text('#st-logconfig'), ZH['logConfig.silent']);
+        // 「我已重启」：回包仍 changed=true → warn toast 说还没检测到重启，而不是「正常」
+        h.show(baseState({ hs: { logConfigChanged: true } }));
+        h.bridge.reply('recheckLogConfig', () =>
+          Promise.resolve({ ok: true, changed: true, error: null }),
+        );
+        h.bridge.reply('getState', () => {
+          // 回包 seq 必须接着桥上的往后排，否则后续 push 会被当成乱序旧帧丢掉
+          h.bridge.state = baseState({ hs: { logConfigChanged: true } }, h.bridge.state.seq + 1);
+          return Promise.resolve(h.bridge.state);
+        });
+        (row().querySelector('.kv-act button') as unknown as HTMLElement).click();
+        await flush();
+        const last = ctx.document.querySelector('#toast-host .toast:last-child');
+        assert.ok(
+          (last?.textContent ?? '').includes(ZH['logConfig.stillPending']!),
+          last?.textContent ?? '',
+        );
+        h.bridge.reply('getState', () => Promise.resolve(h.bridge.state));
+      },
+    );
+
     await t.test('悬浮层开关与锁定（F2-02）：关掉 / 锁定时状态页给出一行和恢复动作', async () => {
       const row = (): HTMLElement => h.el('#st-overlay-row');
       h.show(baseState());

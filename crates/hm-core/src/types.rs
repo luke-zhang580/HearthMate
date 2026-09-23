@@ -2253,6 +2253,10 @@ contract! {
         pub log_config_changed: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_config_error: Option<String>,
+        /// 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。
+        /// i18n: logConfig.silent
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub logs_silent: Option<bool>,
         /// 日志摄入故障；正常时缺省。i18n: status.logIngestError
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_ingest_error: Option<String>,

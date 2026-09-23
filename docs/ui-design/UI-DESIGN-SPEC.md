@@ -407,7 +407,9 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 | 未知牌 / 对手牌库推算不可靠 | unknown | 行尾「≤N」`--hm-text-2` + sep 前 ? | 「推算 ×12 · 已见 4」 | — |
 | 侧车未读到（内存侧车开但无数据） | unknown | 竞技场 / 战棋空态 | 「内存侧车未读到数据 · 重启炉石后重试」 | `.kv-act`「重试」 |
 | 侧车未开 / 云统计关 | info | dim 空态 + 深链 | 「需要开启内存侧车才能显示三选一」 | 按钮「去开启」→ `#set-memory-reader` 1.2s 高亮 |
-| 需重启炉石（logConfig.changed） | warn | 状态页行 + 引导第 2 步 | 「日志配置已写入 · 重启炉石后生效」 | `.kv-act`「我已重启」触发重检；检测到进程重启后自动变 ok（B） |
+| 需重启炉石（logConfig.changed） | warn | 状态页行 + 引导第 2 步 | 「已写入 · 炉石启动早于写入，需要重启炉石才开始记录」 | `.kv-act`「我已重启」触发当场重探；主进程按**炉石进程创建时间 vs 写入时间**判定，检测到新进程后自动变 ok，文件已合规不算数（F2-01） |
+| 炉石在跑却无对局日志（logsSilent） | warn | 状态页日志配置行 + 引导第 2 步 | 「炉石在运行但没有输出对局日志：请完全退出炉石后重新打开」 | 炉石启动满 60 s、最新会话目录无 Power.log 与 LoadingScreen.log 才报（F2-01） |
+| log.config 写入失败 | err | 状态页日志配置行 + 引导第 2 步 | 「配置失败：{原因}」 | `.kv-act`「重试」「复制配置」（剪贴板放入所需配置并提示粘贴路径，F2-01） |
 | 待落库（pending matches） | warn | `#st-pending-matches-row` | 「3 场对局待写入 · 稍后自动重试」 | — |
 | OBS 断开 / 认证失败 | warn | `#st-obs-row` | 「OBS 未连接 · 检查密码」 | `.kv-act`「去填密码」→ `#set-obs-password` |
 | 云端来源 / 统计模式 / 范围 | info | `.note.info` / 图例 chip | 「基于最近 2000 条活动集」 | — |
@@ -444,7 +446,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 **就绪旅程（D 五步，A 的卡体）**：`#onboard-card`（加节点 + TS）标题 15/600「五步开始」+ 右上 ghost「不再显示」。五行 40px，各行 = 20px 序号圆（未完成 1px `--hm-line-strong` 空心 / 完成 `--hm-ok` 实心 + `i-ok-f` / 出错 `--hm-err`——B）+ 标题 13/500 + 状态短语 12 `--hm-text-2` + 右侧动作按钮，完成态由现有 state 推导：
 1. 找到炉石安装目录：`hsPath ok` → 勾；否则「手动指定」→ 深链 `#set-hspath`。
-2. 写入日志配置：`logConfig.ok` → 勾；`changed` → warn「已写入 · 重启炉石后生效」+ 「我已重启」按钮触发重检；检测到进程重启后自动变绿（B）。
+2. 写入日志配置：`logConfig.ok` → 勾；`changed` → warn「日志配置已写入 · 炉石需要重启才开始记录」+ 「我已重启」按钮触发重检；检测到进程重启后自动变绿（B；F2-01 起按炉石进程创建时间客观判定，「我已重启」不再自证）；炉石在跑却无对局日志 → 不勾并提示；写入失败 → err +「重试」。
 3. 卡牌库：`cards.ready` → 勾；下载中 `i-loading` + 进度「12,431 / 12,431」。
 4. 预览悬浮层：按钮「预览」= `#btn-preview`；预览态下悬浮层显示 `.waiting-card` 教练行；用户关闭预览即勾（或曾 inGame）。
 5. 你想要多少信息：`.seg` 三段「精简 / 推荐 / 全部」（默认推荐），各段下一句 12px 说明（精简「只留卡组列表与回合」/ 推荐「常用区块与计数器」/ 全部「所有区块常显」）。选择即写入：精简 = `showEffects / showPlayOrder / showDiscover = false`、`counterModes` 全 auto、`showCounters = true`（**不动 `showSession`**：它同时控制主窗状态页今日会话摘要，关掉会让 §5.2 `.metric-strip` 首格变「—」）；推荐 = 当前 `defaultSettings`；全部 = `show* = true`、auto 类计数器改 always。写入前把被改动的键存 `prevSettingsSnapshot`（json ≤16KB）；`helpLevel` 记录档位。**只在 `onboardingDone=false` 首次显示时改写既有设置**；老用户升级时 `settingsMigrate` 设 `onboardingDone=true`、`helpLevel='all'` 不改现状（D）。

@@ -87,7 +87,7 @@
   "btn.exportCsv": "导出 CSV",
   "btn.backup": "备份数据",
   "btn.clearMatches": "清除全部战绩",
-  "logConfig.changed": "已写入（需重启炉石后生效）",
+  "logConfig.changed": "已写入 · 炉石启动早于写入，需要重启炉石才开始记录",
   "logConfig.ok": "正常",
   "logConfig.error": "配置失败：{err}",
   "status.tip": "提示：炉石需要以窗口化或无边框全屏运行，独占全屏模式下悬浮层无法显示在游戏上方。",
@@ -1081,7 +1081,7 @@
   "settings.filterEmpty": "没有匹配的设置",
   "onboard.hint.hsPath": "自动检测安装目录，未找到时手动指定。",
   "onboard.hint.logConfig": "写入 log.config 后炉石才会输出对局日志。",
-  "onboard.hint.logConfigChanged": "日志配置已写入 · 重启炉石后生效",
+  "onboard.hint.logConfigChanged": "日志配置已写入 · 炉石需要重启才开始记录",
   "onboard.hint.cards": "首次运行会下载卡牌数据库，约 20 MB。",
   "onboard.hint.preview": "打开预览，确认悬浮层的位置与大小。",
   "onboard.act.manualPath": "手动指定",
@@ -1418,5 +1418,9 @@
   "act.unlock": "解锁",
   "status.overlay": "悬浮层",
   "status.overlay.off": "已关闭（热键或托盘菜单可重新打开）",
-  "status.overlay.locked": "已锁定（鼠标穿透，工具条隐藏）"
+  "status.overlay.locked": "已锁定（鼠标穿透，工具条隐藏）",
+  "logConfig.silent": "炉石在运行但没有输出对局日志：请完全退出炉石后重新打开",
+  "logConfig.stillPending": "还没检测到炉石重启：请完全退出炉石后再打开（检测到新进程后会自动变绿）",
+  "logConfig.copied": "已复制所需配置：粘贴进 {path} 并保存，然后重启炉石",
+  "act.copyConfig": "复制配置"
 }

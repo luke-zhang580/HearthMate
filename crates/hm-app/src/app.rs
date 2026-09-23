@@ -1161,6 +1161,12 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         "logConfigError",
         c.log_config_error.clone().map(Value::from),
     );
+    // F2-01：炉石在跑却没有输出对局日志
+    put(
+        &mut hs,
+        "logsSilent",
+        c.onboard.hs_logs_silent.then(|| Value::from(true)),
+    );
     put(
         &mut hs,
         "logIngestError",
@@ -1605,12 +1611,27 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    let probe = tauri::async_runtime::spawn_blocking(crate::memory::hearthstone_pid).await;
+    // 同一个 pid 的创建时间不会变：命中上一拍的就不再开进程句柄（F2-01）
+    let known = ctx.with(|c| c.onboard.hs_launch);
+    let probe = tauri::async_runtime::spawn_blocking(move || probe_hs_launch(known)).await;
     let detection_error = probe.is_err();
-    let pid = probe.ok().flatten();
+    let (pid, created_ms) = probe.ok().unwrap_or((None, None));
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
-    let should_broadcast = ctx.with(|c| note_hs_process_probe(c, pid, running, detection_error));
+    let smoke = ctx.smoke();
+    let mut should_broadcast = ctx.with(|c| {
+        let exited = c.onboard.hs_launch.pid.is_some() && pid.is_none();
+        let mut changed = note_hs_process_probe(c, pid, running, detection_error);
+        changed |= note_hs_launch(c, pid, created_ms);
+        // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
+        if exited {
+            let before = (c.log_config_changed, c.log_config_error.clone());
+            crate::log_config::ensure_hs_log_config(c, smoke);
+            changed |= before != (c.log_config_changed, c.log_config_error.clone());
+        }
+        changed
+    });
+    should_broadcast |= refresh_hs_logs_silent(&ctx);
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
@@ -1643,6 +1664,68 @@ pub(crate) fn note_hs_process_probe(
     c.hs_process_running = running;
     c.hs_process_detection_error = detection_error;
     changed
+}
+
+/// 探一次炉石 pid 与进程创建时间；pid 与上一拍相同且已知创建时间时直接复用（阻塞调用）。
+pub(crate) fn probe_hs_launch(known: crate::log_config::HsLaunch) -> (Option<u32>, Option<i64>) {
+    let pid = crate::memory::hearthstone_pid();
+    let created = match pid {
+        Some(p) if known.pid == Some(p) && known.created_ms.is_some() => known.created_ms,
+        Some(p) => hm_memory::proc::process_created_ms(p),
+        None => None,
+    };
+    (pid, created)
+}
+
+/// 进程探测一拍对首启诊断的影响（F2-01）：刷新炉石快照、重算「需要重启」，返回它是否翻转。
+pub(crate) fn note_hs_launch(c: &mut Ctx, pid: Option<u32>, created_ms: Option<i64>) -> bool {
+    c.onboard.hs_launch = crate::log_config::HsLaunch {
+        probed: true,
+        pid,
+        created_ms: pid.and(created_ms),
+    };
+    if c.log_config_error.is_some() {
+        return false;
+    }
+    let pending = crate::log_config::log_config_restart_pending(
+        c.onboard.log_config_write.as_ref(),
+        &c.onboard.hs_launch,
+    );
+    let flipped = pending != c.log_config_changed;
+    c.log_config_changed = pending;
+    flipped
+}
+
+/// 「炉石在跑却没有对局日志」一拍（F2-01）：文件探测在锁外做，返回结论是否翻转。
+fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
+    let (hs, blocked, logs_dir) = ctx.with(|c| {
+        let logs_dir = crate::hs_path::resolve_hs_logs_dir(
+            c.watcher_logs_dir.as_deref(),
+            &c.hs_install_dir,
+            |p| std::path::Path::new(p).is_dir(),
+        );
+        (
+            c.onboard.hs_launch,
+            c.log_config_changed || c.log_config_error.is_some(),
+            logs_dir,
+        )
+    });
+    let now = crate::logging::now_ms();
+    // 「需要重启」已经在说同一件事；配置写失败另有一行：这两种情况不再叠一条
+    let silent = !blocked
+        && hs
+            .created_ms
+            .is_some_and(|c| now.saturating_sub(c) >= crate::log_config::HS_LOGS_SILENT_GRACE_MS)
+        && crate::log_config::hs_logs_silent(
+            &hs,
+            now,
+            crate::log_config::probe_session_logs(&logs_dir),
+        );
+    ctx.with(|c| {
+        let flipped = c.onboard.hs_logs_silent != silent;
+        c.onboard.hs_logs_silent = silent;
+        flipped
+    })
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
@@ -1875,6 +1958,7 @@ mod tests {
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
             own_overlay_foreground: false,
+            onboard: crate::context::OnboardDiag::default(),
         }
     }
 
@@ -1893,6 +1977,90 @@ mod tests {
         let mut idle = ctx(dir.path());
         assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
         assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
+    }
+
+    /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
+    /// （创建时间晚于写入）才清「需要重启」。修前第二次自检 changed=false 直接把它清掉。
+    #[test]
+    fn log_config_restart_stays_pending_until_hearthstone_really_restarts() {
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        // 首启时炉石已经开着（进程创建于写入之前）
+        super::note_hs_launch(&mut c, Some(7), Some(T - 60_000));
+        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        assert!(c.log_config_changed, "炉石早于写入启动：需要重启");
+        // 没重启就点「我已重启」：文件已合规（changed=false）
+        crate::log_config::apply_log_config_result(
+            &mut c,
+            Ok(("log.config".into(), false)),
+            T + 10_000,
+        );
+        assert!(c.log_config_changed, "文件已合规不等于炉石已读到新配置");
+        // 同一个进程再探一拍：仍需要
+        assert!(!super::note_hs_launch(&mut c, Some(7), Some(T - 60_000)));
+        assert!(c.log_config_changed);
+        // 真重启：新进程创建于写入之后 → 翻转并清掉
+        assert!(super::note_hs_launch(&mut c, Some(9), Some(T + 20_000)));
+        assert!(!c.log_config_changed);
+        assert_eq!(
+            build_hs_vm(&c, &DataPlane::default()).get("logConfigChanged"),
+            None
+        );
+    }
+
+    /// F2-01 反向误报：写入时炉石没开 → 之后启动的炉石自然读到新配置，不挂 warn。
+    #[test]
+    fn log_config_written_while_hearthstone_idle_is_not_pending() {
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        super::note_hs_launch(&mut c, None, None);
+        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        assert!(!c.log_config_changed);
+        assert!(!super::note_hs_launch(&mut c, Some(9), Some(T + 30_000)));
+        assert!(!c.log_config_changed);
+        // 启动期写入早于第一拍探测：未探测前暂按需要，第一拍探到「没在跑」即清
+        let mut boot = ctx(dir.path());
+        crate::log_config::apply_log_config_result(&mut boot, Ok(("log.config".into(), true)), T);
+        assert!(boot.log_config_changed);
+        assert!(super::note_hs_launch(&mut boot, None, None));
+        assert!(!boot.log_config_changed);
+    }
+
+    /// 写失败：err 行而不是「需要重启」，进程探测也不把它改回来。
+    #[test]
+    fn log_config_write_failure_is_an_error_not_a_restart_prompt() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        super::note_hs_launch(&mut c, Some(7), Some(0));
+        crate::log_config::apply_log_config_result(
+            &mut c,
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            )),
+            1,
+        );
+        assert!(!c.log_config_changed);
+        assert!(c.log_config_error.is_some());
+        assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
+        assert!(!c.log_config_changed);
+    }
+
+    #[test]
+    fn hs_vm_reports_hearthstone_logs_silent() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert_eq!(
+            build_hs_vm(&c, &DataPlane::default()).get("logsSilent"),
+            None
+        );
+        c.onboard.hs_logs_silent = true;
+        assert_eq!(
+            build_hs_vm(&c, &DataPlane::default())["logsSilent"],
+            serde_json::json!(true)
+        );
     }
 
     /* ───────── 数据面叠加（attach_store_lookups） ───────── */

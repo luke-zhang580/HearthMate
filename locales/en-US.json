@@ -87,7 +87,7 @@
   "btn.exportCsv": "Export CSV",
   "btn.backup": "Backup data",
   "btn.clearMatches": "Clear all matches",
-  "logConfig.changed": "Updated (restart Hearthstone to apply)",
+  "logConfig.changed": "Written · Hearthstone was started before the change; restart it to start logging",
   "logConfig.ok": "OK",
   "logConfig.error": "Configuration failed: {err}",
   "status.tip": "Tip: run Hearthstone in windowed or borderless mode — the overlay cannot appear above exclusive fullscreen.",
@@ -1081,7 +1081,7 @@
   "settings.filterEmpty": "No matching settings",
   "onboard.hint.hsPath": "Auto-detects the install folder; set it manually if not found.",
   "onboard.hint.logConfig": "Hearthstone only writes match logs once log.config is set.",
-  "onboard.hint.logConfigChanged": "Log config written · restart Hearthstone to apply",
+  "onboard.hint.logConfigChanged": "Log config written · restart Hearthstone to start logging",
   "onboard.hint.cards": "First run downloads the card database, about 20 MB.",
   "onboard.hint.preview": "Open the preview to check overlay position and size.",
   "onboard.act.manualPath": "Set manually",
@@ -1418,5 +1418,9 @@
   "act.unlock": "Unlock",
   "status.overlay": "Overlay",
   "status.overlay.off": "Turned off (the hotkey or the tray menu turns it back on)",
-  "status.overlay.locked": "Locked (click-through, toolbar hidden)"
+  "status.overlay.locked": "Locked (click-through, toolbar hidden)",
+  "logConfig.silent": "Hearthstone is running but not writing game logs: fully quit and reopen Hearthstone",
+  "logConfig.stillPending": "No Hearthstone restart detected yet: fully quit and reopen it (turns green automatically once a new process is seen)",
+  "logConfig.copied": "Required config copied: paste it into {path}, save, then restart Hearthstone",
+  "act.copyConfig": "Copy config"
 }

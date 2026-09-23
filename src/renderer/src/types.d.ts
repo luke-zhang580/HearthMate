@@ -373,8 +373,17 @@ interface MainApi {
     restarting?: boolean;
     error?: string;
   }>;
-  /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
-  recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
+  /**
+   * 当场探一次炉石进程并重跑 log.config 自检；`changed` 为真表示炉石仍需重启（进程创建早于写入，
+   * F2-01）。`config` 是所需的最小配置全文、`path` 是 log.config 路径（写入失败时「复制配置」用）。
+   */
+  recheckLogConfig(): Promise<{
+    ok: boolean;
+    changed?: boolean;
+    error?: string | null;
+    path?: string | null;
+    config?: string;
+  }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

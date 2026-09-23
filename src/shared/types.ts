@@ -1069,8 +1069,11 @@ export interface HsVM {
   processRunning: boolean;
   /** 进程探测失败（权限/WMI 等）；成功探测后清掉 */
   processDetectionError?: boolean;
+  /** 写入 log.config 之后炉石仍需重启（F2-01：按炉石进程创建时间与写入时间判定，不再自证） */
   logConfigChanged?: boolean;
   logConfigError?: string;
+  /** 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。i18n: logConfig.silent */
+  logsSilent?: boolean;
   /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
   logIngestError?: string;
   /**

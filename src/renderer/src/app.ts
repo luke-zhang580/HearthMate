@@ -359,12 +359,16 @@ function mkActButton(act: KvAct): HTMLButtonElement {
   return btn;
 }
 
+/** 一行的修复动作：多数一个，少数两个（如 log.config 写失败的「重试 / 复制配置」，F2-01） */
+type KvActs = KvAct | readonly KvAct[] | null;
+
 /** 填 `.kv-act` 插槽；传 null 清空。行或插槽不存在时跳过（铁律 5） */
-function setKvAct(row: Element | null | undefined, act: KvAct | null): void {
+function setKvAct(row: Element | null | undefined, act: KvActs): void {
   const slot = row?.querySelector<HTMLElement>('.kv-act');
   if (!slot) return;
   slot.textContent = '';
-  if (act) slot.append(mkActButton(act));
+  if (!act) return;
+  for (const one of Array.isArray(act) ? act : [act as KvAct]) slot.append(mkActButton(one));
 }
 
 /* ---------- 侧栏导航分模式（uiMode） ---------- */
@@ -524,10 +528,9 @@ async function writeSetting(patch: Partial<AppSettings>): Promise<boolean> {
 }
 
 /**
- * 「我已重启」：先让主进程重跑一次 log.config 自检，再拉 state 并强制重建状态页。
- * 只拉 state 是不够的——logConfigChanged 原来只在主进程启动时算一次，玩家真重启了炉石
- * 提示也不会变，得一路挂到下次重启 HearthMate。重算还顺带覆盖另一种情况：
- * 炉石退出时把 log.config 写回旧内容，此时提示应当继续停在 warn。
+ * 「我已重启」：让主进程当场探一次炉石进程并重跑 log.config 自检，再拉 state 并强制重建状态页。
+ * F2-01 起主进程按「炉石进程创建时间 vs 写入时间」判定是否仍需重启——文件已合规不再算数，
+ * 没真重启就点不会变绿；真重启之后即便不点，下一拍进程探测也会自动清掉。
  */
 async function recheckStatus(): Promise<void> {
   try {
@@ -546,7 +549,10 @@ async function recheckStatus(): Promise<void> {
   lastFp.status = '';
   lastFp.statusSidebar = '';
   render();
-  if (state?.hs.logConfigChanged) toast('warn', t('logConfig.changed'));
+  // 「需要重启」由 Rust 按进程创建时间判定：仍为真说明当前这个炉石就是写入前开的那个（F2-01）
+  if (state?.hs.logConfigError)
+    toast('err', fmt('logConfig.error', { err: state.hs.logConfigError }));
+  else if (state?.hs.logConfigChanged) toast('warn', t('logConfig.stillPending'));
   else toast('ok', t('logConfig.ok'));
 }
 
@@ -823,6 +829,7 @@ function onboardStepModels(): OnboardStep[] {
   const hsPathOk = !!hs.hsPath;
   const logErr = !!hs.logConfigError;
   const logChanged = !!hs.logConfigChanged;
+  const logSilent = !logErr && !logChanged && !!hs.logsSilent;
   return [
     {
       done: hsPathOk,
@@ -832,15 +839,21 @@ function onboardStepModels(): OnboardStep[] {
       act: hsPathOk ? null : { labelKey: 'onboard.act.manualPath', run: goHsPathSetting },
     },
     {
-      done: !logErr && !logChanged,
+      done: !logErr && !logChanged && !logSilent,
       err: logErr,
       loading: false,
       text: logErr
         ? fmt('logConfig.error', { err: hs.logConfigError! })
         : logChanged
           ? t('onboard.hint.logConfigChanged')
-          : t('logConfig.ok'),
-      act: logChanged ? { labelKey: 'onboard.act.restarted', run: runRecheck } : null,
+          : logSilent
+            ? t('logConfig.silent')
+            : t('logConfig.ok'),
+      act: logChanged
+        ? { labelKey: 'onboard.act.restarted', run: runRecheck }
+        : logErr
+          ? { labelKey: 'act.retry', run: runRecheck }
+          : null,
     },
     {
       done: db.status === 'ready',
@@ -964,7 +977,50 @@ function runTogglePreview(): void {
 
 /* ---------- 状态页 ---------- */
 
-type StatusRowSetter = (id: string, text: string, cls?: string, act?: KvAct | null) => void;
+/**
+ * 日志配置行（F2-01）：
+ * - 写失败（只读 / 杀软拦截）→ err +「重试」「复制配置」（手动粘贴的出路）；
+ * - 需要重启（Rust 按炉石进程创建时间早于写入判定，不再自证）→ warn +「我已重启」（触发当场重探）；
+ * - 炉石在跑却没有对局日志 → warn（配置被还原 / 别的账户的 log.config 之类）；
+ * - 其余 ok。
+ */
+function renderLogConfigRow(setV: StatusRowSetter): void {
+  if (!state) return;
+  const hs = state.hs;
+  if (hs.logConfigError) {
+    setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err', [
+      { labelKey: 'act.retry', run: runRecheck },
+      { labelKey: 'act.copyConfig', run: () => void copyLogConfig() },
+    ]);
+  } else if (hs.logConfigChanged) {
+    // N14「需重启炉石」→「我已重启」触发重检
+    setV('#st-logconfig', t('logConfig.changed'), 'warn', {
+      labelKey: 'act.restarted',
+      run: runRecheck,
+    });
+  } else if (hs.logsSilent) {
+    setV('#st-logconfig', t('logConfig.silent'), 'warn');
+  } else {
+    setV('#st-logconfig', t('logConfig.ok'), 'ok');
+  }
+}
+
+/** log.config 的缺省位置：回包没带路径时（理论上只在非 Windows 宿主）给用户看的写法 */
+const LOG_CONFIG_PATH_HINT = '%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.config';
+
+/** 「复制配置」：向主进程要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪（F2-01） */
+async function copyLogConfig(): Promise<void> {
+  try {
+    const res = await api.recheckLogConfig();
+    if (!res.config) throw new Error('no config');
+    await navigator.clipboard.writeText(res.config);
+    toast('ok', fmt('logConfig.copied', { path: res.path || LOG_CONFIG_PATH_HINT }));
+  } catch {
+    toast('err', t('settings.httpOverlay.copyFailed'));
+  }
+}
+
+type StatusRowSetter = (id: string, text: string, cls?: string, act?: KvActs) => void;
 
 /**
  * 悬浮层开关 / 锁定行（F2-02）：误按热键把整层关了（落盘，下一局也不出）→ warn +「重新启用」；
@@ -1069,7 +1125,7 @@ function renderStatus(): void {
    * + `.kv` 行类 + 行首 `svg.ic.state` 图标 + `.kv-act` 修复动作。
    * 节点缺失时整行跳过（旧 HTML / 独立面板窗）。
    */
-  const setV = (id: string, text: string, cls?: string, act?: KvAct | null) => {
+  const setV = (id: string, text: string, cls?: string, act?: KvActs) => {
     const el = document.querySelector<HTMLElement>(id);
     if (!el) return;
     const kind = stateKind(cls);
@@ -1103,17 +1159,7 @@ function renderStatus(): void {
   }
   setV('#st-scene', sceneLabel(hs.scene));
   renderOverlaySwitchRow(setV);
-  if (hs.logConfigError) {
-    setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err');
-  } else {
-    setV(
-      '#st-logconfig',
-      hs.logConfigChanged ? t('logConfig.changed') : t('logConfig.ok'),
-      hs.logConfigChanged ? 'warn' : 'ok',
-      // N14「需重启炉石」→「我已重启」触发重检
-      hs.logConfigChanged ? { labelKey: 'act.restarted', run: runRecheck } : null,
-    );
-  }
+  renderLogConfigRow(setV);
 
   const db = state.cardsDb;
   if (db.status === 'ready')
