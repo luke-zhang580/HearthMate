@@ -319,6 +319,15 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     overview.append(wall);
   }
 
+  // IR-B-06-r1：单人英雄表只在有单人局时才出现——只打 Duo 时这里应整体隐藏，
+  // 不留一张空表头 + 「暂无统计数据」（Duo 有自己的一张表，见 #matches-bg-duo-heroes）
+  const heroWrap = host.$('#matches-bg-heroes-wrap') as HTMLElement | null;
+  if (!bgGames) {
+    heroWrap?.classList.add('hidden');
+    return;
+  }
+  heroWrap?.classList.remove('hidden');
+
   // 按英雄聚合
   const byHero = new Map<string, { name: string; recs: MatchRecord[] }>();
   for (const m of bgRecs) {

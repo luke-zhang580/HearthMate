@@ -3116,7 +3116,8 @@
               <div id="matches-bg-rating-solo" class="rank-chart hidden"></div>
               <div id="matches-bg-rating-duo" class="rank-chart hidden"></div>
             </div>
-            <div class="table-wrap">
+            <!-- IR-B-06-r1：只打 Duo、单人 0 局时整块隐藏，不留一张空表头 + 「暂无统计数据」 -->
+            <div id="matches-bg-heroes-wrap" class="table-wrap hidden">
               <table id="matches-bg-heroes" class="table bg-heroes-table">
                 <thead>
                   <tr>
