@@ -13,6 +13,8 @@ type StatusRowWriter = (sel: string, text: string, cls?: string) => void;
 interface StatusRowsI18n {
   t(key: string): string;
   fmt(key: string, vars: Record<string, string | number>): string;
+  /** 带复数的 fmt（英文 n = 1 取 `.one`） */
+  fmtPlural(key: string, n: number, vars?: Record<string, string | number>): string;
   /** epoch ms → 本地时间串（app.ts 用 state.lang 作 locale） */
   localTime(ms: number): string;
 }
@@ -38,7 +40,7 @@ interface CloudStatsRowInput {
  */
 export function renderCloudStatsRow(
   write: StatusRowWriter,
-  i18n: StatusRowsI18n,
+  i18n: Omit<StatusRowsI18n, 'fmtPlural'>,
   input: CloudStatsRowInput,
 ): void {
   if (input.degraded) {
@@ -68,7 +70,7 @@ export function renderCloudStatsRow(
  */
 export function renderArchetypesRow(
   write: StatusRowWriter,
-  i18n: StatusRowsI18n,
+  i18n: Omit<StatusRowsI18n, 'fmtPlural'>,
   input: { stale: boolean; patch?: string },
 ): void {
   const row = document.querySelector('#st-archetypes-row');
@@ -86,7 +88,7 @@ export function renderArchetypesRow(
  */
 export function renderLoopHealthRow(
   write: StatusRowWriter,
-  i18n: Pick<StatusRowsI18n, 't' | 'fmt'>,
+  i18n: Pick<StatusRowsI18n, 't' | 'fmt' | 'fmtPlural'>,
   input: { restarts: number },
 ): void {
   const row = document.querySelector('#st-loops-row');
@@ -95,5 +97,6 @@ export function renderLoopHealthRow(
     return;
   }
   row?.classList.remove('hidden');
-  write('#st-loops', i18n.fmt('status.loopRestarts', { n: input.restarts }), 'warn');
+  // 走复数（D1-10）：英文此前读作「restarted 1 times」
+  write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn');
 }

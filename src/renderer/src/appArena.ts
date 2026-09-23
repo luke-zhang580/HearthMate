@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { picksToCurve } from '../../shared/curve.js';
-import { t, fmt, tOr } from './shared/i18n.js';
+import { t, fmt, fmtPlural, tOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import {
   mkBadge,
@@ -537,7 +537,7 @@ function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>
   const bar = document.createElement('div');
   bar.className = 'arena-season metric-row';
   const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
-  setTip(games, fmt('arena.seasonGames', { n: season.games }));
+  setTip(games, fmtPlural('arena.seasonGames', season.games));
   const record = mkMetric(
     t('nav.matches'),
     fmt('arena.record', { w: season.wins, l: season.losses }),

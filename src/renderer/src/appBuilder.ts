@@ -455,7 +455,7 @@ async function loadBuilderCode(): Promise<void> {
   const sideboards = res.sideboards?.length ?? 0;
   setBuilderMsg(
     sideboards
-      ? fmt('builder.loadedWithSideboard', { n: builderTotal(), side: sideboards })
+      ? fmtPlural('builder.loadedWithSideboard', builderTotal(), { side: sideboards })
       : fmtPlural('builder.loaded', builderTotal()),
     sideboards ? 'warn' : 'ok',
   );

@@ -492,7 +492,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     row.textContent = bg.oppMmr
       .map((m) => {
         const text = fmt('bg.oppMmr', { name: m.name, n: m.rating });
-        return m.approx ? `${text}（${t('bg.oppMmrApprox')}）` : text;
+        return m.approx ? fmt('misc.withNote', { text, note: t('bg.oppMmrApprox') }) : text;
       })
       .join(' · ');
     env.append(row);

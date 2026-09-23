@@ -3,7 +3,7 @@
  * 分节在 ./appMatches/：state（共享状态）、filters、charts、share、fingerprint、replay、detail、io、paging。
  */
 import { currentState as liveState } from './shared/context.js';
-import { t, fmt } from './shared/i18n.js';
+import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import { preserveScrollTop, btnLabel } from './shared/dom.js';
 import { tEnum, fmtTime, fmtDuration, wrTone } from './shared/format.js';
@@ -186,7 +186,7 @@ function renderMatchMetrics(wl: {
       total
         ? tied
           ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
-          : fmt('matches.winrate', { rate, won: w, total: decided })
+          : fmtPlural('matches.winrate', decided, { rate, won: w, total: decided })
         : '',
     );
   }
@@ -195,7 +195,7 @@ function renderMatchMetrics(wl: {
     wrSub.replaceChildren();
     if (total) {
       const record = document.createElement('span');
-      record.textContent = tied ? `${w}-${l}（${tied} ${t('matches.filter.tied')}）` : `${w}-${l}`;
+      record.textContent = tied ? fmtPlural('matches.recordWithTies', tied, { w, l }) : `${w}-${l}`;
       wrSub.append(record);
       // 样本不足：○ +「样本 n」，数值本身不变灰（§4.2）
       if (decided < SAMPLE_MIN) wrSub.append(' ', sampleMark(decided));
@@ -209,7 +209,9 @@ function renderMatchMetrics(wl: {
   }
   const gamesSub = q('#matches-games-sub');
   if (gamesSub) {
-    gamesSub.textContent = total ? fmt('matches.showingLatest', { n: wl.shown, total }) : '';
+    gamesSub.textContent = total
+      ? fmtPlural('matches.showingLatest', total, { n: wl.shown, total })
+      : '';
   }
 }
 
@@ -273,9 +275,10 @@ function renderMatchesChrome(): MatchRecord[] | null {
   if (cap) {
     if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
       cap.classList.remove('hidden');
-      const capText = fmt('matches.showingLatest', {
+      const capTotal = summary?.total ?? Math.max(recs.length, st.matchesTotal);
+      const capText = fmtPlural('matches.showingLatest', capTotal, {
         n: shown.length,
-        total: summary?.total ?? Math.max(recs.length, st.matchesTotal),
+        total: capTotal,
       });
       cap.textContent =
         st.matchesCache.length < st.matchesTotal && !canLoadOlder

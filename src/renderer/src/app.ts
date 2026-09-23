@@ -1208,7 +1208,7 @@ function renderStatus(): void {
   }
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
-  renderLoopHealthRow(setV, { t, fmt }, { restarts: hs.loopHealth?.restarts ?? 0 });
+  renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');
@@ -1234,7 +1234,7 @@ function renderStatus(): void {
   const storeRow = $('#st-store-row');
   if (hs.storeIssues?.length) {
     storeRow.classList.remove('hidden');
-    setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err', {
+    setV('#st-store', hs.storeIssues.map(storeIssueText).join(t('list.sepClause')), 'err', {
       labelKey: 'act.openBackup',
       run: () => void openBackupsDirectory(),
     });
@@ -1693,7 +1693,7 @@ function bindStatusEvents(): void {
       let error = '';
       try {
         const res = await api.restoreData();
-        if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+        if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
         else if (res.error === 'empty')
           error = tOr('status.restoreEmpty', 'No data in that folder');
         else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');

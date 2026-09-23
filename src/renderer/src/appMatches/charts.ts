@@ -1,7 +1,7 @@
 /**
  * 图表：职业/先后手/时长柱状、战棋总览与英雄表、月度趋势与连胜、段位折线。
  */
-import { t, fmt } from '../shared/i18n.js';
+import { t, fmt, fmtPlural } from '../shared/i18n.js';
 import { tEnum, wrTone } from '../shared/format.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { SAMPLE_MIN, icon, placeShape, q, wrShape } from './ui.js';
@@ -282,7 +282,7 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
       wall,
       wallFromSummary
         ? t('matches.bgPlaceWall')
-        : `${t('matches.bgPlaceWall')} · ${fmt('matches.showingLatest', { n: bgRecs.length, total: bgGames })}`,
+        : `${t('matches.bgPlaceWall')} · ${fmtPlural('matches.showingLatest', bgGames, { n: bgRecs.length, total: bgGames })}`,
     );
     const max = Math.max(1, ...wallCounts);
     wallCounts.forEach((count, i) => {
@@ -516,7 +516,7 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
     const rate = decided ? Math.round((w / decided) * 100) : 0;
     const col = document.createElement('div');
     col.className = 'trend-col';
-    const monthText = fmt('matches.monthBar', { ym, n: total, rate });
+    const monthText = fmtPlural('matches.monthBar', total, { ym, rate });
     setTip(col, monthText);
     ariaParts.push(monthText);
 
@@ -578,7 +578,7 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   // 段位折线只有本地已加载记录（无服务端全量）：标明样本范围（R-18）
   title.textContent =
     recs.length < st.matchesTotal
-      ? `${t('matches.rankTrend')} · ${fmt('matches.showingLatest', { n: recs.length, total: st.matchesTotal })}`
+      ? `${t('matches.rankTrend')} · ${fmtPlural('matches.showingLatest', st.matchesTotal, { n: recs.length, total: st.matchesTotal })}`
       : t('matches.rankTrend');
   const min = Math.min(...points.map((p) => p.score));
   const max = Math.max(...points.map((p) => p.score));
@@ -619,8 +619,7 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   wrap.setAttribute('role', 'img');
   wrap.setAttribute(
     'aria-label',
-    fmt('matches.rankTrendAria', {
-      n: points.length,
+    fmtPlural('matches.rankTrendAria', points.length, {
       last: rankEndLabel(points[points.length - 1]!.rank) || '—',
     }),
   );

@@ -306,8 +306,8 @@ function clearMatchesResultText(res: {
 }): string {
   if (res.ok) {
     return res.backupPath
-      ? fmt('settings.clearMatches.ok', { n: String(res.cleared), path: res.backupPath })
-      : fmt('settings.clearMatches.okNoBackup', { n: String(res.cleared) });
+      ? fmtPlural('settings.clearMatches.ok', res.cleared, { path: res.backupPath })
+      : fmtPlural('settings.clearMatches.okNoBackup', res.cleared);
   }
   if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
   if (res.error === 'flush') return t('settings.clearMatches.flushFailed');
@@ -634,7 +634,7 @@ function syncFilterNote(filtering: boolean, shown: number, hidden: number): void
   // 所以带 .hint 也不会被 settingUnits 当成一个「设置单元」扫进去。
   text.className = 'hnt hint';
   text.textContent =
-    hidden > 0 ? fmt('settings.filterMoreInExpert', { n: hidden }) : t('settings.filterEmpty');
+    hidden > 0 ? fmtPlural('settings.filterMoreInExpert', hidden) : t('settings.filterEmpty');
   note.append(text);
   if (hidden > 0) {
     const btn = document.createElement('button');
@@ -1535,7 +1535,7 @@ function validateAdvanced(save: boolean): boolean {
     return false;
   }
   if (res.warnings.length) {
-    showSkinMsg('warn', fmt('skin.msg.warn', { n: String(res.warnings.length) }));
+    showSkinMsg('warn', fmtPlural('skin.msg.warn', res.warnings.length));
   } else {
     showSkinMsg('ok', fmt('skin.msg.ok', { n: String(Object.keys(res.tokens).length) }));
   }

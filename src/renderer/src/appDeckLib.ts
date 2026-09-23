@@ -358,7 +358,7 @@ export function renderDeckMatchup(deck: DeckVM): void {
   if (sampleSlot) {
     // 跨牌表聚合时把口径说清楚，否则样本数比「这一版牌表」多出来的部分没有出处
     sampleSlot.textContent = stats.byNameCount
-      ? fmt('deck.matchupSampleByName', { n: stats.total, k: stats.byNameCount })
+      ? fmtPlural('deck.matchupSampleByName', stats.total, { k: stats.byNameCount })
       : fmtPlural('deck.matchupSample', stats.total);
   } else {
     // 旧壳没有 h2 槽位：保留原来的行内标题，别让这块失去标题
