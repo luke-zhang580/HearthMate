@@ -43,7 +43,7 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁（共 20 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 每个存储各一把锁（共 21 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
 //! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
 //! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
 //! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
@@ -58,19 +58,20 @@
 //! | 5 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
 //! | 6 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
 //! | 7 | `deck_lib` | `Mutex<DeckLibrary>` | — |
-//! | 8 | `quality` | `Mutex<QualityStore>` | — |
-//! | 9 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
-//! | 10 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
-//! | 11 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
-//! | 12 | `meta` | `RwLock<MetaStatsDb>` | — |
-//! | 13 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
-//! | 14 | `cloud` | `Mutex<CloudStatsService>` | — |
-//! | 15 | `cloud_state` | `RwLock<CloudState>` | — |
-//! | 16 | `art` | `Mutex<CardArtCache>` | — |
-//! | 17 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
-//! | 18 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
-//! | 19 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
-//! | 20 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
+//! | 8 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
+//! | 9 | `quality` | `Mutex<QualityStore>` | — |
+//! | 10 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
+//! | 11 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
+//! | 12 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
+//! | 13 | `meta` | `RwLock<MetaStatsDb>` | — |
+//! | 14 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
+//! | 15 | `cloud` | `Mutex<CloudStatsService>` | — |
+//! | 16 | `cloud_state` | `RwLock<CloudState>` | — |
+//! | 17 | `art` | `Mutex<CardArtCache>` | — |
+//! | 18 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
+//! | 19 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
+//! | 20 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
+//! | 21 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
 //! <!-- lock-order:end -->
 //!
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
@@ -83,6 +84,7 @@
 //!
 //! 与 `Stores` 之外的锁：`Ctx` → `quality` / `archetypes`（Tracker 在 `Ctx` 锁内经
 //! [`QualityBridge`] / [`ArchetypeBridge`] 取）；反过来**持着任何存储锁都不得进 `Ctx`**。
+//! 所以 `quality` 锁内不做 IO：品质档案的写盘（durable）在锁外，由 `quality_io` 串行（C1-06）。
 //!
 //! 云统计三把锁（AR-01 / FN-D-02）：`cloud_config`（开关 / 切片 / 代际）与 `cloud`（服务本体）
 //! **都不跨网络持有**——一轮刷新是「持 `cloud` 取工作副本 → 锁外出网 → 持 `cloud_config`
@@ -826,6 +828,8 @@ pub struct Stores {
     sidecar_enrich: OrderedMutex<Vec<PendingSidecarEnrichment>>,
     arena: OrderedMutex<ArenaStore>,
     deck_lib: OrderedMutex<DeckLibrary>,
+    /// 品质档案的落盘串行闸（C1-06）：写盘在 `quality` 锁外，两次落盘作业不得交错
+    quality_io: OrderedMutex<()>,
     quality: OrderedMutex<QualityStore>,
     meta: OrderedRwLock<MetaStatsDb>,
     archetypes: OrderedRwLock<ArchetypeDb>,
@@ -1150,6 +1154,7 @@ impl Stores {
             sidecar_enrich: OrderedMutex::new(LockRank::SidecarEnrich, Vec::new()),
             arena: OrderedMutex::new(LockRank::Arena, arena),
             deck_lib: OrderedMutex::new(LockRank::DeckLib, deck_lib),
+            quality_io: OrderedMutex::new(LockRank::QualityIo, ()),
             quality: OrderedMutex::new(LockRank::Quality, quality),
             meta: OrderedRwLock::new(LockRank::Meta, meta),
             archetypes: OrderedRwLock::new(LockRank::Archetypes, archetypes),
@@ -3190,7 +3195,7 @@ impl Stores {
             || {
                 self.persist_queue();
                 let spill_error = lock_or_recover(&self.queue).spill_error.clone();
-                let quality_ok = self.with_quality(|q| q.flush());
+                let quality_ok = self.flush_quality().0;
                 Ok(clear_mod::PersistFlushView {
                     ok: spill_error.is_none(),
                     spill_error,
@@ -3294,7 +3299,7 @@ impl Stores {
         if now >= self.flush_backoff.quality_next_at.load(Ordering::Relaxed) {
             let (dirty, gave_up) = self.with_quality(|q| (q.is_dirty(), q.persist_gave_up()));
             if dirty && !gave_up {
-                let (ok, retries) = self.with_quality(|q| (q.flush(), q.persist_retries()));
+                let (ok, retries) = self.flush_quality();
                 self.flush_backoff.note_quality(ok, retries, now);
             }
         }
@@ -3314,7 +3319,7 @@ impl Stores {
         if !self.with_arena(|a| a.flush()) {
             return Err("arena flush failed".to_string());
         }
-        if !self.with_quality(|q| q.flush()) {
+        if !self.flush_quality().0 {
             return Err("quality flush failed".to_string());
         }
         Ok(())
@@ -3397,10 +3402,52 @@ impl Stores {
             a.flush();
             a.dispose();
         });
-        self.with_quality(|q| {
-            q.flush();
-        });
+        let _ = self.flush_quality();
         self.persist_queue();
+    }
+
+    /// 品质档案落盘（C1-06）：取落盘闸 → 短持 `quality` 把档案序列化成作业 → **锁外**写盘
+    /// （durable，含 fsync）→ 短持 `quality` 记账。返回 `(写成了没有, 连败次数)`。
+    ///
+    /// 此前整段 `with_quality(|q| q.flush())`：fsync 期间 Tracker 在 `Ctx` 锁内经 [`QualityBridge`]
+    /// 学品质 / 读品质都要等这把锁（`Ctx` → `quality` 嵌套，学到品质后 250 ms 内再学一张即中招）。
+    fn flush_quality(&self) -> (bool, u32) {
+        use hm_data::quality::QualityFlushStep;
+        let _io = lock_or_recover(&self.quality_io);
+        let job = match self.with_quality(QualityStore::begin_flush) {
+            QualityFlushStep::Clean => return (true, self.with_quality(|q| q.persist_retries())),
+            QualityFlushStep::Blocked => {
+                return (false, self.with_quality(|q| q.persist_retries()));
+            }
+            QualityFlushStep::Write(job) => job,
+        };
+        #[cfg(test)]
+        quality_io_probe::note();
+        let result = job.write();
+        self.with_quality(|q| (q.finish_flush(job.rev(), result), q.persist_retries()))
+    }
+}
+
+/// 测试探针（C1-06）：品质档案真正写盘的那一刻回调，测试据此断言「此刻不持 `quality` 锁」。
+#[cfg(test)]
+pub(crate) mod quality_io_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    /// 在本线程装一个探针（`None` 卸下）。
+    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
+        PROBE.with(|p| *p.borrow_mut() = probe);
+    }
+
+    pub(super) fn note() {
+        PROBE.with(|p| {
+            if let Some(f) = p.borrow().as_ref() {
+                f();
+            }
+        });
     }
 }
 
@@ -4500,9 +4547,12 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
                 return;
             }
             // 模式判定在退避判定之前：非战棋时连时间戳都不该被碰
+            // C1-05：窄接口，不再为两个判据在 `Ctx` 内装整份快照
             let (bg_present, game_type) = ctx.with(|c| {
-                let snapshot = c.tracker.state_snapshot();
-                (snapshot.bg.is_some(), snapshot.game.game_type.clone())
+                c.tracker
+                    .as_engine()
+                    .map(crate::engine::Engine::bg_leaderboard_probe)
+                    .unwrap_or_default()
             });
             if !hm_data::cloud::orchestrate::bg_leaderboard_wanted(bg_present, game_type.as_deref())
             {
@@ -5421,6 +5471,36 @@ exports.RELATED_CARDS_DATA = {
         s.flush_dirty_at(t0 + 3_600_001);
         assert_eq!(s.with_quality(|q| q.persist_retries()), 1);
         std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
+    }
+
+    /// C1-06：品质档案写盘（durable，含 fsync）在 `quality` 锁外——Tracker 在 `Ctx` 锁内经桥学品质
+    /// 不必等一把正在 fsync 的锁。三条落盘路径（防抖写盘 / 备份前冲刷 / 退出检查点）走同一条三段式。
+    #[test]
+    fn quality_flush_writes_outside_the_quality_lock() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let held = Arc::new(AtomicUsize::new(0));
+        {
+            let (hits, held) = (Arc::clone(&hits), Arc::clone(&held));
+            super::quality_io_probe::set(Some(Box::new(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                if crate::lock_order::held_ranks().contains(&crate::lock_order::LockRank::Quality) {
+                    held.fetch_add(1, Ordering::SeqCst);
+                }
+            })));
+        }
+        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        s.flush_dirty_at(hm_data::clock::Clock::System.now_ms());
+        assert!(s.with_quality(|q| q.set("deck", 2, 2)));
+        s.flush_for_backup().expect("备份前冲刷");
+        assert!(s.with_quality(|q| q.set("deck", 3, 2)));
+        s.shutdown();
+        super::quality_io_probe::set(None);
+        assert_eq!(hits.load(Ordering::SeqCst), 3, "三次写盘都走了落盘作业");
+        assert_eq!(held.load(Ordering::SeqCst), 0, "写盘时不得持 quality 锁");
+        assert!(!s.with_quality(|q| q.is_dirty()));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! 存储层锁序的调试期断言（A2-04 = C1-02）。
 //!
-//! [`crate::stores::Stores`] 有 20 把锁，锁序表在 `stores.rs` 模块头 §3。锁序只靠注释约束时，
+//! [`crate::stores::Stores`] 有 21 把锁，锁序表在 `stores.rs` 模块头 §3。锁序只靠注释约束时，
 //! 两处反序（memo ↔ cloud_state、cards ↔ cloud_state）各自潜伏了一个三方 / 四方死锁：
 //! std `RwLock` 写优先（有写者排队时挡住新读者），两个读者反序、再各来一个排队写者即成环。
 //!
@@ -32,6 +32,8 @@ pub enum LockRank {
     /// 持 `arena` 时 `ArenaStore` 经稀有度桥读 `cards`
     Arena,
     DeckLib,
+    /// 品质档案的落盘串行闸（C1-06）：持着它短持 `quality` 取作业、锁外写盘、再短持 `quality` 记账
+    QualityIo,
     Quality,
     /// 工作卡库；构建竞技场轮次行 / 三选一时持着它读 `cloud_state`
     Cards,
@@ -57,7 +59,7 @@ pub enum LockRank {
 
 impl LockRank {
     /// 全部秩，按取锁顺序。
-    pub const ALL: [LockRank; 20] = [
+    pub const ALL: [LockRank; 21] = [
         LockRank::CardsLoadGate,
         LockRank::Matches,
         LockRank::Spill,
@@ -65,6 +67,7 @@ impl LockRank {
         LockRank::SidecarEnrich,
         LockRank::Arena,
         LockRank::DeckLib,
+        LockRank::QualityIo,
         LockRank::Quality,
         LockRank::Cards,
         LockRank::CardsRo,
@@ -91,6 +94,7 @@ impl LockRank {
             LockRank::SidecarEnrich => "sidecar_enrich",
             LockRank::Arena => "arena",
             LockRank::DeckLib => "deck_lib",
+            LockRank::QualityIo => "quality_io",
             LockRank::Quality => "quality",
             LockRank::Cards => "cards",
             LockRank::CardsRo => "cards_ro",
@@ -112,6 +116,18 @@ impl LockRank {
 thread_local! {
     /// 本线程当前持有的秩（按取得顺序；放锁顺序可以不同）。
     static HELD: std::cell::RefCell<Vec<LockRank>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 本线程此刻持着的秩（测试断言「IO 时不持某把锁」用，C1-06）。
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn held_ranks() -> Vec<LockRank> {
+    HELD.with(|held| held.borrow().clone())
+}
+
+/// release 构建不记账：恒为空。
+#[cfg(all(test, not(debug_assertions)))]
+pub(crate) fn held_ranks() -> Vec<LockRank> {
+    Vec::new()
 }
 
 /// 一次登记：取锁之前检查并入账，析构时销账。
@@ -301,7 +317,7 @@ mod tests {
         let mut fields: Vec<&str> = LockRank::ALL.iter().map(|r| r.field()).collect();
         fields.sort_unstable();
         fields.dedup();
-        assert_eq!(fields.len(), 20, "20 把锁各有一个字段名");
+        assert_eq!(fields.len(), 21, "21 把锁各有一个字段名");
     }
 
     /// 锁序表（`stores.rs` 模块头 §3）与 [`LockRank::ALL`] 逐项一致：改了一边另一边要跟上。
