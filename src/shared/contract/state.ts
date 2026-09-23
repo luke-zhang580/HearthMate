@@ -12,6 +12,8 @@ export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" |
 
 export type StoreIssueKind = "corrupt" | "read-error" | "archive-failed" | "persist-failed";
 
+export type SecretIssueKind = "electron-ciphertext" | "missing" | "backend-error";
+
 export type RestoreNoticeKind = "applied" | "deferred" | "failed" | "discarded";
 
 export type RestoreNoticeVM = { kind: RestoreNoticeKind, files: number, attempts: number, error?: string, ts: number, };
@@ -220,15 +222,25 @@ obsForeignRecording?: boolean,
 /**
  * OBS 认证失败（缺密码/错密码）。i18n: status.obsAuthFailed
  */
-obsAuthError?: string, extraDeckWindowReady?: boolean, 
+obsAuthError?: string,
+/**
+ * OBS 密码在设置加载时判定不可用的具体原因（IR-D-06）；密码本身缺失（从没填过）时
+ * 缺省，只在「盘上曾经有过、现在读不出来」时才下发。i18n: status.obsSecretIssue.*
+ */
+obsSecretIssue?: SecretIssueKind, extraDeckWindowReady?: boolean,
 /**
  * Twitch IRC 机器人是否已连接
  */
-twitchConnected?: boolean, 
+twitchConnected?: boolean,
 /**
  * Twitch 登录失败原文。i18n: status.twitchAuthFailed
  */
-twitchAuthError?: string, 
+twitchAuthError?: string,
+/**
+ * 同 [`HsVM::obs_secret_issue`]，但对应 Twitch OAuth 令牌（IR-D-06）。
+ * i18n: status.twitchSecretIssue.*
+ */
+twitchSecretIssue?: SecretIssueKind,
 /**
  * OBS 地址为非本机且未 opt-in 远程连接而被拒连。i18n: status.obsRemoteBlocked
  */

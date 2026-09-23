@@ -190,6 +190,7 @@ fn modules() -> Vec<Module> {
             types: exported![
                 StoreKind,
                 StoreIssueKind,
+                SecretIssueKind,
                 RestoreNoticeKind,
                 RestoreNoticeVM,
                 StoreIssue,

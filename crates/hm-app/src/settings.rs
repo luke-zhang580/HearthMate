@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::AppSettings;
+use hm_core::types::{AppSettings, SecretIssueKind};
 use serde_json::{Map, Value};
 
 /* ─────────────────────────────── 常量 ─────────────────────────────── */
@@ -1047,8 +1047,12 @@ pub fn migrate_stored_settings(raw: &Map<String, Value>) -> SettingsMigrateResul
 pub trait SecretStore: std::fmt::Debug + Send + Sync {
     /// 后端名，进诊断包。
     fn backend(&self) -> &'static str;
-    /// 读一个密钥；不存在 / 后端不可用返回 `None`。
-    fn get(&self, key: &str) -> Option<String>;
+    /// 读一个密钥。
+    ///
+    /// IR-D-06：`Ok(None)` 与 `Err` 是两回事——前者是「后端能查、条目确实不存在」
+    /// （例如把备份恢复到另一台机器），后者是「后端本身查不动」（钥匙环被锁定等）。
+    /// 旧实现把两者都折成 `None`，界面上看不出该不该提示用户重填。
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
     /// 写一个密钥（空串等于删除）。失败返回 `Err`。
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
 }
@@ -1064,15 +1068,16 @@ impl SecretStore for KeyringSecretStore {
         "windows-credential-manager"
     }
 
-    fn get(&self, key: &str) -> Option<String> {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
         // SAFETY 注记：keyring 内部才有 FFI，本层没有 unsafe。
-        let entry = keyring::Entry::new(crate::paths::PRODUCT_NAME, key).ok()?;
+        let entry =
+            keyring::Entry::new(crate::paths::PRODUCT_NAME, key).map_err(|e| e.to_string())?;
         match entry.get_password() {
-            Ok(v) => Some(v),
-            Err(keyring::Error::NoEntry) => None,
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => {
                 tracing::warn!("[settings] 读凭据失败 {key}: {e}");
-                None
+                Err(e.to_string())
             }
         }
     }
@@ -1115,15 +1120,12 @@ impl SecretStore for FileSecretStore {
         "file-fallback"
     }
 
-    fn get(&self, key: &str) -> Option<String> {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
         use crate::integrations::secrets::SecretStore as _;
-        match self.inner.get(key) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!("[settings] 读密钥文件失败 {key}: {e}");
-                None
-            }
-        }
+        self.inner.get(key).map_err(|e| {
+            tracing::warn!("[settings] 读密钥文件失败 {key}: {e}");
+            e.to_string()
+        })
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
@@ -1382,6 +1384,9 @@ pub struct SettingsStore {
     initial_save_error_at: Option<i64>,
     /// 盘上还留着 Electron safeStorage 密文（本实现解不开）
     secret_migration_pending: bool,
+    /// 逐键的密钥缺失原因（IR-D-06）：`SECRET_KEYS` 里查得到值但用不了的才登记；
+    /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
+    secret_issues: BTreeMap<String, SecretIssueKind>,
     /// 待写的合并结果（M6）
     deferred_pending: bool,
     /// 内存设置的修订号：内容每变一次（含回滚）递增（C1-08：`settings` 分片的版本号）
@@ -1430,6 +1435,7 @@ impl SettingsStore {
             initial_save_error: None,
             initial_save_error_at: None,
             secret_migration_pending: false,
+            secret_issues: BTreeMap::new(),
             deferred_pending: false,
             revision: 1,
             redacted_memo: None,
@@ -1453,7 +1459,9 @@ impl SettingsStore {
                 .persisted_secrets
                 .insert(key.to_string(), value.clone());
             if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
-                let plain = store.secrets.get(id).unwrap_or_default();
+                // TODO(IR-D-06)：`Ok(None)`（条目不存在）与 `Err`（后端读失败）目前都折成
+                // 空串，界面看不出该不该提示用户重填；`secret_issues` 暂时不登记。
+                let plain = store.secrets.get(id).unwrap_or_default().unwrap_or_default();
                 if !plain.is_empty() {
                     store.synced_secrets.insert(key.to_string(), plain.clone());
                 }
@@ -1626,6 +1634,13 @@ impl SettingsStore {
     #[must_use]
     pub fn secret_migration_pending(&self) -> bool {
         self.secret_migration_pending
+    }
+
+    /// `key`（`SECRET_KEYS` 之一）当前的缺失原因（IR-D-06）；密钥本来就没填过（或已可用）
+    /// 时缺省。用户经 [`SettingsStore::set`] 成功重填后清除。
+    #[must_use]
+    pub fn secret_issue(&self, key: &str) -> Option<SecretIssueKind> {
+        self.secret_issues.get(key).copied()
     }
 
     /// 加载时 `settings.json` 是否不存在（全新安装）；已有文件时恒为 false（IR-D-05）。
@@ -2121,8 +2136,8 @@ mod tests {
         read_settings_version, redact_settings, restrict_settings_patch_to_overlay_keys,
         sanitize_counter_modes, sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch,
         sanitize_stored_settings, settings_patch_is_geometry_only, win32_normalize,
-        FileSecretStore, LoginItemSettings, SettingsStore, CURRENT_SETTINGS_VERSION,
-        SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        FileSecretStore, LoginItemSettings, SecretIssueKind, SettingsStore,
+        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
     use serde_json::{json, Map, Value};
 
@@ -2390,7 +2405,7 @@ mod tests {
             "secrets.json 必须是 0600，实得 {:o}",
             mode & 0o777
         );
-        assert_eq!(store.get("obsPassword").as_deref(), Some("pw"));
+        assert_eq!(store.get("obsPassword").expect("get").as_deref(), Some("pw"));
     }
 
     /// E1-10：设置与集成（覆盖页 token）两套门面读改写的是同一个 secrets.json：
@@ -2978,6 +2993,12 @@ mod tests {
         let mut s = store_in(dir.path());
         assert!(s.secret_migration_pending());
         assert_eq!(s.text("obsPassword"), "", "解不开就按丢失处理");
+        // IR-D-06：不能只有一个笼统的全局标志位——界面得知道具体是哪个键、为什么不可用
+        assert_eq!(
+            s.secret_issue("obsPassword"),
+            Some(SecretIssueKind::ElectronCiphertext),
+            "要逐键标出「Electron 密文解不开」，而不是静默清空又不给理由"
+        );
         // 用户没碰这个密钥时，磁盘上的老密文原样留着（回退 Electron 版还能用）
         s.set(&patch(json!({"overlayEnabled": false})))
             .expect("写盘");
@@ -2986,6 +3007,72 @@ mod tests {
         )
         .expect("合法 JSON");
         assert_eq!(v["obsPassword"], json!("safeStorage:v1:QUJD"));
+        // 用户重填成功后要清掉缺失提示（IR-D-06 验收项）
+        s.set(&patch(json!({"obsPassword": "new-pw"}))).expect("写盘");
+        assert_eq!(
+            s.secret_issue("obsPassword"),
+            None,
+            "重填成功后缺失提示要清掉，不能一直挂着过时的告警"
+        );
+    }
+
+    /// IR-D-06：`Ok(None)`（占位还在、条目不存在）与 `Err`（后端读失败）是两回事——
+    /// 前者多半是备份恢复到了另一台机器，后者是钥匙环被锁定这类暂时性故障，界面文案不同。
+    /// 旧实现把两者都折成 `None`（见 `SecretStore::get` 的旧签名），完全分不清。
+    #[derive(Debug, Default)]
+    struct FlakySecretStore {
+        /// 读这些键时返回 `Err`（模拟后端本身查不动）；其余键返回 `Ok(None)`（模拟条目不存在）
+        erroring: std::collections::BTreeSet<&'static str>,
+    }
+
+    impl super::SecretStore for FlakySecretStore {
+        fn backend(&self) -> &'static str {
+            "flaky"
+        }
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            if self.erroring.contains(key) {
+                Err("keyring locked".to_string())
+            } else {
+                Ok(None)
+            }
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn secret_issue_distinguishes_missing_entry_from_backend_error() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "obsPassword": "keyring:v1:obsPassword",
+                "twitchOauth": "keyring:v1:twitchOauth",
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let mut erroring = std::collections::BTreeSet::new();
+        erroring.insert("twitchOauth");
+        let s = SettingsStore::load(
+            dir.path().join("settings.json"),
+            Box::new(FlakySecretStore { erroring }),
+            1_700_000_000_000,
+        );
+        assert_eq!(s.text("obsPassword"), "", "两种情况现状都读成空串");
+        assert_eq!(s.text("twitchOauth"), "");
+        assert_eq!(
+            s.secret_issue("obsPassword"),
+            Some(SecretIssueKind::Missing),
+            "后端能查、条目确实不存在"
+        );
+        assert_eq!(
+            s.secret_issue("twitchOauth"),
+            Some(SecretIssueKind::BackendError),
+            "后端本身查不动，不能当「用户没填过」处理"
+        );
     }
 
     #[test]
@@ -3128,7 +3215,7 @@ mod tests {
         fn backend(&self) -> &'static str {
             "counting"
         }
-        fn get(&self, key: &str) -> Option<String> {
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
             self.inner.get(key)
         }
         fn set(&self, key: &str, value: &str) -> Result<(), String> {
