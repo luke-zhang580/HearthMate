@@ -8,7 +8,7 @@
 //!
 //! | 方法 | TS 出处 | 这里 |
 //! | --- | --- | --- |
-//! | `deck_vm` | `ctx.tracker?.deckVM()` | `Ctx.tracker.state_snapshot().deck` |
+//! | `deck_vm` | `ctx.tracker?.deckVM()` | `Engine::deck_vm`（C1-05：不再装整份快照） |
 //! | `winrate_summary` | `todayRecordFrom(ctx.matches.list())` | `MatchStore::list` + `today_record_from` |
 //! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 快照的 `game.in_game` |
 //! | `game_has_result` | `gameHasResult(game)` | 快照的 `game.result` 非空 |
@@ -84,8 +84,13 @@ impl AppHost {
 
 impl IntegrationHost for AppHost {
     fn deck_vm(&self) -> Option<DeckVM> {
-        // 真 Tracker 的 deckVM()（`Engine::state_snapshot` 的 deck 段）
-        self.ctx()?.with(|c| c.tracker.state_snapshot().deck)
+        // 真 Tracker 的 deckVM()（`Engine::state_snapshot` 的 deck 段）。C1-05：只算这一件，
+        // 不再为一个字段在 `Ctx` 内装整份快照（覆盖页每客户端 2 s 一次）
+        self.ctx()?.with(|c| {
+            c.tracker
+                .as_engine()
+                .and_then(crate::engine::Engine::deck_vm)
+        })
     }
 
     fn winrate_summary(&self) -> WinrateSummary {
@@ -106,13 +111,12 @@ impl IntegrationHost for AppHost {
     }
 
     fn game_has_result(&self) -> bool {
+        // C1-05：窄接口，不再为 `game.result` 一个字段在 `Ctx` 内装整份快照（OBS 每 500 ms 一次）
         self.ctx().is_some_and(|ctx| {
             ctx.with(|c| {
                 c.tracker
-                    .state_snapshot()
-                    .game
-                    .result
-                    .is_some_and(|r| !r.is_empty())
+                    .as_engine()
+                    .is_some_and(crate::engine::Engine::game_has_result)
             })
         })
     }
