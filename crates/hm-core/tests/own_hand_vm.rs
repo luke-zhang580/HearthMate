@@ -174,6 +174,7 @@ fn zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
         identity_changed: None,
         synthesized_snapshot: None,
         secret_triggered_in_play: None,
+        block_ctx: None,
     }
 }
 

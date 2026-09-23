@@ -319,9 +319,11 @@ pub struct ConstructedSession {
     /// 本局在己方回合内英雄受到的伤害合计。
     pub my_damage_on_turn: i64,
     pub opp_damage_on_turn: i64,
-    /// 本局洗入牌库的牌数。
+    /// 本局洗入牌库的次数（B2-07：同一块洗进同一副牌库只算一次）。
     pub my_shuffled: i64,
     pub opp_shuffled: i64,
+    /// 已计过洗入的 `(块序号, 牌库主人)`（B2-07 的块内去重表）。
+    pub shuffle_blocks: IndexSet<(i64, i64)>,
     /// 本局地标使用次数。
     pub my_locations_used: i64,
     pub opp_locations_used: i64,

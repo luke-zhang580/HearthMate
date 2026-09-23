@@ -105,6 +105,7 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         identity_changed: None,
         synthesized_snapshot: None,
         secret_triggered_in_play: None,
+        block_ctx: None,
     }
 }
 
@@ -405,4 +406,260 @@ fn b1_03_new_game_after_leaving_discards_snapshot() {
     assert!(t.cs.game.in_game);
     assert!(t.cs.my_played.is_empty(), "新局不继承上一局的快照");
     assert_eq!(t.cs.my_cards_drawn, 0);
+}
+
+/* ─────────────── B2-07 / CR-50：洗入按「块 × 牌库主人」计次、洗进对手牌库的来源 ─────────────── */
+
+/// 对局已开打（第 3 回合、我方回合）的日志头，后面直接接块。
+fn midgame_head() -> Vec<String> {
+    let mut v = game_head(None);
+    v.extend([
+        pw("TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN"),
+        pw("TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY"),
+        pw("TAG_CHANGE Entity=GameEntity tag=TURN value=3"),
+        pw("TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1"),
+    ]);
+    v
+}
+
+/// `[entityName=… id=… zone=… cardId=… player=…]` 形式的实体引用。
+fn eref(id: i64, zone: &str, card_id: &str, player: i64) -> String {
+    format!(
+        "[entityName=卡{card_id} id={id} zone={zone} zonePos=1 cardId={card_id} player={player}]"
+    )
+}
+
+/// 一次打出：手里的 `id` 进 PLAY 块，块内先落 ZONE=PLAY，再接 `inner`。
+fn play_block(id: i64, card_id: &str, player: i64, inner: &[String]) -> Vec<String> {
+    let mut v = vec![
+        pw(&format!("SHOW_ENTITY - Updating Entity={} CardID={card_id}", eref(id, "DECK", "", player))),
+        pw("    tag=CARDTYPE value=SPELL"),
+        pw("    tag=ZONE value=HAND"),
+        pw(&format!("    tag=CONTROLLER value={player}")),
+        pw(&format!(
+            "BLOCK_START BlockType=PLAY Entity={} EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 ",
+            eref(id, "HAND", card_id, player)
+        )),
+        pw(&format!("    TAG_CHANGE Entity={} tag=ZONE value=PLAY ", eref(id, "HAND", card_id, player))),
+    ];
+    v.extend(inner.iter().cloned());
+    v.push(pw("BLOCK_END"));
+    v
+}
+
+/// 块内新建一张进某方牌库的牌（身份可见，CREATOR 指向 `creator`）。
+fn created_into_deck(id: i64, card_id: &str, controller: i64, creator: i64) -> Vec<String> {
+    vec![
+        pw(&format!(
+            "    FULL_ENTITY - Creating ID={id} CardID={card_id}"
+        )),
+        pw("        tag=CARDTYPE value=SPELL"),
+        pw(&format!("        tag=CONTROLLER value={controller}")),
+        pw(&format!("        tag=CREATOR value={creator}")),
+        pw("        tag=ZONE value=DECK"),
+    ]
+}
+
+fn replay_lines(t: &mut Tracker, lines: &[String]) {
+    let mut parser = PowerLogParser::new();
+    let evs = parse(&mut parser, lines);
+    feed(t, &evs);
+}
+
+/// B2-07：「洗入 3 张 X」一次效果 = 游戏里的 1 次洗入（Knockback / Underbrush Tracker 按「次」），
+/// 旧实现按张记 3。
+#[test]
+fn b2_07_shuffle_counter_counts_times_not_cards() {
+    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("X", 32, "SPELL")]);
+    let mut lines = midgame_head();
+    let mut inner = Vec::new();
+    for id in 41..=43 {
+        inner.extend(created_into_deck(id, "X", 1, 40));
+    }
+    lines.extend(play_block(40, "SRC", 1, &inner));
+    replay_lines(&mut t, &lines);
+    assert_eq!(t.cs.my_shuffled, 1, "一次效果洗入 3 张只算 1 次");
+    assert_eq!(t.cs.created.get("X"), Some(&3), "牌库模型照样按张记");
+}
+
+/// B2-07：两次独立的洗入效果算 2 次。
+#[test]
+fn b2_07_separate_blocks_count_separately() {
+    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("X", 32, "SPELL")]);
+    let mut lines = midgame_head();
+    lines.extend(play_block(40, "SRC", 1, &created_into_deck(41, "X", 1, 40)));
+    lines.extend(play_block(50, "SRC", 1, &created_into_deck(51, "X", 1, 50)));
+    replay_lines(&mut t, &lines);
+    assert_eq!(t.cs.my_shuffled, 2);
+}
+
+/// B2-07：我方效果洗进**对手**牌库的牌不算对手的「洗入」；CR-50：它们在对手牌库已知牌里的来源是
+/// 「我洗进去的」，不是「揭示」（生成牌没有 from_controller，旧实现按目标牌库控制者判成 reveal）。
+#[test]
+fn b2_07_cr50_my_shuffle_into_opp_deck() {
+    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("BOMB", 33, "SPELL")]);
+    let mut lines = midgame_head();
+    let mut inner = created_into_deck(41, "BOMB", 2, 40);
+    inner.extend(created_into_deck(42, "BOMB", 2, 40));
+    lines.extend(play_block(40, "SRC", 1, &inner));
+    replay_lines(&mut t, &lines);
+    assert_eq!(t.cs.opp_shuffled, 0, "不是对手自己的效果");
+    assert_eq!(t.cs.my_shuffled, 0);
+    let sources: Vec<_> = t.cs.opp_deck_known.values().map(|e| e.source).collect();
+    assert_eq!(
+        sources,
+        vec![
+            hm_core::types::DeckKnownSource::ShuffledByMe,
+            hm_core::types::DeckKnownSource::ShuffledByMe
+        ]
+    );
+}
+
+/* ─────────────── B2-01：伪装随从（Can be played on either side） ─────────────── */
+
+fn repo_rules() -> hm_core::rules::RuleSet {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("data")
+        .join("rules");
+    let rules = hm_core::rules::RuleSet::load(&dir);
+    assert!(
+        rules.rule_data_issues().is_empty(),
+        "{:?}",
+        rules.rule_data_issues()
+    );
+    rules
+}
+
+/// `player` 在自己的 PLAY 块里把手牌 `id`（伪装随从）打到 `to_side` 一侧。
+/// `ctrl_first`：块内 CONTROLLER 先于 ZONE 改变（另一种顺序是 ZONE 先变）。
+fn disguised_play(
+    id: i64,
+    card_id: &str,
+    player: i64,
+    to_side: i64,
+    ctrl_first: bool,
+) -> Vec<String> {
+    let before = eref(id, "HAND", card_id, player);
+    let mut v = vec![pw(&format!(
+        "BLOCK_START BlockType=PLAY Entity={before} EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 "
+    ))];
+    let ctrl = pw(&format!(
+        "    TAG_CHANGE Entity={before} tag=CONTROLLER value={to_side} "
+    ));
+    if ctrl_first {
+        let after = eref(id, "HAND", card_id, to_side);
+        v.push(ctrl);
+        v.push(pw(&format!(
+            "    TAG_CHANGE Entity={after} tag=ZONE value=PLAY "
+        )));
+    } else {
+        v.push(pw(&format!(
+            "    TAG_CHANGE Entity={before} tag=ZONE value=PLAY "
+        )));
+        v.push(ctrl);
+    }
+    v.push(pw("BLOCK_END"));
+    v
+}
+
+/// 我方手里的伪装随从 10（身份已揭示）。
+fn my_disguised_in_hand(card_id: &str) -> Vec<String> {
+    let mut v = midgame_head();
+    v.extend([
+        pw("FULL_ENTITY - Creating ID=10 CardID="),
+        pw("    tag=ZONE value=DECK"),
+        pw("    tag=CONTROLLER value=1"),
+        pw("    tag=CARDTYPE value=INVALID"),
+        pw(&format!(
+            "SHOW_ENTITY - Updating Entity={} CardID={card_id}",
+            eref(10, "DECK", "", 1)
+        )),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=ZONE value=HAND"),
+    ]);
+    v
+}
+
+fn assert_my_disguised_play(t: &Tracker, card_id: &str) {
+    assert_eq!(
+        t.cs.my_played.get(card_id),
+        Some(&1),
+        "我打出的牌记在我方已打出"
+    );
+    assert_eq!(t.cs.opp_played.get(card_id), None, "不记成对手打出");
+    assert_eq!(t.cs.opp_not_in_deck_played, 0);
+    assert!(!t.cs.my_hand.contains_key(&10) && !t.cs.opp_hand.contains_key(&10));
+    let timeline: Vec<_> =
+        t.cs.play_timeline
+            .iter()
+            .map(|p| (p.side, p.card_id.as_str()))
+            .collect();
+    assert_eq!(timeline, vec![(hm_core::types::MatchSide::Me, card_id)]);
+    assert_eq!(
+        t.cs.minions_in_play.get(&10).map(|m| m.controller),
+        Some(2),
+        "场上它站在对手一侧"
+    );
+}
+
+/// B2-01 顺序 A：CONTROLLER 先于 ZONE。旧实现先按「我的手牌被偷」挪进对手手牌，再记成对手打出。
+#[test]
+fn b2_01_disguised_ctrl_first_is_my_play() {
+    let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
+    let mut lines = my_disguised_in_hand("JAIL_461");
+    lines.extend(disguised_play(10, "JAIL_461", 1, 2, true));
+    replay_lines(&mut t, &lines);
+    assert_my_disguised_play(&t, "JAIL_461");
+}
+
+/// B2-01 顺序 B：ZONE 先于 CONTROLLER。旧实现两边都不计，这次打出整条消失。
+#[test]
+fn b2_01_disguised_zone_first_is_my_play() {
+    let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
+    let mut lines = my_disguised_in_hand("JAIL_461");
+    lines.extend(disguised_play(10, "JAIL_461", 1, 2, false));
+    replay_lines(&mut t, &lines);
+    assert_my_disguised_play(&t, "JAIL_461");
+}
+
+/// B2-01：对手在自己回合把伪装随从打到我方一侧。旧实现记成我方打出，并在对手回合按「我方打出随从」
+/// 排除对手的奥秘（爆炸符文 / 狙击……）。
+#[test]
+fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
+    for ctrl_first in [true, false] {
+        let mut t =
+            tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
+        let mut lines = midgame_head();
+        lines.extend([
+            pw("TAG_CHANGE Entity=GameEntity tag=TURN value=4"),
+            pw("TAG_CHANGE Entity=Opp#456 tag=CURRENT_PLAYER value=1"),
+            pw("TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0"),
+            pw("FULL_ENTITY - Creating ID=50 CardID="),
+            pw("    tag=ZONE value=SECRET"),
+            pw("    tag=CONTROLLER value=2"),
+            pw("    tag=CARDTYPE value=INVALID"),
+            pw("FULL_ENTITY - Creating ID=10 CardID="),
+            pw("    tag=ZONE value=HAND"),
+            pw("    tag=CONTROLLER value=2"),
+            pw("    tag=CARDTYPE value=INVALID"),
+        ]);
+        lines.extend(disguised_play(10, "JAIL_455", 2, 1, ctrl_first));
+        replay_lines(&mut t, &lines);
+        assert!(!t.cs.game.my_turn, "前置：对手回合");
+        assert_eq!(
+            t.cs.opp_played.get("JAIL_455"),
+            Some(&1),
+            "对手打出（ctrl_first={ctrl_first}）"
+        );
+        assert_eq!(t.cs.my_played.get("JAIL_455"), None);
+        assert_eq!(
+            t.cs.minions_in_play.get(&10).map(|m| m.controller),
+            Some(1),
+            "场上它站在我方一侧"
+        );
+        let elim = &t.cs.active_secrets[&50];
+        assert!(elim.is_empty(), "对手回合的动作不排除对手奥秘：{elim:?}");
+    }
 }
