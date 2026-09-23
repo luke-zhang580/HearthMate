@@ -395,10 +395,17 @@ export function renderDeckPanel(): boolean {
   const body = ui.$('#deck-body');
   // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
+  // §6.13 等待卡是 overlay.html 里的常驻节点（overlay.ts 的 applyPhase 按阶段填内容、每帧
+  // getElementById 找它）。整建时随列表一起清掉，applyPhase 此后每帧取到 null 早退，
+  // body[data-phase] 又把其余子节点全藏了——预览 / 独立卡组窗只剩标题和底栏（D2-03）。
+  // 与墓地 / 持续物的常驻宿主同一做法：清空前摘下，建完挂回（CSS order -3 负责落位）。
+  const waiting = document.getElementById('deck-waiting');
+  const keepWaiting = waiting?.parentElement === body ? waiting : null;
   body.innerHTML = '';
   // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；withTileLoader 的 try/finally 保证出口恢复（O-11）
   deckTiles.reset();
   withTileLoader(deckTiles, () => buildDeckBody(body, deck, game));
+  if (keepWaiting) body.prepend(keepWaiting);
   restoreScrollTop(body, prevScroll);
   lastFp.deck = fp;
   lastDeckValueFp = valueFp;

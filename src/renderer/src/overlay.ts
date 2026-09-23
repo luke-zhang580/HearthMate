@@ -473,6 +473,7 @@ function renderOverlayFrame(): void {
 
   applyHotkeyPanelHides();
   markJustShown();
+  reportCoachHintIfShown();
 
   const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty || handMarksDirty;
   if (anyDirty) {
@@ -606,6 +607,8 @@ function markJustShown(): void {
  * overlayShouldShow 隐藏，设了也没人看见，反而会在下一次真进对局前留下空壳）。
  */
 let hintReportedThisEpisode = false;
+/** 本轮等待态已渲染出教练提示、还没确认显示过（D2-03：提示要真被看见才计数） */
+let coachHintPending = false;
 /** IPC 自增失败时的会话内退化计数（§6.13：正常路径由主进程落盘） */
 let sessionHintsSeen = 0;
 
@@ -643,12 +646,19 @@ function applyPhase(s: AppSettings): void {
     !previewable || drafting || !deckHosted ? '' : !inGame ? 'waiting' : noDeck ? 'nodeck' : '';
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
-  if (!phase) hintReportedThisEpisode = false;
+  if (!phase) {
+    hintReportedThisEpisode = false;
+    coachHintPending = false;
+  }
 
   const card = document.getElementById('deck-waiting');
   if (!card) return;
   card.classList.toggle('hidden', !phase);
-  if (!phase) return;
+  if (!phase) {
+    // 签名随阶段一起作废：下一轮等待态（哪怕场景相同）要重新渲染、重新计一次显示
+    delete card.dataset.sig;
+    return;
+  }
 
   const running = !!state?.hs.processRunning;
   const scene = state?.hs.scene ?? '';
@@ -693,13 +703,8 @@ function applyPhase(s: AppSettings): void {
         row.textContent = line;
         coachHost.append(row);
       }
-      // 每显示一次记一次（主进程自增并落盘；IPC 不可用时退化为会话内计数）
-      if (!hintReportedThisEpisode) {
-        hintReportedThisEpisode = true;
-        void Promise.resolve(api.overlayHintShown()).catch(() => {
-          sessionHintsSeen++;
-        });
-      }
+      // 每显示一次记一次：这里只登记，帧末确认卡片真的在屏上再报（reportCoachHintIfShown）
+      if (!hintReportedThisEpisode) coachHintPending = true;
     }
   }
 
@@ -716,6 +721,25 @@ function applyPhase(s: AppSettings): void {
           }),
     );
   }
+}
+
+/**
+ * 帧末上报教练提示（§6.13：每显示一次记一次，主进程自增并落盘；IPC 不可用时退化为会话内计数）。
+ * 放在热键显隐、主播早退之后判：等待卡还在文档里、没收起、卡组面板也没被藏，才算用户看见了。
+ * 此前 applyPhase 填完就报，而同一帧的面板重建随即把卡删掉——计数满 3 次后提示永久消失，
+ * 用户一次都没看到（D2-03）。
+ */
+function reportCoachHintIfShown(): void {
+  if (!coachHintPending || hintReportedThisEpisode) return;
+  const card = document.getElementById('deck-waiting');
+  if (!card?.isConnected || card.classList.contains('hidden')) return;
+  if (deckPanel.classList.contains('hidden')) return;
+  if (!card.querySelector('.coach')?.childElementCount) return;
+  coachHintPending = false;
+  hintReportedThisEpisode = true;
+  void Promise.resolve(api.overlayHintShown()).catch(() => {
+    sessionHintsSeen++;
+  });
 }
 
 /* ---------- §6.1 面板内工具条 ---------- */
