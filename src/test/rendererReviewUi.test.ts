@@ -236,6 +236,36 @@ test('overlay 竞技场空态：使用 waiting-card 统一骨架', async () => {
   });
 });
 
+test('overlay 竞技场：地下竞技场输后重抽（SetDraftMode REDRAFTING）仍是选秀态（B3-12）', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {
+    const state: Record<string, unknown> = {
+      i18n: { 'overlay.arenaDraft': '竞技场选牌', 'arena.offerWaiting': '等待候选牌' },
+      settings: { memoryReaderEnabled: true },
+      game: { inGame: false },
+      hs: { scene: 'DRAFT', arenaDraftMode: 'REDRAFTING' },
+    };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => state);
+    const constructed = await importRenderer<{
+      initOverlayConstructed(host: Record<string, unknown>): void;
+      renderArenaDraftPanel(): { drafting: boolean; dirty: boolean };
+    }>('overlayConstructed.js');
+    constructed.initOverlayConstructed({
+      soloPanel: 'arena',
+      deckPanel: doc.getElementById('deck-panel'),
+      oppPanel: doc.getElementById('opp-panel'),
+      bgPanel: doc.getElementById('bg-panel'),
+      arenaDraftPanel: doc.getElementById('arena-draft-panel'),
+      arenaDraftStage: doc.getElementById('arena-draft-stage'),
+      $: (sel: string) => doc.querySelector(sel),
+    });
+    assert.equal(constructed.renderArenaDraftPanel().drafting, true, '重抽的 5 抓也要评分');
+    // 做好准备（ACTIVE_DRAFT_DECK）等其它 mode 仍然隐藏
+    state.hs = { scene: 'DRAFT', arenaDraftMode: 'ACTIVE_DRAFT_DECK' };
+    assert.equal(constructed.renderArenaDraftPanel().drafting, false);
+  });
+});
+
 test('战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两行网格', async () => {
   await withDom(
     '<span id="bg-title"></span><span id="bg-sub"></span><div id="bg-main"></div>',

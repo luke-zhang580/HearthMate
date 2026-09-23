@@ -7,6 +7,15 @@ export function arenaOfferWrTone(wr: number): 'wr-high' | 'wr-mid' | 'wr-low' {
   return 'wr-low';
 }
 
+/**
+ * Arena.log `SetDraftMode` 是否允许三选一评分 / 选秀态（与 Rust `arena_offer_ui_drafting` 同口径）：
+ * `DRAFTING` 与地下竞技场输后重抽的 `REDRAFTING`（B3-12）；mode 未知时不禁（等日志或侧车候选）。
+ * `ACTIVE_DRAFT_DECK`（做好准备）/ `IN_REWARDS` / `NO_ACTIVE_DRAFT` 一律不是选秀态。
+ */
+export function arenaDraftModeAllowsOffer(mode: string | null | undefined): boolean {
+  return !mode || mode === 'DRAFTING' || mode === 'REDRAFTING';
+}
+
 /** Firestone 职业分表文件名（全小写）；与 cardClass 的映射见 arenaPickScore.arenaClassContext。 */
 export const ARENA_CLASS_CONTEXTS = [
   'deathknight',

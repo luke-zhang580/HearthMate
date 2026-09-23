@@ -15,6 +15,7 @@ import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';
 import { addMarks, icon } from './ui.js';
+import { arenaDraftModeAllowsOffer } from '../../../shared/arena.js';
 
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -267,8 +268,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   const offer = state.hs.arenaOffer;
   const draftMode = state.hs.arenaDraftMode;
   const drafting =
-    !(draftMode && draftMode !== 'DRAFTING') &&
-    (state.hs.scene === 'DRAFT' || !!offer?.cards.length); // arenaDraftActive
+    arenaDraftModeAllowsOffer(draftMode) && (state.hs.scene === 'DRAFT' || !!offer?.cards.length); // arenaDraftActive
   if (!drafting || state.game.inGame) {
     hideArenaDraftUi();
     lastFp.arena = '';
