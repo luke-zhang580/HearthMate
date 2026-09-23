@@ -444,6 +444,10 @@ interface IgnoreReporter {
  * 而 `overlayFrame.setIgnore` 经 `nextIgnoreSend` 去重后**不会**因为面板移动而再发一次。
  * 所以这里额外挂 MutationObserver（属性 + 子树）与 window.resize，用 rAF 合并到每帧一次，
  * 再按去重键判断是否真发 IPC——静止时零流量，拖拽时 60 fps 跟手。
+ *
+ * 观察从第一次 `report()` 起。全屏悬浮层首帧由 overlayFrame.syncClickThroughLock 主动报一次
+ * （IR-F-01：宿主对空矩形恒穿透、穿透态收不到指针事件，只等指针事件会死锁）；独立面板窗不走
+ * 穿透、从不报——所以这里不在构造时自启（那会让面板窗的矩形盖掉全屏层的）。
  */
 function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
   let lastIgnore = true;

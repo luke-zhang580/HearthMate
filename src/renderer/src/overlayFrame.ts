@@ -351,7 +351,13 @@ function setIgnore(ignore: boolean): void {
 
 /**
  * 每帧由 renderOverlayFrame 调用：穿透锁翻转时立刻按锁定值重发一次，
- * 不等下一次鼠标移动才自愈（锁上 → 立即穿透；解锁 → 记忆作废，下次移动按位置重算）。
+ * 不等下一次鼠标移动才自愈（锁上 → 立即穿透；解锁 → 记忆作废，按最后的指针位置重算）。
+ *
+ * IR-F-01：首帧（`lastLocked === null`）与「解锁时指针不在窗内」同样**必须发一次**。
+ * Tauri 宿主按上报的可交互矩形做命中测试、矩形为空一律穿透，而矩形上报器（tauri/api.ts）
+ * 在第一次 `overlaySetIgnore` 时才开始观察 DOM；穿透态下 webview 又收不到指针事件——
+ * 未锁定冷启动若只等指针事件，就永远等不来，整个会话面板点不到、拖不动。没有指针位置可算时
+ * 报 `ignore = true`（不知道指针在哪就当没压在面板上），真正的命中交给宿主按矩形判。
  */
 export function syncClickThroughLock(locked: boolean): void {
   if (ui.soloPanel) return;
@@ -362,6 +368,7 @@ export function syncClickThroughLock(locked: boolean): void {
   }
   ignoreMemo = { lastSent: null, lastLocked: locked };
   if (lastPointer) updateIgnoreAt(lastPointer.x, lastPointer.y);
+  else setIgnore(true);
 }
 
 /** 以指针捕获开始拖拽：指针移出窗口仍持续收到 move/up，不会卡在拖拽态 */
