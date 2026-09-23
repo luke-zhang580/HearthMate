@@ -255,6 +255,7 @@ fn memory_reader_loop(app: &AppHandle) {
         hm_memory::offsets::OffsetsSource::File(p) => format!("file:{p}"),
     };
     let mut reader = hm_memory::runner::App::new(table);
+    let mut cadence = ReaderCadence::new();
     let start = std::time::Instant::now();
     let mut was_enabled = true;
     loop {
@@ -269,12 +270,21 @@ fn memory_reader_loop(app: &AppHandle) {
         let tick = ctx
             .supervisor()
             .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
-                memory_reader_tick(app, &mut reader, &mut was_enabled, start, &schema, &source)
+                memory_reader_tick(
+                    app,
+                    &mut reader,
+                    &mut cadence,
+                    &mut was_enabled,
+                    start,
+                    &schema,
+                    &source,
+                )
             });
         let wait = match tick {
             Tick::Ok(wait) => wait,
             Tick::Panicked { backoff_ms } => {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+                cadence = ReaderCadence::new();
                 crate::app::broadcast(app);
                 backoff_ms
             }
@@ -283,10 +293,72 @@ fn memory_reader_loop(app: &AppHandle) {
     }
 }
 
+/// 一帧采样的排程输入（[`hm_memory::sched::full_interval_ms`] 的四个参数）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SampleFacts {
+    pub attached: bool,
+    pub has_critical: bool,
+    pub hot: bool,
+    pub suspect: bool,
+}
+
+impl SampleFacts {
+    /// 从一帧算出；`suspect` 由调用方给。
+    pub(crate) fn of(frame: &hm_memory::Frame, suspect: bool) -> Self {
+        SampleFacts {
+            attached: frame.attached,
+            has_critical: frame.scene.is_some()
+                || frame.rank.is_some()
+                || frame.bg_rating.is_some()
+                || frame.arena_draft.is_some(),
+            hot: frame.scene == Some(SCENE_DRAFT)
+                || frame.arena_draft.is_some()
+                || frame.hover_card.is_some(),
+            suspect,
+        }
+    }
+}
+
+/// 内存读取线程的采样节拍。
+#[derive(Debug)]
+pub(crate) struct ReaderCadence {
+    due_at: u64,
+}
+
+impl ReaderCadence {
+    /// 新起的节拍：立刻采样。
+    pub(crate) fn new() -> Self {
+        ReaderCadence { due_at: 0 }
+    }
+
+    /// `now`（线程启动以来的毫秒）这一拍该不该采样。
+    pub(crate) fn due(&self, now: u64) -> bool {
+        now >= self.due_at
+    }
+
+    /// 采样一帧之后排下一次采样。
+    pub(crate) fn note_sample(&mut self, now: u64, facts: SampleFacts) {
+        let wait = hm_memory::sched::full_interval_ms(
+            facts.attached,
+            facts.has_critical,
+            facts.hot,
+            facts.suspect,
+        );
+        // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
+        self.due_at = now + wait.min(DISABLED_IDLE_MS);
+    }
+
+    /// 距下一次采样该睡多久。
+    pub(crate) fn sleep_ms(&self, now: u64) -> u64 {
+        self.due_at.saturating_sub(now).min(DISABLED_IDLE_MS)
+    }
+}
+
 /// 内存读取的一拍；返回距下一拍该睡多久。
 fn memory_reader_tick(
     app: &AppHandle,
     reader: &mut hm_memory::runner::App,
+    cadence: &mut ReaderCadence,
     was_enabled: &mut bool,
     start: std::time::Instant,
     schema: &str,
@@ -300,8 +372,9 @@ fn memory_reader_tick(
         if *was_enabled {
             *was_enabled = false;
             // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
-            // 重新打开时从头附着
+            // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+            *cadence = ReaderCadence::new();
             // 只取引擎锁（S5）
             let changed = ctx
                 .engine()
@@ -316,19 +389,17 @@ fn memory_reader_tick(
     *was_enabled = true;
 
     let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if !cadence.due(now) {
+        return cadence.sleep_ms(now);
+    }
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
     let frame = reader.capture(now);
     let vm = crate::engine::frame_to_mem_reader(&frame, schema, source);
     let arena_deck = frame.arena_draft.clone();
-    let attached = frame.attached;
-    let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
-    let hot = frame.scene == Some(SCENE_DRAFT)
-        || frame.arena_draft.is_some()
-        || frame.hover_card.is_some();
-    let has_critical = frame.scene.is_some()
-        || frame.rank.is_some()
-        || frame.bg_rating.is_some()
-        || frame.arena_draft.is_some();
+    let facts = SampleFacts::of(
+        &frame,
+        frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT),
+    );
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
     let changed = ctx
@@ -343,9 +414,8 @@ fn memory_reader_tick(
         crate::app::broadcast(app);
     }
 
-    let wait = hm_memory::sched::full_interval_ms(attached, has_critical, hot, suspect);
-    // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
-    wait.min(DISABLED_IDLE_MS)
+    cadence.note_sample(now, facts);
+    cadence.sleep_ms(now)
 }
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */
@@ -652,6 +722,54 @@ mod tests {
             .expect("hearthstone_pid 的函数体");
         assert!(pid.contains("hm_memory::proc::find_hearthstone_pid()"));
         assert!(!pid.contains("find_hearthstone()"), "拿 pid 不该走附着判定");
+    }
+
+    /// IR-D-03：进程内采样周期与侧车逐值一致（`sched::full_interval_ms`：疑点 5 s / 热态 200 ms /
+    /// 关键数据 1 s / 心跳 2 s），线程睡眠只是 ≤500 ms 的切片（及时响应退出与开关）。旧实现把周期
+    /// 截到 ≤500 ms：未附着时每 500 ms 做一次进程快照并尝试附着，补丁日偏移失配时每 500 ms 整表扫类
+    /// （侧车 5 s 一次）。REVIEW §4.1 第 9 条从「待真机」改成代码门禁。
+    #[test]
+    fn reader_cadence_matches_the_sidecar_intervals() {
+        use super::{ReaderCadence, SampleFacts, DISABLED_IDLE_MS};
+        let facts = |attached, has_critical, hot, suspect| SampleFacts {
+            attached,
+            has_critical,
+            hot,
+            suspect,
+        };
+        let cases = [
+            // 未附着：2 s 心跳（不是 500 ms）
+            (facts(false, false, false, false), 2_000),
+            (facts(true, false, false, false), 2_000),
+            (facts(true, true, false, false), 1_000),
+            (facts(true, true, true, false), 200),
+            // 疑点（偏移失配）：5 s 退避
+            (facts(true, false, false, true), 5_000),
+        ];
+        const T0: u64 = 10_000;
+        for (f, period) in cases {
+            assert_eq!(
+                hm_memory::sched::full_interval_ms(f.attached, f.has_critical, f.hot, f.suspect),
+                period,
+                "侧车口径"
+            );
+            let mut c = ReaderCadence::new();
+            assert!(c.due(T0), "新起的节拍立刻采样");
+            c.note_sample(T0, f);
+            assert!(!c.due(T0 + period - 1), "{f:?}：周期内不再采样");
+            assert!(c.due(T0 + period), "{f:?}：到期采样");
+            // 睡眠按 ≤500 ms 的切片推进，睡到到期点为止
+            let mut now = T0;
+            while !c.due(now) {
+                let slice = c.sleep_ms(now);
+                assert!(
+                    slice > 0 && slice <= DISABLED_IDLE_MS,
+                    "{f:?}：切片 {slice}"
+                );
+                now += slice;
+            }
+            assert!(now < T0 + period + DISABLED_IDLE_MS, "{f:?}：不睡过头");
+        }
     }
 
     use super::{
