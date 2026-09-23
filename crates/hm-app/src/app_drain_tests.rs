@@ -311,3 +311,79 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
         serde_json::json!({ "frames": 120, "firstTs": 1, "lastTs": 2 })
     );
 }
+
+/// WP-4E / F1-10：drain 带的本局 Power.log 片段写进 `<userData>/replays/`（新文件，不碰战绩格式）；
+/// 同键再投一次（追赶重放）不重写；战绩照常落库。`deliver_drain` 漏接片段这一步时这里红。
+#[test]
+fn snippets_land_in_the_replays_dir() {
+    use hm_core::events::PowerEvent;
+    use hm_data::matches::snippet::{
+        read_snippet, snippet_dir, snippet_path, SnippetCapture, SnippetError,
+    };
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let replays = snippet_dir(&stores.paths().user_data);
+    let session = "Logs/Hearthstone_2026_09_10_21_35_00";
+    let t = "10:00:00.0";
+    let key = hm_core::tracker::match_::match_source_key_for_session(session, t).expect("来源键");
+    assert!(
+        matches!(read_snippet(&replays, &key), Err(SnippetError::NotFound)),
+        "落库前没有片段，目录也不存在（R2：缺目录照常）"
+    );
+
+    let mut cap = SnippetCapture::new();
+    let line = |payload: &str| format!("D {t} GameState.DebugPrintPower() - {payload}");
+    cap.observe_line(&line("CREATE_GAME"), &[], session);
+    cap.observe_line(
+        &line("    Player EntityID=2 PlayerID=1"),
+        &[PowerEvent::GameStart {
+            synthesized: None,
+            reconnect: None,
+            log_time: Some(t.to_string()),
+        }],
+        session,
+    );
+    cap.observe_line(
+        &line("TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE"),
+        &[PowerEvent::GameOver {
+            result: "WON".to_string(),
+            turns: 5,
+            my_name: None,
+            opp_name: None,
+            local_resolved: true,
+            log_time: None,
+            spectated: None,
+        }],
+        session,
+    );
+    let snippet = cap.claim(&key).expect("认领");
+    let rec = MatchRecord {
+        source_key: Some(key.clone()),
+        ..record(now_ms(), "GT_RANKED")
+    };
+    let drain = EngineDrain {
+        matches: vec![(rec, false)],
+        snippets: vec![snippet.clone()],
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    assert_eq!(stores.with_matches(|m| m.len()), 1, "战绩照常落库");
+    let back = read_snippet(&replays, &key).expect("片段已写盘");
+    assert_eq!(back.meta.lines, 3);
+    assert_eq!(back.meta.source_key, key);
+
+    // 同键再投（追赶重放）：文件不重写（修改时间不变，淘汰顺序不被打乱）
+    let path = snippet_path(&replays, &key);
+    let before = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    let again = EngineDrain {
+        snippets: vec![snippet],
+        ..EngineDrain::default()
+    };
+    deliver_drain(&stores, &again);
+    let after = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    assert_eq!(before, after);
+}

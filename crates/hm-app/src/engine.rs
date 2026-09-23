@@ -410,6 +410,9 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+    /// 本局 Power.log 片段截取（WP-4E / F1-10）：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
+    /// 由 [`crate::app::deliver_drain`] 在锁外写进 `<userData>/replays/`。
+    snippets: hm_data::matches::snippet::SnippetCapture,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -449,6 +452,8 @@ pub struct EngineDrain {
     /// 取走这一拍时的内存侧车快照（`hs.memReader` 那一份）：战绩落库前叠 `bgRating` / `rank`
     /// 与补录队列（CR-22）、竞技场 Pick 前的礼包面卡映射（CR-25）、侧车牌集帧计数的场景（CR-28）。
     pub mem: Option<MemReaderVM>,
+    /// 与 `matches` 里要落库的战绩同键的本局 Power.log 片段（WP-4E）；好友局不记时不带。
+    pub snippets: Vec<hm_data::matches::snippet::CapturedSnippet>,
 }
 
 /// [`Engine::constructed_cloud_keys`] 的产出。
@@ -587,6 +592,7 @@ impl Engine {
             session_rows: Vec::new(),
             post_game_due: None,
             detach_due: None,
+            snippets: hm_data::matches::snippet::SnippetCapture::new(),
         };
         engine.preheat_secret_pools();
         engine
@@ -702,10 +708,16 @@ impl Engine {
         // `Tracker::on_power_reset` 回调回来再锁一次同一把锁。
         {
             let mut p = lock_power(&self.power);
+            let session = self.tracker.log_session_key.as_str();
             for line in lines {
+                let before = events.len();
                 p.handle_line_into(line, &mut events);
+                // 本局片段（WP-4E）：原文 + 这一行解析出的事件；纯内存（流式压缩），不做 IO
+                self.snippets.observe_line(line, &events[before..], session);
             }
+            let before = events.len();
             p.end_batch_into(&mut events);
+            self.snippets.observe_events(&events[before..], session);
         }
         self.power_silence.on_power(lines.len(), events.len());
         self.tracker.feed_power_events(&events, catchup, false);
@@ -805,6 +817,7 @@ impl Engine {
         self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
+        self.snippets.reset();
         self.tracker.reset_session(key);
     }
 
@@ -816,6 +829,7 @@ impl Engine {
     pub fn restart_power_catchup(&mut self) {
         lock_power(&self.power).reset();
         lock_decks(&self.decks).reset();
+        self.snippets.reset();
         self.tracker.restart_power_catchup();
         self.arm_timers();
     }
@@ -828,6 +842,7 @@ impl Engine {
     pub fn apply_truncation(&mut self, resets: TruncationResets) {
         if resets.power {
             lock_power(&self.power).reset();
+            self.snippets.reset();
             let key = self.tracker.log_session_key.clone();
             self.tracker.reset_session(&key);
         }
@@ -977,13 +992,28 @@ impl Engine {
     /// 一拍的全部产出，一次取齐（[`crate::app::drain_engine`] 在 `Ctx` 锁内只做这一下）。
     #[must_use]
     pub fn drain(&mut self) -> EngineDrain {
+        let matches = self.take_matches();
+        let record_friendly = self.tracker.settings.record_friendly_matches;
+        // 片段只跟着要落库的战绩走（好友局关了记录就不留片段，WP-4E）
+        let snippets = matches
+            .iter()
+            .filter(|(r, _)| {
+                hm_core::tracker::model::should_persist_match(
+                    r.game_type.as_deref(),
+                    record_friendly,
+                )
+            })
+            .filter_map(|(r, _)| r.source_key.as_deref())
+            .filter_map(|k| self.snippets.claim(k))
+            .collect();
         EngineDrain {
-            matches: self.take_matches(),
+            matches,
             arena_events: self.take_arena_chunk(),
             deck_blocks: self.take_deck_blocks(),
             memory_deck: self.take_memory_arena_deck(),
-            skip_friendly_matches: !self.tracker.settings.record_friendly_matches,
+            skip_friendly_matches: !record_friendly,
             mem: self.mem.clone(),
+            snippets,
         }
     }
 
@@ -1656,6 +1686,70 @@ mod tests {
             matches[0].0.ts,
             tz.from_wall(WALL_0910 + ((21 * 60 + 41) * 60 + 38) * 1000 + 948),
             "重放 ts 与首轮一致（未被失败点水位钳住）"
+        );
+    }
+
+    /// WP-4E / F1-10：真实竞技场对局按轮询批次喂进引擎，结算那一拍的 drain 连同战绩带出**同键**的
+    /// 本局 Power.log 片段；写盘 → 读回 → hm-core 重放，结果 / 对局类型 / 末回合与实时追踪一致。
+    /// 片段接线回退（不喂 / 不认领）时这里没有片段，红。
+    #[test]
+    fn drain_carries_power_snippet_with_the_recorded_match() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let mut e = engine();
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            0,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        let mut drained = Vec::new();
+        for chunk in lines.chunks(400) {
+            e.feed_power(chunk, false);
+            drained.push(e.drain());
+        }
+        let records: Vec<_> = drained.iter().flat_map(|d| d.matches.iter()).collect();
+        assert_eq!(records.len(), 1, "一局一条战绩");
+        let key = records[0]
+            .0
+            .source_key
+            .clone()
+            .expect("有会话目录就有来源键");
+        let with_record = drained
+            .iter()
+            .find(|d| !d.matches.is_empty())
+            .expect("带战绩的那一拍");
+        assert_eq!(with_record.snippets.len(), 1, "片段与战绩同一拍带出");
+        let snippet = &with_record.snippets[0];
+        assert_eq!(snippet.source_key, key, "片段键 = 战绩 sourceKey");
+        assert_eq!(
+            drained.iter().map(|d| d.snippets.len()).sum::<usize>(),
+            1,
+            "别的拍不带片段"
+        );
+
+        let tmp = tempfile::tempdir().expect("临时目录");
+        let dir = hm_data::matches::snippet::snippet_dir(tmp.path());
+        hm_data::matches::snippet::save_snippet(&dir, snippet).expect("写盘");
+        let back = hm_data::matches::snippet::read_snippet(&dir, &key).expect("读回");
+        assert_eq!(back.meta.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
+        let vm = hm_core::replay::replay_power_lines(
+            back.lines(),
+            Box::new(super::SharedCards(e.cards())),
+        );
+        assert_eq!(vm.result.as_deref(), Some("WON"));
+        assert_eq!(vm.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
+        assert!(!vm.bg_mode);
+        assert_eq!(
+            vm.turns.last().map(|t| t.turn),
+            Some(e.tracker().cs.game.turn),
+            "重放的末回合 = 实时追踪的末回合"
         );
     }
 
