@@ -2041,13 +2041,12 @@ mod tests {
         };
         // 夹具：没有观战时这一局照常记
         assert_eq!(
-            own_game_after(
-                &|e| e.feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")])
-            ),
+            own_game_after(&|e: &mut Engine| e
+                .feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")])),
             1
         );
         // 陈旧观战：观战一局 → 只打 End Spectator Game → 回主界面 → 竞技场 → 自己排队
-        let stale = own_game_after(&|e| {
+        let stale = own_game_after(&|e: &mut Engine| {
             e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
             e.feed_power(&mark("Begin Spectating 1st player"), false);
             e.feed_power(&mark("End Spectator Game"), false);
@@ -2060,7 +2059,7 @@ mod tests {
         assert_eq!(stale, 1, "自己排队进的对局不是观战，必须记战绩");
 
         // 对照 1：连看同一好友——局间 End Spectator Game → 回主界面 → Start Spectator Game 被拉进下一局
-        let rewatch = own_game_after(&|e| {
+        let rewatch = own_game_after(&|e: &mut Engine| {
             e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
             e.feed_power(&mark("Begin Spectating 1st player"), false);
             e.feed_power(&mark("End Spectator Game"), false);
@@ -2070,14 +2069,14 @@ mod tests {
         });
         assert_eq!(rewatch, 0, "连看好友仍是观战");
         // 对照 2：在竞技场界面点开好友观战（观战标记先于进入 GAMEPLAY 到达）
-        let from_draft = own_game_after(&|e| {
+        let from_draft = own_game_after(&|e: &mut Engine| {
             e.feed_loading(&[loading("HUB", "DRAFT")]);
             e.feed_power(&mark("Begin Spectating 2nd player"), false);
             e.feed_loading(&[loading("DRAFT", "GAMEPLAY")]);
         });
         assert_eq!(from_draft, 0, "刚点开的观战不得被兜底清掉");
         // 对照 3：正常退出观战
-        let ended = own_game_after(&|e| {
+        let ended = own_game_after(&|e: &mut Engine| {
             e.feed_power(&mark("Begin Spectating 1st player"), false);
             e.feed_power(&mark("End Spectator Mode"), false);
             e.feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")]);
