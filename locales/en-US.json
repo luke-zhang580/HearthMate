@@ -37,6 +37,7 @@
   "status.hsWindow.untracked": "Not tracking (sidecar reported no window; overlay covers the display work area)",
   "overlay.pendingOverflow": "Catch-up dropped events; this match view may be incomplete",
   "overlay.localUnresolved": "Local player not identified yet; this match view may be empty or unreliable",
+  "overlay.logIngest": "Log issue · tracking may be off",
   "bg.simTrinketsUnknown": "Opponent trinkets are not in the log; odds assume none (optimistic)",
   "bg.simUnsupported.anomaly": "This anomaly is not on the simulator allow-list",
   "bg.simUnsupported.unknown": "Combat odds cannot be modeled for this match",
