@@ -527,8 +527,10 @@ pub fn read_mono_string<M: Mem>(mem: &M, obj: u64) -> Option<String> {
     }
     let bytes = mem.read_bytes(obj + 0x14, len as usize * 2)?;
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     // 与 v1 的 Encoding.Unicode.GetString 同口径：畸形代理对替换成 U+FFFD，而不是整串判失败
     let s = String::from_utf16_lossy(&units);

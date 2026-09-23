@@ -1430,9 +1430,9 @@ mod tests {
     fn poisoned_decks_parser_lock_recovers() {
         let mut e = engine();
         poison(&e.decks);
-        e.apply_truncation(TruncationResets {
+        e.apply_truncation(super::TruncationResets {
             decks: true,
-            ..TruncationResets::default()
+            ..super::TruncationResets::default()
         });
         assert!(!e.decks.is_poisoned());
         poison(&e.deck_block_sink);

@@ -182,7 +182,7 @@ fn every_table_id_exists_in_hsjson_fixture() {
 /// 一张卡是否满足所在表的语义约束；不满足返回原因。
 fn check_expect(table: &str, e: &RuleExpect, c: &RuleCard) -> Option<String> {
     if let Some(types) = &e.types {
-        if !types.iter().any(|t| *t == c.card_type) {
+        if !types.contains(&c.card_type) {
             return Some(format!(
                 "{table}:{} 类型 {} 不在 {}",
                 c.id,

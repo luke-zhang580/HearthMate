@@ -147,7 +147,7 @@ impl ConstructedStub {
 
     fn enqueue(&mut self, bg: &mut BgOps, cards: &dyn CardsDb, ev: PowerEvent) {
         self.pending.push(ev);
-        if self.pending.len() % LOCAL_GUESS_EVERY == 0 {
+        if self.pending.len().is_multiple_of(LOCAL_GUESS_EVERY) {
             self.try_guess_local_player(bg, cards);
         }
     }

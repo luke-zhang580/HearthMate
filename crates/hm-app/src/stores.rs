@@ -159,6 +159,9 @@ use hm_data::quality::QualityStore;
 use crate::context::AppContext;
 use crate::lock_order::{read_ranked, write_ranked, LockRank, OrderedMutex, OrderedRwLock, Ranked};
 
+/// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
+type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
+
 /* ───────────────────────────── 常量 ───────────────────────────── */
 
 /// 写盘防抖 / 竞技场静默窗的驱动节拍。
@@ -2127,10 +2130,7 @@ impl Stores {
         class_ctx: &str,
         key: &str,
         requested: (bool, bool),
-        fetched: (
-            Option<IndexMap<String, ArenaCardCloudStat>>,
-            Option<IndexMap<String, ArenaCardCloudStat>>,
-        ),
+        fetched: (Option<ArenaClassTable>, Option<ArenaClassTable>),
         now: i64,
     ) -> bool {
         let mut changed = false;

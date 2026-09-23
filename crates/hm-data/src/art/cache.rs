@@ -249,7 +249,7 @@ impl CardArtCache {
             return;
         }
         self.writes += 1;
-        if self.writes % CARD_ART_SWEEP_EVERY == 0 {
+        if self.writes.is_multiple_of(CARD_ART_SWEEP_EVERY) {
             self.sweep();
         }
     }

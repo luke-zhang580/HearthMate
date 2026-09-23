@@ -9,11 +9,8 @@ use hm_core::log::power::PowerLogParser;
 
 #[test]
 fn golden_power_inputs_have_no_malformed_lines() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
-        return;
-    }
-    let root = hm_golden::golden_root().join("power");
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let root = hm_golden::require_golden().join("power");
     let mut dirs: Vec<_> = std::fs::read_dir(&root)
         .expect("读 fixtures/golden/power")
         .filter_map(Result::ok)

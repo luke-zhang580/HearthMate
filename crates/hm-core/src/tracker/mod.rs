@@ -754,7 +754,7 @@ impl Tracker {
         self.cs.pending.push(ev);
         let buffered = self.cs.pending.len() - self.cs.pending_head;
         // localPlayer 迟迟不解析时，每积累一批就试一次 tracker 侧弱启发（L-23）
-        if buffered % LOCAL_GUESS_EVERY == 0 && self.try_guess_local_player() {
+        if buffered.is_multiple_of(LOCAL_GUESS_EVERY) && self.try_guess_local_player() {
             return;
         }
         if buffered <= MAX_PENDING {

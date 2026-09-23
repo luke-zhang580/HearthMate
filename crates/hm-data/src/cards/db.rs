@@ -2143,9 +2143,11 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         // B4-19：条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
         // 大量卡名退化成 cardId 直到下个 build；不足当前同语言卡库的 90% 即拒收、保留旧库
         let current = db.with_db(|d| {
-            (d.loaded_locale.as_deref() == Some(locale))
-                .then(|| d.index.cards.len())
-                .unwrap_or(0)
+            if d.loaded_locale.as_deref() == Some(locale) {
+                d.index.cards.len()
+            } else {
+                0
+            }
         });
         match snapshot_regression("card table", raw.len(), current, CARDS_DOWNLOAD_MIN_RATIO) {
             Some(reason) => Err(reason),

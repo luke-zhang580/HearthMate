@@ -291,7 +291,7 @@ pub fn decode_deckstring(code: &str) -> Result<DeckDefinition> {
         || cleaned_len > MAX_DECKSTRING_CHARS
         || cleaned_len % 4 == 1
         || !is_base64_shape(cleaned)
-        || (cleaned.contains('=') && cleaned_len % 4 != 0)
+        || (cleaned.contains('=') && !cleaned_len.is_multiple_of(4))
     {
         return Err(DeckstringError::InvalidBase64);
     }
