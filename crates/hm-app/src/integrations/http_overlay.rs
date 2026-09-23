@@ -1434,6 +1434,36 @@ mod tests {
         svc.stop();
     }
 
+    /// IR-D-09：切语言不该重启监听。旧实现里 `start()` 拿新旧 `cfg` 整体比较，`lang` 参与
+    /// 比较，改了语言就走「先 `stop()` 再在同一个端口上重新 `bind()`」的分支；`stop()`
+    /// 只发关闭信号、不等旧的 `serve` 任务真正退出并释放监听套接字。本测试是单线程
+    /// `current_thread` 运行时且循环体里没有任何 `.await`：旧的 `serve` 任务永远得不到
+    /// 一次调度机会去让出端口，紧跟着的 `bind()` 必然撞见「端口被自己占着」
+    /// （Windows 不设 `SO_REUSEADDR`，Linux 上旧监听存活时同样 `EADDRINUSE`）。
+    #[tokio::test]
+    async fn switching_lang_does_not_restart_the_listener() {
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let mut svc = HttpOverlayIntegration::default();
+        let mut cfg = HttpOverlayConfig {
+            enabled: true,
+            port: 0,
+            lang: Lang::ZhCn,
+            token: TOKEN.to_owned(),
+        };
+        svc.start(&cfg, &host).expect("第一次 start");
+        let port = svc.status().bound_port.expect("已绑定端口");
+        cfg.port = port;
+        for i in 0..20 {
+            cfg.lang = if i % 2 == 0 { Lang::EnUs } else { Lang::ZhCn };
+            svc.start(&cfg, &host)
+                .unwrap_or_else(|e| panic!("第 {i} 次切语言应当成功，实际：{e}"));
+            let st = svc.status();
+            assert!(st.ready, "第 {i} 次切语言后应处于就绪态");
+            assert_eq!(st.bound_port, Some(port), "第 {i} 次切语言不该换端口");
+        }
+        svc.stop();
+    }
+
     #[test]
     fn url_shape() {
         assert_eq!(
