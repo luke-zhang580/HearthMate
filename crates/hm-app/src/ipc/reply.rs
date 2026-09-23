@@ -1,5 +1,8 @@
 //! IPC 返回形状（`archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcOk` / `ipcErr` / … 一族）。
 //!
+//! D-1 / S7 起形状由契约类型定义（`hm_core::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
+//! 这里只负责构造并序列化；TS 侧的同名类型从它们生成（`src/shared/contract/ipc.ts`）。
+//!
 //! 渲染层按 `{ ok, error }` 判定，形状**逐字段**对齐 TS——多一个字段、少一个字段
 //! 都会让既有 UI 分支走错，所以每个构造器都有用例锁死序列化结果。
 //!
@@ -18,27 +21,38 @@
 //! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
 //! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
-use serde_json::{json, Value};
+use hm_core::ipc::{IpcApplied, IpcOpenResult, IpcResult, IpcSavedPath};
+use serde::Serialize;
+use serde_json::Value;
+
+/// 契约类型 → 线上 JSON（D-1 / S7：返回形状由 `hm_core::ipc` 的类型定义，TS 从它生成）。
+///
+/// 这些类型只有 `bool` / `String` / `Option` 字段，序列化不会失败；万一失败回 `null`
+/// 而不是 panic（命令线程里 panic 会把整条 IPC 变成 Tauri 的英文异常）。
+fn to_json<T: Serialize>(reply: &T) -> Value {
+    serde_json::to_value(reply).unwrap_or(Value::Null)
+}
 
 /// `{ ok: true, error: null }`
 #[must_use]
 pub fn ok() -> Value {
-    json!({ "ok": true, "error": null })
+    to_json(&IpcResult::success())
 }
 
 /// `{ ok: false, error: <code> }`
 #[must_use]
 pub fn err(code: &str) -> Value {
-    json!({ "ok": false, "error": code })
+    to_json(&IpcResult::failure(code))
 }
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 [`ok`] 同形，避免调用方误判失败。
 #[must_use]
 pub fn ok_applied(failed: &[String]) -> Value {
-    if failed.is_empty() {
-        return ok();
-    }
-    json!({ "ok": true, "error": null, "applyErrors": failed })
+    to_json(&IpcApplied {
+        ok: true,
+        error: None,
+        apply_errors: (!failed.is_empty()).then(|| failed.to_vec()),
+    })
 }
 
 #[must_use]
@@ -92,13 +106,17 @@ pub fn canceled() -> Value {
 /// `{ ok: true, path: <file> }`
 #[must_use]
 pub fn saved_path(file: &str) -> Value {
-    json!({ "ok": true, "path": file })
+    to_json(&IpcSavedPath {
+        ok: true,
+        path: Some(file.to_string()),
+        error: None,
+    })
 }
 
 /// `{ ok: <flag>, error: null }`
 #[must_use]
 pub fn ok_flag(flag: bool) -> Value {
-    json!({ "ok": flag, "error": null })
+    to_json(&IpcResult::flag(flag))
 }
 
 #[must_use]
@@ -114,8 +132,8 @@ pub fn ok_or_not_found(updated: bool) -> Value {
 #[must_use]
 pub fn import_result(error: Option<&str>) -> Value {
     match error {
-        Some(e) => json!({ "ok": false, "error": e }),
-        None => json!({ "ok": true, "error": null }),
+        Some(e) => err(e),
+        None => ok(),
     }
 }
 
@@ -123,13 +141,14 @@ pub fn import_result(error: Option<&str>) -> Value {
 /// 找不到时**不带** `error` 字段，只有真的打开失败才带。
 #[must_use]
 pub fn open_dir_result(found: bool, error: Option<&str>) -> Value {
-    if found {
-        return json!({ "ok": true });
-    }
-    match error {
-        Some(e) => json!({ "ok": false, "error": e }),
-        None => json!({ "ok": false }),
-    }
+    to_json(&IpcOpenResult {
+        ok: found,
+        error: if found {
+            None
+        } else {
+            error.map(str::to_owned)
+        },
+    })
 }
 
 /// errno → 面向渲染层的稳定错误码（TS `IPC_ERRNO_CODES`）。

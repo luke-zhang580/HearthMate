@@ -60,6 +60,9 @@ pub mod tracker;
 /// 渲染契约（唯一来源；`src/shared/contract/*.ts` 由它生成，D-1）。
 pub mod types;
 
+/// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。
+pub mod ipc;
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

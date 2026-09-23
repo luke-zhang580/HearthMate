@@ -26,7 +26,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
 
@@ -133,29 +133,22 @@ pub(crate) fn match_page_payload(
     if let Some(label) = mask {
         crate::integrations::streamer::visible_match_records(&mut visible, true, label);
     }
-    let rows: Vec<Value> = visible
-        .iter()
-        .zip(keys.iter())
-        .map(|(record, key)| {
-            let mut row = serde_json::to_value(record)
-                .ok()
-                .and_then(|v| match v {
-                    Value::Object(m) => Some(m),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            row.insert("recordKey".to_string(), Value::from(key.clone()));
-            Value::Object(row)
+    // 形状由契约类型定义（D-1 / S7：`hm_core::ipc::MatchPageReply`，TS 从它生成）
+    let records = visible
+        .into_iter()
+        .zip(keys)
+        .map(|(record, key)| hm_core::ipc::MatchPageRow {
+            record,
+            record_key: Some(key),
         })
         .collect();
-    let mut out = Map::new();
-    out.insert("total".to_string(), json!(page.total));
-    out.insert("records".to_string(), Value::Array(rows));
-    // 不含归档时才下发归档局数：「加载更早」据此判断后面还有没有东西可翻
-    if let Some(n) = page.archived {
-        out.insert("archived".to_string(), json!(n));
-    }
-    Value::Object(out)
+    let reply = hm_core::ipc::MatchPageReply {
+        total: page.total,
+        records,
+        // 不含归档时才下发归档局数：「加载更早」据此判断后面还有没有东西可翻
+        archived: page.archived,
+    };
+    serde_json::to_value(reply).unwrap_or(Value::Null)
 }
 
 /// 通道 `get-match-summary`（**裸 `MatchSummary`**，无信封）。

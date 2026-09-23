@@ -167,6 +167,15 @@ interface ArenaRunVM {
 
 type AppState = import('../../shared/contract/index.js').AppState;
 
+/* ---- IPC 返回形状（D-1 / S7：Rust `hm_core::ipc` 生成；宿主桥的返回类型直接用它们） ---- */
+type IpcResult = import('../../shared/contract/index.js').IpcResult;
+type IpcApplied = import('../../shared/contract/index.js').IpcApplied;
+type IpcSavedPath = import('../../shared/contract/index.js').IpcSavedPath;
+type IpcOpenResult = import('../../shared/contract/index.js').IpcOpenResult;
+type MatchPageReply = import('../../shared/contract/index.js').MatchPageReply;
+type SearchCardsReply = import('../../shared/contract/index.js').SearchCardsReply;
+type HeroDbfReply = import('../../shared/contract/index.js').HeroDbfReply;
+
 /**
  * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。
  * toggleSecret 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
@@ -181,13 +190,11 @@ interface MainApi {
   rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
   /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
-  setSetting(
-    patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
-  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  setLang(lang: string): Promise<IpcApplied>;
+  setSetting(patch: Partial<AppSettings>): Promise<IpcApplied>;
+  importDeck(text: string): Promise<IpcResult>;
   clearDeck(): Promise<void>;
-  importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  importOppDeck(text: string): Promise<IpcResult>;
   clearOppDeck(): Promise<void>;
   refreshCards(): Promise<void>;
   getMatchPage(query: {
@@ -207,7 +214,7 @@ interface MainApi {
     duration?: string;
     /** D4：翻到活动集之外时置 true，主进程把已归档历史拼进同一条时间线 */
     includeArchived?: boolean;
-  }): Promise<{ records: MatchRecord[]; total: number; archived?: number }>;
+  }): Promise<MatchPageReply>;
   getMatchSummary(query: {
     gameType?: string;
     myClass?: string;
@@ -247,7 +254,7 @@ interface MainApi {
     };
     includeArchived?: boolean;
     preserveRealNames?: boolean;
-  }): Promise<{ ok: boolean; path?: string; error?: string }>;
+  }): Promise<IpcSavedPath>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
   clearMatches(): Promise<{
@@ -291,10 +298,7 @@ interface MainApi {
     error?: string | null;
   }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
-  exportMatchReplay(
-    key: string,
-    preserveRealNames?: boolean,
-  ): Promise<{ ok: boolean; path?: string; error?: string }>;
+  exportMatchReplay(key: string, preserveRealNames?: boolean): Promise<IpcSavedPath>;
   searchCards(
     query:
       | string
@@ -306,20 +310,8 @@ interface MainApi {
           cost?: string;
           format?: number;
         },
-  ): Promise<{
-    cards: {
-      cardId: string;
-      name: string;
-      cost: number;
-      dbfId?: number;
-      rarity?: string;
-      cardClass?: string;
-      type?: string;
-    }[];
-    /** 主进程按上限截断了结果（还有更多匹配） */
-    truncated: boolean;
-  }>;
-  heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
+  ): Promise<SearchCardsReply>;
+  heroDbfForClass(cardClass: string): Promise<HeroDbfReply>;
   /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
   getDeckStats(
     deckCode: string,
@@ -344,7 +336,7 @@ interface MainApi {
       }
     | { ok: false; error: string }
   >;
-  saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveShareImage(dataURL: string): Promise<IpcSavedPath>;
   deckLibList(): Promise<SavedDeck[]>;
   /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
   analyzeDeck(code: string): Promise<DeckAnalysis | null>;
@@ -353,16 +345,16 @@ interface MainApi {
     code: string;
     tags?: string[];
     notes?: string;
-  }): Promise<{ ok: boolean; error: string | null }>;
+  }): Promise<IpcResult>;
   deckLibUpdate(payload: {
     id: string;
     patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>;
-  }): Promise<{ ok: boolean; error: string | null }>;
-  deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
-  deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
+  }): Promise<IpcResult>;
+  deckLibDelete(id: string): Promise<IpcResult>;
+  deckLibSaveCurrent(): Promise<IpcResult>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
-  openLogsDir(): Promise<{ ok: boolean; error?: string }>;
-  openBackupsDir(): Promise<{ ok: boolean; error?: string }>;
+  openLogsDir(): Promise<IpcOpenResult>;
+  openBackupsDir(): Promise<IpcOpenResult>;
   /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
   exportDiagnostics(): Promise<{
     ok: boolean;
@@ -399,7 +391,7 @@ interface MainApi {
   /** 「关于」页（F2-14）：版本 / 构建提交与日期 / 数据与应用日志目录 / 发布源（未配置为空串） */
   getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
   /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
-  openAppDir(kind: 'data' | 'logs'): Promise<{ ok: boolean; error?: string }>;
+  openAppDir(kind: 'data' | 'logs'): Promise<IpcOpenResult>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
@@ -409,7 +401,7 @@ interface MainApi {
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
   /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
   skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
-  skinRemoveImage(): Promise<{ ok: boolean; error: string | null }>;
+  skinRemoveImage(): Promise<IpcResult>;
   skinExport(payload: {
     name: string;
     json: string;
@@ -428,7 +420,7 @@ interface MainApi {
     id: string;
     name: string;
   }): Promise<{ ok: true; preset: UserSkinPreset } | { ok: false; error: string }>;
-  skinPresetDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
+  skinPresetDelete(id: string): Promise<IpcResult>;
   skinPresetSelect(
     id: string,
   ): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
@@ -458,9 +450,7 @@ interface OverlayApi {
    * clickThroughLocked，FINAL-SPEC §6.1）会透传（桥内过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
-  setSetting(
-    patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] } | undefined>;
+  setSetting(patch: Partial<AppSettings>): Promise<IpcApplied | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
   focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;
@@ -478,5 +468,5 @@ interface OverlayApi {
   /** 悬浮层内切换卡组：列出卡组库（只读） */
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
-  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  importDeck(text: string): Promise<IpcResult>;
 }

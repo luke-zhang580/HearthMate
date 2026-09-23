@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use hm_core::ipc::*;
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -277,6 +278,21 @@ fn modules() -> Vec<Module> {
                 ArenaRun,
             ],
         },
+        Module {
+            file: "ipc.ts",
+            title: "IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）",
+            types: exported![
+                IpcResult,
+                IpcApplied,
+                IpcSavedPath,
+                IpcOpenResult,
+                MatchPageRow,
+                MatchPageReply,
+                SearchCardRow,
+                SearchCardsReply,
+                HeroDbfReply,
+            ],
+        },
     ]
 }
 
@@ -346,6 +362,50 @@ fn render_decl(decl: &str) -> String {
     rewrite_mapped_types(&replace_word(decl, "bigint", "number"))
 }
 
+/// 渲染结果里出现的标识符（去掉块注释与字符串字面量）。
+///
+/// `ts(type = "…")` 整型覆写的类型没有 ts-rs 依赖信息（如 `MatchPageRow` 引用 `MatchRecord`），
+/// import 按名字补；普通类型的 ts-rs 依赖本来就都出现在文本里，两者取并集。
+fn referenced_names(decl: &str) -> BTreeSet<String> {
+    let mut code = String::with_capacity(decl.len());
+    let mut rest = decl;
+    while let Some(start) = rest.find("/*") {
+        code.push_str(&rest[..start]);
+        rest = match rest[start..].find("*/") {
+            Some(end) => &rest[start + end + 2..],
+            None => "",
+        };
+    }
+    code.push_str(rest);
+    let mut out = BTreeSet::new();
+    let mut ident = String::new();
+    let mut quote: Option<char> = None;
+    let flush = |ident: &mut String, out: &mut BTreeSet<String>| {
+        if ident.chars().next().is_some_and(|c| !c.is_ascii_digit()) {
+            out.insert(std::mem::take(ident));
+        }
+        ident.clear();
+    };
+    for ch in code.chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            flush(&mut ident, &mut out);
+            quote = Some(ch);
+        } else if ch.is_ascii_alphanumeric() || ch == '_' {
+            ident.push(ch);
+        } else {
+            flush(&mut ident, &mut out);
+        }
+    }
+    flush(&mut ident, &mut out);
+    out
+}
+
 const HEADER: &str = "// 本文件由 ts-rs 从 Rust 契约类型生成（D-1），不要手改。\n\
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。\n";
 
@@ -366,21 +426,26 @@ fn render_module(m: &Module, owner: &BTreeMap<String, &'static str>) -> String {
     out.push_str(HEADER);
     let _ = writeln!(out, "// {}", m.title);
     out.push('\n');
-    let mut imports: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut imports: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for e in &m.types {
-        for dep in &e.deps {
-            let Some(file) = owner.get(dep) else {
-                // 缺导出由 every_dependency_is_exported 报，这里不重复 panic
+        let mut names: BTreeSet<String> = e.deps.iter().cloned().collect();
+        names.extend(referenced_names(&render_decl(&e.decl)));
+        for dep in names {
+            if dep == e.name {
+                continue;
+            }
+            let Some(file) = owner.get(&dep) else {
+                // 缺导出由 every_dependency_is_exported 报；不认识的标识符（关键字 / 字段名）直接跳过
                 continue;
             };
             if *file != m.file {
-                imports.entry(*file).or_default().insert(dep.as_str());
+                imports.entry(*file).or_default().insert(dep);
             }
         }
     }
     if !imports.is_empty() {
         for (file, names) in &imports {
-            let names: Vec<&str> = names.iter().copied().collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let _ = writeln!(
                 out,
                 "import type {{ {} }} from './{}.js';",
@@ -607,6 +672,15 @@ fn hand_written_ts_does_not_redeclare_contract_types() {
 
 #[test]
 fn render_helpers() {
+    let names = referenced_names(
+        "type A = { \n/**\n * 见 `CardVM`\n */\nb: B | \"CardVM\", c: Array<C1>, d: 'X' };",
+    );
+    assert!(names.contains("B") && names.contains("C1") && names.contains("A"));
+    assert!(
+        !names.contains("CardVM"),
+        "注释与字符串里的名字不算引用：{names:?}"
+    );
+    assert!(!names.contains("X"));
     assert_eq!(
         replace_word("a: bigint, bigints: x", "bigint", "number"),
         "a: number, bigints: x"
