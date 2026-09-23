@@ -348,7 +348,8 @@ impl BgOps {
         }
     }
 
-    fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
+    /// 玩家标签的战棋分支（tracker 经 `bg_api::BgOps::on_bg_player_tag` 调到这里，共用一份实现）。
+    pub fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
         if !self.session.bg_mode {
             return;
         }
@@ -356,13 +357,18 @@ impl BgOps {
             "RESOURCES" => {
                 self.session.bg_gold.insert(player_id, value);
             }
-            "BACON_NUM_GOLD_NEXT_TURN" | "BACON_GOLD_NEXT_TURN" => {
+            // B3-16：客户端 GameTag 里没有 BACON_NUM_GOLD_NEXT_TURN / BACON_GOLD_NEXT_TURN（HearthDb 实查），
+            // 对应的是「下回合额外金币」与「下回合透支（预支）金币」两个标签；BLOOD_GEM_ATK/HEALTH 同样不存在
+            "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN" => {
                 self.session.bg_gold_next.insert(player_id, value);
             }
-            "BACON_BLOODGEMBUFFATKVALUE" | "BLOOD_GEM_ATK" => {
+            "BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN" => {
+                self.session.bg_gold_overdrawn.insert(player_id, value);
+            }
+            "BACON_BLOODGEMBUFFATKVALUE" => {
                 self.session.bg_blood_gem_atk.insert(player_id, value);
             }
-            "BACON_BLOODGEMBUFFHEALTHVALUE" | "BLOOD_GEM_HEALTH" => {
+            "BACON_BLOODGEMBUFFHEALTHVALUE" => {
                 self.session.bg_blood_gem_health.insert(player_id, value);
             }
             _ => {}
@@ -2458,7 +2464,17 @@ impl BgOps {
             ..BgVM::default()
         };
         out.gold = self.session.bg_gold.get(&ctx.my_player_id).copied();
-        out.gold_next = self.session.bg_gold_next.get(&ctx.my_player_id).copied();
+        // B3-16：下回合金币的净调整 = 额外 − 透支（两个都没有就不显示）
+        let extra = self.session.bg_gold_next.get(&ctx.my_player_id).copied();
+        let overdrawn = self
+            .session
+            .bg_gold_overdrawn
+            .get(&ctx.my_player_id)
+            .copied();
+        out.gold_next = match (extra, overdrawn) {
+            (None, None) => None,
+            (e, o) => Some(e.unwrap_or(0) - o.unwrap_or(0)),
+        };
         out.blood_gem_atk = self
             .session
             .bg_blood_gem_atk
@@ -4274,6 +4290,27 @@ mod tests {
         let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
         let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
         assert_eq!(ids(vm).len(), 3, "Duo 局照列专属随从");
+    }
+
+    /// B3-16：下回合金币用真实标签（额外 − 透支）；不存在的旧标签名不再认。
+    #[test]
+    fn gold_next_uses_real_extra_and_overdrawn_tags() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        let player_tag = |tag_name: &str, value: i64| PowerEvent::PlayerTag {
+            player_id: 1,
+            tag: tag_name.to_string(),
+            value,
+        };
+        h.feed(&db, &player_tag("BACON_GOLD_NEXT_TURN", 9));
+        h.feed(&db, &player_tag("BLOOD_GEM_ATK", 9));
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert_eq!(vm.gold_next, None, "客户端不存在的标签名");
+        assert_eq!(vm.blood_gem_atk, None);
+        h.feed(&db, &player_tag("BACON_PLAYER_EXTRA_GOLD_NEXT_TURN", 3));
+        h.feed(&db, &player_tag("BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN", 1));
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert_eq!(vm.gold_next, Some(2));
     }
 
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，

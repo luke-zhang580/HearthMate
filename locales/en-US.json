@@ -585,7 +585,7 @@
   "bg.simDamageCapUnknown": "Damage cap unknown (not all hero health known); damage not capped",
   "bg.simCardsStale": "Card data is outdated; results still work but may not match the current patch",
   "bg.gold": "Gold {n}",
-  "bg.goldNext": "Next {n}",
+  "bg.goldNext": "Extra next turn {n}",
   "bg.bloodGem": "Blood Gem {atk}/{hp}",
   "bg.hpCurve": "Health curve",
   "bg.shop": "Shop",

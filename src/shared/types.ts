@@ -889,7 +889,7 @@ export interface BgVM {
   triplesNear?: { cardId: string; name: string }[];
   /** 当前金币（RESOURCES，仅战棋） */
   gold?: number;
-  /** 下回合金币（日志有 BACON_*_GOLD_NEXT_TURN 才填） */
+  /** 下回合金币净调整：BACON_PLAYER_EXTRA_GOLD_NEXT_TURN − BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN（B3-16） */
   goldNext?: number;
   bloodGemAtk?: number;
   bloodGemHealth?: number;

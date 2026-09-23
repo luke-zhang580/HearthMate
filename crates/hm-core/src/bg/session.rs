@@ -163,7 +163,10 @@ pub struct BgSession {
     /// 实体 id → 它占用的池份；释放时按这里回补，不再反查卡库
     pub bg_pool_held: IndexMap<i64, BgPoolHold>,
     pub bg_gold: IndexMap<i64, i64>,
+    /// 下回合额外金币（`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN`，B3-16）
     pub bg_gold_next: IndexMap<i64, i64>,
+    /// 下回合透支（预支）金币（`BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`，B3-16）
+    pub bg_gold_overdrawn: IndexMap<i64, i64>,
     pub bg_blood_gem_atk: IndexMap<i64, i64>,
     pub bg_blood_gem_health: IndexMap<i64, i64>,
     pub bg_hp_curve: Vec<BgHpCurvePointVM>,

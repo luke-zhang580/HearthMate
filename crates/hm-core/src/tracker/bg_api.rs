@@ -139,6 +139,9 @@ pub trait BgOps: Send + Sync {
     /// `reveal` 事件的战棋分支（噩梦礼品 / 金色实体表之外的部分）。
     fn on_bg_reveal(&mut self, ctx: &mut BgCtx<'_>, ev: &PowerEvent);
 
+    /// `playerTag` 事件的战棋分支：金币 / 下回合金币 / 血宝石（B3-16）。
+    fn on_bg_player_tag(&mut self, ctx: &mut BgCtx<'_>, player_id: i64, tag: &str, value: i64);
+
     /* ── 阵容快照生命周期 ── */
 
     fn begin_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>);
@@ -220,6 +223,8 @@ impl BgOps for NoBg {
     fn on_bg_turn(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn on_bg_attack(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn on_bg_reveal(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
+    fn on_bg_player_tag(&mut self, _ctx: &mut BgCtx<'_>, _player_id: i64, _tag: &str, _value: i64) {
+    }
     fn begin_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn commit_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn attach_bg_board_live(&mut self, _ctx: &mut BgCtx<'_>) {}

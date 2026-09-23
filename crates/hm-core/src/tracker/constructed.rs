@@ -837,22 +837,10 @@ impl Tracker {
         if tag == "CURRENT_SPELLPOWER" && !self.bg.bg_mode {
             self.cs.spell_power.insert(player_id, value);
         }
+        // 战棋金币 / 下回合金币 / 血宝石：与 BgOps::handle_game_event 共用一份实现（B3-16）
         if self.bg.bg_mode {
-            match tag.as_str() {
-                "RESOURCES" => {
-                    self.bg.bg_gold.insert(player_id, value);
-                }
-                "BACON_NUM_GOLD_NEXT_TURN" | "BACON_GOLD_NEXT_TURN" => {
-                    self.bg.bg_gold_next.insert(player_id, value);
-                }
-                "BACON_BLOODGEMBUFFATKVALUE" | "BLOOD_GEM_ATK" => {
-                    self.bg.bg_blood_gem_atk.insert(player_id, value);
-                }
-                "BACON_BLOODGEMBUFFHEALTHVALUE" | "BLOOD_GEM_HEALTH" => {
-                    self.bg.bg_blood_gem_health.insert(player_id, value);
-                }
-                _ => {}
-            }
+            let tag = tag.clone();
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_player_tag(ctx, player_id, &tag, value));
         }
     }
 

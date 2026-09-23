@@ -39,7 +39,7 @@
 //! `bg_live_sim_block_reason` 恒为 [`BgSimUnsupportedReason::Unsupported`]——与
 //! `bg_vm().sim_unsupported_reason` 同一个常量，悬浮层的 fail-close 展示照旧。
 //!
-//! # 方法表（23 项）
+//! # 方法表（24 项）
 //!
 //! | `bg_api::BgOps` | `bg::BgOps` | 备注 |
 //! | --- | --- | --- |
@@ -50,6 +50,7 @@
 //! | `on_bg_turn` | [`BgOps::on_bg_turn`] | 借会话；B3-03 按 TURN 奇偶切阶段 |
 //! | `on_bg_attack` | [`BgOps::on_bg_attack`] | 借会话；战斗阶段内首攻冻结 |
 //! | `on_bg_reveal` | [`BgOps::apply_bg_reveal`] | 借会话；tracker 不再自抄一份揭示分支 |
+//! | `on_bg_player_tag` | `BgOps::on_player_tag` | 借会话；B3-16 金币 / 下回合金币 / 血宝石 |
 //! | `begin_bg_board_snap` | [`BgOps::begin_bg_board_snap`] | 借会话 |
 //! | `commit_bg_board_snap` | [`BgOps::commit_bg_board_snap`] | 借会话 |
 //! | `attach_bg_board_live` | [`BgOps::attach_bg_board_live`] | 借会话 |
@@ -179,6 +180,13 @@ impl TrackerBgOps for BgOps {
     fn on_bg_reveal(&mut self, ctx: &mut BgCtx<'_>, ev: &PowerEvent) {
         let (session, inner) = split(ctx);
         self.with_session(session, |ops| BgOps::apply_bg_reveal(ops, ev, &inner));
+    }
+
+    fn on_bg_player_tag(&mut self, ctx: &mut BgCtx<'_>, player_id: i64, tag: &str, value: i64) {
+        let (session, _inner) = split(ctx);
+        self.with_session(session, |ops| {
+            BgOps::on_player_tag(ops, player_id, tag, value)
+        });
     }
 
     /* ── 阵容快照生命周期 ── */

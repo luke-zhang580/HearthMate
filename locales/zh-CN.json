@@ -585,7 +585,7 @@
   "bg.simDamageCapUnknown": "伤害上限未知（英雄生命未全部已知），伤害未封顶",
   "bg.simCardsStale": "卡牌数据已过期，结果仍可用但可能不符合当前版本",
   "bg.gold": "金币 {n}",
-  "bg.goldNext": "下回合 {n}",
+  "bg.goldNext": "下回合额外 {n}",
   "bg.bloodGem": "血宝石 {atk}/{hp}",
   "bg.hpCurve": "生命曲线",
   "bg.shop": "商店",

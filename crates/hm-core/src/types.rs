@@ -1751,7 +1751,7 @@ contract! {
         /// 当前金币（RESOURCES，仅战棋）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub gold: Option<i64>,
-        /// 下回合金币（日志有 BACON_*_GOLD_NEXT_TURN 才填）
+        /// 下回合金币净调整：`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN` − `BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`（B3-16；两个都没有时缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub gold_next: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
