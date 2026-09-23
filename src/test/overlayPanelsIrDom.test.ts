@@ -137,6 +137,33 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       },
     );
 
+    await t.test('IR-F-20：战棋局全屏层不画对手面板（与卡组面板同口径），回到构筑局再出来', () => {
+      h.show(
+        baseState({
+          opp: oppWithPlayed() as never,
+          bg: { heroes: [], availableRaces: [] } as never,
+          game: bgGame,
+        }),
+      );
+      assert.equal(h.el('#bg-panel').classList.contains('hidden'), false, '战棋面板没出');
+      assert.ok(h.el('#deck-panel').classList.contains('hidden'), '战棋局卡组面板应隐藏');
+      // 缺省落位与战棋面板同落左侧：对手面板更高，会从战棋面板底下露出约 250 px 并继续吃点击
+      assert.ok(
+        h.el('#opp-panel').classList.contains('hidden'),
+        '战棋局仍画了构筑口径的对手面板（压在战棋面板底下露出一截）',
+      );
+      // 回到构筑局：对手面板照常出来，内容按新一帧补渲染
+      h.show(
+        baseState({
+          opp: oppWithPlayed() as never,
+          game: { inGame: true, turn: 3, myTurn: true, gameType: 'GT_RANKED' },
+        }),
+      );
+      assert.equal(h.el('#opp-panel').classList.contains('hidden'), false, '构筑局对手面板没回来');
+      assert.ok(h.el('#opp-body').children.length > 0, '对手面板回来后是空壳');
+      h.show(baseState());
+    });
+
     await flush();
   });
 });
