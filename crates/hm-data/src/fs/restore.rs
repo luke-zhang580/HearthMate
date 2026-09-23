@@ -67,7 +67,12 @@ const WAL_COMPANIONS: [(&str, &str); 3] = [
 const ARCHIVE_INDEX_FILE: &str = "matches.archive.index.json";
 
 /// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
+///
+/// D-2：恢复了带版本的存储、备份里却没有版本文件（D-2 之前的备份）时，现存的
+/// `store-versions.json` 描述的是**当前**正文的版本——留着它，恢复出来的旧正文就会顶着新版本号
+/// 被跳过迁移。一并挪走，启动时按「缺文件即 v1」重新核对。
 fn displaced_for(files: &[String]) -> Vec<String> {
+    use super::store_versions::{STORE_VERSIONS_FILE, VERSIONED_STORES};
     let has = |name: &str| files.iter().any(|f| f == name);
     let mut out: Vec<String> = WAL_COMPANIONS
         .iter()
@@ -76,6 +81,12 @@ fn displaced_for(files: &[String]) -> Vec<String> {
         .collect();
     if has("matches.json") || has("matches.archive.jsonl") {
         out.push(ARCHIVE_INDEX_FILE.to_string());
+    }
+    let restores_versioned_store = VERSIONED_STORES
+        .iter()
+        .any(|spec| spec.files.iter().any(|f| has(f)));
+    if restores_versioned_store && !has(STORE_VERSIONS_FILE) {
+        out.push(STORE_VERSIONS_FILE.to_string());
     }
     out
 }
@@ -668,6 +679,47 @@ mod tests {
             .permissions()
             .mode();
         assert_ne!(mode & 0o200, 0, "换入后属主可写（mode {mode:o}）");
+    }
+
+    /// D-2：恢复一份 D-2 之前（不带 `store-versions.json`）的备份时，现存的版本文件属于当前正文，
+    /// 必须一并挪走——否则旧正文顶着新版本号跳过迁移。备份带着版本文件时照常换入。
+    #[test]
+    fn restoring_an_unversioned_backup_displaces_the_versions_file() {
+        let (_root, ud, bk) = fixture();
+        write(&ud, "store-versions.json", r#"{"matches":2}"#);
+        let names = [
+            "matches.json",
+            "matches.json.wal",
+            "decks.json",
+            "settings.json",
+            "store-versions.json",
+        ];
+        stage_restore(&names, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().any(|d| d == "store-versions.json"),
+            "现存版本文件要挪走：{displaced:?}"
+        );
+        assert!(read(&ud, "store-versions.json").is_none());
+        assert_eq!(
+            read(&ud.join(RESTORE_PREVIOUS_DIR), "store-versions.json").as_deref(),
+            Some(r#"{"matches":2}"#),
+            "挪走的留在 .restore-previous"
+        );
+
+        // 备份自带版本文件：随正文一起换入，不挪走
+        let (_root2, ud2, bk2) = fixture();
+        write(&ud2, "store-versions.json", r#"{"matches":2}"#);
+        write(&bk2, "store-versions.json", r#"{"matches":1}"#);
+        stage_restore(&names, &bk2, &ud2).expect("暂存");
+        apply_pending_restore(&ud2).expect("换入");
+        assert_eq!(
+            read(&ud2, "store-versions.json").as_deref(),
+            Some(r#"{"matches":1}"#)
+        );
     }
 
     /// 标记损坏：丢弃，不动 userData。

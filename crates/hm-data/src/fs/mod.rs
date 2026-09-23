@@ -1,6 +1,6 @@
 //! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `archive/electron-ts:src/main/fsSafe.ts`）。
 //!
-//! 四个子模块各管一段：
+//! 五个子模块各管一段：
 //!
 //! | 子模块 | 管什么 | TS 对应 |
 //! | --- | --- | --- |
@@ -8,11 +8,13 @@
 //! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 | `readJson*Safe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups` |
 //! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 | `BACKUP_USER_DATA_FILES` / `backup*` / `restoreUserDataFiles` / `listCorruptBackups` |
 //! | [`restore`] | 恢复备份的两段式换入：暂存 + 标记，下次启动 store 打开前原子换入（CR-44） | —（Electron 版直接覆盖） |
+//! | [`store_versions`] | 旁路版本文件 `store-versions.json` 与带版本的向前迁移（D-2） | —（Electron 版无版本） |
 
 pub mod atomic;
 pub mod backup;
 pub mod restore;
 pub mod safe_json;
+pub mod store_versions;
 
 use std::io;
 use std::path::{Path, PathBuf};
