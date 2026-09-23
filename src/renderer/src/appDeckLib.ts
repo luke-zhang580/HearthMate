@@ -198,16 +198,27 @@ export function deckLibLoadState(): DeckLibLoadState {
   return deckLibState;
 }
 
+/**
+ * 分析缓存键 = 卡库代次 + 卡组码（D1-16）。分析在宿主侧按当前卡库算：卡库还在下载 / 冷缓存时
+ * 算出的是「空库分析」（尘 0、类型 / 稀有度全 0、无符文），此前按卡组码永久命中、卡库就绪后
+ * 也不失效，直到重启。代次含状态 / 语言 / 张数 / build：卡库任何一次换代都会让旧结果自然落空。
+ */
+function analysisKey(code: string): string {
+  const db = liveState()?.cardsDb;
+  const gen = db ? `${db.status}:${db.locale}:${db.count}:${db.build ?? ''}` : '-';
+  return `${gen}|${code}`;
+}
+
 export function hasDeckAnalysis(code: string): boolean {
-  return deckAnalysisCache.has(code);
+  return deckAnalysisCache.has(analysisKey(code));
 }
 
 export function peekDeckAnalysis(code: string): DeckAnalysis | null | undefined {
-  return deckAnalysisCache.get(code);
+  return deckAnalysisCache.get(analysisKey(code));
 }
 
 export function rememberDeckAnalysis(code: string, value: DeckAnalysis | null): void {
-  setBounded(deckAnalysisCache, code, value, DECK_ANALYSIS_CACHE_MAX);
+  setBounded(deckAnalysisCache, analysisKey(code), value, DECK_ANALYSIS_CACHE_MAX);
 }
 
 let deckLibCache: SavedDeck[] = [];
@@ -304,7 +315,7 @@ function ensureDeckStats(code: string, name = ''): DeckStatsVM | undefined {
 let editingDeckId: string | null = null;
 /** 卡组库中已展开分析面板的卡组 id */
 const expandedAnalyzeIds = new Set<string>();
-/** 卡组码 → 分析结果缓存（避免 render 重复 IPC）；有界，按插入顺序淘汰（R-10） */
+/** 卡库代次 + 卡组码 → 分析结果缓存（避免 render 重复 IPC）；有界，按插入顺序淘汰（R-10）。键见 analysisKey */
 const deckAnalysisCache = new Map<string, DeckAnalysis | null>();
 const DECK_ANALYSIS_CACHE_MAX = 128;
 
@@ -579,7 +590,7 @@ export function renderDeckLib(): void {
     analyzeIds: [...expandedAnalyzeIds],
     analysis: [...expandedAnalyzeIds].map((id) => {
       const d = deckLibCache.find((x) => x.id === id);
-      return d ? (deckAnalysisCache.get(d.code) ?? null) : null;
+      return d ? (peekDeckAnalysis(d.code) ?? null) : null;
     }),
     storeRev: deckStoreRev(),
     loadState: deckLibState,
@@ -733,7 +744,7 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
         return;
       }
       expandedAnalyzeIds.add(d.id);
-      if (!deckAnalysisCache.has(d.code)) {
+      if (!hasDeckAnalysis(d.code)) {
         try {
           rememberDeckAnalysis(d.code, await ui.api.analyzeDeck(d.code));
         } catch {
@@ -821,7 +832,7 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     body.append(actions);
 
     if (expandedAnalyzeIds.has(d.id)) {
-      body.append(renderAnalysisPanel(deckAnalysisCache.get(d.code)));
+      body.append(renderAnalysisPanel(peekDeckAnalysis(d.code)));
     }
 
     if (editingDeckId === d.id) {

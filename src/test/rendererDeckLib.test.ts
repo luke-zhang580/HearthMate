@@ -262,3 +262,40 @@ test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮', async
     assert.equal(button.getAttribute('aria-current'), 'true');
   });
 });
+
+test('D1-16：卡库未就绪时的分析结果不跨卡库代次命中——卡库就绪后重新分析', async () => {
+  await withDom('<div></div>', async () => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    const state = {
+      i18n: {},
+      lang: 'zh-CN',
+      settings: {},
+      hs: {},
+      game: {},
+      cardsDb: { status: 'downloading', locale: 'zhCN', count: 0 },
+    };
+    ctx.initSharedState(() => state);
+    const mod = await importRenderer<{
+      hasDeckAnalysis(code: string): boolean;
+      peekDeckAnalysis(code: string): unknown;
+      rememberDeckAnalysis(code: string, value: unknown): void;
+    }>('appDeckLib.js', { fresh: true });
+    const empty = {
+      curve: [0, 0, 0, 0, 0, 0, 0, 0],
+      types: { minion: 0, spell: 0, weapon: 0, location: 0 },
+      rarity: { common: 0, rare: 0, epic: 0, legendary: 0 },
+      dust: 0,
+      runes: { blood: 0, frost: 0, unholy: 0 },
+      unknownCards: 30,
+    };
+    mod.rememberDeckAnalysis('AAE', empty);
+    assert.equal(mod.hasDeckAnalysis('AAE'), true, '同一卡库代次内照常命中，不每帧重发');
+    state.cardsDb = { status: 'ready', locale: 'zhCN', count: 36022 };
+    assert.equal(
+      mod.hasDeckAnalysis('AAE'),
+      false,
+      '卡库就绪后空库分析（尘 0、无符文）不得继续命中',
+    );
+    assert.equal(mod.peekDeckAnalysis('AAE'), undefined);
+  });
+});
