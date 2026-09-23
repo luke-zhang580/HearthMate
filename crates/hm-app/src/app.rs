@@ -1086,7 +1086,21 @@ impl DataPlane {
     /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
     #[must_use]
     pub fn collect(ctx: &AppContext) -> Self {
-        let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+        let (cloud_input, arena_meta) = ctx.with(|c| {
+            (
+                crate::stores::CloudShardInput::of(&c.settings),
+                c.tracker
+                    .as_engine()
+                    .and_then(crate::engine::Engine::arena_meta_keys),
+            )
+        });
+        let cloud_enabled = cloud_input.enabled;
+        // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率（C2-04）
+        let arena_meta = arena_meta.map(|(mode, hero_class)| crate::stores::ArenaMetaInput {
+            mode,
+            hero_class,
+            cloud_enabled,
+        });
         let stores = ctx.stores();
         let (arena_season, arena_runs_total) = stores.arena_season(cloud_enabled);
         let (updated_at, fetched_at, stale_at) = stores.with_cloud_state(|s| {
@@ -1098,9 +1112,9 @@ impl DataPlane {
         });
         Self {
             cards_db: stores.cards_db_vm(),
-            cloud: stores.cloud_shard(cloud_enabled),
-            meta: stores.meta_shard(),
-            meta_sources: stores.meta_sources_shard(),
+            cloud: stores.cloud_shard(&cloud_input),
+            meta: stores.meta_shard(arena_meta.as_ref()),
+            meta_sources: stores.meta_sources_shard(arena_meta.as_ref()),
             meta_sample: stores.meta_sample(),
             matches_revision: stores.matches_revision(),
             arena_revision: stores.arena_revision(),
@@ -2499,6 +2513,42 @@ mod tests {
         assert_eq!(frame_flag(&app), serde_json::json!(true));
         assert!(super::note_extra_deck_window(&app, "panel-deck", false));
         assert_eq!(frame_flag(&app), serde_json::json!(false));
+    }
+
+    /// C2-05：云端构筑 meta 的来源注记要带用户选的段位 / 时间切片（TS 取设置里的
+    /// `constructedRank` / `constructedTime`）；旧实现恒为空串，tooltip 渲染成「标准 ·  · 」。
+    /// 切片变了记忆化键也要变（否则换了段位仍发旧分片）。
+    #[test]
+    fn cloud_constructed_view_carries_the_selected_slice() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = crate::context::test_context(dir.path());
+        let set = |rank: &str, time: &str| {
+            let mut patch = serde_json::Map::new();
+            patch.insert("cloudStatsEnabled".to_string(), serde_json::json!(true));
+            patch.insert("constructedRank".to_string(), serde_json::json!(rank));
+            patch.insert("constructedTime".to_string(), serde_json::json!(time));
+            app.with(|c| c.settings.set(&patch)).expect("写盘");
+        };
+        set("legend", "past-seven");
+        app.stores().with_cloud_state_mut_for_test(|st| {
+            st.constructed_loaded = true;
+            st.constructed_format = "standard".to_string();
+        });
+        let data = DataPlane::collect(&app);
+        let constructed = &data.cloud.value["constructed"];
+        assert_eq!(constructed["rank"], serde_json::json!("legend"));
+        assert_eq!(constructed["time"], serde_json::json!("past-seven"));
+        set("legend-diamond", "past-three");
+        let again = DataPlane::collect(&app);
+        assert_ne!(again.cloud.rev, data.cloud.rev, "切片变了分片要重发");
+        assert_eq!(
+            again.cloud.value["constructed"]["rank"],
+            serde_json::json!("legend-diamond")
+        );
+        assert_eq!(
+            again.cloud.value["constructed"]["time"],
+            serde_json::json!("past-three")
+        );
     }
 
     /// `hs.updateSourceConfigured` 不是恒 false：`update_repo` 在 `AppContext` 上，

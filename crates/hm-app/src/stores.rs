@@ -313,6 +313,41 @@ pub struct CloudState {
     pub retry: CloudRetryState,
 }
 
+/// [`Stores::meta_shard`] 的竞技场叠加入参（C2-04，TS `buildMetaStats(game)`）：
+/// 竞技场对局里把当前模式 + 职业的竞技场卡牌胜率叠进 `metaStats`（只覆盖 wr / wrN / wrReliable）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArenaMetaInput {
+    /// 对局 gameType 推出的竞技场模式
+    pub mode: hm_core::types::ArenaMode,
+    /// 我方职业（`MAGE` 等）；职业分表优先，缺表回退全职业表
+    pub hero_class: Option<String>,
+    /// `cloudStatsEnabled`：关着就不叠（竞技场表来自云端）
+    pub cloud_enabled: bool,
+}
+
+/// [`Stores::cloud_shard`] 的入参（TS `buildCloudState` 读的那几项设置）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CloudShardInput {
+    /// `cloudStatsEnabled`
+    pub enabled: bool,
+    /// `constructedRank`（原样透出到 `cloud.constructed.rank`，C2-05）
+    pub constructed_rank: String,
+    /// `constructedTime`（原样透出到 `cloud.constructed.time`）
+    pub constructed_time: String,
+}
+
+impl CloudShardInput {
+    /// 从设置库取一份（在 `Ctx` 锁内调用）。
+    #[must_use]
+    pub fn of(settings: &crate::settings::SettingsStore) -> Self {
+        Self {
+            enabled: settings.flag("cloudStatsEnabled"),
+            constructed_rank: settings.text("constructedRank").to_string(),
+            constructed_time: settings.text("constructedTime").to_string(),
+        }
+    }
+}
+
 /// [`Stores::build_arena_offer`] 的入参：内存侧车那一帧的三选一候选 + 当前场景。
 #[derive(Debug, Clone, Default)]
 pub struct ArenaOfferInput {
@@ -2015,19 +2050,33 @@ impl Stores {
         })
     }
 
-    /// `AppState.metaStats`（按 `metaStatsRevision` 记忆化）。
+    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里再叠上
+    /// 当前模式 + 职业的竞技场卡牌胜率（C2-04）。
     ///
+    /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
     /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
     #[must_use]
-    pub fn meta_shard(&self) -> crate::state::ShardValue {
-        let key = format!("{}", self.meta_revision());
+    pub fn meta_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
+        let key = self.meta_shard_key(arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta.hit(&key) {
             return hit;
         }
-        let map = {
+        let base = {
             let meta = read_or_recover(&self.meta);
-            (!meta.is_empty()).then(|| meta.to_vm_map())
+            (!meta.is_empty()).then(|| meta.to_map())
         };
+        let merged = match arena {
+            Some(a) => hm_data::arena_pick_score::merge_arena_meta_into(
+                base.as_ref(),
+                &self.arena_meta_overlay(a),
+            ),
+            None => base,
+        };
+        let map = merged.map(|m| {
+            m.iter()
+                .map(|(id, st)| (id.clone(), st.to_vm()))
+                .collect::<IndexMap<_, _>>()
+        });
         let value = match map {
             Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
             None => Value::Null,
@@ -2035,22 +2084,93 @@ impl Stores {
         lock_or_recover(&self.memo).meta.store(&key, value)
     }
 
-    /// `AppState.metaStatsSources`（同上）。
+    /// `AppState.metaStatsSources`（同上）。竞技场对局里叠上的那些牌 `wr` 来源记为 `local`：
+    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）。
     #[must_use]
-    pub fn meta_sources_shard(&self) -> crate::state::ShardValue {
-        let key = format!("{}", self.meta_revision());
+    pub fn meta_sources_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
+        let key = self.meta_shard_key(arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
             return hit;
         }
-        let map = {
+        let mut map = {
             let meta = read_or_recover(&self.meta);
             (!meta.is_empty()).then(|| meta.to_source_map())
         };
+        if let Some(a) = arena {
+            let overlay = self.arena_meta_overlay(a);
+            if !overlay.is_empty() {
+                let sources = map.get_or_insert_with(IndexMap::new);
+                for id in overlay.keys() {
+                    sources.entry(id.clone()).or_default().wr =
+                        Some(hm_data::meta::MetaMetricSource::Local);
+                }
+            }
+        }
         let value = match map {
             Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
             None => Value::Null,
         };
         lock_or_recover(&self.memo).meta_sources.store(&key, value)
+    }
+
+    /// meta 两片的记忆化键（TS `memoKey(metaStatsRevision, mode, myClass, arenaRevision)`，
+    /// 另加竞技场云表指纹：云刷新换表不一定抬 `arenaRevision`，C2-04）。
+    fn meta_shard_key(&self, arena: Option<&ArenaMetaInput>) -> String {
+        let meta_rev = self.meta_revision();
+        let Some(a) = arena else {
+            return format!("{meta_rev}");
+        };
+        let cloud = {
+            let state = read_or_recover(&self.cloud_state);
+            format!(
+                "{}|{}|{}|{}|{:?}",
+                state.arena_cards.as_ref().map_or(0, IndexMap::len),
+                state.arena_ug_cards.as_ref().map_or(0, IndexMap::len),
+                state.arena_by_class_normal.len(),
+                state.arena_by_class_ug.len(),
+                state.stats_fetched_at,
+            )
+        };
+        format!(
+            "{meta_rev}|{:?}|{}|{}|{}|{cloud}",
+            a.mode,
+            a.hero_class.as_deref().unwrap_or(""),
+            a.cloud_enabled,
+            self.arena_revision(),
+        )
+    }
+
+    /// 竞技场对局要叠进 meta 的那张表（TS `arenaStatsAsMeta(pickArenaStatBundle(..).map)`，C2-04）。
+    fn arena_meta_overlay(
+        &self,
+        a: &ArenaMetaInput,
+    ) -> IndexMap<String, hm_data::meta::MetaCardStats> {
+        use hm_data::arena_pick_score as score_mod;
+        if !a.cloud_enabled {
+            return IndexMap::new();
+        }
+        let state = read_or_recover(&self.cloud_state);
+        let normal = score_mod::ArenaStatBundle {
+            global: state.arena_cards.as_ref(),
+            by_class: state.arena_by_class_normal.clone(),
+        };
+        let underground = score_mod::ArenaStatBundle {
+            global: state.arena_ug_cards.as_ref(),
+            by_class: state.arena_by_class_ug.clone(),
+        };
+        let mode = match a.mode {
+            hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
+            hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
+        };
+        // 模式已知：普通 / 地下表不交叉回退
+        let picked = score_mod::pick_arena_stat_bundle(
+            Some(mode),
+            a.hero_class.as_deref(),
+            &normal,
+            &underground,
+            false,
+        );
+        score_mod::arena_stats_as_meta(picked.map)
     }
 
     /// `AppState.metaStatsSample`。
@@ -2069,8 +2189,8 @@ impl Stores {
     /// 加一个排队的 cloud_state 写者即三方死锁、状态帧停发。现在：读锁里算键 → 放锁查 memo →
     /// 未命中再按 `archetypes` → `cloud_state` 取锁构建（键与值出自同一次持锁）→ 放锁写回。
     #[must_use]
-    pub fn cloud_shard(&self, cloud_enabled: bool) -> crate::state::ShardValue {
-        let key = self.cloud_shard_key(&read_or_recover(&self.cloud_state), cloud_enabled);
+    pub fn cloud_shard(&self, input: &CloudShardInput) -> crate::state::ShardValue {
+        let key = self.cloud_shard_key(&read_or_recover(&self.cloud_state), input);
         if let Some(hit) = lock_or_recover(&self.memo).cloud.hit(&key) {
             return hit;
         }
@@ -2078,18 +2198,30 @@ impl Stores {
             let archetypes = read_or_recover(&self.archetypes);
             let state = read_or_recover(&self.cloud_state);
             (
-                self.cloud_shard_key(&state, cloud_enabled),
-                build_cloud_value(&state, cloud_enabled, &archetypes),
+                self.cloud_shard_key(&state, input),
+                build_cloud_value(&state, input, &archetypes),
             )
         };
         lock_or_recover(&self.memo).cloud.store(&key, built)
     }
 
-    /// [`Stores::cloud_shard`] 的记忆化键（`build_cloud_value` 读到的全部输入）。
-    fn cloud_shard_key(&self, state: &CloudState, cloud_enabled: bool) -> String {
+    /// 单测用：只给开关（段位 / 时间切片留空）。
+    #[cfg(test)]
+    pub(crate) fn cloud_shard_enabled(&self, enabled: bool) -> crate::state::ShardValue {
+        self.cloud_shard(&CloudShardInput {
+            enabled,
+            ..CloudShardInput::default()
+        })
+    }
+
+    /// [`Stores::cloud_shard`] 的记忆化键（`build_cloud_value` 读到的全部输入，含两项切片设置，C2-05）。
+    fn cloud_shard_key(&self, state: &CloudState, input: &CloudShardInput) -> String {
         let archetypes_len = state.archetypes.as_ref().map_or(0, IndexMap::len);
         format!(
-            "{cloud_enabled}|{}|{}|{archetypes_len}|{:?}|{:?}|{}|{}|{:?}|{}|{}",
+            "{}|{:?}|{:?}|{}|{}|{archetypes_len}|{:?}|{:?}|{}|{}|{:?}|{}|{}",
+            input.enabled,
+            input.constructed_rank,
+            input.constructed_time,
             state.degraded,
             self.revisions.cloud_generation.load(Ordering::Relaxed),
             state.stats_fetched_at,
@@ -2711,7 +2843,12 @@ fn arena_lookup_info(
 
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
 
-fn build_cloud_value(state: &CloudState, enabled: bool, archetypes: &ArchetypeDb) -> Value {
+fn build_cloud_value(
+    state: &CloudState,
+    input: &CloudShardInput,
+    archetypes: &ArchetypeDb,
+) -> Value {
+    let enabled = input.enabled;
     let mut cloud = Map::new();
     let mut attached = false;
     if hm_data::cloud::parse::cloud_state_should_attach(
@@ -2731,7 +2868,7 @@ fn build_cloud_value(state: &CloudState, enabled: bool, archetypes: &ArchetypeDb
             );
         }
         if state.constructed_loaded {
-            cloud.insert("constructed".to_string(), constructed_view(state));
+            cloud.insert("constructed".to_string(), constructed_view(state, input));
         }
     }
     if enabled {
@@ -2775,12 +2912,13 @@ fn build_cloud_value(state: &CloudState, enabled: bool, archetypes: &ArchetypeDb
     }
 }
 
-fn constructed_view(state: &CloudState) -> Value {
+fn constructed_view(state: &CloudState, input: &CloudShardInput) -> Value {
     let mut out = Map::new();
     out.insert("source".to_string(), json!("Firestone"));
     out.insert("format".to_string(), json!(state.constructed_format));
-    out.insert("rank".to_string(), json!(""));
-    out.insert("time".to_string(), json!(""));
+    // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
+    out.insert("rank".to_string(), json!(input.constructed_rank));
+    out.insert("time".to_string(), json!(input.constructed_time));
     if let Some(v) = state.stats_updated_at {
         out.insert("updatedAt".to_string(), json!(v as i64));
     }
@@ -3655,8 +3793,12 @@ mod lock_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{test_stores, ConstructedInput, FirestoneRefreshOutcome, StorePaths, Stores};
+    use super::{
+        test_load_cards, test_stores, ArenaOfferInput, ConstructedInput, FirestoneRefreshOutcome,
+        StorePaths, Stores,
+    };
     use crate::stores::SettingsSnapshot;
+    use indexmap::IndexMap;
     use serde_json::json;
 
     fn open(dir: &std::path::Path) -> std::sync::Arc<Stores> {
@@ -4154,26 +4296,91 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(s.matches_revision(), 0, "非法记录不抬版本号");
     }
 
+    /// C2-04：竞技场对局里 `metaStats` 叠上当前模式 + 职业的竞技场卡牌胜率（TS `buildMetaStats`）；
+    /// 旧实现只以 meta 版本号为键、从不合并——卡组行 tooltip 显示的是构筑 meta 或空白。
+    #[test]
+    fn arena_game_meta_merges_arena_card_winrates() {
+        use hm_core::types::ArenaMode;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let stat = |wr: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(5000.0),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_ug_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(61.5))]));
+            st.arena_by_class_ug = IndexMap::from([(
+                "mage".to_string(),
+                IndexMap::from([("CS2_029".to_string(), stat(63.0))]),
+            )]);
+        });
+        let plain = s.meta_shard(None);
+        let ug_mage = super::ArenaMetaInput {
+            mode: ArenaMode::Underground,
+            hero_class: Some("MAGE".to_string()),
+            cloud_enabled: true,
+        };
+        let merged = s.meta_shard(Some(&ug_mage));
+        assert_ne!(merged.rev, plain.rev, "竞技场对局换键");
+        assert_eq!(merged.value["CS2_029"]["wr"], json!(63.0), "职业分表优先");
+        assert_eq!(merged.value["CS2_029"]["wrN"], json!(5000));
+        let ug_priest = super::ArenaMetaInput {
+            hero_class: Some("PRIEST".to_string()),
+            ..ug_mage.clone()
+        };
+        assert_eq!(
+            s.meta_shard(Some(&ug_priest)).value["CS2_029"]["wr"],
+            json!(61.5),
+            "职业分表缺 → 全职业表"
+        );
+        let normal = super::ArenaMetaInput {
+            mode: ArenaMode::Normal,
+            ..ug_mage.clone()
+        };
+        assert!(
+            s.meta_shard(Some(&normal)).value.get("CS2_029").is_none(),
+            "普通模式不得拿地下表顶上"
+        );
+        let off = super::ArenaMetaInput {
+            cloud_enabled: false,
+            ..ug_mage.clone()
+        };
+        assert!(s.meta_shard(Some(&off)).value.get("CS2_029").is_none());
+        assert_eq!(
+            s.meta_sources_shard(Some(&ug_mage)).value["CS2_029"]["wr"],
+            json!("local"),
+            "叠上的那些不再挂构筑云端注记"
+        );
+        let before = s.meta_shard(Some(&ug_mage)).rev;
+        s.bump_arena_revision();
+        assert_ne!(
+            s.meta_shard(Some(&ug_mage)).rev,
+            before,
+            "竞技场数据变了换键"
+        );
+    }
+
     #[test]
     fn meta_and_cloud_shards_are_stable_across_frames() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         // 键没变 → 同一个 revision、同一个 Arc（不深拷贝，AR-06）
-        let (a, b) = (s.meta_shard(), s.meta_shard());
+        let (a, b) = (s.meta_shard(None), s.meta_shard(None));
         assert_eq!(a.rev, b.rev);
         assert!(std::sync::Arc::ptr_eq(&a.value, &b.value));
-        let (c, d) = (s.cloud_shard(false), s.cloud_shard(false));
+        let (c, d) = (s.cloud_shard_enabled(false), s.cloud_shard_enabled(false));
         assert_eq!(c.rev, d.rev);
         assert!(std::sync::Arc::ptr_eq(&c.value, &d.value));
         // 云关闭且没有原型过期信息时整块缺省
         assert!(c.value.is_null() || c.value.is_object());
         // 输入键变了（云开关）→ 新 revision
-        assert_ne!(s.cloud_shard(true).rev, c.rev);
+        assert_ne!(s.cloud_shard_enabled(true).rev, c.rev);
         // meta 版本号抬了 → 新 revision
         s.revisions
             .meta
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        assert_ne!(s.meta_shard().rev, a.rev);
+        assert_ne!(s.meta_shard(None).rev, a.rev);
     }
 
     /// `MatchLite::shares_deck_list` 是 `matches_share_deck_list` 的「指纹预算好」版本，

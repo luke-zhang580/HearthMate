@@ -827,6 +827,19 @@ impl Engine {
         }
     }
 
+    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（C2-04，TS
+    /// `arenaModeFromGameType(game.gameType)` + `game.myClass`）。非竞技场对局返回 `None`。
+    #[must_use]
+    pub fn arena_meta_keys(&self) -> Option<(hm_core::types::ArenaMode, Option<String>)> {
+        let mode = hm_data::arena::runs::arena_mode_from_game_type(
+            self.tracker.cs.game.game_type.as_deref(),
+        )?;
+        Some((
+            mode,
+            self.tracker.class_of_player(self.tracker.cs.my_player_id),
+        ))
+    }
+
     /// 一拍的全部产出，一次取齐（[`crate::app::drain_engine`] 在 `Ctx` 锁内只做这一下）。
     #[must_use]
     pub fn drain(&mut self) -> EngineDrain {

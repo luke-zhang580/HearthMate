@@ -64,7 +64,7 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
         // T_a：cloud_shard
         let (s, tx_a) = (Arc::clone(&stores), tx.clone());
         std::thread::spawn(move || {
-            let _ = s.cloud_shard(true);
+            let _ = s.cloud_shard_enabled(true);
             let _ = tx_a.send("cloud_shard");
         });
         std::thread::sleep(Duration::from_millis(200));
@@ -184,7 +184,7 @@ fn cloud_shard_arena_rebuild_and_cloud_writer_keep_progressing() {
             (
                 "cloud_shard",
                 Box::new(move || {
-                    let _ = a.cloud_shard(true);
+                    let _ = a.cloud_shard_enabled(true);
                 }),
             ),
             (
@@ -347,9 +347,9 @@ fn store_entry_points_follow_the_lock_order() {
     let _ = stores.arena_runs_payload(true);
     let _ = stores.arena_season(true);
     let _ = stores.arena_season(false);
-    let _ = stores.cloud_shard(true);
-    let _ = stores.meta_shard();
-    let _ = stores.meta_sources_shard();
+    let _ = stores.cloud_shard_enabled(true);
+    let _ = stores.meta_shard(None);
+    let _ = stores.meta_sources_shard(None);
     let _ = stores.cards_db_vm();
     let _ = stores.state_lookups();
     let _ = stores.build_arena_offer(
