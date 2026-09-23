@@ -318,6 +318,21 @@ test('IR-H-03：toast 正文允许任意位置折行，不许无空格长串（�
   );
 });
 
+test('IR-H-03-r1：设置页「清除全部战绩」的行内结果消息同样允许任意位置折行，不许备份路径越出卡片右缘', () => {
+  const css = read('src/renderer/styles/main.css');
+  const at = css.indexOf('#clear-matches-msg {');
+  assert.ok(at > 0, 'main.css 缺 #clear-matches-msg 规则');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 10, '#clear-matches-msg 规则体扫空了，断言不作数');
+  assert.match(block, /min-width:\s*0/, '#clear-matches-msg 必须能收缩到 0，否则下面的折行无效');
+  assert.match(
+    block,
+    /overflow-wrap:\s*anywhere/,
+    'IR-H-03-r1：缺 overflow-wrap:anywhere——与 IR-H-03 同一种毛病，备份路径这类无空格长串会' +
+      '横向溢出，越出设置卡右缘（`.btn-row.clear-matches-row` 是 flex 行，行内无空格长串默认不折行）',
+  );
+});
+
 /* ───────────────────────── IR-H-01：主窗对话框贴左上角 ───────────────────────── */
 
 test('IR-H-01：main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margin:auto}`，dialog.hm-modal 必须显式声明居中', () => {
