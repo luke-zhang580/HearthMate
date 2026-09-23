@@ -611,6 +611,72 @@ fn utc8_catchup_retry_restarts_the_day_cursor() {
     assert_eq!(store.len(), 1, "同一局只落一条");
 }
 
+/// IR-A-01（A1-01 / B1-08 残留）：炉石常开不关，会话目录 09-09 19:00；09-09 20:00 打 A、
+/// 次日 09-10 19:45 打 B，两局都被实时记过。09-10 20:20 重启追赶：B 的开局时刻比 A 的结束时刻
+/// 早不到 1 h，游标判为「乱序」不进日；旧实现的单调水位跨局共用，把 B 整局钳到 A 的结束时刻
+/// （20:04:07），与实时差 15 min——既不在 ±30 s 内、也不是整日倍数，A1-01 ③ 的 24 h 兜底接不住，
+/// 每次重启复制一条 B。水位只在同一局内生效：B 的追赶 ts 与实时差 0 或整日倍数，落库合并。
+/// 预扫尾锚（B1-08）同样判不出这次跨日，带不带预扫两种口径都要成立。
+#[test]
+fn utc8_catchup_next_day_game_is_not_clamped_to_previous_game_end() {
+    let real = real_power_lines();
+    let session = "Logs/Hearthstone_2026_09_09_19_00_00";
+    let tz = LocalOffset::fixed(OFFSET_MIN);
+    // 真实对局 21:37:31 → 21:41:38；A 平移到 09-09 20:00:00 → 20:04:07，B 到 09-10 19:45:00 → 19:49:07
+    let game_a = shift_lines(&real, -(HOUR + 37 * MINUTE + 31_000));
+    let game_b = shift_lines(&real, -(HOUR + 52 * MINUTE + 31_000));
+    let now_a = LOCAL_0910 - DAY + 20 * HOUR + 5 * MINUTE;
+    let now_b = LOCAL_0910 + 19 * HOUR + 50 * MINUTE;
+    let live_a = run_in(session, tz.clone(), &game_a, false, now_a, now_a);
+    let live_b = run_in(session, tz.clone(), &game_b, false, now_b, now_b);
+    assert_eq!((live_a.len(), live_b.len()), (1, 1), "两局都被实时记过");
+    let (live_a, live_b) = (live_a[0].0.clone(), live_b[0].0.clone());
+    assert_eq!(live_a.ts, LOCAL_0910 - DAY + 20 * HOUR + 4 * MINUTE + 7_948);
+    assert_eq!(live_b.ts, LOCAL_0910 + 19 * HOUR + 49 * MINUTE + 7_948);
+
+    let mut lines = game_a;
+    lines.extend(game_b);
+    let (now, mtime) = (
+        LOCAL_0910 + 20 * HOUR + 20 * MINUTE,
+        LOCAL_0910 + 20 * HOUR + 15 * MINUTE,
+    );
+    for hint in [true, false] {
+        let replay = catchup_with_hint(session, &lines, now, mtime, hint);
+        assert_eq!(replay.len(), 2, "hint={hint}：两局各重放一条");
+        assert_eq!(replay[0].source_key, live_a.source_key);
+        assert_eq!(replay[1].source_key, live_b.source_key);
+        for (live, rep) in [(&live_a, &replay[0]), (&live_b, &replay[1])] {
+            let diff = rep.ts - live.ts;
+            assert_eq!(
+                diff.rem_euclid(DAY),
+                0,
+                "hint={hint}：追赶 ts 与实时差 {diff} ms，不是 0 或整日倍数"
+            );
+        }
+        assert!(
+            replay[1].duration_sec > 0,
+            "hint={hint}：B 的开局 / 结算不得被钳成同一时刻"
+        );
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = match_store(dir.path());
+        for live in [&live_a, &live_b] {
+            assert!(store
+                .append_unique(&serde_json::to_value(live).expect("序列化"))
+                .expect("实时落库"));
+        }
+        for rep in &replay {
+            assert!(
+                !store
+                    .append_unique(&serde_json::to_value(rep).expect("序列化"))
+                    .expect("追赶落库"),
+                "hint={hint}：追赶重放必须命中已有记录"
+            );
+        }
+        assert_eq!(store.len(), 2, "hint={hint}：不得复制战绩");
+    }
+}
+
 /// 竞技场追赶：喂一份 Arena.log（`catchup = true`），返回各事件的 ts。
 fn arena_catchup_ts(session: &str, text: &str, mtime: i64, now: i64) -> Vec<Option<i64>> {
     let start = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(session);
