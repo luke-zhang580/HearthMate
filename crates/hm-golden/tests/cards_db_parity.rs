@@ -139,15 +139,7 @@ fn read_vm(dir: &Path) -> Option<Value> {
 }
 
 fn read_events(dir: &Path) -> Result<Vec<PowerEvent>, String> {
-    let raw = std::fs::read_to_string(dir.join("events.jsonl"))
-        .map_err(|e| format!("读 events.jsonl: {e}"))?;
-    raw.lines()
-        .filter(|l| !l.trim().is_empty())
-        .enumerate()
-        .map(|(i, line)| {
-            serde_json::from_str::<PowerEvent>(line).map_err(|e| format!("第 {} 行: {e}", i + 1))
-        })
-        .collect()
+    hm_golden::case_events(dir)
 }
 
 /// 排序后的快照 case 目录；`want_bg` 时只留 `vm.bg != null` 的。

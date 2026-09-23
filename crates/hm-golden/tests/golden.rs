@@ -46,8 +46,20 @@ fn power_cases_have_required_files() {
         }
         cases += 1;
         let case: &Path = &entry.path();
-        for file in ["input.log", "events.jsonl", "vm.json", "meta.json"] {
-            assert!(case.join(file).is_file(), "{} 缺 {file}", case.display());
+        for file in ["input.log", "vm.json", "meta.json"] {
+            assert!(
+                hm_golden::case_file_exists(case, file),
+                "{} 缺 {file}",
+                case.display()
+            );
+        }
+        // 真实整局日志（B3-18）可以声明 hasEvents = false，只对拍 VM / 战绩
+        if hm_golden::case_has_events(case) {
+            assert!(
+                hm_golden::case_file_exists(case, "events.jsonl"),
+                "{} 缺 events.jsonl",
+                case.display()
+            );
         }
     }
     assert!(cases > 0, "fixtures/golden/power 下没有任何用例");

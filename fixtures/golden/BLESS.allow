@@ -12,4 +12,6 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 当前：无金标变动（EN-13a / EN-13b 未改任何金标文件）。
+# 本轮：B3-18 引入 6 个真实战棋 case（HearthSim/hsreplay-test-data，CC0）。快照是**修前**的 Rust 产出，
+# 用来记录现状（占位英雄当我方英雄、英雄表 17 条、商店是我方场上…），后续修复提交逐条 bless。
+raw power/real-bg-*/**

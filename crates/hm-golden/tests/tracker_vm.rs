@@ -71,6 +71,7 @@ use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::MatchRecord;
 use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
+use hm_golden::split_log;
 use serde_json::{json, Value};
 
 /// `BgVM` 里属于战斗模拟、本版本不产出的字段前缀（同 `tests/bg_vm.rs`）。
@@ -117,7 +118,7 @@ fn blessed_value(expected: &Value, actual: &Value) -> Value {
 }
 
 /// 导出时的 case 数；扫描面塌了要红（§9.1：零匹配不算通过）。
-const EXPECTED_CASES: usize = 421;
+const EXPECTED_CASES: usize = 427;
 
 /// 一个 case 的元信息（`meta.json` 里本测试用到的那些键）。
 #[derive(Debug)]
@@ -128,6 +129,8 @@ struct CaseMeta {
     chunks: Vec<Chunk>,
     /// `meta.inputs`：该 case 喂过的输入文件（缺省 = 只有 `input.log`）。
     inputs: Vec<String>,
+    /// `meta.records`：同时对拍 `on_match` 投出的战绩（`records.json`，B3-18 真实战棋局）。
+    records: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -164,16 +167,8 @@ fn read_meta(dir: &Path) -> CaseMeta {
                     .collect()
             })
             .unwrap_or_else(|| vec!["input.log".to_string()]),
+        records: v["records"].as_bool().unwrap_or(false),
     }
-}
-
-/// `input.log` / `decks.log` → 行序列。口径同 LogWatcher 与导出器：
-/// 按 `\n` 切、剥行尾 `\r`、丢空行。
-fn split_log(text: &str) -> Vec<&str> {
-    text.split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter(|l| !l.is_empty())
-        .collect()
 }
 
 /// 仓库内规则表，全部 case 共用一份（`RuleSet` 只读）。
@@ -206,9 +201,19 @@ fn snapshot_db() -> Arc<FixtureCardsDb> {
     .clone()
 }
 
-/// 跑一个 case，返回它的 VM 快照（金标口径：UTC、墙钟 = `meta.nowMs`）。
-fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
-    run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms).map(|(vm, _)| vm)
+/// 跑一个 case，返回它的 VM 快照与战绩（金标口径：UTC、墙钟 = `meta.nowMs`）。
+fn run_case(dir: &Path, meta: &CaseMeta) -> Result<(Value, Vec<MatchRecord>), String> {
+    run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms)
+}
+
+/// 战绩快照（`records.json`）：`on_match` 投出的全部战绩，按投出顺序。
+fn records_value(records: &[MatchRecord]) -> Value {
+    Value::Array(
+        records
+            .iter()
+            .map(|r| serde_json::to_value(r).expect("序列化战绩"))
+            .collect(),
+    )
 }
 
 /// 同 [`run_case`]，但注入本地偏移与墙钟，并收集 `on_match` 投出的战绩（时区变体用）。
@@ -256,8 +261,7 @@ fn run_case_with(
             // Power 在下面按批次喂
             "input.log" => {}
             "decks.log" => {
-                let text = std::fs::read_to_string(dir.join("decks.log"))
-                    .map_err(|e| format!("读 decks.log: {e}"))?;
+                let text = hm_golden::read_case_text(dir, "decks.log")?;
                 tracker.feed_decks(split_log(&text));
             }
             // 导出器把它喂给 ArenaStore（hm-data），不经 Tracker：构筑 VM 不受影响
@@ -266,8 +270,7 @@ fn run_case_with(
         }
     }
 
-    let input =
-        std::fs::read_to_string(dir.join("input.log")).map_err(|e| format!("读 input.log: {e}"))?;
+    let input = hm_golden::read_case_text(dir, "input.log")?;
     let lines = split_log(&input);
     let chunks: Vec<Chunk> = if meta.chunks.is_empty() {
         vec![Chunk {
@@ -441,40 +444,70 @@ fn tracker_vm_matches_golden() {
         }
         total += 1;
         let vm_path = dir.join("vm.json");
+        // bless 允许新 case 还没有 vm.json（B3-18 引入真实日志 case 时由本测试首写）
         let raw = match std::fs::read_to_string(&vm_path) {
             Ok(s) => s,
+            Err(_) if bless => String::new(),
             Err(e) => {
                 errors.push((name, format!("读 vm.json: {e}")));
                 continue;
             }
         };
-        let expected: Value = match serde_json::from_str(&raw) {
-            Ok(v) => v,
-            Err(e) => {
-                errors.push((name, format!("读 vm.json: {e}")));
-                continue;
+        let expected: Value = if raw.is_empty() && bless {
+            Value::Null
+        } else {
+            match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push((name, format!("读 vm.json: {e}")));
+                    continue;
+                }
             }
         };
-        let actual = match run_case(&dir, &meta) {
+        let (actual, records) = match run_case(&dir, &meta) {
             Ok(v) => v,
             Err(e) => {
                 errors.push((name, e));
                 continue;
             }
         };
+        let records_path = dir.join("records.json");
         if bless {
             let text = hm_golden::canonical_json_file(&blessed_value(&expected, &actual));
+            let mut changed = false;
             if text != raw {
                 if let Err(e) = std::fs::write(&vm_path, &text) {
                     errors.push((name, format!("写 vm.json: {e}")));
                     continue;
                 }
+                changed = true;
+            }
+            if meta.records {
+                let rec_text = hm_golden::canonical_json_file(&records_value(&records));
+                if std::fs::read_to_string(&records_path).ok().as_deref() != Some(rec_text.as_str())
+                {
+                    if let Err(e) = std::fs::write(&records_path, &rec_text) {
+                        errors.push((name, format!("写 records.json: {e}")));
+                        continue;
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
                 rewritten.push(name);
             }
             passed += 1;
             continue;
         }
-        match compare(&expected, &actual) {
+        let mut mismatch = compare(&expected, &actual);
+        if mismatch.is_none() && meta.records {
+            let want: Value = std::fs::read_to_string(&records_path)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null);
+            mismatch = first_diff(&want, &records_value(&records), "records");
+        }
+        match mismatch {
             None => passed += 1,
             Some(path) => failures.push((name, path)),
         }

@@ -84,3 +84,8 @@ path = "tests/archetypes.rs"
 [[test]]
 name = "cards_db_parity"
 path = "tests/cards_db_parity.rs"
+
+# B3-18：真实战棋日志（HearthSim/hsreplay-test-data，CC0）的语义断言
+[[test]]
+name = "real_bg"
+path = "tests/real_bg.rs"

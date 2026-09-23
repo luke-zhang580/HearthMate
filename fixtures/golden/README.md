@@ -12,7 +12,8 @@ case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 ## 重写（bless）流程
 
 ```text
-HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm   # 1. 把当前 Rust 产出写回 power/<case>/vm.json
+HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm   # 1. 把当前 Rust 产出写回 power/<case>/vm.json（meta.records 的 case 连带 records.json）
+HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test power_events # 1'. 解析器事件口径变了时写回 events.jsonl（raw 放行）
 node scripts/golden-diff-check.mjs '[kinds:]path' …           # 2. 与 HEAD 逐路径求差，只放行允许清单
 cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关重跑，必须全绿
 ```
@@ -81,6 +82,8 @@ fixtures/golden/
   power/<case>/meta.json        来源测试 / 卡库口径 / 批次切分 / 输入 sha256 / 额外输入清单
   power/<case>/{decks.log,arena.log}
                                 该 case 还喂了这两份日志时才有（见 meta.inputs）
+  power/<case>/records.json     meta.records = true 时才有：on_match 投出的战绩（真实战棋局，B3-18）
+  power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（20 MiB）时改存 gzip（MTIME 0）
   cards/snapshot-zhCN-sample.json  随包卡库快照的 50 张确定性抽样（按 sha256(id) 升序）
   deckstring/{vectors,random-valid,invalid}.json
   rules/secrets.json            每条 DSL 条件 × ctx 矩阵的判定表 + 触发表派生查询
@@ -104,6 +107,34 @@ fixtures/golden/
 - TS 侧 `undefined` 的可选字段在 JSON 里**不出现**；Rust 侧用
   `Option<T> + skip_serializing_if`，比对按「缺省 = 不存在」。
 - 总大小未超过 20 MiB，`events.jsonl` 与 `input.log` 以明文存放（超阈值时导出器会自动改存 `*.gz`）。
+
+## 真实战棋日志（B3-18，2026-09-23）
+
+初版 421 个 power case 里只有 1 个真实日志（地下竞技场）；`battlegrounds-*` / `bg*` 全部是合成 DSL，
+模拟的是一个不存在的日志形态（每个大厅玩家一个 Player 实体、英雄 CONTROLLER = 大厅 id、`TEAM_ID` =
+队伍、`BACON_SUBSET_*` 挂在 GameEntity、没有占位英雄、攻击块带 Target）。下面这些 case 取自真实日志：
+
+| case | 来源 | 说明 |
+| --- | --- | --- |
+| `real-bg-139963-pick` | `hslog-tests/139963_battlegrounds_perfect_game.power.log` 前 280 行 | 2022 单人，英雄三选一阶段 |
+| `real-bg-139963-combat` | 同上，前 4100 行 | 第 4 回合（GameEntity TURN 4）战斗中途，首攻之后 |
+| `real-bg-139963-shop` | 同上，前 12982 行 | 第 9 回合商店阶段末尾 |
+| `real-bg-139963` | 同上，整局（`input.log.gz`） | 第 1 名，整局 + 战绩 |
+| `real-bg-36393` | `hslog-tests/36393_battlegrounds.power.log`，整局 | 2019 单人，第 4 名 |
+| `real-bg-duo-206605` | `hsreplaynet-tests/replays/battlegrounds_duos_trinkets.annotated.xml` 转写 | 2024 Duo + 饰品 |
+
+- **许可**：[HearthSim/hsreplay-test-data](https://github.com/HearthSim/hsreplay-test-data) 以
+  **CC0 1.0** 发布（公有领域贡献），日志里的 BattleTag 原样保留（上游已公开）。
+- **Duo 不是原始 Power.log**：上游只有 HSReplay 的 annotated XML。`scripts/hsreplay-xml-to-power-log.py`
+  把它逐元素转写成 `GameState.DebugPrintPower()` 行（标签名 / 枚举名取 XML 的注解，实体引用按真实日志的
+  `[entityName=… id=… zone=… …]` 形态现场推出）；Options / SubSpell 不转写。玩家实体名在 XML 里是静态的，
+  所以酒馆座位「每场战斗改名」的现象在这份里看不到；`meta.source = "real-converted"`。
+- **没有逐事件金标**：整局日志的事件流太长，每次 bless 整份改写不划算，这三份在 `meta.hasEvents = false`
+  里声明只对拍 `vm.json` / `records.json`；`bg_vm` 等需要事件流的对拍现场解析 `input.log`
+  （`hm_golden::case_events`）。三份前缀 case 照常带 `events.jsonl`。
+- `meta.inputSha256` 是 `input.log`（未压缩字节）的 sha256；`meta.origin` 记来源路径与截取范围。
+- 语义断言（英雄候选、我方英雄、随从池占用、商店、阶段、战绩英雄…）与独立真值核对，见
+  `crates/hm-golden/tests/real_bg.rs`；本目录的快照只防回归。
 
 ## Power case 是怎么收集来的
 

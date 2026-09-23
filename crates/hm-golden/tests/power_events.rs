@@ -23,13 +23,7 @@ struct Chunk {
     catchup_final: bool,
 }
 
-/// `input.log` → 行序列。口径同 LogWatcher / 导出器：按 `\n` 切、剥行尾 `\r`、丢空行。
-fn split_log(text: &str) -> Vec<&str> {
-    text.split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .filter(|l| !l.is_empty())
-        .collect()
-}
+use hm_golden::split_log;
 
 fn read_chunks(meta: &Value) -> Vec<Chunk> {
     meta["chunks"]
@@ -54,7 +48,7 @@ fn replay(case: &Path) -> Replayed {
         &std::fs::read_to_string(case.join("meta.json")).expect("读 meta.json 失败"),
     )
     .expect("meta.json 不是合法 JSON");
-    let input = std::fs::read_to_string(case.join("input.log")).expect("读 input.log 失败");
+    let input = hm_golden::read_case_text(case, "input.log").expect("读 input.log 失败");
     let lines = split_log(&input);
     let chunks = read_chunks(&meta);
     let total: usize = chunks.iter().map(|c| c.lines).sum();
@@ -109,7 +103,7 @@ fn replay(case: &Path) -> Replayed {
 }
 
 fn expected_events(case: &Path) -> Vec<Value> {
-    let text = std::fs::read_to_string(case.join("events.jsonl")).expect("读 events.jsonl 失败");
+    let text = hm_golden::read_case_text(case, "events.jsonl").expect("读 events.jsonl 失败");
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str(l).expect("events.jsonl 行不是合法 JSON"))
@@ -136,6 +130,7 @@ fn first_mismatch(got: &[Value], want: &[Value]) -> Option<String> {
     None
 }
 
+/// 带逐事件金标的 case（`meta.hasEvents = false` 的真实整局日志只对拍 VM，见 [`hm_golden::case_has_events`]）。
 fn power_cases() -> Vec<PathBuf> {
     let dir = hm_golden::golden_root().join("power");
     let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -144,8 +139,31 @@ fn power_cases() -> Vec<PathBuf> {
             let e = e.ok()?;
             e.file_type().ok()?.is_dir().then(|| e.path())
         })
+        .filter(|p| hm_golden::case_has_events(p))
         .collect();
     out.sort();
+    out
+}
+
+/// 重写逐事件金标的开关（与 `tracker_vm` 同一个 `HM_GOLDEN_BLESS=1`）。
+///
+/// 解析器事件口径变动（B3-01 起战棋英雄的 `PLAYER_ID` 另发事件、攻击块不再要求 Target）
+/// 没有第二个实现可以重跑，只能把当前产出写回；`events.jsonl` 不在 JSON 逐路径比对范围内，
+/// 提交时须在 `BLESS.allow` 写 `raw` 行放行。
+fn bless_requested() -> bool {
+    matches!(
+        std::env::var("HM_GOLDEN_BLESS").as_deref(),
+        Ok("1" | "true")
+    )
+}
+
+/// 事件流 → `events.jsonl` 文本（每行一条 canonical JSON，末尾换行）。
+fn events_text(events: &[Value]) -> String {
+    let mut out = String::new();
+    for ev in events {
+        out.push_str(&hm_golden::canonical_json(ev));
+        out.push('\n');
+    }
     out
 }
 
@@ -166,13 +184,30 @@ fn power_events_match_golden() {
 
     let mut failures: Vec<String> = Vec::new();
     let mut passed = 0usize;
+    let bless = bless_requested();
+    let mut rewritten: Vec<String> = Vec::new();
     for case in &cases {
-        let want = expected_events(case);
         let got = replay(case).events;
+        if bless {
+            match hm_golden::write_case_text(case, "events.jsonl", &events_text(&got)) {
+                Ok(true) => rewritten.push(case_name(case)),
+                Ok(false) => {}
+                Err(e) => failures.push(format!("[{}] {e}", case_name(case))),
+            }
+            passed += 1;
+            continue;
+        }
+        let want = expected_events(case);
         match first_mismatch(&got, &want) {
             None => passed += 1,
             Some(detail) => failures.push(format!("[{}] {detail}", case_name(case))),
         }
+    }
+    if bless {
+        println!(
+            "── HM_GOLDEN_BLESS=1：改写 {} 份 events.jsonl：{rewritten:?}",
+            rewritten.len()
+        );
     }
     println!("power 金标：{passed}/{} 通过", cases.len());
     assert!(
@@ -187,8 +222,8 @@ fn power_events_match_golden() {
 /// 真实日志（`meta.source == "real"`）必须单独可见地通过——它是唯一一份非合成输入。
 #[test]
 fn real_log_case_matches_golden() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
+    if !hm_golden::golden_available() || bless_requested() {
+        println!("skip: 金标尚未导出 / 正在 bless");
         return;
     }
     let mut checked = 0usize;
@@ -222,7 +257,7 @@ fn real_log_parse_benchmark() {
     let case = hm_golden::golden_root()
         .join("power")
         .join("real-arena-underground-2026-09-10");
-    let input = std::fs::read_to_string(case.join("input.log")).expect("读 input.log 失败");
+    let input = hm_golden::read_case_text(&case, "input.log").expect("读 input.log 失败");
     let lines = split_log(&input);
     // 预热一遍再计时，排除首次正则编译（LazyLock）的摊销
     for _ in 0..2 {
