@@ -203,7 +203,8 @@ test('留牌统计卡：分组下拉 + 逐张列，样本不足的行灰显并�
     assert.doesNotMatch(line.textContent ?? '', /样本不足/, '全部对手那一组样本够');
 
     const table = doc.getElementById('matches-mulligan-table');
-    sel.value = sel.options[1]!.value;
+    const hunterValue = [...sel.options][1]!.value;
+    sel.value = hunterValue;
     sel.dispatchEvent(new Event('change'));
     assert.equal(doc.getElementById('matches-mulligan-table'), table, '换组不重建整卡');
     const hunter = rows(doc);
@@ -214,7 +215,7 @@ test('留牌统计卡：分组下拉 + 逐张列，样本不足的行灰显并�
 
     // 数据刷新后仍停在用户选的那一组
     mod.renderMulliganStats(SUMMARY);
-    assert.equal(sel.value, sel.options[1]!.value);
+    assert.equal(sel.value, hunterValue);
     assert.equal(rows(doc).length, 1);
 
     mod.renderMulliganStats(undefined);
