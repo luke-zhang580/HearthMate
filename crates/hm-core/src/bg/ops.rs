@@ -29,10 +29,10 @@ use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
     bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_ghost_hero, is_bg_hero_placeholder,
-    is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
-    looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry, BgHeroPower, BgHeroVitals, BgPlayMinion,
-    BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
-    BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
+    is_bg_trinket_card, is_bg_trinket_slot, is_bob_hero_card, is_golden_card_id,
+    looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry, BgHeroPower,
+    BgHeroVitals, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX,
+    BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
@@ -408,7 +408,14 @@ impl BgOps {
         }
         // 环境信息：异常可能出现在 GameType 之前，故 GameType 未知时也扫；已知构筑则跳过（T-23）
         if self.bg_env_open(ctx) {
-            self.track_bg_env_zone(*entity_id, card_id, *controller, to, ctx);
+            self.track_bg_env_zone(
+                *entity_id,
+                card_id,
+                *controller,
+                to,
+                card_type.as_deref(),
+                ctx,
+            );
         }
     }
 
@@ -446,11 +453,26 @@ impl BgOps {
         else {
             return;
         };
-        if !self.session.bg_mode || zone != "PLAY" || card_id.is_empty() {
+        if !self.session.bg_mode || card_id.is_empty() {
             return;
         }
         let card = ctx.cards.bg_card(card_id);
         let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        // B3-08：饰品槽位经 CHANGE_ENTITY 变成选中的饰品（此刻槽位可能恰在 SETASIDE）；
+        // 已在 PLAY 的我方饰品换身份同样就地更新
+        if is_bg_trinket_card(card_type, card_id) && !is_bg_trinket_slot(card_id) {
+            let mine_now = ctx.my_player_id > 0 && *controller == ctx.my_player_id;
+            if mine_now
+                && (self.session.bg_my_trinket_slots.contains(entity_id)
+                    || self.session.bg_my_trinkets.contains_key(entity_id)
+                    || zone == "PLAY")
+            {
+                self.note_my_trinket(*entity_id, card_id, ctx);
+            }
+        }
+        if zone != "PLAY" {
+            return;
+        }
         // D5 采集（reveal 无 CARDTYPE，按卡库类型判定）：英雄技能揭示身份
         if card_type == Some("HERO_POWER") {
             if let Some(pid) = self.bg_owner_pid_of(*controller, ctx) {
@@ -1009,12 +1031,16 @@ impl BgOps {
     }
 
     /// 战棋对局环境：异常 + 饰品 + 已见种族（TS `trackBgEnvZone`）。
+    ///
+    /// `log_card_type` 是 zone 事件自带的日志 CARDTYPE：饰品判定优先信它（B3-08：饰品的附魔
+    /// `BG30_MagicItem_422e2` 之类 id 也长得像饰品，卡库查不到时会被 id 启发误收）。
     pub fn track_bg_env_zone(
         &mut self,
         entity_id: i64,
         card_id: &str,
         controller: i64,
         to: &str,
+        log_card_type: Option<&str>,
         ctx: &BgContext<'_>,
     ) {
         if card_id.is_empty() {
@@ -1022,6 +1048,7 @@ impl BgOps {
         }
         let card = ctx.cards.bg_card(card_id);
         let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
+        let trinket_type = explicit_card_type(log_card_type).or(card_type);
         self.note_bg_dark_gift(card_id, ctx);
 
         if to == "PLAY" || to == "SETASIDE" {
@@ -1031,10 +1058,17 @@ impl BgOps {
                 }
                 return;
             }
-            if is_bg_trinket_card(card_type, card_id) {
-                self.record_bg_trinket(entity_id, card_id, controller, ctx);
+            if is_bg_trinket_card(trinket_type, card_id) {
+                self.record_bg_trinket(entity_id, card_id, controller, to, ctx);
                 return;
             }
+        }
+        // B3-08：饰品移出对局 / 进墓地即不再拥有（留在 SETASIDE 只是战斗期间暂时收起）
+        if (to == "GRAVEYARD" || to == "REMOVEDFROMGAME")
+            && is_bg_trinket_card(trinket_type, card_id)
+        {
+            self.forget_bg_trinket(entity_id, ctx);
+            return;
         }
 
         // 已见种族仅在战棋局收集（避免普通对局污染）
@@ -1070,40 +1104,91 @@ impl BgOps {
         self.session.bg_dark_gift_seen = true;
     }
 
+    /// 饰品登记（B3-08）：只认 **PLAY 区**的真饰品。
+    ///
+    /// 真实流程：两个槽位 `BG30_Trinket_1st/2nd` 开局就在 PLAY，候选以 SETASIDE 出现后全部移出对局，
+    /// 选定后槽位经 CHANGE_ENTITY 变成选中的那件（见 [`Self::apply_bg_reveal`]）；Duo 我方座位的
+    /// SETASIDE 里还有别人饰品的预建副本。以前 PLAY / SETASIDE 一律记作已拥有，槽位与候选全混进来。
+    /// 归属按大厅 playerId：对手座位在战斗中亮出的饰品挂本场出战者。
     fn record_bg_trinket(
         &mut self,
         entity_id: i64,
         card_id: &str,
         controller: i64,
+        to: &str,
         ctx: &BgContext<'_>,
     ) {
-        if ctx.my_player_id > 0 && controller == ctx.my_player_id {
-            if !self.session.bg_my_trinkets.contains_key(&entity_id) {
-                self.session
-                    .bg_my_trinkets
-                    .insert(entity_id, card_id.to_string());
-            }
-            // 我方也挂到英雄条目，便于与对手结构一致
-            let my_eid = self
-                .session
-                .bg_player_hero
-                .get(&ctx.my_player_id)
-                .copied()
-                .unwrap_or(self.session.bg_my_hero_eid);
-            if self.session.heroes_bg.contains_key(&my_eid) {
-                push_hero_trinket(&mut self.session, my_eid, entity_id, card_id);
-            } else {
-                self.queue_bg_trinket(controller, entity_id, card_id);
+        if is_bg_trinket_slot(card_id) {
+            if to == "PLAY" && ctx.my_player_id > 0 && controller == ctx.my_player_id {
+                self.session.bg_my_trinket_slots.insert(entity_id);
             }
             return;
         }
-        // 对手：按 controller(=playerId) 找英雄；找不到则排队
-        // （悬停对手价值大，但日志未必暴露对手饰品实体）
-        match self.session.bg_player_hero.get(&controller).copied() {
+        if to != "PLAY" {
+            return;
+        }
+        let Some(owner) = self.bg_owner_pid_of(controller, ctx) else {
+            return;
+        };
+        if owner == ctx.my_player_id {
+            self.note_my_trinket(entity_id, card_id, ctx);
+            return;
+        }
+        // 对手：按大厅 id 找英雄；找不到则排队（悬停对手价值大，但日志未必暴露对手饰品实体）
+        match self.session.bg_player_hero.get(&owner).copied() {
             Some(eid) if self.session.heroes_bg.contains_key(&eid) => {
-                push_hero_trinket(&mut self.session, eid, entity_id, card_id);
+                push_hero_trinket_card(&mut self.session, eid, entity_id, card_id);
             }
-            _ => self.queue_bg_trinket(controller, entity_id, card_id),
+            _ => self.queue_bg_trinket(owner, entity_id, card_id),
+        }
+    }
+
+    /// 我方饰品（`bg_my_trinkets` 与我方英雄行同一份，同一实体换身份时就地更新）。
+    fn note_my_trinket(&mut self, entity_id: i64, card_id: &str, ctx: &BgContext<'_>) {
+        self.session
+            .bg_my_trinkets
+            .insert(entity_id, card_id.to_string());
+        let my_eid = self
+            .session
+            .bg_player_hero
+            .get(&ctx.my_player_id)
+            .copied()
+            .unwrap_or(self.session.bg_my_hero_eid);
+        if let Some(hero) = self.session.heroes_bg.get_mut(&my_eid) {
+            let trinkets = hero.trinkets.get_or_insert_with(Vec::new);
+            match trinkets.iter_mut().find(|t| t.entity_id == entity_id) {
+                Some(t) => t.card_id = card_id.to_string(),
+                None => trinkets.push(BgTrinketRef {
+                    entity_id,
+                    card_id: card_id.to_string(),
+                }),
+            }
+        } else {
+            self.queue_bg_trinket(ctx.my_player_id, entity_id, card_id);
+        }
+    }
+
+    /// 饰品离场（进墓地 / 移出对局）：从我方表与英雄行摘掉。
+    fn forget_bg_trinket(&mut self, entity_id: i64, ctx: &BgContext<'_>) {
+        if self
+            .session
+            .bg_my_trinkets
+            .shift_remove(&entity_id)
+            .is_none()
+        {
+            return;
+        }
+        self.session.bg_my_trinket_slots.shift_remove(&entity_id);
+        let my_eid = self
+            .session
+            .bg_player_hero
+            .get(&ctx.my_player_id)
+            .copied()
+            .unwrap_or(self.session.bg_my_hero_eid);
+        if let Some(hero) = self.session.heroes_bg.get_mut(&my_eid) {
+            if let Some(trinkets) = hero.trinkets.as_mut() {
+                trinkets.retain(|t| t.entity_id != entity_id);
+            }
         }
     }
 
@@ -2696,6 +2781,21 @@ fn latest_board_cards(boards: Option<&[BgBoardSnap]>) -> Option<Vec<BgBoardCardV
     sorted.first().map(|b| b.cards.clone())
 }
 
+/// 对手饰品：每场战斗亮出的都是新副本实体，按 cardId 去重（B3-08）。
+fn push_hero_trinket_card(session: &mut BgSession, hero_eid: i64, entity_id: i64, card_id: &str) {
+    let Some(hero) = session.heroes_bg.get_mut(&hero_eid) else {
+        return;
+    };
+    let trinkets = hero.trinkets.get_or_insert_with(Vec::new);
+    if trinkets.iter().any(|t| t.card_id == card_id) {
+        return;
+    }
+    trinkets.push(BgTrinketRef {
+        entity_id,
+        card_id: card_id.to_string(),
+    });
+}
+
 fn push_hero_trinket(session: &mut BgSession, hero_eid: i64, entity_id: i64, card_id: &str) {
     let Some(hero) = session.heroes_bg.get_mut(&hero_eid) else {
         return;
@@ -4020,6 +4120,108 @@ mod tests {
         assert_eq!(vm.gold, Some(7));
         assert_eq!(vm.blood_gem_atk, Some(2));
         assert_eq!(vm.blood_gem_health, Some(3));
+    }
+
+    fn reveal(
+        entity_id: i64,
+        card_id: &str,
+        controller: i64,
+        zone: &str,
+        changed: bool,
+    ) -> PowerEvent {
+        PowerEvent::Reveal {
+            entity_id,
+            card_id: card_id.to_string(),
+            controller,
+            zone: zone.to_string(),
+            premium: 0,
+            identity_changed: changed.then_some(true),
+            creator_dbf_id: None,
+            creator_card_id: None,
+        }
+    }
+
+    fn trinket_zone(eid: i64, card: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
+        let mut ev = zone(eid, card, controller, from, to);
+        if let PowerEvent::Zone { card_type, .. } = &mut ev {
+            *card_type = Some("BATTLEGROUND_TRINKET".to_string());
+        }
+        ev
+    }
+
+    /// B3-08：真实饰品流程（Duo 回放 build 206605 的形态）：两个槽位 `BG30_Trinket_1st/2nd` 在 PLAY，
+    /// 四件候选进 SETASIDE 后全部移出对局，槽位经 CHANGE_ENTITY 变成选中的那件（此时槽位恰在 SETASIDE），
+    /// 随后回到 PLAY。「我的饰品」只有选中的那件；以前槽位 + 候选共 6 件。
+    #[test]
+    fn my_trinkets_follow_slot_change_entity_only() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(
+            &db,
+            &hero_zone(75, "TB_BaconShop_HERO_15", 1, "HAND", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &trinket_zone(244, "BG30_Trinket_1st", 1, "CREATED", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &trinket_zone(245, "BG30_Trinket_2nd", 1, "CREATED", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &trinket_zone(244, "BG30_Trinket_1st", 1, "PLAY", "SETASIDE"),
+        );
+        for (eid, card) in [
+            (4297, "BG30_MagicItem_803"),
+            (4298, "BG30_MagicItem_998"),
+            (4299, "BG30_MagicItem_426"),
+            (4300, "BG30_MagicItem_416"),
+        ] {
+            h.feed(&db, &trinket_zone(eid, card, 1, "CREATED", "SETASIDE"));
+        }
+        for (eid, card) in [
+            (4297, "BG30_MagicItem_803"),
+            (4298, "BG30_MagicItem_998"),
+            (4299, "BG30_MagicItem_426"),
+            (4300, "BG30_MagicItem_416"),
+        ] {
+            h.feed(
+                &db,
+                &trinket_zone(eid, card, 1, "SETASIDE", "REMOVEDFROMGAME"),
+            );
+        }
+        h.feed(&db, &reveal(244, "BG30_MagicItem_426", 1, "SETASIDE", true));
+        let mine = |h: &Harness| -> Vec<String> {
+            h.ops
+                .bg_vm(&h.cs.ctx(&db))
+                .and_then(|vm| vm.my_trinkets)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| t.card_id)
+                .collect()
+        };
+        assert_eq!(
+            mine(&h),
+            vec!["BG30_MagicItem_426"],
+            "槽位换成选中的饰品即算拥有"
+        );
+        h.feed(
+            &db,
+            &trinket_zone(244, "BG30_MagicItem_426", 1, "SETASIDE", "PLAY"),
+        );
+        assert_eq!(mine(&h), vec!["BG30_MagicItem_426"], "回到 PLAY 不重复");
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let row: Vec<String> = vm
+            .heroes
+            .iter()
+            .find(|x| x.is_mine == Some(true))
+            .and_then(|x| x.trinkets.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| t.card_id)
+            .collect();
+        assert_eq!(row, vec!["BG30_MagicItem_426"], "英雄行同一份");
     }
 
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，

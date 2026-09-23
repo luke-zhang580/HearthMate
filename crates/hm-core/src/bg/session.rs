@@ -151,6 +151,8 @@ pub struct BgSession {
     pub bg_dark_gift_seen: bool,
     pub bg_anomaly_card_id: Option<String>,
     pub bg_my_trinkets: IndexMap<i64, String>,
+    /// 我方饰品槽位实体（`BG30_Trinket_1st/2nd`）：选定后槽位经 CHANGE_ENTITY 变成那件饰品（B3-08）。
+    pub bg_my_trinket_slots: IndexSet<i64>,
     pub bg_pending_trinkets: IndexMap<i64, IndexMap<i64, String>>,
     pub bg_seen_races: BTreeSet<String>,
     pub bg_available_races: BTreeSet<String>,
@@ -403,6 +405,13 @@ pub fn is_bg_trinket_card(card_type: Option<&str>, card_id: &str) -> bool {
     }
 }
 
+/// 饰品槽位占位（`BG30_Trinket_1st` / `BG30_Trinket_2nd`）：开局就在 PLAY，选定前不是任何饰品（B3-08）。
+#[must_use]
+pub fn is_bg_trinket_slot(card_id: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    re(&RE, r"(?i)^BG\d*_Trinket_(?:1st|2nd)$").is_match(card_id)
+}
+
 /// 噩梦礼品附魔 id 形态兜底（卡库 `DARK_GIFTS` 名单缺失时用）。
 #[must_use]
 pub fn looks_like_dark_gift_id(card_id: &str) -> bool {
@@ -472,6 +481,9 @@ mod tests {
         assert!(!is_bg_trinket_card(Some("SPELL"), "BG30_MagicItem_801"));
         assert!(is_bg_trinket_card(None, "BG30_MagicItem_801"));
         assert!(is_bg_trinket_card(None, "BG30_Trinket_9"));
+        assert!(is_bg_trinket_slot("BG30_Trinket_1st"));
+        assert!(is_bg_trinket_slot("BG30_Trinket_2nd"));
+        assert!(!is_bg_trinket_slot("BG30_MagicItem_426"));
         assert!(looks_like_dark_gift_id("BG36_MidGameEffect_007e"));
         assert!(!looks_like_dark_gift_id("BG36_110"));
         assert!(is_golden_card_id("BG26_135_G"));

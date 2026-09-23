@@ -132,6 +132,7 @@ impl TrackerBgOps for BgOps {
             card_id,
             controller,
             to,
+            card_type,
             ..
         } = ev
         else {
@@ -139,7 +140,15 @@ impl TrackerBgOps for BgOps {
         };
         let (session, inner) = split(ctx);
         self.with_session(session, |ops| {
-            BgOps::track_bg_env_zone(ops, *entity_id, card_id, *controller, to, &inner);
+            BgOps::track_bg_env_zone(
+                ops,
+                *entity_id,
+                card_id,
+                *controller,
+                to,
+                card_type.as_deref(),
+                &inner,
+            );
         });
     }
 

@@ -639,3 +639,29 @@ fn duo_teams_come_from_bacon_duo_tags() {
         ])
     );
 }
+
+/// B3-08：「我的饰品」只认 PLAY 区的真饰品。真实 Duo 回放里两个槽位 `BG30_Trinket_1st/2nd` 开局就在
+/// PLAY，候选以 SETASIDE 出现后移出对局，选定后槽位经 CHANGE_ENTITY 变成选中的那件（244 →
+/// BG30_MagicItem_426、245 → BG30_MagicItem_422t）；我方座位 SETASIDE 里还有别人饰品的预建副本。
+/// 以前槽位、候选、副本全算作已拥有（本局累计出几十条）。
+#[test]
+fn my_trinkets_are_the_chosen_ones_in_play() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-duo-206605");
+    let mine: Vec<String> = r
+        .bg()
+        .my_trinkets
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.card_id)
+        .collect();
+    assert_eq!(
+        sorted(mine),
+        sorted(vec![
+            "BG30_MagicItem_426".into(),
+            "BG30_MagicItem_422t".into()
+        ])
+    );
+}

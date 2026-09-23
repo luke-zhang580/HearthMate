@@ -3,24 +3,6 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：B3-01 / B3-03 / B3-04 / B3-05（战棋身份按英雄 PLAYER_ID、阶段按 TURN 奇偶、战斗阶段不记账 +
-# 商店开始重算占用、Duo 按 BACON_DUO_* / BACON_CURRENT_COMBAT_PLAYER_ID）。
-# - 真实战棋 case 的 vm / records / events 全变（raw）；
-# - 退役 89 个建立在虚构日志形态上的合成战棋 case（逐个理由见 README「退役 / 改写的合成战棋 case」）；
-# - powerLog-39d4bcba470e：合成战棋形态里的解析器伤害事件 case，事件不变，对手职业随身份口径消失。
+# `# 本轮：B3-08（「我的饰品」只认 PLAY 区真饰品、槽位经 CHANGE_ENTITY 换成选中饰品、离场移除；对手饰品按
+# 本场出战者挂行）。只动真实 Duo case。
 raw power/real-bg-*/**
-raw power/battlegrounds-*/**
-raw power/bgBoards-*/**
-raw power/bgEnchant-*/**
-raw power/bgEnv-*/**
-raw power/bgPool-*/**
-raw power/bgRemediation12-*/**
-raw power/bgReviewFixes-*/**
-raw power/bgSimCapture-*/**
-raw power/bgSimExtras-*/**
-raw power/bgStats-*/**
-raw power/sessionMemory-11ff4bd72006/**
-changed+removed:opp.klass
-changed+removed:bg.heroes
-removed:bg.myCombatBoard
-added:bg.shop
