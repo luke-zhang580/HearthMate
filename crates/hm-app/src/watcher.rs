@@ -1004,18 +1004,14 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
-        let mut buf = vec![0u8; len];
-        let read = reader
-            .seek(SeekFrom::Start(plan.start))
-            .and_then(|_| reader.read(&mut buf));
-        let read = match read {
-            Ok(n) => n,
+        let buf = match read_chunk(reader, plan) {
+            Ok(b) => b,
             Err(e) => {
                 *decks = interleave.into_decks();
                 return Err(CatchupError::Read(e));
             }
         };
-        buf.truncate(read);
+        let read = buf.len();
         let lines = splitter.push(plan.start, &buf);
         if !lines.is_empty() {
             feed(ReplayOut::Batches(interleave.interleave(lines)));
@@ -1034,6 +1030,28 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     Ok(splitter.line_boundary())
 }
 
+/// 读满一个追赶分块（B1-11）：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
+/// 读到 0 字节才算到头（TS `logWatcher` 同口径）。返回可能短于分块长度——那才是真 EOF。
+fn read_chunk<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    plan: tail::ChunkPlan,
+) -> std::io::Result<Vec<u8>> {
+    let len = usize::try_from(plan.len()).unwrap_or(0);
+    let mut buf = vec![0u8; len];
+    reader.seek(SeekFrom::Start(plan.start))?;
+    let mut filled = 0usize;
+    while filled < len {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    buf.truncate(filled);
+    Ok(buf)
+}
+
 /// 预扫回放区间里 Power 行的日内时刻回退（与回放同一个切行器，行序逐一对应）。
 async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
@@ -1044,12 +1062,8 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
-        let mut buf = vec![0u8; len];
-        let read = reader
-            .seek(SeekFrom::Start(plan.start))
-            .and_then(|_| reader.read(&mut buf))
-            .map_err(CatchupError::Read)?;
-        buf.truncate(read);
+        let buf = read_chunk(reader, plan).map_err(CatchupError::Read)?;
+        let read = buf.len();
         for line in splitter.push(plan.start, &buf) {
             counter.push(hm_core::log::time::log_time_ticks(&line));
         }
@@ -1671,6 +1685,71 @@ mod tests {
             vec![LogKind::Decks, LogKind::Power],
             "对照：不换帧时 Decks 被折到前一天、插到对局之前"
         );
+    }
+
+    /// 每次 `read` 最多给 `max` 字节的读者（网络盘 / 杀软扫描造成的短读）。
+    struct ShortReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        max: usize,
+    }
+
+    impl std::io::Read for ShortReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.max);
+            std::io::Read::read(&mut self.inner, &mut buf[..n])
+        }
+    }
+
+    impl std::io::Seek for ShortReader {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    /// B1-11：短读不是 EOF。旧实现一次 `read` 读不满就 `break`：回放提前收口，剩余字节
+    /// 改走增量（`catchup = false`）——旧对局按「现在」锚定时间、脱离观战守卫、按实时局落库。
+    #[tokio::test]
+    async fn short_reads_do_not_end_the_replay() {
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(&format!(
+                "D 10:{:02}:{:02}.0000000 GameState.DebugPrintPower() - line {i}\n",
+                (i / 60) % 60,
+                i % 60
+            ));
+        }
+        let size = text.len() as u64;
+        assert!(size > 2 * hm_core::log::tail::CATCHUP_CHUNK, "至少跨三块");
+        let mut reader = ShortReader {
+            inner: std::io::Cursor::new(text.into_bytes()),
+            max: 1000,
+        };
+        let mut decks: Vec<String> = Vec::new();
+        let mut lines = 0usize;
+        let utc = super::LocalOffset::utc();
+        let boundary = super::replay_power_stream(
+            &mut reader,
+            super::ReplayRange {
+                start: 0,
+                end: size,
+            },
+            &mut decks,
+            super::ReplayClock {
+                tz: &utc,
+                decks_anchor: 0,
+                power_anchor: 1_789_603_200_000 + 12 * 3_600_000,
+            },
+            &mut |out| {
+                if let super::ReplayOut::Batches(b) = out {
+                    lines += b.iter().map(|x| x.lines.len()).sum::<usize>();
+                }
+            },
+            &mut |_| {},
+        )
+        .await
+        .expect("回放");
+        assert_eq!(lines, 3000, "每一行都在追赶里回放");
+        assert_eq!(boundary, size, "续读点在文件尾");
     }
 
     #[test]
