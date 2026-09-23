@@ -72,7 +72,7 @@
 //! | `<userData>/firestone-pack.json`、`data/firestone-pack.json` | `{ version, extractedAt, related, groups, endpoints? }` | 按 `version` 择优 | [`cards::firestone`] |
 //! | `<userData>/meta-stats.json`、`data/meta-stats.json` | `{ version?, _sample?, cards: {id: MetaCardStats} }` | 无版本；逐条 sanitize | [`meta`] |
 //! | `<userData>/archetypes.json`、`data/archetypes.json` | `{ version?, patch?, archetypes: [] }`（`coreCards` 兼容 v2/v3） | 无版本；逐条校验，半合法条目整条丢 | [`archetypes::db`] |
-//! | `<userData>/cloud-endpoints.json` | `CloudEndpointsConfig` 的**部分**字段 | 无版本；逐字段校验，非法回退内置 | [`cloud::endpoints`] |
+//! | `<userData>/cloud-endpoints.json` | `CloudEndpointsConfig` 的**部分**字段；另有数据源基址四键 `cardsApiBase` / `cardArtBase` / `premiumArtBase` / `cnCardsApiBase`（WP-4F，两个加载器互不认对方的键） | 无版本；逐字段校验，非法回退内置 | [`cloud::endpoints`]、[`net::sources`] |
 //! | `<cacheDir>/cloud-cache/<key>.json` | `{"fetchedAt":<number>,"data":<端点原始载荷>}` | 无版本；`fetchedAt` 固定写在最前 | [`cloud::service`] |
 //! | `<userData>/cards/art/<压平的缓存键>.png` | 裸 PNG/JPEG/WebP 字节 | 无版本；魔数校验 | [`art::cache`] |
 //!

@@ -2327,6 +2327,26 @@ contract! {
         /// 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_redraft: Option<ArenaRedraftVM>,
+        /// 数据源网络状况（WP-4F / F1-08）：离线快照模式、国服官网卡库兜底不可用时下发，
+        /// 一切正常时缺省。i18n: status.net.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub net_health: Option<NetHealthVM>,
+    }
+}
+
+contract! {
+    /// 数据源网络状况（`HsVM.netHealth`，WP-4F / F1-08）。
+    pub struct NetHealthVM {
+        /// 离线快照模式：近期请求接连超时 / 连不上，已缩短超时、取消重试，
+        /// 卡名卡图以随包快照与本地缓存为主。i18n: status.net.slow
+        pub slow: bool,
+        /// 进入离线快照模式的时刻（epoch ms）；不在该模式时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub slow_since: Option<i64>,
+        /// 国服官网卡库兜底已开启、但最近一次请求失败时的原因；可用 / 未开启时缺省。
+        /// i18n: status.net.cnFallbackUnavailable
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cn_fallback_error: Option<String>,
     }
 }
 
@@ -2867,7 +2887,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（100 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（101 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3005,6 +3025,9 @@ contract_custom_default! {
         pub proxy_mode: ProxyMode,
         /// 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效
         pub proxy_url: String,
+        /// 国服官网卡库兜底（WP-4F / F1-08，缺省关闭）：HearthstoneJSON 卡图连不上时，
+        /// 按卡名去国服官网卡牌浏览器取中文整卡图；只发卡名，不发账号 / 设备 / 对局信息
+        pub cn_cards_fallback: bool,
         /// 构筑云统计段位切片（白名单）
         pub constructed_rank: ConstructedRankSlice,
         /// 构筑云统计时间窗（白名单）
@@ -3211,6 +3234,7 @@ impl Default for AppSettings {
             meta_demo_mode: false,
             proxy_mode: ProxyMode::System,
             proxy_url: String::new(),
+            cn_cards_fallback: false,
             constructed_rank: ConstructedRankSlice::LegendDiamond,
             constructed_time: ConstructedTimeSlice::LastPatch,
             bg_mmr_slice: BgMmrSlice::Mmr100,

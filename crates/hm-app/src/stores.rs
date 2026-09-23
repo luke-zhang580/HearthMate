@@ -161,6 +161,10 @@ use hm_data::matches::store::{MatchStore, MatchStoreOptions};
 use hm_data::meta::{MetaStatsDb, MetaStatsSource};
 use hm_data::net::http_client::HttpClient;
 use hm_data::net::policy::resolve_proxy_config;
+// WP-4F / F1-08：数据源镜像、离线快照模式、国服官网卡库兜底
+use hm_data::cards::cn_official::CnCardsFallback;
+use hm_data::net::health::{HealthTrackingHttpClient, NetHealthTracker};
+use hm_data::net::sources::{DataSourceBases, DataSourcesLoadResult};
 use hm_data::quality::QualityStore;
 
 use crate::context::AppContext;
@@ -253,6 +257,8 @@ pub struct SettingsSnapshot {
     pub bg_mmr_slice: String,
     pub bg_time_slice: String,
     pub arena_time_slice: String,
+    /// 国服官网卡库兜底（WP-4F / F1-08）
+    pub cn_cards_fallback: bool,
 }
 
 impl SettingsSnapshot {
@@ -270,6 +276,7 @@ impl SettingsSnapshot {
             bg_mmr_slice: settings.text("bgMmrSlice").to_string(),
             bg_time_slice: settings.text("bgTimeSlice").to_string(),
             arena_time_slice: settings.text("arenaTimeSlice").to_string(),
+            cn_cards_fallback: settings.flag("cnCardsFallback"),
         }
     }
 
@@ -924,6 +931,17 @@ pub struct Stores {
     /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
     cards_catchup_build: AtomicI64,
     cards_catchup_at: AtomicI64,
+    /* ── WP-4F / F1-08：国服网络 ── */
+    /// 数据源基址（`cloud-endpoints.json` 的镜像覆盖；启动时读一次，之后不变）。
+    data_sources: DataSourceBases,
+    /// 全部出站请求的记账与「离线快照模式」判定：生产客户端外面套一层
+    /// [`HealthTrackingHttpClient`]。内部是一把**叶子**互斥锁（只在判定 / 记账的几条语句内持有，
+    /// 不跨网络、持有时不取任何锁），所以不进上面的锁序表。
+    net_health: Arc<NetHealthTracker>,
+    /// 国服官网卡库兜底的检索缓存 / 熔断 / 故障记账（同为内部叶子锁，不进锁序表）。
+    cn_fallback: CnCardsFallback,
+    /// 设置 `cnCardsFallback`（[`Stores::apply_proxy`] 同步）。
+    cn_fallback_enabled: AtomicBool,
     /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
     /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
     cards_locale: AtomicU8,
@@ -1042,12 +1060,29 @@ fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
     .collect()
 }
 
+/// 数据源基址（WP-4F / F1-08）：与云统计端点共用覆盖文件 `cloud-endpoints.json`，
+/// 缺失 / 损坏 / 非法项回落缺省（R2）。
+fn load_data_sources(paths: &StorePaths) -> DataSourcesLoadResult {
+    let file = paths
+        .user_data
+        .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
+    let raw = read_text_lossy(&file).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    hm_data::net::sources::load_data_source_bases(raw.as_ref())
+}
+
+/// 生产客户端外面套记账装饰器（WP-4F / F1-08）：离线快照模式下收紧超时、取消重试，结果记回 `health`。
+fn tracked(client: Arc<dyn HttpClient>, health: &Arc<NetHealthTracker>) -> Arc<dyn HttpClient> {
+    Arc::new(HealthTrackingHttpClient::new(client, Arc::clone(health)))
+}
+
 /// 建一个带衍生关系与 Firestone 包的空卡库（工作库与只读快照共用这段初始化）。
 fn new_cards_db(paths: &StorePaths) -> CardsDb {
     let mut cards = CardsDb::new(
         paths.cards_cache.clone(),
         CardsDbOptions {
             bundled_dir: Some(paths.bundled_data.clone()),
+            // WP-4F / F1-08：卡表 / build 目录走覆盖文件里的镜像
+            sources: load_data_sources(paths).bases,
             ..CardsDbOptions::default()
         },
     );
@@ -1123,7 +1158,17 @@ impl Stores {
     #[must_use]
     pub fn open(paths: StorePaths, settings: &SettingsSnapshot) -> Arc<Self> {
         let clock = Clock::System;
-        let http: Arc<dyn HttpClient> = build_http_client(settings);
+        // WP-4F / F1-08：出站请求一律记账（离线快照模式判定）
+        let net_health = Arc::new(NetHealthTracker::default());
+        let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
+        let data_sources = load_data_sources(&paths);
+        if !data_sources.overridden.is_empty() || !data_sources.rejected.is_empty() {
+            tracing::warn!(
+                "[net] 数据源镜像覆盖：生效 {:?}，拒收 {:?}",
+                data_sources.overridden,
+                data_sources.rejected
+            );
+        }
 
         // 1. 卡库（构造即读一次 card-sets 缓存；卡名本体在 load_cards_on_ready 里补）
         let cards = Arc::new(RwLock::new(new_cards_db(&paths)));
@@ -1167,7 +1212,7 @@ impl Stores {
         let quality = QualityStore::open(Some(&paths.quality), clock);
 
         // 6. 卡图缓存
-        let art = CardArtCache::new(&paths.user_data);
+        let art = CardArtCache::new(&paths.user_data).with_bases(data_sources.bases.clone());
 
         // 7. 本地 meta（内置样本按 metaDemoMode 决定上不上屏）
         let mut meta = MetaStatsDb::new();
@@ -1288,6 +1333,10 @@ impl Stores {
             } else {
                 encode_cards_locale(CardsDb::locale_of(&settings.lang))
             }),
+            data_sources: data_sources.bases,
+            net_health,
+            cn_fallback: CnCardsFallback::new(),
+            cn_fallback_enabled: AtomicBool::new(settings.cn_cards_fallback),
         })
     }
 
@@ -1744,8 +1793,10 @@ impl Stores {
             "[net] 系统代理变了，重建取数客户端（{}）",
             describe_system_proxy(&current)
         );
-        slot.client = build_http_client(&snapshot);
+        slot.client = tracked(build_http_client(&snapshot), &self.net_health);
         slot.system_sig = Some(current);
+        // 网络路径变了：离线快照模式重新判定（WP-4F）
+        self.net_health.reset();
         Arc::clone(&slot.client)
     }
 
@@ -1756,7 +1807,7 @@ impl Stores {
 
     /// 设置里的代理变了：重建取数客户端（TS `applyProxySettings`）。
     pub fn apply_proxy(&self, settings: &SettingsSnapshot) {
-        let next = build_http_client(settings);
+        let next = tracked(build_http_client(settings), &self.net_health);
         {
             let mut slot = write_or_recover(&self.http);
             let probe = Arc::clone(&slot.probe);
@@ -1766,11 +1817,79 @@ impl Stores {
                 slot.system_sig = Some(probe());
             }
         }
+        // WP-4F / F1-08：换了代理就重新判定离线快照模式；国服兜底开关同属网络组设置
+        self.net_health.reset();
+        self.cn_fallback_enabled
+            .store(settings.cn_cards_fallback, Ordering::Relaxed);
         let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
         tracing::info!(
             "[net] 代理口径：{}",
             hm_data::net::policy::proxy_config_summary(&config)
         );
+    }
+
+    /* ─────────────────── 国服网络（WP-4F / F1-08） ─────────────────── */
+
+    /// 数据源基址（镜像覆盖后的）。
+    #[must_use]
+    pub fn data_sources(&self) -> &DataSourceBases {
+        &self.data_sources
+    }
+
+    /// 出站请求记账（离线快照模式）。
+    #[must_use]
+    pub fn net_health(&self) -> &Arc<NetHealthTracker> {
+        &self.net_health
+    }
+
+    /// 国服官网卡库兜底的状态。
+    #[must_use]
+    pub fn cn_fallback(&self) -> &CnCardsFallback {
+        &self.cn_fallback
+    }
+
+    /// 设置里开了国服官网卡库兜底。
+    #[must_use]
+    pub fn cn_fallback_enabled(&self) -> bool {
+        self.cn_fallback_enabled.load(Ordering::Relaxed)
+    }
+
+    /// 单测用：直接拨国服兜底开关（生产路径经 [`Stores::apply_proxy`]，那条会重建取数客户端）。
+    #[cfg(test)]
+    pub fn set_cn_fallback_enabled_for_test(&self, on: bool) {
+        self.cn_fallback_enabled.store(on, Ordering::Relaxed);
+    }
+
+    /// 卡图协议请求等一次回源的预算：离线快照模式下收紧到快超时。
+    #[must_use]
+    pub fn art_wait_budget(&self, base: std::time::Duration) -> std::time::Duration {
+        self.net_health.wait_budget(base)
+    }
+
+    /// `hs.netHealth`：离线快照模式，或国服兜底已开启但最近一次失败时下发；一切正常时 `None`。
+    #[must_use]
+    pub fn net_health_vm(&self) -> Option<hm_core::types::NetHealthVM> {
+        let status = self.net_health.status();
+        let cn_fallback_error = if self.cn_fallback_enabled() {
+            self.cn_fallback.last_error()
+        } else {
+            None
+        };
+        if !status.slow && cn_fallback_error.is_none() {
+            return None;
+        }
+        Some(hm_core::types::NetHealthVM {
+            slow: status.slow,
+            slow_since: status.slow_since,
+            cn_fallback_error,
+        })
+    }
+
+    /// 离线快照模式翻转过 / 国服兜底可用性翻转过、该广播一帧了（取走标记）。
+    pub fn take_net_health_dirty(&self) -> bool {
+        let net = self.net_health.take_changed();
+        let cn = self.cn_fallback.take_changed();
+        net || cn
     }
 
     /* ─────────────────── 版本号 ─────────────────── */
@@ -4299,6 +4418,8 @@ async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
     let flushed = stores.flush_arena_contains();
     // 卡库下载进度变了：推一帧（C2-06；本循环 250 ms 一拍，下载期间最多 4 帧/s）
     let cards_progress = stores.take_cards_progress_dirty();
+    // 离线快照模式 / 国服兜底可用性翻转：推一帧，状态页「网络」行跟上（WP-4F）
+    let net_changed = stores.take_net_health_dirty();
     let stores_bg = Arc::clone(&stores);
     let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
     *since_retry += 1;
@@ -4309,7 +4430,7 @@ async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
         let _ =
             tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches()).await;
     }
-    if flushed || cards_progress {
+    if flushed || cards_progress || net_changed {
         crate::app::broadcast(handle);
     }
 }
@@ -5727,6 +5848,83 @@ exports.RELATED_CARDS_DATA = {
         version.store(2, Ordering::SeqCst);
         s.recheck_system_proxy();
         assert!(Arc::ptr_eq(&manual, &s.http()));
+    }
+
+    /// WP-4F / F1-08：`cloud-endpoints.json` 里的卡库 / 卡图镜像启动即生效——卡库下载走镜像、
+    /// 卡图缓存拿同一份基址，非法项回落缺省；老文件没有这些键时一切照旧（R2）。
+    #[test]
+    fn data_source_mirrors_come_from_the_endpoint_override_file() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("cloud-endpoints.json"),
+            r#"{"base":"https://cloud.mirror.cn/api","cardsApiBase":"https://hsjson.mirror.cn/v1/","cardArtBase":"http://insecure.mirror.cn/v1"}"#,
+        )
+        .expect("写覆盖文件");
+        let s = open(dir.path());
+        assert_eq!(s.data_sources().cards_api, "https://hsjson.mirror.cn/v1");
+        assert_eq!(
+            s.data_sources().card_art,
+            hm_data::net::sources::DEFAULT_CARD_ART_BASE,
+            "非 https 回落缺省"
+        );
+        assert_eq!(s.with_art(|a| a.bases().clone()), *s.data_sources());
+        let stub = hm_data::net::http_client::StubHttpClient::new();
+        stub.route_bytes(
+            "https://hsjson.mirror.cn/v1/latest/",
+            b"<a href=\"/v1/251952/\">".to_vec(),
+        );
+        stub.route_json(
+            "https://hsjson.mirror.cn/v1/latest/zhCN/cards.json",
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }]),
+        );
+        s.load_cards(&stub, "zhCN", true);
+        assert_eq!(s.with_cards(|db| db.count()), 1);
+        assert_eq!(
+            stub.call_count("https://api.hearthstonejson.com/v1/latest/zhCN/cards.json"),
+            0,
+            "配了镜像就不打缺省地址"
+        );
+
+        // 老文件 / 没有覆盖文件：四项全缺省
+        let plain = tempfile::tempdir().expect("临时目录");
+        let s = open(plain.path());
+        assert_eq!(
+            *s.data_sources(),
+            hm_data::net::sources::DataSourceBases::default()
+        );
+    }
+
+    /// WP-4F / F1-08：离线快照模式进帧、翻转要广播；换代理（`apply_proxy`）重新判定；
+    /// 国服兜底只有开着且失败过才进帧。
+    #[test]
+    fn net_health_vm_reports_offline_snapshot_mode_and_resets_on_proxy_change() {
+        use hm_data::net::health::NetSample;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.net_health_vm().is_none(), "一切正常时缺省");
+        assert!(!s.take_net_health_dirty());
+        for _ in 0..3 {
+            s.net_health().record(NetSample::Timeout);
+        }
+        let vm = s.net_health_vm().expect("离线快照模式进帧");
+        assert!(vm.slow);
+        assert!(vm.slow_since.is_some());
+        assert!(vm.cn_fallback_error.is_none());
+        assert!(s.take_net_health_dirty(), "翻转要广播");
+        assert_eq!(
+            s.art_wait_budget(std::time::Duration::from_secs(10)),
+            std::time::Duration::from_secs(4),
+            "卡图协议请求只等快超时"
+        );
+        s.apply_proxy(&SettingsSnapshot {
+            cn_cards_fallback: true,
+            ..SettingsSnapshot::default()
+        });
+        assert!(s.net_health_vm().is_none(), "换代理后重新判定");
+        assert!(s.cn_fallback_enabled(), "国服兜底开关随网络组设置同步");
+        assert!(s.take_net_health_dirty());
+        s.apply_proxy(&SettingsSnapshot::default());
+        assert!(!s.cn_fallback_enabled());
     }
 
     #[test]

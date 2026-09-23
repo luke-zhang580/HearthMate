@@ -49,14 +49,26 @@
 //! | `sanitizeProxyUrl` / `resolveProxyConfig` / `proxyConfigSummary` | 同名 snake_case |
 //! | `fetchBytesLimited` / `fetchJsonLimited` / `setDefaultFetch` | [`http_client`] |
 //! | `parseMaybeGzJson` | 同上（gzip 解码属云缓存路径） |
+//!
+//! # 慢网与镜像（F1-08 / WP-4F，TS 版没有）
+//!
+//! - [`health`]：所有出站请求的记账与「离线快照模式」判定（接连超时 / 连不上 → 收紧超时、取消重试，
+//!   定时放一个试探）；hm-app 把 [`HealthTrackingHttpClient`] 套在生产客户端外面。
+//! - [`sources`]：卡库 / 卡图 / 国服官网卡库的基址，可在 `cloud-endpoints.json` 里覆盖成镜像。
 
+pub mod health;
 pub mod http_client;
 pub mod policy;
+pub mod sources;
 
 pub use http_client::{
-    gunzip_limited, parse_maybe_gz_json, HttpClient, HttpError, HttpRequest, OfflineHttpClient,
-    RedirectPolicy, StubHttpClient,
+    gunzip_limited, parse_maybe_gz_json, HttpClient, HttpError, HttpMethod, HttpRequest,
+    OfflineHttpClient, RedirectPolicy, StubHttpClient,
 };
+
+// F1-08 / WP-4F：慢网判定（离线快照模式）与数据源基址覆盖
+pub use health::{HealthTrackingHttpClient, NetHealthPolicy, NetHealthStatus, NetHealthTracker};
+pub use sources::{load_data_source_bases, DataSourceBases, DataSourcesLoadResult};
 
 pub use policy::{
     is_redirect_status, proxy_config_summary, redirect_target, resolve_proxy_config, retryable,

@@ -1569,6 +1569,8 @@ pub struct DataPlane {
     pub arena_redraft: Option<hm_core::types::ArenaRedraftVM>,
     /// 本机「传说 → 组卡」表的查表索引（`opp.arenaPackageHints` 的数据源）
     pub arena_packages: std::sync::Arc<hm_data::arena::packages::ArenaPackageIndex>,
+    /// `hs.netHealth`（WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用）
+    pub net_health: Option<hm_core::types::NetHealthVM>,
 }
 
 impl DataPlane {
@@ -1625,6 +1627,7 @@ impl DataPlane {
             arena_deck_frame_stats: stores.arena_deck_frame_stats(),
             arena_redraft: stores.arena_redraft(cloud_enabled),
             arena_packages: stores.arena_package_index(),
+            net_health: stores.net_health_vm(),
         }
     }
 }
@@ -1750,6 +1753,8 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         restore_notice: data.restore_notice.clone(),
         // WP-4D（F1-06 b）：地下竞技场输后重抽的整副排序
         arena_redraft: data.arena_redraft.clone(),
+        // WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
+        net_health: data.net_health.clone(),
     }
 }
 
@@ -2654,6 +2659,12 @@ mod tests {
             restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
             // WP-4D（F1-06 b）
             arena_redraft: Some(hm_core::types::ArenaRedraftVM::default()),
+            // WP-4F：离线快照模式
+            net_health: Some(hm_core::types::NetHealthVM {
+                slow: true,
+                slow_since: Some(4),
+                cn_fallback_error: Some("HTTP 503".to_string()),
+            }),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
                 integrations: crate::integrations::IntegrationsFrame {

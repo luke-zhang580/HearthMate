@@ -762,6 +762,17 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     control: { kind: 'text', placeholder: 'http://127.0.0.1:7890' },
   },
   {
+    // WP-4F / F1-08：HearthstoneJSON 卡图连不上时按卡名去国服官网卡库取中文卡图（缺省关）
+    key: 'cnCardsFallback',
+    id: 'set-cn-cards-fallback',
+    group: 'system',
+    labelKey: 'settings.cnCardsFallback',
+    hintKey: 'settings.cnCardsFallback.tip',
+    hintClass: 'hint',
+    tag: 'label',
+    control: { kind: 'switch' },
+  },
+  {
     key: 'cloudStatsEnabled',
     id: 'set-cloud-stats',
     group: 'system',

@@ -275,6 +275,11 @@ proxyMode: ProxyMode,
  */
 proxyUrl: string, 
 /**
+ * 国服官网卡库兜底（WP-4F / F1-08，缺省关闭）：HearthstoneJSON 卡图连不上时，
+ * 按卡名去国服官网卡牌浏览器取中文整卡图；只发卡名，不发账号 / 设备 / 对局信息
+ */
+cnCardsFallback: boolean, 
+/**
  * 构筑云统计段位切片（白名单）
  */
 constructedRank: ConstructedRankSlice, 

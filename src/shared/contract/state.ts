@@ -138,6 +138,22 @@ export type CatchupPhase = "scan" | "replay";
 
 export type CatchupVM = { phase: CatchupPhase, bytesDone: number, bytesTotal: number, };
 
+export type NetHealthVM = { 
+/**
+ * 离线快照模式：近期请求接连超时 / 连不上，已缩短超时、取消重试，
+ * 卡名卡图以随包快照与本地缓存为主。i18n: status.net.slow
+ */
+slow: boolean, 
+/**
+ * 进入离线快照模式的时刻（epoch ms）；不在该模式时缺省
+ */
+slowSince?: number, 
+/**
+ * 国服官网卡库兜底已开启、但最近一次请求失败时的原因；可用 / 未开启时缺省。
+ * i18n: status.net.cnFallbackUnavailable
+ */
+cnFallbackError?: string, };
+
 export type HsVM = { appVersion?: string, hsPath?: string, logsDir?: string, scene?: string, processRunning: boolean, 
 /**
  * 进程探测失败（权限/WMI 等）；成功探测后清掉
@@ -272,7 +288,12 @@ catchup?: CatchupVM,
 /**
  * 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
  */
-arenaRedraft?: ArenaRedraftVM, };
+arenaRedraft?: ArenaRedraftVM, 
+/**
+ * 数据源网络状况（WP-4F / F1-08）：离线快照模式、国服官网卡库兜底不可用时下发，
+ * 一切正常时缺省。i18n: status.net.*
+ */
+netHealth?: NetHealthVM, };
 
 export type CardsDbStatus = "idle" | "downloading" | "ready" | "error";
 

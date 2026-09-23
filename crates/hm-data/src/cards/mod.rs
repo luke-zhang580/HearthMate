@@ -10,6 +10,7 @@
 //! | `archive/electron-ts:src/main/cardsSnapshot.ts` | [`snapshot`] |
 //! | `archive/electron-ts:src/main/cardSets.ts` | [`sets`] |
 //! | `archive/electron-ts:src/main/officialCards.ts` | [`official`] |
+//! | （TS 版没有；F1-08 / WP-4F 国服官网卡库兜底） | [`cn_official`] |
 //! | `archive/electron-ts:src/main/relatedData.ts` | [`related`] |
 //! | `archive/electron-ts:src/main/firestonePack.ts` + `firestoneExtract.ts` | [`firestone`] |
 //! | `archive/electron-ts:src/main/deckAnalysis.ts` | [`analysis`] |
@@ -36,6 +37,7 @@
 //! 任何一侧加字段都会直接编译不过。
 
 pub mod analysis;
+pub mod cn_official;
 pub mod db;
 pub mod firestone;
 pub mod official;

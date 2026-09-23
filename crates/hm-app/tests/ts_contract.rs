@@ -207,6 +207,8 @@ fn modules() -> Vec<Module> {
                 ArenaSeasonModeVM,
                 CatchupPhase,
                 CatchupVM,
+                // WP-4F（F1-08）：数据源网络状况
+                NetHealthVM,
                 HsVM,
                 CardsDbStatus,
                 CardsDbSource,

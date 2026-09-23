@@ -40,6 +40,15 @@ interface StatusRowsModule {
     },
     input: { restarts: number },
   ): void;
+  renderNetHealthRow(
+    write: (sel: string, text: string, cls?: string, act?: unknown) => void,
+    i18n: {
+      t(k: string): string;
+      fmt(k: string, v: Record<string, string | number>): string;
+    },
+    input: { slow: boolean; cnFallbackError?: string } | undefined,
+    act?: { labelKey: string; run: () => void } | null,
+  ): void;
 }
 
 /** 记录 setV 调用；文案用 `键|参数` 形式，便于断言「说了哪一句、填了什么」 */
@@ -158,5 +167,54 @@ test('追踪线程（AR-05）：重启过才露出「已重启 N 次」，没重
     mod.renderLoopHealthRow(healthy.write, I18N, { restarts: 0 });
     assert.ok(row.classList.contains('hidden'));
     assert.deepEqual(healthy.calls, []);
+  });
+});
+
+test('网络行（WP-4F / F1-08）：离线快照模式按 warn 露出并带去设置；正常时收起', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const row = doc.querySelector('#st-net-row')!;
+    assert.ok(row, 'index.html 里要有网络行');
+    assert.ok(row.classList.contains('hidden'), '默认应当是收起的');
+
+    const calls: { sel: string; text: string; cls?: string; act?: unknown }[] = [];
+    const act = { labelKey: 'act.goSettings', run: () => {} };
+    mod.renderNetHealthRow(
+      (sel, text, cls, a) => calls.push({ sel, text, cls, act: a }),
+      I18N,
+      { slow: true },
+      act,
+    );
+    assert.equal(row.classList.contains('hidden'), false);
+    assert.deepEqual(calls, [{ sel: '#st-net', text: 'status.net.slow', cls: 'warn', act }]);
+
+    const healthy = writer();
+    mod.renderNetHealthRow(healthy.write, I18N, undefined);
+    assert.ok(row.classList.contains('hidden'));
+    assert.deepEqual(healthy.calls, [], '正常时不写这一行');
+    mod.renderNetHealthRow(healthy.write, I18N, { slow: false });
+    assert.ok(row.classList.contains('hidden'));
+  });
+});
+
+test('网络行（WP-4F / F1-08）：国服官网卡库不可用按 err 如实露出原因；与离线快照模式同时成立时两句都写', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const row = doc.querySelector('#st-net-row')!;
+    const cnOnly = writer();
+    mod.renderNetHealthRow(cnOnly.write, I18N, { slow: false, cnFallbackError: 'HTTP 503' });
+    assert.equal(row.classList.contains('hidden'), false);
+    assert.deepEqual(cnOnly.calls, [
+      { sel: '#st-net', text: 'status.net.cnFallbackUnavailable|err=HTTP 503', cls: 'err' },
+    ]);
+    const both = writer();
+    mod.renderNetHealthRow(both.write, I18N, { slow: true, cnFallbackError: 'HTTP 503' });
+    assert.deepEqual(both.calls, [
+      {
+        sel: '#st-net',
+        text: 'status.net.slow · status.net.cnFallbackUnavailable|err=HTTP 503',
+        cls: 'warn',
+      },
+    ]);
   });
 });

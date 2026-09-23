@@ -349,6 +349,7 @@
     "metaDemoMode": false,
     "proxyMode": "system",
     "proxyUrl": "",
+    "cnCardsFallback": false,
     "constructedRank": "legend-diamond",
     "constructedTime": "last-patch",
     "bgMmrSlice": "mmr-100",

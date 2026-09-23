@@ -77,6 +77,16 @@ impl RedirectPolicy {
     }
 }
 
+/// 请求方法。绝大多数数据源是 GET；国服官网卡牌浏览器的检索接口只收 POST JSON（F1-08 / WP-4F）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HttpMethod {
+    #[default]
+    Get,
+    /// 带 [`HttpRequest::body`] 的 POST。**不跟随重定向**（3xx 直接按状态码失败）：
+    /// 跟过去就得决定要不要把请求体再发给另一个地址，这里一律不发。
+    Post,
+}
+
 /// 一次受限取数请求。
 ///
 /// 字段与 `fetchSafe.ts` 的 `FetchPolicy & { maxBytes }` 一一对应；
@@ -96,6 +106,10 @@ pub struct HttpRequest {
     /// 额外请求头（与 `user_agent` 合并；显式头优先）。
     pub headers: Vec<(String, String)>,
     pub redirect: RedirectPolicy,
+    /// 请求方法（缺省 GET；F1-08 / WP-4F 起才有 POST）。
+    pub method: HttpMethod,
+    /// 请求体（仅 [`HttpMethod::Post`]）。
+    pub body: Option<Vec<u8>>,
 }
 
 impl HttpRequest {
@@ -111,7 +125,27 @@ impl HttpRequest {
             user_agent: Some(HEARTHMATE_USER_AGENT.to_string()),
             headers: Vec::new(),
             redirect: RedirectPolicy::same_host(),
+            method: HttpMethod::Get,
+            body: None,
         }
+    }
+
+    /// POST 一段 JSON（单次尝试；`Content-Type: application/json`）。
+    ///
+    /// 只用于公开数据接口（国服官网卡库检索），请求体由调用方构造——**不得**带账号、
+    /// 设备或对局信息。
+    #[must_use]
+    pub fn post_json(
+        url: impl Into<String>,
+        max_bytes: u64,
+        timeout: Duration,
+        body: &serde_json::Value,
+    ) -> Self {
+        let mut req =
+            Self::new(url, max_bytes, timeout).with_header("Content-Type", "application/json");
+        req.method = HttpMethod::Post;
+        req.body = Some(body.to_string().into_bytes());
+        req
     }
 
     /// 设置总尝试次数（TS 的 `maxAttempts`）。
@@ -281,6 +315,8 @@ pub struct StubHttpClient {
     routes: std::sync::Mutex<indexmap::IndexMap<String, Result<Vec<u8>, u16>>>,
     /// 逐 URL 的调用次数，供「单飞 / 不重复打网」类断言。
     calls: std::sync::Mutex<indexmap::IndexMap<String, usize>>,
+    /// 逐 URL 的最近一次请求（看方法、请求体、被改写后的超时，F1-08 / WP-4F）。
+    last: std::sync::Mutex<indexmap::IndexMap<String, HttpRequest>>,
 }
 
 impl StubHttpClient {
@@ -317,12 +353,21 @@ impl StubHttpClient {
             .and_then(|c| c.get(url).copied())
             .unwrap_or(0)
     }
+
+    /// 某 URL 最近一次收到的请求。
+    #[must_use]
+    pub fn last_request(&self, url: &str) -> Option<HttpRequest> {
+        self.last.lock().ok().and_then(|m| m.get(url).cloned())
+    }
 }
 
 impl HttpClient for StubHttpClient {
     fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
         if let Ok(mut calls) = self.calls.lock() {
             *calls.entry(req.url.clone()).or_insert(0) += 1;
+        }
+        if let Ok(mut last) = self.last.lock() {
+            last.insert(req.url.clone(), req.clone());
         }
         let hit = self
             .routes
@@ -376,7 +421,7 @@ mod reqwest_client {
     //! 对应 TS 侧 Electron `net.fetch` 走系统代理的口径；手动代理由 hm-app 按
     //! [`policy::resolve_proxy_config`] 的结果构造 client 时注入。
 
-    use super::{HttpClient, HttpError, HttpRequest, MAX_REDIRECTS};
+    use super::{HttpClient, HttpError, HttpMethod, HttpRequest, MAX_REDIRECTS};
     use crate::net::policy::{self, FetchPolicy};
 
     /// `reqwest` 阻塞客户端。构造一次全进程复用（连接池）。
@@ -414,16 +459,26 @@ mod reqwest_client {
             use std::io::Read as _;
             let mut current = req.url.clone();
             for _ in 0..=req.redirect.hops().min(MAX_REDIRECTS) {
-                let mut builder = self.inner.get(&current);
+                let mut builder = match req.method {
+                    HttpMethod::Get => self.inner.get(&current),
+                    HttpMethod::Post => self.inner.post(&current),
+                };
                 if let Some(t) = req.timeout {
                     builder = builder.timeout(t);
                 }
                 for (name, value) in policy.merged_headers() {
                     builder = builder.header(name.as_str(), value.as_str());
                 }
+                if let Some(body) = &req.body {
+                    builder = builder.body(body.clone());
+                }
                 let res = builder.send().map_err(map_reqwest_err)?;
                 let status = res.status().as_u16();
                 if policy::is_redirect_status(status) {
+                    // POST 不跟随重定向（见 `HttpMethod::Post`）
+                    if req.method == HttpMethod::Post {
+                        return Err(HttpError::Status(status));
+                    }
                     let location = res
                         .headers()
                         .get(reqwest::header::LOCATION)
@@ -591,6 +646,35 @@ mod tests {
         };
         assert!(gunzip_limited(&gz, 16).is_err());
         assert_eq!(gunzip_limited(&gz, 8192).expect("ok").len(), 4096);
+    }
+
+    /// F1-08 / WP-4F：POST JSON 的请求形态——方法、请求体、`Content-Type`、单次尝试；
+    /// 测试桩记下最近一次请求，供「请求体里只有公开检索条件」类断言。
+    #[test]
+    fn post_json_request_carries_method_body_and_content_type() {
+        let body = serde_json::json!({ "page": 1, "text_filter": "火球术" });
+        let req = HttpRequest::post_json("https://x/api", 1024, Duration::from_secs(3), &body);
+        assert_eq!(req.method, HttpMethod::Post);
+        assert_eq!(req.max_attempts, 1);
+        let sent: serde_json::Value =
+            serde_json::from_slice(req.body.as_deref().expect("有请求体")).expect("JSON");
+        assert_eq!(sent, body);
+        assert!(req
+            .fetch_policy()
+            .merged_headers()
+            .contains(&("Content-Type".to_string(), "application/json".to_string())));
+        assert_eq!(
+            HttpRequest::new("https://x/a", 1, Duration::from_secs(1)).method,
+            HttpMethod::Get,
+            "缺省仍是 GET"
+        );
+        let stub = StubHttpClient::new();
+        stub.route_json("https://x/api", &serde_json::json!({ "ok": true }));
+        assert!(stub.fetch_json_limited(&req).is_ok());
+        let seen = stub.last_request("https://x/api").expect("记下了请求");
+        assert_eq!(seen.method, HttpMethod::Post);
+        assert_eq!(seen.body, req.body);
+        assert!(stub.last_request("https://x/none").is_none());
     }
 
     #[test]
