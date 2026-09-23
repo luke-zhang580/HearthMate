@@ -1202,6 +1202,12 @@ impl SettingsStore {
         }
 
         let mut data = default_settings_map();
+        // D-6（WP-3A）：首启口径只压在**全新安装**的出厂值上；已有文件（哪怕缺键）不受影响
+        if fresh {
+            for (k, v) in first_run_overrides() {
+                data.insert(k, v);
+            }
+        }
         for (k, v) in clean {
             data.insert(k, v);
         }
@@ -1563,6 +1569,20 @@ pub fn default_settings_map() -> Map<String, Value> {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     }
+}
+
+/// 全新安装时压在出厂值之上的首启值（D-6，WP-3A）。
+///
+/// 出厂值（[`default_settings_map`]）是与 TS `defaultSettings()` 逐字对拍的冻结参照
+/// （`tests/settings_compat.rs`），也是「读老文件缺键时回落的值」——改它等于连极老版本的
+/// 用户一起改了现状（R2 不允许）。所以首启口径单独放在这里：只在 settings.json **不存在**时
+/// 生效（[`SettingsStore::load`] 的 `fresh`），随首次回写落盘，此后就是普通的用户值。
+#[must_use]
+pub fn first_run_overrides() -> Map<String, Value> {
+    let mut m = Map::new();
+    // D-6：新用户首局不被面板挡住操作——锁定穿透；要看说明时按住 Alt 临时交互（D-12）
+    m.insert("clickThroughLocked".to_string(), Value::Bool(true));
+    m
 }
 
 /// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
@@ -2185,6 +2205,63 @@ mod tests {
         assert_eq!(v["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
         assert_eq!(v["minimizeToTray"], json!(true), "2026-09-19 缺省翻到 true");
         assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
+    }
+
+    /// D-6（WP-3A）：全新安装首启即锁定穿透；已有文件原样保留（R2），缺键的老文件回落出厂值。
+    #[test]
+    fn first_run_locks_click_through_but_existing_files_keep_their_value() {
+        // 1. 全新安装：锁定，且随首次回写落盘（下次启动读的是用户值，不再算首启）
+        let fresh = tempfile::tempdir().expect("临时目录");
+        let s = store_in(fresh.path());
+        assert!(s.flag("clickThroughLocked"), "D-6：首启默认锁定穿透");
+        let on_disk: Value = serde_json::from_str(
+            &std::fs::read_to_string(fresh.path().join("settings.json")).expect("已落盘"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(on_disk["clickThroughLocked"], json!(true));
+        let mut again = store_in(fresh.path());
+        assert!(again.flag("clickThroughLocked"));
+        // 用户解锁后重启：文件已存在，首启口径不得再次生效
+        again
+            .set(&patch(json!({"clickThroughLocked": false})))
+            .expect("写盘");
+        assert!(!store_in(fresh.path()).flag("clickThroughLocked"));
+
+        // 2. 老用户显式 false：原样保留
+        let old = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            old.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "clickThroughLocked": false,
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        assert!(
+            !store_in(old.path()).flag("clickThroughLocked"),
+            "R2：老用户的 false 不被首启口径覆盖"
+        );
+
+        // 3. 老文件缺这个键：不是新安装，回落出厂值 false
+        let legacy = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            legacy.path().join("settings.json"),
+            serde_json::to_string(&json!({"lang": "zh-CN", "overlayOpacity": 0.8}))
+                .expect("序列化"),
+        )
+        .expect("写夹具");
+        assert!(
+            !store_in(legacy.path()).flag("clickThroughLocked"),
+            "缺键的老文件不是新安装"
+        );
+
+        // 4. 出厂值本身不动（与 TS defaultSettings 对拍的冻结参照）
+        assert_eq!(default_settings_map()["clickThroughLocked"], json!(false));
+        assert_eq!(
+            super::first_run_overrides().get("clickThroughLocked"),
+            Some(&json!(true))
+        );
     }
 
     #[test]
