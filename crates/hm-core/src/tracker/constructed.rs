@@ -508,11 +508,7 @@ impl Tracker {
                         && self.cs.my_deck_origin.contains_key(&entity_id)
                         && !self.cs.my_deck_debited.contains(&entity_id)
                     {
-                        if self.cs.my_deck_generated.contains(&entity_id) {
-                            self.dec_created_only(card_id);
-                        } else {
-                            self.dec_remaining(card_id);
-                        }
+                        self.debit_my_deck_card(entity_id, card_id);
                         self.cs.my_deck_debited.insert(entity_id);
                     }
                     self.cs.opp_deck_origin.insert(entity_id, card_id.clone());
@@ -1304,15 +1300,13 @@ impl Tracker {
                 if az {
                     self.cs.my_deck_generated.insert(entity_id);
                 }
-                if self.cs.my_deck_generated.contains(&entity_id) {
-                    self.dec_created_only(card_id);
-                } else {
-                    self.dec_remaining(card_id);
-                }
+                self.debit_my_deck_card(entity_id, card_id);
                 self.cs.my_deck_debited.insert(entity_id);
                 // 补记「获得」标记
                 if zone == "HAND" && controller == self.cs.my_player_id {
-                    let foreign = az || self.dbf_of(card_id).is_none();
+                    let foreign = az
+                        || (!self.cs.my_unresolved_draws.contains_key(&entity_id)
+                            && self.dbf_of(card_id).is_none());
                     if foreign {
                         self.cs.my_hand_gained.insert(
                             entity_id,
@@ -1603,11 +1597,7 @@ impl Tracker {
                     .pending_deck_exit
                     .insert(ev.entity_id, PendingDeckExit { mine: from_mine });
             } else if !self.deck_debited(from_mine).contains(&ev.entity_id) && from_mine {
-                if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                    self.dec_created_only(&ev.card_id);
-                } else {
-                    self.dec_remaining(&ev.card_id);
-                }
+                self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                 self.cs.my_deck_debited.insert(ev.entity_id);
             } else if !self.deck_debited(from_mine).contains(&ev.entity_id) {
                 // 对手的牌离开其牌库且身份已知
@@ -1848,11 +1838,7 @@ impl Tracker {
                 if az_copy {
                     self.cs.my_deck_generated.insert(ev.entity_id);
                 }
-                if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                    self.dec_created_only(&ev.card_id);
-                } else {
-                    self.dec_remaining(&ev.card_id);
-                }
+                self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                 self.cs.my_deck_debited.insert(ev.entity_id);
             }
         }
@@ -1914,7 +1900,10 @@ impl Tracker {
             && (az_copy || (!ev.setup_phase && !ev.during_mulligan))
         {
             let own_draw = ev.from == "DECK" && from_mine;
-            let foreign = az_copy || (own_draw && self.dbf_of(&ev.card_id).is_none());
+            // 卡库还没收录的新卡（B2-09）：不知道是不是卡组里那张，记「未知」而不是「获得·异职业」
+            let unresolved = own_draw && self.cs.my_unresolved_draws.contains_key(&ev.entity_id);
+            let foreign =
+                az_copy || (own_draw && !unresolved && self.dbf_of(&ev.card_id).is_none());
             let original_deck_entity = self.cs.my_deck_origin.contains_key(&ev.entity_id);
             // 并入牌库的备牌区复制（Beatrix，B2-02）在卡组模型里，但按游戏口径不算初始卡组
             let joined_copy = own_draw && self.is_sideboard_joined_copy(ev.entity_id, &ev.card_id);
@@ -2085,11 +2074,7 @@ impl Tracker {
                         .my_deck_origin
                         .insert(ev.entity_id, ev.card_id.clone());
                     if !self.cs.my_deck_debited.contains(&ev.entity_id) {
-                        if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                            self.dec_created_only(&ev.card_id);
-                        } else {
-                            self.dec_remaining(&ev.card_id);
-                        }
+                        self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                         self.cs.my_deck_debited.insert(ev.entity_id);
                     }
                 }
@@ -2907,6 +2892,53 @@ impl Tracker {
         if let Some(e) = self.cs.opp_entries.get_mut(&dbf) {
             if e.remaining < e.initial {
                 e.remaining += 1;
+            }
+        }
+    }
+
+    /// 我方牌库一张牌（身份已知）离库的扣账：生成牌只扣 created；卡组里还有卡库解析不出的新卡、
+    /// 而这张卡库也查不到时（补丁日，B2-09）先记进 `my_unresolved_draws` 不扣——不知道它是不是
+    /// 那一行，等卡库更新后由 [`Tracker::refresh_names`] 重算；其余按卡组条目扣。
+    pub(crate) fn debit_my_deck_card(&mut self, entity_id: i64, card_id: &str) {
+        if self.cs.my_deck_generated.contains(&entity_id) {
+            self.dec_created_only(card_id);
+        } else if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
+            self.cs
+                .my_unresolved_draws
+                .insert(entity_id, card_id.to_string());
+        } else {
+            self.dec_remaining(card_id);
+        }
+    }
+
+    /// 卡组条目里有卡库解析不出的 dbf（补丁日卡库落后，B2-09）。
+    fn deck_has_unresolved_entries(&self) -> bool {
+        self.deck
+            .values()
+            .any(|e| e.remaining > 0 && self.cards.get_by_dbf(e.dbf_id).is_none())
+    }
+
+    /// 卡库换了一份之后重算 `my_unresolved_draws`（B2-09）：现在解析得出、且在卡组里的补扣那一行；
+    /// 解析得出却不在卡组里（或卡组已全部解析、这张仍查不到）的是卡组外的牌，还在手里就补记
+    /// 「获得·异职业」；仍无从判断的留待下次。
+    pub(crate) fn reconcile_unresolved_draws(&mut self) {
+        let pending = std::mem::take(&mut self.cs.my_unresolved_draws);
+        for (entity_id, card_id) in pending {
+            let known = self.cards.get_by_alias(&card_id).is_some();
+            if !known && self.deck_has_unresolved_entries() {
+                self.cs.my_unresolved_draws.insert(entity_id, card_id);
+                continue;
+            }
+            if known && self.dbf_of(&card_id).is_some() {
+                self.dec_remaining(&card_id);
+            } else if self.cs.my_hand.contains_key(&entity_id) {
+                self.cs.my_hand_gained.insert(
+                    entity_id,
+                    HandGained {
+                        card_id,
+                        foreign: true,
+                    },
+                );
             }
         }
     }

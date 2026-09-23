@@ -678,9 +678,13 @@ impl Tracker {
     }
 
     /// 卡牌数据库加载完成后刷新名称显示（TS `refreshNames`）。
+    ///
+    /// 这也是 tracker 的「卡库变更」入口（B2-09）：宿主换了一份卡库（`Engine::set_cards`，
+    /// 补丁日后台刷新 / 手动刷新 / 切语言）后调用，负缓存作废，补丁日记成「未知」的抽牌按新卡库重算。
     pub fn refresh_names(&mut self) {
         self.deck.invalidate_lookup();
         self.cs.opp_dbf_by_card_id.clear();
+        self.reconcile_unresolved_draws();
         self.fire_change();
     }
 

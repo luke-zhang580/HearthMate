@@ -265,6 +265,9 @@ pub struct ConstructedSession {
     pub my_deck_debited: IndexSet<i64>,
     pub opp_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
+    /// 从我方牌库抽到、卡库查不到、而卡组里还有未解析新卡的实体 → cardId（B2-09）。
+    /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
+    pub my_unresolved_draws: IndexMap<i64, String>,
     pub opp_deck_generated: IndexSet<i64>,
     /// 牌库中身份已知的牌（L3/L4），按实体 id 索引。
     pub my_deck_known: IndexMap<i64, DeckKnownEntry>,

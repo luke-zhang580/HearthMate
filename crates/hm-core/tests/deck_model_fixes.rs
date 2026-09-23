@@ -1122,3 +1122,72 @@ fn b2_13_original_deck_card_is_not_counted() {
     assert_eq!(t.cs.my_not_in_deck_played, 0);
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(1));
 }
+
+/* ─────────────── B2-09（tracker 部分）：卡库没收录的新卡 ─────────────── */
+
+/// B2-09：补丁日卡库落后，卡组里的新卡解析不出（`#dbf` 那行）。抽到这张时旧实现标「获得·异职业」、
+/// 永不扣卡组；改为记「未知」（不标获得），卡库更新（`refresh_names`）后重算扣掉那一行。
+#[test]
+fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    t.deck.add(11, 2);
+    t.deck.add(99, 1);
+    feed(&mut t, &[zone(10, "NEW_X", 1, "DECK", "HAND")]);
+    assert!(
+        !t.cs.my_hand_gained.contains_key(&10),
+        "卡组里还有未解析的新卡：查不到的抽牌记「未知」，不标获得 / 异职业"
+    );
+    assert_eq!(
+        t.deck.get(99).map(|e| e.remaining),
+        Some(1),
+        "还扣不了（不知道是哪张）"
+    );
+
+    // 卡库刷新后收录了 NEW_X（dbf 99）
+    t.cards = Box::new(TinyDb {
+        by_id: [card("A", 11, "MINION"), card("NEW_X", 99, "MINION")]
+            .into_iter()
+            .map(|c| (c.id.clone(), c))
+            .collect(),
+    });
+    t.refresh_names();
+    assert_eq!(
+        t.deck.get(99).map(|e| e.remaining),
+        Some(0),
+        "卡库更新后补扣"
+    );
+    assert!(!t.cs.my_hand_gained.contains_key(&10));
+    let hand = t.deck_vm().and_then(|v| v.hand).expect("手牌");
+    assert_eq!(hand[0].gained, None);
+}
+
+/// B2-09：卡库更新后仍对不上卡组（确实是卡组外的牌）→ 补记「获得·异职业」。
+#[test]
+fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    t.deck.add(11, 2);
+    t.deck.add(99, 1);
+    feed(&mut t, &[zone(10, "NEW_Y", 1, "DECK", "HAND")]);
+    t.cards = Box::new(TinyDb {
+        by_id: [
+            card("A", 11, "MINION"),
+            card("NEW_X", 99, "MINION"),
+            card("NEW_Y", 98, "MINION"),
+        ]
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect(),
+    });
+    t.refresh_names();
+    assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(1));
+    assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
+}
+
+/// B2-09：卡组全部解析得出时，查不到的抽牌仍按旧口径标「获得·异职业」。
+#[test]
+fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    t.deck.add(11, 2);
+    feed(&mut t, &[zone(10, "NEW_X", 1, "DECK", "HAND")]);
+    assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
+}
