@@ -49,7 +49,7 @@ interface AuditResult {
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
   parseBlessAllow(text: string): BlessAllow;
-  planAudit(changes: Change[], allow: BlessAllow): AuditPlan;
+  planAudit(changes: Change[], allow: BlessAllow, opts?: { strict?: boolean }): AuditPlan;
   compileRule(text: string): Rule;
   diffPaths(a: unknown, b: unknown, prefix: string, out: DiffEntry[]): DiffEntry[];
   isAllowed(rules: Rule[], entry: DiffEntry): boolean;
