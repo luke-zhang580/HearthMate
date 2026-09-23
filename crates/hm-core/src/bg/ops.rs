@@ -20,10 +20,11 @@ use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
-    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_trinket_card, is_bob_hero_card,
-    is_golden_card_id, looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry,
-    BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX,
-    BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
+    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_hero_placeholder, is_bg_trinket_card,
+    is_bob_hero_card, is_golden_card_id, looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap,
+    BgHeroEntry, BgHeroPower, BgHeroVitals, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession,
+    BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP,
+    MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
@@ -418,7 +419,9 @@ impl BgOps {
         };
         if let Some(eid) = hero_eid {
             if let Some(hero) = self.session.heroes_bg.get_mut(&eid) {
-                hero.hero_card_id = card_id.clone();
+                if !is_bg_hero_placeholder(card_id) {
+                    hero.hero_card_id = card_id.clone();
+                }
             }
         }
         let name = card_name(card.as_ref(), card_id);
@@ -1080,6 +1083,12 @@ impl BgOps {
         if entity_id == 0 {
             return None;
         }
+        // B3-02：占位英雄按「无 cardId 的占位」登记，真英雄到达时走下面的占位迁移
+        let card_id = if is_bg_hero_placeholder(card_id) {
+            ""
+        } else {
+            card_id
+        };
         let mapped_entity_id = if player_id != 0 {
             self.session.bg_player_hero.get(&player_id).copied()
         } else {
@@ -1097,6 +1106,15 @@ impl BgOps {
             let mapped_eid = mapped_entity_id.expect("上一行已判定非空");
             self.migrate_hero_placeholder(mapped_eid, entity_id, card_id, player_id, ctx);
             return Some(entity_id);
+        }
+        // 无身份的英雄（占位英雄、身份未揭示）到达时，该 pid 已有别的占位：并进那一份，
+        // 不另建一条看不见的孤儿条目（B3-02：本地 Player 实体的占位与 PH 占位同属一人）
+        if card_id.is_empty()
+            && mapped_is_placeholder
+            && mapped_entity_id.is_some_and(|eid| eid != entity_id)
+            && !self.session.heroes_bg.contains_key(&entity_id)
+        {
+            return mapped_entity_id;
         }
         if let Some(existing) = self.session.heroes_bg.get_mut(&entity_id) {
             if !card_id.is_empty() && existing.hero_card_id.is_empty() {
@@ -1131,6 +1149,7 @@ impl BgOps {
             ..BgHeroEntry::default()
         };
         self.session.heroes_bg.insert(entity_id, entry);
+        self.apply_pending_hero_vitals(entity_id);
         if player_id != 0 {
             // 匿名真英雄实体到达时先保留已有 Player 占位映射；身份揭示后再原子迁移
             let take_mapping = match mapped_entity_id {
@@ -1229,11 +1248,46 @@ impl BgOps {
         mapped.player_id = player_id;
         mapped.is_next_opponent = player_id > 0 && player_id == self.session.bg_next_opp_pid;
         self.session.heroes_bg.insert(entity_id, mapped);
+        self.apply_pending_hero_vitals(entity_id);
         self.session.bg_player_hero.insert(player_id, entity_id);
         if self.session.bg_my_hero_eid == mapped_eid || player_id == ctx.my_player_id {
             self.session.bg_my_hero_eid = entity_id;
         }
         self.attach_pending_bg_trinkets(entity_id, player_id);
+    }
+
+    /// B3-02：把登记前（手牌期）到达的生命 / 护甲 / 伤害补到英雄条目上。
+    fn apply_pending_hero_vitals(&mut self, entity_id: i64) {
+        let Some(v) = self.session.bg_hero_vitals_pending.shift_remove(&entity_id) else {
+            return;
+        };
+        let Some(hero) = self.session.heroes_bg.get_mut(&entity_id) else {
+            return;
+        };
+        if let Some(health) = v.health {
+            hero.health = health;
+            hero.health_known = true;
+        }
+        if let Some(armor) = v.armor {
+            hero.armor = armor;
+        }
+        if let Some(damage) = v.damage {
+            hero.damage = damage;
+        }
+    }
+
+    /// 手牌期英雄的生命标签先记下（候选英雄上限 4 名，另加少量重掷，容量天然有界）。
+    fn note_pending_hero_vital(&mut self, entity_id: i64, tag: &str, value: i64) {
+        let v: &mut BgHeroVitals = self
+            .session
+            .bg_hero_vitals_pending
+            .entry(entity_id)
+            .or_default();
+        match tag {
+            "HEALTH" => v.health = Some(value),
+            "ARMOR" => v.armor = Some(value),
+            _ => v.damage = Some(value),
+        }
     }
 
     /* ═════════════════════ 标签 ═════════════════════ */
@@ -1268,6 +1322,10 @@ impl BgOps {
                     // 否则第一个候选会被当成「我的英雄」、真选的反被拒收（CR-17）。
                     // 区缺省（日志没给 ZONE）按旧口径放行
                     if zone.as_deref().is_some_and(|z| z != "PLAY") {
+                        // 选定进 PLAY 时日志不重发生命，先记下（B3-02）
+                        if !self.session.heroes_bg.contains_key(entity_id) {
+                            self.note_pending_hero_vital(*entity_id, tag, *value);
+                        }
                         return;
                     }
                     let Some(eid) = self.ensure_bg_hero(*entity_id, card_id, *controller, ctx)
@@ -2962,6 +3020,100 @@ mod tests {
             .map(|x| x.hero_card_id.as_str())
             .collect();
         assert_eq!(mine, vec!["TB_BaconShop_HERO_12"]);
+    }
+
+    fn hero_zone(
+        entity_id: i64,
+        card_id: &str,
+        controller: i64,
+        from: &str,
+        to: &str,
+    ) -> PowerEvent {
+        let mut ev = zone(entity_id, card_id, controller, from, to);
+        if let PowerEvent::Zone { card_type, .. } = &mut ev {
+            *card_type = Some("HERO".to_string());
+        }
+        ev
+    }
+
+    /// B3-02：真实日志的开局形态——本地 Player 实体先挂 `PLAYER_TECH_LEVEL`（建出无 cardId 占位），
+    /// `TB_BaconShop_HERO_PH` 带 HEALTH 进 PLAY，两名候选带印刷 HEALTH 进手牌，选定的那名进 PLAY。
+    /// 占位英雄不是 Bob：候选要收、随从池要记；我方英雄是选定的那名，生命取手牌期的 HEALTH。
+    #[test]
+    fn placeholder_hero_is_neither_bob_nor_my_hero() {
+        let db = FakeDb::default().with("BG_A", "MINION", 1, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        let mut player_tier = tag(14, 1, "", "PLAYER_TECH_LEVEL", 1);
+        if let PowerEvent::EntityTag {
+            card_type, zone, ..
+        } = &mut player_tier
+        {
+            *card_type = Some("PLAYER".to_string());
+            *zone = Some("PLAY".to_string());
+        }
+        h.feed(&db, &player_tier);
+        h.feed(
+            &db,
+            &hero_tag(33, "TB_BaconShop_HERO_PH", "HEALTH", 40, "PLAY"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(33, "TB_BaconShop_HERO_PH", 1, "CREATED", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(91, "TB_BaconShop_HERO_67", "HEALTH", 30, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(91, "TB_BaconShop_HERO_67", 1, "CREATED", "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(93, "TB_BaconShop_HERO_49", "HEALTH", 40, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_tag(93, "TB_BaconShop_HERO_49", "ARMOR", 5, "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(93, "TB_BaconShop_HERO_49", 1, "CREATED", "HAND"),
+        );
+        assert!(!h.ops.is_bg_bob_controller(1), "占位英雄不是 Bob");
+        assert_eq!(h.ops.session().bg_hero_picks.len(), 2, "两名候选都收");
+        h.feed(
+            &db,
+            &hero_zone(91, "TB_BaconShop_HERO_67", 1, "HAND", "GRAVEYARD"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(93, "TB_BaconShop_HERO_49", 1, "HAND", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(33, "TB_BaconShop_HERO_PH", 1, "PLAY", "SETASIDE"),
+        );
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&1),
+            "随从池照记"
+        );
+        assert_eq!(h.ops.session().bg_my_hero_eid, 93);
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let mine: Vec<(&str, i64, i64)> = vm
+            .heroes
+            .iter()
+            .filter(|x| x.is_mine == Some(true))
+            .map(|x| (x.hero_card_id.as_str(), x.health, x.armor))
+            .collect();
+        assert_eq!(mine, vec![("TB_BaconShop_HERO_49", 40, 5)]);
+        assert_eq!(
+            h.ops.session().heroes_bg.len(),
+            1,
+            "占位只有一份，迁移后不留孤儿条目"
+        );
     }
 
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，

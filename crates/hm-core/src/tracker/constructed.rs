@@ -1321,7 +1321,10 @@ impl Tracker {
         };
         if let Some(key) = hero_key {
             if let Some(hero) = self.bg.heroes_bg.get_mut(&key) {
-                hero.hero_card_id = card_id.to_string();
+                // B3-02：占位英雄揭示不覆盖已迁移的真英雄
+                if !crate::bg::session::is_bg_hero_placeholder(card_id) {
+                    hero.hero_card_id = card_id.to_string();
+                }
             }
         }
         if let Some(mine) = self.bg.bg_my_play_minions.get_mut(&entity_id) {

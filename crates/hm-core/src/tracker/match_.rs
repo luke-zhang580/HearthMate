@@ -183,11 +183,16 @@ impl Tracker {
         if self.bg.bg_mode {
             // 战棋 TURN 每个「商店+战斗」循环推进 2
             rec.turns = (turns as f64 / 2.0).ceil() as i64;
+            // B3-02：按 playerId → 英雄的权威映射取（占位迁移后指向真英雄），取不到再退回
+            // 「我方英雄」实体；占位英雄（无 cardId / TB_BaconShop_HERO_PH）不写进战绩。
             let my_hero = self
                 .bg
-                .heroes_bg
-                .values()
-                .find(|h| h.player_id == self.cs.my_player_id);
+                .hero_entry_for_player(self.cs.my_player_id)
+                .or_else(|| self.bg.heroes_bg.get(&self.bg.bg_my_hero_eid))
+                .filter(|h| {
+                    !h.hero_card_id.is_empty()
+                        && !crate::bg::session::is_bg_hero_placeholder(&h.hero_card_id)
+                });
             if let Some(hero) = my_hero {
                 if !hero.hero_card_id.is_empty() {
                     rec.bg_hero_card_id = Some(hero.hero_card_id.clone());

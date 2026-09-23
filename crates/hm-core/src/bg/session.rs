@@ -55,6 +55,14 @@ pub struct BgHeroPower {
     pub entity_id: i64,
 }
 
+/// 英雄实体在登记前就到达的生命值标签（B3-02）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BgHeroVitals {
+    pub health: Option<i64>,
+    pub armor: Option<i64>,
+    pub damage: Option<i64>,
+}
+
 /// 任务奖励实体（TS `bgQuestRewardEids` 的值）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgQuestReward {
@@ -161,6 +169,9 @@ pub struct BgSession {
     pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,
     pub bg_quest_reward_eids: IndexMap<i64, BgQuestReward>,
     pub bg_hero_picks: IndexMap<i64, String>,
+    /// B3-02：英雄候选在手牌里就带了 HEALTH / ARMOR / DAMAGE，选定进 PLAY 时日志不会重发。
+    /// 手牌期被拒收（CR-17）的英雄生命先记在这里，英雄登记时补上（实体 id → 生命 / 护甲 / 伤害）。
+    pub bg_hero_vitals_pending: IndexMap<i64, BgHeroVitals>,
     /// **本包新增**：我方回合镜像。
     ///
     /// TS 侧这个值住在 `cs.game.myTurn`，而 `tracker.ts` 的 `onTurn` 在调用 bg 之前
@@ -285,13 +296,24 @@ pub fn looks_like_bg_hero(card_id: &str) -> bool {
     card_id.starts_with("BGDUO_HERO") || card_id.starts_with("BG_Hero")
 }
 
+/// 本地玩家开局先拿到的占位英雄（B3-02）：真实日志里它以 `CONTROLLER = 本地` 进 PLAY，
+/// 选定英雄后移到 SETASIDE。酒馆座位那边也有一份（在 SETASIDE）。
+pub const BG_HERO_PLACEHOLDER: &str = "TB_BaconShop_HERO_PH";
+
+/// 占位英雄：只占住「我方英雄」这个槽，身份等真英雄到达后迁移（B3-02）。
+#[must_use]
+pub fn is_bg_hero_placeholder(card_id: &str) -> bool {
+    card_id == BG_HERO_PLACEHOLDER
+}
+
 /// 该 pid 的英雄是不是酒馆老板 Bob（TS `isBgBobController` 的判定部分）。
+///
+/// B3-02：占位英雄 `TB_BaconShop_HERO_PH` **不是** Bob——以前把它算进来，本地玩家开局就被判成
+/// 酒馆老板，英雄候选、随从池占用一概跳过，「商店」变成我方场上。
 #[must_use]
 pub fn is_bob_hero_card(card_id: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    card_id == "TB_BaconShopBob"
-        || card_id == "TB_BaconShop_HERO_PH"
-        || re(&RE, r"(?i)BaconShopBob").is_match(card_id)
+    card_id == "TB_BaconShopBob" || re(&RE, r"(?i)BaconShopBob").is_match(card_id)
 }
 
 /// 本局异常卡（TS `isBgAnomalyCard`）：卡库类型优先，类型未知时才用 id 形态兜底。
@@ -377,7 +399,10 @@ mod tests {
         assert!(!looks_like_bg_hero("BG22_001"));
         assert!(!looks_like_bg_hero(""));
         assert!(is_bob_hero_card("TB_BaconShopBob"));
-        assert!(is_bob_hero_card("TB_BaconShop_HERO_PH"));
+        assert!(is_bob_hero_card("TB_BaconShopBob_SKIN_A"));
+        // B3-02：占位英雄不是 Bob
+        assert!(!is_bob_hero_card("TB_BaconShop_HERO_PH"));
+        assert!(is_bg_hero_placeholder("TB_BaconShop_HERO_PH"));
         assert!(!is_bob_hero_card("TB_BaconShop_HERO_01"));
     }
 

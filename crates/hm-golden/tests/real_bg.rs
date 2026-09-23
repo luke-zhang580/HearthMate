@@ -166,3 +166,189 @@ fn game_turn_follows_game_entity_turn() {
     assert!(!r.pool().tiers.is_empty(), "战棋局随从池 VM 非空");
     assert!(r.bg().heroes.iter().all(|h| !h.hero_card_id.is_empty()));
 }
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+fn my_hero_ids(bg: &BgVM) -> Vec<String> {
+    bg.heroes
+        .iter()
+        .filter(|h| h.is_mine == Some(true))
+        .map(|h| h.hero_card_id.clone())
+        .collect()
+}
+
+/// B3-02：本地玩家开局拿到的 `TB_BaconShop_HERO_PH` 是占位，不是 Bob 也不是「我的英雄」。
+/// 139963 第 159–202 行 4 名候选进我方手牌（273–278 行的三选一 Choices 同样列出这 4 名）。
+#[test]
+fn hero_picks_are_offered_while_placeholder_is_in_play() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let mut r = Replay::open("real-bg-139963-pick");
+    r.feed_through(usize::MAX);
+    let picks: Vec<String> = r
+        .bg()
+        .hero_picks
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.hero_card_id)
+        .collect();
+    assert_eq!(
+        sorted(picks),
+        sorted(vec![
+            "TB_BaconShop_HERO_23".into(),
+            "TB_BaconShop_HERO_67".into(),
+            "TB_BaconShop_HERO_49_SKIN_A".into(),
+            "BG22_HERO_003".into(),
+        ]),
+        "英雄候选"
+    );
+    assert!(
+        r.bg()
+            .heroes
+            .iter()
+            .all(|h| h.hero_card_id != "TB_BaconShop_HERO_PH"),
+        "占位英雄不上屏"
+    );
+}
+
+/// B3-02：选定的英雄（139963 第 445 行 93 号进 PLAY）才是我方英雄，战绩也记它。
+#[test]
+fn chosen_hero_replaces_placeholder_everywhere() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    for (case, hero) in [
+        ("real-bg-139963", "TB_BaconShop_HERO_49_SKIN_A"),
+        ("real-bg-36393", "TB_BaconShop_HERO_38"),
+        ("real-bg-duo-206605", "TB_BaconShop_HERO_15"),
+    ] {
+        let mut r = Replay::open(case);
+        r.feed_through(usize::MAX);
+        assert_eq!(
+            my_hero_ids(&r.bg()),
+            vec![hero.to_string()],
+            "{case}: 我方英雄行"
+        );
+        let rec = &r.records()[0];
+        assert_eq!(
+            rec.bg_hero_card_id.as_deref(),
+            Some(hero),
+            "{case}: 战绩英雄"
+        );
+    }
+}
+
+/// B3-02：真英雄被当重复拒收时生命不跟踪——36393 的本地英雄 78 号 DAMAGE 一路涨到 52
+/// （40 血，第 4 名出局）。以前血线恒为占位的 40。
+#[test]
+fn chosen_hero_health_is_tracked_to_elimination() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let mut r = Replay::open("real-bg-36393");
+    r.feed_through(usize::MAX);
+    let bg = r.bg();
+    let mine = bg
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("我方英雄行");
+    assert_eq!(mine.health, 0, "DAMAGE 52 ≥ HEALTH 40：出局");
+    assert_eq!(mine.effective_health, None, "出局后没有有效生命");
+    let curve = bg.hp_curve.unwrap_or_default();
+    assert!(
+        curve.iter().any(|p| p.mine > 0 && p.mine < 40),
+        "中途掉过血：{curve:?}"
+    );
+}
+
+/// B3-02：随从池占用只记我方 PLAY + HAND 的随从。139963 第 12982 行（第 9 回合商店末尾）
+/// 我方场上 BGS_055×2、BG21_029、BGS_001、BG_TID_713×2、BGS_127，手牌空（gt.py 核对）。
+#[test]
+fn pool_holding_matches_board_in_shop_phase() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let mut r = Replay::open("real-bg-139963-shop");
+    r.feed_through(usize::MAX);
+    // 2022 年的随从多数已不在随包卡库（2026）的池里，直接核对占用记账本身
+    let mut seen: Vec<(String, i64)> = r
+        .tracker
+        .bg
+        .bg_pool_seen
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec![
+            ("BG21_029".to_string(), 1),
+            ("BGS_001".to_string(), 1),
+            ("BGS_055".to_string(), 2),
+            ("BGS_127".to_string(), 1),
+            ("BG_TID_713".to_string(), 2),
+        ]
+    );
+}
+
+/// 手动排查用：`DBG_CASE=<case> DBG_LINES=12982,20506 cargo test -p hm-golden --test real_bg
+/// dump_bg_session -- --ignored --nocapture`，在给定行号打印战棋会话的关键内部字段。
+#[test]
+#[ignore = "手动排查用，见文档注释"]
+fn dump_bg_session() {
+    let case = std::env::var("DBG_CASE").unwrap_or("real-bg-139963-shop".into());
+    let stops: Vec<usize> = std::env::var("DBG_LINES")
+        .unwrap_or("12982".into())
+        .split(',')
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let mut r = Replay::open(&case);
+    for s in stops {
+        r.feed_through(s);
+        let b = &r.tracker.bg;
+        println!(
+            "== {s} inCombat={} collecting={} frozen={} myHero={} nextOpp={} playerHero={:?}",
+            b.bg_in_combat,
+            b.bg_board_collecting,
+            b.bg_board_frozen,
+            b.bg_my_hero_eid,
+            b.bg_next_opp_pid,
+            b.bg_player_hero
+        );
+        println!("   held={:?}", b.bg_pool_held);
+        println!(
+            "   myPlay={:?}",
+            b.bg_my_play_minions
+                .iter()
+                .map(|(k, v)| (*k, v.card_id.clone()))
+                .collect::<Vec<_>>()
+        );
+        println!(
+            "   shop={:?}",
+            b.bg_shop
+                .iter()
+                .map(|(k, v)| (*k, v.card_id.clone()))
+                .collect::<Vec<_>>()
+        );
+        println!(
+            "   heroes={:?}",
+            b.heroes_bg
+                .values()
+                .map(|h| (
+                    h.entity_id,
+                    h.player_id,
+                    h.hero_card_id.clone(),
+                    h.health,
+                    h.damage,
+                    h.place
+                ))
+                .collect::<Vec<_>>()
+        );
+        println!("   game myTurn={} turn={}", r.game().my_turn, r.game().turn);
+    }
+}
