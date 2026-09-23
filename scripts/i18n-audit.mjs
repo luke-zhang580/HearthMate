@@ -47,6 +47,7 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'school.', source: 'src/renderer/src/overlayHud.ts' },
   { prefix: 'secretTrig.', source: 'src/renderer/src/overlayHud.ts' },
   { prefix: 'settings.counter.', source: 'src/renderer/src/app.ts' },
+  { prefix: 'settings.hsPath.reject.', source: 'src/renderer/src/appSettings.ts' },
   {
     prefix: 'skin.',
     keys: ['skin.badExt', 'skin.empty', 'skin.tooBig'],
