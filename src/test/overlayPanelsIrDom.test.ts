@@ -89,6 +89,28 @@ const bgSession = {
 
 const bgGame = { inGame: true, turn: 3, myTurn: true, gameType: 'GT_BATTLEGROUNDS' };
 
+const card = (cardId: string, name: string, cost: number) => ({
+  cardId,
+  name,
+  cost,
+  remaining: 1,
+  initial: 1,
+});
+
+const deckOf = (cards: ReturnType<typeof card>[]) => ({
+  name: '测试卡组',
+  code: 'AAA',
+  source: 'manual',
+  unknownCount: 0,
+  sideboards: [],
+  createdCards: [],
+  cards,
+  totalRemaining: cards.length,
+  handSize: 0,
+  topKnown: [],
+  bottomKnown: [],
+});
+
 test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', async (t) => {
   await withDom(hostBodyHtml('overlay'), async (ctx) => {
     const h = await boot(ctx, baseState());
@@ -206,6 +228,65 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
         h.show(bgState({}));
         assert.ok(alert().classList.contains('hidden'), '告警消除后告警行没收起');
         h.show(baseState());
+      },
+    );
+
+    await t.test(
+      'IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层',
+      async () => {
+        h.bridge.reply('getCardDetails', (cardId) =>
+          Promise.resolve({
+            card: { cardId, name: String(cardId), cost: 1 },
+            related: [],
+            parents: [],
+          }),
+        );
+        const withDeck = (locked: boolean): AppState =>
+          baseState({
+            deck: deckOf([card('C_A', '甲', 1), card('C_B', '乙', 2)]) as never,
+            settings: { clickThroughLocked: locked },
+          });
+        const pop = (): HTMLElement => h.el('#card-pop');
+        const pin = async (): Promise<void> => {
+          h.el('#deck-body .row[data-deck-main][data-card-id="C_A"]').click();
+          await flush();
+          assert.equal(pop().classList.contains('hidden'), false, '点击卡牌行没弹出大图');
+          assert.ok(pop().classList.contains('is-pinned'), '点击卡牌行没固定大图');
+        };
+        h.show(withDeck(false));
+
+        // ① 托盘 / 主窗锁定（宿主翻设置后推帧）：图例、工具弹层、固定的大图都要收起——
+        //    锁定后窗口整体穿透，它们等不来点击，也等不来 mouseout
+        h.el('#deck-panel [data-tool="legend"]').click();
+        assert.equal(pop().classList.contains('hidden'), false, '图例没打开');
+        h.show(withDeck(true));
+        assert.ok(pop().classList.contains('hidden'), '锁定后图例还挂在游戏画面上');
+
+        h.show(withDeck(false));
+        h.el('#deck-panel [data-tool="adjust"]').click();
+        assert.equal(h.el('#deck-tools-pop').classList.contains('hidden'), false, '调整弹层没开');
+        h.show(withDeck(true));
+        assert.ok(h.el('#deck-tools-pop').classList.contains('hidden'), '锁定后工具弹层关不掉');
+
+        h.show(withDeck(false));
+        await pin();
+        h.show(withDeck(true));
+        assert.ok(pop().classList.contains('hidden'), '锁定后固定的卡图大图关不掉');
+
+        // ② 锁定热键：宿主先翻设置再推事件，事件可能先于新一帧到达——当场就要收起
+        h.show(withDeck(false));
+        await pin();
+        h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+        assert.ok(pop().classList.contains('hidden'), '锁定热键没收起固定的卡图大图');
+        h.show(withDeck(true));
+
+        // ③ 没有锁定翻转的帧不收（解锁正是为了交互）
+        h.show(withDeck(false));
+        await pin();
+        h.show(withDeck(false));
+        assert.equal(pop().classList.contains('hidden'), false, '没有锁定翻转却收起了大图');
+        h.show(baseState());
+        await flush();
       },
     );
 
