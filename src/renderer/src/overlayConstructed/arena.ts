@@ -16,6 +16,40 @@ import { setTip } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';
 import { addMarks, icon } from './ui.js';
 
+/**
+ * 选秀期没有可用候选时舞台上的一句原因（F2-10）：此前全屏悬浮层整片隐藏（「不挡画面」），
+ * 权限被拒 / 偏移失配 / 读不到候选在游戏里都表现为「什么都没有」。原因按可操作性排：
+ * 没开内存读取 → 权限被拒 → 偏移可能失配 → 读不到候选 → 仍在等待。
+ */
+function arenaDraftMissReason(state: AppState): string {
+  const mr = state.hs.memReader;
+  if (!state.settings.memoryReaderEnabled) return t('overlay.arenaDraftNeedMemory');
+  if (mr?.accessDenied) return t('arena.missAccessDenied');
+  if (mr?.offsetsSuspect) return t('arena.missOffsets');
+  if (mr?.arenaMiss) return t('arena.missNoCandidates');
+  return t('arena.offerWaiting');
+}
+
+/** 舞台只留一枚原因胶囊（`.arena-draft-miss`）：穿透、不占换牌区，配主窗参考榜指引 */
+function renderArenaDraftMiss(stage: HTMLElement, reason: string, fontScale: number): void {
+  const options = document.getElementById('arena-draft-options');
+  if (!options) return;
+  ui.arenaDraftPanel?.classList.add('hidden');
+  stage.classList.remove('hidden');
+  stage.setAttribute('aria-hidden', 'false');
+  stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
+  layoutArenaDraftStage(stage);
+  options.innerHTML = '';
+  const pill = document.createElement('div');
+  pill.className = 'arena-draft-miss';
+  pill.setAttribute('role', 'status');
+  pill.append(icon('i-info-f'));
+  const text = document.createElement('span');
+  text.textContent = `${reason} · ${t('arena.missRefHint')}`;
+  pill.append(text);
+  options.append(pill);
+}
+
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
   const stage = ui.arenaDraftStage;
@@ -285,6 +319,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   if (underCards && liveStage && !liveStage.classList.contains('hidden')) {
     layoutArenaDraftStage(liveStage);
   }
+  const missReason = arenaDraftMissReason(state);
   const fp = contentFp({
     lang: state.lang,
     offer,
@@ -292,6 +327,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
     cloud: !!state.settings.cloudStatsEnabled,
     underCards,
     fontScale,
+    missReason,
   });
   if (fp === lastFp.arena) return { drafting: true, dirty: false };
   lastFp.arena = fp;
@@ -299,8 +335,9 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   if (underCards) {
     if (offer && renderArenaDraftUnderCards(offer, fontScale))
       return { drafting: true, dirty: true };
-    // 全屏：尚未读到三张父卡时不挡画面（侧车等待中）
-    hideArenaDraftUi();
+    // 全屏：尚未读到三张父卡时只出一枚原因胶囊（F2-10），不再整片隐藏
+    if (liveStage) renderArenaDraftMiss(liveStage, missReason, fontScale);
+    else hideArenaDraftUi();
     return { drafting: true, dirty: true };
   }
   renderArenaDraftListPanel(offer, fontScale);

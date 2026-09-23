@@ -405,7 +405,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 | 概率不可靠（drawOddsUnreliable） | unknown | 卡组页 `.note.unknown` + 悬浮层 pct 变 `--hm-unknown` + 「≤」 | 「抽牌概率不可靠 · 卡组与手牌不一致」 | pct 占位保留 34px |
 | 不支持模拟（战棋） | unknown | 结果条变虚线 + ? + 6 字原因 | 「不支持 · 双人模式」 | 不显示伪胜率 |
 | 未知牌 / 对手牌库推算不可靠 | unknown | 行尾「≤N」`--hm-text-2` + sep 前 ? | 「推算 ×12 · 已见 4」 | — |
-| 侧车未读到（内存侧车开但无数据） | unknown | 竞技场 / 战棋空态 | 「内存侧车未读到数据 · 重启炉石后重试」 | `.kv-act`「重试」 |
+| 侧车未读到（内存侧车开但无数据） | unknown | 竞技场 / 战棋空态；全屏选秀舞台出一枚原因胶囊 `.arena-draft-miss`（不再整片隐藏） | 按原因分说：「无权读取炉石进程」（`memReader.accessDenied`：炉石 / 战网以管理员运行或安全软件拦截）/「偏移可能已随补丁失配」/「没拿到三张候选」（`memReader.arenaMiss`，诊断串进状态页悬停）· 配「主窗「竞技场」页有高胜率选牌参考」 | `.kv-act`「重试」（F2-10） |
 | 侧车未开 / 云统计关 | info | dim 空态 + 深链 | 「需要开启内存侧车才能显示三选一」 | 按钮「去开启」→ `#set-memory-reader` 1.2s 高亮 |
 | 需重启炉石（logConfig.changed） | warn | 状态页行 + 引导第 2 步 | 「已写入 · 炉石启动早于写入，需要重启炉石才开始记录」 | `.kv-act`「我已重启」触发当场重探；主进程按**炉石进程创建时间 vs 写入时间**判定，检测到新进程后自动变 ok，文件已合规不算数（F2-01） |
 | 炉石在跑却无对局日志（logsSilent） | warn | 状态页日志配置行 + 引导第 2 步 | 「炉石在运行但没有输出对局日志：请完全退出炉石后重新打开」 | 炉石启动满 60 s、最新会话目录无 Power.log 与 LoadingScreen.log 才报（F2-01） |

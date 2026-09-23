@@ -191,6 +191,8 @@ pub fn hearthstone_pid() -> Option<u32> {
     match hm_memory::proc::find_hearthstone() {
         hm_memory::proc::FindOutcome::Attached(a) => Some(a.pid),
         hm_memory::proc::FindOutcome::ProcessOnly(pid) => Some(pid),
+        // 打不开进程（权限）也照样有 pid：进程探测 / 跟窗只要 pid（F2-10）
+        hm_memory::proc::FindOutcome::Denied(pid) => Some(pid),
         hm_memory::proc::FindOutcome::NotRunning => None,
     }
 }

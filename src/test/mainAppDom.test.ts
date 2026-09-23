@@ -454,6 +454,29 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test(
+      '内存读取降级（F2-10）：权限被拒 / 没读到候选各有自己的说法，不再说「炉石未运行」',
+      () => {
+        h.show(baseState({ hs: { memReader: { attached: false, accessDenied: true } } }));
+        const row = h.el('#st-mem').closest('.kv') as unknown as HTMLElement;
+        assert.equal(h.text('#st-mem'), ZH['status.memReader.accessDenied']);
+        assert.ok(row.classList.contains('warn'));
+        assert.doesNotMatch(h.text('#st-mem'), /未运行/);
+        h.show(
+          baseState({ hs: { memReader: { attached: true, arenaMiss: 'DraftDisplay:noInst' } } }),
+        );
+        assert.ok(
+          h.text('#st-mem').includes(ZH['status.memReader.arenaMiss']!),
+          `没说出选秀读取失败：${h.text('#st-mem')}`,
+        );
+        assert.ok(row.classList.contains('warn'));
+        assert.ok(
+          (row.querySelector('.v')?.getAttribute('data-tip') ?? '').includes('DraftDisplay'),
+        );
+        h.show(baseState());
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });

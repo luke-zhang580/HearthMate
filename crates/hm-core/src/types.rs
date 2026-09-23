@@ -2164,6 +2164,12 @@ contract! {
         /// A-01 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_deck_frame_stats: Option<IndexMap<String, ArenaDeckFrameStat>>,
+        /// 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub access_denied: Option<bool>,
+        /// 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_miss: Option<String>,
     }
 }
 

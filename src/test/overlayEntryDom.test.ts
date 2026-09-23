@@ -304,6 +304,34 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       mouse(ctx, btn, 'mouseout');
     });
 
+    await t.test(
+      '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',
+      () => {
+        const drafting = (over: Record<string, unknown>, settings: Record<string, unknown> = {}) =>
+          baseState({
+            hs: { scene: 'DRAFT', ...over },
+            settings,
+          });
+        const pill = (): HTMLElement | null =>
+          ctx.document.querySelector(
+            '#arena-draft-stage .arena-draft-miss',
+          ) as unknown as HTMLElement | null;
+        h.show(drafting({ memReader: { attached: true, arenaMiss: 'DraftDisplay:noInst' } }));
+        const stage = h.el('#arena-draft-stage');
+        assert.equal(stage.classList.contains('hidden'), false, '没有候选时舞台整片隐藏了');
+        assert.ok(pill(), '缺原因胶囊');
+        const text = (pill()!.textContent ?? '').trim();
+        assert.ok(text.includes(ZH['arena.missNoCandidates']!), text);
+        assert.ok(text.includes(ZH['arena.missRefHint']!), `缺主窗参考榜指引：${text}`);
+        h.show(drafting({ memReader: { attached: false, accessDenied: true } }));
+        assert.ok((pill()?.textContent ?? '').includes(ZH['arena.missAccessDenied']!));
+        h.show(drafting({}, { memoryReaderEnabled: false }));
+        assert.ok((pill()?.textContent ?? '').includes(ZH['overlay.arenaDraftNeedMemory']!));
+        h.show(baseState({ deck: deck('AAA') as never }));
+        assert.ok(h.el('#arena-draft-stage').classList.contains('hidden'), '离开选秀要收起');
+      },
+    );
+
     await sleep(30);
   });
 });

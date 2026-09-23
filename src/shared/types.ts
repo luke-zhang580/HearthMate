@@ -1172,6 +1172,10 @@ export interface HsVM {
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
+    /** 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10） */
+    accessDenied?: boolean;
+    /** 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10） */
+    arenaMiss?: string;
   };
   /**
    * 侧车上报的炉石窗口（协议 v2 §4）：矩形已由主进程经 screen.screenToDipRect 转成 DIP。

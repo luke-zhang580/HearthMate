@@ -1494,6 +1494,9 @@ function renderStatus(): void {
       setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
       setV('#st-mem', mr.error, 'err', retryAct);
+    } else if (mr.accessDenied) {
+      // F2-10：权限被拒（炉石 / 战网以管理员运行、安全软件拦截）此前也说成「炉石未运行」
+      setV('#st-mem', t('status.memReader.accessDenied'), 'warn', retryAct);
     } else if (!mr.attached) {
       setV('#st-mem', t('status.memReader.detached'), 'warn', retryAct);
     } else {
@@ -1503,7 +1506,11 @@ function renderStatus(): void {
       if (typeof mr.bgRating === 'number')
         bits.push(fmt('status.memReader.bgRating', { n: mr.bgRating }));
       if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
-      setV('#st-mem', bits.join(' · '), mr.offsetsSuspect ? 'warn' : 'ok');
+      // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
+      if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
+      const warn = !!mr.offsetsSuspect || !!mr.arenaMiss;
+      setV('#st-mem', bits.join(' · '), warn ? 'warn' : 'ok');
+      if (mr.arenaMiss) setTip($('#st-mem'), `${bits.join(' · ')}\n${mr.arenaMiss}`);
     }
   } else {
     memRow.classList.add('hidden');

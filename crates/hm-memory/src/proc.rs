@@ -42,14 +42,33 @@ pub enum FindOutcome {
     Attached(Box<Attached>),
     /// 进程在但 mono 尚未加载（v1：pid 有值、attached=false）
     ProcessOnly(u32),
+    /// 进程在，但每个候选都 `OpenProcess` 被拒（ERROR_ACCESS_DENIED）：炉石 / 战网以管理员运行、
+    /// 或安全软件拦了 `PROCESS_VM_READ`（F2-10：此前与「未加载 mono」混成一种）
+    Denied(u32),
     NotRunning,
+}
+
+/// 候选进程都没附着上时该报哪一种（跨平台纯函数，便于在非 Windows 上测）：
+/// 一个都没打开、且至少一个是被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
+#[must_use]
+pub fn unattached_outcome(
+    first_pid: u32,
+    opened_any: bool,
+    denied_pid: Option<u32>,
+) -> FindOutcome {
+    match denied_pid {
+        Some(pid) if !opened_any => FindOutcome::Denied(pid),
+        _ => FindOutcome::ProcessOnly(first_pid),
+    }
 }
 
 #[cfg(windows)]
 mod imp {
     use super::*;
     use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, MAX_PATH};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, MAX_PATH,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
     };
@@ -271,10 +290,17 @@ mod imp {
         let Some(&first) = pids.first() else {
             return FindOutcome::NotRunning;
         };
+        let mut opened_any = false;
+        let mut denied: Option<u32> = None;
         for pid in pids {
             let Some(mem) = ProcMem::open(pid) else {
+                // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话（F2-10）
+                if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                    denied.get_or_insert(pid);
+                }
                 continue;
             };
+            opened_any = true;
             // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）
             if process_age_sec(&mem).unwrap_or(0) < MIN_PROCESS_AGE_SEC {
                 continue;
@@ -295,8 +321,8 @@ mod imp {
                 unity_version,
             }));
         }
-        // 进程在但尚未加载 mono
-        FindOutcome::ProcessOnly(first)
+        // 进程在但尚未加载 mono；或者全部被拒
+        super::unattached_outcome(first, opened_any, denied)
     }
 
     pub fn process_alive(mem: &ProcMem) -> bool {
@@ -392,6 +418,23 @@ mod tests {
         // host 上的占位实现：既不会误报附着，也不会 panic
         assert!(matches!(find_hearthstone(), FindOutcome::NotRunning));
         assert!(ProcMem::open(1).is_none());
+    }
+
+    /// F2-10：全部被拒才报 Denied；打开过任何一个（只是还没加载 mono）仍是 ProcessOnly。
+    #[test]
+    fn unattached_outcome_separates_access_denied() {
+        assert!(matches!(
+            unattached_outcome(7, false, Some(7)),
+            FindOutcome::Denied(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, true, Some(9)),
+            FindOutcome::ProcessOnly(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, false, None),
+            FindOutcome::ProcessOnly(7)
+        ));
     }
 
     #[test]

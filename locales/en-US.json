@@ -68,7 +68,7 @@
   "status.memReader": "Memory sidecar",
   "status.memReader.pending": "Starting…",
   "status.memReader.attached": "Attached",
-  "status.memReader.detached": "Not attached (Hearthstone not running or mono not loaded)",
+  "status.memReader.detached": "Not attached (Hearthstone is not running, or still starting / loading)",
   "cards.ready": "{count} cards loaded ({locale})",
   "cards.downloading": "Loading card data…",
   "cards.downloadingBytes": "Loading card data… · {received}",
@@ -1437,5 +1437,11 @@
   "settings.restoreGuide.body1": "1. On the Status page click “Restore from backup” and pick a backup folder (hearthmate-backup-… inside the backups folder of the data directory; the “Back up data” button saves there too). HearthMate stages the backup, restarts automatically and swaps it in before loading any data.",
   "settings.restoreGuide.body2": "2. “Clear all matches” backs up first: if backups contains a backup marked pre-clear, restore it as in step 1; older versions left the pre-clear copies in the data directory (named like matches.pre-clear-<time>.json) — quit HearthMate first, then rename them back (matches.json, …).",
   "settings.restoreGuide.body3": "3. Not sure which backups exist? Click “Open backup folder” below. If restoring fails, use “Export diagnostics” on the Status page and report it. Arena runs are never affected by clearing.",
-  "settings.restoreGuide.goStatus": "Restore on the Status page"
+  "settings.restoreGuide.goStatus": "Restore on the Status page",
+  "status.memReader.accessDenied": "No permission to read Hearthstone (is it or Battle.net running as administrator?): run HearthMate with the same rights, or allow it in your security software",
+  "status.memReader.arenaMiss": "Could not read the three draft picks (offsets may be out of date; hover for details)",
+  "arena.missAccessDenied": "No permission to read Hearthstone, so the three picks cannot be read",
+  "arena.missOffsets": "Memory offsets may be out of date after a patch; picks cannot be read yet",
+  "arena.missNoCandidates": "The memory reader did not get the three picks",
+  "arena.missRefHint": "see “Top draft picks” on the Arena page of the main window"
 }

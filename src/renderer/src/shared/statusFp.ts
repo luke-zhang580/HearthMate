@@ -21,6 +21,8 @@ interface StatusHsLike {
     attached: boolean;
     error?: string;
     offsetsSuspect?: boolean;
+    accessDenied?: boolean;
+    arenaMiss?: string;
     /** 以下都是每秒抖动的展示值 */
     scene?: number;
     rank?: string;
@@ -41,6 +43,9 @@ export function sidebarStatusHsSlice<T extends StatusHsLike>(hs: T): unknown {
           attached: memReader.attached,
           error: memReader.error,
           offsetsSuspect: memReader.offsetsSuspect,
+          // F2-10：这两项也决定 `#st-mem` 的 warn
+          accessDenied: memReader.accessDenied,
+          arenaMiss: !!memReader.arenaMiss,
         }
       : null,
   };

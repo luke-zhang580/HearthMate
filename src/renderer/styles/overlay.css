@@ -1476,6 +1476,25 @@ body.solo-panel .resize-grip {
   pointer-events: none;
 }
 
+/* 选秀期没有可用候选时的原因胶囊（F2-10）：横跨三列、贴评分区上沿居中，穿透不挡游戏 */
+.arena-draft-options > .arena-draft-miss {
+  grid-column: 1 / -1;
+  align-self: start;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hm-line-strong);
+  background: var(--hm-base-elevated);
+  color: var(--hm-text-2);
+  font-size: calc(0.8em * var(--arena-draft-font-scale, 1));
+  line-height: 1.3;
+  pointer-events: none;
+}
+
 .arena-draft-card-widget {
   display: flex;
   flex-direction: column;

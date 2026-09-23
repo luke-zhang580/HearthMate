@@ -783,7 +783,14 @@ test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（
     assert.deepEqual(slice[key], (hs as Record<string, unknown>)[key], `${key} 不该被切掉`);
   }
   assert.equal('scene' in slice, false, '场景只写正文，不进侧栏口径');
-  assert.deepEqual(slice.memReader, { attached: true, error: undefined, offsetsSuspect: false });
+  // accessDenied / arenaMiss（F2-10）同样决定 `#st-mem` 的 warn；arenaMiss 只留有无（诊断串会变）
+  assert.deepEqual(slice.memReader, {
+    attached: true,
+    error: undefined,
+    offsetsSuspect: false,
+    accessDenied: undefined,
+    arenaMiss: false,
+  });
 
   // 只有抖动字段变化时，切片必须一模一样（这是 U6 想省掉的那一类重建）
   const jittered = {
