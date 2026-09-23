@@ -789,14 +789,19 @@ impl HttpOverlayIntegration {
                 // cfg 比较，切语言也走「stop() 再在同一端口上重新 bind()」，而 stop() 只发
                 // 关闭信号、不等旧的 serve 任务真正退出释放端口，紧跟着的 bind() 会跟旧监听
                 // 抢同一个端口（Windows 不设 SO_REUSEADDR，Linux 上旧监听存活时同样 EADDRINUSE）。
-                let same_endpoint = r.cfg.enabled == cfg.enabled
-                    && r.cfg.port == cfg.port
-                    && r.cfg.token == cfg.token;
+                //
+                // 端口「没变」有两种：请求值与上次相同；或上次请求 0（内核选端口）、这次请求的
+                // 正是已绑定的那个（设置页把界面显示的实际端口填回去）。后者监听就在那个端口上，
+                // 重启只会跟自己抢端口；原地接受并把请求值记成新的，下次走上面的幂等快路径。
+                let same_port = r.cfg.port == cfg.port || cfg.port == r.bound_port;
+                let same_endpoint =
+                    r.cfg.enabled == cfg.enabled && same_port && r.cfg.token == cfg.token;
                 if same_endpoint {
                     if let Ok(mut slot) = r.lang.write() {
                         *slot = cfg.lang;
                     }
                     r.cfg.lang = cfg.lang;
+                    r.cfg.port = cfg.port;
                     return Ok(());
                 }
             }
@@ -1465,6 +1470,9 @@ mod tests {
     /// `current_thread` 运行时且循环体里没有任何 `.await`：旧的 `serve` 任务永远得不到
     /// 一次调度机会去让出端口，紧跟着的 `bind()` 必然撞见「端口被自己占着」
     /// （Windows 不设 `SO_REUSEADDR`，Linux 上旧监听存活时同样 `EADDRINUSE`）。
+    ///
+    /// 首次按端口 0 启动、再把实际端口填回 `cfg`：「请求 0 → 请求已绑定的那个端口」也是
+    /// 同一个端点，不能当成换端口去重绑（集成门禁 r4 第 0 次循环即撞 `EADDRINUSE`）。
     #[tokio::test]
     async fn switching_lang_does_not_restart_the_listener() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
