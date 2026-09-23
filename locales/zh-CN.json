@@ -1513,5 +1513,16 @@
   "about.source.blizzard": "《炉石传说》的卡牌名称、文本、卡图与游戏数据版权归暴雪娱乐所有；本应用为个人自用项目，与暴雪无关联，也未获其认可。",
   "about.feedbackTitle": "反馈",
   "about.feedbackHow": "遇到问题：在状态页点「导出诊断包」（日志 + 脱敏设置），连同复现步骤一起交给维护者；配置了发行来源时也可在发行页提交问题。",
-  "about.feedback": "导出诊断包"
+  "about.feedback": "导出诊断包",
+  "bg.offer.trinket": "饰品选择",
+  "bg.offer.darkGift": "黑暗赠礼",
+  "bg.offer.hint": "选取后的平均名次与选取率。云端：Firestone 公开统计（{mmr} · {time}；数据归 Firestone / Zero-to-Heroes 所有，未获授权，仅供个人使用；黑暗赠礼暂无公开统计）。本机：你自己的战棋战绩（同模式），选过 3 次以上才给场均。",
+  "bg.offer.hintCloudOff": "云统计已关闭：只显示你自己的战棋战绩统计（同模式，选过 3 次以上才给场均）。",
+  "bg.offer.pickRate": "选取 {n}%",
+  "bg.offer.picks": "选 {picked}/{offered}",
+  "bg.offer.mine": "本机",
+  "bg.offer.mineNone": "本机无记录",
+  "bg.offer.lowSample": "样本不足",
+  "bg.offer.cloudOff": "云统计已关闭",
+  "bg.offer.giftUnknown": "礼品未识别"
 }

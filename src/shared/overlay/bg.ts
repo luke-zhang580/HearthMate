@@ -208,3 +208,74 @@ export function bgPoolFilterMinions<T extends { races: readonly string[] }>(
 ): T[] {
   return selected == null ? [...minions] : minions.filter((m) => m.races.includes(selected));
 }
+
+/* ───────── WP-4C：饰品 / 黑暗赠礼选择统计（F1-07） ───────── */
+
+/** 本机统计至少选过这么多次才给场均与选取率；不足时只报次数并标「样本不足」 */
+export const BG_OFFER_MIN_PICKS = 3;
+/** Firestone 样本少于这个数标「样本少」（数值照常显示） */
+export const BG_OFFER_CLOUD_MIN_N = 100;
+
+/** 候选的云端一栏：云统计关闭 / 没数据（含黑暗赠礼：Firestone 无公开统计）/ 有数据 */
+export type BgOfferCloudView =
+  | { readonly state: 'off' }
+  | { readonly state: 'none' }
+  | {
+      readonly state: 'ok';
+      /** 平均名次，两位小数 */
+      readonly avg: string;
+      /** 选取率百分比，整数；缺省时不显示 */
+      readonly pick?: string;
+      readonly n?: number;
+      readonly low: boolean;
+    };
+
+/** 候选的本机一栏：没见过 / 样本不足（只报次数）/ 够样本 */
+export type BgOfferMineView =
+  | { readonly state: 'none' }
+  | { readonly state: 'low'; readonly picked: number; readonly offered: number }
+  | {
+      readonly state: 'ok';
+      /** 选了它的局都没名次时缺省 */
+      readonly avg?: string;
+      readonly pick: string;
+      readonly picked: number;
+      readonly offered: number;
+    };
+
+const finiteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+export function bgOfferCloudView(
+  c: { cloudAvgPlace?: number; cloudPickPct?: number; cloudN?: number },
+  cloudOn: boolean,
+): BgOfferCloudView {
+  if (!cloudOn) return { state: 'off' };
+  if (!finiteNum(c.cloudAvgPlace)) return { state: 'none' };
+  const n = finiteNum(c.cloudN) ? c.cloudN : undefined;
+  return {
+    state: 'ok',
+    avg: c.cloudAvgPlace.toFixed(2),
+    ...(finiteNum(c.cloudPickPct) ? { pick: c.cloudPickPct.toFixed(0) } : {}),
+    ...(n != null ? { n } : {}),
+    low: n == null || n < BG_OFFER_CLOUD_MIN_N,
+  };
+}
+
+export function bgOfferMineView(c: {
+  myOffered?: number;
+  myPicked?: number;
+  myAvgPlace?: number;
+}): BgOfferMineView {
+  const offered = finiteNum(c.myOffered) ? Math.max(0, Math.round(c.myOffered)) : 0;
+  const picked = finiteNum(c.myPicked) ? Math.max(0, Math.round(c.myPicked)) : 0;
+  if (offered <= 0 && picked <= 0) return { state: 'none' };
+  const seen = Math.max(offered, picked);
+  if (picked < BG_OFFER_MIN_PICKS) return { state: 'low', picked, offered: seen };
+  return {
+    state: 'ok',
+    ...(finiteNum(c.myAvgPlace) ? { avg: c.myAvgPlace.toFixed(2) } : {}),
+    pick: ((picked / seen) * 100).toFixed(0),
+    picked,
+    offered: seen,
+  };
+}

@@ -1021,6 +1021,31 @@ body.solo-panel .resize-grip {
   gap: 4px;
 }
 
+/* WP-4C（F1-07）：饰品 / 黑暗赠礼候选——名字一行，云端 / 本机统计各一行（沿用 .bg-hero-picks 的块样式） */
+.bg-offer-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* 名字同时挂 .bg-env-label（在后面定义）：加一层父选择器压过它的 text-3 字色 */
+.bg-offer-row .bg-offer-name {
+  margin-right: 0;
+  color: var(--hm-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bg-offer-cloud,
+.bg-offer-mine {
+  --fs: 0.81em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+  overflow-wrap: anywhere;
+}
+
 .bg-env-label {
   flex-shrink: 0;
   --fs: 0.81em;
