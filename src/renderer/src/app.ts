@@ -1138,6 +1138,12 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
     total: String(issue.total ?? 0),
     detail: issue.detail ?? '',
   };
+  // IR-C-06：用户可编辑的配置文件不是 UTF-8（记事本另存 ANSI）——已有损读入，不是拒写
+  if (issue.detail?.startsWith('invalid-utf8:'))
+    return fmt('status.storeIssue.invalidUtf8', {
+      ...vars,
+      file: issue.detail.slice('invalid-utf8:'.length).trim(),
+    });
   if (issue.kind === 'corrupt') {
     if (!issue.backup) return fmt('status.storeIssue.corruptNoBackup', vars);
     if (issue.dropped !== undefined) return fmt('status.storeIssue.corruptElements', vars);

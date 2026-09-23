@@ -368,9 +368,9 @@ fn respond_with_wait(
         return error_response(StatusCode::BAD_REQUEST);
     };
     let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
+    // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻（IR-C-12）
     let read = |file: Option<&std::path::PathBuf>| {
-        file.and_then(|f| std::fs::read(f).ok())
-            .filter(|b| !b.is_empty())
+        file.and_then(|f| hm_data::art::cache::read_cached_card_art(f.as_path()))
     };
     let bytes = read(file.as_ref()).or_else(|| {
         stores

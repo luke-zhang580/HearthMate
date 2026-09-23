@@ -45,8 +45,8 @@ use serde_json::Value;
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
-    cleanup_stale_temp_files, copy_exclusive, prune_corrupt_backups, read_json_object_safe,
-    to_json_bytes, write_file_atomic, AtomicWriteOptions, FsError,
+    cleanup_stale_temp_files, read_json_object_safe, to_json_bytes, write_file_atomic,
+    AtomicWriteOptions, FsError,
 };
 
 /// 磁盘格式版本（TS `QUALITY_FILE_VERSION`）。
@@ -303,18 +303,11 @@ impl QualityStore {
     }
 
     /// 复制备份原档（原文件原位保留，直到后续原子写覆盖它）；成功返回备份路径。
+    ///
+    /// IR-C-05：走共用的 [`crate::fs::copy_corrupt`]（同内容复用最新一份备份，A3-05）；
+    /// 旧的私有实现每次启动新复制一份、只留 5 份，更早那份内容不同的备份会被挤掉。
     fn copy_corrupt(&self) -> Option<PathBuf> {
-        let file = self.file.as_ref()?;
-        if !file.exists() {
-            return None;
-        }
-        let mut name = file.as_os_str().to_os_string();
-        name.push(format!(".corrupt-{}", self.clock.now_ms()));
-        let dest = PathBuf::from(name);
-        // 没有可恢复副本时绝不覆盖用户积累。
-        copy_exclusive(file, &dest).ok()?;
-        let _ = prune_corrupt_backups(file, crate::fs::CORRUPT_BACKUP_KEEP);
-        Some(dest)
+        crate::fs::copy_corrupt(self.file.as_ref()?, &self.clock)
     }
 
     fn note_issue(
@@ -507,6 +500,31 @@ mod tests {
 
     fn clock() -> Clock {
         Clock::Fixed(1_768_478_400_000)
+    }
+
+    /// IR-C-05：`global` 元素级损坏且之后没学到新品质（不重写）时，连开多次只留一份同内容备份，
+    /// 更早那份内容不同的备份不被挤掉——旧的私有 `copy_corrupt` 每次新复制一份、只留 5 份。
+    #[test]
+    fn repeated_element_corruption_reuses_identical_backup() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("quality.json");
+        let older = dir.path().join("quality.json.corrupt-1600000000000");
+        std::fs::write(&older, br#"{"version":2,"global":{}}"#).expect("写旧备份");
+        std::fs::write(&file, r#"{"version":2,"global":{"1234":2,"bad":"x"}}"#).expect("写");
+        for i in 0..6_i64 {
+            let store =
+                QualityStore::open(Some(&file), Clock::Fixed(1_700_000_000_000 + i * 60_000));
+            assert!(!store.write_blocked(), "已留底即可写");
+            assert_eq!(store.issues()[0].dropped, Some(1));
+        }
+        assert!(older.exists(), "更早的、内容不同的备份不得被挤掉");
+        let copies: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("quality.json.corrupt-"))
+            .collect();
+        assert_eq!(copies.len(), 2, "同内容只留一份 + 旧的那份：{copies:?}");
     }
 
     /// C1-06：锁内序列化、锁外写。写盘期间又学到的新品质不会被「写成功」一并清掉脏标记。

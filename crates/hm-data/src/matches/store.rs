@@ -91,8 +91,8 @@ use crate::clock::{Clock, LocalTz};
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
-    split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic, ArrayReadOptions,
-    AtomicWriteOptions, FsError, JsonCorruptKind,
+    remove_file_with_retry, split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic,
+    ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
 };
 
 /// WAL 累计到这么多条就压缩快照（TS `MAX_WAL_OPS`）。
@@ -178,6 +178,15 @@ pub struct MatchStoreOptions {
     /// 卡组码 → 牌表指纹。缺省 [`NoDeckFingerprint`]（按码原文聚合）；生产注入
     /// [`super::CoreDeckFingerprint`]（`hm-app` 的 `Stores::open`，CR-24）。
     pub fingerprint: Option<Arc<dyn DeckFingerprint>>,
+}
+
+/// [`MatchStore::clear_all_with`] 的选项。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClearOptions {
+    /// 调用方已先写好含归档与待重投队列的标准备份包（F2-13 的 pre-clear 包）：不再另存
+    /// `matches.archive.pre-clear-<ts>.jsonl` / `pending-matches.pre-clear-<ts>.json`。
+    /// IR-C-17：否则一次清除永久留两份整库归档（1 万条约 60 MB 一份）。
+    pub packaged: bool,
 }
 
 /// WAL 行（TS `MatchWalOp`）。
@@ -328,12 +337,25 @@ impl ArchiveCache {
 }
 
 /// 轻量投影：只去掉大字段，筛选 / 汇总 / 月份 / 游标要用的列全保留。
+///
+/// 本构建不认识的字段（`extra`，IR-C-04）也去掉：筛选 / 汇总用不到，整条记录回读时从文件取。
 fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record.my_played = None;
     record.opp_played = None;
     record.timeline = None;
     record.bg_last_combat = None;
+    record.extra = serde_json::Map::new();
     record
+}
+
+/// 重放合并 / 旧记录顶替时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
+/// 整条覆盖会把新构建写的字段剥掉。重放记录自带的同名键优先。
+fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
+    for (key, value) in &existing.extra {
+        if !target.extra.contains_key(key) {
+            target.extra.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 /// 范围里的一条：活动集下标或归档缓存下标（按引用筛选，只有结果页才克隆，B4-02）。
@@ -378,6 +400,9 @@ pub struct MatchStore {
     recovery_blocked: Option<String>,
     /// 上一次重试还原的时刻（节流，免得每个内存帧的补录都去读一遍副本；单调时钟）。
     recovery_retry_at: Option<std::time::Instant>,
+    /// WAL 累计到这么多条才压缩（IR-C-16：压缩失败后退避 [`MAX_WAL_OPS`] 次写操作再试，
+    /// 不再每一局都整份序列化 + 失败写一遍）。成功即回到 [`MAX_WAL_OPS`]。
+    next_compact_at: usize,
     /// 测试用：`clear_all` 成功后跳过全部清理（模拟删 journal / 删副本失败，C3-03）。
     #[cfg(test)]
     skip_clear_cleanup_for_test: bool,
@@ -385,6 +410,10 @@ pub struct MatchStore {
 
 /// 写入时重试还原的最短间隔。
 const RECOVERY_RETRY_MIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// 磁盘归档索引里「已按键去重」的标记（IR-C-07）：没有它的旧索引（旧构建 / TS 版逐行计数写的）
+/// 重建一次。不进 [`MatchArchiveIndex`]（金标与 IPC 的形状不变）；TS 版读到多出的键照常忽略。
+const ARCHIVE_INDEX_DEDUP_FLAG: &str = "dedup";
 
 /// `clearAll` 的事务日志（TS `MatchClearJournal`）。
 ///
@@ -405,14 +434,36 @@ struct ClearJournal {
     pending_backup: Option<PathBuf>,
 }
 
+impl ClearJournal {
+    /// 登记在册、由本事务自建的恢复副本（文件名含 `.clear-restore-`），收尾时删掉。
+    ///
+    /// 只认这个名字：TS 版中断留下的 journal 可能直接指向给用户看的 `*.pre-clear-*` 备份，那不能删。
+    fn copies(&self) -> Vec<PathBuf> {
+        [
+            &self.snapshot_backup,
+            &self.wal_backup,
+            &self.archive_backup,
+            &self.pending_backup,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| base_name(p).contains(".clear-restore-"))
+        .cloned()
+        .collect()
+    }
+}
+
 /// journal 阶段：事务进行中（启动时见到即回滚）。
 const CLEAR_PHASE_MUTATING: &str = "mutating";
 /// journal 阶段：已提交、只剩清理（启动时见到只删残留，C3-03）。TS 版读到它同样只删 journal。
 const CLEAR_PHASE_COMMITTED: &str = "committed";
+/// journal 阶段：中断 / 失败的清空已全部回滚、只剩清理（IR-G-03）。启动时见到与 committed 同样
+/// 只删残留、绝不再回滚。旧构建（含 TS 版）不认识这个阶段，按损坏删 journal，同样不回滚。
+const CLEAR_PHASE_ROLLED_BACK: &str = "rolled-back";
 
-/// 删一个清理对象；不存在算成功，其余失败记 warn（C3-12：不再 `let _ =` 静默吞掉）。
+/// 删一个清理对象（带退避重试，IR-G-03）；不存在算成功，其余失败记 warn（C3-12：不再 `let _ =` 静默吞掉）。
 fn remove_file_logged(path: &Path, what: &str) {
-    if let Err(error) = fs::remove_file(path) {
+    if let Err(error) = remove_file_with_retry(path) {
         if !is_not_found_error(&error) {
             tracing::warn!("[matches] 删除{what}失败（{}）：{error}", base_name(path));
         }
@@ -485,6 +536,7 @@ impl MatchStore {
             last_clear_error: None,
             recovery_blocked: None,
             recovery_retry_at: None,
+            next_compact_at: MAX_WAL_OPS,
             #[cfg(test)]
             skip_clear_cleanup_for_test: false,
         };
@@ -560,7 +612,10 @@ impl MatchStore {
         // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
         // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动
-        if store.recovery_blocked.is_none() && store.trim_to_cap() && !store.snapshot_load_failed {
+        if store.recovery_blocked.is_none()
+            && store.trim_to_cap(true)
+            && !store.snapshot_load_failed
+        {
             if let Err(error) = store.compact() {
                 store.note_issue(
                     StoreIssueKind::PersistFailed,
@@ -694,8 +749,25 @@ impl MatchStore {
             return on_disk.unwrap_or_else(MatchArchiveIndex::empty);
         }
         let tz = self.tz;
+        // IR-C-07：与「含归档」的范围同口径去重——归档内同键只算最后一条、活动集里也有的不算
+        // （旧实现逐行计数：「已归档 N 局」大于勾上「含归档」后实际多出的局数）
         let index = match self.archive_cache.as_ref() {
-            Some(cache) => archive_index_from_iter(cache.entries.iter().map(|e| &e.lite), size, tz),
+            Some(cache) => {
+                let active: std::collections::HashSet<String> =
+                    self.records.iter().map(match_record_key).collect();
+                archive_index_from_iter(
+                    cache
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, e)| {
+                            cache.kept.get(&e.key) == Some(i) && !active.contains(&e.key)
+                        })
+                        .map(|(_, e)| &e.lite),
+                    size,
+                    tz,
+                )
+            }
             None => MatchArchiveIndex::empty(),
         };
         self.archive_index_cache = Some(index.clone());
@@ -703,17 +775,38 @@ impl MatchStore {
         index
     }
 
+    /// 盘上的索引；没有去重标记（旧口径逐行计数）的一律当缺失，重建一次（IR-C-07）。
     fn read_disk_index(&self) -> Option<MatchArchiveIndex> {
-        crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
-            .ok()
-            .and_then(|t| decode_archive_index(&t.text))
+        let text =
+            crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
+                .ok()?
+                .text;
+        let deduped = serde_json::from_str::<Value>(&text)
+            .ok()?
+            .get(ARCHIVE_INDEX_DEDUP_FLAG)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !deduped {
+            return None;
+        }
+        decode_archive_index(&text)
     }
 
     /// 索引只是加速件，写不进去不影响本次查询（记一条 persist-failed）。
     fn persist_archive_index(&mut self, index: &MatchArchiveIndex) {
         let index_file = match_archive_index_path(&self.archive_file);
+        let mut body = match serde_json::to_value(index) {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!("[matches] 归档索引序列化失败：{error}");
+                return;
+            }
+        };
+        if let Value::Object(map) = &mut body {
+            map.insert(ARCHIVE_INDEX_DEDUP_FLAG.to_string(), Value::Bool(true));
+        }
         if let Err(error) =
-            write_json_atomic(&index_file, index, None, AtomicWriteOptions::durable())
+            write_json_atomic(&index_file, &body, None, AtomicWriteOptions::durable())
         {
             self.note_issue(
                 StoreIssueKind::PersistFailed,
@@ -1307,18 +1400,19 @@ impl MatchStore {
     /// 追加一条战绩（TS `append`）。
     ///
     /// # Errors
-    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL / 快照写盘失败。
+    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL 写盘失败。随后的快照压缩失败不算
+    /// （记录已在 WAL 与内存里，改记 `PersistFailed`，IR-C-16）。
     pub fn append(&mut self, rec: &Value) -> Result<(), MatchStoreError> {
         self.ensure_writable()?;
         let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         self.records.push(clean);
         self.bump_revision();
-        let should_compact = self.wal_ops >= MAX_WAL_OPS;
+        let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
-        self.trim_to_cap();
+        self.trim_to_cap(false);
         if should_compact {
-            self.compact()?;
+            self.compact_after_write();
         }
         Ok(())
     }
@@ -1386,6 +1480,7 @@ impl MatchStore {
             if self.records[index].note.is_some() && clean.note.is_none() {
                 clean.note = self.records[index].note.clone();
             }
+            inherit_unknown_fields(&mut clean, &self.records[index]);
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         match legacy {
@@ -1393,48 +1488,86 @@ impl MatchStore {
             None => self.records.push(clean),
         }
         self.bump_revision();
-        let should_compact = self.wal_ops >= MAX_WAL_OPS;
-        self.trim_to_cap();
+        let should_compact = self.wal_ops >= self.next_compact_at;
+        self.trim_to_cap(false);
         if should_compact {
-            self.compact()?;
+            self.compact_after_write();
         }
         Ok(true)
     }
 
     /// 活动集超出上限时：最旧的记录先追加进归档文件，成功后写 WAL `trim` 并移出内存
     /// （TS `trimToCap`）。归档失败则本轮不裁剪、不覆盖，并向状态页透出。
-    fn trim_to_cap(&mut self) -> bool {
+    ///
+    /// IR-C-07：已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
+    /// trim 记录写失败之后，下次启动同一批会再滚一次。`check_archive`（开档时）：归档缓存不在就
+    /// 读一遍核对（只在开档要裁剪时发生：升级旧数据 / 上次丢了 trim）；运行期只用现成的缓存，
+    /// 不为它整份重读（B4-02）。
+    fn trim_to_cap(&mut self, check_archive: bool) -> bool {
         if self.records.len() <= MATCH_ACTIVE_RECORDS_MAX {
             return false;
         }
         let overflow = self.records.len() - MATCH_ACTIVE_RECORDS_MAX;
         let evicted: Vec<MatchRecord> = self.records[..overflow].to_vec();
-        let placed = match append_match_archive(&self.archive_file, &evicted) {
-            Ok(placed) => placed,
-            Err(error) => {
-                self.note_issue(
-                    StoreIssueKind::ArchiveFailed,
-                    None,
-                    None,
-                    None,
-                    Some(error.to_string()),
-                );
-                return false;
+        let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
+        let already = self.archived_keys_among(&keys, check_archive);
+        let (fresh, fresh_keys): (Vec<MatchRecord>, Vec<String>) = evicted
+            .into_iter()
+            .zip(keys.iter().cloned())
+            .filter(|(_, key)| !already.contains(key))
+            .unzip();
+        let placed = if fresh.is_empty() {
+            None
+        } else {
+            match append_match_archive(&self.archive_file, &fresh) {
+                Ok(placed) => Some(placed),
+                Err(error) => {
+                    self.note_issue(
+                        StoreIssueKind::ArchiveFailed,
+                        None,
+                        None,
+                        None,
+                        Some(error.to_string()),
+                    );
+                    return false;
+                }
             }
         };
         self.clear_issue(StoreIssueKind::ArchiveFailed);
-        // 归档已成功；trim 记录缺失只会让下次启动把同一批再归档一次（重复而非丢失；
-        // 读取侧按键去重，B4-04②）
-        let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
-        if let Err(error) = self.append_wal(&WalOp::Trim(keys.clone())) {
-            tracing::warn!(
-                "[matches] 归档后的 trim 记录写入失败（下次启动会重复归档这一批）：{error}"
-            );
+        // 归档已成功；trim 记录缺失只会让下次启动把同一批再滚一次（开档时核对归档，不再重复追加）
+        if let Err(error) = self.append_wal(&WalOp::Trim(keys)) {
+            tracing::warn!("[matches] 归档后的 trim 记录写入失败（下次启动再裁剪这一批）：{error}");
         }
         self.records.drain(..overflow);
-        self.note_archive_appended(evicted, keys, &placed);
+        if let Some(placed) = placed {
+            self.note_archive_appended(fresh, fresh_keys, &placed);
+        }
         self.bump_revision();
         true
+    }
+
+    /// `keys` 里已在归档中的那些（IR-C-07）。`load`：缓存不在 / 过期时读一遍归档；否则只用现成缓存，
+    /// 没有就当都不在（运行期不为它整份重读）。归档读失败同样当都不在（照旧追加，重复而非丢失）。
+    fn archived_keys_among(
+        &mut self,
+        keys: &[String],
+        load: bool,
+    ) -> std::collections::HashSet<String> {
+        let fresh = self
+            .archive_cache
+            .as_ref()
+            .is_some_and(|c| c.size == archive_size(&self.archive_file));
+        if !fresh && !(load && self.ensure_archive_cache()) {
+            return std::collections::HashSet::new();
+        }
+        match self.archive_cache.as_ref() {
+            Some(cache) => keys
+                .iter()
+                .filter(|key| cache.kept.contains_key(*key))
+                .cloned()
+                .collect(),
+            None => std::collections::HashSet::new(),
+        }
     }
 
     /// 滚动归档成功后**增量**更新索引与轻量缓存并写回索引（B4-02）。
@@ -1484,7 +1617,7 @@ impl MatchStore {
     /// 按稳定键定位并更新笔记（TS `setNote`）；成功返回 `true`。
     ///
     /// # Errors
-    /// WAL 追加或压缩失败。
+    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
     pub fn set_note(&mut self, key: &str, note: &str) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
         let Some(index) = self.records.iter().position(|r| record_matches_key(r, key)) else {
@@ -1498,8 +1631,8 @@ impl MatchStore {
         })?;
         self.records[index].note = Some(clean);
         self.bump_revision();
-        if self.wal_ops >= MAX_WAL_OPS {
-            self.compact()?;
+        if self.wal_ops >= self.next_compact_at {
+            self.compact_after_write();
         }
         Ok(true)
     }
@@ -1507,7 +1640,7 @@ impl MatchStore {
     /// 只补写缺失的侧车分数（`bgRating` / `rank`）；已有值不覆盖（TS `patchMissingSidecar`）。
     ///
     /// # Errors
-    /// WAL 追加或压缩失败。
+    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
     pub fn patch_missing_sidecar(
         &mut self,
         key: &str,
@@ -1540,8 +1673,8 @@ impl MatchStore {
             self.records[index].rank = next_rank;
         }
         self.bump_revision();
-        if self.wal_ops >= MAX_WAL_OPS {
-            self.compact()?;
+        if self.wal_ops >= self.next_compact_at {
+            self.compact_after_write();
         }
         Ok(true)
     }
@@ -1565,6 +1698,7 @@ impl MatchStore {
         if existing.note.is_some() && clean.note.is_none() {
             merged.note = existing.note.clone();
         }
+        inherit_unknown_fields(&mut merged, &existing);
         if same_match_fingerprint(&existing, &merged) {
             return Ok(());
         }
@@ -1600,6 +1734,39 @@ impl MatchStore {
     /// 必定不匹配任何检查点（TS 的 `-1`）。
     fn snapshot_file_bytes(&self) -> Option<u64> {
         fs::metadata(&self.file).ok().map(|m| m.len())
+    }
+
+    /// 写操作之后的压缩（IR-C-16）。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
+    /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 以 `compact:`
+    /// 开头），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
+    /// 跳过侧车补录登记，之后每一局都再整份序列化 + 失败写一遍。
+    fn compact_after_write(&mut self) {
+        match self.compact() {
+            Ok(()) => {
+                self.next_compact_at = MAX_WAL_OPS;
+                let before = self.issue_list.len();
+                self.issue_list.retain(|i| {
+                    !(i.kind == StoreIssueKind::PersistFailed
+                        && i.detail
+                            .as_deref()
+                            .is_some_and(|d| d.starts_with("compact:")))
+                });
+                if self.issue_list.len() != before {
+                    self.issue_rev += 1;
+                }
+            }
+            Err(error) => {
+                tracing::warn!("[matches] 快照压缩失败（本次写入已在 WAL 里，稍后再压）：{error}");
+                self.next_compact_at = self.wal_ops.saturating_add(MAX_WAL_OPS);
+                self.note_issue(
+                    StoreIssueKind::PersistFailed,
+                    None,
+                    None,
+                    None,
+                    Some(format!("compact: {error}")),
+                );
+            }
+        }
     }
 
     /// 压缩快照（TS `compact`）。
@@ -1741,7 +1908,12 @@ impl MatchStore {
                     }
                 }
                 match existing {
-                    Some(index) => self.records[index] = clean.clone(),
+                    Some(index) => {
+                        // IR-C-04：旧构建写的覆盖行没有新字段，照旧记录补回
+                        let mut next = clean.clone();
+                        inherit_unknown_fields(&mut next, &self.records[index]);
+                        self.records[index] = next;
+                    }
                     None => self.records.push(clean.clone()),
                 }
             }
@@ -1808,18 +1980,14 @@ impl MatchStore {
         };
         let raw = match serde_json::from_str::<ClearJournal>(&text) {
             Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_MUTATING => raw,
-            // C3-03：已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚
-            Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_COMMITTED => {
-                let copies: Vec<PathBuf> = [
-                    raw.snapshot_backup,
-                    raw.wal_backup,
-                    raw.archive_backup,
-                    raw.pending_backup,
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                self.cleanup_committed_clear(&journal_file, &copies);
+            // C3-03：已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚；
+            // IR-G-03：已回滚完的同理
+            Ok(raw)
+                if raw.v == 1
+                    && (raw.phase == CLEAR_PHASE_COMMITTED
+                        || raw.phase == CLEAR_PHASE_ROLLED_BACK) =>
+            {
+                self.cleanup_committed_clear(&journal_file, &raw.copies());
                 return;
             }
             // 日志损坏：删 journal，避免启动死循环
@@ -1835,22 +2003,41 @@ impl MatchStore {
             &self.archive_file,
             self.pending_file.as_deref(),
         );
-        self.finish_clear_journal(&journal_file, &left, &failures);
+        self.finish_clear_journal(&journal_file, &raw, &left, &failures);
     }
 
-    /// 还原收尾：无失败删 journal；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
+    /// 还原收尾：无失败则收成终态并清理；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
     ///
     /// A3-03：快照 / WAL / 归档还有没还原的，本会话拒写（[`MatchStore::ensure_writable`]）——
     /// 否则下次重试用清空前副本整份覆盖，会话里新落的局会丢。待重投队列的还原是合并，不必拒写。
+    ///
+    /// IR-G-03：全部还原成功时，先把 journal 原子改写成 `rolled-back`，再删恢复副本、最后删 journal。
+    /// 旧实现只删 journal：删不掉（杀软 / 索引器占着刚写的文件）时 journal 仍是 mutating、副本仍在，
+    /// 下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。现在任一步成功都足以挡住二次回滚：
+    /// 终态 journal 只清理不回滚；副本已删则回滚无事可做。
     fn finish_clear_journal(
         &mut self,
         journal_file: &Path,
+        original: &ClearJournal,
         left: &ClearJournal,
         failures: &[String],
     ) {
         if failures.is_empty() {
-            remove_file_logged(journal_file, "清空事务日志");
             self.recovery_blocked = None;
+            if journal_file.exists() {
+                let done = ClearJournal {
+                    phase: CLEAR_PHASE_ROLLED_BACK.to_string(),
+                    ..original.clone()
+                };
+                if let Err(error) =
+                    write_json_atomic(journal_file, &done, Some(1), AtomicWriteOptions::durable())
+                {
+                    tracing::warn!(
+                        "[matches] 清空事务日志收成 rolled-back 失败（继续清理）：{error}"
+                    );
+                }
+            }
+            self.cleanup_committed_clear(journal_file, &original.copies());
             return;
         }
         if let Err(error) =
@@ -1865,8 +2052,8 @@ impl MatchStore {
         self.note_clear_recovery_issue(failures);
     }
 
-    /// 已提交清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
-    /// committed，下次启动照样只清理不回滚）。
+    /// 已提交 / 已回滚清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
+    /// committed / rolled-back，下次启动照样只清理不回滚）。
     fn cleanup_committed_clear(&self, journal_file: &Path, copies: &[PathBuf]) {
         #[cfg(test)]
         if self.skip_clear_cleanup_for_test {
@@ -1932,6 +2119,15 @@ impl MatchStore {
     /// # Errors
     /// [`MatchStoreError::Unprotected`]（磁盘可能还有没备份的历史）或任一步落盘失败。
     pub fn clear_all(&mut self) -> Result<i64, MatchStoreError> {
+        self.clear_all_with(ClearOptions::default())
+    }
+
+    /// [`MatchStore::clear_all`]，可选跳过用户可见的旧式归档 / 待重投副本（见 [`ClearOptions`]）。
+    /// 回滚用的 `.clear-restore-*` 副本照写（事务要用）。
+    ///
+    /// # Errors
+    /// 同 [`MatchStore::clear_all`]。
+    pub fn clear_all_with(&mut self, opts: ClearOptions) -> Result<i64, MatchStoreError> {
         self.ensure_writable()?;
         if self.snapshot_unprotected {
             return Err(MatchStoreError::Unprotected);
@@ -1950,11 +2146,19 @@ impl MatchStore {
             ..ClearJournal::default()
         };
         let mut restore_copies: Vec<PathBuf> = Vec::new();
-        match self.clear_all_inner(&prev, ts, &journal_file, &mut journal, &mut restore_copies) {
+        match self.clear_all_inner(
+            &prev,
+            ts,
+            opts,
+            &journal_file,
+            &mut journal,
+            &mut restore_copies,
+        ) {
             Ok(()) => {
                 self.records = Vec::new();
                 self.snapshot_load_failed = false;
                 self.wal_ops = 0;
+                self.next_compact_at = MAX_WAL_OPS;
                 self.archive_cache = None;
                 self.archive_index_cache = None;
                 // 索引残留会在下次 archive_index() 因 size 不符而重建
@@ -1990,7 +2194,7 @@ impl MatchStore {
                     tracing::warn!("[matches] 清空失败后回写快照也失败：{write_error}");
                 }
                 // TD-11：还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
-                self.finish_clear_journal(&journal_file, &left, &failures);
+                self.finish_clear_journal(&journal_file, &journal, &left, &failures);
                 Err(error)
             }
         }
@@ -2000,17 +2204,20 @@ impl MatchStore {
         &mut self,
         prev: &[MatchRecord],
         ts: i64,
+        opts: ClearOptions,
         journal_file: &Path,
         journal: &mut ClearJournal,
         restore_copies: &mut Vec<PathBuf>,
     ) -> Result<(), MatchStoreError> {
         if self.archive_file.exists() {
-            let backup = match_archive_pre_clear_path(&self.archive_file, ts);
-            copy_exclusive(&self.archive_file, &backup)
-                .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
-            self.last_clear_archive_backup = Some(backup.clone());
-            self.last_clear_backups.push(backup);
-            self.last_clear_steps.push("archive-backup".to_string());
+            if !opts.packaged {
+                let backup = match_archive_pre_clear_path(&self.archive_file, ts);
+                copy_exclusive(&self.archive_file, &backup)
+                    .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
+                self.last_clear_archive_backup = Some(backup.clone());
+                self.last_clear_backups.push(backup);
+                self.last_clear_steps.push("archive-backup".to_string());
+            }
             let restore = append_suffix(&self.archive_file, &format!(".clear-restore-{ts}"));
             copy_exclusive(&self.archive_file, &restore)
                 .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
@@ -2037,10 +2244,13 @@ impl MatchStore {
         }
         if let Some(pending) = self.pending_file.clone() {
             if pending.exists() {
-                let backup = match_pending_pre_clear_path(&pending, ts);
-                copy_exclusive(&pending, &backup).map_err(|e| FsError::io("copy", &pending, e))?;
-                self.last_clear_backups.push(backup);
-                self.last_clear_steps.push("pending-backup".to_string());
+                if !opts.packaged {
+                    let backup = match_pending_pre_clear_path(&pending, ts);
+                    copy_exclusive(&pending, &backup)
+                        .map_err(|e| FsError::io("copy", &pending, e))?;
+                    self.last_clear_backups.push(backup);
+                    self.last_clear_steps.push("pending-backup".to_string());
+                }
                 let restore = append_suffix(&pending, &format!(".clear-restore-{ts}"));
                 copy_exclusive(&pending, &restore).map_err(|e| FsError::io("copy", &pending, e))?;
                 journal.pending_backup = Some(restore.clone());
@@ -2595,6 +2805,7 @@ mod tests {
             "全部还原成功才删 journal"
         );
         assert!(store.issues().is_empty(), "{:?}", store.issues());
+        assert!(!backup.exists(), "回滚成功后恢复副本删掉（IR-C-17）");
     }
 
     /// CR-59（R2）：TS 版中途中断清空留下的 journal 是驼峰键（`snapshotBackup` 等），
@@ -2729,6 +2940,134 @@ mod tests {
         assert_eq!(store.len(), 0, "已提交的清空不应被回滚");
         assert!(!journal.exists(), "committed journal 启动时删掉");
         assert!(leftovers(dir.path()).is_empty(), "残留的恢复副本一并清掉");
+    }
+
+    /// 清空进行到一半：快照 / WAL 已写空，副本里是 m-1（快照）与 m-2（WAL）。返回 journal 与两份副本路径。
+    fn half_cleared_fixture(dir: &Path, file: &Path) -> (Value, PathBuf, PathBuf) {
+        let snap_backup = dir.join("matches.json.clear-restore-1");
+        let wal_backup = dir.join("matches.json.wal.clear-restore-1");
+        fs::write(
+            &snap_backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("json"),
+        )
+        .expect("写");
+        fs::write(
+            &wal_backup,
+            format!("{}\n", json!({"op":"append","rec": rec_json(2)})),
+        )
+        .expect("写");
+        fs::write(file, "[]").expect("写");
+        fs::write(dir.join("matches.json.wal"), "").expect("写");
+        let journal = json!({
+            "v": 1,
+            "phase": "mutating",
+            "snapshotBackup": snap_backup,
+            "walBackup": wal_backup,
+        });
+        (journal, snap_backup, wal_backup)
+    }
+
+    fn sorted_keys(store: &MatchStore) -> Vec<String> {
+        let mut k: Vec<String> = store
+            .list()
+            .iter()
+            .filter_map(|r| r.source_key.clone())
+            .collect();
+        k.sort();
+        k
+    }
+
+    /// IR-G-03：启动回滚**成功**之后删 journal 失败（杀软 / 索引器占着刚写的文件）——旧实现 journal
+    /// 仍是 mutating、恢复副本也没删，下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。
+    #[test]
+    fn rolled_back_clear_is_not_rolled_back_again_when_journal_removal_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let (journal, snap_backup, wal_backup) = half_cleared_fixture(dir.path(), &file);
+        write_mutating_journal(&file, &journal);
+        {
+            let mut store = MatchStore::open(&file, opts());
+            assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"], "回滚成功");
+            store.append(&rec_json(3)).expect("本会话新落一局");
+        }
+        // 模拟删 journal 失败：原样的 mutating journal 还在盘上
+        write_mutating_journal(&file, &journal);
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(
+            sorted_keys(&store),
+            vec!["m-1", "m-2", "m-3"],
+            "本会话新落的局不得被二次回滚覆盖"
+        );
+        assert!(
+            !snap_backup.exists() && !wal_backup.exists(),
+            "回滚成功后恢复副本删掉（IR-C-17）"
+        );
+        assert!(!match_clear_journal_path(&file).exists());
+    }
+
+    /// IR-G-03：回滚成功后副本与 journal 都删不掉——journal 已原子收成 `rolled-back`，
+    /// 之后每次启动都只清理、不回滚。
+    #[test]
+    fn rolled_back_journal_is_terminal_even_if_cleanup_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let (journal, snap_backup, wal_backup) = half_cleared_fixture(dir.path(), &file);
+        let journal_file = match_clear_journal_path(&file);
+        let terminal = {
+            let mut store = MatchStore::open(&file, opts());
+            store.skip_clear_cleanup_for_test = true; // 删副本 / 删 journal 全部「失败」
+            write_mutating_journal(&file, &journal);
+            store.recover_interrupted_clear();
+            let text = fs::read_to_string(&journal_file).expect("journal 删不掉，仍在");
+            let kept: Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(kept["phase"], json!("rolled-back"), "{kept}");
+            assert!(
+                snap_backup.exists() && wal_backup.exists(),
+                "夹具：副本也没删掉"
+            );
+            text
+        };
+        {
+            let mut store = MatchStore::open(&file, opts());
+            assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"]);
+            store.append(&rec_json(3)).expect("本会话新落一局");
+        }
+        // 删除持续失败：终态 journal 与两份副本原样还在
+        fs::write(&journal_file, &terminal).expect("写回");
+        fs::write(
+            &snap_backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("json"),
+        )
+        .expect("写回");
+        fs::write(
+            &wal_backup,
+            format!("{}\n", json!({"op":"append","rec": rec_json(2)})),
+        )
+        .expect("写回");
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(sorted_keys(&store), vec!["m-1", "m-2", "m-3"]);
+    }
+
+    /// IR-G-03：TS 版中断留下的 journal 可能直接指向给用户看的 `*.pre-clear-*` 备份——回滚成功后不删它。
+    #[test]
+    fn rollback_cleanup_keeps_user_visible_pre_clear_backups() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let backup = dir.path().join("matches.pre-clear-1.json");
+        fs::write(
+            &backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("序列化"),
+        )
+        .expect("写备份");
+        fs::write(&file, "[]").expect("清空到一半的快照");
+        write_mutating_journal(
+            &file,
+            &json!({ "v": 1, "phase": "mutating", "snapshotBackup": backup }),
+        );
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1);
+        assert!(backup.exists(), "用户可见的 pre-clear 备份不删");
+        assert!(!match_clear_journal_path(&file).exists());
     }
 
     /// A3-03：还原失败项留在 journal 等下次启动重试时，本会话**不得**往待还原的目标写新数据——
@@ -2942,6 +3281,216 @@ mod tests {
         let mut store = MatchStore::open(&file, opts());
         assert_eq!(store.archived_count(), 2);
         assert_eq!(store.all_records(true).len(), 2);
+    }
+
+    /// IR-C-04：新构建写入的字段（本构建不认识）在快照压缩 / WAL 重放 / 重放合并中原样保留。
+    /// 旧实现按已知字段重建记录，每 100 次写操作一次压缩就把活动集的新字段整批剥掉、不可恢复。
+    #[test]
+    fn unknown_record_fields_survive_compaction_wal_and_replay_merge() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut first = rec_json(1);
+        first["futureField"] = json!(1);
+        fs::write(&file, serde_json::to_string(&json!([first])).expect("json")).expect("写快照");
+        let mut via_wal = rec_json(2);
+        via_wal["futureField"] = json!({ "nested": [1, 2] });
+        fs::write(
+            dir.path().join("matches.json.wal"),
+            format!("\n{}\n", json!({ "op": "append", "rec": via_wal })),
+        )
+        .expect("写 WAL");
+        let snapshot_field = |ts: i64| -> Value {
+            let rows: Value =
+                serde_json::from_str(&fs::read_to_string(&file).expect("读快照")).expect("json");
+            rows.as_array()
+                .expect("数组")
+                .iter()
+                .find(|r| r["ts"] == json!(ts))
+                .map_or(Value::Null, |r| r["futureField"].clone())
+        };
+        for round in 0..3_i64 {
+            let mut store = MatchStore::open(&file, opts());
+            for i in 0..MAX_WAL_OPS as i64 {
+                store
+                    .append(&rec_json(10_000 + round * 1_000 + i))
+                    .expect("写入");
+            }
+            drop(store);
+            assert_eq!(snapshot_field(1), json!(1), "第 {round} 轮压缩后仍在");
+            assert_eq!(
+                snapshot_field(2),
+                json!({ "nested": [1, 2] }),
+                "WAL 重放进来的也在（第 {round} 轮）"
+            );
+        }
+        // 冷启动追赶重投同一局：本构建产出的记录没有这个字段，合并时照旧记录保留
+        let mut store = MatchStore::open(&file, opts());
+        let mut replay = rec_json(1);
+        replay["oppName"] = json!("追赶补到的对手名");
+        assert!(!store.append_unique(&replay).expect("重放"));
+        drop(store);
+        let store = MatchStore::open(&file, opts());
+        let merged = store.list().into_iter().find(|r| r.ts == 1).expect("还在");
+        assert_eq!(merged.opp_name.as_deref(), Some("追赶补到的对手名"));
+        assert_eq!(
+            merged.extra.get("futureField"),
+            Some(&json!(1)),
+            "重放合并保留"
+        );
+    }
+
+    /// IR-C-04：滚动归档把挤出的记录连同新字段一起写进归档，含归档查询读得回。
+    #[test]
+    fn unknown_record_fields_survive_rolling_archive() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut rows: Vec<Value> = (1..=MATCH_ACTIVE_RECORDS_MAX as i64 + 1)
+            .map(rec_json)
+            .collect();
+        rows[0]["futureField"] = json!("keep");
+        fs::write(&file, serde_json::to_string(&rows).expect("json")).expect("写快照");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(
+            store.len(),
+            MATCH_ACTIVE_RECORDS_MAX,
+            "超出上限的一条进归档"
+        );
+        let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
+        assert!(archived.contains(r#""futureField":"keep""#), "{archived}");
+        let all = store.all_records(true);
+        let oldest = all.iter().find(|r| r.ts == 1).expect("在归档里");
+        assert_eq!(oldest.extra.get("futureField"), Some(&json!("keep")));
+    }
+
+    /// IR-C-07：「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
+    /// 归档里同一局两行、「已归档 N 局」偏大。现在开档裁剪前核对归档，已在的不再追加。
+    #[test]
+    fn lost_trim_does_not_archive_the_same_batch_twice() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let rows: Vec<Value> = (1..=MATCH_ACTIVE_RECORDS_MAX as i64 + 1)
+            .map(rec_json)
+            .collect();
+        fs::write(&file, serde_json::to_string(&rows).expect("json")).expect("写快照");
+        // 崩溃前那一次滚动：最旧的 m-1 已写进归档，trim 记录没写下
+        append_match_archive(
+            &match_archive_path(&file),
+            &[sanitize_match_record(&rows[0]).expect("清洗")],
+        )
+        .expect("归档");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), MATCH_ACTIVE_RECORDS_MAX);
+        let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
+        assert_eq!(
+            archived.lines().filter(|l| !l.trim().is_empty()).count(),
+            1,
+            "同一局不追加第二份"
+        );
+        assert_eq!(store.archived_count(), 1);
+        assert_eq!(store.all_records(true).len(), MATCH_ACTIVE_RECORDS_MAX + 1);
+    }
+
+    /// IR-C-07：旧口径（逐行计数、无去重标记）的盘上索引不再沿用，重建一次；索引与「含归档」的范围
+    /// 同口径去重：不含归档的总数 + 已归档 == 含归档的总数。
+    #[test]
+    fn legacy_archive_index_is_rebuilt_with_dedupe() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(
+            &file,
+            serde_json::to_string(&json!([rec_json(5)])).expect("json"),
+        )
+        .expect("写快照");
+        let archive = match_archive_path(&file);
+        let line = |ts: i64| {
+            serde_json::to_string(&sanitize_match_record(&rec_json(ts)).expect("清洗"))
+                .expect("json")
+        };
+        fs::write(&archive, format!("{}\n{}\n{}\n", line(1), line(1), line(5))).expect("写归档");
+        let size = fs::metadata(&archive).expect("stat").len();
+        fs::write(
+            match_archive_index_path(&archive),
+            json!({ "v": 1, "size": size, "total": 3, "months": {} }).to_string(),
+        )
+        .expect("写旧索引");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(
+            store.archived_count(),
+            1,
+            "m-1 两行算一局、m-5 在活动集里不算"
+        );
+        let active_only = store.page(0, 50, None, None, false);
+        let with_archive = store.page(0, 50, None, None, true);
+        assert_eq!(
+            active_only.total + active_only.archived.expect("archived"),
+            with_archive.total
+        );
+        let on_disk: Value = serde_json::from_str(
+            &fs::read_to_string(match_archive_index_path(&archive)).expect("读索引"),
+        )
+        .expect("json");
+        assert_eq!(on_disk["total"], json!(1));
+        assert_eq!(on_disk["dedup"], json!(true));
+    }
+
+    /// IR-C-16：记录已写进 WAL 与内存之后，同一次调用里的快照压缩失败（磁盘将满：几 KB 的 WAL 行
+    /// 写得进、十几 MB 的快照写不进）不再让 `append` 返回 `Err`——旧实现宿主把已落库的局放进重试队列、
+    /// 跳过侧车补录，之后每一局都再整份序列化 + 失败写一遍。现在记 `PersistFailed`，退避 100 次写操作再试。
+    #[test]
+    fn compact_failure_does_not_fail_the_append() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let mut store = MatchStore::open(&file, opts());
+        fs::create_dir_all(file.join("x")).expect("占位目录：快照的原子改名必失败");
+        for i in 1..=150 {
+            store
+                .append(&rec_json(i))
+                .expect("记录已在 WAL 里，压缩失败不算写失败");
+        }
+        assert_eq!(store.len(), 150);
+        let issue = store
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == StoreIssueKind::PersistFailed)
+            .expect("记 issue");
+        assert!(
+            issue
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("compact:")),
+            "{issue:?}"
+        );
+        let checkpoints = |text: &str| {
+            text.lines()
+                .filter(|l| l.contains("\"checkpoint\""))
+                .count()
+        };
+        assert_eq!(
+            checkpoints(&fs::read_to_string(&wal).expect("读 WAL")),
+            1,
+            "失败后退避，不每一局都重压"
+        );
+        // 空间腾出：退避期满的那一次压缩成功，issue 清掉
+        fs::remove_dir_all(&file).expect("解除占位");
+        for i in 151..=200 {
+            store.append(&rec_json(i)).expect("写入");
+        }
+        assert!(
+            store
+                .issues()
+                .iter()
+                .all(|i| i.kind != StoreIssueKind::PersistFailed),
+            "{:?}",
+            store.issues()
+        );
+        assert_eq!(
+            fs::read_to_string(&wal).expect("读 WAL"),
+            "",
+            "压缩成功清空 WAL"
+        );
+        drop(store);
+        assert_eq!(MatchStore::open(&file, opts()).len(), 200);
     }
 
     #[test]

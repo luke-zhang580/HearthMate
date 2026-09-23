@@ -120,7 +120,7 @@
 //! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，引擎不直接持有存储。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
@@ -148,12 +148,13 @@ use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
 use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
-    classify_match_write_failure, enqueue_pending_sidecar_enrichment, partition_sidecar_enrichment,
-    pending_match_key, rank_for_format, should_enqueue_sidecar_enrichment, sidecar_enrich_kind,
-    stamp_sidecar_enrichment, FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome,
-    PendingContext, PendingMatchSpill, PendingMatchWrite, PendingSidecarEnrichment,
-    SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
-    SIDECAR_ENRICH_MAX_AGE_MS, SIDECAR_ENRICH_PENDING_CAP,
+    classify_match_write_failure, counts_toward_attempts, enqueue_pending_sidecar_enrichment,
+    partition_sidecar_enrichment, pending_match_key, rank_for_format, revive_parked_matches,
+    should_enqueue_sidecar_enrichment, sidecar_enrich_kind, stamp_sidecar_enrichment,
+    FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill,
+    PendingMatchWrite, PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
+    MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
+    SIDECAR_ENRICH_PENDING_CAP,
 };
 use hm_data::matches::record::{match_record_key, sanitize_match_record};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
@@ -486,6 +487,36 @@ struct IssueBoard {
     matches: Vec<StoreIssue>,
     /// 本次启动「从备份恢复」的换入结论（B4-08）
     restore: Option<RestoreNotice>,
+    /// 用户可编辑配置文件的有损读（IR-C-06）：文件名 → 那一条；重读时按文件替换 / 清掉。
+    config: IndexMap<String, StoreIssue>,
+}
+
+impl IssueBoard {
+    /// 按这一次读盘的结论更新某个配置文件的有损读问题（IR-C-06）。
+    fn note_config_read(&mut self, file_name: &str, lossy: bool) {
+        if lossy {
+            self.config
+                .insert(file_name.to_string(), lossy_config_issue(file_name));
+        } else {
+            self.config.shift_remove(file_name);
+        }
+    }
+}
+
+/// 用户可编辑配置文件不是 UTF-8 时挂的存档问题（IR-C-06）：`detail` = `invalid-utf8: <文件名>`。
+///
+/// 旧实现只写一行 warn：记事本另存 ANSI 的 `archetypes.json` 按 U+FFFD 替换后照常生效，
+/// 原型名显示成「��」，状态页的存档问题一栏却是空的。
+fn lossy_config_issue(file_name: &str) -> StoreIssue {
+    StoreIssue {
+        store: hm_core::types::StoreKind::Config,
+        kind: hm_core::types::StoreIssueKind::Corrupt,
+        ts: Clock::System.now_ms(),
+        backup: None,
+        dropped: None,
+        total: None,
+        detail: Some(format!("{}: {file_name}", hm_data::fs::INVALID_UTF8_DETAIL)),
+    }
 }
 
 /// 「从备份恢复」换入结论的种类（B4-08）。
@@ -887,6 +918,27 @@ pub struct Stores {
     /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
     cards_catchup_build: AtomicI64,
     cards_catchup_at: AtomicI64,
+    /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
+    /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
+    cards_locale: AtomicU8,
+}
+
+/// 卡库语言 → [`Stores::cards_locale`] 的编码（0 = 未设，按调用方参数）。
+/// [`CardsDb::locale_of`] 只产出这两种。
+fn encode_cards_locale(locale: &str) -> u8 {
+    match locale {
+        "zhCN" => 1,
+        "enUS" => 2,
+        _ => 0,
+    }
+}
+
+fn decode_cards_locale(code: u8) -> Option<&'static str> {
+    match code {
+        1 => Some("zhCN"),
+        2 => Some("enUS"),
+        _ => None,
+    }
 }
 
 /// 卡库落后于游戏时自动刷新的最短间隔（B2-09：补丁当天 HearthstoneJSON 常滞后数小时，
@@ -911,6 +963,11 @@ fn lock_or_recover<T>(lock: &OrderedMutex<T>) -> Ranked<MutexGuard<'_, T>> {
 /// 旧实现 `read_to_string`：记事本改完另存 ANSI（GBK）即整份读不出，用户覆盖静默失效、
 /// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）。
 fn read_text_lossy(path: &Path) -> Option<String> {
+    read_text_lossy_flagged(path).map(|(text, _)| text)
+}
+
+/// 同 [`read_text_lossy`]，另返回是否有损（用户可编辑的配置文件据此挂存档问题，IR-C-06）。
+fn read_text_lossy_flagged(path: &Path) -> Option<(String, bool)> {
     match hm_data::fs::read_text_file_with_retry(path) {
         Ok(read) => {
             if read.lossy {
@@ -919,25 +976,32 @@ fn read_text_lossy(path: &Path) -> Option<String> {
                     path.display()
                 );
             }
-            Some(read.text)
+            Some((read.text, read.lossy))
         }
         Err(_) => None,
     }
 }
 
 /// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
-fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)> {
-    [
-        paths.user_data.join(file_name),
-        paths.bundled_data.join(file_name),
+///
+/// 另返回用户目录那一份是否有损读入（IR-C-06；随包快照不算用户问题）。
+fn user_then_bundled(paths: &StorePaths, file_name: &str) -> (Vec<(String, Value)>, bool) {
+    let mut user_lossy = false;
+    let rows: Vec<(String, Value)> = [
+        (paths.user_data.join(file_name), true),
+        (paths.bundled_data.join(file_name), false),
     ]
     .into_iter()
-    .filter_map(|p| {
-        let text = read_text_lossy(&p)?;
+    .filter_map(|(p, is_user)| {
+        let (text, lossy) = read_text_lossy_flagged(&p)?;
+        if is_user && lossy {
+            user_lossy = true;
+        }
         let json = serde_json::from_str::<Value>(&text).ok()?;
         Some((p.to_string_lossy().to_string(), json))
     })
-    .collect()
+    .collect();
+    (rows, user_lossy)
 }
 
 /// 衍生关系文件名。
@@ -1073,9 +1137,10 @@ impl Stores {
             },
         );
         let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
-        let issue_board = IssueBoard {
+        let mut issue_board = IssueBoard {
             matches: matches.issues(),
             restore: None,
+            config: IndexMap::new(),
         };
         let matches_issue_rev = matches.issues_revision();
 
@@ -1100,7 +1165,9 @@ impl Stores {
 
         // 7. 本地 meta（内置样本按 metaDemoMode 决定上不上屏）
         let mut meta = MetaStatsDb::new();
-        let meta_sources: Vec<MetaStatsSource> = user_then_bundled(&paths, "meta-stats.json")
+        let (meta_rows, meta_lossy) = user_then_bundled(&paths, "meta-stats.json");
+        issue_board.note_config_read("meta-stats.json", meta_lossy);
+        let meta_sources: Vec<MetaStatsSource> = meta_rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
@@ -1112,10 +1179,10 @@ impl Stores {
 
         // 8. 对手原型库
         let mut archetypes = ArchetypeDb::new();
-        let archetype_values: Vec<Value> = user_then_bundled(&paths, "archetypes.json")
-            .into_iter()
-            .map(|(_, json)| json)
-            .collect();
+        let (archetype_rows, archetypes_lossy) = user_then_bundled(&paths, "archetypes.json");
+        issue_board.note_config_read("archetypes.json", archetypes_lossy);
+        let archetype_values: Vec<Value> =
+            archetype_rows.into_iter().map(|(_, json)| json).collect();
         archetypes.load_from_values(&archetype_values);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
@@ -1133,8 +1200,12 @@ impl Stores {
         let override_file = paths
             .user_data
             .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-        let override_json =
-            read_text_lossy(&override_file).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let override_text = read_text_lossy_flagged(&override_file);
+        issue_board.note_config_read(
+            hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE,
+            override_text.as_ref().is_some_and(|(_, lossy)| *lossy),
+        );
+        let override_json = override_text.and_then(|(t, _)| serde_json::from_str::<Value>(&t).ok());
         let load =
             hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
         if !load.overridden.is_empty() || !load.rejected.is_empty() {
@@ -1205,6 +1276,12 @@ impl Stores {
             game_build: AtomicI64::new(0),
             cards_catchup_build: AtomicI64::new(0),
             cards_catchup_at: AtomicI64::new(0),
+            // 设置里没有语言（测试夹具）时不设，按调用方参数
+            cards_locale: AtomicU8::new(if settings.lang.is_empty() {
+                0
+            } else {
+                encode_cards_locale(CardsDb::locale_of(&settings.lang))
+            }),
         })
     }
 
@@ -1250,6 +1327,7 @@ impl Stores {
     /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
     pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         let _gate = lock_or_recover(&self.cards_load_gate);
+        let locale = self.target_cards_locale(locale);
         // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
         hm_data::cards::db::load_cards_phased(
             self.cards.as_ref(),
@@ -1259,6 +1337,28 @@ impl Stores {
             |received, total| self.note_cards_progress(Some((received, total))),
         );
         self.note_cards_progress(None);
+    }
+
+    /// 设置语言变了（切语言）：记下卡库目标语言（IR-C-08）。**在发起重载之前调**——
+    /// 已在闸门外排队的旧请求（追版本刷新 / 刷新卡库）轮到时也按这个语言加载。
+    pub fn set_cards_locale(&self, locale: &str) {
+        self.cards_locale
+            .store(encode_cards_locale(locale), Ordering::Release);
+    }
+
+    /// 取得闸门之后的实际加载语言（IR-C-08）：设置语言优先，未设时按调用方参数。
+    ///
+    /// `cards_load_gate` 是 std `Mutex`，不保证先来先得，各加载者的语言又在排队**之前**就定了：
+    /// 补丁日追版本的后台刷新（按中文排队）与用户切到英文的重载同时等闸门时，后执行的可能是
+    /// 中文，工作库与只读快照一起停在错误语言，直到下次切语言或重启。
+    fn target_cards_locale<'a>(&self, requested: &'a str) -> &'a str {
+        match decode_cards_locale(self.cards_locale.load(Ordering::Acquire)) {
+            Some(target) if target != requested => {
+                tracing::debug!("[cards] 加载按设置语言 {target}（调用方排队时是 {requested}）");
+                target
+            }
+            _ => requested,
+        }
     }
 
     /// 记一笔卡库下载进度；`None` = 下载结束（撤掉进度，C2-06）。
@@ -1284,6 +1384,7 @@ impl Stores {
     /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
     pub fn load_cards_cache_only(&self, locale: &str) -> bool {
         let _gate = lock_or_recover(&self.cards_load_gate);
+        let locale = self.target_cards_locale(locale);
         hm_data::cards::db::load_cards_cache_only_phased(self.cards.as_ref(), locale)
     }
 
@@ -1702,14 +1803,16 @@ impl Stores {
     ///
     /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面。
     pub fn store_issues(&self) -> Vec<StoreIssue> {
-        let (mut out, restore) = {
+        let (mut out, restore, config) = {
             let board = lock_or_recover(&self.issue_board);
             (
                 board.matches.clone(),
                 board.restore.as_ref().and_then(RestoreNotice::issue),
+                board.config.values().cloned().collect::<Vec<_>>(),
             )
         };
         out.extend(restore);
+        out.extend(config);
         out.extend(self.with_deck_lib(|d| d.issues()));
         out.extend(self.with_quality(|q| q.issues()));
         out.extend(self.with_arena(|a| a.issues()));
@@ -1858,15 +1961,26 @@ impl Stores {
     /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。
     ///
     /// 必须在 [`Stores::on_match`] 的接线完成之后调用一次。
+    ///
+    /// IR-C-01：`failed` 里因写盘故障停下的条目（exhausted / overflow）也在这里重新入队一次、
+    /// 尝试次数从 0 数——旧实现只重投 `pending`，腾出空间、重启之后这些局仍永久不进战绩。
     pub fn replay_pending_matches(&self) -> usize {
         let read = lock_or_recover(&self.spill).read();
+        let mut batch = read.pending;
+        let mut failed = read.failed;
+        let room = MAX_PENDING_MATCH_WRITES.saturating_sub(batch.len());
+        let revived = revive_parked_matches(&mut failed, room);
+        if !revived.is_empty() {
+            tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
+        }
+        batch.extend(revived);
         {
             let mut queue = lock_or_recover(&self.queue);
-            queue.failed = read.failed.clone();
+            queue.failed = failed;
             queue.spill_error = read.error.clone();
         }
         let mut delivered = 0;
-        for item in read.pending {
+        for item in batch {
             let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
             if landed.appended {
                 delivered += 1;
@@ -1918,7 +2032,13 @@ impl Stores {
                 let (outcome, reason) =
                     classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
                 tracing::warn!("[matches] 落库失败（{outcome:?}）：{err}");
-                self.enqueue_failure(record, catchup, attempts, outcome, reason);
+                // IR-G-09：清空还原未完成的拒写不计次
+                let next_attempts = if counts_toward_attempts(&err) {
+                    attempts.saturating_add(1)
+                } else {
+                    attempts
+                };
+                self.enqueue_failure(record, catchup, next_attempts, outcome, reason);
                 self.persist_queue();
                 return MatchLanded {
                     appended: false,
@@ -1937,6 +2057,8 @@ impl Stores {
         // 3. 版本号：竞技场 W/L 来自全历史战绩，同模式的后续比赛也要让页面重新取数
         self.bump_matches_revision();
         self.bump_arena_revision();
+        // 4. 写路径已恢复：暂停重试的条目重新入队，下一拍重投（IR-C-01）
+        self.revive_parked_matches();
         MatchLanded {
             appended,
             queued: false,
@@ -1944,11 +2066,40 @@ impl Stores {
         }
     }
 
+    /// 落库成功后把 `failed` 里因写盘故障停下的条目（exhausted / overflow）取回重试队列（IR-C-01）。
+    ///
+    /// 不在这里直接投：调用方可能正在 [`Stores::retry_pending_matches`] 的批次里，
+    /// 由 flush 循环下一拍（约 30 s）的重投接手。
+    fn revive_parked_matches(&self) {
+        let revived = {
+            let mut queue = lock_or_recover(&self.queue);
+            let room = MAX_PENDING_MATCH_WRITES.saturating_sub(queue.pending.len());
+            let revived = revive_parked_matches(&mut queue.failed, room);
+            let count = revived.len();
+            for item in revived {
+                let key = pending_match_key(&item.record);
+                if !queue
+                    .pending
+                    .iter()
+                    .any(|p| pending_match_key(&p.record) == key)
+                {
+                    queue.pending.push(item);
+                }
+            }
+            count
+        };
+        if revived > 0 {
+            tracing::info!("[matches] 写盘已恢复，重新入队暂停重试的战绩 {revived} 条");
+            self.persist_queue();
+        }
+    }
+
+    /// `next_attempts`：记下的累计尝试次数（调用方已按 [`counts_toward_attempts`] 决定加不加一）。
     fn enqueue_failure(
         &self,
         record: &hm_core::types::MatchRecord,
         catchup: bool,
-        attempts: u32,
+        next_attempts: u32,
         outcome: MatchDeliverOutcome,
         reason: Option<FailedMatchReason>,
     ) {
@@ -1968,13 +2119,13 @@ impl Stores {
             .iter_mut()
             .find(|p| pending_match_key(&p.record) == key)
         {
-            existing.attempts = attempts + 1;
+            existing.attempts = next_attempts;
             return;
         }
         queue.pending.push(PendingMatchWrite {
             record: record.clone(),
             context: PendingContext { catchup },
-            attempts: attempts + 1,
+            attempts: next_attempts,
         });
         // 队列超长：最旧的一条转入 failed（overflow）
         while queue.pending.len() > MAX_PENDING_MATCH_WRITES {
@@ -1997,15 +2148,23 @@ impl Stores {
     }
 
     /// `HsVM.pendingMatchWrites`（TS `pendingMatchWritesVM`）；队列全空时缺省。
+    ///
+    /// IR-C-01：`failed` 里暂停重试的（exhausted / overflow，启动或写盘恢复后会重投）计入 `retrying`，
+    /// `failed` 只数真正永久失败的 `invalid`——状态页文案是「N 条永久失败」。
     #[must_use]
     pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
         let queue = lock_or_recover(&self.queue);
         if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
             return None;
         }
+        let parked = queue
+            .failed
+            .iter()
+            .filter(|f| f.reason.is_retryable())
+            .count();
         Some(hm_core::types::PendingMatchWritesVM {
-            retrying: i64::try_from(queue.pending.len()).unwrap_or(i64::MAX),
-            failed: i64::try_from(queue.failed.len()).unwrap_or(i64::MAX),
+            retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
+            failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
             spill_error: queue.spill_error.clone(),
         })
     }
@@ -2355,7 +2514,9 @@ impl Stores {
     /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self, demo_mode: bool) {
-        let sources: Vec<MetaStatsSource> = user_then_bundled(&self.paths, "meta-stats.json")
+        let (rows, lossy) = user_then_bundled(&self.paths, "meta-stats.json");
+        lock_or_recover(&self.issue_board).note_config_read("meta-stats.json", lossy);
+        let sources: Vec<MetaStatsSource> = rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
@@ -2823,10 +2984,29 @@ impl Stores {
         if runs.is_empty() {
             return Vec::new();
         }
-        let records = self.with_matches(|m| m.list());
-        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = records
+        /// 归轮要的四列（IR-C-15）。
+        struct ArenaMatchRow {
+            ts: i64,
+            game_type: Option<String>,
+            result: String,
+            deck_code: Option<String>,
+        }
+        // 锁内只投影竞技场局的四列（IR-C-15，B4-02 同类漏网）：旧实现 `list()` 深拷贝整个活动集
+        // （含出牌 / 时间轴，2000 条约 12 MB），任何模式落库后的下一帧都在 matches 锁内复制一次
+        let rows: Vec<ArenaMatchRow> = self.with_matches(|m| {
+            m.records()
+                .iter()
+                .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
+                .map(|r| ArenaMatchRow {
+                    ts: r.ts,
+                    game_type: r.game_type.clone(),
+                    result: r.result.clone(),
+                    deck_code: r.deck_code.clone(),
+                })
+                .collect()
+        });
+        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = rows
             .iter()
-            .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
             .map(|r| runs_mod::ArenaMatchRef {
                 ts: r.ts,
                 game_type: r.game_type.as_deref(),
@@ -3213,7 +3393,17 @@ impl Stores {
                 // F2-13：先写一份标准备份包（「从备份恢复」认得出、toast 能一键撤销）；
                 // 写不出即按「备份失败」放弃（Q1：先备份、失败即放弃）
                 let undo = match self.write_pre_clear_backup(now) {
-                    Ok(dir) => dir,
+                    Ok(dir) => {
+                        // IR-C-17：清除前备份包只留最近几份
+                        let pruned = hm_data::fs::backup::prune_pre_clear_backups(
+                            &self.paths.user_data,
+                            hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP,
+                        );
+                        if !pruned.is_empty() {
+                            tracing::info!("[matches] 修剪旧的清除前备份 {} 份", pruned.len());
+                        }
+                        dir
+                    }
                     Err(e) => {
                         tracing::warn!("[matches] 清除前备份失败，放弃清除：{e}");
                         let mut out = clear_mod::ClearMatchesResult::failed(
@@ -3227,8 +3417,11 @@ impl Stores {
                     &file,
                     now,
                     || {
-                        self.with_matches(|m| m.clear_all())
-                            .map_err(|e| e.to_string())
+                        // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
+                        self.with_matches(|m| {
+                            m.clear_all_with(hm_data::matches::ClearOptions { packaged: true })
+                        })
+                        .map_err(|e| e.to_string())
                     },
                     || {
                         {
@@ -3316,6 +3509,10 @@ impl Stores {
     /// 全部落盘，**任何一项失败即返回 `Err`**——否则备份包里是旧轮次 / 缺正在重试的战绩，
     /// 界面却报成功。与写盘退避无关：这里总是真写一次。
     ///
+    /// IR-C-03：处于拒写态的存储（竞技场读失败 / 损坏没能留底；品质读失败 / 未来版本）视为
+    /// 「无需写盘」——拒写是在保护盘上原文件，备份照常把原文件打进包。旧实现把它当写失败，
+    /// 存储一变脏「备份」就恒失败，恰是最需要先手动备份的时候。真的写不出仍中止。
+    ///
     /// # Errors
     /// spill 失败（原因原样带回）或竞技场 / 品质有脏数据却写不出。
     pub fn flush_for_backup(&self) -> Result<(), String> {
@@ -3323,10 +3520,10 @@ impl Stores {
         if let Some(error) = lock_or_recover(&self.queue).spill_error.clone() {
             return Err(format!("pending-matches: {error}"));
         }
-        if !self.with_arena(|a| a.flush()) {
+        if !self.with_arena(|a| a.flush() || a.write_blocked()) {
             return Err("arena flush failed".to_string());
         }
-        if !self.flush_quality().0 {
+        if !self.flush_quality().0 && !self.with_quality(|q| q.write_blocked()) {
             return Err("quality flush failed".to_string());
         }
         Ok(())
@@ -5168,9 +5365,45 @@ exports.RELATED_CARDS_DATA = {
         std::fs::write(user.join("archetypes.json"), &body).expect("写用户文件");
         std::fs::write(bundled.join("archetypes.json"), r#"{"archetypes":[]}"#).expect("写内置");
         let paths = StorePaths::new(&user, &bundled);
-        let got = super::user_then_bundled(&paths, "archetypes.json");
+        let (got, lossy) = super::user_then_bundled(&paths, "archetypes.json");
         assert_eq!(got.len(), 2, "用户文件不能因为一个非 UTF-8 字节整份被忽略");
         assert!(got[0].0.contains("user"));
+        assert!(lossy, "用户文件有损读要报出来（IR-C-06）");
+    }
+
+    /// IR-C-06：用户可编辑的配置文件（这里是 GBK 另存的 `archetypes.json`）有损读入后进存档问题，
+    /// 标明文件；旧实现只写一行 warn，状态页的存档问题一栏空白。改回 UTF-8 后重开即消失。
+    #[test]
+    fn lossy_user_config_file_is_reported_as_a_store_issue() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut body = br#"{"archetypes":[{"name":""#.to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]); // GBK「张三」
+        body.extend_from_slice(br#""}]}"#);
+        std::fs::write(dir.path().join("archetypes.json"), &body).expect("写用户文件");
+        let s = open(dir.path());
+        let issues = s.store_issues();
+        let issue = issues
+            .iter()
+            .find(|i| i.store == hm_core::types::StoreKind::Config)
+            .unwrap_or_else(|| panic!("要挂一条配置文件问题：{issues:?}"));
+        assert_eq!(
+            issue.detail.as_deref(),
+            Some("invalid-utf8: archetypes.json")
+        );
+        assert_eq!(issue.kind, hm_core::types::StoreIssueKind::Corrupt);
+        drop(s);
+        std::fs::write(
+            dir.path().join("archetypes.json"),
+            r#"{"archetypes":[{"name":"张三"}]}"#,
+        )
+        .expect("改回 UTF-8");
+        let s = open(dir.path());
+        assert!(
+            s.store_issues()
+                .iter()
+                .all(|i| i.store != hm_core::types::StoreKind::Config),
+            "改回 UTF-8 后不再报"
+        );
     }
 
     /// B2-09 / F2-15：游戏 build 高于卡库 build 时要自动刷新卡库并在 `cardsDb` 上带落后标记；
@@ -5193,6 +5426,35 @@ exports.RELATED_CARDS_DATA = {
         // 游戏又出了新 build：立即再试
         s.note_game_build(Some(cards_build + 2));
         assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 2));
+    }
+
+    /// IR-C-09 ①：追版本刷新先探 build——线上仍是当前 build 时不重读缓存、不重建索引、不换只读快照
+    /// （旧实现每 30 min 整份重读约 10 MB、重建索引、换快照，引擎池缓存全作废）。
+    #[test]
+    fn catchup_reload_skips_rebuild_when_latest_build_is_unchanged() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
+        let old = s.refresh_cards_snapshot("zhCN");
+        let build = old.build.expect("随包快照有 build");
+        s.note_game_build(Some(build + 1));
+        assert!(
+            s.claim_cards_catchup(1_800_000_000_000),
+            "游戏 build 更新：该追版本"
+        );
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{build}/\">").into_bytes(),
+        );
+        s.load_cards(&stub, "zhCN", false);
+        let new = s.refresh_cards_snapshot("zhCN");
+        assert!(
+            new.shares_index_with(&old),
+            "线上 build 没变：索引与快照不换"
+        );
+        assert_eq!(s.with_cards(|db| db.latest_build), Some(build));
     }
 
     /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
@@ -5236,6 +5498,32 @@ exports.RELATED_CARDS_DATA = {
 
     /// A2-14：快照发布与加载者串行、恒等于工作库当下的语言——旧口径按调用方给的语言读盘，
     /// 快速连切语言（或刷新与切语言重叠）时先开始的可能最后发布，引擎卡名停在另一种语言。
+    /// IR-C-08：加载者取得闸门之后按**当时的设置语言**加载——设置已是英文，排队前定死中文的旧请求
+    /// （补丁日追版本刷新）后到，也不能把工作库与只读快照拉回中文。
+    #[test]
+    fn stale_queued_card_load_follows_the_current_language_setting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let s = Stores::open(
+            StorePaths::new(dir.path(), &bundled),
+            &SettingsSnapshot {
+                lang: "en-US".to_string(),
+                ..SettingsSnapshot::default()
+            },
+        );
+        let offline = hm_data::net::http_client::OfflineHttpClient;
+        s.load_cards(&offline, "enUS", false);
+        s.refresh_cards_snapshot("enUS");
+        // 排队更早、语言在排队前就定成中文的请求现在才轮到
+        s.load_cards(&offline, "zhCN", false);
+        s.refresh_cards_snapshot("zhCN");
+        assert_eq!(s.cards_snapshot().locale, "enUS");
+        // 切语言（set_cards_locale 先于重载）：同样以新设置为准
+        s.set_cards_locale("zhCN");
+        s.load_cards(&offline, "enUS", false);
+        assert_eq!(s.refresh_cards_snapshot("enUS").locale, "zhCN");
+    }
+
     #[test]
     fn snapshot_locale_follows_the_working_db() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -5394,6 +5682,141 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
     }
 
+    /// 读回 `pending-matches.json`。
+    fn read_spill(ud: &std::path::Path) -> serde_json::Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(ud.join("pending-matches.json")).expect("读 spill"),
+        )
+        .expect("spill 是 JSON")
+    }
+
+    /// `matches.json.wal` 的位置被同名非空目录占住：`append_wal` 必失败（`Fs`，可重试）。
+    fn block_match_wal(ud: &std::path::Path) -> std::path::PathBuf {
+        let wal = ud.join("matches.json.wal");
+        let _ = std::fs::remove_file(&wal);
+        std::fs::create_dir_all(wal.join("blocker")).expect("占位目录");
+        wal
+    }
+
+    /// 可重试故障一直持续，直到这一局的累计重试次数耗尽（生产节拍约 30 s 一次，这里连投）。
+    fn exhaust_match_write(s: &Stores, rec: &serde_json::Value) {
+        let landed = s.on_match(rec, false);
+        assert!(landed.queued && !landed.appended, "{landed:?}");
+        for _ in 0..hm_data::matches::pending::MAX_MATCH_WRITE_ATTEMPTS {
+            s.retry_pending_matches();
+        }
+    }
+
+    /// IR-C-01（并 IR-G-09）：可重试故障（磁盘满 / 杀软独占 WAL）累计 40 次后，旧实现把这一局转进
+    /// `failed`（exhausted）就再也不投——下次启动 `replay_pending_matches` 只重投 `pending`，
+    /// 腾出空间、重启之后这一局仍不在战绩里。现在：启动时把 exhausted 的条目重新入队、重投即落库。
+    #[test]
+    fn exhausted_match_write_is_redelivered_on_next_start() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        {
+            let s = open(ud);
+            let wal = block_match_wal(ud);
+            exhaust_match_write(&s, &record(1));
+            let spill = read_spill(ud);
+            assert_eq!(spill["pending"], json!([]), "{spill}");
+            assert_eq!(
+                spill["failed"][0]["reason"],
+                json!("exhausted"),
+                "夹具：重试次数已耗尽：{spill}"
+            );
+            // 故障消失（腾出空间 / 杀软放手），本会话之后没有再打新的一局
+            std::fs::remove_dir_all(&wal).expect("解除占位");
+            s.retry_pending_matches();
+            s.shutdown();
+        }
+        let s = open(ud);
+        s.replay_pending_matches();
+        assert_eq!(s.with_matches(|m| m.len()), 1, "耗尽的那一局下次启动要落库");
+        assert!(
+            s.pending_match_writes_vm().is_none(),
+            "{:?}",
+            s.pending_match_writes_vm()
+        );
+    }
+
+    /// IR-C-01：写路径恢复（本会话任一次落库成功）后自动重投 exhausted 的条目，不必等重启。
+    #[test]
+    fn exhausted_match_writes_are_redelivered_once_a_write_succeeds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let s = open(ud);
+        let wal = block_match_wal(ud);
+        exhaust_match_write(&s, &record(1));
+        std::fs::remove_dir_all(&wal).expect("解除占位");
+        assert!(s.on_match(&record(2), false).appended, "写盘已恢复");
+        s.retry_pending_matches();
+        let mut ts: Vec<i64> = s.with_matches(|m| m.list().iter().map(|r| r.ts).collect());
+        ts.sort_unstable();
+        assert_eq!(ts, vec![1, 2], "耗尽的那一局随后补进战绩");
+        assert!(
+            s.pending_match_writes_vm().is_none(),
+            "{:?}",
+            s.pending_match_writes_vm()
+        );
+    }
+
+    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending` 拒写）不计入重试次数——旧实现每次拒写 +1，
+    /// 还原在会话内持续失败约 20 min 后这一局就转成永久失败，还原成功了也不再落库。
+    #[cfg(unix)]
+    #[test]
+    fn recovery_pending_rejections_do_not_exhaust_the_match_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let snap_backup = ud.join("matches.json.clear-restore-1");
+        let wal_backup = ud.join("matches.json.wal.clear-restore-1");
+        std::fs::write(&snap_backup, json!([record(1)]).to_string()).expect("写");
+        std::fs::write(
+            &wal_backup,
+            format!("{}\n", json!({ "op": "append", "rec": record(2) })),
+        )
+        .expect("写");
+        std::fs::write(ud.join("matches.json"), "[]").expect("写");
+        std::fs::write(ud.join("matches.json.wal"), "").expect("写");
+        std::fs::write(
+            ud.join("matches.clear-journal.json"),
+            json!({ "v": 1, "phase": "mutating", "snapshotBackup": snap_backup, "walBackup": wal_backup })
+                .to_string(),
+        )
+        .expect("写 journal");
+        std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        if std::fs::read(&wal_backup).is_ok() {
+            return; // root：权限挡不住读
+        }
+        let s = open(ud);
+        assert!(s.on_match(&record(3), false).queued);
+        // 还原重试按 1 s 节流：这一串重投全部直接被拒写
+        for _ in 0..hm_data::matches::pending::MAX_MATCH_WRITE_ATTEMPTS + 5 {
+            s.retry_pending_matches();
+        }
+        let vm = s.pending_match_writes_vm().expect("有挂起");
+        assert_eq!((vm.retrying, vm.failed), (1, 0), "拒写不耗尽重试：{vm:?}");
+        assert_eq!(
+            read_spill(ud)["pending"][0]["attempts"],
+            json!(0),
+            "拒写不计次"
+        );
+        std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod");
+        std::thread::sleep(std::time::Duration::from_millis(1_100)); // 还原重试节流 1 s
+        assert_eq!(s.retry_pending_matches(), 1);
+        let mut keys: Vec<String> = s.with_matches(|m| {
+            m.list()
+                .iter()
+                .filter_map(|r| r.source_key.clone())
+                .collect()
+        });
+        keys.sort();
+        assert_eq!(keys, vec!["test:1", "test:2", "test:3"]);
+    }
+
     /// B4-08：换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
     #[test]
     fn restore_notice_surfaces_as_store_issue_and_vm() {
@@ -5432,6 +5855,113 @@ exports.RELATED_CARDS_DATA = {
             "成功不挂存档问题"
         );
         assert_eq!(s.restore_notice_vm().expect("vm").files, 3);
+    }
+
+    /// IR-C-17：一次清除只留一份整库归档副本（标准 pre-clear 包里那份，不再另存
+    /// `matches.archive.pre-clear-*`），回滚用的 `.clear-restore-*` 清掉；pre-clear 包只留最近 3 份。
+    /// 旧实现每次清除永久多出两份归档（1 万条约 120 MB），从不修剪。
+    #[test]
+    fn clearing_keeps_one_archive_copy_and_prunes_old_pre_clear_packages() {
+        fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("readdir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files_under(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let s = open(ud);
+        assert!(s.on_match(&record(2), false).appended);
+        let archived = hm_data::matches::record::sanitize_match_record(&record(1)).expect("合法");
+        let archive_body = format!("{}\n", serde_json::to_string(&archived).expect("json"));
+        std::fs::write(ud.join("matches.archive.jsonl"), &archive_body).expect("写归档");
+        assert!(s.clear_matches().ok);
+        let mut files = Vec::new();
+        files_under(ud, &mut files);
+        let archive_copies: Vec<&std::path::PathBuf> = files
+            .iter()
+            .filter(|p| std::fs::read_to_string(p).ok().as_deref() == Some(archive_body.as_str()))
+            .collect();
+        assert_eq!(
+            archive_copies.len(),
+            1,
+            "只留标准包里那一份：{archive_copies:?}"
+        );
+        assert!(
+            files
+                .iter()
+                .all(|p| !p.to_string_lossy().contains(".clear-restore-")),
+            "恢复副本清掉：{files:?}"
+        );
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(5)); // 备份包目录名到毫秒
+            assert!(s.clear_matches().ok);
+        }
+        let packages: Vec<std::path::PathBuf> = hm_data::fs::backup::discover_backup_dirs(ud)
+            .into_iter()
+            .filter(|d| d.to_string_lossy().ends_with("-pre-clear"))
+            .collect();
+        assert_eq!(
+            packages.len(),
+            hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP,
+            "{packages:?}"
+        );
+    }
+
+    /// IR-C-03：品质档案是未来版本（回退到旧构建）时拒写是保护——变脏后「备份」照常成功，
+    /// 盘上原文件原样进包、也不被覆盖；旧实现把拒写当写失败，恒回 `{ok:false,error:"write"}`。
+    #[test]
+    fn backup_succeeds_while_quality_store_refuses_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let future = r#"{"version":99,"global":{"1":2}}"#;
+        std::fs::write(ud.join("quality.json"), future).expect("写");
+        let s = open(ud);
+        assert!(s.with_quality(|q| q.set("deck", 7, 2)), "夹具：品质变脏");
+        assert!(s.with_quality(|q| q.write_blocked()), "夹具：未来版本拒写");
+        let parent = tempfile::tempdir().expect("备份目录");
+        let out = crate::ipc::data::backup_stores_into(&s, parent.path(), "t");
+        assert_eq!(out["ok"], json!(true), "{out}");
+        let pkg = std::path::PathBuf::from(out["path"].as_str().expect("path"));
+        assert_eq!(
+            std::fs::read_to_string(pkg.join("quality.json")).expect("原文件进包"),
+            future
+        );
+        assert_eq!(
+            std::fs::read_to_string(ud.join("quality.json")).expect("原文件"),
+            future,
+            "未来版本文件不被覆盖"
+        );
+    }
+
+    /// IR-C-03：`arena.json` 启动时读失败（杀软独占）后打过一局竞技场——拒写态不算写失败；
+    /// 对照：真实写失败（品质档案位置被目录占住）仍中止备份。
+    #[test]
+    fn backup_flush_skips_refusing_arena_but_fails_on_real_write_errors() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        std::fs::create_dir_all(ud.join("arena.json").join("x"))
+            .expect("占位：读 arena.json 必失败");
+        let s = open(ud);
+        let now = hm_data::clock::system_now_ms();
+        let run_id = s.with_arena(|a| a.begin_run(Some("draft:1"), Some(now), false));
+        assert!(!run_id.is_empty());
+        assert!(
+            s.with_arena(|a| a.is_dirty() && a.write_blocked()),
+            "夹具：竞技场拒写且变脏"
+        );
+        assert_eq!(s.flush_for_backup(), Ok(()));
+        std::fs::create_dir(ud.join("quality.json")).expect("占位目录");
+        assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+        assert_eq!(
+            s.flush_for_backup(),
+            Err("quality flush failed".to_string()),
+            "真实写失败仍中止"
+        );
     }
 
     /// B4-11：品质写盘失败后不再每拍（250 ms）重试——旧实现磁盘满 / 只读时每秒 4 次

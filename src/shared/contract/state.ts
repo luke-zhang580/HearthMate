@@ -8,7 +8,7 @@ import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, Grav
 import type { ArenaOfferVM } from './records.js';
 import type { AppSettings } from './settings.js';
 
-export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore";
+export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
 
 export type StoreIssueKind = "corrupt" | "read-error" | "archive-failed" | "persist-failed";
 

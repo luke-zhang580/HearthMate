@@ -39,7 +39,9 @@ pub use record::{
     sanitize_match_record, MATCH_ACTIVE_RECORDS_MAX, MATCH_PAGE_DEFAULT_LIMIT,
     MATCH_PAGE_MAX_LIMIT,
 };
-pub use store::{DeckStats, MatchPage, MatchStore, MatchStoreError, MatchStoreOptions};
+pub use store::{
+    ClearOptions, DeckStats, MatchPage, MatchStore, MatchStoreError, MatchStoreOptions,
+};
 
 /// 卡组码 → 牌表指纹（TS `deckListFingerprint`）。
 ///

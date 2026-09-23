@@ -10,7 +10,17 @@
 //! ```
 //!
 //! `reason` 三种：`invalid`（记录本身非法）/ `exhausted`（跨启动累计重试超限）/
-//! `overflow`（队列超长，最旧的一条被挤出）。`failed` 只保留最近 50 条。
+//! `overflow`（队列超长，最旧的一条被挤出）。
+//!
+//! # 只有 `invalid` 是真的永久失败（IR-C-01）
+//!
+//! `exhausted` / `overflow` 的记录本身是好的，只是写盘故障（磁盘满 / 杀软独占 WAL）持续太久或
+//! 积压太多。它们停在 `failed` 里「暂停重试」，但保留再投通道（[`revive_parked_matches`]）：
+//! 下次启动、以及本会话任一次落库成功之后重新入队（尝试次数从 0 数）。截断只裁 `invalid`
+//! （最近 50 条），这两类一条不丢。清空中断后的还原未完成（`RecoveryPending`）是等外部条件的
+//! 拒写，不计入尝试次数（[`counts_toward_attempts`]）。
+//!
+//! 旧构建读新文件：字段与取值都没变，照常读；旧构建按旧口径把 `failed` 截到 50 条。
 //!
 //! # 一条不变量：读不确认就不许写
 //!
@@ -38,7 +48,7 @@ pub const PENDING_MATCHES_FILE: &str = "pending-matches.json";
 pub const MAX_PENDING_MATCH_WRITES: usize = 200;
 /// 单条记录跨启动累计重试上限（TS `MAX_MATCH_WRITE_ATTEMPTS`）。
 pub const MAX_MATCH_WRITE_ATTEMPTS: u32 = 40;
-/// `failed` 列表只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`）。
+/// `failed` 里 `invalid` 只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`；可重投的两类不裁，IR-C-01）。
 const MAX_FAILED_MATCH_WRITES: usize = 50;
 /// 读盘未确认后 `write()` 拒写的可判别错误串（TS `PENDING_SPILL_LOAD_FAILED`）。
 pub const PENDING_SPILL_LOAD_FAILED: &str =
@@ -74,6 +84,14 @@ pub enum FailedMatchReason {
     Overflow,
 }
 
+impl FailedMatchReason {
+    /// 记录本身是好的、只是写盘故障挤出来的（`exhausted` / `overflow`）：保留再投通道，截断不裁（IR-C-01）。
+    #[must_use]
+    pub fn is_retryable(self) -> bool {
+        matches!(self, Self::Exhausted | Self::Overflow)
+    }
+}
+
 /// 一条永久失败的战绩（TS `FailedMatchWrite`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FailedMatchWrite {
@@ -105,7 +123,19 @@ pub fn is_permanent_match_write_error(err: &MatchStoreError) -> bool {
     matches!(err, MatchStoreError::InvalidRecord)
 }
 
+/// 这次失败算不算一次尝试（IR-G-09）。
+///
+/// [`MatchStoreError::RecoveryPending`] 是「清空中断后的还原还没做完」的拒写：等的是外部条件
+/// （杀软放手 / 权限恢复），根本没去写。旧实现每次拒写 +1，还原持续失败约 20 min 后这一局就
+/// 被判 exhausted。
+#[must_use]
+pub fn counts_toward_attempts(err: &MatchStoreError) -> bool {
+    !matches!(err, MatchStoreError::RecoveryPending(_))
+}
+
 /// 失败分类（TS `classifyMatchWriteFailure`）。
+///
+/// 不计次的失败（[`counts_toward_attempts`]）永远只是 `Retry`。
 #[must_use]
 pub fn classify_match_write_failure(
     err: &MatchStoreError,
@@ -118,13 +148,61 @@ pub fn classify_match_write_failure(
             Some(FailedMatchReason::Invalid),
         );
     }
-    if attempts_so_far + 1 >= max_attempts {
+    if !counts_toward_attempts(err) {
+        return (MatchDeliverOutcome::Retry, None);
+    }
+    if attempts_so_far.saturating_add(1) >= max_attempts {
         return (
             MatchDeliverOutcome::Permanent,
             Some(FailedMatchReason::Exhausted),
         );
     }
     (MatchDeliverOutcome::Retry, None)
+}
+
+/// 把 `failed` 里可重投的条目（[`FailedMatchReason::is_retryable`]）按原顺序取回重试队列（IR-C-01）。
+///
+/// 最多取 `room` 条（重试队列的剩余容量，免得一次挤爆队列、把更多条目推成 `overflow`）；
+/// 取回的条目尝试次数从 0 数，`invalid` 与超出容量的原样留在 `failed`。
+#[must_use]
+pub fn revive_parked_matches(
+    failed: &mut Vec<FailedMatchWrite>,
+    room: usize,
+) -> Vec<PendingMatchWrite> {
+    let mut revived = Vec::new();
+    if room == 0 || !failed.iter().any(|f| f.reason.is_retryable()) {
+        return revived;
+    }
+    let mut kept = Vec::with_capacity(failed.len());
+    for item in failed.drain(..) {
+        if item.reason.is_retryable() && revived.len() < room {
+            revived.push(PendingMatchWrite {
+                record: item.record,
+                context: PendingContext::default(),
+                attempts: 0,
+            });
+        } else {
+            kept.push(item);
+        }
+    }
+    *failed = kept;
+    revived
+}
+
+/// `failed` 落盘前的截断：`invalid` 只留最近 [`MAX_FAILED_MATCH_WRITES`] 条，可重投的一条不裁（IR-C-01）。
+fn cap_failed(failed: &[FailedMatchWrite]) -> Vec<&FailedMatchWrite> {
+    let invalid = failed.iter().filter(|f| !f.reason.is_retryable()).count();
+    let mut excess = invalid.saturating_sub(MAX_FAILED_MATCH_WRITES);
+    failed
+        .iter()
+        .filter(|f| {
+            if excess > 0 && !f.reason.is_retryable() {
+                excess -= 1;
+                return false;
+            }
+            true
+        })
+        .collect()
 }
 
 /// 去重键（TS `pendingMatchKey`）：`sourceKey` 优先，不再全量 `JSON.stringify`。
@@ -209,7 +287,7 @@ fn sanitize_failed(raw: &Value) -> Option<FailedMatchWrite> {
 struct PendingMatchFile<'a> {
     v: i64,
     pending: &'a [PendingMatchWrite],
-    failed: &'a [FailedMatchWrite],
+    failed: Vec<&'a FailedMatchWrite>,
 }
 
 impl PendingMatchSpill {
@@ -292,11 +370,10 @@ impl PendingMatchSpill {
         if self.load_failed {
             return Some(PENDING_SPILL_LOAD_FAILED.to_string());
         }
-        let tail = failed.len().saturating_sub(MAX_FAILED_MATCH_WRITES);
         let body = PendingMatchFile {
             v: 1,
             pending,
-            failed: &failed[tail..],
+            failed: cap_failed(failed),
         };
         write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())
             .err()
@@ -585,14 +662,103 @@ mod tests {
         let failed: Vec<FailedMatchWrite> = (0..60)
             .map(|i| FailedMatchWrite {
                 record: rec(i),
-                reason: FailedMatchReason::Overflow,
+                reason: FailedMatchReason::Invalid,
                 at: i,
             })
             .collect();
         assert!(spill.write(&[], &failed).is_none());
         let read = PendingMatchSpill::new(&file, Clock::Fixed(1)).read();
         assert_eq!(read.failed.len(), MAX_FAILED_MATCH_WRITES);
-        assert_eq!(read.failed[0].record.ts, 10, "保留最近 50 条");
+        assert_eq!(read.failed[0].record.ts, 10, "invalid 保留最近 50 条");
+    }
+
+    /// IR-C-01：`failed` 截断只裁 `invalid`。exhausted / overflow 是写盘故障挤出来的合法战绩、
+    /// 下次启动还要重投，旧实现一律只留最近 50 条，第 51 条起最旧的永久丢失。
+    #[test]
+    fn failed_cap_never_drops_retryable_entries() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        let failed: Vec<FailedMatchWrite> = (0..180)
+            .map(|i| FailedMatchWrite {
+                record: rec(i),
+                reason: match i % 3 {
+                    0 => FailedMatchReason::Invalid,
+                    1 => FailedMatchReason::Exhausted,
+                    _ => FailedMatchReason::Overflow,
+                },
+                at: i,
+            })
+            .collect();
+        assert!(spill.write(&[], &failed).is_none());
+        let read = PendingMatchSpill::new(&file, Clock::Fixed(1)).read();
+        let count =
+            |reason: FailedMatchReason| read.failed.iter().filter(|f| f.reason == reason).count();
+        assert_eq!(
+            count(FailedMatchReason::Exhausted),
+            60,
+            "exhausted 一条不丢"
+        );
+        assert_eq!(count(FailedMatchReason::Overflow), 60, "overflow 一条不丢");
+        assert_eq!(
+            count(FailedMatchReason::Invalid),
+            MAX_FAILED_MATCH_WRITES,
+            "invalid 仍只留最近 50 条"
+        );
+        let oldest_invalid = read
+            .failed
+            .iter()
+            .find(|f| f.reason == FailedMatchReason::Invalid)
+            .map(|f| f.record.ts);
+        assert_eq!(oldest_invalid, Some(30), "裁掉的是最旧的 10 条 invalid");
+        let ts: Vec<i64> = read.failed.iter().map(|f| f.record.ts).collect();
+        assert!(ts.windows(2).all(|w| w[0] < w[1]), "保持原顺序：{ts:?}");
+    }
+
+    /// IR-C-01：取回可重投的条目按原顺序、不超过剩余容量，尝试次数从 0 数；`invalid` 留在原处。
+    #[test]
+    fn revive_parked_takes_retryable_entries_up_to_room() {
+        let failed_row = |ts: i64, reason: FailedMatchReason| FailedMatchWrite {
+            record: rec(ts),
+            reason,
+            at: ts,
+        };
+        let mut failed = vec![
+            failed_row(1, FailedMatchReason::Invalid),
+            failed_row(2, FailedMatchReason::Exhausted),
+            failed_row(3, FailedMatchReason::Overflow),
+            failed_row(4, FailedMatchReason::Exhausted),
+        ];
+        let revived = revive_parked_matches(&mut failed, 2);
+        let ts: Vec<i64> = revived.iter().map(|p| p.record.ts).collect();
+        assert_eq!(ts, vec![2, 3]);
+        assert!(revived
+            .iter()
+            .all(|p| p.attempts == 0 && !p.context.catchup));
+        let left: Vec<i64> = failed.iter().map(|f| f.record.ts).collect();
+        assert_eq!(left, vec![1, 4], "invalid 与超出容量的留下");
+        assert!(revive_parked_matches(&mut failed, 0).is_empty());
+        assert_eq!(revive_parked_matches(&mut failed, 10).len(), 1);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].reason, FailedMatchReason::Invalid);
+    }
+
+    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending`）是等外部条件的拒写，不是一次失败的写入，
+    /// 不得把这一局推向 exhausted。
+    #[test]
+    fn recovery_pending_never_exhausts() {
+        let err = MatchStoreError::RecoveryPending("journal: read: busy".into());
+        for attempts in [
+            0,
+            MAX_MATCH_WRITE_ATTEMPTS - 1,
+            MAX_MATCH_WRITE_ATTEMPTS * 10,
+        ] {
+            assert_eq!(
+                classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS),
+                (MatchDeliverOutcome::Retry, None),
+                "attempts={attempts}"
+            );
+        }
     }
 
     #[test]

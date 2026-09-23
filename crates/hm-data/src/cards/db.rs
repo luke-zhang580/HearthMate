@@ -2091,6 +2091,25 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
 ) {
     let plan = db.with_db(|d| d.begin_load(locale));
 
+    // IR-C-09：已按这个语言装好、线上 build 也还是当前这个——不重读缓存、不重建索引、不换快照。
+    // B2-09 的追版本刷新每 30 min 一轮：HSJSON 没为某个客户端热修 build 单独发布时，旧实现每轮都
+    // 整份重读约 10 MB 缓存、重建索引、换只读快照、重推引擎（池缓存全作废）。探测失败照旧走下面。
+    if !force_download {
+        let loaded_build = db.with_db(|d| {
+            (d.status == CardsDbStatus::Ready
+                && d.loaded_locale.as_deref() == Some(locale)
+                && !d.index.cards.is_empty())
+            .then_some(d.build)
+            .flatten()
+        });
+        if let Some(build) = loaded_build {
+            if plan.fetch_latest_build(http) == Some(build) {
+                db.with_db(|d| d.latest_build = Some(build));
+                return;
+            }
+        }
+    }
+
     let local = if force_download {
         None
     } else {
