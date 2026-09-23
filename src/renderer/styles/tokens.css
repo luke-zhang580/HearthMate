@@ -1239,6 +1239,27 @@ html[data-base='light'] .secret-row .name > span {
   padding: 0 4px;
   border-radius: 3px;
 }
+/* IR-H2-02：行态卡名（关联 / 已知取 --hm-accent-text、身份未知 --hm-text-2、已用尽 --hm-text-3）
+   不是白字，压在上面那张 55% 黑底片上「象牙」下只有 1.5–2.4:1；换成深色主题那套浅色字也只到
+   2–3:1（黑底片叠浅色名牌区的合成底约 #6a6a6a）。这几类改垫**面板面色**底片：行态色本来就是
+   对着面板面色（--hm-surface-rgb）校的对比度，垫上同色底，卡名伸进全亮卡图也不掉到 4.5:1 以下
+  （.94 = 黑 / 白卡图上全部预设 ≥4.59:1，lightTileRowStates.test 核算）。主窗卡组页同名单同毛病。 */
+html[data-base='light'] .row.linked .name > span,
+html[data-base='light'] .row.known .name > span,
+html[data-base='light'] .row.unknown .name > span,
+html[data-base='light'] .row.depleted .name > span,
+html[data-base='light'] .deck-row.unknown .name > span,
+html[data-base='light'] .deck-row.depleted .name > span,
+html[data-base='light'] .hm-cardrow.depleted .name > span {
+  background: rgba(var(--hm-surface-rgb) / 0.94);
+}
+/* 未知宝石「?」：--hm-gem-unknown 深灰渐变不随浅色翻面，字却取了浅色调色板的深灰（1.5:1）。
+   浅色下宝石一律白字（B 段 --hm-gem-text-shadow 注释「gem 仍白字」），未知宝石不例外 */
+html[data-base='light'] .gem.r-unknown,
+html[data-base='light'] .row.unknown .gem,
+html[data-base='light'] .deck-row.unknown .gem {
+  color: #fff;
+}
 .deck-row .marks,
 .row .marks,
 .hm-cardrow .marks {
