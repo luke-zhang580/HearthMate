@@ -140,6 +140,31 @@ test('IR-F-10：战棋环境区单列排布；金币 / MMR 纯文本行可折行
   assert.match(ts, /bg-gold-row bg-env-text/, '金币行没挂 .bg-env-text');
 });
 
+test('UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的文字光晕走 --hm-text-halo（深浅两套）', () => {
+  // 透明置顶窗里 backdrop-filter 采样不到游戏画面（WebView2 只看得到自己窗口的透明底），白占 GPU
+  const comp = read(COMP);
+  const panel = ruleBody(comp, '\n.panel {');
+  assert.doesNotMatch(panel, /backdrop-filter/, '.panel 仍挂着 backdrop-filter');
+  for (const css of [comp, read(OVERLAY)]) {
+    assert.doesNotMatch(
+      css.replace(/\/\*[\s\S]*?\*\//g, ''),
+      /backdrop-filter:\s*blur/,
+      '悬浮层样式里还有 blur 背景滤镜',
+    );
+  }
+  // 光晕 token：深色（暗晕）与浅色（亮晕）各一份，浅色块必须覆盖
+  const tokens = read(TOKENS);
+  assert.match(ruleBody(tokens, ':root {'), /--hm-text-halo:/, 'A 段缺 --hm-text-halo');
+  assert.match(
+    ruleBody(tokens, "html[data-base='light'] {"),
+    /--hm-text-halo:[^;]*255, 255, 255/,
+    '浅色块没把光晕换成亮色（深字配暗晕更糊）',
+  );
+  // 窗壳 data-halo=on 时面板文字吃光晕；主播遮罩不透明，不吃
+  const halo = ruleBody(read(OVERLAY), "html[data-halo='on'] .panel:not(.streamer-mask) {");
+  assert.match(halo, /text-shadow: var\(--hm-text-halo\);/);
+});
+
 test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
   const tokens = read(TOKENS);
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出

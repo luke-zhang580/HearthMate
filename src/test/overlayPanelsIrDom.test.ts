@@ -400,6 +400,41 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       h.show(baseState());
     });
 
+    await t.test(
+      'UI-07：面板实际不透明度低于 .7 时窗壳打 data-halo（文字光晕），浅色预设按钳制后的值判',
+      () => {
+        // --panel-alpha 只在悬浮层宿主上由皮肤模块写（html[data-host=overlay]，真实页面在 <html> 上）
+        const html = ctx.document.documentElement as unknown as HTMLElement;
+        html.dataset.host = 'overlay';
+        try {
+          h.show(baseState({ settings: { overlayOpacity: 0.55 } }));
+          assert.equal(html.style.getPropertyValue('--panel-alpha'), '0.55');
+          assert.equal(html.dataset.halo, 'on', '面板底 .55 时文字没加光晕');
+          h.show(baseState({ settings: { overlayOpacity: 0.7 } }));
+          assert.equal(html.dataset.halo, 'off', '.7 起不需要光晕');
+          h.show(baseState({ settings: { overlayOpacity: 0.94 } }));
+          assert.equal(html.dataset.halo, 'off');
+          // 「象牙」浅色预设把 alpha 钳到 ≥ .55：设置写 .4，实际 .55，照样要光晕
+          h.show(
+            baseState({
+              settings: {
+                overlayOpacity: 0.4,
+                skinPreset: 'ivory',
+                skinBase: 'light',
+                skinBgColor: '#f2f2f5',
+              },
+            }),
+          );
+          const alpha = Number.parseFloat(html.style.getPropertyValue('--panel-alpha'));
+          assert.ok(alpha >= 0.55 && alpha < 0.7, `浅色钳制后 alpha=${alpha}`);
+          assert.equal(html.dataset.halo, 'on');
+        } finally {
+          delete html.dataset.host;
+          h.show(baseState());
+        }
+      },
+    );
+
     await flush();
   });
 });
