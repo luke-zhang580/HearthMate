@@ -543,8 +543,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         }
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
-                // 广播记账跟着窗口一起走，免得一个已销毁 label 永远「欠分片」
-                ctx.broadcaster().forget(&label);
+                // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
                 ctx.set_own_overlay_hwnd(&label, None);
                 if panel.is_none() {
                     ctx.update_overlay_geom(|g| *g = None);
@@ -759,7 +758,7 @@ pub fn destroy_extra_windows(app: &AppHandle) {
     }
     if let Some(ctx) = app.try_state::<AppContext>() {
         if !patch.is_empty() {
-            if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
+            if let Err(e) = ctx.write_settings(&patch) {
                 tracing::warn!("[windows] 面板几何落盘失败：{e}");
             }
         }

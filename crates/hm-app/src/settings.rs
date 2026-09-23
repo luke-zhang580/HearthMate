@@ -30,6 +30,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
@@ -1126,7 +1127,7 @@ pub struct SettingsIssue {
     pub backup: Option<String>,
 }
 
-/// [`SettingsStore::persist_payload`] 的产物：落盘体 + 本次写成功的密钥磁盘形态 +
+/// `SettingsWrite::persist_payload` 的产物：落盘体 + 本次写成功的密钥磁盘形态 +
 /// 此后凭据后端里确定存着的明文（AR-11 的「未变化不重写」判据）。
 type PersistPayload = (
     Map<String, Value>,
@@ -1144,6 +1145,164 @@ pub enum SettingsError {
     Write(String),
 }
 
+/// 一次落盘成功后的密钥记账：`(next_secrets, next_synced)`——密钥的磁盘形态与确定在后端里的明文。
+type WrittenSecrets = (BTreeMap<String, String>, BTreeMap<String, String>);
+
+/// 一次设置落盘作业（C1-06）：`Ctx` 锁内由 [`SettingsStore::stage_set`] /
+/// [`SettingsStore::stage_flush`] 抄出内存形态，锁外 [`SettingsWrite::run`] 做 IO
+/// （凭据管理器 + 原子写），结论交回 [`SettingsStore::finish_write`] 记账或回滚。
+///
+/// 此前 `set` / `flush` 整段在 `Ctx` 锁内写盘（ext4 上 p50 0.57 ms，Windows + 杀软 + 凭据管理器
+/// 更久；托盘两处还在主线程上），穿透轮询 / 喂行 / 广播都排在它后面。
+#[derive(Debug)]
+pub struct SettingsWrite {
+    file: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    data: Map<String, Value>,
+    future_unknown: Map<String, Value>,
+    persisted_secrets: BTreeMap<String, String>,
+    dirty_secrets: BTreeMap<String, ()>,
+    synced_secrets: BTreeMap<String, String>,
+    load_failed: bool,
+    /// `set` 作业的回滚点；`flush` 作业为 `None`
+    rollback: Option<SetRollback>,
+}
+
+/// `set` 作业失败时的逐键回滚点。
+#[derive(Debug)]
+struct SetRollback {
+    /// 补丁键 → (写入前的值, 本次写入的值)
+    keys: Vec<(String, Option<Value>, Value)>,
+    previous_dirty: BTreeMap<String, ()>,
+    deferred_was_pending: bool,
+}
+
+/// [`SettingsWrite::run`] 的结论。
+#[derive(Debug)]
+pub struct SettingsWriteDone {
+    /// 成功时是密钥记账（[`WrittenSecrets`]）
+    result: Result<WrittenSecrets, SettingsError>,
+    rollback: Option<SetRollback>,
+    /// 这次落盘时的脏密钥（成功后只清这些）
+    written_dirty: BTreeMap<String, ()>,
+}
+
+impl SettingsWriteDone {
+    /// 这次写成了没有（测试 / 诊断用）。
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        self.result.is_ok()
+    }
+}
+
+impl SettingsWrite {
+    /// 做 IO（**在 `Ctx` 锁外调**）：密钥进凭据管理器、`settings.json` 原子写。
+    #[must_use]
+    pub fn run(self) -> SettingsWriteDone {
+        let result = self.persist();
+        SettingsWriteDone {
+            result,
+            rollback: self.rollback,
+            written_dirty: self.dirty_secrets,
+        }
+    }
+
+    fn persist(&self) -> Result<WrittenSecrets, SettingsError> {
+        if self.load_failed {
+            return Err(SettingsError::LoadFailed);
+        }
+        #[cfg(test)]
+        io_probe::note();
+        let (body, next_secrets, next_synced) = self.persist_payload()?;
+        let text = serde_json::to_string_pretty(&Value::Object(body))
+            .map_err(|e| SettingsError::Write(e.to_string()))?;
+        write_settings_file(&self.file, text.as_bytes())
+            .map_err(|e| SettingsError::Write(e.to_string()))?;
+        Ok((next_secrets, next_synced))
+    }
+
+    /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
+    ///
+    /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
+    /// 已空又被清空一次的也不再删第二遍。
+    fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
+        let mut persisted = self.data.clone();
+        let mut next_secrets = BTreeMap::new();
+        let mut next_synced = self.synced_secrets.clone();
+        for key in SECRET_KEYS {
+            let plain = persisted
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let dirty = self.dirty_secrets.contains_key(key);
+            let placeholder = format!("{KEYRING_SECRET_PREFIX}{key}");
+            let on_disk = self.persisted_secrets.get(key).map(String::as_str);
+            let disk_value = if plain.is_empty() {
+                // 读不出来产生的运行时空值 ≠ 用户主动清空
+                if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
+                    self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    next_synced.remove(key);
+                    String::new()
+                } else if dirty {
+                    // 盘上本来就是空：没有东西可删
+                    String::new()
+                } else {
+                    on_disk.unwrap_or_default().to_string()
+                }
+            } else if on_disk == Some(placeholder.as_str())
+                && self.synced_secrets.get(key) == Some(&plain)
+            {
+                // 后端里已经是这个值：不重写
+                placeholder
+            } else {
+                match self.secrets.set(key, &plain) {
+                    Ok(()) => {
+                        next_synced.insert(key.to_string(), plain.clone());
+                        placeholder
+                    }
+                    Err(e) if dirty => return Err(SettingsError::Write(e)),
+                    Err(e) => {
+                        // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
+                        tracing::warn!("[settings] 写凭据失败 {key}：{e}");
+                        self.persisted_secrets.get(key).cloned().unwrap_or_default()
+                    }
+                }
+            };
+            persisted.insert(key.to_string(), Value::from(disk_value.clone()));
+            next_secrets.insert(key.to_string(), disk_value);
+        }
+        let mut body = self.future_unknown.clone();
+        for (k, v) in persisted {
+            body.insert(k, v);
+        }
+        Ok((body, next_secrets, next_synced))
+    }
+}
+
+/// 测试探针（C1-06）：落盘作业真正做 IO 的那一刻回调，测试据此断言「此刻不在 `Ctx` 锁内」。
+#[cfg(test)]
+pub(crate) mod io_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    /// 在本线程装一个探针（`None` 卸下）。
+    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
+        PROBE.with(|p| *p.borrow_mut() = probe);
+    }
+
+    pub(super) fn note() {
+        PROBE.with(|p| {
+            if let Some(f) = p.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+}
+
 /// 设置存储（TS `SettingsStore`）。
 ///
 /// 内部状态是 `serde_json::Map`（保序，来自 workspace 的 `serde_json/preserve_order`），
@@ -1153,7 +1312,8 @@ pub enum SettingsError {
 pub struct SettingsStore {
     file: PathBuf,
     data: Map<String, Value>,
-    secrets: Box<dyn SecretStore>,
+    /// 凭据后端（`Arc`：落盘作业要在 `Ctx` 锁外用它，C1-06）
+    secrets: Arc<dyn SecretStore>,
     /// 最近一次成功 / 原始磁盘形态；后端暂不可用时必须原样保留
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
@@ -1176,6 +1336,10 @@ pub struct SettingsStore {
     secret_migration_pending: bool,
     /// 待写的合并结果（M6）
     deferred_pending: bool,
+    /// 内存设置的修订号：内容每变一次（含回滚）递增（C1-08：`settings` 分片的版本号）
+    revision: u64,
+    /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
+    redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
 }
 
 impl SettingsStore {
@@ -1199,7 +1363,7 @@ impl SettingsStore {
         let mut store = SettingsStore {
             file,
             data: Map::new(),
-            secrets,
+            secrets: Arc::from(secrets),
             persisted_secrets: BTreeMap::new(),
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
@@ -1213,6 +1377,8 @@ impl SettingsStore {
             initial_save_error_at: None,
             secret_migration_pending: false,
             deferred_pending: false,
+            revision: 1,
+            redacted_memo: None,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
         let migrated = migrate_stored_settings(&loaded);
@@ -1439,9 +1605,25 @@ impl SettingsStore {
     }
 
     /// 同步写（TS `set`）：先把待写的几何补丁合并进去，失败回滚内存并返回 `Err`。
+    ///
+    /// 就地做 IO（启动期 / 测试用）。`Ctx` 里的设置一律走 [`crate::context::AppContext::write_settings`]：
+    /// 锁内 [`SettingsStore::stage_set`]、锁外 [`SettingsWrite::run`]、回锁 [`SettingsStore::finish_write`]（C1-06）。
+    ///
+    /// # Errors
+    ///
+    /// 读失败会话拒写 / 凭据管理器或原子写失败（内存已回滚）。
     pub fn set(&mut self, patch: &Map<String, Value>) -> Result<(), SettingsError> {
+        let done = self.stage_set(patch).run();
+        self.finish_write(done, crate::logging::now_ms())
+    }
+
+    /// 锁内的那一半（C1-06）：补丁合进内存（含待写的几何合并结果），备好落盘作业。
+    ///
+    /// 不做 IO；作业交给 [`SettingsWrite::run`] 在 `Ctx` 锁外跑，结论再交回
+    /// [`SettingsStore::finish_write`]（失败时按作业里记下的回滚点逐键回滚）。
+    pub fn stage_set(&mut self, patch: &Map<String, Value>) -> SettingsWrite {
+        let deferred_was_pending = self.deferred_pending;
         self.deferred_pending = false;
-        let previous = self.data.clone();
         let previous_dirty = self.dirty_secrets.clone();
         for key in SECRET_KEYS {
             if patch.contains_key(key) {
@@ -1449,20 +1631,20 @@ impl SettingsStore {
             }
         }
         let version = self.data.get("settingsVersion").cloned();
+        let mut keys = Vec::with_capacity(patch.len());
         for (k, v) in patch {
-            self.data.insert(k.clone(), v.clone());
+            let before = self.data.insert(k.clone(), v.clone());
+            keys.push((k.clone(), before, v.clone()));
         }
         if let Some(v) = version {
             self.data.insert("settingsVersion".to_string(), v);
         }
-        if let Err(e) = self.save() {
-            self.data = previous;
-            self.dirty_secrets = previous_dirty;
-            return Err(e);
-        }
-        self.initial_save_error = None;
-        self.initial_save_error_at = None;
-        Ok(())
+        self.touch();
+        self.write_job(Some(SetRollback {
+            keys,
+            previous_dirty,
+            deferred_was_pending,
+        }))
     }
 
     /// 高频几何写入的合并入口（M6，TS `setDeferred`）：只改内存并置位待写。
@@ -1480,6 +1662,7 @@ impl SettingsStore {
         if let Some(v) = version {
             self.data.insert("settingsVersion".to_string(), v);
         }
+        self.touch();
         self.deferred_pending = true;
     }
 
@@ -1493,108 +1676,153 @@ impl SettingsStore {
     ///
     /// B4-17：失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
     /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
+    ///
+    /// 就地做 IO；`Ctx` 里的设置走 [`crate::context::AppContext::flush_settings`]（C1-06）。
     pub fn flush(&mut self) {
         self.flush_at(crate::logging::now_ms());
     }
 
     /// [`SettingsStore::flush`] 的可注入时刻版。
     pub fn flush_at(&mut self, now_ms: i64) {
+        if let Some(job) = self.stage_flush() {
+            let done = job.run();
+            // 失败已在 finish_write 里记账（B4-17），这里没有别的可做
+            let _ = self.finish_write(done, now_ms);
+        }
+    }
+
+    /// 锁内的那一半（C1-06）：有待写的几何合并结果就备成落盘作业，没有返回 `None`。
+    pub fn stage_flush(&mut self) -> Option<SettingsWrite> {
         if !self.deferred_pending {
-            return;
+            return None;
         }
         self.deferred_pending = false;
-        match self.save() {
-            Ok(()) => {
+        Some(self.write_job(None))
+    }
+
+    /// 把此刻的内存形态抄进一份落盘作业（持锁时间只花在克隆上）。
+    fn write_job(&self, rollback: Option<SetRollback>) -> SettingsWrite {
+        SettingsWrite {
+            file: self.file.clone(),
+            secrets: Arc::clone(&self.secrets),
+            data: self.data.clone(),
+            future_unknown: self.future_unknown.clone(),
+            persisted_secrets: self.persisted_secrets.clone(),
+            dirty_secrets: self.dirty_secrets.clone(),
+            synced_secrets: self.synced_secrets.clone(),
+            load_failed: self.load_failed,
+            rollback,
+        }
+    }
+
+    /// 回锁记账（C1-06）：成功时记下密钥的磁盘形态、清掉这次写进去的脏标记与落盘错误；
+    /// 失败时 `set` 作业逐键回滚内存（只回滚仍是本次写入值的键，作业在锁外期间别处改过的不动），
+    /// `flush` 作业只记账（B4-17）。返回这次写的结论。
+    ///
+    /// # Errors
+    ///
+    /// 作业的落盘失败原样返回。
+    pub fn finish_write(
+        &mut self,
+        done: SettingsWriteDone,
+        now_ms: i64,
+    ) -> Result<(), SettingsError> {
+        let SettingsWriteDone {
+            result,
+            rollback,
+            written_dirty,
+        } = done;
+        match result {
+            Ok(written) => {
+                self.commit_written(written, &written_dirty);
                 self.initial_save_error = None;
                 self.initial_save_error_at = None;
+                Ok(())
             }
             Err(e) => {
-                self.initial_save_error = Some(e.to_string());
-                self.initial_save_error_at = Some(now_ms);
-                tracing::warn!("[settings] flush 失败：{e}");
+                match rollback {
+                    Some(rb) => {
+                        for (k, before, written) in rb.keys {
+                            if self.data.get(&k) != Some(&written) {
+                                continue;
+                            }
+                            match before {
+                                Some(v) => {
+                                    self.data.insert(k, v);
+                                }
+                                None => {
+                                    self.data.shift_remove(&k);
+                                }
+                            }
+                        }
+                        self.dirty_secrets = rb.previous_dirty;
+                        if rb.deferred_was_pending {
+                            self.deferred_pending = true;
+                        }
+                        self.touch();
+                    }
+                    None => {
+                        self.initial_save_error = Some(e.to_string());
+                        self.initial_save_error_at = Some(now_ms);
+                        tracing::warn!("[settings] flush 失败：{e}");
+                    }
+                }
+                Err(e)
             }
         }
     }
 
-    fn save(&mut self) -> Result<(), SettingsError> {
-        if self.load_failed {
-            return Err(SettingsError::LoadFailed);
-        }
-        let (body, next_secrets, next_synced) = self.persist_payload()?;
-        let text = serde_json::to_string_pretty(&Value::Object(body))
-            .map_err(|e| SettingsError::Write(e.to_string()))?;
-        write_settings_file(&self.file, text.as_bytes())
-            .map_err(|e| SettingsError::Write(e.to_string()))?;
+    /// 成功落盘后的密钥记账。
+    fn commit_written(
+        &mut self,
+        (next_secrets, next_synced): WrittenSecrets,
+        written_dirty: &BTreeMap<String, ()>,
+    ) {
         for (k, v) in next_secrets {
             self.persisted_secrets.insert(k, v);
         }
         self.synced_secrets = next_synced;
-        self.dirty_secrets.clear();
-        Ok(())
+        self.dirty_secrets
+            .retain(|k, _| !written_dirty.contains_key(k));
     }
 
-    /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
-    ///
-    /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
-    /// 已空又被清空一次的也不再删第二遍。
-    fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
-        let mut persisted = self.data.clone();
-        let mut next_secrets = BTreeMap::new();
-        let mut next_synced = self.synced_secrets.clone();
-        for key in SECRET_KEYS {
-            let plain = persisted
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let dirty = self.dirty_secrets.contains_key(key);
-            let placeholder = format!("{KEYRING_SECRET_PREFIX}{key}");
-            let on_disk = self.persisted_secrets.get(key).map(String::as_str);
-            let disk_value = if plain.is_empty() {
-                // 读不出来产生的运行时空值 ≠ 用户主动清空
-                if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
-                    self.secrets.set(key, "").map_err(SettingsError::Write)?;
-                    next_synced.remove(key);
-                    String::new()
-                } else if dirty {
-                    // 盘上本来就是空：没有东西可删
-                    String::new()
-                } else {
-                    on_disk.unwrap_or_default().to_string()
-                }
-            } else if on_disk == Some(placeholder.as_str())
-                && self.synced_secrets.get(key) == Some(&plain)
-            {
-                // 后端里已经是这个值：不重写
-                placeholder
-            } else {
-                match self.secrets.set(key, &plain) {
-                    Ok(()) => {
-                        next_synced.insert(key.to_string(), plain.clone());
-                        placeholder
-                    }
-                    Err(e) if dirty => return Err(SettingsError::Write(e)),
-                    Err(e) => {
-                        // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
-                        tracing::warn!("[settings] 写凭据失败 {key}：{e}");
-                        self.persisted_secrets.get(key).cloned().unwrap_or_default()
-                    }
-                }
-            };
-            persisted.insert(key.to_string(), Value::from(disk_value.clone()));
-            next_secrets.insert(key.to_string(), disk_value);
-        }
-        let mut body = self.future_unknown.clone();
-        for (k, v) in persisted {
-            body.insert(k, v);
-        }
-        Ok((body, next_secrets, next_synced))
+    /// 就地落盘（启动期的机会主义回写用）：失败不回滚、不记账，由调用方处理。
+    fn save(&mut self) -> Result<(), SettingsError> {
+        let done = self.write_job(None).run();
+        let written = done.result?;
+        self.commit_written(written, &done.written_dirty);
+        Ok(())
     }
 
     /// 下发给渲染层的设置（密钥脱敏）。
     #[must_use]
     pub fn redacted(&self) -> Value {
         redact_settings(Value::Object(self.data.clone()))
+    }
+
+    /// 内存设置的修订号：内容每变一次（含写失败回滚）递增。
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// `settings` 分片：`(revision, 脱敏副本)`，按 revision 记忆化（C1-08）。
+    ///
+    /// 旧实现每帧 [`SettingsStore::redacted`]（整份克隆 + 脱敏）再序列化取指纹，都在 `Ctx` 锁内；
+    /// 现在设置没变时直接复用同一个 `Arc`，revision 就是分片版本号，JSON 由广播器按版本懒序列化。
+    pub fn redacted_shard(&mut self) -> (u64, std::sync::Arc<Value>) {
+        if let Some((rev, value)) = &self.redacted_memo {
+            if *rev == self.revision {
+                return (*rev, std::sync::Arc::clone(value));
+            }
+        }
+        let value = std::sync::Arc::new(self.redacted());
+        self.redacted_memo = Some((self.revision, std::sync::Arc::clone(&value)));
+        (self.revision, value)
     }
 }
 

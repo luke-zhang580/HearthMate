@@ -206,6 +206,11 @@ pub trait BgOps: Send + Sync {
 
     fn bg_vm(&mut self, ctx: &mut BgCtx<'_>) -> Option<BgVM>;
     fn bg_pool_vm(&mut self, ctx: &mut BgCtx<'_>) -> Option<BgPoolVM>;
+    /// 上一次 [`BgOps::bg_pool_vm`] 那份池 VM 的身份（C1-08）：池没变时不变，宿主据此复用
+    /// `bgPool` 分片而不必序列化取指纹。给不出身份的实现返回 `None`（宿主退回按内容取指纹）。
+    fn bg_pool_identity(&self) -> Option<u64> {
+        None
+    }
     fn bg_live_sim_block_reason(&self, ctx: &BgReadCtx<'_>) -> Option<BgSimUnsupportedReason>;
 
     /* ── 生命周期 ── */
