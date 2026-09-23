@@ -160,6 +160,30 @@ test('EN-13c：审计计划——raw 行放行 JSON 比对管不到的文件', a
   assert.equal(plan.compare.size, 0);
 });
 
+test('IR-G-01：红测——raw 行不该放行「修改」过的 vm.json / records.json（JSON 比对管得到的文件）', async () => {
+  const lib = await load();
+  // README 的口径：raw 只放行 JSON 比对管不到的文件、或新增 / 删除整份 case；
+  // 027c7f2 一类的真实 bless 提交却写了能覆盖整个 case 目录的 raw glob，vm.json 的
+  // 「修改」（M）也被一起放行，字段级审计对它形同虚设。
+  const allow = lib.parseBlessAllow('raw power/real-bg-1/**\n');
+  const RECORDS = 'fixtures/golden/power/real-bg-1/records.json';
+  const plan = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: 'fixtures/golden/power/real-bg-1/vm.json' },
+      { status: 'M', path: RECORDS },
+    ],
+    allow,
+  );
+  // 修复前：raw 命中即放行，plan.raw 里有这两份文件、compare 是空的——本用例现在应为红。
+  assert.equal(plan.raw.length, 0, 'raw 不该放行状态为 M 的可比对 JSON');
+  assert.deepEqual(
+    [...plan.compare.entries()],
+    [['power', ['fixtures/golden/power/real-bg-1/vm.json', RECORDS]]],
+    'vm.json 与 records.json 的修改都应进入逐路径比对，而不是被 raw 放行',
+  );
+});
+
 test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中整棵子树）', async () => {
   const lib = await load();
   const r = lib.compileRule('changed+removed:opp.hand[*].turnsInHand');
