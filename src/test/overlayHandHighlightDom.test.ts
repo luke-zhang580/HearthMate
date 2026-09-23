@@ -9,8 +9,9 @@
  *   · 弹层收起才清干净。
  *
  * 高亮那几条走的是 overlay.ts 真正用的两个零件（shared/synergy.ts 的会话 + shared/cardPop.ts 的
- * 控制器），接线方式与 overlay.ts 逐点一致；overlay.ts 自己的那几行胶水由文末的源码锁看住
- * （它 import 了 Electron / Tauri 桥，进不了 happy-dom）。
+ * 控制器），接线方式与 overlay.ts 逐点一致；overlay.ts 自己的胶水由 overlayEntryDom.test.ts 在真入口上
+ * 按行为断言，悬停容器的可达性（命中白名单 + CSS 可命中）由 overlayPlacement.test.ts 按
+ * shared/overlay.OVERLAY_HOVER_CONTAINERS 逐项核对（D1-02）。
  *
  * 同 overlayDeckDom：deck.ts 顶层就建了 IntersectionObserver、绑死在首次 import 的窗口上，
  * 所以卡组面板相关的场景全在同一个 withDom 里跑，每次渲染前 invalidateOverlayFps 作废指纹。
@@ -410,21 +411,14 @@ test('调度舞台：贴牌评分块带 data-card-id，才能成为协同高亮�
       ['M1', 'M2', 'M3'],
       '贴牌评分块必须带 data-card-id',
     );
+    // D1-02：指针只能落在评分格上（舞台整块穿透）——每个评分格都得在带 data-card-id 的锚点里，
+    // 悬停它才冒泡得到 #mulligan-options 这个悬停容器、closest() 找得到那张牌
+    const stats = all(document as unknown as Doc, '#mulligan-options .mulligan-card-stats');
+    assert.equal(stats.length, 3, '每张起手牌一块评分格');
+    for (const cell of stats) {
+      assert.ok(cell.closest('[data-card-id]'), '评分格不在锚点里：悬停它找不到是哪张牌');
+    }
   });
-});
-
-test('overlay.ts 接线：调度舞台的贴牌评分块挂了悬停容器', () => {
-  // 弹层高亮缓存 / 钉住换档 / 重建重涂 / 收起清空四段接线已由 overlayEntryDom.test.ts 在真入口上
-  // 按行为断言（D1-14 起 overlay.ts 可进 happy-dom），这里只剩调度舞台这一处源码锁：它在 Tauri
-  // 宿主下是否可达（pointer-events / 命中矩形白名单）由 D1-02（WP-3A）定口径后再改成行为断言。
-  const src = fs
-    .readFileSync(path.join(ROOT, 'src/renderer/src/overlay.ts'), 'utf8')
-    .replace(/\r\n/g, '\n');
-  assert.ok(src.length > 10000, `overlay.ts 内容异常（${src.length} 字节），扫描不作数`);
-  assert.ok(
-    src.includes("document.getElementById('mulligan-options')"),
-    'overlay.ts 缺接线：调度舞台悬停容器',
-  );
 });
 
 test('我方手牌的三个纯函数：来源优先级、费用变化档、入手回合单位', () => {

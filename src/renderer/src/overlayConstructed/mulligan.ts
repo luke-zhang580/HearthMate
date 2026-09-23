@@ -156,14 +156,15 @@ function renderMulliganOnCards(
   options.dataset.count = String(cards.length);
   options.innerHTML = '';
   const advices = cards.map((c) => mulliganAdvice(c.cardId));
-  // 样本量写进格子（舞台 pointer-events:none，tip 永远弹不出来，D1-13）；有一格有就都出头行
+  // 样本量写进格子（D1-13）：评分格虽已可悬停（D1-02），锁定态要按住 Alt 才出 tip，
+  // 可见面上先得有最短表达；有一格有就都出头行
   const withHead = advices.some((a) => a.sampleN != null);
   for (const [i, c] of cards.entries()) {
     const advice = advices[i]!;
     const widget = document.createElement('section');
     widget.className = 'mulligan-card-widget';
-    // 协同高亮的锚点（overlay.ts 把 #mulligan-options 也登记成悬停容器）：
-    // 调度期悬停一张起手牌，记牌器里受影响的行同样要亮
+    // 协同高亮的锚点（#mulligan-options 登记在 shared/overlay.OVERLAY_HOVER_CONTAINERS）：
+    // 调度期悬停评分格（舞台上唯一可命中的一块，D1-02），记牌器里受影响的行同样要亮
     widget.dataset.cardId = c.cardId;
     if (advice.recommended) widget.classList.add('mull-offer-best');
     if (advice.lowData) widget.classList.add('mull-offer-low-data');

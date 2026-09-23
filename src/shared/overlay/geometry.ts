@@ -316,7 +316,32 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
  * 一个 `.panel` 就等于把整条带报成点击黑洞。
  */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+
+/**
+ * 悬浮层的悬停容器与它们的可达性（WP-3A · D1-02）。overlay.ts 按这张表挂 `bindHoverContainer`。
+ *
+ * 每一项都要说清楚指针怎么落到锚点（`[data-card-id]`）上：`hit` 是锚点所在的可命中块——
+ * 它必须在 {@link OVERLAY_IGNORE_CLOSEST_SEL} 里（Rust 按它上报的矩形做命中测试，不在表里
+ * 光标压上去也照样穿透），且 CSS 可命中（舞台类整块 `pointer-events: none`，只有 `hit` 这一小块
+ * 放开）。`reach: 'memory'` 预留给「只靠内存侧车的游戏内悬停」的容器：那种容器不许假装能被指针悬停。
+ *
+ * 调度舞台此前把 `#mulligan-options` 登记成悬停容器，而评分块继承了舞台的 `pointer-events: none`、
+ * 也不在命中白名单里——一条永远触发不了的死绑定（D1-02）。现在只放开 `.mulligan-card-stats`
+ * 这一小块（评分格叠在展示牌上方，不压牌面，真机复核见交付报告）。
+ */
+export const OVERLAY_HOVER_CONTAINERS: readonly {
+  container: string;
+  hit: string;
+  reach: 'pointer' | 'memory';
+}[] = [
+  { container: '#deck-body', hit: '.panel', reach: 'pointer' },
+  { container: '#opp-body', hit: '.panel', reach: 'pointer' },
+  { container: '#mulligan-options', hit: '.mulligan-card-stats', reach: 'pointer' },
+  { container: '#bg-body', hit: '.panel', reach: 'pointer' },
+  { container: '#arena-draft-body', hit: '.panel', reach: 'pointer' },
+  { container: '#opp-hand-markers', hit: '.ohm-chips .ohm-chip', reach: 'pointer' },
+];
 
 /**
  * 三枚舞台拖柄（WP-3A · D-8）。它们只服务「校准落位」，校准在解锁态做：锁定态淡出

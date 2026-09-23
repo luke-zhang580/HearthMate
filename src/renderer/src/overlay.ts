@@ -25,6 +25,7 @@ import {
   graveTotalCount,
   isSoloPanelName,
   autoExpandKeys,
+  OVERLAY_HOVER_CONTAINERS,
   deckIndexOf,
   nextDeckIndex,
   overlayFoldFamily,
@@ -1650,18 +1651,13 @@ async function main(): Promise<void> {
     bindResize(deckPanel, 'overlaySizeDeck');
     bindResize(oppPanel, 'overlaySizeOpp');
   }
-  // 悬停大图：事件委托绑在各稳定 body 容器上（滚动时收起）
-  cardPopCtl.bindHoverContainer($('#deck-body'));
-  cardPopCtl.bindHoverContainer($('#opp-body'));
-  // 调度舞台的贴牌评分块也带 data-card-id：悬停起手牌同样能高亮记牌器里受影响的行
-  if (mulliganStage) {
-    const mulliganOptions = document.getElementById('mulligan-options');
-    if (mulliganOptions) cardPopCtl.bindHoverContainer(mulliganOptions);
+  // 悬停大图：事件委托绑在各稳定容器上（滚动时收起）。容器与「指针怎么落到锚点上」单源在
+  // shared/overlay.OVERLAY_HOVER_CONTAINERS（D1-02）：调度舞台只有评分格可命中、标记层绑在
+  // 稳定的舞台宿主上（胶囊每帧整体重建，绑在胶囊上会随重建丢失）；缺节点的窗口直接跳过
+  for (const { container } of OVERLAY_HOVER_CONTAINERS) {
+    const host = document.querySelector<HTMLElement>(container);
+    if (host) cardPopCtl.bindHoverContainer(host);
   }
-  if (bgPanel) cardPopCtl.bindHoverContainer($('#bg-body'));
-  if (arenaDraftPanel) cardPopCtl.bindHoverContainer($('#arena-draft-body'));
-  // 标记层：绑在稳定的舞台宿主上（胶囊每帧整体重建，绑在胶囊上会随重建丢失）
-  if (oppHandMarkersStage) cardPopCtl.bindHoverContainer(oppHandMarkersStage);
   // 捕获阶段监听 img load：卡条若改为 <img> 或弹窗外图片撑高时重测缩放（只绑一次）
   bindBodyLoadRefit(deckPanel);
   bindBodyLoadRefit(oppPanel);

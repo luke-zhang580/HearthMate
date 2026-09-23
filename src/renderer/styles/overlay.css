@@ -1621,6 +1621,10 @@ body.solo-panel .resize-grip {
   color: var(--hm-unknown);
 }
 
+/* 评分格是调度舞台上唯一可命中的一小块（D1-02）：舞台与选项区整块 pointer-events: none
+   穿透游戏，只有这里放开，悬停出卡牌大图 + 记牌器协同高亮、看留牌率样本说明。
+   配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL（Rust 按它上报的矩形做命中测试）。
+   [LOCK] 本规则体必须含 pointer-events: auto（overlayPlacement.test.ts）。 */
 .mulligan-card-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1633,6 +1637,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   box-shadow: var(--hm-shadow-2);
   box-sizing: border-box;
+  pointer-events: auto;
+  cursor: default;
 }
 
 .mulligan-stat {
