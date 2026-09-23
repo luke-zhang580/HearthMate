@@ -73,9 +73,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::deck_sync::{
-    arena_pick_max_copies, deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode,
-};
+use super::deck_sync::{deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{
@@ -92,7 +90,7 @@ const MAX_PICKS_PER_RUN: usize = 100;
 
 /// 稀有度查询（TS `opts.rarityOf`）：卡库未就绪时可缺省。
 ///
-/// 只影响「传说团队预览折叠」与「张数上限」，与磁盘格式无关。
+/// 只影响「传说团队预览折叠」，与磁盘格式无关（竞技场不限张数，B3-15）。
 pub trait RarityLookup: std::fmt::Debug + Send + Sync {
     /// 卡的稀有度（`LEGENDARY` / `EPIC` / …）；查不到返回 `None`。
     fn rarity_of(&self, card_id: &str) -> Option<String>;
@@ -333,6 +331,11 @@ pub struct ArenaStore {
     legendary_browse: Vec<ArenaPick>,
     /// 一次性日志重放期（规格 A-22）。
     replaying: bool,
+    /// 已记过的选牌事件：run id → {(cardId, 日志时刻)}（B3-15，仅进程内）。
+    ///
+    /// 同一条 `Client chooses` 重放第二遍（一次性修复重读本会话日志、会话日志里没有 `OnBegin`
+    /// 可清空）只记一次；张数上限删掉之后，防重复靠它而不是靠「最多 2 张」。
+    pick_events: IndexMap<String, IndexSet<(String, i64)>>,
     rarity_blind_run_ids: IndexSet<String>,
     /// `Arena.log SetDraftMode`；仅进程内，不落盘。
     draft_mode: Option<String>,
@@ -369,6 +372,7 @@ impl ArenaStore {
             package_members_of: None,
             legendary_browse: Vec::new(),
             replaying: false,
+            pick_events: IndexMap::new(),
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
             live_offer: None,
@@ -388,9 +392,9 @@ impl ArenaStore {
             },
         );
         store.load_from_disk();
-        // 旧存档可能叠了多份传说：有稀有度表时立即裁剪
+        // 旧存档可能留着传说团队预览的多张：有稀有度表时立即折叠
         if store.rarity_of.is_some() {
-            store.clamp_all_picks();
+            store.normalize_all_picks();
         }
         store
     }
@@ -451,7 +455,7 @@ impl ArenaStore {
     /// 清洗后采纳（TS `adoptSanitizedRuns`）。
     ///
     /// **备份先行**：复制成功才允许用净化结果重写原文件；复制失败时磁盘上没有第二份副本，
-    /// 本次启动一律拒写（规格 P2-15）——否则构造函数末尾的 `clamp_all_picks`
+    /// 本次启动一律拒写（规格 P2-15）——否则构造函数末尾的 `normalize_all_picks`
     /// 或第一次 `add_pick` 就会把丢条后的 runs 原子写回，被丢掉的轮次再也找不回来。
     ///
     /// 超上限的滚动裁剪只是容量策略，**不是损坏**。
@@ -700,6 +704,9 @@ impl ArenaStore {
                     changed = true;
                 }
                 if reset_picks {
+                    // 整文件从 OnBegin 重放：本轮的选牌事件从头记（B3-15）
+                    let run_id = self.runs[found].id.clone();
+                    self.pick_events.shift_remove(&run_id);
                     let run = &mut self.runs[found];
                     if !run.picks.is_empty()
                         || run.deck.is_some()
@@ -807,6 +814,8 @@ impl ArenaStore {
     }
 
     /// 记一次选牌（TS `addPick`）。
+    ///
+    /// 同一选牌事件（同卡 + 同日志时刻）重放只记一次（B3-15）；没有时刻的不去重。
     pub fn add_pick(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
         self.note_run_activity();
         self.finish_contains();
@@ -814,7 +823,27 @@ impl ArenaStore {
         if safe_card_id.is_empty() {
             return;
         }
-        // 卡库未就绪时无法识别传说：直接落盘，待 clamp_all_picks / 日志重放纠正
+        let event = ts.filter(|t| *t > 0).map(|t| (safe_card_id.clone(), t));
+        if let (Some(ev), Some(idx)) = (event.as_ref(), self.current_index()) {
+            if self
+                .pick_events
+                .get(&self.runs[idx].id)
+                .is_some_and(|seen| seen.contains(ev))
+            {
+                return;
+            }
+        }
+        self.add_pick_unique(safe_card_id, name, ts);
+        // 记在实际收下这张牌的轮次上（可能是刚兜底新建的那一轮）
+        if let (Some(ev), Some(idx)) = (event, self.current_index()) {
+            let id = self.runs[idx].id.clone();
+            self.pick_events.entry(id).or_default().insert(ev);
+        }
+    }
+
+    /// [`Self::add_pick`] 去重之后的本体（传说团队预览缓冲 / 直接落盘）。
+    fn add_pick_unique(&mut self, safe_card_id: String, name: &str, ts: Option<i64>) {
+        // 卡库未就绪时无法识别传说：直接落盘，待 normalize_all_picks / 日志重放纠正
         if self.rarity_of.is_some() && self.is_legendary(&safe_card_id) {
             if self.current_index().is_none() {
                 self.begin_run(None, ts, false);
@@ -836,7 +865,7 @@ impl ArenaStore {
         self.push_pick_raw(&safe_card_id, name, None);
     }
 
-    /// 直接写入当前 run（已过团队预览判断）；仍受张数上限约束（TS `pushPickRaw`）。
+    /// 直接写入当前 run（已过团队预览判断；TS `pushPickRaw`）。不按稀有度卡张数（B3-15）。
     fn push_pick_raw(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
         // 不用 begin_run：避免再次 commit_legendary_browse 打断正在结算的缓冲
         let index = match self.current_index() {
@@ -863,20 +892,6 @@ impl ArenaStore {
         {
             let id = self.runs[index].id.clone();
             self.rarity_blind_run_ids.insert(id);
-        }
-        let max = arena_pick_max_copies(
-            self.rarity_of
-                .as_ref()
-                .and_then(|r| r.rarity_of(&safe_card_id))
-                .as_deref(),
-        );
-        let have = self.runs[index]
-            .picks
-            .iter()
-            .filter(|p| p.card_id == safe_card_id)
-            .count();
-        if have >= max {
-            return;
         }
         self.runs[index].picks.push(ArenaPick {
             card_id: safe_card_id,
@@ -1391,9 +1406,9 @@ impl ArenaStore {
         if self.rarity_of.is_none() {
             return false;
         }
-        // 先补做重放期缺失的团队预览折叠（A-22），再走常规裁剪
+        // 先补做重放期缺失的团队预览折叠（A-22），再走常规规范化
         let renormalized = self.renormalize_rarity_blind_runs();
-        self.clamp_all_picks() || renormalized
+        self.normalize_all_picks() || renormalized
     }
 
     /// 内存侧车礼包表：面卡 id → 子卡 id 列表（TS `setPackageMembersOf`）。
@@ -1432,8 +1447,9 @@ impl ArenaStore {
         changed
     }
 
-    /// 对全部 run：折叠传说团队预览 + 张数上限（TS `clampAllPicks`）；有改动则落盘并返回 true。
-    pub fn clamp_all_picks(&mut self) -> bool {
+    /// 对全部 run：折叠传说团队预览（TS `clampAllPicks`；张数上限已删，B3-15）；
+    /// 有改动则落盘并返回 true。
+    pub fn normalize_all_picks(&mut self) -> bool {
         let Some(rarity) = self.rarity_of.clone() else {
             return false;
         };
@@ -1639,6 +1655,83 @@ mod tests {
         assert_eq!(run.redrafted, Some(true));
         assert_eq!(run.mode, Some(ArenaMode::Underground));
         assert_eq!(store.draft_mode(), Some("REDRAFTING"));
+    }
+
+    /// `LEG_*` 传说，其余普通。
+    #[derive(Debug)]
+    struct Rarity;
+    impl RarityLookup for Rarity {
+        fn rarity_of(&self, card_id: &str) -> Option<String> {
+            Some(
+                if card_id.starts_with("LEG_") {
+                    "LEGENDARY"
+                } else {
+                    "COMMON"
+                }
+                .to_string(),
+            )
+        }
+    }
+
+    /// B3-15：现行竞技场**不限张数**（真实夹具牌组里有 CAP_105×3）。旧实现按构筑规则
+    /// 卡「传说 1、其余 2」：权威牌组到达之前第三张被吞，`clamp_all_picks` 还把历史裁回 2 张。
+    #[test]
+    fn arena_picks_are_not_capped_by_rarity() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(
+            &dir.path().join("arena.json"),
+            ArenaStoreOptions {
+                rarity_of: Some(Arc::new(Rarity)),
+                ..opts()
+            },
+        );
+        store.begin_run(Some("draft:1"), Some(100), false);
+        for (i, id) in ["CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X"]
+            .into_iter()
+            .enumerate()
+        {
+            store.add_pick(id, "", Some(200 + i as i64 * 1000));
+        }
+        store.commit_legendary_browse();
+        let ids: Vec<&str> = store
+            .current()
+            .expect("轮次")
+            .picks
+            .iter()
+            .map(|p| p.card_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["CAP_105", "CAP_105", "CAP_105", "LEG_X", "COM_A", "LEG_X"],
+            "三张同名 / 两张同名传说都照记"
+        );
+        assert!(!store.normalize_all_picks(), "规范化不再按张数裁剪");
+        assert_eq!(store.current().expect("轮次").picks.len(), 6);
+    }
+
+    /// B3-15：防重放重复改按事件去重——同一条 `Client chooses`（同卡、同日志时刻）重放两次只记一次，
+    /// 不再靠张数上限兜底。
+    #[test]
+    fn replayed_pick_events_are_deduplicated_by_event() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        let feed = |store: &mut ArenaStore| {
+            store.add_pick("CAP_105", "", Some(1_000));
+            store.add_pick("CAP_105", "", Some(2_000));
+            store.add_pick("CAP_105", "", Some(3_000));
+        };
+        feed(&mut store);
+        feed(&mut store);
+        assert_eq!(store.current().expect("轮次").picks.len(), 3, "重放不叠");
+        // 整文件 catchup 从 OnBegin 重放（reset_picks）：清空后照样重新记
+        store.begin_run(Some("draft:1"), Some(100), true);
+        feed(&mut store);
+        assert_eq!(store.current().expect("轮次").picks.len(), 3);
+        // 没有时间戳的选牌不参与去重
+        store.add_pick("CAP_106", "", None);
+        store.add_pick("CAP_106", "", None);
+        assert_eq!(store.current().expect("轮次").picks.len(), 5);
     }
 
     #[test]

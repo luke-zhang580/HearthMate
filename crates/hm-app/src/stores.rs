@@ -3335,7 +3335,7 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         files += 1;
     }
     stores.with_arena(|a| {
-        a.clamp_all_picks();
+        a.normalize_all_picks();
         a.flush();
     });
     let _ = std::fs::write(

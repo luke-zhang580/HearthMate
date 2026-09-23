@@ -96,13 +96,33 @@ pub struct ArenaDeckDecode {
 ///
 /// 解不开的码与空码都给「不完整」（不抛错）；只看主牌区，与 TS 同（竞技场牌组没有备牌区）。
 #[must_use]
-pub fn arena_pick_max_copies(rarity: Option<&str>) -> usize {
-    if rarity.unwrap_or("").to_uppercase() == "LEGENDARY" {
-        1
-    } else {
-        2
+pub fn decode_arena_deckstring(
+    code: &str,
+    card_id_of: &dyn Fn(i64) -> Option<String>,
+) -> ArenaDeckDecode {
+    let Ok(def) = hm_core::deckstring::decode_deckstring(code) else {
+        return ArenaDeckDecode::default();
+    };
+    let mut out = ArenaDeckDecode::default();
+    for (dbf, count) in def.cards {
+        let n = count.min(30);
+        if n <= 0 {
+            continue;
+        }
+        out.total_cards += n;
+        match card_id_of(dbf).filter(|id| !id.is_empty()) {
+            Some(card_id) => {
+                out.mapped_cards += n;
+                out.slots.push(ArenaDeckEntry { card_id, count: n });
+            }
+            None => out.missing_dbfs.push(dbf),
+        }
     }
+    out.complete = out.total_cards > 0 && out.missing_dbfs.is_empty();
+    out
 }
+
+/* ───────────────────────── 选牌规范化 ───────────────────────── */
 
 fn is_legendary(rarity: Option<&str>) -> bool {
     rarity.unwrap_or("").to_uppercase() == "LEGENDARY"
@@ -174,30 +194,11 @@ pub fn collapse_arena_legendary_browse_prefix(
     out
 }
 
-/// 按张数上限裁剪选牌历史（保留先出现的）（TS `clampArenaPicksByCopyLimits`）。
-#[must_use]
-pub fn clamp_arena_picks_by_copy_limits(
-    picks: &[ArenaPick],
-    rarity_of: &dyn Fn(&str) -> Option<String>,
-) -> Vec<ArenaPick> {
-    let mut counts: IndexMap<String, usize> = IndexMap::new();
-    let mut out = Vec::new();
-    for p in picks {
-        if p.card_id.is_empty() {
-            continue;
-        }
-        let max = arena_pick_max_copies(rarity_of(&p.card_id).as_deref());
-        let n = counts.get(&p.card_id).copied().unwrap_or(0);
-        if n >= max {
-            continue;
-        }
-        counts.insert(p.card_id.clone(), n + 1);
-        out.push(p.clone());
-    }
-    out
-}
-
-/// 先折叠传说团队预览，再按张数上限裁剪（TS `normalizeArenaPicks`）。
+/// 选牌历史规范化：折叠传说团队预览（TS `normalizeArenaPicks` 的前一半）。
+///
+/// **不按稀有度裁张数**（B3-15）：现行竞技场不限张数（传说团队、礼包都能带来第三张同名牌，
+/// 真实夹具里有 CAP_105×3）。TS 沿用的「传说 1、其余 2」上限已删；它顺带挡住的重放重复
+/// 改由 [`super::store::ArenaStore`] 按事件（同卡 + 同日志时刻）去重。
 #[must_use]
 pub fn normalize_arena_picks(
     picks: &[ArenaPick],
@@ -205,11 +206,11 @@ pub fn normalize_arena_picks(
     package_owner_of: Option<PackageOwnerFn<'_>>,
     assume_browse: bool,
 ) -> Vec<ArenaPick> {
-    let rarity_of = |id: &str| rarity.rarity_of(id);
-    let legendary = |id: &str| is_legendary(rarity_of(id).as_deref());
-    let collapsed =
-        collapse_arena_legendary_browse_prefix(picks, &legendary, package_owner_of, assume_browse);
-    clamp_arena_picks_by_copy_limits(&collapsed, &rarity_of)
+    let legendary = |id: &str| is_legendary(rarity.rarity_of(id).as_deref());
+    collapse_arena_legendary_browse_prefix(picks, &legendary, package_owner_of, assume_browse)
+        .into_iter()
+        .filter(|p| !p.card_id.is_empty())
+        .collect()
 }
 
 /// 重抽守卫（TS `deckstringCoversDeck`，规格 X-01）。
@@ -273,21 +274,48 @@ mod tests {
 
     /// C2-03：开局码解码——全部映射上才算完整；缺 dbf（卡库未就绪 / 新卡）只给部分槽、不完整。
     #[test]
-    fn copy_limits_follow_rarity() {
-        assert_eq!(arena_pick_max_copies(Some("legendary")), 1);
-        assert_eq!(arena_pick_max_copies(Some("EPIC")), 2);
-        assert_eq!(arena_pick_max_copies(None), 2, "无稀有度信息按 2");
+    fn deckstring_decode_is_complete_only_when_every_dbf_maps() {
+        let code = code_of(vec![(1, 2), (2, 3), (3, 1)]);
+        let full = |dbf: i64| Some(format!("C{dbf}"));
+        let got = decode_arena_deckstring(&code, &full);
+        assert!(got.complete);
+        assert_eq!((got.total_cards, got.mapped_cards), (6, 6));
+        assert!(
+            got.slots.iter().any(|e| e.card_id == "C2" && e.count == 3),
+            "竞技场不限张数：3 张照记"
+        );
+        let partial = |dbf: i64| (dbf != 2).then(|| format!("C{dbf}"));
+        let got = decode_arena_deckstring(&code, &partial);
+        assert!(!got.complete);
+        assert_eq!(got.missing_dbfs, vec![2]);
+        assert_eq!(got.mapped_cards, 3);
+        assert!(!decode_arena_deckstring("not a deck", &full).complete);
+        assert!(!decode_arena_deckstring("", &full).complete);
     }
 
+    #[derive(Debug)]
+    struct OnlyL;
+    impl RarityLookup for OnlyL {
+        fn rarity_of(&self, card_id: &str) -> Option<String> {
+            (card_id == "L").then(|| "LEGENDARY".to_string())
+        }
+    }
+
+    /// B3-15：竞技场不限张数——规范化只折叠传说团队预览，不按稀有度裁张数。
     #[test]
-    fn clamp_keeps_earliest_copies() {
-        let rarity = |id: &str| (id == "L").then(|| "LEGENDARY".to_string());
-        let picks = vec![pick("A"), pick("A"), pick("A"), pick("L"), pick("L")];
-        let out = clamp_arena_picks_by_copy_limits(&picks, &rarity);
-        assert_eq!(out.len(), 3);
+    fn normalize_keeps_every_copy() {
+        let picks = vec![
+            pick("A"),
+            pick("A"),
+            pick("A"),
+            pick("L"),
+            pick("B"),
+            pick("L"),
+        ];
+        let out = normalize_arena_picks(&picks, &OnlyL, None, false);
         assert_eq!(
             out.iter().map(|p| p.card_id.as_str()).collect::<Vec<_>>(),
-            vec!["A", "A", "L"]
+            vec!["A", "A", "A", "L", "B", "L"]
         );
     }
 
