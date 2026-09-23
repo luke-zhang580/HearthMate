@@ -272,6 +272,7 @@ roundtrip_default!(
     MemReaderVM,
     MetaStatEntry,
     MetaStatSourceEntry,
+    NetHealthVM,
     OppArchetypeVM,
     OppCardVM,
     OppGuessCardVM,
