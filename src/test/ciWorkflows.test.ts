@@ -146,3 +146,28 @@ test('E1-01：release 拆成只读的 build 与只管发布的 publish，写权�
     if (run >= 0) assert.doesNotMatch(step.slice(run), /\$\{\{\s*github\.ref_name/, step);
   }
 });
+
+test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（windows-verify 原先靠 rustup 自动安装）', () => {
+  let jobsWithCargo = 0;
+  for (const rel of workflowFiles()) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      const steps = stepBlocks(job);
+      const firstCargo = steps.findIndex((b) => /run:[^\n]*(\bcargo |build:sidecar)/.test(b));
+      if (firstCargo < 0) continue;
+      jobsWithCargo++;
+      const readChannel = steps.findIndex((b) => b.includes("sed -n 's/^channel"));
+      const install = steps.findIndex(
+        (b) =>
+          /uses:\s*dtolnay\/rust-toolchain@/.test(b) &&
+          /toolchain:\s*\$\{\{ steps\.toolchain\.outputs\.channel \}\}/.test(b),
+      );
+      assert.ok(
+        readChannel >= 0 && install > readChannel,
+        `${rel} ${id}：没按 rust-toolchain.toml 装工具链`,
+      );
+      assert.ok(install < firstCargo, `${rel} ${id}：cargo 跑在装工具链之前`);
+    }
+  }
+  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test
+  assert.equal(jobsWithCargo, 5);
+});
