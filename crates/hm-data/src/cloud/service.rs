@@ -312,6 +312,21 @@ impl CloudStatsService {
         )
     }
 
+    /// 当前切片的构筑段位与时间窗（设置里的拼写；按需端点复用，WP-4E 环境卡组）。
+    #[must_use]
+    pub fn constructed_rank_time(&self) -> (String, String) {
+        (
+            self.slice.constructed_rank.clone(),
+            self.slice.constructed_time.clone(),
+        )
+    }
+
+    /// 端点根（已含用户 `cloud-endpoints.json` 的 `base` 覆盖；WP-4E 环境卡组）。
+    #[must_use]
+    pub fn endpoints_base(&self) -> &str {
+        &self.endpoints.base
+    }
+
     fn endpoint_url(&self, field: EndpointField, vars: &[(&str, &str)]) -> String {
         let base = self.endpoints.base.trim_end_matches('/');
         format!(

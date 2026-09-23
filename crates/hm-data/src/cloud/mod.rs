@@ -8,9 +8,11 @@
 //! | `archive/electron-ts:src/main/cloudStats.ts`（`CloudStatsService`） | [`service`] |
 //! | `archive/electron-ts:src/main/mainCloud.ts` 的编排 | [`orchestrate`] |
 //! | `archive/electron-ts:src/main/bgLeaderboard.ts` | [`leaderboard`] |
+//! | —（WP-4E 新增，环境卡组榜） | [`meta_decks`] |
 
 pub mod endpoints;
 pub mod leaderboard;
+pub mod meta_decks;
 pub mod orchestrate;
 pub mod parse;
 pub mod service;
