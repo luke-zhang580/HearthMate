@@ -13,7 +13,8 @@
 //!
 //! 构筑统计端点的时间窗是 `last-patch` / `past-7` / `past-3`；设置里沿用 Firestone 文档的
 //! `past-seven` / `past-three`（战棋英雄端点认这个拼写，构筑端点对它回 403，实测）。
-//! 这里按 [`constructed_time_for_url`] 换成构筑拼写，设置值不动。
+//! URL 统一经 [`constructed_time_url_slug`] 换成构筑拼写（与原型概览 / 明细同一处映射），
+//! 缓存键与回报给界面的仍是设置里的拼写。
 //!
 //! # 解析（[`parse_meta_decks`]）
 //!
@@ -27,6 +28,7 @@ use serde_json::Value;
 use super::endpoints::fill_endpoint_template;
 use super::parse::{constructed_cache_slice_key, winrate_scale_of};
 use super::service::{CloudEndpointKind, CloudStatsService};
+use super::slices::constructed_time_url_slug;
 use crate::net::http_client::HttpClient;
 use hm_core::types::MetaDeckVM;
 
@@ -48,16 +50,6 @@ pub fn normalize_meta_format(raw: Option<&str>) -> &'static str {
     match raw.map(str::trim) {
         Some("wild") => "wild",
         _ => "standard",
-    }
-}
-
-/// 设置里的构筑时间窗 → 构筑端点的拼写（见模块头「时间窗拼写」）。
-#[must_use]
-pub fn constructed_time_for_url(time: &str) -> &str {
-    match time {
-        "past-seven" => "past-7",
-        "past-three" => "past-3",
-        other => other,
     }
 }
 
@@ -221,7 +213,7 @@ impl CloudStatsService {
         }
         let format = normalize_meta_format(Some(format));
         let (rank, time) = self.constructed_rank_time();
-        let url_time = constructed_time_for_url(&time);
+        let url_time = constructed_time_url_slug(&time);
         let base = self.endpoints_base().trim_end_matches('/').to_string();
         let url = format!(
             "{base}/{}",
@@ -232,7 +224,7 @@ impl CloudStatsService {
         );
         let name = format!(
             "constructed-decks-{}",
-            constructed_cache_slice_key(format, &rank, url_time)
+            constructed_cache_slice_key(format, &rank, &time)
         );
         let loaded = self.load_raw_result(
             http,
@@ -256,8 +248,8 @@ impl CloudStatsService {
 #[cfg(test)]
 mod tests {
     use super::{
-        constructed_time_for_url, is_valid_meta_decks_payload, normalize_meta_format,
-        parse_meta_decks, CONSTRUCTED_DECKS_PATH, META_DECKS_LIMIT, META_DECKS_MIN_GAMES,
+        is_valid_meta_decks_payload, normalize_meta_format, parse_meta_decks,
+        CONSTRUCTED_DECKS_PATH, META_DECKS_LIMIT, META_DECKS_MIN_GAMES,
     };
     use crate::cloud::service::{CloudStatsOptions, CloudStatsService, FixedClock};
     use crate::cloud::CloudSlice;
@@ -356,14 +348,11 @@ mod tests {
     }
 
     #[test]
-    fn format_and_time_spelling() {
+    fn format_normalization() {
         assert_eq!(normalize_meta_format(Some("wild")), "wild");
         assert_eq!(normalize_meta_format(Some("standard")), "standard");
         assert_eq!(normalize_meta_format(Some("twist")), "standard");
         assert_eq!(normalize_meta_format(None), "standard");
-        assert_eq!(constructed_time_for_url("past-seven"), "past-7");
-        assert_eq!(constructed_time_for_url("past-three"), "past-3");
-        assert_eq!(constructed_time_for_url("last-patch"), "last-patch");
     }
 
     fn service(dir: &std::path::Path, enabled: bool) -> CloudStatsService {
@@ -412,8 +401,12 @@ mod tests {
         assert!(got.source_updated_at.is_some(), "载荷自报的 lastUpdated");
         let cache = tmp
             .path()
-            .join("constructed-decks-wild-legend-diamond-past-7.json");
-        assert!(cache.is_file(), "写进云缓存目录：{}", cache.display());
+            .join("constructed-decks-wild-legend-diamond-past-seven.json");
+        assert!(
+            cache.is_file(),
+            "写进云缓存目录（缓存键用设置拼写）：{}",
+            cache.display()
+        );
 
         // 再拉一次：TTL 内命中缓存，不出网
         let again = svc.constructed_meta_decks(&stub, "wild").expect("缓存");

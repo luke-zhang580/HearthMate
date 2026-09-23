@@ -936,7 +936,11 @@ impl CloudStatsService {
             &[
                 ("format", &self.constructed_format()),
                 ("rank", &self.slice.constructed_rank),
-                ("time", &self.slice.constructed_time),
+                // 构筑端点只认 past-7 / past-3（计划外修复，见 slices::constructed_time_url_slug）
+                (
+                    "time",
+                    slices::constructed_time_url_slug(&self.slice.constructed_time),
+                ),
             ],
         )
     }
@@ -1161,7 +1165,10 @@ impl CloudStatsService {
                 &[
                     ("format", &self.constructed_format()),
                     ("rank", &self.slice.constructed_rank),
-                    ("time", &self.slice.constructed_time),
+                    (
+                        "time",
+                        slices::constructed_time_url_slug(&self.slice.constructed_time),
+                    ),
                     ("id", &a.id.to_string()),
                 ],
             );
@@ -1860,6 +1867,56 @@ mod tests {
             svc.stale_updated_at,
             Some(NOW - CLOUD_CACHE_TTL_MS as f64 - 1.0)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 计划外修复：设置里选「近 7 天」时，构筑原型概览 / 明细按构筑端点的拼写 `past-7` 请求
+    /// （旧拼写 `past-seven` 对构筑端点回 403，整块构筑云统计拿不到，2026-09-23 实测）；
+    /// 缓存键仍沿用设置拼写（不动已有缓存文件名）。
+    #[test]
+    fn constructed_urls_use_endpoint_time_spelling() {
+        let dir = tmp_dir("constructed-time");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock);
+        svc.configure_slice(&CloudSlice {
+            constructed_time: "past-seven".to_string(),
+            ..CloudSlice::default()
+        });
+        let url = svc.constructed_overview_url();
+        assert!(url.contains("/legend-diamond/past-7/"), "{url}");
+        assert!(!url.contains("past-seven"), "{url}");
+        let stub = StubHttpClient::new();
+        stub.route_json(
+            &url,
+            &json!({ "archetypeStats": [
+                { "id": 7, "name": "pure-paladin", "winrate": 0.55, "totalGames": 1200 }
+            ] }),
+        );
+        assert!(svc.constructed_archetypes(&stub).is_some());
+        assert_eq!(stub.call_count(&url), 1);
+        assert!(
+            dir.join("constructed-archetypes-legend-diamond-past-seven.json")
+                .is_file(),
+            "缓存键沿用设置拼写"
+        );
+        // 原型明细同样换拼写
+        let pick = parse::ConstructedArchetypePick {
+            id: 7,
+            name: None,
+            total_games: None,
+            hero_card_class: None,
+        };
+        let _ = svc.load_constructed_archetype_details(&stub, &[pick]);
+        let detail_url = svc.endpoint_url(
+            EndpointField::ConstructedArchetypePath,
+            &[
+                ("format", "standard"),
+                ("rank", "legend-diamond"),
+                ("time", "past-7"),
+                ("id", "7"),
+            ],
+        );
+        assert!(stub.call_count(&detail_url) >= 1, "明细按 past-7 请求");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

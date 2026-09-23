@@ -1,7 +1,10 @@
 //! Firestone 公开统计切片白名单（`archive/electron-ts:src/main/cloudSlices.ts`）。
 //!
-//! 时间窗来自 Firestone 开发者文档：`last-patch` / `past-seven` / `past-three`（构筑与战棋）。
-//! 竞技场时间窗不同（`past-3` / `past-7` / `past-20`，构筑拼写会 403），见 [`ARENA_TIME_SLICES`]。
+//! 时间窗来自 Firestone 开发者文档：`last-patch` / `past-seven` / `past-three`（设置与缓存键沿用）。
+//! **端点拼写不统一**（2026-09-23 实测）：战棋英雄端点认 `past-seven` / `past-three`；构筑的原型概览 /
+//! 原型明细 / 卡组榜端点只认 `past-7` / `past-3`（旧拼写回 403），拼 URL 时经
+//! [`constructed_time_url_slug`] 换；竞技场时间窗另有一套（`past-3` / `past-7` / `past-20`），见
+//! [`ARENA_TIME_SLICES`]。
 
 use serde::{Deserialize, Serialize};
 
@@ -127,6 +130,20 @@ pub fn parse_constructed_rank(value: Option<&str>) -> Option<String> {
 #[must_use]
 pub fn parse_constructed_time(value: Option<&str>) -> Option<String> {
     pick(&CONSTRUCTED_TIMES, value)
+}
+
+/// 构筑时间窗 → 构筑统计端点里的拼写（计划外修复，2026-09-23 实测）。
+///
+/// 设置与缓存键沿用 `past-seven` / `past-three`（R2：不动存档里的值），但构筑的原型概览 / 原型明细 /
+/// 卡组榜三个端点只认 `past-7` / `past-3`，旧拼写一律 403——用户选「近 7 天 / 近 3 天」时构筑云统计
+/// 整块拿不到数据。`last-patch` 与其它值原样返回。战棋英雄端点认旧拼写，不走这里。
+#[must_use]
+pub fn constructed_time_url_slug(time: &str) -> &str {
+    match time {
+        "past-seven" => "past-7",
+        "past-three" => "past-3",
+        other => other,
+    }
 }
 /// 校验战棋 MMR 切片。
 #[must_use]
@@ -254,6 +271,22 @@ mod tests {
             Some("mmr-100")
         );
         assert!(parse_bg_time_slice(None).is_none());
+    }
+
+    /// 计划外修复：构筑端点的时间窗拼写（设置里的旧拼写对构筑端点回 403）。
+    #[test]
+    fn constructed_time_url_slug_maps_to_endpoint_spelling() {
+        assert_eq!(constructed_time_url_slug("past-seven"), "past-7");
+        assert_eq!(constructed_time_url_slug("past-three"), "past-3");
+        assert_eq!(constructed_time_url_slug("last-patch"), "last-patch");
+        // 设置白名单里的每个值都映射到构筑端点认的拼写（不再出现 past-seven / past-three）
+        for t in CONSTRUCTED_TIMES {
+            let slug = constructed_time_url_slug(t);
+            assert!(
+                ["last-patch", "past-7", "past-3"].contains(&slug),
+                "{t} → {slug}"
+            );
+        }
     }
 
     #[test]
