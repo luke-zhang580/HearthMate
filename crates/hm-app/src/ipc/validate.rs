@@ -54,6 +54,13 @@ pub fn parse_include_archived(raw: Option<&Value>) -> bool {
     obj(raw).and_then(|o| o.get("includeArchived")) == Some(&Value::Bool(true))
 }
 
+/// `restore-data` 的 `opts`：`{ preClear: true }` = 直接恢复最新一份清除前备份（F2-13）；
+/// 其余（缺省 / 非对象 / 非严格 true）一律走目录选择器。
+#[must_use]
+pub fn parse_restore_opts(raw: Option<&Value>) -> bool {
+    obj(raw).and_then(|o| o.get("preClear")) == Some(&Value::Bool(true))
+}
+
 /// 悬浮层忽略鼠标：仅严格 `true` 才开启（TS `parseOverlayIgnore`）。
 #[must_use]
 pub fn parse_overlay_ignore(raw: Option<&Value>) -> bool {

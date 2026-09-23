@@ -403,6 +403,7 @@
   "settings.saveFailed": "Failed to save setting",
   "settings.clearMatchesHint": "Clearing backs up the active snapshot (matches.json and .wal), archive (matches.archive.jsonl), and pending-matches.json (as pending-matches.pre-clear-<timestamp>.json), and writes matches.clear-journal.json. Any failed step rolls back. See README or npm run verify-restore. Arena runs are not affected.",
   "settings.clearMatches.ok": "Cleared {n} matches; backup: {path}",
+  "settings.clearMatches.undo": "Undo",
   "settings.clearMatches.okNoBackup": "Cleared {n} matches (no match file existed, nothing to back up)",
   "settings.clearMatches.backupFailed": "Backup failed; clear aborted, matches unchanged",
   "settings.clearMatches.flushFailed": "Pending matches could not be written; clear aborted, records unchanged",

@@ -403,6 +403,7 @@
   "settings.saveFailed": "设置保存失败",
   "settings.clearMatchesHint": "清除前会备份活动快照 matches.json（及 .wal）、归档 matches.archive.jsonl、待落盘 pending-matches.json（写为 pending-matches.pre-clear-<时间戳>.json），并写 matches.clear-journal.json。任一步失败会按日志回滚。误删恢复见 README，也可用 npm run verify-restore 校验。竞技场轮次不受影响。",
   "settings.clearMatches.ok": "已清除 {n} 条战绩；备份：{path}",
+  "settings.clearMatches.undo": "撤销",
   "settings.clearMatches.okNoBackup": "已清除 {n} 条战绩（此前没有战绩文件，无需备份）",
   "settings.clearMatches.backupFailed": "备份失败，已放弃清除，战绩未变",
   "settings.clearMatches.flushFailed": "待落盘战绩未能写入，已放弃清除，战绩未变",

@@ -334,7 +334,13 @@ async function runClearMatches(): Promise<void> {
       msg.textContent = text;
     }
     // 确认在上面的 modal 里做完了，主进程不再回 'cancel'：走到这里就是真失败
-    if (res.ok) toastOk(text);
+    if (res.ok && res.undoBackup) {
+      // F2-13：清除前另写了标准备份包，toast 直接给「撤销」（两段式恢复，会自动重启）
+      toast('ok', text, {
+        action: { label: t('settings.clearMatches.undo'), onClick: () => void undoClearMatches() },
+        durationMs: 15_000,
+      });
+    } else if (res.ok) toastOk(text);
     else notifyErr(text, btn);
   } catch (err) {
     console.warn('[settings] clear matches failed', err);
@@ -343,6 +349,19 @@ async function runClearMatches(): Promise<void> {
       msg.textContent = t('settings.clearMatches.err');
     }
     notifyErr(t('settings.clearMatches.err'), btn);
+  }
+}
+
+/** 清除战绩的「撤销」：恢复最新一份清除前备份包（主进程确认后暂存并自动重启换入，F2-13） */
+async function undoClearMatches(): Promise<void> {
+  try {
+    const res = await ui.api.restoreData({ preClear: true });
+    if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+    else if (res.error === 'empty') toast('err', t('status.restoreEmpty'));
+    else if (res.error !== 'cancel') toast('err', t('status.restoreFailed'));
+  } catch (err) {
+    console.warn('[settings] undo clear matches failed', err);
+    toast('err', t('status.restoreFailed'));
   }
 }
 

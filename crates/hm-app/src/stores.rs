@@ -802,7 +802,18 @@ pub struct Stores {
     cloud_refreshing: AtomicBool,
     /// 构筑卡组刷新的合并到期时刻（epoch ms）；0 = 没有排队的。
     constructed_due: AtomicI64,
+    /// 竞技场 / 品质写盘失败后的退避（B4-11）。
+    flush_backoff: FlushBackoff,
+    /// 最近一局的游戏客户端 build（Power.log `BuildNumber`，B2-09）；0 = 未知。
+    game_build: AtomicI64,
+    /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
+    cards_catchup_build: AtomicI64,
+    cards_catchup_at: AtomicI64,
 }
+
+/// 卡库落后于游戏时自动刷新的最短间隔（B2-09：补丁当天 HearthstoneJSON 常滞后数小时，
+/// 同一个游戏 build 每 30 min 最多探一次）。
+pub const CARDS_CATCHUP_INTERVAL_MS: i64 = 30 * 60 * 1000;
 
 /// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
 fn read_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockReadGuard<'_, T>> {
@@ -1082,6 +1093,10 @@ impl Stores {
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
             constructed_due: AtomicI64::new(0),
+            flush_backoff: FlushBackoff::default(),
+            game_build: AtomicI64::new(0),
+            cards_catchup_build: AtomicI64::new(0),
+            cards_catchup_at: AtomicI64::new(0),
         })
     }
 
@@ -2724,7 +2739,20 @@ impl Stores {
                 })
             },
             || {
-                clear_mod::run_clear_matches(
+                // F2-13：先写一份标准备份包（「从备份恢复」认得出、toast 能一键撤销）；
+                // 写不出即按「备份失败」放弃（Q1：先备份、失败即放弃）
+                let undo = match self.write_pre_clear_backup(now) {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        tracing::warn!("[matches] 清除前备份失败，放弃清除：{e}");
+                        let mut out = clear_mod::ClearMatchesResult::failed(
+                            clear_mod::ClearMatchesError::Backup,
+                        );
+                        out.detail = Some(e.to_string());
+                        return out;
+                    }
+                };
+                let mut out = clear_mod::run_clear_matches(
                     &file,
                     now,
                     || {
@@ -2742,7 +2770,11 @@ impl Stores {
                         // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
                         self.bump_arena_revision();
                     },
-                )
+                );
+                if out.ok {
+                    out.undo_backup = Some(undo);
+                }
+                out
             },
         );
         // 诊断只在成功或 write 失败时附（cancel / backup / flush 原样返回）
@@ -2760,20 +2792,141 @@ impl Stores {
         result.with_diagnostics(&steps, &backups, detail.as_deref())
     }
 
+    /// 清除前的标准备份包（F2-13）：`backups/hearthmate-backup-<stamp>-pre-clear/`，只含战绩文件，
+    /// 在 `matches` 锁内复制（与并发落库互斥）。
+    fn write_pre_clear_backup(&self, now: i64) -> Result<PathBuf, hm_data::fs::FsError> {
+        use hm_data::fs::backup as bk;
+        let user_data = self.paths.user_data.clone();
+        let (dir, _copied) = bk::publish_backup(
+            &bk::backups_dir(&user_data),
+            &user_data,
+            env!("CARGO_PKG_VERSION"),
+            &crate::logging::iso_ms(now),
+            now,
+            bk::PRE_CLEAR_BACKUP_SUFFIX,
+            false,
+            |staging| {
+                let _matches = lock_or_recover(&self.matches);
+                bk::backup_copy_user_data_files(&bk::PRE_CLEAR_BACKUP_FILES, &user_data, staging)
+            },
+        )?;
+        Ok(dir)
+    }
+
     /* ─────────────────── 收尾 ─────────────────── */
 
     /// 写盘防抖的一拍：脏了就落盘（TS 里是各 store 自己的 `persistDebounceMs` 定时器）。
+    ///
+    /// B4-11：写失败不再每拍（250 ms）重试——磁盘满 / 只读 / 被占用时那是每秒 4 次
+    /// 「建临时文件 + fsync + rename 失败」直到退出。品质按 TS 口径 250 ms × 2ⁿ 退避、
+    /// 连败 3 次（`persist_gave_up`）后停到下一次学习；竞技场按同一公式退避（上限 60 s，不放弃）。
     pub fn flush_dirty(&self) {
-        if self.with_arena(|a| a.is_dirty()) {
-            self.with_arena(|a| {
-                a.flush();
-            });
+        self.flush_dirty_at(Clock::System.now_ms());
+    }
+
+    /// [`Stores::flush_dirty`] 的可注入时刻版（测试用）。
+    pub(crate) fn flush_dirty_at(&self, now: i64) {
+        if now >= self.flush_backoff.arena_next_at.load(Ordering::Relaxed)
+            && self.with_arena(|a| a.is_dirty())
+        {
+            let ok = self.with_arena(|a| a.flush());
+            self.flush_backoff.note_arena(ok, now);
         }
-        if self.with_quality(|q| q.is_dirty()) {
-            self.with_quality(|q| {
-                q.flush();
-            });
+        if now >= self.flush_backoff.quality_next_at.load(Ordering::Relaxed) {
+            let (dirty, gave_up) = self.with_quality(|q| (q.is_dirty(), q.persist_gave_up()));
+            if dirty && !gave_up {
+                let (ok, retries) = self.with_quality(|q| (q.flush(), q.persist_retries()));
+                self.flush_backoff.note_quality(ok, retries, now);
+            }
         }
+    }
+
+    /// 备份前的冲刷（TS `backup-data` 开头那一段，B4-10）：重试队列 spill、竞技场、品质
+    /// 全部落盘，**任何一项失败即返回 `Err`**——否则备份包里是旧轮次 / 缺正在重试的战绩，
+    /// 界面却报成功。与写盘退避无关：这里总是真写一次。
+    ///
+    /// # Errors
+    /// spill 失败（原因原样带回）或竞技场 / 品质有脏数据却写不出。
+    pub fn flush_for_backup(&self) -> Result<(), String> {
+        self.persist_queue();
+        if let Some(error) = lock_or_recover(&self.queue).spill_error.clone() {
+            return Err(format!("pending-matches: {error}"));
+        }
+        if !self.with_arena(|a| a.flush()) {
+            return Err("arena flush failed".to_string());
+        }
+        if !self.with_quality(|q| q.flush()) {
+            return Err("quality flush failed".to_string());
+        }
+        Ok(())
+    }
+
+    /// 把备份白名单复制进 `dest`（B4-03）。
+    ///
+    /// 战绩的快照 + WAL + 待重投队列在 `matches` 锁内复制、卡组库的快照 + WAL 在 `deck_lib`
+    /// 锁内复制——旧实现逐个 `fs::copy` 不持锁，与落库线程的 compact（快照重写 + WAL 清空）
+    /// 交错时备份 = 旧快照 + 空 WAL，缺最多 99 局却报成功。归档只追加：锁内记下字节数，
+    /// 锁外只复制这个前缀（与锁内那份 WAL 的 trim 记录一致）。
+    ///
+    /// `after_file` 在每个文件复制完之后调用（测试据此在两个文件之间插入落库）。
+    ///
+    /// # Errors
+    /// 任一复制失败。
+    pub(crate) fn backup_copy_into(
+        &self,
+        dest: &Path,
+        after_file: &mut dyn FnMut(&str),
+    ) -> Result<Vec<String>, hm_data::fs::FsError> {
+        use hm_data::fs::backup::{backup_copy_user_data_files, backup_join, BACKUP_USER_DATA_FILES};
+        const MATCHES_GROUP: [&str; 3] = ["matches.json", "matches.json.wal", "pending-matches.json"];
+        const ARCHIVE: &str = "matches.archive.jsonl";
+        const DECKS_GROUP: [&str; 2] = ["decks.json", "decks.json.wal"];
+        let user_data = self.paths.user_data.as_path();
+        let mut copied: Vec<String> = Vec::new();
+        let copy_one = |name: &str,
+                        copied: &mut Vec<String>,
+                        after: &mut dyn FnMut(&str)|
+         -> Result<(), hm_data::fs::FsError> {
+            copied.extend(backup_copy_user_data_files(&[name], user_data, dest)?);
+            after(name);
+            Ok(())
+        };
+        let archive_len = {
+            let _matches = lock_or_recover(&self.matches);
+            for name in MATCHES_GROUP {
+                copy_one(name, &mut copied, after_file)?;
+            }
+            std::fs::metadata(user_data.join(ARCHIVE))
+                .ok()
+                .map(|m| m.len())
+        };
+        if let Some(len) = archive_len {
+            let src = backup_join(user_data, ARCHIVE)?;
+            let out = backup_join(dest, ARCHIVE)?;
+            copy_prefix(&src, &out, len)?;
+            copied.push(ARCHIVE.to_string());
+            after_file(ARCHIVE);
+        }
+        {
+            let _decks = lock_or_recover(&self.deck_lib);
+            for name in DECKS_GROUP {
+                copy_one(name, &mut copied, after_file)?;
+            }
+        }
+        for name in BACKUP_USER_DATA_FILES {
+            if MATCHES_GROUP.contains(&name) || DECKS_GROUP.contains(&name) || name == ARCHIVE {
+                continue;
+            }
+            copy_one(name, &mut copied, after_file)?;
+        }
+        // manifest 的 files 与 TS 一样按白名单顺序
+        copied.sort_by_key(|n| {
+            BACKUP_USER_DATA_FILES
+                .iter()
+                .position(|w| w == n)
+                .unwrap_or(usize::MAX)
+        });
+        Ok(copied)
     }
 
     /// 退出前的检查点：全部落盘。
@@ -2786,6 +2939,71 @@ impl Stores {
             q.flush();
         });
         self.persist_queue();
+    }
+}
+
+/// 只复制 `src` 的前 `len` 字节（只追加的归档：锁内记下的那一刻的内容，B4-03）。
+fn copy_prefix(src: &Path, dest: &Path, len: u64) -> Result<(), hm_data::fs::FsError> {
+    use std::io::{Read, Write};
+    let io = |op: &'static str, path: &Path, e: std::io::Error| hm_data::fs::FsError::Io {
+        op,
+        path: path.to_path_buf(),
+        source: e,
+    };
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| io("mkdir", parent, e))?;
+    }
+    let mut input = std::fs::File::open(src).map_err(|e| io("open", src, e))?;
+    let mut output = std::fs::File::create(dest).map_err(|e| io("create", dest, e))?;
+    let mut buf = Vec::new();
+    Read::by_ref(&mut input)
+        .take(len)
+        .read_to_end(&mut buf)
+        .map_err(|e| io("read", src, e))?;
+    output.write_all(&buf).map_err(|e| io("write", dest, e))?;
+    Ok(())
+}
+
+/// 写盘退避（B4-11）：下次允许尝试的时刻。
+#[derive(Debug, Default)]
+struct FlushBackoff {
+    arena_next_at: AtomicI64,
+    arena_failures: std::sync::atomic::AtomicU32,
+    quality_next_at: AtomicI64,
+}
+
+/// 写盘退避的基准间隔（TS `quality.ts` 的 250 ms）。
+const FLUSH_RETRY_BASE_MS: i64 = 250;
+/// 竞技场写盘退避上限（不放弃：轮次数据不可再生）。
+const ARENA_FLUSH_RETRY_MAX_MS: i64 = 60_000;
+
+/// 第 `failures` 次连败之后等多久（250 ms × 2^(n-1)，封顶 `max`）。
+fn flush_retry_delay_ms(failures: u32, max: i64) -> i64 {
+    let shift = failures.saturating_sub(1).min(20);
+    (FLUSH_RETRY_BASE_MS << shift).min(max)
+}
+
+impl FlushBackoff {
+    fn note_arena(&self, ok: bool, now: i64) {
+        if ok {
+            self.arena_failures.store(0, Ordering::Relaxed);
+            self.arena_next_at.store(0, Ordering::Relaxed);
+            return;
+        }
+        let n = self.arena_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        self.arena_next_at.store(
+            now + flush_retry_delay_ms(n, ARENA_FLUSH_RETRY_MAX_MS),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn note_quality(&self, ok: bool, retries: u32, now: i64) {
+        let next = if ok {
+            0
+        } else {
+            now + flush_retry_delay_ms(retries.max(1), i64::MAX)
+        };
+        self.quality_next_at.store(next, Ordering::Relaxed);
     }
 }
 

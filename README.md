@@ -144,10 +144,12 @@ npm run build:sidecar  # 构建外部工具用的 HmReader.exe 并发布不可�
   - 活动快照 `matches.json` 与 WAL `matches.json.wal` → `matches.pre-clear-<时间戳>.json`（WAL 同名加 `.wal`）
   - 归档 `matches.archive.jsonl` → `matches.archive.pre-clear-<时间戳>.jsonl`
   - 待落盘 `pending-matches.json`（若存在）→ `pending-matches.pre-clear-<时间戳>.json`；成功后同时丢弃进程内的重试 / 永久失败队列，避免重投或退出时把已清除记录写回
-- **手动恢复**（不要只改名一个文件）：
+  - 同时另写一份标准备份包 `%APPDATA%\hearthmate\backups\hearthmate-backup-<时间戳>-pre-clear\`（只含上面这几个战绩文件）
+- **一键撤销**：清除成功的提示条上点「撤销」，或在状态页「从备份恢复」里选中那个 `…-pre-clear` 备份包；确认后 HearthMate 自动重启并换回清除前的战绩（只动战绩，不动设置 / 卡组库 / 竞技场）
+- **手动恢复**（上面两种方式都用不了时；不要只改名一个文件）：
   1. 退出 HearthMate。
   2. 把对应的 `matches.pre-clear-<时间戳>.json`（及同名 `.wal`）、`matches.archive.pre-clear-<时间戳>.jsonl`、`pending-matches.pre-clear-<时间戳>.json`，或仍在的 `.clear-restore-*` 副本，分别改回 `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`。
-  3. 若仍有 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 restore 副本后重启，程序会按日志回滚；成功后该日志会被删除。
+  3. 若仍有 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 restore 副本后重启，程序会按日志回滚；成功后该日志会被删除。`phase` 为 `committed` 表示清除已经完成、只剩清理没做完，重启时只删残留副本与日志，不回滚。
   4. 运行 `npm run verify-restore -- "%APPDATA%\\hearthmate"` 核对 JSON / JSONL 能解析、journal 不处于中断态。
   5. 跨机器拷贝备份时，OBS / Twitch / 浏览器源等本机加密密钥无法解密，需要在新机器上重新填写。
 - 程序不再在升级后自动清空任何战绩

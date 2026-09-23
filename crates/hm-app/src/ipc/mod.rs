@@ -348,8 +348,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "restore-data",
         roles: MAIN_ONLY,
-        args: &[],
-        validators: &[],
+        args: &["opts"],
+        validators: &["parse_restore_opts"],
     },
     ChannelPolicy {
         channel: "clear-matches",
