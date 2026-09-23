@@ -146,21 +146,38 @@ export function hideTip(): void {
   el.hidden = true;
 }
 
+/**
+ * `data-tip-overflow`：只在内容真被截断时才出 tip（卡名：没截断时行本身和卡牌大图都已给全，
+ * 再叠一个 tip 只是重复还盖住相邻行，D2-28）。显示前量一次 scrollWidth / clientWidth。
+ */
+function hiddenUnlessTruncated(target: HTMLElement): boolean {
+  return target.hasAttribute('data-tip-overflow') && target.scrollWidth <= target.clientWidth;
+}
+
+/** hover 期间摘掉原生 title（移开时 hideTip 装回去）：自绘 tip 与系统气泡不能同时 / 替补出现 */
+function stashNativeTitle(target: HTMLElement): void {
+  const native = target.getAttribute('title');
+  if (native !== null) {
+    stashedTitle = native;
+    target.removeAttribute('title');
+  }
+}
+
 function showFor(target: HTMLElement): void {
   const el = ensureEl();
   if (!el) return;
+  if (hiddenUnlessTruncated(target)) {
+    // 不出自绘 tip，也不让原生 title 在 ~1 s 后顶上来当替补
+    stashNativeTitle(target);
+    return;
+  }
   el.hidden = false;
   if (!render(el, target)) {
     el.hidden = true;
     return;
   }
   place(el, target);
-  // 自绘 tip 与系统气泡不能同时出现：hover 期间摘掉 title，移开再装回去
-  const native = target.getAttribute('title');
-  if (native !== null) {
-    stashedTitle = native;
-    target.removeAttribute('title');
-  }
+  stashNativeTitle(target);
 }
 
 function tipTarget(node: EventTarget | null): HTMLElement | null {
@@ -230,6 +247,7 @@ export function showTipAtPoint(x: number, y: number): boolean {
 /**
  * 写 tooltip 的统一入口（94 处 `.title =` 的迁移目标）。
  * **同时**写 `data-tip` 与 `title`：前者给主窗自绘 tip，后者留给独立面板窗与既有测试（§0.1 #15）。
+ * 只该在截断时出的说明（卡名）另挂 `data-tip-overflow`，见 hiddenUnlessTruncated。
  */
 export function setTip(el: Element | null, text: string): void {
   if (!el) return;
