@@ -49,7 +49,7 @@ import {
   type ArenaPanelInput,
   type DeckPanelStructureInput,
 } from '../shared/fpSlices.js';
-import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../shared/overlay.js';
+import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss, ingestAlertKeys } from '../shared/overlay.js';
 import { makeScopedSlot } from '../shared/scopedSlot.js';
 import { arenaHighWinRuns } from '../shared/arena.js';
 import type { DeckVM } from '../shared/contract/index.js';
@@ -587,7 +587,22 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
   // 主列表口径带上「已抽走灰显」开关（overlayShowDrawn）：两个指纹与两条渲染路径共用
   assert.match(deck, /deckTrackerVisibleCards\(\s*deck\.cards,/);
   assert.match(deck, /game\.localUnresolved/);
-  assert.match(deck, /overlay\.localUnresolved/);
+  // IR-F-07 把三条整局告警的文案键收进 shared/overlay/panel.ingestAlertKeys 单源（战棋面板、
+  // 独立对手窗同用），deck.ts 不再直写键名：锁「卡组面板把 localUnresolved 喂给单源」+
+  // 「单源真的出 overlay.localUnresolved 这一行（err 档），不置位时不出」
+  assert.match(deck, /ingestAlertKeys\(\{[^}]*localUnresolved: game\.localUnresolved/);
+  assert.deepEqual(
+    ingestAlertKeys({ inGame: true, localUnresolved: true }).filter(
+      (a) => a.key === 'overlay.localUnresolved',
+    ),
+    [{ state: 'err', key: 'overlay.localUnresolved' }],
+  );
+  assert.ok(
+    !ingestAlertKeys({ inGame: true, localUnresolved: false }).some(
+      (a) => a.key === 'overlay.localUnresolved',
+    ),
+    '未置位时不该出本地玩家未解析告警',
+  );
   // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到
   assert.match(deck, /localUnresolved: !!s\.game\.localUnresolved/);
   assert.match(app, /state\.game\.localUnresolved/);
