@@ -21,11 +21,23 @@ interface AuditPlan {
   raw: (Change & { glob: string })[];
   offenders: string[];
 }
+interface DiffEntry {
+  kind: string;
+  path: string;
+  detail?: string;
+}
+interface Rule {
+  kinds: string[];
+  text: string;
+  re: RegExp;
+}
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
   parseBlessAllow(text: string): BlessAllow;
   planAudit(changes: Change[], allow: BlessAllow): AuditPlan;
-  compileRule(text: string): { kinds: string[]; text: string; re: RegExp };
+  compileRule(text: string): Rule;
+  diffPaths(a: unknown, b: unknown, prefix: string, out: DiffEntry[]): DiffEntry[];
+  isAllowed(rules: Rule[], entry: DiffEntry): boolean;
 }
 const load = () =>
   import(
@@ -128,4 +140,33 @@ test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中�
   assert.ok(r.re.test('opp.hand[3].turnsInHand.x'));
   assert.ok(!r.re.test('opp.handX3.turnsInHand'));
   assert.deepEqual(lib.compileRule('deck.hand').kinds, ['added']);
+});
+
+test('A1-04：数组长度变化记在数组自身的路径上，精确规则放得行、长度写进 detail', async () => {
+  const lib = await load();
+  // CR-47 那一轮的真实形态：myTribes [MECH]→[]、mySpellSchools [FIRE]→[]
+  const before = { counters: { myTribes: ['MECH'], mySpellSchools: ['FIRE'], ceaseless: 2 } };
+  const after = { counters: { myTribes: [], mySpellSchools: ['FIRE', 'FROST'], ceaseless: 1 } };
+  const entries = lib.diffPaths(before, after, '', []);
+  assert.deepEqual(entries, [
+    { kind: 'changed', path: 'counters.myTribes', detail: '长度 1→0' },
+    { kind: 'changed', path: 'counters.mySpellSchools', detail: '长度 1→2' },
+    { kind: 'changed', path: 'counters.ceaseless' },
+  ]);
+  // 只放行这两条数组与 ceaseless，不必放开整个 counters 子树
+  const rules = [
+    'changed+removed:counters.myTribes',
+    'changed:counters.mySpellSchools',
+    'changed:counters.ceaseless',
+  ].map(lib.compileRule);
+  for (const e of entries) assert.ok(lib.isAllowed(rules, e), `${e.path} 应被精确规则放行`);
+  // 按下标写的元素级规则不放行长度变化（长度变了不是「某个元素改了值」）
+  assert.equal(
+    lib.isAllowed([lib.compileRule('changed:counters.myTribes[*]')], entries[0]!),
+    false,
+  );
+  // 根本身是数组时路径为空串，照样带 detail
+  assert.deepEqual(lib.diffPaths([1], [1, 2], '', []), [
+    { kind: 'changed', path: '', detail: '长度 1→2' },
+  ]);
 });

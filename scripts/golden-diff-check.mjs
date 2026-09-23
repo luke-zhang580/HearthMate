@@ -64,7 +64,12 @@ function readBase(base, rel) {
   }
 }
 
-/** 逐路径求差；返回 `{ kind, path }[]`，kind ∈ added / removed / changed。 */
+/**
+ * 逐路径求差；返回 `{ kind, path, detail? }[]`，kind ∈ added / removed / changed。
+ *
+ * 数组长度变了记成数组自身路径上的一条 `changed`，长度写进 `detail`（A1-04：原先把长度拼进
+ * path，成了 `x[] 长度 1→0`，`changed:x` 这类精确规则一律匹配不上，只能放开整个父子树）。
+ */
 export function diffPaths(a, b, prefix, out) {
   if (Object.is(a, b)) return out;
   const bothObjects =
@@ -79,7 +84,7 @@ export function diffPaths(a, b, prefix, out) {
   }
   if (Array.isArray(a)) {
     if (a.length !== b.length) {
-      out.push({ kind: 'changed', path: `${prefix}[] 长度 ${a.length}→${b.length}` });
+      out.push({ kind: 'changed', path: prefix, detail: `长度 ${a.length}→${b.length}` });
       return out;
     }
     for (let i = 0; i < a.length; i++) diffPaths(a[i], b[i], `${prefix}[${i}]`, out);
@@ -122,8 +127,13 @@ export function compileRule(text) {
 }
 
 /** 允许：某条规则同时命中这次变动的 kind 与路径。 */
-function isAllowed(rules, entry) {
+export function isAllowed(rules, entry) {
   return rules.some((r) => r.kinds.includes(entry.kind) && r.re.test(entry.path));
+}
+
+/** 打印用：`changed counters.myTribes（长度 1→0）`；根路径写作 `<根>`。 */
+function formatEntry(e) {
+  return `${e.kind} ${e.path || '<根>'}${e.detail ? `（${e.detail}）` : ''}`;
 }
 
 /** `raw` 行的 glob（只认 `*`，不跨 `/`；`**` 跨目录）→ 正则。 */
@@ -242,13 +252,13 @@ function checkFiles(base, files, rules, perPath) {
     const entries = diffPaths(before, after, '', []);
     const offenders = entries.filter((e) => !isAllowed(rules, e));
     for (const e of entries) {
-      const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]')}`;
+      const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]') || '<根>'}${e.detail ? '（长度变化）' : ''}`;
       perPath.set(key, (perPath.get(key) ?? 0) + 1);
     }
     if (offenders.length) {
       bad++;
       console.error(`[golden-diff-check] ${rel}: ${offenders.length} 处越界变动`);
-      for (const e of offenders.slice(0, 10)) console.error(`    ${e.kind} ${e.path}`);
+      for (const e of offenders.slice(0, 10)) console.error(`    ${formatEntry(e)}`);
     }
   }
   return bad;
