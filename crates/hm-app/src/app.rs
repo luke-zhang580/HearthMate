@@ -193,7 +193,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
             "lang".to_string(),
             Value::from(crate::settings::default_lang_for_locale(&os_locale())),
         );
-        let _ = settings.set(&patch);
+        // C3-12：写不进去照样按内存里的语言跑，但要留痕
+        if let Err(e) = settings.set(&patch) {
+            tracing::warn!("[boot] 首装语言写入设置失败：{e}");
+        }
     }
     let lang = settings.text("lang").to_string();
 

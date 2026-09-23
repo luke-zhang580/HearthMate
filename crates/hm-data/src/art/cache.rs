@@ -23,7 +23,10 @@ use std::time::Duration;
 pub const CARD_ART_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// 缓存文件数上限；超出按 mtime 最旧淘汰。
 pub const CARD_ART_MAX_FILES: usize = 1200;
-/// 每次落盘后按 1/32 概率做一次淘汰扫描，避免每张图都 readdir。
+/// 缓存总字节上限（B4-16）：512px 整卡图约 430 KB / 张，只按文件数封顶时最坏约 500 MB，
+/// 而目录在漫游配置 `%APPDATA%` 下。两道上限同时生效。
+pub const CARD_ART_MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
+/// 每落盘这么多张做一次淘汰扫描，避免每张图都 readdir（启动时另扫一次，见 [`CardArtCache::startup_sweep`]）。
 const CARD_ART_SWEEP_EVERY: u64 = 32;
 /// 缓存根目录。
 #[must_use]
@@ -59,6 +62,31 @@ pub fn card_art_evictions(entries: &[(String, f64)], max: usize) -> Vec<String> 
         .take(entries.len() - max)
         .map(|(name, _)| name.clone())
         .collect()
+}
+
+/// 超出文件数或总字节上限时该删哪些文件（按 mtime 最旧优先，B4-16）。
+///
+/// `entries` 是 `(文件名, mtime, 字节数)`。
+#[must_use]
+pub fn card_art_evictions_by_size(
+    entries: &[(String, f64, u64)],
+    max_files: usize,
+    max_bytes: u64,
+) -> Vec<String> {
+    let mut sorted: Vec<&(String, f64, u64)> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut count = sorted.len();
+    let mut total: u64 = sorted.iter().map(|e| e.2).sum();
+    let mut out = Vec::new();
+    for (name, _, size) in sorted {
+        if count <= max_files && total <= max_bytes {
+            break;
+        }
+        out.push(name.clone());
+        count -= 1;
+        total = total.saturating_sub(*size);
+    }
+    out
 }
 
 /// PNG / JPEG / WebP 魔数：挡住把 HTML 错误页或空响应当图片存下来。
@@ -115,6 +143,7 @@ pub struct CardArtCache {
     root: PathBuf,
     fetch_timeout: Duration,
     max_files: usize,
+    max_bytes: u64,
     writes: u64,
     /// 最近一次回源失败原因（状态页 / 排障）。
     pub last_error: Option<String>,
@@ -128,6 +157,7 @@ impl CardArtCache {
             root: card_art_dir(user_data),
             fetch_timeout: Duration::from_millis(10_000),
             max_files: CARD_ART_MAX_FILES,
+            max_bytes: CARD_ART_MAX_TOTAL_BYTES,
             writes: 0,
             last_error: None,
         }
@@ -137,6 +167,13 @@ impl CardArtCache {
     #[must_use]
     pub fn with_max_files(mut self, max_files: usize) -> Self {
         self.max_files = max_files;
+        self
+    }
+
+    /// 覆盖总字节上限（测试用）。
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
         self
     }
 
@@ -217,29 +254,43 @@ impl CardArtCache {
         }
     }
 
-    /// 按文件数上限淘汰最旧的缓存文件。返回删除数量。
+    /// 启动时的一次整理（B4-16）：按上限淘汰 + 清掉崩溃留下的超龄临时图。
+    ///
+    /// 旧实现淘汰只靠「本会话第 32、64… 次落盘」触发、计数每次启动归零——写不满 32 张的会话
+    /// 永不淘汰；原子写的 `.tmp` 残留也从来不清。返回 `(淘汰数, 清掉的临时文件数)`。
+    pub fn startup_sweep(&self) -> (usize, usize) {
+        let temps = crate::fs::cleanup_stale_temp_files(
+            &self.root,
+            &crate::fs::StaleTempOptions::default(),
+        );
+        (self.sweep(), temps.len())
+    }
+
+    /// 按文件数与总字节两道上限淘汰最旧的缓存文件（B4-16）。返回删除数量。
     pub fn sweep(&self) -> usize {
         let Ok(dir) = std::fs::read_dir(&self.root) else {
             return 0;
         };
-        let mut entries: Vec<(String, f64)> = Vec::new();
+        let mut entries: Vec<(String, f64, u64)> = Vec::new();
         for entry in dir.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !name.ends_with(".png") {
                 continue;
             }
-            let Some(mtime) = entry
-                .metadata()
+            let Ok(meta) = entry.metadata() else {
+                continue; // 竞态删除：忽略
+            };
+            let Some(mtime) = meta
+                .modified()
                 .ok()
-                .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos() as f64)
             else {
-                continue; // 竞态删除：忽略
+                continue;
             };
-            entries.push((name, mtime));
+            entries.push((name, mtime, meta.len()));
         }
-        let doomed = card_art_evictions(&entries, self.max_files);
+        let doomed = card_art_evictions_by_size(&entries, self.max_files, self.max_bytes);
         let mut removed = 0usize;
         for name in &doomed {
             if std::fs::remove_file(self.root.join(name)).is_ok() {
@@ -403,6 +454,57 @@ mod tests {
         assert!(cache.last_error.is_some());
         let file = card_art_file_path(cache.dir(), &art).expect("path");
         assert!(!file.exists(), "一次断网不得变成永久空图");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B4-16：只按文件数封顶时整卡图最坏约 500 MB；总字节超限同样按 mtime 最旧淘汰。
+    #[test]
+    fn sweep_evicts_by_total_bytes() {
+        let dir = tmp_dir("sweep-bytes");
+        let cache = CardArtCache::new(&dir).with_max_bytes(2_500);
+        std::fs::create_dir_all(cache.dir()).expect("mkdir");
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(cache.dir().join(name), vec![0u8; 1_000]).expect("write");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(cache.sweep(), 1, "3000 字节 > 2500：删最旧一张");
+        assert!(!cache.dir().join("a.png").exists());
+        assert!(cache.dir().join("c.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn evictions_by_size_honour_both_limits() {
+        let entries = vec![
+            ("a.png".to_string(), 1.0, 100),
+            ("b.png".to_string(), 2.0, 100),
+            ("c.png".to_string(), 3.0, 100),
+        ];
+        assert!(card_art_evictions_by_size(&entries, 3, 300).is_empty());
+        assert_eq!(card_art_evictions_by_size(&entries, 2, 1_000), vec!["a.png"]);
+        assert_eq!(
+            card_art_evictions_by_size(&entries, 10, 150),
+            vec!["a.png", "b.png"]
+        );
+    }
+
+    /// B4-16：启动整理清掉崩溃留下的超龄临时图（非本进程、超过 1 h）。
+    #[test]
+    fn startup_sweep_removes_stale_temp_files() {
+        let dir = tmp_dir("sweep-tmp");
+        let cache = CardArtCache::new(&dir);
+        std::fs::create_dir_all(cache.dir()).expect("mkdir");
+        let stale = cache.dir().join(".tile_X.png.999999.0011aabb.tmp");
+        std::fs::write(&stale, b"x").expect("write");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|f| f.set_modified(old))
+            .expect("设 mtime");
+        let (_, temps) = cache.startup_sweep();
+        assert_eq!(temps, 1);
+        assert!(!stale.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

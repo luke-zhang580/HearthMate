@@ -379,7 +379,8 @@ pub fn read(user_data: &Path, id: &str) -> SkinResult<UserSkinSelection> {
         .find(|p| p.id == id)
         .ok_or(SkinPresetError::NotFound)?;
     let dir = slot(user_data, id)?;
-    let json = std::fs::read_to_string(dir.join("skin.json"))?;
+    // B4-13：GBK 编辑器改过的皮肤 json 照样读（有损解码），不再整份读不出
+    let json = hm_data::fs::read_text_file_with_retry(&dir.join("skin.json"))?.text;
     clean_json(&json)?;
     let image = slot_image(&dir, Some(&json)).map_or_else(String::new, |p| file_url(&p));
     Ok(UserSkinSelection {
@@ -482,11 +483,14 @@ pub fn save(
             let _ = std::fs::remove_dir_all(&dir);
         } else {
             if let Some(bytes) = old_json {
-                let _ = hm_data::fs::write_file_atomic(
+                // C3-12：回滚写失败要留痕（否则槽里是半新半旧的皮肤，诊断包里查不到）
+                if let Err(e) = hm_data::fs::write_file_atomic(
                     &json_path,
                     &bytes,
                     hm_data::fs::AtomicWriteOptions::fast(),
-                );
+                ) {
+                    tracing::warn!("[skin] 保存失败后回滚 skin.json 也失败：{e}");
+                }
             }
             if let Some(path) = copied {
                 let _ = std::fs::remove_file(path);
@@ -524,7 +528,9 @@ pub fn delete(user_data: &Path, id: &str, now: i64) -> SkinResult<()> {
     index.presets.retain(|p| p.id != id);
     if let Err(error) = write_index(user_data, &index) {
         if moved {
-            let _ = std::fs::rename(&tomb, &dir);
+            if let Err(e) = std::fs::rename(&tomb, &dir) {
+                tracing::warn!("[skin] 删除预设失败后挪回目录也失败（残留 {}）：{e}", tomb.display());
+            }
         }
         return Err(error);
     }
@@ -631,6 +637,23 @@ mod tests {
             "{}",
             fallback.image
         );
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// B4-13：GBK 编辑器改过的皮肤 json（含非 UTF-8 字节）照样读得出——旧实现
+    /// `read_to_string` 整份失败，这个预设就再也选不上。
+    #[test]
+    fn read_tolerates_non_utf8_skin_json() {
+        let user = temp("read-gbk");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        let saved = save(&user, None, "One", r#"{"name":"One"}"#, "", 2).expect("save");
+        let file = user.join("skins").join(&saved.preset.id).join("skin.json");
+        let mut body = br#"{"name":""#.to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5]);
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写 GBK");
+        let got = read(&user, &saved.preset.id).expect("有损读");
+        assert!(got.json.contains("name"));
         let _ = std::fs::remove_dir_all(user);
     }
 

@@ -1710,11 +1710,14 @@ impl MatchStore {
                 let lines: Vec<&str> = active.iter().map(|(line, _)| line.as_str()).collect();
                 format!("{}\n", lines.join("\n"))
             };
-            let _ = write_file_atomic(
+            if let Err(error) = write_file_atomic(
                 &self.wal_file,
                 body.as_bytes(),
                 AtomicWriteOptions::durable(),
-            );
+            ) {
+                // C3-12：下次启动再试，但要留痕
+                tracing::warn!("[matches] WAL 坏行剔除重写失败（下次启动再试）：{error}");
+            }
         }
         // 超出上限的部分由 open() 的 trim_to_cap 归档后再移除，这里不截断。
     }
@@ -1985,8 +1988,11 @@ impl MatchStore {
                     self.pending_file.as_deref(),
                 );
                 // 磁盘恢复副本已尽量还原；内存仍是 prev
-                let _ =
-                    write_json_atomic(&self.file, &prev, Some(1), AtomicWriteOptions::durable());
+                if let Err(write_error) =
+                    write_json_atomic(&self.file, &prev, Some(1), AtomicWriteOptions::durable())
+                {
+                    tracing::warn!("[matches] 清空失败后回写快照也失败：{write_error}");
+                }
                 // TD-11：还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
                 self.finish_clear_journal(&journal_file, &left, &failures);
                 Err(error)

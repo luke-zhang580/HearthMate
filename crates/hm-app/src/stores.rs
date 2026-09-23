@@ -841,6 +841,25 @@ fn lock_or_recover<T>(lock: &OrderedMutex<T>) -> Ranked<MutexGuard<'_, T>> {
     lock.lock()
 }
 
+/// 用户可编辑 / 可被截断的文本文件：字节读 + 退避重试 + 有损解码（B4-13）。
+///
+/// 旧实现 `read_to_string`：记事本改完另存 ANSI（GBK）即整份读不出，用户覆盖静默失效、
+/// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）。
+fn read_text_lossy(path: &Path) -> Option<String> {
+    match hm_data::fs::read_text_file_with_retry(path) {
+        Ok(read) => {
+            if read.lossy {
+                tracing::warn!(
+                    "[stores] {} 不是 UTF-8 编码（记事本另存 ANSI？），已按有损解码读取",
+                    path.display()
+                );
+            }
+            Some(read.text)
+        }
+        Err(_) => None,
+    }
+}
+
 /// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
 fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)> {
     [
@@ -849,7 +868,7 @@ fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)
     ]
     .into_iter()
     .filter_map(|p| {
-        let text = std::fs::read_to_string(&p).ok()?;
+        let text = read_text_lossy(&p)?;
         let json = serde_json::from_str::<Value>(&text).ok()?;
         Some((p.to_string_lossy().to_string(), json))
     })
@@ -881,7 +900,7 @@ fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .unwrap_or(0);
-        let text = std::fs::read_to_string(&p).ok()?;
+        let text = read_text_lossy(&p)?;
         let json = serde_json::from_str::<Value>(&text).ok()?;
         Some((json, mtime))
     })
@@ -914,7 +933,7 @@ fn firestone_pack_candidates(paths: &StorePaths) -> Vec<Value> {
     ]
     .into_iter()
     .filter_map(|path| {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = read_text_lossy(&path)?;
         serde_json::from_str(&text).ok()
     })
     .collect()
@@ -1049,8 +1068,7 @@ impl Stores {
         let override_file = paths
             .user_data
             .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-        let override_json = std::fs::read_to_string(&override_file)
-            .ok()
+        let override_json = read_text_lossy(&override_file)
             .and_then(|t| serde_json::from_str::<Value>(&t).ok());
         let load =
             hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
@@ -3526,6 +3544,15 @@ pub fn push_cards_snapshot(app: &AppHandle, locale: &str) {
 
 /// 起全部常驻后台任务（`app::boot_runtime` 调用）。
 pub fn spawn_store_tasks(app: &AppHandle) {
+    // B4-16：卡图缓存启动整理（按上限淘汰 + 清崩溃残留的临时图），阻塞线程里做
+    if let Some(stores) = stores_of(app) {
+        tauri::async_runtime::spawn_blocking(move || {
+            let (evicted, temps) = stores.with_art(|art| art.startup_sweep());
+            if evicted + temps > 0 {
+                tracing::info!("[card-art] 启动整理：淘汰 {evicted} 张、清临时文件 {temps} 个");
+            }
+        });
+    }
     spawn_flush_loop(app);
     load_cards_on_ready(app);
     run_deferred_store_boot(app);
@@ -3773,7 +3800,8 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
     let mut files = 0usize;
     for dir in dirs {
         let arena_log = dir.join("Arena.log");
-        let Ok(text) = std::fs::read_to_string(&arena_log) else {
+        // B4-13：炉石日志尾行可能被截在多字节字符中间，按有损解码读，别整份跳过
+        let Some(text) = read_text_lossy(&arena_log) else {
             continue;
         };
         let mut parser = hm_core::log::arena::ArenaLogParser::new()
@@ -3808,10 +3836,13 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         a.clamp_all_picks();
         a.flush();
     });
-    let _ = std::fs::write(
+    // C3-12：标记写不进去只会让下次启动再修一遍（幂等），但要留痕
+    if let Err(e) = std::fs::write(
         &flag,
         format!("{}\nfiles={files}\n", Clock::System.now_ms()),
-    );
+    ) {
+        tracing::warn!("[arena] 一次性修复标记写入失败（下次启动会再修一遍）：{e}");
+    }
     files > 0
 }
 
@@ -4305,6 +4336,7 @@ mod lock_tests;
 #[cfg(test)]
 mod tests {
     use super::{test_stores, ConstructedInput, FirestoneRefreshOutcome, StorePaths, Stores};
+    use std::sync::Arc;
     use crate::stores::SettingsSnapshot;
     use serde_json::json;
 
@@ -4708,6 +4740,304 @@ exports.RELATED_CARDS_DATA = {
 
         let second = stores.refresh_firestone_pack_from_roots(std::slice::from_ref(&root));
         assert!(matches!(second, FirestoneRefreshOutcome::Skipped(_)));
+    }
+
+    /// B4-13：用户覆盖文件（原型库 / 本地 meta / 云端点）被记事本另存成 ANSI 时照样读——
+    /// 旧实现 `read_to_string` 整份失败，覆盖静默失效、回落内置。
+    #[test]
+    fn user_override_json_with_non_utf8_bytes_is_read_lossily() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("user");
+        let bundled = dir.path().join("bundled");
+        std::fs::create_dir_all(&user).expect("mkdir");
+        std::fs::create_dir_all(&bundled).expect("mkdir");
+        let mut body = br#"{"archetypes":[{"name":""#.to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]); // GBK「张三」
+        body.extend_from_slice(br#""}]}"#);
+        std::fs::write(user.join("archetypes.json"), &body).expect("写用户文件");
+        std::fs::write(bundled.join("archetypes.json"), r#"{"archetypes":[]}"#).expect("写内置");
+        let paths = StorePaths::new(&user, &bundled);
+        let got = super::user_then_bundled(&paths, "archetypes.json");
+        assert_eq!(got.len(), 2, "用户文件不能因为一个非 UTF-8 字节整份被忽略");
+        assert!(got[0].0.contains("user"));
+    }
+
+    /// B2-09 / F2-15：游戏 build 高于卡库 build 时要自动刷新卡库并在 `cardsDb` 上带落后标记；
+    /// 同一个游戏 build 30 min 内只试一次。旧实现卡库只在启动时探 build，状态页一直是绿的。
+    #[test]
+    fn game_build_ahead_of_cards_claims_a_catchup_and_flags_the_vm() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
+        let cards_build = s.with_cards(|db| db.build).expect("随包快照有 build");
+        let t0 = 1_800_000_000_000_i64;
+        s.note_game_build(Some(cards_build));
+        assert!(!s.claim_cards_catchup(t0), "不落后不刷");
+        assert!(s.cards_db_vm().get("gameBuild").is_none());
+        s.note_game_build(Some(cards_build + 1));
+        assert_eq!(s.cards_db_vm()["gameBuild"], json!(cards_build + 1));
+        assert!(s.claim_cards_catchup(t0), "落后就刷");
+        assert!(!s.claim_cards_catchup(t0 + 60_000), "节流期内不重复");
+        assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 1));
+        // 游戏又出了新 build：立即再试
+        s.note_game_build(Some(cards_build + 2));
+        assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 2));
+    }
+
+    /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
+    /// （旧口径从磁盘缓存重建：缓存写不进去就回到随包 / 旧缓存，Tracker 看不到新卡）。
+    #[test]
+    fn snapshot_follows_working_db_even_when_cache_persist_fails() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        // 缓存文件的位置被一个同名目录占住：落盘必失败
+        std::fs::create_dir_all(dir.path().join("cards").join("cards-zhCN-v6.json"))
+            .expect("占位目录");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/999999/\">".to_vec(),
+        );
+        let mut rows: Vec<serde_json::Value> = (1..=10)
+            .map(|i| json!({ "id": format!("GEN_{i}"), "dbfId": 10_000_000 + i, "name": format!("卡{i}"), "cost": 1 }))
+            .collect();
+        rows.push(json!({ "id": "BRAND_NEW_001", "dbfId": 999_001, "name": "新卡", "cost": 3 }));
+        stub.route_json(
+            hm_data::cards::snapshot::hsjson_cards_url("zhCN"),
+            &serde_json::Value::Array(rows),
+        );
+        s.load_cards(&stub, "zhCN", true);
+        assert!(s.with_cards(|db| db.persist_error.is_some()), "夹具：落盘失败");
+        let snap = s.refresh_cards_snapshot("zhCN");
+        assert!(snap.get("BRAND_NEW_001").is_some(), "快照要看得见刚下载的新卡");
+        assert!(
+            s.with_cards(|db| db.shares_index_with(&snap)),
+            "快照与工作库共用卡表，不常驻两份"
+        );
+    }
+
+    /// A2-14：快照发布与加载者串行、恒等于工作库当下的语言——旧口径按调用方给的语言读盘，
+    /// 快速连切语言（或刷新与切语言重叠）时先开始的可能最后发布，引擎卡名停在另一种语言。
+    #[test]
+    fn snapshot_locale_follows_the_working_db() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "enUS", false);
+        // 一个过期的调用方（它开始时设置还是中文）现在才来推快照
+        let snap = s.refresh_cards_snapshot("zhCN");
+        assert_eq!(snap.locale, "enUS");
+        assert_eq!(s.cards_snapshot().locale, "enUS");
+    }
+
+    /// B4-07：「跟随系统代理」时出网前比对系统代理签名，变了就重建客户端——旧实现只在建客户端
+    /// 那一刻读一次注册表，先于 Clash / v2rayN 起来就整个会话直连，直到改一次代理设置或重启。
+    #[test]
+    fn system_proxy_change_rebuilds_the_http_client() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let version = Arc::new(AtomicUsize::new(0));
+        let probe_version = Arc::clone(&version);
+        s.set_system_proxy_probe_for_test(Arc::new(move || {
+            format!("enable=1|server=127.0.0.1:{}", 7890 + probe_version.load(Ordering::SeqCst))
+        }));
+        let a = s.http();
+        s.recheck_system_proxy();
+        let same = s.http();
+        assert!(Arc::ptr_eq(&a, &same), "签名没变不重建");
+        version.store(1, Ordering::SeqCst);
+        s.recheck_system_proxy();
+        let b = s.http();
+        assert!(!Arc::ptr_eq(&a, &b), "系统代理变了要重建客户端");
+        // 手动代理不比对系统签名
+        s.apply_proxy(&SettingsSnapshot {
+            proxy_mode: "manual".to_string(),
+            proxy_url: "http://127.0.0.1:8080".to_string(),
+            ..SettingsSnapshot::default()
+        });
+        let manual = s.http();
+        version.store(2, Ordering::SeqCst);
+        s.recheck_system_proxy();
+        assert!(Arc::ptr_eq(&manual, &s.http()));
+    }
+
+    #[test]
+    fn describe_system_proxy_names_pac() {
+        let text = super::describe_system_proxy("enable=0|server=|bypass=|pac=http://x/p.pac");
+        assert!(text.contains("PAC"), "{text}");
+        assert_eq!(super::describe_system_proxy("enable=0|server=|bypass=|pac="), "enable=0|server=|bypass=|pac=");
+    }
+
+    /// B4-05：职业分表 404 / 网络失败要冷却——旧实现失败即清在途键，进行中的竞技场轮次存在时
+    /// 每个广播帧都重打 CDN（审阅复现：5 次调用出网 10 次）。普通 / 地下各冷各的。
+    #[test]
+    fn arena_class_table_failures_cool_down_per_mode() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let key = "MAGE@last-patch";
+        let t0 = 1_800_000_000_000_i64;
+        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, t0), Some((true, true)));
+        assert!(!s.finish_arena_class_fetch("MAGE", key, (true, true), (None, None), t0));
+        assert_eq!(
+            s.claim_arena_class_fetch_at("MAGE", key, t0 + 80),
+            None,
+            "下一帧不应再出网"
+        );
+        let after = t0 + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1;
+        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, after), Some((true, true)));
+        // 普通 200、地下 404（上游常态）：普通装表，只有地下进冷却
+        let mut table = indexmap::IndexMap::new();
+        table.insert(
+            "CORE_CS2_029".to_string(),
+            hm_data::cloud::parse::ArenaCardCloudStat::default(),
+        );
+        assert!(s.finish_arena_class_fetch("MAGE", key, (true, true), (Some(table), None), after));
+        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, after + 80), None);
+        assert_eq!(
+            s.claim_arena_class_fetch_at("MAGE", key, after + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1),
+            Some((false, true)),
+            "冷却过后只补地下那一档"
+        );
+    }
+
+    /// A3-03：清空中断后的还原没做完时落的局进重试队列而不是写进待还原的 WAL
+    /// （旧实现照常写 WAL，下次启动重试还原把它整份覆盖、这一局消失）；故障一消失，
+    /// 重投即落库，重开后仍在。
+    #[cfg(unix)]
+    #[test]
+    fn match_landing_while_clear_recovery_is_pending_is_queued_then_lands() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let snap_backup = ud.join("matches.json.clear-restore-1");
+        let wal_backup = ud.join("matches.json.wal.clear-restore-1");
+        std::fs::write(&snap_backup, json!([record(1)]).to_string()).expect("写");
+        std::fs::write(
+            &wal_backup,
+            format!("{}\n", json!({ "op": "append", "rec": record(2) })),
+        )
+        .expect("写");
+        std::fs::write(ud.join("matches.json"), "[]").expect("写");
+        std::fs::write(ud.join("matches.json.wal"), "").expect("写");
+        std::fs::write(
+            ud.join("matches.clear-journal.json"),
+            json!({ "v": 1, "phase": "mutating", "snapshotBackup": snap_backup, "walBackup": wal_backup })
+                .to_string(),
+        )
+        .expect("写 journal");
+        std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        if std::fs::read(&wal_backup).is_ok() {
+            return; // root：权限挡不住读
+        }
+        let keys = |s: &Stores| -> Vec<String> {
+            let mut k: Vec<String> = s.with_matches(|m| {
+                m.list().iter().filter_map(|r| r.source_key.clone()).collect()
+            });
+            k.sort();
+            k
+        };
+        {
+            let s = open(ud);
+            let landed = s.on_match(&record(3), false);
+            assert!(landed.queued && !landed.appended, "{landed:?}");
+            assert_eq!(
+                std::fs::read_to_string(ud.join("matches.json.wal")).expect("读"),
+                "",
+                "待还原的 WAL 没被写"
+            );
+            std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod");
+            std::thread::sleep(std::time::Duration::from_millis(1_100)); // 还原重试节流 1 s
+            assert_eq!(s.retry_pending_matches(), 1);
+            assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
+            s.shutdown();
+        }
+        let s = open(ud);
+        assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
+    }
+
+    /// B4-08：换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
+    #[test]
+    fn restore_notice_surfaces_as_store_issue_and_vm() {
+        use super::{RestoreNotice, RestoreNoticeKind};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.restore_notice_vm().is_none());
+        s.set_restore_notice(RestoreNotice::new(
+            RestoreNoticeKind::Deferred,
+            0,
+            1,
+            Some("rename matches.json: busy".to_string()),
+            42,
+        ));
+        let issues = s.store_issues();
+        let issue = issues
+            .iter()
+            .find(|i| i.store == hm_core::types::StoreKind::Restore)
+            .expect("挂一条恢复问题");
+        assert!(issue.detail.as_deref().is_some_and(|d| d.contains("busy")));
+        let vm = s.restore_notice_vm().expect("vm");
+        assert_eq!(vm["kind"], json!("deferred"));
+        assert_eq!(vm["attempts"], json!(1));
+        assert_eq!(vm["ts"], json!(42));
+        s.set_restore_notice(RestoreNotice::new(
+            RestoreNoticeKind::Applied,
+            3,
+            0,
+            None,
+            43,
+        ));
+        assert!(
+            s.store_issues()
+                .iter()
+                .all(|i| i.store != hm_core::types::StoreKind::Restore),
+            "成功不挂存档问题"
+        );
+        assert_eq!(s.restore_notice_vm().expect("vm")["files"], json!(3));
+    }
+
+    /// B4-11：品质写盘失败后不再每拍（250 ms）重试——旧实现磁盘满 / 只读时每秒 4 次
+    /// 「建临时文件 + fsync + rename 失败」直到退出。现在 250 ms × 2ⁿ 退避、连败 3 次后停到下一次学习。
+    #[test]
+    fn quality_flush_failures_back_off_and_give_up_until_next_set() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        // quality.json 被一个同名目录占住：原子写的 rename 必失败
+        std::fs::create_dir(dir.path().join("quality.json")).expect("占位目录");
+        for _ in 0..10 {
+            s.flush_dirty();
+        }
+        assert_eq!(
+            s.with_quality(|q| q.persist_retries()),
+            1,
+            "退避期内不应再试"
+        );
+        let t0 = hm_data::clock::Clock::System.now_ms();
+        s.flush_dirty_at(t0 + 300); // 第 1 次失败后等 250 ms
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 2);
+        s.flush_dirty_at(t0 + 400); // 第 2 次失败后等 500 ms，还没到
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 2);
+        s.flush_dirty_at(t0 + 900);
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 3);
+        assert!(s.with_quality(|q| q.persist_gave_up()), "连败 3 次放弃");
+        s.flush_dirty_at(t0 + 3_600_000);
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 3, "放弃后不再试");
+        // 新的学习重置预算
+        assert!(s.with_quality(|q| q.set("deck", 1, 3)));
+        s.flush_dirty_at(t0 + 3_600_001);
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 1);
+        std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
+    }
+
+    #[test]
+    fn flush_retry_delay_doubles_and_caps() {
+        assert_eq!(super::flush_retry_delay_ms(1, 60_000), 250);
+        assert_eq!(super::flush_retry_delay_ms(2, 60_000), 500);
+        assert_eq!(super::flush_retry_delay_ms(3, 60_000), 1_000);
+        assert_eq!(super::flush_retry_delay_ms(40, 60_000), 60_000);
     }
 
     #[test]
