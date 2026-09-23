@@ -215,12 +215,12 @@ fn rules_backed_counters_and_pools_fill_in() {
 /// 战棋接线验收：战棋夹具经 `--replay` 跑通，`bg` 面板不再恒空。
 ///
 /// 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
-/// 这里挑金标里那个 Duo 合成局（`battlegrounds-d309b204a999`：首攻前
-/// `CHANGE_ENTITY` 同步刷新交手双方与两名队友四盘），直接拿夹具的 `input.log`
-/// 当 `Power.log` 喂（`replay_log_file` 认夹具的小写文件名）。
+/// 这里挑金标里的真实 Duo 局（`real-bg-duo-206605`，HearthSim CC0；B3-18 起取代退役的
+/// 合成 Duo 局 `battlegrounds-d309b204a999`），直接拿夹具的 `input.log` 当 `Power.log` 喂
+/// （`replay_log_file` 认夹具的小写文件名）。期望值取自同目录 `vm.json`。
 #[test]
 fn battlegrounds_fixture_replays_into_bg_vm() {
-    let fx = repo_root().join("fixtures/golden/power/battlegrounds-d309b204a999");
+    let fx = repo_root().join("fixtures/golden/power/real-bg-duo-206605");
     let tmp = tempfile::tempdir().expect("临时目录");
     let cards = snapshot_cards(&tmp.path().join("cache"));
     let mut engine = Engine::new(cards, "zhCN", &rules_dir());
@@ -229,14 +229,14 @@ fn battlegrounds_fixture_replays_into_bg_vm() {
 
     let state = engine.state_snapshot();
     let bg = state.bg.as_ref().expect("bg 面板该有（NoBg 时恒 None）");
-    assert_eq!(bg.heroes.len(), 4, "vm.json 的 bg.heroes：四名英雄");
+    assert_eq!(bg.heroes.len(), 8, "vm.json 的 bg.heroes：八名英雄");
     let mine = bg
         .heroes
         .iter()
         .find(|h| h.is_mine == Some(true))
-        .expect("四人里有我");
-    assert_eq!(mine.hero_card_id, "TB_BaconShop_HERO_01");
-    assert_eq!(mine.effective_health, Some(40));
+        .expect("八人里有我");
+    assert_eq!(mine.hero_card_id, "TB_BaconShop_HERO_15");
+    assert_eq!(mine.place, Some(4), "vm.json：Duo 第 4 名");
     // Duo：两名队友的冻结盘面也该在（`complete_frozen_duo_team_boards`）
     let duo = bg.duo_boards.as_ref().expect("vm.json 的 bg.duoBoards");
     assert!(duo.my_teammate.is_some(), "我方队友盘面");
