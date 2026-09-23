@@ -55,6 +55,7 @@ import {
 } from './shared/synergy.js';
 import {
   initOverlayConstructed,
+  invalidateOverlayFps,
   renderArenaDraftPanel,
   renderMulliganStage,
   renderDeckPanel,
@@ -1672,6 +1673,12 @@ function applyHotkeyPanelHides(): void {
     if (!hotkeyHiddenPanels.has(name)) continue;
     panelByName[name]?.classList.add('hidden');
   }
+  // 全屏层选秀走三选一评分舞台，竞技场列表面板只在独立竞技场窗出现：「显隐：竞技场面板」
+  // 在这里收的是舞台（IR-F-09）——只藏本就隐藏的列表面板，单屏用户按下去什么都不发生
+  if (!soloPanel && arenaDraftStage && hotkeyHiddenPanels.has('arena')) {
+    arenaDraftStage.classList.add('hidden');
+    arenaDraftStage.setAttribute('aria-hidden', 'true');
+  }
 }
 
 let toolsFlashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1733,8 +1740,13 @@ function handleOverlayHotkey(raw: unknown): void {
   }
   if (ev.action === 'toggle-panel') {
     if (!ev.panel) return;
-    if (hotkeyHiddenPanels.has(ev.panel)) hotkeyHiddenPanels.delete(ev.panel);
-    else hotkeyHiddenPanels.add(ev.panel);
+    if (hotkeyHiddenPanels.has(ev.panel)) {
+      hotkeyHiddenPanels.delete(ev.panel);
+      // 舞台被热键藏着时内容指纹照常记账：放回来要按内容补渲染一次，否则指纹早退、舞台一直藏着
+      if (ev.panel === 'arena') invalidateOverlayFps(['arena']);
+    } else {
+      hotkeyHiddenPanels.add(ev.panel);
+    }
     render();
     return;
   }
