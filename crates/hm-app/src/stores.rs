@@ -30,7 +30,7 @@
 //! 8. `ArchetypeDb`（同上优先级）；
 //! 9. `CloudStatsService`（`<userData>/cloud-cache`，端点 = 内置 + Firestone 解包 + 用户覆盖文件）。
 //!
-//! 一次性修复（`arena-repaired-v2`）与卡库下载都**不在**这条同步链路上：
+//! 一次性修复（`arena-repaired-v3`）与卡库下载都**不在**这条同步链路上：
 //! 前者走 [`run_deferred_store_boot`]，后者走 [`load_cards_on_ready`]，都在开窗之后。
 //!
 //! # 3. 锁模型
@@ -192,7 +192,7 @@ pub struct StorePaths {
     pub quality: PathBuf,
     /// `<userData>/skins`（`skin-pick-image` 的落地目录）
     pub skins: PathBuf,
-    /// `<userData>/arena-repaired-v2`（一次性修复标记）
+    /// `<userData>/arena-repaired-v3`（一次性修复标记；v2 → v3 见 A1-07）
     pub arena_repair_flag: PathBuf,
 }
 
@@ -3228,7 +3228,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
     });
 }
 
-/// 开窗后的一次性后台任务：`arena-repaired-v2`（TS `runDeferredStoreBoot`）。
+/// 开窗后的一次性后台任务：`arena-repaired-v3`（TS `runDeferredStoreBoot`）。
 pub fn run_deferred_store_boot(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let handle = app.clone();
@@ -3288,7 +3288,10 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
     });
 }
 
-/// 一次性历史修复（`arena-repaired-v2` 标记幂等）。
+/// 一次性历史修复（`arena-repaired-v3` 标记幂等，TS `repairArenaFromLogsAsync`）。
+///
+/// 每个会话：Arena.log 按与实时 catchup **同一份会话锚**（`watcher::arena_session_anchor`：目录名 +
+/// mtime + 跨日预扫，P2-13）重放，再读同会话的 Decks.log 把竞技场开局码重绑到轮次上（D3，A1-07）。
 fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
     let flag = stores.paths.arena_repair_flag.clone();
     let root = (!logs_root.is_empty()).then(|| PathBuf::from(logs_root));
@@ -3308,29 +3311,22 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         };
         let mut parser = hm_core::log::arena::ArenaLogParser::new()
             .with_local_offset(LocalTz::System.local_offset());
-        let anchor_ms = std::fs::metadata(&arena_log)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-        let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(
-            &dir.file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
-        );
-        parser.reset_with_anchor(Some(hm_core::log::arena::SessionAnchor {
-            session_start_ms,
-            session_anchor_ms: anchor_ms,
-            scan: None,
-        }));
+        // 与实时 catchup 同一份会话锚（含跨日预扫 `scan_catchup_day_rollbacks`，A1-07）：
+        // 多日会话的历史轮次时间不再偏早，同一条选牌两边算出同一个时刻（B3-15 按事件去重靠它）
+        parser.reset_with_anchor(Some(crate::watcher::arena_session_anchor(&dir)));
         let now = Clock::System.now_ms();
         let events: Vec<CoreArenaEvent> = text
             .lines()
             .flat_map(|line| parser.handle_line(line, true, now))
             .collect();
+        // Arena.log 之后再喂 Decks.log：轮次已建好，开局码直接落到对应轮（D3，A1-07）
+        let decks_text = std::fs::read_to_string(dir.join("Decks.log")).ok();
         stores.with_arena(|store| {
             hm_data::arena::repair::replay_arena_events(store, &events, true);
             store.end_replay_session();
+            if let Some(text) = decks_text.as_deref() {
+                hm_data::arena::repair::replay_decks_log_text(store, text);
+            }
         });
         files += 1;
     }
@@ -4651,6 +4647,65 @@ exports.RELATED_CARDS_DATA = {
             "模式未知：普通表优先"
         );
         assert_eq!(offer.cards[0].wr, Some(52.0));
+    }
+
+    /// A1-07：一次性竞技场修复在重放每个会话的 Arena.log 之后，还要读同会话的 Decks.log 把
+    /// 竞技场开局码重绑到轮次上（D3「开局码指纹优先归轮」的原料）；Arena.log 按文件尾锚定
+    /// 跨日（`scan_catchup_day_rollbacks`，TS `reset(sessionDir)` 的 P2-13）；标记升到 v3，
+    /// 已经跑过 Rust v2 的用户补跑一次。旧实现不读 Decks.log、`scan: None`，照样写 v2 标记。
+    #[test]
+    fn one_shot_repair_rebinds_deck_codes_and_anchors_multi_day_sessions() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        // 已跑过 Rust v2 修复的用户：旧标记在也要补跑
+        std::fs::write(dir.path().join("arena-repaired-v2"), "1\nfiles=1\n").expect("写旧标记");
+        let logs = dir.path().join("Logs");
+        let session = logs.join("Hearthstone_2026_09_20_10_00_00");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        let code = deck_code(vec![(315, 2)]);
+        std::fs::write(
+            session.join("Arena.log"),
+            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 555\n\
+             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
+        )
+        .expect("写 Arena.log");
+        std::fs::write(
+            session.join("Decks.log"),
+            format!(
+                "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
+                 I 12:30:00.0000000 ### 竞技场\n\
+                 I 12:30:00.0000000 # Deck ID: 555\n\
+                 I 12:30:00.0000000 {code}\n"
+            ),
+        )
+        .expect("写 Decks.log");
+        // 会话跨了两天：Arena.log 最后一次写入在 09-22 12:30（UTC 口径的 epoch）
+        let mtime = UNIX_EPOCH + Duration::from_millis(1_790_080_200_000);
+        std::fs::File::options()
+            .write(true)
+            .open(session.join("Arena.log"))
+            .and_then(|f| f.set_modified(mtime))
+            .expect("改 mtime");
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let run = s
+            .with_arena(|a| a.list().first().cloned())
+            .expect("修出一轮");
+        assert_eq!(run.run_key.as_deref(), Some("draft:555"));
+        assert_eq!(
+            run.deck_codes,
+            Some(vec![code]),
+            "Decks.log 的开局码重绑到轮次上"
+        );
+        // 文件尾锚定：开始时刻落在最后一次写入那天（旧实现按会话目录名那天，早了两天）
+        assert!(
+            1_790_080_200_000 - run.start_ts < 24 * 3_600_000,
+            "startTs {} 没按文件尾锚定",
+            run.start_ts
+        );
+        assert!(dir.path().join("arena-repaired-v3").exists(), "标记升 v3");
+        // 幂等：标记在就不再跑
+        assert!(!super::repair_arena_once(&s, &logs.to_string_lossy()));
     }
 
     /// C2-03：Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。

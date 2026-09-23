@@ -34,7 +34,7 @@ pub use events::{
     ArenaEvent, DeckBlock, DeckQueueKind, DeckTrigger, ARENA_CONTAINS_SETTLE_MS,
 };
 pub use repair::{
-    list_arena_session_dirs, replay_arena_events, replay_deck_blocks,
+    list_arena_session_dirs, replay_arena_events, replay_deck_blocks, replay_decks_log_text,
     should_repair_arena_from_logs, ArenaRepairCounts, ARENA_REPAIR_FLAG,
 };
 pub use runs::{

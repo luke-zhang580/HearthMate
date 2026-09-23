@@ -9,7 +9,9 @@
 //!
 //! 这是**一次性**修复，与实时路径「权威牌集改走内存 `m_slots`、不再整份 Arena.log 重放」
 //! 不冲突：启动时若尚无当前版本标记才跑一遍，之后仍由侧车维护进行中牌集。
-//! 标记名是 [`ARENA_REPAIR_FLAG`]；v1 → v2 换了名字，让已修过 v1 的用户再跑一次。
+//! 标记名是 [`ARENA_REPAIR_FLAG`]；v1 → v2 换了名字，让已修过 v1 的用户再跑一次；
+//! v2 → v3（A1-07）：Rust 版的 v2 只重放了 Arena.log、没读 Decks.log，也没做跨日锚定，
+//! 已经跑过 v2 的用户补跑一次（修复本身幂等）。
 //!
 //! # 重放的两条纪律
 //!
@@ -33,8 +35,9 @@ use super::store::ArenaStore;
 
 /// userData 下的一次性修复标记（TS `ARENA_REPAIR_FLAG`）。
 ///
-/// v2（规格 D3）新增 Decks.log 开局码重绑，因此换了标记名。
-pub const ARENA_REPAIR_FLAG: &str = "arena-repaired-v2";
+/// v2（规格 D3）新增 Decks.log 开局码重绑，因此换了标记名；v3（A1-07）是 Rust 版把 v2 真正补齐
+/// （Decks.log 重绑 + Arena.log 跨日锚定）后再换一次，让跑过缺口版 v2 的用户补跑。
+pub const ARENA_REPAIR_FLAG: &str = "arena-repaired-v3";
 
 /// 默认扫描的会话目录数上限（TS `opts.sessionLimit ?? 40`）。
 pub const DEFAULT_SESSION_LIMIT: usize = 40;
@@ -132,6 +135,21 @@ pub fn replay_arena_events(store: &mut ArenaStore, events: &[ArenaEvent], reset_
         apply_arena_event(store, event, reset_picks);
     }
     store.end_replay_session();
+}
+
+/// 解析一份 `Decks.log` 全文，把竞技场排队块的开局码记到对应轮次（TS `feedDecksLogText`，
+/// 规格 D3 / A1-07）。解析器是生产的 [`hm_core::log::decks::DecksLogParser`]；返回写进去了几条。
+pub fn replay_decks_log_text(store: &mut ArenaStore, text: &str) -> usize {
+    let mut parser = hm_core::log::decks::DecksLogParser::new();
+    parser.reset();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let blocks: Vec<DeckBlock> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .filter_map(|line| parser.handle_line(line))
+        .map(|b| DeckBlock::from(&b))
+        .collect();
+    replay_deck_blocks(store, &blocks)
 }
 
 /// 把一份 `Decks.log` 的竞技场排队块记到对应轮次（TS `feedDecksLogText`，规格 D3）。

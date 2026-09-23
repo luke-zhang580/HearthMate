@@ -76,6 +76,29 @@ pub enum DeckQueueKind {
     Constructed,
 }
 
+impl From<&hm_core::log::decks::DeckBlock> for DeckBlock {
+    /// 解析器的块 → 本包的块（字段逐一对应；A1-07 一次性修复读 Decks.log 用）。
+    fn from(b: &hm_core::log::decks::DeckBlock) -> Self {
+        use hm_core::log::decks::{DeckTrigger as T, QueueKind as Q};
+        Self {
+            name: b.name.clone(),
+            deck_id: b.deck_id.clone(),
+            code: b.code.clone(),
+            trigger: match b.trigger {
+                T::Queue => DeckTrigger::Queue,
+                T::Edit => DeckTrigger::Edit,
+                T::Library => DeckTrigger::Library,
+            },
+            queue_kind: b.queue_kind.map(|q| match q {
+                Q::Arena => DeckQueueKind::Arena,
+                Q::Duels => DeckQueueKind::Duels,
+                Q::Constructed => DeckQueueKind::Constructed,
+            }),
+            seq: b.seq,
+        }
+    }
+}
+
 impl DeckBlock {
     /// 是否是「竞技场排队块」——只有这种才往轮次上记开局码（TS `feedDecksLogText` 的守卫）。
     #[must_use]
