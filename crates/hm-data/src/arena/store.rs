@@ -77,8 +77,7 @@ use super::deck_sync::{deckstring_covers_deck, normalize_arena_picks, ArenaDeckD
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{
-    cleanup_stale_temp_files, copy_exclusive, prune_corrupt_backups, write_json_atomic,
-    AtomicWriteOptions,
+    cleanup_stale_temp_files, prune_corrupt_backups, write_json_atomic, AtomicWriteOptions,
 };
 
 /// 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧（TS `MAX_PENDING_QUEUED_CODES`）。
@@ -528,16 +527,13 @@ impl ArenaStore {
         Some(dest)
     }
 
-    /// 部分记录损坏时先复制备份；原文件保留到净化后的原子写成功。
+    /// 部分记录损坏 / 有损读时先复制备份；原文件保留到净化后的原子写成功。
+    ///
+    /// IR-C-05：走共用的 [`crate::fs::copy_corrupt`]——最新一份 `.corrupt-*` 与当前文件字节相同
+    /// 就复用（A3-05）。旧的私有实现每次启动都新复制一份、只留 5 份：`arena.json` 被 ANSI 编辑器
+    /// 存过、之后不再打竞技场（文件不重写）时，连开 6 次就把更早那份内容不同的坏档备份修剪掉。
     fn copy_corrupt(&self) -> Option<PathBuf> {
-        if !self.file.exists() {
-            return None;
-        }
-        let dest = self.corrupt_dest();
-        // 没有可恢复副本时绝不覆盖原始坏档。
-        copy_exclusive(&self.file, &dest).ok()?;
-        let _ = prune_corrupt_backups(&self.file, crate::fs::CORRUPT_BACKUP_KEEP);
-        Some(dest)
+        crate::fs::copy_corrupt(&self.file, &self.clock)
     }
 
     fn note_issue(
@@ -1800,6 +1796,38 @@ mod tests {
             std::fs::read(dir.path().join("arena.json.corrupt-1789819200000")).expect("留底"),
             body
         );
+    }
+
+    /// IR-C-05（= IR-G-07）：有损读的 `arena.json` 之后不再重写（不打竞技场）时，连开多次只留一份
+    /// 同内容备份，更早那份内容不同的备份不被挤掉——旧的私有 `copy_corrupt` 每次新复制一份、只留 5 份。
+    #[test]
+    fn repeated_lossy_opens_reuse_identical_backup() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let older = dir.path().join("arena.json.corrupt-1600000000000");
+        std::fs::write(&older, br#"{"runs":[],"only":"copy"}"#).expect("写旧备份");
+        let mut body = br#"{"runs":[],"note":""#.to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5]); // GBK
+        body.extend_from_slice(br#""}"#);
+        std::fs::write(&file, &body).expect("写");
+        for i in 0..6_i64 {
+            let store = ArenaStore::open(
+                &file,
+                ArenaStoreOptions {
+                    clock: Clock::Fixed(1_700_000_000_000 + i * 60_000),
+                    ..opts()
+                },
+            );
+            assert!(!store.write_blocked(), "已留底即可写");
+        }
+        assert!(older.exists(), "更早的、内容不同的备份不得被挤掉");
+        let copies: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("arena.json.corrupt-"))
+            .collect();
+        assert_eq!(copies.len(), 2, "同内容只留一份 + 旧的那份：{copies:?}");
     }
 
     #[test]
