@@ -1,0 +1,198 @@
+// 本文件由 ts-rs 从 Rust 契约类型生成（D-1），不要手改。
+// 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
+// 持久化记录：战绩、战绩摘要、卡组库、竞技场三选一评分与轮次
+
+import type { CoinPlay, StreakVM } from './constructed.js';
+import type { RankMedal } from './state.js';
+
+export type MatchBgCombatMinion = { cost?: number, taunt?: boolean, divineShield?: boolean, poisonous?: boolean, venomous?: boolean, windfury?: boolean, reborn?: boolean, techLevel?: number, cleave?: boolean, megaWindfury?: boolean, enchantScriptNums?: Array<number>, enchantScriptNums2?: Array<number>, cardId: string, name?: string, atk: number, health: number, 
+/**
+ * 盘面导出 v2（B-10）：附加效果 cardId，pro 引擎 enchantments 来源
+ */
+enchantCardIds?: Array<string>, };
+
+export type MatchBgCombat = { mine: Array<MatchBgCombatMinion>, opp: Array<MatchBgCombatMinion>, myHero?: string, oppHero?: string, myTier?: number, oppTier?: number, 
+/**
+ * 盘面导出 v2（B-10）：有效生命（生命 + 护甲）
+ */
+myHealth?: number, oppHealth?: number, anomaly?: string, availableRaces?: Array<string>, };
+
+export type MatchPlayedCard = { cardId: string, name: string, count: number, };
+
+export type MatchSide = "me" | "opp";
+
+export type MatchTimelinePlay = { turn: number, side: MatchSide, cardId: string, name: string, };
+
+export type MatchRecord = { ts: number, 
+/**
+ * 日志会话目录 + CREATE_GAME 时间组成的稳定键，用于冷启动追赶幂等
+ */
+sourceKey?: string, gameType?: string, formatType?: string, scenarioId?: number, myClass?: string, oppClass?: string, myName?: string, oppName?: string, result: string, turns: number, deckName?: string, deckCode?: string, durationSec: number, 
+/**
+ * 我方本局打出的牌；旧记录可能缺失
+ */
+myPlayed?: Array<MatchPlayedCard>, 
+/**
+ * 对手本局打出的牌；旧记录可能缺失
+ */
+oppPlayed?: Array<MatchPlayedCard>, 
+/**
+ * 构筑对局逐次打出；缺省=旧记录未采集，空数组=已采集但无打出
+ */
+timeline?: Array<MatchTimelinePlay>, 
+/**
+ * 用户笔记（文字版战斗回顾）
+ */
+note?: string, 
+/**
+ * 战棋：我方最终名次（1–8）
+ */
+bgPlace?: number, bgHeroCardId?: string, bgHeroName?: string, 
+/**
+ * 战棋：终局时内存侧车读到的 MMR；缺省表示未读到
+ */
+bgRating?: number, 
+/**
+ * 战棋：终局时上次战斗双方阵容（喂模拟器）；旧记录缺省
+ */
+bgLastCombat?: MatchBgCombat, 
+/**
+ * 构筑：终局时内存侧车读到的段位；缺省表示未读到
+ */
+rank?: RankMedal, 
+/**
+ * 开局先后手；旧记录或缺证据时缺省
+ */
+coinPlay?: CoinPlay, };
+
+export type MatchSummaryBucket = { w: number, l: number, tied: number, total: number, };
+
+export type MatchSummaryFacets = { gameTypes: Array<string>, myClasses: Array<string>, formatTypes: Array<string>, months: Array<string>, oppClasses: Array<string>, };
+
+export type MatchSummaryBgHero = { name: string, games: number, placeN: number, placeSum: number, top4: number, top1: number, };
+
+export type MatchSummaryBg = { games: number, placeN: number, placeSum: number, top4: number, top1: number, 
+/**
+ * 名次墙（索引 0..7 = 第 1..8 名的场次），服务端全量口径；
+ * 缺省时渲染层退回本地已加载记录并在提示里标明样本范围（R-18）
+ */
+places?: Array<number>, heroes: Record<string, MatchSummaryBgHero>, 
+/**
+ * 前二的场次（B3-11：只在 Duo 桶里填，Duo 以前二为胜）
+ */
+top2?: number, };
+
+export type MatchSummaryScope = "active" | "all";
+
+export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, byDeck: Record<string, MatchSummaryBucket>, 
+/**
+ * 先后手（只计写入了 coinPlay 的记录）
+ */
+byCoin: Record<string, MatchSummaryBucket>, 
+/**
+ * 时长桶 short / mid / long
+ */
+byDuration: Record<string, MatchSummaryBucket>, 
+/**
+ * 同牌表合并（卡组码文本不同仍算一套）
+ */
+byDeckList: Record<string, MatchSummaryBucket>, 
+/**
+ * deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList
+ */
+deckListKeys: Record<string, string>, facets: MatchSummaryFacets, firstTs?: number, lastTs?: number, streak?: StreakVM, 
+/**
+ * 战棋单人局（B3-11 起不含 Duo）
+ */
+bg: MatchSummaryBg, 
+/**
+ * 战棋 Duo 局（B3-11）：4 队、名次 1–4、以前二为胜；`places` 长 4，`top4` 即全部有名次的局，
+ * 胜场看 `top2`。没有 Duo 局时缺省
+ */
+bgDuo?: MatchSummaryBg, 
+/**
+ * 统计范围（D4）；缺省按 `active` 解读
+ */
+scope?: MatchSummaryScope, };
+
+export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
+
+export type ArenaWrKind = "deck" | "drawn";
+
+export type ArenaOfferCard = { cardId: string, name: string, cost: number, wr?: number, wrKind?: ArenaWrKind, n?: number, pickRate?: number, pickRateHighWins?: number, 
+/**
+ * Firestone pickRateImpact = 高胜选率 − 0 胜选率（百分点）
+ */
+pickRateImpact?: number, offeredN?: number, wrLowerBound?: number, playedWr?: number, playedN?: number, 
+/**
+ * 入组胜率 − 职业平均（Firestone overlay deckImpact，百分点）
+ */
+deckImpact?: number, 
+/**
+ * 抽到胜率 − 职业平均
+ */
+drawnImpact?: number, 
+/**
+ * 若选这张：职业胜率 + 当前卡组（含这张）平均 impact
+ */
+projectedDeckScore?: number, 
+/**
+ * 相对已选牌的透明修正（曲线 / 同族 / 重复 / 类型），不进入推荐分
+ */
+deckAdj?: number, rankScore?: number, recommended?: boolean, synergies?: Array<string>, lowData?: boolean, 
+/**
+ * Firestone overlay：礼包子卡
+ */
+isPackageCard?: boolean, 
+/**
+ * 父选项 cardId（三选一里的那张礼包）
+ */
+packageOf?: string, };
+
+export type ArenaOfferSource = "memory";
+
+export type ArenaStatsMode = "normal" | "underground";
+
+export type ArenaStatContext = "global" | "deathknight" | "demonhunter" | "druid" | "hunter" | "mage" | "paladin" | "priest" | "rogue" | "shaman" | "warlock" | "warrior";
+
+export type ArenaOfferVM = { cards: Array<ArenaOfferCard>, source: ArenaOfferSource, statsMode?: ArenaStatsMode, 
+/**
+ * global = 全职业表；mage 等 = Firestone 职业分表
+ */
+statsContext?: ArenaStatContext, 
+/**
+ * 职业平均入组胜率 0–100（Firestone class overview）
+ */
+classWr?: number, };
+
+export type ArenaPick = { cardId: string, name: string, };
+
+export type ArenaDeckEntry = { cardId: string, count: number, };
+
+export type ArenaMode = "normal" | "underground";
+
+export type ArenaRun = { id: string, 
+/**
+ * Arena.log 中 Draft Deck ID 派生的稳定键；旧存档可缺省
+ */
+runKey?: string, 
+/**
+ * 同一轮在 OnBegin / OnChoicesAndContents 中出现的其他稳定 ID
+ */
+runKeyAliases?: Array<string>, startTs: number, heroCardId?: string, picks: Array<ArenaPick>, 
+/**
+ * 权威牌集快照
+ */
+deck?: Array<ArenaDeckEntry>, 
+/**
+ * 地下竞技场重抽进行中（OnRedraftBegin 置位）
+ */
+redrafting?: boolean, 
+/**
+ * 本轮发生过重抽。TS 声明是字面量 `true`，Rust 用 `Option<bool>`（只写 `Some(true)`）
+ */
+redrafted?: boolean, 
+/**
+ * 本轮排队进对局用过的开局卡组码（上限 `ARENA_RUN_MAX_DECK_CODES`）
+ */
+deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean, };

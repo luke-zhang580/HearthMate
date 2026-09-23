@@ -42,7 +42,7 @@ interface CloudStatsRowInput {
  *
  * 「离线缓存」这一档（D-04）必须排在时间戳那一档前面：staleAt 有值且 fetchedAt 缺省，说明
  * 本轮一次也没抓到新鲜数据，手上只有一份过期缓存；此时即使数据源自报了 updatedAt，
- * 也不能写成「更新于 …」——那正是 shared/types.ts 上明令禁止的「用 stale 时间冒充抓取时间」。
+ * 也不能写成「更新于 …」——那正是契约（hm_core::types 的 HsVM.cloudStatsStaleAt 注释）上明令禁止的「用 stale 时间冒充抓取时间」。
  */
 export function renderCloudStatsRow(
   write: StatusRowWriter,

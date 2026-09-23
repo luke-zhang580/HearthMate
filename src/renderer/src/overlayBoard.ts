@@ -28,7 +28,7 @@ import { addMarks } from './overlayConstructed/ui.js';
 import { setTip } from './ui/tip.js';
 import { fmt, fmtOr, t, tOr } from './shared/i18n.js';
 import { secretPossibleCount, sortSecretCandidates } from '../../shared/overlay.js';
-import type { SecretVM } from '../../shared/types.js';
+import type { SecretVM } from '../../shared/contract/index.js';
 
 const SECRET_HOST_ID = 'secret-cands';
 /**

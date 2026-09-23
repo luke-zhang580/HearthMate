@@ -1,9 +1,13 @@
-//! `src/shared/types.ts` 的机械翻译：AppState 及其全部子 VM、AppSettings、战绩 / 竞技场 /
-//! 卡组库记录、卡面详情。
+//! 渲染契约的**唯一来源**（D-1，推翻规格 §2.1 旧稿）：AppState 及其全部子 VM、AppSettings、
+//! 战绩 / 竞技场 / 卡组库记录、卡面详情。
 //!
-//! **`src/shared/types.ts` 是唯一契约**（规格 §2.1）。本文件的每个结构体都与那边的同名
-//! 接口逐字段对应；字段集合的一致性由 hm-app 的 `tests/ts_contract.rs` 用 ts-rs 导出物
-//! 与 TS 源码逐名比对锁死（缺字段 / 多字段都红）。
+//! 最初是 `src/shared/types.ts` 的机械翻译；2026-09-23 起反过来——TS 类型由 hm-app 的
+//! `tests/ts_contract.rs` 用 ts-rs 从本文件生成到 `src/shared/contract/*.ts`（入库，前端
+//! import），手写的 `types.ts` 已删。改这里的类型要重新生成（`HM_TS_BLESS=1 cargo test -p hm-app
+//! --test ts_contract`），生成物与提交内容不一致时该测试失败。
+//!
+//! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`（ts-rs 一并跳过，C2-09）；
+//! 序列化出 `null` 的可空字段标 `ts(optional = false)`，生成物里是 `T | null`。
 //!
 //! # 翻译口径
 //!
@@ -809,6 +813,7 @@ contract! {
     /// 卡面详情（`get-card-details` IPC）。
     pub struct CardDetailVM {
         /// TS：`CardLiteVM | null` ——**显式 null**（不是缺省），所以序列化时不跳过
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub card: Option<CardLiteVM>,
         /// 会产生这张牌的母卡（本卡为衍生物时）
         pub parents: Vec<CardLiteVM>,
@@ -826,6 +831,7 @@ contract! {
         /// 「缺省」与「显式 null」区分开，但 serde 默认把两者都反序列化成 `None`，
         /// 这里按单层 `Option` 处理：缺省与 null 在渲染层同义（都走「无动态关联」）。
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pub dynamic: Option<DynamicRelatedVM>,
     }
 }
@@ -1264,49 +1270,9 @@ contract! {
 /* ═════════════════════════ 酒馆战棋 ═════════════════════════ */
 
 contract! {
-    /// 战棋随从的战斗特征（`MatchBgCombatMinion` / `BgBoardCardVM` 的公共部分；`SimMinion` 随 D-5 删除）。
-    ///
-    /// TS 里这些形状 `extends BgMinionTraits` 并**逐字重复**声明了同名字段
-    /// （见 types.ts 的 `TODO(E-14)`）；Rust 侧一律平铺，重复声明自然消失。
-    pub struct BgMinionTraits {
-        /// 酒馆等级兜底：真实 techLevel 不可得时用 cost 估算英雄伤害
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub poisonous: Option<bool>,
-        /// 毒性：首次实际伤害随从时摧毁该目标，随后失效
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub reborn: Option<bool>,
-        /// 真实酒馆等级；估算英雄伤害时优先于 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        /// 顺劈：攻击时溅射目标相邻随从
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cleave: Option<bool>,
-        /// 超级风怒：一轮攻击 4 次
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mega_windfury: Option<bool>,
-        /// B5：与 enchantCardIds 逐下标对齐的 TAG_SCRIPT_DATA_NUM_1；长度不符即整体丢弃
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
-        /// 同上，第二个数值（引擎 BoardEnchantment.tagScriptDataNum2）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-    }
-}
-
-contract! {
-    /// 战绩/剪贴板里的战棋随从快照（`extends BgMinionTraits`，父字段平铺）。
+    /// 战绩/剪贴板里的战棋随从快照（TS 旧稿 `extends BgMinionTraits`，父字段平铺；D-1 删了那个只剩测试在用的基形状）。
     pub struct MatchBgCombatMinion {
-        // ── BgMinionTraits ──
+        // ── 战斗特征（原 BgMinionTraits） ──
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1410,7 +1376,7 @@ contract! {
         // ── 线上字段 ──
         pub card_id: String,
         pub name: String,
-        /// 与 `BgMinionTraits.cost` 同义，这里收窄为必填
+        /// 费用（必填；战绩快照里同名字段是可选）
         pub cost: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub atk: Option<i64>,
@@ -2355,26 +2321,33 @@ contract! {
     }
 }
 
-contract! {
-    /// 以**像素**记忆位置的悬浮层设置值（TS `OverlayPixelPos extends OverlayPos`）。
-    ///
-    /// TS 侧还有一个 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期
-    /// 区分像素位与比例位，`JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，
-    /// 两个独立结构体天然互不兼容，品牌字段因此**不翻译**。
-    pub struct OverlayPixelPos {
-        pub x: f64,
-        pub y: f64,
-    }
+/// 以**像素**记忆位置的悬浮层设置值（TS 旧稿 `OverlayPixelPos extends OverlayPos`）。
+///
+/// TS 侧另有 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期区分像素位与比例位，
+/// `JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，两个独立结构体天然互不兼容；
+/// 生成物（D-1）靠整型覆写 `ts(type)` 把品牌带过去——覆写与 `rename_all` / `optional_fields`
+/// 不兼容，所以这两个类型不走 `contract!`（字段名 `x` / `y` 本就无须改名）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-export",
+    ts(type = "{ x: number, y: number, readonly __unit?: 'px' }")
+)]
+pub struct OverlayPixelPos {
+    pub x: f64,
+    pub y: f64,
 }
 
-contract! {
-    /// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）。
-    ///
-    /// 同样丢弃 TS 的 `__unit?: 'ratio'` 品牌字段，理由见 [`OverlayPixelPos`]。
-    pub struct OverlayRatioPos {
-        pub x: f64,
-        pub y: f64,
-    }
+/// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）；品牌 `__unit?: 'ratio'`，理由见 [`OverlayPixelPos`]。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-export",
+    ts(type = "{ x: number, y: number, readonly __unit?: 'ratio' }")
+)]
+pub struct OverlayRatioPos {
+    pub x: f64,
+    pub y: f64,
 }
 
 contract! {
@@ -3474,8 +3447,7 @@ pub enum ArenaMode {
 contract! {
     /// 一轮竞技场（`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaRun`；`get-arena-runs` IPC 的元素）。
     ///
-    /// 不在 `src/shared/types.ts` 里，因此不参与 ts-rs 字段集合比对；
-    /// 迁移时以 `arenaStore.ts` 为准。
+    /// 生成物在 `src/shared/contract/records.ts`（D-1）；形状以 `arenaStore.ts` 为准。
     pub struct ArenaRun {
         pub id: String,
         /// Arena.log 中 Draft Deck ID 派生的稳定键；旧存档可缺省
@@ -3738,7 +3710,8 @@ contract! {
     ///
     /// 可空字段（TS 写成 `X | null`）在 Rust 侧是 `Option<X>` 且**不跳过序列化**——
     /// TS 端 `JSON.stringify` 会把 `null` 写出来，渲染层也按「键存在、值为 null」读，
-    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。
+    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。这些字段逐个标
+    /// `ts(optional = false)`，生成物里是 `x: X | null` 而不是 `x?: X`（D-1）。
     pub struct AppState {
         /// 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
         pub seq: i64,
@@ -3750,28 +3723,41 @@ contract! {
         pub settings: AppSettings,
         pub hs: HsVM,
         pub cards_db: CardsDbVM,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub deck: Option<DeckVM>,
         pub opp: OppVM,
         pub game: GameVM,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub secrets: Option<SecretVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub grave: Option<GraveVM>,
         /// 场上随从入场序；无随从时 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub board: Option<BoardVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub counters: Option<CountersVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub effects: Option<EffectsVM>,
         /// 发现/三选；无进行中的选择时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub discover: Option<DiscoverVM>,
         /// 今日会话；无战绩时仍给出 0-0
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub session: Option<SessionRecapVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg: Option<BgVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg_pool: Option<BgPoolVM>,
         /// 本地 meta 卡牌表现（胜率 / 调度留牌）；无数据时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats: Option<IndexMap<String, MetaStatEntry>>,
         /// 逐卡逐指标来源
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats_sources: Option<IndexMap<String, MetaStatSourceEntry>>,
         /// metaStats 来自内置演示样本时为 true
         pub meta_stats_sample: bool,
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub cloud: Option<CloudVM>,
     }
 }

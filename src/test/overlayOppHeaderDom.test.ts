@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
-import type { AppState, GameVM, OppVM } from '../shared/types';
+import type { AppState, GameVM, OppVM } from '../shared/contract/index.js';
 
 const ZH = zhDict();
 

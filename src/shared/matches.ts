@@ -1,5 +1,5 @@
 /** 战绩列表/明细的纯函数（主进程 matchRecord/stats 与渲染层 appMatches 共用）。 */
-import type { RankMedal } from './types.js';
+import type { RankMedal } from './contract/index.js';
 
 /** 对手名筛选：大小写不敏感子串；Foo 能打上 Foo#1234 */
 export function matchOppNameHits(oppName: string | undefined, query: string): boolean {

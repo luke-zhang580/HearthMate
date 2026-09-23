@@ -52,7 +52,7 @@ impl LoopId {
         LoopId::StoreFlush,
     ];
 
-    /// 稳定名（进状态与日志，契约见 `src/shared/types.ts` 的 `LoopHealthVM`）。
+    /// 稳定名（进状态与日志，契约见 `hm_core::types::LoopHealthVM`）。
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {

@@ -26,8 +26,10 @@ export default tseslint.config(
       '.cache/**',
       'data/**',
       'locales/**',
-      // ts-rs 契约导出物（Rust 侧 cargo test 生成的对照件，未入版本库、前端不 import）
+      // 旧 ts-rs 对照件目录（C3-14 起不再写，旧检出可能残留）
       'src/shared/generated/**',
+      // D-1 契约生成物：ts-rs 原样排版，门禁逐字节比对，不做 lint
+      'src/shared/contract/**',
     ],
   },
   js.configs.recommended,

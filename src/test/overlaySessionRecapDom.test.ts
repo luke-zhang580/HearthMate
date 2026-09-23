@@ -10,7 +10,14 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
-import type { AppState, BgVM, CardVM, DeckVM, GameVM, SessionRecapVM } from '../shared/types';
+import type {
+  AppState,
+  BgVM,
+  CardVM,
+  DeckVM,
+  GameVM,
+  SessionRecapVM,
+} from '../shared/contract/index.js';
 
 const ZH = zhDict();
 const fill = (key: string, n: string | number): string => ZH[key]!.replace('{n}', String(n));

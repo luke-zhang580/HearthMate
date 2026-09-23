@@ -23,7 +23,7 @@ import {
   oppHandMarkerTurn,
   OVERLAY_IGNORE_CLOSEST_SEL,
 } from '../shared/overlay';
-import type { AppState, OppHandCardVM, OppVM } from '../shared/types';
+import type { AppState, OppHandCardVM, OppVM } from '../shared/contract/index.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const ZH: Record<string, string> = JSON.parse(

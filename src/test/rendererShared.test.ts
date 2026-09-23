@@ -52,7 +52,7 @@ import {
 import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../shared/overlay.js';
 import { makeScopedSlot } from '../shared/scopedSlot.js';
 import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../shared/arena.js';
-import type { DeckVM } from '../shared/types.js';
+import type { DeckVM } from '../shared/contract/index.js';
 
 /* ---------- R-14：时长分桶单源 ---------- */
 

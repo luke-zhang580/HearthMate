@@ -2869,8 +2869,8 @@ mod tests {
 
     /// 数据面字段与 TS `buildState` 的顶层形状对照。
     ///
-    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是从
-    /// `src/shared/types.ts` 机械翻译来的那一份（另有 ts-rs 测试锁死两边字段集），
+    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是契约单源，
+    /// `src/shared/contract/state.ts` 由它生成（D-1，`tests/ts_contract.rs` 锁住未重新生成即红），
     /// 所以这条断言等价于「build_state_map 不多不少地填满 TS 的 AppState」。
     #[test]
     fn state_map_keys_match_the_app_state_contract() {
@@ -2971,7 +2971,7 @@ mod tests {
     }
 
     /// C1-01 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
-    /// `src/shared/types.ts` 的 `HsVM` 全部字段，且不多出 TS 不认识的键。
+    /// 生成物（`src/shared/contract/state.ts`）里 `HsVM` 的全部字段，且不多出 TS 不认识的键。
     ///
     /// 夹具把每一个输入都填上（设置开着三个集成、引擎里有场景 / 追赶 / 内存侧车、数据面
     /// 每个字段都有值）：只要有字段在装配链上被丢掉（手拼漏键、数据面没带、集成状态拿不到），
@@ -2983,7 +2983,7 @@ mod tests {
         let frame = super::build_frame(&mut c, 1, &data);
         let hs = frame.hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
-        let want = crate::test_support::ts_interface_fields("HsVM");
+        let want = crate::test_support::ts_contract_fields("HsVM");
         assert!(
             want.len() >= 35,
             "扫描器失灵：HsVM 只扫到 {} 个字段",
@@ -2993,7 +2993,7 @@ mod tests {
         let extra: Vec<_> = got.difference(&want).collect();
         assert!(
             missing.is_empty() && extra.is_empty(),
-            "生产 hs 与 types.ts HsVM 不一致：缺 {missing:?}，多 {extra:?}"
+            "生产 hs 与生成物 HsVM（src/shared/contract/state.ts）不一致：缺 {missing:?}，多 {extra:?}"
         );
     }
 

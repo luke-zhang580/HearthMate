@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 import { baseState, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
-import type { AppState } from '../shared/types';
+import type { AppState } from '../shared/contract/index.js';
 
 interface OverlayModule {
   createOverlay(api: unknown): { start(): Promise<void>; render(): void };

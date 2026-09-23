@@ -4,7 +4,7 @@
 //!
 //! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 TS 侧
 //!    `node scripts/gen-rust-contract-fixture.mjs` 生成（`settings` 段直接取自真实的
-//!    `defaultSettings('en-US')`，`counters` 段由 `src/shared/types.ts` 的 `CountersVM`
+//!    `defaultSettings('en-US')`，`counters` 段由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM`
 //!    逐字段铺满，其余 VM 手写成「每个可选字段都有值」）。
 //!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
 //!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
@@ -205,7 +205,6 @@ roundtrip_default!(
     BgHeroPickVM,
     BgHeroVM,
     BgHpCurvePointVM,
-    BgMinionTraits,
     BgOppMmrVM,
     BgPoolMinionVM,
     BgPoolTierVM,

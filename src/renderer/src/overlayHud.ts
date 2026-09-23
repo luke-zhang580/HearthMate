@@ -75,7 +75,7 @@ import {
   streamerMaskWithinWindow,
 } from '../../shared/streamer.js';
 import { isBattlegroundsType } from '../../shared/matches.js';
-import type { GravePoolBadgeVM, GravePoolsVM, OverlayRatioPos } from '../../shared/types.js';
+import type { GravePoolBadgeVM, GravePoolsVM, OverlayRatioPos } from '../../shared/contract/index.js';
 
 interface OverlayHudHost {
   soloPanel: string | null;

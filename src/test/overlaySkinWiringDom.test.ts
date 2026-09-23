@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay } from './fixtures/overlayHost';
-import type { AppState, CardVM, DeckVM, GameVM } from '../shared/types';
+import type { AppState, CardVM, DeckVM, GameVM } from '../shared/contract/index.js';
 
 const game = (p: Partial<GameVM>): GameVM =>
   ({ inGame: true, turn: 1, myTurn: true, myThinkSec: 0, oppThinkSec: 0, ...p }) as GameVM;

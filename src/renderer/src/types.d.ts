@@ -1,111 +1,115 @@
 /**
- * 渲染层全局类型：与主进程共享的 VM 形状直接来自 src/shared/types.ts（import() 类型别名，
- * 不再手工镜像）；本文件只保留渲染层独有的声明（ArenaPickVM/ArenaRunVM、宿主桥 API）。
+ * 渲染层全局类型——**手写 / 生成的分界**（D-1）：
+ *
+ * - 与宿主共享的形状一律来自生成物 `src/shared/contract/`（Rust `hm_core::types` 经 ts-rs 生成，
+ *   `HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract` 重新生成），这里只写 `import()` 类型别名，
+ *   不得手写同名 interface / type（`tests/ts_contract.rs` 的 `hand_written_ts_does_not_redeclare_contract_types` 拦）；
+ * - 本文件自己声明的只有渲染层私有的东西：宿主桥暴露面 `MainApi` / `OverlayApi`。
  */
-type CardVM = import('../../shared/types.js').CardVM;
+type CardVM = import('../../shared/contract/index.js').CardVM;
 
-type CreatedCardVM = import('../../shared/types.js').CreatedCardVM;
+type CreatedCardVM = import('../../shared/contract/index.js').CreatedCardVM;
 
-type SideboardGroupVM = import('../../shared/types.js').SideboardGroupVM;
+type SideboardGroupVM = import('../../shared/contract/index.js').SideboardGroupVM;
 
-type DeckVM = import('../../shared/types.js').DeckVM;
+type DeckVM = import('../../shared/contract/index.js').DeckVM;
 
-type OwnHandCardVM = import('../../shared/types.js').OwnHandCardVM;
+type OwnHandCardVM = import('../../shared/contract/index.js').OwnHandCardVM;
 
-type OppCardVM = import('../../shared/types.js').OppCardVM;
+type OppCardVM = import('../../shared/contract/index.js').OppCardVM;
 
-type PossibleCardVM = import('../../shared/types.js').PossibleCardVM;
+type PossibleCardVM = import('../../shared/contract/index.js').PossibleCardVM;
 
-type OppHandCardVM = import('../../shared/types.js').OppHandCardVM;
+type OppHandCardVM = import('../../shared/contract/index.js').OppHandCardVM;
 
-type OppSummonedVM = import('../../shared/types.js').OppSummonedVM;
+type OppSummonedVM = import('../../shared/contract/index.js').OppSummonedVM;
 
-type OppVM = import('../../shared/types.js').OppVM;
+type OppVM = import('../../shared/contract/index.js').OppVM;
 
-type DeckKnownCardVM = import('../../shared/types.js').DeckKnownCardVM;
+type DeckKnownCardVM = import('../../shared/contract/index.js').DeckKnownCardVM;
 
-type GameVM = import('../../shared/types.js').GameVM;
+type GameVM = import('../../shared/contract/index.js').GameVM;
 
-type DiscoverCardVM = import('../../shared/types.js').DiscoverCardVM;
+type DiscoverCardVM = import('../../shared/contract/index.js').DiscoverCardVM;
 
-type DiscoverVM = import('../../shared/types.js').DiscoverVM;
+type DiscoverVM = import('../../shared/contract/index.js').DiscoverVM;
 
-type SessionRecapVM = import('../../shared/types.js').SessionRecapVM;
+type SessionRecapVM = import('../../shared/contract/index.js').SessionRecapVM;
 
-/* ---- 计数器显隐模式（与 hs/specialCounters 同口径；typecheck 契约锁定） ---- */
-type CounterVis = 'auto' | 'always' | 'never';
-type SpecialCounterId = import('../../shared/counters.js').SpecialCounterId;
-type CounterSideModes = import('../../shared/counters.js').CounterSideModes;
+/* ---- 计数器显隐模式（契约单源在 Rust，D-1） ---- */
+type CounterVis = import('../../shared/contract/index.js').CounterVis;
+type SpecialCounterId = import('../../shared/contract/index.js').SpecialCounterId;
+type CounterSideModes = import('../../shared/contract/index.js').CounterSideModes;
 type CounterModes = import('../../shared/counters.js').CounterModes;
 
-type AppSettings = import('../../shared/types.js').AppSettings;
+type AppSettings = import('../../shared/contract/index.js').AppSettings;
 type UserSkinPreset = import('../../shared/skin.js').UserSkinPreset;
 type UserSkinPresetSelection = import('../../shared/skin.js').UserSkinPresetSelection;
 
-type SecretCardVM = import('../../shared/types.js').SecretCardVM;
+type SecretCardVM = import('../../shared/contract/index.js').SecretCardVM;
 
-type SecretVM = import('../../shared/types.js').SecretVM;
+type SecretVM = import('../../shared/contract/index.js').SecretVM;
 
-type GraveCardVM = import('../../shared/types.js').GraveCardVM;
+type GraveCardVM = import('../../shared/contract/index.js').GraveCardVM;
 
-type GravePoolCardVM = import('../../shared/types.js').GravePoolCardVM;
+type GravePoolCardVM = import('../../shared/contract/index.js').GravePoolCardVM;
 
-type GravePoolBadgeVM = import('../../shared/types.js').GravePoolBadgeVM;
+type GravePoolBadgeVM = import('../../shared/contract/index.js').GravePoolBadgeVM;
 
-type GravePoolsVM = import('../../shared/types.js').GravePoolsVM;
+type GravePoolsVM = import('../../shared/contract/index.js').GravePoolsVM;
 
-type GraveVM = import('../../shared/types.js').GraveVM;
+type GraveVM = import('../../shared/contract/index.js').GraveVM;
 
-type BoardMinionVM = import('../../shared/types.js').BoardMinionVM;
+type BoardMinionVM = import('../../shared/contract/index.js').BoardMinionVM;
 
-type BoardVM = import('../../shared/types.js').BoardVM;
+type BoardVM = import('../../shared/contract/index.js').BoardVM;
 
-type CountersVM = import('../../shared/types.js').CountersVM;
+type CountersVM = import('../../shared/contract/index.js').CountersVM;
 
-type EffectVM = import('../../shared/types.js').EffectVM;
+type EffectVM = import('../../shared/contract/index.js').EffectVM;
 
-type EffectsVM = import('../../shared/types.js').EffectsVM;
+type EffectsVM = import('../../shared/contract/index.js').EffectsVM;
 
-type BgBoardCardVM = import('../../shared/types.js').BgBoardCardVM;
+type BgBoardCardVM = import('../../shared/contract/index.js').BgBoardCardVM;
 
-type BgBoardSnapVM = import('../../shared/types.js').BgBoardSnapVM;
+type BgBoardSnapVM = import('../../shared/contract/index.js').BgBoardSnapVM;
 
-type BgDuoBoardVM = import('../../shared/types.js').BgDuoBoardVM;
+type BgDuoBoardVM = import('../../shared/contract/index.js').BgDuoBoardVM;
 
-type BgHeroVM = import('../../shared/types.js').BgHeroVM;
+type BgHeroVM = import('../../shared/contract/index.js').BgHeroVM;
 
-type BgVM = import('../../shared/types.js').BgVM;
+type BgVM = import('../../shared/contract/index.js').BgVM;
 
-type BgPoolVM = import('../../shared/types.js').BgPoolVM;
+type BgPoolVM = import('../../shared/contract/index.js').BgPoolVM;
 
-type CardLiteVM = import('../../shared/types.js').CardLiteVM;
+type CardLiteVM = import('../../shared/contract/index.js').CardLiteVM;
 
-type DynamicRelatedVM = import('../../shared/types.js').DynamicRelatedVM;
+type DynamicRelatedVM = import('../../shared/contract/index.js').DynamicRelatedVM;
 
-type CardDetailVM = import('../../shared/types.js').CardDetailVM;
+type CardDetailVM = import('../../shared/contract/index.js').CardDetailVM;
 
-type MatchPlayedCard = import('../../shared/types.js').MatchPlayedCard;
+type MatchPlayedCard = import('../../shared/contract/index.js').MatchPlayedCard;
 
-type MatchTimelinePlay = import('../../shared/types.js').MatchTimelinePlay;
+type MatchTimelinePlay = import('../../shared/contract/index.js').MatchTimelinePlay;
 
-type MatchBgCombatMinion = import('../../shared/types.js').MatchBgCombatMinion;
+type MatchBgCombatMinion = import('../../shared/contract/index.js').MatchBgCombatMinion;
 
-type MatchBgCombat = import('../../shared/types.js').MatchBgCombat;
+type MatchBgCombat = import('../../shared/contract/index.js').MatchBgCombat;
 
 /** get-match-page 经 attachMatchRecordKeys 附加 recordKey（必有）；渲染层按防御口径声明为可选。 */
-type MatchRecord = import('../../shared/types.js').MatchRecord & { recordKey?: string };
+type MatchRecord = import('../../shared/contract/index.js').MatchRecord & { recordKey?: string };
 
-type MatchSummaryBucket = import('../../shared/types.js').MatchSummaryBucket;
+type MatchSummaryBucket = import('../../shared/contract/index.js').MatchSummaryBucket;
 
-type MatchSummary = import('../../shared/types.js').MatchSummary;
+type MatchSummary = import('../../shared/contract/index.js').MatchSummary;
 
-type SavedDeck = import('../../shared/types.js').SavedDeck;
+type SavedDeck = import('../../shared/contract/index.js').SavedDeck;
 
-type DeckAnalysis = import('../../shared/types.js').DeckAnalysis;
+type DeckAnalysis = import('../../shared/contract/index.js').DeckAnalysis;
 
-type ArenaOfferCardVM = import('../../shared/types.js').ArenaOfferCard;
+type ArenaOfferCardVM = import('../../shared/contract/index.js').ArenaOfferCard;
 
-type ArenaOfferVM = import('../../shared/types.js').ArenaOfferVM;
+type ArenaOfferVM = import('../../shared/contract/index.js').ArenaOfferVM;
 
 interface ArenaPickVM {
   cardId: string;
@@ -161,7 +165,7 @@ interface ArenaRunVM {
   }[];
 }
 
-type AppState = import('../../shared/types.js').AppState;
+type AppState = import('../../shared/contract/index.js').AppState;
 
 /**
  * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。

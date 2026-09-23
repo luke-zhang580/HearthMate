@@ -435,7 +435,8 @@ test("P3：deck.source==='none' 不再显示成「自动检测」", () => {
     assert.notEqual(dict['deck.source.none'], dict['deck.source.auto']);
   }
 
-  // 三态由契约给出（Rust hm-core 的 trackerDeck 迁移件在没有卡组码时把 source 留成 'none'）
-  const types = readSrc('src/shared/types.ts');
-  assert.match(types, /source: 'auto' \| 'manual' \| 'none';/);
+  // 三态由契约给出（Rust hm-core 的 trackerDeck 迁移件在没有卡组码时把 source 留成 'none'；D-1 起读生成物）
+  const cards = readSrc('src/shared/contract/cards.ts');
+  assert.match(cards, /export type DeckSource = "auto" \| "manual" \| "none";/);
+  assert.match(cards, /source: DeckSource/);
 });

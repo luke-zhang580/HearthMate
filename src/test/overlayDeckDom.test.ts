@@ -15,7 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
-import type { AppState, CardVM } from '../shared/types';
+import type { AppState, CardVM } from '../shared/contract/index.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const ZH: Record<string, string> = JSON.parse(

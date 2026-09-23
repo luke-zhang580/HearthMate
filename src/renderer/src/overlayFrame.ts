@@ -24,7 +24,7 @@ import type {
   OverlayPixelPosKey,
   OverlayRatioPos,
   OverlayRatioPosKey,
-} from '../../shared/types.js';
+} from '../../shared/contract/index.js';
 
 /** 可拖拽位置键：像素键与比例键在类型层分开（O-12），commitDrag 按键类型产出对应量纲 */
 type DragPosKey = OverlayPixelPosKey | OverlayRatioPosKey;

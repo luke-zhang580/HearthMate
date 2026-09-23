@@ -8,7 +8,12 @@
  * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
  */
 
-import type { OverlayPixelPosKey, OverlayPos, OverlayRatioPosKey, OverlaySize } from './types.js';
+import type {
+  OverlayPixelPosKey,
+  OverlayPos,
+  OverlayRatioPosKey,
+  OverlaySize,
+} from './contract/index.js';
 
 /**
  * 渲染进程看到的密钥占位符。IPC 写入时同值会被丢弃，防止占位符回写覆盖真实密钥。

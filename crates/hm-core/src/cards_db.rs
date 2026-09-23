@@ -6,7 +6,7 @@
 //! # 契约变更（合并时定案）
 //!
 //! P0-A 的骨架让 `get_by_alias` / `get_by_dbf` 返回 [`crate::types::CardLiteVM`]。
-//! `CardLiteVM` 是**渲染契约**（`src/shared/types.ts`），只有 9 个字段；而 TS 侧
+//! `CardLiteVM` 是**渲染契约**（`hm_core::types`，TS 由它生成），只有 9 个字段；而 TS 侧
 //! `CardsDb.get*` 返回的是 `archive/electron-ts:src/main/cards.ts` 的 `CardData`（21 个字段），tracker
 //! 逐事件路径要读其中的 `dbfId` / `cardClass` / `classes` / `races` / `spellSchool` /
 //! `runeCost` / `set` / `collectible` —— 这些在 `CardLiteVM` 里根本不存在，

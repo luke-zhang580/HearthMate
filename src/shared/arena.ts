@@ -1,4 +1,5 @@
 /** 竞技场选牌胜率色阶（主进程 arenaPickScore 与渲染层 overlayConstructed 共用）。 */
+import type { ArenaStatContext } from './contract/index.js';
 
 /** overlay 胜率色阶：≥56 高 / ≥45 中 / 其余低 */
 export function arenaOfferWrTone(wr: number): 'wr-high' | 'wr-mid' | 'wr-low' {
@@ -29,10 +30,20 @@ export const ARENA_CLASS_CONTEXTS = [
   'shaman',
   'warlock',
   'warrior',
-] as const;
+] as const satisfies readonly Exclude<ArenaStatContext, 'global'>[];
 
-/** 竞技场云统计上下文：global 全职业表或 Firestone 职业分表。 */
-export type ArenaStatContext = 'global' | (typeof ARENA_CLASS_CONTEXTS)[number];
+/**
+ * 竞技场云统计上下文：global 全职业表或 Firestone 职业分表。定义在 Rust（`hm_core::types::ArenaStatContext`，
+ * C1-11 / D-1 单源），这里 re-export；上面的运行期数组与它编译期双向对拍。
+ */
+export type { ArenaStatContext };
+
+/** 编译期对拍：Rust 枚举里有、`ARENA_CLASS_CONTEXTS` 漏掉的职业会让这一行编不过（C1-11）。 */
+export const ARENA_CLASS_CONTEXTS_COMPLETE: [
+  Exclude<ArenaStatContext, 'global' | (typeof ARENA_CLASS_CONTEXTS)[number]>,
+] extends [never]
+  ? true
+  : never = true;
 
 /** 竞技场赛制（D-15）：普通 5 胜 2 负，地下 12 胜 3 负。 */
 export type ArenaFormat = 'normal' | 'underground';

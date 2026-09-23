@@ -6,7 +6,7 @@
  * 被省略号截断，副行又重复一遍卡片标题。抽成模块是为了能在 happy-dom 里直接驱动
  * （app.ts 是入口模块，进不了测试，见 D1-14）。
  */
-import type { SessionRecapVM } from '../../../shared/types.js';
+import type { SessionRecapVM } from '../../../shared/contract/index.js';
 import { fmtPlural, t } from '../shared/i18n.js';
 
 function setMetric(id: string, text: string | null): void {

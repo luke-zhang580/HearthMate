@@ -17,7 +17,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { GlobalWindow } from 'happy-dom';
 import { importRenderer } from './dom';
-import type { AppSettings, AppState } from '../../shared/types';
+import type { AppSettings, AppState } from '../../shared/contract/index.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 

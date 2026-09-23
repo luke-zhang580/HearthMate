@@ -7,7 +7,7 @@
  *   TS 主进程归档到 archive/electron-ts 后，设置默认值由 Rust `crates/hm-app/src/settings.rs`
  *   的 `AppSettings::default()` 独占，改动它时按 `cargo test -p hm-app settings` 的结果手工同步
  *   这一段，或直接用 `crates/hm-app/tests/fixtures/ts-default-settings.json` 替换）；
- * - `counters` 由 `src/shared/types.ts` 的 `CountersVM` 逐字段铺满；
+ * - `counters` 由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM` 逐字段铺满（D-1）；
  * - 其余各 VM 手写成「每个可选字段都有值」的饱和样本。
  *
  * Rust 侧 `cargo test -p hm-core --test contract_roundtrip` 反序列化后再序列化，
@@ -37,21 +37,29 @@ function existingSettings() {
   process.exit(1);
 }
 
-/** 从 src/shared/types.ts 里把 CountersVM 的字段铺满（198 项）。 */
+/**
+ * 从生成物 src/shared/contract/constructed.ts 里把 CountersVM 的字段铺满（D-1 起契约由 Rust 生成；
+ * ts-rs 的对象形状是 `{ a: T, b?: U, }`，字段注释是块注释）。
+ */
 function saturatedCounters() {
-  const src = readFileSync(path.join(projectRoot, 'src/shared/types.ts'), 'utf8').split('\n');
-  const start = src.findIndex((l) => l.startsWith('export interface CountersVM'));
-  const end = src.indexOf('}', start + 1);
+  const text = readFileSync(
+    path.join(projectRoot, 'src/shared/contract/constructed.ts'),
+    'utf8',
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+  const head = 'export type CountersVM = {';
+  const start = text.indexOf(head);
+  if (start < 0) throw new Error('生成物里找不到 CountersVM');
+  const body = text.slice(start + head.length, text.indexOf('};', start));
   const out = {};
   let n = 1;
-  for (const line of src.slice(start + 1, end)) {
-    const m = /^\s*(\w+)\??:\s*(.+?);$/.exec(line);
+  for (const raw of body.split(',')) {
+    const m = /^\s*(\w+)\??:\s*(.+?)\s*$/.exec(raw);
     if (!m) continue;
     const [, name, type] = m;
     if (type === 'number') out[name] = n++;
     else if (type === 'boolean') out[name] = n++ % 2 === 0;
-    else if (type === 'string[]') out[name] = ['MURLOC', 'BEAST'];
-    else if (type === '{ school: string; count: number }[]')
+    else if (type === 'Array<string>') out[name] = ['MURLOC', 'BEAST'];
+    else if (type === 'Array<SpellSchoolCountVM>')
       out[name] = [
         { school: 'FIRE', count: 2 },
         { school: 'FROST', count: 1 },
