@@ -76,9 +76,12 @@ button:focus-visible {
   touch-action: none;
 }
 
-/* 独立窗口单面板：填满窗口，标题栏拖动由 Electron 处理 */
+/* 独立窗口单面板：填满窗口，标题栏拖动由宿主处理（无边框窗，-webkit-app-region）。
+   IR-F-02：整窗打底 drag、面板本体挖回 no-drag、标题栏再设 drag——面板在时只有标题栏能拖
+   （行为不变）；面板被藏（非本模式、数据还没到）时整窗可拖，不会剩一块拖不走的空白置顶窗。 */
 body.solo-panel {
   background: var(--hm-base);
+  -webkit-app-region: drag;
 }
 
 body.solo-panel .panel {
@@ -89,6 +92,13 @@ body.solo-panel .panel {
   border-radius: 0;
   border: none;
   box-shadow: none;
+  -webkit-app-region: no-drag;
+}
+
+/* 卡牌大图 / 图例弹层不在 .panel 里（生成池搜索框只在独立窗可输入）：同样挖回 no-drag，
+   否则点进搜索框就成了拖窗口 */
+body.solo-panel #card-pop {
+  -webkit-app-region: no-drag;
 }
 
 body.solo-panel .panel-header {

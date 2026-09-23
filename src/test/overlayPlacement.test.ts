@@ -395,4 +395,6 @@ test('IR-F-02：独立面板窗整窗兜底可拖——面板被藏（非本模�
   assert.match(ruleBody(css, 'body.solo-panel'), /-webkit-app-region: drag;/);
   assert.match(ruleBody(css, 'body.solo-panel .panel'), /-webkit-app-region: no-drag;/);
   assert.match(ruleBody(css, 'body.solo-panel .panel-header'), /-webkit-app-region: drag;/);
+  // 面板外的可交互层（卡牌大图里的生成池搜索框）也要挖回 no-drag，不然点进去就成了拖窗口
+  assert.match(ruleBody(css, 'body.solo-panel #card-pop'), /-webkit-app-region: no-drag;/);
 });

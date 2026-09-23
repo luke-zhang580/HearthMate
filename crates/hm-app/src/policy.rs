@@ -808,10 +808,20 @@ pub struct ExtraPanelShowInput {
 
 /// 某一扇独立面板窗该不该显示（IR-F-02）。
 ///
-/// 现行口径（原样抽出，待修）：四扇窗与全屏层用同一个结论。
+/// 全屏层该显示是前提；再按面板所属模式分：选秀期只出竞技场窗，战棋局只出战棋窗，其余
+/// （构筑 / 竞技场对局、预览）只出卡组与对手两扇。旧口径四扇窗同一个结论：构筑局里战棋 /
+/// 竞技场两扇只剩实心底色、无边框无拖动区，叠在主屏中央拖不走也关不掉（关掉走丢窗补建）。
 #[must_use]
-pub fn extra_panel_should_show(_panel: ExtraPanel, i: &ExtraPanelShowInput) -> bool {
-    i.overlay_show
+pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bool {
+    if !i.overlay_show {
+        return false;
+    }
+    match panel {
+        ExtraPanel::Arena => i.arena_drafting,
+        _ if i.arena_drafting => false,
+        ExtraPanel::Bg => i.battlegrounds,
+        ExtraPanel::Deck | ExtraPanel::Opp => !i.battlegrounds,
+    }
 }
 
 /* ───────────────────────────── 热键组（O5） ───────────────────────────── */

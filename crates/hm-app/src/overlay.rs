@@ -44,8 +44,20 @@ pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
 /// 全屏层是否该显示（TS `mainWindows.overlayShouldShow`）。
 #[must_use]
 pub fn overlay_should_show(app: &AppHandle) -> bool {
+    overlay_show_facts(app).show
+}
+
+/// 显隐判定一次取齐的事实：全屏层显不显示，外加独立面板窗分模式要的两项（IR-F-02）。
+#[derive(Debug, Clone, Copy, Default)]
+struct OverlayShowFacts {
+    show: bool,
+    battlegrounds: bool,
+    arena_drafting: bool,
+}
+
+fn overlay_show_facts(app: &AppHandle) -> OverlayShowFacts {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return false;
+        return OverlayShowFacts::default();
     };
     // `Arena.log` 的 `SetDraftMode` 住在 `ArenaStore`（锁外），先取好再进 `Ctx` 锁
     let draft_mode = ctx
@@ -60,7 +72,11 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
                 .is_some_and(crate::engine::Engine::arena_has_draft_choices),
             draft_mode.as_deref(),
         );
-        policy::overlay_should_show(&policy::OverlayShowInput {
+        let battlegrounds = c
+            .tracker
+            .as_engine()
+            .is_some_and(crate::engine::Engine::is_battlegrounds_game);
+        let show = policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: c.settings.flag("overlayEnabled"),
             overlay_preview: c.settings.flag("overlayPreview"),
             hide_when_hs_exited: policy::hide_overlay_when_hs_exited(
@@ -75,7 +91,12 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
             hide_when_unfocused: c.settings.flag("overlayHideWhenUnfocused"),
             own_overlay_foreground: c.own_overlay_foreground,
             streamer_mode: c.settings.flag("streamerMode"),
-        })
+        });
+        OverlayShowFacts {
+            show,
+            battlegrounds,
+            arena_drafting,
+        }
     })
 }
 
@@ -136,10 +157,18 @@ fn current_logical_bounds(win: &tauri::WebviewWindow) -> Option<DipRect> {
 /// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
 /// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
-    let show = overlay_should_show(app);
+    let facts = overlay_show_facts(app);
+    let show = facts.show;
+    // 独立面板窗按对局模式分窗显隐（IR-F-02）：非本模式的那几扇收起，不留空白置顶窗
+    let panels = policy::ExtraPanelShowInput {
+        overlay_show: show,
+        battlegrounds: facts.battlegrounds,
+        arena_drafting: facts.arena_drafting,
+    };
     for panel in EXTRA_PANELS {
         if let Some(w) = app.get_webview_window(panel.label()) {
-            crate::windows::apply_window_visibility(&w, show);
+            let visible = policy::extra_panel_should_show(panel, &panels);
+            crate::windows::apply_window_visibility(&w, visible);
         }
     }
     let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
@@ -451,6 +480,25 @@ mod tests {
     fn linux_cursor_is_unavailable_not_panicking() {
         assert!(cursor_position().is_none());
         assert!(!super::alt_key_down(), "Linux 占位恒「没按」");
+    }
+
+    /// IR-F-02 接线守卫：四扇独立面板窗各按 `extra_panel_should_show` 分模式显隐，
+    /// 不再与全屏层共用同一个 `show`。
+    #[test]
+    fn extra_panel_windows_use_per_mode_visibility() {
+        let src = include_str!("overlay.rs");
+        let body = src
+            .split("pub fn update_overlay_visibility(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(body.contains("policy::extra_panel_should_show(panel, &panels)"));
+        assert!(body.contains("battlegrounds: facts.battlegrounds"));
+        assert!(body.contains("arena_drafting: facts.arena_drafting"));
+        assert!(
+            !body.contains("apply_window_visibility(&w, show)"),
+            "独立面板窗又和全屏层共用同一个 show"
+        );
     }
 
     /// D-12 接线守卫：轮询的结论直接作期望值（不再过「锁定即穿透」），临时交互态先于下发切换，
