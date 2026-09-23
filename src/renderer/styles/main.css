@@ -65,10 +65,28 @@ nav {
   }
 }
 
-/* 页头整宽压在栅格顶端，并顶掉 .tab 的内边距（sticky 本体在 tokens.css .page-head）。 */
+/* 页头整宽压在栅格顶端，并顶掉 .tab 的内边距（sticky 本体在 tokens.css .page-head）。
+   宽屏下 .tab 最宽 1240 居中，页头的底色 / 分隔线只盖住栅格那一段，两侧露出断开的深色带（D2-27）：
+   底色、模糊与分隔线挪到伪元素上，按 #content 的容器宽（cqw）铺满整条。 */
 .tab > .page-head {
   grid-column: 1 / -1;
   margin: -24px -28px 0;
+  background: none;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+}
+.tab > .page-head::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 50cqw);
+  width: 100cqw;
+  z-index: -1;
+  background: color-mix(in srgb, var(--hm-base-elevated) 86%, transparent);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hm-line);
+  pointer-events: none;
 }
 
 /* .seg 是 inline-flex，作为栅格项要靠左而不是被拉满 */
@@ -78,6 +96,20 @@ nav {
 
 #settings-search {
   width: 280px;
+}
+
+/* 设置页（§5.7「左 168px + 右内容」，D2-18）：≥1100 时左栏就是导航本体的 168px，不再占 4 列
+   （约 390px，与内容卡之间空出约 222px）；更窄时下面的单列规则照常接管 */
+@container (min-width: 1100px) {
+  #tab-settings {
+    grid-template-columns: 168px minmax(0, 1fr);
+  }
+  #tab-settings > .settings-nav {
+    grid-column: 1;
+  }
+  #tab-settings > .settings {
+    grid-column: 2;
+  }
 }
 
 /* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7） */
@@ -123,9 +155,20 @@ nav {
   }
 
   .tab > .page-head {
-    position: static;
+    /* 不再粘顶，但仍是定位元素：整宽底色的 ::before 以它为包含块（D2-27） */
+    position: relative;
     margin: -16px -20px 0;
     padding: 0 20px;
+  }
+
+  /* 窄宽导出类按钮只留图标，文案保留给读屏（D2-22） */
+  .page-tools .btn > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -299,6 +342,10 @@ h2 {
   font-size: 11px;
   color: var(--hm-text);
   font-variant-numeric: tabular-nums;
+}
+/* 右侧没内容（竞技场历史轮次 / 选牌参考行传 right: ''）时不画空胶囊（D2-12，同 overlay.css 的 .row .cnt:empty） */
+.deck-row .cnt:empty {
+  display: none;
 }
 
 .deck-row .pct {
@@ -925,9 +972,18 @@ tr.match-detail-row td {
 
 .decklib-record {
   margin-left: auto;
+  /* 「50%●」与「○样本 24」两个形状字形此前紧贴重叠（D2-13） */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--hm-text);
   font: 500 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
+}
+/* 样本标记是注脚，不该比胜率数字还醒目 */
+.decklib-record .shape.sample {
+  font: 400 11px/1 var(--hm-font);
+  color: var(--hm-text-3);
 }
 
 .decklib-tags {
@@ -1137,6 +1193,18 @@ tr.match-detail-row td {
 
 .settings .row.col .ctl {
   margin-left: 0;
+}
+
+/* 列式行（热键 / 地址类）的保存点不再单独占一行（D2-19：每行多出约 28px、「清除」与输入框不齐）：
+   挂到右侧、与控件行垂直居中（控件行高 32，行底内边距 6） */
+.settings .row.col {
+  position: relative;
+  padding-right: 24px;
+}
+.settings .row.col > .save-dot {
+  position: absolute;
+  right: 0;
+  bottom: 14px;
 }
 
 .counter-modes {
@@ -1544,6 +1612,15 @@ tr.match-detail-row td {
   border-color: var(--hm-accent);
 }
 
+/* 卡组库条目 / 竞技场轮次卡 / 职业梯队卡：卡与卡之间留 8px，1px 边框不再叠成 2px（D2-14） */
+#decklib-list,
+#arena-list,
+#arena-class-ladder-host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .arena-run {
   transition: box-shadow var(--hm-motion-fast) ease;
 }
@@ -1928,6 +2005,10 @@ tr.match-detail-row td {
   font: inherit;
   color: inherit;
   text-align: left;
+  /* <button> 的内容默认垂直居中：描述两行的卡缩略图会比其余低 7–8px（D2-16） */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
 }
 
 .skin-card .name,

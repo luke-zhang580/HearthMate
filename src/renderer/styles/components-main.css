@@ -206,6 +206,11 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  min-width: 0;
+}
+/* 勾选项文字不折行（D2-22：820 宽英文「Keep real names」折成三行、勾选框顶出页头） */
+.page-tools .fb-check-row {
+  white-space: nowrap;
 }
 .section-title {
   margin: 24px 0 8px;
@@ -838,7 +843,10 @@ tr.match-row:focus-visible > td:last-child {
 /* ---- 条形统计 .bar-stats / 图表 .bar ---- */
 .bar-stats .bar-row {
   display: grid;
-  grid-template-columns: 72px 1fr 64px;
+  /* 每行是独立栅格，列宽必须定值，否则各行轨道起止不齐。标签列 104（英文「Death Knight」
+     「Demon Hunter」+ 16px 职业方块刚好放下，再长省略号 + 行 tip）；数值列 76（「2-0 (100%)▲」
+     此前在 64px 里溢出约 8px，D2-11） */
+  grid-template-columns: 104px minmax(40px, 1fr) 76px;
   align-items: center;
   gap: 8px;
   height: 24px;
@@ -847,10 +855,16 @@ tr.match-row:focus-visible > td:last-child {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font: 400 12px/1 var(--hm-font);
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
+}
+.bar-stats .bar-label > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bar-stats .track,
 .bar-track {
@@ -1015,9 +1029,14 @@ tr.match-row:focus-visible > td:last-child {
   border-bottom: 1px solid var(--hm-line);
 }
 .setting-row .lbl {
+  /* 标签 ≤12 字不折行；长提示收缩（D2-17：「联网拉取环境统 / 计」孤字换行、开关跟着右移） */
+  flex: none;
+  white-space: nowrap;
   font: 400 13px/18px var(--hm-font);
 }
 .setting-row .hnt {
+  flex: 1;
+  min-width: 0;
   font: 400 12px/16px var(--hm-font);
   color: var(--hm-text-3);
 }
