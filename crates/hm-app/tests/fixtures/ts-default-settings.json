@@ -375,5 +375,8 @@
   "prevSettingsSnapshot": "{}",
   "overlayHintsSeen": 0,
   "lastSeenVersion": "",
+  "bgPinnedMinions": [],
+  "bgPinnedRaces": [],
+  "bgPinsRemember": false,
   "settingsVersion": 3
 }

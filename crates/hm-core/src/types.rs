@@ -3034,7 +3034,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（98 项，全部必填）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（101 项，全部必填；WP-4C 追加三项置顶键）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3242,6 +3242,14 @@ contract_custom_default! {
         /// 更新横幅「永久关闭」记住的版本号
         pub last_seen_version: String,
 
+        // ───── WP-4C：战棋随从 / 种族置顶（F1-05） ─────
+        /// 跨局记住的置顶随从（cardId）；`bgPinsRemember` 为 false 时恒空（置顶只在本局内存里）
+        pub bg_pinned_minions: Vec<String>,
+        /// 跨局记住的置顶种族（`MURLOC` / `MECH` …）；同上
+        pub bg_pinned_races: Vec<String>,
+        /// 置顶跨局记住（缺省 false = 只在本局有效）
+        pub bg_pins_remember: bool,
+
         /// 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
         /// 由主进程迁移管线维护，渲染进程不可写。
         /// /
@@ -3378,6 +3386,9 @@ impl Default for AppSettings {
             prev_settings_snapshot: "{}".to_string(),
             overlay_hints_seen: 0,
             last_seen_version: String::new(),
+            bg_pinned_minions: Vec::new(),
+            bg_pinned_races: Vec::new(),
+            bg_pins_remember: false,
             settings_version: CURRENT_SETTINGS_VERSION,
         }
     }
