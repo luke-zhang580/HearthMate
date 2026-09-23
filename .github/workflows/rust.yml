@@ -39,8 +39,10 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  # EN-13c：金标 bless 审计。fixtures/golden/** 有变动时必须同时提交 fixtures/golden/BLESS.allow，
-  # 并让 golden-diff-check 逐路径核对「只动了清单允许的地方」；无变动时脚本自己打印跳过。
+  # EN-13c：金标 bless 审计。A3-01 起逐提交核对：范围内每个改了 fixtures/golden/** 的提交，都必须
+  # 同提交改 fixtures/golden/BLESS.allow，且它的每一处金标变动都要被**它自己的**清单覆盖——R7 每轮
+  # 覆盖重写清单，原先拿最新一轮的清单审整段 base..HEAD，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
+  # 清单引入之前的提交按历史 bless 跳过；合并提交只审解决冲突时新产生的改动（规则见 fixtures/golden/README.md）。
   # 只要 Node + git 历史，不装 Rust，ubuntu 1x 计费、通常 1 分钟内。
   golden-audit:
     name: golden bless audit
@@ -49,33 +51,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # 要 PR base / push before 那个提交的对象，浅克隆拿不到
+          # 要 PR base / push before 的对象与远端其它分支（首推时用来排除已推送的提交），浅克隆拿不到
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      # 基线：PR 用 base 分支的提交（检出的是 refs/pull/N/merge，与 base 的差正好是本 PR 的改动）；
-      # push 用 before；新分支首推（before 全 0）退到与默认分支的 merge-base。
-      - name: Resolve audit base
-        id: base
-        shell: bash
+      # 范围由脚本按事件推（golden-diff-check.mjs 的 resolveAuditExcludes）：PR 排除 base 分支的提交；
+      # push 排除 before；新分支首推（before 全 0）或 before 已不在历史里（强推）时排除远端其它所有
+      # 分支已有的提交，只审这次真正新推上去的——不再退到默认分支的 merge-base（wp/* 从
+      # feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来，A3 实测 2055 处）。
+      - name: golden-diff-check --audit
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ -n "$PR_BASE" ]; then
-            base="$PR_BASE"
-          elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] \
-               && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
-            base="$PUSH_BEFORE"
-          else
-            base="$(git merge-base HEAD "origin/$DEFAULT_BRANCH")"
-          fi
-          echo "审计基线：$base"
-          echo "sha=$base" >> "$GITHUB_OUTPUT"
-      - name: golden-diff-check --audit
-        run: node scripts/golden-diff-check.mjs --audit --base "${{ steps.base.outputs.sha }}"
+          BRANCH: ${{ github.ref_name }}
+        run: node scripts/golden-diff-check.mjs --audit --pr-base "$PR_BASE" --push-before "$PUSH_BEFORE" --branch "$BRANCH"
 
   linux:
     name: fmt + clippy + test (ubuntu)

@@ -25,21 +25,37 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 - 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
   改动需手工编辑并在提交信息里逐条说明。
 
-### CI 审计：`BLESS.allow`（EN-13c）
+### CI 审计：`BLESS.allow`（EN-13c；A3-01 起逐提交）
 
 `.github/workflows/rust.yml` 的 `golden-audit` 作业在每次 push / PR 上跑
 
 ```text
-node scripts/golden-diff-check.mjs --audit --base <PR base | push before | 与默认分支的 merge-base>
+node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <push before> --branch <分支>
 ```
 
-- `fixtures/golden/**` 相对基线**没有变动**（`BLESS.allow` 与本 README 不算）→ 打印跳过，绿；
-- **有变动** → 本次改动里必须同时改了 [`BLESS.allow`](BLESS.allow)（上一轮留下的清单不能自动
-  放行这一轮），且每一处变动都要被清单覆盖，否则红：
-  - `power/<case>/vm.json` 与其它子目录下的 `.json` 按清单规则逐路径求差（同上面的手工核对）；
-    某个子目录变了、清单里却没有它的规则 → 越界（**不会**退回「只允许 `deck.hand`」的缺省）；
-  - JSON 比对管不到的文件（`input.log` / `events.jsonl` / `meta.json` / `Arena.log`、新增或删除的
-    case）必须显式写 `raw <glob>` 放行。
+- **范围**：PR 是 base 之后的提交；push 是 before 之后的提交；新分支首推（before 全 0）或强推后
+  before 已不在历史里时，是「远端其它分支上都还没有的提交」——不退到默认分支的 merge-base
+  （wp/* 从 feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来）。
+- **逐提交**：范围里每个改了 `fixtures/golden/**` 的提交 C，都用 **C 自己的** `BLESS.allow` 核对
+  **C 自己的**改动（`C^..C`）。清单每轮覆盖重写、只写本轮规则，所以一次推送跨多轮 bless 时每轮各带
+  各的清单都能过；原先拿最新一轮的清单审整段 base..HEAD，跨多轮必红（62bf5df 那次推送 14 处越界）。
+  - C **没有金标变动**（`BLESS.allow` 与本 README 不算）→ 跳过；
+  - **有变动** → C 里必须同时改了 [`BLESS.allow`](BLESS.allow)（上一轮留下的清单不能自动放行这一轮；
+    规则与上一轮相同时写一行 `# 本轮：<条目号>`，让清单确实随本提交改过），且每一处变动都要被清单
+    覆盖，否则红：
+    - `power/<case>/vm.json` 与其它子目录下的 `.json` 按清单规则逐路径求差（同上面的手工核对）；
+      某个子目录变了、清单里却没有它的规则 → 越界（**不会**退回「只允许 `deck.hand`」的缺省）；
+    - JSON 比对管不到的文件（`input.log` / `events.jsonl` / `meta.json` / `Arena.log`、新增或删除的
+      case）必须显式写 `raw <glob>` 放行；
+  - **删掉** `BLESS.allow` → 越界（只能覆盖重写）；
+  - **清单引入之前的历史 bless**：树里还没有 `BLESS.allow`、且是清单最早引入提交（`42edf2a`）祖先的
+    提交——CR-11 `643b751`、CR-47 `c7061e2`、CR-36 `05d1184` 等，当时没有清单可写——按历史 bless
+    跳过并打印；清单引入之后另起旧基线、不带清单的金标改动照样越界。
+- **合并提交**：合并带进来的改动由原提交审计（原提交也在范围里，或早在推送基线时审过），合并本身只看
+  「与每个父提交都不同」的金标文件（解决冲突、重新 bless、夹带）。有这类文件时，合并提交里的
+  `BLESS.allow` 要能放行「相对**某一个**父提交」的这些差异，且清单相对那个父提交改过。两边都 bless 过
+  同一份单行 JSON 而冲突时：合并后重新 bless，清单写两边规则的并集。只有清单冲突、金标文件各取一侧时，
+  清单按任一侧解决都行（合并本身没有金标改动）。
 - 清单语法（每行一条，`#` 之后是注释）：
 
   ```text
@@ -49,7 +65,8 @@ node scripts/golden-diff-check.mjs --audit --base <PR base | push before | 与�
   ```
 
 - 每一轮 bless **覆盖重写**整份 `BLESS.allow`，只写这一轮的规则；历史看 `git log -p BLESS.allow`
-  与提交信息。本地提交前可先跑 `node scripts/golden-diff-check.mjs --audit --base origin/<目标分支>`。
+  与提交信息。本地推送前可先跑 `node scripts/golden-diff-check.mjs --audit --base origin/<目标分支>`：
+  逐个核对 `origin/<目标分支>..HEAD` 的提交，工作区里未提交的金标改动按「下一个提交」一并核对。
 
 ## 目录
 
