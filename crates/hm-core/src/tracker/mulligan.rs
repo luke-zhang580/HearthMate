@@ -101,10 +101,8 @@ impl MulliganCapture {
                 card_id,
                 controller,
                 ..
-            } => {
-                if *controller == my_player_id {
-                    self.on_reveal(*entity_id, card_id);
-                }
+            } if *controller == my_player_id => {
+                self.on_reveal(*entity_id, card_id);
             }
             _ => {}
         }

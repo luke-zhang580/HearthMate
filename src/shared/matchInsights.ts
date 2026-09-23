@@ -6,7 +6,7 @@
  * 这里只处理一局记录本身。
  */
 import { isBattlegroundsType } from './matches.js';
-import type { MatchMulligan, MatchSummary, MulliganAdvice } from './types.js';
+import type { MatchMulligan, MatchSummary, MulliganAdvice } from './contract/index.js';
 
 /** 起手里一张牌的调度决策（同名多张按顺序逐张判定：换掉的张数从前往后扣） */
 export interface MulliganDecision {
