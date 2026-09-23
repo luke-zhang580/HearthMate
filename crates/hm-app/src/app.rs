@@ -510,6 +510,7 @@ fn spawn_drain_persister(app: &AppHandle) {
     };
     let stores = ctx.stores();
     let handle = app.clone();
+    let health_handle = app.clone();
     let after_stores = std::sync::Arc::clone(&stores);
     let persister = crate::drain::DrainPersister::spawn(
         move |d| deliver_drain(&stores, d),
@@ -521,6 +522,23 @@ fn spawn_drain_persister(app: &AppHandle) {
             let rows = sync_session_rows(&ctx, &after_stores);
             if changed || rows {
                 broadcast(&handle);
+            }
+        },
+        // A2-05：投递 panic 只丢那一份、线程继续；计数与心跳进 `hs.loopHealth`。
+        // 只记账、不广播（本回调不在 catch_unwind 里，保持最小）：投递 panic 的那批按「有变化」
+        // 走 `after` 照常广播，计数随那一帧出去
+        move |event| {
+            let Some(ctx) = health_handle.try_state::<AppContext>() else {
+                return;
+            };
+            let id = crate::supervise::LoopId::DrainPersister;
+            match event {
+                crate::drain::PersistEvent::BatchDone => {
+                    ctx.supervisor().note_ok(id, crate::logging::now_ms());
+                }
+                crate::drain::PersistEvent::Panicked { what, payload } => {
+                    ctx.supervisor().note_skipped(id, what, payload);
+                }
             }
         },
     );

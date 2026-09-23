@@ -2,7 +2,8 @@
 //!
 //! 日志轮询 / 穿透 60 fps / 内存读取线程 / 引擎定时器 / 跟窗采样 / 进程探测这几条常驻循环，
 //! 此前任何一拍 panic 都会让整条循环永久停摆且没有任何提示——穿透循环恰好死在「不穿透」态时，
-//! 悬浮层整屏吃鼠标，游戏点不动。
+//! 悬浮层整屏吃鼠标，游戏点不动。落库链的持久化线程（A2-05）按消息隔离：一份投递 panic
+//! 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
 //!
 //! 口径：
 //!
@@ -31,16 +32,20 @@ pub enum LoopId {
     EngineTimers,
     WindowTracker,
     ProcessCheck,
+    /// 落库链的单一持久化线程（[`crate::drain::DrainPersister`]，A2-05）：一份投递 panic
+    /// 只丢那一份、线程继续，不退避（[`Supervisor::note_skipped`]）
+    DrainPersister,
 }
 
 impl LoopId {
-    pub const ALL: [LoopId; 6] = [
+    pub const ALL: [LoopId; 7] = [
         LoopId::LogWatcher,
         LoopId::ClickThrough,
         LoopId::MemoryReader,
         LoopId::EngineTimers,
         LoopId::WindowTracker,
         LoopId::ProcessCheck,
+        LoopId::DrainPersister,
     ];
 
     /// 稳定名（进状态与日志，契约见 `src/shared/types.ts` 的 `LoopHealthVM`）。
@@ -53,6 +58,7 @@ impl LoopId {
             LoopId::EngineTimers => "engineTimers",
             LoopId::WindowTracker => "windowTracker",
             LoopId::ProcessCheck => "processCheck",
+            LoopId::DrainPersister => "drainPersister",
         }
     }
 
@@ -100,7 +106,7 @@ pub enum Tick<R> {
 /// 各循环的健康记账（挂在 [`crate::context::AppContext`] 上，锁外、全原子）。
 #[derive(Debug, Default)]
 pub struct Supervisor {
-    loops: [LoopHealth; 6],
+    loops: [LoopHealth; LoopId::ALL.len()],
 }
 
 impl Supervisor {
@@ -159,6 +165,19 @@ impl Supervisor {
             crate::logging::panic_payload_text(payload),
         );
         backoff
+    }
+
+    /// 记一次「panic 了、这一份丢弃、原地接着处理下一条」（不退避：一份坏数据不该拖慢后面的）。
+    /// 与 [`Supervisor::note_panic`] 共用计数，同样进 `hs.loopHealth`。
+    pub fn note_skipped(&self, id: LoopId, what: &str, payload: &(dyn std::any::Any + Send)) {
+        let h = &self.loops[id.index()];
+        let restarts = h.restarts.fetch_add(1, Ordering::Relaxed) + 1;
+        h.consecutive.fetch_add(1, Ordering::Relaxed);
+        tracing::error!(
+            "[supervise] {} 的{what} panic（累计第 {restarts} 次）：{}；已丢弃这一份，继续处理下一条",
+            id.name(),
+            crate::logging::panic_payload_text(payload),
+        );
     }
 
     #[must_use]
@@ -323,6 +342,26 @@ mod tests {
         assert_eq!(ok, 3);
         assert_eq!(sup.restarts(LoopId::LogWatcher), 1);
         assert_eq!(sup.last_tick_at(LoopId::LogWatcher), 10);
+    }
+
+    /// A2-05：持久化线程「丢一份、接着跑」同样计进重启数（状态页据此露出「追踪线程已重启」），
+    /// 且在 `hs.loopHealth.loops` 里有自己的一行。
+    #[test]
+    fn skipped_panics_count_as_restarts_of_their_loop() {
+        let sup = Supervisor::new();
+        let payload: Box<dyn std::any::Any + Send> = Box::new("坏数据");
+        sup.note_skipped(LoopId::DrainPersister, "投递", payload.as_ref());
+        sup.note_ok(LoopId::DrainPersister, 20_000);
+        assert_eq!(sup.restarts(LoopId::DrainPersister), 1);
+        assert_eq!(sup.total_restarts(), 1);
+        let vm = serde_json::to_value(sup.vm()).expect("序列化");
+        let row = vm["loops"]
+            .as_array()
+            .and_then(|l| l.iter().find(|r| r["name"] == "drainPersister"))
+            .cloned()
+            .expect("持久化线程有自己的一行");
+        assert_eq!(row["restarts"], serde_json::json!(1));
+        assert_eq!(row["lastTickAt"], serde_json::json!(20_000));
     }
 
     #[test]
