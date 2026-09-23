@@ -1839,7 +1839,16 @@ export interface MatchSummary extends MatchSummaryBucket {
     places?: number[];
     heroes: Record<
       string,
-      { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
+      {
+        name: string;
+        games: number;
+        placeN: number;
+        placeSum: number;
+        top4: number;
+        top1: number;
+        /** IR-B-06：前二的场次（只在 bgDuo 的英雄里填） */
+        top2?: number;
+      }
     >;
     /** 前二的场次（B3-11：只在 bgDuo 里填，Duo 以前二为胜） */
     top2?: number;

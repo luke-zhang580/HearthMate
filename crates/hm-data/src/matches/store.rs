@@ -1228,6 +1228,8 @@ impl MatchStore {
                         place_sum: 0,
                         top4: 0,
                         top1: 0,
+                        // IR-B-06：Duo 英雄表按前二判胜
+                        top2: duo.then_some(0),
                     }
                 });
                 hero.games += 1;
@@ -1236,6 +1238,11 @@ impl MatchStore {
                     hero.place_sum += place;
                     if place <= 4 {
                         hero.top4 += 1;
+                    }
+                    if place <= 2 {
+                        if let Some(top2) = hero.top2.as_mut() {
+                            *top2 += 1;
+                        }
                     }
                     if place == 1 {
                         hero.top1 += 1;
@@ -2438,6 +2445,9 @@ mod tests {
         assert_eq!(duo.top2, Some(1), "Duo 以前二为胜");
         assert_eq!(duo.places, Some(vec![0, 1, 0, 1]));
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].games, 2);
+        // IR-B-06：Duo 英雄表的前二场次（单人英雄不填）
+        assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].top2, Some(1));
+        assert_eq!(summary.bg.heroes["TB_BaconShop_HERO_49"].top2, None);
     }
 
     /// WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选（同一个缓存键）；筛选范围里没有调度记录时缺省。

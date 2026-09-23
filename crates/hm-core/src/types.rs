@@ -3443,6 +3443,9 @@ contract! {
         pub place_sum: i64,
         pub top4: i64,
         pub top1: i64,
+        /// IR-B-06：前二的场次（只在 Duo 桶的英雄里填，Duo 以前二为胜）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub top2: Option<i64>,
     }
 }
 

@@ -1547,5 +1547,10 @@
   "matches.session.title": "今日会话回顾",
   "matches.session.solo": "单人",
   "matches.session.duo": "双人（Duo）",
-  "matches.session.ratingDelta": "MMR 变化"
+  "matches.session.ratingDelta": "MMR 变化",
+  "session.metric.duoAvg": "Duo 场均名次",
+  "session.metric.duoTop2": "Duo 前二率",
+  "session.metric.duoTop1": "Duo 第一率",
+  "status.memReader.bgDuosRating": "Duo 战棋分 {n}",
+  "matches.bgAvgPlaceDuo": "双人（Duo）场均名次（没有单人局）"
 }

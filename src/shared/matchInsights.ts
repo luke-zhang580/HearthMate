@@ -6,7 +6,7 @@
  * 这里只处理一局记录本身。
  */
 import { isBattlegroundsType } from './matches.js';
-import type { MatchMulligan, MulliganAdvice } from './types.js';
+import type { MatchMulligan, MatchSummary, MulliganAdvice } from './types.js';
 
 /** 起手里一张牌的调度决策（同名多张按顺序逐张判定：换掉的张数从前往后扣） */
 export interface MulliganDecision {
@@ -124,4 +124,58 @@ export function ratingSeriesStats(
 export function signedDelta(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return '—';
   return n > 0 ? `+${n}` : String(n);
+}
+
+/**
+ * 本地已加载记录 → 一个战棋桶（形状同 `MatchSummary.bg` / `bgDuo`）：摘要还没回来时的回退（IR-B-06）。
+ * 口径同 Rust `MatchStore::summary`：`slots` = 名次档数（单人 8 / Duo 4），Duo 另记前二（桶与英雄）；
+ * 越界名次只进 placeN / placeSum、不进名次墙；英雄按基础 id 聚合（去掉 `_SKIN_*` 后缀，B3-10）。
+ */
+export function bgBucketFromRecords(
+  recs: readonly { bgPlace?: number; bgHeroCardId?: string; bgHeroName?: string }[],
+  slots: 4 | 8,
+): MatchSummary['bg'] {
+  const duo = slots === 4;
+  const places = new Array<number>(slots).fill(0);
+  const heroes: MatchSummary['bg']['heroes'] = {};
+  let games = 0;
+  let placeN = 0;
+  let placeSum = 0;
+  let top4 = 0;
+  let top2 = 0;
+  let top1 = 0;
+  for (const m of recs) {
+    games++;
+    const place = m.bgPlace != null && Number.isFinite(m.bgPlace) ? m.bgPlace : null;
+    if (place != null) {
+      placeN++;
+      placeSum += place;
+      if (place <= 4) top4++;
+      if (place <= 2) top2++;
+      if (place === 1) top1++;
+      if (Number.isInteger(place) && place >= 1 && place <= slots) {
+        places[place - 1] = (places[place - 1] ?? 0) + 1;
+      }
+    }
+    const rawId = m.bgHeroCardId;
+    if (!rawId) continue;
+    const id = rawId.replace(/_SKIN_.+$/, '');
+    let hero = heroes[id];
+    if (!hero) {
+      hero = { name: m.bgHeroName || id, games: 0, placeN: 0, placeSum: 0, top4: 0, top1: 0 };
+      if (duo) hero.top2 = 0;
+      heroes[id] = hero;
+    }
+    hero.games++;
+    if (place != null) {
+      hero.placeN++;
+      hero.placeSum += place;
+      if (place <= 4) hero.top4++;
+      if (duo && place <= 2) hero.top2 = (hero.top2 ?? 0) + 1;
+      if (place === 1) hero.top1++;
+    }
+  }
+  const bucket: MatchSummary['bg'] = { games, placeN, placeSum, top4, top1, places, heroes };
+  if (duo) bucket.top2 = top2;
+  return bucket;
 }

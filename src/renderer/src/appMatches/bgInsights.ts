@@ -68,7 +68,36 @@ function buildPlaceWall(counts: readonly number[], winCut: number): HTMLElement 
   return wall;
 }
 
-/** 战棋统计卡里的 Duo 汇总：4 队、名次 1–4、以前二为胜（B3-11）；没有 Duo 局时隐藏 */
+/** Duo 英雄表：英雄 / 场次 / 场均 / 前二率 / 第一率（IR-B-06；前二来自桶里英雄的 top2） */
+function renderDuoHeroes(duo: BgBucket): void {
+  const body = q('#matches-bg-duo-heroes-body');
+  if (!body) return;
+  body.replaceChildren();
+  const rows = Object.values(duo.heroes).sort((a, b) => b.games - a.games);
+  for (const h of rows) {
+    const tr = document.createElement('tr');
+    const cell = (value: string, num = false): HTMLTableCellElement => {
+      const td = document.createElement('td');
+      td.textContent = value;
+      setTip(td, value);
+      if (num) td.className = 'num';
+      return td;
+    };
+    tr.append(
+      cell(h.name),
+      cell(String(h.games), true),
+      cell(h.placeN ? (h.placeSum / h.placeN).toFixed(1) : '—', true),
+      cell(pctText(h.top2, h.placeN), true),
+      cell(pctText(h.top1, h.placeN), true),
+    );
+    body.append(tr);
+  }
+}
+
+/**
+ * 战棋统计卡里的 Duo 汇总：4 队、名次 1–4、以前二为胜（B3-11）；没有 Duo 局时隐藏。
+ * `duo` 是摘要的 `bgDuo`，摘要未到时由调用方按本地记录算（shared/matchInsights.bgBucketFromRecords）。
+ */
 export function renderBgDuoOverview(duo: BgBucket | undefined): void {
   const block = q('#matches-bg-duo');
   const host = q('#matches-bg-duo-overview');
@@ -76,6 +105,7 @@ export function renderBgDuoOverview(duo: BgBucket | undefined): void {
   host.replaceChildren();
   if (!duo || !duo.games) {
     block.classList.add('hidden');
+    q('#matches-bg-duo-heroes-body')?.replaceChildren();
     return;
   }
   block.classList.remove('hidden');
@@ -90,6 +120,7 @@ export function renderBgDuoOverview(duo: BgBucket | undefined): void {
   if (places && places.length === 4 && places.some((x) => x > 0)) {
     host.append(buildPlaceWall(places, 2));
   }
+  renderDuoHeroes(duo);
 }
 
 /** 一条 MMR 曲线；点数不足两个时隐藏并返回 false */

@@ -219,7 +219,8 @@ function renderMatchMetrics(wl: {
 /** 结果列：胜 / 负 / 平永远带字（§3.6）；战棋写名次，第 1 名加星 */
 function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean): void {
   if (isBg && m.bgPlace != null) {
-    td.className = placeResultClass(m.bgPlace);
+    // Duo 以前二为胜（IR-B-06 / G1c-02）：第 3 / 4 名不再按单人口径染成胜
+    td.className = placeResultClass(m.bgPlace, m.gameType);
     if (m.bgPlace === 1) td.append(icon('i-star-f', 'ic sm'));
     td.append(fmt('matches.bgPlace', { n: m.bgPlace }));
     return;

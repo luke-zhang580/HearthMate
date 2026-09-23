@@ -61,7 +61,7 @@ import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
-import { renderSessionStrip } from './ui/sessionStrip.js';
+import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
@@ -687,7 +687,11 @@ function renderStatusHero(health: HealthCounts): void {
 /** 今日会话指标条（§5.2 ④）：首格 W-L 大数 + 副行场数，三个 mini 格无数据写「—」（ui/sessionStrip） */
 function renderSessionMetrics(): void {
   if (!state) return;
-  renderSessionStrip(state.settings.showSession ? (state.session ?? null) : null);
+  // IR-B-06：两桶都有时按当前对局的 GameType 选单人 / Duo 桶
+  renderSessionStrip(
+    state.settings.showSession ? (state.session ?? null) : null,
+    state.game.gameType,
+  );
 }
 
 /** 侧栏健康胶囊 / 就绪进度（§5.1）：旅程未完成时胶囊让位给 `.readiness` */
@@ -1198,6 +1202,8 @@ function renderStatus(): void {
     relatedErr: state.cardsDb.relatedError?.message,
     processErr: state.hs.processDetectionError ?? false,
     session: state.session,
+    // IR-B-06：今日会话三格与「战棋分」按当前对局的 GameType 选单人 / Duo 桶
+    gameType: state.game.gameType ?? '',
     obsForeign: state.hs.obsForeignRecording ?? false,
     cloudDegraded: state.cloud?.degraded ?? false,
     archetypesStale: state.cloud?.archetypesStale ?? false,
@@ -1529,8 +1535,9 @@ function renderStatus(): void {
       // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
       const rankLine = rankDetailText(mr.rankDetail);
       if (rankLine) bits.push(rankLine);
-      if (typeof mr.bgRating === 'number')
-        bits.push(fmt('status.memReader.bgRating', { n: mr.bgRating }));
+      // IR-B-06：Duo 局写 Duo 分（侧车 bgDuosRating），其余写单人分
+      const bgRatingLine = memBgRatingText(mr, state.game.gameType);
+      if (bgRatingLine) bits.push(bgRatingLine);
       if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
       // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
       if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));

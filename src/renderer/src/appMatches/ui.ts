@@ -7,6 +7,7 @@
 import { svgIcon } from '../shared/dom.js';
 import { fmt } from '../shared/i18n.js';
 import { wrTone } from '../shared/format.js';
+import { isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
 
 /** 样本量阈值（§3.6）：<200 叠 ○ +「样本 n」，数值本身不变灰（§4.2） */
 export const SAMPLE_MIN = 200;
@@ -59,9 +60,13 @@ export function placeShape(avg: number): ShapeTone {
   return 'neutral';
 }
 
-/** 战棋单局名次：1–4 ok / 5–8 err（§3.6） */
-export function placeResultClass(place: number): string {
-  return place <= 4 ? 'res-win' : 'res-loss';
+/**
+ * 战棋单局名次：单人 1–4 ok / 5–8 err（§3.6）；Duo 只有 4 队、以前二为胜，1–2 ok / 3–4 err
+ * （与 Rust 结算 `tracker/match_.rs` 的胜负口径一致，IR-B-06 / G1c-02）。
+ */
+export function placeResultClass(place: number, gameType?: string): string {
+  const winCut = isBattlegroundsDuoType(gameType) ? 2 : 4;
+  return place <= winCut ? 'res-win' : 'res-loss';
 }
 
 /** 胜 / 负 / 平结果列类（§3.6，永远带字） */

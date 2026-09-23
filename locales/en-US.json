@@ -1547,5 +1547,10 @@
   "matches.session.title": "Today's session review",
   "matches.session.solo": "Solo",
   "matches.session.duo": "Duos",
-  "matches.session.ratingDelta": "MMR change"
+  "matches.session.ratingDelta": "MMR change",
+  "session.metric.duoAvg": "Duos avg place",
+  "session.metric.duoTop2": "Duos top 2",
+  "session.metric.duoTop1": "Duos first",
+  "status.memReader.bgDuosRating": "Duos BG {n}",
+  "matches.bgAvgPlaceDuo": "Duos avg place (no solo games)"
 }

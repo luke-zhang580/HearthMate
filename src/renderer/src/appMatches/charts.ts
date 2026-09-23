@@ -16,7 +16,7 @@ import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 import { buildSparkline } from './sparkline.js';
 import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
-import { isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
+import { bgBucketFromRecords, isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
@@ -210,7 +210,7 @@ export function isBattlegroundsMatch(m: MatchRecord): boolean {
  * 指标卡④ 战棋场均名次（§5.5）。无战棋数据写「—」+ `.value.empty`，
  * **不再 display:none**：四格指标卡不能塌成三格。
  */
-function renderBgAvgMetric(avg: number | null): void {
+function renderBgAvgMetric(avg: number | null, duo = false): void {
   const el = q('#matches-bg-avg');
   if (!el) return;
   el.replaceChildren();
@@ -223,7 +223,7 @@ function renderBgAvgMetric(avg: number | null): void {
   // ≤3.5 ok / ≥5 err / 其余中（§3.6）
   el.className = `value shape ${placeShape(avg)}`;
   el.textContent = avg.toFixed(1);
-  setTip(el, t('matches.bgAvgPlace'));
+  setTip(el, t(duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
 }
 
 /** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态） */
@@ -235,13 +235,24 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const bgRecs = allBgRecs.filter((m) => !isBattlegroundsDuoType(m.gameType));
   const bgSummary = summary?.bg;
   const bgGames = bgSummary?.games ?? bgRecs.length;
-  const duoGames = summary?.bgDuo?.games ?? 0;
+  // IR-B-06：Duo 桶——摘要有就用摘要（全量），摘要未到时按本地已加载的 Duo 记录算
+  const duoBucket = summary
+    ? summary.bgDuo
+    : bgBucketFromRecords(
+        allBgRecs.filter((m) => isBattlegroundsDuoType(m.gameType)),
+        4,
+      );
+  const duoGames = duoBucket?.games ?? 0;
   const modeIsNonBg = !!mode && !isBattlegroundsType(mode); // bgStatsShouldShow
   const withPlace = bgRecs.filter((m) => m.bgPlace != null);
   const n = bgSummary?.placeN ?? withPlace.length;
   const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
   const avgPlace = n ? placeSum / n : 0;
-  renderBgAvgMetric(!bgGames || modeIsNonBg || !n ? null : avgPlace);
+  // 指标卡④：有单人局写单人场均；只打 Duo 时写 Duo 场均（提示里注明，IR-B-06），不再恒「—」
+  const duoN = duoBucket?.placeN ?? 0;
+  if (modeIsNonBg || (!n && !duoN)) renderBgAvgMetric(null);
+  else if (n) renderBgAvgMetric(avgPlace);
+  else renderBgAvgMetric((duoBucket?.placeSum ?? 0) / duoN, true);
   if (!wrap) return;
   // 显隐走 .hidden 类：初始态写在 HTML 的 class 上（CSP 去掉 'unsafe-inline' 后不再有内联 style，D1-19）
   if ((!bgGames && !duoGames) || modeIsNonBg) {
@@ -250,7 +261,7 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   }
   wrap.classList.remove('hidden');
   // WP-4B：Duo 汇总（B3-11 已进摘要，这里补展示）与单人 / Duo 两条 MMR 曲线（F1-04）
-  renderBgDuoOverview(summary?.bgDuo);
+  renderBgDuoOverview(duoBucket);
   renderBgRatingCurves(allBgRecs);
 
   const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
