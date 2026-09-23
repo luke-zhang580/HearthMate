@@ -887,6 +887,12 @@ mod tests {
             "note": "n", "bgPlace": 3, "bgHeroCardId": "H", "bgHeroName": "h", "bgRating": 6000,
             "bgLastCombat": { "mine": [{ "cardId": "M", "atk": 1, "health": 1 }], "opp": [] },
             "rank": { "league": 5, "stars": 3 }, "coinPlay": "coin",
+            "oppArchetype": { "id": "aggro", "cloudId": 7, "confidence": 0.5 },
+            "mulligan": {
+                "initial": [{ "cardId": "A", "name": "a", "advice": "keep" }],
+                "replaced": [], "final": [{ "cardId": "A", "name": "a" }], "coin": true,
+            },
+            "bgOfferPicks": [{ "kind": "trinket", "offered": ["T1", "T2"], "chosen": "T1" }],
         })
     }
 
