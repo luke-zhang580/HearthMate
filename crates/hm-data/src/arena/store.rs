@@ -12,6 +12,9 @@
 //! 写出用 `JSON.stringify({runs}, null, 1)`。**读**兼容两种根：新版 `{runs: [...]}`
 //! 与旧版**裸数组** `[...]`——升级零迁移正是靠这一条。
 //!
+//! 同目录另有本机「传说 → 组卡」表 `arena-packages.json`（WP-4D，[`super::packages`]）：
+//! 由本存储持有、共用这把锁与写盘防抖，但**单独成文件**，`arena.json` 的格式不动。
+//!
 //! # 轮次状态机
 //!
 //! ```text
@@ -74,6 +77,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::deck_sync::{deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode};
+use super::packages::{arena_package_book_file, ArenaPackageBook, ArenaPackageIndex};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{
@@ -341,6 +345,8 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     live_offer: Option<ArenaOfferVM>,
+    /// 本机「传说 → 组卡」表（WP-4D，F1-06 c）：`arena-packages.json`，与 `arena.json` 分开落盘。
+    packages: ArenaPackageBook,
     id_seq: u64,
     /// 最近一次 `clear_completed_runs` 的备份失败原因（TS `lastClearError`）。
     pub last_clear_error: Option<String>,
@@ -376,6 +382,11 @@ impl ArenaStore {
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
             live_offer: None,
+            packages: ArenaPackageBook::open(
+                &arena_package_book_file(file),
+                opts.clock,
+                opts.persist_debounce_ms,
+            ),
             id_seq: 0,
             last_clear_error: None,
         };
@@ -564,10 +575,12 @@ impl ArenaStore {
         self.issue_list.retain(|item| item.kind != kind);
     }
 
-    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）。
+    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）；含「传说 → 组卡」表的（WP-4D）。
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
-        self.issue_list.clone()
+        let mut out = self.issue_list.clone();
+        out.extend(self.packages.issues());
+        out
     }
 
     /* ─────────────────────────── 读接口 ─────────────────────────── */
@@ -612,6 +625,25 @@ impl ArenaStore {
     /// 写入直播三选一（TS `setLiveOffer`）；不落盘。
     pub fn set_live_offer(&mut self, offer: Option<ArenaOfferVM>) {
         self.live_offer = offer;
+    }
+
+    /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
+    ///
+    /// 返回表是否有变化；落盘跟随本存储的防抖（防抖 0 即写，否则等 [`ArenaStore::flush`]）。
+    pub fn learn_packages(&mut self, choices: &[String], packages: &[Vec<String>]) -> bool {
+        self.packages.learn(choices, packages)
+    }
+
+    /// 「传说 → 组卡」表的查表索引（状态帧每拍取一次，`Arc` 克隆）。
+    #[must_use]
+    pub fn package_index(&self) -> Arc<ArenaPackageIndex> {
+        self.packages.index()
+    }
+
+    /// 「传说 → 组卡」表本体（只读）。
+    #[must_use]
+    pub fn package_book(&self) -> &ArenaPackageBook {
+        &self.packages
     }
 
     /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`（TS `runForMatchTs`）。
@@ -1531,14 +1563,13 @@ impl ArenaStore {
         removed
     }
 
-    /// 立即同步写盘并结算所有缓冲（TS `flush`）。
+    /// 立即同步写盘并结算所有缓冲（TS `flush`）；「传说 → 组卡」表一并落盘（WP-4D）。
     pub fn flush(&mut self) -> bool {
         self.commit_legendary_browse();
         self.finish_contains();
-        if !self.dirty {
-            return true;
-        }
-        self.write_now()
+        let runs_ok = if self.dirty { self.write_now() } else { true };
+        let packages_ok = self.packages.flush();
+        runs_ok && packages_ok
     }
 
     /// 冲刷并释放（TS `dispose`）。Rust 侧 [`Drop`] 也会做同样的事。
@@ -1546,10 +1577,10 @@ impl ArenaStore {
         self.flush();
     }
 
-    /// 是否有未落盘的改动。
+    /// 是否有未落盘的改动（含「传说 → 组卡」表，WP-4D）。
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.packages.is_dirty()
     }
 
     fn persist(&mut self) {
@@ -2033,5 +2064,67 @@ mod tests {
         assert_eq!(store.list().len(), 1);
         assert!(arena_pre_clear_backup_file(&file, 1_789_819_200_000).exists());
         assert!(store.last_clear_error.is_none());
+    }
+
+    /// WP-4D（F1-06 c）R2：旧存档（裸数组 `arena.json`）照读；「传说 → 组卡」表单独成文件，
+    /// 学到之后 `arena.json` 字节不动；防抖非 0 时表的改动计入 `is_dirty`、随 `flush` 落盘；重开读得回来。
+    #[test]
+    fn package_book_lives_next_to_arena_json_without_touching_it() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let legacy = r#"[{"id":"r1","startTs":1,"picks":[{"cardId":"CS2_029","name":"火球术"}]}]"#;
+        std::fs::write(&file, legacy).expect("写旧档");
+        let mut store = ArenaStore::open(
+            &file,
+            ArenaStoreOptions {
+                persist_debounce_ms: 250,
+                ..opts()
+            },
+        );
+        assert_eq!(store.list().len(), 1);
+        assert!(store.package_index().is_empty(), "缺表文件 = 空表");
+        assert!(!store.is_dirty());
+        let choices: Vec<String> = vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()];
+        let packages = vec![vec!["A_1".to_string(), "A_2".to_string()], vec![], vec![]];
+        assert!(store.learn_packages(&choices, &packages));
+        assert!(
+            store.is_dirty(),
+            "表的改动计入 is_dirty，写盘循环才会冲刷它"
+        );
+        assert!(
+            !store.learn_packages(&choices, &packages),
+            "同一帧重读不算变化"
+        );
+        assert!(store.flush());
+        assert!(!store.is_dirty());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读"),
+            legacy,
+            "arena.json 不因学表重写"
+        );
+        assert!(dir.path().join("arena-packages.json").exists());
+        assert!(store.issues().is_empty());
+        drop(store);
+        let reopened = ArenaStore::open(&file, opts());
+        assert_eq!(
+            reopened.package_index().members_of("LEG_A"),
+            Some(&["A_1".to_string(), "A_2".to_string()][..])
+        );
+        assert_eq!(reopened.list().len(), 1);
+    }
+
+    /// WP-4D：表文件坏了只影响表本身——`arena.json` 照常读写，问题并进 `issues()`。
+    #[test]
+    fn corrupt_package_book_is_reported_through_arena_issues() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(dir.path().join("arena-packages.json"), "[1,2").expect("写坏表");
+        let mut store = ArenaStore::open(&file, opts());
+        let issues = store.issues();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, StoreIssueKind::Corrupt);
+        assert_eq!(issues[0].store, StoreKind::Arena);
+        store.begin_run(Some("draft:1"), Some(100), false);
+        assert!(file.exists(), "arena.json 照常落盘");
     }
 }

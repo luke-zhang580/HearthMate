@@ -194,6 +194,8 @@ roundtrip_default!(
     ArenaDeckEntry,
     ArenaOfferCard,
     ArenaOfferVM,
+    // WP-4D（F1-06）
+    ArenaPackageHintVM,
     ArenaPick,
     // WP-4D（F1-06）
     ArenaRedraftCardVM,

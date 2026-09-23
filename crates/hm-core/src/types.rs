@@ -526,6 +526,11 @@ contract! {
         pub history: Option<OppHistoryVM>,
         /// 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
         pub deck_known: Vec<DeckKnownCardVM>,
+        // ── WP-4D（F1-06 c） ──
+        /// 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌。
+        /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
     }
 }
 
@@ -3712,6 +3717,21 @@ contract! {
         pub stats_mode: Option<ArenaStatsMode>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stats_context: Option<ArenaStatContext>,
+    }
+}
+
+contract! {
+    /// 对手传说组提示（`OppVM.arenaPackageHints` 的元素；WP-4D，F1-06 c）。
+    ///
+    /// 「传说 → 组卡」表是本机从选秀候选里累积的（`arena-packages.json`），覆盖率随使用增长，
+    /// 界面标「本机学习」；对手未必带齐整组，只是「可能还有」。
+    pub struct ArenaPackageHintVM {
+        /// 传说组面卡（选秀三选一里的那张传说）
+        pub face: CardLiteVM,
+        /// 本局对手已打出的同组牌（触发这条提示的那几张）
+        pub played: Vec<CardLiteVM>,
+        /// 同组里对手还没打出的牌
+        pub rest: Vec<CardLiteVM>,
     }
 }
 

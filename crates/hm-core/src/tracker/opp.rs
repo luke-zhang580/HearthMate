@@ -373,6 +373,8 @@ impl Tracker {
             archetype,
             guess: guess.filter(|g| !g.is_empty()),
             history: None,
+            // 本机「传说 → 组卡」表在 hm-app（WP-4D），由 `attach_arena_package_hints` 叠加
+            arena_package_hints: None,
         }
     }
 

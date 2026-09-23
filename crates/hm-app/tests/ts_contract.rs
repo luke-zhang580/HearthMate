@@ -173,6 +173,7 @@ fn exported_types() -> Vec<Exported> {
         SimMinion,
         StoreIssue,
         // ── WP-4D（F1-06）：地下竞技场辅助 ──
+        ArenaPackageHintVM,
         ArenaRedraftCardVM,
         ArenaRedraftVM,
         // ── 由 TS 内联对象 / 交叉类型提升而来的具名结构体（TS 侧没有同名接口） ──

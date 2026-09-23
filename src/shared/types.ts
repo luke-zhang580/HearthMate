@@ -216,6 +216,12 @@ export interface OppVM {
    * 与 deck（导入卡组剩余推算）独立——即便没导入卡组码也可能有已知牌。
    */
   deckKnown: DeckKnownCardVM[];
+  // ── WP-4D（F1-06 c） ──
+  /**
+   * 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌（本机学习，
+   * 对手未必带齐整组）。非竞技场 / 没有命中时缺省。
+   */
+  arenaPackageHints?: ArenaPackageHintVM[];
 }
 
 export interface SecretCardVM {
@@ -1975,4 +1981,17 @@ export interface ArenaRedraftVM {
   replaceN: number;
   statsMode?: 'normal' | 'underground';
   statsContext?: ArenaStatContext;
+}
+
+/**
+ * 对手传说组提示（OppVM.arenaPackageHints 的元素）。「传说 → 组卡」表是本机从选秀候选里累积的
+ * （arena-packages.json），覆盖率随使用增长，界面标「本机学习」。
+ */
+export interface ArenaPackageHintVM {
+  /** 传说组面卡（选秀三选一里的那张传说） */
+  face: CardLiteVM;
+  /** 本局对手已打出的同组牌（触发这条提示的那几张） */
+  played: CardLiteVM[];
+  /** 同组里对手还没打出的牌 */
+  rest: CardLiteVM[];
 }
