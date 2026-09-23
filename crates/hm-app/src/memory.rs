@@ -10,7 +10,10 @@
 //! - 150 ms 采样（[`crate::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
 //!   `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`；
 //! - 变化时换算成 DIP 存进 [`crate::context::Ctx::hs_window_vm`]，并按内容指纹缓存
-//!   （M2：`updatedAt` 只在内容真变时推进，否则 `state` 指纹每帧变 → 广播风暴）；
+//!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（C1-12：状态页「请改无边框窗口」
+//!   与对手手牌标记层「未跟窗」不能停在旧值等下一次无关广播）；
+//! - 没变的那些拍只刷新新鲜度，`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整
+//!   （C1-12：原样刷新的话热帧指纹每 150 ms 一变，广播去重整个失效）；
 //! - 随后刷新悬浮层几何与显隐。
 //!
 //! 内存读取那一半（场景 / 段位 / 战棋分 / 竞技场候选 / 悬停卡 / 商店 / 部落）由
@@ -42,6 +45,16 @@ use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
 use crate::policy;
+
+/// `hs.hsWindow.updatedAt` 的取整粒度（C1-12，同 `loopHealth.lastTickAt` 的做法）。
+///
+/// 新鲜度判定是 15 s（[`policy::HS_WINDOW_STALE_MS`]），取整后实际容忍 10–15 s，够用；
+/// 而热帧指纹最多每 5 s 因它变一次。
+pub const HS_WINDOW_STAMP_BUCKET_MS: i64 = 5_000;
+
+fn hs_window_stamp(now: i64) -> i64 {
+    now - now.rem_euclid(HS_WINDOW_STAMP_BUCKET_MS)
+}
 
 /// 起跟窗采样线程。`memoryReaderEnabled` 关掉时线程照常在，只是每拍什么都不做
 /// ——这样用户在设置页来回扳开关不会反复起线程。
@@ -92,6 +105,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         if had {
             tracker.reset();
             crate::overlay::update_overlay_visibility(handle);
+            crate::app::broadcast(handle);
         }
         return;
     }
@@ -119,6 +133,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         if had {
             tracker.reset();
             crate::overlay::update_overlay_visibility(handle);
+            crate::app::broadcast(handle);
         }
         return;
     };
@@ -137,24 +152,40 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     // 窗口帧自带 GetDpiForWindow 结果；跨显示器时必须按炉石窗口自己的 DPI
     // 投影状态，不能沿用 overlay 尚未移动前所在显示器的 scale factor。
     let scale = hs_window_scale_factor(&frame, overlay_scale_factor(handle));
-    ctx.with(|c| {
-        let key = policy::hs_window_fingerprint(Some(&frame));
-        if key != c.hs_window_key {
-            c.hs_window_key = key;
-            c.hs_window_vm = policy::hs_window_to_vm(
-                Some(&frame),
-                |r| hm_core::types::DipRect {
-                    x: r.x / scale,
-                    y: r.y / scale,
-                    width: r.width / scale,
-                    height: r.height / scale,
-                },
-                now,
-            );
-        }
-        c.hs_window = Some(frame);
-    });
+    let changed = ctx.with(|c| apply_window_frame(c, frame, scale, now));
     crate::overlay::update_overlay_visibility(handle);
+    if changed {
+        // 窗口真变了（移动 / 缩放 / 前后台 / 全屏切换）：推一帧（C1-12）
+        crate::app::broadcast(handle);
+    }
+}
+
+/// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`，C1-12）。
+///
+/// 几何按内容指纹缓存（M2），`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整。
+pub(crate) fn apply_window_frame(
+    c: &mut crate::context::Ctx,
+    frame: hm_memory::protocol::HsWindow,
+    scale: f64,
+    now: i64,
+) -> bool {
+    let key = policy::hs_window_fingerprint(Some(&frame));
+    let changed = key != c.hs_window_key;
+    if changed {
+        c.hs_window_key = key;
+        c.hs_window_vm = policy::hs_window_to_vm(
+            Some(&frame),
+            |r| hm_core::types::DipRect {
+                x: r.x / scale,
+                y: r.y / scale,
+                width: r.width / scale,
+                height: r.height / scale,
+            },
+            hs_window_stamp(now),
+        );
+    }
+    c.hs_window = Some(frame);
+    changed
 }
 
 /// 悬浮层所在显示器的缩放系数（物理 → 逻辑）。读不到按 1.0。
@@ -177,7 +208,7 @@ fn hs_window_scale_factor(frame: &hm_memory::protocol::HsWindow, fallback: f64) 
 
 fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now: i64) {
     if let Some(vm) = vm {
-        vm.updated_at = now;
+        vm.updated_at = hs_window_stamp(now);
     }
 }
 
@@ -638,8 +669,8 @@ pub fn sync_memory_reader(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        arena_deck_fingerprint, expand_slots, hs_window_scale_factor, pick_arena_memory_deck,
-        refresh_hs_window_timestamp,
+        apply_window_frame, arena_deck_fingerprint, expand_slots, hs_window_scale_factor,
+        pick_arena_memory_deck, refresh_hs_window_timestamp,
     };
     use crate::policy::{hs_window_fingerprint, hs_window_to_vm};
     use hm_core::types::ArenaMode;
@@ -670,6 +701,72 @@ mod tests {
         frame.dpi = None;
         assert_eq!(hs_window_scale_factor(&frame, 1.25), 1.25);
         assert_eq!(hs_window_scale_factor(&frame, 0.0), 1.0);
+    }
+
+    /// C1-12：窗口没变时每拍刷新 `updatedAt`（150 ms）会让热帧指纹每拍都变，广播去重在生产里
+    /// 整个失效；按 5 s 取整后同一窗口内的连续采样指纹不变，而 15 s 的新鲜度判定仍然成立。
+    #[test]
+    fn unchanged_window_poll_stamp_is_bucketed() {
+        let mut vm = Some(hm_core::types::HsWindowVM {
+            updated_at: 0,
+            ..hm_core::types::HsWindowVM::default()
+        });
+        refresh_hs_window_timestamp(&mut vm, 20_150);
+        let a = vm.as_ref().map(|v| v.updated_at);
+        refresh_hs_window_timestamp(&mut vm, 20_300);
+        let b = vm.as_ref().map(|v| v.updated_at);
+        assert_eq!(a, b, "同一 5 s 桶里连续两拍，updatedAt 不得变化");
+        assert_eq!(a, Some(20_000));
+        refresh_hs_window_timestamp(&mut vm, 25_010);
+        assert_eq!(vm.as_ref().map(|v| v.updated_at), Some(25_000));
+        // 新鲜度（15 s）在取整后照样成立
+        assert!(crate::policy::hs_window_fresh(
+            vm.as_ref(),
+            25_010 + 9_000,
+            crate::policy::HS_WINDOW_STALE_MS
+        ));
+    }
+
+    /// C1-12：跟窗一拍里窗口指纹变了要让调用方广播（状态页「请改无边框窗口」、对手手牌
+    /// 标记层「未跟窗」不再停在旧值）；指纹没变不广播。
+    #[test]
+    fn window_fingerprint_change_asks_for_a_broadcast() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = crate::context::test_context(dir.path());
+        let frame = HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1600,
+                h: 900,
+            }),
+            ts: 1,
+            ..HsWindow::default()
+        };
+        assert!(app.with(|c| apply_window_frame(c, frame.clone(), 1.0, 10_000)));
+        let same = HsWindow {
+            ts: 2,
+            ..frame.clone()
+        };
+        assert!(
+            !app.with(|c| apply_window_frame(c, same, 1.0, 10_150)),
+            "只有 ts 变了：指纹不变，不广播"
+        );
+        let bigger = HsWindow {
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            }),
+            ts: 3,
+            ..frame
+        };
+        assert!(app.with(|c| apply_window_frame(c, bigger, 1.0, 10_300)));
+        let vm = app.with(|c| c.hs_window_vm.clone()).expect("有 VM");
+        assert_eq!(vm.updated_at, 10_000, "updatedAt 也按 5 s 取整");
+        assert!((vm.client.width - 1920.0).abs() < f64::EPSILON);
     }
 
     #[test]
