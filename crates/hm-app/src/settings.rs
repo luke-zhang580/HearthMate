@@ -1296,6 +1296,12 @@ pub struct SettingsStore {
     revision: u64,
     /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
     redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
+    /// 加载时 `settings.json` 是否不存在（全新安装 / 被清空重建）。
+    ///
+    /// IR-D-05：`data` 在 `load()` 里先铺 `default_settings_map()`（`lang` 非空）再叠盘上的值，
+    /// 所以 `text("lang").is_empty()` 恒为假，靠它判断「要不要按系统 locale 落一次语言」
+    /// 是死代码。改用这个在构造时就定死的标志。
+    is_fresh: bool,
 }
 
 impl SettingsStore {
@@ -1335,6 +1341,7 @@ impl SettingsStore {
             deferred_pending: false,
             revision: 1,
             redacted_memo: None,
+            is_fresh: fresh,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
         let migrated = migrate_stored_settings(&loaded);
@@ -1521,6 +1528,12 @@ impl SettingsStore {
     #[must_use]
     pub fn secret_migration_pending(&self) -> bool {
         self.secret_migration_pending
+    }
+
+    /// 加载时 `settings.json` 是否不存在（全新安装）；已有文件时恒为 false（IR-D-05）。
+    #[must_use]
+    pub fn fresh(&self) -> bool {
+        self.is_fresh
     }
 
     /// 密钥后端名（进诊断包）。
@@ -2413,6 +2426,25 @@ mod tests {
         assert_eq!(v["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
         assert_eq!(v["minimizeToTray"], json!(true), "2026-09-19 缺省翻到 true");
         assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
+    }
+
+    /// IR-D-05：`fresh()` 必须按「加载时文件是否存在」定死，不能用 `text("lang").is_empty()`
+    /// 代替——`data` 在 `load()` 里先铺 `default_settings_map()`（lang 非空），叠盘上的值后
+    /// 那个判断恒为假，用它来判断「是不是全新安装」是死代码（app.rs 的 IR-D-05 修复正是踩了
+    /// 这个坑）。
+    #[test]
+    fn fresh_reflects_whether_settings_file_existed_before_load() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = store_in(dir.path());
+        assert!(s.fresh(), "settings.json 加载前不存在，必须是 fresh");
+        assert!(
+            !s.text("lang").is_empty(),
+            "默认值铺底后 lang 永远非空——不能拿它判断是不是全新安装"
+        );
+
+        // load() 已经把默认值落盘；同一个文件再 load 一次就不该再是 fresh
+        let s2 = store_in(dir.path());
+        assert!(!s2.fresh(), "文件已存在，不该再被当成全新安装");
     }
 
     #[test]

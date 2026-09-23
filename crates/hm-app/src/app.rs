@@ -161,6 +161,29 @@ fn pick_os_locale(platform: Option<String>, env: impl Fn(&str) -> Option<String>
     "en-US".to_string()
 }
 
+/// 全新安装时按系统 locale 落一次界面语言（TS `defaultSettings(osLocale)`）；已有设置文件
+/// 时什么都不做。
+///
+/// IR-D-05：此前用 `settings.text("lang").is_empty()` 判断「是不是全新安装」，但
+/// `SettingsStore::load` 已经先用 `default_settings_map()`（`lang` 落 `zh-CN`，非空）铺底，
+/// 这个条件恒为假，分支从未执行过——不管系统 locale 是什么，界面永远是中文。改用
+/// `SettingsStore::fresh()`（在 `load()` 构造时就按「文件是否存在」定死，不受默认值铺底
+/// 影响）。抽成独立函数是为了能在不起完整 `boot()` 的情况下单测这条判断本身。
+fn apply_fresh_install_lang(settings: &mut SettingsStore, os_locale: &str) {
+    if !settings.fresh() {
+        return;
+    }
+    let mut patch = Map::new();
+    patch.insert(
+        "lang".to_string(),
+        Value::from(crate::settings::default_lang_for_locale(os_locale)),
+    );
+    // C3-12：写不进去照样按内存里的语言跑，但要留痕
+    if let Err(e) = settings.set(&patch) {
+        tracing::warn!("[boot] 首装语言写入设置失败：{e}");
+    }
+}
+
 /// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
 pub fn boot(app: &AppHandle, smoke: bool) {
     let paths = resolve_paths(app);
@@ -186,18 +209,8 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         secrets,
         crate::logging::now_ms(),
     );
-    // 全新安装时 lang 按系统 locale 落一次（TS `defaultSettings(osLocale)`）
-    if settings.text("lang").is_empty() {
-        let mut patch = Map::new();
-        patch.insert(
-            "lang".to_string(),
-            Value::from(crate::settings::default_lang_for_locale(&os_locale())),
-        );
-        // C3-12：写不进去照样按内存里的语言跑，但要留痕
-        if let Err(e) = settings.set(&patch) {
-            tracing::warn!("[boot] 首装语言写入设置失败：{e}");
-        }
-    }
+    // 全新安装时 lang 按系统 locale 落一次（IR-D-05：见 apply_fresh_install_lang 的说明）
+    apply_fresh_install_lang(&mut settings, &os_locale());
     let lang = settings.text("lang").to_string();
 
     // 3. i18n
@@ -2019,8 +2032,8 @@ mod drain_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        attach_store_lookups, build_hs_vm, build_state_map, os_locale, pick_os_locale,
-        portable_autostart_command, DataPlane,
+        apply_fresh_install_lang, attach_store_lookups, build_hs_vm, build_state_map, os_locale,
+        pick_os_locale, portable_autostart_command, DataPlane,
     };
     use crate::context::{Ctx, I18n, StubTracker};
     use crate::settings::{FileSecretStore, SettingsStore};
@@ -3393,5 +3406,41 @@ mod tests {
     #[test]
     fn os_locale_is_never_empty() {
         assert!(!os_locale().is_empty());
+    }
+
+    /// IR-D-05：全新安装按系统 locale 落一次语言；已有设置文件时一个字节都不改。
+    ///
+    /// 09-22 的 CR-43 把 `os_locale()` 改成读系统 API，但调用它的分支
+    /// `settings.text("lang").is_empty()` 恒为假（`SettingsStore::load` 已经用
+    /// `default_settings_map()` 把 lang 铺成非空的 zh-CN），所以从未真正生效过——不管
+    /// 系统是什么 locale，界面永远是中文。这里直接单测 `apply_fresh_install_lang` 本身。
+    #[test]
+    fn fresh_install_lang_follows_os_locale_existing_file_untouched() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+
+        // 全新安装（文件还不存在）：en-US 系统 locale → lang 落地为 en-US
+        let mut fresh = SettingsStore::load(
+            file.clone(),
+            Box::new(FileSecretStore::new(dir.path())),
+            1_700_000_000_000,
+        );
+        assert!(fresh.fresh(), "settings.json 加载前不存在，必须是 fresh");
+        apply_fresh_install_lang(&mut fresh, "en-US");
+        assert_eq!(fresh.text("lang"), "en-US");
+
+        // 上一步已经把结果落盘；同一个文件再 load 一次就不是全新安装了，不该再被改写
+        let mut existing = SettingsStore::load(
+            file,
+            Box::new(FileSecretStore::new(dir.path())),
+            1_700_000_000_001,
+        );
+        assert!(!existing.fresh(), "文件已存在，不该再被当成全新安装");
+        apply_fresh_install_lang(&mut existing, "zh-CN");
+        assert_eq!(
+            existing.text("lang"),
+            "en-US",
+            "已有设置文件时，系统 locale 再怎么变都不该覆盖用户已保存的语言"
+        );
     }
 }
