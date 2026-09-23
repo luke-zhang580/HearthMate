@@ -190,8 +190,7 @@ body.solo-panel,
 #arena-draft-stage,
 .arena-draft-stage,
 #mulligan-stage,
-.mulligan-stage,
-.overlay-host {
+.mulligan-stage {
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4)); /* 下限字面 .4 */
   --hm-row-bg: rgba(
     var(--hm-row-rgb) / calc(0.55 + 0.45 * var(--panel-alpha, 0.86))
@@ -207,10 +206,9 @@ body.solo-panel,
 
 /* ---------------------------------------------------------------------
    A' 段 · 悬浮层宿主覆盖（overlay.css :root 在真实工程里覆盖；这里用宿主标记等价）
-   用法：overlay.html 的 <html data-host="overlay">；画布里把面板放进 .overlay-host 容器亦可
+   用法：overlay.html 的 <html data-host="overlay">；独立面板窗是 body.solo-panel
    --------------------------------------------------------------------- */
 html[data-host='overlay'],
-.overlay-host,
 body.solo-panel {
   --hm-surface-rgb: 15 16 22;
 }
@@ -268,7 +266,6 @@ html[data-base='light'] {
 }
 /* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4 */
 html[data-base='light'][data-host='overlay'],
-html[data-base='light'] .overlay-host,
 html[data-base='light'] body.solo-panel {
   --hm-surface-rgb: 244 244 248;
 }
@@ -279,28 +276,14 @@ html[data-base='light'] body {
 }
 
 /* ---------------------------------------------------------------------
-   C 段 · 旧名派生（**只剩仍被 var() 引用的那些**）
+   C 段 · 旧名派生（已清空）
 
    §0.1 #2 原本写「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
-   改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。下面留着的
-   13 个仍有引用（renderShellFixes.test.ts 还锁着 --surface / --surface-hover /
-   --accent / --radius-sm 的字面声明），它们跟着引用一起走：最后一处引用改完就删。
+   改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。最后 13 个仍被
+   main.css 引用的旧名（--surface / --text / --border / --accent / --radius-sm …）
+   2026-09-23 随 D1-15 全部迁移到 --hm-* 并删除，本段只留作索引。
    被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
    --------------------------------------------------------------------- */
-:root {
-  --bg-2: var(--hm-base-elevated);
-  --surface: var(--hm-surface-1); /* 原 .05 */
-  --surface-hover: var(--hm-surface-hover);
-  --border: var(--hm-line);
-  --text: var(--hm-text);
-  --text-dim: var(--hm-text-2);
-  --text-faint: var(--hm-text-3);
-  --muted: var(--hm-text-3);
-  --accent: var(--hm-accent);
-  --green: var(--hm-ok);
-  --radius: var(--hm-radius-lg); /* 12，保持不变 */
-  --radius-sm: var(--hm-radius-md); /* 8，保持不变（否决 A 的 →6 错位） */
-}
 
 /* ---------------------------------------------------------------------
    D 段 · 基础样式 / 字体阶 / 状态六色派生 / 语义形状 / 图标
@@ -368,60 +351,18 @@ a:hover {
   animation: hm-spin 900ms linear infinite;
 } /* i-loading 匀速 900ms */
 
-/* ---- 字体阶 utility（§2.2 主窗 px 表） ---- */
-.t-metric {
-  font: 700 32px/36px var(--hm-font-num);
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-.t-metric-mini {
-  font: 600 20px/24px var(--hm-font);
-  font-variant-numeric: tabular-nums;
-}
-.t-h1 {
-  font: 600 20px/26px var(--hm-font);
-  letter-spacing: -0.02em;
-}
-.t-h2 {
-  font: 600 15px/20px var(--hm-font);
-}
-.t-h2-deck {
-  font: 600 17px/22px var(--hm-font);
-} /* 卡组页卡组名例外 */
-.t-list-title {
-  font: 600 14px/18px var(--hm-font);
-} /* .decklib-name / .match-deck-name / .arena-run-hero / 空态标题 */
-.t-h3 {
-  font: 600 13px/18px var(--hm-font);
-  letter-spacing: 0.02em;
-}
-.t-body {
-  font: 400 13px/19px var(--hm-font);
-}
-.t-control {
-  font: 500 13px/1 var(--hm-font);
-}
-.t-sub {
-  font: 400 12px/16px var(--hm-font);
-}
+/* ---- 字体阶 utility（§2.2 主窗 px 表；其余字阶从未被任何 DOM 使用，2026-09-23 D1-15 删除，
+   组件直接写 font 简写） ---- */
 .t-meta {
   font: 500 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
   text-transform: none;
 }
-.t-num {
-  font: 500 13px/1 var(--hm-font);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.t-2 {
-  color: var(--hm-text-2);
-}
 .t-3 {
   color: var(--hm-text-3);
 }
 
-/* ---- 状态六态：设置局部 --st 系列，供 .badge/.note/.toast/.banner/.dot/.form-msg 使用（§4.1） ---- */
+/* ---- 状态六态：设置局部 --st 系列，供 .badge/.note/.toast/.banner/.form-msg 使用（§4.1） ---- */
 .ok,
 [data-state='ok'] {
   --st: var(--hm-ok);
@@ -919,8 +860,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .btn.danger:hover {
   background: var(--hm-err-soft);
 }
-.btn[aria-pressed='true'],
-.btn.toggle.on {
+.btn[aria-pressed='true'] {
   background: var(--hm-accent-soft);
   color: var(--hm-accent-text);
   border-color: var(--hm-accent-line);
@@ -957,8 +897,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   height: 20px;
   border-radius: 4px;
 } /* 悬浮层 20 */
-.btn-row,
-.btn-group {
+.btn-row {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -1021,17 +960,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   box-shadow: inset 0 0 0 1px var(--hm-unknown-line);
   border-style: dashed;
 }
-.tag {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-surface-1);
-  border: 1px solid var(--hm-line);
-  font: 500 11px/1 var(--hm-font);
-  color: var(--hm-text-2);
-}
 .pill {
   display: inline-flex;
   align-items: center;
@@ -1052,22 +980,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--st-soft);
   border-color: var(--st-line);
   color: var(--st-text);
-}
-.dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--st, var(--hm-text-3));
-  flex: none;
-}
-.dot.sample {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--hm-sample);
-}
-.dot.unknown {
-  background: transparent;
-  border: 1px dashed var(--hm-unknown);
 }
 
 /* ---- note / hint / form-msg ---- */
@@ -1214,9 +1126,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 /* ---- 卡牌行 .row 30 / .hm-cardrow 34 / .pop-rel-row 26 ---- */
 .row,
 .hm-cardrow,
-.pop-rel-row,
-.secret-row,
-.mull-row {
+.secret-row {
   position: relative;
   display: flex;
   align-items: center;
@@ -1243,19 +1153,13 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   cursor: default;
 }
 .row,
-.secret-row,
-.mull-row {
+.secret-row {
   --row-h: 30px;
   --gem-w: 26px;
 } /* 悬浮层 30px；.hm-cardrow 34 见 F 段，.pop-rel-row 26 见下 */
-.pop-rel-row {
-  --row-h: 26px;
-  --gem-w: 22px;
-}
 .row .shade,
 .hm-cardrow .shade,
-.deck-row .shade,
-.pop-rel-row .shade {
+.deck-row .shade {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -1277,8 +1181,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 .row > *:not(.shade),
 .hm-cardrow > *:not(.shade),
-.deck-row > *:not(.shade),
-.pop-rel-row > *:not(.shade) {
+.deck-row > *:not(.shade) {
   position: relative;
   z-index: 1;
 }
@@ -1306,18 +1209,14 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 html[data-base='light'] .row .name > span,
 html[data-base='light'] .hm-cardrow .name > span,
 html[data-base='light'] .deck-row .name > span,
-html[data-base='light'] .pop-rel-row .name > span,
-html[data-base='light'] .secret-row .name > span,
-html[data-base='light'] .mull-row .name > span,
-.row .name.on-tile > span {
+html[data-base='light'] .secret-row .name > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
   border-radius: 3px;
 }
 .deck-row .marks,
 .row .marks,
-.hm-cardrow .marks,
-.secret-row .trig {
+.hm-cardrow .marks {
   /* marks 槽正落在贴右的全亮卡图上，单色 14px 图标原样放上去会被原画吃掉。
      §6.3 不许给它们加底板（那是 .cnt / .hand-mark 的做法），所以补一圈 halo；
      halo 随皮肤翻面（深色底描黑、浅色底描白），两边都拱得出轮廓。 */
@@ -1406,7 +1305,7 @@ html[data-base='light'] .mull-row .name > span,
   visibility: hidden;
 }
 /* 行态 */
-.row:hover:not(.locked),
+.row:hover,
 .hm-cardrow:hover {
   background-color: var(--hm-row-bg-hover);
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
@@ -1468,71 +1367,14 @@ html[data-base='light'] .mull-row .name > span,
   color: var(--hm-text-2);
 }
 .row.gift,
-.row.forged,
-.row.stolen,
-.row.buffed,
-.row.derived {
+.row.stolen {
   border: 0;
 } /* [LOCK] .row.gift 选择器存在；内容改为 marks 规则，无边框 */
 /* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
 /* 调度行右端有「留牌率 + 留/换胶囊」约 90px 的字，正压在贴右的全亮卡图上。
    本行不靠原画认牌（卡名就在左边、又只有起手 3–4 张），所以整条 art 压到 .28 的可见度：
    留个色调够认，字仍读得出。其余行型不受影响。 */
-.mull-row .shade {
-  background: linear-gradient(
-    to left,
-    rgba(var(--hm-shade-rgb) / 0.72) 0,
-    rgba(var(--hm-shade-rgb) / 0.72) calc(var(--art-w) * 0.5),
-    rgba(var(--hm-shade-rgb) / 0.9) calc(var(--art-w) * 0.9),
-    rgba(var(--hm-shade-rgb) / 0.96) var(--art-w),
-    rgba(var(--hm-shade-rgb) / 0.96) 100%
-  );
-}
-.mull-row .keep-rate {
-  width: 34px;
-  text-align: right;
-  font-size: 0.885em;
-  font-variant-numeric: tabular-nums;
-  color: var(--hm-text);
-  text-shadow: var(--hm-text-shadow);
-}
-.mull-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-pill);
-  font-weight: 600;
-  font-size: 0.81em;
-  background: var(--hm-chip-bg-strong); /* 压在卡图上：同 .row .cnt 的一档 */
-  border: 1px solid var(--hm-line);
-  margin: 0 4px;
-}
-.mull-pill.keep {
-  color: var(--hm-ok-text);
-}
-.mull-pill.swap {
-  color: var(--hm-err-text);
-}
-.mull-pill.mid {
-  color: var(--hm-text-2);
-}
-.mull-pill.none {
-  color: var(--hm-unknown);
-  border-style: dashed;
-}
 /* 奥秘行触发 chip */
-.secret-row .trig {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  font-size: 0.77em;
-  color: var(--hm-mark);
-}
-.secret-row .trig.cond {
-  color: var(--hm-text-3);
-}
 .secret-row .manual {
   color: var(--hm-warn);
 }
@@ -1610,11 +1452,6 @@ html[data-base='light'] .mull-row .name > span,
 .pop-pin-hint .ic {
   width: 10px;
   height: 10px;
-}
-.pop-rel {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .pop-rel-grid.gallery {
   display: grid;
@@ -1782,9 +1619,6 @@ body.has-bg-image::after {
   height: 12px;
   transition: transform var(--hm-motion-fast) ease;
 }
-.block:not(.collapsed) .sep .chev {
-  transform: rotate(90deg);
-}
 .sep .sep-count {
   font-weight: 500;
   color: var(--hm-text-3);
@@ -1872,7 +1706,7 @@ body.has-bg-image::after {
     background: var(--hm-accent-soft);
   }
   to {
-    background: var(--surface);
+    background: var(--hm-surface-1);
   }
 }
 /*

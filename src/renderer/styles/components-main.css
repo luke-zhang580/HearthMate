@@ -163,7 +163,9 @@
   max-width: 1240px;
   margin: 0 auto;
   padding: 24px 28px;
-  display: grid;
+  /* 默认收起，`.tab.active`（main.css）才显示成 12 栏 grid；原先这里写 grid、main.css 再写
+     none 覆盖——同一选择器两处各写一份（D1-15） */
+  display: none;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--hm-tab-gap);
 }
@@ -241,6 +243,7 @@ select,
     box-shadow var(--hm-motion-fast) ease;
 }
 textarea {
+  width: 100%;
   height: auto;
   min-height: 72px;
   padding: 8px 10px;
@@ -297,12 +300,6 @@ select {
 select option {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
-}
-select.seg-like.always {
-  color: var(--hm-accent-text);
-}
-select.seg-like.never {
-  color: var(--hm-text-3);
 }
 .input-wrap {
   position: relative;
@@ -488,8 +485,7 @@ select.seg-like.never {
   padding: 16px 18px;
   box-shadow: none;
 }
-.card > h2,
-.card-title {
+.card > h2 {
   margin: 0 0 12px;
   font: 600 15px/20px var(--hm-font);
   display: flex;
@@ -501,10 +497,6 @@ select.seg-like.never {
   margin: 12px 0 6px;
   font: 600 13px/18px var(--hm-font);
   letter-spacing: 0.02em;
-}
-.card .hairline {
-  border-top: 1px solid var(--hm-line);
-  margin: 12px 0;
 }
 .card-tools {
   display: flex;
@@ -707,8 +699,7 @@ select.seg-like.never {
 }
 
 /* ---- modal / dialog ---- */
-dialog.hm-modal,
-.dialog {
+dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
   padding: 20px 20px 16px;
@@ -721,12 +712,10 @@ dialog.hm-modal,
 dialog.hm-modal::backdrop {
   background: rgba(0, 0, 0, 0.5);
 }
-.dialog .title,
 dialog.hm-modal h2 {
   margin: 0 0 8px;
   font: 600 15px/20px var(--hm-font);
 }
-.dialog .body,
 dialog.hm-modal p {
   margin: 0 0 16px;
   font: 400 13px/19px var(--hm-font);
@@ -738,7 +727,6 @@ dialog.hm-modal .hm-modal-input {
   width: 100%;
   margin: 0 0 16px;
 }
-.dialog .actions,
 dialog.hm-modal .actions {
   display: flex;
   justify-content: flex-end;
@@ -787,11 +775,6 @@ dialog.hm-modal .actions {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
-.table .detail-row td {
-  background: var(--hm-surface-1);
-  border-radius: var(--hm-radius-md);
-  padding: 16px;
-}
 .table.is-loading tbody {
   opacity: 0.5;
 }
@@ -803,8 +786,7 @@ dialog.hm-modal .actions {
   gap: 12px;
   flex-wrap: wrap;
 }
-.metric,
-.kpi {
+.metric {
   min-width: 160px;
   flex: 1;
   padding: 14px 16px;
@@ -812,13 +794,11 @@ dialog.hm-modal .actions {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-lg);
 }
-.metric .label,
-.kpi .label {
+.metric .label {
   font: 400 11px/14px var(--hm-font);
   color: var(--hm-text-3);
 }
-.metric .value,
-.kpi .value {
+.metric .value {
   font: 700 32px/36px var(--hm-font-num);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -827,14 +807,12 @@ dialog.hm-modal .actions {
   align-items: baseline;
   gap: 6px;
 }
-.metric .sub,
-.kpi .sub {
+.metric .sub {
   font: 400 12px/16px var(--hm-font);
   color: var(--hm-text-2);
   margin-top: 2px;
 }
-.metric.mini .value,
-.kpi.mini .value {
+.metric.mini .value {
   font: 600 20px/24px var(--hm-font);
   letter-spacing: 0;
 }
@@ -866,18 +844,11 @@ dialog.hm-modal .actions {
   background: var(--hm-track);
   overflow: hidden;
 }
-.bar-stats .fill,
 .bar-fill {
   height: 100%;
   border-radius: 4px;
   background: var(--hm-wr-mid);
   transform-origin: left;
-}
-.bar-stats .fill.high {
-  background: var(--hm-wr-high);
-}
-.bar-stats .fill.low {
-  background: var(--hm-wr-low);
 }
 .bar-stats .text {
   font: 400 11px/1 var(--hm-font);
@@ -902,42 +873,6 @@ dialog.hm-modal .actions {
   align-items: flex-end;
   gap: 6px;
 }
-.bar {
-  width: 18px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--hm-accent) 70%, transparent);
-} /* 数量：accent .7，最高柱 1.0 */
-.bar.max {
-  background: var(--hm-accent);
-}
-.bar.win {
-  background: var(--hm-ok);
-}
-.bar.tie {
-  background: var(--hm-tie);
-}
-.bar.loss {
-  background: var(--hm-err);
-} /* 构成 */
-.bar-stack {
-  display: flex;
-  flex-direction: column-reverse;
-  width: 18px;
-  border-radius: 2px;
-  overflow: hidden;
-}
-.bar-stack > i {
-  display: block;
-}
-.bar-stack > i.win {
-  background: var(--hm-ok);
-}
-.bar-stack > i.tie {
-  background: var(--hm-tie);
-}
-.bar-stack > i.loss {
-  background: var(--hm-err);
-}
 .chart .legend {
   display: flex;
   gap: 12px;
@@ -952,24 +887,10 @@ dialog.hm-modal .actions {
   margin-right: 4px;
   vertical-align: 0;
 }
-.curve-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 56px;
-  border-bottom: 1px solid var(--hm-line-strong);
-}
-.curve-chart .bar {
-  width: auto;
-  flex: 1;
-}
 .bg-place-wall .col i {
-  flex-shrink: 0;
-  display: block;
-  width: 100%;
   border-radius: 2px;
   background: var(--hm-ok);
-} /* [LOCK] flex-shrink: 0 */
+} /* 几何（display / width / flex-shrink [LOCK]）只在 main.css 写一份 */
 .bg-place-wall .col.bottom i {
   background: var(--hm-err);
 }
@@ -1224,11 +1145,14 @@ dialog.hm-modal .actions {
   animation: hm-flash-accent var(--hm-motion-fast) ease;
 }
 .toolbar {
-  height: 40px;
+  /* 可换行：筛选控件多时折成两行（原 main.css 另写一份 height:auto / padding 覆盖，D1-15 并回） */
+  height: auto;
+  min-height: 40px;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
+  padding: 4px 8px;
   background: var(--hm-surface-1);
   border-radius: var(--hm-radius-md);
 }

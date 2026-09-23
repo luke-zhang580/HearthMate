@@ -119,7 +119,8 @@ test('卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死
 });
 
 test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏', () => {
-  // 卡牌行基组两窗共用（主窗 .hm-cardrow / .deck-row / .pop-rel-row 也吃它），留在 tokens.css
+  // 卡牌行基组两窗共用（主窗 .hm-cardrow / .deck-row 也吃它），留在 tokens.css
+  // （.pop-rel-row / .mull-row 两个无来源的类 2026-09-23 D1-15 删掉，基组剩 .row / .hm-cardrow / .secret-row）
   const tokens = read('src/renderer/styles/tokens.css');
   // 卡牌行基组：全表唯一同时写这两条的块
   const base = ruleWith(tokens, [
@@ -127,7 +128,7 @@ test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不�
     'background-position: right center',
   ]);
   assert.ok(base, '找不到卡牌行基组（.row / .hm-cardrow / …）');
-  assert.ok(base!.selectors.length >= 5, `基组只有 ${base!.selectors.length} 个选择器，扫描不作数`);
+  assert.ok(base!.selectors.length >= 3, `基组只有 ${base!.selectors.length} 个选择器，扫描不作数`);
   const light = ruleWith(tokens, ['background: var(--hm-tile-text-bg)']);
   assert.ok(light, '找不到浅色底片规则');
   // .deck-row 只定义了自定义属性，但实测计算色同样是白字（主窗卡组页 / 竞技场参考列表），

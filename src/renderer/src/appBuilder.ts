@@ -166,6 +166,8 @@ function syncBuilderRing(n: number, cap: number): void {
   const CIRC = 2 * Math.PI * 14;
   const pct = cap > 0 ? Math.max(0, Math.min(1, n / cap)) : 0;
   fg.setAttribute('stroke-dasharray', `${(CIRC * pct).toFixed(1)} ${CIRC.toFixed(1)}`);
+  // 齐了转 ok 色（main.css `.builder-draft.is-full`，此前没人挂这个类，D1-15）
+  ring.closest('.builder-draft')?.classList.toggle('is-full', cap > 0 && n >= cap);
   setTip(ring, fmt('builder.count', { n, cap }));
 }
 

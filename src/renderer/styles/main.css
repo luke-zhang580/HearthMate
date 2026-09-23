@@ -1,29 +1,12 @@
-/* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1）。
-   这里只留**仍被 var() 引用**的旧名（renderShellFixes.test.ts 锁着
-   var(--surface) / var(--radius-sm) / var(--accent) / var(--surface-hover) 的字面），
-   值一律由 --hm-* 派生。零引用的旧名别名已于 2026-09-19 按用户裁决清除，
-   被删名单见 docs/ui-design/UI-DESIGN-SPEC.md §2.1「文件与加载」。
+/* 设计令牌统一收口到 ./tokens.css（FINAL-SPEC v1.1 §2.1），本文件一律直接用 --hm-* 令牌名。
+   旧名别名（--surface / --text / --border / --accent / --radius-sm …）的最后一批引用
+   2026-09-23 随 D1-15 迁移完毕并整体删除（2026-09-19 用户裁决：零引用的旧名一律清除）。
 
    本文件的职责（第 1 档收口后）：**页面级布局** —— 外壳栅格、sticky、容器查询、
    以及 tokens.css 未覆盖的主窗专属 class。组件本身（.btn / input / select / .card /
    .table / .kv / .metric / .chip / .badge / .note / .empty-state / .skel / .toast /
    .banner / .seg / .switch / .range-wrap / 卡牌行 / 设置行 / 皮肤卡…）一律以
    tokens.css 为唯一定义处，本文件不再重复声明。 */
-:root {
-  --bg-2: var(--hm-base-elevated);
-  --surface: var(--hm-surface-1);
-  --surface-hover: var(--hm-surface-hover);
-  --border: var(--hm-line);
-  --border-strong: var(--hm-line-strong);
-  --text: var(--hm-text);
-  --text-dim: var(--hm-text-2);
-  --text-faint: var(--hm-text-3);
-  --muted: var(--hm-text-3);
-  --accent: var(--hm-accent);
-  --green: var(--hm-ok);
-  --radius: var(--hm-radius-lg);
-  --radius-sm: var(--hm-radius-md);
-}
 
 /* 全局外边距/内边距清零：#builder-results 的 <button> 行依赖它（P2-26 注释），
    box-sizing 由 tokens.css 的 *,*::before,*::after 给出，这里不重复。 */
@@ -68,10 +51,6 @@ nav {
 
 /* .tab 的 max-width 1240 / padding 24 28 / 12 列 grid / 列距 16 在 tokens.css；
    这里只管「哪个 tab 可见」。可见态必须回到 grid，不能退回 block。 */
-.tab {
-  display: none;
-}
-
 .tab.active {
   display: grid;
   animation: tab-in var(--hm-motion-base) ease-out;
@@ -165,7 +144,7 @@ h2 {
 /* 分组标题 13/600 text-2（四宫格、战棋、趋势卡） */
 .stats-card h2 {
   font: 600 13px/18px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   margin-bottom: 10px;
   letter-spacing: 0;
 }
@@ -191,7 +170,7 @@ h2 {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 10px;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 #deck-meta.is-empty {
@@ -201,7 +180,7 @@ h2 {
 }
 
 #deck-meta b {
-  color: var(--text);
+  color: var(--hm-text);
   font: 600 17px/22px var(--hm-font);
   letter-spacing: -0.02em;
   overflow: hidden;
@@ -258,12 +237,12 @@ h2 {
 }
 
 .deck-row.depleted .name {
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   text-decoration: line-through;
 }
 
 .deck-row.depleted .cnt {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 /* 行内元素布局：tokens.css 的 `.row .name/.cnt/.pct` 未把 .deck-row 列进去 */
@@ -291,7 +270,7 @@ h2 {
   border-radius: var(--hm-radius-pill);
   /* 同 tokens.css 的 `.row .cnt`：压在全亮卡图上要用更实的一档底 + 正文色 */
   background: var(--hm-chip-bg-strong);
-  border: 1px solid var(--border);
+  border: 1px solid var(--hm-line);
   font-weight: 700;
   font-size: 11px;
   color: var(--hm-text);
@@ -303,7 +282,7 @@ h2 {
   margin: 0 6px 0 2px;
   text-align: right;
   font-weight: 700;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -322,13 +301,13 @@ h2 {
 }
 
 .deck-row.unknown .name {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font-style: italic;
 }
 
 .deck-row.unknown .gem {
   background: var(--hm-gem-unknown);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 /* ---------- 表单（外观全在 tokens.css） ---------- */
@@ -350,28 +329,17 @@ select:focus {
 }
 
 /* 主窗的多行输入一律占满卡宽（tokens.css 的基础组按设置页给的是 240） */
-textarea {
-  width: 100%;
-}
-
 .card > label,
 .decklib-form > label {
   display: block;
   margin-bottom: 8px;
   font: 400 12px/16px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 /* ---------- 战绩（§5.5） ---------- */
 /* 常显筛选条本体是 tokens.css 的 .filter-bar；.matches-filters 在组卡器工具条里复用，
    页面级排布放在 .toolbar 作用域下。 */
-.toolbar {
-  height: auto;
-  min-height: 40px;
-  flex-wrap: wrap;
-  padding: 4px 8px;
-}
-
 .toolbar .matches-filters {
   display: flex;
   flex-wrap: wrap;
@@ -387,7 +355,7 @@ textarea {
   flex-direction: column;
   gap: 2px;
   font: 500 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
 }
 
 .toolbar select {
@@ -440,7 +408,7 @@ textarea {
   flex: 1;
   min-width: 0;
   font: 500 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
 }
 
 .builder-load-label .input-wrap,
@@ -470,7 +438,7 @@ textarea {
 /* 行 24 / label 72 / track 6 / text 右对齐都在 tokens.css 的 .bar-stats 块；
    charts.ts 写的是 .bar-text（不是 tokens 的 .text），这一条补齐。 */
 .bar-row .bar-text {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   white-space: nowrap;
   font: 400 11px/1 var(--hm-font);
   text-align: right;
@@ -523,8 +491,8 @@ textarea {
   height: 24px;
   padding: 0 10px;
   border-radius: var(--hm-radius-pill);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
   font: 600 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
@@ -543,7 +511,7 @@ textarea {
 
 .rank-chart {
   margin-top: 12px;
-  color: var(--accent);
+  color: var(--hm-accent);
 }
 
 /* 段位折线（UI-13）：svg 按 preserveAspectRatio="none" 铺满卡宽，线宽用 non-scaling-stroke
@@ -636,7 +604,7 @@ textarea {
 .trend-label {
   margin-top: 6px;
   font: 400 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
 
@@ -646,7 +614,7 @@ textarea {
 
 /* 结果列：胜 ok / 负 err，700（§5.5） */
 td.win {
-  color: var(--green);
+  color: var(--hm-ok);
   font-weight: 700;
 }
 td.loss {
@@ -678,14 +646,14 @@ tr.match-row.expanded {
 .match-note-mark {
   display: inline-block;
   margin-left: 6px;
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font-size: 12px;
   vertical-align: middle;
 }
 
 tr.match-detail-row td {
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  border-bottom: 1px solid var(--hm-line);
+  background: var(--hm-surface-1);
 }
 
 /* .match-detail 就是那个 td；要压过 tokens.css 的 .table td padding 得留 !important */
@@ -696,7 +664,7 @@ tr.match-detail-row td {
 .match-deck-name {
   margin: 0 0 10px;
   font: 600 14px/18px var(--hm-font);
-  color: var(--text);
+  color: var(--hm-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -706,7 +674,7 @@ tr.match-detail-row td {
 .match-format-line {
   margin: -4px 0 10px;
   font: 400 12px/16px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 .match-timeline {
@@ -715,15 +683,15 @@ tr.match-detail-row td {
 
 .match-timeline h3 {
   font: 600 13px/18px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   margin: 0 0 8px;
 }
 
 .match-timeline-list {
   max-height: 220px;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
   padding: 4px 0;
 }
 
@@ -733,7 +701,7 @@ tr.match-detail-row td {
   padding: 6px 10px 2px;
   font: 600 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   background: var(--hm-base-elevated);
   cursor: pointer;
 }
@@ -741,7 +709,7 @@ tr.match-detail-row td {
 .match-replay-through {
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hm-line);
 }
 
 .match-timeline-play {
@@ -761,8 +729,8 @@ tr.match-detail-row td {
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
   font: 500 11px/1 var(--hm-font);
-  color: var(--text-dim);
-  background: var(--surface-hover);
+  color: var(--hm-text-2);
+  background: var(--hm-surface-hover);
 }
 
 .match-timeline-play.me .side {
@@ -809,7 +777,7 @@ tr.match-detail-row td {
   gap: 2px;
   min-width: 0;
   font: 400 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
 }
 
 .bg-place-wall .col i {
@@ -848,7 +816,7 @@ tr.match-detail-row td {
 
 .match-detail-grid h3 {
   font: 600 13px/18px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   margin: 0 0 8px;
 }
 
@@ -860,8 +828,8 @@ tr.match-detail-row td {
 
 .match-played-list li {
   padding: 4px 0;
-  color: var(--text);
-  border-bottom: 1px solid var(--border);
+  color: var(--hm-text);
+  border-bottom: 1px solid var(--hm-line);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -876,7 +844,7 @@ tr.match-detail-row td {
   display: inline-block;
   margin-top: 6px;
   font: 400 12px/16px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   min-height: 1.2em;
 }
 
@@ -890,7 +858,7 @@ tr.match-detail-row td {
 /* 条目：56px / 1px 线 / radius 8 / 无阴影在 tokens.css .decklib-item；
    这里只补 hover 与内部分栏。 */
 .decklib-item:hover {
-  background: var(--surface-hover);
+  background: var(--hm-surface-hover);
 }
 
 /* 铁律：禁止卡片左侧色条 —— 旧的 4px 竖条改为 28px 职业方块（§5.4「→ .klass-tile 28」）。
@@ -927,13 +895,13 @@ tr.match-detail-row td {
 }
 
 .decklib-klass {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font: 400 12px/16px var(--hm-font);
 }
 
 .decklib-record {
   margin-left: auto;
-  color: var(--text);
+  color: var(--hm-text);
   font: 500 13px/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
@@ -951,9 +919,9 @@ tr.match-detail-row td {
   align-items: center;
   padding: 0 8px;
   border-radius: var(--hm-radius-xs);
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
+  background: var(--hm-base-elevated);
+  border: 1px solid var(--hm-line);
+  color: var(--hm-text-2);
   font: 500 11px/1 var(--hm-font);
   max-width: 160px;
   overflow: hidden;
@@ -962,7 +930,7 @@ tr.match-detail-row td {
 }
 
 .decklib-notes {
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font: 400 12px/16px var(--hm-font);
   margin-top: 4px;
   white-space: pre-wrap;
@@ -1014,12 +982,12 @@ tr.match-detail-row td {
 .decklib-edit-form {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hm-line);
 }
 
 .decklib-edit-form label {
   display: block;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font: 400 12px/16px var(--hm-font);
   margin-bottom: 4px;
 }
@@ -1034,7 +1002,7 @@ tr.match-detail-row td {
 .deck-analysis {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hm-line);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1042,7 +1010,7 @@ tr.match-detail-row td {
 
 .deck-analysis-label {
   font: 600 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   margin-bottom: 4px;
 }
 
@@ -1068,19 +1036,19 @@ tr.match-detail-row td {
   width: 100%;
   display: flex;
   align-items: flex-end;
-  border-bottom: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--hm-line-strong);
 }
 
 .deck-analysis-bar {
   width: 100%;
   min-height: 2px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--hm-accent);
 }
 
 .deck-analysis-bar-lab {
   font: 400 10px/1 var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1091,26 +1059,6 @@ tr.match-detail-row td {
 }
 
 /* 符文（§3.7）：不随 accent 变，用 --hm-rune-* */
-.deck-analysis-rune {
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-xs);
-  font: 700 11px/1 var(--hm-font);
-  color: var(--hm-text-on-accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.deck-analysis-rune.rune-blood {
-  background: var(--hm-rune-blood);
-}
-.deck-analysis-rune.rune-frost {
-  background: var(--hm-rune-frost);
-}
-.deck-analysis-rune.rune-unholy {
-  background: var(--hm-rune-unholy);
-}
 
 /* ---------- 设置（§5.7） ---------- */
 /* 折叠组标题：summary 里挂 <h2>，组标题 15/600（.settings-fold:has() 依赖联动在 tokens.css） */
@@ -1125,7 +1073,7 @@ tr.match-detail-row td {
   list-style: none;
   margin: 24px 0 8px;
   padding-top: 14px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hm-line);
 }
 
 .settings-fold:first-of-type > summary {
@@ -1173,12 +1121,12 @@ tr.match-detail-row td {
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hm-line);
 }
 
 .counter-modes .cm-head,
 .counter-modes .cm-label {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font: 400 13px/18px var(--hm-font);
 }
 
@@ -1227,7 +1175,7 @@ tr.match-detail-row td {
 }
 
 .switch input:checked + .switch-knob {
-  background: var(--accent);
+  background: var(--hm-accent);
 }
 
 .switch input:checked + .switch-knob::after {
@@ -1235,7 +1183,7 @@ tr.match-detail-row td {
 }
 
 .switch input:focus-visible + .switch-knob {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--hm-accent);
   outline-offset: 2px;
 }
 
@@ -1254,7 +1202,7 @@ tr.match-detail-row td {
   width: 42px;
   text-align: right;
   font: 400 12px/1 var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1291,7 +1239,7 @@ tr.match-detail-row td {
   border-radius: var(--hm-radius-md);
   /* §7.6：弹层必须实心，不跟皮肤底图、不做毛玻璃 */
   background: var(--hm-pop-bg);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--hm-line-strong);
   box-shadow: var(--hm-shadow-pop);
 }
 
@@ -1301,7 +1249,7 @@ tr.match-detail-row td {
 
 #main-card-pop.is-pinned {
   box-shadow:
-    0 0 0 1px var(--accent),
+    0 0 0 1px var(--hm-accent),
     var(--hm-shadow-pop);
 }
 
@@ -1351,20 +1299,9 @@ tr.match-detail-row td {
 }
 
 /* .pop-rel-row 的行基样式（26px / gem 22 / shade / z-index）在 tokens.css；这里只补卡名。 */
-#main-card-pop .pop-rel-row .name {
-  flex: 1;
-  min-width: 0;
-  padding: 0 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--hm-text-on-tile);
-  text-shadow: var(--hm-text-shadow);
-}
 
 #main-card-pop .pop-rel-more {
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font: 400 11px/14px var(--hm-font);
   text-align: center;
   padding: 1px 0 2px;
@@ -1391,11 +1328,11 @@ tr.match-detail-row td {
   justify-content: center;
   text-align: center;
   padding: 12px;
-  color: var(--text);
+  color: var(--hm-text);
   font: 400 13px/19px var(--hm-font);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
 }
 
 .hidden {
@@ -1412,7 +1349,7 @@ tr.match-detail-row td {
   padding: 0 16px;
   background: var(--hm-info-soft);
   border-bottom: 1px solid var(--hm-info-line);
-  color: var(--text);
+  color: var(--hm-text);
   font: 400 13px/1.4 var(--hm-font);
 }
 
@@ -1456,10 +1393,10 @@ tr.match-detail-row td {
   min-height: 34px;
   padding: 0 10px;
   appearance: none;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--hm-surface-1);
+  color: var(--hm-text);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
   font: inherit;
   transition:
     background var(--hm-motion-fast) ease,
@@ -1470,17 +1407,17 @@ tr.match-detail-row td {
   cursor: pointer;
 }
 
-/* [LOCK] `#builder-results .card-row:hover { … background: var(--surface-hover); … }` */
+/* [LOCK] `#builder-results .card-row:hover { … background: var(--hm-surface-hover); … }` */
 #builder-results .card-row:hover {
-  background: var(--surface-hover);
+  background: var(--hm-surface-hover);
   border-color: var(--hm-accent-line);
 }
 
 /* 裸 button 不在全局 :focus-visible 清单里，键盘走查时必须自己给可见焦点圈。
-   [LOCK] `#builder-results .card-row:focus-visible { … outline: 2px solid var(--accent); … }` */
+   [LOCK] `#builder-results .card-row:focus-visible { … outline: 2px solid var(--hm-accent); … }` */
 #builder-results .card-row:focus-visible {
-  background: var(--surface-hover);
-  outline: 2px solid var(--accent);
+  background: var(--hm-surface-hover);
+  outline: 2px solid var(--hm-accent);
   outline-offset: 2px;
 }
 
@@ -1489,7 +1426,7 @@ tr.match-detail-row td {
   min-width: 1.6em;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 #builder-results .card-row .name,
@@ -1507,42 +1444,17 @@ tr.match-detail-row td {
   align-items: center;
   gap: 8px 12px;
   padding: 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
   font: 400 12px/16px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
 }
 
 .arena-legend-label {
   font-weight: 600;
-  color: var(--text);
+  color: var(--hm-text);
   margin-right: 4px;
-}
-
-.arena-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.arena-legend-item::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-dim);
-}
-
-.arena-legend-item.wr-high::before {
-  background: var(--hm-wr-high);
-}
-.arena-legend-item.wr-mid::before {
-  background: var(--hm-wr-mid);
-}
-.arena-legend-item.wr-low::before {
-  background: var(--hm-wr-low);
 }
 
 .arena-season,
@@ -1551,9 +1463,9 @@ tr.match-detail-row td {
 .arena-offer,
 .arena-ref {
   padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
 }
 
 .arena-season {
@@ -1561,7 +1473,7 @@ tr.match-detail-row td {
   flex-wrap: wrap;
   gap: 12px;
   font: 400 13px/19px var(--hm-font);
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1593,10 +1505,10 @@ tr.match-detail-row td {
   text-align: left;
   font: inherit;
   font-size: 13px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  color: var(--hm-text);
+  background: var(--hm-surface-1);
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
   padding: 6px 10px;
   margin: 0 0 6px;
   cursor: pointer;
@@ -1605,7 +1517,7 @@ tr.match-detail-row td {
 }
 
 .arena-high-win-row:hover {
-  border-color: var(--accent);
+  border-color: var(--hm-accent);
 }
 
 .arena-run {
@@ -1625,7 +1537,7 @@ tr.match-detail-row td {
 }
 
 .arena-run-time {
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font: 400 11px/14px var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
@@ -1671,7 +1583,7 @@ tr.match-detail-row td {
 
 .arena-run-record {
   font-variant-numeric: tabular-nums;
-  color: var(--text);
+  color: var(--hm-text);
   font-weight: 700;
 }
 
@@ -1715,13 +1627,13 @@ tr.match-detail-row td {
 
 .arena-mode-label {
   font: 400 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
 }
 
 .arena-mode-select {
   width: auto;
   max-width: 220px;
-  border-color: var(--accent);
+  border-color: var(--hm-accent);
   font-weight: 600;
 }
 
@@ -1756,7 +1668,7 @@ tr.match-detail-row td {
 .arena-offer-package-mark {
   margin-left: 6px;
   font: 400 11px/14px var(--hm-font);
-  color: var(--muted);
+  color: var(--hm-text-3);
 }
 
 .arena-ref-head {
@@ -1768,7 +1680,7 @@ tr.match-detail-row td {
   padding: 4px 6px 6px;
   border: 0;
   background: transparent;
-  color: var(--text);
+  color: var(--hm-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -1777,7 +1689,7 @@ tr.match-detail-row td {
 }
 
 .arena-ref-head:hover {
-  background: var(--surface-hover);
+  background: var(--hm-surface-hover);
 }
 
 .arena-ref-title {
@@ -1786,7 +1698,7 @@ tr.match-detail-row td {
 
 .arena-ref-sub {
   font: 400 11px/14px var(--hm-font);
-  color: var(--text-faint);
+  color: var(--hm-text-3);
 }
 
 .arena-ref.collapsed .arena-ref-body {
@@ -1801,7 +1713,7 @@ tr.match-detail-row td {
 .arena-picks-title {
   font: 600 11px/14px var(--hm-font);
   letter-spacing: 0.02em;
-  color: var(--text-dim);
+  color: var(--hm-text-2);
   margin-bottom: 6px;
 }
 
@@ -2263,7 +2175,7 @@ tr.match-detail-row td {
   margin-left: 3px;
   font-style: normal;
   font-size: 9px;
-  color: var(--text-faint);
+  color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
 
