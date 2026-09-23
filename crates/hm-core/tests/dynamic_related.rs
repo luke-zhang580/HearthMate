@@ -269,11 +269,24 @@ fn edr_001_core_id_collision_resolves_by_exact_id_first() {
         "EDR_001（树妖）必须是梦境牌固定集，不是法师法术"
     );
 
+    // 夹具的 `card()` 缺省就是「法师 + 可收藏」，所以卡库里所有法术（包括前面几条断言的
+    // 查询卡 EX1_145 / LOOT_211 / TLC_364 / DAL_173 / AV_207 与池牌 S_1）都满足
+    // `{poolClasses:[MAGE], type:SPELL}`，按（费用，卡名）排序整列出现。要害是**不是**树妖那份
+    // 梦境牌固定集——剥前缀撞表时这里拿到的正是 ["DREAM_01", "DREAM_02"]。
     let bookcase = t.dynamic_related("CORE_EDR_001").expect("魔橱应出生成池");
     assert_eq!(bookcase.kind, DynamicRelatedKind::Genpool);
     assert_eq!(
         names(&bookcase),
-        vec!["SPELL_MAGE_1", "SPELL_MAGE_2"],
+        vec![
+            "EX1_145",
+            "LOOT_211",
+            "TLC_364",
+            "SPELL_MAGE_1",
+            "S_1",
+            "DAL_173",
+            "SPELL_MAGE_2",
+            "AV_207",
+        ],
         "CORE_EDR_001（魔橱）必须是法师法术，查表须先按精确 id 命中，\
          不能被剥前缀撞到树妖的表项"
     );

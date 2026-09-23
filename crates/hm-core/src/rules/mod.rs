@@ -399,8 +399,10 @@ mod tests {
         assert_eq!(rules.secrets().triggers().len(), 70);
         assert_eq!(rules.secrets().conditions().len(), 45);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
-        assert_eq!(rules.gen_pool().generated().len(), 452);
-        assert_eq!(rules.gen_pool().manual().len(), 121);
+        // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
+        // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
+        assert_eq!(rules.gen_pool().generated().len(), 451);
+        assert_eq!(rules.gen_pool().manual().len(), 123);
         assert_eq!(rules.oracles().rules().len(), 10);
         assert_eq!(rules.deck_affect().rules().len(), 16);
         assert_eq!(rules.special_counters().tables().len(), 50);
