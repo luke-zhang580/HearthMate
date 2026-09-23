@@ -310,11 +310,9 @@ html[data-base='light'] body {
 /* ---------------------------------------------------------------------
    D 段 · 基础样式 / 字体阶 / 状态六色派生 / 语义形状 / 图标
    --------------------------------------------------------------------- */
-/* [LOCK] renderShellFixes.test.ts 锁定字面 `html, body { color-scheme: dark }` */
-html,
-body {
-  color-scheme: dark;
-}
+/* color-scheme: dark 的字面声明只留 main.css 一份（被 renderShellFixes.test.ts 的 P2-25
+   用例锁定）；这里曾经也写过同选择器同声明的一份，被 main.css 同特异性的同名规则覆盖，
+   是彻底的死代码，2026-09-23 IR-E2-08 删除。 */
 body {
   margin: 0;
   background: var(--hm-base);
