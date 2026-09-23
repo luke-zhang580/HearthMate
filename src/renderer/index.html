@@ -2970,6 +2970,14 @@
               <span class="value" id="matches-bg-avg"></span>
             </div>
           </div>
+          <!-- 今日会话回顾（F1-04，WP-4B）：state.session（「今日会话」开关打开时才有），单人 / Duo 分组 -->
+          <div id="matches-session" class="card stats-card matches-session col-12 hidden">
+            <div class="trend-head">
+              <h2 data-i18n="matches.session.title"></h2>
+              <span id="matches-session-record" class="hint"></span>
+            </div>
+            <div id="matches-session-body"></div>
+          </div>
           <div class="card stats-card matches-trend chart col-12">
             <div class="trend-head">
               <h2 data-i18n="matches.trend"></h2>
@@ -3038,6 +3046,16 @@
           <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12 hidden">
             <h2 data-i18n="matches.bgTitle"></h2>
             <div id="matches-bg-overview" class="bg-overview metric-row"></div>
+            <!-- Duo 汇总（B3-11 分桶，WP-4B 补展示）与单人 / Duo 两条 MMR 曲线（F1-04） -->
+            <div id="matches-bg-duo" class="bg-duo-block hidden">
+              <h3 data-i18n="matches.bgDuoTitle"></h3>
+              <div id="matches-bg-duo-overview" class="bg-overview metric-row"></div>
+            </div>
+            <div id="matches-bg-rating" class="bg-rating-block hidden">
+              <h3 data-i18n="matches.bgRatingTitle"></h3>
+              <div id="matches-bg-rating-solo" class="rank-chart hidden"></div>
+              <div id="matches-bg-rating-duo" class="rank-chart hidden"></div>
+            </div>
             <div class="table-wrap">
               <table id="matches-bg-heroes" class="table bg-heroes-table">
                 <thead>

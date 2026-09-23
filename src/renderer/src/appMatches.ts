@@ -59,6 +59,7 @@ import {
 } from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
 import { renderMulliganStats } from './appMatches/mulligan.js';
+import { renderSessionReview } from './appMatches/bgInsights.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
@@ -104,6 +105,8 @@ function matchNoteEditing(): boolean {
 
 export function renderMatches(): void {
   if (!liveState()) return;
+  // 今日会话回顾（F1-04）按自己的指纹更新：会话随落库 / 开关变化，不进战绩表指纹
+  renderSessionReview();
   // 指纹含 replay 游标：整表重建（筛选/展开/rev）按当前步进画时间轴。
   // 回放 tick / 单步走 applyMatchReplayDom 并 syncMatchesReplayFp，避免步进把整表标 dirty。
   const fp = matchesContentFp();

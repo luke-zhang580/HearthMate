@@ -1,10 +1,11 @@
 /**
- * 战绩页二次统计的纯函数（WP-4B）：单局「留牌对比」（F1-02）。
+ * 战绩页二次统计的纯函数（WP-4B）：单局「留牌对比」（F1-02）、战棋 MMR 曲线（F1-04）。
  *
- * 渲染层 appMatches/mulligan.ts 与 src/test 共用；不碰 DOM、不读全局状态。
+ * 渲染层 appMatches/{mulligan,bgInsights}.ts 与 src/test 共用；不碰 DOM、不读全局状态。
  * 跨局的留牌统计在 Rust（hm-data matches/insights.rs，进 get-match-summary 的 mulligan），
  * 这里只处理一局记录本身。
  */
+import { isBattlegroundsType } from './matches.js';
 import type { MatchMulligan, MulliganAdvice } from './types.js';
 
 /** 起手里一张牌的调度决策（同名多张按顺序逐张判定：换掉的张数从前往后扣） */
@@ -66,4 +67,61 @@ export function mulliganAdviceAgreement(m: MatchMulligan): { agree: number; n: n
     if (d.agree) agree++;
   }
   return { agree, n };
+}
+
+/* ───────────────────────── 战棋 MMR 曲线（F1-04） ───────────────────────── */
+
+/** 战棋 Duo（与 Rust `hm_core::game_type::is_battlegrounds_duo` 同口径：含 BATTLEGROUNDS_DUO） */
+export function isBattlegroundsDuoType(gt?: string): boolean {
+  return !!gt && gt.includes('BATTLEGROUNDS_DUO');
+}
+
+/** MMR 曲线上的一个点（一局结算时侧车读到的分） */
+export interface RatingPoint {
+  ts: number;
+  rating: number;
+}
+
+/**
+ * 战棋记录 → 单人 / Duo 两条 MMR 序列（按时间升序）。Duo 分是独立的一套（B3-11），不能画在一条线上；
+ * 没读到分（缺省 / 0 / 非有限数）的局跳过，与今日会话的分差口径一致。
+ */
+export function bgRatingSeries(
+  recs: readonly { ts: number; gameType?: string; bgRating?: number }[],
+): { solo: RatingPoint[]; duo: RatingPoint[] } {
+  const solo: RatingPoint[] = [];
+  const duo: RatingPoint[] = [];
+  for (const m of recs) {
+    if (!isBattlegroundsType(m.gameType)) continue;
+    const rating = m.bgRating;
+    if (rating == null || !Number.isFinite(rating) || rating <= 0) continue;
+    (isBattlegroundsDuoType(m.gameType) ? duo : solo).push({ ts: m.ts, rating });
+  }
+  const byTs = (a: RatingPoint, b: RatingPoint): number => a.ts - b.ts;
+  solo.sort(byTs);
+  duo.sort(byTs);
+  return { solo, duo };
+}
+
+/** 一条 MMR 序列的首末 / 区间变化 / 最低最高；空序列返回 null */
+export function ratingSeriesStats(
+  points: readonly RatingPoint[],
+): { first: number; last: number; delta: number; min: number; max: number } | null {
+  if (!points.length) return null;
+  const values = points.map((p) => p.rating);
+  const first = values[0]!;
+  const last = values[values.length - 1]!;
+  return {
+    first,
+    last,
+    delta: last - first,
+    min: Math.min(...values),
+    max: Math.max(...values),
+  };
+}
+
+/** 带符号的整数差：+86 / -50 / 0；缺省写「—」 */
+export function signedDelta(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return n > 0 ? `+${n}` : String(n);
 }

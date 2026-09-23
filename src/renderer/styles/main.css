@@ -565,6 +565,20 @@ select:focus {
   white-space: nowrap;
 }
 
+/* 战棋统计卡的 Duo 汇总 / MMR 曲线与「今日会话回顾」的单人 / Duo 分组（F1-04，WP-4B） */
+.bg-duo-block,
+.bg-rating-block,
+.session-bucket {
+  margin-top: 12px;
+}
+.bg-duo-block h3,
+.bg-rating-block h3,
+.session-bucket h3 {
+  font: 600 13px/18px var(--hm-font);
+  color: var(--hm-text-2);
+  margin: 0 0 6px;
+}
+
 /* 展开行「留牌对比」：起手逐张一枚「卡名 + 留 / 换 + 调度时的建议」，换掉的卡名划线 */
 .match-mulligan {
   margin: 8px 0 12px;

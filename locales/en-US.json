@@ -1535,5 +1535,17 @@
   "matches.mulligan.kept": "Kept",
   "matches.mulligan.replaced": "Replaced",
   "matches.mulligan.drawn": "Drawn",
-  "matches.mulligan.detailAdvice": "Matched advice {agree}/{n}"
+  "matches.mulligan.detailAdvice": "Matched advice {agree}/{n}",
+  "matches.bgDuoTitle": "Duos",
+  "matches.bgTop2": "Top 2 rate",
+  "matches.bgRatingTitle": "MMR trend",
+  "matches.bgRatingSolo": "Solo MMR",
+  "matches.bgRatingDuo": "Duos MMR",
+  "matches.bgRatingLine": "{label}: {last} (range {delta})",
+  "matches.bgRatingAria": "{label} curve: {n} points, latest {last}",
+  "matches.bgRatingAria.one": "{label} curve: {n} point, latest {last}",
+  "matches.session.title": "Today's session review",
+  "matches.session.solo": "Solo",
+  "matches.session.duo": "Duos",
+  "matches.session.ratingDelta": "MMR change"
 }

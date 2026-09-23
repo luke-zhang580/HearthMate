@@ -2036,6 +2036,9 @@ contract! {
         pub bg_duo_top2: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_duo_rating_delta: Option<i64>,
+        /// WP-4B（F1-04）：今日 Duo 名次墙，下标 0 = 第 1 名，长度 4；没有 Duo 局时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bg_duo_places: Option<Vec<i64>>,
     }
 }
 

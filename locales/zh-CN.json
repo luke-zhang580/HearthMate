@@ -1535,5 +1535,17 @@
   "matches.mulligan.kept": "留",
   "matches.mulligan.replaced": "换",
   "matches.mulligan.drawn": "换入",
-  "matches.mulligan.detailAdvice": "与建议一致 {agree}/{n}"
+  "matches.mulligan.detailAdvice": "与建议一致 {agree}/{n}",
+  "matches.bgDuoTitle": "双人（Duo）",
+  "matches.bgTop2": "前二率",
+  "matches.bgRatingTitle": "MMR 走势",
+  "matches.bgRatingSolo": "单人 MMR",
+  "matches.bgRatingDuo": "双人 MMR",
+  "matches.bgRatingLine": "{label}：{last}（区间 {delta}）",
+  "matches.bgRatingAria": "{label} 曲线：{n} 个点，最近 {last}",
+  "matches.bgRatingAria.one": "{label} 曲线：{n} 个点，最近 {last}",
+  "matches.session.title": "今日会话回顾",
+  "matches.session.solo": "单人",
+  "matches.session.duo": "双人（Duo）",
+  "matches.session.ratingDelta": "MMR 变化"
 }
