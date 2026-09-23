@@ -465,7 +465,7 @@ fn snippets_land_in_the_replays_dir() {
         snippets: vec![snippet],
         ..EngineDrain::default()
     };
-    deliver_drain(&stores, &again);
+    let _ = deliver_drain(&stores, &again);
     let after = std::fs::metadata(&path)
         .and_then(|m| m.modified())
         .expect("mtime");
