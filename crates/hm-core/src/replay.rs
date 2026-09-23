@@ -119,9 +119,12 @@ impl Recorder {
     }
 
     fn on_event(&mut self, ev: &PowerEvent) {
-        if matches!(ev, PowerEvent::Turn { .. }) {
-            // 交给 tracker 之前：此刻的状态就是刚结束那个回合的末状态
-            self.snapshot(false);
+        // 交给 tracker 之前：此刻的状态就是刚结束那个回合的末状态。解析器在 TURN 标签与
+        // STEP=MAIN_START_TRIGGERS 各发一次同号 Turn（额外回合检测），第二次不是交接，不能记
+        if let PowerEvent::Turn { turn, .. } = ev {
+            if *turn != self.tracker.cs.game.turn {
+                self.snapshot(false);
+            }
         }
         let over = matches!(ev, PowerEvent::GameOver { .. });
         self.tracker
