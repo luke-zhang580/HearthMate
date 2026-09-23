@@ -16,6 +16,9 @@ use crate::types::{
 use super::model::{deck_known_vms, replay_deck_history, DeckEntry};
 use super::{hand_age_rounds, Tracker};
 
+/// 法力水晶上限（可打出性提示用；不计过载 / 减费，界面同样写明「按基础费用」）。
+const OPP_MANA_CAP: i64 = 10;
+
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
     pub fn import_opponent_deck(&mut self, text: &str) -> Result<(), &'static str> {
@@ -331,8 +334,11 @@ impl Tracker {
             matched_count: h.matched_count,
             confidence: h.confidence,
             ambiguous: h.ambiguous.then_some(true),
+            history_games: (!h.guess.is_empty() && h.history_games > 0).then_some(h.history_games),
         });
         let guess = match (&arch_hit, self.cs.opp_deck_imported) {
+            // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）
+            (Some(h), false) if !h.guess.is_empty() => Some(self.opp_guess_cards(&h.guess)),
             (Some(h), false) if !h.core.is_empty() => Some(
                 h.core
                     .iter()
@@ -374,6 +380,45 @@ impl Tracker {
             guess: guess.filter(|g| !g.is_empty()),
             history: None,
         }
+    }
+
+    /// 逐张推测 → 视图（WP-4A / F1-09）。卡库查不到的非核心牌丢掉（多半是生成 / 衍生牌的 id）；
+    /// 未见的牌带概率，并按基础费用标出对手下回合打不出的（DeckPredictor 的可打出性提示）。
+    fn opp_guess_cards(&self, guess: &[super::ArchetypeGuessCard]) -> Vec<OppGuessCardVM> {
+        let next_mana = self.opp_next_turn_mana();
+        guess
+            .iter()
+            .filter_map(|g| {
+                let card = self.cards.get_by_alias(&g.card_id);
+                if card.is_none() && !g.core {
+                    return None;
+                }
+                let cost = card.map_or(0, |x| x.cost);
+                Some(OppGuessCardVM {
+                    card_id: card.map_or_else(|| g.card_id.clone(), |x| x.id.clone()),
+                    name: card.map_or_else(|| g.card_id.clone(), |x| x.name.clone()),
+                    cost,
+                    seen: g.seen,
+                    prob: (!g.seen).then_some(g.prob),
+                    core: g.core.then_some(true),
+                    unplayable: (!g.seen && card.is_some() && next_mana.is_some_and(|m| cost > m))
+                        .then_some(true),
+                    ..OppGuessCardVM::default()
+                })
+            })
+            .collect()
+    }
+
+    /// 对手下回合的法力水晶数（当前 RESOURCES + 1，封顶 10）；构筑局没读到 RESOURCES 时 `None`。
+    fn opp_next_turn_mana(&self) -> Option<i64> {
+        if self.bg.bg_mode {
+            return None;
+        }
+        let opp = self.resolve_opp_pid(None);
+        self.cs
+            .mana
+            .get(&opp)
+            .map(|m| (m + 1).clamp(1, OPP_MANA_CAP))
     }
 
     /// TS `possibleFromCreator`。
@@ -424,5 +469,124 @@ impl Tracker {
                 })
                 .collect(),
         )
+    }
+}
+
+/// WP-4A / F1-09：`oppVM.guess` 的逐张推测。
+#[cfg(test)]
+mod guess_tests {
+    use crate::cards_db::CardData;
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::{
+        ArchetypeCoreCard, ArchetypeDb, ArchetypeGuessCard, ArchetypeHit, Tracker,
+    };
+
+    struct FakeDb(ArchetypeHit);
+
+    impl ArchetypeDb for FakeDb {
+        fn match_archetype(
+            &self,
+            _klass: Option<&str>,
+            _played: &[String],
+            _lang: &str,
+        ) -> Option<ArchetypeHit> {
+            Some(self.0.clone())
+        }
+    }
+
+    fn card(id: &str, cost: i64) -> CardData {
+        CardData {
+            id: id.into(),
+            dbf_id: 1000 + cost,
+            name: format!("n-{id}"),
+            cost,
+            ..CardData::default()
+        }
+    }
+
+    fn tracker(hit: ArchetypeHit) -> Tracker {
+        let db = MapCardsDb::from_cards(vec![card("A", 2), card("B", 7), card("C", 1)]);
+        let mut t = Tracker::new(Box::new(db)).with_archetypes(Box::new(FakeDb(hit)));
+        t.cs.my_player_id = 1;
+        t.cs.heroes.insert(2, "HERO_OPP".into());
+        t.cs.mana.insert(2, 3);
+        t
+    }
+
+    fn g(id: &str, prob: f64, core: bool, seen: bool) -> ArchetypeGuessCard {
+        ArchetypeGuessCard {
+            card_id: id.into(),
+            prob,
+            core,
+            seen,
+        }
+    }
+
+    #[test]
+    fn guess_carries_probability_and_playability() {
+        let hit = ArchetypeHit {
+            name: "快攻猎".into(),
+            matched_count: 2,
+            confidence: Some(0.5),
+            id: "face".into(),
+            history_games: 6,
+            core: vec![ArchetypeCoreCard {
+                card_id: "A".into(),
+                seen: false,
+            }],
+            guess: vec![
+                g("A", 0.9, true, false),
+                g("B", 0.5, false, false),
+                // 卡库查不到的非核心牌（生成牌 id 之类）丢掉；查不到的核心牌照留
+                g("GENERATED_X", 0.4, false, false),
+                g("CORE_MISSING", 0.3, true, false),
+                g("C", 0.8, true, true),
+            ],
+            ..ArchetypeHit::default()
+        };
+        let vm = tracker(hit).opp_vm();
+        assert_eq!(vm.archetype.as_ref().and_then(|a| a.history_games), Some(6));
+        let guess = vm.guess.expect("有推测");
+        let ids: Vec<&str> = guess.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(ids, vec!["A", "B", "CORE_MISSING", "C"]);
+        let a = &guess[0];
+        assert_eq!(a.prob, Some(0.9));
+        assert_eq!(a.core, Some(true));
+        assert_eq!(a.unplayable, None, "2 费：下回合 4 费打得出");
+        let b = &guess[1];
+        assert_eq!(b.core, None, "历史学到的非核心牌");
+        assert_eq!(b.unplayable, Some(true), "7 费 > 下回合 4 费");
+        assert_eq!(guess[2].unplayable, None, "卡库查不到费用的不判可打出性");
+        let c = &guess[3];
+        assert!(c.seen);
+        assert_eq!(c.prob, None, "已见的牌不给概率");
+        assert_eq!(c.unplayable, None);
+    }
+
+    #[test]
+    fn without_host_guess_falls_back_to_core_list() {
+        let hit = ArchetypeHit {
+            name: "快攻猎".into(),
+            matched_count: 2,
+            core: vec![
+                ArchetypeCoreCard {
+                    card_id: "A".into(),
+                    seen: true,
+                },
+                ArchetypeCoreCard {
+                    card_id: "B".into(),
+                    seen: false,
+                },
+            ],
+            ..ArchetypeHit::default()
+        };
+        let vm = tracker(hit).opp_vm();
+        assert_eq!(vm.archetype.as_ref().and_then(|a| a.history_games), None);
+        let guess = vm.guess.expect("核心牌列表");
+        assert_eq!(guess.len(), 2);
+        assert!(guess
+            .iter()
+            .all(|c| c.prob.is_none() && c.unplayable.is_none()));
+        assert!(guess[0].seen && !guess[1].seen);
     }
 }

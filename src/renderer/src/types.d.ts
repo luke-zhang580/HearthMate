@@ -167,6 +167,87 @@ interface ArenaRunVM {
 
 type AppState = import('../../shared/types.js').AppState;
 
+/* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IPC 返回形状，定义在 hm-data） ---- */
+
+/** 当前生效的原型库：来源（随包 / 用户手工 / 应用内刷新）、条目数、标注补丁号 */
+interface ArchetypeLibraryVM {
+  origin: 'none' | 'bundled' | 'user' | 'refreshed';
+  count: number;
+  patch?: string;
+}
+
+/** 对阵矩阵的一列：我的卡组（同牌表合并）；`other` = 场次少的卡组合并列 */
+interface ArchetypeMatrixDeckVM {
+  key: string;
+  name?: string;
+  klass?: string;
+  games: number;
+  other?: boolean;
+}
+
+/** 对阵矩阵的一行：对手原型；`id` 为空串 = 未识别 */
+interface ArchetypeMatrixRowVM {
+  id: string;
+  name: string;
+  klass?: string;
+  total: MatchSummaryBucket;
+  /** 与 decks 逐列对齐 */
+  cells: MatchSummaryBucket[];
+  /** 其中离线回填的局数 */
+  backfilled: number;
+  /** 其中判定存疑的局数 */
+  ambiguous: number;
+}
+
+/** `get-archetype-matrix`（裸对象） */
+interface ArchetypeMatrixVM {
+  decks: ArchetypeMatrixDeckVM[];
+  rows: ArchetypeMatrixRowVM[];
+  /** 范围内命中筛选的构筑 PvP 对局数 */
+  total: number;
+  identified: number;
+  backfilled: number;
+  scope: string;
+  library?: ArchetypeLibraryVM;
+}
+
+/** `refresh-archetypes { action: 'draft' }` 的报告（不含候选库本体） */
+interface ArchetypeRefreshReportVM {
+  ok: true;
+  draftId: string;
+  generatedAt: number;
+  source: string;
+  slice: { format: string; rank: string; time: string };
+  basePatch?: string;
+  upstreamPatch?: string;
+  localCount: number;
+  cloudCount: number;
+  report: {
+    likelyStale: { id: string; nameEn?: string }[];
+    missingLocally: { cloudId: number; name: string; totalGames: number }[];
+    unknownCoreCards: { archetypeId: string; cardId: string }[];
+  };
+  additions: {
+    id: string;
+    cloudId: number;
+    klass: string;
+    name: string;
+    coreCards: { id: string; name?: string; perGame: number }[];
+    totalGames: number;
+    winrate?: number;
+    droppedOverlap?: string[];
+  }[];
+  skipped: {
+    cloudId: number;
+    name: string;
+    totalGames: number;
+    reason: 'detail' | 'class' | 'cores' | 'invalid';
+  }[];
+  detailFailures: number[];
+}
+
+type ArchetypeRefreshFail = { ok: false; error: string };
+
 /**
  * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。
  * toggleSecret / simulateBgBattle 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
@@ -400,6 +481,31 @@ interface MainApi {
   getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
   /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
   openAppDir(kind: 'data' | 'logs'): Promise<{ ok: boolean; error?: string }>;
+  /** WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 getMatchSummary */
+  getArchetypeMatrix(query: {
+    gameType?: string;
+    myClass?: string;
+    result?: string;
+    oppName?: string;
+    formatType?: string;
+    month?: string;
+    oppClass?: string;
+    note?: string;
+    coinPlay?: string;
+    duration?: string;
+    includeArchived?: boolean;
+  }): Promise<ArchetypeMatrixVM>;
+  /**
+   * WP-4A（PR-01）：应用内刷新原型库。`draft` 拉云端生成草稿与差异报告（不改原型库；云统计关着时
+   * `cloudDisabled`）；`apply` 用户确认后写入（`draftId` 必须对得上）；`revert` 撤销应用内刷新
+   */
+  refreshArchetypes(
+    payload: { action: 'draft' } | { action: 'apply'; draftId: string } | { action: 'revert' },
+  ): Promise<
+    | ArchetypeRefreshReportVM
+    | { ok: true; added?: number; count?: number; origin?: ArchetypeLibraryVM['origin'] }
+    | ArchetypeRefreshFail
+  >;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

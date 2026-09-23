@@ -915,6 +915,59 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
+    /// 原型库刷新（WP-4A / PR-01）的输入：当前切片的原型概览 + 场次最多的 `top_n` 个原型明细。
+    ///
+    /// 与云统计同一套端点、缓存与校验。**`enabled = false` 时直接返回 `None`、不发任何请求**
+    /// （D-11：挂在云统计开关下，关掉即不出网）。概览拿不到或为空也是 `None`；个别明细失败
+    /// 记进 [`ArchetypeRefreshInputs::failed`]，不拖垮整份。
+    pub fn archetype_refresh_inputs(
+        &mut self,
+        http: &dyn HttpClient,
+        top_n: usize,
+    ) -> Option<ArchetypeRefreshInputs> {
+        if !self.enabled {
+            return None;
+        }
+        let url = self.constructed_overview_url();
+        let name = format!("constructed-archetypes-{}", self.constructed_cache_slice());
+        let overview = self.load_raw(
+            http,
+            &name,
+            &url,
+            parse::is_valid_constructed_overview_payload,
+            CloudEndpointKind::ConstructedOverview,
+        )?;
+        let mut top = crate::archetypes::refresh::parse_overview_archetypes(&overview);
+        top.truncate(top_n);
+        if top.is_empty() {
+            return None;
+        }
+        let picks: Vec<parse::ConstructedArchetypePick> = top
+            .iter()
+            .map(|a| parse::ConstructedArchetypePick {
+                id: a.id,
+                name: Some(a.name.clone()),
+                total_games: Some(a.total_games),
+                hero_card_class: None,
+            })
+            .collect();
+        let details = self.load_constructed_archetype_details(http, &picks);
+        let got: IndexSet<i64> = details.iter().map(|d| d.id).collect();
+        let failed = top
+            .iter()
+            .map(|a| a.id)
+            .filter(|id| !got.contains(id))
+            .collect();
+        Some(ArchetypeRefreshInputs {
+            top,
+            details: details.into_iter().map(|d| (d.id, d.rows)).collect(),
+            failed,
+            format: self.constructed_format(),
+            rank: self.slice.constructed_rank.clone(),
+            time: self.slice.constructed_time.clone(),
+        })
+    }
+
     fn constructed_overview_url(&self) -> String {
         self.endpoint_url(
             EndpointField::ConstructedOverviewPath,
@@ -1185,6 +1238,21 @@ impl CloudStatsService {
         }
         out
     }
+}
+
+/// [`CloudStatsService::archetype_refresh_inputs`] 的产出（WP-4A / PR-01）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArchetypeRefreshInputs {
+    /// 云端 top（按场次降序，已截到 `top_n`）。
+    pub top: Vec<crate::archetypes::refresh::CloudArchetypeRow>,
+    /// 拉到的明细：云端原型 id → `cardsData` 行。
+    pub details: Vec<(i64, Vec<ConstructedCardDataRow>)>,
+    /// 明细没拉到的云端原型 id。
+    pub failed: Vec<i64>,
+    /// 切片（写进草稿，界面如实标注）。
+    pub format: String,
+    pub rank: String,
+    pub time: String,
 }
 
 /// 单个原型的卡牌明细抓取结果。
@@ -1845,6 +1913,67 @@ mod tests {
             svc.stale_updated_at,
             Some(NOW - CLOUD_CACHE_TTL_MS as f64 - 1.0)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-4A（PR-01 / D-11）：云统计关着，原型库刷新一个请求都不发。
+    #[test]
+    fn archetype_refresh_inputs_respect_the_cloud_switch() {
+        let dir = tmp_dir("refresh-off");
+        let mut svc = CloudStatsService::new(&dir, CloudStatsOptions::default());
+        let stub = StubHttpClient::new();
+        let overview = svc.constructed_overview_url();
+        stub.route_json(&overview, &json!({ "archetypeStats": [] }));
+        assert!(svc.archetype_refresh_inputs(&stub, 24).is_none());
+        assert_eq!(stub.call_count(&overview), 0, "关着就不出网");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// WP-4A（PR-01）：概览取前 N、逐个拉明细；个别明细失败记进 failed，不拖垮整份。
+    #[test]
+    fn archetype_refresh_inputs_collect_top_and_details() {
+        let dir = tmp_dir("refresh-on");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock);
+        let stub = StubHttpClient::new();
+        stub.route_json(
+            svc.constructed_overview_url(),
+            &json!({ "archetypeStats": [
+                { "id": 1, "name": "attack-druid", "totalGames": 1000, "winrate": 0.58 },
+                { "id": 2, "name": "face-hunter", "totalGames": 800, "winrate": 0.51 },
+                { "id": 3, "name": "tail", "totalGames": 10, "winrate": 0.4 }
+            ] }),
+        );
+        let detail_url = |id: &str| {
+            svc.endpoint_url(
+                EndpointField::ConstructedArchetypePath,
+                &[
+                    ("format", &svc.constructed_format()),
+                    ("rank", &svc.slice.constructed_rank),
+                    ("time", &svc.slice.constructed_time),
+                    ("id", id),
+                ],
+            )
+        };
+        let (url1, url3) = (detail_url("1"), detail_url("3"));
+        stub.route_json(
+            url1,
+            &json!({ "cardsData": [
+                { "cardId": "CATA_131", "inStartingDeck": 1800, "drawn": 900, "drawnThenWin": 500 }
+            ] }),
+        );
+        let got = svc.archetype_refresh_inputs(&stub, 2).expect("有概览");
+        assert_eq!(
+            got.top.iter().map(|a| a.id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "只取前 N"
+        );
+        assert_eq!(got.details.len(), 1);
+        assert_eq!(got.details[0].0, 1);
+        assert_eq!(got.details[0].1[0].card_id.as_deref(), Some("CATA_131"));
+        assert_eq!(got.failed, vec![2], "明细 404 记失败");
+        assert_eq!(got.format, "standard");
+        assert_eq!(stub.call_count(&url3), 0, "top 之外的不拉");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

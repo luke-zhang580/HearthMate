@@ -41,8 +41,8 @@
 //! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
-    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchPlayedCard, MatchRecord, MatchSide,
-    MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
+    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchOppArchetype, MatchPlayedCard, MatchRecord,
+    MatchSide, MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
 };
 use serde_json::{json, Value};
 
@@ -338,6 +338,25 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
             Some("play") => Some(CoinPlay::Play),
             _ => None,
         },
+        opp_archetype: sanitize_opp_archetype(v.get("oppArchetype")),
+    })
+}
+
+/// `MatchRecord.oppArchetype` 的清洗（WP-4A / F1-03）：形状不对只丢这一项，**不丢整条战绩**。
+///
+/// 必须有非空 `id`；`confidence` 夹进 `[0, 1]`；`cloudId` 只收整值数字；两个布尔标记只认 `true`。
+#[must_use]
+pub fn sanitize_opp_archetype(value: Option<&Value>) -> Option<MatchOppArchetype> {
+    let v = value?.as_object()?;
+    let id = clean_string(v.get("id"), 128).filter(|s| !s.trim().is_empty())?;
+    Some(MatchOppArchetype {
+        id,
+        cloud_id: v
+            .get("cloudId")
+            .and_then(crate::archetypes::db::cloud_id_of),
+        confidence: finite_opt(v.get("confidence")).map(|c| c.clamp(0.0, 1.0)),
+        ambiguous: (v.get("ambiguous").and_then(Value::as_bool) == Some(true)).then_some(true),
+        backfilled: (v.get("backfilled").and_then(Value::as_bool) == Some(true)).then_some(true),
     })
 }
 
@@ -813,5 +832,79 @@ mod tests {
             stable_stringify(&json!({ "b": 1, "a": [2, { "d": 3, "c": 4 }] })),
             r#"{"a":[2,{"c":4,"d":3}],"b":1}"#
         );
+    }
+
+    /// WP-4A（R2）：旧记录没有 `oppArchetype` 照读；新字段原样往返；形状不对只丢这一项。
+    #[test]
+    fn opp_archetype_is_optional_and_sanitized() {
+        let base = json!({ "ts": 1, "result": "WON", "turns": 5, "durationSec": 60 });
+        let old = sanitize_match_record(&base).expect("旧记录照读");
+        assert_eq!(old.opp_archetype, None);
+        assert!(
+            !serde_json::to_string(&old)
+                .expect("序列化")
+                .contains("oppArchetype"),
+            "缺省时不写出（旧版本读回的字节形状不变）"
+        );
+
+        let mut with = base.clone();
+        with["oppArchetype"] = json!({
+            "id": "druid-attack-2609",
+            "cloudId": 42204,
+            "confidence": 0.812,
+            "ambiguous": true,
+            "backfilled": true
+        });
+        let rec = sanitize_match_record(&with).expect("新记录");
+        let arch = rec.opp_archetype.clone().expect("字段保留");
+        assert_eq!(arch.id, "druid-attack-2609");
+        assert_eq!(arch.cloud_id, Some(42204));
+        assert_eq!(arch.confidence, Some(0.812));
+        assert_eq!(arch.ambiguous, Some(true));
+        assert_eq!(arch.backfilled, Some(true));
+        let back: Value = serde_json::to_value(&rec).expect("序列化");
+        assert_eq!(back["oppArchetype"], with["oppArchetype"], "写回同形");
+        // serde 直读（WAL / 快照之外的路径）同样兼容缺省
+        let direct: MatchRecord = serde_json::from_value(base.clone()).expect("serde 直读");
+        assert_eq!(direct.opp_archetype, None);
+
+        for bad in [
+            json!("druid"),
+            json!({}),
+            json!({ "id": "" }),
+            json!({ "id": 7 }),
+            json!(null),
+        ] {
+            let mut v = base.clone();
+            v["oppArchetype"] = bad.clone();
+            let rec = sanitize_match_record(&v).expect("畸形原型不丢整条战绩");
+            assert_eq!(rec.opp_archetype, None, "{bad}");
+        }
+        let mut v = base;
+        v["oppArchetype"] =
+            json!({ "id": "x", "confidence": 7, "cloudId": 1.5, "ambiguous": "yes" });
+        let arch = sanitize_match_record(&v)
+            .and_then(|r| r.opp_archetype)
+            .expect("id 在就留");
+        assert_eq!(arch.confidence, Some(1.0), "置信夹到 [0,1]");
+        assert_eq!(arch.cloud_id, None, "非整值 cloudId 丢掉");
+        assert_eq!(arch.ambiguous, None, "非布尔不算");
+    }
+
+    /// 原型字段不进身份载荷：回填前后 legacy 键不变（WAL / 归档靠它去重）。
+    #[test]
+    fn opp_archetype_does_not_change_record_key() {
+        let legacy = MatchRecord {
+            source_key: None,
+            ..rec(7)
+        };
+        let mut tagged = legacy.clone();
+        tagged.opp_archetype = Some(MatchOppArchetype {
+            id: "a".into(),
+            backfilled: Some(true),
+            ..MatchOppArchetype::default()
+        });
+        assert_eq!(match_record_key(&legacy), match_record_key(&tagged));
+        assert!(same_match_fingerprint(&legacy, &tagged));
     }
 }

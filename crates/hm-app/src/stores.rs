@@ -162,6 +162,14 @@ use crate::lock_order::{read_ranked, write_ranked, LockRank, OrderedMutex, Order
 /// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
 type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 
+/// WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、历史回填、本机历史索引、对阵矩阵、
+/// 应用内刷新（`stores/archetype_ops.rs`；不新增锁，也不新增嵌套取锁）。
+mod archetype_ops;
+pub use archetype_ops::{
+    apply_archetypes_draft, archetype_lang, refresh_archetypes_draft, revert_archetypes,
+    spawn_archetype_backfill,
+};
+
 /* ───────────────────────────── 常量 ───────────────────────────── */
 
 /// 写盘防抖 / 竞技场静默窗的驱动节拍。
@@ -763,33 +771,23 @@ impl ArchetypeBridge {
 }
 
 impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
-    /// hm-data 的 `confidence` 是必给的 `f64`，hm-core 侧是 `Option<f64>`
-    /// （TS `oppVM` 里 `confidence` 缺省即不上屏）；`core` 同理由 `Option<Vec<_>>`
-    /// 摊平成 `Vec<_>`。除此之外逐字段直通。
+    /// 实时匹配 + 逐张推测（WP-4A / F1-09）；字段映射见 [`archetype_ops::match_with_guess`]。
     fn match_archetype(
         &self,
         klass: Option<&str>,
         played: &[String],
         lang: &str,
     ) -> Option<hm_core::tracker::ArchetypeHit> {
-        let hit = self
-            .0
-            .with_archetypes(|db| db.match_archetype(klass, played, lang))?;
-        Some(hm_core::tracker::ArchetypeHit {
-            name: hit.name,
-            matched_count: hit.matched_count,
-            confidence: Some(hit.confidence),
-            ambiguous: hit.ambiguous,
-            core: hit
-                .core
-                .unwrap_or_default()
-                .into_iter()
-                .map(|c| hm_core::tracker::ArchetypeCoreCard {
-                    card_id: c.card_id,
-                    seen: c.seen,
-                })
-                .collect(),
-        })
+        archetype_ops::match_with_guess(&self.0, klass, played, lang)
+    }
+
+    /// 结算写入战绩的判定（WP-4A / F1-03；与历史回填同一个纯函数）。
+    fn classify_for_record(
+        &self,
+        klass: Option<&str>,
+        played: &[String],
+    ) -> Option<hm_core::types::MatchOppArchetype> {
+        archetype_ops::classify_for_record(&self.0, klass, played)
     }
 }
 
@@ -1096,13 +1094,8 @@ impl Stores {
             Some(settings.meta_demo_mode),
         );
 
-        // 8. 对手原型库
-        let mut archetypes = ArchetypeDb::new();
-        let archetype_values: Vec<Value> = user_then_bundled(&paths, "archetypes.json")
-            .into_iter()
-            .map(|(_, json)| json)
-            .collect();
-        archetypes.load_from_values(&archetype_values);
+        // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）
+        let archetypes = archetype_ops::load_archetype_db(&paths);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
         let (applied, base) = hm_data::cloud::endpoints::cloud_endpoints_from_firestone_pack(Some(
@@ -3809,6 +3802,10 @@ pub fn spawn_store_tasks(app: &AppHandle) {
     run_deferred_store_boot(app);
     sync_cloud_stats(app);
     spawn_leaderboard_loop(app);
+    // WP-4A（F1-03）：历史战绩离线回填对手原型（只补缺，后台一次）
+    if let Some(stores) = stores_of(app) {
+        spawn_archetype_backfill(stores);
+    }
 }
 
 /// 写盘防抖 + 竞技场静默窗 + 重试队列的统一节拍。

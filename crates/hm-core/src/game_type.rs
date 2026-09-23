@@ -119,11 +119,44 @@ pub fn is_mercenaries_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.starts_with("GT_MERCENARIES"))
 }
 
+/// 适合按对手原型归类的对局（WP-4A / F1-03）：构筑 PvP——天梯、休闲、好友对战。
+///
+/// 竞技场 / 乱斗 / 练习 / 战棋里对手的牌不来自任何构筑原型：不判定、不回填、不进对阵矩阵。
+/// 缺 `gameType` 的旧记录同样不算（判不出是不是构筑）。
+#[must_use]
+pub fn is_archetype_eligible(game_type: Option<&str>) -> bool {
+    matches!(
+        GameType::of(game_type),
+        Some(GameType::Ranked | GameType::Casual | GameType::VsFriend)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        is_arena_type, is_battlegrounds_duo, is_battlegrounds_type, is_mercenaries_type, GameType,
+        is_archetype_eligible, is_arena_type, is_battlegrounds_duo, is_battlegrounds_type,
+        is_mercenaries_type, GameType,
     };
+
+    /// WP-4A：只有构筑 PvP 进原型统计。
+    #[test]
+    fn archetype_eligibility_is_constructed_pvp_only() {
+        for gt in ["GT_RANKED", "GT_CASUAL", "GT_VS_FRIEND"] {
+            assert!(is_archetype_eligible(Some(gt)), "{gt}");
+        }
+        for gt in [
+            "GT_ARENA",
+            "GT_UNDERGROUND_ARENA",
+            "GT_TAVERNBRAWL",
+            "GT_VS_AI",
+            "GT_BATTLEGROUNDS",
+            "GT_BATTLEGROUNDS_DUO",
+            "GT_MERCENARIES_PVP",
+        ] {
+            assert!(!is_archetype_eligible(Some(gt)), "{gt}");
+        }
+        assert!(!is_archetype_eligible(None), "缺 gameType 的旧记录不判");
+    }
 
     #[test]
     fn literals_round_trip() {

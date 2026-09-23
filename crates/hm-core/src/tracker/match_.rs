@@ -201,6 +201,13 @@ impl Tracker {
             coin_play: self.cs.opening_coin_play,
             ..MatchRecord::default()
         };
+        // WP-4A（F1-03）：结算写入对手原型——只对构筑 PvP，判定与历史离线回填同一个纯函数
+        if !self.bg.bg_mode && crate::game_type::is_archetype_eligible(rec.game_type.as_deref()) {
+            if let Some(db) = self.archetypes.as_ref() {
+                let played: Vec<String> = self.cs.opp_played.keys().cloned().collect();
+                rec.opp_archetype = db.classify_for_record(rec.opp_class.as_deref(), &played);
+            }
+        }
 
         if self.bg.bg_mode {
             // 战棋 TURN 每个「商店+战斗」循环推进 2
@@ -241,6 +248,118 @@ impl Tracker {
             // 而 `bgVM()` 是 `&mut self`，这个函数拿的是 `&self`。
         }
         rec
+    }
+}
+
+/// WP-4A（F1-03）：结算写入 `oppArchetype`。
+#[cfg(test)]
+mod archetype_record_tests {
+    use crate::test_support::MapCardsDb;
+    use crate::tracker::{ArchetypeDb, ArchetypeHit, Tracker};
+    use crate::types::MatchOppArchetype;
+    use std::sync::{Arc, Mutex};
+
+    /// 每次判定调用的入参（职业，已打牌）。
+    type Calls = Arc<Mutex<Vec<(Option<String>, Vec<String>)>>>;
+
+    /// 记下每次调用的入参；有两张以上已打牌就判「face」。
+    #[derive(Default)]
+    struct FakeDb {
+        calls: Calls,
+    }
+
+    impl ArchetypeDb for FakeDb {
+        fn match_archetype(
+            &self,
+            _klass: Option<&str>,
+            _played: &[String],
+            _lang: &str,
+        ) -> Option<ArchetypeHit> {
+            None
+        }
+        fn classify_for_record(
+            &self,
+            klass: Option<&str>,
+            played: &[String],
+        ) -> Option<MatchOppArchetype> {
+            if let Ok(mut c) = self.calls.lock() {
+                c.push((klass.map(str::to_owned), played.to_vec()));
+            }
+            (played.len() >= 2).then(|| MatchOppArchetype {
+                id: "face".into(),
+                cloud_id: Some(815),
+                confidence: Some(0.6),
+                ..MatchOppArchetype::default()
+            })
+        }
+    }
+
+    fn tracker(game_type: &str, played: &[&str]) -> (Tracker, Calls) {
+        let db = FakeDb::default();
+        let calls = Arc::clone(&db.calls);
+        let mut t = Tracker::new(Box::new(MapCardsDb::default())).with_archetypes(Box::new(db));
+        t.cs.meta.game_type = Some(game_type.into());
+        for id in played {
+            t.cs.opp_played.insert((*id).to_string(), 1);
+        }
+        (t, calls)
+    }
+
+    #[test]
+    fn constructed_record_carries_opp_archetype() {
+        let (t, calls) = tracker("GT_RANKED", &["A", "B"]);
+        let rec = t.build_match_record("WON", 9, Some(1), Some(60));
+        let arch = rec.opp_archetype.expect("构筑局写入原型");
+        assert_eq!(arch.id, "face");
+        assert_eq!(arch.cloud_id, Some(815));
+        assert_eq!(arch.backfilled, None, "结算判定不带回填标记");
+        let seen = calls.lock().map(|c| c.clone()).unwrap_or_default();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(
+            seen[0].1,
+            vec!["A".to_string(), "B".to_string()],
+            "判定吃对手已打出的牌"
+        );
+    }
+
+    #[test]
+    fn too_few_cards_leave_the_field_empty() {
+        let (t, _) = tracker("GT_CASUAL", &["A"]);
+        assert_eq!(
+            t.build_match_record("LOST", 3, Some(1), Some(60))
+                .opp_archetype,
+            None
+        );
+    }
+
+    #[test]
+    fn non_constructed_games_are_not_classified() {
+        for gt in ["GT_ARENA", "GT_TAVERNBRAWL", "GT_BATTLEGROUNDS"] {
+            let (t, calls) = tracker(gt, &["A", "B"]);
+            assert_eq!(
+                t.build_match_record("WON", 9, Some(1), Some(60))
+                    .opp_archetype,
+                None,
+                "{gt}"
+            );
+            assert!(
+                calls.lock().map(|c| c.is_empty()).unwrap_or(false),
+                "{gt} 不进判定"
+            );
+        }
+    }
+
+    #[test]
+    fn without_archetype_db_the_field_is_absent() {
+        let mut t = Tracker::new(Box::new(MapCardsDb::default()));
+        t.cs.meta.game_type = Some("GT_RANKED".into());
+        t.cs.opp_played.insert("A".into(), 1);
+        t.cs.opp_played.insert("B".into(), 1);
+        assert_eq!(
+            t.build_match_record("WON", 9, Some(1), Some(60))
+                .opp_archetype,
+            None
+        );
     }
 }
 

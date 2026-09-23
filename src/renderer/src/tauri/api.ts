@@ -198,6 +198,9 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'pick-hs-install-dir': [],
   'get-about-info': [],
   'open-app-dir': ['kind'],
+  // WP-4A（PR-02 / PR-01）
+  'get-archetype-matrix': ['query'],
+  'refresh-archetypes': ['payload'],
 };
 
 /**
@@ -571,6 +574,9 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     pickHsInstallDir: () => call('pick-hs-install-dir'),
     getAboutInfo: () => call('get-about-info'),
     openAppDir: (kind) => call('open-app-dir', kind),
+    // WP-4A：对阵矩阵（入参同战绩摘要）与应用内刷新原型库
+    getArchetypeMatrix: (query) => call('get-archetype-matrix', query),
+    refreshArchetypes: (payload) => call('refresh-archetypes', payload),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
     getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),

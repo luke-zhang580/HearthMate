@@ -36,8 +36,8 @@ use crate::context::AppContext;
 use crate::guard;
 use crate::ipc::{reply, validate};
 
-/// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。
-fn filter_of(query: &Value) -> MatchFilter {
+/// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。`get-archetype-matrix` 共用（WP-4A）。
+pub(crate) fn filter_of(query: &Value) -> MatchFilter {
     let pick = |k: &str| {
         query
             .get(k)
