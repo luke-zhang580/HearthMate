@@ -517,6 +517,34 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
   }
 });
 
+test('IR-G2-02：红测——push 按 before 取范围不粘滞，上一次推送越界的提交在下一次推送里再也审不到', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    repo.commit('引入清单');
+    // 第一次推送：一次清单没覆盖的越界 bless（可能是 CI 被 cancel-in-progress 取消、或还没来得
+    // 及标红就有了下一次推送——不管哪种，它当时都没有真正被判过）。
+    repo.write(VM_A, { counters: { x: 1 } });
+    const bad = repo.commit('越界 bless（清单没覆盖，第一次推送）');
+    // 第二次推送：新的合规 bless。before 是上一次推送后的位置，也就是 bad 本身。
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.write(ALLOW, 'changed:counters.x\n');
+    repo.commit('合规 bless（第二次推送）');
+
+    const { excludes } = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: bad, branch: 'main' });
+    const r = lib.auditHistory({ cwd: repo.dir, excludes, worktree: false, ...quiet });
+    // 现状（修复前）：excludes=[bad] 把 bad 排除在审计范围之外——它的越界永远不会被发现，
+    // 这条断言现在应为红。
+    assert.ok(
+      r.commits.some((c) => c.sha === bad && c.verdict === 'fail'),
+      `bad 提交应在后续推送里仍被审到并判越界，实际只审到：${JSON.stringify(verdicts(r))}`,
+    );
+  } finally {
+    repo.dispose();
+  }
+});
+
 test('A3-01：合并提交——改动都来自父提交时交给原提交审；解决冲突新产生的改动要被合并的清单放行', async () => {
   const lib = await load();
   const repo = new TempRepo();
