@@ -320,10 +320,13 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   }
 
   // IR-B-06-r1：单人英雄表只在有单人局时才出现——只打 Duo 时这里应整体隐藏，
-  // 不留一张空表头 + 「暂无统计数据」（Duo 有自己的一张表，见 #matches-bg-duo-heroes）
+  // 不留一张空表头 + 「暂无统计数据」（Duo 有自己的一张表，见 #matches-bg-duo-heroes）。
+  // 隐藏时也把上一次渲染留下的行清掉，切换筛选（有单人局 → 只打 Duo）不留陈旧行。
   const heroWrap = host.$('#matches-bg-heroes-wrap') as HTMLElement | null;
   if (!bgGames) {
     heroWrap?.classList.add('hidden');
+    const staleBody = host.$('#matches-bg-heroes-body') as HTMLElement | null;
+    if (staleBody) staleBody.innerHTML = '';
     return;
   }
   heroWrap?.classList.remove('hidden');
