@@ -325,9 +325,11 @@
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
+{"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":1}
 {"beingPlayed":true,"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"HAND","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"deck":{"1":24,"2":25},"hand":{"1":6,"2":5},"type":"counts"}
 {"beingPlayed":true,"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":70,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
+{"playerId":1,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":2}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":5,"tag":"ZONE_POSITION","type":"entityTag","value":5,"zone":"HAND"}
 {"cardId":"EDR_454","cardType":"LOCATION","controller":1,"entityId":33,"tag":"ZONE_POSITION","type":"entityTag","value":4,"zone":"HAND"}
