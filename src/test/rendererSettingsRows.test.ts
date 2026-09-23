@@ -699,3 +699,41 @@ test('D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overla
     for (const k of layoutKeys) assert.deepEqual(patch[k], defaults[k], `${k} 应复位为出厂值`);
   });
 });
+
+test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖先 / aria-label / aria-labelledby / label[for]）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { fillAllSettingRows } = await loadRows();
+    fillAllSettingRows();
+    const controls = [
+      ...doc.querySelectorAll('input[data-setting], select[data-setting], textarea[data-setting]'),
+    ] as unknown as HTMLElement[];
+    assert.ok(controls.length >= 40, `只扫到 ${controls.length} 个控件，扫描不作数`);
+    const nameOf = (c: HTMLElement): string => {
+      const aria = c.getAttribute('aria-label');
+      if (aria?.trim()) return aria;
+      const by = c.getAttribute('aria-labelledby');
+      if (by) {
+        // 静态 HTML 里 data-i18n 节点的文案由 applyI18n 在运行期填：有键即算有名
+        const text = by
+          .split(/\s+/)
+          .map((id) => {
+            const target = doc.getElementById(id) as unknown as HTMLElement | null;
+            return target?.textContent || (target?.dataset.i18n ? `[${target.dataset.i18n}]` : '');
+          })
+          .join(' ')
+          .trim();
+        if (text) return text;
+      }
+      const label = c.closest('label') as unknown as HTMLElement | null;
+      if (label?.textContent.trim()) return label.textContent;
+      // labelId 行的文案由 renderSettings 按 tOr 填（没有固定键）：有带 id 的 .lbl 即算有名
+      if (label?.querySelector('.lbl[id]')) return 'labelId';
+      if (c.id && doc.querySelector(`label[for="${c.id}"]`)) return 'label[for]';
+      return '';
+    };
+    const nameless = controls
+      .filter((c) => !nameOf(c).trim())
+      .map((c) => `${c.tagName.toLowerCase()}#${c.id}（${c.dataset.setting}）`);
+    assert.deepEqual(nameless, [], '这些控件读屏只报「滑块 55」「组合框」');
+  });
+});
