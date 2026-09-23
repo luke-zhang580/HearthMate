@@ -1738,11 +1738,6 @@ pub fn shutdown(app: &AppHandle) {
         // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
         flush_drains(app, std::time::Duration::from_secs(3));
         ctx.stores().shutdown();
-        if let Some(h) = ctx.logger() {
-            if let Ok(mut lg) = h.lock() {
-                lg.close();
-            }
-        }
     }
     // 集成停机（OBS 的「我们开的才停」收尾在这一步里）
     crate::integrations::host::stop_all(app);
@@ -1752,6 +1747,20 @@ pub fn shutdown(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
     crate::tray::destroy_tray(app);
     tracing::info!("[shutdown] 清理完成");
+    // 日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件
+    close_logger(app);
+}
+
+/// 关滚动日志文件（结算折叠计数、刷盘）。关闭后 `admit` 恒拒，所以只能是退出清理的最后一步。
+fn close_logger(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if let Some(h) = ctx.logger() {
+        if let Ok(mut lg) = h.lock() {
+            lg.close();
+        }
+    }
 }
 
 /// 落库链（[`deliver_drain`]）的接线测试：好友局开关、段位 / 战棋分补录、礼包面卡、侧车牌集。
@@ -1769,6 +1778,41 @@ mod tests {
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
+
+    /// A2-13：退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
+    /// 这些步骤的告警和「清理完成」全被丢掉（`admit` 在关闭后恒 false），排查「退出后面板位置
+    /// 没存」「OBS 录像没停」时日志是空的。`shutdown` 绑死 `AppHandle<Wry>`，在源码上钉住顺序。
+    #[test]
+    fn shutdown_closes_the_log_file_last() {
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn shutdown(app: &AppHandle) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("shutdown 的函数体");
+        assert!(
+            !body.contains(".close()"),
+            "shutdown 里不许中途关日志（统一走末尾的 close_logger）"
+        );
+        let last_stmt = body
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty() && !l.starts_with("//"))
+            .unwrap_or_default();
+        assert_eq!(last_stmt, "close_logger(app);", "关日志必须是最后一步");
+        for step in [
+            "integrations::host::stop_all(app)",
+            "destroy_extra_windows(app)",
+            "destroy_tray(app)",
+            "[shutdown] 清理完成",
+        ] {
+            let at = body.find(step).unwrap_or_else(|| panic!("缺步骤 {step}"));
+            assert!(
+                at < body.rfind("close_logger(app)").unwrap_or(0),
+                "{step} 要在关日志之前"
+            );
+        }
+    }
 
     #[test]
     fn portable_autostart_command_accepts_only_one_absolute_executable() {
