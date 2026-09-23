@@ -1236,6 +1236,11 @@ export interface CardsDbVM {
   source?: 'bundled' | 'cache' | 'network';
   /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
   build?: number;
+  /**
+   * 游戏客户端 build 高于卡库 build 时给出（B2-09 / F2-15）：补丁日卡库落后、新卡会显示成编号，
+   * 后台已在刷新；不落后时缺省。i18n: cards.behindGame
+   */
+  gameBuild?: number;
 }
 
 export interface OverlayPos {

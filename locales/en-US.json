@@ -70,6 +70,7 @@
   "status.memReader.attached": "Attached",
   "status.memReader.detached": "Not attached (Hearthstone not running or mono not loaded)",
   "cards.ready": "{count} cards loaded ({locale})",
+  "cards.behindGame": "Card data is behind the game (game {game} / cards {cards}); updating in the background, new cards may show as ids for now ({count} loaded)",
   "cards.downloading": "Loading card data…",
   "cards.downloadingBytes": "Loading card data… · {received}",
   "cards.downloadingProgress": "Loading card data… · {received} / {total} · {percent}%",

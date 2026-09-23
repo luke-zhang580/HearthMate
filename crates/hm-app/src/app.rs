@@ -1508,6 +1508,8 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
         stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
     crate::stores::ensure_arena_class_stats(app);
+    // 补丁日自检（B2-09）：游戏 build 高于卡库时后台刷新卡库（自带节流）
+    crate::stores::ensure_cards_current(app);
 }
 
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /

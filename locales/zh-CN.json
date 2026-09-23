@@ -70,6 +70,7 @@
   "status.memReader.attached": "已附加",
   "status.memReader.detached": "未附加（炉石未运行或未加载 mono）",
   "cards.ready": "已加载 {count} 张卡牌（{locale}）",
+  "cards.behindGame": "卡牌数据落后于游戏版本（游戏 {game} / 卡库 {cards}），正在后台更新；新卡可能暂时显示为编号（已加载 {count} 张）",
   "cards.downloading": "正在加载卡牌数据…",
   "cards.downloadingBytes": "正在加载卡牌数据… · {received}",
   "cards.downloadingProgress": "正在加载卡牌数据… · {received} / {total} · {percent}%",

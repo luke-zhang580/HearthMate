@@ -1051,7 +1051,14 @@ function renderStatus(): void {
   }
 
   const db = state.cardsDb;
-  if (db.status === 'ready')
+  if (db.status === 'ready' && db.gameBuild)
+    // B2-09：补丁日卡库落后于游戏，新卡会暂时显示成编号；后台已在刷新
+    setV(
+      '#st-cards',
+      fmt('cards.behindGame', { count: db.count, game: db.gameBuild, cards: db.build ?? '?' }),
+      'warn',
+    );
+  else if (db.status === 'ready')
     setV('#st-cards', fmt('cards.ready', { count: db.count, locale: db.locale }), 'ok');
   else if (db.status === 'downloading')
     setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');

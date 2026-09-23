@@ -51,7 +51,7 @@
 //! <!-- lock-order:begin -->
 //! | 秩 | 字段 | 类型 | 持着它还会取（出处） |
 //! | --- | --- | --- | --- |
-//! | 1 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族） |
+//! | 1 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
 //! | 2 | `matches` | `Mutex<MatchStore>` | — |
 //! | 3 | `spill` | `Mutex<PendingMatchSpill>` | — |
 //! | 4 | `queue` | `Mutex<PendingQueue>` | — |
@@ -1208,16 +1208,23 @@ impl Stores {
         self.refresh_cards_snapshot(locale)
     }
 
-    /// 从磁盘重建只读快照并挂上（工作库改过之后调）。
+    /// 从工作库派生只读快照并挂上（工作库改过之后调）。
     ///
-    /// 走**缓存**而不是复制工作库：`CardsDb` 不是 `Clone`（内部有池缓存的互斥锁），
-    /// 而每条改动路径（`load` / `refresh_related` / `refresh_standard_sets` /
-    /// `apply_arena_discover_pool`）都已经把结果落到了 `<userData>/cards` 下的缓存文件。
+    /// B4-14（= C1-14）：卡表与索引按 `Arc` 与工作库共享（[`CardsDb::snapshot_copy`]），
+    /// 不再从磁盘缓存重建——旧口径常驻两份卡库（每份约 80 MB），且下载成功而缓存落盘失败时
+    /// Tracker 用旧库、界面用新库。
+    ///
+    /// A2-14：派生 + 发布在 `cards_load_gate` 内，与加载者（下载 / 切语言）串行；快照恒等于
+    /// 工作库当下的样子（含语言）。`locale` 只用来记一笔调用方期望与实际不符的情况——
+    /// 旧口径按调用方给的语言读盘，快速连切语言时先开始的可能最后发布，引擎卡名停在另一种语言。
     pub fn refresh_cards_snapshot(&self, locale: &str) -> Arc<CardsDb> {
-        let mut db = new_cards_db(&self.paths);
-        if !db.load_cache_only(locale) {
-            // 还没有用户缓存（首启动、且下载也没成）：兜到随包快照
-            db.load(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+        let _gate = lock_or_recover(&self.cards_load_gate);
+        let db = self.with_cards(CardsDb::snapshot_copy);
+        if db.locale != locale {
+            tracing::debug!(
+                "[cards] 只读快照跟随工作库语言 {}（调用方期望 {locale}）",
+                db.locale
+            );
         }
         self.publish_cards_snapshot(Arc::new(db))
     }
@@ -2239,6 +2246,40 @@ impl Stores {
         out
     }
 
+    /// 记下最近一局的游戏客户端 build（B2-09）。
+    pub fn note_game_build(&self, build: Option<i64>) {
+        if let Some(b) = build.filter(|b| *b > 0) {
+            self.game_build.store(b, Ordering::Relaxed);
+        }
+    }
+
+    /// 卡库落后于游戏：返回 `Some(游戏 build)`（卡库 build 未知时不判）。
+    #[must_use]
+    pub fn cards_behind_game(&self) -> Option<i64> {
+        let game = self.game_build.load(Ordering::Relaxed);
+        if game <= 0 {
+            return None;
+        }
+        let cards = self.with_cards(|db| db.build)?;
+        (cards < game).then_some(game)
+    }
+
+    /// 该不该为追游戏 build 刷一次卡库（B2-09 / F2-15）：落后、且这个游戏 build 在
+    /// [`CARDS_CATCHUP_INTERVAL_MS`] 内没试过。返回 `true` 即占用这一次（调用方去刷）。
+    pub fn claim_cards_catchup(&self, now: i64) -> bool {
+        let Some(game) = self.cards_behind_game() else {
+            return false;
+        };
+        let last_build = self.cards_catchup_build.load(Ordering::Relaxed);
+        let last_at = self.cards_catchup_at.load(Ordering::Relaxed);
+        if last_build == game && now - last_at < CARDS_CATCHUP_INTERVAL_MS {
+            return false;
+        }
+        self.cards_catchup_build.store(game, Ordering::Relaxed);
+        self.cards_catchup_at.store(now, Ordering::Relaxed);
+        true
+    }
+
     /// `AppState.cardsDb`。
     #[must_use]
     pub fn cards_db_vm(&self) -> Value {
@@ -2257,7 +2298,8 @@ impl Stores {
                         .map(|v| (v, db.firestone_related_count)),
                 )
             });
-        let key = format!("{status:?}|{locale}|{count}|{error:?}|{source:?}|{build:?}");
+        let behind = self.cards_behind_game();
+        let key = format!("{status:?}|{locale}|{count}|{error:?}|{source:?}|{build:?}|{behind:?}");
         if let Some(hit) = lock_or_recover(&self.memo).cards_db.hit(&key) {
             return (*hit.value).clone();
         }
@@ -2298,6 +2340,9 @@ impl Stores {
             }
             if let Some(b) = build {
                 out.insert("build".to_string(), json!(b));
+            }
+            if let Some(game) = behind {
+                out.insert("gameBuild".to_string(), json!(game));
             }
             Value::Object(out)
         };
@@ -3603,6 +3648,52 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         if stores.flush_arena_queue_codes() {
             stores.bump_arena_revision();
         }
+        crate::app::broadcast(&handle);
+    });
+}
+
+/// 补丁日自检（B2-09 / F2-15）：游戏客户端 build 高于卡库 build 时后台刷新卡库。
+///
+/// 旧实现卡库只在启动与手动「刷新卡库」时探 build：常驻托盘 / 开机自启时整天不会再探，
+/// 新卡以 `#dbf`、0 费出现，状态页仍是绿的。这里每帧（[`crate::app::flush_now`]）问一次，
+/// 真正出网由 [`Stores::claim_cards_catchup`] 节流；HearthstoneJSON 还没跟上时这一轮只探 build、
+/// 不下载，30 min 后再探。界面经 `cardsDb.gameBuild` 提示「卡库落后」。
+pub fn ensure_cards_current(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    if ctx.smoke() {
+        return;
+    }
+    let stores = ctx.stores();
+    let game_build = ctx.with(|c| {
+        c.tracker
+            .as_engine()
+            .and_then(|e| e.tracker().cs.meta.build_number)
+    });
+    stores.note_game_build(game_build);
+    if !stores.claim_cards_catchup(Clock::System.now_ms()) {
+        return;
+    }
+    if stores.cards_loading.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let locale = CardsDb::locale_of(&settings_snapshot(app).lang).to_string();
+    tracing::info!(
+        "[cards] 游戏 build {:?} 高于卡库 build，后台刷新卡库",
+        game_build
+    );
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let stores_bg = Arc::clone(&stores);
+        let loc = locale.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let http = stores_bg.http();
+            stores_bg.load_cards(http.as_ref(), &loc, false);
+        })
+        .await;
+        stores.cards_loading.store(false, Ordering::Release);
+        push_cards_snapshot(&handle, &locale);
         crate::app::broadcast(&handle);
     });
 }
