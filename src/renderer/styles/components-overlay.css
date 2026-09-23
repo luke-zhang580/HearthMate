@@ -18,7 +18,7 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--hm-radius-panel);
-  /* 56px 职业渐变色带 + 半透明底。不再挂 backdrop-filter（UI-07）：透明置顶窗里 WebView2 只采样得到
+  /* 56px 职业渐变色带 + 半透明底。不再挂背景模糊滤镜（UI-07）：透明置顶窗里 WebView2 只采样得到
      自己窗口的透明底，模糊不到游戏画面，白占 GPU；低不透明度下的可读性改由文字光晕兜（overlay.css data-halo） */
   background: linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass);
   border: 1px solid var(--hm-line);
