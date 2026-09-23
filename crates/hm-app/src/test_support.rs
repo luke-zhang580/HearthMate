@@ -261,3 +261,36 @@ fn strip_ts_comments(src: &str) -> String {
     }
     out
 }
+
+/* ─────────────── 引擎夹具（WP-2B：引擎宿主 / 接线测试） ─────────────── */
+
+/// 一台空卡库的真引擎（规则表取仓库根的 `data/rules`，与 `engine::tests` 同一口径）。
+pub fn test_engine() -> crate::engine::Engine {
+    let dir = std::env::temp_dir().join("hm-engine-host-test-cards");
+    let db = hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
+    let rules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+    crate::engine::Engine::new(Arc::new(db), "zhCN", &rules)
+}
+
+/// 真实竞技场对局日志的开头 `n` 行（`CREATE_GAME` 起，喂 400 行以上必然建出一局）。
+pub fn real_arena_log_head(n: usize) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+    std::fs::read_to_string(&path)
+        .expect("读真实日志夹具")
+        .lines()
+        .take(n)
+        .map(str::to_string)
+        .collect()
+}
+
+/// 带一份测试上下文（临时目录里的设置与存储）的 MockRuntime 应用（C1-09 接线测试）。
+///
+/// 上下文由应用托管（与生产的 `app.manage(AppContext)` 同形），编排函数经 `AppHandle<MockRuntime>`
+/// 取它。返回的临时目录要活到测试结束。
+pub fn mock_app_with_ctx(labels: &[&str]) -> (tauri::App<MockRuntime>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let app = mock_app(labels);
+    app.manage(crate::context::test_context(dir.path()));
+    (app, dir)
+}

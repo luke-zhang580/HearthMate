@@ -1,6 +1,7 @@
 //! 存储层锁序的调试期断言（A2-04 = C1-02）。
 //!
-//! [`crate::stores::Stores`] 有 23 把锁，锁序表在 `stores.rs` 模块头 §3。锁序只靠注释约束时，
+//! [`crate::stores::Stores`] 有 23 把锁，外加排在最前的引擎槽（S5：`AppContext` 上的
+//! [`crate::engine_host::EngineHost`]），锁序表在 `stores.rs` 模块头 §3。锁序只靠注释约束时，
 //! 两处反序（memo ↔ cloud_state、cards ↔ cloud_state）各自潜伏了一个三方 / 四方死锁：
 //! std `RwLock` 写优先（有写者排队时挡住新读者），两个读者反序、再各来一个排队写者即成环。
 //!
@@ -15,11 +16,14 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-/// `Stores` 各锁的秩：**声明顺序即取锁顺序**（先上后下），跨锁嵌套只许自上而下。
+/// `Stores` 各锁（外加引擎槽）的秩：**声明顺序即取锁顺序**（先上后下），跨锁嵌套只许自上而下。
 ///
 /// 每条嵌套边的出处见 `stores.rs` 模块头 §3 的锁序表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockRank {
+    /// 对局引擎（S5：[`crate::engine_host::EngineHost`] 的槽，在 `AppContext` 上、不在 `Stores` 里）：
+    /// Tracker 持着它经桥取 `quality` / `archetypes`；**持着任何存储锁都不得取它**
+    Engine,
     /// 卡库加载者互斥：持着它进 `cards` 写锁（hm-data 的分段加载）
     CardsLoadGate,
     Matches,
@@ -63,7 +67,8 @@ pub enum LockRank {
 
 impl LockRank {
     /// 全部秩，按取锁顺序。
-    pub const ALL: [LockRank; 23] = [
+    pub const ALL: [LockRank; 24] = [
+        LockRank::Engine,
         LockRank::CardsLoadGate,
         LockRank::Matches,
         LockRank::Spill,
@@ -89,10 +94,11 @@ impl LockRank {
         LockRank::Memo,
     ];
 
-    /// `Stores` 里对应的字段名（报错与锁序表共用）。
+    /// `Stores` 里对应的字段名（报错与锁序表共用；引擎槽是 `engine`）。
     #[must_use]
     pub fn field(self) -> &'static str {
         match self {
+            LockRank::Engine => "engine",
             LockRank::CardsLoadGate => "cards_load_gate",
             LockRank::Matches => "matches",
             LockRank::Spill => "spill",
@@ -325,7 +331,7 @@ mod tests {
         let mut fields: Vec<&str> = LockRank::ALL.iter().map(|r| r.field()).collect();
         fields.sort_unstable();
         fields.dedup();
-        assert_eq!(fields.len(), 23, "23 把锁各有一个字段名");
+        assert_eq!(fields.len(), 24, "24 把锁各有一个字段名");
     }
 
     /// 锁序表（`stores.rs` 模块头 §3）与 [`LockRank::ALL`] 逐项一致：改了一边另一边要跟上。

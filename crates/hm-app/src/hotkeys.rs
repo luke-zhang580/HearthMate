@@ -106,15 +106,18 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    // 卡组码取自卡组库（锁外：DeckLibrary 的读会碰磁盘缓存），导入仍进 Ctx 锁
+    // 卡组码取自卡组库（锁外：DeckLibrary 的读会碰磁盘缓存）；「当前是哪套 → 换下一套」在同一次
+    // 引擎持锁内（S5：不进 `Ctx`）
     let codes: Vec<String> = ctx
         .stores()
         .with_deck_lib(|lib| lib.list().into_iter().map(|d| d.code).collect());
-    let err = ctx.with(|c| {
-        let current = c.tracker.deck_code();
-        let code = policy::next_deck_code(&codes, current.as_deref())?;
-        c.tracker.import_deck(&code)
-    });
+    let err = ctx
+        .engine()
+        .with(|e| {
+            let code = policy::next_deck_code(&codes, e.deck_code().as_deref())?;
+            e.import_deck(&code)
+        })
+        .flatten();
     if let Some(e) = err {
         return Err(e);
     }

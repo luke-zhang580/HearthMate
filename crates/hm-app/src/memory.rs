@@ -302,12 +302,10 @@ fn memory_reader_tick(
             // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
             // 重新打开时从头附着
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+            // 只取引擎锁（S5）
             let changed = ctx
-                .with(|c| {
-                    c.tracker
-                        .as_engine_mut()
-                        .map(|e| e.set_mem_reader(None, None))
-                })
+                .engine()
+                .with(|e| e.set_mem_reader(None, None))
                 .is_some();
             if changed {
                 crate::app::broadcast(app);
@@ -332,13 +330,13 @@ fn memory_reader_tick(
         || frame.bg_rating.is_some()
         || frame.arena_draft.is_some();
 
+    // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
     let changed = ctx
-        .with(|c| {
-            c.tracker.as_engine_mut().map(|e| {
-                // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
-                e.set_mem_reader(Some(vm), arena_deck);
-                e.take_changed()
-            })
+        .engine()
+        .with(|e| {
+            // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
+            e.set_mem_reader(Some(vm), arena_deck);
+            e.take_changed()
         })
         .unwrap_or(false);
     if changed {

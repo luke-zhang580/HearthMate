@@ -49,13 +49,13 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
     let draft_mode = ctx
         .stores()
         .with_arena(|a| a.draft_mode().map(str::to_owned));
+    // 对局那三项读引擎发布的事实（S5：不取引擎锁，也不在 `Ctx` 锁内等喂行）
+    let facts = ctx.engine().facts();
     ctx.with(|c| {
         let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
-            c.tracker.scene().as_deref(),
+            facts.scene.as_deref(),
             // 内存侧车读到的三选一候选（TS `arenaHasDraftChoices`）
-            c.tracker
-                .as_engine()
-                .is_some_and(crate::engine::Engine::arena_has_draft_choices),
+            facts.arena_has_draft_choices,
             draft_mode.as_deref(),
         );
         policy::overlay_should_show(&policy::OverlayShowInput {
@@ -65,7 +65,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
                 policy::Platform::current(),
                 c.hs_process_running,
             ),
-            in_game: c.tracker.in_game(),
+            in_game: facts.in_game,
             scene_gameplay,
             arena_drafting,
             hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),

@@ -353,13 +353,9 @@ fn run_side_effects(
     steps: &[SideEffect],
 ) -> Vec<String> {
     // `Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
-    // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。
-    ctx.with(|c| {
-        let typed = c.settings.typed();
-        if let Some(e) = c.tracker.as_engine_mut() {
-            e.apply_settings(typed);
-        }
-    });
+    // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。`Ctx` 与引擎依次取、不嵌套（S5）
+    let typed = ctx.with(|c| c.settings.typed());
+    ctx.engine().with(|e| e.apply_settings(typed));
     let mut failed = Vec::new();
     for step in steps {
         if let Err(e) = run_one(app, ctx, step) {

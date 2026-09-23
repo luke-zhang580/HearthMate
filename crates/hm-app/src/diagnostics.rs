@@ -233,7 +233,8 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
     redact_state_value(raw, &state.known_names)
 }
 
-/// 采一份诊断快照（数据面锁外采，`HsVM` 在 `Ctx` 锁内组装，与 `get-state` 同口径）。
+/// 采一份诊断快照（与 `get-state` 同口径）：数据面与引擎侧锁外先采（S5：引擎只取引擎锁），
+/// `HsVM` 在 `Ctx` 锁内组装。
 fn collect_state(ctx: &AppContext, iso: &str) -> Value {
     let data = crate::app::DataPlane::collect(ctx);
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
@@ -243,16 +244,23 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
         .as_ref()
         .and_then(|s| serde_json::to_value(s).ok())
         .unwrap_or(Value::Null);
+    // 引擎侧：`hs` 四项 + 要从诊断包里脱敏掉的两个名字（我 / 对手），一次引擎持锁
+    let engine_hs = crate::app::EngineHsInput::collect(ctx.engine());
+    let (my_name, opp_name) = ctx
+        .engine()
+        .read(|e| (e.local_player_name(), e.tracker().opp_vm().name))
+        .unwrap_or_default();
     let state = ctx.with(|c| {
-        let mut known_names: Vec<String> = c.tracker.local_player_name().into_iter().collect();
-        if let Some(opp) = c.tracker.state_snapshot().opp.name {
+        let mut known_names: Vec<String> = my_name.into_iter().collect();
+        if let Some(opp) = opp_name {
             known_names.push(opp);
         }
         DiagnosticsState {
             created_at: iso.to_string(),
             app_version: ctx.app_version().to_string(),
             streamer_mode: c.settings.flag("streamerMode"),
-            hs: serde_json::to_value(crate::app::build_hs_vm(c, &data)).unwrap_or(Value::Null),
+            hs: serde_json::to_value(crate::app::build_hs_vm_with(c, &engine_hs, &data))
+                .unwrap_or(Value::Null),
             renderer_log,
             arena_deck_frame_stats,
             known_names,

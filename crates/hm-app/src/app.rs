@@ -338,7 +338,7 @@ pub fn boot_runtime(app: &AppHandle) {
 /// 引擎吃的是 `Stores` 的**不可变快照**（`Arc<CardsDb>`），不是那把 `RwLock`：
 /// `hm_core::CardsDb::get` 返回 `&CardData`，借用活不过读守卫。
 ///
-/// 全程在锁外做文件 IO，只有最后换 `Ctx::tracker` 那一下进锁。
+/// 全程在锁外做文件 IO，只有最后装进引擎宿主那一下取引擎锁（S5：不进 `Ctx`）。
 fn install_engine(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -357,7 +357,7 @@ fn install_engine(app: &AppHandle) {
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
     // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
     crate::stores::sync_engine_arena_discover(&ctx.stores(), &mut engine);
-    ctx.with(|c| c.tracker = Box::new(engine));
+    ctx.engine().install(engine);
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }
 
@@ -375,26 +375,23 @@ fn maybe_replay(app: &AppHandle) {
     };
     // 重放要读几十 MB 日志：**锁内不做 IO**（见 `context` 的锁约定）。
     // 把引擎整个借出来，在锁外跑完再放回去——此刻还没有任何常驻线程在跑。
-    let mut taken = ctx.with(|c| {
-        std::mem::replace(
-            &mut c.tracker,
-            Box::new(crate::context::StubTracker) as Box<dyn crate::context::TrackerLike>,
-        )
-    });
-    let ok = match taken.as_engine_mut() {
-        Some(engine) => match crate::watcher::replay_log_file(engine, &path) {
-            Ok(()) => true,
-            Err(e) => {
-                tracing::error!("[replay] {e}");
-                false
-            }
-        },
+    let ok = match ctx.engine().take() {
+        Some(mut engine) => {
+            let ok = match crate::watcher::replay_log_file(&mut engine, &path) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::error!("[replay] {e}");
+                    false
+                }
+            };
+            ctx.engine().install(engine);
+            ok
+        }
         None => {
             tracing::error!("[replay] 引擎未装配，重放跳过");
             false
         }
     };
-    ctx.with(|c| c.tracker = taken);
     // 重放出的战绩 / 竞技场事件照常走落库链（`--replay` 要能在 matches.json 里留下痕迹）；
     // 投递在持久化线程里，dump 之前等它排空
     drain_engine(app);
@@ -414,11 +411,11 @@ fn maybe_replay(app: &AppHandle) {
 /// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
 /// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
 ///
-/// **必须在 [`AppContext::with`] 的闭包之外调**。锁内只做两件纯内存的事：把队列搬走、
-/// 送进 [`crate::drain::DrainPersister`] 的 mpsc——**取走与入队在同一次持锁内**，于是
+/// **必须在 [`AppContext::with`] 的闭包之外调**。引擎锁内只做两件纯内存的事：把队列搬走、
+/// 送进 [`crate::drain::DrainPersister`] 的 mpsc——**取走与入队在同一次引擎持锁内**，于是
 /// watcher / 定时器 / replay 三处并发调用时，落库顺序 == 取走顺序（AR-08）。
 /// 真正的投递（[`deliver_drain`]，读写磁盘）在单一持久化线程上 FIFO 执行，
-/// 投完由它自己做「今日战绩切片回喂 + 广播」。
+/// 投完由它自己做「今日战绩切片回喂 + 广播」。S5 起这一步只取引擎锁、不进 `Ctx`。
 ///
 /// 顺序是有意的，与 TS 一致（每份 drain 内）：
 ///
@@ -432,35 +429,41 @@ fn maybe_replay(app: &AppHandle) {
 ///
 /// 返回「调用方是否该立刻广播」：交给持久化线程后恒为 `false`（它投完自己广播）；
 /// 持久化线程不在（单测 / 启动失败）时退回同步投递，返回是否有数据变化。
-pub fn drain_engine(app: &AppHandle) -> bool {
+///
+/// C1-09：对 `R: Runtime` 泛型，MockRuntime 下可以直接驱动（`wiring_tests` 的并发取走用例）。
+pub fn drain_engine<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
     let Some(persister) = app.try_state::<crate::drain::DrainPersister>() else {
         return drain_engine_inline(&ctx);
     };
+    drain_engine_into(&ctx, &persister)
+}
+
+/// [`drain_engine`] 的主体：每一份都在**同一次引擎持锁**内取走并入队（AR-08）。
+fn drain_engine_into(ctx: &AppContext, persister: &crate::drain::DrainPersister) -> bool {
+    let engine = ctx.engine();
     let mut fallback: Vec<crate::engine::EngineDrain> = Vec::new();
-    let mem = ctx.with(|c| {
-        let engine = c.tracker.as_engine_mut()?;
-        let drain = engine.drain();
+    let mem = engine.with(|e| {
+        let drain = e.drain();
         let mem = drain.mem.clone();
         if let Err(d) = persister.send(drain) {
             fallback.push(*d);
         }
-        Some(mem)
+        mem
     });
     let Some(mem) = mem else { return false };
     // 2'. 追赶期积压的竞技场事件分块续投（CR-29）：每块在锁内取走并入队。
     //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
     loop {
-        let more = ctx.with(|c| {
-            let engine = c
-                .tracker
-                .as_engine_mut()
-                .filter(|e| e.arena_backlog() > 0)?;
-            let arena_events = engine.take_arena_chunk();
+        let more = engine.with(|e| {
+            if e.arena_backlog() == 0 {
+                return false;
+            }
+            let arena_events = e.take_arena_chunk();
             if arena_events.is_empty() {
-                return None;
+                return false;
             }
             let chunk = crate::engine::EngineDrain {
                 arena_events,
@@ -470,9 +473,9 @@ pub fn drain_engine(app: &AppHandle) -> bool {
             if let Err(d) = persister.send(chunk) {
                 fallback.push(*d);
             }
-            Some(())
+            true
         });
-        if more.is_none() {
+        if more != Some(true) {
             break;
         }
     }
@@ -486,22 +489,21 @@ pub fn drain_engine(app: &AppHandle) -> bool {
     for d in &fallback {
         changed |= deliver_drain(&stores, d);
     }
-    changed | sync_session_rows(&ctx, &stores)
+    changed | sync_session_rows(ctx, &stores)
 }
 
 /// 同步投递（持久化线程不在时的退路；与 AR-08 之前的行为相同）。
 fn drain_engine_inline(ctx: &AppContext) -> bool {
-    let taken = ctx.with(|c| c.tracker.as_engine_mut().map(crate::engine::Engine::drain));
-    let Some(drain) = taken else { return false };
+    let engine = ctx.engine();
+    let Some(drain) = engine.with(crate::engine::Engine::drain) else {
+        return false;
+    };
     let stores = ctx.stores();
     let mut changed = deliver_drain(&stores, &drain);
     loop {
-        let chunk = ctx.with(|c| {
-            c.tracker
-                .as_engine_mut()
-                .filter(|e| e.arena_backlog() > 0)
-                .map(crate::engine::Engine::take_arena_chunk)
-        });
+        let chunk = engine
+            .with(|e| (e.arena_backlog() > 0).then(|| e.take_arena_chunk()))
+            .flatten();
         let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
             break;
         };
@@ -683,11 +685,8 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
             })
             .collect()
     });
-    ctx.with(|c| {
-        if let Some(e) = c.tracker.as_engine_mut() {
-            e.set_session_rows(rows);
-        }
-    });
+    // 只取引擎锁（S5）；持久化线程上调，不进 `Ctx`
+    ctx.engine().with(|e| e.set_session_rows(rows));
     true
 }
 
@@ -1025,13 +1024,146 @@ fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Re
 
 /// 装配一帧完整 `AppState`（TS `buildState`）：[`build_frame`] 合回一张 `Map`。
 ///
-/// `get-state` / `--replay` / 测试用；广播走 [`build_frame`]，不合回。
+/// `get-state` / `--replay` 走 [`serial_frame`]；这里是测试与兼容入口，不合回的广播也走 `serial_frame`。
 #[must_use]
 pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
     build_frame(c, seq, data).to_state_map()
 }
 
-/// 装配一帧待广播的状态（TS `buildState` + `splitStateShards`）。
+/// 装配一帧待广播的状态（TS `buildState` + `splitStateShards`）——测试 / 兼容入口。
+///
+/// 引擎经 `c.tracker` 取（迁移期适配：即 `Ctx` → 引擎的嵌套）；生产路径 [`serial_frame`] 把三段拆开：
+/// 引擎锁内采对局态（[`EngineFrameInput::collect`]）→ `Ctx` 锁内只抄壳层字段
+/// （[`ShellFrameInput::collect`]）→ 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
+/// 三段用的是同一组函数，这里与广播逐字节同形。
+#[must_use]
+pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
+    let engine = EngineFrameInput::collect(&c.tracker);
+    build_frame_with(c, engine, seq, data)
+}
+
+/// 用给定的引擎侧输入装一帧（测试直接构造任意对局快照，不必再写假的 `TrackerLike`）。
+#[must_use]
+pub fn build_frame_with(
+    c: &mut Ctx,
+    engine: EngineFrameInput,
+    seq: i64,
+    data: &DataPlane,
+) -> crate::state::StateFrame {
+    let shell = ShellFrameInput::collect(c, &engine.hs, data);
+    compose_frame(engine, shell, seq, data)
+}
+
+/// 引擎侧 `hs` 的四项（S5：在引擎锁内一次取齐，[`build_hs_vm_with`] 在 `Ctx` 锁内只抄它）。
+#[derive(Debug, Clone, Default)]
+pub struct EngineHsInput {
+    pub scene: Option<String>,
+    /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
+    pub log_ingest_error: Option<String>,
+    pub mem_reader: Option<hm_core::types::MemReaderVM>,
+    pub catchup: Option<hm_core::types::CatchupVM>,
+}
+
+impl EngineHsInput {
+    fn of(e: &crate::engine::Engine) -> Self {
+        EngineHsInput {
+            scene: e.scene(),
+            log_ingest_error: e.log_ingest_error(),
+            mem_reader: e.mem_reader().cloned(),
+            catchup: e.catchup().cloned(),
+        }
+    }
+
+    /// 从宿主取（引擎锁，只读；未装配时全空）。
+    #[must_use]
+    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
+        host.read(Self::of).unwrap_or_default()
+    }
+}
+
+/// 帧的引擎侧输入（S5：在引擎锁内一次取齐，**不进 `Ctx`**）。
+///
+/// 字段全公开：测试可以直接构造任意对局快照喂给 [`build_frame_with`]。
+#[derive(Debug, Default)]
+pub struct EngineFrameInput {
+    /// 对局态快照（`Engine::state_snapshot`；`bgPool` 已取走、换成下面的分片）
+    pub snapshot: hm_core::types::AppState,
+    /// 本地玩家 BattleTag（主播模式脱敏时保住「我」自己那一格）
+    pub local_player_name: Option<String>,
+    /// `bgPool` 分片（引擎按池身份记忆化，C1-08）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
+    pub bg_pool_shard: Option<crate::state::ShardValue>,
+    pub hs: EngineHsInput,
+    /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
+    pub revision: u64,
+}
+
+impl EngineFrameInput {
+    /// 从宿主采一帧的引擎侧（一次引擎持锁：快照 + `bgPool` 分片 + `hs` 四项 + BattleTag）。
+    /// 未装配时是空快照（与旧 `StubTracker` 同）。
+    #[must_use]
+    pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
+        let taken = host.with_revision(|e| {
+            let mut snapshot = e.state_snapshot();
+            // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
+            // 热帧直出时整键跳过）
+            let bg_pool = snapshot.bg_pool.take();
+            let bg_pool_shard = Some(e.bg_pool_shard(bg_pool));
+            EngineFrameInput {
+                local_player_name: e.local_player_name(),
+                hs: EngineHsInput::of(e),
+                snapshot,
+                bg_pool_shard,
+                revision: 0,
+            }
+        });
+        match taken {
+            Some((mut input, revision)) => {
+                input.revision = revision;
+                input
+            }
+            None => EngineFrameInput {
+                revision: host.revision(),
+                ..EngineFrameInput::default()
+            },
+        }
+    }
+}
+
+/// 帧的壳层侧输入（S5：`Ctx` 锁内只抄这些，对局快照与序列化都在锁外）。
+#[derive(Debug)]
+pub struct ShellFrameInput {
+    /// 主播模式的脱敏文案（对手 / 对手 {n}）；`None` = 不脱敏
+    mask: Option<(String, String)>,
+    hs: hm_core::types::HsVM,
+    lang: String,
+    /// 脱敏后的设置分片（按修订号记忆化：命中时只克隆 `Arc`）
+    settings: (u64, std::sync::Arc<Value>),
+}
+
+impl ShellFrameInput {
+    /// 在 `Ctx` 锁内调：只读设置 / 文案 / 壳层字段，都是微秒级。
+    #[must_use]
+    pub fn collect(c: &mut Ctx, engine: &EngineHsInput, data: &DataPlane) -> Self {
+        let mask = crate::integrations::streamer::streamer_should_mask_state(
+            c.settings.flag("streamerMode"),
+        )
+        .then(|| {
+            (
+                c.i18n.t("mask.opponent", "对手").to_string(),
+                c.i18n.t("mask.opponentN", "对手 {n}").to_string(),
+            )
+        });
+        ShellFrameInput {
+            mask,
+            hs: build_hs_vm_with(c, engine, data),
+            lang: c.i18n.lang().to_string(),
+            // 下发的设置永远是脱敏副本（按修订号记忆化）
+            settings: c.settings.redacted_shard(),
+        }
+    }
+}
+
+/// 两侧输入 + 数据面 → 一帧（两把锁外做：叠查表、主播脱敏、热帧序列化）。
 ///
 /// 对局态来自 [`crate::engine::Engine::state_snapshot`]（`hm_core::tracker`）；
 /// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
@@ -1043,51 +1175,52 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
 /// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
 ///
 /// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
-/// 由 [`crate::state::hot_frame_json`] 直接写成 JSON（旧实现 `to_value` → `Map` 手术 →
-/// 广播器再 `to_string`，两遍序列化外加一棵 `Value` 树，全在 `Ctx` 锁内）。
-///
-/// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
+/// 由 [`crate::state::hot_frame_json`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
 #[must_use]
-pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
+pub fn compose_frame(
+    engine: EngineFrameInput,
+    shell: ShellFrameInput,
+    seq: i64,
+    data: &DataPlane,
+) -> crate::state::StateFrame {
     use crate::state::ShardValue;
-    // 真实 `hm_core::tracker` 快照（game / deck / opp / secrets / grave /
-    // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
-    // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
-    let mut snapshot = c.tracker.state_snapshot();
+    let EngineFrameInput {
+        mut snapshot,
+        local_player_name,
+        bg_pool_shard,
+        ..
+    } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
     let cloud_keys = crate::engine::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
-    if crate::integrations::streamer::streamer_should_mask_state(c.settings.flag("streamerMode")) {
+    if let Some((opponent, opponent_n)) = shell.mask {
         let labels = crate::integrations::streamer::MaskLabels {
-            opponent: c.i18n.t("mask.opponent", "对手").to_string(),
-            opponent_n: Some(c.i18n.t("mask.opponentN", "对手 {n}").to_string()),
-            my_name: c.tracker.local_player_name(),
+            opponent,
+            opponent_n: Some(opponent_n),
+            my_name: local_player_name,
         };
         crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
     }
-    // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
-    // 热帧直出时整键跳过）
+    // 引擎侧已按池身份给出分片；直接构造的输入（测试）按内容取指纹
     let bg_pool = snapshot.bg_pool.take();
-    let bg_pool_shard = match c.tracker.as_engine_mut() {
-        Some(engine) => engine.bg_pool_shard(bg_pool),
-        None => ShardValue::by_content(serde_json::to_value(bg_pool).unwrap_or(Value::Null)),
-    };
+    let bg_pool_shard = bg_pool_shard.unwrap_or_else(|| {
+        ShardValue::by_content(serde_json::to_value(bg_pool).unwrap_or(Value::Null))
+    });
     // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
-    snapshot.hs = build_hs_vm(c, data);
+    snapshot.hs = shell.hs;
     // 数据面
     snapshot.cards_db = data.cards_db.clone();
     snapshot.matches_revision = data.matches_revision;
     snapshot.arena_revision = data.arena_revision;
-    snapshot.lang = c.i18n.lang().to_string();
+    snapshot.lang = shell.lang;
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
     let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
         "{}".to_string()
     });
-    // 下发的设置永远是脱敏副本（按修订号记忆化）
-    let (settings_rev, settings) = c.settings.redacted_shard();
+    let (settings_rev, settings) = shell.settings;
     let mut frame = crate::state::StateFrame::new(
         seq,
         hot_json,
@@ -1113,8 +1246,9 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
 ///
-/// 全部是纯查表，放在 `Ctx` 锁内执行；要查什么由快照自己决定（卡组码 / 对手名 /
-/// 发现候选 / 战棋英雄），所以只能等快照出来之后再叠，不能在 [`DataPlane::collect`] 里算完。
+/// 全部是纯查表，在 `Ctx` / 引擎两把锁之外执行（[`compose_frame`]）；要查什么由快照自己决定
+/// （卡组码 / 对手名 / 发现候选 / 战棋英雄），所以只能等快照出来之后再叠，不能在
+/// [`DataPlane::collect`] 里算完。
 fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLookups) {
     // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，
     // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套（TS `withDeckRecord`）。
@@ -1272,23 +1406,23 @@ pub struct DataPlane {
 
 impl DataPlane {
     /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
+    ///
+    /// 引擎那两项（竞技场键、三选一候选）读引擎发布的事实（S5：不取引擎锁、不进 `Ctx`）。
     #[must_use]
     pub fn collect(ctx: &AppContext) -> Self {
-        let (cloud_input, arena_meta) = ctx.with(|c| {
-            (
-                crate::stores::CloudShardInput::of(&c.settings),
-                c.tracker
-                    .as_engine()
-                    .and_then(crate::engine::Engine::arena_meta_keys),
-            )
-        });
+        let facts = ctx.engine().facts();
+        let cloud_input = ctx.with(|c| crate::stores::CloudShardInput::of(&c.settings));
         let cloud_enabled = cloud_input.enabled;
         // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率（C2-04）
-        let arena_meta = arena_meta.map(|(mode, hero_class)| crate::stores::ArenaMetaInput {
-            mode,
-            hero_class,
-            cloud_enabled,
-        });
+        let arena_meta =
+            facts
+                .arena_meta_keys
+                .clone()
+                .map(|(mode, hero_class)| crate::stores::ArenaMetaInput {
+                    mode,
+                    hero_class,
+                    cloud_enabled,
+                });
         let stores = ctx.stores();
         let (arena_season, arena_runs_total) = stores.arena_season(cloud_enabled);
         let (updated_at, fetched_at, stale_at) = stores.with_cloud_state(|s| {
@@ -1347,11 +1481,21 @@ fn settings_issue_kind(kind: &str) -> hm_core::types::StoreIssueKind {
     }
 }
 
-/// `AppState.hs`（状态页的数据源），类型化 `HsVM`（C1-01）。
+/// `AppState.hs`（状态页的数据源），类型化 `HsVM`（C1-01）——测试 / 兼容入口。
+///
+/// 引擎那四项经 `c.tracker` 现取（迁移期适配，`Ctx` → 引擎嵌套）；生产在引擎锁内先取好
+/// [`EngineHsInput`]，`Ctx` 锁内走 [`build_hs_vm_with`]。
+#[must_use]
+pub fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
+    build_hs_vm_with(c, &EngineHsInput::collect(&c.tracker), data)
+}
+
+/// `AppState.hs`：`Ctx` 的壳层字段 + 引擎那四项（锁外先取好）+ 数据面。
 ///
 /// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
 /// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
-pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
+#[must_use]
+pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm_core::types::HsVM {
     // 存档问题：四个存储 + settings（TS `storeIssuesOf` 同序）
     let mut issues = data.store_issues.clone();
     issues.extend(
@@ -1377,16 +1521,15 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
                 twitch: c.settings.flag("twitchEnabled"),
                 http_overlay: c.settings.flag("httpOverlayEnabled"),
             });
-    // ── 引擎侧的三项 ──
+    // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
     //   正是它，两者同源而后者带历史。）
-    let engine = c.tracker.as_engine();
     hm_core::types::HsVM {
         app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         hs_path: Some(c.hs_install_dir.clone()).filter(|s| !s.is_empty()),
         logs_dir: c.watcher_logs_dir.clone(),
-        scene: c.tracker.scene(),
+        scene: engine.scene.clone(),
         process_running: c.hs_process_running,
         process_detection_error: c.hs_process_detection_error.then_some(true),
         log_config_changed: c.log_config_changed.then_some(true),
@@ -1394,7 +1537,8 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         // `hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
         // 引擎未装配时退回 `Ctx` 上那份（占位写入点）
         log_ingest_error: engine
-            .and_then(crate::engine::Engine::log_ingest_error)
+            .log_ingest_error
+            .clone()
             .or_else(|| c.log_ingest_error.clone()),
         // 常驻循环健康度（AR-05）：状态页据 restarts 露出「追踪线程已重启 N 次」
         loop_health: data.loop_health.clone(),
@@ -1419,7 +1563,8 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         cloud_stats_fetched_at: data.cloud_stats_fetched_at,
         cloud_stats_stale_at: data.cloud_stats_stale_at,
         mem_reader: engine
-            .and_then(crate::engine::Engine::mem_reader)
+            .mem_reader
+            .as_ref()
             .map(|m| with_arena_deck_frame_stats(m, data.arena_deck_frame_stats.clone())),
         hs_window: c.hs_window_vm.clone(),
         arena_runs_total: (data.arena_runs_total > 0).then_some(data.arena_runs_total),
@@ -1427,7 +1572,7 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         arena_offer: data.arena_offer.clone(),
         arena_draft_mode: data.arena_draft_mode.clone(),
         card_sets_degraded: data.card_sets_degraded.then_some(true),
-        catchup: engine.and_then(crate::engine::Engine::catchup).cloned(),
+        catchup: engine.catchup.clone(),
         // F2-01：炉石在跑却没有输出对局日志
         logs_silent: c.onboard.hs_logs_silent.then_some(true),
         // F2-05：设置里的自定义安装目录没被采用的原因码
@@ -1495,16 +1640,25 @@ pub fn flush_now(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let mut sf = serial_frame(&ctx, false);
-    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）
-    let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
-    dispatch(app, &emits);
-    let cloud_keys = sf.frame.cloud_keys.take();
-    drop(sf);
+    let cloud_keys = deliver_frame(app, &ctx);
     // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
     // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
     schedule_cloud_refreshes(app, &ctx, cloud_keys.unwrap_or_default());
     maybe_flash_turn(app);
+}
+
+/// 建一帧并全局投递（[`flush_now`] 的前半段），交回本帧的构筑云统计入参。
+///
+/// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）。
+/// C1-09：对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
+pub fn deliver_frame<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    ctx: &AppContext,
+) -> Option<crate::engine::ConstructedCloudKeys> {
+    let mut sf = serial_frame(ctx, false);
+    let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
+    dispatch(app, &emits);
+    sf.frame.cloud_keys.take()
 }
 
 /// [`serial_frame`] 的产物：广播锁仍持着（投递完再放），外加这一帧与字典。
@@ -1518,11 +1672,17 @@ pub struct SerialFrame<'a> {
     pub dict: Option<Value>,
 }
 
-/// 串行构建一帧（AR-14 / C1-13）。
+/// 串行构建一帧（AR-14 / C1-13 / S5）。
 ///
 /// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
 /// 2. 锁内采数据面（`Ctx` 锁之外；C1-04 之后 `collect` 只剩记忆化命中，微秒级）；
-/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**。
+/// 3. 只取**引擎锁**采对局态（[`EngineFrameInput::collect`]：12 个 VM + `bgPool` 分片 + `hs` 四项）；
+/// 4. 进 `Ctx` 锁**只抄壳层字段并取 `seq`**（[`ShellFrameInput::collect`]，微秒级）；
+/// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]），并把这一帧发布进 FrameHub。
+///
+/// S5 之前第 3～5 步整段在 `Ctx` 锁内（p95 约 4 ms），16 ms 的穿透轮询与跟窗都排在它后面。
+/// 引擎与 `Ctx` 是**依次**取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采引擎的先后 =
+/// 投递的先后：seq 更大的帧，引擎修订号不会更小（`wiring_tests` 并发压测断言）。
 ///
 /// 数据面必须在广播锁**之内**采（C1-13）：早先放在取锁之前，两次并发构建时先采数据的
 /// 那一次可能后拿到锁、拿到更大的 seq——「新 seq 带旧数据面」（更旧的 `matchesRevision` /
@@ -1532,14 +1692,23 @@ pub struct SerialFrame<'a> {
 pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
     let broadcaster = ctx.broadcaster();
     let data = DataPlane::collect(ctx);
-    let (frame, i18n, dict) = ctx.with(|c| {
+    let engine = EngineFrameInput::collect(ctx.engine());
+    let (seq, shell, i18n, dict) = ctx.with(|c| {
         let seq = ctx.next_seq();
         (
-            build_frame(c, seq, &data),
+            seq,
+            ShellFrameInput::collect(c, &engine.hs, &data),
             c.i18n.json(),
             want_dict.then(|| c.i18n.all()),
         )
     });
+    // 「最近一帧」（S5 的 FrameHub）：HTTP 覆盖页 / Twitch `!deck` 读这一份，不取任何锁
+    ctx.engine().publish_frame(crate::engine_host::GameFrame {
+        seq,
+        engine_revision: engine.revision,
+        deck: engine.snapshot.deck.clone(),
+    });
+    let frame = compose_frame(engine, shell, seq, &data);
     SerialFrame {
         broadcaster,
         frame,
@@ -1570,21 +1739,17 @@ pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
 }
 
 /// 内存侧车那一帧的三选一候选 + 当前场景（[`crate::stores::Stores::build_arena_offer`] 的入参）。
+///
+/// 读引擎发布的事实（S5：不取 `Ctx`、不等引擎锁）。
 #[must_use]
 pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
-    ctx.with(|c| {
-        let scene = c.tracker.scene();
-        let mem = c
-            .tracker
-            .as_engine()
-            .and_then(crate::engine::Engine::mem_reader);
-        crate::stores::ArenaOfferInput {
-            choices: mem.and_then(|m| m.arena_choices.clone()),
-            packages: mem.and_then(|m| m.arena_packages.clone()),
-            package_popup: mem.and_then(|m| m.arena_package_popup.clone()),
-            scene,
-        }
-    })
+    let facts = ctx.engine().facts();
+    crate::stores::ArenaOfferInput {
+        choices: facts.arena_choices.clone(),
+        packages: facts.arena_packages.clone(),
+        package_popup: facts.arena_package_popup.clone(),
+        scene: facts.scene.clone(),
+    }
 }
 
 /// 每帧下发时排一次云侧刷新（TS `flushState` 的那三行）。
@@ -1667,8 +1832,12 @@ pub fn broadcast(app: &AppHandle) {
         if let Some(ctx) = handle.try_state::<AppContext>() {
             ctx.runtime().release_broadcast();
         }
-        flush_now(&handle);
-        crate::overlay::update_overlay_visibility(&handle);
+        // 建帧 / 投递 / 显隐刷新全是同步活（取锁、序列化、emit、窗口 setter）：放进阻塞池，
+        // 不在 tokio 工作线程上同步等锁（C1-07 / S5 的遗留项）。先后仍由广播锁保证
+        tauri::async_runtime::spawn_blocking(move || {
+            flush_now(&handle);
+            crate::overlay::update_overlay_visibility(&handle);
+        });
     });
 }
 
@@ -1699,11 +1868,9 @@ pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    // 引擎发布的事实（S5：不在 `Ctx` 锁内去等引擎）
+    let my_turn = ctx.engine().facts().my_turn;
     let should = ctx.with(|c| {
-        let my_turn = c
-            .tracker
-            .as_engine()
-            .is_some_and(crate::engine::Engine::my_turn);
         let should = crate::policy::should_flash_turn(
             c.settings.flag("notifyTurnFlash"),
             my_turn,
@@ -2028,7 +2195,7 @@ mod tests {
         attach_store_lookups, build_hs_vm, build_state_map, os_locale, pick_os_locale,
         portable_autostart_command, DataPlane,
     };
-    use crate::context::{Ctx, I18n, StubTracker};
+    use crate::context::{Ctx, I18n};
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
@@ -2250,7 +2417,7 @@ mod tests {
             }),
             None,
         );
-        c.tracker = Box::new(engine);
+        c.tracker.install(engine);
         let data = DataPlane {
             arena_season: Some(season_fixture()),
             arena_runs_total: 4,
@@ -2303,7 +2470,7 @@ mod tests {
                 0,
             ),
             i18n: I18n::default(),
-            tracker: Box::new(StubTracker),
+            tracker: crate::engine_host::EngineHost::shared(),
             hs_process_running: false,
             hs_process_detection_error: false,
             hs_pid: None,
@@ -2735,7 +2902,7 @@ mod tests {
             }),
             None,
         );
-        c.tracker = Box::new(engine);
+        c.tracker.install(engine);
         let hs = hs_json(&c, &DataPlane::default());
         let state =
             crate::diagnostics::diagnostics_state_json(&crate::diagnostics::DiagnosticsState {
@@ -2745,18 +2912,20 @@ mod tests {
         let mem = &state["hs"]["memReader"];
         assert_eq!(mem["attached"], true);
         assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
-        // 进程内别的用例可能已发布过一份计数（会整份覆盖引擎里的），这里只断言字段在
-        assert!(mem["arenaDeckFrameStats"].is_object(), "{mem}");
+        // C1-10：数据面没有计数时原样用引擎里的那份（计数不再是进程级 static，别的用例串不进来）
+        assert_eq!(
+            mem["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"], 7,
+            "{mem}"
+        );
         assert_eq!(state["hs"]["hsPath"], r"<HOME>\Games\Hearthstone");
     }
 
     /// 出口脱敏此前定义了但没接线：主播模式下对手名 / 战网名 / MMR 照样进广播帧。
     #[test]
     fn streamer_mode_masks_the_broadcast_frame() {
-        #[derive(Debug)]
-        struct SeatedTracker;
-        impl crate::context::TrackerLike for SeatedTracker {
-            fn state_snapshot(&mut self) -> hm_core::types::AppState {
+        // 直接构造引擎侧输入（S5：不再需要假的 `TrackerLike`）
+        let seated = || super::EngineFrameInput {
+            snapshot: {
                 let base = bg_with_two_heroes();
                 hm_core::types::AppState {
                     opp: hm_core::types::OppVM {
@@ -2765,33 +2934,13 @@ mod tests {
                     },
                     ..base
                 }
-            }
-            fn scene(&self) -> Option<String> {
-                None
-            }
-            fn in_game(&self) -> bool {
-                true
-            }
-            fn deck_code(&self) -> Option<String> {
-                None
-            }
-            fn local_player_name(&self) -> Option<String> {
-                Some("Me#1".to_string())
-            }
-            fn import_deck(&mut self, _t: &str) -> Option<String> {
-                None
-            }
-            fn import_opponent_deck(&mut self, _t: &str) -> Option<String> {
-                None
-            }
-            fn clear_manual_deck(&mut self) {}
-            fn clear_opponent_deck(&mut self) {}
-            fn toggle_secret(&mut self, _c: &str) {}
-        }
+            },
+            local_player_name: Some("Me#1".to_string()),
+            ..super::EngineFrameInput::default()
+        };
 
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
-        c.tracker = Box::new(SeatedTracker);
         let mut lk = lookups();
         lk.leaderboard = vec![hm_core::bg::leaderboard::BgLeaderboardRow {
             name: "Rival".to_string(),
@@ -2804,14 +2953,14 @@ mod tests {
         };
 
         // 关闭时原样下发
-        let plain = build_state_map(&mut c, 1, &data);
+        let plain = super::build_frame_with(&mut c, seated(), 1, &data).to_state_map();
         assert_eq!(plain["opp"]["name"], serde_json::json!("Rival#7"));
         assert!(plain["bg"]["oppMmr"].is_array());
 
         let mut patch = serde_json::Map::new();
         patch.insert("streamerMode".to_string(), serde_json::json!(true));
         c.settings.set(&patch).expect("写盘");
-        let masked = build_state_map(&mut c, 2, &data);
+        let masked = super::build_frame_with(&mut c, seated(), 2, &data).to_state_map();
         assert_eq!(masked["opp"]["name"], serde_json::json!("对手"));
         assert!(masked["bg"]["oppMmr"].is_null(), "官方榜 MMR 整体剥掉");
         let heroes = masked["bg"]["heroes"].as_array().expect("英雄");

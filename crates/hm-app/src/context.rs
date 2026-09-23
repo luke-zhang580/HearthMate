@@ -9,10 +9,13 @@
 //! 所有命令都走 [`AppContext::with`]：在闭包里算出「要做什么」，出闭包后再做。
 //! 广播同理：[`crate::state::Broadcaster::flush`] 在锁内算出 `Vec<Emit>`，锁外发。
 //!
-//! # `TrackerLike`：引擎的借出接缝
+//! # 对局引擎不在 `Ctx` 里（S5 / D-3）
 //!
-//! 生产装配的是 [`crate::engine::Engine`]；[`TrackerLike`] 只剩「借出引擎」一个用途（`--replay`
-//! 重放在锁外跑时临时换进 [`StubTracker`]），以及引擎装配前的启动窗口。
+//! 引擎住在 [`crate::engine_host::EngineHost`]（[`AppContext::engine`]）：自己一把带秩锁，
+//! 写入口单一，每次写完发布一份事实快照。`Ctx` 于是只剩设置、字典与壳层字段（进程 / 窗口 /
+//! 托盘 / 穿透 / 首启诊断），锁内都是微秒级的读写；喂行、帧装配的对局快照都不再占着它。
+//! `TrackerLike` / `StubTracker` 已删除（它只剩「借出引擎」一个用途，被 `as_engine()` 旁路 20 处）；
+//! `Ctx::tracker` 作为迁移期适配保留，是同一个宿主的句柄。
 //!
 //! 数据层：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / meta / 云统计一律住在
 //! [`crate::stores::Stores`] 里，挂在 [`AppContext`] 的**锁外**（`Ctx` 锁内不得做 IO）。
@@ -22,87 +25,14 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use hm_core::types::AppState;
 use serde_json::{Map, Value};
 
 use crate::logging::LogHandle;
 use crate::policy::InteractiveRect;
 use crate::settings::SettingsStore;
 use crate::state::Broadcaster;
-
-/* ─────────────────────────── TrackerLike ─────────────────────────── */
-
-/// 对局追踪器（真实现是 [`crate::engine::Engine`]）。
-///
-/// # 为什么还留着这个 trait
-///
-/// 命令层（`ipc::*`）只需要这十来个动作；测试里用 [`StubTracker`] 就能把 ACL / 校验 /
-/// 返回形状全部跑通，不必装一整套解析器与卡库。真实现另外通过
-/// [`TrackerLike::as_engine`] / [`TrackerLike::as_engine_mut`] 把 [`crate::engine::Engine`]
-/// 的全部接口借出去给 `watcher` / `memory` / `app` 用——把那几十个方法全抬进 trait
-/// 只会让占位实现跟着膨胀。
-pub trait TrackerLike: std::fmt::Debug + Send {
-    /// 当前 VM 快照，直接进 `AppState` 的对局态部分。
-    ///
-    /// `&mut`：战棋 VM 的组装带缓存（`BgOps` 按随从池 `Arc` 身份判命中）。
-    fn state_snapshot(&mut self) -> AppState;
-    /// 真实引擎（占位实现恒 `None`）。
-    fn as_engine(&self) -> Option<&crate::engine::Engine> {
-        None
-    }
-    /// 同上，可写。
-    fn as_engine_mut(&mut self) -> Option<&mut crate::engine::Engine> {
-        None
-    }
-    /// 当前场景（`LoadingScreen` 的 `scene`）。
-    fn scene(&self) -> Option<String>;
-    /// 是否在对局中。
-    fn in_game(&self) -> bool;
-    /// 当前卡组码（热键「下一套」要用）。
-    fn deck_code(&self) -> Option<String>;
-    /// 本地玩家 BattleTag（主播模式脱敏时要保住「我」自己那一格）。
-    fn local_player_name(&self) -> Option<String> {
-        None
-    }
-    /// 手动导入卡组；返回错误串（`None` = 成功），与 TS `importDeck` 同形。
-    fn import_deck(&mut self, text: &str) -> Option<String>;
-    /// 手动导入对手卡组。
-    fn import_opponent_deck(&mut self, text: &str) -> Option<String>;
-    fn clear_manual_deck(&mut self);
-    fn clear_opponent_deck(&mut self);
-    /// 悬浮层点掉 / 点亮一条奥秘。
-    fn toggle_secret(&mut self, card_id: &str);
-}
-
-/// 空实现：命令链路可跑通，业务结果为空（引擎装配前 / 被 `--replay` 借出时的占位）。
-#[derive(Debug, Default)]
-pub struct StubTracker;
-
-impl TrackerLike for StubTracker {
-    fn state_snapshot(&mut self) -> AppState {
-        AppState::default()
-    }
-    fn scene(&self) -> Option<String> {
-        None
-    }
-    fn in_game(&self) -> bool {
-        false
-    }
-    fn deck_code(&self) -> Option<String> {
-        None
-    }
-    fn import_deck(&mut self, _text: &str) -> Option<String> {
-        Some("unavailable".to_string())
-    }
-    fn import_opponent_deck(&mut self, _text: &str) -> Option<String> {
-        Some("unavailable".to_string())
-    }
-    fn clear_manual_deck(&mut self) {}
-    fn clear_opponent_deck(&mut self) {}
-    fn toggle_secret(&mut self, _card_id: &str) {}
-}
 
 /* ─────────────────────────────── 路径 ─────────────────────────────── */
 
@@ -209,7 +139,14 @@ pub struct Ctx {
     // --- 核心 store（写：app::boot） ---
     pub settings: SettingsStore,
     pub i18n: I18n,
-    pub tracker: Box<dyn TrackerLike>,
+    /// 对局引擎的宿主句柄——**引擎不在 `Ctx` 锁里**（S5），与 [`AppContext::engine`] 是同一个宿主。
+    ///
+    /// 迁移期适配（WP-2B）：保留字段名与 `scene()` / `in_game()` / `deck_code()` / `import_deck(..)` /
+    /// `state_snapshot()` / `as_engine().and_then(..)` 这些旧写法，其他包按旧形状写的新代码合并后照样编得过。
+    /// 但在 `ctx.with` 闭包里经它取引擎锁是 `Ctx` → 引擎的嵌套（引擎一次喂行可达十几毫秒，期间
+    /// `Ctx` 被占着）：新代码一律在锁外用 [`AppContext::engine`]。只读发布快照的
+    /// `scene()` / `in_game()` / `deck_code()` / `local_player_name()` 不取引擎锁。
+    pub tracker: Arc<crate::engine_host::EngineHost>,
 
     // --- 炉石进程 / 日志（写：watcher.rs / hs_path.rs / log_config.rs） ---
     pub hs_process_running: bool,
@@ -495,10 +432,44 @@ impl SettingsSequencer {
     }
 }
 
+/// 可注入的墙钟（C1-09）。生产恒为系统时钟；测试经 [`AppContext::set_clock`] 钉到固定时刻。
+///
+/// 全原子、锁外：编排层每拍都要问一次「现在」，不值得为它加锁。
+#[derive(Debug, Default)]
+struct ClockCell {
+    pinned: AtomicBool,
+    fixed_ms: AtomicI64,
+}
+
+impl ClockCell {
+    fn now_ms(&self) -> i64 {
+        if self.pinned.load(Ordering::Acquire) {
+            self.fixed_ms.load(Ordering::Acquire)
+        } else {
+            hm_data::clock::system_now_ms()
+        }
+    }
+
+    fn set(&self, clock: hm_data::clock::Clock) {
+        match clock {
+            hm_data::clock::Clock::System => self.pinned.store(false, Ordering::Release),
+            hm_data::clock::Clock::Fixed(ms) => {
+                self.fixed_ms.store(ms, Ordering::Release);
+                self.pinned.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
 /// 进程内共享上下文。
 #[derive(Debug)]
 pub struct AppContext {
     inner: Mutex<Ctx>,
+    /// 对局引擎（S5 / D-3：移出 `Ctx`；单写者 + 发布快照），见 [`crate::engine_host`]。
+    /// 锁序：广播锁 → 引擎；`Ctx` → 引擎只允许经迁移期适配（[`Ctx::tracker`]），引擎锁内不得进 `Ctx`。
+    engine: Arc<crate::engine_host::EngineHost>,
+    /// 墙钟（C1-09：编排层的「现在」从这里取，测试可钉住）。
+    clock: ClockCell,
     seq: AtomicI64,
     /// 广播水位 + **串行化锁**（AR-14）。
     ///
@@ -559,12 +530,13 @@ impl AppContext {
         update_repo: String,
         stores: std::sync::Arc<crate::stores::Stores>,
     ) -> Self {
+        // 引擎由 `app::install_engine` 随后装上（装配前宿主是空的，读者看到「未装配」）
+        let engine = crate::engine_host::EngineHost::shared();
         AppContext {
             inner: Mutex::new(Ctx {
                 settings,
                 i18n,
-                // `app::install_engine` 随即换成 `engine::Engine`（这里只是装配前的占位）
-                tracker: Box::new(StubTracker),
+                tracker: Arc::clone(&engine),
                 hs_process_running: false,
                 hs_process_detection_error: false,
                 hs_pid: None,
@@ -594,6 +566,8 @@ impl AppContext {
                 own_overlay_foreground: false,
                 onboard: OnboardDiag::default(),
             }),
+            engine,
+            clock: ClockCell::default(),
             seq: AtomicI64::new(0),
             broadcast: Mutex::new(Broadcaster::new()),
             runtime: RuntimeFlags::default(),
@@ -631,6 +605,25 @@ impl AppContext {
             tracing::error!("[ctx] 上下文锁曾被 panic 毒化，继续使用既有状态");
             poisoned.into_inner()
         })
+    }
+
+    /// 对局引擎的宿主（S5）。**在 [`AppContext::with`] 的闭包之外**用：写入走
+    /// [`crate::engine_host::EngineHost::with`]（只取引擎锁），读者走发布快照
+    /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::last_frame`]，不取锁）。
+    #[must_use]
+    pub fn engine(&self) -> &crate::engine_host::EngineHost {
+        &self.engine
+    }
+
+    /// 编排层的「现在」（epoch ms，C1-09：生产是系统时钟，测试可经 [`AppContext::set_clock`] 钉住）。
+    #[must_use]
+    pub fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
+    /// 换时钟源（测试钉固定时刻；`Clock::System` 复原）。
+    pub fn set_clock(&self, clock: hm_data::clock::Clock) {
+        self.clock.set(clock);
     }
 
     /// 取下一个状态序号（`AppState.seq`，从 1 开始单调递增）。
@@ -970,7 +963,7 @@ impl AppContext {
     }
 }
 
-/// 测试用的完整上下文（`StubTracker`、临时目录里的设置与存储）。
+/// 测试用的完整上下文（空引擎宿主、临时目录里的设置与存储）。
 #[cfg(test)]
 pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {
     use crate::settings::FileSecretStore;
@@ -993,7 +986,7 @@ pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{test_context as ctx, I18n, StubTracker, TrackerLike};
+    use super::{test_context as ctx, I18n};
 
     /// AR-15：去抖槽 / 合并写槽 / 退出闸门都是**每个上下文各一份**（原先是进程级 static，
     /// 一条测试占了槽另一条就永远排不上）。
@@ -1084,13 +1077,67 @@ mod tests {
         assert_eq!(i18n.lang(), "zh-CN");
     }
 
+    /// 装配前（引擎宿主是空的）命令链路照常可跑：导入一律 `unavailable`、读者看到「未装配」。
+    /// 迁移期适配 `Ctx::tracker` 与 `AppContext::engine` 是同一个宿主。
     #[test]
-    fn tracker_stub_answers_without_panicking() {
-        let mut t = StubTracker;
-        assert!(t.import_deck("AAEC").is_some(), "占位期一律 unavailable");
-        assert!(!t.in_game());
-        t.clear_manual_deck();
-        t.toggle_secret("EX1_001");
+    fn empty_engine_host_answers_without_panicking() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        assert_eq!(
+            c.engine().import_deck("AAEC"),
+            Some("unavailable".to_string()),
+            "装配前一律 unavailable"
+        );
+        assert!(!c.engine().in_game());
+        c.engine().clear_manual_deck();
+        c.engine().toggle_secret("EX1_001");
+        assert!(c.with(|x| std::ptr::eq(&*x.tracker, c.engine())));
+    }
+
+    /// S5：引擎不在 `Ctx` 锁里——`Ctx` 被长时间占着时，引擎照样能写（watcher 喂行不再等托盘 /
+    /// 设置命令 / 帧装配的 `Ctx` 段），发布的事实也照样读得到。
+    #[test]
+    fn engine_is_reachable_while_ctx_is_held() {
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = Arc::new(ctx(dir.path()));
+        app.engine().install(crate::test_support::test_engine());
+        let (entered, wait_entered) = mpsc::channel();
+        let (release, wait_release) = mpsc::channel::<()>();
+        let holder = {
+            let app = Arc::clone(&app);
+            std::thread::spawn(move || {
+                app.with(|_| {
+                    entered.send(()).expect("通知");
+                    let _ = wait_release.recv_timeout(Duration::from_secs(5));
+                });
+            })
+        };
+        wait_entered.recv().expect("Ctx 已被占住");
+        let writer = {
+            let app = Arc::clone(&app);
+            crate::test_support::within(Duration::from_secs(2), move || {
+                let lines = crate::test_support::real_arena_log_head(400);
+                app.engine().with(|e| e.feed_power(&lines, false));
+                app.engine().facts().in_game
+            })
+        };
+        release.send(()).expect("放行");
+        holder.join().expect("持锁线程");
+        let (in_game, _) = writer.expect("喂行被 Ctx 锁挡住了（S5：引擎不在 Ctx 里）");
+        assert!(in_game);
+    }
+
+    /// C1-09：编排层的「现在」可以钉住（定时器 / 退避 / 新鲜度判定据此可测），复原后回到系统时钟。
+    #[test]
+    fn clock_can_be_pinned_and_restored() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        c.set_clock(hm_data::clock::Clock::Fixed(42));
+        assert_eq!(c.now_ms(), 42);
+        c.set_clock(hm_data::clock::Clock::System);
+        assert!(c.now_ms() > 1_700_000_000_000);
     }
 
     /// A2-02 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、

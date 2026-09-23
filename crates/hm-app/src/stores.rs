@@ -43,7 +43,7 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁（共 23 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 每个存储各一把锁（共 23 把），外加排在最前的引擎槽（S5），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
 //! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
 //! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
 //! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
@@ -51,29 +51,30 @@
 //! <!-- lock-order:begin -->
 //! | 秩 | 字段 | 类型 | 持着它还会取（出处） |
 //! | --- | --- | --- | --- |
-//! | 1 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
-//! | 2 | `matches` | `Mutex<MatchStore>` | — |
-//! | 3 | `spill` | `Mutex<PendingMatchSpill>` | — |
-//! | 4 | `queue` | `Mutex<PendingQueue>` | — |
-//! | 5 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
-//! | 6 | `arena_mem_deck` | `Mutex<ArenaMemoryDeckApply>` | `arena`（去重后投权威牌集）、`arena_frame_stats`（有变化时发布帧计数快照，C1-10） |
-//! | 7 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
-//! | 8 | `deck_lib` | `Mutex<DeckLibrary>` | — |
-//! | 9 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
-//! | 10 | `quality` | `Mutex<QualityStore>` | — |
-//! | 11 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
-//! | 12 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
-//! | 13 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
-//! | 14 | `meta` | `RwLock<MetaStatsDb>` | — |
-//! | 15 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
-//! | 16 | `cloud` | `Mutex<CloudStatsService>` | — |
-//! | 17 | `cloud_state` | `RwLock<CloudState>` | — |
-//! | 18 | `art` | `Mutex<CardArtCache>` | — |
-//! | 19 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
-//! | 20 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
-//! | 21 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
-//! | 22 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
-//! | 23 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
+//! | 1 | `engine` | `Mutex<Option<Engine>>`（`AppContext` 上的引擎槽，不在 `Stores` 里；S5） | `quality`（`QualityBridge`）、`archetypes` 读锁（`ArchetypeBridge`）：Tracker 在引擎锁内经桥查品质 / 原型 |
+//! | 2 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
+//! | 3 | `matches` | `Mutex<MatchStore>` | — |
+//! | 4 | `spill` | `Mutex<PendingMatchSpill>` | — |
+//! | 5 | `queue` | `Mutex<PendingQueue>` | — |
+//! | 6 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
+//! | 7 | `arena_mem_deck` | `Mutex<ArenaMemoryDeckApply>` | `arena`（去重后投权威牌集）、`arena_frame_stats`（有变化时发布帧计数快照，C1-10） |
+//! | 8 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
+//! | 9 | `deck_lib` | `Mutex<DeckLibrary>` | — |
+//! | 10 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
+//! | 11 | `quality` | `Mutex<QualityStore>` | — |
+//! | 12 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
+//! | 13 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
+//! | 14 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
+//! | 15 | `meta` | `RwLock<MetaStatsDb>` | — |
+//! | 16 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
+//! | 17 | `cloud` | `Mutex<CloudStatsService>` | — |
+//! | 18 | `cloud_state` | `RwLock<CloudState>` | — |
+//! | 19 | `art` | `Mutex<CardArtCache>` | — |
+//! | 20 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
+//! | 21 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
+//! | 22 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
+//! | 23 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
+//! | 24 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
 //! <!-- lock-order:end -->
 //!
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
@@ -84,8 +85,9 @@
 //! 取 `memo`、`build_arena_run_rows` 先 `cloud_state` 后 `cards` 对 `build_arena_offer` 先 `cards`
 //! 后 `cloud_state`——都已按上表改正，每帧那两个写者也改成「先读锁比较、真要改才取写锁」。
 //!
-//! 与 `Stores` 之外的锁：`Ctx` → `quality` / `archetypes`（Tracker 在 `Ctx` 锁内经
-//! [`QualityBridge`] / [`ArchetypeBridge`] 取）；反过来**持着任何存储锁都不得进 `Ctx`**。
+//! 与 `Stores` 之外的锁：引擎槽 → `quality` / `archetypes`（Tracker 在引擎锁内经
+//! [`QualityBridge`] / [`ArchetypeBridge`] 取；S5 之前这条边是 `Ctx` → 存储）；反过来
+//! **持着任何存储锁都不得取引擎、也不得进 `Ctx`**（引擎槽排在锁序表第一位，debug 构建断言前者）。
 //! 所以 `quality` 锁内不做 IO：品质档案的写盘（durable）在锁外，由 `quality_io` 串行（C1-06）。
 //!
 //! 云统计三把锁（AR-01 / FN-D-02）：`cloud_config`（开关 / 切片 / 代际）与 `cloud`（服务本体）
@@ -719,11 +721,11 @@ pub struct MatchLanded {
 /// `hm_core::tracker::QualityStore`（Tracker 要的那一面）→ [`Stores::with_quality`]。
 ///
 /// TS 里 `bootTracker` 直接把 `QualityStore` 实例塞给 tracker；Rust 侧 tracker 住在
-/// `Ctx` 锁内、存储住在锁外，所以中间隔一层 `Arc<Stores>`。
+/// 引擎锁内（S5，此前是 `Ctx` 锁内）、存储住在锁外，所以中间隔一层 `Arc<Stores>`。
 ///
 /// **不做 IO**：`hm_data` 的 `QualityStore::set` 只置脏标，真正落盘由
 /// [`spawn_flush_loop`] 的 `flush_dirty` 驱动——否则每学一张牌就写一次盘，
-/// 而且会在 `Ctx` 锁内做 IO。
+/// 而且会在引擎锁内做 IO。
 #[derive(Debug)]
 pub struct QualityBridge(Arc<Stores>);
 
@@ -3850,11 +3852,10 @@ pub fn sync_engine_cards(app: &AppHandle, locale: &str) {
     };
     let snapshot = ctx.stores().cards_snapshot();
     let loc = locale.to_string();
-    ctx.with(|c| {
-        if let Some(e) = c.tracker.as_engine_mut() {
-            if !Arc::ptr_eq(&e.cards(), &snapshot) {
-                e.set_cards(snapshot, &loc);
-            }
+    // 只取引擎锁（S5：引擎不在 `Ctx` 里）
+    ctx.engine().with(|e| {
+        if !Arc::ptr_eq(&e.cards(), &snapshot) {
+            e.set_cards(snapshot, &loc);
         }
     });
 }
@@ -4035,11 +4036,8 @@ pub fn ensure_cards_current(app: &AppHandle) {
         return;
     }
     let stores = ctx.stores();
-    let game_build = ctx.with(|c| {
-        c.tracker
-            .as_engine()
-            .and_then(|e| e.tracker().cs.meta.build_number)
-    });
+    // 引擎发布的事实（S5：不取锁）
+    let game_build = ctx.engine().facts().build_number;
     stores.note_game_build(game_build);
     if !stores.claim_cards_catchup(Clock::System.now_ms()) {
         return;
@@ -4347,14 +4345,11 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
     if done {
         // 竞技场派生系列可能换过快照（`apply_arena_discover_pool`）
         sync_engine_cards(app, CardsDb::locale_of(&settings_snapshot(app).lang));
-        // 先取出发现池再进 `Ctx` 锁（不在 `Ctx` 锁里拿存储层的锁）
+        // 先取出发现池再进引擎锁（持着存储锁不得取引擎）
         let discover = stores.arena_discover_ids();
         if let Some(ctx) = app.try_state::<AppContext>() {
-            ctx.with(|c| {
-                if let Some(e) = c.tracker.as_engine_mut() {
-                    apply_arena_discover(e, discover.as_deref());
-                }
-            });
+            ctx.engine()
+                .with(|e| apply_arena_discover(e, discover.as_deref()));
         }
         crate::app::broadcast(app);
     }
@@ -4552,13 +4547,8 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
                 return;
             }
             // 模式判定在退避判定之前：非战棋时连时间戳都不该被碰
-            // C1-05：窄接口，不再为两个判据在 `Ctx` 内装整份快照
-            let (bg_present, game_type) = ctx.with(|c| {
-                c.tracker
-                    .as_engine()
-                    .map(crate::engine::Engine::bg_leaderboard_probe)
-                    .unwrap_or_default()
-            });
+            // C1-05 / S5：读引擎发布的事实，不取 `Ctx`、不等引擎锁
+            let (bg_present, game_type) = ctx.engine().facts().bg_leaderboard_probe();
             if !hm_data::cloud::orchestrate::bg_leaderboard_wanted(bg_present, game_type.as_deref())
             {
                 continue;

@@ -11,7 +11,7 @@
 //! | TS | Rust | 说明 |
 //! | --- | --- | --- |
 //! | `main.ts` | [`app`] | 启动顺序 / 状态装配 / 广播 / 退出清理 |
-//! | `mainContext.ts` | [`context`] | `AppContext`、`TrackerLike`（引擎的借出接缝）、i18n |
+//! | `mainContext.ts` | [`context`] | `AppContext`、`Ctx`（设置 / 字典 / 壳层字段）、i18n |
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
@@ -24,6 +24,7 @@
 //! | `hs/logWatcher.ts`（IO 部分） | [`watcher`] | 目录轮询与四文件 tail |
 //! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 + 内存读取线程 |
 //! | `mainBoot/bootTracker.ts` + `tracker.ts` 的宿主侧 | [`engine`] | `hm_core::tracker::Tracker` + 四个解析器的装配 |
+//! | （新增，S5 / D-3） | [`engine_host`] | 引擎宿主：单写者的引擎槽 + 发布快照（FrameHub），引擎不在 `Ctx` 锁里 |
 //! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
 //! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
 //! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
@@ -33,14 +34,14 @@
 //! # 注入件与占位点
 //!
 //! 数据层、引擎与规则 / 战棋接缝都已接上：数据层住在 [`stores::Stores`]（挂在
-//! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（经 [`context::TrackerLike`]
-//! 挂在 `Ctx` 锁内），两者的接线全在 [`app::drain_engine`]。原占位的去向见下文「原占位的去向」。
+//! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（住在 [`engine_host::EngineHost`]，
+//! 同样在 `Ctx` 锁外，S5），两者的接线全在 [`app::drain_engine`]。原占位的去向见下文「原占位的去向」。
 //!
 //! ## 已落地
 //!
 //! | 位置 | 实现 |
 //! | --- | --- |
-//! | [`context::StubTracker`] → [`engine::Engine`] | `hm_core::tracker::Tracker` + `PowerLogParser` / `DecksLogParser` / `ArenaLogParser` / `LoadingScreenParser` |
+//! | [`engine_host::EngineHost`] 里的 [`engine::Engine`] | `hm_core::tracker::Tracker` + `PowerLogParser` / `DecksLogParser` / `ArenaLogParser` / `LoadingScreenParser` |
 //! | [`watcher::TailState::read_new`] | `hm_core::log::tail::CatchupLineSplitter`；归并走 `merge_lines_by_time` / `interleave_decks_into_batches`，冷启动走 `scan_create_game_offsets` + `plan_chunks` |
 //! | [`app::build_state_map`] 的对局态 | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
 //! | [`app::build_state_map`] 的数据面 | [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
@@ -108,10 +109,12 @@ pub mod context;
 pub mod diagnostics;
 pub mod drain;
 pub mod engine;
+/// 引擎宿主（S5 / D-3）：`Engine` 移出 `Ctx`，单写者 + 发布快照（FrameHub）。
+pub mod engine_host;
 pub mod hotkeys;
 pub mod hs_path;
 pub mod ipc;
-/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 23 把锁各有一个秩，反序取锁在 debug 构建里直接 panic。
+/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 23 把锁 + 引擎槽各有一个秩，反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
 pub mod log_config;
 pub mod logging;

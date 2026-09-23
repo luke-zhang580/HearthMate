@@ -1,8 +1,7 @@
 //! 对局引擎装配：`hm_core::tracker::Tracker` + 四个日志解析器 + 内存读取快照。
 //!
-//! [`crate::context::StubTracker`] 把接缝画了出来（命令照常跑通 ACL / 校验 /
-//! 返回形状，业务结果为空）；本模块把真实的 hm-core 装进去，`state` 帧里因此出现
-//! 真正的对局态。
+//! 引擎住在 [`crate::engine_host::EngineHost`] 里（S5：不在 `Ctx` 锁内），命令层 / watcher /
+//! 内存线程 / 定时器都经它的单一写入口 `with` 借出；读者读它发布的事实快照。
 //!
 //! # TS → Rust 对应
 //!
@@ -21,19 +20,22 @@
 //!
 //! | 谁 | 跑在哪 | 碰什么 |
 //! | --- | --- | --- |
-//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
-//! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*` |
+//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进引擎锁里喂 [`Engine`] |
+//! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*`（不碰引擎） |
 //! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
 //! | [`spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
 //! | IPC 命令 | Tauri 命令线程 | `import_deck` / `toggle_secret` / … |
 //!
-//! **`Ctx` 锁内不做 IO**（模块 `context` 的锁约定）。本模块唯一的例外是 `Tracker` 的
+//! 上面每一行都只取**引擎锁**（[`crate::engine_host::EngineHost::with`]），不进 `Ctx`（S5）；
+//! 悬浮层显隐、OBS、覆盖页、战棋榜读的是引擎发布的事实快照，连引擎锁都不取。
+//!
+//! **引擎锁内不做 IO**（与 `Ctx` 同一条约定）。本模块唯一的例外是 `Tracker` 的
 //! `log_anchor` 注入点——它要 `stat` 一次 `Power.log`——因此改成「进锁前由
 //! [`crate::watcher`] 读好 mtime，锁内只读缓存」：[`Engine::set_log_anchor`]。
 //! 锁持有时长上限：一次 `feed_*`（一个 poll 批次，实时最多几百行；追赶期一块 64 KiB）
 //! 加一次 `state_snapshot`，都是纯内存运算。
 //!
-//! `Tracker::on_change` / `on_match` **不在锁内回调出去**（会重入 `AppContext`）：
+//! `Tracker::on_change` / `on_match` **不在锁内回调出去**（会重入宿主）：
 //! 它们只写 `Signals`（私有）的原子量与队列，由驱动方出锁后 `take_changed()` / `take_matches()`
 //! 取走再广播 / 落库。
 //!
@@ -1252,47 +1254,60 @@ impl Engine {
     }
 }
 
-/* ═════════════════════════ TrackerLike ═════════════════════════ */
+/* ═════════════════════════ 命令层的动作（原 `TrackerLike`） ═════════════════════════ */
 
-impl crate::context::TrackerLike for Engine {
-    fn state_snapshot(&mut self) -> AppState {
-        Engine::state_snapshot(self)
-    }
-    fn as_engine(&self) -> Option<&Engine> {
-        Some(self)
-    }
-    fn as_engine_mut(&mut self) -> Option<&mut Engine> {
-        Some(self)
-    }
-    fn local_player_name(&self) -> Option<String> {
+// S5：`TrackerLike` 删掉了（它只剩「借出引擎」一个用途，被 `as_engine()` 旁路了 20 处）。
+// 原 trait 的这几个动作改成引擎自己的方法；命令层经 `crate::engine_host::EngineHost` 调。
+impl Engine {
+    /// 本地玩家 BattleTag（主播模式脱敏时要保住「我」自己那一格）。
+    #[must_use]
+    pub fn local_player_name(&self) -> Option<String> {
         self.tracker.local_player_name().map(str::to_owned)
     }
-    fn scene(&self) -> Option<String> {
+
+    /// 当前场景（`LoadingScreen` 的 `scene`）。
+    #[must_use]
+    pub fn scene(&self) -> Option<String> {
         self.tracker.scene.clone()
     }
-    fn in_game(&self) -> bool {
+
+    /// 是否在对局中。
+    #[must_use]
+    pub fn in_game(&self) -> bool {
         self.tracker.cs.game.in_game
     }
-    fn deck_code(&self) -> Option<String> {
+
+    /// 当前卡组码（热键「下一套」要用）。
+    #[must_use]
+    pub fn deck_code(&self) -> Option<String> {
         self.tracker.active_code.clone()
     }
+
     /// TS `importDeck`：返回错误串，`None` = 成功（`ipcOk` / `ipcInvalid` 由 `reply` 拼）。
-    fn import_deck(&mut self, text: &str) -> Option<String> {
+    pub fn import_deck(&mut self, text: &str) -> Option<String> {
         self.tracker.set_active_deck(text).err().map(str::to_string)
     }
-    fn import_opponent_deck(&mut self, text: &str) -> Option<String> {
+
+    /// 手动导入对手卡组（同上）。
+    pub fn import_opponent_deck(&mut self, text: &str) -> Option<String> {
         self.tracker
             .import_opponent_deck(text)
             .err()
             .map(str::to_string)
     }
-    fn clear_manual_deck(&mut self) {
+
+    /// 清掉手动卡组，回到自动识别。
+    pub fn clear_manual_deck(&mut self) {
         self.tracker.clear_manual_deck();
     }
-    fn clear_opponent_deck(&mut self) {
+
+    /// 清掉手动导入的对手卡组。
+    pub fn clear_opponent_deck(&mut self) {
         self.tracker.clear_opponent_deck();
     }
-    fn toggle_secret(&mut self, card_id: &str) {
+
+    /// 悬浮层点掉 / 点亮一条奥秘。
+    pub fn toggle_secret(&mut self, card_id: &str) {
         self.tracker.toggle_secret(card_id);
     }
 }
@@ -1427,7 +1442,7 @@ pub const ENGINE_TIMER_TICK_MS: u64 = 250;
 /// tokio 任务。
 ///
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后按退避继续。
-/// 本循环没有私有状态要重建：定时器状态住在引擎里（`Ctx` 锁毒化按「继续使用」处理）。
+/// 本循环没有私有状态要重建：定时器状态住在引擎里（引擎锁毒化按「继续使用」处理）。
 pub fn spawn_engine_timers(app: &tauri::AppHandle) {
     use crate::supervise::{LoopId, Tick};
     use tauri::Manager as _;
@@ -1443,18 +1458,9 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let now = hm_data::clock::system_now_ms();
+            let now = ctx.now_ms();
             let tick = ctx.supervisor().tick(LoopId::EngineTimers, now, || {
-                let fired = ctx.with(|c| {
-                    let Some(engine) = c.tracker.as_engine_mut() else {
-                        return false;
-                    };
-                    let fired = engine.tick_timers(now);
-                    fired || engine.take_changed()
-                });
-                // 落库链在**锁外**（存储调用会读写磁盘）
-                let drained = crate::app::drain_engine(&handle);
-                if fired || drained {
+                if engine_timers_step(&handle, &ctx) {
                     crate::app::broadcast(&handle);
                 }
             });
@@ -1464,6 +1470,27 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
             }
         }
     });
+}
+
+/// 引擎定时器的一拍：到点的清场 / 解绑在引擎锁内做（S5：不进 `Ctx`），落库链在锁外
+/// （存储调用会读写磁盘）。返回是否该广播。
+///
+/// C1-09：对 `R: Runtime` 泛型、时刻取自上下文注入的时钟（[`crate::context::AppContext::now_ms`]），
+/// MockRuntime 下可以直接驱动（`wiring_tests`）。
+pub fn engine_timers_step<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    ctx: &crate::context::AppContext,
+) -> bool {
+    let now = ctx.now_ms();
+    let fired = ctx
+        .engine()
+        .with(|e| {
+            let fired = e.tick_timers(now);
+            fired || e.take_changed()
+        })
+        .unwrap_or(false);
+    let drained = crate::app::drain_engine(app);
+    fired || drained
 }
 
 #[cfg(test)]
