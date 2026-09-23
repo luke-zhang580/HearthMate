@@ -756,16 +756,22 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
     };
     let want = ctx.with(|c| c.settings.flag("autoLaunch"));
     let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
-    let desired = crate::settings::auto_launch_login_settings(want, portable.as_deref());
+    // E1-07：Windows 上安装版与便携版都走 winreg，写带引号的 Run 值（插件的 enable() 写
+    // `format!("{} {}", path, args)`：不带引号、末尾多一个空格，CWE-428；也不核对路径）。
+    // 便携版登记 PORTABLE_EXECUTABLE_FILE（不指向临时解压目录），安装版登记当前 exe
     #[cfg(windows)]
-    let result = if desired.path.is_some() {
-        apply_portable_auto_launch(&desired)
-    } else {
-        apply_plugin_auto_launch(app, want)
+    let result = {
+        let exe = portable.filter(|p| !p.trim().is_empty()).or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        });
+        let desired = crate::settings::auto_launch_login_settings(want, exe.as_deref());
+        apply_windows_auto_launch(&desired)
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = desired;
+        let _ = portable;
         apply_plugin_auto_launch(app, want)
     };
     let message = result.as_ref().err().cloned();
@@ -782,6 +788,7 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
     result
 }
 
+#[cfg(not(windows))]
 fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt as _;
     let manager = app.autolaunch();
@@ -796,9 +803,10 @@ fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     }
 }
 
-/// 把便携版 exe 变成注册表 Run 项的单一命令。
+/// 把 exe 路径变成注册表 Run 项的单一命令（便携版与安装版共用，E1-07）。
 ///
-/// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数。
+/// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数；
+/// 结果一律带引号（路径含空格时不加引号，登录时 Windows 会先试 `C:\Program.exe`）。
 pub fn portable_autostart_command(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     let candidate = trimmed
@@ -810,7 +818,7 @@ pub fn portable_autostart_command(path: &str) -> Result<String, String> {
         || candidate.chars().any(char::is_control)
         || !windows_path_is_absolute(candidate)
     {
-        return Err("PORTABLE_EXECUTABLE_FILE 不是安全的绝对 Windows 路径".to_string());
+        return Err("自启路径不是安全的绝对 Windows 路径".to_string());
     }
     Ok(format!("\"{candidate}\""))
 }
@@ -830,42 +838,115 @@ fn windows_path_is_absolute(path: &str) -> bool {
     drive || unc
 }
 
+/// Windows 自启要做什么（E1-07，纯函数）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsAutostartPlan {
+    /// 注册表已是期望状态
+    Keep,
+    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用
+    Write,
+    /// 删 Run 值（连同 StartupApproved 残留）
+    Delete,
+}
+
+/// Windows 自启计划（E1-07）：Run 值必须**逐字**等于带引号的命令
+/// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
+/// 旧路径都会被改写；任务管理器里被禁用时与插件 `is_enabled()` 同口径视为未启用、重新启用。
+/// 要开却没有可用命令（exe 路径不合规）时不写半截值。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[must_use]
+pub fn windows_autostart_plan(
+    current_value: Option<&str>,
+    task_manager_disabled: bool,
+    want: bool,
+    command: Option<&str>,
+) -> WindowsAutostartPlan {
+    match (want, command) {
+        (true, Some(cmd)) if current_value == Some(cmd) && !task_manager_disabled => {
+            WindowsAutostartPlan::Keep
+        }
+        (true, Some(_)) => WindowsAutostartPlan::Write,
+        (true, None) => WindowsAutostartPlan::Keep,
+        (false, _) if current_value.is_some() => WindowsAutostartPlan::Delete,
+        (false, _) => WindowsAutostartPlan::Keep,
+    }
+}
+
+/// 任务管理器「启动应用」的 StartupApproved 值是否表示禁用（与 auto-launch 0.5 同口径：
+/// 末 8 字节全零 = 启用；读不懂（长度不足）按启用，不因为格式意外就去改用户的选择）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[must_use]
+pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && !bytes.iter().rev().take(8).all(|b| *b == 0)
+}
+
+/// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
-fn apply_portable_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
-    use winreg::RegKey;
+fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
+    use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::{RegKey, RegValue};
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const APPROVED_KEY: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    const APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let value_name = AUTOSTART_ENTRY_NAME;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let current_value = hkcu
         .open_subkey_with_flags(RUN_KEY, KEY_READ)
         .ok()
         .and_then(|key| key.get_value::<String, _>(value_name).ok());
-    let current = crate::settings::LoginItemSettings {
-        open_at_login: current_value.is_some(),
-        path: current_value,
+    let task_manager_disabled = hkcu
+        .open_subkey_with_flags(APPROVED_KEY, KEY_READ)
+        .ok()
+        .and_then(|key| key.get_raw_value(value_name).ok())
+        .is_some_and(|v| startup_approved_disabled(&v.bytes));
+    let command = match desired.path.as_deref() {
+        Some(path) if desired.open_at_login => Some(portable_autostart_command(path)?),
+        Some(_) => None,
+        None if desired.open_at_login => return Err("自启路径缺失".to_string()),
+        None => None,
     };
-    if !crate::settings::auto_launch_needs_write(Some(&current), desired) {
-        return Ok(());
-    }
-
-    if desired.open_at_login {
-        let path = desired.path.as_deref().ok_or("便携版自启路径缺失")?;
-        let command = portable_autostart_command(path)?;
-        let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
-        key.set_value(value_name, &command)
-            .map_err(|e| e.to_string())
-    } else {
-        let key = match hkcu.open_subkey_with_flags(RUN_KEY, KEY_WRITE) {
-            Ok(key) => key,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-        };
-        match key.delete_value(value_name) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.to_string()),
+    match windows_autostart_plan(
+        current_value.as_deref(),
+        task_manager_disabled,
+        desired.open_at_login,
+        command.as_deref(),
+    ) {
+        WindowsAutostartPlan::Keep => Ok(()),
+        WindowsAutostartPlan::Write => {
+            let command = command.ok_or("自启命令缺失")?;
+            let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
+            key.set_value(value_name, &command)
+                .map_err(|e| e.to_string())?;
+            // 任务管理器里禁用过：置回启用（键可能不存在，不存在就不建）
+            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
+                let _ = approved.set_raw_value(
+                    value_name,
+                    &RegValue {
+                        vtype: REG_BINARY,
+                        bytes: APPROVED_ENABLED.to_vec(),
+                    },
+                );
+            }
+            Ok(())
+        }
+        WindowsAutostartPlan::Delete => {
+            let not_found = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+            match hkcu.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE) {
+                Ok(key) => match key.delete_value(value_name) {
+                    Ok(()) => {}
+                    Err(e) if not_found(&e) => {}
+                    Err(e) => return Err(e.to_string()),
+                },
+                Err(e) if not_found(&e) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
+                let _ = approved.delete_value(value_name);
+            }
+            Ok(())
         }
     }
 }
@@ -1871,6 +1952,69 @@ mod tests {
             !body[gate..show].contains('}'),
             "show_main_window 必须在 start_hidden 判定的分支里"
         );
+    }
+
+    /// E1-07：Windows 自启按「Run 值是否**逐字**等于带引号的当前 exe」判定要不要重写。
+    /// 插件写的旧值（不带引号、末尾多一个空格，CWE-428）与换过安装目录后的旧路径都要被纠正；
+    /// 任务管理器里被禁用时与插件同口径重新启用；关掉时有值才删。
+    #[test]
+    fn windows_autostart_plan_rewrites_unquoted_or_stale_run_values() {
+        use super::{windows_autostart_plan as plan, WindowsAutostartPlan as P};
+        let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
+        assert_eq!(plan(Some(cmd), false, true, Some(cmd)), P::Keep);
+        // 插件写的旧值：没引号、尾随空格
+        assert_eq!(
+            plan(
+                Some(r"C:\Program Files\HearthMate\hearthmate.exe "),
+                false,
+                true,
+                Some(cmd)
+            ),
+            P::Write
+        );
+        // 换了安装目录（按用户 → 全机）
+        assert_eq!(
+            plan(
+                Some(r#""C:\Users\u\AppData\Local\Programs\HearthMate\hearthmate.exe""#),
+                false,
+                true,
+                Some(cmd)
+            ),
+            P::Write
+        );
+        assert_eq!(plan(None, false, true, Some(cmd)), P::Write);
+        assert_eq!(plan(Some(cmd), true, true, Some(cmd)), P::Write, "任务管理器禁用");
+        assert_eq!(plan(Some(cmd), false, false, Some(cmd)), P::Delete);
+        assert_eq!(plan(None, false, false, None), P::Keep);
+        // 要开却拿不到可用路径：不写半截值
+        assert_eq!(plan(None, false, true, None), P::Keep);
+    }
+
+    /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
+    #[test]
+    fn startup_approved_disabled_matches_task_manager_encoding() {
+        use super::startup_approved_disabled as disabled;
+        assert!(!disabled(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(disabled(&[0x03, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01]));
+        assert!(!disabled(&[0x03]), "长度不够：按启用（不因读不懂就改用户设置）");
+    }
+
+    /// E1-07 接线守卫：Windows 上不再调插件的 enable()（它写不带引号的 Run 值），一律走 winreg。
+    #[test]
+    fn windows_autostart_never_goes_through_the_plugin() {
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("apply_auto_launch 的函数体");
+        let win = body
+            .split("#[cfg(windows)]")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(not(windows))]").next())
+            .expect("Windows 分支");
+        assert!(win.contains("apply_windows_auto_launch("));
+        assert!(!win.contains("apply_plugin_auto_launch("));
     }
 
     #[test]
