@@ -21,7 +21,7 @@
 //!
 //! | 谁 | 跑在哪 | 碰什么 |
 //! | --- | --- | --- |
-//! | [`crate::watcher::spawn_log_watcher`] | tokio 任务（400 / 1800 ms 节拍） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
+//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
 //! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*` |
 //! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
 //! | [`spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
