@@ -134,6 +134,9 @@ jobs:
       # beforeBuildCommand 会先跑 `npm run build && npm run stage:tauri`（含 verify-production-build）
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # E1-11：安装包体积预算（上限与理由见脚本头注释），超标不发版
+      - name: Installer size budget
+        run: node scripts/check-installer-size.mjs target/release/bundle
       # 收集产物 + SHA256SUMS（`sha256sum -c` 兼容格式：小写十六进制、两个空格、LF、无 BOM）
       - name: Collect installers and SHA256SUMS
         id: collect

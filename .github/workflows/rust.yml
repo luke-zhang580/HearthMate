@@ -266,6 +266,9 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
+      # E1-11：安装包体积预算（上限与理由见脚本头注释）；放在上传之后，超标时仍能下载下来看
+      - name: Installer size budget
+        run: node scripts/check-installer-size.mjs target/release/bundle
       # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
       # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。A3-02：installMode=both 时 Tauri 的 NSIS 模板在 .onInit
       # 末尾无条件 MULTIUSER_INIT，MultiUser.nsh 的 CURRENTUSER 分支把 $INSTDIR 改写成

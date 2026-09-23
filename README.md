@@ -125,7 +125,11 @@ npm run build:sidecar  # 构建外部工具用的 HmReader.exe 并发布不可�
 
 ### 安装包体积说明
 
-`package.json` 已无生产依赖（`scripts/verify-production-build.mjs` 断言；2026-09-22 删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`，`@firestone-hs/reference-data` 降为只供测试交叉核对的开发依赖）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不进安装包；随包资源为 `locales/` 与 `data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）。安装包实际体积待 Windows 真机出包后按 msi / nsis 实测记录。
+`package.json` 已无生产依赖（`scripts/verify-production-build.mjs` 断言；2026-09-22 删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`，`@firestone-hs/reference-data` 降为只供测试交叉核对的开发依赖）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不进安装包；随包资源为 `locales/` 与 `data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）。WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `scripts/check-installer-size.mjs` 断言 msi / nsis 各不超过 40 MiB，实际体积打印在 CI 日志里，首批实测后按实际收紧。
+
+### 卸载
+
+从「设置 → 应用」或开始菜单卸载。NSIS 卸载器里勾选「删除应用程序数据」会一并删除 `%APPDATA%\HearthMate`（战绩、卡库 / 卡图缓存、备份、设置与日志）以及 WebView 数据目录；不勾则全部保留，重装后原样可用。MSI 卸载不删用户数据，需要时手动删除上述目录。
 
 首次启动会：
 
