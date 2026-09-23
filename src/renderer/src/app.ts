@@ -765,7 +765,9 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
   if (!settings.onboardingDone) {
     const changes = uiModeSettings(mode);
     Object.assign(patch, changes);
-    const snapshot: Record<string, unknown> = {};
+    // IR-E-02：带 __kind，与 appSettings.ts 的 snapshotOf/readSnapshot 同口径，
+    // 皮肤画廊的「恢复上一个」按 kind 过滤，不会读到这里写的模式/展示档位快照。
+    const snapshot: Record<string, unknown> = { __kind: 'mode' };
     for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
     const json = JSON.stringify(snapshot);
     // 上限由 SETTING_JSON_MAX_BYTES.prevSettingsSnapshot 定（16KB）；超了就不写，宁可不能回滚

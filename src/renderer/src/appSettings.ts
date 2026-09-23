@@ -1075,9 +1075,17 @@ function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
     });
 }
 
+/**
+ * `prevSettingsSnapshot` 是单槽（IR-E-02）：外观预设 / 「全部重置外观」与引导选档 / 专家
+ * 开关三处写、皮肤画廊「恢复上一个」与系统组「恢复上次设置」两处按不同语义读。单纯分字段
+ * 需要同步改 Rust `AppSettings` / `SETTING_SCHEMA` 与四方对拍，风险和收益不成比例；改为在
+ * 同一个槽位的 JSON 里带一个 `__kind` 标记，两个读者互不越界：写错时槽位对另一侧形同空。
+ */
+type SnapshotKind = 'mode' | 'skin';
+
 /** 被改动键的快照（§5.2 / §7.8「恢复上一个」；超 16KB 直接放弃，不写半截） */
-function snapshotOf(s: AppSettings, keys: readonly string[]): string {
-  const out: Record<string, unknown> = {};
+function snapshotOf(s: AppSettings, keys: readonly string[], kind: SnapshotKind): string {
+  const out: Record<string, unknown> = { __kind: kind };
   for (const key of keys) {
     if (key === 'prevSettingsSnapshot') continue;
     out[key] = settingField(s, key);
@@ -1086,31 +1094,40 @@ function snapshotOf(s: AppSettings, keys: readonly string[]): string {
   return json.length <= 16 * 1024 ? json : '{}';
 }
 
-function readSnapshot(s: AppSettings): Record<string, unknown> {
+/** 按 `kind` 取快照；标记不匹配（槽位是另一侧写的）一律当空，不越界读 */
+function readSnapshot(s: AppSettings, kind: SnapshotKind): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(s.prevSettingsSnapshot || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, unknown>;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.__kind !== kind) return {};
+    const { __kind, ...rest } = obj;
+    return rest;
   } catch {
     return {};
   }
 }
 
-function hasSnapshot(s: AppSettings): boolean {
-  return Object.keys(readSnapshot(s)).some((key) => key in s);
+function hasSnapshot(s: AppSettings, kind: SnapshotKind): boolean {
+  return Object.keys(readSnapshot(s, kind)).some((key) => key in s);
 }
 
-/** 「恢复上一个 / 恢复上次设置」：把快照里的键写回，并清空快照槽 */
-function restorePrev(): void {
+/**
+ * 「恢复上一个 / 恢复上次设置」：把匹配 `kind` 的快照键写回，并清空槽位。
+ * 只在写入确认成功后才提示与刷新皮肤（IR-E-02 附带修：此前写入结果返回前就弹了「已保存」）；
+ * 写入失败保留快照原样，允许用户再点一次。
+ */
+async function restorePrev(kind: SnapshotKind): Promise<void> {
   const s = liveState()?.settings;
   if (!s) return;
-  const snap = readSnapshot(s);
+  const snap = readSnapshot(s, kind);
   const keys = Object.keys(snap).filter((key) => key in s && key !== 'prevSettingsSnapshot');
   if (!keys.length) return;
   const patch: Record<string, unknown> = {};
   for (const key of keys) patch[key] = snap[key];
   patch.prevSettingsSnapshot = '{}';
-  void writeSettings(patch as Partial<AppSettings>);
+  const ok = await writeSettings(patch as Partial<AppSettings>);
+  if (!ok) return;
   applyLiveSkin({ ...s, ...patch } as AppSettings);
   toastOk(tOr('toast.saved', 'Saved'));
 }
@@ -1311,7 +1328,7 @@ function applyPreset(id: string): void {
   const s = liveState()?.settings;
   if (!s || !isPresetId(id)) return;
   const patch = presetPatch(id);
-  patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
+  patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS], 'skin');
   void writeSettings(patch);
   applyLiveSkin({ ...s, ...patch } as AppSettings);
 }
@@ -1394,15 +1411,16 @@ function renderPresetGallery(s: AppSettings): void {
   const userSig = userSkinPresets
     .map((item) => `${item.id}:${item.name}:${item.updatedAt}`)
     .join('|');
-  const sig = `${liveState()?.lang ?? ''}|${custom}|${userSig}|${userSkinPresetsLoaded ? 1 : 0}`;
+  // 快照本身要进签名（IR-E-02）：否则换了一次预设之后，槽位缩略图还画着更早那次的快照
+  const sig = `${liveState()?.lang ?? ''}|${custom}|${userSig}|${userSkinPresetsLoaded ? 1 : 0}|${s.prevSettingsSnapshot}`;
   if (host.dataset.sig !== sig) {
     host.dataset.sig = sig;
     host.replaceChildren();
 
-    // 首位「恢复上一个」槽
+    // 首位「恢复上一个」槽（IR-E-02：只认 kind='skin' 的快照，模式 / 专家开关写的槽位在这里形同空）
     const restore = cardShell(tOr('skin.restorePrev', 'Restore previous'), '');
     restore.card.dataset.role = 'restore';
-    const snap = readSnapshot(s);
+    const snap = readSnapshot(s, 'skin');
     paintThumb(
       restore.thumb,
       Object.keys(snap).length
@@ -1410,7 +1428,7 @@ function renderPresetGallery(s: AppSettings): void {
         : DEFAULT_SKIN,
     );
     restore.card.append(icon('i-undo'));
-    restore.card.addEventListener('click', () => restorePrev());
+    restore.card.addEventListener('click', () => void restorePrev('skin'));
     host.append(restore.card);
 
     for (const id of PRESET_IDS) {
@@ -1454,7 +1472,7 @@ function renderPresetGallery(s: AppSettings): void {
     );
   });
   const restoreBtn = host.querySelector<HTMLButtonElement>('.skin-card[data-role="restore"]');
-  if (restoreBtn) restoreBtn.disabled = !hasSnapshot(s);
+  if (restoreBtn) restoreBtn.disabled = !hasSnapshot(s, 'skin');
 }
 
 /** `#skin-preview`：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板（纯 div + 变量） */
@@ -1616,7 +1634,12 @@ async function resetAppearance(): Promise<void> {
   if (
     !(await confirmModal({
       title: tOr('skin.resetAll', 'Reset appearance'),
-      body: t('modal.danger'),
+      // IR-E-01：不再借用「此操作不可撤销」——重置前写了快照，画廊「恢复上一个」能撤回
+      body: tOr(
+        'modal.resetAppearance.body',
+        'Appearance goes back to defaults. You can undo it from the gallery below.',
+      ),
+      confirmLabel: tOr('modal.resetAppearance.confirm', 'Reset'),
       danger: true,
     }))
   ) {
@@ -1624,7 +1647,7 @@ async function resetAppearance(): Promise<void> {
   }
   const s = liveState()?.settings;
   const patch: Partial<AppSettings> = { ...SKIN_DEFAULTS };
-  if (s) patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS]);
+  if (s) patch.prevSettingsSnapshot = snapshotOf(s, [...SKIN_KEYS], 'skin');
   void writeSettings(patch);
   clearSkin();
   lastSkinSig = '';
@@ -2142,7 +2165,7 @@ function writeUiMode(mode: UiMode): void {
   const s = liveState()?.settings;
   if (!s) return;
   const patch = uiModePatch(mode);
-  patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch));
+  patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch), 'mode');
   void writeSettings(patch);
   const next = { ...s, ...patch } as AppSettings;
   ui.syncCounterModesUi(next);
@@ -2169,7 +2192,7 @@ function bindGuideEvents(): void {
   const restore = byId('btn-restore-prev');
   if (restore && !restore.dataset.bound) {
     restore.dataset.bound = '1';
-    restore.addEventListener('click', () => restorePrev());
+    restore.addEventListener('click', () => void restorePrev('mode'));
   }
 }
 
@@ -2177,7 +2200,7 @@ function syncGuideUi(s: AppSettings): void {
   const modeBox = byId<HTMLInputElement>('set-ui-mode');
   if (modeBox) modeBox.checked = s.uiMode === 'expert';
   const restore = byId<HTMLButtonElement>('btn-restore-prev');
-  if (restore) restore.disabled = !hasSnapshot(s);
+  if (restore) restore.disabled = !hasSnapshot(s, 'mode');
 }
 
 /* ═══════════════════ 普通模式：设置页平铺（§5.2） ═══════════════════ */
