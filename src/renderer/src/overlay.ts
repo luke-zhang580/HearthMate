@@ -26,6 +26,7 @@ import {
   graveTotalCount,
   isSoloPanelName,
   autoExpandKeys,
+  deckIndexOf,
   nextDeckIndex,
   overlayFoldFamily,
   parseOverlayHotkey,
@@ -975,11 +976,9 @@ async function loadDeckLib(): Promise<SavedDeck[]> {
   return deckLibCache;
 }
 
-/** 当前生效卡组在库里的下标（按卡组码认身份）；不在库里返回 -1 */
+/** 当前生效卡组在库里的下标（按牌表指纹认身份，A3-07）；不在库里返回 -1 */
 function currentDeckIndex(decks: readonly SavedDeck[]): number {
-  const code = state?.deck?.code;
-  if (!code) return -1;
-  return decks.findIndex((d) => d.code === code);
+  return deckIndexOf(decks, state?.deck?.code);
 }
 
 /** 换上指定卡组；失败时不做局部回滚——state 回推是唯一事实来源 */

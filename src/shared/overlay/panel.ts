@@ -3,6 +3,7 @@
  * 与 geometry 的分界：这里不算像素，只回答显隐与文案。
  */
 import { isTheCoin, stripSetPrefix } from '../cardId.js';
+import { sameDeckList } from '../deckFingerprint.js';
 import { isSoloPanelName, type SoloPanelName } from './geometry.js';
 
 /** 结算/非对局不显示「本回合出牌」 */
@@ -813,9 +814,26 @@ export function oppHandMarkerName(name: string, budget = 4): string {
 /* ---- 悬浮层内切换卡组（docs/12 §4.3：OverlayApi 原本没有 deck 通道） ---- */
 
 /**
+ * 当前卡组在卡组库里的下标；不在库里返回 -1。
+ *
+ * 身份认**牌表**而不是名字，也不是码的文本：名字可以重复、可以随时改；同一张牌表的
+ * 码可以有不止一种写法（多 owner 备牌区的排序、旧码缺尾部 0x00），按文本比会认不出
+ * 组卡器存下的那一套（A3-07）。比较口径与 Rust `deck_list_fingerprint` 相同。
+ */
+export function deckIndexOf(
+  decks: readonly { code: string }[],
+  currentCode?: string | null,
+): number {
+  if (!currentCode) return -1;
+  // 文本相同的先认（常见路径，不用解码）；认不出再按牌表指纹找
+  const exact = decks.findIndex((d) => d.code === currentCode);
+  if (exact >= 0) return exact;
+  return decks.findIndex((d) => sameDeckList(d.code, currentCode));
+}
+
+/**
  * 「下一套」在卡组库里的下标。
  *
- * 身份认**卡组码**而不是名字：名字可以重复、可以随时改，码是牌表本身。
  * 当前这套不在库里（手动粘贴的临时牌表、竞技场套牌）时返回 0——此时「下一套」
  * 的唯一合理解释就是「库里的第一套」。空库返回 -1，调用方据此提示而不是假装成功。
  */
@@ -824,7 +842,7 @@ export function nextDeckIndex(
   currentCode?: string | null,
 ): number {
   if (!decks.length) return -1;
-  const at = currentCode ? decks.findIndex((d) => d.code === currentCode) : -1;
+  const at = deckIndexOf(decks, currentCode);
   return at < 0 ? 0 : (at + 1) % decks.length;
 }
 
