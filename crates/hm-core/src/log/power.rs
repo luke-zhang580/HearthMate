@@ -536,11 +536,15 @@ impl PowerLogParser {
             return;
         };
 
-        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信
+        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信。
+        // token 按 HearthSim hslog（B1-02）：`Begin Spectating 1st/2nd player` /
+        // `Start Spectator Game` 进入，`End Spectator Mode` 退出；`End Spectator Game` 只是
+        // 单局结束——连看同一好友时下一局只打 `Start Spectator Game`，按子串把它当退出会让
+        // 第 2 局起的被观战对局落成自己的战绩
         if rest.starts_with("====") {
-            if rest.contains("Begin Spectat") {
+            if rest.contains("Begin Spectat") || rest.contains("Start Spectator") {
                 self.spectating = true;
-            } else if rest.contains("End Spectator") {
+            } else if rest.contains("End Spectator Mode") {
                 self.spectating = false;
             }
             return;
@@ -2711,6 +2715,100 @@ mod tests {
             })
             .expect("应发 GameOver");
         assert_eq!(over, (false, Some(true)), "观战局不得记战绩");
+    }
+
+    /// 一局「本地玩家由玩家名解析」的对局（战绩门槛只剩观战标志）。
+    fn named_local_game(t: &str) -> Vec<String> {
+        [
+            "GameState.DebugPrintPower() - CREATE_GAME",
+            "GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+            "GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintGame() - GameType=GT_VS_FRIEND",
+            "GameState.DebugPrintGame() - PlayerID=1, PlayerName=Friend#123",
+            "GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=Friend#123 tag=PLAYSTATE value=WON",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE",
+        ]
+        .iter()
+        .map(|l| format!("D {t} {l}"))
+        .collect()
+    }
+
+    fn game_over_gate(events: &[PowerEvent]) -> Option<(bool, Option<bool>)> {
+        events.iter().find_map(|e| match e {
+            PowerEvent::GameOver {
+                local_resolved,
+                spectated,
+                ..
+            } => Some((*local_resolved, *spectated)),
+            _ => None,
+        })
+    }
+
+    fn feed_owned(p: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        feed(p, &refs)
+    }
+
+    /// B1-02：连看同一好友两局。首局前 `Begin Spectating 1st player`，局间
+    /// `End Spectator Game` → `Start Spectator Game`：第 2 局仍是观战，不得记成自己的战绩。
+    /// 旧实现按子串把 `End Spectator Game` 当退出、又不认 `Start Spectator Game`，
+    /// 第 2 局 `local_resolved = true`（玩家名解析出了「本地」= 被观战者）。
+    #[test]
+    fn consecutive_spectated_games_stay_spectated() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &["D 09:59:59.0000000 ================== Begin Spectating 1st player =================="],
+        );
+        let first = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&first), Some((false, Some(true))));
+        p.reset();
+        feed(
+            &mut p,
+            &[
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+                "D 10:10:05.0000000 ================== Start Spectator Game ==================",
+            ],
+        );
+        let second = feed_owned(&mut p, &named_local_game("10:11:00.0000000"));
+        assert_eq!(
+            game_over_gate(&second),
+            Some((false, Some(true))),
+            "连看第 2 局不得记成自己的战绩"
+        );
+        // 只有单局结束、没有 Start 的形态也一样：会话级观战标志不因单局结束而清
+        let mut q = PowerLogParser::new();
+        feed(
+            &mut q,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 2nd player ==================",
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+            ],
+        );
+        let third = feed_owned(&mut q, &named_local_game("10:11:00.0000000"));
+        assert_eq!(game_over_gate(&third), Some((false, Some(true))));
+    }
+
+    /// B1-02 对照：`End Spectator Mode` 才是退出观战，此后自己的对局照常记。
+    #[test]
+    fn end_spectator_mode_leaves_spectating() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &[
+                "D 09:00:00.0000000 ================== Start Spectator Game ==================",
+                "D 09:30:00.0000000 ================== End Spectator Mode ==================",
+            ],
+        );
+        let own = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&own), Some((true, None)));
     }
 
     #[test]

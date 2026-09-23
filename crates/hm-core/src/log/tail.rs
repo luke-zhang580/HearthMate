@@ -30,8 +30,16 @@ pub const GAME_ENTITY_MARK: &str = "GameEntity EntityID=";
 /// GameState 路径的 Power 行前缀（解析器不在对局中时只认这一路）。
 pub const GAMESTATE_POWER_MARK: &str = "GameState.DebugPrintPower()";
 /// 观战标记（独立行，无 GameState 前缀；见 [`super::power`] 的观战识别）。
+///
+/// 按 HearthSim hslog 的 token 表（B1-02）：`Begin Spectating 1st/2nd player` 与
+/// `Start Spectator Game` 进入观战；`End Spectator Mode` 退出；`End Spectator Game`
+/// 只表示**单局**结束（连看同一好友的下一局前还会再打 `Start Spectator Game`），
+/// 不清会话级观战标志，所以不在标记表里。
 pub const SPECTATE_BEGIN_MARK: &str = "==== Begin Spectat";
-pub const SPECTATE_END_MARK: &str = "==== End Spectator";
+pub const SPECTATE_START_MARK: &str = "==== Start Spectator";
+pub const SPECTATE_END_MARK: &str = "==== End Spectator Mode";
+/// 冷启动反扫观战状态时认的全部标记（最近的一个决定追赶起点处的观战状态）。
+pub const SPECTATE_MARKS: [&str; 3] = [SPECTATE_BEGIN_MARK, SPECTATE_START_MARK, SPECTATE_END_MARK];
 
 const DAY_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -970,6 +978,64 @@ pub fn locate_power_catchup_start<R: Read + Seek>(
     }))
 }
 
+/// 追赶起点处的观战状态（[`plan_catchup_spectate`] 的结论）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatchupSpectate {
+    /// 窗口内最近的是退出标记，或窗口已覆盖到文件头仍无标记：照常记战绩。
+    Clear,
+    /// 窗口内无标记且窗口没覆盖到文件头：更老的观战状态无法确认，本次追赶不记战绩。
+    Guard,
+    /// 最近的是进入标记：把这一行作为追赶的**开头**重放（解析器据此进入观战）。
+    Replay(String),
+}
+
+/// 观战标记反扫的下界（B1-01）：以**回放起点**往前 `window` 字节（TS `markPos - 64 MiB`）。
+///
+/// 移植时（`dc1846e`）改成了以文件尾为准的 `size - 64 MiB`：Power.log 64–128 MiB 时
+/// 窗口被收窄到 `[size-64MiB, line_start)`，找不到窗口外的 `End Spectator Mode` 就挂守卫，
+/// 追赶补记的对局一律不记（TS 照常记）。返回 `(下界, 无标记时是否挂守卫)`。
+#[must_use]
+pub fn catchup_spectate_window(line_start: u64, window: u64) -> (u64, bool) {
+    let min = line_start.saturating_sub(window);
+    (min, min > 0)
+}
+
+/// 冷启动追赶前反扫 `[line_start - window, line_start)` 里最近的观战标记（TS `replaySpectateMarker`）。
+///
+/// # Errors
+/// 分块读失败。
+pub fn plan_catchup_spectate<R: Read + Seek>(
+    reader: &mut R,
+    line_start: u64,
+    window: u64,
+) -> Result<CatchupSpectate, TailError> {
+    let (min, guard_if_absent) = catchup_spectate_window(line_start, window);
+    let Some((marker, pos)) = scan_last_any_marker(reader, line_start, &SPECTATE_MARKS, min)?
+    else {
+        return Ok(if guard_if_absent {
+            CatchupSpectate::Guard
+        } else {
+            CatchupSpectate::Clear
+        });
+    };
+    if marker == SPECTATE_END_MARK {
+        return Ok(CatchupSpectate::Clear);
+    }
+    let Some(start) = find_line_start(reader, pos, min)? else {
+        return Ok(CatchupSpectate::Guard);
+    };
+    let buf = read_range(reader, start, pos + 256)?;
+    let text = String::from_utf8_lossy(&buf);
+    Ok(text
+        .split('\n')
+        .next()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .map_or(CatchupSpectate::Clear, |l| {
+            CatchupSpectate::Replay(l.to_owned())
+        }))
+}
+
 /* ------------------------------------------------------------ 分块计划 */
 
 /// 一个 64 KiB 追赶窗口。
@@ -1239,14 +1305,90 @@ mod tests {
 
     #[test]
     fn scan_last_any_marker_picks_latest() {
-        let text =
-            format!("a\n{SPECTATE_BEGIN_MARK}ing ====\nb\n{SPECTATE_END_MARK} Mode ====\nc\n");
+        let text = format!("a\n{SPECTATE_BEGIN_MARK}ing ====\nb\n{SPECTATE_END_MARK} ====\nc\n");
         let size = text.len() as u64;
         let mut cur = Cursor::new(text.into_bytes());
         let got =
             scan_last_any_marker(&mut cur, size, &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK], 0)
                 .expect("反扫失败");
         assert_eq!(got.map(|(m, _)| m), Some(SPECTATE_END_MARK.to_owned()));
+    }
+
+    /// B1-01：反扫下界以回放起点为准（TS `markPos - 64 MiB`），64 / 128 MiB 两个边界。
+    #[test]
+    fn spectate_window_is_anchored_at_line_start() {
+        const MIB: u64 = 1024 * 1024;
+        let w = MAX_REVERSE_SCAN_BYTES;
+        assert_eq!(
+            catchup_spectate_window(64 * MIB, w),
+            (0, false),
+            "恰好覆盖到文件头：不守卫"
+        );
+        assert_eq!(catchup_spectate_window(64 * MIB + 1, w), (1, true));
+        // 100 MiB 文件、窗口内最早一局在 40 MiB：下界 0（旧口径 size-64MiB = 36 MiB → 守卫）
+        assert_eq!(catchup_spectate_window(40 * MIB, w), (0, false));
+        assert_eq!(catchup_spectate_window(128 * MIB, w), (64 * MIB, true));
+    }
+
+    /// B1-01：小窗口复现「窗口按文件尾算会漏掉回放起点之前的 End」。
+    #[test]
+    fn spectate_plan_scans_back_from_line_start() {
+        let mut text = String::new();
+        text.push_str(&"x".repeat(900));
+        text.push_str("\nD 10:00:00.0 ================== End Spectator Mode ==================\n");
+        let line_start = text.len() as u64 + 400;
+        text.push_str(&"y".repeat(400));
+        text.push_str(&format!("\nD 11:00:00.0 {CREATE_GAME_MARK}\n"));
+        text.push_str(&"z".repeat(3000));
+        let mut cur = Cursor::new(text.into_bytes());
+        // 窗口 1 KiB：[line_start-1024, line_start) 覆盖到 End
+        assert_eq!(
+            plan_catchup_spectate(&mut cur, line_start, 1024).expect("反扫"),
+            CatchupSpectate::Clear
+        );
+        // 窗口太窄（只剩 100 字节）：找不到任何标记且没覆盖到文件头 → 守卫
+        assert_eq!(
+            plan_catchup_spectate(&mut cur, line_start, 100).expect("反扫"),
+            CatchupSpectate::Guard
+        );
+    }
+
+    /// B1-02：`End Spectator Game` 只是单局结束，不算退出观战；`Start Spectator Game` 算进入。
+    #[test]
+    fn spectate_plan_follows_hslog_tokens() {
+        let plan = |body: &str| {
+            let text = format!("{body}D 12:00:00.0 {CREATE_GAME_MARK}\n");
+            let line_start = text.find("D 12:00").expect("夹具") as u64;
+            let mut cur = Cursor::new(text.into_bytes());
+            plan_catchup_spectate(&mut cur, line_start, MAX_REVERSE_SCAN_BYTES).expect("反扫")
+        };
+        let begin =
+            "D 10:00:00.0 ================== Begin Spectating 1st player ==================";
+        assert_eq!(
+            plan(&format!(
+                "{begin}\nD 10:30:00.0 ================== End Spectator Game ==================\n"
+            )),
+            CatchupSpectate::Replay(begin.to_owned()),
+            "单局结束之后仍在观战"
+        );
+        let start = "D 11:00:00.0 ================== Start Spectator Game ==================";
+        assert_eq!(
+            plan(&format!(
+                "D 10:30:00.0 ================== End Spectator Mode ==================\n{start}\n"
+            )),
+            CatchupSpectate::Replay(start.to_owned())
+        );
+        assert_eq!(
+            plan(&format!(
+                "{begin}\nD 10:30:00.0 ================== End Spectator Mode ==================\n"
+            )),
+            CatchupSpectate::Clear
+        );
+        assert_eq!(
+            plan("D 09:00:00.0 nothing\n"),
+            CatchupSpectate::Clear,
+            "文件头起无标记"
+        );
     }
 
     #[test]

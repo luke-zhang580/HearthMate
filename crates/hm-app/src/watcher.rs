@@ -39,7 +39,6 @@ use std::path::{Path, PathBuf};
 use hm_core::log::tail::{
     self, CatchupLineSplitter, LineBatch, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
     MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_TAIL_LINE_BYTES, MAX_WHOLE_CATCHUP_BYTES,
-    SPECTATE_BEGIN_MARK, SPECTATE_END_MARK,
 };
 use hm_core::log::time::LocalOffset;
 use hm_core::types::{CatchupPhase, CatchupVM};
@@ -783,8 +782,8 @@ impl LogWatcher {
             return self.skip_power(app, size);
         };
 
-        // 观战守卫：回放前一次反扫 Begin/End（L-08：finally 无条件配对）
-        self.replay_spectate_marker(app, &mut file, line_start, scan_min)
+        // 观战守卫：回放前一次反扫观战标记（L-08：finally 无条件配对）
+        self.replay_spectate_marker(app, &mut file, line_start)
             .await?;
 
         tracing::info!(
@@ -859,50 +858,28 @@ impl LogWatcher {
         result
     }
 
-    /// TS `replaySpectateMarker`：回放起点之前最近的 Begin/End 观战标记。
+    /// TS `replaySpectateMarker`：回放起点之前最近的观战标记（口径见 `tail::plan_catchup_spectate`：
+    /// B1-01 反扫窗口以回放起点为准、B1-02 按 hslog token 判进出）。
     async fn replay_spectate_marker(
         &mut self,
         app: &AppHandle,
         file: &mut File,
-        before: u64,
-        scan_min: u64,
+        line_start: u64,
     ) -> Result<(), CatchupError> {
-        let latest = tail::scan_last_any_marker(
-            file,
-            before,
-            &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK],
-            scan_min,
-        )
-        .map_err(CatchupError::Scan)?;
+        let plan = tail::plan_catchup_spectate(file, line_start, MAX_REVERSE_SCAN_BYTES)
+            .map_err(CatchupError::Scan)?;
         tokio::task::yield_now().await;
-        let Some((marker, pos)) = latest else {
-            if scan_min > 0 {
+        match plan {
+            tail::CatchupSpectate::Clear => {}
+            tail::CatchupSpectate::Guard => {
                 // 更老的观战状态无法在有界窗口内确认：只禁用本次 catchup 记战绩
                 self.spectate_guard = true;
                 with_engine(app, |e| e.set_spectate_guard(true));
             }
-            return Ok(());
-        };
-        if marker == SPECTATE_END_MARK {
-            return Ok(());
-        }
-        let Some(line_start) =
-            tail::find_line_start(file, pos, scan_min).map_err(CatchupError::Scan)?
-        else {
-            self.spectate_guard = true;
-            with_engine(app, |e| e.set_spectate_guard(true));
-            return Ok(());
-        };
-        // 真实观战 Begin 行：作为追赶的**开头**重放一行
-        file.seek(SeekFrom::Start(line_start))
-            .map_err(CatchupError::Read)?;
-        let mut buf = vec![0u8; usize::try_from(pos - line_start + 256).unwrap_or(256)];
-        let read = file.read(&mut buf).map_err(CatchupError::Read)?;
-        buf.truncate(read);
-        let text = String::from_utf8_lossy(&buf);
-        if let Some(line) = text.lines().next().filter(|l| !l.is_empty()) {
-            let one = vec![line.trim_end_matches('\r').to_string()];
-            with_engine(app, |e| e.feed_power(&one, true));
+            tail::CatchupSpectate::Replay(line) => {
+                // 真实观战进入行：作为追赶的**开头**重放一行
+                with_engine(app, |e| e.feed_power(&[line], true));
+            }
         }
         Ok(())
     }
