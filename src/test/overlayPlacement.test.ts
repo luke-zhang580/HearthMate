@@ -13,6 +13,8 @@ import {
   OVERLAY_DRAG_HANDLE_SELS,
   OVERLAY_HOVER_CONTAINERS,
   OVERLAY_IGNORE_CLOSEST_SEL,
+  overlayBaseScale,
+  overlayEffectiveScale,
   overlayRectSelector,
 } from '../shared/overlay/geometry';
 
@@ -98,4 +100,36 @@ test('D1-02：每个悬停容器的锚点都够得着——可命中块在白名
   // 按表挂，不再逐个手写（手写那版把死绑定挂上去了，还有源码锁护着）
   assert.match(overlay, /for \(const \{ container \} of OVERLAY_HOVER_CONTAINERS\)/);
   assert.ok(!overlay.includes('bindHoverContainer($('), 'overlay.ts 又出现了表外的悬停容器');
+});
+
+/* ───────────────────────── UI-06：自动基准缩放 ───────────────────────── */
+
+test('UI-06：自动基准 = 客户区高 / 1080，夹 0.8–2；实际缩放再乘用户倍率', () => {
+  assert.equal(overlayBaseScale(1080), 1, '1080p 不变（老用户在 1080p 上看到的大小不变）');
+  assert.equal(overlayBaseScale(2160), 2, '4K 翻倍，面板不再只占屏宽 7%');
+  assert.equal(overlayBaseScale(4320), 2, '上限 2');
+  assert.equal(overlayBaseScale(720), 0.8, '下限 0.8');
+  assert.ok(Math.abs(overlayBaseScale(1440) - 4 / 3) < 1e-12);
+  // 坏输入回落 1，不让面板缩成 0 或 NaN
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(overlayBaseScale(bad), 1, String(bad));
+  }
+  assert.equal(overlayEffectiveScale(1.2, 1440), 1.6);
+  assert.equal(overlayEffectiveScale(1, 1080), 1);
+  assert.equal(overlayEffectiveScale(undefined, 2160), 2);
+  assert.equal(overlayEffectiveScale(0, 1080), 1, '非法用户倍率按 1');
+  // 三位小数：进 transform 与缩放指纹，不带浮点尾巴
+  assert.equal(overlayEffectiveScale(1, 1000), 0.926);
+});
+
+test('UI-06：面板高度上限按缩放前坐标写；奥秘候选（vh）只吃用户倍率，不再乘自动基准', () => {
+  const css = read('src/renderer/styles/overlay.css');
+  const panel = ruleBody(css, '.panel');
+  assert.match(panel, /max-height: calc\(82vh \/ var\(--overlay-scale, 1\)\);/);
+  const secrets = ruleBody(css, '.secret-cands');
+  assert.match(
+    secrets,
+    /--fs: calc\(1\.3vh \* var\(--overlay-font-scale, 1\) \* var\(--overlay-user-scale, 1\)\);/,
+  );
+  assert.doesNotMatch(secrets, /--fs:[^;]*var\(--overlay-scale/);
 });

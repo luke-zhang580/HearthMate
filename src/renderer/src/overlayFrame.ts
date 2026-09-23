@@ -12,6 +12,7 @@ import {
   measureContentSpan,
   nextIgnoreSend,
   overlayDragPos,
+  overlayEffectiveScale,
   overlayPanelFixedHeight,
   overlayPanelWidth,
   overlayPanelZoomKey,
@@ -158,6 +159,11 @@ export function positionPanel(
   return { x, y };
 }
 
+/** 面板实际缩放（UI-06：自动基准 × 用户倍率，单源 shared/overlay.overlayEffectiveScale） */
+function panelScale(): number {
+  return overlayEffectiveScale(liveState()?.settings.overlayScale, innerHeight);
+}
+
 /** 宽默认 280；固定高夹进视口（单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight） */
 export function applySize(panel: HTMLElement, saved: { w: number; h: number }, top?: number): void {
   // 拉伸中：宽高归指针管（UI-04）
@@ -167,7 +173,7 @@ export function applySize(panel: HTMLElement, saved: { w: number; h: number }, t
   panel.style.width = `${w}px`;
   // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
   if (size.h > 0) {
-    const scale = liveState()?.settings.overlayScale ?? 1;
+    const scale = panelScale();
     const y = top ?? panel.offsetTop;
     panel.style.height = `${overlayPanelFixedHeight(size.h, y, innerHeight, scale)}px`;
     panel.style.maxHeight = 'none';
@@ -245,7 +251,7 @@ function panelZoomKey(panel: HTMLElement, explicitH: boolean): string {
   return overlayPanelZoomKey({
     explicitH,
     fontScale: s?.overlayFontScale ?? 1,
-    overlayScale: s?.overlayScale ?? 1,
+    overlayScale: panelScale(),
     width: panel.style.width,
     height: panel.style.height,
     innerW: innerWidth,
@@ -505,7 +511,7 @@ function bindOverlayPointerChrome(): void {
       return;
     }
     if (resize) {
-      const scale = liveState()?.settings.overlayScale ?? 1;
+      const scale = panelScale();
       const dw = (e.clientX - resize.startX) / scale;
       const dh = (e.clientY - resize.startY) / scale;
       const w = overlayResizeWidth(resize.startW, dw);

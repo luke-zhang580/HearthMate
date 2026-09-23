@@ -32,6 +32,7 @@ import {
   parseOverlayHotkey,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
+  overlayEffectiveScale,
   overlayFontPx,
   fitPopExtraRows,
   fitPopKeepItems,
@@ -336,9 +337,14 @@ function applyFrameChrome(s: AppSettings): void {
     console.error('[overlay] applySkin failed:', err);
     document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
   }
-  // §2.2 字号兜底公式的分母；独立面板窗由 OS 缩放，面板本身不 scale，故恒 1
+  // §2.2 字号兜底公式的分母 = 面板实际缩放（UI-06：自动基准 × 用户倍率）；独立面板窗由 OS 缩放，
+  // 面板本身不 scale，故恒 1。按 vh 落位的部件（奥秘候选）自己已随客户区缩放，只吃用户倍率
   document.documentElement.style.setProperty(
     '--overlay-scale',
+    String(soloPanel ? 1 : overlayEffectiveScale(s.overlayScale, innerHeight)),
+  );
+  document.documentElement.style.setProperty(
+    '--overlay-user-scale',
     String(soloPanel ? 1 : s.overlayScale),
   );
   // 穿透锁定时工具条整体隐藏（CSS html[data-locked='true']）；solo 窗常显
@@ -418,13 +424,15 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     }
     return { deckExplicitH: soloPanel === 'deck', oppExplicitH: soloPanel === 'opp' };
   } else {
-    const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * s.overlayScale;
+    // UI-06：面板实际缩放 = 自动基准（客户区高 / 1080，夹 0.8–2）× 用户倍率
+    const scale = overlayEffectiveScale(s.overlayScale, innerHeight);
+    const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * scale;
     const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
     const oppPos = positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
     if (bgPanel) {
       positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, 28, 110);
       bgPanel.style.width = '280px';
-      bgPanel.style.transform = `scale(${s.overlayScale})`;
+      bgPanel.style.transform = `scale(${scale})`;
     }
     // 全屏选秀用卡下舞台（CSS vh），不再定位可拖列表面板
     if (arenaDraftPanel && !arenaDraftPanel.classList.contains('hidden')) {
@@ -435,12 +443,12 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
         28,
       );
       arenaDraftPanel.style.width = '280px';
-      arenaDraftPanel.style.transform = `scale(${s.overlayScale})`;
+      arenaDraftPanel.style.transform = `scale(${scale})`;
     }
     applySize(deckPanel, s.overlaySizeDeck, deckPos?.y);
     applySize(oppPanel, s.overlaySizeOpp, oppPos?.y);
-    deckPanel.style.transform = `scale(${s.overlayScale})`;
-    oppPanel.style.transform = `scale(${s.overlayScale})`;
+    deckPanel.style.transform = `scale(${scale})`;
+    oppPanel.style.transform = `scale(${scale})`;
     return { deckExplicitH: s.overlaySizeDeck.h > 0, oppExplicitH: s.overlaySizeOpp.h > 0 };
   }
 }

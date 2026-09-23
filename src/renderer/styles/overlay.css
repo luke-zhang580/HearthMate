@@ -52,8 +52,10 @@ button:focus-visible {
 .panel {
   /* 面板在视口内绝对落位（JS 写 left/top），tokens.css 的 position: relative 只为画布预览 */
   position: absolute;
-  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height */
-  max-height: 82vh;
+  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height。
+     面板整体被 transform: scale(--overlay-scale) 放大（UI-06 起含随客户区高的自动基准，4K 上是 2），
+     上限按缩放前的坐标写：除以缩放后屏上仍是 82vh，不会顶出客户区底边（规范 §6「高度」）。 */
+  max-height: calc(82vh / var(--overlay-scale, 1));
 }
 
 .panel.hidden {
@@ -1890,10 +1892,11 @@ body.solo-panel .resize-grip {
   --board-inset: max(34vh, 332px);
   /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
      分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
-     这里额外乘 --overlay-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
+     这里额外乘用户倍率 --overlay-user-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
      不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
-     宽度与内距全是 em，乘进字号等价于整块缩放。 */
-  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-scale, 1));
+     不乘 --overlay-scale：那是面板的实际缩放，含随客户区高的自动基准（UI-06），而 vh 本身
+     已经随客户区缩放，再乘一次就是平方。宽度与内距全是 em，乘进字号等价于整块缩放。 */
+  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-user-scale, 1));
   /* 同理，字号下限是真实下限，不再除以 --overlay-scale（那是给被 transform 缩过的面板
      做的分母补偿；这里没有 transform，除一次反而会在 0.7 档把下限抬到 12.9px）。
      写成变量而不是 `max(var(--fs), 9px)`，是为了不在 font-size 行里留裸 px 字面。 */

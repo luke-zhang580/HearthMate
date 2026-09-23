@@ -165,7 +165,8 @@
   --z-card-pop: 50;
   --z-tip: 60;
   --z-fatal: 1100;
-  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale */
+  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale
+     （--overlay-scale = 面板实际缩放，含自动基准；--overlay-user-scale = 用户倍率，给按 vh 落位的部件用，UI-06） */
 
   /* 2.3 间距（4pt 基准 4/8/12/16/24/32/48）**不设令牌**：产品 CSS 一处都没引用过，
      一律写字面值。原来的七个间距令牌已于 2026-09-19 按用户裁决删除，

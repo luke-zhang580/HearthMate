@@ -327,6 +327,26 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
     );
 
     await t.test(
+      '自动基准缩放（UI-06）：面板按客户区高缩放，按 vh 落位的部件只吃用户倍率',
+      async () => {
+        const before = { width: ctx.window.innerWidth, height: ctx.window.innerHeight };
+        ctx.window.happyDOM.setViewport({ width: 2560, height: 1440 });
+        h.show(baseState({ deck: deck('AAA') as never, settings: { overlayScale: 1.2 } }));
+        // 1440 / 1080 × 1.2 = 1.6
+        assert.equal(h.el('#deck-panel').style.transform, 'scale(1.6)');
+        assert.equal(html.style.getPropertyValue('--overlay-scale'), '1.6');
+        assert.equal(html.style.getPropertyValue('--overlay-user-scale'), '1.2');
+        // 1080p 回到 1：老用户在 1080p 上看到的面板大小不变
+        ctx.window.happyDOM.setViewport({ width: 1920, height: 1080 });
+        h.show(baseState({ deck: deck('AAA') as never }));
+        assert.equal(h.el('#deck-panel').style.transform, 'scale(1)');
+        ctx.window.happyDOM.setViewport(before);
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
+
+    await t.test(
       '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',
       () => {
         const drafting = (over: Record<string, unknown>, settings: Record<string, unknown> = {}) =>

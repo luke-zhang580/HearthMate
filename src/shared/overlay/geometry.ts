@@ -52,6 +52,30 @@ export function clampOverlayPanelPos(
   };
 }
 
+/** UI-06：自动基准缩放的参照客户区高（1080p = 1） */
+export const OVERLAY_BASE_REF_H = 1080;
+
+/**
+ * 自动基准缩放（UI-06，WP-3A）：面板随客户区高度等比缩放，夹在 0.8–2。
+ *
+ * 面板此前是固定 px，而舞台 / 手牌标记 / 奥秘候选都按 vh 走——4K 下面板只占屏宽 7%，旁边的
+ * 舞台却是满尺寸。炉石的 UI 按客户区高度缩放，面板跟着同一个量走才与游戏画面成比例。
+ * `innerH` 已是 DIP：Windows 的 DPI 缩放同时放大游戏 UI 与面板，比值与 DPI 无关，不再另乘。
+ */
+export function overlayBaseScale(innerH: number): number {
+  if (!Number.isFinite(innerH) || innerH <= 0) return 1;
+  return Math.max(0.8, Math.min(2, innerH / OVERLAY_BASE_REF_H));
+}
+
+/**
+ * 面板实际缩放 = 自动基准 × 用户「悬浮层大小」（UI-06）。取三位小数：它进 `transform` 与
+ * 缩放指纹，浮点尾巴会让每帧都像「变了」。
+ */
+export function overlayEffectiveScale(userScale: number | undefined, innerH: number): number {
+  const u = userScale !== undefined && Number.isFinite(userScale) && userScale > 0 ? userScale : 1;
+  return Math.round(overlayBaseScale(innerH) * u * 1000) / 1000;
+}
+
 export function overlayPanelWidth(w: number, fallback = 280): number {
   return w > 0 ? w : fallback;
 }
