@@ -13,22 +13,15 @@
 //! [`crate::log::time`] 一份实现（早先的重复实现已删；小数秒、会话目录日期、跨日游标的
 //! 用例两边都留着）。
 //!
-//! 只有 `anchoredLogTimeMs` 留在本文件：它的折日要走**本地时区**
-//! （TS `new Date(y, m, d)`），Rust 无 tz 数据，改为注入
-//! （[`super::Tracker::local_offset`]，默认 UTC）；
-//! [`crate::log::time::anchored_log_time_ms`] 是它的 UTC 特化版。
+//! `anchoredLogTimeMs` 的折日要走**本地时区**（TS `new Date(y, m, d)`）：Rust 无 tz 数据，
+//! 由 [`super::Tracker::local_offset`] 注入（默认 UTC），传给
+//! [`crate::log::time::anchored_log_time_ms`]（A1-09：该函数必须显式收时区，不再有 UTC 特化版）。
 
 use crate::collate::compare_card_name;
-use crate::log::time::{log_time_of_day_ms, session_day_start_ms};
+use crate::log::time::{anchored_log_time_ms, log_time_of_day_ms, session_day_start_ms};
 use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
 
 use super::Tracker;
-
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天（TS `MIDNIGHT_ROLLBACK_WINDOW_MS`）。
-///
-/// `DAY_ROLLBACK_MS` / `FUTURE_TOLERANCE_MS` 在 [`crate::log::time`]。
-const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
 
 /// `sha256(sessionKey + '\0' + logTime)` 的十六进制（TS `onGameStart` 的 `matchSourceKey`）。
 ///
@@ -70,19 +63,7 @@ impl Tracker {
         if anchor == 0 {
             return None;
         }
-        self.anchored_log_time_ms(tod, anchor)
-    }
-
-    /// TS `anchoredLogTimeMs`（本地时区经 `local_offset` 注入）。
-    fn anchored_log_time_ms(&self, tod_ms: i64, anchor_ms: i64) -> Option<i64> {
-        if anchor_ms <= 0 {
-            return None;
-        }
-        let mut candidate = self.local_offset.local_day_start_ms(anchor_ms) + tod_ms;
-        if candidate > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
-            candidate -= DAY_MS;
-        }
-        Some(candidate)
+        anchored_log_time_ms(tod, anchor, &self.local_offset)
     }
 
     /// 追赶基准日（TS `catchupStartDayMs`）：会话首日**本地** 00:00 的 epoch。

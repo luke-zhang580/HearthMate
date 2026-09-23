@@ -231,15 +231,19 @@ pub fn civil_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
     crate::util::days_from_civil(year, month, day) * DAY_MS
 }
 
-/// 锚定折叠：把日内时刻贴到锚点所在的自然日；落在锚点之后太远就回卷一天。
+/// 锚定折叠（TS `anchoredLogTimeMs`）：把日内时刻贴到锚点所在的**本地**自然日；
+/// 落在锚点之后太远就回卷一天。
+///
+/// 本地时区必须显式给出（A1-09）：早先这里是按 UTC 折日的无参版本，生产零调用，
+/// 新调用方一旦直接用它就回到 CR-02。`anchor_ms` 与返回值都是 epoch。
 ///
 /// 只处理单日回卷，多日会话请用 [`LogDayCursor`]。
 #[must_use]
-pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64) -> Option<i64> {
+pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64, tz: &LocalOffset) -> Option<i64> {
     if anchor_ms <= 0 {
         return None;
     }
-    let mut candidate = day_start_ms(anchor_ms) + tod_ms;
+    let mut candidate = tz.local_day_start_ms(anchor_ms) + tod_ms;
     if candidate > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
         candidate -= DAY_MS;
     }
@@ -393,10 +397,24 @@ mod tests {
     fn anchored_rolls_back_over_midnight() {
         // 锚点 2026-09-18 00:30，行是前一晚 23:50 → 归到 09-17。
         let anchor = 1_789_691_400_000;
+        let utc = LocalOffset::utc();
         assert_eq!(
-            anchored_log_time_ms(85_800_000, anchor),
+            anchored_log_time_ms(85_800_000, anchor, &utc),
             Some(1_789_689_000_000)
         );
-        assert_eq!(anchored_log_time_ms(85_800_000, 0), None);
+        assert_eq!(anchored_log_time_ms(85_800_000, 0, &utc), None);
+    }
+
+    /// A1-09：折日走注入的本地时区。UTC+8 下锚点 2026-09-18 00:30（本地）=
+    /// 09-17 16:30Z，行 23:50 是本地前一晚 → 09-17 23:50 本地 = 09-17 15:50Z。
+    /// 按 UTC 折日会贴到 09-17 23:50Z（晚 8 h）。
+    #[test]
+    fn anchored_folds_on_the_injected_local_day() {
+        let cst = LocalOffset::fixed(480);
+        let anchor = 1_789_691_400_000 - 8 * 3_600_000;
+        assert_eq!(
+            anchored_log_time_ms(85_800_000, anchor, &cst),
+            Some(1_789_689_000_000 - 8 * 3_600_000)
+        );
     }
 }
