@@ -57,6 +57,8 @@
     "allow-skin-preset-delete",
     "allow-skin-preset-select",
     "allow-renderer-log",
-    "allow-pick-hs-install-dir"
+    "allow-pick-hs-install-dir",
+    "allow-get-about-info",
+    "allow-open-app-dir"
   ]
 }

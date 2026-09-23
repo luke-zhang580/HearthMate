@@ -9,7 +9,7 @@
 // 这里只能用普通注释：`include!` 进来的是条目，内层文档注释（`//!`）会编译失败。
 
 /// 全部应用命令名（snake_case），顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 57] = [
+pub const IPC_COMMANDS: [&str; 59] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -67,4 +67,6 @@ pub const IPC_COMMANDS: [&str; 57] = [
     "overlay_notify",
     "renderer_log",
     "pick_hs_install_dir",
+    "get_about_info",
+    "open_app_dir",
 ];

@@ -132,6 +132,43 @@
   font: 400 11px/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
+  /* 版本号是「关于」的入口（F2-14）：按钮外观归零，只留文字 */
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+#version:hover {
+  color: var(--hm-text-2);
+  text-decoration: underline;
+}
+/* 「关于」正文（ui/about.ts） */
+.hm-info .about-h {
+  margin: 12px 0 4px;
+  font: 600 13px/18px var(--hm-font);
+  color: var(--hm-text);
+}
+.hm-info .about-dir {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font: 400 12px/18px var(--hm-font);
+}
+.hm-info .about-dir .k {
+  color: var(--hm-text-2);
+}
+.hm-info .about-dir .v {
+  overflow-wrap: anywhere;
+  user-select: text;
+  color: var(--hm-text);
+}
+.hm-info .about-sources {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font: 400 12px/18px var(--hm-font);
+  color: var(--hm-text-2);
 }
 .version-wrap {
   display: inline-flex;

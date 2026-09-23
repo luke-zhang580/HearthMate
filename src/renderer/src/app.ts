@@ -62,6 +62,7 @@ import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
+import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -989,6 +990,18 @@ function renderOnboard(steps: OnboardStep[]): void {
 
 /* ---------- 状态页 / 引导共用的动作 ---------- */
 
+/** 打开「关于」（侧栏版本号 / 补丁日两处「等待适配」「待更新」的去向，F2-14） */
+function runOpenAbout(): void {
+  void openAbout({
+    getAboutInfo: () => api.getAboutInfo(),
+    openAppDir: (kind) => api.openAppDir(kind),
+    fallbackVersion: () => (state?.hs.appVersion ? appVersionLabel(state.hs.appVersion) : ''),
+    goUpdateSetting: () => deepLink('settings', 'set-updates'),
+    goDiagnostics: () => deepLink('status', 'btn-export-diagnostics'),
+    notifyFail: (message) => toast('err', message),
+  });
+}
+
 function goHsPathSetting(): void {
   deepLink('settings', 'set-hspath');
 }
@@ -1479,10 +1492,16 @@ function renderStatus(): void {
   }
 
   // 原型库过期（D12）：标注补丁落后于上游主版本，对手原型识别可能整体失准
-  renderArchetypesRow(setV, statusI18n, {
-    stale: !!state.cloud?.archetypesStale,
-    patch: state.cloud?.archetypesPatch,
-  });
+  renderArchetypesRow(
+    setV,
+    statusI18n,
+    {
+      stale: !!state.cloud?.archetypesStale,
+      patch: state.cloud?.archetypesPatch,
+    },
+    // 「待更新」给出去向：「关于」里是版本与发行来源（F2-14）
+    { labelKey: 'act.about', run: runOpenAbout },
+  );
 
   const memRow = $('#st-mem-row');
   if (state.settings.memoryReaderEnabled) {
@@ -1509,7 +1528,13 @@ function renderStatus(): void {
       // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
       if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
       const warn = !!mr.offsetsSuspect || !!mr.arenaMiss;
-      setV('#st-mem', bits.join(' · '), warn ? 'warn' : 'ok');
+      // 「等待适配」给出去向：新版本从哪里来看「关于」（F2-14）
+      setV(
+        '#st-mem',
+        bits.join(' · '),
+        warn ? 'warn' : 'ok',
+        mr.offsetsSuspect ? { labelKey: 'act.about', run: runOpenAbout } : null,
+      );
       if (mr.arenaMiss) setTip($('#st-mem'), `${bits.join(' · ')}\n${mr.arenaMiss}`);
     }
   } else {
@@ -1818,6 +1843,8 @@ function bindNavEvents(): void {
   document.getElementById('health-pill')?.addEventListener('click', () => {
     activateTab('status');
   });
+  // 侧栏版本号 →「关于」（F2-14）
+  document.getElementById('version')?.addEventListener('click', runOpenAbout);
   document.getElementById('btn-lang-quick')?.addEventListener('click', () => {
     const next = state?.lang === 'en-US' ? 'zh-CN' : 'en-US';
     api

@@ -477,6 +477,86 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test(
+      '关于（F2-14 / D-11）：点版本号打开，含构建信息、目录、数据来源与授权状态；未配置发布源不给检查更新',
+      async () => {
+        h.show(baseState());
+        h.bridge.reply('getAboutInfo', () =>
+          Promise.resolve({
+            version: '0.9.0',
+            commit: 'abc1234def',
+            buildDate: '2026-09-23',
+            dataDir: 'C:\\Users\\me\\AppData\\Roaming\\HearthMate',
+            logsDir: 'C:\\Users\\me\\AppData\\Roaming\\HearthMate\\logs',
+            updateRepo: '',
+          }),
+        );
+        const version = h.el('#version');
+        assert.equal(version.tagName, 'BUTTON', '版本号应是可点的按钮');
+        version.click();
+        await flush();
+        const dialog = h.el('#hm-info') as unknown as HTMLElement & { open: boolean };
+        assert.equal(dialog.open, true, '点版本号没打开「关于」');
+        assert.equal(h.text('#hm-info-title'), ZH['about.title']);
+        const body = h.text('#hm-info-body');
+        for (const needle of ['abc1234def', '2026-09-23', 'AppData\\Roaming\\HearthMate']) {
+          assert.ok(body.includes(needle), `关于页缺 ${needle}：${body}`);
+        }
+        // D-11：数据来源与授权状态逐条都在，Firestone 那条如实写「未获授权、仅供个人使用」
+        for (const key of [
+          'about.source.cards',
+          'about.source.firestone',
+          'about.source.blizzard',
+        ]) {
+          assert.ok(body.includes(ZH[key]!), `缺来源标注 ${key}`);
+        }
+        assert.match(ZH['about.source.firestone']!, /未获授权/);
+        assert.match(ZH['about.source.firestone']!, /仅供个人使用/);
+        assert.ok(body.includes(ZH['about.releaseNone']!), '未配置发布源应如实说明');
+        const labels = [...(dialog.querySelectorAll('button') as unknown as HTMLElement[])].map(
+          (b) => (b.textContent ?? '').trim(),
+        );
+        assert.ok(
+          !labels.includes(ZH['about.checkUpdates']!),
+          'updateRepo 为空时不该有「检查更新」',
+        );
+        // 「打开」数据目录走白名单通道
+        const openBtn = dialog.querySelector('.about-dir button') as unknown as HTMLElement;
+        openBtn.click();
+        await flush();
+        assert.deepEqual(h.bridge.argsOf('openAppDir').at(-1), ['data']);
+        h.el('#hm-info-close').click();
+        assert.equal(dialog.open, false);
+        // 配了发布源：给「检查更新」与发布页地址
+        h.bridge.reply('getAboutInfo', () =>
+          Promise.resolve({
+            version: '0.9.0',
+            commit: 'abc1234def',
+            buildDate: '2026-09-23',
+            dataDir: 'D',
+            logsDir: 'L',
+            updateRepo: 'owner/hearthmate',
+          }),
+        );
+        version.click();
+        await flush();
+        assert.ok(h.text('#hm-info-body').includes('https://github.com/owner/hearthmate/releases'));
+        const labels2 = [...(dialog.querySelectorAll('button') as unknown as HTMLElement[])].map(
+          (b) => (b.textContent ?? '').trim(),
+        );
+        assert.ok(labels2.includes(ZH['about.checkUpdates']!));
+        h.el('#hm-info-close').click();
+        // 补丁日两处「等待适配 / 待更新」给出去向：行尾「关于」动作
+        h.show(baseState({ hs: { memReader: { attached: true, offsetsSuspect: true } } }));
+        const memAct = h.el('#st-mem').closest('.kv')?.querySelector('.kv-act button');
+        assert.equal((memAct?.textContent ?? '').trim(), ZH['act.about']);
+        h.show(baseState({ cloud: { archetypesStale: true, archetypesPatch: '33.4' } as never }));
+        const archAct = h.el('#st-archetypes').closest('.kv')?.querySelector('.kv-act button');
+        assert.equal((archAct?.textContent ?? '').trim(), ZH['act.about']);
+        h.show(baseState());
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });
