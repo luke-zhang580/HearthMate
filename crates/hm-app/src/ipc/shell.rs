@@ -173,6 +173,65 @@ fn recheck_log_config_blocking(
     })
 }
 
+/// 通道 `pick-hs-install-dir`：设置页安装目录行的「浏览…」（F2-05）。
+///
+/// 弹目录选择（起点 = 当前自定义路径或已解析的安装目录），按
+/// [`crate::hs_path::resolve_custom_hs_path`] 校验：选中 `Hearthstone.exe` 或上一级目录会自动纠正；
+/// 不合格回 `{ok:false, error:<原因码>, path}` 让设置页就地说明原因，**不写设置**；
+/// 合格则写 `hsPath`、立即重解析安装目录并广播，回 `{ok:true, path}`。取消回 `error:"cancel"`。
+#[tauri::command]
+pub async fn pick_hs_install_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "pick-hs-install-dir") {
+        return Ok(denied);
+    }
+    let start = {
+        let ctx = app.state::<AppContext>();
+        ctx.with(|c| {
+            let custom = c.settings.text("hsPath").trim().to_string();
+            let dir = if custom.is_empty() {
+                c.hs_install_dir.clone()
+            } else {
+                custom
+            };
+            (!dir.is_empty()).then(|| std::path::PathBuf::from(dir))
+        })
+    };
+    let picked = crate::ipc::data::pick_folder_from(&app, start.as_deref()).await;
+    let Some(picked) = picked else {
+        return Ok(json!({ "ok": false, "error": "cancel" }));
+    };
+    let raw = picked.to_string_lossy().into_owned();
+    crate::ipc::blocking(app, move |app| apply_picked_hs_dir(&app, &raw)).await
+}
+
+/// 「浏览…」选中之后：校验 → 写设置 → 重解析 → 广播（阻塞线程池里跑）。
+fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> Value {
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    let dir = match crate::hs_path::resolve_custom_hs_path(raw, &exists) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return json!({ "ok": false, "error": "cancel" }),
+        Err(reject) => return json!({ "ok": false, "error": reject.code(), "path": raw }),
+    };
+    let ctx = app.state::<AppContext>();
+    {
+        // AR-01：设置写入依赖串行（与 set-setting 同一把闸）
+        let _serial = ctx.settings_serial();
+        let mut patch = serde_json::Map::new();
+        patch.insert("hsPath".to_string(), Value::from(dir.clone()));
+        let clean = crate::settings::sanitize_settings_patch(&Value::Object(patch));
+        if clean.is_empty() {
+            return json!({ "ok": false, "error": "shape", "path": raw });
+        }
+        if let Err(e) = ctx.with(|c| c.settings.set(&clean)) {
+            tracing::warn!("[settings] 写入安装目录失败：{e}");
+            return reply::write();
+        }
+    }
+    crate::app::refresh_hs_install_dir(app);
+    crate::app::broadcast(app);
+    json!({ "ok": true, "error": null, "path": dir })
+}
+
 /// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。
 ///
 /// 有意**不进 state 广播**（token 会流向悬浮层窗口与状态截图），只在主窗按需获取。

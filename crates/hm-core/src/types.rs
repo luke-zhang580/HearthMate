@@ -2257,6 +2257,10 @@ contract! {
         /// i18n: logConfig.silent
         #[serde(skip_serializing_if = "Option::is_none")]
         pub logs_silent: Option<bool>,
+        /// 设置里的自定义安装目录没被采用的原因码（F2-05）：`shape` / `missing` / `notHs`。
+        /// i18n: settings.hsPath.reject.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hs_path_rejected: Option<String>,
         /// 日志摄入故障；正常时缺省。i18n: status.logIngestError
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_ingest_error: Option<String>,

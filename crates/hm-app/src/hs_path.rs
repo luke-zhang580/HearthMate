@@ -151,6 +151,79 @@ pub fn is_hs_install_dir(dir: &str, exists: &impl Fn(&str) -> bool) -> bool {
     exists(&join("Logs")) && exists(&join("Data"))
 }
 
+/// 用户指定的安装目录为什么不被接受（F2-05：此前自定义路径不合格时静默跳过，状态只说「未找到」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HsPathReject {
+    /// 不是本地盘符绝对路径（UNC、相对路径、含 NUL…）
+    Shape,
+    /// 目录不存在
+    Missing,
+    /// 目录在，但既不是炉石安装目录、下面也没有 `Hearthstone` 子目录
+    NotHearthstone,
+}
+
+impl HsPathReject {
+    /// 下发给渲染层的原因码（i18n: `settings.hsPath.reject.<code>`）。
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            HsPathReject::Shape => "shape",
+            HsPathReject::Missing => "missing",
+            HsPathReject::NotHearthstone => "notHs",
+        }
+    }
+}
+
+/// 解析用户指定的安装目录（F2-05）：设置页文本框与「浏览…」目录选择共用。
+///
+/// - 空串 → `Ok(None)`（自动探测）；
+/// - 形状与设置页 `hsPathShapeValid` 同口径：只收本地盘符绝对路径；
+/// - 选中了 `Hearthstone.exe` 本身 → 取父目录；
+/// - 选成了上一级（下面有 `Hearthstone\Hearthstone.exe`）→ 自动落到那个子目录；
+/// - 其余按 [`is_hs_install_dir`] 判定，不合格给出原因。
+///
+/// # Errors
+///
+/// 不合格时返回原因 [`HsPathReject`]。
+pub fn resolve_custom_hs_path(
+    raw: &str,
+    exists: &impl Fn(&str) -> bool,
+) -> Result<Option<String>, HsPathReject> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let bytes = trimmed.as_bytes();
+    let drive_abs = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if trimmed.contains('\0') || !drive_abs {
+        return Err(HsPathReject::Shape);
+    }
+    let mut dir = trimmed.replace('/', "\\");
+    while dir.len() > 3 && dir.ends_with('\\') {
+        dir.pop();
+    }
+    if dir.to_ascii_lowercase().ends_with("\\hearthstone.exe") {
+        dir.truncate(dir.len() - "\\hearthstone.exe".len());
+        if dir.len() == 2 {
+            dir.push('\\');
+        }
+    }
+    if !exists(&dir) {
+        return Err(HsPathReject::Missing);
+    }
+    if is_hs_install_dir(&dir, exists) {
+        return Ok(Some(dir));
+    }
+    let child = format!("{}\\Hearthstone", dir.trim_end_matches('\\'));
+    if is_hs_install_dir(&child, exists) {
+        return Ok(Some(child));
+    }
+    Err(HsPathReject::NotHearthstone)
+}
+
 /// 自定义路径优先，再跟默认盘符候选（TS `hsInstallCandidates`）。
 #[must_use]
 pub fn hs_install_candidates(custom: Option<&str>) -> Vec<String> {
@@ -387,6 +460,50 @@ G:/HearthstoneBeta\x00" as &[u8];
         );
         // 读不到文件时退化成空（不 panic）
         assert!(detect_hs_install_dirs(Some(r"Z:\definitely\missing")).is_empty());
+    }
+
+    /// F2-05：填错的三种典型（上一级目录、选中 exe、根本不存在）给出原因或自动纠正。
+    #[test]
+    fn custom_path_is_resolved_or_rejected_with_a_reason() {
+        use super::{resolve_custom_hs_path, HsPathReject};
+        let fs = |p: &str| {
+            matches!(
+                p,
+                r"D:\Games" | r"D:\Games\Hearthstone" | r"D:\Games\Hearthstone\Hearthstone.exe"
+            )
+        };
+        assert_eq!(resolve_custom_hs_path("  ", &fs), Ok(None));
+        assert_eq!(
+            resolve_custom_hs_path(r"D:\Games\Hearthstone", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        // 选成了上一级：自动落到 Hearthstone 子目录
+        assert_eq!(
+            resolve_custom_hs_path(r"D:\Games\", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        // 选中了 exe：取父目录；正斜杠也认
+        assert_eq!(
+            resolve_custom_hs_path("D:/Games/Hearthstone/Hearthstone.exe", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        assert_eq!(
+            resolve_custom_hs_path(r"E:\Nope", &fs),
+            Err(HsPathReject::Missing)
+        );
+        let other = |p: &str| p == r"C:\Windows";
+        assert_eq!(
+            resolve_custom_hs_path(r"C:\Windows", &other),
+            Err(HsPathReject::NotHearthstone)
+        );
+        for bad in [r"\\server\share\HS", "relative\\HS", "C:foo"] {
+            assert_eq!(
+                resolve_custom_hs_path(bad, &fs),
+                Err(HsPathReject::Shape),
+                "{bad}"
+            );
+        }
+        assert_eq!(HsPathReject::NotHearthstone.code(), "notHs");
     }
 
     #[test]

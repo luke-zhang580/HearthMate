@@ -1422,5 +1422,10 @@
   "logConfig.silent": "Hearthstone is running but not writing game logs: fully quit and reopen Hearthstone",
   "logConfig.stillPending": "No Hearthstone restart detected yet: fully quit and reopen it (turns green automatically once a new process is seen)",
   "logConfig.copied": "Required config copied: paste it into {path}, save, then restart Hearthstone",
-  "act.copyConfig": "Copy config"
+  "act.copyConfig": "Copy config",
+  "settings.hsPath.browse": "Browse…",
+  "settings.hsPath.picked": "Hearthstone install folder set: {path}",
+  "settings.hsPath.reject.shape": "Invalid path: use a full path starting with a drive letter, e.g. D:\\Games\\Hearthstone",
+  "settings.hsPath.reject.missing": "This folder does not exist, so it was not used: check the spelling or use “Browse…”",
+  "settings.hsPath.reject.notHs": "No Hearthstone.exe (or Hearthstone subfolder) here, so it was not used: pick the Hearthstone install folder itself"
 }

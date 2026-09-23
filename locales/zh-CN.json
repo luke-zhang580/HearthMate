@@ -1422,5 +1422,10 @@
   "logConfig.silent": "炉石在运行但没有输出对局日志：请完全退出炉石后重新打开",
   "logConfig.stillPending": "还没检测到炉石重启：请完全退出炉石后再打开（检测到新进程后会自动变绿）",
   "logConfig.copied": "已复制所需配置：粘贴进 {path} 并保存，然后重启炉石",
-  "act.copyConfig": "复制配置"
+  "act.copyConfig": "复制配置",
+  "settings.hsPath.browse": "浏览…",
+  "settings.hsPath.picked": "已设为炉石安装目录：{path}",
+  "settings.hsPath.reject.shape": "路径格式不对：请填以盘符开头的完整路径，例如 D:\\Games\\Hearthstone",
+  "settings.hsPath.reject.missing": "这个目录不存在，没有采用：请检查拼写或用「浏览…」选择",
+  "settings.hsPath.reject.notHs": "这个目录里没有 Hearthstone.exe，也没有 Hearthstone 子目录，没有采用：请选到炉石安装目录本身"
 }

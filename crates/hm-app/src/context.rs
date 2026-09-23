@@ -269,6 +269,8 @@ pub struct OnboardDiag {
     pub hs_launch: crate::log_config::HsLaunch,
     /// 炉石在跑过了宽限期、最新会话目录里却没有 Power.log / LoadingScreen.log
     pub hs_logs_silent: bool,
+    /// 设置里的自定义安装目录为什么没被采用（F2-05）；未设置或合格时为 `None`
+    pub hs_path_reject: Option<crate::hs_path::HsPathReject>,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，

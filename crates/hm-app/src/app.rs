@@ -1167,6 +1167,12 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
         "logsSilent",
         c.onboard.hs_logs_silent.then(|| Value::from(true)),
     );
+    // F2-05：设置里的自定义安装目录没被采用的原因码
+    put(
+        &mut hs,
+        "hsPathRejected",
+        c.onboard.hs_path_reject.map(|r| Value::from(r.code())),
+    );
     put(
         &mut hs,
         "logIngestError",
@@ -1729,7 +1735,7 @@ fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
-fn refresh_hs_install_dir(app: &AppHandle) {
+pub(crate) fn refresh_hs_install_dir(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -1742,14 +1748,22 @@ fn refresh_hs_install_dir(app: &AppHandle) {
     if cache.fresh(&custom, now) {
         return;
     }
-    let candidates = crate::hs_path::hs_install_candidates(Some(&custom));
-    let dir = crate::hs_path::pick_hs_install_dir(
-        &candidates,
-        &|p: &str| std::path::Path::new(p).exists(),
-        &|| crate::hs_path::detect_hs_install_dirs(std::env::var("PROGRAMDATA").ok().as_deref()),
-    );
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    // 自定义路径先过一遍解析（F2-05）：上一级 / 选中 exe 自动纠正，不合格记下原因给设置页，
+    // 不再静默跳过、只剩一句「未找到」
+    let (custom_dir, reject) = match crate::hs_path::resolve_custom_hs_path(&custom, &exists) {
+        Ok(dir) => (dir, None),
+        Err(r) => (None, Some(r)),
+    };
+    let candidates = crate::hs_path::hs_install_candidates(custom_dir.as_deref());
+    let dir = crate::hs_path::pick_hs_install_dir(&candidates, &exists, &|| {
+        crate::hs_path::detect_hs_install_dirs(std::env::var("PROGRAMDATA").ok().as_deref())
+    });
     cache.record(&custom, dir.clone(), now);
-    ctx.with(|c| c.hs_install_dir = dir);
+    ctx.with(|c| {
+        c.hs_install_dir = dir;
+        c.onboard.hs_path_reject = reject;
+    });
 }
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
@@ -2046,6 +2060,21 @@ mod tests {
         assert!(c.log_config_error.is_some());
         assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
         assert!(!c.log_config_changed);
+    }
+
+    #[test]
+    fn hs_vm_reports_custom_path_rejection() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert_eq!(
+            build_hs_vm(&c, &DataPlane::default()).get("hsPathRejected"),
+            None
+        );
+        c.onboard.hs_path_reject = Some(crate::hs_path::HsPathReject::NotHearthstone);
+        assert_eq!(
+            build_hs_vm(&c, &DataPlane::default())["hsPathRejected"],
+            serde_json::json!("notHs")
+        );
     }
 
     #[test]

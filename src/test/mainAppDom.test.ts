@@ -283,6 +283,46 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
     });
 
+    await t.test(
+      '安装目录（F2-05）：「浏览…」走目录选择并就地回显拒绝原因；自定义路径没被采用时说出原因',
+      async () => {
+        h.show(baseState({ settings: { uiMode: 'expert', hsPath: 'D:\\Games' } }));
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
+        const input = h.el('#set-hspath');
+        const row = input.closest('.setting-row') as unknown as HTMLElement;
+        const msg = (): string =>
+          (row.querySelector('.setting-error-msg')?.textContent ?? '').trim();
+        const browse = h.el('#btn-hspath-browse');
+        assert.equal((browse.textContent ?? '').trim(), ZH['settings.hsPath.browse']);
+        // 选了个不是炉石的目录：不写设置，就地说为什么
+        h.bridge.reply('pickHsInstallDir', () =>
+          Promise.resolve({ ok: false, error: 'notHs', path: 'C:\\Windows' }),
+        );
+        browse.click();
+        await flush();
+        assert.equal(h.bridge.argsOf('pickHsInstallDir').length, 1);
+        assert.ok(msg().includes(ZH['settings.hsPath.reject.notHs']!), `没回显拒绝原因：${msg()}`);
+        // 选对了：清掉错误并提示已设置
+        h.bridge.reply('pickHsInstallDir', () =>
+          Promise.resolve({ ok: true, error: null, path: 'D:\\Games\\Hearthstone' }),
+        );
+        browse.click();
+        await flush();
+        assert.equal(msg(), '');
+        // 主进程说设置里的自定义路径没被采用（手敲错了）：状态随帧回显
+        h.show(
+          baseState({
+            settings: { uiMode: 'expert', hsPath: 'D:\\Games\\Oops' },
+            hs: { hsPathRejected: 'missing' },
+          }),
+        );
+        assert.ok(msg().includes(ZH['settings.hsPath.reject.missing']!), `没回显：${msg()}`);
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.show(baseState());
+      },
+    );
+
     await t.test('侧栏分模式：普通模式只留白名单页，专家模式全露', () => {
       h.show(baseState({ settings: { uiMode: 'normal' } }));
       const nav = (tab: string): HTMLElement => h.el(`.nav-btn[data-tab="${tab}"]`);

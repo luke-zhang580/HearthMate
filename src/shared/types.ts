@@ -1074,6 +1074,8 @@ export interface HsVM {
   logConfigError?: string;
   /** 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。i18n: logConfig.silent */
   logsSilent?: boolean;
+  /** 设置里的自定义安装目录没被采用的原因码（F2-05）；未设置或合格时缺省。i18n: settings.hsPath.reject.* */
+  hsPathRejected?: 'shape' | 'missing' | 'notHs';
   /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
   logIngestError?: string;
   /**

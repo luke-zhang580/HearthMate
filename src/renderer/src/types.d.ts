@@ -384,6 +384,11 @@ interface MainApi {
     path?: string | null;
     config?: string;
   }>;
+  /**
+   * 设置页「浏览…」选炉石安装目录（F2-05）：主进程弹目录选择并校验；合格即写 hsPath。
+   * 失败 `error` 为 `cancel` / `shape` / `missing` / `notHs`（附选中的 `path`）/ 写入失败码。
+   */
+  pickHsInstallDir(): Promise<{ ok: boolean; error?: string | null; path?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
