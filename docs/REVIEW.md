@@ -12,7 +12,7 @@
 
 **2026-09-22 全面审阅新查实 P0 × 2、P1 × 29**（时区族、移植接线缺口、战棋池计数、主线程阻塞等），条目与分批执行计划在 [改进计划-2026-09-22.md](改进计划-2026-09-22.md)（**批 1–5 已全部合入（未推送）；剩余为待拍板项与真机复核**），销项后并入本文 §1。下面 §2 是此前遗留的 P2/P3，§3 是有意的契约差异，§4 是只能在真机结案的事项。
 
-**2026-09-23 第二轮审阅**：15 路审阅新查实 226 条（P0 × 1、P1 × 18），含上一轮修复复核（TD-01 删错两处、CR-14 修错等）；条目、两轮拍板（D-1～D-22）与分批计划在 [改进计划-2026-09-23.md](改进计划-2026-09-23.md)，销项后并入本文 §1。下文「当前没有未修复的 P0 / P1」类表述以该文为准。
+**2026-09-23 第二轮审阅**：15 路审阅新查实 226 条（P0 × 1、P1 × 18），含上一轮修复复核（TD-01 删错两处、CR-14 修错等）；条目、两轮拍板（D-1～D-22）与分批计划在 [改进计划-2026-09-23.md](改进计划-2026-09-23.md)（**批 0、批 1 已合入；批 1 销项见 §1.5**），销项后并入本文 §1。下文「当前没有未修复的 P0 / P1」类表述以该文为准。
 
 **2026-09-22 归档口径**：Electron/TypeScript 主进程（`src/main/`）与 electron-builder 打包链已整棵
 归档到分支 **`archive/electron-ts`**（建于 `dab45be`），主线只剩 Rust/Tauri 一条。本文里凡提到
@@ -125,6 +125,42 @@
 | 5   | 金标 vm.json 是 TS 导出物，TS 归档后 schema 变更无法再生成                                                                                 | `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `scripts/golden-diff-check.mjs` 按 `[kinds:]path` 放行核对；本轮两次 bless（130 份收 `deck.hand`、10 份收单位 / `oppPools` / `stolen`）  | `tracker_vm` 421/421；`docs/rust/00` §2.3                                                                                   |
 | 6   | 基线 d3ef7db 既有红：`ts_contract`（`BgSimResultVM.iterations`）、`cargo fmt`、workspace clippy 5 处、docs 两份 prettier                   | 全部清零                                                                                                                                                                                                      | `cargo fmt --check` / `clippy --workspace -D warnings` / `format:check` 全绿                                                |
 
+### 1.5 第二轮批 1（2026-09-23，WP-1A～1K）
+
+条目的场景、位置与修法见 [改进计划-2026-09-23.md](改进计划-2026-09-23.md) §3–§8，合并号与逐包偏差见该文 §12 状态表，真机复核项见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md) §3.2。每包一行，只记落地要点与关键回归。
+
+| #     | 问题                                                                                                                                                                                                                                                                                       | 落地                                                                                                                                                                                                                                                                                                                                      | 回归                                                                                                                                                                                                                         |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WP-1A | **战棋在真实日志下整体失效**：身份按 CONTROLLER 建模、占位英雄当 Bob、阶段与随从池占用错、Duo 组队 / 名次 / 分数错（B3-01～11、B3-16～18、B4-15）                                                                                                                                          | 身份按英雄 `PLAYER_ID`、阶段按 GameEntity `TURN` 奇偶、商店开始时按 PLAY + HAND 重算占用、Duo 按 `BACON_DUO_*` / `BACON_CURRENT_COMBAT_PLAYER_ID` 组队；占位英雄 `TB_BaconShop_HERO_PH` 按占位迁移；本局种族改读内存侧车；Duo 前二为胜、汇总分桶、读 `DuosRating`、查 Duo 榜；reference-data 3.0.211、部落整型表补 126                    | `hm-golden/tests/real_bg.rs`（6 个 CC0 真实 case，期望值取自日志与独立真值）；`bg/ops.rs` 真实形态单测；91 个合成战棋金标退役，理由逐个写在 `fixtures/golden/README.md`                                                      |
+| WP-1B | 卡组模型与重连：断线回主界面后重连快照白存、伪装随从记错方、Beatrix 备牌 / Zilliax 模块 / 牌库整体变形、生成牌重复计数、补丁日未知卡记成异职业（B1-03 = CR-08、B1-09、B2-01、B2-02、B2-06～09、B2-13、B2-16、B2-18、B2-19、CR-50）                                                         | CREATE_GAME 一律缓存到 STEP 再定夺，批尾 `end_batch_into`；Zone 事件带 `block_ctx`，打出按 PLAY 块发起方归属、洗入按「块 × 牌库主人」计次；新规则表 `data/rules/deckModel.json`，`DeckVM.modelTainted` 时悬浮层降级为「≤n」；`PowerEvent::Rewind` 防御性去重；三处饱和运算                                                                | `hm-core/tests/deck_model_fixes.rs`（30 条，修前红）；`overlayDeckDom` ⑧；金标 421/421 不变                                                                                                                                  |
+| WP-1C | 奥秘助手按英雄职业取池、不认锁定、竞技场用狂野全池，反制 / 濒死误算；规则表校验随 TS 归档失效；新机制计数器缺失（A1-05、B2-03～05、B2-10～12、B2-14、B2-15、B2-17、B2-20、B2-21）                                                                                                          | 解析器转发 CLASS / SECRET_LOCKED / COUNTER / PREPARE；候选池按奥秘自身职业求并、锁定不排除、竞技场用本赛季竞技场池；CR-46 标记只认打出方对手的 SECRET 区 TRIGGER；新增兆示 / 延系 / 拉法姆计数器，灌注 / 星舰协同走表，对手手牌「已预备」                                                                                                 | `hm-core/tests/secrets_counters.rs`（日志行 → 解析器 → tracker 全链路）；`hm-golden/tests/rule_tables.rs`（逐表 RuleExpect、奥秘池覆盖、变异核对）                                                                           |
+| WP-1D | **重启复制战绩的第二根因**（跨午夜早 24 h）与追赶时间轴、观战守卫、会话目录、截断 / 读失败归并、log.config 编码、安装目录中文路径、日志格式漂移无信号（A1-01、A1-02、A1-06、A1-08、A1-09、B1-01、B1-02、B1-04、B1-06～08、B1-10～15）                                                      | 追赶统一为「文件尾锚定 + 回退计数反推首日」、在墙钟帧推进，时区经 `Engine::with_local_tz` 注入；重试回滚追赶状态；观战 token 按 hslog；会话目录只收完整时间戳命名、按创建时间取最新；截断按文件分别重置；log.config 逐字节保真；product.db 路径按 UTF-8 解码；格式漂移计数进 `logIngestError` 与悬浮层告警                                | `tz_catchup`（跨午夜 / 夏令时 / 多日 / 64 MiB 中途）、`replay_e2e` UTC+8 端到端、watcher / tail 纯函数用例、`hm-golden` `parse_errors`                                                                                       |
+| WP-1E | **归档一个坏字节整份消失、满 2000 后每局卡 4–5 s**；备份不一致、换入失败静默放弃、清除战绩 journal 不推进、卡库缓存 / 下载劣化、网络冷却与代理（A2-14、A3-03、A3-05、B4-01～14、B4-16～19、C3-03、C3-12、F2-13）                                                                           | 归档按字节有损读、读失败不建索引；归档轻量投影缓存 + 增量索引；备份在各存储锁内复制、先冲刷；换入带退避重试、失败保留暂存；journal 推进到 committed；随包卡库更新时优先、下载条数劣化拒收；游戏 build 高于卡库时后台刷新（B2-09 卡库部分）；清除战绩前自动备份、toast 一键撤销                                                            | `hm-data/tests/matches_volume.rs`（增量索引 / 去重 / 恢复不重复，另有两个 ignored 基准）；`stores.rs` 回归用例                                                                                                               |
+| WP-1F | **手拼 `hs` 漏 9 个字段**（HTTP 覆盖页地址拿不到、OBS / Twitch 恒未连接、提示音响两次）；竞技场开局码解码链删错、重抽不算选秀、模式未知跨表、按稀有度限张、一次性修复不读 Decks.log；卡库进度、窗口推帧、内存帧 id 校验（A1-07、B3-12～15、C1-01 = C2-01、C1-12、C2-02～07、C2-10、C2-14） | `build_hs_vm` 逐字段构造 `HsVM`，`cardsDb` 同样类型化，新增叶子锁 `ShellPlane`；开局码完整即整表替换，`Stores::retry_pending_arena_decks` 统一卡库就绪入口；REDRAFTING 算选秀态；取消限张、重放按事件去重；修复标记升 `arena-repaired-v3`；赛季摘要按普通 / 地下分列                                                                      | `app::tests::production_hs_covers_every_ts_field`、`stores::tests::cards_db_vm_covers_every_ts_field`（运行期契约：生产帧键集 = types.ts）；`one_shot_repair_rebinds_deck_codes_and_anchors_multi_day_sessions` 等（修前红） |
+| WP-1G | 独立面板被夹回主屏、最小化到托盘仍弹主窗、设置写序与托盘读改写竞争、自启 Run 值不加引号、代理凭据明文、secrets.json 非 0600、皮肤预设收任意路径、tauri GHSA、WebView2 在线引导、卸载残留（A2-03、A2-06、A2-09～11、C3-09、C3-11、C3-15、E1-06～11、E1-16、F2-17）                          | 面板按所在显示器夹取；`SettingsSequencer` 按 invoke 到达序裁决；自启一律经 winreg 写带引号的 exe；代理剥 userinfo、诊断打码；secrets 单实现 0600；预设底图只收 skins 树内；tauri 2.11.6；`embedBootstrapper` + 安装包 40 MiB 预算；卸载删 `%APPDATA%\HearthMate`；跟窗与内存读取解耦（D-19）；MSRV 1.89                                   | `display_matching_*`、`windows_autostart_plan_*`、`settings_order_*`、`save_rejects_*` 等纯函数与接线守卫；`installerHardening.test.ts`（6 条）                                                                              |
+| WP-1H | 「需重启炉石」点一下就绿、热键被说成锁定键、任何 err 都说「未找到炉石」、深链落回状态页、内存读取开关藏在专家模式、没有关于页（C2-08、D1-11、D1-12、D1-14、F2-01～03、F2-05、F2-07、F2-10、F2-12、F2-14、F2-19）                                                                           | 按炉石进程创建时间判定是否需重启、炉石在跑却无日志时告警；热键文案改「整层显示 / 隐藏」、普通模式露出锁定行；结论条按第一条 err 行复述；安装目录「浏览…」+ Rust 校验回显；内存读取开关进普通模式并告知 EULA 风险；「关于」页（D-11 数据来源标注）；入口拆成 `createMainApp` / `createOverlay`                                             | `mainAppDom` / `overlayEntryDom` 真入口 DOM 用例；`log_config_restart_stays_pending_until_hearthstone_really_restarts` 等（修前红）                                                                                          |
+| WP-1I | 浅色基底对比度 1.05:1、传说星标不显示、死导出 / 孤儿键 / 死样式、modal 与可访问名、复数与全角标点、CSP `unsafe-inline`、一批主窗视觉问题（C2-15、C2-17、C2-18、C3-02、D1-03～10、D1-15～21、D2-01、D2-09～22、D2-26、D2-27）                                                               | 侧栏 / 页头按真实底色取色、浅色主题进对比度矩阵；卡行拼小写稀有度类；删 13 个死导出、16 个孤儿键、51 个死样式类，i18n-audit / unused-exports 补盲区；皮肤校验产出 `{code, params}`；去掉 `style-src 'unsafe-inline'`；Tauri 桥补回行为测试                                                                                                | `skin.test` / `tokens.test` 对比度矩阵；`tauriBridge.test.ts`（30 条）；`i18nAudit`；`rendererI18nResidue`                                                                                                                   |
+| WP-1J | 等待卡被整建删掉、对手头部胶囊越界、浅色皮肤下舞台格与英雄名不可读、部落行被裁、低样本只靠透明度、卡名 tip 重复、按卡组码文本认当前卡组（A3-04、A3-07、D1-13 = D2-25、D2-03～06、D2-08、D2-23、D2-24、D2-28）                                                                              | 整建前摘下等待卡、教练提示确认显示后才计数；舞台色按深底取（`--hm-stage-*`）；低样本改「○ + 样本少 + 样本量」、影响值加 ▲▼；按牌表指纹认卡组（`shared/deckFingerprint.ts`）；构筑面板只放 W-L、战棋四项进战棋面板                                                                                                                         | `fixtures/overlayHost.ts` 起真入口的接线用例（`overlayWaitingDom`、皮肤注入计数）；`deckFingerprint.test.ts`；`overlayUiLocks` 对比度核算                                                                                    |
+| WP-1K | 数据来源与许可无声明、README 仍宣传战斗模拟、金标缺失照绿、解析器锁中毒后整场停解析、复杂度门禁未生效、测试桩八份手抄、构建链静默内嵌旧前端、规格漂移（C3-01、C3-04、C3-10、C3-14、C3-18、C3-19、C3-21、E1-12～14、F2-18、F2-20、F2-21）                                                   | LICENSE / NOTICE / THIRD-PARTY-NOTICES 随包（D-11 口径）；README 拆「用户指南」、删模拟承诺；`require_golden` 缺即失败；`lock_or_recover` 中毒自愈；`#[expect]` 取代 allow、`cognitive_complexity` 开启并记基线；`hm_core::test_support` 共用桩；`npm run build` 末尾自带装配；新增补丁日 SOP（[`rust/03`](rust/03-补丁日与规则维护.md)） | `licenseNotices.test.ts`、`buildManifest.test.ts`；`poisoned_*_parser_lock_recovers`；夹具目录改名后 hm-golden 15 个测试二进制全红（反证）                                                                                   |
+
+C2-09（17 个无读者 VM 字段逐字段定性）在 WP-1I 的提交里没有对应记录，未计入本表，仍按改进计划 §3.7 跟踪。
+
+**上一轮条目结案 / 更正**（编号见 [改进计划-2026-09-22.md](改进计划-2026-09-22.md)）：
+
+- CR-14 **修错**：依据的战斗模型与真实日志相反；B3-04 改为战斗阶段不记占用、商店开始时按 PLAY + HAND 整份重算。
+- CR-16 结案：`Race.ABERRATION = 126`（reference-data 3.0.211 与 HearthDb 同值），两份部落整型表已补，侧车报上来的畸变不再丢弃（B3-17）。
+- CR-17 **修漏**：真实根因是占位英雄 `TB_BaconShop_HERO_PH` 被当 Bob，不是「候选在 HAND 带 HEALTH」；B3-02 已修。
+- CR-18 已修：真实 Duo 名次 1–4、前二为胜，汇总与今日摘要单人 / Duo 分桶（B3-11；渲染层尚未展示 Duo 桶，见 [ROADMAP §2](ROADMAP.md)）。
+- CR-19 前提不存在：真实日志没有「队友 Player 实体」；Duo 组队改按 `BACON_DUO_*` / `BACON_CURRENT_COMBAT_PLAYER_ID`（B3-05）。
+- CR-08 = B1-03 已修；CR-50 并入 WP-1B 已修（两条上一轮都没排进工作包）。
+- Q8 结案（D-16）：份数表与 wiki.gg 现行表一致，Duo 同表并放开「余 n」；已从 §6 删除。
+- 本文 §1 #8 / #9（战棋云端场均与对手 MMR、`bgLastCombat`）此前只在合成形态下成立，B3-01～05 之后在真实日志下生效，待真机复核。
+
+**顺带更正的台账错误**：
+
+- 「有一份真实战棋 Duo 夹具」不成立：初版 421 个 power case 里只有地下竞技场 1 个是真实日志，战棋 case 全是合成 DSL。现有真实战棋 case 是 B3-18 引入的 HearthSim CC0 日志（Duo 那份由 annotated XML 转写）；§2.2 E1 与 ROADMAP §2 已改写。
+- 「`BACON_SUBSET_*` 挂在 GameEntity」不成立：2019 / 2022 / 2024 的真实日志里都挂在随从上，GameEntity 上从来没有；本局种族改读内存侧车，解析器不再转发 GameEntity 上的该标签（B3-07）。
+
 ## 2. 未修复的问题
 
 ### 2.1 功能缺口
@@ -137,14 +173,14 @@
 
 ### 2.2 工程与维护
 
-| #   | 级别  | 问题                                                                                                                                                       | 修法要点                                                                                                                                                                                                         |
-| --- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E1  | P2 ⏳ | 真实日志夹具只有两份（地下竞技场 2 局、战棋 Duo 1 局）。标准天梯局 / 观战局 / 断线重连 / 跨日会话全是合成 DSL                                              | 见 [ROADMAP §2](ROADMAP.md) 第 2 项。TS 主进程归档后这是 Rust 实现唯一的真实日志安全网，不是可选项                                                                                                               |
-| E2  | P2 ✅ | 工具链 Node 26.8.1 ≠ Electron 43.4.0 内置的 Node 24.18.1                                                                                                   | 2026-09-22 主进程归档后该断层自然消失（Tauri 无 Node 运行时）；`ci.yml` 的 electron-node 作业随之删除                                                                                                            |
-| E3  | P2 ✅ | 渲染层仍有一批 `readSrc` / `[LOCK]` 正则源码锁：锁的是实现文本而非行为，重构即断                                                                           | happy-dom 基础设施已就位（`src/test/fixtures/dom.ts`），碰到哪块就把那块的正则锁换成 DOM 行为断言，不做集中重写                                                                                                  |
-| E6  | P2 ✅ | 「`defaultSettings` 必须与 `uiModeShowPatch('normal')` 一致」（2026-09-15 用户裁决）的 TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档         | 2026-09-22 改由 Rust 锁：`settings::tests::defaults_match_normal_ui_mode_show_patch` 读 `src/shared/uiMode.ts` 的 `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`，逐键对 `AppSettings::default()`（扫描面非空才算数） |
-| E7  | P3 ⏳ | `crates/hm-app/tests/fixtures/ts-default-settings.json` 的生成命令依赖 `archive/electron-ts:src/main/settings.ts`，归档后只能在 `archive/electron-ts` 上跑 | 夹具冻结为参照；新增设置键时按 TS 语义手工追加（WP-2 即如此），`settings_compat.rs` 头注释已写明                                                                                                                 |
-| E4  | P3 ✅ | `data/archetypes.json` 绑死补丁版本，需人工刷新                                                                                                            | 2026-09-20 半自动刷新：本地 28 条 / 云端 top 24，核心卡全部通过 HSJSON。新增候选未写入正式库（权重与中文名需人工定）。过期提示机制保留                                                                           |
+| #   | 级别  | 问题                                                                                                                                                                                                       | 修法要点                                                                                                                                                                                                         |
+| --- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1  | P2 ⏳ | 真实日志夹具：地下竞技场 1 份（2 局）；战棋 6 份（B3-18，HearthSim CC0：2022 单人整局与 3 份前缀、2019 单人整局、2024 Duo 由 annotated XML 转写）。标准天梯局 / 观战局 / 断线重连 / 跨日会话仍全是合成 DSL | 见 [ROADMAP §2](ROADMAP.md) 第 2 项。TS 主进程归档后这是 Rust 实现唯一的真实日志安全网，不是可选项                                                                                                               |
+| E2  | P2 ✅ | 工具链 Node 26.8.1 ≠ Electron 43.4.0 内置的 Node 24.18.1                                                                                                                                                   | 2026-09-22 主进程归档后该断层自然消失（Tauri 无 Node 运行时）；`ci.yml` 的 electron-node 作业随之删除                                                                                                            |
+| E3  | P2 ✅ | 渲染层仍有一批 `readSrc` / `[LOCK]` 正则源码锁：锁的是实现文本而非行为，重构即断                                                                                                                           | happy-dom 基础设施已就位（`src/test/fixtures/dom.ts`），碰到哪块就把那块的正则锁换成 DOM 行为断言，不做集中重写                                                                                                  |
+| E6  | P2 ✅ | 「`defaultSettings` 必须与 `uiModeShowPatch('normal')` 一致」（2026-09-15 用户裁决）的 TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档                                                         | 2026-09-22 改由 Rust 锁：`settings::tests::defaults_match_normal_ui_mode_show_patch` 读 `src/shared/uiMode.ts` 的 `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`，逐键对 `AppSettings::default()`（扫描面非空才算数） |
+| E7  | P3 ⏳ | `crates/hm-app/tests/fixtures/ts-default-settings.json` 的生成命令依赖 `archive/electron-ts:src/main/settings.ts`，归档后只能在 `archive/electron-ts` 上跑                                                 | 夹具冻结为参照；新增设置键时按 TS 语义手工追加（WP-2 即如此），`settings_compat.rs` 头注释已写明                                                                                                                 |
+| E4  | P3 ✅ | `data/archetypes.json` 绑死补丁版本，需人工刷新                                                                                                                                                            | 2026-09-20 半自动刷新：本地 28 条 / 云端 top 24，核心卡全部通过 HSJSON。新增候选未写入正式库（权重与中文名需人工定）。过期提示机制保留                                                                           |
 
 ---
 
@@ -183,7 +219,6 @@
 | 非 Windows 密钥     | 走 `secrets.json`（0600）并 `warn`，不拉 libsecret 依赖                                                                                                          |
 | 任务栏闪烁          | 已接 `FlashWindowEx`；真实任务栏观感仍待对局中手验                                                                                                               |
 | 置顶层级            | Electron 有 `screen-saver` 档，Tauri 只有布尔 `always_on_top`                                                                                                    |
-| 自启（便携版）      | `auto_launch_login_settings` 算出了 `PORTABLE_EXECUTABLE_FILE`，但 `apply_auto_launch` 只按布尔 enable/disable，没把路径接上插件                                 |
 | 日志                | 去掉 300 ms 批量队列，每条直接 append；其余口径一致（2 MB × 5、连续 5 次失败停写、落盘前脱敏）                                                                   |
 | 定时器与运行时      | `hm-core` 无运行时：4 个定时器、`fs.statSync`、本地时区、`console.warn`、`power.reset()` 全部改注入或搬到宿主；存储的 250 ms 防抖与失败退避由 hm-app 驱动        |
 | 折日                | 一律 UTC（TS 用 `new Date(y,m,d)` 走本地时区）。金标钉 `TZ=UTC`，故对拍一致，但**真机跨时区行为与 TS 版不同**                                                    |
@@ -198,7 +233,7 @@
 
 ## 4. 待真机复验（Windows + 炉石 + 显示器）
 
-> 2026-09-22 批次的可执行测试计划（步骤 / 预期 / 记录方式）见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)；结论回填本节，编号沿用。
+> 2026-09-22 批次的可执行测试计划（步骤 / 预期 / 记录方式）见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)（第二轮批 1 的复核项在该文 §3.2）；结论回填本节，编号沿用。
 
 **CI 已自动覆盖、不必人工重列的**：`rust.yml` ubuntu 作业跑 fmt / clippy / `cargo test --workspace --all-features`；
 windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(windows)]` 分支并出 msi / nsis 产物——
@@ -276,7 +311,7 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 
 1. 托盘：图标在 16 / 20 / 24 / 32 档的清晰度；浅色与深色任务栏都看得见；双击展开主窗；四项菜单与勾选态同步；托盘建不出时「关窗即退出」的降级。
 2. 全局热键：七个加速键被占用时的失败码与状态页提示；一个失败不影响其余六个；既有 `settings.json` 的加速键串不用迁移。
-3. 自启：勾选后注册表 Run 项路径正确（便携版见 §3.2 的已知缺口）、取消能删干净。
+3. 自启：勾选后 HKCU Run 项是带引号的当前 exe（便携版为 `PORTABLE_EXECUTABLE_FILE`），插件写过的旧值与换目录后的旧路径被改写；取消时连 StartupApproved 一起删干净（E1-07）。
 4. 任务栏闪烁：确认是否确需提醒，再定走 `FlashWindowEx` 还是托盘气泡。
 5. 剪贴板：复制炉石卡组码后 2 s 内弹出导入；与第三方剪贴板管理器共存不抢占。**判定与载荷最近才改过，要重新走一遍。**
 6. 分享图不入剪贴板：确认用户是否依赖「保存即入剪贴板」。
@@ -309,7 +344,7 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 5. 大文件冷启动追赶：几十 MB `Power.log` 的追赶耗时、界面是否卡顿；失败降级（跳到文件尾 + `degraded=true`）是否被触发。
 6. 观战守卫：进出观战时 Begin/End 成对、观战局不进战绩。
 7. 滚动日志：`%APPDATA%\HearthMate\logs` 的滚动份数与命名；磁盘满 / 无权限时连续 5 次失败即停写不崩；脱敏后无绝对路径与 token。
-8. **只有合成夹具证据的解析口径**（用真实 `Power.log` 对拍）：战棋英雄三选一、2026-09 扩充的 23 项计数器、跨日时间锚推进、对局中 `CREATE_GAME` 的断线重连快照、战棋 `BACON_*` 玩家 tag 与酒馆法术时序、附魔 `TAG_SCRIPT_DATA_NUM_1/2`、**Q8 的随从池份数表**。
+8. **只有合成夹具证据的解析口径**（用真实 `Power.log` 对拍）：2026-09 扩充的 23 项计数器、跨日时间锚推进、对局中 `CREATE_GAME` 的断线重连快照、战棋酒馆法术时序与 `BACON_PLAYER_EXTRA/OVERDRAWN_GOLD_NEXT_TURN`、附魔 `TAG_SCRIPT_DATA_NUM_1/2`。战棋身份 / 阶段 / 英雄三选一 / Duo 组队已有 CC0 真实日志（B3-18，2019–2024 客户端），现行客户端按验收计划 §3.2 复核；Q8 已结案（D-16）。
 9. 诊断包：导出的包里 `secrets=windows-credential-manager`、`memory_impl` 标进程内线程、脱敏无遗漏。
 10. `--replay` / `--smoke` 人工核对：真机 `--replay <Power.log>` 起壳后状态页 / 卡组页确实显示这一局；`--smoke` 在安装版里写出 `SMOKE_OK` 并 0 退出。
 
@@ -349,7 +384,6 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 | #   | 事项                                                               | 缺什么                                                                                                                                                                                                                                                                                                                    |
 | --- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Q6  | 侧车是否继续在非选秀场景读 `m_draftDeck`                           | 真机跑一段时间的 `arenaDeckFrameStats` 数据（§4.1 第 11 条）                                                                                                                                                                                                                                                              |
-| Q8  | 战棋随从池份数表 T1–T7 = 15/15/13/11/9/7/5                         | 单一来源（Wiki），`reference-data` 无此常量可交叉。需真机核对（§4.5 第 8 条）                                                                                                                                                                                                                                             |
 | U7  | 悬浮层面板内「缩放」档是否放行（`INPANEL_SCALE = false`）          | 产品取舍。放行要同时把 `overlayScale` 加进悬浮层角色的 `set-setting` 白名单（现有用例明确断言它**不在**白名单内），属放宽权限面                                                                                                                                                                                           |
 | U8  | 留牌舞台的一组纵向魔数                                             | 真机截图（§4.2 第 13 条）。**仓库里没有任何可据以判断的材料，不要凭感觉改**                                                                                                                                                                                                                                               |
 | U9  | 「保存分享图即入剪贴板」是否是用户依赖的行为                       | 用户意见。Tauri 版做不到（§3.2），若确实依赖就得另想办法                                                                                                                                                                                                                                                                  |
@@ -382,12 +416,13 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 
 docs 下现存文件：
 
-| 文件                                                     | 性质                                                                    |
-| -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| [`ROADMAP.md`](ROADMAP.md)                               | 滚动台账：现状、下一步、裁决                                            |
-| `REVIEW.md`（本文）                                      | 滚动台账：问题、差异、真机清单                                          |
-| [`侧车协议v2.md`](侧车协议v2.md)                         | 规格：内存侧车的 stdout 协议（`crates/hm-memory` 引用）                 |
-| [`rust/00-架构与阶段.md`](rust/00-架构与阶段.md)         | 规格：crate 划分、序列化契约、金标口径                                  |
-| [`rust/01-前端桥.md`](rust/01-前端桥.md)                 | 规格：`window.api` shim、`IPC_ARG_NAMES` 登记面、CSP                    |
-| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md) | 记录：装配现状、49 条命令状态、Windows 出包、用户升级说明               |
-| `ui-design/`                                             | 规格：设计规范、画板与原型（`tokens.test.ts` 会读 `tokens.css` 与画板） |
+| 文件                                                         | 性质                                                                    |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| [`ROADMAP.md`](ROADMAP.md)                                   | 滚动台账：现状、下一步、裁决                                            |
+| `REVIEW.md`（本文）                                          | 滚动台账：问题、差异、真机清单                                          |
+| [`侧车协议v2.md`](侧车协议v2.md)                             | 规格：内存侧车的 stdout 协议（`crates/hm-memory` 引用）                 |
+| [`rust/00-架构与阶段.md`](rust/00-架构与阶段.md)             | 规格：crate 划分、序列化契约、金标口径                                  |
+| [`rust/01-前端桥.md`](rust/01-前端桥.md)                     | 规格：`window.api` shim、`IPC_ARG_NAMES` 登记面、CSP                    |
+| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md)     | 记录：装配现状、49 条命令状态、Windows 出包、用户升级说明               |
+| [`rust/03-补丁日与规则维护.md`](rust/03-补丁日与规则维护.md) | 规程：补丁日 / 新扩展上线前后的录日志、检查清单与待更新文件（F1-R3）    |
+| `ui-design/`                                                 | 规格：设计规范、画板与原型（`tokens.test.ts` 会读 `tokens.css` 与画板） |
