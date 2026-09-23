@@ -655,15 +655,6 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     control: { kind: 'switch' },
   },
   {
-    key: 'showBgSim',
-    id: 'set-show-bgsim',
-    group: 'modules',
-    labelKey: 'settings.showBgSim',
-    rowClass: 'dep dep-overlay',
-    tag: 'label',
-    control: { kind: 'switch' },
-  },
-  {
     id: 'set-lang',
     group: 'system',
     labelKey: 'settings.language',

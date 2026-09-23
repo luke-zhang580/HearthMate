@@ -257,7 +257,6 @@
     "showEffects": false,
     "showPlayOrder": false,
     "showBgPanel": true,
-    "showBgSim": true,
     "showDiscover": false,
     "showSession": true,
     "autoDetectDeck": true,
@@ -1439,26 +1438,6 @@
           "cards": []
         }
       }
-    },
-    "simUnsupportedReason": "duo",
-    "simUnsupportedTrinkets": [
-      {
-        "cardId": "TRK_2",
-        "name": "未实现饰品"
-      }
-    ],
-    "simUnknownInputs": [
-      "myTier",
-      "oppGlobalInfo"
-    ],
-    "simContext": {
-      "currentTurn": 9,
-      "numberOfPlayersAlive": 5,
-      "partial": true
-    },
-    "simTiers": {
-      "mine": 4,
-      "opp": 5
     },
     "anomaly": {
       "cardId": "ANOM_1",

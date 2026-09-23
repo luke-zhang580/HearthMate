@@ -74,7 +74,7 @@ async function setup(
   let current: Record<string, unknown> = {
     lang: 'zh-CN',
     i18n: I18N,
-    settings: { showBgPanel: true, showBgSim: true },
+    settings: { showBgPanel: true },
     bg,
   };
   context.initSharedState(() => current);
@@ -158,5 +158,33 @@ test('悬浮层战棋主区：选人阶段渲染候选表，缺云端数据时�
     assert.match(rows[0]!.textContent ?? '', /前四 52\.3%/);
     assert.match(rows[0]!.textContent ?? '', /样本 1200/);
     assert.match(rows[1]!.textContent ?? '', /无云端数据/, '缺数据要写明，不能留空让人以为是 0');
+  });
+});
+
+test('D-5 / F2-11：「上次战斗」只剩阵容回看，旧宿主带来的 sim* 字段也不再画「? 暂不支持」', async () => {
+  await withDom(SHELL, async (ctx) => {
+    // 旧宿主（D-5 之前）恒带 simUnsupportedReason: 'unsupported'：新渲染层不再认这些字段
+    const bg = makeBg({
+      myCombatBoard: {
+        turn: 5,
+        cards: [{ cardId: 'BG_A', name: '随从甲', cost: 2, atk: 3, health: 4 }],
+      },
+      simUnsupportedReason: 'unsupported',
+    });
+    const { main } = await setup(ctx, bg);
+    main.renderBgMain(bg);
+    const body = ctx.byId('bg-main');
+    const block = body.querySelector('.bg-combat-block');
+    assert.ok(block, '前置：有我方战斗盘面时「上次战斗」区块照常出现');
+    assert.equal(block!.querySelector('.bg-ratio'), null, '不再画虚线比例条');
+    assert.equal(block!.querySelector('.bg-unsupported-why'), null, '不再画「暂不支持」原因行');
+    assert.ok(!block!.textContent!.includes('bg.simUnsupported'), '不再引用模拟文案键');
+    // 展开后只有阵容列
+    (block!.querySelector('.bg-combat-head') as unknown as { click(): void }).click();
+    main.renderBgMain(bg);
+    const expanded = body.querySelector('.bg-combat-block')!;
+    assert.ok(expanded.querySelector('.bg-combat-cols'), '展开后是双方阵容列');
+    assert.ok(expanded.textContent!.includes('随从甲'));
+    assert.ok(!expanded.textContent!.includes('bg.sim'), '展开后也没有任何模拟细节');
   });
 });

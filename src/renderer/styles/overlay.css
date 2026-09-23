@@ -943,15 +943,6 @@ body.solo-panel .resize-grip {
   color: var(--hm-text);
 }
 
-.bg-sim-detail {
-  margin: 2px 2px 4px;
-  color: var(--hm-text-2);
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  line-height: 1.45;
-  font-variant-numeric: tabular-nums;
-}
-
 .bg-combat-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -972,32 +963,6 @@ body.solo-panel .resize-grip {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.bg-resim-btn {
-  font-family: inherit;
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 600;
-  padding: 1px 8px;
-  border: 1px solid var(--hm-line);
-  background: var(--hm-surface-1);
-  color: var(--hm-text-2);
-  border-radius: var(--hm-radius-sm);
-  cursor: pointer;
-  transition:
-    background var(--hm-motion-fast) ease,
-    border-color var(--hm-motion-fast) ease,
-    color var(--hm-motion-fast) ease;
-}
-
-.bg-resim-btn:hover {
-  background: var(--hm-surface-hover);
-  color: var(--hm-text);
-}
-
-.bg-resim-btn:active {
-  opacity: 0.72;
 }
 
 /* ===== 战棋环境 / 饰品 / 种族 ===== */
@@ -1855,14 +1820,6 @@ body.solo-panel .resize-grip {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 战棋模拟的「+N 条不确定」chip：形状由 .bg-chip 给，这里只补 warn 副通道
-   （图标 i-warn-f 是主通道，§4.1 颜色不单独承载语义） */
-.bg-chip.bg-sim-warn {
-  color: var(--hm-warn-text);
-  background: var(--hm-warn-soft);
-  border-color: var(--hm-warn-line);
 }
 
 /* ===== 战场部件：奥秘候选浮窗 =====

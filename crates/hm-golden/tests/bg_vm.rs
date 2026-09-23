@@ -6,11 +6,9 @@
 //!
 //! # 两处口径
 //!
-//! 1. **`sim*` 字段两侧一起剔除。** 本项目不移植战斗模拟（规格 §0.1），金标里由 TS 版
-//!    算出的 `simResult` / `simUnsupportedReason` / `simTiers` / `simContext` /
-//!    `simUnknownInputs` / `simUnsupportedTrinkets` 在 Rust 侧一律缺省，
-//!    `simUnsupportedReason` 恒为 `"unsupported"`。剔除是**契约差异**，不是对拍豁免：
-//!    非 `sim*` 的字段一条都不放过。这一点由 [`strip_sim_fields`] 自身的用例锁住。
+//! 1. **`bg` 整棵比对，没有 `sim*` 特判。** 本项目不移植战斗模拟（规格 §0.1）；D-5（2026-09-23）
+//!    把 `BgVM.sim*` 从契约里删掉、金标同步 bless 掉之后，此前「两侧一起剔除 `sim*`」的口径随之取消，
+//!    [`no_bg_case_carries_simulation_keys`] 锁住金标与 Rust 产出两侧都不再出现 `sim*` 键。
 //! 2. **构筑上下文自己从事件流推。** 不读 `vm.json.game`——那会让对拍变成拿答案凑输入。
 //!    推导逻辑见 [`hm_golden::power::ConstructedStub`]，取舍写在那里。
 
@@ -25,9 +23,6 @@ use hm_golden::power::ConstructedStub;
 use hm_golden::{golden_root, json_eq_canonical, require_golden};
 use serde_json::Value;
 
-/// `vm.json` 里属于战斗模拟、本版本不产出的字段前缀。
-const SIM_FIELD_PREFIX: &str = "sim";
-
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CaseMeta {
@@ -40,19 +35,12 @@ fn power_root() -> PathBuf {
     golden_root().join("power")
 }
 
-/// 剔除 `sim*` 字段（对象顶层）。
-fn strip_sim_fields(value: &Value) -> Value {
-    let Some(obj) = value.as_object() else {
-        return value.clone();
-    };
-    let mut out = serde_json::Map::new();
-    for (k, v) in obj {
-        if k.starts_with(SIM_FIELD_PREFIX) {
-            continue;
-        }
-        out.insert(k.clone(), v.clone());
-    }
-    Value::Object(out)
+/// 对象顶层以 `sim` 开头的键（D-5 之后两侧都必须为空）。
+fn sim_keys(value: &Value) -> Vec<String> {
+    value
+        .as_object()
+        .map(|o| o.keys().filter(|k| k.starts_with("sim")).cloned().collect())
+        .unwrap_or_default()
 }
 
 /// 随包快照 36022 张卡，41 个 case 共用一份（对应 TS 自检的 `snapshotDb` 复用）。
@@ -158,10 +146,10 @@ fn bg_vm_matches_golden() {
                 continue;
             }
         };
-        let want_bg = strip_sim_fields(&expected["bg"]);
-        let got_bg = strip_sim_fields(&replayed.bg);
-        if !json_eq_canonical(&got_bg, &want_bg) {
-            failures.push(format!("{dir}: bg 不符\n{}", first_diff(&got_bg, &want_bg)));
+        let want_bg = &expected["bg"];
+        let got_bg = &replayed.bg;
+        if !json_eq_canonical(got_bg, want_bg) {
+            failures.push(format!("{dir}: bg 不符\n{}", first_diff(got_bg, want_bg)));
         }
         let want_pool = &expected["bgPool"];
         if !json_eq_canonical(&replayed.bg_pool, want_pool) {
@@ -180,9 +168,10 @@ fn bg_vm_matches_golden() {
     );
 }
 
-/// 本版本的 `simUnsupportedReason` 恒为 `"unsupported"`：这是契约，不能顺手被剔除口径掩盖。
+/// D-5：`BgVM` 不再有任何 `sim*` 字段——金标与 Rust 产出两侧都不许出现（此前恒带
+/// `simUnsupportedReason: "unsupported"`，悬浮层据此给每场战斗常驻一行「暂不支持」）。
 #[test]
-fn every_bg_case_reports_simulation_unsupported() {
+fn no_bg_case_carries_simulation_keys() {
     let repo_root = require_golden()
         .parent()
         .and_then(Path::parent)
@@ -197,26 +186,19 @@ fn every_bg_case_reports_simulation_unsupported() {
             serde_json::from_str(&fs::read_to_string(case.join("meta.json")).expect("meta"))
                 .expect("meta 解析");
         let replayed = replay(&case, &meta, &repo_root).expect("重放");
-        assert_eq!(
-            replayed
-                .bg
-                .get("simUnsupportedReason")
-                .and_then(Value::as_str),
-            Some("unsupported"),
-            "{dir}: BgVM.simUnsupportedReason 必须是 unsupported"
+        assert!(
+            sim_keys(&replayed.bg).is_empty(),
+            "{dir}: Rust 产出的 bg 带了模拟字段 {:?}",
+            sim_keys(&replayed.bg)
         );
-        for key in [
-            "simResult",
-            "simTiers",
-            "simContext",
-            "simUnknownInputs",
-            "simUnsupportedTrinkets",
-        ] {
-            assert!(
-                replayed.bg.get(key).is_none(),
-                "{dir}: BgVM.{key} 必须缺省（战斗模拟不移植）"
-            );
-        }
+        let expected: Value =
+            serde_json::from_str(&fs::read_to_string(case.join("vm.json")).expect("读 vm.json"))
+                .expect("vm.json 解析");
+        assert!(
+            sim_keys(&expected["bg"]).is_empty(),
+            "{dir}: 金标 bg 仍带模拟字段 {:?}（D-5 之后要 bless 掉）",
+            sim_keys(&expected["bg"])
+        );
     }
 }
 
@@ -266,28 +248,19 @@ fn first_diff(got: &Value, want: &Value) -> String {
 }
 
 #[cfg(test)]
-mod strip_tests {
-    use super::strip_sim_fields;
+mod sim_key_tests {
+    use super::sim_keys;
     use serde_json::json;
 
     #[test]
-    fn strips_only_sim_prefixed_top_level_keys() {
+    fn finds_only_top_level_sim_keys() {
         let v = json!({
             "heroes": [{ "name": "simon" }],
             "simResult": { "win": 1 },
-            "simUnsupportedReason": "duo",
             "seenRaces": ["MECH"],
             "shop": [{ "cardId": "simX" }]
         });
-        let stripped = strip_sim_fields(&v);
-        assert_eq!(
-            stripped,
-            json!({
-                "heroes": [{ "name": "simon" }],
-                "seenRaces": ["MECH"],
-                "shop": [{ "cardId": "simX" }]
-            }),
-            "只剔顶层 sim* 键，嵌套里以 sim 开头的值不受影响"
-        );
+        assert_eq!(sim_keys(&v), vec!["simResult".to_string()]);
+        assert!(sim_keys(&json!({ "heroes": [] })).is_empty());
     }
 }

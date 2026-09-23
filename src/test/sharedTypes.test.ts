@@ -17,7 +17,6 @@ import type {
   OverlaySize,
   RankDetail,
   RankMedal,
-  SimMinion,
 } from '../shared/types.js';
 import { MATCH_RANK_LEGEND_BASE, matchRankScore } from '../shared/matches.js';
 
@@ -29,9 +28,15 @@ test('E-08：rank 形状单源——RankDetail / MatchRecord / matchRankScore �
   assert.equal(matchRankScore(detail.wild), MATCH_RANK_LEGEND_BASE - 120);
 });
 
-test('E-14：三份战棋随从形状都可赋给 BgMinionTraits；SimMinion 与 MatchBgCombatMinion 互相兼容', () => {
-  const sim: SimMinion = { cardId: 'BG_X', atk: 1, health: 2, taunt: true, techLevel: 3 };
-  const combat: MatchBgCombatMinion = { ...sim, name: 'x' };
+test('E-14：战棋随从形状都可赋给 BgMinionTraits（SimMinion 随 D-5 删除）', () => {
+  const combat: MatchBgCombatMinion = {
+    cardId: 'BG_X',
+    atk: 1,
+    health: 2,
+    taunt: true,
+    techLevel: 3,
+    name: 'x',
+  };
   const board: BgBoardCardVM = {
     cardId: 'BG_X',
     name: 'x',
@@ -40,17 +45,8 @@ test('E-14：三份战棋随从形状都可赋给 BgMinionTraits；SimMinion 与
     health: 2,
     cleave: true,
   };
-  const traits: BgMinionTraits[] = [sim, combat, board];
-  assert.equal(traits.length, 3);
-  const backToSim: SimMinion = combat;
-  assert.deepEqual(backToSim, {
-    cardId: 'BG_X',
-    atk: 1,
-    health: 2,
-    taunt: true,
-    techLevel: 3,
-    name: 'x',
-  });
+  const traits: BgMinionTraits[] = [combat, board];
+  assert.equal(traits.length, 2);
 });
 
 test('E-14：{cardId,name,cost} 内联形状已归 CardLiteVM；ExtraWinBounds = OverlayPos & OverlaySize', () => {

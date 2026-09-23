@@ -68,13 +68,9 @@ type EffectsVM = import('../../shared/types.js').EffectsVM;
 
 type BgBoardCardVM = import('../../shared/types.js').BgBoardCardVM;
 
-type SimPayloadMinion = import('../../shared/types.js').SimMinion;
-
 type BgBoardSnapVM = import('../../shared/types.js').BgBoardSnapVM;
 
 type BgDuoBoardVM = import('../../shared/types.js').BgDuoBoardVM;
-
-type BgSimResultVM = import('../../shared/types.js').BgSimResultVM;
 
 type BgHeroVM = import('../../shared/types.js').BgHeroVM;
 
@@ -169,7 +165,7 @@ type AppState = import('../../shared/types.js').AppState;
 
 /**
  * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。
- * toggleSecret / simulateBgBattle 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
+ * toggleSecret 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
  */
 interface MainApi {
   getState(): Promise<AppState>;
@@ -479,25 +475,4 @@ interface OverlayApi {
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
   importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
-  /** 战棋战斗模拟：Rust 宿主按裁决 R1 恒返回 unsupported，渲染层已无调用方，形状保留作契约 */
-  simulateBgBattle(payload: {
-    mine: SimPayloadMinion[];
-    opp: SimPayloadMinion[];
-    myTier?: number;
-    oppTier?: number;
-    iterations?: number;
-    myHero?: string;
-    oppHero?: string;
-    myHealth?: number;
-    oppHealth?: number;
-    currentTurn?: number;
-    numberOfPlayersAlive?: number;
-    searchBest?: boolean;
-    /** 白名单内异常 cardId；非白名单局 UI 已挡重摆 */
-    anomalies?: string[];
-    /** 本局可用部落（BACON_SUBSET 字符串）；sanitize 映射为 Race 整型 */
-    availableRaces?: string[];
-    /** 已映射的 Race 整型；与 availableRaces 二选一，空/未知不传 */
-    validTribes?: number[];
-  }): Promise<BgSimResultVM>;
 }

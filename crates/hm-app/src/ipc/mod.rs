@@ -1,4 +1,4 @@
-//! IPC 命令面：59 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：58 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -320,13 +320,6 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
         validators: &[],
     },
-    // 用户定案：战棋战斗模拟不移植，固定 { ok:false, error:'unsupported' }
-    ChannelPolicy {
-        channel: "simulate-bg-battle",
-        roles: OVERLAY_WINDOWS,
-        args: &["payload"],
-        validators: &[],
-    },
     ChannelPolicy {
         channel: "export-matches-csv",
         roles: MAIN_ONLY,
@@ -574,7 +567,7 @@ pub(crate) async fn blocking(
         .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
 }
 
-/// 把 59 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 58 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -609,7 +602,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cards::toggle_secret,
         shell::get_http_overlay_url,
         shell::rotate_http_overlay_token,
-        shell::simulate_bg_battle,
         data::export_matches_csv,
         data::backup_data,
         data::export_diagnostics,
@@ -711,7 +703,6 @@ mod tests {
             ("toggle-secret", false, true, true),
             ("get-http-overlay-url", true, false, false),
             ("rotate-http-overlay-token", true, false, false),
-            ("simulate-bg-battle", false, true, true),
             ("export-matches-csv", true, false, false),
             ("backup-data", true, false, false),
             ("export-diagnostics", true, false, false),
@@ -742,7 +733,7 @@ mod tests {
             ("get-about-info", true, false, false),
             ("open-app-dir", true, false, false),
         ];
-        assert_eq!(MATRIX.len(), 59);
+        assert_eq!(MATRIX.len(), 58);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -769,7 +760,7 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 59);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 58);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
         assert_eq!(unique.len(), 59, "通道名重复");
     }

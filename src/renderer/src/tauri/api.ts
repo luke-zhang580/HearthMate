@@ -168,7 +168,6 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'toggle-secret': ['cardId'],
   'get-http-overlay-url': [],
   'rotate-http-overlay-token': [],
-  'simulate-bg-battle': ['payload'],
   'export-matches-csv': ['opts'],
   'backup-data': [],
   'export-diagnostics': [],
@@ -649,6 +648,5 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     toggleSecret: (cardId) => call('toggle-secret', cardId),
     deckLibList: () => call('deck-lib-list'),
     importDeck: (text) => call('import-deck', text),
-    simulateBgBattle: (payload) => call('simulate-bg-battle', payload),
   };
 }

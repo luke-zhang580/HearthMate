@@ -769,82 +769,9 @@ body[data-phase='nodeck'] .panel-counters {
   font-weight: 600;
   font-size: 0.81em;
 }
-.bg-combat-block .head .src {
-  font-weight: 400;
-  color: var(--hm-text-3);
-}
-.bg-ratio {
-  display: flex;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  gap: 1px;
-  background: var(--hm-line);
-}
-.bg-ratio > i {
-  display: block;
-  height: 100%;
-}
-.bg-ratio .win {
-  background: var(--hm-ok);
-}
-.bg-ratio .tie {
-  background: var(--hm-tie);
-}
-.bg-ratio .loss {
-  background: var(--hm-err);
-}
-.bg-ratio.unsupported {
-  background: repeating-linear-gradient(90deg, var(--hm-unknown) 0 4px, transparent 4px 8px);
-}
-.bg-bignums {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.bg-bignum {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.bg-bignum b {
-  font-weight: 700;
-  font-size: 1.55em;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-.bg-bignum.win b {
-  color: var(--hm-ok-text);
-}
-.bg-bignum.tie b {
-  color: var(--hm-text-2);
-}
-.bg-bignum.loss b {
-  color: var(--hm-err-text);
-}
-.bg-bignum small {
-  --fs: 0.77em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 500;
-  color: var(--hm-text-2);
-}
-.bg-lethal {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
-  margin-left: auto;
-  align-self: flex-end;
-}
 .bg-unsupported-why {
   font-size: 0.81em;
   color: var(--hm-unknown);
-}
-.bg-sim-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.bg-sim-detail.ok {
-  color: var(--hm-ok-text);
 }
 .bg-combat-cols .row {
   --row-h: 26px;

@@ -33,7 +33,6 @@ function bgStructureSlice(): unknown {
     lang: s.lang,
     bg: s.bg!,
     showBgPanel: st.showBgPanel,
-    showBgSim: st.showBgSim,
     bgMmrSlice: st.bgMmrSlice,
     bgTimeSlice: st.bgTimeSlice,
     combat: combatSliceState(),

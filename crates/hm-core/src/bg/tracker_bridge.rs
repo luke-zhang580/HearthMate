@@ -35,11 +35,10 @@
 //!
 //! ## 3. 模拟不移植
 //!
-//! `refresh_bg_sim` 是空操作（规格 §0.1：不移植战斗模拟，也不引 JS 运行时），
-//! `bg_live_sim_block_reason` 恒为 [`BgSimUnsupportedReason::Unsupported`]——与
-//! `bg_vm().sim_unsupported_reason` 同一个常量，悬浮层的 fail-close 展示照旧。
+//! 规格 §0.1：不移植战斗模拟，也不引 JS 运行时。D-5（2026-09-23）起 trait 里不再有
+//! `refresh_bg_sim` / `bg_live_sim_block_reason`，`BgVM` 也不再有 `sim*` 字段。
 //!
-//! # 方法表（24 项）
+//! # 方法表（22 项）
 //!
 //! | `bg_api::BgOps` | `bg::BgOps` | 备注 |
 //! | --- | --- | --- |
@@ -62,21 +61,18 @@
 //! | `ensure_bg_hero` | [`BgOps::ensure_bg_hero`] | 借会话；返回 `heroes_bg` 的键 |
 //! | `refresh_bg_triples_near` | [`BgOps::refresh_bg_triples_near`] | 借会话 |
 //! | `note_bg_hp_curve` | [`BgOps::note_bg_hp_curve`] | 借会话 |
-//! | `refresh_bg_sim` | — | 空操作（模拟不移植） |
 //! | `is_bg_teammate` | [`is_bg_teammate_of`] | `&self`：直接读 `ctx.bg` |
 //! | `bg_vm` | [`BgOps::bg_vm`] | 借会话 |
 //! | `bg_pool_vm` | [`BgOps::bg_pool_vm`] | 借会话（池 VM 缓存归实现方） |
-//! | `bg_live_sim_block_reason` | — | 恒 `unsupported` |
 //! | `reset` | [`BgOps::reset_after_game`] | `Tracker::reset_bg` 换掉会话后调；这里连缓存一起作废 |
 //!
-//! `BgCtx::bg_sim_pro_seq` / `bg_sim_debounce_ms` / `settings` 本 `impl` 一概不读：
-//! 前两项只服务模拟防抖（已不移植），`settings` 在 `trackerBg.ts` 里也只被模拟分支用。
+//! `BgCtx::settings` 本 `impl` 不读：它在 `trackerBg.ts` 里也只被模拟分支用。
 
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
 use crate::tracker::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
 use crate::tracker::session::ConstructedSession;
-use crate::types::{BgBoardCardVM, BgPoolVM, BgSimUnsupportedReason, BgVM};
+use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
 
 use super::ops::{is_bg_teammate_of, latest_opp_board_cards_of, BgContext, BgOps};
 use super::session::BgSession;
@@ -267,10 +263,6 @@ impl TrackerBgOps for BgOps {
         self.with_session(session, |ops| BgOps::note_bg_hp_curve(ops, &inner));
     }
 
-    fn refresh_bg_sim(&mut self, _ctx: &mut BgCtx<'_>) {
-        // 规格 §0.1：战斗模拟不移植，没有要刷新的东西（防抖与 pro 序号一并作废）。
-    }
-
     fn is_bg_teammate(&self, ctx: &BgReadCtx<'_>, pid: i64) -> bool {
         is_bg_teammate_of(ctx.bg, pid, &read_context(ctx))
     }
@@ -285,10 +277,6 @@ impl TrackerBgOps for BgOps {
     fn bg_pool_vm(&mut self, ctx: &mut BgCtx<'_>) -> Option<BgPoolVM> {
         let (session, inner) = split(ctx);
         self.with_session(session, |ops| BgOps::bg_pool_vm(ops, &inner))
-    }
-
-    fn bg_live_sim_block_reason(&self, _ctx: &BgReadCtx<'_>) -> Option<BgSimUnsupportedReason> {
-        Some(BgSimUnsupportedReason::Unsupported)
     }
 
     /* ── 生命周期 ── */

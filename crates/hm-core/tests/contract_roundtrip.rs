@@ -210,11 +210,6 @@ roundtrip_default!(
     BgPoolMinionVM,
     BgPoolTierVM,
     BgPoolVM,
-    BgSimContextVM,
-    BgSimResultVM,
-    BgSimSampleStepVM,
-    BgSimSampleVM,
-    BgSimTiersVM,
     BgTierUpVM,
     BgVM,
     BoardMinionVM,
@@ -293,7 +288,6 @@ roundtrip_default!(
     SecretVM,
     SessionRecapVM,
     SideboardGroupVM,
-    SimMinion,
     SpellSchoolCountVM,
     StoreIssue,
     StreakVM,
@@ -393,53 +387,6 @@ fn literal_enums_roundtrip_every_value() {
             "played",
             "oppPlayed",
             "discarded",
-        ],
-    );
-    check(&[BgSimEngine::Pro, BgSimEngine::Basic], &["pro", "basic"]);
-    check(
-        &[DamageRangeKind::MinMax, DamageRangeKind::P10P90],
-        &["min-max", "p10-p90"],
-    );
-    check(
-        &[BgSimOutcome::Won, BgSimOutcome::Lost, BgSimOutcome::Tied],
-        &["won", "lost", "tied"],
-    );
-    check(
-        &[
-            BgSimUnknownInput::MyTier,
-            BgSimUnknownInput::MyHealth,
-            BgSimUnknownInput::MyHero,
-            BgSimUnknownInput::OppTier,
-            BgSimUnknownInput::OppHealth,
-            BgSimUnknownInput::OppHero,
-            BgSimUnknownInput::OppGlobalInfo,
-        ],
-        &[
-            "myTier",
-            "myHealth",
-            "myHero",
-            "oppTier",
-            "oppHealth",
-            "oppHero",
-            "oppGlobalInfo",
-        ],
-    );
-    check(
-        &[
-            BgSimUnsupportedReason::Duo,
-            BgSimUnsupportedReason::Trinket,
-            BgSimUnsupportedReason::DarkGift,
-            BgSimUnsupportedReason::Anomaly,
-            BgSimUnsupportedReason::MegaWindfury,
-            BgSimUnsupportedReason::Unsupported,
-        ],
-        &[
-            "duo",
-            "trinket",
-            "dark-gift",
-            "anomaly",
-            "mega-windfury",
-            "unsupported",
         ],
     );
     check(&[BgPoolRemainingDoubt::Duo], &["duo"]);

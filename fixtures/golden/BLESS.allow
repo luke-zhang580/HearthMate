@@ -3,29 +3,10 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：<条目号>`，让本文件确实随本提交改过。流程见 README.md「重写（bless）流程」。
-#
-# 语法（每行一条；空行与 # 之后的内容忽略）：
-#   <规则>                  作用于 power/<case>/vm.json，例：added:deck.hand
-#   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
-#   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
-#                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
-# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
-#
-# 本轮：WP-1C 计数器与对手手牌（B2-14、B2-20、B2-21）
-# B2-21：新机制计数器缺省不写出，只有非空 / 为真才出现（延系：上一回合打出的种族 / 学派与协同位）
-added:counters.myKindredRaces
-added:counters.myKindredSchools
-added:counters.oppKindredRaces
-added:counters.oppKindredSchools
-added:counters.myKindredSynergy
-# B2-14：场上星舰零件改判 STARSHIP_PIECE（夹具 SC_403a 按 TS 合成形状写成 STARSHIP，HSJSON 实为 STARSHIP_PIECE）
-changed:counters.myStarshipPieces
-# B2-20：对手手牌「已预备」（真实日志 id=80 在 DECK_ACTION 块里 PREPARE_REVEALED 1→0）
-added:opp.hand[*].prepared
-raw power/real-arena-underground-2026-09-10/events.jsonl
-# B2-21：计数器 id 表 57 项（herald / kindred / rafaam 追加在末尾）
-counters added:defaultCounterModes
-counters added:sanitizeCounterModes[*].out
-counters changed:specialCounterIds
-counters changed:counterSideAvailable
+# `# 本轮：WP-2D D-5（删除 BgVM.sim* 契约；战斗模拟不移植，ROADMAP R1）
+# 此前 sim* 是「两侧一起剔除、bless 时保留金标原值」的契约差异；字段删掉后金标同步删掉，
+# 11 个战棋 case 只删 bg 顶层的 sim* 键，其余路径一律不动。
+removed:bg.simUnsupportedReason
+removed:bg.simResult
+removed:bg.simTiers
+removed:bg.simUnknownInputs

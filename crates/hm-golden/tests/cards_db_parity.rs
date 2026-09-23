@@ -13,7 +13,7 @@
 //!
 //! 1. **战棋随从池**：`bg_minions_by_tier()` 全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；
 //! 2. **战棋 VM**：抽 20 个 `bg != null` 的快照 case，用**生产库**重放，与金标
-//!    `vm.json` 的 `bg` / `bgPool` 比对（口径同 `tests/bg_vm.rs`，一样剔除 `sim*`）；
+//!    `vm.json` 的 `bg` / `bgPool` 比对（口径同 `tests/bg_vm.rs`，整棵比对）；
 //! 3. **构筑 VM**：抽 20 个快照 case，两个库各重放一遍，11 个 VM 的 JSON 必须逐字节相等。
 //!    这里比的是 Rust↔Rust：夹具↔TS 的那一档已由 `tests/tracker_vm.rs` 锁住（413/413）。
 //!
@@ -178,19 +178,6 @@ fn sample(dirs: &[PathBuf], n: usize) -> Vec<&PathBuf> {
     (0..n).map(|i| &dirs[i * step]).collect()
 }
 
-/// 剔除 `sim*` 顶层字段（口径同 `tests/bg_vm.rs`：本版本不移植战斗模拟）。
-fn strip_sim_fields(value: &Value) -> Value {
-    let Some(obj) = value.as_object() else {
-        return value.clone();
-    };
-    Value::Object(
-        obj.iter()
-            .filter(|(k, _)| !k.starts_with("sim"))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    )
-}
-
 fn tracker_vm(dir: &Path, cards: Box<dyn CardsDbTrait>) -> Result<Value, String> {
     let events = read_events(dir)?;
     let mut tracker = Tracker::new(cards).with_now(Box::new(|| 0));
@@ -249,10 +236,7 @@ fn production_db_replays_bg_golden() {
         let got_pool = serde_json::to_value(bg.bg_pool_vm(&cs.ctx(&db))).expect("bgPool VM");
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         assert!(
-            json_eq_canonical(
-                &strip_sim_fields(&got_bg),
-                &strip_sim_fields(&expected["bg"])
-            ),
+            json_eq_canonical(&got_bg, &expected["bg"]),
             "{name}: 生产卡库重放出的 bg 与金标不符"
         );
         assert!(

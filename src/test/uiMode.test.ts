@@ -184,14 +184,14 @@ test('贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹', 
 test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
   assert.equal(
     UI_MODE_SHOW_KEYS.length,
-    13,
-    'show* 全集数量变了，请同步 Rust AppSettings 的默认值',
+    12,
+    'show* 全集数量变了，请同步 Rust AppSettings 的默认值（D-5 删 showBgSim：13 → 12）',
   );
   const expert = uiModeShowPatch('expert') as Record<string, boolean>;
   assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
   assert.ok(
     Object.values(expert).every(Boolean),
-    '专家模式必须把 13 个模块全打开（uiModeHint 就是这么写的）',
+    '专家模式必须把 12 个模块全打开（uiModeHint 就是这么写的）',
   );
   const normal = uiModeShowPatch('normal') as Record<string, boolean>;
   const off = Object.entries(normal)

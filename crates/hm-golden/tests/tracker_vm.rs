@@ -32,12 +32,12 @@
 //!    导出器那边它喂的是 `ArenaStore`（hm-data），与构筑 VM 无关，
 //!    对应的对拍在 `tests/arena.rs`。
 //!
-//! # `sim*` 字段：契约差异，两侧一起剔除
+//! # `bg` 不再有 `sim*` 字段
 //!
-//! 战斗模拟不移植（规格 §0.1），`BgVM` 的 `simResult` / `simTiers` / `simContext` /
-//! `simUnknownInputs` / `simUnsupportedTrinkets` 一律缺省、`simUnsupportedReason`
-//! 恒 `"unsupported"`。口径与 `tests/bg_vm.rs` 同一份（[`strip_sim_fields`]），
-//! 只剔 `bg` 顶层的 `sim*`，别的字段一条都不放过。
+//! 战斗模拟不移植（规格 §0.1）。此前 `BgVM` 带着恒缺省的 `sim*` 结果字段与恒为
+//! `"unsupported"` 的 `simUnsupportedReason`，比对时两侧一起剔除、bless 时保留金标原值；
+//! D-5（2026-09-23）把这些字段从契约里删掉、金标同步 bless 掉，本文件不再有任何 `sim*` 特判，
+//! `bg` 与其余十个键一样整棵比对。
 //!
 //! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
 //!
@@ -53,8 +53,7 @@
 //!
 //! 写回用 [`hm_golden::canonical_json_file`]（键按 UTF-16 码元序、`-0` → `0`、
 //! 整数不写小数尾、末尾一个换行），与当初 TS 导出器的 `canonicalJson.ts` 逐字节同口径；
-//! 否则整棵树会因为排版差异而"全变"，diff 核对也就失去意义。`bg` 的 `sim*` 保留金标
-//! 原值（见 [`blessed_value`]）。
+//! 否则整棵树会因为排版差异而"全变"，diff 核对也就失去意义。
 //!
 //! **bless 不是门禁的一部分**：它跳过比对，把结果写进工作区，由人看 `git diff`
 //! 与核对脚本的结论决定收不收。
@@ -74,9 +73,6 @@ use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
 use hm_golden::split_log;
 use serde_json::{json, Value};
 
-/// `BgVM` 里属于战斗模拟、本版本不产出的字段前缀（同 `tests/bg_vm.rs`）。
-const SIM_FIELD_PREFIX: &str = "sim";
-
 /// 重写金标的开关（`HM_GOLDEN_BLESS=1`）。
 ///
 /// TS 导出器（原 `npm run dump-golden`，已随主进程归档）归档后金标就只剩 **Rust 的回归快照**：
@@ -88,33 +84,6 @@ fn bless_requested() -> bool {
         std::env::var("HM_GOLDEN_BLESS").as_deref(),
         Ok("1" | "true")
     )
-}
-
-/// bless 写回的内容：十一个键以 Rust 产出为准，只有 `bg` 的 `sim*` 保留金标原值。
-///
-/// 那几个字段是契约差异而不是回归（战斗模拟不移植，见文件头），比对时两边一起剔除；
-/// 写回时若照抄 Rust 的 `simUnsupportedReason: "unsupported"`，每个战棋 case 都会
-/// 无谓地变动，把真正的 schema 变更淹掉。
-fn blessed_value(expected: &Value, actual: &Value) -> Value {
-    let mut out = actual.clone();
-    if let (Some(exp_bg), Some(act_bg)) = (
-        expected.get("bg").and_then(Value::as_object),
-        actual.get("bg").and_then(Value::as_object),
-    ) {
-        let mut bg = serde_json::Map::new();
-        for (k, v) in act_bg {
-            if !k.starts_with(SIM_FIELD_PREFIX) {
-                bg.insert(k.clone(), v.clone());
-            }
-        }
-        for (k, v) in exp_bg {
-            if k.starts_with(SIM_FIELD_PREFIX) {
-                bg.insert(k.clone(), v.clone());
-            }
-        }
-        out["bg"] = Value::Object(bg);
-    }
-    out
 }
 
 /// power case 数；扫描面塌了要红（§9.1：零匹配不算通过）。导出时 421，B3-18 加 6 个真实战棋 case、
@@ -340,34 +309,14 @@ fn run_case_with(
     Ok((vm, records))
 }
 
-/// 剔除 `bg` 顶层的 `sim*` 字段（战斗模拟不移植；同 `tests/bg_vm.rs`）。
-fn strip_sim_fields(value: &Value) -> Value {
-    let Some(obj) = value.as_object() else {
-        return value.clone();
-    };
-    Value::Object(
-        obj.iter()
-            .filter(|(k, _)| !k.starts_with(SIM_FIELD_PREFIX))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    )
-}
-
 /// 全集比对：十一个键逐字段相等，返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
-    for k in [
+    [
         "game", "deck", "opp", "secrets", "grave", "board", "counters", "effects", "discover",
-        "bgPool",
-    ] {
-        if let Some(path) = first_diff(&expected[k], &actual[k], k) {
-            return Some(path);
-        }
-    }
-    first_diff(
-        &strip_sim_fields(&expected["bg"]),
-        &strip_sim_fields(&actual["bg"]),
-        "bg",
-    )
+        "bg", "bgPool",
+    ]
+    .into_iter()
+    .find_map(|k| first_diff(&expected[k], &actual[k], k))
 }
 
 fn brief(v: &Value) -> String {
@@ -489,7 +438,7 @@ fn tracker_vm_matches_golden() {
         };
         let records_path = dir.join("records.json");
         if bless {
-            let text = hm_golden::canonical_json_file(&blessed_value(&expected, &actual));
+            let text = hm_golden::canonical_json_file(&actual);
             let mut changed = false;
             if text != raw {
                 if let Err(e) = std::fs::write(&vm_path, &text) {
@@ -717,22 +666,12 @@ fn session_dir_name(ms: i64) -> String {
 
 #[cfg(test)]
 mod unit {
-    use super::{split_log, strip_sim_fields};
-    use serde_json::json;
+    use super::split_log;
 
     #[test]
     fn split_log_matches_log_watcher() {
         assert_eq!(split_log("a\r\nb\r\n"), vec!["a", "b"]);
         assert_eq!(split_log("a\n\nb"), vec!["a", "b"]);
         assert!(split_log("").is_empty());
-    }
-
-    #[test]
-    fn strips_only_top_level_sim_keys() {
-        let v = json!({ "heroes": [{ "name": "simon" }], "simResult": 1, "seenRaces": ["MECH"] });
-        assert_eq!(
-            strip_sim_fields(&v),
-            json!({ "heroes": [{ "name": "simon" }], "seenRaces": ["MECH"] })
-        );
     }
 }

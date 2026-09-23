@@ -104,7 +104,7 @@ macro_rules! exported {
 
 fn exported_types() -> Vec<Exported> {
     exported![
-        // ── src/shared/types.ts 里的 67 个 export interface ──
+        // ── src/shared/types.ts 里的 63 个 export interface ──
         AppSettings,
         AppState,
         ArenaOfferCard,
@@ -117,9 +117,6 @@ fn exported_types() -> Vec<Exported> {
         BgHeroVM,
         BgMinionTraits,
         BgPoolVM,
-        BgSimResultVM,
-        BgSimSampleStepVM,
-        BgSimSampleVM,
         BgVM,
         BoardMinionVM,
         BoardVM,
@@ -170,7 +167,6 @@ fn exported_types() -> Vec<Exported> {
         SecretVM,
         SessionRecapVM,
         SideboardGroupVM,
-        SimMinion,
         StoreIssue,
         // ── 由 TS 内联对象 / 交叉类型提升而来的具名结构体（TS 侧没有同名接口） ──
         ArenaDeckEntry,
@@ -184,8 +180,6 @@ fn exported_types() -> Vec<Exported> {
         BgOppMmrVM,
         BgPoolMinionVM,
         BgPoolTierVM,
-        BgSimContextVM,
-        BgSimTiersVM,
         BgTierUpVM,
         CardBuffVM,
         CardsDbFirestone,
@@ -228,10 +222,6 @@ fn exported_types() -> Vec<Exported> {
         ArenaWrKind,
         BgMmrSlice,
         BgPoolRemainingDoubt,
-        BgSimEngine,
-        BgSimOutcome,
-        BgSimUnknownInput,
-        BgSimUnsupportedReason,
         BgTimeSlice,
         CardsDbSource,
         CardsDbStatus,
@@ -241,7 +231,6 @@ fn exported_types() -> Vec<Exported> {
         ConstructedRankSlice,
         ConstructedTimeSlice,
         CounterVis,
-        DamageRangeKind,
         DeckKnownSource,
         DeckPosition,
         DeckPositionNamed,

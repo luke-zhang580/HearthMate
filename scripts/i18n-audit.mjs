@@ -28,10 +28,6 @@ const rel = (file) => path.relative(projectRoot, file).replaceAll('\\', '/');
 export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'arena.synergy.', source: 'src/shared/overlay/panel.ts' },
   { prefix: 'bg.poolRemainingDoubt.', source: 'src/renderer/src/overlayBg/pool.ts' },
-  { prefix: 'bg.sampleOutcome.', source: 'src/renderer/src/overlayBg/combat.ts' },
-  { prefix: 'bg.simUnknown.', source: 'src/renderer/src/overlayBg/combat.ts' },
-  { prefix: 'bg.simUnsupported.', source: 'src/shared/overlay/bg.ts' },
-  { prefix: 'bg.simUnsupportedShort.', source: 'src/renderer/src/overlayBg/combat.ts' },
   { prefix: 'class.', source: 'src/renderer/src/appBuilder.ts' },
   { prefix: 'counter.', source: 'src/renderer/src/app.ts' },
   { prefix: 'counterTip.', source: 'src/renderer/src/overlayHud.ts' },

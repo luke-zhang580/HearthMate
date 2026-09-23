@@ -735,74 +735,6 @@ export interface BgDuoBoardVM {
   board: BgBoardSnapVM;
 }
 
-/** 战棋模拟展示摘要；伤害/致死字段仅在上下文可靠时出现。 */
-export interface BgSimResultVM {
-  win: number;
-  tie: number;
-  loss: number;
-  /** 本次结果实际完成的模拟局数；Rust 宿主不移植模拟（裁决 R1），恒缺省。 */
-  iterations?: number;
-  unknown?: number;
-  engine?: 'pro' | 'basic';
-  cardsFetchedAt?: number;
-  cardsStale?: boolean;
-  avgDamageDealt?: number;
-  minDamageDealt?: number;
-  maxDamageDealt?: number;
-  avgDamageTaken?: number;
-  minDamageTaken?: number;
-  maxDamageTaken?: number;
-  damageRangeKind?: 'min-max' | 'p10-p90';
-  lethalFor?: number;
-  lethalAgainst?: number;
-  /**
-   * 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
-   * 存在乐观偏差（P3-31）。UI 应据此加提示标注。
-   */
-  trinketsUnknown?: boolean;
-  /** 最优站位：原输入 mine 的下标排列；缺省表示未搜索 */
-  bestMine?: number[];
-  /**
-   * B3：bestMine 是**启发式**结果——候选由简化引擎低迭代打分筛出（它不建模亡语召唤 /
-   * 光环 / 开战，而站位价值主要来自这些机制），官方引擎只复评前几名。
-   * UI 必须据此说明排序仅供参考，不得让用户以为是穷举最优。
-   */
-  bestMineHeuristic?: boolean;
-  /** B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注 */
-  proFallback?: boolean;
-  /** B-08：伤害上限口径未知（英雄生命不全）：pro 未封顶、basic 隐藏致死率，UI 应标注 */
-  damageCapUnknown?: boolean;
-  /**
-   * 官方引擎的一局样本回放摘要（includeOutcomeSamples）：按占比最高的结局取一局，
-   * 压成「谁打谁 / 掉多少血 / 谁死了」的扁平步骤表。UI 折叠展示。
-   */
-  sample?: BgSimSampleVM;
-}
-
-/** 样本回放的单步 */
-export interface BgSimSampleStepVM {
-  type: string;
-  source?: string;
-  target?: string;
-  damage?: number;
-  deaths?: string[];
-}
-
-/** 一局样本回放摘要 */
-export interface BgSimSampleVM {
-  outcome: 'won' | 'lost' | 'tied';
-  steps: BgSimSampleStepVM[];
-  /** 步骤被截断（原始动作数超过上限） */
-  truncated?: boolean;
-}
-
-/**
- * B4：模拟输入中被默认值顶替的未知项。
- * 'oppGlobalInfo' 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
- */
-export type BgSimUnknownInput =
-  'myTier' | 'myHealth' | 'myHero' | 'oppTier' | 'oppHealth' | 'oppHero' | 'oppGlobalInfo';
-
 /** 英雄选择阶段的候选行：身份 + 云端场均（字段与 BgHeroVM 的云端段同名，便于共用合并函数） */
 export interface BgHeroPickVM {
   heroCardId: string;
@@ -865,36 +797,6 @@ export interface BgVM {
   myCombatBoard?: BgBoardSnapVM;
   /** Duo 队友与对方队友的冻结盘面；缺日志证据时对应字段缺省。 */
   duoBoards?: { myTeammate?: BgDuoBoardVM; oppTeammate?: BgDuoBoardVM };
-  /**
-   * 本地战斗模拟胜率（百分比 0–100 取整）；关闭设置或数据不足时为 null/缺省。
-   * 简化估算，非完整 Bob's Buddy。
-   */
-  simResult?: BgSimResultVM | null;
-  /**
-   * 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆。
-   * 'anomaly' = 本局异常不在官方引擎白名单内（P0-2 fail-close）。
-   * 'unsupported' = 本构建根本不提供战斗模拟（Rust 版用户定案，
-   * docs/rust/00-架构与阶段.md §0.1）；此时 sim* 其余字段一律缺省。
-   */
-  simUnsupportedReason?:
-    'duo' | 'trinket' | 'dark-gift' | 'anomaly' | 'mega-windfury' | 'unsupported';
-  /**
-   * B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品（官方引擎 cardMappings 无实现）。
-   * 引擎卡表尚未就绪导致的保守 fail-close 不填——那属于「未知」，不该点名某张牌。
-   */
-  simUnsupportedTrinkets?: { cardId: string; name: string }[];
-  /**
-   * B4：本次模拟里被引擎默认值顶替的未知输入（酒馆等级→1 / 英雄生命→40 /
-   * 英雄身份→占位英雄 / 对手全局计数→全 0）。有值即说明结果带系统性偏差，UI 必须明示。
-   */
-  simUnknownInputs?: BgSimUnknownInput[];
-  /**
-   * 伤害上限所需上下文；缺省时致死率必须隐藏。
-   * partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）。
-   */
-  simContext?: { currentTurn: number; numberOfPlayersAlive: number; partial?: boolean };
-  /** 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC */
-  simTiers?: { mine: number; opp: number };
   /** 本局异常（开局进入 PLAY/SETASIDE 的异常实体） */
   anomaly?: { cardId: string; name: string };
   /** 我方已获得饰品 */
@@ -1373,8 +1275,6 @@ export interface AppSettings {
   showPlayOrder: boolean;
   /** 悬浮层模块：酒馆战棋面板 */
   showBgPanel: boolean;
-  /** 战棋本地战斗模拟（简化 Bob's Buddy 估算） */
-  showBgSim: boolean;
   /** 悬浮层模块：发现/三选助手 */
   showDiscover: boolean;
   /** 主窗口 / 悬浮层：今日会话摘要 */
@@ -1716,7 +1616,7 @@ export interface AppState {
   } | null;
 }
 
-/* ---- 自 stats / deckLibrary / arenaPickScore / bgSim 搬入的镜像类型（渲染层同样从本文件取） ---- */
+/* ---- 自 stats / deckLibrary / arenaPickScore 搬入的镜像类型（渲染层同样从本文件取） ---- */
 
 export interface MatchSummaryBucket {
   w: number;
@@ -1829,64 +1729,6 @@ export interface ArenaOfferVM {
   classWr?: number;
 }
 
-/**
- * 战棋本地战斗模拟器（简化版 Bob's Buddy）。
- * 结果仅为「估算」，非完整规则复刻；UI 须标注估算。
- *
- * 【已实现 · 简化模型】
- * - 先手：随从多者先手；数量相同则随机
- * - 攻击者：自左向右轮转；0 攻跳过；风怒同一随从连打两次，超级风怒连打四次
- * - 目标：有嘲讽则只能随机打嘲讽，否则随机打任一
- * - 顺劈：攻击时对目标两侧相邻随从造成等量溅射（剧毒/圣盾同规则；被溅射者不反击）
- * - 圣盾挡一次伤害（含剧毒），碎盾不扣血
- * - 剧毒：未被圣盾挡住且攻击力>0 时秒杀
- * - 复生：死亡后以 1 血复活一次，无圣盾
- * - 双方同时结算伤害，再处理死亡/复生；移除死者时保持相对顺序
- * - 英雄伤害（简化）：获胜方酒馆等级 + 存活随从酒馆等级之和
- *   （随从等级优先真实 techLevel，不可得时用 cost 兜底，见 Fighter.tier）
- *
- * 【明确不模拟】
- * - 亡语召唤 / 亡语效果、战吼、光环、英雄技能
- * - 磁力、免疫、潜行、复生带盾等
- * - 剧毒/毒性以外的特殊击杀、相邻受伤（狂乱/复仇等顺劈连锁同理不触发）、过载类机制
- *
- * 【结果标记】SimResult.engine 恒为 'basic'：本引擎只是估算/占位，
- * UI 应显示「估算中/估算」，精确结果由 bgSimPro（engine:'pro'）覆盖。
- */
-
-export interface SimMinion extends BgMinionTraits {
-  cardId: string;
-  atk: number;
-  health: number;
-  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
-  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  /** 毒性：首次实际伤害随从时摧毁该目标，随后失效 */
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  /** 顺劈（如穴居多头蛇）：攻击时溅射目标相邻随从 */
-  cleave?: boolean;
-  /** 超级风怒：一轮攻击 4 次 */
-  megaWindfury?: boolean;
-  /** 真实酒馆等级（tracker 从战棋快照填充）；估算英雄伤害时优先于 cost */
-  techLevel?: number;
-  /**
-   * 酒馆等级兜底：引擎用其估算英雄伤害。
-   * 真实 techLevel 不可得时由调用方填入 cost。
-   */
-  cost?: number;
-  /**
-   * 附加效果 cardId（磁力 / 临时亡语等）。
-   * pro 引擎映射为 BoardEntity.enchantments；basic 忽略。
-   */
-  enchantCardIds?: string[];
-  /** B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃 */
-  enchantScriptNums?: number[];
-}
-
 /* ---------------- 共享基础形状（E-08 / E-14；追加于文件末尾，避免移动既有声明） ---------------- */
 
 /** 段位徽章（标准 / 狂野各一份）：league 段位、stars 星数、legend 传奇名次；只在侧车读到时填 */
@@ -1903,7 +1745,7 @@ export interface RankDetail {
 }
 
 /**
- * 战棋随从的战斗特征（MatchBgCombatMinion / BgBoardCardVM / SimMinion 的公共部分）。
+ * 战棋随从的战斗特征（MatchBgCombatMinion / BgBoardCardVM 的公共部分）。
  * 身材（atk / health）与名字按各形状自行声明（可选性不同），这里只收共同的可选字段。
  */
 export interface BgMinionTraits {

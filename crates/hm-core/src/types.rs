@@ -1265,9 +1265,9 @@ contract! {
 /* ═════════════════════════ 酒馆战棋 ═════════════════════════ */
 
 contract! {
-    /// 战棋随从的战斗特征（`MatchBgCombatMinion` / `BgBoardCardVM` / `SimMinion` 的公共部分）。
+    /// 战棋随从的战斗特征（`MatchBgCombatMinion` / `BgBoardCardVM` 的公共部分；`SimMinion` 随 D-5 删除）。
     ///
-    /// TS 里这三个形状 `extends BgMinionTraits` 并**逐字重复**声明了同名字段
+    /// TS 里这些形状 `extends BgMinionTraits` 并**逐字重复**声明了同名字段
     /// （见 types.ts 的 `TODO(E-14)`）；Rust 侧一律平铺，重复声明自然消失。
     pub struct BgMinionTraits {
         /// 酒馆等级兜底：真实 techLevel 不可得时用 cost 估算英雄伤害
@@ -1435,202 +1435,12 @@ contract! {
     }
 }
 
-/// `BgSimResultVM.engine`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimEngine {
-    #[serde(rename = "pro")]
-    Pro,
-    #[serde(rename = "basic")]
-    Basic,
-}
-
-/// `BgSimResultVM.damageRangeKind`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum DamageRangeKind {
-    #[serde(rename = "min-max")]
-    MinMax,
-    #[serde(rename = "p10-p90")]
-    P10P90,
-}
-
-/// `BgSimSampleVM.outcome`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimOutcome {
-    #[default]
-    #[serde(rename = "won")]
-    Won,
-    #[serde(rename = "lost")]
-    Lost,
-    #[serde(rename = "tied")]
-    Tied,
-}
-
 contract! {
-    /// 样本回放的单步。
-    pub struct BgSimSampleStepVM {
-        #[serde(rename = "type")]
-        pub step_type: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub source: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub target: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub deaths: Option<Vec<String>>,
-    }
-}
-
-contract! {
-    /// 一局样本回放摘要。
-    pub struct BgSimSampleVM {
-        pub outcome: BgSimOutcome,
-        pub steps: Vec<BgSimSampleStepVM>,
-        /// 步骤被截断（原始动作数超过上限）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub truncated: Option<bool>,
-    }
-}
-
-contract! {
-    /// 战棋模拟展示摘要；伤害/致死字段仅在上下文可靠时出现。
-    ///
-    /// **本项目不移植战斗模拟**（用户定案，规格 §0.1）：`simulate-bg-battle` 固定返回
-    /// `{ ok: false, error: 'unsupported' }`。此形状保留只为契约完整——旧战绩里可能存着
-    /// 由 TS 版写下的结果，读回来不能丢字段。
-    pub struct BgSimResultVM {
-        /// 胜率百分比 0–100
-        pub win: f64,
-        pub tie: f64,
-        pub loss: f64,
-        /// 本次结果实际完成的模拟局数；Electron 引擎填写，Tauri 不支持模拟时缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub iterations: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub unknown: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub engine: Option<BgSimEngine>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cards_fetched_at: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cards_stale: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub min_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub max_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub min_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub max_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage_range_kind: Option<DamageRangeKind>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub lethal_for: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub lethal_against: Option<f64>,
-        /// 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
-        /// 存在乐观偏差（P3-31）。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub trinkets_unknown: Option<bool>,
-        /// 最优站位：原输入 mine 的下标排列；缺省表示未搜索
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub best_mine: Option<Vec<i64>>,
-        /// B3：bestMine 是**启发式**结果，UI 必须说明排序仅供参考
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub best_mine_heuristic: Option<bool>,
-        /// B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub pro_fallback: Option<bool>,
-        /// B-08：伤害上限口径未知（英雄生命不全）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage_cap_unknown: Option<bool>,
-        /// 官方引擎的一局样本回放摘要
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sample: Option<BgSimSampleVM>,
-    }
-}
-
-/// B4：模拟输入中被默认值顶替的未知项。
-///
-/// `'oppGlobalInfo'` 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimUnknownInput {
-    #[serde(rename = "myTier")]
-    MyTier,
-    #[serde(rename = "myHealth")]
-    MyHealth,
-    #[serde(rename = "myHero")]
-    MyHero,
-    #[serde(rename = "oppTier")]
-    OppTier,
-    #[serde(rename = "oppHealth")]
-    OppHealth,
-    #[serde(rename = "oppHero")]
-    OppHero,
-    #[serde(rename = "oppGlobalInfo")]
-    OppGlobalInfo,
-}
-
-/// `BgVM.simUnsupportedReason`：当前模拟器不能可靠覆盖的模式。
-///
-/// 本项目恒为 [`Unsupported`](Self::Unsupported)：战斗模拟不移植（规格 §0.1）。
-/// 另外五个值是 TS 版的判定结果，读旧战绩 / 旧缓存时还会遇到，故整份保留。
-///
-/// **契约**：`'unsupported'` 是 Rust 版新加的取值，与 `src/shared/types.ts` 的联合、
-/// `src/shared/overlay/bg.ts` 的 `SIM_UNSUPPORTED_REASONS` 白名单与
-/// `locales/{zh-CN,en-US}.json` 的 `bg.simUnsupported.unsupported` 一致。
-/// 渲染层的模拟交互（重算 / 战斗工具 / 盘面导入导出）已随 TD-06 删除，只剩 fail-close 提示。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimUnsupportedReason {
-    #[serde(rename = "duo")]
-    Duo,
-    #[serde(rename = "trinket")]
-    Trinket,
-    #[serde(rename = "dark-gift")]
-    DarkGift,
-    #[serde(rename = "anomaly")]
-    Anomaly,
-    #[serde(rename = "mega-windfury")]
-    MegaWindfury,
-    /// 本构建不提供战斗模拟（用户定案，规格 §0.1）
-    #[serde(rename = "unsupported")]
-    Unsupported,
-}
-
-contract! {
-    /// 卡牌身份对（`BgVM.simUnsupportedTrinkets` / `myTrinkets` / `triplesNear` /
-    /// `anomaly` / `BgHeroVM.trinkets` 共用的 `{ cardId, name }` 内联对象）。
+    /// 卡牌身份对（`BgVM.myTrinkets` / `triplesNear` / `anomaly` / `BgHeroVM.trinkets`
+    /// 共用的 `{ cardId, name }` 内联对象）。
     pub struct BgCardRefVM {
         pub card_id: String,
         pub name: String,
-    }
-}
-
-contract! {
-    /// 伤害上限所需上下文（`BgVM.simContext`）。
-    pub struct BgSimContextVM {
-        pub current_turn: i64,
-        pub number_of_players_alive: i64,
-        /// partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub partial: Option<bool>,
-    }
-}
-
-contract! {
-    /// 模拟用酒馆等级（`BgVM.simTiers`）。
-    pub struct BgSimTiersVM {
-        pub mine: i64,
-        pub opp: i64,
     }
 }
 
@@ -1758,25 +1568,6 @@ contract! {
         /// Duo 队友与对方队友的冻结盘面
         #[serde(skip_serializing_if = "Option::is_none")]
         pub duo_boards: Option<BgDuoBoardsVM>,
-        /// 本地战斗模拟胜率。TS 是 `BgSimResultVM | null` **且可选**；
-        /// 本项目不移植模拟，恒为缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_result: Option<BgSimResultVM>,
-        /// 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unsupported_reason: Option<BgSimUnsupportedReason>,
-        /// B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unsupported_trinkets: Option<Vec<BgCardRefVM>>,
-        /// B4：本次模拟里被引擎默认值顶替的未知输入
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unknown_inputs: Option<Vec<BgSimUnknownInput>>,
-        /// 伤害上限所需上下文；缺省时致死率必须隐藏
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_context: Option<BgSimContextVM>,
-        /// 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_tiers: Option<BgSimTiersVM>,
         /// 本局异常（开局进入 PLAY/SETASIDE 的异常实体）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub anomaly: Option<BgCardRefVM>,
@@ -2998,8 +2789,6 @@ contract_custom_default! {
         pub show_play_order: bool,
         /// 悬浮层模块：酒馆战棋面板
         pub show_bg_panel: bool,
-        /// 战棋本地战斗模拟（简化 Bob's Buddy 估算）
-        pub show_bg_sim: bool,
         /// 悬浮层模块：发现/三选助手
         pub show_discover: bool,
         /// 主窗口 / 悬浮层：今日会话摘要
@@ -3205,7 +2994,6 @@ impl Default for AppSettings {
             show_effects: false,
             show_play_order: false,
             show_bg_panel: true,
-            show_bg_sim: true,
             show_discover: false,
             show_session: true,
             auto_detect_deck: true,
@@ -3650,52 +3438,6 @@ contract! {
         /// 职业平均入组胜率 0–100（Firestone class overview）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub class_wr: Option<f64>,
-    }
-}
-
-contract! {
-    /// 战棋本地战斗模拟器的输入随从（`extends BgMinionTraits`，父字段平铺）。
-    ///
-    /// **本项目不移植战斗模拟**（用户定案）；形状保留只为契约完整。
-    pub struct SimMinion {
-        // ── BgMinionTraits ──
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub poisonous: Option<bool>,
-        /// 毒性：首次实际伤害随从时摧毁该目标，随后失效
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub reborn: Option<bool>,
-        /// 顺劈（如穴居多头蛇）：攻击时溅射目标相邻随从
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cleave: Option<bool>,
-        /// 超级风怒：一轮攻击 4 次
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mega_windfury: Option<bool>,
-        /// 真实酒馆等级（tracker 从战棋快照填充）；估算英雄伤害时优先于 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        /// 酒馆等级兜底：真实 techLevel 不可得时由调用方填入 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-        // ── 自有字段 ──
-        pub card_id: String,
-        pub atk: i64,
-        pub health: i64,
-        /// 附加效果 cardId（磁力 / 临时亡语等）。pro 引擎映射为 BoardEntity.enchantments
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
     }
 }
 

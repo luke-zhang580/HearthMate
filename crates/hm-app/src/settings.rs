@@ -127,7 +127,6 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("showEffects", SettingKind::Bool),
     ("showPlayOrder", SettingKind::Bool),
     ("showBgPanel", SettingKind::Bool),
-    ("showBgSim", SettingKind::Bool),
     ("showDiscover", SettingKind::Bool),
     ("showSession", SettingKind::Bool),
     ("autoDetectDeck", SettingKind::Bool),
@@ -863,12 +862,25 @@ pub fn read_settings_version(raw: &Map<String, Value>) -> i64 {
     }
 }
 
-/// 版本高于当前时保留的未知键（TS `collectUnknownSettings`）。
+/// 已退役的设置键：读盘时丢弃，**不**当「未知键」原样写回（R2 / D-14 的例外）。
+///
+/// D-14 让同版本的未知键原样保留，好让新构建加的键经得起「回退旧构建 → 保存」；但本构建
+/// 主动删掉的键也会因此永远留在 settings.json 里。退役键不升版本号（升了也挡不住：旧构建在
+/// future 模式下照样把它写回来），而是在这里点名。只追加、不移除——退役是单向的。
+///
+/// - `showBgSim`：战棋战斗胜率估算开关。模拟不移植（ROADMAP R1），D-5（2026-09-23）连同
+///   `BgVM.sim*` 契约一并删除。
+pub const RETIRED_SETTING_KEYS: &[&str] = &["showBgSim"];
+
+/// 版本高于当前时保留的未知键（TS `collectUnknownSettings`）；[`RETIRED_SETTING_KEYS`] 一律不留。
 #[must_use]
 pub fn collect_unknown_settings(raw: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     for (k, v) in raw {
-        if k == "settingsVersion" || setting_kind(k).is_some() {
+        if k == "settingsVersion"
+            || setting_kind(k).is_some()
+            || RETIRED_SETTING_KEYS.contains(&k.as_str())
+        {
             continue;
         }
         out.insert(k.clone(), v.clone());
@@ -2464,6 +2476,48 @@ mod tests {
             s.redacted().get("keyFromANewerBuild").is_none(),
             "未知键不下发给渲染层"
         );
+    }
+
+    /// D-5（R2）：旧 settings.json 里的 `showBgSim` 照常读得进来——不影响其余键、不下发给渲染层，
+    /// 而且下一次保存**不**把它当同版本未知键写回（D-14 的例外，见 `RETIRED_SETTING_KEYS`）。
+    /// 老 v1 文件与 future 版本文件同样丢弃。
+    #[test]
+    fn retired_show_bg_sim_is_read_then_dropped() {
+        for version in [None, Some(super::CURRENT_SETTINGS_VERSION), Some(99)] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("settings.json");
+            let mut body = json!({
+                "lang": "en-US",
+                "showBgSim": false,
+                "showBgPanel": false,
+                "keyFromANewerBuild": 1,
+            });
+            if let Some(v) = version {
+                body["settingsVersion"] = json!(v);
+            }
+            std::fs::write(&file, body.to_string()).expect("写");
+            let mut s = store_in(dir.path());
+            assert!(!s.read_failed(), "{version:?}：旧文件照常读");
+            assert_eq!(s.text("lang"), "en-US", "{version:?}：其余键不受影响");
+            assert!(!s.flag("showBgPanel"), "{version:?}：用户的 false 保留");
+            assert!(
+                !s.raw().contains_key("showBgSim"),
+                "{version:?}：不进内存设置"
+            );
+            assert!(
+                s.redacted().get("showBgSim").is_none(),
+                "{version:?}：不下发给渲染层"
+            );
+            s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+            assert!(v.get("showBgSim").is_none(), "{version:?}：保存后不写回");
+            assert_eq!(
+                v["keyFromANewerBuild"],
+                json!(1),
+                "{version:?}：别的未知键照旧保留"
+            );
+        }
     }
 
     /// 数凭据后端写入次数的 [`FileSecretStore`] 包装（AR-11）。
