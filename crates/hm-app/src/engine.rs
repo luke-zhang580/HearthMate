@@ -154,6 +154,34 @@ pub fn push_arena_event_bounded(
     dropped
 }
 
+/// 战绩入投递队列（A1-02）。
+///
+/// 追赶失败后整段重放（[`Engine::restart_power_catchup`]）会把首轮已投、还没被定时 drain
+/// 带走的同一局再投一次：追赶投出的记录若与队列里一条**追赶**记录 `sourceKey` 相同，
+/// 原位替换而不是追加（重放那条与首轮逐位同构，替换只是去掉重复）。实时记录与没有
+/// `sourceKey` 的记录照旧追加；满 [`MATCH_QUEUE_MAX`] 丢最旧的。
+pub fn push_match_deduped(
+    queue: &mut Vec<(MatchRecord, bool)>,
+    record: MatchRecord,
+    catchup: bool,
+) {
+    if catchup {
+        if let Some(key) = record.source_key.as_deref().filter(|k| !k.is_empty()) {
+            if let Some(slot) = queue
+                .iter_mut()
+                .find(|(r, c)| *c && r.source_key.as_deref() == Some(key))
+            {
+                *slot = (record, catchup);
+                return;
+            }
+        }
+    }
+    if queue.len() >= MATCH_QUEUE_MAX {
+        queue.remove(0);
+    }
+    queue.push((record, catchup));
+}
+
 /// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
 ///
 /// 十一个可选职业各一遍；中立没有奥秘，不进表。多出来的职业（真有奥秘的只有四五个）
@@ -313,6 +341,8 @@ pub struct Engine {
     /// （`data/rules` 六份 JSON 共 124 KiB，解析后的只读表多一份可接受）。
     rules: Arc<RuleSet>,
     arena: ArenaLogParser,
+    /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
+    local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
     cards: Arc<hm_data::cards::CardsDb>,
     cards_locale: String,
@@ -412,6 +442,20 @@ impl Engine {
     ///   逐份留痕进日志——**不 panic，也不用半份表**。
     #[must_use]
     pub fn new(cards: Arc<hm_data::cards::CardsDb>, locale: &str, rules_dir: &Path) -> Self {
+        Self::with_local_tz(cards, locale, rules_dir, hm_data::clock::LocalTz::System)
+    }
+
+    /// 同 [`Engine::new`]，但本地时区由调用方给出（A1-06 / B1-14：测试注入 `LocalTz::Fixed`）。
+    ///
+    /// 这一份偏移贯穿 Tracker、竞技场解析器，并经 [`Engine::local_offset`] 交给
+    /// `watcher`（tail 归并 / 追赶交错的墙钟帧换算），保证三处同源。
+    #[must_use]
+    pub fn with_local_tz(
+        cards: Arc<hm_data::cards::CardsDb>,
+        locale: &str,
+        rules_dir: &Path,
+        tz: hm_data::clock::LocalTz,
+    ) -> Self {
         let signals = Arc::new(Signals::default());
         let decks = Arc::new(Mutex::new(DecksLogParser::new()));
         let deck_block_sink = Arc::new(Mutex::new(Vec::new()));
@@ -449,7 +493,7 @@ impl Engine {
         let mut tracker = tracker;
         // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
         // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
-        let local_offset = hm_data::clock::LocalTz::System.local_offset();
+        let local_offset = tz.local_offset();
         tracker.local_offset = local_offset.clone();
         // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
         tracker.log_anchor = Box::new(move |_key| anchor_read.lock().map(|v| *v).unwrap_or(0));
@@ -458,10 +502,7 @@ impl Engine {
         });
         tracker.on_match = Box::new(move |record, catchup| {
             if let Ok(mut q) = match_sig.matches.lock() {
-                if q.len() >= MATCH_QUEUE_MAX {
-                    q.remove(0);
-                }
-                q.push((record, catchup));
+                push_match_deduped(&mut q, record, catchup);
             }
         });
 
@@ -471,7 +512,8 @@ impl Engine {
             decks,
             deck_block_sink,
             rules,
-            arena: ArenaLogParser::new().with_local_offset(local_offset),
+            arena: ArenaLogParser::new().with_local_offset(local_offset.clone()),
+            local_offset,
             loading: LoadingScreenParser::new(),
             cards,
             cards_locale: locale.to_string(),
@@ -551,6 +593,13 @@ impl Engine {
         self.tracker.archetypes = Some(archetypes);
     }
 
+    /// 本地偏移：watcher 的 tail 归并与追赶交错用它把 mtime 锚点换进墙钟帧（CR-03），
+    /// 与 Tracker / 竞技场解析器同一份（A1-06 / B1-14）。
+    #[must_use]
+    pub fn local_offset(&self) -> &hm_core::log::time::LocalOffset {
+        &self.local_offset
+    }
+
     /// 共享卡库句柄（命令层用）。
     #[must_use]
     pub fn cards(&self) -> Arc<hm_data::cards::CardsDb> {
@@ -601,6 +650,11 @@ impl Engine {
         }
         self.tracker.feed_power_events(&events, catchup, false);
         self.arm_timers();
+    }
+
+    /// watcher 预扫回放区间得出的追赶起始日（B1-08 / A1-01 ②）；在首批追赶行之前调。
+    pub fn set_catchup_day_hint(&mut self, hint: Option<hm_core::log::time::CatchupDayHint>) {
+        self.tracker.set_catchup_day_hint(hint);
     }
 
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
@@ -691,6 +745,22 @@ impl Engine {
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
         self.tracker.reset_session(key);
+    }
+
+    /// 冷启动 Power 追赶回放中途读失败、下一拍整段重放之前（A1-02）：
+    /// 清 Power / Decks 解析器（Decks 行由 watcher 整份放回、重放时再喂），并作废 Tracker 的
+    /// 追赶状态（[`Tracker::restart_power_catchup`]）。首轮已投、未落库的同一局在投递队列里
+    /// 按 `sourceKey` 去重（[`push_match_deduped`]）；已落库的由 `append_unique` 合并——
+    /// 两者都要求重放出的 ts 与首轮一致，这正是清游标的目的。
+    pub fn restart_power_catchup(&mut self) {
+        if let Ok(mut p) = self.power.lock() {
+            p.reset();
+        }
+        if let Ok(mut p) = self.decks.lock() {
+            p.reset();
+        }
+        self.tracker.restart_power_catchup();
+        self.arm_timers();
     }
 
     /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
@@ -1293,6 +1363,78 @@ mod tests {
             e.tracker().cs.game.result.is_none(),
             "中间那次离场必须触发清场"
         );
+    }
+
+    /// A1-02：追赶首轮投出的战绩还在投递队列里（定时 drain 还没带走）时回放读失败、整段重放：
+    /// `restart_power_catchup` 之后同一局只留一条，ts 与首轮逐位相同（本地 21:41:38.948）。
+    /// 旧行为只清解析器：Tracker 的日期游标停在失败点 22:40，重放出的同一局 ts 被钳过去，
+    /// 队列里两条、落库走碰撞键复制。
+    #[test]
+    fn catchup_retry_requeues_the_same_record_once() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let mut lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        for l in [
+            "D 22:30:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 22:30:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            "D 22:30:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+            "D 22:40:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=3",
+        ] {
+            lines.push(l.to_string());
+        }
+        let mut e = engine();
+        // 墙钟帧 2026-09-10 00:00；系统时区不定，期望值经引擎自己的偏移换回 epoch
+        const WALL_0910: i64 = 1_788_998_400_000;
+        let tz = e.tracker().local_offset.clone();
+        let mtime = tz.from_wall(WALL_0910 + (22 * 60 + 41) * 60_000);
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            mtime,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        let feed_all = |e: &mut Engine| {
+            for chunk in lines.chunks(500) {
+                e.feed_power(chunk, true);
+            }
+        };
+        feed_all(&mut e);
+        e.restart_power_catchup();
+        feed_all(&mut e);
+        e.finish_power_catchup();
+        let matches = e.take_matches();
+        assert_eq!(matches.len(), 1, "同一局只留一条：{matches:?}");
+        assert!(matches[0].1, "追赶记录");
+        assert_eq!(
+            matches[0].0.ts,
+            tz.from_wall(WALL_0910 + ((21 * 60 + 41) * 60 + 38) * 1000 + 948),
+            "重放 ts 与首轮一致（未被失败点水位钳住）"
+        );
+    }
+
+    /// 队列去重只认「追赶 × 同 sourceKey」：实时记录与无 sourceKey 的记录照旧追加。
+    #[test]
+    fn match_queue_dedupes_only_catchup_records_with_source_key() {
+        use hm_core::types::MatchRecord;
+        let rec = |key: Option<&str>, ts: i64| MatchRecord {
+            source_key: key.map(str::to_owned),
+            ts,
+            ..MatchRecord::default()
+        };
+        let mut q = Vec::new();
+        super::push_match_deduped(&mut q, rec(Some("k"), 1), true);
+        super::push_match_deduped(&mut q, rec(Some("k"), 2), true);
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].0.ts, 2, "原位替换成重放那条");
+        super::push_match_deduped(&mut q, rec(Some("k"), 3), false);
+        super::push_match_deduped(&mut q, rec(None, 4), true);
+        super::push_match_deduped(&mut q, rec(None, 5), true);
+        assert_eq!(q.len(), 4);
     }
 
     #[test]

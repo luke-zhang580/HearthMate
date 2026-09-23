@@ -18,7 +18,11 @@
 //! [`crate::log::time::anchored_log_time_ms`]（A1-09：该函数必须显式收时区，不再有 UTC 特化版）。
 
 use crate::collate::compare_card_name;
-use crate::log::time::{anchored_log_time_ms, log_time_of_day_ms, session_day_start_ms};
+use crate::log::arena::parse_hearthstone_session_dir_start_ms;
+use crate::log::time::{
+    anchored_log_time_ms, cursor_first_line_day, day_start_ms, log_time_of_day_ms,
+    session_day_start_ms,
+};
 use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
 
 use super::Tracker;
@@ -39,12 +43,14 @@ pub fn match_source_key(session_key: &str, log_time: &str) -> String {
 
 impl Tracker {
     /// 行内时间 → 绝对毫秒（TS `logTimestamp`，L7）。
+    ///
+    /// 追赶行走 [`crate::log::time::LogDayCursor`]，**全程在墙钟帧**：起始日是目录名日期零点、
+    /// 上限是 `to_wall(mtime)`，出口逐条 `from_wall`（B1-07；与竞技场解析器同构）。
     pub(crate) fn log_timestamp(&mut self, log_time: Option<&str>) -> Option<i64> {
         let tod = log_time_of_day_ms(log_time)?;
         if self.catchup {
             if !self.log_day_cursor.active() {
-                let start = self.catchup_start_day_ms();
-                self.log_day_cursor.reset(start);
+                self.init_catchup_cursor(tod);
             }
             if self.log_day_cursor.active() {
                 let limit = if self.log_session_anchor_ts != 0 {
@@ -52,7 +58,10 @@ impl Tracker {
                 } else {
                     self.now_ms()
                 };
-                return Some(self.log_day_cursor.resolve(tod, limit));
+                let wall = self
+                    .log_day_cursor
+                    .resolve(tod, self.local_offset.to_wall(limit));
+                return Some(self.local_offset.from_wall(wall));
             }
         }
         let anchor = if self.catchup {
@@ -66,8 +75,30 @@ impl Tracker {
         anchored_log_time_ms(tod, anchor, &self.local_offset)
     }
 
-    /// 追赶基准日（TS `catchupStartDayMs`）：会话首日**本地** 00:00 的 epoch。
-    fn catchup_start_day_ms(&self) -> i64 {
+    /// 追赶游标初始化（首个带时间的追赶事件到达时，`first_tod` 是它的日内毫秒）。
+    ///
+    /// 两个来源取**更晚**的首行日期（只往后挪，与竞技场 P2-13 同口径）：
+    /// 1. 会话目录名（[`Tracker::catchup_session_start_wall`]）：日期 + 完整启动时刻作首行参照（A1-01 ①）；
+    /// 2. watcher 预扫的文件尾锚定（[`Tracker::catchup_day_hint`]，A1-01 ② / B1-08）：
+    ///    会话跨多日、或 Power.log 超 64 MiB 从会话中途起放时，只有它知道首行在哪一天。
+    fn init_catchup_cursor(&mut self, first_tod: i64) {
+        let (day, reference) = self.catchup_session_start_wall();
+        self.log_day_cursor.reset_with_reference(day, reference);
+        if let Some(hint) = self.catchup_day_hint {
+            let base = cursor_first_line_day(day, reference, first_tod);
+            let hinted = cursor_first_line_day(hint.day_ms, hint.first_tod_ms, first_tod);
+            if hinted > base {
+                self.log_day_cursor
+                    .reset_with_reference(hint.day_ms, hint.first_tod_ms);
+            }
+        }
+    }
+
+    /// 会话起点（TS `catchupStartDayMs` 的扩展）：`(起始日零点, 首行参照时刻)`，**墙钟帧**。
+    ///
+    /// 目录名 `Hearthstone_YYYY_MM_DD_HH_MM_SS` 是本地墙钟：日期即起始日、时分秒即参照；
+    /// 只有日期时无参照；目录名没有日期时回落「mtime 所在的本地日」（无参照）。
+    fn catchup_session_start_wall(&self) -> (i64, i64) {
         if !self.log_session_key.is_empty() {
             let base = self
                 .log_session_key
@@ -75,19 +106,29 @@ impl Tracker {
                 .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or(&self.log_session_key);
-            // 目录名日期是**本地**日历日：换成本地 00:00 的 epoch，游标才能与
-            // 本地时刻相加（CR-02：按 UTC 折日时 UTC+8 下偏 +8 h 后被钳成 mtime）
+            let start = parse_hearthstone_session_dir_start_ms(base);
+            if start > 0 {
+                let day = day_start_ms(start);
+                return (day, start - day);
+            }
             let from_dir = session_day_start_ms(base);
             if from_dir != 0 {
-                return self.local_offset.from_wall(from_dir);
+                return (from_dir, -1);
             }
         }
         if self.log_session_anchor_ts != 0 {
-            self.local_offset
-                .local_day_start_ms(self.log_session_anchor_ts)
+            (
+                day_start_ms(self.local_offset.to_wall(self.log_session_anchor_ts)),
+                -1,
+            )
         } else {
-            0
+            (0, -1)
         }
+    }
+
+    /// 注入 watcher 预扫得出的追赶起始日（见 [`Tracker::catchup_day_hint`]）。
+    pub fn set_catchup_day_hint(&mut self, hint: Option<crate::log::time::CatchupDayHint>) {
+        self.catchup_day_hint = hint;
     }
 
     /// 把已打牌表转成战绩条目（TS `playedList`）。

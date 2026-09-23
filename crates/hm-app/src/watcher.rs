@@ -387,6 +387,13 @@ impl LogWatcher {
         }
     }
 
+    /// 注入本地偏移（测试用；生产在 `init_session` 里从引擎取同一份，A1-06 / B1-14）。
+    #[must_use]
+    pub fn with_tz(mut self, tz: LocalOffset) -> Self {
+        self.tz = tz;
+        self
+    }
+
     /// 当前会话目录（状态页的 `hs.logsDir` 来源）。
     #[must_use]
     pub fn session_dir(&self) -> Option<&Path> {
@@ -531,10 +538,14 @@ impl LogWatcher {
         if let Some(ctx) = app.try_state::<AppContext>() {
             ctx.stores().cancel_arena_contains();
         }
-        with_engine(app, |e| {
+        if let Some(tz) = with_engine(app, |e| {
             e.disarm_detach();
             e.reset_session(&key, power_anchor, arena_anchor);
-        });
+            e.local_offset().clone()
+        }) {
+            // tail 归并 / 追赶交错与 Tracker、竞技场解析器同一份偏移（A1-06 / B1-14）
+            self.tz = tz;
+        }
         ctx_set_logs_dir(app, Some(key));
         crate::app::broadcast(app);
     }
@@ -584,23 +595,24 @@ impl LogWatcher {
         let power_lines = self.tail(POWER).read_new();
         let truncated = self.tails.iter().any(TailState::truncated);
         let pa = self.tails[POWER].anchor_ms;
-        // 归并只比先后：锚点在墙钟帧里折日（CR-03）；`set_log_anchor` 仍给 epoch
-        let (pw, lw, dw) = (
-            self.tz.anchor_to_wall(pa),
-            self.tz.anchor_to_wall(self.tails[LOADING].anchor_ms),
-            self.tz.anchor_to_wall(self.tails[DECKS].anchor_ms),
-        );
         if self.tails.iter().any(TailState::grew) {
             self.last_growth_at = crate::logging::now_ms();
         }
         let watcher_error = self.ingest_error();
 
-        let batches = tail::interleave_decks_into_batches(
-            &tail::merge_lines_by_time(&power_lines, &loading_lines, pw, lw),
-            &decks_lines,
-            dw,
-            pw,
-            lw,
+        // `set_log_anchor` 仍给 epoch；归并在墙钟帧里折日（CR-03，见 `merge_poll_batches`）
+        let batches = merge_poll_batches(
+            &self.tz,
+            PollLines {
+                power: &power_lines,
+                loading: &loading_lines,
+                decks: &decks_lines,
+            },
+            [
+                pa,
+                self.tails[LOADING].anchor_ms,
+                self.tails[DECKS].anchor_ms,
+            ],
         );
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
             // 无新行：仅在故障文案变化时才广播
@@ -808,16 +820,20 @@ impl LogWatcher {
         power_anchor: i64,
     ) -> Result<u64, CatchupError> {
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
-        let decks_anchor = self.tz.anchor_to_wall(self.pending_decks_anchor);
-        let power_wall = self.tz.anchor_to_wall(power_anchor);
+        let tz = self.tz.clone();
         let result = replay_power_stream(
             file,
-            start,
-            end,
+            ReplayRange { start, end },
             &mut decks,
-            decks_anchor,
-            power_wall,
+            ReplayClock {
+                tz: &tz,
+                decks_anchor: self.pending_decks_anchor,
+                power_anchor,
+            },
             &mut |out| match out {
+                ReplayOut::DayHint(hint) => {
+                    with_engine(app, |e| e.set_catchup_day_hint(hint));
+                }
                 ReplayOut::Batches(batches) => {
                     with_engine(app, |e| {
                         e.set_log_anchor(power_anchor);
@@ -835,9 +851,10 @@ impl LogWatcher {
         )
         .await;
         if result.is_err() {
-            // CR-07：Decks 整份放回、解析器清掉已回放的半截状态，下次从头重试
+            // CR-07：Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
+            // （日期游标、在途对局）一起作废，重放才与首轮逐位同构
             self.pending_decks = decks;
-            with_engine(app, crate::engine::Engine::reset_parsers);
+            with_engine(app, crate::engine::Engine::restart_power_catchup);
         }
         result
     }
@@ -922,11 +939,59 @@ impl LogWatcher {
     }
 }
 
-/// [`replay_power_stream`] 的出口：一块插好 Decks 的批次，或收尾补发的剩余 Decks 行。
+/// [`replay_power_stream`] 的出口：预扫得出的追赶起始日（最先发出、只发一次）、
+/// 一块插好 Decks 的批次，或收尾补发的剩余 Decks 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayOut {
+    /// 文件尾锚定的首行日期（B1-08 / A1-01 ②），交给 `Engine::set_catchup_day_hint`。
+    DayHint(Option<hm_core::log::time::CatchupDayHint>),
     Batches(Vec<LineBatch>),
     RestDecks(Vec<String>),
+}
+
+/// [`replay_power_stream`] 的字节区间 `[start, end)`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// [`replay_power_stream`] 的时钟：本地偏移 + 两个 **epoch** 锚点（Decks.log / Power.log 的 mtime）。
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayClock<'a> {
+    pub tz: &'a LocalOffset,
+    pub decks_anchor: i64,
+    pub power_anchor: i64,
+}
+
+/// 一拍读出的三路行（Arena 不参与归并）。
+#[derive(Debug, Clone, Copy)]
+pub struct PollLines<'a> {
+    pub power: &'a [String],
+    pub loading: &'a [String],
+    pub decks: &'a [String],
+}
+
+/// 一拍的跨文件归并（实时轮询与 `--replay` 共用）：Power × Loading 按日志时间归并，
+/// 再把 Decks 行按时间插进去。
+///
+/// `anchors` 是 `[Power, Loading, Decks]` 的 **epoch** mtime；行内时刻是本地墙钟，所以这里先按
+/// `tz` 换进墙钟帧再折日（CR-03）。换帧收在本函数里（B1-14）：以前三处调用点各自换，
+/// `LogWatcher` / `replay_log_file` 的时区又不可注入，删掉换帧全套测试照绿。
+#[must_use]
+pub fn merge_poll_batches(
+    tz: &LocalOffset,
+    lines: PollLines<'_>,
+    anchors: [i64; 3],
+) -> Vec<LineBatch> {
+    let [pw, lw, dw] = anchors.map(|a| tz.anchor_to_wall(a));
+    tail::interleave_decks_into_batches(
+        &tail::merge_lines_by_time(lines.power, lines.loading, pw, lw),
+        lines.decks,
+        dw,
+        pw,
+        lw,
+    )
 }
 
 /// 追赶回放的 IO 驱动（与 `AppHandle` 解耦，便于用失败读者测试）：`[start, end)` 按 64 KiB
@@ -935,29 +1000,29 @@ pub enum ReplayOut {
 /// `decks` 进来是整份存量 Decks 行；成功返回时已全部发出（清空），**读失败时整份放回**，
 /// 调用方重置解析器后从头重试（CR-07）。
 ///
-/// 有 Decks 要插时先预扫一遍 `[start, end)` 数 Power 行的跨日回退（CR-03），
-/// 让 Power 与 Decks 走同一套「文件尾锚定 + 前向展开」。两个锚点都须已在墙钟帧。
-#[allow(clippy::too_many_arguments)]
+/// 先预扫一遍 `[start, end)` 数 Power 行的跨日回退（CR-03）：Decks 交错与 Tracker 的追赶
+/// 起始日（[`ReplayOut::DayHint`]，B1-08）走同一套「文件尾锚定 + 前向展开」——以前只在
+/// 有 Decks 时才预扫，Tracker 从目录名日期起算，跨多日 / 中途起放时整体早 1–N 天（A1-01）。
+/// 两个锚点传 **epoch**（mtime），这里按 `clock.tz` 换进墙钟帧（CR-03 / B1-14：换帧收在
+/// 本函数里，`Fixed(480)` 的用例才守得住它）。
 pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
-    start: u64,
-    end: u64,
+    range: ReplayRange,
     decks: &mut Vec<String>,
-    decks_anchor: i64,
-    power_anchor: i64,
+    clock: ReplayClock<'_>,
     feed: &mut (dyn FnMut(ReplayOut) + Send),
     on_chunk: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CatchupError> {
-    let power_scan = if decks.is_empty() {
-        None
-    } else {
-        Some(scan_power_rollbacks(reader, start, end).await?)
-    };
+    let ReplayRange { start, end } = range;
+    let decks_anchor = clock.tz.anchor_to_wall(clock.decks_anchor);
+    let power_anchor = clock.tz.anchor_to_wall(clock.power_anchor);
+    let power_scan = scan_power_rollbacks(reader, start, end).await?;
+    feed(ReplayOut::DayHint(power_scan.day_hint(power_anchor)));
     let mut interleave = tail::CatchupDeckInterleave::new(
         std::mem::take(decks),
         decks_anchor,
         power_anchor,
-        power_scan.as_ref(),
+        Some(&power_scan),
     );
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
@@ -1123,19 +1188,16 @@ pub fn replay_log_file(
     if !arena_lines.is_empty() {
         engine.feed_arena(&arena_lines, true, crate::logging::now_ms());
     }
-    // 与实时轮询同一口径：锚点换进墙钟帧再归并（CR-03）
-    let tz = hm_data::clock::LocalTz::System.local_offset();
-    let (pw, lw, dw) = (
-        tz.anchor_to_wall(pa),
-        tz.anchor_to_wall(la),
-        tz.anchor_to_wall(da),
-    );
-    let batches = tail::interleave_decks_into_batches(
-        &tail::merge_lines_by_time(&power_lines, &loading_lines, pw, lw),
-        &decks_lines,
-        dw,
-        pw,
-        lw,
+    // 与实时轮询同一口径（CR-03）；偏移取引擎那一份，与 Tracker 同源（B1-14）
+    let tz = engine.local_offset().clone();
+    let batches = merge_poll_batches(
+        &tz,
+        PollLines {
+            power: &power_lines,
+            loading: &loading_lines,
+            decks: &decks_lines,
+        },
+        [pa, la, da],
     );
     engine.feed_batches(&batches, false);
     tracing::info!(
@@ -1473,13 +1535,19 @@ mod tests {
         let mut decks = original.clone();
         let anchor = 1_789_603_200_000 + 23 * 3_600_000;
         let mut fed: Vec<super::ReplayOut> = Vec::new();
+        let utc = super::LocalOffset::utc();
         let result = super::replay_power_stream(
             &mut reader,
-            0,
-            size,
+            super::ReplayRange {
+                start: 0,
+                end: size,
+            },
             &mut decks,
-            anchor,
-            anchor,
+            super::ReplayClock {
+                tz: &utc,
+                decks_anchor: anchor,
+                power_anchor: anchor,
+            },
             &mut |out| fed.push(out),
             &mut |_| {},
         )
@@ -1491,6 +1559,141 @@ mod tests {
             "失败前已发出过 early"
         );
         assert_eq!(decks, original, "失败后整份 Decks 放回，等重试从头回放");
+    }
+
+    /// B1-08：没有 Decks 也要预扫回放区间，把文件尾锚定的首行日期**最先**交给 Tracker。
+    #[tokio::test]
+    async fn replay_emits_tail_day_hint_first_even_without_decks() {
+        const DAY1: i64 = 1_789_603_200_000; // 2026-09-17 00:00（墙钟帧）
+        let text = "D 23:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n\
+                    D 23:30:00.0000000 GameState.DebugPrintPower() - A\n\
+                    D 21:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n";
+        let size = text.len() as u64;
+        let mut reader = std::io::Cursor::new(text.as_bytes().to_vec());
+        let mut decks: Vec<String> = Vec::new();
+        let mut fed: Vec<super::ReplayOut> = Vec::new();
+        // mtime：次日 21:05（墙钟帧）锚死末行；23:30 → 21:00 是一次 >1 h 的回退 → 首行在前一天
+        let anchor = DAY1 + 24 * 3_600_000 + 21 * 3_600_000 + 5 * 60_000;
+        let utc = super::LocalOffset::utc();
+        super::replay_power_stream(
+            &mut reader,
+            super::ReplayRange {
+                start: 0,
+                end: size,
+            },
+            &mut decks,
+            super::ReplayClock {
+                tz: &utc,
+                decks_anchor: 0,
+                power_anchor: anchor,
+            },
+            &mut |out| fed.push(out),
+            &mut |_| {},
+        )
+        .await
+        .expect("回放");
+        assert_eq!(
+            fed.first(),
+            Some(&super::ReplayOut::DayHint(Some(
+                hm_core::log::time::CatchupDayHint {
+                    day_ms: DAY1,
+                    first_tod_ms: 23 * 3_600_000,
+                }
+            ))),
+            "首个出口必须是起始日"
+        );
+        assert!(fed[1..]
+            .iter()
+            .all(|o| !matches!(o, super::ReplayOut::DayHint(_))));
+    }
+
+    /// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，
+    /// Power 20:00 与 Loading 21:00 必须按 Power → Loading 发出；锚点不换进墙钟帧时
+    /// 单次午夜回卷的 6 h 窗口切在错的位置，21:00 的离场被折到前一天、排到对局之前。
+    #[test]
+    fn poll_merge_folds_on_wall_clock_anchors() {
+        let power = vec!["D 20:00:00.0000000 GameState.DebugPrintPower() - p".to_string()];
+        let loading = vec![
+            "D 21:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
+                .to_string(),
+        ];
+        // 本地 2026-09-17 22:31（UTC+8）= 14:31Z
+        let mtime = 1_789_603_200_000 + 14 * 3_600_000 + 31 * 60_000;
+        let kinds = |tz: &super::LocalOffset| -> Vec<hm_core::log::tail::LogKind> {
+            super::merge_poll_batches(
+                tz,
+                super::PollLines {
+                    power: &power,
+                    loading: &loading,
+                    decks: &[],
+                },
+                [mtime, mtime, mtime],
+            )
+            .into_iter()
+            .map(|b| b.kind)
+            .collect()
+        };
+        use hm_core::log::tail::LogKind;
+        assert_eq!(
+            kinds(&super::LocalOffset::fixed(480)),
+            vec![LogKind::Power, LogKind::Loading]
+        );
+        // 对照：同样的 epoch 锚按 UTC 折日（= 换帧被删掉的样子）顺序颠倒
+        assert_eq!(
+            kinds(&super::LocalOffset::utc()),
+            vec![LogKind::Loading, LogKind::Power]
+        );
+    }
+
+    /// B1-14（追赶那一半）：`replay_power_stream` 收 epoch 锚点、按注入的时区换帧。
+    /// UTC+8、两个 mtime 都是本地 22:31：Power 20:00 的对局先于 Decks 21:00 的排队。
+    #[tokio::test]
+    async fn catchup_interleave_folds_on_wall_clock_anchors() {
+        let text = "D 20:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n";
+        let size = text.len() as u64;
+        let mtime = 1_789_603_200_000 + 14 * 3_600_000 + 31 * 60_000;
+        let run = |tz: super::LocalOffset| {
+            let mut reader = std::io::Cursor::new(text.as_bytes().to_vec());
+            let mut decks = vec!["I 21:00:00.0000000 Finding Game With Deck:".to_string()];
+            async move {
+                let mut kinds = Vec::new();
+                super::replay_power_stream(
+                    &mut reader,
+                    super::ReplayRange {
+                        start: 0,
+                        end: size,
+                    },
+                    &mut decks,
+                    super::ReplayClock {
+                        tz: &tz,
+                        decks_anchor: mtime,
+                        power_anchor: mtime,
+                    },
+                    &mut |out| match out {
+                        super::ReplayOut::Batches(b) => kinds.extend(b.into_iter().map(|x| x.kind)),
+                        super::ReplayOut::RestDecks(_) => {
+                            kinds.push(hm_core::log::tail::LogKind::Decks);
+                        }
+                        super::ReplayOut::DayHint(_) => {}
+                    },
+                    &mut |_| {},
+                )
+                .await
+                .expect("回放");
+                kinds
+            }
+        };
+        use hm_core::log::tail::LogKind;
+        assert_eq!(
+            run(super::LocalOffset::fixed(480)).await,
+            vec![LogKind::Power, LogKind::Decks],
+            "Decks 21:00 在对局 20:00 之后"
+        );
+        assert_eq!(
+            run(super::LocalOffset::utc()).await,
+            vec![LogKind::Decks, LogKind::Power],
+            "对照：不换帧时 Decks 被折到前一天、插到对局之前"
+        );
     }
 
     #[test]

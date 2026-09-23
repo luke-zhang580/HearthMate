@@ -613,6 +613,7 @@ impl CatchupDeckInterleave {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickRollbackCounter {
     rollbacks: i64,
+    first: Option<i64>,
     last: Option<i64>,
 }
 
@@ -625,6 +626,9 @@ impl TickRollbackCounter {
     /// 喂一行的日内 ticks（无时间的行传 `None`，不参与判定）。
     pub fn push(&mut self, ticks: Option<i64>) {
         let Some(t) = ticks else { return };
+        if self.first.is_none() {
+            self.first = Some(t);
+        }
         if let Some(prev) = self.last {
             if prev - t > DAY_ROLLBACK_TICKS {
                 self.rollbacks += 1;
@@ -644,6 +648,17 @@ impl TickRollbackCounter {
     pub fn start_day_ms(&self, anchor_ms: i64) -> Option<i64> {
         let last_at = anchored_ticks(self.last, anchor_ms)?;
         Some(day_start_ms(last_at.floor() as i64) - self.rollbacks * DAY_MS)
+    }
+
+    /// 交给 Tracker 的追赶起始日（B1-08 / A1-01 ②）：`anchor_ms` 是**墙钟帧**的 mtime。
+    #[must_use]
+    pub fn day_hint(&self, anchor_ms: i64) -> Option<super::time::CatchupDayHint> {
+        let day_ms = self.start_day_ms(anchor_ms)?;
+        let first = self.first?;
+        Some(super::time::CatchupDayHint {
+            day_ms,
+            first_tod_ms: first / 10_000,
+        })
     }
 }
 

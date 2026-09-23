@@ -250,11 +250,43 @@ pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64, tz: &LocalOffset) -> Op
     Some(candidate)
 }
 
+/// 追赶首行所在日的「文件尾锚定」推算（B1-08 / A1-01 ②）。
+///
+/// 由 watcher 预扫回放区间（`tail::TickRollbackCounter`）得出：以 `Power.log` mtime
+/// 锚死最后一行，再按回退次数反推首行所在日。与 Decks 交错（CR-03）、竞技场（P2-13）同口径。
+/// 两个字段都在**墙钟帧**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatchupDayHint {
+    /// 回放区间首个带时间的行所在日 00:00（墙钟帧）。
+    pub day_ms: i64,
+    /// 该行的日内毫秒（与 `day_ms` 配对：`day_ms` 是**这一行**的日期）。
+    pub first_tod_ms: i64,
+}
+
+/// 游标以 `(day_ms, reference_tod_ms)` 起步时，`tod_ms` 这一行会落在哪一天（不计上限钳制）。
+///
+/// `reference_tod_ms < 0` = 无参照（首行就在 `day_ms` 当天）；`day_ms <= 0` = 未就绪，返回 0。
+#[must_use]
+pub fn cursor_first_line_day(day_ms: i64, reference_tod_ms: i64, tod_ms: i64) -> i64 {
+    if day_ms <= 0 {
+        return 0;
+    }
+    if reference_tod_ms >= 0 && reference_tod_ms - tod_ms > DAY_ROLLBACK_MS {
+        day_ms + DAY_MS
+    } else {
+        day_ms
+    }
+}
+
 /// 跨多日前向推进的日期游标（追赶用）。
 ///
 /// 日志行按文件顺序到达，时刻回退超阈值即跨日；推进后若落到「现在」之后（超容差）
 /// 说明回退是乱序而非跨日，拒绝推进。单调水位保证同一次追赶内事件不回退
 /// （否则战绩 / 轮次窗口会串）。
+///
+/// **帧无关**：起始日、上限与返回值必须同一帧。日志时刻是本地墙钟，所以调用方一律喂
+/// **墙钟帧**（起始日 = 目录名日期零点、上限 = `LocalOffset::to_wall(mtime)`），出口再逐条
+/// `LocalOffset::from_wall`（B1-07：在 epoch 帧里「epoch 午夜 + 本地时刻」跨夏令时会偏 1 h）。
 #[derive(Debug, Clone, Default)]
 pub struct LogDayCursor {
     day_ms: i64,
@@ -275,8 +307,20 @@ impl LogDayCursor {
 
     /// 以 `start_day_ms`（会话起始日 00:00）开始计。0 表示未就绪。
     pub fn reset(&mut self, start_day_ms: i64) {
+        self.reset_with_reference(start_day_ms, -1);
+    }
+
+    /// 同 [`LogDayCursor::reset`]，另给首行一个参照时刻（A1-01 ①）：`start_day_ms` 是
+    /// `reference_tod_ms` **那一刻**所在的日期。会话目录名 `Hearthstone_…_23_00_00` 的
+    /// 启动时刻就是这样的参照——首行 00:37 比 23:00 回退 >1 h，即已跨午夜
+    /// （与竞技场 `catchup_last_tod_ms` 取会话启动时刻同口径）。`-1` = 无参照。
+    pub fn reset_with_reference(&mut self, start_day_ms: i64, reference_tod_ms: i64) {
         self.day_ms = if start_day_ms > 0 { start_day_ms } else { 0 };
-        self.last_tod_ms = -1;
+        self.last_tod_ms = if reference_tod_ms >= 0 {
+            reference_tod_ms
+        } else {
+            -1
+        };
         self.last_ts = 0;
     }
 

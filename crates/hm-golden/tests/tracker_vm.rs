@@ -208,16 +208,28 @@ fn snapshot_db() -> Arc<FixtureCardsDb> {
 
 /// 跑一个 case，返回它的 VM 快照（金标口径：UTC、墙钟 = `meta.nowMs`）。
 fn run_case(dir: &Path, meta: &CaseMeta) -> Result<Value, String> {
-    run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms).map(|(vm, _)| vm)
+    run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms, None).map(|(vm, _)| vm)
 }
 
-/// 同 [`run_case`]，但注入本地偏移与墙钟，并收集 `on_match` 投出的战绩（时区变体用）。
+/// 时区变体注入的日志会话（A1-06 ②）：会话键 + `Power.log` mtime（= 追赶行的日期锚）。
+///
+/// 金标导出从不调 `resetSession`，`log_anchor` 恒 0：追赶批次的 ts 回落到「现在」，
+/// Tracker 的追赶游标（CR-02 / A1-01 / B1-07 的换帧全在那里）在变体里整条空转。
+#[derive(Debug, Clone)]
+struct InjectedSession {
+    key: String,
+    mtime_ms: i64,
+}
+
+/// 同 [`run_case`]，但注入本地偏移与墙钟（可选再注入日志会话），并收集 `on_match` 投出的
+/// 战绩与各自的 `catchup` 旗标（时区变体用）。
 fn run_case_with(
     dir: &Path,
     meta: &CaseMeta,
     tz: LocalOffset,
     now_ms: i64,
-) -> Result<(Value, Vec<MatchRecord>), String> {
+    session: Option<InjectedSession>,
+) -> Result<(Value, Vec<(MatchRecord, bool)>), String> {
     let rules = rule_set();
     let cards: Box<dyn hm_core::CardsDb> = match meta.cards_db.as_str() {
         "fake" => Box::new(
@@ -230,7 +242,7 @@ fn run_case_with(
     // 解析器归调用方（= 这里的宿主），Tracker 只在 clearAfterGame 时通知它清空。
     let parser = Arc::new(Mutex::new(PowerLogParser::new()));
     let on_reset = Arc::clone(&parser);
-    let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
+    let records: Arc<Mutex<Vec<(MatchRecord, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&records);
     let mut tracker = Tracker::new(cards)
         .with_now(Box::new(move || now_ms))
@@ -244,11 +256,15 @@ fn run_case_with(
             }
         }));
     tracker.local_offset = tz;
-    tracker.on_match = Box::new(move |rec, _catchup| {
+    tracker.on_match = Box::new(move |rec, catchup| {
         if let Ok(mut out) = sink.lock() {
-            out.push(rec);
+            out.push((rec, catchup));
         }
     });
+    if let Some(sess) = session {
+        tracker.log_anchor = Box::new(move |_| sess.mtime_ms);
+        tracker.reset_session(&sess.key);
+    }
 
     // 额外输入：顺序即 meta.inputs 的顺序（导出器按同一顺序 feed）。
     for input in &meta.inputs {
@@ -524,6 +540,9 @@ fn tracker_vm_matches_golden() {
 const TZ_OFFSET_MIN: i32 = 480;
 const TZ_OFFSET_MS: i64 = TZ_OFFSET_MIN as i64 * 60_000;
 
+/// 时区变体里必须由**追赶批次**投出行内时间战绩的 case（A1-06 ②：走到 Tracker 的追赶游标）。
+const TZ_REQUIRED_CATCHUP_CASES: &[&str] = &["logTime-d946bb89f4c9"];
+
 /// 时区变体必须覆盖到的 case（各自至少投出一条 ts 来自行内时间的战绩）：
 /// 真实竞技场长日志（11507 行，地下竞技场）、真实格式 Power.log、LogWatcher 分批喂入、
 /// 带 catchup 批次的追赶口径。其余投出战绩的 case（导出时 37 个）同样逐条断言。
@@ -549,6 +568,7 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
     }
     let mut covered: Vec<String> = Vec::new();
     let mut log_ts: Vec<String> = Vec::new();
+    let mut catchup_ts: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
     for dir in case_dirs() {
         let name = dir
@@ -559,16 +579,30 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
         if !meta.has_vm {
             continue;
         }
-        let (_, utc) = run_case_with(&dir, &meta, LocalOffset::utc(), meta.now_ms)
-            .unwrap_or_else(|e| panic!("{name} UTC 重放出错：{e}"));
+        // 两轮注入同一个日志会话（墙钟读数相同）：会话目录名 = 墙钟前一天 00:00，
+        // mtime = 本轮「现在」。追赶批次因此走 Tracker 的追赶游标而不是回落到「现在」（A1-06 ②）
+        let session = |now: i64| InjectedSession {
+            key: format!("Logs/{}", session_dir_name(meta.now_ms - DAY_MS)),
+            mtime_ms: now,
+        };
+        let (_, utc) = run_case_with(
+            &dir,
+            &meta,
+            LocalOffset::utc(),
+            meta.now_ms,
+            Some(session(meta.now_ms)),
+        )
+        .unwrap_or_else(|e| panic!("{name} UTC 重放出错：{e}"));
         if utc.is_empty() {
             continue;
         }
+        let tz_now = meta.now_ms - TZ_OFFSET_MS;
         let (_, tz) = run_case_with(
             &dir,
             &meta,
             LocalOffset::fixed(TZ_OFFSET_MIN),
-            meta.now_ms - TZ_OFFSET_MS,
+            tz_now,
+            Some(session(tz_now)),
         )
         .unwrap_or_else(|e| panic!("{name} UTC+8 重放出错：{e}"));
         covered.push(name.clone());
@@ -576,9 +610,12 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
             failures.push(format!("{name}: 战绩条数 {} != {}", utc.len(), tz.len()));
             continue;
         }
-        for (i, (a, b)) in utc.iter().zip(&tz).enumerate() {
+        for (i, ((a, a_catchup), (b, _))) in utc.iter().zip(&tz).enumerate() {
             if a.ts != meta.now_ms && !log_ts.contains(&name) {
                 log_ts.push(name.clone());
+            }
+            if *a_catchup && a.ts != meta.now_ms && !catchup_ts.contains(&name) {
+                catchup_ts.push(name.clone());
             }
             if b.ts != a.ts - TZ_OFFSET_MS {
                 failures.push(format!(
@@ -599,12 +636,15 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
         }
     }
     println!(
-        "── EN-13b 时区变体（UTC+8）：{} 个 case 投出战绩，{} 个的 ts 来自行内时间 ──",
+        "── EN-13b 时区变体（UTC+8）：{} 个 case 投出战绩，{} 个的 ts 来自行内时间，其中 {} 个出自追赶批次 ──",
         covered.len(),
-        log_ts.len()
+        log_ts.len(),
+        catchup_ts.len()
     );
     for name in &covered {
-        let tag = if log_ts.contains(name) {
+        let tag = if catchup_ts.contains(name) {
+            "追赶"
+        } else if log_ts.contains(name) {
             "行内"
         } else {
             "墙钟"
@@ -627,6 +667,22 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
         "行内时间派生战绩的 case 只有 {}",
         log_ts.len()
     );
+    // A1-06 ②：追赶游标必须真的被走到（战绩出自追赶批次、ts 来自行内时间）
+    for want in TZ_REQUIRED_CATCHUP_CASES {
+        assert!(
+            catchup_ts.iter().any(|c| c == want),
+            "{want} 必须在时区变体里由追赶批次投出 ts 来自行内时间的战绩（追赶路径空转）"
+        );
+    }
+}
+
+/// 一天的毫秒数。
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// `ms`（按 UTC 读，即墙钟读数）当天 00:00 的会话目录名 `Hearthstone_YYYY_MM_DD_00_00_00`。
+fn session_dir_name(ms: i64) -> String {
+    let (y, m, d) = hm_core::util::civil_from_days(ms.div_euclid(DAY_MS));
+    format!("Hearthstone_{y:04}_{m:02}_{d:02}_00_00_00")
 }
 
 #[cfg(test)]
