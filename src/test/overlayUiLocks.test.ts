@@ -180,6 +180,52 @@ test('UX-3：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock 
   assert.match(ruleBody(css, "html[data-locked='true'] .lock-badge {"), /display: inline-flex;/);
 });
 
+/** 取 `@media (forced-colors: active) { … }` 整段（按花括号配对）；找不到直接失败 */
+function forcedColorsBlock(css: string, rel: string): string {
+  const head = '@media (forced-colors: active) {';
+  const start = css.indexOf(head);
+  assert.ok(start >= 0, `${rel} 没有 forced-colors 段`);
+  let depth = 0;
+  for (let i = start + head.length - 1; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(start + head.length, i);
+    }
+  }
+  assert.fail(`${rel} 的 forced-colors 段花括号不配对`);
+}
+
+test('UI-18：强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色', () => {
+  const overlay = forcedColorsBlock(read(OVERLAY), OVERLAY);
+  // 3A 移交清单点名的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
+  for (const sel of [
+    'button:focus-visible',
+    '[data-card-id].synergy {',
+    '[data-card-id].synergy-src {',
+    '[data-card-id].synergy-locked {',
+    '.row.linked::before',
+    '.arena-draft-card-widget.arena-offer-best .arena-draft-card-stats',
+    '.mulligan-card-widget.mull-offer-best .mulligan-card-stats',
+    '.mulligan-card-badge {',
+    '.ohm-chips .ohm-chip.known {',
+  ]) {
+    assert.ok(overlay.includes(sel), `forced-colors 段漏了 ${sel}`);
+  }
+  // 强制配色下 box-shadow 被丢弃：这一段里写 box-shadow 等于没写
+  assert.doesNotMatch(overlay, /box-shadow/, 'forced-colors 段不能再靠 box-shadow');
+  assert.match(overlay, /Highlight/);
+  assert.match(overlay, /CanvasText/);
+  // 伪元素色条的背景会被系统换掉：必须钉住
+  assert.match(overlay, /forced-color-adjust: none;/);
+  // 两个窗口共用的卡牌行 / 焦点环在 tokens.css
+  const shared = forcedColorsBlock(read(TOKENS), TOKENS);
+  assert.match(shared, /:focus-visible \{\s*outline: 2px solid Highlight;/);
+  assert.ok(shared.includes('.hm-cardrow.linked'), 'tokens.css forced-colors 段漏了主窗关联行');
+  assert.ok(shared.includes('.row.arena-offer-best'), 'tokens.css forced-colors 段漏了推荐行');
+  assert.doesNotMatch(shared, /box-shadow/);
+});
+
 test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
   const tokens = read(TOKENS);
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出

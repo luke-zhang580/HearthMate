@@ -1770,6 +1770,34 @@ body.has-bg-image::after {
     animation-iteration-count: 1 !important;
   }
 }
+/* ---------------------------------------------------------------------
+   Windows 高对比度 / 强制配色（forced-colors，UI-18）：系统接管配色时 box-shadow 被丢弃、背景色被
+   换成 Canvas——靠内阴影 / 彩底 / 伪元素色条表达的状态（焦点环、关联 / 已知左缘线、推荐外框、悬停）
+   整片消失。这里只放两个窗口共用的卡牌行与焦点环，改用 outline / border + 系统色关键字；
+   悬浮层专有的（协同高亮、舞台推荐格、留牌徽章、手牌标记）在 overlay.css 同名段。
+   --------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  /* 通道 ① 左缘线：主窗卡牌行只有内阴影，换成真实边框 */
+  .hm-cardrow.linked {
+    border-left: 2px solid Highlight;
+  }
+  /* 通道 ⑤ 推荐 / 悬停外框 */
+  .row.arena-offer-best,
+  .hm-cardrow.arena-offer-best,
+  .row:hover,
+  .hm-cardrow:hover {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .row.secret-known {
+    border-left: 2px solid CanvasText;
+  }
+}
+
 /* 旧 :root 值整体回退开关（§9.5 useLegacyTiles）：html[data-legacy] 由构建期常量 / localStorage 写入；此处只留钩子 */
 html[data-legacy] {
   /* 旧值由 main.css / overlay.css 历史块提供 */

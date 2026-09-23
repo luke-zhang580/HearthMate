@@ -2422,3 +2422,89 @@ html[data-locked='true'] .calib-zones {
 .row.guess-unplayable .pct {
   color: var(--hm-text-3);
 }
+
+/* ===== Windows 高对比度 / 强制配色（forced-colors，UI-18）=====
+   系统接管配色时 box-shadow 一律失效、背景色换成 Canvas：悬浮层靠内阴影 / 彩底 / 伪元素色条表达的
+   状态全部消失。改用 outline / border + 系统色关键字（Highlight / CanvasText / GrayText），
+   位置与形状通道不变。两个窗口共用的卡牌行 / 焦点环在 tokens.css 同名段。 */
+@media (forced-colors: active) {
+  /* 面板底被换成 Canvas：给一圈系统色边框，面板边界仍看得见 */
+  .panel {
+    border: 1px solid CanvasText;
+  }
+  [role='button']:focus-visible,
+  button:focus-visible {
+    outline: 2px solid Highlight;
+  }
+  /* 通道 ① 关联 / 已知：伪元素色条的背景会被系统换掉，钉住它的颜色 */
+  .row.linked::before,
+  .row.known::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  /* 协同高亮三档：受影响 = 虚线、来源 = 实线、钉住 = 加粗实线（原先靠描边粗细 + 外发光区分） */
+  .card-row.synergy,
+  [data-card-id].synergy {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  .card-row.synergy-src,
+  [data-card-id].synergy-src {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .card-row.synergy-locked,
+  [data-card-id].synergy-locked {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  /* 推荐格 / 推荐行（通道 ⑤）与留牌 / 推荐徽章：边框代替内阴影 */
+  #arena-draft-panel .row.arena-offer-best,
+  .arena-draft-card-widget.arena-offer-best .arena-draft-card-stats,
+  .mulligan-card-widget.mull-offer-best .mulligan-card-stats {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .arena-draft-card-badge,
+  .mulligan-card-badge {
+    border: 1px solid CanvasText;
+  }
+  .mulligan-card-badge.mull-adv-keep,
+  .mulligan-card-badge.mull-adv-swap {
+    border-width: 2px;
+  }
+  .mulligan-card-badge.mull-adv-none {
+    border-style: dashed;
+    color: GrayText;
+  }
+  /* 对手手牌标记：已知 = 左缘粗边（通道 ①），悬停 = 外框 */
+  .ohm-chips .ohm-chip {
+    border-color: CanvasText;
+  }
+  .ohm-chips .ohm-chip.known {
+    border-left: 3px solid Highlight;
+  }
+  .ohm-chips .ohm-chip:hover {
+    outline: 1px solid Highlight;
+  }
+  /* 战棋商店：可三连 = 实线、置顶 = 虚线 */
+  .bg-env-trinket.want,
+  .bg-chip.want {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .bg-env-trinket.pinned {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  /* 工具条分段档的当前格、Alt 临时交互的描边、校准避让区 */
+  .tools-pop .steps > span.on {
+    outline: 1px solid Highlight;
+  }
+  html[data-peek='true'] .panel:not(.streamer-mask) {
+    outline: 2px solid Highlight;
+  }
+  .calib-zone {
+    border-color: Highlight;
+  }
+}
