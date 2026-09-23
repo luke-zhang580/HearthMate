@@ -1070,12 +1070,6 @@ body[data-phase='nodeck'] .panel-counters {
   align-items: center;
   z-index: 2;
 }
-.arena-offer-low-data .head::after {
-  content: '○ 样本少';
-  font-size: 1vh;
-  color: var(--hm-sample-text);
-  flex: none;
-}
 .arena-draft-note {
   font-size: 0.9vh;
   color: var(--hm-text-3);

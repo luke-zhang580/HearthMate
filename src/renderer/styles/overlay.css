@@ -1381,10 +1381,6 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
-#arena-draft-panel .row.arena-offer-low-data {
-  opacity: 0.72;
-}
-
 #arena-draft-panel .row.arena-offer-package {
   padding-left: 16px;
 }
@@ -1479,6 +1475,8 @@ body.solo-panel .resize-grip {
   height: 18vh;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 第二行是整宽的 .arena-draft-note：两行都按内容高、贴顶排，不被 18vh 拉开 */
+  align-content: start;
   gap: 0;
   pointer-events: none;
 }
@@ -1495,10 +1493,6 @@ body.solo-panel .resize-grip {
 
 .arena-draft-card-widget.arena-offer-best .arena-draft-card-stats {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
-}
-
-.arena-draft-card-widget.arena-offer-low-data {
-  opacity: 0.78;
 }
 
 .arena-draft-card-badge {
@@ -1647,10 +1641,6 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
-.mulligan-card-widget.mull-offer-low-data {
-  opacity: 0.78;
-}
-
 .mulligan-card-badge {
   margin-bottom: 0.4vh;
   padding: 0.15vh 0.7vh;
@@ -1730,6 +1720,61 @@ body.solo-panel .resize-grip {
 
 .mulligan-stat .value.is-empty {
   color: rgba(220, 228, 240, 0.55);
+}
+
+/* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
+   样本量与「○ 样本少」直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
+   影响值带 ▲▼ 形状通道；舞台下方 .arena-draft-note 写统计模式与样本口径。 */
+.arena-draft-card-head,
+.mulligan-card-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5vh;
+  min-height: 1.3em;
+  line-height: 1.2;
+  color: var(--hm-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.arena-draft-card-head {
+  font-size: calc(1vh * var(--arena-draft-font-scale, 1));
+}
+.mulligan-card-head {
+  font-size: calc(1vh * var(--mulligan-font-scale, 1));
+}
+.arena-draft-card-head .low {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  font-weight: 600;
+  color: var(--hm-sample-text);
+}
+.arena-draft-card-head .shape.pre::before,
+.mulligan-card-badge .shape.pre::before {
+  font-size: 1em;
+  width: auto;
+}
+.mulligan-card-badge .shape.pre {
+  margin-right: 0.25em;
+}
+.arena-draft-stat .value .shape::after,
+.mulligan-stat .value .shape::after {
+  font-size: 0.6em;
+  width: auto;
+  margin-left: 0.2em;
+}
+/* 留牌徽章：有数据但不可信（样本不足 / 示例 / 聚合）= sample 态，与「无数据」的虚线 unknown 分开 */
+.mulligan-card-badge.mull-adv-sample {
+  color: var(--hm-sample-text);
+  box-shadow: inset 0 0 0 1px var(--hm-sample-line);
+  border-style: solid;
+}
+.arena-draft-options > .arena-draft-note {
+  grid-column: 1 / -1;
+  font-size: calc(0.9vh * var(--arena-draft-font-scale, 1));
+  text-shadow: var(--hm-text-shadow);
 }
 
 /* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色

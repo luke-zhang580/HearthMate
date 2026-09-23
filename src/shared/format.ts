@@ -22,6 +22,15 @@ export function formatMmSs(totalSec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+/** 大样本压缩成 1.2k / 3.4M：舞台格 / 行内格子只有一两个字的余量（U9） */
+export function compactCount(n: number): string {
+  if (!Number.isFinite(n)) return '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
 /** 下载进度的精确字节数；不换算 MB，避免把四舍五入值冒充真实进度。 */
 export function formatByteCount(bytes: number, locale?: string): string {
   const value = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : 0;

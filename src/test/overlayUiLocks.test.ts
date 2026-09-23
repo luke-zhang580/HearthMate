@@ -133,3 +133,45 @@ test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再
   assert.match(inner, /width: auto;/, '内层仍定宽 220：英文图例末尾字母被裁');
   assert.match(inner, /overflow-wrap: break-word;/);
 });
+
+test('D1-13：低样本不降透明 / 不整块变灰，CSS 里不再有写死中文的 content', () => {
+  const files = [OVERLAY, COMP, 'src/renderer/styles/main.css', TOKENS];
+  for (const rel of files) {
+    const css = read(rel).replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1]!.trim();
+      if (!/low-data/.test(selectors)) continue;
+      assert.doesNotMatch(
+        m[2]!,
+        /opacity|filter:\s*grayscale/,
+        `${rel} 的 ${selectors} 还在靠透明度 / 变灰表达「样本少」（§4.2 数值不变灰、不降透明）`,
+      );
+    }
+    // CSS content 里的中文不走 i18n，英文界面照样显示中文（旧的 `○ 样本少` 死规则）
+    assert.doesNotMatch(css, /content:\s*'[^']*[一-鿿][^']*'/, `${rel} 的 content 写死了中文`);
+  }
+  // 低样本类名本身仍由 TS 挂着（语义不丢，只是不再有降透明的表现规则）
+  assert.match(read('src/renderer/src/overlayConstructed/arena.ts'), /'arena-offer-low-data'/);
+  const overlay = read(OVERLAY);
+  assert.match(ruleBody(overlay, '.arena-draft-options {'), /align-content: start;/);
+  assert.match(
+    ruleBody(overlay, '.arena-draft-options > .arena-draft-note {'),
+    /grid-column: 1 \/ -1;/,
+  );
+  assert.match(ruleBody(read(COMP), '.arena-draft-note {'), /color: var\(--hm-text-3\);/);
+  // 头行 / sample 态徽章的样式在
+  assert.match(
+    ruleBody(overlay, '.arena-draft-card-head .low {'),
+    /color: var\(--hm-sample-text\);/,
+  );
+  assert.match(
+    ruleBody(overlay, '.mulligan-card-badge.mull-adv-sample {'),
+    /color: var\(--hm-sample-text\);/,
+  );
+  // TS 侧：头行、○、注记都真的有产出点（不是只留 CSS）
+  const arena = read('src/renderer/src/overlayConstructed/arena.ts');
+  assert.match(arena, /arena-draft-card-head/);
+  assert.match(arena, /arena-draft-note/);
+  assert.match(arena, /shape\('sample', 'pre'\)/);
+  assert.match(read('src/renderer/src/overlayConstructed/mulligan.ts'), /mulligan-card-head/);
+});

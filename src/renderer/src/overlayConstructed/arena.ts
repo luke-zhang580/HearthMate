@@ -14,7 +14,8 @@ import {
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';
-import { addMarks, icon } from './ui.js';
+import { addMarks, icon, shape } from './ui.js';
+import { compactCount } from '../../../shared/format.js';
 
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -68,8 +69,59 @@ function appendArenaStat(
   const val = document.createElement('span');
   val.className = valueClass ? `value ${valueClass}` : 'value';
   val.textContent = valueText;
+  // §3.8 形状通道：影响值正 ▲ 负 ▼（颜色只是副通道，色盲 / 投屏下仍分得清）
+  if (valueClass === 'impact-pos') val.append(shape('good'));
+  if (valueClass === 'impact-neg') val.append(shape('bad'));
   cell.append(lab, val);
   host.append(cell);
+}
+
+/**
+ * 舞台格头行（§6.12，D1-13）：左「样本 2.4k」、右低样本「○ 样本少」。
+ * 舞台 pointer-events:none，挂在格子上的 tip 永远弹不出来——样本量与「样本少」必须直接写进格子，
+ * 不能再只靠整块降透明表达。三格里有一格要头行就三格都出，保持行高一致。
+ */
+function appendArenaCardHead(
+  stats: HTMLElement,
+  p: NonNullable<AppState['hs']['arenaOffer']>['cards'][number],
+): void {
+  const head = document.createElement('div');
+  head.className = 'arena-draft-card-head';
+  const sample = document.createElement('span');
+  sample.className = 'sample';
+  if (p.n != null && Number.isFinite(p.n)) {
+    sample.textContent = fmt('meta.sampleN', { n: compactCount(p.n) });
+  }
+  head.append(sample);
+  if (p.lowData) {
+    const low = document.createElement('span');
+    low.className = 'low';
+    low.append(shape('sample', 'pre'));
+    low.append(document.createTextNode(t('state.lowSample')));
+    head.append(low);
+  }
+  stats.append(head);
+}
+
+/** 舞台下方注记（§6.10 / §6.12）：统计模式 · 样本口径——舞台上没有 hover，出处只能直接写出来 */
+function arenaDraftNote(offer: NonNullable<AppState['hs']['arenaOffer']>): HTMLElement | null {
+  const bits = [
+    offer.statsMode === 'normal'
+      ? t('arena.mode.normal')
+      : offer.statsMode === 'underground'
+        ? t('arena.mode.underground')
+        : '',
+    offer.statsContext && offer.statsContext !== 'global'
+      ? fmt('arena.statsClass', { klass: t(`class.${offer.statsContext.toUpperCase()}`) })
+      : offer.statsContext === 'global'
+        ? t('arena.statsGlobal')
+        : '',
+  ].filter(Boolean);
+  if (!bits.length) return null;
+  const note = document.createElement('div');
+  note.className = 'arena-draft-note';
+  note.textContent = bits.join(' · ');
+  return note;
 }
 
 /** 上次写进舞台的几何键；未变则整帧不碰 style，拖拽中的舞台不会被状态推送拽回原位 */
@@ -117,6 +169,7 @@ function renderArenaDraftUnderCards(
   stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
   layoutArenaDraftStage(stage);
   options.innerHTML = '';
+  const withHead = parents.some((p) => p.lowData || (p.n != null && Number.isFinite(p.n)));
   for (const p of parents) {
     const widget = document.createElement('section');
     widget.className = 'arena-draft-card-widget';
@@ -131,6 +184,7 @@ function renderArenaDraftUnderCards(
     }
     const stats = document.createElement('div');
     stats.className = 'arena-draft-card-stats';
+    if (withHead) appendArenaCardHead(stats, p);
     if (p.drawnImpact != null && Number.isFinite(p.drawnImpact)) {
       appendArenaStat(
         stats,
@@ -168,6 +222,8 @@ function renderArenaDraftUnderCards(
     widget.append(stats);
     options.append(widget);
   }
+  const note = arenaDraftNote(offer);
+  if (note) options.append(note);
   return true;
 }
 
@@ -241,7 +297,11 @@ function renderArenaDraftListPanel(
       row.classList.add('arena-offer-best');
       addMarks(row, ['i-ok-f']);
     }
-    if (p.lowData) row.classList.add('arena-offer-low-data');
+    if (p.lowData) {
+      // 低样本：通道 sample ○ 跟在胜率后（§6.12 solo 列表），不再整行降透明
+      row.classList.add('arena-offer-low-data');
+      row.querySelector('.pct')?.append(shape('sample'));
+    }
     if (p.isPackageCard) {
       row.classList.add('arena-offer-package');
       const mark = document.createElement('span');
