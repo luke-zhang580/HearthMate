@@ -27,7 +27,7 @@ const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1478;
+export const EXPECTED_I18N_KEYS = 1486;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -198,6 +198,16 @@ test('破坏性动作只确认一遍：清除战绩没有原生对话框的文�
   // 备份与回滚口径从原生框的 detail 搬进了 modal 正文，不能只剩一句「将删除全部对局记录」
   assert.match(locale('zh-CN')['modal.clearMatches.body']!, /备份|回滚/);
   assert.match(locale('en-US')['modal.clearMatches.body']!, /back(ed)? up|rolls back/i);
+});
+
+test('IR-E-20：英文界面「普通模式」不再借用与「悬浮层展示档位 / 标准赛制」相同的 Standard', () => {
+  // 英文普通模式设置页曾同屏出现三个「Standard」：普通模式（onboard.uiMode.normal）、
+  // 显示内容档位（settings.overlayDensity.standard）、标准模式（ft.FT_STANDARD）。
+  // 后两者是各自领域约定俗成的术语，改的是最不受约束的「模式名」。
+  const en = locale('en-US');
+  assert.notEqual(en['onboard.uiMode.normal'], 'Standard');
+  assert.notEqual(en['onboard.uiMode.normal'], en['settings.overlayDensity.standard']);
+  assert.notEqual(en['onboard.uiMode.normal'], en['ft.FT_STANDARD']);
 });
 
 test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）', () => {

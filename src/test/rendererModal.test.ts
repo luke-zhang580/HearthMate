@@ -12,6 +12,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLButtonElement, HTMLDialogElement, HTMLInputElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
+import { ZH } from './fixtures/entry';
+
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
 
 /** `.test-dist/renderer/js/ui/modal.js` 的消费面 */
 interface ModalModule {
@@ -195,18 +200,37 @@ test('confirmModal：已经开着时再调一次直接回 false，不叠第二�
   });
 });
 
-test('confirmByKey：标题正文按 modal.<id>.title / .body 取键；danger 用 modal.danger 作确认文案', async () => {
+test('confirmByKey：标题正文按 modal.<id>.title / .body 取键；danger 时确认键改用动作词，不再是「此操作不可撤销」（IR-E-01）', async () => {
   await withDom(INDEX_BODY, async ({ byId }) => {
+    // 挂上真实 zh-CN 字典：只有这样才能验证 confirmByKey 真的按 id 取到了各自的动作词，
+    // 而不是巧合地都回显同一个键名（没有注入 state 时 t()/tOr() 都会回显键名本身）。
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ i18n: ZH, lang: 'zh-CN' }));
     const { confirmByKey } = await loadModal();
     const pending = confirmByKey('clearDeck');
 
-    assert.equal(byId('hm-modal-title').textContent, 'modal.clearDeck.title');
-    assert.equal(byId('hm-modal-body').textContent, 'modal.clearDeck.body');
-    assert.equal(byId('hm-modal-confirm').textContent, 'modal.danger');
+    assert.equal(byId('hm-modal-title').textContent, ZH['modal.clearDeck.title']);
+    assert.equal(byId('hm-modal-body').textContent, ZH['modal.clearDeck.body']);
+    // IR-E-01：确认键必须是动作词（「清除」），旧文案「此操作不可撤销」与清除战绩成功后
+    // 紧跟的「撤销」toast 直接矛盾——这里既钉住新文案，也钉死旧文案不得再出现。
+    assert.equal(byId('hm-modal-confirm').textContent, ZH['modal.clearDeck.confirm']);
+    assert.equal(byId('hm-modal-confirm').textContent, '清除');
+    assert.notEqual(byId('hm-modal-confirm').textContent, '此操作不可撤销');
     assert.equal(byId('hm-modal-confirm').className, 'btn danger');
 
     byId<HTMLButtonElement>('hm-modal-confirm').click();
     assert.equal(await pending, true);
+  });
+});
+
+test('confirmByKey：没有专门收录 .confirm 键的 id 退回通用 modal.confirm，不再假定「不可撤销」（IR-E-01）', async () => {
+  await withDom(INDEX_BODY, async ({ byId }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ i18n: ZH, lang: 'zh-CN' }));
+    const { confirmByKey } = await loadModal();
+    void confirmByKey('somethingNotRegistered');
+    assert.equal(byId('hm-modal-confirm').textContent, ZH['modal.confirm']);
+    byId<HTMLButtonElement>('hm-modal-cancel').click();
   });
 });
 

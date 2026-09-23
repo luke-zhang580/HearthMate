@@ -641,9 +641,15 @@ select option {
 }
 .status-hero .lead {
   /* flex:1 的 basis 是 0%；中文 min-content 又是单字宽，结论会被挤成竖排。
-     不收缩 + nowrap，按钮去 .btn-row 里折行，文案保持横向。 */
-  flex: 1 0 auto;
-  min-width: min-content;
+     nowrap 保证不会按字换行，按钮优先去 .btn-row 里折行，文案保持横向。
+     [FIX] IR-H-02：flex-shrink 原来钉死为 0——短文案没问题，但复述的错误原因
+     可以很长（含路径 / 技术串），按钮折完行之后 .lead 自己仍会溢出卡片与窗口。
+     允许收缩到 0 并配 ellipsis：短文案不受影响（还没到需要收缩的地步），
+     真正超长时省略号收口，悬停看全文（下面 setTip 已经在做）。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font: 600 15px/20px var(--hm-font);
 }
@@ -731,6 +737,9 @@ select option {
 .toast .txt {
   flex: 1;
   min-width: 0;
+  /* [FIX] IR-H-03：备份路径这类无空格长串默认不会在 word 内换行，会横向溢出
+     压在 .action（撤销键）下面并越出 toast 右缘；anywhere 允许在任意字符处折行。 */
+  overflow-wrap: anywhere;
 }
 .toast .action {
   background: none;
@@ -745,9 +754,14 @@ select option {
 }
 
 /* ---- modal / dialog ---- */
+/* [FIX] IR-H-01：main.css 的 `* {margin:0}` 覆盖了 UA 的 `dialog:modal{margin:auto}`，
+   所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）都贴在视口左上角、
+   盖住侧栏。`dialog.hm-modal` 比 `*` 更具体，这里显式声明 margin:auto 找回原生居中，
+   不用去动全局清零规则。 */
 dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
+  margin: auto;
   padding: 20px 20px 16px;
   border-radius: var(--hm-radius-lg);
   background: var(--hm-base-elevated);

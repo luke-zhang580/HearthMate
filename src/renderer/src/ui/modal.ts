@@ -12,7 +12,7 @@
  *
  * 没有 `#hm-modal` 节点时（老 HTML）回退到 `window.confirm`，不让破坏性动作变成静默执行。
  */
-import { t } from '../shared/i18n.js';
+import { t, tOr } from '../shared/i18n.js';
 import { focusHeading, focusKeyOf, refocusKey } from '../shared/dom.js';
 
 interface ConfirmOptions {
@@ -193,12 +193,18 @@ function openModal(p: ModalParts, opts: ConfirmOptions, withInput: boolean): Pro
   });
 }
 
-/** i18n 键成对的简写：`modal.<id>.title` / `modal.<id>.body` */
+/**
+ * i18n 键成对的简写：`modal.<id>.title` / `modal.<id>.body`。
+ *
+ * IR-E-01：确认键此前 danger 时一律写「此操作不可撤销」，与很多破坏性动作其实可以撤销
+ * 的事实矛盾（清除战绩成功后就给「撤销」）。改成动作词：`modal.<id>.confirm`（如「清除」/
+ * 「轮换」），没单独收录该键的 id 退回通用的 `modal.confirm`（「确定」），不再假定「不可撤销」。
+ */
 export function confirmByKey(id: string, danger = true): Promise<boolean> {
   return confirmModal({
     title: t(`modal.${id}.title`),
     body: t(`modal.${id}.body`),
-    confirmLabel: danger ? t('modal.danger') : t('modal.confirm'),
+    confirmLabel: danger ? tOr(`modal.${id}.confirm`, t('modal.confirm')) : t('modal.confirm'),
     danger,
   });
 }

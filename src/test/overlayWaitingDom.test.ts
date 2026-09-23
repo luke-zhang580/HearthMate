@@ -69,7 +69,11 @@ test('预览悬浮层：等待卡活过面板重建且可见，教练提示只�
       assert.ok(!card.classList.contains('hidden'), '等待卡不可见');
       assert.equal(card.querySelector('.head .t')?.textContent, ZH['waiting.title']);
       assert.equal(card.querySelectorAll('.coach > div').length, 3, '三行教练提示没渲染');
-      assert.ok((card.querySelector('.state')?.textContent ?? '').includes(ZH['waiting.running']!));
+      const stateText = card.querySelector('.state')?.textContent ?? '';
+      assert.ok(stateText.includes(ZH['waiting.running']!));
+      // IR-H-05：场景要本地化回显（「收藏」），不能原样拼内部枚举「COLLECTIONMANAGER」上屏
+      assert.ok(stateText.includes(ZH['scene.COLLECTIONMANAGER']!), stateText);
+      assert.ok(!stateText.includes('COLLECTIONMANAGER'), stateText);
       // 列表内容在等待态下被 CSS 藏起来，但节点本身必须还在（切回对局不闪白）
       assert.ok(document.querySelector('#deck-body .row[data-deck-main]'), '主列表没有建出来');
       assert.equal(host.count('overlay_hint_shown'), 1, '一次等待态只上报一次');

@@ -48,6 +48,7 @@ import {
   initAppBuilder,
   bindBuilderEvents,
   fillBuilderHeroSelect,
+  renderBuilderList,
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
@@ -140,6 +141,9 @@ function applyI18n(): void {
   applyI18nAttrs(document);
   refreshCounterModesLabels();
   fillBuilderHeroSelect();
+  // IR-E-11：组卡器草稿计数「0 / 30」、曲线标题与草稿行卡名（「移除」可访问名）走的是
+  // 事件触发的重建，不在常规的按 state 渲染循环里，语言切换不会自动碰到它们
+  renderBuilderList();
 }
 
 /** 计数器 id 表单源：src/shared/counters.SPECIAL_COUNTER_IDS（R-16；shared 新增 id 时设置页自动跟上） */
@@ -568,7 +572,9 @@ async function recheckStatus(): Promise<void> {
   if (state?.hs.logConfigError)
     toast('err', fmt('logConfig.error', { err: state.hs.logConfigError }));
   else if (state?.hs.logConfigChanged) toast('warn', t('logConfig.stillPending'));
-  else toast('ok', t('logConfig.ok'));
+  // IR-H-06：`logConfig.ok` 是状态行里的短值（「正常」），拿来单独当 toast 正文时看不出
+  // 是哪件事正常——重探成功换一句完整话，状态行继续用短值
+  else toast('ok', t('logConfig.recheckOk'));
 }
 
 /** 侧车「重试」：关掉再打开内存侧车，触发主进程重新附加 */
@@ -765,7 +771,9 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
   if (!settings.onboardingDone) {
     const changes = uiModeSettings(mode);
     Object.assign(patch, changes);
-    const snapshot: Record<string, unknown> = {};
+    // IR-E-02：带 __kind，与 appSettings.ts 的 snapshotOf/readSnapshot 同口径，
+    // 皮肤画廊的「恢复上一个」按 kind 过滤，不会读到这里写的模式/展示档位快照。
+    const snapshot: Record<string, unknown> = { __kind: 'mode' };
     for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
     const json = JSON.stringify(snapshot);
     // 上限由 SETTING_JSON_MAX_BYTES.prevSettingsSnapshot 定（16KB）；超了就不写，宁可不能回滚
@@ -1696,8 +1704,13 @@ function syncActionButtons(): void {
   const libCode = $('#decklib-code') as HTMLTextAreaElement;
   ($('#btn-import') as HTMLButtonElement).disabled = !importTa.value.trim();
   ($('#btn-import-opp') as HTMLButtonElement).disabled = !oppTa.value.trim();
-  ($('#btn-clear-manual') as HTMLButtonElement).disabled = !state?.deck;
+  // IR-E-16：只有手动粘贴的卡组才有「清除手动卡组」可清；自动识别的卡组下点了它
+  // 会弹「已清除」toast 却什么都没变——用户以为清空了自动检测，其实原样还在
+  ($('#btn-clear-manual') as HTMLButtonElement).disabled = state?.deck?.source !== 'manual';
   ($('#btn-decklib-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
+  // 卡组库空态的「保存当前卡组」代理点击这颗按钮；没同步禁用态时，代理点击一个
+  // disabled 按钮不会触发任何反馈，用户会觉得按钮坏了（IR-E-16）
+  ($('#btn-decklib-empty-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
   ($('#btn-decklib-add') as HTMLButtonElement).disabled = !libCode.value.trim();
   ($('#btn-export-csv') as HTMLButtonElement).disabled = getMatchesCache().length === 0;
   ($('#btn-share-image') as HTMLButtonElement).disabled = filteredMatches().length === 0;
@@ -1887,8 +1900,10 @@ function bindUpdateBannerEvents(): void {
       void writeSetting({ lastSeenVersion: version });
     }
   });
+  // IR-E-19：真正的发行来源在「关于」（版本号 / 发行来源 / releases 链接），设置页顶部
+  // 什么更新信息都没有——此前点这里只会把人送到一个空落落的设置页顶
   document.getElementById('btn-update-view')?.addEventListener('click', () => {
-    deepLink('settings');
+    runOpenAbout();
   });
 }
 

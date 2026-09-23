@@ -42,9 +42,18 @@ export interface AboutHost {
   notifyFail(message: string): void;
 }
 
-/** 数据来源与授权（D-11）：顺序即显示顺序；文字在 locales，与 NOTICE 同口径 */
+/**
+ * 数据来源与授权（D-11）：顺序即显示顺序；文字在 locales，与 NOTICE 同口径。
+ *
+ * IR-E-03：此前 cards / golden 两条把版权口径写反（说成 HearthSim 以 CC0 发布，
+ * NOTICE §3 写的是 HearthstoneJSON 官方声明版权归暴雪；golden 的对局日志说成合成数据，
+ * NOTICE §5 写的是 HearthSim hsreplay-test-data 的真实对局、CC0-1.0），firestone 一条
+ * 把本该归 Blizzard 官网（NOTICE §3）的关联卡快照也算进了 Firestone 名下。这里按
+ * NOTICE 逐条改正，并补上 NOTICE §3 / §4 里两条界面从未提过的运行期来源。
+ */
 export const ABOUT_SOURCE_KEYS: readonly string[] = [
   'about.source.cards',
+  'about.source.relatedCards',
   'about.source.firestone',
   'about.source.archetypes',
   'about.source.golden',

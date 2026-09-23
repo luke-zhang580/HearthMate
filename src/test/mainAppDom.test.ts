@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { baseState, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
+import { baseState, EN, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
 import type { AppState } from '../shared/contract/index.js';
 
 interface MainAppModule {
@@ -292,6 +292,20 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
           (last?.textContent ?? '').includes(ZH['logConfig.stillPending']!),
           last?.textContent ?? '',
         );
+        // IR-H-06：真的重启成功（changed:false）时，toast 得是完整句，不能只有「正常」一词
+        h.bridge.reply('recheckLogConfig', () =>
+          Promise.resolve({ ok: true, changed: false, error: null }),
+        );
+        h.bridge.reply('getState', () => {
+          h.bridge.state = baseState({}, h.bridge.state.seq + 1);
+          return Promise.resolve(h.bridge.state);
+        });
+        (row().querySelector('.kv-act button') as unknown as HTMLElement).click();
+        await flush();
+        const success = ctx.document.querySelector('#toast-host .toast:last-child');
+        const successText = success?.textContent ?? '';
+        assert.ok(successText.includes(ZH['logConfig.recheckOk']!), successText);
+        assert.ok(!successText.includes(ZH['logConfig.ok']!), successText);
         h.bridge.reply('getState', () => Promise.resolve(h.bridge.state));
       },
     );
@@ -426,6 +440,24 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       h.show(baseState());
     });
 
+    await t.test('IR-H-07：衍生关系刷新失败一行不重复「衍生关系」三个字', () => {
+      h.show(
+        baseState({
+          cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
+        }),
+      );
+      const row = h.el('#st-related-row');
+      assert.equal(row.classList.contains('hidden'), false);
+      const label = (row.querySelector('.k')?.textContent ?? '').trim();
+      const value = h.text('#st-related');
+      assert.equal(label, ZH['status.related']);
+      // 修前：value 是「衍生关系刷新失败：…」，与行首的「衍生关系」标签拼在一起变成
+      // 「衍生关系：衍生关系刷新失败：…」——同一个词出现两次
+      assert.ok(!value.includes(ZH['status.related']!), `一行里 label 与 value 重复：${value}`);
+      assert.ok(value.includes('getaddrinfo ENOTFOUND'));
+      h.show(baseState());
+    });
+
     await t.test(
       '恢复说明（F2-12）：「查看恢复说明」弹出内置说明并指向「从备份恢复」，不再叫人看 README / 跑 npm',
       async () => {
@@ -505,13 +537,41 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         // D-11：数据来源与授权状态逐条都在，Firestone 那条如实写「未获授权、仅供个人使用」
         for (const key of [
           'about.source.cards',
+          'about.source.relatedCards',
           'about.source.firestone',
+          'about.source.archetypes',
+          'about.source.golden',
           'about.source.blizzard',
         ]) {
           assert.ok(body.includes(ZH[key]!), `缺来源标注 ${key}`);
         }
         assert.match(ZH['about.source.firestone']!, /未获授权/);
         assert.match(ZH['about.source.firestone']!, /仅供个人使用/);
+        // IR-E-03：口径必须与随包 NOTICE 一致——卡牌数据版权归暴雪（HearthstoneJSON 只是转手），
+        // 不是「HearthSim 以 CC0 发布」；关联卡快照是暴雪官网接口，不该算进 Firestone 名下；
+        // 金标日志是 HearthSim 的真实对局（CC0-1.0），不是合成数据。
+        assert.doesNotMatch(ZH['about.source.cards']!, /CC0/, 'IR-E-03：卡牌数据不是 CC0 发布');
+        assert.match(ZH['about.source.cards']!, /暴雪/, 'IR-E-03：卡牌数据版权应标注暴雪');
+        assert.doesNotMatch(
+          ZH['about.source.firestone']!,
+          /关联卡/,
+          'IR-E-03：关联卡快照不该算进 Firestone 名下（实际来自暴雪官网）',
+        );
+        assert.match(
+          ZH['about.source.relatedCards']!,
+          /hearthstone\.blizzard\.com/,
+          'IR-E-03：关联卡快照的真实来源（暴雪官网）必须标注',
+        );
+        assert.doesNotMatch(
+          ZH['about.source.golden']!,
+          /合成数据/,
+          'IR-E-03：金标对局日志是 HearthSim 真实对局，不是合成数据',
+        );
+        assert.match(
+          ZH['about.source.golden']!,
+          /真实对局/,
+          'IR-E-03：金标日志应如实标注为真实对局',
+        );
         assert.ok(body.includes(ZH['about.releaseNone']!), '未配置发布源应如实说明');
         const labels = [...(dialog.querySelectorAll('button') as unknown as HTMLElement[])].map(
           (b) => (b.textContent ?? '').trim(),
@@ -553,6 +613,69 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         h.show(baseState({ cloud: { archetypesStale: true, archetypesPatch: '33.4' } as never }));
         const archAct = h.el('#st-archetypes').closest('.kv')?.querySelector('.kv-act button');
         assert.equal((archAct?.textContent ?? '').trim(), ZH['act.about']);
+        h.show(baseState());
+      },
+    );
+
+    await t.test(
+      'IR-E-19：更新横幅「查看更新」直接打开关于页，不再送到空落落的设置页顶',
+      async () => {
+        h.show(baseState({ hs: { updateAvailable: '0.9.5' } }));
+        const dialog = h.el('#hm-info') as unknown as HTMLElement & { open: boolean };
+        assert.equal(dialog.open, false);
+        h.el('#btn-update-view').click();
+        await flush();
+        assert.equal(dialog.open, true, '「查看更新」应该直接打开关于页，而不是深链设置页顶');
+        assert.equal(h.text('#hm-info-title'), ZH['about.title']);
+        h.el('#hm-info-close').click();
+        h.show(baseState());
+      },
+    );
+
+    await t.test('IR-E-11：切语言后组卡器草稿计数跟着变，不停在切换前那门语言', () => {
+      h.show({ ...baseState(), seq: h.bridge.state.seq + 1 } as AppState);
+      const zhText = h.text('#builder-meta .hint');
+      assert.match(zhText, /张/, zhText);
+      h.show({ ...baseState(), lang: 'en-US', i18n: EN, seq: h.bridge.state.seq + 1 } as AppState);
+      const enText = h.text('#builder-meta .hint');
+      assert.match(enText, /cards/, enText);
+      assert.notEqual(enText, zhText);
+      h.show(baseState());
+    });
+
+    await t.test(
+      'IR-E-16：「清除手动卡组」只在真是手动卡组时可点；空态「保存当前卡组」按钮同步禁用态',
+      () => {
+        const withDeck = (source: 'auto' | 'manual', code: string): AppState =>
+          ({
+            ...baseState(),
+            deck: { source, code } as unknown as AppState['deck'],
+            seq: h.bridge.state.seq + 1,
+          }) as AppState;
+        const clearBtn = () => h.el('#btn-clear-manual') as unknown as HTMLButtonElement;
+        const saveBtn = () => h.el('#btn-decklib-save-current') as unknown as HTMLButtonElement;
+        const emptySaveBtn = () =>
+          h.el('#btn-decklib-empty-save-current') as unknown as HTMLButtonElement;
+
+        // 自动识别的卡组：清除手动卡组不该可点（清了也什么都不会变）
+        h.show(withDeck('auto', 'AAECAR8AAAA='));
+        assert.equal(clearBtn().disabled, true, '自动识别的卡组下「清除手动卡组」不该可点');
+        assert.equal(saveBtn().disabled, false);
+        assert.equal(emptySaveBtn().disabled, false, '空态保存按钮应跟着 save-current 同步');
+
+        // 手动粘贴的卡组：可以清
+        h.show(withDeck('manual', 'AAECAR8AAAA='));
+        assert.equal(clearBtn().disabled, false);
+
+        // 没有卡组：两个「保存当前卡组」都不该可点
+        h.show({ ...baseState(), deck: null, seq: h.bridge.state.seq + 1 } as AppState);
+        assert.equal(clearBtn().disabled, true);
+        assert.equal(saveBtn().disabled, true);
+        assert.equal(
+          emptySaveBtn().disabled,
+          true,
+          '没有当前卡组时，空态「保存当前卡组」点了也不该有反应',
+        );
         h.show(baseState());
       },
     );
