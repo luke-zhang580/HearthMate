@@ -2017,6 +2017,44 @@ mod tests {
         assert!(f.log_ingest_error_at(later).is_none());
     }
 
+    /// IR-D-01：B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
+    /// 告警在装帧时现算，而「有行无事件」恰好是 tracker 零事件、`on_change` 从不触发：旧实现
+    /// `take_changed()` 恒为 false，整局没有任何路径推帧，状态页 / 悬浮层的告警行一直不出现。
+    #[test]
+    fn ingest_alert_flip_is_reported_to_the_driver() {
+        use hm_core::log::tail::{PowerSilenceMonitor, POWER_SILENCE_ALERT_MS};
+        let mut e = engine();
+        e.feed_loading(&[
+            "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY"
+                .to_string(),
+        ]);
+        let renamed: Vec<String> = (0..hm_core::log::tail::POWER_SILENCE_MIN_LINES)
+            .map(|i| format!("D 10:00:01.0000000 GameState.PrintPowerV2() - TAG_CHANGE value={i}"))
+            .collect();
+        e.feed_power(&renamed, false);
+        let _ = e.take_changed(); // 场景变化那一下
+        assert!(e.log_ingest_error().is_none(), "未满 60 s 不报");
+        assert!(!e.take_changed(), "未到点：没有新变化");
+
+        // 时钟推到进入 GAMEPLAY 之后 61 s：监视器起点往回挪，行数 / 事件数照旧
+        let now = hm_data::clock::system_now_ms();
+        let mut monitor = PowerSilenceMonitor::default();
+        monitor.on_scene(Some("GAMEPLAY"), now - POWER_SILENCE_ALERT_MS - 1_000);
+        monitor.on_power(renamed.len(), 0);
+        e.power_silence = monitor;
+        assert!(e.log_ingest_error().is_some(), "夹具：告警已成立");
+        assert!(e.take_changed(), "告警成立 → 驱动方要广播");
+        assert!(!e.take_changed(), "同一条告警只报一次");
+
+        // 离场清零：告警消失同样要推帧
+        e.feed_loading(&[
+            "D 10:05:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
+                .to_string(),
+        ]);
+        assert!(e.log_ingest_error().is_none());
+        assert!(e.take_changed());
+    }
+
     #[test]
     fn timers_fire_only_after_due() {
         let mut e = engine();
