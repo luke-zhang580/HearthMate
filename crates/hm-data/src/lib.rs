@@ -22,6 +22,7 @@
 //!   decks.json / decks.json.wal     卡组库快照 + 增量
 //!   arena.json                      竞技场轮次（{ runs: [...] }；旧版裸数组也读）
 //!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
+//!   replays/<sourceKey>.log.gz      每局 Power.log 片段（WP-4E，新文件；缺失即「无回放」，见 matches::snippet）
 //!   <任意上述文件>.corrupt-<ts>     损坏备份（最多保留 5 份）
 //!   .<文件名>.<pid>.<hex8>.tmp      原子写临时文件（启动期清理超龄的）
 //! ```

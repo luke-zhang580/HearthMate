@@ -10,6 +10,7 @@
 //! | [`csv`] | 导出 CSV（BOM、本地 ISO 时间、公式注入防护） |
 //! | [`clear`] | 「手动清除战绩」的先备份后清空顺序与结果形态 |
 //! | [`pending`] | 落库失败的受控重试队列与退出前 spill |
+//! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（WP-4E，新文件 `replays/`） |
 //!
 //! # 卡组码 → 牌表指纹
 //!
@@ -25,6 +26,7 @@ pub mod csv;
 pub mod filter;
 pub mod pending;
 pub mod record;
+pub mod snippet;
 pub mod store;
 
 pub use archive::{
