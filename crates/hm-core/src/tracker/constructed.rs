@@ -263,6 +263,21 @@ impl Tracker {
             self.cs.opp_deck_model_tainted = true;
             self.cs.opp_deck_generated.insert(ev.entity_id);
         }
+        // 我方牌库里的牌被变形（Envoy of the Glade 一类）：同口径打污染标记（B2-16）
+        let pending_my_deck_exit = self
+            .cs
+            .pending_deck_exit
+            .get(&ev.entity_id)
+            .is_some_and(|p| p.mine);
+        if ev.identity_changed == Some(true)
+            && from_mine
+            && !self.bg.bg_mode
+            && !self.cs.my_deck_generated.contains(&ev.entity_id)
+            && (ev.from == "DECK" || pending_my_deck_exit)
+        {
+            self.cs.my_deck_model_tainted = true;
+            self.cs.my_deck_generated.insert(ev.entity_id);
+        }
         // 一次性 Held3 保护只对「权威快照仍在我方 HAND」有效
         if ev.to != "HAND" || ev.controller != self.cs.my_player_id {
             self.cs.reconnect_held_replay.shift_remove(&ev.entity_id);
@@ -1120,6 +1135,22 @@ impl Tracker {
             self.cs.opp_deck_model_tainted = true;
             self.cs.opp_deck_generated.insert(entity_id);
         }
+        // 我方同口径（B2-16）
+        let pending_my_deck_exit = self
+            .cs
+            .pending_deck_exit
+            .get(&entity_id)
+            .is_some_and(|p| p.mine);
+        if *identity_changed == Some(true)
+            && controller > 0
+            && controller == self.cs.my_player_id
+            && !self.bg.bg_mode
+            && !self.cs.my_deck_generated.contains(&entity_id)
+            && (zone == "DECK" || pending_my_deck_exit)
+        {
+            self.cs.my_deck_model_tainted = true;
+            self.cs.my_deck_generated.insert(entity_id);
+        }
         if premium > 0 {
             self.bg.bg_premium_entities.insert(entity_id);
         } else {
@@ -1651,6 +1682,16 @@ impl Tracker {
         }
     }
 
+    /// 从我方牌库抽到的这张是不是「并入牌库的备牌区复制」（Beatrix 的 10 张，B2-02）。
+    /// 本局生成 / 洗入的实体另算（它们本来就不在卡组条目里）。
+    fn is_sideboard_joined_copy(&mut self, entity_id: i64, card_id: &str) -> bool {
+        if self.sideboard_joined.is_empty() || self.cs.my_deck_generated.contains(&entity_id) {
+            return false;
+        }
+        self.dbf_of(card_id)
+            .is_some_and(|dbf| self.sideboard_joined.contains(&dbf))
+    }
+
     /// 进对手牌库的这张牌是不是我方效果放进去的（CR-50）。
     ///
     /// 我方的牌换控 + 换区同块（`from_controller` = 我）最直接；生成牌没有 `from_controller`，
@@ -1831,7 +1872,9 @@ impl Tracker {
             let own_draw = ev.from == "DECK" && from_mine;
             let foreign = az_copy || (own_draw && self.dbf_of(&ev.card_id).is_none());
             let original_deck_entity = self.cs.my_deck_origin.contains_key(&ev.entity_id);
-            if (!own_draw && !original_deck_entity) || foreign {
+            // 并入牌库的备牌区复制（Beatrix，B2-02）在卡组模型里，但按游戏口径不算初始卡组
+            let joined_copy = own_draw && self.is_sideboard_joined_copy(ev.entity_id, &ev.card_id);
+            if (!own_draw && !original_deck_entity) || foreign || joined_copy {
                 self.cs.my_hand_gained.insert(
                     ev.entity_id,
                     HandGained {
@@ -1864,6 +1907,10 @@ impl Tracker {
 
     /// 我方打出一张牌（HAND→PLAY/SECRET 经 PLAY 块，或直接进奥秘区）的全部记账。
     fn note_my_play(&mut self, ev: &ZoneEv) {
+        // 打出后牌库整体变形 / 送进虚空（deckModel.json 的 taintOnPlay，B2-16）
+        if self.rules.deck_taint_on_play(&ev.card_id) {
+            self.cs.my_deck_model_tainted = true;
+        }
         {
             let cur = self.cs.my_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.my_played.insert(ev.card_id.clone(), cur + 1);

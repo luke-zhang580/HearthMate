@@ -364,6 +364,9 @@ pub struct Tracker {
     pub detach_grace_ms: i64,
     /// Firestone 竞技场 discover/latest 池；非竞技场对局不用。
     arena_discover_ids: Option<IndexSet<String>>,
+    /// 备牌区「并入牌库」的主牌条目 dbf（B2-02，Commander Beatrix 的 10 张复制）：条目完全由备牌区
+    /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
+    pub sideboard_joined: IndexSet<i64>,
 }
 
 impl std::fmt::Debug for Tracker {
@@ -434,6 +437,7 @@ impl Tracker {
             post_game_clear_ms: 10_000,
             detach_grace_ms: 3_000,
             arena_discover_ids: None,
+            sideboard_joined: IndexSet::new(),
         }
     }
 
@@ -701,6 +705,10 @@ impl Tracker {
             PowerEvent::Turn { .. } => self.on_turn(ev),
             PowerEvent::Mulligan { active } => {
                 self.cs.game.during_mulligan = Some(*active);
+                if !*active {
+                    // 过了调度：开局把自己拆掉的牌（Dragon Soul, Shattered）不再在牌库（B2-16）
+                    self.consume_start_split_cards();
+                }
             }
             PowerEvent::GameOver { .. } => self.on_game_over(ev),
             PowerEvent::Fatigue { .. }

@@ -77,6 +77,8 @@ type DeckStructureMustCover = {
     topKnown: DeckVM['topKnown'];
     bottomKnown: DeckVM['bottomKnown'];
     cards: unknown;
+    /** B2-16：卡组模型已污染时整面板降级（上界计数、无概率列、告警行），是结构性的 */
+    modelTainted: boolean;
     /** 我方手牌：张数 / 身份 / 来源 / 入手回合是结构性的（费用与久持走数值指纹） */
     hand: unknown;
     record: NonNullable<DeckVM['record']> | null;
@@ -176,6 +178,7 @@ function deckStructureSlice(): unknown {
             c.turn ?? -1,
           ]),
           record: deck.record ?? null,
+          modelTainted: !!deck.modelTainted,
         }
       : null,
     game: {
@@ -409,7 +412,7 @@ export function renderDeckPanel(): boolean {
  * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）。
  * header 下那一行不存在（旧 HTML / 独立面板窗）时退回 body 里的 .placeholder。
  */
-function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
+function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): void {
   const alerts: AlertItem[] = [];
   if (game.unsupportedMode) {
     alerts.push({ state: 'unknown', text: t(`overlay.unsupported.${game.unsupportedMode}`) });
@@ -418,6 +421,10 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
   if (game.localUnresolved) alerts.push({ state: 'err', text: t('overlay.localUnresolved') });
   if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
     alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
+  }
+  // B2-16：牌库整体变形 / 送进虚空后逐张剩余只是上界，概率列不再给（不拿错数冒充精度）
+  if (deck?.modelTainted) {
+    alerts.push({ state: 'unknown', text: t('overlay.deckModelTainted') });
   }
   if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
@@ -576,7 +583,7 @@ function buildDeckHandSection(body: HTMLElement, deck: DeckVM): void {
 }
 
 function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): void {
-  buildDeckAlerts(body, game);
+  buildDeckAlerts(body, game, deck);
   const normal = liveState()!.settings.uiMode !== 'expert';
   buildDeckStageSections(body, normal);
   // 手牌区在「无卡组」早退之前：牌库没解析出来（身份未知的对局）时，手上这几张仍是实打实的事实
@@ -596,18 +603,19 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
   }
 
   const linkKeys = oppCreatedLinkKeySet(liveState()!.opp);
-  const oddsOn = !!liveState()!.settings.overlayDrawOdds;
+  const tainted = !!deck.modelTainted;
+  const oddsOn = !!liveState()!.settings.overlayDrawOdds && !tainted;
   for (const c of deckTrackerVisibleCards(deck.cards, liveState()!.settings.overlayShowDrawn)) {
     const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
     const rowEl = ui.mkRow({
       cost: c.cost,
       name: c.name,
-      right: timesCountLabel(c.remaining),
+      right: deckMainCountLabel(c.remaining, tainted),
       pct,
       pctTitle,
       cardId: c.cardId,
       rarity: c.rarity,
-      depleted: c.remaining === 0,
+      depleted: !tainted && c.remaining === 0,
       premium: c.premium,
     });
     // 主列表行标记：数值指纹变化时按此定位做原位 patch（区别于备牌/衍生/墓地行）
@@ -742,6 +750,15 @@ function buildDeckGained(body: HTMLElement, deck: DeckVM, normal: boolean): void
 }
 
 /**
+ * 主列表行的张数标签（整建与原位 patch 共用）。卡组模型已污染（B2-16）时剩余只是上界：
+ * 写「≤n」，抽光的写空串（与对手侧「推算不可靠」同口径）。
+ */
+function deckMainCountLabel(remaining: number, tainted: boolean): string {
+  if (!tainted) return timesCountLabel(remaining);
+  return remaining > 0 ? `≤${remaining}` : '';
+}
+
+/**
  * 卡组行 pct 列与悬停提示（整建与原位 patch 共用，保证两条路径输出一致）。
  *
  * pct 列 = 下一抽抽到这张牌的概率（docs/12 §4.2：README 一直承诺，95c215e 删掉后
@@ -825,7 +842,8 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
   if (deck.cards.length === 0) return false;
   if (!patchDeckHandRows(deck)) return false;
   const visible = deckTrackerVisibleCards(deck.cards, liveState()?.settings.overlayShowDrawn);
-  const oddsOn = !!liveState()?.settings.overlayDrawOdds;
+  const tainted = !!deck.modelTainted;
+  const oddsOn = !!liveState()?.settings.overlayDrawOdds && !tainted;
   const body = ui.$('#deck-body');
   const rows = body.querySelectorAll<HTMLElement>('.row[data-deck-main]');
   if (rows.length !== visible.length) return false;
@@ -838,7 +856,7 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
     if (row.dataset.cardId !== c.cardId) return false;
     const cnt = row.querySelector<HTMLElement>('.cnt');
     if (!cnt) return false;
-    cnt.textContent = `×${c.remaining}`;
+    cnt.textContent = deckMainCountLabel(c.remaining, tainted);
     const { pct, pctTitle } = deckRowPct(c, deck.totalRemaining, oddsOn);
     const pctEl = row.querySelector<HTMLElement>('.pct');
     // 概率列的有无是结构性的（结构指纹里有 overlayDrawOdds）：两边对不上说明
@@ -848,7 +866,7 @@ export function patchDeckPanelValues(deck: DeckVM): boolean {
       pctEl.textContent = pct;
       setTip(pctEl, pctTitle ?? '');
     }
-    row.classList.toggle('depleted', c.remaining === 0);
+    row.classList.toggle('depleted', !tainted && c.remaining === 0);
     const linked = c.remaining > 0 && cardLinkedToOppSet(c.cardId, linkKeys);
     row.classList.toggle('linked', linked);
   }

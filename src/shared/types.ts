@@ -92,6 +92,11 @@ export interface DeckVM {
   topKnown: DeckKnownCardVM[];
   /** 我方牌库底已知牌（挖掘置底等，L4） */
   bottomKnown: DeckKnownCardVM[];
+  /**
+   * 我方牌库整体变形 / 送进虚空（B2-16：Envoy of the Glade、Irida Sinseeker、牌库内变形）：
+   * 逐张剩余与抽牌概率不再可信，渲染层降级（剩余按上界显示、不给概率）。本局粘性。
+   */
+  modelTainted?: boolean;
 }
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */

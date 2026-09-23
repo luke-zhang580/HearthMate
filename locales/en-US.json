@@ -457,6 +457,7 @@
   "overlay.secretsDemoBarrier": "Ice Barrier",
   "overlay.secretsDemoRunes": "Explosive Runes",
   "overlay.oppDeckGuess": "Deck (estimated)",
+  "overlay.deckModelTainted": "Your deck was transformed; per-card counts are upper bounds and draw odds are hidden",
   "overlay.oppDeckGuessUnreliable": "A card left the deck with unknown identity; counts shown are upper bounds",
   "overlay.oppHand": "Opponent's hand",
   "overlay.oppHandTip": "Entry turn and origin per card; identified cards show name and art",

@@ -663,3 +663,330 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
         assert!(elim.is_empty(), "对手回合的动作不排除对手奥秘：{elim:?}");
     }
 }
+
+/* ─────────────── B2-02 / B2-18 / B2-16：备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
+
+use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
+
+/// 不解码真码：直接给出一副预设的解码结果。
+struct FakeCodec(DecodedDeck);
+
+impl DeckstringCodec for FakeCodec {
+    fn extract(&self, text: &str) -> Option<String> {
+        Some(text.to_owned())
+    }
+    fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
+        Ok(self.0.clone())
+    }
+}
+
+fn counts(my_deck: i64) -> PowerEvent {
+    PowerEvent::Counts {
+        hand: IndexMap::new(),
+        deck: [("1".to_string(), my_deck), ("2".to_string(), 30)]
+            .into_iter()
+            .collect(),
+    }
+}
+
+fn played(entity_id: i64, card_id: &str, controller: i64, to: &str) -> PowerEvent {
+    let mut ev = zone(entity_id, card_id, controller, "HAND", to);
+    if let PowerEvent::Zone { being_played, .. } = &mut ev {
+        *being_played = true;
+    }
+    ev
+}
+
+/// 真实 Beatrix 卡组码（`AAECAYrlBgjw…`）的形状：主牌 29 + Beatrix×1，备牌区 JAIL_328 → JAIL_397。
+fn beatrix_deck() -> DecodedDeck {
+    DecodedDeck {
+        heroes: vec![7],
+        cards: vec![(11, 29), (126621, 1)],
+        sideboards: vec![SideboardCard {
+            card: 126618,
+            owner: 126621,
+            count: 1,
+        }],
+        format: 2,
+    }
+}
+
+fn beatrix_cards() -> Vec<CardData> {
+    vec![
+        card("A", 11, "MINION"),
+        card("JAIL_397", 126621, "MINION"),
+        card("JAIL_328", 126618, "MINION"),
+    ]
+}
+
+fn bound(cards: Vec<CardData>, deck: DecodedDeck) -> Tracker {
+    let mut t = tracker(cards)
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(FakeCodec(deck)));
+    t.set_active_deck("code").expect("绑卡组");
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+        ],
+    );
+    t
+}
+
+/// B2-02：Commander Beatrix 的 10 张复制组卡时就进牌库（共 40 张）。旧实现卡组列表没有这一行，
+/// 10 张只落进「未知」；打出一张后备牌区那行显示「已用完」，牌库里其实还剩 9 张。
+#[test]
+fn b2_02_beatrix_copies_join_the_deck_model() {
+    let mut t = bound(beatrix_cards(), beatrix_deck());
+    feed(&mut t, &[counts(40)]);
+    let vm = t.deck_vm().expect("有卡组");
+    let bruiser = vm
+        .cards
+        .iter()
+        .find(|c| c.card_id == "JAIL_328")
+        .expect("Bruiser 在卡组列表里");
+    assert_eq!((bruiser.initial, bruiser.remaining), (10, 10));
+    assert_eq!(vm.unknown_count, 0, "40 张全部有身份");
+    assert!(vm.sideboards.is_empty(), "并入牌库的备牌区不再单列");
+
+    feed(
+        &mut t,
+        &[zone(10, "JAIL_328", 1, "DECK", "HAND"), counts(39)],
+    );
+    let vm = t.deck_vm().expect("有卡组");
+    let bruiser = vm
+        .cards
+        .iter()
+        .find(|c| c.card_id == "JAIL_328")
+        .expect("Bruiser");
+    assert_eq!(bruiser.remaining, 9, "抽到一张，牌库里还剩 9 张");
+    assert_eq!(vm.unknown_count, 0);
+    let gained =
+        t.cs.my_hand_gained
+            .get(&10)
+            .expect("按游戏口径不算初始卡组");
+    assert!(!gained.foreign, "不是异职业 / 卡组码外");
+
+    feed(&mut t, &[played(10, "JAIL_328", 1, "PLAY")]);
+    assert_eq!(
+        t.cs.my_not_in_deck_played, 1,
+        "Techysaurus 口径：打出一张不在初始卡组的牌"
+    );
+    let vm = t.deck_vm().expect("有卡组");
+    assert_eq!(
+        vm.cards
+            .iter()
+            .find(|c| c.card_id == "JAIL_328")
+            .map(|c| c.remaining),
+        Some(9)
+    );
+}
+
+/// B2-02：导入对手卡组码时同口径并入。
+#[test]
+fn b2_02_beatrix_copies_join_imported_opp_deck() {
+    let mut t = bound(beatrix_cards(), DecodedDeck::default());
+    t.deckstring = Box::new(FakeCodec(beatrix_deck()));
+    t.import_opponent_deck("code").expect("导入对手卡组");
+    let bruiser =
+        t.cs.opp_entries
+            .get(&126618)
+            .expect("对手卡组里有 Bruiser 这一行");
+    assert_eq!((bruiser.initial, bruiser.remaining), (10, 10));
+}
+
+/// E.T.C. / King of the Underbelly 的备牌区不进牌库（仍单列一组，旧口径）。
+#[test]
+fn b2_02_separate_sideboards_stay_out_of_the_deck() {
+    let deck = DecodedDeck {
+        heroes: vec![7],
+        cards: vec![(11, 29), (90749, 1)],
+        sideboards: vec![SideboardCard {
+            card: 55,
+            owner: 90749,
+            count: 1,
+        }],
+        format: 2,
+    };
+    let mut t = bound(
+        vec![
+            card("A", 11, "MINION"),
+            card("ETC_080", 90749, "MINION"),
+            card("BAND", 55, "MINION"),
+        ],
+        deck,
+    );
+    feed(&mut t, &[counts(30)]);
+    let vm = t.deck_vm().expect("有卡组");
+    assert!(!vm.cards.iter().any(|c| c.card_id == "BAND"));
+    assert_eq!(vm.sideboards.len(), 1);
+    assert_eq!(vm.sideboards[0].cards[0].remaining, 1);
+}
+
+/// B2-18：Zilliax Deluxe 3000 的模块不会单独「打出」，旧实现永远显示剩余 1；本体卡库费用 0，
+/// 按费用排序落在 0 费。改为模块剩余跟随本体、本体费用取模块之和。
+#[test]
+fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
+    let zilliax = |id: &str, dbf: i64| CardData {
+        name: "Zilliax Deluxe 3000".into(),
+        cost: 0,
+        ..card(id, dbf, "MINION")
+    };
+    let module = |id: &str, dbf: i64, cost: i64| CardData {
+        cost,
+        collectible: false,
+        ..card(id, dbf, "MINION")
+    };
+    let deck = DecodedDeck {
+        heroes: vec![7],
+        cards: vec![(11, 29), (102983, 1)],
+        sideboards: vec![
+            SideboardCard {
+                card: 104947,
+                owner: 102983,
+                count: 1,
+            },
+            SideboardCard {
+                card: 104951,
+                owner: 102983,
+                count: 1,
+            },
+            SideboardCard {
+                card: 110446,
+                owner: 102983,
+                count: 1,
+            },
+        ],
+        format: 1,
+    };
+    let mut t = bound(
+        vec![
+            card("A", 11, "MINION"),
+            zilliax("TOY_330", 102983),
+            module("TOY_330t95", 104947, 3),
+            module("TOY_330t99", 104951, 5),
+            zilliax("TOY_330t11", 110446),
+        ],
+        deck,
+    );
+    feed(&mut t, &[counts(30)]);
+    let vm = t.deck_vm().expect("有卡组");
+    let z = vm
+        .cards
+        .iter()
+        .find(|c| c.card_id == "TOY_330")
+        .expect("本体");
+    assert_eq!(z.cost, 8, "费用 = 模块 3 + 5");
+    assert!(vm.sideboards[0].cards.iter().all(|c| c.remaining == 1));
+
+    // 抽到本体（日志里是外观款的 id）
+    feed(
+        &mut t,
+        &[zone(10, "TOY_330t11", 1, "DECK", "HAND"), counts(29)],
+    );
+    let vm = t.deck_vm().expect("有卡组");
+    assert_eq!(
+        vm.cards
+            .iter()
+            .find(|c| c.card_id == "TOY_330")
+            .map(|c| c.remaining),
+        Some(0)
+    );
+    let left: Vec<i64> = vm.sideboards[0].cards.iter().map(|c| c.remaining).collect();
+    assert_eq!(left, vec![0, 0, 0], "模块跟着本体离开牌库");
+}
+
+/// B2-16：Envoy of the Glade / Irida Sinseeker 让牌库整体变形 / 送进虚空，逐张剩余不再可信：
+/// 打「模型已污染」标记，界面降级而不是给错数。
+#[test]
+fn b2_16_deck_transform_cards_taint_my_deck_model() {
+    for taint in ["EDR_873", "JAIL_719"] {
+        let mut t = bound(
+            vec![card("A", 11, "MINION"), card(taint, 116495, "MINION")],
+            DecodedDeck {
+                heroes: vec![7],
+                cards: vec![(11, 29), (116495, 1)],
+                sideboards: Vec::new(),
+                format: 2,
+            },
+        );
+        assert_eq!(t.deck_vm().and_then(|v| v.model_tainted), None);
+        feed(
+            &mut t,
+            &[
+                zone(10, taint, 1, "DECK", "HAND"),
+                played(10, taint, 1, "PLAY"),
+            ],
+        );
+        assert_eq!(
+            t.deck_vm().and_then(|v| v.model_tainted),
+            Some(true),
+            "{taint} 打出后我方卡组模型标记为已污染"
+        );
+    }
+}
+
+/// B2-16：我方牌库里的牌被变形（CHANGE_ENTITY 与离库同块）同样打标记。
+#[test]
+fn b2_16_identity_change_in_my_deck_taints_model() {
+    let mut t = bound(
+        vec![card("A", 11, "MINION"), card("DRUID_X", 77, "MINION")],
+        DecodedDeck {
+            heroes: vec![7],
+            cards: vec![(11, 30)],
+            sideboards: Vec::new(),
+            format: 2,
+        },
+    );
+    let mut ev = zone(10, "DRUID_X", 1, "DECK", "HAND");
+    if let PowerEvent::Zone {
+        identity_changed, ..
+    } = &mut ev
+    {
+        *identity_changed = Some(true);
+    }
+    feed(&mut t, &[ev]);
+    assert_eq!(t.deck_vm().and_then(|v| v.model_tainted), Some(true));
+}
+
+/// B2-16：Dragon Soul, Shattered 开局拆成 6 张精华，旧实现本体那行永远 1/1。过了调度即归零。
+#[test]
+fn b2_16_dragon_soul_is_consumed_after_mulligan() {
+    let mut t = bound(
+        vec![
+            card("A", 11, "MINION"),
+            card("CATA_EVENT_110", 123345, "SPELL"),
+        ],
+        DecodedDeck {
+            heroes: vec![7],
+            cards: vec![(11, 29), (123345, 1)],
+            sideboards: Vec::new(),
+            format: 2,
+        },
+    );
+    feed(&mut t, &[PowerEvent::Mulligan { active: true }]);
+    assert_eq!(
+        t.deck.get(123345).map(|e| e.remaining),
+        Some(1),
+        "调度期还在"
+    );
+    feed(&mut t, &[PowerEvent::Mulligan { active: false }]);
+    assert_eq!(t.deck.get(123345).map(|e| e.remaining), Some(0));
+    assert_eq!(
+        t.deck_vm().and_then(|v| v.model_tainted),
+        None,
+        "拆分是确定的，不降级"
+    );
+}

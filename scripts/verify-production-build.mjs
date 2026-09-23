@@ -122,6 +122,7 @@ const RUNTIME_RESOURCES = [
   'data/rules/secrets.json',
   'data/rules/genPool.json',
   'data/rules/deckAffect.json',
+  'data/rules/deckModel.json',
   'data/rules/specialCounters.json',
   'data/rules/oracles.json',
   'data/rules/poolRules.json',

@@ -208,6 +208,10 @@ contract! {
         pub top_known: Vec<DeckKnownCardVM>,
         /// 我方牌库底已知牌（挖掘置底等，L4）
         pub bottom_known: Vec<DeckKnownCardVM>,
+        /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余与抽牌概率不再可信，渲染层降级
+        /// （剩余按上界显示、不给概率）。只写 `Some(true)`，本局粘性。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub model_tainted: Option<bool>,
     }
 }
 

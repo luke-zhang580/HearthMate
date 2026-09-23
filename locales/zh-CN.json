@@ -457,6 +457,7 @@
   "overlay.secretsDemoBarrier": "寒冰屏障",
   "overlay.secretsDemoRunes": "爆炸符文",
   "overlay.oppDeckGuess": "牌库（推算）",
+  "overlay.deckModelTainted": "牌库发生整体变形，逐张剩余按上界显示，不给抽牌概率",
   "overlay.oppDeckGuessUnreliable": "存在身份未知的离库牌，剩余张数按上界显示",
   "overlay.oppHand": "对手手牌",
   "overlay.oppHandTip": "逐张标注入手回合与来源；身份已知的牌显示卡名与卡图",

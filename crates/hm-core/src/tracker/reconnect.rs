@@ -41,6 +41,8 @@ pub struct ReconnectSnapshot {
     pub stamp: ReconnectStamp,
     /// 断线前对手牌库模型已被变形污染：合成局必须继承。
     pub opp_deck_model_tainted: bool,
+    /// 我方同上（B2-16）。
+    pub my_deck_model_tainted: bool,
     pub history: ReconnectHistory,
     pub oracle: ReconnectOracle,
     /// 断线时仍在手的 held oracle 实体。
@@ -310,6 +312,7 @@ pub fn capture_reconnect_snapshot(
             wall,
         },
         opp_deck_model_tainted: cs.opp_deck_model_tainted,
+        my_deck_model_tainted: cs.my_deck_model_tainted,
         history: capture_reconnect_history(cs),
         oracle: capture_oracle(cs),
         held_in_hand: cs
@@ -341,6 +344,7 @@ pub fn restore_reconnect_snapshot(
     active_code: Option<&str>,
 ) -> Option<(IndexMap<i64, i64>, i64)> {
     cs.opp_deck_model_tainted = snapshot.opp_deck_model_tainted;
+    cs.my_deck_model_tainted = snapshot.my_deck_model_tainted;
     let mut deck_restore = None;
     if let Some(deck) = &snapshot.deck {
         if active_code == Some(deck.code.as_str()) {

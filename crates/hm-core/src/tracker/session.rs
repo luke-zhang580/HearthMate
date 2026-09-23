@@ -238,6 +238,8 @@ pub struct ConstructedSession {
     pub opp_dbf_by_card_id: IndexMap<String, Option<i64>>,
     pub opp_deck_imported: bool,
     pub opp_deck_model_tainted: bool,
+    /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余不再可信，`DeckVM.modelTainted` 让界面降级。
+    pub my_deck_model_tainted: bool,
     pub opp_hand: IndexMap<i64, OppHandRec>,
     pub mulligan_count: i64,
     pub opening_coin_play: Option<crate::types::CoinPlay>,
