@@ -219,3 +219,27 @@ test('竞技场 run header：英雄使用 32px tile，缺图或加载失败保�
     assert.ok(withArt.querySelector('use[href="#i-arena"]'), '坏图后占位图标不得被移除');
   });
 });
+
+test('D1-07：「选牌参考」折叠头与轮次模式下拉在整块重建后仍持有焦点', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({}), [run({ id: 'r1', refCards: [REF_CARD] })]);
+    await arena.maybeRefetchArena(true);
+    const head = (): HTMLElement =>
+      doc.querySelector('[data-focus-key="arena:ref"]') as unknown as HTMLElement;
+    assert.ok(head(), '折叠头要带 data-focus-key');
+    const old = head();
+    old.focus();
+    old.click();
+    assert.notEqual(head(), old, '用例前提：折叠会整块重建');
+    assert.equal(doc.activeElement, head(), '折叠后焦点掉回 <body>');
+
+    const mode = (): HTMLElement =>
+      doc.querySelector('[data-focus-key="arena:mode:r1"]') as unknown as HTMLElement;
+    assert.ok(mode(), '模式下拉要带 data-focus-key');
+    const oldMode = mode();
+    oldMode.focus();
+    await arena.maybeRefetchArena(true);
+    assert.notEqual(mode(), oldMode, '用例前提：改值后的回刷会整块重建');
+    assert.equal(doc.activeElement, mode());
+  });
+});

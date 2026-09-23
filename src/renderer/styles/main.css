@@ -435,6 +435,13 @@ textarea {
   margin: 8px 0;
 }
 
+/* 职业方块 + 职业下拉同一行（D2-21）：筛选标签本身是纵向 flex */
+.builder-hero-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* 载入卡组码行：输入框吃掉剩余宽度，按钮与它底对齐（标签在输入框上方一行） */
 .builder-load-row {
   display: flex;
