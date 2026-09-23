@@ -12,8 +12,10 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：WP-4C 战棋饰品 / 黑暗赠礼选择统计（F1-07）
-# 战绩新增可选字段 `bgOfferPicks`（R2）：真实 Duo 回放里两次饰品四选一（input.log 第 24391 / 56277 行起），
-# 选中项由槽位 CHANGE_ENTITY 认出（第 24539 / 56459 行）。records.json 不在 JSON 路径比对范围内，按 raw 放行；
-# vm.json 不变（两次选择窗口在局末都已关闭，`bg.offer` 缺省）。
+# 本轮：WP-4C IR-B-01（Duo 我方升本不随每场战斗重复；`PLAYER_TECH_LEVEL` 的 0 不覆盖等级、不记升本）
+# real-bg-duo-206605 我方英雄：tierUps 12 条 → 3 条 [(2,3),(3,9),(4,13)]（真值，real_bg.rs 断言）；
+# techLevel 0 → 4（局末 Duo 预建副本移出对局时清 0，原先被归到我方）。其余英雄与单人 case 不变。
+changed:bg.heroes[*].tierUps
+changed:bg.heroes[*].techLevel
+# 战绩：上一场战斗的我方等级随之出现（bgLastCombat.myTier = 4，原先是 0 被 `> 0` 滤掉）
 raw power/real-bg-duo-206605/records.json

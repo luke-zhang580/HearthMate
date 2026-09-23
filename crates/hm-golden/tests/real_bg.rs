@@ -769,3 +769,41 @@ fn plain_discovers_leave_no_offer_records() {
         );
     }
 }
+
+/// IR-B-01：Duo 我方升本不随每场战斗重复。真实 Duo 日志每场战斗都有本地 Player 实体
+/// `PLAYER_TECH_LEVEL` 先清 0 再恢复（TagTransferPlayerEnchant 换座位，如第 3257 / 3341 行），
+/// Duo 预建副本移出对局时也清 0（第 70189 行起）。只看 GameState 行、本地 Player 的非 0 升高，
+/// 真值是 2 本@3、3 本@9、4 本@13；修前固化了 12 条，局末等级还被副本的 0 盖成 0。
+#[test]
+fn duo_my_tier_ups_ignore_tag_transfer_resets() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    let bg = finished("real-bg-duo-206605").bg();
+    let me = bg
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("我方英雄行");
+    let ups: Vec<(i64, i64)> = me
+        .tier_ups
+        .iter()
+        .flatten()
+        .map(|u| (u.tier, u.turn))
+        .collect();
+    assert_eq!(ups, vec![(2, 3), (3, 9), (4, 13)]);
+    assert_eq!(me.tech_level, Some(4), "0 不覆盖当前等级");
+    // 单人局本来就对：139963 我方 5 条与日志一致（回归护栏）
+    let solo = finished("real-bg-139963").bg();
+    let solo_me = solo
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("我方英雄行");
+    let solo_ups: Vec<(i64, i64)> = solo_me
+        .tier_ups
+        .iter()
+        .flatten()
+        .map(|u| (u.tier, u.turn))
+        .collect();
+    assert_eq!(solo_ups, vec![(2, 5), (3, 9), (4, 11), (5, 15), (6, 17)]);
+}

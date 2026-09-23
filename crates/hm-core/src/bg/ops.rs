@@ -1849,12 +1849,23 @@ impl BgOps {
             return;
         };
         if tag == "PLAYER_TECH_LEVEL" {
-            let prev = hero.tech_level;
-            hero.tech_level = Some(value);
-            if prev.is_some_and(|prev| value > prev) {
-                hero.tier_ups
-                    .get_or_insert_with(Vec::new)
-                    .push(BgTierUpVM { tier: value, turn });
+            // IR-B-01：Duo 每场战斗 TagTransfer 换座位时，本地 Player 实体的等级先清 0 再恢复原值
+            // （Duo 预建副本移出对局时也清 0）。0 不是等级：不改 tech_level，更不记升本。
+            // 升本只在超过已见最高等级时记——战棋等级只升不降，陈旧副本的旧值不会让它回头再记一遍。
+            if value > 0 {
+                let peak = hero
+                    .tier_ups
+                    .iter()
+                    .flatten()
+                    .map(|up| up.tier)
+                    .chain(hero.tech_level)
+                    .max();
+                hero.tech_level = Some(value);
+                if peak.is_some_and(|peak| value > peak) {
+                    hero.tier_ups
+                        .get_or_insert_with(Vec::new)
+                        .push(BgTierUpVM { tier: value, turn });
+                }
             }
         } else {
             hero.place = Some(value);
@@ -4164,6 +4175,56 @@ mod tests {
             .map(|t| (t.tier, t.turn))
             .collect();
         assert_eq!(ups, vec![(2, 5), (3, 9)]);
+    }
+
+    /// IR-B-01：Duo 的 TagTransfer 每场战斗把本地 Player 实体的等级清 0 再恢复——0→N 不是升本；
+    /// 陈旧副本带来的旧值（低于已见最高等级）回头再升也不记。0 不覆盖当前等级。
+    #[test]
+    fn tag_transfer_zero_reset_is_not_a_tier_up() {
+        let db = fake_db();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        let player_tier = |value: i64| {
+            let mut ev = tag(2, 1, "", "PLAYER_TECH_LEVEL", value);
+            if let PowerEvent::EntityTag { card_type, .. } = &mut ev {
+                *card_type = Some("PLAYER".to_string());
+            }
+            ev
+        };
+        let ups = |h: &Harness| -> Vec<(i64, i64)> {
+            h.ops
+                .session()
+                .heroes_bg
+                .values()
+                .flat_map(|hero| hero.tier_ups.iter().flatten())
+                .map(|t| (t.tier, t.turn))
+                .collect()
+        };
+        let my_tier = |h: &Harness| -> Option<i64> {
+            h.ops
+                .session()
+                .heroes_bg
+                .values()
+                .find_map(|hero| hero.tech_level)
+        };
+        for (turn, value) in [
+            (1, 1),
+            (2, 0), // 第一场战斗：TagTransfer 清 0
+            (2, 1), // 恢复
+            (3, 2), // 真升本
+            (4, 0),
+            (4, 2),
+            (5, 1), // 陈旧副本的旧值
+            (6, 2),
+            (9, 3), // 真升本
+        ] {
+            h.cs.turn = turn;
+            h.feed(&db, &player_tier(value));
+            if value == 0 {
+                assert_ne!(my_tier(&h), Some(0), "0 不覆盖当前等级（turn {turn}）");
+            }
+        }
+        assert_eq!(ups(&h), vec![(2, 3), (3, 9)], "只记真升本");
+        assert_eq!(my_tier(&h), Some(3));
     }
 
     /// 金币 / 血宝石取本地玩家的 PlayerTag（退役的 battlegrounds-76dd50cc4846 改写）。
