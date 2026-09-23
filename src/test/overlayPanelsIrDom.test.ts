@@ -341,6 +341,65 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       },
     );
 
+    await t.test('IR-F-08：自动高度面板的上限按缩放与上缘折算——放大、拖低之后底栏仍在屏内', () => {
+      // fixtures/dom 按值把窗口属性搬到 globalThis：渲染层读的裸 innerWidth / innerHeight
+      // 不跟 setViewport 走，两边一起设（同 overlayFrameDom 的 viewport()）
+      const g = globalThis as unknown as { innerWidth: number; innerHeight: number };
+      const before = { width: g.innerWidth, height: g.innerHeight };
+      const viewport = (width: number, height: number): void => {
+        ctx.window.happyDOM.setViewport({ width, height });
+        Object.assign(g, { innerWidth: width, innerHeight: height });
+      };
+      /** 屏上底边 = 上缘 + 缩放前上限 × 缩放（transform-origin: top left） */
+      const bottom = (id: string, scale: number): number => {
+        const el = h.el(id);
+        const max = el.style.maxHeight;
+        assert.match(max, /^\d+(\.\d+)?px$/, `${id} 自动高度没有按上缘 / 缩放写上限：「${max}」`);
+        return parseFloat(el.style.top) + parseFloat(max) * scale;
+      };
+      const deck = deckOf([card('C_A', '甲', 1)]) as never;
+      viewport(1920, 1080);
+
+      // ① 缺省落位 + 悬浮层大小 1.6：82vh 若不除缩放，屏上占 82vh × 1.6，底栏落到屏外
+      h.show(baseState({ deck, settings: { overlayScale: 1.6 } }));
+      assert.equal(h.el('#deck-panel').style.transform, 'scale(1.6)');
+      assert.ok(bottom('#deck-panel', 1.6) <= 1080, '缩放 1.6 时卡组面板底栏落到屏外');
+
+      // ② 拖低到 y=500 + 缩放 1.3：卡组 / 对手面板底边都在屏内
+      h.show(
+        baseState({
+          deck,
+          opp: oppWithPlayed() as never,
+          settings: {
+            overlayScale: 1.3,
+            overlayPosDeck: { x: 1500, y: 500 },
+            overlayPosOpp: { x: 20, y: 500 },
+          },
+        }),
+      );
+      for (const id of ['#deck-panel', '#opp-panel']) {
+        assert.equal(h.el(id).style.top, '500px', `${id} 没落到拖过的位置`);
+        assert.ok(bottom(id, 1.3) <= 1080, `${id} 拖低后底栏落到屏外`);
+      }
+
+      // ③ 战棋面板同口径（它不走 applySize，此前只有 CSS 的 82vh 上限）
+      h.show(
+        baseState({
+          bg: { heroes: [], availableRaces: [] } as never,
+          game: bgGame,
+          settings: { overlayScale: 1.3, overlayPosBg: { x: 20, y: 500 } },
+        }),
+      );
+      assert.ok(bottom('#bg-panel', 1.3) <= 1080, '战棋面板拖低后底栏落到屏外');
+
+      // ④ 固定高度的面板走自己的夹高路径，上限照旧解除
+      h.show(baseState({ deck, settings: { overlaySizeDeck: { w: 280, h: 400 } } }));
+      assert.equal(h.el('#deck-panel').style.maxHeight, 'none');
+
+      viewport(before.width, before.height);
+      h.show(baseState());
+    });
+
     await flush();
   });
 });
