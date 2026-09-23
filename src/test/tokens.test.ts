@@ -316,6 +316,8 @@ function stripComments(text: string): string {
  * 扫进来会让本机与 CI 两个结论（IR-G-13）。D-1 的生成物在 src/shared/contract，照常扫。
  */
 const STALE_GENERATED_DIR = 'src/shared/generated';
+/** Rust 生成的展示口径对拍向量（C1-11）：纯数据，不产出 class */
+const CONTRACT_VECTORS_FILE = 'src/shared/contract/vectors.ts';
 
 function walkTs(dir: string, out: string[]): string[] {
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -612,7 +614,10 @@ async function classProducers(): Promise<{
     }
     return out;
   };
-  const tsFiles = [...walk('src/renderer/src', '.ts'), ...walk('src/shared', '.ts')];
+  // 对拍向量（C1-11）是 Rust 算出的期望值 JSON，属性名（`"w"` / `"l"`…）不是 DOM 产出，不算来源
+  const tsFiles = [...walk('src/renderer/src', '.ts'), ...walk('src/shared', '.ts')].filter(
+    (f) => f.replaceAll('\\', '/') !== CONTRACT_VECTORS_FILE,
+  );
   assert.ok(tsFiles.length > 60, `只扫到 ${tsFiles.length} 个 TS 文件`);
   for (const f of tsFiles) {
     const sf = ts.createSourceFile(
