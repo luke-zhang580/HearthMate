@@ -92,6 +92,16 @@ fn pool_card_by_name_and_tier(card_id: &str, cards: &dyn CardsDb) -> Option<Stri
         .map(|c| c.id.clone())
 }
 
+/// Duo 专属随从（B3-06）：卡号 `BGDUO_*` / `BGDUO31_*` / `BGDUO33_*`…。快照没有
+/// `BG_DUO_EXCLUSIVE`（3166）字段，按前缀判；单人局的池子不该列出它们（build 251952 里 28 张，
+/// wiki.gg 列出的 17 张 Duo 专属全在其中）。
+#[must_use]
+pub fn is_bg_duo_exclusive(card_id: &str) -> bool {
+    card_id
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("BGDUO"))
+}
+
 /// 某等级的池份数。`tier` 缺省 → 默认份数；表外等级（0、8+）→ `None`，
 /// 调用方应当隐藏「剩余」而不是拿 T1 份数去减。
 #[must_use]
@@ -172,6 +182,7 @@ pub fn build_bg_pool_vm(
         };
         let minions: Vec<BgPoolMinionVM> = cards
             .iter()
+            .filter(|c| is_duo || !is_bg_duo_exclusive(&c.id))
             .filter(|c| bg_minion_in_available_races(&c.races, &session.bg_available_races))
             .map(|c| pool_minion_vm(session, c, copies))
             .collect();

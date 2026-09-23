@@ -4259,6 +4259,28 @@ mod tests {
         assert_eq!(picks, vec!["BG22_HERO_003", "TB_BaconShop_HERO_67"]);
     }
 
+    /// B3-06：单人局的随从池不列 Duo 专属随从（`BGDUO*`）；Duo 局照列。
+    #[test]
+    fn solo_pool_hides_duo_exclusive_minions() {
+        let db = FakeDb::default()
+            .with_races("BG_M", 1, &["MURLOC"])
+            .with_races("BGDUO_109", 1, &["MURLOC"])
+            .with_races("BGDUO31_203", 1, &[]);
+        let mut solo = Harness::new("GT_BATTLEGROUNDS");
+        let ids = |vm: BgPoolVM| -> Vec<String> {
+            vm.tiers
+                .into_iter()
+                .flat_map(|t| t.minions)
+                .map(|m| m.card_id)
+                .collect()
+        };
+        let vm = solo.ops.bg_pool_vm(&solo.cs.ctx(&db)).expect("池");
+        assert_eq!(ids(vm), vec!["BG_M"]);
+        let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
+        let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
+        assert_eq!(ids(vm).len(), 3, "Duo 局照列专属随从");
+    }
+
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
     /// 否则队友的交手对手会覆盖我的，对手随从全被拒收。
     #[test]

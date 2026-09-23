@@ -665,3 +665,22 @@ fn my_trinkets_are_the_chosen_ones_in_play() {
         ])
     );
 }
+
+/// B3-06：单人局的随从池不列 Duo 专属随从（随包快照 build 251952 里 28 张 `BGDUO*`）；Duo 局照列。
+#[test]
+fn solo_pool_has_no_duo_exclusive_minions() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let duo_ids = |case: &str| -> usize {
+        finished(case)
+            .pool()
+            .tiers
+            .iter()
+            .flat_map(|t| t.minions.iter())
+            .filter(|m| m.card_id.to_ascii_uppercase().starts_with("BGDUO"))
+            .count()
+    };
+    assert_eq!(duo_ids("real-bg-139963-shop"), 0);
+    assert!(duo_ids("real-bg-duo-206605") > 0);
+}
