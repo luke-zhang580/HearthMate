@@ -559,3 +559,32 @@ test('装配：CSP 追加 IPC 与资产来源且幂等；缺 CSP meta 的 HTML �
   );
   assert.throws(() => stageHtml('<!doctype html><body></body>'), /CSP/);
 });
+
+/* ═══════════════ 皮肤内置纹理（D2-26） ═══════════════ */
+
+test('D2-26：「底图示例」的 asset:texture-1.jpg 随包附带，并映射成页面同源地址（此前两边都解析不到）', async () => {
+  const tex = path.join(ROOT, 'src/renderer/assets/skins/texture-1.jpg');
+  assert.ok(fs.existsSync(tex), '缺随包纹理 src/renderer/assets/skins/texture-1.jpg');
+  const size = fs.statSync(tex).size;
+  assert.ok(size > 1024 && size < 300 * 1024, `纹理体积 ${size} 字节，规范要求 <300KB`);
+  assert.match(
+    fs.readFileSync(path.join(ROOT, 'scripts/copy-assets.mjs'), 'utf8'),
+    /from\('assets'\)/,
+    'copy-assets 要把 src/renderer/assets 拷进 dist/renderer',
+  );
+  await withDom('<div></div>', async () => {
+    const bridge = await importRenderer<{ hostBgImageCss(v: string): string }>('shared/bridge.js', {
+      fresh: true,
+    });
+    assert.equal(
+      bridge.hostBgImageCss('url("asset:texture-1.jpg")'),
+      'url("http://localhost/assets/skins/texture-1.jpg")',
+    );
+    // 其它两种来源不受影响
+    assert.equal(
+      bridge.hostBgImageCss('url("data:image/png;base64,AA")'),
+      'url("data:image/png;base64,AA")',
+    );
+    assert.equal(bridge.hostBgImageCss('none'), 'none');
+  });
+});

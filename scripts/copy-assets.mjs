@@ -11,4 +11,6 @@ mkdirSync(to(), { recursive: true });
 cpSync(from('index.html'), to('index.html'));
 cpSync(from('overlay.html'), to('overlay.html'));
 cpSync(from('styles'), to('styles'), { recursive: true });
+// 随包资源：内置皮肤纹理（规范 §5.7「底图示例」，skin JSON 里以 asset:texture-1.jpg 引用，D2-26）
+cpSync(from('assets'), to('assets'), { recursive: true });
 console.log('assets copied');
