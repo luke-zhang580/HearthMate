@@ -82,6 +82,15 @@ impl DraftDecks {
     }
 }
 
+/// [`Reader::read_net_cache_full`] 的结果。
+#[derive(Debug, Clone, Default)]
+pub struct NetCacheRead {
+    pub rank: Option<Rank>,
+    pub bg_rating: Option<i32>,
+    /// 战棋 Duo 分（`NetCacheBaconRatingInfo.DuosRating`，B3-11）
+    pub bg_duos_rating: Option<i32>,
+}
+
 pub struct Reader<'a, M: Mem> {
     mem: &'a M,
     classes: &'a Classes,
@@ -145,27 +154,35 @@ impl<'a, M: Mem> Reader<'a, M> {
     }
 
     /// NetCache.s_instance → m_netCache（字典）→ 找 MedalInfo / BaconRating。
+    /// NetCache 里的段位与战棋分（兼容旧调用方：只要单人分）。
     pub fn read_net_cache(&self) -> (Option<Rank>, Option<i32>) {
+        let read = self.read_net_cache_full();
+        (read.rank, read.bg_rating)
+    }
+
+    /// NetCache 全量读取：段位、战棋单人分、战棋 Duo 分（B3-11：Duo 分是独立字段，
+    /// HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
+    pub fn read_net_cache_full(&self) -> NetCacheRead {
         let Some(net_cache) = self.classes.get("NetCache") else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         let Some(nc_inst) = mono::read_static_ptr(self.mem, &net_cache, &self.off, "s_instance")
         else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         let Some(map_obj) = mono::read_instance_ptr_nz(self.mem, nc_inst, &net_cache, "m_netCache")
         else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         // 字典对象：用其 vtable 找类型，再找 _entries / entries 字段
         let Some(map_vtable) = self.mem.read_ptr_nz(map_obj) else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         let Some(map_klass) = self.mem.read_ptr_nz(map_vtable) else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         let Some(map_class) = self.classes.build(self.mem, map_klass, &self.off) else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         let mut entries_arr = 0u64;
         for fname in ["_entries", "entries"] {
@@ -175,20 +192,21 @@ impl<'a, M: Mem> Reader<'a, M> {
             }
         }
         if entries_arr == 0 {
-            return (None, None);
+            return NetCacheRead::default();
         }
         // MonoArray: header 2ptr + bounds + max_length(nint) + data
         let Some(count) = self.mem.read_i32(entries_arr + PTR_SIZE * 3) else {
-            return (None, None);
+            return NetCacheRead::default();
         };
         if !(0..=4096).contains(&count) {
-            return (None, None);
+            return NetCacheRead::default();
         }
         let data_start = entries_arr + PTR_SIZE * 4;
 
         let mut std_medal = RankMedal::default();
         let mut wild_medal = RankMedal::default();
         let mut bg_rating: Option<i32> = None;
+        let mut bg_duos_rating: Option<i32> = None;
 
         // Entry 布局粗估：hashCode(4)+next(4)+padding + key(ptr) + value(ptr) ≈ 0x18 或 0x20
         for stride in [0x18u64, 0x20, 0x28] {
@@ -216,8 +234,12 @@ impl<'a, M: Mem> Reader<'a, M> {
                     } else if lower.contains("baconrating")
                         || (lower.contains("bacon") && lower.contains("rating"))
                     {
-                        if let Some(r) = self.read_bg_rating(val) {
+                        let (solo, duos) = self.read_bg_ratings(val);
+                        if let Some(r) = solo {
                             bg_rating = Some(r);
+                        }
+                        if let Some(r) = duos {
+                            bg_duos_rating = Some(r);
                         }
                     }
                 }
@@ -239,7 +261,11 @@ impl<'a, M: Mem> Reader<'a, M> {
         } else {
             None
         };
-        (rank, bg_rating)
+        NetCacheRead {
+            rank,
+            bg_rating,
+            bg_duos_rating,
+        }
     }
 
     fn read_medal(&self, medal_obj: u64, std_medal: &mut RankMedal, wild_medal: &mut RankMedal) {
@@ -302,18 +328,24 @@ impl<'a, M: Mem> Reader<'a, M> {
         }
     }
 
-    fn read_bg_rating(&self, obj: u64) -> Option<i32> {
-        let ci = self.classes.get("NetCacheBaconRatingInfo").or_else(|| {
+    /// `NetCacheBaconRatingInfo` 的单人分与 Duo 分（B3-11）。
+    fn read_bg_ratings(&self, obj: u64) -> (Option<i32>, Option<i32>) {
+        let Some(ci) = self.classes.get("NetCacheBaconRatingInfo").or_else(|| {
             let vt = self.mem.read_ptr_nz(obj)?;
             let klass = self.mem.read_ptr_nz(vt)?;
             self.classes.build(self.mem, klass, &self.off)
-        })?;
-        for n in ["Rating", "m_rating", "BaconRating"] {
-            if let Some(v) = mono::read_instance_i32(self.mem, obj, &ci, n) {
-                return Some(v);
-            }
-        }
-        None
+        }) else {
+            return (None, None);
+        };
+        let first = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| mono::read_instance_i32(self.mem, obj, &ci, n))
+        };
+        (
+            first(&["Rating", "m_rating", "BaconRating"]),
+            first(&["DuosRating", "m_duosRating", "BaconDuosRating"]),
+        )
     }
 
     /// 有类表却读不出场景时的 v1 诊断串。
@@ -1038,14 +1070,23 @@ mod tests {
 
         let (_, bacon_vt) = g.plain_class(
             "NetCacheBaconRatingInfo",
-            vec![FieldSpec {
-                name: "Rating",
-                offset: 0x10,
-                is_static: false,
-            }],
+            vec![
+                FieldSpec {
+                    name: "Rating",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                // B3-11：Duo 分是独立字段
+                FieldSpec {
+                    name: "DuosRating",
+                    offset: 0x14,
+                    is_static: false,
+                },
+            ],
         );
         let bacon = g.heap.object(bacon_vt, 0x40);
         g.heap.mem.put_i32(bacon + 0x10, 4500);
+        g.heap.mem.put_i32(bacon + 0x14, 3900);
 
         // 字典：entries 数组，stride 0x18，value @ +0x10
         let entries = g.heap.alloc(0x40 + 2 * 0x18);
@@ -1075,6 +1116,9 @@ mod tests {
         assert_eq!(rank.standard.stars, Some(2));
         assert_eq!(rank.wild.legend, Some(120));
         assert_eq!(bg, Some(4500));
+        let full = r.read_net_cache_full();
+        assert_eq!(full.bg_rating, Some(4500));
+        assert_eq!(full.bg_duos_rating, Some(3900), "Duo 分另读 DuosRating");
     }
 
     /// 造一个带 m_cardId 的卡对象。

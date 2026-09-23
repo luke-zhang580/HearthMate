@@ -309,6 +309,8 @@ pub struct CloudState {
     pub leaderboard_rows: Vec<hm_data::cloud::leaderboard::BgLeaderboardRow>,
     pub leaderboard_fetched_at: i64,
     pub leaderboard_failed_at: i64,
+    /// 手上这份榜是不是 Duo 榜（B3-11：Duo 局查 `battlegroundsduo`，切模式立即重拉）
+    pub leaderboard_duo: bool,
     /// 连续全失败次数的退避状态（TS `cloudStatsRetryFailCount`）。
     pub retry: CloudRetryState,
 }
@@ -344,10 +346,12 @@ impl CloudState {
     fn reset(&mut self) {
         let leaderboard = std::mem::take(&mut self.leaderboard_rows);
         let fetched = self.leaderboard_fetched_at;
+        let duo = self.leaderboard_duo;
         *self = Self::default();
         // 榜单与云统计开关无关（战棋对局才拉），不随之清空
         self.leaderboard_rows = leaderboard;
         self.leaderboard_fetched_at = fetched;
+        self.leaderboard_duo = duo;
     }
 }
 
@@ -1435,6 +1439,7 @@ impl Stores {
     pub fn apply_pending_sidecar_enrichment(
         &self,
         bg_rating: Option<i64>,
+        bg_duos_rating: Option<i64>,
         rank_detail: Option<&hm_core::types::RankDetail>,
         now: i64,
     ) -> bool {
@@ -1450,12 +1455,19 @@ impl Stores {
             tracing::warn!("[stats] 侧车补录：丢弃 {} 条过期项", expired.len());
         }
         let rating = bg_rating.filter(|r| *r > 0);
+        let duos_rating = bg_duos_rating.filter(|r| *r > 0);
         let mut keep = Vec::new();
         let mut changed = false;
         for item in live {
             let patched = match item.kind {
-                SidecarEnrichKind::Bg => {
-                    let Some(r) = rating else {
+                SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
+                    // B3-11：Duo 局补 Duo 分
+                    let pick = if item.kind == SidecarEnrichKind::Bgduo {
+                        duos_rating
+                    } else {
+                        rating
+                    };
+                    let Some(r) = pick else {
                         keep.push(item);
                         continue;
                     };
@@ -3517,19 +3529,22 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
             }
             let stores = ctx.stores();
             let now = Clock::System.now_ms();
+            // B3-11：Duo 局查 Duo 榜；手上的榜模式不符时不等退避，立即重拉
+            let duo = hm_core::game_type::is_battlegrounds_duo(game_type.as_deref());
             let blocked = stores.with_cloud_state(|s| {
-                hm_data::cloud::orchestrate::bg_leaderboard_refresh_blocked(
-                    now,
-                    s.leaderboard_fetched_at,
-                    s.leaderboard_failed_at,
-                )
+                s.leaderboard_duo == duo
+                    && hm_data::cloud::orchestrate::bg_leaderboard_refresh_blocked(
+                        now,
+                        s.leaderboard_fetched_at,
+                        s.leaderboard_failed_at,
+                    )
             });
             if blocked {
                 continue;
             }
             let stores_bg = Arc::clone(&stores);
             let ok = tauri::async_runtime::spawn_blocking(move || {
-                refresh_leaderboard_blocking(&stores_bg, now)
+                refresh_leaderboard_blocking(&stores_bg, now, duo)
             })
             .await
             .unwrap_or(false);
@@ -3541,19 +3556,28 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
 }
 
 /// 四个大区并行拉取（阻塞体）。
-fn refresh_leaderboard_blocking(stores: &Stores, now: i64) -> bool {
+fn refresh_leaderboard_blocking(stores: &Stores, now: i64, duo: bool) -> bool {
     use hm_data::cloud::leaderboard as lb;
     let http = stores.http();
     let mut pages = Vec::new();
     for region in lb::BG_LEADERBOARD_REGIONS {
-        if let Some(rows) =
-            lb::fetch_bg_leaderboard_region(http.as_ref(), region, lb::BG_LEADERBOARD_MAX_PAGES)
-        {
+        if let Some(rows) = lb::fetch_bg_leaderboard_region_for(
+            http.as_ref(),
+            region,
+            lb::BG_LEADERBOARD_MAX_PAGES,
+            duo,
+        ) {
             pages.push(rows);
         }
     }
     let merged = lb::merge_bg_leaderboard_rows(&pages);
     let mut state = write_or_recover(&stores.cloud_state);
+    if state.leaderboard_duo != duo {
+        // 换了模式：旧榜是另一张，失败也不能拿它去查对手 MMR
+        state.leaderboard_rows.clear();
+        state.leaderboard_fetched_at = 0;
+        state.leaderboard_duo = duo;
+    }
     if merged.is_empty() {
         state.leaderboard_failed_at = now;
         tracing::warn!("[cloud] 战棋榜四区全失败");

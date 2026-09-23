@@ -1017,6 +1017,13 @@ export interface SessionRecapVM {
   bgTop4?: number;
   /** 今日首末局官方/内存段位差；缺样本缺省 */
   bgRatingDelta?: number;
+  /** B3-11：上面的 bg* 只算单人局；Duo（名次 1–4、独立的 Duo 分）另起一桶，没有 Duo 局时全部缺省 */
+  bgDuoGames?: number;
+  bgDuoAvgPlace?: number;
+  bgDuoTop1?: number;
+  /** Duo 以前二为胜 */
+  bgDuoTop2?: number;
+  bgDuoRatingDelta?: number;
 }
 
 /**
@@ -1142,6 +1149,8 @@ export interface HsVM {
     scene?: number;
     rank?: string;
     bgRating?: number;
+    /** 战棋 Duo 分（内存 DuosRating，B3-11）；Duo 局的战绩取它而不是单人分 */
+    bgDuosRating?: number;
     arenaChoices?: string[];
     arenaPackages?: string[][];
     arenaPackagePopup?: string[];
@@ -1687,7 +1696,14 @@ export interface MatchSummary extends MatchSummaryBucket {
       string,
       { name: string; games: number; placeN: number; placeSum: number; top4: number; top1: number }
     >;
+    /** 前二的场次（B3-11：只在 bgDuo 里填，Duo 以前二为胜） */
+    top2?: number;
   };
+  /**
+   * 战棋 Duo 局（B3-11）：4 队、名次 1–4、以前二为胜；形状同 bg（places 长 4、胜场看 top2）。
+   * 上面的 bg 自此只算单人局。没有 Duo 局时缺省。
+   */
+  bgDuo?: MatchSummary['bg'];
   /** 统计范围（D4）：'active' = 仅活动集，'all' = 含已归档历史；缺省按 'active' 解读 */
   scope?: 'active' | 'all';
 }

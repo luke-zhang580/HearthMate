@@ -1980,6 +1980,18 @@ contract! {
         /// 今日首末局官方/内存段位差；缺样本缺省。可正可负，故有符号
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_rating_delta: Option<i64>,
+        /// B3-11：上面的 bg* 只算单人局；Duo（名次 1–4、独立的 Duo 分）另起一桶，没有 Duo 局时全部缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_games: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_avg_place: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_top1: Option<i64>,
+        /// Duo 以前二为胜
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_top2: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_rating_delta: Option<i64>,
     }
 }
 
@@ -2127,6 +2139,9 @@ contract! {
         pub rank: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_rating: Option<i64>,
+        /// 战棋 Duo 分（内存 `DuosRating`，B3-11）；Duo 局的战绩取它而不是单人分
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duos_rating: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_choices: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -3312,6 +3327,9 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub places: Option<Vec<i64>>,
         pub heroes: IndexMap<String, MatchSummaryBgHero>,
+        /// 前二的场次（B3-11：只在 Duo 桶里填，Duo 以前二为胜）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub top2: Option<i64>,
     }
 }
 
@@ -3357,7 +3375,12 @@ contract! {
         pub last_ts: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub streak: Option<StreakVM>,
+        /// 战棋单人局（B3-11 起不含 Duo）
         pub bg: MatchSummaryBg,
+        /// 战棋 Duo 局（B3-11）：4 队、名次 1–4、以前二为胜；`places` 长 4，`top4` 即全部有名次的局，
+        /// 胜场看 `top2`。没有 Duo 局时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo: Option<MatchSummaryBg>,
         /// 统计范围（D4）；缺省按 `active` 解读
         #[serde(skip_serializing_if = "Option::is_none")]
         pub scope: Option<MatchSummaryScope>,

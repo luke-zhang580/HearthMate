@@ -204,8 +204,15 @@ impl Tracker {
                 }
                 if let Some(place) = hero.place {
                     rec.bg_place = Some(place);
-                    // 战棋以前四为胜
-                    rec.result = if place <= 4 { "WON" } else { "LOST" }.to_string();
+                    // 战棋以前四为胜；Duo 只有 4 队、名次 1–4，以前二为胜（B3-11，CR-18）
+                    let win_cutoff = if crate::game_type::is_battlegrounds_duo(
+                        self.cs.meta.game_type.as_deref(),
+                    ) {
+                        2
+                    } else {
+                        4
+                    };
+                    rec.result = if place <= win_cutoff { "WON" } else { "LOST" }.to_string();
                 }
             }
             // `bgLastCombat` 由落库点接（`bg::view::snapshot_bg_board_export`）——它要 `bgVM()`，
@@ -286,6 +293,8 @@ pub struct SessionMatchRow<'a> {
     pub result: &'a str,
     pub bg_place: Option<i64>,
     pub bg_rating: Option<i64>,
+    /// 战棋 Duo 局（B3-11：名次 1–4、独立的 Duo 分，汇总单独分桶）
+    pub duo: bool,
 }
 
 /// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
@@ -328,12 +337,8 @@ pub fn session_recap_from(
     let mut wins = 0;
     let mut losses = 0;
     let mut tied = 0;
-    let mut bg_sum = 0;
-    let mut bg_games = 0;
-    let mut bg_top1 = 0;
-    let mut bg_top4 = 0;
-    let mut bg_places = vec![0i64; 8];
-    let mut rated: Vec<(i64, i64)> = Vec::new();
+    let mut solo = BgRecapBucket::new(8);
+    let mut duo = BgRecapBucket::new(4);
     for m in &today {
         match m.result {
             "WON" => wins += 1,
@@ -341,41 +346,81 @@ pub fn session_recap_from(
             "TIED" => tied += 1,
             _ => {}
         }
-        if let Some(place) = m.bg_place.filter(|p| *p > 0) {
-            bg_sum += place;
-            bg_games += 1;
-            let idx = (place.clamp(1, 8) - 1) as usize;
-            bg_places[idx] += 1;
-            if place == 1 {
-                bg_top1 += 1;
-            }
-            if place <= 4 {
-                bg_top4 += 1;
-            }
-        }
-        if let Some(rating) = m.bg_rating.filter(|r| *r > 0) {
-            rated.push((m.ts, rating));
-        }
+        // B3-11：Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
+        let bucket = if m.duo { &mut duo } else { &mut solo };
+        bucket.add(m);
     }
     let streak = match_streak_from(&today);
-    let bg_rating_delta = if rated.len() >= 2 {
-        rated.sort_by_key(|(ts, _)| *ts);
-        Some(rated[rated.len() - 1].1 - rated[0].1)
-    } else {
-        None
-    };
     SessionRecapVM {
         wins,
         losses,
         tied,
         streak,
-        bg_games,
-        bg_avg_place: (bg_games > 0)
-            .then(|| (bg_sum as f64 / bg_games as f64 * 10.0).round() / 10.0),
-        bg_places: (bg_games > 0).then_some(bg_places),
-        bg_top1: (bg_games > 0).then_some(bg_top1),
-        bg_top4: (bg_games > 0).then_some(bg_top4),
-        bg_rating_delta,
+        bg_games: solo.games,
+        bg_avg_place: solo.avg_place(),
+        bg_places: (solo.games > 0).then(|| solo.places.clone()),
+        bg_top1: (solo.games > 0).then_some(solo.top1),
+        bg_top4: (solo.games > 0).then_some(solo.top_n(4)),
+        bg_rating_delta: solo.rating_delta(),
+        bg_duo_games: (duo.games > 0).then_some(duo.games),
+        bg_duo_avg_place: duo.avg_place(),
+        bg_duo_top1: (duo.games > 0).then_some(duo.top1),
+        bg_duo_top2: (duo.games > 0).then_some(duo.top_n(2)),
+        bg_duo_rating_delta: duo.rating_delta(),
+    }
+}
+
+/// 今日战棋一个模式的累计（B3-11）。
+struct BgRecapBucket {
+    games: i64,
+    sum: i64,
+    top1: i64,
+    places: Vec<i64>,
+    rated: Vec<(i64, i64)>,
+}
+
+impl BgRecapBucket {
+    fn new(slots: usize) -> Self {
+        Self {
+            games: 0,
+            sum: 0,
+            top1: 0,
+            places: vec![0; slots],
+            rated: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, m: &SessionMatchRow<'_>) {
+        if let Some(place) = m.bg_place.filter(|p| *p > 0) {
+            self.sum += place;
+            self.games += 1;
+            let slots = self.places.len() as i64;
+            let idx = (place.clamp(1, slots) - 1) as usize;
+            self.places[idx] += 1;
+            if place == 1 {
+                self.top1 += 1;
+            }
+        }
+        if let Some(rating) = m.bg_rating.filter(|r| *r > 0) {
+            self.rated.push((m.ts, rating));
+        }
+    }
+
+    fn top_n(&self, n: usize) -> i64 {
+        self.places.iter().take(n).sum()
+    }
+
+    fn avg_place(&self) -> Option<f64> {
+        (self.games > 0).then(|| (self.sum as f64 / self.games as f64 * 10.0).round() / 10.0)
+    }
+
+    fn rating_delta(&self) -> Option<i64> {
+        if self.rated.len() < 2 {
+            return None;
+        }
+        let mut rated = self.rated.clone();
+        rated.sort_by_key(|(ts, _)| *ts);
+        Some(rated[rated.len() - 1].1 - rated[0].1)
     }
 }
 
@@ -449,18 +494,21 @@ mod session_tests {
                 result: "WON",
                 bg_place: Some(1),
                 bg_rating: Some(8000),
+                duo: false,
             },
             SessionMatchRow {
                 ts: today + 2,
                 result: "WON",
                 bg_place: Some(4),
                 bg_rating: None,
+                duo: false,
             },
             SessionMatchRow {
                 ts: today + 3,
                 result: "LOST",
                 bg_place: Some(7),
                 bg_rating: Some(8120),
+                duo: false,
             },
         ];
         let vm = session_recap_from(&rows, now, &day_start_ms);
@@ -477,5 +525,50 @@ mod session_tests {
         );
         let s = vm.streak.expect("最新是 LOST");
         assert_eq!((s.result, s.count), (StreakResult::Lost, 1));
+    }
+
+    /// B3-11：今日摘要按单人 / Duo 分桶——Duo 名次 1–4、以前二为胜、分数是另一套，不混进单人的
+    /// 前四率、场均名次与分差。
+    #[test]
+    fn session_recap_keeps_duo_in_its_own_bucket() {
+        let rows = [
+            SessionMatchRow {
+                ts: 10,
+                result: "LOST",
+                bg_place: Some(6),
+                bg_rating: Some(6000),
+                duo: false,
+            },
+            SessionMatchRow {
+                ts: 20,
+                result: "WON",
+                bg_place: Some(3),
+                bg_rating: Some(6050),
+                duo: false,
+            },
+            SessionMatchRow {
+                ts: 30,
+                result: "WON",
+                bg_place: Some(2),
+                bg_rating: Some(4200),
+                duo: true,
+            },
+            SessionMatchRow {
+                ts: 40,
+                result: "LOST",
+                bg_place: Some(4),
+                bg_rating: Some(4150),
+                duo: true,
+            },
+        ];
+        let vm = session_recap_from(&rows, 100, &|_| 0);
+        assert_eq!(vm.bg_games, 2, "单人桶只算单人局");
+        assert_eq!(vm.bg_top4, Some(1));
+        assert_eq!(vm.bg_avg_place, Some(4.5));
+        assert_eq!(vm.bg_rating_delta, Some(50), "单人分差不混 Duo 分");
+        assert_eq!(vm.bg_duo_games, Some(2));
+        assert_eq!(vm.bg_duo_top2, Some(1), "Duo 以前二为胜");
+        assert_eq!(vm.bg_duo_avg_place, Some(3.0));
+        assert_eq!(vm.bg_duo_rating_delta, Some(-50));
     }
 }

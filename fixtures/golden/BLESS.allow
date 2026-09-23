@@ -3,10 +3,6 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：B3-07（本局种族只读内存侧车，日志侧不再转发 GameEntity 上的 BACON_SUBSET_*）+ 补 B3-16 的事件口径。
-# - 退役 powerLog-2843198adae6 / bgPool-f37b246a6c03（理由见 README）；
-# - powerLog-0bba3233703e 的 events.jsonl：BLOOD_GEM_ATK / BLOOD_GEM_HEALTH 不再转发成 playerTag（B3-16，
-#   上一个提交漏重写事件金标，本提交补上），vm 不变。
-raw power/powerLog-2843198adae6/**
-raw power/bgPool-f37b246a6c03/**
-raw power/powerLog-0bba3233703e/events.jsonl
+# `# 本轮：B3-10 / B3-11（皮肤归一查云统计、按英雄聚合；Duo 以前二为胜、汇总按单人 / Duo 分桶、Duo 分与 Duo 榜）。
+# 只动 real-bg-duo-206605 的 records.json：第 4 名由 WON 改为 LOST。
+raw power/real-bg-*/**

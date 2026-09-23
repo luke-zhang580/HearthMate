@@ -13,6 +13,17 @@ use indexmap::IndexMap;
 use crate::collate::compare_card_name;
 use crate::types::BgHeroPickVM;
 
+/// 战棋英雄皮肤 → 基础英雄 id（B3-10）：去掉 `_SKIN_*` 后缀（`TB_BaconShop_HERO_49_SKIN_A` →
+/// `TB_BaconShop_HERO_49`）。Firestone 英雄统计的键全是基础英雄 id，随包快照里有 600 多个英雄皮肤 id；
+/// 战绩照存原 id（R2），查云端统计与按英雄聚合时再归一。没有皮肤后缀的原样返回。
+#[must_use]
+pub fn bg_hero_base_id(card_id: &str) -> &str {
+    card_id
+        .find("_SKIN_")
+        .filter(|at| *at > 0)
+        .map_or(card_id, |at| &card_id[..at])
+}
+
 /// 只在这个回合数之前收集候选（TS `BgOps.HERO_PICK_MAX_TURN`）。
 pub const HERO_PICK_MAX_TURN: i64 = 2;
 
@@ -68,6 +79,18 @@ mod tests {
         assert_eq!(vms[0].hero_card_id, "H_B");
         assert_eq!(vms[1].hero_card_id, "H_A");
         assert_eq!(vms[0].avg_place, None);
+    }
+
+    #[test]
+    fn skin_ids_normalize_to_base_hero() {
+        use super::bg_hero_base_id;
+        assert_eq!(
+            bg_hero_base_id("TB_BaconShop_HERO_49_SKIN_A"),
+            "TB_BaconShop_HERO_49"
+        );
+        assert_eq!(bg_hero_base_id("BG22_HERO_305_SKIN_C2"), "BG22_HERO_305");
+        assert_eq!(bg_hero_base_id("BG22_HERO_305"), "BG22_HERO_305");
+        assert_eq!(bg_hero_base_id(""), "");
     }
 
     #[test]

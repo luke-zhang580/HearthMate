@@ -355,6 +355,7 @@ fn replayed_game_lands_in_the_stores() {
                 result: m.result,
                 bg_place: m.bg_place,
                 bg_rating: m.bg_rating,
+                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
             })
             .collect(),
     );

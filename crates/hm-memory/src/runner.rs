@@ -296,9 +296,10 @@ impl App {
             frame.class_count = Some(classes.len());
             let reader = hs::Reader::new(&s.attached.mem, classes, off);
             frame.scene = reader.read_scene();
-            let (rank, bg_rating) = reader.read_net_cache();
-            frame.rank = rank;
-            frame.bg_rating = bg_rating;
+            let net = reader.read_net_cache_full();
+            frame.rank = net.rank;
+            frame.bg_rating = net.bg_rating;
+            frame.bg_duos_rating = net.bg_duos_rating;
             let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
             (
                 reader.read_arena_choices(),

@@ -727,7 +727,9 @@ impl MatchStore {
                 // R-18：名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径
                 places: Some(vec![0; 8]),
                 heroes: IndexMap::new(),
+                top2: None,
             },
+            bg_duo: None,
             scope: Some(if include_archived {
                 MatchSummaryScope::All
             } else {
@@ -836,25 +838,53 @@ impl MatchStore {
             if !is_battlegrounds_type(record.game_type.as_deref()) {
                 continue;
             }
-            out.bg.games += 1;
+            // B3-11：Duo（4 队、名次 1–4）与单人分桶，前四率 / 场均名次不再混算
+            let duo = hm_core::game_type::is_battlegrounds_duo(record.game_type.as_deref());
+            let slots: i64 = if duo { 4 } else { 8 };
+            let bucket = if duo {
+                out.bg_duo.get_or_insert_with(|| MatchSummaryBg {
+                    games: 0,
+                    place_n: 0,
+                    place_sum: 0,
+                    top4: 0,
+                    top1: 0,
+                    places: Some(vec![0; 4]),
+                    heroes: IndexMap::new(),
+                    top2: Some(0),
+                })
+            } else {
+                &mut out.bg
+            };
+            bucket.games += 1;
             if let Some(place) = record.bg_place {
-                out.bg.place_n += 1;
-                out.bg.place_sum += place;
+                bucket.place_n += 1;
+                bucket.place_sum += place;
                 if place <= 4 {
-                    out.bg.top4 += 1;
+                    bucket.top4 += 1;
+                }
+                if place <= 2 {
+                    if let Some(top2) = bucket.top2.as_mut() {
+                        *top2 += 1;
+                    }
                 }
                 if place == 1 {
-                    out.bg.top1 += 1;
+                    bucket.top1 += 1;
                 }
-                // 越界名次（脏数据）只进 placeN/placeSum，不污染 8 格名次墙
-                if (1..=8).contains(&place) {
-                    if let Some(places) = out.bg.places.as_mut() {
+                // 越界名次（脏数据）只进 placeN/placeSum，不污染名次墙
+                if (1..=slots).contains(&place) {
+                    if let Some(places) = bucket.places.as_mut() {
                         places[(place - 1) as usize] += 1;
                     }
                 }
             }
             if let Some(hero_id) = record.bg_hero_card_id.as_deref().filter(|s| !s.is_empty()) {
-                let hero = out.bg.heroes.entry(hero_id.to_string()).or_insert_with(|| {
+                // B3-10：战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆桶
+                let hero_id = hm_core::bg::hero_picks::bg_hero_base_id(hero_id);
+                let bucket = match out.bg_duo.as_mut() {
+                    Some(duo_bucket) if duo => duo_bucket,
+                    _ => &mut out.bg,
+                };
+                let hero = bucket.heroes.entry(hero_id.to_string()).or_insert_with(|| {
                     MatchSummaryBgHero {
                         name: record
                             .bg_hero_name
@@ -1804,6 +1834,83 @@ mod tests {
             tz: LocalTz::Fixed(0),
             ..MatchStoreOptions::default()
         }
+    }
+
+    fn bg_json(ts: i64, game_type: &str, hero: &str, place: i64) -> Value {
+        json!({
+            "ts": ts,
+            "sourceKey": format!("bg-{ts}"),
+            "result": "WON",
+            "turns": 8,
+            "durationSec": 300,
+            "gameType": game_type,
+            "bgHeroCardId": hero,
+            "bgHeroName": hero,
+            "bgPlace": place,
+        })
+    }
+
+    /// B3-10：战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆成两桶。
+    #[test]
+    fn bg_hero_summary_folds_skins_into_base_hero() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        store
+            .append(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 1))
+            .expect("写入");
+        store
+            .append(&bg_json(
+                2,
+                "GT_BATTLEGROUNDS",
+                "TB_BaconShop_HERO_49_SKIN_A",
+                5,
+            ))
+            .expect("写入");
+        let summary = store.summary(None, false);
+        let keys: Vec<&String> = summary.bg.heroes.keys().collect();
+        assert_eq!(keys, vec!["TB_BaconShop_HERO_49"]);
+        assert_eq!(summary.bg.heroes["TB_BaconShop_HERO_49"].games, 2);
+        assert_eq!(
+            store.list()[1].bg_hero_card_id.as_deref(),
+            Some("TB_BaconShop_HERO_49_SKIN_A"),
+            "战绩保留原 id"
+        );
+    }
+
+    /// B3-11：Duo（名次 1–4）与单人分桶，前四率 / 场均名次不再混算；Duo 以前二为胜。
+    #[test]
+    fn bg_summary_keeps_duo_in_its_own_bucket() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        store
+            .append(&bg_json(1, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 6))
+            .expect("写入");
+        store
+            .append(&bg_json(
+                2,
+                "GT_BATTLEGROUNDS_DUO",
+                "TB_BaconShop_HERO_15",
+                2,
+            ))
+            .expect("写入");
+        store
+            .append(&bg_json(
+                3,
+                "GT_BATTLEGROUNDS_DUO",
+                "TB_BaconShop_HERO_15",
+                4,
+            ))
+            .expect("写入");
+        let summary = store.summary(None, false);
+        assert_eq!(summary.bg.games, 1);
+        assert_eq!(summary.bg.top4, 0);
+        assert_eq!(summary.bg.top2, None);
+        assert!(!summary.bg.heroes.contains_key("TB_BaconShop_HERO_15"));
+        let duo = summary.bg_duo.expect("Duo 桶");
+        assert_eq!(duo.games, 2);
+        assert_eq!(duo.top2, Some(1), "Duo 以前二为胜");
+        assert_eq!(duo.places, Some(vec![0, 1, 0, 1]));
+        assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].games, 2);
     }
 
     #[test]

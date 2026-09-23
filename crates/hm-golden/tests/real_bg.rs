@@ -684,3 +684,18 @@ fn solo_pool_has_no_duo_exclusive_minions() {
     assert_eq!(duo_ids("real-bg-139963-shop"), 0);
     assert!(duo_ids("real-bg-duo-206605") > 0);
 }
+
+/// B3-11：真实 Duo 回放里名次只有 1–4，我们这队第 4 名（最后）；Duo 以前二为胜，以前 `place <= 4`
+/// 恒记 WON。单人第 4 名（36393）仍是前四算胜。
+#[test]
+fn duo_result_uses_top_two_cutoff() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let duo = &finished("real-bg-duo-206605").records()[0];
+    assert_eq!(duo.bg_place, Some(4));
+    assert_eq!(duo.result, "LOST");
+    let solo = &finished("real-bg-36393").records()[0];
+    assert_eq!(solo.bg_place, Some(4));
+    assert_eq!(solo.result, "WON");
+}

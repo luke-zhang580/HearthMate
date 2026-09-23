@@ -388,6 +388,8 @@ pub struct SessionRow {
     pub result: String,
     pub bg_place: Option<i64>,
     pub bg_rating: Option<i64>,
+    /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
+    pub duo: bool,
 }
 
 impl std::fmt::Debug for Engine {
@@ -936,6 +938,7 @@ impl Engine {
                 result: &r.result,
                 bg_place: r.bg_place,
                 bg_rating: r.bg_rating,
+                duo: r.duo,
             })
             .collect();
         let session = self
@@ -1081,6 +1084,7 @@ pub fn frame_to_mem_reader(
         attached: frame.attached,
         scene: frame.scene.map(i64::from),
         bg_rating: frame.bg_rating.map(i64::from),
+        bg_duos_rating: frame.bg_duos_rating.map(i64::from),
         hover_card_id: frame.hover_card.clone(),
         sidecar_version: Some(hm_memory::SIDECAR_VERSION.to_string()),
         offsets_schema: Some(offsets_schema.to_string()),
