@@ -455,6 +455,22 @@ export function handArcOffsetVh(
 }
 
 /**
+ * 对手手牌标记的密排口径（D2-07）。上表的扇形里相邻两张牌在 9 张时只隔约 4vh（1080p 上 ~42px），
+ * 带卡名的揭示牌胶囊约 150px，会把旁边的回合胶囊整枚盖住（真实金标 9 张手牌时 4 对互相压盖）：
+ *  · `compact`：≥7 张时揭示牌胶囊只放回合 + 宝石，卡名进悬停提示；
+ *  · `lower`：≥9 张时奇数下标向下错一排，同一排相邻间距翻倍。扇形贴着客户区顶边，只能往下错。
+ */
+export function oppHandMarkerDensity(
+  handSize: number,
+  index: number,
+): { compact: boolean; lower: boolean } {
+  return {
+    compact: handSize >= 7,
+    lower: handSize >= 9 && index % 2 === 1,
+  };
+}
+
+/**
  * 对手手牌标记舞台的矩形（Firestone `opponent-hand-widget`）。
  *
  * 宽 = min(W, H)（正方形条）、高 = 0.1×H、水平居中 —— 上表的 vh 偏移正是在

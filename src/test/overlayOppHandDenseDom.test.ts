@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 import { zhDict } from './fixtures/overlayHost';
+import { oppHandMarkerDensity } from '../shared/overlay';
 import type { AppState, OppHandCardVM } from '../shared/contract/index.js';
 
 const ZH = zhDict();
@@ -56,6 +57,28 @@ function makeState(n: number): AppState {
     opp: { handSize: n, hand: hand(n) },
   } as unknown as AppState;
 }
+
+test('oppHandMarkerDensity：≥7 张去卡名、≥9 张奇数位错层（含爆手牌）', () => {
+  for (const n of [1, 3, 6]) {
+    for (let i = 0; i < n; i += 1) {
+      assert.deepEqual(oppHandMarkerDensity(n, i), { compact: false, lower: false }, `${n}/${i}`);
+    }
+  }
+  for (const n of [7, 8]) {
+    for (let i = 0; i < n; i += 1) {
+      assert.deepEqual(oppHandMarkerDensity(n, i), { compact: true, lower: false }, `${n}/${i}`);
+    }
+  }
+  for (const n of [9, 10, 12, 15]) {
+    for (let i = 0; i < n; i += 1) {
+      assert.deepEqual(
+        oppHandMarkerDensity(n, i),
+        { compact: true, lower: i % 2 === 1 },
+        `${n}/${i}`,
+      );
+    }
+  }
+});
 
 test('D2-07：对手手牌 ≥7 张时揭示牌胶囊去卡名，≥9 张时奇数位错一排', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ document }) => {

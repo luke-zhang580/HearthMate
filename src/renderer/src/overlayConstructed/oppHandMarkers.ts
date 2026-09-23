@@ -28,6 +28,7 @@ import {
   gameRound,
   handArcOffsetVh,
   handMarkersStageRect,
+  oppHandMarkerDensity,
   oppHandAged,
   oppHandKnown,
   oppHandMarkerName,
@@ -92,8 +93,11 @@ function chipTipRows(c: OppHandCardVM): [string, string][] {
   return rows;
 }
 
-/** 一枚标记胶囊。落位由调用方写（弧形表与 z 轴叠序都跟张数有关，逐张算不出来） */
-function buildMarkerChip(c: OppHandCardVM): HTMLElement {
+/**
+ * 一枚标记胶囊。落位由调用方写（弧形表与 z 轴叠序都跟张数有关，逐张算不出来）。
+ * `compact`：手牌拥挤时揭示牌不放卡名（D2-07），卡名仍在悬停提示的标题行里。
+ */
+function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
   const chip = document.createElement('div');
   chip.className = 'ohm-chip';
 
@@ -115,16 +119,20 @@ function buildMarkerChip(c: OppHandCardVM): HTMLElement {
     chip.append(badge);
   }
 
-  // 身份已知：费用宝石 + 卡名缩写。这是标记层唯一「能直接改打法」的一格
+  // 身份已知：费用宝石 + 卡名缩写。这是标记层唯一「能直接改打法」的一格；
+  // 手牌拥挤时只留宝石（D2-07：带卡名的胶囊比相邻手牌间距宽几倍，会把邻居整枚盖住）
   if (oppHandKnown(c)) {
     chip.classList.add('known');
     const gem = document.createElement('span');
     gem.className = 'ohm-gem';
     gem.textContent = String(c.cost ?? 0);
-    const name = document.createElement('span');
-    name.className = 'ohm-name';
-    name.textContent = oppHandMarkerName(c.name!);
-    chip.append(gem, name);
+    chip.append(gem);
+    if (!compact) {
+      const name = document.createElement('span');
+      name.className = 'ohm-name';
+      name.textContent = oppHandMarkerName(c.name!);
+      chip.append(name);
+    }
   }
 
   if (c.buffs?.length) {
@@ -242,7 +250,10 @@ export function renderOppHandMarkers(): boolean {
   const n = hand.length;
   hand.forEach((c, i) => {
     // 排位按数组下标（已按 ZONE_POSITION 排好）：pos 可能缺省或不连续，直接当索引会错位
-    const chip = buildMarkerChip(c);
+    const { compact, lower } = oppHandMarkerDensity(n, i);
+    const chip = buildMarkerChip(c, compact);
+    // 拥挤态错层（D2-07）：下移量随胶囊字号与 --ohm-scale 走，写在 CSS（.ohm-chip.lower）
+    if (lower) chip.classList.add('lower');
     const { leftVh, topVh } = handArcOffsetVh(n, i);
     chip.style.left = `calc(50% + ${leftVh}vh)`;
     chip.style.top = `${topVh}vh`;

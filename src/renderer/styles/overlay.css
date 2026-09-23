@@ -2315,6 +2315,13 @@ body.solo-panel .resize-grip {
   color: var(--hm-text-3);
 }
 
+/* D2-07：对手手牌 ≥9 张时奇数位胶囊向下错一排（JS 打 .lower，口径 shared/overlay.oppHandMarkerDensity）。
+   胶囊高约 1.7em（宝石 1.35em + 上下内距 + 边框），scale 以中心为原点：错 1.8em × --ohm-scale 两排不相交。
+   用 margin-top 而不是改 transform——上面那两条 transform 是 [LOCK]（P2-23）。 */
+.ohm-chips .ohm-chip.lower {
+  margin-top: calc(1.8em * var(--ohm-scale, 1));
+}
+
 /* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
    锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
    命中矩形那一侧由 tauri/api.ts 按同一张 shared/overlay/geometry.OVERLAY_DRAG_HANDLE_SELS 剔除，
