@@ -321,13 +321,21 @@ impl SampleFacts {
 }
 
 /// 一帧 → `hs.memReader`（进程内读取线程用；换算见 [`crate::engine::frame_to_mem_reader`]）。
+///
+/// `offsetsSuspect` 取 reader 的锁存值（`hm_memory::runner::App::offsets_suspect`，IR-D-02）：
+/// 帧上的 `diag = offsets-suspect` 是一次性诊断，只挂在起疑的那一帧上——TS 宿主锁存到关键字段恢复
+/// 为止，进程内按当帧推导的话下一帧就把提示清掉，状态页 / 竞技场舞台只闪一下。未附着的帧不谈偏移失配。
 pub(crate) fn mem_reader_vm(
     frame: &hm_memory::Frame,
-    _suspect_latched: bool,
+    suspect_latched: bool,
     schema: &str,
     source: &str,
 ) -> hm_core::types::MemReaderVM {
-    crate::engine::frame_to_mem_reader(frame, schema, source)
+    let mut vm = crate::engine::frame_to_mem_reader(frame, schema, source);
+    if frame.ok && frame.attached && suspect_latched {
+        vm.offsets_suspect = Some(true);
+    }
+    vm
 }
 
 /// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
@@ -417,7 +425,8 @@ fn memory_reader_tick(
     }
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
     let frame = reader.capture(now);
-    let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
+    // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
+    let suspect = reader.offsets_suspect();
     let vm = mem_reader_vm(&frame, suspect, schema, source);
     let arena_deck = frame.arena_draft.clone();
     let facts = SampleFacts::of(&frame, suspect);

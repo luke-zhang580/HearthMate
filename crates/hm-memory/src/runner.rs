@@ -163,6 +163,13 @@ impl App {
         self.session.as_ref().map(|s| s.attached.pid)
     }
 
+    /// 偏移失配的**锁存**判定（`DiagState::suspect`）：连续空读到阈值起为真，直到任一关键读取恢复
+    /// 或脱离进程才清。帧上的 `diag = offsets-suspect` 只是一次性诊断（协议 §3），进程内宿主按它
+    /// 推导会只亮一帧（IR-D-02）；侧车自己的排程用的也是这一值。
+    pub fn offsets_suspect(&self) -> bool {
+        self.diag.suspect()
+    }
+
     fn detach(&mut self) {
         self.session = None;
     }
@@ -710,6 +717,32 @@ mod tests {
         let mut critical = false;
         finish_game_data(&mut frame, &reader, &hit, &deck(3), true, &mut critical);
         assert_eq!(frame.arena_miss, None);
+    }
+
+    /// IR-D-02：`offsets_suspect()` 是锁存值——一次性诊断发过之后空读仍为真，读到关键数据或
+    /// 脱离进程（host 上 `capture` 恒 NotRunning）才清。
+    #[test]
+    fn offsets_suspect_is_latched_until_critical_data_or_detach() {
+        let threshold = crate::sched::CRITICAL_NULL_THRESHOLD;
+        let mut app = App::new(offsets::embedded_table());
+        assert!(!app.offsets_suspect());
+        for _ in 0..threshold {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect(), "空读到阈值起疑");
+        for _ in 0..5 {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect(), "一次性诊断发过之后仍锁存");
+        let _ = app.diag.note(true);
+        assert!(!app.offsets_suspect(), "读到关键数据即清");
+        for _ in 0..threshold {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect());
+        let frame = app.capture(0);
+        assert!(!frame.attached, "host 上找不到炉石");
+        assert!(!app.offsets_suspect(), "脱离进程即清");
     }
 
     #[test]
