@@ -916,6 +916,8 @@ impl Tracker {
             (Some(key), Some(lt)) if !key.is_empty() => Some(match_::match_source_key(key, lt)),
             _ => None,
         };
+        // 追赶游标的单调水位只在同一局内生效（IR-A-01）：次日同时段再打的一局不得被钳到上一局结束时刻
+        self.log_day_cursor.begin_game();
         self.game_start_log_ts = self.log_timestamp(log_time.as_deref());
         // 离场后的重连是同一局：战绩来源键 / 开局时刻沿用断线前的（时长按整局算，
         // 追赶重放同一段日志时也得到同一个来源键）

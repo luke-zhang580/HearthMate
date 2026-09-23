@@ -425,6 +425,43 @@ mod tests {
         assert_eq!(b, a);
     }
 
+    /// IR-A-01：单调水位只在同一局内生效——新的一局开局放掉上一局的结束时刻；同一局内照旧钳制，
+    /// 回退超 1 h 照旧进日。
+    #[test]
+    fn cursor_watermark_is_released_between_games() {
+        const HOUR: i64 = DAY_ROLLBACK_MS;
+        const MINUTE: i64 = 60_000;
+        let day = 20_000 * 24 * HOUR;
+        let limit = day + 48 * HOUR;
+        let mut c = LogDayCursor::new();
+        c.reset(day);
+        // A：20:00 → 20:04
+        c.begin_game();
+        assert_eq!(c.resolve(20 * HOUR, limit), day + 20 * HOUR);
+        assert_eq!(
+            c.resolve(20 * HOUR + 4 * MINUTE, limit),
+            day + 20 * HOUR + 4 * MINUTE
+        );
+        // 同一局内的小幅乱序仍被水位钳住
+        assert_eq!(
+            c.resolve(20 * HOUR + 2 * MINUTE, limit),
+            day + 20 * HOUR + 4 * MINUTE
+        );
+        // B：19:45 开局（比 A 结束早 19 min，判不出跨日）——不得被钳到 A 的结束时刻
+        c.begin_game();
+        assert_eq!(
+            c.resolve(19 * HOUR + 45 * MINUTE, limit),
+            day + 19 * HOUR + 45 * MINUTE
+        );
+        assert_eq!(
+            c.resolve(19 * HOUR + 49 * MINUTE, limit),
+            day + 19 * HOUR + 49 * MINUTE
+        );
+        // 真跨日（回退超 1 h）照旧进一天
+        c.begin_game();
+        assert_eq!(c.resolve(10 * HOUR, limit), day + 24 * HOUR + 10 * HOUR);
+    }
+
     #[test]
     fn source_key_is_deterministic_and_distinct() {
         let a = match_source_key("sess", "12:00:00.0");
