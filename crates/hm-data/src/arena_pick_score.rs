@@ -15,8 +15,10 @@
 //! | `parseArenaDraftChoices` / `parseArenaDraftPackages` / `parseArenaPackagePopup` | 同名 snake_case |
 //! | `flattenArenaOfferWithPackages` | [`flatten_arena_offer_with_packages`] |
 //! | `arenaStatsAsMeta` / `mergeArenaMetaInto` | [`arena_stats_as_meta`] / [`merge_arena_meta_into`] |
+//! | —（WP-4D，F1-06 a：传说组整组分） | [`apply_arena_package_scores`] |
+//! | —（WP-4D，F1-06 b：地下竞技场重抽整副排序） | [`rank_arena_redraft`] |
 //!
-//! 输出结构用 `hm_core::types::{ArenaOfferCard, ArenaWrKind}`（契约，直出 IPC）。
+//! 输出结构用 `hm_core::types::{ArenaOfferCard, ArenaWrKind, ArenaRedraftCardVM}`（契约，直出 IPC）。
 
 use crate::cards::firestone::related_synergy_hit;
 use crate::cards::{card_id_lookup_keys, strip_set_prefix};
@@ -25,7 +27,7 @@ use crate::cloud::parse::{
     ARENA_OVERLAY_LOW_DATA, WILSON_Z95,
 };
 use crate::meta::MetaCardStats;
-use hm_core::types::{ArenaOfferCard, ArenaWrKind};
+use hm_core::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
@@ -702,6 +704,209 @@ pub fn score_arena_picks_sequential(
     out
 }
 
+/* ─────────────────── 地下竞技场辅助（WP-4D，F1-06 a / b） ─────────────────── */
+
+/// 一张已打分候选的「评分」：`rankScore`（有职业均值时即选后卡组投影）优先，缺则退到主胜率。
+fn offer_card_score(card: &ArenaOfferCard) -> Option<f64> {
+    card.rank_score.or(card.wr).filter(|s| s.is_finite())
+}
+
+/// 传说组整组分（F1-06 a）：给每张带礼包子卡的父卡挂上整组（父卡 + 子卡）的均分 / 最低分，
+/// 并按整组分改推荐。
+///
+/// 输入是 [`flatten_arena_offer_with_packages`] 摊平后的候选列表（子卡带 `isPackageCard` +
+/// `packageOf`），纯函数、只改这份列表：
+///
+/// - 组内只算有评分的牌（评分口径是 `rankScore`，缺则主胜率）；
+///   一张都没有时只挂张数、不挂分；
+/// - 推荐门槛不变——父卡本身要样本够（与逐张推荐同一个门槛）。在够格且有整组分的父卡里按
+///   「整组均分 → 整组最低分 → 父卡自己的评分」挑一张；一张都没有时保留逐张推荐不动。
+///
+/// 选传说组拿到的是整组牌，逐张比父卡会让「父卡强、配套弱」的一组压过整体更好的一组。
+pub fn apply_arena_package_scores(cards: &mut [ArenaOfferCard]) {
+    let parents: Vec<usize> = cards
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.is_package_card != Some(true))
+        .map(|(i, _)| i)
+        .collect();
+    // 父卡下标 → (整组均分, 整组最低分)，未取整：比较用原值，展示挂一位小数
+    let mut group_scores: Vec<(usize, f64, f64)> = Vec::new();
+    for &pi in &parents {
+        let face = cards[pi].card_id.clone();
+        let children: Vec<usize> = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.is_package_card == Some(true) && c.package_of.as_deref() == Some(face.as_str())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if children.is_empty() {
+            continue;
+        }
+        let scores: Vec<f64> = std::iter::once(pi)
+            .chain(children.iter().copied())
+            .filter_map(|i| offer_card_score(&cards[i]))
+            .collect();
+        let parent = &mut cards[pi];
+        parent.package_size = Some(1 + children.len() as i64);
+        parent.package_scored = Some(scores.len() as i64);
+        if scores.is_empty() {
+            continue;
+        }
+        let avg = scores.iter().sum::<f64>() / scores.len() as f64;
+        let min = scores.iter().copied().fold(f64::INFINITY, f64::min);
+        parent.package_avg = Some(round1(avg));
+        parent.package_min = Some(round1(min));
+        group_scores.push((pi, avg, min));
+    }
+    let mut best: Option<(usize, f64, f64, f64)> = None;
+    for &(pi, avg, min) in &group_scores {
+        if !arena_offer_recommendable(&cards[pi]) {
+            continue;
+        }
+        let own = offer_card_score(&cards[pi]).unwrap_or(f64::NEG_INFINITY);
+        let better = match best {
+            None => true,
+            Some((_, b_avg, b_min, b_own)) => {
+                cmp_chain(&[avg - b_avg, min - b_min, own - b_own]) > 0.0
+            }
+        };
+        if better {
+            best = Some((pi, avg, min, own));
+        }
+    }
+    let Some((best, ..)) = best else {
+        return;
+    };
+    for &pi in &parents {
+        cards[pi].recommended = None;
+    }
+    cards[best].recommended = Some(true);
+}
+
+/// 地下竞技场每次输后重抽的张数（F1-06 b：「可考虑替换」最多标这么多张）。
+pub const ARENA_REDRAFT_REPLACE_N: usize = 5;
+
+/// [`rank_arena_redraft`] 的输入。
+pub struct ArenaRedraftInput<'a> {
+    /// 当前牌组：逐张展开（同 id 出现几次就是几张）；空串忽略。
+    pub deck_card_ids: &'a [String],
+    pub stats: &'a IndexMap<String, ArenaCardCloudStat>,
+    /// 职业分表缺卡时的 global 回落（与三选一同口径）
+    pub global_stats: Option<&'a IndexMap<String, ArenaCardCloudStat>>,
+    /// 职业平均入组胜率 0–100。
+    pub class_winrate: Option<f64>,
+    pub lookup: ArenaLookupFn<'a>,
+    pub root_of: Option<RootIdFn<'a>>,
+    /// 最多标几张「可考虑替换」（通常是 [`ARENA_REDRAFT_REPLACE_N`]）。
+    pub replace_n: usize,
+}
+
+impl std::fmt::Debug for ArenaRedraftInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArenaRedraftInput")
+            .field("deck_card_ids", &self.deck_card_ids)
+            .field("class_winrate", &self.class_winrate)
+            .field("replace_n", &self.replace_n)
+            .finish_non_exhaustive()
+    }
+}
+
+/// 重抽排序：有评分的按分从低到高（同分看胜率、再看 cardId，结果确定）；无评分的沉底按费用。
+fn redraft_order(a: &ArenaRedraftCardVM, b: &ArenaRedraftCardVM) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a.score, b.score) {
+        (Some(x), Some(y)) => x
+            .total_cmp(&y)
+            .then_with(|| a.wr.unwrap_or(0.0).total_cmp(&b.wr.unwrap_or(0.0)))
+            .then_with(|| a.card_id.cmp(&b.card_id)),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => a.cost.cmp(&b.cost).then_with(|| a.card_id.cmp(&b.card_id)),
+    }
+}
+
+/// 能不能标「可考虑替换」：要有评分、样本够（与三选一推荐同一个门槛）、不是「样本少」。
+/// 缺样本不下伪分，也不拿它劝人砍牌。
+fn redraft_replace_eligible(row: &ArenaRedraftCardVM) -> bool {
+    row.score.is_some()
+        && row.low_data != Some(true)
+        && row.n.unwrap_or(0) as f64 >= ARENA_MIN_WR_SAMPLE
+}
+
+/// 地下竞技场输后重抽的整副排序（F1-06 b）。
+///
+/// 每张牌按**空牌组**单独打分（与三选一 `rankScore` 同口径：有职业均值时 = 职业均值 + 入组影响，
+/// 即入组胜率；没有时 = 主胜率），同 id 合并计数，按分从低到高排；再从最低的往上，
+/// 给够格的牌（有评分、样本够、不是「样本少」）标「可考虑替换」，累计张数到 `replace_n` 为止
+/// （一张两份的牌可能只标其中一份）。
+///
+/// 纯函数：给定评分表即可复现。只按云端分排序——曲线、协同、重复这些牌组语境不进分数，
+/// 所以界面上只能是「建议」，由玩家结合牌组自己取舍。
+#[must_use]
+pub fn rank_arena_redraft(input: &ArenaRedraftInput<'_>) -> Vec<ArenaRedraftCardVM> {
+    let mut counts: IndexMap<String, i64> = IndexMap::new();
+    for id in input.deck_card_ids {
+        let id = id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        *counts.entry(id.to_string()).or_insert(0) += 1;
+    }
+    let mut rows: Vec<ArenaRedraftCardVM> = counts
+        .into_iter()
+        .map(|(card_id, count)| {
+            let ids = [card_id.clone()];
+            let card = score_arena_offer(&ScoreArenaOfferInput {
+                card_ids: &ids,
+                picked_card_ids: &[],
+                stats: input.stats,
+                global_stats: input.global_stats,
+                class_winrate: input.class_winrate,
+                lookup: input.lookup,
+                root_of: input.root_of,
+                related_ids_of: None,
+            })
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+            ArenaRedraftCardVM {
+                name: if card.name.is_empty() {
+                    card_id.clone()
+                } else {
+                    card.name.clone()
+                },
+                cost: card.cost,
+                count,
+                score: offer_card_score(&card),
+                wr: card.wr,
+                wr_kind: card.wr_kind,
+                n: card.n,
+                deck_impact: card.deck_impact,
+                low_data: card.low_data,
+                replace_count: None,
+                card_id,
+            }
+        })
+        .collect();
+    rows.sort_by(redraft_order);
+    let mut left = i64::try_from(input.replace_n).unwrap_or(i64::MAX);
+    for row in &mut rows {
+        if left <= 0 {
+            break;
+        }
+        if !redraft_replace_eligible(row) {
+            continue;
+        }
+        let take = row.count.min(left);
+        row.replace_count = Some(take);
+        left -= take;
+    }
+    rows
+}
+
 /* ───────────────────────── 内存侧车候选解析 ───────────────────────── */
 
 /// `^[A-Za-z][A-Za-z0-9_]{2,80}$` 且不是英雄技能。
@@ -1364,5 +1569,258 @@ mod tests {
             .synergies
             .as_ref()
             .is_some_and(|s| s.contains(&"RELATED".to_string())));
+    }
+
+    /* ───────── WP-4D（F1-06 a）：传说组整组分 ───────── */
+
+    fn score_plain(
+        stats: &IndexMap<String, ArenaCardCloudStat>,
+        ids: &[String],
+    ) -> Vec<ArenaOfferCard> {
+        score_arena_offer(&ScoreArenaOfferInput {
+            card_ids: ids,
+            picked_card_ids: &[],
+            stats,
+            global_stats: None,
+            class_winrate: None,
+            lookup: &lookup_none,
+            root_of: None,
+            related_ids_of: None,
+        })
+    }
+
+    /// 给定评分表即可复现：父卡 A 逐张最强、但配套弱；整组看 B 最好，推荐改到 B。
+    /// C 的一张子卡没有样本，均分 / 最低只按有数据的两张算（scored 2 / size 3）。
+    #[test]
+    fn package_scores_rank_legendary_groups_as_a_whole() {
+        let stats = stats_of(&[
+            ("LEG_A", stat(62.0, 5000.0)),
+            ("A1", stat(48.0, 5000.0)),
+            ("A2", stat(47.0, 5000.0)),
+            ("LEG_B", stat(58.0, 5000.0)),
+            ("B1", stat(57.0, 5000.0)),
+            ("B2", stat(56.0, 5000.0)),
+            ("LEG_C", stat(55.0, 5000.0)),
+            ("C1", stat(54.0, 5000.0)),
+        ]);
+        let parent_ids: Vec<String> = vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()];
+        let parents = score_plain(&stats, &parent_ids);
+        assert_eq!(parents[0].recommended, Some(true), "逐张比：父卡 A 最强");
+        let packages = vec![
+            vec!["A1".to_string(), "A2".to_string()],
+            vec!["B1".to_string(), "B2".to_string()],
+            vec!["C1".to_string(), "C2".to_string()],
+        ];
+        let mut list =
+            flatten_arena_offer_with_packages(parents, Some(packages.as_slice()), &|id: &str| {
+                score_plain(&stats, std::slice::from_ref(&id.to_string()))
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            });
+        apply_arena_package_scores(&mut list);
+        let row = |id: &str| list.iter().find(|c| c.card_id == id).expect(id).clone();
+
+        let a = row("LEG_A");
+        assert_eq!(a.package_avg, Some(52.3), "(62+48+47)/3");
+        assert_eq!(a.package_min, Some(47.0));
+        assert_eq!((a.package_size, a.package_scored), (Some(3), Some(3)));
+        let b = row("LEG_B");
+        assert_eq!((b.package_avg, b.package_min), (Some(57.0), Some(56.0)));
+        let c = row("LEG_C");
+        assert_eq!((c.package_avg, c.package_min), (Some(54.5), Some(54.0)));
+        assert_eq!((c.package_size, c.package_scored), (Some(3), Some(2)));
+
+        // 推荐按整组分：B；A 的逐张推荐撤掉；子卡永不推荐、不挂整组分
+        assert_eq!(b.recommended, Some(true));
+        assert!(a.recommended.is_none());
+        assert!(c.recommended.is_none());
+        let child = row("A1");
+        assert_eq!(child.recommended, Some(false));
+        assert!(child.package_avg.is_none() && child.package_size.is_none());
+        assert_eq!(
+            list.iter().filter(|c| c.recommended == Some(true)).count(),
+            1,
+            "只有一张推荐"
+        );
+    }
+
+    /// 没有礼包（普通三选一）：不挂整组分，逐张推荐原样保留。
+    #[test]
+    fn package_scores_leave_plain_offers_alone() {
+        let stats = stats_of(&[
+            ("GOOD", stat(60.0, 5000.0)),
+            ("OK", stat(52.0, 5000.0)),
+            ("BAD", stat(45.0, 5000.0)),
+        ]);
+        let ids: Vec<String> = vec!["BAD".into(), "GOOD".into(), "OK".into()];
+        let mut list = score_plain(&stats, &ids);
+        let before = list.clone();
+        apply_arena_package_scores(&mut list);
+        assert_eq!(list, before);
+        assert_eq!(list[1].recommended, Some(true));
+    }
+
+    fn scored_card(id: &str, wr: Option<f64>, n: i64) -> ArenaOfferCard {
+        ArenaOfferCard {
+            card_id: id.to_string(),
+            name: id.to_string(),
+            wr,
+            n: wr.map(|_| n),
+            rank_score: wr,
+            ..ArenaOfferCard::default()
+        }
+    }
+
+    fn package_child(id: &str, parent: &str, wr: Option<f64>) -> ArenaOfferCard {
+        ArenaOfferCard {
+            is_package_card: Some(true),
+            package_of: Some(parent.to_string()),
+            recommended: Some(false),
+            ..scored_card(id, wr, 5000)
+        }
+    }
+
+    /// 整组推荐仍守逐张推荐的样本门槛：父卡样本不足的一组分再高也不推荐；
+    /// 整组一张有评分的都没有时只挂张数。
+    #[test]
+    fn package_recommendation_keeps_the_sample_gate() {
+        let mut p1 = scored_card("P1", Some(50.0), 5000);
+        p1.recommended = Some(true);
+        let mut list = vec![
+            p1,
+            package_child("P1_A", "P1", Some(50.0)),
+            // 父卡只有 20 个样本（< 100）：整组 65 分也不能推荐
+            scored_card("P2", Some(60.0), 20),
+            package_child("P2_A", "P2", Some(70.0)),
+            scored_card("P3", Some(45.0), 5000),
+            package_child("P3_A", "P3", Some(52.0)),
+            scored_card("P4", None, 0),
+            package_child("P4_A", "P4", None),
+        ];
+        apply_arena_package_scores(&mut list);
+        assert_eq!(list[2].package_avg, Some(65.0));
+        assert_eq!(
+            list[0].recommended,
+            Some(true),
+            "P1 50 > P3 48.5，P2 不够格"
+        );
+        assert!(list[2].recommended.is_none());
+        assert_eq!(list[6].package_size, Some(2));
+        assert_eq!(list[6].package_scored, Some(0));
+        assert!(list[6].package_avg.is_none() && list[6].package_min.is_none());
+
+        // P3 的配套变强 → 整组 52.5 压过 P1 的 50
+        list[5] = package_child("P3_A", "P3", Some(60.0));
+        apply_arena_package_scores(&mut list);
+        assert_eq!(list[4].package_avg, Some(52.5));
+        assert_eq!(list[4].recommended, Some(true));
+        assert!(list[0].recommended.is_none());
+    }
+
+    /* ───────── WP-4D（F1-06 b）：地下竞技场重抽整副排序 ───────── */
+
+    fn redraft(
+        stats: &IndexMap<String, ArenaCardCloudStat>,
+        deck: &[&str],
+        class_winrate: Option<f64>,
+        replace_n: usize,
+    ) -> Vec<ArenaRedraftCardVM> {
+        let ids: Vec<String> = deck.iter().map(|s| (*s).to_string()).collect();
+        rank_arena_redraft(&ArenaRedraftInput {
+            deck_card_ids: &ids,
+            stats,
+            global_stats: None,
+            class_winrate,
+            lookup: &lookup_none,
+            root_of: None,
+            replace_n,
+        })
+    }
+
+    /// 给定评分表即可复现：按分从低到高，从最低的够格牌往上标满 5 张「可考虑替换」；
+    /// 两份的牌按张数计；样本不足的牌排得再低也不标；没数据的沉底、不标。
+    #[test]
+    fn redraft_ranks_the_deck_and_marks_the_lowest_five() {
+        let stats = stats_of(&[
+            ("LOW2", stat(44.0, 5000.0)),
+            ("LOW1", stat(45.0, 5000.0)),
+            // 50 个样本：有分可排，但不够推荐门槛（100）
+            ("THIN", stat(30.0, 50.0)),
+            ("MID1", stat(49.0, 5000.0)),
+            ("MID2", stat(50.0, 5000.0)),
+            ("MID3", stat(51.0, 5000.0)),
+            ("HIGH", stat(60.0, 5000.0)),
+        ]);
+        let rows = redraft(
+            &stats,
+            &[
+                "HIGH", "LOW2", "MID1", "LOW2", "NODATA", "THIN", "MID2", "LOW1", "MID3", "",
+            ],
+            None,
+            ARENA_REDRAFT_REPLACE_N,
+        );
+        let order: Vec<&str> = rows.iter().map(|r| r.card_id.as_str()).collect();
+        assert_eq!(
+            order,
+            ["THIN", "LOW2", "LOW1", "MID1", "MID2", "MID3", "HIGH", "NODATA"]
+        );
+        let marks: Vec<Option<i64>> = rows.iter().map(|r| r.replace_count).collect();
+        assert_eq!(
+            marks,
+            [None, Some(2), Some(1), Some(1), Some(1), None, None, None]
+        );
+        assert_eq!(rows[1].count, 2, "同 id 合并计数");
+        assert_eq!(rows[1].score, Some(44.0));
+        assert_eq!(rows[1].wr_kind, Some(ArenaWrKind::Deck));
+        assert_eq!(rows[0].score, Some(30.0), "样本不足照样排序，只是不标");
+        assert!(
+            rows[7].score.is_none() && rows[7].wr.is_none(),
+            "缺样本不下伪分"
+        );
+        assert_eq!(rows[7].name, "NODATA", "缺卡面用 id");
+        let marked: i64 = rows.iter().filter_map(|r| r.replace_count).sum();
+        assert_eq!(marked, 5);
+    }
+
+    /// 两份的牌只剩一个名额时只标一份；「样本少」不标；职业均值给出入组影响。
+    #[test]
+    fn redraft_splits_copies_and_skips_low_data() {
+        let mut low_data = stat(40.0, 5000.0);
+        low_data.in_starting_deck = Some(10.0);
+        let stats = stats_of(&[
+            ("LOWDATA", low_data),
+            ("A", stat(44.0, 5000.0)),
+            ("B", stat(46.0, 5000.0)),
+            ("C", stat(58.0, 5000.0)),
+        ]);
+        let rows = redraft(&stats, &["C", "B", "B", "A", "LOWDATA"], Some(50.0), 2);
+        let view: Vec<(&str, Option<i64>)> = rows
+            .iter()
+            .map(|r| (r.card_id.as_str(), r.replace_count))
+            .collect();
+        assert_eq!(
+            view,
+            [
+                ("LOWDATA", None),
+                ("A", Some(1)),
+                ("B", Some(1)),
+                ("C", None)
+            ]
+        );
+        assert_eq!(rows[0].low_data, Some(true));
+        assert_eq!(rows[1].deck_impact, Some(-6.0));
+        assert_eq!(
+            rows[1].score,
+            Some(44.0),
+            "空牌组投影 = 职业均值 + 入组影响 = 入组胜率"
+        );
+        assert_eq!(rows[2].count, 2);
+
+        // 不标 / 空牌组
+        assert!(redraft(&stats, &["A", "B"], None, 0)
+            .iter()
+            .all(|r| r.replace_count.is_none()));
+        assert!(redraft(&stats, &[], None, 5).is_empty());
     }
 }

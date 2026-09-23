@@ -195,6 +195,9 @@ roundtrip_default!(
     ArenaOfferCard,
     ArenaOfferVM,
     ArenaPick,
+    // WP-4D（F1-06）
+    ArenaRedraftCardVM,
+    ArenaRedraftVM,
     ArenaRun,
     ArenaSeasonVM,
     BgBoardCardVM,

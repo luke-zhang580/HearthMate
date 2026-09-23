@@ -1817,6 +1817,15 @@ export interface ArenaOfferCard {
   isPackageCard?: boolean;
   /** 父选项 cardId（三选一里的那张礼包） */
   packageOf?: string;
+  // ── WP-4D（F1-06 a）：传说组整组分，只挂在带礼包子卡的父卡上 ──
+  /** 整组（父卡 + 礼包子卡）评分的均值，与 rankScore 同口径；组里没有一张有评分时缺省 */
+  packageAvg?: number;
+  /** 整组评分最低的那一张 */
+  packageMin?: number;
+  /** 整组张数（父卡 + 子卡） */
+  packageSize?: number;
+  /** 其中有评分的张数；小于 packageSize 时均值 / 最低只按有数据的几张算 */
+  packageScored?: number;
 }
 
 export interface ArenaOfferVM {
@@ -1933,4 +1942,37 @@ export interface BgMinionTraits {
    * 只传 num1 会让引擎按 +N/+0 结算，时光扭曲野猪人一类复制血宝石总量的卡直接算错。
    */
   enchantScriptNums2?: number[];
+}
+
+/* ---------------- 地下竞技场辅助（WP-4D，F1-06 b / c；追加于文件末尾） ---------------- */
+
+/** 重抽参考里的一张牌（ArenaRedraftVM.cards 的元素）。 */
+export interface ArenaRedraftCardVM {
+  cardId: string;
+  name: string;
+  cost: number;
+  /** 当前牌组里的张数 */
+  count: number;
+  /** 云端评分：与三选一 rankScore 同口径、按空牌组投影（有入组样本时即入组胜率）；无样本缺省 */
+  score?: number;
+  wr?: number;
+  wrKind?: 'deck' | 'drawn';
+  n?: number;
+  /** 入组胜率 − 职业平均（百分点） */
+  deckImpact?: number;
+  lowData?: boolean;
+  /** 标为「可考虑替换」的张数（1..=count）；不在建议之列时缺省。样本不足或无数据的牌一律不标 */
+  replaceCount?: number;
+}
+
+/** 地下竞技场输后重抽的整副排序（HsVM.arenaRedraft）：只在进行中的轮次处于重抽且有云统计表时给出。 */
+export interface ArenaRedraftVM {
+  /** 所属轮次（主窗据此挂到对应的轮次卡片上） */
+  runId: string;
+  /** 按评分从低到高；无样本的排在最后 */
+  cards: ArenaRedraftCardVM[];
+  /** 本次最多标出几张（地下竞技场每次重抽 5 张） */
+  replaceN: number;
+  statsMode?: 'normal' | 'underground';
+  statsContext?: ArenaStatContext;
 }
