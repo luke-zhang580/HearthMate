@@ -114,6 +114,16 @@ const ENTITY_RECYCLE_TURN_GRACE: i64 = 2;
 const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 /// 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 `BLOCK_END`。
 const MAX_PLAY_STACK: usize = 64;
+/// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
+/// 在观战（IR-A-02 兜底，见 [`PowerLogParser::on_scene_change`]）。
+const SELF_QUEUE_SCENES: [&str; 6] = [
+    "TOURNAMENT",
+    "DRAFT",
+    "BACON",
+    "ADVENTURE",
+    "TAVERN_BRAWL",
+    "FRIENDLY",
+];
 
 /// `CLASS` 的两种写法（客户端认识的标签打名字，不认识的打数值）。
 const CLASS_ALIASES: [&str; 2] = ["CLASS", "199"];
@@ -483,6 +493,11 @@ pub struct PowerLogParser {
     /// 冷启动追赶的观战守卫（CR-06）：与 `spectating` 分开存，收口撤销守卫时
     /// 不会冲掉回放里真实读到的「正在观战」。门禁判 `spectating || catchup_guard`。
     catchup_guard: bool,
+    /// 见过的「进入观战」标记数（`Begin Spectating` / `Start Spectator Game`）：IR-A-02 兜底据此判
+    /// 「上次场景切换以来有没有新的观战标记」。
+    spectate_marks: u64,
+    /// 上一次场景切换（[`PowerLogParser::on_scene_change`]）时的 `spectate_marks`。
+    spectate_marks_at_scene: u64,
     /// localPlayer 是否由玩家名解析（false = 未解析或仅靠 turn≤1 揭示的弱启发）。
     local_via_names: bool,
     /// 双方 BattleTag 同批打印（好友局 / 观战）时按「先被命名」暂定本地玩家；调度期只有本地手牌会被
@@ -622,6 +637,33 @@ impl PowerLogParser {
     pub fn reset_spectating(&mut self) {
         self.set_spectating(false);
         self.catchup_guard = false;
+        self.spectate_marks_at_scene = self.spectate_marks;
+    }
+
+    /// 场景切换（LoadingScreen）的观战兜底（IR-A-02）：从自己排队的界面（[`SELF_QUEUE_SCENES`]：
+    /// 天梯 / 竞技场选牌 / 酒馆 / 冒险 / 乱斗 / 好友对战）进入 GAMEPLAY、且上次场景切换以来没有新的
+    /// 「进入观战」标记时，清掉陈旧的观战标志。返回是否清了。
+    ///
+    /// B1-02 把退出观战收窄到 `End Spectator Mode` 一个 token（`End Spectator Game` 只是单局结束），
+    /// 仓库里却没有真实观战日志能证明它必到：好友下线 / 被踢回主界面时若只打了 `End Spectator Game`
+    /// （或该行随断线丢失），本次炉石会话内自己的全部对局都会被当成观战、战绩静默不记。
+    /// 「标记新不新鲜」挡住在这些界面里点开好友观战的情形（观战标记先于场景切换到达）；
+    /// 连看同一好友时下一局从主界面（HUB）被拉进对局，不在兜底范围内。
+    pub fn on_scene_change(&mut self, prev: Option<&str>, next: &str) -> bool {
+        let fresh_mark = self.spectate_marks != self.spectate_marks_at_scene;
+        self.spectate_marks_at_scene = self.spectate_marks;
+        let self_queued = prev.is_some_and(|p| SELF_QUEUE_SCENES.contains(&p));
+        if next != "GAMEPLAY" || !self.spectating || fresh_mark || !self_queued {
+            return false;
+        }
+        self.spectating = false;
+        true
+    }
+
+    /// 冷启动追赶收口（IR-A-02）：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记
+    /// 一律算「旧的」，此后第一次场景切换照常走 [`PowerLogParser::on_scene_change`] 的兜底。
+    pub fn settle_spectate_marks(&mut self) {
+        self.spectate_marks_at_scene = self.spectate_marks;
     }
 
     /// 测试用：跨局内存回归，暴露内部集合尺寸。
@@ -679,6 +721,7 @@ impl PowerLogParser {
         if rest.starts_with("====") {
             if rest.contains("Begin Spectat") || rest.contains("Start Spectator") {
                 self.spectating = true;
+                self.spectate_marks = self.spectate_marks.wrapping_add(1);
             } else if rest.contains("End Spectator Mode") {
                 self.spectating = false;
             }
@@ -3484,6 +3527,72 @@ mod tests {
         );
         let own = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
         assert_eq!(game_over_gate(&own), Some((true, None)));
+    }
+
+    /// IR-A-02：观战后只打了 `End Spectator Game`，从自己排队的界面进入 GAMEPLAY 时清掉陈旧的观战标志，
+    /// 此后自己的对局照常记；刚在这些界面点开的观战（标记先于场景切换到达）与从主界面被拉进的连看不受影响。
+    #[test]
+    fn self_queued_gameplay_clears_stale_spectating() {
+        let mut p = PowerLogParser::new();
+        p.on_scene_change(None, "HUB");
+        feed(
+            &mut p,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 1st player ==================",
+            ],
+        );
+        assert!(
+            !p.on_scene_change(Some("HUB"), "GAMEPLAY"),
+            "进入被观战的对局"
+        );
+        feed(
+            &mut p,
+            &["D 10:10:00.0000000 ================== End Spectator Game =================="],
+        );
+        assert!(!p.on_scene_change(Some("GAMEPLAY"), "HUB"));
+        assert!(!p.on_scene_change(Some("HUB"), "TOURNAMENT"));
+        assert!(
+            p.on_scene_change(Some("TOURNAMENT"), "GAMEPLAY"),
+            "陈旧标志被清"
+        );
+        let own = feed_owned(&mut p, &named_local_game("10:20:00.0000000"));
+        assert_eq!(game_over_gate(&own), Some((true, None)), "自己的对局照常记");
+
+        // 在竞技场界面点开好友观战：标记是新的，不清
+        let mut q = PowerLogParser::new();
+        q.on_scene_change(Some("HUB"), "DRAFT");
+        feed(
+            &mut q,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 2nd player ==================",
+            ],
+        );
+        assert!(!q.on_scene_change(Some("DRAFT"), "GAMEPLAY"));
+        let watched = feed_owned(&mut q, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&watched), Some((false, Some(true))));
+
+        // 连看：局间回主界面，Start Spectator Game 从 HUB 拉进下一局——不在兜底范围
+        q.reset();
+        assert!(!q.on_scene_change(Some("GAMEPLAY"), "HUB"));
+        feed(
+            &mut q,
+            &["D 10:10:05.0000000 ================== Start Spectator Game =================="],
+        );
+        assert!(!q.on_scene_change(Some("HUB"), "GAMEPLAY"));
+        let second = feed_owned(&mut q, &named_local_game("10:11:00.0000000"));
+        assert_eq!(game_over_gate(&second), Some((false, Some(true))));
+
+        // 追赶收口：回放出的观战标记算旧的，此后自己排队照常兜底
+        let mut r = PowerLogParser::new();
+        r.on_scene_change(Some("HUB"), "DRAFT");
+        feed(
+            &mut r,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 1st player ==================",
+            ],
+        );
+        r.settle_spectate_marks();
+        assert!(r.on_scene_change(Some("DRAFT"), "GAMEPLAY"));
     }
 
     /// B1-13：前缀命中、结构正则失配的行计数；本局超阈值给出摘要，`reset` 清零。

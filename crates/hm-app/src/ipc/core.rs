@@ -277,6 +277,8 @@ pub enum SideEffect {
     SyncCloudStats,
     SyncMetaDemoMode,
     SyncMemoryReader,
+    /// 手填安装目录（`hsPath`）：当场重算安装目录与 F2-05 拒绝原因，变了就推帧（IR-D-07）
+    RefreshHsInstallDir,
     /// 打开主播模式必须立刻推脱敏快照，不能走 80 ms 合并
     StreamerFlush,
     Broadcast,
@@ -303,6 +305,7 @@ impl SideEffect {
             SideEffect::SyncCloudStats => "syncCloudStats",
             SideEffect::SyncMetaDemoMode => "syncMetaDemoMode",
             SideEffect::SyncMemoryReader => "syncMemoryReader",
+            SideEffect::RefreshHsInstallDir => "refreshHsInstallDir",
             SideEffect::StreamerFlush => "streamerFlush",
             SideEffect::Broadcast => "broadcast",
         }
@@ -373,6 +376,11 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
     }
     if has("memoryReaderEnabled") {
         steps.push(SideEffect::SyncMemoryReader);
+    }
+    // IR-D-07：必须排在推帧之前——否则这一帧里还是旧目录 / 旧拒绝原因，而重算要等下一拍
+    // 进程探测（炉石没开时那一拍之后也没有别的循环推帧）
+    if has("hsPath") {
+        steps.push(SideEffect::RefreshHsInstallDir);
     }
     if patch.get("streamerMode") == Some(&Value::Bool(true)) {
         steps.push(SideEffect::StreamerFlush);
@@ -485,6 +493,14 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
         }
         SideEffect::SyncMemoryReader => {
             crate::memory::sync_memory_reader(app);
+            Ok(())
+        }
+        SideEffect::RefreshHsInstallDir => {
+            // 设置已落盘：缓存按 `hsPath` 失效，这里当场重算；随后的 Broadcast / StreamerFlush
+            // 推的那一帧就带上新目录与拒绝原因
+            if crate::app::refresh_hs_install_dir(app) {
+                crate::app::broadcast(app);
+            }
             Ok(())
         }
         SideEffect::StreamerFlush => {
@@ -677,6 +693,34 @@ mod tests {
                 "broadcast",
             ]
         );
+    }
+
+    /// IR-D-07：设置页手填 `hsPath`（F2-05）要当场重算安装目录，且排在推帧之前——旧实现只排一次
+    /// 80 ms 广播，那一刻还没重算；重算要等下一拍进程探测、结果又不广播，炉石没开时拒绝原因
+    /// （「目录不存在 / 不是炉石目录」）永远到不了渲染层。
+    #[test]
+    fn hs_path_patch_recomputes_install_dir_before_broadcast() {
+        for value in ["C:\\Games\\Hearthstone", ""] {
+            let names: Vec<_> = steps(json!({ "hsPath": value }), "")
+                .iter()
+                .map(SideEffect::name)
+                .collect();
+            assert_eq!(
+                names,
+                vec!["refreshHsInstallDir", "broadcast"],
+                "hsPath={value:?}"
+            );
+        }
+        // 同补丁打开主播模式：重算仍在同步推帧之前
+        let names: Vec<_> = steps(json!({ "hsPath": "", "streamerMode": true }), "")
+            .iter()
+            .map(SideEffect::name)
+            .collect();
+        assert_eq!(names, vec!["refreshHsInstallDir", "streamerFlush"]);
+        // 别的键不触发重算
+        assert!(!steps(json!({"showGrave": true}), "")
+            .iter()
+            .any(|s| s.name() == "refreshHsInstallDir"));
     }
 
     #[test]

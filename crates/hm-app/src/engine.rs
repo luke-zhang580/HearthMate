@@ -401,6 +401,9 @@ pub struct Engine {
     arena_dropped: usize,
     /// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13，进 `hs.logIngestError`）。
     power_silence: tail::PowerSilenceMonitor,
+    /// 上次交给驱动方的 `hs.logIngestError`（IR-D-01：翻转即要广播，见
+    /// [`Engine::take_ingest_changed_at`]）。
+    ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
@@ -628,6 +631,7 @@ impl Engine {
             arena_events: VecDeque::new(),
             arena_dropped: 0,
             power_silence: tail::PowerSilenceMonitor::default(),
+            ingest_published: None,
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
@@ -774,6 +778,8 @@ impl Engine {
 
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
+        // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
+        lock_power(&self.power).settle_spectate_marks();
         self.tracker.finish_power_catchup();
         self.arm_timers();
     }
@@ -809,7 +815,16 @@ impl Engine {
     pub fn feed_loading(&mut self, lines: &[String]) {
         let mut changed = false;
         for line in lines {
+            let prev = self.loading.scene().map(str::to_owned);
             if let Some(scene) = self.loading.handle_line(line) {
+                // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
+                // 下面 `Tracker::on_scene` 的清场回调会再锁一次）
+                if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
+                    tracing::info!(
+                        "[power] {} → GAMEPLAY：没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                        prev.as_deref().unwrap_or("?")
+                    );
+                }
                 self.power_silence
                     .on_scene(Some(scene.as_str()), hm_data::clock::system_now_ms());
                 self.tracker.on_scene(Some(scene));
@@ -953,8 +968,31 @@ impl Engine {
     /* ────────────────────── 出口 ────────────────────── */
 
     /// 取走「自上次以来 `onChange` 触发过没有」（驱动方据此决定要不要广播）。
+    ///
+    /// 另把 `hs.logIngestError` 的翻转算进来（IR-D-01，见 [`Engine::take_ingest_changed_at`]）。
     pub fn take_changed(&mut self) -> bool {
-        self.signals.changed.swap(false, Ordering::AcqRel)
+        self.take_changed_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::take_changed`] 的可测版本：`now` 由调用方给（引擎定时器用上下文注入的时钟）。
+    pub fn take_changed_at(&mut self, now: i64) -> bool {
+        let changed = self.signals.changed.swap(false, Ordering::AcqRel);
+        let ingest = self.take_ingest_changed_at(now);
+        changed || ingest
+    }
+
+    /// `hs.logIngestError` 与上次交给驱动方的值不同吗（取走即记账，IR-D-01）。
+    ///
+    /// 这一项在装帧时现算（watcher 降级 + 解析异常 + GAMEPLAY 无事件 + 竞技场积压），其中
+    /// 「GAMEPLAY 有行无事件」（B1-13）按时间到点成立，而它的触发条件恰好是 tracker 零事件——
+    /// `on_change` 从不触发。不在这里比对，告警成立 / 消失都没有任何路径推帧。
+    pub fn take_ingest_changed_at(&mut self, now: i64) -> bool {
+        let current = self.log_ingest_error_at(now);
+        if current == self.ingest_published {
+            return false;
+        }
+        self.ingest_published = current;
+        true
     }
 
     /// 取走待落库的战绩（→ `Stores::on_match`）。
@@ -1522,7 +1560,9 @@ pub fn engine_timers_step<R: tauri::Runtime>(
         .engine()
         .with(|e| {
             let fired = e.tick_timers(now);
-            fired || e.take_changed()
+            // IR-D-01：日志告警按注入时钟到点翻转也算变化
+            let changed = e.take_changed_at(now);
+            fired || changed
         })
         .unwrap_or(false);
     let drained = crate::app::drain_engine(app);
@@ -1970,6 +2010,91 @@ mod tests {
         assert!(f.take_matches().is_empty(), "截断后的半局不记");
     }
 
+    /// IR-A-02（B1-02 残留）：观战好友一局后客户端只打了 `End Spectator Game`（好友下线 / 被踢回
+    /// 主界面，或 `End Spectator Mode` 随断线丢失），玩家回主界面、进竞技场、自己排队进对局——
+    /// 这一局必须照常记战绩。旧实现退出观战只认 `End Spectator Mode`、没有任何兜底：本次炉石会话内
+    /// 自己的全部对局 `local_resolved = false`，战绩静默不记、不报错，直到重启炉石。
+    /// 对照：连看同一好友、在竞技场界面点开好友观战、正常退出观战，三种都不得被兜底误伤。
+    #[test]
+    fn stale_spectating_is_cleared_when_queueing_an_own_game() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let game = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let loading = |prev: &str, curr: &str| {
+            format!(
+                "D 21:30:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode={prev} currMode={curr}"
+            )
+        };
+        let mark = |token: &str| {
+            vec![format!(
+                "D 21:00:00.0000000 ================== {token} =================="
+            )]
+        };
+        // 按给定前奏喂完，再喂一局自己的真实竞技场对局（DRAFT → GAMEPLAY 由前奏负责），返回记下的战绩数
+        let own_game_after = |prelude: &dyn Fn(&mut Engine)| -> usize {
+            let mut e = engine();
+            e.reset_session(
+                "Logs/Hearthstone_2026_09_10_21_35_00",
+                0,
+                hm_core::log::arena::SessionAnchor::default(),
+            );
+            prelude(&mut e);
+            for chunk in game.chunks(400) {
+                e.feed_power(chunk, false);
+            }
+            e.take_matches().len()
+        };
+        // 夹具：没有观战时这一局照常记
+        assert_eq!(
+            own_game_after(&|e: &mut Engine| e
+                .feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")])),
+            1
+        );
+        // 陈旧观战：观战一局 → 只打 End Spectator Game → 回主界面 → 竞技场 → 自己排队
+        let stale = own_game_after(&|e: &mut Engine| {
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Game"), false);
+            e.feed_loading(&[
+                loading("GAMEPLAY", "HUB"),
+                loading("HUB", "DRAFT"),
+                loading("DRAFT", "GAMEPLAY"),
+            ]);
+        });
+        assert_eq!(stale, 1, "自己排队进的对局不是观战，必须记战绩");
+
+        // 对照 1：连看同一好友——局间 End Spectator Game → 回主界面 → Start Spectator Game 被拉进下一局
+        let rewatch = own_game_after(&|e: &mut Engine| {
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Game"), false);
+            e.feed_loading(&[loading("GAMEPLAY", "HUB")]);
+            e.feed_power(&mark("Start Spectator Game"), false);
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+        });
+        assert_eq!(rewatch, 0, "连看好友仍是观战");
+        // 对照 2：在竞技场界面点开好友观战（观战标记先于进入 GAMEPLAY 到达）
+        let from_draft = own_game_after(&|e: &mut Engine| {
+            e.feed_loading(&[loading("HUB", "DRAFT")]);
+            e.feed_power(&mark("Begin Spectating 2nd player"), false);
+            e.feed_loading(&[loading("DRAFT", "GAMEPLAY")]);
+        });
+        assert_eq!(from_draft, 0, "刚点开的观战不得被兜底清掉");
+        // 对照 3：正常退出观战
+        let ended = own_game_after(&|e: &mut Engine| {
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Mode"), false);
+            e.feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")]);
+        });
+        assert_eq!(ended, 1);
+    }
+
     /// B1-13：两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
     #[test]
     fn log_format_drift_surfaces_in_ingest_error() {
@@ -2015,6 +2140,44 @@ mod tests {
                 .to_string(),
         ]);
         assert!(f.log_ingest_error_at(later).is_none());
+    }
+
+    /// IR-D-01：B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
+    /// 告警在装帧时现算，而「有行无事件」恰好是 tracker 零事件、`on_change` 从不触发：旧实现
+    /// `take_changed()` 恒为 false，整局没有任何路径推帧，状态页 / 悬浮层的告警行一直不出现。
+    #[test]
+    fn ingest_alert_flip_is_reported_to_the_driver() {
+        use hm_core::log::tail::{PowerSilenceMonitor, POWER_SILENCE_ALERT_MS};
+        let mut e = engine();
+        e.feed_loading(&[
+            "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY"
+                .to_string(),
+        ]);
+        let renamed: Vec<String> = (0..hm_core::log::tail::POWER_SILENCE_MIN_LINES)
+            .map(|i| format!("D 10:00:01.0000000 GameState.PrintPowerV2() - TAG_CHANGE value={i}"))
+            .collect();
+        e.feed_power(&renamed, false);
+        let _ = e.take_changed(); // 场景变化那一下
+        assert!(e.log_ingest_error().is_none(), "未满 60 s 不报");
+        assert!(!e.take_changed(), "未到点：没有新变化");
+
+        // 时钟推到进入 GAMEPLAY 之后 61 s：监视器起点往回挪，行数 / 事件数照旧
+        let now = hm_data::clock::system_now_ms();
+        let mut monitor = PowerSilenceMonitor::default();
+        monitor.on_scene(Some("GAMEPLAY"), now - POWER_SILENCE_ALERT_MS - 1_000);
+        monitor.on_power(renamed.len(), 0);
+        e.power_silence = monitor;
+        assert!(e.log_ingest_error().is_some(), "夹具：告警已成立");
+        assert!(e.take_changed(), "告警成立 → 驱动方要广播");
+        assert!(!e.take_changed(), "同一条告警只报一次");
+
+        // 离场清零：告警消失同样要推帧
+        e.feed_loading(&[
+            "D 10:05:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
+                .to_string(),
+        ]);
+        assert!(e.log_ingest_error().is_none());
+        assert!(e.take_changed());
     }
 
     #[test]

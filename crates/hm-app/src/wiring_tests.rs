@@ -14,6 +14,7 @@
 //! | CR-54 进程探测随拍查显示器 | [`process_check_tick_polls_display_changes`]（源码守卫：探测一拍要起 `spawn_blocking`） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 + FrameHub | [`deliver_frame_carries_engine_writes_to_every_window`] |
 //! | 定时器按注入时钟到点 | [`engine_timers_step_follows_the_injected_clock`] |
+//! | IR-D-01 日志告警到点成立即广播 | [`engine_timers_broadcast_when_the_ingest_alert_flips`] |
 //! | seq 随引擎发布序 | [`frames_with_larger_seq_never_carry_older_engine_revisions`] |
 //! | 快照读者不取 `Ctx` 锁 | [`snapshot_readers_never_take_the_ctx_lock`] |
 //! | 悬浮层显隐读引擎发布的事实 | [`overlay_visibility_follows_published_engine_facts`] |
@@ -332,6 +333,24 @@ fn process_check_tick_polls_display_changes() {
     );
 }
 
+/// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
+/// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
+/// 探测一拍要起 `spawn_blocking`、查 Win32 进程，MockRuntime 下跑不起来，在源码上钉住这一跳；
+/// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`。
+#[test]
+fn process_check_tick_broadcasts_install_dir_changes() {
+    let src = include_str!("app.rs");
+    let body = src
+        .split("async fn hs_process_check_tick(")
+        .nth(1)
+        .and_then(|s| s.split("\n}\n").next())
+        .expect("hs_process_check_tick 的函数体");
+    assert!(
+        body.contains("should_broadcast |= refresh_hs_install_dir(handle);"),
+        "进程探测一拍重算安装目录后没有按结果广播（IR-D-07）"
+    );
+}
+
 /// C1-09：广播接线端到端——引擎写入 → 建帧（引擎锁 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
 /// 一份热帧，FrameHub 里的「最近一帧」随之更新。
 #[test]
@@ -409,6 +428,53 @@ fn engine_timers_step_follows_the_injected_clock() {
     assert!(
         crate::engine::engine_timers_step(app.handle(), &ctx),
         "按注入时钟：到点解绑"
+    );
+}
+
+/// IR-D-01：「GAMEPLAY 有行无事件」告警（B1-13）到点成立的那一拍，引擎定时器必须广播——
+/// 按上下文注入的时钟判到点。旧实现定时器只看 `tick_timers` / `take_changed`，告警翻转不推帧，
+/// 离开 GAMEPLAY 时监视器清零，告警从没上过屏。
+#[test]
+fn engine_timers_broadcast_when_the_ingest_alert_flips() {
+    use hm_data::clock::Clock;
+    let (app, _dir) = mock_app_with_ctx(&[]);
+    let ctx = app.state::<AppContext>();
+    ctx.engine().install(test_engine());
+    let t0 = hm_data::clock::system_now_ms();
+    ctx.engine()
+        .with(|e| {
+            e.feed_loading(&[
+                "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY"
+                    .to_string(),
+            ]);
+            // 客户端改版把 Power 行前缀整个改掉：行在涨、解析器零事件
+            let renamed: Vec<String> = (0..hm_core::log::tail::POWER_SILENCE_MIN_LINES)
+                .map(|i| {
+                    format!("D 10:00:01.0000000 GameState.PrintPowerV2() - TAG_CHANGE value={i}")
+                })
+                .collect();
+            e.feed_power(&renamed, false);
+        })
+        .expect("已装配");
+    ctx.set_clock(Clock::Fixed(t0));
+    // 场景变化 / 今日战绩首拍回喂：先吸收掉
+    for _ in 0..3 {
+        let _ = crate::engine::engine_timers_step(app.handle(), &ctx);
+    }
+    assert!(
+        !crate::engine::engine_timers_step(app.handle(), &ctx),
+        "未满 60 s：不广播"
+    );
+    ctx.set_clock(Clock::Fixed(
+        t0 + hm_core::log::tail::POWER_SILENCE_ALERT_MS + 5_000,
+    ));
+    assert!(
+        crate::engine::engine_timers_step(app.handle(), &ctx),
+        "告警成立的那一拍要广播"
+    );
+    assert!(
+        !crate::engine::engine_timers_step(app.handle(), &ctx),
+        "同一条告警只广播一次"
     );
 }
 

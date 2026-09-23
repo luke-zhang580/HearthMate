@@ -92,6 +92,13 @@ impl Scheduler {
         self.prev_window.as_ref()
     }
 
+    /// 距下一次完整帧到期还有多久（ms；已到期为 0）。
+    ///
+    /// hm-app 的进程内读取线程不采窗口（跟窗是独立线程），按它切自己的睡眠片（IR-D-03）。
+    pub fn full_wait_ms(&self, now: u64) -> u64 {
+        self.full_due_at.saturating_sub(now)
+    }
+
     /// 距下一个到期点的等待时长；上限 200 ms 以便及时响应 stdin 退出。
     pub fn sleep_ms(&self, now: u64, attached: bool) -> u64 {
         let mut next = self.full_due_at;
@@ -314,6 +321,20 @@ mod tests {
         assert_eq!(s.sleep_ms(0, false), 200);
         assert_eq!(s.sleep_ms(4999, false), 10);
         assert_eq!(s.sleep_ms(99999, true), 10);
+    }
+
+    /// IR-D-03：进程内读取线程按「距完整帧到期」切睡眠片，周期与 `full_interval_ms` 一致。
+    #[test]
+    fn full_wait_counts_down_to_the_full_frame_due_time() {
+        let mut s = Scheduler::new(0);
+        assert_eq!(s.full_wait_ms(0), 0, "新起即到期");
+        s.note_full(1_000, false, false, false, false);
+        assert_eq!(s.full_wait_ms(1_000), HEARTBEAT_MS);
+        assert_eq!(s.full_wait_ms(2_500), 500);
+        assert_eq!(s.full_wait_ms(3_000), 0);
+        assert_eq!(s.full_wait_ms(9_999), 0, "过期不下溢");
+        s.note_full(3_000, true, false, false, true);
+        assert_eq!(s.full_wait_ms(3_000), SUSPECT_MS);
     }
 
     #[test]

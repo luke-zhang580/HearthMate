@@ -163,6 +163,13 @@ impl App {
         self.session.as_ref().map(|s| s.attached.pid)
     }
 
+    /// 偏移失配的**锁存**判定（`DiagState::suspect`）：连续空读到阈值起为真，直到任一关键读取恢复
+    /// 或脱离进程才清。帧上的 `diag = offsets-suspect` 只是一次性诊断（协议 §3），进程内宿主按它
+    /// 推导会只亮一帧（IR-D-02）；侧车自己的排程用的也是这一值。
+    pub fn offsets_suspect(&self) -> bool {
+        self.diag.suspect()
+    }
+
     fn detach(&mut self) {
         self.session = None;
     }
@@ -376,6 +383,27 @@ impl App {
     }
 }
 
+/// 竞技场一副牌的张数。
+const DRAFT_DECK_SIZE: i32 = 30;
+
+/// 当前模式的牌集已选满 30 张（选完了，三选一候选本来就不在）：按 `m_undergroundActive` 看对应
+/// 模式读到的牌集，旗标未知时取读到的最大一副（IR-D-04）。宁可在地下重抽期少报一次，也不在
+/// 牌集已满时误报「读不到候选」。
+fn draft_deck_complete(decks: &hs::DraftDecks) -> bool {
+    let total = |d: &Option<Vec<protocol::DeckSlot>>| -> Option<i32> {
+        d.as_ref()
+            .map(|slots| slots.iter().map(|s| s.count.max(0)).sum())
+    };
+    let normal = total(&decks.draft);
+    let underground = total(&decks.underground_draft).max(total(&decks.underground_redraft));
+    let active = match decks.underground_active {
+        Some(true) => underground,
+        Some(false) => normal,
+        None => normal.max(underground),
+    };
+    active.is_some_and(|n| n >= DRAFT_DECK_SIZE)
+}
+
 /// 竞技场落帧 + 悬停 / 商店 / 部落 + 场景诊断（与 v1 Capture 后半段同序）。
 fn finish_game_data<M: mem::Mem>(
     frame: &mut Frame,
@@ -385,19 +413,22 @@ fn finish_game_data<M: mem::Mem>(
     in_draft: bool,
     has_critical: &mut bool,
 ) {
-    if in_draft && !choices.is_hit() && !decks.is_hit() {
-        // 诊断串：类缺失 / 无单例 / 列表尺寸，真机对照字段用
+    // IR-D-04：只看候选。选秀一开始 `DraftManager.m_draftDeck` 就在（`m_slots` 为空也算读到），
+    // 旧条件「候选与牌集都读不到」让这一支基本不可达；牌集选满 30 张时候选本来就没有，不报
+    if in_draft && !choices.is_hit() && !draft_deck_complete(decks) {
+        // 诊断串：类缺失 / 无单例 / 列表尺寸，真机对照字段用；牌集一侧的缺失只作附加诊断
         let mut miss = choices.miss.clone().unwrap_or_default();
+        if miss.is_empty() {
+            // 候选列表读到了但不是三张（也没有礼包弹层）
+            miss = format!(
+                "choices:len={}",
+                choices.choices.as_ref().map_or(0, Vec::len)
+            );
+        }
         if let Some(d) = decks.miss.as_ref().filter(|d| !d.is_empty()) {
-            miss = if miss.is_empty() {
-                d.clone()
-            } else {
-                format!("{miss};{d}")
-            };
+            miss = format!("{miss};{d}");
         }
-        if !miss.is_empty() {
-            frame.arena_miss = Some(miss);
-        }
+        frame.arena_miss = Some(miss);
     }
     if let Some(arena) = hs::build_arena_draft(choices, decks) {
         *has_critical = true;
@@ -624,6 +655,94 @@ mod tests {
         assert!(line.contains("\"bgRating\":4500"));
         assert!(line.contains("\"hsWindow\":{\"present\":false,\"ts\":7}"));
         assert!(!line.contains("diag"), "一次性诊断不随窗口帧重复");
+    }
+
+    /// IR-D-04（F2-10）：选秀中读不到三张候选、牌集还没选满 30 张 → 必须产出 `arenaMiss`。
+    /// 选秀一开始 `DraftManager.m_draftDeck` 就在，`m_slots` 为空也按「读到了牌集」算
+    /// （`hs::tests::empty_draft_deck_still_counts_as_read`）；旧实现要求牌集也读不到才报，
+    /// 「读不到候选」这一支基本不可达，舞台一直显示「等待候选」、状态页是绿色。
+    #[test]
+    fn arena_miss_surfaces_while_the_draft_deck_is_incomplete() {
+        let mem = mem::FakeMem::new();
+        let classes = Classes::empty();
+        let reader = hs::Reader::new(&mem, &classes, mono::fixture::OFF);
+        let choices = hs::ArenaChoices {
+            miss: Some("DraftDisplay:absent".to_string()),
+            ..hs::ArenaChoices::default()
+        };
+        let run = |decks: &hs::DraftDecks, in_draft: bool| {
+            let mut frame = Frame::attached(1);
+            frame.scene = Some(if in_draft { hs::SCENE_DRAFT } else { 2 });
+            let mut critical = true;
+            finish_game_data(
+                &mut frame,
+                &reader,
+                &choices,
+                decks,
+                in_draft,
+                &mut critical,
+            );
+            frame.arena_miss
+        };
+        let deck = |count: i32| hs::DraftDecks {
+            draft: Some(if count == 0 {
+                Vec::new()
+            } else {
+                vec![protocol::DeckSlot {
+                    card_id: "CS2_029".to_string(),
+                    count,
+                }]
+            }),
+            ..hs::DraftDecks::default()
+        };
+        // 刚开始选秀：牌集在、还是空的
+        assert_eq!(
+            run(&deck(0), true).as_deref(),
+            Some("DraftDisplay:absent"),
+            "牌集读得到不能掩盖候选读不到"
+        );
+        // 选到一半
+        assert_eq!(run(&deck(12), true).as_deref(), Some("DraftDisplay:absent"));
+        // 选满 30 张：候选本来就没有了，不是读取失败
+        assert_eq!(run(&deck(30), true), None);
+        // 不在选秀场景：不报
+        assert_eq!(run(&deck(0), false), None);
+        // 候选读到了：不报
+        let hit = hs::ArenaChoices {
+            choices: Some(vec!["CS2_029".into(), "EX1_116".into(), "NEW1_019".into()]),
+            ..hs::ArenaChoices::default()
+        };
+        let mut frame = Frame::attached(1);
+        frame.scene = Some(hs::SCENE_DRAFT);
+        let mut critical = false;
+        finish_game_data(&mut frame, &reader, &hit, &deck(3), true, &mut critical);
+        assert_eq!(frame.arena_miss, None);
+    }
+
+    /// IR-D-02：`offsets_suspect()` 是锁存值——一次性诊断发过之后空读仍为真，读到关键数据或
+    /// 脱离进程（host 上 `capture` 恒 NotRunning）才清。
+    #[test]
+    fn offsets_suspect_is_latched_until_critical_data_or_detach() {
+        let threshold = crate::sched::CRITICAL_NULL_THRESHOLD;
+        let mut app = App::new(offsets::embedded_table());
+        assert!(!app.offsets_suspect());
+        for _ in 0..threshold {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect(), "空读到阈值起疑");
+        for _ in 0..5 {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect(), "一次性诊断发过之后仍锁存");
+        let _ = app.diag.note(true);
+        assert!(!app.offsets_suspect(), "读到关键数据即清");
+        for _ in 0..threshold {
+            let _ = app.diag.note(false);
+        }
+        assert!(app.offsets_suspect());
+        let frame = app.capture(0);
+        assert!(!frame.attached, "host 上找不到炉石");
+        assert!(!app.offsets_suspect(), "脱离进程即清");
     }
 
     #[test]

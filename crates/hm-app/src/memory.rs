@@ -229,9 +229,10 @@ const DISABLED_IDLE_MS: u64 = 500;
 
 /// 起内存读取线程（TS `MemoryReaderService.start()` 的进程内对位物）。
 ///
-/// 线程内先 `App::new(embedded_table())`，之后每拍 `capture()` 一帧。节奏按 v1：
-/// 疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
-/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致）。
+/// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
+/// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
+/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致，IR-D-03）；两次采样之间按
+/// ≤500 ms 的切片睡眠，只为及时响应退出与开关。
 ///
 /// **Linux**：`hm_memory::proc::find_hearthstone()` 恒 `NotRunning`，`capture()` 每帧
 /// 返回 `{ok:true, attached:false}`，本线程因此只会往 `hs.memReader` 写一次
@@ -255,6 +256,7 @@ fn memory_reader_loop(app: &AppHandle) {
         hm_memory::offsets::OffsetsSource::File(p) => format!("file:{p}"),
     };
     let mut reader = hm_memory::runner::App::new(table);
+    let mut cadence = ReaderCadence::new();
     let start = std::time::Instant::now();
     let mut was_enabled = true;
     loop {
@@ -269,12 +271,21 @@ fn memory_reader_loop(app: &AppHandle) {
         let tick = ctx
             .supervisor()
             .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
-                memory_reader_tick(app, &mut reader, &mut was_enabled, start, &schema, &source)
+                memory_reader_tick(
+                    app,
+                    &mut reader,
+                    &mut cadence,
+                    &mut was_enabled,
+                    start,
+                    &schema,
+                    &source,
+                )
             });
         let wait = match tick {
             Tick::Ok(wait) => wait,
             Tick::Panicked { backoff_ms } => {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+                cadence = ReaderCadence::new();
                 crate::app::broadcast(app);
                 backoff_ms
             }
@@ -283,10 +294,102 @@ fn memory_reader_loop(app: &AppHandle) {
     }
 }
 
+/// 一帧采样的排程输入（[`hm_memory::sched::full_interval_ms`] 的四个参数）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SampleFacts {
+    pub attached: bool,
+    pub has_critical: bool,
+    pub hot: bool,
+    pub suspect: bool,
+}
+
+impl SampleFacts {
+    /// 从一帧算出；`suspect` 由调用方给。
+    pub(crate) fn of(frame: &hm_memory::Frame, suspect: bool) -> Self {
+        SampleFacts {
+            attached: frame.attached,
+            has_critical: frame.scene.is_some()
+                || frame.rank.is_some()
+                || frame.bg_rating.is_some()
+                || frame.arena_draft.is_some(),
+            hot: frame.scene == Some(SCENE_DRAFT)
+                || frame.arena_draft.is_some()
+                || frame.hover_card.is_some(),
+            suspect,
+        }
+    }
+}
+
+/// 一帧 → `hs.memReader`（进程内读取线程用；换算见 [`crate::engine::frame_to_mem_reader`]）。
+///
+/// `offsetsSuspect` 取 reader 的锁存值（`hm_memory::runner::App::offsets_suspect`，IR-D-02）：
+/// 帧上的 `diag = offsets-suspect` 是一次性诊断，只挂在起疑的那一帧上——TS 宿主锁存到关键字段恢复
+/// 为止，进程内按当帧推导的话下一帧就把提示清掉，状态页 / 竞技场舞台只闪一下。未附着的帧不谈偏移失配。
+pub(crate) fn mem_reader_vm(
+    frame: &hm_memory::Frame,
+    suspect_latched: bool,
+    schema: &str,
+    source: &str,
+) -> hm_core::types::MemReaderVM {
+    let mut vm = crate::engine::frame_to_mem_reader(frame, schema, source);
+    if frame.ok && frame.attached && suspect_latched {
+        vm.offsets_suspect = Some(true);
+    }
+    vm
+}
+
+/// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
+const MIN_SLEEP_SLICE_MS: u64 = 10;
+
+/// 内存读取线程的采样节拍（IR-D-03）。
+///
+/// 复用侧车 [`hm_memory::sched::Scheduler`] 的到期语义：采样周期与
+/// [`hm_memory::sched::full_interval_ms`] 逐值一致（疑点 5 s / 热态 200 ms / 关键数据 1 s /
+/// 心跳 2 s）。线程睡眠只是 ≤ [`DISABLED_IDLE_MS`] 的切片，用来及时响应退出与设置开关，
+/// **不兼作采样周期**——旧实现把周期截到 ≤500 ms：未附着时每 500 ms 做一次进程快照并尝试附着，
+/// 补丁日偏移失配时每 500 ms 整表扫类（侧车 5 s 一次），对局中可感知为卡顿。
+pub(crate) struct ReaderCadence {
+    sched: hm_memory::sched::Scheduler,
+}
+
+impl ReaderCadence {
+    /// 新起的节拍：立刻采样。
+    pub(crate) fn new() -> Self {
+        ReaderCadence {
+            sched: hm_memory::sched::Scheduler::new(0),
+        }
+    }
+
+    /// `now`（线程启动以来的毫秒）这一拍该不该采样。跟窗由独立线程负责
+    /// （[`spawn_window_tracker`]），这里只排完整帧。
+    pub(crate) fn due(&self, now: u64) -> bool {
+        self.sched.plan(now, false).full
+    }
+
+    /// 采样一帧之后排下一次采样（侧车 `Scheduler::note_full` 同一口径）。
+    pub(crate) fn note_sample(&mut self, now: u64, facts: SampleFacts) {
+        self.sched.note_full(
+            now,
+            facts.attached,
+            facts.has_critical,
+            facts.hot,
+            facts.suspect,
+        );
+    }
+
+    /// 距下一次采样该睡多久：切片 ≤ [`DISABLED_IDLE_MS`]，醒来没到期就再睡一片。
+    pub(crate) fn sleep_ms(&self, now: u64) -> u64 {
+        self.sched
+            .full_wait_ms(now)
+            .clamp(MIN_SLEEP_SLICE_MS, DISABLED_IDLE_MS)
+    }
+}
+
 /// 内存读取的一拍；返回距下一拍该睡多久。
 fn memory_reader_tick(
     app: &AppHandle,
     reader: &mut hm_memory::runner::App,
+    cadence: &mut ReaderCadence,
     was_enabled: &mut bool,
     start: std::time::Instant,
     schema: &str,
@@ -300,8 +403,9 @@ fn memory_reader_tick(
         if *was_enabled {
             *was_enabled = false;
             // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
-            // 重新打开时从头附着
+            // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
+            *cadence = ReaderCadence::new();
             // 只取引擎锁（S5）
             let changed = ctx
                 .engine()
@@ -316,19 +420,16 @@ fn memory_reader_tick(
     *was_enabled = true;
 
     let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if !cadence.due(now) {
+        return cadence.sleep_ms(now);
+    }
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
     let frame = reader.capture(now);
-    let vm = crate::engine::frame_to_mem_reader(&frame, schema, source);
+    // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
+    let suspect = reader.offsets_suspect();
+    let vm = mem_reader_vm(&frame, suspect, schema, source);
     let arena_deck = frame.arena_draft.clone();
-    let attached = frame.attached;
-    let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
-    let hot = frame.scene == Some(SCENE_DRAFT)
-        || frame.arena_draft.is_some()
-        || frame.hover_card.is_some();
-    let has_critical = frame.scene.is_some()
-        || frame.rank.is_some()
-        || frame.bg_rating.is_some()
-        || frame.arena_draft.is_some();
+    let facts = SampleFacts::of(&frame, suspect);
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
     let changed = ctx
@@ -343,9 +444,8 @@ fn memory_reader_tick(
         crate::app::broadcast(app);
     }
 
-    let wait = hm_memory::sched::full_interval_ms(attached, has_critical, hot, suspect);
-    // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
-    wait.min(DISABLED_IDLE_MS)
+    cadence.note_sample(now, facts);
+    cadence.sleep_ms(now)
 }
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */
@@ -652,6 +752,104 @@ mod tests {
             .expect("hearthstone_pid 的函数体");
         assert!(pid.contains("hm_memory::proc::find_hearthstone_pid()"));
         assert!(!pid.contains("find_hearthstone()"), "拿 pid 不该走附着判定");
+    }
+
+    /// IR-D-03：进程内采样周期与侧车逐值一致（`sched::full_interval_ms`：疑点 5 s / 热态 200 ms /
+    /// 关键数据 1 s / 心跳 2 s），线程睡眠只是 ≤500 ms 的切片（及时响应退出与开关）。旧实现把周期
+    /// 截到 ≤500 ms：未附着时每 500 ms 做一次进程快照并尝试附着，补丁日偏移失配时每 500 ms 整表扫类
+    /// （侧车 5 s 一次）。REVIEW §4.1 第 9 条从「待真机」改成代码门禁。
+    #[test]
+    fn reader_cadence_matches_the_sidecar_intervals() {
+        use super::{ReaderCadence, SampleFacts, DISABLED_IDLE_MS};
+        let facts = |attached, has_critical, hot, suspect| SampleFacts {
+            attached,
+            has_critical,
+            hot,
+            suspect,
+        };
+        let cases = [
+            // 未附着：2 s 心跳（不是 500 ms）
+            (facts(false, false, false, false), 2_000),
+            (facts(true, false, false, false), 2_000),
+            (facts(true, true, false, false), 1_000),
+            (facts(true, true, true, false), 200),
+            // 疑点（偏移失配）：5 s 退避
+            (facts(true, false, false, true), 5_000),
+        ];
+        const T0: u64 = 10_000;
+        for (f, period) in cases {
+            assert_eq!(
+                hm_memory::sched::full_interval_ms(f.attached, f.has_critical, f.hot, f.suspect),
+                period,
+                "侧车口径"
+            );
+            let mut c = ReaderCadence::new();
+            assert!(c.due(T0), "新起的节拍立刻采样");
+            c.note_sample(T0, f);
+            assert!(!c.due(T0 + period - 1), "{f:?}：周期内不再采样");
+            assert!(c.due(T0 + period), "{f:?}：到期采样");
+            // 睡眠按 ≤500 ms 的切片推进，睡到到期点为止
+            let mut now = T0;
+            while !c.due(now) {
+                let slice = c.sleep_ms(now);
+                assert!(
+                    (1..=DISABLED_IDLE_MS).contains(&slice),
+                    "{f:?}：切片 {slice}"
+                );
+                now += slice;
+            }
+            assert!(now < T0 + period + DISABLED_IDLE_MS, "{f:?}：不睡过头");
+        }
+    }
+
+    /// IR-D-02（F2-10）：偏移失配提示从首次成立起保持（侧车 `DiagState` 的锁存值），直到读到关键数据
+    /// 或脱离进程才清。旧实现按当帧 `diag` 推导：一次性诊断只挂在第 10 次空读那一帧上，下一帧
+    /// 就把提示清掉——状态页 / 竞技场舞台只闪 ≤500 ms，又回到「什么都没有」。
+    #[test]
+    fn offsets_suspect_stays_latched_until_critical_data_or_detach() {
+        use hm_memory::protocol::DIAG_OFFSETS_SUSPECT;
+        use hm_memory::sched::{DiagState, CRITICAL_NULL_THRESHOLD};
+        // 与 `runner::App::capture` 同形：关键读取全空时计数，诊断只挂在起疑的那一帧上
+        let sample = |diag: &mut DiagState, frame: hm_memory::Frame, has_critical: bool| {
+            let mut frame = frame;
+            if diag.note(has_critical) {
+                frame.diag = Some(DIAG_OFFSETS_SUSPECT);
+            }
+            super::mem_reader_vm(&frame, diag.suspect(), "schema", "embedded").offsets_suspect
+        };
+        let threshold = usize::try_from(CRITICAL_NULL_THRESHOLD).expect("阈值为正");
+        let mut diag = DiagState::default();
+        let seen: Vec<Option<bool>> = (0..threshold + 5)
+            .map(|_| sample(&mut diag, hm_memory::Frame::attached(1), false))
+            .collect();
+        assert!(
+            seen[..threshold - 1].iter().all(Option::is_none),
+            "未满阈值不报：{seen:?}"
+        );
+        assert!(
+            seen[threshold - 1..].iter().all(|s| *s == Some(true)),
+            "起疑后空帧 ×N 仍锁存：{seen:?}"
+        );
+        // 读到场景（关键数据）：清
+        let mut with_scene = hm_memory::Frame::attached(1);
+        with_scene.scene = Some(2);
+        assert_eq!(sample(&mut diag, with_scene, true), None);
+        // 再次起疑后脱离进程：清（`capture` 在 ProcessOnly / NotRunning / Denied 分支复位诊断）
+        for _ in 0..threshold {
+            let _ = sample(&mut diag, hm_memory::Frame::attached(1), false);
+        }
+        assert!(diag.suspect(), "夹具：再次起疑");
+        diag.reset();
+        let detached = hm_memory::Frame::detached(Some(1));
+        assert_eq!(
+            super::mem_reader_vm(&detached, diag.suspect(), "s", "e").offsets_suspect,
+            None
+        );
+        // 未附着的帧不谈偏移失配（锁存值即便还没复位）
+        assert_eq!(
+            super::mem_reader_vm(&detached, true, "s", "e").offsets_suspect,
+            None
+        );
     }
 
     use super::{
