@@ -475,6 +475,12 @@ interface OverlayApi {
    * 载荷交给 shared/overlay.parseOverlayHotkey 校验后再用，故形参是 unknown。
    */
   onOverlayHotkey(cb: (event: unknown) => void): (() => void) | void;
+  /**
+   * WP-3A（D-12）：锁定态「按住 Alt 临时交互」的进出（宿主事件 `overlay-peek`，载荷布尔）。
+   * 退出时窗口已回到穿透、webview 收不到任何鼠标事件，Alt 唤出的说明 / 卡牌大图只能靠它收起。
+   * 可选：独立面板窗与不带这条通道的宿主没有它，调用方一律 `?.`。
+   */
+  onOverlayPeek?(cb: (active: boolean) => void): () => void;
   /** 悬浮层内切换卡组：列出卡组库（只读） */
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */

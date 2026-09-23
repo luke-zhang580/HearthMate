@@ -45,7 +45,7 @@ function layoutFromStyle(el: HTMLElement): void {
 
 async function setup(doc: unknown) {
   const ctx = await importRenderer<ContextModule>('shared/context.js');
-  const settings = { overlayScale: 1, clickThroughLocked: false };
+  const settings: Record<string, unknown> = { overlayScale: 1, clickThroughLocked: false };
   ctx.initSharedState(() => ({ settings }));
   const frame = await importRenderer<FrameModule>('overlayFrame.js', { fresh: true });
   const writes: Record<string, unknown>[] = [];
@@ -62,7 +62,7 @@ async function setup(doc: unknown) {
     deckPanel: d.getElementById('deck-panel'),
     oppPanel: d.getElementById('opp-panel'),
   });
-  return { frame, writes };
+  return { frame, writes, settings };
 }
 
 const HTML =
@@ -205,5 +205,50 @@ test('拉伸中 applySize 不回写宽度；松手后按提交尺寸保持到回
     frame.applySize(panel, sent.overlaySizeDeck);
     frame.applySize(panel, { w: 300, h: -1 });
     assert.equal(panel.style.width, '300px', '回显之后设置值应重新生效');
+  });
+});
+
+test('锁定穿透态（D-8 / D-12）：按住 Alt 落到面板上的指针不开始拖拽、不开始拉伸', async () => {
+  await withDom(HTML, async ({ window: win, document: doc, byId, query }) => {
+    win.happyDOM.setViewport({ width: 1920, height: 1080 });
+    const { frame, writes, settings } = await setup(doc);
+    const panel = byId('deck-panel');
+    const head = byId('deck-head');
+    layoutFromStyle(panel);
+    panel.style.width = '280px';
+    frame.bindDrag(panel, 'overlayPosDeck');
+    frame.bindResize(panel, 'overlaySizeDeck');
+    frame.positionPanel(panel, { x: 100, y: 100 }, 0, 0);
+    const down = (el: HTMLElement, x: number, y: number): void => {
+      el.dispatchEvent(
+        new win.PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    };
+    const up = (): void => {
+      doc.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, buttons: 0 }));
+    };
+
+    // 锁定：宿主只在按住 Alt 时让指针落到面板上——那是看说明用的，不是校准
+    settings.clickThroughLocked = true;
+    down(head, 110, 110);
+    assert.equal(frame.isPointerHeld(panel), false, '锁定态开始了拖拽');
+    up();
+    down(query('.resize-grip'), 380, 400);
+    assert.equal(frame.isPointerHeld(panel), false, '锁定态开始了拉伸');
+    up();
+    assert.equal(writes.length, 0, '锁定态不得写位置 / 尺寸');
+
+    // 解锁后照常可拖（校准在解锁态做）
+    settings.clickThroughLocked = false;
+    down(head, 110, 110);
+    assert.equal(frame.isPointerHeld(panel), true, '解锁后应能拖');
+    up();
+    assert.equal(frame.isPointerHeld(panel), false);
   });
 });

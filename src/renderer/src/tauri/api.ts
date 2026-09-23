@@ -26,7 +26,10 @@
  * `hm-app::ipc` 的 `arg_names_match_frontend_shim` 读本文件对拍，分片键单源在
  * `hm_core::types::STATE_SHARD_KEYS`。
  */
-import { OVERLAY_IGNORE_CLOSEST_SEL } from '../../../shared/overlay/geometry.js';
+import {
+  OVERLAY_IGNORE_CLOSEST_SEL,
+  overlayRectSelector,
+} from '../../../shared/overlay/geometry.js';
 import { parseOverlayHotkey, type OverlayHotkeyEvent } from '../../../shared/overlay/panel.js';
 
 /* ═══════════════════════ Tauri 全局面（withGlobalTauri: true） ═══════════════════════ */
@@ -394,10 +397,19 @@ export const OVERLAY_RECT_SEL: string = OVERLAY_IGNORE_CLOSEST_SEL;
 /** 两次上报之间的最小间隔（~60 fps）。 */
 export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;
 
+/**
+ * 锁定态（窗壳 `html[data-locked='true']`，overlay.ts 每帧写）：拖柄不上报（D-8，WP-3A）。
+ * 其余矩形照报——锁定时宿主平时不看它们，只在按住 Alt 临时交互时拿来命中测试（D-12）。
+ */
+function overlayLocked(): boolean {
+  return document.documentElement.dataset.locked === 'true';
+}
+
 function collectOverlayRects(): OverlayRect[] {
   if (typeof document === 'undefined') return [];
   const out: OverlayRect[] = [];
-  for (const el of document.querySelectorAll(OVERLAY_RECT_SEL)) {
+  const sel = overlayLocked() ? overlayRectSelector(true) : OVERLAY_RECT_SEL;
+  for (const el of document.querySelectorAll(sel)) {
     const r = el.getBoundingClientRect();
     // 零尺寸 = 隐藏（`.hidden` 是 display:none）：不占命中面积，也不进上报
     if (r.width <= 0 || r.height <= 0) continue;
@@ -477,7 +489,8 @@ function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ['class', 'style', 'hidden'],
+          // data-locked：锁定翻转时拖柄进出上报集合（D-8），必须重采一次
+          attributeFilter: ['class', 'style', 'hidden', 'data-locked'],
         });
       }
       if (typeof window !== 'undefined') window.addEventListener('resize', schedule);
@@ -604,7 +617,9 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
 }
 
 /**
- * 悬浮层 / 独立面板窗口的最小暴露面（15 个成员，与 `archive/electron-ts:src/main/preload-overlay.ts` 键集逐字相同）。
+ * 悬浮层 / 独立面板窗口的最小暴露面（16 个成员：`archive/electron-ts:src/main/preload-overlay.ts`
+ * 的 15 个 + WP-3A 的 `onOverlayPeek`——锁定态 Alt 临时交互是 Tauri 宿主独有的，Electron 靠
+ * `forward:true` 转发鼠标，不需要这条推送）。
  * 特权 API（文件对话框 / 导出 / 备份 / 卡组库写 / 剪贴板订阅）一概不在此面上——
  * Rust 侧还会按窗口 label 再拒一次（`ipc/mod.rs` 的 `role_of` / `OVERLAY_WINDOWS`），构成纵深。
  */
@@ -640,6 +655,11 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
       tauri,
       'overlay-hotkey',
       (raw) => parseOverlayHotkey(raw) ?? undefined,
+    ),
+    // WP-3A（D-12）：锁定态「按住 Alt 临时交互」的进出（hm-app policy::OVERLAY_PEEK_CHANNEL）；
+    // 载荷只认布尔，其余丢弃
+    onOverlayPeek: createEventFanout<boolean>(tauri, 'overlay-peek', (raw) =>
+      typeof raw === 'boolean' ? raw : undefined,
     ),
     overlaySetIgnore: (value) => {
       ignore.report(value);

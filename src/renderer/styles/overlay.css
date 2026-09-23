@@ -2154,3 +2154,26 @@ body.solo-panel .resize-grip {
 .ohm-chips .ohm-chip.aged .ohm-turn {
   color: var(--hm-text-3);
 }
+
+/* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
+   锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
+   命中矩形那一侧由 tauri/api.ts 按同一张 shared/overlay/geometry.OVERLAY_DRAG_HANDLE_SELS 剔除，
+   两边必须一起改：只藏不剔，屏上还留着 22px 的不穿透点；只剔不藏，直播画面上还挂着圆点。
+   选择器带上舞台类是为了压过各自的 :hover（opacity: 1）规则。 */
+html[data-locked='true'] .arena-draft-stage .arena-draft-handle,
+html[data-locked='true'] .mulligan-stage .mulligan-handle,
+html[data-locked='true'] .ohm-stage .ohm-handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-locked='true'] .panel > .resize-grip {
+  display: none;
+}
+
+/* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
+   此刻指针落在面板上会被悬浮层接住，松开 Alt 即恢复穿透。主播遮罩不描（它不是信息面板）。 */
+html[data-peek='true'] .panel:not(.streamer-mask) {
+  outline: 1px solid var(--hm-accent-line);
+  outline-offset: -1px;
+}

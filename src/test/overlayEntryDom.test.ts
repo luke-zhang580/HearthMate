@@ -305,6 +305,28 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
     });
 
     await t.test(
+      '锁定态 Alt 临时交互（D-12）：宿主推 overlay-peek，退出时收起 Alt 唤出的说明',
+      async () => {
+        h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
+        assert.equal(html.dataset.locked, 'true');
+        h.bridge.emit('onOverlayPeek', true);
+        assert.equal(html.dataset.peek, 'true', '进入临时交互要打窗壳标记');
+        // 临时交互期间宿主已取消穿透，webview 收得到事件：悬停带 data-tip 的节点照常出说明
+        const btn = h.el('#deck-panel [data-tool="adjust"]');
+        mouse(ctx, btn, 'mouseover');
+        await sleep(420);
+        const tip = h.el('#hm-tip');
+        assert.equal(tip.hidden, false, '临时交互期间应能出说明');
+        // 松开 Alt：宿主已恢复穿透，webview 等不来 mouseout——只能靠这条推送收起
+        h.bridge.emit('onOverlayPeek', false);
+        assert.equal(tip.hidden, true, '退出临时交互必须收起 Alt 唤出的说明');
+        assert.equal(html.dataset.peek, undefined);
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
+
+    await t.test(
       '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',
       () => {
         const drafting = (over: Record<string, unknown>, settings: Record<string, unknown> = {}) =>

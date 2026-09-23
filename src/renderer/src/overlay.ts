@@ -2,7 +2,7 @@ import { reportRendererError, setRendererLogSink } from './shared/fatal.js';
 import { initSharedState } from './shared/context.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
-import { installTips, setTip, setTipKv } from './ui/tip.js';
+import { hideTip, installTips, setTip, setTipKv } from './ui/tip.js';
 import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
 import { refocusKey } from './shared/dom.js';
@@ -1567,6 +1567,23 @@ function flashPanelTools(ms = 2600): void {
   }, ms);
 }
 
+/**
+ * 锁定态 Alt 临时交互的进出（WP-3A · D-12，宿主事件 `overlay-peek`）。
+ *
+ * 进入：窗壳打 `data-peek`（CSS 据此给面板一圈提示描边，说明「此刻指针落在面板上会被悬浮层接住」）；
+ * 退出：收起 Alt 唤出的说明与卡牌大图（钉住的也收）——窗口已回到穿透，它们等不来 mouseout，
+ * 留着就是一块点不掉、也解不开钉的浮层压在游戏上。
+ */
+function handleOverlayPeek(active: boolean): void {
+  if (active) {
+    document.documentElement.dataset.peek = 'true';
+    return;
+  }
+  delete document.documentElement.dataset.peek;
+  hideTip();
+  if (cardPopCtl.activeCardId()) hideCardPop();
+}
+
 /** 处理一条热键推送；载荷先过 shared 的校验，认不出来就什么都不做 */
 function handleOverlayHotkey(raw: unknown): void {
   const ev = parseOverlayHotkey(raw);
@@ -1650,8 +1667,8 @@ async function main(): Promise<void> {
   bindBodyLoadRefit(oppPanel);
   if (bgPanel) bindBodyLoadRefit(bgPanel);
   bindPanelTools();
-  // 自绘 tooltip（§6.10）：未锁定时走 hover 事件委托，锁定穿透时由 overlayFrame
-  // 在转发的 mousemove 上按 Alt 唤出（docs/12 §4.3）
+  // 自绘 tooltip（§6.10）：未锁定时走 hover 事件委托；锁定时按住 Alt，宿主临时取消穿透
+  // （D-12），事件委托照常工作，overlayFrame 另在 mousemove 上按 altKey 立即唤出（不等 350ms）
   installTips();
   window.addEventListener('resize', () => scheduleRender());
   render();
@@ -1675,6 +1692,8 @@ async function main(): Promise<void> {
   // 全局热键（WP-A 的 `overlay-hotkey` 推送）。可选链守卫：主进程还没带这条通道时
   // 悬浮层照常工作，不会因为少一个成员整窗挂掉。
   api.onOverlayHotkey((e) => handleOverlayHotkey(e));
+  // D-12：锁定态「按住 Alt 临时交互」的进出由宿主轮询判定并推送（独立面板窗没有这条）
+  api.onOverlayPeek?.((active) => handleOverlayPeek(active));
   api.rendererReady();
 }
 

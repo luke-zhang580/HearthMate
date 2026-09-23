@@ -318,6 +318,29 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
 export const OVERLAY_IGNORE_CLOSEST_SEL =
   '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
 
+/**
+ * 三枚舞台拖柄（WP-3A · D-8）。它们只服务「校准落位」，校准在解锁态做：锁定态淡出
+ * （CSS `html[data-locked='true']`），也**不上报命中矩形**——否则直播画面上留着圆点、
+ * 屏上留着 22px 的不穿透点，锁定态按住 Alt 时还会被当成可交互区。
+ */
+export const OVERLAY_DRAG_HANDLE_SELS: readonly string[] = [
+  '.arena-draft-handle',
+  '.mulligan-handle',
+  '.ohm-handle',
+];
+
+/**
+ * 命中矩形上报用的选择器（WP-3A · D-8）：未锁定 = 整张白名单；锁定 = 去掉拖柄。
+ * 锁定态的矩形只在「按住 Alt 临时交互」时被宿主拿来做命中测试（D-12）。
+ */
+export function overlayRectSelector(locked: boolean): string {
+  if (!locked) return OVERLAY_IGNORE_CLOSEST_SEL;
+  return OVERLAY_IGNORE_CLOSEST_SEL.split(',')
+    .map((sel) => sel.trim())
+    .filter((sel) => sel && !OVERLAY_DRAG_HANDLE_SELS.includes(sel))
+    .join(', ');
+}
+
 /** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
 export function turnProgressScale(pct: number): number {
   const p = Number.isFinite(pct) ? pct : 0;

@@ -351,13 +351,23 @@ function startDrag(
   };
 }
 
+/**
+ * 锁定穿透态（D-8 / D-12，WP-3A）：不开始拖拽与拉伸。
+ *
+ * 锁定时指针只有在「按住 Alt 临时交互」时才落得到面板上，那是用来看说明、滚列表的；
+ * 落位校准在解锁态做（拖柄此时也已淡出、不上报命中矩形），一次 Alt+点击不该把面板拽走。
+ */
+function pointerOpsLocked(): boolean {
+  return !!liveState()?.settings.clickThroughLocked;
+}
+
 export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLElement): void {
   // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
   if (ui.soloPanel) return;
   // 默认用标题栏作把手；显式传入 handle（如手牌标记条的专属手柄）时只有手柄可拖
   const header = handle ?? (panel.querySelector('.panel-header') as HTMLElement) ?? panel;
   header.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || pointerOpsLocked()) return;
     e.preventDefault();
     startDrag(panel, key, header, e);
   });
@@ -374,7 +384,7 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
     grip.append(svgIcon('i-resize', 'ic xs'));
   }
   grip.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || pointerOpsLocked()) return;
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -459,9 +469,11 @@ function updateIgnoreAt(x: number, y: number): void {
  * 锁定穿透态的「按住 Alt 看解释」（docs/12 §4.3：锁定后计数器解释 / 奥秘触发说明 /
  * 云端样本量完全不可见）。
  *
- * 锁定时窗口整体 `setIgnoreMouseEvents(true, { forward: true })`，只有 mousemove 会被
- * 转发进来，hover 事件委托整条失效。所以这里从转发事件上读 altKey，按坐标直接命中
- * 带 data-tip 的节点。未锁定时不接管：那时 hover 本来就能用，多一条路只会打架。
+ * Tauri 宿主（D-12，WP-3A）：锁定时窗口整体穿透、webview 收不到任何鼠标事件；宿主轮询在
+ * 按住 Alt 且光标压在面板矩形上时临时取消穿透，这里才收得到 mousemove。事件委托那条路
+ * 要等 350ms，按住 Alt 就是「我现在就要看」，所以按坐标立即命中带 data-tip 的节点。
+ * 松开 Alt 后宿主推 `overlay-peek: false`，由 overlay.ts 收起（那时这里已收不到事件）。
+ * 未锁定时不接管：那时 hover 本来就能用，多一条路只会打架。
  */
 function updateAltTip(altKey: boolean, x: number, y: number): void {
   if (ui.soloPanel) return;
