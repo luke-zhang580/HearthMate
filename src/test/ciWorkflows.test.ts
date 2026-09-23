@@ -8,7 +8,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
-const read = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+// windows-verify 在 Windows 上也跑这些用例：.gitattributes 已钉 LF，这里再归一一次免得切块失准
+const read = (rel: string) =>
+  fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const workflowFiles = () =>
   fs
     .readdirSync(path.join(REPO_ROOT, '.github', 'workflows'))
