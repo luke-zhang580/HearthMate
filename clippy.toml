@@ -1,7 +1,9 @@
 # 契约类型里有大量「一屏平铺的字段拷贝」，25 的默认阈值会把机械翻译代码全判红；
 # 放宽到 40，真正打结的控制流仍然会被拦下。
 cognitive-complexity-threshold = 40
-# 本仓库跟随 rust-toolchain.toml 的 stable
-msrv = "1.85"
+# 与 Cargo.toml 的 workspace.package.rust-version 保持一致（C3-09）：锁定依赖里最高要求是
+# obws 0.15 的 1.89（hm-core 的 icu_collator 2.3 要 1.88），低于它的 MSRV 声明不成立。
+# 开发与 CI 用 rust-toolchain.toml 钉的版本编译；这里只决定 clippy 能建议哪些新 API。
+msrv = "1.89"
 # EN-19：workspace 级 `unwrap_used = "deny"` 只管生产代码；#[test] / #[cfg(test)] 内照常可用
 allow-unwrap-in-tests = true
