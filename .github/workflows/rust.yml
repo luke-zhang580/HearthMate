@@ -237,8 +237,9 @@ jobs:
         run: npm run build && npm run stage:tauri
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
       - run: cargo test --locked --workspace --all-features
-      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。版本与 Cargo.lock 里的
-      # tauri 2.11.5 对齐；升级 tauri 时一并改这里。rust-cache 默认缓存 ~/.cargo/bin，
+      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
+      # （E1-06：GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
+      # 升级 tauri 时一并核对这里。rust-cache 默认缓存 ~/.cargo/bin，
       # 命中后这一步直接跳过编译。
       - name: Install tauri-cli
         shell: bash
