@@ -32,9 +32,12 @@
  *     'added:deck.hand[*].stolen' \
  *     added:grave.oppPools
  *
- *   # EN-13c：CI 审计模式——读 fixtures/golden/BLESS.allow，把 fixtures/golden/** 相对
- *   # <ref> 的全部变动按子目录分组逐一核对（规则写法见 BLESS.allow 头注释 / README）
+ *   # EN-13c / A3-01：审计模式——<ref>..HEAD 里每个改了 fixtures/golden/** 的提交，都用**该提交
+ *   # 自己的** BLESS.allow 核对**该提交自己的**改动（R7 每轮覆盖重写清单，不能拿最新一轮的清单审
+ *   # 整段）；工作区里未提交的金标改动按「下一个提交」一并核对。规则写法见 BLESS.allow 头注释 / README
  *   node scripts/golden-diff-check.mjs --audit --base <ref>
+ *   # CI（rust.yml 的 golden-audit）：由脚本按事件推基线，见 resolveAuditExcludes
+ *   node scripts/golden-diff-check.mjs --audit --pr-base <sha> --push-before <sha> --branch <name>
  *
  * 退出码：0 = 全部变动都在允许范围内（审计模式下「无变动」也是 0）；1 = 有越界变动（逐条打印路径）。
  */
@@ -51,20 +54,60 @@ export const BLESS_ALLOW_FILE = `${GOLDEN_ROOT}/BLESS.allow`;
 /** 不算「金标变动」的文件：允许清单本身与说明文档。 */
 const AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, `${GOLDEN_ROOT}/README.md`]);
 
-function git(args) {
-  return execFileSync('git', args, { cwd: projectRoot, encoding: 'utf8', maxBuffer: 1 << 30 });
+/**
+ * 指定仓库位置的环境变量。git 调钩子时会导出 GIT_DIR 等（scripts/pre-push.sh 里跑 npm test），
+ * 带着它们跑 git，cwd 就不起作用了——单测在临时仓库里跑的 git 会落到真仓库上。一律去掉，
+ * 让 git 按 cwd 找仓库（CLI 的 cwd 就是本仓库根，结果不变）。
+ */
+const GIT_LOCATION_ENV = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+];
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !GIT_LOCATION_ENV.includes(k)),
+);
+
+/** 在 cwd 里跑 git；stderr 收进异常而不是直接打到终端（`git show` 缺文件是常态）。 */
+function gitIn(cwd, args, input) {
+  return execFileSync('git', args, {
+    cwd,
+    env: gitEnv,
+    encoding: 'utf8',
+    maxBuffer: 1 << 30,
+    input,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  });
 }
 
-/** base 版本的文件内容（文件在 base 不存在时返回 null）。 */
-function readBase(base, rel) {
+function tryGit(cwd, args) {
   try {
-    return git(['show', `${base}:${rel}`]);
+    return gitIn(cwd, args);
   } catch {
     return null;
   }
 }
 
-/** 逐路径求差；返回 `{ kind, path }[]`，kind ∈ added / removed / changed。 */
+/** `<rev>:<rel>` 的内容；rev 为 null 表示工作区。不存在返回 null。 */
+function readAt(cwd, rev, rel) {
+  if (rev == null) {
+    const full = path.join(cwd, rel);
+    return existsSync(full) ? readFileSync(full, 'utf8') : null;
+  }
+  return tryGit(cwd, ['show', `${rev}:${rel}`]);
+}
+
+/**
+ * 逐路径求差；返回 `{ kind, path, detail? }[]`，kind ∈ added / removed / changed。
+ *
+ * 数组长度变了记成数组自身路径上的一条 `changed`，长度写进 `detail`（A1-04：原先把长度拼进
+ * path，成了 `x[] 长度 1→0`，`changed:x` 这类精确规则一律匹配不上，只能放开整个父子树）。
+ */
 export function diffPaths(a, b, prefix, out) {
   if (Object.is(a, b)) return out;
   const bothObjects =
@@ -79,7 +122,7 @@ export function diffPaths(a, b, prefix, out) {
   }
   if (Array.isArray(a)) {
     if (a.length !== b.length) {
-      out.push({ kind: 'changed', path: `${prefix}[] 长度 ${a.length}→${b.length}` });
+      out.push({ kind: 'changed', path: prefix, detail: `长度 ${a.length}→${b.length}` });
       return out;
     }
     for (let i = 0; i < a.length; i++) diffPaths(a[i], b[i], `${prefix}[${i}]`, out);
@@ -122,8 +165,13 @@ export function compileRule(text) {
 }
 
 /** 允许：某条规则同时命中这次变动的 kind 与路径。 */
-function isAllowed(rules, entry) {
+export function isAllowed(rules, entry) {
   return rules.some((r) => r.kinds.includes(entry.kind) && r.re.test(entry.path));
+}
+
+/** 打印用：`changed counters.myTribes（长度 1→0）`；根路径写作 `<根>`。 */
+function formatEntry(e) {
+  return `${e.kind} ${e.path || '<根>'}${e.detail ? `（${e.detail}）` : ''}`;
 }
 
 /** `raw` 行的 glob（只认 `*`，不跨 `/`；`**` 跨目录）→ 正则。 */
@@ -180,8 +228,8 @@ export function parseBlessAllow(text) {
 }
 
 /**
- * 审计计划（纯函数，便于单测）：把相对 base 的变动文件（`git diff --name-status` 的
- * `{ status, path }`）按允许清单分成「逐路径比对」「raw 放行」「越界」三类。
+ * 审计计划（纯函数，便于单测）：把一份改动（`git diff --name-status` 的 `{ status, path }`）
+ * 按允许清单分成「逐路径比对」「raw 放行」「越界」三类。
  *
  * - 无金标变动 → `{ skip: true }`；
  * - 有变动但 `BLESS.allow` 不在本次变动里 → 越界（上一轮的清单不能自动放行这一轮）；
@@ -224,44 +272,62 @@ export function planAudit(changes, allow) {
   return { skip: false, compare, raw, offenders };
 }
 
-/**
- * 逐文件比对（base 版本 vs 工作区版本），返回越界文件数。
- * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印。
- */
-function checkFiles(base, files, rules, perPath) {
-  let bad = 0;
-  for (const rel of files) {
-    const beforeText = readBase(base, rel);
-    if (beforeText == null) {
-      console.error(`[golden-diff-check] ${rel}: ${base} 里没有这个文件（金标不该新增 case）`);
-      bad++;
-      continue;
-    }
-    const before = JSON.parse(beforeText);
-    const after = JSON.parse(readFileSync(path.join(projectRoot, rel), 'utf8'));
-    const entries = diffPaths(before, after, '', []);
-    const offenders = entries.filter((e) => !isAllowed(rules, e));
-    for (const e of entries) {
-      const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]')}`;
-      perPath.set(key, (perPath.get(key) ?? 0) + 1);
-    }
-    if (offenders.length) {
-      bad++;
-      console.error(`[golden-diff-check] ${rel}: ${offenders.length} 处越界变动`);
-      for (const e of offenders.slice(0, 10)) console.error(`    ${e.kind} ${e.path}`);
-    }
-  }
-  return bad;
+/** 提交号 / 工作区的简写（打印用）。 */
+function short(rev) {
+  return rev == null ? '工作区' : /^[0-9a-f]{40,64}$/.test(rev) ? rev.slice(0, 7) : rev;
 }
 
-function printSummary(label, rules, perPath) {
-  console.log(
-    `[golden-diff-check] ${label} 允许规则：${rules.map((r) => `${r.kinds.join('+')} @ ${r.text.slice(r.text.indexOf(':') + 1)}`).join(' / ')}`,
-  );
+/**
+ * 逐文件比对：from 版本 vs to 版本（to 为 null = 工作区），返回越界说明（空 = 全部放行）。
+ * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印。
+ */
+function checkFiles(cwd, from, to, files, rules, perPath) {
+  const offenders = [];
+  for (const rel of files) {
+    const beforeText = readAt(cwd, from, rel);
+    if (beforeText == null) {
+      offenders.push(
+        `${rel}：${short(from)} 里没有这个文件（金标不该新增 case；确要新增在清单写 raw 行）`,
+      );
+      continue;
+    }
+    let before;
+    let after;
+    try {
+      before = JSON.parse(beforeText);
+      after = JSON.parse(readAt(cwd, to, rel) ?? 'null');
+    } catch (err) {
+      offenders.push(`${rel}：不是合法 JSON（${err instanceof Error ? err.message : err}）`);
+      continue;
+    }
+    const entries = diffPaths(before, after, '', []);
+    const bad = entries.filter((e) => !isAllowed(rules, e));
+    for (const e of entries) {
+      const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]') || '<根>'}${e.detail ? '（长度变化）' : ''}`;
+      perPath.set(key, (perPath.get(key) ?? 0) + 1);
+    }
+    if (bad.length) {
+      offenders.push(
+        [
+          `${rel}：${bad.length} 处越界变动`,
+          ...bad.slice(0, 10).map((e) => `    ${formatEntry(e)}`),
+          ...(bad.length > 10 ? [`    …另有 ${bad.length - 10} 处`] : []),
+        ].join('\n'),
+      );
+    }
+  }
+  return offenders;
+}
+
+function summaryLines(label, rules, perPath) {
+  const lines = [
+    `${label} 允许规则：${rules.map((r) => `${r.kinds.join('+')} @ ${r.text.slice(r.text.indexOf(':') + 1)}`).join(' / ')}`,
+  ];
   const summary = [...perPath.entries()].sort((x, y) => y[1] - x[1]);
   for (const [key, n] of summary.slice(0, 20))
-    console.log(`    ${n.toString().padStart(4)} × ${key}`);
-  if (summary.length > 20) console.log(`    …另有 ${summary.length - 20} 类路径`);
+    lines.push(`    ${n.toString().padStart(4)} × ${key}`);
+  if (summary.length > 20) lines.push(`    …另有 ${summary.length - 20} 类路径`);
+  return lines;
 }
 
 /** 手工模式（bless 之后本地核对）：只看一个目录、规则来自命令行。 */
@@ -271,7 +337,7 @@ function runManual(base, goldenDir, allowed) {
   const suffix = goldenDir === POWER_DIR ? '/vm.json' : '.json';
   const rules = allowed.map(compileRule);
   // 工作区里相对 base 有改动的金标文件（未跟踪的新文件不在此列——金标不新增 case）
-  const files = git(['diff', '--name-only', base, '--', goldenDir])
+  const files = gitIn(projectRoot, ['diff', '--name-only', base, '--', goldenDir])
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.endsWith(suffix));
@@ -280,56 +346,295 @@ function runManual(base, goldenDir, allowed) {
     return 0;
   }
   const perPath = new Map();
-  const bad = checkFiles(base, files, rules, perPath);
+  const offenders = checkFiles(projectRoot, base, null, files, rules, perPath);
+  for (const o of offenders) console.error(`[golden-diff-check] ${o}`);
   console.log(`[golden-diff-check] 基线 ${base}，变动文件 ${files.length} 份`);
-  printSummary(goldenDir, rules, perPath);
-  if (bad) {
-    console.error(`[golden-diff-check] 失败：${bad} 份文件有允许范围外的变动`);
+  for (const line of summaryLines(`[golden-diff-check] ${goldenDir}`, rules, perPath))
+    console.log(line);
+  if (offenders.length) {
+    console.error(`[golden-diff-check] 失败：${offenders.length} 份文件有允许范围外的变动`);
     return 1;
   }
   console.log('[golden-diff-check] 通过：全部变动都落在允许规则内');
   return 0;
 }
 
-/** 审计模式（CI）：`fixtures/golden/**` 相对 base 的全部变动都要被 BLESS.allow 覆盖。 */
-function runAudit(base) {
-  // 含未跟踪文件（CI 的检出里没有；本地跑时新 case 也要被看见）
-  const tracked = git(['diff', '--name-status', '--no-renames', base, '--', GOLDEN_ROOT])
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => {
-      const [status, file] = l.split('\t');
-      return { status: status[0], path: file };
-    });
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '--', GOLDEN_ROOT])
-    .split('\n')
+// ── 审计模式（EN-13c；A3-01 改为逐提交） ─────────────────────────────────────────────
+
+/** `git diff --name-status` 的 `{ status, path }[]`（-z：路径原样不转义）；to 为 null 时比工作区。 */
+function nameStatus(cwd, from, to) {
+  const args = ['diff', '--name-status', '--no-renames', '-z', from];
+  if (to != null) args.push(to);
+  args.push('--', GOLDEN_ROOT);
+  const parts = gitIn(cwd, args).split('\0');
+  const out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2)
+    out.push({ status: parts[i][0], path: parts[i + 1] });
+  return out;
+}
+
+/** 工作区里未跟踪的金标文件（本地跑时新 case 也要被看见；CI 的检出里没有）。 */
+function untrackedGolden(cwd) {
+  return gitIn(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--', GOLDEN_ROOT])
+    .split('\0')
     .filter(Boolean)
     .map((file) => ({ status: 'A', path: file }));
-  const changes = [...tracked, ...untracked];
-  const allowPath = path.join(projectRoot, BLESS_ALLOW_FILE);
-  const allow = parseBlessAllow(existsSync(allowPath) ? readFileSync(allowPath, 'utf8') : '');
-  const plan = planAudit(changes, allow);
-  if (plan.skip) {
-    console.log(`[golden-diff-check] ${GOLDEN_ROOT} 相对 ${base} 无金标变动，跳过`);
-    return 0;
+}
+
+const isGolden = (c) => !AUDIT_EXEMPT.has(c.path);
+
+/**
+ * 最早引入 BLESS.allow 的提交（head 的历史里）；从未引入返回 null。
+ * 树里没有清单、且是它祖先的提交，属于「清单引入之前的历史 bless」（R7 那时还没有同提交写清单
+ * 这条规矩），审计跳过并打印。取「最早」而不是「任一」：删掉清单再加回来，中间那段提交不是
+ * 最早引入点的祖先，照样越界。
+ */
+function manifestIntroCommit(cwd, head) {
+  const adds = gitIn(cwd, [
+    'log',
+    '--format=%H',
+    '--diff-filter=A',
+    '--topo-order',
+    head,
+    '--',
+    BLESS_ALLOW_FILE,
+  ])
+    .split('\n')
+    .filter(Boolean);
+  return adds.at(-1) ?? null;
+}
+
+function isAncestor(cwd, a, b) {
+  return tryGit(cwd, ['merge-base', '--is-ancestor', a, b]) != null;
+}
+
+/** 空树：根提交没有父提交时拿它当「之前」。 */
+function emptyTree(cwd) {
+  return gitIn(cwd, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
+}
+
+/**
+ * 核对一份改动：from → to（to 为 null = 工作区），清单取 to 那一侧的 BLESS.allow。
+ * 不打印，返回 `{ verdict, offenders, raw, summaries }`，verdict 取
+ *   no-golden（只动了清单 / README）/ historical（清单引入之前）/ pass / fail。
+ */
+function judge(cwd, intro, { sha, from, to, changes }) {
+  const result = (verdict, offenders = [], extra = {}) => ({
+    verdict,
+    offenders,
+    raw: [],
+    summaries: [],
+    ...extra,
+  });
+  const allowText = readAt(cwd, to, BLESS_ALLOW_FILE);
+  if (allowText == null && readAt(cwd, from, BLESS_ALLOW_FILE) != null) {
+    return result('fail', [`删除了 ${BLESS_ALLOW_FILE}（清单只能覆盖重写，不能删）`]);
   }
-  console.log(`[golden-diff-check] 审计：基线 ${base}，金标变动 ${changes.length} 份（含清单）`);
-  for (const r of plan.raw) console.log(`    raw 放行 ${r.status} ${r.path}（${r.glob}）`);
-  let bad = plan.offenders.length;
-  for (const o of plan.offenders) console.error(`[golden-diff-check] 越界：${o}`);
+  if (!changes.some(isGolden)) return result('no-golden');
+  if (allowText == null) {
+    if (sha != null && (intro == null || isAncestor(cwd, sha, intro))) return result('historical');
+    return result('fail', [
+      `树里没有 ${BLESS_ALLOW_FILE}：清单自 ${intro ? short(intro) : '?'} 引入，此后的金标改动必须同提交写清单`,
+    ]);
+  }
+  const allow = parseBlessAllow(allowText);
+  const plan = planAudit(changes, allow);
+  const offenders = [...plan.offenders];
+  const summaries = [];
   for (const [dir, files] of plan.compare) {
     const rules = allow.rules.get(dir).map(compileRule);
     const perPath = new Map();
-    bad += checkFiles(base, files, rules, perPath);
-    printSummary(`${GOLDEN_ROOT}/${dir}（${files.length} 份）`, rules, perPath);
+    offenders.push(...checkFiles(cwd, from, to, files, rules, perPath));
+    summaries.push(...summaryLines(`${GOLDEN_ROOT}/${dir}（${files.length} 份）`, rules, perPath));
   }
-  if (bad) {
+  return result(offenders.length ? 'fail' : 'pass', offenders, { raw: plan.raw, summaries });
+}
+
+/**
+ * 合并提交：它带进来的改动由原提交审计（原提交也在范围里，或早在推送基线时审过），这里只看
+ * **合并自己产生的**改动——与每个父提交都不同的金标文件（解决冲突、重新 bless、夹带）。
+ * 其余文件都等于某个父提交的版本，已经有人审过。
+ *
+ * 有自己的改动时，要求合并提交里的清单能放行「相对**某一个**父提交」的这些改动（且清单相对该
+ * 父提交改过，同普通提交的「清单须同提交改」）：那个父提交的内容审过了，再加上被清单放行的
+ * 差异，合并结果就是可追溯的。两边都 bless 过同一份单行 JSON 时，常见做法是合并后重新 bless，
+ * 清单写两边规则的并集。
+ */
+function judgeMerge(cwd, intro, sha, parents) {
+  const perParent = parents.map((p) => nameStatus(cwd, p, sha));
+  let own = null;
+  for (const list of perParent) {
+    const paths = new Set(list.filter(isGolden).map((c) => c.path));
+    own = own == null ? paths : new Set([...own].filter((p) => paths.has(p)));
+  }
+  if (own == null || own.size === 0) {
+    return { verdict: 'merge-inherited', offenders: [], raw: [], summaries: [] };
+  }
+  const attempts = parents.map((parent, i) => ({
+    parent,
+    ...judge(cwd, intro, {
+      sha,
+      from: parent,
+      to: sha,
+      changes: perParent[i].filter((c) => own.has(c.path) || c.path === BLESS_ALLOW_FILE),
+    }),
+  }));
+  const ok = attempts.find((a) => a.verdict === 'pass' || a.verdict === 'historical');
+  if (ok) {
+    const { parent, ...rest } = ok;
+    return { ...rest, verdict: rest.verdict === 'pass' ? 'merge-pass' : rest.verdict, via: parent };
+  }
+  return {
+    verdict: 'merge-fail',
+    offenders: [
+      `合并自己产生的金标改动（与每个父提交都不同）：${[...own].join('、')}`,
+      ...attempts.flatMap((a) => [
+        `相对父提交 ${short(a.parent)} 放行不了：`,
+        ...a.offenders.map((o) => `  ${o.replace(/\n/g, '\n  ')}`),
+      ]),
+    ],
+    raw: [],
+    summaries: [],
+  };
+}
+
+const VERDICT_TEXT = {
+  'no-golden': '无金标变动（只动了清单 / README）',
+  historical: '清单引入之前的历史 bless，跳过',
+  pass: '通过',
+  fail: '越界',
+  'merge-inherited': '合并：金标改动都来自父提交，由原提交审计',
+  'merge-pass': '合并：解决冲突产生的改动被本提交清单放行',
+  'merge-fail': '合并：解决冲突产生的改动越界',
+};
+
+/**
+ * 逐提交审计（A3-01）。
+ *
+ * 核对范围：`head --not <excludes…>` 里改了 fixtures/golden 的提交（旧 → 新；--full-history
+ * 不做历史简化，侧枝上的提交照样列出）。每个提交 C 用 `C:BLESS.allow` 核对 `C^..C`；合并提交见
+ * judgeMerge。worktree 为真且 head 是 HEAD 时，工作区里未提交的金标改动当作下一个提交一并核对。
+ *
+ * 返回 `{ bad, commits, worktree, intro }`，bad = 越界的提交数（含工作区）。
+ */
+export function auditHistory({
+  cwd = projectRoot,
+  excludes = [],
+  head = 'HEAD',
+  worktree = true,
+  log = console.log,
+} = {}) {
+  const intro = manifestIntroCommit(cwd, head);
+  const args = ['rev-list', '--reverse', '--topo-order', '--full-history', head];
+  if (excludes.length) args.push('--not', ...excludes);
+  args.push('--', GOLDEN_ROOT);
+  const shas = gitIn(cwd, args).split('\n').filter(Boolean);
+  const report = (entry) => {
+    const tag = entry.sha == null ? '工作区（未提交）' : `${short(entry.sha)} ${entry.subject}`;
+    const via = entry.via ? `（相对父提交 ${short(entry.via)}）` : '';
+    log(`  [${VERDICT_TEXT[entry.verdict]}${via}] ${tag}`);
+    for (const r of entry.raw) log(`      raw 放行 ${r.status} ${r.path}（${r.glob}）`);
+    for (const line of entry.summaries) log(`      ${line}`);
+    for (const o of entry.offenders) log(`      越界：${o.replace(/\n/g, '\n      ')}`);
+  };
+  const commits = [];
+  let bad = 0;
+  for (const sha of shas) {
+    const parents = gitIn(cwd, ['rev-list', '--parents', '-n', '1', sha])
+      .trim()
+      .split(/\s+/)
+      .slice(1);
+    const subject = gitIn(cwd, ['show', '-s', '--format=%s', sha]).trim();
+    let r;
+    if (parents.length > 1) {
+      r = judgeMerge(cwd, intro, sha, parents);
+    } else {
+      const from = parents[0] ?? emptyTree(cwd);
+      r = judge(cwd, intro, { sha, from, to: sha, changes: nameStatus(cwd, from, sha) });
+    }
+    const entry = { sha, subject, ...r };
+    commits.push(entry);
+    report(entry);
+    if (r.verdict === 'fail' || r.verdict === 'merge-fail') bad++;
+  }
+  let wt = null;
+  if (worktree && head === 'HEAD') {
+    const changes = [...nameStatus(cwd, 'HEAD', null), ...untrackedGolden(cwd)];
+    if (changes.length) {
+      wt = {
+        sha: null,
+        subject: '工作区（未提交）',
+        ...judge(cwd, intro, { sha: null, from: 'HEAD', to: null, changes }),
+      };
+      if (wt.verdict !== 'no-golden') report(wt);
+      if (wt.verdict === 'fail') bad++;
+    }
+  }
+  return { bad, commits, worktree: wt, intro };
+}
+
+/**
+ * CI 的审计范围（A3-01），返回 `{ excludes, reason }`，交给 auditHistory 的 `head --not excludes`：
+ *
+ * - PR：排除 base 分支的提交（检出的是 refs/pull/N/merge，差集正好是本 PR 的改动）；
+ * - push：排除 before；
+ * - 新分支首推（before 全 0），或 before 已不在历史里（强推后被丢弃）：排除**远端其它所有分支**
+ *   已有的提交——只审这次真正新推上去的提交。不退到默认分支的 merge-base：wp/* 从
+ *   feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来（A3 实测 2055 处）。
+ *   远端没有其它分支（仓库首推）时审全部历史，清单引入之前的提交按历史 bless 跳过。
+ *
+ * 依赖检出里有 refs/remotes/<remote>/*（actions/checkout 的 fetch-depth: 0 会拉全部分支）。
+ */
+export function resolveAuditExcludes({
+  cwd = projectRoot,
+  prBase = '',
+  pushBefore = '',
+  branch = '',
+  remote = 'origin',
+} = {}) {
+  if (prBase) return { excludes: [prBase], reason: `PR base ${short(prBase)}` };
+  const hasBefore = pushBefore !== '' && !/^0+$/.test(pushBefore);
+  if (hasBefore && tryGit(cwd, ['cat-file', '-e', `${pushBefore}^{commit}`]) != null) {
+    return { excludes: [pushBefore], reason: `push before ${short(pushBefore)}` };
+  }
+  const skip = new Set([`refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/${branch}`]);
+  const others = gitIn(cwd, ['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}`])
+    .split('\n')
+    .filter((ref) => ref && !skip.has(ref));
+  const why = hasBefore ? `push before ${short(pushBefore)} 不在历史里（强推？）` : '新分支首推';
+  return {
+    excludes: others,
+    reason: others.length
+      ? `${why}：排除远端其它 ${others.length} 个分支已有的提交`
+      : `${why}，远端没有其它分支：审全部历史`,
+  };
+}
+
+/** CLI 审计入口：打印逐提交结论，返回退出码。 */
+function runAudit(excludes, reason) {
+  let result;
+  try {
+    console.log(`[golden-diff-check] 审计范围：${reason}`);
+    result = auditHistory({ excludes });
+  } catch (err) {
     console.error(
-      `[golden-diff-check] 审计失败：${bad} 处越界（流程见 fixtures/golden/README.md）`,
+      `[golden-diff-check] 审计出错：${err instanceof Error ? (err.stderr || err.message).toString().trim() : err}`,
     );
     return 1;
   }
-  console.log('[golden-diff-check] 审计通过：全部金标变动都落在 BLESS.allow 内');
+  const n = result.commits.length;
+  const intro = result.intro ? `；清单引入于 ${short(result.intro)}` : '；历史里还没有清单';
+  if (n === 0 && result.worktree == null) {
+    console.log(`[golden-diff-check] 范围内没有改动 ${GOLDEN_ROOT} 的提交，跳过${intro}`);
+    return 0;
+  }
+  if (result.bad) {
+    console.error(
+      `[golden-diff-check] 审计失败：${result.bad} 个提交有越界改动${intro}（流程见 ${GOLDEN_ROOT}/README.md）`,
+    );
+    return 1;
+  }
+  console.log(`[golden-diff-check] 审计通过：核对 ${n} 个提交${intro}`);
   return 0;
 }
 
@@ -339,6 +644,8 @@ if (isMain) {
   let base = 'HEAD';
   let goldenDir = POWER_DIR;
   let audit = false;
+  let ciMode = false;
+  const ci = { prBase: '', pushBefore: '', branch: '' };
   const allowed = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--base') {
@@ -353,7 +660,22 @@ if (isMain) {
       audit = true;
       continue;
     }
+    const ciFlag = { '--pr-base': 'prBase', '--push-before': 'pushBefore', '--branch': 'branch' }[
+      argv[i]
+    ];
+    if (ciFlag) {
+      ci[ciFlag] = argv[++i] ?? '';
+      ciMode = true;
+      continue;
+    }
     allowed.push(argv[i]);
   }
-  process.exitCode = audit ? runAudit(base) : runManual(base, goldenDir, allowed);
+  if (audit) {
+    const { excludes, reason } = ciMode
+      ? resolveAuditExcludes(ci)
+      : { excludes: [base], reason: `${base}..HEAD 的提交 + 工作区` };
+    process.exitCode = runAudit(excludes, reason);
+  } else {
+    process.exitCode = runManual(base, goldenDir, allowed);
+  }
 }

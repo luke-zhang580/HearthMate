@@ -17,6 +17,7 @@ interface CheckVersionsLib {
   cargoLockMemberVersions(cargoLock: string): Map<string, string>;
   versionMismatches(src: VersionSources): string[];
   readVersionSources(root?: string): VersionSources;
+  msiVersionProblem(version: string): string | null;
 }
 const load = () =>
   import(
@@ -100,5 +101,65 @@ test('EN-11：CRLF 检出（Windows autocrlf）照样解析', async () => {
   assert.deepEqual(
     lib.versionMismatches(fixture({ cargoToml: crlf(CARGO_TOML), cargoLock: crlf(CARGO_LOCK) })),
     [],
+  );
+});
+
+test('E1-03：版本号按 MSI（WiX）口径收紧——只收 x.y.z 与 x.y.z-N，数值不超 bundler 上限', async () => {
+  const lib = await load();
+  for (const ok of [
+    '0.9.0',
+    '1.2.3',
+    '1.2.3-4',
+    '0.0.0-0',
+    '255.255.65535',
+    '255.255.65535-65535',
+  ]) {
+    assert.equal(lib.msiVersionProblem(ok), null, ok);
+  }
+  // tauri-bundler msi/mod.rs：预发行 / 构建元数据只收纯数字且 ≤ 65535；major / minor ≤ 255、patch ≤ 65535；
+  // semver 本身不收前导零
+  for (const bad of [
+    '1.0.0-rc.1',
+    '1.0.0-beta',
+    '1.0.0-1.2',
+    '1.2.3+4',
+    '1.2.3-4+5',
+    '01.2.3',
+    '1.02.3',
+    '1.2.03',
+    '1.2.3-01',
+    '256.0.0',
+    '0.256.0',
+    '0.0.65536',
+    '1.2.3-65536',
+    '1.2',
+    'v1.2.3',
+    '',
+  ]) {
+    assert.match(lib.msiVersionProblem(bad) ?? '', /MSI/, bad);
+  }
+});
+
+test('E1-03：三方一致但版本号 MSI 不收时，发版断言与 npm run build 都先报出来', async () => {
+  const lib = await load();
+  const at = (version: string, tag?: string): VersionSources => ({
+    packageJson: JSON.stringify({ version }),
+    cargoToml: CARGO_TOML.replace('1.2.3', version),
+    cargoLock: CARGO_LOCK.split('"1.2.3"').join(`"${version}"`),
+    tauriConf: JSON.stringify({ version }),
+    tag,
+  });
+  // 纯数字预发行 MSI 收（bundler 转成 1.2.3.4）
+  assert.deepEqual(lib.versionMismatches(at('1.2.3-4', 'v1.2.3-4')), []);
+  // v1.0.0-rc.1：原先断言放行，编译 20 多分钟后才在 msi 步骤报错
+  const rc = lib.versionMismatches(at('1.0.0-rc.1', 'v1.0.0-rc.1'));
+  assert.ok(
+    rc.some((p) => p.startsWith('tag v1.0.0-rc.1') && /MSI/.test(p)),
+    rc.join('\n'),
+  );
+  // 不带 tag（verify-production-build 在 npm run build 末步调）也报：不必等 windows 作业出包才红
+  assert.match(
+    lib.versionMismatches(at('1.0.0-beta')).join('\n'),
+    /package\.json 1\.0\.0-beta.*MSI/,
   );
 });

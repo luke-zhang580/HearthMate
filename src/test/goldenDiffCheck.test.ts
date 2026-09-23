@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -21,11 +23,49 @@ interface AuditPlan {
   raw: (Change & { glob: string })[];
   offenders: string[];
 }
+interface DiffEntry {
+  kind: string;
+  path: string;
+  detail?: string;
+}
+interface Rule {
+  kinds: string[];
+  text: string;
+  re: RegExp;
+}
+interface AuditedCommit {
+  sha: string | null;
+  subject: string;
+  verdict: string;
+  offenders: string[];
+  via?: string;
+}
+interface AuditResult {
+  bad: number;
+  commits: AuditedCommit[];
+  worktree: AuditedCommit | null;
+  intro: string | null;
+}
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
   parseBlessAllow(text: string): BlessAllow;
   planAudit(changes: Change[], allow: BlessAllow): AuditPlan;
-  compileRule(text: string): { kinds: string[]; text: string; re: RegExp };
+  compileRule(text: string): Rule;
+  diffPaths(a: unknown, b: unknown, prefix: string, out: DiffEntry[]): DiffEntry[];
+  isAllowed(rules: Rule[], entry: DiffEntry): boolean;
+  auditHistory(opts: {
+    cwd: string;
+    excludes: string[];
+    head?: string;
+    worktree?: boolean;
+    log?: (line: string) => void;
+  }): AuditResult;
+  resolveAuditExcludes(opts: {
+    cwd: string;
+    prBase?: string;
+    pushBefore?: string;
+    branch?: string;
+  }): { excludes: string[]; reason: string };
 }
 const load = () =>
   import(
@@ -128,4 +168,331 @@ test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中�
   assert.ok(r.re.test('opp.hand[3].turnsInHand.x'));
   assert.ok(!r.re.test('opp.handX3.turnsInHand'));
   assert.deepEqual(lib.compileRule('deck.hand').kinds, ['added']);
+});
+
+test('A1-04：数组长度变化记在数组自身的路径上，精确规则放得行、长度写进 detail', async () => {
+  const lib = await load();
+  // CR-47 那一轮的真实形态：myTribes [MECH]→[]、mySpellSchools [FIRE]→[]
+  const before = { counters: { myTribes: ['MECH'], mySpellSchools: ['FIRE'], ceaseless: 2 } };
+  const after = { counters: { myTribes: [], mySpellSchools: ['FIRE', 'FROST'], ceaseless: 1 } };
+  const entries = lib.diffPaths(before, after, '', []);
+  assert.deepEqual(entries, [
+    { kind: 'changed', path: 'counters.myTribes', detail: '长度 1→0' },
+    { kind: 'changed', path: 'counters.mySpellSchools', detail: '长度 1→2' },
+    { kind: 'changed', path: 'counters.ceaseless' },
+  ]);
+  // 只放行这两条数组与 ceaseless，不必放开整个 counters 子树
+  const rules = [
+    'changed+removed:counters.myTribes',
+    'changed:counters.mySpellSchools',
+    'changed:counters.ceaseless',
+  ].map(lib.compileRule);
+  for (const e of entries) assert.ok(lib.isAllowed(rules, e), `${e.path} 应被精确规则放行`);
+  // 按下标写的元素级规则不放行长度变化（长度变了不是「某个元素改了值」）
+  assert.equal(
+    lib.isAllowed([lib.compileRule('changed:counters.myTribes[*]')], entries[0]!),
+    false,
+  );
+  // 根本身是数组时路径为空串，照样带 detail
+  assert.deepEqual(lib.diffPaths([1], [1, 2], '', []), [
+    { kind: 'changed', path: '', detail: '长度 1→2' },
+  ]);
+});
+
+// ── A3-01：逐提交审计（在临时 git 仓库里造真实历史，跑真的 auditHistory） ──────────────
+
+// 从 git 钩子里跑（scripts/pre-push.sh → npm test）时，环境里带着 GIT_DIR 等指向真仓库的变量：
+// 不剥掉，下面这些「临时仓库」里的提交、推送会落到真仓库上。GIT_* 一律不继承。
+const GIT_ENV = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+  GIT_AUTHOR_NAME: 'golden-audit-test',
+  GIT_AUTHOR_EMAIL: 'golden-audit-test@example.invalid',
+  GIT_COMMITTER_NAME: 'golden-audit-test',
+  GIT_COMMITTER_EMAIL: 'golden-audit-test@example.invalid',
+};
+
+/** 一次性 git 仓库：不读全局钩子 / 签名 / autocrlf，Windows runner 上照样可跑。 */
+class TempRepo {
+  readonly dir: string;
+  constructor(prefix = 'hm-golden-audit-') {
+    this.dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    this.git('init', '-q', '-b', 'main');
+    this.git('config', 'core.autocrlf', 'false');
+    this.git('config', 'commit.gpgsign', 'false');
+  }
+  git(...args: string[]): string {
+    return execFileSync('git', args, {
+      cwd: this.dir,
+      encoding: 'utf8',
+      env: GIT_ENV,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  }
+  write(rel: string, content: string | object): void {
+    const full = path.join(this.dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, typeof content === 'string' ? content : `${JSON.stringify(content)}\n`);
+  }
+  commit(message: string): string {
+    this.git('add', '-A');
+    this.git('commit', '-q', '--no-verify', '-m', message);
+    return this.git('rev-parse', 'HEAD');
+  }
+  /** `git merge --no-ff`；有冲突时交给 resolve 写出解决结果再提交。 */
+  merge(branch: string, message: string, resolve?: () => void): string {
+    try {
+      this.git('merge', '-q', '--no-ff', '--no-verify', '-m', message, branch);
+    } catch (err) {
+      if (!resolve) throw err;
+      resolve();
+      this.git('add', '-A');
+      this.git('commit', '-q', '--no-verify', '-m', message);
+    }
+    return this.git('rev-parse', 'HEAD');
+  }
+  dispose(): void {
+    removeQuietly(this.dir);
+  }
+}
+
+/** 清临时目录；清不掉（Windows 上 git 对象只读 / 偶发占用）不影响断言结论。 */
+function removeQuietly(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // 留给系统临时目录清理
+  }
+}
+
+const VM_A = 'fixtures/golden/power/case-a/vm.json';
+const VM_B = 'fixtures/golden/power/case-b/vm.json';
+const VM_C = 'fixtures/golden/power/case-c/vm.json';
+const DECKS = 'fixtures/golden/deckstring/vectors.json';
+const quiet = { log: () => {} };
+const verdicts = (r: AuditResult) => r.commits.map((c) => [c.sha, c.verdict]);
+
+test('A3-01：跨多轮 bless 的推送逐提交审计，每轮用自己提交里的清单（整段拿最新清单审必红）', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { game: { result: 'WON' }, counters: { x: 1, y: 1 } });
+    repo.write(VM_B, { game: { result: 'LOST' } });
+    repo.write(DECKS, { cases: [{ code: 'AAE' }] });
+    const root = repo.commit('金标首版');
+    repo.write(VM_B, { game: { result: 'UNKNOWN' } });
+    const historical = repo.commit('清单引入之前的一轮 bless（没有清单可写）');
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('EN-13c 引入 BLESS.allow');
+    repo.write(VM_A, { game: { result: 'WON' }, counters: { x: 2, y: 1 } });
+    repo.write(ALLOW, 'changed:counters.x\n');
+    const round1 = repo.commit('第一轮 bless');
+    // 第二轮按 R7 覆盖重写清单：第一轮的 counters.x 已不在清单里
+    repo.write(VM_A, { game: { result: 'WON' }, counters: { x: 2, y: 5 } });
+    repo.write(DECKS, { cases: [{ code: 'AAEA' }] });
+    repo.write(ALLOW, 'changed:counters.y\ndeckstring changed:cases[*].code\n');
+    const round2 = repo.commit('第二轮 bless');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
+    assert.equal(r.bad, 0, JSON.stringify(r.commits, null, 1));
+    assert.equal(r.intro, intro);
+    assert.deepEqual(verdicts(r), [
+      [historical, 'historical'],
+      [intro, 'no-golden'],
+      [round1, 'pass'],
+      [round2, 'pass'],
+    ]);
+    assert.equal(r.worktree, null, '工作区干净时不产生工作区条目');
+  } finally {
+    repo.dispose();
+  }
+});
+
+test('A3-01：清单没随提交改、清单引入后另起旧基线不带清单、删清单、工作区未提交的 bless 都越界', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.write(VM_C, { counters: { z: 1 } });
+    const root = repo.commit('金标首版');
+    repo.write(ALLOW, 'changed:counters.x\n');
+    repo.write(VM_A, { counters: { x: 2 } });
+    const intro = repo.commit('引入清单并 bless');
+    // 上一轮的清单恰好也覆盖这条路径，但清单没随本次提交改：不得自动放行
+    repo.write(VM_A, { counters: { x: 3 } });
+    const stale = repo.commit('bless 但没改清单');
+    // 从清单引入之前的旧提交另起分支，改金标不写清单，再合回来
+    repo.git('checkout', '-q', '-b', 'old', root);
+    repo.write(VM_C, { counters: { z: 2 } });
+    const oldBase = repo.commit('旧基线上的 bless');
+    repo.git('checkout', '-q', 'main');
+    const merge = repo.merge('old', '合入旧基线分支');
+    // 删掉清单之后再改金标
+    fs.rmSync(path.join(repo.dir, ALLOW));
+    const drop = repo.commit('删掉清单');
+    repo.write(VM_A, { counters: { x: 4 } });
+    const noAllow = repo.commit('没有清单的 bless');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    // stale 与 oldBase 在两条平行的线上，先后不定：按提交比对
+    assert.deepEqual(
+      new Map(verdicts(r) as [string, string][]),
+      new Map([
+        [stale, 'fail'],
+        [oldBase, 'fail'],
+        [merge, 'merge-inherited'],
+        [drop, 'fail'],
+        [noAllow, 'fail'],
+      ]),
+    );
+    assert.equal(r.bad, 4);
+    const offenders = (sha: string) => r.commits.find((c) => c.sha === sha)!.offenders.join('\n');
+    assert.match(offenders(stale), /未随本次/);
+    assert.match(offenders(oldBase), /没有 fixtures\/golden\/BLESS\.allow/);
+    assert.match(offenders(drop), /删除/);
+
+    // 工作区（本地提交前自查）：改了金标没改清单 → 越界；清单写上本轮规则 → 通过
+    repo.git('reset', '-q', '--hard', stale);
+    repo.write(VM_A, { counters: { x: 9 } });
+    const dirty = lib.auditHistory({ cwd: repo.dir, excludes: ['HEAD'], ...quiet });
+    assert.equal(dirty.commits.length, 0);
+    assert.equal(dirty.worktree?.verdict, 'fail');
+    assert.equal(dirty.bad, 1);
+    repo.write(ALLOW, 'changed:counters.x\n# 本轮：工作区自查\n');
+    const fixed = lib.auditHistory({ cwd: repo.dir, excludes: ['HEAD'], ...quiet });
+    assert.equal(fixed.worktree?.verdict, 'pass');
+    assert.equal(fixed.bad, 0);
+  } finally {
+    repo.dispose();
+  }
+});
+
+test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提交，不退到默认分支的 merge-base', async () => {
+  const lib = await load();
+  const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
+  const repo = new TempRepo();
+  try {
+    execFileSync('git', ['init', '-q', '--bare', origin], { env: GIT_ENV, stdio: 'ignore' });
+    repo.git('remote', 'add', 'origin', origin);
+    repo.write(VM_A, { counters: { x: 1 } });
+    const root = repo.commit('金标首版');
+    repo.git('push', '-q', '--no-verify', 'origin', 'main');
+    // feat 已推送：清单引入 + 一个当年 CI 红着推上去的越界提交
+    repo.git('checkout', '-q', '-b', 'feat');
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    repo.commit('引入清单');
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.commit('feat 上的越界 bless');
+    repo.git('push', '-q', '--no-verify', 'origin', 'feat');
+    // wp 从 feat 分出，这一轮 bless 合规
+    repo.git('checkout', '-q', '-b', 'wp');
+    repo.write(VM_A, { counters: { x: 3 } });
+    repo.write(ALLOW, 'changed:counters.x\n');
+    const wp1 = repo.commit('wp 的 bless');
+    repo.git('push', '-q', '--no-verify', 'origin', 'wp');
+    repo.git('fetch', '-q', 'origin');
+    repo.git('remote', 'set-head', 'origin', 'main');
+
+    const first = lib.resolveAuditExcludes({
+      cwd: repo.dir,
+      prBase: '',
+      pushBefore: '0'.repeat(40),
+      branch: 'wp',
+    });
+    assert.deepEqual(first.excludes, ['refs/remotes/origin/feat', 'refs/remotes/origin/main']);
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: first.excludes, ...quiet });
+    assert.deepEqual(verdicts(r), [[wp1, 'pass']]);
+    // 旧口径（与默认分支 main 的 merge-base）会把 feat 上早已推送的提交卷进来
+    const legacy = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
+    assert.equal(legacy.bad, 1);
+
+    // 普通推送用 before；before 不在历史里（强推后被丢弃）按首推处理；PR 用 base
+    const pushed = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: root, branch: 'wp' });
+    assert.deepEqual(pushed.excludes, [root]);
+    const gone = lib.resolveAuditExcludes({
+      cwd: repo.dir,
+      pushBefore: 'f'.repeat(40),
+      branch: 'wp',
+    });
+    assert.deepEqual(gone.excludes, first.excludes);
+    assert.deepEqual(lib.resolveAuditExcludes({ cwd: repo.dir, prBase: root }).excludes, [root]);
+
+    // 远端只有本分支：审全部历史（清单引入前的提交按历史 bless 跳过）
+    repo.git('update-ref', '-d', 'refs/remotes/origin/feat');
+    repo.git('update-ref', '-d', 'refs/remotes/origin/main');
+    repo.git('symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+    const alone = lib.resolveAuditExcludes({
+      cwd: repo.dir,
+      pushBefore: '0'.repeat(40),
+      branch: 'wp',
+    });
+    assert.deepEqual(alone.excludes, []);
+  } finally {
+    repo.dispose();
+    removeQuietly(origin);
+  }
+});
+
+test('A3-01：合并提交——改动都来自父提交时交给原提交审；解决冲突新产生的改动要被合并的清单放行', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { counters: { x: 1, y: 1 } });
+    repo.write(VM_B, { game: { result: 'WON' } });
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const root = repo.commit('金标首版 + 清单');
+    // 两边各 bless 不同的文件，清单冲突按一侧解决：合并本身没有新改动
+    repo.git('checkout', '-q', '-b', 'side');
+    repo.write(VM_B, { game: { result: 'UNKNOWN' } });
+    repo.write(ALLOW, 'changed:game.result\n');
+    const side1 = repo.commit('side：bless game.result');
+    repo.git('checkout', '-q', 'main');
+    repo.write(VM_A, { counters: { x: 2, y: 1 } });
+    repo.write(ALLOW, 'changed:counters.x\n');
+    const main1 = repo.commit('main：bless counters.x');
+    const clean = repo.merge('side', '合入 side（清单冲突取 main 一侧）', () =>
+      repo.write(ALLOW, 'changed:counters.x\n'),
+    );
+    // 两边都 bless 了同一份单行 JSON：合并时重新 bless，清单写两边规则的并集
+    const base2 = clean;
+    repo.git('checkout', '-q', '-b', 'side2');
+    repo.write(VM_A, { counters: { x: 2, y: 5 } });
+    repo.write(ALLOW, 'changed:counters.y\n');
+    const side2 = repo.commit('side2：bless counters.y');
+    repo.git('checkout', '-q', 'main');
+    repo.write(VM_A, { counters: { x: 3, y: 1 } });
+    // 规则与上一轮相同时，靠「本轮」注释让清单确实随本提交改过（否则 git 看不到清单变动）
+    repo.write(ALLOW, '# 本轮：main 第二轮\nchanged:counters.x\n');
+    const main2 = repo.commit('main：再 bless counters.x');
+    const rebless = repo.merge('side2', '合入 side2（重新 bless）', () => {
+      repo.write(VM_A, { counters: { x: 3, y: 5 } });
+      repo.write(ALLOW, 'changed:counters.x\nchanged:counters.y\n');
+    });
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
+    assert.equal(r.bad, 0, JSON.stringify(r.commits, null, 1));
+    const byVerdict = new Map(r.commits.map((c) => [c.sha, c.verdict]));
+    assert.equal(byVerdict.get(side1), 'pass');
+    assert.equal(byVerdict.get(main1), 'pass');
+    assert.equal(byVerdict.get(clean), 'merge-inherited');
+    assert.equal(byVerdict.get(side2), 'pass');
+    assert.equal(byVerdict.get(main2), 'pass');
+    assert.equal(byVerdict.get(rebless), 'merge-pass');
+
+    // 同样的冲突，解决时顺手多改了一条清单没写的路径：合并提交越界
+    repo.git('reset', '-q', '--hard', main2);
+    const sneaky = repo.merge('side2', '合入 side2（夹带改动）', () => {
+      repo.write(VM_A, { counters: { x: 3, y: 5, z: 7 } });
+      repo.write(ALLOW, 'changed:counters.x\nchanged:counters.y\n');
+    });
+    const bad = lib.auditHistory({ cwd: repo.dir, excludes: [base2], ...quiet });
+    assert.deepEqual(
+      bad.commits.map((c) => c.verdict),
+      ['pass', 'pass', 'merge-fail'],
+      JSON.stringify(bad.commits, null, 1),
+    );
+    assert.equal(bad.commits[2]!.sha, sneaky);
+    assert.match(bad.commits[2]!.offenders.join('\n'), /counters\.z/);
+  } finally {
+    repo.dispose();
+  }
 });

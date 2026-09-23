@@ -17,6 +17,8 @@
 #   · push tags v* —— 发版前必须绿
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
 
 on:
@@ -40,8 +42,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # 与 .nvmrc / package.json engines 同源（26.8.1）。历史版本跑 22.12.0 与 24.x 双矩阵；
           # 本工作流的目的是「真机证据」而非矩阵覆盖，收成单版本以省一半计费。
@@ -54,17 +56,28 @@ jobs:
       - run: npm test
       - run: npm run build
       # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
-      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。windows runner 自带 rustup，target add 幂等。
-      - name: Add Rust Windows target
-        run: rustup target add x86_64-pc-windows-msvc
+      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
+      # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
+      # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
+      # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: x86_64-pc-windows-msvc
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
       # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hearthmate-sidecar-windows
           path: build/sidecar-dist/
           if-no-files-found: error
           retention-days: 14
+          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          overwrite: true

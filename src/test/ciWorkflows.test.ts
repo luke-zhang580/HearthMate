@@ -1,0 +1,205 @@
+/**
+ * .github/ 下工作流的结构锁（WP-0B CI 热修）：这些约束在本机跑不了工作流、只能靠首跑才暴露，
+ * 回退成旧写法时在这里先红。按文本检查（仓库不直接依赖 YAML 解析器），只锁关键行。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const REPO_ROOT = path.join(__dirname, '..', '..');
+// windows-verify 在 Windows 上也跑这些用例：.gitattributes 已钉 LF，这里再归一一次免得切块失准
+const read = (rel: string) =>
+  fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const workflowFiles = () =>
+  fs
+    .readdirSync(path.join(REPO_ROOT, '.github', 'workflows'))
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((f) => `.github/workflows/${f}`);
+
+test('E1-02：工作流里每个 uses: 都钉 40 位 commit SHA，行尾注释写版本', () => {
+  const files = workflowFiles();
+  assert.ok(files.length >= 4, files.join(', '));
+  let seen = 0;
+  for (const rel of files) {
+    read(rel)
+      .split(/\r?\n/)
+      .forEach((line, i) => {
+        const m = /^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/.exec(line);
+        if (!m) return;
+        seen++;
+        const [, ref, rest] = m;
+        if (ref!.startsWith('./')) return; // 仓库内的本地 action 不用钉
+        assert.match(
+          ref!,
+          /^[\w.-]+\/[\w.-]+(\/[\w./-]+)?@[0-9a-f]{40}$/,
+          `${rel}:${i + 1} 没钉 commit SHA：${ref}`,
+        );
+        assert.match(
+          rest!,
+          /^\s+#\s*\S/,
+          `${rel}:${i + 1} 行尾缺版本注释（Dependabot 靠它识别版本）`,
+        );
+      });
+  }
+  assert.ok(seen >= 20, `只找到 ${seen} 处 uses:，解析口径可能坏了`);
+});
+
+test('E1-02：dependabot 每周检查 github-actions 升级', () => {
+  const text = read('.github/dependabot.yml');
+  assert.match(text, /^version:\s*2\s*$/m);
+  assert.match(text, /package-ecosystem:\s*github-actions/);
+  assert.match(text, /interval:\s*weekly/);
+});
+
+/** 按作业里的步骤切块（本仓库工作流的步骤一律缩进 6 格：`      - `）。 */
+const stepBlocks = (text: string) => text.split(/\r?\n(?= {6}- )/);
+
+test('A3-06：每个 upload-artifact 步骤都允许覆盖同名产物（重跑失败作业不撞 409）', () => {
+  let uploads = 0;
+  for (const rel of workflowFiles()) {
+    for (const block of stepBlocks(read(rel))) {
+      if (!/uses:\s*actions\/upload-artifact@/.test(block)) continue;
+      uploads++;
+      const name = /name:\s*(.+)/.exec(block)?.[1] ?? '?';
+      assert.match(block, /\n\s+overwrite:\s*true\b/, `${rel} 的「${name}」缺 overwrite: true`);
+    }
+  }
+  assert.ok(uploads >= 5, `只找到 ${uploads} 个 upload-artifact 步骤`);
+});
+
+test('A3-02：windows 装包不传 /D=，安装目录读安装器写的注册表，smoke / replay / 卸载同源', () => {
+  const steps = stepBlocks(read('.github/workflows/rust.yml'));
+  const install = steps.find((b) => /name:\s*Install NSIS package/.test(b));
+  assert.ok(install, '找不到装包步骤');
+  // installMode=both：Tauri 模板无条件 MULTIUSER_INIT，/D= 被 MultiUser.nsh 的 CURRENTUSER 分支覆盖
+  assert.doesNotMatch(install, /\/D=/);
+  assert.match(install, /CurrentVersion\\Uninstall\\\$product/);
+  assert.match(install, /InstallLocation/);
+  assert.ok(
+    install.indexOf('"dir=$dir"') < install.indexOf('Test-Path -LiteralPath $exe'),
+    'dir 要先写出：exe 核对失败时卸载步骤照样能清场',
+  );
+  // 诊断用的递归列目录不能在目录不存在（或边删边列）时抛异常把步骤打挂
+  for (const b of steps) {
+    for (const m of b.matchAll(/Get-ChildItem[^\n|]*-Recurse[^\n|]*/g)) {
+      assert.match(m[0], /-ErrorAction SilentlyContinue/, m[0]);
+    }
+  }
+  for (const name of [
+    'Smoke (installed build)',
+    'Replay golden (installed build)',
+    'Uninstall (silent) and verify clean',
+  ]) {
+    const b = steps.find((x) => x.includes(`name: ${name}`));
+    assert.ok(b, name);
+    assert.match(b, /\$\{\{ steps\.install\.outputs\.(exe|dir) \}\}/, `${name} 要取装包步骤的输出`);
+    assert.doesNotMatch(b.slice(b.indexOf('run: |')), /\$\{\{/, `${name} 的脚本里不直接内插表达式`);
+  }
+});
+
+test('E1-05：cfg(windows) 代码进 lint 门禁（ubuntu 交叉 clippy x86_64-pc-windows-gnu，-D warnings）', () => {
+  const rust = read('.github/workflows/rust.yml');
+  assert.match(
+    rust,
+    /run: cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings/,
+  );
+  assert.match(rust, /targets:\s*x86_64-pc-windows-gnu/);
+  assert.match(rust, /apt-get install[^\n]*gcc-mingw-w64-x86-64/);
+});
+
+/** `jobs:` 下按作业切块（作业 id 缩进 2 格）。 */
+const jobBlocks = (text: string) => {
+  const jobs = new Map<string, string>();
+  const body = text.slice(text.indexOf('\njobs:\n') + 7);
+  const parts = body.split(/\r?\n(?= {2}[\w-]+:\s*$)/m);
+  for (const part of parts) {
+    const id = /^ {2}([\w-]+):/.exec(part)?.[1];
+    if (id) jobs.set(id, part);
+  }
+  return jobs;
+};
+
+test('E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业', () => {
+  // 去掉注释行再看（头注释里会提到 contents: write）
+  const text = read('.github/workflows/release.yml')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  // 工作流级只读，contents: write 只出现一次且在 publish 作业里
+  assert.match(text, /\npermissions:\n\s+contents: read\n/);
+  assert.equal(text.match(/contents:\s*write/g)?.length, 1);
+  const jobs = jobBlocks(text);
+  const build = jobs.get('build');
+  const publish = jobs.get('publish');
+  assert.ok(build && publish, [...jobs.keys()].join(', '));
+  assert.match(build, /contents:\s*read/);
+  assert.match(build, /persist-credentials:\s*false/);
+  assert.doesNotMatch(build, /rust-cache|cache:\s*npm|actions\/cache@/, 'build 作业不读写缓存');
+  assert.match(publish, /needs:\s*build/);
+  assert.match(publish, /contents:\s*write/);
+  assert.doesNotMatch(publish, /actions\/checkout@|npm |cargo /, 'publish 不检出、不跑构建');
+  assert.match(publish, /actions\/download-artifact@/);
+  assert.match(publish, /sha256sum -c SHA256SUMS/);
+  assert.match(publish, /gh release create "\$TAG" --draft --verify-tag/);
+  // tag 名经 env 进脚本（E1-02）：run: 块里不直接内插 github.ref_name
+  for (const step of stepBlocks(text)) {
+    const run = step.indexOf('run:');
+    if (run >= 0) assert.doesNotMatch(step.slice(run), /\$\{\{\s*github\.ref_name/, step);
+  }
+});
+
+test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（windows-verify 原先靠 rustup 自动安装）', () => {
+  let jobsWithCargo = 0;
+  for (const rel of workflowFiles()) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      const steps = stepBlocks(job);
+      const firstCargo = steps.findIndex((b) => /run:[^\n]*(\bcargo |build:sidecar)/.test(b));
+      if (firstCargo < 0) continue;
+      jobsWithCargo++;
+      const readChannel = steps.findIndex((b) => b.includes("sed -n 's/^channel"));
+      const install = steps.findIndex(
+        (b) =>
+          /uses:\s*dtolnay\/rust-toolchain@/.test(b) &&
+          /toolchain:\s*\$\{\{ steps\.toolchain\.outputs\.channel \}\}/.test(b),
+      );
+      assert.ok(
+        readChannel >= 0 && install > readChannel,
+        `${rel} ${id}：没按 rust-toolchain.toml 装工具链`,
+      );
+      assert.ok(install < firstCargo, `${rel} ${id}：cargo 跑在装工具链之前`);
+    }
+  }
+  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test
+  assert.equal(jobsWithCargo, 5);
+});
+
+test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
+  const release = read('.github/workflows/release.yml');
+  const jobs = jobBlocks(release);
+  const gate = jobs.get('ci-gate');
+  assert.ok(gate, [...jobs.keys()].join(', '));
+  assert.match(gate, /checks:\s*read/);
+  assert.match(gate, /gh api --paginate "repos\/\$GH_REPO\/commits\/\$sha\/check-runs/);
+  assert.doesNotMatch(gate, /actions\/checkout@|npm |cargo /, 'ci-gate 只读 API，不跑门禁');
+  assert.match(jobs.get('build') ?? '', /\n\s+needs:\s*ci-gate\n/, 'CI 不绿就不开 windows 出包');
+  // 必需项清单 = ci.yml 与 rust.yml 全部作业的 check-run 名（有 name: 取 name，否则取作业 id）
+  const listed = /done <<'EOF'\n([\s\S]*?)\n\s*EOF\n/.exec(gate)?.[1];
+  assert.ok(listed, '找不到必需项清单');
+  const required = listed
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .sort();
+  const expected: string[] = [];
+  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/rust.yml']) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      expected.push(/^ {4}name:\s*(.+?)\s*$/m.exec(job)?.[1] ?? id);
+    }
+  }
+  assert.deepEqual(
+    required,
+    expected.sort(),
+    '作业改名 / 增删后要同步 release.yml 的 ci-gate 清单',
+  );
+});

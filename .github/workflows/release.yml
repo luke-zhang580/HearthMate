@@ -7,18 +7,31 @@
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
 # - 门禁不在这里重跑：tag 指向的提交在推分支时已由 rust.yml（含 Windows 装包 smoke）与
-#   ci.yml 判过；windows-verify.yml 也在 v* tag 上触发。发布前确认那几条是绿的。
+#   ci.yml 判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
+#   断言这个提交上 ci.yml 与 rust.yml 的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
+#   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发，
+#   tag 要打在跑过它的提交上（发版提交改了版本号，自然会触发）。CI 没跑完就打了 tag：等它绿了
+#   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里。
+# - E1-01：写权限与构建代码隔离。build 作业只读令牌、检出不留凭据（persist-credentials: false）、
+#   不读写任何缓存（不复用缓存里的 cargo-tauri 与依赖产物），出包 + SHA256SUMS 后只传 workflow
+#   artifact；publish 作业才有 contents: write，它不检出代码、不跑任何构建脚本，只下载 artifact、
+#   核对 SHA256SUMS、gh release create。600 多个 crate 的 build.rs / proc-macro、npm 构建脚本、
+#   tauri-cli 任何一个被投毒，都拿不到能改 Release 的令牌。
+# - tag 名一律经 env 交给脚本（E1-02），不把 `${{ github.ref_name }}` 直接内插进 shell。
 #
-# 成本：windows runner 2x 计费，单次约 20–30 分钟真实时长；只在打 tag 时跑。
+# 成本：ci-gate 在 ubuntu（1x，1 分钟内，CI 不绿就不花 windows 的钱）；build 在 windows runner（2x 计费），
+# 不用缓存、每次源码装 tauri-cli，2 核冷编译估 50–60 分钟；publish 在 ubuntu（1x，1 分钟内）。只在打 tag 时跑。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Release
 
 on:
   push:
     tags: ['v*']
 
+# 工作流级只读；要写 Release 的只有 publish 作业（作业级单独授予）
 permissions:
-  # gh release create 要写 Release
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -30,40 +43,93 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  release:
-    name: build + draft release (windows)
-    runs-on: windows-latest
-    timeout-minutes: 75
+  # E1-04：发版前断言 CI 结论。只读 check-runs，不检出、不跑任何构建代码。
+  # 必需项 = ci.yml 与 rust.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是作业 id）；
+  # 每项取这个提交上最新的一次（id 最大，re-run 会产生新的一次），必须 completed + success。
+  # 作业改名 / 增删时同步下面的清单（src/test/ciWorkflows.test.ts 会拦）。
+  ci-gate:
+    name: CI must be green on the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # GET /repos/{owner}/{repo}/commits/{ref}（解析 tag）与 …/check-runs
+      contents: read
+      checks: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Assert check runs (ci.yml + rust.yml) succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # tag 可能是 annotated tag：经 commits 端点解到它指向的提交，别直接拿 tag 对象查
+          sha="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+          echo "tag $TAG → 提交 $sha（GITHUB_SHA=$GITHUB_SHA）"
+          runs="$(gh api --paginate "repos/$GH_REPO/commits/$sha/check-runs?filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | [.id, .name, .status, (.conclusion // "")] | @tsv')"
+          bad=0
+          while IFS= read -r name; do
+            line="$(printf '%s\n' "$runs" | awk -F '\t' -v n="$name" '$2 == n' | sort -t "$(printf '\t')" -k1,1n | tail -n 1)"
+            if [ -z "$line" ]; then
+              echo "::error::「$name」：这个提交上没有这项检查（CI 没在这个提交上跑过？rust.yml 对纯文档提交不触发）"
+              bad=1
+              continue
+            fi
+            IFS=$'\t' read -r id _ status conclusion <<< "$line"
+            if [ "$status" = completed ] && [ "$conclusion" = success ]; then
+              echo "ok 「$name」（check run $id）"
+            else
+              echo "::error::「$name」：最新一次是 $status / ${conclusion:-—}（check run $id）"
+              bad=1
+            fi
+          done <<'EOF'
+          check
+          golden bless audit
+          fmt + clippy + test (ubuntu)
+          clippy (x86_64-pc-windows-gnu, cross)
+          test + tauri build (windows)
+          EOF
+          if [ "$bad" != 0 ]; then
+            echo "::error::$sha 上的 CI 没有全绿，不出包。CI 跑完变绿后在 Actions 页面 Re-run 本工作流"
+            exit 1
+          fi
+
+  build:
+    name: build installers (windows)
+    needs: ci-gate
+    runs-on: windows-latest
+    # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # 令牌不写进 .git/config（checkout 缺省会留到作业结束），后面跑的构建代码读不到
+          persist-credentials: false
+      # 不开 cache: npm：发版作业不读写任何缓存（缓存可能由别的作业写入）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-      # 最先断言：版本不一致时不值得花二十分钟编译
+      # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译
       - name: Verify tag == package.json == Cargo == tauri.conf
-        run: node scripts/check-versions.mjs --tag "${{ github.ref_name }}"
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/check-versions.mjs --tag "$TAG"
       - name: Install node deps
         run: npm ci --ignore-scripts
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-      # 版本与 rust.yml 同一处（升级 tauri 时两处一起改）
+      # 版本与 rust.yml 同一处（升级 tauri 时两处一起改）；不走缓存，每次按 --locked 从 crates.io 源码装
       - name: Install tauri-cli
-        shell: bash
-        run: |
-          if cargo tauri --version 2>/dev/null | grep -qx 'tauri-cli 2.11.5'; then
-            echo "tauri-cli 2.11.5 已在缓存里"
-          else
-            cargo install tauri-cli --version 2.11.5 --locked
-          fi
+        run: cargo install tauri-cli --version 2.11.5 --locked
       # beforeBuildCommand 会先跑 `npm run build && npm run stage:tauri`（含 verify-production-build）
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
@@ -87,26 +153,46 @@ jobs:
           Get-Content $sums | Write-Host
           "dir=$out" >> $env:GITHUB_OUTPUT
       - name: Upload release assets (workflow artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hearthmate-${{ github.ref_name }}
           path: ${{ steps.collect.outputs.dir }}
           if-no-files-found: error
           retention-days: 30
-      # --verify-tag：tag 必须已在远端（防止 gh 顺手在别的提交上新建一个同名 tag）
+          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          overwrite: true
+
+  publish:
+    name: draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # gh release create 要写 Release。本作业不检出代码、不跑任何构建脚本
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: hearthmate-${{ github.ref_name }}
+          path: release
+      # 下载 / 存储损坏在这里拦下（SHA256SUMS 由 build 作业算出）
+      - name: Verify SHA256SUMS
+        working-directory: release
+        run: sha256sum -c SHA256SUMS
+      # --verify-tag：tag 必须已在远端（防止 gh 顺手在别的提交上新建一个同名 tag）。
+      # 没有检出，仓库由 GH_REPO 指定。
       - name: Create draft release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = '${{ github.ref_name }}'
-          $dir = '${{ steps.collect.outputs.dir }}'
-          $assets = Get-ChildItem $dir | ForEach-Object { $_.FullName }
-          $notes = @"
-          HearthMate $tag（草稿，由 release.yml 自动生成）。
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          HearthMate ${TAG}（草稿，由 release.yml 自动生成）。
 
           - 安装包未签名（签名是非目标，见 docs/ROADMAP.md §5），Windows SmartScreen 会提示「未知发布者」；
-          - 校验：下载后与 SHA256SUMS 比对（PowerShell：Get-FileHash -Algorithm SHA256 <文件>）。
-          "@
-          gh release create $tag --draft --verify-tag --title "HearthMate $tag" --notes $notes @assets
+          - 校验：下载后与 SHA256SUMS 比对（PowerShell：Get-FileHash -Algorithm SHA256 <文件>）。SHA256SUMS
+            与安装包出自同一次构建，只防下载 / 传输损坏，不能证明构建链未被篡改。
+          EOF
+          gh release create "$TAG" --draft --verify-tag --title "HearthMate $TAG" --notes-file "$notes" release/*
