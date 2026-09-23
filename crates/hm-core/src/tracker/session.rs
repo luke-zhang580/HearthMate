@@ -453,6 +453,8 @@ pub struct ConstructedSession {
     pub turn_drawn: IndexSet<i64>,
     /// 本回合进墓地的实体（B2-06 回溯回滚撤销）。
     pub turn_graved: IndexMap<i64, TurnGraved>,
+    /// 我方调度记录的取数状态机（WP-4B，F1-02）：结算时写进 `MatchRecord.mulligan`。
+    pub mulligan_capture: super::mulligan::MulliganCapture,
 }
 
 /// 无面谜团一次结算（B2-03）：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。

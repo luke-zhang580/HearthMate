@@ -199,6 +199,8 @@ impl Tracker {
             opp_played: Some(self.played_list(&self.cs.opp_played)),
             timeline: (!self.bg.bg_mode).then(|| self.cs.play_timeline.clone()),
             coin_play: self.cs.opening_coin_play,
+            // WP-4B（F1-02）：调度记录；战棋 / 没见到起手时缺省
+            mulligan: self.mulligan_record(),
             ..MatchRecord::default()
         };
         // WP-4A（F1-03）：结算写入对手原型——只对构筑 PvP，判定与历史离线回填同一个纯函数
@@ -508,6 +510,8 @@ pub fn session_recap_from(
         bg_duo_top1: (duo.games > 0).then_some(duo.top1),
         bg_duo_top2: (duo.games > 0).then_some(duo.top_n(2)),
         bg_duo_rating_delta: duo.rating_delta(),
+        // WP-4B（F1-04）：会话回顾的 Duo 名次墙（4 档）
+        bg_duo_places: (duo.games > 0).then(|| duo.places.clone()),
     }
 }
 
@@ -623,6 +627,7 @@ mod session_tests {
         assert!(vm.streak.is_none());
         assert_eq!(vm.bg_games, 0);
         assert!(vm.bg_places.is_none());
+        assert!(vm.bg_duo_places.is_none(), "没有 Duo 局不给 Duo 名次墙");
     }
 
     #[test]
@@ -711,5 +716,12 @@ mod session_tests {
         assert_eq!(vm.bg_duo_top2, Some(1), "Duo 以前二为胜");
         assert_eq!(vm.bg_duo_avg_place, Some(3.0));
         assert_eq!(vm.bg_duo_rating_delta, Some(-50));
+        // WP-4B（F1-04）：会话回顾的 Duo 名次墙，4 档（第 2 名、第 4 名各一局）
+        assert_eq!(vm.bg_duo_places, Some(vec![0, 1, 0, 1]));
+        assert_eq!(
+            vm.bg_places.as_ref().map(Vec::len),
+            Some(8),
+            "单人墙仍是 8 档"
+        );
     }
 }

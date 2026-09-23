@@ -2808,6 +2808,41 @@ impl Stores {
         hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample())
     }
 
+    /// 调度建议快照（WP-4B，F1-02）：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
+    /// （`MatchRecord.mulligan.initial[*].advice`）。口径同悬浮层留牌徽章：数据不可信不给建议。
+    ///
+    /// 落库前调（对局刚结束，meta 仍是这一局的卡组与切片）。锁：先 `cloud_state`、后 `meta`，
+    /// **各取一次、不嵌套**（锁序表不变）。没有调度记录时不取任何锁。
+    pub fn attach_mulligan_advice(&self, record: &mut hm_core::types::MatchRecord) {
+        use hm_core::tracker::mulligan::{
+            attach_mulligan_advice, mulligan_advice_for, MulliganAdviceInput,
+        };
+        let Some(mulligan) = record.mulligan.as_mut() else {
+            return;
+        };
+        // 没匹配到原型时云端构筑是跨原型聚合（`cloud.constructed.aggregate`）
+        let cloud_aggregate = !matches!(
+            read_or_recover(&self.cloud_state).constructed_selection,
+            Some(ConstructedSelection::Archetype { .. })
+        );
+        let meta = read_or_recover(&self.meta);
+        let sample = hm_data::meta::meta_stats_sample_flag(meta.is_empty(), meta.is_sample());
+        attach_mulligan_advice(mulligan, |card_id| {
+            let st = meta.get(card_id)?;
+            let from_cloud = meta.sources_of(card_id).and_then(|s| s.mull_keep)
+                == Some(hm_data::meta::MetaMetricSource::Cloud);
+            mulligan_advice_for(&MulliganAdviceInput {
+                keep: st.mull_keep,
+                keep_n: st.mull_keep_n,
+                reliable: st.mull_keep_reliable,
+                sliced: st.mull_keep_sliced,
+                from_cloud,
+                sample,
+                cloud_aggregate,
+            })
+        });
+    }
+
     /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
     ///
     /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
@@ -6288,6 +6323,85 @@ exports.RELATED_CARDS_DATA = {
             s.with_cloud_state(|st| !st.constructed_loaded && st.stats_fetched_at.is_none()),
             "牌表变化要作废旧云数据"
         );
+    }
+
+    /// WP-4B（F1-02）：落库前按此刻的 meta 给起手逐张写调度建议（悬浮层留牌徽章同口径）。
+    /// 云端构筑没匹配到原型（跨原型聚合）时，云端来源的留牌率不当建议；匹配到原型后 ≥55 留、
+    /// ≤45 换；没数据的牌不给；换入的牌不写。
+    #[test]
+    fn mulligan_advice_snapshot_follows_meta_trust() {
+        use hm_core::types::{MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let stat = |keep: f64| hm_data::meta::MetaCardStats {
+            mull_keep: Some(keep),
+            mull_keep_n: Some(800.0),
+            mull_keep_reliable: Some(true),
+            ..hm_data::meta::MetaCardStats::default()
+        };
+        let mut cloud = IndexMap::new();
+        cloud.insert("CS2_029".to_string(), stat(70.0));
+        cloud.insert("EX1_066".to_string(), stat(30.0));
+        super::write_or_recover(&s.meta).merge_external(&cloud);
+        let card = |id: &str| MatchMulliganCard {
+            card_id: id.to_string(),
+            name: id.to_string(),
+            advice: None,
+        };
+        let rec = || MatchRecord {
+            ts: 1,
+            result: "WON".to_string(),
+            mulligan: Some(MatchMulligan {
+                initial: vec![card("CS2_029"), card("EX1_066"), card("NO_DATA_1")],
+                replaced: vec![card("EX1_066")],
+                final_hand: vec![card("CS2_029"), card("NO_DATA_1"), card("CS2_029")],
+                coin: false,
+            }),
+            ..MatchRecord::default()
+        };
+        let advice_of = |r: &MatchRecord| -> Vec<Option<MulliganAdvice>> {
+            r.mulligan
+                .as_ref()
+                .map(|m| m.initial.iter().map(|c| c.advice).collect())
+                .unwrap_or_default()
+        };
+
+        let mut aggregate = rec();
+        s.attach_mulligan_advice(&mut aggregate);
+        assert_eq!(
+            advice_of(&aggregate),
+            vec![None, None, None],
+            "跨原型聚合不给建议"
+        );
+
+        super::write_or_recover(&s.cloud_state).constructed_selection =
+            Some(hm_data::cloud::parse::ConstructedSelection::Archetype {
+                archetype_id: 7,
+                archetype_name: "test".to_string(),
+                matched_cards: 12,
+                coin_play: None,
+                opponent_class: None,
+            });
+        let mut matched = rec();
+        s.attach_mulligan_advice(&mut matched);
+        assert_eq!(
+            advice_of(&matched),
+            vec![Some(MulliganAdvice::Keep), Some(MulliganAdvice::Swap), None]
+        );
+        let m = matched.mulligan.as_ref().expect("有调度记录");
+        assert!(
+            m.final_hand.iter().all(|c| c.advice.is_none()),
+            "建议只写起手"
+        );
+
+        // 没有调度记录的战绩原样返回
+        let mut plain = MatchRecord {
+            ts: 2,
+            result: "LOST".to_string(),
+            ..MatchRecord::default()
+        };
+        s.attach_mulligan_advice(&mut plain);
+        assert!(plain.mulligan.is_none());
     }
 
     /// CR-34：刷新卡库（同路径重载本地 meta）保留已合并的云 meta；换牌表作废时才退回纯本地。

@@ -58,6 +58,8 @@ import {
   wrShape,
 } from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
+import { renderMulliganStats } from './appMatches/mulligan.js';
+import { renderSessionReview } from './appMatches/bgInsights.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
 import {
   bindArchetypeMatrix,
@@ -111,6 +113,8 @@ export function renderMatches(): void {
   // WP-4A（PR-02）：原型对阵矩阵自带数据与指纹（按钮态跟云统计开关、行名跟语言），
   // 放在整表指纹早退之前——开关云统计不改整表指纹，按钮也得跟着变
   renderArchetypeMatrix();
+  // 今日会话回顾（F1-04）按自己的指纹更新：会话随落库 / 开关变化，不进战绩表指纹
+  renderSessionReview();
   // 指纹含 replay 游标：整表重建（筛选/展开/rev）按当前步进画时间轴。
   // 回放 tick / 单步走 applyMatchReplayDom 并 syncMatchesReplayFp，避免步进把整表标 dirty。
   const fp = matchesContentFp();
@@ -223,7 +227,8 @@ function renderMatchMetrics(wl: {
 /** 结果列：胜 / 负 / 平永远带字（§3.6）；战棋写名次，第 1 名加星 */
 function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean): void {
   if (isBg && m.bgPlace != null) {
-    td.className = placeResultClass(m.bgPlace);
+    // Duo 以前二为胜（IR-B-06 / G1c-02）：第 3 / 4 名不再按单人口径染成胜
+    td.className = placeResultClass(m.bgPlace, m.gameType);
     if (m.bgPlace === 1) td.append(icon('i-star-f', 'ic sm'));
     td.append(fmt('matches.bgPlace', { n: m.bgPlace }));
     return;
@@ -268,6 +273,8 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const shown = recs.slice(0, st.matchesDisplayLimit);
   renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length });
   renderMatchCharts(filtered, summary ?? undefined);
+  // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
+  renderMulliganStats(summary ?? undefined);
 
   if (loading) {
     if (cap) {

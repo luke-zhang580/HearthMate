@@ -14,8 +14,9 @@ import {
 import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
+import { buildSparkline } from './sparkline.js';
+import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
+import { bgBucketFromRecords, isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
@@ -209,7 +210,7 @@ export function isBattlegroundsMatch(m: MatchRecord): boolean {
  * 指标卡④ 战棋场均名次（§5.5）。无战棋数据写「—」+ `.value.empty`，
  * **不再 display:none**：四格指标卡不能塌成三格。
  */
-function renderBgAvgMetric(avg: number | null): void {
+function renderBgAvgMetric(avg: number | null, duo = false): void {
   const el = q('#matches-bg-avg');
   if (!el) return;
   el.replaceChildren();
@@ -222,29 +223,46 @@ function renderBgAvgMetric(avg: number | null): void {
   // ≤3.5 ok / ≥5 err / 其余中（§3.6）
   el.className = `value shape ${placeShape(avg)}`;
   el.textContent = avg.toFixed(1);
-  setTip(el, t('matches.bgAvgPlace'));
+  setTip(el, t(duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
 }
 
 /** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态） */
 function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const wrap = host.$('#matches-bg-stats') as HTMLElement | null;
   const mode = (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
-  const bgRecs = filtered.filter(isBattlegroundsMatch);
+  const allBgRecs = filtered.filter(isBattlegroundsMatch);
+  // B3-11：单人 / Duo 分桶（摘要已分；本地回退同口径，Duo 局不混进单人的名次墙与英雄表）
+  const bgRecs = allBgRecs.filter((m) => !isBattlegroundsDuoType(m.gameType));
   const bgSummary = summary?.bg;
   const bgGames = bgSummary?.games ?? bgRecs.length;
+  // IR-B-06：Duo 桶——摘要有就用摘要（全量），摘要未到时按本地已加载的 Duo 记录算
+  const duoBucket = summary
+    ? summary.bgDuo
+    : bgBucketFromRecords(
+        allBgRecs.filter((m) => isBattlegroundsDuoType(m.gameType)),
+        4,
+      );
+  const duoGames = duoBucket?.games ?? 0;
   const modeIsNonBg = !!mode && !isBattlegroundsType(mode); // bgStatsShouldShow
   const withPlace = bgRecs.filter((m) => m.bgPlace != null);
   const n = bgSummary?.placeN ?? withPlace.length;
   const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
   const avgPlace = n ? placeSum / n : 0;
-  renderBgAvgMetric(!bgGames || modeIsNonBg || !n ? null : avgPlace);
+  // 指标卡④：有单人局写单人场均；只打 Duo 时写 Duo 场均（提示里注明，IR-B-06），不再恒「—」
+  const duoN = duoBucket?.placeN ?? 0;
+  if (modeIsNonBg || (!n && !duoN)) renderBgAvgMetric(null);
+  else if (n) renderBgAvgMetric(avgPlace);
+  else renderBgAvgMetric((duoBucket?.placeSum ?? 0) / duoN, true);
   if (!wrap) return;
   // 显隐走 .hidden 类：初始态写在 HTML 的 class 上（CSP 去掉 'unsafe-inline' 后不再有内联 style，D1-19）
-  if (!bgGames || modeIsNonBg) {
+  if ((!bgGames && !duoGames) || modeIsNonBg) {
     wrap.classList.add('hidden');
     return;
   }
   wrap.classList.remove('hidden');
+  // WP-4B：Duo 汇总（B3-11 已进摘要，这里补展示）与单人 / Duo 两条 MMR 曲线（F1-04）
+  renderBgDuoOverview(duoBucket);
+  renderBgRatingCurves(allBgRecs);
 
   const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
   const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
@@ -580,68 +598,13 @@ function renderRankSparkline(recs: MatchRecord[]): void {
     recs.length < st.matchesTotal
       ? `${t('matches.rankTrend')} · ${fmtPlural('matches.showingLatest', st.matchesTotal, { n: recs.length, total: st.matchesTotal })}`
       : t('matches.rankTrend');
-  const min = Math.min(...points.map((p) => p.score));
-  const max = Math.max(...points.map((p) => p.score));
-  const span = Math.max(1, max - min);
-  const w = 320;
-  const h = 48;
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  // 非等比铺满卡宽（UI-13）：原先按 meet 等比缩放，宽屏只占中间三分之一
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('class', 'rank-spark');
-  svg.setAttribute('aria-hidden', 'true');
-  const coords = points.map((p, i) => ({
-    x: (i / (points.length - 1)) * (w - 4) + 2,
-    y: h - 4 - ((p.score - min) / span) * (h - 8),
-  }));
-  const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`);
-  // 折线下 12% 面积（§5.5）：首尾垂到底边闭合
-  const area = document.createElementNS(SVG_NS, 'polygon');
-  area.setAttribute('class', 'area');
-  area.setAttribute(
-    'points',
-    [
-      `${coords[0]!.x.toFixed(1)},${h}`,
-      ...pts,
-      `${coords[coords.length - 1]!.x.toFixed(1)},${h}`,
-    ].join(' '),
-  );
-  svg.append(area);
-  const poly = document.createElementNS(SVG_NS, 'polyline');
-  poly.setAttribute('points', pts.join(' '));
-  // 线宽不随非等比缩放变形（CSS 里也写了，属性兜底给不吃该 CSS 的宿主）
-  poly.setAttribute('vector-effect', 'non-scaling-stroke');
-  svg.append(poly);
-  const wrap = document.createElement('div');
-  wrap.className = 'rank-spark-wrap';
-  // 文字替代（UI-17）：点数 + 最近一次段位；svg 与点 / 标注对读屏隐藏，只念这一句
-  wrap.setAttribute('role', 'img');
-  wrap.setAttribute(
-    'aria-label',
-    fmtPlural('matches.rankTrendAria', points.length, {
-      last: rankEndLabel(points[points.length - 1]!.rank) || '—',
-    }),
-  );
-  wrap.append(svg);
-  // 末点 4px 圆 + 段位名标注（§5.5）：HTML 按百分比定位，不跟着 svg 被拉成椭圆 / 扁字
-  const last = coords[coords.length - 1]!;
-  const pct = (v: number, of: number): string => `${((v / of) * 100).toFixed(2)}%`;
-  const dot = document.createElement('span');
-  dot.className = 'rank-spark-dot';
-  dot.setAttribute('aria-hidden', 'true');
-  dot.style.left = pct(last.x, w);
-  dot.style.top = pct(last.y, h);
-  wrap.append(dot);
+  // 折线本体与战棋 MMR 曲线共用一份（appMatches/sparkline.ts，F1-04）
   const label = rankEndLabel(points[points.length - 1]!.rank);
-  if (label) {
-    const text = document.createElement('span');
-    text.className = 'rank-spark-label';
-    text.setAttribute('aria-hidden', 'true');
-    text.style.left = pct(last.x - 4, w);
-    text.style.top = pct(Math.max(10, last.y - 6), h);
-    text.textContent = label;
-    wrap.append(text);
-  }
+  const wrap = buildSparkline(
+    points.map((p) => p.score),
+    // 文字替代（UI-17）：点数 + 最近一次段位
+    fmtPlural('matches.rankTrendAria', points.length, { last: label || '—' }),
+    label,
+  );
   chartEl.append(title, wrap);
 }

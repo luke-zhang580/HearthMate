@@ -45,6 +45,36 @@ ambiguous?: boolean,
  */
 backfilled?: boolean, };
 
+export type MulliganAdvice = "keep" | "swap" | "mid";
+
+export type MatchMulliganCard = { cardId: string, 
+/**
+ * 写入战绩时解析好的卡名（同 `MatchPlayedCard.name`）
+ */
+name: string, 
+/**
+ * 只在 `initial` 里填：调度时的云端建议；没有可信建议时缺省
+ */
+advice?: MulliganAdvice, };
+
+export type MatchMulligan = { 
+/**
+ * 调度前的起手，按发牌顺序
+ */
+initial: Array<MatchMulliganCard>, 
+/**
+ * 换掉的牌（`initial` 的子序列）
+ */
+replaced: Array<MatchMulliganCard>, 
+/**
+ * 调度后的手牌：留下的起手 + 换入的牌
+ */
+final: Array<MatchMulliganCard>, 
+/**
+ * 后手（拿到幸运币）
+ */
+coin: boolean, };
+
 export type MatchRecord = { ts: number, 
 /**
  * 日志会话目录 + CREATE_GAME 时间组成的稳定键，用于冷启动追赶幂等
@@ -90,13 +120,22 @@ coinPlay?: CoinPlay,
  * 对手原型（WP-4A / F1-03）：结算时按本地原型库判定写入；历史记录离线回填（带 `backfilled`）。
  * 旧记录、非构筑 PvP、证据不足或并列时缺省
  */
-oppArchetype?: MatchOppArchetype, };
+oppArchetype?: MatchOppArchetype, 
+/**
+ * WP-4B（F1-02）：我方调度记录（起手 / 换掉 / 调度后 / 后手）；构筑对局才有，
+ * 旧记录与战棋缺省（R2：旧战绩照读）
+ */
+mulligan?: MatchMulligan, };
 
 export type MatchSummaryBucket = { w: number, l: number, tied: number, total: number, };
 
 export type MatchSummaryFacets = { gameTypes: Array<string>, myClasses: Array<string>, formatTypes: Array<string>, months: Array<string>, oppClasses: Array<string>, };
 
-export type MatchSummaryBgHero = { name: string, games: number, placeN: number, placeSum: number, top4: number, top1: number, };
+export type MatchSummaryBgHero = { name: string, games: number, placeN: number, placeSum: number, top4: number, top1: number, 
+/**
+ * IR-B-06：前二的场次（只在 Duo 桶的英雄里填，Duo 以前二为胜）
+ */
+top2?: number, };
 
 export type MatchSummaryBg = { games: number, placeN: number, placeSum: number, top4: number, top1: number, 
 /**
@@ -110,6 +149,96 @@ places?: Array<number>, heroes: Record<string, MatchSummaryBgHero>,
 top2?: number, };
 
 export type MatchSummaryScope = "active" | "all";
+
+export type MulliganCardStat = { cardId: string, name: string, 
+/**
+ * 在起手里出现的张次
+ */
+offered: number, 
+/**
+ * 留下的张次
+ */
+kept: number, 
+/**
+ * 留下的局里赢的局数
+ */
+keptWins: number, 
+/**
+ * 留下且分出胜负的局数
+ */
+keptDecided: number, 
+/**
+ * 换掉的局里赢的局数
+ */
+replacedWins: number, 
+/**
+ * 换掉且分出胜负的局数
+ */
+replacedDecided: number, 
+/**
+ * 有「建议留 / 建议换」的决策张次（中性不计）
+ */
+adviceN: number, 
+/**
+ * 其中与建议一致的张次
+ */
+adviceAgree: number, 
+/**
+ * `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
+ */
+reliable: boolean, };
+
+export type MulliganGroupStat = { 
+/**
+ * 卡组键：牌表指纹（与 `MatchSummary.byDeckList` 同键）；没有卡组码的对局归 `_`
+ */
+deckKey: string, 
+/**
+ * 该卡组最近一局的卡组名
+ */
+deckName?: string, 
+/**
+ * 该卡组最近一局的我方职业
+ */
+myClass?: string, 
+/**
+ * 对阵职业；缺省 = 全部对手（同卡组各职业的合计行）；职业未知记 `_`
+ */
+oppClass?: string, 
+/**
+ * 带调度记录的局数
+ */
+games: number, wins: number, 
+/**
+ * 分出胜负的局数
+ */
+decided: number, 
+/**
+ * 全组有建议的决策张次 / 与建议一致的张次
+ */
+adviceN: number, adviceAgree: number, 
+/**
+ * `decided` 达到样本下限
+ */
+reliable: boolean, 
+/**
+ * 按起手张次降序
+ */
+cards: Array<MulliganCardStat>, };
+
+export type MulliganSummary = { 
+/**
+ * 筛选范围内带调度记录的局数
+ */
+games: number, 
+/**
+ * 样本下限（局，分出胜负的）：低于它的行 `reliable = false`
+ */
+minSample: number, 
+/**
+ * 按局数降序；同一卡组的「全部对手」行排在该卡组各职业行之前
+ */
+groups: Array<MulliganGroupStat>, };
 
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
@@ -132,7 +261,11 @@ bgDuo?: MatchSummaryBg,
 /**
  * 统计范围（D4）；缺省按 `active` 解读
  */
-scope?: MatchSummaryScope, };
+scope?: MatchSummaryScope, 
+/**
+ * WP-4B（F1-02）：留牌统计（卡组 × 对阵职业）；筛选范围内没有带调度记录的对局时缺省
+ */
+mulligan?: MulliganSummary, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

@@ -162,6 +162,25 @@ fn real_arena_game_replays_into_app_state() {
     );
     let last = matches.last().expect("有记录");
     assert_eq!(last.0.result, "WON");
+
+    // ── WP-4B（F1-02）：调度记录。真实日志的形态是开局发牌在 BEGIN_MULLIGAN 之前、调度期
+    //    先换入后洗回；真值逐张对照 input.log 的 SHOW_ENTITY / ZONE 变化 ──
+    let m = last.0.mulligan.as_ref().expect("竞技场局该带调度记录");
+    let ids = |list: &[hm_core::types::MatchMulliganCard]| -> Vec<String> {
+        list.iter().map(|c| c.card_id.clone()).collect()
+    };
+    assert_eq!(
+        ids(&m.initial),
+        ["CAP_105", "TLC_606", "CAP_103", "TIME_715"]
+    );
+    assert_eq!(ids(&m.replaced), ["TLC_606", "TIME_715"]);
+    assert_eq!(
+        ids(&m.final_hand),
+        ["CAP_105", "CAP_103", "CATA_111", "TLC_600"],
+        "第 2 回合抽到的 EDR_454 不算"
+    );
+    assert!(m.coin, "后手：开局发了 REV_COIN2");
+    assert_eq!(m.initial[0].name, "钩手拖曳", "卡名来自 zhCN 快照");
 }
 
 /// 规则表接线验收：**规则表驱动**的字段不再是空的。
@@ -332,6 +351,14 @@ fn replayed_game_lands_in_the_stores() {
     );
     let reloaded = again.with_matches(|m| m.list());
     assert_eq!(reloaded.len(), before, "重开后战绩条数不变");
+    // WP-4B（F1-02）：调度记录经 WAL 重放读回（清洗漏掉这个键，重启后起手就没了）
+    let replayed = reloaded
+        .last()
+        .and_then(|m| m.mulligan.as_ref())
+        .expect("调度记录跟着战绩落盘并读回");
+    assert_eq!(replayed.initial.len(), 4);
+    assert_eq!(replayed.replaced.len(), 2);
+    assert!(replayed.coin);
     assert_eq!(
         reloaded.last().map(|m| m.result.clone()).as_deref(),
         Some("WON"),

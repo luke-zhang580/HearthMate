@@ -9,7 +9,7 @@
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
 //! | history | 42 项（标量 / Map / Set / 深拷贝） | 合成局无条件恢复 |
-//! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId` | 无条件恢复 |
+//! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B） | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit` | 仅当 `activeCode` 与快照一致 |
 //!
 //! `oppHand` / `myHandGained` **不整表还原**（断线期间离手的牌不会再有 `from:'HAND'` 事件，
@@ -130,6 +130,8 @@ pub struct ReconnectOracle {
     pub held_spell_casts: IndexMap<i64, super::session::HeldSpellCasts>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
+    /// 我方调度记录（WP-4B，F1-02）：离场后重连 / 崩溃重连的同一局，战绩照样带起手
+    pub mulligan_capture: super::mulligan::MulliganCapture,
 }
 
 /// deck 组（TS `ReconnectSnapshot['deck']`）。
@@ -283,6 +285,7 @@ fn capture_oracle(cs: &ConstructedSession) -> ReconnectOracle {
         held_spell_casts: cs.held_spell_casts.clone(),
         fizzle_snapshot: cs.fizzle_snapshot.clone(),
         last_battlecry_card_id: cs.last_battlecry_card_id.clone(),
+        mulligan_capture: cs.mulligan_capture.clone(),
     }
 }
 
@@ -362,6 +365,9 @@ pub fn restore_reconnect_snapshot(
     cs.held_spell_casts = snapshot.oracle.held_spell_casts.clone();
     cs.fizzle_snapshot = snapshot.oracle.fizzle_snapshot.clone();
     cs.last_battlecry_card_id = snapshot.oracle.last_battlecry_card_id.clone();
+    // 调度早已结束：恢复后冻结，重连重打的快照写不进起手（WP-4B）
+    cs.mulligan_capture = snapshot.oracle.mulligan_capture.clone();
+    cs.mulligan_capture.freeze();
     cs.reconnect_held_replay = snapshot.held_in_hand.clone();
     restore_reconnect_history(cs, &snapshot.history);
     deck_restore
@@ -369,7 +375,41 @@ pub fn restore_reconnect_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{reconnect_snapshot_usable, ReconnectStamp, RECONNECT_SNAPSHOT_TTL_MS};
+    use super::{
+        capture_reconnect_snapshot, reconnect_snapshot_usable, restore_reconnect_snapshot,
+        ReconnectStamp, RECONNECT_SNAPSHOT_TTL_MS,
+    };
+    use crate::events::PowerEvent;
+    use crate::tracker::session::ConstructedSession;
+    use indexmap::IndexMap;
+
+    /// WP-4B（F1-02）：调度记录跟着重连快照走（离场后重连 / 崩溃重连的同一局战绩照样带起手），
+    /// 恢复后冻结——重连重打的快照写不进起手。
+    #[test]
+    fn mulligan_capture_survives_reconnect_snapshot() {
+        let deal = |eid: i64, card: &str| -> PowerEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": "zone", "entityId": eid, "cardId": card, "controller": 1,
+                "from": "DECK", "to": "HAND", "duringMulligan": false,
+                "beingPlayed": false, "setupPhase": true, "premium": 0
+            }))
+            .expect("zone 事件")
+        };
+        let mut cs = ConstructedSession::default();
+        for (eid, card) in [(20, "A"), (21, "B"), (22, "C")] {
+            cs.mulligan_capture.on_event(&deal(eid, card), 1);
+        }
+        let before = cs.mulligan_capture.hands();
+        assert!(before.is_some(), "用例前提：有起手");
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+
+        let mut fresh = ConstructedSession::default();
+        let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
+        assert_eq!(fresh.mulligan_capture.hands(), before);
+        assert!(fresh.mulligan_capture.is_frozen());
+        fresh.mulligan_capture.on_event(&deal(30, "D"), 1);
+        assert_eq!(fresh.mulligan_capture.hands(), before, "恢复后不再收");
+    }
 
     #[test]
     fn snapshot_ttl_gate() {

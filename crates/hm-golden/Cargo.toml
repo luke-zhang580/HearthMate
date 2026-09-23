@@ -101,3 +101,8 @@ path = "tests/parse_errors.rs"
 [[test]]
 name = "real_bg"
 path = "tests/real_bg.rs"
+
+# WP-4B（F1-02）：调度记录状态机在金标事件流上的取数（真实日志 + 合成 mulligan-* case）
+[[test]]
+name = "mulligan"
+path = "tests/mulligan.rs"

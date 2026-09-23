@@ -41,8 +41,9 @@
 //! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
-    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchOppArchetype, MatchPlayedCard, MatchRecord,
-    MatchSide, MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
+    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchMulligan, MatchMulliganCard,
+    MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide, MatchTimelinePlay, MulliganAdvice,
+    RankMedal, StreakResult, StreakVM,
 };
 use serde_json::{json, Map, Value};
 
@@ -324,6 +325,7 @@ const MATCH_RECORD_KEYS: &[&str] = &[
     "rank",
     "coinPlay",
     "oppArchetype",
+    "mulligan",
 ];
 
 /// 能反序列化成 [`MatchRecord`] 的最小对象（探针底座：必填字段都给值）。
@@ -348,6 +350,64 @@ fn unknown_match_fields(raw: &Map<String, Value>) -> Map<String, Value> {
         match_probe_base,
         match_extra,
     )
+}
+
+/// 调度记录里每张列表的上限（起手最多 4 张 + 特殊规则，留足余量；防脏数据撑爆一条记录）。
+const MULLIGAN_CARDS_MAX: usize = 16;
+
+/// `MatchRecord.mulligan` 的清洗（WP-4B，F1-02）。
+///
+/// 旧记录没有这个键 → `None`（R2：旧战绩照读）。不是对象、或 `initial` 清洗后为空 → 整体丢弃；
+/// 逐张要求 `cardId` 是非空字符串，`name` 缺省回落 cardId；`advice` 只在 `initial` 里认三个字面量。
+fn sanitize_mulligan(raw: Option<&Value>) -> Option<MatchMulligan> {
+    let obj = raw?.as_object()?;
+    let cards = |key: &str, with_advice: bool| -> Vec<MatchMulliganCard> {
+        obj.get(key)
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| sanitize_mulligan_card(row, with_advice))
+                    .take(MULLIGAN_CARDS_MAX)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let initial = cards("initial", true);
+    if initial.is_empty() {
+        return None;
+    }
+    Some(MatchMulligan {
+        initial,
+        replaced: cards("replaced", false),
+        final_hand: cards("final", false),
+        coin: obj.get("coin").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+fn sanitize_mulligan_card(raw: &Value, with_advice: bool) -> Option<MatchMulliganCard> {
+    let obj = raw.as_object()?;
+    let card_id = clip_utf16(obj.get("cardId")?.as_str()?, 200);
+    if card_id.is_empty() {
+        return None;
+    }
+    let name = clean_string(obj.get("name"), 500)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| card_id.clone());
+    let advice = if with_advice {
+        match obj.get("advice").and_then(Value::as_str) {
+            Some("keep") => Some(MulliganAdvice::Keep),
+            Some("swap") => Some(MulliganAdvice::Swap),
+            Some("mid") => Some(MulliganAdvice::Mid),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Some(MatchMulliganCard {
+        card_id,
+        name,
+        advice,
+    })
 }
 
 /// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
@@ -396,6 +456,7 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
             _ => None,
         },
         opp_archetype: sanitize_opp_archetype(v.get("oppArchetype")),
+        mulligan: sanitize_mulligan(v.get("mulligan")),
         extra: unknown_match_fields(v),
     })
 }
@@ -1041,5 +1102,72 @@ mod tests {
         });
         assert_eq!(match_record_key(&legacy), match_record_key(&tagged));
         assert!(same_match_fingerprint(&legacy, &tagged));
+    }
+
+    /// WP-4B（F1-02）R2：旧战绩没有 `mulligan` 照读、缺省不写出；新字段清洗后 JSON 往返一字不差
+    /// （WAL / 归档 / spill 读回都走 `sanitize_match_record`，漏掉这个键重启后调度记录就没了）。
+    #[test]
+    fn mulligan_is_optional_and_round_trips() {
+        let old = sanitize_match_record(&json!({ "ts": 1, "result": "WON" })).expect("旧记录照读");
+        assert!(old.mulligan.is_none());
+        let old_json = serde_json::to_value(&old).expect("序列化");
+        assert!(old_json.get("mulligan").is_none(), "缺省不写出");
+
+        let raw = json!({
+            "ts": 2,
+            "result": "LOST",
+            "mulligan": {
+                "initial": [
+                    { "cardId": "A", "name": "甲", "advice": "keep" },
+                    { "cardId": "B", "name": "乙", "advice": "bogus" },
+                    { "cardId": "" },
+                    { "cardId": 3 },
+                    { "cardId": "C" }
+                ],
+                "replaced": [{ "cardId": "B", "name": "乙", "advice": "swap" }],
+                "final": [
+                    { "cardId": "A", "name": "甲" },
+                    { "cardId": "C" },
+                    { "cardId": "D", "name": "丁" }
+                ],
+                "coin": true
+            }
+        });
+        let rec = sanitize_match_record(&raw).expect("新记录");
+        let m = rec.mulligan.as_ref().expect("有调度记录");
+        let ids = |list: &[MatchMulliganCard]| -> Vec<String> {
+            list.iter().map(|c| c.card_id.clone()).collect()
+        };
+        assert_eq!(ids(&m.initial), ["A", "B", "C"]);
+        assert_eq!(m.initial[0].advice, Some(MulliganAdvice::Keep));
+        assert_eq!(m.initial[1].advice, None, "未知建议字面量丢弃");
+        assert_eq!(m.initial[2].name, "C", "缺名回落 cardId");
+        assert_eq!(ids(&m.replaced), ["B"]);
+        assert_eq!(m.replaced[0].advice, None, "建议只认 initial");
+        assert_eq!(ids(&m.final_hand), ["A", "C", "D"]);
+        assert!(m.coin);
+
+        let written = serde_json::to_value(&rec).expect("序列化");
+        assert_eq!(
+            written["mulligan"]["final"][2]["cardId"], "D",
+            "契约键名是 final"
+        );
+        let back = sanitize_match_record(&written).expect("读回");
+        assert_eq!(back, rec);
+    }
+
+    #[test]
+    fn malformed_mulligan_is_dropped_not_the_record() {
+        for bad in [
+            json!(null),
+            json!([1]),
+            json!({ "initial": [] }),
+            json!({ "initial": "A" }),
+            json!({ "replaced": [{ "cardId": "A" }] }),
+        ] {
+            let rec = sanitize_match_record(&json!({ "ts": 1, "result": "WON", "mulligan": bad }))
+                .expect("整条战绩不丢");
+            assert!(rec.mulligan.is_none(), "{bad}");
+        }
     }
 }

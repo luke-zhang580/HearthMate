@@ -1143,7 +1143,10 @@ impl MatchStore {
             } else {
                 MatchSummaryScope::Active
             }),
+            mulligan: None,
         };
+        // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
+        let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
         let mut game_types: Vec<String> = Vec::new();
         let mut my_classes: Vec<String> = Vec::new();
         let mut format_types: Vec<String> = Vec::new();
@@ -1174,6 +1177,9 @@ impl MatchStore {
             push_unique(&mut month_keys, &match_month_key(record.ts, tz));
             if !matches_filter(record, filter, tz) {
                 continue;
+            }
+            if record.mulligan.is_some() {
+                mulligan_scope.push(record);
             }
             add_summary_result_top(&mut out, &record.result);
             out.first_ts = Some(out.first_ts.map_or(record.ts, |v| v.min(record.ts)));
@@ -1275,6 +1281,8 @@ impl MatchStore {
                         place_sum: 0,
                         top4: 0,
                         top1: 0,
+                        // IR-B-06：Duo 英雄表按前二判胜
+                        top2: duo.then_some(0),
                     }
                 });
                 hero.games += 1;
@@ -1284,12 +1292,23 @@ impl MatchStore {
                     if place <= 4 {
                         hero.top4 += 1;
                     }
+                    if place <= 2 {
+                        if let Some(top2) = hero.top2.as_mut() {
+                            *top2 += 1;
+                        }
+                    }
                     if place == 1 {
                         hero.top1 += 1;
                     }
                 }
             }
         }
+        out.mulligan = super::insights::mulligan_summary(mulligan_scope, |code| {
+            fingerprints
+                .get(code)
+                .cloned()
+                .unwrap_or_else(|| code.to_string())
+        });
         game_types.sort();
         my_classes.sort();
         format_types.sort();
@@ -2694,6 +2713,92 @@ mod tests {
         assert_eq!(duo.top2, Some(1), "Duo 以前二为胜");
         assert_eq!(duo.places, Some(vec![0, 1, 0, 1]));
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].games, 2);
+        // IR-B-06：Duo 英雄表的前二场次（单人英雄不填）
+        assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].top2, Some(1));
+        assert_eq!(summary.bg.heroes["TB_BaconShop_HERO_49"].top2, None);
+    }
+
+    /// WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选（同一个缓存键）；筛选范围里没有调度记录时缺省。
+    #[test]
+    fn summary_includes_mulligan_stats_under_the_same_filter() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        store.append(&rec_json(1)).expect("写入");
+        assert!(
+            store.summary(None, false).mulligan.is_none(),
+            "旧战绩没有调度记录"
+        );
+        let with_mulligan = |ts: i64, opp: &str, result: &str| {
+            json!({
+                "ts": ts,
+                "sourceKey": format!("mu-{ts}"),
+                "result": result,
+                "turns": 8,
+                "durationSec": 300,
+                "gameType": "GT_RANKED",
+                "formatType": "FT_STANDARD",
+                "deckCode": "CODE",
+                "oppClass": opp,
+                "mulligan": {
+                    "initial": [
+                        { "cardId": "A", "name": "甲", "advice": "keep" },
+                        { "cardId": "B", "name": "乙" }
+                    ],
+                    "replaced": [{ "cardId": "B", "name": "乙" }],
+                    "final": [{ "cardId": "A", "name": "甲" }, { "cardId": "C", "name": "丙" }],
+                    "coin": false
+                }
+            })
+        };
+        store
+            .append(&with_mulligan(2, "HUNTER", "WON"))
+            .expect("写入");
+        store
+            .append(&with_mulligan(3, "PRIEST", "LOST"))
+            .expect("写入");
+        let all = store.summary(None, false).mulligan.expect("有留牌统计");
+        assert_eq!(all.games, 2);
+        let keys: Vec<(String, Option<String>)> = all
+            .groups
+            .iter()
+            .map(|g| (g.deck_key.clone(), g.opp_class.clone()))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("CODE".to_string(), None),
+                ("CODE".to_string(), Some("HUNTER".to_string())),
+                ("CODE".to_string(), Some("PRIEST".to_string())),
+            ]
+        );
+        let a = all.groups[0]
+            .cards
+            .iter()
+            .find(|c| c.card_id == "A")
+            .expect("A");
+        assert_eq!(
+            (
+                a.kept,
+                a.kept_wins,
+                a.kept_decided,
+                a.advice_n,
+                a.advice_agree
+            ),
+            (2, 1, 2, 2, 2)
+        );
+        let only_hunter = MatchFilter {
+            opp_class: Some("HUNTER".to_string()),
+            ..MatchFilter::default()
+        };
+        let hunter = store
+            .summary(Some(&only_hunter), false)
+            .mulligan
+            .expect("筛选后仍有");
+        assert_eq!(hunter.games, 1);
+        assert!(hunter
+            .groups
+            .iter()
+            .all(|g| g.opp_class.as_deref() != Some("PRIEST")));
     }
 
     #[test]

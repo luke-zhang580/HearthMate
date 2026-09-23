@@ -263,12 +263,20 @@ fn modules() -> Vec<Module> {
                 MatchTimelinePlay,
                 // WP-4A（F1-03）：战绩里的对手原型
                 MatchOppArchetype,
+                // WP-4B（F1-02）：调度记录
+                MulliganAdvice,
+                MatchMulliganCard,
+                MatchMulligan,
                 MatchRecord,
                 MatchSummaryBucket,
                 MatchSummaryFacets,
                 MatchSummaryBgHero,
                 MatchSummaryBg,
                 MatchSummaryScope,
+                // WP-4B（F1-02）：留牌统计
+                MulliganCardStat,
+                MulliganGroupStat,
+                MulliganSummary,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,

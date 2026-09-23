@@ -2970,6 +2970,14 @@
               <span class="value" id="matches-bg-avg"></span>
             </div>
           </div>
+          <!-- 今日会话回顾（F1-04，WP-4B）：state.session（「今日会话」开关打开时才有），单人 / Duo 分组 -->
+          <div id="matches-session" class="card stats-card matches-session col-12 hidden">
+            <div class="trend-head">
+              <h2 data-i18n="matches.session.title"></h2>
+              <span id="matches-session-record" class="hint"></span>
+            </div>
+            <div id="matches-session-body"></div>
+          </div>
           <div class="card stats-card matches-trend chart col-12">
             <div class="trend-head">
               <h2 data-i18n="matches.trend"></h2>
@@ -3035,9 +3043,61 @@
             <p id="matrix-summary" class="hint"></p>
             <p id="matrix-empty" class="hint hidden" data-i18n="matrix.empty"></p>
           </div>
+          <!-- 留牌统计（F1-02，WP-4B）：get-match-summary 的 mulligan；没有带调度记录的对局时整卡隐藏 -->
+          <div id="matches-mulligan" class="card stats-card matches-mulligan col-12 hidden">
+            <div class="card-tools">
+              <h2 data-i18n="matches.mulligan.title"></h2>
+              <label class="fb-field">
+                <span class="t-meta t-3" data-i18n="matches.mulligan.group"></span>
+                <select id="matches-mulligan-group"></select>
+              </label>
+            </div>
+            <p id="matches-mulligan-summary" class="hint"></p>
+            <div class="table-wrap">
+              <table id="matches-mulligan-table" class="table mulligan-stats-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="matches.mulligan.card"></th>
+                    <th class="num" data-i18n="matches.mulligan.offered"></th>
+                    <th class="num" data-i18n="matches.mulligan.keepRate"></th>
+                    <th class="num" data-i18n="matches.mulligan.keptWr"></th>
+                    <th class="num" data-i18n="matches.mulligan.replacedWr"></th>
+                    <th class="num" data-i18n="matches.mulligan.adviceAgree"></th>
+                  </tr>
+                </thead>
+                <tbody id="matches-mulligan-body"></tbody>
+              </table>
+            </div>
+            <p class="hint" data-i18n="matches.mulligan.note"></p>
+          </div>
           <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12 hidden">
             <h2 data-i18n="matches.bgTitle"></h2>
             <div id="matches-bg-overview" class="bg-overview metric-row"></div>
+            <!-- Duo 汇总（B3-11 分桶，WP-4B 补展示）与单人 / Duo 两条 MMR 曲线（F1-04） -->
+            <div id="matches-bg-duo" class="bg-duo-block hidden">
+              <h3 data-i18n="matches.bgDuoTitle"></h3>
+              <div id="matches-bg-duo-overview" class="bg-overview metric-row"></div>
+              <!-- IR-B-06：Duo 英雄表（前二率，Duo 以前二为胜） -->
+              <div class="table-wrap">
+                <table id="matches-bg-duo-heroes" class="table bg-heroes-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="matches.bgHero"></th>
+                      <th class="num" data-i18n="matches.bgGames"></th>
+                      <th class="num" data-i18n="matches.bgAvgPlace"></th>
+                      <th class="num" data-i18n="matches.bgTop2"></th>
+                      <th class="num" data-i18n="matches.bgTop1"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="matches-bg-duo-heroes-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div id="matches-bg-rating" class="bg-rating-block hidden">
+              <h3 data-i18n="matches.bgRatingTitle"></h3>
+              <div id="matches-bg-rating-solo" class="rank-chart hidden"></div>
+              <div id="matches-bg-rating-duo" class="rank-chart hidden"></div>
+            </div>
             <div class="table-wrap">
               <table id="matches-bg-heroes" class="table bg-heroes-table">
                 <thead>

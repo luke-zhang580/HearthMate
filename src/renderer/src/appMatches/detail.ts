@@ -9,6 +9,7 @@ import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
 import { icon, makeButton, setButtonIcon } from './ui.js';
+import { renderMatchMulligan } from './mulligan.js';
 
 /** 笔记保存提示三态（§5.5 / §4.1）：保存中 `i-loading` / 已保存 `i-ok-f` / 失败 `i-err-f` + role=alert */
 type NoteHintState = 'saving' | 'ok' | 'err' | 'none';
@@ -80,6 +81,10 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
     });
     td.append(coinLine);
   }
+
+  // 本局留牌对比（F1-02，WP-4B）：起手留 / 换 + 调度时的云端建议；旧记录没有就不占行
+  const mulligan = renderMatchMulligan(m.mulligan);
+  if (mulligan) td.append(mulligan);
 
   const timeline = renderMatchTimeline(m.timeline, recordKey);
   if (timeline) td.append(timeline);

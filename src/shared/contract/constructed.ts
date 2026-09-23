@@ -509,4 +509,8 @@ bgDuoGames?: number, bgDuoAvgPlace?: number, bgDuoTop1?: number,
 /**
  * Duo 以前二为胜
  */
-bgDuoTop2?: number, bgDuoRatingDelta?: number, };
+bgDuoTop2?: number, bgDuoRatingDelta?: number, 
+/**
+ * WP-4B（F1-04）：今日 Duo 名次墙，下标 0 = 第 1 名，长度 4；没有 Duo 局时缺省
+ */
+bgDuoPlaces?: Array<number>, };
