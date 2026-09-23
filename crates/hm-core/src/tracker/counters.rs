@@ -50,6 +50,15 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     }
 }
 
+/// 已打出牌里「施放」口径的计数：扣掉被反制的那部分（B2-15）。
+fn cast_count(
+    played: &IndexMap<String, i64>,
+    countered: &IndexMap<String, i64>,
+    count: impl Fn(&IndexMap<String, i64>) -> i64,
+) -> i64 {
+    (count(played) - count(countered)).max(0)
+}
+
 /// TS `cthunPiecesCount`。
 #[must_use]
 pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
@@ -371,14 +380,26 @@ impl Tracker {
             opp_imbue: opp_of(&cs.imbue),
             my_starship: my_of(&cs.starship_discount),
             opp_starship: opp_of(&cs.starship_discount),
-            my_secrets: count_played_with_mechanic(&cs.my_played, "SECRET", cards),
-            opp_secrets: count_played_with_mechanic(&cs.opp_played, "SECRET", cards),
-            my_holy: count_played_spell_school(&cs.my_played, "HOLY", cards),
-            opp_holy: count_played_spell_school(&cs.opp_played, "HOLY", cards),
+            my_secrets: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_with_mechanic(m, "SECRET", cards)
+            }),
+            opp_secrets: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_with_mechanic(m, "SECRET", cards)
+            }),
+            my_holy: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_spell_school(m, "HOLY", cards)
+            }),
+            opp_holy: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_spell_school(m, "HOLY", cards)
+            }),
             my_starship_pieces: self.starship_pieces(&|c| c == me),
             opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
-            my_spells_played: count_played_with_type(&cs.my_played, "SPELL", cards),
-            opp_spells_played: count_played_with_type(&cs.opp_played, "SPELL", cards),
+            my_spells_played: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_with_type(m, "SPELL", cards)
+            }),
+            opp_spells_played: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_with_type(m, "SPELL", cards)
+            }),
             my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
             opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),
             my_other_class: count_played_other_class(

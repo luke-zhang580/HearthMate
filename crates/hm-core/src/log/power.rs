@@ -100,6 +100,31 @@ const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 /// 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 `BLOCK_END`。
 const MAX_PLAY_STACK: usize = 64;
 
+/// `CLASS` 的两种写法（客户端认识的标签打名字，不认识的打数值）。
+const CLASS_ALIASES: [&str; 2] = ["CLASS", "199"];
+/// `SECRET_LOCKED` 的两种写法（HearthDb 2676）。
+const SECRET_LOCKED_ALIASES: [&str; 2] = ["SECRET_LOCKED", "2676"];
+/// 任务类标签：`QUEST`（462）/ `SIDE_QUEST`（1192，旧名 `SIDEQUEST`）/ `QUESTLINE`（1725）。
+const QUEST_TAG_ALIASES: [&str; 7] = [
+    "QUEST",
+    "462",
+    "SIDE_QUEST",
+    "SIDEQUEST",
+    "1192",
+    "QUESTLINE",
+    "1725",
+];
+
+/// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
+fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
+    Some(match tag {
+        "CLASS" | "199" => "CLASS",
+        "SECRET_LOCKED" | "2676" => "SECRET_LOCKED",
+        "COUNTER" | "340" => "COUNTER",
+        _ => return None,
+    })
+}
+
 /// 终态区：进入后实体不再回到对局（`SETASIDE` 不算，战棋阵容缓存会取回）。
 fn is_terminal_zone(zone: &str) -> bool {
     zone == "GRAVEYARD" || zone == "REMOVEDFROMGAME"
@@ -1283,12 +1308,28 @@ impl PowerLogParser {
                     target_entity_id: None,
                 });
                 // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
-                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）
-                if block_type == "TRIGGER"
-                    && actor.is_some_and(|id| self.tag_str(id, "ZONE") == "SECRET")
-                {
-                    for pz in &mut self.pending_play_zones {
-                        pz.secret_triggered_in_play = true;
+                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）。
+                // 只认「打出方的对手」的奥秘（A1-05）：任务 / 支线任务 / 任务线也住在 SECRET 区，
+                // 打出方自己的任务在自己的 PLAY 块里推进不是「奥秘响应了这次打出」。
+                if let Some(trigger_id) = actor.filter(|id| {
+                    block_type == "TRIGGER"
+                        && self.tag_str(*id, "ZONE") == "SECRET"
+                        && !self.is_quest_entity(*id)
+                }) {
+                    let trigger_ctrl = self.tag_int(trigger_id, "CONTROLLER");
+                    let play_ctrls: Vec<i64> = self
+                        .pending_play_zones
+                        .iter()
+                        .map(|pz| {
+                            pz.from_controller
+                                .unwrap_or_else(|| self.tag_int(pz.entity_id, "CONTROLLER"))
+                        })
+                        .collect();
+                    for (pz, play_ctrl) in self.pending_play_zones.iter_mut().zip(play_ctrls) {
+                        // 控制者未知（0）时按旧口径保守打标记：少排除不会错排
+                        if trigger_ctrl == 0 || play_ctrl == 0 || trigger_ctrl != play_ctrl {
+                            pz.secret_triggered_in_play = true;
+                        }
                     }
                 }
                 if block_type == "ATTACK" {
@@ -1628,6 +1669,11 @@ impl PowerLogParser {
         // 同时不在块内即时发出，防止收尾重放产生重复副作用。
         if self.pending_def_id == Some(id) && DEFERRED_COMBAT_TAGS.contains(tag) {
             self.pending_combat_tags.insert(tag.to_owned());
+            return;
+        }
+
+        // WP-1C：奥秘职业 / 锁定、反制等标签（名字与数值两种写法都认，统一成名字转发）
+        if self.forward_secret_and_counter_tag(id, tag, value) {
             return;
         }
 
@@ -2269,6 +2315,87 @@ impl PowerLogParser {
         };
         self.emit(ev);
         self.emit_counts();
+        if to == "SECRET" {
+            self.emit_secret_entry_tags(id);
+        }
+    }
+
+    /// 奥秘入区后补发它的 `CLASS` 与（已带锁时的）`SECRET_LOCKED`（B2-03 / B2-04）。
+    ///
+    /// 两者都写在 FULL_ENTITY 定义块里、先于延迟到块尾的 Zone 事件就位；跟在 Zone 之后发，
+    /// tracker 收到时奥秘已经在 `active_secrets` 里。
+    fn emit_secret_entry_tags(&mut self, id: i64) {
+        self.emit_secret_class(id);
+        if let Some(v) = self.tag_by_alias(id, &SECRET_LOCKED_ALIASES) {
+            if v != "0" {
+                let v = v.to_owned();
+                self.emit_named_entity_tag(id, "SECRET_LOCKED", &v);
+            }
+        }
+    }
+
+    /// SECRET 区实体的职业（`EntityTag { tag: "CLASS", value: CardClass 数值码 }`）。
+    fn emit_secret_class(&mut self, id: i64) {
+        let code = self
+            .tag_by_alias(id, &CLASS_ALIASES)
+            .and_then(crate::cards_db::card_class_code);
+        if let Some(code) = code {
+            self.emit_named_entity_tag(id, "CLASS", &code.to_string());
+        }
+    }
+
+    /// 以规范名转发实体标签（日志里可能是数值写法，tracker 只认名字）。
+    fn emit_named_entity_tag(&mut self, id: i64, name: &str, value: &str) {
+        let ev = PowerEvent::EntityTag {
+            entity_id: id,
+            controller: self.tag_int(id, "CONTROLLER"),
+            card_id: self.card_id_of(id),
+            tag: name.to_owned(),
+            value: int_or_zero(value),
+            card_type: self.tag_opt(id, "CARDTYPE"),
+            zone: self.tag_opt(id, "ZONE"),
+        };
+        self.emit(ev);
+    }
+
+    /// 同一标签的名字 / 数值两种写法里，实体上实际存着的那个值。
+    fn tag_by_alias(&self, id: i64, aliases: &[&str]) -> Option<&str> {
+        aliases.iter().find_map(|a| self.tag_of(id, a))
+    }
+
+    /// 实体是任务 / 支线任务 / 任务线（它们也住在 SECRET 区，A1-05）。
+    fn is_quest_entity(&self, id: i64) -> bool {
+        QUEST_TAG_ALIASES
+            .iter()
+            .any(|a| self.tag_of(id, a).is_some_and(|v| v != "0"))
+    }
+
+    /// WP-1C 新转发的标签；认领了（无论是否发出事件）返回 `true`。
+    ///
+    /// | 标签 | 转发 | 用途 |
+    /// | --- | --- | --- |
+    /// | `CLASS`（199） | SECRET 区实体的块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池（B2-03） |
+    /// | `SECRET_LOCKED`（2676） | 块外变更 | 锁定期间不排除（B2-04） |
+    /// | `COUNTER`（340） | 块外变更 | 被反制的法术不计法术类计数（B2-15） |
+    fn forward_secret_and_counter_tag(&mut self, id: i64, tag: &str, value: &str) -> bool {
+        let Some(name) = wp1c_tag_name(tag) else {
+            return false;
+        };
+        let in_def = self.pending_def_id == Some(id);
+        match name {
+            "CLASS" => {
+                if !in_def && self.tag_of(id, "ZONE") == Some("SECRET") {
+                    self.emit_secret_class(id);
+                }
+            }
+            _ => {
+                // SECRET_LOCKED / COUNTER
+                if !in_def {
+                    self.emit_named_entity_tag(id, name, value);
+                }
+            }
+        }
+        true
     }
 
     /// `BLOCK_END`：发出最近一条挂起的打出区移动（LIFO，与嵌套 PLAY 块的结束顺序一致）。

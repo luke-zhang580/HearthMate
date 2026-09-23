@@ -12,4 +12,10 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 当前：无金标变动（EN-13a / EN-13b 未改任何金标文件）。
+# 本轮：WP-1C 奥秘助手（B2-05、B2-11）
+# B2-05：竞技场 / 地下竞技场的卡组奥秘改用本赛季竞技场池（deckExtras 两份夹具里 DALARAN 的奥秘不再是候选）
+changed+removed:secrets.candidates
+# B2-11：Shenanigans（YOP_017）条件加 actorTurn——条件矩阵与 CARD_DRAWN 排除表的 drawn-4 一格
+rules changed:conditions[*].rule
+rules changed:conditions[*].results
+rules changed:eliminations[*].byCtx
