@@ -590,6 +590,19 @@ impl MetaStatsDb {
             .or_else(|| self.cards.get(card_id))
     }
 
+    /// 按 cardId 查逐指标来源（归一化口径同 [`MetaStatsDb::get`]；WP-4B 调度建议快照用：
+    /// 跨原型聚合只对云端来源的留牌率降级）。
+    #[must_use]
+    pub fn sources_of(&self, card_id: &str) -> Option<MetaCardSources> {
+        if card_id.is_empty() {
+            return None;
+        }
+        self.metric_sources
+            .get(crate::archetypes::normalize_card_id(card_id))
+            .or_else(|| self.metric_sources.get(card_id))
+            .copied()
+    }
+
     /// 无有效条目时为 `true`（功能应隐藏）。
     #[must_use]
     pub fn is_empty(&self) -> bool {

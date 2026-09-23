@@ -600,6 +600,11 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             );
             enrich_match_from_sidecar(&mut rec, rating, m.rank_detail.as_ref());
         }
+        // WP-4B（F1-02）：调度建议快照（起手逐张的「建议留 / 换」）；追赶重放的旧对局
+        // 不叠「此刻」的 meta（此刻的卡组 / 切片不是那一局的，同上面的侧车口径）
+        if !*catchup {
+            stores.attach_mulligan_advice(&mut rec);
+        }
         match serde_json::to_value(&rec) {
             Ok(v) => {
                 let landed = stores.on_match(&v, *catchup);
