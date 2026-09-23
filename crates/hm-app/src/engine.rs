@@ -154,6 +154,34 @@ pub fn push_arena_event_bounded(
     dropped
 }
 
+/// 战绩入投递队列（A1-02）。
+///
+/// 追赶失败后整段重放（[`Engine::restart_power_catchup`]）会把首轮已投、还没被定时 drain
+/// 带走的同一局再投一次：追赶投出的记录若与队列里一条**追赶**记录 `sourceKey` 相同，
+/// 原位替换而不是追加（重放那条与首轮逐位同构，替换只是去掉重复）。实时记录与没有
+/// `sourceKey` 的记录照旧追加；满 [`MATCH_QUEUE_MAX`] 丢最旧的。
+pub fn push_match_deduped(
+    queue: &mut Vec<(MatchRecord, bool)>,
+    record: MatchRecord,
+    catchup: bool,
+) {
+    if catchup {
+        if let Some(key) = record.source_key.as_deref().filter(|k| !k.is_empty()) {
+            if let Some(slot) = queue
+                .iter_mut()
+                .find(|(r, c)| *c && r.source_key.as_deref() == Some(key))
+            {
+                *slot = (record, catchup);
+                return;
+            }
+        }
+    }
+    if queue.len() >= MATCH_QUEUE_MAX {
+        queue.remove(0);
+    }
+    queue.push((record, catchup));
+}
+
 /// 奥秘候选池预热的职业表（[`Engine::preheat_secret_pools`]）。
 ///
 /// 十一个可选职业各一遍；中立没有奥秘，不进表。多出来的职业（真有奥秘的只有四五个）
@@ -276,7 +304,7 @@ fn lock_keep<'a, T>(m: &'a Mutex<T>, what: &str) -> MutexGuard<'a, T> {
 
 /// `Decks.log` 解析器与 `Tracker::decks` 的桥。
 ///
-/// 解析器归 [`Engine`]（`reset_parsers` / 换会话要清它），`Tracker` 又要读它的两个候选
+/// 解析器归 [`Engine`]（截断 / 换会话要清它），`Tracker` 又要读它的两个候选
 /// ——TS 里两者本就是同一个对象，Rust 侧靠 `Arc<Mutex<_>>` 共享。
 ///
 /// 五个方法**全部直通 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
@@ -350,6 +378,8 @@ pub struct Engine {
     /// （`data/rules` 六份 JSON 共 124 KiB，解析后的只读表多一份可接受）。
     rules: Arc<RuleSet>,
     arena: ArenaLogParser,
+    /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
+    local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
     cards: Arc<hm_data::cards::CardsDb>,
     cards_locale: String,
@@ -367,6 +397,8 @@ pub struct Engine {
     arena_events: VecDeque<(ArenaEvent, bool)>,
     /// 队列触顶后整份丢弃的事件数（降级标记，进 `hs.logIngestError`）。
     arena_dropped: usize,
+    /// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13，进 `hs.logIngestError`）。
+    power_silence: tail::PowerSilenceMonitor,
     /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
@@ -378,6 +410,23 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+}
+
+/// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TruncationResets {
+    pub power: bool,
+    pub loading: bool,
+    pub decks: bool,
+    pub arena: bool,
+}
+
+impl TruncationResets {
+    /// 有任一文件被截断。
+    #[must_use]
+    pub fn any(self) -> bool {
+        self.power || self.loading || self.decks || self.arena
+    }
 }
 
 /// 引擎一拍的产出（[`Engine::drain`]）。投进数据层的那一步是
@@ -449,6 +498,20 @@ impl Engine {
     ///   逐份留痕进日志——**不 panic，也不用半份表**。
     #[must_use]
     pub fn new(cards: Arc<hm_data::cards::CardsDb>, locale: &str, rules_dir: &Path) -> Self {
+        Self::with_local_tz(cards, locale, rules_dir, hm_data::clock::LocalTz::System)
+    }
+
+    /// 同 [`Engine::new`]，但本地时区由调用方给出（A1-06 / B1-14：测试注入 `LocalTz::Fixed`）。
+    ///
+    /// 这一份偏移贯穿 Tracker、竞技场解析器，并经 [`Engine::local_offset`] 交给
+    /// `watcher`（tail 归并 / 追赶交错的墙钟帧换算），保证三处同源。
+    #[must_use]
+    pub fn with_local_tz(
+        cards: Arc<hm_data::cards::CardsDb>,
+        locale: &str,
+        rules_dir: &Path,
+        tz: hm_data::clock::LocalTz,
+    ) -> Self {
         let signals = Arc::new(Signals::default());
         let decks = Arc::new(Mutex::new(DecksLogParser::new()));
         let deck_block_sink = Arc::new(Mutex::new(Vec::new()));
@@ -484,7 +547,7 @@ impl Engine {
         let mut tracker = tracker;
         // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
         // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
-        let local_offset = hm_data::clock::LocalTz::System.local_offset();
+        let local_offset = tz.local_offset();
         tracker.local_offset = local_offset.clone();
         // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
         tracker.log_anchor = Box::new(move |_key| *lock_keep(&anchor_read, "Power.log 锚点"));
@@ -492,12 +555,9 @@ impl Engine {
             change_sig.changed.store(true, Ordering::Release);
         });
         tracker.on_match = Box::new(move |record, catchup| {
-            // 待落库战绩：中毒时原样保留，丢了就是丢战绩
+            // 待落库战绩：中毒时原样保留，丢了就是丢战绩；按 sourceKey 去重（A1-02）
             let mut q = lock_keep(&match_sig.matches, "待落库战绩队列");
-            if q.len() >= MATCH_QUEUE_MAX {
-                q.remove(0);
-            }
-            q.push((record, catchup));
+            push_match_deduped(&mut q, record, catchup);
         });
 
         let engine = Engine {
@@ -506,7 +566,8 @@ impl Engine {
             decks,
             deck_block_sink,
             rules,
-            arena: ArenaLogParser::new().with_local_offset(local_offset),
+            arena: ArenaLogParser::new().with_local_offset(local_offset.clone()),
+            local_offset,
             loading: LoadingScreenParser::new(),
             cards,
             cards_locale: locale.to_string(),
@@ -517,6 +578,7 @@ impl Engine {
             mem_arena_deck: None,
             arena_events: VecDeque::new(),
             arena_dropped: 0,
+            power_silence: tail::PowerSilenceMonitor::default(),
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
@@ -586,6 +648,13 @@ impl Engine {
         self.tracker.archetypes = Some(archetypes);
     }
 
+    /// 本地偏移：watcher 的 tail 归并与追赶交错用它把 mtime 锚点换进墙钟帧（CR-03），
+    /// 与 Tracker / 竞技场解析器同一份（A1-06 / B1-14）。
+    #[must_use]
+    pub fn local_offset(&self) -> &hm_core::log::time::LocalOffset {
+        &self.local_offset
+    }
+
     /// 共享卡库句柄（命令层用）。
     #[must_use]
     pub fn cards(&self) -> Arc<hm_data::cards::CardsDb> {
@@ -635,8 +704,14 @@ impl Engine {
                 p.handle_line_into(line, &mut events);
             }
         }
+        self.power_silence.on_power(lines.len(), events.len());
         self.tracker.feed_power_events(&events, catchup, false);
         self.arm_timers();
+    }
+
+    /// watcher 预扫回放区间得出的追赶起始日（B1-08 / A1-01 ②）；在首批追赶行之前调。
+    pub fn set_catchup_day_hint(&mut self, hint: Option<hm_core::log::time::CatchupDayHint>) {
+        self.tracker.set_catchup_day_hint(hint);
     }
 
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
@@ -677,6 +752,8 @@ impl Engine {
         let mut changed = false;
         for line in lines {
             if let Some(scene) = self.loading.handle_line(line) {
+                self.power_silence
+                    .on_scene(Some(scene.as_str()), hm_data::clock::system_now_ms());
                 self.tracker.on_scene(Some(scene));
                 changed = true;
             }
@@ -722,16 +799,46 @@ impl Engine {
             p.reset_spectating();
         }
         self.loading.reset();
+        self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
         self.tracker.reset_session(key);
     }
 
-    /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
-    pub fn reset_parsers(&mut self) {
+    /// 冷启动 Power 追赶回放中途读失败、下一拍整段重放之前（A1-02）：
+    /// 清 Power / Decks 解析器（Decks 行由 watcher 整份放回、重放时再喂），并作废 Tracker 的
+    /// 追赶状态（[`Tracker::restart_power_catchup`]）。首轮已投、未落库的同一局在投递队列里
+    /// 按 `sourceKey` 去重（[`push_match_deduped`]）；已落库的由 `append_unique` 合并——
+    /// 两者都要求重放出的 ts 与首轮一致，这正是清游标的目的。
+    pub fn restart_power_catchup(&mut self) {
         lock_power(&self.power).reset();
         lock_decks(&self.decks).reset();
-        self.loading.reset();
+        self.tracker.restart_power_catchup();
+        self.arm_timers();
+    }
+
+    /// 文件被截断（炉石重开了同名文件）：只重置**被截断的那个**文件的解析器（B1-06）。
+    ///
+    /// Power.log 截断视同新会话（解析器与 Tracker 一起按同一会话键重建）；其余各清各的——
+    /// 旧实现任一文件截断就清掉三个解析器，Decks / Arena 被外部工具截断时本局余下的
+    /// Power 行全被忽略。
+    pub fn apply_truncation(&mut self, resets: TruncationResets) {
+        if resets.power {
+            lock_power(&self.power).reset();
+            let key = self.tracker.log_session_key.clone();
+            self.tracker.reset_session(&key);
+        }
+        if resets.decks {
+            lock_decks(&self.decks).reset();
+        }
+        if resets.loading {
+            self.loading.reset();
+        }
+        if resets.arena {
+            self.arena.reset();
+            self.arena_draft_mode = None;
+        }
+        self.arm_timers();
     }
 
     /// 锁外读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
@@ -872,11 +979,22 @@ impl Engine {
 
     /* ────────────────────── hs 段的数据源 ────────────────────── */
 
-    /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要）。
+    /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要 + GAMEPLAY 无事件 + 竞技场积压）。
     #[must_use]
     pub fn log_ingest_error(&self) -> Option<String> {
+        self.log_ingest_error_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::log_ingest_error`] 的可测版本（`now` 由调用方给）。
+    #[must_use]
+    pub fn log_ingest_error_at(&self, now: i64) -> Option<String> {
         let report = lock_power(&self.power).parse_error_report();
-        let text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
+        let mut text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
+        // B1-13：LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
+        if let Some(lines) = self.power_silence.alert(now) {
+            let note = tail::power_silence_text(lines);
+            text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
+        }
         if self.arena_dropped == 0 {
             return text;
         }
@@ -1289,7 +1407,10 @@ mod tests {
     fn poisoned_decks_parser_lock_recovers() {
         let mut e = engine();
         poison(&e.decks);
-        e.reset_parsers();
+        e.apply_truncation(TruncationResets {
+            decks: true,
+            ..TruncationResets::default()
+        });
         assert!(!e.decks.is_poisoned());
         poison(&e.deck_block_sink);
         e.feed_decks(&["D 10:00:00.0000000 Decks.Note() - noise".to_string()]);
@@ -1374,6 +1495,178 @@ mod tests {
             e.tracker().cs.game.result.is_none(),
             "中间那次离场必须触发清场"
         );
+    }
+
+    /// A1-02：追赶首轮投出的战绩还在投递队列里（定时 drain 还没带走）时回放读失败、整段重放：
+    /// `restart_power_catchup` 之后同一局只留一条，ts 与首轮逐位相同（本地 21:41:38.948）。
+    /// 旧行为只清解析器：Tracker 的日期游标停在失败点 22:40，重放出的同一局 ts 被钳过去，
+    /// 队列里两条、落库走碰撞键复制。
+    #[test]
+    fn catchup_retry_requeues_the_same_record_once() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let mut lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        for l in [
+            "D 22:30:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+            "D 22:30:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            "D 22:30:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+            "D 22:40:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=3",
+        ] {
+            lines.push(l.to_string());
+        }
+        let mut e = engine();
+        // 墙钟帧 2026-09-10 00:00；系统时区不定，期望值经引擎自己的偏移换回 epoch
+        const WALL_0910: i64 = 1_788_998_400_000;
+        let tz = e.tracker().local_offset.clone();
+        let mtime = tz.from_wall(WALL_0910 + (22 * 60 + 41) * 60_000);
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            mtime,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        let feed_all = |e: &mut Engine| {
+            for chunk in lines.chunks(500) {
+                e.feed_power(chunk, true);
+            }
+        };
+        feed_all(&mut e);
+        e.restart_power_catchup();
+        feed_all(&mut e);
+        e.finish_power_catchup();
+        let matches = e.take_matches();
+        assert_eq!(matches.len(), 1, "同一局只留一条：{matches:?}");
+        assert!(matches[0].1, "追赶记录");
+        assert_eq!(
+            matches[0].0.ts,
+            tz.from_wall(WALL_0910 + ((21 * 60 + 41) * 60 + 38) * 1000 + 948),
+            "重放 ts 与首轮一致（未被失败点水位钳住）"
+        );
+    }
+
+    /// 队列去重只认「追赶 × 同 sourceKey」：实时记录与无 sourceKey 的记录照旧追加。
+    #[test]
+    fn match_queue_dedupes_only_catchup_records_with_source_key() {
+        use hm_core::types::MatchRecord;
+        let rec = |key: Option<&str>, ts: i64| MatchRecord {
+            source_key: key.map(str::to_owned),
+            ts,
+            ..MatchRecord::default()
+        };
+        let mut q = Vec::new();
+        super::push_match_deduped(&mut q, rec(Some("k"), 1), true);
+        super::push_match_deduped(&mut q, rec(Some("k"), 2), true);
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].0.ts, 2, "原位替换成重放那条");
+        super::push_match_deduped(&mut q, rec(Some("k"), 3), false);
+        super::push_match_deduped(&mut q, rec(None, 4), true);
+        super::push_match_deduped(&mut q, rec(None, 5), true);
+        assert_eq!(q.len(), 4);
+    }
+
+    /// B1-06：对局中 Decks.log / Arena.log 被截断重建，只清它们自己的解析器；
+    /// Power 解析器照常跑完这局（旧实现三个解析器全清：`running = false`，余下行全被忽略，
+    /// 本局不记录、悬浮层停住）。
+    #[test]
+    fn decks_truncation_mid_game_keeps_power_running() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let mut e = engine();
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            0,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        let half = lines.len() / 2;
+        e.feed_power(&lines[..half], false);
+        assert!(e.tracker().cs.game.in_game, "对局进行中");
+        e.apply_truncation(super::TruncationResets {
+            decks: true,
+            arena: true,
+            ..super::TruncationResets::default()
+        });
+        e.feed_power(&lines[half..], false);
+        assert_eq!(
+            e.tracker().cs.game.result.as_deref(),
+            Some("WON"),
+            "本局照常结算"
+        );
+        assert_eq!(e.take_matches().len(), 1, "照常出战绩");
+
+        // 对照：Power.log 自己被截断 = 新会话，在途对局作废
+        let mut f = engine();
+        f.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            0,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        f.feed_power(&lines[..half], false);
+        f.apply_truncation(super::TruncationResets {
+            power: true,
+            ..super::TruncationResets::default()
+        });
+        assert!(!f.tracker().cs.game.in_game);
+        f.feed_power(&lines[half..], false);
+        assert!(f.take_matches().is_empty(), "截断后的半局不记");
+    }
+
+    /// B1-13：两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
+    #[test]
+    fn log_format_drift_surfaces_in_ingest_error() {
+        let now = hm_data::clock::system_now_ms();
+        // ① 结构前缀命中、正则失配的行超阈值
+        let mut e = engine();
+        let mut lines = vec![
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME".to_string(),
+            "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1"
+                .to_string(),
+        ];
+        for i in 0..hm_core::log::power::PARSE_ERROR_ALERT_THRESHOLD {
+            lines.push(format!(
+                "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}"
+            ));
+        }
+        assert!(e.log_ingest_error_at(now).is_none());
+        e.feed_power(&lines, false);
+        let text = e
+            .log_ingest_error_at(now)
+            .expect("解析异常进 logIngestError");
+        assert!(text.contains("parse errors this game"), "{text}");
+
+        // ② GAMEPLAY 里 Power 有行无事件满 60 s（前缀整个改掉，结构计数也数不到）
+        let mut f = engine();
+        f.feed_loading(&[
+            "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY"
+                .to_string(),
+        ]);
+        let renamed: Vec<String> = (0..hm_core::log::tail::POWER_SILENCE_MIN_LINES)
+            .map(|i| format!("D 10:00:01.0000000 GameState.PrintPowerV2() - TAG_CHANGE value={i}"))
+            .collect();
+        f.feed_power(&renamed, false);
+        assert!(f.log_ingest_error_at(now).is_none(), "未满 60 s 不报");
+        let later = hm_data::clock::system_now_ms() + hm_core::log::tail::POWER_SILENCE_ALERT_MS;
+        let text = f
+            .log_ingest_error_at(later)
+            .expect("GAMEPLAY 无事件进 logIngestError");
+        assert!(text.contains("produced no events"), "{text}");
+        // 离场后清零
+        f.feed_loading(&[
+            "D 10:05:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
+                .to_string(),
+        ]);
+        assert!(f.log_ingest_error_at(later).is_none());
     }
 
     #[test]

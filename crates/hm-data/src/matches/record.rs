@@ -421,10 +421,36 @@ fn compatible<T: PartialEq>(left: Option<&T>, right: Option<&T>) -> bool {
     }
 }
 
-/// 同一局的稳定来源判定（TS `sameStableSourceMatch`）。
+/// 同一局判定的时刻容差（TS `sameStableSourceMatch` 的 30 s）。
+const SAME_MATCH_TS_TOLERANCE_MS: i64 = 30_000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// 两条记录的 `ts` 是否可视为同一局。
+///
+/// 常规口径 ±30 s。A1-01 ③ 兜底：`sourceKey` **完全相同**（不是碰撞族的分流键）时再容忍
+/// 24 h 整数倍的偏差（±30 s）——sourceKey 含会话键与 100 ns 精度的行时刻，跨日撞键实际
+/// 不可能；而冷启动追赶的日期游标一旦推错日（会话跨多日、窗口从中途起放），同一局就会
+/// 差整日，按 30 s 判就每次重启复制一条。
+fn same_match_ts(left: &MatchRecord, right: &MatchRecord) -> bool {
+    let diff = (left.ts - right.ts).abs();
+    if diff <= SAME_MATCH_TS_TOLERANCE_MS {
+        return true;
+    }
+    let same_key = matches!(
+        (left.source_key.as_deref(), right.source_key.as_deref()),
+        (Some(a), Some(b)) if !a.is_empty() && a == b
+    );
+    if !same_key {
+        return false;
+    }
+    let rem = diff % DAY_MS;
+    rem <= SAME_MATCH_TS_TOLERANCE_MS || DAY_MS - rem <= SAME_MATCH_TS_TOLERANCE_MS
+}
+
+/// 同一局的稳定来源判定（TS `sameStableSourceMatch`；ts 容差另见 [`same_match_ts`]）。
 #[must_use]
 pub fn same_stable_source_match(left: &MatchRecord, right: &MatchRecord) -> bool {
-    (left.ts - right.ts).abs() <= 30_000
+    same_match_ts(left, right)
         && left.result == right.result
         && left.turns == right.turns
         && compatible(left.game_type.as_ref(), right.game_type.as_ref())

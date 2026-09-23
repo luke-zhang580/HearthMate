@@ -331,8 +331,11 @@ pub struct Tracker {
     pub log_session_key: String,
     /// catchup 行的日期锚（Power.log mtime）。
     pub log_session_anchor_ts: i64,
-    /// 追赶期跨日推进的日期游标（L7）。
+    /// 追赶期跨日推进的日期游标（L7）。**墙钟帧**（B1-07）。
     pub log_day_cursor: LogDayCursor,
+    /// watcher 预扫回放区间得出的「文件尾锚定」首行日期（B1-08）；`None` = 没有预扫。
+    /// 只在游标初始化时读，且只把首行往后挪（与竞技场 P2-13 同口径）。
+    pub catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
     game_start_log_ts: Option<i64>,
     /// 本局由合成 gameStart（崩溃重连）开始（L-28）。
     synthesized_bind: bool,
@@ -358,6 +361,8 @@ pub struct Tracker {
     match_recorded: bool,
     /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**。
     pub used_queue_seq: i64,
+    /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
+    catchup_used_queue_seq_base: i64,
     /// 对局结束后自动清空残留的延迟（由宿主计时）。
     pub post_game_clear_ms: i64,
     /// 日志根目录瞬时不可读时的解绑宽限（L-22；由宿主计时）。
@@ -415,6 +420,7 @@ impl Tracker {
             log_session_key: String::new(),
             log_session_anchor_ts: 0,
             log_day_cursor: LogDayCursor::new(),
+            catchup_day_hint: None,
             game_start_log_ts: None,
             synthesized_bind: false,
             bg_sim_pro_seq: 0,
@@ -431,6 +437,7 @@ impl Tracker {
             game_start_wall: 0,
             match_recorded: false,
             used_queue_seq: 0,
+            catchup_used_queue_seq_base: 0,
             post_game_clear_ms: 10_000,
             detach_grace_ms: 3_000,
             arena_discover_ids: None,
@@ -510,6 +517,10 @@ impl Tracker {
     pub fn feed_power_events(&mut self, events: &[PowerEvent], catchup: bool, catchup_final: bool) {
         if catchup {
             self.refresh_log_anchor();
+            if !self.catchup_active {
+                // 本轮追赶的起点：失败重放时排队卡组序号回到这里（A1-02）
+                self.catchup_used_queue_seq_base = self.used_queue_seq;
+            }
             self.catchup_active = true;
         }
         self.catchup = catchup;
@@ -527,6 +538,21 @@ impl Tracker {
             return;
         }
         self.fire_change();
+    }
+
+    /// 冷启动追赶回放中途失败、下一拍要从回放起点**整段重放**之前调（A1-02，CR-07 的另一半）。
+    ///
+    /// 宿主已把解析器清掉；这里把 Tracker 自己的追赶状态一起作废，让重放与首轮逐位同构：
+    /// 日期游标（单调水位停在失败点，不清的话重放出的同一局 ts 被钳到失败点 → 与首轮
+    /// 不同 → 落库走碰撞键复制战绩）、预扫起始日（重试会重新预扫）、在途对局（重放会从
+    /// `CREATE_GAME` 重新开局）、以及本轮追赶里消费掉的排队卡组序号（否则重放时同一局
+    /// 绑不上同一副卡组）。场景（LoadingScreen 追赶先于 Power 喂完）保持不动。
+    pub fn restart_power_catchup(&mut self) {
+        self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
+        self.catchup_active = false;
+        self.used_queue_seq = self.catchup_used_queue_seq_base;
+        self.clear_after_game(ClearReason::Session);
     }
 
     /// LogWatcher 分块回放完整结束后才允许清理（TS `finishPowerCatchup`）。
@@ -609,6 +635,7 @@ impl Tracker {
         // 会话切换会作废在途追赶：标志不得留在 true
         self.catchup_active = false;
         self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
         // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
         self.log_session_anchor_ts = 0;
         self.decks.reset();

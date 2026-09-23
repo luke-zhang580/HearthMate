@@ -90,6 +90,21 @@ const UNKNOWN_PLAYER: &str = "UNKNOWN HUMAN PLAYER";
 
 /// 单局内 `handle_line` 吞掉的异常达到该数即视为摄入故障，经 `parse_error_report` 透出到状态页。
 pub const PARSE_ERROR_ALERT_THRESHOLD: u32 = 10;
+
+/// `handle_power` 里按前缀分流的结构行：前缀命中而内层正则失配 = 行格式变了（B1-13）。
+const STRUCTURAL_POWER_PREFIXES: [&str; 11] = [
+    "tag=",
+    "GameEntity",
+    "Player ",
+    "FULL_ENTITY - Creating",
+    "FULL_ENTITY - Updating",
+    "SHOW_ENTITY",
+    "CHANGE_ENTITY",
+    "TRANSFORMING_ENTITY",
+    "HIDE_ENTITY",
+    "TAG_CHANGE",
+    "BLOCK_START",
+];
 /// 局内实体表软上限：超过后在顶层 `BLOCK_END` 回收已进终态区的实体。
 const ENTITY_SOFT_CAP: usize = 3000;
 /// 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成）。
@@ -430,6 +445,8 @@ pub struct PowerLogParser {
     pending_discover: Option<PendingDiscover>,
     parse_error_count: u32,
     last_parse_error: String,
+    /// 「无法识别行」的累计数（不随局清零，诊断用）。
+    malformed_total: u64,
     dispatch_error_count: u32,
     last_dispatch_error: String,
     /// 本行累积的事件（TS 的 `onEvent` 回调出口）。
@@ -459,6 +476,7 @@ impl PowerLogParser {
 
     /// 本局解析异常摘要：畸形行超过阈值才给出（正常日志偶发畸形行不打扰）。
     ///
+    /// 畸形行的 Rust 口径见 [`PowerLogParser::note_malformed`]（B1-13）。
     /// TS 还统计「下游派发抛异常」（`dispatchErrorCount`）。Rust 没有回调出口，
     /// 下游异常回流不进解析器，该计数恒为 0；分支保留以对齐文案形状。
     #[must_use]
@@ -527,6 +545,22 @@ impl PowerLogParser {
         self.out.push(ev);
     }
 
+    /// 记一行「无法识别」（B1-13）：TS 靠 `handleLine` 捕获异常计数，Rust 解析器不抛异常，
+    /// 改为在「已知前缀命中、结构正则失配」处计数——客户端改版微调行格式时，这正是
+    /// 解析器静默丢行的地方。超 [`PARSE_ERROR_ALERT_THRESHOLD`] 进 `hs.logIngestError`。
+    fn note_malformed(&mut self, what: &str, line: &str) {
+        self.parse_error_count = self.parse_error_count.saturating_add(1);
+        self.malformed_total = self.malformed_total.saturating_add(1);
+        let snippet: String = line.chars().take(80).collect();
+        self.last_parse_error = format!("{what}: {snippet}");
+    }
+
+    /// 自解析器建立以来的「无法识别行」总数（诊断 / 测试用；本局计数随 `reset_game` 清零）。
+    #[must_use]
+    pub fn malformed_lines_total(&self) -> u64 {
+        self.malformed_total
+    }
+
     /* -------------------------------------------------- 行分流 */
 
     fn dispatch_line(&mut self, raw: &str) {
@@ -536,11 +570,15 @@ impl PowerLogParser {
             return;
         };
 
-        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信
+        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信。
+        // token 按 HearthSim hslog（B1-02）：`Begin Spectating 1st/2nd player` /
+        // `Start Spectator Game` 进入，`End Spectator Mode` 退出；`End Spectator Game` 只是
+        // 单局结束——连看同一好友时下一局只打 `Start Spectator Game`，按子串把它当退出会让
+        // 第 2 局起的被观战对局落成自己的战绩
         if rest.starts_with("====") {
-            if rest.contains("Begin Spectat") {
+            if rest.contains("Begin Spectat") || rest.contains("Start Spectator") {
                 self.spectating = true;
-            } else if rest.contains("End Spectator") {
+            } else if rest.contains("End Spectator Mode") {
                 self.spectating = false;
             }
             return;
@@ -551,6 +589,8 @@ impl PowerLogParser {
             if let Some(caps) = RE_POWER.captures(rest) {
                 let payload = caps.get(1).map_or("", |m| m.as_str());
                 self.handle_power(payload, Some(log_time));
+            } else {
+                self.note_malformed("unrecognized DebugPrintPower line", rest);
             }
             return;
         }
@@ -562,6 +602,8 @@ impl PowerLogParser {
             if let Some(caps) = RE_GAME_INFO.captures(rest) {
                 let t = caps.get(1).map_or("", |m| m.as_str()).trim().to_owned();
                 self.handle_game_info(&t);
+            } else {
+                self.note_malformed("unrecognized DebugPrintGame line", rest);
             }
             return;
         }
@@ -1402,6 +1444,10 @@ impl PowerLogParser {
             self.pending_joust_infos = 0;
         }
 
+        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
+        if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
+            self.note_malformed("unrecognized power line", t);
+        }
         // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
     }
@@ -2588,7 +2634,7 @@ impl PowerLogParser {
 
 #[cfg(test)]
 mod tests {
-    use super::{entity_is_hero, js_parse_int, PowerLogParser};
+    use super::{entity_is_hero, js_parse_int, PowerLogParser, PARSE_ERROR_ALERT_THRESHOLD};
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
@@ -2715,6 +2761,144 @@ mod tests {
             })
             .expect("应发 GameOver");
         assert_eq!(over, (false, Some(true)), "观战局不得记战绩");
+    }
+
+    /// 一局「本地玩家由玩家名解析」的对局（战绩门槛只剩观战标志）。
+    fn named_local_game(t: &str) -> Vec<String> {
+        [
+            "GameState.DebugPrintPower() - CREATE_GAME",
+            "GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+            "GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintGame() - GameType=GT_VS_FRIEND",
+            "GameState.DebugPrintGame() - PlayerID=1, PlayerName=Friend#123",
+            "GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=Friend#123 tag=PLAYSTATE value=WON",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE",
+        ]
+        .iter()
+        .map(|l| format!("D {t} {l}"))
+        .collect()
+    }
+
+    fn game_over_gate(events: &[PowerEvent]) -> Option<(bool, Option<bool>)> {
+        events.iter().find_map(|e| match e {
+            PowerEvent::GameOver {
+                local_resolved,
+                spectated,
+                ..
+            } => Some((*local_resolved, *spectated)),
+            _ => None,
+        })
+    }
+
+    fn feed_owned(p: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        feed(p, &refs)
+    }
+
+    /// B1-02：连看同一好友两局。首局前 `Begin Spectating 1st player`，局间
+    /// `End Spectator Game` → `Start Spectator Game`：第 2 局仍是观战，不得记成自己的战绩。
+    /// 旧实现按子串把 `End Spectator Game` 当退出、又不认 `Start Spectator Game`，
+    /// 第 2 局 `local_resolved = true`（玩家名解析出了「本地」= 被观战者）。
+    #[test]
+    fn consecutive_spectated_games_stay_spectated() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &["D 09:59:59.0000000 ================== Begin Spectating 1st player =================="],
+        );
+        let first = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&first), Some((false, Some(true))));
+        p.reset();
+        feed(
+            &mut p,
+            &[
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+                "D 10:10:05.0000000 ================== Start Spectator Game ==================",
+            ],
+        );
+        let second = feed_owned(&mut p, &named_local_game("10:11:00.0000000"));
+        assert_eq!(
+            game_over_gate(&second),
+            Some((false, Some(true))),
+            "连看第 2 局不得记成自己的战绩"
+        );
+        // 只有单局结束、没有 Start 的形态也一样：会话级观战标志不因单局结束而清
+        let mut q = PowerLogParser::new();
+        feed(
+            &mut q,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 2nd player ==================",
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+            ],
+        );
+        let third = feed_owned(&mut q, &named_local_game("10:11:00.0000000"));
+        assert_eq!(game_over_gate(&third), Some((false, Some(true))));
+    }
+
+    /// B1-02 对照：`End Spectator Mode` 才是退出观战，此后自己的对局照常记。
+    #[test]
+    fn end_spectator_mode_leaves_spectating() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &[
+                "D 09:00:00.0000000 ================== Start Spectator Game ==================",
+                "D 09:30:00.0000000 ================== End Spectator Mode ==================",
+            ],
+        );
+        let own = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&own), Some((true, None)));
+    }
+
+    /// B1-13：前缀命中、结构正则失配的行计数；本局超阈值给出摘要，`reset` 清零。
+    /// 旧实现全文件无自增，这条诊断整条失效（客户端改版后记牌器不动、状态页全绿）。
+    #[test]
+    fn malformed_structural_lines_are_counted() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &[
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            ],
+        );
+        // 改版后 TAG_CHANGE 换了分隔写法：前缀还在，正则认不出
+        let drifted: Vec<String> = (0..PARSE_ERROR_ALERT_THRESHOLD)
+            .map(|i| {
+                format!(
+                    "D 10:00:0{}.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}",
+                    i % 10
+                )
+            })
+            .collect();
+        for (i, l) in drifted.iter().enumerate() {
+            p.handle_line(l);
+            if i + 1 < PARSE_ERROR_ALERT_THRESHOLD as usize {
+                assert!(p.parse_error_report().is_none(), "阈值以下不打扰");
+            }
+        }
+        let report = p.parse_error_report().expect("超阈值给出摘要");
+        assert_eq!(report.count, PARSE_ERROR_ALERT_THRESHOLD);
+        assert!(
+            report.last.contains("TAG_CHANGE Entity:GameEntity"),
+            "{}",
+            report.last
+        );
+        // DebugPrintPower 本身的分隔改了也算
+        p.handle_line("D 10:00:10.0000000 GameState.DebugPrintPower() : CREATE_GAME");
+        assert_eq!(
+            p.malformed_lines_total(),
+            u64::from(PARSE_ERROR_ALERT_THRESHOLD) + 1
+        );
+        p.reset();
+        assert!(p.parse_error_report().is_none(), "按局清零");
     }
 
     #[test]

@@ -37,6 +37,7 @@
   "status.hsWindow.untracked": "未跟随（侧车未上报窗口，悬浮层按显示器工作区铺满）",
   "overlay.pendingOverflow": "本局日志追赶曾丢事件，视图可能不完整",
   "overlay.localUnresolved": "尚未识别本地玩家，本局面板可能为空或不可信",
+  "overlay.logIngest": "日志异常·记牌可能不准",
   "bg.simTrinketsUnknown": "对手饰品日志不可见：按无饰品估算，可能偏乐观",
   "bg.simUnsupported.anomaly": "本局异常未在模拟引擎白名单内",
   "bg.simUnsupported.unknown": "当前对局无法可靠模拟",

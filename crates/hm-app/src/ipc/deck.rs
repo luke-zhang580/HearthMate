@@ -40,6 +40,19 @@ fn cards_db(ctx: &State<'_, AppContext>) -> Arc<hm_data::cards::CardsDb> {
     ctx.stores().cards_snapshot()
 }
 
+/// 卡组库导入时无名卡组的缺省名：**本地**时间 `YYYY-MM-DD HH:MM:SS`（A1-08）。
+///
+/// TS 用 `new Date().toLocaleString()`（本地时间）；移植时换成了 UTC ISO 串，UTC+8 用户看到的
+/// 名字比本地时间少 8 h、格式也是机器口径。
+#[must_use]
+pub fn deck_default_name(now_ms: i64, tz: hm_data::clock::LocalTz) -> String {
+    let t = hm_data::clock::civil_from_ms(now_ms, tz.offset_minutes(now_ms));
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
 /// 通道 `import-deck`：手动导入我方卡组（悬浮层也可调，WP-G）。
 #[tauri::command]
 pub async fn import_deck(app: AppHandle, window: Window, text: Option<Value>) -> Result<Value, ()> {
@@ -217,7 +230,7 @@ fn deck_lib_save_blocking(
     let patch = hm_data::decklib::DeckPatch {
         name: Some(hm_data::decklib::deck_lib_display_name(
             parsed["name"].as_str(),
-            &crate::logging::iso_ms(crate::logging::now_ms()),
+            &deck_default_name(crate::logging::now_ms(), hm_data::clock::LocalTz::System),
         )),
         code: Some(code),
         klass,
@@ -354,7 +367,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     let patch = hm_data::decklib::DeckPatch {
         name: Some(hm_data::decklib::deck_lib_display_name(
             deck_name.as_deref(),
-            &crate::logging::iso_ms(crate::logging::now_ms()),
+            &deck_default_name(crate::logging::now_ms(), hm_data::clock::LocalTz::System),
         )),
         code: Some(code),
         klass,
@@ -547,6 +560,21 @@ mod tests {
     use super::decklib_error_code;
     use crate::stores::test_stores;
     use hm_data::decklib::{DeckLibraryError, DeckPatch};
+
+    /// A1-08：无名卡组的缺省名是本地时间（UTC+8 下 2026-09-23 01:23:45Z = 本地 09:23:45）。
+    #[test]
+    fn deck_default_name_uses_local_time() {
+        // 2026-09-23T01:23:45.678Z
+        let now = 1_790_126_625_678;
+        assert_eq!(
+            super::deck_default_name(now, hm_data::clock::LocalTz::Fixed(480)),
+            "2026-09-23 09:23:45"
+        );
+        assert_eq!(
+            super::deck_default_name(now, hm_data::clock::LocalTz::Fixed(-300)),
+            "2026-09-22 20:23:45"
+        );
+    }
 
     /// 五条卡组库命令的业务面：新增 → 列表 → 局部更新 → 删除。
     #[test]

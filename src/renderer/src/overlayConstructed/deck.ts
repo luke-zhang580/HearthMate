@@ -93,6 +93,8 @@ type DeckStructureMustCover = {
     pendingOverflow: boolean;
     /** L-23：本地玩家未解析的告警行显隐是结构性的 */
     localUnresolved: boolean;
+    /** B1-13：日志摄入异常（`hs.logIngestError`）的告警行显隐同理 */
+    logIngest: boolean;
   };
   secrets: SecretVM | null;
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
@@ -192,6 +194,7 @@ function deckStructureSlice(): unknown {
       unsupportedMode: s.game.unsupportedMode,
       pendingOverflow: !!s.game.pendingOverflow,
       localUnresolved: !!s.game.localUnresolved,
+      logIngest: !!s.hs?.logIngestError,
     },
     secrets: secretsOnDeck ? s.secrets : null,
     secretsKnown: secretsOnDeck ? (s.secrets?.known ?? null) : null,
@@ -418,6 +421,11 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
   if (game.localUnresolved) alerts.push({ state: 'err', text: t('overlay.localUnresolved') });
   if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
     alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
+  }
+  // B1-13：日志读取降级 / 行格式漂移（无法识别行、对局中有行无事件）→ 记牌可能不准；
+  // 明细在主窗状态页「日志摄入」一行（UI 规范「日志丢事件」：状态页 + 悬浮层告警行）
+  if (liveState()?.hs?.logIngestError) {
+    alerts.push({ state: 'err', text: t('overlay.logIngest') });
   }
   if (!renderAlertLine(document.getElementById('deck-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, DECK_ORDER.placeholder);
