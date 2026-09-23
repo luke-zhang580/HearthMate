@@ -2128,7 +2128,8 @@ impl PowerLogParser {
         if self.is_bg() {
             return;
         }
-        let amount = int_or_zero(value) - old.map_or(0, int_or_zero);
+        // 畸形 / 被篡改的日志可给出 i64 极值：差值饱和而不是溢出（B1-09）
+        let amount = int_or_zero(value).saturating_sub(old.map_or(0, int_or_zero));
         if amount <= 0 {
             return;
         }

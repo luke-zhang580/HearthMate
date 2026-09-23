@@ -998,14 +998,14 @@ impl Tracker {
         else {
             return;
         };
-        // 己方回合内英雄受到的伤害
+        // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出，B1-09）
         if !self.bg.bg_mode && *is_hero && *controller > 0 {
             if *controller == self.cs.my_player_id {
                 if self.cs.game.my_turn {
-                    self.cs.my_damage_on_turn += amount;
+                    self.cs.my_damage_on_turn = self.cs.my_damage_on_turn.saturating_add(*amount);
                 }
             } else if !self.cs.game.my_turn {
-                self.cs.opp_damage_on_turn += amount;
+                self.cs.opp_damage_on_turn = self.cs.opp_damage_on_turn.saturating_add(*amount);
             }
         }
         // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门

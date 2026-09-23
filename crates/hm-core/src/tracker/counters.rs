@@ -284,10 +284,11 @@ impl Tracker {
         let mut opp_board_atk = 0;
         for (eid, m) in &cs.minions_in_play {
             let atk = cs.board.get(eid).and_then(|b| b.atk).unwrap_or(0);
+            // ATK 来自日志，极值下求和饱和而不是溢出（B1-09）
             if m.controller == me {
-                my_board_atk += atk;
+                my_board_atk = i64::saturating_add(my_board_atk, atk);
             } else if self.is_opp_controller(m.controller, opp_pid) {
-                opp_board_atk += atk;
+                opp_board_atk = i64::saturating_add(opp_board_atk, atk);
             }
         }
         let cards = &*self.cards;
