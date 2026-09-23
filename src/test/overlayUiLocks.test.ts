@@ -128,7 +128,8 @@ test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出
   assert.match(ruleBody(tokens, '#card-pop.text-mode,\n.pop-text {'), /width: 220px;/);
   assert.match(ruleBody(tokens, '#card-pop {'), /padding: 8px;/);
-  assert.match(ruleBody(read(OVERLAY), '#card-pop {'), /overflow: hidden;/);
+  // 行首锚定：overlay.css 前面还有 `body.solo-panel #card-pop {`（IR-F-02 的 no-drag），子串会先命中它
+  assert.match(ruleBody(read(OVERLAY), '\n#card-pop {'), /overflow: hidden;/);
   const inner = ruleBody(tokens, '#card-pop.text-mode .pop-text {');
   assert.match(inner, /width: auto;/, '内层仍定宽 220：英文图例末尾字母被裁');
   assert.match(inner, /overflow-wrap: break-word;/);
