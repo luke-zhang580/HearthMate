@@ -95,6 +95,8 @@ jobs:
           path: ${{ steps.collect.outputs.dir }}
           if-no-files-found: error
           retention-days: 30
+          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          overwrite: true
       # --verify-tag：tag 必须已在远端（防止 gh 顺手在别的提交上新建一个同名 tag）
       - name: Create draft release
         shell: pwsh

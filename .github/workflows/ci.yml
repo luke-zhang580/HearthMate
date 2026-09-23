@@ -63,6 +63,8 @@ jobs:
           path: coverage/lcov.info
           if-no-files-found: warn
           retention-days: 14
+          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          overwrite: true
       - run: npm run build
       # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
       - name: Working tree must stay clean

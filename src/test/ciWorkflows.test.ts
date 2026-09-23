@@ -49,3 +49,19 @@ test('E1-02：dependabot 每周检查 github-actions 升级', () => {
   assert.match(text, /package-ecosystem:\s*github-actions/);
   assert.match(text, /interval:\s*weekly/);
 });
+
+/** 按作业里的步骤切块（本仓库工作流的步骤一律缩进 6 格：`      - `）。 */
+const stepBlocks = (text: string) => text.split(/\r?\n(?= {6}- )/);
+
+test('A3-06：每个 upload-artifact 步骤都允许覆盖同名产物（重跑失败作业不撞 409）', () => {
+  let uploads = 0;
+  for (const rel of workflowFiles()) {
+    for (const block of stepBlocks(read(rel))) {
+      if (!/uses:\s*actions\/upload-artifact@/.test(block)) continue;
+      uploads++;
+      const name = /name:\s*(.+)/.exec(block)?.[1] ?? '?';
+      assert.match(block, /\n\s+overwrite:\s*true\b/, `${rel} 的「${name}」缺 overwrite: true`);
+    }
+  }
+  assert.ok(uploads >= 5, `只找到 ${uploads} 个 upload-artifact 步骤`);
+});
