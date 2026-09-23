@@ -1409,5 +1409,9 @@
   "overlay.archetypeAmbiguous": "疑似：{name}（存疑）",
   "overlay.archetypeAmbiguousTip": "与次名原型的分差很小，本局已见到的牌两边都算得上",
   "overlay.oppHandMarkers": "标记",
-  "overlay.oppHandKnownOf": "已知 {m} / {n}"
+  "overlay.oppHandKnownOf": "已知 {m} / {n}",
+  "status.hero.errRow": "{row}：{reason}",
+  "status.hero.errRows": "{row}：{reason} · 共 {n} 项错误",
+  "status.health.errors": "{n} 项错误",
+  "status.health.errors.one": "{n} 项错误"
 }

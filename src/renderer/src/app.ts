@@ -547,6 +547,30 @@ async function retryMemoryReader(): Promise<void> {
 interface HealthCounts {
   err: number;
   warn: number;
+  /** 结论条 / 侧栏胶囊要复述的那条 err 行（按 ERR_PRIORITY 取；无 err 为 null，F2-03） */
+  firstErr: ErrRowSummary | null;
+}
+
+/** 一条 err 行的摘要：行 id（`.v` 的 id）、行名（`.k`）、短因（`.v` 的文案） */
+interface ErrRowSummary {
+  id: string;
+  row: string;
+  reason: string;
+}
+
+/**
+ * 结论条复述哪条 err（F2-03）：安装目录 → 独占全屏 → 日志配置 → 存档，其余按页面顺序。
+ * 此前结论条只看 err 计数，独占全屏 / 热键冲突 / 衍生关系失败都被说成「未找到炉石」，
+ * 把人引去改一个本来正确的安装目录。
+ */
+const ERR_PRIORITY: readonly string[] = ['st-hspath', 'st-hswindow', 'st-logconfig', 'st-store'];
+
+function pickFirstErr(rows: readonly ErrRowSummary[]): ErrRowSummary | null {
+  for (const id of ERR_PRIORITY) {
+    const hit = rows.find((r) => r.id === id);
+    if (hit) return hit;
+  }
+  return rows[0] ?? null;
 }
 
 /**
@@ -556,6 +580,7 @@ interface HealthCounts {
 function summarizeStatusRows(): HealthCounts {
   let err = 0;
   let warn = 0;
+  const errRows: ErrRowSummary[] = [];
   document.querySelectorAll<HTMLElement>('#tab-status .st-group').forEach((group) => {
     let attention = 0;
     group.querySelectorAll<HTMLElement>('.kv').forEach((kv) => {
@@ -563,6 +588,12 @@ function summarizeStatusRows(): HealthCounts {
       if (kv.classList.contains('err')) {
         err++;
         attention++;
+        const v = kv.querySelector<HTMLElement>('.v');
+        errRows.push({
+          id: v?.id ?? '',
+          row: (kv.querySelector('.k')?.textContent ?? '').trim(),
+          reason: (v?.textContent ?? '').trim(),
+        });
       } else if (kv.classList.contains('warn')) {
         warn++;
         attention++;
@@ -577,7 +608,24 @@ function summarizeStatusRows(): HealthCounts {
         : t('status.normal');
     }
   });
-  return { err, warn };
+  return { err, warn, firstErr: pickFirstErr(errRows) };
+}
+
+/**
+ * err 态的结论条文案（§5.2 ② / F2-03）：安装目录报错仍用「未找到炉石 · 请在设置中指定安装目录」
+ * （它自带去向）；其余复述第一条 err 行「{行名}：{短因}」，多条时带总数。
+ */
+function heroErrText(health: HealthCounts): string {
+  const first = health.firstErr;
+  if (!first || first.id === 'st-hspath') return t('status.hero.err');
+  const vars = { row: first.row, reason: first.reason, n: health.err };
+  return health.err > 1 ? fmt('status.hero.errRows', vars) : fmt('status.hero.errRow', vars);
+}
+
+/** 侧栏胶囊的 err 文案：安装目录报错说「未找到炉石」，其余只报错误条数（F2-03） */
+function pillErrText(health: HealthCounts): string {
+  if (health.firstErr?.id === 'st-hspath') return t('status.health.err');
+  return fmtPlural('status.health.errors', health.err);
 }
 
 /** 健康总览结论条（§5.2 ②） */
@@ -589,11 +637,14 @@ function renderStatusHero(health: HealthCounts): void {
   setIcon(hero.querySelector(':scope > .ic'), STATE_ICON[kind]);
   const lead = document.getElementById('status-hero-lead');
   if (!lead) return;
-  lead.textContent = health.err
-    ? t('status.hero.err')
+  const text = health.err
+    ? heroErrText(health)
     : health.warn
       ? fmtPlural('status.hero.warn', health.warn)
       : t('status.hero.ok');
+  lead.textContent = text;
+  // 复述的短因可能很长（存档问题会串起多条）：单行省略，悬停看全文
+  setTip(lead, text);
 }
 
 /** 今日会话指标条（§5.2 ④）：首格大数由 #st-session 契约文本承担，三个 mini 格无数据写「—」 */
@@ -626,7 +677,7 @@ function syncSidebarHealth(health: HealthCounts, readySteps: number): void {
     setStateClass(pill, kind);
     setIcon(pill.querySelector('.ic'), STATE_ICON[kind]);
     const text = health.err
-      ? t('status.health.err')
+      ? pillErrText(health)
       : health.warn
         ? fmt('status.health.pending', { n: health.warn })
         : t('status.health.ok');

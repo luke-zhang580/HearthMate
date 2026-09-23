@@ -20,6 +20,15 @@ interface MainAppModule {
 const fill = (tpl: string, vars: Record<string, string | number>): string =>
   tpl.replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? `{${k}}`));
 
+/** 独占全屏的跟窗快照：游戏窗口行记 err（悬浮层画不上去） */
+const fullscreenWin = {
+  client: { x: 0, y: 0, width: 1920, height: 1080 },
+  foreground: true,
+  minimized: false,
+  mode: 'fullscreen' as const,
+  updatedAt: 1_758_600_000_000,
+};
+
 interface Harness {
   ctx: DomContext;
   bridge: FakeBridge<object>;
@@ -93,6 +102,42 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       const act = h.el('#st-hspath').closest('.kv')?.querySelector('.kv-act button');
       assert.ok(act, '安装目录行缺「手动指定」动作');
     });
+
+    await t.test(
+      'err（F2-03）：结论条 / 胶囊按第一条 err 行的真实摘要，不再一律「未找到炉石」',
+      () => {
+        const notFound = ZH['status.health.err']!;
+        // 只有独占全屏报错：安装目录是绿的，不能把人引去改安装目录
+        h.show(baseState({ hs: { hsWindow: { ...fullscreenWin } } }));
+        assert.ok(h.el('.status-hero').classList.contains('err'));
+        const lead = h.text('#status-hero-lead');
+        assert.ok(!lead.includes(notFound), `结论条仍说「${notFound}」：${lead}`);
+        assert.equal(
+          lead,
+          fill(ZH['status.hero.errRow']!, {
+            row: ZH['status.hsWindow']!,
+            reason: ZH['status.hsWindow.fullscreen']!,
+          }),
+        );
+        const pill = h.text('#health-pill .txt');
+        assert.ok(!pill.includes(notFound), `侧栏胶囊仍说「${notFound}」：${pill}`);
+        assert.equal(pill, fill(ZH['status.health.errors.one']!, { n: 1 }));
+        // 两条 err：按优先级取独占全屏（排在热键之前），并带上总数
+        h.show(baseState({ hs: { hsWindow: { ...fullscreenWin }, hotkeyRegisterError: 'Alt+H' } }));
+        assert.equal(
+          h.text('#status-hero-lead'),
+          fill(ZH['status.hero.errRows']!, {
+            row: ZH['status.hsWindow']!,
+            reason: ZH['status.hsWindow.fullscreen']!,
+            n: 2,
+          }),
+        );
+        assert.equal(h.text('#health-pill .txt'), fill(ZH['status.health.errors']!, { n: 2 }));
+        // 安装目录也坏了：它优先，仍用原来那句带去向的结论
+        h.show(baseState({ hs: { hsPath: undefined, hsWindow: { ...fullscreenWin } } }));
+        assert.equal(h.text('#status-hero-lead'), ZH['status.hero.err']);
+      },
+    );
 
     await t.test(
       '就绪旅程：未完成时显示五步与进度、胶囊让位；全绿 400ms 后折叠并落 onboardingDone',

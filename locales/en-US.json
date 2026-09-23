@@ -1409,5 +1409,9 @@
   "overlay.archetypeAmbiguous": "Likely: {name} (uncertain)",
   "overlay.archetypeAmbiguousTip": "Score gap to the runner-up archetype is tiny; the cards seen fit both",
   "overlay.oppHandMarkers": "Markers",
-  "overlay.oppHandKnownOf": "{m} of {n} known"
+  "overlay.oppHandKnownOf": "{m} of {n} known",
+  "status.hero.errRow": "{row}: {reason}",
+  "status.hero.errRows": "{row}: {reason} · {n} errors in total",
+  "status.health.errors": "{n} errors",
+  "status.health.errors.one": "{n} error"
 }
