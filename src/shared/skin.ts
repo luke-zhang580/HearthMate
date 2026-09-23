@@ -946,6 +946,103 @@ function ensureContrast(
   return fallback;
 }
 
+/** 舞台格上会用到的语义状态（info 走 accent，舞台上没有） */
+export const STAGE_STATUS_NAMES = ['ok', 'warn', 'err', 'sample', 'unknown'] as const;
+
+const GAME_GRAY: Rgb = { r: 128, g: 128, b: 128, a: 1 };
+
+/**
+ * `--hm-stage-*`：舞台格（固定 --hm-stage-bg）上的文字 / 语义色 / 细线。
+ *
+ * 舞台底是半透明的，背后是游戏画面：明暗按「叠在中灰上」判。皮肤与舞台同向时直接抄
+ * `current` 里已算好的那套（深色皮肤零变化）；反向时按同向皮肤的口径重算一套。
+ * 对比度门槛由 skin.test.ts 按黑 / 灰 / 白三种游戏像素垫底核算。
+ */
+function stageVars(
+  skin: SkinJson,
+  textBase: SkinBase,
+  current: Record<string, string>,
+  sem: {
+    scheme: { ok: string; err: string; sample: string; warn?: string };
+    isDefaultScheme: boolean;
+    amberWarn: boolean;
+  },
+): Record<string, string> {
+  const def = DEFAULT_SKIN;
+  const out: Record<string, string> = {};
+  const stage = parseColor(skin.overlay.stageBg) ?? { r: 12, g: 12, b: 16, a: 0.82 };
+  const stageBase: SkinBase = luminance(over(stage, GAME_GRAY)) < 0.5 ? 'dark' : 'light';
+  // 调色板与文字都已是舞台这一侧（深色皮肤）才整套照抄；「基底浅 + 背景深」这类混搭下
+  // 状态色取的是浅色支，照抄会把 1.1:1 的那种组合原样带上舞台
+  if (skin.base === stageBase && textBase === stageBase) {
+    for (const key of ['text', 'text-2', 'text-3', 'line'])
+      out[`--hm-stage-${key}`] = current[`--hm-${key}`]!;
+    for (const name of STAGE_STATUS_NAMES)
+      for (const suffix of ['', '-text', '-line'])
+        out[`--hm-stage-${name}${suffix}`] = current[`--hm-${name}${suffix}`]!;
+    return out;
+  }
+  // 派生口径与同向皮肤的悬浮层完全一样（深：出厂悬浮层底 15 16 22；浅：244 244 248）——
+  // 浅色皮肤下的舞台因此与深色皮肤下的舞台同色，正是 O-06「舞台格深底不变 · 白字不变」
+  const [pr, pg, pb] = (stageBase === 'dark' ? def.overlay.surfaceRgb : '244 244 248')
+    .split(' ')
+    .map(Number);
+  const bg: Rgb = { r: pr ?? 15, g: pg ?? 16, b: pb ?? 22, a: 1 };
+  // 舞台这套只是局部重映射：兜底提亮不进「已自动提亮 n 个颜色」的提示，也不进回退原因
+  const scratch = { n: 0 };
+  const text = (key: 'primary' | 'secondary' | 'tertiary', fallback: string): string => {
+    const dflt = resolveColor(def.text[key], stageBase, fallback);
+    return ensureContrast(
+      resolveColor(skin.text[key], stageBase, dflt),
+      bg,
+      dflt,
+      `stage.${key}`,
+      undefined,
+      scratch,
+    );
+  };
+  out['--hm-stage-text'] = text('primary', '#f2f2f4');
+  out['--hm-stage-text-2'] = text('secondary', 'rgba(242,242,244,.64)');
+  out['--hm-stage-text-3'] = text('tertiary', 'rgba(242,242,244,.5)');
+  out['--hm-stage-line'] = resolveColor(
+    skin.surface.line,
+    stageBase,
+    resolveColor(def.surface.line, stageBase, 'rgba(255,255,255,.08)'),
+  );
+  const raw = (name: (typeof STAGE_STATUS_NAMES)[number]): string => {
+    if (name === 'warn') {
+      if (sem.amberWarn) return WARN_AMBER_FALLBACK;
+      return (
+        sem.scheme.warn ??
+        resolveColor(skin.status.warn, stageBase, resolveColor(def.status.warn, stageBase, ''))
+      );
+    }
+    if (name === 'unknown') {
+      return resolveColor(
+        skin.status.unknown,
+        stageBase,
+        resolveColor(def.status.unknown, stageBase, '#8a93a8'),
+      );
+    }
+    if (!sem.isDefaultScheme) return sem.scheme[name];
+    return resolveColor(
+      skin.status[name],
+      stageBase,
+      resolveColor(def.status[name], stageBase, sem.scheme[name]),
+    );
+  };
+  for (const name of STAGE_STATUS_NAMES) {
+    const r = raw(name);
+    const value = ensureContrast(r, bg, r, `stage.${name}`, undefined, scratch);
+    const rgb = parseColor(value) ?? { r: 128, g: 128, b: 128, a: 1 };
+    out[`--hm-stage-${name}`] = value;
+    out[`--hm-stage-${name}-text`] =
+      name === 'warn' && sem.amberWarn ? WARN_AMBER_FALLBACK_TEXT : textVariant(rgb, bg);
+    out[`--hm-stage-${name}-line`] = `color-mix(in srgb, ${value} 45%, transparent)`;
+  }
+  return out;
+}
+
 /**
  * SkinJson → `--hm-*` 表。
  * `host` 决定表面 RGB 与底图层取主窗还是悬浮层的那一份；`solo` 与 `overlay` 同表，
@@ -1138,6 +1235,20 @@ export function skinToCssVars(
   out['--hm-wr-high'] = 'var(--hm-ok)';
   out['--hm-wr-mid'] = 'var(--hm-text-2)';
   out['--hm-wr-low'] = 'var(--hm-err)';
+
+  /* ---- 舞台（§6.12 / §7.7「舞台统计条固定深底不变」）----
+     三选一 / 留牌舞台格贴在游戏画面上，底是固定的 --hm-stage-bg；上面那套文字与语义色却是
+     按悬浮层底色取的——浅色皮肤下取了深色版，压回深底只剩 1.1–2.5:1（D2-05）。这里按舞台
+     底色另出一套 --hm-stage-*，CSS 在舞台容器里把 --hm-text* / --hm-<状态>* 重映射过去。
+     舞台与悬浮层同向（深色皮肤）时原样沿用上面那套：深色下舞台一个像素都不变。 */
+  Object.assign(
+    out,
+    stageVars(skin, textBase, out, {
+      scheme,
+      isDefaultScheme,
+      amberWarn: warn === WARN_AMBER_FALLBACK,
+    }),
+  );
 
   /* ---- 悬浮层面 ---- */
   out['--hm-glass-blur'] = `${skin.overlay.blur}px`;

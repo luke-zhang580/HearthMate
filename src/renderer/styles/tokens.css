@@ -39,6 +39,27 @@
   --hm-glass-blur: 14px;
   --hm-glass-saturate: 1.25;
   --hm-stage-bg: rgba(12, 12, 16, 0.82); /* 三选一舞台统计格底（不随皮肤 / 浅色变） */
+  /* 舞台格上的文字 / 语义色 / 细线（D2-05）：舞台底恒深，这套恒取深色版，B 段不覆盖；
+     skin.ts 按舞台底色另算一份注入（色盲方案照换），overlay.css 在舞台容器内重映射 */
+  --hm-stage-text: #f2f2f4;
+  --hm-stage-text-2: rgba(242, 242, 244, 0.64);
+  --hm-stage-text-3: rgba(242, 242, 244, 0.5);
+  --hm-stage-line: rgba(255, 255, 255, 0.08);
+  --hm-stage-ok: #6fb07a;
+  --hm-stage-ok-text: #8fcf98;
+  --hm-stage-ok-line: color-mix(in srgb, #6fb07a 45%, transparent);
+  --hm-stage-warn: #d9a441;
+  --hm-stage-warn-text: #e6bb62;
+  --hm-stage-warn-line: color-mix(in srgb, #d9a441 45%, transparent);
+  --hm-stage-err: #d05a4e;
+  --hm-stage-err-text: #e88579;
+  --hm-stage-err-line: color-mix(in srgb, #d05a4e 45%, transparent);
+  --hm-stage-sample: #9a8fb0;
+  --hm-stage-sample-text: #b9b0d0;
+  --hm-stage-sample-line: color-mix(in srgb, #9a8fb0 45%, transparent);
+  --hm-stage-unknown: #8a93a8;
+  --hm-stage-unknown-text: color-mix(in srgb, #8a93a8 78%, #fff);
+  --hm-stage-unknown-line: color-mix(in srgb, #8a93a8 45%, transparent);
   --hm-mask-bg: #1a1c22; /* 主播遮罩，alpha 恒 1，任何层不可改 */
   --hm-panel-image: none; /* 皮肤底图层（§7.6） */
   --hm-panel-size: cover;

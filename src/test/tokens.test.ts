@@ -449,3 +449,36 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
     assert.ok(d.a > 0 && d.a < 0.5 && l.a > 0 && l.a < 0.5, `${name} alpha 越界`);
   }
 });
+
+test('D2-05：舞台容器把文字 / 语义色重映射到 --hm-stage-*，A 段有深色默认值、B 段不覆盖', () => {
+  const tokens = read(TOKENS);
+  const dark = ruleBody(tokens, ':root {', 'A 段');
+  const light = ruleBody(tokens, "html[data-base='light'] {", 'B 段');
+  const remapped = ['text', 'text-2', 'text-3', 'line'];
+  for (const s of ['ok', 'warn', 'err', 'sample', 'unknown'])
+    remapped.push(s, `${s}-text`, `${s}-line`);
+  for (const key of remapped) {
+    assert.ok(dark.includes(`--hm-stage-${key}:`), `A 段缺 --hm-stage-${key}`);
+    assert.ok(!light.includes(`--hm-stage-${key}:`), `B 段不得覆盖 --hm-stage-${key}（舞台恒深）`);
+  }
+  // 舞台的默认文字是深色版：浅字
+  assert.equal(tokenHex(dark, '--hm-stage-text', 'A 段'), '#f2f2f4');
+
+  const css = read(OVERLAY);
+  const body = ruleBody(css, '.arena-draft-stage,\n.mulligan-stage {', 'overlay.css 舞台重映射');
+  for (const key of remapped)
+    assert.ok(
+      body.includes(`--hm-${key}: var(--hm-stage-${key});`),
+      `舞台容器没把 --hm-${key} 换成 --hm-stage-${key}`,
+    );
+  // 重映射块不能抢在主规则前面：renderShellFixes 按首个 `.mulligan-stage {` 锁主规则体
+  assert.ok(
+    css.indexOf('.mulligan-stage {') < css.indexOf('.arena-draft-stage,\n.mulligan-stage {'),
+  );
+  // 拖柄与舞台格同一块深底（浅色皮肤下不再是白圆片压浅字）
+  for (const sel of [
+    '.arena-draft-stage .arena-draft-handle {',
+    '.mulligan-stage .mulligan-handle {',
+  ])
+    assert.match(ruleBody(css, sel, sel), /background: var\(--hm-stage-bg\)/);
+});

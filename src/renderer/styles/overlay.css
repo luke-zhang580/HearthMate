@@ -1447,7 +1447,7 @@ body.solo-panel .resize-grip {
   touch-action: none;
   pointer-events: auto;
   opacity: 0.5;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
+  background: var(--hm-stage-bg); /* 与舞台格同一块深底：浅色皮肤下不变成白圆片 */
   border: 1px solid var(--hm-line);
   transition:
     color var(--hm-motion-fast) ease,
@@ -1591,7 +1591,7 @@ body.solo-panel .resize-grip {
   touch-action: none;
   pointer-events: auto;
   opacity: 0.5;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
+  background: var(--hm-stage-bg); /* 与舞台格同一块深底：浅色皮肤下不变成白圆片 */
   border: 1px solid var(--hm-line);
   transition:
     color var(--hm-motion-fast) ease,
@@ -1723,6 +1723,34 @@ body.solo-panel .resize-grip {
 
 .mulligan-stat .value.is-empty {
   color: rgba(220, 228, 240, 0.55);
+}
+
+/* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色
+   换成按舞台底色派生的 --hm-stage-* 那套（skin.ts / tokens.css A 段）。不换的话浅色皮肤下
+   ok / err / 次级文字取的是浅色版，压在深底上只剩 1.1–2.5:1（D2-05）。
+   放在两条舞台主规则之后：renderShellFixes 按 `.arena-draft-stage {` / `.mulligan-stage {`
+   的首个出现位置锁主规则体。 */
+.arena-draft-stage,
+.mulligan-stage {
+  --hm-text: var(--hm-stage-text);
+  --hm-text-2: var(--hm-stage-text-2);
+  --hm-text-3: var(--hm-stage-text-3);
+  --hm-line: var(--hm-stage-line);
+  --hm-ok: var(--hm-stage-ok);
+  --hm-ok-text: var(--hm-stage-ok-text);
+  --hm-ok-line: var(--hm-stage-ok-line);
+  --hm-warn: var(--hm-stage-warn);
+  --hm-warn-text: var(--hm-stage-warn-text);
+  --hm-warn-line: var(--hm-stage-warn-line);
+  --hm-err: var(--hm-stage-err);
+  --hm-err-text: var(--hm-stage-err-text);
+  --hm-err-line: var(--hm-stage-err-line);
+  --hm-sample: var(--hm-stage-sample);
+  --hm-sample-text: var(--hm-stage-sample-text);
+  --hm-sample-line: var(--hm-stage-sample-line);
+  --hm-unknown: var(--hm-stage-unknown);
+  --hm-unknown-text: var(--hm-stage-unknown-text);
+  --hm-unknown-line: var(--hm-stage-unknown-line);
 }
 
 /* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====
