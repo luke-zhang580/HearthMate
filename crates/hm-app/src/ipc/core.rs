@@ -25,7 +25,7 @@ pub async fn get_state(app: AppHandle, window: Window) -> Result<Value, ()> {
 fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-state");
     // 与广播同一条串行路径：seq 在构建时才取（AR-14）
-    crate::app::state_snapshot(&ctx, window.label())
+    crate::app::state_snapshot(&ctx)
 }
 
 /// 通道 `renderer-ready`：渲染层就绪。

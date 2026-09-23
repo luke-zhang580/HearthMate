@@ -451,14 +451,14 @@ impl SettingsSequencer {
 pub struct AppContext {
     inner: Mutex<Ctx>,
     seq: AtomicI64,
-    /// 广播记账 + **串行化锁**（AR-14）。
+    /// 广播水位 + **串行化锁**（AR-14）。
     ///
     /// 凡是要取 `seq` 的路径（广播 / `get-state` / `renderer-ready` / `--replay`）都排在这把锁上：
-    /// 持锁 → 进 `Ctx` 锁构建并**在那一刻**取 `seq` → 出 `Ctx` 锁序列化 → 投递 → 放锁。
-    /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现「新 seq 带旧对局态」或旧帧的分片
-    /// 晚于新帧到达。锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
-    /// 数据面（[`crate::app::DataPlane`]，会碰磁盘）在取本锁**之前**采，主线程上的
-    /// `get-state` 不会因为别的广播在等 IO 而跟着卡住。
+    /// 持锁 → 采数据面（[`crate::app::DataPlane`]）→ 进 `Ctx` 锁构建并**在那一刻**取 `seq` →
+    /// 出 `Ctx` 锁序列化 → 投递 → 放锁。于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
+    /// 「新 seq 带旧对局态 / 旧数据面」（C1-13：数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
+    /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**。
+    /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
     broadcast: Mutex<Broadcaster>,
     /// 原进程级 static（AR-15）
     runtime: RuntimeFlags,
@@ -589,7 +589,7 @@ impl AppContext {
         self.seq.load(Ordering::Relaxed)
     }
 
-    /// 广播记账 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
+    /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
     pub fn broadcaster(&self) -> MutexGuard<'_, Broadcaster> {
         self.broadcast.lock().unwrap_or_else(|poisoned| {
             tracing::error!("[ctx] 广播锁曾被 panic 毒化，继续使用既有记账");

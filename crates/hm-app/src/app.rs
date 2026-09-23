@@ -36,7 +36,7 @@ use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use crate::context::{AppContext, AppPaths, Ctx, I18n};
 use crate::settings::SettingsStore;
-use crate::state::Emit;
+use crate::state::{Emit, EmitTarget};
 use crate::stores::StoreLookups;
 
 /// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
@@ -1448,20 +1448,35 @@ pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
     app.emit_to(tauri::EventTarget::webview_window(label), channel, payload)
 }
 
-/// 把算好的消息按顺序发出去（i18n → state-shard → state），每条只到它的目标窗口。
+/// 把算好的消息按顺序发出去（i18n → state-shard → state），返回实际投递的条数。
 ///
-/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str_to`：
-/// 同一批热帧只序列化一次（AR-06），这里不再逐窗口 `to_string`。
-pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) {
+/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str*`，不再逐窗口
+/// `to_string`（AR-06）。常规广播是 [`EmitTarget::All`]：**一条消息一次 emit**，tauri 在每个
+/// 有监听的 webview 里各 eval 一次（K 扇窗 = K 次）；定向的只有 `renderer-ready` 补发
+/// （D-4，C1-03：旧实现每帧逐窗定向，K 次 emit × K 次 eval）。
+pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize {
+    let mut sent = 0;
     for e in emits {
-        if app.get_webview_window(&e.label).is_none() {
-            continue;
-        }
-        let target = tauri::EventTarget::webview_window(&e.label);
-        if let Err(err) = app.emit_str_to(target, e.channel, e.payload.to_string()) {
-            tracing::warn!("[broadcast] 发送 {} 到 {} 失败：{err}", e.channel, e.label);
+        let result = match &e.target {
+            EmitTarget::All => app.emit_str(e.channel, e.payload.to_string()),
+            EmitTarget::Window(label) => {
+                if app.get_webview_window(label).is_none() {
+                    continue;
+                }
+                let target = tauri::EventTarget::webview_window(label);
+                app.emit_str_to(target, e.channel, e.payload.to_string())
+            }
+        };
+        match result {
+            Ok(()) => sent += 1,
+            Err(err) => tracing::warn!(
+                "[broadcast] 发送 {} 失败（{:?}）：{err}",
+                e.channel,
+                e.target
+            ),
         }
     }
+    sent
 }
 
 /// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
@@ -1471,10 +1486,9 @@ pub fn flush_now(app: &AppHandle) {
     };
     // 云侧的刷新调度挂在每次状态下发上（TS `flushState`；`buildState` 里不许有网络副作用）
     schedule_cloud_refreshes(app, &ctx);
-    let labels = crate::windows::live_labels(app);
     let mut sf = serial_frame(&ctx, false);
-    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序
-    let emits = sf.broadcaster.flush(&labels, &sf.frame, &sf.i18n);
+    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）
+    let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
     dispatch(app, &emits);
     drop(sf);
     maybe_flash_turn(app);
@@ -1487,28 +1501,29 @@ pub struct SerialFrame<'a> {
     pub frame: crate::state::StateFrame,
     /// 字典 JSON（`i18n` 事件载荷）
     pub i18n: std::sync::Arc<str>,
-    pub lang: String,
     /// 整本字典（只有 `get-state` 要，`want_dict = true` 时才克隆）
     pub dict: Option<Value>,
 }
 
-/// 串行构建一帧（AR-14）。
+/// 串行构建一帧（AR-14 / C1-13）。
 ///
-/// 1. 锁外采数据面（会碰磁盘；放在取广播锁**之前**，别的路径不会因为这里在等 IO 而排队）；
-/// 2. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
-/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**（旧实现先取 seq 再采数据，并发时
-///    后构建的帧可能拿到更小的 seq 被前端丢掉，或者「新 seq 带旧对局态」）。
+/// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
+/// 2. 锁内采数据面（`Ctx` 锁之外；C1-04 之后 `collect` 只剩记忆化命中，微秒级）；
+/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**。
+///
+/// 数据面必须在广播锁**之内**采（C1-13）：早先放在取锁之前，两次并发构建时先采数据的
+/// 那一次可能后拿到锁、拿到更大的 seq——「新 seq 带旧数据面」（更旧的 `matchesRevision` /
+/// `arenaRevision` / `hs.pendingMatchWrites`），渲染层按 revision 变化触发的重拉多跑一轮。
 ///
 /// 返回时广播锁仍持着：调用方在锁内 `flush` / 投递，投递顺序因此也与 seq 同序。
 pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
-    let data = DataPlane::collect(ctx);
     let broadcaster = ctx.broadcaster();
-    let (frame, i18n, lang, dict) = ctx.with(|c| {
+    let data = DataPlane::collect(ctx);
+    let (frame, i18n, dict) = ctx.with(|c| {
         let seq = ctx.next_seq();
         (
             build_frame(c, seq, &data),
             c.i18n.json(),
-            c.i18n.lang().to_string(),
             want_dict.then(|| c.i18n.all()),
         )
     });
@@ -1516,17 +1531,16 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
         broadcaster,
         frame,
         i18n,
-        lang,
         dict,
     }
 }
 
 /// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
+///
+/// 不再按窗口记账（D-4）：字典随快照给出，之后的换语言由全局 `i18n` 事件补上。
 #[must_use]
-pub fn state_snapshot(ctx: &AppContext, label: &str) -> Value {
+pub fn state_snapshot(ctx: &AppContext) -> Value {
     let mut sf = serial_frame(ctx, true);
-    // get-state 把字典一并给出，于是这个窗口就不欠 i18n 了（TS `noteI18nPushed`）
-    sf.broadcaster.note_i18n_pushed(label, &sf.lang);
     let mut state = sf.frame.to_state_map();
     state.insert(
         "i18n".to_string(),
@@ -1535,7 +1549,7 @@ pub fn state_snapshot(ctx: &AppContext, label: &str) -> Value {
     Value::Object(state)
 }
 
-/// `renderer-ready`：给这一扇窗补发完整快照，经同一条串行路径（AR-14）。
+/// `renderer-ready`：给这一扇窗定向补发完整快照，经同一条串行路径（AR-14）。
 pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.on_renderer_ready(label, &sf.frame, &sf.i18n);
@@ -3155,35 +3169,130 @@ mod tests {
         );
     }
 
-    /// AR-04 回归：一次广播（三扇窗各一份热帧）每扇窗只收到自己那一份。
+    /// C1-13：数据面在广播锁**内**采——拿到更大 seq 的帧不会带着更旧的数据面。
     ///
-    /// 旧实现 `win.emit` 是全局广播：N 扇窗 × N 份。
+    /// 复现：测试线程先占住广播锁；构建线程随后开始构建（旧实现此刻已把数据面采走、再去排锁）；
+    /// 测试线程推进 `matchesRevision` 后才放锁。旧实现那一帧的 seq 取在放锁之后，
+    /// 却带着推进之前的 revision（渲染层据此重拉的那一轮白跑）。
     #[test]
-    fn dispatch_delivers_one_frame_per_window() {
-        let labels = ["main", "overlay", "panel-deck"];
-        let app = crate::test_support::mock_app(&labels);
-        let got = crate::test_support::count_window_events(
-            app.handle(),
-            &labels,
-            crate::state::STATE_CHANNEL,
-        );
-        let mut b = Broadcaster::new();
+    fn serial_frame_collects_the_data_plane_under_the_broadcast_lock() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = Arc::new(crate::context::test_context(dir.path()));
+        let before = ctx.stores().matches_revision();
+        let guard = ctx.broadcaster();
+        let worker = {
+            let ctx = Arc::clone(&ctx);
+            std::thread::spawn(move || {
+                let sf = super::serial_frame(&ctx, false);
+                let map = sf.frame.to_state_map();
+                drop(sf);
+                map["matchesRevision"].clone()
+            })
+        };
+        // 让构建线程走到「排广播锁」那一步（旧实现此时数据面已经采完）
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let bumped = ctx.stores().bump_matches_revision();
+        assert!(bumped > before);
+        drop(guard);
+        let got = worker.join().expect("构建线程");
+        assert_eq!(got, serde_json::json!(bumped), "新 seq 带旧数据面（C1-13）");
+    }
+
+    fn hot_only_frame() -> crate::state::StateFrame {
         let serde_json::Value::Object(state) =
             serde_json::json!({ "seq": 1, "lang": "zh-CN", "game": {} })
         else {
             unreachable!()
         };
-        let owned: Vec<String> = labels.iter().map(|l| (*l).to_string()).collect();
-        let frame = crate::state::StateFrame::from_state_map(&state);
-        let emits = b.flush(&owned, &frame, &std::sync::Arc::from("{}"));
-        super::dispatch(app.handle(), &emits);
-        for label in labels {
+        crate::state::StateFrame::from_state_map(&state)
+    }
+
+    /// AR-04 回归 + D-4（C1-03）：一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
+    ///
+    /// AR-04 之前逐窗 `win.emit`（全局广播）：N 扇窗 × N 份；AR-04 改成逐窗定向后每扇窗只回调
+    /// 一次，但仍是 N 次 emit——tauri 对每个有监听的 webview 各 eval 一次载荷，共 N² 次解析。
+    #[test]
+    fn dispatch_delivers_one_frame_per_window_with_a_single_emit() {
+        let sets: [&[&str]; 3] = [
+            &["main"],
+            &["main", "overlay", "panel-deck"],
+            &[
+                "main",
+                "overlay",
+                "panel-deck",
+                "panel-opp",
+                "panel-bg",
+                "panel-arena",
+            ],
+        ];
+        for labels in sets {
+            let app = crate::test_support::mock_app(labels);
+            let got = crate::test_support::count_window_events(
+                app.handle(),
+                labels,
+                crate::state::STATE_CHANNEL,
+            );
+            let mut b = Broadcaster::new();
+            let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from("{}"));
+            let hot: Vec<_> = emits
+                .iter()
+                .filter(|e| e.channel == crate::state::STATE_CHANNEL)
+                .collect();
+            assert_eq!(hot.len(), 1, "{} 扇窗：热帧投递次数", labels.len());
+            assert_eq!(hot[0].target, crate::state::EmitTarget::All);
+            assert_eq!(super::dispatch(app.handle(), &emits), emits.len());
+            for label in labels {
+                assert_eq!(
+                    crate::test_support::count(&got, label),
+                    1,
+                    "{label} 收到的热帧份数"
+                );
+            }
+        }
+    }
+
+    /// D-4：`renderer-ready` 的整份补发是唯一的定向投递——只有那一扇窗回调；
+    /// 窗口已不在时不投递。
+    #[test]
+    fn renderer_ready_replay_reaches_only_that_window() {
+        let labels = ["main", "overlay", "panel-deck"];
+        let app = crate::test_support::mock_app(&labels);
+        let states = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::STATE_CHANNEL,
+        );
+        let dicts = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::I18N_CHANNEL,
+        );
+        let mut b = Broadcaster::new();
+        let dict: std::sync::Arc<str> = std::sync::Arc::from("{}");
+        let frame = hot_only_frame();
+        super::dispatch(app.handle(), &b.flush(&frame, &dict));
+        super::dispatch(
+            app.handle(),
+            &b.on_renderer_ready("panel-deck", &frame, &dict),
+        );
+        for (label, want) in [("main", 1), ("overlay", 1), ("panel-deck", 2)] {
             assert_eq!(
-                crate::test_support::count(&got, label),
-                1,
-                "{label} 收到的热帧份数"
+                crate::test_support::count(&states, label),
+                want,
+                "{label} 热帧"
+            );
+            assert_eq!(
+                crate::test_support::count(&dicts, label),
+                want,
+                "{label} 字典"
             );
         }
+        assert_eq!(
+            super::dispatch(app.handle(), &b.on_renderer_ready("gone", &frame, &dict)),
+            0,
+            "窗口不在：定向补发不投递"
+        );
     }
 
     #[test]
