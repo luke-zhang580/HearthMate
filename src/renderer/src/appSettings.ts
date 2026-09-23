@@ -2188,12 +2188,13 @@ function syncDetailUi(s: AppSettings): void {
 
 const NORMAL_HOST_ID = 'settings-normal';
 
-/** 普通模式保留的 12 项，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
+/** 普通模式保留的平铺行，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
 const NORMAL_ROWS: readonly string[] = [
   '#set-lang', // 语言
   '#set-autolaunch', // 开机自启动
   '#set-tray', // 最小化到托盘
   '#set-overlay', // 显示悬浮层
+  '#set-clickthrough', // 锁定悬浮层：锁上之后普通模式也得能在这里解（F2-02）
   '#set-opacity', // 悬浮层不透明度
   '#set-scale', // 悬浮层大小
   DETAIL_ROW_SEL, // 显示内容（本文件生成）

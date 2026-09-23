@@ -17,6 +17,9 @@ interface OverlayModule {
   createOverlay(api: unknown): { start(): Promise<void>; render(): void };
 }
 
+const fill = (tpl: string, vars: Record<string, string | number>): string =>
+  tpl.replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? `{${k}}`));
+
 interface Harness {
   bridge: FakeBridge<object>;
   show(next: AppState): void;
@@ -201,6 +204,42 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(ctx.document.body.dataset.phase, 'waiting');
       h.show(baseState({ deck: deck('AAA') as never }));
     });
+
+    await t.test(
+      '教练行（F2-02）：热键说成「显示 / 隐藏整个悬浮层」并带实际按键，不再说锁定 / 解锁',
+      () => {
+        const coach = (): string[] =>
+          [...(h.el('#deck-waiting .coach').children as unknown as HTMLElement[])].map((r) =>
+            (r.textContent ?? '').trim(),
+          );
+        h.show(
+          baseState({
+            deck: deck('AAA') as never,
+            settings: { overlayPreview: true, hotkeyToggleOverlay: 'Ctrl+Shift+H' },
+          }),
+        );
+        assert.equal(h.el('#deck-waiting').classList.contains('hidden'), false, '预览等待卡没出');
+        const lines = coach();
+        assert.equal(lines.length, 3);
+        assert.equal(lines[2], fill(ZH['waiting.coach3']!, { hotkey: 'Ctrl+Shift+H' }));
+        for (const line of lines) {
+          assert.ok(!/锁定或解锁|按 Alt\+H 锁定/.test(line), `教练行仍把热键说成锁定键：${line}`);
+        }
+        // 热键留空：不再提热键，改指托盘
+        h.show(
+          baseState({
+            deck: deck('AAA') as never,
+            settings: { overlayPreview: true, hotkeyToggleOverlay: '' },
+          }),
+        );
+        assert.equal(coach()[2], ZH['waiting.coach3.noHotkey']);
+        // 锁定提示 / 锁定 toast 同样不得再说「按 Alt+H 解锁」
+        for (const key of ['tools.lockHint', 'tools.lockedToast']) {
+          assert.ok(!/Alt\+H|热键解锁/.test(ZH[key]!), `${key} 仍说热键能解锁：${ZH[key]}`);
+        }
+        h.show(baseState({ deck: deck('AAA') as never }));
+      },
+    );
 
     await t.test('锁定按钮：首次只出提示，再点才锁并通知主窗', async () => {
       const lock = h.el('#deck-panel [data-tool="lock"]');

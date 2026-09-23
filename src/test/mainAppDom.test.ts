@@ -180,6 +180,44 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test('悬浮层开关与锁定（F2-02）：关掉 / 锁定时状态页给出一行和恢复动作', async () => {
+      const row = (): HTMLElement => h.el('#st-overlay-row');
+      h.show(baseState());
+      assert.ok(row().classList.contains('hidden'), '悬浮层开着且没锁定时不该有这一行');
+      // 误按热键把整层关了：warn +「重新启用」
+      h.show(baseState({ settings: { overlayEnabled: false } }));
+      assert.equal(row().classList.contains('hidden'), false);
+      assert.ok(row().classList.contains('warn'));
+      assert.equal(h.text('#st-overlay'), ZH['status.overlay.off']);
+      const enable = row().querySelector('.kv-act button') as unknown as HTMLElement;
+      assert.equal((enable.textContent ?? '').trim(), ZH['act.enable']);
+      enable.click();
+      await flush();
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ overlayEnabled: true }]);
+      // 锁定：info +「解锁」（不计入待处理）
+      h.show(baseState({ settings: { clickThroughLocked: true } }));
+      assert.ok(row().classList.contains('info'));
+      assert.equal(h.text('#st-overlay'), ZH['status.overlay.locked']);
+      (row().querySelector('.kv-act button') as unknown as HTMLElement).click();
+      await flush();
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
+      assert.ok(h.el('.status-hero').classList.contains('ok'), '锁定是 info，不该拉低结论');
+    });
+
+    await t.test('悬浮层锁定后的主窗 toast（F2-02）：带「解锁」动作，一点即解', async () => {
+      h.bridge.emit('onOverlayNotify', { kind: 'warn', key: 'tools.lockedToast' });
+      const toastEl = ctx.document.querySelector('#toast-host .toast:last-child');
+      assert.ok(toastEl, '没有出 toast');
+      assert.ok((toastEl.textContent ?? '').includes(ZH['tools.lockedToast']!));
+      const btn = [...(toastEl.querySelectorAll('button') as unknown as HTMLElement[])].find(
+        (b) => (b.textContent ?? '').trim() === ZH['act.unlock'],
+      );
+      assert.ok(btn, '锁定 toast 缺「解锁」按钮');
+      btn.click();
+      await flush();
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
+    });
+
     await t.test('侧栏分模式：普通模式只留白名单页，专家模式全露', () => {
       h.show(baseState({ settings: { uiMode: 'normal' } }));
       const nav = (tab: string): HTMLElement => h.el(`.nav-btn[data-tab="${tab}"]`);

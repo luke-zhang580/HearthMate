@@ -471,6 +471,20 @@ function activateTab(want: string): void {
   renderActivePanels();
 }
 
+/**
+ * 悬浮层 notify 的附带动作（F2-02）：锁定后工具条整体隐藏，热键又只管整层显隐——
+ * 锁定 toast 必须自带「解锁」，否则普通模式用户只剩托盘这一条路。
+ */
+function overlayNotifyOptions(key: string): Parameters<typeof toast>[2] {
+  if (key !== 'tools.lockedToast') return {};
+  return {
+    action: {
+      label: t('act.unlock'),
+      onClick: () => void writeSetting({ clickThroughLocked: false }),
+    },
+  };
+}
+
 /** 悬浮层 notify 的 kind 收窄（IPC 来的是裸 string） */
 function toToastKind(kind: string): ToastKind {
   return (STATE_KINDS as readonly string[]).includes(kind) ? (kind as ToastKind) : 'info';
@@ -949,6 +963,35 @@ function runTogglePreview(): void {
 }
 
 /* ---------- 状态页 ---------- */
+
+type StatusRowSetter = (id: string, text: string, cls?: string, act?: KvAct | null) => void;
+
+/**
+ * 悬浮层开关 / 锁定行（F2-02）：误按热键把整层关了（落盘，下一局也不出）→ warn +「重新启用」；
+ * 锁定穿透中 → info +「解锁」（不计入待处理）；开着且没锁定 → 整行隐藏。
+ */
+function renderOverlaySwitchRow(setV: StatusRowSetter): void {
+  const row = document.getElementById('st-overlay-row');
+  if (!row || !state) return;
+  const s = state.settings;
+  if (s.overlayEnabled && !s.clickThroughLocked) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  if (!s.overlayEnabled) {
+    setV('#st-overlay', t('status.overlay.off'), 'warn', {
+      labelKey: 'act.enable',
+      run: () => void writeSetting({ overlayEnabled: true }),
+    });
+    return;
+  }
+  setV('#st-overlay', t('status.overlay.locked'), 'info', {
+    labelKey: 'act.unlock',
+    run: () => void writeSetting({ clickThroughLocked: false }),
+  });
+}
+
 /** StoreIssue → 状态页文案；store 名与错误种类均走 i18n */
 function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number]): string {
   const vars = {
@@ -982,6 +1025,9 @@ function renderStatus(): void {
     cloud: state.settings.cloudStatsEnabled,
     mem: state.settings.memoryReaderEnabled,
     preview: state.settings.overlayPreview,
+    // 悬浮层开关 / 锁定：#st-overlay-row 与 #st-hswindow-row 的显隐都看它们
+    overlay: state.settings.overlayEnabled,
+    locked: state.settings.clickThroughLocked,
     relatedErr: state.cardsDb.relatedError?.message,
     processErr: state.hs.processDetectionError ?? false,
     session: state.session,
@@ -1056,6 +1102,7 @@ function renderStatus(): void {
     );
   }
   setV('#st-scene', sceneLabel(hs.scene));
+  renderOverlaySwitchRow(setV);
   if (hs.logConfigError) {
     setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err');
   } else {
@@ -1853,7 +1900,7 @@ async function main(): Promise<void> {
   });
   // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）
   api.onOverlayNotify(({ kind, key }) => {
-    toast(toToastKind(kind), t(key));
+    toast(toToastKind(kind), t(key), overlayNotifyOptions(key));
   });
   api.rendererReady();
 }

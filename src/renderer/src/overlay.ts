@@ -667,7 +667,10 @@ function applyPhase(s: AppSettings): void {
   const running = !!state?.hs.processRunning;
   const scene = state?.hs.scene ?? '';
   const coach = coachVisible(s);
-  const sig = [phase, state?.lang ?? '', running, scene, coach].join('|');
+  // 全局热键实际绑的是「整层显示 / 隐藏」（hotkeys.rs → tray::toggle_overlay_enabled，并落盘），
+  // 不是锁定键：教练行按真实绑定与当前按键写（F2-02）
+  const hotkey = (s.hotkeyToggleOverlay ?? '').trim();
+  const sig = [phase, state?.lang ?? '', running, scene, coach, hotkey].join('|');
   if (card.dataset.sig === sig) return;
   card.dataset.sig = sig;
 
@@ -700,7 +703,11 @@ function applyPhase(s: AppSettings): void {
     coachHost.replaceChildren();
     if (coach) {
       const lines = waiting
-        ? [t('waiting.coach1'), t('waiting.coach2'), t('waiting.coach3')]
+        ? [
+            t('waiting.coach1'),
+            t('waiting.coach2'),
+            hotkey ? fmt('waiting.coach3', { hotkey }) : t('waiting.coach3.noHotkey'),
+          ]
         : [t('waiting.noDeckCoach')];
       for (const line of lines) {
         const row = document.createElement('div');

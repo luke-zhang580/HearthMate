@@ -358,7 +358,7 @@ test('端到端：深链能定位到生成出来的行（revealSettingAnchor）'
   });
 });
 
-test('端到端：普通模式把 12 行搬进平铺容器，切回专家原位还原（两档裁决不变）', async () => {
+test('端到端：普通模式把平铺行搬进平铺容器，切回专家原位还原（两档裁决不变）', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const settings = fakeSettings({ uiMode: 'normal' });
     const mod = await bootSettings(doc, settings);
@@ -369,8 +369,16 @@ test('端到端：普通模式把 12 行搬进平铺容器，切回专家原位�
     assert.ok(flat, '普通模式平铺容器没建出来');
     const moved = [...flat.querySelectorAll('.setting-row')];
     assert.ok(moved.length >= 10, `普通模式只搬了 ${moved.length} 行`);
-    for (const id of ['set-lang', 'set-overlay', 'set-opacity', 'set-hotkey', 'set-skin-base']) {
-      assert.ok(flat.querySelector(`#${id}`), `普通模式的 12 行里少了 #${id}（生成的行搬不过去）`);
+    // set-clickthrough：普通模式也得能解锁（F2-02，此前锁上之后只剩托盘能解）
+    for (const id of [
+      'set-lang',
+      'set-overlay',
+      'set-clickthrough',
+      'set-opacity',
+      'set-hotkey',
+      'set-skin-base',
+    ]) {
+      assert.ok(flat.querySelector(`#${id}`), `普通模式的平铺行里少了 #${id}（生成的行搬不过去）`);
     }
 
     // 切回专家：行回到各自折叠组，平铺容器清空
