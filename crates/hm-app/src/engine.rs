@@ -21,7 +21,7 @@
 //!
 //! | 谁 | 跑在哪 | 碰什么 |
 //! | --- | --- | --- |
-//! | [`crate::watcher::spawn_log_watcher`] | tokio 任务（400 / 1800 ms 节拍） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
+//! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进锁里喂 [`Engine`] |
 //! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*` |
 //! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
 //! | [`spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
@@ -100,7 +100,7 @@ use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::match_::SessionMatchRow;
 use hm_core::tracker::{ArchetypeDb, DeckCandidate, DecksSource, Tracker};
 use hm_core::types::{
-    AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
+    AppSettings, AppState, BgPoolVM, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
     MemReaderVM, RankDetail, RankMedal,
 };
 
@@ -410,6 +410,8 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+    /// `bgPool` 分片的记忆化（C1-08）：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
+    bg_pool_shard: Option<(u64, crate::state::ShardValue)>,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -452,7 +454,7 @@ pub struct EngineDrain {
 }
 
 /// [`Engine::constructed_cloud_keys`] 的产出。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConstructedCloudKeys {
     /// 当前卡组的 `(cardId, initial)`。
     pub deck_cards: Vec<(String, i64)>,
@@ -465,6 +467,44 @@ pub struct ConstructedCloudKeys {
     pub game_type: Option<String>,
     pub format_type: Option<String>,
     pub my_class: Option<String>,
+}
+
+impl ConstructedCloudKeys {
+    /// 从本帧快照取（C1-05）：与 [`Engine::constructed_cloud_keys`] 同口径，只是复用
+    /// 快照里已经算好的 `game` / `deck` / `opp`，不再在 `Ctx` 内重算一遍。
+    #[must_use]
+    pub fn from_snapshot(snapshot: &AppState) -> Self {
+        Self::from_parts(
+            &snapshot.game,
+            snapshot.deck.as_ref(),
+            snapshot.opp.klass.clone(),
+        )
+    }
+
+    fn from_parts(
+        game: &hm_core::types::GameVM,
+        deck: Option<&hm_core::types::DeckVM>,
+        opp_class: Option<String>,
+    ) -> Self {
+        ConstructedCloudKeys {
+            deck_cards: deck.map_or_else(Vec::new, |d| {
+                d.cards
+                    .iter()
+                    .map(|c| (c.card_id.clone(), c.initial))
+                    .collect()
+            }),
+            deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
+            coin_play: game.coin_play.map(|c| match c {
+                hm_core::types::CoinPlay::Coin => "coin",
+                hm_core::types::CoinPlay::Play => "play",
+            }),
+            opp_class,
+            in_game: game.in_game,
+            game_type: game.game_type.clone(),
+            format_type: game.format_type.clone(),
+            my_class: game.my_class.clone(),
+        }
+    }
 }
 
 /// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
@@ -587,6 +627,7 @@ impl Engine {
             session_rows: Vec::new(),
             post_game_due: None,
             detach_due: None,
+            bg_pool_shard: None,
         };
         engine.preheat_secret_pools();
         engine
@@ -934,31 +975,44 @@ impl Engine {
     /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
     /// `currentConstructedCloudFormat` / `currentConstructedHeroClass` 各取所需的那一份）。
     ///
-    /// 走 `game_vm` / `deck_vm` / `opp_vm` 三件而不是整份 [`Engine::state_snapshot`]：
-    /// 这条路每帧下发都要走一次，不必把战棋 VM 与发现池也装一遍。
+    /// 广播路径不再调它（C1-05）：每帧的入参由 [`ConstructedCloudKeys::from_snapshot`] 从本帧
+    /// 快照取，不在 `Ctx` 内重算 `game_vm` / `deck_vm` / `opp_vm`。
     /// `hero_class` 在对局外要按卡组英雄 dbfId 反查职业，那一步的卡库查询留给调用方。
     #[must_use]
     pub fn constructed_cloud_keys(&self) -> ConstructedCloudKeys {
         let game = self.tracker.game_vm();
         let deck = self.tracker.deck_vm();
-        ConstructedCloudKeys {
-            deck_cards: deck.as_ref().map_or_else(Vec::new, |d| {
-                d.cards
-                    .iter()
-                    .map(|c| (c.card_id.clone(), c.initial))
-                    .collect()
-            }),
-            deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
-            coin_play: game.coin_play.map(|c| match c {
-                hm_core::types::CoinPlay::Coin => "coin",
-                hm_core::types::CoinPlay::Play => "play",
-            }),
-            opp_class: self.tracker.opp_vm().klass,
-            in_game: game.in_game,
-            game_type: game.game_type,
-            format_type: game.format_type,
-            my_class: game.my_class,
-        }
+        ConstructedCloudKeys::from_parts(&game, deck.as_ref(), self.tracker.opp_vm().klass)
+    }
+
+    /// 本局是否已有结果（`game.result` 非空；OBS 停录判据）。
+    ///
+    /// C1-05：`game_vm` 的 `result` 原样取自会话里的 `game`，不必为这一个字段装整份快照
+    /// （12 个 VM，持 `Ctx` 约 0.36 ms，OBS 开着时每 500 ms 一次）。
+    #[must_use]
+    pub fn game_has_result(&self) -> bool {
+        self.tracker
+            .cs
+            .game
+            .result
+            .as_deref()
+            .is_some_and(|r| !r.is_empty())
+    }
+
+    /// 战棋榜循环的两个判据（C1-05）：是否战棋局（= 快照的 `bg` 非空：战棋 VM 只在
+    /// `bg_mode` 时给出）与 `game.gameType`。
+    #[must_use]
+    pub fn bg_leaderboard_probe(&self) -> (bool, Option<String>) {
+        (
+            self.tracker.bg.bg_mode,
+            self.tracker.cs.game.game_type.clone(),
+        )
+    }
+
+    /// `deck` VM（HTTP 覆盖页；C1-05：只算这一件，与快照的 `deck` 段同一份）。
+    #[must_use]
+    pub fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+        self.tracker.deck_vm()
     }
 
     /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（C2-04，TS
@@ -1156,6 +1210,35 @@ impl Engine {
             cards_db: self.cards_db_vm(),
             ..AppState::default()
         }
+    }
+
+    /// `bgPool` 分片（C1-08）：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。
+    ///
+    /// 版本号用引擎的池身份（`Tracker::bg_pool_identity`）：池没变时直接复用上次的分片
+    /// （同一个 `Arc`、同一个 revision），不再为了取指纹把 20–25 KB 的池序列化一遍；
+    /// 身份变了才 `to_value` 一次，JSON 由广播器按 revision 懒序列化。非战棋局是
+    /// revision 0 的 `null`（池身份从 1 起发号，不会撞上）。
+    pub fn bg_pool_shard(&mut self, pool: Option<BgPoolVM>) -> crate::state::ShardValue {
+        use crate::state::ShardValue;
+        let Some(id) = pool.as_ref().and(self.tracker.bg_pool_identity()) else {
+            self.bg_pool_shard = None;
+            return match pool {
+                // 给不出身份（不应发生）：退回按内容取指纹
+                Some(p) => ShardValue::by_content(
+                    serde_json::to_value(p).unwrap_or(serde_json::Value::Null),
+                ),
+                None => ShardValue::versioned(0, Arc::new(serde_json::Value::Null)),
+            };
+        };
+        if let Some((memo, shard)) = &self.bg_pool_shard {
+            if *memo == id {
+                return shard.clone();
+            }
+        }
+        let value = serde_json::to_value(pool).unwrap_or(serde_json::Value::Null);
+        let shard = ShardValue::versioned(id, Arc::new(value));
+        self.bg_pool_shard = Some((id, shard.clone()));
+        shard
     }
 
     /// `AppState.cardsDb`（本包只给 status / locale / count 三项）。
@@ -1501,6 +1584,34 @@ mod tests {
         let mut e = engine();
         e.feed_power(&real_log_head(400), false);
         assert!(e.state_snapshot().game.in_game);
+    }
+
+    /// C1-05：OBS / 覆盖页 / 战棋榜 / 构筑云统计改走窄接口，整局逐段与整份快照同口径
+    /// （真实竞技场日志从开局一路喂到结算）。
+    #[test]
+    fn narrow_accessors_match_the_full_snapshot() {
+        let lines = real_log_head(usize::MAX);
+        let mut e = engine();
+        let mut saw_game = false;
+        let mut saw_result = false;
+        for chunk in lines.chunks(400) {
+            e.feed_power(chunk, false);
+            let snap = e.state_snapshot();
+            saw_game |= snap.game.in_game;
+            let has_result = snap.game.result.as_deref().is_some_and(|r| !r.is_empty());
+            saw_result |= has_result;
+            assert_eq!(e.game_has_result(), has_result);
+            assert_eq!(
+                e.bg_leaderboard_probe(),
+                (snap.bg.is_some(), snap.game.game_type.clone())
+            );
+            assert_eq!(e.deck_vm(), snap.deck);
+            assert_eq!(
+                super::ConstructedCloudKeys::from_snapshot(&snap),
+                e.constructed_cloud_keys()
+            );
+        }
+        assert!(saw_game && saw_result, "夹具要从开局走到结算");
     }
 
     /// C3-04：解析器持锁 panic 后（监督器重启日志循环），引擎必须自愈继续解析；

@@ -25,7 +25,7 @@ pub async fn get_state(app: AppHandle, window: Window) -> Result<Value, ()> {
 fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "get-state");
     // 与广播同一条串行路径：seq 在构建时才取（AR-14）
-    crate::app::state_snapshot(&ctx, window.label())
+    crate::app::state_snapshot(&ctx)
 }
 
 /// 通道 `renderer-ready`：渲染层就绪。
@@ -374,7 +374,9 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
     match step {
         SideEffect::ApplyLanguage(lang) => {
             let dir = ctx.paths().locales.clone();
-            ctx.with(|c| c.i18n.load(&dir, lang));
+            // C1-06：字典在 `Ctx` 锁外读好再整份换入（旧实现持 `Ctx` 读文件）
+            let loaded = crate::context::I18n::read(&dir, lang);
+            ctx.with(|c| c.i18n = loaded);
             // 托盘文案要重建（菜单是不可变模板）
             crate::tray::sync_tray_menu(app);
             crate::app::broadcast(app);

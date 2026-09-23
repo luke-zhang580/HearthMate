@@ -144,12 +144,14 @@ pub struct I18n {
 }
 
 impl I18n {
-    /// 载入某语言的字典。`lang` 必须已过 [`crate::settings::normalize_lang`]
-    /// （它参与文件名拼接，白名单是防路径穿越的唯一屏障）。
-    pub fn load(&mut self, dir: &std::path::Path, lang: &str) {
+    /// 读某语言的字典（**做 IO**：在 `Ctx` 锁外调，读好再整份换进去，C1-06）。
+    ///
+    /// `lang` 必须已过 [`crate::settings::normalize_lang`]（它参与文件名拼接，白名单是防路径
+    /// 穿越的唯一屏障；这里再过一遍）。
+    #[must_use]
+    pub fn read(dir: &std::path::Path, lang: &str) -> Self {
         let lang = crate::settings::normalize_lang(Some(&Value::from(lang)));
-        self.lang = lang.to_string();
-        self.dict = std::fs::read_to_string(dir.join(format!("{lang}.json")))
+        let dict = std::fs::read_to_string(dir.join(format!("{lang}.json")))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .and_then(|v| v.as_object().cloned())
@@ -157,9 +159,17 @@ impl I18n {
                 tracing::warn!("[i18n] 读不到 {lang}.json，按空字典运行");
                 Map::new()
             });
-        self.json = serde_json::to_string(&self.dict)
-            .ok()
-            .map(std::sync::Arc::from);
+        let json = serde_json::to_string(&dict).ok().map(std::sync::Arc::from);
+        I18n {
+            lang: lang.to_string(),
+            dict,
+            json,
+        }
+    }
+
+    /// 就地载入某语言的字典（启动期 / 测试用；`Ctx` 里的切语言走 [`I18n::read`] + 换入）。
+    pub fn load(&mut self, dir: &std::path::Path, lang: &str) {
+        *self = Self::read(dir, lang);
     }
 
     /// 取一条文案；缺失时回落到 `fallback`（TS `t(key, fallback)`）。
@@ -436,6 +446,45 @@ impl SettingsSequencer {
         patch.retain(|k, _| st.applied.get(k).is_none_or(|&last| last <= seq));
     }
 
+    /// 记下这些键在 `seq` 生效，并交回记之前的水位（C1-06）。
+    ///
+    /// 写盘挪到 `Ctx` 锁外之后，「剔除 → 改内存 → 记账」仍须在同一次 `Ctx` 持锁内完成（A2-09：
+    /// 两条并发的写不能交错），而写盘结论要等锁外 IO 回来才知道——所以先记账，写盘失败再
+    /// [`SettingsSequencer::unmark_applied`] 撤销。
+    pub fn mark_applied_undoable<'a>(
+        &self,
+        keys: impl IntoIterator<Item = &'a String>,
+        seq: u64,
+    ) -> Vec<(String, Option<u64>)> {
+        let mut st = self.state();
+        let mut before = Vec::new();
+        for k in keys {
+            before.push((k.clone(), st.applied.get(k).copied()));
+            let slot = st.applied.entry(k.clone()).or_insert(seq);
+            *slot = (*slot).max(seq);
+        }
+        before
+    }
+
+    /// 撤销 [`SettingsSequencer::mark_applied_undoable`]（写盘失败、内存已回滚）：只撤水位仍是
+    /// `seq` 的键——期间更晚到达的写已经生效的不动。
+    pub fn unmark_applied(&self, before: Vec<(String, Option<u64>)>, seq: u64) {
+        let mut st = self.state();
+        for (k, prev) in before {
+            if st.applied.get(&k) != Some(&seq) {
+                continue;
+            }
+            match prev {
+                Some(v) => {
+                    st.applied.insert(k, v);
+                }
+                None => {
+                    st.applied.remove(&k);
+                }
+            }
+        }
+    }
+
     /// 记下这些键在 `seq` 生效（只在真的写成之后调）。
     pub fn mark_applied<'a>(&self, keys: impl IntoIterator<Item = &'a String>, seq: u64) {
         let mut st = self.state();
@@ -451,14 +500,14 @@ impl SettingsSequencer {
 pub struct AppContext {
     inner: Mutex<Ctx>,
     seq: AtomicI64,
-    /// 广播记账 + **串行化锁**（AR-14）。
+    /// 广播水位 + **串行化锁**（AR-14）。
     ///
     /// 凡是要取 `seq` 的路径（广播 / `get-state` / `renderer-ready` / `--replay`）都排在这把锁上：
-    /// 持锁 → 进 `Ctx` 锁构建并**在那一刻**取 `seq` → 出 `Ctx` 锁序列化 → 投递 → 放锁。
-    /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现「新 seq 带旧对局态」或旧帧的分片
-    /// 晚于新帧到达。锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
-    /// 数据面（[`crate::app::DataPlane`]，会碰磁盘）在取本锁**之前**采，主线程上的
-    /// `get-state` 不会因为别的广播在等 IO 而跟着卡住。
+    /// 持锁 → 采数据面（[`crate::app::DataPlane`]）→ 进 `Ctx` 锁构建并**在那一刻**取 `seq` →
+    /// 出 `Ctx` 锁序列化 → 投递 → 放锁。于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
+    /// 「新 seq 带旧对局态 / 旧数据面」（C1-13：数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
+    /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**。
+    /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
     broadcast: Mutex<Broadcaster>,
     /// 原进程级 static（AR-15）
     runtime: RuntimeFlags,
@@ -483,6 +532,8 @@ pub struct AppContext {
     stores: std::sync::Arc<crate::stores::Stores>,
     /// 设置类命令的命令级互斥（AR-01）：见 [`AppContext::settings_serial`]。
     settings_serial: Mutex<()>,
+    /// 设置落盘的串行闸（C1-06）：见 [`AppContext::write_settings`]。
+    settings_io: Mutex<()>,
     /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
     overlay_serial: Mutex<()>,
     /// 壳层状态（C1-01）。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
@@ -558,6 +609,7 @@ impl AppContext {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             stores,
             settings_serial: Mutex::new(()),
+            settings_io: Mutex::new(()),
             overlay_serial: Mutex::new(()),
             shell: Mutex::new(ShellPlane::default()),
             settings_order: SettingsSequencer::default(),
@@ -604,7 +656,7 @@ impl AppContext {
         self.seq.load(Ordering::Relaxed)
     }
 
-    /// 广播记账 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
+    /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
     pub fn broadcaster(&self) -> MutexGuard<'_, Broadcaster> {
         self.broadcast.lock().unwrap_or_else(|poisoned| {
             tracing::error!("[ctx] 广播锁曾被 panic 毒化，继续使用既有记账");
@@ -753,9 +805,51 @@ impl AppContext {
         &self.settings_order
     }
 
+    /// 设置落盘的串行闸（C1-06）。
+    ///
+    /// 凡要把设置写盘的路径都先取它，再短持 `Ctx` 改内存、备作业（[`crate::settings::SettingsStore::stage_set`]），
+    /// **锁外**做文件 / 凭据 IO（[`crate::settings::SettingsWrite::run`]），回 `Ctx` 记账或回滚——落盘顺序
+    /// = 取闸顺序，`Ctx` 锁内不再做 IO（此前 11 处 `set` / 3 处 `flush` 持 `Ctx` 写盘，托盘两处在主线程上）。
+    ///
+    /// 锁序：`settings_serial` → 本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。主线程（托盘）也会取它：
+    /// 持它期间只做 `Ctx` 短持与文件 / 凭据 IO，不回调主线程，所以不会与主线程互等。
+    fn settings_io(&self) -> MutexGuard<'_, ()> {
+        self.settings_io
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 写一份设置补丁（C1-06）：`Ctx` 锁内只合并内存、备作业，文件 / 凭据 IO 在锁外。
+    ///
+    /// # Errors
+    ///
+    /// 设置落盘失败（内存已逐键回滚）。
+    pub fn write_settings(
+        &self,
+        patch: &Map<String, Value>,
+    ) -> Result<(), crate::settings::SettingsError> {
+        let _io = self.settings_io();
+        let job = self.with(|c| c.settings.stage_set(patch));
+        let done = job.run();
+        let now = crate::logging::now_ms();
+        self.with(|c| c.settings.finish_write(done, now))
+    }
+
+    /// 把待写的几何合并结果落盘（C1-06；无待写时空操作，失败只记账）：IO 在 `Ctx` 锁外。
+    pub fn flush_settings(&self) {
+        let _io = self.settings_io();
+        let Some(job) = self.with(|c| c.settings.stage_flush()) else {
+            return;
+        };
+        let done = job.run();
+        let now = crate::logging::now_ms();
+        // 失败已在 finish_write 里记账（B4-17）
+        let _ = self.with(|c| c.settings.finish_write(done, now));
+    }
+
     /// 按到达序写设置补丁（A2-09）：剔除同键上已被更晚到达的写覆盖过的值，其余照写
-    /// （`deferred` = 纯几何补丁走合并写），写成之后记账。剔除、写入、记账在同一次 `Ctx` 持锁内完成，
-    /// 两条并发的写不会「先比对、后落盘」地交错。
+    /// （`deferred` = 纯几何补丁走合并写），写成之后记账。剔除、改内存、记账在同一次 `Ctx` 持锁内完成，
+    /// 两条并发的写不会「先比对、后改」地交错；写盘在锁外（C1-06），失败时撤销记账、内存逐键回滚。
     ///
     /// 返回 `Ok(false)`：整个补丁都已过期，什么也没写（调用方不跑副作用）。`patch` 会被就地剔除，
     /// 调用方据此算副作用。
@@ -770,23 +864,41 @@ impl AppContext {
         deferred: bool,
     ) -> Result<bool, crate::settings::SettingsError> {
         let order = &self.settings_order;
-        self.with(|c| {
+        if deferred {
+            // 合并写只改内存、不写盘：不取落盘闸（拖动的高频写不该排在别人的写盘后面）
+            return Ok(self.with(|c| {
+                order.drop_stale(patch, seq);
+                if patch.is_empty() {
+                    return false;
+                }
+                c.settings.set_deferred(patch);
+                order.mark_applied(patch.keys(), seq);
+                true
+            }));
+        }
+        let _io = self.settings_io();
+        let staged = self.with(|c| {
             order.drop_stale(patch, seq);
             if patch.is_empty() {
-                return Ok(false);
+                return None;
             }
-            if deferred {
-                c.settings.set_deferred(patch);
-            } else {
-                c.settings.set(patch)?;
-            }
-            order.mark_applied(patch.keys(), seq);
-            Ok(true)
-        })
+            let job = c.settings.stage_set(patch);
+            Some((job, order.mark_applied_undoable(patch.keys(), seq)))
+        });
+        let Some((job, before)) = staged else {
+            return Ok(false);
+        };
+        let done = job.run();
+        let now = crate::logging::now_ms();
+        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
+            order.unmark_applied(before, seq);
+            return Err(e);
+        }
+        Ok(true)
     }
 
-    /// 托盘 / 热键的布尔开关切换（A2-10）：读、取反、写在**同一次** `Ctx` 持锁内，并按「此刻到达」
-    /// 记账——之前到达、命令体还没跑的同键 `set-setting` 不会再把它盖回去。
+    /// 托盘 / 热键的布尔开关切换（A2-10）：读、取反、改内存在**同一次** `Ctx` 持锁内，并按「此刻到达」
+    /// 记账——之前到达、命令体还没跑的同键 `set-setting` 不会再把它盖回去。写盘在锁外（C1-06）。
     ///
     /// 返回新值；`Ok(None)` 表示此刻已有更晚到达的写生效（不切换）。主线程调用：**不取**
     /// `settings_serial`（设置副作用会同步等主线程，主线程等那把锁会死锁）。
@@ -800,18 +912,28 @@ impl AppContext {
     ) -> Result<Option<bool>, crate::settings::SettingsError> {
         let seq = self.settings_order.fresh();
         let order = &self.settings_order;
-        self.with(|c| {
+        let _io = self.settings_io();
+        let staged = self.with(|c| {
             let next = !c.settings.flag(key);
             let mut patch = Map::new();
             patch.insert(key.to_string(), Value::from(next));
             order.drop_stale(&mut patch, seq);
             if patch.is_empty() {
-                return Ok(None);
+                return None;
             }
-            c.settings.set(&patch)?;
-            order.mark_applied(patch.keys(), seq);
-            Ok(Some(next))
-        })
+            let job = c.settings.stage_set(&patch);
+            Some((next, job, order.mark_applied_undoable(patch.keys(), seq)))
+        });
+        let Some((next, job, before)) = staged else {
+            return Ok(None);
+        };
+        let done = job.run();
+        let now = crate::logging::now_ms();
+        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
+            order.unmark_applied(before, seq);
+            return Err(e);
+        }
+        Ok(Some(next))
     }
 
     /// 穿透下发（A2-11）：「比对期望值与已生效值 → 下发 → 记账」整段持一把小锁。
@@ -1173,6 +1295,78 @@ mod tests {
             c.toggle_setting_flag("overlayEnabled").expect("切换"),
             Some(before)
         );
+    }
+
+    /// C1-06：设置写盘（凭据管理器 + 原子写）在 `Ctx` 锁外——落盘那一刻 `Ctx` 锁是空闲的。
+    /// 四条写盘路径（普通补丁 / 按到达序 / 托盘切换 / 几何合并写冲刷）走同一条三段式。
+    #[test]
+    fn settings_io_runs_outside_the_ctx_lock() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = Arc::new(ctx(dir.path()));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let held = Arc::new(AtomicUsize::new(0));
+        {
+            let (app, hits, held) = (Arc::clone(&app), Arc::clone(&hits), Arc::clone(&held));
+            crate::settings::io_probe::set(Some(Box::new(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                if app.inner.try_lock().is_err() {
+                    held.fetch_add(1, Ordering::SeqCst);
+                }
+            })));
+        }
+        let flash = patch(serde_json::json!({"notifyTurnFlash": true}));
+        app.write_settings(&flash).expect("写盘");
+        let mut ordered = patch(serde_json::json!({"overlayEnabled": false}));
+        let seq = app.settings_order().fresh();
+        assert!(app
+            .write_settings_ordered(&mut ordered, seq, false)
+            .expect("写盘"));
+        assert_eq!(
+            app.toggle_setting_flag("overlayEnabled").expect("写盘"),
+            Some(true)
+        );
+        let geom = patch(serde_json::json!({"overlayOpacity": 0.4}));
+        app.with(|c| c.settings.set_deferred(&geom));
+        app.flush_settings();
+        crate::settings::io_probe::set(None);
+        assert_eq!(hits.load(Ordering::SeqCst), 4, "四次写盘都走了落盘作业");
+        assert_eq!(held.load(Ordering::SeqCst), 0, "写盘时不得持 Ctx 锁");
+        assert!(app.with(|c| c.settings.flag("notifyTurnFlash")));
+        assert!(app.with(|c| !c.settings.deferred_pending()));
+    }
+
+    /// C1-06：写盘挪到锁外之后，失败仍是「内存逐键回滚 + 撤销到达序记账」：之后才跑的、
+    /// 序号更早的同键写不会被这次失败的写挡掉。
+    #[test]
+    fn failed_out_of_lock_write_rolls_back_memory_and_arrival_order() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let before = c.with(|x| x.settings.get("overlayOpacity").cloned());
+        let fp_early = "set_setting|main|early".to_string();
+        c.settings_order().issue(fp_early.clone());
+        // settings.json 被同名目录占住：原子写的 rename 必失败
+        let file = c.paths().settings_file.clone();
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir(&file).expect("占位目录");
+        let late = c.settings_order().fresh();
+        let mut p = patch(serde_json::json!({"overlayOpacity": 0.3}));
+        assert!(c.write_settings_ordered(&mut p, late, false).is_err());
+        c.with(|x| assert_eq!(x.settings.get("overlayOpacity").cloned(), before));
+        std::fs::remove_dir(&file).expect("移除占位");
+        // 失败的那次写没有留下记账：先到达（序号更小）的同键写照样生效
+        let early = c.settings_order().claim(&fp_early);
+        let mut p = patch(serde_json::json!({"overlayOpacity": 0.7}));
+        assert!(c
+            .write_settings_ordered(&mut p, early, false)
+            .expect("写入"));
+        c.with(|x| {
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.7))
+            );
+        });
     }
 
     /// A2-11：「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发

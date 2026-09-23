@@ -89,7 +89,7 @@ pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (Value, bool) {
         "overlayHintsSeen".to_string(),
         Value::from((seen + 1).min(OVERLAY_HINTS_MAX)),
     );
-    if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
+    if let Err(e) = ctx.write_settings(&patch) {
         tracing::warn!("[overlay] 提示计数落盘失败：{e}");
         return (reply::write(), false);
     }

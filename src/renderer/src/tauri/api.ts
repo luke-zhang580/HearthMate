@@ -103,9 +103,11 @@ export function currentWindowLabel(g: TauriGlobal): string | undefined {
 /**
  * 只收发给**本窗口**的事件（AR-04）。
  *
- * Rust 侧全部改成 `emit_to(EventTarget::webview_window(label))`；监听器若仍是 Any，
- * 每扇窗会把发给别的窗口的那一份也收下——广播时每窗收 N 份、热键在「悬浮层 + k 个面板」
- * 下被翻 k+1 次（偶数次等于没翻）。两边必须同改。
+ * 定向事件（热键 / 剪贴板 / 聚焦 / `renderer-ready` 补发）Rust 侧走
+ * `emit_to(EventTarget::webview_window(label))`；监听器若仍是 Any，每扇窗会把发给别的窗口的
+ * 那一份也收下——热键在「悬浮层 + k 个面板」下被翻 k+1 次（偶数次等于没翻）。两边必须同改。
+ * 常规状态广播（`state` / `state-shard` / `i18n`）是全局 emit 一次（D-4）：带目标的监听器
+ * 照样命中（tauri 无过滤时全放行），每窗恰好一份。
  *
  * 取不到 label（配置错 / 非 webview 宿主）时退回 Any：宁可重复收，也不要一条都收不到。
  */
