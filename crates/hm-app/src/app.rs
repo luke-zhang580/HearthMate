@@ -1666,7 +1666,8 @@ pub fn maybe_flash_turn(app: &AppHandle) {
 /// **独立循环，2 s 一拍，不受 `memoryReaderEnabled` 门控**（AR-07）。旧实现 8 s 一拍且取
 /// 跟窗帧的 `present`，而跟窗被内存读取开关门控 → 关掉内存读取后 `processRunning` 恒假：
 /// OBS 永不开录、状态页显示炉石未运行。现在自己探 pid（阻塞调用进 `spawn_blocking`），
-/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用（跟窗是否受门控维持现状）。
+/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用。跟窗同样不受门控（D-19），探 pid 只用进程快照与
+/// 窗口枚举、不打开游戏进程（[`crate::memory::hearthstone_pid`]）。
 ///
 /// 其它平台不跟进程走（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 循环仍在但恒判「在跑」，免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉。

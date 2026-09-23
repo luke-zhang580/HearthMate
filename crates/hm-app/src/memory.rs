@@ -43,8 +43,12 @@ use tauri::{AppHandle, Manager as _};
 use crate::context::AppContext;
 use crate::policy;
 
-/// 起跟窗采样线程。`memoryReaderEnabled` 关掉时线程照常在，只是每拍什么都不做
-/// ——这样用户在设置页来回扳开关不会反复起线程。
+/// 起跟窗采样线程。
+///
+/// **不受 `memoryReaderEnabled` 门控**（D-19）：跟窗只用 Win32 窗口 API（`EnumWindows` /
+/// `GetClientRect` / `GetForegroundWindow` / `IsIconic` …，见 [`hm_memory::window`]），pid 来自
+/// 进程探测循环（[`hearthstone_pid`]：进程快照 + 窗口枚举），全程不打开炉石进程、不读内存。
+/// 旧实现关掉内存读取就连跟窗 / 失焦隐藏一起停掉：Alt-Tab 到浏览器时悬浮层仍盖在上面（F2-07）。
 ///
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后退避并换一个
 /// 全新的 [`hm_memory::WindowTracker`]。
@@ -80,21 +84,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    if !ctx.with(|c| c.settings.flag("memoryReaderEnabled")) {
-        // 关掉时把上一帧清掉：否则悬浮层会一直贴在一个不再更新的矩形上
-        let had = ctx.with(|c| {
-            let had = c.hs_window.is_some();
-            c.hs_window = None;
-            c.hs_window_vm = None;
-            c.hs_window_key = "\u{0}".to_string();
-            had
-        });
-        if had {
-            tracker.reset();
-            crate::overlay::update_overlay_visibility(handle);
-        }
-        return;
-    }
+    // D-19：跟窗与 `memoryReaderEnabled` 解耦——关掉内存读取只停内存读取线程，这里照常采样
     // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
     // 炉石失焦（被悬浮层抢走）的那一帧和这个结论要在同一次显隐刷新里生效
     let own_fg = policy::foreground_is_own_overlay(
@@ -181,18 +171,16 @@ fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now:
     }
 }
 
-/// 炉石进程 pid。
+/// 炉石进程 pid（进程探测循环与跟窗共用）。
 ///
-/// 走 [`hm_memory::proc::find_hearthstone`]：它连「进程在但 mono 还没加载」
-/// （闪屏期）都会给出 pid，而跟窗只要 pid 就够了。
+/// 走 [`hm_memory::proc::find_hearthstone_pid`]（D-19）：只做进程快照（按进程名）与顶层窗口枚举，
+/// **不打开进程、不枚举模块、不读内存**，所以关掉内存读取后进程探测与跟窗仍在，也不再每 2 s
+/// 以 `PROCESS_VM_READ` 打开一次游戏进程。旧实现走 `find_hearthstone`（附着判定：OpenProcess +
+/// 模块枚举），只是为了拿 pid。闪屏期（mono 还没加载）同样给出 pid。
 #[cfg(windows)]
 #[must_use]
 pub fn hearthstone_pid() -> Option<u32> {
-    match hm_memory::proc::find_hearthstone() {
-        hm_memory::proc::FindOutcome::Attached(a) => Some(a.pid),
-        hm_memory::proc::FindOutcome::ProcessOnly(pid) => Some(pid),
-        hm_memory::proc::FindOutcome::NotRunning => None,
-    }
+    hm_memory::proc::find_hearthstone_pid()
 }
 
 /// Linux 占位：返回「找不到」而非 panic（规格 §2.4）。
@@ -281,6 +269,9 @@ fn memory_reader_tick(
         // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
         if *was_enabled {
             *was_enabled = false;
+            // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
+            // 重新打开时从头附着
+            *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
             let changed = ctx
                 .with(|c| {
                     c.tracker
@@ -629,14 +620,37 @@ pub fn published_arena_deck_frame_stats() -> Option<ArenaDeckFrameStats> {
 
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
 ///
-/// 采样线程自己每拍读设置，所以这里只需要在**关掉**时立刻刷新一次悬浮层，
-/// 不必等下一个 150 ms。
+/// 内存读取线程自己每拍读设置，所以这里只需要立刻刷新一次悬浮层，不必等下一拍。
+/// 跟窗 / 失焦隐藏不随这个开关变（D-19，见 [`spawn_window_tracker`]）。
 pub fn sync_memory_reader(app: &AppHandle) {
     crate::overlay::update_overlay_visibility(app);
 }
 
 #[cfg(test)]
 mod tests {
+    /// D-19 接线守卫：跟窗一拍不读 `memoryReaderEnabled`（关掉内存读取仍能跟窗 / 失焦隐藏），
+    /// pid 走不打开进程的 `find_hearthstone_pid`。两处都绑死 `AppHandle<Wry>` / Win32，钉在源码上。
+    #[test]
+    fn window_tracking_is_decoupled_from_the_memory_reader_switch() {
+        let src = include_str!("memory.rs");
+        let tick = src
+            .split("fn window_tracker_tick(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("window_tracker_tick 的函数体");
+        assert!(
+            !tick.contains("memoryReaderEnabled"),
+            "跟窗不得受内存读取开关门控"
+        );
+        let pid = src
+            .split("pub fn hearthstone_pid() -> Option<u32> {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("hearthstone_pid 的函数体");
+        assert!(pid.contains("hm_memory::proc::find_hearthstone_pid()"));
+        assert!(!pid.contains("find_hearthstone()"), "拿 pid 不该走附着判定");
+    }
+
     use super::{
         arena_deck_fingerprint, expand_slots, hs_window_scale_factor, pick_arena_memory_deck,
         refresh_hs_window_timestamp,

@@ -17,6 +17,12 @@
 //! 实现，`cargo test` / `cargo build` 在开发机上可跑，侧车会稳定输出未附着帧。
 //!
 //! 协议规格见 `docs/侧车协议v2.md`，构建与真机复验清单见本目录 `README.md`。
+//!
+//! 每个 `unsafe` 块都要紧挨着一条 `// SAFETY:` 写明前置条件（C3-11）；Win32 分支只在
+//! Windows 目标上参与编译，本机用 `cargo clippy --target x86_64-pc-windows-gnu` 交叉检查
+//! （CI 的 windows-clippy 作业同口径）。
+
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod hs;
 pub mod mem;
