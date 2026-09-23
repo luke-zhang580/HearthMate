@@ -283,9 +283,9 @@ pub fn obs_record_transition(
 /// - 断线前不是我们的 → 维持原判：在录就是他人录像，不认领。
 #[must_use]
 fn reconcile_after_reconnect(owned_prev: bool, active: bool) -> (bool, bool) {
-    // TODO(IR-D-08)：现状——重连一律清零所有权，不看断线前的状态（`owned_prev` 暂未用上）。
-    let _ = owned_prev;
-    (false, active)
+    let owned = owned_prev && active;
+    let foreign = active && !owned;
+    (owned, foreign)
 }
 
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
@@ -553,16 +553,33 @@ async fn obs_task(
         "obws 的关闭码与 TS 口径不一致"
     );
     let mut backoff = OBS_RECONNECT_MIN_MS;
+    // IR-D-08：所有权提到任务作用域，跨重连存活——`run_session` 每次断线都会退出，
+    // 局部变量会把「我们自己开的录像」的记忆一起丢掉。端点变化时整个任务重启
+    // （见 `ObsIntegration::start`），所有权天然不会串到别的端点。
+    let mut owned = false;
     loop {
         match connect_obs(&host_name, port, &password).await {
             Ok(client) => {
                 backoff = OBS_RECONNECT_MIN_MS;
+                // 断线期间没法观察对端：重连后先按实况对一次账，而不是简单清零——
+                // 如果 OBS 那头其实还在录（掉线只是 WS 抖动），这段录像仍然是我们的。
+                let active = match client.recording().status().await {
+                    Ok(st) => st.active,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "OBS 重连后查录像状态失败，按未拥有处理");
+                        false
+                    }
+                };
+                let (next_owned, foreign) = reconcile_after_reconnect(owned, active);
+                owned = next_owned;
                 status.send_modify(|s| {
                     s.connected = true;
                     s.auth_error = None;
+                    s.foreign_recording = foreign;
                 });
-                let exit = run_session(&client, &host, &status, &mut cmd).await;
+                let exit = run_session(&client, &host, &status, &mut cmd, &mut owned).await;
                 // 断线后无法观察对端录像状态：不保留可能过时的他人录像提示
+                // （`owned` 本身留着——下次重连按上面的收敛逻辑重新对账）
                 status.send_modify(|s| {
                     s.connected = false;
                     s.foreign_recording = false;
@@ -597,14 +614,17 @@ async fn obs_task(
 }
 
 /// 已连接期间的主循环：按节拍判上下沿，按较慢的节拍对账录像实况。
+///
+/// `owned`（本端是否拥有当前这段录像，砍剩的唯一所有权位）由调用方
+/// （[`obs_task`]）持有并跨重连存活（IR-D-08）：本函数只在这一段连接期间读写它，
+/// 断线退出时把当前值留给调用方，重连前先按 [`reconcile_after_reconnect`] 收敛。
 async fn run_session(
     client: &Client,
     host: &Arc<dyn IntegrationHost>,
     status: &watch::Sender<ObsStatus>,
     cmd: &mut mpsc::UnboundedReceiver<ObsCmd>,
+    owned: &mut bool,
 ) -> SessionExit {
-    // 本端是否拥有当前这段录像（砍剩的唯一所有权位）
-    let mut owned = false;
     let mut last_in_game = false;
     let mut stop_at: Option<Instant> = None;
 
@@ -618,7 +638,7 @@ async fn run_session(
         let stop_deadline = stop_at.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
         tokio::select! {
             _ = cmd.recv() => {
-                if owned {
+                if *owned {
                     // 退出前 best-effort 停掉本端开的录像（TS settleAndDisconnect 的核心）
                     if let Err(e) = client.recording().stop().await {
                         tracing::warn!(error = %e, "退出前停止 OBS 录像失败");
@@ -628,7 +648,7 @@ async fn run_session(
             }
             () = tokio::time::sleep_until(stop_deadline), if stop_at.is_some() => {
                 stop_at = None;
-                if stop_recording(client, &mut owned, status).await.is_err() {
+                if stop_recording(client, owned, status).await.is_err() {
                     return SessionExit::Disconnected;
                 }
             }
@@ -652,7 +672,7 @@ async fn run_session(
                 match action {
                     ObsRecordAction::Start => {
                         stop_at = None;
-                        if start_recording(client, &mut owned, status).await.is_err() {
+                        if start_recording(client, owned, status).await.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -661,7 +681,7 @@ async fn run_session(
                     }
                     ObsRecordAction::StopNow => {
                         stop_at = None;
-                        if stop_recording(client, &mut owned, status).await.is_err() {
+                        if stop_recording(client, owned, status).await.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -674,13 +694,13 @@ async fn run_session(
                         if st.active {
                             // 想录但正在跑的录像不是本端启动的：不认领 / 不打断，只置提示位（P3-28）
                             status.send_if_modified(|s| {
-                                let next = !owned;
+                                let next = !*owned;
                                 let changed = s.foreign_recording != next;
                                 s.foreign_recording = next;
                                 changed
                             });
                         } else {
-                            owned = false;
+                            *owned = false;
                             status.send_if_modified(|s| {
                                 let changed = s.foreign_recording;
                                 s.foreign_recording = false;
