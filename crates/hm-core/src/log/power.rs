@@ -1767,6 +1767,10 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ 标签应用 */
 
 impl PowerLogParser {
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "复杂度门禁基线（C3-10）：批 1 合入 1B / 1C 的新标签分支后为 42/40，拆分时删掉本属性"
+    )]
     fn apply_tag(
         &mut self,
         id: i64,
