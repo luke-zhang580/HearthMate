@@ -46,6 +46,33 @@ impl Tracker {
                 }
             }
         }
+        // 备牌区并入牌库（Commander Beatrix 的 10 张复制，B2-02）：与我方同口径按主牌条目记账
+        for sb in &def.sideboards {
+            let owner_id = self.cards.get_by_dbf(sb.owner).map(|c| c.id.clone());
+            let Some(crate::rules::deck_model::SideboardKind::Merge { copies }) =
+                self.rules.sideboard_kind(owner_id.as_deref(), sb.owner)
+            else {
+                continue;
+            };
+            let n = sb.count.saturating_mul(copies);
+            match self.cs.opp_entries.get_mut(&sb.card) {
+                Some(cur) => {
+                    cur.initial += n;
+                    cur.remaining += n;
+                }
+                None => {
+                    self.cs.opp_entries.insert(
+                        sb.card,
+                        DeckEntry {
+                            dbf_id: sb.card,
+                            initial: n,
+                            remaining: n,
+                            premium: None,
+                        },
+                    );
+                }
+            }
+        }
         self.cs.opp_deck_imported = true;
         // 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining（T-05）
         let hand_from_deck: Vec<String> = self

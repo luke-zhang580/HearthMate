@@ -21,6 +21,7 @@
 //! | [`hand_pools`] | `hs/handPools.ts` |
 //! | [`oracles`] | `hs/oracles.ts` |
 //! | [`deck_affect`] | `hs/deckAffect.ts` |
+//! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
 //! | [`meta`] | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
@@ -38,6 +39,7 @@
 
 pub mod data;
 pub mod deck_affect;
+pub mod deck_model;
 pub mod gen_pool;
 pub mod hand_pools;
 pub mod meta;
@@ -51,6 +53,7 @@ use std::path::{Path, PathBuf};
 
 use data::{RuleDataIssue, RuleLoader};
 use deck_affect::{DeckAffectRule, DeckAffectTables};
+use deck_model::{DeckModelTables, SideboardKind};
 use gen_pool::{GenPoolFilter, GenPoolTables};
 use meta::RuleTable;
 use oracles::{OracleKind, OracleTables};
@@ -60,19 +63,20 @@ use special_counters::SpecialCounterTables;
 
 use crate::card_id::strip_set_prefix;
 
-/// 六份规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
-pub const RULE_FILES: [(&str, &str); 6] = [
+/// 七份规则文件的载入顺序（`gameBuild` 取第一份带非空值的文件）。
+pub const RULE_FILES: [(&str, &str); 7] = [
     ("secrets.json", secrets::SCHEMA),
     ("poolRules.json", pools::SCHEMA),
     ("genPool.json", gen_pool::SCHEMA),
     ("specialCounters.json", special_counters::SCHEMA),
     ("oracles.json", oracles::SCHEMA),
     ("deckAffect.json", deck_affect::SCHEMA),
+    ("deckModel.json", deck_model::SCHEMA),
 ];
 
 /// 全部外置规则表的装载结果。
 ///
-/// 一次 [`RuleSet::load`] 读齐六份 JSON；此后只读，可跨线程共享（`Send + Sync`）。
+/// 一次 [`RuleSet::load`] 读齐七份 JSON；此后只读，可跨线程共享（`Send + Sync`）。
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     secrets: SecretTables,
@@ -81,6 +85,7 @@ pub struct RuleSet {
     special_counters: SpecialCounterTables,
     oracles: OracleTables,
     deck_affect: DeckAffectTables,
+    deck_model: DeckModelTables,
     game_build: String,
     issues: Vec<RuleDataIssue>,
 }
@@ -118,6 +123,7 @@ impl RuleSet {
         let special_counters = SpecialCounterTables::load(loader);
         let oracles = OracleTables::load(loader);
         let deck_affect = DeckAffectTables::load(loader);
+        let deck_model = DeckModelTables::load(loader);
         Self {
             secrets,
             pools,
@@ -125,6 +131,7 @@ impl RuleSet {
             special_counters,
             oracles,
             deck_affect,
+            deck_model,
             game_build: loader.rule_game_build().to_owned(),
             issues: loader.issues().to_vec(),
         }
@@ -184,6 +191,22 @@ impl RuleSet {
     #[must_use]
     pub fn deck_affect(&self) -> &DeckAffectTables {
         &self.deck_affect
+    }
+
+    /// 卡组模型表（备牌区类型 / 牌库整体变形 / 开局拆分）。
+    #[must_use]
+    pub fn deck_model(&self) -> &DeckModelTables {
+        &self.deck_model
+    }
+
+    /// 备牌区主人的类型（`deckModel.json` 的 `sideboards`；未登记 = `None`）。
+    #[must_use]
+    pub fn sideboard_kind(
+        &self,
+        owner_card_id: Option<&str>,
+        owner_dbf: i64,
+    ) -> Option<SideboardKind> {
+        self.deck_model.sideboard_kind(owner_card_id, owner_dbf)
     }
 
     /* ────────────────── TS 同名查询函数（snake_case） ────────────────── */
@@ -281,7 +304,8 @@ impl RuleSet {
     /* ─────────────────────────── 规则表登记 ─────────────────────────── */
 
     /// TS `ruleTables.ALL_RULE_TABLES`：全部登记在案的规则表，顺序与 TS 一致
-    ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters）。
+    ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters），
+    /// Rust 新增的 deckModel 排在最后。
     ///
     /// `verified` 格式非法的表会被跳过（原因已在 [`RuleSet::rule_data_issues`] 里）。
     #[must_use]
@@ -303,7 +327,8 @@ impl RuleSet {
             .chain(self.oracles.rule_tables(build))
             .chain(self.deck_affect.rule_tables(build))
             .chain(self.secrets.rule_tables(build))
-            .chain(self.special_counters.rule_tables(build));
+            .chain(self.special_counters.rule_tables(build))
+            .chain(self.deck_model.rule_tables(build));
         for row in all {
             match row {
                 Ok(t) => ok.push(t),
@@ -380,6 +405,9 @@ mod tests {
         assert_eq!(rules.deck_affect().rules().len(), 16);
         assert_eq!(rules.special_counters().tables().len(), 50);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 19);
+        assert_eq!(rules.deck_model().sideboards().len(), 4);
+        assert_eq!(rules.deck_model().taint_on_play().len(), 2);
+        assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
 
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");

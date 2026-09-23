@@ -310,6 +310,7 @@ fn run_case_with(
             for line in &lines[cursor..cursor + chunk.lines] {
                 p.handle_line_into(line, &mut events);
             }
+            p.end_batch_into(&mut events);
         }
         cursor += chunk.lines;
         // 锁必须在这之前释放：feed 过程里 clearAfterGame 会回调 power.reset()。

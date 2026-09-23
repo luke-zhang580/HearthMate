@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 
-use crate::events::{DiscoverChoice, PowerEvent};
+use crate::events::{DiscoverChoice, PowerEvent, ZoneBlockCtx};
 
 /* ------------------------------------------------------------ 小工具 */
 
@@ -333,6 +333,10 @@ struct PlayFrame {
     entity_id: i64,
     /// 仅 `ATTACK` 块使用：伤害归因的当前目标（`PROPOSED_DEFENDER` 可改写）。
     target_entity_id: Option<i64>,
+    /// 块序号（[`PowerLogParser::block_seq`] 单调递增）：同一次效果 = 同一个块（B2-07）。
+    seq: i64,
+    /// 块开始时发起者的控制者（玩家实体取其 PlayerID；GameEntity / 未知为 0）。
+    actor_controller: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -362,6 +366,8 @@ struct PendingCtrl {
 struct PendingCreateGame {
     log_time: Option<String>,
     lines: Vec<String>,
+    /// 缓存时解析器是否 `running`（false = 离场后重连或普通新局，见 [`PowerLogParser::end_batch_into`]）。
+    was_running: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -427,6 +433,9 @@ pub struct PowerLogParser {
     emit_secret_triggered_in_play: bool,
     /// 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件）。
     pending_ctrl: Option<PendingCtrl>,
+    /// 发起方自己的 PLAY 块里被压住的手牌换控（B2-01）：随后的 ZONE=PLAY 带发起方发出；
+    /// 块结束时仍没移区才补发。键是被打出的实体。
+    suppressed_play_ctrl: IndexMap<i64, PendingCtrl>,
     /// 定义块内出现过的战斗标签；收尾时按最终身份 / 区域仅发一次（保序）。
     pending_combat_tags: IndexSet<String>,
     /// 定义块内 CARDTYPE 改变了 HAND/DECK 计数槽；收尾统一发布一次。
@@ -482,6 +491,9 @@ pub struct PowerLogParser {
     last_dispatch_error: String,
     /// 本行累积的事件（TS 的 `onEvent` 回调出口）。
     out: Vec<PowerEvent>,
+    /// 最近一次 `BLOCK_START` 的序号。**跨局不归零**（`reset_game` / `reset` 都不动它）：
+    /// 客户端内重连时 tracker 不清会话，块序号若从头数会与断线前的撞号（B2-07 的去重表）。
+    block_seq: i64,
 }
 
 impl PowerLogParser {
@@ -502,6 +514,23 @@ impl PowerLogParser {
     /// 喂一行，把事件**追加**进 `sink`（热路径用，省掉每行一次 `Vec` 分配）。
     pub fn handle_line_into(&mut self, raw: &str, sink: &mut Vec<PowerEvent>) {
         self.dispatch_line(raw);
+        sink.append(&mut self.out);
+    }
+
+    /// 一批行喂完（宿主每次 tail 读出的一批末尾调一次），事件追加进 `sink`。
+    ///
+    /// 解析器在 `running=false` 时缓存的 `CREATE_GAME`（B1-03：要等 GameEntity 头部的 STEP
+    /// 才能定夺是不是重连）不留到下一批：批尾就地定夺，新局的 `gameStart` 不因日志恰好停在
+    /// `CREATE_GAME` 这一行而推迟。批界若恰好切在 CREATE_GAME 与 STEP 之间，退回旧口径
+    /// （按新局处理，快照不消费）。客户端内重连（缓存时 running=true）仍跨批等头部读完。
+    pub fn end_batch_into(&mut self, sink: &mut Vec<PowerEvent>) {
+        if self
+            .pending_create_game
+            .as_ref()
+            .is_some_and(|p| !p.was_running)
+        {
+            self.settle_pending_create_game();
+        }
         sink.append(&mut self.out);
     }
 
@@ -757,6 +786,9 @@ impl PowerLogParser {
     /// 说明这局早就开打了——同一局的重连快照，而不是新对局：标 `reconnect` 让 Tracker 走
     /// 快照恢复而不是 `resetAfterGame`，并打开 `synthesized_snapshot_active`，使随后整副牌库 /
     /// 整手牌的 `CREATED→DECK/HAND` 按「快照对齐」而不是对局中「获得」处理。
+    ///
+    /// 解析器是否 `running` 不参与判定（B1-03）：客户端内重连（running）与「先回主界面再重连」
+    /// （tracker 离场时已 reset，running=false）走同一条路，由 Tracker 按自己是否仍在局内分流。
     fn settle_pending_create_game(&mut self) {
         let Some(pending) = self.pending_create_game.take() else {
             return;
@@ -819,6 +851,18 @@ impl PowerLogParser {
             }
         }
         0
+    }
+
+    /// 实体的「控制者」：玩家实体取其 PlayerID，其余取 CONTROLLER 标签（GameEntity / 未知为 0）。
+    fn controller_of(&self, entity_id: i64) -> i64 {
+        let pid = self.player_id_of_entity(entity_id);
+        if pid != 0 {
+            return pid;
+        }
+        if entity_id == self.game_entity_id {
+            return 0;
+        }
+        self.tag_int(entity_id, "CONTROLLER")
     }
 
     fn player_id_of_entity(&self, entity_id: i64) -> i64 {
@@ -1174,21 +1218,17 @@ impl PowerLogParser {
         let log_time_owned = || log_time.filter(|s| !s.is_empty()).map(str::to_owned);
 
         if t == "CREATE_GAME" {
-            // 对局中重打 CREATE_GAME = 客户端内断线重连（同一局重发全量实体快照）。
-            // 是不是重连要看 GameEntity 头部的 STEP，先缓存该块再定夺（L2）。
-            if self.running {
-                self.pending_create_game = Some(PendingCreateGame {
-                    log_time: log_time_owned(),
-                    lines: Vec::new(),
-                });
-                return;
+            // 重打 CREATE_GAME + 全量实体快照 = 断线重连。是不是重连只看 GameEntity 头部的 STEP，
+            // 先缓存该块再定夺（L2）。**不看 `running`**（B1-03 = CR-08）：断线后客户端先退回
+            // 主界面，tracker 离场时已经 `reset()` 过解析器（running=false），重连快照照样要认出来。
+            if self.pending_create_game.is_some() {
+                // 连着两行 CREATE_GAME（畸形日志）：前一块按已有内容先定夺，不静默吞掉
+                self.settle_pending_create_game();
             }
-            self.reset_game();
-            self.running = true;
-            self.emit(PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
+            self.pending_create_game = Some(PendingCreateGame {
                 log_time: log_time_owned(),
+                lines: Vec::new(),
+                was_running: self.running,
             });
             return;
         }
@@ -1354,11 +1394,21 @@ impl PowerLogParser {
                 if self.play_stack.len() >= MAX_PLAY_STACK {
                     self.play_stack.remove(0);
                 }
+                self.block_seq += 1;
+                let actor_controller = actor.map_or(0, |id| self.controller_of(id));
                 self.play_stack.push(PlayFrame {
                     block_type: block_type.clone(),
                     entity_id: actor.unwrap_or(0),
                     target_entity_id: None,
+                    seq: self.block_seq,
+                    actor_controller,
                 });
+                // 回溯的整局重置块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
+                if block_type == "GAME_RESET" {
+                    self.emit(PowerEvent::Rewind {
+                        source: "GAME_RESET".to_owned(),
+                    });
+                }
                 // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
                 // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）。
                 // 只认「打出方的对手」的奥秘（A1-05）：任务 / 支线任务 / 任务线也住在 SECRET 区，
@@ -1441,6 +1491,7 @@ impl PowerLogParser {
                 .is_some_and(|f| f.block_type == "PLAY");
             if ending_is_play {
                 self.flush_pending_play_zone();
+                self.release_suppressed_play_ctrl();
             }
             self.play_stack.pop();
             if self.play_stack.is_empty() {
@@ -1497,6 +1548,12 @@ impl PowerLogParser {
         }
         // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
+        // RESET_GAME（PowerType 10）：回溯边界的另一种形态（B2-06，⏳ 真实日志）
+        if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
+            self.emit(PowerEvent::Rewind {
+                source: "RESET_GAME".to_owned(),
+            });
+        }
     }
 
     /* -------------------------------------------------- DebugPrintGame */
@@ -1806,6 +1863,24 @@ impl PowerLogParser {
                             });
                         }
                     }
+                } else if self.pending_play_zones.iter().any(|p| p.entity_id == id) {
+                    // 打出的区移动已挂起（ZONE 先于 CONTROLLER）：换控并进那条 zone 事件
+                    // （controller = 新控制者、from_controller = 发起方），不另发「换控」（B2-01）
+                    self.emit_counts();
+                } else if self.tag_of(id, "ZONE") == Some("HAND")
+                    && self.play_actor_controller(id) == Some(from_c)
+                {
+                    // 发起方自己的 PLAY 块里手牌换控（伪装随从打到另一侧，CONTROLLER 先于 ZONE）：
+                    // 这是打出的一部分，不是「偷牌」。先压住，随后的 ZONE=PLAY 带着发起方发出；
+                    // 块结束时仍在手里（没有移区）才补发这条换控（B2-01）
+                    self.suppressed_play_ctrl.insert(
+                        id,
+                        PendingCtrl {
+                            from: from_c,
+                            to: to_c,
+                        },
+                    );
+                    self.emit_counts();
                 } else {
                     let ev = PowerEvent::ControlChange {
                         entity_id: id,
@@ -2064,6 +2139,17 @@ impl PowerLogParser {
                 self.maybe_emit_damage_taken(id, old.as_deref(), value);
                 self.emit_combat_tag(id, tag, value);
             }
+            "USED_REWIND" => {
+                // 回溯已使用（GameTag 3945，B2-06）：独立 TAG_CHANGE 值变大即一次回溯边界
+                // （定义块 / 重连快照里的初值不是边界）
+                if self.pending_def_id != Some(id)
+                    && int_or_zero(value) > old.as_deref().map_or(0, int_or_zero)
+                {
+                    self.emit(PowerEvent::Rewind {
+                        source: "USED_REWIND".to_owned(),
+                    });
+                }
+            }
             "EXHAUSTED" => {
                 // 战棋英雄技能「本回合已用」信号（D5）：仅 HERO_POWER 实体需要转发。
                 if self.tag_str(id, "CARDTYPE") == "HERO_POWER" {
@@ -2097,10 +2183,12 @@ impl PowerLogParser {
             match self.pending_zone.as_mut() {
                 Some(pz) => pz.to = value.to_owned(),
                 None => {
-                    // 移动前控制者：若本块已有控制权变化取其旧值，否则取当前值
-                    let from_ctrl = match self.pending_ctrl {
-                        Some(c) => c.from,
-                        None => self.tag_int(id, "CONTROLLER"),
+                    // 移动前控制者：若本块已有控制权变化取其旧值（含 PLAY 块里被压住的手牌换控，
+                    // B2-01），否则取当前值
+                    let suppressed = self.suppressed_play_ctrl.shift_remove(&id);
+                    let from_ctrl = match (self.pending_ctrl, suppressed) {
+                        (Some(c), _) | (None, Some(c)) => c.from,
+                        (None, None) => self.tag_int(id, "CONTROLLER"),
                     };
                     self.pending_zone = Some(PendingZone {
                         from: from_zone,
@@ -2121,7 +2209,12 @@ impl PowerLogParser {
             if self.pending_play_zones.len() >= MAX_PLAY_STACK {
                 self.pending_play_zones.remove(0);
             }
-            let fc = self.tag_int(id, "CONTROLLER");
+            // 移动前控制者取 PLAY 块发起方（块开始时的控制者）：伪装随从「可打到任意一侧」，
+            // 块内 CONTROLLER 可能先于 ZONE 改成另一方，此时标签值已是新控制者（B2-01）
+            let fc = self
+                .play_actor_controller(id)
+                .unwrap_or_else(|| self.tag_int(id, "CONTROLLER"));
+            self.suppressed_play_ctrl.shift_remove(&id);
             self.pending_play_zones.push(PendingPlayZone {
                 entity_id: id,
                 from: from_zone,
@@ -2131,7 +2224,9 @@ impl PowerLogParser {
             });
             return;
         }
-        self.emit_zone_change(id, &from_zone, value, None, false, false);
+        // PLAY 块里被压住的手牌换控（B2-01）：这次移区不是挂起的那条打出，换控随它一起发出
+        let from_ctrl = self.suppressed_play_ctrl.shift_remove(&id).map(|c| c.from);
+        self.emit_zone_change(id, &from_zone, value, from_ctrl, false, false);
         if value == "PLAY" {
             self.emit_cached_constructed_play_combat(id, &[]);
         }
@@ -2230,7 +2325,8 @@ impl PowerLogParser {
         if self.is_bg() {
             return;
         }
-        let amount = int_or_zero(value) - old.map_or(0, int_or_zero);
+        // 畸形 / 被篡改的日志可给出 i64 极值：差值饱和而不是溢出（B1-09）
+        let amount = int_or_zero(value).saturating_sub(old.map_or(0, int_or_zero));
         if amount <= 0 {
             return;
         }
@@ -2342,6 +2438,7 @@ impl PowerLogParser {
                 .play_stack
                 .iter()
                 .any(|b| b.block_type == "TRIGGER" && b.entity_id == id);
+        let block_ctx = self.zone_block_ctx(id);
         let ev = PowerEvent::Zone {
             entity_id: id,
             card_id: self.card_id_of(id),
@@ -2368,6 +2465,56 @@ impl PowerLogParser {
             },
             secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play)
                 .then_some(true),
+            block_ctx: Some(block_ctx),
+        };
+        self.emit(ev);
+        self.emit_counts();
+    }
+
+    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06）：最内层块的序号与发起方、CREATOR 的控制者、
+    /// 是否在 GAME_RESET 块内。
+    fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
+        let top = self.play_stack.last();
+        let creator_eid = self.tag_int(id, "CREATOR");
+        ZoneBlockCtx {
+            block_seq: top.map(|b| b.seq),
+            block_controller: top.map_or(0, |b| b.actor_controller),
+            creator_controller: if creator_eid > 0 && self.entities.contains_key(&creator_eid) {
+                self.controller_of(creator_eid)
+            } else {
+                0
+            },
+            in_game_reset: self.play_stack.iter().any(|b| b.block_type == "GAME_RESET"),
+        }
+    }
+
+    /// 实体若是某个进行中 PLAY 块的发起者，返回该块开始时的控制者（最内层那个；0 视为未知）。
+    fn play_actor_controller(&self, id: i64) -> Option<i64> {
+        self.play_stack
+            .iter()
+            .rev()
+            .find(|b| b.block_type == "PLAY" && b.entity_id == id)
+            .map(|b| b.actor_controller)
+            .filter(|c| *c != 0)
+    }
+
+    /// PLAY 块结束：被压住的手牌换控（B2-01）若到块尾都没有移区，按原样补发。
+    fn release_suppressed_play_ctrl(&mut self) {
+        let Some(actor) = self.play_stack.last().map(|b| b.entity_id) else {
+            return;
+        };
+        let Some(c) = self.suppressed_play_ctrl.shift_remove(&actor) else {
+            return;
+        };
+        if !self.entities.contains_key(&actor) {
+            return;
+        }
+        let ev = PowerEvent::ControlChange {
+            entity_id: actor,
+            card_id: self.card_id_of(actor),
+            from_controller: c.from,
+            to_controller: c.to,
+            zone: self.tag_str(actor, "ZONE"),
         };
         self.emit(ev);
         self.emit_counts();
@@ -2752,6 +2899,7 @@ impl PowerLogParser {
         self.pending_zone = None;
         self.pending_play_zones.clear();
         self.pending_ctrl = None;
+        self.suppressed_play_ctrl.clear();
         self.pending_combat_tags.clear();
         self.pending_count_dirty = false;
         self.hero_wanted.clear();

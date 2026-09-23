@@ -703,6 +703,7 @@ impl Engine {
             for line in lines {
                 p.handle_line_into(line, &mut events);
             }
+            p.end_batch_into(&mut events);
         }
         self.power_silence.on_power(lines.len(), events.len());
         self.tracker.feed_power_events(&events, catchup, false);

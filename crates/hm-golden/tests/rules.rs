@@ -302,3 +302,51 @@ fn rule_tables_carry_the_file_game_build() {
     assert!(tables.iter().any(|t| t.name == "SECRET_TRIGGERS"));
     assert!(tables.iter().any(|t| t.name == "LIBRAM_REDUCTION_ON_DEATH"));
 }
+
+/// `deckModel.json`（WP-1B）逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，
+/// 备牌区主人登记的 `dbfId` 与卡库一致——拼错 id / 抄错 dbf 不会再静默失效。
+#[test]
+fn deck_model_ids_exist_in_card_snapshot() {
+    use hm_core::CardsDb as _;
+    let snapshot = hm_golden::repo_root()
+        .join("data")
+        .join("cards-snapshot-zhCN.json.gz");
+    let db =
+        hm_golden::cards_fixture::FixtureCardsDb::from_snapshot(&snapshot).expect("读随包卡库快照");
+    let set = rules();
+    let model = set.deck_model();
+    let (tables, bad) = set.rule_tables_checked();
+    assert!(bad.is_empty(), "{bad:?}");
+    let mut checked = 0;
+    for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
+        let types = t
+            .expect
+            .as_ref()
+            .and_then(|e| e.types.clone())
+            .unwrap_or_default();
+        for id in &t.ids {
+            let card = db
+                .get(id)
+                .unwrap_or_else(|| panic!("{}：{id} 不在卡库快照里", t.name));
+            let ty = card.card_type.clone().unwrap_or_default();
+            assert!(
+                types.contains(&ty),
+                "{}：{id} 的类型 {ty} 不在 {types:?}",
+                t.name
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 7, "三段共 7 条");
+    for (dbf, kind) in model.sideboards_by_dbf() {
+        let card = db
+            .get_by_dbf(*dbf)
+            .unwrap_or_else(|| panic!("dbfId {dbf} 不在卡库快照里"));
+        assert_eq!(
+            set.sideboard_kind(Some(&card.id), 0),
+            Some(*kind),
+            "dbfId {dbf} 对应的卡 {} 与规则表登记的主人不一致",
+            card.id
+        );
+    }
+}

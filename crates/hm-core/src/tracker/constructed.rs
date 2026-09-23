@@ -18,7 +18,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardPoolFormat;
-use crate::events::PowerEvent;
+use crate::events::{PowerEvent, ZoneBlockCtx};
 use crate::types::{
     DeckKnownSource, DeckPosition, DeckPositionNamed, EffectKind, GraveKind, MatchSide,
     MatchTimelinePlay, OppHandOrigin,
@@ -31,7 +31,7 @@ use super::rules_api::{PlayerCounterTagKind, SecretTrigger, SecretTriggerCtx};
 use super::session::{
     board_entity_state, DeckKnownEntry, DiscoverSession, HandEnterTurn, HandGained, HeldSpellCasts,
     HeroVitals, MinionInPlay, OppHandRec, OppSummonedRec, PendingDeckExit, PendingSecretElim,
-    QuestTagCache,
+    QuestTagCache, TurnGraved,
 };
 use super::{model::EffectEntry, model::GraveEntry, Tracker};
 
@@ -66,6 +66,8 @@ pub struct ZoneEv {
     pub identity_changed: Option<bool>,
     pub synthesized_snapshot: Option<bool>,
     pub secret_triggered_in_play: Option<bool>,
+    /// 解析器附带的块上下文（`None` = 未知：事件来自 JSON 或手写，按旧口径处理）。
+    pub block_ctx: Option<ZoneBlockCtx>,
 }
 
 impl ZoneEv {
@@ -91,6 +93,7 @@ impl ZoneEv {
             identity_changed,
             synthesized_snapshot,
             secret_triggered_in_play,
+            block_ctx,
         } = ev
         else {
             return None;
@@ -116,6 +119,7 @@ impl ZoneEv {
             identity_changed: *identity_changed,
             synthesized_snapshot: *synthesized_snapshot,
             secret_triggered_in_play: *secret_triggered_in_play,
+            block_ctx: *block_ctx,
         })
     }
 }
@@ -223,6 +227,10 @@ impl Tracker {
             }
             PowerEvent::Reveal { .. } => self.on_reveal(ev),
             PowerEvent::Joust { .. } => self.on_joust(ev),
+            PowerEvent::Rewind { .. } => {
+                // 回溯边界（B2-06）：本回合内的二次打出 / 二次抽到去重、回滚撤销记账
+                self.cs.rewind_turn = Some(self.cs.game.turn);
+            }
             // 以下由 tracker 主体消费，不进构筑会话块
             PowerEvent::GameStart { .. }
             | PowerEvent::GameMeta { .. }
@@ -259,6 +267,21 @@ impl Tracker {
             self.cs.opp_deck_model_tainted = true;
             self.cs.opp_deck_generated.insert(ev.entity_id);
         }
+        // 我方牌库里的牌被变形（Envoy of the Glade 一类）：同口径打污染标记（B2-16）
+        let pending_my_deck_exit = self
+            .cs
+            .pending_deck_exit
+            .get(&ev.entity_id)
+            .is_some_and(|p| p.mine);
+        if ev.identity_changed == Some(true)
+            && from_mine
+            && !self.bg.bg_mode
+            && !self.cs.my_deck_generated.contains(&ev.entity_id)
+            && (ev.from == "DECK" || pending_my_deck_exit)
+        {
+            self.cs.my_deck_model_tainted = true;
+            self.cs.my_deck_generated.insert(ev.entity_id);
+        }
         // 一次性 Held3 保护只对「权威快照仍在我方 HAND」有效
         if ev.to != "HAND" || ev.controller != self.cs.my_player_id {
             self.cs.reconnect_held_replay.shift_remove(&ev.entity_id);
@@ -292,14 +315,18 @@ impl Tracker {
         if ev.setup_phase && ev.to == "DECK" && ev.from == "CREATED" && !az_copy {
             return;
         }
-        // 本局洗入牌库（T-24：按目标牌库的控制者归边）
+        // 回溯的逆向区移动（B2-06）：撤销第一次结算记下的抽牌 / 阵亡，不当成洗入
+        let rewind_undo = self.rewind_undo_zone(&ev, from_mine);
+        // 本局洗入牌库（T-24：按目标牌库的控制者归边；B2-07：按「块 × 牌库主人」计次）
         if !self.bg.bg_mode
+            && !rewind_undo
             && ev.to == "DECK"
             && ev.from != "DECK"
             && !ev.setup_phase
             && !ev.during_mulligan
             && ev.synthesized_snapshot != Some(true)
             && ev.controller > 0
+            && self.shuffle_counts_once(&ev)
         {
             if ev.controller == self.cs.my_player_id {
                 self.cs.my_shuffled += 1;
@@ -353,6 +380,106 @@ impl Tracker {
         if mine && ev.to == "HAND" {
             self.note_opening_coin_play_if_due();
         }
+    }
+
+    /// 回溯窗口：GAME_RESET 块内，或本回合出现过回溯边界（B2-06，⏳ 真实日志）。
+    fn rewinding(&self, ev: &ZoneEv) -> bool {
+        ev.block_ctx.is_some_and(|c| c.in_game_reset)
+            || (self.cs.rewind_turn.is_some() && self.cs.rewind_turn == Some(self.cs.game.turn))
+    }
+
+    /// 回溯窗口里的逆向区移动：本回合抽到的牌回库 → 撤销那次抽牌；本回合进墓地的牌离开墓地 →
+    /// 撤销墓地条目（与阵亡计数）。返回是否撤销了（撤销了的这次移动不再算洗入）。
+    /// 没有回溯边界时什么都不做——正常对局里墓地的牌被复活仍算死过。
+    fn rewind_undo_zone(&mut self, ev: &ZoneEv, from_mine: bool) -> bool {
+        if self.bg.bg_mode || !self.rewinding(ev) {
+            return false;
+        }
+        if ev.from == "HAND" && ev.to == "DECK" && self.cs.turn_drawn.shift_remove(&ev.entity_id) {
+            let (all, turn) = if from_mine {
+                (
+                    &mut self.cs.my_cards_drawn,
+                    &mut self.cs.my_cards_drawn_this_turn,
+                )
+            } else {
+                (
+                    &mut self.cs.opp_cards_drawn,
+                    &mut self.cs.opp_cards_drawn_this_turn,
+                )
+            };
+            *all = (*all - 1).max(0);
+            *turn = (*turn - 1).max(0);
+            return true;
+        }
+        if ev.from == "GRAVEYARD" && ev.to != "GRAVEYARD" {
+            if let Some(rec) = self.cs.turn_graved.shift_remove(&ev.entity_id) {
+                let map = if rec.mine {
+                    &mut self.cs.my_grave
+                } else {
+                    &mut self.cs.opp_grave
+                };
+                if let Some(g) = map.get_mut(&rec.key) {
+                    g.count -= 1;
+                    if let Some(turns) = g.died_turns.as_mut() {
+                        turns.pop();
+                    }
+                    if g.count <= 0 {
+                        map.shift_remove(&rec.key);
+                    }
+                }
+                if rec.minion_died {
+                    let (all, turn) = if rec.mine {
+                        (
+                            &mut self.cs.my_minions_died,
+                            &mut self.cs.my_minions_died_this_turn,
+                        )
+                    } else {
+                        (
+                            &mut self.cs.opp_minions_died,
+                            &mut self.cs.opp_minions_died_this_turn,
+                        )
+                    };
+                    *all = (*all - 1).max(0);
+                    *turn = (*turn - 1).max(0);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 回溯窗口里同一实体的第二次打出 / 抽到（B2-06）：重放不是新的动作。
+    /// 不在窗口里时只登记，返回 false。
+    fn rewind_replayed(&mut self, ev: &ZoneEv, played: bool) -> bool {
+        let seen = if played {
+            &mut self.cs.turn_played
+        } else {
+            &mut self.cs.turn_drawn
+        };
+        let fresh = seen.insert(ev.entity_id);
+        !fresh && self.rewinding(ev)
+    }
+
+    /// 这次进牌库的移动是否算一次「洗入」（B2-07）。
+    ///
+    /// 游戏的「洗入次数」按**次**计（Knockback / Underbrush Tracker / Lie in Wait 都写 each time；
+    /// Academic Espionage 洗入 10 张算 1 次），日志里「同一次效果」就是同一个块：同一块洗进
+    /// 同一副牌库的 N 张只算一次。只统计牌库主人自己发起的洗入——我方把炸弹洗进对手牌库，
+    /// 不算对手「洗入过」。块发起方未知（GameEntity 发起 / 解析不出）时不排除，只做块内去重。
+    /// 没有块上下文（事件来自 JSON / 手写，或不在任何块里）按旧口径逐张计。
+    ///
+    /// 交易（DECK_ACTION 块，牌库主人发起）与开局效果仍各计一次：游戏口径未证（⏳ 真机）。
+    fn shuffle_counts_once(&mut self, ev: &ZoneEv) -> bool {
+        let Some((seq, initiator)) = ev
+            .block_ctx
+            .and_then(|c| c.block_seq.map(|seq| (seq, c.block_controller)))
+        else {
+            return true;
+        };
+        if initiator > 0 && initiator != ev.controller {
+            return false;
+        }
+        self.cs.shuffle_blocks.insert((seq, ev.controller))
     }
 
     /// 战棋会话字段是否仍需维护（TS `bgEnvOpen`）。
@@ -469,11 +596,7 @@ impl Tracker {
                         && self.cs.my_deck_origin.contains_key(&entity_id)
                         && !self.cs.my_deck_debited.contains(&entity_id)
                     {
-                        if self.cs.my_deck_generated.contains(&entity_id) {
-                            self.dec_created_only(card_id);
-                        } else {
-                            self.dec_remaining(card_id);
-                        }
+                        self.debit_my_deck_card(entity_id, card_id);
                         self.cs.my_deck_debited.insert(entity_id);
                     }
                     self.cs.opp_deck_origin.insert(entity_id, card_id.clone());
@@ -1015,14 +1138,14 @@ impl Tracker {
         else {
             return;
         };
-        // 己方回合内英雄受到的伤害
+        // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出，B1-09）
         if !self.bg.bg_mode && *is_hero && *controller > 0 {
             if *controller == self.cs.my_player_id {
                 if self.cs.game.my_turn {
-                    self.cs.my_damage_on_turn += amount;
+                    self.cs.my_damage_on_turn = self.cs.my_damage_on_turn.saturating_add(*amount);
                 }
             } else if !self.cs.game.my_turn {
-                self.cs.opp_damage_on_turn += amount;
+                self.cs.opp_damage_on_turn = self.cs.opp_damage_on_turn.saturating_add(*amount);
             }
         }
         // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门
@@ -1110,6 +1233,22 @@ impl Tracker {
             self.cs.opp_deck_model_tainted = true;
             self.cs.opp_deck_generated.insert(entity_id);
         }
+        // 我方同口径（B2-16）
+        let pending_my_deck_exit = self
+            .cs
+            .pending_deck_exit
+            .get(&entity_id)
+            .is_some_and(|p| p.mine);
+        if *identity_changed == Some(true)
+            && controller > 0
+            && controller == self.cs.my_player_id
+            && !self.bg.bg_mode
+            && !self.cs.my_deck_generated.contains(&entity_id)
+            && (zone == "DECK" || pending_my_deck_exit)
+        {
+            self.cs.my_deck_model_tainted = true;
+            self.cs.my_deck_generated.insert(entity_id);
+        }
         if premium > 0 {
             self.bg.bg_premium_entities.insert(entity_id);
         } else {
@@ -1196,17 +1335,9 @@ impl Tracker {
         if self.bg.bg_mode && zone == "PLAY" && !card_id.is_empty() {
             self.bg_reveal_play(entity_id, card_id, controller);
         }
-        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制等）
-        if controller == self.cs.my_player_id
-            && zone == "DECK"
-            && !card_id.is_empty()
-            && (self.is_azalina_copy(None, *creator_dbf_id) || self.dbf_of(card_id).is_none())
-        {
-            let unk = self.cs.created.get("?").copied().unwrap_or(0);
-            if unk > 0 {
-                self.cs.created.insert("?".to_string(), unk - 1);
-            }
-            self.inc_created(card_id);
+        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）
+        if controller == self.cs.my_player_id && zone == "DECK" && !card_id.is_empty() {
+            self.note_my_deck_reveal(entity_id, card_id, *creator_dbf_id);
         }
         // 对手手牌被明示
         if controller != self.cs.my_player_id && zone == "HAND" && !card_id.is_empty() {
@@ -1271,15 +1402,13 @@ impl Tracker {
                 if az {
                     self.cs.my_deck_generated.insert(entity_id);
                 }
-                if self.cs.my_deck_generated.contains(&entity_id) {
-                    self.dec_created_only(card_id);
-                } else {
-                    self.dec_remaining(card_id);
-                }
+                self.debit_my_deck_card(entity_id, card_id);
                 self.cs.my_deck_debited.insert(entity_id);
                 // 补记「获得」标记
                 if zone == "HAND" && controller == self.cs.my_player_id {
-                    let foreign = az || self.dbf_of(card_id).is_none();
+                    let foreign = az
+                        || (!self.cs.my_unresolved_draws.contains_key(&entity_id)
+                            && self.dbf_of(card_id).is_none());
                     if foreign {
                         self.cs.my_hand_gained.insert(
                             entity_id,
@@ -1306,6 +1435,43 @@ impl Tracker {
         }
         if controller == self.cs.my_player_id && zone == "HAND" {
             self.note_opening_coin_play_if_due();
+        }
+    }
+
+    /// 我方牌库内的牌被揭示身份时的 created 记账（B2-08）。
+    ///
+    /// - 隐藏洗入的生成牌（记在「?」桶、origin 为空）：「?」转正成具体卡；
+    /// - 已按这个身份计入过的生成牌（洗入时身份就可见）：不再计第二次——旧实现在这里重复
+    ///   `inc_created`，两张都抽走后牌库面板还剩一张幽灵；
+    /// - 生成牌被揭示成另一张（牌库内变形）：旧身份扣掉、新身份记上；
+    /// - 其余（非生成实体）：卡组码里没有的卡 / 裂魂者复制按旧口径记进 created。
+    fn note_my_deck_reveal(&mut self, entity_id: i64, card_id: &str, creator_dbf_id: Option<i64>) {
+        let generated = self.cs.my_deck_generated.contains(&entity_id);
+        let origin = self.cs.my_deck_origin.get(&entity_id).cloned();
+        match origin {
+            Some(o) if generated && o.is_empty() => {
+                let unk = self.cs.created.get("?").copied().unwrap_or(0);
+                if unk > 0 {
+                    self.cs.created.insert("?".to_string(), unk - 1);
+                }
+                self.inc_created(card_id);
+                self.cs
+                    .my_deck_origin
+                    .insert(entity_id, card_id.to_string());
+            }
+            Some(o) if generated && o == card_id => {}
+            Some(o) if generated => {
+                self.dec_created_only(&o);
+                self.inc_created(card_id);
+                self.cs
+                    .my_deck_origin
+                    .insert(entity_id, card_id.to_string());
+            }
+            _ => {
+                if self.is_azalina_copy(None, creator_dbf_id) || self.dbf_of(card_id).is_none() {
+                    self.inc_created(card_id);
+                }
+            }
         }
     }
 
@@ -1515,7 +1681,12 @@ impl Tracker {
     pub fn apply_deck_zone(&mut self, ev: &ZoneEv, from_mine: bool, az_copy: bool) {
         if ev.from == "DECK" && ev.to != "DECK" {
             self.drop_deck_known(ev.entity_id);
-            if !self.deck_origins(from_mine).contains_key(&ev.entity_id) {
+            // 隐藏洗入的生成牌 origin 记的是空串（B2-08）：离库时身份可见就补上
+            if self
+                .deck_origins(from_mine)
+                .get(&ev.entity_id)
+                .is_none_or(String::is_empty)
+            {
                 self.deck_origins_mut(from_mine)
                     .insert(ev.entity_id, ev.card_id.clone());
             }
@@ -1528,11 +1699,7 @@ impl Tracker {
                     .pending_deck_exit
                     .insert(ev.entity_id, PendingDeckExit { mine: from_mine });
             } else if !self.deck_debited(from_mine).contains(&ev.entity_id) && from_mine {
-                if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                    self.dec_created_only(&ev.card_id);
-                } else {
-                    self.dec_remaining(&ev.card_id);
-                }
+                self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                 self.cs.my_deck_debited.insert(ev.entity_id);
             } else if !self.deck_debited(from_mine).contains(&ev.entity_id) {
                 // 对手的牌离开其牌库且身份已知
@@ -1552,7 +1719,7 @@ impl Tracker {
             && self.cs.my_player_id > 0
             && ev.controller != self.cs.my_player_id
         {
-            let mine = ev.from_controller.unwrap_or(ev.controller) == self.cs.my_player_id;
+            let mine = self.moved_into_deck_by_me(ev);
             self.note_deck_known(
                 ev.entity_id,
                 ev.controller,
@@ -1630,6 +1797,16 @@ impl Tracker {
             } else {
                 self.opp_inc_remaining(&origin_card_id);
             }
+        } else if to_mine
+            && ev.card_id.is_empty()
+            && ev.from == "CREATED"
+            && self.cs.my_deck_generated.contains(&ev.entity_id)
+            && !self.cs.my_deck_origin.contains_key(&ev.entity_id)
+        {
+            // 隐藏的生成牌进我方牌库：记进「?」桶（B2-08），牌库内揭示时转正、离库时按卡扣
+            self.inc_created("");
+            self.cs.my_deck_origin.insert(ev.entity_id, String::new());
+            self.cs.my_deck_debited.shift_remove(&ev.entity_id);
         } else if !ev.card_id.is_empty() {
             if to_mine {
                 self.inc_created(&ev.card_id);
@@ -1639,6 +1816,34 @@ impl Tracker {
             self.deck_generated_mut(to_mine).insert(ev.entity_id);
             self.deck_debited_mut(to_mine).shift_remove(&ev.entity_id);
         }
+    }
+
+    /// 从我方牌库抽到的这张是不是「并入牌库的备牌区复制」（Beatrix 的 10 张，B2-02）。
+    /// 本局生成 / 洗入的实体另算（它们本来就不在卡组条目里）。
+    fn is_sideboard_joined_copy(&mut self, entity_id: i64, card_id: &str) -> bool {
+        if self.sideboard_joined.is_empty() || self.cs.my_deck_generated.contains(&entity_id) {
+            return false;
+        }
+        self.dbf_of(card_id)
+            .is_some_and(|dbf| self.sideboard_joined.contains(&dbf))
+    }
+
+    /// 进对手牌库的这张牌是不是我方效果放进去的（CR-50）。
+    ///
+    /// 我方的牌换控 + 换区同块（`from_controller` = 我）最直接；生成牌没有 `from_controller`，
+    /// 旧实现按目标牌库的控制者判成「揭示」。改为依次看 CREATOR 的控制者、块发起方的控制者。
+    fn moved_into_deck_by_me(&self, ev: &ZoneEv) -> bool {
+        let me = self.cs.my_player_id;
+        if ev.from_controller.unwrap_or(ev.controller) == me {
+            return true;
+        }
+        let Some(ctx) = ev.block_ctx else {
+            return false;
+        };
+        if ctx.creator_controller > 0 {
+            return ctx.creator_controller == me;
+        }
+        ctx.block_controller == me
     }
 
     fn deck_origins(&self, mine: bool) -> &IndexMap<i64, String> {
@@ -1735,11 +1940,7 @@ impl Tracker {
                 if az_copy {
                     self.cs.my_deck_generated.insert(ev.entity_id);
                 }
-                if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                    self.dec_created_only(&ev.card_id);
-                } else {
-                    self.dec_remaining(&ev.card_id);
-                }
+                self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                 self.cs.my_deck_debited.insert(ev.entity_id);
             }
         }
@@ -1749,6 +1950,7 @@ impl Tracker {
             && from_mine
             && !ev.during_mulligan
             && !ev.setup_phase
+            && !self.rewind_replayed(ev, false)
         {
             self.cs.my_cards_drawn += 1;
             self.cs.my_cards_drawn_this_turn += 1;
@@ -1801,9 +2003,16 @@ impl Tracker {
             && (az_copy || (!ev.setup_phase && !ev.during_mulligan))
         {
             let own_draw = ev.from == "DECK" && from_mine;
-            let foreign = az_copy || (own_draw && self.dbf_of(&ev.card_id).is_none());
+            // 卡库还没收录的新卡（B2-09）：不知道是不是卡组里那张，记「未知」而不是「获得·异职业」
+            let unresolved = own_draw && self.cs.my_unresolved_draws.contains_key(&ev.entity_id);
+            let foreign =
+                az_copy || (own_draw && !unresolved && self.dbf_of(&ev.card_id).is_none());
             let original_deck_entity = self.cs.my_deck_origin.contains_key(&ev.entity_id);
-            if (!own_draw && !original_deck_entity) || foreign {
+            // 并入牌库的备牌区复制（Beatrix，B2-02）在卡组模型里，但按游戏口径不算初始卡组
+            let joined_copy = own_draw && self.is_sideboard_joined_copy(ev.entity_id, &ev.card_id);
+            // 本局洗入 / 偷来进我方牌库的实体被抽到：不在初始卡组（Techysaurus 口径，B2-13）
+            let generated_draw = own_draw && self.cs.my_deck_generated.contains(&ev.entity_id);
+            if (!own_draw && !original_deck_entity) || foreign || joined_copy || generated_draw {
                 self.cs.my_hand_gained.insert(
                     ev.entity_id,
                     HandGained {
@@ -1813,15 +2022,38 @@ impl Tracker {
                 );
             }
         }
-        // 品质学习
-        if !ev.card_id.is_empty() && ev.premium > 0 {
+        // 品质学习（对手打到我方一侧的伪装随从是对手的牌，B2-01）
+        if !ev.card_id.is_empty() && ev.premium > 0 && (from_mine || !is_play_move(ev)) {
             self.learn_premium(&ev.card_id, ev.premium);
         }
-        // 我方已打出
-        if from_mine
-            && ev.from == "HAND"
-            && (ev.being_played || ev.to == "SECRET")
-            && !ev.card_id.is_empty()
+        // 打出按发起方归属（B2-01：伪装随从可打到任意一侧，落点不等于打出方）
+        if is_play_move(ev) && !ev.card_id.is_empty() {
+            if from_mine {
+                self.note_my_play(ev);
+            } else {
+                self.note_opp_play(ev);
+            }
+        }
+        if ev.from == "PLAY"
+            && ev.to == "GRAVEYARD"
+            && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION")
+        {
+            self.cs.my_minions_died += 1;
+            self.cs.my_minions_died_this_turn += 1;
+        }
+    }
+
+    /// 我方打出一张牌（HAND→PLAY/SECRET 经 PLAY 块，或直接进奥秘区）的全部记账。
+    fn note_my_play(&mut self, ev: &ZoneEv) {
+        // 回溯重放同一张牌不是第二次打出（B2-06）
+        if self.rewind_replayed(ev, true) {
+            self.begin_secret_action();
+            return;
+        }
+        // 打出后牌库整体变形 / 送进虚空（deckModel.json 的 taintOnPlay，B2-16）
+        if self.rules.deck_taint_on_play(&ev.card_id) {
+            self.cs.my_deck_model_tainted = true;
+        }
         {
             let cur = self.cs.my_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.my_played.insert(ev.card_id.clone(), cur + 1);
@@ -1852,8 +2084,9 @@ impl Tracker {
                     ..SecretTriggerCtx::default()
                 };
                 // PLAY 块内已有奥秘 TRIGGER（法术反制等）：这次打出被奥秘响应了，
-                // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）
-                if ev.secret_triggered_in_play != Some(true) {
+                // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）。
+                // 奥秘在其控制者（对手）回合不触发：打出类排除只在「我方发起且我方回合」生效（B2-01）
+                if ev.secret_triggered_in_play != Some(true) && self.cs.game.my_turn {
                     self.fire_secret_trigger(SecretTrigger::CardPlayed, Some(&extra), None);
                     // 休眠入场不触发点名系奥秘
                     if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
@@ -1879,13 +2112,6 @@ impl Tracker {
                 }
             }
         }
-        if ev.from == "PLAY"
-            && ev.to == "GRAVEYARD"
-            && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION")
-        {
-            self.cs.my_minions_died += 1;
-            self.cs.my_minions_died_this_turn += 1;
-        }
     }
 
     /// pipeline 3b：去向方为对手（TS `applyOppDestZone`）。
@@ -1895,12 +2121,57 @@ impl Tracker {
             && !from_mine
             && !ev.during_mulligan
             && !ev.setup_phase
+            && !self.rewind_replayed(ev, false)
         {
             self.cs.opp_cards_drawn += 1;
             self.cs.opp_cards_drawn_this_turn += 1;
         }
-        let played = !from_mine && ev.from == "HAND" && (ev.being_played || ev.to == "SECRET");
-        if played && !ev.card_id.is_empty() {
+        // 打出按发起方归属（B2-01）：我方把伪装随从打到对手一侧也是「我方打出」
+        if is_play_move(ev) && !ev.card_id.is_empty() {
+            if from_mine {
+                self.note_my_play(ev);
+            } else {
+                self.note_opp_play(ev);
+            }
+        }
+        // 衍生/召唤进场提醒（重连快照重放在场随从不是召唤，CR-45）
+        self.note_opp_summoned(ev);
+        if ev.from == "PLAY"
+            && ev.to == "GRAVEYARD"
+            && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION")
+        {
+            self.cs.opp_minions_died += 1;
+            self.cs.opp_minions_died_this_turn += 1;
+            // 奥秘在其控制者（对手）回合不触发
+            if self.cs.game.my_turn {
+                let died = self.cards.get_by_alias(&ev.card_id);
+                let db_occupies = died.map(|d| {
+                    d.mechanics
+                        .as_ref()
+                        .is_some_and(|m| m.iter().any(|x| x == "DEATHRATTLE" || x == "REBORN"))
+                });
+                let dr = if ev.deathrattle == Some(true) || ev.reborn == Some(true) {
+                    Some(true)
+                } else {
+                    db_occupies
+                };
+                let extra = SecretTriggerCtx {
+                    died_has_deathrattle: dr,
+                    ..SecretTriggerCtx::default()
+                };
+                self.fire_secret_trigger(SecretTrigger::OppMinionDied, Some(&extra), None);
+            }
+        }
+        self.track_opp_hand_enter(ev, from_mine);
+    }
+
+    /// 对手打出一张牌的全部记账（含对手牌库挂账的「二选一」销账）。
+    fn note_opp_play(&mut self, ev: &ZoneEv) {
+        if self.rewind_replayed(ev, true) {
+            self.begin_secret_action();
+            return;
+        }
+        {
             let cur = self.cs.opp_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.opp_played.insert(ev.card_id.clone(), cur + 1);
             self.note_match_play(MatchSide::Opp, &ev.card_id);
@@ -1927,11 +2198,7 @@ impl Tracker {
                         .my_deck_origin
                         .insert(ev.entity_id, ev.card_id.clone());
                     if !self.cs.my_deck_debited.contains(&ev.entity_id) {
-                        if self.cs.my_deck_generated.contains(&ev.entity_id) {
-                            self.dec_created_only(&ev.card_id);
-                        } else {
-                            self.dec_remaining(&ev.card_id);
-                        }
+                        self.debit_my_deck_card(ev.entity_id, &ev.card_id);
                         self.cs.my_deck_debited.insert(ev.entity_id);
                     }
                 }
@@ -1961,7 +2228,10 @@ impl Tracker {
                 }
             }
         }
-        // 衍生/召唤进场提醒（重连快照重放在场随从不是召唤，CR-45）
+    }
+
+    /// 对手侧衍生 / 召唤进场提醒（HAND / PLAY 以外进场）。
+    fn note_opp_summoned(&mut self, ev: &ZoneEv) {
         if ev.to == "PLAY"
             && ev.from != "HAND"
             && ev.from != "PLAY"
@@ -1995,33 +2265,10 @@ impl Tracker {
                 }
             }
         }
-        if ev.from == "PLAY"
-            && ev.to == "GRAVEYARD"
-            && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION")
-        {
-            self.cs.opp_minions_died += 1;
-            self.cs.opp_minions_died_this_turn += 1;
-            // 奥秘在其控制者（对手）回合不触发
-            if self.cs.game.my_turn {
-                let died = self.cards.get_by_alias(&ev.card_id);
-                let db_occupies = died.map(|d| {
-                    d.mechanics
-                        .as_ref()
-                        .is_some_and(|m| m.iter().any(|x| x == "DEATHRATTLE" || x == "REBORN"))
-                });
-                let dr = if ev.deathrattle == Some(true) || ev.reborn == Some(true) {
-                    Some(true)
-                } else {
-                    db_occupies
-                };
-                let extra = SecretTriggerCtx {
-                    died_has_deathrattle: dr,
-                    ..SecretTriggerCtx::default()
-                };
-                self.fire_secret_trigger(SecretTrigger::OppMinionDied, Some(&extra), None);
-            }
-        }
-        // 对手手牌逐张追踪（入手）
+    }
+
+    /// 对手手牌逐张追踪（入手）。
+    fn track_opp_hand_enter(&mut self, ev: &ZoneEv, from_mine: bool) {
         if ev.to == "HAND" {
             if let Some(replayed) = self
                 .cs
@@ -2410,6 +2657,17 @@ impl Tracker {
         } else {
             None
         };
+        // 本回合进墓地的登记：回溯回滚时据此撤销（B2-06）
+        let minion_died =
+            ev.from == "PLAY" && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION");
+        self.cs.turn_graved.insert(
+            ev.entity_id,
+            TurnGraved {
+                mine,
+                key: key.clone(),
+                minion_died,
+            },
+        );
         let map = if mine {
             &mut self.cs.my_grave
         } else {
@@ -2824,6 +3082,53 @@ impl Tracker {
         }
     }
 
+    /// 我方牌库一张牌（身份已知）离库的扣账：生成牌只扣 created；卡组里还有卡库解析不出的新卡、
+    /// 而这张卡库也查不到时（补丁日，B2-09）先记进 `my_unresolved_draws` 不扣——不知道它是不是
+    /// 那一行，等卡库更新后由 [`Tracker::refresh_names`] 重算；其余按卡组条目扣。
+    pub(crate) fn debit_my_deck_card(&mut self, entity_id: i64, card_id: &str) {
+        if self.cs.my_deck_generated.contains(&entity_id) {
+            self.dec_created_only(card_id);
+        } else if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
+            self.cs
+                .my_unresolved_draws
+                .insert(entity_id, card_id.to_string());
+        } else {
+            self.dec_remaining(card_id);
+        }
+    }
+
+    /// 卡组条目里有卡库解析不出的 dbf（补丁日卡库落后，B2-09）。
+    fn deck_has_unresolved_entries(&self) -> bool {
+        self.deck
+            .values()
+            .any(|e| e.remaining > 0 && self.cards.get_by_dbf(e.dbf_id).is_none())
+    }
+
+    /// 卡库换了一份之后重算 `my_unresolved_draws`（B2-09）：现在解析得出、且在卡组里的补扣那一行；
+    /// 解析得出却不在卡组里（或卡组已全部解析、这张仍查不到）的是卡组外的牌，还在手里就补记
+    /// 「获得·异职业」；仍无从判断的留待下次。
+    pub(crate) fn reconcile_unresolved_draws(&mut self) {
+        let pending = std::mem::take(&mut self.cs.my_unresolved_draws);
+        for (entity_id, card_id) in pending {
+            let known = self.cards.get_by_alias(&card_id).is_some();
+            if !known && self.deck_has_unresolved_entries() {
+                self.cs.my_unresolved_draws.insert(entity_id, card_id);
+                continue;
+            }
+            if known && self.dbf_of(&card_id).is_some() {
+                self.dec_remaining(&card_id);
+            } else if self.cs.my_hand.contains_key(&entity_id) {
+                self.cs.my_hand_gained.insert(
+                    entity_id,
+                    HandGained {
+                        card_id,
+                        foreign: true,
+                    },
+                );
+            }
+        }
+    }
+
     /// TS `decRemaining`。
     pub fn dec_remaining(&mut self, card_id: &str) {
         if let Some(e) = self.deck.entry_of_mut(&*self.cards, card_id) {
@@ -3089,6 +3394,12 @@ impl Tracker {
     }
 }
 
+/// 这次区移动是不是一次「打出」：离手经 PLAY 块，或直接进奥秘区（CR-47：无 PLAY 块的
+/// HAND→PLAY 是被效果拉上场，不算）。
+fn is_play_move(ev: &ZoneEv) -> bool {
+    ev.from == "HAND" && (ev.being_played || ev.to == "SECRET")
+}
+
 /// TS `GraveKind` 的字面量（墓地键 `${cardId}\0${kind}` 用）。
 fn grave_kind_key(kind: GraveKind) -> &'static str {
     match kind {
@@ -3135,5 +3446,6 @@ fn zone_event_of(ev: &ZoneEv) -> PowerEvent {
         identity_changed: ev.identity_changed,
         synthesized_snapshot: ev.synthesized_snapshot,
         secret_triggered_in_play: ev.secret_triggered_in_play,
+        block_ctx: ev.block_ctx,
     }
 }

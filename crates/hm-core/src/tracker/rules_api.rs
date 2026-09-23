@@ -54,6 +54,7 @@ use indexmap::IndexMap;
 
 use crate::cards_db::CardData;
 use crate::rules::deck_affect::DeckAffectRule;
+use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
 use crate::rules::pools::DrawPoolFilter;
 use crate::types::OracleKind;
@@ -492,6 +493,27 @@ pub trait RulesProvider: Send + Sync {
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         let _ = card_id;
         None
+    }
+
+    /* ─────── 卡组模型（`data/rules/deckModel.json`，WP-1B；都带「不知道」的默认实现） ─────── */
+
+    /// 备牌区主人的类型（B2-02 / B2-18）。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
+    /// tracker 按旧口径（备牌区单列、不进牌库）处理。
+    fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
+        let _ = (owner_card_id, owner_dbf);
+        None
+    }
+
+    /// 我方打出这张后牌库整体变形 / 送进虚空，卡组模型不再可信（B2-16）。
+    fn deck_taint_on_play(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
+    }
+
+    /// 这张卡过了调度就不在牌库里（开局拆分，B2-16）。
+    fn deck_consumed_at_start(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        false
     }
 
     /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */

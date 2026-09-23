@@ -41,12 +41,21 @@ pub struct ReconnectSnapshot {
     pub stamp: ReconnectStamp,
     /// 断线前对手牌库模型已被变形污染：合成局必须继承。
     pub opp_deck_model_tainted: bool,
+    /// 我方同上（B2-16）。
+    pub my_deck_model_tainted: bool,
     pub history: ReconnectHistory,
     pub oracle: ReconnectOracle,
     /// 断线时仍在手的 held oracle 实体。
     pub held_in_hand: IndexSet<i64>,
     /// 我方卡组快照；无 `activeCode` 时为 `None`。
     pub deck: Option<ReconnectDeck>,
+    /// 断线前这一局的战绩来源键（`cs.match_source_key`）。只在「离场后重连」（B1-03）时沿用：
+    /// 同一局重打的 CREATE_GAME 行时刻不同，重算会得到另一个键。
+    pub match_source_key: Option<String>,
+    /// 断线前这一局的开局日志时刻（同上，时长按整局算）。
+    pub game_start_log_ts: Option<i64>,
+    /// 断线前这一局的开局墙钟（`GameVM.matchStartedAt` 的兜底）。
+    pub game_start_wall: i64,
 }
 
 /// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段）。
@@ -303,6 +312,7 @@ pub fn capture_reconnect_snapshot(
             wall,
         },
         opp_deck_model_tainted: cs.opp_deck_model_tainted,
+        my_deck_model_tainted: cs.my_deck_model_tainted,
         history: capture_reconnect_history(cs),
         oracle: capture_oracle(cs),
         held_in_hand: cs
@@ -317,6 +327,10 @@ pub fn capture_reconnect_snapshot(
             my_deck_count: cs.counts.my_deck,
             state: capture_deck_state(cs),
         }),
+        // 以下三项由 Tracker 在 capture 之后补填（它们不在 ConstructedSession 上）
+        match_source_key: None,
+        game_start_log_ts: None,
+        game_start_wall: 0,
     }
 }
 
@@ -330,6 +344,7 @@ pub fn restore_reconnect_snapshot(
     active_code: Option<&str>,
 ) -> Option<(IndexMap<i64, i64>, i64)> {
     cs.opp_deck_model_tainted = snapshot.opp_deck_model_tainted;
+    cs.my_deck_model_tainted = snapshot.my_deck_model_tainted;
     let mut deck_restore = None;
     if let Some(deck) = &snapshot.deck {
         if active_code == Some(deck.code.as_str()) {

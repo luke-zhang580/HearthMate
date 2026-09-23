@@ -1,0 +1,315 @@
+//! 卡组模型规则表（`data/rules/deckModel.json`，WP-1B：B2-02 / B2-18 / B2-16）。
+//!
+//! 我方 / 对手卡组模型只认卡组码里的主牌条目，2025–26 的几类新机制会让它跟不上：
+//!
+//! | 段 | 含义 | 追踪口径 |
+//! | --- | --- | --- |
+//! | `sideboards` | 备牌区主人 → 备牌区类型 | 见 [`SideboardKind`] |
+//! | `taintOnPlay` | 我方打出后牌库整体变形 / 送进虚空 | 我方卡组模型打「已污染」标记，界面降级（不给错数） |
+//! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
+//!
+//! 失败策略同其它规则表：文件缺失 / schema 不符 → 空表并留痕；条目结构非法（未知 `kind`、
+//! `merge` 缺 `copies` 或份数越界、`dbfId` 非正）→ 丢弃该条并留痕，绝不按半条规则记账。
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::data::{string_record, RuleLoader};
+use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
+use crate::card_id::strip_set_prefix;
+
+const FILE: &str = "deckModel.json";
+/// 规则文件的 schema 标识。
+pub const SCHEMA: &str = "hearthmate.rules.deckModel/1";
+
+/// `merge` 的份数上限：一张备牌 ×N 并入牌库，N 超过一副构筑卡组的张数只可能是笔误。
+pub const MERGE_COPIES_MAX: i64 = 40;
+
+/// 备牌区类型（未登记的主人按 [`SideboardKind::Separate`] 处理，即旧口径）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideboardKind {
+    /// 备牌区的牌 ×`copies` 在组卡时并入牌库（Commander Beatrix）：按主牌条目记账、参与抽牌概率，
+    /// 按游戏口径这些复制「不在初始卡组」。
+    Merge { copies: i64 },
+    /// 备牌区的牌是主人这张卡的组成部分（Zilliax Deluxe 3000 的模块与外观）：不单独打出，
+    /// 剩余跟随主人，主人的费用取它们的费用之和。
+    Attached,
+    /// 备牌区的牌不进牌库，由主人的效果取用（E.T.C.、King of the Underbelly）。
+    Separate,
+}
+
+/// `sideboards` 段的一条（JSON 形状）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SideboardRule {
+    /// `merge` / `attached` / `separate`。
+    pub kind: SideboardKindName,
+    /// 仅 `merge`：每张备牌并入牌库的份数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<i64>,
+    /// 主人的 dbfId：卡库尚未载入时按卡组码里的 dbf 直接命中。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbf_id: Option<i64>,
+    /// 给人看的说明（卡名 + 机制出处），不参与判定。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// [`SideboardRule::kind`] 的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SideboardKindName {
+    Merge,
+    Attached,
+    Separate,
+}
+
+impl SideboardRule {
+    /// 条目自洽性：`merge` 必须带 1..=[`MERGE_COPIES_MAX`] 的份数，其它类型不得带份数；
+    /// `dbfId` 若给出必须为正。返回判定出的类型，不自洽返回原因。
+    ///
+    /// # Errors
+    /// 条目不自洽时返回给人看的原因（载入时记进 `rule_data_issues` 并丢弃该条）。
+    pub fn resolve(&self) -> Result<SideboardKind, String> {
+        if self.dbf_id.is_some_and(|d| d <= 0) {
+            return Err("dbfId 必须为正".to_owned());
+        }
+        match (self.kind, self.copies) {
+            (SideboardKindName::Merge, Some(n)) if (1..=MERGE_COPIES_MAX).contains(&n) => {
+                Ok(SideboardKind::Merge { copies: n })
+            }
+            (SideboardKindName::Merge, Some(n)) => Err(format!(
+                "merge 的 copies={n} 越界（1..={MERGE_COPIES_MAX}）"
+            )),
+            (SideboardKindName::Merge, None) => Err("merge 缺 copies".to_owned()),
+            (_, Some(_)) => Err("只有 merge 才能写 copies".to_owned()),
+            (SideboardKindName::Attached, None) => Ok(SideboardKind::Attached),
+            (SideboardKindName::Separate, None) => Ok(SideboardKind::Separate),
+        }
+    }
+}
+
+/// 卡组模型规则表（`data/rules/deckModel.json`）。
+#[derive(Debug, Clone, Default)]
+pub struct DeckModelTables {
+    /// 备牌区主人（基础 id）→ 类型。
+    sideboards: IndexMap<String, SideboardKind>,
+    /// 主人 dbfId → 类型（卡库未载入时的兜底）。
+    sideboards_by_dbf: IndexMap<i64, SideboardKind>,
+    /// 打出后污染我方卡组模型的卡（基础 id → 说明）。
+    taint_on_play: IndexMap<String, String>,
+    /// 开局即把自己拆掉的卡（基础 id → 说明）。
+    consumed_at_start: IndexMap<String, String>,
+    src: String,
+    verified: String,
+}
+
+impl DeckModelTables {
+    pub(super) fn load(loader: &mut RuleLoader) -> Self {
+        let file = loader.load_rule_file(FILE, SCHEMA);
+        let raw = file.as_ref();
+        let typed =
+            loader.typed_record::<SideboardRule>(FILE, raw.and_then(|v| v.get("sideboards")));
+        let mut sideboards = IndexMap::new();
+        let mut sideboards_by_dbf = IndexMap::new();
+        for (owner, rule) in typed {
+            match rule.resolve() {
+                Ok(kind) => {
+                    if let Some(dbf) = rule.dbf_id {
+                        sideboards_by_dbf.insert(dbf, kind);
+                    }
+                    sideboards.insert(strip_set_prefix(&owner).to_owned(), kind);
+                }
+                Err(reason) => loader.note(FILE, format!("条目 {owner} {reason}，已丢弃")),
+            }
+        }
+        let normalize = |m: IndexMap<String, String>| -> IndexMap<String, String> {
+            m.into_iter()
+                .map(|(k, v)| (strip_set_prefix(&k).to_owned(), v))
+                .collect()
+        };
+        let taint_on_play = normalize(string_record(raw.and_then(|v| v.get("taintOnPlay"))));
+        let consumed_at_start =
+            normalize(string_record(raw.and_then(|v| v.get("consumedAtStart"))));
+        let (src, verified) = super::data::src_and_verified(raw);
+        Self {
+            sideboards,
+            sideboards_by_dbf,
+            taint_on_play,
+            consumed_at_start,
+            src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
+            verified: verified.unwrap_or_else(|| "2026-09-23".to_owned()),
+        }
+    }
+
+    /// 备牌区主人表（基础 id → 类型）。
+    #[must_use]
+    pub fn sideboards(&self) -> &IndexMap<String, SideboardKind> {
+        &self.sideboards
+    }
+
+    /// 备牌区主人表（dbfId → 类型；规则表里写了 `dbfId` 的条目）。
+    #[must_use]
+    pub fn sideboards_by_dbf(&self) -> &IndexMap<i64, SideboardKind> {
+        &self.sideboards_by_dbf
+    }
+
+    /// 打出后污染我方卡组模型的卡。
+    #[must_use]
+    pub fn taint_on_play(&self) -> &IndexMap<String, String> {
+        &self.taint_on_play
+    }
+
+    /// 开局即把自己拆掉的卡。
+    #[must_use]
+    pub fn consumed_at_start(&self) -> &IndexMap<String, String> {
+        &self.consumed_at_start
+    }
+
+    /// 备牌区主人的类型：先按卡牌 id（去系列前缀），查不到再按 dbfId。未登记返回 `None`。
+    #[must_use]
+    pub fn sideboard_kind(
+        &self,
+        owner_card_id: Option<&str>,
+        owner_dbf: i64,
+    ) -> Option<SideboardKind> {
+        owner_card_id
+            .filter(|id| !id.is_empty())
+            .and_then(|id| self.sideboards.get(strip_set_prefix(id)).copied())
+            .or_else(|| self.sideboards_by_dbf.get(&owner_dbf).copied())
+    }
+
+    /// 我方打出这张后，卡组模型不再可信。
+    #[must_use]
+    pub fn taints_on_play(&self, card_id: &str) -> bool {
+        self.taint_on_play.contains_key(strip_set_prefix(card_id))
+    }
+
+    /// 这张卡过了调度就不在牌库里。
+    #[must_use]
+    pub fn is_consumed_at_start(&self, card_id: &str) -> bool {
+        self.consumed_at_start
+            .contains_key(strip_set_prefix(card_id))
+    }
+
+    /// 规则表登记（C-12）：三段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
+    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+        vec![
+            rule_table(
+                "DECK_MODEL_SIDEBOARD_OWNERS",
+                &self.src,
+                &self.verified,
+                self.sideboards.keys().cloned(),
+                Some(RuleExpect::types(&["MINION"])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_TAINT_ON_PLAY",
+                &self.src,
+                &self.verified,
+                self.taint_on_play.keys().cloned(),
+                Some(RuleExpect::types(&[
+                    "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
+                ])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_CONSUMED_AT_START",
+                &self.src,
+                &self.verified,
+                self.consumed_at_start.keys().cloned(),
+                Some(RuleExpect::types(&[
+                    "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
+                ])),
+                None,
+                game_build,
+            ),
+        ]
+    }
+}
+
+/// 从一份 `deckModel.json` 文本直接装表（测试与嵌入式场景用）。
+#[must_use]
+pub fn from_value(value: &Value) -> DeckModelTables {
+    let mut texts = IndexMap::new();
+    texts.insert(FILE.to_owned(), value.to_string());
+    let mut loader = RuleLoader::from_texts(texts);
+    DeckModelTables::load(&mut loader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{from_value, SideboardKind};
+    use crate::rules::data::RuleLoader;
+    use serde_json::json;
+
+    fn load_with_issues(value: &serde_json::Value) -> (super::DeckModelTables, Vec<String>) {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(super::FILE.to_owned(), value.to_string());
+        let mut loader = RuleLoader::from_texts(texts);
+        let t = super::DeckModelTables::load(&mut loader);
+        (t, loader.issues().iter().map(ToString::to_string).collect())
+    }
+
+    #[test]
+    fn kinds_resolve_by_id_then_dbf() {
+        let t = from_value(&json!({
+            "schema": super::SCHEMA,
+            "sideboards": {
+                "JAIL_397": { "kind": "merge", "copies": 10, "dbfId": 126621 },
+                "TOY_330": { "kind": "attached", "dbfId": 102983 },
+                "ETC_080": { "kind": "separate" }
+            },
+            "taintOnPlay": { "EDR_873": "x" },
+            "consumedAtStart": { "CATA_EVENT_110": "x" }
+        }));
+        assert_eq!(
+            t.sideboard_kind(Some("JAIL_397"), 0),
+            Some(SideboardKind::Merge { copies: 10 })
+        );
+        assert_eq!(
+            t.sideboard_kind(Some("CORE_JAIL_397"), 0),
+            Some(SideboardKind::Merge { copies: 10 }),
+            "按去系列前缀的基础 id 命中"
+        );
+        assert_eq!(
+            t.sideboard_kind(None, 102983),
+            Some(SideboardKind::Attached)
+        );
+        assert_eq!(
+            t.sideboard_kind(Some("ETC_080"), 0),
+            Some(SideboardKind::Separate)
+        );
+        assert_eq!(t.sideboard_kind(Some("NOPE"), 1), None);
+        assert!(t.taints_on_play("EDR_873"));
+        assert!(!t.taints_on_play("EDR_874"));
+        assert!(t.is_consumed_at_start("CATA_EVENT_110"));
+    }
+
+    #[test]
+    fn malformed_entries_are_dropped_with_issues() {
+        let (t, issues) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "sideboards": {
+                "A": { "kind": "merge" },
+                "B": { "kind": "merge", "copies": 0 },
+                "C": { "kind": "attached", "copies": 2 },
+                "D": { "kind": "exploded" },
+                "E": { "kind": "separate", "dbfId": -1 },
+                "F": { "kind": "separate", "extra": 1 },
+                "G": { "kind": "merge", "copies": 2 }
+            }
+        }));
+        assert_eq!(t.sideboards().keys().collect::<Vec<_>>(), ["G"]);
+        assert_eq!(issues.len(), 6, "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.starts_with("deckModel.json: 条目 ")),
+            "{issues:?}"
+        );
+    }
+}

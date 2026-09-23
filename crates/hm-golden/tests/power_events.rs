@@ -76,6 +76,8 @@ fn replay(case: &Path) -> Replayed {
         for line in &lines[cursor..cursor + chunk.lines] {
             parser.handle_line_into(line, &mut events);
         }
+        // 宿主每批末尾调一次（B1-03：running=false 时缓存的 CREATE_GAME 批尾定夺）
+        parser.end_batch_into(&mut events);
         cursor += chunk.lines;
         for ev in &events[before..] {
             match ev {

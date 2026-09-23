@@ -2443,6 +2443,7 @@ mod tests {
             identity_changed: None,
             synthesized_snapshot: None,
             secret_triggered_in_play: None,
+            block_ctx: None,
         }
     }
 

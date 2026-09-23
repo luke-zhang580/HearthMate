@@ -122,6 +122,17 @@ pub struct PendingSecretElim {
     pub require_in_play_entity_id: Option<i64>,
 }
 
+/// 本回合进墓地的一条登记（B2-06：回溯回滚时撤销墓地条目与阵亡计数）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TurnGraved {
+    /// 进的是我方墓地。
+    pub mine: bool,
+    /// 墓地表的键（`${cardId}\0${kind}`）。
+    pub key: String,
+    /// 这次进墓地计过一次随从阵亡（PLAY→GRAVEYARD 的随从）。
+    pub minion_died: bool,
+}
+
 /// 双方手牌 / 牌库计数（TS `cs.counts`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
@@ -238,6 +249,8 @@ pub struct ConstructedSession {
     pub opp_dbf_by_card_id: IndexMap<String, Option<i64>>,
     pub opp_deck_imported: bool,
     pub opp_deck_model_tainted: bool,
+    /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余不再可信，`DeckVM.modelTainted` 让界面降级。
+    pub my_deck_model_tainted: bool,
     pub opp_hand: IndexMap<i64, OppHandRec>,
     pub mulligan_count: i64,
     pub opening_coin_play: Option<crate::types::CoinPlay>,
@@ -263,6 +276,9 @@ pub struct ConstructedSession {
     pub my_deck_debited: IndexSet<i64>,
     pub opp_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
+    /// 从我方牌库抽到、卡库查不到、而卡组里还有未解析新卡的实体 → cardId（B2-09）。
+    /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
+    pub my_unresolved_draws: IndexMap<i64, String>,
     pub opp_deck_generated: IndexSet<i64>,
     /// 牌库中身份已知的牌（L3/L4），按实体 id 索引。
     pub my_deck_known: IndexMap<i64, DeckKnownEntry>,
@@ -319,9 +335,11 @@ pub struct ConstructedSession {
     /// 本局在己方回合内英雄受到的伤害合计。
     pub my_damage_on_turn: i64,
     pub opp_damage_on_turn: i64,
-    /// 本局洗入牌库的牌数。
+    /// 本局洗入牌库的次数（B2-07：同一块洗进同一副牌库只算一次）。
     pub my_shuffled: i64,
     pub opp_shuffled: i64,
+    /// 已计过洗入的 `(块序号, 牌库主人)`（B2-07 的块内去重表）。
+    pub shuffle_blocks: IndexSet<(i64, i64)>,
     /// 本局地标使用次数。
     pub my_locations_used: i64,
     pub opp_locations_used: i64,
@@ -427,6 +445,14 @@ pub struct ConstructedSession {
     /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
     pub my_kindred: KindredLog,
     pub opp_kindred: KindredLog,
+    /// 最近一次回溯边界所在的回合（B2-06）；回合变了即失效。
+    pub rewind_turn: Option<i64>,
+    /// 本回合打出过的实体（双方；B2-06 回溯重放去重）。
+    pub turn_played: IndexSet<i64>,
+    /// 本回合抽到过的实体（双方；B2-06 回溯重放去重、回滚撤销）。
+    pub turn_drawn: IndexSet<i64>,
+    /// 本回合进墓地的实体（B2-06 回溯回滚撤销）。
+    pub turn_graved: IndexMap<i64, TurnGraved>,
 }
 
 /// 无面谜团一次结算（B2-03）：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。
