@@ -5398,6 +5398,35 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 2));
     }
 
+    /// IR-C-09 ①：追版本刷新先探 build——线上仍是当前 build 时不重读缓存、不重建索引、不换只读快照
+    /// （旧实现每 30 min 整份重读约 10 MB、重建索引、换快照，引擎池缓存全作废）。
+    #[test]
+    fn catchup_reload_skips_rebuild_when_latest_build_is_unchanged() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
+        let old = s.refresh_cards_snapshot("zhCN");
+        let build = old.build.expect("随包快照有 build");
+        s.note_game_build(Some(build + 1));
+        assert!(
+            s.claim_cards_catchup(1_800_000_000_000),
+            "游戏 build 更新：该追版本"
+        );
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{build}/\">").into_bytes(),
+        );
+        s.load_cards(&stub, "zhCN", false);
+        let new = s.refresh_cards_snapshot("zhCN");
+        assert!(
+            new.shares_index_with(&old),
+            "线上 build 没变：索引与快照不换"
+        );
+        assert_eq!(s.with_cards(|db| db.latest_build), Some(build));
+    }
+
     /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
     /// （旧口径从磁盘缓存重建：缓存写不进去就回到随包 / 旧缓存，Tracker 看不到新卡）。
     #[test]
