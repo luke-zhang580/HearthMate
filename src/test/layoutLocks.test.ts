@@ -336,3 +336,24 @@ test('IR-H-01：main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margi
     'dialog.hm-modal 缺显式 margin:auto——所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）会贴在视口左上角，盖住侧栏',
   );
 });
+
+/* ───────────────────────── IR-E-07：普通模式设置页左侧空 168px 列 ───────────────────────── */
+
+test('IR-E-07：D2-18 的两列网格只在左栏导航真的可见时生效，普通模式（导航挂 .hidden）不该留出空列', () => {
+  const css = read('src/renderer/styles/main.css');
+  const at = css.indexOf('#tab-settings');
+  assert.ok(at > 0, 'main.css 缺 #tab-settings 的两列网格规则（D2-18）');
+  const block = css.slice(at, css.indexOf('@container (max-width: 1099px)', at));
+  assert.ok(block.length > 40, '#tab-settings 规则体扫空了，断言不作数');
+  for (const sel of [
+    '#tab-settings:not(:has(.settings-nav.hidden))',
+    '#tab-settings:not(:has(.settings-nav.hidden)) > .settings-nav',
+    '#tab-settings:not(:has(.settings-nav.hidden)) > .settings',
+  ]) {
+    assert.ok(
+      block.includes(sel),
+      `IR-E-07：${sel} 缺失——普通模式下 .settings-nav 挂 .hidden 时，两列网格仍会生效，` +
+        `.settings 被摁进第 2 列，第 1 列（168px）没人占用，卡片整体偏右`,
+    );
+  }
+});
