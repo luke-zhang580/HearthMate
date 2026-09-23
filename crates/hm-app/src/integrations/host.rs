@@ -105,7 +105,8 @@ pub fn host_game_has_result(ctx: &AppContext) -> bool {
 
 impl IntegrationHost for AppHost {
     fn deck_vm(&self) -> Option<DeckVM> {
-        host_deck_vm(&self.ctx()?)
+        let ctx = self.ctx()?;
+        host_deck_vm(&ctx)
     }
 
     fn winrate_summary(&self) -> WinrateSummary {

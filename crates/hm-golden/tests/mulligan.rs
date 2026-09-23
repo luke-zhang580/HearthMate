@@ -57,7 +57,8 @@ fn real_underground_arena_log() {
 
 #[test]
 fn synthetic_mulligan_cases() {
-    let cases: [(&str, &[&str], &[&str], &[&str], bool); 6] = [
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str], bool);
+    let cases: [Case<'_>; 6] = [
         // 我方调度：换 1 张
         (
             "mulligan-3ec2b7d3412e",

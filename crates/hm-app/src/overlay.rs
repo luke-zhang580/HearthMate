@@ -398,7 +398,7 @@ fn click_through_tick(handle: &AppHandle) {
 
 /// 告诉悬浮层 Alt 临时交互的进出（D-12）。退出时 webview 已收不到鼠标事件，
 /// Alt 唤出的说明 / 卡牌大图只能靠这条事件收起。
-fn notify_overlay_peek(app: &AppHandle, peek: bool) {
+fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
     if let Err(e) = crate::app::emit_to_window(
         app,
         crate::windows::OVERLAY_LABEL,
