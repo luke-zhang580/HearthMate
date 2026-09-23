@@ -745,9 +745,14 @@ select option {
 }
 
 /* ---- modal / dialog ---- */
+/* [FIX] IR-H-01：main.css 的 `* {margin:0}` 覆盖了 UA 的 `dialog:modal{margin:auto}`，
+   所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）都贴在视口左上角、
+   盖住侧栏。`dialog.hm-modal` 比 `*` 更具体，这里显式声明 margin:auto 找回原生居中，
+   不用去动全局清零规则。 */
 dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
+  margin: auto;
   padding: 20px 20px 16px;
   border-radius: var(--hm-radius-lg);
   background: var(--hm-base-elevated);
