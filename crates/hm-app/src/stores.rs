@@ -2942,10 +2942,29 @@ impl Stores {
         if runs.is_empty() {
             return Vec::new();
         }
-        let records = self.with_matches(|m| m.list());
-        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = records
+        /// 归轮要的四列（IR-C-15）。
+        struct ArenaMatchRow {
+            ts: i64,
+            game_type: Option<String>,
+            result: String,
+            deck_code: Option<String>,
+        }
+        // 锁内只投影竞技场局的四列（IR-C-15，B4-02 同类漏网）：旧实现 `list()` 深拷贝整个活动集
+        // （含出牌 / 时间轴，2000 条约 12 MB），任何模式落库后的下一帧都在 matches 锁内复制一次
+        let rows: Vec<ArenaMatchRow> = self.with_matches(|m| {
+            m.records()
+                .iter()
+                .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
+                .map(|r| ArenaMatchRow {
+                    ts: r.ts,
+                    game_type: r.game_type.clone(),
+                    result: r.result.clone(),
+                    deck_code: r.deck_code.clone(),
+                })
+                .collect()
+        });
+        let refs: Vec<runs_mod::ArenaMatchRef<'_>> = rows
             .iter()
-            .filter(|r| runs_mod::is_arena_match_game_type(r.game_type.as_deref()))
             .map(|r| runs_mod::ArenaMatchRef {
                 ts: r.ts,
                 game_type: r.game_type.as_deref(),
