@@ -104,7 +104,7 @@ macro_rules! exported {
 
 fn exported_types() -> Vec<Exported> {
     exported![
-        // ── src/shared/types.ts 里的 67 个 export interface ──
+        // ── src/shared/types.ts 里的 68 个 export interface ──
         AppSettings,
         AppState,
         ArenaOfferCard,
@@ -148,6 +148,7 @@ fn exported_types() -> Vec<Exported> {
         HsWindowVM,
         MatchBgCombat,
         MatchBgCombatMinion,
+        MatchOppArchetype,
         MatchPlayedCard,
         MatchRecord,
         MatchSummary,

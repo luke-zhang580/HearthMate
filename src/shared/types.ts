@@ -205,10 +205,28 @@ export interface OppVM {
    */
   /** 持有模型用的未知来源手牌张数；不可信时为 0 */
   /** 持有模型未结算池（remaining 总和）；不可信时为 0 */
-  /** 本地原型匹配结果（疑似套路） */
-  archetype?: { name: string; matchedCount: number; confidence?: number; ambiguous?: boolean };
-  /** 未导入对手卡组时：命中原型的核心卡（已见/未见） */
-  guess?: (CardLiteVM & { seen: boolean })[];
+  /**
+   * 本地原型匹配结果（疑似套路）。`historyGames`（WP-4A / F1-09）：逐张推测用到的本机历史局数，
+   * 0 局（只按原型核心牌先验）时缺省
+   */
+  archetype?: {
+    name: string;
+    matchedCount: number;
+    confidence?: number;
+    ambiguous?: boolean;
+    historyGames?: number;
+  };
+  /**
+   * 未导入对手卡组时：命中原型的牌（已见/未见）。WP-4A / F1-09 起宿主给逐张**推测**：
+   * `prob` 推测概率 0–1（核心牌先验 + 本机历史该原型对手的出现频率，已见的不给）；
+   * `core` 原型核心牌（否则是本机历史学到的）；`unplayable` 按基础费用对手下回合打不出
+   */
+  guess?: (CardLiteVM & {
+    seen: boolean;
+    prob?: number;
+    core?: boolean;
+    unplayable?: boolean;
+  })[];
   /** 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填 */
   history?: { wins: number; losses: number };
   /**
@@ -1613,6 +1631,11 @@ export interface MatchRecord {
   rank?: RankMedal;
   /** 开局先后手；旧记录或缺证据时缺省 */
   coinPlay?: 'coin' | 'play';
+  /**
+   * 对手原型（WP-4A / F1-03）：结算时按本地原型库判定写入；历史记录离线回填（带 `backfilled`）。
+   * 旧记录、非构筑 PvP、证据不足或并列时缺省
+   */
+  oppArchetype?: MatchOppArchetype;
 }
 
 export interface AppState {
@@ -1933,4 +1956,23 @@ export interface BgMinionTraits {
    * 只传 num1 会让引擎按 +N/+0 结算，时光扭曲野猪人一类复制血宝石总量的卡直接算错。
    */
   enchantScriptNums2?: number[];
+}
+
+/* ---------------- WP-4A 对手原型（F1-03；追加于文件末尾） ---------------- */
+
+/**
+ * 对局记录里的对手原型（`MatchRecord.oppArchetype`）。只存稳定的原型库条目 id，
+ * 显示名在读取时按当前原型库与界面语言解析（库里已没有这个 id 就显示 id 本身）。
+ */
+export interface MatchOppArchetype {
+  /** 本地原型库条目 id（如 `druid-attack-2609`） */
+  id: string;
+  /** 云端（Firestone）原型 id；原型库条目没标时缺省 */
+  cloudId?: number;
+  /** 判定置信度 0–1 */
+  confidence?: number;
+  /** 榜首与次名分差过小（判定存疑） */
+  ambiguous?: boolean;
+  /** 离线回填（不是结算当时判定的） */
+  backfilled?: boolean;
 }
