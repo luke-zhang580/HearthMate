@@ -44,7 +44,7 @@ import {
 } from '../../shared/skin.js';
 import type { PresetId, SkinJson, UserSkinPreset } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
-import { hsPathShapeValid } from '../../shared/settingsMeta.js';
+import { hsPathShapeValid, OVERLAY_LAYOUT_RESET_PATCH } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
 import {
   UI_MODE_SHOW_KEYS,
@@ -416,17 +416,7 @@ export function bindSettingsEvents(): void {
     if (!(await confirmByKey('resetLayout', false))) return;
     const btn = ui.$('#btn-reset-overlay');
     await ui.api
-      .setSetting({
-        overlayPosDeck: { x: -1, y: -1 },
-        overlayPosOpp: { x: -1, y: -1 },
-        overlayPosBg: { x: -1, y: -1 },
-        overlayPosArena: { x: -1, y: -1 },
-        overlayPosMulligan: { x: -1, y: -1 },
-        overlayPosStreamerMask: { x: -1, y: -1 },
-        overlayPosStreamerMaskBg: { x: -1, y: -1 },
-        overlaySizeDeck: { w: 280, h: -1 },
-        overlaySizeOpp: { w: 280, h: -1 },
-      })
+      .setSetting({ ...OVERLAY_LAYOUT_RESET_PATCH })
       .then((res) => {
         if (res && res.ok === false) {
           console.warn('[settings] reset overlay failed', res.error);

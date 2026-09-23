@@ -8,12 +8,16 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
 import { Event } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 import { SETTING_ROWS, type SettingRowMeta } from '../shared/settingsMeta';
 
 type Doc = DomContext['document'];
+
+const REPO = path.resolve(__dirname, '../..');
 
 interface RowsModule {
   fillAllSettingRows(root?: unknown): void;
@@ -632,5 +636,66 @@ test('D2-01：外观「基底」点浅色时，出厂深色背景色连同基底
     const input = doc.getElementById('set-skin-bg-color') as unknown as HTMLInputElement;
     assert.equal(input.value, '#f2f2f5', '取色器要回显新底色');
     assert.equal(doc.getElementById('skin-bg-hex')!.textContent, '#f2f2f5');
+  });
+});
+
+test('D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值', async () => {
+  // 对照面是 Rust 设置 schema（新位置键只登记在那边也要红）与出厂设置夹具
+  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const layoutKeys = [...rust.matchAll(/\("(overlay(?:Pos|Size)[A-Za-z]+)", SettingKind::/g)].map(
+    (m) => m[1]!,
+  );
+  assert.ok(layoutKeys.length >= 10, `只从 settings.rs 解析出 ${layoutKeys.length} 个布局键`);
+  const defaults = JSON.parse(
+    fs.readFileSync(
+      path.join(REPO, 'crates/hm-app/tests/fixtures/ts-default-settings.json'),
+      'utf8',
+    ),
+  ) as Record<string, unknown>;
+
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const writes: Record<string, unknown>[] = [];
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings: fakeSettings(),
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: (patch: Record<string, unknown>) => {
+          writes.push(patch);
+          return Promise.resolve({ ok: true });
+        },
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    (doc.getElementById('btn-reset-overlay') as unknown as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    (doc.getElementById('hm-modal-confirm') as unknown as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    const patch = writes.find((w) => 'overlayPosDeck' in w);
+    assert.ok(patch, '点确认后没有发出复位补丁');
+    const missing = layoutKeys.filter((k) => !(k in patch));
+    assert.deepEqual(
+      missing,
+      [],
+      '这些布局键复位不到（对手手牌标记层误拖后只能手改 settings.json）',
+    );
+    for (const k of layoutKeys) assert.deepEqual(patch[k], defaults[k], `${k} 应复位为出厂值`);
   });
 });
