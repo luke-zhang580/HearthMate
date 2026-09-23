@@ -434,6 +434,7 @@
   "status.storeIssue.corruptElements": "{store}: {dropped}/{total} invalid entries dropped; backup kept as {backup}",
   "status.storeIssue.corruptNoBackup": "{store}: file was corrupt and could not be backed up; writes are disabled this session",
   "status.storeIssue.readError": "{store}: read failed ({detail}); writes are disabled this session",
+  "status.storeIssue.archiveReadError": "{store}: archive could not be read ({detail}); views that include the archive are missing archived records",
   "status.storeIssue.archiveFailed": "{store}: archive write failed ({detail}); old records kept in the active file",
   "status.storeIssue.persistFailed": "{store}: write failed ({detail})",
   "status.store.matches": "Match history",

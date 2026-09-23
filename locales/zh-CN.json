@@ -434,6 +434,7 @@
   "status.storeIssue.corruptElements": "{store}：丢弃 {dropped}/{total} 条无效记录，原文件已备份为 {backup}",
   "status.storeIssue.corruptNoBackup": "{store}：文件损坏且备份失败，本次运行禁止写入",
   "status.storeIssue.readError": "{store}：读取失败（{detail}），本次运行禁止写入",
+  "status.storeIssue.archiveReadError": "{store}：归档读取失败（{detail}），「含归档」的列表与汇总暂不含归档记录",
   "status.storeIssue.archiveFailed": "{store}：归档写入失败（{detail}），旧记录保留在活动文件中",
   "status.storeIssue.persistFailed": "{store}：写入失败（{detail}）",
   "status.store.matches": "对局记录",

@@ -29,7 +29,8 @@ pub mod store;
 
 pub use archive::{
     append_match_archive, archive_index_from, decode_archive_index, match_archive_index_path,
-    match_archive_path, read_match_archive, MatchArchiveIndex, MATCH_ARCHIVE_INDEX_VERSION,
+    match_archive_path, read_match_archive, read_match_archive_checked, MatchArchiveIndex,
+    MATCH_ARCHIVE_INDEX_VERSION,
 };
 pub use csv::{csv_escape, format_local_iso, matches_to_csv, CSV_HEADERS};
 pub use filter::{matches_filter, MatchFilter};

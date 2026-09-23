@@ -916,6 +916,9 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
     if (issue.dropped !== undefined) return fmt('status.storeIssue.corruptElements', vars);
     return fmt('status.storeIssue.corrupt', vars);
   }
+  // B4-01：归档读失败不拒写，只是「含归档」的视图暂缺归档记录
+  if (issue.kind === 'read-error' && issue.detail?.startsWith('archive:'))
+    return fmt('status.storeIssue.archiveReadError', vars);
   if (issue.kind === 'read-error') return fmt('status.storeIssue.readError', vars);
   if (issue.kind === 'archive-failed') return fmt('status.storeIssue.archiveFailed', vars);
   return fmt('status.storeIssue.persistFailed', vars);

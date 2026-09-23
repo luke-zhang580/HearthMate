@@ -75,7 +75,7 @@ use serde_json::{json, Value};
 use super::archive::{
     add_summary_result, append_match_archive, archive_index_from, archive_size,
     decode_archive_index, match_archive_index_path, match_archive_path,
-    match_archive_pre_clear_path, match_pending_pre_clear_path, read_match_archive,
+    match_archive_pre_clear_path, match_pending_pre_clear_path, read_match_archive_checked,
     MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
@@ -315,6 +315,11 @@ fn restore_file_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<(),
     fs::write(dest, data).map_err(|e| format!("{}: write: {e}", base_name(dest)))
 }
 
+/// `detail` 是否是归档读失败（[`MatchStore::note_archive_read_issue`] 写的前缀）。
+fn is_archive_read_detail(detail: Option<&str>) -> bool {
+    detail.is_some_and(|d| d.starts_with("archive:"))
+}
+
 fn base_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -514,6 +519,10 @@ impl MatchStore {
     ///
     /// 归档是 append-only 的，`size` 即指纹，命中就不必重读整份 JSONL。
     /// 索引缺失 / 版本不符 / size 对不上时顺序读一遍重建并写回（best-effort）。
+    ///
+    /// B4-01：归档**读失败**时不建索引、不写盘、不缓存（旧实现按「0 条」建索引并落盘，
+    /// 恢复可读后因 size 未变一直命中「归档 0 局」），返回盘上最后一份索引（没有就空），
+    /// 并记一条 `read-error`（`detail` 以 `archive` 开头）。
     pub fn archive_index(&mut self) -> MatchArchiveIndex {
         let size = archive_size(&self.archive_file);
         if size == 0 {
@@ -526,15 +535,21 @@ impl MatchStore {
         }
         let index_file = match_archive_index_path(&self.archive_file);
         let archive_fresh = self.archive_cache.as_ref().is_some_and(|c| c.size == size);
-        if !archive_fresh {
-            if let Ok(text) = fs::read_to_string(&index_file) {
-                if let Some(on_disk) = decode_archive_index(&text).filter(|i| i.size == size) {
-                    self.archive_index_cache = Some(on_disk.clone());
-                    return on_disk;
-                }
-            }
+        let on_disk = if archive_fresh {
+            None
+        } else {
+            crate::fs::read_text_file_with_retry(&index_file)
+                .ok()
+                .and_then(|t| decode_archive_index(&t.text))
+        };
+        if let Some(on_disk) = on_disk.as_ref().filter(|i| i.size == size) {
+            self.archive_index_cache = Some(on_disk.clone());
+            return on_disk.clone();
         }
-        let records = self.archive_records(size);
+        let Some(records) = self.archive_records(size) else {
+            // 读不到：不缓存、不落盘；给最后一份已知索引（数字可能略旧，但不会是假的 0）
+            return on_disk.unwrap_or_else(MatchArchiveIndex::empty);
+        };
         let index = archive_index_from(&records, size, self.tz);
         self.archive_index_cache = Some(index.clone());
         // 索引只是加速件，写不进去不影响本次查询
@@ -563,20 +578,56 @@ impl MatchStore {
     }
 
     /// 惰性读全份归档；按 size 记忆化（TS `archiveRecords()`）。
-    fn archive_records(&mut self, size: u64) -> Vec<MatchRecord> {
+    ///
+    /// 读失败返回 `None`（B4-01）：**不缓存**、记 issue，调用方按「这一次拿不到归档」处理。
+    fn archive_records(&mut self, size: u64) -> Option<Vec<MatchRecord>> {
         if size == 0 {
-            return Vec::new();
+            return Some(Vec::new());
         }
         if let Some(cache) = self.archive_cache.as_ref().filter(|c| c.size == size) {
-            return cache.records.clone();
+            return Some(cache.records.clone());
         }
-        let mut records = read_match_archive(&self.archive_file);
+        let mut records = match read_match_archive_checked(&self.archive_file) {
+            Ok(records) => records,
+            Err(error) => {
+                self.note_archive_read_issue(&error);
+                return None;
+            }
+        };
+        self.clear_archive_read_issue();
         records.sort_by_key(|r| r.ts);
         self.archive_cache = Some(ArchiveCache {
             size,
             records: records.clone(),
         });
-        records
+        Some(records)
+    }
+
+    /// 归档读失败的 issue（`read-error`，`detail` = `archive: …`）。
+    ///
+    /// 同类 issue 只留一条（`note_issue` 按 kind 去重）：快照 / WAL 的读失败更要紧
+    /// （那是拒写闸门的依据），已经挂着时不拿归档的覆盖它。
+    fn note_archive_read_issue(&mut self, error: &std::io::Error) {
+        tracing::warn!("[matches] 归档读取失败，本次查询不含归档：{error}");
+        let other_read_error = self.issue_list.iter().any(|i| {
+            i.kind == StoreIssueKind::ReadError && !is_archive_read_detail(i.detail.as_deref())
+        });
+        if other_read_error {
+            return;
+        }
+        self.note_issue(
+            StoreIssueKind::ReadError,
+            None,
+            None,
+            None,
+            Some(format!("archive: {error}")),
+        );
+    }
+
+    fn clear_archive_read_issue(&mut self) {
+        self.issue_list.retain(|i| {
+            !(i.kind == StoreIssueKind::ReadError && is_archive_read_detail(i.detail.as_deref()))
+        });
     }
 
     /// 归档 + 活动集，按 ts 升序拼接（TS `recordsInScope`）。
@@ -585,7 +636,7 @@ impl MatchStore {
             return self.records.clone();
         }
         let size = archive_size(&self.archive_file);
-        let archived = self.archive_records(size);
+        let archived = self.archive_records(size).unwrap_or_default();
         if archived.is_empty() {
             return self.records.clone();
         }
@@ -2141,6 +2192,88 @@ mod tests {
         store.snapshot_unprotected = true;
         let err = store.clear_all().expect_err("必须拒绝");
         assert!(err.to_string().starts_with("match-store-unprotected"));
+    }
+
+    fn write_archive_lines(file: &Path, n: i64) {
+        let mut body = String::new();
+        for i in 0..n {
+            let rec = sanitize_match_record(&rec_json(i + 1)).expect("清洗");
+            body.push_str(&serde_json::to_string(&rec).expect("序列化"));
+            body.push('\n');
+        }
+        fs::write(match_archive_path(file), body).expect("写归档");
+    }
+
+    /// B4-01：归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并
+    /// **落盘**（size 为指纹），恢复可读后「归档 0 局」一直粘着；含归档的列表 / CSV 也静默缺归档。
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_archive_is_not_indexed_cached_or_persisted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(&file, "[]").expect("快照");
+        write_archive_lines(&file, 5);
+        let archive = match_archive_path(&file);
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o000)).expect("chmod");
+        if fs::read(&archive).is_ok() {
+            // root 跑测试时权限挡不住读，本用例无从复现
+            fs::set_permissions(&archive, fs::Permissions::from_mode(0o644)).expect("chmod");
+            return;
+        }
+        {
+            let mut store = MatchStore::open(&file, opts());
+            let _ = store.archived_count();
+            let _ = store.all_records(true);
+            assert!(
+                !match_archive_index_path(&archive).exists(),
+                "读失败时不得写索引"
+            );
+            assert!(
+                store
+                    .issues()
+                    .iter()
+                    .any(|i| i.kind == StoreIssueKind::ReadError
+                        && i.detail
+                            .as_deref()
+                            .is_some_and(|d| d.starts_with("archive"))),
+                "读失败要记 issue：{:?}",
+                store.issues()
+            );
+            // 同一会话里恢复可读：没有缓存空结果，下一次就读得到
+            fs::set_permissions(&archive, fs::Permissions::from_mode(0o644)).expect("chmod");
+            assert_eq!(store.archived_count(), 5, "读失败的空结果不得被缓存");
+            assert!(
+                store.issues().iter().all(|i| !i
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("archive"))),
+                "恢复后清掉归档读失败的 issue"
+            );
+        }
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.archived_count(), 5);
+        assert_eq!(store.all_records(true).len(), 5);
+    }
+
+    /// B4-01：归档里有一条 UTF-8 半行（追加中途被杀）只丢那一行，其余照常计数与列出。
+    #[test]
+    fn archive_with_torn_utf8_line_keeps_other_records() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(&file, "[]").expect("快照");
+        write_archive_lines(&file, 2);
+        let archive = match_archive_path(&file);
+        let mut bytes = fs::read(&archive).expect("读");
+        let mut torn = rec_json(9);
+        torn["oppName"] = json!("对手甲乙丙");
+        let torn = serde_json::to_string(&torn).expect("序列化");
+        let cut = torn.find("对手").expect("有中文") + 4;
+        bytes.extend_from_slice(&torn.as_bytes()[..cut]);
+        fs::write(&archive, &bytes).expect("写");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.archived_count(), 2);
+        assert_eq!(store.all_records(true).len(), 2);
     }
 
     #[test]

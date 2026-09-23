@@ -231,20 +231,44 @@ pub fn append_match_archive(file: &Path, records: &[MatchRecord]) -> Result<(), 
     Ok(())
 }
 
-/// 读取归档文件（TS `readMatchArchive`）：跳过空行与半行。读不到文件返回空表。
+/// 读取归档文件（TS `readMatchArchive`）：跳过空行与半行；读不到（含读失败）返回空表。
+///
+/// 只给不关心「读失败」的调用方（工具 / 测试）用；存储层走 [`read_match_archive_checked`]，
+/// 否则一次读失败会被当成「归档是空的」建索引落盘（B4-01）。
 #[must_use]
 pub fn read_match_archive(file: &Path) -> Vec<MatchRecord> {
-    let Ok(text) = fs::read_to_string(file) else {
-        return Vec::new();
+    read_match_archive_checked(file).unwrap_or_default()
+}
+
+/// 读取归档文件，区分「不存在 = 空」与「读失败 = 错误」（B4-01）。
+///
+/// 按**字节**切行、逐行有损解码（CR-31 同口径）：截在多字节字符中间的半行只算坏行，
+/// GBK 字节换成 U+FFFD 后该行 JSON 仍合法就保留（TS `readFileSync(file, 'utf8')` 同口径）。
+/// 旧实现 `read_to_string` 遇到一个非法字节就整份失败——全部归档记录从「含归档」里消失。
+///
+/// # Errors
+/// 文件存在但读不出来（权限 / 占用 / 是目录），带短退避重试后仍失败。
+pub fn read_match_archive_checked(file: &Path) -> Result<Vec<MatchRecord>, std::io::Error> {
+    let bytes = match crate::fs::read_bytes_with_retry(file) {
+        Ok(bytes) => bytes,
+        Err(error) if crate::fs::is_not_found_error(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
+    Ok(parse_match_archive_bytes(&bytes))
+}
+
+/// 归档正文 → 记录（坏行 / 半行 / 清洗不过的一律跳过）。
+#[must_use]
+pub fn parse_match_archive_bytes(bytes: &[u8]) -> Vec<MatchRecord> {
     let mut out = Vec::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.trim().is_empty() {
+    for raw in bytes.split(|b| *b == b'\n') {
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if raw.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
+        let line = String::from_utf8_lossy(raw);
         // 半行 / 非法 JSON / 清洗不过：跳过
-        if let Ok(value) = serde_json::from_str::<Value>(line) {
+        if let Ok(value) = serde_json::from_str::<Value>(&line) {
             if let Some(rec) = sanitize_match_record(&value) {
                 out.push(rec);
             }
@@ -321,6 +345,48 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].ts, 1);
         assert_eq!(got[1].ts, 3);
+    }
+
+    /// B4-01：半行截在多字节 UTF-8 中间（追加中途被杀 / 掉电）。旧实现 `read_to_string`
+    /// 整份失败 → 一条都读不出；现在只丢那一行（TS `readMatchArchive` 口径）。
+    #[test]
+    fn utf8_torn_half_line_only_drops_that_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.jsonl");
+        let good1 = r#"{"ts":1,"result":"WON","oppName":"对手甲"}"#;
+        let good2 = r#"{"ts":3,"result":"LOST","oppName":"对手丙"}"#;
+        let torn = r#"{"ts":2,"result":"WON","oppName":"对手乙"}"#;
+        let cut = torn.find("对手").expect("有中文") + 4; // 截在「手」的 3 字节中间
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(good1.as_bytes());
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&torn.as_bytes()[..cut]);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(good2.as_bytes());
+        bytes.push(b'\n');
+        fs::write(&file, &bytes).expect("写");
+        let got = read_match_archive(&file);
+        assert_eq!(got.iter().map(|r| r.ts).collect::<Vec<_>>(), vec![1, 3]);
+        // GBK 字节（记事本另存 ANSI）同理：有损解码后该行 JSON 仍合法就保留
+        let mut gbk = br#"{"ts":4,"result":"WON","oppName":""#.to_vec();
+        gbk.extend_from_slice(&[0xd5, 0xc5]);
+        gbk.extend_from_slice(b"\"}\n");
+        fs::write(&file, &gbk).expect("写");
+        assert_eq!(read_match_archive(&file).len(), 1);
+    }
+
+    /// B4-01：读不到（不存在）是「空」，读失败是错误——两者必须分开。
+    #[test]
+    fn checked_read_separates_missing_from_unreadable() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let missing = dir.path().join("none.jsonl");
+        assert!(read_match_archive_checked(&missing)
+            .expect("不存在 = 空")
+            .is_empty());
+        // 目录冒充文件：读必失败（跨平台的「读不到」）
+        let as_dir = dir.path().join("dir.jsonl");
+        fs::create_dir(&as_dir).expect("建目录");
+        assert!(read_match_archive_checked(&as_dir).is_err());
     }
 
     #[test]
