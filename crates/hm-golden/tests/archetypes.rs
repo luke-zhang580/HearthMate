@@ -343,3 +343,105 @@ fn builtin_patch_tag_matches_comment() {
         "主版本翻篇应判过期"
     );
 }
+
+/// IR-G3-01：Firestone 构筑原型概览快照里的 `archetypeStats[].id → name`（standard / legend-diamond /
+/// last-patch，2026-09-19 `npm run refresh-archetypes` 草稿，本地原型库 36.6 据此整理）。
+///
+/// 云端胜率表（`cloud.archetypes`）以这个 `name`（Firestone slug）为键；本地原型的显示名是
+/// 中文 / 英文俗名，按显示名查只有英文 21/28 对得上、中文 0/28。
+const CLOUD_OVERVIEW_SNAPSHOT: [(i64, &str); 32] = [
+    (42204, "attack-druid"),
+    (984, "dragon-warrior"),
+    (815, "quest-priest"),
+    (41148, "xl-rafaamlock"),
+    (42505, "sneaky-harold-rogue"),
+    (41865, "harold-warlock"),
+    (898, "thief-priest"),
+    (665, "control-priest"),
+    (42506, "dragon-pirate-warrior"),
+    (750, "pirate-warrior"),
+    (42096, "leyline-mage"),
+    (42166, "void-soul-dh"),
+    (41851, "harold-rogue"),
+    (42200, "ayaya-rogue"),
+    (41854, "bbu-harold-dk"),
+    (42470, "raza-dh"),
+    (42162, "zee-shaman"),
+    (41853, "harold-shaman"),
+    (40968, "buu-egg-dk"),
+    (3658, "unholy-dk"),
+    (637, "pure-paladin"),
+    (41151, "divergence-warlock"),
+    (733, "burn-mage"),
+    (42161, "mug-shaman"),
+    (741, "quest-mage"),
+    (756, "quest-warrior"),
+    (42547, "drake-warlock"),
+    (41856, "harold-warrior"),
+    (42165, "two-bit-rogue"),
+    (41306, "azshara-druid"),
+    (666, "demon-warlock"),
+    (42095, "companion-hunter"),
+];
+
+/// IR-G3-01：内置原型每条都带云端键 `cloudName`（Firestone 原型名），与 `cloudId` 在概览快照里对得上；
+/// 云端没有对应的（没有 `cloudId`）显式写空串。另拿 4E 的真实环境卡组样本
+/// （`fixtures/cloud/constructed-decks-sample.json` 的 `archetypeId → archetypeName`）交叉核对。
+#[test]
+fn every_builtin_archetype_has_a_resolvable_cloud_key() {
+    let raw = raw_file();
+    let list = raw["archetypes"].as_array().expect("archetypes");
+    let snapshot: IndexMap<i64, &str> = CLOUD_OVERVIEW_SNAPSHOT.into_iter().collect();
+    assert_eq!(
+        snapshot.len(),
+        CLOUD_OVERVIEW_SNAPSHOT.len(),
+        "快照 id 不重复"
+    );
+    let decks_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/cloud/constructed-decks-sample.json");
+    hm_golden::require_file(&decks_path);
+    let decks: Value =
+        serde_json::from_str(&std::fs::read_to_string(&decks_path).expect("读环境卡组样本"))
+            .expect("解析环境卡组样本");
+    let mut sample: IndexMap<i64, String> = IndexMap::new();
+    for d in decks["deckStats"].as_array().expect("deckStats") {
+        if let (Some(id), Some(name)) = (d["archetypeId"].as_i64(), d["archetypeName"].as_str()) {
+            sample.insert(id, name.to_string());
+        }
+    }
+    assert!(!sample.is_empty(), "样本里应有 archetypeId → archetypeName");
+    for (id, name) in &sample {
+        if let Some(snap) = snapshot.get(id) {
+            assert_eq!(
+                snap, name,
+                "快照与环境卡组样本对同一云端 id {id} 的名字不一致"
+            );
+        }
+    }
+
+    let mut with_cloud = 0;
+    for v in list {
+        let id = v["id"].as_str().unwrap_or("?");
+        let key = v
+            .get("cloudName")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| {
+                panic!("{id}：缺 cloudName（Firestone 原型名；云端没有对应写空串）")
+            });
+        match v.get("cloudId").and_then(Value::as_i64) {
+            Some(cloud_id) => {
+                assert_eq!(
+                    Some(key),
+                    snapshot.get(&cloud_id).copied(),
+                    "{id}：cloudId {cloud_id} 在概览快照里的名字"
+                );
+                with_cloud += 1;
+            }
+            None => assert_eq!(
+                key, "",
+                "{id}：没有 cloudId 就显式标注「无云端对应」（空串）"
+            ),
+        }
+    }
+    assert!(with_cloud >= 20, "带云端键的原型只有 {with_cloud} 条");
+}
