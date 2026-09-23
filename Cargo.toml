@@ -58,6 +58,11 @@ tauri-plugin-opener = "2"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 
+# 依赖在测试 / 开发档也做优化（C3-06）：金标回放等重测试从约 212 s 降到约 19 s（实测），
+# 工作区 crate 仍是 opt-level 0，断言、溢出检查与增量编译不受影响。
+[profile.dev.package."*"]
+opt-level = 2
+
 # 发布档：面向 Windows 分发，体积优先（规格 P0-A）。
 #
 # 注意：工作区成员 manifest 里的 [profile.*] 会被 cargo 忽略，只有本表生效。
