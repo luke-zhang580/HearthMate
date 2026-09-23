@@ -283,17 +283,21 @@ test('状态页结论条文案保持横向，不被按钮挤成竖排；超长�
   const block = css.slice(at, css.indexOf('\n}', at));
   assert.ok(block.length > 20, '.status-hero .lead 规则体扫空了，断言不作数');
   assert.match(block, /white-space:\s*nowrap/, '结论文案必须 nowrap，否则中文会按单字竖折');
-  // flex-basis 仍是 auto（不是 0%），短文案的排布不受影响；但 shrink 必须允许收缩，
-  // 否则复述的长错误原因会在按钮折完行之后仍然溢出卡片与窗口右缘（IR-H-02）。
-  assert.doesNotMatch(
-    block,
-    /flex:\s*1\s+1?\s*0%?;/,
-    '结论文案不得 flex:1（basis 0% 会被按钮挤没）',
-  );
+  // IR-H-02 验收打回（r1）：flex-basis 必须是 0，不能是 auto——`.status-hero` 本身
+  // flex-wrap:wrap，换行判断按各项的「假想主尺寸」（flex-basis，basis:auto 时取内容宽度）
+  // 求和，长错误文案的内容宽度有 900+px，basis:auto 会让 .lead 自己在换行判断阶段就
+  // 超出剩余空间、被单独挤到下一行（图标留在第一行、文案独占第二行）。
+  // basis:0 让 .lead 的假想尺寸是 0，永远排得进第一行，再靠 flex-grow:1 撑满剩余空间、
+  // shrink:1 配 ellipsis 收超长文案。短文案（如「一切正常」）观感不受影响。
   assert.match(
     block,
+    /flex:\s*1 1 0;/,
+    'IR-H-02（r1）：flex-basis 必须是 0，否则长文案会在换行判断阶段把图标和文案拆成两行',
+  );
+  assert.doesNotMatch(
+    block,
     /flex:\s*1 1 auto/,
-    'IR-H-02：必须允许收缩（shrink:1），配合下面的 ellipsis 才收得住超长文案',
+    'flex-basis 不得是 auto——那正是图标和文案被拆到两行的成因（IR-H-02 验收打回）',
   );
   assert.match(block, /min-width:\s*0/, 'IR-H-02：min-width 必须能降到 0，否则 shrink 无效');
   assert.match(block, /overflow:\s*hidden/, 'IR-H-02：缺 overflow:hidden，ellipsis 生效不了');
