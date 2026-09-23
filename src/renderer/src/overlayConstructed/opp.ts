@@ -16,6 +16,7 @@ import {
   oppHandKnown,
   oppHandSource,
   oppHandTurnLabel,
+  oppPanelHiddenForBg,
   i18nKeyOrRaw,
   OPP_HAND_SOURCE_I18N,
   timesCountLabel,
@@ -137,6 +138,10 @@ export function renderOppPanel(): boolean {
   if (ui.soloPanel === 'opp') {
     ui.oppPanel.classList.remove('hidden');
   } else if (ui.soloPanel) {
+    return false;
+  } else if (oppPanelHiddenForBg(!!liveState()!.bg, false)) {
+    // 战棋对局（IR-F-20）：与卡组面板同口径隐藏，不更新指纹——回到构筑局若 VM 未变可直接复用 DOM
+    ui.oppPanel.classList.add('hidden');
     return false;
   } else {
     ui.oppPanel.classList.toggle('hidden', !s.showOpponentPanel);

@@ -176,6 +176,15 @@ export function deckPanelHiddenForBg(hasBg: boolean, soloPanel: boolean): boolea
 }
 
 /**
+ * 全屏 overlay 战棋对局：构筑口径的对手面板同样无意义（IR-F-20，与 {@link deckPanelHiddenForBg} 同口径）。
+ * 它与战棋面板缺省同落左侧、又比战棋面板高，不藏就从战棋面板底下露出一截墓地与「手牌 0 · 牌库 0」，
+ * 还继续上报命中矩形吃游戏点击。独立对手窗在战棋局由宿主整窗收起（IR-F-02），这里不管。
+ */
+export function oppPanelHiddenForBg(hasBg: boolean, soloPanel: boolean): boolean {
+  return hasBg && !soloPanel;
+}
+
+/**
  * 今日名次墙（`SessionRecapVM.bgPlaces`，下标 0 = 第 1 名的次数）→ 「1×2 · 3×1」，只列出现过的名次；
  * 全 0 / 缺省返回 null（C2-09：这一项 Rust 早就在产出，渲染层此前零读取）。
  */
