@@ -33,6 +33,8 @@ indexmap = { version = "2", features = ["serde"] }
 icu_collator = { version = "2", features = ["compiled_data"] }
 icu_locale_core = "2"
 regex = "1"
+# 日志行快速路径与标记扫描（B1-05）；本来就在依赖树里（regex 的依赖）
+memchr = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"

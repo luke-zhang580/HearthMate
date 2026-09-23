@@ -810,20 +810,27 @@ fn read_range<R: Read + Seek>(reader: &mut R, start: u64, end: u64) -> Result<Ve
     Ok(buf)
 }
 
+/// `needle` 在 `haystack` 里最后一次出现的位置（B1-05：`memchr::memmem`，
+/// 原先逐字节比较；空 `needle` 仍按「找不到」处理，与旧口径一致）。
 fn last_index_of(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
+    match needle {
+        [] => None,
+        [b] => memchr::memrchr(*b, haystack),
+        _ => memchr::memmem::rfind(haystack, needle),
     }
-    (0..=haystack.len() - needle.len())
-        .rev()
-        .find(|&i| &haystack[i..i + needle.len()] == needle)
 }
 
+/// `needle` 在 `haystack[from..]` 里第一次出现的位置（返回的是 `haystack` 上的绝对下标）。
 fn index_of(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || from >= haystack.len() || needle.len() > haystack.len() - from {
+    if needle.is_empty() || from >= haystack.len() {
         return None;
     }
-    (from..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
+    let tail = &haystack[from..];
+    match needle {
+        [b] => memchr::memchr(*b, tail),
+        _ => memchr::memmem::find(tail, needle),
+    }
+    .map(|i| from + i)
 }
 
 /// 从文件末尾向前分块扫描 marker（ASCII），返回其最后一次出现的字节偏移；不存在返回 `None`。
@@ -872,18 +879,23 @@ pub fn scan_marker_offsets<R: Read + Seek>(
         return Ok(out);
     }
     let overlap = (mark.len() - 1) as u64;
+    // 搜索器只建一次（B1-05）；逐个命中后从下一字节续搜，保留「可重叠命中」的旧口径
+    let finder = memchr::memmem::Finder::new(mark);
     let mut pos = min_pos;
     while pos < size {
         let end = size.min(pos + CATCHUP_CHUNK);
         let buf = read_range(reader, pos, end)?;
-        let mut at = index_of(&buf, mark, 0);
+        let mut at = finder.find(&buf);
         while let Some(i) = at {
             let absolute = pos + i as u64;
             // 重叠窗口会把跨界匹配报两次；偏移单调递增，重复直接跳过
             if out.last().is_none_or(|last| absolute > *last) {
                 out.push(absolute);
             }
-            at = index_of(&buf, mark, i + 1);
+            at = buf
+                .get(i + 1..)
+                .and_then(|rest| finder.find(rest))
+                .map(|j| i + 1 + j);
         }
         while out.len() > max_games {
             out.remove(0);
@@ -1292,6 +1304,38 @@ mod tests {
 
     fn lines(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// B1-05：`memchr` 版 `index_of` / `last_index_of` 与逐字节比较的旧实现逐一等价
+    /// （单字节 / 多字节 needle、自重叠 needle、越界的 `from`、空 needle）。
+    #[test]
+    fn memchr_scans_match_the_naive_byte_compare() {
+        fn naive_last(h: &[u8], n: &[u8]) -> Option<usize> {
+            if n.is_empty() || n.len() > h.len() {
+                return None;
+            }
+            (0..=h.len() - n.len())
+                .rev()
+                .find(|&i| &h[i..i + n.len()] == n)
+        }
+        fn naive_first(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
+            if n.is_empty() || from >= h.len() || n.len() > h.len() - from {
+                return None;
+            }
+            (from..=h.len() - n.len()).find(|&i| &h[i..i + n.len()] == n)
+        }
+        let hay = b"aaab\naab\nCREATE_GAME x CREATE_GAME\n\xe2\x80\xa8aa";
+        let needles: [&[u8]; 7] = [b"\n", b"a", b"aa", b"aab", b"CREATE_GAME", b"zz", b""];
+        for n in needles {
+            assert_eq!(super::last_index_of(hay, n), naive_last(hay, n), "{n:?}");
+            for from in 0..=hay.len() + 1 {
+                assert_eq!(
+                    super::index_of(hay, n, from),
+                    naive_first(hay, n, from),
+                    "{n:?} from {from}"
+                );
+            }
+        }
     }
 
     /// B1-13：GAMEPLAY 里 Power 有行无事件满 60 s 才告警；有事件、离场、行太少都不报。
