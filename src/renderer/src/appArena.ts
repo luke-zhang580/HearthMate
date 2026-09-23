@@ -781,7 +781,8 @@ function renderArenaContent(state: AppState): void {
             fmt('cloud.wr', { n: Math.round(p.wr) }),
           ],
         ];
-        if (p.wrN) kv.push([t('arena.sampleLabel'), String(Math.round(p.wrN))]);
+        // 样本量：宿主的每抓评分序列化自 ArenaOfferCard，只有 n（C2-07）
+        if (p.n != null && p.n > 0) kv.push([t('arena.sampleLabel'), String(Math.round(p.n))]);
         if (p.rankScore != null) {
           kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
         }

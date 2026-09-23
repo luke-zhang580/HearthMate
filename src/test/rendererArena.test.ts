@@ -219,3 +219,26 @@ test('竞技场 run header：英雄使用 32px tile，缺图或加载失败保�
     assert.ok(withArt.querySelector('use[href="#i-arena"]'), '坏图后占位图标不得被移除');
   });
 });
+
+test('历史轮次每一抓：tooltip 的样本行读宿主产出的 n（C2-07，旧实现读从不产出的 wrN）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({}), [
+      run({
+        id: 'done-run',
+        done: true,
+        picks: [{ cardId: 'CS2_029', name: '火球术', cost: 4, wr: 55.2, wrKind: 'deck', n: 1234 }],
+      }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const row = doc.querySelector(
+      '[data-run-id="done-run"] .arena-picks .hm-cardrow',
+    ) as HTMLElement | null;
+    assert.ok(row, '历史轮次的选牌行没画出来');
+    const kv = JSON.parse(row.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
+    assert.deepEqual(
+      kv.find(([k]) => k === 'arena.sampleLabel'),
+      ['arena.sampleLabel', '1234'],
+      `样本行缺席：${JSON.stringify(kv)}`,
+    );
+  });
+});

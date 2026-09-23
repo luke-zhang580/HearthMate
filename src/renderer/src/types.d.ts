@@ -116,7 +116,7 @@ interface ArenaPickVM {
   name: string;
   cost: number;
   wr?: number;
-  wrN?: number;
+  /** 当前 wr 指标的样本量（宿主序列化自 ArenaOfferCard.n） */
   n?: number;
   wrKind?: 'deck' | 'drawn';
   wrLowerBound?: number;
