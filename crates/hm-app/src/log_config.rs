@@ -76,6 +76,94 @@ pub fn clip_log_config_error(message: &str, max: usize) -> String {
     message.chars().take(max).collect()
 }
 
+/// JS `String.prototype.trim`：比 Rust `str::trim` 多剥 U+FEFF（B1-12）。
+///
+/// 带 BOM 的文件首行是 `\u{feff}[Power]`：Rust 的 `trim` 不剥 BOM，section 头认不出，
+/// 文件尾就会再追加一份同名 section（TS 那边 `trim()` 剥掉了，不会重复）。
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
+fn js_trim_start(s: &str) -> &str {
+    s.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
+/// `log.config` 读进来时的编码（B1-12）：写回保持原样，改动只落在我们补的 ASCII 行上。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigEncoding {
+    /// UTF-8（`bom` = 文件头带 `EF BB BF`）。
+    Utf8 {
+        bom: bool,
+    },
+    /// UTF-16（带 BOM；记事本「Unicode」另存为）。
+    Utf16Le,
+    Utf16Be,
+    /// 不是合法 UTF-8（记事本 ANSI / GBK 写的中文注释）：逐字节当 latin1 读、原样写回，
+    /// 用户的注释一个字节都不动（TS 是有损解码后写回，注释会变成替换字符）。
+    Bytes,
+}
+
+/// 字节 → 文本 + 编码（B1-12）。旧实现 `read_to_string`：非 UTF-8 直接报错、四段永远不补。
+#[must_use]
+pub fn decode_log_config(bytes: &[u8]) -> (String, ConfigEncoding) {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return (
+            utf16_lossy(rest, u16::from_le_bytes),
+            ConfigEncoding::Utf16Le,
+        );
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return (
+            utf16_lossy(rest, u16::from_be_bytes),
+            ConfigEncoding::Utf16Be,
+        );
+    }
+    let (body, bom) = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        Some(rest) => (rest, true),
+        None => (bytes, false),
+    };
+    match std::str::from_utf8(body) {
+        Ok(text) => (text.to_owned(), ConfigEncoding::Utf8 { bom }),
+        Err(_) => (
+            bytes.iter().map(|b| char::from(*b)).collect(),
+            ConfigEncoding::Bytes,
+        ),
+    }
+}
+
+fn utf16_lossy(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
+    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// 文本 → 字节，按读入时的编码写回。
+#[must_use]
+pub fn encode_log_config(text: &str, encoding: ConfigEncoding) -> Vec<u8> {
+    match encoding {
+        ConfigEncoding::Utf8 { bom } => {
+            let mut out = Vec::with_capacity(text.len() + 3);
+            if bom {
+                out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            }
+            out.extend_from_slice(text.as_bytes());
+            out
+        }
+        ConfigEncoding::Utf16Le => std::iter::once([0xFF, 0xFE])
+            .chain(text.encode_utf16().map(u16::to_le_bytes))
+            .flatten()
+            .collect(),
+        ConfigEncoding::Utf16Be => std::iter::once([0xFE, 0xFF])
+            .chain(text.encode_utf16().map(u16::to_be_bytes))
+            .flatten()
+            .collect(),
+        // 读入时每个字节就是一个 U+0000..=U+00FF 的字符；补的行全是 ASCII
+        ConfigEncoding::Bytes => text
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+            .collect(),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ConfigLine {
     text: String,
@@ -111,7 +199,7 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
     let mut lines: Vec<ConfigLine> = Vec::with_capacity(raw_lines.len());
     let mut section: Option<String> = None;
     for raw in raw_lines {
-        let s = raw.trim();
+        let s = js_trim(raw);
         if let Some(name) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
             if !name.is_empty() {
                 section = Some(name.to_string());
@@ -136,11 +224,11 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
         let header_idx = lines.iter().position(|l| {
             l.key.is_none()
                 && l.section.as_deref() == Some(*name)
-                && l.text.trim_start().starts_with('[')
+                && js_trim_start(&l.text).starts_with('[')
         });
         let Some(header_idx) = header_idx else {
             // 缺整个 section：追加到文件尾（前面留一个空行分隔）
-            if lines.last().is_some_and(|l| !l.text.trim().is_empty()) {
+            if lines.last().is_some_and(|l| !js_trim(&l.text).is_empty()) {
                 lines.push(ConfigLine {
                     text: String::new(),
                     section: None,
@@ -167,7 +255,7 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
                 .iter()
                 .position(|l| l.section.as_deref() == Some(*name) && l.key.as_deref() == Some(*k));
             if let Some(idx) = idx {
-                let existing = parse_value(lines[idx].text.trim()).unwrap_or_default();
+                let existing = parse_value(js_trim(&lines[idx].text)).unwrap_or_default();
                 // 大小写不敏感比较（true/True 均可）
                 if existing.eq_ignore_ascii_case(v) {
                     continue;
@@ -195,7 +283,7 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
                 if l.section.as_deref() != Some(*name) {
                     continue;
                 }
-                if l.key.is_some() || l.text.trim_start().starts_with('[') {
+                if l.key.is_some() || js_trim_start(&l.text).starts_with('[') {
                     insert_at = Some(i + 1);
                     break;
                 }
@@ -249,23 +337,28 @@ fn parse_value(s: &str) -> Option<String> {
 
 /// 读改写一遍（TS `ensureLogConfig`）。
 ///
+/// 读字节（EIO / EACCES / EBUSY 等有限重试，TS `readTextFileWithRetry`）→ 按编码解码
+/// （[`decode_log_config`]）→ 行内修正 → 按原编码写回（B1-12）。
+///
 /// # Errors
 ///
 /// 读取失败（非「文件不存在」）直接返回 `Err`（L-05）：绝不能把读不到当空文件，
 /// 否则用户原有的 `[Zone]` `[FullScreenFX]` 等 section 会被「补齐」成只剩我们要的四个。
 pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)> {
     let file = log_config_path(local_app_data);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(t) => t,
+    let (text, encoding) = match hm_data::fs::read_bytes_with_retry(std::path::Path::new(&file)) {
+        Ok(bytes) => decode_log_config(&bytes),
         // ENOENT = 首次生成；其它错误（EACCES / EIO / EISDIR）必须中止
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (String::new(), ConfigEncoding::Utf8 { bom: false })
+        }
         Err(e) => return Err(e),
     };
     let (edited, changed) = edit_log_config_text(&text);
     if changed {
         hm_data::fs::write_file_atomic(
             std::path::Path::new(&file),
-            edited.as_bytes(),
+            &encode_log_config(&edited, encoding),
             hm_data::fs::AtomicWriteOptions::fast(),
         )
         .map_err(hm_data::fs::FsError::into_io)?;
@@ -300,7 +393,83 @@ pub fn ensure_hs_log_config(ctx: &mut Ctx, smoke: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_log_config_error, edit_log_config_text, log_config_path};
+    use super::{
+        clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config,
+        ensure_log_config, log_config_path, ConfigEncoding,
+    };
+
+    /// 在临时目录里摆一份 `log.config`（路径拼法同生产：`<LOCALAPPDATA>\Blizzard\Hearthstone\log.config`）。
+    fn staged(bytes: &[u8]) -> (tempfile::TempDir, String, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let local = dir.path().join("local").to_string_lossy().into_owned();
+        let file = std::path::PathBuf::from(log_config_path(&local));
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).expect("建目录");
+        }
+        std::fs::write(&file, bytes).expect("写 log.config");
+        (dir, local, file)
+    }
+
+    /// B1-12 ②：带 BOM 的文件首个 section 头也要认出来（JS `trim()` 剥 U+FEFF），
+    /// 不得在文件尾再追加一份 `[Power]`。
+    #[test]
+    fn bom_prefixed_section_header_is_recognised() {
+        let src = "\u{feff}[Power]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n";
+        let (out, _) = edit_log_config_text(src);
+        assert_eq!(out.matches("[Power]").count(), 1, "{out}");
+        // 读写一圈：BOM 原样保留、仍只有一份
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(src.trim_start_matches('\u{feff}').as_bytes());
+        let (_tmp, local, file) = staged(&bytes);
+        let (_, changed) = ensure_log_config(&local).expect("修正");
+        assert!(changed, "缺另外三段");
+        let written = std::fs::read(&file).expect("读回");
+        assert!(written.starts_with(&[0xEF, 0xBB, 0xBF]), "BOM 保留");
+        let text = String::from_utf8(written[3..].to_vec()).expect("UTF-8");
+        assert_eq!(text.matches("[Power]").count(), 1);
+        assert!(text.contains("[Arena]"));
+    }
+
+    /// B1-12 ①：记事本 ANSI（GBK）写的中文注释——旧实现 `read_to_string` 直接报错、
+    /// 永远「日志配置失败」。现在照补四段，注释字节一个不动。
+    #[test]
+    fn ansi_file_with_gbk_comment_is_fixed_and_preserved() {
+        // 「# 炉石日志」的 GBK 编码
+        let comment: &[u8] = &[b'#', b' ', 0xC2, 0xAF, 0xCA, 0xAF, 0xC8, 0xD5, 0xD6, 0xBE];
+        let mut bytes = comment.to_vec();
+        bytes.extend_from_slice(b"\r\n[Power]\r\nLogLevel=0\r\n");
+        let (_tmp, local, file) = staged(&bytes);
+        let (_, changed) = ensure_log_config(&local).expect("非 UTF-8 也要能修");
+        assert!(changed);
+        let written = std::fs::read(&file).expect("读回");
+        assert!(written.starts_with(comment), "GBK 注释原样保留");
+        let (text, enc) = decode_log_config(&written);
+        assert_eq!(enc, ConfigEncoding::Bytes);
+        assert!(text.contains("\r\nLogLevel=1\r\n"), "{text:?}");
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+            assert_eq!(text.matches(s).count(), 1, "{s}");
+        }
+    }
+
+    /// B1-12：记事本「Unicode」（UTF-16LE + BOM）读得懂，并按原编码写回。
+    #[test]
+    fn utf16_file_round_trips_in_its_own_encoding() {
+        let src = "[Power]\r\nLogLevel=1\r\n";
+        let bytes = encode_log_config(src, ConfigEncoding::Utf16Le);
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE]);
+        assert_eq!(
+            decode_log_config(&bytes),
+            (src.to_string(), ConfigEncoding::Utf16Le)
+        );
+        let be = encode_log_config(src, ConfigEncoding::Utf16Be);
+        assert_eq!(decode_log_config(&be).0, src);
+        let (_tmp, local, file) = staged(&bytes);
+        let (_, changed) = ensure_log_config(&local).expect("修正");
+        assert!(changed);
+        let (text, enc) = decode_log_config(&std::fs::read(&file).expect("读回"));
+        assert_eq!(enc, ConfigEncoding::Utf16Le);
+        assert!(text.contains("[LoadingScreen]"));
+    }
 
     #[test]
     fn path_is_windows_shaped() {
