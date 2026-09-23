@@ -359,7 +359,7 @@ async function runClearMatches(): Promise<void> {
 async function undoClearMatches(): Promise<void> {
   try {
     const res = await ui.api.restoreData({ preClear: true });
-    if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+    if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
     else if (res.error === 'empty') toast('err', t('status.restoreEmpty'));
     else if (res.error !== 'cancel') toast('err', t('status.restoreFailed'));
   } catch (err) {
@@ -2097,7 +2097,13 @@ function bindHsPathBrowse(input: HTMLInputElement): void {
         if (res.error === 'cancel') return;
         if (res.error === 'shape' || res.error === 'missing' || res.error === 'notHs') {
           input.classList.add('is-invalid');
-          setRowError(input, `${hsPathRejectText(res.error)}（${res.path ?? ''}）`);
+          setRowError(
+            input,
+            fmt('settings.hsPath.rejectWithPath', {
+              reason: hsPathRejectText(res.error),
+              path: res.path ?? '',
+            }),
+          );
           return;
         }
         toast('err', tOr('settings.saveFailed', 'Failed to save setting'));

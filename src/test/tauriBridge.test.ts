@@ -279,11 +279,11 @@ for (const which of ['main', 'overlay'] as const) {
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 
-test('暴露面：主窗 55 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
+test('暴露面：主窗 58 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
   const mod = await loadApi();
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
-  assert.equal(main.length, 55, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  assert.equal(main.length, 58, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
   assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
   for (const privileged of [
     'exportMatchesCsv',

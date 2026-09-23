@@ -567,7 +567,6 @@ const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set([
   'sp',
   'arena-draft-cards',
   'arena-draft-stats',
-  'arena-draft-note',
   'nm',
   'l',
 ]);

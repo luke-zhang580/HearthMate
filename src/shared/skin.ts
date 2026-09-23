@@ -716,13 +716,21 @@ function fitPaletteToBase(skin: SkinJson): void {
     const tone = toneOf(resolveColor(skin.surface[key], base, ''));
     if (tone && tone !== base) skin.surface[key] = clone(def.surface[key]);
   }
+  // 单值的线色 / 字色只适合另一侧（如 ink 的浅字 #f7f7f5、炭金的暖白细线）：主窗这一侧让位给
+  // 默认，另一侧保留原值——舞台格恒深（stageVars 按深色支取色），整套替换会让同一预设的
+  // 舞台色随基底变（O-06）
+  const other: SkinBase = base === 'light' ? 'dark' : 'light';
+  const fitOtherSide = (cur: SkinColor, dflt: SkinColor): SkinColor =>
+    typeof cur === 'string' && cur
+      ? { [base]: resolveColor(dflt, base, ''), [other]: cur }
+      : clone(dflt);
   for (const key of ['line', 'lineStrong'] as const) {
     if (toneOf(resolveColor(skin.surface[key], base, '')) === base)
-      skin.surface[key] = clone(def.surface[key]);
+      skin.surface[key] = fitOtherSide(skin.surface[key], def.surface[key]);
   }
   for (const key of ['primary', 'secondary', 'tertiary'] as const) {
     if (toneOf(resolveColor(skin.text[key], base, '')) === base)
-      skin.text[key] = clone(def.text[key]);
+      skin.text[key] = fitOtherSide(skin.text[key], def.text[key]);
   }
   const rgbTone = toneOf(skin.surface.surfaceRgb);
   if (rgbTone && rgbTone !== base)

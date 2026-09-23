@@ -653,8 +653,10 @@ function summarizeStatusRows(): HealthCounts {
 function heroErrText(health: HealthCounts): string {
   const first = health.firstErr;
   if (!first || first.id === 'st-hspath') return t('status.hero.err');
-  const vars = { row: first.row, reason: first.reason, n: health.err };
-  return health.err > 1 ? fmt('status.hero.errRows', vars) : fmt('status.hero.errRow', vars);
+  const vars = { row: first.row, reason: first.reason };
+  return health.err > 1
+    ? fmtPlural('status.hero.errRows', health.err, vars)
+    : fmt('status.hero.errRow', vars);
 }
 
 /** 侧栏胶囊的 err 文案：安装目录报错说「未找到炉石」，其余只报错误条数（F2-03） */
@@ -1169,7 +1171,8 @@ function maybeToastRestoreNotice(hs: AppState['hs'] | undefined): void {
     n: String(notice.kind === 'applied' ? notice.files : notice.attempts),
     error: notice.error ?? '',
   };
-  if (notice.kind === 'applied') toast('ok', fmt('status.restoreNotice.applied', vars));
+  if (notice.kind === 'applied')
+    toast('ok', fmtPlural('status.restoreNotice.applied', notice.files, { error: vars.error }));
   else if (notice.kind === 'deferred') toast('warn', fmt('status.restoreNotice.deferred', vars));
   else if (notice.kind === 'discarded') toast('warn', fmt('status.restoreNotice.discarded', vars));
   else toast('err', fmt('status.restoreNotice.failed', vars));
