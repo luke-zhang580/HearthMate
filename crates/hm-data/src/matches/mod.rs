@@ -10,6 +10,7 @@
 //! | [`csv`] | 导出 CSV（BOM、本地 ISO 时间、公式注入防护） |
 //! | [`clear`] | 「手动清除战绩」的先备份后清空顺序与结果形态 |
 //! | [`pending`] | 落库失败的受控重试队列与退出前 spill |
+//! | [`insights`] | 战绩的二次统计：留牌统计（WP-4B，F1-02） |
 //!
 //! # 卡组码 → 牌表指纹
 //!
@@ -23,6 +24,7 @@ pub mod archive;
 pub mod clear;
 pub mod csv;
 pub mod filter;
+pub mod insights;
 pub mod pending;
 pub mod record;
 pub mod store;
