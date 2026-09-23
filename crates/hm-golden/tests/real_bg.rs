@@ -725,7 +725,14 @@ fn duo_trinket_offer_window_then_pick() {
         "槽位还没换身份：选中项未知，不猜"
     );
 
-    r.feed_through(24539);
+    // CHANGE_ENTITY 头在第 24539 行，其后 24540–24578 行是它的标签块；解析器等块结束
+    // （下一条顶层行，第 24579 行的 BLOCK_START）才发出这次揭示——喂到 24539 只读到块头
+    r.feed_through(24578);
+    assert!(
+        r.tracker.bg.bg_offer_picks.is_empty(),
+        "CHANGE_ENTITY 的标签块还没收尾：揭示尚未发出"
+    );
+    r.feed_through(24579);
     let picks = r.tracker.bg.bg_offer_picks.clone();
     assert_eq!(picks.len(), 1, "槽位换成候选之一 = 选中");
     assert_eq!(picks[0].chosen, "BG30_MagicItem_426");
