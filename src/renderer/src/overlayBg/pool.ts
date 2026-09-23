@@ -1,5 +1,5 @@
 /**
- * 战棋随从池：结构签名、种族筛选、按酒馆等级手风琴。
+ * 战棋随从池：结构签名、种族筛选、按酒馆等级手风琴；WP-4C（F1-05）随从 / 种族置顶。
  */
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
@@ -7,13 +7,24 @@ import { svgIcon } from '../shared/dom.js';
 import { setTip } from '../ui/tip.js';
 import { withTileLoader } from '../shared/tileLoader.js';
 import {
+  bgMinionPinned,
   bgPoolFilterMinions,
+  bgPoolPinnedMinions,
   bgPoolRaces,
   bgPoolRenderKey,
   bgPoolSelectedRace,
   bgPoolSignature,
+  bgRacePinned,
+  type BgPins,
 } from '../../../shared/overlay.js';
 import { host, lastBgFp, bgPoolTiles } from './state.js';
+import {
+  bgPinsRemembered,
+  currentBgPins,
+  currentBgPinsFp,
+  setBgPinsRemember,
+  toggleBgPin,
+} from './pins.js';
 
 /** 战棋随从池区块折叠状态（默认折叠） */
 let bgPoolCollapsed = true;
@@ -70,7 +81,8 @@ export function renderBgPoolIfChanged(): boolean {
     collapsed: bgPoolCollapsed,
     raceFilter: bgPoolRaceFilter ?? '',
     openTiers: [...bgPoolOpenTiers],
-    poolFp: bgPoolFp(pool),
+    // WP-4C：置顶变了（含「记住」开关）也要重建
+    poolFp: `${bgPoolFp(pool)}#${currentBgPinsFp()}`,
   });
   if (pfp === lastBgFp.bgPool) return false;
   renderBgPoolSection(poolHost, pool);
@@ -86,6 +98,7 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
 
   const races = bgPoolRaces(pool.tiers);
   const selected = bgPoolSelectedRace(bgPoolRaceFilter);
+  const pins = currentBgPins();
 
   const wrap = document.createElement('div');
   wrap.className = 'bg-pool-block';
@@ -134,7 +147,10 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
     for (const race of races) {
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = 'bg-pool-chip' + (selected === race ? ' active' : '');
+      chip.className =
+        'bg-pool-chip' +
+        (selected === race ? ' active' : '') +
+        (bgRacePinned(race, pins) ? ' pinned' : '');
       chip.textContent = host.tEnum('race', race) || race;
       chip.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -144,9 +160,25 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
       chips.append(chip);
     }
     wrap.append(chips);
+    wrap.append(renderBgPinBar(selected, pins));
 
     // 行 tile 经 bgPoolTiles 懒加载；withTileLoader 的 try/finally 保证出口恢复槽位（O-11）
     withTileLoader(bgPoolTiles, () => {
+      // WP-4C（F1-05）：置顶的随从单列在最前（不受种族筛选与等级折叠影响）
+      const pinnedRows = bgPoolPinnedMinions(pool.tiers, pins);
+      if (pinnedRows.length > 0) {
+        const pinnedHead = document.createElement('div');
+        pinnedHead.className = 'sep bg-pool-pinned-head';
+        pinnedHead.append(svgIcon('i-pin', 'ic xs'));
+        const pinnedLabel = document.createElement('span');
+        pinnedLabel.className = 'sep-label';
+        pinnedLabel.textContent = `${t('bg.pin.pinned')} ×${pinnedRows.length}`;
+        pinnedHead.append(pinnedLabel);
+        wrap.append(pinnedHead);
+        for (const { tier, minion } of pinnedRows) {
+          wrap.append(poolMinionRow(tier, minion, pins));
+        }
+      }
       for (const group of pool.tiers) {
         const minions = bgPoolFilterMinions(group.minions, selected);
         if (minions.length === 0) continue;
@@ -172,22 +204,85 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
         if (!opened) continue;
 
         for (const m of minions) {
-          // gem 显示酒馆等级（战棋随从 cost 多为 0）；tile 背景经 activeTileLoader 懒加载
-          wrap.append(
-            host.mkRow({
-              cost: group.tier,
-              name: m.name,
-              right:
-                m.remaining != null
-                  ? fmt('overlay.bgPoolLeft', { n: m.remaining, seen: m.seen ?? 0 })
-                  : '',
-              cardId: m.cardId,
-            }),
-          );
+          wrap.append(poolMinionRow(group.tier, m, pins));
         }
       }
     });
   }
 
   poolHost.append(wrap);
+}
+
+type PoolMinion = BgPoolVM['tiers'][number]['minions'][number];
+
+/**
+ * 随从池一行：gem 显示酒馆等级（战棋随从 cost 多为 0），tile 背景经 activeTileLoader 懒加载；
+ * WP-4C：行尾一枚图钉按钮点选置顶，置顶的行（随从本身或它的种族被置顶）挂 `.pinned`。
+ */
+function poolMinionRow(tier: number, m: PoolMinion, pins: BgPins): HTMLElement {
+  const row = host.mkRow({
+    cost: tier,
+    name: m.name,
+    right:
+      m.remaining != null ? fmt('overlay.bgPoolLeft', { n: m.remaining, seen: m.seen ?? 0 }) : '',
+    cardId: m.cardId,
+  });
+  const pinned = bgMinionPinned(m.cardId, pins);
+  if (pinned || m.races.some((r) => bgRacePinned(r, pins))) row.classList.add('pinned');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'bg-pin' + (pinned ? ' on' : '');
+  btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+  const label = pinned ? t('bg.pin.unpin') : t('bg.pin.pin');
+  btn.setAttribute('aria-label', label);
+  setTip(btn, label);
+  btn.append(svgIcon('i-pin', 'ic xs'));
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleBgPin('minion', m.cardId);
+  });
+  row.append(btn);
+  return row;
+}
+
+/**
+ * 置顶操作条（WP-4C，F1-05）：选中某个种族时给「置顶该种族」开关；「记住置顶」开关常驻
+ * （关 = 置顶只在本局有效，开 = 存进设置跨局保留）。
+ */
+function renderBgPinBar(selected: string | null, pins: BgPins): HTMLElement {
+  const bar = document.createElement('div');
+  bar.className = 'bg-pin-bar';
+  if (selected != null) {
+    const on = bgRacePinned(selected, pins);
+    const raceBtn = document.createElement('button');
+    raceBtn.type = 'button';
+    raceBtn.className = 'bg-pin-race' + (on ? ' on' : '');
+    raceBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    raceBtn.append(svgIcon('i-pin', 'ic xs'));
+    const raceLabel = document.createElement('span');
+    raceLabel.textContent = fmt(on ? 'bg.pin.raceOff' : 'bg.pin.raceOn', {
+      race: host.tEnum('race', selected) || selected,
+    });
+    raceBtn.append(raceLabel);
+    raceBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleBgPin('race', selected);
+    });
+    bar.append(raceBtn);
+  }
+  const remembered = bgPinsRemembered();
+  const rememberBtn = document.createElement('button');
+  rememberBtn.type = 'button';
+  rememberBtn.className = 'bg-pin-remember' + (remembered ? ' on' : '');
+  rememberBtn.setAttribute('aria-pressed', remembered ? 'true' : 'false');
+  const rememberLabel = document.createElement('span');
+  rememberLabel.textContent = t('bg.pin.remember');
+  rememberBtn.append(rememberLabel);
+  setTip(rememberBtn, t('bg.pin.rememberHint'));
+  rememberBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setBgPinsRemember(!remembered);
+  });
+  bar.append(rememberBtn);
+  return bar;
 }

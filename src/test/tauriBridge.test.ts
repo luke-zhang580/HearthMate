@@ -394,6 +394,29 @@ test('悬浮层：setSetting 只放行 overlayPos* / overlaySize* 与三个就�
   ]);
 });
 
+test('WP-4C：悬浮层 setSetting 放行战棋置顶三键（随从池里点选置顶 / 记住置顶）', async () => {
+  const host = fakeTauri();
+  const api = (await loadApi()).createTauriOverlayApi(host.tauri);
+  await call<Promise<unknown>>(api, 'setSetting', {
+    bgPinsRemember: true,
+    bgPinnedMinions: ['BG25_040'],
+    bgPinnedRaces: ['MECH'],
+    cloudStatsEnabled: false,
+  });
+  assert.deepEqual(host.invokes, [
+    {
+      cmd: 'set_setting',
+      args: {
+        patch: {
+          bgPinsRemember: true,
+          bgPinnedMinions: ['BG25_040'],
+          bgPinnedRaces: ['MECH'],
+        },
+      },
+    },
+  ]);
+});
+
 test('悬浮层：全部键被过滤掉时不发 IPC，直接 resolve undefined', async () => {
   const host = fakeTauri();
   const api = (await loadApi()).createTauriOverlayApi(host.tauri);

@@ -279,3 +279,128 @@ export function bgOfferMineView(c: {
     offered: seen,
   };
 }
+
+/* ───────── WP-4C：战棋随从 / 种族置顶（F1-05） ───────── */
+
+/** 置顶集合：随从按根 id 比（金卡 / CORE_ 前缀归一），种族按战棋部落口径比 */
+export interface BgPins {
+  readonly minions: readonly string[];
+  readonly races: readonly string[];
+}
+
+export const BG_PINS_EMPTY: BgPins = { minions: [], races: [] };
+
+/** 每类置顶上限：与 Rust 设置净化 `MAX_SETTING_ID_LIST` 同值 */
+export const BG_PINS_MAX = 64;
+
+/** 种族比对口径：卡库给 `MECHANICAL`、部落集合用 `MECH`（同 Rust `normalize_bg_race`） */
+export function bgPinRace(race: string): string {
+  const r = race.trim().toUpperCase();
+  return r === 'MECHANICAL' ? 'MECH' : r;
+}
+
+const pinKey = (kind: 'minion' | 'race', id: string): string =>
+  kind === 'minion' ? bgBaseMinionId(id.trim()) : bgPinRace(id);
+
+/** 翻转一项置顶：没有就追加（超上限丢最早的），有就去掉；返回新对象，不改入参 */
+export function bgPinsToggle(pins: BgPins, kind: 'minion' | 'race', id: string): BgPins {
+  const key = pinKey(kind, id);
+  if (!key) return pins;
+  const list = kind === 'minion' ? pins.minions : pins.races;
+  const has = list.some((x) => pinKey(kind, x) === key);
+  const next = has
+    ? list.filter((x) => pinKey(kind, x) !== key)
+    : [...list, key].slice(-BG_PINS_MAX);
+  return kind === 'minion'
+    ? { minions: next, races: pins.races }
+    : { minions: pins.minions, races: next };
+}
+
+/** 生效的置顶：打开「记住」用设置里的（跨局），否则用本局内存里的 */
+export function bgPinsEffective(
+  settings:
+    | {
+        bgPinsRemember?: boolean;
+        bgPinnedMinions?: readonly string[];
+        bgPinnedRaces?: readonly string[];
+      }
+    | null
+    | undefined,
+  session: BgPins,
+): BgPins {
+  if (!settings || settings.bgPinsRemember !== true) return session;
+  return { minions: settings.bgPinnedMinions ?? [], races: settings.bgPinnedRaces ?? [] };
+}
+
+export function bgMinionPinned(cardId: string, pins: BgPins): boolean {
+  const key = pinKey('minion', cardId);
+  return !!key && pins.minions.some((x) => pinKey('minion', x) === key);
+}
+
+export function bgRacePinned(race: string, pins: BgPins): boolean {
+  const key = bgPinRace(race);
+  return !!key && pins.races.some((x) => bgPinRace(x) === key);
+}
+
+/**
+ * 商店高亮判定：随从本身被置顶 → `'minion'`；它的种族被置顶（全部落随从 `ALL` 算任一种族）
+ * → `'race'`；否则 `null`。种族缺省（商店 VM 不带种族、池里也查不到）时只看随从本身。
+ */
+export function bgShopPinMark(
+  cardId: string,
+  races: readonly string[] | undefined,
+  pins: BgPins,
+): 'minion' | 'race' | null {
+  if (!cardId) return null;
+  if (bgMinionPinned(cardId, pins)) return 'minion';
+  if (pins.races.length === 0 || !races?.length) return null;
+  const pinned = new Set(pins.races.map(bgPinRace));
+  return races.some((r) => {
+    const n = bgPinRace(r);
+    return n === 'ALL' || pinned.has(n);
+  })
+    ? 'race'
+    : null;
+}
+
+/** 随从池 → 根 id 到种族的索引（商店随从查种族用：商店 VM 不带种族） */
+export function bgPoolRaceIndex(
+  tiers: readonly { minions: readonly { cardId: string; races: readonly string[] }[] }[],
+): Map<string, readonly string[]> {
+  const out = new Map<string, readonly string[]>();
+  for (const t of tiers) for (const m of t.minions) out.set(bgBaseMinionId(m.cardId), m.races);
+  return out;
+}
+
+/** 按根 id 查 [`bgPoolRaceIndex`] 的种族（金卡 / CORE_ 前缀的商店随从也查得到） */
+export function bgPoolRacesOf(
+  index: ReadonlyMap<string, readonly string[]>,
+  cardId: string,
+): readonly string[] | undefined {
+  return index.get(bgBaseMinionId(cardId));
+}
+
+/** 池里被置顶的随从（按置顶顺序；本局池里没有的跳过），给「已置顶」分组用 */
+export function bgPoolPinnedMinions<T extends { cardId: string }>(
+  tiers: readonly { tier: number; minions: readonly T[] }[],
+  pins: BgPins,
+): { tier: number; minion: T }[] {
+  const byKey = new Map<string, { tier: number; minion: T }>();
+  for (const t of tiers) {
+    for (const m of t.minions) {
+      const key = bgBaseMinionId(m.cardId);
+      if (!byKey.has(key)) byKey.set(key, { tier: t.tier, minion: m });
+    }
+  }
+  const out: { tier: number; minion: T }[] = [];
+  for (const id of pins.minions) {
+    const hit = byKey.get(pinKey('minion', id));
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+/** 置顶指纹：进渲染指纹，置顶一变就重建 */
+export function bgPinsFp(pins: BgPins, remember: boolean): string {
+  return `${remember ? 1 : 0}|${pins.minions.join(',')}|${pins.races.join(',')}`;
+}

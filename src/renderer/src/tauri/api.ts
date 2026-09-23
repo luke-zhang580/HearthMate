@@ -620,9 +620,17 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     rendererReady: state.rendererReady,
     onState: state.onState,
     rendererLog: (level, message) => call('renderer-log', { level, message }),
-    // 键白名单与原 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置
+    // 键白名单与原 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置。
+    // WP-4C（F1-05）追加战棋置顶三键（与 Rust `OVERLAY_INPANEL_KEYS` 同步）
     setSetting: (patch) => {
-      const inPanel = ['overlayOpacity', 'overlayFontScale', 'clickThroughLocked'];
+      const inPanel = [
+        'overlayOpacity',
+        'overlayFontScale',
+        'clickThroughLocked',
+        'bgPinnedMinions',
+        'bgPinnedRaces',
+        'bgPinsRemember',
+      ];
       const filtered: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(patch ?? {})) {
         if (k.startsWith('overlayPos') || k.startsWith('overlaySize') || inPanel.includes(k))

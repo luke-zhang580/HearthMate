@@ -1524,5 +1524,14 @@
   "bg.offer.mineNone": "本机无记录",
   "bg.offer.lowSample": "样本不足",
   "bg.offer.cloudOff": "云统计已关闭",
-  "bg.offer.giftUnknown": "礼品未识别"
+  "bg.offer.giftUnknown": "礼品未识别",
+  "bg.pin.pin": "置顶",
+  "bg.pin.unpin": "取消置顶",
+  "bg.pin.pinned": "已置顶",
+  "bg.pin.raceOn": "置顶{race}",
+  "bg.pin.raceOff": "取消置顶{race}",
+  "bg.pin.remember": "记住置顶",
+  "bg.pin.rememberHint": "关：置顶只在本局有效；开：存进设置，下一局继续生效。置顶的随从与种族在商店里描边。",
+  "bg.pin.shopMinion": "已置顶的随从",
+  "bg.pin.shopRace": "已置顶的种族"
 }

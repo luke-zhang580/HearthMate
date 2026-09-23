@@ -11,14 +11,18 @@ import {
   bgHeroHpText,
   bgOfferCloudView,
   bgOfferMineView,
+  bgPoolRaceIndex,
+  bgPoolRacesOf,
   bgRecentBoards,
   bgShopCompletesTriple,
+  bgShopPinMark,
   bgTrinketNames,
   latestHeroBoard,
 } from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
 import { host } from './state.js';
 import { renderBgLastCombatSection } from './combat.js';
+import { currentBgPins } from './pins.js';
 
 /**
  * 英雄行里的新节点抬到 `.shade` 之上。
@@ -554,15 +558,25 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.shop');
     row.append(lab);
+    // WP-4C（F1-05）：置顶的随从 / 种族在商店里描边。商店 VM 不带种族，从随从池按根 id 查
+    const pins = currentBgPins();
+    const racesOf = bgPoolRaceIndex(liveState()?.bgPool?.tiers ?? []);
     for (const m of bg.shop) {
       const chip = document.createElement('span');
       chip.className = 'bg-env-trinket';
       chip.dataset.cardId = m.cardId;
       chip.textContent = m.name;
+      const tips: string[] = [];
       if (bgShopCompletesTriple(m.cardId, bg.triplesNear)) {
         chip.classList.add('want');
-        setTip(chip, t('bg.shopTriple'));
+        tips.push(t('bg.shopTriple'));
       }
+      const pinMark = bgShopPinMark(m.cardId, bgPoolRacesOf(racesOf, m.cardId), pins);
+      if (pinMark) {
+        chip.classList.add('pinned');
+        tips.push(t(pinMark === 'minion' ? 'bg.pin.shopMinion' : 'bg.pin.shopRace'));
+      }
+      if (tips.length > 0) setTip(chip, tips.join(' · '));
       row.append(chip);
     }
     env.append(row);

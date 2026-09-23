@@ -1524,5 +1524,14 @@
   "bg.offer.mineNone": "No local record",
   "bg.offer.lowSample": "Low sample",
   "bg.offer.cloudOff": "Cloud stats off",
-  "bg.offer.giftUnknown": "gift not identified"
+  "bg.offer.giftUnknown": "gift not identified",
+  "bg.pin.pin": "Pin",
+  "bg.pin.unpin": "Unpin",
+  "bg.pin.pinned": "Pinned",
+  "bg.pin.raceOn": "Pin {race}",
+  "bg.pin.raceOff": "Unpin {race}",
+  "bg.pin.remember": "Remember pins",
+  "bg.pin.rememberHint": "Off: pins last for this game only. On: pins are saved to settings and carry over to later games. Pinned minions and tribes are outlined in the shop.",
+  "bg.pin.shopMinion": "Pinned minion",
+  "bg.pin.shopRace": "Pinned tribe"
 }

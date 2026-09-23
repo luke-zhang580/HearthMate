@@ -10,6 +10,7 @@ import { patchBgMainValues, renderBgMain } from './overlayBg/main.js';
 import { combatSliceState } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
 import { renderBgSessionRecap } from './overlayBg/session.js';
+import { currentBgPinsFp, syncBgPinsSession } from './overlayBg/pins.js';
 import { bgPanelShouldShow } from '../../shared/overlay.js';
 import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
@@ -36,7 +37,8 @@ function bgStructureSlice(): unknown {
     showBgSim: st.showBgSim,
     bgMmrSlice: st.bgMmrSlice,
     bgTimeSlice: st.bgTimeSlice,
-    combat: combatSliceState(),
+    // WP-4C：置顶（商店高亮）与云统计开关（饰品候选的「已关闭」提示）也决定主区结构
+    combat: { ...combatSliceState(), bgPins: currentBgPinsFp(), cloudOn: st.cloudStatsEnabled },
   });
 }
 
@@ -48,6 +50,8 @@ export function renderBgPanel(): boolean {
     return false;
   }
   const bg = liveState()!.bg;
+  // WP-4C（F1-05）：离开战棋 / 换局时本局置顶作废
+  syncBgPinsSession(!!bg, liveState()!.game?.matchStartedAt);
   const show = bgPanelShouldShow(!!bg, liveState()!.settings.showBgPanel);
   host.bgPanel.classList.toggle('hidden', !show);
   if (!show || !bg) {
