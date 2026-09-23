@@ -7,6 +7,12 @@
 
 use hm_core::log::power::PowerLogParser;
 
+/// 故意写坏的夹具（TS 时代「坏行不抛异常、不打断后续行」用例）：不参与「计数为 0」，
+/// 改为断言计数恰好等于其中的结构前缀坏行数，同时充当计数器的正向对照。
+/// 7 行：无 value 的 TAG_CHANGE / tag=，坏 SHOW_ENTITY / FULL_ENTITY / TRANSFORMING_ENTITY /
+/// HIDE_ENTITY，缺字段的 BLOCK_START（「not a log line at all」没有已知前缀，不计）。
+const DELIBERATELY_MALFORMED: &[(&str, u64)] = &[("powerLog-259de9f5bf17", 7)];
+
 #[test]
 fn golden_power_inputs_have_no_malformed_lines() {
     // 缺金标目录一律失败，不当作通过（C3-01）
@@ -18,7 +24,8 @@ fn golden_power_inputs_have_no_malformed_lines() {
         .filter(|p| p.join("input.log").is_file())
         .collect();
     dirs.sort();
-    assert!(dirs.len() > 400, "金标 case 数不对：{}", dirs.len());
+    // B3-18 退役 91 个合成战棋 case 后 336 个；扫描面塌了要红
+    assert!(dirs.len() > 300, "金标 case 数不对：{}", dirs.len());
     let mut offenders: Vec<String> = Vec::new();
     let mut lines_total = 0usize;
     for dir in &dirs {
@@ -37,12 +44,22 @@ fn golden_power_inputs_have_no_malformed_lines() {
                 last_bad = Some(line.chars().take(160).collect());
             }
         }
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if let Some(&(_, want)) = DELIBERATELY_MALFORMED.iter().find(|(n, _)| *n == name) {
+            if parser.malformed_lines_total() != want {
+                offenders.push(format!(
+                    "{name}: 故意写坏的夹具应计 {want} 行，实计 {}",
+                    parser.malformed_lines_total()
+                ));
+            }
+            continue;
+        }
         if let Some(bad) = last_bad {
             offenders.push(format!(
-                "{}: {} 行（首条 {bad}）",
-                dir.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default(),
+                "{name}: {} 行（首条 {bad}）",
                 parser.malformed_lines_total()
             ));
         }
