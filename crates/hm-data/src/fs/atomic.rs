@@ -86,6 +86,21 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), io::Error> {
     )
 }
 
+/// 带退避重试的删除（IR-G-03）：刚写完的文件常被杀软 / 索引器短暂占住（与 rename 同一类错误码）。
+///
+/// 文件不存在原样返回 `NotFound`（调用方多半当成功）。
+///
+/// # Errors
+/// 重试耗尽或遇到不值得重试的错误。
+pub fn remove_file_with_retry(path: &Path) -> Result<(), io::Error> {
+    retry_with_backoff(
+        RENAME_MAX_ATTEMPTS,
+        retryable_rename_error,
+        std::thread::sleep,
+        || fs::remove_file(path),
+    )
+}
+
 /// 启动期清理：不属于本进程、且超过此年龄的 `.tmp` 残留才删
 /// （避免误删并行进程正在写的文件）。TS `STALE_TEMP_MAX_AGE_MS`。
 pub const STALE_TEMP_MAX_AGE_MS: i64 = 60 * 60 * 1000;

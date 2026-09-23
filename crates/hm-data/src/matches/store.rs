@@ -91,8 +91,8 @@ use crate::clock::{Clock, LocalTz};
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
-    split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic, ArrayReadOptions,
-    AtomicWriteOptions, FsError, JsonCorruptKind,
+    remove_file_with_retry, split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic,
+    ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
 };
 
 /// WAL 累计到这么多条就压缩快照（TS `MAX_WAL_OPS`）。
@@ -405,14 +405,36 @@ struct ClearJournal {
     pending_backup: Option<PathBuf>,
 }
 
+impl ClearJournal {
+    /// 登记在册、由本事务自建的恢复副本（文件名含 `.clear-restore-`），收尾时删掉。
+    ///
+    /// 只认这个名字：TS 版中断留下的 journal 可能直接指向给用户看的 `*.pre-clear-*` 备份，那不能删。
+    fn copies(&self) -> Vec<PathBuf> {
+        [
+            &self.snapshot_backup,
+            &self.wal_backup,
+            &self.archive_backup,
+            &self.pending_backup,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| base_name(p).contains(".clear-restore-"))
+        .cloned()
+        .collect()
+    }
+}
+
 /// journal 阶段：事务进行中（启动时见到即回滚）。
 const CLEAR_PHASE_MUTATING: &str = "mutating";
 /// journal 阶段：已提交、只剩清理（启动时见到只删残留，C3-03）。TS 版读到它同样只删 journal。
 const CLEAR_PHASE_COMMITTED: &str = "committed";
+/// journal 阶段：中断 / 失败的清空已全部回滚、只剩清理（IR-G-03）。启动时见到与 committed 同样
+/// 只删残留、绝不再回滚。旧构建（含 TS 版）不认识这个阶段，按损坏删 journal，同样不回滚。
+const CLEAR_PHASE_ROLLED_BACK: &str = "rolled-back";
 
-/// 删一个清理对象；不存在算成功，其余失败记 warn（C3-12：不再 `let _ =` 静默吞掉）。
+/// 删一个清理对象（带退避重试，IR-G-03）；不存在算成功，其余失败记 warn（C3-12：不再 `let _ =` 静默吞掉）。
 fn remove_file_logged(path: &Path, what: &str) {
-    if let Err(error) = fs::remove_file(path) {
+    if let Err(error) = remove_file_with_retry(path) {
         if !is_not_found_error(&error) {
             tracing::warn!("[matches] 删除{what}失败（{}）：{error}", base_name(path));
         }
@@ -1849,18 +1871,14 @@ impl MatchStore {
         };
         let raw = match serde_json::from_str::<ClearJournal>(&text) {
             Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_MUTATING => raw,
-            // C3-03：已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚
-            Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_COMMITTED => {
-                let copies: Vec<PathBuf> = [
-                    raw.snapshot_backup,
-                    raw.wal_backup,
-                    raw.archive_backup,
-                    raw.pending_backup,
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                self.cleanup_committed_clear(&journal_file, &copies);
+            // C3-03：已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚；
+            // IR-G-03：已回滚完的同理
+            Ok(raw)
+                if raw.v == 1
+                    && (raw.phase == CLEAR_PHASE_COMMITTED
+                        || raw.phase == CLEAR_PHASE_ROLLED_BACK) =>
+            {
+                self.cleanup_committed_clear(&journal_file, &raw.copies());
                 return;
             }
             // 日志损坏：删 journal，避免启动死循环
@@ -1876,22 +1894,41 @@ impl MatchStore {
             &self.archive_file,
             self.pending_file.as_deref(),
         );
-        self.finish_clear_journal(&journal_file, &left, &failures);
+        self.finish_clear_journal(&journal_file, &raw, &left, &failures);
     }
 
-    /// 还原收尾：无失败删 journal；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
+    /// 还原收尾：无失败则收成终态并清理；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
     ///
     /// A3-03：快照 / WAL / 归档还有没还原的，本会话拒写（[`MatchStore::ensure_writable`]）——
     /// 否则下次重试用清空前副本整份覆盖，会话里新落的局会丢。待重投队列的还原是合并，不必拒写。
+    ///
+    /// IR-G-03：全部还原成功时，先把 journal 原子改写成 `rolled-back`，再删恢复副本、最后删 journal。
+    /// 旧实现只删 journal：删不掉（杀软 / 索引器占着刚写的文件）时 journal 仍是 mutating、副本仍在，
+    /// 下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。现在任一步成功都足以挡住二次回滚：
+    /// 终态 journal 只清理不回滚；副本已删则回滚无事可做。
     fn finish_clear_journal(
         &mut self,
         journal_file: &Path,
+        original: &ClearJournal,
         left: &ClearJournal,
         failures: &[String],
     ) {
         if failures.is_empty() {
-            remove_file_logged(journal_file, "清空事务日志");
             self.recovery_blocked = None;
+            if journal_file.exists() {
+                let done = ClearJournal {
+                    phase: CLEAR_PHASE_ROLLED_BACK.to_string(),
+                    ..original.clone()
+                };
+                if let Err(error) =
+                    write_json_atomic(journal_file, &done, Some(1), AtomicWriteOptions::durable())
+                {
+                    tracing::warn!(
+                        "[matches] 清空事务日志收成 rolled-back 失败（继续清理）：{error}"
+                    );
+                }
+            }
+            self.cleanup_committed_clear(journal_file, &original.copies());
             return;
         }
         if let Err(error) =
@@ -1906,8 +1943,8 @@ impl MatchStore {
         self.note_clear_recovery_issue(failures);
     }
 
-    /// 已提交清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
-    /// committed，下次启动照样只清理不回滚）。
+    /// 已提交 / 已回滚清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
+    /// committed / rolled-back，下次启动照样只清理不回滚）。
     fn cleanup_committed_clear(&self, journal_file: &Path, copies: &[PathBuf]) {
         #[cfg(test)]
         if self.skip_clear_cleanup_for_test {
@@ -2031,7 +2068,7 @@ impl MatchStore {
                     tracing::warn!("[matches] 清空失败后回写快照也失败：{write_error}");
                 }
                 // TD-11：还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
-                self.finish_clear_journal(&journal_file, &left, &failures);
+                self.finish_clear_journal(&journal_file, &journal, &left, &failures);
                 Err(error)
             }
         }
@@ -2770,6 +2807,134 @@ mod tests {
         assert_eq!(store.len(), 0, "已提交的清空不应被回滚");
         assert!(!journal.exists(), "committed journal 启动时删掉");
         assert!(leftovers(dir.path()).is_empty(), "残留的恢复副本一并清掉");
+    }
+
+    /// 清空进行到一半：快照 / WAL 已写空，副本里是 m-1（快照）与 m-2（WAL）。返回 journal 与两份副本路径。
+    fn half_cleared_fixture(dir: &Path, file: &Path) -> (Value, PathBuf, PathBuf) {
+        let snap_backup = dir.join("matches.json.clear-restore-1");
+        let wal_backup = dir.join("matches.json.wal.clear-restore-1");
+        fs::write(
+            &snap_backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("json"),
+        )
+        .expect("写");
+        fs::write(
+            &wal_backup,
+            format!("{}\n", json!({"op":"append","rec": rec_json(2)})),
+        )
+        .expect("写");
+        fs::write(file, "[]").expect("写");
+        fs::write(dir.join("matches.json.wal"), "").expect("写");
+        let journal = json!({
+            "v": 1,
+            "phase": "mutating",
+            "snapshotBackup": snap_backup,
+            "walBackup": wal_backup,
+        });
+        (journal, snap_backup, wal_backup)
+    }
+
+    fn sorted_keys(store: &MatchStore) -> Vec<String> {
+        let mut k: Vec<String> = store
+            .list()
+            .iter()
+            .filter_map(|r| r.source_key.clone())
+            .collect();
+        k.sort();
+        k
+    }
+
+    /// IR-G-03：启动回滚**成功**之后删 journal 失败（杀软 / 索引器占着刚写的文件）——旧实现 journal
+    /// 仍是 mutating、恢复副本也没删，下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。
+    #[test]
+    fn rolled_back_clear_is_not_rolled_back_again_when_journal_removal_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let (journal, snap_backup, wal_backup) = half_cleared_fixture(dir.path(), &file);
+        write_mutating_journal(&file, &journal);
+        {
+            let mut store = MatchStore::open(&file, opts());
+            assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"], "回滚成功");
+            store.append(&rec_json(3)).expect("本会话新落一局");
+        }
+        // 模拟删 journal 失败：原样的 mutating journal 还在盘上
+        write_mutating_journal(&file, &journal);
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(
+            sorted_keys(&store),
+            vec!["m-1", "m-2", "m-3"],
+            "本会话新落的局不得被二次回滚覆盖"
+        );
+        assert!(
+            !snap_backup.exists() && !wal_backup.exists(),
+            "回滚成功后恢复副本删掉（IR-C-17）"
+        );
+        assert!(!match_clear_journal_path(&file).exists());
+    }
+
+    /// IR-G-03：回滚成功后副本与 journal 都删不掉——journal 已原子收成 `rolled-back`，
+    /// 之后每次启动都只清理、不回滚。
+    #[test]
+    fn rolled_back_journal_is_terminal_even_if_cleanup_fails() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let (journal, snap_backup, wal_backup) = half_cleared_fixture(dir.path(), &file);
+        let journal_file = match_clear_journal_path(&file);
+        let terminal = {
+            let mut store = MatchStore::open(&file, opts());
+            store.skip_clear_cleanup_for_test = true; // 删副本 / 删 journal 全部「失败」
+            write_mutating_journal(&file, &journal);
+            store.recover_interrupted_clear();
+            let text = fs::read_to_string(&journal_file).expect("journal 删不掉，仍在");
+            let kept: Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(kept["phase"], json!("rolled-back"), "{kept}");
+            assert!(
+                snap_backup.exists() && wal_backup.exists(),
+                "夹具：副本也没删掉"
+            );
+            text
+        };
+        {
+            let mut store = MatchStore::open(&file, opts());
+            assert_eq!(sorted_keys(&store), vec!["m-1", "m-2"]);
+            store.append(&rec_json(3)).expect("本会话新落一局");
+        }
+        // 删除持续失败：终态 journal 与两份副本原样还在
+        fs::write(&journal_file, &terminal).expect("写回");
+        fs::write(
+            &snap_backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("json"),
+        )
+        .expect("写回");
+        fs::write(
+            &wal_backup,
+            format!("{}\n", json!({"op":"append","rec": rec_json(2)})),
+        )
+        .expect("写回");
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(sorted_keys(&store), vec!["m-1", "m-2", "m-3"]);
+    }
+
+    /// IR-G-03：TS 版中断留下的 journal 可能直接指向给用户看的 `*.pre-clear-*` 备份——回滚成功后不删它。
+    #[test]
+    fn rollback_cleanup_keeps_user_visible_pre_clear_backups() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let backup = dir.path().join("matches.pre-clear-1.json");
+        fs::write(
+            &backup,
+            serde_json::to_string(&json!([rec_json(1)])).expect("序列化"),
+        )
+        .expect("写备份");
+        fs::write(&file, "[]").expect("清空到一半的快照");
+        write_mutating_journal(
+            &file,
+            &json!({ "v": 1, "phase": "mutating", "snapshotBackup": backup }),
+        );
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1);
+        assert!(backup.exists(), "用户可见的 pre-clear 备份不删");
+        assert!(!match_clear_journal_path(&file).exists());
     }
 
     /// A3-03：还原失败项留在 journal 等下次启动重试时，本会话**不得**往待还原的目标写新数据——
