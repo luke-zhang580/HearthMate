@@ -137,9 +137,16 @@ pub(crate) fn match_page_payload(
     let records = visible
         .into_iter()
         .zip(keys)
-        .map(|(record, key)| hm_core::ipc::MatchPageRow {
-            record,
-            record_key: Some(key),
+        .map(|(mut record, key)| {
+            // IR-G1c-11：渲染层不读的持久化字段不随分页下发（战绩文件照旧保留，R2）——战棋上次战斗
+            // 盘面是每行最大的一块（回放导出按 key 从存储取），scenarioId / myName 同样零读者
+            record.scenario_id = None;
+            record.my_name = None;
+            record.bg_last_combat = None;
+            hm_core::ipc::MatchPageRow {
+                record,
+                record_key: Some(key),
+            }
         })
         .collect();
     let reply = hm_core::ipc::MatchPageReply {
@@ -957,6 +964,35 @@ mod tests {
             None,
         );
         assert!(all.get("archived").is_none(), "含归档时不下发 archived");
+    }
+
+    /// IR-G1c-11：`myName` / `scenarioId` / `bgLastCombat` 照常落盘（R2），但渲染层零读者，不随分页下发。
+    #[test]
+    fn match_page_rows_drop_unread_persisted_fields() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let mut rec = record(1_700_000_000_000, "WON", "Alice#1");
+        rec["myName"] = json!("Me#1001");
+        rec["scenarioId"] = json!(2);
+        rec["bgLastCombat"] = json!({
+            "mine": [{ "cardId": "BG_X", "atk": 2, "health": 3 }],
+            "opp": [],
+        });
+        assert!(s.on_match(&rec, false).appended);
+        let page = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
+        let row = &page["records"][0];
+        for key in ["myName", "scenarioId", "bgLastCombat"] {
+            assert!(row.get(key).is_none(), "{key} 不该随分页下发：{row}");
+        }
+        assert_eq!(row["oppName"], json!("Alice#1"), "其余字段照旧");
+        let stored = s.with_matches(|m| m.list());
+        assert_eq!(
+            stored[0].my_name.as_deref(),
+            Some("Me#1001"),
+            "存储里照旧保留"
+        );
+        assert_eq!(stored[0].scenario_id, Some(2));
+        assert!(stored[0].bg_last_combat.is_some());
     }
 
     /// 主播模式只改 `oppName`，`recordKey` 仍取自未脱敏记录。

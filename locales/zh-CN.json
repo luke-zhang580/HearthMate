@@ -316,6 +316,7 @@
   "analysis.weapon": "武器",
   "analysis.location": "地标",
   "analysis.fail": "无法分析该卡组码",
+  "analysis.unknownCards": "{n} 张牌卡库里查不到，没算进曲线、类型和合成尘（卡库可能落后于游戏版本）",
   "rune.blood": "血",
   "rune.frost": "霜",
   "rune.unholy": "邪",

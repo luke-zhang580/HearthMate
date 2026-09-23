@@ -84,7 +84,7 @@ top2?: number, };
 
 export type MatchSummaryScope = "active" | "all";
 
-export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, byDeck: Record<string, MatchSummaryBucket>, 
+export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
  * 先后手（只计写入了 coinPlay 的记录）
  */
@@ -92,15 +92,7 @@ byCoin: Record<string, MatchSummaryBucket>,
 /**
  * 时长桶 short / mid / long
  */
-byDuration: Record<string, MatchSummaryBucket>, 
-/**
- * 同牌表合并（卡组码文本不同仍算一套）
- */
-byDeckList: Record<string, MatchSummaryBucket>, 
-/**
- * deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList
- */
-deckListKeys: Record<string, string>, facets: MatchSummaryFacets, firstTs?: number, lastTs?: number, streak?: StreakVM, 
+byDuration: Record<string, MatchSummaryBucket>, facets: MatchSummaryFacets, firstTs?: number, lastTs?: number, streak?: StreakVM, 
 /**
  * 战棋单人局（B3-11 起不含 Duo）
  */

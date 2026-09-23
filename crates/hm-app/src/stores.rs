@@ -1058,7 +1058,7 @@ impl Stores {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
                 tz: LocalTz::System,
-                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（byDeckList / deckStats）
+                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（deckStats）
                 fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );

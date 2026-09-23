@@ -143,17 +143,13 @@ export type AffectKind = "costReduce" | "buff";
 
 export type PoolSource = "collectible" | "deck" | "hand" | "died" | "oppDied" | "oppDeck" | "oppClass" | "played" | "oppPlayed" | "discarded";
 
-export type DynamicRelatedBranchVM = { label: string, cards: Array<CardLiteVM>, 
-/**
- * 费用分桶：键是费用的字符串形式，值是张数
- */
-costBuckets: Record<string, number>, };
+export type DynamicRelatedBranchVM = { label: string, cards: Array<CardLiteVM>, };
 
 export type DynamicRelatedVM = { kind: DynamicRelatedKind, oracleKind?: OracleKind, 
 /**
  * 减费 / 牌库加成：有值时弹层用专用标题
  */
-affectKind?: AffectKind, cards: Array<CardLiteVM>, unknownCount?: number, costBuckets?: Record<string, number>, poolSource?: PoolSource, branches?: Array<DynamicRelatedBranchVM>, };
+affectKind?: AffectKind, cards: Array<CardLiteVM>, unknownCount?: number, poolSource?: PoolSource, branches?: Array<DynamicRelatedBranchVM>, };
 
 export type CardDetailVM = { 
 /**

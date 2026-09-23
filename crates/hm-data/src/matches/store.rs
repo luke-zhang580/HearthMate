@@ -1017,27 +1017,6 @@ impl MatchStore {
         let tz = self.tz;
         // B4-02：按下标取范围、按引用汇总（旧实现先深拷贝整个范围）
         let slots = self.scope(include_archived);
-        // 卡组码 → 指纹先算好（记忆化要可变借用 self，汇总阶段只读借用）
-        let mut codes: indexmap::IndexSet<String> = indexmap::IndexSet::new();
-        for slot in &slots {
-            if let Some(code) = self
-                .slot_record(*slot)
-                .deck_code
-                .as_deref()
-                .filter(|c| !c.is_empty())
-            {
-                if !codes.contains(code) {
-                    codes.insert(code.to_string());
-                }
-            }
-        }
-        let mut fingerprints: IndexMap<String, String> = IndexMap::new();
-        for code in codes {
-            let fp = self
-                .deck_list_fingerprint_memo(&code)
-                .unwrap_or_else(|| code.clone());
-            fingerprints.insert(code, fp);
-        }
         let scope: Vec<&MatchRecord> = slots.iter().map(|s| self.slot_record(*s)).collect();
         let mut out = MatchSummary {
             w: 0,
@@ -1047,11 +1026,8 @@ impl MatchStore {
             by_class: IndexMap::new(),
             vs_class: IndexMap::new(),
             months: IndexMap::new(),
-            by_deck: IndexMap::new(),
             by_coin: IndexMap::new(),
             by_duration: IndexMap::new(),
-            by_deck_list: IndexMap::new(),
-            deck_list_keys: IndexMap::new(),
             facets: MatchSummaryFacets::default(),
             first_ts: None,
             last_ts: None,
@@ -1126,23 +1102,6 @@ impl MatchStore {
                 out.vs_class.entry(opp.to_string()).or_default(),
                 &record.result,
             );
-            // byDeck 与 byClass 同口径（筛选后）：筛「标准天梯」时卡组胜率不再混入战棋等其他模式
-            if let Some(code) = record.deck_code.as_deref().filter(|c| !c.is_empty()) {
-                add_summary_result(
-                    out.by_deck.entry(code.to_string()).or_default(),
-                    &record.result,
-                );
-                let list_key = fingerprints
-                    .get(code)
-                    .cloned()
-                    .unwrap_or_else(|| code.to_string());
-                out.deck_list_keys
-                    .insert(code.to_string(), list_key.clone());
-                add_summary_result(
-                    out.by_deck_list.entry(list_key).or_default(),
-                    &record.result,
-                );
-            }
             let month = match_month_key(record.ts, tz);
             add_summary_result(out.months.entry(month).or_default(), &record.result);
             if let Some(coin) = record.coin_play {

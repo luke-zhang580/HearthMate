@@ -783,8 +783,6 @@ contract! {
     pub struct DynamicRelatedBranchVM {
         pub label: String,
         pub cards: Vec<CardLiteVM>,
-        /// 费用分桶：键是费用的字符串形式，值是张数
-        pub cost_buckets: IndexMap<String, i64>,
     }
 }
 
@@ -800,8 +798,6 @@ contract! {
         pub cards: Vec<CardLiteVM>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub unknown_count: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost_buckets: Option<IndexMap<String, i64>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -3246,15 +3242,12 @@ contract! {
         pub by_class: IndexMap<String, MatchSummaryBucket>,
         pub vs_class: IndexMap<String, MatchSummaryBucket>,
         pub months: IndexMap<String, MatchSummaryBucket>,
-        pub by_deck: IndexMap<String, MatchSummaryBucket>,
         /// 先后手（只计写入了 coinPlay 的记录）
         pub by_coin: IndexMap<String, MatchSummaryBucket>,
         /// 时长桶 short / mid / long
         pub by_duration: IndexMap<String, MatchSummaryBucket>,
-        /// 同牌表合并（卡组码文本不同仍算一套）
-        pub by_deck_list: IndexMap<String, MatchSummaryBucket>,
-        /// deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList
-        pub deck_list_keys: IndexMap<String, String>,
+        // `byDeck` / `byDeckList` / `deckListKeys` 随 IR-G1c-11 删除：渲染层从没读过（按卡组的战绩走
+        // `get-deck-stats`，同牌表并桶在那边做），每次拉摘要都白算、白传一遍全部卡组码。
         pub facets: MatchSummaryFacets,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub first_ts: Option<i64>,
