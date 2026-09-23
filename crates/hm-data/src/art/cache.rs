@@ -13,9 +13,10 @@
 //! `<userData>/cards/art/<压平的缓存键>.png`，裸 PNG/JPEG/WebP 字节。与 TS 逐字节兼容。
 
 use super::url::{
-    card_art_cache_key, card_art_file_name, card_art_upstream_urls, NormalizedCardArt,
+    card_art_cache_key, card_art_file_name, card_art_upstream_urls_with, NormalizedCardArt,
 };
 use crate::net::http_client::{HttpClient, HttpRequest};
+use crate::net::sources::DataSourceBases;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -104,8 +105,8 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
     &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
 }
 
-/// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按 [`card_art_upstream_urls`]
-/// 依次尝试，第一张像图片的即返回。
+/// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按
+/// [`super::url::card_art_upstream_urls`] 依次尝试，第一张像图片的即返回。走内置基址。
 ///
 /// # Errors
 /// 全部候选失败：`Err(Some(最后一次传输错误))`；都是非图片响应时 `Err(None)`。
@@ -114,8 +115,21 @@ pub fn fetch_card_art_upstream(
     art: &NormalizedCardArt,
     timeout: Duration,
 ) -> Result<Vec<u8>, Option<String>> {
+    fetch_card_art_upstream_from(http, art, &DataSourceBases::default(), timeout)
+}
+
+/// 同 [`fetch_card_art_upstream`]，基址取自覆盖文件（F1-08 / WP-4F：卡图镜像）。
+///
+/// # Errors
+/// 同 [`fetch_card_art_upstream`]。
+pub fn fetch_card_art_upstream_from(
+    http: &dyn HttpClient,
+    art: &NormalizedCardArt,
+    bases: &DataSourceBases,
+    timeout: Duration,
+) -> Result<Vec<u8>, Option<String>> {
     let mut last_error = None;
-    for url in card_art_upstream_urls(art) {
+    for url in card_art_upstream_urls_with(art, bases) {
         let req = HttpRequest::new(&url, CARD_ART_MAX_BYTES, timeout);
         match http.fetch_bytes_limited(&req) {
             Ok(bytes) => {
@@ -142,6 +156,8 @@ pub struct CardArtHit {
 pub struct CardArtCache {
     root: PathBuf,
     fetch_timeout: Duration,
+    /// 回源基址（F1-08 / WP-4F：`cloud-endpoints.json` 的 `cardArtBase` / `premiumArtBase`）。
+    bases: DataSourceBases,
     max_files: usize,
     max_bytes: u64,
     writes: u64,
@@ -156,6 +172,7 @@ impl CardArtCache {
         Self {
             root: card_art_dir(user_data),
             fetch_timeout: Duration::from_millis(10_000),
+            bases: DataSourceBases::default(),
             max_files: CARD_ART_MAX_FILES,
             max_bytes: CARD_ART_MAX_TOTAL_BYTES,
             writes: 0,
@@ -184,6 +201,19 @@ impl CardArtCache {
         self
     }
 
+    /// 换回源基址（镜像，F1-08 / WP-4F）。
+    #[must_use]
+    pub fn with_bases(mut self, bases: DataSourceBases) -> Self {
+        self.bases = bases;
+        self
+    }
+
+    /// 当前回源基址（调用方在锁外回源时用，见 [`fetch_card_art_upstream_from`]）。
+    #[must_use]
+    pub fn bases(&self) -> &DataSourceBases {
+        &self.bases
+    }
+
     /// 缓存目录。
     #[must_use]
     pub fn dir(&self) -> &Path {
@@ -207,7 +237,7 @@ impl CardArtCache {
         art: &NormalizedCardArt,
         file: &Path,
     ) -> Option<CardArtHit> {
-        match fetch_card_art_upstream(http, art, self.fetch_timeout) {
+        match fetch_card_art_upstream_from(http, art, &self.bases, self.fetch_timeout) {
             Ok(bytes) => {
                 self.store_fetched(file, &bytes);
                 Some(CardArtHit {
@@ -303,7 +333,7 @@ impl CardArtCache {
 
 #[cfg(test)]
 mod tests {
-    use super::super::url::{normalize_card_art, CardArtKind};
+    use super::super::url::{card_art_upstream_urls, normalize_card_art, CardArtKind};
     use super::*;
     use crate::net::http_client::StubHttpClient;
 
@@ -425,6 +455,29 @@ mod tests {
         let hit = cache.get(&stub, &art).expect("hit");
         assert_eq!(hit.bytes, PNG);
         assert!(cache.last_error.is_none(), "最终成功要清掉错误");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F1-08 / WP-4F：配了镜像就从镜像回源，缺省地址一次都不碰。
+    #[test]
+    fn miss_fetches_from_the_mirror_when_configured() {
+        let dir = tmp_dir("mirror");
+        let bases = DataSourceBases {
+            card_art: "https://art.mirror.cn/v1".to_string(),
+            ..DataSourceBases::default()
+        };
+        let mut cache = CardArtCache::new(&dir).with_bases(bases);
+        assert_eq!(cache.bases().card_art, "https://art.mirror.cn/v1");
+        let art = tile("CS2_029");
+        let stub = StubHttpClient::new();
+        stub.route_bytes("https://art.mirror.cn/v1/tiles/CS2_029.png", PNG.to_vec());
+        let hit = cache.get(&stub, &art).expect("镜像命中");
+        assert_eq!(hit.bytes, PNG);
+        assert_eq!(
+            stub.call_count("https://art.hearthstonejson.com/v1/tiles/CS2_029.png"),
+            0,
+            "配了镜像就不再打缺省 CDN"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

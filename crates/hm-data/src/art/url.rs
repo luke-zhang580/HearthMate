@@ -17,6 +17,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::net::sources::DataSourceBases;
+
 /// 自定义协议名。
 pub const CARD_ART_SCHEME: &str = "card-art";
 
@@ -197,38 +199,34 @@ pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
     }
 }
 
-const HS_ART_TILE_BASE: &str = "https://art.hearthstonejson.com/v1/tiles/";
-const HS_ART_RENDER_BASE: &str = "https://art.hearthstonejson.com/v1/render/latest/";
-const FIRESTONE_CARD_RENDER_BASE: &str = "https://static.firestoneapp.com/cards/";
-
-/// 回源候选（按优先级）。
+/// 回源候选（按优先级），走内置基址。
 ///
 /// 品质卡先试 Firestone 的品质渲染图，再退回 HearthstoneJSON 普图——与渲染层现有的
 /// `bindImgSrcFallback` 链同一口径，只是把「逐个试」搬到了主进程。
 #[must_use]
 pub fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
+    card_art_upstream_urls_with(art, &DataSourceBases::default())
+}
+
+/// 同 [`card_art_upstream_urls`]，但基址取自覆盖文件（F1-08 / WP-4F：卡图镜像）。
+#[must_use]
+pub fn card_art_upstream_urls_with(
+    art: &NormalizedCardArt,
+    bases: &DataSourceBases,
+) -> Vec<String> {
     // cardId 已受 `[A-Za-z0-9_]` 白名单约束，encodeURIComponent 对它是恒等映射
     if art.kind == CardArtKind::Tile {
-        return vec![format!("{HS_ART_TILE_BASE}{}.png", art.card_id)];
+        return vec![bases.art_tile_url(&art.card_id)];
     }
-    let plain = format!(
-        "{HS_ART_RENDER_BASE}{}/{}x/{}.png",
-        art.locale, art.size, art.card_id
-    );
+    let plain = bases.art_render_url(art.locale, art.size, &art.card_id);
     let suffix = art.premium.suffix();
     if suffix.is_empty() {
         return vec![plain];
     }
     let premium_file = format!("{}{suffix}.png", art.card_id);
     vec![
-        format!(
-            "{FIRESTONE_CARD_RENDER_BASE}{}/512/{premium_file}",
-            art.locale
-        ),
-        format!(
-            "{FIRESTONE_CARD_RENDER_BASE}{}/256/{premium_file}",
-            art.locale
-        ),
+        bases.premium_render_url(art.locale, 512, &premium_file),
+        bases.premium_render_url(art.locale, 256, &premium_file),
         plain,
     ]
 }
@@ -348,6 +346,37 @@ mod tests {
             card_art_upstream_urls(&tile),
             vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png".to_string()]
         );
+    }
+
+    /// F1-08 / WP-4F：镜像基址只换根地址，文件名与目录层级照旧；缺省基址与改造前逐字相同。
+    #[test]
+    fn upstream_urls_follow_mirror_bases() {
+        let bases = DataSourceBases {
+            card_art: "https://art.mirror.cn/hsjson/v1".to_string(),
+            premium_art: "https://fs.mirror.cn/cards".to_string(),
+            ..DataSourceBases::default()
+        };
+        let tile =
+            normalize_card_art("CS2_029", CardArtKind::Tile, None, None, None).expect("tile");
+        assert_eq!(
+            card_art_upstream_urls_with(&tile, &bases),
+            vec!["https://art.mirror.cn/hsjson/v1/tiles/CS2_029.png".to_string()]
+        );
+        let golden = render("CS2_029", 1, "zhCN", 256);
+        assert_eq!(
+            card_art_upstream_urls_with(&golden, &bases),
+            vec![
+                "https://fs.mirror.cn/cards/zhCN/512/CS2_029_golden.png".to_string(),
+                "https://fs.mirror.cn/cards/zhCN/256/CS2_029_golden.png".to_string(),
+                "https://art.mirror.cn/hsjson/v1/render/latest/zhCN/256x/CS2_029.png".to_string(),
+            ]
+        );
+        for art in [tile, golden, render("EX1_001", 0, "enUS", 512)] {
+            assert_eq!(
+                card_art_upstream_urls_with(&art, &DataSourceBases::default()),
+                card_art_upstream_urls(&art)
+            );
+        }
     }
 
     /// 渲染层 `shared/cardArt.ts` 拼的 `card-art://<key>.png` 必须能被协议处理器解回同一张图。
