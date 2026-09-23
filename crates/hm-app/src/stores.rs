@@ -703,6 +703,11 @@ pub struct Stores {
     cloud_refreshing: AtomicBool,
     /// 构筑卡组刷新的合并到期时刻（epoch ms）；0 = 没有排队的。
     constructed_due: AtomicI64,
+    /// 卡库正文下载进度（C2-06）：已收字节 / 总字节；-1 = 没有在下载 / 总长未知。
+    cards_dl_received: AtomicI64,
+    cards_dl_total: AtomicI64,
+    /// 进度变了、还没广播过（[`spawn_flush_loop`] 每拍取走一次，下载期间 ≤4 帧/s）。
+    cards_dl_dirty: AtomicBool,
 }
 
 /// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
@@ -978,6 +983,9 @@ impl Stores {
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
             constructed_due: AtomicI64::new(0),
+            cards_dl_received: AtomicI64::new(-1),
+            cards_dl_total: AtomicI64::new(-1),
+            cards_dl_dirty: AtomicBool::new(false),
         })
     }
 
@@ -1023,13 +1031,35 @@ impl Stores {
     /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
     pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         let _gate = lock_or_recover(&self.cards_load_gate);
+        // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
         hm_data::cards::db::load_cards_phased(
             self.cards.as_ref(),
             http,
             locale,
             force_download,
-            |_, _| {},
+            |received, total| self.note_cards_progress(Some((received, total))),
         );
+        self.note_cards_progress(None);
+    }
+
+    /// 记一笔卡库下载进度；`None` = 下载结束（撤掉进度，C2-06）。
+    fn note_cards_progress(&self, progress: Option<(u64, Option<u64>)>) {
+        let (received, total) = progress.map_or((-1, -1), |(r, t)| {
+            (
+                i64::try_from(r).unwrap_or(i64::MAX),
+                t.and_then(|t| i64::try_from(t).ok()).unwrap_or(-1),
+            )
+        });
+        let old = self.cards_dl_received.swap(received, Ordering::Relaxed);
+        self.cards_dl_total.store(total, Ordering::Relaxed);
+        if old != received {
+            self.cards_dl_dirty.store(true, Ordering::Release);
+        }
+    }
+
+    /// 卡库下载进度变过、该广播一帧了（取走标记，C2-06）。
+    pub fn take_cards_progress_dirty(&self) -> bool {
+        self.cards_dl_dirty.swap(false, Ordering::AcqRel)
     }
 
     /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
@@ -1955,8 +1985,13 @@ impl Stores {
             },
             locale: db.locale.clone(),
             count: i64::try_from(db.count()).unwrap_or(i64::MAX),
-            downloaded_bytes: None,
-            total_bytes: None,
+            // 下载进度只在 downloading 期间透出（C2-06；契约：total 缺失时界面只显示已收字节）
+            downloaded_bytes: (db.status == CardsDbStatus::Downloading)
+                .then(|| self.cards_dl_received.load(Ordering::Relaxed))
+                .filter(|n| *n >= 0),
+            total_bytes: (db.status == CardsDbStatus::Downloading)
+                .then(|| self.cards_dl_total.load(Ordering::Relaxed))
+                .filter(|n| *n > 0),
             error: db.error.clone(),
             related_error: db.last_related_error.as_ref().map(|r| {
                 hm_core::types::CardsDbRelatedError {
@@ -2938,6 +2973,8 @@ async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
         spawn_constructed_cloud_refresh(handle);
     }
     let flushed = stores.flush_arena_contains();
+    // 卡库下载进度变了：推一帧（C2-06；本循环 250 ms 一拍，下载期间最多 4 帧/s）
+    let cards_progress = stores.take_cards_progress_dirty();
     let stores_bg = Arc::clone(&stores);
     let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
     *since_retry += 1;
@@ -2948,7 +2985,7 @@ async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
         let _ =
             tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches()).await;
     }
-    if flushed {
+    if flushed || cards_progress {
         crate::app::broadcast(handle);
     }
 }
@@ -3697,6 +3734,63 @@ mod tests {
             super::user_related_file(&paths),
             user.join("cards").join("related-cards.json")
         );
+    }
+
+    /// C1-01 / C2-06 运行期契约：生产的 `cardsDb`（每个来源都有值、正在下载）键集必须等于
+    /// `src/shared/types.ts` 的 `CardsDbVM`——`downloadedBytes` / `totalBytes` 就是这样漏掉的。
+    #[test]
+    fn cards_db_vm_covers_every_ts_field() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_cards_mut(|db| {
+            db.status = hm_data::cards::db::CardsDbStatus::Downloading;
+            db.error = Some("boom".to_string());
+            db.source = Some(hm_data::cards::db::CardsDbSource::Bundled);
+            db.build = Some(1);
+            db.last_related_error = Some(hm_data::cards::db::RelatedErrorInfo {
+                message: "x".to_string(),
+                page: Some(1),
+                attempts: Some(2),
+            });
+            db.firestone_version = Some("v1".to_string());
+        });
+        s.note_cards_progress(Some((1024, Some(4096))));
+        let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
+        let got: std::collections::BTreeSet<String> =
+            vm.as_object().expect("对象").keys().cloned().collect();
+        let want = crate::test_support::ts_interface_fields("CardsDbVM");
+        assert_eq!(got, want, "生产 cardsDb 与 types.ts CardsDbVM 不一致");
+        assert_eq!(vm["downloadedBytes"], json!(1024));
+        assert_eq!(vm["totalBytes"], json!(4096));
+    }
+
+    /// C2-06：首启下载 20 MB 卡库时状态页要看得到字节进度——下载在途时 `cardsDb` 带
+    /// `downloadedBytes`（有总长再带 `totalBytes`），下载结束即撤掉；旧实现传空进度闭包，
+    /// `cards.downloadingBytes` / `cards.downloadingProgress` 两个文案永远不可达。
+    #[test]
+    fn card_download_progress_reaches_the_frame() {
+        use crate::test_support::GatedHttp;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = open(dir.path());
+        let (http, entered) = GatedHttp::failing();
+        let loader = {
+            let stores = std::sync::Arc::clone(&stores);
+            let http = std::sync::Arc::clone(&http);
+            std::thread::spawn(move || stores.load_cards(http.as_ref(), "enUS", true))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("下载请求没发出去");
+        let vm = stores.cards_db_vm();
+        assert_eq!(vm.status, hm_core::types::CardsDbStatus::Downloading);
+        assert_eq!(vm.downloaded_bytes, Some(0), "下载一开始就报 0 字节");
+        assert_eq!(vm.total_bytes, None, "总长未知时不编一个");
+        http.open();
+        loader.join().expect("加载线程");
+        let vm = stores.cards_db_vm();
+        assert_eq!(vm.downloaded_bytes, None, "下载结束撤掉进度");
+        assert_eq!(vm.total_bytes, None);
     }
 
     /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
