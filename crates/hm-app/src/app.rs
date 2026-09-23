@@ -1808,7 +1808,7 @@ mod tests {
             hotkey_register_error: None,
             auto_launch_error: None,
             last_clipboard_text: String::new(),
-            clipboard_poll_interval: 0,
+            clipboard_watch: crate::clipboard::ClipboardWatch::default(),
             overlay_ignoring: true,
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),

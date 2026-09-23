@@ -291,11 +291,20 @@ pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), 
 }
 
 /// 把主窗拉到前台（TS `showMainWindow`）。
+///
+/// 显示之后补 TS `mainWin.on('show')` 的那两步（A2-12）：开着剪贴板监听就立即扫一次，
+/// 并按新的可见性重算轮询节拍。放进阻塞池——本函数多在主线程上被调（托盘 / 单实例 / 启动），
+/// 读剪贴板可能要等别的进程放手，而 [`crate::clipboard::sync_clipboard_watch`] 问可见性时
+/// 要主线程回包。
 pub fn show_main_window(app: &AppHandle) {
     let Some(w) = main_window(app) else { return };
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::clipboard::on_main_window_shown(&handle);
+    });
 }
 
 /// 主窗接线（TS `createMainWindow` 里挂的那些事件）。
@@ -829,6 +838,22 @@ mod tests {
     use crate::policy::ExtraPanel;
     use hm_core::types::DipRect;
     use serde_json::json;
+
+    /// A2-12 接线守卫：主窗显示之后要补扫剪贴板、重算轮询节拍（TS `mainWin.on('show')`）。
+    /// `show_main_window` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这一步。
+    #[test]
+    fn show_main_window_resyncs_the_clipboard_watch() {
+        let src = include_str!("windows.rs");
+        let body = src
+            .split("pub fn show_main_window(")
+            .nth(1)
+            .and_then(|s| s.split("\npub fn ").next())
+            .expect("show_main_window 的函数体");
+        assert!(
+            body.contains("crate::clipboard::on_main_window_shown("),
+            "显示主窗后没有补扫剪贴板 / 重算节拍"
+        );
+    }
 
     fn wa() -> DipRect {
         DipRect {
