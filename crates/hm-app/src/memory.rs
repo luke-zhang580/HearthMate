@@ -320,6 +320,16 @@ impl SampleFacts {
     }
 }
 
+/// 一帧 → `hs.memReader`（进程内读取线程用；换算见 [`crate::engine::frame_to_mem_reader`]）。
+pub(crate) fn mem_reader_vm(
+    frame: &hm_memory::Frame,
+    _suspect_latched: bool,
+    schema: &str,
+    source: &str,
+) -> hm_core::types::MemReaderVM {
+    crate::engine::frame_to_mem_reader(frame, schema, source)
+}
+
 /// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
 const MIN_SLEEP_SLICE_MS: u64 = 10;
 
@@ -407,12 +417,10 @@ fn memory_reader_tick(
     }
     // 采样在锁外做（`ReadProcessMemory` 是阻塞系统调用，锁内不做 IO）
     let frame = reader.capture(now);
-    let vm = crate::engine::frame_to_mem_reader(&frame, schema, source);
+    let suspect = frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT);
+    let vm = mem_reader_vm(&frame, suspect, schema, source);
     let arena_deck = frame.arena_draft.clone();
-    let facts = SampleFacts::of(
-        &frame,
-        frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT),
-    );
+    let facts = SampleFacts::of(&frame, suspect);
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
     let changed = ctx
@@ -783,6 +791,56 @@ mod tests {
             }
             assert!(now < T0 + period + DISABLED_IDLE_MS, "{f:?}：不睡过头");
         }
+    }
+
+    /// IR-D-02（F2-10）：偏移失配提示从首次成立起保持（侧车 `DiagState` 的锁存值），直到读到关键数据
+    /// 或脱离进程才清。旧实现按当帧 `diag` 推导：一次性诊断只挂在第 10 次空读那一帧上，下一帧
+    /// 就把提示清掉——状态页 / 竞技场舞台只闪 ≤500 ms，又回到「什么都没有」。
+    #[test]
+    fn offsets_suspect_stays_latched_until_critical_data_or_detach() {
+        use hm_memory::protocol::DIAG_OFFSETS_SUSPECT;
+        use hm_memory::sched::{DiagState, CRITICAL_NULL_THRESHOLD};
+        // 与 `runner::App::capture` 同形：关键读取全空时计数，诊断只挂在起疑的那一帧上
+        let sample = |diag: &mut DiagState, frame: hm_memory::Frame, has_critical: bool| {
+            let mut frame = frame;
+            if diag.note(has_critical) {
+                frame.diag = Some(DIAG_OFFSETS_SUSPECT);
+            }
+            super::mem_reader_vm(&frame, diag.suspect(), "schema", "embedded").offsets_suspect
+        };
+        let threshold = usize::try_from(CRITICAL_NULL_THRESHOLD).expect("阈值为正");
+        let mut diag = DiagState::default();
+        let seen: Vec<Option<bool>> = (0..threshold + 5)
+            .map(|_| sample(&mut diag, hm_memory::Frame::attached(1), false))
+            .collect();
+        assert!(
+            seen[..threshold - 1].iter().all(Option::is_none),
+            "未满阈值不报：{seen:?}"
+        );
+        assert!(
+            seen[threshold - 1..].iter().all(|s| *s == Some(true)),
+            "起疑后空帧 ×N 仍锁存：{seen:?}"
+        );
+        // 读到场景（关键数据）：清
+        let mut with_scene = hm_memory::Frame::attached(1);
+        with_scene.scene = Some(2);
+        assert_eq!(sample(&mut diag, with_scene, true), None);
+        // 再次起疑后脱离进程：清（`capture` 在 ProcessOnly / NotRunning / Denied 分支复位诊断）
+        for _ in 0..threshold {
+            let _ = sample(&mut diag, hm_memory::Frame::attached(1), false);
+        }
+        assert!(diag.suspect(), "夹具：再次起疑");
+        diag.reset();
+        let detached = hm_memory::Frame::detached(Some(1));
+        assert_eq!(
+            super::mem_reader_vm(&detached, diag.suspect(), "s", "e").offsets_suspect,
+            None
+        );
+        // 未附着的帧不谈偏移失配（锁存值即便还没复位）
+        assert_eq!(
+            super::mem_reader_vm(&detached, true, "s", "e").offsets_suspect,
+            None
+        );
     }
 
     use super::{
