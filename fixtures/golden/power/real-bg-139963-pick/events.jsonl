@@ -4,6 +4,7 @@
 {"cardId":"","cardType":"PLAYER","controller":5,"entityId":14,"tag":"PLAYER_TECH_LEVEL","type":"entityTag","value":1,"zone":"PLAY"}
 {"playerId":13,"teamId":13,"type":"playerTeam"}
 {"playerId":13,"tag":"MAXRESOURCES","type":"playerTag","value":10}
+{"cardId":"","cardType":"PLAYER","controller":13,"entityId":15,"tag":"BACON_DUMMY_PLAYER","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"TB_BaconShop_HERO_PH","cardType":"HERO","controller":5,"entityId":33,"tag":"HEALTH","type":"entityTag","value":40,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"TB_BaconShop_HERO_PH","cardType":"HERO","controller":5,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":33,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"deck":{"13":0,"5":0},"hand":{"13":0,"5":0},"type":"counts"}

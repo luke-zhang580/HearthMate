@@ -9,8 +9,16 @@
 //!
 //! 1. `ATTACHED` 标签：先跑 `applyHandAttach`（更新 `enchParent` / `enchCards`），再调本模块；
 //! 2. `TAG_SCRIPT_DATA_NUM_1/2`：先写进 `scriptDataNum1/2`，再调本模块；
-//! 3. `turn` 事件：先把 [`BgContext::turn`] 更新成 `ev.turn`（本模块内部另有
-//!    「上一拍是否我方回合」的镜像，见 [`BgSession::bg_my_turn`]，不依赖调用方时序）。
+//! 3. `turn` 事件：先把 [`BgContext::turn`] 更新成 `ev.turn`；阶段只看这个值的奇偶
+//!    （B3-03，见 [`BgOps::on_bg_turn`]），与 tracker 的 `game.my_turn` 无关。
+//!
+//! # 真实日志形态（B3-01 / B3-05）
+//!
+//! 真实战棋日志只有两个 Player 实体：本地玩家与酒馆座位（`BACON_DUMMY_PLAYER`）。7 名对手的
+//! 排行榜英雄都在酒馆座位的 SETASIDE 里、大厅身份只在英雄的 `PLAYER_ID` 上；每场战斗在座位
+//! PLAY 里新建对手英雄副本与阵容、座位改名成对手的 BattleTag；我方随从开战时被复制、战后由副本
+//! 接替。Duo 的队伍来自 `BACON_DUO_*`，出战者来自两个座位上的 `BACON_CURRENT_COMBAT_PLAYER_ID`。
+//! 见 `fixtures/golden/power/real-bg-*` 与 `crates/hm-golden/tests/real_bg.rs`。
 
 use std::fmt;
 
@@ -20,11 +28,11 @@ use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
-    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_hero_placeholder, is_bg_trinket_card,
-    is_bob_hero_card, is_golden_card_id, looks_like_bg_hero, looks_like_dark_gift_id, BgBoardSnap,
-    BgHeroEntry, BgHeroPower, BgHeroVitals, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession,
-    BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP,
-    MAX_BG_ENCHANT_IDS,
+    bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_ghost_hero, is_bg_hero_placeholder,
+    is_bg_trinket_card, is_bob_hero_card, is_golden_card_id, looks_like_bg_hero,
+    looks_like_dark_gift_id, BgBoardSnap, BgHeroEntry, BgHeroPower, BgHeroVitals, BgPlayMinion,
+    BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX, BG_GOLDEN_POOL_COPIES,
+    BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
 use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
 use crate::cards_db::{BgCard, CardsDb};
@@ -243,17 +251,14 @@ impl BgOps {
             PowerEvent::PlayerTeam { player_id, team_id } => {
                 self.on_player_team(*player_id, *team_id, ctx);
             }
-            PowerEvent::Turn {
-                turn,
-                current_player_id,
-            } => {
-                // tracker.ts 在调用 bg 之前已把 game.turn 改成 ev.turn；这里就地对齐，
+            PowerEvent::Turn { turn, .. } => {
+                // tracker 在调用 bg 之前已把 game.turn 改成 ev.turn；这里就地对齐，
                 // 不让调用方的更新顺序变成隐式契约。
                 let ctx = BgContext {
                     turn: *turn,
                     ..*ctx
                 };
-                self.on_turn(*current_player_id, &ctx);
+                self.on_bg_turn(&ctx);
             }
             PowerEvent::Zone { .. } => self.on_zone(ev, ctx),
             PowerEvent::ControlChange { .. } => self.on_control_change(ev, ctx),
@@ -264,7 +269,7 @@ impl BgOps {
                 tag,
                 value,
             } => self.on_player_tag(*player_id, tag, *value),
-            PowerEvent::Attack { .. } => self.on_attack(ctx),
+            PowerEvent::Attack { .. } => self.on_bg_attack(ctx),
             _ => {}
         }
     }
@@ -281,34 +286,62 @@ impl BgOps {
         }
     }
 
-    fn on_turn(&mut self, current_player_id: i64, ctx: &BgContext<'_>) {
-        let was_my_turn = self.session.bg_my_turn;
-        let now_my_turn = ctx.my_player_id > 0 && current_player_id == ctx.my_player_id;
-        self.session.bg_my_turn = now_my_turn;
+    /// 回合事件（B3-03）：战棋的阶段按 GameEntity `TURN` 的奇偶判定——奇数是商店、偶数是战斗
+    /// （HDT 同口径）。
+    ///
+    /// 以前按「我方回合结束 / 开始」判：真实日志里酒馆座位每场战斗改名、`CURRENT_PLAYER`
+    /// 解析不到，`myTurn` 恒真，开战 / 收战从不触发。也不能看攻击块：攻击块恒 `Target=0`，
+    /// 且 Fishbait 之类会在招募阶段攻击。
+    pub fn on_bg_turn(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_mode {
             return;
         }
-        // 我方回合结束 → 进入对战阶段，开始收集对手场上随从快照
-        if was_my_turn && !now_my_turn {
+        let combat = ctx.turn > 0 && ctx.turn % 2 == 0;
+        if combat && !self.session.bg_in_combat {
             self.begin_bg_board_snap(ctx);
-        }
-        // 我方回合开始 → 结束收集，把缓冲提交到交手英雄 / 全局槽；解冻三连提示
-        if !was_my_turn && now_my_turn {
-            self.session.bg_in_combat = false;
-            self.session.bg_triples_frozen = false;
-            self.commit_bg_board_snap(ctx);
-            self.refresh_bg_triples_near(ctx);
+        } else if !combat && self.session.bg_in_combat {
+            self.end_bg_combat(ctx);
         }
         self.note_bg_hp_curve(ctx);
     }
 
-    fn on_attack(&mut self, ctx: &BgContext<'_>) {
-        if self.session.bg_mode {
-            self.session.bg_in_combat = true;
+    /// 战斗阶段结束 → 商店：提交交手阵容、解冻三连提示、按场上 + 手牌重算随从池占用（B3-04）。
+    fn end_bg_combat(&mut self, ctx: &BgContext<'_>) {
+        self.session.bg_in_combat = false;
+        self.session.bg_triples_frozen = false;
+        self.commit_bg_board_snap(ctx);
+        self.commit_bg_duo_boards(ctx);
+        self.session.bg_duo_board_buf.clear();
+        self.session.bg_combat_pid_by_seat.clear();
+        self.session.bg_frozen_fighters.clear();
+        self.rebuild_bg_pool_holding(ctx);
+        self.refresh_bg_triples_near(ctx);
+    }
+
+    /// 攻击块（B3-03）：只在战斗阶段里冻结阵容快照；招募阶段的攻击（Fishbait 等）不算开战。
+    pub fn on_bg_attack(&mut self, ctx: &BgContext<'_>) {
+        if !self.session.bg_mode || !self.session.bg_in_combat {
+            return;
         }
-        if self.session.bg_mode && self.session.bg_board_collecting && !self.session.bg_board_frozen
-        {
-            // 开战触发可能在 begin_bg_board_snap 后、首攻前改属性；双方都在同一冻结点重采样
+        // 当前在场的出战者（两个座位各一名）首攻后阵容冻结；Duo 队友接力上场时重新收集
+        let fighters: Vec<i64> = self
+            .session
+            .bg_combat_pid_by_seat
+            .values()
+            .copied()
+            .collect();
+        for pid in fighters {
+            if pid > 0 {
+                self.session.bg_frozen_fighters.insert(pid);
+            }
+        }
+        if self.session.bg_board_owner_pid > 0 {
+            self.session
+                .bg_frozen_fighters
+                .insert(self.session.bg_board_owner_pid);
+        }
+        if self.session.bg_board_collecting && !self.session.bg_board_frozen {
+            // 开战触发可能在开战后、首攻前改属性；双方都在同一冻结点重采样
             self.snapshot_my_combat_board(ctx);
             self.commit_bg_board_snap(ctx);
             self.session.bg_board_frozen = true;
@@ -383,8 +416,6 @@ impl BgOps {
         let PowerEvent::Reveal {
             entity_id,
             card_id,
-            controller,
-            zone,
             premium,
             ..
         } = ev
@@ -397,23 +428,43 @@ impl BgOps {
         } else {
             self.session.bg_premium_entities.shift_remove(entity_id);
         }
+        self.apply_bg_reveal(ev, ctx);
+    }
+
+    /// 揭示事件的战棋分支（tracker 的 `onReveal` 经 `bg_api::BgOps::on_bg_reveal` 调到这里，
+    /// 与本模块的 [`Self::handle_game_event`] 共用一份实现）。
+    ///
+    /// 噩梦礼品与金色实体表由调用方先处理（tracker 在揭示事件的公共前段做）。
+    pub fn apply_bg_reveal(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
+        let PowerEvent::Reveal {
+            entity_id,
+            card_id,
+            controller,
+            zone,
+            ..
+        } = ev
+        else {
+            return;
+        };
         if !self.session.bg_mode || zone != "PLAY" || card_id.is_empty() {
             return;
         }
         let card = ctx.cards.bg_card(card_id);
         let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
         // D5 采集（reveal 无 CARDTYPE，按卡库类型判定）：英雄技能揭示身份
-        if card_type == Some("HERO_POWER") && *controller > 0 {
-            self.session.bg_hero_power_by_pid.insert(
-                *controller,
-                BgHeroPower {
-                    card_id: card_id.clone(),
-                    entity_id: *entity_id,
-                },
-            );
+        if card_type == Some("HERO_POWER") {
+            if let Some(pid) = self.bg_owner_pid_of(*controller, ctx) {
+                self.session.bg_hero_power_by_pid.insert(
+                    pid,
+                    BgHeroPower {
+                        card_id: card_id.clone(),
+                        entity_id: *entity_id,
+                    },
+                );
+            }
         }
         let hero_eid = if card_type == Some("HERO") || looks_like_bg_hero(card_id) {
-            self.ensure_bg_hero(*entity_id, card_id, *controller, ctx)
+            self.register_bg_hero(*entity_id, card_id, *controller, ctx)
         } else {
             self.session.heroes_bg.get(entity_id).map(|h| h.entity_id)
         };
@@ -438,19 +489,19 @@ impl BgOps {
                 self.attach_bg_board_live(ctx);
             }
         }
-        if self.session.bg_board_collecting && !self.session.bg_board_frozen {
-            let duo_pids: Vec<i64> = self
-                .session
-                .bg_duo_board_buf
-                .iter()
-                .filter(|(_, board)| board.contains_key(entity_id))
-                .map(|(pid, _)| *pid)
-                .collect();
-            for pid in duo_pids {
-                let refreshed = self.make_bg_board_card(*entity_id, card_id, &name, cost, ctx);
-                if let Some(board) = self.session.bg_duo_board_buf.get_mut(&pid) {
-                    board.insert(*entity_id, refreshed);
-                }
+        let duo_pids: Vec<i64> = self
+            .session
+            .bg_duo_board_buf
+            .iter()
+            .filter(|(pid, board)| {
+                board.contains_key(entity_id) && !self.session.bg_frozen_fighters.contains(*pid)
+            })
+            .map(|(pid, _)| *pid)
+            .collect();
+        for pid in duo_pids {
+            let refreshed = self.make_bg_board_card(*entity_id, card_id, &name, cost, ctx);
+            if let Some(board) = self.session.bg_duo_board_buf.get_mut(&pid) {
+                board.insert(*entity_id, refreshed);
             }
         }
         self.refresh_bg_triples_near(ctx);
@@ -614,23 +665,25 @@ impl BgOps {
             Some(t) => t == "HERO",
             None => looks_like_bg_hero(card_id),
         };
-        // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理
+        // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理。
+        // B3-01：归属按大厅 playerId——酒馆座位下的是本场出战者的，商店阶段的座位实体无主
         if to == "PLAY" && !card_id.is_empty() && controller != 0 {
-            match explicit_type {
-                Some("HERO_POWER") => {
+            let owner = self.bg_owner_pid_of(controller, ctx);
+            match (explicit_type, owner) {
+                (Some("HERO_POWER"), Some(pid)) => {
                     self.session.bg_hero_power_by_pid.insert(
-                        controller,
+                        pid,
                         BgHeroPower {
                             card_id: card_id.clone(),
                             entity_id,
                         },
                     );
                 }
-                Some("BATTLEGROUND_QUEST_REWARD") => {
+                (Some("BATTLEGROUND_QUEST_REWARD"), Some(pid)) => {
                     self.session.bg_quest_reward_eids.insert(
                         entity_id,
                         BgQuestReward {
-                            pid: controller,
+                            pid,
                             card_id: card_id.clone(),
                         },
                     );
@@ -639,16 +692,10 @@ impl BgOps {
             }
         } else if from == "PLAY" && to != "PLAY" {
             self.session.bg_quest_reward_eids.shift_remove(&entity_id);
-            if controller != 0 {
-                let stale = self
-                    .session
-                    .bg_hero_power_by_pid
-                    .get(&controller)
-                    .is_some_and(|hp| hp.entity_id == entity_id);
-                if stale {
-                    self.session.bg_hero_power_by_pid.shift_remove(&controller);
-                }
-            }
+            // 离场的英雄技能：按实体找回它挂在谁名下（归属不一定是控制者）
+            self.session
+                .bg_hero_power_by_pid
+                .retain(|_, hp| hp.entity_id != entity_id);
         }
         // B-14：附魔离场（调用方已 detachEnchant）→ 反向索引同步摘除
         if explicit_type == Some("ENCHANTMENT") && to != "PLAY" && to != "HAND" {
@@ -662,8 +709,14 @@ impl BgOps {
             self.note_bg_pool_holding(ev, ctx);
         }
         self.note_bg_hero_pick(ev, is_hero, ctx);
+        // B3-01：带大厅 PLAYER_ID 的英雄（酒馆座位 SETASIDE 里的排行榜实体）不必进 PLAY 也登记
+        let lobby_hero = self.session.bg_lobby_pid_by_eid.contains_key(&entity_id)
+            && to != "GRAVEYARD"
+            && to != "REMOVEDFROMGAME";
+        if !card_id.is_empty() && is_hero && (to == "PLAY" || lobby_hero) {
+            self.register_bg_hero(entity_id, card_id, controller, ctx);
+        }
         if to == "PLAY" && !card_id.is_empty() && is_hero {
-            self.ensure_bg_hero(entity_id, card_id, controller, ctx);
             return;
         }
         if from == "PLAY" && to != "PLAY" {
@@ -685,6 +738,11 @@ impl BgOps {
         }
     }
 
+    /// 战斗阶段新进 PLAY 的非我方随从 → 交手阵容（B3-01 / B3-05）。
+    ///
+    /// 真实日志只有两个座位：对手随从都在酒馆座位下，归属看该座位此刻的出战者
+    /// （`BACON_CURRENT_COMBAT_PLAYER_ID`，没有就是本场交手对手）。商店阶段座位上的随从是
+    /// Bob 的商店，不是任何人的阵容。
     fn collect_opp_board_minion(
         &mut self,
         entity_id: i64,
@@ -693,6 +751,9 @@ impl BgOps {
         explicit_type: Option<&str>,
         ctx: &BgContext<'_>,
     ) {
+        if !self.session.bg_in_combat || !self.is_enemy_seat(controller, ctx) {
+            return;
+        }
         let card = ctx.cards.bg_card(card_id);
         let card_type = card.as_ref().and_then(|c| c.card_type.as_deref());
         // CARDTYPE 可用时只信日志；缺失时再用卡库，二者都缺才保守兼容合成测试 id
@@ -705,37 +766,18 @@ impl BgOps {
         }
         let name = card_name(card.as_ref(), card_id);
         let cost = card.as_ref().map_or(0, |c| c.cost);
+        let fighter = self.fighter_on_seat(controller, ctx);
         if is_battlegrounds_duo(ctx.game_type) {
-            if self.session.bg_board_frozen {
-                return;
-            }
-            // B-27 守卫：队伍关系与交手对手都已知时，只收录本场四人组的随从
-            if !self.bg_duo_combat_participant(controller, ctx) {
-                return;
-            }
-            if !self.session.bg_board_collecting {
-                self.begin_bg_board_snap(ctx);
-            }
-            self.session.bg_duo_observed_pids.insert(controller);
-            let card = self.make_bg_board_card(entity_id, card_id, &name, cost, ctx);
-            self.session
-                .bg_duo_board_buf
-                .entry(controller)
-                .or_default()
-                .insert(entity_id, card);
+            self.buffer_duo_board_minion(fighter, entity_id, card_id, &name, cost, ctx);
         }
-        // Duo：队友随从绝不混入「对手阵容」（否则模拟胜率失真）。
-        // 已知交手对手（bgNextOppPid）时仅收对手本人的随从；缺失时排除同队（TEAM_ID）
-        let excluded = if self.session.bg_next_opp_pid > 0 {
-            controller != self.session.bg_next_opp_pid
-        } else {
-            self.is_bg_teammate(controller, ctx)
-        };
-        if excluded || self.session.bg_board_frozen {
+        // 单人与 Duo 的「交手对手」阵容：只收本场主对手（Duo 里对手队友接力上场的随从另存）
+        if self.session.bg_board_frozen || !self.session.bg_board_collecting {
             return;
         }
-        if !self.session.bg_board_collecting {
-            self.begin_bg_board_snap(ctx);
+        if self.session.bg_board_owner_pid == 0 {
+            self.session.bg_board_owner_pid = fighter;
+        } else if fighter > 0 && fighter != self.session.bg_board_owner_pid {
+            return;
         }
         let card = self.make_bg_board_card(entity_id, card_id, &name, cost, ctx);
         self.session.bg_board_buf.insert(entity_id, card);
@@ -743,26 +785,111 @@ impl BgOps {
         self.attach_bg_board_live(ctx);
     }
 
-    /// B-27：Duo 下 pid 是否属于本场四人组；队伍或对手未知时放行（不猜）。
+    /// Duo：出战者的阵容按人分桶（首攻后冻结；接力上场的出战者重新开始收集）。
+    fn buffer_duo_board_minion(
+        &mut self,
+        fighter: i64,
+        entity_id: i64,
+        card_id: &str,
+        name: &str,
+        cost: i64,
+        ctx: &BgContext<'_>,
+    ) {
+        if fighter <= 0
+            || fighter == ctx.my_player_id
+            || self.session.bg_frozen_fighters.contains(&fighter)
+        {
+            return;
+        }
+        self.session.bg_duo_observed_pids.insert(fighter);
+        let card = self.make_bg_board_card(entity_id, card_id, name, cost, ctx);
+        self.session
+            .bg_duo_board_buf
+            .entry(fighter)
+            .or_default()
+            .insert(entity_id, card);
+    }
+
+    /* ── 座位与身份（B3-01） ── */
+
+    /// 控制者是不是酒馆座位（非本地的那个 Player）。真实日志只有两个 Player 实体；座位 pid
+    /// 由 `BACON_DUMMY_PLAYER` 或 Bob 的控制者给出，没见到之前任何非本地控制者都按座位算。
     #[must_use]
-    pub fn bg_duo_combat_participant(&self, pid: i64, ctx: &BgContext<'_>) -> bool {
-        if pid <= 0 {
-            return false;
+    pub fn is_enemy_seat(&self, controller: i64, ctx: &BgContext<'_>) -> bool {
+        controller > 0
+            && controller != ctx.my_player_id
+            && (self.session.bg_seat_pid == 0 || controller == self.session.bg_seat_pid)
+    }
+
+    /// 某座位此刻出战的大厅 playerId：`BACON_CURRENT_COMBAT_PLAYER_ID` 优先；
+    /// 没有时我方座位是本地玩家、对手座位是本场交手对手。
+    fn fighter_on_seat(&self, seat: i64, ctx: &BgContext<'_>) -> i64 {
+        if let Some(pid) = self
+            .session
+            .bg_combat_pid_by_seat
+            .get(&seat)
+            .copied()
+            .filter(|p| *p > 0)
+        {
+            return pid;
         }
-        let opp_pid = if self.session.bg_next_opp_pid != 0 {
-            self.session.bg_next_opp_pid
-        } else {
+        if seat == ctx.my_player_id {
+            return ctx.my_player_id;
+        }
+        if self.session.bg_board_owner_pid > 0 {
             self.session.bg_board_owner_pid
-        };
-        let my_mate = self.session.bg_teammate_of(ctx.my_player_id);
-        if opp_pid == 0 || my_mate == 0 {
-            return true;
+        } else {
+            self.session.bg_next_opp_pid
         }
-        let opp_mate = self.session.bg_teammate_of(opp_pid);
-        if opp_mate == 0 {
-            return true;
+    }
+
+    /// 实体（英雄技能 / 任务奖励 / 饰品）挂到哪个大厅玩家名下：本地控制 → 我方（Duo 队友在我方座位
+    /// 出战时是队友）；酒馆座位在战斗中 → 该座位的出战者；商店阶段的座位实体无主。
+    fn bg_owner_pid_of(&self, controller: i64, ctx: &BgContext<'_>) -> Option<i64> {
+        if controller <= 0 {
+            return None;
         }
-        pid == ctx.my_player_id || pid == my_mate || pid == opp_pid || pid == opp_mate
+        if controller == ctx.my_player_id {
+            return Some(if self.session.bg_in_combat {
+                self.fighter_on_seat(controller, ctx)
+            } else {
+                controller
+            });
+        }
+        if self.session.bg_in_combat && self.is_enemy_seat(controller, ctx) {
+            return Some(self.fighter_on_seat(controller, ctx)).filter(|p| *p > 0);
+        }
+        None
+    }
+
+    /// 按大厅身份登记英雄（B3-01）：英雄实体上的 `PLAYER_ID` 优先；没有时只认本地玩家控制的英雄
+    /// （开局占位、选定的英雄）。酒馆座位下没有 `PLAYER_ID` 的英雄——Bob（含皮肤）、每场战斗的
+    /// 英雄副本、克尔苏加德——都不是大厅玩家，不登记。
+    fn register_bg_hero(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        controller: i64,
+        ctx: &BgContext<'_>,
+    ) -> Option<i64> {
+        if is_bob_hero_card(card_id) {
+            if controller > 0 && controller != ctx.my_player_id {
+                self.session.bg_seat_pid = controller;
+            }
+            return None;
+        }
+        if is_bg_ghost_hero(card_id) {
+            return None;
+        }
+        let pid = self
+            .session
+            .bg_lobby_pid_by_eid
+            .get(&entity_id)
+            .copied()
+            .or_else(|| {
+                (ctx.my_player_id > 0 && controller == ctx.my_player_id).then_some(ctx.my_player_id)
+            })?;
+        self.ensure_bg_hero(entity_id, card_id, pid, ctx)
     }
 
     /// 我方场上随从表维护（TS `trackBgMyPlayMinion`）。
@@ -795,17 +922,29 @@ impl BgOps {
         if !is_minion {
             return;
         }
+        let name = card_name(card.as_ref(), card_id);
+        let cost = card.as_ref().map_or(0, |c| c.cost);
+        // B3-05：Duo 队友在我方座位出战时，上场的是队友的阵容
+        if self.session.bg_in_combat && is_battlegrounds_duo(ctx.game_type) {
+            let fighter = self.fighter_on_seat(*controller, ctx);
+            if fighter != ctx.my_player_id {
+                self.buffer_duo_board_minion(fighter, *entity_id, card_id, &name, cost, ctx);
+            }
+        }
         self.session.bg_my_play_minions.insert(
             *entity_id,
             BgPlayMinion {
                 card_id: card_id.clone(),
-                name: card_name(card.as_ref(), card_id),
-                cost: card.as_ref().map_or(0, |c| c.cost),
+                name,
+                cost,
             },
         );
     }
 
     /// 鲍勃商店随从（TS `trackBgShop`）。
+    ///
+    /// B3-01：商店 = **商店阶段**酒馆座位上新进 PLAY 的随从。以前按「英雄是 Bob 的控制者」判定，
+    /// 占位英雄被当 Bob 时我方场上成了「商店」，首场战斗后座位英雄换成对手副本又不再跟踪。
     fn track_bg_shop(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
             entity_id,
@@ -822,7 +961,11 @@ impl BgOps {
         if from == "PLAY" && to != "PLAY" {
             self.session.bg_shop.shift_remove(entity_id);
         }
-        if card_id.is_empty() || to != "PLAY" || !self.is_bg_bob_controller(*controller) {
+        if card_id.is_empty()
+            || to != "PLAY"
+            || self.session.bg_in_combat
+            || !self.is_enemy_seat(*controller, ctx)
+        {
             return;
         }
         let card = ctx.cards.bg_card_by_alias(card_id);
@@ -853,12 +996,16 @@ impl BgOps {
         looks_like_bg_hero(card_id)
     }
 
-    /// 该 pid 的英雄是不是酒馆老板 Bob。
+    /// 该 pid 是不是酒馆座位（Bob 的控制者）。
+    ///
+    /// B3-02：占位英雄不算 Bob；B3-01：座位由 `BACON_DUMMY_PLAYER` / Bob 英雄的控制者确定。
     #[must_use]
     pub fn is_bg_bob_controller(&self, pid: i64) -> bool {
-        self.session
-            .hero_card_for_player(pid)
-            .is_some_and(is_bob_hero_card)
+        (pid > 0 && pid == self.session.bg_seat_pid)
+            || self
+                .session
+                .hero_card_for_player(pid)
+                .is_some_and(is_bob_hero_card)
     }
 
     /// 战棋对局环境：异常 + 饰品 + 已见种族（TS `trackBgEnvZone`）。
@@ -998,17 +1145,18 @@ impl BgOps {
         if !self.session.bg_mode {
             return;
         }
+        // B3-04：战斗阶段整段不记账。真实日志每场战斗都先复制我方随从（SETASIDE，
+        // COPIED_FROM_ENTITY_ID = 原实体），原实体上场战斗、战后移出对局，副本在下个商店回合
+        // 之前进 PLAY 成为真身；CR-14 的「拦释放、跳过新进 PLAY」恰好反过来，占用会挂在消失的
+        // 实体上。商店阶段开始时按「场上 + 手牌」整份重算（rebuild_bg_pool_holding）。
+        if self.session.bg_in_combat {
+            return;
+        }
         let mine = ctx.my_player_id > 0 && *controller == ctx.my_player_id;
         let held = self.session.bg_pool_held.get(entity_id).cloned();
         let to_held_zone = to == "PLAY" || to == "HAND";
         if let Some(held) = held {
             if !to_held_zone {
-                // 战斗窗口内的离场是过程态（阵亡 / 收尾），不释放份额。只看 bg_in_combat：
-                // bg_board_frozen 首攻置位后留到下场战斗才复位，拿它当守卫会拦下整个
-                // 商店阶段的卖出 / 三连（CR-14）
-                if self.session.bg_in_combat {
-                    return;
-                }
                 self.session.bg_pool_held.shift_remove(entity_id);
                 self.session.bg_pool_counted.shift_remove(entity_id);
                 let left = self
@@ -1028,14 +1176,6 @@ impl BgOps {
             return;
         }
         if !mine || !to_held_zone || card_id.is_empty() {
-            return;
-        }
-        // 战斗期间我方新进 PLAY 的是战斗克隆 / 召唤物，不占池（CR-14）；
-        // 战斗中入手的牌（亡语给牌等）会带进商店，照常计
-        if self.session.bg_in_combat && to == "PLAY" {
-            return;
-        }
-        if self.is_bg_bob_controller(*controller) {
             return;
         }
         let explicit_type = explicit_card_type(card_type.as_deref());
@@ -1068,6 +1208,63 @@ impl BgOps {
         let prev = self.session.bg_pool_seen.get(&base).copied().unwrap_or(0);
         self.session.bg_pool_seen.insert(base, prev + copies);
         self.bump_pool_seen_rev();
+    }
+
+    /// 商店阶段开始时按「我方 PLAY + HAND 随从」整份重算随从池占用（B3-04）。
+    ///
+    /// 战斗阶段不记账（见 [`Self::note_bg_pool_holding`]）；战斗中入手的牌（亡语给牌等）
+    /// 会带进商店，这里一并计入。口径与逐条记账相同：场上取已确认的随从，手牌以日志
+    /// CARDTYPE 优先、缺失时查卡库；金卡按池卡归一记 3 份（CR-15）。
+    pub fn rebuild_bg_pool_holding(&mut self, ctx: &BgContext<'_>) {
+        let mut held: IndexMap<i64, BgPoolHold> = IndexMap::new();
+        let hand_minion = |eid: i64, card_id: &str| -> bool {
+            match self.session.bg_hand_types.get(&eid).map(String::as_str) {
+                Some(t) => t == "MINION",
+                None => {
+                    ctx.cards
+                        .bg_card(card_id)
+                        .and_then(|c| c.card_type)
+                        .as_deref()
+                        == Some("MINION")
+                }
+            }
+        };
+        let mut entries: Vec<(i64, String)> = self
+            .session
+            .bg_my_play_minions
+            .iter()
+            .map(|(eid, m)| (*eid, m.card_id.clone()))
+            .collect();
+        for (eid, card_id) in ctx.my_hand {
+            if !card_id.is_empty()
+                && !self.session.bg_my_play_minions.contains_key(eid)
+                && hand_minion(*eid, card_id)
+            {
+                entries.push((*eid, card_id.clone()));
+            }
+        }
+        for (eid, card_id) in entries {
+            if card_id.is_empty() {
+                continue;
+            }
+            let (base, golden) = bg_pool_base_of(
+                &card_id,
+                self.session.bg_premium_entities.contains(&eid),
+                ctx.cards,
+            );
+            let copies = if golden { BG_GOLDEN_POOL_COPIES } else { 1 };
+            held.insert(eid, BgPoolHold { base, copies });
+        }
+        let mut seen: IndexMap<String, i64> = IndexMap::new();
+        for hold in held.values() {
+            *seen.entry(hold.base.clone()).or_insert(0) += hold.copies;
+        }
+        if seen != self.session.bg_pool_seen || held != self.session.bg_pool_held {
+            self.session.bg_pool_counted = held.keys().copied().collect();
+            self.session.bg_pool_held = held;
+            self.session.bg_pool_seen = seen;
+            self.bump_pool_seen_rev();
+        }
     }
 
     /* ═════════════════════ 英雄注册 ═════════════════════ */
@@ -1139,6 +1336,15 @@ impl BgOps {
             && self.session.bg_my_hero_eid != entity_id
             && current_my_hero_named
         {
+            return None;
+        }
+        // B3-01：同一大厅玩家已有有名英雄时，后到的同 pid 英雄是战斗副本 / Duo 预建副本，
+        // 不另起一行（以前每场战斗的英雄副本都新增一条，英雄表涨到 17 条）
+        let mapped_named = mapped_entity_id
+            .filter(|eid| *eid != entity_id)
+            .and_then(|eid| self.session.heroes_bg.get(&eid))
+            .is_some_and(|h| !h.hero_card_id.is_empty());
+        if player_id != 0 && mapped_named {
             return None;
         }
         let entry = BgHeroEntry {
@@ -1318,18 +1524,24 @@ impl BgOps {
                     || card_type.as_deref() == Some("HERO")
                     || (card_type.is_none() && !card_id.is_empty() && looks_like_bg_hero(card_id));
                 if as_hero {
-                    // 英雄三选一候选在 HAND 里带印刷 HEALTH：只有在场（PLAY）的英雄才登记，
-                    // 否则第一个候选会被当成「我的英雄」、真选的反被拒收（CR-17）。
-                    // 区缺省（日志没给 ZONE）按旧口径放行
-                    if zone.as_deref().is_some_and(|z| z != "PLAY") {
+                    let lobby = self.session.bg_lobby_pid_by_eid.contains_key(entity_id);
+                    // 没有大厅身份的英雄只在场（PLAY）时登记：三选一候选在 HAND 里带印刷 HEALTH，
+                    // 否则第一个候选会被当成「我的英雄」（CR-17）。区缺省（日志没给 ZONE）按旧口径放行。
+                    // 排行榜实体（带 PLAYER_ID，在酒馆座位的 SETASIDE）不受区限制（B3-01）
+                    if !lobby
+                        && !self.session.heroes_bg.contains_key(entity_id)
+                        && zone.as_deref().is_some_and(|z| z != "PLAY")
+                    {
                         // 选定进 PLAY 时日志不重发生命，先记下（B3-02）
-                        if !self.session.heroes_bg.contains_key(entity_id) {
-                            self.note_pending_hero_vital(*entity_id, tag, *value);
-                        }
+                        self.note_pending_hero_vital(*entity_id, tag, *value);
                         return;
                     }
-                    let Some(eid) = self.ensure_bg_hero(*entity_id, card_id, *controller, ctx)
-                    else {
+                    let eid = if self.session.heroes_bg.contains_key(entity_id) {
+                        Some(*entity_id)
+                    } else {
+                        self.register_bg_hero(*entity_id, card_id, *controller, ctx)
+                    };
+                    let Some(eid) = eid else {
                         return;
                     };
                     if let Some(hero) = self.session.heroes_bg.get_mut(&eid) {
@@ -1354,7 +1566,65 @@ impl BgOps {
             }
             "DEATHRATTLE" => {}
             "PLAYER_TECH_LEVEL" | "PLAYER_LEADERBOARD_PLACE" => {
-                self.apply_bg_player_tag(*entity_id, *controller, card_id, tag, *value, ctx);
+                self.apply_bg_player_tag(
+                    *entity_id,
+                    *controller,
+                    card_id,
+                    card_type.as_deref(),
+                    tag,
+                    *value,
+                    ctx,
+                );
+            }
+            "PLAYER_ID" => {
+                // B3-01：英雄实体上的大厅身份（解析器只对非 Player 实体发这个事件）。
+                // 酒馆座位 SETASIDE 里的排行榜实体、战斗副本、Duo 预建副本都带它；副本不另起一行
+                if *value > 0 {
+                    self.session.bg_lobby_pid_by_eid.insert(*entity_id, *value);
+                    let is_hero = match explicit_card_type(card_type.as_deref()) {
+                        Some(t) => t == "HERO",
+                        None => looks_like_bg_hero(card_id),
+                    };
+                    if is_hero && !card_id.is_empty() {
+                        self.register_bg_hero(*entity_id, card_id, *controller, ctx);
+                    }
+                } else {
+                    self.session.bg_lobby_pid_by_eid.shift_remove(entity_id);
+                }
+            }
+            "BACON_DUMMY_PLAYER" => {
+                if *value > 0
+                    && card_type.as_deref() == Some("PLAYER")
+                    && *controller > 0
+                    && *controller != ctx.my_player_id
+                {
+                    self.session.bg_seat_pid = *controller;
+                }
+            }
+            "BACON_CURRENT_COMBAT_PLAYER_ID" => {
+                self.note_bg_combat_player(*controller, card_type.as_deref(), *value, ctx);
+            }
+            "BACON_DUO_TEAMMATE_PLAYER_ID" => {
+                if ctx.my_player_id > 0 && *controller == ctx.my_player_id && *value > 0 {
+                    self.session.bg_duo_teammate_pid = *value;
+                    self.session.bg_duo_local_pid = ctx.my_player_id;
+                }
+            }
+            "NEXT_OPPONENT_TEAMMATE_PLAYER_ID" => {
+                if ctx.my_player_id > 0 && *controller == ctx.my_player_id {
+                    self.session.bg_next_opp_mate_pid = *value;
+                }
+            }
+            "BACON_DUO_TEAM_ID" => {
+                let pid = if card_type.as_deref() == Some("PLAYER") {
+                    (ctx.my_player_id > 0 && *controller == ctx.my_player_id)
+                        .then_some(ctx.my_player_id)
+                } else {
+                    self.session.bg_lobby_pid_by_eid.get(entity_id).copied()
+                };
+                if let (Some(pid), true) = (pid, *value > 0) {
+                    self.session.bg_duo_team_by_pid.insert(pid, *value);
+                }
             }
             "NEXT_OPPONENT_PLAYER_ID" => {
                 // 日志挂在我方玩家实体；值=对手 playerId。Duo 里队友的 Player 实体也带这个标签，
@@ -1369,28 +1639,36 @@ impl BgOps {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_bg_player_tag(
         &mut self,
         entity_id: i64,
         controller: i64,
         card_id: &str,
+        card_type: Option<&str>,
         tag: &str,
         value: i64,
         ctx: &BgContext<'_>,
     ) {
-        // 这些 tag 通常挂在 Player 实体上；用 controller(=playerId) 找英雄
-        let mut hero_eid = self.session.bg_player_hero.get(&controller).copied();
-        if hero_eid.is_none_or(|eid| !self.session.heroes_bg.contains_key(&eid)) {
-            // 兜底：若 tag 直接打在英雄实体上
-            hero_eid = self
-                .session
-                .heroes_bg
-                .contains_key(&entity_id)
-                .then_some(entity_id);
-        }
-        if hero_eid.is_none() && controller != 0 {
-            // 英雄尚未注册时先占位（等 zone/HEALTH 补 cardId）
-            hero_eid = self.ensure_bg_hero(entity_id, card_id, controller, ctx);
+        // B3-01：名次 / 等级挂在本地 Player 实体、本地英雄与酒馆座位 SETASIDE 里的排行榜实体上；
+        // 归属按大厅 playerId，不按控制者（7 名对手都挂在酒馆座位下）
+        let Some(pid) = self.bg_player_tag_pid(entity_id, controller, card_type, ctx) else {
+            return;
+        };
+        let mut hero_eid = self
+            .session
+            .bg_player_hero
+            .get(&pid)
+            .copied()
+            .filter(|eid| self.session.heroes_bg.contains_key(eid));
+        if hero_eid.is_none() {
+            // 英雄尚未注册时先占位（等 zone/HEALTH 补 cardId）；Player 实体不当英雄卡
+            let placeholder_card = if card_type == Some("PLAYER") {
+                ""
+            } else {
+                card_id
+            };
+            hero_eid = self.ensure_bg_hero(entity_id, placeholder_card, pid, ctx);
         }
         let Some(eid) = hero_eid else { return };
         let turn = ctx.turn;
@@ -1407,6 +1685,61 @@ impl BgOps {
             }
         } else {
             hero.place = Some(value);
+        }
+    }
+
+    /// 玩家标签（名次 / 等级）属于哪个大厅玩家：本地 Player 实体 → 我；带 `PLAYER_ID` 的英雄 →
+    /// 该 pid；已登记的英雄 → 它的 pid；本地控制、尚未带 `PLAYER_ID` 的英雄 → 我。
+    /// 酒馆座位的 Player 实体与战斗副本（无 `PLAYER_ID`）不属于任何人。
+    fn bg_player_tag_pid(
+        &self,
+        entity_id: i64,
+        controller: i64,
+        card_type: Option<&str>,
+        ctx: &BgContext<'_>,
+    ) -> Option<i64> {
+        let me = ctx.my_player_id;
+        if card_type == Some("PLAYER") {
+            return (me > 0 && controller == me).then_some(me);
+        }
+        if let Some(pid) = self.session.bg_lobby_pid_by_eid.get(&entity_id) {
+            return Some(*pid);
+        }
+        if let Some(hero) = self.session.heroes_bg.get(&entity_id) {
+            return (hero.player_id > 0).then_some(hero.player_id);
+        }
+        (me > 0 && controller == me).then_some(me)
+    }
+
+    /// `BACON_CURRENT_COMBAT_PLAYER_ID`（B3-05）：两个座位都有，值是此刻在该座位出战的大厅玩家。
+    /// Duo 里一方出战者阵亡后队友接力上场，值会在同一场战斗里改变。
+    fn note_bg_combat_player(
+        &mut self,
+        seat: i64,
+        card_type: Option<&str>,
+        value: i64,
+        ctx: &BgContext<'_>,
+    ) {
+        if card_type != Some("PLAYER") || seat <= 0 {
+            return;
+        }
+        if value <= 0 {
+            self.session.bg_combat_pid_by_seat.shift_remove(&seat);
+            return;
+        }
+        let previous = self.session.bg_combat_pid_by_seat.insert(seat, value);
+        if previous.is_some_and(|p| p != value) {
+            // 接力上场的出战者重新开始收集
+            self.session.bg_frozen_fighters.shift_remove(&value);
+        }
+        // 对手座位的首位出战者就是本场交手对手的阵容归属（Duo 里可能是对手的队友先上）
+        if seat != ctx.my_player_id
+            && self.session.bg_in_combat
+            && self.session.bg_board_collecting
+            && !self.session.bg_board_frozen
+            && self.session.bg_board_buf.is_empty()
+        {
+            self.session.bg_board_owner_pid = value;
         }
     }
 
@@ -1604,6 +1937,8 @@ impl BgOps {
     }
 
     /// 战斗开始：冻结「差一张」快照并复制我方场上随从（TS `beginBgBoardSnap`）。
+    ///
+    /// B3-03：由 GameEntity `TURN` 进入偶数回合触发（[`Self::on_bg_turn`]）。
     pub fn begin_bg_board_snap(&mut self, ctx: &BgContext<'_>) {
         // 开战前冻结「差一张」快照：战斗克隆/阵亡会搅乱 PLAY 计数
         self.session.bg_triples_frozen = false;
@@ -1612,31 +1947,38 @@ impl BgOps {
         self.session.bg_board_buf.clear();
         self.session.bg_duo_board_buf.clear();
         self.session.bg_duo_observed_pids.clear();
-        self.session.bg_duo_combat_boards.clear();
+        self.session.bg_frozen_fighters.clear();
         if ctx.my_player_id > 0 {
             self.session.bg_duo_observed_pids.insert(ctx.my_player_id);
         }
         self.session.bg_board_collecting = true;
         self.session.bg_board_frozen = false;
-        // 开始收集对手盘面 = 进入战斗阶段（我方回合结束，或战斗中对手随从先到）
         self.session.bg_in_combat = true;
-        self.session.bg_board_owner_pid = self.session.bg_next_opp_pid;
+        // 交手对手：对手座位已宣告出战者（BACON_CURRENT_COMBAT_PLAYER_ID）时以它为准
+        let seat_fighter = self
+            .session
+            .bg_combat_pid_by_seat
+            .iter()
+            .find(|(seat, pid)| **seat != ctx.my_player_id && **pid > 0)
+            .map(|(_, pid)| *pid);
+        self.session.bg_board_owner_pid = seat_fighter.unwrap_or(self.session.bg_next_opp_pid);
         // 冻结战斗回合号：commit 时 TURN 可能已前进
         self.session.bg_board_snap_turn = ctx.turn;
         self.snapshot_my_combat_board(ctx);
         self.prune_bg_minion_combat(ctx);
     }
 
-    /// 战斗收束：把缓冲提交到交手英雄 / 全局槽（TS `commitBgBoardSnap`）。
+    /// 交手对手阵容收束：把缓冲提交到交手英雄 / 全局槽（TS `commitBgBoardSnap`）。
+    ///
+    /// 首攻时提交一次（此后冻结），回到商店时若还没提交过再提交。Duo 的出战者分桶另由
+    /// [`Self::commit_bg_duo_boards`] 在战斗结束时提交。
     pub fn commit_bg_board_snap(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_board_collecting && self.session.bg_board_buf.is_empty() {
             return;
         }
         self.session.bg_board_collecting = false;
-        self.commit_bg_duo_boards(ctx);
         let snap = self.bg_board_buf_cards();
         self.session.bg_board_buf.clear();
-        self.session.bg_duo_board_buf.clear();
         self.apply_bg_board_snap(snap, ctx);
     }
 
@@ -1698,7 +2040,14 @@ impl BgOps {
     }
 
     /// 我方场上随从快照（TS `snapshotMyCombatBoard`）。
+    ///
+    /// B3-05：Duo 队友在我方座位出战时，座位上是队友的阵容，不覆盖我方快照。
     pub fn snapshot_my_combat_board(&mut self, ctx: &BgContext<'_>) {
+        if self.session.bg_in_combat
+            && self.fighter_on_seat(ctx.my_player_id, ctx) != ctx.my_player_id
+        {
+            return;
+        }
         let mut entries: Vec<(i64, BgPlayMinion)> = self
             .session
             .bg_my_play_minions
@@ -1753,39 +2102,44 @@ impl BgOps {
         });
     }
 
+    /// Duo：战斗结束时把各出战者的阵容落盘（B3-05）。
+    ///
+    /// 真实 Duo 日志里一场战斗先由两队各一人出战，一方阵亡后队友接力；我方队友出战时他的随从
+    /// 出现在**我方座位**上。本场没有出战的人保留上一场的盘面（不按空盘落盘）；对手一方的
+    /// 出战者同时把盘面记进各自英雄的交手历史。
     fn commit_bg_duo_boards(&mut self, ctx: &BgContext<'_>) {
         if !is_battlegrounds_duo(ctx.game_type) {
             return;
         }
-        self.session.bg_duo_combat_boards.clear();
         if let Some(mine) = self.session.my_combat_board.clone() {
             self.session
                 .bg_duo_combat_boards
                 .insert(ctx.my_player_id, mine);
         }
-        let opp_pid = self.session.bg_opp_pid();
-        // 设计取舍（有测试锁定）：已知四人组中存活但未观测到随从的玩家按「真空盘」落盘，
-        // 保证队伍关系齐全时双打模拟总能运行；代价是日志漏盘会把缺数据当空场。
-        let mut known: Vec<i64> = self.session.bg_duo_observed_pids.iter().copied().collect();
-        for pid in [
-            ctx.my_player_id,
-            self.session.bg_teammate_of(ctx.my_player_id),
-            opp_pid,
-            self.session.bg_teammate_of(opp_pid),
-        ] {
-            if pid > 0 && !known.contains(&pid) {
-                known.push(pid);
-            }
-        }
         let turn = self.commit_turn(ctx);
-        for player_id in known {
+        let fighters: Vec<i64> = self.session.bg_duo_board_buf.keys().copied().collect();
+        let my_mate = self.session.bg_teammate_of(ctx.my_player_id);
+        for player_id in fighters {
             if player_id == ctx.my_player_id {
                 continue;
             }
             let cards = self.bg_duo_board_cards(player_id);
-            self.session
-                .bg_duo_combat_boards
-                .insert(player_id, BgBoardSnap { turn, cards });
+            self.session.bg_duo_combat_boards.insert(
+                player_id,
+                BgBoardSnap {
+                    turn,
+                    cards: cards.clone(),
+                },
+            );
+            if player_id == my_mate || player_id == self.session.bg_last_combat_opp_pid {
+                continue;
+            }
+            if let Some(eid) = self.session.bg_player_hero.get(&player_id).copied() {
+                if let Some(hero) = self.session.heroes_bg.get_mut(&eid) {
+                    hero.last_board = Some(cards.clone());
+                    append_boards_history(hero.boards.get_or_insert_with(Vec::new), turn, cards);
+                }
+            }
         }
     }
 
@@ -1936,9 +2290,6 @@ impl BgOps {
             return;
         }
         if ctx.turn > HERO_PICK_MAX_TURN || card_id.is_empty() {
-            return;
-        }
-        if self.is_bg_bob_controller(*controller) {
             return;
         }
         self.session
@@ -2098,8 +2449,10 @@ impl BgOps {
             if hero.hero_card_id.is_empty() {
                 continue;
             }
-            // 过滤酒馆老板 Bob（常见 id）；仍保留其它 TB_BaconShop 英雄
-            if hero.hero_card_id == "TB_BaconShop_HERO_PH" || hero.hero_card_id == "TB_BaconShopBob"
+            // 过滤不是大厅玩家的英雄：Bob（含皮肤）、占位英雄、克尔苏加德（B3-01 / B3-02）
+            if is_bob_hero_card(&hero.hero_card_id)
+                || is_bg_hero_placeholder(&hero.hero_card_id)
+                || is_bg_ghost_hero(&hero.hero_card_id)
             {
                 continue;
             }
@@ -2469,7 +2822,8 @@ mod tests {
         my_hand: IndexMap<i64, String>,
         player_names: IndexMap<i64, String>,
         empty_i64: IndexMap<i64, i64>,
-        empty_str: IndexMap<i64, String>,
+        ench_parent: IndexMap<i64, i64>,
+        ench_cards: IndexMap<i64, String>,
         game_type: String,
         turn: i64,
     }
@@ -2484,8 +2838,8 @@ mod tests {
                 in_game: true,
                 my_hand: &self.my_hand,
                 player_names: &self.player_names,
-                ench_parent: &self.empty_i64,
-                ench_cards: &self.empty_str,
+                ench_parent: &self.ench_parent,
+                ench_cards: &self.ench_cards,
                 script_data_num1: &self.empty_i64,
                 script_data_num2: &self.empty_i64,
                 catchup: false,
@@ -2553,20 +2907,22 @@ mod tests {
         }
     }
 
-    /// B1：只记我方占用（对手每场战斗都是新建实体，计进去只会越打越离谱）。
+    /// B1：只记我方占用。B3-01：商店阶段酒馆座位上的随从是 Bob 的商店，不开盘面收集。
     #[test]
     fn pool_holding_counts_my_side_only() {
         let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn_at(1, 1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
-        // 对手的同名随从不计（它同时会开一轮盘面收集，这是 TS 的既有行为）
-        h.feed(&db, &zone(51, "BG_A", 2, "CREATED", "PLAY"));
+        // 酒馆座位（9）的同名随从不计
+        h.feed(&db, &zone(51, "BG_A", SEAT, "CREATED", "PLAY"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
         assert!(
-            h.ops.session().bg_board_collecting,
-            "对手随从进场即开始收集"
+            !h.ops.session().bg_board_collecting,
+            "商店阶段的座位随从不是对手阵容"
         );
+        assert!(h.ops.session().bg_shop.contains_key(&51), "而是商店");
     }
 
     /// B1：卖出 / 回手自动回补——日志里并没有「卖出」这个事件，靠的就是离场释放。
@@ -2593,22 +2949,27 @@ mod tests {
         );
     }
 
-    /// 战斗窗口内的离场是过程态，不释放份额（否则「余 n」会在每场战斗里来回跳）。
+    /// B3-04：战斗阶段整段不记账（离场不释放、新进 PLAY 不计），回到商店按场上 + 手牌重算。
     #[test]
     fn combat_window_does_not_refund_pool_holding() {
         let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn_at(1, 1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
-        h.ops.session_mut().bg_in_combat = true;
+        h.feed(&db, &turn_at(2, SEAT));
+        assert!(h.ops.session().bg_in_combat, "偶数回合是战斗");
         h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
         assert_eq!(
             h.ops.session().bg_pool_seen.get("BG_A"),
             Some(&1),
             "战斗中阵亡不回补"
         );
-        h.ops.session_mut().bg_in_combat = false;
-        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
-        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), None);
+        h.feed(&db, &turn_at(3, 1));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            None,
+            "回到商店按场上重算：它已不在场"
+        );
     }
 
     /// 按可用部落过滤 + Duo 的「余 n」不可信标记。
@@ -2751,14 +3112,14 @@ mod tests {
         );
     }
 
-    /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记。
+    /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记（B3-01：按大厅 PLAYER_ID）。
     #[test]
     fn next_opponent_flag_is_refreshed_for_all_heroes() {
         let db = FakeDb::default();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "HEALTH", 40));
-        h.feed(&db, &tag(11, 2, "TB_BaconShop_HERO_02", "HEALTH", 40));
-        h.feed(&db, &tag(12, 3, "TB_BaconShop_HERO_03", "HEALTH", 40));
+        lobby_hero(&mut h, &db, 11, "TB_BaconShop_HERO_02", 2);
+        lobby_hero(&mut h, &db, 12, "TB_BaconShop_HERO_03", 3);
         h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 3));
         let flagged: Vec<i64> = h
             .ops
@@ -2794,70 +3155,99 @@ mod tests {
         assert!(h.ops.session().heroes_bg.is_empty());
     }
 
-    fn turn(current_player_id: i64) -> PowerEvent {
+    /// 酒馆座位的 playerId（真实日志里 PlayerID 10 / 11 / 13 之类，这里取 9）。
+    const SEAT: i64 = 9;
+
+    /// GameEntity `TURN` 事件：奇数商店、偶数战斗（B3-03）。
+    fn turn_at(turn: i64, current_player_id: i64) -> PowerEvent {
         PowerEvent::Turn {
-            turn: 0,
+            turn,
             current_player_id,
         }
     }
 
+    /// 酒馆座位 SETASIDE 里的排行榜英雄：`PLAYER_ID` 先到，再带 HEALTH（真实日志的块内顺序）。
+    fn lobby_hero(h: &mut Harness, db: &dyn CardsDb, eid: i64, card: &str, pid: i64) {
+        let mut id_tag = tag(eid, SEAT, card, "PLAYER_ID", pid);
+        if let PowerEvent::EntityTag {
+            card_type, zone, ..
+        } = &mut id_tag
+        {
+            *card_type = Some("HERO".to_string());
+            *zone = Some("SETASIDE".to_string());
+        }
+        h.feed(db, &id_tag);
+        let mut hp = tag(eid, SEAT, card, "HEALTH", 40);
+        if let PowerEvent::EntityTag {
+            card_type, zone, ..
+        } = &mut hp
+        {
+            *card_type = Some("HERO".to_string());
+            *zone = Some("SETASIDE".to_string());
+        }
+        h.feed(db, &hp);
+    }
+
+    /// 真实日志的攻击块恒 `Target=0`：解析器只给攻击者（B3-03）。
     fn attack() -> PowerEvent {
         PowerEvent::Attack {
             attacker_controller: 1,
             attacker_is_hero: false,
-            target_controller: 2,
+            target_controller: 0,
             target_is_hero: false,
             target_has_divine_shield: None,
         }
     }
 
-    /// 一轮「商店 → 战斗 → 商店」：返回时已回到我方回合（商店阶段）。
-    fn run_one_combat(h: &mut Harness, db: &dyn CardsDb) {
-        h.feed(db, &turn(2)); // 我方回合结束 → 战斗
-        h.feed(db, &attack()); // 首攻冻结盘面
-        h.feed(db, &turn(1)); // 我方回合开始 → 商店
+    /// 一轮「商店 → 战斗 → 商店」的真实形态（B3-04）：开战时把我方场上随从复制到 SETASIDE，
+    /// 原实体上场战斗、战后移出对局，副本在下个商店回合之前进 PLAY 成为真身。
+    /// `board` 是开战时我方场上的 `(原实体, 副本实体, cardId)`。返回时已回到商店阶段。
+    fn run_one_combat(h: &mut Harness, db: &dyn CardsDb, turn: i64, board: &[(i64, i64, &str)]) {
+        h.feed(db, &turn_at(turn, SEAT));
+        for (_, copy, card) in board {
+            h.feed(db, &zone(*copy, card, 1, "CREATED", "SETASIDE"));
+        }
+        h.feed(db, &attack());
+        for (orig, _, card) in board {
+            h.feed(db, &zone(*orig, card, 1, "PLAY", "REMOVEDFROMGAME"));
+        }
+        for (_, copy, card) in board {
+            h.feed(db, &zone(*copy, card, 1, "SETASIDE", "PLAY"));
+        }
+        h.feed(db, &turn_at(turn + 1, 1));
     }
 
-    /// CR-14：首攻置位的 `bg_board_frozen` 一直留到下个战斗，商店阶段卖出也被当成
-    /// 「战斗过程态」拦下 → 卖出不回补。释放守卫只看 `bg_in_combat`。
+    /// CR-14 / B3-04：战后商店阶段卖出（副本离场）必须回补。
     #[test]
     fn shop_phase_after_combat_refunds_sold_minion() {
         let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        h.feed(&db, &turn(1));
+        h.feed(&db, &turn_at(1, 1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
-        run_one_combat(&mut h, &db);
+        run_one_combat(&mut h, &db, 2, &[(50, 90, "BG_A")]);
         assert!(!h.ops.session().bg_in_combat, "回到商店即出战斗");
-        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
+        h.feed(&db, &zone(90, "BG_A", 1, "PLAY", "SETASIDE"));
         assert_eq!(
             h.ops.session().bg_pool_seen.get("BG_A"),
             None,
-            "战后商店阶段卖出必须回补"
+            "战后商店阶段卖出副本必须回补"
         );
     }
 
-    /// CR-14：战后商店阶段三连——3 张普通离场 −3、金卡入手 +3，净 3 份（余 12，不是 9）。
+    /// CR-14 / B3-04：战后商店阶段三连——两张副本 + 新买一张离场 −3、金卡入手 +3，净 3 份（余 12）。
     #[test]
     fn triple_in_shop_after_combat_holds_three_copies() {
         let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        h.feed(&db, &turn(1));
+        h.feed(&db, &turn_at(1, 1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         h.feed(&db, &zone(51, "BG_A", 1, "HAND", "PLAY"));
-        run_one_combat(&mut h, &db);
+        run_one_combat(&mut h, &db, 2, &[(50, 90, "BG_A"), (51, 91, "BG_A")]);
         h.feed(&db, &zone(52, "BG_A", 1, "SETASIDE", "HAND"));
-        for eid in [50, 51, 52] {
-            h.feed(
-                &db,
-                &zone(
-                    eid,
-                    "BG_A",
-                    1,
-                    if eid == 52 { "HAND" } else { "PLAY" },
-                    "SETASIDE",
-                ),
-            );
-        }
+        h.feed(&db, &zone(90, "BG_A", 1, "PLAY", "SETASIDE"));
+        h.feed(&db, &zone(91, "BG_A", 1, "PLAY", "SETASIDE"));
+        h.feed(&db, &zone(52, "BG_A", 1, "HAND", "SETASIDE"));
         h.feed(&db, &zone(60, "BG_A_G", 1, "SETASIDE", "HAND"));
         assert_eq!(
             h.ops.session().bg_pool_seen.get("BG_A"),
@@ -2867,28 +3257,39 @@ mod tests {
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(12));
     }
 
-    /// CR-14：战斗窗口内我方新进 PLAY 的实体是战斗克隆 / 召唤物，不新增占用；
-    /// 战斗中阵亡的原占用照旧不释放。
+    /// B3-04（CR-14 修错）：真实战斗流程里占用跟着副本走。139963 的小鬼 268 → 455 → 705：
+    /// 开战复制、原实体战后移出对局、副本进 PLAY；战斗中的召唤物不计。回到商店后卖出副本要回补，
+    /// 以前占用挂在已经消失的原实体上，卖出副本不回补。
     #[test]
     fn combat_clones_do_not_add_holding() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db =
+            FakeDb::default()
+                .with("BG_A", "MINION", 0, Some(1))
+                .with("BG_T", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        h.feed(&db, &turn(1));
-        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
-        h.feed(&db, &turn(2));
-        assert!(h.ops.session().bg_in_combat, "我方回合结束即进战斗");
-        h.feed(&db, &zone(90, "BG_A", 1, "SETASIDE", "PLAY"));
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &zone(268, "BG_A", 1, "HAND", "PLAY"));
+        h.feed(&db, &turn_at(2, SEAT));
+        h.feed(&db, &zone(455, "BG_A", 1, "CREATED", "SETASIDE"));
         h.feed(&db, &attack());
-        h.feed(&db, &zone(91, "BG_A", 1, "SETASIDE", "PLAY"));
-        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "GRAVEYARD"));
-        h.feed(&db, &zone(90, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        // 战斗中的召唤物进出 PLAY
+        h.feed(&db, &zone(730, "BG_T", 1, "CREATED", "PLAY"));
+        h.feed(&db, &zone(268, "BG_A", 1, "PLAY", "GRAVEYARD"));
+        h.feed(&db, &zone(730, "BG_T", 1, "PLAY", "REMOVEDFROMGAME"));
+        h.feed(&db, &zone(268, "BG_A", 1, "GRAVEYARD", "REMOVEDFROMGAME"));
+        h.feed(&db, &zone(455, "BG_A", 1, "SETASIDE", "PLAY"));
+        assert_eq!(h.ops.session().bg_pool_seen.get("BG_T"), None, "召唤物不计");
+        h.feed(&db, &turn_at(3, 1));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
-        h.feed(&db, &turn(1));
-        h.feed(&db, &zone(91, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert!(
+            h.ops.session().bg_pool_held.contains_key(&455),
+            "占用挂在副本上"
+        );
+        h.feed(&db, &zone(455, "BG_A", 1, "PLAY", "SETASIDE"));
         assert_eq!(
             h.ops.session().bg_pool_seen.get("BG_A"),
-            Some(&1),
-            "克隆从未计入，战后离场也不该扣回"
+            None,
+            "卖出副本回补"
         );
     }
 
@@ -3114,6 +3515,511 @@ mod tests {
             1,
             "占位只有一份，迁移后不留孤儿条目"
         );
+    }
+
+    fn player_tag(controller: i64, tag_name: &str, value: i64) -> PowerEvent {
+        let mut ev = tag(controller + 100, controller, "", tag_name, value);
+        if let PowerEvent::EntityTag {
+            card_type, zone, ..
+        } = &mut ev
+        {
+            *card_type = Some("PLAYER".to_string());
+            *zone = Some("PLAY".to_string());
+        }
+        ev
+    }
+
+    /// B3-01：酒馆座位下没有 `PLAYER_ID` 的英雄（Bob 皮肤、战斗副本、克尔苏加德）不是大厅玩家；
+    /// 带同一 `PLAYER_ID` 的副本不另起一行；名次挂在排行榜实体上，不按控制者。
+    #[test]
+    fn seat_heroes_are_keyed_by_lobby_player_id() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &hero_zone(58, "TB_BaconShopBob_SKIN_A", SEAT, "CREATED", "PLAY"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(57, "TB_BaconShop_HERO_KelThuzad", 1, "CREATED", "SETASIDE"),
+        );
+        lobby_hero(&mut h, &db, 201, "BG22_HERO_201", 4);
+        let mut place = tag(201, SEAT, "BG22_HERO_201", "PLAYER_LEADERBOARD_PLACE", 6);
+        if let PowerEvent::EntityTag {
+            card_type, zone, ..
+        } = &mut place
+        {
+            *card_type = Some("HERO".to_string());
+            *zone = Some("SETASIDE".to_string());
+        }
+        h.feed(&db, &place);
+        // 第一场战斗：座位 PLAY 里新建对手英雄副本（2022 年的副本不带 PLAYER_ID），Bob 移到 SETASIDE
+        h.feed(
+            &db,
+            &hero_zone(453, "BG22_HERO_201", SEAT, "CREATED", "PLAY"),
+        );
+        let mut copy_damage = hero_tag(453, "BG22_HERO_201", "DAMAGE", 2, "PLAY");
+        if let PowerEvent::EntityTag { controller, .. } = &mut copy_damage {
+            *controller = SEAT;
+        }
+        h.feed(&db, &copy_damage);
+        // Duo 的预建副本带同一个 PLAYER_ID
+        lobby_hero(&mut h, &db, 471, "BG22_HERO_201", 4);
+        assert_eq!(h.ops.session().bg_seat_pid, SEAT, "Bob 的控制者即酒馆座位");
+        let rows: Vec<(i64, &str, Option<i64>)> = h
+            .ops
+            .session()
+            .heroes_bg
+            .values()
+            .map(|x| (x.player_id, x.hero_card_id.as_str(), x.place))
+            .collect();
+        assert_eq!(rows, vec![(4, "BG22_HERO_201", Some(6))]);
+        assert_eq!(
+            h.ops.session().heroes_bg[&201].damage,
+            0,
+            "副本的伤害不写到排行榜实体（它有自己的 DAMAGE）"
+        );
+    }
+
+    /// B3-03：招募阶段的攻击（Fishbait 等）不算开战，不冻结任何东西。
+    #[test]
+    fn recruit_phase_attack_does_not_start_combat() {
+        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        h.feed(&db, &attack());
+        assert!(!h.ops.session().bg_in_combat);
+        assert!(!h.ops.session().bg_board_frozen);
+        h.feed(&db, &zone(50, "BG_A", 1, "PLAY", "SETASIDE"));
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            None,
+            "商店阶段卖出照常回补"
+        );
+    }
+
+    /// B3-01 / B3-03：战斗阶段酒馆座位上新建的随从归本场交手对手（大厅 id），首攻冻结。
+    #[test]
+    fn combat_seat_minions_belong_to_next_opponent() {
+        let db =
+            FakeDb::default()
+                .with("BG_A", "MINION", 1, Some(1))
+                .with("BG_B", "MINION", 2, Some(2));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_76", 8);
+        h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 8));
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &zone(60, "BG_B", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &turn_at(2, SEAT));
+        h.feed(&db, &zone(701, "BG_A", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &attack());
+        h.feed(&db, &zone(701, "BG_A", SEAT, "PLAY", "GRAVEYARD"));
+        h.feed(&db, &zone(702, "BG_B", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &turn_at(3, 1));
+        let hero = &h.ops.session().heroes_bg[&143];
+        let board: Vec<&str> = hero
+            .last_board
+            .as_ref()
+            .expect("交手阵容")
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect();
+        assert_eq!(board, vec!["BG_A"], "开战时的阵容，首攻后阵亡 / 召唤不改");
+        assert_eq!(h.ops.session().bg_last_combat_opp_pid, 8);
+    }
+
+    /// B3-05：真实 Duo 的队伍关系来自本地 Player 实体的 `BACON_DUO_TEAMMATE_PLAYER_ID` /
+    /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` 与英雄上的 `BACON_DUO_TEAM_ID`；`TEAM_ID` 恒等于 PlayerID。
+    /// 队友在我方座位出战（我方座位的 `BACON_CURRENT_COMBAT_PLAYER_ID` = 队友）时上场的是队友的阵容；
+    /// 对手座位上接力上场的对手队友阵容另存。
+    #[test]
+    fn duo_teammates_and_relay_boards_follow_bacon_tags() {
+        let db = FakeDb::default()
+            .with("BG_A", "MINION", 1, Some(1))
+            .with("BG_M", "MINION", 1, Some(1))
+            .with("BG_O", "MINION", 1, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: 1,
+                team_id: 1,
+            },
+        );
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: SEAT,
+                team_id: SEAT,
+            },
+        );
+        h.feed(&db, &player_tag(1, "BACON_DUO_TEAMMATE_PLAYER_ID", 3));
+        lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_45", 3);
+        lobby_hero(&mut h, &db, 158, "TB_BaconShop_HERO_64", 6);
+        lobby_hero(&mut h, &db, 97, "TB_BaconShop_HERO_94", 5);
+        h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 6));
+        h.feed(&db, &player_tag(1, "NEXT_OPPONENT_TEAMMATE_PLAYER_ID", 5));
+        assert_eq!(h.ops.session().bg_teammate_of(1), 3);
+        assert_eq!(h.ops.session().bg_teammate_of(6), 5);
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        h.feed(&db, &turn_at(2, SEAT));
+        // 本场由队友 3 对阵对手 6 开打
+        h.feed(&db, &player_tag(1, "BACON_CURRENT_COMBAT_PLAYER_ID", 3));
+        h.feed(&db, &player_tag(SEAT, "BACON_CURRENT_COMBAT_PLAYER_ID", 6));
+        h.feed(&db, &zone(80, "BG_M", 1, "CREATED", "PLAY"));
+        h.feed(&db, &zone(81, "BG_O", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &attack());
+        // 对手 6 阵亡，队友 5 接力上场
+        h.feed(&db, &player_tag(SEAT, "BACON_CURRENT_COMBAT_PLAYER_ID", 5));
+        h.feed(&db, &zone(82, "BG_A", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &attack());
+        h.feed(&db, &zone(80, "BG_M", 1, "PLAY", "REMOVEDFROMGAME"));
+        h.feed(&db, &turn_at(3, 1));
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let duo = vm.duo_boards.expect("Duo 盘面");
+        let ids = |b: &Option<BgDuoBoardVM>| -> Vec<String> {
+            b.as_ref()
+                .map(|x| x.board.cards.iter().map(|c| c.card_id.clone()).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(ids(&duo.my_teammate), vec!["BG_M"], "队友在我方座位的阵容");
+        assert_eq!(ids(&duo.opp_teammate), vec!["BG_A"], "对手队友接力的阵容");
+        let opp: Vec<&str> = h.ops.session().heroes_bg[&158]
+            .last_board
+            .as_ref()
+            .expect("主对手阵容")
+            .iter()
+            .map(|c| c.card_id.as_str())
+            .collect();
+        assert_eq!(opp, vec!["BG_O"]);
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_M"),
+            None,
+            "队友的随从不占我方的池份"
+        );
+        assert_eq!(
+            h.ops.session().bg_pool_seen.get("BG_A"),
+            Some(&1),
+            "只有我方场上那张，对手队友的同名随从不计"
+        );
+    }
+
+    fn hand_zone(h: &mut Harness, db: &dyn CardsDb, eid: i64, card: &str, card_type: &str) {
+        let mut ev = zone(eid, card, 1, "SETASIDE", "HAND");
+        if let PowerEvent::Zone { card_type: ct, .. } = &mut ev {
+            *ct = Some(card_type.to_string());
+        }
+        h.cs.my_hand.insert(eid, card.to_string());
+        h.feed(db, &ev);
+    }
+
+    fn triples(h: &Harness, db: &dyn CardsDb) -> Vec<String> {
+        h.ops
+            .bg_vm(&h.cs.ctx(db))
+            .and_then(|vm| vm.triples_near)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.card_id)
+            .collect()
+    }
+
+    /// 「差一张三连」：场 + 手恰好 2 只同 cardId 的非金随从；3 只、金色（`_G` 或 PREMIUM）、
+    /// 酒馆法术都不提示；英雄伙伴 `_Buddy` 是随从。战斗阶段冻结在开战前的快照
+    /// （退役的 battlegrounds-763767a17dc7 / 876ac892bc98 / d283ce71a16b / 9b08743e724f /
+    /// 81f7e79d4df0 / 45cd7f6087fa / 46a45561514d / 7ed89ef8fa3e 的真实形态改写，B3-18）。
+    #[test]
+    fn triples_near_counts_board_and_hand_and_freezes_in_combat() {
+        let db = FakeDb::default()
+            .with("BG_A", "MINION", 1, Some(1))
+            .with("BG_B", "MINION", 1, Some(1))
+            .with("TB_BaconShop_HERO_33_Buddy", "MINION", 2, Some(2))
+            .with("BG_SPELL", "BATTLEGROUND_SPELL", 1, None);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
+        hand_zone(&mut h, &db, 51, "BG_A", "MINION");
+        h.feed(
+            &db,
+            &zone(52, "TB_BaconShop_HERO_33_Buddy", 1, "HAND", "PLAY"),
+        );
+        hand_zone(&mut h, &db, 53, "TB_BaconShop_HERO_33_Buddy", "MINION");
+        hand_zone(&mut h, &db, 54, "BG_SPELL", "BATTLEGROUND_SPELL");
+        hand_zone(&mut h, &db, 55, "BG_SPELL", "BATTLEGROUND_SPELL");
+        let mut golden = zone(56, "BG_B", 1, "HAND", "PLAY");
+        if let PowerEvent::Zone { premium, .. } = &mut golden {
+            *premium = 1;
+        }
+        h.feed(&db, &golden);
+        h.feed(&db, &zone(57, "BG_B", 1, "HAND", "PLAY"));
+        let mut near = triples(&h, &db);
+        near.sort();
+        assert_eq!(near, vec!["BG_A", "TB_BaconShop_HERO_33_Buddy"]);
+        // 开战：冻结；战斗中场上多出同名召唤物不改提示
+        h.feed(&db, &turn_at(2, SEAT));
+        h.feed(&db, &zone(58, "BG_A", 1, "CREATED", "PLAY"));
+        let mut frozen = triples(&h, &db);
+        frozen.sort();
+        assert_eq!(frozen, near, "战斗中冻结");
+        h.feed(&db, &zone(58, "BG_A", 1, "PLAY", "REMOVEDFROMGAME"));
+        h.feed(&db, &turn_at(3, 1));
+        h.feed(&db, &zone(59, "BG_A", 1, "HAND", "PLAY"));
+        assert!(
+            !triples(&h, &db).contains(&"BG_A".to_string()),
+            "回到商店重算：3 只不再提示"
+        );
+    }
+
+    /// 交手阵容卡的战斗属性：攻 / 血（扣伤害）/ 关键词 / 超级风怒连带风怒、关闭时无独立风怒则一并清掉；
+    /// 附魔 cardId 随快照走（退役的 battlegrounds-ec8e669b3fb2、bgSimCapture-24a8daeef934 /
+    /// 6c89dab80955、bgEnchant-41fbca1d62ac、bgReviewFixes-c4fef0827cb5 的真实形态改写）。
+    #[test]
+    fn opponent_board_cards_carry_combat_state_and_enchants() {
+        let db = FakeDb::default().with("BG_A", "MINION", 3, Some(3));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_76", 8);
+        h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 8));
+        h.feed(&db, &turn_at(1, 1));
+        h.feed(&db, &turn_at(2, SEAT));
+        for (name, value) in [
+            ("ATK", 5),
+            ("HEALTH", 6),
+            ("DAMAGE", 2),
+            ("TAUNT", 1),
+            ("MEGA_WINDFURY", 1),
+        ] {
+            h.feed(&db, &tag(701, SEAT, "BG_A", name, value));
+        }
+        h.cs.ench_parent.insert(900, 701);
+        h.cs.ench_cards.insert(900, "BG_A_e".to_string());
+        h.feed(&db, &tag(900, SEAT, "BG_A_e", "ATTACHED", 701));
+        h.feed(&db, &zone(701, "BG_A", SEAT, "CREATED", "PLAY"));
+        h.feed(&db, &tag(701, SEAT, "BG_A", "MEGA_WINDFURY", 0));
+        h.feed(&db, &attack());
+        let card = h.ops.session().heroes_bg[&143]
+            .last_board
+            .as_ref()
+            .expect("交手阵容")[0]
+            .clone();
+        assert_eq!(card.atk, Some(5));
+        assert_eq!(card.health, Some(4), "生命扣掉伤害");
+        assert_eq!(card.taunt, Some(true));
+        assert_eq!(card.mega_windfury, None, "超级风怒已关");
+        assert_eq!(card.windfury, None, "没有独立风怒时一并清掉");
+        assert_eq!(card.tech_level, Some(3), "酒馆等级取卡库");
+        assert_eq!(card.enchant_card_ids, Some(vec!["BG_A_e".to_string()]));
+    }
+
+    /// 交手历史：按 ZONE_POSITION 保留左右顺序；同一回合覆盖；最多 6 条（退役的 bgBoards-* 改写）。
+    #[test]
+    fn opponent_board_history_keeps_order_and_caps() {
+        let db =
+            FakeDb::default()
+                .with("BG_A", "MINION", 1, Some(1))
+                .with("BG_B", "MINION", 1, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_76", 8);
+        h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 8));
+        let mut eid = 1000;
+        for round in 0..7 {
+            let combat = 2 * round + 2;
+            h.feed(&db, &turn_at(combat - 1, 1));
+            h.feed(&db, &turn_at(combat, SEAT));
+            // 右边的先建：BG_B 在 1 号位、BG_A 在 2 号位
+            h.feed(&db, &tag(eid, SEAT, "BG_A", "ZONE_POSITION", 2));
+            h.feed(&db, &zone(eid, "BG_A", SEAT, "CREATED", "PLAY"));
+            h.feed(&db, &tag(eid + 1, SEAT, "BG_B", "ZONE_POSITION", 1));
+            h.feed(&db, &zone(eid + 1, "BG_B", SEAT, "CREATED", "PLAY"));
+            h.feed(&db, &attack());
+            eid += 2;
+        }
+        h.feed(&db, &turn_at(15, 1));
+        let boards = h.ops.session().heroes_bg[&143]
+            .boards
+            .clone()
+            .expect("交手历史");
+        assert_eq!(boards.len(), BG_BOARDS_MAX, "最多 6 条");
+        assert_eq!(boards[0].turn, 4, "最旧的一条被挤掉");
+        let order: Vec<&str> = boards[5].cards.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(order, vec!["BG_B", "BG_A"], "按站位");
+    }
+
+    /// 英雄技能 / 任务奖励按大厅 playerId 归属：我方的挂我方；对手座位在战斗中亮出的挂本场对手；
+    /// 离场清理（退役的 bgSimExtras-f728425ca084 改写，B3-01）。
+    #[test]
+    fn hero_power_and_quest_reward_are_owned_by_lobby_player() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &hero_zone(93, "TB_BaconShop_HERO_49", 1, "HAND", "PLAY"),
+        );
+        lobby_hero(&mut h, &db, 143, "TB_BaconShop_HERO_76", 8);
+        h.feed(&db, &tag(14, 1, "", "NEXT_OPPONENT_PLAYER_ID", 8));
+        let typed = |eid: i64, card: &str, controller: i64, t: &str, from: &str, to: &str| {
+            let mut ev = zone(eid, card, controller, from, to);
+            if let PowerEvent::Zone { card_type, .. } = &mut ev {
+                *card_type = Some(t.to_string());
+            }
+            ev
+        };
+        h.feed(
+            &db,
+            &typed(
+                148,
+                "TB_BaconShop_HP_054",
+                1,
+                "HERO_POWER",
+                "CREATED",
+                "PLAY",
+            ),
+        );
+        h.feed(
+            &db,
+            &typed(
+                149,
+                "BG24_Reward_1",
+                1,
+                "BATTLEGROUND_QUEST_REWARD",
+                "CREATED",
+                "PLAY",
+            ),
+        );
+        h.feed(&db, &turn_at(1, 1));
+        // 商店阶段 Bob 的技能不属于任何人
+        h.feed(
+            &db,
+            &typed(
+                60,
+                "TB_BaconShop_HP_Bob",
+                SEAT,
+                "HERO_POWER",
+                "CREATED",
+                "PLAY",
+            ),
+        );
+        h.feed(&db, &turn_at(2, SEAT));
+        h.feed(
+            &db,
+            &typed(454, "BG22_HERO_201p", SEAT, "HERO_POWER", "CREATED", "PLAY"),
+        );
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        let hp_of = |card: &str| {
+            vm.heroes
+                .iter()
+                .find(|x| x.hero_card_id == card)
+                .and_then(|x| x.hero_power_card_id.clone())
+        };
+        assert_eq!(
+            hp_of("TB_BaconShop_HERO_49").as_deref(),
+            Some("TB_BaconShop_HP_054")
+        );
+        assert_eq!(
+            hp_of("TB_BaconShop_HERO_76").as_deref(),
+            Some("BG22_HERO_201p")
+        );
+        let mine = vm
+            .heroes
+            .iter()
+            .find(|x| x.is_mine == Some(true))
+            .expect("我方");
+        assert_eq!(mine.quest_rewards, Some(vec!["BG24_Reward_1".to_string()]));
+        h.feed(
+            &db,
+            &typed(
+                149,
+                "BG24_Reward_1",
+                1,
+                "BATTLEGROUND_QUEST_REWARD",
+                "PLAY",
+                "GRAVEYARD",
+            ),
+        );
+        h.feed(
+            &db,
+            &typed(
+                454,
+                "BG22_HERO_201p",
+                SEAT,
+                "HERO_POWER",
+                "PLAY",
+                "REMOVEDFROMGAME",
+            ),
+        );
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert!(
+            vm.heroes.iter().all(|x| x.quest_rewards.is_none()),
+            "离场清理"
+        );
+        assert_eq!(
+            vm.heroes
+                .iter()
+                .find(|x| x.hero_card_id == "TB_BaconShop_HERO_76")
+                .and_then(|x| x.hero_power_card_id.clone()),
+            None
+        );
+    }
+
+    /// 等级升高记 tierUps（按回合）；排行榜实体上的 `PLAYER_TECH_LEVEL` 按大厅 id 归属
+    /// （退役的 battlegrounds-12eebd49f4a9 改写）。
+    #[test]
+    fn tier_ups_are_recorded_on_lobby_heroes() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        lobby_hero(&mut h, &db, 201, "BG22_HERO_201", 4);
+        let tier = |value: i64| {
+            let mut ev = tag(201, SEAT, "BG22_HERO_201", "PLAYER_TECH_LEVEL", value);
+            if let PowerEvent::EntityTag {
+                card_type, zone, ..
+            } = &mut ev
+            {
+                *card_type = Some("HERO".to_string());
+                *zone = Some("SETASIDE".to_string());
+            }
+            ev
+        };
+        h.cs.turn = 1;
+        h.feed(&db, &tier(1));
+        h.cs.turn = 5;
+        h.feed(&db, &tier(2));
+        h.cs.turn = 9;
+        h.feed(&db, &tier(3));
+        let hero = &h.ops.session().heroes_bg[&201];
+        assert_eq!(hero.tech_level, Some(3));
+        let ups: Vec<(i64, i64)> = hero
+            .tier_ups
+            .iter()
+            .flatten()
+            .map(|t| (t.tier, t.turn))
+            .collect();
+        assert_eq!(ups, vec![(2, 5), (3, 9)]);
+    }
+
+    /// 金币 / 血宝石取本地玩家的 PlayerTag（退役的 battlegrounds-76dd50cc4846 改写）。
+    #[test]
+    fn gold_and_blood_gems_follow_local_player_tags() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        for (pid, tag_name, value) in [
+            (1, "RESOURCES", 7),
+            (SEAT, "RESOURCES", 10),
+            (1, "BACON_BLOODGEMBUFFATKVALUE", 2),
+            (1, "BACON_BLOODGEMBUFFHEALTHVALUE", 3),
+        ] {
+            h.feed(
+                &db,
+                &PowerEvent::PlayerTag {
+                    player_id: pid,
+                    tag: tag_name.to_string(),
+                    value,
+                },
+            );
+        }
+        let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
+        assert_eq!(vm.gold, Some(7));
+        assert_eq!(vm.blood_gem_atk, Some(2));
+        assert_eq!(vm.blood_gem_health, Some(3));
     }
 
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，

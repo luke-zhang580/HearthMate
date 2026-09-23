@@ -117,8 +117,9 @@ fn blessed_value(expected: &Value, actual: &Value) -> Value {
     out
 }
 
-/// 导出时的 case 数；扫描面塌了要红（§9.1：零匹配不算通过）。
-const EXPECTED_CASES: usize = 427;
+/// power case 数；扫描面塌了要红（§9.1：零匹配不算通过）。导出时 421，B3-18 加 6 个真实战棋 case、
+/// 退役 89 个合成战棋 case（见 fixtures/golden/README.md）。
+const EXPECTED_CASES: usize = 338;
 
 /// 一个 case 的元信息（`meta.json` 里本测试用到的那些键）。
 #[derive(Debug)]

@@ -14,9 +14,11 @@
 //!
 //! 检查点用**原始行号**（1 起，按 `\n` 切，含空行）——与日志文本、`gt.py` 的输出同一口径。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use hm_core::bg::BgSession;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
@@ -131,6 +133,54 @@ impl Replay {
     }
 }
 
+/// 喂完整份日志后的状态。整局日志在 debug 构建下重放要十几秒，同一份只重放一次、各测试共用。
+struct Finished {
+    game: GameVM,
+    bg: BgVM,
+    pool: BgPoolVM,
+    session: BgSession,
+    records: Vec<MatchRecord>,
+}
+
+impl Finished {
+    fn game(&self) -> GameVM {
+        self.game.clone()
+    }
+    fn bg(&self) -> BgVM {
+        self.bg.clone()
+    }
+    fn pool(&self) -> BgPoolVM {
+        self.pool.clone()
+    }
+    fn records(&self) -> Vec<MatchRecord> {
+        self.records.clone()
+    }
+}
+
+/// 按 case 缓存的整份重放（不同 case 可并行算，同一 case 只算一次）。
+fn finished(case: &str) -> Arc<Finished> {
+    type Slot = Arc<OnceLock<Arc<Finished>>>;
+    static CACHE: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
+    let slot: Slot = {
+        let mut map = CACHE
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .expect("缓存锁");
+        Arc::clone(map.entry(case.to_string()).or_default())
+    };
+    Arc::clone(slot.get_or_init(|| {
+        let mut r = Replay::open(case);
+        r.feed_through(usize::MAX);
+        Arc::new(Finished {
+            game: r.game(),
+            bg: r.bg(),
+            pool: r.pool(),
+            session: r.tracker.bg.clone(),
+            records: r.records(),
+        })
+    }))
+}
+
 /// 三份整局日志都只投出一条战绩，模式、本地玩家名与日志一致。
 #[test]
 fn real_logs_record_exactly_one_match() {
@@ -142,8 +192,7 @@ fn real_logs_record_exactly_one_match() {
         ("real-bg-36393", "GT_BATTLEGROUNDS", "BehEh#1355"),
         ("real-bg-duo-206605", "GT_BATTLEGROUNDS_DUO", "BehEh#1355"),
     ] {
-        let mut r = Replay::open(case);
-        r.feed_through(usize::MAX);
+        let r = finished(case);
         let recs = r.records();
         assert_eq!(recs.len(), 1, "{case}: 整局只该投出一条战绩");
         assert_eq!(recs[0].game_type.as_deref(), Some(game_type), "{case}");
@@ -159,8 +208,7 @@ fn game_turn_follows_game_entity_turn() {
     if !hm_golden::golden_available() {
         return;
     }
-    let mut r = Replay::open("real-bg-139963-shop");
-    r.feed_through(usize::MAX);
+    let r = finished("real-bg-139963-shop");
     assert_eq!(r.game().turn, 9);
     assert!(r.game().in_game);
     assert!(!r.pool().tiers.is_empty(), "战棋局随从池 VM 非空");
@@ -187,8 +235,7 @@ fn hero_picks_are_offered_while_placeholder_is_in_play() {
     if !hm_golden::golden_available() {
         return;
     }
-    let mut r = Replay::open("real-bg-139963-pick");
-    r.feed_through(usize::MAX);
+    let r = finished("real-bg-139963-pick");
     let picks: Vec<String> = r
         .bg()
         .hero_picks
@@ -226,8 +273,7 @@ fn chosen_hero_replaces_placeholder_everywhere() {
         ("real-bg-36393", "TB_BaconShop_HERO_38"),
         ("real-bg-duo-206605", "TB_BaconShop_HERO_15"),
     ] {
-        let mut r = Replay::open(case);
-        r.feed_through(usize::MAX);
+        let r = finished(case);
         assert_eq!(
             my_hero_ids(&r.bg()),
             vec![hero.to_string()],
@@ -249,8 +295,7 @@ fn chosen_hero_health_is_tracked_to_elimination() {
     if !hm_golden::golden_available() {
         return;
     }
-    let mut r = Replay::open("real-bg-36393");
-    r.feed_through(usize::MAX);
+    let r = finished("real-bg-36393");
     let bg = r.bg();
     let mine = bg
         .heroes
@@ -273,12 +318,10 @@ fn pool_holding_matches_board_in_shop_phase() {
     if !hm_golden::golden_available() {
         return;
     }
-    let mut r = Replay::open("real-bg-139963-shop");
-    r.feed_through(usize::MAX);
+    let r = finished("real-bg-139963-shop");
     // 2022 年的随从多数已不在随包卡库（2026）的池里，直接核对占用记账本身
     let mut seen: Vec<(String, i64)> = r
-        .tracker
-        .bg
+        .session
         .bg_pool_seen
         .iter()
         .map(|(k, v)| (k.clone(), *v))
@@ -351,4 +394,248 @@ fn dump_bg_session() {
         );
         println!("   game myTurn={} turn={}", r.game().my_turn, r.game().turn);
     }
+}
+
+fn pool_seen(r: &Replay) -> Vec<(String, i64)> {
+    let mut seen: Vec<(String, i64)> = r
+        .tracker
+        .bg
+        .bg_pool_seen
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    seen.sort();
+    seen
+}
+
+fn owned(list: &[(&str, i64)]) -> Vec<(String, i64)> {
+    let mut v: Vec<(String, i64)> = list.iter().map(|(k, n)| ((*k).to_string(), *n)).collect();
+    v.sort();
+    v
+}
+
+/// B3-01：英雄按大厅 `PLAYER_ID` 建档——整局只有 8 行，一人一行、英雄与日志一致
+/// （139963 的排行榜实体：1→BG20_HERO_301、2→BG22_HERO_305、3→TB_BaconShop_HERO_02、
+/// 4→BG22_HERO_201、5→我、6→TB_BaconShop_HERO_75、7→TB_BaconShop_HERO_16、8→TB_BaconShop_HERO_76），
+/// 名次取排行榜实体的最终 `PLAYER_LEADERBOARD_PLACE`。以前每场战斗的英雄副本各占一行、混进 Bob 皮肤
+/// 与克尔苏加德，共 17 行。
+#[test]
+fn lobby_heroes_one_row_per_player_id() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-139963");
+    let mut rows: Vec<(String, Option<i64>)> = r
+        .bg()
+        .heroes
+        .iter()
+        .map(|h| (h.hero_card_id.clone(), h.place))
+        .collect();
+    rows.sort();
+    let mut want: Vec<(String, Option<i64>)> = [
+        ("BG20_HERO_301", 2),
+        ("BG22_HERO_305", 6),
+        ("TB_BaconShop_HERO_02", 3),
+        ("BG22_HERO_201", 4),
+        ("TB_BaconShop_HERO_49_SKIN_A", 1),
+        ("TB_BaconShop_HERO_75", 5),
+        ("TB_BaconShop_HERO_16", 7),
+        ("TB_BaconShop_HERO_76", 8),
+    ]
+    .iter()
+    .map(|(id, p)| ((*id).to_string(), Some(*p)))
+    .collect();
+    want.sort();
+    assert_eq!(rows, want);
+}
+
+/// B3-01：酒馆座位每场战斗被改名成交手对手的 BattleTag。139963 第一场打 4 号
+/// （BG22_HERO_201），座位在第 2079 行起叫「LadyGagaFTW」；第二场打 8 号（TB_BaconShop_HERO_76），
+/// 第 4595 行叫「Gvr」。以前所有行的名字都是「The Innkeeper」，对手 MMR 永远查不到。
+#[test]
+fn opponent_names_come_from_seat_renames() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-139963-shop");
+    let bg = r.bg();
+    let name_of = |hero: &str| {
+        bg.heroes
+            .iter()
+            .find(|h| h.hero_card_id == hero)
+            .and_then(|h| h.player_name.clone())
+    };
+    assert_eq!(name_of("BG22_HERO_201").as_deref(), Some("LadyGagaFTW"));
+    assert_eq!(name_of("TB_BaconShop_HERO_76").as_deref(), Some("Gvr"));
+    assert_eq!(
+        name_of("TB_BaconShop_HERO_49_SKIN_A").as_deref(),
+        Some("MuNGGG#2882")
+    );
+    assert!(
+        bg.heroes
+            .iter()
+            .all(|h| h.player_name.as_deref() != Some("The Innkeeper")),
+        "没有人叫 The Innkeeper"
+    );
+}
+
+/// B3-01：`NEXT_OPPONENT_PLAYER_ID` 是大厅 id。139963 第 11083 行起下个对手是 6 号
+/// （TB_BaconShop_HERO_75），以前它永远对不上 controller，下个对手从不高亮。
+#[test]
+fn next_opponent_is_highlighted_by_lobby_id() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-139963-shop");
+    let flagged: Vec<String> = r
+        .bg()
+        .heroes
+        .iter()
+        .filter(|h| h.is_next_opponent == Some(true))
+        .map(|h| h.hero_card_id.clone())
+        .collect();
+    assert_eq!(flagged, vec!["TB_BaconShop_HERO_75".to_string()]);
+}
+
+/// B3-03：阶段按 GameEntity TURN 奇偶判。139963 第 4100 行在 TURN 4（战斗）里、首攻（3973 行）之后：
+/// - 酒馆座位的 `CURRENT_PLAYER=1`（3623 行，座位此时叫「Ragnaros, Tikilord」）要能解析，`myTurn` 为假；
+/// - 我方开战阵容是开战时场上的 BG21_029、BG_TID_713×2（gt.py：第 3624 行）；
+/// - 交手对手 8 号的阵容是座位上开战时新建的 BG23_000（3751 行），首攻即冻结。
+#[test]
+fn combat_phase_follows_game_entity_turn_parity() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-139963-combat");
+    assert_eq!(r.game().turn, 4);
+    assert!(!r.game().my_turn, "战斗回合不是我方回合");
+    let bg = r.bg();
+    let mine: Vec<String> = bg
+        .my_combat_board
+        .as_ref()
+        .expect("开战阵容")
+        .cards
+        .iter()
+        .map(|c| c.card_id.clone())
+        .collect();
+    assert_eq!(mine, vec!["BG21_029", "BG_TID_713", "BG_TID_713"]);
+    let opp = bg
+        .heroes
+        .iter()
+        .find(|h| h.hero_card_id == "TB_BaconShop_HERO_76")
+        .expect("8 号");
+    assert_eq!(opp.is_last_combat_opponent, Some(true));
+    let board: Vec<String> = opp
+        .last_board
+        .as_ref()
+        .expect("交手阵容")
+        .iter()
+        .map(|c| c.card_id.clone())
+        .collect();
+    assert_eq!(board, vec!["BG23_000"]);
+}
+
+/// B3-03：商店阶段 `myTurn` 为真（第 11200 行，TURN 9 商店中途）；商店是酒馆座位上商店阶段新进
+/// PLAY 的随从，第 12982 行座位上是 BG_TID_713、BGS_106、BG23_009（gt.py）。12981–12982 行
+/// 双方 `CURRENT_PLAYER` 已交接（座位此时叫「LadyGagaFTW」之后的新名字），`myTurn` 转为假。
+#[test]
+fn shop_phase_tracks_seat_minions() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let mut r = Replay::open("real-bg-139963-shop");
+    r.feed_through(11200);
+    assert!(r.game().my_turn, "商店阶段是我方回合");
+    r.feed_through(usize::MAX);
+    assert!(!r.game().my_turn, "回合已交给酒馆座位");
+    let shop: Vec<String> = r
+        .bg()
+        .shop
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect();
+    assert_eq!(
+        sorted(shop),
+        sorted(vec![
+            "BG_TID_713".into(),
+            "BGS_106".into(),
+            "BG23_009".into()
+        ])
+    );
+}
+
+/// B3-04：每场战斗我方随从都被复制，原实体战后移出对局、副本进 PLAY 成为真身（139963 小鬼
+/// 268 → 455 → 705，2042 / 2203 / 2435 / 3853 / 4685 行）。修好阶段识别之后，占用仍要与场上 +
+/// 手牌一致：第 32172 行（TURN 13 商店末尾）场上 BG21_010×2、BGS_059、BG22_401、金色 BG_TID_713、
+/// LOE_077、BGS_020，手牌 BGS_049、EX1_093 与两枚铸币（gt.py）。2019 的 36393 没有
+/// `COPIED_FROM_ENTITY_ID`，第 11467 行（TURN 7 商店末尾）场上 GVG_085、ICC_038、BGS_025、CFM_315、CFM_315t。
+#[test]
+fn pool_holding_survives_combat_copies() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let mut r = Replay::open("real-bg-139963");
+    r.feed_through(32172);
+    assert_eq!(
+        pool_seen(&r),
+        owned(&[
+            ("BG21_010", 2),
+            ("BGS_059", 1),
+            ("BG22_401", 1),
+            ("BG_TID_713", 3),
+            ("LOE_077", 1),
+            ("BGS_020", 1),
+            ("BGS_049", 1),
+            ("EX1_093", 1),
+        ])
+    );
+    let mut old = Replay::open("real-bg-36393");
+    old.feed_through(11467);
+    assert_eq!(
+        pool_seen(&old),
+        owned(&[
+            ("GVG_085", 1),
+            ("ICC_038", 1),
+            ("BGS_025", 1),
+            ("CFM_315", 1),
+            ("CFM_315t", 1),
+        ])
+    );
+}
+
+/// B3-05：真实 Duo 只有两个 Player 实体；队友来自本地 Player 的 `BACON_DUO_TEAMMATE_PLAYER_ID`（3 号），
+/// 四支队伍来自英雄实体的 `BACON_DUO_TEAM_ID`。整局 8 行，一人一行。
+#[test]
+fn duo_teams_come_from_bacon_duo_tags() {
+    if !hm_golden::golden_available() {
+        return;
+    }
+    let r = finished("real-bg-duo-206605");
+    let bg = &r.session;
+    assert_eq!(bg.bg_teammate_of(2), 3, "我的队友");
+    assert_eq!(bg.bg_teammate_of(3), 2);
+    assert_eq!(bg.bg_teammate_of(1), 4, "BACON_DUO_TEAM_ID 4");
+    assert_eq!(bg.bg_teammate_of(7), 8, "BACON_DUO_TEAM_ID 2");
+    assert_eq!(bg.bg_teammate_of(5), 6, "BACON_DUO_TEAM_ID 3");
+    let mut rows: Vec<String> = r
+        .bg()
+        .heroes
+        .iter()
+        .map(|h| h.hero_card_id.clone())
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        sorted(vec![
+            "TB_BaconShop_HERO_11".into(),
+            "TB_BaconShop_HERO_15".into(),
+            "TB_BaconShop_HERO_45".into(),
+            "BG26_HERO_104".into(),
+            "TB_BaconShop_HERO_94".into(),
+            "TB_BaconShop_HERO_64".into(),
+            "BG30_HERO_304".into(),
+            "BG20_HERO_202".into(),
+        ])
+    );
 }

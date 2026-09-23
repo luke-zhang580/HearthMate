@@ -1,1 +1,0 @@
-[{"args":[[{"cost":1,"dbfId":1,"id":"BG_MY_A","name":"我方随从","techLevel":2,"type":"MINION"},{"cost":0,"dbfId":2,"id":"BG21_000e","name":"跳蛙附魔","type":"ENCHANTMENT"},{"cost":0,"dbfId":3,"id":"TB_BaconShop_HERO_01","name":"我方英雄","type":"HERO"},{"cost":0,"dbfId":4,"id":"TB_BaconShop_HERO_02","name":"对手英雄","type":"HERO"}]],"method":"loadFromArray"}]

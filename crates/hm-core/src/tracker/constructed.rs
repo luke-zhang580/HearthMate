@@ -932,15 +932,9 @@ impl Tracker {
             *target_controller,
             *target_is_hero,
         );
+        // 战棋：战斗阶段内首攻冻结阵容；招募阶段的攻击不算开战（B3-03）
         if self.bg.bg_mode {
-            self.bg.bg_in_combat = true;
-        }
-        if self.bg.bg_mode && self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
-            self.with_bg_ctx(|ops, ctx| {
-                ops.snapshot_my_combat_board(ctx);
-                ops.commit_bg_board_snap(ctx);
-            });
-            self.bg.bg_board_frozen = true;
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_attack(ctx));
         }
         // 本局英雄攻击次数（战棋战斗不计）
         if !self.bg.bg_mode && attacker_is_hero && attacker_controller > 0 {
@@ -1176,8 +1170,8 @@ impl Tracker {
                 self.remember_quest(entity_id, Some(card_id), controller);
             }
         }
-        if self.bg.bg_mode && zone == "PLAY" && !card_id.is_empty() {
-            self.bg_reveal_play(entity_id, card_id, controller);
+        if self.bg.bg_mode && !card_id.is_empty() {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_reveal(ctx, ev));
         }
         // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制等）
         if controller == self.cs.my_player_id
@@ -1290,75 +1284,6 @@ impl Tracker {
         if controller == self.cs.my_player_id && zone == "HAND" {
             self.note_opening_coin_play_if_due();
         }
-    }
-
-    /// `onReveal` 里 `bgMode && zone === 'PLAY'` 的分支（TS 原地块）。
-    fn bg_reveal_play(&mut self, entity_id: i64, card_id: &str, controller: i64) {
-        let revealed_type = self.card_type_exact(card_id);
-        if revealed_type.as_deref() == Some("HERO_POWER") && controller != 0 {
-            self.bg.bg_hero_power_by_pid.insert(
-                controller,
-                super::session::BgHeroPower {
-                    card_id: card_id.to_string(),
-                    entity_id,
-                },
-            );
-        }
-        let (name, cost) = self
-            .cards
-            .get(card_id)
-            .map_or_else(|| (card_id.to_string(), 0), |c| (c.name.clone(), c.cost));
-        let looks_hero =
-            revealed_type.as_deref() == Some("HERO") || self.bg_ops.looks_like_bg_hero(card_id);
-        let hero_key = if looks_hero {
-            let cid = card_id.to_string();
-            self.with_bg_ctx(|ops, ctx| ops.ensure_bg_hero(ctx, entity_id, &cid, controller))
-        } else {
-            self.bg
-                .heroes_bg
-                .contains_key(&entity_id)
-                .then_some(entity_id)
-        };
-        if let Some(key) = hero_key {
-            if let Some(hero) = self.bg.heroes_bg.get_mut(&key) {
-                // B3-02：占位英雄揭示不覆盖已迁移的真英雄
-                if !crate::bg::session::is_bg_hero_placeholder(card_id) {
-                    hero.hero_card_id = card_id.to_string();
-                }
-            }
-        }
-        if let Some(mine) = self.bg.bg_my_play_minions.get_mut(&entity_id) {
-            mine.card_id = card_id.to_string();
-            mine.name = name.clone();
-            mine.cost = cost;
-        }
-        if self.bg.bg_board_buf.contains_key(&entity_id) {
-            let card = self.with_bg_ctx(|ops, ctx| {
-                ops.make_bg_board_card(ctx, entity_id, card_id, &name, cost)
-            });
-            self.bg.bg_board_buf.insert(entity_id, card);
-            if self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
-                self.with_bg_ctx(|ops, ctx| ops.attach_bg_board_live(ctx));
-            }
-        }
-        if self.bg.bg_board_collecting && !self.bg.bg_board_frozen {
-            let pids: Vec<i64> = self
-                .bg
-                .bg_duo_board_buf
-                .iter()
-                .filter(|(_, b)| b.contains_key(&entity_id))
-                .map(|(p, _)| *p)
-                .collect();
-            for pid in pids {
-                let card = self.with_bg_ctx(|ops, ctx| {
-                    ops.make_bg_board_card(ctx, entity_id, card_id, &name, cost)
-                });
-                if let Some(board) = self.bg.bg_duo_board_buf.get_mut(&pid) {
-                    board.insert(entity_id, card);
-                }
-            }
-        }
-        self.with_bg_ctx(|ops, ctx| ops.refresh_bg_triples_near(ctx));
     }
 
     /// TS `onJoust`（L3）。

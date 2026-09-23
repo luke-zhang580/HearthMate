@@ -420,7 +420,7 @@ pub struct ConstructedSession {
 // | 字段 | tracker 包 | 战棋包（采用） | 说明 |
 // | --- | --- | --- | --- |
 // | `bg_seen_races` / `bg_available_races` | `IndexSet<String>` | `BTreeSet<String>` | 进 `BgVM.seenRaces` 时 TS 侧要排序，码点序直接由容器给出 |
-// | `bg_my_turn` | 无 | 有 | 战棋包自持「上一拍是否我方回合」，免掉「先调 bg 再更新 `game.my_turn`」的隐式时序 |
+// | 阶段（B3-03） | 无 | `bg_in_combat` 按 GameEntity `TURN` 奇偶切换 | 不再依赖「我方回合开始 / 结束」，tracker 的 `game.my_turn` 与战棋阶段互不牵连 |
 // | `bg_sim_result` / `bg_sim_unsupported_reason` / `bg_sim_unknown_inputs` / `bg_sim_tiers` / `bg_duo_data_ready` / `bg_global_counts`、`BgHeroPower.exhausted` | 有 | 无 | 战斗模拟不移植（规格 §0.1），这些字段本就没有读点 |
 pub use crate::bg::session::{BgHeroPower, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession};
 

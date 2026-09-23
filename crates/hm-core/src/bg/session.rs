@@ -172,12 +172,28 @@ pub struct BgSession {
     /// B3-02：英雄候选在手牌里就带了 HEALTH / ARMOR / DAMAGE，选定进 PLAY 时日志不会重发。
     /// 手牌期被拒收（CR-17）的英雄生命先记在这里，英雄登记时补上（实体 id → 生命 / 护甲 / 伤害）。
     pub bg_hero_vitals_pending: IndexMap<i64, BgHeroVitals>,
-    /// **本包新增**：我方回合镜像。
+    /* ── B3-01 / B3-03 / B3-05：真实日志形态 ── */
+    /// 英雄实体 → 大厅 playerId（英雄实体上的 `PLAYER_ID` 标签）。
     ///
-    /// TS 侧这个值住在 `cs.game.myTurn`，而 `tracker.ts` 的 `onTurn` 在调用 bg 之前
-    /// 就把它改成了新值，开战 / 收战的判定用的是局部变量 `wasMyTurn`。把「上一拍是否我方回合」
-    /// 放进 bg 自己的状态，调用方就不必再保证「先调 bg 再更新 game.myTurn」这种隐式时序。
-    pub bg_my_turn: bool,
+    /// 真实日志只有两个 Player 实体（本地、酒馆座位），7 名对手的英雄都挂在酒馆座位下，
+    /// 大厅身份只在英雄的 `PLAYER_ID` 上；战斗副本与 Duo 的预建副本也带同一个值。
+    pub bg_lobby_pid_by_eid: IndexMap<i64, i64>,
+    /// 酒馆座位（`BACON_DUMMY_PLAYER` / Bob 的控制者）的 playerId；0 = 尚未见到。
+    pub bg_seat_pid: i64,
+    /// 本场战斗里各座位正在出战的大厅 playerId（`BACON_CURRENT_COMBAT_PLAYER_ID`，两个座位都有）。
+    /// 键是座位（控制者 playerId），商店阶段清空。
+    pub bg_combat_pid_by_seat: IndexMap<i64, i64>,
+    /// 已首攻（阵容已冻结）的出战者；Duo 里队友接力上场时新出战者重新开始收集。
+    pub bg_frozen_fighters: IndexSet<i64>,
+    /// Duo：本地玩家的队友（`BACON_DUO_TEAMMATE_PLAYER_ID`）。
+    pub bg_duo_teammate_pid: i64,
+    /// Duo：给出上面那个队友关系的本地玩家 playerId。
+    pub bg_duo_local_pid: i64,
+    /// Duo：下个对手的队友（`NEXT_OPPONENT_TEAMMATE_PLAYER_ID`）。
+    pub bg_next_opp_mate_pid: i64,
+    /// Duo：大厅 playerId → 队伍（英雄实体与本地 Player 实体上的 `BACON_DUO_TEAM_ID`）。
+    /// 与 `TEAM_ID`（真实日志里恒等于 PlayerID，没有信息量）分开存。
+    pub bg_duo_team_by_pid: IndexMap<i64, i64>,
 }
 
 impl BgSession {
@@ -199,18 +215,50 @@ impl BgSession {
             .filter(|id| !id.is_empty())
     }
 
-    /// Duo 队友 pid（同 `TEAM_ID` 的另一位）；未知返回 0。
+    /// Duo 队友 pid；未知返回 0（B3-05）。
+    ///
+    /// 口径优先级：本地玩家的 `BACON_DUO_TEAMMATE_PLAYER_ID` / 下个对手的
+    /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 旧的 `TEAM_ID` 同队
+    /// （真实日志里 `TEAM_ID` 恒等于 PlayerID，只有合成夹具靠它）。
     #[must_use]
     pub fn bg_teammate_of(&self, pid: i64) -> i64 {
-        let Some(team) = self.bg_team_by_pid.get(&pid).copied() else {
+        if pid <= 0 {
             return 0;
-        };
-        for (candidate, candidate_team) in &self.bg_team_by_pid {
-            if *candidate != pid && *candidate_team == team {
+        }
+        if self.bg_duo_teammate_pid > 0 {
+            // 本地玩家的队友关系由本地 Player 实体直接给出
+            if let Some(me) = self.bg_duo_team_anchor() {
+                if pid == me {
+                    return self.bg_duo_teammate_pid;
+                }
+                if pid == self.bg_duo_teammate_pid {
+                    return me;
+                }
+            }
+        }
+        if self.bg_next_opp_mate_pid > 0 && self.bg_next_opp_pid > 0 {
+            if pid == self.bg_next_opp_pid {
+                return self.bg_next_opp_mate_pid;
+            }
+            if pid == self.bg_next_opp_mate_pid {
+                return self.bg_next_opp_pid;
+            }
+        }
+        for map in [&self.bg_duo_team_by_pid, &self.bg_team_by_pid] {
+            let Some(team) = map.get(&pid).copied() else {
+                continue;
+            };
+            if let Some((candidate, _)) = map.iter().find(|(c, t)| **c != pid && **t == team) {
                 return *candidate;
             }
         }
         0
+    }
+
+    /// 队友关系里「本地玩家」那一端：`bg_duo_team_by_pid` 里与队友同队的另一位，
+    /// 退回任何已知的 `BACON_DUO_TEAMMATE_PLAYER_ID` 持有者（见 `bg_duo_local_pid`）。
+    fn bg_duo_team_anchor(&self) -> Option<i64> {
+        (self.bg_duo_local_pid > 0).then_some(self.bg_duo_local_pid)
     }
 
     /// 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（TS `bgSimOppPid`，B-20）。
@@ -304,6 +352,13 @@ pub const BG_HERO_PLACEHOLDER: &str = "TB_BaconShop_HERO_PH";
 #[must_use]
 pub fn is_bg_hero_placeholder(card_id: &str) -> bool {
     card_id == BG_HERO_PLACEHOLDER
+}
+
+/// 克尔苏加德：本地玩家名下 SETASIDE 里的一份，对阵已出局玩家的「幽灵」时代打的英雄。
+/// 不是任何大厅玩家（B3-01）。
+#[must_use]
+pub fn is_bg_ghost_hero(card_id: &str) -> bool {
+    card_id == "TB_BaconShop_HERO_KelThuzad"
 }
 
 /// 该 pid 的英雄是不是酒馆老板 Bob（TS `isBgBobController` 的判定部分）。

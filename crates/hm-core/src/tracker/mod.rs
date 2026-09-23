@@ -1007,22 +1007,9 @@ impl Tracker {
             // 开局 TURN 先于 CURRENT_PLAYER：补记
             self.cs.current_player_at_turn = current_player_id;
         }
-        // 战棋：我方回合结束 → 进入对战阶段
-        if self.bg.bg_mode && was_my_turn && !now_my_turn {
-            self.with_bg_ctx(|ops, ctx| ops.begin_bg_board_snap(ctx));
-        }
-        // 战棋：我方回合开始 → 结束收集
-        if self.bg.bg_mode && !was_my_turn && now_my_turn {
-            // 回到商店：出战斗，随从池占用恢复释放（CR-14）
-            self.bg.bg_in_combat = false;
-            self.bg.bg_triples_frozen = false;
-            self.with_bg_ctx(|ops, ctx| {
-                ops.commit_bg_board_snap(ctx);
-                ops.refresh_bg_triples_near(ctx);
-            });
-        }
+        // 战棋：阶段按 GameEntity TURN 奇偶切换（B3-03），开战 / 收战与血线采样都在战棋包里
         if self.bg.bg_mode {
-            self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
         }
     }
 

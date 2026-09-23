@@ -136,6 +136,115 @@ fixtures/golden/
 - 语义断言（英雄候选、我方英雄、随从池占用、商店、阶段、战绩英雄…）与独立真值核对，见
   `crates/hm-golden/tests/real_bg.rs`；本目录的快照只防回归。
 
+### 退役 / 改写的合成战棋 case（B3-01 / B3-03 / B3-04 / B3-05，2026-09-23）
+
+战棋身份改按英雄实体的 `PLAYER_ID`、阶段改按 GameEntity `TURN` 奇偶、Duo 改按 `BACON_DUO_*` /
+`BACON_CURRENT_COMBAT_PLAYER_ID` 之后，下面 89 个合成 case 的产出都变了：它们的输入是「每个大厅玩家一个
+Player 实体、英雄 CONTROLLER = 大厅 id、`TEAM_ID` = 队伍、我方回合结束即开战」这个不存在的形态，在新模型下
+重放只剩退化结果，继续 bless 等于把虚构形态固化成回归基线。逐个处置如下：
+
+- **改写**：被测行为与身份形态无关（三连提示、阵容卡的战斗属性 / 附魔、交手历史的顺序与上限、英雄技能 /
+  任务奖励归属、等级提升、金币 / 血宝石），改写成 `crates/hm-core/src/bg/ops.rs` 里按真实形态搭的单测，
+  case 目录删除；
+- **退役**：被测行为本身建立在虚构形态上（R-id：身份按 CONTROLLER；R-duo：`TEAM_ID` 组队、队友 Player 实体、
+  模拟用的「四盘」输入；R-phase：「我方回合结束 = 开战」的阶段判定与 CR-14 的战斗窗口记账），或断言的是
+  不移植的战斗模拟（R-sim，规格 §0.1、D-5）。对应行为改由真实日志 case（`real-bg-*`）与真实形态单测覆盖。
+
+`powerLog-39d4bcba470e`（解析器伤害事件「战棋不发」）只是顺带在合成战棋形态里跑，事件流不变，保留并 bless
+（`opp.klass` 随身份改口径消失）。
+
+| case | 原测试名 | 处置 | 理由 | 覆盖改由 |
+| --- | --- | --- | --- | --- |
+| `battlegrounds-013f763d8f4c` | tracker: Duo gameType 开启 bgMode（bgVM 非空、英雄可注册） | 退役 | R-id | duo_teams_come_from_bacon_duo_tags + real-bg-duo-206605 |
+| `battlegrounds-1223dd97b99c` | gameOver 清战棋模拟防抖：结束后防抖回调不再触发 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `battlegrounds-12eebd49f4a9` | tracker: PLAYER_TECH_LEVEL 升高记录 tierUps | 改写 | R-id | tier_ups_are_recorded_on_lobby_heroes + real-bg-139963 |
+| `battlegrounds-2653a2dd13e0` | Duo：已知四人组中的存活空盘仍视为完整四盘输入 | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-4383eb02973b` | tracker: bgVM heroes hp/armor/tier/place + lastBoard; ranked null | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `battlegrounds-45cd7f6087fa` | tracker: 卡库未知的新手牌随从按日志 CARDTYPE 提示，未知法术不提示 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-46a45561514d` | tracker: PREMIUM 金色实体与重复酒馆法术不产生三连误报 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-488458242937` | Duo：counts 对手侧排除队友（有/无 NEXT_OPPONENT 都不落到队友） | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-5fb85e736449` | Solo：当前对手空盘会覆盖旧对手快照并按空盘模拟 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `battlegrounds-5fe7b81f83cc` | Duo：首攻前我方随从换控到队友后进入队友盘 | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-727bb8338845` | tracker: Duo gameType 开启 bgMode（bgVM 非空、英雄可注册） | 退役 | R-id | duo_teams_come_from_bacon_duo_tags + real-bg-duo-206605 |
+| `battlegrounds-7520c5bfa76c` | tracker: BG 阵容优先信 CARDTYPE，不把含 _HERO_ 的随从当英雄或未知法术当随从 | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `battlegrounds-763767a17dc7` | tracker: 1 场 + 1 手同卡 → triplesNear；3 只 / 金色 _G 不提示 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-76aee367984b` | tracker: 白名单内异常——basic 占位与回退一律隐藏，只等 pro（P0-2） | 退役 | R-id | B3-08 饰品单测 + real-bg-duo-206605（饰品 / 异象字段） |
+| `battlegrounds-76dd50cc4846` | tracker: 战棋金币 / 下回合 / 血宝石 / 商店 / 生命曲线 / 战网名 | 改写 | R-id | gold_and_blood_gems_follow_local_player_tags + real-bg-139963（商店 / 血线 / 名字） |
+| `battlegrounds-7ed89ef8fa3e` | tracker: 战斗收集中冻结 triplesNear；构筑对局 bgVM 为 null | 改写 | R-phase | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-8149df86a54e` | tracker: 上次战斗对手归属不随 NEXT_OPPONENT 切换 | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `battlegrounds-81f7e79d4df0` | tracker: Buddy 两只计入 triplesNear，不被当成英雄 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-876ac892bc98` | tracker: 1 场 + 1 手同卡 → triplesNear；3 只 / 金色 _G 不提示 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-9b08743e724f` | tracker: 场+手恰好 2 只同 cardId 非金随从 → triplesNear | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-a13da07e3909` | tracker: 无异常对照——同夹具 basic 占位正常输出 | 退役 | R-id | B3-08 饰品单测 + real-bg-duo-206605（饰品 / 异象字段） |
+| `battlegrounds-ac9e03e581dd` | Duo：counts 对手侧排除队友（有/无 NEXT_OPPONENT 都不落到队友） | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-c814a11c81fa` | tracker: Duo gameType 开启 bgMode（bgVM 非空、英雄可注册） | 退役 | R-id | duo_teams_come_from_bacon_duo_tags + real-bg-duo-206605 |
+| `battlegrounds-d17f0bd4b64d` | Duo：TEAM_ID 晚于首攻冻结盘到达时立即重建四盘输入 | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-d19c2163d55f` | Solo：我方随从首攻前换控后即使没有 ATTACK 也同步双方快照 | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `battlegrounds-d283ce71a16b` | tracker: 1 场 + 1 手同卡 → triplesNear；3 只 / 金色 _G 不提示 | 改写 | R-id | triples_near_counts_board_and_hand_and_freezes_in_combat |
+| `battlegrounds-d309b204a999` | Duo：首攻前 CHANGE_ENTITY 同步刷新交手双方与两名队友四盘 | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-d7769f296623` | Duo：队友随从不进对手阵容；oppName 不落到队友；战棋 turns 记商店回合 | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `battlegrounds-d8ea53273dad` | tracker: 白名单外异常 fail-close——隐藏概率并给出 anomaly 原因（P0-2） | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `battlegrounds-ec8e669b3fb2` | MEGA_WINDFURY 关闭：无独立 WINDFURY 连带清 windfury；有独立 tag 则保留 | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `battlegrounds-f19cf9a95bcb` | Solo：无法归属英雄的空盘提交不会回退上次已知对手 | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `battlegrounds-f5b6b72b975b` | tracker: Duo gameType 开启 bgMode（bgVM 非空、英雄可注册） | 退役 | R-id | duo_teams_come_from_bacon_duo_tags + real-bg-duo-206605 |
+| `battlegrounds-f8ba1cb6c534` | parser: emits BG entityTag whitelist (hero HP/armor + player place/tier) | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `bgBoards-13d8388bcdef` | tracker: 战棋快照按 ZONE_POSITION 保留真实左右顺序 | 改写 | R-phase | opponent_board_history_keeps_order_and_caps / combat_seat_minions_belong_to_next_opponent |
+| `bgBoards-70bbaad1abb3` | tracker: 首次攻击后冻结初始阵容，亡语召唤与死者移区不污染历史 | 改写 | R-phase | opponent_board_history_keeps_order_and_caps / combat_seat_minions_belong_to_next_opponent |
+| `bgBoards-73d1d95eefd3` | tracker: boards capped at 6 (7 rounds keep newest) | 改写 | R-phase | opponent_board_history_keeps_order_and_caps / combat_seat_minions_belong_to_next_opponent |
+| `bgBoards-86306dd5a7f9` | tracker: same-turn board overwrite (live attach grows then replaces) | 改写 | R-phase | opponent_board_history_keeps_order_and_caps / combat_seat_minions_belong_to_next_opponent |
+| `bgBoards-ea6044f5149f` | tracker: boards accumulate across combats; same-turn overwrite; myCombatBoard | 改写 | R-phase | opponent_board_history_keeps_order_and_caps / combat_seat_minions_belong_to_next_opponent |
+| `bgEnchant-41fbca1d62ac` | tracker: 战棋 ATTACHED 进入快照 enchantCardIds（enchParent 在战棋局照常填充） | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgEnv-6407295919a8` | tracker: BG without anomaly/trinket → env fields absent | 退役 | R-id | B3-08 饰品单测 + real-bg-duo-206605（饰品 / 异象字段） |
+| `bgEnv-aeee7667b663` | tracker: 真英雄先匿名建实体再揭示时仍迁移 Player 等级与饰品 | 退役 | R-id | B3-08 饰品单测 + real-bg-duo-206605（饰品 / 异象字段） |
+| `bgEnv-b1499932648e` | tracker: 对手饰品早于英雄实体时暂存并在注册后触发 fail-close | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgEnv-bb20cf94eb81` | tracker: BG env anomaly + myTrinkets + seenRaces + opp hero trinkets | 退役 | R-id | B3-08 饰品单测 + real-bg-duo-206605（饰品 / 异象字段） |
+| `bgPool-6febaf93da5c` | B1: 随从池只记我方占用——三连守恒、卖出回补、对手盘面不计 | 退役 | R-phase | pool_holding_* / combat_clones_do_not_add_holding / real_bg 的占用断言 |
+| `bgPool-b05ff8fa6792` | B1: 战斗窗口内的离场是过程态，不回补池份 | 退役 | R-phase | pool_holding_* / combat_clones_do_not_add_holding / real_bg 的占用断言 |
+| `bgPool-c07e23addd77` | B1: 我方手牌里的随从也占池份，打出去不重复计 | 退役 | R-phase | pool_holding_* / combat_clones_do_not_add_holding / real_bg 的占用断言 |
+| `bgRemediation12-0c59e333f191` | WP-D 未完成项 3：TAG_SCRIPT_DATA_NUM_2 一路对齐到引擎 tagScriptDataNum2 | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgRemediation12-106039fd16cb` | B2：Dark Gift 按实体存在性判定，不再按 build 号锁死整个赛季 | 退役 | R-id | hp_curve_and_hero_row_share_one_effective_health / dark_gift_falls_back_to_id_shape |
+| `bgRemediation12-287944b86c60` | B2：引擎未实现的饰品才 fail-close，并在 VM 里点名是哪张 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-2bab5f95390d` | 收敛：有效生命只剩一套算法（伤害超过生命时护甲不再冒充剩余血量） | 退役 | R-id | hp_curve_and_hero_row_share_one_effective_health / dark_gift_falls_back_to_id_shape |
+| `bgRemediation12-2e7a84b112eb` | B10：trinketsUnknown 只在对手侧确实有看不见的饰品时才为真 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-50cf4f50d040` | 收敛：Duo 判定只有一处（bgIsDuo 驱动全部分支） | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `bgRemediation12-55ad98ecfd46` | B5：附魔的 TAG_SCRIPT_DATA_NUM_1 与 cardId 逐下标对齐后进引擎 | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgRemediation12-6c4d7bd03b71` | B7：追赶期反复喂盘面不会累积在途任务（只留一个防抖槽） | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-981b267ac62e` | B10：trinketsUnknown 只在对手侧确实有看不见的饰品时才为真 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-9fc449ef49a9` | 收敛：有效生命只剩一套算法（伤害超过生命时护甲不再冒充剩余血量） | 退役 | R-id | hp_curve_and_hero_row_share_one_effective_health / dark_gift_falls_back_to_id_shape |
+| `bgRemediation12-ad6ea0887b6f` | B5：我方出牌流水推导 globalInfo；对手侧不猜 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-bb5d6375ea69` | B2：Dark Gift 按实体存在性判定，不再按 build 号锁死整个赛季 | 退役 | R-id | hp_curve_and_hero_row_share_one_effective_health / dark_gift_falls_back_to_id_shape |
+| `bgRemediation12-d5e9a4b5e677` | 收敛：Duo 判定只有一处（bgIsDuo 驱动全部分支） | 退役 | R-duo | duo_teammates_and_relay_boards_follow_bacon_tags + real-bg-duo-206605 |
+| `bgRemediation12-e3fedc11e277` | B10：trinketsUnknown 只在对手侧确实有看不见的饰品时才为真 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-e43b1618ebfd` | B4：被引擎默认值顶替的输入进 VM 警告表 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-e6f9817ffc6f` | B7：追赶期不跑模拟，结果由追赶结束后的防抖刷新补上 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgRemediation12-efa7f946d512` | WP-D 未完成项 3：只有生命加成（num1 缺省）时 num2 照样进引擎 | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgReviewFixes-00f90456e52f` | B-22：solo + 白名单异常 + 超级风怒 → 概率隐藏且原因为 mega-windfury | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-1f9dd5aef18f` | B-12：随从池 VM 按 bgPoolSeen 修订号记忆化 | 退役 | R-id | pool_vm_filters_races_and_flags_duo_doubt（缓存键） |
+| `bgReviewFixes-2e6f1acf9f0d` | B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋） | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-2e879d4b2228` | B-15：bgMinionCombat 在实体进墓地 / 移出游戏时释放；软上限修剪保留活动实体 | 退役 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgReviewFixes-502b6767617d` | B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋） | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-53ed91b8a8ae` | B-11：pro 结果回调抛错不再是未处理 rejection，仍落 basic 回退结果 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-5818cd65c442` | B-13：bgLiveSimBlockReason 与 bgVM 同口径（duo / trinket / 非战棋） | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-5ca635cdc02b` | B-07：同 playerId 两条英雄条目时按 bgPlayerHero 权威映射取英雄与 HP | 退役 | R-id | lobby_heroes_one_row_per_player_id / combat_seat_minions_belong_to_next_opponent + real-bg-* |
+| `bgReviewFixes-66264b9bc7c8` | B-02 / B-06：手动模拟 extras 按快照补齐且只认英雄一致；手牌只收随从 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-6abe089dc5a3` | B-12：bgVM 不再改写会话状态；深拷贝按源对象身份记忆化 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-8244403cdb15` | B-22：solo + 白名单异常 + 超级风怒 → 概率隐藏且原因为 mega-windfury | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-97c66ca492fb` | B-08：伤害上限上下文放宽——已知存活 ≥ 5 即可确定，partial 标注下界 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-9c3765c3ff98` | B-08：伤害上限上下文放宽——已知存活 ≥ 5 即可确定，partial 标注下界 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-ba4500d71221` | B-08：伤害上限上下文放宽——已知存活 ≥ 5 即可确定，partial 标注下界 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-c4fef0827cb5` | B 跨模块 1：mega-windfury 进 BgSession 联合类型，megaWindfuryBlockSeq 变通已删除 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgReviewFixes-d6d915799a97` | B-14：附魔反向索引增量维护——附着 / 离场 / 换宿主，与全表扫描一致 | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgReviewFixes-ec2f6df613da` | B-08：伤害上限上下文放宽——已知存活 ≥ 5 即可确定，partial 标注下界 | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgSimCapture-24a8daeef934` | tracker: 快照携带 techLevel（卡库）与 CLEAVE/MEGA_WINDFURY（战斗 tag） | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants（模拟部分退役） |
+| `bgSimCapture-6c89dab80955` | tracker: BG combat snap carries atk/health/keywords + simResult | 改写 | R-id | opponent_board_cards_carry_combat_state_and_enchants（模拟部分退役） |
+| `bgSimCapture-6e5fc78f0e2f` | tracker: showBgSim=false → no simResult percentages | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgSimCapture-86dcf6bc696a` | tracker: 首攻前独立战斗 tag / CHANGE_ENTITY 立即刷新实时对手快照 | 改写 | R-phase | opponent_board_cards_carry_combat_state_and_enchants |
+| `bgSimExtras-1925c663b77e` | tracker: bgSimExtrasFor 组装英雄技能与手牌（卡库基础身材），缺数据返回 undefined | 退役 | R-sim | —（规格 §0.1 不移植战斗模拟，D-5 删除模拟残留） |
+| `bgSimExtras-f728425ca084` | tracker: 战棋 HERO_POWER / BATTLEGROUND_QUEST_REWARD 从日志登记并透出 bgVM，离场清理 | 改写 | R-id | hero_power_and_quest_reward_are_owned_by_lobby_player |
+| `bgStats-eacc328856a4` | 战棋局 onMatch 含 bgPlace/bgHeroCardId，前四记 WON | 退役 | R-id | real-bg-* 的 records.json + B3-11 单测 |
+| `bgStats-f920905acfb5` | 战棋局名次>4 记 LOST | 退役 | R-id | real-bg-* 的 records.json + B3-11 单测 |
+| `sessionMemory-11ff4bd72006` | T-23：随从池计数挂战棋会话——构筑局不写、跨局不累积 | 退役 | R-id | reset_after_game_clears_everything / pool_holding_counts_my_side_only |
+
 ## Power case 是怎么收集来的
 
 既有约 1.5 万行引擎测试用 `src/main/test/fixtures/powerLog.ts` 的 DSL 就地拼行，
