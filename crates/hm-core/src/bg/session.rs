@@ -399,9 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn game_type_predicates() {}
-
-    #[test]
     fn teammate_lookup_needs_both_sides() {
         let mut session = BgSession::default();
         assert_eq!(session.bg_teammate_of(1), 0);

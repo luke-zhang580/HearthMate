@@ -14,11 +14,11 @@
 //! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
 //! 卡文，说明这条规则凭什么这么写。
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::events::PowerEvent;
-use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
+use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{AffectKind, DynamicRelatedKind, PoolSource};
@@ -27,75 +27,13 @@ use std::path::PathBuf;
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */
 
-#[derive(Debug, Default)]
-struct TinyDb {
-    by_id: IndexMap<String, CardData>,
-}
-
-impl TinyDb {
-    fn with(cards: Vec<CardData>) -> Self {
-        Self {
-            by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
-        }
-    }
-}
-
-impl CardsDb for TinyDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        hm_core::card_id::card_id_lookup_keys(card_id)
-            .into_iter()
-            .find_map(|k| self.by_id.get(&k))
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        Vec::new()
-    }
-    /// 口径同 `hm_data` / 夹具库：可收藏、格式合法、过滤器命中，按（费用，卡名）排序。
-    fn collectible_pool(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> Vec<CardData> {
-        if format == CardPoolFormat::None {
-            return Vec::new();
-        }
-        let mut out: Vec<CardData> = self
-            .by_id
-            .values()
-            .filter(|c| c.collectible)
-            .filter(|c| card_matches_gen_pool(&gen_pool_card_of(c), filter, klass))
-            .cloned()
-            .collect();
-        out.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
-        out
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.get_by_alias(card_id)
-            .and_then(|c| c.card_class.clone())
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
+/// 最小卡库（共用替身，C3-14）：别名回退、按别名取职业、生成池按过滤器真算。
+fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
+    MapCardsDb {
+        alias_lookup: true,
+        class_lookup: true,
+        gen_pool: true,
+        ..MapCardsDb::from_cards(cards)
     }
 }
 
@@ -180,7 +118,7 @@ fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
 }
 
 fn tracker() -> Tracker {
-    Tracker::new(Box::new(TinyDb::with(deck_cards())))
+    Tracker::new(Box::new(tiny_db(deck_cards())))
         .with_rules(Box::new(repo_rules()))
         .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 1_789_819_200_000))
@@ -472,7 +410,7 @@ fn rev246_shows_up_for_unknown_copies_alone() {
 /// 空规则表（`NoRules`）下这三支一律不出：宁可什么都不显示，也不按残表乱显示。
 #[test]
 fn without_rules_the_three_branches_stay_silent() {
-    let mut t = Tracker::new(Box::new(TinyDb::with(deck_cards())))
+    let mut t = Tracker::new(Box::new(tiny_db(deck_cards())))
         .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 0));
     start(&mut t);
