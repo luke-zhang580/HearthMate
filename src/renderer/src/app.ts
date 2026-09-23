@@ -1092,6 +1092,39 @@ function renderOverlaySwitchRow(setV: StatusRowSetter): void {
   });
 }
 
+/** 字节 → MB（一位小数）：追赶进度行用 */
+function mbText(bytes: number): string {
+  return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
+}
+
+/**
+ * 冷启动追赶进度（C2-08）：`hs.catchup` 只在追赶大 Power.log 期间产出（scan 找锚点 / replay 回放），
+ * 此前无人消费——冷启动时状态页没有任何「正在追赶」提示，记牌器看着像卡住了。
+ * info 行：是过程提示，不计入待处理。
+ */
+function renderCatchupRow(setV: StatusRowSetter): void {
+  const row = document.getElementById('st-catchup-row');
+  const catchup = state?.hs.catchup;
+  if (!row) return;
+  if (!catchup) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  const total = Math.max(0, catchup.bytesTotal);
+  const pct = total > 0 ? Math.min(100, Math.floor((catchup.bytesDone / total) * 100)) : 0;
+  setV(
+    '#st-catchup',
+    fmt('status.catchup.progress', {
+      phase: t(`status.catchup.${catchup.phase}`),
+      done: mbText(catchup.bytesDone),
+      total: mbText(total),
+      pct,
+    }),
+    'info',
+  );
+}
+
 /** StoreIssue → 状态页文案；store 名与错误种类均走 i18n */
 function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number]): string {
   const vars = {
@@ -1383,6 +1416,8 @@ function renderStatus(): void {
   } else {
     httpTokenRow.classList.add('hidden');
   }
+
+  renderCatchupRow(setV);
 
   // 日志摄入故障（L-02 追赶降级 / L-20 解析异常超阈值）：失败才显示行
   const ingestRow = $('#st-ingest-row');

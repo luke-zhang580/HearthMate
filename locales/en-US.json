@@ -1428,5 +1428,9 @@
   "settings.hsPath.reject.shape": "Invalid path: use a full path starting with a drive letter, e.g. D:\\Games\\Hearthstone",
   "settings.hsPath.reject.missing": "This folder does not exist, so it was not used: check the spelling or use “Browse…”",
   "settings.hsPath.reject.notHs": "No Hearthstone.exe (or Hearthstone subfolder) here, so it was not used: pick the Hearthstone install folder itself",
-  "onboard.memoryNote": "About memory reading (on by default): it reads Hearthstone process memory read-only — no injection, no game modification, no automation — for Arena pick scores, rank / Battlegrounds rating and in-game hover highlights. Reading memory may touch the data-mining clause of Blizzard’s EULA; if that concerns you, turn it off in Settings at any time — tracking and match history keep working."
+  "onboard.memoryNote": "About memory reading (on by default): it reads Hearthstone process memory read-only — no injection, no game modification, no automation — for Arena pick scores, rank / Battlegrounds rating and in-game hover highlights. Reading memory may touch the data-mining clause of Blizzard’s EULA; if that concerns you, turn it off in Settings at any time — tracking and match history keep working.",
+  "status.catchup": "Log catch-up",
+  "status.catchup.progress": "Catching up on earlier logs: {phase} {done} / {total} MB ({pct}%)",
+  "status.catchup.scan": "scanning",
+  "status.catchup.replay": "replaying"
 }

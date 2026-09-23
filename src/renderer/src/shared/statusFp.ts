@@ -15,6 +15,8 @@
 interface StatusHsLike {
   /** 当前场景（只写进 `#st-scene` 的正文，无状态色） */
   scene?: string;
+  /** 冷启动追赶进度（只写 info 行 `#st-catchup`） */
+  catchup?: unknown;
   memReader?: {
     attached: boolean;
     error?: string;
@@ -28,7 +30,8 @@ interface StatusHsLike {
 }
 
 export function sidebarStatusHsSlice<T extends StatusHsLike>(hs: T): unknown {
-  const { scene: _scene, memReader, ...rest } = hs;
+  // catchup：追赶期每几百毫秒一跳的字节进度，只写 info 行（C2-08），不改任何结论
+  const { scene: _scene, catchup: _catchup, memReader, ...rest } = hs;
   return {
     ...rest,
     // 侧车的 attached / error / offsetsSuspect 决定 `#st-mem` 的 ok / warn / err；

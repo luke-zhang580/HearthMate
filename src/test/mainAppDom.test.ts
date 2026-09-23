@@ -402,6 +402,30 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test('追赶进度（C2-08）：冷启动追赶大 Power.log 时状态页显示阶段与字节进度', () => {
+      h.show(baseState());
+      assert.ok(h.el('#st-catchup-row').classList.contains('hidden'), '空闲时不该有这一行');
+      h.show(
+        baseState({
+          hs: { catchup: { phase: 'replay', bytesDone: 12_582_912, bytesTotal: 41_943_040 } },
+        }),
+      );
+      const row = h.el('#st-catchup-row');
+      assert.equal(row.classList.contains('hidden'), false);
+      assert.equal(
+        h.text('#st-catchup'),
+        fill(ZH['status.catchup.progress']!, {
+          phase: ZH['status.catchup.replay']!,
+          done: '12.0',
+          total: '40.0',
+          pct: 30,
+        }),
+      );
+      assert.ok(row.classList.contains('info'), '追赶是过程提示，不计入待处理');
+      assert.ok(h.el('.status-hero').classList.contains('ok'));
+      h.show(baseState());
+    });
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });

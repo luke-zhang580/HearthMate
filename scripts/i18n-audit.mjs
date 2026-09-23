@@ -54,6 +54,7 @@ export const DYNAMIC_I18N_FAMILIES = [
     source: 'src/renderer/src/appSettings.ts',
   },
   { prefix: 'skin.preset.', source: 'src/renderer/src/appSettings.ts' },
+  { prefix: 'status.catchup.', source: 'src/renderer/src/app.ts' },
   { prefix: 'status.store.', source: 'src/renderer/src/app.ts' },
   { prefix: 'tools.', source: 'src/renderer/src/overlay.ts' },
 ];

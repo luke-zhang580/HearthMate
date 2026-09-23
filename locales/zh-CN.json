@@ -1428,5 +1428,9 @@
   "settings.hsPath.reject.shape": "路径格式不对：请填以盘符开头的完整路径，例如 D:\\Games\\Hearthstone",
   "settings.hsPath.reject.missing": "这个目录不存在，没有采用：请检查拼写或用「浏览…」选择",
   "settings.hsPath.reject.notHs": "这个目录里没有 Hearthstone.exe，也没有 Hearthstone 子目录，没有采用：请选到炉石安装目录本身",
-  "onboard.memoryNote": "关于内存读取（默认开启）：只读炉石进程内存，不注入、不修改游戏、不做自动操作，用于竞技场三选一评分、段位 / 战棋分与游戏内悬停高亮。读内存可能触及暴雪最终用户许可协议（EULA）中关于数据挖掘的条款；介意的话可随时在设置里关掉，记牌与战绩照常。"
+  "onboard.memoryNote": "关于内存读取（默认开启）：只读炉石进程内存，不注入、不修改游戏、不做自动操作，用于竞技场三选一评分、段位 / 战棋分与游戏内悬停高亮。读内存可能触及暴雪最终用户许可协议（EULA）中关于数据挖掘的条款；介意的话可随时在设置里关掉，记牌与战绩照常。",
+  "status.catchup": "日志追赶",
+  "status.catchup.progress": "正在追赶历史日志：{phase} {done} / {total} MB（{pct}%）",
+  "status.catchup.scan": "扫描",
+  "status.catchup.replay": "回放"
 }

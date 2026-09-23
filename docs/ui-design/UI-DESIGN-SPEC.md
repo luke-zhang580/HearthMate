@@ -457,7 +457,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 **四组**（加 `<section class="st-group" data-group>` 包裹，id 不动）：
 - 游戏：`#st-hspath #st-logsdir #st-process #st-scene #st-logconfig #st-overlay-row` + 底部 `status.tip` 改 `.note.info`。
-- 数据：`#st-cards #st-related-row #st-update-row #st-store-row #st-pending-matches-row #st-ingest-row #st-local-unresolved-row`。
+- 数据：`#st-cards #st-related-row #st-update-row #st-store-row #st-pending-matches-row #st-catchup-row #st-ingest-row #st-local-unresolved-row`（`#st-catchup-row`：冷启动追赶历史日志时的 info 行「正在追赶历史日志：扫描 / 回放 x / y MB（n%）」，空闲隐藏，C2-08）。
 - 集成：`#st-obs-row #st-twitch-row #st-http-overlay-row #st-http-token-row #st-cloud-row #st-mem-row #st-mem-arena-row`。
 - 系统：`#st-hotkey-row #st-autolaunch-row`。
 CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启用任何集成时整组消失）。组标题 h2 13/600 `--hm-text-2` + 右侧计数 chip「2 项注意」；无异常时右侧 11px `--hm-text-3`「正常」。
