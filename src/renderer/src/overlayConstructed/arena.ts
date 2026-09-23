@@ -61,7 +61,49 @@ function hideArenaDraftUi(): void {
   }
 }
 
-function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][number]): string {
+type ArenaOfferCardView = NonNullable<AppState['hs']['arenaOffer']>['cards'][number];
+type ArenaRedraftView = NonNullable<AppState['hs']['arenaRedraft']>;
+
+/**
+ * 传说组整组分（WP-4D，F1-06 a）：「整组 均 55.2 · 低 51.0」；只有部分组员有数据时补「3/4」。
+ * 没有整组分（普通三选一 / 子卡）返回空串。
+ */
+function arenaPackageScoreText(p: ArenaOfferCardView): string {
+  if (p.packageAvg == null || !Number.isFinite(p.packageAvg)) return '';
+  const text = fmt('arena.packageScore', {
+    avg: p.packageAvg.toFixed(1),
+    min: (p.packageMin ?? p.packageAvg).toFixed(1),
+  });
+  const partial =
+    p.packageScored != null && p.packageSize != null && p.packageScored < p.packageSize;
+  return partial ? `${text} · ${p.packageScored}/${p.packageSize}` : text;
+}
+
+/**
+ * 重抽参考里标了「可考虑替换」的牌（WP-4D，F1-06 b），按分从低到高；一张两份只标一份时写「×1」。
+ */
+function arenaRedraftCandidates(redraft: ArenaRedraftView | undefined): string[] {
+  if (!redraft) return [];
+  return redraft.cards
+    .filter((c) => (c.replaceCount ?? 0) > 0)
+    .map((c) => {
+      const name = c.name || c.cardId;
+      return c.count > 1 ? `${name} ×${c.replaceCount}` : name;
+    });
+}
+
+/** 舞台上的一行重抽建议（`.arena-draft-redraft`）：措辞是建议，不是定论 */
+function arenaRedraftLine(redraft: ArenaRedraftView | undefined): HTMLElement | null {
+  const names = arenaRedraftCandidates(redraft);
+  if (!names.length) return null;
+  const line = document.createElement('div');
+  line.className = 'arena-draft-redraft';
+  line.setAttribute('role', 'status');
+  line.textContent = fmt('arena.redraftHint', { names: names.join(' · ') });
+  return line;
+}
+
+function arenaOfferTip(p: ArenaOfferCardView): string {
   return [
     p.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
     p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
@@ -85,6 +127,7 @@ function arenaOfferTip(p: NonNullable<AppState['hs']['arenaOffer']>['cards'][num
         })
       : '',
     p.lowData ? t('arena.offerLowData') : '',
+    arenaPackageScoreText(p),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -183,10 +226,52 @@ function layoutArenaDraftStage(stage: HTMLElement): void {
   stage.style.top = `${y}px`;
 }
 
+/**
+ * 地下竞技场重抽、此刻没有三张候选（改牌阶段）：舞台上不再挂「读不到候选」，
+ * 改出一枚重抽建议胶囊（WP-4D）。没有可标的牌时返回 false，调用方退回原因胶囊。
+ */
+function renderArenaRedraftStage(
+  stage: HTMLElement,
+  redraft: ArenaRedraftView | undefined,
+  fontScale: number,
+): boolean {
+  const options = document.getElementById('arena-draft-options');
+  const line = arenaRedraftLine(redraft);
+  if (!options || !line) return false;
+  ui.arenaDraftPanel?.classList.add('hidden');
+  stage.classList.remove('hidden');
+  stage.setAttribute('aria-hidden', 'false');
+  stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
+  layoutArenaDraftStage(stage);
+  options.innerHTML = '';
+  options.append(line);
+  return true;
+}
+
+/** 整组分格（WP-4D，F1-06 a）：横跨两列，写在四格下面 */
+function appendArenaPackageStat(host: HTMLElement, p: ArenaOfferCardView): void {
+  if (p.packageAvg == null || !Number.isFinite(p.packageAvg)) return;
+  const cell = document.createElement('div');
+  cell.className = 'arena-draft-stat arena-draft-package';
+  const lab = document.createElement('span');
+  lab.className = 'label';
+  lab.textContent = t('arena.packageCellLabel');
+  const val = document.createElement('span');
+  val.className = 'value';
+  const partial =
+    p.packageScored != null && p.packageSize != null && p.packageScored < p.packageSize;
+  val.textContent = `${p.packageAvg.toFixed(1)} / ${(p.packageMin ?? p.packageAvg).toFixed(1)}${
+    partial ? ` · ${p.packageScored}/${p.packageSize}` : ''
+  }`;
+  cell.append(lab, val);
+  host.append(cell);
+}
+
 /** Firestone 风格：三张父卡评分叠在游戏候选卡下方 */
 function renderArenaDraftUnderCards(
   offer: NonNullable<AppState['hs']['arenaOffer']>,
   fontScale: number,
+  redraft?: ArenaRedraftView,
 ): boolean {
   const stage = ui.arenaDraftStage;
   const options = document.getElementById('arena-draft-options');
@@ -254,18 +339,71 @@ function renderArenaDraftUnderCards(
         : '—',
       p.pickRateHighWins == null ? 'is-empty' : undefined,
     );
+    appendArenaPackageStat(stats, p);
     widget.append(stats);
     options.append(widget);
   }
   const note = arenaDraftNote(offer);
   if (note) options.append(note);
+  // 地下竞技场重抽中：三选一下面再给一行「可考虑替换」（WP-4D，F1-06 b）
+  const redraftLine = arenaRedraftLine(redraft);
+  if (redraftLine) options.append(redraftLine);
   return true;
+}
+
+/**
+ * 独立竞技场窗口里的重抽参考（WP-4D，F1-06 b）：整副按云端分从低到高，最低的几张标「可考虑替换」。
+ * 只按云端胜率排，不看曲线与协同——标记是建议，分节注记与行提示都这么说。
+ */
+function appendArenaRedraftSection(body: HTMLElement, redraft: ArenaRedraftView): void {
+  const sep = document.createElement('div');
+  sep.className = 'sep';
+  sep.textContent = t('arena.redraftTitle');
+  setTip(sep, t('arena.redraftTip'));
+  body.append(sep);
+  const sub = document.createElement('div');
+  sub.className = 'arena-redraft-sub';
+  sub.textContent = fmt('arena.redraftSub', { n: redraft.replaceN });
+  body.append(sub);
+  for (const c of redraft.cards) {
+    const replace = c.replaceCount ?? 0;
+    const row = ui.mkRow({
+      cost: c.cost,
+      name: c.name || c.cardId,
+      right:
+        replace > 0
+          ? c.count > 1
+            ? fmt('arena.redraftReplaceN', { n: replace })
+            : t('arena.redraftReplace')
+          : '',
+      pct:
+        c.score != null && Number.isFinite(c.score)
+          ? c.score.toFixed(1)
+          : t('arena.redraftNoScore'),
+      cardId: c.cardId,
+    });
+    row.dataset.redraftCard = '1';
+    if (replace > 0) {
+      row.classList.add('arena-redraft-replace');
+      addMarks(row, ['i-warn-f']);
+    }
+    if (c.lowData) row.querySelector('.pct')?.append(shape('sample'));
+    const bits = [
+      c.wr != null ? fmt('cloud.wr', { n: Math.round(c.wr) }) : '',
+      c.n != null ? fmt('meta.sampleN', { n: c.n }) : '',
+      c.lowData ? t('arena.offerLowData') : '',
+      replace > 0 ? t('arena.redraftTip') : '',
+    ].filter(Boolean);
+    if (bits.length) setTip(row, bits.join(' · '));
+    body.append(row);
+  }
 }
 
 /** 独立竞技场窗口：保留列表面板 */
 function renderArenaDraftListPanel(
   offer: NonNullable<AppState['hs']['arenaOffer']> | undefined,
   fontScale: number,
+  redraft?: ArenaRedraftView,
 ): void {
   if (!ui.arenaDraftPanel) return;
   ui.arenaDraftStage?.classList.add('hidden');
@@ -289,6 +427,11 @@ function renderArenaDraftListPanel(
   sub.textContent = [modeLabel, ctxLabel].filter(Boolean).join(' · ');
   const body = ui.$('#arena-draft-body');
   body.innerHTML = '';
+  // 重抽的改牌阶段没有三选一：直接给重抽参考，不挂「等待选牌」卡（WP-4D）
+  if (!offer?.cards.length && redraft?.cards.length) {
+    appendArenaRedraftSection(body, redraft);
+    return;
+  }
   if (!offer?.cards.length) {
     const empty = document.createElement('div');
     empty.className = 'waiting-card';
@@ -344,8 +487,18 @@ function renderArenaDraftListPanel(
       mark.textContent = t('arena.offerPackage');
       row.append(mark);
     }
+    // 传说组父卡：整组分跟在行尾（WP-4D，F1-06 a）
+    const groupText = arenaPackageScoreText(p);
+    if (groupText) {
+      const group = document.createElement('span');
+      group.className = 'arena-offer-package-score';
+      group.textContent = groupText;
+      setTip(group, t('arena.packageTip'));
+      row.append(group);
+    }
     body.append(row);
   }
+  if (redraft?.cards.length) appendArenaRedraftSection(body, redraft);
 }
 
 /**
@@ -360,6 +513,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
     return { drafting: false, dirty: false };
   }
   const offer = state.hs.arenaOffer;
+  const redraft = state.hs.arenaRedraft;
   const draftMode = state.hs.arenaDraftMode;
   const drafting =
     arenaDraftModeAllowsOffer(draftMode) && (state.hs.scene === 'DRAFT' || !!offer?.cards.length); // arenaDraftActive
@@ -383,6 +537,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   const fp = contentFp({
     lang: state.lang,
     offer,
+    redraft,
     mem: !!state.settings.memoryReaderEnabled,
     cloud: !!state.settings.cloudStatsEnabled,
     underCards,
@@ -393,13 +548,16 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   lastFp.arena = fp;
 
   if (underCards) {
-    if (offer && renderArenaDraftUnderCards(offer, fontScale))
+    if (offer && renderArenaDraftUnderCards(offer, fontScale, redraft))
+      return { drafting: true, dirty: true };
+    // 地下竞技场重抽的改牌阶段：没有三选一，舞台给「可考虑替换」（WP-4D）
+    if (liveStage && renderArenaRedraftStage(liveStage, redraft, fontScale))
       return { drafting: true, dirty: true };
     // 全屏：尚未读到三张父卡时只出一枚原因胶囊（F2-10），不再整片隐藏
     if (liveStage) renderArenaDraftMiss(liveStage, missReason, fontScale);
     else hideArenaDraftUi();
     return { drafting: true, dirty: true };
   }
-  renderArenaDraftListPanel(offer, fontScale);
+  renderArenaDraftListPanel(offer, fontScale, redraft);
   return { drafting: true, dirty: true };
 }

@@ -226,6 +226,21 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   return wrap;
 }
 
+/**
+ * 传说组整组分（WP-4D，F1-06 a）：「整组 均 55.2 · 低 51.0」，只有部分组员有数据时补「3/4」；
+ * 普通三选一 / 子卡返回空串。
+ */
+function arenaPackageScoreText(p: ArenaOfferCardVM): string {
+  if (p.packageAvg == null || !Number.isFinite(p.packageAvg)) return '';
+  const text = fmt('arena.packageScore', {
+    avg: p.packageAvg.toFixed(1),
+    min: (p.packageMin ?? p.packageAvg).toFixed(1),
+  });
+  const partial =
+    p.packageScored != null && p.packageSize != null && p.packageScored < p.packageSize;
+  return partial ? `${text} · ${p.packageScored}/${p.packageSize}` : text;
+}
+
 /** 与 arenaPickScore.arenaOfferPreferLive 同口径：直播三选一优先于 run 快照 */
 function currentArenaOffer(run: ArenaRunVM): ArenaOfferVM | undefined {
   return liveState()?.hs.arenaOffer ?? run.offer;
@@ -313,6 +328,14 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       mark.textContent = t('arena.offerPackage');
       line1.push(mark);
     }
+    // 传说组父卡：整组分 chip（WP-4D，F1-06 a）——选的是整组，逐张分只说了一半
+    const groupText = arenaPackageScoreText(p);
+    if (groupText) {
+      const chip = mkChip(groupText);
+      chip.classList.add('arena-offer-group');
+      setTip(chip, t('arena.packageTip'));
+      line1.push(chip);
+    }
 
     // 下行四格：入组 / 抽到胜率 · 选取率 · 对套牌影响 · 6+胜选取率
     const stats: HTMLElement[] = [];
@@ -397,6 +420,14 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       ]);
     }
     if (p.lowData) kv.push([t('state.lowSample'), t('arena.offerLowData')]);
+    if (p.packageAvg != null) kv.push([t('arena.packageAvgLabel'), p.packageAvg.toFixed(1)]);
+    if (p.packageMin != null) kv.push([t('arena.packageMinLabel'), p.packageMin.toFixed(1)]);
+    if (p.packageScored != null && p.packageSize != null && p.packageScored < p.packageSize) {
+      kv.push([
+        t('arena.packageCellLabel'),
+        fmt('arena.packageScored', { m: p.packageScored, n: p.packageSize }),
+      ]);
+    }
     if (kv.length) setTipKv(row, kv, p.name || p.cardId);
     list.append(row);
   }
@@ -409,6 +440,88 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       }),
     );
   }
+  return wrap;
+}
+
+type ArenaRedraftVM = NonNullable<AppState['hs']['arenaRedraft']>;
+
+/**
+ * 地下竞技场重抽参考（WP-4D，F1-06 b）：当前牌组按云端分从低到高，分数最低的几张挂
+ * 「可考虑替换」徽章。只按云端胜率排、不看曲线与协同——徽章是建议，注记与提示都写明「仅供参考」。
+ */
+function mkArenaRedraftPanel(redraft: ArenaRedraftVM): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'arena-offer arena-redraft';
+  const title = document.createElement('div');
+  title.className = 'arena-offer-title';
+  title.textContent = t('arena.redraftTitle');
+  const ctxLabel =
+    redraft.statsContext && redraft.statsContext !== 'global'
+      ? fmt('arena.statsClass', { klass: tEnum('class', redraft.statsContext.toUpperCase()) })
+      : t('arena.statsGlobal');
+  title.append(mkChip(ctxLabel, 'sample'));
+  wrap.append(title);
+  wrap.append(mkNote('info', fmt('arena.redraftSub', { n: redraft.replaceN })));
+
+  const list = document.createElement('div');
+  list.className = 'deck-list arena-picks arena-redraft-list';
+  for (const c of redraft.cards) {
+    const replace = c.replaceCount ?? 0;
+    const row = ui.mkDeckRow({
+      cost: c.cost,
+      name: c.name || c.cardId,
+      right: c.count > 1 ? `×${c.count}` : '',
+      cardId: c.cardId,
+    });
+    row.dataset.redraftCard = '1';
+    const line1: HTMLElement[] = [];
+    if (replace > 0) {
+      row.classList.add('arena-redraft-replace');
+      line1.push(
+        mkBadge(
+          c.count > 1 ? fmt('arena.redraftReplaceN', { n: replace }) : t('arena.redraftReplace'),
+          'warn',
+        ),
+      );
+    }
+    if (c.lowData) line1.push(mkBadge(t('state.lowSample'), 'sample'));
+    const stats: HTMLElement[] = [
+      mkOfferStat(
+        t('arena.scoreLabel'),
+        c.score != null && Number.isFinite(c.score)
+          ? c.score.toFixed(1)
+          : t('arena.redraftNoScore'),
+        '',
+        '',
+        c.n ?? undefined,
+      ),
+    ];
+    if (c.deckImpact != null && Number.isFinite(c.deckImpact)) {
+      const v = c.deckImpact;
+      stats.push(
+        mkOfferStat(
+          t('arena.offerDeckImpactLabel'),
+          `${v > 0 ? '+' : ''}${v.toFixed(2)}`,
+          v > 0 ? 'pos' : v < 0 ? 'neg' : '',
+          v > 0 ? 'good' : v < 0 ? 'bad' : 'neutral',
+        ),
+      );
+    }
+    makeTwoLineRow(row, line1, stats);
+    const kv: [string, string][] = [];
+    if (c.wr != null) {
+      kv.push([
+        c.wrKind === 'drawn' ? t('arena.refDrawnWr') : t('arena.refDeckWr'),
+        fmt('cloud.wr', { n: c.wr.toFixed(1) }),
+      ]);
+    }
+    if (c.n != null) kv.push([t('arena.sampleLabel'), String(c.n)]);
+    if (c.lowData) kv.push([t('state.lowSample'), t('arena.offerLowData')]);
+    if (replace > 0) kv.push([t('arena.redraftReplace'), t('arena.redraftTip')]);
+    if (kv.length) setTipKv(row, kv, c.name || c.cardId);
+    list.append(row);
+  }
+  wrap.append(list);
   return wrap;
 }
 
@@ -509,6 +622,7 @@ export function renderArena(): void {
       classLadder: state.cloud?.arenaClasses,
       season: state.hs.arenaSeason,
       loadError: arenaLoadError,
+      redraft: state.hs.arenaRedraft,
     }),
   );
   if (fp === lastArenaFp) return;
@@ -790,7 +904,13 @@ function renderArenaContent(state: AppState): void {
     card.append(head);
 
     if (!run.done) {
-      card.append(mkArenaDraftMeta(run), mkArenaOfferPanel(run), mkArenaRefPanel(run));
+      card.append(mkArenaDraftMeta(run), mkArenaOfferPanel(run));
+      // 地下竞技场重抽中：整副排序 + 「可考虑替换」（WP-4D，F1-06 b），挂在所属轮次上
+      const redraft = state.hs.arenaRedraft;
+      if (redraft && redraft.runId === run.id && redraft.cards.length) {
+        card.append(mkArenaRedraftPanel(redraft));
+      }
+      card.append(mkArenaRefPanel(run));
     }
 
     const picksTitle = document.createElement('div');

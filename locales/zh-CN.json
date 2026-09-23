@@ -1513,5 +1513,22 @@
   "about.source.blizzard": "《炉石传说》的卡牌名称、文本、卡图与游戏数据版权归暴雪娱乐所有；本应用为个人自用项目，与暴雪无关联，也未获其认可。",
   "about.feedbackTitle": "反馈",
   "about.feedbackHow": "遇到问题：在状态页点「导出诊断包」（日志 + 脱敏设置），连同复现步骤一起交给维护者；配置了发行来源时也可在发行页提交问题。",
-  "about.feedback": "导出诊断包"
+  "about.feedback": "导出诊断包",
+  "arena.packageCellLabel": "整组 均 / 低",
+  "arena.packageScore": "整组 均 {avg} · 低 {min}",
+  "arena.packageAvgLabel": "整组均分",
+  "arena.packageMinLabel": "整组最低",
+  "arena.packageScored": "{m}/{n} 张有数据",
+  "arena.packageTip": "传说组按整组（传说 + 配套卡）打分，推荐按整组均分；只有部分卡有数据时只按有数据的几张算",
+  "arena.redraftTitle": "重抽参考",
+  "arena.redraftSub": "当前牌组按云端入组胜率从低到高排列，分数最低的 {n} 张标为「可考虑替换」；仅供参考",
+  "arena.redraftReplace": "可考虑替换",
+  "arena.redraftReplaceN": "可考虑替换 {n} 张",
+  "arena.redraftHint": "重抽参考 · 可考虑替换：{names}",
+  "arena.redraftTip": "只按云端胜率排序，不看曲线、协同与重复；换不换请结合当前牌组自行判断",
+  "arena.redraftNoScore": "无数据",
+  "overlay.arenaPackageTitle": "传说组 · 本机学习",
+  "overlay.arenaPackagePlayed": "对手打出了 {name}，同组可能还有：",
+  "overlay.arenaPackageRest": "未见",
+  "overlay.arenaPackageTip": "按本机选秀时读到的传说组记录推测，覆盖率随使用增长；对手未必带齐整组"
 }

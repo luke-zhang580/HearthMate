@@ -341,6 +341,16 @@ test('arenaPanelSlice：赛季摘要每个字段（不只 startTs）与失败态
     ['season.startTs', (i) => (i.season!.startTs = 2000)],
     ['season → undefined', (i) => (i.season = undefined)],
     ['loadError', (i) => (i.loadError = true)],
+    // WP-4D（F1-06 b）：重抽参考整份进指纹
+    [
+      'redraft',
+      (i) =>
+        (i.redraft = {
+          runId: 'r1',
+          replaceN: 5,
+          cards: [{ cardId: 'A', name: 'A', cost: 1, count: 1, score: 40, replaceCount: 1 }],
+        }),
+    ],
   ];
   for (const [label, mutate] of mutations) {
     const input = arenaInput();

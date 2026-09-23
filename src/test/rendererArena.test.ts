@@ -296,6 +296,119 @@ test('赛季摘要按普通 / 地下分列（B3-14 / D-15）', async () => {
   });
 });
 
+/* ───────── WP-4D（F1-06）：传说组整组分 / 地下竞技场重抽参考 ───────── */
+
+test('传说组父卡：整组分以 chip 跟在卡名后，只有部分组员有数据时写明 m/n；键值表列出均分 / 最低（F1-06 a）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const parent = {
+      ...OFFER_CARD,
+      cardId: 'LEG_B',
+      synergies: [],
+      packageAvg: 57,
+      packageMin: 56,
+      packageSize: 3,
+      packageScored: 2,
+    };
+    const child = { ...OFFER_CARD, cardId: 'B_1', synergies: [], isPackageCard: true };
+    const arena = await setupArena(
+      doc,
+      baseState({ hs: { arenaOffer: { cards: [parent, child], runId: 'r1' } } }),
+      [run({})],
+    );
+    await arena.maybeRefetchArena(true);
+    const rows = [...doc.querySelectorAll('.arena-offer-list .hm-cardrow')] as HTMLElement[];
+    assert.equal(rows.length, 2);
+    const chip = rows[0]!.querySelector('.arena-offer-group') as HTMLElement | null;
+    assert.ok(chip, '父卡缺整组分 chip');
+    assert.equal(chip.textContent, 'arena.packageScore · 2/3');
+    assert.equal(chip.getAttribute('data-tip'), 'arena.packageTip');
+    assert.equal(rows[1]!.querySelector('.arena-offer-group'), null, '子卡不挂整组分');
+    const kv = JSON.parse(rows[0]!.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
+    assert.deepEqual(
+      kv.find(([k]) => k === 'arena.packageAvgLabel'),
+      ['arena.packageAvgLabel', '57.0'],
+    );
+    assert.deepEqual(
+      kv.find(([k]) => k === 'arena.packageMinLabel'),
+      ['arena.packageMinLabel', '56.0'],
+    );
+  });
+});
+
+test('重抽参考：进行中轮次重抽时按分从低到高列出整副，最低的几张挂「可考虑替换」徽章（F1-06 b）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arenaRedraft = {
+      runId: 'r1',
+      replaceN: 5,
+      statsMode: 'underground',
+      statsContext: 'global',
+      cards: [
+        {
+          cardId: 'W1',
+          name: '弱卡一',
+          cost: 2,
+          count: 2,
+          score: 41,
+          wr: 41,
+          n: 5000,
+          replaceCount: 2,
+        },
+        {
+          cardId: 'W2',
+          name: '弱卡二',
+          cost: 3,
+          count: 2,
+          score: 42,
+          wr: 42,
+          n: 5000,
+          replaceCount: 1,
+        },
+        { cardId: 'S1', name: '强卡', cost: 4, count: 1, score: 60, wr: 60, n: 5000 },
+        { cardId: 'ND', name: '无数据', cost: 1, count: 1 },
+      ],
+    };
+    const arena = await setupArena(doc, baseState({ hs: { arenaRedraft } }), [
+      run({ id: 'r1', redrafting: true }),
+      run({ id: 'other' }),
+    ]);
+    await arena.maybeRefetchArena(true);
+
+    const panel = doc.querySelector('[data-run-id="r1"] .arena-redraft') as HTMLElement | null;
+    assert.ok(panel, '重抽中的轮次缺重抽参考');
+    assert.equal(
+      doc.querySelector('[data-run-id="other"] .arena-redraft'),
+      null,
+      '只挂在所属轮次上',
+    );
+    assert.ok((panel.textContent ?? '').includes('arena.redraftSub'), '缺「仅供参考」注记');
+    const rows = [...panel.querySelectorAll('.hm-cardrow[data-redraft-card]')] as HTMLElement[];
+    assert.deepEqual(
+      rows.map((r) => r.querySelector('.name')?.textContent),
+      ['弱卡一', '弱卡二', '强卡', '无数据'],
+      '保持宿主给的从低到高顺序',
+    );
+    const badge = (r: HTMLElement): string =>
+      (r.querySelector('.badge.warn') as HTMLElement | null)?.textContent ?? '';
+    // 两份都标：只说「可考虑替换 N 张」；两份只标一份同样写张数；单张写「可考虑替换」
+    assert.equal(badge(rows[0]!), 'arena.redraftReplaceN');
+    assert.equal(badge(rows[1]!), 'arena.redraftReplaceN');
+    assert.equal(badge(rows[2]!), '', '没标的牌不挂徽章');
+    assert.ok(rows[0]!.classList.contains('arena-redraft-replace'));
+    assert.ok(!rows[2]!.classList.contains('arena-redraft-replace'));
+    // 无数据：评分格写「无数据」，不下伪分
+    assert.ok(
+      statTexts(rows[3]!).some((t) => t.includes('arena.redraftNoScore')),
+      statTexts(rows[3]!).join(' | '),
+    );
+    const kv = JSON.parse(rows[0]!.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
+    assert.deepEqual(
+      kv.find(([k]) => k === 'arena.redraftReplace'),
+      ['arena.redraftReplace', 'arena.redraftTip'],
+      '提示里写明只按云端胜率、由玩家自行判断',
+    );
+  });
+});
+
 test('D1-07：「选牌参考」折叠头与轮次模式下拉在整块重建后仍持有焦点', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const arena = await setupArena(doc, baseState({}), [run({ id: 'r1', refCards: [REF_CARD] })]);

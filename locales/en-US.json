@@ -1513,5 +1513,22 @@
   "about.source.blizzard": "Hearthstone card names, text, art and game data are © Blizzard Entertainment; this is a personal project, not affiliated with or endorsed by Blizzard.",
   "about.feedbackTitle": "Feedback",
   "about.feedbackHow": "Something wrong? Use “Export diagnostics” on the Status page (logs + redacted settings) and send it with the steps to reproduce; if a release source is configured you can also file an issue there.",
-  "about.feedback": "Export diagnostics"
+  "about.feedback": "Export diagnostics",
+  "arena.packageCellLabel": "Group avg / min",
+  "arena.packageScore": "Group avg {avg} · min {min}",
+  "arena.packageAvgLabel": "Group average",
+  "arena.packageMinLabel": "Group lowest",
+  "arena.packageScored": "{m} of {n} cards have data",
+  "arena.packageTip": "Legendary groups are scored as a whole (the legendary plus its package) and the recommendation follows the group average; when only some cards have data, only those are counted",
+  "arena.redraftTitle": "Redraft reference",
+  "arena.redraftSub": "Your current deck, sorted by cloud deck win rate from lowest; the {n} lowest are marked “Consider cutting” — a suggestion only",
+  "arena.redraftReplace": "Consider cutting",
+  "arena.redraftReplaceN": "Consider cutting {n}",
+  "arena.redraftHint": "Redraft reference · consider cutting: {names}",
+  "arena.redraftTip": "Ranked by cloud win rate only — curve, synergy and duplicates are not considered; decide with your current deck in mind",
+  "arena.redraftNoScore": "No data",
+  "overlay.arenaPackageTitle": "Legendary group · learned locally",
+  "overlay.arenaPackagePlayed": "Opponent played {name}; the same group may also include:",
+  "overlay.arenaPackageRest": "Not seen",
+  "overlay.arenaPackageTip": "Inferred from legendary groups this computer has seen while drafting (coverage grows with use); the opponent may not run the whole group"
 }

@@ -2294,6 +2294,20 @@ tr.match-detail-row td {
   white-space: nowrap;
 }
 
+/* 传说组整组分 chip（WP-4D，F1-06 a）：跟在卡名后，窄宽下省略而不折行 */
+.arena-offer-group {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 重抽参考（WP-4D，F1-06 b）：「可考虑替换」行左缘 2px warn 线（徽章本身是 warn 胶囊，线只是副通道） */
+.arena-redraft-list .arena-redraft-replace {
+  box-shadow: inset 2px 0 0 var(--hm-warn-line);
+}
+
 .arena-offer-stat.pos {
   color: var(--hm-ok-text);
 }

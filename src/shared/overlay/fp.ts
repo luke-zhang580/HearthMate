@@ -81,6 +81,8 @@ interface OppFpVmLike {
   history?: unknown;
   /** 牌库已知牌（L3）：整段行集合，漏进指纹这一段就会冻在第一次揭示那一屏 */
   deckKnown?: unknown;
+  /** 对手传说组提示（WP-4D，F1-06 c）：本机表命中后才出现，整段进指纹 */
+  arenaPackageHints?: unknown;
 }
 
 export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
@@ -110,6 +112,8 @@ export function oppPanelFpSlice<Opp extends OppFpVmLike, Secrets, Cloud>(
       history: opp.history,
       // 「牌库已知」是事实类分节，不跟推测开关走：两档、开关两态都渲染
       deckKnown: opp.deckKnown ?? null,
+      // 传说组提示（WP-4D）：本机学习的旁证，两档都出
+      arenaPackageHints: opp.arenaPackageHints ?? null,
     },
     inGame: input.inGame,
     gameType: input.gameType,
