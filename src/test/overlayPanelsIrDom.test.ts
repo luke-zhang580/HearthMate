@@ -12,7 +12,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { baseState, fakeBridge, flush, type FakeBridge } from './fixtures/entry';
+import { baseState, fakeBridge, flush, ZH, type FakeBridge } from './fixtures/entry';
 import type { AppState } from '../shared/contract/index.js';
 
 interface OverlayModule {
@@ -163,6 +163,51 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       assert.ok(h.el('#opp-body').children.length > 0, '对手面板回来后是空壳');
       h.show(baseState());
     });
+
+    await t.test(
+      'IR-F-07：战棋局日志摄入告警进战棋面板告警行（卡组面板此时隐藏），只改告警也会刷新',
+      () => {
+        const bgState = (hs: Partial<AppState['hs']>, game: Partial<AppState['game']> = {}) =>
+          baseState({
+            bg: { heroes: [], availableRaces: [] } as never,
+            game: { ...bgGame, ...game },
+            hs,
+          });
+        const alert = (): HTMLElement => h.el('#bg-alert');
+        h.show(bgState({}));
+        assert.ok(alert().classList.contains('hidden'), '没有告警时告警行应收起');
+
+        // 只有 hs.logIngestError 变了（战棋 VM 不变）：告警行也得出来
+        h.show(bgState({ logIngestError: 'Power.log: 行格式无法识别' }));
+        assert.equal(alert().classList.contains('hidden'), false, '战棋局日志摄入异常无任何告警');
+        assert.equal(alert().dataset.state, 'err');
+        assert.ok(
+          (alert().getAttribute('data-tip') ?? '').includes(ZH['overlay.logIngest']!),
+          `告警行提示缺日志异常文案：${alert().getAttribute('data-tip')}`,
+        );
+
+        // 本地玩家未解析 + 追赶丢事件：三条一起进同一行（最紧要一条上行，其余「+n」与提示）
+        h.show(
+          bgState(
+            { logIngestError: 'x' },
+            { localUnresolved: true, pendingOverflow: true, inGame: true },
+          ),
+        );
+        const tip = alert().getAttribute('data-tip') ?? '';
+        for (const key of [
+          'overlay.logIngest',
+          'overlay.localUnresolved',
+          'overlay.pendingOverflow',
+        ])
+          assert.ok(tip.includes(ZH[key]!), `告警行提示缺 ${key}：${tip}`);
+        assert.equal(alert().querySelector('.more')?.textContent, '+2');
+
+        // 恢复正常：告警行收起
+        h.show(bgState({}));
+        assert.ok(alert().classList.contains('hidden'), '告警消除后告警行没收起');
+        h.show(baseState());
+      },
+    );
 
     await flush();
   });
