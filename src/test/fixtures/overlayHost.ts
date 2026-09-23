@@ -161,7 +161,12 @@ export async function bootOverlay(
   };
 
   try {
-    await importRenderer('overlay.js');
+    // WP-1H（D1-14）把入口拆成 overlay.ts（createOverlay）+ overlay.entry.ts（取桥并启动）：
+    // 有 entry 就起 entry，没有就起老的自启动 overlay.ts——两种形态都走真实的取桥路径
+    const entry = fs.existsSync(path.join(REPO_ROOT, '.test-dist/renderer/js/overlay.entry.js'))
+      ? 'overlay.entry.js'
+      : 'overlay.js';
+    await importRenderer(entry);
     await settle();
   } catch (err) {
     console.error = origError;
