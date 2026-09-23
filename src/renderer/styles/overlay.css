@@ -987,15 +987,16 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-/* ===== 战棋环境 / 饰品 / 种族 ===== */
+/* ===== 战棋环境 / 饰品 / 种族 =====
+   单列、每行按内容自适应高度（IR-F-10）。旧写法是「固定两行、按列增长」的网格：部落 / 金币 / 商店 /
+   三连 / 饰品 / MMR 常同时出现 4–6 项，排成三列 × 83px——部落与商店折成窄高条，金币与 MMR 行被硬裁。 */
 .bg-env {
   margin: 0 0 6px;
   padding: 4px 2px 6px;
   border-bottom: 1px solid var(--hm-line);
-  display: grid;
-  grid-template-rows: repeat(2, minmax(20px, auto));
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 4px;
 }
 
@@ -1075,6 +1076,15 @@ body.solo-panel .resize-grip {
   min-height: 20px;
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+/* 金币 / 对手 MMR 两行是整串纯文本、没有子 chip 可换行：同挂的 .bg-chip 是 nowrap + overflow:hidden，
+   超宽的尾巴被硬裁、连省略号都没有（IR-F-10，英文金币行 scrollWidth 135 > 125）。放开折行。 */
+.bg-env-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  line-height: 1.35;
 }
 
 /* 战棋 chip 一律 radius 4 + --hm-chip-bg 底（§2.3 圆角归档） */
