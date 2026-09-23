@@ -534,7 +534,10 @@ pub fn required_log_config_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config, ensure_log_config, hs_logs_silent, log_config_path, log_config_restart_pending, required_log_config_text, ConfigEncoding, HS_LOGS_SILENT_GRACE_MS, HsLaunch, LogConfigWrite, SessionLogs,
+        clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config,
+        ensure_log_config, hs_logs_silent, log_config_path, log_config_restart_pending,
+        required_log_config_text, ConfigEncoding, HsLaunch, LogConfigWrite, SessionLogs,
+        HS_LOGS_SILENT_GRACE_MS,
     };
 
     /// 在临时目录里摆一份 `log.config`（路径拼法同生产：`<LOCALAPPDATA>\Blizzard\Hearthstone\log.config`）。
@@ -609,7 +612,6 @@ mod tests {
         assert_eq!(enc, ConfigEncoding::Utf16Le);
         assert!(text.contains("[LoadingScreen]"));
     }
-
 
     const T: i64 = 1_758_600_000_000;
 

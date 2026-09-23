@@ -1068,8 +1068,8 @@ impl Stores {
         let override_file = paths
             .user_data
             .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-        let override_json = read_text_lossy(&override_file)
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let override_json =
+            read_text_lossy(&override_file).and_then(|t| serde_json::from_str::<Value>(&t).ok());
         let load =
             hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
         if !load.overridden.is_empty() || !load.rejected.is_empty() {
@@ -1537,7 +1537,10 @@ impl Stores {
             proxy_url: slot.proxy_url.clone(),
             ..SettingsSnapshot::default()
         };
-        tracing::info!("[net] 系统代理变了，重建取数客户端（{}）", describe_system_proxy(&current));
+        tracing::info!(
+            "[net] 系统代理变了，重建取数客户端（{}）",
+            describe_system_proxy(&current)
+        );
         slot.client = build_http_client(&snapshot);
         slot.system_sig = Some(current);
         Arc::clone(&slot.client)
@@ -2103,8 +2106,8 @@ impl Stores {
                 .is_some_and(|at| now - *at < ARENA_CLASS_FETCH_COOLDOWN_MS)
         };
         let unclaimed = |state: &CloudState| {
-            let need_normal = !state.arena_by_class_normal.contains_key(class_ctx)
-                && !cooling(state, "arena");
+            let need_normal =
+                !state.arena_by_class_normal.contains_key(class_ctx) && !cooling(state, "arena");
             let need_ug =
                 !state.arena_by_class_ug.contains_key(class_ctx) && !cooling(state, "underground");
             ((need_normal || need_ug) && state.arena_class_fetch_key != key)
@@ -3084,8 +3087,11 @@ impl Stores {
         dest: &Path,
         after_file: &mut dyn FnMut(&str),
     ) -> Result<Vec<String>, hm_data::fs::FsError> {
-        use hm_data::fs::backup::{backup_copy_user_data_files, backup_join, BACKUP_USER_DATA_FILES};
-        const MATCHES_GROUP: [&str; 3] = ["matches.json", "matches.json.wal", "pending-matches.json"];
+        use hm_data::fs::backup::{
+            backup_copy_user_data_files, backup_join, BACKUP_USER_DATA_FILES,
+        };
+        const MATCHES_GROUP: [&str; 3] =
+            ["matches.json", "matches.json.wal", "pending-matches.json"];
         const ARCHIVE: &str = "matches.archive.jsonl";
         const DECKS_GROUP: [&str; 2] = ["decks.json", "decks.json.wal"];
         let user_data = self.paths.user_data.as_path();
@@ -3438,7 +3444,9 @@ fn describe_system_proxy(sig: &str) -> String {
         .find_map(|kv| kv.strip_prefix("pac="))
         .filter(|v| !v.is_empty());
     match pac {
-        Some(url) => format!("{sig}；系统代理用 PAC（{url}），本程序不解析 PAC，按直连 / ProxyServer 出网"),
+        Some(url) => {
+            format!("{sig}；系统代理用 PAC（{url}），本程序不解析 PAC，按直连 / ProxyServer 出网")
+        }
         None => sig.to_string(),
     }
 }
@@ -4334,9 +4342,9 @@ mod lock_tests;
 #[cfg(test)]
 mod tests {
     use super::{test_stores, ConstructedInput, FirestoneRefreshOutcome, StorePaths, Stores};
-    use std::sync::Arc;
     use crate::stores::SettingsSnapshot;
     use serde_json::json;
+    use std::sync::Arc;
 
     fn open(dir: &std::path::Path) -> std::sync::Arc<Stores> {
         test_stores(dir)
@@ -4806,9 +4814,15 @@ exports.RELATED_CARDS_DATA = {
             &serde_json::Value::Array(rows),
         );
         s.load_cards(&stub, "zhCN", true);
-        assert!(s.with_cards(|db| db.persist_error.is_some()), "夹具：落盘失败");
+        assert!(
+            s.with_cards(|db| db.persist_error.is_some()),
+            "夹具：落盘失败"
+        );
         let snap = s.refresh_cards_snapshot("zhCN");
-        assert!(snap.get("BRAND_NEW_001").is_some(), "快照要看得见刚下载的新卡");
+        assert!(
+            snap.get("BRAND_NEW_001").is_some(),
+            "快照要看得见刚下载的新卡"
+        );
         assert!(
             s.with_cards(|db| db.shares_index_with(&snap)),
             "快照与工作库共用卡表，不常驻两份"
@@ -4838,7 +4852,10 @@ exports.RELATED_CARDS_DATA = {
         let version = Arc::new(AtomicUsize::new(0));
         let probe_version = Arc::clone(&version);
         s.set_system_proxy_probe_for_test(Arc::new(move || {
-            format!("enable=1|server=127.0.0.1:{}", 7890 + probe_version.load(Ordering::SeqCst))
+            format!(
+                "enable=1|server=127.0.0.1:{}",
+                7890 + probe_version.load(Ordering::SeqCst)
+            )
         }));
         let a = s.http();
         s.recheck_system_proxy();
@@ -4864,7 +4881,10 @@ exports.RELATED_CARDS_DATA = {
     fn describe_system_proxy_names_pac() {
         let text = super::describe_system_proxy("enable=0|server=|bypass=|pac=http://x/p.pac");
         assert!(text.contains("PAC"), "{text}");
-        assert_eq!(super::describe_system_proxy("enable=0|server=|bypass=|pac="), "enable=0|server=|bypass=|pac=");
+        assert_eq!(
+            super::describe_system_proxy("enable=0|server=|bypass=|pac="),
+            "enable=0|server=|bypass=|pac="
+        );
     }
 
     /// B4-05：职业分表 404 / 网络失败要冷却——旧实现失败即清在途键，进行中的竞技场轮次存在时
@@ -4875,7 +4895,10 @@ exports.RELATED_CARDS_DATA = {
         let s = open(dir.path());
         let key = "MAGE@last-patch";
         let t0 = 1_800_000_000_000_i64;
-        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, t0), Some((true, true)));
+        assert_eq!(
+            s.claim_arena_class_fetch_at("MAGE", key, t0),
+            Some((true, true))
+        );
         assert!(!s.finish_arena_class_fetch("MAGE", key, (true, true), (None, None), t0));
         assert_eq!(
             s.claim_arena_class_fetch_at("MAGE", key, t0 + 80),
@@ -4883,7 +4906,10 @@ exports.RELATED_CARDS_DATA = {
             "下一帧不应再出网"
         );
         let after = t0 + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1;
-        assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, after), Some((true, true)));
+        assert_eq!(
+            s.claim_arena_class_fetch_at("MAGE", key, after),
+            Some((true, true))
+        );
         // 普通 200、地下 404（上游常态）：普通装表，只有地下进冷却
         let mut table = indexmap::IndexMap::new();
         table.insert(
@@ -4893,7 +4919,11 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.finish_arena_class_fetch("MAGE", key, (true, true), (Some(table), None), after));
         assert_eq!(s.claim_arena_class_fetch_at("MAGE", key, after + 80), None);
         assert_eq!(
-            s.claim_arena_class_fetch_at("MAGE", key, after + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1),
+            s.claim_arena_class_fetch_at(
+                "MAGE",
+                key,
+                after + super::ARENA_CLASS_FETCH_COOLDOWN_MS + 1
+            ),
             Some((false, true)),
             "冷却过后只补地下那一档"
         );
@@ -4931,7 +4961,10 @@ exports.RELATED_CARDS_DATA = {
         }
         let keys = |s: &Stores| -> Vec<String> {
             let mut k: Vec<String> = s.with_matches(|m| {
-                m.list().iter().filter_map(|r| r.source_key.clone()).collect()
+                m.list()
+                    .iter()
+                    .filter_map(|r| r.source_key.clone())
+                    .collect()
             });
             k.sort();
             k

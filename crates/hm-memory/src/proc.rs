@@ -67,7 +67,8 @@ mod imp {
     use super::*;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+        MAX_PATH,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
@@ -399,15 +400,6 @@ mod imp {
         }
         super::filetime_to_epoch_ms(filetime_to_u64(creation))
     }
-}
-
-/// FILETIME（1601-01-01 起的 100 ns 计数）→ UNIX epoch 毫秒；早于 1970 视为无效。
-#[cfg_attr(not(windows), allow(dead_code))]
-fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
-    const EPOCH_DIFF_100NS: u64 = 11_644_473_600 * 10_000_000;
-    let since_unix = ft.checked_sub(EPOCH_DIFF_100NS)?;
-    i64::try_from(since_unix / 10_000).ok()
-}
 
     #[cfg(test)]
     mod tests {
@@ -421,6 +413,14 @@ fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
             assert!(!super::snapshot_failed(0x1234 as _));
         }
     }
+}
+
+/// FILETIME（1601-01-01 起的 100 ns 计数）→ UNIX epoch 毫秒；早于 1970 视为无效。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
+    const EPOCH_DIFF_100NS: u64 = 11_644_473_600 * 10_000_000;
+    let since_unix = ft.checked_sub(EPOCH_DIFF_100NS)?;
+    i64::try_from(since_unix / 10_000).ok()
 }
 #[cfg(not(windows))]
 mod imp {

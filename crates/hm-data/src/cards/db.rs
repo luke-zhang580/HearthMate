@@ -704,7 +704,10 @@ impl CardsDb {
     /// 精确 id 查询（TS 的 `get`）。
     #[must_use]
     pub fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.index.by_id.get(card_id).map(|idx| &self.index.cards[*idx])
+        self.index
+            .by_id
+            .get(card_id)
+            .map(|idx| &self.index.cards[*idx])
     }
 
     /// 精确 id 优先，再试剥 `CORE_` / `VAN_` 与复刻前缀。
@@ -721,7 +724,10 @@ impl CardsDb {
     /// 按 dbfId 查询。
     #[must_use]
     pub fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.index.by_dbf.get(&dbf_id).map(|idx| &self.index.cards[*idx])
+        self.index
+            .by_dbf
+            .get(&dbf_id)
+            .map(|idx| &self.index.cards[*idx])
     }
 
     /// Firestone `AllCardsService.getRootCardId`：
@@ -847,10 +853,14 @@ impl CardsDb {
         }
         let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
         for (tier, mut idxs) in idx_buckets {
-            idxs.sort_by(|a, b| compare_by_cost_then_name(&self.index.cards[*a], &self.index.cards[*b]));
+            idxs.sort_by(|a, b| {
+                compare_by_cost_then_name(&self.index.cards[*a], &self.index.cards[*b])
+            });
             buckets.insert(
                 tier,
-                idxs.iter().map(|i| self.index.cards[*i].to_bg_card()).collect(),
+                idxs.iter()
+                    .map(|i| self.index.cards[*i].to_bg_card())
+                    .collect(),
             );
         }
         let pool: BgMinionPool = std::sync::Arc::new(buckets);
@@ -1529,8 +1539,10 @@ impl CardsDb {
         let base = self.get_by_alias(card_id);
         let parent_idxs = self.related_parents_of(card_id, base);
         let token_idxs = self.related_tokens_of(card_id, base);
-        let mut parents: Vec<CardData> =
-            parent_idxs.iter().map(|i| self.index.cards[*i].clone()).collect();
+        let mut parents: Vec<CardData> = parent_idxs
+            .iter()
+            .map(|i| self.index.cards[*i].clone())
+            .collect();
         parents.sort_by(compare_by_cost_then_name);
         let parent_ids: IndexSet<&str> = parents.iter().map(|c| c.id.as_str()).collect();
         let mut tokens: Vec<CardData> = token_idxs
@@ -1719,7 +1731,8 @@ impl CardsLoadPlan {
             // B4-09：随包快照比缓存新（较久没联网后升级了 HearthMate，而启动探测 / 下载又失败）
             // 就改用随包——旧实现有缓存就不看随包，离线时旧缓存永远压过更新的随包快照
             if let Some(cached) = build {
-                let bundled = peek_bundled_snapshot_build(self.bundled_dir.as_deref(), &self.locale);
+                let bundled =
+                    peek_bundled_snapshot_build(self.bundled_dir.as_deref(), &self.locale);
                 if bundled.is_some_and(|b| b > cached) {
                     if let Some(snapshot) =
                         load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)
@@ -2956,7 +2969,9 @@ mod tests {
         assert_eq!(db.count(), 20, "保留旧库");
         assert_eq!(db.status, CardsDbStatus::Ready);
         assert!(
-            db.error.as_deref().is_some_and(|e| e.contains("card table")),
+            db.error
+                .as_deref()
+                .is_some_and(|e| e.contains("card table")),
             "{:?}",
             db.error
         );

@@ -625,7 +625,10 @@ pub fn delete(user_data: &Path, id: &str, now: i64) -> SkinResult<()> {
     if let Err(error) = write_index(user_data, &index) {
         if moved {
             if let Err(e) = std::fs::rename(&tomb, &dir) {
-                tracing::warn!("[skin] 删除预设失败后挪回目录也失败（残留 {}）：{e}", tomb.display());
+                tracing::warn!(
+                    "[skin] 删除预设失败后挪回目录也失败（残留 {}）：{e}",
+                    tomb.display()
+                );
             }
         }
         return Err(error);

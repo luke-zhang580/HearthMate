@@ -597,12 +597,17 @@ mod tests {
         }
         let out = apply_pending_restore(&ud);
         fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).expect("chmod");
-        let RestoreOutcome::Deferred { attempts, error } = out.expect("撤销成功不算 Err") else {
+        let RestoreOutcome::Deferred { attempts, error } = out.expect("撤销成功不算 Err")
+        else {
             panic!("应当延到下次启动再试");
         };
         assert_eq!(attempts, 1);
         assert!(!error.is_empty());
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"), "已撤销");
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some("old-matches"),
+            "已撤销"
+        );
         assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "标记保留");
         assert_eq!(
             read(&staging, "matches.json").as_deref(),
@@ -641,7 +646,10 @@ mod tests {
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "放弃后丢弃标记");
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
-        assert_eq!(apply_pending_restore(&ud).expect("三次"), RestoreOutcome::Nothing);
+        assert_eq!(
+            apply_pending_restore(&ud).expect("三次"),
+            RestoreOutcome::Nothing
+        );
     }
 
     /// B4-12：从只读介质拷来的备份带着只读属性，换入后这个存储就永久写不进。

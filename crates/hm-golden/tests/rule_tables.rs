@@ -309,12 +309,17 @@ fn imbue_and_starship_tables_follow_hsjson_tags() {
     let tables = set.special_counters();
     for (name, tags) in [
         ("IMBUE_COUNTER_CARDS", &["IMBUE"][..]),
-        ("STARSHIP_COUNTER_CARDS", &["STARSHIP", "STARSHIP_PIECE"][..]),
+        (
+            "STARSHIP_COUNTER_CARDS",
+            &["STARSHIP", "STARSHIP_PIECE"][..],
+        ),
     ] {
         let ids = tables.table(name);
         assert!(!ids.is_empty(), "{name} 空表");
         for id in ids {
-            let c = cards.get(id).unwrap_or_else(|| panic!("{name}:{id} 不在夹具"));
+            let c = cards
+                .get(id)
+                .unwrap_or_else(|| panic!("{name}:{id} 不在夹具"));
             assert!(c.collectible, "{name}:{id} 不是可收藏卡");
             assert!(has(c, tags), "{name}:{id} 不带 {tags:?}");
         }

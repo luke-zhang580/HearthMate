@@ -1088,7 +1088,11 @@ mod tests {
         drop(s);
         hm_data::fs::restore::apply_pending_restore(dir.path()).expect("换入");
         let reopened = test_stores(dir.path());
-        assert_eq!(reopened.with_matches(|m| m.len()), 2, "撤销后清除前的两局回来");
+        assert_eq!(
+            reopened.with_matches(|m| m.len()),
+            2,
+            "撤销后清除前的两局回来"
+        );
     }
 
     #[test]
@@ -1171,7 +1175,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
         for i in 0..150 {
-            assert!(s.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false).appended);
+            assert!(
+                s.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false)
+                    .appended
+            );
         }
         let staging = tempfile::tempdir().expect("暂存");
         let mut writer: Option<std::thread::JoinHandle<()>> = None;
@@ -1189,7 +1196,8 @@ mod tests {
                 });
                 // 修复前落库线程会在这里跑完（第 100 个 WAL op 触发 compact）
                 let started = std::time::Instant::now();
-                while !h.is_finished() && started.elapsed() < std::time::Duration::from_millis(500) {
+                while !h.is_finished() && started.elapsed() < std::time::Duration::from_millis(500)
+                {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 writer = Some(h);

@@ -116,13 +116,18 @@ fn bench_matches_volume() {
             let _ = store.page(0, 50, None, None, false);
         }
     });
-    let (p, _) = time("page(含归档) 首次", || store.page(0, 50, None, None, true));
-    eprintln!("  total={}", p.total);
-    time("page(含归档) ×10（「加载更早」连点十次）", || {
-        for k in 0..10 {
-            let _ = store.page(50 * k, 50, None, None, true);
-        }
+    let (p, _) = time("page(含归档) 首次", || {
+        store.page(0, 50, None, None, true)
     });
+    eprintln!("  total={}", p.total);
+    time(
+        "page(含归档) ×10（「加载更早」连点十次）",
+        || {
+            for k in 0..10 {
+                let _ = store.page(50 * k, 50, None, None, true);
+            }
+        },
+    );
     let (s, _) = time("summary(含归档) 首次", || store.summary(None, true));
     eprintln!("  total={}", s.total);
     let (all, _) = time("all_records(含归档) + CSV", || {
@@ -158,9 +163,10 @@ fn bench_page_after_each_new_match() {
             store.append_unique(&heavy_rec(i)).expect("落库")
         });
         let _ = landed;
-        let (p, _) = time(&format!("第 {} 局后 page(不含归档)", round + 1), || {
-            store.page(0, 50, None, None, false)
-        });
+        let (p, _) = time(
+            &format!("第 {} 局后 page(不含归档)", round + 1),
+            || store.page(0, 50, None, None, false),
+        );
         eprintln!("  archived={:?}", p.archived);
     }
     // 含归档也走一遍：缓存已加载时应当是增量的

@@ -799,7 +799,11 @@ impl MatchStore {
         let archived = include_archived && self.ensure_archive_cache();
         let mut out = Vec::with_capacity(self.records.len());
         if archived {
-            if let Some(cache) = self.archive_cache.as_ref().filter(|c| !c.entries.is_empty()) {
+            if let Some(cache) = self
+                .archive_cache
+                .as_ref()
+                .filter(|c| !c.entries.is_empty())
+            {
                 let active: std::collections::HashSet<String> =
                     self.records.iter().map(match_record_key).collect();
                 out.reserve(cache.entries.len());
@@ -1434,7 +1438,9 @@ impl MatchStore {
         // 读取侧按键去重，B4-04②）
         let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
         if let Err(error) = self.append_wal(&WalOp::Trim(keys.clone())) {
-            tracing::warn!("[matches] 归档后的 trim 记录写入失败（下次启动会重复归档这一批）：{error}");
+            tracing::warn!(
+                "[matches] 归档后的 trim 记录写入失败（下次启动会重复归档这一批）：{error}"
+            );
         }
         self.records.drain(..overflow);
         self.note_archive_appended(evicted, keys, &placed);
@@ -1863,8 +1869,9 @@ impl MatchStore {
         {
             tracing::warn!("[matches] 清空事务日志改写失败，保留原 journal：{error}");
         }
-        let blocking =
-            left.snapshot_backup.is_some() || left.wal_backup.is_some() || left.archive_backup.is_some();
+        let blocking = left.snapshot_backup.is_some()
+            || left.wal_backup.is_some()
+            || left.archive_backup.is_some();
         self.recovery_blocked = blocking.then(|| failures.join("; "));
         self.note_clear_recovery_issue(failures);
     }
@@ -2692,7 +2699,11 @@ mod tests {
             return; // root：权限挡不住读
         }
         let keys = |s: &MatchStore| -> Vec<String> {
-            let mut k: Vec<String> = s.list().iter().filter_map(|r| r.source_key.clone()).collect();
+            let mut k: Vec<String> = s
+                .list()
+                .iter()
+                .filter_map(|r| r.source_key.clone())
+                .collect();
             k.sort();
             k
         };
@@ -2708,10 +2719,17 @@ mod tests {
             store.recovery_retry_at = None; // 跳过 1 s 节流
             store.append(&rec_json(3)).expect("还原成功后照常落库");
             assert_eq!(keys(&store), vec!["m-1", "m-2", "m-3"]);
-            assert!(!match_clear_journal_path(&file).exists(), "还原完成即删 journal");
+            assert!(
+                !match_clear_journal_path(&file).exists(),
+                "还原完成即删 journal"
+            );
         }
         let store = MatchStore::open(&file, opts());
-        assert_eq!(keys(&store), vec!["m-1", "m-2", "m-3"], "重开后本会话新局仍在");
+        assert_eq!(
+            keys(&store),
+            vec!["m-1", "m-2", "m-3"],
+            "重开后本会话新局仍在"
+        );
     }
 
     /// A3-03：待重投队列（pending-matches.json）的还原改为**合并**——会话里 spill 进去的记录
@@ -2723,9 +2741,17 @@ mod tests {
         let pending = dir.path().join("pending-matches.json");
         let backup = dir.path().join("pending-matches.json.clear-restore-1");
         let item = |ts: i64| json!({ "record": rec_json(ts), "context": { "catchup": false }, "attempts": 1 });
-        fs::write(&backup, json!({"v":1,"pending":[item(1)],"failed":[]}).to_string()).expect("写");
+        fs::write(
+            &backup,
+            json!({"v":1,"pending":[item(1)],"failed":[]}).to_string(),
+        )
+        .expect("写");
         // 本会话 spill 进去的（清空之后）
-        fs::write(&pending, json!({"v":1,"pending":[item(7)],"failed":[]}).to_string()).expect("写");
+        fs::write(
+            &pending,
+            json!({"v":1,"pending":[item(7)],"failed":[]}).to_string(),
+        )
+        .expect("写");
         write_mutating_journal(
             &file,
             &json!({"v":1,"phase":"mutating","pendingBackup": backup}),

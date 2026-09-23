@@ -481,7 +481,10 @@ mod tests {
             ("c.png".to_string(), 3.0, 100),
         ];
         assert!(card_art_evictions_by_size(&entries, 3, 300).is_empty());
-        assert_eq!(card_art_evictions_by_size(&entries, 2, 1_000), vec!["a.png"]);
+        assert_eq!(
+            card_art_evictions_by_size(&entries, 2, 1_000),
+            vec!["a.png"]
+        );
         assert_eq!(
             card_art_evictions_by_size(&entries, 10, 150),
             vec!["a.png", "b.png"]
