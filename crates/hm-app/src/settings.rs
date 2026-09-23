@@ -1101,6 +1101,9 @@ pub enum SettingsError {
     Write(String),
 }
 
+/// 一次落盘成功后的密钥记账：`(next_secrets, next_synced)`——密钥的磁盘形态与确定在后端里的明文。
+type WrittenSecrets = (BTreeMap<String, String>, BTreeMap<String, String>);
+
 /// 一次设置落盘作业（C1-06）：`Ctx` 锁内由 [`SettingsStore::stage_set`] /
 /// [`SettingsStore::stage_flush`] 抄出内存形态，锁外 [`SettingsWrite::run`] 做 IO
 /// （凭据管理器 + 原子写），结论交回 [`SettingsStore::finish_write`] 记账或回滚。
@@ -1133,8 +1136,8 @@ struct SetRollback {
 /// [`SettingsWrite::run`] 的结论。
 #[derive(Debug)]
 pub struct SettingsWriteDone {
-    /// 成功时是 `(next_secrets, next_synced)`：密钥的磁盘形态与确定在后端里的明文
-    result: Result<(BTreeMap<String, String>, BTreeMap<String, String>), SettingsError>,
+    /// 成功时是密钥记账（[`WrittenSecrets`]）
+    result: Result<WrittenSecrets, SettingsError>,
     rollback: Option<SetRollback>,
     /// 这次落盘时的脏密钥（成功后只清这些）
     written_dirty: BTreeMap<String, ()>,
@@ -1160,9 +1163,7 @@ impl SettingsWrite {
         }
     }
 
-    fn persist(
-        &self,
-    ) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>), SettingsError> {
+    fn persist(&self) -> Result<WrittenSecrets, SettingsError> {
         if self.load_failed {
             return Err(SettingsError::LoadFailed);
         }
@@ -1730,7 +1731,7 @@ impl SettingsStore {
     /// 成功落盘后的密钥记账。
     fn commit_written(
         &mut self,
-        (next_secrets, next_synced): (BTreeMap<String, String>, BTreeMap<String, String>),
+        (next_secrets, next_synced): WrittenSecrets,
         written_dirty: &BTreeMap<String, ()>,
     ) {
         for (k, v) in next_secrets {
