@@ -290,6 +290,57 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       },
     );
 
+    await t.test(
+      'IR-F-09：全屏层「显隐：竞技场面板」热键作用于三选一评分舞台，再按一次恢复',
+      () => {
+        const offer = (cardId: string, name: string, n: number) => ({
+          cardId,
+          name,
+          cost: 1,
+          n,
+          drawnImpact: 0.5,
+          pickRate: 40,
+        });
+        const drafting = baseState({
+          hs: {
+            scene: 'DRAFT',
+            arenaOffer: {
+              source: 'memory',
+              statsMode: 'normal',
+              statsContext: 'global',
+              cards: [
+                offer('CS2_029', '火球术', 2400),
+                offer('CS2_033', '水元素', 1800),
+                offer('LOOT_062', '狗头人地卜师', 900),
+              ],
+            } as never,
+          },
+        });
+        const stage = (): HTMLElement => h.el('#arena-draft-stage');
+        const toggleArena = (): void =>
+          h.bridge.emit('onOverlayHotkey', { action: 'toggle-panel', panel: 'arena' });
+        h.show(drafting);
+        assert.equal(stage().classList.contains('hidden'), false, '三选一舞台没出来');
+
+        // 全屏层里列表面板本来就是隐藏的（选秀走舞台）：热键只藏它等于什么都没发生
+        toggleArena();
+        assert.ok(stage().classList.contains('hidden'), '单屏按「显隐：竞技场面板」，评分舞台不动');
+        // 内容不变的新一帧不得把舞台放回来
+        h.show(drafting);
+        assert.ok(stage().classList.contains('hidden'), '下一帧舞台又回来了');
+
+        // 再按一次：舞台回来（内容指纹没变也要补渲染）
+        toggleArena();
+        assert.equal(stage().classList.contains('hidden'), false, '再按一次热键舞台没回来');
+        assert.equal(
+          h.el('#arena-draft-options').querySelectorAll('.arena-draft-card-widget').length,
+          3,
+          '舞台回来后是空的',
+        );
+        h.show(baseState());
+      },
+    );
+
     await flush();
   });
 });
