@@ -287,18 +287,45 @@ pub fn backup_corrupt(file: &Path, clock: &Clock) -> Option<PathBuf> {
     Some(dest)
 }
 
-/// 复制备份（元素级损坏：原文件仍含合法元素，原位保留）；成功返回备份路径。
+/// 复制备份（元素级损坏 / 非法 UTF-8：原文件原位保留）；成功返回备份路径。
 ///
 /// 与 TS 的 `COPYFILE_EXCL` 同语义：目标已存在即失败，不覆盖既有备份。
+///
+/// A3-05：最新一份 `.corrupt-*` 与当前文件**字节相同**时直接复用它，不再新复制。
+/// 有损读 / 元素级损坏不重写原文件的存储（`decks.json` / `arena.json`，以及还没攒够
+/// WAL 触发压缩的 `matches.json`）每次启动都会走到这里；旧实现每次复制一份、只留 5 份，
+/// 连开 6 次就把更早那份内容不同的坏档备份（往往是唯一的历史）修剪掉。
 #[must_use]
 pub fn copy_corrupt(file: &Path, clock: &Clock) -> Option<PathBuf> {
     if !file.exists() {
         return None;
     }
+    if let Some(same) = latest_identical_corrupt_backup(file) {
+        return Some(same);
+    }
     let dest = corrupt_backup_name(file, clock);
     copy_exclusive(file, &dest).ok()?;
     let _ = prune_corrupt_backups(file, CORRUPT_BACKUP_KEEP);
     Some(dest)
+}
+
+/// 最新一份 `<file>.corrupt-<ts>`；与 `file` 字节完全相同才返回。
+fn latest_identical_corrupt_backup(file: &Path) -> Option<PathBuf> {
+    let dir = parent_dir(file);
+    let base = file.file_name()?.to_str()?;
+    let prefix = format!("{base}.corrupt-");
+    let newest = fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            let ts = name.strip_prefix(&prefix)?.parse::<u128>().ok()?;
+            Some((ts, name))
+        })
+        .max()?;
+    let candidate = dir.join(newest.1);
+    let same_len = fs::metadata(&candidate).ok()?.len() == fs::metadata(file).ok()?.len();
+    (same_len && fs::read(&candidate).ok()? == fs::read(file).ok()?).then_some(candidate)
 }
 
 /// `copyFileSync(src, dest, COPYFILE_EXCL)`：dest 已存在即 `AlreadyExists`。
@@ -432,6 +459,53 @@ mod tests {
             backup.file_name().and_then(|n| n.to_str()),
             Some("a.json.corrupt-42")
         );
+    }
+
+    /// A3-05：同一份坏档连开多次只留一份备份，更早那份内容不同的备份不被挤掉。
+    /// 旧实现每次启动复制一份、只留 5 份：连开 6 次后唯一的历史坏档被修剪。
+    #[test]
+    fn repeated_lossy_reads_reuse_identical_backup_and_keep_older_distinct_one() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.json");
+        let older = dir.path().join("a.json.corrupt-1600000000000");
+        fs::write(&older, b"[1, \"only-copy\"").expect("写旧备份");
+        let mut body = b"[1, \"".to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5]); // GBK
+        body.extend_from_slice(b"\"]");
+        fs::write(&file, &body).expect("写");
+        let mut backups = Vec::new();
+        for i in 0..6i64 {
+            let out = read_json_array_safe(
+                &file,
+                &ArrayReadOptions {
+                    rewrite: false,
+                    indent: None,
+                    clock: Clock::Fixed(1_700_000_000_000 + i * 60_000),
+                },
+                |v: &Value| Some(v.clone()),
+            );
+            let info = out.corrupt.expect("非法 UTF-8 要报");
+            assert_eq!(info.kind, JsonCorruptKind::Encoding);
+            backups.push(info.backup.expect("有备份"));
+        }
+        assert!(older.exists(), "更早的、内容不同的备份不得被挤掉");
+        assert!(
+            backups.windows(2).all(|w| w[0] == w[1]),
+            "同一份坏档复用同一个备份：{backups:?}"
+        );
+        assert_eq!(fs::read(&backups[0]).expect("读备份"), body);
+        // 内容变了（又被改坏一次）才另起一份
+        fs::write(&file, b"[2, \"\xff\"]").expect("写");
+        let out = read_json_array_safe(
+            &file,
+            &ArrayReadOptions {
+                rewrite: false,
+                indent: None,
+                clock: Clock::Fixed(1_800_000_000_000),
+            },
+            |v: &Value| Some(v.clone()),
+        );
+        assert_ne!(out.corrupt.and_then(|c| c.backup), Some(backups[0].clone()));
     }
 
     #[test]
