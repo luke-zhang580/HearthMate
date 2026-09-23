@@ -31,7 +31,7 @@ use super::rules_api::{PlayerCounterTagKind, SecretTrigger, SecretTriggerCtx};
 use super::session::{
     board_entity_state, DeckKnownEntry, DiscoverSession, HandEnterTurn, HandGained, HeldSpellCasts,
     HeroVitals, MinionInPlay, OppHandRec, OppSummonedRec, PendingDeckExit, PendingSecretElim,
-    QuestTagCache,
+    QuestTagCache, TurnGraved,
 };
 use super::{model::EffectEntry, model::GraveEntry, Tracker};
 
@@ -227,6 +227,10 @@ impl Tracker {
             }
             PowerEvent::Reveal { .. } => self.on_reveal(ev),
             PowerEvent::Joust { .. } => self.on_joust(ev),
+            PowerEvent::Rewind { .. } => {
+                // 回溯边界（B2-06）：本回合内的二次打出 / 二次抽到去重、回滚撤销记账
+                self.cs.rewind_turn = Some(self.cs.game.turn);
+            }
             // 以下由 tracker 主体消费，不进构筑会话块
             PowerEvent::GameStart { .. }
             | PowerEvent::GameMeta { .. }
@@ -311,8 +315,11 @@ impl Tracker {
         if ev.setup_phase && ev.to == "DECK" && ev.from == "CREATED" && !az_copy {
             return;
         }
+        // 回溯的逆向区移动（B2-06）：撤销第一次结算记下的抽牌 / 阵亡，不当成洗入
+        let rewind_undo = self.rewind_undo_zone(&ev, from_mine);
         // 本局洗入牌库（T-24：按目标牌库的控制者归边；B2-07：按「块 × 牌库主人」计次）
         if !self.bg.bg_mode
+            && !rewind_undo
             && ev.to == "DECK"
             && ev.from != "DECK"
             && !ev.setup_phase
@@ -370,6 +377,84 @@ impl Tracker {
         if mine && ev.to == "HAND" {
             self.note_opening_coin_play_if_due();
         }
+    }
+
+    /// 回溯窗口：GAME_RESET 块内，或本回合出现过回溯边界（B2-06，⏳ 真实日志）。
+    fn rewinding(&self, ev: &ZoneEv) -> bool {
+        ev.block_ctx.is_some_and(|c| c.in_game_reset)
+            || (self.cs.rewind_turn.is_some() && self.cs.rewind_turn == Some(self.cs.game.turn))
+    }
+
+    /// 回溯窗口里的逆向区移动：本回合抽到的牌回库 → 撤销那次抽牌；本回合进墓地的牌离开墓地 →
+    /// 撤销墓地条目（与阵亡计数）。返回是否撤销了（撤销了的这次移动不再算洗入）。
+    /// 没有回溯边界时什么都不做——正常对局里墓地的牌被复活仍算死过。
+    fn rewind_undo_zone(&mut self, ev: &ZoneEv, from_mine: bool) -> bool {
+        if self.bg.bg_mode || !self.rewinding(ev) {
+            return false;
+        }
+        if ev.from == "HAND" && ev.to == "DECK" && self.cs.turn_drawn.shift_remove(&ev.entity_id) {
+            let (all, turn) = if from_mine {
+                (
+                    &mut self.cs.my_cards_drawn,
+                    &mut self.cs.my_cards_drawn_this_turn,
+                )
+            } else {
+                (
+                    &mut self.cs.opp_cards_drawn,
+                    &mut self.cs.opp_cards_drawn_this_turn,
+                )
+            };
+            *all = (*all - 1).max(0);
+            *turn = (*turn - 1).max(0);
+            return true;
+        }
+        if ev.from == "GRAVEYARD" && ev.to != "GRAVEYARD" {
+            if let Some(rec) = self.cs.turn_graved.shift_remove(&ev.entity_id) {
+                let map = if rec.mine {
+                    &mut self.cs.my_grave
+                } else {
+                    &mut self.cs.opp_grave
+                };
+                if let Some(g) = map.get_mut(&rec.key) {
+                    g.count -= 1;
+                    if let Some(turns) = g.died_turns.as_mut() {
+                        turns.pop();
+                    }
+                    if g.count <= 0 {
+                        map.shift_remove(&rec.key);
+                    }
+                }
+                if rec.minion_died {
+                    let (all, turn) = if rec.mine {
+                        (
+                            &mut self.cs.my_minions_died,
+                            &mut self.cs.my_minions_died_this_turn,
+                        )
+                    } else {
+                        (
+                            &mut self.cs.opp_minions_died,
+                            &mut self.cs.opp_minions_died_this_turn,
+                        )
+                    };
+                    *all = (*all - 1).max(0);
+                    *turn = (*turn - 1).max(0);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 回溯窗口里同一实体的第二次打出 / 抽到（B2-06）：重放不是新的动作。
+    /// 不在窗口里时只登记，返回 false。
+    fn rewind_replayed(&mut self, ev: &ZoneEv, played: bool) -> bool {
+        let seen = if played {
+            &mut self.cs.turn_played
+        } else {
+            &mut self.cs.turn_drawn
+        };
+        let fresh = seen.insert(ev.entity_id);
+        !fresh && self.rewinding(ev)
     }
 
     /// 这次进牌库的移动是否算一次「洗入」（B2-07）。
@@ -1848,6 +1933,7 @@ impl Tracker {
             && from_mine
             && !ev.during_mulligan
             && !ev.setup_phase
+            && !self.rewind_replayed(ev, false)
         {
             self.cs.my_cards_drawn += 1;
             self.cs.my_cards_drawn_this_turn += 1;
@@ -1942,6 +2028,11 @@ impl Tracker {
 
     /// 我方打出一张牌（HAND→PLAY/SECRET 经 PLAY 块，或直接进奥秘区）的全部记账。
     fn note_my_play(&mut self, ev: &ZoneEv) {
+        // 回溯重放同一张牌不是第二次打出（B2-06）
+        if self.rewind_replayed(ev, true) {
+            self.begin_secret_action();
+            return;
+        }
         // 打出后牌库整体变形 / 送进虚空（deckModel.json 的 taintOnPlay，B2-16）
         if self.rules.deck_taint_on_play(&ev.card_id) {
             self.cs.my_deck_model_tainted = true;
@@ -2002,6 +2093,7 @@ impl Tracker {
             && !from_mine
             && !ev.during_mulligan
             && !ev.setup_phase
+            && !self.rewind_replayed(ev, false)
         {
             self.cs.opp_cards_drawn += 1;
             self.cs.opp_cards_drawn_this_turn += 1;
@@ -2047,6 +2139,10 @@ impl Tracker {
 
     /// 对手打出一张牌的全部记账（含对手牌库挂账的「二选一」销账）。
     fn note_opp_play(&mut self, ev: &ZoneEv) {
+        if self.rewind_replayed(ev, true) {
+            self.begin_secret_action();
+            return;
+        }
         {
             let cur = self.cs.opp_played.get(&ev.card_id).copied().unwrap_or(0);
             self.cs.opp_played.insert(ev.card_id.clone(), cur + 1);
@@ -2482,6 +2578,17 @@ impl Tracker {
         } else {
             None
         };
+        // 本回合进墓地的登记：回溯回滚时据此撤销（B2-06）
+        let minion_died =
+            ev.from == "PLAY" && self.card_type_alias(&ev.card_id).as_deref() == Some("MINION");
+        self.cs.turn_graved.insert(
+            ev.entity_id,
+            TurnGraved {
+                mine,
+                key: key.clone(),
+                minion_died,
+            },
+        );
         let map = if mine {
             &mut self.cs.my_grave
         } else {

@@ -1191,3 +1191,127 @@ fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
     feed(&mut t, &[zone(10, "NEW_X", 1, "DECK", "HAND")]);
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
 }
+
+/* ─────────────── B2-06：回溯（Rewind）防御（⏳ 真实日志） ─────────────── */
+
+/// B2-06：回溯把整局状态退回到那张牌打出之前再重放。若回滚以逆向区移动出现在日志里：
+/// 同一张牌打出计 2、第一次结算的抽牌也计、抽到的牌回库算「洗入」、第一次结算阵亡的随从
+/// 留在墓地成了幽灵。回溯边界之后本回合内：二次打出 / 二次抽到去重，回滚撤销对应记账。
+#[test]
+fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
+    let mut t = started(vec![
+        card("A", 11, "MINION"),
+        card("B", 12, "MINION"),
+        card("C", 13, "MINION"),
+        card("M", 14, "MINION"),
+        card("TIME_003", 15, "MINION"),
+    ]);
+    feed(
+        &mut t,
+        &[
+            zone(40, "M", 1, "CREATED", "PLAY"),
+            zone(20, "A", 1, "DECK", "HAND"),
+            zone(30, "TIME_003", 1, "DECK", "HAND"),
+            // 第一次结算：打出、抽到 B、M 阵亡
+            played(30, "TIME_003", 1, "PLAY"),
+            zone(21, "B", 1, "DECK", "HAND"),
+            zone(40, "M", 1, "PLAY", "GRAVEYARD"),
+        ],
+    );
+    assert_eq!(t.cs.my_cards_drawn, 3);
+    assert_eq!(t.cs.my_minions_died, 1);
+    // 回溯：整局退回打出之前，再重放
+    feed(
+        &mut t,
+        &[
+            PowerEvent::Rewind {
+                source: "USED_REWIND".into(),
+            },
+            zone(21, "B", 1, "HAND", "DECK"),
+            zone(40, "M", 1, "GRAVEYARD", "PLAY"),
+            zone(30, "TIME_003", 1, "PLAY", "HAND"),
+            played(30, "TIME_003", 1, "PLAY"),
+            zone(22, "C", 1, "DECK", "HAND"),
+        ],
+    );
+    assert_eq!(
+        t.cs.my_played.get("TIME_003"),
+        Some(&1),
+        "同一张牌只算一次打出"
+    );
+    assert_eq!(
+        t.cs.play_timeline
+            .iter()
+            .filter(|p| p.card_id == "TIME_003")
+            .count(),
+        1
+    );
+    assert_eq!(
+        t.cs.my_cards_drawn, 3,
+        "回滚的抽牌撤销，重放的抽牌照计（A、TIME_003、C）"
+    );
+    assert_eq!(t.cs.my_shuffled, 0, "回滚回库不是洗入");
+    assert_eq!(t.cs.my_minions_died, 0, "回滚复活的随从不算阵亡");
+    assert!(
+        !t.cs.my_grave.values().any(|g| g.card_id == "M"),
+        "墓地里不留幽灵：{:?}",
+        t.cs.my_grave
+    );
+}
+
+/// B2-06：没有回溯边界时，同一实体的「弹回手再打出」照常计两次（防御只在边界之后生效）。
+#[test]
+fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    feed(
+        &mut t,
+        &[
+            zone(20, "A", 1, "DECK", "HAND"),
+            played(20, "A", 1, "PLAY"),
+            zone(20, "A", 1, "PLAY", "HAND"),
+            played(20, "A", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_played.get("A"), Some(&2));
+}
+
+/// B2-06：解析器识别三种回溯边界（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
+/// GAME_RESET 块内的区移动带 `in_game_reset`。
+#[test]
+fn b2_06_parser_emits_rewind_boundaries() {
+    let mut parser = PowerLogParser::new();
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("FULL_ENTITY - Creating ID=40 CardID=M"),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=CONTROLLER value=1"),
+        pw("    tag=ZONE value=GRAVEYARD"),
+        pw("BLOCK_START BlockType=GAME_RESET Entity=GameEntity EffectCardId= EffectIndex=0 Target=0 SubOption=-1 "),
+        pw("    TAG_CHANGE Entity=[entityName=卡M id=40 zone=GRAVEYARD zonePos=0 cardId=M player=1] tag=ZONE value=PLAY "),
+        pw("BLOCK_END"),
+        pw("RESET_GAME"),
+        pw("TAG_CHANGE Entity=Me#123 tag=USED_REWIND value=1"),
+    ]);
+    let evs = parse(&mut parser, &lines);
+    let sources: Vec<&str> = evs
+        .iter()
+        .filter_map(|e| match e {
+            PowerEvent::Rewind { source } => Some(source.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sources, vec!["GAME_RESET", "RESET_GAME", "USED_REWIND"]);
+    let back = evs
+        .iter()
+        .find_map(|e| match e {
+            PowerEvent::Zone {
+                entity_id: 40,
+                from,
+                block_ctx,
+                ..
+            } if from == "GRAVEYARD" => *block_ctx,
+            _ => None,
+        })
+        .expect("GAME_RESET 块里的回滚移动");
+    assert!(back.in_game_reset);
+}

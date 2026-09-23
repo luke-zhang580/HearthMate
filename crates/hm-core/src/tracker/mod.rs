@@ -728,7 +728,8 @@ impl Tracker {
             | PowerEvent::Hero { .. }
             | PowerEvent::Attack { .. }
             | PowerEvent::Damage { .. }
-            | PowerEvent::EntityTag { .. } => {
+            | PowerEvent::EntityTag { .. }
+            | PowerEvent::Rewind { .. } => {
                 if self.cs.my_player_id == 0 {
                     // 环形缓冲：满则丢最旧；localPlayer 到达后按原顺序重放（含 turn）。
                     self.enqueue_pending(ev.clone());
@@ -1033,6 +1034,10 @@ impl Tracker {
             self.cs.opp_cards_drawn_this_turn = 0;
             self.cs.my_minions_died_this_turn = 0;
             self.cs.opp_minions_died_this_turn = 0;
+            // 回溯只回滚到本回合那张牌打出之前（B2-06）：回合翻转即清
+            self.cs.turn_played.clear();
+            self.cs.turn_drawn.clear();
+            self.cs.turn_graved.clear();
         }
         let prev_cp = self.cs.current_player_at_turn;
         if turn_advanced && now_my_turn && prev_cp == self.cs.my_player_id {

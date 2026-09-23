@@ -122,6 +122,17 @@ pub struct PendingSecretElim {
     pub require_in_play_entity_id: Option<i64>,
 }
 
+/// 本回合进墓地的一条登记（B2-06：回溯回滚时撤销墓地条目与阵亡计数）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TurnGraved {
+    /// 进的是我方墓地。
+    pub mine: bool,
+    /// 墓地表的键（`${cardId}\0${kind}`）。
+    pub key: String,
+    /// 这次进墓地计过一次随从阵亡（PLAY→GRAVEYARD 的随从）。
+    pub minion_died: bool,
+}
+
 /// 双方手牌 / 牌库计数（TS `cs.counts`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
@@ -412,6 +423,14 @@ pub struct ConstructedSession {
     pub turn_start_wall: i64,
     pub effects: IndexMap<i64, EffectEntry>,
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
+    /// 最近一次回溯边界所在的回合（B2-06）；回合变了即失效。
+    pub rewind_turn: Option<i64>,
+    /// 本回合打出过的实体（双方；B2-06 回溯重放去重）。
+    pub turn_played: IndexSet<i64>,
+    /// 本回合抽到过的实体（双方；B2-06 回溯重放去重、回滚撤销）。
+    pub turn_drawn: IndexSet<i64>,
+    /// 本回合进墓地的实体（B2-06 回溯回滚撤销）。
+    pub turn_graved: IndexMap<i64, TurnGraved>,
 }
 
 // ───────────────────────── 战棋会话（已收口） ─────────────────────────

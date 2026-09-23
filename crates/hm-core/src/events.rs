@@ -287,6 +287,11 @@ pub enum PowerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spectated: Option<bool>,
     },
+
+    /// 回溯（Rewind）边界：整局状态退回到那张牌打出之前再重放（B2-06，⏳ 真实日志）。
+    /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
+    /// Rust 新增（TS 联合里没有），排在最后。
+    Rewind { source: String },
 }
 
 /// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
@@ -348,15 +353,16 @@ impl PowerEvent {
             PowerEvent::PlayerTeam { .. } => "playerTeam",
             PowerEvent::PlayerName { .. } => "playerName",
             PowerEvent::GameOver { .. } => "gameOver",
+            PowerEvent::Rewind { .. } => "rewind",
         }
     }
 }
 
-/// TS 联合里全部 22 个 `type` 字面量，按声明序。
+/// 全部 23 个 `type` 字面量，按声明序（TS 联合的 22 个 + Rust 新增的 `rewind`）。
 ///
 /// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
 /// 下面的用例会红。
-pub const POWER_EVENT_KINDS: [&str; 22] = [
+pub const POWER_EVENT_KINDS: [&str; 23] = [
     "gameStart",
     "gameMeta",
     "localPlayer",
@@ -379,6 +385,7 @@ pub const POWER_EVENT_KINDS: [&str; 22] = [
     "playerTeam",
     "playerName",
     "gameOver",
+    "rewind",
 ];
 
 #[cfg(test)]
@@ -614,6 +621,9 @@ mod tests {
                 local_resolved: true,
                 log_time: None,
                 spectated: None,
+            },
+            PowerEvent::Rewind {
+                source: String::new(),
             },
         ];
         assert_eq!(

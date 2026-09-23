@@ -1326,6 +1326,12 @@ impl PowerLogParser {
                     seq: self.block_seq,
                     actor_controller,
                 });
+                // 回溯的整局重置块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
+                if block_type == "GAME_RESET" {
+                    self.emit(PowerEvent::Rewind {
+                        source: "GAME_RESET".to_owned(),
+                    });
+                }
                 // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
                 // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）
                 if block_type == "TRIGGER"
@@ -1445,6 +1451,12 @@ impl PowerLogParser {
 
         // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
+        // RESET_GAME（PowerType 10）：回溯边界的另一种形态（B2-06，⏳ 真实日志）
+        if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
+            self.emit(PowerEvent::Rewind {
+                source: "RESET_GAME".to_owned(),
+            });
+        }
     }
 
     /* -------------------------------------------------- DebugPrintGame */
@@ -2024,6 +2036,17 @@ impl PowerLogParser {
                 // 也不经过本 case，快照 / 重连差值不会伪造伤害
                 self.maybe_emit_damage_taken(id, old.as_deref(), value);
                 self.emit_combat_tag(id, tag, value);
+            }
+            "USED_REWIND" => {
+                // 回溯已使用（GameTag 3945，B2-06）：独立 TAG_CHANGE 值变大即一次回溯边界
+                // （定义块 / 重连快照里的初值不是边界）
+                if self.pending_def_id != Some(id)
+                    && int_or_zero(value) > old.as_deref().map_or(0, int_or_zero)
+                {
+                    self.emit(PowerEvent::Rewind {
+                        source: "USED_REWIND".to_owned(),
+                    });
+                }
             }
             "EXHAUSTED" => {
                 // 战棋英雄技能「本回合已用」信号（D5）：仅 HERO_POWER 实体需要转发。
