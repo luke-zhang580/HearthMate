@@ -385,3 +385,14 @@ test('UX-1：校准层解锁态拖动 / 预览时才显示、锁定不画，虚�
   assert.ok(at > 0, 'overlay.html 缺 #calib-zones');
   assert.ok(at < html.indexOf('id="deck-panel"'), '校准层要排在面板之前（压在面板底下）');
 });
+
+/* ───────────────────────── IR-F-02：独立面板窗兜底可拖 ───────────────────────── */
+
+test('IR-F-02：独立面板窗整窗兜底可拖——面板被藏（非本模式 / 数据未到）时也不是拖不动的空白窗', () => {
+  const css = read('src/renderer/styles/overlay.css');
+  // 窗口无边框：页面里没有拖动区就拖不走、关不掉。整窗打底 drag，面板本体挖回 no-drag，
+  // 标题栏再设 drag——面板在时只有标题栏能拖（行为不变），面板被藏时整窗可拖
+  assert.match(ruleBody(css, 'body.solo-panel'), /-webkit-app-region: drag;/);
+  assert.match(ruleBody(css, 'body.solo-panel .panel'), /-webkit-app-region: no-drag;/);
+  assert.match(ruleBody(css, 'body.solo-panel .panel-header'), /-webkit-app-region: drag;/);
+});

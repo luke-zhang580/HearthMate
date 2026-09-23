@@ -795,6 +795,25 @@ impl ExtraPanel {
     }
 }
 
+/// 独立面板窗显隐的输入（IR-F-02）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExtraPanelShowInput {
+    /// 全屏层该不该显示（[`overlay_should_show`] 的结论）
+    pub overlay_show: bool,
+    /// 本局（或刚结束的那局）是战棋
+    pub battlegrounds: bool,
+    /// 竞技场选秀进行中（[`overlay_scene_flags`] 的第二项）
+    pub arena_drafting: bool,
+}
+
+/// 某一扇独立面板窗该不该显示（IR-F-02）。
+///
+/// 现行口径（原样抽出，待修）：四扇窗与全屏层用同一个结论。
+#[must_use]
+pub fn extra_panel_should_show(_panel: ExtraPanel, i: &ExtraPanelShowInput) -> bool {
+    i.overlay_show
+}
+
 /* ───────────────────────────── 热键组（O5） ───────────────────────────── */
 
 /// 主进程 → 悬浮层的热键事件通道。
@@ -1670,6 +1689,56 @@ mod tests {
         // 与 TS 的 overlayClickThroughIgnore 同语义
         assert!(overlay_click_through_ignore(true, false));
         assert!(!overlay_click_through_ignore(false, false));
+    }
+
+    /// IR-F-02（P1）：独立面板窗按对局模式分窗显隐——构筑局只出卡组 / 对手两扇，战棋局只出战棋那扇，
+    /// 选秀期只出竞技场那扇；全屏层不该显示时一扇都不出。
+    ///
+    /// 旧口径四扇窗与全屏层同一个 `show`：构筑局里战棋 / 竞技场两扇只剩实心底色，无边框、无拖动区，
+    /// 默认叠在主屏中央压着游戏画面、拖不走也关不掉；战棋局里卡组窗提示「粘贴卡组码」。
+    #[test]
+    fn extra_panels_follow_the_game_mode() {
+        use super::{extra_panel_should_show, ExtraPanelShowInput};
+        let input = |battlegrounds: bool, arena_drafting: bool| ExtraPanelShowInput {
+            overlay_show: true,
+            battlegrounds,
+            arena_drafting,
+        };
+        let visible = |i: ExtraPanelShowInput| -> Vec<&'static str> {
+            EXTRA_PANELS
+                .iter()
+                .filter(|p| extra_panel_should_show(**p, &i))
+                .map(|p| p.label())
+                .collect()
+        };
+        assert_eq!(
+            visible(input(false, false)),
+            vec!["panel-deck", "panel-opp"],
+            "构筑局只出卡组 / 对手两扇"
+        );
+        assert_eq!(
+            visible(input(true, false)),
+            vec!["panel-bg"],
+            "战棋局只出战棋那扇"
+        );
+        assert_eq!(
+            visible(input(false, true)),
+            vec!["panel-arena"],
+            "选秀期只出竞技场那扇"
+        );
+        assert_eq!(
+            visible(input(true, true)),
+            vec!["panel-arena"],
+            "选秀优先：上一局是战棋也不出战棋窗"
+        );
+        assert!(
+            visible(ExtraPanelShowInput {
+                overlay_show: false,
+                ..input(false, false)
+            })
+            .is_empty(),
+            "全屏层不该显示时一扇都不出"
+        );
     }
 
     /// D-12（WP-3A）：锁定态按住 Alt 的临时交互状态机。
