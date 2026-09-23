@@ -80,15 +80,16 @@ test('tokens.css：令牌段齐全（组件层已拆出），--hm-* 原语与旧
     '--hm-motion-enter:',
   ])
     assert.ok(css.includes(token), `tokens.css 缺原语 ${token}`);
-  // C 段只留仍被 var() 引用的旧名（§2.1「文件与加载」；零引用的别名 2026-09-19 已删）
-  for (const legacy of LIVE_LEGACY)
-    assert.ok(css.includes(`${legacy}:`), `tokens.css 缺旧名派生 ${legacy}`);
+  // C 段已清空（§2.1「文件与加载」；最后 13 个旧名 2026-09-23 D1-15 迁移后删除）
+  for (const legacy of RETIRED_LEGACY)
+    assert.ok(!stripComments(css).includes(`${legacy}:`), `tokens.css 又声明了旧名 ${legacy}`);
 });
 
-test('tokens.css：--radius-sm 保持 8（否决 A 的 →6 错位），.btn 用 --hm-radius-sm（6）', () => {
+test('tokens.css：8px 档是 --hm-radius-md（旧名 --radius-sm 已退役），.btn 用 --hm-radius-sm（6）', () => {
   const css = read(TOKENS);
-  // §0.1 #2 / §0.2 #1：旧名 --radius-sm 必须继续指向 8px 那一档
-  assert.match(css, /--radius-sm:\s*var\(--hm-radius-md\)/);
+  // §0.1 #2 / §0.2 #1：旧名 --radius-sm 曾指向 8px 那一档（--hm-radius-md）；2026-09-23 D1-15 引用全部
+  // 迁成 --hm-radius-md 后别名删除，6 / 8 错位不再可能发生
+  assert.doesNotMatch(css, /--radius-sm:/);
   assert.match(css, /--hm-radius-md:\s*8px/);
   assert.match(css, /--hm-radius-sm:\s*6px/);
   // §8 按钮：border-radius 必须是 --hm-radius-sm，不能误用旧名（过渡期最高风险的 6/8 错位）
@@ -204,7 +205,9 @@ test('两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载
 });
 
 test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（§2.1「文件与加载」）', () => {
-  for (const rel of [MAIN, OVERLAY]) {
+  // 主窗旧名 2026-09-23 全部迁走（D1-15），main.css 不再有 :root
+  assert.ok(!stripComments(read(MAIN)).includes(':root {'), 'main.css 又长出了 :root 旧名块');
+  for (const rel of [OVERLAY]) {
     const css = read(rel);
     const body = ruleBody(css, ':root {', rel);
     const decls = body
@@ -219,8 +222,6 @@ test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（�
         ['--hm-glass'],
         'overlay.css 的 :root 只该剩 --hm-glass，别再往回加旧名别名',
       );
-    } else {
-      assert.ok(decls.length > 5, `${rel} 的 :root 只有 ${decls.length} 条声明，扫描不作数`);
     }
     for (const decl of decls) {
       const ok =
@@ -234,9 +235,13 @@ test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（�
 
 /* ─────────────────── 旧名别名清除（2026-09-19 用户裁决） ─────────────────── */
 
-/** C 段留下的旧名：仍被 var() 引用，随引用一起走 */
-const LIVE_LEGACY = [
+/**
+ * C 段最后 13 个旧名（2026-09-23 D1-15 迁移到 --hm-* 后删除）。渲染层（CSS / HTML / TS）
+ * 不得再声明或引用；设计稿副本（docs/ui-design）不在此列，它是历史画板。
+ */
+const RETIRED_LEGACY = [
   '--bg-2',
+  '--border-strong',
   '--surface',
   '--surface-hover',
   '--border',
@@ -340,7 +345,7 @@ test('被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注�
   const texts = files.map(
     (rel) => [rel, stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'))] as const,
   );
-  for (const live of ['--surface', '--radius-sm', '--hm-glass'])
+  for (const live of ['--hm-surface-1', '--hm-radius-md', '--hm-glass'])
     assert.ok(
       texts.some(([, t]) => new RegExp(`${live}(?![\\w-])`).test(t)),
       `扫描器连在用的 ${live} 都找不到，说明扫描逻辑坏了`,
@@ -448,4 +453,339 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
     assert.equal(l.rgb, '0 0 0', `${name} 浅色应是黑 alpha`);
     assert.ok(d.a > 0 && d.a < 0.5 && l.a > 0 && l.a < 0.5, `${name} alpha 越界`);
   }
+});
+
+/* ───────── D1-08 / D2-01：静态令牌按三种底色（卡片 / 侧栏 / 输入框）× 两主题核算 ───────── */
+
+/**
+ * 从一段规则体解析 `--name: value`（prettier 会把长值折行，先压平空白）。
+ * 只认本测试需要的四种写法：`#rrggbb`、`rgba(r, g, b, a)`、`var(--x)`、
+ * `color-mix(in srgb, var(--x) p%, #fff)`；解析不了就让测试失败。
+ */
+function tokenTable(...bodies: string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const body of bodies) {
+    const flat = body
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/\( /g, '(')
+      .replace(/ \)/g, ')');
+    for (const m of flat.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) map.set(m[1]!, m[2]!.trim());
+  }
+  return map;
+}
+
+type Rgba = [number, number, number, number];
+
+function resolveToken(map: Map<string, string>, name: string, depth = 0): Rgba {
+  assert.ok(depth < 8, `${name} 的 var() 链过深`);
+  const raw = map.get(name);
+  assert.ok(raw, `令牌表里没有 ${name}`);
+  const hex = /^#([0-9a-f]{6})$/i.exec(raw);
+  if (hex) return [...[0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16)), 1] as Rgba;
+  const rgba = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)$/.exec(raw);
+  if (rgba) return [+rgba[1]!, +rgba[2]!, +rgba[3]!, rgba[4] === undefined ? 1 : +rgba[4]];
+  const ref = /^var\((--[a-z0-9-]+)\)$/.exec(raw);
+  if (ref) return resolveToken(map, ref[1]!, depth + 1);
+  const mix = /^color-mix\(in srgb, var\((--[a-z0-9-]+)\) (\d+)%, #fff\)$/.exec(raw);
+  if (mix) {
+    const c = resolveToken(map, mix[1]!, depth + 1);
+    const p = +mix[2]! / 100;
+    return [c[0] * p + 255 * (1 - p), c[1] * p + 255 * (1 - p), c[2] * p + 255 * (1 - p), 1];
+  }
+  assert.fail(`${name} 的值写法本测试不认识：${raw}`);
+}
+
+/** 多层合成后的 WCAG 对比度（layers 自底向上；最底层必须不透明） */
+function layered(fg: Rgba, layers: Rgba[]): number {
+  const over = (top: Rgba, bottom: Rgba): Rgba => [
+    top[0] * top[3] + bottom[0] * (1 - top[3]),
+    top[1] * top[3] + bottom[1] * (1 - top[3]),
+    top[2] * top[3] + bottom[2] * (1 - top[3]),
+    1,
+  ];
+  assert.equal(layers[0]![3], 1, '最底层必须不透明');
+  const bg = layers.slice(1).reduce((acc, l) => over(l, acc), layers[0]!);
+  const lin = (c: number): number => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (c: Rgba): number => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const a = lum(over(fg, bg));
+  const b = lum(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵）', () => {
+  const css = read(TOKENS);
+  const dark = ruleBody(css, ':root {', 'A 段');
+  const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
+  const themes: [string, Map<string, string>][] = [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ];
+  const rows: string[] = [];
+  let checked = 0;
+  for (const [label, map] of themes) {
+    const tok = (n: string): Rgba => resolveToken(map, n);
+    const base = tok('--hm-base');
+    const bgs: [string, Rgba[]][] = [
+      ['base', [base]],
+      ['卡片', [base, tok('--hm-surface-1')]],
+      ['侧栏', [tok('--hm-base-sidebar')]],
+      ['输入框', [base, tok('--hm-surface-3')]],
+      ['页头 / 菜单', [tok('--hm-base-elevated')]],
+    ];
+    for (const [bgName, layers] of bgs) {
+      for (const fg of ['--hm-text', '--hm-text-2', '--hm-text-3']) {
+        const r = layered(tok(fg), layers);
+        checked += 1;
+        if (r < 4.5) rows.push(`${label} ${fg} on ${bgName}: ${r.toFixed(2)}`);
+      }
+      // 徽章 / chip / 胶囊：`-text` 字压在「底 + 该色 14%」上（tokens.css -soft 公式）
+      for (const st of ['ok', 'warn', 'err', 'sample', 'unknown', 'info']) {
+        const c = tok(`--hm-${st}`);
+        const soft: Rgba = [c[0], c[1], c[2], 0.14];
+        const r = layered(tok(`--hm-${st}-text`), [...layers, soft]);
+        checked += 1;
+        if (r < 4.5)
+          rows.push(`${label} --hm-${st}-text on ${st}-soft（${bgName}）: ${r.toFixed(2)}`);
+      }
+    }
+  }
+  assert.ok(checked >= 80, `只核算了 ${checked} 对，扫描不作数`);
+  assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
+});
+
+/* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
+
+/**
+ * 悬浮层舞台与 HUD 区的几条死选择器 / 冲突组与 WP-1J（悬浮层 UI：D1-13 舞台低样本出口、D2-04 HUD 胶囊）
+ * 同批改动，本包不动，登记在这里交接；修掉后必须从表里删（表里的项一旦有了来源 / 不再冲突，本测试即红）。
+ */
+const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set([
+  'sp',
+  'arena-draft-cards',
+  'arena-draft-stats',
+  'arena-draft-note',
+  'nm',
+  'l',
+]);
+const PENDING_DUP_OVERLAY: ReadonlySet<string> = new Set([
+  '.panel-title',
+  '.hud-pill',
+  '.hud-pill.hp[data-hp-low]',
+  '.hud-pill.hp.low',
+  '.arena-draft-stage',
+  '.arena-draft-card-widget',
+  '.arena-draft-stat',
+  '.arena-draft-card-badge',
+]);
+
+/** 渲染层能产出的 class 名：HTML 属性值、TS 字符串 / 模板静态段（含动态前后缀）、Rust 输出的 HTML */
+async function classProducers(): Promise<{
+  tokens: Set<string>;
+  prefixes: Set<string>;
+  suffixes: Set<string>;
+}> {
+  const ts = await import('typescript');
+  const tokens = new Set<string>();
+  const prefixes = new Set<string>();
+  const suffixes = new Set<string>();
+  const add = (s: string): void => {
+    for (const t of s.split(/[\s"'`,;:()[\]{}<>=]+/)) if (t) tokens.add(t.replace(/^\./, ''));
+  };
+  for (const f of ['src/renderer/index.html', 'src/renderer/overlay.html'])
+    for (const m of read(f).matchAll(/\s[a-zA-Z-]+="([^"]*)"/g)) add(m[1]!);
+  const walk = (dir: string, ext: string, out: string[] = []): string[] => {
+    for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, e.name);
+      if (e.isDirectory()) walk(rel, ext, out);
+      else if (e.name.endsWith(ext) && !e.name.endsWith('.d.ts')) out.push(rel);
+    }
+    return out;
+  };
+  const tsFiles = [...walk('src/renderer/src', '.ts'), ...walk('src/shared', '.ts')];
+  assert.ok(tsFiles.length > 60, `只扫到 ${tsFiles.length} 个 TS 文件`);
+  for (const f of tsFiles) {
+    const sf = ts.createSourceFile(
+      f,
+      fs.readFileSync(path.join(ROOT, f), 'utf8'),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const visit = (n: import('typescript').Node): void => {
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) add(n.text);
+      if (ts.isTemplateExpression(n)) {
+        const parts = [n.head.text, ...n.templateSpans.map((s) => s.literal.text)];
+        parts.forEach((p, i) => {
+          add(p);
+          const tail = /([A-Za-z0-9_-]+)$/.exec(p);
+          if (i < parts.length - 1 && tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
+          const head = /^([A-Za-z0-9_-]+)/.exec(p);
+          if (i > 0 && head && head[1]!.length >= 2) suffixes.add(head[1]!);
+        });
+      }
+      if (
+        ts.isBinaryExpression(n) &&
+        n.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+        ts.isStringLiteral(n.left)
+      ) {
+        const tail = /([A-Za-z0-9_-]+)$/.exec(n.left.text);
+        if (tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  for (const f of walk('crates/hm-app/src', '.rs'))
+    for (const m of fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/class=\\?"([^"\\]*)/g))
+      add(m[1]!);
+  return { tokens, prefixes, suffixes };
+}
+
+const CSS_FILES = [TOKENS, 'src/renderer/styles/components-main.css', MAIN, COMP_OVERLAY, OVERLAY];
+
+test('D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）', async () => {
+  const { tokens, prefixes, suffixes } = await classProducers();
+  assert.ok(tokens.size > 1500, `只收集到 ${tokens.size} 个候选 class，扫描不作数`);
+  const dead = new Map<string, string>();
+  let classes = 0;
+  for (const rel of CSS_FILES) {
+    const css = read(rel).replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+    for (const m of css.matchAll(/([^{}]+)\{/g)) {
+      const sel = m[1]!;
+      if (/^\s*@/.test(sel)) continue;
+      for (const cm of sel.matchAll(/\.(-?[_a-zA-Z][_a-zA-Z0-9-]*)/g)) {
+        const name = cm[1]!;
+        classes += 1;
+        if (tokens.has(name)) continue;
+        if ([...prefixes].some((p) => name.startsWith(p) && name.length > p.length)) continue;
+        if ([...suffixes].some((s) => name.endsWith(s) && name.length > s.length)) continue;
+        if (!dead.has(name)) {
+          const line = css.slice(0, (m.index ?? 0) + (cm.index ?? 0)).split('\n').length;
+          dead.set(name, `${rel}:${line}`);
+        }
+      }
+    }
+  }
+  assert.ok(classes > 1500, `只扫到 ${classes} 处类选择器，扫描不作数`);
+  const unexpected = [...dead]
+    .filter(([n]) => !PENDING_DEAD_OVERLAY.has(n))
+    .map(([n, at]) => `.${n}（${at}）`);
+  assert.deepEqual(unexpected, [], '这些选择器全仓零来源：');
+  const resolved = [...PENDING_DEAD_OVERLAY].filter((n) => !dead.has(n));
+  assert.deepEqual(resolved, [], '交接表里这些已经有来源 / 已删，请从 PENDING_DEAD_OVERLAY 移除：');
+});
+
+/** 规则体按选择器拆开（@media 内的规则不参与：那是有意的条件覆盖） */
+function topLevelRules(rel: string): Map<string, Map<string, string>> {
+  const css = read(rel).replace(/\/\*[\s\S]*?\*\//g, '');
+  const out = new Map<string, Map<string, string>>();
+  let depth = 0;
+  let i = 0;
+  let start = 0;
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (ch === '{') {
+      const head = css.slice(start, i).trim();
+      if (depth === 0 && !head.startsWith('@')) {
+        const close = css.indexOf('}', i);
+        const body = css.slice(i + 1, close);
+        const props = new Map<string, string>();
+        for (const d of body.split(';')) {
+          const k = d.indexOf(':');
+          if (k > 0) props.set(d.slice(0, k).trim(), d.slice(k + 1).trim());
+        }
+        for (const s of head.split(',').map((x) => x.trim().replace(/\s+/g, ' '))) {
+          const prev = out.get(s) ?? new Map<string, string>();
+          for (const [k, v] of props) prev.set(k, v);
+          out.set(s, prev);
+        }
+        i = close + 1;
+        start = i;
+        continue;
+      }
+      depth += 1;
+      start = i + 1;
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      start = i + 1;
+    } else if (ch === ';' && depth === 0) {
+      start = i + 1;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+test('D1-15：同一选择器不在组件层与页面层各写一份同名属性（后者静默覆盖前者，改一处不生效）', () => {
+  const pairs: [string, string, ReadonlySet<string>][] = [
+    ['src/renderer/styles/components-main.css', MAIN, new Set()],
+    [COMP_OVERLAY, OVERLAY, PENDING_DUP_OVERLAY],
+  ];
+  const bad: string[] = [];
+  const stillPending = new Set<string>();
+  for (const [a, b, pending] of pairs) {
+    const A = topLevelRules(a);
+    const B = topLevelRules(b);
+    assert.ok(A.size > 80 && B.size > 80, `${a} / ${b} 规则数异常，扫描不作数`);
+    for (const [sel, props] of A) {
+      const other = B.get(sel);
+      if (!other) continue;
+      const overlap = [...props.keys()].filter((k) => other.has(k));
+      if (!overlap.length) continue;
+      if (pending.has(sel)) {
+        stillPending.add(sel);
+        continue;
+      }
+      bad.push(`${sel}：${overlap.join(', ')}（${path.basename(a)} ↔ ${path.basename(b)}）`);
+    }
+  }
+  assert.deepEqual(bad, [], '冲突声明（各留一份）：');
+  const resolved = [...PENDING_DUP_OVERLAY].filter((s) => !stillPending.has(s));
+  assert.deepEqual(resolved, [], '交接表里这些冲突已消除，请从 PENDING_DUP_OVERLAY 移除：');
+});
+
+test('D1-15：C 段退役的 13 个旧名在渲染层零残留（声明与 var() 引用都不许回来）', () => {
+  const files = [
+    TOKENS,
+    MAIN,
+    OVERLAY,
+    COMP_OVERLAY,
+    'src/renderer/styles/components-main.css',
+    'src/renderer/index.html',
+    'src/renderer/overlay.html',
+    ...walkTs('src/renderer/src', []),
+    ...walkTs('src/shared', []),
+  ];
+  assert.ok(files.length > 60, `扫描面只有 ${files.length} 个文件，扫描不作数`);
+  const hits: string[] = [];
+  for (const rel of files) {
+    const text = stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+    for (const name of RETIRED_LEGACY) {
+      const re = new RegExp(`(?:var\\(|^\\s*)${name}(?![\\w-])`, 'm');
+      if (re.test(text)) hits.push(`${rel} ${name}`);
+    }
+  }
+  assert.deepEqual(hits, [], '旧名又回来了：');
+});
+
+test('D1-21：战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline', () => {
+  const css = stripComments(read('src/renderer/styles/components-main.css'));
+  // UI-17 摘掉 tr 的 role=button 之后，专给它的焦点规则已不命中任何行
+  assert.doesNotMatch(css, /tr\[role='button'\]/, '死选择器 tr[role=button] 还在');
+  const body = ruleBody(css, 'tr.match-row:focus-visible > td {', 'components-main.css');
+  assert.match(body, /box-shadow:[^;]*inset 0 2px 0 var\(--hm-accent\)/);
+  assert.match(body, /inset 0 -2px 0 var\(--hm-accent\)/);
+  for (const edge of ['first-child', 'last-child'])
+    assert.ok(
+      css.includes(`tr.match-row:focus-visible > td:${edge} {`),
+      `首尾格要补左右边（${edge}）`,
+    );
+  assert.match(
+    ruleBody(css, 'tr.match-row:focus-visible {', 'components-main.css'),
+    /outline:\s*none/,
+    '行本身的 outline 要关掉，否则两层框',
+  );
 });

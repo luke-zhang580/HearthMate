@@ -8,6 +8,8 @@
  * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
  */
 
+import type { OverlayPixelPosKey, OverlayPos, OverlayRatioPosKey, OverlaySize } from './types.js';
+
 /**
  * 渲染进程看到的密钥占位符。IPC 写入时同值会被丢弃，防止占位符回写覆盖真实密钥。
  * 取六个 U+2022：正常用户几乎不可能把它当真实密码输入，避免与曾经的 '***' 这类
@@ -49,6 +51,26 @@ export function maskedHttpOverlayUrl(url: string): string {
     token ? `${prefix}${SECRET_PLACEHOLDER}${token.slice(-6)}` : `${prefix}${token}`,
   );
 }
+
+/**
+ * 「复位悬浮层布局」一次写回的补丁（D1-03）：全部位置键回 `{-1,-1}`（按默认锚点重新落位）、
+ * 两个面板尺寸回出厂值。原先手写在 appSettings 里，漏了对手手牌标记层——而拖柄是那一层唯一的
+ * 校准手段。`satisfies` 让新增的位置键类型在这里漏登记就编译不过；rendererSettingsRows.test 另按
+ * Rust 设置 schema 与出厂设置夹具逐键核对。
+ */
+export const OVERLAY_LAYOUT_RESET_PATCH = {
+  overlayPosDeck: { x: -1, y: -1 },
+  overlayPosOpp: { x: -1, y: -1 },
+  overlayPosBg: { x: -1, y: -1 },
+  overlayPosArena: { x: -1, y: -1 },
+  overlayPosMulligan: { x: -1, y: -1 },
+  overlayPosOppHandMarkers: { x: -1, y: -1 },
+  overlayPosStreamerMask: { x: -1, y: -1 },
+  overlayPosStreamerMaskBg: { x: -1, y: -1 },
+  overlaySizeDeck: { w: 280, h: -1 },
+  overlaySizeOpp: { w: 280, h: -1 },
+} as const satisfies Record<OverlayPixelPosKey | OverlayRatioPosKey, OverlayPos> &
+  Record<'overlaySizeDeck' | 'overlaySizeOpp', OverlaySize>;
 
 /* ═══════════════════ 设置页行元数据（schema → UI 的「差的那一半」） ═══════════════════ */
 

@@ -9,6 +9,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type {
   Event as DomEvent,
   EventTarget as DomEventTarget,
@@ -19,6 +21,8 @@ import type {
   HTMLSelectElement,
 } from 'happy-dom';
 import { importRenderer, withDom } from './fixtures/dom';
+
+const REPO = path.resolve(__dirname, '../..');
 
 interface TileLazyLoader {
   prepare(row: HTMLElement, cardId: string): void;
@@ -734,8 +738,12 @@ test('回放控件：按钮保持 svg + span，动态播放文案只更新 span'
     const play = timeline.querySelector('[data-replay="play"]')!;
     assert.equal(play.querySelector('span')!.textContent, '暂停');
     assert.ok(play.querySelector('svg use[href="#i-timer"]'), '更新文案时图标被 textContent 抹掉');
+    // 自动回放是开关键（§5.5 / D1-20）：读屏要听到「已按下」
+    assert.equal(play.getAttribute('aria-pressed'), 'true');
     state.st.matchReplayPlayTimer = null;
     state.st.matchReplayPlayKey = '';
+    assert.equal(replay.applyMatchReplayDom('r1'), true);
+    assert.equal(play.getAttribute('aria-pressed'), 'false');
     state.st.matchReplayStep.clear();
   });
 });
@@ -899,5 +907,38 @@ test('图标 helper 只剩一份：两窗共用的 cardRow 从 shared/dom 取 sv
     assert.ok(icon, '卡行的 marks 槽没画出图标');
     assert.equal(icon.getAttribute('href'), '#i-note');
     assert.equal(dom.svgIcon('i-note').tagName.toLowerCase(), 'svg');
+  });
+});
+
+test('C2-17：卡行拼小写稀有度类，传说宝石的右上角星标（tokens.css .gem.r-legendary::after）真的命中', async () => {
+  await withDom('<div id="host"></div>', async ({ byId }) => {
+    const rows = await importRenderer<{
+      buildCardRow(style: unknown, opts: Record<string, unknown>): HTMLElement;
+    }>('shared/cardRow.js');
+    const style = { rowClass: 'row', premiumNameTitle: (n: string) => n };
+    const classes: Record<string, string> = {};
+    for (const rarity of ['FREE', 'COMMON', 'RARE', 'EPIC', 'LEGENDARY', 'BOGUS']) {
+      const row = rows.buildCardRow(style, { cardId: 'EX1_001', name: 'x', cost: 1, rarity });
+      byId('host').append(row);
+      classes[rarity] = row.querySelector('.gem')!.className;
+    }
+    assert.match(classes.LEGENDARY!, /(^|\s)r-legendary(\s|$)/, classes.LEGENDARY);
+    assert.doesNotMatch(classes.BOGUS!, /r-/, '白名单外的稀有度不拼类');
+    const css = [
+      'tokens.css',
+      'main.css',
+      'overlay.css',
+      'components-main.css',
+      'components-overlay.css',
+    ]
+      .map((f) => fs.readFileSync(path.join(REPO, 'src/renderer/styles', f), 'utf8'))
+      .join('\n');
+    for (const [rarity, cls] of Object.entries(classes)) {
+      const m = /r-([a-z]+)/.exec(cls);
+      if (!m) continue;
+      assert.ok(css.includes(`.gem.r-${m[1]}`), `${rarity} 拼出的 r-${m[1]} 在 CSS 里没有规则`);
+    }
+    assert.match(css, /\.gem\.r-legendary::after\s*\{/, '星标规则不见了');
+    assert.doesNotMatch(css, /\.r-(FREE|COMMON|RARE|EPIC|LEGENDARY)\b/, '大写别名块应已删除');
   });
 });

@@ -40,17 +40,6 @@ export function shape(tone: ShapeTone, cls = ''): HTMLElement {
   return el;
 }
 
-/** 图标 + 文字的行内小块（胶囊内容、图例行…） */
-export function iconText(iconId: string, text: string, cls?: string): HTMLElement {
-  const el = document.createElement('span');
-  if (cls) el.className = cls;
-  el.append(icon(iconId));
-  const span = document.createElement('span');
-  span.textContent = text;
-  el.append(span);
-  return el;
-}
-
 /**
  * 折叠标题前插 `<svg class="chev">`（§6.4）。
  * 调用方直接写标题文字、不再先拼 ▸ / ▾ 字符再由这里正则换掉（UI-19）。

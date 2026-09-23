@@ -10,7 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { HTMLButtonElement, HTMLDialogElement } from 'happy-dom';
+import type { HTMLButtonElement, HTMLDialogElement, HTMLInputElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 
 /** `.test-dist/renderer/js/ui/modal.js` 的消费面 */
@@ -81,15 +81,93 @@ test('confirmModal：danger 走 .btn.danger，点确认回 true', async () => {
   });
 });
 
-test('confirmModal：点遮罩（事件目标是 dialog 本体）按取消处理', async () => {
-  await withDom(INDEX_BODY, async ({ byId }) => {
+/** happy-dom 没有布局：给 dialog 装一个固定的框（420×200，左上 100,100） */
+function stubDialogRect(dialog: unknown): void {
+  (dialog as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({
+    left: 100,
+    top: 100,
+    right: 520,
+    bottom: 300,
+    width: 420,
+    height: 200,
+    x: 100,
+    y: 100,
+  });
+}
+
+test('confirmModal：点框内空白（padding / 段落间隙，目标同样是 dialog 本体）不关闭；点框外遮罩才取消（D1-04）', async () => {
+  await withDom(INDEX_BODY, async ({ byId, window }) => {
     const { confirmModal } = await loadModal();
     const dialog = byId<HTMLDialogElement>('hm-modal');
+    stubDialogRect(dialog);
     const pending = confirmModal({ title: '重置布局', body: '悬浮层位置将恢复默认。' });
+    const clickAt = (x: number, y: number): void => {
+      dialog.dispatchEvent(
+        new window.MouseEvent('click', { bubbles: true, clientX: x, clientY: y }),
+      );
+    };
 
-    dialog.click();
+    // 右下角 padding 里：想点确认手一偏，整框不能消失
+    clickAt(510, 290);
+    clickAt(110, 150);
+    assert.equal(dialog.open, true, '框内空白被当成了点遮罩');
+
+    clickAt(40, 40);
     assert.equal(await pending, false);
     assert.equal(dialog.open, false);
+  });
+});
+
+test('#hm-modal 有可访问名与描述：aria-labelledby / aria-describedby 指向标题与正文（D1-05）', async () => {
+  await withDom(INDEX_BODY, async ({ byId }) => {
+    const dialog = byId('hm-modal');
+    assert.equal(dialog.getAttribute('aria-labelledby'), 'hm-modal-title');
+    assert.equal(dialog.getAttribute('aria-describedby'), 'hm-modal-body');
+  });
+});
+
+test('常驻 toast 的关闭键读作「关闭」（fatal.dismiss），不是「取消」（D1-05）', async () => {
+  await withDom(INDEX_BODY, async ({ document }) => {
+    const { toast } = await importRenderer<{
+      toast(kind: string, text: string, opts?: { sticky?: boolean }): () => void;
+    }>('ui/toast.js');
+    toast('err', '保存失败', { sticky: true });
+    const close = document.querySelector('.toast .close');
+    assert.ok(close, '常驻 toast 没有关闭键');
+    assert.equal(close.getAttribute('aria-label'), 'fatal.dismiss');
+  });
+});
+
+test('promptModal：复用 #hm-modal 带输入框，回车确认回填值、取消回 null；之后的确认框不带输入框（D1-18）', async () => {
+  await withDom(INDEX_BODY, async ({ byId, document, window }) => {
+    const { promptModal, confirmModal } = (await loadModal()) as ModalModule & {
+      promptModal(opts: {
+        title: string;
+        value?: string;
+        maxLength?: number;
+      }): Promise<string | null>;
+    };
+    const input = byId<HTMLInputElement>('hm-modal-input');
+    assert.ok(input.classList.contains('hidden'), '平时输入框藏着');
+
+    const pending = promptModal({ title: '预设名称', value: '我的皮肤', maxLength: 64 });
+    assert.equal(byId<HTMLDialogElement>('hm-modal').open, true);
+    assert.equal(input.classList.contains('hidden'), false);
+    assert.equal(input.value, '我的皮肤');
+    assert.equal(input.maxLength, 64);
+    assert.equal(document.activeElement, input, '输入框要拿到焦点');
+    input.value = '  深海改  ';
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(await pending, '深海改');
+
+    const cancelled = promptModal({ title: '预设名称', value: 'x' });
+    byId<HTMLButtonElement>('hm-modal-cancel').click();
+    assert.equal(await cancelled, null);
+
+    const again = confirmModal({ title: '甲', body: '乙' });
+    assert.ok(input.classList.contains('hidden'), '确认框不该露出上一次的输入框');
+    byId<HTMLButtonElement>('hm-modal-cancel').click();
+    await again;
   });
 });
 

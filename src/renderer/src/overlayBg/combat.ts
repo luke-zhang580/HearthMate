@@ -64,7 +64,8 @@ function buildCombatSample(sample: NonNullable<BgSimResultVM['sample']>): HTMLEl
       bits.push(fmt('bg.sampleStep', { source: step.source ?? '—', target: step.target ?? '—' }));
     }
     if (step.damage != null) bits.push(fmt('bg.sampleDamage', { n: step.damage }));
-    if (step.deaths?.length) bits.push(fmt('bg.sampleDeaths', { list: step.deaths.join('、') }));
+    if (step.deaths?.length)
+      bits.push(fmt('bg.sampleDeaths', { list: step.deaths.join(t('list.sep')) }));
     row.textContent = bits.length ? bits.join(' · ') : step.type;
     box.append(row);
   }
@@ -133,7 +134,7 @@ function buildCombatOdds(
     out.push(ratio, whyLine('i-unknown', shortWhy, 'bg-unsupported-why'));
     // B2：只说「饰品未建模」用户无从判断影响面，直接列出是哪张
     if (opts.unsupportedTrinkets?.length) {
-      const list = opts.unsupportedTrinkets.map((tr) => tr.name).join('、');
+      const list = opts.unsupportedTrinkets.map((tr) => tr.name).join(t('list.sep'));
       out.push(whyLine('i-info', fmt('bg.simUnsupportedTrinketList', { list }), 'bg-sim-detail'));
     }
     return out;
@@ -299,7 +300,7 @@ function buildCombatDetails(bg: BgVM, odds: BgSimResultVM): HTMLElement[] {
   // B4：被引擎默认值顶替的输入（对手酒馆等级→1 / 英雄生命→40 / 英雄→占位）
   // 会实打实改变结果，必须明示，不能让用户把默认值当已知。
   if (bg.simUnknownInputs?.length) {
-    const list = bg.simUnknownInputs.map((k) => t(`bg.simUnknown.${k}`)).join('、');
+    const list = bg.simUnknownInputs.map((k) => t(`bg.simUnknown.${k}`)).join(t('list.sep'));
     const row = document.createElement('div');
     row.className = 'bg-unsupported-why';
     row.textContent = fmt('bg.simUnknownInputs', { list });

@@ -262,3 +262,63 @@ test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮', async
     assert.equal(button.getAttribute('aria-current'), 'true');
   });
 });
+
+test('D1-16：卡库未就绪时的分析结果不跨卡库代次命中——卡库就绪后重新分析', async () => {
+  await withDom('<div></div>', async () => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    const state = {
+      i18n: {},
+      lang: 'zh-CN',
+      settings: {},
+      hs: {},
+      game: {},
+      cardsDb: { status: 'downloading', locale: 'zhCN', count: 0 },
+    };
+    ctx.initSharedState(() => state);
+    const mod = await importRenderer<{
+      hasDeckAnalysis(code: string): boolean;
+      peekDeckAnalysis(code: string): unknown;
+      rememberDeckAnalysis(code: string, value: unknown): void;
+    }>('appDeckLib.js', { fresh: true });
+    const empty = {
+      curve: [0, 0, 0, 0, 0, 0, 0, 0],
+      types: { minion: 0, spell: 0, weapon: 0, location: 0 },
+      rarity: { common: 0, rare: 0, epic: 0, legendary: 0 },
+      dust: 0,
+      runes: { blood: 0, frost: 0, unholy: 0 },
+      unknownCards: 30,
+    };
+    mod.rememberDeckAnalysis('AAE', empty);
+    assert.equal(mod.hasDeckAnalysis('AAE'), true, '同一卡库代次内照常命中，不每帧重发');
+    state.cardsDb = { status: 'ready', locale: 'zhCN', count: 36022 };
+    assert.equal(
+      mod.hasDeckAnalysis('AAE'),
+      false,
+      '卡库就绪后空库分析（尘 0、无符文）不得继续命中',
+    );
+    assert.equal(mod.peekDeckAnalysis('AAE'), undefined);
+  });
+});
+
+test('D2-20：「本套对阵」没有卡组 / 没有对局时给空态 note，不只剩一个标题', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = { decks: [], fail: false, statsCalls: [], statsResolvers: [] };
+    const mod = (await setupDeckLib(doc, h)) as DeckLibModule & {
+      renderDeckMatchup(deck: Record<string, unknown>): void;
+    };
+    const host = doc.getElementById('deck-matchup') as unknown as HTMLElement;
+    mod.renderDeckMatchup({ name: '', cards: [] });
+    assert.ok(host.querySelector('.note'), '无卡组码时应给空态 note');
+    assert.match(host.textContent, /deck\.matchupEmpty/);
+
+    mod.renderDeckMatchup({ name: '快攻猎', code: 'AAECAR8=', cards: [] });
+    assert.equal(host.querySelector('.note'), null, '统计在途时不抢先给「无数据」');
+    h.statsResolvers[0]!({
+      ok: true,
+      stats: { byOpp: {}, total: 0, w: 0, l: 0, tied: 0, rate: 0, byNameCount: 0 },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    mod.renderDeckMatchup({ name: '快攻猎', code: 'AAECAR8=', cards: [] });
+    assert.ok(host.querySelector('.note'), '本套还没有对局时应给空态 note');
+  });
+});

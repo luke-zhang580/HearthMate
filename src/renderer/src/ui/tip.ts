@@ -254,15 +254,3 @@ export function setTipKv(el: Element | null, rows: [string, string][], title?: s
   // 降级：没有 #hm-tip 时原生 title 仍要能读到同样的内容
   el.setAttribute('title', rows.map(([k, v]) => `${k} ${v}`).join('\n'));
 }
-
-/** 图例列表模板（§6.5 五通道图例 / §10 handLegend 等长文案） */
-export function setTipLegend(el: Element | null, rows: [string, string][], title?: string): void {
-  if (!el) return;
-  if (!rows.length) {
-    el.removeAttribute('data-tip-legend');
-    return;
-  }
-  el.setAttribute('data-tip-legend', JSON.stringify(rows));
-  if (title) el.setAttribute('data-tip-title', title);
-  el.setAttribute('title', rows.map(([, text]) => text).join('\n'));
-}

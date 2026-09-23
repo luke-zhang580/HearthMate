@@ -237,21 +237,7 @@ body.solo-panel .resize-grip {
   flex-shrink: 0;
 }
 
-/* 稀有度渐变单点定义在 tokens.css（--hm-gem-*）；
-   工程里 rarityClass() 拼的是大写 ' r-FREE|COMMON|RARE|EPIC|LEGENDARY'，此处只做映射。 */
-.row .gem.r-FREE,
-.row .gem.r-COMMON {
-  background: var(--hm-gem-common);
-}
-.row .gem.r-RARE {
-  background: var(--hm-gem-rare);
-}
-.row .gem.r-EPIC {
-  background: var(--hm-gem-epic);
-}
-.row .gem.r-LEGENDARY {
-  background: var(--hm-gem-legendary);
-}
+/* 稀有度渐变与传说星标单点定义在 tokens.css（.gem.r-* / --hm-gem-*）；cardRow.ts 拼小写类（C2-17） */
 
 .row .name {
   padding: 0 calc(7px * var(--body-zoom, 1));
@@ -297,7 +283,6 @@ body.solo-panel .resize-grip {
    A 主列表（无标题 / `.sep.primary`，tokens.css 已给 .885em + --hm-text）
    B 阶段区块标题：accent-text
    C 辅助区块标题：text-2（= .sep 默认），只在 hover 时提亮 */
-.sep.hand-head,
 .sep.discover-head,
 .sep.secret-head {
   color: var(--hm-accent-text);
@@ -318,18 +303,6 @@ body.solo-panel .resize-grip {
 }
 
 /* ===== 对手手牌 ===== */
-.hand-head {
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.hand-mulligan {
-  color: var(--hm-text-3);
-  --fs: 0.81em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
 
 /* 面板内手牌 chip（`.hand-chip*`，约 190 行）随对手手牌逐张改用卡牌行 `.row` 一并删除：
    34e2bb7 删渲染代码时留下了整套样式，2026-09-19 恢复功能时选的是行式而不是 chip 式
@@ -695,39 +668,6 @@ body.solo-panel .resize-grip {
 
 /* 弹层 26px 行：骨架 / --row-h 26 / --gem-w 22 / shade 全在 tokens.css `.pop-rel-row`，
    这里只把宝石字号降到 .885em（22 宽的格子里 .96em 会顶边）。 */
-#card-pop .pop-rel-row .gem {
-  --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-}
-
-#card-pop .pop-rel-row .gem.r-FREE,
-#card-pop .pop-rel-row .gem.r-COMMON {
-  background: var(--hm-gem-common);
-}
-#card-pop .pop-rel-row .gem.r-RARE {
-  background: var(--hm-gem-rare);
-}
-#card-pop .pop-rel-row .gem.r-EPIC {
-  background: var(--hm-gem-epic);
-}
-#card-pop .pop-rel-row .gem.r-LEGENDARY {
-  background: var(--hm-gem-legendary);
-}
-
-#card-pop .pop-rel-row .name {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  padding: 0 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  font-weight: 500;
-  color: var(--hm-text-on-tile);
-  text-shadow: var(--hm-text-shadow);
-}
 
 #card-pop .pop-rel-more {
   color: var(--hm-text-3);
@@ -884,7 +824,6 @@ body.solo-panel .resize-grip {
 
 /* .shade 是 absolute 的整行底色，会盖住同级内容 —— 行内所有实际内容都要抬一层。
    §6.11 新加的 .bg-place / .avatar / .me-dot / .next-ic 一并列进来。 */
-.bg-hero-row .bg-mark,
 .bg-hero-row .name,
 .bg-hero-row .bg-meta,
 .bg-hero-row .bg-place,
@@ -894,14 +833,6 @@ body.solo-panel .resize-grip {
 .bg-hero-row .bg-tier {
   position: relative;
   z-index: 1;
-}
-
-.bg-hero-row .bg-mark {
-  width: 12px;
-  color: var(--hm-accent);
-  --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  flex-shrink: 0;
 }
 
 .bg-hero-row .name {

@@ -60,6 +60,8 @@ import {
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
+import { rankDetailText } from './ui/rankText.js';
+import { renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
@@ -680,24 +682,10 @@ function renderStatusHero(health: HealthCounts): void {
   setTip(lead, text);
 }
 
-/** 今日会话指标条（§5.2 ④）：首格大数由 #st-session 契约文本承担，三个 mini 格无数据写「—」 */
+/** 今日会话指标条（§5.2 ④）：首格 W-L 大数 + 副行场数，三个 mini 格无数据写「—」（ui/sessionStrip） */
 function renderSessionMetrics(): void {
   if (!state) return;
-  const sess = state.settings.showSession ? state.session : null;
-  const sub = document.getElementById('st-session-sub');
-  if (sub) sub.textContent = sess ? t('session.title') : t('matches.empty.none');
-  const games = sess?.bgGames ?? 0;
-  const setMetric = (id: string, text: string | null): void => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.textContent = text ?? '—';
-    el.classList.toggle('empty', text === null);
-  };
-  const rate = (n: number | undefined): string | null =>
-    games > 0 && n != null ? `${Math.round((n / games) * 100)}%` : null;
-  setMetric('st-session-bgavg', sess?.bgAvgPlace != null ? sess.bgAvgPlace.toFixed(1) : null);
-  setMetric('st-session-bgtop4', rate(sess?.bgTop4));
-  setMetric('st-session-bgtop1', rate(sess?.bgTop1));
+  renderSessionStrip(state.settings.showSession ? (state.session ?? null) : null);
 }
 
 /** 侧栏健康胶囊 / 就绪进度（§5.1）：旅程未完成时胶囊让位给 `.readiness` */
@@ -1358,28 +1346,6 @@ function renderStatus(): void {
     localUnresolvedRow.classList.add('hidden');
   }
 
-  const sess = state.session;
-  const sessEl = document.getElementById('st-session');
-  if (sessEl) {
-    sessEl.classList.toggle('empty', !state.settings.showSession || !sess);
-    if (!state.settings.showSession || !sess) {
-      sessEl.textContent = '—';
-    } else {
-      sessEl.textContent = fmt('session.today', { w: sess.wins, l: sess.losses });
-      if (sess.bgAvgPlace != null) {
-        sessEl.textContent += ` · ${fmt('session.bgAvg', { n: sess.bgAvgPlace })}`;
-      }
-      if (sess.bgTop1 != null)
-        sessEl.textContent += ` · ${fmt('session.bgTop1', { n: sess.bgTop1 })}`;
-      if (sess.bgTop4 != null)
-        sessEl.textContent += ` · ${fmt('session.bgTop4', { n: sess.bgTop4 })}`;
-      if (sess.bgRatingDelta != null) {
-        const delta = `${sess.bgRatingDelta > 0 ? '+' : ''}${sess.bgRatingDelta}`;
-        sessEl.textContent += ` · ${fmt('session.bgRating', { n: delta })}`;
-      }
-    }
-  }
-
   const previewBtn = document.getElementById('btn-preview');
   if (previewBtn) {
     const on = state.settings.overlayPreview;
@@ -1477,7 +1443,7 @@ function renderStatus(): void {
   }
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
-  renderLoopHealthRow(setV, { t, fmt }, { restarts: hs.loopHealth?.restarts ?? 0 });
+  renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');
@@ -1503,7 +1469,7 @@ function renderStatus(): void {
   const storeRow = $('#st-store-row');
   if (hs.storeIssues?.length) {
     storeRow.classList.remove('hidden');
-    setV('#st-store', hs.storeIssues.map(storeIssueText).join('；'), 'err', {
+    setV('#st-store', hs.storeIssues.map(storeIssueText).join(t('list.sepClause')), 'err', {
       labelKey: 'act.openBackup',
       run: () => void openBackupsDirectory(),
     });
@@ -1557,7 +1523,9 @@ function renderStatus(): void {
     } else {
       const bits: string[] = [t('status.memReader.attached')];
       if (typeof mr.scene === 'number') bits.push(fmt('status.memReader.scene', { n: mr.scene }));
-      if (mr.rank) bits.push(mr.rank);
+      // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
+      const rankLine = rankDetailText(mr.rankDetail);
+      if (rankLine) bits.push(rankLine);
       if (typeof mr.bgRating === 'number')
         bits.push(fmt('status.memReader.bgRating', { n: mr.bgRating }));
       if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
@@ -1991,7 +1959,7 @@ function bindStatusEvents(): void {
       let error = '';
       try {
         const res = await api.restoreData();
-        if (res.ok) toast('ok', fmt('status.restoreDone', { n: res.restored?.length ?? 0 }));
+        if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
         else if (res.error === 'empty')
           error = tOr('status.restoreEmpty', 'No data in that folder');
         else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');

@@ -85,13 +85,10 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   // 背景
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-  // 金色描边
-  ctx.strokeStyle = gold;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(12, 12, W - 24, H - 24);
+  // 单线 1px 描边（原则 5 禁「双线框」，D1-20：原先是 3px 金框 + 1px 暗金内框）
   ctx.strokeStyle = goldDim;
   ctx.lineWidth = 1;
-  ctx.strokeRect(20, 20, W - 40, H - 40);
+  ctx.strokeRect(12.5, 12.5, W - 25, H - 25);
 
   // 标题（§5.5：20/600）
   ctx.fillStyle = gold;

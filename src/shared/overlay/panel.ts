@@ -184,21 +184,6 @@ export function mullKeepAdviceTrusted(opts: {
   );
 }
 
-/** 构筑英雄剩余生命：HEALTH − DAMAGE，不低于 0 */
-function remainingHeroHp(health: number, damage: number): number {
-  return Math.max(0, Math.floor(health) - Math.floor(damage));
-}
-
-export function constructedHeroVitals(
-  v: { health?: number; damage?: number; armor?: number } | undefined,
-): { hp: number; armor: number } | undefined {
-  if (!v || v.health == null || !Number.isFinite(v.health)) return undefined;
-  return {
-    hp: remainingHeroHp(v.health, v.damage ?? 0),
-    armor: Math.max(0, Math.floor(v.armor ?? 0)),
-  };
-}
-
 function playOrderIndexLabel(playIndex: number): string {
   return `#${playIndex}`;
 }

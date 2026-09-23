@@ -34,6 +34,25 @@ export function countPlaysByCard(
   return [...map.values()];
 }
 
+/** 天梯五段（StarLevel 每 10 级一段），与 locales 的 `rank.<tier>` 同名 */
+export const RANK_TIERS = ['bronze', 'silver', 'gold', 'platinum', 'diamond'] as const;
+export type RankTier = (typeof RANK_TIERS)[number];
+
+/**
+ * 段位徽章 → 可读的段位（D1-20 / D2-10）：侧车读的 `stars` 是 HS 的 StarLevel（1 = 青铜 10 …
+ * 50 = 钻石 1，51 起传说），`league` 是天梯联赛 id，不是段位。传说名次优先；
+ * 缺值 / 越界（含「传说但没名次」）返回 null，不凭空编段位。
+ */
+export function rankMedalParts(
+  rank: RankMedal | undefined,
+): { legend: number } | { tier: RankTier; n: number } | null {
+  if (!rank) return null;
+  if (rank.legend != null && rank.legend > 0) return { legend: rank.legend };
+  const level = rank.stars;
+  if (level == null || !Number.isInteger(level) || level < 1 || level > 50) return null;
+  return { tier: RANK_TIERS[Math.floor((level - 1) / 10)]!, n: 10 - ((level - 1) % 10) };
+}
+
 /** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
 const MATCH_RANK_LEGEND_MAX = 20_000;
 /** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */
@@ -69,9 +88,6 @@ export function isBattlegroundsType(gt?: string): boolean {
 
 /** 战绩活动集上限（D-01）：超出即滚动归档到 matches.archive.jsonl；page / summary / CSV 只基于活动集。 */
 export const MATCH_ACTIVE_RECORDS_MAX = 2000;
-/** 分页 IPC 单页缺省 / 上限（服务端夹紧口径） */
-export const MATCH_PAGE_DEFAULT_LIMIT = 500;
-export const MATCH_PAGE_MAX_LIMIT = 1000;
 /**
  * 渲染层「加载更早」每次向主进程请求的条数（跨 IPC 的完整记录数，D-10）。
  * 与下面的显示步长是两件事：请求量决定 IPC 负载，显示步长决定一次多渲染多少行。
@@ -149,6 +165,30 @@ export function matchesCanLoadOlder(
 export function matchesTotalFromPage(pageTotal: number | undefined, knownLen: number): number {
   const total = Number(pageTotal);
   return Math.max(Number.isFinite(total) ? total : 0, knownLen);
+}
+
+/**
+ * 版本号刷新（一局落库 / 侧车补录抬 matchesRevision）拿回最新一页时，保住「加载更早」已翻出的
+ * 更早记录（D1-17）。两边都按时间升序；返回合并后的缓存，或 null 表示应整页替换：
+ *   · 总数变少（清除 / 归档）——旧记录可能已被删，不能留；
+ *   · 新页没有占满一页——新页就是全集；
+ *   · 新旧两页没有交集——中间可能隔着没拉到的记录，拼起来会错位。
+ * 保留的只是旧缓存里「早于新页第一条」的那一段（按键找新页第一条在旧缓存里的位置）。
+ */
+export function mergeRefreshedMatchPage<T>(
+  prev: readonly T[],
+  prevTotal: number,
+  fresh: readonly T[],
+  freshTotal: number,
+  pageSize: number,
+  keyOf: (record: T) => string,
+): T[] | null {
+  if (!prev.length || fresh.length < pageSize) return null;
+  if (!(freshTotal >= prevTotal)) return null;
+  const firstFresh = keyOf(fresh[0]!);
+  const at = prev.findIndex((r) => keyOf(r) === firstFresh);
+  if (at <= 0) return null;
+  return [...prev.slice(0, at), ...fresh];
 }
 
 /**

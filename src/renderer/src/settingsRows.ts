@@ -239,6 +239,20 @@ function appendControl(meta: SettingRowMeta, ctl: SettingControl, host: HTMLElem
   }
 }
 
+/**
+ * 行根不是 `<label>` 的行（外观组的取色 / 滑杆 / 下拉），`.lbl` 与控件之间没有隐式关联，
+ * 读屏只报「滑块 55」「组合框」（D1-06）：给 `.lbl` 一个 id，控件挂 `aria-labelledby`。
+ * 分段控件由 `labelSeg` 同款处理，这里只管原生 input / select / textarea。
+ */
+function labelNativeControl(meta: SettingRowMeta, lbl: HTMLElement, ctl: HTMLElement): void {
+  if (meta.tag === 'label') return;
+  const control = ctl.querySelector<HTMLElement>(`[id="${meta.id}"]`);
+  if (!control || !/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName)) return;
+  if (control.hasAttribute('aria-label') || control.hasAttribute('aria-labelledby')) return;
+  if (!lbl.id) lbl.id = `${meta.id}-lbl`;
+  control.setAttribute('aria-labelledby', lbl.id);
+}
+
 /** 生成一行（不含 before / after 的夹带节点） */
 export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
   const row = el(meta.tag, ['setting-row', 'row', meta.rowClass].filter(Boolean).join(' '));
@@ -270,6 +284,7 @@ export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
 
   const ctl = el('span', 'ctl');
   appendControl(meta, meta.control, ctl);
+  labelNativeControl(meta, lbl, ctl);
   row.append(ctl, el('span', 'save-dot'));
   return row;
 }

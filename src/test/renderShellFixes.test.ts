@@ -240,17 +240,20 @@ test('P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系�
   const rule = css.slice(start, css.indexOf('}', start));
   for (const decl of [
     'appearance: none;',
-    'background: var(--surface);',
-    'color: var(--text);',
-    'border: 1px solid var(--border);',
-    'border-radius: var(--radius-sm);',
+    'background: var(--hm-surface-1);',
+    'color: var(--hm-text);',
+    'border: 1px solid var(--hm-line);',
+    'border-radius: var(--hm-radius-md);',
     'font: inherit;',
   ])
     assert.ok(rule.includes(decl), `.card-row 缺 ${decl}`);
-  assert.match(css, /#builder-results \.card-row:hover \{[^}]*background: var\(--surface-hover\);/);
   assert.match(
     css,
-    /#builder-results \.card-row:focus-visible \{[^}]*outline: 2px solid var\(--accent\);/,
+    /#builder-results \.card-row:hover \{[^}]*background: var\(--hm-surface-hover\);/,
+  );
+  assert.match(
+    css,
+    /#builder-results \.card-row:focus-visible \{[^}]*outline: 2px solid var\(--hm-accent\);/,
   );
 });
 

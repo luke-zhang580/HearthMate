@@ -1,11 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  MARKER_I18N,
-  TRACKED_MECHANICS,
-  isTrackedMechanic,
-  showPossibleCount,
-} from '../shared/cardMarkers.js';
+import { MARKER_I18N, TRACKED_MECHANICS, showPossibleCount } from '../shared/cardMarkers.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { showPossibleCount as overlayShowPossibleCount } from '../shared/overlay.js';
@@ -13,13 +8,8 @@ import { showPossibleCount as overlayShowPossibleCount } from '../shared/overlay
 const SRC = path.resolve(__dirname, '../../src');
 
 test('T-11：MARKER_I18N 覆盖全部 TRACKED_MECHANICS，键形状固定为 marker.<机制>', () => {
-  for (const m of TRACKED_MECHANICS) {
-    assert.equal(MARKER_I18N[m], `marker.${m}`);
-    assert.equal(isTrackedMechanic(m), true);
-  }
+  for (const m of TRACKED_MECHANICS) assert.equal(MARKER_I18N[m], `marker.${m}`);
   assert.equal(Object.keys(MARKER_I18N).length, TRACKED_MECHANICS.length);
-  assert.equal(isTrackedMechanic('BATTLECRY'), false);
-  assert.equal(isTrackedMechanic('taunt'), false, '大小写敏感：全库统一大写');
 });
 
 test('T-11 / O-03：shared/overlay 的 showPossibleCount 就是 cardMarkers 的那一个（re-export，非副本）', () => {

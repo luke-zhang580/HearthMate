@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
-import { t, tOr, fmt, fmtOr } from './shared/i18n.js';
+import { t, tOr, fmt, fmtOr, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   beginSettingWrite,
@@ -16,7 +16,7 @@ import {
   onStreamerMatchesOptimistic,
   onStreamerMatchesRollback,
 } from './appMatches.js';
-import { confirmByKey, confirmModal } from './ui/modal.js';
+import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
@@ -29,8 +29,10 @@ import {
 } from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
+  baseSwitchPatch,
   classColor,
   deriveSimple,
+  presetBgColor,
   presetSkin,
   resolveColor,
   resolveSkinBase,
@@ -40,9 +42,9 @@ import {
   SKIN_SETTING_DEFAULTS,
   SKIN_PRESETS,
 } from '../../shared/skin.js';
-import type { PresetId, SkinJson, UserSkinPreset } from '../../shared/skin.js';
+import type { PresetId, SkinIssue, SkinJson, UserSkinPreset } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
-import { hsPathShapeValid } from '../../shared/settingsMeta.js';
+import { hsPathShapeValid, OVERLAY_LAYOUT_RESET_PATCH } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
 import {
   UI_MODE_SHOW_KEYS,
@@ -305,8 +307,8 @@ function clearMatchesResultText(res: {
 }): string {
   if (res.ok) {
     return res.backupPath
-      ? fmt('settings.clearMatches.ok', { n: String(res.cleared), path: res.backupPath })
-      : fmt('settings.clearMatches.okNoBackup', { n: String(res.cleared) });
+      ? fmtPlural('settings.clearMatches.ok', res.cleared, { path: res.backupPath })
+      : fmtPlural('settings.clearMatches.okNoBackup', res.cleared);
   }
   if (res.error === 'backup') return t('settings.clearMatches.backupFailed');
   if (res.error === 'flush') return t('settings.clearMatches.flushFailed');
@@ -434,17 +436,7 @@ export function bindSettingsEvents(): void {
     if (!(await confirmByKey('resetLayout', false))) return;
     const btn = ui.$('#btn-reset-overlay');
     await ui.api
-      .setSetting({
-        overlayPosDeck: { x: -1, y: -1 },
-        overlayPosOpp: { x: -1, y: -1 },
-        overlayPosBg: { x: -1, y: -1 },
-        overlayPosArena: { x: -1, y: -1 },
-        overlayPosMulligan: { x: -1, y: -1 },
-        overlayPosStreamerMask: { x: -1, y: -1 },
-        overlayPosStreamerMaskBg: { x: -1, y: -1 },
-        overlaySizeDeck: { w: 280, h: -1 },
-        overlaySizeOpp: { w: 280, h: -1 },
-      })
+      .setSetting({ ...OVERLAY_LAYOUT_RESET_PATCH })
       .then((res) => {
         if (res && res.ok === false) {
           console.warn('[settings] reset overlay failed', res.error);
@@ -662,7 +654,7 @@ function syncFilterNote(filtering: boolean, shown: number, hidden: number): void
   // 所以带 .hint 也不会被 settingUnits 当成一个「设置单元」扫进去。
   text.className = 'hnt hint';
   text.textContent =
-    hidden > 0 ? fmt('settings.filterMoreInExpert', { n: hidden }) : t('settings.filterEmpty');
+    hidden > 0 ? fmtPlural('settings.filterMoreInExpert', hidden) : t('settings.filterEmpty');
   note.append(text);
   if (hidden > 0) {
     const btn = document.createElement('button');
@@ -1194,20 +1186,33 @@ function skinNoteHost(): HTMLElement | null {
   return host;
 }
 
+/**
+ * 皮肤提示码 → 当前语言的一句话（D1-09）：shared/skin 只产出 `{code, params}`，
+ * 模板在 `skin.issue.<code>`；带计数的走复数（英文 n = 1 取 `.one`）。
+ */
+function skinIssueText(i: SkinIssue): string {
+  const key = `skin.issue.${i.code}`;
+  const params = i.params ?? {};
+  return typeof params.n === 'number' ? fmtPlural(key, params.n, params) : fmt(key, params);
+}
+
 /** 回退原因行：errors 走 `.note.err`，warnings 走 `.note.warn`（§7.8） */
-function renderSkinNotes(warnings: string[], errors: string[]): void {
+function renderSkinNotes(warnings: SkinIssue[], errors: SkinIssue[]): void {
   const host = skinNoteHost();
   if (!host) return;
   host.replaceChildren();
-  const rows: [string, string[]][] = [
+  const rows: [string, SkinIssue[]][] = [
     ['err', errors],
     ['warn', warnings],
   ];
   for (const [kind, list] of rows) {
-    for (const text of list) {
+    for (const item of list) {
       const note = document.createElement('p');
       note.className = `note ${kind}`;
-      note.append(icon(kind === 'err' ? 'i-err-f' : 'i-warn-f'), document.createTextNode(text));
+      note.append(
+        icon(kind === 'err' ? 'i-err-f' : 'i-warn-f'),
+        document.createTextNode(skinIssueText(item)),
+      );
       host.append(note);
     }
   }
@@ -1350,7 +1355,11 @@ async function selectUserSkinPreset(id: string): Promise<void> {
 }
 
 async function renameUserSkin(preset: UserSkinPreset): Promise<void> {
-  const name = window.prompt(tOr('skin.presetName', 'Preset name'), preset.name)?.trim();
+  const name = await promptModal({
+    title: tOr('skin.presetName', 'Preset name'),
+    value: preset.name,
+    maxLength: 64,
+  });
   if (!name || name === preset.name) return;
   const res = await ui.api.skinPresetRename({ id: preset.id, name });
   if (!res.ok) {
@@ -1540,12 +1549,13 @@ function validateAdvanced(save: boolean): boolean {
   const text = advancedText();
   const res = validateSkin(text, deriveSimple(skinInput(s)));
   if (!res.ok) {
-    showSkinMsg('err', res.errors[0] ?? tOr('settings.saveFailed', 'Invalid'));
+    const first = res.errors[0];
+    showSkinMsg('err', first ? skinIssueText(first) : tOr('settings.saveFailed', 'Invalid'));
     renderSkinNotes([], res.errors);
     return false;
   }
   if (res.warnings.length) {
-    showSkinMsg('warn', fmt('skin.msg.warn', { n: String(res.warnings.length) }));
+    showSkinMsg('warn', fmtPlural('skin.msg.warn', res.warnings.length));
   } else {
     showSkinMsg('ok', fmt('skin.msg.ok', { n: String(Object.keys(res.tokens).length) }));
   }
@@ -1574,12 +1584,17 @@ async function saveCurrentAsPreset(): Promise<void> {
     : undefined;
   const selected = userSkinPresets.find((item) => item.id === selectedId);
   const suggested = selected?.name ?? skin.name ?? tOr('skin.userPreset', 'User preset');
-  const name = window.prompt(tOr('skin.presetName', 'Preset name'), suggested)?.trim();
+  const name = await promptModal({
+    title: tOr('skin.presetName', 'Preset name'),
+    value: suggested,
+    maxLength: 64,
+  });
   if (!name) return;
   const json = JSON.stringify(skin, null, 2);
   const check = validateSkin(json, skin);
   if (!check.ok) {
-    notifyErr(check.errors[0] ?? tOr('settings.saveFailed', 'Failed to save setting'));
+    const first = check.errors[0];
+    notifyErr(first ? skinIssueText(first) : tOr('settings.saveFailed', 'Failed to save setting'));
     return;
   }
   const res = await ui.api.skinPresetSave({
@@ -1669,7 +1684,10 @@ function bindAppearanceEvents(): void {
       ta.value = JSON.stringify(JSON.parse(ta.value.trim() || '{}'), null, 2);
       validateAdvanced(false);
     } catch (err) {
-      showSkinMsg('err', (err as Error).message);
+      showSkinMsg(
+        'err',
+        skinIssueText({ code: 'jsonParse', params: { why: (err as Error).message } }),
+      );
     }
   });
 
@@ -1722,11 +1740,31 @@ function bindSkinSeg(id: string, key: 'skinBase' | 'skinBgMode'): void {
   bindSeg(seg, {
     select: (value) => {
       syncSeg(seg, value);
-      writeSetting(key, value);
       const s = liveState()?.settings;
-      if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+      // 切基底时背景色与新基底明暗相反就一并换掉（D2-01：普通模式只露这一个外观控件，
+      // 只写 skinBase 时出厂深色底不动，侧栏浅底浅字 1.05:1）
+      const patch: Partial<AppSettings> =
+        key === 'skinBase' && s
+          ? (baseSwitchPatch(
+              skinInput(s),
+              value as AppSettings['skinBase'],
+              prefersLightScheme(),
+            ) as Partial<AppSettings>)
+          : ({ [key]: value } as Partial<AppSettings>);
+      if (Object.keys(patch).length > 1) void writeSettings(patch);
+      else writeSetting(key, value);
+      if (patch.skinBgColor) syncBgColorUi(patch.skinBgColor);
+      if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
     },
   });
+}
+
+/** 背景色取色器与旁边 hex 文本的回显（程序改写 skinBgColor 时用） */
+function syncBgColorUi(color: string): void {
+  const input = byId<HTMLInputElement>('set-skin-bg-color');
+  if (input) input.value = color;
+  const hex = byId('skin-bg-hex');
+  if (hex) hex.textContent = color;
 }
 
 /** 所有 skin* 控件：拖动 / 取色期间就即时换肤（落盘仍由声明式绑定负责） */
@@ -1764,14 +1802,18 @@ function bindColorDots(): void {
     const row = dot.closest('.setting-row, .row');
     const key = row?.querySelector('#set-skin-bg-color') ? 'skinBgColor' : 'skinAccent';
     dot.addEventListener('click', () => {
-      const color = dot.dataset.color ?? '';
-      if (!color) return;
       const s = liveState()?.settings;
+      let color = dot.dataset.color ?? '';
+      // 背景色的「恢复默认」取当前预设在当前基底下的底色：浅色基底下复位成出厂深色没有意义（D2-01）
+      if (key === 'skinBgColor' && dot.classList.contains('reset') && s)
+        color = presetBgColor(s.skinPreset, resolveSkinBase(s.skinBase, prefersLightScheme()));
+      if (!color) return;
       writeSetting(key, color);
-      const input = byId<HTMLInputElement>(
-        key === 'skinBgColor' ? 'set-skin-bg-color' : 'set-skin-accent',
-      );
-      if (input) input.value = color;
+      if (key === 'skinBgColor') syncBgColorUi(color);
+      else {
+        const input = byId<HTMLInputElement>('set-skin-accent');
+        if (input) input.value = color;
+      }
       if (s) applyLiveSkin({ ...s, [key]: color } as AppSettings);
     });
   });

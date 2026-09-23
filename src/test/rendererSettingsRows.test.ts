@@ -17,6 +17,8 @@ import { SETTING_ROWS, type SettingRowMeta } from '../shared/settingsMeta';
 
 type Doc = DomContext['document'];
 
+const REPO = path.resolve(__dirname, '../..');
+
 interface RowsModule {
   fillAllSettingRows(root?: unknown): void;
   fillSettingRows(group: string, host: HTMLElement): boolean;
@@ -605,5 +607,224 @@ test('演示模式开关（D5）：落在数据组、挂 metaDemoMode、文案�
     const row = rowOf(doc, 'set-meta-demo-mode');
     assert.ok(row.textContent.includes('settings.metaDemoMode'));
     assert.ok(row.textContent.includes('settings.metaDemoMode.tip'));
+  });
+});
+
+test('D2-01：外观「基底」点浅色时，出厂深色背景色连同基底一起写，取色器回显跟着换', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const writes: Record<string, unknown>[] = [];
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    const settings = fakeSettings({
+      skinBase: 'dark',
+      skinBgMode: 'color',
+      skinBgColor: '#151517',
+      skinPreset: 'slate',
+    });
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings,
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: (patch: Record<string, unknown>) => {
+          writes.push(patch);
+          return Promise.resolve({ ok: true });
+        },
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    const light = doc.querySelector(
+      '#set-skin-base [data-value="light"]',
+    ) as unknown as HTMLElement;
+    assert.ok(light, '找不到「基底 · 浅色」分段项');
+    light.click();
+    assert.deepEqual(
+      writes.at(-1),
+      { skinBase: 'light', skinBgColor: '#f2f2f5' },
+      '只写 skinBase 时背景色还是出厂深色——侧栏浅底浅字 1.05:1（09-15 原症状）',
+    );
+    const input = doc.getElementById('set-skin-bg-color') as unknown as HTMLInputElement;
+    assert.equal(input.value, '#f2f2f5', '取色器要回显新底色');
+    assert.equal(doc.getElementById('skin-bg-hex')!.textContent, '#f2f2f5');
+  });
+});
+
+test('D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值', async () => {
+  // 对照面是 Rust 设置 schema（新位置键只登记在那边也要红）与出厂设置夹具
+  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const layoutKeys = [...rust.matchAll(/\("(overlay(?:Pos|Size)[A-Za-z]+)", SettingKind::/g)].map(
+    (m) => m[1]!,
+  );
+  assert.ok(layoutKeys.length >= 10, `只从 settings.rs 解析出 ${layoutKeys.length} 个布局键`);
+  const defaults = JSON.parse(
+    fs.readFileSync(
+      path.join(REPO, 'crates/hm-app/tests/fixtures/ts-default-settings.json'),
+      'utf8',
+    ),
+  ) as Record<string, unknown>;
+
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const writes: Record<string, unknown>[] = [];
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings: fakeSettings(),
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: (patch: Record<string, unknown>) => {
+          writes.push(patch);
+          return Promise.resolve({ ok: true });
+        },
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    (doc.getElementById('btn-reset-overlay') as unknown as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    (doc.getElementById('hm-modal-confirm') as unknown as HTMLElement).click();
+    await new Promise((r) => setTimeout(r, 10));
+    const patch = writes.find((w) => 'overlayPosDeck' in w);
+    assert.ok(patch, '点确认后没有发出复位补丁');
+    const missing = layoutKeys.filter((k) => !(k in patch));
+    assert.deepEqual(
+      missing,
+      [],
+      '这些布局键复位不到（对手手牌标记层误拖后只能手改 settings.json）',
+    );
+    for (const k of layoutKeys) assert.deepEqual(patch[k], defaults[k], `${k} 应复位为出厂值`);
+  });
+});
+
+test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖先 / aria-label / aria-labelledby / label[for]）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { fillAllSettingRows } = await loadRows();
+    fillAllSettingRows();
+    const controls = [
+      ...doc.querySelectorAll('input[data-setting], select[data-setting], textarea[data-setting]'),
+    ] as unknown as HTMLElement[];
+    assert.ok(controls.length >= 40, `只扫到 ${controls.length} 个控件，扫描不作数`);
+    const nameOf = (c: HTMLElement): string => {
+      const aria = c.getAttribute('aria-label');
+      if (aria?.trim()) return aria;
+      const by = c.getAttribute('aria-labelledby');
+      if (by) {
+        // 静态 HTML 里 data-i18n 节点的文案由 applyI18n 在运行期填：有键即算有名
+        const text = by
+          .split(/\s+/)
+          .map((id) => {
+            const target = doc.getElementById(id) as unknown as HTMLElement | null;
+            return target?.textContent || (target?.dataset.i18n ? `[${target.dataset.i18n}]` : '');
+          })
+          .join(' ')
+          .trim();
+        if (text) return text;
+      }
+      const label = c.closest('label') as unknown as HTMLElement | null;
+      if (label?.textContent.trim()) return label.textContent;
+      // labelId 行的文案由 renderSettings 按 tOr 填（没有固定键）：有带 id 的 .lbl 即算有名
+      if (label?.querySelector('.lbl[id]')) return 'labelId';
+      if (c.id && doc.querySelector(`label[for="${c.id}"]`)) return 'label[for]';
+      return '';
+    };
+    const nameless = controls
+      .filter((c) => !nameOf(c).trim())
+      .map((c) => `${c.tagName.toLowerCase()}#${c.id}（${c.dataset.setting}）`);
+    assert.deepEqual(nameless, [], '这些控件读屏只报「滑块 55」「组合框」');
+  });
+});
+
+test('D1-09：英文界面下外观组的回退原因行与高级层校验消息是英文（按 skin.issue.* 翻译）', async () => {
+  const en = JSON.parse(fs.readFileSync(path.join(REPO, 'locales/en-US.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    // 炭金预设的强调色落在琥珀区 → 守卫把 warn 改橙，产出一条回退原因
+    const settings = fakeSettings({
+      lang: 'en-US',
+      skinPreset: 'charcoal-gold',
+      skinBase: 'dark',
+      skinBgMode: 'color',
+      skinBgColor: '#1a1614',
+      skinAccent: '#e0a13a',
+      skinClassScheme: 'frame',
+      skinSemanticScheme: 'default',
+      skinAdvancedJson: '{}',
+      skinBgMask: 0.55,
+      skinBgBlur: 6,
+      overlayOpacity: 0.86,
+    });
+    ctx.initSharedState(() => ({
+      i18n: en,
+      lang: 'en-US',
+      settings,
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js', { fresh: true });
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: () => Promise.resolve({ ok: true }),
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+    const notes = [...doc.querySelectorAll('#skin-warn-host .note')].map(
+      (n) => (n as unknown as HTMLElement).textContent,
+    );
+    assert.ok(notes.length >= 1, '炭金预设应产出至少一条回退原因');
+    for (const text of notes) assert.doesNotMatch(text, /[一-鿿]/, `英文界面出现中文：${text}`);
+    assert.ok(
+      notes.some((n) => /amber/i.test(n)),
+      notes.join(' | '),
+    );
+
+    const ta = doc.getElementById('set-skin-json') as unknown as HTMLInputElement;
+    ta.value = '{bad';
+    (doc.getElementById('btn-skin-validate') as unknown as HTMLElement).click();
+    const msg = doc.getElementById('skin-msg')?.textContent ?? '';
+    assert.match(msg, /^JSON parse error: /, msg);
   });
 });
