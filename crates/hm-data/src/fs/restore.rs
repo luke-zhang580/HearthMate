@@ -1012,7 +1012,11 @@ mod tests {
             "store-versions.json",
         ];
         stage_restore(&names, &bk, &ud).expect("暂存");
-        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        let RestoreOutcome::Applied {
+            displaced,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
         else {
             panic!("应已换入");
         };
@@ -1021,10 +1025,12 @@ mod tests {
             "现存版本文件要挪走：{displaced:?}"
         );
         assert!(read(&ud, "store-versions.json").is_none());
+        // 换入前的原文件发布成 `-pre-restore` 备份包（IR-C-02），挪走的版本文件跟着进包
         assert_eq!(
-            read(&ud.join(RESTORE_PREVIOUS_DIR), "store-versions.json").as_deref(),
+            read(&previous_dir, "store-versions.json").as_deref(),
             Some(r#"{"matches":2}"#),
-            "挪走的留在 .restore-previous"
+            "挪走的留在换入前的备份包：{}",
+            previous_dir.display()
         );
 
         // 备份自带版本文件：随正文一起换入，不挪走
