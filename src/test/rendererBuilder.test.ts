@@ -319,7 +319,9 @@ test('组卡器搜索结果：职业后缀拆成独立的 .t-3 小字，不与�
       api: {
         searchCards: () =>
           Promise.resolve(
-            hits([{ dbfId: 9, cardId: 'EX1_009', name: '地精炸弹', cost: 2, cardClass: 'NEUTRAL' }]),
+            hits([
+              { dbfId: 9, cardId: 'EX1_009', name: '地精炸弹', cost: 2, cardClass: 'NEUTRAL' },
+            ]),
           ),
         decodeDeck: () => Promise.resolve({ ok: false }),
       },
