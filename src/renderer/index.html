@@ -2618,6 +2618,9 @@
             <button type="button" class="seg-item" data-anchor="builder-section">
               <span data-i18n="decklib.nav.builder"></span>
             </button>
+            <button type="button" class="seg-item" data-anchor="meta-decks-section">
+              <span data-i18n="decklib.nav.meta"></span>
+            </button>
           </div>
           <div class="card-grid col-8">
             <div id="decklib-list"></div>
@@ -2828,6 +2831,14 @@
                   </button>
                 </div>
               </div>
+            </div>
+          </section>
+          <!-- 环境卡组（WP-4E / PR-09）：Firestone 公开统计，云统计开关下；内容由 appMetaDecks.ts 填充 -->
+          <section id="meta-decks-section" class="col-12">
+            <div class="card">
+              <h2 data-i18n="metaDecks.title"></h2>
+              <p class="hint" data-i18n="metaDecks.hint"></p>
+              <div id="meta-decks-body"></div>
             </div>
           </section>
         </section>

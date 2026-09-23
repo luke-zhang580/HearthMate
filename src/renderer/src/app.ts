@@ -51,6 +51,7 @@ import {
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
+import { renderMetaDecks } from './appMetaDecks.js';
 import {
   applySkinIfChanged as applyLiveSkinIfChanged,
   onSkinImageFailed,
@@ -1728,6 +1729,8 @@ function renderActivePanels(): void {
       if (isDeckLibLoaded()) renderDeckLib();
       // 组卡器与卡组库同页：哨兵状态随 state 推送变化，不依赖卡组库是否已加载（X-07）
       renderBuilderStandardStaleHint();
+      // 环境卡组区跟着云统计开关变（WP-4E / D-11），同样不依赖卡组库是否已加载
+      renderMetaDecks();
       break;
     case 'matches':
       renderMatches();

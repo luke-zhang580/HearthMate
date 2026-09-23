@@ -310,7 +310,8 @@ const KEY_PLAYED_NONE: &str = "matches.replayReport.playedNone";
 const KEY_VITALS: &str = "matches.replayReport.vitals";
 const KEY_BOARD: &str = "matches.replayReport.board";
 const KEY_BOARD_EMPTY: &str = "matches.replayReport.boardEmpty";
-const KEY_SEP: &str = "matches.replayReport.sep";
+/// 列举分隔符沿用全局的 `list.sep`（「、」/「, 」）。
+const KEY_SEP: &str = "list.sep";
 const KEY_BG_ROUND: &str = "matches.replayReport.bgRound";
 const KEY_BG_VITALS: &str = "matches.replayReport.bgVitals";
 const KEY_BG_BOARD: &str = "matches.replayReport.bgBoard";
@@ -713,7 +714,7 @@ mod tests {
                     "matches.replayReport.turnOpp" => "Turn {round} · Opponent",
                     "matches.replayReport.played" => "Played: {cards}",
                     "matches.replayReport.playedNone" => "No cards played",
-                    "matches.replayReport.sep" => ", ",
+                    "list.sep" => ", ",
                     "matches.replayReport.boardEmpty" => "empty",
                     "matches.replayReport.result" => "Result: {result}",
                     "result.WON" => "Victory",

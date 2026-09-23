@@ -8,6 +8,7 @@ import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
+import { makeBoardReplayButton, renderBoardReplaySection } from './boardReplay.js';
 import { icon, makeButton, setButtonIcon } from './ui.js';
 
 /** 笔记保存提示三态（§5.5 / §4.1）：保存中 `i-loading` / 已保存 `i-ok-f` / 失败 `i-err-f` + role=alert */
@@ -134,7 +135,11 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
       });
   });
   actions.append(exportReplay);
+  // 逐回合复盘（WP-4E / F1-10）：只有带来源键的战绩才可能存过本局 Power.log 片段
+  if (m.sourceKey) actions.append(makeBoardReplayButton(recordKey));
   td.append(actions);
+  const boardReplay = renderBoardReplaySection(recordKey);
+  if (boardReplay) td.append(boardReplay);
 
   const grid = document.createElement('div');
   grid.className = 'match-detail-grid';
