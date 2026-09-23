@@ -1771,10 +1771,15 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-sample-line);
   border-style: solid;
 }
+/* 注记落在游戏画面上（不在统计格里）：垫同一块舞台深底，否则亮处的游戏画面上读不出 */
 .arena-draft-options > .arena-draft-note {
   grid-column: 1 / -1;
+  justify-self: center;
+  padding: 0.2vh 0.8vh;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-stage-bg);
+  color: var(--hm-text-2);
   font-size: calc(0.9vh * var(--arena-draft-font-scale, 1));
-  text-shadow: var(--hm-text-shadow);
 }
 
 /* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色

@@ -154,10 +154,9 @@ test('D1-13：低样本不降透明 / 不整块变灰，CSS 里不再有写死�
   assert.match(read('src/renderer/src/overlayConstructed/arena.ts'), /'arena-offer-low-data'/);
   const overlay = read(OVERLAY);
   assert.match(ruleBody(overlay, '.arena-draft-options {'), /align-content: start;/);
-  assert.match(
-    ruleBody(overlay, '.arena-draft-options > .arena-draft-note {'),
-    /grid-column: 1 \/ -1;/,
-  );
+  const note = ruleBody(overlay, '.arena-draft-options > .arena-draft-note {');
+  assert.match(note, /grid-column: 1 \/ -1;/);
+  assert.match(note, /background: var\(--hm-stage-bg\);/, '注记落在游戏画面上，要垫舞台深底');
   assert.match(ruleBody(read(COMP), '.arena-draft-note {'), /color: var\(--hm-text-3\);/);
   // 头行 / sample 态徽章的样式在
   assert.match(
