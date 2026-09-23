@@ -237,7 +237,8 @@ pub struct Ctx {
     pub hotkey_register_error: Option<String>,
     pub auto_launch_error: Option<String>,
     pub last_clipboard_text: String,
-    pub clipboard_poll_interval: u64,
+    /// 剪贴板轮询的节拍与循环代际（写：`clipboard::sync_clipboard_watch`）
+    pub clipboard_watch: crate::clipboard::ClipboardWatch,
 
     // --- 悬浮层（写：overlay.rs / ipc::shell） ---
     /// **期望的**「忽略鼠标」状态（前端请求 + 锁定态算出来的那个）
@@ -408,7 +409,7 @@ impl AppContext {
                 hotkey_register_error: None,
                 auto_launch_error: None,
                 last_clipboard_text: String::new(),
-                clipboard_poll_interval: 0,
+                clipboard_watch: crate::clipboard::ClipboardWatch::default(),
                 // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
                 overlay_ignoring: true,
                 overlay_ignoring_applied: None,
@@ -688,6 +689,144 @@ mod tests {
         assert!(!t.in_game());
         t.clear_manual_deck();
         t.toggle_secret("EX1_001");
+    }
+
+    /// A2-02 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、
+    /// `update_overlay_geom`）里不许调窗口 getter。
+    ///
+    /// 非主线程上的 getter（tauri-runtime-wry 的 `getter!`）要把消息投到事件循环、阻塞等回包；
+    /// 主线程上的托盘 / 热键 / 关窗 / 窗口销毁 / 退出又都会取 `Ctx`——持着锁问主线程即互等死锁。
+    /// 窗口状态一律在进锁之前取好（见 `clipboard::sync_clipboard_watch`）。
+    ///
+    /// 只看闭包字面量里的直接调用；闭包里再调的辅助函数照不到，写的时候自己守住。
+    #[test]
+    fn locked_closures_never_call_window_getters() {
+        /// `tauri-runtime-wry` 里走 `window_getter!` / `event_loop_window_getter!` 的那些（带点号，
+        /// 不会误中 `overlay_scale_factor(` 这类自家函数名）。
+        const GETTERS: &[&str] = &[
+            ".is_visible(",
+            ".is_minimized(",
+            ".is_maximized(",
+            ".is_focused(",
+            ".is_fullscreen(",
+            ".is_decorated(",
+            ".is_always_on_top(",
+            ".scale_factor(",
+            ".inner_position(",
+            ".outer_position(",
+            ".inner_size(",
+            ".outer_size(",
+            ".current_monitor(",
+            ".primary_monitor(",
+            ".available_monitors(",
+            ".monitor_from_point(",
+            ".cursor_position(",
+            ".hwnd(",
+            ".gtk_window(",
+        ];
+        /// 持锁执行闭包的方法（`.<名字>(` 之后紧跟闭包）。
+        fn is_locking_call(name: &str) -> bool {
+            name == "with" || name.starts_with("with_") || name == "update_overlay_geom"
+        }
+        /// 从 `open`（指向 `(`）开始找配对的 `)`，跳过字符串、字符字面量与注释。
+        fn call_args(text: &str, open: usize) -> &str {
+            let b = text.as_bytes();
+            let (mut i, mut depth) = (open, 0_i32);
+            while i < b.len() {
+                match b[i] {
+                    b'"' => {
+                        i += 1;
+                        while i < b.len() && b[i] != b'"' {
+                            i += if b[i] == b'\\' { 2 } else { 1 };
+                        }
+                    }
+                    b'\'' if i + 2 < b.len() && b[i + 2] == b'\'' => i += 2,
+                    b'\'' if i + 1 < b.len() && b[i + 1] == b'\\' => {
+                        i += 2;
+                        while i < b.len() && b[i] != b'\'' {
+                            i += 1;
+                        }
+                    }
+                    b'/' if b.get(i + 1) == Some(&b'/') => {
+                        while i < b.len() && b[i] != b'\n' {
+                            i += 1;
+                        }
+                    }
+                    b'/' if b.get(i + 1) == Some(&b'*') => {
+                        while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                            i += 1;
+                        }
+                    }
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return &text[open..=i];
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            &text[open..]
+        }
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let mut closures = 0_usize;
+        let mut offenders = Vec::new();
+        for file in files {
+            let rel = file
+                .strip_prefix(&root)
+                .expect("相对路径")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == "context.rs" {
+                continue; // 本守卫自己的字面量
+            }
+            let text = std::fs::read_to_string(&file).expect("读源码");
+            for (dot, _) in text.match_indices('.') {
+                let rest = &text[dot + 1..];
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !is_locking_call(&name) {
+                    continue;
+                }
+                let open = dot + 1 + name.len();
+                if text.as_bytes().get(open) != Some(&b'(') {
+                    continue;
+                }
+                let args = call_args(&text, open);
+                let inner = args[1..].trim_start();
+                if !(inner.starts_with('|') || inner.starts_with("move |")) {
+                    continue; // 传的是函数名而不是闭包
+                }
+                closures += 1;
+                for getter in GETTERS {
+                    if args.contains(getter) {
+                        let line = text[..dot].matches('\n').count() + 1;
+                        offenders.push(format!("{rel}:{line} .{name}(..) 里调了 {getter}"));
+                    }
+                }
+            }
+        }
+        assert!(closures > 100, "扫描器失灵：只认出 {closures} 个持锁闭包");
+        assert!(
+            offenders.is_empty(),
+            "持锁闭包里调窗口 getter（要等主线程回包，主线程又要取同一把锁 → 死锁，A2-02）：{offenders:#?}"
+        );
     }
 
     /// 存储挂在锁外：命令拿得到、且与 `Ctx` 锁无关。

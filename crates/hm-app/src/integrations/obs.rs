@@ -376,9 +376,8 @@ impl ObsIntegration {
     ///
     /// 见上。错误只表示「这次没连上」，不影响另外两个集成。
     ///
-    /// # Panics
-    ///
-    /// 必须在 tokio 运行时上下文里调用（Tauri 的 `setup` / 命令处理里天然满足）。
+    /// 任意线程都可调用：任务经 [`super::runtime_handle`] 投递，启动第二阶段在事件循环主线程
+    /// （无 Tokio 上下文）上调用也不 panic（A2-01）。
     pub fn start(
         &mut self,
         cfg: &ObsConfig,
@@ -411,7 +410,7 @@ impl ObsIntegration {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (status_tx, status_rx) = watch::channel(ObsStatus::default());
-        let task = tokio::spawn(obs_task(
+        let task = super::runtime_handle().spawn(obs_task(
             obs_host,
             port,
             cfg.password.clone(),

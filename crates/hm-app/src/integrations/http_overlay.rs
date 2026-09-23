@@ -759,9 +759,9 @@ impl HttpOverlayIntegration {
     ///
     /// 端口被占用等监听失败返回 [`IntegrationError::HttpOverlayListen`]，同时置 `failed`。
     ///
-    /// # Panics
-    ///
-    /// 必须在 tokio 运行时上下文里调用。
+    /// 任意线程都可调用（A2-01）：监听套接字在 [`super::runtime_handle`] 的上下文里注册进
+    /// reactor，服务任务投递到同一个运行时——启动第二阶段在事件循环主线程（无 Tokio 上下文）
+    /// 上调用也不 panic，且「返回时 `ready` 已是终值」的口径不变。
     pub fn start(
         &mut self,
         cfg: &HttpOverlayConfig,
@@ -805,7 +805,14 @@ impl HttpOverlayIntegration {
         }
         // 配置里写 0 时由内核选端口；URL 必须给真实值，否则 OBS 浏览器源填的地址是错的
         let bound_port = listener.local_addr().map_or(cfg.port, |a| a.port());
-        let listener = match TcpListener::from_std(listener) {
+        // `from_std` 要把套接字注册进当前上下文的 reactor：显式进入服务任务所在的运行时，
+        // 调用线程没有 Tokio 上下文（事件循环主线程）也照样成立
+        let rt = super::runtime_handle();
+        let registered = {
+            let _enter = rt.enter();
+            TcpListener::from_std(listener)
+        };
+        let listener = match registered {
             Ok(l) => l,
             Err(source) => {
                 return Err(IntegrationError::HttpOverlayListen {
@@ -829,7 +836,7 @@ impl HttpOverlayIntegration {
             token_reset,
             bound_port: Some(bound_port),
         });
-        let task = tokio::spawn(serve(listener, build_router(state), shutdown_rx));
+        let task = rt.spawn(serve(listener, build_router(state), shutdown_rx));
         self.idle = HttpOverlayStatus::default();
         self.running = Some(Running {
             cfg: cfg.clone(),

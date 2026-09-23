@@ -24,6 +24,42 @@ use tauri_plugin_clipboard_manager::ClipboardExt as _;
 
 use crate::context::AppContext;
 
+/// 剪贴板轮询循环的调度状态（住在 `Ctx` 里）。
+///
+/// 代际是**单调递增的计数**，不是节拍值（A2-12）：旧实现拿节拍当代际，节拍 A → B → A
+/// 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，旧 A 循环醒来看到节拍又等于 A
+/// 便接着跑，与新起的 A 循环并存，重复轮询逐次累积。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClipboardWatch {
+    /// 当前节拍（ms）；0 = 停
+    pub interval: u64,
+    /// 最新那条循环的代际；每起一条新循环 +1
+    pub generation: u64,
+}
+
+impl ClipboardWatch {
+    /// 按期望节拍重排：没变 → `None`；变了 → 该起一条新循环，返回它的代际。
+    pub fn retune(&mut self, want: u64) -> Option<u64> {
+        if self.interval == want {
+            return None;
+        }
+        self.interval = want;
+        self.generation += 1;
+        Some(self.generation)
+    }
+
+    /// 关掉监听：在跑的循环全部退场。
+    pub fn stop(&mut self) {
+        self.interval = 0;
+    }
+
+    /// `generation` 这条循环还该不该跑。
+    #[must_use]
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.interval != 0 && self.generation == generation
+    }
+}
+
 /// 扫一次剪贴板（TS `pollClipboard`）。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
     let Ok(text) = app.clipboard().read_text() else {
@@ -53,42 +89,54 @@ pub fn poll_clipboard(app: &AppHandle) {
     }
 }
 
+/// 主窗显示之后（TS `mainWin.on('show')`，A2-12）：开着监听就立即扫一次，再按新的可见性重算节拍——
+/// 隐藏到托盘期间降到 8 s 的节拍，主窗回来后要回到 2 s；显示期间复制的卡组码也不用等下一拍。
+///
+/// 由 [`crate::windows::show_main_window`] 放进阻塞池调用：读剪贴板在 Windows 上可能要等别的
+/// 进程放手，不占事件循环。
+pub fn on_main_window_shown(app: &AppHandle) {
+    let watching = app
+        .try_state::<AppContext>()
+        .is_some_and(|ctx| ctx.with(|c| c.settings.flag("clipboardWatch")));
+    if watching {
+        poll_clipboard(app);
+    }
+    sync_clipboard_watch(app);
+}
+
 /// 按设置启停轮询（TS `syncClipboardWatch`）。
 ///
 /// 节拍变了要重建定时器；没变则什么都不做（避免无谓重建）。
-/// 定时器本身是一个 `spawn` 的循环，靠 `clipboard_poll_interval` 这个「代际」值自行退出。
+/// 定时器本身是一个 `spawn` 的循环，靠 [`ClipboardWatch`] 的代际自行退出。
+///
+/// **主窗可见性在进 `Ctx` 锁之前取**（A2-02）：非主线程上的 `is_visible()` 要投递到事件循环、
+/// 阻塞等回包，而主线程处理托盘 / 热键 / 关窗 / 窗口销毁时也要取 `Ctx`——持着锁问主线程
+/// 即互等死锁，整个进程冻住。调用方有进程探测（tokio）、设置副作用（阻塞池）与主线程。
 pub fn sync_clipboard_watch(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let want = ctx.with(|c| {
+    let visible = crate::windows::main_window(app)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let spawn = ctx.with(|c| {
         if !c.settings.flag("clipboardWatch") {
-            c.clipboard_poll_interval = 0;
-            return 0;
+            c.clipboard_watch.stop();
+            return None;
         }
-        let visible = crate::windows::main_window(app)
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
         let hidden_to_tray = crate::policy::clipboard_hidden_to_tray(
             c.settings.flag("minimizeToTray"),
             true,
             visible,
         );
-        crate::policy::clipboard_poll_interval_ms(hidden_to_tray, c.hs_process_running)
+        let want = crate::policy::clipboard_poll_interval_ms(hidden_to_tray, c.hs_process_running);
+        c.clipboard_watch
+            .retune(want)
+            .map(|generation| (want, generation))
     });
-    if want == 0 {
+    let Some((want, generation)) = spawn else {
         return;
-    }
-    let already = ctx.with(|c| {
-        if c.clipboard_poll_interval == want {
-            return true;
-        }
-        c.clipboard_poll_interval = want;
-        false
-    });
-    if already {
-        return;
-    }
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(want));
@@ -97,8 +145,8 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
             let Some(ctx) = handle.try_state::<AppContext>() else {
                 return;
             };
-            // 节拍变了（别的循环接手）或开关关了 / 正在退出：本循环退场
-            let keep = ctx.with(|c| c.clipboard_poll_interval == want && !c.is_quitting);
+            // 别的循环接手了（节拍重排）或开关关了 / 正在退出：本循环退场
+            let keep = ctx.with(|c| c.clipboard_watch.is_current(generation) && !c.is_quitting);
             if !keep {
                 return;
             }
@@ -134,6 +182,27 @@ mod tests {
             clipboard_deck_if_changed(&pasted, "", Some("OTHER")).notify,
             Some(CODE.to_string())
         );
+    }
+
+    /// A2-12：节拍 A → B → A 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，
+    /// 最早那条 A 循环醒来必须退场。旧实现拿节拍值当代际：它看到节拍又等于 A 就接着跑，
+    /// 与新起的 A 循环并存，重复轮询（重复 OpenClipboard）逐次累积。
+    #[test]
+    fn retune_back_to_an_old_interval_retires_the_old_loop() {
+        let mut w = super::ClipboardWatch::default();
+        let a = w.retune(2_000).expect("起 A 循环");
+        assert!(w.is_current(a));
+        assert_eq!(w.retune(2_000), None, "节拍没变不重起");
+        let b = w.retune(8_000).expect("起 B 循环");
+        let a2 = w.retune(2_000).expect("再起一条 A 循环");
+        assert!(!w.is_current(a), "A → B → A 之后最早那条 A 循环必须退场");
+        assert!(!w.is_current(b));
+        assert!(w.is_current(a2), "只剩最新那一条");
+        // 关掉监听：全部退场；再打开同一节拍要起新循环
+        w.stop();
+        assert!(!w.is_current(a2));
+        let a3 = w.retune(2_000).expect("重新打开");
+        assert!(w.is_current(a3) && !w.is_current(a2));
     }
 
     /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。

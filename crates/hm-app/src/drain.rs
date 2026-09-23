@@ -16,11 +16,32 @@
 //! - [`DrainPersister::flush`] 等队列排空（`--replay` 要在 dump 之前落库、退出前要落完）。
 //!
 //! 用专用 OS 线程而不是 tokio 任务：投递全是阻塞磁盘 IO，且 `--replay` 在事件循环起来之前就要用。
+//!
+//! # panic 隔离（A2-05）
+//!
+//! 每条消息的投递、每批之后的 `after` 各包一层 `catch_unwind`：一份 drain 在 hm-data 里 panic
+//! 只丢这一份（记 error、经 [`PersistEvent::Panicked`] 进 `hs.loopHealth`），线程接着处理队列里
+//! 的下一条。旧实现线程直接退出、`rx` 随之析构——已入队的 drain（追赶期常有成批的竞技场分块
+//! 与战绩）既不落库也不退回调用方，`flush` 立刻返回 `false`，之后的 `send` 才开始退回同步投递。
+//! 不重投 panic 的那一份：确定性的 panic 重投只会无限循环。
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::engine::EngineDrain;
+
+/// 持久化线程报出来的健康事件（生产里接 [`crate::supervise::Supervisor`] → `hs.loopHealth`）。
+#[derive(Debug)]
+pub enum PersistEvent<'a> {
+    /// 一批投完、`after` 也跑完了：线程健在
+    BatchDone,
+    /// 投递（`"投递"`）或 `after`（`"广播回调"`）panic 了：这一份已丢弃，线程继续
+    Panicked {
+        what: &'static str,
+        payload: &'a (dyn std::any::Any + Send),
+    },
+}
 
 enum DrainMsg {
     Deliver(Box<EngineDrain>),
@@ -46,12 +67,15 @@ impl DrainPersister {
     /// 起持久化线程。
     ///
     /// - `deliver`：投一份，返回是否有数据变化（生产里是 [`crate::app::deliver_drain`]）；
-    /// - `after`：一批消息投完（队列暂时空了）调一次，参数是这批里有没有变化。
+    /// - `after`：一批消息投完（队列暂时空了）调一次，参数是这批里有没有变化；
+    /// - `health`：每批的健康事件（见 [`PersistEvent`]）。
     ///
-    /// 线程起不来时返回 `None`，调用方退回同步投递。
+    /// `deliver` / `after` 的 panic 被接住（见模块头「panic 隔离」）。线程起不来时返回 `None`，
+    /// 调用方退回同步投递。
     pub fn spawn(
         mut deliver: impl FnMut(&EngineDrain) -> bool + Send + 'static,
         mut after: impl FnMut(bool) + Send + 'static,
+        mut health: impl FnMut(PersistEvent<'_>) + Send + 'static,
     ) -> Option<Self> {
         let (tx, rx) = mpsc::channel::<DrainMsg>();
         std::thread::Builder::new()
@@ -64,12 +88,31 @@ impl DrainPersister {
                     // 一次把已到的消息都投完，再做一次 after（广播本身有 80 ms 去抖）
                     while let Some(msg) = next.take() {
                         match msg {
-                            DrainMsg::Deliver(d) => changed |= deliver(&d),
+                            DrainMsg::Deliver(d) => {
+                                match catch_unwind(AssertUnwindSafe(|| deliver(&d))) {
+                                    Ok(c) => changed |= c,
+                                    Err(payload) => {
+                                        // 可能已落了一半（战绩落了、竞技场没落）：这批照样广播
+                                        changed = true;
+                                        health(PersistEvent::Panicked {
+                                            what: "投递",
+                                            payload: payload.as_ref(),
+                                        });
+                                    }
+                                }
+                            }
                             DrainMsg::Flush(ack) => acks.push(ack),
                         }
                         next = rx.try_recv().ok();
                     }
-                    after(std::mem::take(&mut changed));
+                    let batch_changed = std::mem::take(&mut changed);
+                    match catch_unwind(AssertUnwindSafe(|| after(batch_changed))) {
+                        Ok(()) => health(PersistEvent::BatchDone),
+                        Err(payload) => health(PersistEvent::Panicked {
+                            what: "广播回调",
+                            payload: payload.as_ref(),
+                        }),
+                    }
                     for ack in acks.drain(..) {
                         let _ = ack.send(());
                     }
@@ -104,7 +147,7 @@ impl DrainPersister {
 
 #[cfg(test)]
 mod tests {
-    use super::DrainPersister;
+    use super::{DrainPersister, PersistEvent};
     use crate::engine::EngineDrain;
     use hm_core::types::MatchRecord;
     use std::sync::{Arc, Mutex};
@@ -154,6 +197,7 @@ mod tests {
                     true
                 },
                 |_| {},
+                |_| {},
             )
             .expect("起线程")
         };
@@ -185,6 +229,100 @@ mod tests {
         assert_eq!(*delivered.lock().expect("锁"), vec![1, 2]);
     }
 
+    /// A2-05：某一份投递 panic（hm-data 竞技场 / 战绩逻辑的下标越界之类）只丢那一份，
+    /// 已入队的后续 drain 照常落库，`flush` 照常等到排空；旧实现线程直接退出、rx 随之析构，
+    /// 已入队的 2、3 既不落库也不退回，`flush` 立刻返回 false。
+    #[test]
+    fn a_panicking_drain_is_skipped_and_the_queue_keeps_flowing() {
+        let delivered: Arc<Mutex<Vec<i64>>> = Arc::default();
+        let events: Arc<Mutex<Vec<String>>> = Arc::default();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let persister = {
+            let (delivered, gate) = (Arc::clone(&delivered), Arc::clone(&gate));
+            let events = Arc::clone(&events);
+            DrainPersister::spawn(
+                move |d| {
+                    let ts = d.matches[0].0.ts;
+                    if ts == 0 {
+                        gate.wait(); // 等测试把 1 / 2 / 3 都塞进队列
+                    }
+                    assert!(ts != 1, "注入：投递 ts=1 时 panic");
+                    delivered.lock().expect("锁").push(ts);
+                    true
+                },
+                |_| {},
+                move |e| events.lock().expect("锁").push(event_text(&e)),
+            )
+            .expect("起线程")
+        };
+        for n in 0..4 {
+            assert!(persister.send(batch(n)).is_ok(), "入队：{n}");
+        }
+        gate.wait();
+        assert!(
+            persister.flush(Duration::from_secs(5)),
+            "线程还活着：flush 等到排空"
+        );
+        assert_eq!(
+            *delivered.lock().expect("锁"),
+            vec![0, 2, 3],
+            "只丢 panic 的那一份"
+        );
+        assert!(
+            persister.send(batch(9)).is_ok(),
+            "之后照常入队，不退回同步投递"
+        );
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert_eq!(delivered.lock().expect("锁").last(), Some(&9));
+        let events = events.lock().expect("锁").clone();
+        assert_eq!(
+            events.iter().filter(|e| e.starts_with("panicked")).count(),
+            1,
+            "panic 报一次（进 hs.loopHealth）：{events:?}"
+        );
+        assert!(
+            events[0].contains("投递") && events[0].contains("ts=1"),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|e| e == "batch"), "之后的批次照常报健在");
+    }
+
+    fn event_text(e: &PersistEvent<'_>) -> String {
+        match e {
+            PersistEvent::BatchDone => "batch".to_string(),
+            PersistEvent::Panicked { what, payload } => format!(
+                "panicked {what}: {}",
+                crate::logging::panic_payload_text(*payload)
+            ),
+        }
+    }
+
+    /// 一批之后的 `after`（今日战绩回喂 + 广播）panic 同样隔离：flush 照常返回、下一批照常投。
+    #[test]
+    fn a_panicking_after_hook_does_not_stop_the_thread() {
+        let afters = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let persister = {
+            let afters = Arc::clone(&afters);
+            DrainPersister::spawn(
+                |_| true,
+                move |_| {
+                    let n = afters.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    assert!(n != 0, "注入：第一批的 after panic");
+                },
+                |_| {},
+            )
+            .expect("起线程")
+        };
+        persister.send(batch(1)).expect("入队");
+        assert!(
+            persister.flush(Duration::from_secs(5)),
+            "after panic 之后线程还在"
+        );
+        persister.send(batch(2)).expect("入队");
+        assert!(persister.flush(Duration::from_secs(5)));
+        assert!(afters.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    }
+
     /// `after` 在一批投完后调用，flush 等到它跑完才返回。
     #[test]
     fn flush_waits_for_after_hook() {
@@ -196,6 +334,7 @@ mod tests {
                 move |c| {
                     afters.lock().expect("锁").push(c);
                 },
+                |_| {},
             )
             .expect("起线程")
         };
