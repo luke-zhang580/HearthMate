@@ -120,14 +120,13 @@ fn get_card_details_blocking(
     }
     let stores = ctx.stores();
     let lang = ctx.with(|c| c.settings.text("lang").to_string());
-    // 对局相关的动态关联（备牌区 / 减费 / 牌库池 / 预言 / 生成池）——纯内存运算
-    let dynamic = ctx.with(|c| {
-        c.tracker
-            .as_engine()
-            .and_then(|e| e.tracker().dynamic_related(&id))
-            .and_then(|d| serde_json::to_value(d).ok())
-            .unwrap_or(Value::Null)
-    });
+    // 对局相关的动态关联（备牌区 / 减费 / 牌库池 / 预言 / 生成池）——纯内存运算，只取引擎锁（S5）
+    let dynamic = ctx
+        .engine()
+        .read(|e| e.tracker().dynamic_related(&id))
+        .flatten()
+        .and_then(|d| serde_json::to_value(d).ok())
+        .unwrap_or(Value::Null);
     let (card, dbf_id, name, parents, related) = stores.with_cards(|db| {
         let card = db.get(&id).map(|c| serde_json::to_value(c.to_lite()));
         let groups = db.related_groups(&id);
@@ -234,8 +233,8 @@ fn toggle_secret_blocking(
     if id.is_empty() {
         return Value::Null;
     }
-    // `hm_core::tracker::Tracker::toggle_secret`（经 `TrackerLike`）
-    ctx.with(|c| c.tracker.toggle_secret(&id));
+    // `hm_core::tracker::Tracker::toggle_secret`（经引擎宿主，只取引擎锁）
+    ctx.engine().toggle_secret(&id);
     crate::app::broadcast(&app);
     Value::Null
 }

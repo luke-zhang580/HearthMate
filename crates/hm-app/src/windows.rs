@@ -301,13 +301,13 @@ pub fn live_labels(app: &AppHandle) -> Vec<String> {
 
 /// 主窗（TS `mainWin`）。
 #[must_use]
-pub fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+pub fn main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.get_webview_window(MAIN_LABEL)
 }
 
 /// 全屏悬浮层。
 #[must_use]
-pub fn overlay_window(app: &AppHandle) -> Option<WebviewWindow> {
+pub fn overlay_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.get_webview_window(OVERLAY_LABEL)
 }
 
@@ -404,7 +404,11 @@ pub fn attach_main_window(app: &AppHandle) {
 /// 主窗销毁后的收尾（TS `mainWin.on('closed')`）：取消待补建、悬浮层记为我方销毁后销毁、
 /// 独立面板收齐几何后销毁。否则隐藏的悬浮层让 Tauri 永远等不到「最后一扇窗关了」，
 /// 关掉主窗后进程无窗无托盘地活着（CR-53）。
-fn on_main_window_closed(app: &AppHandle) {
+///
+/// C1-09 / A2-17：对 `R: Runtime` 泛型，MockRuntime 下有接线测试（`wiring_tests`）；
+/// 「`Destroyed` 事件 → 本函数」那一跳由 `windows::tests` 的源码守卫钉住
+/// （MockRuntime 不派发窗口事件）。
+pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     if let Some(ctx) = app.try_state::<AppContext>() {
         // 守卫在销毁之前放掉：destroy 随后派发的 Destroyed 也要拿这把锁
         let mut recovery = ctx.recovery();
@@ -414,9 +418,36 @@ fn on_main_window_closed(app: &AppHandle) {
         }
     }
     if let Some(w) = overlay_window(app) {
-        let _ = w.destroy();
+        destroy_window(&w);
     }
     destroy_extra_windows(app);
+}
+
+/// 我方主动销毁一扇窗。测试构建里另记一笔 label（MockRuntime 的 `destroy` 在应用没跑起来时
+/// 只动运行时自己的表，`get_webview_window` 看不出来）。
+fn destroy_window<R: tauri::Runtime>(win: &WebviewWindow<R>) {
+    #[cfg(test)]
+    destroy_probe::note(win.label());
+    let _ = win.destroy();
+}
+
+/// 测试探针（A2-17）：本线程上 [`destroy_window`] 销毁过哪些窗。
+#[cfg(test)]
+pub(crate) mod destroy_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static DESTROYED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn note(label: &str) {
+        DESTROYED.with(|d| d.borrow_mut().push(label.to_string()));
+    }
+
+    /// 取走并清空本线程的记录。
+    pub(crate) fn take() -> Vec<String> {
+        DESTROYED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    }
 }
 
 /// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
@@ -703,7 +734,7 @@ fn schedule_save_bounds(app: &AppHandle, panel: ExtraPanel) {
 }
 
 /// 窗口当前几何（逻辑像素）。
-fn current_bounds(win: &WebviewWindow) -> Option<SavedBounds> {
+fn current_bounds<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<SavedBounds> {
     let scale = win.scale_factor().ok()?;
     let pos = win.outer_position().ok()?;
     let size = win.inner_size().ok()?;
@@ -744,7 +775,7 @@ pub fn sync_extra_windows(app: &AppHandle) -> Result<(), WindowError> {
 }
 
 /// 四个面板的边界**先收齐再一次原子写**（M-16），随后逐个销毁（TS `destroyExtraWindows`）。
-pub fn destroy_extra_windows(app: &AppHandle) {
+pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
     let mut patch = serde_json::Map::new();
     let mut open = Vec::new();
     for panel in EXTRA_PANELS {
@@ -771,7 +802,7 @@ pub fn destroy_extra_windows(app: &AppHandle) {
         }
     }
     for win in open {
-        let _ = win.destroy();
+        destroy_window(&win);
     }
 }
 
@@ -916,6 +947,23 @@ mod tests {
         assert!(
             body.contains("crate::clipboard::on_main_window_shown("),
             "显示主窗后没有补扫剪贴板 / 重算节拍"
+        );
+    }
+
+    /// A2-17（CR-53 接线）：主窗 `Destroyed` 必须走 `on_main_window_closed`（悬浮层与独立面板一并
+    /// 销毁）。MockRuntime 不派发窗口事件，这一跳只能在源码上钉住；收尾本身的行为由
+    /// `wiring_tests::main_window_destroyed_tears_down_overlay_and_panels` 在 MockRuntime 下断言。
+    #[test]
+    fn main_window_destroyed_event_routes_to_teardown() {
+        let src = include_str!("windows.rs");
+        let body = src
+            .split("pub fn attach_main_window(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("attach_main_window 的函数体");
+        assert!(
+            body.contains("tauri::WindowEvent::Destroyed => on_main_window_closed(&handle)"),
+            "主窗销毁后悬浮层 / 面板没有一并销毁（CR-53）"
         );
     }
 

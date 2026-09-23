@@ -40,8 +40,10 @@ pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
 }
 
 /// 全屏层是否该显示（TS `mainWindows.overlayShouldShow`）。
+///
+/// 对 `R: Runtime` 泛型（C1-09）：显隐读引擎发布的事实，MockRuntime 下有接线测试。
 #[must_use]
-pub fn overlay_should_show(app: &AppHandle) -> bool {
+pub fn overlay_should_show<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
@@ -49,13 +51,13 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
     let draft_mode = ctx
         .stores()
         .with_arena(|a| a.draft_mode().map(str::to_owned));
+    // 对局那三项读引擎发布的事实（S5：不取引擎锁，也不在 `Ctx` 锁内等喂行）
+    let facts = ctx.engine().facts();
     ctx.with(|c| {
         let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
-            c.tracker.scene().as_deref(),
+            facts.scene.as_deref(),
             // 内存侧车读到的三选一候选（TS `arenaHasDraftChoices`）
-            c.tracker
-                .as_engine()
-                .is_some_and(crate::engine::Engine::arena_has_draft_choices),
+            facts.arena_has_draft_choices,
             draft_mode.as_deref(),
         );
         policy::overlay_should_show(&policy::OverlayShowInput {
@@ -65,7 +67,7 @@ pub fn overlay_should_show(app: &AppHandle) -> bool {
                 policy::Platform::current(),
                 c.hs_process_running,
             ),
-            in_game: c.tracker.in_game(),
+            in_game: facts.in_game,
             scene_gameplay,
             arena_drafting,
             hs_foreground: c.hs_window_vm.as_ref().and_then(|w| w.foreground),
@@ -239,7 +241,9 @@ pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
 }
 
 /// 把期望的穿透态真正下发到窗口上。窗口不存在 / 还没显示时是空操作。
-pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
+///
+/// 对 `R: Runtime` 泛型（C1-09）：AR-05 的兜底下发要能在 MockRuntime 下接线测试。
+pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(win) = crate::windows::overlay_window(app) else {
         return;
     };
@@ -267,7 +271,6 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
 /// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
 pub fn spawn_click_through_loop(app: &AppHandle) {
-    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
@@ -281,20 +284,39 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let now = crate::logging::now_ms();
-            let tick = ctx
-                .supervisor()
-                .tick(LoopId::ClickThrough, now, || click_through_tick(&handle));
-            if let Tick::Panicked { backoff_ms } = tick {
-                // 兜底下发本身也可能再 panic（窗口正在销毁等）：同样接住，不让循环整条死掉
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    force_click_through(&handle);
-                }));
+            let backoff = click_through_step(
+                ctx.supervisor(),
+                ctx.now_ms(),
+                || click_through_tick(&handle),
+                || force_click_through(&handle),
+            );
+            if let Some(backoff_ms) = backoff {
                 crate::app::broadcast(&handle);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
         }
     });
+}
+
+/// 穿透轮询的「一拍 + panic 兜底」（AR-05；A2-17 把它从循环里抽出来以便注入 panic）。
+///
+/// `tick` 经监督器隔离 panic；panic 了就**先强制回到穿透**（`fallback`，生产是
+/// [`force_click_through`]：循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再交回退避时长。
+/// 兜底下发本身也可能再 panic（窗口正在销毁等）：同样接住，不让循环整条死掉。
+pub(crate) fn click_through_step(
+    supervisor: &crate::supervise::Supervisor,
+    now_ms: i64,
+    tick: impl FnOnce(),
+    fallback: impl FnOnce(),
+) -> Option<u64> {
+    use crate::supervise::{LoopId, Tick};
+    match supervisor.tick(LoopId::ClickThrough, now_ms, tick) {
+        Tick::Ok(()) => None,
+        Tick::Panicked { backoff_ms } => {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(fallback));
+            Some(backoff_ms)
+        }
+    }
 }
 
 /// 穿透轮询的一拍。
@@ -326,8 +348,8 @@ fn click_through_tick(handle: &AppHandle) {
 
 /// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
 ///
-/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。
-pub fn force_click_through(app: &AppHandle) {
+/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。对 `R: Runtime` 泛型（C1-09）。
+pub fn force_click_through<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -376,12 +398,27 @@ mod tests {
     fn ignore_sync_goes_through_the_atomic_applier() {
         let src = include_str!("overlay.rs");
         let body = src
-            .split("pub fn sync_overlay_ignore_after_show(")
+            .split("pub fn sync_overlay_ignore_after_show<")
             .nth(1)
             .and_then(|s| s.split("\n}\n").next())
             .expect("函数体");
         assert!(body.contains("ctx.apply_overlay_ignore_with("));
         assert!(!body.contains("overlay_ignoring_applied = Some"));
+    }
+
+    /// A2-17（AR-05 接线）：穿透循环每拍走 [`super::click_through_step`]，panic 兜底传的是
+    /// `force_click_through`。兜底本身的行为由 `wiring_tests` 在 MockRuntime 下注入 panic 断言。
+    #[test]
+    fn click_through_loop_falls_back_to_force_click_through() {
+        let src = include_str!("overlay.rs");
+        let body = src
+            .split("pub fn spawn_click_through_loop(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(body.contains("click_through_step("));
+        assert!(body.contains("|| click_through_tick(&handle)"));
+        assert!(body.contains("|| force_click_through(&handle)"));
     }
 
     #[cfg(not(windows))]

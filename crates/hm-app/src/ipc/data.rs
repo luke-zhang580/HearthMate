@@ -300,7 +300,7 @@ fn import_opp_from_match_blocking(
     let Ok(code) = hm_core::deckstring::encode_deckstring(&deck) else {
         return reply::bad_code();
     };
-    let err = ctx.with(|c| c.tracker.import_opponent_deck(&code));
+    let err = ctx.engine().import_opponent_deck(&code);
     if err.is_none() {
         crate::app::broadcast(&app);
     }

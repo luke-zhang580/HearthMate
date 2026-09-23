@@ -69,8 +69,9 @@ pub fn poll_clipboard(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    // 当前卡组码读引擎发布的事实（S5：不取引擎锁）
+    let current = ctx.engine().deck_code();
     let notify = ctx.with(|c| {
-        let current = c.tracker.deck_code();
         let result = hm_core::deckstring::clipboard_deck_if_changed(
             &text,
             &c.last_clipboard_text,

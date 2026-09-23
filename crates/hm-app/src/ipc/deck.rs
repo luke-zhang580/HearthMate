@@ -71,7 +71,7 @@ fn import_deck_blocking(
     guard!(window, "import-deck");
     let code = validate::parse_deck_text(text.as_ref());
 
-    let err = ctx.with(|c| c.tracker.import_deck(&code));
+    let err = ctx.engine().import_deck(&code);
     if err.is_none() {
         crate::app::broadcast(&app);
     }
@@ -90,7 +90,7 @@ pub async fn clear_deck(app: AppHandle, window: Window) -> Result<Value, ()> {
 fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "clear-deck");
 
-    ctx.with(|c| c.tracker.clear_manual_deck());
+    ctx.engine().clear_manual_deck();
     crate::app::broadcast(&app);
     // TS handler 无返回值（undefined），这里是 null——JSON 上等价
     Value::Null
@@ -118,7 +118,7 @@ fn import_opp_deck_blocking(
     guard!(window, "import-opp-deck");
     let code = validate::parse_deck_text(text.as_ref());
 
-    let err = ctx.with(|c| c.tracker.import_opponent_deck(&code));
+    let err = ctx.engine().import_opponent_deck(&code);
     if err.is_none() {
         crate::app::broadcast(&app);
     }
@@ -137,7 +137,7 @@ pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<Value, ()>
 fn clear_opp_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "clear-opp-deck");
 
-    ctx.with(|c| c.tracker.clear_opponent_deck());
+    ctx.engine().clear_opponent_deck();
     crate::app::broadcast(&app);
     Value::Null
 }
@@ -340,15 +340,18 @@ pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<Val
 
 fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-save-current");
-    // 当前没有卡组时 TS 回 ipcNoDeck
-    let (raw_code, deck_name, my_class) = ctx.with(|c| {
-        let snapshot = c.tracker.state_snapshot();
-        (
-            c.tracker.deck_code(),
-            snapshot.deck.as_ref().map(|d| d.name.clone()),
-            snapshot.game.my_class.clone(),
-        )
-    });
+    // 当前没有卡组时 TS 回 ipcNoDeck。只取引擎锁、只算要用的两件 VM（S5 / C1-05：
+    // 旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
+    let (raw_code, deck_name, my_class) = ctx
+        .engine()
+        .read(|e| {
+            (
+                e.deck_code(),
+                e.deck_vm().map(|d| d.name),
+                e.tracker().game_vm().my_class,
+            )
+        })
+        .unwrap_or_default();
     let Some(raw_code) = raw_code.filter(|c| !c.is_empty()) else {
         return reply::no_deck();
     };

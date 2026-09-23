@@ -8,10 +8,10 @@
 //!
 //! | 方法 | TS 出处 | 这里 |
 //! | --- | --- | --- |
-//! | `deck_vm` | `ctx.tracker?.deckVM()` | `Engine::deck_vm`（C1-05：不再装整份快照） |
+//! | `deck_vm` | `ctx.tracker?.deckVM()` | 最近一帧的 `deck`（S5 的 FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
 //! | `winrate_summary` | `todayRecordFrom(ctx.matches.list())` | `MatchStore::list` + `today_record_from` |
-//! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 快照的 `game.in_game` |
-//! | `game_has_result` | `gameHasResult(game)` | 快照的 `game.result` 非空 |
+//! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 引擎发布的事实 `in_game`（S5：不取锁） |
+//! | `game_has_result` | `gameHasResult(game)` | 引擎发布的事实 `game_has_result`（S5：不取锁） |
 //! | `hs_process_running` | `ctx.hsProcessRunning` | `Ctx.hs_process_running` |
 //! | `awaiting_fresh_game_state` | `ctx.obsAwaitingFreshGameState`（读前 `obsShouldClearAwaitingFresh` 解闩） | `Ctx.obs_awaiting_fresh_game_state`（同，[`super::obs::settle_awaiting_fresh`]） |
 //! | `text` | `ctx.i18n.t(key, fallback)` | `Ctx.i18n.t` |
@@ -82,15 +82,30 @@ impl AppHost {
     }
 }
 
+/// 覆盖页 / Twitch `!deck` 的卡组：读最近一帧（S5 的 FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
+///
+/// C1-05 起不再为一个字段装整份快照；S5 起连引擎锁都不取（覆盖页每客户端 2 s 一次，
+/// 旧实现每次都在 `Ctx` 内排在喂行后面）。
+#[must_use]
+pub fn host_deck_vm(ctx: &AppContext) -> Option<DeckVM> {
+    ctx.engine().latest_deck_vm()
+}
+
+/// OBS 开录 / 停录的上沿：是否在对局中（读引擎发布的事实，不取锁）。
+#[must_use]
+pub fn host_in_game(ctx: &AppContext) -> bool {
+    ctx.engine().facts().in_game
+}
+
+/// OBS 停录判据：本局已有结果（读引擎发布的事实，不取锁；OBS 开着时每 500 ms 一次）。
+#[must_use]
+pub fn host_game_has_result(ctx: &AppContext) -> bool {
+    ctx.engine().facts().game_has_result
+}
+
 impl IntegrationHost for AppHost {
     fn deck_vm(&self) -> Option<DeckVM> {
-        // 真 Tracker 的 deckVM()（`Engine::state_snapshot` 的 deck 段）。C1-05：只算这一件，
-        // 不再为一个字段在 `Ctx` 内装整份快照（覆盖页每客户端 2 s 一次）
-        self.ctx()?.with(|c| {
-            c.tracker
-                .as_engine()
-                .and_then(crate::engine::Engine::deck_vm)
-        })
+        host_deck_vm(&self.ctx()?)
     }
 
     fn winrate_summary(&self) -> WinrateSummary {
@@ -107,18 +122,11 @@ impl IntegrationHost for AppHost {
     }
 
     fn in_game(&self) -> bool {
-        self.ctx().is_some_and(|c| c.with(|c| c.tracker.in_game()))
+        self.ctx().is_some_and(|ctx| host_in_game(&ctx))
     }
 
     fn game_has_result(&self) -> bool {
-        // C1-05：窄接口，不再为 `game.result` 一个字段在 `Ctx` 内装整份快照（OBS 每 500 ms 一次）
-        self.ctx().is_some_and(|ctx| {
-            ctx.with(|c| {
-                c.tracker
-                    .as_engine()
-                    .is_some_and(crate::engine::Engine::game_has_result)
-            })
-        })
+        self.ctx().is_some_and(|ctx| host_game_has_result(&ctx))
     }
 
     fn hs_process_running(&self) -> bool {
@@ -128,10 +136,11 @@ impl IntegrationHost for AppHost {
     }
 
     fn awaiting_fresh_game_state(&self) -> bool {
-        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头，CR-51）
+        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头，CR-51）；
+        // `in_game` 读引擎发布的事实，`Ctx` 只短持改闩（S5）
         self.ctx().is_some_and(|ctx| {
+            let in_game = host_in_game(&ctx);
             ctx.with(|c| {
-                let in_game = c.tracker.in_game();
                 super::obs::settle_awaiting_fresh(&mut c.obs_awaiting_fresh_game_state, in_game)
             })
         })

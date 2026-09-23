@@ -1232,10 +1232,11 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
 
 /// 借出 [`crate::engine::Engine`] 做一件事。引擎未装配（占位期 / 测试）时返回 `None`。
 ///
-/// **闭包里只做纯内存运算**：它在 `Ctx` 锁内跑（模块 `context` 的锁约定）。
+/// **闭包里只做纯内存运算**：它在引擎锁内跑（S5：只取引擎锁、**不进 `Ctx`**——喂行最长十几毫秒，
+/// 穿透轮询 / 跟窗 / 托盘不再排在它后面）。
 fn with_engine<R>(app: &AppHandle, f: impl FnOnce(&mut crate::engine::Engine) -> R) -> Option<R> {
     let ctx = app.try_state::<AppContext>()?;
-    ctx.with(|c| c.tracker.as_engine_mut().map(f))
+    ctx.engine().with(f)
 }
 
 fn ctx_set_logs_dir(app: &AppHandle, dir: Option<String>) {
