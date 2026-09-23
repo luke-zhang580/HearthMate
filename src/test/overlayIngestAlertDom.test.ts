@@ -193,14 +193,20 @@ test('C2-09：本局打出序列被截断（playTimelineTruncated）在告警行
     const line = alert();
     assert.ok(line && !line.classList.contains('hidden'), '告警行露出');
     assert.equal(line?.dataset.state, 'unknown');
-    assert.equal(line?.querySelector('.txt')?.textContent, ZH['overlay.playTimelineTruncated']);
+    // §6.4：行内正文 ≤12 字、超出省略，完整文案进 tooltip（renderAlertLine 的 ALERT_MAX_CHARS）
+    const full = ZH['overlay.playTimelineTruncated']!;
+    assert.ok(full.length > 12, '这条文案本身超过 12 字，行内必然省略');
+    const inline = `${full.slice(0, 12)}…`;
+    assert.equal(line?.querySelector('.txt')?.textContent, inline);
+    assert.equal(line?.getAttribute('data-tip'), full, '完整文案在 tooltip 里');
 
     // 对局结束（inGame=false）不再提示
     state = makeState(undefined, { inGame: false, playTimelineTruncated: true });
     renderDeckPanel();
     assert.ok(
       alert()?.classList.contains('hidden') ||
-        alert()?.querySelector('.txt')?.textContent !== ZH['overlay.playTimelineTruncated'],
+        (alert()?.querySelector('.txt')?.textContent !== inline &&
+          !(alert()?.getAttribute('data-tip') ?? '').includes(full)),
       '非对局不提示',
     );
   });
