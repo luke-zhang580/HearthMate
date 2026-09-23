@@ -14,8 +14,9 @@
 //! - 计数与时间戳经 `hs.loopHealth` 进状态页（「追踪线程已重启 N 次」）。
 //!
 //! `AssertUnwindSafe` 的依据：panic 之后本拍的私有状态整体丢弃重建；跨拍共享的只有
-//! `AppContext`（`Ctx` 锁毒化时 [`crate::context::AppContext::with`] 已按「继续使用既有状态」处理）
-//! 与存储层（各自的锁同样按毒化恢复）。
+//! `AppContext`（`Ctx` 锁毒化时 [`crate::context::AppContext::with`] 已按「继续使用既有状态」处理）、
+//! 存储层（各自的锁同样按毒化恢复）与 `Ctx` 里的引擎——引擎内部的解析器锁不随循环重建，
+//! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`，C3-04）。
 
 use std::future::Future;
 use std::panic::{catch_unwind, AssertUnwindSafe};
