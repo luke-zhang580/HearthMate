@@ -253,6 +253,8 @@ pub enum CardPoolFormat {
     Arena,
     /// 不返回任何卡。
     None,
+    /// 经典模式：只取 `VANILLA`（其余格式一律排除 `VANILLA`，B2-05）。
+    Classic,
 }
 
 impl CardPoolFormat {
@@ -262,7 +264,13 @@ impl CardPoolFormat {
             Self::Wild => "wild",
             Self::Arena => "arena",
             Self::None => "none",
+            Self::Classic => "classic",
         }
+    }
+
+    /// 该格式下 `VANILLA`（经典模式专用系列）是否可出：经典只出它，其余格式都不出。
+    fn allows_vanilla_only(self) -> bool {
+        self == Self::Classic
     }
 
     /// `hm_core::CardsDb::collectible_pool` 的 `format: Option<i64>` → 卡池格式。
@@ -279,15 +287,17 @@ impl CardPoolFormat {
 }
 
 impl From<hm_core::cards_db::CardPoolFormat> for CardPoolFormat {
-    /// hm-core 的三档 → 本包的四档。
+    /// hm-core 的格式档 → 本包的同名档。
     ///
-    /// hm-core 侧没有 `Arena`：竞技场卡池是 hm-data 自己按官方赛季白名单派生的
-    /// （[`CardsDb::arena_sets`]），纯逻辑层用不到，也就没进 trait 的枚举。
+    /// B2-05 起 hm-core 也有 `Arena` / `Classic`（tracker 按 GameType / FormatType 选池）；
+    /// 竞技场卡池的系列仍由 hm-data 按官方赛季白名单派生（[`CardsDb::arena_sets`]）。
     fn from(value: hm_core::cards_db::CardPoolFormat) -> Self {
         match value {
             hm_core::cards_db::CardPoolFormat::Standard => Self::Standard,
             hm_core::cards_db::CardPoolFormat::Wild => Self::Wild,
             hm_core::cards_db::CardPoolFormat::None => Self::None,
+            hm_core::cards_db::CardPoolFormat::Arena => Self::Arena,
+            hm_core::cards_db::CardPoolFormat::Classic => Self::Classic,
         }
     }
 }
@@ -877,8 +887,8 @@ impl CardsDb {
             {
                 continue;
             }
-            if c.set.as_deref() == Some("VANILLA") {
-                continue; // 经典模式专用系列
+            if (c.set.as_deref() == Some("VANILLA")) != format.allows_vanilla_only() {
+                continue; // 经典模式专用系列：经典只出它，其余格式都不出
             }
             if !self.format_allows(format, c.set.as_deref()) {
                 continue;
@@ -919,7 +929,9 @@ impl CardsDb {
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         for (idx, c) in self.index.cards.iter().enumerate() {
-            if !c.collectible || c.set.as_deref() == Some("VANILLA") {
+            if !c.collectible
+                || (c.set.as_deref() == Some("VANILLA")) != format.allows_vanilla_only()
+            {
                 continue;
             }
             if !self.format_allows(format, c.set.as_deref()) {
@@ -993,7 +1005,7 @@ impl CardsDb {
         match format {
             CardPoolFormat::Standard => self.is_standard_set_opt(set),
             CardPoolFormat::Arena => self.is_arena_set_opt(set),
-            CardPoolFormat::Wild => true,
+            CardPoolFormat::Wild | CardPoolFormat::Classic => true,
             CardPoolFormat::None => false,
         }
     }
@@ -2539,6 +2551,27 @@ mod tests {
         assert!(db
             .secrets_of_class_with("MAGE", CardPoolFormat::None, |_| false)
             .is_empty());
+        // B2-05：经典只出 VANILLA；竞技场按赛季白名单（EXPERT1 / GVG 不在 36.0 池里）
+        db.clear_pool_caches();
+        let classic = db.secrets_of_class_with("MAGE", CardPoolFormat::Classic, |_| false);
+        assert_eq!(
+            classic.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["VAN_X"]
+        );
+        let arena = db.secrets_of_class_with("MAGE", CardPoolFormat::Arena, |_| false);
+        assert_eq!(
+            arena.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec!["CORE_1"]
+        );
+        // trait 入口把 hm-core 的新档位原样映射过来
+        db.clear_pool_caches();
+        let via_trait = hm_core::CardsDb::secrets_of_class(
+            &db,
+            "MAGE",
+            hm_core::cards_db::CardPoolFormat::Classic,
+        );
+        assert_eq!(via_trait.len(), 1);
+        assert_eq!(via_trait[0].id, "VAN_X");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

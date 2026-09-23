@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.specialCounters/1",
   "gameBuild": "244584",
-  "generatedAt": "2026-09-19",
+  "generatedAt": "2026-09-23",
   "src": "HSJSON enUS cards.json + Firestone counters/impl",
-  "verified": "2026-09-09",
+  "verified": "2026-09-23",
   "tables": {
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_955"
@@ -143,9 +143,53 @@
       "DRG_660t2",
       "DRG_660t3"
     ],
+    "HERALD_COUNTER_CARDS": [
+      "CATA_150",
+      "CATA_151",
+      "CATA_153",
+      "CATA_154",
+      "CATA_155",
+      "CATA_156",
+      "CATA_158",
+      "CATA_160",
+      "CATA_190h",
+      "CATA_492",
+      "CATA_497",
+      "CATA_525",
+      "CATA_530",
+      "CATA_561",
+      "CATA_565",
+      "CATA_580",
+      "CATA_722",
+      "CATA_725",
+      "CATA_726",
+      "CATA_780",
+      "CATA_785"
+    ],
     "HERO_ATTACK_COUNTER_CARDS": [
       "AV_204",
       "RLK_825"
+    ],
+    "IMBUE_COUNTER_CARDS": [
+      "EDR_226",
+      "EDR_227",
+      "EDR_231",
+      "EDR_264",
+      "EDR_449",
+      "EDR_451",
+      "EDR_518",
+      "EDR_519",
+      "EDR_800",
+      "EDR_845",
+      "EDR_852",
+      "EDR_860",
+      "EDR_871",
+      "EDR_888",
+      "EDR_970",
+      "END_000",
+      "END_001",
+      "END_003",
+      "FIR_921"
     ],
     "JADE_COUNTER_CARDS": [
       "CFM_312",
@@ -159,6 +203,38 @@
       "CFM_717",
       "CFM_902",
       "WON_136"
+    ],
+    "KINDRED_COUNTER_CARDS": [
+      "DINO_138",
+      "DINO_404",
+      "DINO_413",
+      "DINO_435",
+      "EDR_004",
+      "EDR_004_2026",
+      "END_015",
+      "TLC_102",
+      "TLC_107",
+      "TLC_223",
+      "TLC_226",
+      "TLC_236",
+      "TLC_243",
+      "TLC_251",
+      "TLC_366",
+      "TLC_428",
+      "TLC_429",
+      "TLC_432",
+      "TLC_440",
+      "TLC_447",
+      "TLC_454",
+      "TLC_463",
+      "TLC_482",
+      "TLC_519",
+      "TLC_600",
+      "TLC_815",
+      "TLC_816",
+      "TLC_825",
+      "TLC_829",
+      "TLC_903"
     ],
     "LIBRAM_CARDS": [
       "BT_011",
@@ -215,6 +291,20 @@
     "POGO_COUNTER_CARDS": [
       "BOT_283"
     ],
+    "RAFAAM_COUNTER_CARDS": [
+      "TIME_005"
+    ],
+    "RAFAAM_TOKEN_IDS": [
+      "TIME_005t1",
+      "TIME_005t2",
+      "TIME_005t3",
+      "TIME_005t4",
+      "TIME_005t5",
+      "TIME_005t6",
+      "TIME_005t7",
+      "TIME_005t8",
+      "TIME_005t9"
+    ],
     "RELIC_CARDS": [
       "REV_508",
       "REV_834",
@@ -259,6 +349,46 @@
     ],
     "SPELL_MANA_COUNTER_CARDS": [
       "TSC_829"
+    ],
+    "STARSHIP_COUNTER_CARDS": [
+      "GDB_100",
+      "GDB_101",
+      "GDB_102",
+      "GDB_103",
+      "GDB_104",
+      "GDB_105",
+      "GDB_106",
+      "GDB_107",
+      "GDB_108",
+      "GDB_109",
+      "GDB_110",
+      "GDB_111",
+      "GDB_112",
+      "GDB_120",
+      "GDB_124",
+      "GDB_130",
+      "GDB_340",
+      "GDB_465",
+      "GDB_466",
+      "GDB_474",
+      "GDB_476",
+      "GDB_845",
+      "GDB_856",
+      "GDB_876",
+      "SC_400",
+      "SC_401",
+      "SC_403",
+      "SC_404",
+      "SC_405",
+      "SC_406",
+      "SC_407",
+      "SC_408",
+      "SC_409",
+      "SC_410",
+      "SC_411",
+      "SC_412",
+      "SC_413",
+      "SC_414"
     ],
     "TREANT_COUNTER_CARDS": [
       "TTN_954"
@@ -330,6 +460,7 @@
     "PLAYED_CTHUN_MAW": "cthunMaw",
     "PLAYED_CTHUN_HEART": "cthunHeart",
     "IMBUES_THIS_GAME": "imbue",
-    "STARSHIP_LAUNCH_COST_DISCOUNT": "starship"
+    "STARSHIP_LAUNCH_COST_DISCOUNT": "starship",
+    "HERALD_COLOSSAL_AMOUNT": "herald"
   }
 }

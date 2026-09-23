@@ -78,6 +78,9 @@ impl SpecialCounterId {
             C::OverloadGame => "overloadGame",
             C::SpellMana => "spellMana",
             C::LibramReduction => "libramReduction",
+            C::Herald => "herald",
+            C::Kindred => "kindred",
+            C::Rafaam => "rafaam",
         }
     }
 
@@ -150,7 +153,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 54);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 57);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -209,6 +212,36 @@ mod tests {
         assert_eq!(defaults, rust, "default_counter_modes 的键序与 id 表不一致");
     }
 
+    /// R2：B2-21 之前的设置文件只有 54 项；读进来时新加的三项按 auto 补齐，老值原样保留。
+    #[test]
+    fn sanitize_fills_counters_added_after_the_file_was_written() {
+        let mut old = serde_json::Map::new();
+        for id in &SPECIAL_COUNTER_IDS[..54] {
+            old.insert(
+                id.as_str().to_owned(),
+                serde_json::json!({ "mine": "never", "opp": "always" }),
+            );
+        }
+        let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
+            .expect("对象应产出模式表");
+        assert_eq!(out.len(), 57);
+        let libram = out
+            .get(&SpecialCounterId::LibramReduction)
+            .expect("老键仍在");
+        assert_eq!(
+            (libram.mine, libram.opp),
+            (CounterVis::Never, CounterVis::Always)
+        );
+        for id in [
+            SpecialCounterId::Herald,
+            SpecialCounterId::Kindred,
+            SpecialCounterId::Rafaam,
+        ] {
+            let row = out.get(&id).expect("新键已补齐");
+            assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
+        }
+    }
+
     #[test]
     fn sanitize_rejects_non_objects_and_ignores_unknown_keys() {
         assert!(sanitize_counter_modes(None).is_none());
@@ -220,7 +253,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 54);
+        assert_eq!(out.len(), 57);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

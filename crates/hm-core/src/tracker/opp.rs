@@ -244,6 +244,11 @@ impl Tracker {
                     markers: (!marks.is_empty()).then_some(marks),
                     buffs: (!buffs.is_empty()).then_some(buffs),
                     pool_key,
+                    prepared: self
+                        .cs
+                        .opp_prepared
+                        .contains(&rec.entity_id)
+                        .then_some(true),
                 }
             })
             .collect();

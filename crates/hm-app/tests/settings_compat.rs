@@ -17,7 +17,7 @@
 //!
 //! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（98 键）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
-//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 54 项全 auto 这些口径
+//!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 57 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
 //!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 98。
@@ -118,8 +118,8 @@ fn factory_values_match_ts_default_settings() {
     assert_eq!(rs["showDiscover"], Value::from(false));
     assert_eq!(
         rs["counterModes"].as_object().expect("对象").len(),
-        54,
-        "机制计数器 54 项"
+        57,
+        "机制计数器 57 项（B2-21 追加 herald / kindred / rafaam）"
     );
     assert!(
         rs["counterModes"]

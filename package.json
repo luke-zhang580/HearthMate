@@ -23,6 +23,7 @@
     "format:check": "prettier --check .",
     "build:genpool": "node scripts/build-genpool.mjs",
     "build:prototype": "node scripts/build-prototype.mjs",
+    "build:rule-fixture": "node scripts/build-rule-fixture.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dist",
     "build:sidecar:dev": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dev",
     "notices:third-party": "node scripts/gen-third-party-notices.mjs",

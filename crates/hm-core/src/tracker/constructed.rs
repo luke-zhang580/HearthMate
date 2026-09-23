@@ -339,6 +339,9 @@ impl Tracker {
         // 场上随从登记最后更新
         self.track_minions_in_play(&ev);
         // ---- pipeline 结束 ----
+        // WP-1C：奥秘职业 / 锁定清理、无面谜团记录、预备标记清理；Kindred 种族 / 学派
+        self.note_secret_zone(&ev);
+        self.note_kindred_play(&ev, from_mine);
         if ev.from == "HAND" {
             self.cs.my_hand_enter_turn.shift_remove(&ev.entity_id);
             self.cs.entity_cost.shift_remove(&ev.entity_id);
@@ -643,6 +646,10 @@ impl Tracker {
         let Some(ev) = TagEv::from_event(raw) else {
             return;
         };
+        // WP-1C：奥秘职业 / 锁定、反制、预备（见 `super::secrets`）
+        if self.on_secret_entity_tag(&ev) {
+            return;
+        }
         if ev.tag.starts_with("BACON_SUBSET_") {
             // 与 bg::tribes 同一张表（含 MECHANICAL → MECH、ABERRATION，CR-16）
             if let Some(race) = crate::bg::tribes::race_from_bacon_subset_tag(&ev.tag) {
@@ -805,7 +812,10 @@ impl Tracker {
             return;
         };
         let (player_id, value) = (*player_id, *value);
-        if let Some(field) = self.rules.player_counter_tag(tag) {
+        // 兆示层数只收非零值（HDT `HeraldCounter` 同口径：清零不覆盖已兆示的层数，B2-21）
+        let herald_reset =
+            self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::Herald) && value == 0;
+        if let Some(field) = self.rules.player_counter_tag(tag).filter(|_| !herald_reset) {
             let slot = match field {
                 PlayerCounterTagKind::Corpses => &mut self.cs.corpses,
                 PlayerCounterTagKind::CorpsesSpent => &mut self.cs.corpses_spent,
@@ -825,6 +835,7 @@ impl Tracker {
                 PlayerCounterTagKind::CthunHeart => &mut self.cs.cthun_heart,
                 PlayerCounterTagKind::Imbue => &mut self.cs.imbue,
                 PlayerCounterTagKind::Starship => &mut self.cs.starship_discount,
+                PlayerCounterTagKind::Herald => &mut self.cs.herald,
             };
             slot.insert(player_id, value);
         }
@@ -874,6 +885,12 @@ impl Tracker {
             source_card_id: source_card_id.clone(),
             cards: cards.clone(),
         };
+        // 我方无面谜团给出的两张（B2-03）
+        self.note_faceless_offer(
+            *player_id,
+            source_card_id.as_deref(),
+            cards.iter().map(|c| c.card_id.clone()).collect(),
+        );
         self.cs.discover = Some(session.clone());
         // 迟到的 EntitiesChosen 按 choiceId 归因（T-14）
         self.cs.recent_discovers.insert(*choice_id, session);
@@ -1811,12 +1828,17 @@ impl Tracker {
             self.note_match_play(MatchSide::Me, &ev.card_id);
             let card = self.cards.get_by_alias(&ev.card_id).cloned();
             let card_type = card.as_ref().and_then(|c| c.card_type.clone());
+            // 被反制（COUNTER）：打出照记，法术类计数（本回合法术 / 学派 / 法术法力 / 持有期 oracle）
+            // 不计（B2-15，HDT v1.44.6 同口径）
+            let countered = self.note_countered_play(ev.entity_id, &ev.card_id, true);
             if ev.being_played {
                 self.cs.my_cards_played_this_turn += 1;
                 self.note_dragon_played(&ev.card_id, true);
-                self.note_spell_or_elemental(card.as_ref(), true);
+                if !countered {
+                    self.note_spell_or_elemental(card.as_ref(), true);
+                }
                 self.note_class_played(&ev.card_id, true);
-                if card_type.as_deref() == Some("SPELL") {
+                if card_type.as_deref() == Some("SPELL") && !countered {
                     let spent = self.spell_mana_spent(ev.entity_id, card.as_ref().map(|c| c.cost));
                     self.cs.my_spell_mana += spent;
                 }
@@ -1842,9 +1864,15 @@ impl Tracker {
                 }
                 let effective_type = card_type.clone().or_else(|| ev.card_type.clone());
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
-                self.note_oracle_play(&ev.card_id, effective_type.as_deref(), mechanics.as_deref());
+                if !countered {
+                    self.note_oracle_play(
+                        &ev.card_id,
+                        effective_type.as_deref(),
+                        mechanics.as_deref(),
+                    );
+                }
             }
-            if card_type.as_deref() == Some("SPELL") {
+            if card_type.as_deref() == Some("SPELL") && !countered {
                 if let Some(school) = card.as_ref().and_then(|c| c.spell_school.clone()) {
                     let cur = self.cs.my_spell_schools.get(&school).copied().unwrap_or(0);
                     self.cs.my_spell_schools.insert(school, cur + 1);
@@ -1910,18 +1938,23 @@ impl Tracker {
                 None => {}
             }
             let card = self.cards.get_by_alias(&ev.card_id).cloned();
+            // 被我方反制的对手法术：同我方口径不计法术类计数（B2-15）
+            let countered = self.note_countered_play(ev.entity_id, &ev.card_id, false);
             if ev.being_played {
                 self.begin_secret_action();
                 self.cs.opp_cards_played_this_turn += 1;
                 self.note_dragon_played(&ev.card_id, false);
-                self.note_spell_or_elemental(card.as_ref(), false);
+                if !countered {
+                    self.note_spell_or_elemental(card.as_ref(), false);
+                }
                 self.note_class_played(&ev.card_id, false);
-                if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") {
+                if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") && !countered
+                {
                     let spent = self.spell_mana_spent(ev.entity_id, card.as_ref().map(|c| c.cost));
                     self.cs.opp_spell_mana += spent;
                 }
             }
-            if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") {
+            if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") && !countered {
                 if let Some(school) = card.as_ref().and_then(|c| c.spell_school.clone()) {
                     let cur = self.cs.opp_spell_schools.get(&school).copied().unwrap_or(0);
                     self.cs.opp_spell_schools.insert(school, cur + 1);
@@ -2128,6 +2161,22 @@ impl Tracker {
             && ev.controller == self.cs.my_player_id
         {
             // 我方奥秘 SHOW_ENTITY 迟到（T-15）：身份等 reveal 补登记
+        } else if ev.to == "SECRET"
+            && ev.from != "SECRET"
+            && ev.controller > 0
+            && ev.controller != self.cs.my_player_id
+            && self.is_secret_card(Some(&ev.card_id))
+        {
+            // 对手奥秘以明牌入区（FULL_ENTITY 带 CardID：我方无面谜团分给对手的那张、
+            // Product 9 重施的已揭示奥秘等，B2-12）：照样计数，按已知奥秘展示、不参与候选推断
+            if ev.synthesized_snapshot != Some(true)
+                || !self.cs.active_secrets.contains_key(&ev.entity_id)
+            {
+                self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
+            }
+            self.cs
+                .opp_known_secrets
+                .insert(ev.entity_id, ev.card_id.clone());
         } else if ev.to == "SECRET" && ev.card_id.is_empty() {
             // 对手侧盖下时无身份，只能先按奥秘收着；重连快照重放同一个奥秘不清掉已有排除（CR-45）
             if ev.synthesized_snapshot != Some(true)
@@ -2212,9 +2261,13 @@ impl Tracker {
     pub fn secret_ctx(&self) -> SecretTriggerCtx {
         let mut owner = 0;
         let mut actor = 0;
-        for m in self.cs.minions_in_play.values() {
+        for (eid, m) in &self.cs.minions_in_play {
             if m.controller == self.cs.my_player_id {
-                actor += 1;
+                // 动作方随从里剔除濒死（DAMAGE ≥ HEALTH，DEATHS 块在 PLAY 块之后才结算）与休眠的：
+                // 它们都不是奥秘的合法目标，算进去会把「需要我方有随从」的奥秘误排除（B2-17）
+                if !self.board_minion_is_dying_or_dormant(*eid) {
+                    actor += 1;
+                }
             } else {
                 owner += 1;
             }
@@ -2245,6 +2298,15 @@ impl Tracker {
         }
     }
 
+    /// 场上随从已濒死（DAMAGE ≥ HEALTH）或休眠（B2-17）。血量未知时不下结论（按存活算）。
+    fn board_minion_is_dying_or_dormant(&self, entity_id: i64) -> bool {
+        let Some(b) = self.cs.board.get(&entity_id) else {
+            return false;
+        };
+        let dying = matches!((b.health, b.damage), (Some(h), Some(d)) if h > 0 && d >= h);
+        dying || b.flags.dormant
+    }
+
     /// 新动作边界：把上一动作缓冲的排除落账（TS `beginSecretAction`）。
     pub fn begin_secret_action(&mut self) {
         if self.cs.pending_secret_elims.is_empty() {
@@ -2259,6 +2321,10 @@ impl Tracker {
                 }
             }
             for eid in &p.targets {
+                // 锁定期间奥秘不会揭示，「没触发」不说明任何事（B2-04）
+                if self.cs.secret_locked.contains(eid) {
+                    continue;
+                }
                 let Some(set) = self.cs.active_secrets.get_mut(eid) else {
                     continue;
                 };
@@ -2288,18 +2354,31 @@ impl Tracker {
         if eliminated.is_empty() {
             return;
         }
+        // 锁定的奥秘（Tight-Lipped Witness 在场）不落排除，挂起时也不收进目标（B2-04）
+        let targets: Vec<i64> = self
+            .cs
+            .active_secrets
+            .keys()
+            .copied()
+            .filter(|eid| !self.secret_is_locked(*eid))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
         // 单奥秘：立即落账；多奥秘：延迟到下一动作边界
         if require_in_play_entity_id.is_none() && self.cs.active_secrets.len() <= 1 {
-            for set in self.cs.active_secrets.values_mut() {
-                for id in &eliminated {
-                    set.insert(id.clone());
+            for eid in &targets {
+                if let Some(set) = self.cs.active_secrets.get_mut(eid) {
+                    for id in &eliminated {
+                        set.insert(id.clone());
+                    }
                 }
             }
             return;
         }
         self.cs.pending_secret_elims.push(PendingSecretElim {
             ids: eliminated,
-            targets: self.cs.active_secrets.keys().copied().collect(),
+            targets,
             require_in_play_entity_id,
         });
     }

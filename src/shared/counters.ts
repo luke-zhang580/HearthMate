@@ -61,6 +61,9 @@ export const SPECIAL_COUNTER_IDS = [
   'overloadGame',
   'spellMana',
   'libramReduction',
+  'herald',
+  'kindred',
+  'rafaam',
 ] as const;
 
 export type SpecialCounterId = (typeof SPECIAL_COUNTER_IDS)[number];

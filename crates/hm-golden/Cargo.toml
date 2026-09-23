@@ -22,6 +22,8 @@ flate2 = "1"
 # 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
 serde.workspace = true
 tempfile = "3"
+# 规则表逐表校验（tests/rule_tables.rs，B2-10）按 RuleExpect 的正则源码核对卡名 / 卡文
+regex.workspace = true
 
 [[test]]
 name = "golden"
@@ -38,6 +40,11 @@ path = "tests/counters.rs"
 [[test]]
 name = "rules"
 path = "tests/rules.rs"
+
+# 规则表 × HSJSON 夹具逐表校验与奥秘池覆盖检查（C-12 在 Rust 侧重建，B2-10）
+[[test]]
+name = "rule_tables"
+path = "tests/rule_tables.rs"
 
 [[test]]
 name = "time_vectors"

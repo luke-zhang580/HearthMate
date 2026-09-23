@@ -1,8 +1,10 @@
 //! 规则表来源规范（TS: `archive/electron-ts:src/main/hs/ruleMeta.ts` + `ruleTables.ts`，C-12）。
 //!
 //! 每张硬编码卡牌 id 表都登记为一条 [`RuleTable`]，带 `src`（数据来源）与 `verified`
-//!（最近一次逐 id 核对日期）。TS 侧 `ruleTables.test` 用 `fixtures/ruleCards.json`
-//!（HearthstoneJSON 快照）逐表校验「id 存在」与「类型 / 机制 / 名称符合表语义」。
+//!（最近一次逐 id 核对日期）。`crates/hm-golden/tests/rule_tables.rs` 用
+//! `fixtures/rules/rule-cards.json`（HearthstoneJSON enUS 子集，`node scripts/build-rule-fixture.mjs`
+//! 生成）逐表校验「id 存在」与「类型 / 机制 / 系列 / 名称 / 卡文符合表语义」，并核对标准 /
+//! 竞技场卡池里每张奥秘都有触发规则（B2-10；TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -16,7 +18,7 @@
 //!   [`RuleMetaError`]，由 [`super::RuleSet`] 记成 `RuleDataIssue` 并跳过该表登记
 //!   （规格「运行期不 unwrap / 不 panic」）。
 //! * `RuleExpect` 的 `namePattern` 等在 TS 里是 `RegExp` 字面量；Rust 侧存正则源码字符串
-//!   （已含 `(?i)`），只有 TS 侧核对工具会用到，hm-core 不在运行期编译它们。
+//!   （已含 `(?i)`），只有 `hm-golden` 的规则表校验会编译它们，hm-core 运行期不用。
 
 use std::fmt;
 

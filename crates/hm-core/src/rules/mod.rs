@@ -378,8 +378,8 @@ mod tests {
         assert_eq!(rules.gen_pool().manual().len(), 121);
         assert_eq!(rules.oracles().rules().len(), 10);
         assert_eq!(rules.deck_affect().rules().len(), 16);
-        assert_eq!(rules.special_counters().tables().len(), 44);
-        assert_eq!(rules.special_counters().player_counter_tags().len(), 18);
+        assert_eq!(rules.special_counters().tables().len(), 50);
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 19);
 
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");

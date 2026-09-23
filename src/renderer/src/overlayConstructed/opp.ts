@@ -369,6 +369,8 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
     if (source === 'created') marks.push({ id: 'i-sparkle', label: t('legend.mark.created') });
     if (source === 'stolen') marks.push({ id: 'i-steal', label: t('legend.mark.stolen') });
     if (c.forged) marks.push({ id: 'i-forge', label: t('legend.mark.forged') });
+    // 对手做过「预备」（B2-20）：下回合这张牌减费
+    if (c.prepared) marks.push({ id: 'i-mana', label: t('legend.mark.prepared') });
     if (c.gift) marks.push({ id: 'i-gift', label: t('legend.mark.gift') });
     if (c.buffs?.length) {
       marks.push({ id: 'i-buff', label: fmt('overlay.handBuffs', { n: c.buffs.length }) });
@@ -431,6 +433,7 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
       rows.push([t('overlay.oppHandHeld'), fmtPlural('overlay.oppHandAged', c.turnsInHand ?? 0)]);
     }
     if (poolName) rows.push([t('pop.possiblePool'), poolName]);
+    if (c.prepared) rows.push([t('legend.mark.prepared'), t('overlay.oppHandPrepared')]);
     if (c.creatorName) {
       rows.push([t('legend.mark.created'), fmt('overlay.createdBy', { name: c.creatorName })]);
     }
