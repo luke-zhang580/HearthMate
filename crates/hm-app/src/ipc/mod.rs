@@ -1061,7 +1061,9 @@ mod tests {
                         .split_once(':')
                         .unwrap_or_else(|| panic!("{name}：形参 `{part}` 没有类型标注"));
                     let ty = ty.trim();
-                    if ty.starts_with("AppHandle") || ty.starts_with("Window") || ty.starts_with("State")
+                    if ty.starts_with("AppHandle")
+                        || ty.starts_with("Window")
+                        || ty.starts_with("State")
                     {
                         None
                     } else {
