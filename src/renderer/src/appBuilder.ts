@@ -78,15 +78,33 @@ function setBuilderMsg(
   msg.append(span);
 }
 
-/** 组卡器行：.gem 费用 + .name 卡名子节点（悬停弹层卡图失败时回退读取，R-23） */
-function builderRowBody(row: HTMLElement, cost: number, name: string, suffix = ''): void {
+/**
+ * 组卡器行：.gem 费用 + .name 卡名子节点（悬停弹层卡图失败时回退读取，R-23）。
+ * `suffixMuted`（IR-H2-01）：搜索结果行的职业后缀拆成独立的 `.t-3` 小字并加分隔，
+ * 不再与卡名糊成一个文本节点、同色同底；草稿列表的「×N」份数后缀不受影响。
+ */
+function builderRowBody(
+  row: HTMLElement,
+  cost: number,
+  name: string,
+  suffix = '',
+  suffixMuted = false,
+): void {
   row.replaceChildren();
   const gem = document.createElement('span');
   gem.className = 'gem';
   gem.textContent = String(cost);
   const nameEl = document.createElement('span');
   nameEl.className = 'name';
-  nameEl.textContent = suffix ? `${name} ${suffix}` : name;
+  if (suffix && suffixMuted) {
+    nameEl.append(name, ' · ');
+    const suffixEl = document.createElement('span');
+    suffixEl.className = 't-3';
+    suffixEl.textContent = suffix;
+    nameEl.append(suffixEl);
+  } else {
+    nameEl.textContent = suffix ? `${name} ${suffix}` : name;
+  }
   setTip(nameEl, name);
   row.dataset.cardName = name;
   row.dataset.cardCost = String(cost);
@@ -365,7 +383,7 @@ async function runBuilderSearch(): Promise<void> {
     row.className = 'card-row hm-cardrow';
     row.dataset.cardId = c.cardId;
     const klass = c.cardClass ? tEnum('class', c.cardClass) : '';
-    builderRowBody(row, c.cost, c.name, klass);
+    builderRowBody(row, c.cost, c.name, klass, true);
     row.addEventListener('click', () => {
       // 总量与单卡份数上限（R-11）：满了给提示而不是静默不加
       const verdict = builderCanAdd(builderCards, dbfId, c.rarity);
