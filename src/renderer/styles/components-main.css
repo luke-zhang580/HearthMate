@@ -732,6 +732,12 @@ dialog.hm-modal p {
   font: 400 13px/19px var(--hm-font);
   color: var(--hm-text-2);
 }
+/* 取名类对话框的输入框（promptModal，D1-18）：整宽，与按钮行隔开 */
+dialog.hm-modal .hm-modal-input {
+  display: block;
+  width: 100%;
+  margin: 0 0 16px;
+}
 .dialog .actions,
 dialog.hm-modal .actions {
   display: flex;

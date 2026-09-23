@@ -3410,9 +3410,22 @@
     <div id="main-card-pop" class="hidden"></div>
     <div id="toast-host" aria-live="polite"></div>
     <div id="hm-tip" class="tip" role="tooltip" hidden></div>
-    <dialog id="hm-modal" class="hm-modal">
+    <dialog
+      id="hm-modal"
+      class="hm-modal"
+      aria-labelledby="hm-modal-title"
+      aria-describedby="hm-modal-body"
+    >
       <h2 id="hm-modal-title"></h2>
       <p id="hm-modal-body"></p>
+      <input
+        type="text"
+        id="hm-modal-input"
+        class="hm-modal-input hidden"
+        autocomplete="off"
+        spellcheck="false"
+        aria-labelledby="hm-modal-title"
+      />
       <div class="actions">
         <button type="button" id="hm-modal-cancel" class="btn secondary"></button>
         <button type="button" id="hm-modal-confirm" class="btn primary"></button>

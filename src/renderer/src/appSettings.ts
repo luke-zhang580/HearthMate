@@ -16,7 +16,7 @@ import {
   onStreamerMatchesOptimistic,
   onStreamerMatchesRollback,
 } from './appMatches.js';
-import { confirmByKey, confirmModal } from './ui/modal.js';
+import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
@@ -1322,7 +1322,11 @@ async function selectUserSkinPreset(id: string): Promise<void> {
 }
 
 async function renameUserSkin(preset: UserSkinPreset): Promise<void> {
-  const name = window.prompt(tOr('skin.presetName', 'Preset name'), preset.name)?.trim();
+  const name = await promptModal({
+    title: tOr('skin.presetName', 'Preset name'),
+    value: preset.name,
+    maxLength: 64,
+  });
   if (!name || name === preset.name) return;
   const res = await ui.api.skinPresetRename({ id: preset.id, name });
   if (!res.ok) {
@@ -1546,7 +1550,11 @@ async function saveCurrentAsPreset(): Promise<void> {
     : undefined;
   const selected = userSkinPresets.find((item) => item.id === selectedId);
   const suggested = selected?.name ?? skin.name ?? tOr('skin.userPreset', 'User preset');
-  const name = window.prompt(tOr('skin.presetName', 'Preset name'), suggested)?.trim();
+  const name = await promptModal({
+    title: tOr('skin.presetName', 'Preset name'),
+    value: suggested,
+    maxLength: 64,
+  });
   if (!name) return;
   const json = JSON.stringify(skin, null, 2);
   const check = validateSkin(json, skin);
