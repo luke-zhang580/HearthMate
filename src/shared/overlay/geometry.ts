@@ -102,7 +102,8 @@ export function overlayPixelFromAnchor(
   const H = Math.max(1, innerH);
   const w = Math.max(0, width);
   const x = a.h === 'left' ? a.x * W : a.h === 'right' ? W - a.x * W - w : W / 2 - w / 2 + a.x * H;
-  return { x: Math.round(x), y: Math.round(a.y * H) };
+  // 比例五位小数的舍入误差会让 0 附近算出 -0.001 之类，Math.round 得到 -0；`+ 0` 归一成 +0
+  return { x: Math.round(x) + 0, y: Math.round(a.y * H) + 0 };
 }
 
 /**
