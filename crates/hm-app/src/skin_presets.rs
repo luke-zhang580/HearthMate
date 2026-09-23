@@ -253,7 +253,10 @@ fn preset_image_source(user_data: &Path, image: &str) -> SkinResult<Option<PathB
     let skins = skins.canonicalize()?;
     let dir = canon.parent().ok_or(SkinPresetError::InvalidImage)?;
     let in_slot = dir.parent() == Some(skins.as_path())
-        && dir.file_name().and_then(|n| n.to_str()).is_some_and(valid_id);
+        && dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(valid_id);
     if !in_slot {
         return Err(SkinPresetError::InvalidImage);
     }

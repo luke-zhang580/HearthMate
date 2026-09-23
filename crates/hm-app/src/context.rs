@@ -1060,15 +1060,26 @@ mod tests {
         let s1 = c.settings_order().claim(&fp1);
         let mut p1 = patch(serde_json::json!({"overlayOpacity": 0.9, "showGrave": false}));
         assert!(c.write_settings_ordered(&mut p1, s1, false).expect("写入"));
-        assert!(!p1.contains_key("overlayOpacity"), "过期的键要从补丁里剔除（副作用也不跑）");
+        assert!(
+            !p1.contains_key("overlayOpacity"),
+            "过期的键要从补丁里剔除（副作用也不跑）"
+        );
         c.with(|x| {
-            assert_eq!(x.settings.get("overlayOpacity"), Some(&serde_json::json!(0.5)));
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.5))
+            );
             assert_eq!(x.settings.get("showGrave"), Some(&serde_json::json!(false)));
         });
         // 整个补丁都过期：什么也不写，返回 false（调用方回 ok、不跑副作用）
         let mut p0 = patch(serde_json::json!({"overlayOpacity": 0.1}));
         assert!(!c.write_settings_ordered(&mut p0, s1, false).expect("写入"));
-        c.with(|x| assert_eq!(x.settings.get("overlayOpacity"), Some(&serde_json::json!(0.5))));
+        c.with(|x| {
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.5))
+            )
+        });
     }
 
     /// A2-10：托盘 / 热键的开关切换是一次读改写；它也是一次「此刻到达」的写，
@@ -1080,12 +1091,20 @@ mod tests {
         let before = c.with(|x| x.settings.flag("overlayEnabled"));
         let fp = "set_setting|main|early".to_string();
         c.settings_order().issue(fp.clone());
-        assert_eq!(c.toggle_setting_flag("overlayEnabled").expect("切换"), Some(!before));
+        assert_eq!(
+            c.toggle_setting_flag("overlayEnabled").expect("切换"),
+            Some(!before)
+        );
         let early = c.settings_order().claim(&fp);
         let mut p = patch(serde_json::json!({"overlayEnabled": before}));
-        assert!(!c.write_settings_ordered(&mut p, early, false).expect("写入"));
+        assert!(!c
+            .write_settings_ordered(&mut p, early, false)
+            .expect("写入"));
         c.with(|x| assert_eq!(x.settings.flag("overlayEnabled"), !before));
-        assert_eq!(c.toggle_setting_flag("overlayEnabled").expect("切换"), Some(before));
+        assert_eq!(
+            c.toggle_setting_flag("overlayEnabled").expect("切换"),
+            Some(before)
+        );
     }
 
     /// A2-11：「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发

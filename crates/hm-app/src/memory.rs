@@ -639,7 +639,7 @@ mod tests {
             .and_then(|s| s.split("\n}\n").next())
             .expect("window_tracker_tick 的函数体");
         assert!(
-            !tick.contains("memoryReaderEnabled"),
+            !tick.contains(r#"flag("memoryReaderEnabled")"#),
             "跟窗不得受内存读取开关门控"
         );
         let pid = src

@@ -255,8 +255,7 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
     }
     // 比对 → 下发 → 记账同一把小锁（A2-11）：命令线程与 60 fps 轮询并发下发时，
     // 投递顺序 = 记账顺序，已生效值不会与窗口实际状态错开
-    if let Some(Err(e)) = ctx.apply_overlay_ignore_with(|next| win.set_ignore_cursor_events(next))
-    {
+    if let Some(Err(e)) = ctx.apply_overlay_ignore_with(|next| win.set_ignore_cursor_events(next)) {
         tracing::warn!("[overlay] 穿透下发失败：{e}");
     }
 }

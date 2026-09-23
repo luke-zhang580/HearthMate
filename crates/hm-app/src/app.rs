@@ -1984,7 +1984,11 @@ mod tests {
             P::Write
         );
         assert_eq!(plan(None, false, true, Some(cmd)), P::Write);
-        assert_eq!(plan(Some(cmd), true, true, Some(cmd)), P::Write, "任务管理器禁用");
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd)),
+            P::Write,
+            "任务管理器禁用"
+        );
         assert_eq!(plan(Some(cmd), false, false, Some(cmd)), P::Delete);
         assert_eq!(plan(None, false, false, None), P::Keep);
         // 要开却拿不到可用路径：不写半截值
@@ -1996,8 +2000,13 @@ mod tests {
     fn startup_approved_disabled_matches_task_manager_encoding() {
         use super::startup_approved_disabled as disabled;
         assert!(!disabled(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-        assert!(disabled(&[0x03, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01]));
-        assert!(!disabled(&[0x03]), "长度不够：按启用（不因读不懂就改用户设置）");
+        assert!(disabled(&[
+            0x03, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01
+        ]));
+        assert!(
+            !disabled(&[0x03]),
+            "长度不够：按启用（不因读不懂就改用户设置）"
+        );
     }
 
     /// E1-07 接线守卫：Windows 上不再调插件的 enable()（它写不带引号的 Run 值），一律走 winreg。

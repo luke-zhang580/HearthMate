@@ -462,8 +462,8 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
     let rest = trimmed.strip_prefix("file://")?;
     // C3-15 / R2：Rust 版旧 `file_url` 在 Windows 上写出 `file://C:/…`（少一个斜杠，盘符被当主机名），
     // 读回时升级成 `file:///C:/…`；否则会被下面的 UNC 判定丢掉，重启后底图消失
-    let upgraded = crate::skin_presets::has_windows_drive_prefix(rest)
-        .then(|| format!("file:///{rest}"));
+    let upgraded =
+        crate::skin_presets::has_windows_drive_prefix(rest).then(|| format!("file:///{rest}"));
     let url = upgraded.as_deref().unwrap_or(trimmed);
     let rest = &url["file://".len()..];
     let decoded = percent_decode(url)?;
@@ -1895,6 +1895,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn settings_secret_file_is_owner_only() {
+        use super::SecretStore as _;
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("临时目录");
         let store = FileSecretStore::new(dir.path());
@@ -1903,7 +1904,12 @@ mod tests {
             .expect("stat")
             .permissions()
             .mode();
-        assert_eq!(mode & 0o777, 0o600, "secrets.json 必须是 0600，实得 {:o}", mode & 0o777);
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "secrets.json 必须是 0600，实得 {:o}",
+            mode & 0o777
+        );
         assert_eq!(store.get("obsPassword").as_deref(), Some("pw"));
     }
 
@@ -1911,6 +1917,7 @@ mod tests {
     /// 共用一套文件实现与进程内互斥，并发写各自的键互不覆盖。
     #[test]
     fn settings_and_integration_secret_facades_do_not_clobber_each_other() {
+        use super::SecretStore as _;
         use crate::integrations::secrets::{FileStore, SecretStore as _};
         let dir = tempfile::tempdir().expect("临时目录");
         let path = dir.path().to_path_buf();
@@ -1939,8 +1946,16 @@ mod tests {
         b.join().expect("线程 b");
         let store = FileSecretStore::new(&path);
         for i in 0..40 {
-            assert_eq!(store.get(&format!("s{i}")).as_deref(), Some("x"), "s{i} 丢了");
-            assert_eq!(store.get(&format!("i{i}")).as_deref(), Some("y"), "i{i} 丢了");
+            assert_eq!(
+                store.get(&format!("s{i}")).as_deref(),
+                Some("x"),
+                "s{i} 丢了"
+            );
+            assert_eq!(
+                store.get(&format!("i{i}")).as_deref(),
+                Some("y"),
+                "i{i} 丢了"
+            );
         }
     }
 

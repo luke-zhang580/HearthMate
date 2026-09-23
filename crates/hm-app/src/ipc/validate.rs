@@ -692,7 +692,10 @@ mod tests {
             assert!(with(ok.clone()).is_some(), "{ok}");
         }
         #[cfg(not(windows))]
-        assert!(with(json!("file:///home/u/.config/HearthMate/skins/current/bg-1.png")).is_some());
+        assert!(with(json!(
+            "file:///home/u/.config/HearthMate/skins/current/bg-1.png"
+        ))
+        .is_some());
         assert_eq!(
             with(json!("asset:wood.png")).expect("ok")["image"],
             json!("asset:wood.png")

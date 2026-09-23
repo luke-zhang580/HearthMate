@@ -701,7 +701,11 @@ mod tests {
     #[test]
     fn skin_image_urls_come_from_the_single_file_url() {
         let src = include_str!("shell.rs");
-        assert!(!src.contains("fn file_url("), "shell.rs 不得再有私有 file_url");
+        // needle 里是真换行：只匹配行首的函数定义，不会匹配到本断言自己的字面量
+        assert!(
+            !src.contains("\nfn file_url("),
+            "shell.rs 不得再有私有 file_url"
+        );
         assert!(src.contains("crate::skin_presets::file_url(&dest)"));
     }
     use std::path::Path;

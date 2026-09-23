@@ -162,7 +162,10 @@ pub fn redact_log_text(text: &str) -> String {
 fn is_url_authority_byte(b: u8) -> bool {
     !(b.is_ascii_whitespace()
         || b.is_ascii_control()
-        || matches!(b, b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
+        || matches!(
+            b,
+            b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'
+        ))
 }
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。

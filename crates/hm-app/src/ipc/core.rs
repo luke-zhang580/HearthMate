@@ -483,7 +483,11 @@ mod tests {
         );
         assert_eq!(
             fp(SET_SETTING_COMMAND, "main", None),
-            fp(SET_SETTING_COMMAND, "main", Some(&json!(null)).filter(|v| !v.is_null()))
+            fp(
+                SET_SETTING_COMMAND,
+                "main",
+                Some(&json!(null)).filter(|v| !v.is_null())
+            )
         );
         assert_ne!(
             fp(SET_SETTING_COMMAND, "main", body.as_ref()),
@@ -519,7 +523,10 @@ mod tests {
                 body.contains("write_settings_ordered("),
                 "{head}：要按到达序写"
             );
-            assert!(!body.contains("c.settings.set("), "{head}：不得绕过到达序直接写");
+            assert!(
+                !body.contains("c.settings.set("),
+                "{head}：不得绕过到达序直接写"
+            );
         }
         let set_setting = src
             .split("fn set_setting_blocking(")

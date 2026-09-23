@@ -219,8 +219,9 @@ mod imp {
         let mut user = creation;
         // SAFETY: 句柄有效且带 QUERY_INFORMATION；四个 FILETIME 都是栈上已初始化的结构体，
         // 调用期间有效，函数只写它们。
-        let ok =
-            unsafe { GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        let ok = unsafe {
+            GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user)
+        };
         if ok == 0 {
             return None;
         }

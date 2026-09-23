@@ -375,8 +375,14 @@ mod tests {
                 .and_then(|s| s.split("\n}\n").next())
                 .expect("函数体");
             assert!(body.contains("ctx.toggle_setting_flag("), "{head}");
-            assert!(!body.contains("c.settings.set("), "{head}：不得分两次持锁写");
-            assert!(!body.contains("!c.settings.flag("), "{head}：不得在锁外取反");
+            assert!(
+                !body.contains("c.settings.set("),
+                "{head}：不得分两次持锁写"
+            );
+            assert!(
+                !body.contains("!c.settings.flag("),
+                "{head}：不得在锁外取反"
+            );
         }
     }
 
