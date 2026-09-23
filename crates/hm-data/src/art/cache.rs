@@ -28,6 +28,36 @@ pub const CARD_ART_MAX_FILES: usize = 1200;
 pub const CARD_ART_MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 /// 每落盘这么多张做一次淘汰扫描，避免每张图都 readdir（启动时另扫一次，见 [`CardArtCache::startup_sweep`]）。
 const CARD_ART_SWEEP_EVERY: u64 = 32;
+/// 命中后刷新访问时刻的最短间隔（IR-C-12）：同一张图这段时间内多次命中只写一次 mtime。
+const CARD_ART_TOUCH_MIN_AGE: Duration = Duration::from_secs(3600);
+
+/// 读一张已缓存的卡图（空文件当未命中）；命中时把 mtime 刷成现在（IR-C-12）。
+///
+/// 淘汰按 mtime 最旧优先，而命中读取以前不刷新 mtime——实为按写入时刻的 FIFO，不是 LRU：
+/// 最早缓存下来的常用卡组、悬浮层常驻卡的图最先被删，下次显示要等回源。刷新有节流
+/// （[`CARD_ART_TOUCH_MIN_AGE`]），不是每次命中都写。协议处理器与 [`CardArtCache::get`] 共用。
+#[must_use]
+pub fn read_cached_card_art(file: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(file).ok().filter(|b| !b.is_empty())?;
+    touch_if_stale(file);
+    Some(bytes)
+}
+
+/// mtime 早于 [`CARD_ART_TOUCH_MIN_AGE`] 才刷新；失败（被占用 / 只读）忽略，只影响淘汰次序。
+fn touch_if_stale(file: &Path) {
+    let now = std::time::SystemTime::now();
+    let stale = std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| now.duration_since(t).ok())
+        .is_some_and(|age| age >= CARD_ART_TOUCH_MIN_AGE);
+    if stale {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(file)
+            .and_then(|f| f.set_modified(now));
+    }
+}
 /// 缓存根目录。
 #[must_use]
 pub fn card_art_dir(user_data: &Path) -> PathBuf {
@@ -193,10 +223,8 @@ impl CardArtCache {
     /// 取一张图：先读磁盘，未命中才回源。
     pub fn get(&mut self, http: &dyn HttpClient, art: &NormalizedCardArt) -> Option<CardArtHit> {
         let file = card_art_file_path(&self.root, art)?;
-        if let Ok(bytes) = std::fs::read(&file) {
-            if !bytes.is_empty() {
-                return Some(CardArtHit { file, bytes });
-            }
+        if let Some(bytes) = read_cached_card_art(&file) {
+            return Some(CardArtHit { file, bytes });
         }
         self.fetch_and_store(http, art, &file)
     }
@@ -470,6 +498,37 @@ mod tests {
         assert_eq!(cache.sweep(), 1, "3000 字节 > 2500：删最旧一张");
         assert!(!cache.dir().join("a.png").exists());
         assert!(cache.dir().join("c.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IR-C-12：命中刷新访问时刻，淘汰按最近访问——旧实现命中不刷新 mtime，实为按写入时刻 FIFO，
+    /// 最早缓存的常用卡图最先被删。
+    #[test]
+    fn hits_refresh_recency_so_sweep_is_lru() {
+        let dir = tmp_dir("lru");
+        let mut cache = CardArtCache::new(&dir).with_max_files(2);
+        std::fs::create_dir_all(cache.dir()).expect("mkdir");
+        let arts = [tile("AAA_001"), tile("BBB_002"), tile("CCC_003")];
+        let now = std::time::SystemTime::now();
+        for (i, art) in arts.iter().enumerate() {
+            let file = card_art_file_path(cache.dir(), art).expect("path");
+            std::fs::write(&file, PNG).expect("write");
+            // 写入时刻递增：a 最早（3 h 前）、c 最近（1 h 前）
+            let when = now - Duration::from_secs(3600 * (3 - i as u64));
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(when))
+                .expect("设 mtime");
+        }
+        let stub = StubHttpClient::new();
+        assert!(cache.get(&stub, &arts[0]).is_some(), "a 命中");
+        assert_eq!(cache.sweep(), 1);
+        let exists =
+            |art: &NormalizedCardArt| card_art_file_path(cache.dir(), art).expect("path").exists();
+        assert!(exists(&arts[0]), "刚命中的 a 留下");
+        assert!(!exists(&arts[1]), "最久没访问的 b 被删");
+        assert!(exists(&arts[2]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
