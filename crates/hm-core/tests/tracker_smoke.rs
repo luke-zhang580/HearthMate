@@ -3,9 +3,11 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::rules::RuleSet;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{CoinPlay, GraveKind};
+use std::path::PathBuf;
 
 /// 最小卡库（共用替身，C3-14）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
 fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
@@ -31,6 +33,24 @@ const NOW: i64 = 1_789_819_200_000;
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
     Tracker::new(Box::new(tiny_db(cards))).with_now(Box::new(|| NOW))
+}
+
+/// 装仓库真表（`data/rules`）的 tracker。`OVERLOAD_LOCKED` 这类玩家计数标签由
+/// `specialCounters.json` 的 `playerCounterTags` 分派（生产 `engine.rs` 必装规则表），
+/// 缺省的 `NoRules` 下根本不记——依赖它的断言必须用这一版。
+fn tracker_with_repo_rules(cards: Vec<CardData>) -> Tracker {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("data")
+        .join("rules");
+    let rules = RuleSet::load(&dir);
+    assert!(
+        rules.rule_data_issues().is_empty(),
+        "仓库规则表应当干净：{:?}",
+        rules.rule_data_issues()
+    );
+    tracker(cards).with_rules(Box::new(rules))
 }
 
 fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
@@ -299,9 +319,12 @@ fn game_over_delivers_a_match_record_once() {
 }
 
 /// IR-A2-02：剩余法力必须扣掉过载锁定，否则过载回合整回合多报。
+///
+/// 用真表：`OVERLOAD_LOCKED` 经 `playerCounterTags` 才落进 `cs.overload_locked`
+///（`NoRules` 下 7 − 0 = 7，断言测的就不是扣减本身了）。
 #[test]
 fn remaining_mana_subtracts_overload_locked() {
-    let mut t = tracker(vec![]);
+    let mut t = tracker_with_repo_rules(vec![]);
     let mut evs = start();
     evs.push(PowerEvent::PlayerTag {
         player_id: 1,
