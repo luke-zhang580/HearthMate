@@ -256,7 +256,7 @@ impl EngineHost {
     pub fn with_revision<R>(&self, f: impl FnOnce(&mut Engine) -> R) -> Option<(R, u64)> {
         let mut slot = self.slot.lock();
         let engine = slot.as_mut()?;
-        let out = f(engine);
+        let out = f(&mut *engine);
         let revision = self.bump();
         self.hub.facts.store(EngineFacts::of(engine, revision));
         Some((out, revision))

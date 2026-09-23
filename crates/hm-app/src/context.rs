@@ -1278,6 +1278,62 @@ mod tests {
         );
     }
 
+    /// C1-06 的回归守卫（WP-2B 核对「Settings 锁外写」：2A 已把设置写盘全部挪出 `Ctx` 锁）。
+    ///
+    /// 生产代码不许再直接调 `settings.set(` / `settings.flush(`——它们在调用处同步做文件与凭据 IO，
+    /// 而调用处几乎总在 `ctx.with` 里。一律走 `AppContext::write_settings` / `flush_settings` /
+    /// `write_settings_ordered` / `toggle_setting_flag`（锁内备作业、锁外写、回锁记账）。
+    /// 只扫生产部分（`#[cfg(test)] mod tests` 之前）；`settings.rs` 自己与纯测试文件不扫。
+    #[test]
+    fn settings_writes_never_bypass_the_out_of_lock_path() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let mut scanned = 0_usize;
+        let mut offenders = Vec::new();
+        for file in files {
+            let rel = file
+                .strip_prefix(&root)
+                .expect("相对路径")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == "settings.rs" || rel == "test_support.rs" || rel.ends_with("_tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).expect("读源码");
+            let prod = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&text);
+            scanned += 1;
+            for needle in [".settings.set(", ".settings.flush("] {
+                for (at, _) in prod.match_indices(needle) {
+                    let line_start = prod[..at].rfind('\n').map_or(0, |i| i + 1);
+                    if prod[line_start..at].trim_start().starts_with("//") {
+                        continue;
+                    }
+                    let line = prod[..at].matches('\n').count() + 1;
+                    offenders.push(format!("{rel}:{line} 直接调了 {needle}"));
+                }
+            }
+        }
+        assert!(scanned > 30, "扫描器失灵：只扫了 {scanned} 个文件");
+        assert!(
+            offenders.is_empty(),
+            "设置写盘绕开了锁外路径（C1-06：会在 Ctx 锁内做文件 / 凭据 IO）：{offenders:#?}"
+        );
+    }
+
     /// 存储挂在锁外：命令拿得到、且与 `Ctx` 锁无关。
     fn patch(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().expect("对象").clone()
