@@ -76,10 +76,6 @@ export function getMatchesCache(): MatchRecord[] {
   return st.matchesCache;
 }
 
-export function getMatchesSummary(): MatchSummary | null {
-  return st.matchesSummary;
-}
-
 /** 当前摘要对应的筛选键（卡组页对阵分布指纹用；R-15） */
 export function getMatchesSummaryKey(): string {
   return st.matchesSummaryKey;

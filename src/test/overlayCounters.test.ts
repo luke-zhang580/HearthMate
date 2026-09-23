@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { costBucketIndex, formatMmSs } from '../shared/format.js';
+import { formatMmSs } from '../shared/format.js';
 import { tribesForDisplay } from '../shared/bgTribes.js';
 import {
   counterHostNeedsRefit,
@@ -65,12 +65,10 @@ import {
   cthunBodyStats,
   nextJadeSize,
   boardKeywordMarks,
-  constructedHeroVitals,
   counterTurnSuffix,
   boardAtkHp,
   playOrderRight,
   manaCrystalLine,
-  remainingMana,
   weaponAtkDurability,
   POP_REL_MAX,
   GEN_PAGE,
@@ -158,12 +156,6 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(bgRound(2), 1);
   assert.equal(bgRound(3), 2);
   assert.equal(bgRound(0), 0);
-  assert.equal(costBucketIndex(0), 0);
-  assert.equal(costBucketIndex(1), 0);
-  assert.equal(costBucketIndex(2), 1);
-  assert.equal(costBucketIndex(6), 5);
-  assert.equal(costBucketIndex(7), 6);
-  assert.equal(costBucketIndex(12), 6);
   assert.equal(formatMmSs(0), '0:00');
   assert.equal(formatMmSs(65), '1:05');
   assert.equal(formatMmSs(-3), '0:00');
@@ -581,12 +573,7 @@ test('heroPower / menagerie auto 显隐', () => {
   assert.deepEqual(boardKeywordMarks({ taunt: true, silenced: true }), ['taunt', 'silence']);
 });
 
-test('构筑英雄剩余生命 / 本回合计数后缀', () => {
-  assert.deepEqual(constructedHeroVitals({ health: 30, damage: 4, armor: 2 }), {
-    hp: 26,
-    armor: 2,
-  });
-  assert.equal(constructedHeroVitals({ damage: 4, armor: 2 }), undefined);
+test('本回合计数后缀 / 场面攻血 / 法力与武器行', () => {
   assert.equal(counterTurnSuffix(8, 0), '8');
   assert.equal(counterTurnSuffix(8, 2), '8 (2)');
   assert.equal(boardAtkHp(2, 3), '2/3');
@@ -595,9 +582,6 @@ test('构筑英雄剩余生命 / 本回合计数后缀', () => {
   assert.equal(playOrderRight(2, ''), '#2');
   assert.equal(manaCrystalLine(3, 10), '3/10');
   assert.equal(manaCrystalLine(undefined, undefined), null);
-  assert.equal(remainingMana(10, 6), 4);
-  assert.equal(remainingMana(4, undefined), 4);
-  assert.equal(remainingMana(undefined, 2), undefined);
   assert.equal(weaponAtkDurability(3, 2, 1), '3/1');
   assert.equal(weaponAtkDurability(undefined, 2, 0), '2');
 });

@@ -1,4 +1,4 @@
-//! 战棋可用种族（`src/shared/bgTribes.ts`）。
+//! 战棋可用种族（生产唯一一份；`src/shared/bgTribes.ts` 只留渲染层部落条，TS 映射副本 2026-09-23 C2-15 删除）。
 //!
 //! 日志 `BACON_SUBSET_*` 与内存 `TAG_RACE` 整型的白名单映射。未命中白名单一律丢弃
 //! （fail-close），不把未知枚举当部落展示。
@@ -27,7 +27,7 @@ pub const BG_TRIBE_RACES: [&str; 11] = [
     "UNDEAD",
 ];
 
-/// 白名单里尚无 `TAG_RACE` 整型的部落（与 TS `BG_TRIBES_WITHOUT_RACE_INT` 同表）。
+/// 白名单里尚无 `TAG_RACE` 整型的部落（`src/test/bgTribes.test.ts` 读本表核对 reference-data 仍无其整型）。
 pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 1] = ["ABERRATION"];
 
 /// 战棋部落 Race 整型上限（= 当前会轮换的部落数）；IPC / 内存侧车防撑大。
@@ -36,7 +36,7 @@ pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
 /// HearthSim `TAG_RACE` → 战棋部落。只收录会进酒馆的种族。
 ///
 /// 手写值必须与 `@firestone-hs/reference-data` 的 `Race` 枚举逐值一致
-/// （TS 侧 `bgTribes.test` 有自动断言，B-17）。
+/// （`src/test/bgTribes.test.ts` 直接读本表与 `Race` 枚举逐值对拍，B-17）。
 pub const BG_TAG_RACE_INT: [(i64, &str); 10] = [
     (11, "UNDEAD"),
     (14, "MURLOC"),

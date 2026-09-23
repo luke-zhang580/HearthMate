@@ -59,10 +59,10 @@ export function setArtScheme(origin: string): void {
 }
 
 /** 允许的 render 尺寸；其余一律夹到 256，避免缓存键被任意数字撑爆 */
-const CARD_ART_SIZES = [256, 512] as const;
+type CardArtSize = 256 | 512;
 
 /** 允许的语言码（与 CardsDb.localeOf 同口径） */
-const CARD_ART_LOCALES = ['zhCN', 'enUS'] as const;
+type CardArtLocale = 'zhCN' | 'enUS';
 
 /** cardId 白名单：HearthstoneJSON id 只含大小写字母、数字与下划线 */
 const CARD_ID_RE = /^[A-Za-z0-9_]{1,64}$/;
@@ -75,11 +75,11 @@ function cardArtPremiumOf(premium: number | undefined): CardArtPremium {
   return premium === 1 || premium === 2 || premium === 3 ? premium : 0;
 }
 
-function cardArtLocaleOf(locale: string | undefined): (typeof CARD_ART_LOCALES)[number] {
+function cardArtLocaleOf(locale: string | undefined): CardArtLocale {
   return locale === 'enUS' ? 'enUS' : 'zhCN';
 }
 
-function cardArtSizeOf(size: number | undefined): (typeof CARD_ART_SIZES)[number] {
+function cardArtSizeOf(size: number | undefined): CardArtSize {
   return size === 512 ? 512 : 256;
 }
 
@@ -99,8 +99,8 @@ export interface NormalizedCardArt {
   cardId: string;
   kind: CardArtKind;
   premium: CardArtPremium;
-  locale: (typeof CARD_ART_LOCALES)[number];
-  size: (typeof CARD_ART_SIZES)[number];
+  locale: CardArtLocale;
+  size: CardArtSize;
 }
 
 export function normalizeCardArt(req: CardArtRequest): NormalizedCardArt | undefined {
@@ -124,42 +124,6 @@ export function normalizeCardArt(req: CardArtRequest): NormalizedCardArt | undef
 export function cardArtCacheKey(art: NormalizedCardArt): string {
   if (art.kind === 'tile') return `tile/${art.cardId}`;
   return `render/${art.locale}/${art.size}/${art.cardId}${cardArtPremiumSuffix(art.premium)}`;
-}
-
-/** 磁盘文件名：把键里的 `/` 压平，只保留白名单字符（键本身已受白名单约束） */
-export function cardArtFileName(key: string): string {
-  return `${key.replace(/\//g, '_')}.png`;
-}
-
-/** 反解协议 URL 的路径为请求；非法路径返回 undefined（协议处理器据此 400） */
-export function parseCardArtKey(pathname: string): NormalizedCardArt | undefined {
-  const parts = String(pathname ?? '')
-    .replace(/^\/+/, '')
-    .replace(/\.png$/i, '')
-    .split('/');
-  if (parts[0] === 'tile' && parts.length === 2) {
-    return normalizeCardArt({ cardId: parts[1]!, kind: 'tile' });
-  }
-  if (parts[0] === 'render' && parts.length === 4) {
-    const [, locale, sizeText, file] = parts as [string, string, string, string];
-    if (!CARD_ART_LOCALES.includes(locale as (typeof CARD_ART_LOCALES)[number])) return undefined;
-    const size = Number(sizeText);
-    if (!CARD_ART_SIZES.includes(size as (typeof CARD_ART_SIZES)[number])) return undefined;
-    for (const premium of [3, 2, 1] as const) {
-      const suffix = cardArtPremiumSuffix(premium);
-      if (file.endsWith(suffix)) {
-        return normalizeCardArt({
-          cardId: file.slice(0, -suffix.length),
-          kind: 'render',
-          premium,
-          locale,
-          size,
-        });
-      }
-    }
-    return normalizeCardArt({ cardId: file, kind: 'render', premium: 0, locale, size });
-  }
-  return undefined;
 }
 
 const HS_ART_TILE_BASE = 'https://art.hearthstonejson.com/v1/tiles/';

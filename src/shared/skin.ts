@@ -163,11 +163,6 @@ export interface UserSkinPreset {
   updatedAt: number;
 }
 
-export interface UserSkinPresetList {
-  schemaVersion: 1;
-  presets: UserSkinPreset[];
-}
-
 export interface UserSkinPresetSelection {
   preset: UserSkinPreset;
   json: string;
