@@ -41,6 +41,8 @@ pub enum SkinPresetError {
 
 type SkinResult<T> = Result<T, SkinPresetError>;
 const JSON_MAX_BYTES: usize = 64 * 1024;
+/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：「选底图」与「存预设」同一口径（E1-08）。
+pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,14 +150,38 @@ fn image_ext(path: &Path) -> Option<String> {
         .then_some(ext)
 }
 
-fn decode_file_url(url: &str) -> Option<PathBuf> {
+/// `C:/…` 形式的盘符前缀（设置层升级旧 `file://C:/…` 也用它）。
+#[must_use]
+pub fn has_windows_drive_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+}
+
+/// 本机 `file://` URL → 绝对路径（E1-08 的形状关）。**不碰文件系统。**
+///
+/// 收：`file:///C:/…`、Rust 版 C3-15 之前写出的 `file://C:/…`（少一个斜杠）、Unix 的
+/// `file:///abs/…`。拒：主机形式（`file://host/…`，UNC）、解码后以 `//` / `\\` 开头的
+/// （`file:////host`、`%2F%2F`、`\\?\` 设备路径——对它们调 `exists()` 就会发起 SMB，外泄 NTLM 哈希）、
+/// 非法百分号序列、`..` 路径段、本平台上不是绝对路径的。
+#[must_use]
+pub fn decode_file_url(url: &str) -> Option<PathBuf> {
     let raw = url.strip_prefix("file://")?;
+    let legacy;
+    let raw = if has_windows_drive_prefix(raw) {
+        legacy = format!("/{raw}");
+        legacy.as_str()
+    } else {
+        raw
+    };
+    if !raw.starts_with('/') {
+        return None;
+    }
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -164,17 +190,78 @@ fn decode_file_url(url: &str) -> Option<PathBuf> {
         }
     }
     let text = String::from_utf8(out).ok()?;
+    if text.contains('\0') || text.replace('\\', "/").starts_with("//") {
+        return None;
+    }
     // Windows 上 `file:///C:/…` 解出来是 `/C:/…`，得去掉前导斜杠；别的平台原样保留
-    // （影子绑定而非 `let mut`：否则非 Windows 目标上那个 `mut` 无人使用）。
-    #[cfg(windows)]
-    let text = {
-        let mut text = text;
-        if text.starts_with('/') && text.as_bytes().get(2) == Some(&b':') {
-            text.remove(0);
-        }
-        text
+    let text = if cfg!(windows) && has_windows_drive_prefix(&text[1..]) {
+        &text[1..]
+    } else {
+        text.as_str()
     };
-    Some(PathBuf::from(text))
+    let path = PathBuf::from(text);
+    let traversal = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    (path.is_absolute() && !traversal).then_some(path)
+}
+
+/// 路径逐段落在 `root` 之下（不碰文件系统；Windows 上不分大小写）。
+fn lexically_under(path: &Path, root: &Path) -> bool {
+    let same = |a: std::path::Component<'_>, b: std::path::Component<'_>| {
+        if cfg!(windows) {
+            a.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    let mut rest = path.components();
+    for rc in root.components() {
+        match rest.next() {
+            Some(pc) if same(pc, rc) => {}
+            _ => return false,
+        }
+    }
+    rest.next().is_some()
+}
+
+/// 渲染层给的底图 URL → 可以复制进预设槽的来源（E1-08）。
+///
+/// 旧实现把**任意** `file://` 路径复制进 asset 协议的放行根（`<userData>/skins`），绕过 EN-02 的
+/// scope 收口，也不查体积。现在只收 `skins/current/`（「选底图」复制进来的）或某个预设槽目录里的
+/// 图片：先按形状（[`decode_file_url`]）与字面前缀筛，过关的才 canonicalize 再比一次前缀
+/// （防符号链接跳出去），最后按 [`SKIN_IMAGE_MAX_BYTES`] 查体积。
+///
+/// `Ok(None)`：空串、非 `file:` 值（内置 `asset:` 底图）或文件已不存在——沿用旧行为，由调用方
+/// 决定清空还是保留原图。
+fn preset_image_source(user_data: &Path, image: &str) -> SkinResult<Option<PathBuf>> {
+    if !image.starts_with("file:") {
+        return Ok(None);
+    }
+    let path = decode_file_url(image).ok_or(SkinPresetError::InvalidImage)?;
+    let skins = root(user_data);
+    if !lexically_under(&path, &skins) {
+        return Err(SkinPresetError::InvalidImage);
+    }
+    let canon = match path.canonicalize() {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let skins = skins.canonicalize()?;
+    let dir = canon.parent().ok_or(SkinPresetError::InvalidImage)?;
+    let in_slot = dir.parent() == Some(skins.as_path())
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(valid_id);
+    if !in_slot {
+        return Err(SkinPresetError::InvalidImage);
+    }
+    let meta = std::fs::metadata(&canon)?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > SKIN_IMAGE_MAX_BYTES {
+        return Err(SkinPresetError::InvalidImage);
+    }
+    Ok(Some(canon))
 }
 
 pub fn file_url(path: &Path) -> String {
@@ -318,7 +405,11 @@ pub fn ensure_index(
     let old_image = decode_file_url(legacy_image);
     let current = root(user_data).join("current");
     let should_migrate = legacy_preset.starts_with("custom:")
-        || old_image.as_ref().is_some_and(|p| p.starts_with(&current));
+        || old_image
+            .as_ref()
+            .is_some_and(|p| lexically_under(p, &current));
+    // 迁移只复制 skins 树里的图（E1-08 同一道关）；设置里指到别处的旧值不复制、也不让迁移失败
+    let old_image = preset_image_source(user_data, legacy_image).ok().flatten();
     let mut created: Option<PathBuf> = None;
     let result = (|| {
         if should_migrate {
@@ -340,7 +431,7 @@ pub fn ensure_index(
                 .filter(|s| !s.trim().is_empty())
                 .map_or_else(|| id.clone(), str::to_string);
             let mut image_url = String::new();
-            if let Some(source) = old_image.filter(|p| p.exists()) {
+            if let Some(source) = old_image {
                 if let Some(ext) = image_ext(&source) {
                     let dest = dir.join(format!("background.{ext}"));
                     std::fs::copy(source, &dest)?;
@@ -420,13 +511,15 @@ pub fn save(
             .as_deref()
             .and_then(|b| std::str::from_utf8(b).ok()),
     );
-    let source = decode_file_url(image).filter(|p| p.exists());
+    // E1-08：来源只收 skins/current 或预设槽里的图，形状 / 前缀 / 体积不对直接拒（此时还没建槽）
+    let source = preset_image_source(user_data, image)?;
+    let old_canonical = old_image.as_ref().and_then(|p| p.canonicalize().ok());
     let mut copied: Option<PathBuf> = None;
     let result = (|| {
         std::fs::create_dir_all(&dir)?;
         let mut final_image = old_image.clone();
         if let Some(source) = source {
-            if old_image.as_ref() != Some(&source) {
+            if old_canonical.as_ref() != Some(&source) {
                 let ext = image_ext(&source).ok_or(SkinPresetError::InvalidImage)?;
                 let dest = dir.join(format!("background-{now:x}.{ext}"));
                 std::fs::copy(source, &dest)?;
@@ -605,7 +698,9 @@ mod tests {
         // CR-42：槽里残留多张图（上次保存中途崩溃）时，取 skin.json 记录的那张，而不是目录里第一张
         let user = temp("read-recorded");
         ensure_index(&user, "slate", "{}", "", 1).expect("index");
-        let src = user.join("pick.png");
+        // 来源须在 skins/current 或预设槽里（E1-08）：与「选底图」先复制进 current 的真实流程一致
+        std::fs::create_dir_all(user.join("skins/current")).expect("current");
+        let src = user.join("skins/current/pick.png");
         std::fs::write(&src, b"png").expect("源图");
         let saved = save(
             &user,
@@ -631,6 +726,95 @@ mod tests {
             "{}",
             fallback.image
         );
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    fn url(path: &std::path::Path) -> String {
+        file_url(path)
+    }
+
+    /// E1-08：来源不在 skins/current 或预设槽里的图一律拒绝（旧实现把任意位置的图复制进
+    /// asset 协议放行根，绕过 EN-02 的 scope 收口），且不留下半成品槽。
+    #[test]
+    fn save_rejects_images_outside_the_skins_tree() {
+        let user = temp("outside");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        let outside = user.join("Pictures");
+        std::fs::create_dir_all(&outside).expect("dir");
+        let src = outside.join("a.png");
+        std::fs::write(&src, b"png").expect("源图");
+        let err = save(&user, None, "One", "{}", &url(&src), 2).expect_err("必须拒绝");
+        assert!(matches!(err, super::SkinPresetError::InvalidImage), "{err}");
+        assert!(load_index(&user).expect("index").presets.is_empty());
+        // 槽外的 skins 根目录文件（index.json 同级）也不行
+        let root_img = user.join("skins/loose.png");
+        std::fs::write(&root_img, b"png").expect("源图");
+        assert!(save(&user, None, "One", "{}", &url(&root_img), 3).is_err());
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// E1-08：UNC / 设备路径 / 相对路径 / `..` 在碰文件系统之前就拒（`exists()` 会对 UNC 发起 SMB，
+    /// 外泄 NTLM 哈希）。
+    #[test]
+    fn save_rejects_unc_relative_and_traversal_forms() {
+        let user = temp("unc");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        for bad in [
+            "file:////attacker/share/x.png".to_string(),
+            "file://attacker/share/x.png".to_string(),
+            "file:///%2F%2Fattacker/share/x.png".to_string(),
+            "file:///%5C%5C%3F%5CC:/x.png".to_string(),
+            format!("{}/../../x.png", url(&user.join("skins/current"))),
+        ] {
+            assert!(
+                save(&user, None, "One", "{}", &bad, 2).is_err(),
+                "应拒绝：{bad}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// E1-08：复制前按 8 MB 上限校验（与 skin-pick-image 同口径），几 GB 的图不再能写满磁盘。
+    #[test]
+    fn save_rejects_oversized_images() {
+        let user = temp("big");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        std::fs::create_dir_all(user.join("skins/current")).expect("current");
+        let src = user.join("skins/current/huge.png");
+        let f = std::fs::File::create(&src).expect("源图");
+        f.set_len(super::SKIN_IMAGE_MAX_BYTES + 1).expect("撑大");
+        assert!(save(&user, None, "One", "{}", &url(&src), 2).is_err());
+        // 恰好 8 MB 可以
+        f.set_len(super::SKIN_IMAGE_MAX_BYTES).expect("收回");
+        let ok = save(&user, None, "One", "{}", &url(&src), 3).expect("8 MB 以内");
+        assert!(ok.image.contains("background-3.png"), "{}", ok.image);
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// E1-08：兼容面——内置 `asset:` 底图、已不存在的文件都按旧行为处理（保留槽里原图，不报错）；
+    /// 另一个预设槽里的图可以拿来存（切预设后再另存）。
+    #[test]
+    fn save_keeps_legacy_behavior_for_assets_missing_files_and_slot_images() {
+        let user = temp("compat");
+        ensure_index(&user, "slate", "{}", "", 1).expect("index");
+        std::fs::create_dir_all(user.join("skins/current")).expect("current");
+        let pick = user.join("skins/current/pick.png");
+        std::fs::write(&pick, b"png").expect("源图");
+        let first = save(&user, None, "One", "{}", &url(&pick), 2).expect("save");
+        assert!(first.image.contains("background-2.png"));
+        let id = first.preset.id.clone();
+        let again = save(&user, Some(&id), "One", "{}", "asset:wood.png", 3).expect("asset");
+        assert_eq!(again.image, first.image, "asset: 不复制，保留原图");
+        let gone = url(&user.join("skins/current/gone.png"));
+        let kept = save(&user, Some(&id), "One", "{}", &gone, 4).expect("missing");
+        assert_eq!(kept.image, first.image, "文件已不存在：保留原图");
+        // 同一张图原样回传（选中预设后再保存）：不重复复制
+        let same = save(&user, Some(&id), "One", "{}", &first.image, 5).expect("same");
+        assert_eq!(same.image, first.image);
+        // 另一个槽的图 → 复制进新槽
+        let other = save(&user, None, "Two", "{}", &first.image, 6).expect("slot image");
+        assert_ne!(other.preset.id, id);
+        assert!(other.image.contains(&other.preset.id), "{}", other.image);
         let _ = std::fs::remove_dir_all(user);
     }
 

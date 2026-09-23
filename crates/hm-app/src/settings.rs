@@ -460,12 +460,22 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
         return Some(Value::from(trimmed));
     }
     let rest = trimmed.strip_prefix("file://")?;
-    let decoded = percent_decode(trimmed)?;
-    // 路径穿越与 UNC（file://host/share）一律拒绝
-    if decoded.contains("..") || !rest.starts_with('/') {
+    // C3-15 / R2：Rust 版旧 `file_url` 在 Windows 上写出 `file://C:/…`（少一个斜杠，盘符被当主机名），
+    // 读回时升级成 `file:///C:/…`；否则会被下面的 UNC 判定丢掉，重启后底图消失
+    let upgraded = crate::skin_presets::has_windows_drive_prefix(rest)
+        .then(|| format!("file:///{rest}"));
+    let url = upgraded.as_deref().unwrap_or(trimmed);
+    let rest = &url["file://".len()..];
+    let decoded = percent_decode(url)?;
+    // 路径穿越与 UNC（file://host/share、file:////host、%2F%2Fhost）一律拒绝
+    let path_part = &decoded["file://".len()..];
+    if decoded.contains("..")
+        || !rest.starts_with('/')
+        || path_part.replace('\\', "/").starts_with("//")
+    {
         return None;
     }
-    decoded.contains("/skins/").then(|| Value::from(trimmed))
+    decoded.contains("/skins/").then(|| Value::from(url))
 }
 
 /// `decodeURIComponent` 的等价（非法 `%` 序列返回 `None`，与 TS 的 throw 对应）。
@@ -1774,6 +1784,22 @@ mod tests {
             json!("file:///c:/u/skins/current/a.png")
         );
         assert!(patch(json!({"skinBgImage":"file:///c:/skins/../..%2fetc/x.png"})).is_empty());
+        // C3-15 / R2：Rust 版此前「选底图」在 Windows 上写出的 `file://C:/…`（盘符被当主机名）
+        // 读回时升级成 `file:///C:/…`，不再因「不以 / 开头」被当 UNC 丢掉（重启后底图消失）
+        assert_eq!(
+            patch(json!({"skinBgImage":"file://C:/u/skins/current/a.png"}))["skinBgImage"],
+            json!("file:///C:/u/skins/current/a.png")
+        );
+        let stored = sanitize_stored_settings(&json!({
+            "skinBgImage": "file://C:/Users/%E8%93%9D/skins/current/bg-1.png"
+        }));
+        assert_eq!(
+            stored["skinBgImage"],
+            json!("file:///C:/Users/%E8%93%9D/skins/current/bg-1.png")
+        );
+        // 真正的 UNC 仍拒
+        assert!(patch(json!({"skinBgImage":"file://host/skins/current/a.png"})).is_empty());
+        assert!(patch(json!({"skinBgImage":"file:////host/skins/current/a.png"})).is_empty());
         assert_eq!(
             patch(json!({"skinAdvancedJson":"  "}))["skinAdvancedJson"],
             json!("{}")

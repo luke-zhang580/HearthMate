@@ -270,7 +270,8 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
     {
         return reply::write();
     }
-    let url = file_url(&dest);
+    // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
+    let url = crate::skin_presets::file_url(&dest);
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
     patch.insert("skinBgMode".to_string(), Value::from("image"));
@@ -287,36 +288,12 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
 
 /// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
 const SKIN_IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）。
-const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：与存预设同一个常量（E1-08）。
+use crate::skin_presets::SKIN_IMAGE_MAX_BYTES;
 
 fn skin_image_ext(path: &std::path::Path) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     SKIN_IMAGE_EXTS.contains(&ext.as_str()).then_some(ext)
-}
-
-/// 本地路径 → `file://` URL（逐段百分号编码；盘符冒号还原）。
-fn file_url(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("file://");
-    for (i, seg) in text.split('/').enumerate() {
-        if i > 0 {
-            out.push('/');
-        }
-        for ch in seg.chars() {
-            if ch.is_ascii_alphanumeric() || "-_.~!*'()".contains(ch) {
-                out.push(ch);
-            } else if ch == ':' && i == 0 {
-                out.push(':');
-            } else {
-                let mut buf = [0u8; 4];
-                for b in ch.encode_utf8(&mut buf).as_bytes() {
-                    out.push_str(&format!("%{b:02X}"));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// 回收 `skins/current` 下除 `keep` 外的全部文件（A03）。
@@ -718,6 +695,15 @@ fn skin_preset_delete_blocking(
 #[cfg(test)]
 mod tests {
     use super::is_skin_import_name;
+
+    /// C3-15：`file://` 只有一份实现（`skin_presets::file_url`，带 Windows 盘符的第三个斜杠）。
+    /// 旧的 shell.rs 私有副本少那个斜杠，写出 `file://C:/…`，读设置时被当 UNC 丢掉。
+    #[test]
+    fn skin_image_urls_come_from_the_single_file_url() {
+        let src = include_str!("shell.rs");
+        assert!(!src.contains("fn file_url("), "shell.rs 不得再有私有 file_url");
+        assert!(src.contains("crate::skin_presets::file_url(&dest)"));
+    }
     use std::path::Path;
 
     /// TD-12：皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
