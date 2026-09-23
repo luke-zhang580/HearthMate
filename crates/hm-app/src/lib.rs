@@ -194,6 +194,9 @@ pub fn run() {
                         invoke.message.webview_ref().label(),
                     );
                 }
+                // A2-09：这里在主线程上按 invoke 到达顺序执行——设置类命令在此领到达序，
+                // 命令体（阻塞线程池里、起跑顺序不定）凭指纹认领，同键的旧值不会后落盘
+                ipc::core::note_settings_invoke(&invoke.message);
                 dispatch(invoke)
             }
         })
