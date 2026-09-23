@@ -14,7 +14,7 @@
 //! | TS | 这里 |
 //! | --- | --- |
 //! | `desiredPollMs()` | [`LogWatcher::poll_interval_ms`]：8 s 内有增长 → 400；进程不在 → 1800；任一 tail 正在读失败 → 400 |
-//! | `latestSessionDir()` | [`find_newest_session_dir`]：`Hearthstone_*` 前缀 + **字典序**最大（名字里就是时间戳，mtime 会被杀软改掉） |
+//! | `latestSessionDir()` | [`find_newest_session_dir`]：只收完整时间戳命名，按目录**创建时间**取最新、名字作平局裁决（B1-10；mtime 会被杀软改掉） |
 //! | `initSession(dir)` | `LogWatcher::init_session`：新建四个 tail、作废在途追赶、`resetSession(dir)`、四个 slot 置 pending |
 //! | `runInitialCatchup()` | `LogWatcher::run_catchup`：**顺序**decks（只读不发）→ loading → arena → power |
 //! | `catchupPowerLog()` | `LogWatcher::catchup_power`：scan `CREATE_GAME`（取窗口内**最早**一局）→ 回退 `GameEntity` → 都没有就跳到文件尾 |
@@ -72,29 +72,79 @@ const DECKS: usize = 2;
 const ARENA: usize = 3;
 const TAIL_NAMES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
 
+/// `Logs` 下的一个候选目录：名字 + 目录创建时间（epoch ms；平台 / 文件系统给不出时 `None`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDirEntry {
+    pub name: String,
+    pub created_ms: Option<i64>,
+}
+
+/// 是不是炉石的会话目录：完整时间戳 `Hearthstone_YYYY_MM_DD_HH_MM_SS`（B1-10）。
+///
+/// 只看前缀时，残留的 `Hearthstone_backup` 之类按字典序恒胜，实时追踪整场失效。
+#[must_use]
+pub fn is_session_dir_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(SESSION_PREFIX) else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    // YYYY_MM_DD_HH_MM_SS = 4 + 5×3 = 19 字节
+    b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| {
+            if i >= 4 && (i - 4) % 3 == 0 {
+                *c == b'_'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
 /// 从 `Logs` 目录里挑最新的会话目录（纯函数，便于单测）。
 ///
-/// 按**目录名**排序而不是 mtime：名字里就是时间戳，字典序即时间序，
-/// 而 mtime 会被杀毒软件 / 备份工具改掉。
+/// 只收完整时间戳命名的目录（B1-10）；候选都有创建时间时按**创建时间**取最新、名字只作平局
+/// 裁决（HDT 用 CreationTime）：目录名是本地墙钟，秋季夏令时回拨 / 向西改时区后新会话的名字
+/// 反而更小，按字典序会整场盯着旧目录。拿不到创建时间时退回字典序。不看 mtime：
+/// 杀毒 / 备份软件会改它。
 #[must_use]
-pub fn newest_session_dir(entries: &[String]) -> Option<String> {
-    entries
+pub fn newest_session_dir(entries: &[SessionDirEntry]) -> Option<String> {
+    let sessions: Vec<&SessionDirEntry> = entries
         .iter()
-        .filter(|n| n.starts_with(SESSION_PREFIX))
-        .max()
-        .cloned()
+        .filter(|e| is_session_dir_name(&e.name))
+        .collect();
+    let by_created = sessions.iter().all(|e| e.created_ms.is_some());
+    sessions
+        .into_iter()
+        .max_by(|a, b| {
+            let key = |e: &SessionDirEntry| {
+                if by_created {
+                    e.created_ms.unwrap_or(i64::MIN)
+                } else {
+                    0
+                }
+            };
+            key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+        })
+        .map(|e| e.name.clone())
 }
 
 /// 读目录并挑最新会话目录。读不到返回 `None`（不 panic）。
 #[must_use]
 pub fn find_newest_session_dir(logs_dir: &Path) -> Option<PathBuf> {
-    let names: Vec<String> = std::fs::read_dir(logs_dir)
+    let entries: Vec<SessionDirEntry> = std::fs::read_dir(logs_dir)
         .ok()?
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .map(|e| SessionDirEntry {
+            name: e.file_name().to_string_lossy().into_owned(),
+            created_ms: e
+                .metadata()
+                .ok()
+                .and_then(|m| m.created().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_millis()).ok()),
+        })
         .collect();
-    newest_session_dir(&names).map(|n| logs_dir.join(n))
+    newest_session_dir(&entries).map(|n| logs_dir.join(n))
 }
 
 /// 文件是否被截断（TS `logWatcher` 的同名判定）：当前长度 < 已读偏移。
@@ -1362,20 +1412,79 @@ mod tests {
     };
     use std::io::Write as _;
 
+    fn dir(name: &str, created_ms: Option<i64>) -> super::SessionDirEntry {
+        super::SessionDirEntry {
+            name: name.to_string(),
+            created_ms,
+        }
+    }
+
     #[test]
     fn session_dir_picks_the_latest_timestamp() {
         let dirs = vec![
-            "Hearthstone_2026_09_18_10_00_00".to_string(),
-            "Hearthstone_2026_09_19_08_30_00".to_string(),
-            "Hearthstone_2026_09_19_08_29_59".to_string(),
-            "NotASession".to_string(),
+            dir("Hearthstone_2026_09_18_10_00_00", None),
+            dir("Hearthstone_2026_09_19_08_30_00", None),
+            dir("Hearthstone_2026_09_19_08_29_59", None),
+            dir("NotASession", None),
         ];
         assert_eq!(
             newest_session_dir(&dirs).as_deref(),
             Some("Hearthstone_2026_09_19_08_30_00")
         );
-        assert!(newest_session_dir(&["Other".to_string()]).is_none());
+        assert!(newest_session_dir(&[dir("Other", None)]).is_none());
         assert!(newest_session_dir(&[]).is_none());
+    }
+
+    /// B1-10 ①：只收完整时间戳；残留的 `Hearthstone_backup` 不得按字典序恒胜。
+    #[test]
+    fn session_dir_ignores_non_timestamp_names() {
+        let dirs = vec![
+            dir("Hearthstone_backup", None),
+            dir("Hearthstone_2026_09_19_08_30_00_old", None),
+            dir("Hearthstone_2026_9_19_08_30_00", None),
+            dir("Hearthstone_2026_09_19_08_30_00", None),
+        ];
+        assert_eq!(
+            newest_session_dir(&dirs).as_deref(),
+            Some("Hearthstone_2026_09_19_08_30_00")
+        );
+        assert!(super::is_session_dir_name(
+            "Hearthstone_2026_11_01_01_10_00"
+        ));
+        assert!(!super::is_session_dir_name(
+            "Hearthstone_2026_11_01_01_10_0x"
+        ));
+    }
+
+    /// B1-10 ②：秋季回拨后 01:10 重开的新会话名字比 01:45 那个小，按创建时间取最新。
+    #[test]
+    fn session_dir_prefers_creation_time_over_name() {
+        let dirs = vec![
+            dir("Hearthstone_2026_11_01_01_45_00", Some(1_000)),
+            dir("Hearthstone_2026_11_01_01_10_00", Some(2_000)),
+        ];
+        assert_eq!(
+            newest_session_dir(&dirs).as_deref(),
+            Some("Hearthstone_2026_11_01_01_10_00")
+        );
+        // 创建时间相同：名字裁决
+        let tie = vec![
+            dir("Hearthstone_2026_11_01_01_45_00", Some(1_000)),
+            dir("Hearthstone_2026_11_01_01_10_00", Some(1_000)),
+        ];
+        assert_eq!(
+            newest_session_dir(&tie).as_deref(),
+            Some("Hearthstone_2026_11_01_01_45_00")
+        );
+        // 有候选拿不到创建时间：整体退回字典序
+        let partial = vec![
+            dir("Hearthstone_2026_11_01_01_45_00", None),
+            dir("Hearthstone_2026_11_01_01_10_00", Some(2_000)),
+        ];
+        assert_eq!(
+            newest_session_dir(&partial).as_deref(),
+            Some("Hearthstone_2026_11_01_01_45_00")
+        );
     }
 
     /// CR-58：增量 tail 的超长行按 **UTF-8 字节**判（TS `Tail.read` → `lineExceedsBytes`，
