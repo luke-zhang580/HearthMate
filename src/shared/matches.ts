@@ -1,5 +1,12 @@
-/** 战绩列表/明细的纯函数（主进程 matchRecord/stats 与渲染层 appMatches 共用）。 */
-import type { RankMedal } from './types.js';
+/**
+ * 战绩列表 / 明细的纯函数（渲染层 appMatches 用）。
+ *
+ * 口径单源（C1-11）：胜率 / W-L / 时长桶 / 月份键 / 对手名筛选的口径源是 Rust
+ * `hm_data::matches::record`（服务端全量摘要 get-match-summary 按它算）。渲染层要对本地已加载的
+ * 记录现算（离线筛选、摘要回来之前的回退），所以保留复刻，但与 Rust 由生成的对拍向量逐条锁住
+ * （src/shared/contract/vectors.ts ↔ src/test/contractVectors.test.ts）。
+ */
+import type { RankMedal } from './contract/index.js';
 
 /** 对手名筛选：大小写不敏感子串；Foo 能打上 Foo#1234 */
 export function matchOppNameHits(oppName: string | undefined, query: string): boolean {
@@ -96,7 +103,7 @@ export const MATCH_PAGE_SIZE = 200;
 /** 渲染层「加载更早」每次放宽的本地显示上限 */
 export const MATCH_DISPLAY_STEP = 200;
 
-/** ts → YYYY-MM（本地时区）。主进程 matchRecord 与渲染层战绩筛选单源 */
+/** ts → YYYY-MM（本地时区）。口径源 Rust `match_month_key`（C1-11 对拍） */
 export function matchMonthKey(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -142,7 +149,7 @@ export function matchUiRecordKey(record: {
   return record.recordKey ?? (record.sourceKey ? `source:${record.sourceKey}` : `ts:${record.ts}`);
 }
 
-/** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟（主进程 matchRecord/stats 与渲染层 filters/charts 单源） */
+/** 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟（口径源 Rust `match_duration_bucket`，C1-11 对拍） */
 export function matchDurationBucket(sec: number): 'short' | 'mid' | 'long' {
   if (sec < 300) return 'short';
   if (sec <= 900) return 'mid';

@@ -3,7 +3,7 @@
  */
 import type { CardRowOpts } from '../shared/cardRow.js';
 import { invalidateFps } from '../../../shared/overlay.js';
-import type { OverlayPixelPos } from '../../../shared/types.js';
+import type { OverlayPixelPos } from '../../../shared/contract/index.js';
 
 export interface OverlayConstructedHost {
   soloPanel: string | null;

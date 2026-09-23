@@ -13,7 +13,7 @@
 //!
 //! # 卡组码 → 牌表指纹
 //!
-//! `summary().byDeckList` 与 `deckStats()` 要把「同一副牌的多个卡组码」并到一起，
+//! `deckStats()` 要把「同一副牌的多个卡组码」并到一起（摘要里的 `byDeckList` 随 IR-G1c-11 删除），
 //! 这需要 `deckListFingerprint`（TS `archive/electron-ts:src/main/deckstring.ts`）。本包声明 [`DeckFingerprint`]
 //! 这个注入点：生产（`hm-app` 的 `Stores::open`）注入 [`CoreDeckFingerprint`]，
 //! 即转调 `hm_core::deckstring::deck_list_fingerprint`；`MatchStoreOptions::fingerprint`
@@ -52,7 +52,7 @@ pub trait DeckFingerprint: std::fmt::Debug + Send + Sync {
 /// 缺省实现：一律解不出（`MatchStoreOptions::fingerprint` 未注入时的回退）。
 ///
 /// 效果等同于 TS 里 `deckListFingerprint` 对非法码返回 `undefined` 的分支：
-/// `byDeckList` / `deckListKeys` 退化为按卡组码原文聚合。
+/// `deckStats` 退化为按卡组码原文聚合。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoDeckFingerprint;
 
@@ -65,7 +65,7 @@ impl DeckFingerprint for NoDeckFingerprint {
 /// 生产实现：转调 [`hm_core::deckstring::deck_list_fingerprint`]（TS `deckListFingerprint`）。
 ///
 /// 同一牌表的不同卡组码（卡序不同、带不带分享头、备牌区尾字节差异）得到同一指纹，
-/// `byDeckList` / `deckStats` 才会并成一桶（CR-24）。
+/// `deckStats` 才会并成一桶（CR-24）。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CoreDeckFingerprint;
 

@@ -30,7 +30,6 @@ export const UI_MODE_SHOW_KEYS = [
   'showEffects',
   'showPlayOrder',
   'showBgPanel',
-  'showBgSim',
   'showDiscover',
   'showSession',
 ] as const;

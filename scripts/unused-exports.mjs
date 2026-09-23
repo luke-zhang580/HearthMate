@@ -40,7 +40,7 @@ export const SKIP_DIRS = ['src/shared/generated'];
 
 /**
  * 扫描面。`.d.ts` 也要进来（C2-15）：渲染层的全局声明 `src/renderer/src/types.d.ts` 用
- * `import('../../shared/types').X` 引用契约类型，跳过它会把 57 个真在用的类型报成「零 import」，
+ * `import('../../shared/contract/index.js').X` 引用契约类型（D-1 前是 `shared/types`），跳过它会把真在用的类型报成「零 import」，
  * 噪声盖住真死。`.d.ts` 只作消费方，不产出导出（它的声明是全局的，没有 import 方）。
  */
 const walk = (dir, acc = []) => {

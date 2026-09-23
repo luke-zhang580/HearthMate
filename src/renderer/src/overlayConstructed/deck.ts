@@ -93,6 +93,8 @@ type DeckStructureMustCover = {
     matchStartedAt: GameVM['matchStartedAt'];
     unsupportedMode: GameVM['unsupportedMode'];
     pendingOverflow: boolean;
+    /** L9 / C2-09：打出序列截断的告警行显隐是结构性的 */
+    playTimelineTruncated: boolean;
     /** L-23：本地玩家未解析的告警行显隐是结构性的 */
     localUnresolved: boolean;
     /** B1-13：日志摄入异常（`hs.logIngestError`）的告警行显隐同理 */
@@ -197,6 +199,7 @@ function deckStructureSlice(): unknown {
       matchStartedAt: s.game.matchStartedAt,
       unsupportedMode: s.game.unsupportedMode,
       pendingOverflow: !!s.game.pendingOverflow,
+      playTimelineTruncated: !!s.game.playTimelineTruncated,
       localUnresolved: !!s.game.localUnresolved,
       logIngest: !!s.hs?.logIngestError,
     },
@@ -433,6 +436,10 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): 
   if (game.localUnresolved) alerts.push({ state: 'err', text: t('overlay.localUnresolved') });
   if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
     alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
+  }
+  // L9 / C2-09：本局打出序列超长被截断——依赖「最早打出」的生成池条件不再可全信
+  if (game.inGame && game.playTimelineTruncated) {
+    alerts.push({ state: 'unknown', text: t('overlay.playTimelineTruncated') });
   }
   // B1-13：日志读取降级 / 行格式漂移（无法识别行、对局中有行无事件）→ 记牌可能不准；
   // 明细在主窗状态页「日志摄入」一行（UI 规范「日志丢事件」：状态页 + 悬浮层告警行）

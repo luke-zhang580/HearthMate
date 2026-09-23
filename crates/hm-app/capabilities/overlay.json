@@ -14,7 +14,6 @@
     "allow-overlay-set-ignore",
     "allow-get-card-details",
     "allow-toggle-secret",
-    "allow-simulate-bg-battle",
     "allow-focus-main",
     "allow-overlay-hint-shown",
     "allow-overlay-notify",

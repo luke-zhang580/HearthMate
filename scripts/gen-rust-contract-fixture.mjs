@@ -7,7 +7,7 @@
  *   TS 主进程归档到 archive/electron-ts 后，设置默认值由 Rust `crates/hm-app/src/settings.rs`
  *   的 `AppSettings::default()` 独占，改动它时按 `cargo test -p hm-app settings` 的结果手工同步
  *   这一段，或直接用 `crates/hm-app/tests/fixtures/ts-default-settings.json` 替换）；
- * - `counters` 由 `src/shared/types.ts` 的 `CountersVM` 逐字段铺满；
+ * - `counters` 由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM` 逐字段铺满（D-1）；
  * - 其余各 VM 手写成「每个可选字段都有值」的饱和样本。
  *
  * Rust 侧 `cargo test -p hm-core --test contract_roundtrip` 反序列化后再序列化，
@@ -37,21 +37,29 @@ function existingSettings() {
   process.exit(1);
 }
 
-/** 从 src/shared/types.ts 里把 CountersVM 的字段铺满（198 项）。 */
+/**
+ * 从生成物 src/shared/contract/constructed.ts 里把 CountersVM 的字段铺满（D-1 起契约由 Rust 生成；
+ * ts-rs 的对象形状是 `{ a: T, b?: U, }`，字段注释是块注释）。
+ */
 function saturatedCounters() {
-  const src = readFileSync(path.join(projectRoot, 'src/shared/types.ts'), 'utf8').split('\n');
-  const start = src.findIndex((l) => l.startsWith('export interface CountersVM'));
-  const end = src.indexOf('}', start + 1);
+  const text = readFileSync(
+    path.join(projectRoot, 'src/shared/contract/constructed.ts'),
+    'utf8',
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+  const head = 'export type CountersVM = {';
+  const start = text.indexOf(head);
+  if (start < 0) throw new Error('生成物里找不到 CountersVM');
+  const body = text.slice(start + head.length, text.indexOf('};', start));
   const out = {};
   let n = 1;
-  for (const line of src.slice(start + 1, end)) {
-    const m = /^\s*(\w+)\??:\s*(.+?);$/.exec(line);
+  for (const raw of body.split(',')) {
+    const m = /^\s*(\w+)\??:\s*(.+?)\s*$/.exec(raw);
     if (!m) continue;
     const [, name, type] = m;
     if (type === 'number') out[name] = n++;
     else if (type === 'boolean') out[name] = n++ % 2 === 0;
-    else if (type === 'string[]') out[name] = ['MURLOC', 'BEAST'];
-    else if (type === '{ school: string; count: number }[]')
+    else if (type === 'Array<string>') out[name] = ['MURLOC', 'BEAST'];
+    else if (type === 'Array<SpellSchoolCountVM>')
       out[name] = [
         { school: 'FIRE', count: 2 },
         { school: 'FROST', count: 1 },
@@ -72,20 +80,6 @@ const cardLite = (cardId, name, cost) => ({
   mechanics: ['TAUNT', 'DEATHRATTLE'],
   pos: 2,
 });
-
-const bgTraits = {
-  taunt: true,
-  divineShield: true,
-  poisonous: false,
-  venomous: true,
-  windfury: false,
-  reborn: true,
-  techLevel: 4,
-  cleave: true,
-  megaWindfury: false,
-  enchantScriptNums: [1, 2],
-  enchantScriptNums2: [3, 4],
-};
 
 const state = {
   seq: 17,
@@ -225,7 +219,6 @@ const state = {
     name: '奥秘法',
     source: 'auto',
     code: 'AAECAf0E',
-    heroDbf: 637,
     totalRemaining: 26,
     handSize: 4,
     cards: [
@@ -244,7 +237,6 @@ const state = {
     unknownCount: 1,
     sideboards: [
       {
-        ownerDbfId: 90749,
         ownerCardId: 'ETC_080',
         ownerName: '乐队经理',
         cards: [
@@ -406,7 +398,6 @@ const state = {
   board: {
     mine: [
       {
-        entityId: 41,
         cardId: 'CS2_029',
         name: '火球术',
         cost: 4,
@@ -428,7 +419,7 @@ const state = {
         titanUsed: 2,
       },
     ],
-    opp: [{ entityId: 55, cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 }],
+    opp: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 }],
   },
   counters: saturatedCounters(),
   effects: {
@@ -450,7 +441,6 @@ const state = {
     opp: [{ cardId: 'CS2_113', name: '任务', cost: 1, kind: 'quest' }],
   },
   discover: {
-    sourceCardId: 'EX1_050',
     sourceName: '发现源',
     cards: [{ cardId: 'CS2_029', name: '火球术', cost: 4, inArenaPool: true, wr: 55.5, wrN: 900 }],
   },
@@ -473,7 +463,6 @@ const state = {
         name: '英雄',
         health: 30,
         armor: 5,
-        effectiveHealth: 35,
         techLevel: 4,
         place: 2,
         isMine: true,
@@ -481,35 +470,28 @@ const state = {
         isLastCombatOpponent: true,
         lastBoard: [
           {
-            ...bgTraits,
             cardId: 'BG_CS2_029',
             name: '随从',
             cost: 3,
             atk: 5,
             health: 6,
-            enchantCardIds: ['ENCH_1', 'ENCH_2'],
           },
         ],
-        playerName: 'Foo',
         boards: [
           {
             turn: 5,
             cards: [
               {
-                ...bgTraits,
                 cardId: 'BG_CS2_029',
                 name: '随从',
                 cost: 3,
                 atk: 5,
                 health: 6,
-                enchantCardIds: ['ENCH_1'],
               },
             ],
           },
         ],
         trinkets: [{ cardId: 'TRK_1', name: '饰品' }],
-        heroPowerCardId: 'HP_1',
-        questRewards: ['QR_1'],
         tierUps: [{ tier: 3, turn: 6 }],
         avgPlace: 4.25,
         top4Pct: 52.5,
@@ -521,30 +503,22 @@ const state = {
       turn: 6,
       cards: [
         {
-          ...bgTraits,
           cardId: 'BG_CS2_029',
           name: '随从',
           cost: 3,
           atk: 5,
           health: 6,
-          enchantCardIds: ['ENCH_1'],
         },
       ],
     },
     duoBoards: {
       myTeammate: {
-        playerId: 2,
         heroCardId: 'H1',
         heroName: '队友',
         board: { turn: 6, cards: [] },
       },
-      oppTeammate: { playerId: 3, board: { turn: 6, cards: [] } },
+      oppTeammate: { board: { turn: 6, cards: [] } },
     },
-    simUnsupportedReason: 'duo',
-    simUnsupportedTrinkets: [{ cardId: 'TRK_2', name: '未实现饰品' }],
-    simUnknownInputs: ['myTier', 'oppGlobalInfo'],
-    simContext: { currentTurn: 9, numberOfPlayersAlive: 5, partial: true },
-    simTiers: { mine: 4, opp: 5 },
     anomaly: { cardId: 'ANOM_1', name: '异常' },
     myTrinkets: [{ cardId: 'TRK_1', name: '饰品' }],
     seenRaces: ['MURLOC'],

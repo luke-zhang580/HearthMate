@@ -1,115 +1,115 @@
 /**
- * 渲染层全局类型：与主进程共享的 VM 形状直接来自 src/shared/types.ts（import() 类型别名，
- * 不再手工镜像）；本文件只保留渲染层独有的声明（ArenaPickVM/ArenaRunVM、宿主桥 API）。
+ * 渲染层全局类型——**手写 / 生成的分界**（D-1）：
+ *
+ * - 与宿主共享的形状一律来自生成物 `src/shared/contract/`（Rust `hm_core::types` 经 ts-rs 生成，
+ *   `HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract` 重新生成），这里只写 `import()` 类型别名，
+ *   不得手写同名 interface / type（`tests/ts_contract.rs` 的 `hand_written_ts_does_not_redeclare_contract_types` 拦）；
+ * - 本文件自己声明的只有渲染层私有的东西：宿主桥暴露面 `MainApi` / `OverlayApi`。
  */
-type CardVM = import('../../shared/types.js').CardVM;
+type CardVM = import('../../shared/contract/index.js').CardVM;
 
-type CreatedCardVM = import('../../shared/types.js').CreatedCardVM;
+type CreatedCardVM = import('../../shared/contract/index.js').CreatedCardVM;
 
-type SideboardGroupVM = import('../../shared/types.js').SideboardGroupVM;
+type SideboardGroupVM = import('../../shared/contract/index.js').SideboardGroupVM;
 
-type DeckVM = import('../../shared/types.js').DeckVM;
+type DeckVM = import('../../shared/contract/index.js').DeckVM;
 
-type OwnHandCardVM = import('../../shared/types.js').OwnHandCardVM;
+type OwnHandCardVM = import('../../shared/contract/index.js').OwnHandCardVM;
 
-type OppCardVM = import('../../shared/types.js').OppCardVM;
+type OppCardVM = import('../../shared/contract/index.js').OppCardVM;
 
-type PossibleCardVM = import('../../shared/types.js').PossibleCardVM;
+type PossibleCardVM = import('../../shared/contract/index.js').PossibleCardVM;
 
-type OppHandCardVM = import('../../shared/types.js').OppHandCardVM;
+type OppHandCardVM = import('../../shared/contract/index.js').OppHandCardVM;
 
-type OppSummonedVM = import('../../shared/types.js').OppSummonedVM;
+type OppSummonedVM = import('../../shared/contract/index.js').OppSummonedVM;
 
-type OppVM = import('../../shared/types.js').OppVM;
+type OppVM = import('../../shared/contract/index.js').OppVM;
 
-type DeckKnownCardVM = import('../../shared/types.js').DeckKnownCardVM;
+type DeckKnownCardVM = import('../../shared/contract/index.js').DeckKnownCardVM;
 
-type GameVM = import('../../shared/types.js').GameVM;
+type GameVM = import('../../shared/contract/index.js').GameVM;
 
-type DiscoverCardVM = import('../../shared/types.js').DiscoverCardVM;
+type DiscoverCardVM = import('../../shared/contract/index.js').DiscoverCardVM;
 
-type DiscoverVM = import('../../shared/types.js').DiscoverVM;
+type DiscoverVM = import('../../shared/contract/index.js').DiscoverVM;
 
-type SessionRecapVM = import('../../shared/types.js').SessionRecapVM;
+type SessionRecapVM = import('../../shared/contract/index.js').SessionRecapVM;
 
-/* ---- 计数器显隐模式（与 hs/specialCounters 同口径；typecheck 契约锁定） ---- */
-type CounterVis = 'auto' | 'always' | 'never';
-type SpecialCounterId = import('../../shared/counters.js').SpecialCounterId;
-type CounterSideModes = import('../../shared/counters.js').CounterSideModes;
+/* ---- 计数器显隐模式（契约单源在 Rust，D-1） ---- */
+type CounterVis = import('../../shared/contract/index.js').CounterVis;
+type SpecialCounterId = import('../../shared/contract/index.js').SpecialCounterId;
+type CounterSideModes = import('../../shared/contract/index.js').CounterSideModes;
 type CounterModes = import('../../shared/counters.js').CounterModes;
 
-type AppSettings = import('../../shared/types.js').AppSettings;
+type AppSettings = import('../../shared/contract/index.js').AppSettings;
 type UserSkinPreset = import('../../shared/skin.js').UserSkinPreset;
 type UserSkinPresetSelection = import('../../shared/skin.js').UserSkinPresetSelection;
 
-type SecretCardVM = import('../../shared/types.js').SecretCardVM;
+type SecretCardVM = import('../../shared/contract/index.js').SecretCardVM;
 
-type SecretVM = import('../../shared/types.js').SecretVM;
+type SecretVM = import('../../shared/contract/index.js').SecretVM;
 
-type GraveCardVM = import('../../shared/types.js').GraveCardVM;
+type GraveCardVM = import('../../shared/contract/index.js').GraveCardVM;
 
-type GravePoolCardVM = import('../../shared/types.js').GravePoolCardVM;
+type GravePoolCardVM = import('../../shared/contract/index.js').GravePoolCardVM;
 
-type GravePoolBadgeVM = import('../../shared/types.js').GravePoolBadgeVM;
+type GravePoolBadgeVM = import('../../shared/contract/index.js').GravePoolBadgeVM;
 
-type GravePoolsVM = import('../../shared/types.js').GravePoolsVM;
+type GravePoolsVM = import('../../shared/contract/index.js').GravePoolsVM;
 
-type GraveVM = import('../../shared/types.js').GraveVM;
+type GraveVM = import('../../shared/contract/index.js').GraveVM;
 
-type BoardMinionVM = import('../../shared/types.js').BoardMinionVM;
+type BoardMinionVM = import('../../shared/contract/index.js').BoardMinionVM;
 
-type BoardVM = import('../../shared/types.js').BoardVM;
+type BoardVM = import('../../shared/contract/index.js').BoardVM;
 
-type CountersVM = import('../../shared/types.js').CountersVM;
+type CountersVM = import('../../shared/contract/index.js').CountersVM;
 
-type EffectVM = import('../../shared/types.js').EffectVM;
+type EffectVM = import('../../shared/contract/index.js').EffectVM;
 
-type EffectsVM = import('../../shared/types.js').EffectsVM;
+type EffectsVM = import('../../shared/contract/index.js').EffectsVM;
 
-type BgBoardCardVM = import('../../shared/types.js').BgBoardCardVM;
+type BgBoardCardVM = import('../../shared/contract/index.js').BgBoardCardVM;
 
-type SimPayloadMinion = import('../../shared/types.js').SimMinion;
+type BgBoardSnapVM = import('../../shared/contract/index.js').BgBoardSnapVM;
 
-type BgBoardSnapVM = import('../../shared/types.js').BgBoardSnapVM;
+type BgDuoBoardVM = import('../../shared/contract/index.js').BgDuoBoardVM;
 
-type BgDuoBoardVM = import('../../shared/types.js').BgDuoBoardVM;
+type BgHeroVM = import('../../shared/contract/index.js').BgHeroVM;
 
-type BgSimResultVM = import('../../shared/types.js').BgSimResultVM;
+type BgVM = import('../../shared/contract/index.js').BgVM;
 
-type BgHeroVM = import('../../shared/types.js').BgHeroVM;
+type BgPoolVM = import('../../shared/contract/index.js').BgPoolVM;
 
-type BgVM = import('../../shared/types.js').BgVM;
+type CardLiteVM = import('../../shared/contract/index.js').CardLiteVM;
 
-type BgPoolVM = import('../../shared/types.js').BgPoolVM;
+type DynamicRelatedVM = import('../../shared/contract/index.js').DynamicRelatedVM;
 
-type CardLiteVM = import('../../shared/types.js').CardLiteVM;
+type CardDetailVM = import('../../shared/contract/index.js').CardDetailVM;
 
-type DynamicRelatedVM = import('../../shared/types.js').DynamicRelatedVM;
+type MatchPlayedCard = import('../../shared/contract/index.js').MatchPlayedCard;
 
-type CardDetailVM = import('../../shared/types.js').CardDetailVM;
+type MatchTimelinePlay = import('../../shared/contract/index.js').MatchTimelinePlay;
 
-type MatchPlayedCard = import('../../shared/types.js').MatchPlayedCard;
+type MatchBgCombatMinion = import('../../shared/contract/index.js').MatchBgCombatMinion;
 
-type MatchTimelinePlay = import('../../shared/types.js').MatchTimelinePlay;
-
-type MatchBgCombatMinion = import('../../shared/types.js').MatchBgCombatMinion;
-
-type MatchBgCombat = import('../../shared/types.js').MatchBgCombat;
+type MatchBgCombat = import('../../shared/contract/index.js').MatchBgCombat;
 
 /** get-match-page 经 attachMatchRecordKeys 附加 recordKey（必有）；渲染层按防御口径声明为可选。 */
-type MatchRecord = import('../../shared/types.js').MatchRecord & { recordKey?: string };
+type MatchRecord = import('../../shared/contract/index.js').MatchRecord & { recordKey?: string };
 
-type MatchSummaryBucket = import('../../shared/types.js').MatchSummaryBucket;
+type MatchSummaryBucket = import('../../shared/contract/index.js').MatchSummaryBucket;
 
-type MatchSummary = import('../../shared/types.js').MatchSummary;
+type MatchSummary = import('../../shared/contract/index.js').MatchSummary;
 
-type SavedDeck = import('../../shared/types.js').SavedDeck;
+type SavedDeck = import('../../shared/contract/index.js').SavedDeck;
 
-type DeckAnalysis = import('../../shared/types.js').DeckAnalysis;
+type DeckAnalysis = import('../../shared/contract/index.js').DeckAnalysis;
 
-type ArenaOfferCardVM = import('../../shared/types.js').ArenaOfferCard;
+type ArenaOfferCardVM = import('../../shared/contract/index.js').ArenaOfferCard;
 
-type ArenaOfferVM = import('../../shared/types.js').ArenaOfferVM;
+type ArenaOfferVM = import('../../shared/contract/index.js').ArenaOfferVM;
 
 interface ArenaPickVM {
   cardId: string;
@@ -165,11 +165,20 @@ interface ArenaRunVM {
   }[];
 }
 
-type AppState = import('../../shared/types.js').AppState;
+type AppState = import('../../shared/contract/index.js').AppState;
+
+/* ---- IPC 返回形状（D-1 / S7：Rust `hm_core::ipc` 生成；宿主桥的返回类型直接用它们） ---- */
+type IpcResult = import('../../shared/contract/index.js').IpcResult;
+type IpcApplied = import('../../shared/contract/index.js').IpcApplied;
+type IpcSavedPath = import('../../shared/contract/index.js').IpcSavedPath;
+type IpcOpenResult = import('../../shared/contract/index.js').IpcOpenResult;
+type MatchPageReply = import('../../shared/contract/index.js').MatchPageReply;
+type SearchCardsReply = import('../../shared/contract/index.js').SearchCardsReply;
+type HeroDbfReply = import('../../shared/contract/index.js').HeroDbfReply;
 
 /**
  * 主窗口宿主桥（`tauri/api.ts` 的 `createTauriMainApi`）的真实暴露面。
- * toggleSecret / simulateBgBattle 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
+ * toggleSecret 仅悬浮层暴露，主窗不可调（见 OverlayApi）。
  */
 interface MainApi {
   getState(): Promise<AppState>;
@@ -181,13 +190,11 @@ interface MainApi {
   rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
   /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
-  setLang(lang: string): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
-  setSetting(
-    patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] }>;
-  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  setLang(lang: string): Promise<IpcApplied>;
+  setSetting(patch: Partial<AppSettings>): Promise<IpcApplied>;
+  importDeck(text: string): Promise<IpcResult>;
   clearDeck(): Promise<void>;
-  importOppDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
+  importOppDeck(text: string): Promise<IpcResult>;
   clearOppDeck(): Promise<void>;
   refreshCards(): Promise<void>;
   getMatchPage(query: {
@@ -207,7 +214,7 @@ interface MainApi {
     duration?: string;
     /** D4：翻到活动集之外时置 true，主进程把已归档历史拼进同一条时间线 */
     includeArchived?: boolean;
-  }): Promise<{ records: MatchRecord[]; total: number; archived?: number }>;
+  }): Promise<MatchPageReply>;
   getMatchSummary(query: {
     gameType?: string;
     myClass?: string;
@@ -247,7 +254,7 @@ interface MainApi {
     };
     includeArchived?: boolean;
     preserveRealNames?: boolean;
-  }): Promise<{ ok: boolean; path?: string; error?: string }>;
+  }): Promise<IpcSavedPath>;
   backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
   /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
   clearMatches(): Promise<{
@@ -291,10 +298,7 @@ interface MainApi {
     error?: string | null;
   }>;
   importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
-  exportMatchReplay(
-    key: string,
-    preserveRealNames?: boolean,
-  ): Promise<{ ok: boolean; path?: string; error?: string }>;
+  exportMatchReplay(key: string, preserveRealNames?: boolean): Promise<IpcSavedPath>;
   searchCards(
     query:
       | string
@@ -306,20 +310,8 @@ interface MainApi {
           cost?: string;
           format?: number;
         },
-  ): Promise<{
-    cards: {
-      cardId: string;
-      name: string;
-      cost: number;
-      dbfId?: number;
-      rarity?: string;
-      cardClass?: string;
-      type?: string;
-    }[];
-    /** 主进程按上限截断了结果（还有更多匹配） */
-    truncated: boolean;
-  }>;
-  heroDbfForClass(cardClass: string): Promise<{ ok: boolean; dbfId?: number; error?: string }>;
+  ): Promise<SearchCardsReply>;
+  heroDbfForClass(cardClass: string): Promise<HeroDbfReply>;
   /** deckName 给了就按「同名 ∪ 同牌表」聚合（U8）；省略时退回纯牌表匹配 */
   getDeckStats(
     deckCode: string,
@@ -344,7 +336,7 @@ interface MainApi {
       }
     | { ok: false; error: string }
   >;
-  saveShareImage(dataURL: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveShareImage(dataURL: string): Promise<IpcSavedPath>;
   deckLibList(): Promise<SavedDeck[]>;
   /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
   analyzeDeck(code: string): Promise<DeckAnalysis | null>;
@@ -353,16 +345,16 @@ interface MainApi {
     code: string;
     tags?: string[];
     notes?: string;
-  }): Promise<{ ok: boolean; error: string | null }>;
+  }): Promise<IpcResult>;
   deckLibUpdate(payload: {
     id: string;
     patch: Partial<Pick<SavedDeck, 'name' | 'code' | 'klass' | 'tags' | 'notes'>>;
-  }): Promise<{ ok: boolean; error: string | null }>;
-  deckLibDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
-  deckLibSaveCurrent(): Promise<{ ok: boolean; error: string | null }>;
+  }): Promise<IpcResult>;
+  deckLibDelete(id: string): Promise<IpcResult>;
+  deckLibSaveCurrent(): Promise<IpcResult>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
-  openLogsDir(): Promise<{ ok: boolean; error?: string }>;
-  openBackupsDir(): Promise<{ ok: boolean; error?: string }>;
+  openLogsDir(): Promise<IpcOpenResult>;
+  openBackupsDir(): Promise<IpcOpenResult>;
   /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
   exportDiagnostics(): Promise<{
     ok: boolean;
@@ -399,7 +391,7 @@ interface MainApi {
   /** 「关于」页（F2-14）：版本 / 构建提交与日期 / 数据与应用日志目录 / 发布源（未配置为空串） */
   getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
   /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
-  openAppDir(kind: 'data' | 'logs'): Promise<{ ok: boolean; error?: string }>;
+  openAppDir(kind: 'data' | 'logs'): Promise<IpcOpenResult>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
@@ -409,7 +401,7 @@ interface MainApi {
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
   /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
   skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
-  skinRemoveImage(): Promise<{ ok: boolean; error: string | null }>;
+  skinRemoveImage(): Promise<IpcResult>;
   skinExport(payload: {
     name: string;
     json: string;
@@ -428,7 +420,7 @@ interface MainApi {
     id: string;
     name: string;
   }): Promise<{ ok: true; preset: UserSkinPreset } | { ok: false; error: string }>;
-  skinPresetDelete(id: string): Promise<{ ok: boolean; error: string | null }>;
+  skinPresetDelete(id: string): Promise<IpcResult>;
   skinPresetSelect(
     id: string,
   ): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
@@ -458,9 +450,7 @@ interface OverlayApi {
    * clickThroughLocked，FINAL-SPEC §6.1）会透传（桥内过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
-  setSetting(
-    patch: Partial<AppSettings>,
-  ): Promise<{ ok: boolean; error: string | null; applyErrors?: string[] } | undefined>;
+  setSetting(patch: Partial<AppSettings>): Promise<IpcApplied | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
   focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;
@@ -478,26 +468,5 @@ interface OverlayApi {
   /** 悬浮层内切换卡组：列出卡组库（只读） */
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
-  importDeck(text: string): Promise<{ ok: boolean; error: string | null }>;
-  /** 战棋战斗模拟：Rust 宿主按裁决 R1 恒返回 unsupported，渲染层已无调用方，形状保留作契约 */
-  simulateBgBattle(payload: {
-    mine: SimPayloadMinion[];
-    opp: SimPayloadMinion[];
-    myTier?: number;
-    oppTier?: number;
-    iterations?: number;
-    myHero?: string;
-    oppHero?: string;
-    myHealth?: number;
-    oppHealth?: number;
-    currentTurn?: number;
-    numberOfPlayersAlive?: number;
-    searchBest?: boolean;
-    /** 白名单内异常 cardId；非白名单局 UI 已挡重摆 */
-    anomalies?: string[];
-    /** 本局可用部落（BACON_SUBSET 字符串）；sanitize 映射为 Race 整型 */
-    availableRaces?: string[];
-    /** 已映射的 Race 整型；与 availableRaces 二选一，空/未知不传 */
-    validTribes?: number[];
-  }): Promise<BgSimResultVM>;
+  importDeck(text: string): Promise<IpcResult>;
 }

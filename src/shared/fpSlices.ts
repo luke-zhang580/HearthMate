@@ -3,7 +3,7 @@
  * 原则：render 读到的每个字段都必须进切片，否则该字段变化时 DOM 不重建（§3.5 指纹漏项）。
  * 表驱动测试在 src/test/rendererShared.test.ts：改字段 → 切片必变。
  */
-import type { AppState, ArenaOfferVM, DeckVM } from './types.js';
+import type { AppState, ArenaOfferVM, DeckVM } from './contract/index.js';
 
 export interface DeckPanelStructureInput {
   lang: string;

@@ -1,10 +1,15 @@
 /**
- * 专用计数器 id 表与 Auto/Always/Never 模式类型（主进程 specialCounters/types 与渲染层共用）。
- * `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源：联合类型由数组推导，
- * 新增计数器只需在数组里加一项，遗漏会在编译期被 `Record<SpecialCounterId, …>` 拦下。
+ * 专用计数器 id 表与 Auto/Always/Never 模式类型（渲染层用）。
+ *
+ * 单源（C1-11 / D-1）：`SpecialCounterId` / `CounterVis` / `CounterSideModes` 的定义在 Rust
+ * （`hm_core::types`），这里从生成物 re-export；本文件只保留**运行期**要用的有序 id 表
+ * `SPECIAL_COUNTER_IDS`（设置页逐行渲染的顺序）。数组与 Rust 枚举的一致性由编译期双向对拍锁住：
+ * 数组多一项 → `satisfies` 编不过；Rust 多一项 → `SPECIAL_COUNTER_IDS_COMPLETE` 编不过。
+ * 顺序另由 Rust `counters::tests::ids_match_ts_source_one_by_one` 逐项比对。
  */
+import type { CounterSideModes, CounterVis, SpecialCounterId } from './contract/index.js';
 
-export type CounterVis = 'auto' | 'always' | 'never';
+export type { CounterSideModes, CounterVis, SpecialCounterId };
 
 export const SPECIAL_COUNTER_IDS = [
   'fatigue',
@@ -64,11 +69,15 @@ export const SPECIAL_COUNTER_IDS = [
   'herald',
   'kindred',
   'rafaam',
-] as const;
+] as const satisfies readonly SpecialCounterId[];
 
-export type SpecialCounterId = (typeof SPECIAL_COUNTER_IDS)[number];
+/** 编译期对拍：Rust `SpecialCounterId` 里有、上面数组漏掉的 id 会让这一行编不过（C1-11）。 */
+export const SPECIAL_COUNTER_IDS_COMPLETE: [
+  Exclude<SpecialCounterId, (typeof SPECIAL_COUNTER_IDS)[number]>,
+] extends [never]
+  ? true
+  : never = true;
 
-export type CounterSideModes = { mine: CounterVis; opp: CounterVis };
 export type CounterModes = Record<SpecialCounterId, CounterSideModes>;
 
 /** 三态可见性：never 压过一切，always 显示 0，auto 交给协同判定。主进程与渲染层共用的唯一实现。 */

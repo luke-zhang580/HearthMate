@@ -1,0 +1,402 @@
+// 本文件由 ts-rs 从 Rust 契约类型生成（D-1），不要手改。
+// 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
+// 整帧状态 AppState 与宿主面：炉石 / 侧车 / 存档问题 / 卡库 / 云统计 / meta
+
+import type { BgPoolVM, BgVM } from './battlegrounds.js';
+import type { DeckVM } from './cards.js';
+import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { ArenaOfferVM } from './records.js';
+import type { AppSettings } from './settings.js';
+
+export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore";
+
+export type StoreIssueKind = "corrupt" | "read-error" | "archive-failed" | "persist-failed";
+
+export type RestoreNoticeKind = "applied" | "deferred" | "failed" | "discarded";
+
+export type RestoreNoticeVM = { kind: RestoreNoticeKind, files: number, attempts: number, error?: string, ts: number, };
+
+export type StoreIssue = { store: StoreKind, kind: StoreIssueKind, ts: number, 
+/**
+ * 备份文件名（同目录）
+ */
+backup?: string, 
+/**
+ * 元素级损坏：丢弃条数
+ */
+dropped?: number, total?: number, detail?: string, };
+
+export type DipRect = { x: number, y: number, width: number, height: number, };
+
+export type HsWindowMode = "windowed" | "borderless" | "fullscreen" | "unknown";
+
+export type HsWindowVM = { 
+/**
+ * 炉石客户区（悬浮层贴合此矩形）
+ */
+client: DipRect, 
+/**
+ * 所在显示器工作区；侧车未给 monitor 时缺省
+ */
+monitorWork?: DipRect, 
+/**
+ * 炉石是否在前台；侧车未给时缺省（未知不隐藏，fail-open）
+ */
+foreground?: boolean, minimized?: boolean, mode?: HsWindowMode, 
+/**
+ * GetDpiForWindow，96 = 100%
+ */
+dpi?: number, 
+/**
+ * 主进程收到该快照的时刻（epoch ms）
+ */
+updatedAt: number, };
+
+export type RankMedal = { league?: number, stars?: number, legend?: number, };
+
+export type RankDetail = { standard?: RankMedal, wild?: RankMedal, };
+
+export type ArenaDeckFrameStat = { frames: number, firstTs: number, lastTs: number, };
+
+export type MemReaderVM = { attached: boolean, scene?: number, rank?: string, bgRating?: number, 
+/**
+ * 战棋 Duo 分（内存 `DuosRating`，B3-11）；Duo 局的战绩取它而不是单人分
+ */
+bgDuosRating?: number, arenaChoices?: Array<string>, arenaPackages?: Array<Array<string>>, arenaPackagePopup?: Array<string>, error?: string, offsetsSuspect?: boolean, 
+/**
+ * 炉石窗口当前悬停卡；侧车读不到时缺省
+ */
+hoverCardId?: string, 
+/**
+ * 内存读到的商店 cardId（有则覆盖日志商店）
+ */
+bgShop?: Array<string>, 
+/**
+ * 结构化段位（标准/狂野）；展示串仍走 rank
+ */
+rankDetail?: RankDetail, 
+/**
+ * 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名
+ */
+bgRaces?: Array<string>, 
+/**
+ * 握手上报的侧车版本 / 偏移方案 / 能力清单（协议 v2 §2；老侧车缺省）
+ */
+sidecarVersion?: string, offsetsSchema?: string, capabilities?: Array<string>, 
+/**
+ * 协议 v2 §2：侧车实现（rust）与偏移表来源（embedded / file:&lt;path&gt;）
+ */
+sidecarImpl?: string, offsetsSource?: string, 
+/**
+ * A-01 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
+ */
+arenaDeckFrameStats?: Record<string, ArenaDeckFrameStat>, 
+/**
+ * 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10）
+ */
+accessDenied?: boolean, 
+/**
+ * 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10）
+ */
+arenaMiss?: string, };
+
+export type LoopHealthVM = { 
+/**
+ * 各循环 panic 后被退避重启的累计次数
+ */
+restarts: number, loops: Array<LoopHealthEntryVM>, };
+
+export type LoopHealthEntryVM = { name: string, 
+/**
+ * 最近一次成功一拍（epoch ms，按 5 s 取整）；从未跑过时缺省
+ */
+lastTickAt?: number, restarts: number, };
+
+export type PendingMatchWritesVM = { retrying: number, failed: number, spillError?: string, };
+
+export type ArenaSeasonVM = { games: number, wins: number, losses: number, avgWins?: number, avgScore?: number, highWins: number, startTs: number, 
+/**
+ * 普通竞技场分列（5 胜 2 负，D-15）；本季没有该赛制的轮次时缺省
+ */
+normal?: ArenaSeasonModeVM, 
+/**
+ * 地下竞技场分列（12 胜 3 负）
+ */
+underground?: ArenaSeasonModeVM, };
+
+export type ArenaSeasonModeVM = { games: number, wins: number, losses: number, 
+/**
+ * 场均胜场（只按已结束的轮次）
+ */
+avgWins?: number, 
+/**
+ * 高胜套数：普通 = 满 5 胜，地下 = 10 胜以上
+ */
+highWins: number, };
+
+export type CatchupPhase = "scan" | "replay";
+
+export type CatchupVM = { phase: CatchupPhase, bytesDone: number, bytesTotal: number, };
+
+export type HsVM = { appVersion?: string, hsPath?: string, logsDir?: string, scene?: string, processRunning: boolean, 
+/**
+ * 进程探测失败（权限/WMI 等）；成功探测后清掉
+ */
+processDetectionError?: boolean, logConfigChanged?: boolean, logConfigError?: string, 
+/**
+ * 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。
+ * i18n: logConfig.silent
+ */
+logsSilent?: boolean, 
+/**
+ * 设置里的自定义安装目录没被采用的原因码（F2-05）：`shape` / `missing` / `notHs`。
+ * i18n: settings.hsPath.reject.*
+ */
+hsPathRejected?: string, 
+/**
+ * 日志摄入故障；正常时缺省。i18n: status.logIngestError
+ */
+logIngestError?: string, 
+/**
+ * 常驻循环健康度（AR-05）。i18n: status.loopRestarts
+ */
+loopHealth?: LoopHealthVM, 
+/**
+ * 检测到的新版本号（如 v1.2.3）；无更新时缺省
+ */
+updateAvailable?: string, 
+/**
+ * 最近一次更新检查失败原因；成功后清掉，不弹窗打扰用户
+ */
+updateCheckError?: string, 
+/**
+ * 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态
+ */
+updateSourceConfigured: boolean, 
+/**
+ * 全局热键注册失败的加速键串。i18n: status.hotkeyRegisterFailed
+ */
+hotkeyRegisterError?: string, 
+/**
+ * 开机自启设置写入失败信息。i18n: status.autoLaunchFailed
+ */
+autoLaunchError?: string, 
+/**
+ * 战绩落库受控重试队列（T-02/T-04）。i18n: status.pendingMatches
+ */
+pendingMatchWrites?: PendingMatchWritesVM, 
+/**
+ * 战绩 / 卡组库 / 品质档案的存档问题。i18n: status.storeIssue.*
+ */
+storeIssues?: Array<StoreIssue>, 
+/**
+ * 本次启动「从备份恢复」的换入结论（B4-08）。i18n: status.restoreNotice.*
+ */
+restoreNotice?: RestoreNoticeVM, 
+/**
+ * OBS WebSocket 是否已连接（Identified）
+ */
+obsConnected?: boolean, 
+/**
+ * OBS 端存在非本端启动的录像（P3-28）
+ */
+obsForeignRecording?: boolean, 
+/**
+ * OBS 认证失败（缺密码/错密码）。i18n: status.obsAuthFailed
+ */
+obsAuthError?: string, extraDeckWindowReady?: boolean, 
+/**
+ * Twitch IRC 机器人是否已连接
+ */
+twitchConnected?: boolean, 
+/**
+ * Twitch 登录失败原文。i18n: status.twitchAuthFailed
+ */
+twitchAuthError?: string, 
+/**
+ * OBS 地址为非本机且未 opt-in 远程连接而被拒连。i18n: status.obsRemoteBlocked
+ */
+obsRemoteBlocked?: boolean, 
+/**
+ * OBS 浏览器源 HTTP 服务是否已就绪：缺省=功能关闭 / false=启动失败 / true=已监听
+ */
+httpOverlayReady?: boolean, 
+/**
+ * http-overlay.token 曾持久化但本机解不开而被重新生成。i18n: status.httpOverlay.tokenReset
+ */
+httpOverlayTokenReset?: boolean, 
+/**
+ * Firestone 数据源自报更新时间（epoch ms）
+ */
+cloudStatsUpdatedAt?: number, 
+/**
+ * 本地最近一次成功抓取时间
+ */
+cloudStatsFetchedAt?: number, 
+/**
+ * 全部端点 stale 回落时，所用那份过期缓存的落盘时间
+ */
+cloudStatsStaleAt?: number, 
+/**
+ * 实验性只读内存侧车状态；未启用时缺省
+ */
+memReader?: MemReaderVM, 
+/**
+ * 侧车上报的炉石窗口（协议 v2 §4），矩形已转成 DIP
+ */
+hsWindow?: HsWindowVM, 
+/**
+ * 本地竞技场**全量**轮次数（不限赛季窗口）
+ */
+arenaRunsTotal?: number, 
+/**
+ * 本赛季本地竞技场摘要
+ */
+arenaSeason?: ArenaSeasonVM, 
+/**
+ * 竞技场当前三选一评分；无可靠候选时缺省
+ */
+arenaOffer?: ArenaOfferVM, 
+/**
+ * Arena.log SetDraftMode；未读到时缺省
+ */
+arenaDraftMode?: string, 
+/**
+ * 卡牌库赛季哨兵。i18n: builder.standardSetsStale
+ */
+cardSetsDegraded?: boolean, 
+/**
+ * 冷启动日志追赶进度（L1）。空闲时缺省。
+ */
+catchup?: CatchupVM, };
+
+export type CardsDbStatus = "idle" | "downloading" | "ready" | "error";
+
+export type CardsDbSource = "bundled" | "cache" | "network";
+
+export type CardsDbRelatedError = { message: string, page?: number, attempts?: number, };
+
+export type CardsDbFirestone = { version: string, related: number, };
+
+export type CardsDbVM = { status: CardsDbStatus, locale: string, count: number, 
+/**
+ * 卡库正文下载进度；仅 `downloading` 阶段提供。
+ */
+downloadedBytes?: number, totalBytes?: number, error?: string, relatedError?: CardsDbRelatedError, firestone?: CardsDbFirestone, 
+/**
+ * 当前卡名数据的来源（D1）
+ */
+source?: CardsDbSource, 
+/**
+ * 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）
+ */
+build?: number, 
+/**
+ * 游戏客户端 build（Power.log `BuildNumber`）高于卡库 build 时给出（B2-09）：
+ * 补丁日卡库落后，新卡会显示成编号；后台已在刷新，界面据此提示
+ */
+gameBuild?: number, };
+
+export type MetaStatEntry = { 
+/**
+ * 胜率 0–100
+ */
+wr?: number, 
+/**
+ * 调度留牌率 0–100
+ */
+mullKeep?: number, mullWr?: number, wrN?: number, mullKeepN?: number, mullWrN?: number, wrReliable?: boolean, mullKeepReliable?: boolean, mullWrReliable?: boolean, wrSliced?: boolean, mullKeepSliced?: boolean, mullWrSliced?: boolean, };
+
+export type MetaStatSource = "sample" | "local" | "cloud";
+
+export type MetaStatSourceEntry = { wr?: MetaStatSource, mullKeep?: MetaStatSource, mullWr?: MetaStatSource, };
+
+export type CloudArchetypeStat = { 
+/**
+ * 环境胜率 0–100
+ */
+wr: number, n: number, };
+
+export type CloudSource = "Firestone";
+
+export type CloudConstructedVM = { source: CloudSource, format: string, rank: string, time: string, 
+/**
+ * 数据源自报更新时间
+ */
+updatedAt?: number, 
+/**
+ * 本地抓取/缓存时间，与数据源更新时间分开展示
+ */
+fetchedAt?: number, aggregate: boolean, archetypeId?: number, archetypeName?: string, matchedCards?: number, 
+/**
+ * 命中单一原型后实际用上的先后手切片；未切或缺嵌套时缺省
+ */
+coinPlay?: CoinPlay, 
+/**
+ * Firestone 小写职业键，如 mage / deathknight
+ */
+opponentClass?: string, };
+
+export type CloudArenaClassRow = { playerClass: string, games: number, wins: number, 
+/**
+ * 胜率 0–100
+ */
+wr: number, };
+
+export type CloudArenaClassesVM = { underground?: Array<CloudArenaClassRow>, normal?: Array<CloudArenaClassRow>, };
+
+export type CloudVM = { 
+/**
+ * 任一云端点降级（网络/结构校验失败）：UI 挂「数据源异常」徽标（P2-20c）
+ */
+degraded?: boolean, 
+/**
+ * 本地原型库标注的补丁与上游当前补丁主版本不一致（D12）
+ */
+archetypesStale?: boolean, 
+/**
+ * 本地原型库标注的补丁号（如 `36.2`）；只在 archetypesStale 为真时下发
+ */
+archetypesPatch?: string, 
+/**
+ * 原型名 → 环境胜率
+ */
+archetypes?: Record<string, CloudArchetypeStat>, constructed?: CloudConstructedVM, arenaClasses?: CloudArenaClassesVM, };
+
+export type AppState = { 
+/**
+ * 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
+ */
+seq: number, arenaRevision: number, 
+/**
+ * 战绩存储发生追加/补全时递增；包括启动 catchup，不依赖 game.result 边沿
+ */
+matchesRevision: number, lang: string, i18n: Record<string, string>, settings: AppSettings, hs: HsVM, cardsDb: CardsDbVM, deck: DeckVM | null, opp: OppVM, game: GameVM, secrets: SecretVM | null, grave: GraveVM | null, 
+/**
+ * 场上随从入场序；无随从时 null
+ */
+board: BoardVM | null, counters: CountersVM | null, effects: EffectsVM | null, 
+/**
+ * 发现/三选；无进行中的选择时为 null
+ */
+discover: DiscoverVM | null, 
+/**
+ * 今日会话；无战绩时仍给出 0-0
+ */
+session: SessionRecapVM | null, bg: BgVM | null, bgPool: BgPoolVM | null, 
+/**
+ * 本地 meta 卡牌表现（胜率 / 调度留牌）；无数据时为 null
+ */
+metaStats: Record<string, MetaStatEntry> | null, 
+/**
+ * 逐卡逐指标来源
+ */
+metaStatsSources: Record<string, MetaStatSourceEntry> | null, 
+/**
+ * metaStats 来自内置演示样本时为 true
+ */
+metaStatsSample: boolean, 
+/**
+ * Firestone 公开云端统计摘要；未启用或无数据时为 null
+ */
+cloud: CloudVM | null, };

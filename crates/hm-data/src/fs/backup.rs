@@ -44,7 +44,7 @@ use super::FsError;
 /// 用户目录里可进备份包的文件名；缺文件跳过，不造空档（TS `BACKUP_USER_DATA_FILES`）。
 ///
 /// 顺序即 TS 里的顺序，manifest 的 `files` 逐字节可比。
-pub const BACKUP_USER_DATA_FILES: [&str; 13] = [
+pub const BACKUP_USER_DATA_FILES: [&str; 14] = [
     "matches.json",
     "matches.json.wal",
     // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史
@@ -60,6 +60,8 @@ pub const BACKUP_USER_DATA_FILES: [&str; 13] = [
     "archetypes.json",
     "http-overlay.token",
     "cloud-endpoints.json",
+    // D-2：存储格式版本随正文一起备份——恢复时正文与版本号必须配套（见 restore::displaced_for）
+    "store-versions.json",
 ];
 
 /// 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名。

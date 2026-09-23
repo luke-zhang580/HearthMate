@@ -311,9 +311,16 @@ function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/<!--[\s\S]*?-->/g, ' ');
 }
 
+/**
+ * 旧 ts-rs 对照件目录（C3-14 前写在源码树、.gitignore 遮住）：本机残留不入库、CI 上不存在，
+ * 扫进来会让本机与 CI 两个结论（IR-G-13）。D-1 的生成物在 src/shared/contract，照常扫。
+ */
+const STALE_GENERATED_DIR = 'src/shared/generated';
+
 function walkTs(dir: string, out: string[]): string[] {
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
     const rel = `${dir}/${entry.name}`;
+    if (entry.isDirectory() && rel === STALE_GENERATED_DIR) continue;
     if (entry.isDirectory()) walkTs(rel, out);
     else if (entry.name.endsWith('.ts')) out.push(rel);
   }
@@ -599,6 +606,7 @@ async function classProducers(): Promise<{
   const walk = (dir: string, ext: string, out: string[] = []): string[] => {
     for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
+      if (e.isDirectory() && rel.replaceAll('\\', '/') === STALE_GENERATED_DIR) continue;
       if (e.isDirectory()) walk(rel, ext, out);
       else if (e.name.endsWith(ext) && !e.name.endsWith('.d.ts')) out.push(rel);
     }

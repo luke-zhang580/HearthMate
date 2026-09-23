@@ -1058,7 +1058,7 @@ impl Stores {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
                 tz: LocalTz::System,
-                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（byDeckList / deckStats）
+                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（deckStats）
                 fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );
@@ -4737,7 +4737,7 @@ mod tests {
     }
 
     /// C1-01 / C2-06 运行期契约：生产的 `cardsDb`（每个来源都有值、正在下载）键集必须等于
-    /// `src/shared/types.ts` 的 `CardsDbVM`——`downloadedBytes` / `totalBytes` 就是这样漏掉的。
+    /// 生成物里的 `CardsDbVM`——`downloadedBytes` / `totalBytes` 就是这样漏掉的。
     #[test]
     fn cards_db_vm_covers_every_ts_field() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4760,8 +4760,8 @@ mod tests {
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         let got: std::collections::BTreeSet<String> =
             vm.as_object().expect("对象").keys().cloned().collect();
-        let want = crate::test_support::ts_interface_fields("CardsDbVM");
-        assert_eq!(got, want, "生产 cardsDb 与 types.ts CardsDbVM 不一致");
+        let want = crate::test_support::ts_contract_fields("CardsDbVM");
+        assert_eq!(got, want, "生产 cardsDb 与生成物 CardsDbVM 不一致");
         assert_eq!(vm["downloadedBytes"], json!(1024));
         assert_eq!(vm["totalBytes"], json!(4096));
     }

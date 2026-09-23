@@ -1,4 +1,4 @@
-//! 悬浮层穿透 / 日志目录 / log.config / OBS 浏览器源 / 战棋模拟 / 皮肤文件面。
+//! 悬浮层穿透 / 日志目录 / log.config / OBS 浏览器源 / 皮肤文件面。
 //!
 //! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
 
@@ -349,28 +349,6 @@ fn rotate_http_overlay_token_blocking(app: AppHandle, window: Window) -> Value {
         }
         Err(code) => reply::err(code),
     }
-}
-
-/// 通道 `simulate-bg-battle`：**固定不支持**。
-///
-/// 用户定案（规格 §0.1）：不移植 `bgSim*`，不引入任何 JS 运行时。
-/// 悬浮层沿用既有 fail-close 展示（`BgVM.simUnsupportedReason = 'unsupported'`）。
-/// 入参连解析都不做——无论传什么，答案都一样。
-#[tauri::command]
-pub async fn simulate_bg_battle(
-    app: AppHandle,
-    window: Window,
-    _payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |_app| {
-        simulate_bg_battle_blocking(window, _payload)
-    })
-    .await
-}
-
-fn simulate_bg_battle_blocking(window: Window, _payload: Option<Value>) -> Value {
-    guard!(window, "simulate-bg-battle");
-    json!({ "ok": false, "error": "unsupported" })
 }
 
 /* ───────────────────────── 皮肤文件面（§7.1-3 / §7.4） ───────────────────────── */

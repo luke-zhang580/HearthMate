@@ -269,7 +269,7 @@ pub enum IntegrationError {
 
 /// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
 ///
-/// 字段名与 `src/shared/types.ts` 的 `HsVM` 逐条对应（见 `hm_core::types` 里
+/// 字段名与契约 `HsVM`（生成物 `src/shared/contract/state.ts`）逐条对应（见 `hm_core::types` 里
 /// `obs_connected` / `obs_foreign_recording` / `obs_auth_error` / `obs_remote_blocked` /
 /// `twitch_connected` / `twitch_auth_error` / `http_overlay_ready` / `http_overlay_token_reset`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -479,7 +479,6 @@ pub(crate) mod test_host {
             total_remaining: 28,
             cards: vec![card("火球术", 4, 2), card("冰枪术", 1, 1)],
             sideboards: vec![SideboardGroupVM {
-                owner_dbf_id: 90749,
                 owner_card_id: "ETC_080".to_owned(),
                 owner_name: "乐队经理精英牛头人酋长".to_owned(),
                 cards: vec![card("乐队成员甲", 2, 1), card("乐队成员乙", 3, 1)],

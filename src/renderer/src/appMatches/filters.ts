@@ -18,8 +18,7 @@ import {
 } from '../../../shared/matches.js';
 import { host, st, hooks } from './state.js';
 
-/** 与 matchRecord.matchWlOf 同口径 */
-/** 口径单源：src/shared/matches.matchWlOf（主进程 stats 与本页共用一份） */
+/** 本页对已加载记录现算的 W/L；口径源是 Rust `hm_data::matches::record::match_wl_of`，TS 复刻由对拍向量锁住（C1-11） */
 export const wlOf: (recs: readonly { result: string }[]) => {
   w: number;
   l: number;

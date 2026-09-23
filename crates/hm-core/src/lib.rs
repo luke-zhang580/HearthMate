@@ -2,13 +2,13 @@
 //!
 //! HearthMate 的**纯逻辑层**：不做任何 IO，不依赖 Tauri / 文件系统 / 网络。
 //! 输入是日志文本行与卡库查询（经 [`CardsDb`] trait 抽象），输出是
-//! [`types`] 里与 `src/shared/types.ts` 逐字段对应的视图模型。
+//! [`types`] 里的视图模型——渲染契约的唯一来源，TS 由它生成（`src/shared/contract/`，D-1）。
 //!
 //! 模块划分见 `docs/rust/00-架构与阶段.md` §3：
 //!
 //! | 模块 | TS 对应 | 阶段 |
 //! | --- | --- | --- |
-//! | [`types`]  | `src/shared/types.ts` | P0-A |
+//! | [`types`]  | 原 `src/shared/types.ts`（D-1 起反向生成到 `src/shared/contract/`） | P0-A |
 //! | [`events`] | `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
 //! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A，后随 tracker / 战棋扩面 |
 //! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | 战棋起步 |
@@ -57,8 +57,11 @@ pub mod rules;
 /// 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。
 pub mod tracker;
 
-/// 与 `src/shared/types.ts` 逐字段对应的视图模型。
+/// 渲染契约（唯一来源；`src/shared/contract/*.ts` 由它生成，D-1）。
 pub mod types;
+
+/// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。
+pub mod ipc;
 
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;

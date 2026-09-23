@@ -58,14 +58,6 @@ test('卡库状态：下载中展示真实字节与百分比，未知总量不�
   );
 });
 
-test('战棋模拟标题：优先展示引擎实际 iterations，旧结果才回退默认值', async () => {
-  const combat = await importRenderer<{
-    bgEngineIterations(result: { iterations?: number } | null): number;
-  }>('overlayBg/combat.js');
-  assert.equal(combat.bgEngineIterations({ iterations: 1379 }), 1379);
-  assert.equal(combat.bgEngineIterations({}), 2000);
-});
-
 test('对手 HUD：生命 / 攻 / 法伤 / 法力与我方对称，奥秘只认权威计数', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {
     const state = {
@@ -284,7 +276,7 @@ test('战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两
       const ctx = await importRenderer<ContextModule>('shared/context.js');
       ctx.initSharedState(() => ({
         i18n: {},
-        settings: { showBgSim: false },
+        settings: {},
         game: { inGame: true },
         bg,
       }));

@@ -298,7 +298,6 @@ fn chosen_hero_health_is_tracked_to_elimination() {
         .find(|h| h.is_mine == Some(true))
         .expect("我方英雄行");
     assert_eq!(mine.health, 0, "DAMAGE 52 ≥ HEALTH 40：出局");
-    assert_eq!(mine.effective_health, None, "出局后没有有效生命");
     let curve = bg.hp_curve.unwrap_or_default();
     assert!(
         curve.iter().any(|p| p.mine > 0 && p.mine < 40),

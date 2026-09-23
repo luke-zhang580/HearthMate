@@ -41,7 +41,7 @@ use crate::events::PowerEvent;
 use crate::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
 use crate::types::{
     BgBoardCardVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroVM, BgHpCurvePointVM, BgPoolVM,
-    BgSimUnsupportedReason, BgTierUpVM, BgVM, CardLiteVM,
+    BgTierUpVM, BgVM, CardLiteVM,
 };
 
 /// 战棋追踪需要的**构筑会话上下文**（TS 里的 `this.cs.*`）。
@@ -77,9 +77,8 @@ pub struct BgContext<'a> {
     pub script_data_num2: &'a IndexMap<i64, i64>,
     /// 冷启动追赶重放中。
     ///
-    /// TS 侧唯一的消费者是 `refreshBgSim`（追赶期把模拟压成一次防抖），模拟不移植后
-    /// 本包没有读它的地方；字段保留是为了 tracker 侧的 `BgOps` trait 面不必因此变形，
-    /// 也给日后「追赶期跳过高开销组装」留一个现成的开关。
+    /// TS 侧唯一的消费者是 `refreshBgSim`（追赶期把模拟压成一次防抖），模拟不移植（D-5 已删）后
+    /// 本包没有读它的地方；字段保留给日后「追赶期跳过高开销组装」当现成的开关。
     pub catchup: bool,
 }
 
@@ -2439,8 +2438,7 @@ impl BgOps {
 
     /// 战棋面板 VM（TS `bgVM`）；非战棋局 `None`。
     ///
-    /// **契约变更**：本版本不移植战斗模拟，`sim*` 一律缺省，
-    /// `simUnsupportedReason` 恒为 [`BgSimUnsupportedReason::Unsupported`]。
+    /// 本版本不移植战斗模拟，`BgVM` 没有 `sim*` 字段（D-5）。
     #[must_use]
     pub fn bg_vm(&self, ctx: &BgContext<'_>) -> Option<BgVM> {
         if !self.session.bg_mode {
@@ -2456,7 +2454,6 @@ impl BgOps {
         });
         let mut out = BgVM {
             heroes,
-            sim_unsupported_reason: Some(BgSimUnsupportedReason::Unsupported),
             ..BgVM::default()
         };
         out.gold = self.session.bg_gold.get(&ctx.my_player_id).copied();
@@ -2569,7 +2566,6 @@ impl BgOps {
                 name: name_of(ctx, &hero.hero_card_id),
                 health: hp,
                 armor: hero.armor,
-                effective_health: bg_hero_hp(Some(hero)),
                 tech_level: hero.tech_level,
                 place: hero.place,
                 is_mine: (hero.player_id == ctx.my_player_id).then_some(true),
@@ -2665,7 +2661,6 @@ impl BgOps {
             let board = self.session.bg_duo_combat_boards.get(&player_id)?;
             let hero_card_id = self.session.hero_card_for_player(player_id);
             Some(BgDuoBoardVM {
-                player_id,
                 hero_card_id: hero_card_id.map(str::to_string),
                 hero_name: hero_card_id.map(|id| name_of(ctx, id)),
                 board: board.clone(),
@@ -3102,21 +3097,21 @@ mod tests {
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(15));
     }
 
-    /// 契约：本构建不提供战斗模拟。
+    /// D-5：本构建不提供战斗模拟，`BgVM` 序列化出来没有任何 `sim*` 键
+    /// （此前恒带 `simUnsupportedReason: "unsupported"`，悬浮层据此常驻一行「暂不支持」）。
     #[test]
-    fn bg_vm_always_reports_simulation_unsupported() {
+    fn bg_vm_carries_no_simulation_keys() {
         let db = fake_db();
         let h = Harness::new("GT_BATTLEGROUNDS");
         let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("战棋局必有 VM");
-        assert_eq!(
-            vm.sim_unsupported_reason,
-            Some(BgSimUnsupportedReason::Unsupported)
-        );
-        assert!(vm.sim_result.is_none());
-        assert!(vm.sim_tiers.is_none());
-        assert!(vm.sim_context.is_none());
-        assert!(vm.sim_unknown_inputs.is_none());
-        assert!(vm.sim_unsupported_trinkets.is_none());
+        let json = serde_json::to_value(&vm).expect("序列化");
+        let sim_keys: Vec<&String> = json
+            .as_object()
+            .expect("对象")
+            .keys()
+            .filter(|k| k.starts_with("sim"))
+            .collect();
+        assert!(sim_keys.is_empty(), "BgVM 不得再带模拟字段：{sim_keys:?}");
 
         let mut off = BgOps::new();
         assert!(off.bg_vm(&h.cs.ctx(&db)).is_none(), "非战棋局 VM 为 null");
@@ -3171,7 +3166,8 @@ mod tests {
         assert!(h2.ops.session().bg_dark_gift_seen);
     }
 
-    /// 血线与英雄行都走 `bg_hero_hp` 这**唯一**一份有效生命算法。
+    /// 血线走 `bg_hero_hp` 这**唯一**一份有效生命算法；英雄行只给展示用生命 + 护甲两栏
+    /// （`BgHeroVM.effectiveHealth` 原本只喂手动模拟，C2-09 随模拟一并删掉）。
     #[test]
     fn hp_curve_and_hero_row_share_one_effective_health() {
         let db = fake_db();
@@ -3185,7 +3181,11 @@ mod tests {
         let vm = h.ops.bg_vm(&h.cs.ctx(ctx_db)).expect("VM");
         assert_eq!(vm.heroes[0].health, 28, "展示用剩余生命不含护甲");
         assert_eq!(vm.heroes[0].armor, 5);
-        assert_eq!(vm.heroes[0].effective_health, Some(33));
+        assert_eq!(
+            vm.heroes[0].health + vm.heroes[0].armor,
+            33,
+            "两栏相加即有效生命"
+        );
         assert_eq!(
             vm.hp_curve.as_deref(),
             Some(

@@ -276,7 +276,8 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
     let card_class = q["cardClass"].as_str().unwrap_or("");
     // 两个字符以下且没选职业时不搜（否则整库扫描）
     if text.chars().count() < 2 && card_class.is_empty() {
-        return json!({ "cards": [], "truncated": false });
+        return serde_json::to_value(hm_core::ipc::SearchCardsReply::default())
+            .unwrap_or(Value::Null);
     }
     let filter = hm_data::cards::db::SearchFilter {
         card_class: non_empty(card_class),
@@ -292,27 +293,24 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
         let rows = hits
             .into_iter()
             .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
-            .map(|c| {
-                let mut row = Map::new();
-                row.insert("cardId".to_string(), Value::from(c.id.clone()));
-                row.insert("name".to_string(), Value::from(c.name.clone()));
-                row.insert("cost".to_string(), json!(c.cost));
-                row.insert("dbfId".to_string(), json!(c.dbf_id));
-                if let Some(v) = c.rarity.clone() {
-                    row.insert("rarity".to_string(), Value::from(v));
-                }
-                if let Some(v) = c.card_class.clone() {
-                    row.insert("cardClass".to_string(), Value::from(v));
-                }
-                if let Some(v) = c.card_type.clone() {
-                    row.insert("type".to_string(), Value::from(v));
-                }
-                Value::Object(row)
+            .map(|c| hm_core::ipc::SearchCardRow {
+                card_id: c.id.clone(),
+                name: c.name.clone(),
+                cost: c.cost,
+                dbf_id: Some(c.dbf_id),
+                rarity: c.rarity.clone(),
+                card_class: c.card_class.clone(),
+                card_type: c.card_type.clone(),
             })
-            .collect::<Vec<Value>>();
+            .collect::<Vec<_>>();
         (rows, truncated)
     });
-    json!({ "cards": rows, "truncated": truncated })
+    // 形状由契约类型定义（D-1 / S7：`hm_core::ipc::SearchCardsReply`，TS 从它生成）
+    serde_json::to_value(hm_core::ipc::SearchCardsReply {
+        cards: rows,
+        truncated,
+    })
+    .unwrap_or(Value::Null)
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -360,7 +358,12 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> V
         hm_core::deckstring::hero_dbf_for_class(Some(klass), |id| db.get(id).map(|c| c.dbf_id))
     });
     match dbf {
-        Some(dbf_id) => json!({ "ok": true, "error": null, "dbfId": dbf_id }),
+        Some(dbf_id) => serde_json::to_value(hm_core::ipc::HeroDbfReply {
+            ok: true,
+            error: None,
+            dbf_id: Some(dbf_id),
+        })
+        .unwrap_or(Value::Null),
         None => reply::err("hero-missing"),
     }
 }

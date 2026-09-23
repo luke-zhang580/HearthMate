@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 import { OVERLAY_IGNORE_CLOSEST_SEL } from '../shared/overlay';
-import type { AppState, SecretVM } from '../shared/types';
+import type { AppState, SecretVM } from '../shared/contract/index.js';
 
 interface ContextModule {
   initSharedState(getter: () => AppState | null): void;

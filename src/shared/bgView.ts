@@ -4,13 +4,6 @@
  * 刻意不并进 src/shared/overlay.ts——那个文件正在被 WP-G 拆分。
  */
 
-/**
- * 模拟迭代数（B8）。主进程 pro 的缺省迭代、basic 的跑满迭代、以及悬浮层标题右侧
- * 「Firestone 引擎 · N 次」里的 N 原先是三处各写一遍的 2000；渲染层那份还专门写了
- * 「两边改动时需同步」的注释。收敛到这里，任何一侧改值都不会再对不上。
- */
-export const BG_SIM_ITERS = 2000;
-
 /* ───────────────── 主区指纹：结构 / 数值双切片（docs/12 §4.4） ───────────────── */
 
 /** 主区里「只影响数字、不影响 DOM 结构」的字段 */
@@ -26,7 +19,6 @@ interface BgMainSliceInput<Bg extends BgMainValueFields, Combat> {
   lang: string;
   bg: Bg;
   showBgPanel: boolean | undefined;
-  showBgSim: boolean | undefined;
   bgMmrSlice: string | undefined;
   bgTimeSlice: string | undefined;
   combat: Combat;
@@ -49,7 +41,6 @@ export function bgMainStructureSlice<Bg extends BgMainValueFields, Combat extend
     lang: input.lang,
     bg: rest,
     showBgPanel: input.showBgPanel,
-    showBgSim: input.showBgSim,
     bgMmrSlice: input.bgMmrSlice,
     bgTimeSlice: input.bgTimeSlice,
     ...input.combat,

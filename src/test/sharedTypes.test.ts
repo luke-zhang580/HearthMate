@@ -1,24 +1,26 @@
 /**
- * E-08 / E-14：共享形状单源的编译期契约。这些用例的价值主要在 tsc（赋值可行性），运行期断言只是让
- * node:test 有东西可跑；若把 RankMedal / BgMinionTraits / CardLiteVM 改得与消费方不兼容，npm test 会在构建阶段失败。
+ * E-08 / E-14 / D-1：共享形状单源的编译期契约。这些用例的价值主要在 tsc（赋值可行性），运行期断言只是让
+ * node:test 有东西可跑；D-1 起契约类型由 Rust 经 ts-rs 生成（src/shared/contract/），若生成物改得与消费方
+ * 不兼容，npm test 会在构建阶段失败。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {
   BgBoardCardVM,
-  BgMinionTraits,
   CardLiteVM,
+  DeckKnownCardVM,
   DeckVM,
   ExtraWinBounds,
   MatchBgCombatMinion,
   MatchRecord,
   OppVM,
+  OverlayPixelPos,
   OverlayPos,
+  OverlayRatioPos,
   OverlaySize,
   RankDetail,
   RankMedal,
-  SimMinion,
-} from '../shared/types.js';
+} from '../shared/contract/index.js';
 import { MATCH_RANK_LEGEND_BASE, matchRankScore } from '../shared/matches.js';
 
 test('E-08：rank 形状单源——RankDetail / MatchRecord / matchRankScore 共用 RankMedal', () => {
@@ -29,28 +31,31 @@ test('E-08：rank 形状单源——RankDetail / MatchRecord / matchRankScore �
   assert.equal(matchRankScore(detail.wild), MATCH_RANK_LEGEND_BASE - 120);
 });
 
-test('E-14：三份战棋随从形状都可赋给 BgMinionTraits；SimMinion 与 MatchBgCombatMinion 互相兼容', () => {
-  const sim: SimMinion = { cardId: 'BG_X', atk: 1, health: 2, taunt: true, techLevel: 3 };
-  const combat: MatchBgCombatMinion = { ...sim, name: 'x' };
-  const board: BgBoardCardVM = {
-    cardId: 'BG_X',
-    name: 'x',
-    cost: 3,
-    atk: 1,
-    health: 2,
-    cleave: true,
-  };
-  const traits: BgMinionTraits[] = [sim, combat, board];
-  assert.equal(traits.length, 3);
-  const backToSim: SimMinion = combat;
-  assert.deepEqual(backToSim, {
-    cardId: 'BG_X',
-    atk: 1,
-    health: 2,
+test('D-1：生成物是扁平形状——旧稿的 extends 关系靠结构兼容保留，品牌字段（O-12）仍互斥', () => {
+  // 战绩快照与悬浮层阵容共享身份 / 身材字段（C2-09 之后阵容行线上只剩这几项）
+  const board: BgBoardCardVM = { cardId: 'BG_X', name: 'x', cost: 3, atk: 1, health: 2 };
+  const combat: MatchBgCombatMinion = {
+    cardId: board.cardId,
+    name: board.name,
+    cost: board.cost,
+    atk: board.atk ?? 0,
+    health: board.health ?? 0,
     taunt: true,
     techLevel: 3,
-    name: 'x',
-  });
+  };
+  assert.equal(combat.cardId, board.cardId);
+  // DeckKnownCardVM 旧稿 extends CardLiteVM：生成物平铺后仍可当 CardLiteVM 用
+  const known: DeckKnownCardVM = { cardId: 'CS2_029', name: '火球术', cost: 4, source: 'reveal' };
+  const asLite: CardLiteVM = known;
+  assert.equal(asLite.cost, 4);
+  // 像素位与比例位：结构相同，品牌字段让两者互不可赋（Rust 侧 ts(type) 覆写带过来的）
+  const px: OverlayPixelPos = { x: 10, y: 20 };
+  const ratio: OverlayRatioPos = { x: 0.5, y: 0.5 };
+  // @ts-expect-error 比例位不能当像素位用
+  const wrongPx: OverlayPixelPos = ratio;
+  // @ts-expect-error 像素位不能当比例位用
+  const wrongRatio: OverlayRatioPos = px;
+  assert.deepEqual([wrongPx.x, wrongRatio.x], [0.5, 10]);
 });
 
 test('E-14：{cardId,name,cost} 内联形状已归 CardLiteVM；ExtraWinBounds = OverlayPos & OverlaySize', () => {

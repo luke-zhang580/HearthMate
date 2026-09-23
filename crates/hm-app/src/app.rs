@@ -179,6 +179,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     //     结果随首帧上屏（B4-08：以前只写日志，失败时用户以为已恢复）
     let restore_notice = apply_pending_restore(&paths.user_data);
 
+    // 1.6 存储格式版本（D-2）：换入恢复之后、任何存储打开之前核对 `store-versions.json`，
+    //     低于本构建的按版本向前迁移（先备份）；结论只进日志，失败照旧启动
+    migrate_store_versions(&paths.user_data);
+
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
     let mut settings = SettingsStore::load(
@@ -689,6 +693,46 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
         }
     });
     true
+}
+
+/// 核对并迁移带版本的存储（[`hm_data::fs::store_versions::migrate_user_data`]，D-2）；不阻塞启动。
+fn migrate_store_versions(user_data: &std::path::Path) {
+    use hm_data::fs::store_versions::{migrate_user_data, StoreVersionStatus};
+    let report = migrate_user_data(user_data, &hm_data::clock::Clock::System);
+    if let Some(e) = &report.read_error {
+        tracing::warn!("[store-versions] 版本文件读不动，本次不核对：{e}");
+    }
+    if let Some(backup) = &report.corrupt_backup {
+        tracing::warn!(
+            "[store-versions] 版本文件损坏，已备份到 {}，按 v1 重写",
+            backup.display()
+        );
+    }
+    if let Some(e) = &report.write_error {
+        tracing::warn!("[store-versions] 写版本文件失败：{e}");
+    }
+    for (store, status) in &report.stores {
+        match status {
+            StoreVersionStatus::Current { .. } => {}
+            StoreVersionStatus::Migrated { from, to, backups } => tracing::info!(
+                "[store-versions] {store} v{from} → v{to}（迁移前备份 {} 份）",
+                backups.len()
+            ),
+            StoreVersionStatus::Future {
+                recorded,
+                supported,
+            } => tracing::warn!(
+                "[store-versions] {store} 记录为 v{recorded}，本构建只认 v{supported}：按旧格式读、不降版本号"
+            ),
+            StoreVersionStatus::Failed {
+                from,
+                reached,
+                error,
+            } => tracing::error!(
+                "[store-versions] {store} 从 v{from} 迁移中途失败，停在 v{reached}：{error}"
+            ),
+        }
+    }
 }
 
 /// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；不阻塞启动。
@@ -2880,8 +2924,8 @@ mod tests {
 
     /// 数据面字段与 TS `buildState` 的顶层形状对照。
     ///
-    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是从
-    /// `src/shared/types.ts` 机械翻译来的那一份（另有 ts-rs 测试锁死两边字段集），
+    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是契约单源，
+    /// `src/shared/contract/state.ts` 由它生成（D-1，`tests/ts_contract.rs` 锁住未重新生成即红），
     /// 所以这条断言等价于「build_state_map 不多不少地填满 TS 的 AppState」。
     #[test]
     fn state_map_keys_match_the_app_state_contract() {
@@ -2982,7 +3026,7 @@ mod tests {
     }
 
     /// C1-01 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
-    /// `src/shared/types.ts` 的 `HsVM` 全部字段，且不多出 TS 不认识的键。
+    /// 生成物（`src/shared/contract/state.ts`）里 `HsVM` 的全部字段，且不多出 TS 不认识的键。
     ///
     /// 夹具把每一个输入都填上（设置开着三个集成、引擎里有场景 / 追赶 / 内存侧车、数据面
     /// 每个字段都有值）：只要有字段在装配链上被丢掉（手拼漏键、数据面没带、集成状态拿不到），
@@ -2995,7 +3039,7 @@ mod tests {
         let hot = frame.hot_map();
         let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
-        let want = crate::test_support::ts_interface_fields("HsVM");
+        let want = crate::test_support::ts_contract_fields("HsVM");
         assert!(
             want.len() >= 35,
             "扫描器失灵：HsVM 只扫到 {} 个字段",
@@ -3005,7 +3049,7 @@ mod tests {
         let extra: Vec<_> = got.difference(&want).collect();
         assert!(
             missing.is_empty() && extra.is_empty(),
-            "生产 hs 与 types.ts HsVM 不一致：缺 {missing:?}，多 {extra:?}"
+            "生产 hs 与生成物 HsVM（src/shared/contract/state.ts）不一致：缺 {missing:?}，多 {extra:?}"
         );
     }
 

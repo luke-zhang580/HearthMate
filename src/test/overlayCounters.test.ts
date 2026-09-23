@@ -106,7 +106,7 @@ import {
   turnElapsedShouldShow,
   turnElapsedSec,
   bgLastCombatShouldShow,
-  bgSimUiEnabled,
+  bgPlacesSummary,
   deckMetaInMatch,
   deckInitialTotal,
   overlayFontPx,
@@ -129,11 +129,9 @@ import {
   relatedHiddenCount,
   appVersionLabel,
   pendingOverflowShouldShow,
-  trinketsUnknownShouldShow,
   statusProcessKind,
   cloudStatusDegraded,
   cloudStatusClock,
-  simUnsupportedI18nKey,
   arenaOfferScoreLabel,
   isArenaLiveGameType,
   oppHandSource,
@@ -419,16 +417,12 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   );
   assert.equal(pendingOverflowShouldShow(true, true), true);
   assert.equal(pendingOverflowShouldShow(false, true), false);
-  assert.equal(trinketsUnknownShouldShow(true, { trinketsUnknown: true }), true);
-  assert.equal(trinketsUnknownShouldShow(false, { trinketsUnknown: true }), false);
   assert.equal(statusProcessKind(false, true), 'err');
   assert.equal(statusProcessKind(true, true), 'ok');
   assert.equal(cloudStatusDegraded(true, true), true);
   assert.equal(cloudStatusClock(1_700_000_000_000, 1_800_000_000_000), 1_700_000_000_000);
   assert.equal(cloudStatusClock(undefined, 1_800_000_000_000), 1_800_000_000_000);
   assert.equal(cloudStatusClock(undefined, undefined), undefined);
-  assert.equal(simUnsupportedI18nKey('anomaly'), 'bg.simUnsupported.anomaly');
-  assert.equal(simUnsupportedI18nKey('nope'), 'bg.simUnsupported.unknown');
   assert.equal(arenaOfferScoreLabel(61.2), '61.2');
   assert.equal(isArenaLiveGameType('GT_UNDERGROUND_ARENA'), true);
   assert.equal(isArenaLiveGameType('GT_RANKED'), false);
@@ -477,8 +471,10 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(turnElapsedShouldShow(true, true, undefined, 9), true);
   assert.equal(turnElapsedSec(2000, 1000), 1);
   assert.equal(bgLastCombatShouldShow(null, { turn: 1 }), true);
-  assert.equal(bgSimUiEnabled(undefined), true);
-  assert.equal(bgSimUiEnabled(false), false);
+  // C2-09：今日名次墙 → 只列出现过的名次；全 0 / 缺省不出
+  assert.equal(bgPlacesSummary([2, 0, 0, 1, 0, 0, 0, 3]), '1×2 · 4×1 · 8×3');
+  assert.equal(bgPlacesSummary([0, 0, 0, 0, 0, 0, 0, 0]), null);
+  assert.equal(bgPlacesSummary(undefined), null);
   assert.equal(deckMetaInMatch(false, true), true);
   assert.equal(deckInitialTotal([{ initial: 2 }, { initial: 1 }]), 3);
   assert.equal(overlayFontPx(1.2), 16);

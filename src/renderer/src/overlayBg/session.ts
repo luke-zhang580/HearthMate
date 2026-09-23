@@ -1,5 +1,6 @@
 /**
- * 战棋面板顶部的「今日战棋」一行：场均名次 / 吃鸡 / 前四 / 段位变化（D2-24）。
+ * 战棋面板顶部的「今日战棋」一行：场均名次 / 吃鸡 / 前四 / 段位变化（D2-24）；
+ * 键值表另加一行名次分布（`bgPlaces`，C2-09）。
  *
  * 这四项原先拼在构筑卡组面板的今日会话行里——战棋局里卡组面板是隐藏的，四项反倒没有出口；
  * 构筑局里又用不上，还把那一行挤到行尾被硬裁。现在只在这里出。
@@ -11,6 +12,7 @@ import { currentState as liveState } from '../shared/context.js';
 import { fmt, t } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { setTipKv } from '../ui/tip.js';
+import { bgPlacesSummary } from '../../../shared/overlay.js';
 
 let lastFp = '';
 
@@ -43,7 +45,15 @@ export function renderBgSessionRecap(): void {
   const session = st?.settings.showSession ? (st.session ?? null) : null;
   const fp = contentFp({
     lang: st?.lang ?? '',
-    s: session ? [session.bgAvgPlace, session.bgTop1, session.bgTop4, session.bgRatingDelta] : null,
+    s: session
+      ? [
+          session.bgAvgPlace,
+          session.bgTop1,
+          session.bgTop4,
+          session.bgRatingDelta,
+          session.bgPlaces,
+        ]
+      : null,
   });
   if (fp === lastFp) return;
   lastFp = fp;
@@ -59,9 +69,9 @@ export function renderBgSessionRecap(): void {
   span.className = 'txt';
   span.textContent = bits.map((b) => b[0]).join(' · ');
   el.append(span);
-  setTipKv(
-    el,
-    bits.map((b) => [b[1], b[2]]),
-    t('session.title'),
-  );
+  const rows = bits.map((b): [string, string] => [b[1], b[2]]);
+  // 名次分布只进键值表（行内放不下），C2-09
+  const places = bgPlacesSummary(session?.bgPlaces);
+  if (places) rows.push([t('session.bgPlaces'), places]);
+  setTipKv(el, rows, t('session.title'));
 }

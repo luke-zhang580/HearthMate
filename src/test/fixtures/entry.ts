@@ -10,7 +10,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { AppSettings, AppState } from '../../shared/types';
+import type { AppSettings, AppState } from '../../shared/contract/index.js';
 
 /** `.test-dist/test/fixtures` → 仓库根 */
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -138,11 +138,8 @@ const DEFAULT_REPLIES: Record<string, () => unknown> = {
     byClass: {},
     vsClass: {},
     months: {},
-    byDeck: {},
     byCoin: {},
     byDuration: {},
-    byDeckList: {},
-    deckListKeys: {},
     facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
     bg: { games: 0, placeN: 0 },
   }),

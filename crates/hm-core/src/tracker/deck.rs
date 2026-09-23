@@ -387,7 +387,6 @@ impl Tracker {
                         .then_with(|| compare_card_name(&a.name, &b.name))
                 });
                 SideboardGroupVM {
-                    owner_dbf_id: *owner_dbf,
                     owner_card_id: owner.map(|c| c.id.clone()).unwrap_or_default(),
                     owner_name: owner.map_or_else(|| format!("#{owner_dbf}"), |c| c.name.clone()),
                     cards: sb_cards,

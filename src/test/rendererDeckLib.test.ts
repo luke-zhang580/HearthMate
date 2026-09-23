@@ -322,3 +322,42 @@ test('D2-20：「本套对阵」没有卡组 / 没有对局时给空态 note，�
     assert.ok(host.querySelector('.note'), '本套还没有对局时应给空态 note');
   });
 });
+
+test('卡组分析：卡库查不到的牌（unknownCards）在分析面板里明示，数字偏少不再静默（IR-G1c-11）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = { decks: [deck()], fail: false, statsCalls: [], statsResolvers: [] };
+    const mod = await setupDeckLib(doc, h);
+    const analysis = {
+      curve: [0, 2, 4, 6, 4, 2, 1, 1],
+      types: { minion: 14, spell: 12, weapon: 2, location: 0 },
+      rarity: { common: 10, rare: 10, epic: 4, legendary: 4 },
+      dust: 4800,
+      runes: { blood: 0, frost: 0, unholy: 0 },
+      unknownCards: 2,
+    };
+    mod.initAppDeckLib({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        deckLibList: () => Promise.resolve(h.decks),
+        getDeckStats: () => new Promise(() => {}),
+        analyzeDeck: () => Promise.resolve(analysis),
+      },
+      scheduleRender: () => {},
+      syncActionButtons: () => {},
+    });
+    await mod.reloadDeckLib({ force: true });
+    const btn = doc.querySelector(
+      '#decklib-list .decklib-item button[aria-label="decklib.analyze"]',
+    ) as unknown as { click(): void } | null;
+    assert.ok(btn, '前置：卡组行有「分析」按钮');
+    btn!.click();
+    for (let i = 0; i < 10 && !doc.querySelector('.deck-analysis'); i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const panel = doc.querySelector('.deck-analysis');
+    assert.ok(panel, '分析面板展开了');
+    const warn = panel!.querySelector('.note.warn');
+    assert.ok(warn, '有未识别牌时出一条警示');
+    assert.ok(warn!.textContent!.includes('analysis.unknownCards'));
+  });
+});

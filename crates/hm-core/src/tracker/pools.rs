@@ -38,10 +38,10 @@ use crate::types::{
 };
 
 use super::related::{
-    collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview,
-    gen_pool_cost_buckets, hand_affect_cards, last_played_turn_of, mixtape_oracle_cards,
-    oracle_cards_from_ids, refine_died_gen_pool, remaining_draw_pool_cards,
-    resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards, zone_matches_gen_pool,
+    collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview, hand_affect_cards,
+    last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids, refine_died_gen_pool,
+    remaining_draw_pool_cards, resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards,
+    zone_matches_gen_pool,
 };
 use super::rules_api::PoolKind;
 use super::views::{grave_vm_from, mechanic_pool_cards};
@@ -268,7 +268,6 @@ impl Tracker {
                 let cards = exclude_gen_pool_self(card_id, &b.filter, raw);
                 out.push(DynamicRelatedBranchVM {
                     label: b.label.clone(),
-                    cost_buckets: gen_pool_cost_buckets(&cards),
                     cards: cards.iter().map(CardData::to_lite).collect(),
                 });
             }
@@ -276,7 +275,6 @@ impl Tracker {
             return Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Genpool,
                 cards: first.cards,
-                cost_buckets: Some(first.cost_buckets),
                 branches: Some(out),
                 ..DynamicRelatedVM::default()
             });
@@ -292,7 +290,6 @@ impl Tracker {
         let cards = exclude_gen_pool_self(card_id, &filter, raw);
         Some(DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
-            cost_buckets: Some(gen_pool_cost_buckets(&cards)),
             cards: cards.iter().map(CardData::to_lite).collect(),
             pool_source: filter.source.map(pool_source_of),
             ..DynamicRelatedVM::default()

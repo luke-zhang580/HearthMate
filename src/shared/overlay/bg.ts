@@ -98,29 +98,6 @@ export function bgRecentBoards<T extends { turn: number }>(boards: readonly T[],
   return [...boards].sort((a, b) => b.turn - a.turn).slice(0, n);
 }
 
-export function trinketsUnknownShouldShow(
-  showBgSim: boolean | undefined,
-  simResult: { trinketsUnknown?: boolean } | null | undefined,
-): boolean {
-  return showBgSim !== false && !!simResult?.trinketsUnknown;
-}
-
-const SIM_UNSUPPORTED_REASONS: ReadonlySet<string> = new Set([
-  'duo',
-  'trinket',
-  'dark-gift',
-  'anomaly',
-  'mega-windfury',
-  // Rust 版：本构建不提供战斗模拟（docs/rust/00-架构与阶段.md §0.1）
-  'unsupported',
-]);
-
-export function simUnsupportedI18nKey(reason: string | undefined): string {
-  return reason && SIM_UNSUPPORTED_REASONS.has(reason)
-    ? `bg.simUnsupported.${reason}`
-    : 'bg.simUnsupported.unknown';
-}
-
 /** 战棋随从根 id：剥 CORE_/VAN_ 与金色 `_G`，供商店对三连。 */
 function bgBaseMinionId(cardId: string): string {
   return stripSetPrefix(cardId).replace(/_G$/i, '');
@@ -180,12 +157,18 @@ export function deckPanelHiddenForBg(hasBg: boolean, soloPanel: boolean): boolea
   return hasBg && !soloPanel;
 }
 
-export function bgLastCombatShouldShow(mine: unknown, opp: unknown): boolean {
-  return !!mine || !!opp;
+/**
+ * 今日名次墙（`SessionRecapVM.bgPlaces`，下标 0 = 第 1 名的次数）→ 「1×2 · 3×1」，只列出现过的名次；
+ * 全 0 / 缺省返回 null（C2-09：这一项 Rust 早就在产出，渲染层此前零读取）。
+ */
+export function bgPlacesSummary(places: readonly number[] | undefined): string | null {
+  if (!places?.length) return null;
+  const parts = places.flatMap((n, i) => (n > 0 ? [`${i + 1}×${n}`] : []));
+  return parts.length ? parts.join(' · ') : null;
 }
 
-export function bgSimUiEnabled(showBgSim: boolean | undefined): boolean {
-  return showBgSim !== false;
+export function bgLastCombatShouldShow(mine: unknown, opp: unknown): boolean {
+  return !!mine || !!opp;
 }
 
 export function bgPoolRaces(

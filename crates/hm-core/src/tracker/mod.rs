@@ -58,8 +58,8 @@
 //! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
 //! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` / `latest_opp_board_cards` |
 //! | 卡面 / 英雄 | `make_bg_board_card` / `looks_like_bg_hero` / `ensure_bg_hero` |
-//! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `refresh_bg_sim` / `is_bg_teammate` |
-//! | 视图 | `bg_vm` / `bg_pool_vm` / `bg_live_sim_block_reason` |
+//! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `is_bg_teammate` |
+//! | 视图 | `bg_vm` / `bg_pool_vm` |
 //! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
 //!
 //! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
@@ -339,10 +339,6 @@ pub struct Tracker {
     game_start_log_ts: Option<i64>,
     /// 本局由合成 gameStart（崩溃重连）开始（L-28）。
     synthesized_bind: bool,
-    /// 异步 pro 模拟序号：过期结果丢弃。
-    pub bg_sim_pro_seq: i64,
-    /// 实时模拟防抖窗口（毫秒）。
-    pub bg_sim_debounce_ms: i64,
 
     pub active_code: Option<String>,
     pub active_name: String,
@@ -426,8 +422,6 @@ impl Tracker {
             catchup_day_hint: None,
             game_start_log_ts: None,
             synthesized_bind: false,
-            bg_sim_pro_seq: 0,
-            bg_sim_debounce_ms: 150,
             active_code: None,
             active_name: String::new(),
             active_source: DeckSource::None,
@@ -691,8 +685,6 @@ impl Tracker {
     /// TS `resetBg`。
     fn reset_bg(&mut self) {
         self.bg = BgSession::default();
-        // 单调失效令牌永不归零，避免旧局 seq=1 与新局 seq=1 的 ABA 覆盖。
-        self.bg_sim_pro_seq += 1;
         self.bg_ops.reset();
     }
 
@@ -967,10 +959,7 @@ impl Tracker {
             && self.bg.bg_board_frozen
             && crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref())
         {
-            self.with_bg_ctx(|ops, ctx| {
-                ops.complete_frozen_duo_team_boards(ctx);
-                ops.refresh_bg_sim(ctx);
-            });
+            self.with_bg_ctx(|ops, ctx| ops.complete_frozen_duo_team_boards(ctx));
         }
     }
 
@@ -1313,8 +1302,6 @@ impl Tracker {
             cards: &*self.cards,
             settings: &self.settings,
             catchup: self.catchup,
-            bg_sim_pro_seq: &mut self.bg_sim_pro_seq,
-            bg_sim_debounce_ms: self.bg_sim_debounce_ms,
         };
         let out = f(&mut *ops, &mut ctx);
         self.bg_ops = ops;
@@ -1441,7 +1428,6 @@ impl Tracker {
         let arena_gate = self.arena_discover_ids.is_some()
             && crate::game_type::is_arena_type(self.cs.game.game_type.as_deref());
         Some(DiscoverVM {
-            source_card_id: d.source_card_id.clone(),
             source_name: d
                 .source_card_id
                 .as_ref()

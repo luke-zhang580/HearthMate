@@ -30,22 +30,8 @@ use crate::types::{
 
 use super::model::{DeckEntry, GraveEntry};
 
-/// TS `genPoolCostBuckets`：费用 → 张数（键是费用的字符串形式，按数值升序）。
-#[must_use]
-pub fn gen_pool_cost_buckets(cards: &[CardData]) -> IndexMap<String, i64> {
-    let mut by_cost: Vec<(i64, i64)> = Vec::new();
-    for c in cards {
-        match by_cost.iter_mut().find(|(k, _)| *k == c.cost) {
-            Some((_, n)) => *n += 1,
-            None => by_cost.push((c.cost, 1)),
-        }
-    }
-    by_cost.sort_by_key(|(k, _)| *k);
-    by_cost
-        .into_iter()
-        .map(|(k, n)| (k.to_string(), n))
-        .collect()
-}
+// TS `genPoolCostBuckets`（费用 → 张数）随 IR-G1c-11 删除：渲染层生成池弹层按 `genPoolCostKey`
+// 就地分桶，宿主算好的 `costBuckets` 从来没有读者。
 
 /// TS `sortGenPool`：按费用 → 卡名。
 #[must_use]
@@ -502,7 +488,7 @@ pub fn mixtape_oracle_cards(
 
 #[cfg(test)]
 mod tests {
-    use super::{fizzle_hand_preview, gen_pool_cost_buckets, last_played_turn_of, sort_gen_pool};
+    use super::{fizzle_hand_preview, last_played_turn_of, sort_gen_pool};
     use crate::cards_db::CardData;
 
     fn card(name: &str, cost: i64) -> CardData {
@@ -512,16 +498,6 @@ mod tests {
             cost,
             ..CardData::default()
         }
-    }
-
-    #[test]
-    fn cost_buckets_are_numeric_ascending() {
-        let b = gen_pool_cost_buckets(&[card("a", 3), card("b", 1), card("c", 3)]);
-        assert_eq!(
-            b.keys().cloned().collect::<Vec<_>>(),
-            vec!["1".to_string(), "3".to_string()]
-        );
-        assert_eq!(b["3"], 2);
     }
 
     #[test]

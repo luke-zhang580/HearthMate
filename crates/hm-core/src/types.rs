@@ -1,9 +1,13 @@
-//! `src/shared/types.ts` 的机械翻译：AppState 及其全部子 VM、AppSettings、战绩 / 竞技场 /
-//! 卡组库记录、卡面详情。
+//! 渲染契约的**唯一来源**（D-1，推翻规格 §2.1 旧稿）：AppState 及其全部子 VM、AppSettings、
+//! 战绩 / 竞技场 / 卡组库记录、卡面详情。
 //!
-//! **`src/shared/types.ts` 是唯一契约**（规格 §2.1）。本文件的每个结构体都与那边的同名
-//! 接口逐字段对应；字段集合的一致性由 hm-app 的 `tests/ts_contract.rs` 用 ts-rs 导出物
-//! 与 TS 源码逐名比对锁死（缺字段 / 多字段都红）。
+//! 最初是 `src/shared/types.ts` 的机械翻译；2026-09-23 起反过来——TS 类型由 hm-app 的
+//! `tests/ts_contract.rs` 用 ts-rs 从本文件生成到 `src/shared/contract/*.ts`（入库，前端
+//! import），手写的 `types.ts` 已删。改这里的类型要重新生成（`HM_TS_BLESS=1 cargo test -p hm-app
+//! --test ts_contract`），生成物与提交内容不一致时该测试失败。
+//!
+//! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`（ts-rs 一并跳过，C2-09）；
+//! 序列化出 `null` 的可空字段标 `ts(optional = false)`，生成物里是 `T | null`。
 //!
 //! # 翻译口径
 //!
@@ -97,7 +101,6 @@ contract! {
 contract! {
     /// 备牌区（乐队经理 ETC / 千变机甲）分组。
     pub struct SideboardGroupVM {
-        pub owner_dbf_id: i64,
         pub owner_card_id: String,
         pub owner_name: String,
         pub cards: Vec<CardVM>,
@@ -180,8 +183,9 @@ contract! {
         pub source: DeckSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub code: Option<String>,
-        /// 卡组英雄 dbfId（组卡编码用）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 卡组英雄 dbfId：对局外按它反查职业，取构筑云统计（`Engine::constructed_cloud_keys`）。
+        /// **Rust 内部用，不上线**（C2-09：渲染层零读取，`#[serde(skip)]` 连带 ts-rs 一起跳过）。
+        #[serde(skip)]
         pub hero_dbf: Option<i64>,
         pub total_remaining: i64,
         pub hand_size: i64,
@@ -634,7 +638,6 @@ contract! {
 contract! {
     /// 场上随从（入场序号 = 亡语触发顺序近似）。
     pub struct BoardMinionVM {
-        pub entity_id: i64,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -780,8 +783,6 @@ contract! {
     pub struct DynamicRelatedBranchVM {
         pub label: String,
         pub cards: Vec<CardLiteVM>,
-        /// 费用分桶：键是费用的字符串形式，值是张数
-        pub cost_buckets: IndexMap<String, i64>,
     }
 }
 
@@ -798,8 +799,6 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub unknown_count: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost_buckets: Option<IndexMap<String, i64>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub branches: Option<Vec<DynamicRelatedBranchVM>>,
@@ -810,6 +809,7 @@ contract! {
     /// 卡面详情（`get-card-details` IPC）。
     pub struct CardDetailVM {
         /// TS：`CardLiteVM | null` ——**显式 null**（不是缺省），所以序列化时不跳过
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub card: Option<CardLiteVM>,
         /// 会产生这张牌的母卡（本卡为衍生物时）
         pub parents: Vec<CardLiteVM>,
@@ -827,6 +827,7 @@ contract! {
         /// 「缺省」与「显式 null」区分开，但 serde 默认把两者都反序列化成 `None`，
         /// 这里按单层 `Option` 处理：缺省与 null 在渲染层同义（都走「无动态关联」）。
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pub dynamic: Option<DynamicRelatedVM>,
     }
 }
@@ -1265,49 +1266,9 @@ contract! {
 /* ═════════════════════════ 酒馆战棋 ═════════════════════════ */
 
 contract! {
-    /// 战棋随从的战斗特征（`MatchBgCombatMinion` / `BgBoardCardVM` / `SimMinion` 的公共部分）。
-    ///
-    /// TS 里这三个形状 `extends BgMinionTraits` 并**逐字重复**声明了同名字段
-    /// （见 types.ts 的 `TODO(E-14)`）；Rust 侧一律平铺，重复声明自然消失。
-    pub struct BgMinionTraits {
-        /// 酒馆等级兜底：真实 techLevel 不可得时用 cost 估算英雄伤害
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub poisonous: Option<bool>,
-        /// 毒性：首次实际伤害随从时摧毁该目标，随后失效
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub reborn: Option<bool>,
-        /// 真实酒馆等级；估算英雄伤害时优先于 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        /// 顺劈：攻击时溅射目标相邻随从
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cleave: Option<bool>,
-        /// 超级风怒：一轮攻击 4 次
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mega_windfury: Option<bool>,
-        /// B5：与 enchantCardIds 逐下标对齐的 TAG_SCRIPT_DATA_NUM_1；长度不符即整体丢弃
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
-        /// 同上，第二个数值（引擎 BoardEnchantment.tagScriptDataNum2）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-    }
-}
-
-contract! {
-    /// 战绩/剪贴板里的战棋随从快照（`extends BgMinionTraits`，父字段平铺）。
+    /// 战绩/剪贴板里的战棋随从快照（TS 旧稿 `extends BgMinionTraits`，父字段平铺；D-1 删了那个只剩测试在用的基形状）。
     pub struct MatchBgCombatMinion {
-        // ── BgMinionTraits ──
+        // ── 战斗特征（原 BgMinionTraits） ──
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1370,48 +1331,53 @@ contract! {
 }
 
 contract! {
-    /// 酒馆战棋：阵容中的单张随从（`extends BgMinionTraits`，父字段平铺）。
+    /// 酒馆战棋：阵容中的单张随从（TS 旧稿 `extends BgMinionTraits`，父字段平铺）。
+    ///
+    /// **线上只有身份与身材**（`cardId / name / cost / atk / health`，C2-09）：关键词与附魔
+    /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
+    /// 渲染层零读取（悬浮层阵容行只画费用 / 名字 / 身材），每帧热帧里历次阵容 × 8 英雄的这些键
+    /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，ts-rs 生成物里没有它们。
     pub struct BgBoardCardVM {
-        // ── BgMinionTraits（`cost` 在 TS 里被收窄为必填，见下） ──
-        #[serde(skip_serializing_if = "Option::is_none")]
+        // ── 战斗特征：Rust 内部用，不上线 ──
+        #[serde(skip)]
         pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub poisonous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub reborn: Option<bool>,
-        /// 酒馆等级（CardsDb techLevel）；供战斗模拟器估算英雄伤害
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 酒馆等级（CardsDb techLevel）
+        #[serde(skip)]
         pub tech_level: Option<i64>,
         /// 顺劈（战斗 tag CLEAVE）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub cleave: Option<bool>,
         /// 超级风怒（战斗 tag MEGA_WINDFURY）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub mega_windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub enchant_script_nums2: Option<Vec<i64>>,
-        // ── 自有字段 ──
+        /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
+        #[serde(skip)]
+        pub enchant_card_ids: Option<Vec<String>>,
+        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
+        /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
+        #[serde(skip)]
+        pub enchant_script_nums: Option<Vec<i64>>,
+        // ── 线上字段 ──
         pub card_id: String,
         pub name: String,
-        /// 与 `BgMinionTraits.cost` 同义，这里收窄为必填
+        /// 费用（必填；战绩快照里同名字段是可选）
         pub cost: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub atk: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub health: Option<i64>,
-        /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
-        /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
     }
 }
 
@@ -1426,7 +1392,6 @@ contract! {
 contract! {
     /// Duo 队友盘面。
     pub struct BgDuoBoardVM {
-        pub player_id: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1435,202 +1400,12 @@ contract! {
     }
 }
 
-/// `BgSimResultVM.engine`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimEngine {
-    #[serde(rename = "pro")]
-    Pro,
-    #[serde(rename = "basic")]
-    Basic,
-}
-
-/// `BgSimResultVM.damageRangeKind`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum DamageRangeKind {
-    #[serde(rename = "min-max")]
-    MinMax,
-    #[serde(rename = "p10-p90")]
-    P10P90,
-}
-
-/// `BgSimSampleVM.outcome`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimOutcome {
-    #[default]
-    #[serde(rename = "won")]
-    Won,
-    #[serde(rename = "lost")]
-    Lost,
-    #[serde(rename = "tied")]
-    Tied,
-}
-
 contract! {
-    /// 样本回放的单步。
-    pub struct BgSimSampleStepVM {
-        #[serde(rename = "type")]
-        pub step_type: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub source: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub target: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub deaths: Option<Vec<String>>,
-    }
-}
-
-contract! {
-    /// 一局样本回放摘要。
-    pub struct BgSimSampleVM {
-        pub outcome: BgSimOutcome,
-        pub steps: Vec<BgSimSampleStepVM>,
-        /// 步骤被截断（原始动作数超过上限）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub truncated: Option<bool>,
-    }
-}
-
-contract! {
-    /// 战棋模拟展示摘要；伤害/致死字段仅在上下文可靠时出现。
-    ///
-    /// **本项目不移植战斗模拟**（用户定案，规格 §0.1）：`simulate-bg-battle` 固定返回
-    /// `{ ok: false, error: 'unsupported' }`。此形状保留只为契约完整——旧战绩里可能存着
-    /// 由 TS 版写下的结果，读回来不能丢字段。
-    pub struct BgSimResultVM {
-        /// 胜率百分比 0–100
-        pub win: f64,
-        pub tie: f64,
-        pub loss: f64,
-        /// 本次结果实际完成的模拟局数；Electron 引擎填写，Tauri 不支持模拟时缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub iterations: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub unknown: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub engine: Option<BgSimEngine>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cards_fetched_at: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cards_stale: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub min_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub max_damage_dealt: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub min_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub max_damage_taken: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage_range_kind: Option<DamageRangeKind>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub lethal_for: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub lethal_against: Option<f64>,
-        /// 对手饰品在日志中不可见、无法证明其不存在：结果按「无对手饰品」模拟，
-        /// 存在乐观偏差（P3-31）。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub trinkets_unknown: Option<bool>,
-        /// 最优站位：原输入 mine 的下标排列；缺省表示未搜索
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub best_mine: Option<Vec<i64>>,
-        /// B3：bestMine 是**启发式**结果，UI 必须说明排序仅供参考
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub best_mine_heuristic: Option<bool>,
-        /// B-01：pro 引擎失败 / 超时后的 basic 回退（已跑满迭代），UI 应标注
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub pro_fallback: Option<bool>,
-        /// B-08：伤害上限口径未知（英雄生命不全）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub damage_cap_unknown: Option<bool>,
-        /// 官方引擎的一局样本回放摘要
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sample: Option<BgSimSampleVM>,
-    }
-}
-
-/// B4：模拟输入中被默认值顶替的未知项。
-///
-/// `'oppGlobalInfo'` 是结构性未知：对手招募阶段日志不可见，其引擎全局计数恒为 0。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimUnknownInput {
-    #[serde(rename = "myTier")]
-    MyTier,
-    #[serde(rename = "myHealth")]
-    MyHealth,
-    #[serde(rename = "myHero")]
-    MyHero,
-    #[serde(rename = "oppTier")]
-    OppTier,
-    #[serde(rename = "oppHealth")]
-    OppHealth,
-    #[serde(rename = "oppHero")]
-    OppHero,
-    #[serde(rename = "oppGlobalInfo")]
-    OppGlobalInfo,
-}
-
-/// `BgVM.simUnsupportedReason`：当前模拟器不能可靠覆盖的模式。
-///
-/// 本项目恒为 [`Unsupported`](Self::Unsupported)：战斗模拟不移植（规格 §0.1）。
-/// 另外五个值是 TS 版的判定结果，读旧战绩 / 旧缓存时还会遇到，故整份保留。
-///
-/// **契约**：`'unsupported'` 是 Rust 版新加的取值，与 `src/shared/types.ts` 的联合、
-/// `src/shared/overlay/bg.ts` 的 `SIM_UNSUPPORTED_REASONS` 白名单与
-/// `locales/{zh-CN,en-US}.json` 的 `bg.simUnsupported.unsupported` 一致。
-/// 渲染层的模拟交互（重算 / 战斗工具 / 盘面导入导出）已随 TD-06 删除，只剩 fail-close 提示。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum BgSimUnsupportedReason {
-    #[serde(rename = "duo")]
-    Duo,
-    #[serde(rename = "trinket")]
-    Trinket,
-    #[serde(rename = "dark-gift")]
-    DarkGift,
-    #[serde(rename = "anomaly")]
-    Anomaly,
-    #[serde(rename = "mega-windfury")]
-    MegaWindfury,
-    /// 本构建不提供战斗模拟（用户定案，规格 §0.1）
-    #[serde(rename = "unsupported")]
-    Unsupported,
-}
-
-contract! {
-    /// 卡牌身份对（`BgVM.simUnsupportedTrinkets` / `myTrinkets` / `triplesNear` /
-    /// `anomaly` / `BgHeroVM.trinkets` 共用的 `{ cardId, name }` 内联对象）。
+    /// 卡牌身份对（`BgVM.myTrinkets` / `triplesNear` / `anomaly` / `BgHeroVM.trinkets`
+    /// 共用的 `{ cardId, name }` 内联对象）。
     pub struct BgCardRefVM {
         pub card_id: String,
         pub name: String,
-    }
-}
-
-contract! {
-    /// 伤害上限所需上下文（`BgVM.simContext`）。
-    pub struct BgSimContextVM {
-        pub current_turn: i64,
-        pub number_of_players_alive: i64,
-        /// partial=true：在场英雄未全部已知生命，但已知存活数 ≥ 5 已足以确定上限（B-08）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub partial: Option<bool>,
-    }
-}
-
-contract! {
-    /// 模拟用酒馆等级（`BgVM.simTiers`）。
-    pub struct BgSimTiersVM {
-        pub mine: i64,
-        pub opp: i64,
     }
 }
 
@@ -1703,9 +1478,6 @@ contract! {
         /// 展示用剩余生命（HEALTH − DAMAGE，不含护甲）
         pub health: i64,
         pub armor: i64,
-        /// 有效生命（生命 − 伤害 + 护甲）。生命未知或已出局时缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub effective_health: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tech_level: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1719,8 +1491,9 @@ contract! {
         pub is_last_combat_opponent: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_board: Option<Vec<BgBoardCardVM>>,
-        /// 战网名（日志 PlayerName）；未解析时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 战网名（日志 PlayerName）；未解析时缺省。**Rust 内部用，不上线**（C2-09）：
+        /// 只用来查官方榜对手 MMR（`app.rs`）与主播模式判定，渲染层零读取。
+        #[serde(skip)]
         pub player_name: Option<String>,
         /// 与该英雄的交手阵容历史（最近若干次）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1728,11 +1501,13 @@ contract! {
         /// 该英雄已获得的饰品（若日志可见）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub trinkets: Option<Vec<BgCardRefVM>>,
-        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**（C2-09）：原本只喂战斗
+        /// 模拟（R1 不移植），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
+        /// `skip` 并补 `{cardId, name}` 即可。
+        #[serde(skip)]
         pub hero_power_card_id: Option<String>,
-        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（C2-09，同上）。
+        #[serde(skip)]
         pub quest_rewards: Option<Vec<String>>,
         /// 酒馆升级时机（等级升高时的回合）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1758,25 +1533,6 @@ contract! {
         /// Duo 队友与对方队友的冻结盘面
         #[serde(skip_serializing_if = "Option::is_none")]
         pub duo_boards: Option<BgDuoBoardsVM>,
-        /// 本地战斗模拟胜率。TS 是 `BgSimResultVM | null` **且可选**；
-        /// 本项目不移植模拟，恒为缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_result: Option<BgSimResultVM>,
-        /// 当前模拟器不能可靠覆盖的模式；存在时禁止自动模拟与手动重摆
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unsupported_reason: Option<BgSimUnsupportedReason>,
-        /// B2：导致 `simUnsupportedReason==='trinket'` 的具体饰品
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unsupported_trinkets: Option<Vec<BgCardRefVM>>,
-        /// B4：本次模拟里被引擎默认值顶替的未知输入
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_unknown_inputs: Option<Vec<BgSimUnknownInput>>,
-        /// 伤害上限所需上下文；缺省时致死率必须隐藏
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_context: Option<BgSimContextVM>,
-        /// 模拟用酒馆等级（我方 / 对手），供悬浮层重摆 IPC
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sim_tiers: Option<BgSimTiersVM>,
         /// 本局异常（开局进入 PLAY/SETASIDE 的异常实体）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub anomaly: Option<BgCardRefVM>,
@@ -1976,8 +1732,6 @@ contract! {
 contract! {
     /// 发现/三选面板。
     pub struct DiscoverVM {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub source_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub source_name: Option<String>,
         pub cards: Vec<DiscoverCardVM>,
@@ -2563,26 +2317,33 @@ contract! {
     }
 }
 
-contract! {
-    /// 以**像素**记忆位置的悬浮层设置值（TS `OverlayPixelPos extends OverlayPos`）。
-    ///
-    /// TS 侧还有一个 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期
-    /// 区分像素位与比例位，`JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，
-    /// 两个独立结构体天然互不兼容，品牌字段因此**不翻译**。
-    pub struct OverlayPixelPos {
-        pub x: f64,
-        pub y: f64,
-    }
+/// 以**像素**记忆位置的悬浮层设置值（TS 旧稿 `OverlayPixelPos extends OverlayPos`）。
+///
+/// TS 侧另有 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期区分像素位与比例位，
+/// `JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，两个独立结构体天然互不兼容；
+/// 生成物（D-1）靠整型覆写 `ts(type)` 把品牌带过去——覆写与 `rename_all` / `optional_fields`
+/// 不兼容，所以这两个类型不走 `contract!`（字段名 `x` / `y` 本就无须改名）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-export",
+    ts(type = "{ x: number, y: number, readonly __unit?: 'px' }")
+)]
+pub struct OverlayPixelPos {
+    pub x: f64,
+    pub y: f64,
 }
 
-contract! {
-    /// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）。
-    ///
-    /// 同样丢弃 TS 的 `__unit?: 'ratio'` 品牌字段，理由见 [`OverlayPixelPos`]。
-    pub struct OverlayRatioPos {
-        pub x: f64,
-        pub y: f64,
-    }
+/// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）；品牌 `__unit?: 'ratio'`，理由见 [`OverlayPixelPos`]。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-export",
+    ts(type = "{ x: number, y: number, readonly __unit?: 'ratio' }")
+)]
+pub struct OverlayRatioPos {
+    pub x: f64,
+    pub y: f64,
 }
 
 contract! {
@@ -2998,8 +2759,6 @@ contract_custom_default! {
         pub show_play_order: bool,
         /// 悬浮层模块：酒馆战棋面板
         pub show_bg_panel: bool,
-        /// 战棋本地战斗模拟（简化 Bob's Buddy 估算）
-        pub show_bg_sim: bool,
         /// 悬浮层模块：发现/三选助手
         pub show_discover: bool,
         /// 主窗口 / 悬浮层：今日会话摘要
@@ -3205,7 +2964,6 @@ impl Default for AppSettings {
             show_effects: false,
             show_play_order: false,
             show_bg_panel: true,
-            show_bg_sim: true,
             show_discover: false,
             show_session: true,
             auto_detect_deck: true,
@@ -3484,15 +3242,12 @@ contract! {
         pub by_class: IndexMap<String, MatchSummaryBucket>,
         pub vs_class: IndexMap<String, MatchSummaryBucket>,
         pub months: IndexMap<String, MatchSummaryBucket>,
-        pub by_deck: IndexMap<String, MatchSummaryBucket>,
         /// 先后手（只计写入了 coinPlay 的记录）
         pub by_coin: IndexMap<String, MatchSummaryBucket>,
         /// 时长桶 short / mid / long
         pub by_duration: IndexMap<String, MatchSummaryBucket>,
-        /// 同牌表合并（卡组码文本不同仍算一套）
-        pub by_deck_list: IndexMap<String, MatchSummaryBucket>,
-        /// deckCode → 牌表指纹；渲染层用它把多版本码合并到 byDeckList
-        pub deck_list_keys: IndexMap<String, String>,
+        // `byDeck` / `byDeckList` / `deckListKeys` 随 IR-G1c-11 删除：渲染层从没读过（按卡组的战绩走
+        // `get-deck-stats`，同牌表并桶在那边做），每次拉摘要都白算、白传一遍全部卡组码。
         pub facets: MatchSummaryFacets,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub first_ts: Option<i64>,
@@ -3653,52 +3408,6 @@ contract! {
     }
 }
 
-contract! {
-    /// 战棋本地战斗模拟器的输入随从（`extends BgMinionTraits`，父字段平铺）。
-    ///
-    /// **本项目不移植战斗模拟**（用户定案）；形状保留只为契约完整。
-    pub struct SimMinion {
-        // ── BgMinionTraits ──
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub poisonous: Option<bool>,
-        /// 毒性：首次实际伤害随从时摧毁该目标，随后失效
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub reborn: Option<bool>,
-        /// 顺劈（如穴居多头蛇）：攻击时溅射目标相邻随从
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cleave: Option<bool>,
-        /// 超级风怒：一轮攻击 4 次
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mega_windfury: Option<bool>,
-        /// 真实酒馆等级（tracker 从战棋快照填充）；估算英雄伤害时优先于 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub tech_level: Option<i64>,
-        /// 酒馆等级兜底：真实 techLevel 不可得时由调用方填入 cost
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums2: Option<Vec<i64>>,
-        // ── 自有字段 ──
-        pub card_id: String,
-        pub atk: i64,
-        pub health: i64,
-        /// 附加效果 cardId（磁力 / 临时亡语等）。pro 引擎映射为 BoardEntity.enchantments
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds 逐下标对齐的 tagScriptDataNum1；长度不符即整体丢弃
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
-    }
-}
-
 /* ═════════════════════════ 竞技场轮次存档 ═════════════════════════ */
 
 contract! {
@@ -3731,8 +3440,7 @@ pub enum ArenaMode {
 contract! {
     /// 一轮竞技场（`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaRun`；`get-arena-runs` IPC 的元素）。
     ///
-    /// 不在 `src/shared/types.ts` 里，因此不参与 ts-rs 字段集合比对；
-    /// 迁移时以 `arenaStore.ts` 为准。
+    /// 生成物在 `src/shared/contract/records.ts`（D-1）；形状以 `arenaStore.ts` 为准。
     pub struct ArenaRun {
         pub id: String,
         /// Arena.log 中 Draft Deck ID 派生的稳定键；旧存档可缺省
@@ -3995,7 +3703,8 @@ contract! {
     ///
     /// 可空字段（TS 写成 `X | null`）在 Rust 侧是 `Option<X>` 且**不跳过序列化**——
     /// TS 端 `JSON.stringify` 会把 `null` 写出来，渲染层也按「键存在、值为 null」读，
-    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。
+    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。这些字段逐个标
+    /// `ts(optional = false)`，生成物里是 `x: X | null` 而不是 `x?: X`（D-1）。
     pub struct AppState {
         /// 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
         pub seq: i64,
@@ -4007,28 +3716,41 @@ contract! {
         pub settings: AppSettings,
         pub hs: HsVM,
         pub cards_db: CardsDbVM,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub deck: Option<DeckVM>,
         pub opp: OppVM,
         pub game: GameVM,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub secrets: Option<SecretVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub grave: Option<GraveVM>,
         /// 场上随从入场序；无随从时 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub board: Option<BoardVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub counters: Option<CountersVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub effects: Option<EffectsVM>,
         /// 发现/三选；无进行中的选择时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub discover: Option<DiscoverVM>,
         /// 今日会话；无战绩时仍给出 0-0
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub session: Option<SessionRecapVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg: Option<BgVM>,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub bg_pool: Option<BgPoolVM>,
         /// 本地 meta 卡牌表现（胜率 / 调度留牌）；无数据时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats: Option<IndexMap<String, MetaStatEntry>>,
         /// 逐卡逐指标来源
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub meta_stats_sources: Option<IndexMap<String, MetaStatSourceEntry>>,
         /// metaStats 来自内置演示样本时为 true
         pub meta_stats_sample: bool,
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub cloud: Option<CloudVM>,
     }
 }

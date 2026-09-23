@@ -6,12 +6,9 @@
 //! 规格 `docs/rust/00-架构与阶段.md` §0.1：不移植 `bgSim*` / `bgBestPos` / `bgManualSim`
 //! / `bgSimSanitize` / `bgSimPro.worker`，不引入任何 JS 运行时。因此：
 //!
-//! - [`types::BgVM`](crate::types::BgVM) 的 `sim_result` / `sim_unsupported_trinkets` /
-//!   `sim_unknown_inputs` / `sim_context` / `sim_tiers` **一律缺省**；
-//! - `sim_unsupported_reason` 恒为
-//!   [`BgSimUnsupportedReason::Unsupported`](crate::types::BgSimUnsupportedReason::Unsupported)
-//!   （serde 名 `"unsupported"`，本包同步加进 `src/shared/types.ts` 的联合与
-//!   `locales/*.json` 的 `bg.simUnsupported.unsupported`）。
+//! - [`types::BgVM`](crate::types::BgVM) **没有** `sim*` 字段：D-5（2026-09-23）连同
+//!   `showBgSim` 设置、`simulate-bg-battle` 命令与悬浮层「暂不支持」占位行一并删除
+//!   （此前是恒缺省的结果字段加恒为 `"unsupported"` 的 `simUnsupportedReason`）。
 //!
 //! **对局追踪照常**：英雄 / 血量 / 护甲 / 等级 / 名次 / 下个对手 / 历次阵容 / 随从池 /
 //! 英雄选择候选 / 榜单 MMR。

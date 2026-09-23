@@ -244,20 +244,10 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
         opp_hero: opponent
             .map(|h| h.hero_card_id.clone())
             .filter(|id| !id.is_empty()),
-        // `??` 只在 simTiers 整个缺省时回落：simTiers 在场而 mine 为 0 时，TS 取的是 0
-        // （随后被 `> 0` 滤掉），不会再去拿英雄的 techLevel——`map` 而不是 `and_then`
-        my_tier: positive(
-            bg.sim_tiers
-                .as_ref()
-                .map(|t| t.mine)
-                .or_else(|| me.and_then(|h| h.tech_level)),
-        ),
-        opp_tier: positive(
-            bg.sim_tiers
-                .as_ref()
-                .map(|t| t.opp)
-                .or_else(|| opponent.and_then(|h| h.tech_level)),
-        ),
+        // TS 是 `simTiers?.mine ?? hero.techLevel`；Rust 从不产出 simTiers（D-5 已删该字段），
+        // 所以直接取英雄自己的酒馆等级
+        my_tier: positive(me.and_then(|h| h.tech_level)),
+        opp_tier: positive(opponent.and_then(|h| h.tech_level)),
         my_health: (my_health > 0).then_some(my_health),
         opp_health: (opp_health > 0).then_some(opp_health),
         anomaly: bg
@@ -272,7 +262,7 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
 #[cfg(test)]
 mod board_export_tests {
     use super::{bg_board_minion_to_json, pick_opp_combat_board, snapshot_bg_board_export};
-    use crate::types::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgSimTiersVM, BgVM};
+    use crate::types::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgVM};
 
     fn minion(card_id: &str, atk: i64, health: i64) -> BgBoardCardVM {
         BgBoardCardVM {
@@ -415,7 +405,7 @@ mod board_export_tests {
         assert_eq!(out.opp.len(), 1);
         assert_eq!(out.my_hero.as_deref(), Some("HERO_ME"));
         assert_eq!(out.opp_hero.as_deref(), Some("HERO_OPP"));
-        // 没有 simTiers 时回落到英雄自己的酒馆等级
+        // 酒馆等级取英雄自己的 techLevel
         assert_eq!((out.my_tier, out.opp_tier), (Some(4), Some(6)));
         // v2：有效生命 = 生命 + 护甲
         assert_eq!((out.my_health, out.opp_health), (Some(35), Some(35)));
@@ -424,14 +414,6 @@ mod board_export_tests {
             out.available_races.as_deref(),
             Some(&["MURLOC".to_string()][..])
         );
-
-        // simTiers 在场就以它为准（哪怕是 0 —— 0 会被 `> 0` 滤掉，而不是回落到 techLevel）
-        let zeroed = BgVM {
-            sim_tiers: Some(BgSimTiersVM { mine: 0, opp: 2 }),
-            ..bg.clone()
-        };
-        let out = snapshot_bg_board_export(&zeroed).expect("同上");
-        assert_eq!((out.my_tier, out.opp_tier), (None, Some(2)));
 
         // 双方都空 = 没有可导出的战斗
         assert!(snapshot_bg_board_export(&BgVM::default()).is_none());

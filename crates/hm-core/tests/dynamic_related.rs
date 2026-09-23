@@ -223,11 +223,6 @@ fn gen_pool_reads_the_graveyard() {
     assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
     assert_eq!(vm.pool_source, Some(PoolSource::Died));
     assert_eq!(names(&vm), vec!["M_DR"], "只有亡语随从进复活池");
-    assert_eq!(
-        vm.cost_buckets.as_ref().and_then(|b| b.get("6")).copied(),
-        Some(1),
-        "费用分桶按费用字符串计数"
-    );
 }
 
 /// 分派顺序（修过的语义差异）：`DAL_173` 同时登记了

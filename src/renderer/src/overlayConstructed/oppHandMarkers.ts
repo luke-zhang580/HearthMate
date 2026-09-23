@@ -39,7 +39,7 @@ import {
 } from '../../../shared/overlay.js';
 import { isBattlegroundsType } from '../../../shared/matches.js';
 import { MARKER_I18N } from '../../../shared/cardMarkers.js';
-import type { OppHandCardVM } from '../../../shared/types.js';
+import type { OppHandCardVM } from '../../../shared/contract/index.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';

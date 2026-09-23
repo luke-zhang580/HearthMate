@@ -166,77 +166,65 @@ mod gated {
 
 /* ─────────────── TS 契约扫描（C1-01 运行期契约测试） ─────────────── */
 
-/// `src/shared/types.ts` 里 `export interface <name>` 的**顶层**字段名（含 `extends` 父接口）。
+/// 生成物 `src/shared/contract/*.ts` 里 `export type <name> = { … }` 的**顶层**字段名（D-1）。
 ///
-/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：静态守卫
-/// （`tests/ts_contract.rs`）只比 Rust 类型与 TS 接口的字段名，手拼 / 漏填的字段照不出。
-pub fn ts_interface_fields(name: &str) -> std::collections::BTreeSet<String> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/types.ts");
-    let src = std::fs::read_to_string(&path).expect("读 src/shared/types.ts");
-    let src = strip_ts_comments(&src);
-    let head = format!("export interface {name} ");
-    let start = src
-        .find(&head)
-        .unwrap_or_else(|| panic!("types.ts 里没有 interface {name}"));
-    let rest = &src[start + head.len()..];
-    let brace = rest.find('{').expect("接口体");
-    let parents: Vec<String> = rest[..brace]
-        .trim()
-        .strip_prefix("extends ")
-        .map(|e| e.split(',').map(|s| s.trim().to_string()).collect())
-        .unwrap_or_default();
-    let mut depth = 0usize;
-    let mut body_end = brace;
-    for (i, ch) in rest[brace..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    body_end = brace + i;
-                    break;
+/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：生成物本身由 `tests/ts_contract.rs`
+/// 锁在 Rust 类型上，而手拼 / 漏填 / `#[serde(skip)]` 错放这类「类型对、实际发出的键不对」的问题
+/// 只有对着真实帧才照得出。ts-rs 的对象形状是 `{ a: T, b?: U, }`：顶层按逗号切分。
+pub fn ts_contract_fields(name: &str) -> std::collections::BTreeSet<String> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/contract");
+    let head = format!("export type {name} = {{");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .expect("读 src/shared/contract")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ts"))
+        .collect();
+    files.sort();
+    for path in files {
+        let src = strip_ts_comments(&std::fs::read_to_string(&path).expect("读生成物"));
+        let Some(start) = src.find(&head) else {
+            continue;
+        };
+        let body = &src[start + head.len()..];
+        let mut out = std::collections::BTreeSet::new();
+        let mut depth = 1usize;
+        let mut seg = String::new();
+        let flush = |seg: &mut String, out: &mut std::collections::BTreeSet<String>| {
+            if let Some((key, _)) = seg.trim().split_once(':') {
+                let key = key
+                    .trim()
+                    .trim_start_matches("readonly ")
+                    .trim_end_matches('?')
+                    .trim();
+                if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.insert(key.to_string());
                 }
             }
-            _ => {}
-        }
-    }
-    let body = &rest[brace + 1..body_end];
-    let mut out = std::collections::BTreeSet::new();
-    let mut depth = 0usize;
-    let mut line = String::new();
-    let flush = |line: &mut String, out: &mut std::collections::BTreeSet<String>| {
-        if let Some((key, _)) = line.trim().split_once(':') {
-            let key = key
-                .trim()
-                .trim_start_matches("readonly ")
-                .trim_end_matches('?')
-                .trim();
-            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                out.insert(key.to_string());
+            seg.clear();
+        };
+        for ch in body.chars() {
+            match ch {
+                '{' | '[' | '(' | '<' => {
+                    depth += 1;
+                    seg.push(ch);
+                }
+                '}' | ']' | ')' | '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    seg.push(ch);
+                }
+                ',' if depth == 1 => flush(&mut seg, &mut out),
+                _ => seg.push(ch),
             }
         }
-        line.clear();
-    };
-    for ch in body.chars() {
-        match ch {
-            '{' | '[' | '(' | '<' => {
-                depth += 1;
-                line.push(ch);
-            }
-            '}' | ']' | ')' | '>' => {
-                depth = depth.saturating_sub(1);
-                line.push(ch);
-            }
-            ';' | '\n' if depth == 0 => flush(&mut line, &mut out),
-            _ => line.push(ch),
-        }
+        flush(&mut seg, &mut out);
+        out.retain(|f| !f.starts_with("__"));
+        return out;
     }
-    flush(&mut line, &mut out);
-    for parent in parents {
-        out.extend(ts_interface_fields(&parent));
-    }
-    out.retain(|f| !f.starts_with("__"));
-    out
+    panic!("src/shared/contract 里没有 export type {name}");
 }
 
 fn strip_ts_comments(src: &str) -> String {

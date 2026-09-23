@@ -1,5 +1,5 @@
 import { formatByteCount } from '../../../shared/format.js';
-import type { CardsDbVM } from '../../../shared/types.js';
+import type { CardsDbVM } from '../../../shared/contract/index.js';
 
 type Translate = (key: string) => string;
 type Interpolate = (key: string, vars: Record<string, string | number>) => string;

@@ -11,16 +11,17 @@
 //! ```
 //!
 //! 2026-09-22 起 TS 主进程已归档到分支 `archive/electron-ts`，上面这条生成命令只能在该分支上跑；
-//! 本夹具自此是**冻结参照**：新增设置键时按 TS 语义手工追加（WP-2 的两个悬浮层标记键即如此）。
+//! 本夹具自此是**冻结参照**：新增设置键时按 TS 语义手工追加（WP-2 的两个悬浮层标记键即如此），
+//! 删除设置键时同样手工删（D-5 删 `showBgSim`，98 → 97 键）。
 //!
 //! 它锁住三件事：
 //!
-//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（98 键）；
+//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（97 键）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
 //!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 57 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
-//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 98。
+//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 97。
 
 use std::collections::BTreeSet;
 
@@ -77,7 +78,7 @@ fn field_set_matches_ts_default_settings() {
         only_rs.is_empty(),
         "Rust 的 AppSettings 多出这些键（TS 侧不认识）：{only_rs:?}"
     );
-    assert_eq!(ts.len(), 98, "TS 出厂键数变了，夹具要重新生成");
+    assert_eq!(ts.len(), 97, "TS 出厂键数变了，夹具要重新生成");
 }
 
 #[test]
@@ -213,12 +214,12 @@ fn reading_a_v1_settings_file_loses_nothing() {
         Some(&Value::from(CURRENT_SETTINGS_VERSION))
     );
 
-    // 3. 一键不丢：内存里仍是 98 键，落盘体同样
-    assert_eq!(store.raw().len(), 98);
+    // 3. 一键不丢：内存里仍是 97 键，落盘体同样
+    assert_eq!(store.raw().len(), 97);
     let on_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
     let on_disk = on_disk.as_object().expect("对象");
-    assert_eq!(on_disk.len(), 98, "落盘体丢了键");
+    assert_eq!(on_disk.len(), 97, "落盘体丢了键");
     let ts = ts_defaults();
     let missing: Vec<&String> = ts.keys().filter(|k| !on_disk.contains_key(*k)).collect();
     assert!(missing.is_empty(), "落盘体缺这些键：{missing:?}");

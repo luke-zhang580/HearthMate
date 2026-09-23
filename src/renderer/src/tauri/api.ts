@@ -170,7 +170,6 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'toggle-secret': ['cardId'],
   'get-http-overlay-url': [],
   'rotate-http-overlay-token': [],
-  'simulate-bg-battle': ['payload'],
   'export-matches-csv': ['opts'],
   'backup-data': [],
   'export-diagnostics': [],
@@ -252,20 +251,55 @@ function createStateBridge(g: TauriGlobal): StateBridge {
   const shards: Record<string, unknown> = {};
   const subscribers = new Set<(s: unknown) => void>();
 
-  const adoptShards = (s: unknown): void => {
-    if (!s || typeof s !== 'object') return;
-    const src = s as Record<string, unknown>;
+  /*
+   * 分片与字典的「数据年龄」（帧序号，IR-G-05）。推送事件（state-shard / i18n）不带 seq，但同一次
+   * 广播里它们排在该帧 `state` 之前发出：到达时先按「已知最新 seq + 1」记下界并挂起，随后那条
+   * `state` 到了再确认成它的 seq。get-state 回包（完整快照，自带分片与字典）只在自己的 seq 不小于
+   * 这个年龄时才覆盖缓存——会话中迟到的旧回包不得把新分片 / 新字典盖回去（Rust Broadcaster 已按
+   * 新 revision 记账，不会重发，盖回去就一直是旧值）。
+   */
+  const shardSeq: Record<string, number> = {};
+  let i18nSeq = 0;
+  const pendingShards = new Set<string>();
+  let pendingI18n = false;
+
+  const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
+  const nextSeq = (): number => seqOf(lastPushed) + 1;
+  /** 推送来的分片：总是最新的，照收，年龄记下界并挂起待本帧 state 确认 */
+  const adoptPushedShards = (payload: unknown): void => {
+    if (!payload || typeof payload !== 'object') return;
+    const src = payload as Record<string, unknown>;
     for (const k of SHARD_KEYS) {
-      if (k in src) shards[k] = src[k];
+      if (!(k in src)) continue;
+      shards[k] = src[k];
+      shardSeq[k] = nextSeq();
+      pendingShards.add(k);
     }
   };
-  const seqOf = (s: unknown): number => (s as { seq?: number } | undefined)?.seq ?? 0;
+  /** 本帧 state 到了：挂起的分片 / 字典的年龄确认成本帧 seq */
+  const confirmPending = (seq: number): void => {
+    for (const k of pendingShards) shardSeq[k] = Math.max(shardSeq[k] ?? 0, seq);
+    pendingShards.clear();
+    if (pendingI18n) i18nSeq = Math.max(i18nSeq, seq);
+    pendingI18n = false;
+  };
   const keepNewest = (s: unknown): void => {
+    const seq = seqOf(s);
     const dict = (s as { i18n?: unknown } | undefined)?.i18n;
-    if (dict && typeof dict === 'object') lastI18n = dict as Record<string, string>;
-    // get-state 的完整快照自带分片：并入缓存，免得随后的热帧把它们补成旧值
-    adoptShards(s);
-    if (seqOf(s) >= seqOf(lastPushed)) lastPushed = s;
+    if (dict && typeof dict === 'object' && seq >= i18nSeq) {
+      lastI18n = dict as Record<string, string>;
+      i18nSeq = seq;
+    }
+    // get-state 的完整快照自带分片：并入缓存，免得随后的热帧把它们补成旧值——但只收不比缓存旧的
+    if (s && typeof s === 'object') {
+      const src = s as Record<string, unknown>;
+      for (const k of SHARD_KEYS) {
+        if (!(k in src) || seq < (shardSeq[k] ?? 0)) continue;
+        shards[k] = src[k];
+        shardSeq[k] = seq;
+      }
+    }
+    if (seq >= seqOf(lastPushed)) lastPushed = s;
   };
   const withI18n = (s: unknown): unknown => {
     if (!s || typeof s !== 'object') return s;
@@ -286,12 +320,15 @@ function createStateBridge(g: TauriGlobal): StateBridge {
     listenOwn<unknown>(g, I18N_CHANNEL, (e) => {
       if (e.payload && typeof e.payload === 'object') {
         lastI18n = e.payload as Record<string, string>;
+        i18nSeq = nextSeq();
+        pendingI18n = true;
       }
     }),
     listenOwn<unknown>(g, STATE_SHARD_CHANNEL, (e) => {
-      adoptShards(e.payload);
+      adoptPushedShards(e.payload);
     }),
     listenOwn<unknown>(g, STATE_CHANNEL, (e) => {
+      confirmPending(seqOf(e.payload));
       keepNewest(e.payload);
       // 快照在 Set 上迭代期间可能被 unsubscribe 改写，先拷一份
       for (const fn of [...subscribers]) fn(lastPushed);
@@ -651,6 +688,5 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     toggleSecret: (cardId) => call('toggle-secret', cardId),
     deckLibList: () => call('deck-lib-list'),
     importDeck: (text) => call('import-deck', text),
-    simulateBgBattle: (payload) => call('simulate-bg-battle', payload),
   };
 }

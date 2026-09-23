@@ -23,21 +23,17 @@
 //! | [`BgOps::ensure_bg_hero`] | `:229 ensureBgHero` | `trackerCs.ts:823` |
 //! | [`BgOps::refresh_bg_triples_near`] | `:183 refreshBgTriplesNear` | `tracker.ts:800`、`trackerCs.ts:437,858` |
 //! | [`BgOps::note_bg_hp_curve`] | `:1428 noteBgHpCurve` | `tracker.ts:802` |
-//! | [`BgOps::refresh_bg_sim`] | `:977 refreshBgSim` | `tracker.ts:705` |
 //! | [`BgOps::is_bg_teammate`] | `:2062 isBgTeammate` | `tracker.ts:1053`（`resolveOppPid`） |
 //! | [`BgOps::bg_vm`] | `:1827 bgVM` | `tracker.ts:929`、`trackerMatch.ts:373` |
 //! | [`BgOps::bg_pool_vm`] | `:2012 bgPoolVM` | `tracker.ts:942` |
-//! | [`BgOps::bg_live_sim_block_reason`] | `:1180` | `mainIpcHandlers.ts:896`（hm-app，不经 Tracker） |
-//! | （无：TS `bgManualSimExtras`） | `:1195` | `mainIpcHandlers.ts:897`（未移植，见下） |
 //!
-//! TS 的 `bgManualSimExtras` 返回形状 `SimSideExtras` 含模拟器输入
-//! （`BgsPlayerGlobalInfoPatch` 等），而模拟**已定案不移植**（规格 §0.1 / ROADMAP R1），
-//! 所以它没有进 trait，Rust 侧也没有同名函数（C3-18：此前这里的 rustdoc 链接指向已删除的方法）。
+//! TS 的 `refreshBgSim` / `bgLiveSimBlockReason` / `bgManualSimExtras` 只服务战斗模拟，模拟**已定案不移植**
+//! （规格 §0.1 / ROADMAP R1）；D-5（2026-09-23）连同 `BgVM.sim*` 契约一并删除，trait 里不再有模拟入口。
 //!
 //! # 为什么方法都吃一个 [`BgCtx`]
 //!
 //! TS 的 `BgOps` 不持有对局状态，只持缓存：它通过 `BgHost` 读写 **Tracker 拥有的**
-//! `bg` / `cs` / `cardsDb` / `catchup` / `bgSimProSeq`。而 `trackerCs.ts` 自己也直接写
+//! `bg` / `cs` / `cardsDb` / `catchup`。而 `trackerCs.ts` 自己也直接写
 //! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardOwnerPid` / `bg.bgBoardFrozen`，
 //! 与 `bgOps.*` 调用交织。所以战棋实现**不能**独占 `BgSession`——
 //! Rust 侧把它留在 `Tracker` 上，每次调用借给实现方。
@@ -46,7 +42,7 @@
 
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
-use crate::types::{AppSettings, BgBoardCardVM, BgPoolVM, BgSimUnsupportedReason, BgVM};
+use crate::types::{AppSettings, BgBoardCardVM, BgPoolVM, BgVM};
 
 use super::session::{BgSession, ConstructedSession};
 
@@ -70,12 +66,8 @@ pub struct BgCtx<'a> {
     pub cs: &'a ConstructedSession,
     pub cards: &'a dyn CardsDb,
     pub settings: &'a AppSettings,
-    /// 是否在追赶批次内（`refreshBgSim` 唯一的读点：追赶期只排一次防抖）。
+    /// 是否在追赶批次内。
     pub catchup: bool,
-    /// 异步 pro 模拟的单调失效令牌（`trackerBg.ts` 会 `++`）。
-    pub bg_sim_pro_seq: &'a mut i64,
-    /// 实时模拟防抖窗口（毫秒）。
-    pub bg_sim_debounce_ms: i64,
 }
 
 // `dyn CardsDb` 不要求 `Debug`（实现方是卡库索引，打印它没有意义），
@@ -95,7 +87,6 @@ impl std::fmt::Debug for BgCtx<'_> {
             .field("bg_mode", &self.bg.bg_mode)
             .field("my_player_id", &self.cs.my_player_id)
             .field("catchup", &self.catchup)
-            .field("bg_sim_pro_seq", &self.bg_sim_pro_seq)
             .finish_non_exhaustive()
     }
 }
@@ -191,7 +182,6 @@ pub trait BgOps: Send + Sync {
 
     fn refresh_bg_triples_near(&mut self, ctx: &mut BgCtx<'_>);
     fn note_bg_hp_curve(&mut self, ctx: &mut BgCtx<'_>);
-    fn refresh_bg_sim(&mut self, ctx: &mut BgCtx<'_>);
     fn is_bg_teammate(&self, ctx: &BgReadCtx<'_>, pid: i64) -> bool;
 
     /* ── 视图 ── */
@@ -203,7 +193,6 @@ pub trait BgOps: Send + Sync {
     fn bg_pool_identity(&self) -> Option<u64> {
         None
     }
-    fn bg_live_sim_block_reason(&self, ctx: &BgReadCtx<'_>) -> Option<BgSimUnsupportedReason>;
 
     /* ── 生命周期 ── */
 
@@ -267,7 +256,6 @@ impl BgOps for NoBg {
     }
     fn refresh_bg_triples_near(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn note_bg_hp_curve(&mut self, _ctx: &mut BgCtx<'_>) {}
-    fn refresh_bg_sim(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn is_bg_teammate(&self, _ctx: &BgReadCtx<'_>, _pid: i64) -> bool {
         false
     }
@@ -275,9 +263,6 @@ impl BgOps for NoBg {
         None
     }
     fn bg_pool_vm(&mut self, _ctx: &mut BgCtx<'_>) -> Option<BgPoolVM> {
-        None
-    }
-    fn bg_live_sim_block_reason(&self, _ctx: &BgReadCtx<'_>) -> Option<BgSimUnsupportedReason> {
         None
     }
     fn reset(&mut self) {}

@@ -10,7 +10,14 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
-import type { AppState, BgVM, CardVM, DeckVM, GameVM, SessionRecapVM } from '../shared/types';
+import type {
+  AppState,
+  BgVM,
+  CardVM,
+  DeckVM,
+  GameVM,
+  SessionRecapVM,
+} from '../shared/contract/index.js';
 
 const ZH = zhDict();
 const fill = (key: string, n: string | number): string => ZH[key]!.replace('{n}', String(n));
@@ -26,6 +33,8 @@ test('今日会话：构筑面板只放 W-L（带省略号结构与 tip），战
       bgTop1: 1,
       bgTop4: 2,
       bgRatingDelta: 86,
+      // C2-09：今日名次墙（下标 0 = 第 1 名）——此前 Rust 在产出、渲染层零读取
+      bgPlaces: [1, 0, 1, 1, 0, 0, 0, 0],
     };
     const game = (p: Partial<GameVM>): GameVM =>
       ({ inGame: true, turn: 5, myTurn: true, myThinkSec: 0, oppThinkSec: 0, ...p }) as GameVM;
@@ -78,7 +87,10 @@ test('今日会话：构筑面板只放 W-L（带省略号结构与 tip），战
       ])
         assert.ok(bgText.includes(bit), `战棋行缺「${bit}」：${bgText}`);
       assert.ok(bgRecap.querySelector('.txt'));
-      assert.ok((bgRecap.getAttribute('data-tip-kv') ?? '').includes('+86'), '战棋行缺键值表 tip');
+      const kv = bgRecap.getAttribute('data-tip-kv') ?? '';
+      assert.ok(kv.includes('+86'), '战棋行缺键值表 tip');
+      assert.ok(kv.includes(ZH['session.bgPlaces']!), `键值表缺名次分布一行：${kv}`);
+      assert.ok(kv.includes('1×1 · 3×1 · 4×1'), `名次分布只列出现过的名次：${kv}`);
 
       // 设置关掉：两边都不出
       await host.push((s) => ({ ...s, settings: { ...s.settings, showSession: false } }));

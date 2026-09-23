@@ -241,8 +241,6 @@ fn battlegrounds_fixture_replays_into_bg_vm() {
     let duo = bg.duo_boards.as_ref().expect("vm.json 的 bg.duoBoards");
     assert!(duo.my_teammate.is_some(), "我方队友盘面");
     assert!(duo.opp_teammate.is_some(), "对方队友盘面");
-    // 战斗模拟不移植：这一条是契约差异，恒缺省
-    assert!(bg.sim_result.is_none(), "本项目不移植战斗模拟");
 }
 
 /// 序列化出的 `state` 帧就是渲染层拿到的那一份：键名必须是 camelCase 且字段都在。

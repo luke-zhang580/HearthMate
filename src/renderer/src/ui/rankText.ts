@@ -6,7 +6,7 @@
  * 经本模块格式化，`rank` 串只留作诊断。
  */
 import { rankMedalParts } from '../../../shared/matches.js';
-import type { RankDetail, RankMedal } from '../../../shared/types.js';
+import type { RankDetail, RankMedal } from '../../../shared/contract/index.js';
 import { t } from '../shared/i18n.js';
 
 /** 单个段位：`钻石 5` / `传说 #1234`；读不出段位返回空串 */

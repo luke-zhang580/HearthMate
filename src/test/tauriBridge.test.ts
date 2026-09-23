@@ -251,6 +251,30 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(seen.at(-1)?.i18n, { a: 'b' });
   });
 
+  test(`tauri/${which}：迟到的旧 get-state 回包不得把新分片 / 新字典盖回去（IR-G-05）`, async () => {
+    const host = fakeTauri();
+    const api = await build(host);
+    const seen: Record<string, unknown>[] = [];
+    call<() => void>(api, 'onState', (s: unknown) => seen.push(s as Record<string, unknown>));
+    // 会话中：一次广播 = 字典 + 分片 + 本帧 state（seq 9）
+    host.emit('i18n', { k: 'new' });
+    host.emit('state-shard', { settings: { v: 2 } });
+    host.emit('state', { seq: 9 });
+    // 状态页点「我已重启」发的 get-state 回包晚到，内容是 seq 2 时的旧快照
+    host.invokeResult = { seq: 2, settings: { v: 1 }, i18n: { k: 'old' } };
+    const state = (await call<Promise<unknown>>(api, 'getState')) as Record<string, unknown>;
+    assert.deepEqual(state.settings, { v: 2 }, 'getState 返回的仍是新分片');
+    assert.deepEqual(state.i18n, { k: 'new' }, '字典不被旧回包替换');
+    host.emit('state', { seq: 10 });
+    assert.deepEqual(seen.at(-1)?.settings, { v: 2 }, '之后的热帧合回的是新分片');
+    assert.deepEqual(seen.at(-1)?.i18n, { k: 'new' });
+    // 比缓存新的回包照收
+    host.invokeResult = { seq: 12, settings: { v: 3 }, i18n: { k: 'newer' } };
+    const newer = (await call<Promise<unknown>>(api, 'getState')) as Record<string, unknown>;
+    assert.deepEqual(newer.settings, { v: 3 });
+    assert.deepEqual(newer.i18n, { k: 'newer' });
+  });
+
   test(`tauri/${which}：onState 的 unsubscribe 真的摘掉订阅，底层 listen 只挂一次`, async () => {
     const host = fakeTauri();
     const api = await build(host);
