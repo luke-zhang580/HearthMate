@@ -9,14 +9,14 @@ use hm_core::log::time::{
 };
 use serde_json::Value;
 
-fn vectors() -> Option<Value> {
-    let file = hm_golden::golden_root().join("time").join("vectors.json");
-    if !file.is_file() {
-        println!("skip: 金标尚未导出（{}）", file.display());
-        return None;
-    }
+/// 时间向量金标；随仓库入库，缺失即失败（C3-01）。
+fn vectors() -> Value {
+    let file = hm_golden::require_golden()
+        .join("time")
+        .join("vectors.json");
+    hm_golden::require_file(&file);
     let text = std::fs::read_to_string(&file).expect("读 time/vectors.json 失败");
-    Some(serde_json::from_str(&text).expect("time/vectors.json 不是合法 JSON"))
+    serde_json::from_str(&text).expect("time/vectors.json 不是合法 JSON")
 }
 
 /// `null` ←→ `None`，数字 ←→ `Some(i64)`。
@@ -36,7 +36,7 @@ fn rows<'a>(root: &'a Value, key: &str) -> &'a Vec<Value> {
 
 #[test]
 fn time_vectors_match_ts() {
-    let Some(root) = vectors() else { return };
+    let root = vectors();
     assert_eq!(root["tz"], "UTC", "金标时区口径变了，Rust 侧折日假设失效");
 
     for row in rows(&root, "logTimeOfDayMs") {

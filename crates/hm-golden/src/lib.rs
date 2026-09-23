@@ -1,10 +1,12 @@
 //! # hm-golden
 //!
-//! 金标对拍（**dev-only**，`publish = false`）：读 `fixtures/golden/**`（由 TS 侧
-//! `npm run dump-golden` 产出，P0-B 交付），跑 hm-core / hm-data，与 TS 产物逐字段比对。
+//! 金标对拍（**dev-only**，`publish = false`）：读 `fixtures/golden/**`，跑 hm-core / hm-data，
+//! 与快照逐字段比对。初版快照由已归档的 TS 导出器产出；TS 主进程归档后它们是 **Rust 自己的
+//! 回归快照**，重写走 `HM_GOLDEN_BLESS=1` + `scripts/golden-diff-check.mjs`（ROADMAP R7，
+//! 见 `fixtures/golden/README.md`）。
 //!
 //! 规格见 `docs/rust/00-架构与阶段.md` §2.3。本 crate 只提供比对工具，
-//! 断言在 `tests/golden.rs` 里。
+//! 断言在 `tests/*.rs` 里。
 
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
@@ -28,10 +30,40 @@ pub fn golden_root() -> PathBuf {
         .join("golden")
 }
 
-/// 金标是否已导出。P0-B 落地前恒为 `false`，测试据此 skip 而不是红。
+/// 取金标根目录；**不存在就直接失败**（C3-01）。
+///
+/// 阶段 0（金标导出与工作区并行落地）时这里是 `golden_available() -> bool`，
+/// 缺目录时各用例 `return` 成「通过」。金标入库之后那条分支只剩一个作用：目录被改名、
+/// 稀疏检出或 CI 没带夹具时，十来个对拍用例在 0.01 s 内全绿、一条金标都没比。
+/// 所以现在缺目录一律 panic，并把实际查找的路径打出来。
 #[must_use]
-pub fn golden_available() -> bool {
-    golden_root().is_dir()
+#[track_caller]
+pub fn require_golden() -> PathBuf {
+    require_golden_at(&golden_root())
+}
+
+/// [`require_golden`] 的可注入版本（单测用它验证「缺目录必红」）。
+#[must_use]
+#[track_caller]
+pub fn require_golden_at(root: &Path) -> PathBuf {
+    assert!(
+        root.is_dir(),
+        "金标目录不存在：{}。fixtures/golden 随仓库入库，缺失说明检出不完整（稀疏检出 / \
+         目录被改名 / CI 没带夹具）；金标缺失不能当作通过。重写金标见 fixtures/golden/README.md",
+        root.display()
+    );
+    root.to_path_buf()
+}
+
+/// 对拍依赖的单个随包文件（如 `data/cards-snapshot-zhCN.json.gz`）；不存在就失败，口径同
+/// [`require_golden_at`]。
+#[track_caller]
+pub fn require_file(path: &Path) {
+    assert!(
+        path.is_file(),
+        "对拍依赖的文件不存在：{}（随仓库入库，缺失不能当作通过）",
+        path.display()
+    );
 }
 
 /// canonical JSON 比较：`1` 与 `1.0` 视为相等，浮点允许 `abs < 1e-9` 的末位差。
@@ -322,5 +354,25 @@ mod tests {
     #[test]
     fn canonical_json_file_ends_with_one_newline() {
         assert_eq!(super::canonical_json_file(&json!({})), "{}\n");
+    }
+
+    /// C3-01：金标目录缺失必须红，不能像阶段 0 那样 `return` 成通过。
+    #[test]
+    #[should_panic(expected = "金标目录不存在")]
+    fn missing_golden_dir_fails_instead_of_skipping() {
+        let missing = std::env::temp_dir().join("hm-golden-c3-01-definitely-missing");
+        let _ = std::fs::remove_dir_all(&missing);
+        let _ = super::require_golden_at(&missing);
+    }
+
+    #[test]
+    #[should_panic(expected = "对拍依赖的文件不存在")]
+    fn missing_bundled_file_fails_instead_of_skipping() {
+        super::require_file(&std::env::temp_dir().join("hm-golden-c3-01-missing.json.gz"));
+    }
+
+    #[test]
+    fn repo_golden_dir_is_present() {
+        assert!(super::require_golden().join("power").is_dir());
     }
 }

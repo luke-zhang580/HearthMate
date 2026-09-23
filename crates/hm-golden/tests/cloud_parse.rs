@@ -18,23 +18,16 @@ fn cloud_dir(endpoint: &str) -> PathBuf {
     hm_golden::golden_root().join("cloud").join(endpoint)
 }
 
-/// 读一组 `{input,parsed}`；金标未导出时返回 `None`（调用方 skip 而不是红）。
-fn load_case(endpoint: &str) -> Option<(Vec<Value>, Vec<Value>)> {
-    let dir = cloud_dir(endpoint);
-    if !dir.is_dir() {
-        println!(
-            "skip: cloud/{endpoint} —— 金标尚未导出（{}）",
-            dir.display()
-        );
-        return None;
-    }
+/// 读一组 `{input,parsed}`；目录缺失即失败（C3-01：不再 skip 成通过）。
+fn load_case(endpoint: &str) -> (Vec<Value>, Vec<Value>) {
+    let dir = hm_golden::require_golden_at(&cloud_dir(endpoint));
     let read = |name: &str| -> Vec<Value> {
         let path = dir.join(name);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("解析 {} 失败：{e}", path.display()))
     };
-    Some((read("input.json"), read("parsed.json")))
+    (read("input.json"), read("parsed.json"))
 }
 
 /// 逐条比对；不等时把两侧 canonical JSON 都打出来，便于一眼看出差在哪个字段。
@@ -65,9 +58,7 @@ fn map_to_value<T: serde::Serialize>(map: &indexmap::IndexMap<String, T>) -> Val
 
 #[test]
 fn bg_hero_stats_matches_ts() {
-    let Some((inputs, expected)) = load_case("bg-hero-stats") else {
-        return;
-    };
+    let (inputs, expected) = load_case("bg-hero-stats");
     assert_cases("bg-hero-stats", &inputs, &expected, |input| {
         map_to_value(&parse::parse_bg_hero_stats(input))
     });
@@ -75,9 +66,7 @@ fn bg_hero_stats_matches_ts() {
 
 #[test]
 fn arena_class_stats_matches_ts() {
-    let Some((inputs, expected)) = load_case("arena-class-stats") else {
-        return;
-    };
+    let (inputs, expected) = load_case("arena-class-stats");
     assert_cases("arena-class-stats", &inputs, &expected, |input| {
         map_to_value(&parse::parse_arena_class_stats(input))
     });
@@ -85,9 +74,7 @@ fn arena_class_stats_matches_ts() {
 
 #[test]
 fn constructed_archetypes_matches_ts() {
-    let Some((inputs, expected)) = load_case("constructed-archetypes") else {
-        return;
-    };
+    let (inputs, expected) = load_case("constructed-archetypes");
     assert_cases("constructed-archetypes", &inputs, &expected, |input| {
         map_to_value(&parse::parse_constructed_archetypes(input))
     });
@@ -95,9 +82,7 @@ fn constructed_archetypes_matches_ts() {
 
 #[test]
 fn arena_discover_pool_matches_ts() {
-    let Some((inputs, expected)) = load_case("arena-discover-pool") else {
-        return;
-    };
+    let (inputs, expected) = load_case("arena-discover-pool");
     assert_cases("arena-discover-pool", &inputs, &expected, |input| {
         serde_json::to_value(parse::parse_arena_discover_pool(input)).expect("序列化失败")
     });
@@ -106,9 +91,7 @@ fn arena_discover_pool_matches_ts() {
 #[test]
 fn arena_card_stats_matches_ts() {
     // 这一组的 input 每条是 `{ match, draft }` 两份载荷
-    let Some((inputs, expected)) = load_case("arena-card-stats") else {
-        return;
-    };
+    let (inputs, expected) = load_case("arena-card-stats");
     assert_cases("arena-card-stats", &inputs, &expected, |input| {
         let match_json = input.get("match").cloned().unwrap_or(Value::Null);
         let draft_json = input.get("draft").cloned().unwrap_or(Value::Null);
@@ -122,9 +105,7 @@ fn arena_card_stats_matches_ts() {
 #[test]
 fn constructed_card_stats_matches_ts() {
     // 这一组的 input 每条是 `ConstructedCardDataRow[][]`
-    let Some((inputs, expected)) = load_case("constructed-card-stats") else {
-        return;
-    };
+    let (inputs, expected) = load_case("constructed-card-stats");
     assert_cases("constructed-card-stats", &inputs, &expected, |input| {
         let lists: Vec<Vec<parse::ConstructedCardDataRow>> =
             serde_json::from_value(input.clone()).expect("cardsDataLists 解析失败");
@@ -134,11 +115,7 @@ fn constructed_card_stats_matches_ts() {
 
 #[test]
 fn pure_vectors_match_ts() {
-    let dir = cloud_dir("pure");
-    if !dir.is_dir() {
-        println!("skip: cloud/pure —— 金标尚未导出（{}）", dir.display());
-        return;
-    }
+    let dir = hm_golden::require_golden_at(&cloud_dir("pure"));
     let text =
         std::fs::read_to_string(dir.join("vectors.json")).expect("读 pure/vectors.json 失败");
     let vectors: Value = serde_json::from_str(&text).expect("解析 pure/vectors.json 失败");
@@ -217,11 +194,7 @@ fn manifest_now_ms() -> f64 {
 
 #[test]
 fn all_seven_cloud_cases_are_covered() {
-    let root = hm_golden::golden_root().join("cloud");
-    if !root.is_dir() {
-        println!("skip: cloud/ 金标尚未导出");
-        return;
-    }
+    let root = hm_golden::require_golden_at(&hm_golden::golden_root().join("cloud"));
     let mut dirs: Vec<String> = std::fs::read_dir(&root)
         .expect("读 fixtures/golden/cloud 失败")
         .filter_map(Result::ok)

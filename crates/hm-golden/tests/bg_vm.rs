@@ -22,7 +22,7 @@ use hm_core::bg::BgOps;
 use hm_core::events::PowerEvent;
 use hm_golden::cards_fixture::FixtureCardsDb;
 use hm_golden::power::ConstructedStub;
-use hm_golden::{golden_available, golden_root, json_eq_canonical};
+use hm_golden::{golden_root, json_eq_canonical, require_golden};
 use serde_json::Value;
 
 /// `vm.json` 里属于战斗模拟、本版本不产出的字段前缀。
@@ -136,11 +136,7 @@ fn bg_case_dirs() -> Vec<String> {
 
 #[test]
 fn bg_vm_matches_golden() {
-    if !golden_available() {
-        eprintln!("fixtures/golden 不存在，跳过（跑 npm run dump-golden 生成）");
-        return;
-    }
-    let repo_root = golden_root()
+    let repo_root = require_golden()
         .parent()
         .and_then(Path::parent)
         .expect("金标根的上两级即仓库根")
@@ -200,10 +196,7 @@ fn bg_vm_matches_golden() {
 /// 本版本的 `simUnsupportedReason` 恒为 `"unsupported"`：这是契约，不能顺手被剔除口径掩盖。
 #[test]
 fn every_bg_case_reports_simulation_unsupported() {
-    if !golden_available() {
-        return;
-    }
-    let repo_root = golden_root()
+    let repo_root = require_golden()
         .parent()
         .and_then(Path::parent)
         .expect("仓库根")
