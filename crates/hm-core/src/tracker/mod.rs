@@ -591,13 +591,18 @@ impl Tracker {
             .iter()
             .map(|(dbf, e)| (*dbf, e.remaining))
             .collect();
-        self.reconnect_snapshot = Some(reconnect::capture_reconnect_snapshot(
+        let mut snapshot = reconnect::capture_reconnect_snapshot(
             &self.cs,
             &self.log_session_key,
             self.now_ms(),
             self.active_code.as_deref(),
             &deck_remaining,
-        ));
+        );
+        // 离场后重连（B1-03）沿用同一局的来源键与开局时刻
+        snapshot.match_source_key = self.cs.match_source_key.clone();
+        snapshot.game_start_log_ts = self.game_start_log_ts;
+        snapshot.game_start_wall = self.game_start_wall;
+        self.reconnect_snapshot = Some(snapshot);
     }
 
     /// TS `resetSession(logSessionKey)`。
@@ -813,12 +818,15 @@ impl Tracker {
             return;
         }
         let synthesized = *synthesized == Some(true);
+        // 断线后先离开了对局场景（on_scene 已存快照并清场）再重连：解析器照样按 STEP 标出
+        // reconnect，但 tracker 已不在局内——与崩溃重连的合成局同样消费快照（B1-03 = CR-08）
+        let reconnect_after_leave = *reconnect == Some(true);
         self.synthesized_bind = synthesized;
         if synthesized {
             self.decks.allow_stale_bind();
         }
-        // 快照只在印记有效期内被合成局消费（T-03）
-        let usable = synthesized
+        // 快照只在印记有效期内被合成局 / 离场后的重连消费（T-03）
+        let usable = (synthesized || reconnect_after_leave)
             && reconnect_snapshot_usable(
                 self.reconnect_snapshot.as_ref().map(|s| &s.stamp),
                 self.now_ms(),
@@ -837,6 +845,20 @@ impl Tracker {
             _ => None,
         };
         self.game_start_log_ts = self.log_timestamp(log_time.as_deref());
+        // 离场后的重连是同一局：战绩来源键 / 开局时刻沿用断线前的（时长按整局算，
+        // 追赶重放同一段日志时也得到同一个来源键）
+        if let (true, Some(snap)) = (reconnect_after_leave, snapshot.as_ref()) {
+            if snap.match_source_key.is_some() {
+                self.cs.match_source_key = snap.match_source_key.clone();
+            }
+            if snap.game_start_log_ts.is_some() {
+                self.game_start_log_ts = snap.game_start_log_ts;
+            }
+        }
+        let resumed_wall = snapshot
+            .as_ref()
+            .filter(|_| reconnect_after_leave)
+            .and_then(|s| (s.game_start_wall > 0).then_some(s.game_start_wall));
         // 一份快照三张白名单
         if let Some(snapshot) = snapshot {
             let active_code = self.active_code.clone();
@@ -859,6 +881,9 @@ impl Tracker {
         self.cs.my_name = None;
         self.match_recorded = false;
         self.game_start_wall = self.now_ms();
+        if let Some(wall) = resumed_wall {
+            self.game_start_wall = wall;
+        }
     }
 
     /// TS `onGameMeta`。

@@ -260,3 +260,134 @@ fn b1_09_damage_on_turn_saturates() {
     feed(&mut t, &[hit.clone(), hit]);
     assert_eq!(t.cs.my_damage_on_turn, i64::MAX);
 }
+
+/* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
+
+/// 本地 1 号位的一小段对局：牌库 3 张（20..22 隐藏），调度后抽到 20=A，第 3 回合打出。
+fn b1_03_opening() -> Vec<String> {
+    let mut v = game_head(None);
+    for id in 20..=22 {
+        v.push(pw(&format!("FULL_ENTITY - Creating ID={id} CardID=")));
+        v.push(pw("    tag=ZONE value=DECK"));
+        v.push(pw("    tag=CONTROLLER value=1"));
+        v.push(pw("    tag=CARDTYPE value=INVALID"));
+    }
+    v.extend([
+        pw("TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN"),
+        pw("TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY"),
+        pw("TAG_CHANGE Entity=GameEntity tag=TURN value=3"),
+        pw("TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=1"),
+        pw("SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=A"),
+        pw("    tag=CARDTYPE value=MINION"),
+        pw("    tag=ZONE value=HAND"),
+        pw("BLOCK_START BlockType=PLAY Entity=[entityName=卡A id=20 zone=HAND zonePos=1 cardId=A player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 "),
+        pw("    TAG_CHANGE Entity=[entityName=卡A id=20 zone=HAND zonePos=1 cardId=A player=1] tag=ZONE value=PLAY "),
+        pw("BLOCK_END"),
+    ]);
+    v
+}
+
+/// 重连快照：CREATE_GAME 的 GameEntity 带当前 STEP，随后整局实体重放。
+fn b1_03_reconnect_snapshot() -> Vec<String> {
+    let mut v = game_head(Some("MAIN_ACTION"));
+    v.extend([
+        pw("FULL_ENTITY - Creating ID=20 CardID=A"),
+        pw("    tag=ZONE value=PLAY"),
+        pw("    tag=CONTROLLER value=1"),
+        pw("    tag=CARDTYPE value=MINION"),
+    ]);
+    for id in 21..=22 {
+        v.push(pw(&format!("FULL_ENTITY - Creating ID={id} CardID=")));
+        v.push(pw("    tag=ZONE value=DECK"));
+        v.push(pw("    tag=CONTROLLER value=1"));
+        v.push(pw("    tag=CARDTYPE value=INVALID"));
+    }
+    v.push(pw("TAG_CHANGE Entity=GameEntity tag=TURN value=3"));
+    v
+}
+
+/// 离开对局场景：tracker 存快照并清场，宿主随之 `PowerLogParser::reset()`（`with_power_reset`）。
+fn leave_gameplay(t: &mut Tracker, parser: &mut PowerLogParser) {
+    t.on_scene(Some("HUB".into()));
+    parser.reset();
+}
+
+/// B1-03：构筑局中断线 → 客户端退回主界面 → 自动重连。重连快照的 `CREATE_GAME` 此前在
+/// `running=false` 下被当成新局，快照白存：出牌历史丢失、抽牌数归零。
+#[test]
+fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
+    let mut parser = PowerLogParser::new();
+    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    let evs = parse(&mut parser, &b1_03_opening());
+    feed(&mut t, &evs);
+    assert_eq!(t.cs.my_played.get("A"), Some(&1), "前置：断线前打出了 A");
+    assert_eq!(t.cs.my_cards_drawn, 1, "前置：断线前抽了 1 张");
+
+    leave_gameplay(&mut t, &mut parser);
+    assert!(!t.cs.game.in_game, "离场即清场");
+
+    t.on_scene(Some("GAMEPLAY".into()));
+    let evs = parse(&mut parser, &b1_03_reconnect_snapshot());
+    assert!(
+        evs.iter().any(|e| matches!(
+            e,
+            PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            }
+        )),
+        "解析器按 GameEntity 头部的 STEP 判重连，不看 running"
+    );
+    feed(&mut t, &evs);
+    assert!(t.cs.game.in_game);
+    assert_eq!(t.cs.my_played.get("A"), Some(&1), "出牌历史从快照恢复");
+    assert_eq!(t.cs.play_timeline.len(), 1, "出牌时间线从快照恢复");
+    assert_eq!(t.cs.my_cards_drawn, 1, "抽牌数从快照恢复");
+    let zones: Vec<bool> = evs
+        .iter()
+        .filter_map(|e| match e {
+            PowerEvent::Zone {
+                from,
+                synthesized_snapshot,
+                ..
+            } if from == "CREATED" => Some(*synthesized_snapshot == Some(true)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !zones.is_empty() && zones.iter().all(|s| *s),
+        "重连快照的整局实体按「快照对齐」发出：{zones:?}"
+    );
+}
+
+/// B1-03 的反面：离场后开的是**新局**（GameEntity 头部没有 MAIN_* STEP），快照必须作废。
+#[test]
+fn b1_03_new_game_after_leaving_discards_snapshot() {
+    let mut parser = PowerLogParser::new();
+    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    let evs = parse(&mut parser, &b1_03_opening());
+    feed(&mut t, &evs);
+    leave_gameplay(&mut t, &mut parser);
+    t.on_scene(Some("GAMEPLAY".into()));
+    let evs = parse(&mut parser, &game_head(None));
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        PowerEvent::GameStart {
+            reconnect: None,
+            synthesized: None,
+            ..
+        }
+    )));
+    // 定义块在下一行才收口（GameStart 要等 GameEntity 头部读完才定夺）
+    let mut evs = evs;
+    evs.extend(parse(
+        &mut parser,
+        &[pw("TAG_CHANGE Entity=GameEntity tag=TURN value=1")],
+    ));
+    feed(&mut t, &evs);
+    assert!(t.cs.game.in_game);
+    assert!(t.cs.my_played.is_empty(), "新局不继承上一局的快照");
+    assert_eq!(t.cs.my_cards_drawn, 0);
+}

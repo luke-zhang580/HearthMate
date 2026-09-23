@@ -684,6 +684,9 @@ impl PowerLogParser {
     /// 说明这局早就开打了——同一局的重连快照，而不是新对局：标 `reconnect` 让 Tracker 走
     /// 快照恢复而不是 `resetAfterGame`，并打开 `synthesized_snapshot_active`，使随后整副牌库 /
     /// 整手牌的 `CREATED→DECK/HAND` 按「快照对齐」而不是对局中「获得」处理。
+    ///
+    /// 解析器是否 `running` 不参与判定（B1-03）：客户端内重连（running）与「先回主界面再重连」
+    /// （tracker 离场时已 reset，running=false）走同一条路，由 Tracker 按自己是否仍在局内分流。
     fn settle_pending_create_game(&mut self) {
         let Some(pending) = self.pending_create_game.take() else {
             return;
@@ -1097,21 +1100,16 @@ impl PowerLogParser {
         let log_time_owned = || log_time.filter(|s| !s.is_empty()).map(str::to_owned);
 
         if t == "CREATE_GAME" {
-            // 对局中重打 CREATE_GAME = 客户端内断线重连（同一局重发全量实体快照）。
-            // 是不是重连要看 GameEntity 头部的 STEP，先缓存该块再定夺（L2）。
-            if self.running {
-                self.pending_create_game = Some(PendingCreateGame {
-                    log_time: log_time_owned(),
-                    lines: Vec::new(),
-                });
-                return;
+            // 重打 CREATE_GAME + 全量实体快照 = 断线重连。是不是重连只看 GameEntity 头部的 STEP，
+            // 先缓存该块再定夺（L2）。**不看 `running`**（B1-03 = CR-08）：断线后客户端先退回
+            // 主界面，tracker 离场时已经 `reset()` 过解析器（running=false），重连快照照样要认出来。
+            if self.pending_create_game.is_some() {
+                // 连着两行 CREATE_GAME（畸形日志）：前一块按已有内容先定夺，不静默吞掉
+                self.settle_pending_create_game();
             }
-            self.reset_game();
-            self.running = true;
-            self.emit(PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
+            self.pending_create_game = Some(PendingCreateGame {
                 log_time: log_time_owned(),
+                lines: Vec::new(),
             });
             return;
         }
