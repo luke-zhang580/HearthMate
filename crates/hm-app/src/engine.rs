@@ -100,7 +100,7 @@ use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::match_::SessionMatchRow;
 use hm_core::tracker::{ArchetypeDb, DeckCandidate, DecksSource, Tracker};
 use hm_core::types::{
-    AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
+    AppSettings, AppState, BgPoolVM, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
     MemReaderVM, RankDetail, RankMedal,
 };
 
@@ -410,6 +410,8 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+    /// `bgPool` 分片的记忆化（C1-08）：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
+    bg_pool_shard: Option<(u64, crate::state::ShardValue)>,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -587,6 +589,7 @@ impl Engine {
             session_rows: Vec::new(),
             post_game_due: None,
             detach_due: None,
+            bg_pool_shard: None,
         };
         engine.preheat_secret_pools();
         engine
@@ -1150,6 +1153,35 @@ impl Engine {
             cards_db: self.cards_db_vm(),
             ..AppState::default()
         }
+    }
+
+    /// `bgPool` 分片（C1-08）：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。
+    ///
+    /// 版本号用引擎的池身份（`Tracker::bg_pool_identity`）：池没变时直接复用上次的分片
+    /// （同一个 `Arc`、同一个 revision），不再为了取指纹把 20–25 KB 的池序列化一遍；
+    /// 身份变了才 `to_value` 一次，JSON 由广播器按 revision 懒序列化。非战棋局是
+    /// revision 0 的 `null`（池身份从 1 起发号，不会撞上）。
+    pub fn bg_pool_shard(&mut self, pool: Option<BgPoolVM>) -> crate::state::ShardValue {
+        use crate::state::ShardValue;
+        let Some(id) = pool.as_ref().and(self.tracker.bg_pool_identity()) else {
+            self.bg_pool_shard = None;
+            return match pool {
+                // 给不出身份（不应发生）：退回按内容取指纹
+                Some(p) => ShardValue::by_content(
+                    serde_json::to_value(p).unwrap_or(serde_json::Value::Null),
+                ),
+                None => ShardValue::versioned(0, Arc::new(serde_json::Value::Null)),
+            };
+        };
+        if let Some((memo, shard)) = &self.bg_pool_shard {
+            if *memo == id {
+                return shard.clone();
+            }
+        }
+        let value = serde_json::to_value(pool).unwrap_or(serde_json::Value::Null);
+        let shard = ShardValue::versioned(id, Arc::new(value));
+        self.bg_pool_shard = Some((id, shard.clone()));
+        shard
     }
 
     /// `AppState.cardsDb`（本包只给 status / locale / count 三项）。

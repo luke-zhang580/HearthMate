@@ -1034,9 +1034,14 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
 /// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
 /// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**。
 ///
-/// 分片直接带 revision 出来（AR-06）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
-/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` / `bgPool` / `metaStatsSample`
-/// 这几片小的按序列化内容取指纹。热帧里不再夹着分片，广播时不必再拆一次。
+/// 分片直接带 revision 出来（AR-06 / C1-08）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
+/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` 用 `SettingsStore` 的修订号
+/// （脱敏副本按修订号记忆化）、`bgPool` 用引擎的池身份、`metaStatsSample` 用布尔值本身——
+/// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
+///
+/// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
+/// 由 [`crate::state::hot_frame_json`] 直接写成 JSON（旧实现 `to_value` → `Map` 手术 →
+/// 广播器再 `to_string`，两遍序列化外加一棵 `Value` 树，全在 `Ctx` 锁内）。
 ///
 /// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
 #[must_use]
@@ -1057,53 +1062,46 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
         };
         crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
     }
-    let mut hot = match serde_json::to_value(snapshot) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
+    // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
+    // 热帧直出时整键跳过）
+    let bg_pool = snapshot.bg_pool.take();
+    let bg_pool_shard = match c.tracker.as_engine_mut() {
+        Some(engine) => engine.bg_pool_shard(bg_pool),
+        None => ShardValue::by_content(serde_json::to_value(bg_pool).unwrap_or(Value::Null)),
     };
-    // 对局态里唯一的分片是 bgPool；其余分片键在快照里只是契约缺省值，一并摘掉
-    let bg_pool = hot.remove("bgPool").unwrap_or(Value::Null);
-    for key in crate::state::STATE_SHARD_KEYS {
-        hot.remove(key);
-    }
-    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）
-    hot.remove("seq");
-    hot.remove("i18n");
-    hot.insert("lang".to_string(), Value::from(c.i18n.lang()));
     // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
-    hot.insert(
-        "hs".to_string(),
-        serde_json::to_value(build_hs_vm(c, data)).unwrap_or(Value::Null),
-    );
+    snapshot.hs = build_hs_vm(c, data);
     // 数据面
-    hot.insert(
-        "cardsDb".to_string(),
-        serde_json::to_value(&data.cards_db).unwrap_or(Value::Null),
-    );
-    hot.insert(
-        "matchesRevision".to_string(),
-        Value::from(data.matches_revision),
-    );
-    hot.insert(
-        "arenaRevision".to_string(),
-        Value::from(data.arena_revision),
-    );
-    crate::state::StateFrame {
+    snapshot.cards_db = data.cards_db.clone();
+    snapshot.matches_revision = data.matches_revision;
+    snapshot.arena_revision = data.arena_revision;
+    snapshot.lang = c.i18n.lang().to_string();
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
+    let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧序列化失败：{e}");
+        "{}".to_string()
+    });
+    // 下发的设置永远是脱敏副本（按修订号记忆化）
+    let (settings_rev, settings) = c.settings.redacted_shard();
+    crate::state::StateFrame::new(
         seq,
-        hot,
-        shards: vec![
-            // 下发的设置永远是脱敏副本
-            ("settings", ShardValue::by_content(c.settings.redacted())),
+        hot_json,
+        snapshot.lang,
+        vec![
+            ("settings", ShardValue::versioned(settings_rev, settings)),
             ("metaStats", data.meta.clone()),
             ("metaStatsSources", data.meta_sources.clone()),
             (
                 "metaStatsSample",
-                ShardValue::by_content(Value::from(data.meta_sample)),
+                ShardValue::versioned(
+                    u64::from(data.meta_sample),
+                    std::sync::Arc::new(Value::from(data.meta_sample)),
+                ),
             ),
             ("cloud", data.cloud.clone()),
-            ("bgPool", ShardValue::by_content(bg_pool)),
+            ("bgPool", bg_pool_shard),
         ],
-    }
+    )
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -2951,7 +2949,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let (mut c, data) = maximal_frame_inputs(dir.path());
         let frame = super::build_frame(&mut c, 1, &data);
-        let hs = frame.hot["hs"].as_object().expect("hs 是对象");
+        let hot = frame.hot_map();
+        let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
         let want = crate::test_support::ts_interface_fields("HsVM");
         assert!(
@@ -3167,6 +3166,36 @@ mod tests {
             "seq 与构建顺序不一致：{:?}",
             &seqs[..seqs.len().min(40)]
         );
+    }
+
+    /// C1-08：设置没变时 `settings` 分片复用同一个 `Arc`、版本号不变（旧实现每帧
+    /// `redacted()` 整份克隆 + 脱敏 + 序列化取指纹，都在 `Ctx` 锁内）；改了设置才换新版本。
+    #[test]
+    fn settings_shard_is_memoized_by_settings_revision() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let shard = |f: &crate::state::StateFrame| {
+            f.shards
+                .iter()
+                .find(|(k, _)| *k == "settings")
+                .map(|(_, v)| v.clone())
+                .expect("settings 分片")
+        };
+        let a = shard(&super::build_frame(&mut c, 1, &data));
+        let b = shard(&super::build_frame(&mut c, 2, &data));
+        assert_eq!(a.rev, b.rev);
+        assert!(
+            std::sync::Arc::ptr_eq(&a.value, &b.value),
+            "设置没变：复用同一份脱敏副本"
+        );
+        let mut patch = serde_json::Map::new();
+        patch.insert("notifyTurnFlash".to_string(), serde_json::json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let after = shard(&super::build_frame(&mut c, 3, &data));
+        assert_ne!(after.rev, a.rev, "改了设置：换新版本");
+        assert!(!std::sync::Arc::ptr_eq(&after.value, &a.value));
+        assert_eq!(after.value["notifyTurnFlash"], serde_json::json!(true));
     }
 
     /// C1-13：数据面在广播锁**内**采——拿到更大 seq 的帧不会带着更旧的数据面。

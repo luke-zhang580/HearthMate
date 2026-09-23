@@ -8,7 +8,7 @@
 //! | `stateShards.splitStateShards` | [`split_state_shards`] |
 //! | `stateShards.stateShardDelta` | [`Broadcaster::flush`] 里按 revision 求增量（见下「AR-06」） |
 //! | `stateShards.mergeStateShards` | 不移植：只在渲染层（前端 shim）合并 |
-//! | `overlayPolicy.stateContentKey` | [`hot_fingerprint`] |
+//! | `overlayPolicy.stateContentKey` | [`StateFrame::hot_key`] |
 //! | `main.ts:flushState / broadcast` | [`Broadcaster`] |
 //! | `main.ts:ensureI18nPushed` | [`Broadcaster::flush`] 的「语言变了才发字典」 |
 //! | `main.ts:pushStateToWindow`（did-finish-load 补发） | [`Broadcaster::on_renderer_ready`] |
@@ -45,11 +45,13 @@
 //!
 //! # 成本口径（AR-06）
 //!
-//! - 热帧**只序列化一次**（不含 `seq`），这串字节的 hash 就是去重指纹；下发载荷在它前面
+//! - 热帧**只序列化一次**（不含 `seq`）：由类型化 `AppState` 经 [`hot_frame_json`] 直接写成
+//!   JSON 串（C1-08，不再经 `Value` 树），这串字节的 hash 就是去重指纹；下发载荷在它前面
 //!   拼上 `"seq":N`，Tauri 侧走 `emit_str` 不再二次序列化；
-//! - 分片带 revision（[`ShardValue::rev`]）：大分片（metaStats / cloud）的 revision 来自
-//!   存储层记忆化的版本号，小分片（settings / bgPool / metaStatsSample）按序列化内容取指纹；
-//!   判变是整数比较；分片 JSON 按 revision 缓存，同一版本只序列化一次；
+//! - 分片带 revision（[`ShardValue::rev`]）：metaStats / cloud 用存储层记忆化的版本号，
+//!   settings 用 `SettingsStore` 的修订号、bgPool 用引擎的池身份、metaStatsSample 用布尔值本身
+//!   （C1-08：不再每帧克隆 + 序列化取指纹）；判变是整数比较；分片 JSON 按 revision 缓存，
+//!   同一版本只序列化一次；
 //! - i18n 字典的 JSON 在 [`crate::context::I18n`] 载入时就序列化好。
 //!
 //! 前端收到的三条事件载荷**语义不变**（键集与值相同，只是 `seq` 排到了热帧对象的最前面）。
@@ -93,19 +95,6 @@ pub fn content_hash(bytes: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     h.finish()
-}
-
-/// 热帧指纹（TS `overlayPolicy.stateContentKey`）：序列化**一次**，返回 `(hash, json)`。
-///
-/// 调用方传入的热帧不含 `seq`（每帧必变）与 `i18n`（字典另走事件），所以 hash 即内容指纹；
-/// `json` 随即交给 [`splice_seq`] 拼成下发载荷，不再二次序列化。
-///
-/// # Errors
-///
-/// 序列化失败（理论上 `Map<String, Value>` 不会失败）时返回错误，调用方本帧不发。
-pub fn hot_fingerprint(hot: &Map<String, Value>) -> Result<(u64, String), serde_json::Error> {
-    let json = serde_json::to_string(hot)?;
-    Ok((content_hash(&json), json))
 }
 
 /// 在热帧 JSON 前面拼上 `"seq":N`（`{…}` → `{"seq":N,…}`）。
@@ -173,16 +162,40 @@ impl ShardValue {
 }
 
 /// 一帧待广播的状态：热帧（不含 `seq`、不含分片）+ 分片。
-#[derive(Debug, Clone, Default)]
+///
+/// 热帧只以 JSON 串的形态存在（C1-08）：生产由 [`hot_frame_json`] 从类型化 `AppState`
+/// 一次写成，指纹随即算好；广播器只拼 `seq`，不再二次序列化。
+#[derive(Debug, Clone)]
 pub struct StateFrame {
     pub seq: i64,
-    /// 热帧：`AppState` 去掉 `seq` / `i18n` / 分片键
-    pub hot: Map<String, Value>,
+    /// 热帧 JSON：`AppState` 去掉 `seq` / `i18n` / 分片键
+    pub hot_json: Arc<str>,
+    /// `hot_json` 的内容指纹（TS `overlayPolicy.stateContentKey`；不含 `seq`）
+    pub hot_key: u64,
+    /// 本帧语言（`i18n` 事件的判变依据）
+    pub lang: String,
     /// 分片，键取自 [`STATE_SHARD_KEYS`]
     pub shards: Vec<(&'static str, ShardValue)>,
 }
 
 impl StateFrame {
+    /// 由已写好的热帧 JSON 装一帧（指纹在这里算一次）。
+    #[must_use]
+    pub fn new(
+        seq: i64,
+        hot_json: String,
+        lang: String,
+        shards: Vec<(&'static str, ShardValue)>,
+    ) -> Self {
+        StateFrame {
+            seq,
+            hot_key: content_hash(&hot_json),
+            hot_json: Arc::from(hot_json),
+            lang,
+            shards,
+        }
+    }
+
     /// 从一份完整 state 拆出帧（`seq` 取自 state；分片一律按内容取指纹）。
     ///
     /// 测试与「只有 `Map` 在手」的路径用；生产广播由 [`crate::app::build_frame`] 直接构造，
@@ -192,6 +205,11 @@ impl StateFrame {
         let (mut hot, shards) = split_state_shards(state);
         let seq = hot.remove("seq").and_then(|v| v.as_i64()).unwrap_or(0);
         hot.remove("i18n");
+        let lang = hot
+            .get("lang")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let shards = STATE_SHARD_KEYS
             .iter()
             .filter_map(|k| {
@@ -200,7 +218,14 @@ impl StateFrame {
                     .map(|v| (*k, ShardValue::by_content(v.clone())))
             })
             .collect();
-        StateFrame { seq, hot, shards }
+        let hot_json = serde_json::to_string(&hot).unwrap_or_else(|_| "{}".to_string());
+        StateFrame::new(seq, hot_json, lang, shards)
+    }
+
+    /// 热帧解析回 `Map`（`get-state` / `--replay` / 测试用；广播路径不走这里）。
+    #[must_use]
+    pub fn hot_map(&self) -> Map<String, Value> {
+        serde_json::from_str(&self.hot_json).unwrap_or_default()
     }
 
     /// 合回完整 `AppState`（`get-state` / `--replay` 用）。
@@ -208,8 +233,8 @@ impl StateFrame {
     pub fn to_state_map(&self) -> Map<String, Value> {
         let mut out = Map::new();
         out.insert("seq".to_string(), Value::from(self.seq));
-        for (k, v) in &self.hot {
-            out.insert(k.clone(), v.clone());
+        for (k, v) in self.hot_map() {
+            out.insert(k, v);
         }
         for (k, v) in &self.shards {
             out.insert((*k).to_string(), (*v.value).clone());
@@ -217,15 +242,216 @@ impl StateFrame {
         out
     }
 
-    fn lang(&self) -> &str {
-        self.hot
-            .get("lang")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-    }
-
     fn shard(&self, key: &str) -> Option<&ShardValue> {
         self.shards.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    }
+}
+
+/* ─────────────────────── 热帧直出（C1-08） ─────────────────────── */
+
+/// 热帧里不出现的顶层键：`seq`（每帧必变，下发时再拼）、`i18n`（字典另走事件）与全部分片键。
+#[must_use]
+pub fn is_hot_skipped(key: &str) -> bool {
+    key == "seq" || key == "i18n" || STATE_SHARD_KEYS.contains(&key)
+}
+
+/// 把类型化的整帧 `AppState` **直接**写成热帧 JSON（C1-08）。
+///
+/// 顶层结构体的字段逐个写，[`is_hot_skipped`] 的键整键跳过；字段序 = 结构体声明序，
+/// 与旧路径（`to_value` → 保序 `Map` 摘键 → `to_string`）逐字节相同
+/// （`hot_frame_json_matches_the_value_tree_path` 对拍）。旧路径每帧两遍序列化外加一棵
+/// `Value` 树，全在 `Ctx` 锁内。
+///
+/// # Errors
+///
+/// `state` 不是结构体（热帧只接受顶层结构体）或字段序列化失败。
+pub fn hot_frame_json<T: serde::Serialize + ?Sized>(
+    state: &T,
+) -> Result<String, serde_json::Error> {
+    let mut out: Vec<u8> = Vec::with_capacity(16 * 1024);
+    state.serialize(HotFilter {
+        inner: &mut serde_json::Serializer::new(&mut out),
+    })?;
+    String::from_utf8(out).map_err(<serde_json::Error as serde::ser::Error>::custom)
+}
+
+fn not_a_struct() -> serde_json::Error {
+    <serde_json::Error as serde::ser::Error>::custom("热帧只接受顶层结构体")
+}
+
+/// [`hot_frame_json`] 的顶层包装：只认结构体，别的形态一律报错。
+struct HotFilter<S> {
+    inner: S,
+}
+
+/// 热帧的顶层字段：跳过 [`is_hot_skipped`] 的键，其余照写进 JSON 对象。
+struct HotFields<M> {
+    map: M,
+}
+
+impl<M> serde::ser::SerializeStruct for HotFields<M>
+where
+    M: serde::ser::SerializeMap<Ok = (), Error = serde_json::Error>,
+{
+    type Ok = ();
+    type Error = serde_json::Error;
+
+    fn serialize_field<T: ?Sized + serde::Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        if is_hot_skipped(key) {
+            return Ok(());
+        }
+        self.map.serialize_entry(key, value)
+    }
+
+    fn end(self) -> Result<(), serde_json::Error> {
+        self.map.end()
+    }
+}
+
+type NoCompound = serde::ser::Impossible<(), serde_json::Error>;
+
+impl<S> serde::Serializer for HotFilter<S>
+where
+    S: serde::Serializer<Ok = (), Error = serde_json::Error>,
+{
+    type Ok = ();
+    type Error = serde_json::Error;
+    type SerializeSeq = NoCompound;
+    type SerializeTuple = NoCompound;
+    type SerializeTupleStruct = NoCompound;
+    type SerializeTupleVariant = NoCompound;
+    type SerializeMap = NoCompound;
+    type SerializeStruct = HotFields<S::SerializeMap>;
+    type SerializeStructVariant = NoCompound;
+
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, serde_json::Error> {
+        Ok(HotFields {
+            map: self.inner.serialize_map(None)?,
+        })
+    }
+
+    fn serialize_bool(self, _v: bool) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_i8(self, _v: i8) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_i16(self, _v: i16) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_i32(self, _v: i32) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_i64(self, _v: i64) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_u8(self, _v: u8) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_u16(self, _v: u16) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_u32(self, _v: u32) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_u64(self, _v: u64) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_f32(self, _v: f32) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_f64(self, _v: f64) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_char(self, _v: char) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_str(self, _v: &str) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_bytes(self, _v: &[u8]) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_none(self) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_some<T: ?Sized + serde::Serialize>(
+        self,
+        _value: &T,
+    ) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_unit(self) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+    ) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
+        self,
+        _name: &'static str,
+        _value: &T,
+    ) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<(), serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<NoCompound, serde_json::Error> {
+        Err(not_a_struct())
     }
 }
 
@@ -320,11 +546,8 @@ impl Broadcaster {
     /// 语言都没变时整帧跳过（TS `flushState` 的 `unchanged && !shardsPending`）。
     /// 与窗口数无关：K 扇窗也只是每条消息一次投递。
     pub fn flush(&mut self, frame: &StateFrame, i18n: &Arc<str>) -> Vec<Emit> {
-        let Ok((key, hot_json)) = hot_fingerprint(&frame.hot) else {
-            tracing::warn!("[broadcast] 热帧序列化失败，本帧不发");
-            return Vec::new();
-        };
-        let lang = frame.lang();
+        let key = frame.hot_key;
+        let lang = frame.lang.as_str();
         let i18n_stale = self.i18n_lang.as_deref() != Some(lang);
         let delta: Vec<(&'static str, &ShardValue)> = STATE_SHARD_KEYS
             .iter()
@@ -349,7 +572,7 @@ impl Broadcaster {
         }
         out.push(Emit::all(
             STATE_CHANNEL,
-            Arc::from(splice_seq(frame.seq, &hot_json)),
+            Arc::from(splice_seq(frame.seq, &frame.hot_json)),
         ));
         out
     }
@@ -365,10 +588,6 @@ impl Broadcaster {
         frame: &StateFrame,
         i18n: &Arc<str>,
     ) -> Vec<Emit> {
-        let Ok((_, hot_json)) = hot_fingerprint(&frame.hot) else {
-            tracing::warn!("[broadcast] 热帧序列化失败，补发跳过");
-            return Vec::new();
-        };
         let target = EmitTarget::Window(label.to_string());
         let shards: Vec<(&'static str, &ShardValue)> = STATE_SHARD_KEYS
             .iter()
@@ -389,7 +608,7 @@ impl Broadcaster {
         out.push(Emit {
             target,
             channel: STATE_CHANNEL,
-            payload: Arc::from(splice_seq(frame.seq, &hot_json)),
+            payload: Arc::from(splice_seq(frame.seq, &frame.hot_json)),
         });
         out
     }
@@ -398,8 +617,8 @@ impl Broadcaster {
 #[cfg(test)]
 mod tests {
     use super::{
-        hot_fingerprint, splice_seq, split_state_shards, Broadcaster, EmitTarget, ShardValue,
-        StateFrame, I18N_CHANNEL, STATE_CHANNEL, STATE_SHARD_CHANNEL, STATE_SHARD_KEYS,
+        hot_frame_json, is_hot_skipped, splice_seq, split_state_shards, Broadcaster, EmitTarget,
+        ShardValue, StateFrame, I18N_CHANNEL, STATE_CHANNEL, STATE_SHARD_CHANNEL, STATE_SHARD_KEYS,
     };
     use serde_json::{json, Map, Value};
     use std::sync::Arc;
@@ -457,7 +676,9 @@ mod tests {
         let s = state(7, 3, json!({"a":1}));
         let f = StateFrame::from_state_map(&s);
         assert_eq!(f.seq, 7);
-        assert!(!f.hot.contains_key("seq"));
+        assert_eq!(f.lang, "zh-CN");
+        assert!(!f.hot_map().contains_key("seq"));
+        assert!(!f.hot_map().contains_key("settings"));
         assert_eq!(f.to_state_map(), s);
     }
 
@@ -465,16 +686,64 @@ mod tests {
     fn fingerprint_ignores_seq_and_payload_carries_it() {
         let a = frame(1, 3, json!({}));
         let b = frame(999, 3, json!({}));
-        let (ka, ja) = hot_fingerprint(&a.hot).expect("序列化");
-        let (kb, _) = hot_fingerprint(&b.hot).expect("序列化");
-        assert_eq!(ka, kb, "只有 seq 不同的两帧指纹相同");
-        let (kc, _) = hot_fingerprint(&frame(1, 4, json!({})).hot).expect("序列化");
-        assert_ne!(ka, kc);
+        assert_eq!(a.hot_key, b.hot_key, "只有 seq 不同的两帧指纹相同");
+        assert_ne!(a.hot_key, frame(1, 4, json!({})).hot_key);
         // 下发载荷 = 同一串热帧 JSON 前面拼上 seq（不再二次序列化）
-        let payload: Value = serde_json::from_str(&splice_seq(42, &ja)).expect("合法 JSON");
+        let payload: Value = serde_json::from_str(&splice_seq(42, &a.hot_json)).expect("合法 JSON");
         assert_eq!(payload["seq"], json!(42));
         assert_eq!(payload["game"]["turn"], json!(3));
         assert_eq!(splice_seq(5, "{}"), r#"{"seq":5}"#);
+    }
+
+    /// C1-08：热帧由类型化 `AppState` 一次直出，与旧路径（`to_value` → 摘键 → `to_string`）
+    /// 逐字节相同——字段序、`null` 的写法、浮点与整数的形态都不变。
+    #[test]
+    fn hot_frame_json_matches_the_value_tree_path() {
+        use hm_core::types::{AppState, CardsDbVM, GameVM, HsVM};
+        let mut st = AppState {
+            seq: 41,
+            arena_revision: 3,
+            matches_revision: 9,
+            lang: "zh-CN".to_string(),
+            game: GameVM {
+                in_game: true,
+                turn: 7,
+                ..GameVM::default()
+            },
+            hs: HsVM {
+                app_version: Some("0.9.0".to_string()),
+                ..HsVM::default()
+            },
+            cards_db: CardsDbVM {
+                count: 12,
+                ..CardsDbVM::default()
+            },
+            meta_stats_sample: true,
+            ..AppState::default()
+        };
+        st.i18n.insert("k".to_string(), "v".to_string());
+        let direct = hot_frame_json(&st).expect("直出");
+        let Value::Object(mut tree) = serde_json::to_value(&st).expect("旧路径") else {
+            unreachable!()
+        };
+        tree.retain(|k, _| !is_hot_skipped(k));
+        let old = serde_json::to_string(&tree).expect("旧路径");
+        assert_eq!(direct, old);
+        let parsed: Value = serde_json::from_str(&direct).expect("合法 JSON");
+        for key in [
+            "seq",
+            "i18n",
+            "settings",
+            "bgPool",
+            "metaStatsSample",
+            "cloud",
+        ] {
+            assert!(parsed.get(key).is_none(), "{key} 不进热帧");
+        }
+        assert_eq!(parsed["game"]["turn"], json!(7));
+        // 非结构体一律拒绝（热帧只接受顶层结构体）
+        assert!(hot_frame_json(&json!({"a": 1})).is_err());
+        assert!(hot_frame_json(&3_i64).is_err());
     }
 
     #[test]

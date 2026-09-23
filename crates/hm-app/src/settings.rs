@@ -1132,6 +1132,10 @@ pub struct SettingsStore {
     secret_migration_pending: bool,
     /// 待写的合并结果（M6）
     deferred_pending: bool,
+    /// 内存设置的修订号：内容每变一次（含回滚）递增（C1-08：`settings` 分片的版本号）
+    revision: u64,
+    /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
+    redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
 }
 
 impl SettingsStore {
@@ -1169,6 +1173,8 @@ impl SettingsStore {
             initial_save_error_at: None,
             secret_migration_pending: false,
             deferred_pending: false,
+            revision: 1,
+            redacted_memo: None,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
         let migrated = migrate_stored_settings(&loaded);
@@ -1411,9 +1417,11 @@ impl SettingsStore {
         if let Some(v) = version {
             self.data.insert("settingsVersion".to_string(), v);
         }
+        self.touch();
         if let Err(e) = self.save() {
             self.data = previous;
             self.dirty_secrets = previous_dirty;
+            self.touch();
             return Err(e);
         }
         self.initial_save_error = None;
@@ -1436,6 +1444,7 @@ impl SettingsStore {
         if let Some(v) = version {
             self.data.insert("settingsVersion".to_string(), v);
         }
+        self.touch();
         self.deferred_pending = true;
     }
 
@@ -1551,6 +1560,31 @@ impl SettingsStore {
     #[must_use]
     pub fn redacted(&self) -> Value {
         redact_settings(Value::Object(self.data.clone()))
+    }
+
+    /// 内存设置的修订号：内容每变一次（含写失败回滚）递增。
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// `settings` 分片：`(revision, 脱敏副本)`，按 revision 记忆化（C1-08）。
+    ///
+    /// 旧实现每帧 [`SettingsStore::redacted`]（整份克隆 + 脱敏）再序列化取指纹，都在 `Ctx` 锁内；
+    /// 现在设置没变时直接复用同一个 `Arc`，revision 就是分片版本号，JSON 由广播器按版本懒序列化。
+    pub fn redacted_shard(&mut self) -> (u64, std::sync::Arc<Value>) {
+        if let Some((rev, value)) = &self.redacted_memo {
+            if *rev == self.revision {
+                return (*rev, std::sync::Arc::clone(value));
+            }
+        }
+        let value = std::sync::Arc::new(self.redacted());
+        self.redacted_memo = Some((self.revision, std::sync::Arc::clone(&value)));
+        (self.revision, value)
     }
 }
 

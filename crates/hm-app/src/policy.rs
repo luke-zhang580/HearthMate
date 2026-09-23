@@ -28,7 +28,7 @@
 //! | `OVERLAY_HOTKEY_BINDINGS` | [`OVERLAY_HOTKEY_BINDINGS`]（`parseOverlayHotkeyPayload` 是接收端校验，归渲染层） |
 //! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
 //! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
-//! | `stateContentKey` | [`crate::state::hot_fingerprint`] |
+//! | `stateContentKey` | [`crate::state::StateFrame::hot_key`] |
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 //! | `fullscreenOverlayShouldShow` | [`fullscreen_overlay_should_show`]（TS 已退化为恒等，保留以锁语义） |
 
