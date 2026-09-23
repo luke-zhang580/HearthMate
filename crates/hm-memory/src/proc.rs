@@ -309,10 +309,8 @@ mod imp {
     use super::*;
 
     /// 非 Windows 占位：永远「没找到炉石」，侧车照常输出 detached 帧。
-    #[allow(dead_code)]
     pub struct ProcMem;
 
-    #[allow(dead_code)]
     impl ProcMem {
         pub fn open(pid: u32) -> Option<Self> {
             let _ = pid;

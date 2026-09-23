@@ -146,7 +146,6 @@ fn write_number(n: &serde_json::Number, out: &mut String) {
     }
     // 2^53：超过这个量级 JS 的 String(n) 也开始用指数写法，VM 里不会出现
     if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
-        #[allow(clippy::cast_possible_truncation)]
         let i = f as i64;
         out.push_str(&i.to_string());
         return;

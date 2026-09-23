@@ -6,7 +6,10 @@
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
 // 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
 // 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
-#![allow(clippy::result_unit_err)]
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;

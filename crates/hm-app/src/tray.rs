@@ -78,11 +78,6 @@ impl Canvas {
     }
 
     /// 圆角矩形（坐标为像素，半径 0 即直角）；越界部分自动裁掉。
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     fn fill_round_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64, color: Rgba) {
         let radius = r.clamp(0.0, (w.min(h)) / 2.0);
         let y0 = y.floor().max(0.0) as usize;
@@ -118,11 +113,6 @@ fn inside_round_rect(cx: f64, cy: f64, x: f64, y: f64, w: f64, h: f64, r: f64) -
 }
 
 /// `scale` 倍画布 → 目标尺寸（盒式降采样，等价 `scale²` 次超采样）。
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 fn downsample(src: &Canvas, size: usize, scale: usize) -> Vec<u8> {
     let mut out = vec![0u8; size * size * 4];
     let n = (scale * scale) as f64;
@@ -153,7 +143,6 @@ fn downsample(src: &Canvas, size: usize, scale: usize) -> Vec<u8> {
 
 /// 画一张 `size × size` 的托盘图标位图（RGBA，TS `drawTrayIconBitmap`）。
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
 pub fn draw_tray_icon_bitmap(size: usize, scale: usize) -> Vec<u8> {
     let s = size * scale;
     let mut c = Canvas::new(s, s);

@@ -1459,7 +1459,7 @@ impl Stores {
                         keep.push(item);
                         continue;
                     };
-                    #[allow(clippy::cast_precision_loss)] // MMR 上限 30000，f64 精确
+                    // MMR 上限 30000，转 f64 精确
                     self.with_matches(|m| m.patch_missing_sidecar(&item.key, Some(r as f64), None))
                 }
                 SidecarEnrichKind::Ladder => {
@@ -2661,7 +2661,6 @@ fn arena_lookup_card(
     let c = cards.get(id)?;
     Some(hm_data::arena_pick_score::ArenaOfferLookupCard {
         name: Some(c.name.clone()),
-        #[allow(clippy::cast_precision_loss)]
         cost: Some(c.cost as f64),
         card_class: c.card_class.clone(),
         classes: c.classes.clone().unwrap_or_default(),
@@ -2678,7 +2677,6 @@ fn arena_lookup_info(
     let c = cards.get(id)?;
     Some(hm_data::cloud::parse::ArenaCardLookupInfo {
         name: Some(c.name.clone()),
-        #[allow(clippy::cast_precision_loss)]
         cost: Some(c.cost as f64),
         card_class: c.card_class.clone(),
         classes: c.classes.clone().unwrap_or_default(),

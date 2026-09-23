@@ -1089,6 +1089,10 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ Power 行状态机 */
 
 impl PowerLogParser {
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "复杂度门禁基线（C3-10，2026-09-23 为 43/40）：TS handlePower 的逐分支翻译，拆分时删掉本属性"
+    )]
     fn handle_power(&mut self, payload: &str, log_time: Option<&str>) {
         let t = payload.trim();
         if t.is_empty() {
