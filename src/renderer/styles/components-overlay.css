@@ -574,14 +574,17 @@ body.solo-panel .panel-tools {
   gap: 3px;
 }
 
-/* ---- 等待态 / 结算态 ---- */
-body[data-phase='waiting'] .panel-body > :not(.waiting-card),
+/* ---- 等待态 / 结算态 ----
+   阶段标记在 body 上，但等待卡只属于卡组面板：规则只藏 #deck-body / #deck-counters（IR-F-04）。
+   旧写法 `.panel-body > :not(.waiting-card)` 作用于所有面板——预览开着、构筑局卡组未识别时
+   对手面板只剩标题与底栏，战棋局里今日战棋一行也被一起抹掉。 */
+body[data-phase='waiting'] #deck-body > :not(.waiting-card),
 body[data-phase='waiting'] #turn-line,
-body[data-phase='waiting'] .panel-counters {
+body[data-phase='waiting'] #deck-counters {
   display: none;
 }
-body[data-phase='nodeck'] .panel-body > :not(.waiting-card),
-body[data-phase='nodeck'] .panel-counters {
+body[data-phase='nodeck'] #deck-body > :not(.waiting-card),
+body[data-phase='nodeck'] #deck-counters {
   display: none;
 } /* 局内无卡组：#turn-line 仍显示 */
 .waiting-card {

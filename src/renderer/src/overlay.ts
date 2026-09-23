@@ -738,15 +738,23 @@ function applyPhase(s: AppSettings): void {
   const inGame = !!state?.game.inGame;
   const previewable = !!s.overlayPreview || !!soloPanel;
   const noDeck = !state?.deck?.cards.length;
-  // data-phase 在 body 上，会连带清空**所有**面板的 body（CSS `.panel-body > :not(.waiting-card)`）。
-  // 三种情况必须不设，否则会把有内容的面板抹白：
+  // data-phase 在 body 上，CSS 只拿它藏卡组面板自己的内容（#deck-body / #deck-counters / #turn-line，
+  // IR-F-04；此前 `.panel-body > :not(.waiting-card)` 连对手 / 战棋面板一起抹白）。仍有几种情况不设：
   //   · 竞技场选秀（局外但舞台 / 列表要显示）；
   //   · 只承载 opp / bg / arena 的独立面板窗（它们没有 .waiting-card 节点）；
-  //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）。
+  //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）；
+  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事。
   const drafting = !!state?.hs.arenaOffer;
   const deckHosted = !soloPanel || soloPanel === 'deck';
+  const bgGame = !!state?.bg;
   const phase =
-    !previewable || drafting || !deckHosted ? '' : !inGame ? 'waiting' : noDeck ? 'nodeck' : '';
+    !previewable || drafting || !deckHosted
+      ? ''
+      : !inGame
+        ? 'waiting'
+        : noDeck && !bgGame
+          ? 'nodeck'
+          : '';
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
   if (!phase) {
