@@ -2630,7 +2630,7 @@ impl PowerLogParser {
 
 #[cfg(test)]
 mod tests {
-    use super::{entity_is_hero, js_parse_int, PowerLogParser};
+    use super::{entity_is_hero, js_parse_int, PowerLogParser, PARSE_ERROR_ALERT_THRESHOLD};
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
