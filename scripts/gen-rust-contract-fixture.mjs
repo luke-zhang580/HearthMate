@@ -320,6 +320,7 @@ const state = {
         markers: ['SECRET', 'COMBO'],
         buffs: [{ cardId: 'ENCH_1', name: '增益' }],
         poolKey: 'CONCOCTIONS',
+        prepared: true,
       },
     ],
     mulliganCount: 3,

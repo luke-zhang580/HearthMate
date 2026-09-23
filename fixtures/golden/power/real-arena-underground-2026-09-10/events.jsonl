@@ -599,6 +599,7 @@
 {"beingPlayed":false,"cardId":"CAP_107","cardType":"MINION","controller":1,"creatorCardId":"CAP_105","creatorDbfId":127017,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":88,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"playerId":1,"tag":"CORPSES","type":"playerTag","value":5}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":4}
+{"cardId":"","controller":2,"entityId":80,"tag":"PREPARE_REVEALED","type":"entityTag","value":1,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":112,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":113,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":113,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
@@ -606,6 +607,8 @@
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":114,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":115,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":115,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
+{"cardId":"","controller":2,"entityId":80,"tag":"PREPARE","type":"entityTag","value":0,"zone":"HAND"}
+{"cardId":"","controller":2,"entityId":80,"tag":"PREPARE_REVEALED","type":"entityTag","value":0,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":114,"from":"PLAY","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"GRAVEYARD","type":"zone"}
 {"cardId":"CAP_103","cardType":"WEAPON","controller":1,"entityId":24,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":8,"zone":"HAND"}
 {"cardId":"TLC_600","cardType":"MINION","controller":1,"entityId":25,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":8,"zone":"HAND"}

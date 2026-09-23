@@ -218,3 +218,73 @@ test('持续物行：任务进度达成（progress >= total）有形状 + 色两
     assert.equal(sec2.querySelector('.row')?.getAttribute('data-quest-done'), null);
   });
 });
+
+test('计数徽章：B2-21 新机制（兆示 / 延系 / 拉法姆）按协同出现，字段缺省按 0 / 空读', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { initOverlayHud, patchCounters } = await importRenderer<HudModule>('overlayHud.js');
+
+    let state: AppState | null = null;
+    initSharedState(() => state);
+    initOverlayHud({
+      soloPanel: null,
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      render: () => {},
+      scheduleRender: () => {},
+      makeKeyboardClickable: () => {},
+      bindOverlayFold: () => {},
+      overlayFold: {},
+      tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
+      streamerMask: null,
+      streamerMaskBg: null,
+    });
+    const deckHost = document.querySelector('#deck-counters') as unknown as HTMLElement;
+    const valueOf = (id: string): string | null | undefined =>
+      badgeOf(deckHost, id)?.querySelector('.counter-val')?.textContent;
+
+    // 没有协同、字段全缺省：auto 下三枚都不出
+    state = makeState({});
+    patchCounters();
+    for (const id of ['herald', 'kindred', 'rafaam']) {
+      assert.equal(badgeOf(deckHost, id), null, `${id} 无协同不该自动出现`);
+    }
+
+    // 卡组有协同：兆示层数、上一回合的种族 + 学派、已打出的拉法姆
+    state = makeState({
+      counters: {
+        myHerald: 2,
+        myHeraldSynergy: true,
+        myKindredRaces: ['BEAST'],
+        myKindredSchools: ['FIRE'],
+        myKindredSynergy: true,
+        myRafaam: 3,
+        myRafaamSynergy: true,
+      },
+    });
+    patchCounters();
+    assert.equal(valueOf('herald'), '2');
+    assert.equal(valueOf('kindred'), `${ZH['race.BEAST']} ${ZH['school.FIRE']}`);
+    assert.equal(valueOf('rafaam'), '3/9');
+
+    // Always 模式下字段缺省：显示 0，不抛
+    state = makeState({
+      settings: {
+        uiMode: 'expert',
+        showCounters: true,
+        showEffects: true,
+        counterModes: {
+          herald: { mine: 'always', opp: 'auto' },
+          kindred: { mine: 'always', opp: 'auto' },
+          rafaam: { mine: 'always', opp: 'auto' },
+        },
+      },
+    });
+    patchCounters();
+    assert.equal(valueOf('herald'), '0');
+    assert.equal(valueOf('kindred'), '0');
+    assert.equal(valueOf('rafaam'), '0/9');
+  });
+});

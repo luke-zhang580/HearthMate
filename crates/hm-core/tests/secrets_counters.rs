@@ -1,9 +1,10 @@
-//! 奥秘助手（2026-09-23 改进计划 WP-1C：B2-03 / 04 / 05 / 11 / 12 / 15 / 17、A1-05）。
+//! 奥秘助手与新机制计数器（2026-09-23 改进计划 WP-1C：B2-03 / 04 / 05 / 11 / 12 / 14 / 15 /
+//! 17 / 20 / 21、A1-05）。
 //!
 //! 每条先按旧行为写成红测再修绿。事件一律经 JSON 构造（`serde_json::from_value`）：
 //! `PowerEvent::Zone` 的可选字段缺省即省略，别的包往 Zone 上加字段不会把这里的字面量弄坏。
-//! 牵涉解析器转发的条目（CLASS / SECRET_LOCKED / COUNTER / 任务 TRIGGER）另走
-//! 「日志行 → 解析器 → tracker」全链路。
+//! 牵涉解析器转发的条目（CLASS / SECRET_LOCKED / COUNTER / PREPARE_REVEALED / 兆示 /
+//! 任务 TRIGGER）另走「日志行 → 解析器 → tracker」全链路。
 
 use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
 use hm_core::events::PowerEvent;
@@ -627,6 +628,59 @@ fn b2_12_opp_secret_with_visible_id_is_tracked_as_known() {
     assert!(t.secrets_vm().is_none());
 }
 
+/* ─────────────────────── B2-14 Imbue / Starship ─────────────────────── */
+
+/// HSJSON 形状：Bitterbloom Knight 的 mechanics 只有 BATTLECRY（IMBUE 在 referencedTags）。
+#[test]
+fn b2_14_imbue_synergy_lights_from_table() {
+    let knight = CardData {
+        mechanics: Some(vec!["BATTLECRY".into()]),
+        card_class: Some("PALADIN".into()),
+        ..card("EDR_852", 115_000, "MINION")
+    };
+    let mut t = started(vec![knight], "HERO_01");
+    t.deck.add(115_000, 2);
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_imbue_synergy, Some(true));
+}
+
+/// 场上星舰零件（STARSHIP_PIECE）计数；已发射的星舰（STARSHIP）不是零件。
+#[test]
+fn b2_14_starship_pieces_count_piece_mechanic() {
+    let mut t = started(
+        vec![
+            minion("GDB_101", 301, &[], &["STARSHIP_PIECE"]),
+            minion("GDB_102", 302, &[], &["STARSHIP_PIECE"]),
+            minion("GDB_100t2", 303, &[], &["STARSHIP"]),
+        ],
+        "HERO_01",
+    );
+    t.deck.add(301, 1);
+    feed(
+        &mut t,
+        vec![
+            zone(10, "GDB_101", 1, "HAND", "PLAY"),
+            zone(11, "GDB_102", 1, "HAND", "PLAY"),
+            zone(12, "GDB_100t2", 1, "SETASIDE", "PLAY"),
+        ],
+    );
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_starship_pieces, 2);
+    assert_eq!(vm.my_starship_synergy, Some(true), "卡组有零件即协同");
+}
+
+/// 解析器：灌注计数的数值写法 3527（HDT 按数值读）同 IMBUES_THIS_GAME。
+#[test]
+fn b2_14_parser_maps_numeric_imbue_tag() {
+    let mut lines = log_head("GT_RANKED");
+    push_lines(&mut lines, &["TAG_CHANGE Entity=Me#1 tag=3527 value=2"]);
+    let events = parse(&lines);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        PowerEvent::PlayerTag { player_id: 1, tag, value: 2 } if tag == "IMBUES_THIS_GAME"
+    )));
+}
+
 /* ─────────────────────── B2-15 被反制的法术 ─────────────────────── */
 
 /// 全链路：对手法术反制（奥秘 TRIGGER 里 COUNTER=1）我方火球 → 法术类计数都不涨。
@@ -730,6 +784,170 @@ fn b2_17_dormant_actor_minion_does_not_count() {
         "休眠随从不算：{:?}",
         t.cs.active_secrets[&50]
     );
+}
+
+/* ─────────────────────── B2-20 对手手牌「已预备」 ─────────────────────── */
+
+#[test]
+fn b2_20_prepared_marker_on_opp_hand_card() {
+    let mut lines = log_head("GT_RANKED");
+    push_lines(
+        &mut lines,
+        &[
+            "FULL_ENTITY - Creating ID=80 CardID=",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=2",
+            "BLOCK_START BlockType=DECK_ACTION Entity=80 EffectCardId= EffectIndex=0 Target=0 SubOption=-1",
+            "    TAG_CHANGE Entity=80 tag=PREPARE_REVEALED value=1",
+            "    TAG_CHANGE Entity=80 tag=PREPARE value=0",
+            "    TAG_CHANGE Entity=80 tag=PREPARE_REVEALED value=0",
+            "BLOCK_END",
+        ],
+    );
+    let events = parse(&lines);
+    assert_eq!(
+        entity_tags(&events, "PREPARE_REVEALED"),
+        vec![(&80, &1), (&80, &0)]
+    );
+    let mut t = started(Vec::new(), "HERO_01");
+    t.feed_power_events(&events, false, true);
+    let hand = t.opp_vm().hand;
+    assert_eq!(hand.len(), 1);
+    assert_eq!(
+        hand[0].prepared,
+        Some(true),
+        "PREPARE_REVEALED 1→0 后标记仍在"
+    );
+    // 打出后标记随牌离手
+    feed(&mut t, vec![played(80, "", 2, "PLAY")]);
+    assert!(!t.cs.opp_prepared.contains(&80));
+}
+
+/* ─────────────────────── B2-21 新机制计数器 ─────────────────────── */
+
+#[test]
+fn b2_21_herald_counter_and_synergy() {
+    let tech = minion("CATA_780", 401, &[], &["BATTLECRY"]);
+    let mut t = started(vec![tech], "HERO_01");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_herald, None);
+    assert_eq!(vm.my_herald_synergy, None);
+    t.deck.add(401, 2);
+    feed(
+        &mut t,
+        vec![
+            json!({ "type": "playerTag", "playerId": 1, "tag": "HERALD_COLOSSAL_AMOUNT", "value": 2 }),
+            json!({ "type": "playerTag", "playerId": 1, "tag": "HERALD_COLOSSAL_AMOUNT", "value": 0 }),
+            json!({ "type": "playerTag", "playerId": 2, "tag": "HERALD_COLOSSAL_AMOUNT", "value": 1 }),
+        ],
+    );
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_herald, Some(2), "0 值不覆盖（HDT 同口径）");
+    assert_eq!(vm.opp_herald, Some(1));
+    assert_eq!(vm.my_herald_synergy, Some(true));
+}
+
+/// 解析器：`HERALD_COLOSSAL_AMOUNT`（4327）挂在任意实体上都按 CONTROLLER 归到玩家。
+#[test]
+fn b2_21_parser_forwards_herald_amount() {
+    let mut lines = log_head("GT_RANKED");
+    push_lines(
+        &mut lines,
+        &[
+            "FULL_ENTITY - Creating ID=70 CardID=CATA_780",
+            "    tag=ZONE value=PLAY",
+            "    tag=CONTROLLER value=1",
+            "TAG_CHANGE Entity=70 tag=4327 value=3",
+        ],
+    );
+    let events = parse(&lines);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        PowerEvent::PlayerTag { player_id: 1, tag, value: 3 } if tag == "HERALD_COLOSSAL_AMOUNT"
+    )));
+}
+
+#[test]
+fn b2_21_kindred_shows_last_turn_types_and_schools() {
+    let mut t = started(
+        vec![
+            minion("BEAST1", 11, &["BEAST"], &[]),
+            minion("AMAL", 12, &["ALL"], &[]),
+            spell("FIRE1", 13, "FIRE"),
+            minion("TLC_366", 14, &["DRAGON"], &["RUSH"]),
+        ],
+        "HERO_01",
+    );
+    t.deck.add(14, 2);
+    feed(
+        &mut t,
+        vec![
+            played(10, "BEAST1", 1, "PLAY"),
+            played(11, "FIRE1", 1, "PLAY"),
+            // 召唤不算打出
+            zone(12, "AMAL", 1, "SETASIDE", "PLAY"),
+        ],
+    );
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(
+        vm.my_kindred_races, None,
+        "本回合打出的要到下回合才算「上一回合」"
+    );
+    feed(&mut t, vec![turn(4, 2), played(20, "BEAST1", 2, "PLAY")]);
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_kindred_races, Some(vec!["BEAST".to_owned()]));
+    assert_eq!(vm.my_kindred_schools, Some(vec!["FIRE".to_owned()]));
+    assert_eq!(vm.my_kindred_synergy, Some(true));
+    assert_eq!(vm.opp_kindred_races, None, "对手这回合的还没滚动");
+    // 我方下一回合结束时滚动；这回合没打牌 → 清空
+    feed(&mut t, vec![turn(5, 1), turn(6, 2)]);
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_kindred_races, None);
+    assert_eq!(vm.opp_kindred_races, Some(vec!["BEAST".to_owned()]));
+}
+
+#[test]
+fn b2_21_rafaam_counts_distinct_rafaams_played() {
+    let mut t = started(
+        vec![
+            minion("TIME_005", 500, &[], &["BATTLECRY"]),
+            minion("TIME_005t1", 501, &[], &[]),
+            minion("TIME_005t2", 502, &[], &[]),
+        ],
+        "HERO_01",
+    );
+    t.deck.add(500, 1);
+    feed(
+        &mut t,
+        vec![
+            played(10, "TIME_005t1", 1, "PLAY"),
+            played(11, "TIME_005t1", 1, "PLAY"),
+            played(12, "TIME_005t2", 1, "PLAY"),
+        ],
+    );
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_rafaam, Some(2), "同一个拉法姆打两次只算一次");
+    assert_eq!(vm.my_rafaam_synergy, Some(true));
+    assert_eq!(vm.opp_rafaam, None);
+}
+
+/// 新计数器缺省不写出（391 份老金标的 `counters` 不因加字段漂移）。
+#[test]
+fn b2_21_new_counter_fields_are_omitted_when_empty() {
+    let t = started(Vec::new(), "HERO_01");
+    let vm = serde_json::to_value(t.counters_vm().expect("对局中")).expect("序列化");
+    for key in [
+        "myHerald",
+        "oppHerald",
+        "myHeraldSynergy",
+        "myKindredRaces",
+        "myKindredSchools",
+        "myKindredSynergy",
+        "myRafaam",
+        "myRafaamSynergy",
+    ] {
+        assert!(vm.get(key).is_none(), "{key} 缺省应省略");
+    }
 }
 
 /* ─────────────────────── A1-05 「奥秘已响应」标记只认对手奥秘 ─────────────────────── */

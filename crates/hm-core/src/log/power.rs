@@ -116,11 +116,17 @@ const QUEST_TAG_ALIASES: [&str; 7] = [
 ];
 
 /// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
+///
+/// `IMBUES_THIS_GAME` 的名字写法走原有分支，这里只认领它的数值写法 `3527`。
 fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
     Some(match tag {
         "CLASS" | "199" => "CLASS",
         "SECRET_LOCKED" | "2676" => "SECRET_LOCKED",
         "COUNTER" | "340" => "COUNTER",
+        "PREPARE" | "4354" => "PREPARE",
+        "PREPARE_REVEALED" | "4459" => "PREPARE_REVEALED",
+        "HERALD_COLOSSAL_AMOUNT" | "4327" => "HERALD_COLOSSAL_AMOUNT",
+        "3527" => "IMBUES_THIS_GAME",
         _ => return None,
     })
 }
@@ -1672,7 +1678,7 @@ impl PowerLogParser {
             return;
         }
 
-        // WP-1C：奥秘职业 / 锁定、反制等标签（名字与数值两种写法都认，统一成名字转发）
+        // WP-1C：奥秘职业 / 锁定、反制、预备、兆示等标签（名字与数值两种写法都认，统一成名字转发）
         if self.forward_secret_and_counter_tag(id, tag, value) {
             return;
         }
@@ -2377,20 +2383,41 @@ impl PowerLogParser {
     /// | `CLASS`（199） | SECRET 区实体的块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池（B2-03） |
     /// | `SECRET_LOCKED`（2676） | 块外变更 | 锁定期间不排除（B2-04） |
     /// | `COUNTER`（340） | 块外变更 | 被反制的法术不计法术类计数（B2-15） |
+    /// | `PREPARE` / `PREPARE_REVEALED`（4354 / 4459） | 手牌实体的块外变更 | 对手手牌「已预备」（B2-20） |
+    /// | `HERALD_COLOSSAL_AMOUNT`（4327） | 玩家计数（`PlayerTag`，CONTROLLER 兜底） | 兆示层数（B2-21） |
+    /// | `3527` | 同 `IMBUES_THIS_GAME`（HDT 按数值读灌注计数） | 灌注计数的数值写法 |
     fn forward_secret_and_counter_tag(&mut self, id: i64, tag: &str, value: &str) -> bool {
         let Some(name) = wp1c_tag_name(tag) else {
             return false;
         };
         let in_def = self.pending_def_id == Some(id);
         match name {
+            "IMBUES_THIS_GAME" | "HERALD_COLOSSAL_AMOUNT" => {
+                let mut pid = self.player_id_of_entity(id);
+                if pid == 0 {
+                    pid = self.tag_int(id, "CONTROLLER");
+                }
+                if pid != 0 {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id: pid,
+                        tag: name.to_owned(),
+                        value: int_or_zero(value),
+                    });
+                }
+            }
             "CLASS" => {
                 if !in_def && self.tag_of(id, "ZONE") == Some("SECRET") {
                     self.emit_secret_class(id);
                 }
             }
-            _ => {
-                // SECRET_LOCKED / COUNTER
+            "SECRET_LOCKED" | "COUNTER" => {
                 if !in_def {
+                    self.emit_named_entity_tag(id, name, value);
+                }
+            }
+            _ => {
+                // PREPARE / PREPARE_REVEALED：只看手牌里的块外变更（定义块里的初值不是「预备」动作）
+                if !in_def && self.tag_of(id, "ZONE") == Some("HAND") {
                     self.emit_named_entity_tag(id, name, value);
                 }
             }
