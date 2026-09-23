@@ -731,9 +731,14 @@ pub fn is_arena_card_id(id: &str) -> bool {
 
 /// 全有或全无：任一项不是合法竞技场卡 id 就整表否决。
 fn parse_arena_id_list_strict(raw: &[Value]) -> Option<Vec<String>> {
-    let mut ids = Vec::with_capacity(raw.len());
+    arena_id_list_strict(raw.iter().map(Value::as_str))
+}
+
+/// [`parse_arena_id_list_strict`] 的内核（JSON 与进程内 `Vec<String>` 两个入口共用，C2-14）。
+fn arena_id_list_strict<'a>(raw: impl Iterator<Item = Option<&'a str>>) -> Option<Vec<String>> {
+    let mut ids = Vec::new();
     for item in raw {
-        let id = item.as_str()?.trim();
+        let id = item?.trim();
         if !is_arena_card_id(id) {
             return None;
         }
@@ -768,6 +773,44 @@ pub fn parse_arena_draft_packages(raw: &Value) -> Option<Vec<Vec<String>>> {
         out.push(ids);
     }
     Some(out)
+}
+
+/// 进程内侧车帧的三选一候选（C2-14，同 [`parse_arena_draft_choices`] 口径：恰好 3 张、全部合法）。
+#[must_use]
+pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
+    (ids.len() == 3)
+        .then(|| arena_id_list_strict(ids.iter().map(|s| Some(s.as_str()))))
+        .flatten()
+}
+
+/// 进程内侧车帧的礼包子卡（C2-14，同 [`parse_arena_draft_packages`] 口径：恰好 3 组、组长 ≤12，
+/// 组内非法 id 逐张丢、不整组否决）。
+#[must_use]
+pub fn sanitize_arena_draft_packages(groups: &[Vec<String>]) -> Option<Vec<Vec<String>>> {
+    if groups.len() != 3 || groups.iter().any(|g| g.len() > ARENA_PACKAGE_MAX) {
+        return None;
+    }
+    Some(
+        groups
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|id| id.trim())
+                    .filter(|id| is_arena_card_id(id))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+/// 进程内侧车帧的礼包弹层（C2-14，同 [`parse_arena_package_popup`] 口径：1–16 张、全部合法）。
+#[must_use]
+pub fn sanitize_arena_package_popup(ids: &[String]) -> Option<Vec<String>> {
+    (1..=16)
+        .contains(&ids.len())
+        .then(|| arena_id_list_strict(ids.iter().map(|s| Some(s.as_str()))))
+        .flatten()
 }
 
 /// 礼包弹层列表（Firestone `ArenaPackageCardOptions`），1–16 张。

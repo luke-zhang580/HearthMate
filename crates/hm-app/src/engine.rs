@@ -1081,7 +1081,11 @@ pub fn frame_to_mem_reader(
         attached: frame.attached,
         scene: frame.scene.map(i64::from),
         bg_rating: frame.bg_rating.map(i64::from),
-        hover_card_id: frame.hover_card.clone(),
+        // 偏移失准时读出的是垃圾串：一律过卡 id 形状校验（C2-14，TS `lineToMemState`）
+        hover_card_id: frame
+            .hover_card
+            .clone()
+            .filter(|id| hm_data::arena_pick_score::is_arena_card_id(id)),
         sidecar_version: Some(hm_memory::SIDECAR_VERSION.to_string()),
         offsets_schema: Some(offsets_schema.to_string()),
         offsets_source: Some(offsets_source.to_string()),
@@ -1100,13 +1104,30 @@ pub fn frame_to_mem_reader(
         vm.rank = format_rank(rank);
         vm.rank_detail = rank_detail(rank);
     }
+    // 竞技场候选 / 战棋商店过卡 id 形状校验（C2-14）：侧车偏移失准时垃圾串不进评分与商店显示
     if let Some(draft) = frame.arena_draft.as_ref() {
-        vm.arena_choices = draft.choices.clone().filter(|c| c.len() == 3);
-        vm.arena_packages = draft.packages.clone().filter(|p| !p.is_empty());
-        vm.arena_package_popup = draft.package_popup.clone().filter(|p| !p.is_empty());
+        use hm_data::arena_pick_score as score;
+        vm.arena_choices = draft
+            .choices
+            .as_deref()
+            .and_then(score::sanitize_arena_draft_choices);
+        vm.arena_packages = draft
+            .packages
+            .as_deref()
+            .and_then(score::sanitize_arena_draft_packages);
+        vm.arena_package_popup = draft
+            .package_popup
+            .as_deref()
+            .and_then(score::sanitize_arena_package_popup);
     }
-    if let Some(shop) = frame.bg_shop.as_ref().filter(|s| !s.is_empty()) {
-        vm.bg_shop = Some(shop.iter().take(7).cloned().collect());
+    if let Some(shop) = frame.bg_shop.as_ref() {
+        let shop: Vec<String> = shop
+            .iter()
+            .filter(|id| hm_data::arena_pick_score::is_arena_card_id(id))
+            .take(7)
+            .cloned()
+            .collect();
+        vm.bg_shop = (!shop.is_empty()).then_some(shop);
     }
     if let Some(races) = frame.bg_races.as_ref() {
         let ints: Vec<i64> = races.iter().map(|r| i64::from(*r)).collect();
@@ -1213,6 +1234,54 @@ mod tests {
         let dir = std::env::temp_dir().join("hm-engine-test-cards");
         let db = hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
         Engine::new(Arc::new(db), "zhCN", &rules_dir())
+    }
+
+    /// C2-14：侧车偏移失准（`offsetsSuspect`）时 mono 里读出的是垃圾串——候选 / 礼包 / 弹层 /
+    /// 商店 / 悬停卡都要过卡 id 形状校验（TS `lineToMemState`），不许进评分与商店显示。
+    #[test]
+    fn memory_frame_rejects_malformed_card_ids() {
+        use hm_memory::protocol::{ArenaDraft, Frame};
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let frame = Frame {
+            attached: true,
+            arena_draft: Some(ArenaDraft {
+                // 三张里混进一张垃圾：整组否决（全有或全无）
+                choices: Some(s(&["CS2_029", "\u{1}\u{7f}garbage", "CS2_024"])),
+                // 礼包子卡：逐张丢非法 id，不整组否决
+                packages: Some(vec![s(&["CS2_029", "bad id"]), s(&[]), s(&["EX1_116"])]),
+                // 弹层：英雄技能不是可选卡（HERO_*bp）→ 整表否决
+                package_popup: Some(s(&["HERO_01bp"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["BG_001", "", "x y", "BGS_004"])),
+            hover_card: Some("??".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&frame, "schema", "source");
+        assert!(vm.arena_choices.is_none(), "{:?}", vm.arena_choices);
+        assert_eq!(
+            vm.arena_packages,
+            Some(vec![s(&["CS2_029"]), s(&[]), s(&["EX1_116"])])
+        );
+        assert!(vm.arena_package_popup.is_none());
+        assert_eq!(vm.bg_shop, Some(s(&["BG_001", "BGS_004"])));
+        assert!(vm.hover_card_id.is_none());
+
+        // 合法帧原样通过
+        let ok = Frame {
+            attached: true,
+            arena_draft: Some(ArenaDraft {
+                choices: Some(s(&["CS2_029", "CS2_033", "CS2_024"])),
+                package_popup: Some(s(&["CS2_029", "EX1_116"])),
+                ..Default::default()
+            }),
+            hover_card: Some("CS2_029".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&ok, "schema", "source");
+        assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
+        assert_eq!(vm.arena_package_popup.map(|c| c.len()), Some(2));
+        assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
     }
 
     #[test]
