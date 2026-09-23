@@ -148,6 +148,50 @@ jobs:
             exit 1
           fi
 
+  # E1-05：cfg(windows) 代码的 lint 门禁。linux 作业的 clippy 只编 Linux 分支，windows 作业只跑
+  # cargo test（rustc 警告不算失败）——hm-memory、hm-app 的托盘 / 自启 / 进程探测等 Win32 分支原先
+  # 不在任何 -D warnings 门禁里，未用变量 / clippy 违例会在主线静默积累。
+  # 这里在 ubuntu 上交叉 clippy x86_64-pc-windows-gnu：代码里没有 target_env 条件，gnu 与发布用的
+  # msvc 在 Rust 层等价；只做 check 不链接，ring / aws-lc-sys 的 C 代码与 hm-app 的 Windows 资源用
+  # mingw-w64 编（.cargo/config.toml 已配）。选单独的 ubuntu 作业而不是给 windows 作业加一步：1x 计费、
+  # 与 windows 作业并行不拉长关键路径，也不挤 windows 作业 75 分钟的冷缓存预算（clippy 的 check 产物
+  # 与 cargo test 的产物不能复用，加在那里等于多编一遍全部依赖）。
+  # 耗时：本机（4 核 aarch64、冷）check 约 2.5 分钟 + clippy 约 1 分钟；2 核 runner 冷缓存估 6–10 分钟
+  # （含前端构建与装 mingw），命中缓存后 2–4 分钟。
+  windows-clippy:
+    name: clippy (x86_64-pc-windows-gnu, cross)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install node deps
+        run: npm ci --ignore-scripts
+      # 同 linux 作业：`generate_context!` 在编译期（check 也算）就要 frontendDist（dist/tauri）
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: x86_64-pc-windows-gnu
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: '. -> target'
+      # mingw-w64 的 gcc / ar / windres（binutils 随 gcc 包一起装）
+      - name: Install mingw-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - run: cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings
+
   # 编译两遍是有意的（EN-14 评估后保留）：`cargo test` 是 debug 档，`cargo tauri build` 是
   # release 档（opt-level z + LTO + custom-protocol 特性），两者产物不能复用；把测试挪到 release
   # 档会让每个测试二进制都跑一遍 LTO，更慢。能省的只有 tauri-cli 本身（已缓存）。

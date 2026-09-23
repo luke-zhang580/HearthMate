@@ -95,3 +95,13 @@ test('A3-02：windows 装包不传 /D=，安装目录读安装器写的注册表
     assert.doesNotMatch(b.slice(b.indexOf('run: |')), /\$\{\{/, `${name} 的脚本里不直接内插表达式`);
   }
 });
+
+test('E1-05：cfg(windows) 代码进 lint 门禁（ubuntu 交叉 clippy x86_64-pc-windows-gnu，-D warnings）', () => {
+  const rust = read('.github/workflows/rust.yml');
+  assert.match(
+    rust,
+    /run: cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings/,
+  );
+  assert.match(rust, /targets:\s*x86_64-pc-windows-gnu/);
+  assert.match(rust, /apt-get install[^\n]*gcc-mingw-w64-x86-64/);
+});
