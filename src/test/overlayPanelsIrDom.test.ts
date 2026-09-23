@@ -1,0 +1,142 @@
+/**
+ * 独立审阅 P2（悬浮层，PD 包）的入口接线用例。
+ *
+ * 同 overlayEntryDom：一个文件一个窗口、只建一次悬浮层——子模块是模块级单例，同一进程里起两次
+ * 入口会绑在前一份 DOM 上串状态。各条按场景顺序推进，每条结束前把 state 推回基态。
+ * happy-dom 不加载样式表：涉及 CSS 显隐的断言读样式源码里的选择器，用 `Element.matches`
+ * 判它命不命中真 DOM；真实布局效果另列截图复核项（见 PD 交付报告）。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { HTMLElement } from 'happy-dom';
+import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
+import { baseState, fakeBridge, flush, type FakeBridge } from './fixtures/entry';
+import type { AppState } from '../shared/contract/index.js';
+
+interface OverlayModule {
+  createOverlay(api: unknown): { start(): Promise<void>; render(): void };
+}
+
+interface Harness {
+  bridge: FakeBridge<object>;
+  /** 像宿主一样推一帧并同步渲染（不等 rAF） */
+  show(next: AppState): void;
+  el(sel: string): HTMLElement;
+}
+
+const ROOT = path.resolve(__dirname, '../..');
+
+async function boot(ctx: DomContext, initial: AppState): Promise<Harness> {
+  const bridge = fakeBridge<object>(initial);
+  const mod = await importRenderer<OverlayModule>('overlay.js');
+  const ov = mod.createOverlay(bridge.api);
+  await ov.start();
+  return {
+    bridge,
+    el: (sel) => ctx.query<HTMLElement>(sel),
+    show(next) {
+      bridge.push(next);
+      ov.render();
+    },
+  };
+}
+
+/** 两份悬浮层样式里带 `display: none` 的 `body[data-phase=…]` 选择器（逐条拆开，注释剔除） */
+function phaseHideSelectors(): string[] {
+  const out: string[] = [];
+  for (const rel of [
+    'src/renderer/styles/components-overlay.css',
+    'src/renderer/styles/overlay.css',
+  ]) {
+    const css = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/display:\s*none/.test(m[2]!)) continue;
+      for (const sel of m[1]!.split(',').map((s) => s.trim())) {
+        if (sel.startsWith('body[data-phase')) out.push(sel);
+      }
+    }
+  }
+  assert.ok(out.length >= 4, `只找到 ${out.length} 条 data-phase 隐藏选择器，扫描不作数`);
+  return out;
+}
+
+/** 对手打出过一张牌：对手面板 body 里一定有行 */
+const oppWithPlayed = () => ({
+  handSize: 4,
+  deckCount: 20,
+  played: [{ cardId: 'CS2_029', name: '火球术', cost: 4, count: 1 }],
+  summoned: [],
+  hand: [],
+  mulliganCount: 0,
+  deck: [],
+  deckImported: false,
+  deckModelReliable: false,
+});
+
+/** 今日有两局单人战棋：战棋面板的「今日战棋」一行会出 */
+const bgSession = {
+  wins: 0,
+  losses: 0,
+  tied: 0,
+  bgGames: 2,
+  bgAvgPlace: 3.5,
+  bgTop1: 0,
+  bgTop4: 1,
+  bgRatingDelta: 20,
+};
+
+const bgGame = { inGame: true, turn: 3, myTurn: true, gameType: 'GT_BATTLEGROUNDS' };
+
+test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', async (t) => {
+  await withDom(hostBodyHtml('overlay'), async (ctx) => {
+    const h = await boot(ctx, baseState());
+
+    await t.test(
+      'IR-F-04：data-phase 只藏卡组面板自己的内容，对手面板照常；战棋局不进 nodeck',
+      () => {
+        const sels = phaseHideSelectors();
+        const hiddenBy = (el: HTMLElement): string | undefined => sels.find((s) => el.matches(s));
+
+        // ① 构筑局、预览开着、卡组未识别：卡组面板进 nodeck 出等待卡，对手面板不受波及
+        h.show(
+          baseState({
+            deck: null,
+            opp: oppWithPlayed() as never,
+            game: { inGame: true, turn: 3, myTurn: true, gameType: 'GT_RANKED' },
+            settings: { overlayPreview: true },
+          }),
+        );
+        assert.equal(ctx.document.body.dataset.phase, 'nodeck');
+        assert.equal(h.el('#deck-waiting').classList.contains('hidden'), false, '等待卡没出');
+        const oppKids = [...h.el('#opp-body').children] as unknown as HTMLElement[];
+        assert.ok(oppKids.length > 0, '对手面板 body 为空，扫描不作数');
+        for (const el of [...oppKids, h.el('#opp-counters')]) {
+          const hit = hiddenBy(el);
+          assert.equal(hit, undefined, `对手面板的 ${el.id || el.className} 被「${hit}」藏掉了`);
+        }
+
+        // ② 战棋局（卡组面板本就隐藏）：不进 nodeck，今日战棋一行 / 主区都不被阶段规则波及
+        h.show(
+          baseState({
+            deck: null,
+            bg: { heroes: [], availableRaces: [] } as never,
+            session: bgSession as never,
+            game: bgGame,
+            settings: { overlayPreview: true, showSession: true, showBgPanel: true },
+          }),
+        );
+        assert.notEqual(ctx.document.body.dataset.phase, 'nodeck', '战棋局进了 nodeck');
+        for (const id of ['#bg-session', '#bg-main', '#bg-pool-host']) {
+          const hit = hiddenBy(h.el(id));
+          assert.equal(hit, undefined, `${id} 被「${hit}」藏掉了`);
+        }
+        assert.equal(h.el('#bg-session').classList.contains('hidden'), false, '今日战棋一行没出');
+        h.show(baseState());
+      },
+    );
+
+    await flush();
+  });
+});
