@@ -1082,7 +1082,7 @@
   "onboard.hint.hsPath": "Auto-detects the install folder; set it manually if not found.",
   "onboard.hint.logConfig": "Hearthstone only writes match logs once log.config is set.",
   "onboard.hint.logConfigChanged": "Log config written · restart Hearthstone to apply",
-  "onboard.hint.cards": "First run downloads the card database, about 20 MB.",
+  "onboard.hint.cards": "First run downloads the card database for the current language (about 10 MB, about 2 MB compressed in transit).",
   "onboard.hint.preview": "Open the preview to check overlay position and size.",
   "onboard.act.manualPath": "Set manually",
   "onboard.act.restarted": "I've restarted",

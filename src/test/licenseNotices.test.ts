@@ -3,6 +3,7 @@
  *
  * - 安装包必须随带 LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt，第三方声明与 Cargo.lock 同步；
  * - NOTICE 必须写明卡牌数据版权归暴雪、与暴雪无关联，Firestone 数据「未获授权、仅供个人使用」（D-11）；
+ * - README 不得再承诺战棋战斗模拟（ROADMAP R1；TD-14 / F2-18 修漏过一次）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -127,4 +128,16 @@ test('E1-13 / E1-14（D-11）：NOTICE 写明暴雪版权、无关联，Fireston
   ]) {
     assert.ok(notice.includes(needle), `NOTICE 缺「${needle}」`);
   }
+});
+test('F2-18 / C3-17：README 不再承诺战棋战斗模拟，且指向 NOTICE 与用户指南', () => {
+  const readme = readText('README.md');
+  // TD-14 修漏过一次：英文段曾写 "local battle simulator powered by the official Firestone engine"
+  assert.doesNotMatch(readme, /battle simulator powered/i);
+  assert.doesNotMatch(readme, /win\/tie\/loss odds/i);
+  assert.doesNotMatch(readme, /查看一局样本/);
+  // 模拟不提供这件事要明说（中英各一处）
+  assert.match(readme, /不提供战棋战斗模拟/);
+  assert.match(readme, /combat simulation is not provided/i);
+  assert.ok(readme.includes('NOTICE'), 'README 应指向 NOTICE（数据来源与授权状态）');
+  assert.match(readme, /## 用户指南/);
 });
