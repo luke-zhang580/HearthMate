@@ -328,12 +328,25 @@ impl ArchiveCache {
 }
 
 /// 轻量投影：只去掉大字段，筛选 / 汇总 / 月份 / 游标要用的列全保留。
+///
+/// 本构建不认识的字段（`extra`，IR-C-04）也去掉：筛选 / 汇总用不到，整条记录回读时从文件取。
 fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record.my_played = None;
     record.opp_played = None;
     record.timeline = None;
     record.bg_last_combat = None;
+    record.extra = serde_json::Map::new();
     record
+}
+
+/// 重放合并 / 旧记录顶替时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
+/// 整条覆盖会把新构建写的字段剥掉。重放记录自带的同名键优先。
+fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
+    for (key, value) in &existing.extra {
+        if !target.extra.contains_key(key) {
+            target.extra.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 /// 范围里的一条：活动集下标或归档缓存下标（按引用筛选，只有结果页才克隆，B4-02）。
@@ -1449,6 +1462,7 @@ impl MatchStore {
             if self.records[index].note.is_some() && clean.note.is_none() {
                 clean.note = self.records[index].note.clone();
             }
+            inherit_unknown_fields(&mut clean, &self.records[index]);
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         match legacy {
@@ -1628,6 +1642,7 @@ impl MatchStore {
         if existing.note.is_some() && clean.note.is_none() {
             merged.note = existing.note.clone();
         }
+        inherit_unknown_fields(&mut merged, &existing);
         if same_match_fingerprint(&existing, &merged) {
             return Ok(());
         }
@@ -1804,7 +1819,12 @@ impl MatchStore {
                     }
                 }
                 match existing {
-                    Some(index) => self.records[index] = clean.clone(),
+                    Some(index) => {
+                        // IR-C-04：旧构建写的覆盖行没有新字段，照旧记录补回
+                        let mut next = clean.clone();
+                        inherit_unknown_fields(&mut next, &self.records[index]);
+                        self.records[index] = next;
+                    }
                     None => self.records.push(clean.clone()),
                 }
             }
@@ -3148,6 +3168,85 @@ mod tests {
         let mut store = MatchStore::open(&file, opts());
         assert_eq!(store.archived_count(), 2);
         assert_eq!(store.all_records(true).len(), 2);
+    }
+
+    /// IR-C-04：新构建写入的字段（本构建不认识）在快照压缩 / WAL 重放 / 重放合并中原样保留。
+    /// 旧实现按已知字段重建记录，每 100 次写操作一次压缩就把活动集的新字段整批剥掉、不可恢复。
+    #[test]
+    fn unknown_record_fields_survive_compaction_wal_and_replay_merge() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut first = rec_json(1);
+        first["futureField"] = json!(1);
+        fs::write(&file, serde_json::to_string(&json!([first])).expect("json")).expect("写快照");
+        let mut via_wal = rec_json(2);
+        via_wal["futureField"] = json!({ "nested": [1, 2] });
+        fs::write(
+            dir.path().join("matches.json.wal"),
+            format!("\n{}\n", json!({ "op": "append", "rec": via_wal })),
+        )
+        .expect("写 WAL");
+        let snapshot_field = |ts: i64| -> Value {
+            let rows: Value =
+                serde_json::from_str(&fs::read_to_string(&file).expect("读快照")).expect("json");
+            rows.as_array()
+                .expect("数组")
+                .iter()
+                .find(|r| r["ts"] == json!(ts))
+                .map_or(Value::Null, |r| r["futureField"].clone())
+        };
+        for round in 0..3_i64 {
+            let mut store = MatchStore::open(&file, opts());
+            for i in 0..MAX_WAL_OPS as i64 {
+                store
+                    .append(&rec_json(10_000 + round * 1_000 + i))
+                    .expect("写入");
+            }
+            drop(store);
+            assert_eq!(snapshot_field(1), json!(1), "第 {round} 轮压缩后仍在");
+            assert_eq!(
+                snapshot_field(2),
+                json!({ "nested": [1, 2] }),
+                "WAL 重放进来的也在（第 {round} 轮）"
+            );
+        }
+        // 冷启动追赶重投同一局：本构建产出的记录没有这个字段，合并时照旧记录保留
+        let mut store = MatchStore::open(&file, opts());
+        let mut replay = rec_json(1);
+        replay["oppName"] = json!("追赶补到的对手名");
+        assert!(!store.append_unique(&replay).expect("重放"));
+        drop(store);
+        let store = MatchStore::open(&file, opts());
+        let merged = store.list().into_iter().find(|r| r.ts == 1).expect("还在");
+        assert_eq!(merged.opp_name.as_deref(), Some("追赶补到的对手名"));
+        assert_eq!(
+            merged.extra.get("futureField"),
+            Some(&json!(1)),
+            "重放合并保留"
+        );
+    }
+
+    /// IR-C-04：滚动归档把挤出的记录连同新字段一起写进归档，含归档查询读得回。
+    #[test]
+    fn unknown_record_fields_survive_rolling_archive() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut rows: Vec<Value> = (1..=MATCH_ACTIVE_RECORDS_MAX as i64 + 1)
+            .map(rec_json)
+            .collect();
+        rows[0]["futureField"] = json!("keep");
+        fs::write(&file, serde_json::to_string(&rows).expect("json")).expect("写快照");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(
+            store.len(),
+            MATCH_ACTIVE_RECORDS_MAX,
+            "超出上限的一条进归档"
+        );
+        let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
+        assert!(archived.contains(r#""futureField":"keep""#), "{archived}");
+        let all = store.all_records(true);
+        let oldest = all.iter().find(|r| r.ts == 1).expect("在归档里");
+        assert_eq!(oldest.extra.get("futureField"), Some(&json!("keep")));
     }
 
     #[test]

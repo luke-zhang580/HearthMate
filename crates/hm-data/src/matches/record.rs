@@ -44,7 +44,7 @@ use hm_core::types::{
     CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchPlayedCard, MatchRecord, MatchSide,
     MatchTimelinePlay, RankMedal, StreakResult, StreakVM,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
 
@@ -296,9 +296,65 @@ fn sanitize_bg_minion(raw: &Value) -> Option<MatchBgCombatMinion> {
     })
 }
 
+/// [`MatchRecord`] 具名字段的驼峰键（[`unknown_match_fields`] 的快路径；漏登记的由探针兜底）。
+const MATCH_RECORD_KEYS: &[&str] = &[
+    "ts",
+    "sourceKey",
+    "gameType",
+    "formatType",
+    "scenarioId",
+    "myClass",
+    "oppClass",
+    "myName",
+    "oppName",
+    "result",
+    "turns",
+    "deckName",
+    "deckCode",
+    "durationSec",
+    "myPlayed",
+    "oppPlayed",
+    "timeline",
+    "note",
+    "bgPlace",
+    "bgHeroCardId",
+    "bgHeroName",
+    "bgRating",
+    "bgLastCombat",
+    "rank",
+    "coinPlay",
+];
+
+/// 能反序列化成 [`MatchRecord`] 的最小对象（探针底座：必填字段都给值）。
+fn match_probe_base() -> Map<String, Value> {
+    let mut base = Map::new();
+    base.insert("ts".into(), json!(0));
+    base.insert("result".into(), json!("WON"));
+    base.insert("turns".into(), json!(0));
+    base.insert("durationSec".into(), json!(0));
+    base
+}
+
+fn match_extra(record: &MatchRecord) -> &Map<String, Value> {
+    &record.extra
+}
+
+/// 本构建不认识的字段原样收下（IR-C-04，见 `crate::unknown_fields`）。
+fn unknown_match_fields(raw: &Map<String, Value>) -> Map<String, Value> {
+    crate::unknown_fields::unknown_fields::<MatchRecord>(
+        raw,
+        MATCH_RECORD_KEYS,
+        match_probe_base,
+        match_extra,
+    )
+}
+
 /// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
 ///
 /// 硬性必填只有两项：有限数 `ts` 与 `result ∈ {WON, LOST, TIED}`。
+///
+/// 本构建不认识的字段原样收进 `extra`（IR-C-04）：快照压缩 / WAL / 归档回写时照写，
+/// 新构建写的字段在旧构建下不再被剥掉。
 #[must_use]
 pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
     let v = raw.as_object()?;
@@ -338,6 +394,7 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
             Some("play") => Some(CoinPlay::Play),
             _ => None,
         },
+        extra: unknown_match_fields(v),
     })
 }
 
@@ -687,6 +744,83 @@ mod tests {
             format_type: Some("FT_STANDARD".to_string()),
             ..MatchRecord::default()
         }
+    }
+
+    /// 每个具名字段都给值的一条战绩（IR-C-04 的登记表核对用）。
+    fn saturated_record_json() -> Value {
+        json!({
+            "ts": 1, "sourceKey": "s", "gameType": "GT_RANKED", "formatType": "FT_STANDARD",
+            "scenarioId": 2, "myClass": "MAGE", "oppClass": "ROGUE", "myName": "me", "oppName": "you",
+            "result": "WON", "turns": 8, "deckName": "d", "deckCode": "AAEB", "durationSec": 300,
+            "myPlayed": [{ "cardId": "A", "name": "a", "count": 1 }],
+            "oppPlayed": [{ "cardId": "B", "name": "b", "count": 2 }],
+            "timeline": [{ "turn": 1, "side": "me", "cardId": "A", "name": "a" }],
+            "note": "n", "bgPlace": 3, "bgHeroCardId": "H", "bgHeroName": "h", "bgRating": 6000,
+            "bgLastCombat": { "mine": [{ "cardId": "M", "atk": 1, "health": 1 }], "opp": [] },
+            "rank": { "league": 5, "stars": 3 }, "coinPlay": "coin",
+        })
+    }
+
+    /// IR-C-04：登记表与类型的具名字段一致——表里每个键都是具名字段（不会把具名字段收进 `extra`），
+    /// 饱和记录写出来的每个键都在表里（快路径覆盖全部具名字段）。
+    #[test]
+    fn match_record_key_table_matches_the_type() {
+        for key in MATCH_RECORD_KEYS {
+            assert!(
+                crate::unknown_fields::is_named_field::<MatchRecord>(
+                    key,
+                    match_probe_base,
+                    match_extra
+                ),
+                "{key} 不是 MatchRecord 的具名字段"
+            );
+        }
+        let rec = sanitize_match_record(&saturated_record_json()).expect("清洗");
+        assert!(rec.extra.is_empty(), "{:?}", rec.extra);
+        let out = serde_json::to_value(&rec).expect("序列化");
+        let keys: Vec<&String> = out.as_object().expect("对象").keys().collect();
+        assert_eq!(keys.len(), MATCH_RECORD_KEYS.len(), "{keys:?}");
+        for key in keys {
+            assert!(MATCH_RECORD_KEYS.contains(&key.as_str()), "{key} 未登记");
+        }
+    }
+
+    /// IR-C-04：本构建不认识的字段原样收下、原样写出；探针也认得表外的具名字段（兜底）。
+    #[test]
+    fn sanitize_keeps_unknown_fields_verbatim() {
+        let mut raw = saturated_record_json();
+        raw["futureField"] = json!(1);
+        raw["oppArchetypeV9"] = json!({ "id": 7, "name": "快攻", "list": [1, 2.5, null] });
+        let rec = sanitize_match_record(&raw).expect("清洗");
+        assert_eq!(rec.extra.len(), 2);
+        assert_eq!(rec.extra["futureField"], json!(1));
+        let out = serde_json::to_value(&rec).expect("序列化");
+        assert_eq!(out["futureField"], json!(1));
+        assert_eq!(out["oppArchetypeV9"], raw["oppArchetypeV9"]);
+        assert_eq!(out["result"], json!("WON"), "具名字段不受影响");
+        // 登记表是快路径：表外的具名字段由探针认出，不进 extra
+        let named = crate::unknown_fields::unknown_fields::<MatchRecord>(
+            raw.as_object().expect("对象"),
+            &[],
+            match_probe_base,
+            match_extra,
+        );
+        let keys: Vec<&String> = named.keys().collect();
+        assert_eq!(keys, vec!["futureField", "oppArchetypeV9"]);
+        // 反序列化（spill 里的记录走 serde）同样收下
+        let back: MatchRecord = serde_json::from_value(out).expect("反序列化");
+        assert_eq!(back, rec);
+    }
+
+    /// R2：没有未知字段的旧记录写出来与以前逐字节相同（`extra` 空时不占键）。
+    #[test]
+    fn records_without_unknown_fields_serialize_unchanged() {
+        let rec = sanitize_match_record(&json!({ "ts": 5, "result": "LOST" })).expect("清洗");
+        assert!(rec.extra.is_empty());
+        assert_eq!(
+            serde_json::to_string(&rec).expect("序列化"),
+            r#"{"ts":5,"result":"LOST","turns":0,"durationSec":0}"#
+        );
     }
 
     #[test]

@@ -16,6 +16,10 @@
 //! | `interface X extends Y` | 把 Y 的字段**平铺**进 X（TS 的 extends 在 JSON 上就是平铺；不用 `serde(flatten)`，那样 ts-rs 导出与字段集合比对都会失真） |
 //! | 内联对象字面量 | 提升为具名结构体，名字用 `<宿主><字段>`，如 [`DeckRunes`] |
 //!
+//! 唯一用到 `serde(flatten)` 的地方：落盘记录（[`MatchRecord`] / [`SavedDeck`]）末尾的 `extra`，
+//! 收存本构建不认识的字段（IR-C-04）。它不是契约字段，带 `#[cfg_attr(feature = "ts-export", ts(skip))]`，
+//! ts-rs 导出与字段集合比对都看不见它；空映射序列化后不占键，线上形状不变。
+//!
 //! # 数字类型选择
 //!
 //! 规格 §2.1：「TS `number` 一律 `f64` 除非 TS 侧明确是整数计数」。本文件据此分两类：
@@ -3403,6 +3407,12 @@ contract! {
         /// 开局先后手；旧记录或缺证据时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub coin_play: Option<CoinPlay>,
+        /// 本构建不认识的字段（新构建写入的，IR-C-04）：读入时原样收下，快照压缩 / WAL / 归档回写时
+        /// 原样写出，回退旧构建不再把新字段整批剥掉。**不是契约字段**（TS 侧没有），`ts-export` 下跳过；
+        /// 空映射序列化后不占任何键。本字段须留在结构体最后。
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts-export", ts(skip))]
+        pub extra: serde_json::Map<String, serde_json::Value>,
     }
 }
 
@@ -3524,6 +3534,10 @@ contract! {
         pub notes: String,
         pub created_at: i64,
         pub updated_at: i64,
+        /// 本构建不认识的字段（IR-C-04，口径同 [`MatchRecord::extra`]）。不是契约字段。
+        #[serde(flatten)]
+        #[cfg_attr(feature = "ts-export", ts(skip))]
+        pub extra: serde_json::Map<String, serde_json::Value>,
     }
 }
 

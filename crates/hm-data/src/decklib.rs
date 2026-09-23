@@ -41,7 +41,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use hm_core::types::{SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
@@ -95,9 +95,41 @@ pub fn deck_lib_display_name(name: Option<&str>, fallback: &str) -> String {
     }
 }
 
+/// [`SavedDeck`] 具名字段的驼峰键（未知字段判定的快路径；漏登记的由探针兜底，IR-C-04）。
+const SAVED_DECK_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "code",
+    "klass",
+    "tags",
+    "notes",
+    "createdAt",
+    "updatedAt",
+];
+
+/// 能反序列化成 [`SavedDeck`] 的最小对象（探针底座）。
+fn saved_deck_probe_base() -> Map<String, Value> {
+    let mut base = Map::new();
+    base.insert("id".into(), json!(""));
+    base.insert("name".into(), json!(""));
+    base.insert("code".into(), json!(""));
+    base.insert("tags".into(), json!([]));
+    base.insert("notes".into(), json!(""));
+    base.insert("createdAt".into(), json!(0));
+    base.insert("updatedAt".into(), json!(0));
+    base
+}
+
+fn saved_deck_extra(deck: &SavedDeck) -> &Map<String, Value> {
+    &deck.extra
+}
+
 /// 一条卡组的清洗（TS `sanitizeSavedDeck`）。
 ///
 /// `now_ms` 用于补缺省的 `createdAt` / `updatedAt`。
+///
+/// 本构建不认识的字段原样收进 `extra`（IR-C-04）：WAL 与快照压缩照写，新构建加的字段
+/// 在旧构建下不再被剥掉。
 #[must_use]
 pub fn sanitize_saved_deck(raw: &Value, now_ms: i64) -> Option<SavedDeck> {
     let v = raw.as_object()?;
@@ -139,6 +171,12 @@ pub fn sanitize_saved_deck(raw: &Value, now_ms: i64) -> Option<SavedDeck> {
             .map_or_else(String::new, |n| clip_utf16(n, 100_000)),
         created_at,
         updated_at,
+        extra: crate::unknown_fields::unknown_fields::<SavedDeck>(
+            v,
+            SAVED_DECK_KEYS,
+            saved_deck_probe_base,
+            saved_deck_extra,
+        ),
     })
 }
 
@@ -372,7 +410,7 @@ impl DeckLibrary {
         };
         let cur = self.decks[idx].clone();
         let now = self.clock.now_ms();
-        let merged = json!({
+        let mut merged = json!({
             "id": cur.id,
             "name": patch.name.clone().unwrap_or(cur.name),
             "code": patch.code.clone().unwrap_or(cur.code),
@@ -382,6 +420,12 @@ impl DeckLibrary {
             "createdAt": cur.created_at,
             "updatedAt": now,
         });
+        // IR-C-04：本构建不认识的字段随改动原样带上（改名 / 改备注不该剥掉新构建写的字段）
+        if let Value::Object(map) = &mut merged {
+            for (key, value) in cur.extra {
+                map.entry(key).or_insert(value);
+            }
+        }
         let next_deck = sanitize_saved_deck(&merged, now).ok_or(DeckLibraryError::InvalidDeck)?;
         let mut next = self.decks.clone();
         next[idx] = next_deck.clone();
@@ -711,6 +755,84 @@ mod tests {
         let deck = sanitize_saved_deck(&json!({ "id": "a", "code": "c", "name": "n" }), now)
             .expect("清洗");
         assert_eq!((deck.created_at, deck.updated_at), (now, now));
+    }
+
+    /// IR-C-04：卡组库保留本构建不认识的字段——快照压缩、WAL 重放、改备注都原样带着。
+    /// 旧实现按已知字段重建，新构建加的字段在旧构建下一次压缩（每 50 次操作）就整批剥掉。
+    #[test]
+    fn unknown_deck_fields_survive_compaction_wal_and_update() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("decks.json");
+        fs::write(
+            &file,
+            r#"[{"id":"a","name":"n","code":"AAEB","futureField":{"x":1}}]"#,
+        )
+        .expect("写");
+        let field_of = |id: &str| -> Value {
+            let rows: Value =
+                serde_json::from_str(&fs::read_to_string(&file).expect("读")).expect("json");
+            rows.as_array()
+                .expect("数组")
+                .iter()
+                .find(|d| d["id"] == json!(id))
+                .map_or(Value::Null, |d| d["futureField"].clone())
+        };
+        {
+            let mut lib = DeckLibrary::open(&file, clock());
+            lib.update(
+                "a",
+                &DeckPatch {
+                    notes: Some("改过".into()),
+                    ..DeckPatch::default()
+                },
+            )
+            .expect("修改");
+            for i in 0..MAX_DECK_WAL_OPS {
+                lib.save(&patch(&format!("d{i}"), "AAEC")).expect("保存");
+            }
+            assert_eq!(field_of("a"), json!({ "x": 1 }), "自动压缩后仍在");
+            lib.compact();
+        }
+        // 新构建写的 WAL put 带新字段 → 重放 → 压缩
+        fs::write(
+            deck_library_wal_path(&file),
+            "\n{\"op\":\"put\",\"deck\":{\"id\":\"b\",\"name\":\"m\",\"code\":\"AAEC\",\"futureField\":2}}\n",
+        )
+        .expect("写 WAL");
+        let mut lib = DeckLibrary::open(&file, clock());
+        lib.compact();
+        assert_eq!(field_of("b"), json!(2));
+        assert_eq!(field_of("a"), json!({ "x": 1 }));
+        let a = lib.list().into_iter().find(|d| d.id == "a").expect("在");
+        assert_eq!(a.notes, "改过");
+        assert_eq!(a.extra.get("futureField"), Some(&json!({ "x": 1 })));
+    }
+
+    /// IR-C-04：登记表与类型的具名字段一致；没有未知字段的旧记录写出来与以前相同（R2）。
+    #[test]
+    fn saved_deck_key_table_matches_the_type() {
+        for key in SAVED_DECK_KEYS {
+            assert!(
+                crate::unknown_fields::is_named_field::<SavedDeck>(
+                    key,
+                    saved_deck_probe_base,
+                    saved_deck_extra
+                ),
+                "{key} 不是 SavedDeck 的具名字段"
+            );
+        }
+        let deck = sanitize_saved_deck(
+            &json!({
+                "id": "a", "name": "n", "code": "c", "klass": "MAGE", "tags": ["t"],
+                "notes": "x", "createdAt": 1, "updatedAt": 2,
+            }),
+            7,
+        )
+        .expect("清洗");
+        assert!(deck.extra.is_empty());
+        let out = serde_json::to_value(&deck).expect("序列化");
+        let keys: Vec<&String> = out.as_object().expect("对象").keys().collect();
+        assert_eq!(keys, SAVED_DECK_KEYS.to_vec());
     }
 
     #[test]
