@@ -73,20 +73,6 @@ const cardLite = (cardId, name, cost) => ({
   pos: 2,
 });
 
-const bgTraits = {
-  taunt: true,
-  divineShield: true,
-  poisonous: false,
-  venomous: true,
-  windfury: false,
-  reborn: true,
-  techLevel: 4,
-  cleave: true,
-  megaWindfury: false,
-  enchantScriptNums: [1, 2],
-  enchantScriptNums2: [3, 4],
-};
-
 const state = {
   seq: 17,
   arenaRevision: 3,
@@ -225,7 +211,6 @@ const state = {
     name: '奥秘法',
     source: 'auto',
     code: 'AAECAf0E',
-    heroDbf: 637,
     totalRemaining: 26,
     handSize: 4,
     cards: [
@@ -244,7 +229,6 @@ const state = {
     unknownCount: 1,
     sideboards: [
       {
-        ownerDbfId: 90749,
         ownerCardId: 'ETC_080',
         ownerName: '乐队经理',
         cards: [
@@ -406,7 +390,6 @@ const state = {
   board: {
     mine: [
       {
-        entityId: 41,
         cardId: 'CS2_029',
         name: '火球术',
         cost: 4,
@@ -428,7 +411,7 @@ const state = {
         titanUsed: 2,
       },
     ],
-    opp: [{ entityId: 55, cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 }],
+    opp: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 }],
   },
   counters: saturatedCounters(),
   effects: {
@@ -450,7 +433,6 @@ const state = {
     opp: [{ cardId: 'CS2_113', name: '任务', cost: 1, kind: 'quest' }],
   },
   discover: {
-    sourceCardId: 'EX1_050',
     sourceName: '发现源',
     cards: [{ cardId: 'CS2_029', name: '火球术', cost: 4, inArenaPool: true, wr: 55.5, wrN: 900 }],
   },
@@ -473,7 +455,6 @@ const state = {
         name: '英雄',
         health: 30,
         armor: 5,
-        effectiveHealth: 35,
         techLevel: 4,
         place: 2,
         isMine: true,
@@ -481,35 +462,28 @@ const state = {
         isLastCombatOpponent: true,
         lastBoard: [
           {
-            ...bgTraits,
             cardId: 'BG_CS2_029',
             name: '随从',
             cost: 3,
             atk: 5,
             health: 6,
-            enchantCardIds: ['ENCH_1', 'ENCH_2'],
           },
         ],
-        playerName: 'Foo',
         boards: [
           {
             turn: 5,
             cards: [
               {
-                ...bgTraits,
                 cardId: 'BG_CS2_029',
                 name: '随从',
                 cost: 3,
                 atk: 5,
                 health: 6,
-                enchantCardIds: ['ENCH_1'],
               },
             ],
           },
         ],
         trinkets: [{ cardId: 'TRK_1', name: '饰品' }],
-        heroPowerCardId: 'HP_1',
-        questRewards: ['QR_1'],
         tierUps: [{ tier: 3, turn: 6 }],
         avgPlace: 4.25,
         top4Pct: 52.5,
@@ -521,24 +495,21 @@ const state = {
       turn: 6,
       cards: [
         {
-          ...bgTraits,
           cardId: 'BG_CS2_029',
           name: '随从',
           cost: 3,
           atk: 5,
           health: 6,
-          enchantCardIds: ['ENCH_1'],
         },
       ],
     },
     duoBoards: {
       myTeammate: {
-        playerId: 2,
         heroCardId: 'H1',
         heroName: '队友',
         board: { turn: 6, cards: [] },
       },
-      oppTeammate: { playerId: 3, board: { turn: 6, cards: [] } },
+      oppTeammate: { board: { turn: 6, cards: [] } },
     },
     anomaly: { cardId: 'ANOM_1', name: '异常' },
     myTrinkets: [{ cardId: 'TRK_1', name: '饰品' }],

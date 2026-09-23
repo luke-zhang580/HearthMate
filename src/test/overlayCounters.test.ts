@@ -106,6 +106,7 @@ import {
   turnElapsedShouldShow,
   turnElapsedSec,
   bgLastCombatShouldShow,
+  bgPlacesSummary,
   deckMetaInMatch,
   deckInitialTotal,
   overlayFontPx,
@@ -470,6 +471,10 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(turnElapsedShouldShow(true, true, undefined, 9), true);
   assert.equal(turnElapsedSec(2000, 1000), 1);
   assert.equal(bgLastCombatShouldShow(null, { turn: 1 }), true);
+  // C2-09：今日名次墙 → 只列出现过的名次；全 0 / 缺省不出
+  assert.equal(bgPlacesSummary([2, 0, 0, 1, 0, 0, 0, 3]), '1×2 · 4×1 · 8×3');
+  assert.equal(bgPlacesSummary([0, 0, 0, 0, 0, 0, 0, 0]), null);
+  assert.equal(bgPlacesSummary(undefined), null);
   assert.equal(deckMetaInMatch(false, true), true);
   assert.equal(deckInitialTotal([{ initial: 2 }, { initial: 1 }]), 3);
   assert.equal(overlayFontPx(1.2), 16);

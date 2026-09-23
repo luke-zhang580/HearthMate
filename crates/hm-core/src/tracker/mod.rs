@@ -1428,7 +1428,6 @@ impl Tracker {
         let arena_gate = self.arena_discover_ids.is_some()
             && crate::game_type::is_arena_type(self.cs.game.game_type.as_deref());
         Some(DiscoverVM {
-            source_card_id: d.source_card_id.clone(),
             source_name: d
                 .source_card_id
                 .as_ref()

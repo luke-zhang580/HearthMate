@@ -23,7 +23,6 @@ export interface CreatedCardVM {
 }
 
 export interface SideboardGroupVM {
-  ownerDbfId: number;
   ownerCardId: string;
   ownerName: string;
   cards: CardVM[];
@@ -60,8 +59,6 @@ export interface DeckVM {
   name: string;
   source: 'auto' | 'manual' | 'none';
   code?: string;
-  /** 卡组英雄 dbfId（组卡编码用） */
-  heroDbf?: number;
   totalRemaining: number;
   handSize: number;
   cards: CardVM[];
@@ -279,7 +276,6 @@ export interface GraveVM {
 
 /** 场上随从（入场序号 = 亡语触发顺序近似） */
 export interface BoardMinionVM {
-  entityId: number;
   cardId: string;
   name: string;
   cost: number;
@@ -687,39 +683,16 @@ export interface MatchBgCombat {
   availableRaces?: string[];
 }
 
-/** 酒馆战棋：阵容中的单张随从（含战斗属性；旧客户端可忽略新字段） */
-export interface BgBoardCardVM extends BgMinionTraits {
+/**
+ * 酒馆战棋：阵容中的单张随从。线上只有身份与身材（C2-09）：关键词 / 附魔由宿主留作
+ * 战绩落库（`MatchRecord.bgLastCombat`），不再随每帧下发。
+ */
+export interface BgBoardCardVM {
   cardId: string;
   name: string;
-  /** 与 BgMinionTraits.cost 同义，这里收窄为必填 */
   cost: number;
   atk?: number;
   health?: number;
-  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
-  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
-  taunt?: boolean;
-  divineShield?: boolean;
-  poisonous?: boolean;
-  venomous?: boolean;
-  windfury?: boolean;
-  reborn?: boolean;
-  /** 酒馆等级（CardsDb techLevel）；供战斗模拟器估算英雄伤害 */
-  techLevel?: number;
-  /** 顺劈（战斗 tag CLEAVE） */
-  cleave?: boolean;
-  /** 超级风怒（战斗 tag MEGA_WINDFURY） */
-  megaWindfury?: boolean;
-  /**
-   * 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。
-   * 来自 enchParent→enchCards；上限 8，供 pro 引擎 enchantments 建模。
-   */
-  enchantCardIds?: string[];
-  /**
-   * B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1（引擎
-   * BoardEnchantment.tagScriptDataNum1，如「获得 +N/+N」类附魔的 N）。
-   * 读不到的位置为 0。长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
-   */
-  enchantScriptNums?: number[];
 }
 
 /** 酒馆战棋：单次交手阵容快照 */
@@ -729,7 +702,6 @@ export interface BgBoardSnapVM {
 }
 
 export interface BgDuoBoardVM {
-  playerId: number;
   heroCardId?: string;
   heroName?: string;
   board: BgBoardSnapVM;
@@ -756,11 +728,6 @@ export interface BgHeroVM {
   /** 展示用剩余生命（HEALTH − DAMAGE，不含护甲） */
   health: number;
   armor: number;
-  /**
-   * 有效生命（生命 − 伤害 + 护甲）。由主进程用与自动模拟、存活判定同一套算法算出，
-   * 手动模拟的生命输入应优先用它；生命未知或已出局时缺省。
-   */
-  effectiveHealth?: number;
   techLevel?: number;
   place?: number;
   /** 当前本地玩家；用于重摆时选择正确英雄/等级/生命 */
@@ -768,16 +735,10 @@ export interface BgHeroVM {
   isNextOpponent?: boolean;
   isLastCombatOpponent?: boolean;
   lastBoard?: BgBoardCardVM[];
-  /** 战网名（日志 PlayerName）；未解析时缺省 */
-  playerName?: string;
   /** 与该英雄的交手阵容历史（最近若干次） */
   boards?: BgBoardSnapVM[];
   /** 该英雄已获得的饰品（若日志可见） */
   trinkets?: { cardId: string; name: string }[];
-  /** 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5，供模拟输入与展示） */
-  heroPowerCardId?: string;
-  /** 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5） */
-  questRewards?: string[];
   /** 酒馆升级时机（等级升高时的回合） */
   tierUps?: { tier: number; turn: number }[];
   /** Firestone 公开统计：场均名次（可选） */
@@ -927,7 +888,6 @@ export interface DiscoverCardVM {
 }
 
 export interface DiscoverVM {
-  sourceCardId?: string;
   sourceName?: string;
   cards: DiscoverCardVM[];
 }

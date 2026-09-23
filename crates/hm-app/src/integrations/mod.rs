@@ -479,7 +479,6 @@ pub(crate) mod test_host {
             total_remaining: 28,
             cards: vec![card("火球术", 4, 2), card("冰枪术", 1, 1)],
             sideboards: vec![SideboardGroupVM {
-                owner_dbf_id: 90749,
                 owner_card_id: "ETC_080".to_owned(),
                 owner_name: "乐队经理精英牛头人酋长".to_owned(),
                 cards: vec![card("乐队成员甲", 2, 1), card("乐队成员乙", 3, 1)],

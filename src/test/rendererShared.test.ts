@@ -256,8 +256,7 @@ test('deckPanelStructureSlice：render 读到的每个字段变化都必须改�
     ['deck.runes', (i) => (i.deck!.runes = { blood: 1, frost: 0, unholy: 0 })],
     [
       'deck.sideboards',
-      (i) =>
-        (i.deck!.sideboards = [{ ownerCardId: 'E', ownerDbfId: 1, ownerName: 'ETC', cards: [] }]),
+      (i) => (i.deck!.sideboards = [{ ownerCardId: 'E', ownerName: 'ETC', cards: [] }]),
     ],
     [
       'deck.createdCards',

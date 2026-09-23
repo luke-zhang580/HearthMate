@@ -97,7 +97,6 @@ contract! {
 contract! {
     /// 备牌区（乐队经理 ETC / 千变机甲）分组。
     pub struct SideboardGroupVM {
-        pub owner_dbf_id: i64,
         pub owner_card_id: String,
         pub owner_name: String,
         pub cards: Vec<CardVM>,
@@ -180,8 +179,9 @@ contract! {
         pub source: DeckSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub code: Option<String>,
-        /// 卡组英雄 dbfId（组卡编码用）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 卡组英雄 dbfId：对局外按它反查职业，取构筑云统计（`Engine::constructed_cloud_keys`）。
+        /// **Rust 内部用，不上线**（C2-09：渲染层零读取，`#[serde(skip)]` 连带 ts-rs 一起跳过）。
+        #[serde(skip)]
         pub hero_dbf: Option<i64>,
         pub total_remaining: i64,
         pub hand_size: i64,
@@ -634,7 +634,6 @@ contract! {
 contract! {
     /// 场上随从（入场序号 = 亡语触发顺序近似）。
     pub struct BoardMinionVM {
-        pub entity_id: i64,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -1370,33 +1369,45 @@ contract! {
 }
 
 contract! {
-    /// 酒馆战棋：阵容中的单张随从（`extends BgMinionTraits`，父字段平铺）。
+    /// 酒馆战棋：阵容中的单张随从（TS 旧稿 `extends BgMinionTraits`，父字段平铺）。
+    ///
+    /// **线上只有身份与身材**（`cardId / name / cost / atk / health`，C2-09）：关键词与附魔
+    /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
+    /// 渲染层零读取（悬浮层阵容行只画费用 / 名字 / 身材），每帧热帧里历次阵容 × 8 英雄的这些键
+    /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，ts-rs 生成物里没有它们。
     pub struct BgBoardCardVM {
-        // ── BgMinionTraits（`cost` 在 TS 里被收窄为必填，见下） ──
-        #[serde(skip_serializing_if = "Option::is_none")]
+        // ── 战斗特征：Rust 内部用，不上线 ──
+        #[serde(skip)]
         pub taunt: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub divine_shield: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub poisonous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub venomous: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub reborn: Option<bool>,
-        /// 酒馆等级（CardsDb techLevel）；供战斗模拟器估算英雄伤害
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 酒馆等级（CardsDb techLevel）
+        #[serde(skip)]
         pub tech_level: Option<i64>,
         /// 顺劈（战斗 tag CLEAVE）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub cleave: Option<bool>,
         /// 超级风怒（战斗 tag MEGA_WINDFURY）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub mega_windfury: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(skip)]
         pub enchant_script_nums2: Option<Vec<i64>>,
-        // ── 自有字段 ──
+        /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
+        #[serde(skip)]
+        pub enchant_card_ids: Option<Vec<String>>,
+        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
+        /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
+        #[serde(skip)]
+        pub enchant_script_nums: Option<Vec<i64>>,
+        // ── 线上字段 ──
         pub card_id: String,
         pub name: String,
         /// 与 `BgMinionTraits.cost` 同义，这里收窄为必填
@@ -1405,13 +1416,6 @@ contract! {
         pub atk: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub health: Option<i64>,
-        /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
-        /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub enchant_script_nums: Option<Vec<i64>>,
     }
 }
 
@@ -1426,7 +1430,6 @@ contract! {
 contract! {
     /// Duo 队友盘面。
     pub struct BgDuoBoardVM {
-        pub player_id: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1513,9 +1516,6 @@ contract! {
         /// 展示用剩余生命（HEALTH − DAMAGE，不含护甲）
         pub health: i64,
         pub armor: i64,
-        /// 有效生命（生命 − 伤害 + 护甲）。生命未知或已出局时缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub effective_health: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tech_level: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1529,8 +1529,9 @@ contract! {
         pub is_last_combat_opponent: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_board: Option<Vec<BgBoardCardVM>>,
-        /// 战网名（日志 PlayerName）；未解析时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 战网名（日志 PlayerName）；未解析时缺省。**Rust 内部用，不上线**（C2-09）：
+        /// 只用来查官方榜对手 MMR（`app.rs`）与主播模式判定，渲染层零读取。
+        #[serde(skip)]
         pub player_name: Option<String>,
         /// 与该英雄的交手阵容历史（最近若干次）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1538,11 +1539,13 @@ contract! {
         /// 该英雄已获得的饰品（若日志可见）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub trinkets: Option<Vec<BgCardRefVM>>,
-        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**（C2-09）：原本只喂战斗
+        /// 模拟（R1 不移植），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
+        /// `skip` 并补 `{cardId, name}` 即可。
+        #[serde(skip)]
         pub hero_power_card_id: Option<String>,
-        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（C2-09，同上）。
+        #[serde(skip)]
         pub quest_rewards: Option<Vec<String>>,
         /// 酒馆升级时机（等级升高时的回合）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1767,8 +1770,6 @@ contract! {
 contract! {
     /// 发现/三选面板。
     pub struct DiscoverVM {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub source_card_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub source_name: Option<String>,
         pub cards: Vec<DiscoverCardVM>,

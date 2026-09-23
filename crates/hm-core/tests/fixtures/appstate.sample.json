@@ -582,7 +582,6 @@
     "name": "奥秘法",
     "source": "auto",
     "code": "AAECAf0E",
-    "heroDbf": 637,
     "totalRemaining": 26,
     "handSize": 4,
     "cards": [
@@ -608,7 +607,6 @@
     "unknownCount": 1,
     "sideboards": [
       {
-        "ownerDbfId": 90749,
         "ownerCardId": "ETC_080",
         "ownerName": "乐队经理",
         "cards": [
@@ -949,7 +947,6 @@
   "board": {
     "mine": [
       {
-        "entityId": 41,
         "cardId": "CS2_029",
         "name": "火球术",
         "cost": 4,
@@ -973,7 +970,6 @@
     ],
     "opp": [
       {
-        "entityId": 55,
         "cardId": "CS2_032",
         "name": "暴风雪",
         "cost": 6,
@@ -1257,7 +1253,6 @@
     ]
   },
   "discover": {
-    "sourceCardId": "EX1_050",
     "sourceName": "发现源",
     "cards": [
       {
@@ -1296,7 +1291,6 @@
         "name": "英雄",
         "health": 30,
         "armor": 5,
-        "effectiveHealth": 35,
         "techLevel": 4,
         "place": 2,
         "isMine": true,
@@ -1304,65 +1298,23 @@
         "isLastCombatOpponent": true,
         "lastBoard": [
           {
-            "taunt": true,
-            "divineShield": true,
-            "poisonous": false,
-            "venomous": true,
-            "windfury": false,
-            "reborn": true,
-            "techLevel": 4,
-            "cleave": true,
-            "megaWindfury": false,
-            "enchantScriptNums": [
-              1,
-              2
-            ],
-            "enchantScriptNums2": [
-              3,
-              4
-            ],
             "cardId": "BG_CS2_029",
             "name": "随从",
             "cost": 3,
             "atk": 5,
-            "health": 6,
-            "enchantCardIds": [
-              "ENCH_1",
-              "ENCH_2"
-            ]
+            "health": 6
           }
         ],
-        "playerName": "Foo",
         "boards": [
           {
             "turn": 5,
             "cards": [
               {
-                "taunt": true,
-                "divineShield": true,
-                "poisonous": false,
-                "venomous": true,
-                "windfury": false,
-                "reborn": true,
-                "techLevel": 4,
-                "cleave": true,
-                "megaWindfury": false,
-                "enchantScriptNums": [
-                  1,
-                  2
-                ],
-                "enchantScriptNums2": [
-                  3,
-                  4
-                ],
                 "cardId": "BG_CS2_029",
                 "name": "随从",
                 "cost": 3,
                 "atk": 5,
-                "health": 6,
-                "enchantCardIds": [
-                  "ENCH_1"
-                ]
+                "health": 6
               }
             ]
           }
@@ -1372,10 +1324,6 @@
             "cardId": "TRK_1",
             "name": "饰品"
           }
-        ],
-        "heroPowerCardId": "HP_1",
-        "questRewards": [
-          "QR_1"
         ],
         "tierUps": [
           {
@@ -1393,37 +1341,16 @@
       "turn": 6,
       "cards": [
         {
-          "taunt": true,
-          "divineShield": true,
-          "poisonous": false,
-          "venomous": true,
-          "windfury": false,
-          "reborn": true,
-          "techLevel": 4,
-          "cleave": true,
-          "megaWindfury": false,
-          "enchantScriptNums": [
-            1,
-            2
-          ],
-          "enchantScriptNums2": [
-            3,
-            4
-          ],
           "cardId": "BG_CS2_029",
           "name": "随从",
           "cost": 3,
           "atk": 5,
-          "health": 6,
-          "enchantCardIds": [
-            "ENCH_1"
-          ]
+          "health": 6
         }
       ]
     },
     "duoBoards": {
       "myTeammate": {
-        "playerId": 2,
         "heroCardId": "H1",
         "heroName": "队友",
         "board": {
@@ -1432,7 +1359,6 @@
         }
       },
       "oppTeammate": {
-        "playerId": 3,
         "board": {
           "turn": 6,
           "cards": []

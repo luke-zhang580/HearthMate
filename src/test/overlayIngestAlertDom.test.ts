@@ -35,7 +35,10 @@ interface CardRowModule {
   buildCardRow(style: unknown, opts: unknown): HTMLElement;
 }
 
-function makeState(logIngestError: string | undefined): AppState {
+function makeState(
+  logIngestError: string | undefined,
+  gameExtra: Record<string, unknown> = {},
+): AppState {
   const cards = [{ cardId: 'C1', cost: 1, name: '火球术', remaining: 2, initial: 2 } as CardVM];
   return {
     lang: 'zh-CN',
@@ -55,7 +58,7 @@ function makeState(logIngestError: string | undefined): AppState {
       overlayPreview: false,
     },
     hs: { logIngestError },
-    game: { inGame: true, turn: 3, myTurn: true },
+    game: { inGame: true, turn: 3, myTurn: true, ...gameExtra },
     deck: {
       name: '测试卡组',
       source: 'manual',
@@ -139,6 +142,70 @@ test('B1-13：日志摄入异常在悬浮层告警行露出，且只改它也会
   });
 });
 
+test('C2-09：本局打出序列被截断（playTimelineTruncated）在告警行露出，且只改它也会重建', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { initOverlayConstructed, invalidateOverlayFps } = await importRenderer<StateModule>(
+      'overlayConstructed/state.js',
+    );
+    const { buildCardRow } = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const { renderDeckPanel } = await importRenderer<DeckModule>('overlayConstructed/deck.js');
+
+    let state: AppState | null = null;
+    initSharedState(() => state);
+    const none = (): null => null;
+    initOverlayConstructed({
+      soloPanel: null,
+      deckPanel: document.querySelector('#deck-panel'),
+      oppPanel: document.querySelector('#opp-panel'),
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: unknown) =>
+        buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+      tEnum: (prefix: string, raw?: string) => ZH[`${prefix}.${raw}`] ?? raw ?? '',
+      discoverSection: none,
+      secretSection: none,
+      graveSection: none,
+      effectsSection: none,
+      playOrderSection: none,
+      sessionFootPill: none,
+      unknownRow: () => document.createElement('div'),
+      fillFooterThink: () => {},
+      updateTurnElapsed: () => {},
+      ensureTurnElapsedTimer: () => {},
+      bindOverlayFold: () => {},
+      overlayFold: {},
+      graveMineCollapsed: false,
+      metaForIds: () => ({}),
+      metaSourcesForIds: () => ({}),
+    });
+
+    const alert = (): HTMLElement | null =>
+      document.querySelector('#deck-alert') as unknown as HTMLElement | null;
+
+    state = makeState(undefined);
+    invalidateOverlayFps(['deck']);
+    renderDeckPanel();
+    assert.ok(alert()?.classList.contains('hidden'), '正常时没有告警行');
+
+    // 只改 game.playTimelineTruncated：显隐进结构指纹，不作废也要重建
+    state = makeState(undefined, { playTimelineTruncated: true });
+    assert.equal(renderDeckPanel(), true, '告警显隐是结构性的，必须重建');
+    const line = alert();
+    assert.ok(line && !line.classList.contains('hidden'), '告警行露出');
+    assert.equal(line?.dataset.state, 'unknown');
+    assert.equal(line?.querySelector('.txt')?.textContent, ZH['overlay.playTimelineTruncated']);
+
+    // 对局结束（inGame=false）不再提示
+    state = makeState(undefined, { inGame: false, playTimelineTruncated: true });
+    renderDeckPanel();
+    assert.ok(
+      alert()?.classList.contains('hidden') ||
+        alert()?.querySelector('.txt')?.textContent !== ZH['overlay.playTimelineTruncated'],
+      '非对局不提示',
+    );
+  });
+});
+
 test('B1-13：overlay.logIngest 两种语言都有', () => {
   for (const locale of ['zh-CN', 'en-US']) {
     const dict = JSON.parse(
@@ -146,5 +213,6 @@ test('B1-13：overlay.logIngest 两种语言都有', () => {
     ) as Record<string, string>;
     assert.ok(dict['overlay.logIngest'], `${locale} 缺 overlay.logIngest`);
     assert.ok(dict['status.logIngestError'], `${locale} 缺 status.logIngestError`);
+    assert.ok(dict['overlay.playTimelineTruncated'], `${locale} 缺 overlay.playTimelineTruncated`);
   }
 });

@@ -2566,7 +2566,6 @@ impl BgOps {
                 name: name_of(ctx, &hero.hero_card_id),
                 health: hp,
                 armor: hero.armor,
-                effective_health: bg_hero_hp(Some(hero)),
                 tech_level: hero.tech_level,
                 place: hero.place,
                 is_mine: (hero.player_id == ctx.my_player_id).then_some(true),
@@ -2662,7 +2661,6 @@ impl BgOps {
             let board = self.session.bg_duo_combat_boards.get(&player_id)?;
             let hero_card_id = self.session.hero_card_for_player(player_id);
             Some(BgDuoBoardVM {
-                player_id,
                 hero_card_id: hero_card_id.map(str::to_string),
                 hero_name: hero_card_id.map(|id| name_of(ctx, id)),
                 board: board.clone(),
@@ -3161,7 +3159,8 @@ mod tests {
         assert!(h2.ops.session().bg_dark_gift_seen);
     }
 
-    /// 血线与英雄行都走 `bg_hero_hp` 这**唯一**一份有效生命算法。
+    /// 血线走 `bg_hero_hp` 这**唯一**一份有效生命算法；英雄行只给展示用生命 + 护甲两栏
+    /// （`BgHeroVM.effectiveHealth` 原本只喂手动模拟，C2-09 随模拟一并删掉）。
     #[test]
     fn hp_curve_and_hero_row_share_one_effective_health() {
         let db = fake_db();
@@ -3175,7 +3174,11 @@ mod tests {
         let vm = h.ops.bg_vm(&h.cs.ctx(ctx_db)).expect("VM");
         assert_eq!(vm.heroes[0].health, 28, "展示用剩余生命不含护甲");
         assert_eq!(vm.heroes[0].armor, 5);
-        assert_eq!(vm.heroes[0].effective_health, Some(33));
+        assert_eq!(
+            vm.heroes[0].health + vm.heroes[0].armor,
+            33,
+            "两栏相加即有效生命"
+        );
         assert_eq!(
             vm.hp_curve.as_deref(),
             Some(

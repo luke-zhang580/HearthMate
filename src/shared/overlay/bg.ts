@@ -157,6 +157,16 @@ export function deckPanelHiddenForBg(hasBg: boolean, soloPanel: boolean): boolea
   return hasBg && !soloPanel;
 }
 
+/**
+ * 今日名次墙（`SessionRecapVM.bgPlaces`，下标 0 = 第 1 名的次数）→ 「1×2 · 3×1」，只列出现过的名次；
+ * 全 0 / 缺省返回 null（C2-09：这一项 Rust 早就在产出，渲染层此前零读取）。
+ */
+export function bgPlacesSummary(places: readonly number[] | undefined): string | null {
+  if (!places?.length) return null;
+  const parts = places.flatMap((n, i) => (n > 0 ? [`${i + 1}×${n}`] : []));
+  return parts.length ? parts.join(' · ') : null;
+}
+
 export function bgLastCombatShouldShow(mine: unknown, opp: unknown): boolean {
   return !!mine || !!opp;
 }

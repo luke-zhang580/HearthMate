@@ -43,7 +43,6 @@ test('E-14：战棋随从形状都可赋给 BgMinionTraits（SimMinion 随 D-5 �
     cost: 3,
     atk: 1,
     health: 2,
-    cleave: true,
   };
   const traits: BgMinionTraits[] = [combat, board];
   assert.equal(traits.length, 2);
