@@ -617,6 +617,21 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       },
     );
 
+    await t.test(
+      'IR-E-19：更新横幅「查看更新」直接打开关于页，不再送到空落落的设置页顶',
+      async () => {
+        h.show(baseState({ hs: { updateAvailable: '0.9.5' } }));
+        const dialog = h.el('#hm-info') as unknown as HTMLElement & { open: boolean };
+        assert.equal(dialog.open, false);
+        h.el('#btn-update-view').click();
+        await flush();
+        assert.equal(dialog.open, true, '「查看更新」应该直接打开关于页，而不是深链设置页顶');
+        assert.equal(h.text('#hm-info-title'), ZH['about.title']);
+        h.el('#hm-info-close').click();
+        h.show(baseState());
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });

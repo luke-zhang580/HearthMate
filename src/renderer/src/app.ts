@@ -1885,8 +1885,10 @@ function bindUpdateBannerEvents(): void {
       void writeSetting({ lastSeenVersion: version });
     }
   });
+  // IR-E-19：真正的发行来源在「关于」（版本号 / 发行来源 / releases 链接），设置页顶部
+  // 什么更新信息都没有——此前点这里只会把人送到一个空落落的设置页顶
   document.getElementById('btn-update-view')?.addEventListener('click', () => {
-    deepLink('settings');
+    runOpenAbout();
   });
 }
 

@@ -1096,7 +1096,7 @@
   "onboard.step.cards": "Card database",
   "onboard.step.preview": "Overlay preview",
   "onboard.step.uiMode": "Interface mode",
-  "onboard.uiMode.normal": "Standard",
+  "onboard.uiMode.normal": "Simple",
   "onboard.uiMode.expert": "Expert",
   "onboard.uiMode.normalDesc": "Keeps only what you use most; settings fit on one screen",
   "onboard.uiMode.expertDesc": "All settings, deck library, builder and counters",
