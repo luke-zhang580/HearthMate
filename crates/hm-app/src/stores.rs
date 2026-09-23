@@ -116,7 +116,7 @@
 //! 竞技场事件与内存候选**只经这两个入口**进 `ArenaStore`，引擎不直接持有存储。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
@@ -908,6 +908,27 @@ pub struct Stores {
     /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
     cards_catchup_build: AtomicI64,
     cards_catchup_at: AtomicI64,
+    /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
+    /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
+    cards_locale: AtomicU8,
+}
+
+/// 卡库语言 → [`Stores::cards_locale`] 的编码（0 = 未设，按调用方参数）。
+/// [`CardsDb::locale_of`] 只产出这两种。
+fn encode_cards_locale(locale: &str) -> u8 {
+    match locale {
+        "zhCN" => 1,
+        "enUS" => 2,
+        _ => 0,
+    }
+}
+
+fn decode_cards_locale(code: u8) -> Option<&'static str> {
+    match code {
+        1 => Some("zhCN"),
+        2 => Some("enUS"),
+        _ => None,
+    }
 }
 
 /// 卡库落后于游戏时自动刷新的最短间隔（B2-09：补丁当天 HearthstoneJSON 常滞后数小时，
@@ -1240,6 +1261,12 @@ impl Stores {
             game_build: AtomicI64::new(0),
             cards_catchup_build: AtomicI64::new(0),
             cards_catchup_at: AtomicI64::new(0),
+            // 设置里没有语言（测试夹具）时不设，按调用方参数
+            cards_locale: AtomicU8::new(if settings.lang.is_empty() {
+                0
+            } else {
+                encode_cards_locale(CardsDb::locale_of(&settings.lang))
+            }),
         })
     }
 
@@ -1285,6 +1312,7 @@ impl Stores {
     /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
     pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         let _gate = lock_or_recover(&self.cards_load_gate);
+        let locale = self.target_cards_locale(locale);
         // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
         hm_data::cards::db::load_cards_phased(
             self.cards.as_ref(),
@@ -1294,6 +1322,28 @@ impl Stores {
             |received, total| self.note_cards_progress(Some((received, total))),
         );
         self.note_cards_progress(None);
+    }
+
+    /// 设置语言变了（切语言）：记下卡库目标语言（IR-C-08）。**在发起重载之前调**——
+    /// 已在闸门外排队的旧请求（追版本刷新 / 刷新卡库）轮到时也按这个语言加载。
+    pub fn set_cards_locale(&self, locale: &str) {
+        self.cards_locale
+            .store(encode_cards_locale(locale), Ordering::Release);
+    }
+
+    /// 取得闸门之后的实际加载语言（IR-C-08）：设置语言优先，未设时按调用方参数。
+    ///
+    /// `cards_load_gate` 是 std `Mutex`，不保证先来先得，各加载者的语言又在排队**之前**就定了：
+    /// 补丁日追版本的后台刷新（按中文排队）与用户切到英文的重载同时等闸门时，后执行的可能是
+    /// 中文，工作库与只读快照一起停在错误语言，直到下次切语言或重启。
+    fn target_cards_locale<'a>(&self, requested: &'a str) -> &'a str {
+        match decode_cards_locale(self.cards_locale.load(Ordering::Acquire)) {
+            Some(target) if target != requested => {
+                tracing::debug!("[cards] 加载按设置语言 {target}（调用方排队时是 {requested}）");
+                target
+            }
+            _ => requested,
+        }
     }
 
     /// 记一笔卡库下载进度；`None` = 下载结束（撤掉进度，C2-06）。
@@ -1319,6 +1369,7 @@ impl Stores {
     /// 只读本地缓存（不出网）；读盘与建索引在写锁外。
     pub fn load_cards_cache_only(&self, locale: &str) -> bool {
         let _gate = lock_or_recover(&self.cards_load_gate);
+        let locale = self.target_cards_locale(locale);
         hm_data::cards::db::load_cards_cache_only_phased(self.cards.as_ref(), locale)
     }
 
@@ -5369,6 +5420,32 @@ exports.RELATED_CARDS_DATA = {
 
     /// A2-14：快照发布与加载者串行、恒等于工作库当下的语言——旧口径按调用方给的语言读盘，
     /// 快速连切语言（或刷新与切语言重叠）时先开始的可能最后发布，引擎卡名停在另一种语言。
+    /// IR-C-08：加载者取得闸门之后按**当时的设置语言**加载——设置已是英文，排队前定死中文的旧请求
+    /// （补丁日追版本刷新）后到，也不能把工作库与只读快照拉回中文。
+    #[test]
+    fn stale_queued_card_load_follows_the_current_language_setting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let s = Stores::open(
+            StorePaths::new(dir.path(), &bundled),
+            &SettingsSnapshot {
+                lang: "en-US".to_string(),
+                ..SettingsSnapshot::default()
+            },
+        );
+        let offline = hm_data::net::http_client::OfflineHttpClient;
+        s.load_cards(&offline, "enUS", false);
+        s.refresh_cards_snapshot("enUS");
+        // 排队更早、语言在排队前就定成中文的请求现在才轮到
+        s.load_cards(&offline, "zhCN", false);
+        s.refresh_cards_snapshot("zhCN");
+        assert_eq!(s.cards_snapshot().locale, "enUS");
+        // 切语言（set_cards_locale 先于重载）：同样以新设置为准
+        s.set_cards_locale("zhCN");
+        s.load_cards(&offline, "enUS", false);
+        assert_eq!(s.refresh_cards_snapshot("enUS").locale, "zhCN");
+    }
+
     #[test]
     fn snapshot_locale_follows_the_working_db() {
         let dir = tempfile::tempdir().expect("临时目录");

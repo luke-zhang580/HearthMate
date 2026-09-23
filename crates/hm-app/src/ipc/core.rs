@@ -384,6 +384,8 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             // 拉完推一份新快照给 Tracker（卡名随语言变）并再试一轮待绑定的竞技场开局码。
             let locale = hm_data::cards::CardsDb::locale_of(lang).to_string();
             let stores = ctx.stores();
+            // IR-C-08：先记下目标语言，已在排队的旧请求轮到时也按它加载
+            stores.set_cards_locale(&locale);
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
                 let stores_bg = std::sync::Arc::clone(&stores);
