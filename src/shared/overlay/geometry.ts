@@ -2,6 +2,7 @@
  * 悬浮层几何：面板落位 / 尺寸 / 缩放、舞台矩形、条形高度、穿透白名单与节流备忘。
  * 无 DOM、无 node / 宿主 API —— 调用方负责把算出来的数写进 style / 窗口几何 IPC。
  */
+import type { OverlayAnchor, OverlayPixelPos } from '../contract/index.js';
 
 /** 徽章数量或宿主高度变了才重测固定高度缩放；纯数字刷新（场攻）不重测 */
 export function counterHostNeedsRefit(
@@ -37,6 +38,198 @@ export function isSoloPanelName(panel: string | null | undefined): panel is Solo
 
 /** 跟屏探测连续失败时的退避上限（5 min）：失败常态化时不再每分钟起一次 PowerShell */
 
+/* ---- WP-3A（D-7）：悬浮层位置的「锚边 + 比例」 ---- */
+
+/** 比例存五位小数：7680px 宽时误差 < 0.04px，读回四舍五入到整像素是稳定的 */
+const ANCHOR_PRECISION = 1e5;
+const roundRatio = (v: number): number => Math.round(v * ANCHOR_PRECISION) / ANCHOR_PRECISION;
+const clampRange = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+/** 拖拽提交时记哪种锚点：列表面板贴边（`edge`），舞台类相对居中缺省（`center`） */
+export type OverlayAnchorMode = 'edge' | 'center';
+
+/**
+ * 合法锚点才用（宿主落盘前净化过一遍，渲染层再挡一次：测试替身 / 旧宿主可能送来坏形状）。
+ * 取值域与 hm-app `settings::sanitize_overlay_anchor` 相同。
+ */
+export function validOverlayAnchor(a: unknown): OverlayAnchor | null {
+  if (!a || typeof a !== 'object') return null;
+  const { h, x, y } = a as { h?: unknown; x?: unknown; y?: unknown };
+  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || y < 0 || y > 1) return null;
+  if (h === 'left' || h === 'right') return x >= 0 && x <= 1 ? { h, x, y } : null;
+  if (h === 'center') return x >= -2 && x <= 2 ? { h, x, y } : null;
+  return null;
+}
+
+/**
+ * 像素落位 → 锚边 + 比例（D-7）。`width` 是屏上的实际宽（面板要乘缩放，舞台就是自身宽）。
+ *
+ * - `edge`：面板中线落在客户区哪一半就贴哪条边；`x` = 近边到该边的距离 ÷ 客户区宽。
+ *   贴右的面板换到更宽 / 更窄的屏上仍贴右（旧版绝对像素在窄屏上会跑出右缘被夹回来）；
+ * - `center`：`x` = 中线相对客户区中线的偏移 ÷ 客户区**高**——舞台内容按客户区高缩放、水平居中，
+ *   偏移跟着高度等比才与游戏画面对得上；
+ * - `y` 一律 = 上缘 ÷ 客户区高：炉石 UI 纵向随客户区高等比缩放；面板高随内容变，只有上缘稳定。
+ */
+export function overlayAnchorFromPixel(
+  pos: { x: number; y: number },
+  width: number,
+  innerW: number,
+  innerH: number,
+  mode: OverlayAnchorMode,
+): OverlayAnchor {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const w = Math.max(0, width);
+  const y = roundRatio(clampRange(pos.y / H, 0, 1));
+  if (mode === 'center') {
+    return { h: 'center', x: roundRatio(clampRange((pos.x + w / 2 - W / 2) / H, -2, 2)), y };
+  }
+  if (pos.x + w / 2 >= W / 2) {
+    return { h: 'right', x: roundRatio(clampRange((W - pos.x - w) / W, 0, 1)), y };
+  }
+  return { h: 'left', x: roundRatio(clampRange(pos.x / W, 0, 1)), y };
+}
+
+/** 锚边 + 比例 → 当前客户区下的像素落位（整像素、未夹进视口，调用方按各自口径夹）。 */
+export function overlayPixelFromAnchor(
+  a: OverlayAnchor,
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const w = Math.max(0, width);
+  const x = a.h === 'left' ? a.x * W : a.h === 'right' ? W - a.x * W - w : W / 2 - w / 2 + a.x * H;
+  return { x: Math.round(x), y: Math.round(a.y * H) };
+}
+
+/**
+ * 面板本帧的落位输入（D-7）：有合法锚点就折算成像素（不小于 0——负数在
+ * {@link clampOverlayPanelPos} 里是「用缺省」的哨兵），否则原样交回旧像素 / 哨兵。
+ */
+export function resolveOverlayPanelPos(
+  pos: { x: number; y: number; anchor?: OverlayAnchor },
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const anchor = validOverlayAnchor(pos.anchor);
+  if (!anchor) return { x: pos.x, y: pos.y };
+  const p = overlayPixelFromAnchor(anchor, width, innerW, innerH);
+  return { x: Math.max(0, p.x), y: Math.max(0, p.y) };
+}
+
+/**
+ * 旧版绝对像素位置的迁移（D-7）：返回要回写的值（原 `x` / `y` 原样留给旧构建 + 算出的锚点），
+ * 不需要迁移时 `null`。
+ *
+ * - 已有合法锚点、两轴都是哨兵（用缺省）、只有一轴是哨兵（那一轴的缺省不归这里算）→ `null`；
+ * - 旧值按**当前客户区**解读（悬浮层窗口贴炉石客户区，用户当初就是在这个坐标系里拖的），
+ *   先按渲染口径夹进视口（留 `margin` 可抓）——锚点记的是用户此刻看到的位置，迁移前后不跳。
+ */
+export function migrateOverlayPixelPos(
+  pos: { x: number; y: number; anchor?: OverlayAnchor } | null | undefined,
+  width: number,
+  innerW: number,
+  innerH: number,
+  mode: OverlayAnchorMode,
+  margin = 60,
+): OverlayPixelPos | null {
+  if (!pos || validOverlayAnchor(pos.anchor)) return null;
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 0 || pos.y < 0) return null;
+  const shown = {
+    x: clampRange(pos.x, 0, Math.max(0, innerW - margin)),
+    y: clampRange(pos.y, 0, Math.max(0, innerH - margin)),
+  };
+  return {
+    x: pos.x,
+    y: pos.y,
+    anchor: overlayAnchorFromPixel(shown, width, innerW, innerH, mode),
+  };
+}
+
+/* ---- WP-3A（UI-02 / UX-1）：默认落位与避让带 ---- */
+
+/**
+ * 炉石核心牌桌区的横向跨度：任何宽高比下都按 4:3 居中、随客户区高缩放（16:9 两侧是装饰边框，
+ * 4:3 屏上牌桌铺满全宽）。
+ */
+export function hsBoardSpan(innerW: number, innerH: number): { left: number; right: number } {
+  const W = Math.max(1, innerW);
+  const half = (Math.max(1, innerH) * 2) / 3;
+  return { left: Math.max(0, W / 2 - half), right: Math.min(W, W / 2 + half) };
+}
+
+/** 避让区：结束回合按钮 / 出牌历史栏 / 双方英雄簇 / 对手手牌扇形 */
+export type OverlayAvoidZoneId = 'endTurn' | 'history' | 'heroMine' | 'heroOpp' | 'oppHand';
+
+export interface OverlayAvoidZone {
+  id: OverlayAvoidZoneId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 游戏界面里悬浮层不该压住的地方（UI-02 / UX-1），客户区像素、整数。
+ *
+ * 系数一律以**客户区高**为单位、相对 4:3 牌桌区取（炉石 UI 随客户区高缩放），数值是 1080p
+ * 画面的估值——**待真机校准**（交付报告的真机复核项）。解锁态拖面板 / 预览时画成虚线框（UX-1），
+ * 默认落位据此让开结束回合与历史栏（{@link overlayDefaultPanelPos}）。
+ */
+export function overlayAvoidZones(innerW: number, innerH: number): OverlayAvoidZone[] {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const board = hsBoardSpan(W, H);
+  const box = (id: OverlayAvoidZoneId, x: number, y: number, w: number, h: number) => {
+    const x0 = Math.max(0, Math.round(x));
+    const x1 = Math.min(W, Math.round(x + w));
+    return { id, x: x0, y: Math.round(y), w: Math.max(0, x1 - x0), h: Math.round(h) };
+  };
+  return [
+    // 结束回合：牌桌右缘内侧、纵向正中偏上
+    box('endTurn', board.right - 0.17 * H, 0.4 * H, 0.15 * H, 0.14 * H),
+    // 出牌历史：贴牌桌左缘的一列，几乎通高
+    box('history', board.left - 0.02 * H, 0.12 * H, 0.095 * H, 0.74 * H),
+    // 英雄簇（英雄 + 技能 + 武器）：水平居中，对手在上、我方在下
+    box('heroOpp', W / 2 - 0.18 * H, 0.07 * H, 0.36 * H, 0.23 * H),
+    box('heroMine', W / 2 - 0.18 * H, 0.64 * H, 0.36 * H, 0.24 * H),
+    // 对手手牌扇形：顶边、略偏左（与手牌标记落位表同一坐标系）
+    box('oppHand', W / 2 - 0.25 * H, 0, 0.42 * H, 0.12 * H),
+  ];
+}
+
+/** 面板离屏边的默认间距：0.6% 客户区高，至少 4px（1080p 上 6px；旧版固定 28px） */
+export function overlayEdgeGap(innerH: number): number {
+  return Math.max(4, Math.round(Math.max(1, innerH) * 0.006));
+}
+
+/**
+ * 面板默认落位（UI-02）：按客户区比例、让开结束回合按钮与出牌历史栏。
+ *
+ * - 我方记牌器贴右、对手 / 战棋 / 竞技场面板贴左；上缘 10% 客户区高（再往上是对手手牌与英雄簇）。
+ * - 结束回合按钮在牌桌右缘内侧、历史栏贴牌桌左缘，两者都占了大半个纵向——面板只能在**横向**让：
+ *   贴紧屏边。屏边留白放得下面板（21:9、面板窄）就整块落在留白里、一点不压；放不下（16:9 上 280px
+ *   的面板、16:10、4:3）也是贴边压得最少。旧版固定 28 / 110px：1080p 上我方面板左缘 1612，
+ *   压住结束回合按钮右缘约 46px，对手面板压住历史栏约 90px。
+ * - 首启默认锁定穿透（D-6），压住的那一小条也不吃游戏点击；要挪开在解锁态拖，避让区会画出来（UX-1）。
+ */
+export function overlayDefaultPanelPos(
+  side: 'left' | 'right',
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const gap = overlayEdgeGap(H);
+  const x = side === 'right' ? W - gap - Math.max(0, width) : gap;
+  return { x: Math.max(0, Math.round(x)), y: Math.round(H * 0.1) };
+}
+
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
 export function clampOverlayPanelPos(
   pos: { x: number; y: number },
@@ -50,6 +243,30 @@ export function clampOverlayPanelPos(
     x: Math.max(0, Math.min(pos.x >= 0 ? pos.x : defX, innerW - margin)),
     y: Math.max(0, Math.min(pos.y >= 0 ? pos.y : defY, innerH - margin)),
   };
+}
+
+/** UI-06：自动基准缩放的参照客户区高（1080p = 1） */
+export const OVERLAY_BASE_REF_H = 1080;
+
+/**
+ * 自动基准缩放（UI-06，WP-3A）：面板随客户区高度等比缩放，夹在 0.8–2。
+ *
+ * 面板此前是固定 px，而舞台 / 手牌标记 / 奥秘候选都按 vh 走——4K 下面板只占屏宽 7%，旁边的
+ * 舞台却是满尺寸。炉石的 UI 按客户区高度缩放，面板跟着同一个量走才与游戏画面成比例。
+ * `innerH` 已是 DIP：Windows 的 DPI 缩放同时放大游戏 UI 与面板，比值与 DPI 无关，不再另乘。
+ */
+export function overlayBaseScale(innerH: number): number {
+  if (!Number.isFinite(innerH) || innerH <= 0) return 1;
+  return Math.max(0.8, Math.min(2, innerH / OVERLAY_BASE_REF_H));
+}
+
+/**
+ * 面板实际缩放 = 自动基准 × 用户「悬浮层大小」（UI-06）。取三位小数：它进 `transform` 与
+ * 缩放指纹，浮点尾巴会让每帧都像「变了」。
+ */
+export function overlayEffectiveScale(userScale: number | undefined, innerH: number): number {
+  const u = userScale !== undefined && Number.isFinite(userScale) && userScale > 0 ? userScale : 1;
+  return Math.round(overlayBaseScale(innerH) * u * 1000) / 1000;
 }
 
 export function overlayPanelWidth(w: number, fallback = 280): number {
@@ -120,14 +337,28 @@ export function arenaDraftStageRect(
 /**
  * 评分舞台落位（P2-30）：坐标为 -1 的哨兵走 arenaDraftStageRect 的居中默认值
  * （可为负——舞台按设计溢出窗口两侧），用户拖过则夹进视口内至少留 60px 可抓。
+ *
+ * WP-3A（D-7）：带锚点时按锚点折算（舞台类是 `center`：相对居中缺省的偏移 ÷ 客户区高，
+ * 换分辨率后跟着游戏画面等比挪），同样夹进视口留 60px 可抓。三类舞台（三选一 / 留牌 /
+ * 对手手牌标记）共用本函数。
  */
 export function arenaDraftStagePos(
-  pos: { x: number; y: number } | null | undefined,
-  rect: { defaultX: number; defaultY: number },
+  pos: { x: number; y: number; anchor?: OverlayAnchor } | null | undefined,
+  rect: { defaultX: number; defaultY: number; width?: number },
   innerW: number,
   innerH: number,
   margin = 60,
 ): { x: number; y: number } {
+  const anchor = validOverlayAnchor(pos?.anchor);
+  if (anchor) {
+    // 舞台宽：几何函数给了就用，没给按「缺省居中」反推（defaultX = (W − w) / 2）
+    const w = rect.width ?? Math.max(0, innerW - 2 * rect.defaultX);
+    const p = overlayPixelFromAnchor(anchor, w, innerW, innerH);
+    return {
+      x: clampRange(p.x, 0, innerW - margin),
+      y: clampRange(p.y, 0, innerH - margin),
+    };
+  }
   return {
     x: pos && pos.x >= 0 ? Math.max(0, Math.min(pos.x, innerW - margin)) : rect.defaultX,
     y: pos && pos.y >= 0 ? Math.max(0, Math.min(pos.y, innerH - margin)) : rect.defaultY,
@@ -316,7 +547,55 @@ export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean 
  * 一个 `.panel` 就等于把整条带报成点击黑洞。
  */
 export const OVERLAY_IGNORE_CLOSEST_SEL =
-  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+  '.panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card';
+
+/**
+ * 悬浮层的悬停容器与它们的可达性（WP-3A · D1-02）。overlay.ts 按这张表挂 `bindHoverContainer`。
+ *
+ * 每一项都要说清楚指针怎么落到锚点（`[data-card-id]`）上：`hit` 是锚点所在的可命中块——
+ * 它必须在 {@link OVERLAY_IGNORE_CLOSEST_SEL} 里（Rust 按它上报的矩形做命中测试，不在表里
+ * 光标压上去也照样穿透），且 CSS 可命中（舞台类整块 `pointer-events: none`，只有 `hit` 这一小块
+ * 放开）。`reach: 'memory'` 预留给「只靠内存侧车的游戏内悬停」的容器：那种容器不许假装能被指针悬停。
+ *
+ * 调度舞台此前把 `#mulligan-options` 登记成悬停容器，而评分块继承了舞台的 `pointer-events: none`、
+ * 也不在命中白名单里——一条永远触发不了的死绑定（D1-02）。现在只放开 `.mulligan-card-stats`
+ * 这一小块（评分格叠在展示牌上方，不压牌面，真机复核见交付报告）。
+ */
+export const OVERLAY_HOVER_CONTAINERS: readonly {
+  container: string;
+  hit: string;
+  reach: 'pointer' | 'memory';
+}[] = [
+  { container: '#deck-body', hit: '.panel', reach: 'pointer' },
+  { container: '#opp-body', hit: '.panel', reach: 'pointer' },
+  { container: '#mulligan-options', hit: '.mulligan-card-stats', reach: 'pointer' },
+  { container: '#bg-body', hit: '.panel', reach: 'pointer' },
+  { container: '#arena-draft-body', hit: '.panel', reach: 'pointer' },
+  { container: '#opp-hand-markers', hit: '.ohm-chips .ohm-chip', reach: 'pointer' },
+];
+
+/**
+ * 三枚舞台拖柄（WP-3A · D-8）。它们只服务「校准落位」，校准在解锁态做：锁定态淡出
+ * （CSS `html[data-locked='true']`），也**不上报命中矩形**——否则直播画面上留着圆点、
+ * 屏上留着 22px 的不穿透点，锁定态按住 Alt 时还会被当成可交互区。
+ */
+export const OVERLAY_DRAG_HANDLE_SELS: readonly string[] = [
+  '.arena-draft-handle',
+  '.mulligan-handle',
+  '.ohm-handle',
+];
+
+/**
+ * 命中矩形上报用的选择器（WP-3A · D-8）：未锁定 = 整张白名单；锁定 = 去掉拖柄。
+ * 锁定态的矩形只在「按住 Alt 临时交互」时被宿主拿来做命中测试（D-12）。
+ */
+export function overlayRectSelector(locked: boolean): string {
+  if (!locked) return OVERLAY_IGNORE_CLOSEST_SEL;
+  return OVERLAY_IGNORE_CLOSEST_SEL.split(',')
+    .map((sel) => sel.trim())
+    .filter((sel) => sel && !OVERLAY_DRAG_HANDLE_SELS.includes(sel))
+    .join(', ');
+}
 
 /** O-08：进度条改 transform: scaleX，填充比例 0–1（pct 0–100） */
 export function turnProgressScale(pct: number): number {

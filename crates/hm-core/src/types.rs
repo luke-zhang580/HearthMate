@@ -2317,21 +2317,59 @@ contract! {
     }
 }
 
+/* ───── WP-3A（D-7）：悬浮层位置的「锚边 + 比例」 ───── */
+
+/// 悬浮层位置的水平锚边（TS `OverlayAnchorEdge`，WP-3A · D-7）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum OverlayAnchorEdge {
+    /// 贴客户区左缘：`x` = 面板左缘距左缘 ÷ 客户区宽
+    #[default]
+    #[serde(rename = "left")]
+    Left,
+    /// 贴客户区右缘：`x` = 面板右缘距右缘 ÷ 客户区宽
+    #[serde(rename = "right")]
+    Right,
+    /// 舞台类（留牌 / 三选一 / 对手手牌标记，内容按客户区高缩放并水平居中）：
+    /// `x` = 相对缺省（居中）落位的水平偏移 ÷ 客户区**高**，取值 −2…2
+    #[serde(rename = "center")]
+    Center,
+}
+
+contract! {
+    /// 悬浮层位置的「锚边 + 比例」（TS `OverlayAnchor`，WP-3A · D-7）。
+    ///
+    /// 旧版只存绝对像素：换分辨率 / 窗口化 / DPI 之后面板要么跑出屏外被夹到边上，要么缩在
+    /// 一角。现在按「贴哪条边、离边多远（占客户区的比例）」存，`y` 一律是上缘 ÷ 客户区高
+    /// （炉石 UI 纵向随客户区高等比缩放）。挂在 [`OverlayPixelPos::anchor`] 上，同一对象里的
+    /// `x` / `y` 像素值照写，回退到旧构建仍读得懂（R2 双向）。
+    pub struct OverlayAnchor {
+        pub h: OverlayAnchorEdge,
+        pub x: f64,
+        pub y: f64,
+    }
+}
+
 /// 以**像素**记忆位置的悬浮层设置值（TS 旧稿 `OverlayPixelPos extends OverlayPos`）。
 ///
 /// TS 侧另有 `readonly __unit?: 'px'` 的**品牌字段**（O-12）：它只在编译期区分像素位与比例位，
 /// `JSON.stringify` 永远不会写出来。Rust 没有结构化子类型，两个独立结构体天然互不兼容；
 /// 生成物（D-1）靠整型覆写 `ts(type)` 把品牌带过去——覆写与 `rename_all` / `optional_fields`
-/// 不兼容，所以这两个类型不走 `contract!`（字段名 `x` / `y` 本就无须改名）。
+/// 不兼容，所以这两个类型不走 `contract!`（字段名 `x` / `y` / `anchor` 本就无须改名）。
+/// WP-3A（D-7）的可选 `anchor` 因此也要手写进覆写串（集成时补，bless 以 ts-rs 实际输出为准）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts-export",
-    ts(type = "{ x: number, y: number, readonly __unit?: 'px' }")
+    ts(type = "{ x: number, y: number, anchor?: OverlayAnchor, readonly __unit?: 'px' }")
 )]
 pub struct OverlayPixelPos {
     pub x: f64,
     pub y: f64,
+    /// WP-3A（D-7）：锚边 + 比例。有它时渲染层按它落位，`x` / `y` 只留给旧构建；
+    /// 缺省 = 旧版像素位置（首次在可信客户区里渲染时由渲染层迁移并回写）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<OverlayAnchor>,
 }
 
 /// 以 **0–1 屏幕比例**记忆位置的悬浮层设置值（主播遮罩贴片）；品牌 `__unit?: 'ratio'`，理由见 [`OverlayPixelPos`]。
@@ -2968,12 +3006,36 @@ impl Default for AppSettings {
             show_session: true,
             auto_detect_deck: true,
             hs_path: String::new(),
-            overlay_pos_deck: OverlayPixelPos { x: -1.0, y: -1.0 },
-            overlay_pos_opp: OverlayPixelPos { x: -1.0, y: -1.0 },
-            overlay_pos_bg: OverlayPixelPos { x: -1.0, y: -1.0 },
-            overlay_pos_arena: OverlayPixelPos { x: -1.0, y: -1.0 },
-            overlay_pos_mulligan: OverlayPixelPos { x: -1.0, y: -1.0 },
-            overlay_pos_opp_hand_markers: OverlayPixelPos { x: -1.0, y: -1.0 },
+            overlay_pos_deck: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_opp: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_bg: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_arena: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_mulligan: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
+            overlay_pos_opp_hand_markers: OverlayPixelPos {
+                x: -1.0,
+                y: -1.0,
+                anchor: None,
+            },
             overlay_size_deck: OverlaySize { w: 280.0, h: -1.0 },
             overlay_size_opp: OverlaySize { w: 280.0, h: -1.0 },
             overlay_hide_when_unfocused: true,

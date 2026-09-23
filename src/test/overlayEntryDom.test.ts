@@ -103,18 +103,28 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(ctx.document.getElementById('overlay-fatal'), null, '启动不该落致命横幅');
     });
 
-    await t.test('热键 toggle-lock：写 clickThroughLocked，锁定后窗壳跟着翻', async () => {
-      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
-      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: true }]);
-      h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
-      assert.equal(html.dataset.locked, 'true');
-      // 解锁：写回 false，并把工具条亮出来几秒（手在键盘上，指针可能不在面板上）
-      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
-      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
-      assert.ok(h.el('#deck-panel .panel-tools').classList.contains('show'));
-      h.show(baseState({ deck: deck('AAA') as never }));
-      await flush();
-    });
+    await t.test(
+      '热键 toggle-lock（IR-F-05）：宿主已翻转设置，悬浮层只做反馈、不再写设置',
+      async () => {
+        // 宿主 hotkeys.rs::run_hotkey 先 toggle_click_through_lock 再推 overlay-hotkey：
+        // 悬浮层（开独立面板时还有 4 扇面板窗）若再各写一次，80 ms 广播去抖内会互相抵消
+        const writes = h.bridge.argsOf('setSetting').length;
+        h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+        assert.equal(
+          h.bridge.argsOf('setSetting').length,
+          writes,
+          '锁定热键被执行了两次：宿主一次、悬浮层又一次',
+        );
+        h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
+        assert.equal(html.dataset.locked, 'true');
+        // 解锁：仍不写设置，但把工具条亮出来几秒（手在键盘上，指针可能不在面板上）
+        h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+        assert.equal(h.bridge.argsOf('setSetting').length, writes);
+        assert.ok(h.el('#deck-panel .panel-tools').classList.contains('show'));
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
 
     await t.test('热键 toggle-panel：只收起本局，不写设置；再按恢复；坏载荷忽略', () => {
       const writes = h.bridge.argsOf('setSetting').length;
@@ -127,16 +137,25 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(h.bridge.argsOf('setSetting').length, writes, 'toggle-panel 不该落盘');
     });
 
-    await t.test('热键 next-deck：按卡组库顺序换下一套', async () => {
+    await t.test('热键 next-deck（IR-F-05）：宿主已换下一套，悬浮层不再各自再换一次', async () => {
       h.bridge.reply('deckLibList', () =>
         Promise.resolve([
           { id: '1', name: 'A', code: 'AAA' },
           { id: '2', name: 'B', code: 'BBB' },
+          { id: '3', name: 'C', code: 'CCC' },
         ]),
       );
+      // 宿主 switch_to_next_deck 已导入下一套并广播；悬浮层再 importDeck 一次，state 回包
+      // 晚于广播时读到的已是新卡组 → 再前进一套（开独立面板时最多 5 扇窗各推进一次）
+      const imports = h.bridge.argsOf('importDeck').length;
       h.bridge.emit('onOverlayHotkey', { action: 'next-deck' });
       await flush();
-      assert.deepEqual(h.bridge.argsOf('importDeck').at(-1), ['BBB']);
+      await sleep(20);
+      assert.equal(
+        h.bridge.argsOf('importDeck').length,
+        imports,
+        '下一套热键被执行了两次：宿主换过一套，悬浮层又换一套',
+      );
     });
 
     const HAND = ZH['overlay.hand']!;
@@ -303,6 +322,116 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.ok((tip.textContent ?? '').includes(ZH['tools.adjust']!));
       mouse(ctx, btn, 'mouseout');
     });
+
+    await t.test(
+      '锁定态 Alt 临时交互（D-12）：宿主推 overlay-peek，退出时收起 Alt 唤出的说明',
+      async () => {
+        h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
+        assert.equal(html.dataset.locked, 'true');
+        h.bridge.emit('onOverlayPeek', true);
+        assert.equal(html.dataset.peek, 'true', '进入临时交互要打窗壳标记');
+        // 临时交互期间宿主已取消穿透，webview 收得到事件：悬停带 data-tip 的节点照常出说明
+        const btn = h.el('#deck-panel [data-tool="adjust"]');
+        mouse(ctx, btn, 'mouseover');
+        await sleep(420);
+        const tip = h.el('#hm-tip');
+        assert.equal(tip.hidden, false, '临时交互期间应能出说明');
+        // 松开 Alt：宿主已恢复穿透，webview 等不来 mouseout——只能靠这条推送收起
+        h.bridge.emit('onOverlayPeek', false);
+        assert.equal(tip.hidden, true, '退出临时交互必须收起 Alt 唤出的说明');
+        assert.equal(html.dataset.peek, undefined);
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
+
+    await t.test(
+      '自动基准缩放（UI-06）：面板按客户区高缩放，按 vh 落位的部件只吃用户倍率',
+      async () => {
+        // fixtures/dom 按值把窗口属性搬到 globalThis：渲染层读的裸 innerWidth / innerHeight
+        // 不跟 setViewport 走，两边一起设（同 overlayFrameDom 的 viewport()）
+        const g = globalThis as unknown as { innerWidth: number; innerHeight: number };
+        const before = { width: g.innerWidth, height: g.innerHeight };
+        const viewport = (width: number, height: number): void => {
+          ctx.window.happyDOM.setViewport({ width, height });
+          Object.assign(g, { innerWidth: width, innerHeight: height });
+        };
+        viewport(2560, 1440);
+        h.show(baseState({ deck: deck('AAA') as never, settings: { overlayScale: 1.2 } }));
+        // 1440 / 1080 × 1.2 = 1.6
+        assert.equal(h.el('#deck-panel').style.transform, 'scale(1.6)');
+        assert.equal(html.style.getPropertyValue('--overlay-scale'), '1.6');
+        assert.equal(html.style.getPropertyValue('--overlay-user-scale'), '1.2');
+        // 1080p 回到 1：老用户在 1080p 上看到的面板大小不变
+        viewport(1920, 1080);
+        h.show(baseState({ deck: deck('AAA') as never }));
+        assert.equal(h.el('#deck-panel').style.transform, 'scale(1)');
+        viewport(before.width, before.height);
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
+
+    await t.test('布局校准层（UX-1）：解锁态预览画出五块避让区，锁定即收', async () => {
+      h.show(baseState({ deck: deck('AAA') as never, settings: { overlayPreview: true } }));
+      assert.equal(html.dataset.calib, 'preview');
+      const zones = [
+        ...(ctx.document.querySelectorAll('#calib-zones .calib-zone') as unknown as HTMLElement[]),
+      ];
+      assert.equal(zones.length, 5);
+      const endTurn = zones.find((z) => z.dataset.zone === 'endTurn');
+      assert.ok(endTurn, '缺结束回合避让区');
+      assert.equal(endTurn.textContent, ZH['overlay.zone.endTurn']);
+      assert.ok(endTurn.style.left.endsWith('px') && endTurn.style.width.endsWith('px'));
+      h.show(
+        baseState({
+          deck: deck('AAA') as never,
+          settings: { overlayPreview: true, clickThroughLocked: true },
+        }),
+      );
+      assert.equal(html.dataset.calib, 'off', '锁定态不画校准层');
+      h.show(baseState({ deck: deck('AAA') as never }));
+      assert.equal(html.dataset.calib, 'off');
+      await flush();
+    });
+
+    await t.test(
+      '独立面板窗开着（IR-F-03）：全屏层不再画卡组 / 对手面板，留牌舞台照常；主播分支同口径',
+      async () => {
+        h.show(baseState({ deck: deck('AAA') as never, settings: { extraWindows: true } }));
+        assert.ok(
+          h.el('#deck-panel').classList.contains('hidden'),
+          '全屏层仍画了卡组面板（副屏独立窗里已有一份）',
+        );
+        assert.ok(h.el('#opp-panel').classList.contains('hidden'), '全屏层仍画了对手面板');
+        // 留牌期（主播 + 独立窗）：贴在游戏画面上的舞台照常出——旧实现连舞台一起清掉
+        const mullDeck = {
+          ...deck('AAA'),
+          mulliganHand: [
+            { cardId: 'M1', name: '奥术飞弹', cost: 1, pos: 1 },
+            { cardId: 'M2', name: '火球术', cost: 4, pos: 2 },
+            { cardId: 'M3', name: '炎爆术', cost: 10, pos: 3 },
+          ],
+        };
+        h.show(
+          baseState({
+            deck: mullDeck as never,
+            game: { inGame: true, turn: 1, duringMulligan: true },
+            settings: { extraWindows: true, streamerMode: true },
+          }),
+        );
+        assert.equal(
+          h.el('#mulligan-stage').classList.contains('hidden'),
+          false,
+          '独立窗 + 主播时留牌舞台被一起清掉了',
+        );
+        assert.ok(h.el('#deck-panel').classList.contains('hidden'));
+        // 关掉独立窗：卡组面板回到全屏层
+        h.show(baseState({ deck: deck('AAA') as never }));
+        assert.equal(h.el('#deck-panel').classList.contains('hidden'), false);
+        await flush();
+      },
+    );
 
     await t.test(
       '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',

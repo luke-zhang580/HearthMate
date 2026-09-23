@@ -7,12 +7,15 @@
  *
  * 宿主 `#bg-session` 是 overlay.html 里的常驻节点（不在 `#bg-main` 里，不随主区整建），
  * 按自己的指纹更新：会话数据只在对局结算时变，每帧只比一次指纹。
+ *
+ * IR-B-06：按桶选（shared/overlay.bgSessionBucket）——Duo 局里有 Duo 数据看 Duo 桶（场均 / 第一 /
+ * 前二 / Duo 分），否则单人优先，只打 Duo 时看 Duo 桶；此前只读单人桶，只打 Duo 的玩家整行消失。
  */
 import { currentState as liveState } from '../shared/context.js';
 import { fmt, t } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { setTipKv } from '../ui/tip.js';
-import { bgPlacesSummary } from '../../../shared/overlay.js';
+import { bgPlacesSummary, bgSessionBucket } from '../../../shared/overlay.js';
 
 let lastFp = '';
 
@@ -22,16 +25,25 @@ function label(key: string): string {
   return raw.replaceAll('{n}', '').trim() || raw;
 }
 
-/** 战棋四项（有值才出）：[行内短句, 键值表的键, 值] */
-function bgSessionBits(s: SessionRecapVM): [string, string, string][] {
-  const delta =
-    s.bgRatingDelta != null ? `${s.bgRatingDelta > 0 ? '+' : ''}${s.bgRatingDelta}` : null;
-  const items: [string, number | string | null | undefined][] = [
-    ['session.bgAvg', s.bgAvgPlace],
-    ['session.bgTop1', s.bgTop1],
-    ['session.bgTop4', s.bgTop4],
-    ['session.bgRating', delta],
-  ];
+const signed = (n: number | undefined): string | null =>
+  n != null ? `${n > 0 ? '+' : ''}${n}` : null;
+
+/** 战棋四项（有值才出）：[行内短句, 键值表的键, 值]。Duo 桶是场均 / 第一 / 前二 / Duo 分 */
+function bgSessionBits(s: SessionRecapVM, bucket: 'solo' | 'duo'): [string, string, string][] {
+  const items: [string, number | string | null | undefined][] =
+    bucket === 'duo'
+      ? [
+          ['session.duoAvg', s.bgDuoAvgPlace],
+          ['session.duoTop1', s.bgDuoTop1],
+          ['session.duoTop2', s.bgDuoTop2],
+          ['session.duoRating', signed(s.bgDuoRatingDelta)],
+        ]
+      : [
+          ['session.bgAvg', s.bgAvgPlace],
+          ['session.bgTop1', s.bgTop1],
+          ['session.bgTop4', s.bgTop4],
+          ['session.bgRating', signed(s.bgRatingDelta)],
+        ];
   return items
     .filter((it): it is [string, number | string] => it[1] != null)
     .map(([key, n]) => [fmt(key, { n }), label(key), String(n)]);
@@ -43,8 +55,10 @@ export function renderBgSessionRecap(): void {
   if (!el) return;
   const st = liveState();
   const session = st?.settings.showSession ? (st.session ?? null) : null;
+  const bucket = bgSessionBucket(session, st?.game.gameType);
   const fp = contentFp({
     lang: st?.lang ?? '',
+    bucket,
     s: session
       ? [
           session.bgAvgPlace,
@@ -52,12 +66,16 @@ export function renderBgSessionRecap(): void {
           session.bgTop4,
           session.bgRatingDelta,
           session.bgPlaces,
+          session.bgDuoAvgPlace,
+          session.bgDuoTop1,
+          session.bgDuoTop2,
+          session.bgDuoRatingDelta,
         ]
       : null,
   });
   if (fp === lastFp) return;
   lastFp = fp;
-  const bits = session ? bgSessionBits(session) : [];
+  const bits = session && bucket ? bgSessionBits(session, bucket) : [];
   el.classList.toggle('hidden', bits.length === 0);
   el.replaceChildren();
   if (!bits.length) {

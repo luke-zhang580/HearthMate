@@ -27,7 +27,8 @@ use crate::ipc::{reply, validate};
 /// ——那份表是唯一登记面，名字对不上 Tauri 就静默喂 `None`）。
 ///
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
-/// 「前端请求的穿透状态」，与锁定态一起过 [`crate::policy::overlay_click_through_ignore`]。
+/// 「前端请求的穿透状态」，与锁定态、Alt 临时交互态（D-12）一起过
+/// [`crate::policy::overlay_ignore_from_request`]。
 #[tauri::command]
 pub async fn overlay_set_ignore(
     app: AppHandle,

@@ -52,8 +52,10 @@ button:focus-visible {
 .panel {
   /* 面板在视口内绝对落位（JS 写 left/top），tokens.css 的 position: relative 只为画布预览 */
   position: absolute;
-  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height */
-  max-height: 82vh;
+  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height。
+     面板整体被 transform: scale(--overlay-scale) 放大（UI-06 起含随客户区高的自动基准，4K 上是 2），
+     上限按缩放前的坐标写：除以缩放后屏上仍是 82vh，不会顶出客户区底边（规范 §6「高度」）。 */
+  max-height: calc(82vh / var(--overlay-scale, 1));
 }
 
 .panel.hidden {
@@ -74,9 +76,12 @@ button:focus-visible {
   touch-action: none;
 }
 
-/* 独立窗口单面板：填满窗口，标题栏拖动由 Electron 处理 */
+/* 独立窗口单面板：填满窗口，标题栏拖动由宿主处理（无边框窗，-webkit-app-region）。
+   IR-F-02：整窗打底 drag、面板本体挖回 no-drag、标题栏再设 drag——面板在时只有标题栏能拖
+   （行为不变）；面板被藏（非本模式、数据还没到）时整窗可拖，不会剩一块拖不走的空白置顶窗。 */
 body.solo-panel {
   background: var(--hm-base);
+  -webkit-app-region: drag;
 }
 
 body.solo-panel .panel {
@@ -87,6 +92,13 @@ body.solo-panel .panel {
   border-radius: 0;
   border: none;
   box-shadow: none;
+  -webkit-app-region: no-drag;
+}
+
+/* 卡牌大图 / 图例弹层不在 .panel 里（生成池搜索框只在独立窗可输入）：同样挖回 no-drag，
+   否则点进搜索框就成了拖窗口 */
+body.solo-panel #card-pop {
+  -webkit-app-region: no-drag;
 }
 
 body.solo-panel .panel-header {
@@ -1586,6 +1598,10 @@ body.solo-panel .resize-grip {
   color: var(--hm-unknown);
 }
 
+/* 评分格是调度舞台上唯一可命中的一小块（D1-02）：舞台与选项区整块 pointer-events: none
+   穿透游戏，只有这里放开，悬停出卡牌大图 + 记牌器协同高亮、看留牌率样本说明。
+   配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL（Rust 按它上报的矩形做命中测试）。
+   [LOCK] 本规则体必须含 pointer-events: auto（overlayPlacement.test.ts）。 */
 .mulligan-card-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1598,6 +1614,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   box-shadow: var(--hm-shadow-2);
   box-sizing: border-box;
+  pointer-events: auto;
+  cursor: default;
 }
 
 .mulligan-stat {
@@ -1825,7 +1843,7 @@ body.solo-panel .resize-grip {
 /* ===== 战场部件：奥秘候选浮窗 =====
    这块**不在 .panel 里**：不吃 .panel 的 transform: scale(--overlay-scale)、不吃玻璃底与
    职业色带，而是像 .arena-draft-stage 一样直接贴在游戏画面上。所以落位一律 vh（跟着分辨率缩放，
-   §6 悬浮层口径），只有「躲开面板默认落位」的横向下限被迫带一个 px（见 --board-inset）。
+   §6 悬浮层口径）；横向以客户区中线为基准（牌桌区水平居中、随客户区高缩放）。
 
    压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在面板之后，
    因而落在面板之上、主播遮罩（--z-streamer-mask）与 #card-pop 之下，与文件头的三档表一致。
@@ -1833,18 +1851,13 @@ body.solo-panel .resize-grip {
    它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
 .secret-cands {
   position: absolute;
-  /* 离屏边的横向留白。面板默认落位（overlay.ts positionPanel）：对手面板 left 28 + 宽 280，
-     我方记牌器贴右边同宽 —— 即左右各 308px 是「默认被占」的列。34vh 在 1080p 是 367px，
-     已让开 59px；但 900p 以下 34vh 反而比 308px 窄，会正好压在面板上，故取 332px（308+24 间隙）
-     作下限。这是全块唯一参与落位的 px —— 它是「躲开 px 尺寸面板」的补偿项，本就不该跟着分辨率缩
-     （1px 发丝线、2px 进度条下限属于视觉下限，不在此列）。 */
-  --board-inset: max(34vh, 332px);
   /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
      分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
-     这里额外乘 --overlay-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
+     这里额外乘用户倍率 --overlay-user-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
      不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
-     宽度与内距全是 em，乘进字号等价于整块缩放。 */
-  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-scale, 1));
+     不乘 --overlay-scale：那是面板的实际缩放，含随客户区高的自动基准（UI-06），而 vh 本身
+     已经随客户区缩放，再乘一次就是平方。宽度与内距全是 em，乘进字号等价于整块缩放。 */
+  --fs: calc(1.3vh * var(--overlay-font-scale, 1) * var(--overlay-user-scale, 1));
   /* 同理，字号下限是真实下限，不再除以 --overlay-scale（那是给被 transform 缩过的面板
      做的分母补偿；这里没有 transform，除一次反而会在 0.7 档把下限抬到 12.9px）。
      写成变量而不是 `max(var(--fs), 9px)`，是为了不在 font-size 行里留裸 px 字面。 */
@@ -1872,17 +1885,21 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 奥秘候选：贴对手一侧，让开两块面板的默认落位。
-   top 用 36vh：20vh 会压住对手英雄、武器和场上奥秘 3/3 计数；下移到英雄簇下方。
+/* 奥秘候选（UI-03 / D2-29，WP-3A）：落在对手英雄簇右侧、对手手牌扇形下方——
+   旧落位（离右缘 34vh / 至少 332px、上缘 36 个 vh）正好压在两排随从的最右一两格（1080p 约 x 1286–1553、
+   y 389–756，1280×800 压住对手第 4 个随从位），对手挂奥秘的回合那几个随从点不到。
+   left 50% + 24vh：让过英雄 + 技能 + 武器（中线 ±18vh，shared/overlay.overlayAvoidZones 的 heroOpp）；
+   top 11vh：让过对手手牌（0–12vh 偏左，横向已错开）；max-height 20vh：底边停在 31vh，
+   对手随从行之上。16:10 / 4:3 上右缘仍在结束回合按钮左侧。数值待真机校准。
    行骨架直接复用 tokens.css 的 .secret-row，这里只补浮窗容器与「已排除」的表现。 */
 .secret-cands {
-  right: var(--board-inset);
-  top: 36vh;
+  left: calc(50% + 24vh);
+  top: 11vh;
   display: flex;
   flex-direction: column;
   gap: 0.2em;
   width: 19em;
-  max-height: 34vh;
+  max-height: 20vh;
   padding: 0.3em;
   border-radius: var(--hm-radius-md);
   /* 浮窗没有面板的玻璃底垫着，行与游戏画面直接相邻会发飘：补一层最轻的面积色 + 发丝线 */
@@ -1911,8 +1928,8 @@ body.solo-panel .resize-grip {
   display: flex;
   flex-direction: column;
   gap: 0.2em;
-  /* 外层 max-height 是 34vh，减去标题行与内距后留给列表 */
-  max-height: 34vh;
+  /* 外层 max-height 是 20vh（UI-03），列表不超过它；标题行与内距由外层 overflow 兜住 */
+  max-height: 20vh;
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
@@ -2110,4 +2127,72 @@ body.solo-panel .resize-grip {
 /* 久持只压一档字色，不整枚压暗：它不是「不可用」，是「对手在等条件」 */
 .ohm-chips .ohm-chip.aged .ohm-turn {
   color: var(--hm-text-3);
+}
+
+/* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
+   锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
+   命中矩形那一侧由 tauri/api.ts 按同一张 shared/overlay/geometry.OVERLAY_DRAG_HANDLE_SELS 剔除，
+   两边必须一起改：只藏不剔，屏上还留着 22px 的不穿透点；只剔不藏，直播画面上还挂着圆点。
+   选择器带上舞台类是为了压过各自的 :hover（opacity: 1）规则。 */
+html[data-locked='true'] .arena-draft-stage .arena-draft-handle,
+html[data-locked='true'] .mulligan-stage .mulligan-handle,
+html[data-locked='true'] .ohm-stage .ohm-handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-locked='true'] .panel > .resize-grip {
+  display: none;
+}
+
+/* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
+   此刻指针落在面板上会被悬浮层接住，松开 Alt 即恢复穿透。主播遮罩不描（它不是信息面板）。 */
+html[data-peek='true'] .panel:not(.streamer-mask) {
+  outline: 1px solid var(--hm-accent-line);
+  outline-offset: -1px;
+}
+
+/* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
+   解锁态拖面板（html[data-dragging]，overlayFrame 打）或预览（html[data-calib='preview']）时画出
+   结束回合 / 出牌历史 / 英雄簇 / 对手手牌的避让区虚线框（shared/overlay/geometry.overlayAvoidZones）。
+   排在所有面板之前、不写 z-index：压在面板底下；pointer-events: none，也不进命中白名单。
+   锁定态一律不画（锁定时本来就拖不动）。避让区系数是 1080p 估值，待真机校准。 */
+.calib-zones {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+html[data-calib='preview'] .calib-zones,
+html[data-dragging='true'] .calib-zones {
+  display: block;
+}
+
+html[data-locked='true'] .calib-zones {
+  display: none;
+}
+
+.calib-zone {
+  position: absolute;
+  border: 1px dashed var(--hm-warn-line);
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-warn-soft);
+}
+
+.calib-zone-label {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 6px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-base-elevated);
+  color: var(--hm-warn-text);
+  /* 不在 .panel 里、没有 transform：下限是真实下限（同 .secret-cands 的写法） */
+  --fs: calc(1.2vh * var(--overlay-font-scale, 1));
+  --fs-min: 9px;
+  font-size: max(var(--fs), var(--fs-min));
+  font-family: var(--hm-font);
+  line-height: 1.3;
+  white-space: nowrap;
 }

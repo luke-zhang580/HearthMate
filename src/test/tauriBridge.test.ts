@@ -308,7 +308,10 @@ test('暴露面：主窗 58 个成员、悬浮层 15 个成员，特权面不下
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
   assert.equal(main.length, 58, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  // 15 个与归档 preload-overlay.ts 同名 + WP-3A 的 onOverlayPeek（锁定态 Alt 临时交互，D-12）
   assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
+  assert.ok(overlay.includes('onOverlayPeek'));
+  assert.equal(main.includes('onOverlayPeek'), false, 'Alt 临时交互只推给悬浮层');
   for (const privileged of [
     'exportMatchesCsv',
     'backupData',
@@ -443,6 +446,19 @@ test('悬浮层：onOverlayHotkey 的载荷校验（非法帧直接丢弃）', a
   assert.deepEqual(seen, [{ action: 'toggle-lock' }, { action: 'toggle-panel', panel: 'deck' }]);
 });
 
+test('悬浮层：onOverlayPeek 只认布尔载荷（D-12，宿主 overlay-peek）', async () => {
+  const host = fakeTauri();
+  const api = (await loadApi()).createTauriOverlayApi(host.tauri);
+  const seen: unknown[] = [];
+  call<() => void>(api, 'onOverlayPeek', (p: unknown) => seen.push(p));
+  host.emit('overlay-peek', true);
+  host.emit('overlay-peek', 'true');
+  host.emit('overlay-peek', null);
+  host.emit('overlay-peek', { active: false });
+  host.emit('overlay-peek', false);
+  assert.deepEqual(seen, [true, false]);
+});
+
 /* ═══════════════ 穿透上报：可交互矩形列表 ═══════════════ */
 
 function stubRect(el: unknown, r: { x: number; y: number; w: number; h: number }): void {
@@ -504,6 +520,44 @@ test('矩形上报：同一帧合并；集合不变不重发，ignore 或矩形�
       { x: 40, y: 50, w: 100, h: 100 },
     ]);
   });
+});
+
+test('矩形上报（D-8）：锁定态不报三枚舞台拖柄，锁定翻转即重采一次', async () => {
+  await withDom(
+    '<div class="panel" id="p"></div><div class="mulligan-handle" id="h1"></div>' +
+      '<div class="ohm-handle" id="h2"></div><div class="secret-cands-list" id="s"></div>',
+    async (ctx) => {
+      const host = fakeTauri();
+      const api = (await loadApi()).createTauriOverlayApi(host.tauri);
+      stubRect(ctx.byId('p'), { x: 10, y: 10, w: 100, h: 100 });
+      stubRect(ctx.byId('h1'), { x: 300, y: 5, w: 22, h: 22 });
+      stubRect(ctx.byId('h2'), { x: 400, y: 5, w: 22, h: 22 });
+      stubRect(ctx.byId('s'), { x: 500, y: 300, w: 200, h: 200 });
+      const rectsOf = (i: number): unknown =>
+        (host.invokes[i]!.args!.payload as { rects: unknown[] }).rects;
+      // 未锁定：拖柄照报（解锁态要能拖）
+      void call<Promise<void>>(api, 'overlaySetIgnore', true);
+      await waitFor(() => host.invokes.length > 0);
+      assert.deepEqual(rectsOf(0), [
+        { x: 10, y: 10, w: 100, h: 100 },
+        { x: 300, y: 5, w: 22, h: 22 },
+        { x: 400, y: 5, w: 22, h: 22 },
+        { x: 500, y: 300, w: 200, h: 200 },
+      ]);
+      // 锁定：窗壳 data-locked 一翻，不等下一次 overlaySetIgnore 就重采；拖柄出列，
+      // 面板与奥秘候选列表留着——宿主在按住 Alt 时拿它们做命中测试（D-12）
+      ctx.document.documentElement.setAttribute('data-locked', 'true');
+      await waitFor(() => host.invokes.length > 1);
+      assert.deepEqual(rectsOf(1), [
+        { x: 10, y: 10, w: 100, h: 100 },
+        { x: 500, y: 300, w: 200, h: 200 },
+      ]);
+      // 解锁：拖柄回到上报集合
+      ctx.document.documentElement.setAttribute('data-locked', 'false');
+      await waitFor(() => host.invokes.length > 2);
+      assert.equal((rectsOf(2) as unknown[]).length, 4);
+    },
+  );
 });
 
 /* ═══════════════ 装配脚本：clean-dist / stage-tauri-frontend ═══════════════ */

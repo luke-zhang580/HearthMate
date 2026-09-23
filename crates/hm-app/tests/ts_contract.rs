@@ -225,6 +225,9 @@ fn modules() -> Vec<Module> {
             types: exported![
                 OverlayPos,
                 OverlaySize,
+                // WP-3A（D-7）：悬浮层位置的锚边 + 比例
+                OverlayAnchorEdge,
+                OverlayAnchor,
                 OverlayPixelPos,
                 OverlayRatioPos,
                 ExtraWinBounds,

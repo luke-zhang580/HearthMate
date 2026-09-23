@@ -516,6 +516,9 @@ pub struct AppContext {
     overlay_ignore_apply: Mutex<()>,
     /// 渲染层日志限流闸（C1-10，原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
     renderer_log_gate: Mutex<crate::ipc::renderer_log::RendererLogGate>,
+    /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
+    /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
+    overlay_peek: AtomicBool,
 }
 
 impl AppContext {
@@ -588,7 +591,19 @@ impl AppContext {
             settings_order: SettingsSequencer::default(),
             overlay_ignore_apply: Mutex::new(()),
             renderer_log_gate: Mutex::new(crate::ipc::renderer_log::RendererLogGate::default()),
+            overlay_peek: AtomicBool::new(false),
         }
+    }
+
+    /// 锁定态 Alt 临时交互是否生效中（D-12，WP-3A）。
+    #[must_use]
+    pub fn overlay_peek(&self) -> bool {
+        self.overlay_peek.load(Ordering::Relaxed)
+    }
+
+    /// 写入 Alt 临时交互态；返回是否真的变了（变了由调用方推 `overlay-peek` 事件）。
+    pub fn set_overlay_peek(&self, on: bool) -> bool {
+        self.overlay_peek.swap(on, Ordering::Relaxed) != on
     }
 
     /// 借出锁内状态。**闭包里不要 emit / 动窗口**（见模块头的锁约定）。

@@ -2116,6 +2116,11 @@
        标题 / 文本由各 render 用 t() 写，本文件不用 data-i18n；纯图标按钮与拖柄的读屏名走
        data-i18n-aria，由 overlay.ts 在语言变化时统一回写（UI-16）。 -->
 
+    <!-- 布局校准层（UX-1，WP-3A）：解锁态拖面板 / 预览时画出结束回合、出牌历史、英雄簇、对手手牌的
+       避让区（shared/overlay.overlayAvoidZones，虚线框）。排在所有面板之前、pointer-events: none，
+       压在面板底下，不进命中白名单。内容由 overlay.ts 按客户区尺寸重建。 -->
+    <div id="calib-zones" class="calib-zones" aria-hidden="true"></div>
+
     <!-- 主播模式遮罩贴片：完全不透明，盖住游戏画面内对手名。
        压层不走 DOM 序：z-index 高于所有 .panel（半透明面板压上来会透出名字）、
        低于 #card-pop，常量与设计见 overlay.css :root -->

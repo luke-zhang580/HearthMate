@@ -6,7 +6,11 @@ export type OverlayPos = { x: number, y: number, };
 
 export type OverlaySize = { w: number, h: number, };
 
-export type OverlayPixelPos = { x: number, y: number, readonly __unit?: 'px' };
+export type OverlayAnchorEdge = "left" | "right" | "center";
+
+export type OverlayAnchor = { h: OverlayAnchorEdge, x: number, y: number, };
+
+export type OverlayPixelPos = { x: number, y: number, anchor?: OverlayAnchor, readonly __unit?: 'px' };
 
 export type OverlayRatioPos = { x: number, y: number, readonly __unit?: 'ratio' };
 

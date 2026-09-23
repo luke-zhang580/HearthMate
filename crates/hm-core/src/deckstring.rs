@@ -652,6 +652,8 @@ pub struct ClipboardDeck {
 
 /// 剪贴板轮询：文本未变则跳过；抽出卡组码且与当前卡组不同才通知。
 ///
+/// 「不同」按牌表指纹比（IR-G-04，[`matches_share_deck_list`]）：同一副牌的另一种写法
+/// （游戏收藏复制的官方码、旧码缺尾 0x00、备牌排序不同）不算新卡组，不弹横幅。
 /// `last_text` 始终更新，避免同一段无效文本反复解码。
 #[must_use]
 pub fn clipboard_deck_if_changed(
@@ -675,7 +677,9 @@ pub fn clipboard_deck_if_changed(
         .filter(|c| !c.is_empty())
         .map(|c| extract_deckstring(c).unwrap_or_else(|| c.to_owned()))
         .unwrap_or_default();
-    if code == current_norm {
+    if code == current_norm
+        || matches_share_deck_list(Some(code.as_str()), Some(current_norm.as_str()))
+    {
         return ClipboardDeck {
             last_text: text.to_owned(),
             notify: None,
@@ -827,6 +831,24 @@ mod tests {
         assert_eq!(back.format, 2);
         assert_eq!(back.cards, vec![(10, 1), (30, 2), (20, 3)]);
         assert_eq!(back.sideboards, def.sideboards);
+    }
+
+    /// IR-G-04（A3-07 的兄弟路径）：剪贴板里是当前卡组的另一种写法（游戏收藏复制的官方码、
+    /// 旧码缺尾 0x00、备牌排序不同）时不弹「剪贴板卡组」横幅——按牌表指纹比，不按码文本。
+    #[test]
+    fn clipboard_ignores_the_same_list_written_differently() {
+        let repo = b64_encode(&[0, 1, 1, 1, 7, 3, 9, 10, 11, 0, 0, 0]);
+        let official = b64_encode(&[0, 1, 1, 1, 7, 3, 11, 10, 9, 0, 0, 0]);
+        assert_ne!(repo, official, "夹具：同牌表、不同写法");
+        let r = super::clipboard_deck_if_changed(&official, "", Some(repo.as_str()));
+        assert_eq!(r.notify, None, "同一副牌的另一种写法不该弹横幅");
+        assert_eq!(r.last_text, official);
+        // 真换了一套照常通知
+        let other = b64_encode(&[0, 1, 1, 1, 7, 3, 9, 10, 12, 0, 0, 0]);
+        assert_eq!(
+            super::clipboard_deck_if_changed(&other, &official, Some(repo.as_str())).notify,
+            Some(other.clone())
+        );
     }
 
     #[test]

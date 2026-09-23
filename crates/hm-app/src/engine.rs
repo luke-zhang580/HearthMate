@@ -1120,6 +1120,12 @@ impl Engine {
         self.arena_draft_mode.as_deref()
     }
 
+    /// 本局（或刚结束的那局）是不是战棋：独立面板窗按模式分窗显隐（IR-F-02）。
+    #[must_use]
+    pub fn is_battlegrounds_game(&self) -> bool {
+        hm_core::game_type::is_battlegrounds_type(self.tracker.cs.game.game_type.as_deref())
+    }
+
     /// 悬浮层显隐要的「竞技场三选一进行中」（`overlayPolicy.arenaHasDraftChoices`）。
     #[must_use]
     pub fn arena_has_draft_choices(&self) -> bool {

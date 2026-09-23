@@ -14,14 +14,24 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { importRenderer, withDom } from './fixtures/dom';
 
+interface AnchorLike {
+  h: 'left' | 'right' | 'center';
+  x: number;
+  y: number;
+}
 interface FrameModule {
   initOverlayFrame(host: Record<string, unknown>): void;
   positionPanel(
     panel: HTMLElement,
-    pos: { x: number; y: number },
+    pos: { x: number; y: number; anchor?: AnchorLike },
     defX: number,
     defY: number,
+    width?: number,
   ): { x: number; y: number } | null;
+  migrateLegacyPositions(
+    s: Record<string, unknown>,
+    jobs: { key: string; el: HTMLElement | null; width: number; mode: 'edge' | 'center' }[],
+  ): void;
   applySize(panel: HTMLElement, size: { w: number; h: number }, top?: number): void;
   bindDrag(panel: HTMLElement, key: string, handle?: HTMLElement): void;
   bindResize(panel: HTMLElement, key: string): void;
@@ -30,6 +40,20 @@ interface FrameModule {
 }
 interface ContextModule {
   initSharedState(getter: () => unknown): void;
+}
+
+/**
+ * 设视口并同步渲染层读的裸全局。fixtures/dom 按「值」把窗口属性搬到 globalThis，
+ * `innerWidth` / `innerHeight` 只在进 withDom 那一刻取一次（happy-dom 缺省 1024×768）：
+ * 只调 setViewport 的话渲染层仍读到旧值。锚点换算与自动基准缩放都吃这两个数（D-7 / UI-06）。
+ */
+function viewport(
+  win: { happyDOM: { setViewport(v: { width: number; height: number }): void } },
+  width: number,
+  height: number,
+): void {
+  win.happyDOM.setViewport({ width, height });
+  Object.assign(globalThis, { innerWidth: width, innerHeight: height });
 }
 
 /** 让 offset* 读行内样式：happy-dom 没有布局引擎，缺这层 commitDrag 读到的永远是 0 */
@@ -45,7 +69,7 @@ function layoutFromStyle(el: HTMLElement): void {
 
 async function setup(doc: unknown) {
   const ctx = await importRenderer<ContextModule>('shared/context.js');
-  const settings = { overlayScale: 1, clickThroughLocked: false };
+  const settings: Record<string, unknown> = { overlayScale: 1, clickThroughLocked: false };
   ctx.initSharedState(() => ({ settings }));
   const frame = await importRenderer<FrameModule>('overlayFrame.js', { fresh: true });
   const writes: Record<string, unknown>[] = [];
@@ -62,7 +86,7 @@ async function setup(doc: unknown) {
     deckPanel: d.getElementById('deck-panel'),
     oppPanel: d.getElementById('opp-panel'),
   });
-  return { frame, writes };
+  return { frame, writes, settings };
 }
 
 const HTML =
@@ -71,7 +95,7 @@ const HTML =
 
 test('拖动中每帧 render 不把面板拽回旧设置值；松手到回显之前也不闪回', async () => {
   await withDom(HTML, async ({ window: win, document: doc, byId }) => {
-    win.happyDOM.setViewport({ width: 1920, height: 1080 });
+    viewport(win, 1920, 1080);
     const { frame, writes } = await setup(doc);
     const panel = byId('deck-panel');
     const head = byId('deck-head');
@@ -112,7 +136,11 @@ test('拖动中每帧 render 不把面板拽回旧设置值；松手到回显之
       new win.PointerEvent('pointerup', { bubbles: true, buttons: 0, clientX: 410, clientY: 310 }),
     );
     assert.equal(frame.isPointerHeld(panel), false);
-    assert.deepEqual(writes.at(-1), { overlayPosDeck: { x: 400, y: 300 } });
+    // D-7：像素照写（旧构建读它），另带锚边 + 比例——面板中线 540 < 960 → 贴左，
+    // x = 400 / 1920、y = 300 / 1080，五位小数
+    assert.deepEqual(writes.at(-1), {
+      overlayPosDeck: { x: 400, y: 300, anchor: { h: 'left', x: 0.20833, y: 0.27778 } },
+    });
 
     // 松手后、回显之前：state 仍是旧值，面板不闪回
     frame.positionPanel(panel, saved, 0, 0);
@@ -128,7 +156,7 @@ test('拖动中每帧 render 不把面板拽回旧设置值；松手到回显之
 
 test('提交值等不到回显（主进程拒写 / 夹取）时超时让位给设置值，不永久压住', async () => {
   await withDom(HTML, async ({ window: win, document: doc, byId }) => {
-    win.happyDOM.setViewport({ width: 1920, height: 1080 });
+    viewport(win, 1920, 1080);
     const { frame } = await setup(doc);
     const panel = byId('deck-panel');
     const head = byId('deck-head');
@@ -167,7 +195,7 @@ test('提交值等不到回显（主进程拒写 / 夹取）时超时让位给�
 
 test('拉伸中 applySize 不回写宽度；松手后按提交尺寸保持到回显', async () => {
   await withDom(HTML, async ({ window: win, document: doc, byId, query }) => {
-    win.happyDOM.setViewport({ width: 1920, height: 1080 });
+    viewport(win, 1920, 1080);
     const { frame, writes } = await setup(doc);
     const panel = byId('deck-panel');
     layoutFromStyle(panel);
@@ -198,12 +226,117 @@ test('拉伸中 applySize 不回写宽度；松手后按提交尺寸保持到回
     assert.equal(panel.style.width, '320px', '拉伸中 render 把宽度写回了旧值');
 
     doc.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, buttons: 0 }));
-    const sent = writes.at(-1) as { overlaySizeDeck: { w: number; h: number } };
+    const sent = writes.at(-1) as {
+      overlaySizeDeck: { w: number; h: number };
+      overlayPosDeck?: { x: number; y: number; anchor?: AnchorLike };
+    };
     assert.equal(sent.overlaySizeDeck.w, 320);
+    // D-7：拉伸同时按新宽重记位置锚点——贴右的面板拉宽后左缘不动，下一帧不往左跳
+    assert.ok(sent.overlayPosDeck?.anchor, '拉伸提交没有一并重记位置锚点');
     frame.applySize(panel, { w: 280, h: -1 });
     assert.equal(panel.style.width, '320px', '松手后宽度闪回旧值');
     frame.applySize(panel, sent.overlaySizeDeck);
     frame.applySize(panel, { w: 300, h: -1 });
     assert.equal(panel.style.width, '300px', '回显之后设置值应重新生效');
+  });
+});
+
+test('锁定穿透态（D-8 / D-12）：按住 Alt 落到面板上的指针不开始拖拽、不开始拉伸', async () => {
+  await withDom(HTML, async ({ window: win, document: doc, byId, query }) => {
+    viewport(win, 1920, 1080);
+    const { frame, writes, settings } = await setup(doc);
+    const panel = byId('deck-panel');
+    const head = byId('deck-head');
+    layoutFromStyle(panel);
+    panel.style.width = '280px';
+    frame.bindDrag(panel, 'overlayPosDeck');
+    frame.bindResize(panel, 'overlaySizeDeck');
+    frame.positionPanel(panel, { x: 100, y: 100 }, 0, 0);
+    const down = (el: HTMLElement, x: number, y: number): void => {
+      el.dispatchEvent(
+        new win.PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    };
+    const up = (): void => {
+      doc.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, buttons: 0 }));
+    };
+
+    // 锁定：宿主只在按住 Alt 时让指针落到面板上——那是看说明用的，不是校准
+    settings.clickThroughLocked = true;
+    down(head, 110, 110);
+    assert.equal(frame.isPointerHeld(panel), false, '锁定态开始了拖拽');
+    up();
+    down(query('.resize-grip'), 380, 400);
+    assert.equal(frame.isPointerHeld(panel), false, '锁定态开始了拉伸');
+    up();
+    assert.equal(writes.length, 0, '锁定态不得写位置 / 尺寸');
+
+    // 解锁后照常可拖（校准在解锁态做）；拖动中画避让区（UX-1），松手收起
+    settings.clickThroughLocked = false;
+    down(head, 110, 110);
+    assert.equal(frame.isPointerHeld(panel), true, '解锁后应能拖');
+    assert.equal(doc.documentElement.dataset.dragging, 'true', '拖动中要打 data-dragging');
+    up();
+    assert.equal(frame.isPointerHeld(panel), false);
+    assert.equal(doc.documentElement.dataset.dragging, undefined, '松手要收起避让区');
+  });
+});
+
+test('D-7：带锚点的位置换分辨率后仍贴原来那条边（旧版绝对像素会被夹到屏内某处）', async () => {
+  await withDom(HTML, async ({ window: win, document: doc, byId }) => {
+    viewport(win, 1920, 1080);
+    const { frame } = await setup(doc);
+    const panel = byId('deck-panel');
+    layoutFromStyle(panel);
+    // 1080p 上贴右、离右缘 28px、上缘 110px 的我方面板
+    const saved = { x: 1612, y: 110, anchor: { h: 'right' as const, x: 0.01458, y: 0.10185 } };
+    frame.positionPanel(panel, saved, 0, 0, 280);
+    assert.equal(panel.style.left, '1612px');
+    assert.equal(panel.style.top, '110px');
+    // 换到 1280×720（自动基准 0.8 → 屏上宽 224）：仍贴右、离右缘约 19px，上缘按比例 73px
+    viewport(win, 1280, 720);
+    frame.positionPanel(panel, saved, 0, 0, 224);
+    assert.equal(panel.style.left, '1037px');
+    assert.equal(panel.style.top, '73px');
+    // 对照：同一个旧像素值在 1280 宽上被夹到 1220——右边 164px 跑出屏外
+    frame.positionPanel(panel, { x: 1612, y: 110 }, 0, 0, 224);
+    assert.equal(panel.style.left, '1220px');
+  });
+});
+
+test('D-7：旧像素位置在可信客户区里迁移一次（原 x / y 照留），刚拖过 / 已有锚点的键不迁', async () => {
+  await withDom(HTML, async ({ window: win, document: doc, byId }) => {
+    viewport(win, 1920, 1080);
+    const { frame, writes } = await setup(doc);
+    const deck = byId('deck-panel');
+    const opp = byId('opp-panel');
+    layoutFromStyle(deck);
+    layoutFromStyle(opp);
+    const s = {
+      overlayPosDeck: { x: 1600, y: 120 },
+      overlayPosOpp: { x: -1, y: -1 },
+      overlayPosBg: { x: 30, y: 100, anchor: { h: 'left', x: 0.01563, y: 0.09259 } },
+    };
+    const jobs = [
+      { key: 'overlayPosDeck', el: deck, width: 280, mode: 'edge' as const },
+      { key: 'overlayPosOpp', el: opp, width: 280, mode: 'edge' as const },
+      { key: 'overlayPosBg', el: null, width: 280, mode: 'edge' as const },
+    ];
+    frame.migrateLegacyPositions(s, jobs);
+    // 只有旧像素那一项要写；哨兵（用缺省）与已有锚点的不动
+    assert.deepEqual(writes, [
+      {
+        overlayPosDeck: { x: 1600, y: 120, anchor: { h: 'right', x: 0.02083, y: 0.11111 } },
+      },
+    ]);
+    // 每键每会话至多一次：回显之前的下一帧不重复写
+    frame.migrateLegacyPositions(s, jobs);
+    assert.equal(writes.length, 1);
   });
 });

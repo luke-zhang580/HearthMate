@@ -283,6 +283,45 @@ fn finite_num(v: Option<&Value>) -> Option<f64> {
     (n.is_finite() && n.abs() <= MAX_SETTING_NUM).then_some(n)
 }
 
+/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 任意有限数（含哨兵 −1）。
+///
+/// 可选的 `anchor`（WP-3A · D-7，锚边 + 比例）合法才保留；非法只丢 `anchor`、不丢整项——
+/// 同一对象里的像素 `x` / `y` 仍是旧构建读得懂的位置，渲染层没有锚点时照旧按像素落位（R2）。
+fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
+    let x = finite_num(value.get("x"))?;
+    let y = finite_num(value.get("y"))?;
+    let mut out = serde_json::json!({
+        "x": setting_num_value(x),
+        "y": setting_num_value(y),
+    });
+    if let Some(anchor) = value.get("anchor").and_then(sanitize_overlay_anchor) {
+        out["anchor"] = anchor;
+    }
+    Some(out)
+}
+
+/// `OverlayAnchor`（WP-3A · D-7）：`h` ∈ left / right / center；left / right 的 `x` 与 `y` 在 0–1，
+/// center 的 `x` 是相对缺省落位的偏移 ÷ 客户区高（−2…2）。
+#[must_use]
+pub fn sanitize_overlay_anchor(value: &Value) -> Option<Value> {
+    let h = value.get("h").and_then(Value::as_str)?;
+    let x = finite_num(value.get("x"))?;
+    let y = finite_num(value.get("y"))?;
+    let x_ok = match h {
+        "left" | "right" => (0.0..=1.0).contains(&x),
+        "center" => (-2.0..=2.0).contains(&x),
+        _ => false,
+    };
+    if !x_ok || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "h": h,
+        "x": setting_num_value(x),
+        "y": setting_num_value(y),
+    }))
+}
+
 /// 数值设置净化（TS `clampSettingNum`）。
 #[must_use]
 pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
@@ -582,13 +621,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
             }
             // 几何四项的分量同样要走 `setting_num_value`：窗口位置 / 尺寸几乎全是整值，
             // 写成 `12.0` 就与 TS 的 settings.json 不再逐字节兼容（规格 §0.1 第 3 条）。
-            SettingKind::PosPx => match (finite_num(value.get("x")), finite_num(value.get("y"))) {
-                (Some(x), Some(y)) => Some(serde_json::json!({
-                    "x": setting_num_value(x),
-                    "y": setting_num_value(y),
-                })),
-                _ => None,
-            },
+            SettingKind::PosPx => sanitize_pixel_pos(value),
             SettingKind::PosRatio => sanitize_ratio_pos(value),
             SettingKind::Size => match (finite_num(value.get("w")), finite_num(value.get("h"))) {
                 (Some(w), Some(h)) => Some(serde_json::json!({
@@ -1380,6 +1413,12 @@ impl SettingsStore {
         }
 
         let mut data = default_settings_map();
+        // D-6（WP-3A）：首启口径只压在**全新安装**的出厂值上；已有文件（哪怕缺键）不受影响
+        if fresh {
+            for (k, v) in first_run_overrides() {
+                data.insert(k, v);
+            }
+        }
         for (k, v) in clean {
             data.insert(k, v);
         }
@@ -1805,6 +1844,20 @@ pub fn default_settings_map() -> Map<String, Value> {
     }
 }
 
+/// 全新安装时压在出厂值之上的首启值（D-6，WP-3A）。
+///
+/// 出厂值（[`default_settings_map`]）是与 TS `defaultSettings()` 逐字对拍的冻结参照
+/// （`tests/settings_compat.rs`），也是「读老文件缺键时回落的值」——改它等于连极老版本的
+/// 用户一起改了现状（R2 不允许）。所以首启口径单独放在这里：只在 settings.json **不存在**时
+/// 生效（[`SettingsStore::load`] 的 `fresh`），随首次回写落盘，此后就是普通的用户值。
+#[must_use]
+pub fn first_run_overrides() -> Map<String, Value> {
+    let mut m = Map::new();
+    // D-6：新用户首局不被面板挡住操作——锁定穿透；要看说明时按住 Alt 临时交互（D-12）
+    m.insert("clickThroughLocked".to_string(), Value::Bool(true));
+    m
+}
+
 /// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
 #[must_use]
 pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
@@ -1865,6 +1918,115 @@ mod tests {
             super::sanitize_ratio_pos(&serde_json::json!({ "x": 0.0, "y": 1.0 })).expect("合法");
         assert_eq!(edge["x"], serde_json::json!(0));
         assert_eq!(edge["y"], serde_json::json!(1));
+    }
+
+    /// WP-3A（D-7）：像素位置上的 `anchor`（锚边 + 比例）合法才保留，非法只丢它不丢整项。
+    #[test]
+    fn pixel_pos_keeps_a_valid_anchor_and_drops_a_bad_one() {
+        let clean = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "x": 1612.0, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } },
+            "overlayPosOpp": { "x": 28, "y": 110, "anchor": { "h": "left", "x": 1.5, "y": 0.1 } },
+            "overlayPosMulligan": { "x": 300, "y": 40, "anchor": { "h": "center", "x": -0.25, "y": 0.0 } },
+            "overlayPosBg": { "x": 28, "y": 110, "anchor": { "h": "top", "x": 0.1, "y": 0.1 } },
+            "overlayPosArena": { "x": 5, "y": 6, "anchor": "right" },
+            "overlayPosOppHandMarkers": { "x": 5, "y": 6, "anchor": { "h": "center", "x": 3, "y": 0 } },
+        }));
+        assert_eq!(
+            clean["overlayPosDeck"],
+            serde_json::json!({ "x": 1612, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } })
+        );
+        // 越界 / 未知锚边 / 形状不对：丢 anchor，像素位置原样保留（旧构建与迁移都靠它）
+        for key in [
+            "overlayPosOpp",
+            "overlayPosBg",
+            "overlayPosArena",
+            "overlayPosOppHandMarkers",
+        ] {
+            assert!(
+                clean[key].get("anchor").is_none(),
+                "{key} 的非法 anchor 没被丢掉"
+            );
+            assert!(clean[key]["x"].is_i64(), "{key} 的像素位置丢了");
+        }
+        // center 允许负偏移；整值落成整数
+        assert_eq!(
+            clean["overlayPosMulligan"]["anchor"],
+            serde_json::json!({ "h": "center", "x": -0.25, "y": 0 })
+        );
+        assert!(clean["overlayPosMulligan"]["anchor"]["y"].is_i64());
+        // 没有 anchor 的旧形状照旧通过（R2：读老文件）
+        let legacy = super::sanitize_stored_settings(&serde_json::json!({
+            "overlayPosDeck": { "x": 900, "y": 120 },
+        }));
+        assert_eq!(
+            legacy["overlayPosDeck"],
+            serde_json::json!({ "x": 900, "y": 120 })
+        );
+    }
+
+    /// WP-3A（D-7）：带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
+    /// 老文件（只有像素）读回 `anchor: None`，落盘体不凭空多出 `anchor`。
+    #[test]
+    fn anchored_pos_survives_restart_and_legacy_pos_stays_pixel_only() {
+        use hm_core::types::{OverlayAnchor, OverlayAnchorEdge};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&serde_json::json!({
+                "settingsVersion": super::CURRENT_SETTINGS_VERSION,
+                "overlayPosDeck": { "x": 1500, "y": 200 },
+                "overlayPosOpp": { "x": 40, "y": 90 },
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let load = || {
+            super::SettingsStore::load(
+                file.clone(),
+                Box::new(super::FileSecretStore::new(dir.path())),
+                0,
+            )
+        };
+        let mut store = load();
+        let typed = store.typed();
+        assert_eq!(
+            (typed.overlay_pos_deck.x, typed.overlay_pos_deck.y),
+            (1500.0, 200.0)
+        );
+        assert_eq!(
+            typed.overlay_pos_deck.anchor, None,
+            "老文件只有像素：读回不带锚点"
+        );
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "x": 1500, "y": 200, "anchor": { "h": "right", "x": 0.0729, "y": 0.18519 } },
+        }));
+        store.set(&patch).expect("写盘");
+        let again = load();
+        let typed = again.typed();
+        assert_eq!(
+            typed.overlay_pos_deck.anchor,
+            Some(OverlayAnchor {
+                h: OverlayAnchorEdge::Right,
+                x: 0.0729,
+                y: 0.18519,
+            })
+        );
+        assert_eq!(
+            (typed.overlay_pos_deck.x, typed.overlay_pos_deck.y),
+            (1500.0, 200.0)
+        );
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读回"))
+                .expect("合法 JSON");
+        assert!(
+            on_disk["overlayPosOpp"].get("anchor").is_none(),
+            "没迁移的键不凭空多出 anchor"
+        );
+        assert_eq!(
+            on_disk["overlayPosOpp"],
+            serde_json::json!({ "x": 40, "y": 90 })
+        );
     }
 
     /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（引擎的追踪器靠它）。
@@ -2425,6 +2587,63 @@ mod tests {
         assert_eq!(v["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
         assert_eq!(v["minimizeToTray"], json!(true), "2026-09-19 缺省翻到 true");
         assert_eq!(v["uiMode"], json!("normal"), "全新安装是普通模式");
+    }
+
+    /// D-6（WP-3A）：全新安装首启即锁定穿透；已有文件原样保留（R2），缺键的老文件回落出厂值。
+    #[test]
+    fn first_run_locks_click_through_but_existing_files_keep_their_value() {
+        // 1. 全新安装：锁定，且随首次回写落盘（下次启动读的是用户值，不再算首启）
+        let fresh = tempfile::tempdir().expect("临时目录");
+        let s = store_in(fresh.path());
+        assert!(s.flag("clickThroughLocked"), "D-6：首启默认锁定穿透");
+        let on_disk: Value = serde_json::from_str(
+            &std::fs::read_to_string(fresh.path().join("settings.json")).expect("已落盘"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(on_disk["clickThroughLocked"], json!(true));
+        let mut again = store_in(fresh.path());
+        assert!(again.flag("clickThroughLocked"));
+        // 用户解锁后重启：文件已存在，首启口径不得再次生效
+        again
+            .set(&patch(json!({"clickThroughLocked": false})))
+            .expect("写盘");
+        assert!(!store_in(fresh.path()).flag("clickThroughLocked"));
+
+        // 2. 老用户显式 false：原样保留
+        let old = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            old.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "clickThroughLocked": false,
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        assert!(
+            !store_in(old.path()).flag("clickThroughLocked"),
+            "R2：老用户的 false 不被首启口径覆盖"
+        );
+
+        // 3. 老文件缺这个键：不是新安装，回落出厂值 false
+        let legacy = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            legacy.path().join("settings.json"),
+            serde_json::to_string(&json!({"lang": "zh-CN", "overlayOpacity": 0.8}))
+                .expect("序列化"),
+        )
+        .expect("写夹具");
+        assert!(
+            !store_in(legacy.path()).flag("clickThroughLocked"),
+            "缺键的老文件不是新安装"
+        );
+
+        // 4. 出厂值本身不动（与 TS defaultSettings 对拍的冻结参照）
+        assert_eq!(default_settings_map()["clickThroughLocked"], json!(false));
+        assert_eq!(
+            super::first_run_overrides().get("clickThroughLocked"),
+            Some(&json!(true))
+        );
     }
 
     #[test]
