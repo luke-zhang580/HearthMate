@@ -209,8 +209,16 @@ jobs:
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
       # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
-      # 静默装 NSIS 包到 %RUNNER_TEMP%（不装进 Program Files，免得和别的作业 / 残留互相污染）。
-      # installMode=both 的包在静默模式下用 /CURRENTUSER 免 UAC；/D= 必须是最后一个参数且不带引号。
+      # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。A3-02：installMode=both 时 Tauri 的 NSIS 模板在 .onInit
+      # 末尾无条件 MULTIUSER_INIT，MultiUser.nsh 的 CURRENTUSER 分支把 $INSTDIR 改写成
+      # %LOCALAPPDATA%\Programs\<productName>——/D= 被覆盖（原先按 /D=%RUNNER_TEMP%\hm-install 找
+      # hearthmate.exe 必然落空，诊断用的 Get-ChildItem 还在目录不存在时先抛异常）。所以不传 /D=，装完读
+      # 安装器自己写的注册表（与卸载器、「应用和功能」同一来源；键名见 tauri-bundler nsis/installer.nsi
+      # 的 UNINSTKEY / MANUPRODUCTKEY）：
+      #   HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<productName>：InstallLocation（带引号）
+      #     与 MainBinaryName；
+      #   缺了再退 HKCU\Software\<publisher>\<productName> 的默认值。
+      # productName / publisher 从 tauri.conf.json 读；smoke / replay / 卸载核验都用这里写出的 dir / exe。
       - name: Install NSIS package (silent)
         id: install
         shell: pwsh
@@ -218,26 +226,51 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'target/release/bundle/nsis 下找不到 *-setup.exe' }
-          $dir = Join-Path $env:RUNNER_TEMP 'hm-install'
-          Write-Host "安装 $($setup.Name) → $dir"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S', "/D=$dir" -PassThru -Wait
+          Write-Host "安装 $($setup.Name)（/CURRENTUSER /S）"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "安装器退出码 $($p.ExitCode)" }
-          # 主程序名 = cargo 的 [[bin]] 名（tauri.conf 没设 mainBinaryName）
-          $exe = Join-Path $dir 'hearthmate.exe'
-          if (-not (Test-Path $exe)) {
-            Get-ChildItem -Recurse $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
-            throw "安装目录里没有 hearthmate.exe"
+          $conf = Get-Content -Raw crates/hm-app/tauri.conf.json | ConvertFrom-Json
+          $product = $conf.productName
+          $publisher = if ($conf.bundle.publisher) { $conf.bundle.publisher } else { $product }
+          $uninst = Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product" -ErrorAction SilentlyContinue
+          $dir = if ($uninst -and $uninst.InstallLocation) { $uninst.InstallLocation.Trim('"') } else { '' }
+          if (-not $dir) {
+            $manu = Get-ItemProperty -LiteralPath "HKCU:\Software\$publisher\$product" -ErrorAction SilentlyContinue
+            if ($manu -and $manu.'(default)') { $dir = $manu.'(default)' }
           }
+          if (-not $dir) {
+            Write-Host "注册表里没有 $product 的安装位置。HKCU / HKLM 下名字含 $product 的卸载项："
+            foreach ($hive in 'HKCU:', 'HKLM:') {
+              Get-ChildItem -LiteralPath "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
+                Where-Object { $_.PSChildName -like "*$product*" } | ForEach-Object { Write-Host "  $($_.Name)" }
+            }
+            throw "安装器没有写出 $product 的安装位置"
+          }
+          # 目录先写出去：下面 exe 核对失败时，卸载步骤照样能清场
           "dir=$dir" >> $env:GITHUB_OUTPUT
+          $binary = if ($uninst -and $uninst.MainBinaryName) { $uninst.MainBinaryName } else { 'hearthmate.exe' }
+          $exe = Join-Path $dir $binary
+          if (-not (Test-Path -LiteralPath $exe)) {
+            if (Test-Path -LiteralPath $dir) {
+              Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue |
+                Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            } else {
+              Write-Host "安装目录不存在：$dir"
+            }
+            throw "安装目录里没有 $binary"
+          }
+          Write-Host "已安装：$exe"
           "exe=$exe" >> $env:GITHUB_OUTPUT
       # --smoke：主窗 + 悬浮层都发出 renderer-ready 才写 SMOKE_OK（上限 30 s，见 smoke.rs）。
       # 这里再套 120 s 外层超时，防止进程卡死把作业拖到 timeout-minutes。
       - name: Smoke (installed build)
         shell: pwsh
+        env:
+          HM_EXE: ${{ steps.install.outputs.exe }}
         run: |
           $ErrorActionPreference = 'Stop'
           $result = Join-Path $env:RUNNER_TEMP 'hm-smoke.txt'
-          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' -ArgumentList '--smoke', "--smoke-result=$result" -PassThru
+          $p = Start-Process -FilePath $env:HM_EXE -ArgumentList '--smoke', "--smoke-result=$result" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'smoke 120 s 未退出' }
           $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
           Write-Host "退出码 $($p.ExitCode)，结果：$body"
@@ -247,6 +280,8 @@ jobs:
       # STARTF_USESTDHANDLES 下照样能写）。mtime 钉死同 replay_e2e：它是跨文件归并的日期锚。
       - name: Replay golden (installed build)
         shell: pwsh
+        env:
+          HM_EXE: ${{ steps.install.outputs.exe }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fx = 'fixtures/golden/power/real-arena-underground-2026-09-10'
@@ -261,7 +296,7 @@ jobs:
           $err = Join-Path $env:RUNNER_TEMP 'hm-replay.err'
           $result = Join-Path $env:RUNNER_TEMP 'hm-replay-smoke.txt'
           $power = Join-Path $session 'Power.log'
-          $p = Start-Process -FilePath '${{ steps.install.outputs.exe }}' `
+          $p = Start-Process -FilePath $env:HM_EXE `
             -ArgumentList '--smoke', "--smoke-result=$result", "--replay=$power" `
             -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'replay 180 s 未退出' }
@@ -289,23 +324,31 @@ jobs:
           if ($bad) { throw "REPLAY_STATE 有 $bad 项不符" }
           $body = if (Test-Path $result) { (Get-Content -Raw $result).Trim() } else { '<结果文件未生成>' }
           if ($body -ne 'SMOKE_OK') { throw "replay 附带的 smoke 失败：$body" }
-      # 静默卸载后安装目录必须删净。NSIS 卸载器会把自己拷到 %TEMP% 再异步执行，
-      # 原进程立即返回，所以轮询目录消失（上限 60 s）。
+      # 静默卸载后安装目录必须删净（目录取自装包步骤读出的注册表）。NSIS 卸载器会把自己拷到 %TEMP% 再
+      # 异步执行，原进程立即返回，所以轮询目录消失（上限 60 s）；「应用和功能」卸载项没删掉只告警。
       - name: Uninstall (silent) and verify clean
         if: ${{ always() && steps.install.outputs.dir != '' }}
         shell: pwsh
+        env:
+          HM_DIR: ${{ steps.install.outputs.dir }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $dir = '${{ steps.install.outputs.dir }}'
+          $dir = $env:HM_DIR
           $un = Join-Path $dir 'uninstall.exe'
-          if (-not (Test-Path $un)) { throw "找不到卸载器 $un" }
+          if (-not (Test-Path -LiteralPath $un)) { throw "找不到卸载器 $un" }
           $p = Start-Process -FilePath $un -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
           Write-Host "卸载器退出码 $($p.ExitCode)"
           $deadline = (Get-Date).AddSeconds(60)
-          while ((Test-Path $dir) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
-          if (Test-Path $dir) {
+          while ((Test-Path -LiteralPath $dir) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $dir) {
             Write-Host '残留：'
-            Get-ChildItem -Recurse -Force $dir | Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue |
+              Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
             throw "卸载后安装目录未删净：$dir"
           }
           Write-Host "安装目录已删净：$dir"
+          $product = (Get-Content -Raw crates/hm-app/tauri.conf.json | ConvertFrom-Json).productName
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+          $deadline = (Get-Date).AddSeconds(10)
+          while ((Test-Path -LiteralPath $key) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $key) { Write-Host "::warning::卸载后「应用和功能」的卸载项还在：$key" }

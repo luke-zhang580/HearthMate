@@ -65,3 +65,33 @@ test('A3-06：每个 upload-artifact 步骤都允许覆盖同名产物（重跑�
   }
   assert.ok(uploads >= 5, `只找到 ${uploads} 个 upload-artifact 步骤`);
 });
+
+test('A3-02：windows 装包不传 /D=，安装目录读安装器写的注册表，smoke / replay / 卸载同源', () => {
+  const steps = stepBlocks(read('.github/workflows/rust.yml'));
+  const install = steps.find((b) => /name:\s*Install NSIS package/.test(b));
+  assert.ok(install, '找不到装包步骤');
+  // installMode=both：Tauri 模板无条件 MULTIUSER_INIT，/D= 被 MultiUser.nsh 的 CURRENTUSER 分支覆盖
+  assert.doesNotMatch(install, /\/D=/);
+  assert.match(install, /CurrentVersion\\Uninstall\\\$product/);
+  assert.match(install, /InstallLocation/);
+  assert.ok(
+    install.indexOf('"dir=$dir"') < install.indexOf('Test-Path -LiteralPath $exe'),
+    'dir 要先写出：exe 核对失败时卸载步骤照样能清场',
+  );
+  // 诊断用的递归列目录不能在目录不存在（或边删边列）时抛异常把步骤打挂
+  for (const b of steps) {
+    for (const m of b.matchAll(/Get-ChildItem[^\n|]*-Recurse[^\n|]*/g)) {
+      assert.match(m[0], /-ErrorAction SilentlyContinue/, m[0]);
+    }
+  }
+  for (const name of [
+    'Smoke (installed build)',
+    'Replay golden (installed build)',
+    'Uninstall (silent) and verify clean',
+  ]) {
+    const b = steps.find((x) => x.includes(`name: ${name}`));
+    assert.ok(b, name);
+    assert.match(b, /\$\{\{ steps\.install\.outputs\.(exe|dir) \}\}/, `${name} 要取装包步骤的输出`);
+    assert.doesNotMatch(b.slice(b.indexOf('run: |')), /\$\{\{/, `${name} 的脚本里不直接内插表达式`);
+  }
+});
