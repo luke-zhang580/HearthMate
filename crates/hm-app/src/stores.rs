@@ -144,12 +144,13 @@ use hm_data::cloud::service::{CloudStatsOptions, CloudStatsService};
 use hm_data::cloud::slices::CloudSlice;
 use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
-    classify_match_write_failure, enqueue_pending_sidecar_enrichment, partition_sidecar_enrichment,
-    pending_match_key, rank_for_format, should_enqueue_sidecar_enrichment, sidecar_enrich_kind,
-    stamp_sidecar_enrichment, FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome,
-    PendingContext, PendingMatchSpill, PendingMatchWrite, PendingSidecarEnrichment,
-    SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS, MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE,
-    SIDECAR_ENRICH_MAX_AGE_MS, SIDECAR_ENRICH_PENDING_CAP,
+    classify_match_write_failure, counts_toward_attempts, enqueue_pending_sidecar_enrichment,
+    partition_sidecar_enrichment, pending_match_key, rank_for_format, revive_parked_matches,
+    should_enqueue_sidecar_enrichment, sidecar_enrich_kind, stamp_sidecar_enrichment,
+    FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill,
+    PendingMatchWrite, PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
+    MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
+    SIDECAR_ENRICH_PENDING_CAP,
 };
 use hm_data::matches::record::{match_record_key, sanitize_match_record};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
@@ -1843,15 +1844,26 @@ impl Stores {
     /// 上次退出时 spill 的战绩重投（TS `replayPendingMatchSpill`，T-02）。
     ///
     /// 必须在 [`Stores::on_match`] 的接线完成之后调用一次。
+    ///
+    /// IR-C-01：`failed` 里因写盘故障停下的条目（exhausted / overflow）也在这里重新入队一次、
+    /// 尝试次数从 0 数——旧实现只重投 `pending`，腾出空间、重启之后这些局仍永久不进战绩。
     pub fn replay_pending_matches(&self) -> usize {
         let read = lock_or_recover(&self.spill).read();
+        let mut batch = read.pending;
+        let mut failed = read.failed;
+        let room = MAX_PENDING_MATCH_WRITES.saturating_sub(batch.len());
+        let revived = revive_parked_matches(&mut failed, room);
+        if !revived.is_empty() {
+            tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
+        }
+        batch.extend(revived);
         {
             let mut queue = lock_or_recover(&self.queue);
-            queue.failed = read.failed.clone();
+            queue.failed = failed;
             queue.spill_error = read.error.clone();
         }
         let mut delivered = 0;
-        for item in read.pending {
+        for item in batch {
             let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
             if landed.appended {
                 delivered += 1;
@@ -1903,7 +1915,13 @@ impl Stores {
                 let (outcome, reason) =
                     classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
                 tracing::warn!("[matches] 落库失败（{outcome:?}）：{err}");
-                self.enqueue_failure(record, catchup, attempts, outcome, reason);
+                // IR-G-09：清空还原未完成的拒写不计次
+                let next_attempts = if counts_toward_attempts(&err) {
+                    attempts.saturating_add(1)
+                } else {
+                    attempts
+                };
+                self.enqueue_failure(record, catchup, next_attempts, outcome, reason);
                 self.persist_queue();
                 return MatchLanded {
                     appended: false,
@@ -1922,6 +1940,8 @@ impl Stores {
         // 3. 版本号：竞技场 W/L 来自全历史战绩，同模式的后续比赛也要让页面重新取数
         self.bump_matches_revision();
         self.bump_arena_revision();
+        // 4. 写路径已恢复：暂停重试的条目重新入队，下一拍重投（IR-C-01）
+        self.revive_parked_matches();
         MatchLanded {
             appended,
             queued: false,
@@ -1929,11 +1949,40 @@ impl Stores {
         }
     }
 
+    /// 落库成功后把 `failed` 里因写盘故障停下的条目（exhausted / overflow）取回重试队列（IR-C-01）。
+    ///
+    /// 不在这里直接投：调用方可能正在 [`Stores::retry_pending_matches`] 的批次里，
+    /// 由 flush 循环下一拍（约 30 s）的重投接手。
+    fn revive_parked_matches(&self) {
+        let revived = {
+            let mut queue = lock_or_recover(&self.queue);
+            let room = MAX_PENDING_MATCH_WRITES.saturating_sub(queue.pending.len());
+            let revived = revive_parked_matches(&mut queue.failed, room);
+            let count = revived.len();
+            for item in revived {
+                let key = pending_match_key(&item.record);
+                if !queue
+                    .pending
+                    .iter()
+                    .any(|p| pending_match_key(&p.record) == key)
+                {
+                    queue.pending.push(item);
+                }
+            }
+            count
+        };
+        if revived > 0 {
+            tracing::info!("[matches] 写盘已恢复，重新入队暂停重试的战绩 {revived} 条");
+            self.persist_queue();
+        }
+    }
+
+    /// `next_attempts`：记下的累计尝试次数（调用方已按 [`counts_toward_attempts`] 决定加不加一）。
     fn enqueue_failure(
         &self,
         record: &hm_core::types::MatchRecord,
         catchup: bool,
-        attempts: u32,
+        next_attempts: u32,
         outcome: MatchDeliverOutcome,
         reason: Option<FailedMatchReason>,
     ) {
@@ -1953,13 +2002,13 @@ impl Stores {
             .iter_mut()
             .find(|p| pending_match_key(&p.record) == key)
         {
-            existing.attempts = attempts + 1;
+            existing.attempts = next_attempts;
             return;
         }
         queue.pending.push(PendingMatchWrite {
             record: record.clone(),
             context: PendingContext { catchup },
-            attempts: attempts + 1,
+            attempts: next_attempts,
         });
         // 队列超长：最旧的一条转入 failed（overflow）
         while queue.pending.len() > MAX_PENDING_MATCH_WRITES {
@@ -1982,15 +2031,23 @@ impl Stores {
     }
 
     /// `HsVM.pendingMatchWrites`（TS `pendingMatchWritesVM`）；队列全空时缺省。
+    ///
+    /// IR-C-01：`failed` 里暂停重试的（exhausted / overflow，启动或写盘恢复后会重投）计入 `retrying`，
+    /// `failed` 只数真正永久失败的 `invalid`——状态页文案是「N 条永久失败」。
     #[must_use]
     pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
         let queue = lock_or_recover(&self.queue);
         if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
             return None;
         }
+        let parked = queue
+            .failed
+            .iter()
+            .filter(|f| f.reason.is_retryable())
+            .count();
         Some(hm_core::types::PendingMatchWritesVM {
-            retrying: i64::try_from(queue.pending.len()).unwrap_or(i64::MAX),
-            failed: i64::try_from(queue.failed.len()).unwrap_or(i64::MAX),
+            retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
+            failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
             spill_error: queue.spill_error.clone(),
         })
     }
