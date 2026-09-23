@@ -2060,6 +2060,34 @@ pub enum StoreIssueKind {
     PersistFailed,
 }
 
+/// `HsVM.restoreNotice.kind`：本次启动「从备份恢复」换入的结论（B4-08）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum RestoreNoticeKind {
+    /// 已换入。
+    #[default]
+    Applied,
+    /// 失败、已撤销，下次启动再试。
+    Deferred,
+    /// 失败且不再重试。
+    Failed,
+    /// 标记无效，已丢弃（数据未动）。
+    Discarded,
+}
+
+contract! {
+    /// 本次启动「从备份恢复」的换入结论（B4-08）：渲染层按 `ts` 只 toast 一次。
+    pub struct RestoreNoticeVM {
+        pub kind: RestoreNoticeKind,
+        pub files: i64,
+        pub attempts: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+        pub ts: i64,
+    }
+}
+
 contract! {
     /// 本地存档问题（D-02 / D-09 / D-01）：损坏已备份、读失败、归档失败、落盘失败。
     pub struct StoreIssue {
@@ -2336,6 +2364,9 @@ contract! {
         /// 战绩 / 卡组库 / 品质档案的存档问题。i18n: status.storeIssue.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub store_issues: Option<Vec<StoreIssue>>,
+        /// 本次启动「从备份恢复」的换入结论（B4-08）。i18n: status.restoreNotice.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub restore_notice: Option<RestoreNoticeVM>,
         /// OBS WebSocket 是否已连接（Identified）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub obs_connected: Option<bool>,

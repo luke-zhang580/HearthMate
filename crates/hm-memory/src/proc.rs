@@ -344,6 +344,7 @@ mod imp {
         for pid in pids {
             let Some(mem) = ProcMem::open(pid) else {
                 // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话（F2-10）
+                // SAFETY: GetLastError 无参数、只读本线程的错误码；紧跟在失败的 OpenProcess 之后调用。
                 if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
                     denied.get_or_insert(pid);
                 }
@@ -381,6 +382,7 @@ mod imp {
     /// 进程创建时刻（epoch ms）。只要 `PROCESS_QUERY_LIMITED_INFORMATION`：炉石 / 战网以管理员
     /// 运行时 VM_READ 会被拒，这一档普通权限仍打得开（F2-01 判「需要重启炉石」用）。
     pub fn process_created_ms(pid: u32) -> Option<i64> {
+        // SAFETY: OpenProcess 只接收按值传入的访问掩码 / 继承标志 / pid，不涉及调用方内存；失败返回空句柄，下面判空。
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
             return None;
@@ -392,8 +394,11 @@ mod imp {
         let mut exit = creation;
         let mut kernel = creation;
         let mut user = creation;
+        // SAFETY: handle 是上面判过非空的有效进程句柄；四个出参都是本栈帧上已初始化的 FILETIME，
+        // 在调用期间独占可写。
         let ok =
             unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        // SAFETY: handle 由本函数的 OpenProcess 取得、只关闭这一次，关闭后不再使用。
         unsafe { CloseHandle(handle) };
         if ok == 0 {
             return None;
