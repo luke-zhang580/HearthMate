@@ -2135,8 +2135,9 @@ async fn hs_process_check_tick(handle: &AppHandle) {
         });
     }
     should_broadcast |= refresh_hs_logs_silent(&ctx);
-    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
-    refresh_hs_install_dir(handle);
+    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
+    // （IR-D-07：炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
+    should_broadcast |= refresh_hs_install_dir(handle);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
     crate::windows::refit_on_display_change(handle);
     if should_broadcast {
@@ -2232,19 +2233,26 @@ fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
 }
 
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
-pub(crate) fn refresh_hs_install_dir(app: &AppHandle) {
+///
+/// 返回安装目录或 F2-05 拒绝原因是否变了（IR-D-07）：变了调用方要广播。
+pub(crate) fn refresh_hs_install_dir(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
+        return false;
     };
+    refresh_hs_install_dir_in(&ctx)
+}
+
+/// [`refresh_hs_install_dir`] 的本体：只要上下文（单测直接驱动）。
+pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
     let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
     let now = crate::logging::now_ms();
     // 缓存住在上下文里（AR-15，原函数内 static）
     let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
-        return;
+        return false;
     };
     if cache.fresh_for_pid(&custom, now, pid) {
-        return;
+        return false;
     }
     cache.probed_pid = pid;
     let exists = |p: &str| std::path::Path::new(p).exists();
@@ -2263,9 +2271,11 @@ pub(crate) fn refresh_hs_install_dir(app: &AppHandle) {
     );
     cache.record(&custom, dir.clone(), now);
     ctx.with(|c| {
+        let changed = c.hs_install_dir != dir || c.onboard.hs_path_reject != reject;
         c.hs_install_dir = dir;
         c.onboard.hs_path_reject = reject;
-    });
+        changed
+    })
 }
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
@@ -2850,6 +2860,43 @@ mod tests {
         assert!(c.log_config_error.is_some());
         assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
         assert!(!c.log_config_changed);
+    }
+
+    /// IR-D-07：重算安装目录报「目录或 F2-05 拒绝原因变了」——进程探测一拍与 set-setting 的
+    /// 重算副作用据此广播；缓存新鲜时不重算、不报变化。
+    #[test]
+    fn refresh_hs_install_dir_reports_reject_changes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let set_path = |v: &str| {
+            let mut patch = serde_json::Map::new();
+            patch.insert("hsPath".to_string(), serde_json::json!(v));
+            ctx.write_settings(&patch).expect("写盘");
+        };
+        // 自动探测：本机（非 Windows）候选都不存在 → 目录空、无拒绝原因，与初值相同
+        assert!(
+            !super::refresh_hs_install_dir_in(&ctx),
+            "结论与初值相同：不报变化"
+        );
+        set_path(r"C:\no-such-dir");
+        assert!(
+            super::refresh_hs_install_dir_in(&ctx),
+            "手填不存在的目录：拒绝原因出现"
+        );
+        assert_eq!(
+            ctx.with(|c| c.onboard.hs_path_reject),
+            Some(crate::hs_path::HsPathReject::Missing)
+        );
+        assert!(
+            !super::refresh_hs_install_dir_in(&ctx),
+            "缓存新鲜：不重算、不报变化"
+        );
+        set_path("");
+        assert!(
+            super::refresh_hs_install_dir_in(&ctx),
+            "改回自动探测：拒绝原因消失"
+        );
+        assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
     }
 
     #[test]

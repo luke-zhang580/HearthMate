@@ -277,6 +277,8 @@ pub enum SideEffect {
     SyncCloudStats,
     SyncMetaDemoMode,
     SyncMemoryReader,
+    /// 手填安装目录（`hsPath`）：当场重算安装目录与 F2-05 拒绝原因，变了就推帧（IR-D-07）
+    RefreshHsInstallDir,
     /// 打开主播模式必须立刻推脱敏快照，不能走 80 ms 合并
     StreamerFlush,
     Broadcast,
@@ -303,6 +305,7 @@ impl SideEffect {
             SideEffect::SyncCloudStats => "syncCloudStats",
             SideEffect::SyncMetaDemoMode => "syncMetaDemoMode",
             SideEffect::SyncMemoryReader => "syncMemoryReader",
+            SideEffect::RefreshHsInstallDir => "refreshHsInstallDir",
             SideEffect::StreamerFlush => "streamerFlush",
             SideEffect::Broadcast => "broadcast",
         }
@@ -373,6 +376,11 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
     }
     if has("memoryReaderEnabled") {
         steps.push(SideEffect::SyncMemoryReader);
+    }
+    // IR-D-07：必须排在推帧之前——否则这一帧里还是旧目录 / 旧拒绝原因，而重算要等下一拍
+    // 进程探测（炉石没开时那一拍之后也没有别的循环推帧）
+    if has("hsPath") {
+        steps.push(SideEffect::RefreshHsInstallDir);
     }
     if patch.get("streamerMode") == Some(&Value::Bool(true)) {
         steps.push(SideEffect::StreamerFlush);
@@ -485,6 +493,14 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
         }
         SideEffect::SyncMemoryReader => {
             crate::memory::sync_memory_reader(app);
+            Ok(())
+        }
+        SideEffect::RefreshHsInstallDir => {
+            // 设置已落盘：缓存按 `hsPath` 失效，这里当场重算；随后的 Broadcast / StreamerFlush
+            // 推的那一帧就带上新目录与拒绝原因
+            if crate::app::refresh_hs_install_dir(app) {
+                crate::app::broadcast(app);
+            }
             Ok(())
         }
         SideEffect::StreamerFlush => {
