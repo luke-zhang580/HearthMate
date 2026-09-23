@@ -336,7 +336,7 @@
   "settings.language": "界面语言",
   "settings.overlayEnabled": "启用游戏内悬浮层",
   "settings.extraWindows": "独立面板窗口（双屏推荐）",
-  "settings.extraWindowsHint": "开启后将我方/对手面板拆到两个独立窗口，适合副屏使用；此时原全屏悬浮层会隐藏。",
+  "settings.extraWindowsHint": "开启后按对局模式把面板拆到独立窗口（构筑：我方卡组 / 对手；战棋；竞技场选秀），适合副屏；游戏画面上仍保留留牌 / 选秀评分、对手手牌标记与奥秘提示。",
   "settings.overlayScale": "悬浮层缩放",
   "settings.overlayOpacity": "悬浮层不透明度",
   "settings.clickThrough": "锁定悬浮层（鼠标穿透，按住 Alt 临时交互）",

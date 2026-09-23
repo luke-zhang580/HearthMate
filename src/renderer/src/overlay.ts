@@ -54,13 +54,11 @@ import {
 } from './shared/synergy.js';
 import {
   initOverlayConstructed,
-  invalidateOverlayFps,
   renderArenaDraftPanel,
   renderMulliganStage,
   renderDeckPanel,
   renderOppPanel,
   renderOppHandMarkers,
-  hideOppHandMarkers,
 } from './overlayConstructed.js';
 import {
   initOverlayFrame,
@@ -414,40 +412,24 @@ function renderCalibZones(): void {
 }
 
 /**
- * 双屏主播模式的早退分支：extraWindows + streamerMode 时主进程保持全屏悬浮层可见，
- * 但它只承载主播遮罩贴片——deck/opp/bg 与两个舞台全部隐藏（遮罩拖拽仍可用）。
- * 独立面板窗（soloPanel）不受影响。deck/opp/bg 只加 hidden 不清 DOM，指纹保留；
- * 竞技场 / 留牌舞台被清空 DOM，指纹随之作废（O-01），退出主播模式后按内容补渲染。
- *
- * @returns 是否吃下了这一帧（true 时调用方直接返回）
+ * 独立面板窗开着（extraWindows）时的全屏层（IR-F-03）：卡组 / 对手 / 战棋 / 竞技场列表面板都在
+ * 副屏独立窗里，全屏层不再各画一份，只收起不清 DOM（指纹保留，关掉独立窗后按内容补渲染）；
+ * 留牌 / 三选一舞台、对手手牌标记、奥秘浮窗、主播遮罩这些贴在游戏画面上的部件照常画——
+ * 主播与非主播同一口径（旧实现非主播两处各一份，主播反而把舞台与标记一起清掉）。
+ * 独立面板窗（soloPanel）自己不走这条。
  */
-function renderStreamerOnlyFrame(s: AppSettings): boolean {
-  if (soloPanel || !s.extraWindows || !s.streamerMode) return false;
+function panelsDetached(s: AppSettings): boolean {
+  return !soloPanel && !!s.extraWindows;
+}
+
+/** 上一帧是否处于「面板在独立窗」口径：翻转那一帧收起可能锚在面板行上的卡牌大图 */
+let lastPanelsDetached = false;
+
+function hideDetachedPanels(): void {
   deckPanel.classList.add('hidden');
   oppPanel.classList.add('hidden');
   if (bgPanel) bgPanel.classList.add('hidden');
   if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
-  if (arenaDraftStage) {
-    arenaDraftStage.classList.add('hidden');
-    arenaDraftStage.setAttribute('aria-hidden', 'true');
-    const opts = document.getElementById('arena-draft-options');
-    if (opts?.childElementCount) opts.innerHTML = '';
-  }
-  if (mulliganStage) {
-    mulliganStage.classList.add('hidden');
-    mulliganStage.setAttribute('aria-hidden', 'true');
-    const opts = document.getElementById('mulligan-options');
-    if (opts?.childElementCount) opts.innerHTML = '';
-  }
-  // DOM 已清空的面板必须同步清真指纹（此前写进从未被读的 lastContentFp）
-  invalidateOverlayFps(['arena', 'mulligan']);
-  // 主播模式全屏层只承载遮罩：贴屏浮窗与对手手牌标记层跟 deck/opp 一样收起
-  //（hideOppHandMarkers 自己清 hand 指纹与几何键，不必再进 invalidateOverlayFps）
-  hideOppHandMarkers();
-  renderOverlayBoard(false);
-  if (cardPopCtl.activeCardId()) hideCardPop();
-  renderStreamerMasks();
-  return true;
 }
 
 /**
@@ -548,15 +530,22 @@ function renderOverlayFrame(): void {
   const normal = state.settings.uiMode !== 'expert';
   applyFrameChrome(s);
 
-  if (renderStreamerOnlyFrame(s)) return;
+  // IR-F-03：面板在独立窗里时全屏层只画贴屏部件（舞台 / 手牌标记 / 奥秘浮窗 / 主播遮罩）
+  const detached = panelsDetached(s);
+  if (detached !== lastPanelsDetached) {
+    lastPanelsDetached = detached;
+    if (cardPopCtl.activeCardId()) hideCardPop();
+  }
 
   const { deckExplicitH, oppExplicitH } = layoutPanels(s);
 
   const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
   const { dirty: mullDirty } = renderMulliganStage();
-  const deckDirty = drafting ? false : renderDeckPanel();
-  const oppDirty = drafting ? false : renderOppPanel();
-  const bgDirty = drafting ? false : renderBgPanel();
+  const skipPanels = drafting || detached;
+  const deckDirty = skipPanels ? false : renderDeckPanel();
+  const oppDirty = skipPanels ? false : renderOppPanel();
+  const bgDirty = skipPanels ? false : renderBgPanel();
+  if (detached) hideDetachedPanels();
   // 贴屏浮窗只属于全屏战场视图：独立面板窗（?panel=）与选秀期都不出。
   // soloPanel / overlayEnabled / inGame 三项与手牌弧形条同口径——少了 inGame，
   // 对局结束回到炉石主界面时它会继续糊在屏幕中央。showSecrets 关掉时也必须真的不出。

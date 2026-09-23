@@ -336,7 +336,7 @@
   "settings.language": "Language",
   "settings.overlayEnabled": "Enable in-game overlay",
   "settings.extraWindows": "Detached panel windows (for 2nd monitor)",
-  "settings.extraWindowsHint": "Opens my deck and opponent as separate windows for a second monitor; the fullscreen overlay is hidden while enabled.",
+  "settings.extraWindowsHint": "Opens the panels as separate windows for a second monitor, one set per mode (constructed: my deck + opponent; Battlegrounds; arena draft). Mulligan / draft scores, opponent hand markers and secret hints stay on the game screen.",
   "settings.overlayScale": "Overlay scale",
   "settings.overlayOpacity": "Overlay opacity",
   "settings.clickThrough": "Lock overlay (click-through; hold Alt to interact)",
