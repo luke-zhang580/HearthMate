@@ -36,6 +36,7 @@ use crate::cards::snapshot::{
     self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
 };
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpRequest};
+use crate::net::sources::DataSourceBases;
 use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
@@ -394,6 +395,8 @@ pub struct CardsDb {
     cache_ttl_ms: i64,
     download_max_attempts: u32,
     download_retry_base_delay: Duration,
+    /// 卡表 / build 目录的基址（F1-08 / WP-4F：`cloud-endpoints.json` 的 `cardsApiBase` 镜像）。
+    sources: DataSourceBases,
 
     related: RelatedData,
     /// 衍生卡 dbfId → 所有会产生它的母卡 dbfId（由 children 推导）。
@@ -434,6 +437,8 @@ pub struct CardsDbOptions {
     pub download_retry_base_delay: Duration,
     /// 随包卡库快照所在目录（打包后为 `<appPath>/data`）。
     pub bundled_dir: Option<PathBuf>,
+    /// 数据源基址（F1-08 / WP-4F）：卡表与 build 目录走 `sources.cards_api`，缺省即 HearthstoneJSON。
+    pub sources: DataSourceBases,
 }
 
 impl Default for CardsDbOptions {
@@ -444,6 +449,7 @@ impl Default for CardsDbOptions {
             download_max_attempts: 3,
             download_retry_base_delay: Duration::from_millis(500),
             bundled_dir: None,
+            sources: DataSourceBases::default(),
         }
     }
 }
@@ -471,6 +477,7 @@ impl CardsDb {
             cache_ttl_ms: opts.cache_ttl_ms.max(0),
             download_max_attempts: opts.download_max_attempts,
             download_retry_base_delay: opts.download_retry_base_delay,
+            sources: opts.sources,
             related: RelatedData::default(),
             related_reverse: IndexMap::new(),
             firestone_related: IndexMap::new(),
@@ -517,6 +524,7 @@ impl CardsDb {
             cache_ttl_ms: self.cache_ttl_ms,
             download_max_attempts: self.download_max_attempts,
             download_retry_base_delay: self.download_retry_base_delay,
+            sources: self.sources.clone(),
             related: self.related.clone(),
             related_reverse: self.related_reverse.clone(),
             firestone_related: self.firestone_related.clone(),
@@ -647,6 +655,7 @@ impl CardsDb {
             cache_ttl_ms: self.cache_ttl_ms,
             download_max_attempts: self.download_max_attempts,
             download_retry_base_delay: self.download_retry_base_delay,
+            sources: self.sources.clone(),
         }
     }
 
@@ -1705,6 +1714,7 @@ struct CardsLoadPlan {
     cache_ttl_ms: i64,
     download_max_attempts: u32,
     download_retry_base_delay: Duration,
+    sources: DataSourceBases,
 }
 
 /// 锁外读到的本地数据（v6 缓存 → v5 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
@@ -1782,7 +1792,7 @@ impl CardsLoadPlan {
     /// 线上当前 build 号：8 KB 的目录索引，一次尝试 + 短超时（**无锁**）。
     fn fetch_latest_build(&self, http: &dyn HttpClient) -> Option<i64> {
         let req = HttpRequest::new(
-            snapshot::HSJSON_LATEST_INDEX_URL,
+            self.sources.hsjson_latest_index_url(),
             LATEST_INDEX_MAX_BYTES,
             self.fetch_timeout.min(Duration::from_millis(8_000)),
         );
@@ -1797,7 +1807,7 @@ impl CardsLoadPlan {
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Vec<CardDataWire>, String> {
         let req = HttpRequest::new(
-            snapshot::hsjson_cards_url(&self.locale),
+            self.sources.hsjson_cards_url(&self.locale),
             CARDS_JSON_MAX_BYTES,
             self.fetch_timeout,
         )
@@ -2856,6 +2866,41 @@ mod tests {
             downloads,
             "build 未变不该重新下载"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F1-08 / WP-4F：`cardsApiBase` 配了镜像，build 探测与卡表下载都走镜像，缺省地址一次都不碰；
+    /// 只读快照（`snapshot_copy`）带着同一份基址。
+    #[test]
+    fn load_downloads_from_the_configured_mirror() {
+        let dir = tmp_dir("mirror");
+        let mirror = DataSourceBases {
+            cards_api: "https://hsjson.mirror.cn/v1".to_string(),
+            ..DataSourceBases::default()
+        };
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            "https://hsjson.mirror.cn/v1/latest/",
+            b"<a href=\"/v1/251952/\">".to_vec(),
+        );
+        stub.route_json(
+            "https://hsjson.mirror.cn/v1/latest/zhCN/cards.json",
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }]),
+        );
+        let mut db = CardsDb::new(
+            &dir,
+            CardsDbOptions {
+                sources: mirror.clone(),
+                ..CardsDbOptions::default()
+            },
+        );
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(db.build, Some(251_952));
+        assert_eq!(db.count(), 1);
+        assert_eq!(stub.call_count(snapshot::HSJSON_LATEST_INDEX_URL), 0);
+        assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
+        assert_eq!(db.snapshot_copy().sources, mirror);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
