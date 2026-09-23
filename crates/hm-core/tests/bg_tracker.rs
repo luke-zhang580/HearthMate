@@ -137,11 +137,9 @@ fn memory_races_filter_pool_through_tracker() {
     murloc.races = Some(vec!["MURLOC".into()]);
     let mut mech = minion("BG_K");
     mech.races = Some(vec!["MECHANICAL".into()]);
-    let db = BgDb {
-        by_id: [murloc, mech, minion("BG_N")]
-            .into_iter()
-            .map(|c| (c.id.clone(), c))
-            .collect(),
+    let db = MapCardsDb {
+        bg_pool: BgPoolRule::BgPoolFlag,
+        ..MapCardsDb::from_cards([murloc, mech, minion("BG_N")])
     };
     let mut t = Tracker::new(Box::new(db))
         .with_bg(Box::new(hm_core::bg::BgOps::new()))

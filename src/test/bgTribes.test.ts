@@ -64,7 +64,10 @@ test('B-17：Rust BG_TAG_RACE_INT 与 @firestone-hs/reference-data Race 逐值�
 });
 
 test('CR-16 / B3-17：ABERRATION（畸变）进白名单；reference-data 3.0.211 起 TAG_RACE 整型 126，已补进 Rust 映射', () => {
-  assert.ok(/\(126,\s*"ABERRATION"\)/.test(rustConst('BG_TAG_RACE_INT')), 'Rust BG_TAG_RACE_INT 应含 126 → ABERRATION');
+  assert.ok(
+    /\(126,\s*"ABERRATION"\)/.test(rustConst('BG_TAG_RACE_INT')),
+    'Rust BG_TAG_RACE_INT 应含 126 → ABERRATION',
+  );
   assert.ok(BG_TRIBE_RACES.includes('ABERRATION'));
   assert.deepEqual(tribesForDisplay(['ABERRATION', 'MECH'], []), {
     races: ['ABERRATION', 'MECH'],
