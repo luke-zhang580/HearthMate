@@ -276,14 +276,42 @@ test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌�
   assert.match(drShadeBlock, /--art-w:\s*100%/, '主窗卡组行 .shade 必须按整行宽淡出');
 });
 
-test('状态页结论条文案保持横向，不被按钮挤成竖排', () => {
+test('状态页结论条文案保持横向，不被按钮挤成竖排；超长时收缩省略而不是溢出卡片（IR-H-02）', () => {
   const css = read('src/renderer/styles/components-main.css');
   const at = css.indexOf('.status-hero .lead {');
   assert.ok(at > 0, 'components-main.css 缺 .status-hero .lead');
   const block = css.slice(at, css.indexOf('\n}', at));
   assert.ok(block.length > 20, '.status-hero .lead 规则体扫空了，断言不作数');
   assert.match(block, /white-space:\s*nowrap/, '结论文案必须 nowrap，否则中文会按单字竖折');
-  assert.match(block, /flex:\s*1 0 auto/, '结论文案不得 flex:1（basis 0% 会被按钮挤没）');
+  // flex-basis 仍是 auto（不是 0%），短文案的排布不受影响；但 shrink 必须允许收缩，
+  // 否则复述的长错误原因会在按钮折完行之后仍然溢出卡片与窗口右缘（IR-H-02）。
+  assert.doesNotMatch(
+    block,
+    /flex:\s*1\s+1?\s*0%?;/,
+    '结论文案不得 flex:1（basis 0% 会被按钮挤没）',
+  );
+  assert.match(
+    block,
+    /flex:\s*1 1 auto/,
+    'IR-H-02：必须允许收缩（shrink:1），配合下面的 ellipsis 才收得住超长文案',
+  );
+  assert.match(block, /min-width:\s*0/, 'IR-H-02：min-width 必须能降到 0，否则 shrink 无效');
+  assert.match(block, /overflow:\s*hidden/, 'IR-H-02：缺 overflow:hidden，ellipsis 生效不了');
+  assert.match(block, /text-overflow:\s*ellipsis/, 'IR-H-02：缺 text-overflow:ellipsis');
+});
+
+test('IR-H-03：toast 正文允许任意位置折行，不许无空格长串（备份路径）横向溢出压住撤销键', () => {
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('.toast .txt {');
+  assert.ok(at > 0, 'components-main.css 缺 .toast .txt');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 10, '.toast .txt 规则体扫空了，断言不作数');
+  assert.match(block, /min-width:\s*0/, '.toast .txt 必须能收缩到 0，否则下面的折行无效');
+  assert.match(
+    block,
+    /overflow-wrap:\s*anywhere/,
+    'IR-H-03：缺 overflow-wrap:anywhere——备份路径这类无空格长串会横向溢出，压在「撤销」按钮下并越出 toast',
+  );
 });
 
 /* ───────────────────────── IR-H-01：主窗对话框贴左上角 ───────────────────────── */
