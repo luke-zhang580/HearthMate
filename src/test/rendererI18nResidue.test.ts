@@ -166,6 +166,7 @@ const PLURAL_EXEMPT: Readonly<Record<string, string>> = {
   'status.storeIssue.corruptElements': '「{dropped}/{total} entries」是分数读法，名词随分母',
   'stats.activeScope': '{n} 是活跃窗口上限常量（数千）',
   'skin.issue.hueGuard': '「{name} status」不是复数名词（误报）',
+  'arena.packageScored': '「{m} of {n} cards」是分数读法，名词随分母；{n} 是传说组张数（恒 ≥ 2）',
 };
 
 test('D1-10：英文「{计数} 名词s」都有 .one 变体，调用点一律 fmtPlural', () => {

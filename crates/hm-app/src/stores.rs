@@ -6405,7 +6405,7 @@ exports.RELATED_CARDS_DATA = {
         rec["gameType"] = json!("GT_ARENA");
         rec["deckCode"] = json!(legacy_variant(&code_a));
         assert!(s.on_match(&rec, false).appended);
-        let rows = s.build_arena_run_rows(false);
+        let (rows, _redraft) = s.build_arena_run_rows(false);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
         assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
