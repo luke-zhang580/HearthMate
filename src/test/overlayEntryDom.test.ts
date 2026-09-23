@@ -103,18 +103,28 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(ctx.document.getElementById('overlay-fatal'), null, '启动不该落致命横幅');
     });
 
-    await t.test('热键 toggle-lock：写 clickThroughLocked，锁定后窗壳跟着翻', async () => {
-      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
-      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: true }]);
-      h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
-      assert.equal(html.dataset.locked, 'true');
-      // 解锁：写回 false，并把工具条亮出来几秒（手在键盘上，指针可能不在面板上）
-      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
-      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
-      assert.ok(h.el('#deck-panel .panel-tools').classList.contains('show'));
-      h.show(baseState({ deck: deck('AAA') as never }));
-      await flush();
-    });
+    await t.test(
+      '热键 toggle-lock（IR-F-05）：宿主已翻转设置，悬浮层只做反馈、不再写设置',
+      async () => {
+        // 宿主 hotkeys.rs::run_hotkey 先 toggle_click_through_lock 再推 overlay-hotkey：
+        // 悬浮层（开独立面板时还有 4 扇面板窗）若再各写一次，80 ms 广播去抖内会互相抵消
+        const writes = h.bridge.argsOf('setSetting').length;
+        h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+        assert.equal(
+          h.bridge.argsOf('setSetting').length,
+          writes,
+          '锁定热键被执行了两次：宿主一次、悬浮层又一次',
+        );
+        h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
+        assert.equal(html.dataset.locked, 'true');
+        // 解锁：仍不写设置，但把工具条亮出来几秒（手在键盘上，指针可能不在面板上）
+        h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+        assert.equal(h.bridge.argsOf('setSetting').length, writes);
+        assert.ok(h.el('#deck-panel .panel-tools').classList.contains('show'));
+        h.show(baseState({ deck: deck('AAA') as never }));
+        await flush();
+      },
+    );
 
     await t.test('热键 toggle-panel：只收起本局，不写设置；再按恢复；坏载荷忽略', () => {
       const writes = h.bridge.argsOf('setSetting').length;
@@ -127,16 +137,25 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(h.bridge.argsOf('setSetting').length, writes, 'toggle-panel 不该落盘');
     });
 
-    await t.test('热键 next-deck：按卡组库顺序换下一套', async () => {
+    await t.test('热键 next-deck（IR-F-05）：宿主已换下一套，悬浮层不再各自再换一次', async () => {
       h.bridge.reply('deckLibList', () =>
         Promise.resolve([
           { id: '1', name: 'A', code: 'AAA' },
           { id: '2', name: 'B', code: 'BBB' },
+          { id: '3', name: 'C', code: 'CCC' },
         ]),
       );
+      // 宿主 switch_to_next_deck 已导入下一套并广播；悬浮层再 importDeck 一次，state 回包
+      // 晚于广播时读到的已是新卡组 → 再前进一套（开独立面板时最多 5 扇窗各推进一次）
+      const imports = h.bridge.argsOf('importDeck').length;
       h.bridge.emit('onOverlayHotkey', { action: 'next-deck' });
       await flush();
-      assert.deepEqual(h.bridge.argsOf('importDeck').at(-1), ['BBB']);
+      await sleep(20);
+      assert.equal(
+        h.bridge.argsOf('importDeck').length,
+        imports,
+        '下一套热键被执行了两次：宿主换过一套，悬浮层又换一套',
+      );
     });
 
     const HAND = ZH['overlay.hand']!;
