@@ -213,7 +213,29 @@ macro_rules! re {
 
 // JS 的 `\d` / `\w` 是 ASCII 类，Rust `regex` 默认按 Unicode 解释，故逐条改写成显式类；
 // `\b` 用 `(?-u:\b)` 钉回 ASCII 语义。
-re!(RE_POWER, r"^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$");
+/// `DebugPrintPower` 行的结构正则：只作 [`power_payload`] 的等价性对拍口径（测试）。
+#[cfg(test)]
+static RE_POWER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$").expect("regex RE_POWER")
+});
+
+/// `GameState.DebugPrintPower() - <payload>` 的 payload（B1-05：`strip_prefix` 手写，
+/// 逐位等价于 `^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$`）：前缀后至少一个空白（整段吃掉）、
+/// 一个 `-`、至多再吃一个空白，其余原样是 payload。`rest` 已由 `split_log_line` 保证不含 `\n`，
+/// 正则里 `.` 的排除集与此无关。失配（前缀后没有空白 / 没有 `-`）返回 `None`。
+fn power_payload(rest: &str) -> Option<&str> {
+    let after = rest.strip_prefix("GameState.DebugPrintPower()")?;
+    let trimmed = after.trim_start_matches(char::is_whitespace);
+    if trimmed.len() == after.len() {
+        return None;
+    }
+    let body = trimmed.strip_prefix('-')?;
+    let mut chars = body.chars();
+    Some(match chars.next() {
+        Some(c) if c.is_whitespace() => chars.as_str(),
+        _ => body,
+    })
+}
 re!(RE_GAME_INFO, r"^GameState\.DebugPrintGame\(\)\s+-\s+(.*)$");
 re!(
     RE_CHOICES_HEAD,
@@ -640,6 +662,14 @@ impl PowerLogParser {
         let Some((log_time, rest)) = super::time::split_log_line(raw) else {
             return;
         };
+        // 快速路径（B1-05）：PowerTaskList 行约占一半，只解析 GameState 一路（TS 同）。
+        // 它唯一的作用是「换了通道」——待定的 CREATE_GAME 块由此收口（L2），其余直接丢弃
+        if rest.starts_with("PowerTaskList.") {
+            if self.pending_create_game.is_some() {
+                self.settle_pending_create_game();
+            }
+            return;
+        }
 
         // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信。
         // token 按 HearthSim hslog（B1-02）：`Begin Spectating 1st/2nd player` /
@@ -657,8 +687,7 @@ impl PowerLogParser {
 
         // 热路径：先粗筛再上正则，避免每行都跑两条完整匹配
         if rest.starts_with("GameState.DebugPrintPower()") {
-            if let Some(caps) = RE_POWER.captures(rest) {
-                let payload = caps.get(1).map_or("", |m| m.as_str());
+            if let Some(payload) = power_payload(rest) {
                 self.handle_power(payload, Some(log_time));
             } else {
                 self.note_malformed("unrecognized DebugPrintPower line", rest);
@@ -3064,6 +3093,69 @@ mod tests {
             parser.handle_line_into(l, &mut out);
         }
         out
+    }
+
+    /// B1-05：`power_payload` 与原结构正则逐条等价（前缀后空白的有无 / 多少、`-` 后空白的种类）。
+    #[test]
+    fn power_payload_matches_the_regex_oracle() {
+        let heads = [
+            "GameState.DebugPrintPower()",
+            "GameState.DebugPrintPower(",
+            "GameState.DebugPrintPowerX()",
+        ];
+        let gaps = ["", " ", "   ", "\t", "\u{3000}", " \u{a0}"];
+        let dashes = ["-", "", "--", "–"];
+        let after = [
+            "",
+            " ",
+            "  ",
+            "\t",
+            "\u{3000}",
+            " CREATE_GAME",
+            "     tag=ZONE value=PLAY",
+            "CREATE_GAME",
+            " \u{85}x",
+            "中文",
+        ];
+        for h in heads {
+            for g in gaps {
+                for d in dashes {
+                    for a in after {
+                        let rest = format!("{h}{g}{d}{a}");
+                        let oracle = super::RE_POWER
+                            .captures(&rest)
+                            .map(|c| c.get(1).map_or("", |m| m.as_str()));
+                        assert_eq!(super::power_payload(&rest), oracle, "{rest:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// B1-05 快速路径不改语义：PowerTaskList 行仍要给待定的 `CREATE_GAME` 收口（L2 的「换了通道」），
+    /// 快速返回时漏掉这一步，gameStart 就会推迟到批尾甚至丢失。
+    #[test]
+    fn power_task_list_line_still_settles_a_pending_create_game() {
+        let mut p = PowerLogParser::new();
+        let head = feed(
+            &mut p,
+            &["D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME"],
+        );
+        assert!(head.is_empty(), "CREATE_GAME 先缓存、等头部定夺");
+        let settled = feed(
+            &mut p,
+            &["D 10:00:00.0000000 PowerTaskList.DebugPrintPower() - CREATE_GAME"],
+        );
+        assert!(
+            matches!(settled.first(), Some(PowerEvent::GameStart { .. })),
+            "换到 PowerTaskList 通道即定夺：{settled:?}"
+        );
+        // PowerTaskList 行本身不产生任何事件
+        let echo = feed(
+            &mut p,
+            &["D 10:00:00.0000000 PowerTaskList.DebugPrintPower() -     GameEntity EntityID=1"],
+        );
+        assert!(echo.is_empty());
     }
 
     #[test]

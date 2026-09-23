@@ -131,9 +131,22 @@ pub struct BgPoolCache {
     races_key: String,
     duo: bool,
     vm: BgPoolVM,
+    /// 这份 VM 的身份（进程内唯一，每次重建取新号；C1-08）
+    id: u64,
 }
 
+/// [`BgPoolCache::id`] 的发号器：进程内单调、从 1 起，跨局 / 跨实例不重号。
+static NEXT_POOL_VM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl BgPoolCache {
+    /// 这份随从池 VM 的身份（C1-08）：命中缓存时不变，重建即换新号。
+    ///
+    /// 宿主拿它当 `bgPool` 分片的版本号——池没变就不必为了取指纹把 20–25 KB 的池再序列化一遍。
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     fn hits(&self, by_tier: &BgMinionPool, seen_rev: u64, races_key: &str, duo: bool) -> bool {
         Arc::ptr_eq(&self.by_tier, by_tier)
             && self.seen_rev == seen_rev
@@ -201,6 +214,7 @@ pub fn build_bg_pool_vm(
         races_key,
         duo: is_duo,
         vm: vm.clone(),
+        id: NEXT_POOL_VM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     });
     vm
 }
@@ -248,6 +262,33 @@ mod tests {
         assert_eq!(bg_pool_copies_for_tier(Some(0)), None);
         assert_eq!(bg_pool_copies_for_tier(None), Some(BG_POOL_DEFAULT_COPIES));
         assert_eq!(BG_POOL_COPIES_BY_TIER.len() as i64, BG_POOL_MAX_TIER);
+    }
+
+    /// C1-08：缓存命中时身份不变（宿主据此复用 `bgPool` 分片、不再序列化取指纹），
+    /// 任一命中条件变了即重建换新号。
+    #[test]
+    fn pool_vm_identity_is_stable_on_cache_hits_and_renewed_on_rebuild() {
+        let session = BgSession::default();
+        let by_tier = BgMinionPool::default();
+        let mut cache: Option<BgPoolCache> = None;
+        build_bg_pool_vm(&session, &by_tier, 0, false, &mut cache);
+        let first = cache.as_ref().map(BgPoolCache::id).expect("建过即有身份");
+        build_bg_pool_vm(&session, &by_tier, 0, false, &mut cache);
+        assert_eq!(cache.as_ref().map(BgPoolCache::id), Some(first), "命中缓存");
+        build_bg_pool_vm(&session, &by_tier, 1, false, &mut cache);
+        let second = cache.as_ref().map(BgPoolCache::id).expect("重建");
+        assert_ne!(second, first, "占用修订号变了：重建换新号");
+        build_bg_pool_vm(&session, &by_tier, 1, true, &mut cache);
+        assert_ne!(
+            cache.as_ref().map(BgPoolCache::id),
+            Some(second),
+            "Duo 口径变了"
+        );
+        // 卡库换了一份池（身份按 Arc 判）：同样重建
+        let other = BgMinionPool::default();
+        let before = cache.as_ref().map(BgPoolCache::id);
+        build_bg_pool_vm(&session, &other, 1, true, &mut cache);
+        assert_ne!(cache.as_ref().map(BgPoolCache::id), before);
     }
 
     #[test]

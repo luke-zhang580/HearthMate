@@ -159,9 +159,14 @@ fn recheck_log_config_blocking(
     let smoke = ctx.smoke();
     let known = ctx.with(|c| c.onboard.hs_launch);
     let (pid, created_ms) = crate::app::probe_hs_launch(known);
-    let (changed, error) = ctx.with(|c| {
+    ctx.with(|c| {
         crate::app::note_hs_launch(c, pid, created_ms);
-        crate::log_config::ensure_hs_log_config(c, smoke);
+    });
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    let log_config = crate::log_config::run_hs_log_config(smoke);
+    let now = crate::logging::now_ms();
+    let (changed, error) = ctx.with(|c| {
+        crate::log_config::apply_hs_log_config(c, log_config, now);
         (c.log_config_changed, c.log_config_error.clone())
     });
     crate::app::broadcast(&app);
@@ -225,7 +230,7 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> Value {
         if clean.is_empty() {
             return json!({ "ok": false, "error": "shape", "path": raw });
         }
-        if let Err(e) = ctx.with(|c| c.settings.set(&clean)) {
+        if let Err(e) = ctx.write_settings(&clean) {
             tracing::warn!("[settings] 写入安装目录失败：{e}");
             return reply::write();
         }
@@ -425,7 +430,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
     patch.insert("skinBgMode".to_string(), Value::from("image"));
-    if ctx.with(|c| c.settings.set(&patch)).is_err() {
+    if ctx.write_settings(&patch).is_err() {
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
         let _ = std::fs::remove_file(&dest);
         return reply::write();
@@ -476,7 +481,7 @@ fn skin_remove_image_blocking(app: AppHandle, window: Window, ctx: State<'_, App
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
     patch.insert("skinBgMode".to_string(), Value::from("color"));
-    if ctx.with(|c| c.settings.set(&patch)).is_err() {
+    if ctx.write_settings(&patch).is_err() {
         return reply::write();
     }
     cleanup_skins_except(
@@ -623,7 +628,7 @@ fn select_preset_settings(
             "image"
         }),
     );
-    ctx.with(|c| c.settings.set(&patch)).map_err(|_| ())
+    ctx.write_settings(&patch).map_err(|_| ())
 }
 
 #[tauri::command]
@@ -819,7 +824,7 @@ fn skin_preset_delete_blocking(
             ("skinBgImage".to_string(), Value::from("")),
             ("skinBgMode".to_string(), Value::from("color")),
         ]);
-        if ctx.with(|c| c.settings.set(&patch)).is_err() {
+        if ctx.write_settings(&patch).is_err() {
             return reply::write();
         }
     }
@@ -832,7 +837,7 @@ fn skin_preset_delete_blocking(
                     .into_iter()
                     .map(|(k, v)| (k.to_string(), Value::from(v))),
             );
-            if ctx.with(|c| c.settings.set(&patch)).is_err() {
+            if ctx.write_settings(&patch).is_err() {
                 tracing::warn!("[skin] 删除失败后的设置回滚也失败");
             }
         }
