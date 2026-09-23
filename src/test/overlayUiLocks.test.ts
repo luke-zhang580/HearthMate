@@ -123,6 +123,23 @@ test('D2-08：战棋「可用部落 / 饰品 / 差一张三连」行可以换到
   assert.match(ts, /'bg-chip bg-env-races/);
 });
 
+test('IR-F-10：战棋环境区单列排布；金币 / MMR 纯文本行可折行，不被 .bg-chip 的 nowrap 硬裁', () => {
+  const css = read(OVERLAY);
+  const env = ruleBody(css, '.bg-env {');
+  // 旧写法「固定两行、按列增长」：部落 / 金币 / 商店 / 三连 / 饰品 / MMR 常同时 4–6 项 → 三列 × 83px
+  assert.doesNotMatch(env, /grid-auto-flow: column/, '环境区仍按列增长：≥3 项挤成窄列');
+  assert.doesNotMatch(env, /grid-template-rows/);
+  assert.match(env, /display: flex;/);
+  assert.match(env, /flex-direction: column;/);
+  // 纯文本行（金币 / MMR）：.bg-chip 是定高 20px + nowrap + overflow:hidden，文本超宽被硬裁、无省略号
+  const text = ruleBody(css, '.bg-env-text {');
+  assert.match(text, /white-space: normal;/);
+  assert.match(text, /height: auto;/);
+  assert.match(text, /overflow-wrap: anywhere;/);
+  const ts = read('src/renderer/src/overlayBg/main.ts');
+  assert.match(ts, /bg-gold-row bg-env-text/, '金币行没挂 .bg-env-text');
+});
+
 test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
   const tokens = read(TOKENS);
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出

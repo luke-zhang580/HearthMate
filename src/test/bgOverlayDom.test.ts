@@ -33,6 +33,9 @@ const I18N: Record<string, string> = {
   'cloud.top4': '前四 {n}%',
   'meta.sampleN': '样本 {n}',
   'bg.hpCurve': '血线',
+  'bg.oppMmr': '{name} {n}',
+  'bg.oppMmrApprox': '疑似',
+  'misc.withNote': '{text}（{note}）',
 };
 
 interface ContextModule {
@@ -186,5 +189,36 @@ test('D-5 / F2-11：「上次战斗」只剩阵容回看，旧宿主带来的 si
     assert.ok(expanded.querySelector('.bg-combat-cols'), '展开后是双方阵容列');
     assert.ok(expanded.textContent!.includes('随从甲'));
     assert.ok(!expanded.textContent!.includes('bg.sim'), '展开后也没有任何模拟细节');
+  });
+});
+
+test('IR-F-10：环境区的金币行与对手 MMR 行挂可折行的文本行类，不再被 .bg-chip 的 nowrap 硬裁', async () => {
+  await withDom(SHELL, async (ctx) => {
+    const bg = makeBg({
+      gold: 7,
+      goldNext: 10,
+      bloodGemAtk: 2,
+      bloodGemHealth: 2,
+      shop: [
+        { cardId: 'BG_S1', name: '商店随从甲' },
+        { cardId: 'BG_S2', name: '商店随从乙' },
+      ],
+      oppMmr: [
+        { name: 'LongNicknamePlayer', rating: 6500, approx: true },
+        { name: '另一个对手', rating: 7200 },
+      ],
+    });
+    const { main } = await setup(ctx, bg);
+    main.renderBgMain(bg);
+    const env = ctx.document.querySelector('#bg-main .bg-env');
+    assert.ok(env, '前置：环境区已渲染');
+    const gold = env!.querySelector('.bg-gold-row');
+    assert.ok(gold, '前置：金币行已渲染');
+    assert.ok(gold!.classList.contains('bg-env-text'), '金币行是纯文本，须可折行（.bg-env-text）');
+    const mmr = [...env!.children].find((el) => (el.textContent ?? '').includes('6500'));
+    assert.ok(mmr, '前置：对手 MMR 行已渲染');
+    assert.ok(mmr!.classList.contains('bg-env-text'), '对手 MMR 行是纯文本，须可折行');
+    // 数值 patch 仍按金币行的稳定类名找宿主（折行类不能顶掉 .bg-gold-row）
+    assert.equal(main.patchBgMainValues(makeBg({ ...bg, gold: 8 })), true);
   });
 });
