@@ -266,23 +266,6 @@ h2 {
   color: var(--text-dim);
 }
 
-/* cardRow.ts 拼的是大写稀有度 class（r-COMMON / r-RARE / r-EPIC / r-LEGENDARY / r-FREE），
-   tokens.css 的 .gem.r-* 是小写，class 选择器大小写敏感 —— 这里补大写别名，
-   值仍取 --hm-gem-*（第 3 档 TS 改小写后本块可删）。 */
-.gem.r-FREE,
-.gem.r-COMMON {
-  background: var(--hm-gem-common);
-}
-.gem.r-RARE {
-  background: var(--hm-gem-rare);
-}
-.gem.r-EPIC {
-  background: var(--hm-gem-epic);
-}
-.gem.r-LEGENDARY {
-  background: var(--hm-gem-legendary);
-}
-
 /* 行内元素布局：tokens.css 的 `.row .name/.cnt/.pct` 未把 .deck-row 列进去 */
 .deck-row .name {
   flex: 1;

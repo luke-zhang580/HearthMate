@@ -237,21 +237,7 @@ body.solo-panel .resize-grip {
   flex-shrink: 0;
 }
 
-/* 稀有度渐变单点定义在 tokens.css（--hm-gem-*）；
-   工程里 rarityClass() 拼的是大写 ' r-FREE|COMMON|RARE|EPIC|LEGENDARY'，此处只做映射。 */
-.row .gem.r-FREE,
-.row .gem.r-COMMON {
-  background: var(--hm-gem-common);
-}
-.row .gem.r-RARE {
-  background: var(--hm-gem-rare);
-}
-.row .gem.r-EPIC {
-  background: var(--hm-gem-epic);
-}
-.row .gem.r-LEGENDARY {
-  background: var(--hm-gem-legendary);
-}
+/* 稀有度渐变与传说星标单点定义在 tokens.css（.gem.r-* / --hm-gem-*）；cardRow.ts 拼小写类（C2-17） */
 
 .row .name {
   padding: 0 calc(7px * var(--body-zoom, 1));
@@ -698,20 +684,6 @@ body.solo-panel .resize-grip {
 #card-pop .pop-rel-row .gem {
   --fs: 0.885em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-}
-
-#card-pop .pop-rel-row .gem.r-FREE,
-#card-pop .pop-rel-row .gem.r-COMMON {
-  background: var(--hm-gem-common);
-}
-#card-pop .pop-rel-row .gem.r-RARE {
-  background: var(--hm-gem-rare);
-}
-#card-pop .pop-rel-row .gem.r-EPIC {
-  background: var(--hm-gem-epic);
-}
-#card-pop .pop-rel-row .gem.r-LEGENDARY {
-  background: var(--hm-gem-legendary);
 }
 
 #card-pop .pop-rel-row .name {

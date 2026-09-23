@@ -52,9 +52,13 @@ const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
  */
 const RARITY_CLASS: ReadonlySet<string> = new Set(['FREE', 'COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 
-/** rarity → ' r-XXX' class 片段；不在白名单返回空串 */
+/**
+ * rarity → ' r-xxx' class 片段（小写，与 tokens.css 的 `.gem.r-*` 同形）；不在白名单返回空串。
+ * 此前拼大写 `r-LEGENDARY`，CSS 只好补大写别名块（只补了底色），传说宝石右上角的星标
+ * （`.gem.r-legendary::after`）因此从未显示（C2-17）。
+ */
 function rarityClass(rarity?: string): string {
-  return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity}` : '';
+  return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity.toLowerCase()}` : '';
 }
 
 /** premium 白名单：仅 1/2/3 为有效品质档，其余（含 NaN/越界）按普通卡处理 */

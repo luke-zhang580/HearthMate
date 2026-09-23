@@ -329,7 +329,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 | `--hm-gem-free / -common` | `#8a9099 → #5d636c` | 免费与普通同色 |
 | `--hm-gem-rare` | `#4a8ee8 → #2b64c4` | |
 | `--hm-gem-epic` | `#9a5bc9 → #6b3a94` | |
-| `--hm-gem-legendary` | `#e0a13a → #a86e14` | 不整行金框；宝石右上角 6px `i-star-f #f0c348`（`overlayRarityMarks` 默认开） |
+| `--hm-gem-legendary` | `#e0a13a → #a86e14` | 不整行金框；宝石右上角 6px `i-star-f #f0c348`（常开；`overlayRarityMarks` 开关未落地，2026-09-23 C2-17 从规范删去） |
 | `--hm-gem-unknown` | `#48484a → #3a3a3c` | 数字为「?」，配 1px dashed 外环 |
 
 宝石数字 `#fff` + `--hm-gem-text-shadow`；右侧 `inset -1px 0 0 rgba(0,0,0,.35)`。稀有度不出现在行边框 / 名字色。示例：冰法卡组里「血法师萨尔诺斯 2」「大法师安东尼达斯 7」「拉格纳罗斯 8」「阿莱克丝塔萨 9」金渐变 + 小星；「炎爆术 10」「寒冰屏障 3」紫渐变；「法术反制 3」「碧蓝幼龙 5」「暴风雪 6」「法力浮龙 1」蓝渐变。

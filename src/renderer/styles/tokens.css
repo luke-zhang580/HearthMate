@@ -730,7 +730,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-gem-legendary);
 }
 .gem.r-legendary::after {
-  /* 右上角 6px 星（overlayRarityMarks 默认开） */
+  /* 右上角 6px 星（常开；规范原写的 overlayRarityMarks 开关从未落地，已从规范删去） */
   content: '';
   position: absolute;
   top: 2px;
@@ -742,9 +742,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
     center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 1.5l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L1.3 7.8l6.1-.7z'/%3E%3C/svg%3E")
     center / contain no-repeat;
-}
-.hide-rarity-marks .gem.r-legendary::after {
-  display: none;
 }
 .gem.r-unknown {
   background: var(--hm-gem-unknown);
