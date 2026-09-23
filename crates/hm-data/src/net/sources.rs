@@ -168,9 +168,7 @@ pub fn sanitize_source_base(raw: &str) -> Option<String> {
     {
         return None;
     }
-    let Some(rest) = value.strip_prefix("https://") else {
-        return None;
-    };
+    let rest = value.strip_prefix("https://")?;
     // `https:///v1` 在 WHATWG 解析下会把 `v1` 当主机，这里按字面拒掉（与云统计 `base` 同口径）
     if rest.is_empty() || rest.starts_with('/') || value.contains("..") {
         return None;
