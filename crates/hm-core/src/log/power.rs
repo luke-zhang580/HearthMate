@@ -316,6 +316,8 @@ struct PendingCtrl {
 struct PendingCreateGame {
     log_time: Option<String>,
     lines: Vec<String>,
+    /// 缓存时解析器是否 `running`（false = 离场后重连或普通新局，见 [`PowerLogParser::end_batch_into`]）。
+    was_running: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -454,6 +456,23 @@ impl PowerLogParser {
     /// 喂一行，把事件**追加**进 `sink`（热路径用，省掉每行一次 `Vec` 分配）。
     pub fn handle_line_into(&mut self, raw: &str, sink: &mut Vec<PowerEvent>) {
         self.dispatch_line(raw);
+        sink.append(&mut self.out);
+    }
+
+    /// 一批行喂完（宿主每次 tail 读出的一批末尾调一次），事件追加进 `sink`。
+    ///
+    /// 解析器在 `running=false` 时缓存的 `CREATE_GAME`（B1-03：要等 GameEntity 头部的 STEP
+    /// 才能定夺是不是重连）不留到下一批：批尾就地定夺，新局的 `gameStart` 不因日志恰好停在
+    /// `CREATE_GAME` 这一行而推迟。批界若恰好切在 CREATE_GAME 与 STEP 之间，退回旧口径
+    /// （按新局处理，快照不消费）。客户端内重连（缓存时 running=true）仍跨批等头部读完。
+    pub fn end_batch_into(&mut self, sink: &mut Vec<PowerEvent>) {
+        if self
+            .pending_create_game
+            .as_ref()
+            .is_some_and(|p| !p.was_running)
+        {
+            self.settle_pending_create_game();
+        }
         sink.append(&mut self.out);
     }
 
@@ -1110,6 +1129,7 @@ impl PowerLogParser {
             self.pending_create_game = Some(PendingCreateGame {
                 log_time: log_time_owned(),
                 lines: Vec::new(),
+                was_running: self.running,
             });
             return;
         }

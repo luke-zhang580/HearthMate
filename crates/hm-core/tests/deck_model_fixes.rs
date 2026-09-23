@@ -194,11 +194,13 @@ fn game_head(step: Option<&str>) -> Vec<String> {
     v
 }
 
+/// 一批行过解析器（批尾 `end_batch_into`，与宿主同口径）。
 fn parse(parser: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
     let mut out = Vec::new();
     for l in lines {
         parser.handle_line_into(l, &mut out);
     }
+    parser.end_batch_into(&mut out);
     out
 }
 
@@ -262,6 +264,25 @@ fn b1_09_damage_on_turn_saturates() {
 }
 
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
+
+/// B1-03：running=false 时的 CREATE_GAME 要等 GameEntity 头部才定夺；日志恰好停在这一行时，
+/// 批尾 `end_batch_into` 就地按新局发出，`gameStart` 不推迟到下一批。
+#[test]
+fn b1_03_trailing_create_game_settles_at_batch_end() {
+    let mut parser = PowerLogParser::new();
+    let mut out = Vec::new();
+    parser.handle_line_into(&pw("CREATE_GAME"), &mut out);
+    assert!(out.is_empty(), "头部没读完之前不定夺");
+    parser.end_batch_into(&mut out);
+    assert!(matches!(
+        out.as_slice(),
+        [PowerEvent::GameStart {
+            reconnect: None,
+            synthesized: None,
+            ..
+        }]
+    ));
+}
 
 /// 本地 1 号位的一小段对局：牌库 3 张（20..22 隐藏），调度后抽到 20=A，第 3 回合打出。
 fn b1_03_opening() -> Vec<String> {
@@ -380,12 +401,6 @@ fn b1_03_new_game_after_leaving_discards_snapshot() {
             ..
         }
     )));
-    // 定义块在下一行才收口（GameStart 要等 GameEntity 头部读完才定夺）
-    let mut evs = evs;
-    evs.extend(parse(
-        &mut parser,
-        &[pw("TAG_CHANGE Entity=GameEntity tag=TURN value=1")],
-    ));
     feed(&mut t, &evs);
     assert!(t.cs.game.in_game);
     assert!(t.cs.my_played.is_empty(), "新局不继承上一局的快照");

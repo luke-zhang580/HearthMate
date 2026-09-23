@@ -598,6 +598,7 @@ impl Engine {
             for line in lines {
                 p.handle_line_into(line, &mut events);
             }
+            p.end_batch_into(&mut events);
         }
         self.tracker.feed_power_events(&events, catchup, false);
         self.arm_timers();
