@@ -263,7 +263,7 @@ impl hm_core::CardsDb for SharedCards {
 
 /// `Decks.log` 解析器与 `Tracker::decks` 的桥。
 ///
-/// 解析器归 [`Engine`]（`reset_parsers` / 换会话要清它），`Tracker` 又要读它的两个候选
+/// 解析器归 [`Engine`]（截断 / 换会话要清它），`Tracker` 又要读它的两个候选
 /// ——TS 里两者本就是同一个对象，Rust 侧靠 `Arc<Mutex<_>>` 共享。
 ///
 /// 五个方法**全部直通 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
@@ -371,6 +371,23 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
+}
+
+/// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TruncationResets {
+    pub power: bool,
+    pub loading: bool,
+    pub decks: bool,
+    pub arena: bool,
+}
+
+impl TruncationResets {
+    /// 有任一文件被截断。
+    #[must_use]
+    pub fn any(self) -> bool {
+        self.power || self.loading || self.decks || self.arena
+    }
 }
 
 /// 引擎一拍的产出（[`Engine::drain`]）。投进数据层的那一步是
@@ -763,15 +780,32 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
-    pub fn reset_parsers(&mut self) {
-        if let Ok(mut p) = self.power.lock() {
-            p.reset();
+    /// 文件被截断（炉石重开了同名文件）：只重置**被截断的那个**文件的解析器（B1-06）。
+    ///
+    /// Power.log 截断视同新会话（解析器与 Tracker 一起按同一会话键重建）；其余各清各的——
+    /// 旧实现任一文件截断就清掉三个解析器，Decks / Arena 被外部工具截断时本局余下的
+    /// Power 行全被忽略。
+    pub fn apply_truncation(&mut self, resets: TruncationResets) {
+        if resets.power {
+            if let Ok(mut p) = self.power.lock() {
+                p.reset();
+            }
+            let key = self.tracker.log_session_key.clone();
+            self.tracker.reset_session(&key);
         }
-        if let Ok(mut p) = self.decks.lock() {
-            p.reset();
+        if resets.decks {
+            if let Ok(mut p) = self.decks.lock() {
+                p.reset();
+            }
         }
-        self.loading.reset();
+        if resets.loading {
+            self.loading.reset();
+        }
+        if resets.arena {
+            self.arena.reset();
+            self.arena_draft_mode = None;
+        }
+        self.arm_timers();
     }
 
     /// 锁外读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
@@ -1435,6 +1469,59 @@ mod tests {
         super::push_match_deduped(&mut q, rec(None, 4), true);
         super::push_match_deduped(&mut q, rec(None, 5), true);
         assert_eq!(q.len(), 4);
+    }
+
+    /// B1-06：对局中 Decks.log / Arena.log 被截断重建，只清它们自己的解析器；
+    /// Power 解析器照常跑完这局（旧实现三个解析器全清：`running = false`，余下行全被忽略，
+    /// 本局不记录、悬浮层停住）。
+    #[test]
+    fn decks_truncation_mid_game_keeps_power_running() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let mut e = engine();
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            0,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        let half = lines.len() / 2;
+        e.feed_power(&lines[..half], false);
+        assert!(e.tracker().cs.game.in_game, "对局进行中");
+        e.apply_truncation(super::TruncationResets {
+            decks: true,
+            arena: true,
+            ..super::TruncationResets::default()
+        });
+        e.feed_power(&lines[half..], false);
+        assert_eq!(
+            e.tracker().cs.game.result.as_deref(),
+            Some("WON"),
+            "本局照常结算"
+        );
+        assert_eq!(e.take_matches().len(), 1, "照常出战绩");
+
+        // 对照：Power.log 自己被截断 = 新会话，在途对局作废
+        let mut f = engine();
+        f.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            0,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        f.feed_power(&lines[..half], false);
+        f.apply_truncation(super::TruncationResets {
+            power: true,
+            ..super::TruncationResets::default()
+        });
+        assert!(!f.tracker().cs.game.in_game);
+        f.feed_power(&lines[half..], false);
+        assert!(f.take_matches().is_empty(), "截断后的半局不记");
     }
 
     #[test]

@@ -143,6 +143,8 @@ pub struct TailState {
     /// 连续读失败次数（ENOENT 不计）。
     failures: u32,
     last_error: Option<String>,
+    /// 本次 [`TailState::read_new`] 读失败（ENOENT 不算）：同拍其它文件的行要暂存（B1-15）。
+    read_failed: bool,
 }
 
 impl TailState {
@@ -157,6 +159,7 @@ impl TailState {
             truncated: false,
             failures: 0,
             last_error: None,
+            read_failed: false,
         }
     }
 
@@ -189,6 +192,12 @@ impl TailState {
         self.failures
     }
 
+    /// 本次 [`TailState::read_new`] 是否读失败（ENOENT 不算）。
+    #[must_use]
+    pub fn read_failed(&self) -> bool {
+        self.read_failed
+    }
+
     /// 把增量起点钉到已解析的行边界（TS `Tail.seekTo`）。
     pub fn seek_to(&mut self, offset: u64) {
         self.offset = offset;
@@ -210,12 +219,14 @@ impl TailState {
         }
         self.failures = self.failures.saturating_add(1);
         self.last_error = Some(error_label(e));
+        self.read_failed = true;
     }
 
     /// 读出新增的完整行。单次最多读 [`MAX_TAIL_READ_BYTES`]，剩下的下一拍继续。
     pub fn read_new(&mut self) -> Vec<String> {
         self.grew = false;
         self.truncated = false;
+        self.read_failed = false;
         let meta = match std::fs::metadata(&self.path) {
             Ok(m) => m,
             Err(e) => {
@@ -290,6 +301,75 @@ pub enum CatchupError {
     MissingPowerLog(PathBuf),
 }
 
+/* ─────────────────────── 读失败时的跨文件暂存 ─────────────────────── */
+
+/// 某个文件读失败时，同拍其它文件已读出的行最多暂存多久（B1-15）。
+///
+/// 杀软 / 备份软件独占通常几秒；超时照常放行，免得一个一直读不了的文件把其它文件也卡住。
+pub const HOLD_ON_READ_FAILURE_MS: i64 = 8_000;
+
+/// 跨文件归并的暂存区（B1-15）：Power / Loading / Decks 任一本拍读失败时，其余文件已读出的行
+/// 偏移已前进、不能丢，先攒着，等失败的那个补读成功后一起归并。
+///
+/// 场景：结算后 Power.log 被独占数秒，期间 LoadingScreen 写出离场——离场先送达会让
+/// Tracker 判「对局未结束就离场」、存重连快照并清掉解析器，下一拍 `STATE=COMPLETE` 被丢弃，
+/// 这局不出 GameOver、不记战绩。
+#[derive(Debug, Default)]
+pub struct HeldLines {
+    /// `[Power, Loading, Decks]`。
+    lines: [Vec<String>; 3],
+    since: Option<i64>,
+}
+
+impl HeldLines {
+    /// 本拍的三路新行进来；返回这一拍该归并的行（暂存时为空）。
+    ///
+    /// `truncated[i]` 为真时先丢掉该文件已暂存的旧行（文件已重开，旧行属于上一份内容）。
+    pub fn take_or_hold(
+        &mut self,
+        any_failed: bool,
+        now: i64,
+        fresh: [Vec<String>; 3],
+        truncated: [bool; 3],
+    ) -> [Vec<String>; 3] {
+        for (i, lines) in fresh.into_iter().enumerate() {
+            if truncated[i] {
+                self.lines[i].clear();
+            }
+            self.lines[i].extend(lines);
+        }
+        if any_failed {
+            let since = *self.since.get_or_insert(now);
+            if now - since < HOLD_ON_READ_FAILURE_MS {
+                return Default::default();
+            }
+        }
+        self.since = None;
+        std::mem::take(&mut self.lines)
+    }
+
+    /// 还有暂存的行。
+    #[must_use]
+    pub fn is_holding(&self) -> bool {
+        self.lines.iter().any(|l| !l.is_empty())
+    }
+}
+
+/// 本拍的截断集合 → 重置动作（B1-06）。下标同 [`WATCHED_FILES`]（Power / Loading / Decks / Arena）。
+///
+/// 按文件分别处理：旧实现任一文件（含 Arena / Decks）截断就把 Power / Decks / Loading
+/// 三个解析器全清——Decks.log 被外部工具截断重建时，Power 解析器停在 `running = false`，
+/// 本局余下行全被忽略、不记录、悬浮层停住。
+#[must_use]
+pub fn truncation_resets(truncated: [bool; 4]) -> crate::engine::TruncationResets {
+    crate::engine::TruncationResets {
+        power: truncated[POWER],
+        loading: truncated[LOADING],
+        decks: truncated[DECKS],
+        arena: truncated[ARENA],
+    }
+}
+
 /* ─────────────────────────── 追赶槽 ─────────────────────────── */
 
 /// 一个文件的冷启动追赶状态（TS `CatchupSlot`）。
@@ -360,6 +440,8 @@ pub struct LogWatcher {
     /// 本地偏移（与 Engine 里 Tracker / 竞技场解析器同源）：tail 归并的 mtime 锚点
     /// 必须先换进墙钟帧再与行内本地时刻折日（CR-03）。
     tz: LocalOffset,
+    /// 某文件读失败时暂存的其它文件行（B1-15）。
+    held: HeldLines,
 }
 
 impl Default for LogWatcher {
@@ -383,6 +465,7 @@ impl LogWatcher {
             progress_at: 0,
             spectate_guard: false,
             tz: hm_data::clock::LocalTz::System.local_offset(),
+            held: HeldLines::default(),
         }
     }
 
@@ -526,6 +609,7 @@ impl LogWatcher {
         }
         self.pending_decks.clear();
         self.pending_decks_anchor = 0;
+        self.held = HeldLines::default();
         self.last_growth_at = crate::logging::now_ms();
 
         let power_anchor = std::fs::metadata(dir.join("Power.log"))
@@ -588,11 +672,28 @@ impl LogWatcher {
         if self.tails.len() < 4 {
             return;
         }
-        let decks_lines = self.tail(DECKS).read_new();
-        let loading_lines = self.tail(LOADING).read_new();
+        let decks_fresh = self.tail(DECKS).read_new();
+        let loading_fresh = self.tail(LOADING).read_new();
         let arena_lines = self.tail(ARENA).read_new();
-        let power_lines = self.tail(POWER).read_new();
-        let truncated = self.tails.iter().any(TailState::truncated);
+        let power_fresh = self.tail(POWER).read_new();
+        let resets = truncation_resets([
+            self.tails[POWER].truncated,
+            self.tails[LOADING].truncated,
+            self.tails[DECKS].truncated,
+            self.tails[ARENA].truncated,
+        ]);
+        let truncated = resets.any();
+        let now = crate::logging::now_ms();
+        // B1-15：归并只在「同一拍都读成功」时成立；有文件读失败就先暂存其余两路
+        let any_failed = [POWER, LOADING, DECKS]
+            .iter()
+            .any(|&i| self.tails[i].read_failed);
+        let [power_lines, loading_lines, decks_lines] = self.held.take_or_hold(
+            any_failed,
+            now,
+            [power_fresh, loading_fresh, decks_fresh],
+            [resets.power, resets.loading, resets.decks],
+        );
         let pa = self.tails[POWER].anchor_ms;
         if self.tails.iter().any(TailState::grew) {
             self.last_growth_at = crate::logging::now_ms();
@@ -626,10 +727,9 @@ impl LogWatcher {
             }
             return;
         }
-        let now = crate::logging::now_ms();
         let changed = with_engine(app, |e| {
             if truncated {
-                e.reset_parsers();
+                e.apply_truncation(resets);
             }
             e.set_watcher_error(watcher_error);
             e.set_log_anchor(pa);
@@ -1750,6 +1850,80 @@ mod tests {
         .expect("回放");
         assert_eq!(lines, 3000, "每一行都在追赶里回放");
         assert_eq!(boundary, size, "续读点在文件尾");
+    }
+
+    /// B1-06：截断标志按文件映射到各自的重置动作（下标同 `WATCHED_FILES`）。
+    #[test]
+    fn truncation_maps_to_per_file_resets() {
+        use crate::engine::TruncationResets;
+        assert_eq!(
+            super::truncation_resets([false, false, true, false]),
+            TruncationResets {
+                decks: true,
+                ..TruncationResets::default()
+            },
+            "只截断 Decks.log：只清 Decks"
+        );
+        assert_eq!(
+            super::truncation_resets([false, false, false, true]),
+            TruncationResets {
+                arena: true,
+                ..TruncationResets::default()
+            }
+        );
+        let all = super::truncation_resets([true, true, true, true]);
+        assert!(all.power && all.loading && all.decks && all.arena);
+        assert!(!super::truncation_resets([false; 4]).any());
+    }
+
+    /// B1-15：有文件读失败时其余两路先暂存，补读成功后一起归并；超时放行；截断丢旧行。
+    #[test]
+    fn held_lines_wait_for_the_failed_file() {
+        let v = |s: &[&str]| s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let mut h = super::HeldLines::default();
+        // Power 读失败：Loading 的离场先攒着
+        let out = h.take_or_hold(true, 1_000, [v(&[]), v(&["leave"]), v(&[])], [false; 3]);
+        assert!(out.iter().all(Vec::is_empty), "本拍不放行");
+        assert!(h.is_holding());
+        // 下一拍 Power 补读成功：两路一起交给归并
+        let out = h.take_or_hold(false, 1_400, [v(&["complete"]), v(&[]), v(&[])], [false; 3]);
+        assert_eq!(out, [v(&["complete"]), v(&["leave"]), v(&[])]);
+        assert!(!h.is_holding());
+        // 一直读不了：超过上限照常放行，不能把其它文件也卡死
+        let _ = h.take_or_hold(true, 10_000, [v(&[]), v(&["a"]), v(&[])], [false; 3]);
+        let out = h.take_or_hold(
+            true,
+            10_000 + super::HOLD_ON_READ_FAILURE_MS,
+            [v(&[]), v(&["b"]), v(&[])],
+            [false; 3],
+        );
+        assert_eq!(out[1], v(&["a", "b"]));
+        // 截断：该文件暂存的旧行作废
+        let _ = h.take_or_hold(true, 20_000, [v(&[]), v(&["old"]), v(&[])], [false; 3]);
+        let out = h.take_or_hold(
+            false,
+            20_400,
+            [v(&[]), v(&["new"]), v(&[])],
+            [false, true, false],
+        );
+        assert_eq!(out[1], v(&["new"]));
+    }
+
+    /// B1-15：`read_failed` 只记本次读（ENOENT 不算），下一次读开头清零。
+    #[test]
+    fn read_failed_flag_is_per_read() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut missing = TailState::new(dir.path().join("Arena.log"));
+        let _ = missing.read_new();
+        assert!(!missing.read_failed(), "文件还没生成不算失败");
+        let mut t = TailState::new(dir.path().join("Power.log"));
+        std::fs::write(dir.path().join("Power.log"), "a\n").expect("写夹具");
+        let _ = t.read_new();
+        assert!(!t.read_failed());
+        t.note_failure(&std::io::Error::other("locked"));
+        assert!(t.read_failed());
+        let _ = t.read_new();
+        assert!(!t.read_failed(), "下一次读开头清零");
     }
 
     #[test]
