@@ -175,8 +175,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     // 1.2 asset 协议只放行 `<userData>/skins`（EN-02：静态 `$APPDATA` scope 落在 identifier 目录）
     allow_skin_asset_scope(app, &paths.user_data);
 
-    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）
-    apply_pending_restore(&paths.user_data);
+    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）；
+    //     结果随首帧上屏（B4-08：以前只写日志，失败时用户以为已恢复）
+    let restore_notice = apply_pending_restore(&paths.user_data);
 
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
@@ -207,6 +208,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         crate::stores::StorePaths::new(&paths.user_data, &bundled_data_dir(app)),
         &snapshot,
     );
+    if let Some(notice) = restore_notice {
+        stores.set_restore_notice(notice);
+    }
 
     // 5. 上下文
     // D3：运行期环境变量 > 编译期内嵌的 package.json（EN-04）> 空
@@ -669,28 +673,78 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     true
 }
 
-/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；只留痕，不阻塞启动。
+/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；不阻塞启动。
 ///
-/// 失败时 hm-data 已撤销到恢复前并丢弃标记——照旧数据启动，不会每次启动反复失败。
-fn apply_pending_restore(user_data: &std::path::Path) {
+/// 失败时 hm-data 已撤销到恢复前（暂存保留、下次启动再试，到上限才丢弃）——照旧数据启动。
+/// 结论交给界面（B4-08）：成功 / 延期 / 失败都在首帧 toast 一次，未成功的另挂一条存档问题。
+fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::RestoreNotice> {
+    use crate::stores::{RestoreNotice, RestoreNoticeKind};
     use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
+    let now = crate::logging::now_ms();
     match apply_pending_restore(user_data) {
-        Ok(RestoreOutcome::Nothing) => {}
+        Ok(RestoreOutcome::Nothing) => None,
         Ok(RestoreOutcome::Applied {
             files,
             displaced,
             previous_dir,
-        }) => tracing::warn!(
-            "[restore] 已从备份换入 {} 个文件（{}）；挪走旧 WAL {:?}；换入前的原文件在 {}",
-            files.len(),
-            files.join(", "),
-            displaced,
-            previous_dir.display()
-        ),
+        }) => {
+            tracing::warn!(
+                "[restore] 已从备份换入 {} 个文件（{}）；挪走旧文件 {:?}；换入前的原文件在 {}",
+                files.len(),
+                files.join(", "),
+                displaced,
+                previous_dir.display()
+            );
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Applied,
+                files.len(),
+                0,
+                None,
+                now,
+            ))
+        }
         Ok(RestoreOutcome::Discarded(why)) => {
             tracing::error!("[restore] 待换入的备份标记无效，已丢弃（数据未动）：{why}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Discarded,
+                0,
+                0,
+                Some(why),
+                now,
+            ))
         }
-        Err(e) => tracing::error!("[restore] 换入备份失败，已回退到恢复前的数据：{e}"),
+        Ok(RestoreOutcome::Deferred { attempts, error }) => {
+            tracing::error!(
+                "[restore] 换入备份失败（第 {attempts} 次），已回退到恢复前的数据，下次启动再试：{error}"
+            );
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Deferred,
+                0,
+                attempts,
+                Some(error),
+                now,
+            ))
+        }
+        Ok(RestoreOutcome::GaveUp { error }) => {
+            tracing::error!("[restore] 换入备份连续失败，已放弃并回退到恢复前的数据：{error}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Failed,
+                0,
+                hm_data::fs::restore::RESTORE_MAX_ATTEMPTS,
+                Some(error),
+                now,
+            ))
+        }
+        Err(e) => {
+            tracing::error!("[restore] 换入备份失败，撤销未完成（下次启动继续）：{e}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Failed,
+                0,
+                0,
+                Some(e.to_string()),
+                now,
+            ))
+        }
     }
 }
 
@@ -1068,6 +1122,8 @@ pub struct DataPlane {
     pub store_issues: Vec<Value>,
     /// `hs.loopHealth`（AR-05；住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
     pub loop_health: Option<Value>,
+    /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（B4-08，首帧 toast）
+    pub restore_notice: Option<Value>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
 }
@@ -1110,6 +1166,7 @@ impl DataPlane {
                 .filter_map(|i| serde_json::to_value(i).ok())
                 .collect(),
             loop_health: serde_json::to_value(ctx.supervisor().vm()).ok(),
+            restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups(),
         }
     }
@@ -1288,6 +1345,7 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> Value {
     if !issues.is_empty() {
         hs.insert("storeIssues".to_string(), Value::Array(issues));
     }
+    put(&mut hs, "restoreNotice", data.restore_notice.clone());
     Value::Object(hs)
 }
 
@@ -2368,6 +2426,27 @@ mod tests {
         assert_eq!(hs["cardSetsDegraded"], serde_json::json!(true));
         // 存档问题：存储那几条在前，settings 的在后
         assert_eq!(hs["storeIssues"][0]["store"], serde_json::json!("matches"));
+    }
+
+    /// B4-08：换入结论经数据面进 `hs.restoreNotice`（渲染层首帧 toast 一次）；没有就缺省。
+    #[test]
+    fn restore_notice_reaches_hs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        assert!(build_hs_vm(&c, &DataPlane::default())
+            .get("restoreNotice")
+            .is_none());
+        let hs = build_hs_vm(
+            &c,
+            &DataPlane {
+                restore_notice: Some(
+                    serde_json::json!({ "kind": "applied", "files": 2, "attempts": 0, "ts": 1 }),
+                ),
+                ..DataPlane::default()
+            },
+        );
+        assert_eq!(hs["restoreNotice"]["kind"], serde_json::json!("applied"));
+        assert_eq!(hs["restoreNotice"]["files"], serde_json::json!(2));
     }
 
     /// `hs.updateSourceConfigured` 不是恒 false：`update_repo` 在 `AppContext` 上，

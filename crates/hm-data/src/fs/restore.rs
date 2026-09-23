@@ -14,8 +14,10 @@
 //!
 //! # 失败与中断都能回退
 //!
-//! - 换入中途任何一步失败：按逆序撤销（暂存文件挪回暂存目录、原文件挪回原位），
-//!   丢弃标记，userData 回到恢复前的样子；
+//! - 换入中途任何一步失败（改名已带 10 / 40 / 160 ms 退避重试）：按逆序撤销（暂存文件挪回
+//!   暂存目录、原文件挪回原位），userData 回到恢复前的样子；**暂存与标记保留**、记下次数与原因，
+//!   下次启动再试，连续 [`RESTORE_MAX_ATTEMPTS`] 次失败才丢弃（B4-08：杀软占用一次就撤单，
+//!   用户看到「即将重启以完成恢复」却还是旧数据）；
 //! - 换入中途进程被杀：标记停在 `swapping` 阶段，下次启动先按同一套撤销规则回到换入前，
 //!   再重新换入。撤销只依赖「文件在哪个目录」这一事实，不依赖内存状态：
 //!   暂存目录里缺了某个文件 ⇔ 它已经被改名进 userData。
@@ -101,6 +103,17 @@ pub struct RestoreMarker {
     /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL）。
     #[serde(default)]
     pub displaced: Vec<String>,
+    /// 已失败的换入次数（B4-08；旧标记没有这个字段 = 0）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempts: u32,
+    /// 上一次换入失败的原因。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde 的 skip_serializing_if 签名
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// [`apply_pending_restore`] 的结论。
@@ -119,6 +132,18 @@ pub enum RestoreOutcome {
     },
     /// 标记读不懂（版本不认识 / 损坏）：已丢弃标记与暂存，userData 未动。
     Discarded(String),
+    /// 换入失败、已撤销到恢复前；暂存与标记保留，下次启动再试（B4-08）。
+    Deferred {
+        /// 连同这一次已失败几次。
+        attempts: u32,
+        /// 这一次失败的原因。
+        error: String,
+    },
+    /// 连续失败到 [`RESTORE_MAX_ATTEMPTS`]：已撤销并丢弃标记与暂存（B4-08）。
+    GaveUp {
+        /// 最后一次失败的原因。
+        error: String,
+    },
 }
 
 fn staging_dir(user_data: &Path) -> PathBuf {
@@ -149,11 +174,38 @@ fn remove_file_if_present(file: &Path) -> Result<(), FsError> {
     }
 }
 
+/// 带退避重试的改名（B4-08：杀软 / 索引器瞬时占用不该一次就撤单）。
 fn rename(from: &Path, to: &Path) -> Result<(), FsError> {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
     }
-    fs::rename(from, to).map_err(|e| FsError::io("rename", from, e))
+    super::atomic::rename_with_retry(from, to).map_err(|e| FsError::io("rename", from, e))
+}
+
+/// 换入后清掉只读属性（B4-12）：从只读介质拷来的备份经 `fs::copy`（Windows 上是
+/// `CopyFileExW`）带着只读属性，而 `fs::rename` 不带 `IGNORE_READONLY`——换入后这个存储
+/// 就永久写不进。Unix 上只补属主写位（不放开组 / 其他人）。
+fn clear_readonly(file: &Path) {
+    let Ok(meta) = fs::metadata(file) else {
+        return;
+    };
+    let mut perms = meta.permissions();
+    if !perms.readonly() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(perms.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        #[allow(clippy::permissions_set_readonly_false)] // Windows：只读是单个属性位
+        perms.set_readonly(false);
+    }
+    if let Err(e) = fs::set_permissions(file, perms) {
+        tracing::warn!("[restore] 清除只读属性失败（{}）：{e}", file.display());
+    }
 }
 
 fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
@@ -193,6 +245,8 @@ pub fn stage_restore(
                 phase: RestorePhase::Staged,
                 files: files.clone(),
                 displaced,
+                attempts: 0,
+                last_error: None,
             },
         )?;
         Ok(files)
@@ -258,6 +312,7 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
             rename(&live, &saved)?;
         }
         rename(&staged, &live)?;
+        clear_readonly(&live);
     }
     let mut moved = Vec::new();
     for name in &marker.displaced {
@@ -281,9 +336,12 @@ fn discard(user_data: &Path) {
 ///
 /// 没有标记 → [`RestoreOutcome::Nothing`]；标记读不懂 → 丢弃并 [`RestoreOutcome::Discarded`]。
 ///
+/// 换入失败但撤销成功：[`RestoreOutcome::Deferred`]（标记与暂存保留，下次启动再试），
+/// 到 [`RESTORE_MAX_ATTEMPTS`] 次时 [`RestoreOutcome::GaveUp`]（丢弃）。
+///
 /// # Errors
-/// 换入失败。此时已撤销到恢复前的样子、标记与暂存已丢弃（不会在每次启动反复失败）；
-/// 撤销本身也失败时错误里带的是换入那一步的原因，残留文件留在 `.restore-rollback/` 供人工处理。
+/// 撤销本身也失败（错误里带换入那一步的原因），残留文件留在 `.restore-rollback/`、标记停在
+/// `swapping`，下次启动先按同一套规则撤销；或读标记 / 写标记失败。
 pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError> {
     let marker_file = marker_path(user_data);
     let bytes = match fs::read(&marker_file) {
@@ -319,12 +377,27 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     let displaced = match swap_in(user_data, &swapping) {
         Ok(moved) => moved,
         Err(e) => {
-            let undone = undo_swap(user_data, &swapping);
-            if undone.is_ok() {
-                discard(user_data);
-                let _ = remove_dir_if_present(&rollback);
+            if undo_swap(user_data, &swapping).is_err() {
+                // 撤销没做完：标记停在 swapping，下次启动先撤销再换
+                return Err(e);
             }
-            return Err(e);
+            let _ = remove_dir_if_present(&rollback);
+            let attempts = marker.attempts + 1;
+            let error = e.to_string();
+            if attempts >= RESTORE_MAX_ATTEMPTS {
+                discard(user_data);
+                return Ok(RestoreOutcome::GaveUp { error });
+            }
+            let retry = RestoreMarker {
+                phase: RestorePhase::Staged,
+                attempts,
+                last_error: Some(error.clone()),
+                ..marker
+            };
+            if let Err(write_error) = write_marker(user_data, &retry) {
+                tracing::warn!("[restore] 记录换入失败次数失败：{write_error}");
+            }
+            return Ok(RestoreOutcome::Deferred { attempts, error });
         }
     };
     let previous = user_data.join(RESTORE_PREVIOUS_DIR);
@@ -446,14 +519,20 @@ mod tests {
         );
     }
 
-    /// 换入中途失败：撤销到恢复前，丢弃标记（不会每次启动反复失败）。
+    /// 换入中途失败：撤销到恢复前；标记保留到下次启动再试（B4-08），回滚目录清掉。
     #[test]
     fn failed_swap_rolls_back_to_the_original() {
         let (_root, ud, bk) = fixture();
         stage_restore(&NAMES, &bk, &ud).expect("暂存");
         // 让第二个文件的暂存副本凭空消失 → 改名失败
         fs::remove_file(ud.join(RESTORE_STAGING_DIR).join("decks.json")).expect("删暂存");
-        assert!(apply_pending_restore(&ud).is_err(), "换入应失败");
+        assert!(
+            matches!(
+                apply_pending_restore(&ud).expect("撤销成功"),
+                RestoreOutcome::Deferred { .. }
+            ),
+            "换入应失败并延期"
+        );
         assert_eq!(
             read(&ud, "matches.json").as_deref(),
             Some("old-matches"),
@@ -461,7 +540,6 @@ mod tests {
         );
         assert_eq!(read(&ud, "matches.json.wal").as_deref(), Some("old-wal"));
         assert!(read(&ud, "decks.json").is_none());
-        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "失败后丢弃标记");
         assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
     }
 
@@ -498,6 +576,90 @@ mod tests {
         assert!(read(&ud, "matches.json.wal").is_none());
         let prev = ud.join(RESTORE_PREVIOUS_DIR);
         assert_eq!(read(&prev, "matches.json").as_deref(), Some("old-matches"));
+    }
+
+    /// B4-08（= A2-07）：换入时某个文件被瞬时占用（杀软扫描 / 索引器）——旧实现撤销后连标记带暂存
+    /// 一起丢掉，用户看到「即将重启以完成恢复」却还是旧数据。现在撤销后**保留**暂存与标记（记下次数与
+    /// 原因），下次启动再试；故障消失即换入成功。
+    #[cfg(unix)]
+    #[test]
+    fn transient_swap_failure_keeps_staging_and_retries_next_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let staging = ud.join(RESTORE_STAGING_DIR);
+        // 暂存目录只读：从里面改名出去必失败（EACCES，可重试的那一类）
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o500)).expect("chmod");
+        if fs::rename(staging.join("decks.json"), staging.join("probe")).is_ok() {
+            fs::rename(staging.join("probe"), staging.join("decks.json")).expect("还原");
+            fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).expect("chmod");
+            return; // root：权限挡不住改名
+        }
+        let out = apply_pending_restore(&ud);
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let RestoreOutcome::Deferred { attempts, error } = out.expect("撤销成功不算 Err") else {
+            panic!("应当延到下次启动再试");
+        };
+        assert_eq!(attempts, 1);
+        assert!(!error.is_empty());
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"), "已撤销");
+        assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "标记保留");
+        assert_eq!(
+            read(&staging, "matches.json").as_deref(),
+            Some("new-matches"),
+            "暂存保留"
+        );
+        // 下次启动：故障已消失
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("重试"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+    }
+
+    /// B4-08：同一份暂存连续失败到上限才放弃（丢弃标记与暂存，userData 保持原样）。
+    #[test]
+    fn swap_gives_up_after_max_attempts() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        // 暂存副本凭空消失：每次都失败（永久故障）
+        fs::remove_file(ud.join(RESTORE_STAGING_DIR).join("decks.json")).expect("删暂存");
+        for n in 1..RESTORE_MAX_ATTEMPTS {
+            assert!(
+                matches!(
+                    apply_pending_restore(&ud).expect("撤销成功"),
+                    RestoreOutcome::Deferred { attempts, .. } if attempts == n
+                ),
+                "第 {n} 次失败应延期"
+            );
+        }
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("撤销成功"),
+            RestoreOutcome::GaveUp { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "放弃后丢弃标记");
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists());
+        assert_eq!(apply_pending_restore(&ud).expect("三次"), RestoreOutcome::Nothing);
+    }
+
+    /// B4-12：从只读介质拷来的备份带着只读属性，换入后这个存储就永久写不进。
+    /// 换入后清掉只读（Unix 上补回属主写位）。
+    #[cfg(unix)]
+    #[test]
+    fn swapped_in_files_are_writable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_root, ud, bk) = fixture();
+        fs::set_permissions(bk.join("matches.json"), fs::Permissions::from_mode(0o444))
+            .expect("chmod");
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        apply_pending_restore(&ud).expect("换入");
+        let mode = fs::metadata(ud.join("matches.json"))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o200, 0, "换入后属主可写（mode {mode:o}）");
     }
 
     /// 标记损坏：丢弃，不动 userData。

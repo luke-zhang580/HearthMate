@@ -1499,6 +1499,20 @@ impl Stores {
         out
     }
 
+    /// 记下本次启动的「从备份恢复」换入结论（`app::boot` 在打开存储后调一次，B4-08）。
+    pub fn set_restore_notice(&self, notice: RestoreNotice) {
+        lock_or_recover(&self.issue_board).restore = Some(notice);
+    }
+
+    /// `hs.restoreNotice`。
+    #[must_use]
+    pub fn restore_notice_vm(&self) -> Option<Value> {
+        lock_or_recover(&self.issue_board)
+            .restore
+            .as_ref()
+            .map(RestoreNotice::to_value)
+    }
+
     /* ─────────────────── 落库链（引擎侧调用） ─────────────────── */
 
     /// Tracker 的 `onMatch` 投递（TS `bootTracker.ts` 的副作用顺序）。

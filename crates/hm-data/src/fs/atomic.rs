@@ -18,7 +18,9 @@
 //!
 //! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
 //! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
-//! 连续重试 4 次（与 TS 同步版一致：不 sleep）。
+//! 最多试 4 次，两次之间退避 10 / 40 / 160 ms（B4-12：TS 同步版「不能阻塞主线程」所以不 sleep，
+//! 而 Rust 侧写盘全在后台线程、启动读在 boot 里，几十毫秒可接受；杀软占用 10–100 ms
+//! 就足以让不退避的 4 连试全部落空）。读同理：3 次、退避 10 / 40 ms。
 //!
 //! # TS → Rust 对应表
 //!
@@ -44,6 +46,45 @@ use super::FsError;
 const RENAME_MAX_ATTEMPTS: u32 = 4;
 /// 读重试次数（TS `READ_MAX_ATTEMPTS`）。
 const READ_MAX_ATTEMPTS: u32 = 3;
+/// 第 n 次失败之后、第 n+1 次尝试之前的退避（B4-12）。
+const RETRY_BACKOFF_MS: [u64; 3] = [10, 40, 160];
+
+/// 有限次重试 + 退避（B4-12）：`retryable` 判定值得再试的错误，两次之间按
+/// [`RETRY_BACKOFF_MS`] 调 `sleep`（测试注入记录器，生产是 `thread::sleep`）。
+pub(crate) fn retry_with_backoff<T>(
+    max_attempts: u32,
+    retryable: impl Fn(&io::Error) -> bool,
+    mut sleep: impl FnMut(std::time::Duration),
+    mut op: impl FnMut() -> Result<T, io::Error>,
+) -> Result<T, io::Error> {
+    let mut attempt = 1u32;
+    loop {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                if attempt >= max_attempts || !retryable(&e) {
+                    return Err(e);
+                }
+                let idx = (attempt as usize - 1).min(RETRY_BACKOFF_MS.len() - 1);
+                sleep(std::time::Duration::from_millis(RETRY_BACKOFF_MS[idx]));
+                attempt += 1;
+            }
+        }
+    }
+}
+
+/// 带退避重试的 `rename`（原子写与「从备份恢复」的换入共用，B4-08 / B4-12）。
+///
+/// # Errors
+/// 重试耗尽或遇到不值得重试的错误。
+pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), io::Error> {
+    retry_with_backoff(
+        RENAME_MAX_ATTEMPTS,
+        retryable_rename_error,
+        std::thread::sleep,
+        || fs::rename(from, to),
+    )
+}
 
 /// 启动期清理：不属于本进程、且超过此年龄的 `.tmp` 残留才删
 /// （避免误删并行进程正在写的文件）。TS `STALE_TEMP_MAX_AGE_MS`。
@@ -219,18 +260,7 @@ fn write_file_atomic_inner(
             fsync_best_effort(&handle).map_err(|e| FsError::io("fsync", tmp, e))?;
         }
     }
-    let mut attempt = 1;
-    loop {
-        match fs::rename(tmp, file) {
-            Ok(()) => break,
-            Err(e) => {
-                if attempt >= RENAME_MAX_ATTEMPTS || !retryable_rename_error(&e) {
-                    return Err(FsError::io("rename", file, e));
-                }
-                attempt += 1;
-            }
-        }
-    }
+    rename_with_retry(tmp, file).map_err(|e| FsError::io("rename", file, e))?;
     if opts.fsync {
         // rename 已是提交点；之后的耐久性增强一律 best-effort，
         // 不能把已成功提交误报失败（调用方不得据此回滚内存到旧值）。
@@ -295,18 +325,12 @@ pub struct LossyText {
 /// # Errors
 /// 重试耗尽后返回最后一次 I/O 错误。
 pub fn read_bytes_with_retry(file: &Path) -> Result<Vec<u8>, io::Error> {
-    let mut attempt = 1;
-    loop {
-        match fs::read(file) {
-            Ok(bytes) => return Ok(bytes),
-            Err(e) => {
-                if attempt >= READ_MAX_ATTEMPTS || !retryable_read_error(&e) {
-                    return Err(e);
-                }
-                attempt += 1;
-            }
-        }
-    }
+    retry_with_backoff(
+        READ_MAX_ATTEMPTS,
+        retryable_read_error,
+        std::thread::sleep,
+        || fs::read(file),
+    )
 }
 
 /// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
@@ -441,6 +465,38 @@ mod tests {
             String::from_utf8_lossy(&bytes),
             "{\n \"a\": [],\n \"b\": {}\n}"
         );
+    }
+
+    /// B4-12：重试之间按 10 / 40 / 160 ms 退避（旧实现连续重试不 sleep，杀软占用 10–100 ms
+    /// 就足以让 4 连试全部落空）；不值得重试的错误立即返回。
+    #[test]
+    fn retry_backs_off_between_attempts() {
+        let mut slept = Vec::new();
+        let mut calls = 0;
+        let out = retry_with_backoff(
+            4,
+            |e| e.kind() == io::ErrorKind::PermissionDenied,
+            |d| slept.push(d.as_millis()),
+            || {
+                calls += 1;
+                if calls < 4 {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(calls)
+                }
+            },
+        );
+        assert_eq!(out.expect("第 4 次成功"), 4);
+        assert_eq!(slept, vec![10, 40, 160]);
+        let mut slept = Vec::new();
+        let out: Result<(), _> = retry_with_backoff(
+            4,
+            |e| e.kind() == io::ErrorKind::PermissionDenied,
+            |d| slept.push(d.as_millis()),
+            || Err(io::Error::from(io::ErrorKind::NotFound)),
+        );
+        assert!(out.is_err());
+        assert!(slept.is_empty(), "不值得重试的错误不退避");
     }
 
     #[test]

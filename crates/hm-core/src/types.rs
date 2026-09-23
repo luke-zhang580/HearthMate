@@ -2000,6 +2000,9 @@ pub enum StoreKind {
     Arena,
     #[serde(rename = "settings")]
     Settings,
+    /// 「从备份恢复」的换入（B4-08）：失败 / 延期时挂一条，界面据此提示没恢复成。
+    #[serde(rename = "restore")]
+    Restore,
 }
 
 /// `StoreIssue.kind`：出了什么问题。
