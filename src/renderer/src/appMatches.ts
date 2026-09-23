@@ -15,6 +15,7 @@ import {
   invalidateMatchSummaryReq,
   matchesCanLoadOlder,
   matchesTotalFromPage,
+  mergeRefreshedMatchPage,
   replayArrowTarget,
 } from '../../shared/matches.js';
 import { host, st, hooks, setHost, type AppMatchesHost } from './appMatches/state.js';
@@ -516,11 +517,27 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     ) {
       return;
     }
-    st.matchesCache = page.records;
-    st.matchesTotal = matchesTotalFromPage(page.total, page.records.length);
+    // 同一范围内的版本号刷新：保住「加载更早」已翻出的记录与显示上限（D1-17）；
+    // 只有筛选 / 主播模式变化、清除 / 归档（总数变少）才整页替换
+    const merged =
+      st.matchesLoaded && st.matchesCacheScope === flightKey
+        ? mergeRefreshedMatchPage(
+            st.matchesCache,
+            st.matchesTotal,
+            page.records,
+            Number(page.total) || 0,
+            MATCH_PAGE_SIZE,
+            matchRecordKey,
+          )
+        : null;
+    st.matchesCache = merged ?? page.records;
+    st.matchesTotal = matchesTotalFromPage(page.total, st.matchesCache.length);
     // 勾了「含归档」时主进程不再回报 archived（范围内已含），保留上一次问到的局数
     if (page.archived !== undefined) st.matchesArchived = page.archived;
-    st.matchesDisplayLimit = MATCH_PAGE_SIZE;
+    st.matchesDisplayLimit = merged
+      ? Math.max(st.matchesDisplayLimit, MATCH_PAGE_SIZE)
+      : MATCH_PAGE_SIZE;
+    st.matchesCacheScope = flightKey;
     st.matchesLoaded = true;
     st.matchesCacheStreamerMode = streamerMode;
     if (st.matchesRetryTimer != null) {

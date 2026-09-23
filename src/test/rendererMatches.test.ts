@@ -265,3 +265,60 @@ test('战绩行保持表格行语义：不挂 role=button，可展开性走 aria
     assert.equal(rows[0]!.getAttribute('aria-expanded'), 'true');
   });
 });
+
+test('D1-17：「加载更早」翻出的旧记录与展开行在 matchesRevision 刷新后保留；总数变少（清除 / 归档）才整换', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const all = fakeMatches(401);
+    let reply: { records: unknown[]; total: number } = { records: all.slice(200, 400), total: 400 };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      lang: 'zh-CN',
+      i18n: I18N,
+      settings: { streamerMode: false },
+      hs: {},
+      game: {},
+      matchesRevision: 1,
+    }));
+    const state = await importRenderer<StateModule>('appMatches/state.js');
+    const matches = (await importRenderer<MatchesModule>('appMatches.js')) as MatchesModule & {
+      maybeRefetchMatches(force?: boolean): Promise<void>;
+    };
+    matches.initAppMatches({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        getMatchSummary: () => new Promise(() => {}),
+        getMatchPage: () => Promise.resolve(reply),
+        setMatchNote: () => Promise.resolve(true),
+      },
+      syncActionButtons: () => {},
+      reconcileMainCardPop: () => {},
+      renderDeckLibIfLoaded: () => {},
+      scheduleRender: () => {},
+    });
+    const st = state.st as StateModule['st'] & { matchesLoaded: boolean; matchesKey: string };
+    Object.assign(st, { matchesLoaded: false, matchesKey: '', matchesCache: [], matchesRev: 0 });
+    st.expandedMatchKeys.clear();
+    await matches.maybeRefetchMatches(true);
+    assert.equal(st.matchesCache.length, 200, '用例前提：首页 200 条');
+    // 用户点「加载更早」翻到第 2 页，并展开了一局旧的
+    st.matchesCache = [...all.slice(0, 200), ...st.matchesCache];
+    st.matchesDisplayLimit = 400;
+    st.expandedMatchKeys.add('k-5');
+
+    // 一局结束落库 → matchesRevision 抬版本 → force 刷新拿到最新 200 条（含新的一局）
+    reply = { records: all.slice(201, 401), total: 401 };
+    await matches.maybeRefetchMatches(true);
+    const keys = (st.matchesCache as { sourceKey: string }[]).map((r) => r.sourceKey);
+    assert.equal(keys.length, 401, '翻出来的旧记录被清回第一页');
+    assert.equal(keys[0], 'k-0');
+    assert.equal(keys.at(-1), 'k-400');
+    assert.equal(new Set(keys).size, 401, '合并要按键去重');
+    assert.ok(st.matchesDisplayLimit >= 400, '显示上限被复位成 200');
+    assert.ok(st.expandedMatchKeys.has('k-5'), '正在看的展开行不该消失');
+
+    // 清除战绩：总数变少 → 整换，不得残留已删记录
+    reply = { records: [], total: 0 };
+    await matches.maybeRefetchMatches(true);
+    assert.equal(st.matchesCache.length, 0);
+  });
+});

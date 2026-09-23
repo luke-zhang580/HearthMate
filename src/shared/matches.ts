@@ -152,6 +152,30 @@ export function matchesTotalFromPage(pageTotal: number | undefined, knownLen: nu
 }
 
 /**
+ * 版本号刷新（一局落库 / 侧车补录抬 matchesRevision）拿回最新一页时，保住「加载更早」已翻出的
+ * 更早记录（D1-17）。两边都按时间升序；返回合并后的缓存，或 null 表示应整页替换：
+ *   · 总数变少（清除 / 归档）——旧记录可能已被删，不能留；
+ *   · 新页没有占满一页——新页就是全集；
+ *   · 新旧两页没有交集——中间可能隔着没拉到的记录，拼起来会错位。
+ * 保留的只是旧缓存里「早于新页第一条」的那一段（按键找新页第一条在旧缓存里的位置）。
+ */
+export function mergeRefreshedMatchPage<T>(
+  prev: readonly T[],
+  prevTotal: number,
+  fresh: readonly T[],
+  freshTotal: number,
+  pageSize: number,
+  keyOf: (record: T) => string,
+): T[] | null {
+  if (!prev.length || fresh.length < pageSize) return null;
+  if (!(freshTotal >= prevTotal)) return null;
+  const firstFresh = keyOf(fresh[0]!);
+  const at = prev.findIndex((r) => keyOf(r) === firstFresh);
+  if (at <= 0) return null;
+  return [...prev.slice(0, at), ...fresh];
+}
+
+/**
  * 筛选下拉选项：优先服务端 facet（全集）；缺失时回退本地缓存去重排序；
  * 无论哪条路径，当前选中值都必须保留在选项里，否则 fillSelect 会把它清掉并发出无筛选查询（R-05）。
  */

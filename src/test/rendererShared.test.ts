@@ -16,6 +16,7 @@ import {
   matchesTotalFromPage,
   replayArrowTarget,
   settleMatchSummaryReq,
+  mergeRefreshedMatchPage,
 } from '../shared/matches.js';
 import { setBounded } from '../shared/cache.js';
 import {
@@ -640,4 +641,20 @@ test('R06：同键失效后释放在途所有权；旧回包不能清新请求�
   assert.equal(other.matchesSummaryInFlightKey, 'new', '旧请求不得清理新请求标记');
   settleMatchSummaryReq(other, seqNew!);
   assert.equal(other.matchesSummaryInFlightKey, null);
+});
+
+test('mergeRefreshedMatchPage：同范围刷新保留更早段；新页不满 / 无交集 / 总数变少都整换（D1-17）', () => {
+  const k = (n: number): string => `k${n}`;
+  const range = (a: number, b: number): number[] => Array.from({ length: b - a }, (_v, i) => a + i);
+  const prev = range(0, 6);
+  // 页大小 3：新页 [4,5,6]，旧缓存里 4 之前的 0..3 保留
+  assert.deepEqual(mergeRefreshedMatchPage(prev, 6, [4, 5, 6], 7, 3, k), range(0, 7));
+  assert.equal(mergeRefreshedMatchPage(prev, 6, [5, 6], 7, 3, k), null, '新页不满一页 = 全集');
+  assert.equal(mergeRefreshedMatchPage(prev, 6, [7, 8, 9], 10, 3, k), null, '无交集会错位');
+  assert.equal(
+    mergeRefreshedMatchPage(prev, 6, [3, 4, 5], 5, 3, k),
+    null,
+    '总数变少（清除 / 归档）',
+  );
+  assert.equal(mergeRefreshedMatchPage([], 0, [1, 2, 3], 3, 3, k), null);
 });
