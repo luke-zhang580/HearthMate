@@ -793,7 +793,7 @@ mod tests {
             while !c.due(now) {
                 let slice = c.sleep_ms(now);
                 assert!(
-                    slice > 0 && slice <= DISABLED_IDLE_MS,
+                    (1..=DISABLED_IDLE_MS).contains(&slice),
                     "{f:?}：切片 {slice}"
                 );
                 now += slice;
