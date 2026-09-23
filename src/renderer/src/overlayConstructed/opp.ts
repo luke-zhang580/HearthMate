@@ -6,7 +6,7 @@ import { t, fmt, fmtOr, fmtPlural } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
-import { lookupArchetypeStat } from '../overlayMath.js';
+import { lookupOppArchetypeStat } from '../overlayMath.js';
 import {
   drawOddsFor,
   formatDrawPct,
@@ -65,10 +65,7 @@ function oppStructureSlice(): unknown {
   const st = s.settings;
   const normal = s.settings.uiMode !== 'expert';
   const opp = s.opp;
-  const archStat =
-    opp.archetype && s.cloud?.archetypes
-      ? lookupArchetypeStat(opp.archetype.name, s.cloud.archetypes)
-      : undefined;
+  const archStat = lookupOppArchetypeStat(opp.archetype, s.cloud?.archetypes);
 
   return {
     ...oppPanelFpSlice({
@@ -203,7 +200,7 @@ export function renderOppPanel(): boolean {
     setTip(dot, klass);
   }
   // 副标题窄时省略号截断：完整信息（职业+昵称+疑似套路+历史战绩）常驻 title；
-  // 云端原型环境胜率有数据时追加一行（按英文 slug / 本地名双向尝试）
+  // 云端原型环境胜率有数据时追加一行（按宿主给的云端键查，IR-G3-01；旧宿主没给键才按名字回退）
   let subTitle = subText;
   if (ambiguous) {
     subTitle = subTitle
@@ -212,7 +209,7 @@ export function renderOppPanel(): boolean {
   }
   const archetypes = liveState()?.cloud?.archetypes;
   if (opp.archetype && archetypes) {
-    const stat = lookupArchetypeStat(opp.archetype.name, archetypes);
+    const stat = lookupOppArchetypeStat(opp.archetype, archetypes);
     if (stat) {
       const wrLine = fmt('cloud.archetypeWrSample', {
         wr: stat.wr.toFixed(1),

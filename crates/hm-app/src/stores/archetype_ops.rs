@@ -233,6 +233,7 @@ pub(super) fn match_with_guess(
             .collect(),
         id: hit.id,
         cloud_id: hit.cloud_id,
+        cloud_key: hit.cloud_key,
         guess,
         history_games,
     })

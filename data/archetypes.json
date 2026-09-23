@@ -1,7 +1,7 @@
 {
   "version": 3,
   "patch": "36.6",
-  "_comment": "2026-09（圣甲虫年，逃离紫罗兰监狱 36.4.2–36.6 环境，标注补丁 36.6）标准环境原型库。数据来源：Firestone 公开统计 legend-diamond / last-patch 切片 top 24（npm run refresh-archetypes 于 2026-09-20 抓取），coreCards 全部经 HearthstoneJSON latest 校验存在，同职业各原型的核心卡互不相交。维护方法：1) 随天梯环境增删 archetypes 条目，cloudId 填主 Firestone 原型 id；同核变体填入 cloudIds，便于下次对账且避免重复建模；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造，经典系列（EX1/CS1/CS2/NEW1）不入核心；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
+  "_comment": "2026-09（圣甲虫年，逃离紫罗兰监狱 36.4.2–36.6 环境，标注补丁 36.6）标准环境原型库。数据来源：Firestone 公开统计 legend-diamond / last-patch 切片 top 24（npm run refresh-archetypes 于 2026-09-20 抓取），coreCards 全部经 HearthstoneJSON latest 校验存在，同职业各原型的核心卡互不相交。维护方法：1) 随天梯环境增删 archetypes 条目，cloudId 填主 Firestone 原型 id、cloudName 填它的 Firestone 原型名（slug，悬浮层按它查云端环境胜率；云端没有对应写空串）；同核变体填入 cloudIds，便于下次对账且避免重复建模；2) klass 用大写职业码（MAGE/HUNTER/…）；3) coreCards 只用确定存在的卡牌 id（用 HearthstoneJSON 核对），宁缺毋滥，勿编造，经典系列（EX1/CS1/CS2/NEW1）不入核心；4) minMatches 为命中阈值；5) 每条可用 _comment 写中文说明；6) name 提供 zh/en。社区可直接编辑本文件。",
   "_comment_v3": "v3 格式（向后兼容 v2）：coreCards 条目可为纯字符串（权重默认 1）或 { id, weight }。权重语义：1=普通签名卡；2=明确招牌卡（原型名片级）；3=独占决定性信号（如任务卡）——只有 weight≥3 的卡允许单卡判定，minMatches:1 但全为默认权重的原型不再单卡命中（防误标）。可选 excludeCards：对手打出其中任意一张即强降权本原型（用于任务卡 / 海盗龙包这类构筑互斥信号；只降权不否决，防随机生成卡误杀）。权重与负信号标注宁少勿滥：只标 _comment 里点得出名字的招牌卡，拿不准的保持默认。",
   "archetypes": [
     {
@@ -12,6 +12,7 @@
         "en": "Attack Druid"
       },
       "cloudId": 42204,
+      "cloudName": "attack-druid",
       "_comment": "36.6 环境头号强权（云端 legend-diamond 31.8 万局、胜率 58%）：费伍德树人+污染厨房/小蜘蛛铺场配加速光环与波涛形塑跳费；权重：费伍德树人（CATA_131）与污染厨房（JAIL_200）为体系招牌 ×2。azshara-druid（cloudId 41306，5 千局）核心与本原型几乎重合，不单列。",
       "coreCards": [
         {
@@ -38,6 +39,7 @@
         "en": "Companion Hunter"
       },
       "cloudId": 42095,
+      "cloudName": "companion-hunter",
       "_comment": "驯服宠物+灵语猎手+迁徙的雷象的野兽伙伴体系（云端 3.9 千局，猎人唯一进入 top 32 的原型）；权重：驯服宠物（MEND_300）为体系招牌 ×2；负信号：打出《食物链》任务（TLC_830）者按任务猎归类",
       "coreCards": [
         {
@@ -62,6 +64,7 @@
         "zh": "任务猎",
         "en": "Quest Hunter"
       },
+      "cloudName": "",
       "_comment": "失落之城任务《食物链》为唯一信号，见到即判定；权重 3 = 独占决定性信号，允许单卡判定。36.6 环境未进云端 top 32，保留作任务卡兜底",
       "coreCards": [
         {
@@ -79,6 +82,7 @@
         "en": "Quest Mage"
       },
       "cloudId": 741,
+      "cloudName": "quest-mage",
       "_comment": "失落之城任务《禁忌序列》为唯一信号（云端 9.5 千局）；权重 3 = 独占决定性信号，允许单卡判定",
       "coreCards": [
         {
@@ -96,6 +100,7 @@
         "en": "Leyline Mage"
       },
       "cloudId": 42096,
+      "cloudName": "leyline-mage",
       "_comment": "大地的裂变魔网包：魔力行者+魔网枢纽+湍流之针+秘魔刃豹（云端 4.8 万局）；权重：魔力行者（MEND_501）为包核心 ×2；激寒急流/初始之火与烧脸法共用，不入核心；负信号：打出《禁忌序列》任务（TLC_460）者按任务法归类",
       "coreCards": [
         {
@@ -121,6 +126,7 @@
         "en": "Burn Mage"
       },
       "cloudId": 733,
+      "cloudName": "burn-mage",
       "_comment": "奥术涌流+奥术弹幕+时光扭曲先知的直伤流（云端 1.7 万局）；权重：奥术涌流（CATA_489）为体系招牌 ×2；激寒急流/冬泉雏龙与地脉法、任务法共用，不入核心；负信号同地脉法",
       "coreCards": [
         {
@@ -145,6 +151,7 @@
         "en": "Quest Priest"
       },
       "cloudId": 815,
+      "cloudName": "quest-priest",
       "_comment": "失落之城任务《达致平衡》为唯一信号（云端 22 万局，牧师第一选择）；权重 3 = 独占决定性信号，允许单卡判定",
       "coreCards": [
         {
@@ -162,6 +169,7 @@
         "en": "Thief Priest"
       },
       "cloudId": 898,
+      "cloudName": "thief-priest",
       "_comment": "夺魂者阿扎丽娜+无拘之魂/心灵扫荡者的偷牌包，配月翼信使与月亮井（云端 9.4 万局）；权重：夺魂者阿扎丽娜（JAIL_430）为原型名片 ×2；纠缠宿命归控制牧；负信号：打出《达致平衡》任务（TLC_817）者按任务牧归类",
       "coreCards": [
         {
@@ -187,6 +195,7 @@
         "en": "Control Priest"
       },
       "cloudId": 665,
+      "cloudName": "control-priest",
       "_comment": "麦迪文的胜利+净化祭司+纠缠宿命+噬灵疫病的解场续航流（云端 8.1 万局）；权重：麦迪文的胜利（CATA_308）为原型名片 ×2；预言师三个牧师原型共用，不入核心；负信号：打出《达致平衡》任务（TLC_817）者按任务牧归类",
       "coreCards": [
         {
@@ -211,6 +220,7 @@
         "en": "Two-Bit Rogue"
       },
       "cloudId": 42165,
+      "cloudName": "two-bit-rogue",
       "_comment": "云端称 Two-Bit Rogue（5.4 千局）：大量 2 费卡喂玉莲帮捣蛋鬼与青玉守卫；权重：两张 payoff（JAIL_470、JAIL_474）×2；异教地图/暮光祭礼/玉莲帮荷官与其它贼原型共用，不入核心",
       "coreCards": [
         {
@@ -233,6 +243,7 @@
         "en": "Harold Rogue"
       },
       "cloudId": 41851,
+      "cloudName": "harold-rogue",
       "cloudIds": [41851, 42505],
       "_comment": "暮光祭礼+癫狂的追随者+暮光主母/古神的眼线的古神包（云端 harold-rogue 4.2 万局），含带军情七处补给官/杀手与间谍女郎的潜行变体 sneaky-harold-rogue（cloudId 42505，11.8 万局）；权重：暮光祭礼（CATA_785）为体系招牌 ×2",
       "coreCards": [
@@ -257,6 +268,7 @@
         "en": "Ayaya Rogue"
       },
       "cloudId": 42200,
+      "cloudName": "ayaya-rogue",
       "_comment": "黑掌的链镖+致命贿赂+迦罗娜的奋战，配异教地图与玉莲帮荷官（云端 3.2 万局）；权重：黑掌的链镖（JAIL_503）为原型名片 ×2",
       "coreCards": [
         {
@@ -278,6 +290,7 @@
         "en": "Zee Shaman"
       },
       "cloudId": 42162,
+      "cloudName": "zee-shaman",
       "_comment": "Mug'Zee 随从阵：女巫的学徒+火羽精灵+神圣布蛋者+被破解的安保机器人（云端 2.8 万局、胜率 57%）；权重：Mug'Zee（JAIL_800）为原型名片 ×2；天空之墙哨兵与哈罗德萨共用，不入核心",
       "coreCards": [
         {
@@ -300,6 +313,7 @@
         "en": "Mug Shaman"
       },
       "cloudId": 42161,
+      "cloudName": "mug-shaman",
       "_comment": "法术爆发流：熔炼黄金+寒霜冰爆+风暴怒火+雷霆动地+炽焰祈咒（云端 1.6 万局）；权重：熔炼黄金（JAIL_801）为体系招牌 ×2；静电震击与哈罗德萨共用，不入核心",
       "coreCards": [
         {
@@ -321,6 +335,7 @@
         "en": "Harold Shaman"
       },
       "cloudId": 41853,
+      "cloudName": "harold-shaman",
       "_comment": "穆拉丁的奋战+始源监督者+能量仪式+天空之墙哨兵的中速构筑（云端 2.0 万局）；权重：穆拉丁的奋战（CATA_568）为原型区分点 ×2",
       "coreCards": [
         {
@@ -341,6 +356,7 @@
         "en": "Pure Paladin"
       },
       "cloudId": 637,
+      "cloudName": "pure-paladin",
       "_comment": "警戒哨卫+正义保护者+飞龙机动+时间流具象/时序光环的纯职业构筑（云端 1.9 万局、胜率 56%），取代 36.2 的光环骑/快攻骑两条；权重：警戒哨卫（JAIL_035）为原型名片 ×2",
       "coreCards": [
         {
@@ -364,6 +380,7 @@
         "en": "Dragon Warrior"
       },
       "cloudId": 984,
+      "cloudName": "dragon-warrior",
       "_comment": "乘风浮龙+黑暗的龙骑士+先觉蜿变幼龙+载蛋雏龙/龙巢守护者的龙包（云端 20 万局、胜率 60%）；权重：乘风浮龙（TLC_600）为原型名片 ×2；影焰晕染/烈火炙烤全体战士共用，不入核心；负信号：打出钩手拖曳/火炮长者按龙海盗战归类",
       "coreCards": [
         {
@@ -389,6 +406,7 @@
         "en": "Dragon Pirate Warrior"
       },
       "cloudId": 42506,
+      "cloudName": "dragon-pirate-warrior",
       "_comment": "龙包之上加钩手拖曳+火炮长的海盗包（云端 6.9 万局、胜率 60%）；只用两张海盗 payoff 识别，龙牌归龙战；权重：两张 payoff ×2；负信号：打出眺望陆地/炸药工程师（纯海盗配套）者按海盗战归类",
       "coreCards": [
         {
@@ -414,6 +432,7 @@
         "en": "Pirate Warrior"
       },
       "cloudId": 750,
+      "cloudName": "pirate-warrior",
       "_comment": "眺望陆地+手持火炮+炸药工程师+喷发火山的纯海盗快攻（云端 5.1 万局、胜率 59%）；钩手拖曳/火炮长与龙海盗战共用，不入核心；权重：眺望陆地（CAP_102）×2；负信号：打出乘风浮龙/黑暗的龙骑士者按龙海盗战归类",
       "coreCards": [
         {
@@ -438,6 +457,7 @@
         "en": "Quest Warrior"
       },
       "cloudId": 756,
+      "cloudName": "quest-warrior",
       "_comment": "云端 quest-warrior（6.7 千局）：为了荣耀！+远祖之斧+永时困苦+放出鳄鱼+屠灭；任务卡本体未进携带榜前八，暂以配套卡识别，权重全部默认",
       "coreCards": [
         "TIME_715",
@@ -456,6 +476,7 @@
         "en": "Harold Warrior"
       },
       "cloudId": 41856,
+      "cloudName": "harold-warrior",
       "_comment": "灾变战斧+灼烧掠夺者+奥卓克希昂/灭世者死亡之翼的大后期构筑（云端 5.7 千局）；权重：灾变战斧（CATA_580）为原型名片 ×2",
       "coreCards": [
         {
@@ -477,6 +498,7 @@
         "en": "Rafaam Warlock"
       },
       "cloudId": 41148,
+      "cloudName": "xl-rafaamlock",
       "cloudIds": [41148, 41865, 666, 42547],
       "_comment": "秘密监控+笼中颅骨+孤守晶塔+诅咒之链/暗誓信徒的术士主干，覆盖云端 xl-rafaamlock（12.8 万局）、harold-warlock（cloudId 41865，10.6 万局）、demon-warlock（666）、drake-warlock（42547）四条同核变体，取代 36.2 的先驱术；权重：秘密监控（JAIL_514）与笼中颅骨（JAIL_513）双招牌 ×2",
       "coreCards": [
@@ -505,6 +527,7 @@
         "en": "Divergence Warlock"
       },
       "cloudId": 41151,
+      "cloudName": "divergence-warlock",
       "_comment": "裂解术+暗影轮射+超光子弹幕的法术控制流，配腐心树妖与咒怨之墓（云端 2.3 万局）；权重：裂解术（TIME_030）为原型名片 ×2；地狱烈焰/吸取灵魂为经典卡，不入核心",
       "coreCards": [
         {
@@ -526,6 +549,7 @@
         "en": "Unholy Death Knight"
       },
       "cloudId": 3658,
+      "cloudName": "unholy-dk",
       "_comment": "墓地之力+塔兰吉的奋战+累叠食尸鬼+鱼人木乃伊的尸体铺场体系（云端 unholy-dk 2.0 万局、胜率 58%）；权重：墓地之力（RLK_707）为体系招牌 ×2；残骸大炮/重生的翼手龙三个 DK 原型共用，不入核心",
       "coreCards": [
         {
@@ -548,6 +572,7 @@
         "en": "Egg Death Knight"
       },
       "cloudId": 40968,
+      "cloudName": "buu-egg-dk",
       "_comment": "锯骨巨魔+病变虫群+愤怒残魂+饮血术+安魂仪典（云端 buu-egg-dk 2.0 万局）；权重：锯骨巨魔（JAIL_444）为原型名片 ×2；克赫洛斯之卵已不在携带榜前八，移出核心",
       "coreCards": [
         {
@@ -569,6 +594,7 @@
         "en": "Harold Death Knight"
       },
       "cloudId": 41854,
+      "cloudName": "bbu-harold-dk",
       "_comment": "着魔的技师+试验演示+悼念成真+感染吐息的复活/亡语流（云端 bbu-harold-dk 3.1 万局）；权重：着魔的技师（CATA_780）为原型名片 ×2",
       "coreCards": [
         {
@@ -590,6 +616,7 @@
         "en": "Void Demon Hunter"
       },
       "cloudId": 42166,
+      "cloudName": "void-soul-dh",
       "_comment": "虚空灵魂+虚空冲击+星尘之镰+邪恶的虚鳞纳迦体系（云端 4.0 万局、胜率 56%）；权重：虚空灵魂（JAIL_732）为体系招牌 ×2；伊利达雷研习/虫害侵扰与献祭瞎共用，不入核心",
       "coreCards": [
         {
@@ -612,6 +639,7 @@
         "en": "Raza Demon Hunter"
       },
       "cloudId": 42470,
+      "cloudName": "raza-dh",
       "_comment": "灵魂献祭+永存蟑螂+艾瑞达欺诈者+布洛克斯加的奋战/王室图书管理员（云端 raza-dh 2.9 万局）；权重：灵魂献祭（JAIL_EVENT_101）为原型名片 ×2",
       "coreCards": [
         {

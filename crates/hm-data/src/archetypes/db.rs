@@ -105,6 +105,54 @@ pub struct Archetype {
         skip_serializing_if = "Option::is_none"
     )]
     pub cloud_id: Option<i64>,
+    /// 云端（Firestone）原型名（可选，IR-G3-01）：slug，如 `attack-druid`，是云端胜率表
+    /// （`cloud.archetypes`）的键。空串 = 显式标注「云端没有对应」；缺省时按英文名 slug 化
+    /// （见 [`archetype_cloud_key`]）。
+    ///
+    /// 宽松读：非字符串一律当缺省，**不**因为这一项把整条原型丢掉。
+    #[serde(
+        rename = "cloudName",
+        default,
+        deserialize_with = "lenient_cloud_name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloud_name: Option<String>,
+}
+
+/// `cloudName` 的宽松反序列化：字符串（去首尾空白、≤ 200 个 UTF-16 码元）取值，其余一律 `None`。
+fn lenient_cloud_name<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    Ok(raw
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.encode_utf16().count() <= 200)
+        .map(str::to_owned))
+}
+
+/// 原型在云端胜率表里的键（IR-G3-01）。
+///
+/// 标了 `cloudName` 就用它（空串 = 云端没有对应 → `None`）；没标（旧版 / 用户手写的库）时按英文名
+/// slug 化——全小写、空白改连字符，与渲染层旧的名字回退同口径。悬浮层按这个键查表，不再拿本地化
+/// 显示名去碰 Firestone 的 slug（中文界面以前 0/28 命中）。
+#[must_use]
+pub fn archetype_cloud_key(arch: &Archetype) -> Option<String> {
+    match arch.cloud_name.as_deref() {
+        Some(name) => (!name.is_empty()).then(|| name.to_string()),
+        None => {
+            let slug = arch
+                .name
+                .en
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-");
+            (!slug.is_empty()).then_some(slug)
+        }
+    }
 }
 
 /// `cloudId` 的宽松反序列化：整数（含 `42204.0` 这种整值浮点）取值，其余一律 `None`。
@@ -136,6 +184,9 @@ pub struct ArchetypeMatch {
     /// 云端原型 id（条目标了才有）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_id: Option<i64>,
+    /// 云端胜率表的键（IR-G3-01，见 [`archetype_cloud_key`]）；云端没有对应时缺省。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_key: Option<String>,
     pub name: String,
     pub matched_count: i64,
     /// 带权命中分（负信号惩罚后），保留 3 位小数。
@@ -476,6 +527,7 @@ impl ArchetypeDb {
         Some(ArchetypeMatch {
             id: best.arch.id.clone(),
             cloud_id: best.arch.cloud_id,
+            cloud_key: archetype_cloud_key(&best.arch),
             name: if lang == "zh" {
                 best.arch.name.zh.clone()
             } else {
@@ -704,6 +756,61 @@ mod tests {
         let mut db = ArchetypeDb::new();
         db.load_from_values(&[json!({ "patch": "36.2", "archetypes": list })]);
         db
+    }
+
+    /// IR-G3-01：命中结果带云端胜率表的键，与界面语言无关——标了 `cloudName` 用它、空串 = 云端没有对应、
+    /// 没标按英文名 slug 化；`cloudName` 不是字符串时宽松当缺省，不丢整条。
+    #[test]
+    fn match_carries_cloud_key_independent_of_language() {
+        let mut a = arch("a", "MAGE", json!(["A1", "A2"]), 2);
+        a["cloudName"] = json!("xl-rafaamlock");
+        let mut b = arch("b", "HUNTER", json!(["B1", "B2"]), 2);
+        b["cloudName"] = json!("");
+        let c = arch("c", "ROGUE", json!(["C1", "C2"]), 2);
+        let mut d = arch("d", "PRIEST", json!(["D1", "D2"]), 2);
+        d["cloudName"] = json!(42);
+        let db = db_with(vec![a, b, c, d]);
+        assert_eq!(db.len(), 4, "cloudName 不是字符串也不丢整条");
+        let hit = |klass: &str, cards: [&str; 2]| {
+            db.match_archetype(Some(klass), &cards.map(String::from), "zh")
+                .expect("命中")
+        };
+        let mage = hit("MAGE", ["A1", "A2"]);
+        assert_eq!(mage.name, "中-a", "显示名跟界面语言");
+        assert_eq!(
+            mage.cloud_key.as_deref(),
+            Some("xl-rafaamlock"),
+            "查表键不跟"
+        );
+        assert_eq!(hit("HUNTER", ["B1", "B2"]).cloud_key, None);
+        assert_eq!(
+            hit("ROGUE", ["C1", "C2"]).cloud_key.as_deref(),
+            Some("en-c")
+        );
+        assert_eq!(
+            hit("PRIEST", ["D1", "D2"]).cloud_key.as_deref(),
+            Some("en-d")
+        );
+
+        let named = |en: &str, cloud: Option<&str>| Archetype {
+            id: "x".into(),
+            klass: "MAGE".into(),
+            name: ArchetypeName {
+                zh: "某".into(),
+                en: en.into(),
+            },
+            core_cards: vec![ArchetypeCardEntry::Id("X1".into())],
+            min_matches: 1,
+            exclude_cards: None,
+            cloud_id: None,
+            cloud_name: cloud.map(str::to_owned),
+        };
+        assert_eq!(
+            archetype_cloud_key(&named("Quest  Hunter", None)).as_deref(),
+            Some("quest-hunter"),
+            "空白折叠成一个连字符"
+        );
+        assert_eq!(archetype_cloud_key(&named("Quest Hunter", Some(""))), None);
     }
 
     #[test]

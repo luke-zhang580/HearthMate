@@ -84,7 +84,12 @@ confidence?: number, ambiguous?: boolean,
 /**
  * 逐张推测用到的本机历史局数（WP-4A / F1-09）；0 局（只按原型核心牌先验）时缺省
  */
-historyGames?: number, };
+historyGames?: number, 
+/**
+ * 云端胜率表（`CloudVM.archetypes`）的键：Firestone 原型名 slug（IR-G3-01）。
+ * 渲染层按它查环境胜率，不拿本地化显示名去查；云端没有对应时缺省
+ */
+cloudKey?: string, };
 
 export type OppGuessCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, seen: boolean, 
 /**

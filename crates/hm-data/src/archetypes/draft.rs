@@ -356,6 +356,7 @@ pub fn build_refresh_draft(
             "klass": klass,
             "name": { "zh": name, "en": name },
             "cloudId": row.id,
+            "cloudName": row.name,
             "_comment": format!(
                 "应用内刷新（{}）自 {} 公开统计生成：{} 局{}；核心卡取平均每局携带 ≥0.5 份、与同职业已有原型不重叠的牌。权重、负信号与中文名待人工校对。",
                 input.generated_label, REFRESH_SOURCE_NAME, row.total_games.round(), wr_text
@@ -590,6 +591,11 @@ mod tests {
             "疑似过期的也不删，只在报告里提示"
         );
         assert_eq!(list[2]["cloudId"], json!(2));
+        assert_eq!(
+            list[2]["cloudName"],
+            json!("face-hunter"),
+            "新条目带云端胜率表的键（IR-G3-01）"
+        );
         assert_eq!(d.library["_comment"], json!("人工策展"), "原文件的键保留");
         assert_eq!(d.library["patch"], json!("36.8"), "补丁号跟上游");
         assert_eq!(d.library["_basePatch"], json!("36.6"));
@@ -607,6 +613,7 @@ mod tests {
             .expect("新原型可命中");
         assert_eq!(hit.id, "face-hunter-cloud2");
         assert_eq!(hit.cloud_id, Some(2));
+        assert_eq!(hit.cloud_key.as_deref(), Some("face-hunter"));
     }
 
     #[test]

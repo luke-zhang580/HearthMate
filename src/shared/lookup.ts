@@ -18,3 +18,17 @@ export function lookupArchetypeStat<T>(
   if (lowered !== undefined) return lowered;
   return own(map, lower.replace(/\s+/g, '-'));
 }
+
+/**
+ * 对手原型 → 云端环境胜率（IR-G3-01）。云端表以 Firestone 原型名（slug）为键：宿主给了 `cloudKey`
+ * 就只按键查（稳定口径；查不到即云端没有这个原型，不再拿显示名去猜）；旧宿主没给键时退回按名字的
+ * 三级回退。中文界面的显示名（「攻击德（树人德）」）按名字永远查不到 slug。
+ */
+export function lookupOppArchetypeStat<T>(
+  archetype: { name: string; cloudKey?: string } | null | undefined,
+  map: Record<string, T> | undefined | null,
+): T | undefined {
+  if (!archetype || !map) return undefined;
+  if (archetype.cloudKey) return own(map, archetype.cloudKey);
+  return lookupArchetypeStat(archetype.name, map);
+}

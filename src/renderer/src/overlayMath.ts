@@ -19,7 +19,7 @@ export {
   type OppLinkCard,
   type TurnTimerTone,
 } from '../../shared/overlay.js';
-export { lookupArchetypeStat } from '../../shared/lookup.js';
+export { lookupOppArchetypeStat } from '../../shared/lookup.js';
 export { arenaOfferWrTone } from '../../shared/arena.js';
 
 type MetaCardVM = NonNullable<AppState['metaStats']>[string];

@@ -266,6 +266,8 @@ pub struct ArchetypeHit {
     pub id: String,
     /// 云端原型 id（WP-4A）。
     pub cloud_id: Option<i64>,
+    /// 云端胜率表（`cloud.archetypes`）的键：Firestone 原型名 slug（IR-G3-01）；云端没有对应时 `None`。
+    pub cloud_key: Option<String>,
     /// 逐张推测（WP-4A / F1-09）：原型核心牌 ∪ 本机历史里该原型对手出过的牌。
     /// 空 = 宿主没给推测，`oppVM.guess` 退回只列 `core` 的已见 / 未见。
     pub guess: Vec<ArchetypeGuessCard>,

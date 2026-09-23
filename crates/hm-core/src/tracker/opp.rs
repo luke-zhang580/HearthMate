@@ -335,6 +335,7 @@ impl Tracker {
             confidence: h.confidence,
             ambiguous: h.ambiguous.then_some(true),
             history_games: (!h.guess.is_empty() && h.history_games > 0).then_some(h.history_games),
+            cloud_key: h.cloud_key.clone(),
         });
         let guess = match (&arch_hit, self.cs.opp_deck_imported) {
             // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）
@@ -563,6 +564,36 @@ mod guess_tests {
         assert!(c.seen);
         assert_eq!(c.prob, None, "已见的牌不给概率");
         assert_eq!(c.unplayable, None);
+    }
+
+    /// IR-G3-01：`OppVM.archetype` 透传宿主给的云端胜率表键，显示名本地化不影响它。
+    #[test]
+    fn archetype_vm_carries_cloud_key() {
+        let hit = ArchetypeHit {
+            name: "攻击德（树人德）".into(),
+            matched_count: 3,
+            cloud_key: Some("attack-druid".into()),
+            ..ArchetypeHit::default()
+        };
+        let vm = tracker(hit).opp_vm();
+        let arch = vm.archetype.expect("命中原型");
+        assert_eq!(arch.name, "攻击德（树人德）");
+        assert_eq!(arch.cloud_key.as_deref(), Some("attack-druid"));
+        let json = serde_json::to_value(&arch).expect("序列化");
+        assert_eq!(json["cloudKey"], serde_json::json!("attack-druid"));
+
+        let vm = tracker(ArchetypeHit {
+            name: "任务猎".into(),
+            matched_count: 1,
+            ..ArchetypeHit::default()
+        })
+        .opp_vm();
+        let arch = vm.archetype.expect("命中原型");
+        assert_eq!(arch.cloud_key, None, "云端没有对应");
+        assert!(serde_json::to_value(&arch)
+            .expect("序列化")
+            .get("cloudKey")
+            .is_none());
     }
 
     #[test]
