@@ -14,5 +14,7 @@ updates:
     groups:
       github-actions:
         patterns: ['*']
+    # 提交 / PR 标题按仓库口径 `<type>(<scope>): …`，即 `ci(deps): bump …`
     commit-message:
       prefix: ci
+      include: scope
