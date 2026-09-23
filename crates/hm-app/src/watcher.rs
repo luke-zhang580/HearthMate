@@ -919,9 +919,12 @@ impl LogWatcher {
 
         // 正扫窗口内**全部** CREATE_GAME 取最早一局（L1）；没有就回退 GameState 的
         // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`（CR-05）。
-        let located = tail::locate_power_catchup_start(&mut file, size, scan_min)
-            .map_err(CatchupError::Scan)?;
-        self.note_chunk(size - scan_min);
+        // 逐块推进「扫描」进度（C1-07：64 MiB 窗口约 0.5 s，旧实现整段不可见、进度一步跳满）
+        let located = tail::locate_power_catchup_start_with(&mut file, size, scan_min, &mut |n| {
+            self.note_chunk(n);
+            self.publish_progress(app, false);
+        })
+        .map_err(CatchupError::Scan)?;
         self.publish_progress(app, false);
         tokio::task::yield_now().await;
         let Some(tail::PowerCatchupStart {
@@ -1367,41 +1370,57 @@ fn sibling_log(dir: &Path, canonical: &str, fixture: &str) -> PathBuf {
     p
 }
 
-/// 起日志轮询任务（TS `watcher.start()`）。
+/// 起日志轮询线程（TS `watcher.start()`）。
 ///
-/// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（AR-05）：panic 后按退避
-/// 等一会儿、**换一个全新的 [`LogWatcher`]**（旧的可能停在追赶半途）再继续——下一拍按
-/// 「会话目录变了」重新 `init_session`，与冷启动同一条路。
+/// **专用 OS 线程**（C1-07，同 hm-memory 的口径）：一拍里全是同步文件 IO——`read_dir` /
+/// `metadata` / 增量读、追赶期整读 ≤8 MiB、定位反扫 ≤64 MiB（约 0.5 s）、逐块回放——
+/// 以前作为 tokio 任务跑在工作线程上（数量 = 核数），追赶期间独占一个工作线程，穿透 / 广播 /
+/// 跟窗在同一运行时里排队。现在一拍用 `tauri::async_runtime::block_on` 就地驱动在本线程上
+/// （tokio 的 `block_on` 在调用线程上 poll，不占工作线程；拍内的 `yield_now` / 计时照常可用）。
+///
+/// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（AR-05，登记为
+/// [`crate::supervise::LoopId::LogWatcher`]）：panic 后按退避等一会儿、**换一个全新的
+/// [`LogWatcher`]**（旧的可能停在追赶半途）再继续——下一拍按「会话目录变了」重新
+/// `init_session`，与冷启动同一条路。
 pub fn spawn_log_watcher(app: &AppHandle) {
-    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut w = LogWatcher::new();
-        loop {
-            let Some(ctx) = handle.try_state::<AppContext>() else {
-                tokio::time::sleep(std::time::Duration::from_millis(POLL_IDLE_MS)).await;
-                continue;
-            };
-            let (quitting, running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
-            if quitting {
-                return;
-            }
-            let wait = w.poll_interval_ms(running, crate::logging::now_ms());
-            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-            if ctx.with(|c| c.is_quitting) {
-                return;
-            }
-            let tick = ctx
-                .supervisor()
-                .tick_async(LoopId::LogWatcher, crate::logging::now_ms, w.tick(&handle))
-                .await;
-            if let Tick::Panicked { backoff_ms } = tick {
-                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-                w = LogWatcher::new();
-                crate::app::broadcast(&handle);
-            }
+    let spawned = std::thread::Builder::new()
+        .name("hm-log-watcher".to_string())
+        .spawn(move || run_log_watcher(&handle));
+    if let Err(e) = spawned {
+        tracing::error!("[watcher] 起日志轮询线程失败：{e}");
+    }
+}
+
+/// 日志轮询线程的主循环（[`spawn_log_watcher`]）。
+fn run_log_watcher(handle: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
+    let sleep = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+    let mut w = LogWatcher::new();
+    loop {
+        let Some(ctx) = handle.try_state::<AppContext>() else {
+            sleep(POLL_IDLE_MS);
+            continue;
+        };
+        let (quitting, running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
+        if quitting {
+            return;
         }
-    });
+        sleep(w.poll_interval_ms(running, crate::logging::now_ms()));
+        if ctx.with(|c| c.is_quitting) {
+            return;
+        }
+        let tick = tauri::async_runtime::block_on(ctx.supervisor().tick_async(
+            LoopId::LogWatcher,
+            crate::logging::now_ms,
+            w.tick(handle),
+        ));
+        if let Tick::Panicked { backoff_ms } = tick {
+            sleep(backoff_ms);
+            w = LogWatcher::new();
+            crate::app::broadcast(handle);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1704,6 +1723,31 @@ mod tests {
         fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
             self.inner.seek(pos)
         }
+    }
+
+    /// C1-07：日志轮询跑在专用 OS 线程上（一拍 `block_on` 就地驱动），不再是 tokio 任务——
+    /// 追赶期的整读 / 定位反扫 / 逐块回放都是同步 IO，占着工作线程会让穿透、广播、跟窗排队。
+    /// 编排函数绑死 `AppHandle<Wry>`，单测起不了真循环，这里按源码守住接线。
+    #[test]
+    fn log_watcher_runs_on_a_dedicated_thread() {
+        let src = include_str!("watcher.rs");
+        let body = |head: &str| -> String {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("找不到 {head}"))
+                .to_string()
+        };
+        let spawn = body("pub fn spawn_log_watcher(");
+        assert!(spawn.contains("std::thread::Builder::new()"), "专用线程");
+        assert!(
+            !spawn.contains("async_runtime::spawn("),
+            "不得再作为 tokio 任务起"
+        );
+        let run = body("fn run_log_watcher(");
+        assert!(run.contains("tauri::async_runtime::block_on("));
+        assert!(run.contains("LoopId::LogWatcher"), "仍登记在监督器里");
+        assert!(run.contains("std::thread::sleep"), "节拍在本线程上睡");
     }
 
     /// CR-07：Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），

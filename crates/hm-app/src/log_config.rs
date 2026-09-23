@@ -366,21 +366,42 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
     Ok((file, changed))
 }
 
-/// 启动期、`recheck-log-config` 与「炉石刚退出」共用的那条路径（TS `bootEnv.ensureHsLogConfig`）。
-///
-/// `smoke` 为真时跳过（冒烟不该改用户的炉石配置）。结果写进 [`Ctx`]，随 `state` 下发。
-pub fn ensure_hs_log_config(ctx: &mut Ctx, smoke: bool) {
+/// 一次 `log.config` 自检的 IO 结论（C1-06）：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
+/// 再由 [`apply_hs_log_config`] 落进 [`Ctx`]（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
+#[derive(Debug)]
+pub enum HsLogConfigRun {
+    /// `--smoke`：冒烟不该改用户的炉石配置
+    Skipped,
+    /// 读不到 `%LOCALAPPDATA%`（非 Windows 开发宿主必然走这条）
+    NoLocalAppData,
+    /// 读改写的结论（`(路径, 是否真的改写了)`）
+    Done(std::io::Result<(String, bool)>),
+}
+
+/// 启动期、`recheck-log-config` 与「炉石刚退出」共用的那条路径的 IO 一半
+/// （TS `bootEnv.ensureHsLogConfig`）。**做文件 IO：在 `Ctx` 锁外调**（C1-06）。
+#[must_use]
+pub fn run_hs_log_config(smoke: bool) -> HsLogConfigRun {
     if smoke {
-        return;
+        return HsLogConfigRun::Skipped;
     }
     let Some(local) = local_app_data() else {
-        // 非 Windows 开发宿主必然走这条；状态页显示「日志配置不可用」而不是假装成功
-        ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
-        ctx.log_config_changed = false;
-        return;
+        return HsLogConfigRun::NoLocalAppData;
     };
-    let result = ensure_log_config(&local);
-    apply_log_config_result(ctx, result, crate::logging::now_ms());
+    HsLogConfigRun::Done(ensure_log_config(&local))
+}
+
+/// 锁内那一半：把 [`run_hs_log_config`] 的结论写进 [`Ctx`]（纯内存，随 `state` 下发）。
+pub fn apply_hs_log_config(ctx: &mut Ctx, run: HsLogConfigRun, now_ms: i64) {
+    match run {
+        HsLogConfigRun::Skipped => {}
+        HsLogConfigRun::NoLocalAppData => {
+            // 状态页显示「日志配置不可用」而不是假装成功
+            ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
+            ctx.log_config_changed = false;
+        }
+        HsLogConfigRun::Done(result) => apply_log_config_result(ctx, result, now_ms),
+    }
 }
 
 /// `%LOCALAPPDATA%`；读不到（非 Windows 开发宿主）为 `None`。
