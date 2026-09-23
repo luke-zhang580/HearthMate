@@ -203,10 +203,19 @@ impl Recorder {
                     .collect()
             })
         };
+        // 行动方取「本回合开始时」的当前玩家：换手时 CURRENT_PLAYER 先翻转，解析器当即发一条
+        // 同号 Turn（新当前玩家），到下一条 TURN 取快照时 `my_turn` 已是下一回合的行动方。
+        // `current_player_at_turn` 只在 TURN 变化时更新，正好是刚结束这个回合的行动方
+        let cs = &self.tracker.cs;
+        let my_side = if cs.current_player_at_turn > 0 && cs.my_player_id > 0 {
+            cs.current_player_at_turn == cs.my_player_id
+        } else {
+            game.my_turn
+        };
         ReplayTurnVM {
             turn,
             round: game_round(turn),
-            side: if game.my_turn {
+            side: if my_side {
                 MatchSide::Me
             } else {
                 MatchSide::Opp
