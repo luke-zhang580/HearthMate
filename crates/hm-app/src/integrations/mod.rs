@@ -177,6 +177,30 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     fn text(&self, _key: &str, fallback: &str) -> String {
         fallback.to_owned()
     }
+
+    /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…，C1-01）。
+    ///
+    /// 由集成任务旁挂的转发任务（[`forward_status_changes`]）在状态 `watch` 每次变化时调用，
+    /// **不在** [`host::IntegrationsState`] 锁内——真实现据此把新状态发布进帧并广播。
+    /// 默认空实现：桩与单测不关心。
+    fn status_changed(&self) {}
+}
+
+/// 旁挂在集成任务上的状态转发（C1-01）：状态 `watch` 每变一次就通知宿主一次。
+///
+/// 任务结束（发送端随 `Running` 一起 drop）时 `changed()` 返回错误，转发任务随之退出。
+/// 通知在独立任务里发出，从不在调用 `start()` 的线程上同步回调——`start()` 往往正持着
+/// [`host::IntegrationsState`] 的锁，同步回调再去读状态就是自死锁。
+pub(crate) fn spawn_status_forwarder<T: Send + Sync + 'static>(
+    mut rx: tokio::sync::watch::Receiver<T>,
+    host: &std::sync::Arc<dyn IntegrationHost>,
+) {
+    let host = std::sync::Arc::clone(host);
+    runtime_handle().spawn(async move {
+        while rx.changed().await.is_ok() {
+            host.status_changed();
+        }
+    });
 }
 
 /// 集成后台任务落在哪个 Tokio 运行时上（A2-01）。
@@ -256,6 +280,85 @@ pub struct IntegrationsStatus {
     pub twitch: twitch::TwitchStatus,
     /// HTTP 覆盖页监听状态
     pub http_overlay: http_overlay::HttpOverlayStatus,
+}
+
+impl IntegrationsStatus {
+    /// 进帧的那一份（C1-01）：去掉带 token 的覆盖页地址（`url` **不进广播**）。
+    #[must_use]
+    pub fn frame(&self) -> IntegrationsFrame {
+        IntegrationsFrame {
+            obs_connected: self.obs.connected,
+            obs_foreign_recording: self.obs.foreign_recording,
+            obs_auth_failed: self.obs.auth_error.is_some(),
+            obs_remote_blocked: self.obs.remote_blocked,
+            twitch_connected: self.twitch.connected,
+            twitch_auth_error: self.twitch.auth_error.clone(),
+            // TS `httpOverlayListenReady(failed, url)`：没失败且已有地址
+            http_overlay_ready: !self.http_overlay.failed && self.http_overlay.url.is_some(),
+            http_overlay_token_reset: self.http_overlay.token_reset,
+        }
+    }
+}
+
+/// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料，C1-01）。
+///
+/// 发布在 [`crate::context::AppContext::shell_plane`] 上，帧装配在 `Ctx` 锁外取；
+/// 「开关没开就不下发」的 `whenEnabled` 口径在 [`IntegrationsFrame::hs_fields`] 里套。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntegrationsFrame {
+    pub obs_connected: bool,
+    pub obs_foreign_recording: bool,
+    /// OBS 认证熔断（缺密码 / 错密码）
+    pub obs_auth_failed: bool,
+    pub obs_remote_blocked: bool,
+    pub twitch_connected: bool,
+    /// Twitch 登录失败原文（截断 200 字符）
+    pub twitch_auth_error: Option<String>,
+    pub http_overlay_ready: bool,
+    pub http_overlay_token_reset: bool,
+}
+
+/// 三个集成的开关（`obsEnabled` / `twitchEnabled` / `httpOverlayEnabled`）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IntegrationsEnabled {
+    pub obs: bool,
+    pub twitch: bool,
+    pub http_overlay: bool,
+}
+
+/// `HsVM` 里 8 个集成字段的取值（已按开关套好 TS 的 `whenEnabled`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntegrationsHsFields {
+    pub obs_connected: Option<bool>,
+    pub obs_foreign_recording: Option<bool>,
+    pub obs_auth_error: Option<String>,
+    pub obs_remote_blocked: Option<bool>,
+    pub twitch_connected: Option<bool>,
+    pub twitch_auth_error: Option<String>,
+    pub http_overlay_ready: Option<bool>,
+    pub http_overlay_token_reset: Option<bool>,
+}
+
+impl IntegrationsFrame {
+    /// TS `main.ts:607-640` 的逐字段口径：开关关着一律缺省；开着时布尔照实下发（`false` 也下发——
+    /// 状态页要据此显示「未连接」/「启动失败」），认证错误只在有时下发。
+    #[must_use]
+    pub fn hs_fields(&self, enabled: IntegrationsEnabled) -> IntegrationsHsFields {
+        let obs = |v: bool| enabled.obs.then_some(v);
+        IntegrationsHsFields {
+            obs_connected: obs(self.obs_connected),
+            obs_foreign_recording: obs(self.obs_foreign_recording),
+            obs_auth_error: (enabled.obs && self.obs_auth_failed)
+                .then(|| obs::OBS_AUTH_FAILED_I18N.to_string()),
+            obs_remote_blocked: obs(self.obs_remote_blocked),
+            twitch_connected: enabled.twitch.then_some(self.twitch_connected),
+            twitch_auth_error: self.twitch_auth_error.clone().filter(|_| enabled.twitch),
+            http_overlay_ready: enabled.http_overlay.then_some(self.http_overlay_ready),
+            // TS `whenEnabled(httpOverlayEnabled && httpOverlayTokenReset, true)`
+            http_overlay_token_reset: (enabled.http_overlay && self.http_overlay_token_reset)
+                .then_some(true),
+        }
+    }
 }
 
 /// 三个集成的持有者。`AppContext` 持一份。
@@ -463,6 +566,87 @@ mod tests {
         assert!(st.http_overlay.bound_port.is_some_and(|p| p != 0));
         assert_eq!(st.obs, super::obs::ObsStatus::default());
         assert_eq!(st.twitch, super::twitch::TwitchStatus::default());
+        integrations.stop_all();
+    }
+
+    /// C1-01：进帧的那一份不带地址（带 token），覆盖页「就绪」= 没失败且有地址（TS
+    /// `httpOverlayListenReady`）；OBS 认证错误折成一位。
+    #[test]
+    fn status_frame_drops_the_url_and_derives_ready() {
+        let mut st = super::IntegrationsStatus::default();
+        st.http_overlay.url = Some("http://127.0.0.1:9666/deck?token=secret".to_owned());
+        st.http_overlay.token_reset = true;
+        st.obs.auth_error = Some(super::obs::ObsAuthError::AuthFailed);
+        st.twitch.auth_error = Some("Login authentication failed".to_owned());
+        let frame = st.frame();
+        assert!(frame.http_overlay_ready);
+        assert!(frame.http_overlay_token_reset);
+        assert!(frame.obs_auth_failed);
+        assert_eq!(
+            frame.twitch_auth_error.as_deref(),
+            Some("Login authentication failed")
+        );
+        assert!(
+            !format!("{frame:?}").contains("secret"),
+            "带 token 的地址不得进帧"
+        );
+        st.http_overlay.failed = true;
+        assert!(!st.frame().http_overlay_ready, "监听失败不算就绪");
+        st.http_overlay.failed = false;
+        st.http_overlay.url = None;
+        assert!(!st.frame().http_overlay_ready, "还没有地址不算就绪");
+    }
+
+    /// 数 `status_changed` 调用次数的宿主桩。
+    #[derive(Debug, Default)]
+    struct CountingHost {
+        changed: std::sync::atomic::AtomicUsize,
+    }
+
+    impl IntegrationHost for CountingHost {
+        fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+            None
+        }
+        fn winrate_summary(&self) -> WinrateSummary {
+            WinrateSummary::default()
+        }
+        fn in_game(&self) -> bool {
+            false
+        }
+        fn status_changed(&self) {
+            self.changed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// C1-01：集成状态的变化要通知宿主（宿主据此发布进帧并广播）。旧实现里状态只躺在
+    /// `watch` 里，生产从不读取——OBS 连上 / 断开、token 重生成，界面都看不见。
+    #[tokio::test]
+    async fn status_changes_are_forwarded_to_the_host() {
+        let counting = Arc::new(CountingHost::default());
+        let host: Arc<dyn IntegrationHost> = counting.clone();
+        let mut integrations = super::Integrations::default();
+        integrations
+            .http_overlay
+            .start(
+                &super::http_overlay::HttpOverlayConfig {
+                    enabled: true,
+                    port: 0,
+                    lang: hm_core::types::Lang::ZhCn,
+                    token: "0123456789abcdef0123456789abcdef".to_owned(),
+                },
+                &host,
+            )
+            .expect("监听");
+        integrations.http_overlay.set_token_reset(true);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while counting.changed.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "token 重生成提示变化没有通知宿主"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         integrations.stop_all();
     }
 

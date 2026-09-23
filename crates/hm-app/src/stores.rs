@@ -420,8 +420,8 @@ pub struct ArenaRunsView {
     pub rows: Vec<Value>,
     /// 赛季摘要
     pub season: hm_data::arena::season::ArenaSeasonRecap,
-    /// `hs.arenaSeason` 的 JSON（每帧直接克隆这份小对象）
-    pub season_json: Value,
+    /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象，C1-01）
+    pub season_vm: hm_core::types::ArenaSeasonVM,
 }
 
 #[derive(Debug, Default)]
@@ -429,7 +429,6 @@ struct StateMemo {
     meta: Memo,
     meta_sources: Memo,
     cloud: Memo,
-    cards_db: Memo,
     /// 竞技场轮次视图（类型化 `Arc`，C1-04）
     arena_runs: Option<(String, Arc<ArenaRunsView>)>,
     /// 轮次视图真正重建的次数（回归测试据此断言「连续两帧不重建」）
@@ -1639,18 +1638,16 @@ impl Stores {
 
     /// `HsVM.pendingMatchWrites`（TS `pendingMatchWritesVM`）；队列全空时缺省。
     #[must_use]
-    pub fn pending_match_writes_vm(&self) -> Option<Value> {
+    pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
         let queue = lock_or_recover(&self.queue);
         if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
             return None;
         }
-        let mut out = Map::new();
-        out.insert("retrying".to_string(), json!(queue.pending.len()));
-        out.insert("failed".to_string(), json!(queue.failed.len()));
-        if let Some(e) = &queue.spill_error {
-            out.insert("spillError".to_string(), json!(e));
-        }
-        Some(Value::Object(out))
+        Some(hm_core::types::PendingMatchWritesVM {
+            retrying: i64::try_from(queue.pending.len()).unwrap_or(i64::MAX),
+            failed: i64::try_from(queue.failed.len()).unwrap_or(i64::MAX),
+            spill_error: queue.spill_error.clone(),
+        })
     }
 
     /* ─────────────────── 竞技场入口（引擎侧调用） ─────────────────── */
@@ -1942,70 +1939,45 @@ impl Stores {
         out
     }
 
-    /// `AppState.cardsDb`。
+    /// `AppState.cardsDb`（类型化 `CardsDbVM`，C1-01）。
+    ///
+    /// 不记忆化：取值就是卡库读锁下拷几个小字段，与算一把记忆化键同价。
     #[must_use]
-    pub fn cards_db_vm(&self) -> Value {
-        let (status, locale, count, error, source, build, related, firestone) =
-            self.with_cards(|db| {
-                (
-                    db.status,
-                    db.locale.clone(),
-                    db.count(),
-                    db.error.clone(),
-                    db.source,
-                    db.build,
-                    db.last_related_error.clone(),
-                    db.firestone_version
-                        .clone()
-                        .map(|v| (v, db.firestone_related_count)),
-                )
-            });
-        let key = format!("{status:?}|{locale}|{count}|{error:?}|{source:?}|{build:?}");
-        if let Some(hit) = lock_or_recover(&self.memo).cards_db.hit(&key) {
-            return (*hit.value).clone();
-        }
-        // memo 是叶子：锁外构建、短持写回
-        let built = {
-            let mut out = Map::new();
-            out.insert(
-                "status".to_string(),
-                serde_json::to_value(status).unwrap_or(Value::Null),
-            );
-            out.insert("locale".to_string(), json!(locale));
-            out.insert("count".to_string(), json!(count));
-            if let Some(e) = &error {
-                out.insert("error".to_string(), json!(e));
-            }
-            if let Some(r) = &related {
-                let mut m = Map::new();
-                m.insert("message".to_string(), json!(r.message));
-                if let Some(p) = r.page {
-                    m.insert("page".to_string(), json!(p));
+    pub fn cards_db_vm(&self) -> hm_core::types::CardsDbVM {
+        use hm_core::types::{CardsDbSource as Src, CardsDbStatus as St};
+        use hm_data::cards::db::{CardsDbSource, CardsDbStatus};
+        self.with_cards(|db| hm_core::types::CardsDbVM {
+            status: match db.status {
+                CardsDbStatus::Idle => St::Idle,
+                CardsDbStatus::Downloading => St::Downloading,
+                CardsDbStatus::Ready => St::Ready,
+                CardsDbStatus::Error => St::Error,
+            },
+            locale: db.locale.clone(),
+            count: i64::try_from(db.count()).unwrap_or(i64::MAX),
+            downloaded_bytes: None,
+            total_bytes: None,
+            error: db.error.clone(),
+            related_error: db.last_related_error.as_ref().map(|r| {
+                hm_core::types::CardsDbRelatedError {
+                    message: r.message.clone(),
+                    page: r.page,
+                    attempts: r.attempts,
                 }
-                if let Some(a) = r.attempts {
-                    m.insert("attempts".to_string(), json!(a));
+            }),
+            firestone: db.firestone_version.clone().map(|version| {
+                hm_core::types::CardsDbFirestone {
+                    version,
+                    related: i64::try_from(db.firestone_related_count).unwrap_or(i64::MAX),
                 }
-                out.insert("relatedError".to_string(), Value::Object(m));
-            }
-            if let Some((version, related_count)) = &firestone {
-                out.insert(
-                    "firestone".to_string(),
-                    json!({ "version": version, "related": related_count }),
-                );
-            }
-            if let Some(s) = source {
-                out.insert(
-                    "source".to_string(),
-                    serde_json::to_value(s).unwrap_or(Value::Null),
-                );
-            }
-            if let Some(b) = build {
-                out.insert("build".to_string(), json!(b));
-            }
-            Value::Object(out)
-        };
-        let stored = lock_or_recover(&self.memo).cards_db.store(&key, built);
-        (*stored.value).clone()
+            }),
+            source: db.source.map(|s| match s {
+                CardsDbSource::Bundled => Src::Bundled,
+                CardsDbSource::Cache => Src::Cache,
+                CardsDbSource::Network => Src::Network,
+            }),
+            build: db.build,
+        })
     }
 
     /// `AppState.metaStats`（按 `metaStatsRevision` 记忆化）。
@@ -2122,9 +2094,9 @@ impl Stores {
     /// 每帧都调（[`crate::app::DataPlane::collect`]）：命中时只克隆赛季摘要这一个小对象、
     /// 读一次行数，不碰轮次行（C1-04）。
     #[must_use]
-    pub fn arena_season(&self, cloud_enabled: bool) -> (Value, i64) {
+    pub fn arena_season(&self, cloud_enabled: bool) -> (hm_core::types::ArenaSeasonVM, i64) {
         let view = self.arena_runs_view(cloud_enabled);
-        (view.season_json.clone(), view.rows.len() as i64)
+        (view.season_vm.clone(), view.rows.len() as i64)
     }
 
     /// 轮次行 + 赛季摘要。按 `arenaRevision | matchesRevision | 卡库指纹 | 云表指纹 | 赛季起点`
@@ -2181,7 +2153,7 @@ impl Stores {
             .collect();
         let season = season_mod::arena_season_recap(&season_rows, season_start);
         let built = Arc::new(ArenaRunsView {
-            season_json: serde_json::to_value(&season).unwrap_or(Value::Null),
+            season_vm: arena_season_vm(&season),
             season,
             rows,
         });
@@ -2383,7 +2355,11 @@ impl Stores {
     ///
     /// 候选来自内存侧车（`hs.memReader` 的 `arenaChoices` / `arenaPackages` /
     /// `arenaPackagePopup`），由调用方从 [`crate::engine::Engine::mem_reader`] 取来。
-    pub fn build_arena_offer(&self, input: &ArenaOfferInput, cloud_enabled: bool) -> Option<Value> {
+    pub fn build_arena_offer(
+        &self,
+        input: &ArenaOfferInput,
+        cloud_enabled: bool,
+    ) -> Option<hm_core::types::ArenaOfferVM> {
         use hm_data::arena_pick_score as score_mod;
         let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
             || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
@@ -2466,26 +2442,23 @@ impl Stores {
                 related_ids_of: Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
             })
         };
-        let offer_vm = |list: Vec<hm_core::types::ArenaOfferCard>| -> Option<Value> {
-            let mut m = Map::new();
-            m.insert("cards".to_string(), serde_json::to_value(&list).ok()?);
-            m.insert("source".to_string(), Value::from("memory"));
-            if let Some(mode) = picked.stats_mode {
-                m.insert(
-                    "statsMode".to_string(),
-                    Value::from(match mode {
-                        score_mod::ArenaStatsMode::Underground => "underground",
-                        score_mod::ArenaStatsMode::Normal => "normal",
-                    }),
-                );
-            }
-            if let Some(ctx) = picked.stats_context.clone() {
-                m.insert("statsContext".to_string(), Value::from(ctx));
-            }
-            if let Some(wr) = class_wr {
-                m.insert("classWr".to_string(), json!(wr));
-            }
-            Some(Value::Object(m))
+        let offer_vm = |list: Vec<hm_core::types::ArenaOfferCard>| {
+            Some(hm_core::types::ArenaOfferVM {
+                cards: list,
+                source: hm_core::types::ArenaOfferSource::Memory,
+                stats_mode: picked.stats_mode.map(|mode| match mode {
+                    score_mod::ArenaStatsMode::Underground => {
+                        hm_core::types::ArenaStatsMode::Underground
+                    }
+                    score_mod::ArenaStatsMode::Normal => hm_core::types::ArenaStatsMode::Normal,
+                }),
+                // `global` / 职业键（`mage` …）→ 契约枚举；不认识的键不下发（与缺省同义）
+                stats_context: picked
+                    .stats_context
+                    .clone()
+                    .and_then(|ctx| serde_json::from_value(Value::from(ctx)).ok()),
+                class_wr,
+            })
         };
 
         let has_cards = cards.count() > 0;
@@ -2648,6 +2621,21 @@ impl Stores {
             q.flush();
         });
         self.persist_queue();
+    }
+}
+
+/// 赛季摘要 → `HsVM.arenaSeason` 契约类型。
+fn arena_season_vm(
+    recap: &hm_data::arena::season::ArenaSeasonRecap,
+) -> hm_core::types::ArenaSeasonVM {
+    hm_core::types::ArenaSeasonVM {
+        games: recap.games,
+        wins: recap.wins,
+        losses: recap.losses,
+        avg_wins: recap.avg_wins,
+        avg_score: recap.avg_score,
+        high_wins: recap.high_wins,
+        start_ts: recap.start_ts,
     }
 }
 
@@ -3730,7 +3718,7 @@ mod tests {
             .expect("下载请求没发出去");
         let reader = std::sync::Arc::clone(&stores);
         let read = within(Duration::from_millis(100), move || {
-            reader.cards_db_vm()["status"].clone()
+            reader.cards_db_vm().status
         });
         let busy = within(Duration::from_millis(100), {
             let reader = std::sync::Arc::clone(&stores);
@@ -3740,10 +3728,13 @@ mod tests {
         loader.join().expect("加载线程");
         let (status, elapsed) = read.expect("下载期间读卡库状态被写锁挡住（>100 ms）");
         assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
-        assert_eq!(status, json!("downloading"));
+        assert_eq!(status, hm_core::types::CardsDbStatus::Downloading);
         assert!(busy.is_some(), "下载期间查卡被挡住");
         // 下载失败且无缓存：落到 Error，读者随后看得到
-        assert_ne!(stores.cards_db_vm()["status"], json!("downloading"));
+        assert_ne!(
+            stores.cards_db_vm().status,
+            hm_core::types::CardsDbStatus::Downloading
+        );
     }
 
     /// AR-01 / FN-D-02：云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置 100 ms 内返回；
@@ -4139,7 +4130,7 @@ exports.RELATED_CARDS_DATA = {
     fn cards_db_vm_has_contract_fields() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        let vm = s.cards_db_vm();
+        let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         assert!(vm.get("status").is_some());
         assert!(vm.get("locale").is_some());
         assert_eq!(vm["count"], json!(0));

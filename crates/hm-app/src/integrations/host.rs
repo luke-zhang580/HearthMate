@@ -15,6 +15,7 @@
 //! | `hs_process_running` | `ctx.hsProcessRunning` | `Ctx.hs_process_running` |
 //! | `awaiting_fresh_game_state` | `ctx.obsAwaitingFreshGameState`（读前 `obsShouldClearAwaitingFresh` 解闩） | `Ctx.obs_awaiting_fresh_game_state`（同，[`super::obs::settle_awaiting_fresh`]） |
 //! | `text` | `ctx.i18n.t(key, fallback)` | `Ctx.i18n.t` |
+//! | `status_changed` | `client.onStatusChange` / `bot.setStatusListener` → `broadcast()` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播（C1-01） |
 //!
 //! **带默认实现的四条（`game_has_result` / `hs_process_running` /
 //! `awaiting_fresh_game_state` / `text`）必须逐条覆盖**——`hs_process_running` 的默认值恒真，
@@ -138,6 +139,31 @@ impl IntegrationHost for AppHost {
             |ctx| ctx.with(|c| c.i18n.t(key, fallback).to_owned()),
         )
     }
+
+    fn status_changed(&self) {
+        // 转发任务里调（不在 IntegrationsState 锁内），这里读状态、发布进帧、变了就广播
+        publish_status(&self.app);
+    }
+}
+
+/// 把三个集成的当前状态发布进帧（C1-01）；真的变了就 `broadcast()`。
+///
+/// 调用点：集成状态 `watch` 的转发任务（[`IntegrationHost::status_changed`]）、
+/// [`sync`] 之后（启停 / 拒连 / 监听失败是 `start()` 里同步定下的，不经 `watch`）、
+/// [`rotate_overlay_token`] 之后（清掉 token 重生成提示）。**不得在 `IntegrationsState` 锁内调。**
+pub fn publish_status(app: &AppHandle) -> bool {
+    let (Some(state), Some(ctx)) = (
+        app.try_state::<IntegrationsState>(),
+        app.try_state::<AppContext>(),
+    ) else {
+        return false;
+    };
+    let frame = state.with(|i| i.status().frame());
+    let changed = ctx.update_shell_plane(|p| p.integrations = frame);
+    if changed {
+        crate::app::broadcast(app);
+    }
+    changed
 }
 
 /* ───────────────────────────── 装配与同步 ───────────────────────────── */
@@ -175,6 +201,8 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
         integrations.http_overlay.set_token_reset(reset);
         integrations.sync(&settings, &host, &token)
     });
+    // 启停 / 拒连 / 监听失败在 `start()` 里同步定下，不经状态 `watch`：锁外补发布一次（C1-01）
+    publish_status(app);
     if errs.is_empty() {
         return Ok(());
     }
@@ -253,7 +281,9 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
     // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）
     state.with(|i| i.http_overlay.set_token_reset(false));
-    Ok(state.with(|i| i.http_overlay.status().url.clone()))
+    let url = state.with(|i| i.http_overlay.status().url.clone());
+    publish_status(app);
+    Ok(url)
 }
 
 #[cfg(test)]

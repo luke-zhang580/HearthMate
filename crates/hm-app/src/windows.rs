@@ -492,6 +492,10 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                 if panel.is_none() {
                     ctx.update_overlay_geom(|g| *g = None);
                 }
+                // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
+                if crate::app::note_extra_deck_window(&ctx, &label, false) {
+                    crate::app::broadcast(&handle);
+                }
             }
             // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
             // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。

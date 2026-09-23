@@ -836,6 +836,8 @@ impl HttpOverlayIntegration {
             token_reset,
             bound_port: Some(bound_port),
         });
+        // token 轮换 / 重生成提示随 `send_modify` 变化，转进帧（C1-01）
+        super::spawn_status_forwarder(status_tx.subscribe(), host);
         let task = rt.spawn(serve(listener, build_router(state), shutdown_rx));
         self.idle = HttpOverlayStatus::default();
         self.running = Some(Running {

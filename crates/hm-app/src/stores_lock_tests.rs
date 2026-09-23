@@ -394,7 +394,7 @@ fn arena_view_is_shared_across_frames_without_rebuild_or_copy() {
     let (season, total) = stores.arena_season(true);
     let _ = stores.arena_season(true);
     assert_eq!(total, first.rows.len() as i64);
-    assert_eq!(season, first.season_json);
+    assert_eq!(season, first.season_vm);
     assert_eq!(stores.arena_runs_builds(), 1, "连续多帧只建一次");
     // 竞技场数据变了（新一抓 / 新一局）：重建一次，之后又是同一份
     stores.bump_arena_revision();

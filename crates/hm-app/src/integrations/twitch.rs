@@ -549,6 +549,8 @@ impl TwitchIntegration {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (status_tx, status_rx) = watch::channel(TwitchStatus::default());
+        // 状态变化转进帧（C1-01）
+        super::spawn_status_forwarder(status_rx.clone(), host);
         let task = super::runtime_handle().spawn(twitch_task(
             norm.clone(),
             Arc::clone(host),

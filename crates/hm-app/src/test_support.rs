@@ -163,3 +163,101 @@ mod gated {
         rx.recv_timeout(within).ok()
     }
 }
+
+/* ─────────────── TS 契约扫描（C1-01 运行期契约测试） ─────────────── */
+
+/// `src/shared/types.ts` 里 `export interface <name>` 的**顶层**字段名（含 `extends` 父接口）。
+///
+/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：静态守卫
+/// （`tests/ts_contract.rs`）只比 Rust 类型与 TS 接口的字段名，手拼 / 漏填的字段照不出。
+pub fn ts_interface_fields(name: &str) -> std::collections::BTreeSet<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/types.ts");
+    let src = std::fs::read_to_string(&path).expect("读 src/shared/types.ts");
+    let src = strip_ts_comments(&src);
+    let head = format!("export interface {name} ");
+    let start = src
+        .find(&head)
+        .unwrap_or_else(|| panic!("types.ts 里没有 interface {name}"));
+    let rest = &src[start + head.len()..];
+    let brace = rest.find('{').expect("接口体");
+    let parents: Vec<String> = rest[..brace]
+        .trim()
+        .strip_prefix("extends ")
+        .map(|e| e.split(',').map(|s| s.trim().to_string()).collect())
+        .unwrap_or_default();
+    let mut depth = 0usize;
+    let mut body_end = brace;
+    for (i, ch) in rest[brace..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    body_end = brace + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let body = &rest[brace + 1..body_end];
+    let mut out = std::collections::BTreeSet::new();
+    let mut depth = 0usize;
+    let mut line = String::new();
+    let flush = |line: &mut String, out: &mut std::collections::BTreeSet<String>| {
+        if let Some((key, _)) = line.trim().split_once(':') {
+            let key = key
+                .trim()
+                .trim_start_matches("readonly ")
+                .trim_end_matches('?')
+                .trim();
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                out.insert(key.to_string());
+            }
+        }
+        line.clear();
+    };
+    for ch in body.chars() {
+        match ch {
+            '{' | '[' | '(' | '<' => {
+                depth += 1;
+                line.push(ch);
+            }
+            '}' | ']' | ')' | '>' => {
+                depth = depth.saturating_sub(1);
+                line.push(ch);
+            }
+            ';' | '\n' if depth == 0 => flush(&mut line, &mut out),
+            _ => line.push(ch),
+        }
+    }
+    flush(&mut line, &mut out);
+    for parent in parents {
+        out.extend(ts_interface_fields(&parent));
+    }
+    out.retain(|f| !f.starts_with("__"));
+    out
+}
+
+fn strip_ts_comments(src: &str) -> String {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}

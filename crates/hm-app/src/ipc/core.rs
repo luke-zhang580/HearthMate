@@ -40,7 +40,12 @@ pub async fn renderer_ready(app: AppHandle, window: Window) -> Result<Value, ()>
 
 fn renderer_ready_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "renderer-ready");
+    // 独立卡组面板就绪（C2-02）：先记下，它自己的首帧就带上；再广播给全屏悬浮层让出提示音
+    let deck_panel_changed = crate::app::note_extra_deck_window(&ctx, window.label(), true);
     crate::app::push_renderer_ready(&app, &ctx, window.label());
+    if deck_panel_changed {
+        crate::app::broadcast(&app);
+    }
     Value::Null
 }
 

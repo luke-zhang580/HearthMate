@@ -329,6 +329,19 @@ impl RuntimeFlags {
     }
 }
 
+/// 壳层状态（C1-01 / C2-02）：三个集成的状态与独立卡组面板是否已就绪。
+///
+/// **不在 `Ctx` 里**：写入方（集成的状态转发任务、窗口事件、`renderer-ready`）各自发布到
+/// [`AppContext::update_shell_plane`]，帧装配经 [`crate::app::DataPlane::collect`] 在 `Ctx` 锁外取。
+/// 发布方在值真的变了时 `broadcast()`——集成连上 / 断开、面板开 / 关不再等下一次无关广播。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellPlane {
+    /// OBS / Twitch / HTTP 覆盖页的进帧状态（不含带 token 的地址）
+    pub integrations: crate::integrations::IntegrationsFrame,
+    /// `panel-deck` 窗口存在且渲染层已 `renderer-ready`（TS `extraDeckWindowReady()`）
+    pub extra_deck_window_ready: bool,
+}
+
 /// 进程内共享上下文。
 #[derive(Debug)]
 pub struct AppContext {
@@ -368,6 +381,8 @@ pub struct AppContext {
     settings_serial: Mutex<()>,
     /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
     overlay_serial: Mutex<()>,
+    /// 壳层状态（C1-01）。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
+    shell: Mutex<ShellPlane>,
 }
 
 impl AppContext {
@@ -431,6 +446,7 @@ impl AppContext {
             stores,
             settings_serial: Mutex::new(()),
             overlay_serial: Mutex::new(()),
+            shell: Mutex::new(ShellPlane::default()),
         }
     }
 
@@ -580,6 +596,26 @@ impl AppContext {
         self.overlay_serial
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 壳层状态的当前快照（C1-01；帧装配在 `Ctx` 锁外取）。
+    #[must_use]
+    pub fn shell_plane(&self) -> ShellPlane {
+        self.shell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// 改写壳层状态；返回值是否真的变了（变了由调用方 `broadcast()`）。
+    pub fn update_shell_plane(&self, f: impl FnOnce(&mut ShellPlane)) -> bool {
+        let mut guard = self
+            .shell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = guard.clone();
+        f(&mut guard);
+        *guard != before
     }
 
     /// 数据层存储。**在 [`AppContext::with`] 的闭包之外**调用：存储操作会读写磁盘，

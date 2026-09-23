@@ -66,8 +66,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::types::{
-    ArenaDeckEntry, ArenaMode, ArenaPick, ArenaRun, StoreIssue, StoreIssueKind, StoreKind,
-    ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
+    ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, StoreIssue, StoreIssueKind,
+    StoreKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
@@ -332,10 +332,7 @@ pub struct ArenaStore {
     /// `Arena.log SetDraftMode`；仅进程内，不落盘。
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
-    ///
-    /// 类型是 `ArenaOfferVM`（`arena_pick_score`），本包只中转，
-    /// 因此存成未解释的 JSON。
-    live_offer: Option<Value>,
+    live_offer: Option<ArenaOfferVM>,
     id_seq: u64,
     /// 最近一次 `clear_completed_runs` 的备份失败原因（TS `lastClearError`）。
     pub last_clear_error: Option<String>,
@@ -596,12 +593,12 @@ impl ArenaStore {
 
     /// 本进程最近一次内存读到的三选一评分（TS `liveOffer`）。
     #[must_use]
-    pub fn live_offer(&self) -> Option<&Value> {
+    pub fn live_offer(&self) -> Option<&ArenaOfferVM> {
         self.live_offer.as_ref()
     }
 
     /// 写入直播三选一（TS `setLiveOffer`）；不落盘。
-    pub fn set_live_offer(&mut self, offer: Option<Value>) {
+    pub fn set_live_offer(&mut self, offer: Option<ArenaOfferVM>) {
         self.live_offer = offer;
     }
 

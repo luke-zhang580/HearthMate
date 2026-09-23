@@ -342,7 +342,9 @@ fn get_arena_runs_blocking(window: Window, ctx: State<'_, AppContext>) -> Value 
             }
             let built = offer
                 .get_or_insert_with(|| {
-                    stores.build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
+                    stores
+                        .build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
+                        .and_then(|o| serde_json::to_value(o).ok())
                 })
                 .clone();
             if let (Some(o), Value::Object(m)) = (built, &mut row) {

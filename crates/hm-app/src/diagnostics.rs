@@ -245,7 +245,7 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
             created_at: iso.to_string(),
             app_version: ctx.app_version().to_string(),
             streamer_mode: c.settings.flag("streamerMode"),
-            hs: crate::app::build_hs_vm(c, &data),
+            hs: serde_json::to_value(crate::app::build_hs_vm(c, &data)).unwrap_or(Value::Null),
             renderer_log: crate::ipc::renderer_log::renderer_log_stats(),
             arena_deck_frame_stats: crate::memory::published_arena_deck_frame_stats()
                 .and_then(|s| serde_json::to_value(s).ok())
