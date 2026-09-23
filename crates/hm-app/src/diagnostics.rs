@@ -236,6 +236,13 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
 /// 采一份诊断快照（数据面锁外采，`HsVM` 在 `Ctx` 锁内组装，与 `get-state` 同口径）。
 fn collect_state(ctx: &AppContext, iso: &str) -> Value {
     let data = crate::app::DataPlane::collect(ctx);
+    // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
+    let renderer_log = crate::ipc::renderer_log::renderer_log_stats(ctx);
+    let arena_deck_frame_stats = data
+        .arena_deck_frame_stats
+        .as_ref()
+        .and_then(|s| serde_json::to_value(s).ok())
+        .unwrap_or(Value::Null);
     let state = ctx.with(|c| {
         let mut known_names: Vec<String> = c.tracker.local_player_name().into_iter().collect();
         if let Some(opp) = c.tracker.state_snapshot().opp.name {
@@ -246,10 +253,8 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
             app_version: ctx.app_version().to_string(),
             streamer_mode: c.settings.flag("streamerMode"),
             hs: serde_json::to_value(crate::app::build_hs_vm(c, &data)).unwrap_or(Value::Null),
-            renderer_log: crate::ipc::renderer_log::renderer_log_stats(),
-            arena_deck_frame_stats: crate::memory::published_arena_deck_frame_stats()
-                .and_then(|s| serde_json::to_value(s).ok())
-                .unwrap_or(Value::Null),
+            renderer_log,
+            arena_deck_frame_stats,
             known_names,
         }
     });

@@ -543,6 +543,8 @@ pub struct AppContext {
     /// 穿透「比对 → 下发 → 记账」的小锁（A2-11），见 [`AppContext::apply_overlay_ignore_with`]。
     /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
     overlay_ignore_apply: Mutex<()>,
+    /// 渲染层日志限流闸（C1-10，原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
+    renderer_log_gate: Mutex<crate::ipc::renderer_log::RendererLogGate>,
 }
 
 impl AppContext {
@@ -611,6 +613,7 @@ impl AppContext {
             shell: Mutex::new(ShellPlane::default()),
             settings_order: SettingsSequencer::default(),
             overlay_ignore_apply: Mutex::new(()),
+            renderer_log_gate: Mutex::new(crate::ipc::renderer_log::RendererLogGate::default()),
         }
     }
 
@@ -953,6 +956,18 @@ impl AppContext {
     pub fn stores(&self) -> std::sync::Arc<crate::stores::Stores> {
         std::sync::Arc::clone(&self.stores)
     }
+
+    /// 借出渲染层日志限流闸（C1-10）。叶子锁：闭包里只做计数，不取别的锁。
+    pub fn renderer_log_gate<T>(
+        &self,
+        f: impl FnOnce(&mut crate::ipc::renderer_log::RendererLogGate) -> T,
+    ) -> T {
+        let mut gate = self
+            .renderer_log_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f(&mut gate)
+    }
 }
 
 /// 测试用的完整上下文（`StubTracker`、临时目录里的设置与存储）。
@@ -1008,6 +1023,28 @@ mod tests {
             -1,
             "初值 -1：启动后第一拍必喂今日战绩"
         );
+    }
+
+    /// C1-10：渲染层日志限流闸每个上下文各一份（原进程级 `static GATE`：一条测试把闸打满，
+    /// 同进程别的上下文也跟着被限流、计数也串在一起）。
+    #[test]
+    fn renderer_log_gate_is_per_context() {
+        use crate::ipc::renderer_log::{renderer_log_stats, RENDERER_LOG_MAX_PER_WINDOW};
+        let d1 = tempfile::tempdir().expect("临时目录");
+        let d2 = tempfile::tempdir().expect("临时目录");
+        let (a, b) = (ctx(d1.path()), ctx(d2.path()));
+        for _ in 0..RENDERER_LOG_MAX_PER_WINDOW {
+            assert_eq!(a.renderer_log_gate(|g| g.admit(1_000)), Some(0));
+        }
+        assert_eq!(a.renderer_log_gate(|g| g.admit(1_000)), None, "a 已打满");
+        assert_eq!(
+            b.renderer_log_gate(|g| g.admit(1_000)),
+            Some(0),
+            "b 不受 a 影响"
+        );
+        assert_eq!(renderer_log_stats(&a)["dropped"], 1);
+        assert_eq!(renderer_log_stats(&b)["dropped"], 0);
+        assert_eq!(renderer_log_stats(&b)["accepted"], 1);
     }
 
     #[test]

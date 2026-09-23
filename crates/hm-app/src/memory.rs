@@ -608,44 +608,19 @@ fn arena_deck_frame_key(
     )
 }
 
-/// 进程内那一份去重状态（TS 里挂在 `AppContext` 上）。
-static ARENA_MEM_DECK: std::sync::Mutex<Option<ArenaMemoryDeckApply>> = std::sync::Mutex::new(None);
-
 /// [`crate::app::drain_engine`] 的入口：把内存侧车读到的牌集投给 `ArenaStore`。
+///
+/// 去重状态（TS 里挂在 `AppContext` 上的 `arenaMemoryDeckApply`）与帧计数的已发布快照住在
+/// [`crate::stores::Stores`] 里（C1-10）：原先是两个进程级 `static`，同进程的多份存储
+/// （并行单测）共用一份去重指纹与计数，互相串味；状态帧还要在 `Ctx` 锁内再取一把全局锁。
+/// 快照的读者见 [`crate::stores::Stores::arena_deck_frame_stats`]。
 pub fn apply_memory_arena_deck(
     stores: &crate::stores::Stores,
     draft: &hm_memory::protocol::ArenaDraft,
     scene: Option<i64>,
     now: i64,
 ) -> bool {
-    let mut guard = ARENA_MEM_DECK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let state = guard.get_or_insert_with(ArenaMemoryDeckApply::default);
-    let changed = state.apply(stores, draft, scene, now);
-    if changed {
-        // 快照另存一份：状态帧在 `Ctx` 锁内读它，不能去等这把会跨磁盘写的锁
-        *PUBLISHED_FRAME_STATS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = state.published().cloned();
-    }
-    changed
-}
-
-/// [`published_arena_deck_frame_stats`] 的数据源（只在发布时整份换新）。
-static PUBLISHED_FRAME_STATS: std::sync::Mutex<Option<ArenaDeckFrameStats>> =
-    std::sync::Mutex::new(None);
-
-/// 最近一次发布的帧计数快照（状态帧 `hs.memReader.arenaDeckFrameStats` 的数据源）。
-/// 还没有任何计数时为 `None`（TS `withArenaDeckFrameStats`：无数据不挂字段）。
-#[must_use]
-pub fn published_arena_deck_frame_stats() -> Option<ArenaDeckFrameStats> {
-    PUBLISHED_FRAME_STATS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .filter(|s| !s.is_empty())
-        .cloned()
+    stores.with_arena_mem_deck(|state| state.apply(stores, draft, scene, now))
 }
 
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
@@ -1102,6 +1077,43 @@ mod tests {
         assert!(!should(59_999, 0, 1, 1));
         assert!(should(60_000, 0, 1, 1));
         assert!(should(10, 0, 2, 1), "新键立即打");
+    }
+
+    /// C1-10：侧车牌集的去重状态与帧计数快照每份存储各一份。原先是两个进程级 static：
+    /// 同进程并行的单测（各开各的临时存储）共用一份去重指纹与计数，b 会读到 a 发布的快照。
+    #[test]
+    fn arena_memory_deck_state_is_per_stores() {
+        let (d1, d2) = (
+            tempfile::tempdir().expect("临时目录"),
+            tempfile::tempdir().expect("临时目录"),
+        );
+        let a = crate::stores::test_stores(d1.path());
+        let b = crate::stores::test_stores(d2.path());
+        let draft = hm_memory::protocol::ArenaDraft {
+            decks: Some(ArenaDecks {
+                draft: Some(slots("CS2_029")),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        assert!(
+            super::apply_memory_arena_deck(&a, &draft, Some(10), 1_000_000),
+            "首帧：帧计数立即发布"
+        );
+        let stats = a.arena_deck_frame_stats().expect("a 有计数");
+        assert_eq!(stats["noRun/nonEmpty/scene10"].frames, 1);
+        assert!(b.arena_deck_frame_stats().is_none(), "b 不受 a 影响");
+        // b 自己的第一帧同样是「首帧」（去重 / 节流状态没被 a 推进过）
+        assert!(super::apply_memory_arena_deck(
+            &b,
+            &draft,
+            Some(10),
+            1_000_000
+        ));
+        assert_eq!(
+            b.arena_deck_frame_stats().expect("b 有计数")["noRun/nonEmpty/scene10"].frames,
+            1
+        );
     }
 
     #[cfg(not(windows))]

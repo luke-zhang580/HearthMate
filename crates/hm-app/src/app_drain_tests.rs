@@ -311,3 +311,45 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
         serde_json::json!({ "frames": 120, "firstTs": 1, "lastTs": 2 })
     );
 }
+
+/// C1-10：侧车牌集帧计数经数据面（`Ctx` 锁外）进帧，来源是**这份**存储发布的快照——
+/// 原先 `build_hs_vm` 在 `Ctx` 锁内去读进程级 static，同进程别的存储发布的计数也会串进来。
+#[test]
+fn deliver_drain_publishes_frame_stats_into_this_stores_data_plane() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let ctx = crate::context::test_context(dir.path());
+    assert!(super::DataPlane::collect(&ctx)
+        .arena_deck_frame_stats
+        .is_none());
+    let draft = hm_memory::protocol::ArenaDraft {
+        decks: Some(hm_memory::protocol::ArenaDecks {
+            draft: Some(hm_memory::protocol::DeckSlots {
+                slots: vec![hm_memory::protocol::DeckSlot {
+                    card_id: "CS2_029".to_string(),
+                    count: 2,
+                }],
+            }),
+            ..hm_memory::protocol::ArenaDecks::default()
+        }),
+        ..hm_memory::protocol::ArenaDraft::default()
+    };
+    let drain = EngineDrain {
+        memory_deck: Some(draft),
+        mem: Some(MemReaderVM {
+            attached: true,
+            scene: Some(10),
+            ..MemReaderVM::default()
+        }),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&ctx.stores(), &drain), "首帧计数即发布");
+    let data = super::DataPlane::collect(&ctx);
+    let stats = data.arena_deck_frame_stats.expect("数据面带上计数");
+    assert_eq!(stats["noRun/nonEmpty/scene10"].frames, 1);
+    // 别的上下文（别的存储）看不到这一份
+    let other = tempfile::tempdir().expect("临时目录");
+    let other = crate::context::test_context(other.path());
+    assert!(super::DataPlane::collect(&other)
+        .arena_deck_frame_stats
+        .is_none());
+}

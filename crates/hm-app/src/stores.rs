@@ -43,7 +43,7 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁（共 21 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 每个存储各一把锁（共 23 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
 //! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
 //! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
 //! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
@@ -56,22 +56,24 @@
 //! | 3 | `spill` | `Mutex<PendingMatchSpill>` | — |
 //! | 4 | `queue` | `Mutex<PendingQueue>` | — |
 //! | 5 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
-//! | 6 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
-//! | 7 | `deck_lib` | `Mutex<DeckLibrary>` | — |
-//! | 8 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
-//! | 9 | `quality` | `Mutex<QualityStore>` | — |
-//! | 10 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
-//! | 11 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
-//! | 12 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
-//! | 13 | `meta` | `RwLock<MetaStatsDb>` | — |
-//! | 14 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
-//! | 15 | `cloud` | `Mutex<CloudStatsService>` | — |
-//! | 16 | `cloud_state` | `RwLock<CloudState>` | — |
-//! | 17 | `art` | `Mutex<CardArtCache>` | — |
-//! | 18 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
-//! | 19 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
-//! | 20 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
-//! | 21 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
+//! | 6 | `arena_mem_deck` | `Mutex<ArenaMemoryDeckApply>` | `arena`（去重后投权威牌集）、`arena_frame_stats`（有变化时发布帧计数快照，C1-10） |
+//! | 7 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
+//! | 8 | `deck_lib` | `Mutex<DeckLibrary>` | — |
+//! | 9 | `quality_io` | `Mutex<()>` | `quality`（落盘串行闸：短持 `quality` 取作业 → 锁外写盘 → 短持 `quality` 记账，C1-06） |
+//! | 10 | `quality` | `Mutex<QualityStore>` | — |
+//! | 11 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
+//! | 12 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
+//! | 13 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
+//! | 14 | `meta` | `RwLock<MetaStatsDb>` | — |
+//! | 15 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
+//! | 16 | `cloud` | `Mutex<CloudStatsService>` | — |
+//! | 17 | `cloud_state` | `RwLock<CloudState>` | — |
+//! | 18 | `art` | `Mutex<CardArtCache>` | — |
+//! | 19 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
+//! | 20 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
+//! | 21 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
+//! | 22 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
+//! | 23 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
 //! <!-- lock-order:end -->
 //!
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
@@ -826,6 +828,9 @@ pub struct Stores {
     /// 侧车补录队列（TS `mainIntegrations.pendingSidecarEnrichment`，进程内有效，CR-22）：
     /// 落库时侧车还没读到 MMR / 段位的近期对局，等后续内存帧补写。
     sidecar_enrich: OrderedMutex<Vec<PendingSidecarEnrichment>>,
+    /// 内存侧车牌集的去重状态与帧计数（C1-10，原 `memory` 里的进程级 static）：
+    /// 每份存储各一份，同进程的多份存储（并行单测）不再共用一份去重指纹。
+    arena_mem_deck: OrderedMutex<crate::memory::ArenaMemoryDeckApply>,
     arena: OrderedMutex<ArenaStore>,
     deck_lib: OrderedMutex<DeckLibrary>,
     /// 品质档案的落盘串行闸（C1-06）：写盘在 `quality` 锁外，两次落盘作业不得交错
@@ -850,6 +855,9 @@ pub struct Stores {
     /// 存档问题快照（B4-02）：`with_matches` 见到 issues 变了才发布，
     /// 每帧的 [`Stores::store_issues`] 只读它，不再取 `matches` 锁（分页持锁时广播不被挡）。
     issue_board: OrderedMutex<IssueBoard>,
+    /// 侧车牌集帧计数的已发布快照（C1-10，原 `memory::PUBLISHED_FRAME_STATS`）：叶子。
+    /// 帧装配在数据面里读它（[`crate::app::DataPlane::collect`]，`Ctx` 锁外）。
+    arena_frame_stats: OrderedMutex<Option<crate::memory::ArenaDeckFrameStats>>,
     /// `issue_board.matches` 对应的 [`MatchStore::issues_revision`]。
     matches_issue_rev: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
@@ -1152,6 +1160,10 @@ impl Stores {
             spill: OrderedMutex::new(LockRank::Spill, spill),
             queue: OrderedMutex::new(LockRank::Queue, PendingQueue::default()),
             sidecar_enrich: OrderedMutex::new(LockRank::SidecarEnrich, Vec::new()),
+            arena_mem_deck: OrderedMutex::new(
+                LockRank::ArenaMemDeck,
+                crate::memory::ArenaMemoryDeckApply::default(),
+            ),
             arena: OrderedMutex::new(LockRank::Arena, arena),
             deck_lib: OrderedMutex::new(LockRank::DeckLib, deck_lib),
             quality_io: OrderedMutex::new(LockRank::QualityIo, ()),
@@ -1175,6 +1187,7 @@ impl Stores {
             http: OrderedRwLock::new(LockRank::Http, HttpSlot::new(http, settings)),
             proxy_checked_at: AtomicI64::new(0),
             issue_board: OrderedMutex::new(LockRank::IssueBoard, issue_board),
+            arena_frame_stats: OrderedMutex::new(LockRank::ArenaFrameStats, None),
             matches_issue_rev: std::sync::atomic::AtomicU64::new(matches_issue_rev),
             memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
@@ -2136,6 +2149,33 @@ impl Stores {
             self.bump_arena_revision();
         }
         changed
+    }
+
+    /// 在侧车牌集的去重状态上投一帧（[`crate::memory::apply_memory_arena_deck`]，C1-10）。
+    ///
+    /// `f` 返回「有没有变化」；有变化时顺手把帧计数快照发布进叶子锁 `arena_frame_stats`，
+    /// 状态帧只读那一份（不去等这把会跨 `arena` 写入的锁）。锁序：`arena_mem_deck` →
+    /// `arena` / `arena_frame_stats`。
+    pub fn with_arena_mem_deck(
+        &self,
+        f: impl FnOnce(&mut crate::memory::ArenaMemoryDeckApply) -> bool,
+    ) -> bool {
+        let mut state = lock_or_recover(&self.arena_mem_deck);
+        let changed = f(&mut state);
+        if changed {
+            *lock_or_recover(&self.arena_frame_stats) = state.published().cloned();
+        }
+        changed
+    }
+
+    /// 最近一次发布的侧车牌集帧计数（`hs.memReader.arenaDeckFrameStats` 的数据源，C1-10）。
+    /// 还没有任何计数时为 `None`（TS `withArenaDeckFrameStats`：无数据不挂字段）。
+    #[must_use]
+    pub fn arena_deck_frame_stats(&self) -> Option<crate::memory::ArenaDeckFrameStats> {
+        lock_or_recover(&self.arena_frame_stats)
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .cloned()
     }
 
     /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。

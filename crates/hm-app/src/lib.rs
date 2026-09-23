@@ -111,7 +111,7 @@ pub mod engine;
 pub mod hotkeys;
 pub mod hs_path;
 pub mod ipc;
-/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 21 把锁各有一个秩，反序取锁在 debug 构建里直接 panic。
+/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 23 把锁各有一个秩，反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
 pub mod log_config;
 pub mod logging;

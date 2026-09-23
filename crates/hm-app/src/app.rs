@@ -1263,6 +1263,11 @@ pub struct DataPlane {
     pub restore_notice: Option<hm_core::types::RestoreNoticeVM>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
+    /// 侧车牌集帧计数的已发布快照（`hs.memReader.arenaDeckFrameStats`，CR-28）。
+    ///
+    /// C1-10：原先 [`build_hs_vm`] 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
+    /// [`crate::stores::Stores`] 里、随数据面在锁外取。
+    pub arena_deck_frame_stats: Option<crate::memory::ArenaDeckFrameStats>,
 }
 
 impl DataPlane {
@@ -1316,6 +1321,7 @@ impl DataPlane {
             shell: ctx.shell_plane(),
             restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups(),
+            arena_deck_frame_stats: stores.arena_deck_frame_stats(),
         }
     }
 }
@@ -1412,9 +1418,9 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         cloud_stats_updated_at: data.cloud_stats_updated_at,
         cloud_stats_fetched_at: data.cloud_stats_fetched_at,
         cloud_stats_stale_at: data.cloud_stats_stale_at,
-        mem_reader: engine.and_then(crate::engine::Engine::mem_reader).map(|m| {
-            with_arena_deck_frame_stats(m, crate::memory::published_arena_deck_frame_stats())
-        }),
+        mem_reader: engine
+            .and_then(crate::engine::Engine::mem_reader)
+            .map(|m| with_arena_deck_frame_stats(m, data.arena_deck_frame_stats.clone())),
         hs_window: c.hs_window_vm.clone(),
         arena_runs_total: (data.arena_runs_total > 0).then_some(data.arena_runs_total),
         arena_season: data.arena_season.clone(),

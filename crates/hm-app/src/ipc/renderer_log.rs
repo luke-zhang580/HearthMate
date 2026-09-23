@@ -5,7 +5,8 @@
 //! （随即经 [`crate::logging`] 的脱敏、截断与同消息折叠）。
 //!
 //! 所有窗口角色可用，因此必须限流：一个死循环里抛错的面板每帧都会来一条。
-//! 进程内一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`] 条 / [`RENDERER_LOG_WINDOW_MS`]），
+//! 每个上下文一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`] 条 / [`RENDERER_LOG_WINDOW_MS`]，
+//! 闸住在 [`crate::context::AppContext::renderer_log_gate`]，C1-10），
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
 
@@ -14,11 +15,10 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use std::sync::{LazyLock, Mutex};
-
 use serde_json::{json, Value};
-use tauri::{AppHandle, Window};
+use tauri::{AppHandle, Manager as _, Window};
 
+use crate::context::AppContext;
 use crate::guard;
 use crate::ipc::{reply, validate::RateLimiter};
 
@@ -115,21 +115,12 @@ impl RendererLogGate {
     }
 }
 
-/// 进程内唯一的闸。放在静态里而不是 `manage`：诊断包导出与命令体都要读，且不依赖装配顺序。
-static GATE: LazyLock<Mutex<RendererLogGate>> =
-    LazyLock::new(|| Mutex::new(RendererLogGate::default()));
-
-fn with_gate<T>(f: impl FnOnce(&mut RendererLogGate) -> T) -> T {
-    match GATE.lock() {
-        Ok(mut g) => f(&mut g),
-        Err(p) => f(&mut p.into_inner()),
-    }
-}
-
 /// 当前计数快照（`state.redacted.json` 的 `rendererLog`）。
+///
+/// 闸住在上下文里（C1-10，原进程级 `static GATE`）：同进程的多个 `AppContext`（测试）各数各的。
 #[must_use]
-pub fn renderer_log_stats() -> Value {
-    with_gate(|g| g.stats())
+pub fn renderer_log_stats(ctx: &AppContext) -> Value {
+    ctx.renderer_log_gate(|g| g.stats())
 }
 
 /// 通道 `renderer-log`：渲染层异常 / 警告落主进程日志。
@@ -141,15 +132,20 @@ pub async fn renderer_log(
     window: Window,
     payload: Option<Value>,
 ) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |_app| renderer_log_blocking(window, payload)).await
+    crate::ipc::blocking(app, move |app| renderer_log_blocking(&app, window, payload)).await
 }
 
-fn renderer_log_blocking(window: Window, payload: Option<Value>) -> Value {
+fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>) -> Value {
     guard!(window, "renderer-log");
     let Some(entry) = parse_renderer_log(payload.as_ref()) else {
         return reply::invalid();
     };
-    let Some(skipped) = with_gate(|g| g.admit(crate::logging::now_ms())) else {
+    let now = crate::logging::now_ms();
+    // 上下文还没装配（极早期）时不限流：此刻不可能有渲染层在刷日志
+    let admitted = app
+        .try_state::<AppContext>()
+        .map_or(Some(0), |ctx| ctx.renderer_log_gate(|g| g.admit(now)));
+    let Some(skipped) = admitted else {
         return reply::err("rate");
     };
     let label = window.label();
