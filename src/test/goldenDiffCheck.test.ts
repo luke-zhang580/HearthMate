@@ -201,8 +201,10 @@ test('A1-04：数组长度变化记在数组自身的路径上，精确规则放
 
 // ── A3-01：逐提交审计（在临时 git 仓库里造真实历史，跑真的 auditHistory） ──────────────
 
+// 从 git 钩子里跑（scripts/pre-push.sh → npm test）时，环境里带着 GIT_DIR 等指向真仓库的变量：
+// 不剥掉，下面这些「临时仓库」里的提交、推送会落到真仓库上。GIT_* 一律不继承。
 const GIT_ENV = {
-  ...process.env,
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
   GIT_AUTHOR_NAME: 'golden-audit-test',
   GIT_AUTHOR_EMAIL: 'golden-audit-test@example.invalid',
   GIT_COMMITTER_NAME: 'golden-audit-test',
@@ -249,7 +251,16 @@ class TempRepo {
     return this.git('rev-parse', 'HEAD');
   }
   dispose(): void {
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    removeQuietly(this.dir);
+  }
+}
+
+/** 清临时目录；清不掉（Windows 上 git 对象只读 / 偶发占用）不影响断言结论。 */
+function removeQuietly(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // 留给系统临时目录清理
   }
 }
 
@@ -360,24 +371,24 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
   const repo = new TempRepo();
   try {
-    execFileSync('git', ['init', '-q', '--bare', origin], { stdio: 'ignore' });
+    execFileSync('git', ['init', '-q', '--bare', origin], { env: GIT_ENV, stdio: 'ignore' });
     repo.git('remote', 'add', 'origin', origin);
     repo.write(VM_A, { counters: { x: 1 } });
     const root = repo.commit('金标首版');
-    repo.git('push', '-q', 'origin', 'main');
+    repo.git('push', '-q', '--no-verify', 'origin', 'main');
     // feat 已推送：清单引入 + 一个当年 CI 红着推上去的越界提交
     repo.git('checkout', '-q', '-b', 'feat');
     repo.write(ALLOW, '# 当前：无金标变动\n');
     repo.commit('引入清单');
     repo.write(VM_A, { counters: { x: 2 } });
     repo.commit('feat 上的越界 bless');
-    repo.git('push', '-q', 'origin', 'feat');
+    repo.git('push', '-q', '--no-verify', 'origin', 'feat');
     // wp 从 feat 分出，这一轮 bless 合规
     repo.git('checkout', '-q', '-b', 'wp');
     repo.write(VM_A, { counters: { x: 3 } });
     repo.write(ALLOW, 'changed:counters.x\n');
     const wp1 = repo.commit('wp 的 bless');
-    repo.git('push', '-q', 'origin', 'wp');
+    repo.git('push', '-q', '--no-verify', 'origin', 'wp');
     repo.git('fetch', '-q', 'origin');
     repo.git('remote', 'set-head', 'origin', 'main');
 
@@ -417,7 +428,7 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
     assert.deepEqual(alone.excludes, []);
   } finally {
     repo.dispose();
-    fs.rmSync(origin, { recursive: true, force: true });
+    removeQuietly(origin);
   }
 });
 

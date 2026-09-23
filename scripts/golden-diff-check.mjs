@@ -54,10 +54,30 @@ export const BLESS_ALLOW_FILE = `${GOLDEN_ROOT}/BLESS.allow`;
 /** 不算「金标变动」的文件：允许清单本身与说明文档。 */
 const AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, `${GOLDEN_ROOT}/README.md`]);
 
+/**
+ * 指定仓库位置的环境变量。git 调钩子时会导出 GIT_DIR 等（scripts/pre-push.sh 里跑 npm test），
+ * 带着它们跑 git，cwd 就不起作用了——单测在临时仓库里跑的 git 会落到真仓库上。一律去掉，
+ * 让 git 按 cwd 找仓库（CLI 的 cwd 就是本仓库根，结果不变）。
+ */
+const GIT_LOCATION_ENV = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+];
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !GIT_LOCATION_ENV.includes(k)),
+);
+
 /** 在 cwd 里跑 git；stderr 收进异常而不是直接打到终端（`git show` 缺文件是常态）。 */
 function gitIn(cwd, args, input) {
   return execFileSync('git', args, {
     cwd,
+    env: gitEnv,
     encoding: 'utf8',
     maxBuffer: 1 << 30,
     input,
