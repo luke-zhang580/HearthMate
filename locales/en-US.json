@@ -924,6 +924,8 @@
   "session.bgTop1": "First {n}",
   "session.bgTop4": "Top 4 {n}",
   "session.bgRating": "MMR {n}",
+  "session.gamesToday": "{n} games today",
+  "session.gamesToday.one": "{n} game today",
   "overlay.goesFirst": "Going first",
   "overlay.goesSecond": "Going second",
   "overlay.weaponDurability": "Durability {n}",

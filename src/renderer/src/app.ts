@@ -62,6 +62,7 @@ import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
+import { renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
@@ -601,24 +602,10 @@ function renderStatusHero(health: HealthCounts): void {
       : t('status.hero.ok');
 }
 
-/** 今日会话指标条（§5.2 ④）：首格大数由 #st-session 契约文本承担，三个 mini 格无数据写「—」 */
+/** 今日会话指标条（§5.2 ④）：首格 W-L 大数 + 副行场数，三个 mini 格无数据写「—」（ui/sessionStrip） */
 function renderSessionMetrics(): void {
   if (!state) return;
-  const sess = state.settings.showSession ? state.session : null;
-  const sub = document.getElementById('st-session-sub');
-  if (sub) sub.textContent = sess ? t('session.title') : t('matches.empty.none');
-  const games = sess?.bgGames ?? 0;
-  const setMetric = (id: string, text: string | null): void => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.textContent = text ?? '—';
-    el.classList.toggle('empty', text === null);
-  };
-  const rate = (n: number | undefined): string | null =>
-    games > 0 && n != null ? `${Math.round((n / games) * 100)}%` : null;
-  setMetric('st-session-bgavg', sess?.bgAvgPlace != null ? sess.bgAvgPlace.toFixed(1) : null);
-  setMetric('st-session-bgtop4', rate(sess?.bgTop4));
-  setMetric('st-session-bgtop1', rate(sess?.bgTop1));
+  renderSessionStrip(state.settings.showSession ? (state.session ?? null) : null);
 }
 
 /** 侧栏健康胶囊 / 就绪进度（§5.1）：旅程未完成时胶囊让位给 `.readiness` */
@@ -1090,28 +1077,6 @@ function renderStatus(): void {
     });
   } else {
     localUnresolvedRow.classList.add('hidden');
-  }
-
-  const sess = state.session;
-  const sessEl = document.getElementById('st-session');
-  if (sessEl) {
-    sessEl.classList.toggle('empty', !state.settings.showSession || !sess);
-    if (!state.settings.showSession || !sess) {
-      sessEl.textContent = '—';
-    } else {
-      sessEl.textContent = fmt('session.today', { w: sess.wins, l: sess.losses });
-      if (sess.bgAvgPlace != null) {
-        sessEl.textContent += ` · ${fmt('session.bgAvg', { n: sess.bgAvgPlace })}`;
-      }
-      if (sess.bgTop1 != null)
-        sessEl.textContent += ` · ${fmt('session.bgTop1', { n: sess.bgTop1 })}`;
-      if (sess.bgTop4 != null)
-        sessEl.textContent += ` · ${fmt('session.bgTop4', { n: sess.bgTop4 })}`;
-      if (sess.bgRatingDelta != null) {
-        const delta = `${sess.bgRatingDelta > 0 ? '+' : ''}${sess.bgRatingDelta}`;
-        sessEl.textContent += ` · ${fmt('session.bgRating', { n: delta })}`;
-      }
-    }
   }
 
   const previewBtn = document.getElementById('btn-preview');

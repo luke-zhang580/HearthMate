@@ -158,6 +158,30 @@ h2 {
   user-select: all;
 }
 
+/* 「今日会话」首格（§5.2 ④，D2-09）：契约节点仍是 .kv，但在指标卡里按「11 标签 + 32/700 大数」排，
+   不走状态行那套 120px 标签 + 13px 单行省略 */
+.metric[data-metric='session'] .kv {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.metric[data-metric='session'] .kv .k {
+  width: auto;
+  font: 400 11px/14px var(--hm-font);
+  color: var(--hm-text-3);
+}
+.metric[data-metric='session'] #st-session {
+  display: block;
+  margin-top: 4px;
+  font: 700 32px/36px var(--hm-font-num);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.metric[data-metric='session'] #st-session.empty {
+  color: var(--hm-text-3);
+}
+
 /* 空态的行内变体（表格空行）：tokens.css 只给了块级 .empty-state */
 .empty-state-inline {
   padding: 16px 8px;

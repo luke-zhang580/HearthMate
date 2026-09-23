@@ -924,6 +924,8 @@
   "session.bgTop1": "吃鸡 {n}",
   "session.bgTop4": "前四 {n}",
   "session.bgRating": "段位 {n}",
+  "session.gamesToday": "今日 {n} 场",
+  "session.gamesToday.one": "今日 {n} 场",
   "overlay.goesFirst": "先手",
   "overlay.goesSecond": "后手",
   "overlay.weaponDurability": "耐久 {n}",
