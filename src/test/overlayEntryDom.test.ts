@@ -377,6 +377,44 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
     });
 
     await t.test(
+      '独立面板窗开着（IR-F-03）：全屏层不再画卡组 / 对手面板，留牌舞台照常；主播分支同口径',
+      async () => {
+        h.show(baseState({ deck: deck('AAA') as never, settings: { extraWindows: true } }));
+        assert.ok(
+          h.el('#deck-panel').classList.contains('hidden'),
+          '全屏层仍画了卡组面板（副屏独立窗里已有一份）',
+        );
+        assert.ok(h.el('#opp-panel').classList.contains('hidden'), '全屏层仍画了对手面板');
+        // 留牌期（主播 + 独立窗）：贴在游戏画面上的舞台照常出——旧实现连舞台一起清掉
+        const mullDeck = {
+          ...deck('AAA'),
+          mulliganHand: [
+            { cardId: 'M1', name: '奥术飞弹', cost: 1, pos: 1 },
+            { cardId: 'M2', name: '火球术', cost: 4, pos: 2 },
+            { cardId: 'M3', name: '炎爆术', cost: 10, pos: 3 },
+          ],
+        };
+        h.show(
+          baseState({
+            deck: mullDeck as never,
+            game: { inGame: true, turn: 1, duringMulligan: true },
+            settings: { extraWindows: true, streamerMode: true },
+          }),
+        );
+        assert.equal(
+          h.el('#mulligan-stage').classList.contains('hidden'),
+          false,
+          '独立窗 + 主播时留牌舞台被一起清掉了',
+        );
+        assert.ok(h.el('#deck-panel').classList.contains('hidden'));
+        // 关掉独立窗：卡组面板回到全屏层
+        h.show(baseState({ deck: deck('AAA') as never }));
+        assert.equal(h.el('#deck-panel').classList.contains('hidden'), false);
+        await flush();
+      },
+    );
+
+    await t.test(
       '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',
       () => {
         const drafting = (over: Record<string, unknown>, settings: Record<string, unknown> = {}) =>

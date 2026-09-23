@@ -398,3 +398,21 @@ test('IR-F-02：独立面板窗整窗兜底可拖——面板被藏（非本模�
   // 面板外的可交互层（卡牌大图里的生成池搜索框）也要挖回 no-drag，不然点进去就成了拖窗口
   assert.match(ruleBody(css, 'body.solo-panel #card-pop'), /-webkit-app-region: no-drag;/);
 });
+
+/* ───────────────────────── IR-F-03：独立面板窗提示文案 ───────────────────────── */
+
+test('IR-F-03：独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件）', () => {
+  const zh = JSON.parse(read('locales/zh-CN.json')) as Record<string, string>;
+  const en = JSON.parse(read('locales/en-US.json')) as Record<string, string>;
+  const zhHint = zh['settings.extraWindowsHint'] ?? '';
+  const enHint = en['settings.extraWindowsHint'] ?? '';
+  // 旧文案两处都不成立：并不是「两个」窗口，全屏悬浮层也不会隐藏
+  assert.doesNotMatch(zhHint, /两个独立窗口|原全屏悬浮层会隐藏/, zhHint);
+  assert.doesNotMatch(enHint, /overlay is hidden/i, enHint);
+  // 新文案要说清：按模式出哪几扇窗、游戏画面上留下什么
+  assert.match(zhHint, /战棋/);
+  assert.match(zhHint, /竞技场/);
+  assert.match(zhHint, /留牌/);
+  assert.match(enHint, /Battlegrounds/);
+  assert.match(enHint, /mulligan/i);
+});
