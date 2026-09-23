@@ -553,7 +553,9 @@ function mkArenaSeasonSummary(season: ArenaSeasonVM): HTMLElement {
     const part = season[mode]!;
     const head = document.createElement('div');
     head.className = 'arena-season-mode t-3';
-    head.textContent = t(`arena.seasonMode.${mode}`);
+    head.textContent = t(
+      mode === 'normal' ? 'arena.seasonMode.normal' : 'arena.seasonMode.underground',
+    );
     box.append(head, mkArenaSeasonMetrics(part, mode));
   }
   return box;
