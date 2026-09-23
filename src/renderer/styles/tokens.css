@@ -1726,10 +1726,18 @@ html[data-base='light'] .mull-row .name > span,
   font-variant-numeric: tabular-nums;
   color: var(--hm-text);
 }
-/* 文字模式（非卡牌锚点）：宽 220 */
+/* 文字模式（非卡牌锚点）：宽 220。
+   悬浮层 #card-pop 自己定宽（border-box，含 8px padding + 1px 边），内层 .pop-text 若也定宽 220
+   就比宿主内容区宽出一截，被 overflow:hidden 裁掉行尾（英文图例「…/ signatur」，D2-23）：
+   宿主定宽、内层随宿主。主窗 #main-card-pop 不定宽，内层这 220 就是它的宽，保持不变。 */
 #card-pop.text-mode,
 .pop-text {
   width: 220px;
+}
+#card-pop.text-mode .pop-text {
+  width: auto;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .pop-text .t {
   font-weight: 600;

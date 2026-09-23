@@ -122,3 +122,14 @@ test('D2-08：战棋「可用部落 / 饰品 / 差一张三连」行可以换到
   const ts = read('src/renderer/src/overlayBg/main.ts');
   assert.match(ts, /'bg-chip bg-env-races/);
 });
+
+test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
+  const tokens = read(TOKENS);
+  // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出
+  assert.match(ruleBody(tokens, '#card-pop.text-mode,\n.pop-text {'), /width: 220px;/);
+  assert.match(ruleBody(tokens, '#card-pop {'), /padding: 8px;/);
+  assert.match(ruleBody(read(OVERLAY), '#card-pop {'), /overflow: hidden;/);
+  const inner = ruleBody(tokens, '#card-pop.text-mode .pop-text {');
+  assert.match(inner, /width: auto;/, '内层仍定宽 220：英文图例末尾字母被裁');
+  assert.match(inner, /overflow-wrap: break-word;/);
+});
