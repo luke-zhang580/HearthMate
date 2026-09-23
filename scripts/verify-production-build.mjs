@@ -90,6 +90,28 @@ for (const locale of ['zhCN', 'enUS']) {
   );
 }
 
+/* ---------- Windows 安装器形状（E1-11 / F2-17） ---------- */
+// E1-11（D-17）：WebView2 引导程序随包（embedBootstrapper，约 +1.8 MB），不再依赖安装时在线下载引导器；
+// 安装包体积上限在 CI 出包后由 scripts/check-installer-size.mjs 断言（本步在出包之前跑，量不到体积）。
+// F2-17：卸载勾「删除应用程序数据」时补删 %APPDATA%\HearthMate（Tauri 模板只删 identifier 目录）。
+{
+  const win = readJson('crates/hm-app/tauri.conf.json').bundle?.windows ?? {};
+  assert.equal(
+    win.webviewInstallMode?.type,
+    'embedBootstrapper',
+    'tauri.conf.json 的 bundle.windows.webviewInstallMode 必须是 embedBootstrapper（D-17）',
+  );
+  const hooks = win.nsis?.installerHooks;
+  assert.ok(hooks, 'tauri.conf.json 缺 bundle.windows.nsis.installerHooks（F2-17 卸载删数据）');
+  const hooksPath = path.join(projectRoot, 'crates/hm-app', hooks);
+  assert.ok(existsSync(hooksPath), `installerHooks 指向的文件不存在: ${hooks}`);
+  assert.match(
+    readFileSync(hooksPath, 'utf8'),
+    /NSIS_HOOK_POSTUNINSTALL[\s\S]*\$DeleteAppDataCheckboxState[\s\S]*RmDir \/r "\$APPDATA\\HearthMate"/,
+    'installerHooks 必须在勾选删除数据时删 $APPDATA\\HearthMate',
+  );
+}
+
 /* ---------- 随包资源（EN-01）：tauri.conf 的 bundle.resources 必须覆盖运行期要读的全部文件 ---------- */
 // hm-app 在 release 构建里只认 resource 目录（CARGO_MANIFEST_DIR 回落仅限 debug），
 // 漏打一项 = 安装版离线首启就缺那份数据。这里按「运行期相对路径」逐文件核对：

@@ -530,11 +530,22 @@ pub fn parse_user_skin_save_payload(raw: Option<&Value>) -> Option<Value> {
         out.insert("id".to_string(), Value::from(id));
     }
     out.insert("name".to_string(), Value::from(name));
-    out.insert(
-        "image".to_string(),
-        Value::from(o.get("image").and_then(Value::as_str).unwrap_or("")),
-    );
+    let image = match o.get("image") {
+        None | Some(Value::Null) => "",
+        Some(v) => v.as_str().filter(|s| user_skin_image_ok(s))?,
+    };
+    out.insert("image".to_string(), Value::from(image));
     Some(Value::Object(out))
+}
+
+/// `skin-preset-save` 的 `image`（E1-08）：空串、内置 `asset:` 底图，或本机绝对路径形状的
+/// `file://`（[`crate::skin_presets::decode_file_url`] 的形状关：拒 UNC / 设备路径 / `..`）。
+/// 其余（别的协议、裸路径）在边界就拒。来源目录与体积的约束在 `skin_presets::save` 里。
+fn user_skin_image_ok(image: &str) -> bool {
+    image.is_empty()
+        || (image.len() <= 4096
+            && (image.starts_with("asset:")
+                || crate::skin_presets::decode_file_url(image).is_some()))
 }
 
 #[must_use]
@@ -666,6 +677,51 @@ mod tests {
         MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
     };
     use serde_json::json;
+
+    /// E1-08：`skin-preset-save` 的 `image` 只收空串、内置 `asset:`、本机绝对路径形状的 `file://`；
+    /// UNC（`file:////host/…`、`file://host/…`）与别的协议在边界就拒掉（旧实现只要是字符串就收）。
+    #[test]
+    fn user_skin_save_image_accepts_only_local_file_urls() {
+        use super::parse_user_skin_save_payload as parse;
+        let with = |image: serde_json::Value| {
+            parse(Some(&json!({"name": "A", "json": "{}", "image": image})))
+        };
+        for ok in [
+            json!(""),
+            json!("asset:wood.png"),
+            json!("file:///C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
+            // Rust 版 C3-15 之前写进设置的旧形状（少一个斜杠），仍要能存
+            json!("file://C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png"),
+        ] {
+            assert!(with(ok.clone()).is_some(), "{ok}");
+        }
+        #[cfg(not(windows))]
+        assert!(with(json!(
+            "file:///home/u/.config/HearthMate/skins/current/bg-1.png"
+        ))
+        .is_some());
+        assert_eq!(
+            with(json!("asset:wood.png")).expect("ok")["image"],
+            json!("asset:wood.png")
+        );
+        for bad in [
+            json!("file:////attacker/share/x.png"),
+            json!("file://attacker/share/x.png"),
+            json!("file:///%2F%2Fattacker/share/x.png"),
+            json!("file:///%5C%5Cattacker/share/x.png"),
+            json!("file:///C:/x/../../Windows/x.png"),
+            json!("http://example.com/x.png"),
+            json!("C:/Users/x.png"),
+            json!(5),
+        ] {
+            assert!(with(bad.clone()).is_none(), "{bad}");
+        }
+        // 缺省仍按空串（不带 image 的旧调用）
+        assert_eq!(
+            parse(Some(&json!({"name": "A", "json": "{}"}))).expect("ok")["image"],
+            json!("")
+        );
+    }
 
     #[test]
     fn bounded_string_truncates_and_defaults() {

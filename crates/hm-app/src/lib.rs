@@ -93,8 +93,9 @@
 //! 6. **热键**：七个加速键在被别的程序占用时的失败码与提示。
 //! 7. **密钥**：`keyring` 走 Windows 凭据管理器的读写；老 `safeStorage:v1:` 密文按
 //!    「已丢失」处理（不删原值），要在真机上确认提示文案与重填流程（见 [`settings::SecretStore`]）。
-//! 8. **自启**：安装版走 `tauri-plugin-autostart`；便携版按
-//!    `PORTABLE_EXECUTABLE_FILE` 安全写当前用户 Run 项，真实注册表行为待核。
+//! 8. **自启**：Windows 上安装版与便携版都经 winreg 写当前用户 Run 项（带引号的 exe，
+//!    便携版取 `PORTABLE_EXECUTABLE_FILE`，E1-07），并处理任务管理器的 StartupApproved；
+//!    `tauri-plugin-autostart` 只剩非 Windows 开发宿主在用。真实注册表行为待核。
 //! 9. **安装目录探测**：`product.db` 扫描与 125 条候选在真机上的命中与耗时。
 //! 10. **`log.config`**：`%LOCALAPPDATA%` 下的读改写与炉石退出时回写的竞争。
 
@@ -194,6 +195,9 @@ pub fn run() {
                         invoke.message.webview_ref().label(),
                     );
                 }
+                // A2-09：这里在主线程上按 invoke 到达顺序执行——设置类命令在此领到达序，
+                // 命令体（阻塞线程池里、起跑顺序不定）凭指纹认领，同键的旧值不会后落盘
+                ipc::core::note_settings_invoke(&invoke.message);
                 dispatch(invoke)
             }
         })

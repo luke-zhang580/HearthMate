@@ -339,7 +339,7 @@
   "settings.proxyMode.direct": "不使用代理",
   "settings.proxyMode.manual": "手动指定",
   "settings.proxyUrl": "代理地址",
-  "settings.proxyHint": "云统计与卡牌库更新的出网方式；本机地址始终直连",
+  "settings.proxyHint": "云统计与卡牌库更新的出网方式；本机地址始终直连。不支持需要账号密码的代理，地址里的账号密码保存时会被去掉",
   "settings.overlayHideWhenUnfocused": "炉石不在前台时隐藏悬浮层",
   "settings.showOpp": "显示对手面板",
   "settings.showSecrets": "显示奥秘助手",

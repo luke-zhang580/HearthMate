@@ -177,8 +177,8 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 ### 卸载与数据清理
 
 1. 在「设置 → 应用」或控制面板里卸载 HearthMate（msi / nsis 都可以）。
-2. nsis 卸载页的「删除应用程序数据」**不保证**删除 `%APPDATA%\HearthMate`（战绩与设置所在目录）；msi 一概不删用户数据。
-   要彻底清理，手动删除：
+2. nsis 卸载页勾选「删除应用程序数据」会一并删除 `%APPDATA%\HearthMate`（战绩、卡库 / 卡图缓存、备份、设置与日志）以及 WebView 数据目录；
+   不勾则全部保留，重装后原样可用。msi 卸载不删用户数据。需要手动彻底清理时删除：
    - `%APPDATA%\HearthMate\`（战绩、设置、卡库与卡图缓存、日志、备份——删之前确认不再需要备份）
    - `%LOCALAPPDATA%\com.hearthmate.app\`
    - Windows 凭据管理器 →「Windows 凭据」→「普通凭据」里名称含 `HearthMate` 的条目
@@ -280,7 +280,7 @@ npm run verify-restore -- "%APPDATA%\HearthMate"   # 核对用户数据目录的
 `package.json` 已无生产依赖（`scripts/verify-production-build.mjs` 断言；2026-09-22 删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`，`@firestone-hs/reference-data` 降为只供测试交叉核对的开发依赖）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不进安装包。
 随包资源为 `locales/`、`data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）与 `LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt`。
 `THIRD-PARTY-NOTICES.txt` 由 `npm run notices:third-party`（cargo-about，msvc 目标的运行期依赖）生成并入库；外部依赖一变，`npm run build` 就会要求重新生成。
-安装包实际体积待 Windows 真机出包后按 msi / nsis 实测记录。
+WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `scripts/check-installer-size.mjs` 断言 msi / nsis 各不超过 40 MiB，实际体积打印在 CI 日志里，首批实测后按实际收紧。
 
 ### 冒烟测试
 

@@ -253,16 +253,10 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
     if !visible {
         return;
     }
-    let next = ctx.with(|c| {
-        if c.overlay_ignoring_applied == Some(c.overlay_ignoring) {
-            return None;
-        }
-        Some(c.overlay_ignoring)
-    });
-    let Some(next) = next else { return };
-    match win.set_ignore_cursor_events(next) {
-        Ok(()) => ctx.with(|c| c.overlay_ignoring_applied = Some(next)),
-        Err(e) => tracing::warn!("[overlay] 穿透下发失败：{e}"),
+    // 比对 → 下发 → 记账同一把小锁（A2-11）：命令线程与 60 fps 轮询并发下发时，
+    // 投递顺序 = 记账顺序，已生效值不会与窗口实际状态错开
+    if let Some(Err(e)) = ctx.apply_overlay_ignore_with(|next| win.set_ignore_cursor_events(next)) {
+        tracing::warn!("[overlay] 穿透下发失败：{e}");
     }
 }
 
@@ -375,6 +369,20 @@ pub fn cursor_position() -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::cursor_position;
+
+    /// A2-11 接线守卫：穿透下发走 [`crate::context::AppContext::apply_overlay_ignore_with`]
+    /// （比对 → 下发 → 记账同锁），不再三段各自持锁。
+    #[test]
+    fn ignore_sync_goes_through_the_atomic_applier() {
+        let src = include_str!("overlay.rs");
+        let body = src
+            .split("pub fn sync_overlay_ignore_after_show(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(body.contains("ctx.apply_overlay_ignore_with("));
+        assert!(!body.contains("overlay_ignoring_applied = Some"));
+    }
 
     #[cfg(not(windows))]
     #[test]

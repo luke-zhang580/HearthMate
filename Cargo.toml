@@ -15,7 +15,8 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.9.0"
 edition = "2021"
-rust-version = "1.85"
+# C3-09：锁定依赖的最低要求（obws 0.15 → 1.89）；clippy.toml 的 msrv 同步
+rust-version = "1.89"
 license = "MIT"
 publish = false
 

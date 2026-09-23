@@ -280,7 +280,9 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
     } else {
         Vec::new()
     };
-    let redacted = ctx.with(|c| c.settings.redacted());
+    // E1-09：诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
+    let redacted =
+        crate::settings::redact_settings_for_diagnostics(ctx.with(|c| c.settings.redacted()));
     let env = collect_environment(app, &iso);
     let environment = diagnostics_environment_text(&env);
     let state = collect_state(&ctx, &iso);

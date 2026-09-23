@@ -458,12 +458,22 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
         return Some(Value::from(trimmed));
     }
     let rest = trimmed.strip_prefix("file://")?;
-    let decoded = percent_decode(trimmed)?;
-    // 路径穿越与 UNC（file://host/share）一律拒绝
-    if decoded.contains("..") || !rest.starts_with('/') {
+    // C3-15 / R2：Rust 版旧 `file_url` 在 Windows 上写出 `file://C:/…`（少一个斜杠，盘符被当主机名），
+    // 读回时升级成 `file:///C:/…`；否则会被下面的 UNC 判定丢掉，重启后底图消失
+    let upgraded =
+        crate::skin_presets::has_windows_drive_prefix(rest).then(|| format!("file:///{rest}"));
+    let url = upgraded.as_deref().unwrap_or(trimmed);
+    let rest = &url["file://".len()..];
+    let decoded = percent_decode(url)?;
+    // 路径穿越与 UNC（file://host/share、file:////host、%2F%2Fhost）一律拒绝
+    let path_part = &decoded["file://".len()..];
+    if decoded.contains("..")
+        || !rest.starts_with('/')
+        || path_part.replace('\\', "/").starts_with("//")
+    {
         return None;
     }
-    decoded.contains("/skins/").then(|| Value::from(trimmed))
+    decoded.contains("/skins/").then(|| Value::from(url))
 }
 
 /// `decodeURIComponent` 的等价（非法 `%` 序列返回 `None`，与 TS 的 throw 对应）。
@@ -551,6 +561,13 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
             SettingKind::Str => {
                 if key == "hsPath" {
                     sanitize_hs_path(value)
+                } else if key == "proxyUrl" {
+                    // E1-09：代理规则不带凭据（hm-data 丢掉 userinfo，认证代理回 407），
+                    // 写进来的账号密码既不生效又明文落盘——写入 / 读盘时一律剥掉
+                    value
+                        .as_str()
+                        .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
+                        .map(|s| Value::from(strip_url_userinfo(s)))
                 } else if let Some(list) = str_whitelist(key) {
                     value
                         .as_str()
@@ -645,6 +662,50 @@ pub fn redact_settings(mut s: Value) -> Value {
             .is_some_and(|v| !v.is_empty());
         if let Some(slot) = s.get_mut(key) {
             *slot = Value::from(if filled { SECRET_PLACEHOLDER } else { "" });
+        }
+    }
+    s
+}
+
+/// URL 的 authority 段里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
+/// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
+fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
+    let start = url.find("://").map_or(0, |p| p + 3);
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| start + i);
+    url[start..end].rfind('@').map(|at| (start, start + at + 1))
+}
+
+/// 剥掉 URL 里的账号密码（E1-09）：`http://user:pass@proxy:8080` → `http://proxy:8080`。
+#[must_use]
+pub fn strip_url_userinfo(url: &str) -> String {
+    match url_userinfo_span(url) {
+        Some((a, b)) => format!("{}{}", &url[..a], &url[b..]),
+        None => url.to_string(),
+    }
+}
+
+/// 账号密码打码（E1-09）：`ws://bob:pw@host` → `ws://***@host`；没有 userinfo 原样返回。
+#[must_use]
+pub fn mask_url_userinfo(url: &str) -> String {
+    match url_userinfo_span(url) {
+        Some((a, b)) => format!("{}***@{}", &url[..a], &url[b..]),
+        None => url.to_string(),
+    }
+}
+
+/// 诊断包里的设置（E1-09）：在 [`redact_settings`] 之上，对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
+///
+/// 广播给渲染层的那份**不能**打码：设置页会把收到的值原样写回，打了码就把真实地址写坏了。
+#[must_use]
+pub fn redact_settings_for_diagnostics(s: Value) -> Value {
+    let mut s = redact_settings(s);
+    for key in ["proxyUrl", "obsUrl"] {
+        if let Some(slot) = s.get_mut(key) {
+            if let Some(url) = slot.as_str() {
+                *slot = Value::from(mask_url_userinfo(url));
+            }
         }
     }
     s
@@ -939,25 +1000,20 @@ impl SecretStore for KeyringSecretStore {
 /// Linux 开发宿主的回落：`<userData>/secrets.json`，**明文**。
 ///
 /// 只为让 Linux 上的端到端能跑通；生产目标平台是 Windows，那条路走凭据管理器。
+/// 文件实现与集成那一侧共用 [`crate::integrations::secrets::FileStore`]（E1-10）：同一个文件、
+/// 同一把进程内互斥、`0600` 创建。旧实现自己走设置的原子写（按 umask 建文件），两套门面
+/// 各自读改写同一个文件，并发时互相覆盖对方的键。
 #[derive(Debug)]
 pub struct FileSecretStore {
-    file: PathBuf,
+    inner: crate::integrations::secrets::FileStore,
 }
 
 impl FileSecretStore {
     #[must_use]
     pub fn new(user_data_dir: &Path) -> Self {
         FileSecretStore {
-            file: user_data_dir.join("secrets.json"),
+            inner: crate::integrations::secrets::FileStore::in_dir(user_data_dir),
         }
-    }
-
-    fn read_all(&self) -> Map<String, Value> {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
     }
 }
 
@@ -967,21 +1023,24 @@ impl SecretStore for FileSecretStore {
     }
 
     fn get(&self, key: &str) -> Option<String> {
-        self.read_all()
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string)
+        use crate::integrations::secrets::SecretStore as _;
+        match self.inner.get(key) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("[settings] 读密钥文件失败 {key}: {e}");
+                None
+            }
+        }
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        let mut all = self.read_all();
+        use crate::integrations::secrets::SecretStore as _;
         if value.is_empty() {
-            all.remove(key);
+            self.inner.delete(key)
         } else {
-            all.insert(key.to_string(), Value::from(value));
+            self.inner.set(key, value)
         }
-        let body = serde_json::to_string_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
-        write_settings_file(&self.file, body.as_bytes()).map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -1792,6 +1851,22 @@ mod tests {
             json!("file:///c:/u/skins/current/a.png")
         );
         assert!(patch(json!({"skinBgImage":"file:///c:/skins/../..%2fetc/x.png"})).is_empty());
+        // C3-15 / R2：Rust 版此前「选底图」在 Windows 上写出的 `file://C:/…`（盘符被当主机名）
+        // 读回时升级成 `file:///C:/…`，不再因「不以 / 开头」被当 UNC 丢掉（重启后底图消失）
+        assert_eq!(
+            patch(json!({"skinBgImage":"file://C:/u/skins/current/a.png"}))["skinBgImage"],
+            json!("file:///C:/u/skins/current/a.png")
+        );
+        let stored = sanitize_stored_settings(&json!({
+            "skinBgImage": "file://C:/Users/%E8%93%9D/skins/current/bg-1.png"
+        }));
+        assert_eq!(
+            stored["skinBgImage"],
+            json!("file:///C:/Users/%E8%93%9D/skins/current/bg-1.png")
+        );
+        // 真正的 UNC 仍拒
+        assert!(patch(json!({"skinBgImage":"file://host/skins/current/a.png"})).is_empty());
+        assert!(patch(json!({"skinBgImage":"file:////host/skins/current/a.png"})).is_empty());
         assert_eq!(
             patch(json!({"skinAdvancedJson":"  "}))["skinAdvancedJson"],
             json!("{}")
@@ -1831,6 +1906,113 @@ mod tests {
         assert_eq!(stored["settingsVersion"], json!(3));
         // IPC 补丁不得改写迁移水位
         assert!(patch(json!({"settingsVersion": 99})).is_empty());
+    }
+
+    /// E1-10：设置用的密钥文件回落（`FileSecretStore`）写出来必须是 0600。旧实现走设置的原子写
+    /// （`File::create`，0666 去掉 umask，本机得 0664），把 0600 的 secrets.json 整个替换掉。
+    #[cfg(unix)]
+    #[test]
+    fn settings_secret_file_is_owner_only() {
+        use super::SecretStore as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let store = FileSecretStore::new(dir.path());
+        store.set("obsPassword", "pw").expect("写");
+        let mode = std::fs::metadata(dir.path().join("secrets.json"))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "secrets.json 必须是 0600，实得 {:o}",
+            mode & 0o777
+        );
+        assert_eq!(store.get("obsPassword").as_deref(), Some("pw"));
+    }
+
+    /// E1-10：设置与集成（覆盖页 token）两套门面读改写的是同一个 secrets.json：
+    /// 共用一套文件实现与进程内互斥，并发写各自的键互不覆盖。
+    #[test]
+    fn settings_and_integration_secret_facades_do_not_clobber_each_other() {
+        use super::SecretStore as _;
+        use crate::integrations::secrets::{FileStore, SecretStore as _};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().to_path_buf();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let a = {
+            let (path, barrier) = (path.clone(), std::sync::Arc::clone(&barrier));
+            std::thread::spawn(move || {
+                let store = FileSecretStore::new(&path);
+                barrier.wait();
+                for i in 0..40 {
+                    store.set(&format!("s{i}"), "x").expect("settings 写");
+                }
+            })
+        };
+        let b = {
+            let (path, barrier) = (path.clone(), std::sync::Arc::clone(&barrier));
+            std::thread::spawn(move || {
+                let store = FileStore::in_dir(&path);
+                barrier.wait();
+                for i in 0..40 {
+                    store.set(&format!("i{i}"), "y").expect("integrations 写");
+                }
+            })
+        };
+        a.join().expect("线程 a");
+        b.join().expect("线程 b");
+        let store = FileSecretStore::new(&path);
+        for i in 0..40 {
+            assert_eq!(
+                store.get(&format!("s{i}")).as_deref(),
+                Some("x"),
+                "s{i} 丢了"
+            );
+            assert_eq!(
+                store.get(&format!("i{i}")).as_deref(),
+                Some("y"),
+                "i{i} 丢了"
+            );
+        }
+    }
+
+    /// E1-09：代理地址里的账号密码不生效（hm-data 的代理规则会丢掉 userinfo，认证代理回 407），
+    /// 却明文落盘。写入与读盘都剥掉 userinfo；设置页提示「不支持带账号的代理」。
+    #[test]
+    fn proxy_url_userinfo_is_stripped_on_write_and_load() {
+        assert_eq!(
+            patch(json!({"proxyUrl": "http://user:pass@proxy:8080"}))["proxyUrl"],
+            json!("http://proxy:8080")
+        );
+        assert_eq!(
+            patch(json!({"proxyUrl": "user:p%40ss@proxy:8080/"}))["proxyUrl"],
+            json!("proxy:8080/")
+        );
+        assert_eq!(
+            patch(json!({"proxyUrl": "socks5://10.0.0.1:1080"}))["proxyUrl"],
+            json!("socks5://10.0.0.1:1080")
+        );
+        let stored = sanitize_stored_settings(&json!({"proxyUrl": "https://a:b@p.lan:3128"}));
+        assert_eq!(stored["proxyUrl"], json!("https://p.lan:3128"));
+    }
+
+    /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
+    /// 广播给渲染层的那份（[`redact_settings`]）不动：设置页会把收到的值原样写回。
+    #[test]
+    fn diagnostic_settings_mask_url_userinfo() {
+        let out = super::redact_settings_for_diagnostics(json!({
+            "proxyUrl": "http://proxy:8080",
+            "obsUrl": "ws://bob:pw@127.0.0.1:4455",
+            "obsPassword": "hunter2"
+        }));
+        assert_eq!(out["obsUrl"], json!("ws://***@127.0.0.1:4455"));
+        assert_eq!(out["proxyUrl"], json!("http://proxy:8080"));
+        assert_eq!(out["obsPassword"], json!(SECRET_PLACEHOLDER));
+        assert_eq!(
+            redact_settings(json!({"obsUrl": "ws://bob:pw@127.0.0.1:4455"}))["obsUrl"],
+            json!("ws://bob:pw@127.0.0.1:4455")
+        );
     }
 
     #[test]

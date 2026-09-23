@@ -49,7 +49,9 @@ pub enum FindOutcome {
 mod imp {
     use super::*;
     use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, MAX_PATH};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
     };
@@ -76,6 +78,8 @@ mod imp {
     impl ProcMem {
         pub fn open(pid: u32) -> Option<Self> {
             // 仅 VM_READ | QUERY_INFORMATION，无法 WriteProcessMemory / 远程线程注入
+            // SAFETY: OpenProcess 只读三个按值传入的参数，不涉及调用方内存；
+            // 失败返回空句柄，下面据此返回 None，不会把无效句柄存进 ProcMem。
             let handle =
                 unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
             if handle.is_null() {
@@ -86,6 +90,8 @@ mod imp {
 
         pub fn alive(&self) -> bool {
             let mut code: u32 = 0;
+            // SAFETY: self.handle 是 open() 拿到的有效进程句柄（Drop 之前不会关闭），带
+            // QUERY_INFORMATION 权限；`code` 是栈上的 u32，调用期间有效，函数只写这 4 字节。
             unsafe { GetExitCodeProcess(self.handle, &mut code) != 0 && code == STILL_ACTIVE }
         }
 
@@ -94,7 +100,10 @@ mod imp {
             let mut mods: Vec<HANDLE> = vec![std::ptr::null_mut(); 1024];
             let mut needed: u32 = 0;
             let cb = (mods.len() * std::mem::size_of::<HANDLE>()) as u32;
-            if unsafe {
+            // SAFETY: 句柄有效且带 QUERY_INFORMATION | VM_READ；`mods` 的缓冲长度正是 `cb` 字节，
+            // 函数最多写 cb 字节；`needed` 是栈上 u32。模块数超出缓冲时 needed 更大，下面按
+            // min(mods.len()) 截断，不越界读。
+            let listed = unsafe {
                 EnumProcessModulesEx(
                     self.handle,
                     mods.as_mut_ptr() as *mut _,
@@ -102,13 +111,15 @@ mod imp {
                     &mut needed,
                     LIST_MODULES_ALL,
                 )
-            } == 0
-            {
+            };
+            if listed == 0 {
                 return None;
             }
             let count = (needed as usize / std::mem::size_of::<HANDLE>()).min(mods.len());
             for &m in mods.iter().take(count) {
                 let mut buf = [0u16; MAX_PATH as usize * 2];
+                // SAFETY: `buf` 是栈上数组，按 u16 个数传入长度，函数最多写这么多（含 NUL）；
+                // `m` 来自上面的模块枚举，只作为不透明句柄传回同一进程的查询。
                 let n = unsafe {
                     GetModuleFileNameExW(
                         self.handle,
@@ -120,23 +131,26 @@ mod imp {
                 if n == 0 {
                     continue;
                 }
-                let path = std::ffi::OsString::from_wide(&buf[..n as usize])
+                let path = std::ffi::OsString::from_wide(&buf[..(n as usize).min(buf.len())])
                     .to_string_lossy()
                     .to_string();
                 let name = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();
                 if !name.eq_ignore_ascii_case(want) {
                     continue;
                 }
+                // SAFETY: MODULEINFO 是纯 POD（两个指针值 + 一个 u32），全零是合法值。
                 let mut mi: MODULEINFO = unsafe { std::mem::zeroed() };
-                if unsafe {
+                // SAFETY: `mi` 是栈上结构体，传入的大小正是 size_of::<MODULEINFO>()，
+                // 函数只写这块内存；lpBaseOfDll 只当整数地址用，不在本进程解引用。
+                let got = unsafe {
                     GetModuleInformation(
                         self.handle,
                         m as *mut _,
                         &mut mi,
                         std::mem::size_of::<MODULEINFO>() as u32,
                     )
-                } == 0
-                {
+                };
+                if got == 0 {
                     continue;
                 }
                 return Some(ModuleInfo {
@@ -152,6 +166,7 @@ mod imp {
     impl Drop for ProcMem {
         fn drop(&mut self) {
             if !self.handle.is_null() {
+                // SAFETY: 句柄由 open() 获得、只在这里关闭一次（随即置空），之后不再使用。
                 unsafe { CloseHandle(self.handle) };
                 self.handle = std::ptr::null_mut();
             }
@@ -164,6 +179,9 @@ mod imp {
                 return false;
             }
             let mut read: usize = 0;
+            // SAFETY: 句柄有效且带 VM_READ；`addr` 是**目标进程**里的地址，只由内核解释，
+            // 本进程不解引用；目的缓冲是 `buf` 的整段（长度 buf.len()），函数最多写这么多，
+            // 实际字节数经 `read` 返回，短读按失败处理。
             let ok = unsafe {
                 ReadProcessMemory(
                     self.handle,
@@ -199,9 +217,12 @@ mod imp {
         let mut exit = creation;
         let mut kernel = creation;
         let mut user = creation;
-        if unsafe { GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user) }
-            == 0
-        {
+        // SAFETY: 句柄有效且带 QUERY_INFORMATION；四个 FILETIME 都是栈上已初始化的结构体，
+        // 调用期间有效，函数只写它们。
+        let ok = unsafe {
+            GetProcessTimes(mem.handle, &mut creation, &mut exit, &mut kernel, &mut user)
+        };
+        if ok == 0 {
             return None;
         }
         let created = filetime_to_u64(creation);
@@ -209,15 +230,25 @@ mod imp {
         Some(now.saturating_sub(created) / 10_000_000)
     }
 
-    /// 枚举同名进程 pid（快照式，避免 .NET Process 类的开销）。
+    /// 快照句柄的失败判定（C3-11）：`CreateToolhelp32Snapshot` 失败返回
+    /// `INVALID_HANDLE_VALUE`（-1），不是空指针；旧实现用 `is_null()` 判，失败时会对伪句柄 -1
+    /// 调 `CloseHandle` 并继续枚举。空句柄也一并当失败。
+    pub(super) fn snapshot_failed(snap: HANDLE) -> bool {
+        snap == INVALID_HANDLE_VALUE || snap.is_null()
+    }
+
+    /// 枚举同名进程 pid（快照式，避免 .NET Process 类的开销）。**不打开进程。**
     fn hearthstone_pids() -> Vec<u32> {
         let mut out = Vec::new();
+        // SAFETY: 参数按值传入；返回值在下一行按 INVALID_HANDLE_VALUE 判失败。
         let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snap.is_null() {
+        if snapshot_failed(snap) {
             return out;
         }
+        // SAFETY: PROCESSENTRY32W 是纯 POD（整数与 u16 数组），全零合法；dwSize 随即按文档填好。
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        // SAFETY: `snap` 是有效快照句柄；`entry` 是栈上结构体且 dwSize 已正确设置，函数只写它。
         let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
         while ok != 0 {
             let len = entry
@@ -231,8 +262,10 @@ mod imp {
             if name.eq_ignore_ascii_case(PROC_NAME) {
                 out.push(entry.th32ProcessID);
             }
+            // SAFETY: 同 Process32FirstW。
             ok = unsafe { Process32NextW(snap, &mut entry) };
         }
+        // SAFETY: `snap` 是上面拿到的有效快照句柄，只关闭这一次。
         unsafe { CloseHandle(snap) };
         out
     }
@@ -241,29 +274,46 @@ mod imp {
     fn unity_version(path: &str) -> Option<String> {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let mut handle: u32 = 0;
+        // SAFETY: `wide` 以 NUL 结尾、调用期间存活；`handle` 是栈上 u32（函数只把它置 0）。
         let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle) };
         if size == 0 {
             return None;
         }
         let mut buf = vec![0u8; size as usize];
+        // SAFETY: `buf` 长度正是上一步返回的 size 字节，函数最多写这么多；路径同上。
         if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr() as *mut _) } == 0 {
             return None;
         }
         let root: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
         let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut len: u32 = 0;
-        if unsafe { VerQueryValueW(buf.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) }
-            == 0
-            || ptr.is_null()
-            || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
-        {
+        // SAFETY: `buf` 是 GetFileVersionInfoW 填好的版本资源块、在读取结束前一直存活；
+        // `root` 以 NUL 结尾；`ptr` / `len` 是栈上变量。返回的 ptr 指向 `buf` 内部。
+        let found =
+            unsafe { VerQueryValueW(buf.as_ptr() as *const _, root.as_ptr(), &mut ptr, &mut len) };
+        if found == 0 || ptr.is_null() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
             return None;
         }
-        let info = unsafe { &*(ptr as *const VS_FIXEDFILEINFO) };
+        // SAFETY: ptr 非空、指向 `buf` 内部至少 size_of::<VS_FIXEDFILEINFO>() 字节（上面已核）；
+        // `buf` 仍存活。`Vec<u8>` 不保证 VS_FIXEDFILEINFO 的 4 字节对齐，所以按 read_unaligned
+        // 整体拷出，而不是对它取引用（C3-11）。VS_FIXEDFILEINFO 全是 u32，任意位型都合法。
+        let info = unsafe { std::ptr::read_unaligned(ptr as *const VS_FIXEDFILEINFO) };
         let major = info.dwFileVersionMS >> 16;
         let minor = info.dwFileVersionMS & 0xffff;
         let build = info.dwFileVersionLS >> 16;
         Some(format!("{major}.{minor}.{build}"))
+    }
+
+    /// 炉石 pid（D-19：跟窗 / 进程探测用）：只走进程快照（进程名）与顶层窗口枚举
+    /// （`EnumWindows` + `GetWindowThreadProcessId`），**不打开进程、不读内存**。
+    ///
+    /// 多个同名进程时优先有主窗口的那个（与 [`find_hearthstone`] 的附着条件同向），否则取第一个。
+    pub fn find_hearthstone_pid() -> Option<u32> {
+        let pids = hearthstone_pids();
+        pids.iter()
+            .copied()
+            .find(|&pid| crate::window::find_main_window(pid).is_some())
+            .or_else(|| pids.first().copied())
     }
 
     pub fn find_hearthstone() -> FindOutcome {
@@ -302,8 +352,20 @@ mod imp {
     pub fn process_alive(mem: &ProcMem) -> bool {
         mem.alive()
     }
-}
 
+    #[cfg(test)]
+    mod tests {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+
+        /// C3-11：快照失败返回的是 INVALID_HANDLE_VALUE（-1），不是空指针。
+        #[test]
+        fn snapshot_failure_is_invalid_handle_value() {
+            assert!(super::snapshot_failed(INVALID_HANDLE_VALUE));
+            assert!(super::snapshot_failed(std::ptr::null_mut()));
+            assert!(!super::snapshot_failed(0x1234 as _));
+        }
+    }
+}
 #[cfg(not(windows))]
 mod imp {
     use super::*;
@@ -337,22 +399,45 @@ mod imp {
         FindOutcome::NotRunning
     }
 
+    pub fn find_hearthstone_pid() -> Option<u32> {
+        None
+    }
+
     pub fn process_alive(mem: &ProcMem) -> bool {
         mem.alive()
     }
 }
 
-pub use imp::{find_hearthstone, process_alive, ProcMem};
+pub use imp::{find_hearthstone, find_hearthstone_pid, process_alive, ProcMem};
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
     fn non_windows_host_reports_not_running() {
         // host 上的占位实现：既不会误报附着，也不会 panic
         assert!(matches!(find_hearthstone(), FindOutcome::NotRunning));
+        assert!(find_hearthstone_pid().is_none());
         assert!(ProcMem::open(1).is_none());
+    }
+
+    /// D-19 源码守卫：跟窗 / 进程探测用的 pid 查找只走进程快照与窗口枚举，
+    /// **不打开进程、不枚举模块、不读内存**（关掉内存读取时跟窗仍在，且不触碰游戏进程）。
+    #[test]
+    fn pid_lookup_never_opens_the_process() {
+        let src = include_str!("proc.rs");
+        let body = src
+            .split("pub fn find_hearthstone_pid() -> Option<u32> {")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("Windows 版 find_hearthstone_pid 的函数体");
+        for banned in ["ProcMem::open", "OpenProcess", "find_module", "read_into"] {
+            assert!(!body.contains(banned), "pid 查找不得调用 {banned}");
+        }
+        assert!(body.contains("hearthstone_pids()"));
+        assert!(body.contains("find_main_window("));
     }
 
     #[test]
