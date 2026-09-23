@@ -679,6 +679,34 @@ mod tests {
         );
     }
 
+    /// IR-D-07：设置页手填 `hsPath`（F2-05）要当场重算安装目录，且排在推帧之前——旧实现只排一次
+    /// 80 ms 广播，那一刻还没重算；重算要等下一拍进程探测、结果又不广播，炉石没开时拒绝原因
+    /// （「目录不存在 / 不是炉石目录」）永远到不了渲染层。
+    #[test]
+    fn hs_path_patch_recomputes_install_dir_before_broadcast() {
+        for value in ["C:\\Games\\Hearthstone", ""] {
+            let names: Vec<_> = steps(json!({ "hsPath": value }), "")
+                .iter()
+                .map(SideEffect::name)
+                .collect();
+            assert_eq!(
+                names,
+                vec!["refreshHsInstallDir", "broadcast"],
+                "hsPath={value:?}"
+            );
+        }
+        // 同补丁打开主播模式：重算仍在同步推帧之前
+        let names: Vec<_> = steps(json!({ "hsPath": "", "streamerMode": true }), "")
+            .iter()
+            .map(SideEffect::name)
+            .collect();
+        assert_eq!(names, vec!["refreshHsInstallDir", "streamerFlush"]);
+        // 别的键不触发重算
+        assert!(!steps(json!({"showGrave": true}), "")
+            .iter()
+            .any(|s| s.name() == "refreshHsInstallDir"));
+    }
+
     #[test]
     fn click_through_carries_the_target_value() {
         assert_eq!(

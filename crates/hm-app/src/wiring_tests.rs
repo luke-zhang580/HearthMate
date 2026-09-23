@@ -333,6 +333,24 @@ fn process_check_tick_polls_display_changes() {
     );
 }
 
+/// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
+/// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
+/// 探测一拍要起 `spawn_blocking`、查 Win32 进程，MockRuntime 下跑不起来，在源码上钉住这一跳；
+/// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`。
+#[test]
+fn process_check_tick_broadcasts_install_dir_changes() {
+    let src = include_str!("app.rs");
+    let body = src
+        .split("async fn hs_process_check_tick(")
+        .nth(1)
+        .and_then(|s| s.split("\n}\n").next())
+        .expect("hs_process_check_tick 的函数体");
+    assert!(
+        body.contains("should_broadcast |= refresh_hs_install_dir(handle);"),
+        "进程探测一拍重算安装目录后没有按结果广播（IR-D-07）"
+    );
+}
+
 /// C1-09：广播接线端到端——引擎写入 → 建帧（引擎锁 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
 /// 一份热帧，FrameHub 里的「最近一帧」随之更新。
 #[test]
