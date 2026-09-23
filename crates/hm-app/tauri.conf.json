@@ -50,7 +50,10 @@
       "../../data/firestone-pack.json": "data/firestone-pack.json",
       "../../data/cards-snapshot-zhCN.json.gz": "data/cards-snapshot-zhCN.json.gz",
       "../../data/cards-snapshot-enUS.json.gz": "data/cards-snapshot-enUS.json.gz",
-      "../../data/rules": "data/rules"
+      "../../data/rules": "data/rules",
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },
     "windows": {
       "nsis": {

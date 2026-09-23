@@ -24,6 +24,7 @@
     "build:genpool": "node scripts/build-genpool.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dist",
     "build:sidecar:dev": "node scripts/build-sidecar.mjs --out-dir build/sidecar-dev",
+    "notices:third-party": "node scripts/gen-third-party-notices.mjs",
     "rust:test": "cargo test --workspace --all-features",
     "rust:lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings",
     "rust:cross-win": "node scripts/cross-build-windows.mjs",

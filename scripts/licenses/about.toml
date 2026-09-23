@@ -1,0 +1,35 @@
+# cargo-about 配置（E1-12）：生成随安装包分发的 THIRD-PARTY-NOTICES.txt。
+# 用法：npm run notices:third-party（需 `cargo install cargo-about --locked --features cli`）。
+#
+# 口径：安装包里真正链接进 hearthmate.exe 的 crate——hm-app 在 Windows msvc 目标下的
+# 运行期依赖；构建期（build.rs / proc-macro）与开发依赖不进二进制，不列。
+# 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不重复列出。
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# cargo-about 内置的已知疑难 crate 处理（许可证文件不在 crate 包里、或多许可证拆分）
+workarounds = ["chrono", "ring", "rustls", "unicode-ident"]
+# 本仓库自己的 crate（publish = false）不列（由根目录 LICENSE 覆盖）
+private = { ignore = true }
+
+# 允许出现在安装包里的许可证。新增依赖带来清单外的许可证时生成会失败，
+# 需要人工确认其二进制分发条件后再加进来（E1-12：运行期没有 GPL / LGPL）。
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
