@@ -1248,6 +1248,49 @@ mod tests {
         assert!(decks_json.underground_redraft.is_none());
     }
 
+    /// IR-D-04 的前提：选秀一开始 `DraftManager.m_draftDeck` 就在，`m_slots` 还是空表时牌集这一路也算
+    /// 「读到了」（`Some(vec![])`、`is_hit()` 为真）——`arenaMiss` 因此不能以「牌集也读不到」为前提。
+    #[test]
+    fn empty_draft_deck_still_counts_as_read() {
+        let mut g = Game::new();
+        let (_, deck_vt) = g.plain_class(
+            "DraftDeck",
+            vec![FieldSpec {
+                name: "m_slots",
+                offset: 0x10,
+                is_static: false,
+            }],
+        );
+        let deck = g.heap.object(deck_vt, 0x40);
+        let empty = g.heap.list(&[]);
+        g.heap.mem.put_u64(deck + 0x10, empty);
+        let (mgr_inst, _) = g.singleton_class(
+            "DraftManager",
+            vec![FieldSpec {
+                name: "m_draftDeck",
+                offset: 0x28,
+                is_static: false,
+            }],
+        );
+        g.heap.mem.put_u64(mgr_inst + 0x28, deck);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let decks = r.read_draft_decks();
+        assert_eq!(decks.draft.as_ref().map(Vec::len), Some(0));
+        assert!(decks.is_hit(), "空牌集也算读到");
+        // DraftDisplay 没加载：候选读不到
+        let choices = r.read_arena_choices();
+        assert!(!choices.is_hit());
+        assert!(
+            choices
+                .miss
+                .as_deref()
+                .is_some_and(|m| m.contains("DraftDisplay:absent")),
+            "{:?}",
+            choices.miss
+        );
+    }
+
     #[test]
     fn arena_miss_reports_absent_classes() {
         let mut g = Game::new();
