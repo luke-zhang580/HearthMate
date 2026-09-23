@@ -553,7 +553,8 @@ interface OverlayApi {
   onState(cb: (s: AppState) => void): () => void;
   /**
    * 仅 overlayPos* / overlaySize* 与就地工具条三键（overlayOpacity / overlayFontScale /
-   * clickThroughLocked，FINAL-SPEC §6.1）会透传（桥内过滤）；
+   * clickThroughLocked，FINAL-SPEC §6.1）、战棋置顶三键（bgPinnedMinions / bgPinnedRaces /
+   * bgPinsRemember，WP-4C）会透传（桥内过滤）；
    * patch 全部被过滤时不发 IPC，返回 undefined。
    */
   setSetting(patch: Partial<AppSettings>): Promise<IpcApplied | undefined>;

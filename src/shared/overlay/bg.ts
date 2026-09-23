@@ -209,3 +209,199 @@ export function bgPoolFilterMinions<T extends { races: readonly string[] }>(
 ): T[] {
   return selected == null ? [...minions] : minions.filter((m) => m.races.includes(selected));
 }
+
+/* ───────── WP-4C：饰品 / 黑暗赠礼选择统计（F1-07） ───────── */
+
+/** 本机统计至少选过这么多次才给场均与选取率；不足时只报次数并标「样本不足」 */
+export const BG_OFFER_MIN_PICKS = 3;
+/** Firestone 样本少于这个数标「样本少」（数值照常显示） */
+export const BG_OFFER_CLOUD_MIN_N = 100;
+
+/** 候选的云端一栏：云统计关闭 / 没数据（含黑暗赠礼：Firestone 无公开统计）/ 有数据 */
+export type BgOfferCloudView =
+  | { readonly state: 'off' }
+  | { readonly state: 'none' }
+  | {
+      readonly state: 'ok';
+      /** 平均名次，两位小数 */
+      readonly avg: string;
+      /** 选取率百分比，整数；缺省时不显示 */
+      readonly pick?: string;
+      readonly n?: number;
+      readonly low: boolean;
+    };
+
+/** 候选的本机一栏：没见过 / 样本不足（只报次数）/ 够样本 */
+export type BgOfferMineView =
+  | { readonly state: 'none' }
+  | { readonly state: 'low'; readonly picked: number; readonly offered: number }
+  | {
+      readonly state: 'ok';
+      /** 选了它的局都没名次时缺省 */
+      readonly avg?: string;
+      readonly pick: string;
+      readonly picked: number;
+      readonly offered: number;
+    };
+
+const finiteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+export function bgOfferCloudView(
+  c: { cloudAvgPlace?: number; cloudPickPct?: number; cloudN?: number },
+  cloudOn: boolean,
+): BgOfferCloudView {
+  if (!cloudOn) return { state: 'off' };
+  if (!finiteNum(c.cloudAvgPlace)) return { state: 'none' };
+  const n = finiteNum(c.cloudN) ? c.cloudN : undefined;
+  return {
+    state: 'ok',
+    avg: c.cloudAvgPlace.toFixed(2),
+    ...(finiteNum(c.cloudPickPct) ? { pick: c.cloudPickPct.toFixed(0) } : {}),
+    ...(n != null ? { n } : {}),
+    low: n == null || n < BG_OFFER_CLOUD_MIN_N,
+  };
+}
+
+export function bgOfferMineView(c: {
+  myOffered?: number;
+  myPicked?: number;
+  myAvgPlace?: number;
+}): BgOfferMineView {
+  const offered = finiteNum(c.myOffered) ? Math.max(0, Math.round(c.myOffered)) : 0;
+  const picked = finiteNum(c.myPicked) ? Math.max(0, Math.round(c.myPicked)) : 0;
+  if (offered <= 0 && picked <= 0) return { state: 'none' };
+  const seen = Math.max(offered, picked);
+  if (picked < BG_OFFER_MIN_PICKS) return { state: 'low', picked, offered: seen };
+  return {
+    state: 'ok',
+    ...(finiteNum(c.myAvgPlace) ? { avg: c.myAvgPlace.toFixed(2) } : {}),
+    pick: ((picked / seen) * 100).toFixed(0),
+    picked,
+    offered: seen,
+  };
+}
+
+/* ───────── WP-4C：战棋随从 / 种族置顶（F1-05） ───────── */
+
+/** 置顶集合：随从按根 id 比（金卡 / CORE_ 前缀归一），种族按战棋部落口径比 */
+export interface BgPins {
+  readonly minions: readonly string[];
+  readonly races: readonly string[];
+}
+
+export const BG_PINS_EMPTY: BgPins = { minions: [], races: [] };
+
+/** 每类置顶上限：与 Rust 设置净化 `MAX_SETTING_ID_LIST` 同值 */
+export const BG_PINS_MAX = 64;
+
+/** 种族比对口径：卡库给 `MECHANICAL`、部落集合用 `MECH`（同 Rust `normalize_bg_race`） */
+export function bgPinRace(race: string): string {
+  const r = race.trim().toUpperCase();
+  return r === 'MECHANICAL' ? 'MECH' : r;
+}
+
+const pinKey = (kind: 'minion' | 'race', id: string): string =>
+  kind === 'minion' ? bgBaseMinionId(id.trim()) : bgPinRace(id);
+
+/** 翻转一项置顶：没有就追加（超上限丢最早的），有就去掉；返回新对象，不改入参 */
+export function bgPinsToggle(pins: BgPins, kind: 'minion' | 'race', id: string): BgPins {
+  const key = pinKey(kind, id);
+  if (!key) return pins;
+  const list = kind === 'minion' ? pins.minions : pins.races;
+  const has = list.some((x) => pinKey(kind, x) === key);
+  const next = has
+    ? list.filter((x) => pinKey(kind, x) !== key)
+    : [...list, key].slice(-BG_PINS_MAX);
+  return kind === 'minion'
+    ? { minions: next, races: pins.races }
+    : { minions: pins.minions, races: next };
+}
+
+/** 生效的置顶：打开「记住」用设置里的（跨局），否则用本局内存里的 */
+export function bgPinsEffective(
+  settings:
+    | {
+        bgPinsRemember?: boolean;
+        bgPinnedMinions?: readonly string[];
+        bgPinnedRaces?: readonly string[];
+      }
+    | null
+    | undefined,
+  session: BgPins,
+): BgPins {
+  if (!settings || settings.bgPinsRemember !== true) return session;
+  return { minions: settings.bgPinnedMinions ?? [], races: settings.bgPinnedRaces ?? [] };
+}
+
+export function bgMinionPinned(cardId: string, pins: BgPins): boolean {
+  const key = pinKey('minion', cardId);
+  return !!key && pins.minions.some((x) => pinKey('minion', x) === key);
+}
+
+export function bgRacePinned(race: string, pins: BgPins): boolean {
+  const key = bgPinRace(race);
+  return !!key && pins.races.some((x) => bgPinRace(x) === key);
+}
+
+/**
+ * 商店高亮判定：随从本身被置顶 → `'minion'`；它的种族被置顶（全部落随从 `ALL` 算任一种族）
+ * → `'race'`；否则 `null`。种族缺省（商店 VM 不带种族、池里也查不到）时只看随从本身。
+ */
+export function bgShopPinMark(
+  cardId: string,
+  races: readonly string[] | undefined,
+  pins: BgPins,
+): 'minion' | 'race' | null {
+  if (!cardId) return null;
+  if (bgMinionPinned(cardId, pins)) return 'minion';
+  if (pins.races.length === 0 || !races?.length) return null;
+  const pinned = new Set(pins.races.map(bgPinRace));
+  return races.some((r) => {
+    const n = bgPinRace(r);
+    return n === 'ALL' || pinned.has(n);
+  })
+    ? 'race'
+    : null;
+}
+
+/** 随从池 → 根 id 到种族的索引（商店随从查种族用：商店 VM 不带种族） */
+export function bgPoolRaceIndex(
+  tiers: readonly { minions: readonly { cardId: string; races: readonly string[] }[] }[],
+): Map<string, readonly string[]> {
+  const out = new Map<string, readonly string[]>();
+  for (const t of tiers) for (const m of t.minions) out.set(bgBaseMinionId(m.cardId), m.races);
+  return out;
+}
+
+/** 按根 id 查 [`bgPoolRaceIndex`] 的种族（金卡 / CORE_ 前缀的商店随从也查得到） */
+export function bgPoolRacesOf(
+  index: ReadonlyMap<string, readonly string[]>,
+  cardId: string,
+): readonly string[] | undefined {
+  return index.get(bgBaseMinionId(cardId));
+}
+
+/** 池里被置顶的随从（按置顶顺序；本局池里没有的跳过），给「已置顶」分组用 */
+export function bgPoolPinnedMinions<T extends { cardId: string }>(
+  tiers: readonly { tier: number; minions: readonly T[] }[],
+  pins: BgPins,
+): { tier: number; minion: T }[] {
+  const byKey = new Map<string, { tier: number; minion: T }>();
+  for (const t of tiers) {
+    for (const m of t.minions) {
+      const key = bgBaseMinionId(m.cardId);
+      if (!byKey.has(key)) byKey.set(key, { tier: t.tier, minion: m });
+    }
+  }
+  const out: { tier: number; minion: T }[] = [];
+  for (const id of pins.minions) {
+    const hit = byKey.get(pinKey('minion', id));
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+/** 置顶指纹：进渲染指纹，置顶一变就重建 */
+export function bgPinsFp(pins: BgPins, remember: boolean): string {
+  return `${remember ? 1 : 0}|${pins.minions.join(',')}|${pins.races.join(',')}`;
+}

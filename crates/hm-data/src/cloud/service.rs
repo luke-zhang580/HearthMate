@@ -13,6 +13,7 @@
 //! | --- | --- |
 //! | `arena-meta-patch` | `patches.json`（两个补丁字段共用，沿用历史名） |
 //! | `bg-hero-stats-<mmr>-<time>` | 战棋英雄概览 |
+//! | `bg-trinket-stats-<time>` | 战棋饰品统计（WP-4C；mmr 分层在载荷里，键不带 mmr） |
 //! | `arena-cards-<mode>-<time>-<context>` | 竞技场卡表 |
 //! | `arena-draft-<mode>-<time>-<context>` | 竞技场选秀表 |
 //! | `arena-classes-<mode>-<time>` | 竞技场职业总表 |
@@ -29,6 +30,7 @@
 //! | `constructedGeneration` 代际提交 | 无 | 同上：没有「过期代际写实例字段」这回事 |
 //! | `reportSelection` 回调 | 返回值里的 [`ConstructedStatsOutcome`] | 数据层不持有 UI 回调 |
 
+use super::bg_trinkets::{self, BgTrinketCloudStat};
 use super::endpoints::{
     append_query_if_bare, fill_endpoint_template, CloudEndpointsConfig, EndpointField,
 };
@@ -104,6 +106,8 @@ impl Clock for FixedClock {
 #[serde(rename_all = "camelCase")]
 pub enum CloudEndpointKind {
     BgHero,
+    /// 战棋饰品统计（WP-4C）
+    BgTrinket,
     ArenaCards,
     ArenaDraft,
     /// `patches.json` 配置端点：既不是卡表也不是榜单，单列一类。
@@ -385,6 +389,9 @@ impl CloudStatsService {
         if name.starts_with("bg-hero") {
             return CloudEndpointKind::BgHero;
         }
+        if name.starts_with("bg-trinket") {
+            return CloudEndpointKind::BgTrinket;
+        }
         if name == "arena-meta-patch" {
             return CloudEndpointKind::ArenaMetaPatch;
         }
@@ -431,6 +438,8 @@ impl CloudStatsService {
             "arena-discover-latest".to_string(),
             format!("constructed-archetypes-{constructed_slice}"),
             format!("constructed-cards-agg-{constructed_slice}"),
+            // WP-4C：追加在末尾（调用方按下标取前几项）
+            format!("bg-trinket-stats-{}", self.slice.bg_time_slice),
         ]
     }
 
@@ -781,6 +790,34 @@ impl CloudStatsService {
             CloudEndpointKind::BgHero,
         )?;
         let map = parse::parse_bg_hero_stats(&json);
+        (!map.is_empty()).then_some(map)
+    }
+
+    /// 战棋饰品：选取后平均名次 / 选取率（WP-4C，F1-07；云统计开关关闭时不出网）。
+    ///
+    /// 端点只带时间窗；MMR 分层在载荷里，按当前 `bgMmrSlice` 取（缺省全体 100）。
+    pub fn bg_trinket_stats(
+        &mut self,
+        http: &dyn HttpClient,
+    ) -> Option<IndexMap<String, BgTrinketCloudStat>> {
+        if !self.enabled {
+            return None;
+        }
+        let time = self.slice.bg_time_slice.clone();
+        let url = self.endpoint_url(
+            EndpointField::BgTrinketStatsPath,
+            &[("time", time.as_str())],
+        );
+        let name = format!("bg-trinket-stats-{time}");
+        let json = self.load_raw(
+            http,
+            &name,
+            &url,
+            bg_trinkets::is_valid_bg_trinket_payload,
+            CloudEndpointKind::BgTrinket,
+        )?;
+        let mmr = bg_trinkets::bg_mmr_percent(&self.slice.bg_mmr_slice).unwrap_or(100);
+        let map = bg_trinkets::parse_bg_trinket_stats(&json, mmr);
         (!map.is_empty()).then_some(map)
     }
 
@@ -1655,12 +1692,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn trinket_payload() -> Value {
+        json!({ "trinketStats": [
+            { "trinketCardId": "BG30_MagicItem_426", "dataPoints": 900, "pickRate": 0.4,
+              "averagePlacement": 3.7,
+              "averagePlacementAtMmr": [{ "mmr": 50, "dataPoints": 400, "placement": 3.9 }],
+              "pickRateAtMmr": [{ "mmr": 50, "dataPoints": 400, "pickRate": 0.3 }] }
+        ] })
+    }
+
+    /// WP-4C：饰品统计走时间窗 URL + 12 h 缓存；关掉云统计不出网（D-11）。
+    #[test]
+    fn trinket_stats_fetch_cache_and_disable() {
+        let dir = tmp_dir("trinket");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock.clone());
+        let stub = StubHttpClient::new();
+        let url = svc.endpoint_url(EndpointField::BgTrinketStatsPath, &[("time", "last-patch")]);
+        assert_eq!(
+            url,
+            "https://static.zerotoheroes.com/api/bgs/trinket-stats/last-patch/overview-from-hourly.gz.json"
+        );
+        stub.route_json(&url, &trinket_payload());
+        let stats = svc.bg_trinket_stats(&stub).expect("stats");
+        assert_eq!(stats["BG30_MagicItem_426"].avg_place, 3.7);
+        assert_eq!(stats["BG30_MagicItem_426"].pick_rate, Some(0.4));
+        assert!(
+            dir.join("bg-trinket-stats-last-patch.json").exists(),
+            "落缓存"
+        );
+        let status = svc
+            .endpoint_statuses()
+            .get("bg-trinket-stats-last-patch")
+            .cloned()
+            .expect("status");
+        assert_eq!(status.kind, Some(CloudEndpointKind::BgTrinket));
+        clock.advance(60_000.0);
+        svc.bg_trinket_stats(&stub).expect("second");
+        assert_eq!(stub.call_count(&url), 1, "TTL 内命中缓存");
+        assert!(svc
+            .current_slice_cache_keys()
+            .contains(&"bg-trinket-stats-last-patch".to_string()));
+
+        let mut off = service(&tmp_dir("trinket-off"), clock);
+        off.enabled = false;
+        let before = stub.call_count(&url);
+        assert!(off.bg_trinket_stats(&stub).is_none());
+        assert_eq!(stub.call_count(&url), before, "云统计关闭时不请求");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn endpoint_kind_inference_matches_ts_fixes() {
         use CloudEndpointKind as K;
         assert_eq!(
             CloudStatsService::infer_endpoint_kind("bg-hero-stats-x"),
             K::BgHero
+        );
+        assert_eq!(
+            CloudStatsService::infer_endpoint_kind("bg-trinket-stats-last-patch"),
+            K::BgTrinket
         );
         assert_eq!(
             CloudStatsService::infer_endpoint_kind("arena-meta-patch"),

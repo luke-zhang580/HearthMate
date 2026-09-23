@@ -383,6 +383,9 @@
     "prevSettingsSnapshot": "{}",
     "overlayHintsSeen": 0,
     "lastSeenVersion": "",
+    "bgPinnedMinions": [],
+    "bgPinnedRaces": [],
+    "bgPinsRemember": false,
     "settingsVersion": 3
   },
   "hs": {
@@ -1436,7 +1439,24 @@
         "top1Pct": 14.25,
         "cloudN": 999
       }
-    ]
+    ],
+    "offer": {
+      "kind": "darkGift",
+      "candidates": [
+        {
+          "cardId": "BG25_040",
+          "name": "候选",
+          "statId": "BG36_MidGameEffect_000t13",
+          "giftName": "礼品",
+          "cloudAvgPlace": 3.77,
+          "cloudPickPct": 33.6,
+          "cloudN": 37860,
+          "myOffered": 4,
+          "myPicked": 2,
+          "myAvgPlace": 3.5
+        }
+      ]
+    }
   },
   "bgPool": {
     "tiers": [

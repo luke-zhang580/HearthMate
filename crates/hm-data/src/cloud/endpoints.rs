@@ -25,6 +25,8 @@ pub struct CloudEndpointsConfig {
     pub constructed_overview_path: String,
     pub constructed_archetype_path: String,
     pub arena_discover_path: String,
+    /// WP-4C（F1-07）：战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置（R2）。
+    pub bg_trinket_stats_path: String,
 }
 
 /// 用户覆盖文件名（`userData` 下）。
@@ -51,6 +53,8 @@ pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
         constructed_archetype_path:
             "constructed/stats/archetypes/{format}/{rank}/{time}/archetype/{id}.gz.json".into(),
         arena_discover_path: "arena/stats/discover/latest.gz.json".into(),
+        // WP-4C：Firestone 客户端 `BGS_TRINKETS_URL` 同一路径（mmr 分层在载荷里，URL 只带时间窗）
+        bg_trinket_stats_path: "bgs/trinket-stats/{time}/overview-from-hourly.gz.json".into(),
     }
 }
 
@@ -65,6 +69,8 @@ pub enum EndpointField {
     ConstructedOverviewPath,
     ConstructedArchetypePath,
     ArenaDiscoverPath,
+    /// WP-4C（F1-07）
+    BgTrinketStatsPath,
 }
 
 impl EndpointField {
@@ -80,6 +86,7 @@ impl EndpointField {
             Self::ConstructedOverviewPath => "constructedOverviewPath",
             Self::ConstructedArchetypePath => "constructedArchetypePath",
             Self::ArenaDiscoverPath => "arenaDiscoverPath",
+            Self::BgTrinketStatsPath => "bgTrinketStatsPath",
         }
     }
 
@@ -94,12 +101,13 @@ impl EndpointField {
             }
             Self::ConstructedOverviewPath => &["{format}", "{rank}", "{time}"],
             Self::ConstructedArchetypePath => &["{format}", "{rank}", "{time}", "{id}"],
+            Self::BgTrinketStatsPath => &["{time}"],
         }
     }
 }
 
-/// 路径字段（不含 `base`），顺序与 TS 的 `ENDPOINT_PATH_PLACEHOLDERS` 一致。
-pub const ENDPOINT_PATH_FIELDS: [EndpointField; 7] = [
+/// 路径字段（不含 `base`），顺序与 TS 的 `ENDPOINT_PATH_PLACEHOLDERS` 一致（WP-4C 的饰品统计追加在末尾）。
+pub const ENDPOINT_PATH_FIELDS: [EndpointField; 8] = [
     EndpointField::BgHeroOverviewPath,
     EndpointField::ArenaCardsPath,
     EndpointField::ArenaDraftPath,
@@ -107,6 +115,7 @@ pub const ENDPOINT_PATH_FIELDS: [EndpointField; 7] = [
     EndpointField::ConstructedOverviewPath,
     EndpointField::ConstructedArchetypePath,
     EndpointField::ArenaDiscoverPath,
+    EndpointField::BgTrinketStatsPath,
 ];
 
 impl CloudEndpointsConfig {
@@ -122,6 +131,7 @@ impl CloudEndpointsConfig {
             EndpointField::ConstructedOverviewPath => &self.constructed_overview_path,
             EndpointField::ConstructedArchetypePath => &self.constructed_archetype_path,
             EndpointField::ArenaDiscoverPath => &self.arena_discover_path,
+            EndpointField::BgTrinketStatsPath => &self.bg_trinket_stats_path,
         }
     }
 
@@ -135,6 +145,7 @@ impl CloudEndpointsConfig {
             EndpointField::ConstructedOverviewPath => self.constructed_overview_path = value,
             EndpointField::ConstructedArchetypePath => self.constructed_archetype_path = value,
             EndpointField::ArenaDiscoverPath => self.arena_discover_path = value,
+            EndpointField::BgTrinketStatsPath => self.bg_trinket_stats_path = value,
         }
     }
 }
@@ -417,6 +428,40 @@ mod tests {
         assert!(out.overridden.contains(&"base"));
         assert!(out.overridden.contains(&"arenaCardsPath"));
         assert_eq!(out.rejected, vec!["bgHeroOverviewPath"]);
+    }
+
+    /// WP-4C（R2）：老用户的覆盖文件没有 `bgTrinketStatsPath` → 该字段用内置；
+    /// 新键可覆盖，但必须保留 `{time}` 占位符。
+    #[test]
+    fn trinket_stats_path_is_optional_in_override_file() {
+        let defaults = default_cloud_endpoints();
+        assert_eq!(
+            defaults.bg_trinket_stats_path,
+            "bgs/trinket-stats/{time}/overview-from-hourly.gz.json"
+        );
+        let old_file = json!({ "base": "https://mirror.example.com/api" });
+        let out = load_cloud_endpoints_config(Some(&old_file), &defaults);
+        assert_eq!(
+            out.config.bg_trinket_stats_path,
+            defaults.bg_trinket_stats_path
+        );
+        assert!(out.rejected.is_empty());
+
+        let with_new = json!({ "bgTrinketStatsPath": "bgs/v2/trinkets/{time}.json" });
+        let out = load_cloud_endpoints_config(Some(&with_new), &defaults);
+        assert_eq!(
+            out.config.bg_trinket_stats_path,
+            "bgs/v2/trinkets/{time}.json"
+        );
+        assert_eq!(out.overridden, vec!["bgTrinketStatsPath"]);
+
+        let broken = json!({ "bgTrinketStatsPath": "bgs/no-placeholder.json" });
+        let out = load_cloud_endpoints_config(Some(&broken), &defaults);
+        assert_eq!(
+            out.config.bg_trinket_stats_path,
+            defaults.bg_trinket_stats_path
+        );
+        assert_eq!(out.rejected, vec!["bgTrinketStatsPath"]);
     }
 
     #[test]

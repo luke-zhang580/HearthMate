@@ -41,9 +41,9 @@
 //! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
-    CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchMulligan, MatchMulliganCard,
-    MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide, MatchTimelinePlay, MulliganAdvice,
-    RankMedal, StreakResult, StreakVM,
+    BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
+    MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
+    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM,
 };
 use serde_json::{json, Map, Value};
 
@@ -326,6 +326,7 @@ const MATCH_RECORD_KEYS: &[&str] = &[
     "coinPlay",
     "oppArchetype",
     "mulligan",
+    "bgOfferPicks",
 ];
 
 /// 能反序列化成 [`MatchRecord`] 的最小对象（探针底座：必填字段都给值）。
@@ -410,6 +411,52 @@ fn sanitize_mulligan_card(raw: &Value, with_advice: bool) -> Option<MatchMulliga
     })
 }
 
+/// 单局最多保留的选择次数（饰品两次 + 黑暗赠礼三次，留足余量）。
+const MAX_BG_OFFER_PICKS: usize = 16;
+/// 单次选择最多保留的候选数（饰品四选一、黑暗赠礼三选一）。
+const MAX_BG_OFFER_CANDIDATES: usize = 8;
+
+/// 战棋饰品 / 黑暗赠礼选择记录的清洗（WP-4C，F1-07）。
+///
+/// `kind` 必须认识、`chosen` 非空，否则这一条丢弃；整段没有可用条目 → 缺省。
+/// 旧记录本来就没有这个键（R2），读进来就是 `None`。
+fn sanitize_bg_offer_picks(raw: Option<&Value>) -> Option<Vec<MatchBgOfferPick>> {
+    let rows = raw?.as_array()?;
+    let out: Vec<MatchBgOfferPick> = rows
+        .iter()
+        .filter_map(|row| {
+            let o = row.as_object()?;
+            let kind = match o.get("kind")?.as_str()? {
+                "trinket" => BgOfferKind::Trinket,
+                "darkGift" => BgOfferKind::DarkGift,
+                _ => return None,
+            };
+            let chosen = clip_utf16(o.get("chosen")?.as_str()?, 200);
+            if chosen.is_empty() {
+                return None;
+            }
+            let offered = o
+                .get("offered")
+                .and_then(Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|id| id.as_str().map(|s| clip_utf16(s, 200)))
+                        .filter(|s| !s.is_empty())
+                        .take(MAX_BG_OFFER_CANDIDATES)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(MatchBgOfferPick {
+                kind,
+                offered,
+                chosen,
+            })
+        })
+        .take(MAX_BG_OFFER_PICKS)
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
 ///
 /// 硬性必填只有两项：有限数 `ts` 与 `result ∈ {WON, LOST, TIED}`。
@@ -457,6 +504,7 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
         },
         opp_archetype: sanitize_opp_archetype(v.get("oppArchetype")),
         mulligan: sanitize_mulligan(v.get("mulligan")),
+        bg_offer_picks: sanitize_bg_offer_picks(v.get("bgOfferPicks")),
         extra: unknown_match_fields(v),
     })
 }
@@ -967,6 +1015,58 @@ mod tests {
                 legend: Some(1)
             })
         );
+    }
+
+    /// WP-4C（R2）：旧记录没有 `bgOfferPicks` → 缺省；新记录原样读回；非法条目逐条丢弃。
+    #[test]
+    fn bg_offer_picks_are_optional_and_sanitized() {
+        let old = sanitize_match_record(&json!({ "ts": 1, "result": "WON", "bgPlace": 3 }))
+            .expect("旧记录照读");
+        assert!(old.bg_offer_picks.is_none(), "旧记录不凭空长出选择记录");
+
+        let raw = json!({
+            "ts": 2, "result": "LOST", "gameType": "GT_BATTLEGROUNDS", "bgPlace": 5,
+            "bgOfferPicks": [
+                { "kind": "trinket", "offered": ["BG30_MagicItem_803", "", 7, "BG30_MagicItem_426"],
+                  "chosen": "BG30_MagicItem_426" },
+                { "kind": "darkGift", "offered": ["BG36_MidGameEffect_000t13"],
+                  "chosen": "BG36_MidGameEffect_000t13" },
+                { "kind": "anomaly", "offered": [], "chosen": "X" },
+                { "kind": "trinket", "offered": ["A"], "chosen": "" },
+                "junk"
+            ]
+        });
+        let clean = sanitize_match_record(&raw).expect("应通过");
+        let picks = clean.bg_offer_picks.as_ref().expect("有两条合法选择");
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].kind, BgOfferKind::Trinket);
+        assert_eq!(
+            picks[0].offered,
+            vec![
+                "BG30_MagicItem_803".to_string(),
+                "BG30_MagicItem_426".to_string()
+            ],
+            "空串与非字符串候选丢弃"
+        );
+        assert_eq!(picks[0].chosen, "BG30_MagicItem_426");
+        assert_eq!(picks[1].kind, BgOfferKind::DarkGift);
+
+        // 写回再读：键名与形状稳定（落盘即 serde 序列化）
+        let text = serde_json::to_value(&clean).expect("序列化");
+        assert_eq!(text["bgOfferPicks"][0]["kind"], json!("trinket"));
+        assert_eq!(text["bgOfferPicks"][1]["kind"], json!("darkGift"));
+        let again = sanitize_match_record(&text).expect("再读");
+        assert_eq!(again.bg_offer_picks, clean.bg_offer_picks);
+
+        // 全部非法 → 缺省，不留空数组
+        let none = sanitize_match_record(&json!({
+            "ts": 3, "result": "WON", "bgOfferPicks": [{ "kind": "?", "chosen": "x" }]
+        }))
+        .expect("应通过");
+        assert!(none.bg_offer_picks.is_none());
+        // 无选择记录的战绩序列化后不出现这个键
+        let plain = serde_json::to_value(&old).expect("序列化");
+        assert!(plain.get("bgOfferPicks").is_none());
     }
 
     #[test]

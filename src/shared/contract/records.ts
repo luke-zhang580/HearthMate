@@ -2,6 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // 持久化记录：战绩、战绩摘要、卡组库、竞技场三选一评分与轮次
 
+import type { BgOfferKind } from './battlegrounds.js';
 import type { CoinPlay, StreakVM } from './constructed.js';
 import type { RankMedal } from './state.js';
 
@@ -75,6 +76,16 @@ final: Array<MatchMulliganCard>,
  */
 coin: boolean, };
 
+export type MatchBgOfferPick = { kind: BgOfferKind, 
+/**
+ * 本次给出的候选（统计口径 id，按候选顺序）
+ */
+offered: Array<string>, 
+/**
+ * 选中的那个（统计口径 id）
+ */
+chosen: string, };
+
 export type MatchRecord = { ts: number, 
 /**
  * 日志会话目录 + CREATE_GAME 时间组成的稳定键，用于冷启动追赶幂等
@@ -125,7 +136,11 @@ oppArchetype?: MatchOppArchetype,
  * WP-4B（F1-02）：我方调度记录（起手 / 换掉 / 调度后 / 后手）；构筑对局才有，
  * 旧记录与战棋缺省（R2：旧战绩照读）
  */
-mulligan?: MatchMulligan, };
+mulligan?: MatchMulligan, 
+/**
+ * WP-4C（F1-07）：战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；旧记录与非战棋局缺省
+ */
+bgOfferPicks?: Array<MatchBgOfferPick>, };
 
 export type MatchSummaryBucket = { w: number, l: number, tied: number, total: number, };
 

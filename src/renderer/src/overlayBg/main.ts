@@ -9,14 +9,20 @@ import { bgRound } from '../overlayMath.js';
 import {
   bgEnvRowShouldShow,
   bgHeroHpText,
+  bgOfferCloudView,
+  bgOfferMineView,
+  bgPoolRaceIndex,
+  bgPoolRacesOf,
   bgRecentBoards,
   bgShopCompletesTriple,
+  bgShopPinMark,
   bgTrinketNames,
   latestHeroBoard,
 } from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
 import { host } from './state.js';
 import { renderBgLastCombatSection } from './combat.js';
+import { currentBgPins } from './pins.js';
 
 /**
  * 英雄行里的新节点抬到 `.shade` 之上。
@@ -35,6 +41,8 @@ export function renderBgMain(bg: BgVM): void {
   renderBgEnvRow(body, bg);
   // 选人阶段：候选英雄 + 云端场均。决策发生在选之前，数据必须在这时候就在屏上
   renderBgHeroPicks(body, bg);
+  // WP-4C：饰品 / 黑暗赠礼选择时刻同理——窗口打开期间在候选旁给平均名次与选取率
+  renderBgOffer(body, bg);
 
   // 空态占位：刚进战棋、英雄列表还没解析出来时不留一块空面板
   if (bg.heroes.length === 0) {
@@ -351,6 +359,84 @@ function renderBgHeroPicks(body: HTMLElement, bg: BgVM): void {
   body.append(block);
 }
 
+type BgOfferVMOf = NonNullable<BgVM['offer']>;
+type BgOfferCandidateOf = BgOfferVMOf['candidates'][number];
+
+/** 候选的云端一栏文案（Firestone；云统计关闭 / 无数据如实写） */
+function bgOfferCloudText(c: BgOfferCandidateOf, cloudOn: boolean): string {
+  const view = bgOfferCloudView(c, cloudOn);
+  if (view.state === 'off') return t('bg.offer.cloudOff');
+  if (view.state === 'none') return t('bg.heroPickNoData');
+  const bits = ['Firestone', fmt('cloud.avgPlace', { n: view.avg })];
+  if (view.pick != null) bits.push(fmt('bg.offer.pickRate', { n: view.pick }));
+  if (view.n != null) bits.push(fmt('meta.sampleN', { n: view.n }));
+  if (view.low) bits.push(t('bg.offer.lowSample'));
+  return bits.join(' · ');
+}
+
+/** 候选的本机一栏文案（本机战绩；样本不足只报次数） */
+function bgOfferMineText(c: BgOfferCandidateOf): { text: string; low: boolean } {
+  const view = bgOfferMineView(c);
+  if (view.state === 'none') return { text: t('bg.offer.mineNone'), low: true };
+  const picks = fmt('bg.offer.picks', { picked: view.picked, offered: view.offered });
+  if (view.state === 'low') {
+    return { text: [t('bg.offer.mine'), picks, t('bg.offer.lowSample')].join(' · '), low: true };
+  }
+  const bits = [t('bg.offer.mine')];
+  if (view.avg != null) bits.push(fmt('cloud.avgPlace', { n: view.avg }));
+  bits.push(fmt('bg.offer.pickRate', { n: view.pick }), picks);
+  return { text: bits.join(' · '), low: false };
+}
+
+/**
+ * 饰品 / 黑暗赠礼选择（WP-4C，F1-07）：只在选择窗口打开时出现。每个候选两行统计——
+ * 云端（Firestone 公开统计，云统计开关下；黑暗赠礼没有公开统计）与本机战绩（同模式）。
+ * 数据来源写进标题提示（D-11：如实标注、未获授权、仅供个人使用）。
+ */
+function renderBgOffer(body: HTMLElement, bg: BgVM): void {
+  const offer = bg.offer;
+  if (!offer?.candidates.length) return;
+  const settings = liveState()?.settings;
+  const cloudOn = settings?.cloudStatsEnabled !== false;
+  const block = document.createElement('div');
+  block.className = 'bg-hero-picks bg-offer';
+  block.dataset.kind = offer.kind;
+  const head = document.createElement('div');
+  head.className = 'sep';
+  head.textContent = t(offer.kind === 'darkGift' ? 'bg.offer.darkGift' : 'bg.offer.trinket');
+  setTip(
+    head,
+    cloudOn
+      ? fmt('bg.offer.hint', {
+          mmr: settings?.bgMmrSlice ?? 'mmr-100',
+          time: settings?.bgTimeSlice ?? 'last-patch',
+        })
+      : t('bg.offer.hintCloudOff'),
+  );
+  block.append(head);
+  for (const c of offer.candidates) {
+    const row = document.createElement('div');
+    row.className = 'bg-offer-row';
+    row.dataset.cardId = c.cardId;
+    const name = document.createElement('span');
+    name.className = 'bg-env-label bg-offer-name';
+    const gift = offer.kind === 'darkGift' ? (c.giftName ?? t('bg.offer.giftUnknown')) : undefined;
+    const label = gift ? `${c.name} · ${gift}` : c.name;
+    name.textContent = label;
+    setTip(name, label);
+    const cloud = document.createElement('span');
+    cloud.className = 'bg-offer-cloud';
+    cloud.textContent = bgOfferCloudText(c, cloudOn);
+    const mine = bgOfferMineText(c);
+    const mineEl = document.createElement('span');
+    mineEl.className = 'bg-offer-mine' + (mine.low ? ' low' : '');
+    mineEl.textContent = mine.text;
+    row.append(name, cloud, mineEl);
+    block.append(row);
+  }
+  body.append(block);
+}
+
 /** 战棋环境信息：异常名（悬停大图）+ 饰品小行 + 种族 chips；无数据不渲染 */
 function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const hasAnomaly = !!bg.anomaly;
@@ -472,15 +558,25 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     lab.className = 'bg-env-label';
     lab.textContent = t('bg.shop');
     row.append(lab);
+    // WP-4C（F1-05）：置顶的随从 / 种族在商店里描边。商店 VM 不带种族，从随从池按根 id 查
+    const pins = currentBgPins();
+    const racesOf = bgPoolRaceIndex(liveState()?.bgPool?.tiers ?? []);
     for (const m of bg.shop) {
       const chip = document.createElement('span');
       chip.className = 'bg-env-trinket';
       chip.dataset.cardId = m.cardId;
       chip.textContent = m.name;
+      const tips: string[] = [];
       if (bgShopCompletesTriple(m.cardId, bg.triplesNear)) {
         chip.classList.add('want');
-        setTip(chip, t('bg.shopTriple'));
+        tips.push(t('bg.shopTriple'));
       }
+      const pinMark = bgShopPinMark(m.cardId, bgPoolRacesOf(racesOf, m.cardId), pins);
+      if (pinMark) {
+        chip.classList.add('pinned');
+        tips.push(t(pinMark === 'minion' ? 'bg.pin.shopMinion' : 'bg.pin.shopRace'));
+      }
+      if (tips.length > 0) setTip(chip, tips.join(' · '));
       row.append(chip);
     }
     env.append(row);

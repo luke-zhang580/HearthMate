@@ -102,6 +102,8 @@ pub enum SettingKind {
     Enum,
     Path,
     Json,
+    /// 字符串 id 列表（WP-4C 战棋置顶：cardId / 种族名），见 [`sanitize_setting_id_list`]
+    IdList,
 }
 
 /// `set-setting` 白名单：AppSettings 全键 → 校验类别（TS `SETTING_SCHEMA`，顺序照抄）。
@@ -204,6 +206,10 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("prevSettingsSnapshot", SettingKind::Json),
     ("overlayHintsSeen", SettingKind::Num),
     ("lastSeenVersion", SettingKind::Str),
+    // WP-4C（F1-05）：战棋随从 / 种族置顶
+    ("bgPinnedMinions", SettingKind::IdList),
+    ("bgPinnedRaces", SettingKind::IdList),
+    ("bgPinsRemember", SettingKind::Bool),
     ("settingsVersion", SettingKind::Version),
 ];
 
@@ -548,6 +554,35 @@ fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
     parsed.is_object().then(|| Value::from(text))
 }
 
+/// id 列表单项的长度上限（cardId / 种族名都远短于它）。
+pub const MAX_SETTING_ID_LEN: usize = 64;
+/// id 列表的项数上限（战棋置顶：每类最多 64 项）。
+pub const MAX_SETTING_ID_LIST: usize = 64;
+
+/// id 列表（WP-4C 战棋置顶）：只收 `[A-Za-z0-9_]{1,64}` 的字符串，去重保序，最多
+/// [`MAX_SETTING_ID_LIST`] 项；非法项逐个丢弃。不是数组 → 整键丢弃（回落默认空表）。
+#[must_use]
+pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
+    let rows = value.as_array()?;
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        let Some(id) = row.as_str().map(str::trim) else {
+            continue;
+        };
+        let valid = !id.is_empty()
+            && id.len() <= MAX_SETTING_ID_LEN
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if !valid || out.iter().any(|x| x == id) {
+            continue;
+        }
+        out.push(id.to_string());
+        if out.len() >= MAX_SETTING_ID_LIST {
+            break;
+        }
+    }
+    Some(Value::from(out))
+}
+
 /// 计数器模式（TS `hs/specialCounters.sanitizeCounterModes`）。
 ///
 /// 缺省全 `auto`；逐 id 逐侧覆盖，未登记 id / 非法值忽略。id 集合与合法值来自
@@ -649,6 +684,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
             SettingKind::Enum => sanitize_setting_enum(key, value),
             SettingKind::Path => sanitize_skin_image_path(value),
             SettingKind::Json => sanitize_setting_json(key, value),
+            SettingKind::IdList => sanitize_setting_id_list(value),
             SettingKind::Version => {
                 // 磁盘接受正整数版本；IPC 补丁一律丢弃，防止渲染进程改写迁移水位
                 if drop_secret_placeholders {
@@ -749,8 +785,16 @@ pub fn redact_settings_for_diagnostics(s: Value) -> Value {
 /// 悬浮层 / 独立面板允许写入的设置键前缀（TS `OVERLAY_SETTING_KEY_PREFIXES`）。
 const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
 /// 悬浮层就地工具条可写的**显式枚举**键（TS `OVERLAY_INPANEL_KEYS`）。
-const OVERLAY_INPANEL_KEYS: [&str; 3] =
-    ["overlayOpacity", "overlayFontScale", "clickThroughLocked"];
+///
+/// WP-4C（F1-05）追加战棋置顶三键：置顶在悬浮层的随从池里点，「记住」时要落设置。
+const OVERLAY_INPANEL_KEYS: [&str; 6] = [
+    "overlayOpacity",
+    "overlayFontScale",
+    "clickThroughLocked",
+    "bgPinnedMinions",
+    "bgPinnedRaces",
+    "bgPinsRemember",
+];
 
 /// TS `overlaySettingKeyWritable`。
 #[must_use]
@@ -2454,6 +2498,77 @@ mod tests {
             "overlayPosDeck": {"x":1,"y":2}, "twitchOauth": "hack", "extraWindows": true
         }));
         assert_eq!(restricted.as_object().expect("对象").len(), 1);
+    }
+
+    /// WP-4C（F1-05）：置顶三键悬浮层可写（在随从池里点），其它集成键照旧挡住。
+    #[test]
+    fn overlay_role_can_write_bg_pin_keys() {
+        for key in ["bgPinnedMinions", "bgPinnedRaces", "bgPinsRemember"] {
+            assert!(overlay_setting_key_writable(key), "{key}");
+        }
+        let restricted = restrict_settings_patch_to_overlay_keys(&json!({
+            "bgPinnedMinions": ["BG_A"], "bgPinsRemember": true, "obsPassword": "x"
+        }));
+        assert_eq!(restricted.as_object().expect("对象").len(), 2);
+    }
+
+    /// WP-4C（F1-05）：置顶列表只收 id 形状的字符串，去重保序，封顶 64；不是数组整键丢弃。
+    #[test]
+    fn bg_pin_lists_are_sanitized() {
+        let long = "x".repeat(65);
+        let clean = patch(json!({
+            "bgPinnedMinions": ["BG_A", " BG_B ", "BG_A", "", 7, "bad id", long],
+            "bgPinnedRaces": "MURLOC",
+            "bgPinsRemember": "yes",
+        }));
+        assert_eq!(clean["bgPinnedMinions"], json!(["BG_A", "BG_B"]));
+        assert!(!clean.contains_key("bgPinnedRaces"), "不是数组整键丢弃");
+        assert!(!clean.contains_key("bgPinsRemember"), "不是布尔整键丢弃");
+        let many: Vec<String> = (0..100).map(|i| format!("BG_{i}")).collect();
+        let capped = patch(json!({ "bgPinnedRaces": many }));
+        assert_eq!(
+            capped["bgPinnedRaces"].as_array().expect("数组").len(),
+            super::MAX_SETTING_ID_LIST
+        );
+    }
+
+    /// WP-4C（F1-05，R2）：老 settings.json 没有置顶三键 → 补默认（空表 / 不记住）；
+    /// 写进去再重开原样读回。
+    #[test]
+    fn bg_pins_persist_and_old_files_default() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "lang": "zh-CN"
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let mut s = store_in(dir.path());
+        let typed = s.typed();
+        assert!(typed.bg_pinned_minions.is_empty(), "老文件补默认空表");
+        assert!(typed.bg_pinned_races.is_empty());
+        assert!(!typed.bg_pins_remember, "缺省只在本局有效");
+        s.set(&patch(json!({
+            "bgPinsRemember": true,
+            "bgPinnedMinions": ["BG_A", "BG_B"],
+            "bgPinnedRaces": ["MECH"],
+        })))
+        .expect("写盘");
+        let reopened = store_in(dir.path());
+        let typed = reopened.typed();
+        assert!(typed.bg_pins_remember);
+        assert_eq!(
+            typed.bg_pinned_minions,
+            vec!["BG_A".to_string(), "BG_B".to_string()]
+        );
+        assert_eq!(typed.bg_pinned_races, vec!["MECH".to_string()]);
+        let text = std::fs::read_to_string(dir.path().join("settings.json")).expect("读回");
+        let v: Value = serde_json::from_str(&text).expect("合法 JSON");
+        assert_eq!(v["bgPinnedMinions"], json!(["BG_A", "BG_B"]));
+        assert_eq!(v["bgPinsRemember"], json!(true));
     }
 
     #[test]

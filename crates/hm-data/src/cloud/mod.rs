@@ -8,7 +8,9 @@
 //! | `archive/electron-ts:src/main/cloudStats.ts`（`CloudStatsService`） | [`service`] |
 //! | `archive/electron-ts:src/main/mainCloud.ts` 的编排 | [`orchestrate`] |
 //! | `archive/electron-ts:src/main/bgLeaderboard.ts` | [`leaderboard`] |
+//! | （Rust 新增，WP-4C）战棋饰品统计 | [`bg_trinkets`] |
 
+pub mod bg_trinkets;
 pub mod endpoints;
 pub mod leaderboard;
 pub mod orchestrate;

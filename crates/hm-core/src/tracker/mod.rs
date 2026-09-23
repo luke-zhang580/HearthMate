@@ -1174,6 +1174,10 @@ impl Tracker {
                     .bg_vm()
                     .as_ref()
                     .and_then(crate::bg::view::snapshot_bg_board_export);
+                // WP-4C（F1-07）：本局认出的饰品 / 黑暗赠礼选择（本机统计的来源；没有就不写键）
+                if !self.bg.bg_offer_picks.is_empty() {
+                    record.bg_offer_picks = Some(self.bg.bg_offer_picks.clone());
+                }
             }
             let catchup = self.catchup;
             (self.on_match)(record, catchup);

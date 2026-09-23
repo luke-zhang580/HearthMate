@@ -3,7 +3,18 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：WP-2D IR-G1c-11（MatchSummary 的 byDeck / byDeckList / deckListKeys 渲染层零读者，删字段）
+# `# 本轮：<条目号>`，让本文件确实随本提交改过。流程见 README.md「重写（bless）流程」。
+#
+# 语法（每行一条；空行与 # 之后的内容忽略）：
+#   <规则>                  作用于 power/<case>/vm.json，例：added:deck.hand
+#   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
+#   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
+#                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
+# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
+#
+# 本轮：批 2–4 集成（int/batch234）——各包本轮规则的并集，合并提交按「相对任一父提交放行」审计。
+#
+# ── WP-2D IR-G1c-11（MatchSummary 的 byDeck / byDeckList / deckListKeys 渲染层零读者，删字段）
 # 7 个战绩 case 的三份摘要只删这三个键，其余路径一律不动。
 matches removed:summary.byDeck
 matches removed:summary.byDeckList
@@ -14,3 +25,11 @@ matches removed:summary_ranked.deckListKeys
 matches removed:summary_with_archive.byDeck
 matches removed:summary_with_archive.byDeckList
 matches removed:summary_with_archive.deckListKeys
+#
+# ── WP-4C IR-B-01（Duo 我方升本不随每场战斗重复；`PLAYER_TECH_LEVEL` 的 0 不覆盖等级、不记升本）
+# real-bg-duo-206605 我方英雄：tierUps 12 条 → 3 条 [(2,3),(3,9),(4,13)]（真值，real_bg.rs 断言）；
+# techLevel 0 → 4（局末 Duo 预建副本移出对局时清 0，原先被归到我方）。其余英雄与单人 case 不变。
+changed:bg.heroes[*].tierUps
+changed:bg.heroes[*].techLevel
+# 战绩：上一场战斗的我方等级随之出现（bgLastCombat.myTier = 4，原先是 0 被 `> 0` 滤掉）
+raw power/real-bg-duo-206605/records.json

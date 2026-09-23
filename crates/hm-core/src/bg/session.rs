@@ -199,6 +199,11 @@ pub struct BgSession {
     /// Duo：大厅 playerId → 队伍（英雄实体与本地 Player 实体上的 `BACON_DUO_TEAM_ID`）。
     /// 与 `TEAM_ID`（真实日志里恒等于 PlayerID，没有信息量）分开存。
     pub bg_duo_team_by_pid: IndexMap<i64, i64>,
+    /* ── WP-4C（F1-07）：饰品 / 黑暗赠礼选择 ── */
+    /// 进行中的选择（窗口关闭后保留到认出选中项，见 [`crate::bg::offers`]）
+    pub bg_offer: Option<crate::bg::offers::BgPendingOffer>,
+    /// 本局已认出的选择；落库时写进 `MatchRecord.bgOfferPicks`
+    pub bg_offer_picks: Vec<crate::types::MatchBgOfferPick>,
 }
 
 impl BgSession {

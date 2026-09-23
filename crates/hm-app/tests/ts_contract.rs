@@ -171,6 +171,10 @@ fn modules() -> Vec<Module> {
                 BgTierUpVM,
                 BgHeroPickVM,
                 BgHeroVM,
+                // WP-4C（F1-07）：饰品 / 黑暗赠礼选择
+                BgOfferKind,
+                BgOfferCandidateVM,
+                BgOfferVM,
                 BgVM,
                 BgPoolMinionVM,
                 BgPoolTierVM,
@@ -267,6 +271,8 @@ fn modules() -> Vec<Module> {
                 MulliganAdvice,
                 MatchMulliganCard,
                 MatchMulligan,
+                // WP-4C（F1-07）
+                MatchBgOfferPick,
                 MatchRecord,
                 MatchSummaryBucket,
                 MatchSummaryFacets,

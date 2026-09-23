@@ -68,6 +68,44 @@ trinkets?: Array<BgCardRefVM>,
  */
 tierUps?: Array<BgTierUpVM>, avgPlace?: number, top4Pct?: number, top1Pct?: number, cloudN?: number, };
 
+export type BgOfferKind = "trinket" | "darkGift";
+
+export type BgOfferCandidateVM = { cardId: string, name: string, 
+/**
+ * 统计口径 id：饰品 = 饰品 cardId；黑暗赠礼 = 礼品法术 cardId（识别不出时缺省）
+ */
+statId?: string, 
+/**
+ * 黑暗赠礼：礼品名（识别不出时缺省）
+ */
+giftName?: string, 
+/**
+ * Firestone 公开统计：选取后的平均名次（云统计开关下才有）
+ */
+cloudAvgPlace?: number, 
+/**
+ * Firestone 公开统计：选取率百分比 0–100
+ */
+cloudPickPct?: number, 
+/**
+ * Firestone 公开统计样本量
+ */
+cloudN?: number, 
+/**
+ * 本机战绩（同模式）：它出现在候选里的次数
+ */
+myOffered?: number, 
+/**
+ * 本机战绩（同模式）：选了它的次数
+ */
+myPicked?: number, 
+/**
+ * 本机战绩（同模式）：选了它的那几局的平均名次（有名次的局才计）
+ */
+myAvgPlace?: number, };
+
+export type BgOfferVM = { kind: BgOfferKind, candidates: Array<BgOfferCandidateVM>, };
+
 export type BgVM = { heroes: Array<BgHeroVM>, 
 /**
  * 上次战斗开始时我方场上随从快照
@@ -120,7 +158,11 @@ oppMmr?: Array<BgOppMmrVM>,
 /**
  * 英雄选择阶段的候选英雄（叠云端 avgPlace/top4/top1）
  */
-heroPicks?: Array<BgHeroPickVM>, };
+heroPicks?: Array<BgHeroPickVM>, 
+/**
+ * WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省
+ */
+offer?: BgOfferVM, };
 
 export type BgPoolMinionVM = { cardId: string, name: string, races: Array<string>, 
 /**

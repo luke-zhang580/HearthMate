@@ -395,6 +395,18 @@ overlayHintsSeen: number,
  */
 lastSeenVersion: string, 
 /**
+ * 跨局记住的置顶随从（cardId）；`bgPinsRemember` 为 false 时恒空（置顶只在本局内存里）
+ */
+bgPinnedMinions: Array<string>, 
+/**
+ * 跨局记住的置顶种族（`MURLOC` / `MECH` …）；同上
+ */
+bgPinnedRaces: Array<string>, 
+/**
+ * 置顶跨局记住（缺省 false = 只在本局有效）
+ */
+bgPinsRemember: boolean, 
+/**
  * 磁盘 settings.json 版本。缺省视为 v1（历史无版本文件）。
  * 由主进程迁移管线维护，渲染进程不可写。
  * /

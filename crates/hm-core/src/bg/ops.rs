@@ -26,6 +26,9 @@ use indexmap::IndexMap;
 
 use crate::bg::hero_picks::{bg_hero_picks_vm, HERO_PICK_MAX_TURN};
 use crate::bg::hp_curve::{snapshot_bg_hp, BG_HP_CURVE_MAX};
+use crate::bg::offers::{
+    bg_offer_vm, classify_bg_offer, dark_gift_attached, pick_dark_gift, pick_trinket,
+};
 use crate::bg::pool::{bg_pool_base_of, build_bg_pool_vm, BgPoolCache};
 use crate::bg::session::{
     bg_hero_eliminated, bg_hero_hp, is_bg_anomaly_card, is_bg_ghost_hero, is_bg_hero_placeholder,
@@ -269,6 +272,8 @@ impl BgOps {
                 value,
             } => self.on_player_tag(*player_id, tag, *value),
             PowerEvent::Attack { .. } => self.on_bg_attack(ctx),
+            PowerEvent::Discover { .. } => self.note_bg_offer(ev, ctx),
+            PowerEvent::DiscoverEnd { choice_id } => self.note_bg_offer_end(*choice_id),
             _ => {}
         }
     }
@@ -697,6 +702,11 @@ impl BgOps {
             Some(t) => t == "HERO",
             None => looks_like_bg_hero(card_id),
         };
+        // WP-4C：黑暗赠礼的候选实体进了我方手牌 / 场上 = 选中了它
+        if (to == "HAND" || to == "PLAY") && ctx.my_player_id > 0 && controller == ctx.my_player_id
+        {
+            self.resolve_dark_gift_pick(entity_id, ctx);
+        }
         // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理。
         // B3-01：归属按大厅 playerId——酒馆座位下的是本场出战者的，商店阶段的座位实体无主
         if to == "PLAY" && !card_id.is_empty() && controller != 0 {
@@ -1114,6 +1124,63 @@ impl BgOps {
         self.session.bg_dark_gift_seen = true;
     }
 
+    /* ═════════════════════ 饰品 / 黑暗赠礼选择（WP-4C） ═════════════════════ */
+
+    /// `discover` 的战棋分支（WP-4C，F1-07）：饰品 / 黑暗赠礼选择时刻登记候选。
+    ///
+    /// 解析器每读到一行候选就重发一次快照（候选数递增、`choiceId` 不变），这里按最后一份覆盖。
+    /// 不是我方的选择、不是这两类选择一律不动——普通发现不打断进行中的结算。
+    pub fn note_bg_offer(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
+        let PowerEvent::Discover {
+            choice_id,
+            player_id,
+            source_card_id,
+            cards,
+            ..
+        } = ev
+        else {
+            return;
+        };
+        if !self.session.bg_mode {
+            return;
+        }
+        if player_id.is_some_and(|pid| ctx.my_player_id > 0 && pid != ctx.my_player_id) {
+            return;
+        }
+        let offer = classify_bg_offer(
+            *choice_id,
+            source_card_id.as_deref(),
+            cards,
+            |id| ctx.cards.bg_card(id).and_then(|c| c.card_type),
+            |eid| dark_gift_attached(eid, ctx.ench_parent, ctx.ench_cards),
+        );
+        if let Some(offer) = offer {
+            self.session.bg_offer = Some(offer);
+        }
+    }
+
+    /// `discoverEnd` 的战棋分支（WP-4C）：选择窗口关闭，候选表下屏；待结算的选择保留到认出选中项。
+    pub fn note_bg_offer_end(&mut self, choice_id: Option<i64>) {
+        if let Some(offer) = self.session.bg_offer.as_mut() {
+            if choice_id.is_none_or(|id| id == offer.choice_id) {
+                offer.open = false;
+            }
+        }
+    }
+
+    /// 黑暗赠礼结算（WP-4C）：候选实体进了我方手牌 / 场上。
+    fn resolve_dark_gift_pick(&mut self, entity_id: i64, ctx: &BgContext<'_>) {
+        let Some(pick) = self.session.bg_offer.as_ref().and_then(|offer| {
+            pick_dark_gift(offer, entity_id, |eid| {
+                dark_gift_attached(eid, ctx.ench_parent, ctx.ench_cards)
+            })
+        }) else {
+            return;
+        };
+        self.session.bg_offer_picks.push(pick);
+        self.session.bg_offer = None;
+    }
+
     /// 饰品登记（B3-08）：只认 **PLAY 区**的真饰品。
     ///
     /// 真实流程：两个槽位 `BG30_Trinket_1st/2nd` 开局就在 PLAY，候选以 SETASIDE 出现后全部移出对局，
@@ -1158,6 +1225,16 @@ impl BgOps {
         self.session
             .bg_my_trinkets
             .insert(entity_id, card_id.to_string());
+        // WP-4C：槽位变成了进行中那次饰品选择的候选之一 = 选中了它
+        if let Some(pick) = self
+            .session
+            .bg_offer
+            .as_ref()
+            .and_then(|offer| pick_trinket(offer, card_id))
+        {
+            self.session.bg_offer_picks.push(pick);
+            self.session.bg_offer = None;
+        }
         let my_eid = self
             .session
             .bg_player_hero
@@ -1771,12 +1848,23 @@ impl BgOps {
             return;
         };
         if tag == "PLAYER_TECH_LEVEL" {
-            let prev = hero.tech_level;
-            hero.tech_level = Some(value);
-            if prev.is_some_and(|prev| value > prev) {
-                hero.tier_ups
-                    .get_or_insert_with(Vec::new)
-                    .push(BgTierUpVM { tier: value, turn });
+            // IR-B-01：Duo 每场战斗 TagTransfer 换座位时，本地 Player 实体的等级先清 0 再恢复原值
+            // （Duo 预建副本移出对局时也清 0）。0 不是等级：不改 tech_level，更不记升本。
+            // 升本只在超过已见最高等级时记——战棋等级只升不降，陈旧副本的旧值不会让它回头再记一遍。
+            if value > 0 {
+                let peak = hero
+                    .tier_ups
+                    .iter()
+                    .flatten()
+                    .map(|up| up.tier)
+                    .chain(hero.tech_level)
+                    .max();
+                hero.tech_level = Some(value);
+                if peak.is_some_and(|peak| value > peak) {
+                    hero.tier_ups
+                        .get_or_insert_with(Vec::new)
+                        .push(BgTierUpVM { tier: value, turn });
+                }
             }
         } else {
             hero.place = Some(value);
@@ -2528,6 +2616,12 @@ impl BgOps {
         if !hero_picks.is_empty() {
             out.hero_picks = Some(hero_picks);
         }
+        // WP-4C：饰品 / 黑暗赠礼选择窗口打开时出候选表（统计由 hm-app 叠上）
+        out.offer = bg_offer_vm(
+            self.session.bg_offer.as_ref(),
+            |id| name_of(ctx, id),
+            |eid| dark_gift_attached(eid, ctx.ench_parent, ctx.ench_cards),
+        );
         if !self.session.bg_seen_races.is_empty() {
             out.seen_races = Some(sorted_races(&self.session.bg_seen_races));
         }
@@ -4090,6 +4184,56 @@ mod tests {
         assert_eq!(ups, vec![(2, 5), (3, 9)]);
     }
 
+    /// IR-B-01：Duo 的 TagTransfer 每场战斗把本地 Player 实体的等级清 0 再恢复——0→N 不是升本；
+    /// 陈旧副本带来的旧值（低于已见最高等级）回头再升也不记。0 不覆盖当前等级。
+    #[test]
+    fn tag_transfer_zero_reset_is_not_a_tier_up() {
+        let db = fake_db();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        let player_tier = |value: i64| {
+            let mut ev = tag(2, 1, "", "PLAYER_TECH_LEVEL", value);
+            if let PowerEvent::EntityTag { card_type, .. } = &mut ev {
+                *card_type = Some("PLAYER".to_string());
+            }
+            ev
+        };
+        let ups = |h: &Harness| -> Vec<(i64, i64)> {
+            h.ops
+                .session()
+                .heroes_bg
+                .values()
+                .flat_map(|hero| hero.tier_ups.iter().flatten())
+                .map(|t| (t.tier, t.turn))
+                .collect()
+        };
+        let my_tier = |h: &Harness| -> Option<i64> {
+            h.ops
+                .session()
+                .heroes_bg
+                .values()
+                .find_map(|hero| hero.tech_level)
+        };
+        for (turn, value) in [
+            (1, 1),
+            (2, 0), // 第一场战斗：TagTransfer 清 0
+            (2, 1), // 恢复
+            (3, 2), // 真升本
+            (4, 0),
+            (4, 2),
+            (5, 1), // 陈旧副本的旧值
+            (6, 2),
+            (9, 3), // 真升本
+        ] {
+            h.cs.turn = turn;
+            h.feed(&db, &player_tier(value));
+            if value == 0 {
+                assert_ne!(my_tier(&h), Some(0), "0 不覆盖当前等级（turn {turn}）");
+            }
+        }
+        assert_eq!(ups(&h), vec![(2, 3), (3, 9)], "只记真升本");
+        assert_eq!(my_tier(&h), Some(3));
+    }
+
     /// 金币 / 血宝石取本地玩家的 PlayerTag（退役的 battlegrounds-76dd50cc4846 改写）。
     #[test]
     fn gold_and_blood_gems_follow_local_player_tags() {
@@ -4300,5 +4444,177 @@ mod tests {
             3,
             "队友实体（controller=4）的值不得覆盖"
         );
+    }
+
+    /* ── WP-4C：饰品 / 黑暗赠礼选择 ── */
+
+    fn discover(choice_id: i64, player_id: i64, source: &str, cards: &[(i64, &str)]) -> PowerEvent {
+        PowerEvent::Discover {
+            choice_id,
+            player_id: Some(player_id),
+            source_card_id: Some(source.to_string()),
+            source_entity_id: None,
+            cards: cards
+                .iter()
+                .map(|(entity_id, card_id)| crate::events::DiscoverChoice {
+                    entity_id: *entity_id,
+                    card_id: (*card_id).to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn offer_vm(h: &Harness, db: &dyn CardsDb) -> Option<crate::types::BgOfferVM> {
+        h.ops.bg_vm(&h.cs.ctx(db)).and_then(|vm| vm.offer)
+    }
+
+    /// WP-4C：饰品四选一——窗口打开出候选表、关窗下屏、槽位换身份时认出选中项。
+    #[test]
+    fn trinket_offer_opens_closes_and_resolves_by_slot_identity() {
+        let db = fake_db()
+            .with("BG30_MagicItem_1", "BATTLEGROUND_TRINKET", 2, None)
+            .with("BG30_MagicItem_2", "BATTLEGROUND_TRINKET", 3, None);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &discover(
+                2,
+                1,
+                "BG30_Trinket_1st",
+                &[(301, "BG30_MagicItem_1"), (302, "BG30_MagicItem_2")],
+            ),
+        );
+        let offer = offer_vm(&h, &db).expect("窗口打开时出候选表");
+        assert_eq!(offer.kind, crate::types::BgOfferKind::Trinket);
+        assert_eq!(offer.candidates.len(), 2);
+        assert_eq!(offer.candidates[1].name, "卡BG30_MagicItem_2");
+        h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(2) });
+        assert!(offer_vm(&h, &db).is_none(), "EntitiesChosen 之后下屏");
+        assert!(
+            h.ops.session().bg_offer_picks.is_empty(),
+            "还不知道选了哪个"
+        );
+        // 槽位 244 经 CHANGE_ENTITY 变成候选之一
+        h.feed(
+            &db,
+            &PowerEvent::Reveal {
+                entity_id: 244,
+                card_id: "BG30_MagicItem_2".into(),
+                controller: 1,
+                zone: "PLAY".into(),
+                premium: 0,
+                identity_changed: Some(true),
+                creator_dbf_id: None,
+                creator_card_id: None,
+            },
+        );
+        let picks = &h.ops.session().bg_offer_picks;
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].chosen, "BG30_MagicItem_2");
+        assert_eq!(
+            picks[0].offered,
+            vec!["BG30_MagicItem_1".to_string(), "BG30_MagicItem_2".into()]
+        );
+        assert!(h.ops.session().bg_offer.is_none(), "结算后清掉待结算的选择");
+    }
+
+    /// WP-4C：黑暗赠礼——候选身上的礼品从附魔反查；选中的候选进我方手牌即结算。
+    #[test]
+    fn dark_gift_offer_reads_attached_gifts_and_resolves_on_hand_entry() {
+        let db = fake_db()
+            .with("BG25_040", "MINION", 3, Some(3))
+            .with("BG27_024", "MINION", 4, Some(4))
+            .with("BG36_MidGameEffect_000t13", "SPELL", 0, None);
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.cs.ench_parent.insert(900, 10);
+        h.cs.ench_cards
+            .insert(900, "BG36_MidGameEffect_000t13e".to_string());
+        h.cs.ench_parent.insert(901, 11);
+        h.cs.ench_cards
+            .insert(901, "BG36_MidGameEffect_000t2e".to_string());
+        h.feed(
+            &db,
+            &discover(
+                5,
+                1,
+                "BG36_Button_DarkGift",
+                &[(10, "BG25_040"), (11, "BG27_024")],
+            ),
+        );
+        let offer = offer_vm(&h, &db).expect("候选表");
+        assert_eq!(offer.kind, crate::types::BgOfferKind::DarkGift);
+        assert_eq!(
+            offer.candidates[0].stat_id.as_deref(),
+            Some("BG36_MidGameEffect_000t13")
+        );
+        assert_eq!(
+            offer.candidates[0].gift_name.as_deref(),
+            Some("卡BG36_MidGameEffect_000t13")
+        );
+        assert_eq!(
+            offer.candidates[1].gift_name.as_deref(),
+            Some("BG36_MidGameEffect_000t2"),
+            "卡库查不到时礼品名回落 id"
+        );
+        h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(5) });
+        // 选中的候选 11 进我方手牌
+        h.feed(&db, &zone(11, "BG27_024", 1, "SETASIDE", "HAND"));
+        let picks = &h.ops.session().bg_offer_picks;
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].kind, crate::types::BgOfferKind::DarkGift);
+        assert_eq!(picks[0].chosen, "BG36_MidGameEffect_000t2");
+        assert_eq!(
+            picks[0].offered,
+            vec![
+                "BG36_MidGameEffect_000t13".to_string(),
+                "BG36_MidGameEffect_000t2".into()
+            ]
+        );
+    }
+
+    /// WP-4C：别人的选择不登记；普通发现不打断待结算的饰品选择；别的 choiceId 不关窗。
+    #[test]
+    fn foreign_or_plain_discovers_leave_the_pending_offer_alone() {
+        let db = fake_db()
+            .with("BG30_MagicItem_1", "BATTLEGROUND_TRINKET", 2, None)
+            .with("BG_A", "MINION", 1, Some(1));
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &discover(3, 2, "BG30_Trinket_1st", &[(301, "BG30_MagicItem_1")]),
+        );
+        assert!(h.ops.session().bg_offer.is_none(), "别人的选择不登记");
+        h.feed(
+            &db,
+            &discover(4, 1, "BG30_Trinket_1st", &[(302, "BG30_MagicItem_1")]),
+        );
+        h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(4) });
+        h.feed(&db, &discover(5, 1, "BG24_715", &[(400, "BG_A")]));
+        let pending = h
+            .ops
+            .session()
+            .bg_offer
+            .as_ref()
+            .expect("待结算的饰品选择还在");
+        assert_eq!(pending.choice_id, 4);
+        assert!(!pending.open);
+        h.feed(
+            &db,
+            &discover(6, 1, "BG30_Trinket_2nd", &[(303, "BG30_MagicItem_1")]),
+        );
+        h.feed(
+            &db,
+            &PowerEvent::DiscoverEnd {
+                choice_id: Some(99),
+            },
+        );
+        assert!(
+            h.ops.session().bg_offer.as_ref().is_some_and(|o| o.open),
+            "别的 choiceId 的结束不关这扇窗"
+        );
+        // 一局结束整份换新
+        h.ops.reset_after_game();
+        assert!(h.ops.session().bg_offer.is_none());
+        assert!(h.ops.session().bg_offer_picks.is_empty());
     }
 }

@@ -537,6 +537,24 @@ const state = {
     heroPicks: [
       { heroCardId: 'H2', name: '候选', avgPlace: 4.1, top4Pct: 55.5, top1Pct: 14.25, cloudN: 999 },
     ],
+    // WP-4C（F1-07）：饰品 / 黑暗赠礼选择候选，每个可选字段都给值
+    offer: {
+      kind: 'darkGift',
+      candidates: [
+        {
+          cardId: 'BG25_040',
+          name: '候选',
+          statId: 'BG36_MidGameEffect_000t13',
+          giftName: '礼品',
+          cloudAvgPlace: 3.77,
+          cloudPickPct: 33.6,
+          cloudN: 37860,
+          myOffered: 4,
+          myPicked: 2,
+          myAvgPlace: 3.5,
+        },
+      ],
+    },
   },
   bgPool: {
     tiers: [
