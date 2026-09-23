@@ -649,16 +649,18 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     {
         return false;
     }
-    let rows: Vec<crate::engine::SessionRow> = stores
-        .with_matches(|m| m.list())
-        .into_iter()
-        .map(|m| crate::engine::SessionRow {
-            ts: m.ts,
-            result: m.result,
-            bg_place: m.bg_place,
-            bg_rating: m.bg_rating,
-        })
-        .collect();
+    // 锁内只投影四列（B4-02：旧实现先 `list()` 深拷贝整个活动集）
+    let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
+        m.records()
+            .iter()
+            .map(|m| crate::engine::SessionRow {
+                ts: m.ts,
+                result: m.result.clone(),
+                bg_place: m.bg_place,
+                bg_rating: m.bg_rating,
+            })
+            .collect()
+    });
     ctx.with(|c| {
         if let Some(e) = c.tracker.as_engine_mut() {
             e.set_session_rows(rows);

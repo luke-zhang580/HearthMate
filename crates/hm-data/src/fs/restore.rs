@@ -21,11 +21,16 @@
 //!   暂存目录里缺了某个文件 ⇔ 它已经被改名进 userData。
 //! - 成功后原文件整体留在 `.restore-previous/`（只保留最近一次），误恢复还能手工找回。
 //!
-//! # WAL 伴生文件
+//! # 伴生文件
 //!
 //! `matches.json` / `decks.json` 各有一个 `.wal` 增量日志，开档时叠在快照上重放。
 //! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
+//!
+//! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（旧备份 /
+//! 当时还没滚动过）时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
+//! 之后每次滚动还会再归档一遍。归档索引 `matches.archive.index.json` 不进备份白名单，
+//! 快照或归档被恢复时一律挪走（指纹是字节数，恢复后的归档碰巧同样大小就会命中旧索引）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,12 +51,32 @@ pub const RESTORE_PREVIOUS_DIR: &str = ".restore-previous";
 pub const RESTORE_MARKER_FILE: &str = ".restore-pending.json";
 /// 标记格式版本。
 pub const RESTORE_MARKER_VERSION: u32 = 1;
+/// 同一份暂存最多换入几次（失败即撤销、下次启动再试，到上限才丢弃，B4-08）。
+pub const RESTORE_MAX_ATTEMPTS: u32 = 3;
 
-/// 快照 → 它的增量日志。
-const WAL_COMPANIONS: [(&str, &str); 2] = [
+/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档）。
+const WAL_COMPANIONS: [(&str, &str); 3] = [
     ("matches.json", "matches.json.wal"),
+    ("matches.json", "matches.archive.jsonl"),
     ("decks.json", "decks.json.wal"),
 ];
+
+/// 归档索引（派生文件，不在备份白名单里）：快照或归档被恢复时一律挪走。
+const ARCHIVE_INDEX_FILE: &str = "matches.archive.index.json";
+
+/// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
+fn displaced_for(files: &[String]) -> Vec<String> {
+    let has = |name: &str| files.iter().any(|f| f == name);
+    let mut out: Vec<String> = WAL_COMPANIONS
+        .iter()
+        .filter(|(base, companion)| has(base) && !has(companion))
+        .map(|(_, companion)| (*companion).to_string())
+        .collect();
+    if has("matches.json") || has("matches.archive.jsonl") {
+        out.push(ARCHIVE_INDEX_FILE.to_string());
+    }
+    out
+}
 
 /// 标记所处阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,13 +185,7 @@ pub fn stage_restore(
         if files.is_empty() {
             return Ok(files);
         }
-        let displaced: Vec<String> = WAL_COMPANIONS
-            .iter()
-            .filter(|(base, wal)| {
-                files.iter().any(|f| f == base) && !files.iter().any(|f| f == wal)
-            })
-            .map(|(_, wal)| (*wal).to_string())
-            .collect();
+        let displaced = displaced_for(&files);
         write_marker(
             user_data,
             &RestoreMarker {

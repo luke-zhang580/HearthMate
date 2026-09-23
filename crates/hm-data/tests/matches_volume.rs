@@ -1,0 +1,281 @@
+//! 战绩存储的体量回归（B4-02 / B4-04）。
+//!
+//! 基准（`#[ignore]`）按审阅口径：2000 活动 + 1 万归档、每条约 6 KB 紧凑 JSON。
+//!
+//! ```sh
+//! CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+//!   nice -n 10 cargo test --release -p hm-data --test matches_volume -- --ignored --nocapture --test-threads=1
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use hm_data::clock::{Clock, LocalTz};
+use hm_data::matches::store::{MatchStore, MatchStoreOptions};
+use serde_json::{json, Value};
+
+fn opts() -> MatchStoreOptions {
+    MatchStoreOptions {
+        pending_file: None,
+        clock: Clock::Fixed(1_790_000_000_000),
+        tz: LocalTz::Fixed(480),
+        fingerprint: None,
+    }
+}
+
+fn rec(i: i64) -> Value {
+    json!({
+        "ts": 1_780_000_000_000_i64 + i * 60_000,
+        "sourceKey": format!("s:{i}"),
+        "result": if i % 2 == 0 { "WON" } else { "LOST" },
+        "gameType": "GT_RANKED",
+        "formatType": "FT_STANDARD",
+        "myClass": "MAGE",
+        "oppClass": "PRIEST",
+        "oppName": format!("对手甲乙丙#{}", 1000 + i),
+        "deckName": "冰火法",
+        "turns": 9,
+        "durationSec": 420,
+    })
+}
+
+/// 真实体量的一条战绩：出牌 / 时间轴带中文卡名（约 5–6 KB 紧凑 JSON）。
+fn heavy_rec(i: i64) -> Value {
+    let mut v = rec(i);
+    let played: Vec<Value> = (0..20)
+        .map(|k| json!({ "cardId": format!("CORE_EX1_{k:03}"), "name": format!("大法师安东尼达斯{k}"), "count": 1 }))
+        .collect();
+    let timeline: Vec<Value> = (0..40)
+        .map(|k| json!({ "turn": k / 2, "side": if k % 2 == 0 { "me" } else { "opp" }, "cardId": format!("TIME_{k:03}"), "name": format!("时光流汇扫荡者{k}") }))
+        .collect();
+    v["myPlayed"] = Value::Array(played.clone());
+    v["oppPlayed"] = Value::Array(played);
+    v["timeline"] = Value::Array(timeline);
+    v["deckCode"] = json!("AAECAf0EHpYFlwWgBYoH7AfAuQPUvgPpvgPxvgOfwQPW0wOo3gP05QPE9gPu9gOBnwSIoASxoASyoATnoASBrQSDrQSWtwSNyQTQ+QXR+QXl+QXt+QX0+QUAAA==");
+    v
+}
+
+fn build_big_userdata(root: &Path, active: usize, archived: usize) -> PathBuf {
+    let file = root.join("matches.json");
+    let mut arch = String::new();
+    for i in 0..archived as i64 {
+        let v = hm_data::matches::sanitize_match_record(&heavy_rec(i)).expect("合法");
+        arch.push_str(&serde_json::to_string(&v).expect("json"));
+        arch.push('\n');
+    }
+    std::fs::write(root.join("matches.archive.jsonl"), arch).expect("写归档");
+    let recs: Vec<_> = (archived as i64..(archived + active) as i64)
+        .map(|i| hm_data::matches::sanitize_match_record(&heavy_rec(i)).expect("合法"))
+        .collect();
+    let bytes = hm_data::fs::to_json_bytes(&recs, Some(1)).expect("json");
+    std::fs::write(&file, bytes).expect("写快照");
+    file
+}
+
+fn vm_rss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .and_then(|l| l.split_whitespace().nth(1).map(str::to_string))
+        })
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+fn archived_env() -> usize {
+    std::env::var("B4_ARCHIVED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000)
+}
+
+fn time<R>(label: &str, f: impl FnOnce() -> R) -> (R, Duration) {
+    let t = Instant::now();
+    let out = f();
+    let took = t.elapsed();
+    eprintln!("{label}: {took:?}");
+    (out, took)
+}
+
+#[test]
+#[ignore = "体量基准：cargo test --release -- --ignored --nocapture"]
+fn bench_matches_volume() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let archived = archived_env();
+    let file = build_big_userdata(dir.path(), 2000, archived);
+    let rss0 = vm_rss_kb();
+    let (mut store, _) = time("open", || MatchStore::open(&file, opts()));
+    let (p, _) = time("page(不含归档) 首次", || {
+        store.page(0, 50, None, None, false)
+    });
+    eprintln!("  total={} archived={:?}", p.total, p.archived);
+    time("page(不含归档) ×10", || {
+        for _ in 0..10 {
+            let _ = store.page(0, 50, None, None, false);
+        }
+    });
+    let (p, _) = time("page(含归档) 首次", || store.page(0, 50, None, None, true));
+    eprintln!("  total={}", p.total);
+    time("page(含归档) ×10（「加载更早」连点十次）", || {
+        for k in 0..10 {
+            let _ = store.page(50 * k, 50, None, None, true);
+        }
+    });
+    let (s, _) = time("summary(含归档) 首次", || store.summary(None, true));
+    eprintln!("  total={}", s.total);
+    let (all, _) = time("all_records(含归档) + CSV", || {
+        let all = store.all_records(true);
+        let _csv = hm_data::matches::matches_to_csv(&all, LocalTz::Fixed(480));
+        all.len()
+    });
+    eprintln!("  rows={all}");
+    eprintln!(
+        "RSS 增量 {:.0} MB（常驻：活动集 + 归档缓存）",
+        (vm_rss_kb().saturating_sub(rss0)) as f64 / 1024.0
+    );
+}
+
+/// 满 2000 条之后的「每局一次」：新局落库 → 最旧一条滚进归档 → 渲染层随即拉
+/// `get-match-page`（不含归档）。测的是这一次 page() 持 matches 锁的时长。
+#[test]
+#[ignore = "体量基准：cargo test --release -- --ignored --nocapture"]
+fn bench_page_after_each_new_match() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let archived = archived_env();
+    let file = build_big_userdata(dir.path(), 2000, archived);
+    let mut store = MatchStore::open(&file, opts());
+    // 预热：索引落盘、缓存就绪（稳态）
+    let _ = store.page(0, 50, None, None, false);
+    time("稳态 page(不含归档)", || {
+        store.page(0, 50, None, None, false)
+    });
+    time("list()", || store.list().len());
+    for round in 0..3 {
+        let i = 1_000_000 + round;
+        let (_, landed) = time(&format!("第 {} 局落库", round + 1), || {
+            store.append_unique(&heavy_rec(i)).expect("落库")
+        });
+        let _ = landed;
+        let (p, _) = time(&format!("第 {} 局后 page(不含归档)", round + 1), || {
+            store.page(0, 50, None, None, false)
+        });
+        eprintln!("  archived={:?}", p.archived);
+    }
+    // 含归档也走一遍：缓存已加载时应当是增量的
+    for round in 3..5 {
+        let i = 1_000_000 + round;
+        store.append_unique(&heavy_rec(i)).expect("落库");
+        time(&format!("第 {} 局后 page(含归档)", round + 1), || {
+            store.page(0, 50, None, None, true)
+        });
+    }
+    eprintln!("VmRSS {:.0} MB", vm_rss_kb() as f64 / 1024.0);
+}
+
+/// B4-02：满 2000 条后每局一次的滚动归档必须**增量**更新索引——旧实现 size 一变就在下一次
+/// `page(不含归档)` 里整份重读归档（1 万条实测 4–5 s，持 matches 锁）。
+///
+/// 判据不靠计时：滚动之后把归档**正文**里已有的行换成等长的垃圾（size 不变），
+/// 增量实现从不重读，局数照旧；整份重读的实现会读出更少的条数。
+#[test]
+fn trim_updates_archive_index_incrementally() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = build_big_userdata(dir.path(), 2000, 30);
+    let archive = dir.path().join("matches.archive.jsonl");
+    let mut store = MatchStore::open(&file, opts());
+    assert_eq!(store.page(0, 50, None, None, false).archived, Some(30));
+    store.append_unique(&heavy_rec(1_000_000)).expect("落库");
+    // 第 1 行换成等长空白：真去重读的实现会少一条
+    let text = std::fs::read(&archive).expect("读");
+    let first_nl = text.iter().position(|b| *b == b'\n').expect("有行");
+    let mut patched = text.clone();
+    for b in &mut patched[..first_nl] {
+        *b = b' ';
+    }
+    std::fs::write(&archive, &patched).expect("写");
+    assert_eq!(
+        store.page(0, 50, None, None, false).archived,
+        Some(31),
+        "滚动后应增量 +1（不应整份重读归档）"
+    );
+    // 索引也已落盘：重开 store 不重读也是 31
+    let index = hm_data::matches::match_archive_index_path(&archive);
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(index).expect("索引")).expect("json");
+    assert_eq!(on_disk["total"], json!(31));
+    assert_eq!(
+        on_disk["size"],
+        json!(std::fs::metadata(&archive).expect("stat").len())
+    );
+}
+
+/// B4-04②：同一局同时出现在活动集与归档（恢复旧备份 / 「归档已写、Trim WAL 未写」的崩溃窗口）
+/// 时，含归档的列表与汇总按 `match_record_key` 去重、活动集优先。
+#[test]
+fn records_in_scope_dedupes_active_over_archive() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("matches.json");
+    {
+        let mut s = MatchStore::open(&file, opts());
+        for i in 0..5 {
+            s.append(&rec(i)).expect("append");
+        }
+    }
+    // 归档里有 3 条：其中 2 条与活动集同键（s:0 / s:1），1 条只在归档（s:-1）；s:-1 还重复了一次
+    let mut arch = String::new();
+    for i in [-1, 0, 1, -1] {
+        let v = hm_data::matches::sanitize_match_record(&rec(i)).expect("合法");
+        arch.push_str(&serde_json::to_string(&v).expect("json"));
+        arch.push('\n');
+    }
+    std::fs::write(dir.path().join("matches.archive.jsonl"), arch).expect("写归档");
+    let mut s = MatchStore::open(&file, opts());
+    let all = s.all_records(true);
+    let mut keys: Vec<String> = all.iter().map(hm_data::matches::match_record_key).collect();
+    assert_eq!(keys.len(), 6, "5 条活动 + 1 条只在归档：{keys:?}");
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), 6);
+    assert_eq!(s.page(0, 50, None, None, true).total, 6);
+    assert_eq!(s.summary(None, true).total, 6);
+}
+
+/// B4-04①：恢复一份不含归档的旧备份——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进
+/// 回滚目录，否则同一局同时在活动集与归档里，且之后每次滚动还会把它们再归档一遍。
+#[test]
+fn restoring_a_backup_without_archive_does_not_duplicate_records() {
+    use hm_data::fs::backup::BACKUP_USER_DATA_FILES;
+    use hm_data::fs::restore::{apply_pending_restore, stage_restore};
+    let dir = tempfile::tempdir().expect("临时目录");
+    let ud = dir.path().join("ud");
+    std::fs::create_dir_all(&ud).expect("mkdir");
+    let file = ud.join("matches.json");
+    {
+        let mut s = MatchStore::open(&file, opts());
+        for i in 0..1990 {
+            s.append(&rec(i)).expect("append");
+        }
+    }
+    let backup = dir.path().join("hearthmate-backup-x");
+    std::fs::create_dir_all(&backup).expect("mkdir");
+    for name in ["matches.json", "matches.json.wal"] {
+        if ud.join(name).exists() {
+            std::fs::copy(ud.join(name), backup.join(name)).expect("copy");
+        }
+    }
+    {
+        let mut s = MatchStore::open(&file, opts());
+        for i in 1990..2020 {
+            s.append(&rec(i)).expect("append");
+        }
+        assert_eq!(s.archived_count(), 20, "20 条滚进了归档");
+    }
+    stage_restore(&BACKUP_USER_DATA_FILES, &backup, &ud).expect("暂存");
+    apply_pending_restore(&ud).expect("换入");
+    let mut s = MatchStore::open(&file, opts());
+    assert_eq!(s.len(), 1990);
+    assert_eq!(s.archived_count(), 0, "旧归档随恢复挪进回滚目录");
+    assert_eq!(s.summary(None, true).total, 1990);
+}

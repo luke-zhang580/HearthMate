@@ -43,7 +43,7 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁（共 19 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 每个存储各一把锁（共 20 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
 //! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
 //! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
 //! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
@@ -69,7 +69,8 @@
 //! | 16 | `art` | `Mutex<CardArtCache>` | — |
 //! | 17 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
 //! | 18 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
-//! | 19 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
+//! | 19 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
+//! | 20 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
 //! <!-- lock-order:end -->
 //!
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
@@ -422,6 +423,103 @@ pub struct ArenaRunsView {
     pub season: hm_data::arena::season::ArenaSeasonRecap,
     /// `hs.arenaSeason` 的 JSON（每帧直接克隆这份小对象）
     pub season_json: Value,
+}
+
+/// 存档问题的发布快照（B4-02）。
+#[derive(Debug, Default)]
+struct IssueBoard {
+    /// `MatchStore::issues()` 的最近一份
+    matches: Vec<StoreIssue>,
+    /// 本次启动「从备份恢复」的换入结论（B4-08）
+    restore: Option<RestoreNotice>,
+}
+
+/// 「从备份恢复」换入结论的种类（B4-08）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreNoticeKind {
+    /// 已换入。
+    Applied,
+    /// 失败、已撤销，下次启动再试。
+    Deferred,
+    /// 失败且不再重试（到上限 / 撤销未完成）。
+    Failed,
+    /// 标记无效，已丢弃（数据未动）。
+    Discarded,
+}
+
+impl RestoreNoticeKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Deferred => "deferred",
+            Self::Failed => "failed",
+            Self::Discarded => "discarded",
+        }
+    }
+}
+
+/// 本次启动的换入结论：首帧经 `hs.restoreNotice` 上屏 toast 一次；未成功的另挂一条存档问题。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreNotice {
+    pub kind: RestoreNoticeKind,
+    /// 换入的文件数（只有 `Applied` 有意义）。
+    pub files: usize,
+    /// 已失败次数（`Deferred` / `Failed`）。
+    pub attempts: u32,
+    pub error: Option<String>,
+    /// 结论产生的时刻（渲染层据此只提示一次）。
+    pub ts: i64,
+}
+
+impl RestoreNotice {
+    #[must_use]
+    pub fn new(
+        kind: RestoreNoticeKind,
+        files: usize,
+        attempts: u32,
+        error: Option<String>,
+        ts: i64,
+    ) -> Self {
+        Self {
+            kind,
+            files,
+            attempts,
+            error,
+            ts,
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut out = Map::new();
+        out.insert("kind".to_string(), json!(self.kind.as_str()));
+        out.insert("files".to_string(), json!(self.files));
+        out.insert("attempts".to_string(), json!(self.attempts));
+        if let Some(e) = &self.error {
+            out.insert("error".to_string(), json!(e));
+        }
+        out.insert("ts".to_string(), json!(self.ts));
+        Value::Object(out)
+    }
+
+    /// 没恢复成的那几种挂一条存档问题（状态页常驻，直到下次启动）。
+    fn issue(&self) -> Option<StoreIssue> {
+        (self.kind != RestoreNoticeKind::Applied).then(|| StoreIssue {
+            store: hm_core::types::StoreKind::Restore,
+            kind: hm_core::types::StoreIssueKind::PersistFailed,
+            ts: self.ts,
+            backup: None,
+            dropped: None,
+            total: None,
+            detail: Some(format!(
+                "{}{}",
+                self.kind.as_str(),
+                self.error
+                    .as_deref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
+            )),
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -867,6 +965,11 @@ impl Stores {
             },
         );
         let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
+        let issue_board = IssueBoard {
+            matches: matches.issues(),
+            restore: None,
+        };
+        let matches_issue_rev = matches.issues_revision();
 
         // 3. 卡组库
         let deck_lib = DeckLibrary::open(&paths.decks, clock);
@@ -1184,8 +1287,16 @@ impl Stores {
         }
     }
 
+    /// 借战绩库。issues 变了就顺手发布快照（仍在 `matches` 锁内，发布彼此串行；
+    /// `issue_board` 秩更大，正序）。
     pub fn with_matches<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
-        f(&mut lock_or_recover(&self.matches))
+        let mut guard = lock_or_recover(&self.matches);
+        let out = f(&mut guard);
+        let rev = guard.issues_revision();
+        if self.matches_issue_rev.swap(rev, Ordering::AcqRel) != rev {
+            lock_or_recover(&self.issue_board).matches = guard.issues();
+        }
+        out
     }
 
     pub fn with_arena<R>(&self, f: impl FnOnce(&mut ArenaStore) -> R) -> R {
@@ -1371,8 +1482,17 @@ impl Stores {
 
     /// 四个存储的存档问题（TS `storeIssuesOf`；设置那一份由 `app.rs` 自己加）。
     #[must_use]
+    ///
+    /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面。
     pub fn store_issues(&self) -> Vec<StoreIssue> {
-        let mut out = self.with_matches(|m| m.issues());
+        let (mut out, restore) = {
+            let board = lock_or_recover(&self.issue_board);
+            (
+                board.matches.clone(),
+                board.restore.as_ref().and_then(RestoreNotice::issue),
+            )
+        };
+        out.extend(restore);
         out.extend(self.with_deck_lib(|d| d.issues()));
         out.extend(self.with_quality(|q| q.issues()));
         out.extend(self.with_arena(|a| a.issues()));
@@ -1903,19 +2023,23 @@ impl Stores {
                 }
             }
         }
-        let matches = self.with_matches(|m| {
-            m.list()
-                .into_iter()
-                .map(|r| MatchLite {
-                    deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(
-                        r.deck_code.as_deref(),
-                    ),
-                    deck_code: r.deck_code,
-                    opp_name: r.opp_name,
-                    result: r.result,
-                })
-                .collect::<Vec<_>>()
+        // 锁内只投影三列（B4-02：旧实现先 `list()` 深拷贝整个活动集再投影）；
+        // 指纹要 base64 解码，放到锁外算
+        let rows: Vec<(Option<String>, Option<String>, String)> = self.with_matches(|m| {
+            m.records()
+                .iter()
+                .map(|r| (r.deck_code.clone(), r.opp_name.clone(), r.result.clone()))
+                .collect()
         });
+        let matches = rows
+            .into_iter()
+            .map(|(deck_code, opp_name, result)| MatchLite {
+                deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck_code.as_deref()),
+                deck_code,
+                opp_name,
+                result,
+            })
+            .collect::<Vec<_>>();
         let discover_wr = self.with_meta(|meta| {
             let sample = meta.is_sample();
             meta.entries()
