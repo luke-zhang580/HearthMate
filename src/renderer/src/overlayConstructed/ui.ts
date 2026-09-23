@@ -177,7 +177,10 @@ export function fallbackAlertPlaceholders(
 /* ---------- §6.2 副标题 chip 行 ---------- */
 export interface SubChip {
   text: string;
-  /** 保留优先级：数字越小越先被截掉（职业 1 < 格式 2 < W-L 3 < 先后手 4） */
+  /**
+   * 保留优先级：数字越小越先被截掉。
+   * 卡组面板：职业 1 < 格式 2 < W-L 3 < 先后手 4；对手面板：疑似套路 1 < 历史 2 < 昵称 3 < 职业 4
+   */
   prio: number;
   cls?: string;
   /** 前置 12px 图标（icons.svg 的 symbol id）；不用 ⚔ 之类的字符当图标（§2.4 铁律） */

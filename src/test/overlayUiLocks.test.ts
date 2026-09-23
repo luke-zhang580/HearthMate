@@ -84,5 +84,20 @@ test('浅色底片名单与 .bg-hero-row 互不冲突：名字不再是白字，
   const css = read(OVERLAY);
   const next = ruleBody(css, '.bg-hero-row.next-opp .name {');
   assert.match(next, /font-weight: 600/);
-  void COMP;
+});
+
+test('D2-04：HUD 胶囊组可收缩、单行高度内折行整枚隐藏；标题有下限 / 整词不缩', () => {
+  const css = read(COMP);
+  const hud = ruleBody(css, '.hud-pills,\n#deck-hp,\n#opp-hp {');
+  assert.match(hud, /flex: 0 1 auto;/, '胶囊组不收缩：标题会被挤到宽 0');
+  assert.match(hud, /min-width: 0;/);
+  assert.match(hud, /flex-wrap: wrap;/, '放不下的胶囊要整枚折走，而不是越出面板');
+  assert.match(hud, /height: 18px;/);
+  assert.match(hud, /overflow: hidden;/);
+  assert.doesNotMatch(hud, /flex: none/);
+  assert.match(ruleBody(css, '#deck-title {'), /min-width: 4em;/);
+  // `#opp-title {` 也是通用标题规则选择器列表的结尾：取单独那条（以右括号开头的下一条规则）
+  assert.match(ruleBody(css, '}\n#opp-title {'), /flex: none;/);
+  // overlay.css 的 .panel-hp 同口径（此前被 id 选择器的 flex: none 压住）
+  assert.match(ruleBody(read(OVERLAY), '.panel-hp {'), /flex: 0 1 auto;/);
 });

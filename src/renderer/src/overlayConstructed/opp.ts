@@ -164,10 +164,12 @@ export function renderOppPanel(): boolean {
   ui.$('#opp-title').textContent = t('overlay.opponent');
   const klass = opp.klass ? ui.tEnum('class', opp.klass) : '';
   const name = opp.name ? opp.name.split('#')[0] : ''; // battleTagNick
-  // §6.7 行 2 chip 化：职业 / 昵称 / 疑似套路（sample 形状通道）/ 历史交手
+  // §6.7 行 2 chip 化：职业 / 昵称 / 疑似套路（sample 形状通道）/ 历史交手。
+  // 放不下时先删推断类（疑似套路 → 历史交手），职业 / 昵称是对局事实，留到最后（D2-04：
+  // 旧优先级正好反过来，窄宽下头部只剩一句「疑似：…」，职业昵称全没了）
   const subChips: SubChip[] = [];
-  if (klass) subChips.push({ text: klass, prio: 1 });
-  if (name) subChips.push({ text: name, prio: 2 });
+  if (klass) subChips.push({ text: klass, prio: 4 });
+  if (name) subChips.push({ text: name, prio: 3 });
   const parts = [klass, name].filter(Boolean);
   const ambiguous = !!opp.archetype?.ambiguous;
   if (opp.archetype) {
@@ -181,14 +183,14 @@ export function renderOppPanel(): boolean {
     });
     parts.push(label);
     // 推算结果是「样本 / 不确定」语义：sample chip（CSS 已给 .sub-chip.sample）
-    subChips.push({ text: label, prio: 4, cls: 'sample' });
+    subChips.push({ text: label, prio: 1, cls: 'sample' });
   }
   if (opp.history) {
     const wl = { w: opp.history.wins, l: opp.history.losses };
     // 完整句进 tooltip；chip 里是 i-sword 图标 + 短版战绩（UI-16：原先拿 ⚔ 字符当图标，
     // 英文「vs you 3W-2L」在 280px 面板的副标题里放不下）
     parts.push(fmt('overlay.rematch', wl));
-    subChips.push({ text: fmt('overlay.rematchShort', wl), prio: 3, icon: 'i-sword' });
+    subChips.push({ text: fmt('overlay.rematchShort', wl), prio: 2, icon: 'i-sword' });
   }
   const oppSub = ui.$('#opp-sub');
   const subText = parts.join(' · ');
