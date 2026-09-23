@@ -595,7 +595,12 @@ export function auditHistory({
       r = judgeMerge(cwd, intro, strictSince, sha, parents);
     } else {
       const from = parents[0] ?? emptyTree(cwd);
-      r = judge(cwd, intro, strictSince, { sha, from, to: sha, changes: nameStatus(cwd, from, sha) });
+      r = judge(cwd, intro, strictSince, {
+        sha,
+        from,
+        to: sha,
+        changes: nameStatus(cwd, from, sha),
+      });
     }
     const entry = { sha, subject, ...r };
     commits.push(entry);
@@ -656,7 +661,8 @@ export function resolveAuditExcludes({
     .split('\n')
     .filter((ref) => ref && !skip.has(ref));
   // before 只进日志，不参与取范围（IR-G2-02）：留个痕迹方便排查「这次 CI 是哪次推送触发的」。
-  const beforeNote = pushBefore && !/^0+$/.test(pushBefore) ? `（before ${short(pushBefore)} 仅供参考）` : '';
+  const beforeNote =
+    pushBefore && !/^0+$/.test(pushBefore) ? `（before ${short(pushBefore)} 仅供参考）` : '';
   return {
     excludes: others,
     reason: others.length

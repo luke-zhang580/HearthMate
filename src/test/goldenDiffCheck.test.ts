@@ -534,7 +534,11 @@ test('IR-G2-02：红测——push 按 before 取范围不粘滞，上一次推�
     repo.write(ALLOW, 'changed:counters.x\n');
     repo.commit('合规 bless（第二次推送）');
 
-    const { excludes } = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: bad, branch: 'main' });
+    const { excludes } = lib.resolveAuditExcludes({
+      cwd: repo.dir,
+      pushBefore: bad,
+      branch: 'main',
+    });
     const r = lib.auditHistory({ cwd: repo.dir, excludes, worktree: false, ...quiet });
     // 现状（修复前）：excludes=[bad] 把 bad 排除在审计范围之外——它的越界永远不会被发现，
     // 这条断言现在应为红。
