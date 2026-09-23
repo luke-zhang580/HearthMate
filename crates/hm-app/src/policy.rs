@@ -695,13 +695,21 @@ pub fn update_check_should_schedule(check_updates: bool, already_scheduled: bool
 }
 
 /// 卡组库里的下一套：当前不在库里（或库为空）时回到第一套（TS `nextDeckCode`）。
+///
+/// 当前卡组按**牌表指纹**在库里定位（IR-G-04，与渲染层 `shared/overlay.nextDeckIndex` 同口径）：
+/// 同一副牌的另一种写法（游戏收藏复制的官方码、旧码缺尾 0x00、多 owner 备牌排序）文本不同，
+/// 按文本比较会认不出、回到第一套。
 #[must_use]
 pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<String> {
     if decks.is_empty() {
         return None;
     }
     let idx = current_code
-        .and_then(|c| decks.iter().position(|d| d == c))
+        .and_then(|c| {
+            decks.iter().position(|d| {
+                hm_core::deckstring::matches_share_deck_list(Some(d.as_str()), Some(c))
+            })
+        })
         .map_or(0, |i| (i + 1) % decks.len());
     // findIndex 找不到时 TS 得到 -1，(-1+1)%n = 0 → 第一套
     decks.get(idx).cloned()

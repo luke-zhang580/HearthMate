@@ -652,6 +652,8 @@ pub struct ClipboardDeck {
 
 /// 剪贴板轮询：文本未变则跳过；抽出卡组码且与当前卡组不同才通知。
 ///
+/// 「不同」按牌表指纹比（IR-G-04，[`matches_share_deck_list`]）：同一副牌的另一种写法
+/// （游戏收藏复制的官方码、旧码缺尾 0x00、备牌排序不同）不算新卡组，不弹横幅。
 /// `last_text` 始终更新，避免同一段无效文本反复解码。
 #[must_use]
 pub fn clipboard_deck_if_changed(
@@ -675,7 +677,9 @@ pub fn clipboard_deck_if_changed(
         .filter(|c| !c.is_empty())
         .map(|c| extract_deckstring(c).unwrap_or_else(|| c.to_owned()))
         .unwrap_or_default();
-    if code == current_norm {
+    if code == current_norm
+        || matches_share_deck_list(Some(code.as_str()), Some(current_norm.as_str()))
+    {
         return ClipboardDeck {
             last_text: text.to_owned(),
             notify: None,
