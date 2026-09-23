@@ -127,6 +127,65 @@ pub fn log_ingest_error_text(
     }
 }
 
+/// 进入 GAMEPLAY 后多久还一个 Power 事件都没有就告警（B1-13）。
+pub const POWER_SILENCE_ALERT_MS: i64 = 60_000;
+/// 同期至少读到多少行 Power 日志才算「有行无事件」：文件根本没在写是另一类问题
+/// （log.config / 读失败，各有自己的告警），不在这里报。
+pub const POWER_SILENCE_MIN_LINES: u64 = 50;
+
+/// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13 的第二个信号）。
+///
+/// 客户端改版把行前缀整个改掉时，结构前缀计数（`PowerLogParser` 的无法识别行）也数不到——
+/// 行进了解析器却一条都认不出。LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
+/// 持续 [`POWER_SILENCE_ALERT_MS`]，就是「记牌器不动了」。时间一律由调用方传入。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PowerSilenceMonitor {
+    gameplay_since: Option<i64>,
+    lines: u64,
+    events: u64,
+}
+
+impl PowerSilenceMonitor {
+    /// 场景变化（LoadingScreen）。进入 GAMEPLAY 开始计时，离开即清零。
+    pub fn on_scene(&mut self, scene: Option<&str>, now: i64) {
+        if scene == Some("GAMEPLAY") {
+            if self.gameplay_since.is_none() {
+                *self = Self {
+                    gameplay_since: Some(now),
+                    ..Self::default()
+                };
+            }
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    /// 一批 Power 行过完解析器：行数与产出的事件数。
+    pub fn on_power(&mut self, lines: usize, events: usize) {
+        if self.gameplay_since.is_some() {
+            self.lines = self.lines.saturating_add(lines as u64);
+            self.events = self.events.saturating_add(events as u64);
+        }
+    }
+
+    /// 需要告警时返回同期读到的行数。
+    #[must_use]
+    pub fn alert(&self, now: i64) -> Option<u64> {
+        let since = self.gameplay_since?;
+        (now - since >= POWER_SILENCE_ALERT_MS
+            && self.events == 0
+            && self.lines >= POWER_SILENCE_MIN_LINES)
+            .then_some(self.lines)
+    }
+}
+
+/// [`PowerSilenceMonitor::alert`] 的文案（与 [`log_ingest_error_text`] 同为英文诊断串，
+/// 状态页 / 悬浮层各自套本地化外壳）。
+#[must_use]
+pub fn power_silence_text(lines: u64) -> String {
+    format!("Power.log: {lines} lines in GAMEPLAY produced no events (log format changed?)")
+}
+
 /* ------------------------------------------------------------ 时间归并 */
 
 /// 日内 ticks + 锚点 → 绝对毫秒（可含小数：ticks 是 100ns）。
@@ -1233,6 +1292,34 @@ mod tests {
 
     fn lines(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// B1-13：GAMEPLAY 里 Power 有行无事件满 60 s 才告警；有事件、离场、行太少都不报。
+    #[test]
+    fn power_silence_alerts_only_on_lines_without_events() {
+        let mut m = PowerSilenceMonitor::default();
+        m.on_power(500, 0);
+        assert_eq!(m.alert(10_000_000), None, "不在对局里不计");
+        m.on_scene(Some("GAMEPLAY"), 1_000);
+        m.on_power(300, 0);
+        assert_eq!(
+            m.alert(1_000 + POWER_SILENCE_ALERT_MS - 1),
+            None,
+            "未满 60 s"
+        );
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS), Some(300));
+        assert!(power_silence_text(300).contains("300 lines"));
+        // 同场景重复进场不重置计时
+        m.on_scene(Some("GAMEPLAY"), 30_000);
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS), Some(300));
+        // 有事件：正常
+        m.on_power(10, 3);
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS * 2), None);
+        // 离场清零；行太少（文件没在写）不归这里报
+        m.on_scene(Some("HUB"), 100_000);
+        m.on_scene(Some("GAMEPLAY"), 100_000);
+        m.on_power(10, 0);
+        assert_eq!(m.alert(100_000 + POWER_SILENCE_ALERT_MS), None);
     }
 
     #[test]

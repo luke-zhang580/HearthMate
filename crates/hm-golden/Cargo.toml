@@ -84,3 +84,8 @@ path = "tests/archetypes.rs"
 [[test]]
 name = "cards_db_parity"
 path = "tests/cards_db_parity.rs"
+
+# B1-13：「无法识别行」计数在全部金标输入上为 0（防误报）
+[[test]]
+name = "parse_errors"
+path = "tests/parse_errors.rs"

@@ -360,6 +360,8 @@ pub struct Engine {
     arena_events: VecDeque<(ArenaEvent, bool)>,
     /// 队列触顶后整份丢弃的事件数（降级标记，进 `hs.logIngestError`）。
     arena_dropped: usize,
+    /// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13，进 `hs.logIngestError`）。
+    power_silence: tail::PowerSilenceMonitor,
     /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
@@ -541,6 +543,7 @@ impl Engine {
             mem_arena_deck: None,
             arena_events: VecDeque::new(),
             arena_dropped: 0,
+            power_silence: tail::PowerSilenceMonitor::default(),
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
@@ -665,6 +668,7 @@ impl Engine {
                 p.handle_line_into(line, &mut events);
             }
         }
+        self.power_silence.on_power(lines.len(), events.len());
         self.tracker.feed_power_events(&events, catchup, false);
         self.arm_timers();
     }
@@ -715,6 +719,8 @@ impl Engine {
         let mut changed = false;
         for line in lines {
             if let Some(scene) = self.loading.handle_line(line) {
+                self.power_silence
+                    .on_scene(Some(scene.as_str()), hm_data::clock::system_now_ms());
                 self.tracker.on_scene(Some(scene));
                 changed = true;
             }
@@ -759,6 +765,7 @@ impl Engine {
             p.reset_spectating();
         }
         self.loading.reset();
+        self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
         self.tracker.reset_session(key);
@@ -952,11 +959,22 @@ impl Engine {
 
     /* ────────────────────── hs 段的数据源 ────────────────────── */
 
-    /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要）。
+    /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要 + GAMEPLAY 无事件 + 竞技场积压）。
     #[must_use]
     pub fn log_ingest_error(&self) -> Option<String> {
+        self.log_ingest_error_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::log_ingest_error`] 的可测版本（`now` 由调用方给）。
+    #[must_use]
+    pub fn log_ingest_error_at(&self, now: i64) -> Option<String> {
         let report = self.power.lock().ok().and_then(|p| p.parse_error_report());
-        let text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
+        let mut text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
+        // B1-13：LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
+        if let Some(lines) = self.power_silence.alert(now) {
+            let note = tail::power_silence_text(lines);
+            text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
+        }
         if self.arena_dropped == 0 {
             return text;
         }
@@ -1522,6 +1540,53 @@ mod tests {
         assert!(!f.tracker().cs.game.in_game);
         f.feed_power(&lines[half..], false);
         assert!(f.take_matches().is_empty(), "截断后的半局不记");
+    }
+
+    /// B1-13：两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
+    #[test]
+    fn log_format_drift_surfaces_in_ingest_error() {
+        let now = hm_data::clock::system_now_ms();
+        // ① 结构前缀命中、正则失配的行超阈值
+        let mut e = engine();
+        let mut lines = vec![
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME".to_string(),
+            "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1"
+                .to_string(),
+        ];
+        for i in 0..hm_core::log::power::PARSE_ERROR_ALERT_THRESHOLD {
+            lines.push(format!(
+                "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}"
+            ));
+        }
+        assert!(e.log_ingest_error_at(now).is_none());
+        e.feed_power(&lines, false);
+        let text = e
+            .log_ingest_error_at(now)
+            .expect("解析异常进 logIngestError");
+        assert!(text.contains("parse errors this game"), "{text}");
+
+        // ② GAMEPLAY 里 Power 有行无事件满 60 s（前缀整个改掉，结构计数也数不到）
+        let mut f = engine();
+        f.feed_loading(&[
+            "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY"
+                .to_string(),
+        ]);
+        let renamed: Vec<String> = (0..hm_core::log::tail::POWER_SILENCE_MIN_LINES)
+            .map(|i| format!("D 10:00:01.0000000 GameState.PrintPowerV2() - TAG_CHANGE value={i}"))
+            .collect();
+        f.feed_power(&renamed, false);
+        assert!(f.log_ingest_error_at(now).is_none(), "未满 60 s 不报");
+        let later = hm_data::clock::system_now_ms() + hm_core::log::tail::POWER_SILENCE_ALERT_MS;
+        let text = f
+            .log_ingest_error_at(later)
+            .expect("GAMEPLAY 无事件进 logIngestError");
+        assert!(text.contains("produced no events"), "{text}");
+        // 离场后清零
+        f.feed_loading(&[
+            "D 10:05:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB"
+                .to_string(),
+        ]);
+        assert!(f.log_ingest_error_at(later).is_none());
     }
 
     #[test]
