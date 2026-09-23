@@ -1264,6 +1264,13 @@ export interface HsVM {
    * 期间状态页据此显示进度。空闲时缺省。phase: scan=定位对局锚点 / replay=分块回放。
    */
   catchup?: { phase: 'scan' | 'replay'; bytesDone: number; bytesTotal: number };
+  /**
+   * 数据源网络状况（WP-4F / F1-08）；一切正常时缺省。
+   * slow：离线快照模式——近期请求接连超时 / 连不上，宿主已缩短超时、取消重试，卡名卡图以随包快照与
+   * 本地缓存为主（slowSince 为进入时刻，epoch ms）。cnFallbackError：国服官网卡库兜底已开启、
+   * 但最近一次请求失败的原因。i18n: status.net.slow / status.net.cnFallbackUnavailable
+   */
+  netHealth?: { slow: boolean; slowSince?: number; cnFallbackError?: string };
 }
 
 /** 赛季摘要里某一种赛制的分列（`HsVM.arenaSeason.normal` / `.underground`，D-15）。 */
@@ -1481,6 +1488,11 @@ export interface AppSettings {
   proxyMode: 'system' | 'direct' | 'manual';
   /** 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效 */
   proxyUrl: string;
+  /**
+   * 国服官网卡库兜底（WP-4F / F1-08，缺省关闭）：HearthstoneJSON 卡图连不上时，按卡名去国服官网
+   * 卡牌浏览器取中文整卡图；只发卡名，不发账号 / 设备 / 对局信息。
+   */
+  cnCardsFallback: boolean;
   /** 构筑云统计段位切片（白名单） */
   constructedRank: 'legend-diamond' | 'legend';
   /** 构筑云统计时间窗（白名单） */

@@ -206,6 +206,8 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("overlayHintsSeen", SettingKind::Num),
     ("lastSeenVersion", SettingKind::Str),
     ("settingsVersion", SettingKind::Version),
+    // WP-4F / F1-08：国服官网卡库兜底（缺省关）
+    ("cnCardsFallback", SettingKind::Bool),
 ];
 
 /// 键 → kind；未登记返回 `None`。
@@ -784,7 +786,8 @@ pub const SETTINGS_HOTKEY_KEYS: [&str; 7] = [
     "hotkeyPanelArena",
     "hotkeyNextDeck",
 ];
-pub const SETTINGS_PROXY_SYNC_KEYS: [&str; 2] = ["proxyMode", "proxyUrl"];
+/// 网络组：代理两项 + 国服官网卡库兜底（WP-4F；同走 `ApplyProxy`，`Stores::apply_proxy` 一并同步开关）。
+pub const SETTINGS_PROXY_SYNC_KEYS: [&str; 3] = ["proxyMode", "proxyUrl", "cnCardsFallback"];
 pub const SETTINGS_CLOUD_SYNC_KEYS: [&str; 6] = [
     "cloudStatsEnabled",
     "constructedRank",

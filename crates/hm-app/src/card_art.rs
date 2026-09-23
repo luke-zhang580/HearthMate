@@ -305,18 +305,61 @@ fn run_art_job(job: &ArtJob) -> bool {
         return true;
     }
     let http = stores.http();
-    let timeout = stores.with_art(|cache| cache.fetch_timeout());
-    match hm_data::art::cache::fetch_card_art_upstream(http.as_ref(), &job.art, timeout) {
+    // 基址取自覆盖文件（WP-4F / F1-08：卡图镜像）
+    let (timeout, bases) = stores.with_art(|cache| (cache.fetch_timeout(), cache.bases().clone()));
+    match hm_data::art::cache::fetch_card_art_upstream_from(
+        http.as_ref(),
+        &job.art,
+        &bases,
+        timeout,
+    ) {
         Ok(bytes) => {
             stores.with_art(|cache| cache.store_fetched(&file, &bytes));
             true
         }
         Err(err) => {
+            // WP-4F / F1-08：国服官网卡库兜底（设置开启、中文整卡图）
+            if let Some(bytes) = cn_fallback_art(stores, http.as_ref(), &job.art) {
+                stores.with_art(|cache| cache.store_fetched(&file, &bytes));
+                return true;
+            }
             tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
             if let Some(err) = err {
                 stores.with_art(|cache| cache.note_fetch_error(err));
             }
             false
+        }
+    }
+}
+
+/// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到 dbfId 与中文卡名时才试。
+///
+/// 检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
+/// `Stores::cn_fallback`（状态页「网络」行），这里只返回有没有拿到图。
+fn cn_fallback_art(
+    stores: &crate::stores::Stores,
+    http: &dyn hm_data::net::HttpClient,
+    art: &hm_data::art::url::NormalizedCardArt,
+) -> Option<Vec<u8>> {
+    if !stores.cn_fallback_enabled() || !hm_data::cards::cn_official::cn_fallback_applies(art) {
+        return None;
+    }
+    let db = stores.cards_snapshot();
+    // 卡库不是中文时按卡名检索必然落空，不白打一次
+    if db.locale != "zhCN" {
+        return None;
+    }
+    let (dbf_id, name) = db.get(&art.card_id).map(|c| (c.dbf_id, c.name.clone()))?;
+    let search_url = stores.data_sources().cn_cards_search_url();
+    let now = hm_data::clock::system_now_ms();
+    match stores
+        .cn_fallback()
+        .card_art(http, &search_url, art, dbf_id, &name, now)
+    {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            tracing::debug!("[card-art] 国服官网卡库兜底失败（{}）：{err}", art.card_id);
+            None
         }
     }
 }
@@ -349,7 +392,9 @@ pub fn respond(
     stores: Option<&std::sync::Arc<crate::stores::Stores>>,
     path: &str,
 ) -> Response<Vec<u8>> {
-    respond_with_wait(stores, path, ART_WAIT_TIMEOUT)
+    // WP-4F / F1-08：离线快照模式下只等快超时（后台回源照旧跑完，落盘后下次命中）
+    let wait = stores.map_or(ART_WAIT_TIMEOUT, |s| s.art_wait_budget(ART_WAIT_TIMEOUT));
+    respond_with_wait(stores, path, wait)
 }
 
 fn respond_with_wait(
@@ -543,6 +588,86 @@ mod tests {
         }
         assert_eq!(stub.call_count(url), first, "负缓存期内不再回源");
         assert!(stores.art_fetch().recently_failed("tile/GONE_001"));
+    }
+
+    /// WP-4F / F1-08：HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、
+    /// 当次回图；关着时国服端点一次都不碰（不开就不联系新的第三方端点）。
+    #[test]
+    fn cn_fallback_serves_chinese_render_only_when_enabled() {
+        use hm_data::net::http_client::{HttpMethod, StubHttpClient};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true },
+                { "id": "CS2_032", "dbfId": 1004, "name": "烈焰风暴", "cost": 7, "collectible": true }
+            ]),
+        );
+        let search = stores.data_sources().cn_cards_search_url();
+        let image = "https://hs.res.netease.com/pc/zt/x/static/img/fireball.png";
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // HearthstoneJSON 全部 404
+        stub.route_json(
+            &search,
+            &serde_json::json!({ "code": 0, "message": "成功", "data": {
+                "list": [{ "id": 315, "name": "火球术", "image": image }], "total": 1
+            } }),
+        );
+        stub.route_bytes(image, PNG.to_vec());
+        stores.set_http_for_test(stub.clone());
+
+        // 关着：照旧 404，国服端点零请求
+        assert_eq!(
+            super::respond(Some(&stores), "/render/zhCN/256/CS2_032.png").status(),
+            tauri::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(stub.call_count(&search), 0);
+
+        // 开着：国服卡面落盘、当次回图
+        stores.set_cn_fallback_enabled_for_test(true);
+        let res = super::respond(Some(&stores), "/render/zhCN/256/CS2_029.png");
+        assert_eq!(res.status(), tauri::http::StatusCode::OK);
+        assert_eq!(res.body(), &PNG.to_vec());
+        assert_eq!(stub.call_count(&search), 1);
+        assert_eq!(
+            stub.last_request(&search).expect("发过检索").method,
+            HttpMethod::Post
+        );
+        assert!(stores.net_health_vm().is_none(), "兜底可用：状态页不报");
+    }
+
+    /// WP-4F / F1-08：国服官网卡库不可用时如实进帧（状态页「网络」行），不能静默失败。
+    #[test]
+    fn cn_fallback_outage_is_reported_in_net_health() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "collectible": true }
+            ]),
+        );
+        let stub = std::sync::Arc::new(StubHttpClient::new());
+        stub.route_status(stores.data_sources().cn_cards_search_url(), 503);
+        stores.set_http_for_test(stub.clone());
+        stores.set_cn_fallback_enabled_for_test(true);
+        assert_eq!(
+            super::respond(Some(&stores), "/render/zhCN/256/CS2_029.png").status(),
+            tauri::http::StatusCode::NOT_FOUND
+        );
+        let vm = stores.net_health_vm().expect("不可用要进帧");
+        assert!(!vm.slow);
+        assert!(
+            vm.cn_fallback_error
+                .as_deref()
+                .is_some_and(|e| e.contains("HTTP 503")),
+            "{vm:?}"
+        );
+        assert!(stores.take_net_health_dirty(), "可用性翻转要广播");
+        // 关掉开关后不再报（未启用时不算故障）
+        stores.set_cn_fallback_enabled_for_test(false);
+        assert!(stores.net_health_vm().is_none());
     }
 
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。

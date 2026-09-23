@@ -1263,6 +1263,8 @@ pub struct DataPlane {
     pub restore_notice: Option<hm_core::types::RestoreNoticeVM>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
+    /// `hs.netHealth`（WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用）
+    pub net_health: Option<hm_core::types::NetHealthVM>,
 }
 
 impl DataPlane {
@@ -1316,6 +1318,7 @@ impl DataPlane {
             shell: ctx.shell_plane(),
             restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups(),
+            net_health: stores.net_health_vm(),
         }
     }
 }
@@ -1428,6 +1431,8 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().to_string()),
         // B4-08：本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
         restore_notice: data.restore_notice.clone(),
+        // WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
+        net_health: data.net_health.clone(),
     }
 }
 
@@ -2259,6 +2264,12 @@ mod tests {
             store_issues: vec![hm_core::types::StoreIssue::default()],
             loop_health: Some(hm_core::types::LoopHealthVM::default()),
             restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
+            // WP-4F：离线快照模式
+            net_health: Some(hm_core::types::NetHealthVM {
+                slow: true,
+                slow_since: Some(4),
+                cn_fallback_error: Some("HTTP 503".to_string()),
+            }),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
                 integrations: crate::integrations::IntegrationsFrame {
