@@ -1073,6 +1073,7 @@ impl MatchStore {
             } else {
                 MatchSummaryScope::Active
             }),
+            mulligan: None,
         };
         let mut game_types: Vec<String> = Vec::new();
         let mut my_classes: Vec<String> = Vec::new();

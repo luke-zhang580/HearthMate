@@ -137,6 +137,8 @@ pub mod decks_impl;
 pub mod deckstring_impl;
 pub mod match_;
 pub mod model;
+/// 调度记录的取数状态机与调度建议（WP-4B，F1-02）。
+pub mod mulligan;
 pub mod opp;
 pub mod pools;
 pub mod reconnect;
@@ -842,6 +844,8 @@ impl Tracker {
         // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
         if *reconnect == Some(true) && self.cs.game.in_game {
             self.cs.game.during_mulligan = Some(false);
+            // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
+            self.cs.mulligan_capture.freeze();
             self.synthesized_bind = false;
             self.match_recorded = false;
             // 随后的全量快照会把整手牌重放成 CREATED→HAND：与崩溃重连同一套 replay 表逐张
@@ -1156,6 +1160,11 @@ impl Tracker {
 
     /// 事件 → 构筑会话（TS `handleGameEvent` → `CsOps.handleGameEvent`）。
     fn handle_game_event(&mut self, ev: &PowerEvent) {
+        // 调度记录的取数（WP-4B，F1-02）：与构筑会话吃同一条（已按原序重放的）事件流
+        if !self.bg.bg_mode {
+            let me = self.cs.my_player_id;
+            self.cs.mulligan_capture.on_event(ev, me);
+        }
         self.cs_handle_game_event(ev);
     }
 

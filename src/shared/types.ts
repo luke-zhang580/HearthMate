@@ -1613,6 +1613,82 @@ export interface MatchRecord {
   rank?: RankMedal;
   /** 开局先后手；旧记录或缺证据时缺省 */
   coinPlay?: 'coin' | 'play';
+  /** WP-4B（F1-02）：我方调度记录；构筑对局才有，旧记录与战棋缺省 */
+  mulligan?: MatchMulligan;
+}
+
+/* ───────────── WP-4B：调度记录与留牌统计（F1-02） ───────────── */
+
+/**
+ * 调度那一刻云端留牌数据给出的建议（与悬浮层留牌徽章同源：mullKeepTone / mullKeepAdviceTrusted）。
+ * 没有可信建议时不写。
+ */
+export type MulliganAdvice = 'keep' | 'swap' | 'mid';
+
+/** 调度记录里的一张牌 */
+export interface MatchMulliganCard {
+  cardId: string;
+  /** 写入战绩时解析好的卡名 */
+  name: string;
+  /** 只在 initial 里填：调度时的云端建议 */
+  advice?: MulliganAdvice;
+}
+
+/** 我方调度记录（MatchRecord.mulligan）；列表都不含幸运币，同名多张各占一项 */
+export interface MatchMulligan {
+  /** 调度前的起手，按发牌顺序 */
+  initial: MatchMulliganCard[];
+  /** 换掉的牌（initial 的子序列） */
+  replaced: MatchMulliganCard[];
+  /** 调度后的手牌：留下的起手 + 换入的牌 */
+  final: MatchMulliganCard[];
+  /** 后手（拿到幸运币） */
+  coin: boolean;
+}
+
+/**
+ * 留牌统计里的一张牌。次数按起手里的每一张算；胜率按局算（至少留下一张即「留下的局」，
+ * 出现在起手却一张没留算「换掉的局」），平局不进分母。
+ */
+export interface MulliganCardStat {
+  cardId: string;
+  name: string;
+  offered: number;
+  kept: number;
+  keptWins: number;
+  keptDecided: number;
+  replacedWins: number;
+  replacedDecided: number;
+  /** 有「建议留 / 建议换」的决策张次（中性不计） */
+  adviceN: number;
+  adviceAgree: number;
+  /** keptDecided 达到样本下限；否则灰显「样本不足」 */
+  reliable: boolean;
+}
+
+/** 留牌统计的一组：一套卡组 × 一个对阵职业 */
+export interface MulliganGroupStat {
+  /** 牌表指纹（与 byDeckList 同键）；没有卡组码的对局归 '_' */
+  deckKey: string;
+  deckName?: string;
+  myClass?: string;
+  /** 对阵职业；缺省 = 全部对手；职业未知记 '_' */
+  oppClass?: string;
+  games: number;
+  wins: number;
+  decided: number;
+  adviceN: number;
+  adviceAgree: number;
+  reliable: boolean;
+  cards: MulliganCardStat[];
+}
+
+/** 留牌统计（MatchSummary.mulligan） */
+export interface MulliganSummary {
+  games: number;
+  /** 样本下限（分出胜负的局数） */
+  minSample: number;
+  groups: MulliganGroupStat[];
 }
 
 export interface AppState {
@@ -1773,6 +1849,8 @@ export interface MatchSummary extends MatchSummaryBucket {
   bgDuo?: MatchSummary['bg'];
   /** 统计范围（D4）：'active' = 仅活动集，'all' = 含已归档历史；缺省按 'active' 解读 */
   scope?: 'active' | 'all';
+  /** WP-4B（F1-02）：留牌统计；筛选范围内没有带调度记录的对局时缺省 */
+  mulligan?: MulliganSummary;
 }
 
 export interface SavedDeck {
