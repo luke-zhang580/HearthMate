@@ -12,20 +12,12 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：WP-1C 计数器与对手手牌（B2-14、B2-20、B2-21）
-# B2-21：新机制计数器缺省不写出，只有非空 / 为真才出现（延系：上一回合打出的种族 / 学派与协同位）
-added:counters.myKindredRaces
-added:counters.myKindredSchools
-added:counters.oppKindredRaces
-added:counters.oppKindredSchools
-added:counters.myKindredSynergy
-# B2-14：场上星舰零件改判 STARSHIP_PIECE（夹具 SC_403a 按 TS 合成形状写成 STARSHIP，HSJSON 实为 STARSHIP_PIECE）
-changed:counters.myStarshipPieces
-# B2-20：对手手牌「已预备」（真实日志 id=80 在 DECK_ACTION 块里 PREPARE_REVEALED 1→0）
-added:opp.hand[*].prepared
-raw power/real-arena-underground-2026-09-10/events.jsonl
-# B2-21：计数器 id 表 57 项（herald / kindred / rafaam 追加在末尾）
-counters added:defaultCounterModes
-counters added:sanitizeCounterModes[*].out
-counters changed:specialCounterIds
-counters changed:counterSideAvailable
+# 本轮：WP-4D IR-B-04（B3-18 竞技场部分）——redraft 金标改用真实重抽行文，重抽不再拆成两轮
+# Arena.log：`DraftManager.OnBeginRedraft()`（被 Begin 分支当成新一轮）换成 `SetDraftMode - REDRAFTING`
+# + `DraftManager.OnRedraftBegin()`；解析器同提交把含 Redraft 的 OnBegin 行截成重抽开始
+raw arena/redraft/Arena.log
+# runs.json：只剩 run-0（redrafting / redrafted / mode=underground，重抽选的火球术并入同一轮，不再 done）；
+# 原来的 run-1 删掉；current 换成 run-0；draftMode 从 null 变 REDRAFTING。arena 下其余四个 case 不变
+arena changed+added+removed:runs
+arena changed+added+removed:current
+arena changed+added:draftMode
