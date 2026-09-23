@@ -1918,7 +1918,9 @@ impl Tracker {
             let original_deck_entity = self.cs.my_deck_origin.contains_key(&ev.entity_id);
             // 并入牌库的备牌区复制（Beatrix，B2-02）在卡组模型里，但按游戏口径不算初始卡组
             let joined_copy = own_draw && self.is_sideboard_joined_copy(ev.entity_id, &ev.card_id);
-            if (!own_draw && !original_deck_entity) || foreign || joined_copy {
+            // 本局洗入 / 偷来进我方牌库的实体被抽到：不在初始卡组（Techysaurus 口径，B2-13）
+            let generated_draw = own_draw && self.cs.my_deck_generated.contains(&ev.entity_id);
+            if (!own_draw && !original_deck_entity) || foreign || joined_copy || generated_draw {
                 self.cs.my_hand_gained.insert(
                     ev.entity_id,
                     HandGained {

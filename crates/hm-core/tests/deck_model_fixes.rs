@@ -1083,3 +1083,42 @@ fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     assert!(ids.contains(&"A"), "卡组条目在池里：{ids:?}");
     assert!(ids.contains(&"X"), "已知身份的洗入牌也在牌库里：{ids:?}");
 }
+
+/* ─────────────── B2-13：洗入的复制 / 偷来的牌从牌库抽到后打出 ─────────────── */
+
+/// B2-13：本局洗入一张卡组内同名牌的复制，抽到后打出——游戏口径（Techysaurus）算「不在初始卡组」，
+/// 旧实现只看卡组码里有没有这张，记 0。
+#[test]
+fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    t.deck.add(11, 2);
+    feed(
+        &mut t,
+        &[
+            with_creator(zone(40, "A", 1, "CREATED", "DECK"), "SRC"),
+            zone(40, "A", 1, "DECK", "HAND"),
+        ],
+    );
+    let gained =
+        t.cs.my_hand_gained
+            .get(&40)
+            .expect("抽到的是生成牌：记「获得」");
+    assert!(!gained.foreign, "卡组码里有这张，不是异职业");
+    feed(&mut t, &[played(40, "A", 1, "PLAY")]);
+    assert_eq!(t.cs.my_not_in_deck_played, 1);
+    assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(2), "卡组剩余不动");
+}
+
+/// B2-13 的反面：原卡组里的牌抽到打出仍不计。
+#[test]
+fn b2_13_original_deck_card_is_not_counted() {
+    let mut t = started(vec![card("A", 11, "MINION")]);
+    t.deck.add(11, 2);
+    feed(
+        &mut t,
+        &[zone(40, "A", 1, "DECK", "HAND"), played(40, "A", 1, "PLAY")],
+    );
+    assert!(!t.cs.my_hand_gained.contains_key(&40));
+    assert_eq!(t.cs.my_not_in_deck_played, 0);
+    assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(1));
+}
