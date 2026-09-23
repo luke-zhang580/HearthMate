@@ -17,6 +17,8 @@
 #   · push tags v* —— 发版前必须绿
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
 
 on:
@@ -40,8 +42,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # 与 .nvmrc / package.json engines 同源（26.8.1）。历史版本跑 22.12.0 与 24.x 双矩阵；
           # 本工作流的目的是「真机证据」而非矩阵覆盖，收成单版本以省一半计费。
@@ -62,7 +64,7 @@ jobs:
       - run: npm run build:sidecar
       # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hearthmate-sidecar-windows
           path: build/sidecar-dist/

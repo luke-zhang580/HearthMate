@@ -4,6 +4,8 @@
 # 成本控制与 ci.yml 同口径：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
 # windows 作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
 # 且这是本项目唯一的分发目标，值这个钱。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Rust
 
 on:
@@ -49,11 +51,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # 要 PR base / push before 的对象与远端其它分支（首推时用来排除已推送的提交），浅克隆拿不到
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
       # 范围由脚本按事件推（golden-diff-check.mjs 的 resolveAuditExcludes）：PR 排除 base 分支的提交；
@@ -74,8 +76,8 @@ jobs:
     # 30 → 45 分钟
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -94,16 +96,16 @@ jobs:
         id: toolchain
         shell: bash
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
           components: rustfmt, clippy, llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: '. -> target'
       # 预编译二进制，不走 cargo install 源码编译
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
         with:
           tool: cargo-llvm-cov
       # Tauri v2 的 Linux 依赖（WebKitGTK 4.1 / libsoup3 / appindicator / rsvg）
@@ -125,7 +127,7 @@ jobs:
         run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
       - name: Upload Rust coverage (lcov)
         if: ${{ !cancelled() && hashFiles('target/lcov.info') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-coverage-lcov
           path: target/lcov.info
@@ -153,8 +155,8 @@ jobs:
     # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -164,10 +166,10 @@ jobs:
         id: toolchain
         shell: bash
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: '. -> target'
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
@@ -194,7 +196,7 @@ jobs:
       # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
       # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hearthmate-windows-installers
           path: |

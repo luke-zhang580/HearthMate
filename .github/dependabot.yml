@@ -1,0 +1,18 @@
+# E1-02：工作流里的第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号，如 `# v4.4.0`），
+# 上游改指 tag / 分支被接管时不会悄悄换代码。钉死之后靠这里每周提一次升级 PR：Dependabot 按
+# 行尾注释识别版本，同时改 SHA 与注释。升级 PR 照常跑 CI，绿了再合；主版本跨越（如 v4 → v7）
+# 按 ROADMAP §6「工具链升级单独立项」处理，不在修业务时顺手合。
+#
+# 只管 github-actions：npm / cargo 的依赖升级维持人工立项（锁文件 + --locked 已锁版本）。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # 所有 action 的升级合成一个 PR，免得每周一串
+    groups:
+      github-actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci
