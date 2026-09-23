@@ -1321,6 +1321,31 @@ export interface OverlaySize {
  */
 export interface OverlayPixelPos extends OverlayPos {
   readonly __unit?: 'px';
+  /**
+   * WP-3A（D-7）：锚边 + 比例。有它时渲染层按它落位，`x` / `y` 只留给旧构建（R2 双向）；
+   * 缺省 = 旧版像素位置，首次在可信客户区里渲染时迁移并回写（shared/overlay/geometry）。
+   */
+  anchor?: OverlayAnchor;
+}
+
+/* ───── WP-3A（D-7）：悬浮层位置的「锚边 + 比例」。与 hm-core types.rs 同名同形，2D 合入后随生成链迁移 ───── */
+
+/**
+ * 水平锚边：`left` / `right` = 贴客户区左 / 右缘；`center` = 舞台类（留牌 / 三选一 / 对手手牌标记，
+ * 内容按客户区高缩放并水平居中）相对缺省落位的偏移。
+ */
+export type OverlayAnchorEdge = 'left' | 'right' | 'center';
+
+/**
+ * 悬浮层位置的「锚边 + 比例」。
+ * - `left` / `right`：`x` = 面板近边到该边的距离 ÷ 客户区宽（0–1）；
+ * - `center`：`x` = 相对缺省（居中）落位的水平偏移 ÷ 客户区**高**（−2…2）；
+ * - `y` 一律 = 上缘 ÷ 客户区高（0–1）：炉石 UI 纵向随客户区高等比缩放，面板高随内容变，只有上缘稳定。
+ */
+export interface OverlayAnchor {
+  h: OverlayAnchorEdge;
+  x: number;
+  y: number;
 }
 export interface OverlayRatioPos extends OverlayPos {
   readonly __unit?: 'ratio';

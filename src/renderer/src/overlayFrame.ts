@@ -10,15 +10,19 @@ import {
   bodyZoomNeedsFix,
   clampOverlayPanelPos,
   measureContentSpan,
+  migrateOverlayPixelPos,
   nextIgnoreSend,
+  overlayAnchorFromPixel,
   overlayDragPos,
   overlayEffectiveScale,
   overlayPanelFixedHeight,
   overlayPanelWidth,
   overlayPanelZoomKey,
   overlayResizeWidth,
+  resolveOverlayPanelPos,
   OVERLAY_IGNORE_CLOSEST_SEL,
   type IgnoreSendMemo,
+  type OverlayAnchorMode,
 } from '../../shared/overlay.js';
 import type {
   OverlayPixelPos,
@@ -53,11 +57,23 @@ function isRatioPosKey(key: DragPosKey): key is OverlayRatioPosKey {
 let drag: {
   el: HTMLElement;
   key: DragPosKey;
+  /** 提交时记哪种锚点（D-7）：列表面板贴边、舞台类相对居中缺省 */
+  anchor: OverlayAnchorMode;
   dx: number;
   dy: number;
   pointerId?: number;
   captureEl?: HTMLElement;
 } | null = null;
+/** 拉伸提交时一并重记位置的键（D-7）：贴右的面板拉宽后左缘不动，右缘锚点跟着更新 */
+const SIZE_POS_KEY: Record<'overlaySizeDeck' | 'overlaySizeOpp', OverlayPixelPosKey> = {
+  overlaySizeDeck: 'overlayPosDeck',
+  overlaySizeOpp: 'overlayPosOpp',
+};
+/**
+ * 本会话已迁移（或已被用户拖过）的像素位置键（D-7）：旧版绝对像素 → 锚边 + 比例每键至多回写
+ * 一次；拖拽提交也记在这里，免得回显到达前的那一帧拿旧 state 把刚拖好的位置盖回去。
+ */
+const migratedPosKeys = new Set<OverlayPixelPosKey>();
 let resize: {
   el: HTMLElement;
   key: 'overlaySizeDeck' | 'overlaySizeOpp';
@@ -142,18 +158,31 @@ function resolvePendingSize(
   return p.value;
 }
 
+/**
+ * 面板落位。`width` 是屏上的实际宽（设置宽 × 实际缩放），带锚点的位置按它折算（D-7）；
+ * 不传时按上一帧的 offsetWidth × 缩放估（测试与旧调用点）。
+ */
 export function positionPanel(
   panel: HTMLElement,
   pos: OverlayPixelPos,
   defX: number,
   defY: number,
+  width?: number,
 ): OverlayPixelPos | null {
   // 独立窗口单面板：由窗口本身定位，禁用绝对定位
   if (ui.soloPanel) return null;
   // 拖动 / 缩放中：位置归指针管，本帧不回写（UI-04）
   if (isPointerHeld(panel)) return { x: panel.offsetLeft, y: panel.offsetTop };
   const want = resolvePendingPos(panel, pos) ?? pos;
-  const { x, y } = clampOverlayPanelPos(want, defX, defY, innerWidth, innerHeight);
+  // 拉伸刚提交、尺寸还没回显：按提交的宽折算锚点（D-7）——调用方按 state 里的旧宽算的 width，
+  // 贴右的面板这几帧会整块错开 Δw
+  const pendingW = pendingSize.get(panel)?.value.w;
+  const w =
+    pendingW !== undefined
+      ? overlayPanelWidth(pendingW) * panelScale()
+      : (width ?? panel.offsetWidth * panelScale());
+  const px = resolveOverlayPanelPos(want, w, innerWidth, innerHeight);
+  const { x, y } = clampOverlayPanelPos(px, defX, defY, innerWidth, innerHeight);
   panel.style.left = `${x}px`;
   panel.style.top = `${y}px`;
   return { x, y };
@@ -341,6 +370,7 @@ function startDrag(
   key: DragPosKey,
   captureEl: HTMLElement,
   e: PointerEvent,
+  anchor: OverlayAnchorMode,
 ): void {
   try {
     captureEl.setPointerCapture(e.pointerId);
@@ -350,6 +380,7 @@ function startDrag(
   drag = {
     el: panel,
     key,
+    anchor,
     dx: e.clientX - panel.offsetLeft,
     dy: e.clientY - panel.offsetTop,
     pointerId: e.pointerId,
@@ -367,7 +398,17 @@ function pointerOpsLocked(): boolean {
   return !!liveState()?.settings.clickThroughLocked;
 }
 
-export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLElement): void {
+/**
+ * 绑定拖拽。`anchor` 决定提交时记哪种锚点（D-7）：缺省按「有没有专属手柄」判——三类舞台
+ * （三选一 / 留牌 / 手牌标记）都用左上角专属手柄、内容相对客户区居中，记 `center`；
+ * 列表面板用标题栏拖、贴屏边，记 `edge`。比例键（主播遮罩）照旧存 0–1 屏幕比例，不看它。
+ */
+export function bindDrag(
+  panel: HTMLElement,
+  key: DragPosKey,
+  handle?: HTMLElement,
+  anchor: OverlayAnchorMode = handle ? 'center' : 'edge',
+): void {
   // 独立窗口用标题栏拖动窗口本身（-webkit-app-region），禁用面板绝对拖拽
   if (ui.soloPanel) return;
   // 默认用标题栏作把手；显式传入 handle（如手牌标记条的专属手柄）时只有手柄可拖
@@ -375,7 +416,7 @@ export function bindDrag(panel: HTMLElement, key: DragPosKey, handle?: HTMLEleme
   header.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pointerOpsLocked()) return;
     e.preventDefault();
-    startDrag(panel, key, header, e);
+    startDrag(panel, key, header, e, anchor);
   });
 }
 
@@ -423,10 +464,20 @@ function releaseCapture(pointerId?: number, captureEl?: HTMLElement): void {
   }
 }
 
+/**
+ * 元素此刻位置的「像素 + 锚点」（D-7）。像素照写给旧构建（R2 双向），锚点给本版落位。
+ * `width` 是屏上实际宽：面板 = offsetWidth × 实际缩放；舞台不缩放，就是自身宽。
+ */
+function anchoredPos(el: HTMLElement, mode: OverlayAnchorMode, width?: number): OverlayPixelPos {
+  const px = { x: el.offsetLeft, y: el.offsetTop };
+  const w = width ?? (mode === 'center' ? el.offsetWidth : el.offsetWidth * panelScale());
+  return { ...px, anchor: overlayAnchorFromPixel(px, w, innerWidth, innerHeight, mode) };
+}
+
 /** 提交拖拽（保存位置）。pointerup / blur / 丢失 up 的自愈路径统一走这里，幂等 */
 function commitDrag(): void {
   if (!drag) return;
-  const { el, key, pointerId, captureEl } = drag;
+  const { el, key, anchor, pointerId, captureEl } = drag;
   drag = null;
   releaseCapture(pointerId, captureEl);
   // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标（量纲由类型区分，O-12）
@@ -439,9 +490,11 @@ function commitDrag(): void {
     void ui.api.setSetting({ [key]: ratio } as Partial<AppSettings>);
     return;
   }
-  const px: OverlayPixelPos = { x: el.offsetLeft, y: el.offsetTop };
-  pendingPos.set(el, { value: px, at: Date.now() });
-  void ui.api.setSetting({ [key]: px } as Partial<AppSettings>);
+  // 像素位置键：像素 + 锚边比例一起写（D-7）；拖过的键不再参与旧像素迁移
+  const pos = anchoredPos(el, anchor);
+  migratedPosKeys.add(key);
+  pendingPos.set(el, { value: pos, at: Date.now() });
+  void ui.api.setSetting({ [key]: pos } as Partial<AppSettings>);
 }
 
 /** 提交拉伸（保存尺寸），与 commitDrag 同为统一出口 */
@@ -456,8 +509,43 @@ function commitResize(): void {
       ? liveState()?.settings.overlaySizeDeck
       : liveState()?.settings.overlaySizeOpp;
   const h = hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1);
+  // 位置按新宽重记锚点（D-7）：贴右的面板拉宽后若只改宽不改锚点，下一帧右缘回到旧锚点、
+  // 整块往左一跳；现在松手时左缘在哪就记在哪
+  const posKey = SIZE_POS_KEY[key];
+  const pos = anchoredPos(el, 'edge', w * panelScale());
+  migratedPosKeys.add(posKey);
   pendingSize.set(el, { value: { w, h }, at: Date.now() });
-  void ui.api.setSetting({ [key]: { w, h } } as Partial<AppSettings>);
+  pendingPos.set(el, { value: pos, at: Date.now() });
+  void ui.api.setSetting({ [key]: { w, h }, [posKey]: pos } as Partial<AppSettings>);
+}
+
+/** 一条旧像素位置迁移任务（D-7）：键、它落位的元素、屏上实际宽、锚点口径 */
+export interface LegacyPosJob {
+  key: OverlayPixelPosKey;
+  el: HTMLElement | null;
+  width: number;
+  mode: OverlayAnchorMode;
+}
+
+/**
+ * 旧版绝对像素位置 → 锚边 + 比例的一次性迁移（D-7；判定在 shared/overlay.migrateOverlayPixelPos）。
+ *
+ * 调用方只在客户区可信时调（对局中 / 预览中、尺寸像样）：旧值按当前客户区解读。每键每会话至多
+ * 回写一次；正被拖着 / 刚提交还没回显的元素跳过（那一帧的 state 还是旧的）。回写的对象里原
+ * `x` / `y` 照留，回退到旧构建照旧按像素落位（R2 双向）。
+ */
+export function migrateLegacyPositions(s: AppSettings, jobs: readonly LegacyPosJob[]): void {
+  if (ui.soloPanel) return;
+  const patch: Partial<Record<OverlayPixelPosKey, OverlayPixelPos>> = {};
+  for (const job of jobs) {
+    if (migratedPosKeys.has(job.key)) continue;
+    if (job.el && (isPointerHeld(job.el) || pendingPos.has(job.el))) continue;
+    const next = migrateOverlayPixelPos(s[job.key], job.width, innerWidth, innerHeight, job.mode);
+    if (!next) continue;
+    migratedPosKeys.add(job.key);
+    patch[job.key] = next;
+  }
+  if (Object.keys(patch).length) void ui.api.setSetting(patch as Partial<AppSettings>);
 }
 
 function commitPointerOps(): void {

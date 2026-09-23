@@ -329,18 +329,25 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
     await t.test(
       '自动基准缩放（UI-06）：面板按客户区高缩放，按 vh 落位的部件只吃用户倍率',
       async () => {
-        const before = { width: ctx.window.innerWidth, height: ctx.window.innerHeight };
-        ctx.window.happyDOM.setViewport({ width: 2560, height: 1440 });
+        // fixtures/dom 按值把窗口属性搬到 globalThis：渲染层读的裸 innerWidth / innerHeight
+        // 不跟 setViewport 走，两边一起设（同 overlayFrameDom 的 viewport()）
+        const g = globalThis as unknown as { innerWidth: number; innerHeight: number };
+        const before = { width: g.innerWidth, height: g.innerHeight };
+        const viewport = (width: number, height: number): void => {
+          ctx.window.happyDOM.setViewport({ width, height });
+          Object.assign(g, { innerWidth: width, innerHeight: height });
+        };
+        viewport(2560, 1440);
         h.show(baseState({ deck: deck('AAA') as never, settings: { overlayScale: 1.2 } }));
         // 1440 / 1080 × 1.2 = 1.6
         assert.equal(h.el('#deck-panel').style.transform, 'scale(1.6)');
         assert.equal(html.style.getPropertyValue('--overlay-scale'), '1.6');
         assert.equal(html.style.getPropertyValue('--overlay-user-scale'), '1.2');
         // 1080p 回到 1：老用户在 1080p 上看到的面板大小不变
-        ctx.window.happyDOM.setViewport({ width: 1920, height: 1080 });
+        viewport(1920, 1080);
         h.show(baseState({ deck: deck('AAA') as never }));
         assert.equal(h.el('#deck-panel').style.transform, 'scale(1)');
-        ctx.window.happyDOM.setViewport(before);
+        viewport(before.width, before.height);
         h.show(baseState({ deck: deck('AAA') as never }));
         await flush();
       },

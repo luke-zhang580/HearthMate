@@ -32,8 +32,11 @@ import {
   parseOverlayHotkey,
   SOLO_PANEL_NAMES,
   type SoloPanelName,
+  arenaDraftStageRect,
+  handMarkersStageRect,
   overlayEffectiveScale,
   overlayFontPx,
+  overlayPanelWidth,
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
@@ -65,7 +68,9 @@ import {
   bindBodyLoadRefit,
   bindDrag,
   bindResize,
+  migrateLegacyPositions,
   syncClickThroughLock,
+  type LegacyPosJob,
 } from './overlayFrame.js';
 import {
   initOverlayHud,
@@ -426,11 +431,14 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
   } else {
     // UI-06：面板实际缩放 = 自动基准（客户区高 / 1080，夹 0.8–2）× 用户倍率
     const scale = overlayEffectiveScale(s.overlayScale, innerHeight);
-    const panelW = (s.overlaySizeDeck.w > 0 ? s.overlaySizeDeck.w : 280) * scale;
-    const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - panelW - 28, 110);
-    const oppPos = positionPanel(oppPanel, s.overlayPosOpp, 28, 110);
+    // 屏上实际宽：带锚点的位置按它折算（D-7，贴右的面板要知道自己多宽才能贴住右缘）
+    const deckW = overlayPanelWidth(s.overlaySizeDeck.w) * scale;
+    const oppW = overlayPanelWidth(s.overlaySizeOpp.w) * scale;
+    const listW = 280 * scale;
+    const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - deckW - 28, 110, deckW);
+    const oppPos = positionPanel(oppPanel, s.overlayPosOpp, 28, 110, oppW);
     if (bgPanel) {
-      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, 28, 110);
+      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, 28, 110, listW);
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${scale})`;
     }
@@ -441,6 +449,7 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
         s.overlayPosArena ?? { x: -1, y: -1 },
         Math.max(28, (innerWidth - 280) / 2),
         28,
+        listW,
       );
       arenaDraftPanel.style.width = '280px';
       arenaDraftPanel.style.transform = `scale(${scale})`;
@@ -449,8 +458,39 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     applySize(oppPanel, s.overlaySizeOpp, oppPos?.y);
     deckPanel.style.transform = `scale(${scale})`;
     oppPanel.style.transform = `scale(${scale})`;
+    // D-7：旧版绝对像素位置迁移成锚边 + 比例（只在客户区可信时，每键每会话至多一次）
+    if (positionsTrusted(s)) migrateLegacyPositions(s, legacyPosJobs(deckW, oppW, listW));
     return { deckExplicitH: s.overlaySizeDeck.h > 0, oppExplicitH: s.overlaySizeOpp.h > 0 };
   }
+}
+
+/**
+ * 客户区可信（D-7 迁移的前提）：对局中或预览中——悬浮层此时已按跟窗 / 回落几何贴好并显示在屏上，
+ * 旧像素就是在这个坐标系里拖出来的；尺寸太小多半是建窗 / 登录期的过渡窗口，不拿它解读旧值。
+ */
+function positionsTrusted(s: AppSettings): boolean {
+  return !!(state?.game.inGame || s.overlayPreview) && innerWidth >= 400 && innerHeight >= 300;
+}
+
+/** 六个像素位置键各自的迁移口径（D-7）：列表面板贴边、三类舞台相对居中缺省 */
+function legacyPosJobs(deckW: number, oppW: number, listW: number): LegacyPosJob[] {
+  const stageW = arenaDraftStageRect(innerWidth, innerHeight).width;
+  const jobs: LegacyPosJob[] = [
+    { key: 'overlayPosDeck', el: deckPanel, width: deckW, mode: 'edge' },
+    { key: 'overlayPosOpp', el: oppPanel, width: oppW, mode: 'edge' },
+    { key: 'overlayPosBg', el: bgPanel, width: listW, mode: 'edge' },
+    // 全屏层里 overlayPosArena 落的是三选一舞台（列表面板只在独立窗出现，独立窗不迁移）
+    { key: 'overlayPosArena', el: arenaDraftStage, width: stageW, mode: 'center' },
+    { key: 'overlayPosMulligan', el: mulliganStage, width: stageW, mode: 'center' },
+    {
+      key: 'overlayPosOppHandMarkers',
+      el: oppHandMarkersStage,
+      width: handMarkersStageRect(innerWidth, innerHeight).width,
+      mode: 'center',
+    },
+  ];
+  // 本窗口没有这个宿主（精简 HTML / 测试）就不迁它的键：落位与迁移必须是同一个元素
+  return jobs.filter((j) => j.el !== null);
 }
 
 function renderOverlayFrame(): void {

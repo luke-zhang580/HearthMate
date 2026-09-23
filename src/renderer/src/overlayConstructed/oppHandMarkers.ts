@@ -42,7 +42,7 @@ import { MARKER_I18N } from '../../../shared/cardMarkers.js';
 import type { OppHandCardVM } from '../../../shared/types.js';
 import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
-import { isPointerHeld } from '../overlayFrame.js';
+import { isPointerHeld, resolvePendingPos } from '../overlayFrame.js';
 import { icon } from './ui.js';
 
 const STAGE_ID = 'opp-hand-markers';
@@ -159,7 +159,8 @@ let lastStageGeom = '';
 function layoutStage(stage: HTMLElement): void {
   // 拖动中的舞台归指针管：几何键也不更新，松手后按回显补写（UI-04）
   if (isPointerHeld(stage)) return;
-  const saved = liveState()?.settings.overlayPosOppHandMarkers;
+  // 松手后到回显之前用提交值（UI-04 / D-7），否则舞台先闪回旧位置再跳到新位置
+  const saved = resolvePendingPos(stage, liveState()?.settings.overlayPosOppHandMarkers);
   const rect = handMarkersStageRect(innerWidth, innerHeight);
   const { x, y } = arenaDraftStagePos(saved, rect, innerWidth, innerHeight);
   const geom = `${rect.width}x${rect.height}@${x},${y}`;

@@ -283,6 +283,45 @@ fn finite_num(v: Option<&Value>) -> Option<f64> {
     (n.is_finite() && n.abs() <= MAX_SETTING_NUM).then_some(n)
 }
 
+/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 任意有限数（含哨兵 −1）。
+///
+/// 可选的 `anchor`（WP-3A · D-7，锚边 + 比例）合法才保留；非法只丢 `anchor`、不丢整项——
+/// 同一对象里的像素 `x` / `y` 仍是旧构建读得懂的位置，渲染层没有锚点时照旧按像素落位（R2）。
+fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
+    let x = finite_num(value.get("x"))?;
+    let y = finite_num(value.get("y"))?;
+    let mut out = serde_json::json!({
+        "x": setting_num_value(x),
+        "y": setting_num_value(y),
+    });
+    if let Some(anchor) = value.get("anchor").and_then(sanitize_overlay_anchor) {
+        out["anchor"] = anchor;
+    }
+    Some(out)
+}
+
+/// `OverlayAnchor`（WP-3A · D-7）：`h` ∈ left / right / center；left / right 的 `x` 与 `y` 在 0–1，
+/// center 的 `x` 是相对缺省落位的偏移 ÷ 客户区高（−2…2）。
+#[must_use]
+pub fn sanitize_overlay_anchor(value: &Value) -> Option<Value> {
+    let h = value.get("h").and_then(Value::as_str)?;
+    let x = finite_num(value.get("x"))?;
+    let y = finite_num(value.get("y"))?;
+    let x_ok = match h {
+        "left" | "right" => (0.0..=1.0).contains(&x),
+        "center" => (-2.0..=2.0).contains(&x),
+        _ => false,
+    };
+    if !x_ok || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "h": h,
+        "x": setting_num_value(x),
+        "y": setting_num_value(y),
+    }))
+}
+
 /// 数值设置净化（TS `clampSettingNum`）。
 #[must_use]
 pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
@@ -582,13 +621,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
             }
             // 几何四项的分量同样要走 `setting_num_value`：窗口位置 / 尺寸几乎全是整值，
             // 写成 `12.0` 就与 TS 的 settings.json 不再逐字节兼容（规格 §0.1 第 3 条）。
-            SettingKind::PosPx => match (finite_num(value.get("x")), finite_num(value.get("y"))) {
-                (Some(x), Some(y)) => Some(serde_json::json!({
-                    "x": setting_num_value(x),
-                    "y": setting_num_value(y),
-                })),
-                _ => None,
-            },
+            SettingKind::PosPx => sanitize_pixel_pos(value),
             SettingKind::PosRatio => sanitize_ratio_pos(value),
             SettingKind::Size => match (finite_num(value.get("w")), finite_num(value.get("h"))) {
                 (Some(w), Some(h)) => Some(serde_json::json!({
@@ -1645,6 +1678,115 @@ mod tests {
             super::sanitize_ratio_pos(&serde_json::json!({ "x": 0.0, "y": 1.0 })).expect("合法");
         assert_eq!(edge["x"], serde_json::json!(0));
         assert_eq!(edge["y"], serde_json::json!(1));
+    }
+
+    /// WP-3A（D-7）：像素位置上的 `anchor`（锚边 + 比例）合法才保留，非法只丢它不丢整项。
+    #[test]
+    fn pixel_pos_keeps_a_valid_anchor_and_drops_a_bad_one() {
+        let clean = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "x": 1612.0, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } },
+            "overlayPosOpp": { "x": 28, "y": 110, "anchor": { "h": "left", "x": 1.5, "y": 0.1 } },
+            "overlayPosMulligan": { "x": 300, "y": 40, "anchor": { "h": "center", "x": -0.25, "y": 0.0 } },
+            "overlayPosBg": { "x": 28, "y": 110, "anchor": { "h": "top", "x": 0.1, "y": 0.1 } },
+            "overlayPosArena": { "x": 5, "y": 6, "anchor": "right" },
+            "overlayPosOppHandMarkers": { "x": 5, "y": 6, "anchor": { "h": "center", "x": 3, "y": 0 } },
+        }));
+        assert_eq!(
+            clean["overlayPosDeck"],
+            serde_json::json!({ "x": 1612, "y": 110, "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } })
+        );
+        // 越界 / 未知锚边 / 形状不对：丢 anchor，像素位置原样保留（旧构建与迁移都靠它）
+        for key in [
+            "overlayPosOpp",
+            "overlayPosBg",
+            "overlayPosArena",
+            "overlayPosOppHandMarkers",
+        ] {
+            assert!(
+                clean[key].get("anchor").is_none(),
+                "{key} 的非法 anchor 没被丢掉"
+            );
+            assert!(clean[key]["x"].is_i64(), "{key} 的像素位置丢了");
+        }
+        // center 允许负偏移；整值落成整数
+        assert_eq!(
+            clean["overlayPosMulligan"]["anchor"],
+            serde_json::json!({ "h": "center", "x": -0.25, "y": 0 })
+        );
+        assert!(clean["overlayPosMulligan"]["anchor"]["y"].is_i64());
+        // 没有 anchor 的旧形状照旧通过（R2：读老文件）
+        let legacy = super::sanitize_stored_settings(&serde_json::json!({
+            "overlayPosDeck": { "x": 900, "y": 120 },
+        }));
+        assert_eq!(
+            legacy["overlayPosDeck"],
+            serde_json::json!({ "x": 900, "y": 120 })
+        );
+    }
+
+    /// WP-3A（D-7）：带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
+    /// 老文件（只有像素）读回 `anchor: None`，落盘体不凭空多出 `anchor`。
+    #[test]
+    fn anchored_pos_survives_restart_and_legacy_pos_stays_pixel_only() {
+        use hm_core::types::{OverlayAnchor, OverlayAnchorEdge};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string(&serde_json::json!({
+                "settingsVersion": super::CURRENT_SETTINGS_VERSION,
+                "overlayPosDeck": { "x": 1500, "y": 200 },
+                "overlayPosOpp": { "x": 40, "y": 90 },
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let load = || {
+            super::SettingsStore::load(
+                file.clone(),
+                Box::new(super::FileSecretStore::new(dir.path())),
+                0,
+            )
+        };
+        let mut store = load();
+        let typed = store.typed();
+        assert_eq!(
+            (typed.overlay_pos_deck.x, typed.overlay_pos_deck.y),
+            (1500.0, 200.0)
+        );
+        assert_eq!(
+            typed.overlay_pos_deck.anchor, None,
+            "老文件只有像素：读回不带锚点"
+        );
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "overlayPosDeck": { "x": 1500, "y": 200, "anchor": { "h": "right", "x": 0.0729, "y": 0.18519 } },
+        }));
+        store.set(&patch).expect("写盘");
+        let again = load();
+        let typed = again.typed();
+        assert_eq!(
+            typed.overlay_pos_deck.anchor,
+            Some(OverlayAnchor {
+                h: OverlayAnchorEdge::Right,
+                x: 0.0729,
+                y: 0.18519,
+            })
+        );
+        assert_eq!(
+            (typed.overlay_pos_deck.x, typed.overlay_pos_deck.y),
+            (1500.0, 200.0)
+        );
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读回"))
+                .expect("合法 JSON");
+        assert!(
+            on_disk["overlayPosOpp"].get("anchor").is_none(),
+            "没迁移的键不凭空多出 anchor"
+        );
+        assert_eq!(
+            on_disk["overlayPosOpp"],
+            serde_json::json!({ "x": 40, "y": 90 })
+        );
     }
 
     /// 经 IPC 写进去的整数设置必须能被 `typed()` 读回来（引擎的追踪器靠它）。

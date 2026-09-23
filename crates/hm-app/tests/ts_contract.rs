@@ -104,7 +104,7 @@ macro_rules! exported {
 
 fn exported_types() -> Vec<Exported> {
     exported![
-        // ── src/shared/types.ts 里的 67 个 export interface ──
+        // ── src/shared/types.ts 里的 68 个 export interface（WP-3A 加 OverlayAnchor） ──
         AppSettings,
         AppState,
         ArenaOfferCard,
@@ -157,6 +157,8 @@ fn exported_types() -> Vec<Exported> {
         OppHandCardVM,
         OppSummonedVM,
         OppVM,
+        // WP-3A（D-7）：悬浮层位置的锚边 + 比例
+        OverlayAnchor,
         OverlayPixelPos,
         OverlayPos,
         OverlayRatioPos,
@@ -256,6 +258,7 @@ fn exported_types() -> Vec<Exported> {
         MetaStatSource,
         OppHandOrigin,
         OracleKind,
+        OverlayAnchorEdge,
         OverlayPixelPosKey,
         OverlayRatioPosKey,
         PoolSource,

@@ -2,6 +2,7 @@
  * 悬浮层几何：面板落位 / 尺寸 / 缩放、舞台矩形、条形高度、穿透白名单与节流备忘。
  * 无 DOM、无 node / 宿主 API —— 调用方负责把算出来的数写进 style / 窗口几何 IPC。
  */
+import type { OverlayAnchor, OverlayPixelPos } from '../types.js';
 
 /** 徽章数量或宿主高度变了才重测固定高度缩放；纯数字刷新（场攻）不重测 */
 export function counterHostNeedsRefit(
@@ -36,6 +37,118 @@ export function isSoloPanelName(panel: string | null | undefined): panel is Solo
 /* ---- 跟屏探测（主进程 mainWindows.syncOverlayToHearthstoneDisplay）的退避口径 ---- */
 
 /** 跟屏探测连续失败时的退避上限（5 min）：失败常态化时不再每分钟起一次 PowerShell */
+
+/* ---- WP-3A（D-7）：悬浮层位置的「锚边 + 比例」 ---- */
+
+/** 比例存五位小数：7680px 宽时误差 < 0.04px，读回四舍五入到整像素是稳定的 */
+const ANCHOR_PRECISION = 1e5;
+const roundRatio = (v: number): number => Math.round(v * ANCHOR_PRECISION) / ANCHOR_PRECISION;
+const clampRange = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+/** 拖拽提交时记哪种锚点：列表面板贴边（`edge`），舞台类相对居中缺省（`center`） */
+export type OverlayAnchorMode = 'edge' | 'center';
+
+/**
+ * 合法锚点才用（宿主落盘前净化过一遍，渲染层再挡一次：测试替身 / 旧宿主可能送来坏形状）。
+ * 取值域与 hm-app `settings::sanitize_overlay_anchor` 相同。
+ */
+export function validOverlayAnchor(a: unknown): OverlayAnchor | null {
+  if (!a || typeof a !== 'object') return null;
+  const { h, x, y } = a as { h?: unknown; x?: unknown; y?: unknown };
+  if (typeof x !== 'number' || typeof y !== 'number') return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || y < 0 || y > 1) return null;
+  if (h === 'left' || h === 'right') return x >= 0 && x <= 1 ? { h, x, y } : null;
+  if (h === 'center') return x >= -2 && x <= 2 ? { h, x, y } : null;
+  return null;
+}
+
+/**
+ * 像素落位 → 锚边 + 比例（D-7）。`width` 是屏上的实际宽（面板要乘缩放，舞台就是自身宽）。
+ *
+ * - `edge`：面板中线落在客户区哪一半就贴哪条边；`x` = 近边到该边的距离 ÷ 客户区宽。
+ *   贴右的面板换到更宽 / 更窄的屏上仍贴右（旧版绝对像素在窄屏上会跑出右缘被夹回来）；
+ * - `center`：`x` = 中线相对客户区中线的偏移 ÷ 客户区**高**——舞台内容按客户区高缩放、水平居中，
+ *   偏移跟着高度等比才与游戏画面对得上；
+ * - `y` 一律 = 上缘 ÷ 客户区高：炉石 UI 纵向随客户区高等比缩放；面板高随内容变，只有上缘稳定。
+ */
+export function overlayAnchorFromPixel(
+  pos: { x: number; y: number },
+  width: number,
+  innerW: number,
+  innerH: number,
+  mode: OverlayAnchorMode,
+): OverlayAnchor {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const w = Math.max(0, width);
+  const y = roundRatio(clampRange(pos.y / H, 0, 1));
+  if (mode === 'center') {
+    return { h: 'center', x: roundRatio(clampRange((pos.x + w / 2 - W / 2) / H, -2, 2)), y };
+  }
+  if (pos.x + w / 2 >= W / 2) {
+    return { h: 'right', x: roundRatio(clampRange((W - pos.x - w) / W, 0, 1)), y };
+  }
+  return { h: 'left', x: roundRatio(clampRange(pos.x / W, 0, 1)), y };
+}
+
+/** 锚边 + 比例 → 当前客户区下的像素落位（整像素、未夹进视口，调用方按各自口径夹）。 */
+export function overlayPixelFromAnchor(
+  a: OverlayAnchor,
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const w = Math.max(0, width);
+  const x = a.h === 'left' ? a.x * W : a.h === 'right' ? W - a.x * W - w : W / 2 - w / 2 + a.x * H;
+  return { x: Math.round(x), y: Math.round(a.y * H) };
+}
+
+/**
+ * 面板本帧的落位输入（D-7）：有合法锚点就折算成像素（不小于 0——负数在
+ * {@link clampOverlayPanelPos} 里是「用缺省」的哨兵），否则原样交回旧像素 / 哨兵。
+ */
+export function resolveOverlayPanelPos(
+  pos: { x: number; y: number; anchor?: OverlayAnchor },
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const anchor = validOverlayAnchor(pos.anchor);
+  if (!anchor) return { x: pos.x, y: pos.y };
+  const p = overlayPixelFromAnchor(anchor, width, innerW, innerH);
+  return { x: Math.max(0, p.x), y: Math.max(0, p.y) };
+}
+
+/**
+ * 旧版绝对像素位置的迁移（D-7）：返回要回写的值（原 `x` / `y` 原样留给旧构建 + 算出的锚点），
+ * 不需要迁移时 `null`。
+ *
+ * - 已有合法锚点、两轴都是哨兵（用缺省）、只有一轴是哨兵（那一轴的缺省不归这里算）→ `null`；
+ * - 旧值按**当前客户区**解读（悬浮层窗口贴炉石客户区，用户当初就是在这个坐标系里拖的），
+ *   先按渲染口径夹进视口（留 `margin` 可抓）——锚点记的是用户此刻看到的位置，迁移前后不跳。
+ */
+export function migrateOverlayPixelPos(
+  pos: { x: number; y: number; anchor?: OverlayAnchor } | null | undefined,
+  width: number,
+  innerW: number,
+  innerH: number,
+  mode: OverlayAnchorMode,
+  margin = 60,
+): OverlayPixelPos | null {
+  if (!pos || validOverlayAnchor(pos.anchor)) return null;
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 0 || pos.y < 0) return null;
+  const shown = {
+    x: clampRange(pos.x, 0, Math.max(0, innerW - margin)),
+    y: clampRange(pos.y, 0, Math.max(0, innerH - margin)),
+  };
+  return {
+    x: pos.x,
+    y: pos.y,
+    anchor: overlayAnchorFromPixel(shown, width, innerW, innerH, mode),
+  };
+}
 
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
 export function clampOverlayPanelPos(
@@ -144,14 +257,28 @@ export function arenaDraftStageRect(
 /**
  * 评分舞台落位（P2-30）：坐标为 -1 的哨兵走 arenaDraftStageRect 的居中默认值
  * （可为负——舞台按设计溢出窗口两侧），用户拖过则夹进视口内至少留 60px 可抓。
+ *
+ * WP-3A（D-7）：带锚点时按锚点折算（舞台类是 `center`：相对居中缺省的偏移 ÷ 客户区高，
+ * 换分辨率后跟着游戏画面等比挪），同样夹进视口留 60px 可抓。三类舞台（三选一 / 留牌 /
+ * 对手手牌标记）共用本函数。
  */
 export function arenaDraftStagePos(
-  pos: { x: number; y: number } | null | undefined,
-  rect: { defaultX: number; defaultY: number },
+  pos: { x: number; y: number; anchor?: OverlayAnchor } | null | undefined,
+  rect: { defaultX: number; defaultY: number; width?: number },
   innerW: number,
   innerH: number,
   margin = 60,
 ): { x: number; y: number } {
+  const anchor = validOverlayAnchor(pos?.anchor);
+  if (anchor) {
+    // 舞台宽：几何函数给了就用，没给按「缺省居中」反推（defaultX = (W − w) / 2）
+    const w = rect.width ?? Math.max(0, innerW - 2 * rect.defaultX);
+    const p = overlayPixelFromAnchor(anchor, w, innerW, innerH);
+    return {
+      x: clampRange(p.x, 0, innerW - margin),
+      y: clampRange(p.y, 0, innerH - margin),
+    };
+  }
   return {
     x: pos && pos.x >= 0 ? Math.max(0, Math.min(pos.x, innerW - margin)) : rect.defaultX,
     y: pos && pos.y >= 0 ? Math.max(0, Math.min(pos.y, innerH - margin)) : rect.defaultY,
