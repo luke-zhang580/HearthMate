@@ -28,6 +28,7 @@
 //! | [`BgOps::bg_vm`] | `:1827 bgVM` | `tracker.ts:929`、`trackerMatch.ts:373` |
 //! | [`BgOps::bg_pool_vm`] | `:2012 bgPoolVM` | `tracker.ts:942` |
 //! | [`BgOps::bg_live_sim_block_reason`] | `:1180` | `mainIpcHandlers.ts:896`（hm-app，不经 Tracker） |
+//! | [`BgOps::on_bg_discover`] / [`BgOps::on_bg_discover_end`] | （Rust 新增，WP-4C） | `constructed.rs` 的 `on_discover` / `on_discover_end`（`bgMode` 时） |
 //! | （无：TS `bgManualSimExtras`） | `:1195` | `mainIpcHandlers.ts:897`（未移植，见下） |
 //!
 //! TS 的 `bgManualSimExtras` 返回形状 `SimSideExtras` 含模拟器输入
@@ -141,6 +142,13 @@ pub trait BgOps: Send + Sync {
 
     /// `playerTag` 事件的战棋分支：金币 / 下回合金币 / 血宝石（B3-16）。
     fn on_bg_player_tag(&mut self, ctx: &mut BgCtx<'_>, player_id: i64, tag: &str, value: i64);
+
+    /// `discover` 事件的战棋分支：饰品 / 黑暗赠礼选择时刻登记候选（WP-4C，F1-07）。
+    /// 缺省空操作（[`NoBg`] 不必实现）。
+    fn on_bg_discover(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
+
+    /// `discoverEnd` 事件的战棋分支：选择窗口关闭（WP-4C）。缺省空操作。
+    fn on_bg_discover_end(&mut self, _ctx: &mut BgCtx<'_>, _choice_id: Option<i64>) {}
 
     /* ── 阵容快照生命周期 ── */
 

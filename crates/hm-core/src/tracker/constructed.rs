@@ -1000,10 +1000,18 @@ impl Tracker {
             };
             self.cs.recent_discovers.shift_remove(&oldest);
         }
+        // WP-4C：饰品 / 黑暗赠礼选择时刻登记候选（选择统计与落库）
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_discover(ctx, ev));
+        }
     }
 
     /// TS `onDiscoverEnd`。
     pub fn on_discover_end(&mut self, choice_id: Option<i64>) {
+        // WP-4C：饰品 / 黑暗赠礼的选择窗口关闭
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_discover_end(ctx, choice_id));
+        }
         let current_choice = self.cs.discover.as_ref().map(|d| d.choice_id);
         // choiceId 比对（T-14）
         let d = match choice_id {

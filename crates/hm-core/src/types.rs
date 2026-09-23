@@ -1814,6 +1814,9 @@ contract! {
         /// 英雄选择阶段的候选英雄（叠云端 avgPlace/top4/top1）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_picks: Option<Vec<BgHeroPickVM>>,
+        /// WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub offer: Option<BgOfferVM>,
     }
 }
 
@@ -1855,6 +1858,77 @@ contract! {
         pub tiers: Vec<BgPoolTierVM>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub remaining_doubt: Option<BgPoolRemainingDoubt>,
+    }
+}
+
+/* ───────── WP-4C：战棋饰品 / 黑暗赠礼选择统计（F1-07 / PR-08） ─────────
+ *
+ * 选择时刻（饰品四选一、黑暗赠礼三选一）在候选旁显示平均名次与选取率。两路数据：
+ * Firestone 公开统计（云统计开关下，D-11 自用口径）与本机战绩派生；战绩里的选择记录
+ * 是新增的可选字段 `MatchRecord.bgOfferPicks`（旧记录缺省，R2）。
+ */
+
+/// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型（WP-4C）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum BgOfferKind {
+    /// 饰品四选一（第 6 回合小型 / 第 9 回合大型）
+    #[default]
+    #[serde(rename = "trinket")]
+    Trinket,
+    /// 黑暗赠礼三选一（第 14 赛季，第 3 回合起）
+    #[serde(rename = "darkGift")]
+    DarkGift,
+}
+
+contract! {
+    /// 选择时刻的一个候选（`BgOfferVM.candidates[]`，WP-4C）。
+    pub struct BgOfferCandidateVM {
+        pub card_id: String,
+        pub name: String,
+        /// 统计口径 id：饰品 = 饰品 cardId；黑暗赠礼 = 礼品法术 cardId（识别不出时缺省）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub stat_id: Option<String>,
+        /// 黑暗赠礼：礼品名（识别不出时缺省）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub gift_name: Option<String>,
+        /// Firestone 公开统计：选取后的平均名次（云统计开关下才有）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cloud_avg_place: Option<f64>,
+        /// Firestone 公开统计：选取率百分比 0–100
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cloud_pick_pct: Option<f64>,
+        /// Firestone 公开统计样本量
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cloud_n: Option<i64>,
+        /// 本机战绩（同模式）：它出现在候选里的次数
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_offered: Option<i64>,
+        /// 本机战绩（同模式）：选了它的次数
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_picked: Option<i64>,
+        /// 本机战绩（同模式）：选了它的那几局的平均名次（有名次的局才计）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_avg_place: Option<f64>,
+    }
+}
+
+contract! {
+    /// 饰品 / 黑暗赠礼选择时刻的候选表（`BgVM.offer`，WP-4C）。
+    pub struct BgOfferVM {
+        pub kind: BgOfferKind,
+        pub candidates: Vec<BgOfferCandidateVM>,
+    }
+}
+
+contract! {
+    /// 战绩里的一次饰品 / 黑暗赠礼选择（`MatchRecord.bgOfferPicks[]`，WP-4C）。
+    pub struct MatchBgOfferPick {
+        pub kind: BgOfferKind,
+        /// 本次给出的候选（统计口径 id，按候选顺序）
+        pub offered: Vec<String>,
+        /// 选中的那个（统计口径 id）
+        pub chosen: String,
     }
 }
 
@@ -3403,6 +3477,9 @@ contract! {
         /// 开局先后手；旧记录或缺证据时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub coin_play: Option<CoinPlay>,
+        /// WP-4C（F1-07）：战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；旧记录与非战棋局缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_offer_picks: Option<Vec<MatchBgOfferPick>>,
     }
 }
 

@@ -23,7 +23,7 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
-use hm_core::types::{BgPoolVM, BgVM, GameVM, MatchRecord};
+use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord};
 use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
 
 /// 金标墙钟（`MANIFEST.nowMs`）。
@@ -682,4 +682,90 @@ fn duo_result_uses_top_two_cutoff() {
     let solo = &finished("real-bg-36393").records()[0];
     assert_eq!(solo.bg_place, Some(4));
     assert_eq!(solo.result, "WON");
+}
+
+/// WP-4C（F1-07）：饰品四选一的选择窗口与结算（真实 Duo 回放）。
+///
+/// 第 24391–24396 行 `EntityChoices id=2`：Source 是小型饰品槽位 244，四件候选（按 Entities 序）；
+/// 第 24460 行 `EntitiesChosen` 关窗（日志不带选中项）；第 24539 行槽位 244 经 CHANGE_ENTITY 变成
+/// `BG30_MagicItem_426`——这才认出选中项。第二次（大型，第 56277 行起）同理，选中 `…422t`（第 56459 行）。
+#[test]
+fn duo_trinket_offer_window_then_pick() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    let mut r = Replay::open("real-bg-duo-206605");
+    r.feed_through(24396);
+    let offer = r.bg().offer.expect("选择窗口打开时出候选表");
+    assert_eq!(offer.kind, BgOfferKind::Trinket);
+    let ids: Vec<String> = offer.candidates.iter().map(|c| c.card_id.clone()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "BG30_MagicItem_803".to_string(),
+            "BG30_MagicItem_416".into(),
+            "BG30_MagicItem_426".into(),
+            "BG30_MagicItem_998".into(),
+        ]
+    );
+    assert!(
+        offer
+            .candidates
+            .iter()
+            .all(|c| c.stat_id.as_deref() == Some(c.card_id.as_str())),
+        "饰品的统计口径 id 就是 cardId"
+    );
+    assert!(
+        offer.candidates.iter().all(|c| !c.name.is_empty()),
+        "候选带卡名"
+    );
+
+    r.feed_through(24461);
+    assert!(r.bg().offer.is_none(), "EntitiesChosen 之后候选表下屏");
+    assert!(
+        r.tracker.bg.bg_offer_picks.is_empty(),
+        "槽位还没换身份：选中项未知，不猜"
+    );
+
+    r.feed_through(24539);
+    let picks = r.tracker.bg.bg_offer_picks.clone();
+    assert_eq!(picks.len(), 1, "槽位换成候选之一 = 选中");
+    assert_eq!(picks[0].chosen, "BG30_MagicItem_426");
+    assert_eq!(picks[0].offered.len(), 4);
+    assert!(
+        r.tracker.bg.bg_offer.is_none(),
+        "结算后不再挂着待结算的选择"
+    );
+
+    // 局末落库：两次选择都进了战绩（本机统计的来源）
+    let rec = &finished("real-bg-duo-206605").records()[0];
+    let picks = rec.bg_offer_picks.as_ref().expect("战绩带选择记录");
+    let chosen: Vec<&str> = picks.iter().map(|p| p.chosen.as_str()).collect();
+    assert_eq!(chosen, ["BG30_MagicItem_426", "BG30_MagicItem_422t"]);
+    assert!(picks.iter().all(|p| p.kind == BgOfferKind::Trinket));
+    assert_eq!(
+        picks[1].offered,
+        vec![
+            "BG30_MagicItem_420t".to_string(),
+            "BG30_MagicItem_422t".into(),
+            "BG30_MagicItem_543".into(),
+            "BG30_MagicItem_916".into(),
+        ]
+    );
+}
+
+/// WP-4C：普通发现（随从三选一）不是选择统计的对象；没有饰品的老日志战绩里不出现这个键。
+#[test]
+fn plain_discovers_leave_no_offer_records() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    // 第 46107 行 `EntityChoices id=3`：来源未知实体、三张随从
+    let mut r = Replay::open("real-bg-duo-206605");
+    r.feed_through(46111);
+    assert!(r.bg().offer.is_none(), "随从发现不出候选表");
+    for case in ["real-bg-139963", "real-bg-36393"] {
+        assert!(
+            finished(case).records()[0].bg_offer_picks.is_none(),
+            "{case}: 没有饰品选择的对局不写 bgOfferPicks"
+        );
+    }
 }

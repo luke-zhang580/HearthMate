@@ -1163,6 +1163,13 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
         }
     }
 
+    // WP-4C（F1-07）：饰品 / 黑暗赠礼候选叠云端（Firestone，云统计开关下）与本机统计。
+    // 本机统计按当前模式分桶：Duo 名次 1–4，不能与单人混算。
+    let offer_bucket = lk.bg_offer_mine.bucket(snapshot.game.game_type.as_deref());
+    if let Some(offer) = snapshot.bg.as_mut().and_then(|bg| bg.offer.as_mut()) {
+        attach_bg_offer_stats(offer, &lk.bg_trinkets, offer_bucket);
+    }
+
     // 战棋：云端英雄场均 / 前四 / 第一叠到已入场英雄与英雄选择候选上；官方榜 MMR 按名字查。
     if let Some(bg) = snapshot.bg.as_mut() {
         if !lk.bg_heroes.is_empty() {
@@ -1205,6 +1212,35 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
             if !mmr.is_empty() {
                 bg.opp_mmr = Some(mmr);
             }
+        }
+    }
+}
+
+/// WP-4C（F1-07）：给饰品 / 黑暗赠礼候选叠统计（纯查表）。
+///
+/// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面写「无云端数据」；
+/// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面据此如实标「样本不足」）。
+fn attach_bg_offer_stats(
+    offer: &mut hm_core::types::BgOfferVM,
+    cloud: &indexmap::IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>,
+    mine: &indexmap::IndexMap<String, hm_core::bg::offers::BgOfferPersonalStat>,
+) {
+    let trinket = offer.kind == hm_core::types::BgOfferKind::Trinket;
+    for c in &mut offer.candidates {
+        let Some(id) = c.stat_id.clone() else {
+            continue;
+        };
+        if trinket {
+            if let Some(st) = cloud.get(&id) {
+                c.cloud_avg_place = Some(st.avg_place).filter(|v| v.is_finite());
+                c.cloud_pick_pct = st.pick_rate.map(|r| r * 100.0).filter(|v| v.is_finite());
+                c.cloud_n = Some(st.n.round() as i64);
+            }
+        }
+        if let Some(st) = mine.get(&id) {
+            c.my_offered = Some(st.offered);
+            c.my_picked = Some(st.picked);
+            c.my_avg_place = st.avg_place();
         }
     }
 }
@@ -2615,6 +2651,93 @@ mod tests {
             bg.hero_picks.as_ref().expect("候选")[0].avg_place,
             Some(3.9)
         );
+    }
+
+    /// WP-4C（F1-07）：饰品候选叠 Firestone 统计（选取率换成百分比）与本机统计（按模式分桶）；
+    /// 云端没有的只叠本机，本机没出现过的不写；黑暗赠礼不查云端（没有公开统计）。
+    #[test]
+    fn bg_offer_candidates_get_cloud_and_personal_stats() {
+        use hm_core::types::{BgOfferCandidateVM, BgOfferKind, BgOfferVM};
+        let cand = |id: &str| BgOfferCandidateVM {
+            card_id: id.to_string(),
+            stat_id: Some(id.to_string()),
+            ..BgOfferCandidateVM::default()
+        };
+        let mut lk = lookups();
+        lk.bg_trinkets.insert(
+            "T_A".to_string(),
+            hm_data::cloud::bg_trinkets::BgTrinketCloudStat {
+                avg_place: 3.77,
+                pick_rate: Some(0.336),
+                n: 37860.0,
+            },
+        );
+        lk.bg_offer_mine.solo.insert(
+            "T_B".to_string(),
+            hm_core::bg::offers::BgOfferPersonalStat {
+                offered: 4,
+                picked: 2,
+                placed: 2,
+                place_sum: 7,
+            },
+        );
+        lk.bg_offer_mine.duo.insert(
+            "T_A".to_string(),
+            hm_core::bg::offers::BgOfferPersonalStat {
+                offered: 1,
+                picked: 1,
+                placed: 1,
+                place_sum: 1,
+            },
+        );
+        let mut snap = hm_core::types::AppState {
+            game: hm_core::types::GameVM {
+                game_type: Some("GT_BATTLEGROUNDS".to_string()),
+                ..hm_core::types::GameVM::default()
+            },
+            bg: Some(hm_core::types::BgVM {
+                offer: Some(BgOfferVM {
+                    kind: BgOfferKind::Trinket,
+                    candidates: vec![cand("T_A"), cand("T_B"), cand("T_C")],
+                }),
+                ..hm_core::types::BgVM::default()
+            }),
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lk);
+        let offer = snap
+            .bg
+            .as_ref()
+            .and_then(|b| b.offer.clone())
+            .expect("候选表");
+        let a = &offer.candidates[0];
+        assert_eq!(a.cloud_avg_place, Some(3.77));
+        assert!((a.cloud_pick_pct.expect("选取率") - 33.6).abs() < 1e-9);
+        assert_eq!(a.cloud_n, Some(37860));
+        assert!(a.my_offered.is_none(), "单人局不吃 Duo 那一桶");
+        let b = &offer.candidates[1];
+        assert!(b.cloud_avg_place.is_none(), "云端没有的不下伪分");
+        assert_eq!((b.my_offered, b.my_picked), (Some(4), Some(2)));
+        assert_eq!(b.my_avg_place, Some(3.5));
+        let c = &offer.candidates[2];
+        assert!(c.cloud_avg_place.is_none() && c.my_offered.is_none());
+
+        // Duo 局换桶；黑暗赠礼不查云端
+        snap.game.game_type = Some("GT_BATTLEGROUNDS_DUO".to_string());
+        if let Some(o) = snap.bg.as_mut().and_then(|b| b.offer.as_mut()) {
+            o.kind = BgOfferKind::DarkGift;
+            o.candidates = vec![cand("T_A")];
+        }
+        attach_store_lookups(&mut snap, &lk);
+        let a = snap
+            .bg
+            .as_ref()
+            .and_then(|b| b.offer.clone())
+            .expect("候选表")
+            .candidates[0]
+            .clone();
+        assert!(a.cloud_avg_place.is_none(), "黑暗赠礼没有云端统计");
+        assert_eq!((a.my_offered, a.my_picked), (Some(1), Some(1)));
     }
 
     #[test]

@@ -116,6 +116,9 @@ fn exported_types() -> Vec<Exported> {
         BgHeroPickVM,
         BgHeroVM,
         BgMinionTraits,
+        // WP-4C（F1-07）
+        BgOfferCandidateVM,
+        BgOfferVM,
         BgPoolVM,
         BgSimResultVM,
         BgSimSampleStepVM,
@@ -148,6 +151,8 @@ fn exported_types() -> Vec<Exported> {
         HsWindowVM,
         MatchBgCombat,
         MatchBgCombatMinion,
+        // WP-4C（F1-07）
+        MatchBgOfferPick,
         MatchPlayedCard,
         MatchRecord,
         MatchSummary,
@@ -227,6 +232,8 @@ fn exported_types() -> Vec<Exported> {
         ArenaTimeSlice,
         ArenaWrKind,
         BgMmrSlice,
+        // WP-4C（F1-07）
+        BgOfferKind,
         BgPoolRemainingDoubt,
         BgSimEngine,
         BgSimOutcome,

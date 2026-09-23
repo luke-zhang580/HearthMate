@@ -31,6 +31,7 @@
 //! | `bgLeaderboard.ts`（去 fetch） | [`leaderboard`] |
 //! | `shared/bgTribes.ts` | [`tribes`] |
 //! | `shared/bgView.ts` 的 `bgMinionInAvailableRaces` / `bgPoolRemainingDoubt` | [`view`] |
+//! | （Rust 新增，WP-4C）饰品 / 黑暗赠礼选择与本机统计 | [`offers`] |
 //!
 //! # 输入：`BgContext`
 //!
@@ -58,6 +59,7 @@
 pub mod hero_picks;
 pub mod hp_curve;
 pub mod leaderboard;
+pub mod offers;
 pub mod ops;
 pub mod pool;
 pub mod session;

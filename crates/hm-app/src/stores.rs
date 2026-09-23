@@ -288,6 +288,8 @@ impl SettingsSnapshot {
 #[derive(Debug, Default)]
 pub struct CloudState {
     pub bg_heroes: Option<IndexMap<String, BgHeroCloudStat>>,
+    /// WP-4C（F1-07）：战棋饰品选取后平均名次 / 选取率（Firestone，云统计开关下）
+    pub bg_trinkets: Option<IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>>,
     pub arena_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
     pub arena_ug_cards: Option<IndexMap<String, ArenaCardCloudStat>>,
     pub arena_class_normal: Option<IndexMap<String, ArenaClassCloudStat>>,
@@ -640,6 +642,10 @@ pub struct StoreLookups {
     pub bg_heroes: IndexMap<String, BgHeroCloudStat>,
     /// 官方战棋榜（对手 MMR）
     pub leaderboard: Vec<hm_core::bg::leaderboard::BgLeaderboardRow>,
+    /// WP-4C（F1-07）：云端战棋饰品统计（云统计关闭时为空）
+    pub bg_trinkets: IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>,
+    /// WP-4C（F1-07）：本机战绩派生的饰品 / 黑暗赠礼统计（单人 / Duo 分桶）
+    pub bg_offer_mine: hm_core::bg::offers::BgOfferPersonalStats,
 }
 
 impl StoreLookups {
@@ -2354,6 +2360,9 @@ impl Stores {
                 .map(|r| (r.deck_code.clone(), r.opp_name.clone(), r.result.clone()))
                 .collect()
         });
+        // WP-4C：饰品 / 黑暗赠礼的本机统计（纯计数，只扫带 `bgOfferPicks` 的战棋记录）
+        let bg_offer_mine =
+            self.with_matches(|m| hm_core::bg::offers::bg_offer_personal_stats(m.records()));
         let matches = rows
             .into_iter()
             .map(|(deck_code, opp_name, result)| MatchLite {
@@ -2372,11 +2381,12 @@ impl Stores {
                 })
                 .collect::<IndexMap<_, _>>()
         });
-        let (bg_heroes, leaderboard) = {
+        let (bg_heroes, leaderboard, bg_trinkets) = {
             let state = read_or_recover(&self.cloud_state);
             (
                 state.bg_heroes.clone().unwrap_or_default(),
                 state.leaderboard_rows.clone(),
+                state.bg_trinkets.clone().unwrap_or_default(),
             )
         };
         let out = Arc::new(StoreLookups {
@@ -2384,6 +2394,8 @@ impl Stores {
             discover_wr,
             bg_heroes,
             leaderboard,
+            bg_trinkets,
+            bg_offer_mine,
         });
         lock_or_recover(&self.memo).lookups = Some((key, Arc::clone(&out)));
         out
@@ -4309,6 +4321,8 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
     }
     c.configure_slice(&resolved);
     let bg = c.bg_hero_stats(http.as_ref());
+    // WP-4C（F1-07）：饰品统计（`enabled` 为假时服务直接返回 None，不出网）
+    let bg_trinkets = c.bg_trinket_stats(http.as_ref());
     let arena = c.arena_card_stats(http.as_ref(), "arena", "global");
     let arena_ug = c.arena_card_stats(http.as_ref(), "underground", "global");
     let archetypes = c.constructed_archetypes(http.as_ref());
@@ -4371,6 +4385,9 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         }
         if bg.is_some() {
             state.bg_heroes = bg;
+        }
+        if bg_trinkets.is_some() {
+            state.bg_trinkets = bg_trinkets;
         }
         let fresh_arena_tables = arena.is_some() || arena_ug.is_some();
         if arena.is_some() {

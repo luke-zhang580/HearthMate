@@ -935,6 +935,53 @@ export interface BgVM {
    * 只在选人阶段有值；选定后清空。云端字段由 main 的 mergeBgHeroCloudStats 注入。
    */
   heroPicks?: BgHeroPickVM[];
+  /** WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省 */
+  offer?: BgOfferVM;
+}
+
+/* ───────── WP-4C：战棋饰品 / 黑暗赠礼选择统计（F1-07 / PR-08） ─────────
+ * 两路数据：Firestone 公开统计（云统计开关下，D-11 自用口径，只有饰品）与本机战绩派生
+ * （`MatchRecord.bgOfferPicks`，旧记录缺省）。样本不足由渲染层如实标出。
+ */
+
+/** 选择类型：饰品四选一 / 黑暗赠礼三选一 */
+export type BgOfferKind = 'trinket' | 'darkGift';
+
+/** 选择时刻的一个候选 */
+export interface BgOfferCandidateVM {
+  cardId: string;
+  name: string;
+  /** 统计口径 id：饰品 = 饰品 cardId；黑暗赠礼 = 礼品法术 cardId（识别不出时缺省） */
+  statId?: string;
+  /** 黑暗赠礼：礼品名（识别不出时缺省） */
+  giftName?: string;
+  /** Firestone 公开统计：选取后的平均名次（云统计开关下才有） */
+  cloudAvgPlace?: number;
+  /** Firestone 公开统计：选取率百分比 0–100 */
+  cloudPickPct?: number;
+  /** Firestone 公开统计样本量 */
+  cloudN?: number;
+  /** 本机战绩（同模式）：它出现在候选里的次数 */
+  myOffered?: number;
+  /** 本机战绩（同模式）：选了它的次数 */
+  myPicked?: number;
+  /** 本机战绩（同模式）：选了它的那几局的平均名次 */
+  myAvgPlace?: number;
+}
+
+/** 饰品 / 黑暗赠礼选择时刻的候选表（`BgVM.offer`） */
+export interface BgOfferVM {
+  kind: BgOfferKind;
+  candidates: BgOfferCandidateVM[];
+}
+
+/** 战绩里的一次饰品 / 黑暗赠礼选择（`MatchRecord.bgOfferPicks[]`） */
+export interface MatchBgOfferPick {
+  kind: BgOfferKind;
+  /** 本次给出的候选（统计口径 id，按候选顺序） */
+  offered: string[];
+  /** 选中的那个（统计口径 id） */
+  chosen: string;
 }
 
 /** 战棋随从池浏览器；非战棋对局为 null */
@@ -1613,6 +1660,8 @@ export interface MatchRecord {
   rank?: RankMedal;
   /** 开局先后手；旧记录或缺证据时缺省 */
   coinPlay?: 'coin' | 'play';
+  /** WP-4C（F1-07）：战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；旧记录与非战棋局缺省 */
+  bgOfferPicks?: MatchBgOfferPick[];
 }
 
 export interface AppState {
