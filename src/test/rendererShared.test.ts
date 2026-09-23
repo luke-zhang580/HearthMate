@@ -456,8 +456,9 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
     [],
     `shared/overlay.ts 有无生产消费者的导出：${dead.join(', ')}（要么让渲染层 import，要么删掉）`,
   );
-  // 扫描面必须与 eslint / prettier 一致：src/shared/generated 是 cargo 生成、不入版本库的
-  // 契约对照件，算进来会让这份报告「跑没跑过 cargo」两个数（实测 58 vs 220）。
+  // 扫描面必须与 eslint / prettier 一致：src/shared/generated 是旧的 cargo 对照件目录（不入版本库、
+  // 本机可能残留），算进来会让这份报告「跑没跑过 cargo」两个数（实测 58 vs 220）。
+  // D-1 入库的生成物在 src/shared/contract/，照常参与扫描（它是契约出口，经 index.ts 汇总）。
   // 只断言报告里没有它是不够的——那个目录在没跑过 cargo 的机器上压根不存在，断言会空转；
   // 所以直接断言脚本的排除清单本身。
   assert.ok(

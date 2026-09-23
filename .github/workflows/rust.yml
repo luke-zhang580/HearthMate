@@ -139,9 +139,10 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-      # 契约守卫的 ts-rs 对照件写在目标目录（CARGO_TARGET_TMPDIR，C3-14；此前写进
-      # src/shared/generated/）。测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
+      # 测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
+      # D-1 起契约生成物入库在 src/shared/contract/（ts_contract 只在 HM_TS_BLESS=1 时写回，门禁模式只读）；
+      # 旧的对照件目录 src/shared/generated/ 被 .gitignore 遮住，porcelain 看不见它，单独断言不存在（IR-G-13）。
       - name: Working tree must stay clean
         shell: bash
         run: |
@@ -149,6 +150,11 @@ jobs:
           if [ -n "$dirty" ]; then
             echo "::error::测试 / 构建让工作区变脏（含未跟踪文件）："
             echo "$dirty"
+            exit 1
+          fi
+          if [ -e src/shared/generated ]; then
+            echo "::error::src/shared/generated/ 出现了：有测试又往旧的对照件目录写东西（被 .gitignore 遮住，porcelain 看不见）"
+            ls -la src/shared/generated
             exit 1
           fi
 

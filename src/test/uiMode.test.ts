@@ -27,6 +27,8 @@ const read = (rel: string): string => {
 const walk = (dir: string, out: string[] = []): string[] => {
   for (const name of fs.readdirSync(path.join(ROOT, dir))) {
     const rel = `${dir}/${name}`;
+    // 旧 ts-rs 对照件目录的本机残留（.gitignore 遮住、CI 上不存在）不扫，免得本机与 CI 两个结论（IR-G-13）
+    if (rel === 'src/shared/generated') continue;
     if (fs.statSync(path.join(ROOT, rel)).isDirectory()) walk(rel, out);
     else if (rel.endsWith('.ts')) out.push(rel);
   }
