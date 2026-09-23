@@ -990,3 +990,96 @@ fn b2_16_dragon_soul_is_consumed_after_mulligan() {
         "拆分是确定的，不降级"
     );
 }
+
+/* ─────────────── B2-08 / B2-19：牌库里的生成牌（created / 「?」桶） ─────────────── */
+
+fn with_creator(mut ev: PowerEvent, creator: &str) -> PowerEvent {
+    if let PowerEvent::Zone {
+        creator_card_id, ..
+    } = &mut ev
+    {
+        *creator_card_id = Some(creator.into());
+    }
+    ev
+}
+
+fn deck_reveal(entity_id: i64, card_id: &str) -> PowerEvent {
+    PowerEvent::Reveal {
+        entity_id,
+        card_id: card_id.into(),
+        controller: 1,
+        zone: "DECK".into(),
+        premium: 0,
+        identity_changed: None,
+        creator_dbf_id: None,
+        creator_card_id: Some("SRC".into()),
+    }
+}
+
+/// B2-08：已知身份的生成牌在牌库里被再次揭示（Xavius / 拼点 / 疏浚），created 被重复计数；
+/// 两张都抽走后牌库面板还剩 1 张幽灵 X。
+#[test]
+fn b2_08_revealed_known_created_card_is_not_double_counted() {
+    let mut t = started(vec![card("A", 11, "MINION"), card("X", 31, "SPELL")]);
+    t.deck.add(11, 2);
+    feed(
+        &mut t,
+        &[
+            with_creator(zone(40, "X", 1, "CREATED", "DECK"), "SRC"),
+            with_creator(zone(41, "X", 1, "CREATED", "DECK"), "SRC"),
+            deck_reveal(40, "X"),
+        ],
+    );
+    assert_eq!(t.cs.created.get("X"), Some(&2), "同一实体不第二次计入");
+    feed(
+        &mut t,
+        &[
+            zone(40, "X", 1, "DECK", "HAND"),
+            zone(41, "X", 1, "DECK", "HAND"),
+        ],
+    );
+    assert_eq!(t.cs.created.get("X"), Some(&0));
+    let vm = t.deck_vm().expect("有卡组");
+    assert!(
+        !vm.created_cards.iter().any(|c| c.card_id == "X"),
+        "不留幽灵"
+    );
+}
+
+/// B2-08：隐藏的 CREATED→DECK 记进「?」桶；牌库内揭示时「转正」成具体卡，离库时按卡扣。
+#[test]
+fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
+    let mut t = started(vec![card("A", 11, "MINION"), card("X", 31, "SPELL")]);
+    t.deck.add(11, 2);
+    feed(
+        &mut t,
+        &[with_creator(zone(40, "", 1, "CREATED", "DECK"), "SRC")],
+    );
+    assert_eq!(t.cs.created.get("?"), Some(&1), "隐藏洗入先记「?」");
+    feed(&mut t, &[deck_reveal(40, "X")]);
+    assert_eq!(t.cs.created.get("?"), Some(&0), "揭示即转正");
+    assert_eq!(t.cs.created.get("X"), Some(&1));
+    feed(&mut t, &[zone(40, "X", 1, "DECK", "HAND")]);
+    assert_eq!(t.cs.created.get("X"), Some(&0));
+    assert_eq!(t.cs.created.get("?"), Some(&0));
+}
+
+/// B2-19：「从牌库发现」的生成池（Xavius EDR_856，source=deck）不含已知身份的洗入牌。
+#[test]
+fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
+    let mut t = started(vec![
+        card("A", 11, "MINION"),
+        card("X", 31, "MINION"),
+        card("EDR_856", 500, "MINION"),
+    ])
+    .with_rules(Box::new(repo_rules()));
+    t.deck.add(11, 2);
+    feed(
+        &mut t,
+        &[with_creator(zone(40, "X", 1, "CREATED", "DECK"), "SRC")],
+    );
+    let related = t.dynamic_related("EDR_856").expect("有生成池");
+    let ids: Vec<&str> = related.cards.iter().map(|c| c.card_id.as_str()).collect();
+    assert!(ids.contains(&"A"), "卡组条目在池里：{ids:?}");
+    assert!(ids.contains(&"X"), "已知身份的洗入牌也在牌库里：{ids:?}");
+}

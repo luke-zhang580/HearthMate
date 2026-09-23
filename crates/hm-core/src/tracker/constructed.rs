@@ -1237,17 +1237,9 @@ impl Tracker {
         if self.bg.bg_mode && zone == "PLAY" && !card_id.is_empty() {
             self.bg_reveal_play(entity_id, card_id, controller);
         }
-        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制等）
-        if controller == self.cs.my_player_id
-            && zone == "DECK"
-            && !card_id.is_empty()
-            && (self.is_azalina_copy(None, *creator_dbf_id) || self.dbf_of(card_id).is_none())
-        {
-            let unk = self.cs.created.get("?").copied().unwrap_or(0);
-            if unk > 0 {
-                self.cs.created.insert("?".to_string(), unk - 1);
-            }
-            self.inc_created(card_id);
+        // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）
+        if controller == self.cs.my_player_id && zone == "DECK" && !card_id.is_empty() {
+            self.note_my_deck_reveal(entity_id, card_id, *creator_dbf_id);
         }
         // 对手手牌被明示
         if controller != self.cs.my_player_id && zone == "HAND" && !card_id.is_empty() {
@@ -1347,6 +1339,43 @@ impl Tracker {
         }
         if controller == self.cs.my_player_id && zone == "HAND" {
             self.note_opening_coin_play_if_due();
+        }
+    }
+
+    /// 我方牌库内的牌被揭示身份时的 created 记账（B2-08）。
+    ///
+    /// - 隐藏洗入的生成牌（记在「?」桶、origin 为空）：「?」转正成具体卡；
+    /// - 已按这个身份计入过的生成牌（洗入时身份就可见）：不再计第二次——旧实现在这里重复
+    ///   `inc_created`，两张都抽走后牌库面板还剩一张幽灵；
+    /// - 生成牌被揭示成另一张（牌库内变形）：旧身份扣掉、新身份记上；
+    /// - 其余（非生成实体）：卡组码里没有的卡 / 裂魂者复制按旧口径记进 created。
+    fn note_my_deck_reveal(&mut self, entity_id: i64, card_id: &str, creator_dbf_id: Option<i64>) {
+        let generated = self.cs.my_deck_generated.contains(&entity_id);
+        let origin = self.cs.my_deck_origin.get(&entity_id).cloned();
+        match origin {
+            Some(o) if generated && o.is_empty() => {
+                let unk = self.cs.created.get("?").copied().unwrap_or(0);
+                if unk > 0 {
+                    self.cs.created.insert("?".to_string(), unk - 1);
+                }
+                self.inc_created(card_id);
+                self.cs
+                    .my_deck_origin
+                    .insert(entity_id, card_id.to_string());
+            }
+            Some(o) if generated && o == card_id => {}
+            Some(o) if generated => {
+                self.dec_created_only(&o);
+                self.inc_created(card_id);
+                self.cs
+                    .my_deck_origin
+                    .insert(entity_id, card_id.to_string());
+            }
+            _ => {
+                if self.is_azalina_copy(None, creator_dbf_id) || self.dbf_of(card_id).is_none() {
+                    self.inc_created(card_id);
+                }
+            }
         }
     }
 
@@ -1556,7 +1585,12 @@ impl Tracker {
     pub fn apply_deck_zone(&mut self, ev: &ZoneEv, from_mine: bool, az_copy: bool) {
         if ev.from == "DECK" && ev.to != "DECK" {
             self.drop_deck_known(ev.entity_id);
-            if !self.deck_origins(from_mine).contains_key(&ev.entity_id) {
+            // 隐藏洗入的生成牌 origin 记的是空串（B2-08）：离库时身份可见就补上
+            if self
+                .deck_origins(from_mine)
+                .get(&ev.entity_id)
+                .is_none_or(String::is_empty)
+            {
                 self.deck_origins_mut(from_mine)
                     .insert(ev.entity_id, ev.card_id.clone());
             }
@@ -1671,6 +1705,16 @@ impl Tracker {
             } else {
                 self.opp_inc_remaining(&origin_card_id);
             }
+        } else if to_mine
+            && ev.card_id.is_empty()
+            && ev.from == "CREATED"
+            && self.cs.my_deck_generated.contains(&ev.entity_id)
+            && !self.cs.my_deck_origin.contains_key(&ev.entity_id)
+        {
+            // 隐藏的生成牌进我方牌库：记进「?」桶（B2-08），牌库内揭示时转正、离库时按卡扣
+            self.inc_created("");
+            self.cs.my_deck_origin.insert(ev.entity_id, String::new());
+            self.cs.my_deck_debited.shift_remove(&ev.entity_id);
         } else if !ev.card_id.is_empty() {
             if to_mine {
                 self.inc_created(&ev.card_id);
