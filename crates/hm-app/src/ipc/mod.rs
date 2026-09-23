@@ -864,14 +864,8 @@ mod tests {
         }
     }
 
-    /// 入参名与前端 shim 的唯一登记面逐条对拍。
-    ///
-    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
-    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
-    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
-    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
-    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
-    /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里。
+    /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里（IR-G-06：这份文档注释此前
+    /// 错贴了 `arg_names_match_frontend_shim` 的说明，两条用例各自的注释已拆开）。
     ///
     /// 取不到时 `t()` 回落到硬编码的中文 fallback，**不报错**——于是英文界面上冒出中文，
     /// 而且只有把界面切到英文才看得见。`mask.opponent` 一度被写成 `streamer.opponent`
@@ -971,6 +965,65 @@ mod tests {
         );
     }
 
+    /// `card_id` → `cardId`（Tauri 命令参数的默认 `rename_all`）。
+    fn snake_to_camel(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut upper_next = false;
+        for ch in s.chars() {
+            if ch == '_' {
+                upper_next = true;
+            } else if upper_next {
+                out.extend(ch.to_uppercase());
+                upper_next = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    /// IR-G-02·红测：`arg_names_match_frontend_shim` 只对拍两份手抄的登记面
+    /// （`ChannelPolicy::args` ↔ api.ts 的 `IPC_ARG_NAMES`），谁都不读真实的
+    /// `#[tauri::command]` 函数签名。8397fb5 那类回归的最小复现：把 `get-card-details` 的
+    /// `card_id` 形参改名成 `id`，两份手抄表可以一字不改、继续互相一致——`arg_names_match_frontend_shim`
+    /// 全绿，但运行期 Tauri 按名字取参数已经拿不到 `cardId` 了（静默收到 `None`）。
+    ///
+    /// 这条用例直接断言「模拟改名后的真实形参」与登记面一致，此刻应为红：证明只对拍两份
+    /// 手抄表堵不住这类回归。落地 `command_args_match_real_signatures`（读真实源码）后，
+    /// 这条红测退役。
+    #[test]
+    fn ir_g_02_hand_copied_tables_miss_signature_rename() {
+        let policy_args = IPC_CHANNEL_POLICY
+            .iter()
+            .find(|p| p.channel == "get-card-details")
+            .expect("登记面里没有 get-card-details")
+            .args;
+        // 两份手抄表依然彼此一致：光靠这个对拍看不出问题。
+        assert_eq!(policy_args.to_vec(), vec!["cardId", "premium"]);
+        // 运行期真正发生的事：形参已经改名成 `id`，与登记面不一致。
+        let mutated_signature_args = ["id", "premium"];
+        assert_eq!(
+            mutated_signature_args
+                .iter()
+                .map(|s| snake_to_camel(s))
+                .collect::<Vec<_>>(),
+            policy_args.to_vec(),
+            "真实形参（模拟改名后）应与登记面一致；不一致说明只对拍两份手抄表堵不住形参改名"
+        );
+    }
+
+    /// 入参名与前端 shim 的唯一登记面逐条对拍。
+    ///
+    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
+    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
+    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
+    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
+    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
+    ///
+    /// 这条用例只对拍两份手抄的登记面（`ChannelPolicy::args` ↔ `IPC_ARG_NAMES`），**不**读
+    /// 真实的 `#[tauri::command]` 形参——两份手抄表可以一起改错、一起漏改，这里照样全绿
+    /// （见 `ir_g_02_hand_copied_tables_miss_signature_rename`）。真正读源码签名的对拍见
+    /// `command_args_match_real_signatures`（IR-G-02）。
     #[test]
     fn arg_names_match_frontend_shim() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
