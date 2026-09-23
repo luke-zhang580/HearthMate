@@ -10,6 +10,7 @@
 //! | [`season`] | 赛季窗口与摘要（补丁日或回退 30 天） |
 //! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
 //! | [`repair`] | 一次性历史修复的门禁、会话目录枚举、事件重放接线 |
+//! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定（WP-4D，F1-06 c） |
 //!
 //! # 一条贯穿全模块的口径：时间用日志钟，不用墙钟
 //!
@@ -20,6 +21,7 @@
 pub mod deck_sync;
 pub mod events;
 pub mod live;
+pub mod packages;
 pub mod repair;
 pub mod runs;
 pub mod season;
@@ -32,6 +34,10 @@ pub use deck_sync::{
 pub use events::{
     arena_draft_mode_ends_run, arena_offer_ui_drafting, arena_should_flush_contains_on_event,
     ArenaEvent, DeckBlock, DeckQueueKind, DeckTrigger, ARENA_CONTAINS_SETTLE_MS,
+};
+pub use packages::{
+    arena_package_book_file, arena_package_hints, learn_arena_package_groups, ArenaPackageBook,
+    ArenaPackageGroup, ArenaPackageIndex, ARENA_PACKAGE_BOOK_FILE,
 };
 pub use repair::{
     list_arena_session_dirs, replay_arena_events, replay_deck_blocks, replay_decks_log_text,

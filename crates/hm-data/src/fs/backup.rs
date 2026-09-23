@@ -55,6 +55,8 @@ pub const BACKUP_USER_DATA_FILES: [&str; 14] = [
     "decks.json.wal",
     "settings.json",
     "arena.json",
+    // 本机「传说 → 组卡」表（WP-4D，F1-06 c）：选秀时一局局攒下来的，重下载不回来
+    "arena-packages.json",
     "quality.json",
     "meta-stats.json",
     "archetypes.json",

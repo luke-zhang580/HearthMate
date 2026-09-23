@@ -314,7 +314,23 @@ isPackageCard?: boolean,
 /**
  * 父选项 cardId（三选一里的那张礼包）
  */
-packageOf?: string, };
+packageOf?: string, 
+/**
+ * 整组（父卡 + 礼包子卡）评分的均值，与 `rankScore` 同口径；组里没有一张有评分时缺省
+ */
+packageAvg?: number, 
+/**
+ * 整组评分最低的那一张
+ */
+packageMin?: number, 
+/**
+ * 整组张数（父卡 + 子卡）
+ */
+packageSize?: number, 
+/**
+ * 其中有评分的张数；小于 `packageSize` 时均值 / 最低只按有数据的几张算
+ */
+packageScored?: number, };
 
 export type ArenaOfferSource = "memory";
 
@@ -331,6 +347,39 @@ statsContext?: ArenaStatContext,
  * 职业平均入组胜率 0–100（Firestone class overview）
  */
 classWr?: number, };
+
+export type ArenaRedraftCardVM = { cardId: string, name: string, cost: number, 
+/**
+ * 当前牌组里的张数
+ */
+count: number, 
+/**
+ * 云端评分：与三选一 `rankScore` 同口径、按空牌组投影（有入组样本时即入组胜率）；无样本缺省
+ */
+score?: number, wr?: number, wrKind?: ArenaWrKind, n?: number, 
+/**
+ * 入组胜率 − 职业平均（百分点）
+ */
+deckImpact?: number, lowData?: boolean, 
+/**
+ * 标为「可考虑替换」的张数（1..=count）；不在建议之列时缺省。
+ * 只是按分数给的建议：样本不足或无数据的牌一律不标
+ */
+replaceCount?: number, };
+
+export type ArenaRedraftVM = { 
+/**
+ * 所属轮次（主窗据此挂到对应的轮次卡片上）
+ */
+runId: string, 
+/**
+ * 按评分从低到高；无样本的排在最后
+ */
+cards: Array<ArenaRedraftCardVM>, 
+/**
+ * 本次最多标出几张（地下竞技场每次重抽 5 张）
+ */
+replaceN: number, statsMode?: ArenaStatsMode, statsContext?: ArenaStatContext, };
 
 export type ArenaPick = { cardId: string, name: string, };
 

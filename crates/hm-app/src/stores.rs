@@ -488,6 +488,8 @@ pub struct ArenaRunsView {
     pub season: hm_data::arena::season::ArenaSeasonRecap,
     /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象，C1-01）
     pub season_vm: hm_core::types::ArenaSeasonVM,
+    /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序（WP-4D，F1-06 b）；与轮次行同一次构建
+    pub redraft: Option<hm_core::types::ArenaRedraftVM>,
 }
 
 /// 存档问题的发布快照（B4-02）。
@@ -2188,7 +2190,12 @@ impl Stores {
             self.arena_contains_due.store(0, Ordering::Relaxed);
             self.with_arena(|a| a.finish_contains());
         }
-        self.with_arena(|a| apply_arena_event(a, event, catchup));
+        self.with_arena(|a| {
+            // 冷启动追赶也可能赶在卡库就绪之前：读不到稀有度的选牌照一次性修复同口径登记（IR-B-05）
+            a.set_catching_up(catchup);
+            apply_arena_event(a, event, catchup);
+            a.set_catching_up(false);
+        });
         match event {
             CoreArenaEvent::ContainsBegin { .. } | CoreArenaEvent::Contains { .. } => {
                 self.arena_contains_due.store(
@@ -2941,6 +2948,47 @@ impl Stores {
         (view.season_vm.clone(), view.rows.len() as i64)
     }
 
+    /// `hs.arenaRedraft`（WP-4D，F1-06 b）：进行中轮次处于重抽时的整副排序。
+    ///
+    /// 每帧都调：不在重抽中时只取一次竞技场锁就返回（绝大多数帧），在重抽中时与
+    /// [`Stores::arena_season`] 共用同一份记忆化（命中即克隆这一小份）。
+    #[must_use]
+    pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_core::types::ArenaRedraftVM> {
+        let redrafting = self.with_arena(|a| {
+            a.current()
+                .is_some_and(|r| r.done != Some(true) && r.redrafting == Some(true))
+        });
+        if !redrafting {
+            return None;
+        }
+        self.arena_runs_view(cloud_enabled).redraft.clone()
+    }
+
+    /// 本帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
+    ///
+    /// 偏移失准（`offsetsSuspect`）的帧不学：那时读到的候选可能是垃圾串拼出的合法形状。
+    /// 返回表是否有变化；表只在对局里给对手提示用，调用方**不必**为它广播。
+    pub fn learn_arena_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
+        if mem.offsets_suspect == Some(true) {
+            return false;
+        }
+        let (Some(choices), Some(packages)) =
+            (mem.arena_choices.as_deref(), mem.arena_packages.as_deref())
+        else {
+            return false;
+        };
+        if choices.len() != 3 || packages.len() != 3 || packages.iter().all(Vec::is_empty) {
+            return false;
+        }
+        self.with_arena(|a| a.learn_packages(choices, packages))
+    }
+
+    /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。
+    #[must_use]
+    pub fn arena_package_index(&self) -> Arc<hm_data::arena::packages::ArenaPackageIndex> {
+        self.with_arena(|a| a.package_index())
+    }
+
     /// 轮次行 + 赛季摘要。按 `arenaRevision | matchesRevision | 卡库指纹 | 云表指纹 | 赛季起点`
     /// 记忆化，存 `Arc`（C1-04）：键没变时返回同一份，不重建、不深拷贝。
     ///
@@ -2982,7 +3030,7 @@ impl Stores {
             }
         }
         // 未命中：锁外构建
-        let rows = self.build_arena_run_rows(cloud_enabled);
+        let (rows, redraft) = self.build_arena_run_rows(cloud_enabled);
         let season_rows: Vec<season_mod::ArenaSeasonRow> = rows
             .iter()
             .map(|r| season_mod::ArenaSeasonRow {
@@ -3003,6 +3051,7 @@ impl Stores {
             season_vm: arena_season_vm(&season),
             season,
             rows,
+            redraft,
         });
         let mut memo = lock_or_recover(&self.memo);
         // 两条线程同时未命中时，同键先存上的那份为准（与 [`Memo::store`] 同口径）
@@ -3022,12 +3071,16 @@ impl Stores {
         lock_or_recover(&self.memo).arena_runs_builds
     }
 
-    fn build_arena_run_rows(&self, cloud_enabled: bool) -> Vec<Value> {
+    /// 轮次行 + 重抽整副排序（WP-4D：进行中轮次处于重抽时，与该行同一份统计表口径）。
+    fn build_arena_run_rows(
+        &self,
+        cloud_enabled: bool,
+    ) -> (Vec<Value>, Option<hm_core::types::ArenaRedraftVM>) {
         use hm_data::arena::runs as runs_mod;
         use hm_data::arena_pick_score as score_mod;
         let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
         if runs.is_empty() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         /// 归轮要的四列（IR-C-15）。
         struct ArenaMatchRow {
@@ -3096,6 +3149,7 @@ impl Stores {
             },
         };
         let mut out = Vec::with_capacity(runs.len());
+        let mut redraft: Option<hm_core::types::ArenaRedraftVM> = None;
         for (run, window) in runs.iter().zip(grouped.iter()) {
             let record = runs_mod::arena_run_record_from_matches(run.mode, window);
             // 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断；W-L 判色与赛季分列共用这一份
@@ -3217,9 +3271,56 @@ impl Stores {
                     );
                 }
             }
+            // 地下竞技场输后重抽（WP-4D，F1-06 b）：进行中、正在重抽、且有统计表时给整副排序。
+            // 牌组取权威牌集（侧车开着时即重抽工作牌组），没有才退回选牌流水
+            if run.done != Some(true) && run.redrafting == Some(true) {
+                if let Some(map) = picked.map {
+                    // 职业分表命中时带一份 global 做回落（与三选一同口径）
+                    let global_stats = match picked.stats_context.as_deref() {
+                        Some(ctx) if ctx != "global" => match picked.stats_mode {
+                            Some(score_mod::ArenaStatsMode::Underground) => ug_bundle.global,
+                            _ => normal_bundle.global,
+                        },
+                        _ => None,
+                    };
+                    let deck_ids = hm_data::arena::live::arena_live_deck_card_ids(
+                        &run.picks,
+                        run.deck.as_deref(),
+                    );
+                    let cards_ranked =
+                        score_mod::rank_arena_redraft(&score_mod::ArenaRedraftInput {
+                            deck_card_ids: &deck_ids,
+                            stats: map,
+                            global_stats,
+                            class_winrate: class_wr,
+                            lookup: &|id: &str| arena_lookup_card(&cards, id),
+                            root_of: Some(&|id: &str| Some(cards.get_root_card_id(id))),
+                            replace_n: score_mod::ARENA_REDRAFT_REPLACE_N,
+                        });
+                    if !cards_ranked.is_empty() {
+                        redraft = Some(hm_core::types::ArenaRedraftVM {
+                            run_id: run.id.clone(),
+                            cards: cards_ranked,
+                            replace_n: score_mod::ARENA_REDRAFT_REPLACE_N as i64,
+                            stats_mode: picked.stats_mode.map(|mode| match mode {
+                                score_mod::ArenaStatsMode::Underground => {
+                                    hm_core::types::ArenaStatsMode::Underground
+                                }
+                                score_mod::ArenaStatsMode::Normal => {
+                                    hm_core::types::ArenaStatsMode::Normal
+                                }
+                            }),
+                            stats_context: picked
+                                .stats_context
+                                .clone()
+                                .and_then(|ctx| serde_json::from_value(Value::from(ctx)).ok()),
+                        });
+                    }
+                }
+            }
             out.push(Value::Object(row));
         }
-        out
+        (out, redraft)
     }
 
     /* ─────────────────── 竞技场三选一（直播） ─────────────────── */
@@ -3394,6 +3495,8 @@ impl Stores {
                         list.push(row);
                     }
                 }
+                // 传说组整组分（WP-4D，F1-06 a）：父卡挂整组均分 / 最低分，推荐按整组分
+                score_mod::apply_arena_package_scores(&mut list);
                 offer_vm(list)
             }
             Some(_) => None,
@@ -4405,8 +4508,10 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
             .lines()
             .flat_map(|line| parser.handle_line(line, true, now))
             .collect();
-        // Arena.log 之后再喂 Decks.log：轮次已建好，开局码直接落到对应轮（D3，A1-07）
-        let decks_text = std::fs::read_to_string(dir.join("Decks.log")).ok();
+        // Arena.log 之后再喂 Decks.log：轮次已建好，开局码直接落到对应轮（D3，A1-07）。
+        // 与 Arena.log 同口径有损读 + 重试（IR-B-03）：炉石正在写的最新会话尾部常截在多字节字符中间，
+        // 严格 UTF-8 会整份丢掉、该会话轮次拿不到开局码
+        let decks_text = read_text_lossy(&dir.join("Decks.log"));
         stores.with_arena(|store| {
             hm_data::arena::repair::replay_arena_events(store, &events, true);
             store.end_replay_session();
@@ -6514,6 +6619,137 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(offer.cards[0].wr, Some(52.0));
     }
 
+    /// WP-4D（F1-06 a）：传说组三选一（带礼包子卡）接上整组分——父卡挂整组均分 / 最低分，
+    /// 推荐按整组分走（父卡 A 逐张最强、配套弱，推荐落在整组更好的 B）。
+    #[test]
+    fn legendary_group_offer_carries_group_scores() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "LEG_A", "dbfId": 1, "name": "传说 A", "cost": 5 },
+                { "id": "LEG_B", "dbfId": 2, "name": "传说 B", "cost": 5 },
+                { "id": "LEG_C", "dbfId": 3, "name": "传说 C", "cost": 5 },
+                { "id": "A_1", "dbfId": 4, "name": "A1", "cost": 1 },
+                { "id": "B_1", "dbfId": 5, "name": "B1", "cost": 1 },
+                { "id": "C_1", "dbfId": 6, "name": "C1", "cost": 1 }
+            ]),
+        );
+        let stat = |wr: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(5000.0),
+            in_starting_deck: Some(5000.0),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_cards = Some(IndexMap::from([
+                ("LEG_A".to_string(), stat(62.0)),
+                ("A_1".to_string(), stat(44.0)),
+                ("LEG_B".to_string(), stat(58.0)),
+                ("B_1".to_string(), stat(57.0)),
+                ("LEG_C".to_string(), stat(55.0)),
+                ("C_1".to_string(), stat(50.0)),
+            ]));
+        });
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:4"), Some(1), false);
+        });
+        let offer = s
+            .build_arena_offer(
+                &ArenaOfferInput {
+                    choices: Some(vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()]),
+                    packages: Some(vec![
+                        vec!["A_1".into()],
+                        vec!["B_1".into()],
+                        vec!["C_1".into()],
+                    ]),
+                    scene: Some("DRAFT".into()),
+                    ..ArenaOfferInput::default()
+                },
+                true,
+            )
+            .expect("有候选");
+        let card = |id: &str| {
+            offer
+                .cards
+                .iter()
+                .find(|c| c.card_id == id)
+                .expect(id)
+                .clone()
+        };
+        assert_eq!(card("LEG_A").package_avg, Some(53.0));
+        assert_eq!(card("LEG_A").package_min, Some(44.0));
+        assert_eq!(card("LEG_B").package_avg, Some(57.5));
+        assert_eq!(card("LEG_B").package_size, Some(2));
+        assert_eq!(card("LEG_B").recommended, Some(true), "推荐按整组分");
+        assert!(card("LEG_A").recommended.is_none());
+        assert!(card("A_1").package_avg.is_none(), "子卡不挂整组分");
+    }
+
+    /// WP-4D（F1-06 b）：地下竞技场重抽中，`hs.arenaRedraft` 给当前牌组按云端分从低到高的整副排序，
+    /// 最低的 5 张标「可考虑替换」；不在重抽中时缺省。
+    #[test]
+    fn redraft_ranks_the_current_deck_while_redrafting() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let stat = |wr: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(5000.0),
+            in_starting_deck: Some(5000.0),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_ug_cards = Some(IndexMap::from([
+                ("W1".to_string(), stat(41.0)),
+                ("W2".to_string(), stat(42.0)),
+                ("W3".to_string(), stat(43.0)),
+                ("W4".to_string(), stat(44.0)),
+                ("M1".to_string(), stat(50.0)),
+                ("S1".to_string(), stat(60.0)),
+            ]));
+        });
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:5"), Some(1), false);
+            for id in ["S1", "W3", "M1", "W1", "W1", "W4", "W2", "NODATA"] {
+                a.add_pick(id, id, None);
+            }
+        });
+        s.bump_arena_revision();
+        assert!(s.arena_redraft(true).is_none(), "不在重抽中时缺省");
+
+        s.with_arena(|a| a.begin_redraft(Some(2)));
+        s.bump_arena_revision();
+        let vm = s.arena_redraft(true).expect("重抽中给整副排序");
+        let run_id = s
+            .with_arena(|a| a.current().map(|r| r.id.clone()))
+            .expect("进行中");
+        assert_eq!(vm.run_id, run_id);
+        assert_eq!(vm.replace_n, 5);
+        assert_eq!(
+            vm.stats_mode,
+            Some(hm_core::types::ArenaStatsMode::Underground)
+        );
+        let rows: Vec<(&str, i64, Option<i64>)> = vm
+            .cards
+            .iter()
+            .map(|c| (c.card_id.as_str(), c.count, c.replace_count))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("W1", 2, Some(2)),
+                ("W2", 1, Some(1)),
+                ("W3", 1, Some(1)),
+                ("W4", 1, Some(1)),
+                ("M1", 1, None),
+                ("S1", 1, None),
+                ("NODATA", 1, None),
+            ]
+        );
+        assert!(s.arena_redraft(false).is_none(), "云统计关着没有分可排");
+    }
+
     /// A1-07：一次性竞技场修复在重放每个会话的 Arena.log 之后，还要读同会话的 Decks.log 把
     /// 竞技场开局码重绑到轮次上（D3「开局码指纹优先归轮」的原料）；Arena.log 按文件尾锚定
     /// 跨日（`scan_catchup_day_rollbacks`，TS `reset(sessionDir)` 的 P2-13）；标记升到 v3，
@@ -6660,6 +6896,151 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
     }
 
+    /// IR-B-05：冷启动追赶（`catchup = true`，不走一次性修复）赶在卡库就绪之前时，传说团队预览的
+    /// 多张传说同样登记，卡库就绪后补折叠。旧实现只在一次性修复的重放期登记（C2-10 只补了那条路）。
+    #[test]
+    fn cards_ready_renormalizes_rarity_blind_catchup_runs() {
+        use hm_core::log::arena::ArenaEvent;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.on_arena_event(
+            &ArenaEvent::Begin {
+                run_key: Some("draft:8".into()),
+                ts: Some(1),
+            },
+            true,
+        );
+        for (i, id) in ["LEG_A", "LEG_B", "LEG_C", "COM_A"].into_iter().enumerate() {
+            s.on_arena_event(
+                &ArenaEvent::Pick {
+                    card_id: id.to_string(),
+                    name: String::new(),
+                    ts: Some(2 + i as i64),
+                },
+                true,
+            );
+        }
+        assert_eq!(
+            s.with_arena(|a| a.current().map(|r| r.picks.len())),
+            Some(4),
+            "卡库没就绪：认不出传说，照记"
+        );
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "LEG_A", "dbfId": 9001, "name": "A", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_B", "dbfId": 9002, "name": "B", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_C", "dbfId": 9003, "name": "C", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "COM_A", "dbfId": 9004, "name": "D", "cost": 1, "rarity": "COMMON" }
+            ]),
+        );
+        assert!(s.retry_pending_arena_decks(), "追赶期登记过的轮次要补折叠");
+        let picks: Vec<String> = s
+            .with_arena(|a| a.current().map(|r| r.picks.clone()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.card_id)
+            .collect();
+        assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
+    }
+
+    /// 一份跨两天的会话目录：Arena.log 只有 `OnBegin - Draft Deck ID: 555` + 一次选牌，
+    /// 最后一次写入在 09-22 12:30（与 A1-07 用例同一份口径）。
+    fn write_multi_day_arena_session(root: &std::path::Path) -> std::path::PathBuf {
+        use std::time::{Duration, UNIX_EPOCH};
+        let logs = root.join("Logs");
+        let session = logs.join("Hearthstone_2026_09_20_10_00_00");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        std::fs::write(
+            session.join("Arena.log"),
+            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 555\n\
+             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
+        )
+        .expect("写 Arena.log");
+        let mtime = UNIX_EPOCH + Duration::from_millis(1_790_080_200_000);
+        std::fs::File::options()
+            .write(true)
+            .open(session.join("Arena.log"))
+            .and_then(|f| f.set_modified(mtime))
+            .expect("改 mtime");
+        logs
+    }
+
+    /// IR-B-02：跑过 Rust v2 的用户，v2 缺跨日锚定落下的偏早轮次在 v3 补跑时纠正到文件尾锚定那一天。
+    /// 旧实现 `begin_run` 命中已有 runKey 从不改 `start_ts`，A1-07 升 v3 只兑现了开局码重绑那一半。
+    #[test]
+    fn one_shot_repair_redates_runs_left_early_by_v2() {
+        const DAY: i64 = 24 * 3_600_000;
+        // 同一份会话在空存储上修一遍，拿到文件尾锚定的正确时刻（与跑测试的机器时区无关）
+        let fresh_dir = tempfile::tempdir().expect("临时目录");
+        let fresh = open(fresh_dir.path());
+        let fresh_logs = write_multi_day_arena_session(fresh_dir.path());
+        assert!(super::repair_arena_once(
+            &fresh,
+            &fresh_logs.to_string_lossy()
+        ));
+        let expected = fresh
+            .with_arena(|a| a.list().first().map(|r| r.start_ts))
+            .expect("修出一轮");
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        // v2 落盘的同一轮：开始时刻早了两天
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:555"), Some(expected - 2 * DAY), false);
+            a.flush();
+        });
+        std::fs::write(dir.path().join("arena-repaired-v2"), "1\nfiles=1\n").expect("写旧标记");
+        let logs = write_multi_day_arena_session(dir.path());
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let runs = s.with_arena(|a| a.list().to_vec());
+        assert_eq!(runs.len(), 1, "同键复用同一轮");
+        assert_eq!(runs[0].run_key.as_deref(), Some("draft:555"));
+        assert_eq!(
+            runs[0].start_ts, expected,
+            "偏早两天的存量轮次按文件尾锚定纠正"
+        );
+    }
+
+    /// IR-B-03：一次性修复里 Decks.log 与 Arena.log 同口径有损读——炉石正在写的会话尾部截在多字节
+    /// 字符中间，旧实现 `read_to_string` 严格 UTF-8 整份丢掉，该会话轮次拿不到开局码。
+    #[test]
+    fn one_shot_repair_reads_a_truncated_decks_log() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let logs = dir.path().join("Logs");
+        let session = logs.join("Hearthstone_2026_09_21_10_00_00");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        std::fs::write(
+            session.join("Arena.log"),
+            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 777\n\
+             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
+        )
+        .expect("写 Arena.log");
+        let code = deck_code(vec![(315, 2)]);
+        let mut decks = format!(
+            "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
+             I 12:30:00.0000000 ### 竞技场\n\
+             I 12:30:00.0000000 # Deck ID: 777\n\
+             I 12:30:00.0000000 {code}\n\
+             I 12:40:00.0000000 Finding Game With Deck: 竞"
+        )
+        .into_bytes();
+        // 「竞」的三个字节只写进去两个：整份不再是合法 UTF-8
+        decks.truncate(decks.len() - 1);
+        assert!(String::from_utf8(decks.clone()).is_err());
+        std::fs::write(session.join("Decks.log"), &decks).expect("写 Decks.log");
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let run = s
+            .with_arena(|a| a.list().first().cloned())
+            .expect("修出一轮");
+        assert_eq!(
+            run.deck_codes,
+            Some(vec![code]),
+            "截断的 Decks.log 照样重绑开局码"
+        );
+    }
+
     fn deck_code(cards: Vec<(i64, i64)>) -> String {
         hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
             format: 2,
@@ -6717,7 +7098,7 @@ exports.RELATED_CARDS_DATA = {
         rec["gameType"] = json!("GT_ARENA");
         rec["deckCode"] = json!(legacy_variant(&code_a));
         assert!(s.on_match(&rec, false).appended);
-        let rows = s.build_arena_run_rows(false);
+        let (rows, _redraft) = s.build_arena_run_rows(false);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
         assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");

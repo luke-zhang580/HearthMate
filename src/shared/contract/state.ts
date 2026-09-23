@@ -5,7 +5,7 @@
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
-import type { ArenaOfferVM } from './records.js';
+import type { ArenaOfferVM, ArenaRedraftVM } from './records.js';
 import type { AppSettings } from './settings.js';
 
 export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
@@ -268,7 +268,11 @@ cardSetsDegraded?: boolean,
 /**
  * 冷启动日志追赶进度（L1）。空闲时缺省。
  */
-catchup?: CatchupVM, };
+catchup?: CatchupVM, 
+/**
+ * 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
+ */
+arenaRedraft?: ArenaRedraftVM, };
 
 export type CardsDbStatus = "idle" | "downloading" | "ready" | "error";
 

@@ -660,6 +660,12 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         changed |= stores.on_arena_event(ev, *catchup);
     }
 
+    // 2.5 本机「传说 → 组卡」表（WP-4D，F1-06 c）：本拍内存候选里的传说组都记下来。
+    //     只学不广播：表只在对局里给对手提示用，选秀期间不改任何可见内容
+    if let Some(m) = mem {
+        stores.learn_arena_packages(m);
+    }
+
     // 3. 竞技场开局码（`Decks.log` 的 queue 块里只有 arena 那一种算数）
     for b in &drain.deck_blocks {
         if b.queue_kind == Some(hm_core::log::decks::QueueKind::Arena) {
@@ -1157,6 +1163,8 @@ pub struct EngineFrameInput {
     /// `bgPool` 分片（引擎按池身份记忆化，C1-08）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
     pub bg_pool_shard: Option<crate::state::ShardValue>,
     pub hs: EngineHsInput,
+    /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
+    pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
     /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
     pub revision: u64,
 }
@@ -1175,6 +1183,7 @@ impl EngineFrameInput {
             EngineFrameInput {
                 local_player_name: e.local_player_name(),
                 hs: EngineHsInput::of(e),
+                cards: Some(e.cards()),
                 snapshot,
                 bg_pool_shard,
                 revision: 0,
@@ -1252,12 +1261,16 @@ pub fn compose_frame(
         mut snapshot,
         local_player_name,
         bg_pool_shard,
+        cards,
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
     let cloud_keys = crate::engine::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
+    // 对手传说组提示（WP-4D，F1-06 c）：本机表锁外取好，卡名取引擎手上的不可变卡库快照
+    // （WP-2B 适配：compose_frame 在锁外、拿不到 Ctx，卡库随 EngineFrameInput 在引擎锁内采集）
+    attach_arena_package_hints(&mut snapshot, &data.arena_packages, cards.as_deref());
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
     if let Some((opponent, opponent_n)) = shell.mask {
         let labels = crate::integrations::streamer::MaskLabels {
@@ -1448,6 +1461,44 @@ fn attach_bg_offer_stats(
     }
 }
 
+/// 对手传说组提示（WP-4D，F1-06 c）：竞技场对局里按本机「传说 → 组卡」表叠 `opp.arenaPackageHints`。
+///
+/// 判定是 hm-data 的纯函数 [`hm_data::arena::packages::arena_package_hints`]；这里只取对手打出过的牌、
+/// 查卡面。非竞技场对局 / 表为空 / 没有命中时不填（缺省）。
+fn attach_arena_package_hints(
+    snapshot: &mut hm_core::types::AppState,
+    index: &hm_data::arena::packages::ArenaPackageIndex,
+    cards: Option<&hm_data::cards::CardsDb>,
+) {
+    snapshot.opp.arena_package_hints = None;
+    if index.is_empty()
+        || !hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref())
+        || snapshot.opp.played.is_empty()
+    {
+        return;
+    }
+    let played: Vec<&str> = snapshot
+        .opp
+        .played
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    let lookup = |id: &str| {
+        let card = cards?.get(id)?;
+        Some(hm_core::types::CardLiteVM {
+            card_id: id.to_string(),
+            name: card.name.clone(),
+            cost: card.cost,
+            rarity: card.rarity.clone(),
+            ..hm_core::types::CardLiteVM::default()
+        })
+    };
+    let hints = hm_data::arena::packages::arena_package_hints(index, &played, &lookup);
+    if !hints.is_empty() {
+        snapshot.opp.arena_package_hints = Some(hints);
+    }
+}
+
 /// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`build_state_map`]）。
 ///
 /// 进 `hs` / `cardsDb` 的字段一律是契约类型（C1-01）：[`build_hs_vm`] 按结构体字面量逐字段
@@ -1502,6 +1553,11 @@ pub struct DataPlane {
     /// C1-10：原先 [`build_hs_vm`] 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
     /// [`crate::stores::Stores`] 里、随数据面在锁外取。
     pub arena_deck_frame_stats: Option<crate::memory::ArenaDeckFrameStats>,
+    // ── WP-4D（F1-06） ──
+    /// `hs.arenaRedraft`：地下竞技场输后重抽的整副排序
+    pub arena_redraft: Option<hm_core::types::ArenaRedraftVM>,
+    /// 本机「传说 → 组卡」表的查表索引（`opp.arenaPackageHints` 的数据源）
+    pub arena_packages: std::sync::Arc<hm_data::arena::packages::ArenaPackageIndex>,
 }
 
 impl DataPlane {
@@ -1556,6 +1612,8 @@ impl DataPlane {
             restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups(),
             arena_deck_frame_stats: stores.arena_deck_frame_stats(),
+            arena_redraft: stores.arena_redraft(cloud_enabled),
+            arena_packages: stores.arena_package_index(),
         }
     }
 }
@@ -1679,6 +1737,8 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().to_string()),
         // B4-08：本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
         restore_notice: data.restore_notice.clone(),
+        // WP-4D（F1-06 b）：地下竞技场输后重抽的整副排序
+        arena_redraft: data.arena_redraft.clone(),
     }
 }
 
@@ -2341,8 +2401,8 @@ mod drain_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_fresh_install_lang, attach_store_lookups, build_hs_vm, build_state_map, os_locale,
-        pick_os_locale, portable_autostart_command, DataPlane,
+        apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups, build_hs_vm,
+        build_state_map, os_locale, pick_os_locale, portable_autostart_command, DataPlane,
     };
     use crate::context::{Ctx, I18n};
     use crate::settings::{FileSecretStore, SettingsStore};
@@ -2581,6 +2641,8 @@ mod tests {
             store_issues: vec![hm_core::types::StoreIssue::default()],
             loop_health: Some(hm_core::types::LoopHealthVM::default()),
             restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
+            // WP-4D（F1-06 b）
+            arena_redraft: Some(hm_core::types::ArenaRedraftVM::default()),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
                 integrations: crate::integrations::IntegrationsFrame {
@@ -2793,6 +2855,64 @@ mod tests {
             hs_json(&c, &DataPlane::default())["logsSilent"],
             serde_json::json!(true)
         );
+    }
+
+    /* ───────── 对手传说组提示（WP-4D，F1-06 c） ───────── */
+
+    /// 竞技场对局里对手打出本机表里的面卡 → `opp.arenaPackageHints` 列出同组其余；
+    /// 非竞技场 / 空表不叠；卡库缺卡时卡名用 id。
+    #[test]
+    fn arena_package_hints_attach_only_in_arena_games() {
+        use hm_data::arena::packages::{ArenaPackageGroup, ArenaPackageIndex};
+        let groups: indexmap::IndexMap<String, ArenaPackageGroup> = indexmap::IndexMap::from([(
+            "LEG_A".to_string(),
+            ArenaPackageGroup {
+                members: vec!["A_1".to_string(), "A_2".to_string()],
+                ..ArenaPackageGroup::default()
+            },
+        )]);
+        let index = ArenaPackageIndex::from_groups(&groups);
+        let snap_of = |game_type: &str| hm_core::types::AppState {
+            game: hm_core::types::GameVM {
+                game_type: Some(game_type.to_string()),
+                ..hm_core::types::GameVM::default()
+            },
+            opp: hm_core::types::OppVM {
+                played: vec![hm_core::types::OppCardVM {
+                    card_id: "LEG_A".to_string(),
+                    name: "传说 A".to_string(),
+                    cost: 5,
+                    count: 1,
+                    premium: None,
+                }],
+                ..hm_core::types::OppVM::default()
+            },
+            ..hm_core::types::AppState::default()
+        };
+        let mut arena = snap_of("GT_UNDERGROUND_ARENA");
+        attach_arena_package_hints(&mut arena, &index, None);
+        let hints = arena
+            .opp
+            .arena_package_hints
+            .clone()
+            .expect("竞技场对局要叠提示");
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].face.card_id, "LEG_A");
+        let rest: Vec<&str> = hints[0].rest.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(rest, vec!["A_1", "A_2"]);
+        assert_eq!(hints[0].rest[0].name, "A_1", "卡库缺卡时卡名用 id");
+        let json = serde_json::to_value(&arena.opp).expect("序列化");
+        assert_eq!(
+            json["arenaPackageHints"][0]["rest"][1]["cardId"],
+            serde_json::json!("A_2")
+        );
+
+        let mut ranked = snap_of("GT_RANKED");
+        attach_arena_package_hints(&mut ranked, &index, None);
+        assert!(ranked.opp.arena_package_hints.is_none(), "非竞技场不叠");
+        let mut empty = snap_of("GT_ARENA");
+        attach_arena_package_hints(&mut empty, &ArenaPackageIndex::default(), None);
+        assert!(empty.opp.arena_package_hints.is_none(), "空表不叠");
     }
 
     /* ───────── 数据面叠加（attach_store_lookups） ───────── */

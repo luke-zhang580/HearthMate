@@ -131,6 +131,8 @@ fn modules() -> Vec<Module> {
                 OppArchetypeVM,
                 OppGuessCardVM,
                 OppHistoryVM,
+                // WP-4D（F1-06 c）：对手传说组提示
+                ArenaPackageHintVM,
                 OppVM,
                 SecretCardVM,
                 SecretVM,
@@ -291,6 +293,9 @@ fn modules() -> Vec<Module> {
                 ArenaStatsMode,
                 ArenaStatContext,
                 ArenaOfferVM,
+                // WP-4D（F1-06 b）：重抽整副排序
+                ArenaRedraftCardVM,
+                ArenaRedraftVM,
                 ArenaPick,
                 ArenaDeckEntry,
                 ArenaMode,

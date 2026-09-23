@@ -12,6 +12,9 @@
 //! 写出用 `JSON.stringify({runs}, null, 1)`。**读**兼容两种根：新版 `{runs: [...]}`
 //! 与旧版**裸数组** `[...]`——升级零迁移正是靠这一条。
 //!
+//! 同目录另有本机「传说 → 组卡」表 `arena-packages.json`（WP-4D，[`super::packages`]）：
+//! 由本存储持有、共用这把锁与写盘防抖，但**单独成文件**，`arena.json` 的格式不动。
+//!
 //! # 轮次状态机
 //!
 //! ```text
@@ -74,6 +77,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::deck_sync::{deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode};
+use super::packages::{arena_package_book_file, ArenaPackageBook, ArenaPackageIndex};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{
@@ -294,6 +298,25 @@ pub fn merge_arena_snapshot_counts(
     out
 }
 
+/// 一次性修复（v2 → v3，A1-07）重放出的 `OnBegin` 时刻能不能拿来纠正存量轮次的 `start_ts`（IR-B-02）。
+///
+/// v2 没做跨日锚定：多日会话里午夜之后的行被记到前一天（时区口径错时差整小时），同一行日志、
+/// 同一个时分秒毫秒，只是日期 / 时区锚错了。所以只认这个签名：重放时刻**更晚**、差值不超过
+/// 8 天、且是整 15 分钟的倍数（±1 s）。日志轮转后首个残存 `OnBegin` 来自更晚的会话、或同一轮
+/// 被后续会话再次打开，这两种都不会恰好差整刻钟到毫秒，不会被误改。
+#[must_use]
+pub fn redated_start_ts(stored: i64, replayed: i64) -> Option<i64> {
+    const QUARTER_HOUR_MS: i64 = 15 * 60 * 1000;
+    const MAX_SHIFT_MS: i64 = 8 * 24 * 3_600_000;
+    const SLACK_MS: i64 = 1_000;
+    let diff = replayed - stored;
+    if diff <= 0 || diff > MAX_SHIFT_MS {
+        return None;
+    }
+    let rem = diff % QUARTER_HOUR_MS;
+    (rem <= SLACK_MS || QUARTER_HOUR_MS - rem <= SLACK_MS).then_some(replayed)
+}
+
 /// 竞技场轮抽记录（`arena.json`）。
 #[derive(Debug)]
 pub struct ArenaStore {
@@ -330,6 +353,8 @@ pub struct ArenaStore {
     legendary_browse: Vec<ArenaPick>,
     /// 一次性日志重放期（规格 A-22）。
     replaying: bool,
+    /// 冷启动追赶期（`catchup = true` 的事件；IR-B-05）：与重放期同样登记读不到稀有度的轮次。
+    catching_up: bool,
     /// 已记过的选牌事件：run id → {(cardId, 日志时刻)}（B3-15，仅进程内）。
     ///
     /// 同一条 `Client chooses` 重放第二遍（一次性修复重读本会话日志、会话日志里没有 `OnBegin`
@@ -340,6 +365,8 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     live_offer: Option<ArenaOfferVM>,
+    /// 本机「传说 → 组卡」表（WP-4D，F1-06 c）：`arena-packages.json`，与 `arena.json` 分开落盘。
+    packages: ArenaPackageBook,
     id_seq: u64,
     /// 最近一次 `clear_completed_runs` 的备份失败原因（TS `lastClearError`）。
     pub last_clear_error: Option<String>,
@@ -371,10 +398,16 @@ impl ArenaStore {
             package_members_of: None,
             legendary_browse: Vec::new(),
             replaying: false,
+            catching_up: false,
             pick_events: IndexMap::new(),
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
             live_offer: None,
+            packages: ArenaPackageBook::open(
+                &arena_package_book_file(file),
+                opts.clock,
+                opts.persist_debounce_ms,
+            ),
             id_seq: 0,
             last_clear_error: None,
         };
@@ -560,10 +593,12 @@ impl ArenaStore {
         self.issue_list.retain(|item| item.kind != kind);
     }
 
-    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）。
+    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）；含「传说 → 组卡」表的（WP-4D）。
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
-        self.issue_list.clone()
+        let mut out = self.issue_list.clone();
+        out.extend(self.packages.issues());
+        out
     }
 
     /* ─────────────────────────── 读接口 ─────────────────────────── */
@@ -608,6 +643,25 @@ impl ArenaStore {
     /// 写入直播三选一（TS `setLiveOffer`）；不落盘。
     pub fn set_live_offer(&mut self, offer: Option<ArenaOfferVM>) {
         self.live_offer = offer;
+    }
+
+    /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
+    ///
+    /// 返回表是否有变化；落盘跟随本存储的防抖（防抖 0 即写，否则等 [`ArenaStore::flush`]）。
+    pub fn learn_packages(&mut self, choices: &[String], packages: &[Vec<String>]) -> bool {
+        self.packages.learn(choices, packages)
+    }
+
+    /// 「传说 → 组卡」表的查表索引（状态帧每拍取一次，`Arc` 克隆）。
+    #[must_use]
+    pub fn package_index(&self) -> Arc<ArenaPackageIndex> {
+        self.packages.index()
+    }
+
+    /// 「传说 → 组卡」表本体（只读）。
+    #[must_use]
+    pub fn package_book(&self) -> &ArenaPackageBook {
+        &self.packages
     }
 
     /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`（TS `runForMatchTs`）。
@@ -701,6 +755,16 @@ impl ArenaStore {
                 if self.runs[found].done == Some(true) {
                     self.runs[found].done = None;
                     changed = true;
+                }
+                // IR-B-02：一次性修复按文件尾锚定重放出的 OnBegin 时刻，纠正 v2 缺跨日锚定
+                // 落下的偏早 start_ts（只认「同一行、换了日期 / 时区锚定」的签名）
+                if self.replaying {
+                    if let Some(corrected) =
+                        ts.and_then(|t| redated_start_ts(self.runs[found].start_ts, t))
+                    {
+                        self.runs[found].start_ts = corrected;
+                        changed = true;
+                    }
                 }
                 if reset_picks {
                     // 整文件从 OnBegin 重放：本轮的选牌事件从头记（B3-15）
@@ -882,8 +946,9 @@ impl ArenaStore {
         if safe_card_id.is_empty() || self.runs[index].picks.len() >= MAX_PICKS_PER_RUN {
             return;
         }
-        // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，set_rarity_of 后补做折叠
-        if self.replaying
+        // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，set_rarity_of 后补做折叠。
+        // 冷启动追赶同理（IR-B-05：C2-10 只补了一次性修复那条路）
+        if (self.replaying || self.catching_up)
             && self
                 .rarity_of
                 .as_ref()
@@ -1472,6 +1537,14 @@ impl ArenaStore {
         changed
     }
 
+    /// 标记接下来的事件是否来自冷启动追赶（`catchup = true`，IR-B-05）。
+    ///
+    /// 追赶期与一次性修复一样可能赶在卡库就绪之前：读不到稀有度的选牌要登记，卡库就绪后
+    /// [`ArenaStore::set_rarity_of`] 按同口径补做传说团队预览折叠。调用方处理完这批事件要置回 `false`。
+    pub fn set_catching_up(&mut self, catching_up: bool) {
+        self.catching_up = catching_up;
+    }
+
     /// 开始一份日志文件的重放（TS `beginReplaySession`，规格 A-22）。
     pub fn begin_replay_session(&mut self) {
         self.replaying = true;
@@ -1527,14 +1600,13 @@ impl ArenaStore {
         removed
     }
 
-    /// 立即同步写盘并结算所有缓冲（TS `flush`）。
+    /// 立即同步写盘并结算所有缓冲（TS `flush`）；「传说 → 组卡」表一并落盘（WP-4D）。
     pub fn flush(&mut self) -> bool {
         self.commit_legendary_browse();
         self.finish_contains();
-        if !self.dirty {
-            return true;
-        }
-        self.write_now()
+        let runs_ok = if self.dirty { self.write_now() } else { true };
+        let packages_ok = self.packages.flush();
+        runs_ok && packages_ok
     }
 
     /// 冲刷并释放（TS `dispose`）。Rust 侧 [`Drop`] 也会做同样的事。
@@ -1542,10 +1614,10 @@ impl ArenaStore {
         self.flush();
     }
 
-    /// 是否有未落盘的改动。
+    /// 是否有未落盘的改动（含「传说 → 组卡」表，WP-4D）。
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.packages.is_dirty()
     }
 
     /// 是否处于拒写模式（读盘失败 / 损坏档案没能留底，P2-15）：此时 [`ArenaStore::flush`] 返回
@@ -2068,5 +2140,125 @@ mod tests {
         assert_eq!(store.list().len(), 1);
         assert!(arena_pre_clear_backup_file(&file, 1_789_819_200_000).exists());
         assert!(store.last_clear_error.is_none());
+    }
+
+    /// WP-4D（F1-06 c）R2：旧存档（裸数组 `arena.json`）照读；「传说 → 组卡」表单独成文件，
+    /// 学到之后 `arena.json` 字节不动；防抖非 0 时表的改动计入 `is_dirty`、随 `flush` 落盘；重开读得回来。
+    #[test]
+    fn package_book_lives_next_to_arena_json_without_touching_it() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let legacy = r#"[{"id":"r1","startTs":1,"picks":[{"cardId":"CS2_029","name":"火球术"}]}]"#;
+        std::fs::write(&file, legacy).expect("写旧档");
+        let mut store = ArenaStore::open(
+            &file,
+            ArenaStoreOptions {
+                persist_debounce_ms: 250,
+                ..opts()
+            },
+        );
+        assert_eq!(store.list().len(), 1);
+        assert!(store.package_index().is_empty(), "缺表文件 = 空表");
+        assert!(!store.is_dirty());
+        let choices: Vec<String> = vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()];
+        let packages = vec![vec!["A_1".to_string(), "A_2".to_string()], vec![], vec![]];
+        assert!(store.learn_packages(&choices, &packages));
+        assert!(
+            store.is_dirty(),
+            "表的改动计入 is_dirty，写盘循环才会冲刷它"
+        );
+        assert!(
+            !store.learn_packages(&choices, &packages),
+            "同一帧重读不算变化"
+        );
+        assert!(store.flush());
+        assert!(!store.is_dirty());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读"),
+            legacy,
+            "arena.json 不因学表重写"
+        );
+        assert!(dir.path().join("arena-packages.json").exists());
+        assert!(store.issues().is_empty());
+        drop(store);
+        let reopened = ArenaStore::open(&file, opts());
+        assert_eq!(
+            reopened.package_index().members_of("LEG_A"),
+            Some(&["A_1".to_string(), "A_2".to_string()][..])
+        );
+        assert_eq!(reopened.list().len(), 1);
+    }
+
+    /// WP-4D：表文件坏了只影响表本身——`arena.json` 照常读写，问题并进 `issues()`。
+    #[test]
+    fn corrupt_package_book_is_reported_through_arena_issues() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(dir.path().join("arena-packages.json"), "[1,2").expect("写坏表");
+        let mut store = ArenaStore::open(&file, opts());
+        let issues = store.issues();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, StoreIssueKind::Corrupt);
+        assert_eq!(issues[0].store, StoreKind::Arena);
+        store.begin_run(Some("draft:1"), Some(100), false);
+        assert!(file.exists(), "arena.json 照常落盘");
+    }
+
+    /// IR-B-02：一次性修复重放出的 OnBegin 时刻只在「同一行、换了日期 / 时区锚定」时纠正存量 start_ts。
+    #[test]
+    fn redated_start_ts_only_accepts_the_same_line_reanchored() {
+        const DAY: i64 = 24 * 3_600_000;
+        let t = 1_789_900_000_123;
+        assert_eq!(redated_start_ts(t - DAY, t), Some(t), "跨日锚定早一天");
+        assert_eq!(redated_start_ts(t - 2 * DAY, t), Some(t));
+        assert_eq!(
+            redated_start_ts(t - 8 * 3_600_000, t),
+            Some(t),
+            "时区整小时"
+        );
+        assert_eq!(redated_start_ts(t - DAY - 500, t), Some(t), "±1 s 容差");
+        assert_eq!(redated_start_ts(t - DAY - 12_345, t), None, "不是同一行");
+        assert_eq!(redated_start_ts(t + DAY, t), None, "只往后纠正");
+        assert_eq!(redated_start_ts(t, t), None, "没变");
+        assert_eq!(redated_start_ts(t - 9 * DAY, t), None, "超过 8 天不认");
+    }
+
+    /// IR-B-02：v2 落盘的偏早轮次在一次性修复里被纠正；实时路径（非重放）同 key 再开不改。
+    #[test]
+    fn replay_redates_existing_runs_but_live_begin_does_not() {
+        const DAY: i64 = 24 * 3_600_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        let t1 = 1_789_900_000_123;
+        let t2 = 1_789_950_000_456;
+        store.begin_run(Some("draft:1"), Some(t1 - 2 * DAY), false);
+        store.begin_run(Some("draft:2"), Some(t2 - 12_345), false);
+        store.begin_replay_session();
+        store.begin_run(Some("draft:1"), Some(t1), true);
+        store.begin_run(Some("draft:2"), Some(t2), true);
+        store.end_replay_session();
+        let start = |store: &ArenaStore, key: &str| {
+            store
+                .list()
+                .iter()
+                .find(|r| r.run_key.as_deref() == Some(key))
+                .map(|r| r.start_ts)
+        };
+        assert_eq!(
+            start(&store, "draft:1"),
+            Some(t1),
+            "偏早两天：按重放时刻纠正"
+        );
+        assert_eq!(
+            start(&store, "draft:2"),
+            Some(t2 - 12_345),
+            "不是同一行：不动"
+        );
+        store.begin_run(Some("draft:1"), Some(t1 + DAY), false);
+        assert_eq!(
+            start(&store, "draft:1"),
+            Some(t1),
+            "实时再开同一轮不改开始时刻"
+        );
     }
 }

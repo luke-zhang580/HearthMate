@@ -269,6 +269,48 @@ fn arena_package_members_follow_the_memory_choices() {
     assert_eq!(picks, vec!["LEG_B", "SUB_1", "SUB_2", "PLAIN"]);
 }
 
+/// WP-4D（F1-06 c）：每拍的内存三选一 + 礼包子卡进本机「传说 → 组卡」表——不依赖 Pick 事件、
+/// 不广播；偏移失准的帧不学；表落在 `userData/arena-packages.json`（随写盘循环冲刷）。
+#[test]
+fn memory_package_offers_feed_the_local_package_book() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let offer = |suspect: bool| MemReaderVM {
+        attached: true,
+        arena_choices: Some(vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()]),
+        arena_packages: Some(vec![
+            vec!["A_1".into(), "A_2".into()],
+            vec!["B_1".into()],
+            vec![],
+        ]),
+        offsets_suspect: suspect.then_some(true),
+        ..MemReaderVM::default()
+    };
+    let suspect = EngineDrain {
+        mem: Some(offer(true)),
+        ..EngineDrain::default()
+    };
+    assert!(!deliver_drain(&stores, &suspect));
+    assert!(stores.arena_package_index().is_empty(), "偏移失准的帧不学");
+
+    let drain = EngineDrain {
+        mem: Some(offer(false)),
+        ..EngineDrain::default()
+    };
+    assert!(!deliver_drain(&stores, &drain), "学表不广播");
+    let index = stores.arena_package_index();
+    assert_eq!(index.len(), 2, "没有子卡的候选不是传说组");
+    assert_eq!(
+        index.members_of("LEG_A"),
+        Some(&["A_1".to_string(), "A_2".to_string()][..])
+    );
+    // 下一拍同一帧：去重、不再置脏
+    stores.flush_dirty();
+    assert!(dir.path().join("arena-packages.json").exists());
+    assert!(!deliver_drain(&stores, &drain));
+    assert!(!stores.with_arena(|a| a.is_dirty()));
+}
+
 /// 礼包映射的门槛：候选与礼包都恰好 3 项才给；面卡不在候选里查不到。
 #[test]
 fn arena_package_members_need_three_choices_and_packages() {

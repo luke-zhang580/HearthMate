@@ -291,6 +291,16 @@ body.solo-panel .resize-grip {
   background: var(--hm-ok-soft);
 }
 
+/* 对手传说组提示（WP-4D，F1-06 c）：「对手打出了 X，同组可能还有：」一句，行列表之前 */
+.opp-package-note {
+  flex-shrink: 0;
+  padding: 2px 8px 0;
+  --fs: 0.846em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  line-height: 1.35;
+  color: var(--hm-text-2);
+}
+
 /* §6.4 .sep 三级：用现有 class 映射，不新增 class。
    A 主列表（无标题 / `.sep.primary`，tokens.css 已给 .885em + --hm-text）
    B 阶段区块标题：accent-text
@@ -1423,6 +1433,27 @@ body.solo-panel .resize-grip {
   color: var(--hm-text-2);
 }
 
+/* 传说组整组分（WP-4D，F1-06 a）：独立列表里跟在父卡行尾 */
+#arena-draft-panel .arena-offer-package-score {
+  margin-left: 6px;
+  --fs: 0.846em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+  white-space: nowrap;
+}
+
+/* 重抽参考（WP-4D，F1-06 b）：分节注记 + 「可考虑替换」行左缘 2px warn 线 */
+#arena-draft-panel .arena-redraft-sub {
+  padding: 2px 8px 4px;
+  --fs: 0.846em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
+}
+
+#arena-draft-panel .row.arena-redraft-replace {
+  box-shadow: inset 2px 0 0 var(--hm-warn-line);
+}
+
 #arena-draft-panel .pct.wr-high {
   color: var(--hm-wr-high);
 }
@@ -1827,6 +1858,28 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-sample-line);
   border-style: solid;
 }
+/* 传说组整组分格（WP-4D，F1-06 a）：横跨两列，写在四格下面 */
+.arena-draft-stat.arena-draft-package {
+  grid-column: 1 / -1;
+}
+
+/* 地下竞技场重抽建议（WP-4D，F1-06 b）：同 .arena-draft-note 垫舞台深底；warn 细框只表示「建议」 */
+.arena-draft-options > .arena-draft-redraft {
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-width: 100%;
+  margin-top: 0.4vh;
+  padding: 0.3vh 1vh;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-stage-bg);
+  box-shadow: inset 0 0 0 1px var(--hm-warn-line);
+  color: var(--hm-warn-text);
+  font-size: calc(1vh * var(--arena-draft-font-scale, 1));
+  line-height: 1.3;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* 注记落在游戏画面上（不在统计格里）：垫同一块舞台深底，否则亮处的游戏画面上读不出 */
 .arena-draft-options > .arena-draft-note {
   grid-column: 1 / -1;

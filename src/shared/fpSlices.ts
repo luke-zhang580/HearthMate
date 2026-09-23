@@ -80,6 +80,8 @@ export interface ArenaPanelInput {
   season: AppState['hs']['arenaSeason'] | undefined | null;
   /** 拉取失败态（R-06）：失败提示要能显示/消失 */
   loadError: boolean;
+  /** 地下竞技场重抽参考（WP-4D，F1-06 b）：整副排序与「可考虑替换」标记整份进指纹 */
+  redraft?: AppState['hs']['arenaRedraft'] | null;
 }
 
 export function arenaPanelSlice(input: ArenaPanelInput): unknown {
@@ -94,5 +96,6 @@ export function arenaPanelSlice(input: ArenaPanelInput): unknown {
     classLadder: input.classLadder ?? null,
     season: input.season ?? null,
     loadError: input.loadError,
+    redraft: input.redraft ?? null,
   };
 }

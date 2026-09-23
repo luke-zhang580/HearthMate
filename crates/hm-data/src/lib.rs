@@ -21,6 +21,7 @@
 //!   pending-matches.json            落库失败的受控重试队列（v1）
 //!   decks.json / decks.json.wal     卡组库快照 + 增量
 //!   arena.json                      竞技场轮次（{ runs: [...] }；旧版裸数组也读）
+//!   arena-packages.json             本机「传说 → 组卡」表（{ version: 1, groups: {...} }；WP-4D，缺文件即空表）
 //!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
 //!   store-versions.json             上面三类存储的格式版本（D-2；缺文件 = 全部 v1，见 fs::store_versions）
 //!   <任意上述文件>.corrupt-<ts>     损坏备份（最多保留 5 份）

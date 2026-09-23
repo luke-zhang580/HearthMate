@@ -452,6 +452,50 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
   orderAll(block, OPP_ORDER.hand);
 }
 
+/**
+ * 对手传说组提示（WP-4D，F1-06 c）：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组还没见到的牌。
+ *
+ * 表是本机选秀时从三选一候选里读到的（覆盖率随使用增长），分节标题写明「本机学习」；
+ * 对手未必带齐整组，所以行尾只写「未见」，不说「在手 / 在牌库」。宿主只在竞技场对局里给这一段。
+ */
+function buildArenaPackageSection(body: HTMLElement, opp: OppVM): void {
+  const hints = opp.arenaPackageHints ?? [];
+  if (!hints.length) return;
+  const block: HTMLElement[] = [];
+  const sep = document.createElement('div');
+  sep.className = 'sep';
+  const label = document.createElement('span');
+  label.className = 'sep-label';
+  label.textContent = t('overlay.arenaPackageTitle');
+  sep.append(label);
+  setTipKv(sep, [[t('overlay.arenaPackageTitle'), t('overlay.arenaPackageTip')]]);
+  block.push(sep);
+  body.append(sep);
+  for (const hint of hints) {
+    const trigger = hint.played[0]?.name || hint.face.name || hint.face.cardId;
+    const note = document.createElement('div');
+    note.className = 'opp-package-note';
+    note.textContent = fmt('overlay.arenaPackagePlayed', { name: trigger });
+    block.push(note);
+    body.append(note);
+    for (const c of hint.rest) {
+      const row = ui.mkRow({
+        cost: c.cost,
+        name: c.name || c.cardId,
+        right: t('overlay.arenaPackageRest'),
+        cardId: c.cardId,
+        rarity: c.rarity,
+      });
+      // 传说组提示行标记：与已使用 / 推算 / 手牌行区分（数值 patch 不碰它）
+      row.dataset.oppPackage = '1';
+      setTipKv(row, [[t('overlay.arenaPackageTitle'), t('overlay.arenaPackageTip')]]);
+      block.push(row);
+      body.append(row);
+    }
+  }
+  orderAll(block, OPP_ORDER.guess);
+}
+
 function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
   // 普通模式只回答「对手打出过什么」：奥秘候选 / 对手手牌推测 / 关键牌都不进面板
   // （前两者搬去贴屏浮窗与手牌弧形条）。早退放在渲染处，shared 的可见性纯函数不动。
@@ -593,6 +637,9 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     }
     orderAll(guessBlock, OPP_ORDER.guess);
   }
+
+  // 传说组提示（WP-4D）：排在牌库推算之后、同一档（都是「推测」）；两档都出
+  buildArenaPackageSection(body, opp);
 
   if (opp.played.length === 0) {
     const ph = document.createElement('div');

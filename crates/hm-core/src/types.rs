@@ -548,6 +548,11 @@ contract! {
         pub history: Option<OppHistoryVM>,
         /// 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
         pub deck_known: Vec<DeckKnownCardVM>,
+        // ── WP-4D（F1-06 c） ──
+        /// 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌。
+        /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
     }
 }
 
@@ -2318,6 +2323,10 @@ contract! {
         /// 冷启动日志追赶进度（L1）。空闲时缺省。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub catchup: Option<CatchupVM>,
+        // ── WP-4D（F1-06 b） ──
+        /// 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_redraft: Option<ArenaRedraftVM>,
     }
 }
 
@@ -3665,6 +3674,19 @@ contract! {
         /// 父选项 cardId（三选一里的那张礼包）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub package_of: Option<String>,
+        // ── WP-4D（F1-06 a）：传说组整组分，只挂在带礼包子卡的父卡上 ──
+        /// 整组（父卡 + 礼包子卡）评分的均值，与 `rankScore` 同口径；组里没有一张有评分时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub package_avg: Option<f64>,
+        /// 整组评分最低的那一张
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub package_min: Option<f64>,
+        /// 整组张数（父卡 + 子卡）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub package_size: Option<i64>,
+        /// 其中有评分的张数；小于 `packageSize` 时均值 / 最低只按有数据的几张算
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub package_scored: Option<i64>,
     }
 }
 
@@ -3721,6 +3743,70 @@ contract! {
         /// 职业平均入组胜率 0–100（Firestone class overview）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub class_wr: Option<f64>,
+    }
+}
+
+/* ── 地下竞技场辅助（WP-4D，F1-06 b / c）：重抽整副排序、对手传说组提示 ── */
+
+contract! {
+    /// 重抽参考里的一张牌（`ArenaRedraftVM.cards` 的元素；WP-4D，F1-06 b）。
+    pub struct ArenaRedraftCardVM {
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        /// 当前牌组里的张数
+        pub count: i64,
+        /// 云端评分：与三选一 `rankScore` 同口径、按空牌组投影（有入组样本时即入组胜率）；无样本缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub score: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_kind: Option<ArenaWrKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub n: Option<i64>,
+        /// 入组胜率 − 职业平均（百分点）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_impact: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub low_data: Option<bool>,
+        /// 标为「可考虑替换」的张数（1..=count）；不在建议之列时缺省。
+        /// 只是按分数给的建议：样本不足或无数据的牌一律不标
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub replace_count: Option<i64>,
+    }
+}
+
+contract! {
+    /// 地下竞技场输后重抽的整副排序（`HsVM.arenaRedraft`；WP-4D，F1-06 b）。
+    ///
+    /// 只在进行中的轮次处于重抽（`redrafting`）且有云统计表时给出。
+    pub struct ArenaRedraftVM {
+        /// 所属轮次（主窗据此挂到对应的轮次卡片上）
+        pub run_id: String,
+        /// 按评分从低到高；无样本的排在最后
+        pub cards: Vec<ArenaRedraftCardVM>,
+        /// 本次最多标出几张（地下竞技场每次重抽 5 张）
+        pub replace_n: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub stats_mode: Option<ArenaStatsMode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub stats_context: Option<ArenaStatContext>,
+    }
+}
+
+contract! {
+    /// 对手传说组提示（`OppVM.arenaPackageHints` 的元素；WP-4D，F1-06 c）。
+    ///
+    /// 「传说 → 组卡」表是本机从选秀候选里累积的（`arena-packages.json`），覆盖率随使用增长，
+    /// 界面标「本机学习」；对手未必带齐整组，只是「可能还有」。
+    pub struct ArenaPackageHintVM {
+        /// 传说组面卡（选秀三选一里的那张传说）
+        pub face: CardLiteVM,
+        /// 本局对手已打出的同组牌（触发这条提示的那几张）
+        pub played: Vec<CardLiteVM>,
+        /// 同组里对手还没打出的牌
+        pub rest: Vec<CardLiteVM>,
     }
 }
 

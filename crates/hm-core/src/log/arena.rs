@@ -583,7 +583,12 @@ impl ArenaLogParser {
         // 任何非 chooses 行都会打断回显序列
         self.last_choose.clear();
 
-        if t.contains("DraftManager.OnRedraftBegin") {
+        // 重抽开始：`OnRedraftBegin`，以及 `OnBeginRedraft` 这类同样以 `OnBegin` 开头的写法。
+        // 后者必须先在这里截住——下面的 Begin 分支按 `contains("DraftManager.OnBegin")` 判新一轮，
+        // 放它过去就会把一次重抽拆成两轮（IR-B-04：旧金标正是这么固化的）
+        if t.contains("DraftManager.OnRedraftBegin")
+            || (t.contains("DraftManager.OnBegin") && t.contains("Redraft"))
+        {
             self.replaying = false;
             out.push(ArenaEvent::RedraftBegin { ts: None }.with_ts(ts));
             return out;
@@ -821,6 +826,35 @@ mod tests {
         );
         assert_eq!(ev.len(), 1);
         assert!(matches!(&ev[0], ArenaEvent::Contains { card_id, .. } if card_id == "CS2_029"));
+    }
+
+    /// IR-B-04：含 `Redraft` 的 DraftManager 事件一律是重抽开始，不得落进 Begin 分支开新一轮；
+    /// 普通 `OnBegin` 照旧是新一轮。
+    #[test]
+    fn redraft_lines_never_open_a_new_run() {
+        let mut p = ArenaLogParser::new();
+        p.reset();
+        let now = 1_789_819_200_000;
+        for line in [
+            "D 10:00:00.0 DraftManager.OnBeginRedraft()",
+            "D 10:00:01.0 DraftManager.OnRedraftBegin - Draft Deck ID: 42",
+        ] {
+            let ev = p.handle_line(line, false, now);
+            assert_eq!(ev.len(), 1, "{line}");
+            assert!(
+                matches!(ev[0], ArenaEvent::RedraftBegin { .. }),
+                "{line} 应是重抽开始：{ev:?}"
+            );
+        }
+        let ev = p.handle_line(
+            "D 10:00:02.0 DraftManager.OnBegin - Draft Deck ID: 42",
+            false,
+            now,
+        );
+        assert!(
+            matches!(&ev[0], ArenaEvent::Begin { run_key: Some(k), .. } if k == "draft:42"),
+            "{ev:?}"
+        );
     }
 
     #[test]

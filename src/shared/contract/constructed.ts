@@ -103,6 +103,20 @@ unplayable?: boolean, };
 
 export type OppHistoryVM = { wins: number, losses: number, };
 
+export type ArenaPackageHintVM = { 
+/**
+ * 传说组面卡（选秀三选一里的那张传说）
+ */
+face: CardLiteVM, 
+/**
+ * 本局对手已打出的同组牌（触发这条提示的那几张）
+ */
+played: Array<CardLiteVM>, 
+/**
+ * 同组里对手还没打出的牌
+ */
+rest: Array<CardLiteVM>, };
+
 export type OppVM = { klass?: string, name?: string, handSize: number, deckCount: number, played: Array<OppCardVM>, 
 /**
  * 衍生/召唤进场的牌（非从手牌打出：token/复活/从牌库拉出）
@@ -131,7 +145,12 @@ history?: OppHistoryVM,
 /**
  * 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
  */
-deckKnown: Array<DeckKnownCardVM>, };
+deckKnown: Array<DeckKnownCardVM>, 
+/**
+ * 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌。
+ * 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
+ */
+arenaPackageHints?: Array<ArenaPackageHintVM>, };
 
 export type SecretCardVM = { cardId: string, name: string, cost: number, possible: boolean, 
 /**

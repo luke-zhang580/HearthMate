@@ -152,6 +152,7 @@ type OppInput = Parameters<
       archetype?: { name: string };
       guess?: string[];
       history?: { wins: number };
+      arenaPackageHints?: string[];
     },
     { count: number },
     { source: string }
@@ -218,6 +219,8 @@ test('oppPanelFpSlice：render 读到的每个字段（含我方牌库联动键�
     'opp.archetype': (s) => (s.opp.archetype = { name: 'Control' }),
     'opp.guess': (s) => (s.opp.guess = ['g2']),
     'opp.history': (s) => (s.opp.history = { wins: 2 }),
+    // WP-4D（F1-06 c）：对手传说组提示出现 / 变化必须重建
+    'opp.arenaPackageHints': (s) => (s.opp.arenaPackageHints = ['LEG_A']),
     // O-06 本体：我抽走联动牌后 chip linked 高亮必须重建
     inGame: (s) => (s.inGame = false),
     gameType: (s) => (s.gameType = 'GT_ARENA'),
