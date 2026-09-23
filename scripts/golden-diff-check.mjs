@@ -619,14 +619,19 @@ export function auditHistory({
 }
 
 /**
- * CI 的审计范围（A3-01），返回 `{ excludes, reason }`，交给 auditHistory 的 `head --not excludes`：
+ * CI 的审计范围（A3-01；IR-G2-02 起 push 改为恒定口径），返回 `{ excludes, reason }`，交给
+ * `auditHistory` 的 `head --not excludes`：
  *
  * - PR：排除 base 分支的提交（检出的是 refs/pull/N/merge，差集正好是本 PR 的改动）；
- * - push：排除 before；
- * - 新分支首推（before 全 0），或 before 已不在历史里（强推后被丢弃）：排除**远端其它所有分支**
- *   已有的提交——只审这次真正新推上去的提交。不退到默认分支的 merge-base：wp/* 从
- *   feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来（A3 实测 2055 处）。
- *   远端没有其它分支（仓库首推）时审全部历史，清单引入之前的提交按历史 bless 跳过。
+ * - push（含首推）：排除**远端其它所有分支**已有的提交——只审「本分支相对其它分支」的全部
+ *   历史，不看 `before`。不退到默认分支的 merge-base：wp/* 从 feat/rust-rewrite 分出，与
+ *   master 的 merge-base 会把整段重构历史卷进来（A3 实测 2055 处）。远端没有其它分支（仓库
+ *   首推）时审全部历史，清单引入之前的提交按历史 bless 跳过。
+ *
+ *   IR-G2-02：此前普通推送排除 `before`（新分支首推 / before 失效才退到「远端其它分支」）—
+ *   —不粘滞：`before` 那次推送若因 `cancel-in-progress` 被取消、或还没跑完就有了下一次推送，
+ *   中间引入的越界提交会一直待在 `before` 的历史里，此后任何一次推送都排除它，永远审不到。
+ *   `before` 现在只进 `reason` 的日志文本，不参与取范围。
  *
  * 依赖检出里有 refs/remotes/<remote>/*（actions/checkout 的 fetch-depth: 0 会拉全部分支）。
  */
@@ -638,20 +643,25 @@ export function resolveAuditExcludes({
   remote = 'origin',
 } = {}) {
   if (prBase) return { excludes: [prBase], reason: `PR base ${short(prBase)}` };
-  const hasBefore = pushBefore !== '' && !/^0+$/.test(pushBefore);
-  if (hasBefore && tryGit(cwd, ['cat-file', '-e', `${pushBefore}^{commit}`]) != null) {
-    return { excludes: [pushBefore], reason: `push before ${short(pushBefore)}` };
-  }
+  // push（含首推）：IR-G2-02——不再按 before 取范围。之前普通推送恒定排除 pushBefore 之前的
+  // 全部提交，不粘滞：before 那次推送若因为 CI 被 cancel-in-progress 取消、或还没跑完就有了
+  // 下一次推送，中间引入的越界提交会永远待在 before 的历史里，此后**任何一次**推送的审计范围
+  // 都排除它——它再也不会被审到。改为恒定按「远端其它分支已有的提交」排除（原先只有首推这么
+  // 做），让每次推送都把「本分支相对其它分支」的全部历史重新审一遍：cancel-in-progress 或某次
+  // 推送的 CI 没跑完时，下一次推送仍会连带审到。wp/* 这类从 feat/rust-rewrite 分出的分支不会
+  // 因此把整段重构历史卷进来——那些提交已经在 feat/rust-rewrite 这个「其它分支」的历史里。
+  // 代价是重新扫描的提交数变多，但仍然很小（实测同仓库 48 个提交 1.6s）。
   const skip = new Set([`refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/${branch}`]);
   const others = gitIn(cwd, ['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}`])
     .split('\n')
     .filter((ref) => ref && !skip.has(ref));
-  const why = hasBefore ? `push before ${short(pushBefore)} 不在历史里（强推？）` : '新分支首推';
+  // before 只进日志，不参与取范围（IR-G2-02）：留个痕迹方便排查「这次 CI 是哪次推送触发的」。
+  const beforeNote = pushBefore && !/^0+$/.test(pushBefore) ? `（before ${short(pushBefore)} 仅供参考）` : '';
   return {
     excludes: others,
     reason: others.length
-      ? `${why}：排除远端其它 ${others.length} 个分支已有的提交`
-      : `${why}，远端没有其它分支：审全部历史`,
+      ? `push：排除远端其它 ${others.length} 个分支已有的提交（恒定，不按 before 取范围，IR-G2-02）${beforeNote}`
+      : `push，远端没有其它分支：审全部历史${beforeNote}`,
   };
 }
 

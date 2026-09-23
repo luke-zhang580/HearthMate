@@ -53,15 +53,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # 要 PR base / push before 的对象与远端其它分支（首推时用来排除已推送的提交），浅克隆拿不到
+          # 要 PR base 的对象与远端其它分支（每次 push 都用来排除已推送的提交），浅克隆拿不到
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
       # 范围由脚本按事件推（golden-diff-check.mjs 的 resolveAuditExcludes）：PR 排除 base 分支的提交；
-      # push 排除 before；新分支首推（before 全 0）或 before 已不在历史里（强推）时排除远端其它所有
-      # 分支已有的提交，只审这次真正新推上去的——不再退到默认分支的 merge-base（wp/* 从
-      # feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来，A3 实测 2055 处）。
+      # push（含首推）恒定排除远端其它所有分支已有的提交，只审「本分支相对其它分支」新推上去的——
+      # 不再退到默认分支的 merge-base（wp/* 从 feat/rust-rewrite 分出，与 master 的 merge-base 会把
+      # 整段重构历史卷进来，A3 实测 2055 处）。IR-G2-02：不再按 before 取范围（不粘滞：越界提交只在
+      # 引入那次推送审一次，cancel-in-progress 或该次 CI 没跑完时，之后任何一次推送都排除它）。
       - name: golden-diff-check --audit
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

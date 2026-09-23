@@ -34,9 +34,12 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <push before> --branch <分支>
 ```
 
-- **范围**：PR 是 base 之后的提交；push 是 before 之后的提交；新分支首推（before 全 0）或强推后
-  before 已不在历史里时，是「远端其它分支上都还没有的提交」——不退到默认分支的 merge-base
-  （wp/* 从 feat/rust-rewrite 分出，与 master 的 merge-base 会把整段重构历史卷进来）。
+- **范围**：PR 是 base 之后的提交；push（含首推）恒定是「远端其它分支上都还没有的提交」——不看
+  `before`，不退到默认分支的 merge-base（wp/* 从 feat/rust-rewrite 分出，与 master 的 merge-base
+  会把整段重构历史卷进来）。IR-G2-02：此前普通推送按 `before` 取范围，不粘滞——`before` 那次推送
+  若因 `cancel-in-progress` 被取消、或还没跑完就有了下一次推送，中间引入的越界提交会一直待在
+  `before` 的历史里，此后任何一次推送都排除它，永远审不到；改为恒定口径后，每次推送都把「本分支
+  相对其它分支」的全部历史重新审一遍，代价很小（同仓库实测 48 个提交 1.6 秒）。
 - **逐提交**：范围里每个改了 `fixtures/golden/**` 的提交 C，都用 **C 自己的** `BLESS.allow` 核对
   **C 自己的**改动（`C^..C`）。清单每轮覆盖重写、只写本轮规则，所以一次推送跨多轮 bless 时每轮各带
   各的清单都能过；原先拿最新一轮的清单审整段 base..HEAD，跨多轮必红（62bf5df 那次推送 14 处越界）。

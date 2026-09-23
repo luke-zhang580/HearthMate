@@ -451,7 +451,7 @@ test('A3-01：清单没随提交改、清单引入后另起旧基线不带清单
   }
 });
 
-test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提交，不退到默认分支的 merge-base', async () => {
+test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有的提交，不按 before 取范围、不退到默认分支的 merge-base', async () => {
   const lib = await load();
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
   const repo = new TempRepo();
@@ -490,9 +490,11 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
     const legacy = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
     assert.equal(legacy.bad, 1);
 
-    // 普通推送用 before；before 不在历史里（强推后被丢弃）按首推处理；PR 用 base
+    // IR-G2-02：普通推送不再按 before 取范围（不粘滞的口子已堵上）——不管 before 有效、无效
+    // 还是全 0，都和首推同一套「排除远端其它分支已有的提交」；PR 仍然用 base（PR diff 天然只
+    // 针对 base 之后的改动，且合并后进 push 事件时仍会被再审一遍）。
     const pushed = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: root, branch: 'wp' });
-    assert.deepEqual(pushed.excludes, [root]);
+    assert.deepEqual(pushed.excludes, first.excludes);
     const gone = lib.resolveAuditExcludes({
       cwd: repo.dir,
       pushBefore: 'f'.repeat(40),
