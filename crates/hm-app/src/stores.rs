@@ -3281,7 +3281,17 @@ impl Stores {
                 // F2-13：先写一份标准备份包（「从备份恢复」认得出、toast 能一键撤销）；
                 // 写不出即按「备份失败」放弃（Q1：先备份、失败即放弃）
                 let undo = match self.write_pre_clear_backup(now) {
-                    Ok(dir) => dir,
+                    Ok(dir) => {
+                        // IR-C-17：清除前备份包只留最近几份
+                        let pruned = hm_data::fs::backup::prune_pre_clear_backups(
+                            &self.paths.user_data,
+                            hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP,
+                        );
+                        if !pruned.is_empty() {
+                            tracing::info!("[matches] 修剪旧的清除前备份 {} 份", pruned.len());
+                        }
+                        dir
+                    }
                     Err(e) => {
                         tracing::warn!("[matches] 清除前备份失败，放弃清除：{e}");
                         let mut out = clear_mod::ClearMatchesResult::failed(
@@ -3295,8 +3305,11 @@ impl Stores {
                     &file,
                     now,
                     || {
-                        self.with_matches(|m| m.clear_all())
-                            .map_err(|e| e.to_string())
+                        // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
+                        self.with_matches(|m| {
+                            m.clear_all_with(hm_data::matches::ClearOptions { packaged: true })
+                        })
+                        .map_err(|e| e.to_string())
                     },
                     || {
                         {
@@ -5687,6 +5700,61 @@ exports.RELATED_CARDS_DATA = {
             "成功不挂存档问题"
         );
         assert_eq!(s.restore_notice_vm().expect("vm").files, 3);
+    }
+
+    /// IR-C-17：一次清除只留一份整库归档副本（标准 pre-clear 包里那份，不再另存
+    /// `matches.archive.pre-clear-*`），回滚用的 `.clear-restore-*` 清掉；pre-clear 包只留最近 3 份。
+    /// 旧实现每次清除永久多出两份归档（1 万条约 120 MB），从不修剪。
+    #[test]
+    fn clearing_keeps_one_archive_copy_and_prunes_old_pre_clear_packages() {
+        fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("readdir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files_under(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let s = open(ud);
+        assert!(s.on_match(&record(2), false).appended);
+        let archived = hm_data::matches::record::sanitize_match_record(&record(1)).expect("合法");
+        let archive_body = format!("{}\n", serde_json::to_string(&archived).expect("json"));
+        std::fs::write(ud.join("matches.archive.jsonl"), &archive_body).expect("写归档");
+        assert!(s.clear_matches().ok);
+        let mut files = Vec::new();
+        files_under(ud, &mut files);
+        let archive_copies: Vec<&std::path::PathBuf> = files
+            .iter()
+            .filter(|p| std::fs::read_to_string(p).ok().as_deref() == Some(archive_body.as_str()))
+            .collect();
+        assert_eq!(
+            archive_copies.len(),
+            1,
+            "只留标准包里那一份：{archive_copies:?}"
+        );
+        assert!(
+            files
+                .iter()
+                .all(|p| !p.to_string_lossy().contains(".clear-restore-")),
+            "恢复副本清掉：{files:?}"
+        );
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(5)); // 备份包目录名到毫秒
+            assert!(s.clear_matches().ok);
+        }
+        let packages: Vec<std::path::PathBuf> = hm_data::fs::backup::discover_backup_dirs(ud)
+            .into_iter()
+            .filter(|d| d.to_string_lossy().ends_with("-pre-clear"))
+            .collect();
+        assert_eq!(
+            packages.len(),
+            hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP,
+            "{packages:?}"
+        );
     }
 
     /// IR-C-03：品质档案是未来版本（回退到旧构建）时拒写是保护——变脏后「备份」照常成功，

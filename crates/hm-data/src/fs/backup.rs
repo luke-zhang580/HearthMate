@@ -354,6 +354,36 @@ pub const PRE_CLEAR_BACKUP_FILES: [&str; 4] = [
     "pending-matches.json",
 ];
 
+/// 清除前备份包最多留几份（IR-C-17：每次清除一份整库归档，永不修剪时漫游配置越滚越大）。
+pub const PRE_CLEAR_BACKUP_KEEP: usize = 3;
+
+/// 只留 `backups/` 下最新 `keep` 份清除前备份包（名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾），
+/// 返回删掉的目录（IR-C-17）。旧版落在 userData 根目录的、用户手动做的备份不动。
+pub fn prune_pre_clear_backups(user_data: &Path, keep: usize) -> Vec<PathBuf> {
+    let root = backups_dir(user_data);
+    // discover_backup_dirs 已按名字倒序：时间戳名即新 → 旧
+    let mut dirs: Vec<PathBuf> = discover_backup_dirs(user_data)
+        .into_iter()
+        .filter(|dir| dir.parent() == Some(root.as_path()))
+        .filter(|dir| {
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(PRE_CLEAR_BACKUP_SUFFIX))
+        })
+        .collect();
+    let stale = dirs.split_off(keep.min(dirs.len()));
+    stale
+        .into_iter()
+        .filter(|dir| match fs::remove_dir_all(dir) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("[backup] 修剪旧的清除前备份失败（{}）：{e}", dir.display());
+                false
+            }
+        })
+        .collect()
+}
+
 /// 最新一份清除前备份（`backups/` 下名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾的备份包）。
 #[must_use]
 pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {

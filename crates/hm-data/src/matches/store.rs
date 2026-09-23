@@ -180,6 +180,15 @@ pub struct MatchStoreOptions {
     pub fingerprint: Option<Arc<dyn DeckFingerprint>>,
 }
 
+/// [`MatchStore::clear_all_with`] 的选项。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClearOptions {
+    /// 调用方已先写好含归档与待重投队列的标准备份包（F2-13 的 pre-clear 包）：不再另存
+    /// `matches.archive.pre-clear-<ts>.jsonl` / `pending-matches.pre-clear-<ts>.json`。
+    /// IR-C-17：否则一次清除永久留两份整库归档（1 万条约 60 MB 一份）。
+    pub packaged: bool,
+}
+
 /// WAL 行（TS `MatchWalOp`）。
 #[derive(Debug, Clone)]
 enum WalOp {
@@ -2151,6 +2160,15 @@ impl MatchStore {
     /// # Errors
     /// [`MatchStoreError::Unprotected`]（磁盘可能还有没备份的历史）或任一步落盘失败。
     pub fn clear_all(&mut self) -> Result<i64, MatchStoreError> {
+        self.clear_all_with(ClearOptions::default())
+    }
+
+    /// [`MatchStore::clear_all`]，可选跳过用户可见的旧式归档 / 待重投副本（见 [`ClearOptions`]）。
+    /// 回滚用的 `.clear-restore-*` 副本照写（事务要用）。
+    ///
+    /// # Errors
+    /// 同 [`MatchStore::clear_all`]。
+    pub fn clear_all_with(&mut self, opts: ClearOptions) -> Result<i64, MatchStoreError> {
         self.ensure_writable()?;
         if self.snapshot_unprotected {
             return Err(MatchStoreError::Unprotected);
@@ -2169,7 +2187,14 @@ impl MatchStore {
             ..ClearJournal::default()
         };
         let mut restore_copies: Vec<PathBuf> = Vec::new();
-        match self.clear_all_inner(&prev, ts, &journal_file, &mut journal, &mut restore_copies) {
+        match self.clear_all_inner(
+            &prev,
+            ts,
+            opts,
+            &journal_file,
+            &mut journal,
+            &mut restore_copies,
+        ) {
             Ok(()) => {
                 self.records = Vec::new();
                 self.snapshot_load_failed = false;
@@ -2220,17 +2245,20 @@ impl MatchStore {
         &mut self,
         prev: &[MatchRecord],
         ts: i64,
+        opts: ClearOptions,
         journal_file: &Path,
         journal: &mut ClearJournal,
         restore_copies: &mut Vec<PathBuf>,
     ) -> Result<(), MatchStoreError> {
         if self.archive_file.exists() {
-            let backup = match_archive_pre_clear_path(&self.archive_file, ts);
-            copy_exclusive(&self.archive_file, &backup)
-                .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
-            self.last_clear_archive_backup = Some(backup.clone());
-            self.last_clear_backups.push(backup);
-            self.last_clear_steps.push("archive-backup".to_string());
+            if !opts.packaged {
+                let backup = match_archive_pre_clear_path(&self.archive_file, ts);
+                copy_exclusive(&self.archive_file, &backup)
+                    .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
+                self.last_clear_archive_backup = Some(backup.clone());
+                self.last_clear_backups.push(backup);
+                self.last_clear_steps.push("archive-backup".to_string());
+            }
             let restore = append_suffix(&self.archive_file, &format!(".clear-restore-{ts}"));
             copy_exclusive(&self.archive_file, &restore)
                 .map_err(|e| FsError::io("copy", &self.archive_file, e))?;
@@ -2257,10 +2285,13 @@ impl MatchStore {
         }
         if let Some(pending) = self.pending_file.clone() {
             if pending.exists() {
-                let backup = match_pending_pre_clear_path(&pending, ts);
-                copy_exclusive(&pending, &backup).map_err(|e| FsError::io("copy", &pending, e))?;
-                self.last_clear_backups.push(backup);
-                self.last_clear_steps.push("pending-backup".to_string());
+                if !opts.packaged {
+                    let backup = match_pending_pre_clear_path(&pending, ts);
+                    copy_exclusive(&pending, &backup)
+                        .map_err(|e| FsError::io("copy", &pending, e))?;
+                    self.last_clear_backups.push(backup);
+                    self.last_clear_steps.push("pending-backup".to_string());
+                }
                 let restore = append_suffix(&pending, &format!(".clear-restore-{ts}"));
                 copy_exclusive(&pending, &restore).map_err(|e| FsError::io("copy", &pending, e))?;
                 journal.pending_backup = Some(restore.clone());
@@ -2815,6 +2846,7 @@ mod tests {
             "全部还原成功才删 journal"
         );
         assert!(store.issues().is_empty(), "{:?}", store.issues());
+        assert!(!backup.exists(), "回滚成功后恢复副本删掉（IR-C-17）");
     }
 
     /// CR-59（R2）：TS 版中途中断清空留下的 journal 是驼峰键（`snapshotBackup` 等），
