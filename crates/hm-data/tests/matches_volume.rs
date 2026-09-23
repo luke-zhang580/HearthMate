@@ -246,6 +246,19 @@ fn records_in_scope_dedupes_active_over_archive() {
     assert_eq!(keys.len(), 6);
     assert_eq!(s.page(0, 50, None, None, true).total, 6);
     assert_eq!(s.summary(None, true).total, 6);
+    // IR-C-07：归档索引与范围同口径去重——「已归档 N 局」= 勾上「含归档」后实际多出的局数
+    assert_eq!(
+        s.archived_count(),
+        1,
+        "s:0 / s:1 在活动集里、s:-1 两行算一局"
+    );
+    let active_only = s.page(0, 50, None, None, false);
+    assert_eq!(
+        active_only.total + active_only.archived.expect("archived"),
+        s.page(0, 50, None, None, true).total
+    );
+    let months_total: i64 = s.archive_months().values().map(|b| b.total).sum();
+    assert_eq!(months_total, 1, "按月胜负也不重复计");
 }
 
 /// B4-04①：恢复一份不含归档的旧备份——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进

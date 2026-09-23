@@ -399,6 +399,10 @@ pub struct MatchStore {
 /// 写入时重试还原的最短间隔。
 const RECOVERY_RETRY_MIN: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// 磁盘归档索引里「已按键去重」的标记（IR-C-07）：没有它的旧索引（旧构建 / TS 版逐行计数写的）
+/// 重建一次。不进 [`MatchArchiveIndex`]（金标与 IPC 的形状不变）；TS 版读到多出的键照常忽略。
+const ARCHIVE_INDEX_DEDUP_FLAG: &str = "dedup";
+
 /// `clearAll` 的事务日志（TS `MatchClearJournal`）。
 ///
 /// 写出与 TS 同形（驼峰，R2）；读时另认旧 Rust 版写出的蛇形键（CR-59：只认蛇形时，
@@ -595,7 +599,10 @@ impl MatchStore {
         // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
         // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动
-        if store.recovery_blocked.is_none() && store.trim_to_cap() && !store.snapshot_load_failed {
+        if store.recovery_blocked.is_none()
+            && store.trim_to_cap(true)
+            && !store.snapshot_load_failed
+        {
             if let Err(error) = store.compact() {
                 store.note_issue(
                     StoreIssueKind::PersistFailed,
@@ -729,8 +736,25 @@ impl MatchStore {
             return on_disk.unwrap_or_else(MatchArchiveIndex::empty);
         }
         let tz = self.tz;
+        // IR-C-07：与「含归档」的范围同口径去重——归档内同键只算最后一条、活动集里也有的不算
+        // （旧实现逐行计数：「已归档 N 局」大于勾上「含归档」后实际多出的局数）
         let index = match self.archive_cache.as_ref() {
-            Some(cache) => archive_index_from_iter(cache.entries.iter().map(|e| &e.lite), size, tz),
+            Some(cache) => {
+                let active: std::collections::HashSet<String> =
+                    self.records.iter().map(match_record_key).collect();
+                archive_index_from_iter(
+                    cache
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, e)| {
+                            cache.kept.get(&e.key) == Some(i) && !active.contains(&e.key)
+                        })
+                        .map(|(_, e)| &e.lite),
+                    size,
+                    tz,
+                )
+            }
             None => MatchArchiveIndex::empty(),
         };
         self.archive_index_cache = Some(index.clone());
@@ -738,17 +762,38 @@ impl MatchStore {
         index
     }
 
+    /// 盘上的索引；没有去重标记（旧口径逐行计数）的一律当缺失，重建一次（IR-C-07）。
     fn read_disk_index(&self) -> Option<MatchArchiveIndex> {
-        crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
-            .ok()
-            .and_then(|t| decode_archive_index(&t.text))
+        let text =
+            crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
+                .ok()?
+                .text;
+        let deduped = serde_json::from_str::<Value>(&text)
+            .ok()?
+            .get(ARCHIVE_INDEX_DEDUP_FLAG)
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !deduped {
+            return None;
+        }
+        decode_archive_index(&text)
     }
 
     /// 索引只是加速件，写不进去不影响本次查询（记一条 persist-failed）。
     fn persist_archive_index(&mut self, index: &MatchArchiveIndex) {
         let index_file = match_archive_index_path(&self.archive_file);
+        let mut body = match serde_json::to_value(index) {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!("[matches] 归档索引序列化失败：{error}");
+                return;
+            }
+        };
+        if let Value::Object(map) = &mut body {
+            map.insert(ARCHIVE_INDEX_DEDUP_FLAG.to_string(), Value::Bool(true));
+        }
         if let Err(error) =
-            write_json_atomic(&index_file, index, None, AtomicWriteOptions::durable())
+            write_json_atomic(&index_file, &body, None, AtomicWriteOptions::durable())
         {
             self.note_issue(
                 StoreIssueKind::PersistFailed,
@@ -1392,7 +1437,7 @@ impl MatchStore {
         self.bump_revision();
         let should_compact = self.wal_ops >= MAX_WAL_OPS;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
-        self.trim_to_cap();
+        self.trim_to_cap(false);
         if should_compact {
             self.compact()?;
         }
@@ -1471,7 +1516,7 @@ impl MatchStore {
         }
         self.bump_revision();
         let should_compact = self.wal_ops >= MAX_WAL_OPS;
-        self.trim_to_cap();
+        self.trim_to_cap(false);
         if should_compact {
             self.compact()?;
         }
@@ -1480,38 +1525,76 @@ impl MatchStore {
 
     /// 活动集超出上限时：最旧的记录先追加进归档文件，成功后写 WAL `trim` 并移出内存
     /// （TS `trimToCap`）。归档失败则本轮不裁剪、不覆盖，并向状态页透出。
-    fn trim_to_cap(&mut self) -> bool {
+    ///
+    /// IR-C-07：已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
+    /// trim 记录写失败之后，下次启动同一批会再滚一次。`check_archive`（开档时）：归档缓存不在就
+    /// 读一遍核对（只在开档要裁剪时发生：升级旧数据 / 上次丢了 trim）；运行期只用现成的缓存，
+    /// 不为它整份重读（B4-02）。
+    fn trim_to_cap(&mut self, check_archive: bool) -> bool {
         if self.records.len() <= MATCH_ACTIVE_RECORDS_MAX {
             return false;
         }
         let overflow = self.records.len() - MATCH_ACTIVE_RECORDS_MAX;
         let evicted: Vec<MatchRecord> = self.records[..overflow].to_vec();
-        let placed = match append_match_archive(&self.archive_file, &evicted) {
-            Ok(placed) => placed,
-            Err(error) => {
-                self.note_issue(
-                    StoreIssueKind::ArchiveFailed,
-                    None,
-                    None,
-                    None,
-                    Some(error.to_string()),
-                );
-                return false;
+        let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
+        let already = self.archived_keys_among(&keys, check_archive);
+        let (fresh, fresh_keys): (Vec<MatchRecord>, Vec<String>) = evicted
+            .into_iter()
+            .zip(keys.iter().cloned())
+            .filter(|(_, key)| !already.contains(key))
+            .unzip();
+        let placed = if fresh.is_empty() {
+            None
+        } else {
+            match append_match_archive(&self.archive_file, &fresh) {
+                Ok(placed) => Some(placed),
+                Err(error) => {
+                    self.note_issue(
+                        StoreIssueKind::ArchiveFailed,
+                        None,
+                        None,
+                        None,
+                        Some(error.to_string()),
+                    );
+                    return false;
+                }
             }
         };
         self.clear_issue(StoreIssueKind::ArchiveFailed);
-        // 归档已成功；trim 记录缺失只会让下次启动把同一批再归档一次（重复而非丢失；
-        // 读取侧按键去重，B4-04②）
-        let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
-        if let Err(error) = self.append_wal(&WalOp::Trim(keys.clone())) {
-            tracing::warn!(
-                "[matches] 归档后的 trim 记录写入失败（下次启动会重复归档这一批）：{error}"
-            );
+        // 归档已成功；trim 记录缺失只会让下次启动把同一批再滚一次（开档时核对归档，不再重复追加）
+        if let Err(error) = self.append_wal(&WalOp::Trim(keys)) {
+            tracing::warn!("[matches] 归档后的 trim 记录写入失败（下次启动再裁剪这一批）：{error}");
         }
         self.records.drain(..overflow);
-        self.note_archive_appended(evicted, keys, &placed);
+        if let Some(placed) = placed {
+            self.note_archive_appended(fresh, fresh_keys, &placed);
+        }
         self.bump_revision();
         true
+    }
+
+    /// `keys` 里已在归档中的那些（IR-C-07）。`load`：缓存不在 / 过期时读一遍归档；否则只用现成缓存，
+    /// 没有就当都不在（运行期不为它整份重读）。归档读失败同样当都不在（照旧追加，重复而非丢失）。
+    fn archived_keys_among(
+        &mut self,
+        keys: &[String],
+        load: bool,
+    ) -> std::collections::HashSet<String> {
+        let fresh = self
+            .archive_cache
+            .as_ref()
+            .is_some_and(|c| c.size == archive_size(&self.archive_file));
+        if !fresh && !(load && self.ensure_archive_cache()) {
+            return std::collections::HashSet::new();
+        }
+        match self.archive_cache.as_ref() {
+            Some(cache) => keys
+                .iter()
+                .filter(|key| cache.kept.contains_key(*key))
+                .cloned()
+                .collect(),
+            None => std::collections::HashSet::new(),
+        }
     }
 
     /// 滚动归档成功后**增量**更新索引与轻量缓存并写回索引（B4-02）。
@@ -3247,6 +3330,77 @@ mod tests {
         let all = store.all_records(true);
         let oldest = all.iter().find(|r| r.ts == 1).expect("在归档里");
         assert_eq!(oldest.extra.get("futureField"), Some(&json!("keep")));
+    }
+
+    /// IR-C-07：「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
+    /// 归档里同一局两行、「已归档 N 局」偏大。现在开档裁剪前核对归档，已在的不再追加。
+    #[test]
+    fn lost_trim_does_not_archive_the_same_batch_twice() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let rows: Vec<Value> = (1..=MATCH_ACTIVE_RECORDS_MAX as i64 + 1)
+            .map(rec_json)
+            .collect();
+        fs::write(&file, serde_json::to_string(&rows).expect("json")).expect("写快照");
+        // 崩溃前那一次滚动：最旧的 m-1 已写进归档，trim 记录没写下
+        append_match_archive(
+            &match_archive_path(&file),
+            &[sanitize_match_record(&rows[0]).expect("清洗")],
+        )
+        .expect("归档");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), MATCH_ACTIVE_RECORDS_MAX);
+        let archived = fs::read_to_string(match_archive_path(&file)).expect("读归档");
+        assert_eq!(
+            archived.lines().filter(|l| !l.trim().is_empty()).count(),
+            1,
+            "同一局不追加第二份"
+        );
+        assert_eq!(store.archived_count(), 1);
+        assert_eq!(store.all_records(true).len(), MATCH_ACTIVE_RECORDS_MAX + 1);
+    }
+
+    /// IR-C-07：旧口径（逐行计数、无去重标记）的盘上索引不再沿用，重建一次；索引与「含归档」的范围
+    /// 同口径去重：不含归档的总数 + 已归档 == 含归档的总数。
+    #[test]
+    fn legacy_archive_index_is_rebuilt_with_dedupe() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(
+            &file,
+            serde_json::to_string(&json!([rec_json(5)])).expect("json"),
+        )
+        .expect("写快照");
+        let archive = match_archive_path(&file);
+        let line = |ts: i64| {
+            serde_json::to_string(&sanitize_match_record(&rec_json(ts)).expect("清洗"))
+                .expect("json")
+        };
+        fs::write(&archive, format!("{}\n{}\n{}\n", line(1), line(1), line(5))).expect("写归档");
+        let size = fs::metadata(&archive).expect("stat").len();
+        fs::write(
+            match_archive_index_path(&archive),
+            json!({ "v": 1, "size": size, "total": 3, "months": {} }).to_string(),
+        )
+        .expect("写旧索引");
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(
+            store.archived_count(),
+            1,
+            "m-1 两行算一局、m-5 在活动集里不算"
+        );
+        let active_only = store.page(0, 50, None, None, false);
+        let with_archive = store.page(0, 50, None, None, true);
+        assert_eq!(
+            active_only.total + active_only.archived.expect("archived"),
+            with_archive.total
+        );
+        let on_disk: Value = serde_json::from_str(
+            &fs::read_to_string(match_archive_index_path(&archive)).expect("读索引"),
+        )
+        .expect("json");
+        assert_eq!(on_disk["total"], json!(1));
+        assert_eq!(on_disk["dedup"], json!(true));
     }
 
     #[test]
