@@ -548,6 +548,51 @@ select:focus {
   cursor: default;
 }
 
+/* 留牌统计（F1-02，WP-4B）：分出胜负的局数不到样本下限的行整行降一档文字色，
+   卡名后跟 ○「样本不足」（形状通道，§3.8）。 */
+.mulligan-stats-table td:first-child {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mulligan-stats-table tr.mulligan-row-low td {
+  color: var(--hm-text-3);
+}
+.mulligan-low-sample {
+  font: 400 11px/1 var(--hm-font);
+  color: var(--hm-text-3);
+  white-space: nowrap;
+}
+
+/* 展开行「留牌对比」：起手逐张一枚「卡名 + 留 / 换 + 调度时的建议」，换掉的卡名划线 */
+.match-mulligan {
+  margin: 8px 0 12px;
+}
+.match-mulligan h3 {
+  font: 600 13px/18px var(--hm-font);
+  color: var(--hm-text-2);
+  margin: 0 0 6px;
+}
+.match-mulligan-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.match-mulligan-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.match-mulligan-list li.mull-replaced .mull-card {
+  color: var(--hm-text-3);
+  text-decoration: line-through;
+}
+
 .trend-head {
   display: flex;
   align-items: center;

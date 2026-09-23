@@ -58,6 +58,7 @@ import {
   wrShape,
 } from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
+import { renderMulliganStats } from './appMatches/mulligan.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
@@ -260,6 +261,8 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const shown = recs.slice(0, st.matchesDisplayLimit);
   renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length });
   renderMatchCharts(filtered, summary ?? undefined);
+  // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
+  renderMulliganStats(summary ?? undefined);
 
   if (loading) {
     if (cap) {
