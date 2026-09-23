@@ -22,8 +22,8 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
   - **对手手牌逐张追踪**：每张手牌的入手回合、来源标记（起手 / 抽到 / 生成），被揭示的已知牌高亮显示，并统计调度换牌数；生成的牌悬停可见「由 X 生成」及其可能的牌池；久持手牌（≥4 回合）带琥珀角标。**普通与专家两档都显示**
   - **我方手牌来源提示**（turn>1）：生成 / 获得的牌标绿边并悬停显示「由 X 生成」，减费 / 加费的牌换色宝石并提示原费用，在手 ≥3 回合与已锻造有标记
   - 回合指示（我的回合/对方回合）、**当前回合秒表（含 75 秒回合预算进度条：最后 20 秒预警、超时拉绳提示）与双方累计思考时间**、对局结果；面板按职业着色
-  - 面板可拖动、**可拖拽边缘自由调整大小**、可缩放、可调透明度，支持完全鼠标穿透锁定；**每个功能区块可单独开关、字号可调**；支持**独立面板窗口模式**（双屏玩家把面板拖到第二显示器），独立面板与全屏悬浮层可并存
-  - 悬浮层自带工具条：**层内切换卡组**（下一套 / 卡组库弹层）、自绘 tooltip。锁定穿透后整层不接收鼠标，悬停提示与奥秘候选的手动排除都要先解锁（「锁定时按住 Alt 临时可交互」已定案，D-12，尚未实现）
+  - 面板可拖动、**拖右下角把手调整大小**、随客户区高度自动缩放（另可调「悬浮层大小」倍率）、可调透明度（面板底低于 .7 时文字自动加一圈光晕），支持鼠标穿透锁定（全新安装首启默认锁定，锁定时标题行常驻小锁图标）；**每个功能区块可单独开关、字号可调**；支持**独立面板窗口模式**（双屏玩家把面板放到第二显示器）：按对局模式分窗——构筑出「我方卡组 / 对手」两扇、战棋一扇、竞技场选秀一扇；开着时游戏画面上不再重复画这几块面板，留牌 / 选秀评分、对手手牌标记与奥秘提示照常贴在游戏上
+  - 悬浮层自带工具条：**层内切换卡组**（下一套 / 卡组库弹层）、自绘 tooltip。锁定穿透后游戏照常可点；**按住 Alt 把指针移到面板上即可临时交互**（悬停看说明、滚动列表、手动排除奥秘候选），松开恢复穿透；锁上的那一刻，固定着的卡牌大图、图例与工具弹层会一并收起
   - **跟随炉石窗口**：内存读取上报窗口矩形与 DPI 后，悬浮层按客户区逐像素跟随并在炉石失焦 / 最小化时自动隐藏；内存读取关闭或不可用时回落为按显示器工作区铺满、失焦隐藏随之失效（跟窗与内存读取解耦已定案，D-19）；独占全屏会给出「改为无边框窗口」的指引
 - **奥秘助手**：对手盖下奥秘后自动列出该职业所有可能的奥秘（**按标准 / 狂野自动过滤卡池**）；你的行动（下随从/施法/攻击英雄或随从等）会按规则表自动排除不可能的奥秘；也可左键手动排除/恢复，右键查看卡牌大图——**普通模式下的贴屏奥秘浮窗同样可交互**，不是只读展示。每个候选标注会被哪类动作检验（随从 / 法术 / 打脸 / 回合结束…），条件型标「?」、日志无法判定的仅手动项标「✋」；可能项置顶、已排除沉底，标题显示「可能 x/y」
 - **机制计数器**（54 项；对标 Firestone 81 项计数器实现，收入其中纯日志可得者）：双方独立 Auto/Always/Never，悬停有解释。基础：疲劳、阵亡、已抽、本回合出牌、场攻、法术学派、尸体 / 已耗尸体、挖掘、龙、最大法力、过载、法术 / 元素回合、英雄技能、万灵节、职业牌；卡牌专属：克苏恩、青玉、祈求、碎片、弹跳、岗哨、圣契 / 圣契减费、遗物、深渊诅咒、灌注、星舰 / 零件、奥秘、神圣、法术总数、连击牌、他职业牌、洗入牌库、发现、英雄攻击、元素连击、地标使用、己回合受伤、龙 / 海盗 / 树人 / 土灵进场、树人 / 骷髅 / 野猪阵亡、混乱触须、无界空宇、手牌龙、卡组外牌、本局过载、法术法力。2026-09 新增的 23 项目前只有合成日志夹具验证，待真机复验；对手侧日志不可见的（发现、手牌龙）不提供
@@ -99,8 +99,8 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 ### 日常使用
 
 - 悬浮层只在**对局中**自动出现；想先看效果可在「状态」页点击**预览悬浮层**。
-- 鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（专家模式设置页或托盘菜单）后完全鼠标穿透、不响应鼠标，
-  解锁同样在托盘菜单或设置里。**Alt+H 是显示 / 隐藏整个悬浮层的开关**（会记住状态），不是锁定键。
+- 未锁定时鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（设置页或托盘菜单；全新安装首启默认锁定）后鼠标穿透、游戏照常可点，
+  面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**Alt+H 是显示 / 隐藏整个悬浮层的开关**（会记住状态），不是锁定键。
 - 战绩统计、筛选、CSV 导出默认只覆盖**最近 2000 条活动记录**；更早对局在 `matches.archive.jsonl`。战绩页「更多筛选 → 含归档」勾上后，分页、摘要与 CSV 一并改到含归档的范围。分享图与 CSV 都使用当前筛选。
 - 程序不会在升级后自动清空任何战绩。
 
@@ -335,7 +335,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 ### Features
 
-- In-game overlay: your deck with live remaining counts, cumulative draw odds and mana curve, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (while locked the overlay receives no mouse input; "hold Alt to interact while locked" is decided but not implemented yet), detached-window mode for a second monitor
+- In-game overlay: your deck with live remaining counts, cumulative draw odds and mana curve, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode)
 - Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 54 mechanic counters, opponent archetype detection (local, data-driven)
 - Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards and golden-quality display
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
