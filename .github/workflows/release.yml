@@ -15,7 +15,7 @@
 #   tauri-cli 任何一个被投毒，都拿不到能改 Release 的令牌。
 # - tag 名一律经 env 交给脚本（E1-02），不把 `${{ github.ref_name }}` 直接内插进 shell。
 #
-# 成本：build 在 windows runner（2x 计费），不用缓存、每次源码装 tauri-cli，单次约 30–45 分钟真实时长；
+# 成本：build 在 windows runner（2x 计费），不用缓存、每次源码装 tauri-cli，2 核冷编译估 50–60 分钟；
 # publish 在 ubuntu（1x，1 分钟内）。只在打 tag 时跑。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
@@ -42,7 +42,8 @@ jobs:
   build:
     name: build installers (windows)
     runs-on: windows-latest
-    timeout-minutes: 75
+    # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:

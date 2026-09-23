@@ -73,8 +73,9 @@ jobs:
     name: fmt + clippy + test (ubuntu)
     runs-on: ubuntu-latest
     # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
-    # 30 → 45 分钟
-    timeout-minutes: 45
+    # 30 → 45 分钟。WP-0B：私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
+    # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -104,6 +105,9 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: '. -> target'
+          # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
+          # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
+          cache-on-failure: true
       # 预编译二进制，不走 cargo install 源码编译
       - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
         with:
@@ -185,6 +189,9 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: '. -> target'
+          # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
+          # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
+          cache-on-failure: true
       # mingw-w64 的 gcc / ar / windres（binutils 随 gcc 包一起装）
       - name: Install mingw-w64
         run: |
@@ -198,8 +205,11 @@ jobs:
   windows:
     name: test + tauri build (windows)
     runs-on: windows-latest
-    # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟
-    timeout-minutes: 75
+    # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟。
+    # WP-0B：2 核 Windows 冷缓存下 debug 全量测试 + 源码装 tauri-cli + release LTO 出包估 70–85 分钟，
+    # 62bf5df 那次首跑红在装包步骤、没存下缓存，下一次仍是冷编译——75 → 100，超时只是止损上限
+    #（smoke / replay / 卸载各有自己的秒级超时，卡死拖不满它）
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -218,6 +228,9 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: '. -> target'
+          # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
+          # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
+          cache-on-failure: true
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
       - name: Build renderer (frontendDist)
