@@ -1,0 +1,259 @@
+/**
+ * 悬浮层入口编排的 DOM 用例（D1-14 / C3-07）：overlay.ts 拆成 `createOverlay(api)` 之后，
+ * 窗壳（锁定标记）、全局热键、场景默认展开集、工具条第一次在 happy-dom 里真跑，
+ * 取代「overlay.ts 引宿主桥进不了 happy-dom，只能源码锁」的旧写法。
+ *
+ * 同 mainAppDom：一个文件一个窗口、只建一次悬浮层（子模块是模块级单例），场景顺序推进。
+ * 折叠态从工具条「区块」弹层读——每行的 chevron 就是 overlayFold 的真实投影。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { HTMLElement } from 'happy-dom';
+import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
+import { baseState, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
+import type { AppState } from '../shared/types';
+
+interface OverlayModule {
+  createOverlay(api: unknown): { start(): Promise<void>; render(): void };
+}
+
+interface Harness {
+  bridge: FakeBridge<object>;
+  show(next: AppState): void;
+  el(sel: string): HTMLElement;
+  /** 打开（必要时先关再开）卡组面板的「区块」弹层，返回 行名 → 是否折叠 */
+  deckBlocks(): Map<string, boolean>;
+}
+
+const card = (cardId: string, name: string, cost: number) => ({
+  cardId,
+  name,
+  cost,
+  remaining: 1,
+  initial: 1,
+});
+
+const deck = (code: string, cards: ReturnType<typeof card>[] = []) => ({
+  name: '测试卡组',
+  code,
+  source: 'manual',
+  unknownCount: 0,
+  sideboards: [],
+  createdCards: [],
+  cards,
+  totalRemaining: cards.length,
+  handSize: 0,
+  topKnown: [],
+  bottomKnown: [],
+});
+
+/** 派发一次冒泡的鼠标事件（cardPop / tip 都是事件委托） */
+function mouse(ctx: DomContext, target: HTMLElement, type: 'mouseover' | 'mouseout'): void {
+  const Ev = (
+    ctx.window as unknown as {
+      MouseEvent: new (type: string, init: { bubbles: boolean }) => unknown;
+    }
+  ).MouseEvent;
+  target.dispatchEvent(new Ev(type, { bubbles: true }) as never);
+}
+
+async function bootOverlay(ctx: DomContext, initial: AppState): Promise<Harness> {
+  const bridge = fakeBridge<object>(initial);
+  const mod = await importRenderer<OverlayModule>('overlay.js');
+  const ov = mod.createOverlay(bridge.api);
+  await ov.start();
+  const el = (sel: string): HTMLElement => ctx.query<HTMLElement>(sel);
+  return {
+    bridge,
+    el,
+    show(next) {
+      bridge.push(next);
+      ov.render();
+    },
+    deckBlocks() {
+      const btn = el('#deck-panel [data-tool="blocks"]');
+      const pop = el('#deck-tools-pop');
+      if (!pop.classList.contains('hidden')) btn.click();
+      btn.click();
+      assert.equal(pop.classList.contains('hidden'), false, '区块弹层没打开');
+      const out = new Map<string, boolean>();
+      for (const row of pop.querySelectorAll('.trow.clickable') as unknown as HTMLElement[]) {
+        const label = (row.querySelector('span')?.textContent ?? '').trim();
+        const href = row.querySelector('svg use')?.getAttribute('href') ?? '';
+        out.set(label, href === '#i-chevron-right');
+      }
+      return out;
+    },
+  };
+}
+
+test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集 / 工具条按 state 工作', async (t) => {
+  await withDom(hostBodyHtml('overlay'), async (ctx) => {
+    const html = ctx.document.documentElement as unknown as HTMLElement;
+    const h = await bootOverlay(ctx, baseState({ deck: deck('AAA') as never }));
+
+    await t.test('启动：取一次 state、回 rendererReady、窗壳写锁定标记', () => {
+      assert.equal(h.bridge.argsOf('getState').length, 1);
+      assert.equal(h.bridge.argsOf('rendererReady').length, 1);
+      assert.equal(html.dataset.locked, 'false');
+      assert.equal(h.el('#deck-panel').classList.contains('hidden'), false);
+      assert.equal(ctx.document.getElementById('overlay-fatal'), null, '启动不该落致命横幅');
+    });
+
+    await t.test('热键 toggle-lock：写 clickThroughLocked，锁定后窗壳跟着翻', async () => {
+      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: true }]);
+      h.show(baseState({ deck: deck('AAA') as never, settings: { clickThroughLocked: true } }));
+      assert.equal(html.dataset.locked, 'true');
+      // 解锁：写回 false，并把工具条亮出来几秒（手在键盘上，指针可能不在面板上）
+      h.bridge.emit('onOverlayHotkey', { action: 'toggle-lock' });
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: false }]);
+      assert.ok(h.el('#deck-panel .panel-tools').classList.contains('show'));
+      h.show(baseState({ deck: deck('AAA') as never }));
+      await flush();
+    });
+
+    await t.test('热键 toggle-panel：只收起本局，不写设置；再按恢复；坏载荷忽略', () => {
+      const writes = h.bridge.argsOf('setSetting').length;
+      h.bridge.emit('onOverlayHotkey', { action: 'toggle-panel', panel: 'deck' });
+      assert.ok(h.el('#deck-panel').classList.contains('hidden'));
+      h.bridge.emit('onOverlayHotkey', { action: 'toggle-panel', panel: 'deck' });
+      assert.equal(h.el('#deck-panel').classList.contains('hidden'), false);
+      h.bridge.emit('onOverlayHotkey', { action: 'toggle-panel', panel: 'nope' });
+      h.bridge.emit('onOverlayHotkey', 'garbage');
+      assert.equal(h.bridge.argsOf('setSetting').length, writes, 'toggle-panel 不该落盘');
+    });
+
+    await t.test('热键 next-deck：按卡组库顺序换下一套', async () => {
+      h.bridge.reply('deckLibList', () =>
+        Promise.resolve([
+          { id: '1', name: 'A', code: 'AAA' },
+          { id: '2', name: 'B', code: 'BBB' },
+        ]),
+      );
+      h.bridge.emit('onOverlayHotkey', { action: 'next-deck' });
+      await flush();
+      assert.deepEqual(h.bridge.argsOf('importDeck').at(-1), ['BBB']);
+    });
+
+    const HAND = ZH['overlay.hand']!;
+    const FX = ZH['overlay.effects']!;
+    const PO = ZH['overlay.playOrderMine']!;
+
+    await t.test(
+      '默认展开集（普通模式）：等待场景全折，手牌默认展开；开打那一帧按开关展开持续物',
+      () => {
+        // 换一个本局键（matchStartedAt|inGame）触发跨局重置：前面锁定过一帧，旧键下已全部自动展开过
+        h.show(
+          baseState({
+            deck: deck('AAA') as never,
+            settings: { showEffects: true },
+            game: { inGame: false, matchStartedAt: 500 },
+          }),
+        );
+        let folds = h.deckBlocks();
+        assert.equal(folds.get(HAND), false, '手牌区跨局重置后应展开');
+        assert.equal(folds.get(FX), true, '等待场景持续物应折叠');
+        h.show(
+          baseState({
+            deck: deck('AAA') as never,
+            settings: { showEffects: true },
+            game: { inGame: true, turn: 3, myTurn: true, matchStartedAt: 1000 },
+          }),
+        );
+        folds = h.deckBlocks();
+        assert.equal(folds.get(FX), false, 'showEffects 开着：开打时持续物自动展开一次');
+        assert.equal(folds.get(PO), true, 'showPlayOrder 关着：入场序保持折叠');
+      },
+    );
+
+    await t.test('默认展开集（专家模式）：新一局全展开；手动折起后换场景不再被打开', () => {
+      const inGame = (turn: number, myTurn: boolean): AppState =>
+        baseState({
+          deck: deck('AAA') as never,
+          settings: { uiMode: 'expert' },
+          game: { inGame: true, turn, myTurn, matchStartedAt: 2000 },
+        });
+      h.show(inGame(3, true));
+      let folds = h.deckBlocks();
+      assert.equal(folds.get(FX), false);
+      assert.equal(folds.get(PO), false);
+      // 手动折起持续物（点弹层里那一行）
+      const pop = h.el('#deck-tools-pop');
+      const fxRow = [...(pop.querySelectorAll('.trow.clickable') as unknown as HTMLElement[])].find(
+        (r) => (r.querySelector('span')?.textContent ?? '').trim() === FX,
+      );
+      assert.ok(fxRow, '弹层里没有持续物一行');
+      fxRow.click();
+      h.show(inGame(4, false));
+      folds = h.deckBlocks();
+      assert.equal(folds.get(FX), true, '手动折叠本局优先：换到对方回合不该自己展开');
+      assert.equal(folds.get(PO), false);
+    });
+
+    await t.test('锁定按钮：首次只出提示，再点才锁并通知主窗', async () => {
+      const lock = h.el('#deck-panel [data-tool="lock"]');
+      const before = h.bridge.argsOf('setSetting').length;
+      lock.click();
+      assert.equal(h.bridge.argsOf('setSetting').length, before, '第一次点只出提示');
+      assert.equal(h.el('#deck-tool-tip').classList.contains('hidden'), false);
+      lock.click();
+      await flush();
+      assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [{ clickThroughLocked: true }]);
+      assert.equal(h.bridge.argsOf('notifyMain').length, 1);
+    });
+
+    await t.test(
+      '悬停卡牌：弹层高亮接线（详情到达即涂、面板重建后重涂、钉住换档、收起即清）',
+      async () => {
+        const three = [card('C_A', '甲', 1), card('C_B', '乙', 2), card('C_C', '丙', 3)];
+        h.bridge.reply('getCardDetails', (cardId) =>
+          Promise.resolve({
+            card: { cardId, name: String(cardId), cost: 1 },
+            related: cardId === 'C_A' ? [{ cardId: 'C_B' }] : [],
+            parents: [],
+          }),
+        );
+        h.show(baseState({ deck: deck('AAA', three.slice(0, 2)) as never }));
+        const row = (id: string): HTMLElement =>
+          h.el(`#deck-body .row[data-deck-main][data-card-id="${id}"]`);
+        mouse(ctx, row('C_A'), 'mouseover');
+        await sleep(300);
+        await flush();
+        assert.equal(h.bridge.argsOf('getCardDetails').at(-1)?.[0], 'C_A');
+        assert.ok(row('C_A').classList.contains('synergy-src'), '悬停那张应是来源档');
+        assert.ok(row('C_B').classList.contains('synergy'), 'related 那张应亮');
+        // 结构变化 → 面板整建：新节点上按缓存键集合重涂（不再回 IPC 要详情）
+        const detailCalls = h.bridge.argsOf('getCardDetails').length;
+        h.show(baseState({ deck: deck('AAA', three) as never }));
+        assert.ok(row('C_B').classList.contains('synergy'), '面板重建后高亮丢了');
+        assert.equal(row('C_C').classList.contains('synergy'), false);
+        assert.equal(h.bridge.argsOf('getCardDetails').length, detailCalls, '重涂不该再取详情');
+        // 点击钉住：整组换成 locked 档（onPinChange → setLocked），不重取详情也照样换
+        row('C_A').click();
+        await flush();
+        assert.ok(row('C_B').classList.contains('synergy-locked'), '钉住后应换成 locked 档');
+        // 再点同一张：收起（onHide → clear）
+        row('C_A').click();
+        assert.equal(
+          ctx.document.querySelectorAll('.synergy, .synergy-src, .synergy-locked').length,
+          0,
+          '弹层收起后高亮应清空',
+        );
+      },
+    );
+
+    await t.test('自绘 tooltip 已装：悬停带 data-tip 的工具条按钮 350ms 后出 #hm-tip', async () => {
+      const btn = h.el('#deck-panel [data-tool="adjust"]');
+      assert.equal(btn.getAttribute('data-tip'), ZH['tools.adjust']);
+      mouse(ctx, btn, 'mouseover');
+      await sleep(420);
+      const tip = h.el('#hm-tip');
+      assert.equal(tip.hidden, false, 'overlay 入口没装 tooltip 事件委托');
+      assert.ok((tip.textContent ?? '').includes(ZH['tools.adjust']!));
+      mouse(ctx, btn, 'mouseout');
+    });
+
+    await sleep(30);
+  });
+});

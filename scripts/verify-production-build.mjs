@@ -191,7 +191,10 @@ for (const tree of BUILD_TREES) {
 for (const [relativePath, description] of [
   ['dist/renderer/index.html', '主窗口 HTML'],
   ['dist/renderer/overlay.html', 'overlay HTML'],
+  // 入口只做取桥 + 启动（D1-14）；编排逻辑在 app.js / overlay.js，由入口 import
+  ['dist/renderer/js/app.entry.js', '主窗口入口脚本（index.html 引用）'],
   ['dist/renderer/js/app.js', '主窗口脚本'],
+  ['dist/renderer/js/overlay.entry.js', 'overlay 入口脚本（overlay.html 引用）'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
   ['dist/renderer/styles/tokens.css', '设计令牌（两个宿主都先引它，缺了整套界面退回无样式）'],
   ['dist/renderer/styles/components-main.css', '主窗组件层（index.html 在 main.css 之前引）'],
@@ -232,16 +235,28 @@ for (const tree of BUILD_TREES) {
 assert.equal(missingImports.length, 0, `产物相对 import 无法解析: ${missingImports.join(', ')}`);
 
 /* ---------- HTML 脚本引用 ---------- */
-for (const htmlRel of ['dist/renderer/index.html', 'dist/renderer/overlay.html']) {
+// 每个宿主 HTML 恰好引用它自己的入口（D1-14：引成 app.js / overlay.js 会只加载工厂、不启动，整窗空白）
+const HTML_ENTRY = {
+  'dist/renderer/index.html': './js/app.entry.js',
+  'dist/renderer/overlay.html': './js/overlay.entry.js',
+};
+for (const [htmlRel, entry] of Object.entries(HTML_ENTRY)) {
   const htmlPath = path.join(projectRoot, htmlRel);
   const html = readFileSync(htmlPath, 'utf8');
+  const srcs = [];
   for (const tag of html.matchAll(/<script\b[^>]*>/gi)) {
     const src = /(?:^|\s)src=["']([^"']+)["']/i.exec(tag[0])?.[1];
     if (!src) continue;
+    srcs.push(src);
     const resolved = path.normalize(path.join(path.dirname(htmlPath), src));
     assert.ok(existsSync(resolved), `${htmlRel} 引用的脚本不存在: ${src}`);
     assert.match(tag[0], /type=["']module["']/i, `${htmlRel} 的 ${src} 必须是 type=module`);
   }
+  assert.deepEqual(
+    srcs,
+    [entry],
+    `${htmlRel} 必须且只能引用入口 ${entry}（实为 ${srcs.join(', ')}）`,
+  );
 }
 
 console.log('production build manifest verified');

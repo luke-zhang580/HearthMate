@@ -413,31 +413,18 @@ test('调度舞台：贴牌评分块带 data-card-id，才能成为协同高亮�
   });
 });
 
-test('overlay.ts 接线：弹层高亮缓存 / 钉住换档 / 重建重涂 / 调度舞台悬停容器都接上了', () => {
-  // overlay.ts 引 Electron / Tauri 桥，进不了 happy-dom：这几行胶水只能源码锁。
-  // 零匹配守卫：先断言文件读到了，再逐条断言片段存在。
+test('overlay.ts 接线：调度舞台的贴牌评分块挂了悬停容器', () => {
+  // 弹层高亮缓存 / 钉住换档 / 重建重涂 / 收起清空四段接线已由 overlayEntryDom.test.ts 在真入口上
+  // 按行为断言（D1-14 起 overlay.ts 可进 happy-dom），这里只剩调度舞台这一处源码锁：它在 Tauri
+  // 宿主下是否可达（pointer-events / 命中矩形白名单）由 D1-02（WP-3A）定口径后再改成行为断言。
   const src = fs
     .readFileSync(path.join(ROOT, 'src/renderer/src/overlay.ts'), 'utf8')
     .replace(/\r\n/g, '\n');
   assert.ok(src.length > 10000, `overlay.ts 内容异常（${src.length} 字节），扫描不作数`);
-  for (const frag of [
-    'const popSynergy = createPopSynergy();',
-    "popSynergy.note(cardId, det, anchor.dataset.possibleIds ?? '', cardPopCtl.isPinned())",
-    'onPinChange: (pinned) => {',
-    'popSynergy.setLocked(pinned);',
-    'popSynergy.repaint(cardPopCtl.isPinned());',
-    'popSynergy.clear();',
-    "document.getElementById('mulligan-options')",
-  ]) {
-    assert.ok(src.includes(frag), `overlay.ts 缺接线：${frag}`);
-  }
-  // 重涂必须挂在 anyDirty 分支里（面板重建的那一帧），不是随便某处调一次
-  const dirtyBlock = src.slice(
-    src.indexOf('const anyDirty ='),
-    src.indexOf('applyMemHover(anyDirty)'),
+  assert.ok(
+    src.includes("document.getElementById('mulligan-options')"),
+    'overlay.ts 缺接线：调度舞台悬停容器',
   );
-  assert.ok(dirtyBlock.length > 80, 'anyDirty 分支没找到，扫描不作数');
-  assert.ok(dirtyBlock.includes('popSynergy.repaint('), '重建后的重涂没挂在 anyDirty 分支上');
 });
 
 test('我方手牌的三个纯函数：来源优先级、费用变化档、入手回合单位', () => {

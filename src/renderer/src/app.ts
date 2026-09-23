@@ -1,4 +1,3 @@
-import { initMainBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
 import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
@@ -73,16 +72,13 @@ import {
 } from './appSettings.js';
 
 let state: AppState | null = null;
-// 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
-initSharedState(() => state);
 
 /**
  * 本窗口的宿主桥（MainApi）：src/renderer/src/tauri/api.ts 的 shim。
- * 取桥逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ * 取桥在入口 app.entry.ts（shared/bridge.ts），经 createMainApp 注入；本模块 import 期
+ * 不取桥、不碰 DOM，happy-dom 用例可带一份假桥加载它（D1-14）。
  */
-const api = initMainBridge();
-// 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
-setRendererLogSink((level, message) => api.rendererLog(level, message));
+let api!: MainApi;
 
 /* ---------- OBS 浏览器源地址（拉取式） ---------- */
 /** getHttpOverlayUrl 拉取结果缓存；服务未就绪/失败时为 null */
@@ -1347,7 +1343,8 @@ function arenaDeckFrameStatsText(stats: Record<string, { frames: number }> | und
 }
 
 /* ---------- 卡组页 ---------- */
-const mainCardPop = $('#main-card-pop');
+/** 主窗悬停大图宿主；createMainApp 里取（import 期不碰 DOM） */
+let mainCardPop!: HTMLElement;
 
 /** 主窗卡牌行样式：行根 class 与品质卡名 title 文案（与悬浮层 mkRow 的差异点） */
 const DECK_ROW_STYLE: CardRowStyle = {
@@ -1366,28 +1363,32 @@ function mkDeckRow(opts: CardRowOpts): HTMLElement {
 }
 
 /* ---------- 悬停卡牌大图（共享控制器；主窗差异经配置注入） ---------- */
-const cardPopCtl = createCardPop({
-  pop: mainCardPop,
-  popSelector: '#main-card-pop',
-  position: positionMainPop,
-  // 模块重建后找回锚点：限当前 tab 内（其他 tab 的同名行不接管悬停）
-  findAnchor: (cardId) => {
-    const scope = document.querySelector('.tab.active') ?? document;
-    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-      return scope.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`) as HTMLElement | null;
-    }
-    return (
-      [...scope.querySelectorAll<HTMLElement>('[data-card-id]')].find(
-        (el) => el.dataset.cardId === cardId,
-      ) ?? null
-    );
-  },
-  getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
-  // 详情返回时锚点已脱离 DOM：退回旧锚定位（与悬浮层「收起」策略不同）
-  hideWhenDetailAnchorLost: false,
-  // 主窗可聚焦：Ctrl 走 keydown，不注册 document 级 mousemove（R-13）
-  mouseCtrlPin: false,
-});
+let cardPopCtl!: ReturnType<typeof createCardPop>;
+
+function createMainCardPop(): ReturnType<typeof createCardPop> {
+  return createCardPop({
+    pop: mainCardPop,
+    popSelector: '#main-card-pop',
+    position: positionMainPop,
+    // 模块重建后找回锚点：限当前 tab 内（其他 tab 的同名行不接管悬停）
+    findAnchor: (cardId) => {
+      const scope = document.querySelector('.tab.active') ?? document;
+      if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+        return scope.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`) as HTMLElement | null;
+      }
+      return (
+        [...scope.querySelectorAll<HTMLElement>('[data-card-id]')].find(
+          (el) => el.dataset.cardId === cardId,
+        ) ?? null
+      );
+    },
+    getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
+    // 详情返回时锚点已脱离 DOM：退回旧锚定位（与悬浮层「收起」策略不同）
+    hideWhenDetailAnchorLost: false,
+    // 主窗可聚焦：Ctrl 走 keydown，不注册 document 级 mousemove（R-13）
+    mouseCtrlPin: false,
+  });
+}
 
 function hideCardPop(): void {
   cardPopCtl.hide();
@@ -1495,58 +1496,61 @@ function renderMainWindow(): void {
 /** IPC 连续 state 合并到下一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建） */
 const { render, scheduleRender } = makeRenderScheduler(renderMainWindow);
 
-initAppArena({
-  $,
-  api,
-  mkDeckRow,
-  reconcileMainCardPop,
-});
-initAppDeckLib({
-  $,
-  api,
-  scheduleRender,
-  syncActionButtons,
-});
-initAppBuilder({
-  $,
-  api,
-  scheduleRender,
-});
-initAppDeck({
-  $,
-  api,
-  mkDeckRow,
-  reconcileMainCardPop,
-  syncActionButtons,
-});
-initAppSettings({
-  $,
-  api,
-  scheduleRender,
-  getHttpOverlayUrl: () => httpOverlayUrl,
-  setHttpOverlayUrl: (url) => {
-    httpOverlayUrl = url;
-  },
-  clearHttpOverlayUrlKey: () => {
-    httpOverlayUrlKey = '';
-  },
-  maskedHttpOverlayUrl,
-  syncCounterModesUi,
-  replaceState: (next) => {
-    state = next;
-  },
-});
-initAppMatches({
-  $,
-  api,
-  syncActionButtons,
-  reconcileMainCardPop,
-  renderDeckLibIfLoaded: () => {
-    if (isDeckLibLoaded()) renderDeckLib();
-  },
-  // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
-  scheduleRender,
-});
+/** 各页模块的宿主注入（createMainApp 调；原为模块顶层语句，D1-14 挪进工厂，顺序不变） */
+function initTabModules(): void {
+  initAppArena({
+    $,
+    api,
+    mkDeckRow,
+    reconcileMainCardPop,
+  });
+  initAppDeckLib({
+    $,
+    api,
+    scheduleRender,
+    syncActionButtons,
+  });
+  initAppBuilder({
+    $,
+    api,
+    scheduleRender,
+  });
+  initAppDeck({
+    $,
+    api,
+    mkDeckRow,
+    reconcileMainCardPop,
+    syncActionButtons,
+  });
+  initAppSettings({
+    $,
+    api,
+    scheduleRender,
+    getHttpOverlayUrl: () => httpOverlayUrl,
+    setHttpOverlayUrl: (url) => {
+      httpOverlayUrl = url;
+    },
+    clearHttpOverlayUrlKey: () => {
+      httpOverlayUrlKey = '';
+    },
+    maskedHttpOverlayUrl,
+    syncCounterModesUi,
+    replaceState: (next) => {
+      state = next;
+    },
+  });
+  initAppMatches({
+    $,
+    api,
+    syncActionButtons,
+    reconcileMainCardPop,
+    renderDeckLibIfLoaded: () => {
+      if (isDeckLibLoaded()) renderDeckLib();
+    },
+    // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
+    scheduleRender,
+  });
+}
 
 /**
  * 事件绑定按域拆分（P2-17）：导航 / 状态页 / 卡组&卡组库 / 战绩 / 设置 / 隐私。
@@ -1803,6 +1807,34 @@ async function main(): Promise<void> {
   api.rendererReady();
 }
 
-// 致命错误兜底（R-02）：全局 unhandledrejection / error + main() 拒绝都落到顶部横幅（shared/fatal.ts）
-bindFatalHandlers();
-main().catch((err: unknown) => showFatalBanner(err, 'init'));
+/** createMainApp 的返回面：入口只调 start；render 给 DOM 用例同步刷一帧（不经 rAF） */
+export interface MainAppHandle {
+  /** 装致命错误兜底并跑 main()；返回的 Promise 在 main 结束（或失败落横幅）后 resolve */
+  start(): Promise<void>;
+  /** 立即渲染一帧（与 IPC 推送后 rAF 合并的那一帧同一个函数） */
+  render(): void;
+}
+
+/**
+ * 主窗工厂（D1-14）：原先 import 期执行的初始化（注入共享 state 闭包、渲染层日志落盘、
+ * 取悬停大图宿主、各页模块的宿主注入）按原顺序挪到这里；取桥与 start() 留在 app.entry.ts。
+ * 一个页面只建一次——各页模块本身是模块级单例。
+ */
+export function createMainApp(bridge: MainApi): MainAppHandle {
+  api = bridge;
+  // 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
+  initSharedState(() => state);
+  // 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
+  setRendererLogSink((level, message) => api.rendererLog(level, message));
+  mainCardPop = $('#main-card-pop');
+  cardPopCtl = createMainCardPop();
+  initTabModules();
+  return {
+    start(): Promise<void> {
+      // 致命错误兜底（R-02）：全局 unhandledrejection / error + main() 拒绝都落到顶部横幅（shared/fatal.ts）
+      bindFatalHandlers();
+      return main().catch((err: unknown) => showFatalBanner(err, 'init'));
+    },
+    render,
+  };
+}
