@@ -311,7 +311,11 @@ pub fn boot_runtime(app: &AppHandle) {
     broadcast(app);
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
-    crate::windows::show_main_window(app);
+    // 「启动时最小化到托盘」时不显示（A2-06，TS `if (!smoke && !startHidden()) show()`）：
+    // 第一阶段已按同一判定 hide，这里再 show 会让每次登录都弹出主窗并抢焦点。
+    if !start_hidden_now(&ctx) {
+        crate::windows::show_main_window(app);
+    }
 }
 
 /// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
@@ -705,6 +709,26 @@ fn with_arena_deck_frame_stats(
     out
 }
 
+/// 启动时是否隐藏主窗（TS `startHidden`）：勾了「启动时最小化」与「最小化到托盘」，且托盘真的建起来了。
+///
+/// 没有托盘就必须照常显示，否则应用等于没启动。第一阶段（[`apply_start_visibility`]）与
+/// 第二阶段（[`boot_runtime`] 末尾）共用这一个判定（A2-06）。
+#[must_use]
+pub fn start_hidden(start_minimized: bool, minimize_to_tray: bool, tray_present: bool) -> bool {
+    start_minimized && minimize_to_tray && tray_present
+}
+
+/// 按当前设置与托盘状态求 [`start_hidden`]（只读 `Ctx`，不碰窗口）。
+fn start_hidden_now(ctx: &AppContext) -> bool {
+    ctx.with(|c| {
+        start_hidden(
+            c.settings.flag("startMinimized"),
+            c.settings.flag("minimizeToTray"),
+            c.tray_present,
+        )
+    })
+}
+
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
 fn apply_start_visibility(app: &AppHandle) {
     let Some(win) = crate::windows::main_window(app) else {
@@ -713,10 +737,7 @@ fn apply_start_visibility(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let hide = ctx.with(|c| {
-        // 没有托盘就必须照常显示，否则应用等于没启动
-        c.settings.flag("startMinimized") && c.settings.flag("minimizeToTray") && c.tray_present
-    });
+    let hide = start_hidden_now(&ctx);
     if hide || ctx.smoke() {
         let _ = win.hide();
     } else {
@@ -1812,6 +1833,44 @@ mod tests {
                 "{step} 要在关日志之前"
             );
         }
+    }
+
+    /// A2-06（= F2-06）：「启动时最小化到托盘」三项同时满足才隐藏（TS `startHidden`）；
+    /// 没有托盘宿主时必须照常显示，否则应用等于没启动。
+    #[test]
+    fn start_hidden_needs_start_minimized_tray_setting_and_a_live_tray() {
+        use super::start_hidden;
+        assert!(start_hidden(true, true, true));
+        assert!(!start_hidden(false, true, true));
+        assert!(!start_hidden(true, false, true));
+        assert!(
+            !start_hidden(true, true, false),
+            "托盘没建起来：必须显示主窗"
+        );
+    }
+
+    /// A2-06 接线守卫：第二阶段末尾只在「非启动隐藏」时显示主窗。旧实现无条件
+    /// `show_main_window`，第一阶段刚按设置 hide 的主窗在每次登录时又弹出来并抢焦点。
+    /// `boot_runtime` 绑死 `AppHandle<Wry>`，在源码上钉住。
+    #[test]
+    fn boot_runtime_only_shows_main_window_when_not_start_hidden() {
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn boot_runtime(app: &AppHandle) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("boot_runtime 的函数体");
+        let show = body
+            .find("crate::windows::show_main_window(app)")
+            .expect("第二阶段仍要负责显示主窗");
+        let gate = body
+            .find("if !start_hidden_now(&ctx)")
+            .expect("显示主窗前要判 start_hidden");
+        assert!(gate < show, "判定要在显示之前");
+        assert!(
+            !body[gate..show].contains('}'),
+            "show_main_window 必须在 start_hidden 判定的分支里"
+        );
     }
 
     #[test]
