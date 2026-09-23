@@ -1270,6 +1270,9 @@ export interface HsVM {
    * 期间状态页据此显示进度。空闲时缺省。phase: scan=定位对局锚点 / replay=分块回放。
    */
   catchup?: { phase: 'scan' | 'replay'; bytesDone: number; bytesTotal: number };
+  // ── WP-4D（F1-06 b） ──
+  /** 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省 */
+  arenaRedraft?: ArenaRedraftVM;
 }
 
 /** 赛季摘要里某一种赛制的分列（`HsVM.arenaSeason.normal` / `.underground`，D-15）。 */

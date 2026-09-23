@@ -2470,6 +2470,10 @@ contract! {
         /// 冷启动日志追赶进度（L1）。空闲时缺省。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub catchup: Option<CatchupVM>,
+        // ── WP-4D（F1-06 b） ──
+        /// 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_redraft: Option<ArenaRedraftVM>,
     }
 }
 
