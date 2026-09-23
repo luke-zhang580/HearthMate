@@ -2902,7 +2902,11 @@ pub fn spawn_store_tasks(app: &AppHandle) {
 }
 
 /// 写盘防抖 + 竞技场静默窗 + 重试队列的统一节拍。
+///
+/// 每拍经 supervisor 隔离 panic（A2-08，`LoopId::StoreFlush`）：旧实现里 `finish_contains`
+/// 之类一旦 panic，循环永久退出，此后竞技场 / 品质的脏数据只剩退出时的 shutdown 落盘。
 pub fn spawn_flush_loop(app: &AppHandle) {
+    use crate::supervise::{LoopId, Tick};
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker =
@@ -2916,29 +2920,60 @@ pub fn spawn_flush_loop(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let stores = ctx.stores();
-            // 构筑卡组刷新的 500 ms 合并窗
-            if stores.constructed_refresh_due(Clock::System.now_ms())
-                && ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
-            {
-                refresh_cloud_stats(&handle).await;
-            }
-            let flushed = stores.flush_arena_contains();
-            let stores_bg = Arc::clone(&stores);
-            let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
-            since_retry += 1;
-            // 每 ~30 s 试一次重投（磁盘恢复后队列要能自己走完）
-            if since_retry >= 120 {
+            let tick = ctx
+                .supervisor()
+                .tick_async(
+                    LoopId::StoreFlush,
+                    crate::logging::now_ms,
+                    store_flush_tick(&handle, &mut since_retry),
+                )
+                .await;
+            if let Tick::Panicked { backoff_ms } = tick {
+                // 私有状态重建：重投计数从头数
                 since_retry = 0;
-                let stores_bg = Arc::clone(&stores);
-                let _ =
-                    tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches())
-                        .await;
-            }
-            if flushed {
-                crate::app::broadcast(&handle);
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
         }
+    });
+}
+
+/// 存储 flush 循环的一拍。
+async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return;
+    };
+    let stores = ctx.stores();
+    // 构筑卡组刷新的 500 ms 合并窗：到期另起任务跑，不在本循环里 await（A2-08）
+    if stores.constructed_refresh_due(Clock::System.now_ms())
+        && ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
+    {
+        spawn_constructed_cloud_refresh(handle);
+    }
+    let flushed = stores.flush_arena_contains();
+    let stores_bg = Arc::clone(&stores);
+    let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
+    *since_retry += 1;
+    // 每 ~30 s 试一次重投（磁盘恢复后队列要能自己走完）
+    if *since_retry >= 120 {
+        *since_retry = 0;
+        let stores_bg = Arc::clone(&stores);
+        let _ =
+            tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches()).await;
+    }
+    if flushed {
+        crate::app::broadcast(handle);
+    }
+}
+
+/// 构筑卡组刷新到期：另起任务跑一轮云统计（A2-08）。
+///
+/// 一轮是 7 个以上端点顺序出网（单端点超时 15 s）；旧实现在 flush 循环里 await 它，这期间
+/// 竞技场 contains 静默窗不提交、竞技场 / 品质脏数据不落盘、重试队列不重投。并发的另一轮
+/// 由 `cloud_refreshing` 去重（[`refresh_cloud_stats`] 开头直接返回）。
+fn spawn_constructed_cloud_refresh(handle: &AppHandle) {
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        refresh_cloud_stats(&handle).await;
     });
 }
 

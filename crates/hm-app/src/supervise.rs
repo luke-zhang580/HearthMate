@@ -2,8 +2,8 @@
 //!
 //! 日志轮询 / 穿透 60 fps / 内存读取线程 / 引擎定时器 / 跟窗采样 / 进程探测这几条常驻循环，
 //! 此前任何一拍 panic 都会让整条循环永久停摆且没有任何提示——穿透循环恰好死在「不穿透」态时，
-//! 悬浮层整屏吃鼠标，游戏点不动。落库链的持久化线程（A2-05）按消息隔离：一份投递 panic
-//! 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
+//! 悬浮层整屏吃鼠标，游戏点不动。存储 flush 循环（A2-08）同样按拍隔离；落库链的持久化线程
+//! （A2-05）按消息隔离：一份投递 panic 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
 //!
 //! 口径：
 //!
@@ -35,10 +35,12 @@ pub enum LoopId {
     /// 落库链的单一持久化线程（[`crate::drain::DrainPersister`]，A2-05）：一份投递 panic
     /// 只丢那一份、线程继续，不退避（[`Supervisor::note_skipped`]）
     DrainPersister,
+    /// 存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列，[`crate::stores::spawn_flush_loop`]，A2-08）
+    StoreFlush,
 }
 
 impl LoopId {
-    pub const ALL: [LoopId; 7] = [
+    pub const ALL: [LoopId; 8] = [
         LoopId::LogWatcher,
         LoopId::ClickThrough,
         LoopId::MemoryReader,
@@ -46,6 +48,7 @@ impl LoopId {
         LoopId::WindowTracker,
         LoopId::ProcessCheck,
         LoopId::DrainPersister,
+        LoopId::StoreFlush,
     ];
 
     /// 稳定名（进状态与日志，契约见 `src/shared/types.ts` 的 `LoopHealthVM`）。
@@ -59,6 +62,7 @@ impl LoopId {
             LoopId::WindowTracker => "windowTracker",
             LoopId::ProcessCheck => "processCheck",
             LoopId::DrainPersister => "drainPersister",
+            LoopId::StoreFlush => "storeFlush",
         }
     }
 
