@@ -101,3 +101,8 @@ path = "tests/parse_errors.rs"
 [[test]]
 name = "real_bg"
 path = "tests/real_bg.rs"
+
+# WP-4E / F1-10：本机片段重放（hm_core::replay）在真实日志上的逐回合快照与文字战报
+[[test]]
+name = "replay_turns"
+path = "tests/replay_turns.rs"
