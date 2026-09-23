@@ -1650,20 +1650,23 @@ fn refresh_hs_install_dir(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let custom = ctx.with(|c| c.settings.text("hsPath").to_string());
+    // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
+    let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
     let now = crate::logging::now_ms();
     // 缓存住在上下文里（AR-15，原函数内 static）
     let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
         return;
     };
-    if cache.fresh(&custom, now) {
+    if cache.fresh_for_pid(&custom, now, pid) {
         return;
     }
+    cache.probed_pid = pid;
     let candidates = crate::hs_path::hs_install_candidates(Some(&custom));
     let dir = crate::hs_path::pick_hs_install_dir(
         &candidates,
         &|p: &str| std::path::Path::new(p).exists(),
         &|| crate::hs_path::detect_hs_install_dirs(std::env::var("PROGRAMDATA").ok().as_deref()),
+        &|| pid.and_then(crate::hs_path::process_image_path),
     );
     cache.record(&custom, dir.clone(), now);
     ctx.with(|c| c.hs_install_dir = dir);
