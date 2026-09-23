@@ -66,6 +66,128 @@ pub fn require_file(path: &Path) {
     );
 }
 
+/// 单个金标文件超过这个字节数就改存 `<name>.gz`（与 `MANIFEST.json` 的 `gzipThresholdBytes` 同值）。
+pub const GZIP_THRESHOLD_BYTES: usize = 20 * 1024 * 1024;
+
+/// case 目录里的文件是否存在（明文或 `.gz` 任一）。
+#[must_use]
+pub fn case_file_exists(dir: &Path, name: &str) -> bool {
+    dir.join(name).is_file() || dir.join(format!("{name}.gz")).is_file()
+}
+
+/// 读 case 目录里的文本文件：明文优先，否则读 `<name>.gz`（B3-18：真实战棋长日志超阈值后压缩存放）。
+///
+/// # Errors
+/// 两种形态都不存在、读失败或解压失败时返回错误描述。
+pub fn read_case_text(dir: &Path, name: &str) -> Result<String, String> {
+    let plain = dir.join(name);
+    if plain.is_file() {
+        return std::fs::read_to_string(&plain)
+            .map_err(|e| format!("读 {} 失败：{e}", plain.display()));
+    }
+    let gz = dir.join(format!("{name}.gz"));
+    let bytes = std::fs::read(&gz).map_err(|e| format!("读 {} 失败：{e}", gz.display()))?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text)
+        .map_err(|e| format!("解压 {} 失败：{e}", gz.display()))?;
+    Ok(text)
+}
+
+/// 写 case 目录里的文本文件（bless 用）：已有哪种形态就沿用哪种；都没有时按
+/// [`GZIP_THRESHOLD_BYTES`] 决定。gzip 头 MTIME 恒 0，同输入同输出逐字节确定。
+///
+/// 返回内容是否真的变了（明文逐字节比；`.gz` 比解压后的文本）。
+///
+/// # Errors
+/// 写失败时返回错误描述。
+pub fn write_case_text(dir: &Path, name: &str, text: &str) -> Result<bool, String> {
+    let plain = dir.join(name);
+    let gz = dir.join(format!("{name}.gz"));
+    let use_gz = if plain.is_file() {
+        false
+    } else if gz.is_file() {
+        true
+    } else {
+        text.len() > GZIP_THRESHOLD_BYTES
+    };
+    if let Ok(old) = read_case_text(dir, name) {
+        if old == text {
+            return Ok(false);
+        }
+    }
+    if use_gz {
+        let mut enc = flate2::GzBuilder::new()
+            .mtime(0)
+            .write(Vec::new(), flate2::Compression::best());
+        std::io::Write::write_all(&mut enc, text.as_bytes())
+            .map_err(|e| format!("压缩 {} 失败：{e}", gz.display()))?;
+        let bytes = enc
+            .finish()
+            .map_err(|e| format!("压缩 {} 失败：{e}", gz.display()))?;
+        std::fs::write(&gz, bytes).map_err(|e| format!("写 {} 失败：{e}", gz.display()))?;
+    } else {
+        std::fs::write(&plain, text).map_err(|e| format!("写 {} 失败：{e}", plain.display()))?;
+    }
+    Ok(true)
+}
+
+/// `input.log` / `decks.log` → 行序列。口径同 LogWatcher 与导出器：
+/// 按 `\n` 切、剥行尾 `\r`、丢空行。
+#[must_use]
+pub fn split_log(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// case 的 `meta.json`（解析失败返回 `Value::Null`）。
+#[must_use]
+pub fn case_meta(dir: &Path) -> serde_json::Value {
+    std::fs::read_to_string(dir.join("meta.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// case 是否带逐事件金标（`events.jsonl[.gz]`）。
+///
+/// 真实战棋整局日志（B3-18）的事件流有数十万条，逐事件快照每次 bless 都要整份改写，
+/// 这类 case 在 `meta.hasEvents = false` 里声明只对拍 VM / 战绩，事件由 [`case_events`]
+/// 现场解析 `input.log` 得到。
+#[must_use]
+pub fn case_has_events(dir: &Path) -> bool {
+    case_meta(dir)["hasEvents"].as_bool().unwrap_or(true)
+}
+
+/// case 的 Power 事件流：有 `events.jsonl[.gz]` 就读它，否则（`hasEvents = false`）
+/// 用生产 `PowerLogParser` 整份解析 `input.log[.gz]`。
+///
+/// # Errors
+/// 文件缺失、解压 / 解析失败时返回错误描述。
+pub fn case_events(dir: &Path) -> Result<Vec<hm_core::events::PowerEvent>, String> {
+    if case_file_exists(dir, "events.jsonl") {
+        let text = read_case_text(dir, "events.jsonl")?;
+        let mut out = Vec::new();
+        for (line_no, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let ev = serde_json::from_str(line)
+                .map_err(|e| format!("events.jsonl 第 {} 行解析失败：{e}", line_no + 1))?;
+            out.push(ev);
+        }
+        return Ok(out);
+    }
+    let text = read_case_text(dir, "input.log")?;
+    let mut parser = hm_core::log::power::PowerLogParser::new();
+    let mut out = Vec::new();
+    for line in split_log(&text) {
+        parser.handle_line_into(line, &mut out);
+    }
+    Ok(out)
+}
+
 /// canonical JSON 比较：`1` 与 `1.0` 视为相等，浮点允许 `abs < 1e-9` 的末位差。
 ///
 /// 规格 §2.3：「允许的差异只有浮点末位」。

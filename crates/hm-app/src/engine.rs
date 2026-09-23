@@ -474,6 +474,8 @@ pub struct SessionRow {
     pub result: String,
     pub bg_place: Option<i64>,
     pub bg_rating: Option<i64>,
+    /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
+    pub duo: bool,
 }
 
 impl std::fmt::Debug for Engine {
@@ -1092,6 +1094,7 @@ impl Engine {
                 result: &r.result,
                 bg_place: r.bg_place,
                 bg_rating: r.bg_rating,
+                duo: r.duo,
             })
             .collect();
         let session = self
@@ -1100,8 +1103,13 @@ impl Engine {
             .show_session
             .then(|| self.tracker.session_vm(&rows));
 
+        // B3-07：本局可用种族只有内存给得出（日志里的 BACON_SUBSET_* 挂在随从上），写进战棋会话，
+        // 随从池按它过滤、BgVM.availableRaces 同一份
+        if let Some(races) = self.mem.as_ref().and_then(|m| m.bg_races.clone()) {
+            self.tracker.note_bg_memory_races(&races);
+        }
         let mut bg = self.tracker.bg_vm();
-        // 内存商店覆盖日志商店；部落只在日志没给时补（TS main.ts:536-549）
+        // 内存商店覆盖日志商店（TS main.ts:536-549）
         if let Some(bg) = bg.as_mut() {
             if let Some(mem) = self.mem.as_ref() {
                 if let Some(shop) = mem.bg_shop.as_ref().filter(|s| !s.is_empty()) {
@@ -1118,11 +1126,6 @@ impl Engine {
                             })
                             .collect(),
                     );
-                }
-                if let Some(races) = mem.bg_races.as_ref().filter(|r| !r.is_empty()) {
-                    if bg.available_races.as_ref().is_none_or(Vec::is_empty) {
-                        bg.available_races = Some(races.clone());
-                    }
                 }
             }
             // 叠加点：云端英雄场均 / 前四、英雄选择候选、对手 MMR 由 `app::attach_store_lookups` 补
@@ -1237,6 +1240,7 @@ pub fn frame_to_mem_reader(
         attached: frame.attached,
         scene: frame.scene.map(i64::from),
         bg_rating: frame.bg_rating.map(i64::from),
+        bg_duos_rating: frame.bg_duos_rating.map(i64::from),
         // 偏移失准时读出的是垃圾串：一律过卡 id 形状校验（C2-14，TS `lineToMemState`）
         hover_card_id: frame
             .hover_card

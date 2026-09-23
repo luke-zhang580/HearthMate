@@ -474,8 +474,19 @@ pub struct PowerLogParser {
     pending_create_game: Option<PendingCreateGame>,
     /// 待接收的 `META_DATA Meta=JOUST` 的 Info 条数（有界，防畸形日志无限吸收）。
     pending_joust_infos: i64,
-    /// 战棋：本地玩家实体最近一次 `NEXT_OPPONENT_PLAYER_ID`（`gameOver.oppName` 只认它）。
-    bg_next_opp_pid: i64,
+    /// 战棋：各玩家最近一次 `NEXT_OPPONENT_PLAYER_ID`（玩家实体或其英雄上都有）。
+    /// 本地玩家的那条是交手对手（`gameOver.oppName`、座位改名认领都只认它）；开局 Player 块里
+    /// 的值到达时本地玩家往往还没解析，所以按玩家先记下、用时再按本地玩家取（B3-01）。
+    bg_next_opp_by_pid: IndexMap<i64, i64>,
+    /// 战棋酒馆座位的别名 → 该名字属于哪个大厅玩家（0 = 座位本身 / Bob 皮肤名）。
+    ///
+    /// B3-01 / B3-03：真实日志只有两个 Player 实体，酒馆座位每场战斗都被改名成交手对手的
+    /// BattleTag（「Ragnaros, Tikilord」「LadyGagaFTW」…），`TAG_CHANGE Entity=<新名字>` 解析不到，
+    /// 座位的 `CURRENT_PLAYER` 因此被丢弃。解析不到的名字映射到唯一的非本地玩家实体，
+    /// 战斗回合里第一次出现的新名字记作交手对手的名字。
+    bg_seat_alias_owner: IndexMap<String, i64>,
+    /// 最近一次给交手对手认领名字的回合（每场战斗只认一次）。
+    bg_seat_named_turn: i64,
     /// 进入终态区的实体 → 当时的回合数；顶层 `BLOCK_END` 时按软上限回收。
     terminal_since: IndexMap<i64, i64>,
     /// 上一次发出的 counts（值未变不重发）。
@@ -998,7 +1009,77 @@ impl PowerLogParser {
                 return Some(eid);
             }
         }
+        // 战棋：酒馆座位每场战斗改名，解析不到的名字就是那个唯一的非本地玩家实体（B3-03）
+        if let Some(eid) = self.bg_seat_entity_for_alias(r) {
+            self.ensure_entity(eid);
+            return Some(eid);
+        }
         None
+    }
+
+    /// 本地玩家的交手对手（大厅 id）；本地玩家未解析时为 0。
+    fn bg_next_opp_pid(&self) -> i64 {
+        self.bg_next_opp_by_pid
+            .get(&self.local_player_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// 战棋酒馆座位：本地玩家已知时，唯一一个非本地玩家槽的实体 id。
+    fn bg_seat_entity(&self) -> Option<i64> {
+        if !self.is_bg() || self.local_player_id == 0 {
+            return None;
+        }
+        let mut seats = self
+            .players
+            .values()
+            .filter(|p| p.player_id != self.local_player_id && p.entity_id != 0);
+        let seat = seats.next()?;
+        seats.next().is_none().then_some(seat.entity_id)
+    }
+
+    /// 解析不到的玩家名 → 酒馆座位（B3-03），并按回合给别名认领主人（B3-01）。
+    fn bg_seat_entity_for_alias(&mut self, name: &str) -> Option<i64> {
+        if name.is_empty() || name == "GameEntity" || name.starts_with('[') {
+            return None;
+        }
+        let eid = self.bg_seat_entity()?;
+        if !self.bg_seat_alias_owner.contains_key(name) {
+            let in_combat = self.last_turn > 0 && self.last_turn % 2 == 0;
+            let owner = if in_combat && self.bg_seat_named_turn != self.last_turn {
+                self.bg_next_opp_pid()
+            } else {
+                0
+            };
+            self.bg_seat_alias_owner.insert(name.to_owned(), owner);
+            if owner > 0 {
+                self.bg_seat_named_turn = self.last_turn;
+                self.emit(PowerEvent::PlayerName {
+                    player_id: owner,
+                    name: name.to_owned(),
+                });
+            }
+        }
+        Some(eid)
+    }
+
+    /// `BACON_CURRENT_COMBAT_PLAYER_ID` 落在改名后的酒馆座位上：该名字就是这名出战者的
+    /// BattleTag（hsbgtracker 同口径；Duo 里接力上场的对手队友也靠它认名）。
+    fn note_bg_combat_player_alias(&mut self, reference: &str, value: &str) {
+        let name = reference.trim();
+        let pid = js_parse_int(value).unwrap_or(0);
+        if pid <= 0 || !self.bg_seat_alias_owner.contains_key(name) {
+            return;
+        }
+        if self.bg_seat_alias_owner.get(name) == Some(&pid) {
+            return;
+        }
+        self.bg_seat_alias_owner.insert(name.to_owned(), pid);
+        self.bg_seat_named_turn = self.last_turn;
+        self.emit(PowerEvent::PlayerName {
+            player_id: pid,
+            name: name.to_owned(),
+        });
     }
 
     /* -------------------------------------------------- counts 增量缓存 */
@@ -1379,6 +1460,10 @@ impl PowerLogParser {
                     self.handle_play_state(&reference, &value);
                 }
                 if let Some(id) = self.resolve_ref(&reference) {
+                    if tag == "BACON_CURRENT_COMBAT_PLAYER_ID" && Some(id) == self.bg_seat_entity()
+                    {
+                        self.note_bg_combat_player_alias(&reference, &value);
+                    }
                     self.apply_tag(id, &tag, &value, false, log_time);
                 }
                 return;
@@ -1441,6 +1526,26 @@ impl PowerLogParser {
                             .map(|c| c[1].to_owned())
                             .filter(|s| s != "0");
                         let target = target_ref.and_then(|r| self.resolve_ref(&r));
+                        if target.is_none() && self.is_bg() {
+                            // 战棋的攻击块恒 `Target=0`（真实日志 2019 / 2022 / 2024 全部如此）：
+                            // 只发攻击者，供战斗阶段首攻冻结阵容（B3-03）
+                            let attacker_tags = self
+                                .entities
+                                .get(&actor_id)
+                                .map(|e| e.tags.clone())
+                                .unwrap_or_default();
+                            let ev = PowerEvent::Attack {
+                                attacker_controller: self.tag_int(actor_id, "CONTROLLER"),
+                                attacker_is_hero: entity_is_hero(
+                                    &self.card_id_of(actor_id),
+                                    &attacker_tags,
+                                ),
+                                target_controller: 0,
+                                target_is_hero: false,
+                                target_has_divine_shield: None,
+                            };
+                            self.emit(ev);
+                        }
                         if let Some(target_id) = target {
                             if let Some(frame) = self.play_stack.last_mut() {
                                 frame.target_entity_id = Some(target_id);
@@ -1794,19 +1899,8 @@ impl PowerLogParser {
             return;
         }
 
-        if tag.starts_with("BACON_SUBSET_") && id == self.game_entity_id {
-            let ev = PowerEvent::EntityTag {
-                entity_id: id,
-                controller: self.tag_int(id, "CONTROLLER"),
-                card_id: self.card_id_of(id),
-                tag: tag.to_owned(),
-                value: int_or_zero(value),
-                card_type: self.tag_opt(id, "CARDTYPE"),
-                zone: None,
-            };
-            self.emit(ev);
-            return;
-        }
+        // B3-07：`BACON_SUBSET_*` 在真实日志（2019 / 2022 / 2024）里都挂在随从上，标记随从属于哪个子集，
+        // GameEntity 上从来没有；本局可用种族只能读内存（HDT 同口径），日志侧不再转发。
 
         match tag {
             "CARDTYPE" => {
@@ -1975,6 +2069,15 @@ impl PowerLogParser {
             }
             "PLAYER_ID" => {
                 let pid = js_parse_int(value).unwrap_or(0);
+                // B3-01：只有 Player 实体上的 PLAYER_ID 定义玩家槽。战棋英雄实体也带它（大厅身份），
+                // 以前一律改写玩家槽：本地玩家的槽被指到英雄实体，7 名对手各生出一个假玩家槽。
+                // 非 Player 实体的改发 entityTag，由战棋包按大厅身份建档
+                let is_player_entity = self.tag_of(id, "CARDTYPE") == Some("PLAYER")
+                    || self.player_id_of_entity(id) != 0;
+                if !is_player_entity {
+                    self.emit_entity_tag(id, tag, value);
+                    return;
+                }
                 if pid != 0 {
                     match self.players.get_mut(&pid) {
                         Some(slot) => slot.entity_id = id,
@@ -2023,12 +2126,11 @@ impl PowerLogParser {
             | "NUM_TIMES_HERO_POWER_USED_THIS_GAME"
             | "RESOURCES"
             | "RESOURCES_USED"
-            | "BACON_NUM_GOLD_NEXT_TURN"
-            | "BACON_GOLD_NEXT_TURN"
+            // B3-16：战棋下回合金币 / 血宝石的真实标签名（HearthDb）
+            | "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"
+            | "BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN"
             | "BACON_BLOODGEMBUFFATKVALUE"
             | "BACON_BLOODGEMBUFFHEALTHVALUE"
-            | "BLOOD_GEM_ATK"
-            | "BLOOD_GEM_HEALTH"
             | "JADE_GOLEM"
             | "PLAYED_CTHUN_EYE"
             | "PLAYED_CTHUN_BODY"
@@ -2127,12 +2229,21 @@ impl PowerLogParser {
             "QUEST_PROGRESS"
             | "QUEST_PROGRESS_TOTAL"
             | "PLAYER_LEADERBOARD_PLACE"
-            | "PLAYER_TECH_LEVEL" => self.emit_entity_tag(id, tag, value),
+            | "PLAYER_TECH_LEVEL"
+            // 战棋身份 / Duo（B3-01 / B3-05）：出战者、队友、队伍、酒馆座位标记
+            | "BACON_CURRENT_COMBAT_PLAYER_ID"
+            | "BACON_DUO_TEAMMATE_PLAYER_ID"
+            | "NEXT_OPPONENT_TEAMMATE_PLAYER_ID"
+            | "BACON_DUO_TEAM_ID"
+            | "BACON_DUMMY_PLAYER" => self.emit_entity_tag(id, tag, value),
             "NEXT_OPPONENT_PLAYER_ID" => {
-                // 战棋：只记本地玩家实体上的交手对手，gameOver.oppName 据此取名
-                let pid = self.player_id_of_entity(id);
-                if pid != 0 && pid == self.local_player_id {
-                    self.bg_next_opp_pid = int_or_zero(value);
+                // 战棋：按玩家记交手对手（玩家实体，或该玩家控制的英雄），用时取本地玩家那条
+                let mut pid = self.player_id_of_entity(id);
+                if pid == 0 && self.tag_of(id, "CARDTYPE") == Some("HERO") {
+                    pid = self.tag_int(id, "CONTROLLER");
+                }
+                if pid != 0 {
+                    self.bg_next_opp_by_pid.insert(pid, int_or_zero(value));
                 }
                 self.emit_entity_tag(id, tag, value);
             }
@@ -2840,8 +2951,9 @@ impl PowerLogParser {
         let mut opp_name: Option<String> = None;
         if self.is_bg() {
             // 战棋大厅 8 人都有名，「最后一个有名者」是无关玩家；只认当前交手对手，没有就不写
-            if self.bg_next_opp_pid != 0 {
-                if let Some(opp) = self.players.get(&self.bg_next_opp_pid) {
+            let next_opp = self.bg_next_opp_pid();
+            if next_opp != 0 {
+                if let Some(opp) = self.players.get(&next_opp) {
                     if opp.player_id != local_pid {
                         opp_name = opp.name.clone();
                     }
@@ -2925,7 +3037,9 @@ impl PowerLogParser {
         self.pending_create_game = None;
         self.pending_joust_infos = 0;
         self.pending_discover = None;
-        self.bg_next_opp_pid = 0;
+        self.bg_next_opp_by_pid.clear();
+        self.bg_seat_alias_owner.clear();
+        self.bg_seat_named_turn = 0;
         self.terminal_since.clear();
         self.last_counts = None;
         self.last_meta_key.clear();
@@ -2988,6 +3102,123 @@ mod tests {
         );
         assert!(matches!(events.first(), Some(PowerEvent::GameStart { .. })));
         assert_eq!(p.debug_stats().players, 1);
+    }
+
+    /// 真实战棋日志的开局形态（HearthSim 139963 的缩写）：本地 PlayerID 5、酒馆座位 PlayerID 13；
+    /// 对手的排行榜英雄在座位 SETASIDE 里带 `PLAYER_ID`。
+    fn bg_real_shape_head() -> Vec<String> {
+        [
+            "CREATE_GAME",
+            "    GameEntity EntityID=13",
+            "        tag=CARDTYPE value=GAME",
+            "    Player EntityID=14 PlayerID=5 GameAccountId=[hi=1 lo=2]",
+            "        tag=CONTROLLER value=5",
+            "        tag=CARDTYPE value=PLAYER",
+            "        tag=PLAYER_ID value=5",
+            "        tag=NEXT_OPPONENT_PLAYER_ID value=4",
+            "    Player EntityID=15 PlayerID=13 GameAccountId=[hi=0 lo=0]",
+            "        tag=CONTROLLER value=13",
+            "        tag=CARDTYPE value=PLAYER",
+            "        tag=PLAYER_ID value=13",
+            "        tag=BACON_DUMMY_PLAYER value=1",
+        ]
+        .iter()
+        .map(|l| format!("D 13:17:54.2795495 GameState.DebugPrintPower() - {l}"))
+        .chain(
+            [
+                "BuildNumber=139963",
+                "GameType=GT_BATTLEGROUNDS",
+                "PlayerID=5, PlayerName=MuNGGG#2882",
+                "PlayerID=13, PlayerName=The Innkeeper",
+            ]
+            .iter()
+            .map(|l| format!("D 13:17:54.2795495 GameState.DebugPrintGame() - {l}")),
+        )
+        .chain(
+            [
+                "FULL_ENTITY - Creating ID=201 CardID=BG22_HERO_201",
+                "    tag=CONTROLLER value=13",
+                "    tag=CARDTYPE value=HERO",
+                "    tag=PLAYER_ID value=4",
+                "    tag=HEALTH value=40",
+                "    tag=ZONE value=SETASIDE",
+                "FULL_ENTITY - Creating ID=93 CardID=TB_BaconShop_HERO_49",
+                "    tag=CONTROLLER value=5",
+                "    tag=CARDTYPE value=HERO",
+                "    tag=ZONE value=HAND",
+            ]
+            .iter()
+            .map(|l| format!("D 13:17:54.2795495 GameState.DebugPrintPower() - {l}")),
+        )
+        .collect()
+    }
+
+    fn power_lines(body: &[&str]) -> Vec<String> {
+        body.iter()
+            .map(|l| format!("D 13:19:31.3811120 GameState.DebugPrintPower() - {l}"))
+            .collect()
+    }
+
+    /// B3-01：英雄实体上的 `PLAYER_ID` 不改写玩家槽（以前本地槽被指到英雄、对手各生一个假槽），
+    /// 而是作为 entityTag 交给战棋包；B3-03：酒馆座位改名后的名字解析到座位，`CURRENT_PLAYER`
+    /// 不再丢弃；战斗回合里第一次出现的新名字认作交手对手（下个对手 4 号）的 BattleTag；
+    /// 攻击块 `Target=0` 在战棋局也发攻击事件。
+    #[test]
+    fn bg_real_shape_identity_seat_alias_and_attack() {
+        let mut p = PowerLogParser::new();
+        let head = bg_real_shape_head();
+        let head: Vec<&str> = head.iter().map(String::as_str).collect();
+        let events = feed(&mut p, &head);
+        assert_eq!(p.debug_stats().players, 2, "只有本地与酒馆座位两个玩家槽");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            PowerEvent::EntityTag { entity_id: 201, tag, value: 4, .. } if tag == "PLAYER_ID"
+        )));
+        let body = power_lines(&[
+            "TAG_CHANGE Entity=93 tag=ZONE value=PLAY",
+            "TAG_CHANGE Entity=[entityName=Pyrospike id=93 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_49 player=5] tag=PLAYER_ID value=5",
+            "TAG_CHANGE Entity=GameEntity tag=TURN value=1",
+            "TAG_CHANGE Entity=MuNGGG#2882 tag=CURRENT_PLAYER value=0",
+            "TAG_CHANGE Entity=Ragnaros, Tikilord tag=CURRENT_PLAYER value=1",
+            "TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+            "BLOCK_START BlockType=TRIGGER Entity=LadyGagaFTW EffectCardId=x EffectIndex=-1 Target=0 SubOption=-1",
+            "BLOCK_END",
+            "BLOCK_START BlockType=ATTACK Entity=[entityName=Pyrospike id=93 zone=PLAY zonePos=0 cardId=TB_BaconShop_HERO_49 player=5] EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "BLOCK_END",
+        ]);
+        let body: Vec<&str> = body.iter().map(String::as_str).collect();
+        let events = feed(&mut p, &body);
+        assert_eq!(p.debug_stats().players, 2, "英雄的 PLAYER_ID 不新建玩家槽");
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                PowerEvent::Turn {
+                    turn: 1,
+                    current_player_id: 13
+                }
+            )),
+            "改名后的座位 CURRENT_PLAYER 能解析：{events:?}"
+        );
+        let names: Vec<(i64, &str)> = events
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::PlayerName { player_id, name } => Some((*player_id, name.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![(4, "LadyGagaFTW")],
+            "商店阶段的 Bob 皮肤名不算，战斗回合的新名字归下个对手"
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            PowerEvent::Attack {
+                attacker_controller: 5,
+                target_controller: 0,
+                ..
+            }
+        )));
     }
 
     /// CR-11：没认出本地玩家（`local_pid == 0`）时不能拿「第一个玩家的结果取反」当我方结果——

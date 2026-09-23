@@ -1,1 +1,0 @@
-[{"args":[[{"bgPool":true,"cost":1,"dbfId":0,"id":"BG_M1","name":"淘气的地精","races":["MECH"],"techLevel":1},{"bgPool":false,"cost":1,"dbfId":0,"id":"BG_SPELL","name":"酒馆法术","techLevel":1},{"cost":0,"dbfId":0,"id":"TB_BaconShop_HERO_01","name":"英雄甲"}]],"method":"loadFromArray"}]

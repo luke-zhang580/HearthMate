@@ -1076,22 +1076,9 @@ impl Tracker {
             // 开局 TURN 先于 CURRENT_PLAYER：补记
             self.cs.current_player_at_turn = current_player_id;
         }
-        // 战棋：我方回合结束 → 进入对战阶段
-        if self.bg.bg_mode && was_my_turn && !now_my_turn {
-            self.with_bg_ctx(|ops, ctx| ops.begin_bg_board_snap(ctx));
-        }
-        // 战棋：我方回合开始 → 结束收集
-        if self.bg.bg_mode && !was_my_turn && now_my_turn {
-            // 回到商店：出战斗，随从池占用恢复释放（CR-14）
-            self.bg.bg_in_combat = false;
-            self.bg.bg_triples_frozen = false;
-            self.with_bg_ctx(|ops, ctx| {
-                ops.commit_bg_board_snap(ctx);
-                ops.refresh_bg_triples_near(ctx);
-            });
-        }
+        // 战棋：阶段按 GameEntity TURN 奇偶切换（B3-03），开战 / 收战与血线采样都在战棋包里
         if self.bg.bg_mode {
-            self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
         }
     }
 
@@ -1550,6 +1537,21 @@ impl Tracker {
     /// TS `bgVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`，见 [`bg_api::NoBg`]）。
     pub fn bg_vm(&mut self) -> Option<BgVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_vm(ctx))
+    }
+
+    /// 内存侧车读到的本局可用种族（B3-07）。
+    ///
+    /// 真实日志里 `BACON_SUBSET_*` 挂在随从上、GameEntity 上没有，本局种族只有内存给得出
+    /// （HDT 同口径）。写进战棋会话，随从池按它过滤（缓存键含种族，自动失效）；非白名单名字丢弃，
+    /// 空列表不覆盖。
+    pub fn note_bg_memory_races(&mut self, races: &[String]) {
+        if !self.bg.bg_mode {
+            return;
+        }
+        let set = crate::bg::tribes::bg_tribe_set(races);
+        if !set.is_empty() && set != self.bg.bg_available_races {
+            self.bg.bg_available_races = set;
+        }
     }
 
     /// TS `bgPoolVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`）。

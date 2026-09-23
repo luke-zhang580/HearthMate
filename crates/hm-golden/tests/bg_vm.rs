@@ -40,10 +40,6 @@ fn power_root() -> PathBuf {
     golden_root().join("power")
 }
 
-fn read_text(file: &Path) -> Result<String, String> {
-    fs::read_to_string(file).map_err(|e| format!("读 {} 失败：{e}", file.display()))
-}
-
 /// 剔除 `sim*` 字段（对象顶层）。
 fn strip_sim_fields(value: &Value) -> Value {
     let Some(obj) = value.as_object() else {
@@ -78,17 +74,8 @@ fn load_db(dir: &Path, meta: &CaseMeta, repo_root: &Path) -> Result<Arc<FixtureC
 }
 
 fn parse_events(dir: &Path) -> Result<Vec<PowerEvent>, String> {
-    let text = read_text(&dir.join("events.jsonl"))?;
-    let mut out = Vec::new();
-    for (line_no, line) in text.lines().enumerate() {
-        if line.is_empty() {
-            continue;
-        }
-        let ev: PowerEvent = serde_json::from_str(line)
-            .map_err(|e| format!("events.jsonl 第 {} 行解析失败：{e}", line_no + 1))?;
-        out.push(ev);
-    }
-    Ok(out)
+    // 真实整局日志（hasEvents = false）现场解析 input.log，见 hm_golden::case_events
+    hm_golden::case_events(dir)
 }
 
 struct Replayed {
@@ -145,8 +132,8 @@ fn bg_vm_matches_golden() {
     let dirs = bg_case_dirs();
     // §9.1：零匹配不算通过
     assert!(
-        dirs.len() >= 100,
-        "bg != null 的 case 只有 {}（导出时是 107），扫描面塌了",
+        dirs.len() >= 23,
+        "bg != null 的 case 只有 {}（B3-18 / B3-07 退役 91 个合成战棋 case 后是 23：17 个合成 + 6 个真实），扫描面塌了",
         dirs.len()
     );
 

@@ -592,7 +592,13 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
         let mut rec = rec.clone();
         if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
-            enrich_match_from_sidecar(&mut rec, m.bg_rating, m.rank_detail.as_ref());
+            // B3-11：Duo 局取 Duo 分（内存里是两个字段）
+            let rating = hm_data::matches::pending::bg_rating_for(
+                hm_data::matches::pending::sidecar_enrich_kind(rec.game_type.as_deref()),
+                m.bg_rating,
+                m.bg_duos_rating,
+            );
+            enrich_match_from_sidecar(&mut rec, rating, m.rank_detail.as_ref());
         }
         match serde_json::to_value(&rec) {
             Ok(v) => {
@@ -609,6 +615,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
     if let Some(m) = mem {
         changed |= stores.apply_pending_sidecar_enrichment(
             m.bg_rating,
+            m.bg_duos_rating,
             m.rank_detail.as_ref(),
             hm_data::clock::system_now_ms(),
         );
@@ -660,7 +667,7 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     {
         return false;
     }
-    // 锁内只投影四列（B4-02：旧实现先 `list()` 深拷贝整个活动集）
+    // 锁内只投影五列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶）
     let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
         m.records()
             .iter()
@@ -669,6 +676,7 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
                 result: m.result.clone(),
                 bg_place: m.bg_place,
                 bg_rating: m.bg_rating,
+                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
             })
             .collect()
     });
@@ -1158,8 +1166,15 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
     // 战棋：云端英雄场均 / 前四 / 第一叠到已入场英雄与英雄选择候选上；官方榜 MMR 按名字查。
     if let Some(bg) = snapshot.bg.as_mut() {
         if !lk.bg_heroes.is_empty() {
+            // B3-10：云端统计的键是基础英雄 id，用皮肤的英雄去掉 `_SKIN_*` 再查
+            let cloud_stat = |id: &str| {
+                lk.bg_heroes.get(id).or_else(|| {
+                    lk.bg_heroes
+                        .get(hm_core::bg::hero_picks::bg_hero_base_id(id))
+                })
+            };
             for hero in &mut bg.heroes {
-                if let Some(st) = lk.bg_heroes.get(&hero.hero_card_id) {
+                if let Some(st) = cloud_stat(&hero.hero_card_id) {
                     hero.avg_place = Some(st.avg_place);
                     hero.cloud_n = Some(st.n.round() as i64);
                     // 缺分布时不透出 0：渲染层按「有没有这个字段」隐藏，插值出「0%」更糟
@@ -1170,7 +1185,7 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
             // 决策发生在选之前，候选也要叠同一份（WP-D）
             if let Some(picks) = bg.hero_picks.as_mut() {
                 for pick in picks {
-                    if let Some(st) = lk.bg_heroes.get(&pick.hero_card_id) {
+                    if let Some(st) = cloud_stat(&pick.hero_card_id) {
                         pick.avg_place = Some(st.avg_place);
                         pick.cloud_n = Some(st.n.round() as i64);
                         pick.top4_pct = st.top4.filter(|v| v.is_finite());
@@ -2571,6 +2586,35 @@ mod tests {
         // 决策发生在选之前：候选也要带同一份场均
         let picks = bg.hero_picks.as_ref().expect("候选");
         assert_eq!(picks[0].avg_place, Some(4.2));
+    }
+
+    /// B3-10：用皮肤的英雄（真实日志的候选 `TB_BaconShop_HERO_49_SKIN_A`）去掉 `_SKIN_*` 查云端统计。
+    #[test]
+    fn bg_cloud_stats_match_skinned_heroes_by_base_id() {
+        let mut lk = lookups();
+        lk.bg_heroes.insert(
+            "HERO_OPP".to_string(),
+            hm_data::cloud::parse::BgHeroCloudStat {
+                avg_place: 3.9,
+                n: 10.0,
+                top4: None,
+                top1: None,
+            },
+        );
+        let mut snap = bg_with_two_heroes();
+        if let Some(bg) = snap.bg.as_mut() {
+            bg.heroes[1].hero_card_id = "HERO_OPP_SKIN_A".to_string();
+            if let Some(picks) = bg.hero_picks.as_mut() {
+                picks[0].hero_card_id = "HERO_OPP_SKIN_B2".to_string();
+            }
+        }
+        attach_store_lookups(&mut snap, &lk);
+        let bg = snap.bg.as_ref().expect("战棋面板");
+        assert_eq!(bg.heroes[1].avg_place, Some(3.9));
+        assert_eq!(
+            bg.hero_picks.as_ref().expect("候选")[0].avg_place,
+            Some(3.9)
+        );
     }
 
     #[test]

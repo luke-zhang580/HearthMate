@@ -52,12 +52,24 @@ pub struct BgLeaderboardMatch {
     pub dupes: usize,
 }
 
-/// 某区某页的 URL；`page` 夹在 `1..=BG_LEADERBOARD_MAX_PAGES`。
+/// 某区某页的单人榜 URL；`page` 夹在 `1..=BG_LEADERBOARD_MAX_PAGES`。
 #[must_use]
 pub fn bg_leaderboard_url(region: &str, page: i64) -> String {
+    bg_leaderboard_url_for(region, page, false)
+}
+
+/// 某区某页的 URL，按模式选榜（B3-11）：Duo 是另一张榜 `leaderboardId=battlegroundsduo`
+/// （2026-09 实查，与单人榜头名分数 23721 vs 18027，不是同一张）。
+#[must_use]
+pub fn bg_leaderboard_url_for(region: &str, page: i64, duo: bool) -> String {
     let p = page.clamp(1, BG_LEADERBOARD_MAX_PAGES);
+    let board = if duo {
+        "battlegroundsduo"
+    } else {
+        "battlegrounds"
+    };
     format!(
-        "https://hearthstone.blizzard.com/en-us/api/community/leaderboardsData?region={region}&leaderboardId=battlegrounds&page={p}"
+        "https://hearthstone.blizzard.com/en-us/api/community/leaderboardsData?region={region}&leaderboardId={board}&page={p}"
     )
 }
 
@@ -352,6 +364,9 @@ mod tests {
         assert!(bg_leaderboard_url("US", 0).ends_with("page=1"));
         assert!(bg_leaderboard_url("CN", 99).ends_with("page=4"));
         assert!(bg_leaderboard_url("EU", 2).contains("region=EU"));
+        // B3-11：Duo 局查 Duo 榜
+        assert!(bg_leaderboard_url("EU", 1).contains("leaderboardId=battlegrounds&"));
+        assert!(bg_leaderboard_url_for("EU", 1, true).contains("leaderboardId=battlegroundsduo&"));
         assert_eq!(BG_LEADERBOARD_REGIONS.len(), 4);
         assert_eq!(BG_LEADERBOARD_PAGE_SIZE, 25);
     }

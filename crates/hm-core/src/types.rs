@@ -1795,7 +1795,7 @@ contract! {
         /// 当前金币（RESOURCES，仅战棋）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub gold: Option<i64>,
-        /// 下回合金币（日志有 BACON_*_GOLD_NEXT_TURN 才填）
+        /// 下回合金币净调整：`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN` − `BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`（B3-16；两个都没有时缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub gold_next: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1844,7 +1844,7 @@ contract! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgPoolRemainingDoubt {
-    /// 每等级份数表是单人口径，Duos 另有一套，用单人表去减会系统性偏小
+    /// 保留值（R2）：旧口径认为 Duos 份数表不同；D-16 核对后两者相同，当前不再产生
     #[serde(rename = "duo")]
     Duo,
 }
@@ -2024,6 +2024,18 @@ contract! {
         /// 今日首末局官方/内存段位差；缺样本缺省。可正可负，故有符号
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_rating_delta: Option<i64>,
+        /// B3-11：上面的 bg* 只算单人局；Duo（名次 1–4、独立的 Duo 分）另起一桶，没有 Duo 局时全部缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_games: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_avg_place: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_top1: Option<i64>,
+        /// Duo 以前二为胜
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_top2: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo_rating_delta: Option<i64>,
     }
 }
 
@@ -2202,6 +2214,9 @@ contract! {
         pub rank: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_rating: Option<i64>,
+        /// 战棋 Duo 分（内存 `DuosRating`，B3-11）；Duo 局的战绩取它而不是单人分
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duos_rating: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_choices: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -3437,6 +3452,9 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub places: Option<Vec<i64>>,
         pub heroes: IndexMap<String, MatchSummaryBgHero>,
+        /// 前二的场次（B3-11：只在 Duo 桶里填，Duo 以前二为胜）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub top2: Option<i64>,
     }
 }
 
@@ -3482,7 +3500,12 @@ contract! {
         pub last_ts: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub streak: Option<StreakVM>,
+        /// 战棋单人局（B3-11 起不含 Duo）
         pub bg: MatchSummaryBg,
+        /// 战棋 Duo 局（B3-11）：4 队、名次 1–4、以前二为胜；`places` 长 4，`top4` 即全部有名次的局，
+        /// 胜场看 `top2`。没有 Duo 局时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_duo: Option<MatchSummaryBg>,
         /// 统计范围（D4）；缺省按 `active` 解读
         #[serde(skip_serializing_if = "Option::is_none")]
         pub scope: Option<MatchSummaryScope>,

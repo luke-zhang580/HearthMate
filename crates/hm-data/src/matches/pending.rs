@@ -320,6 +320,8 @@ pub const SIDECAR_ENRICH_PENDING_CAP: usize = 20;
 pub enum SidecarEnrichKind {
     /// 战棋 MMR。
     Bg,
+    /// 战棋 Duo 分（B3-11：内存里与单人分是两个字段；旧数据没有这个值，读旧队列不受影响）。
+    Bgduo,
     /// 构筑段位。
     Ladder,
 }
@@ -392,7 +394,7 @@ pub fn should_enqueue_sidecar_enrichment(
         return false;
     }
     match kind {
-        SidecarEnrichKind::Bg => !bg_rating.is_some_and(|n| n > 0),
+        SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => !bg_rating.is_some_and(|n| n > 0),
         SidecarEnrichKind::Ladder => rank.is_none(),
     }
 }
@@ -419,7 +421,9 @@ pub fn enqueue_pending_sidecar_enrichment(
 /// 对局结束时刻的补录种类（TS `m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder'`）。
 #[must_use]
 pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
-    if hm_core::game_type::is_battlegrounds_type(game_type) {
+    if hm_core::game_type::is_battlegrounds_duo(game_type) {
+        SidecarEnrichKind::Bgduo
+    } else if hm_core::game_type::is_battlegrounds_type(game_type) {
         SidecarEnrichKind::Bg
     } else {
         SidecarEnrichKind::Ladder
@@ -451,9 +455,22 @@ pub fn sidecar_enrich_allowed(ended_at: i64, now_ms: i64, catchup: bool) -> bool
     !catchup || (0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&(now_ms - ended_at))
 }
 
+/// 按对局模式取内存帧里的战棋分（B3-11，HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
+#[must_use]
+pub fn bg_rating_for(
+    kind: SidecarEnrichKind,
+    bg_rating: Option<i64>,
+    bg_duos_rating: Option<i64>,
+) -> Option<i64> {
+    match kind {
+        SidecarEnrichKind::Bgduo => bg_duos_rating,
+        _ => bg_rating,
+    }
+}
+
 /// 落库前叠内存帧的 `bgRating` / `rank`（TS `bootTracker.onMatch` 的补写段）。返回是否改了记录。
 ///
-/// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；
+/// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；Duo 局由调用方传 Duo 分（见 [`bg_rating_for`]）；
 /// - 其余（天梯 / 竞技场 / 好友…，TS 的 `else` 分支同样不分模式）：按赛制取段位徽章。
 pub fn enrich_match_from_sidecar(
     record: &mut MatchRecord,
@@ -461,7 +478,7 @@ pub fn enrich_match_from_sidecar(
     rank_detail: Option<&hm_core::types::RankDetail>,
 ) -> bool {
     match sidecar_enrich_kind(record.game_type.as_deref()) {
-        SidecarEnrichKind::Bg => {
+        SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
             let Some(rating) = bg_rating.filter(|r| *r > 0) else {
                 return false;
             };
@@ -497,6 +514,28 @@ mod tests {
             context: PendingContext { catchup: true },
             attempts: 2,
         }
+    }
+
+    /// B3-11：Duo 局取 Duo 分，单人局取单人分；旧队列里的 "bg" 照常解析。
+    #[test]
+    fn duo_matches_take_duos_rating() {
+        let kind = sidecar_enrich_kind(Some("GT_BATTLEGROUNDS_DUO"));
+        assert_eq!(kind, SidecarEnrichKind::Bgduo);
+        assert_eq!(bg_rating_for(kind, Some(6100), Some(4200)), Some(4200));
+        let solo = sidecar_enrich_kind(Some("GT_BATTLEGROUNDS"));
+        assert_eq!(bg_rating_for(solo, Some(6100), Some(4200)), Some(6100));
+        let mut record = MatchRecord {
+            game_type: Some("GT_BATTLEGROUNDS_DUO".into()),
+            ..rec(1)
+        };
+        assert!(enrich_match_from_sidecar(
+            &mut record,
+            bg_rating_for(kind, Some(6100), Some(4200)),
+            None
+        ));
+        assert_eq!(record.bg_rating, Some(4200));
+        let old: SidecarEnrichKind = serde_json::from_value(json!("bg")).expect("旧值");
+        assert_eq!(old, SidecarEnrichKind::Bg);
     }
 
     #[test]

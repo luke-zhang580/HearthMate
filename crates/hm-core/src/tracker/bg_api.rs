@@ -127,6 +127,21 @@ pub trait BgOps: Send + Sync {
     /// `reveal` 事件里的噩梦礼品探测（**无闸门**，构筑局也调）。
     fn note_bg_dark_gift(&mut self, ctx: &mut BgCtx<'_>, card_id: &str);
 
+    /* ── 战棋专属事件（B3-01 / B3-03：与 `bg::BgOps::handle_game_event` 共用一份实现） ── */
+
+    /// `turn` 事件的战棋分支：按 GameEntity `TURN` 奇偶切商店 / 战斗阶段，并采样血线。
+    /// 调用前 `cs.game.turn` 已更新为本事件的回合。
+    fn on_bg_turn(&mut self, ctx: &mut BgCtx<'_>);
+
+    /// `attack` 事件的战棋分支：战斗阶段内首攻冻结阵容。
+    fn on_bg_attack(&mut self, ctx: &mut BgCtx<'_>);
+
+    /// `reveal` 事件的战棋分支（噩梦礼品 / 金色实体表之外的部分）。
+    fn on_bg_reveal(&mut self, ctx: &mut BgCtx<'_>, ev: &PowerEvent);
+
+    /// `playerTag` 事件的战棋分支：金币 / 下回合金币 / 血宝石（B3-16）。
+    fn on_bg_player_tag(&mut self, ctx: &mut BgCtx<'_>, player_id: i64, tag: &str, value: i64);
+
     /* ── 阵容快照生命周期 ── */
 
     fn begin_bg_board_snap(&mut self, ctx: &mut BgCtx<'_>);
@@ -205,6 +220,11 @@ impl BgOps for NoBg {
     fn track_bg_env_zone(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
     fn apply_bg_tag(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
     fn note_bg_dark_gift(&mut self, _ctx: &mut BgCtx<'_>, _card_id: &str) {}
+    fn on_bg_turn(&mut self, _ctx: &mut BgCtx<'_>) {}
+    fn on_bg_attack(&mut self, _ctx: &mut BgCtx<'_>) {}
+    fn on_bg_reveal(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
+    fn on_bg_player_tag(&mut self, _ctx: &mut BgCtx<'_>, _player_id: i64, _tag: &str, _value: i64) {
+    }
     fn begin_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn commit_bg_board_snap(&mut self, _ctx: &mut BgCtx<'_>) {}
     fn attach_bg_board_live(&mut self, _ctx: &mut BgCtx<'_>) {}

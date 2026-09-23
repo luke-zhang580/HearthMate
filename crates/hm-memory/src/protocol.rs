@@ -241,6 +241,9 @@ pub struct Frame {
     pub rank: Option<Rank>,
     #[serde(rename = "bgRating", skip_serializing_if = "Option::is_none")]
     pub bg_rating: Option<i32>,
+    /// 战棋 Duo 分（B3-11：与单人分是两个字段）
+    #[serde(rename = "bgDuosRating", skip_serializing_if = "Option::is_none")]
+    pub bg_duos_rating: Option<i32>,
     #[serde(rename = "arenaMiss", skip_serializing_if = "Option::is_none")]
     pub arena_miss: Option<String>,
     #[serde(rename = "arenaDraft", skip_serializing_if = "Option::is_none")]
@@ -274,6 +277,7 @@ impl Default for Frame {
             scene: None,
             rank: None,
             bg_rating: None,
+            bg_duos_rating: None,
             arena_miss: None,
             arena_draft: None,
             hover_card: None,

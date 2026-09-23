@@ -1,1 +1,0 @@
-[{"args":[[{"cost":2,"dbfId":200000,"id":"BG_TRIPLE_PREMIUM","name":"BG_TRIPLE_PREMIUM","techLevel":2,"type":"MINION"}]],"method":"loadFromArray"},{"args":[[{"cost":2,"dbfId":210001,"id":"BG_TRIPLE_PREMIUM","name":"普通随从","type":"MINION"},{"cost":2,"dbfId":210002,"id":"BG_SPELL_DUP","name":"酒馆法术","type":"SPELL"}]],"method":"loadFromArray"}]

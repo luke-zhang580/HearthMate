@@ -1,0 +1,280 @@
+D 13:17:54.2795495 GameState.DebugPrintPower() - CREATE_GAME
+D 13:17:54.2795495 GameState.DebugPrintPower() -     GameEntity EntityID=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ENTITY_ID value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=937 value=3459
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=END_TURN_BUTTON_ALTERNATIVE_APPEARANCE value=3
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=COIN_MANA_GEM value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=TECH_LEVEL_MANA_GEM value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=DISABLE_TURN_INDICATORS value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=SUPPRESS_ALL_SUMMON_VO value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ALWAYS_USE_FAST_ACTOR_TRIGGERS value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=1488 value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=DISABLE_GOLDEN_ANIMATIONS value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ALLOW_GAME_SPEEDUP value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=COIN_MANA_GEM_FOR_CHOICE_CARDS value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=GAME_SEED value=1998878789
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=2053 value=75587
+D 13:17:54.2795495 GameState.DebugPrintPower() -     Player EntityID=14 PlayerID=5 GameAccountId=[hi=144115198130930503 lo=38593682]
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=PLAYER_ID value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=HERO_ENTITY value=33
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=MAXHANDSIZE value=10
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=STARTHANDSIZE value=4
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=TEAM_ID value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ENTITY_ID value=14
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CANT_DRAW value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_0 value=15
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_1 value=16
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_2 value=17
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_3 value=18
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_4 value=19
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_5 value=20
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=1355 value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=NEXT_OPPONENT_PLAYER_ID value=4
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=PLAYER_TECH_LEVEL value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=1462 value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=BATTLEGROUNDS_PREMIUM_EMOTES value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=1494 value=6
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=1553 value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=BACON_NUMBER_HERO_REFRESH_AVAILABLE value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     Player EntityID=15 PlayerID=13 GameAccountId=[hi=0 lo=0]
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CONTROLLER value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=PLAYER_ID value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=HERO_ENTITY value=58
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=MAXHANDSIZE value=10
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=STARTHANDSIZE value=4
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=TEAM_ID value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=ENTITY_ID value=15
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=MAXRESOURCES value=10
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=CANT_DRAW value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_0 value=15
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_1 value=16
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_2 value=17
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_3 value=18
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_4 value=19
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=OVERRIDE_EMOTE_5 value=20
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=BACON_DUMMY_PLAYER value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=SUPPRESS_SUMMON_VO_FOR_PLAYER value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=33 CardID=TB_BaconShop_HERO_PH
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=33
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_WATERMARK value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=34 CardID=TB_BaconShop_HERO_PH
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HEALTH value=40
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=34
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=REVEALED value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_WATERMARK value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=57 CardID=TB_BaconShop_HERO_KelThuzad
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=57
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=FACTION value=NEUTRAL
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CANT_BE_DESTROYED value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CREATOR value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_COST value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=BACON_IS_KEL_THUZAD value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SUPPRESS_ALL_SUMMON_VO value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=58 CardID=TB_BaconShopBob_SKIN_A
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HEALTH value=60
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=58
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=LINKED_ENTITY value=34
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CREATOR value=13
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_STATS value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_HEALTH value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=HIDE_WATERMARK value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SUPPRESS_ALL_SUMMON_VO value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=BACON_SKIN_PARENT_ID value=57110
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=BACON_BOB_SKIN value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=59 CardID=TB_BaconShop_8P_PlayerE
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=ENCHANTMENT
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ATTACHED value=14
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=59
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CREATOR value=14
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SHOW_DISCOVER_FROM_DECK value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=60 CardID=TB_BaconShop_3ofKindChecke
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CONTROLLER value=5
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CARDTYPE value=ENCHANTMENT
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ATTACHED value=14
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ZONE value=PLAY
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=ENTITY_ID value=60
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=CREATOR value=14
+D 13:17:54.2795495 GameState.DebugPrintPower() -     tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.2795495 GameState.DebugPrintPower() - TAG_CHANGE Entity=13 tag=STATE value=RUNNING 
+D 13:17:54.2795495 GameState.DebugPrintPower() - TAG_CHANGE Entity=14 tag=PLAYSTATE value=PLAYING 
+D 13:17:54.2795495 GameState.DebugPrintPower() - TAG_CHANGE Entity=15 tag=PLAYSTATE value=PLAYING 
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_START BlockType=TRIGGER Entity=13 EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=2 Target=0 SubOption=-1 TriggerKeyword=TAG_NOT_SET
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_END
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_START BlockType=TRIGGER Entity=13 EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=3 Target=0 SubOption=-1 TriggerKeyword=TAG_NOT_SET
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_END
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_START BlockType=TRIGGER Entity=13 EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=5 Target=0 SubOption=-1 TriggerKeyword=TAG_NOT_SET
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=15 tag=CURRENT_PLAYER value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=15 tag=FIRST_PLAYER value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=14 tag=NUM_TURNS_LEFT value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=15 tag=NUM_TURNS_LEFT value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=10 value=60 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=14 tag=TIMEOUT value=45 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=NEXT_STEP value=BEGIN_MULLIGAN 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=ALLOW_MOVE_MINION value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=FORCE_NO_CUSTOM_SUMMON_SPELLS value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=FORCE_NO_CUSTOM_LIFETIME_SPELLS value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=USE_FAST_ACTOR_TRANSITION_ANIMATIONS value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=HIGHLIGHT_ATTACKING_MINION_DURING_COMBAT value=1 
+D 13:17:54.2795495 GameState.DebugPrintPower() -     TAG_CHANGE Entity=13 tag=BACON_COMBAT_DAMAGE_CAP value=15 
+D 13:17:54.2795495 GameState.DebugPrintPower() - BLOCK_END
+D 13:17:54.2795495 GameState.DebugPrintGame() - BuildNumber=139963
+D 13:17:54.2795495 GameState.DebugPrintGame() - GameType=GT_BATTLEGROUNDS
+D 13:17:54.2795495 GameState.DebugPrintGame() - FormatType=FT_WILD
+D 13:17:54.2795495 GameState.DebugPrintGame() - ScenarioID=3459
+D 13:17:54.2795495 GameState.DebugPrintGame() - PlayerID=5, PlayerName=MuNGGG#2882
+D 13:17:54.2795495 GameState.DebugPrintGame() - PlayerID=13, PlayerName=The Innkeeper
+D 13:17:54.5134048 GameState.DebugPrintPowerList() - Count=64
+D 13:17:54.5134048 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN 
+D 13:17:54.5134048 GameState.DebugPrintPower() - BLOCK_START BlockType=TRIGGER Entity=GameEntity EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=13 Target=0 SubOption=-1 TriggerKeyword=TAG_NOT_SET
+D 13:17:54.5134048 GameState.DebugPrintPower() -     FULL_ENTITY - Creating ID=91 CardID=TB_BaconShop_HERO_67
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CARDTYPE value=HERO
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HEALTH value=40
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE value=HAND
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ENTITY_ID value=91
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=FACTION value=NEUTRAL
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE_POSITION value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CREATOR value=13
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HERO_POWER value=62267
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_HERO_CAN_BE_DRAFTED value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=1723 value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_COMPANION_ID value=77776
+D 13:17:54.5134048 GameState.DebugPrintPower() -     FULL_ENTITY - Creating ID=92 CardID=TB_BaconShop_HERO_23
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CARDTYPE value=HERO
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HEALTH value=40
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE value=HAND
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ENTITY_ID value=92
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=FACTION value=NEUTRAL
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE_POSITION value=2
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CREATOR value=13
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HERO_POWER value=58028
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_HERO_CAN_BE_DRAFTED value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=1723 value=3
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_COMPANION_ID value=77827
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ARMOR value=5 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     FULL_ENTITY - Creating ID=93 CardID=TB_BaconShop_HERO_49_SKIN_A
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CARDTYPE value=HERO
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HEALTH value=40
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE value=HAND
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ENTITY_ID value=93
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=FACTION value=NEUTRAL
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE_POSITION value=3
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CREATOR value=13
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HERO_POWER value=60405
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HIDE_COST value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_SKIN value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_SKIN_PARENT_ID value=60366
+D 13:17:54.5134048 GameState.DebugPrintPower() -     FULL_ENTITY - Creating ID=94 CardID=BG22_HERO_003
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CONTROLLER value=5
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CARDTYPE value=HERO
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HEALTH value=40
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE value=HAND
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ENTITY_ID value=94
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=FACTION value=NEUTRAL
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=ZONE_POSITION value=4
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=CREATOR value=13
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=HERO_POWER value=80248
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_HERO_CAN_BE_DRAFTED value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=SPAWN_TIME_COUNT value=1
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=1723 value=7
+D 13:17:54.5134048 GameState.DebugPrintPower() -         tag=BACON_COMPANION_ID value=77886
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ARMOR value=10 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=2210 value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=BATTLEGROUNDS_FAVORITE_FINISHER value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=1068 value=6 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE_POSITION value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE_POSITION value=2 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE_POSITION value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE value=SETASIDE 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=LAST_AFFECTED_BY value=13 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=1068 value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE value=HAND 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE_POSITION value=4 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=2210 value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=BATTLEGROUNDS_FAVORITE_FINISHER value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=1068 value=6 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE_POSITION value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE_POSITION value=2 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE_POSITION value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE_POSITION value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE value=SETASIDE 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=LAST_AFFECTED_BY value=13 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=1068 value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE value=HAND 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE_POSITION value=4 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=2210 value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=BATTLEGROUNDS_FAVORITE_FINISHER value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=1068 value=6 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE_POSITION value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE_POSITION value=2 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE_POSITION value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE_POSITION value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE value=SETASIDE 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=LAST_AFFECTED_BY value=13 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=1068 value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE value=HAND 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE_POSITION value=4 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=2210 value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=BATTLEGROUNDS_FAVORITE_FINISHER value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=1068 value=6 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=93 tag=ZONE_POSITION value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=91 tag=ZONE_POSITION value=2 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=92 tag=ZONE_POSITION value=1 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE_POSITION value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE value=SETASIDE 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=LAST_AFFECTED_BY value=13 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=1068 value=3 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=1068 value=0 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE value=HAND 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=94 tag=ZONE_POSITION value=4 
+D 13:17:54.5134048 GameState.DebugPrintPower() -     TAG_CHANGE Entity=MuNGGG#2882 tag=MULLIGAN_STATE value=INPUT 
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() - id=1 Player=MuNGGG#2882 TaskList=6 ChoiceType=MULLIGAN CountMin=1 CountMax=1
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() -   Source=GameEntity
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() -   Entities[0]=[entityName=Shudderwock id=92 zone=HAND zonePos=2 cardId=TB_BaconShop_HERO_23 player=5]
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() -   Entities[1]=[entityName=Captain Hooktusk id=91 zone=HAND zonePos=1 cardId=TB_BaconShop_HERO_67 player=5]
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() -   Entities[2]=[entityName=Pyrospike Millhouse id=93 zone=HAND zonePos=3 cardId=TB_BaconShop_HERO_49_SKIN_A player=5]
+D 13:17:54.5693701 GameState.DebugPrintEntityChoices() -   Entities[3]=[entityName=Vanndar Stormpike id=94 zone=HAND zonePos=4 cardId=BG22_HERO_003 player=5]
+D 13:18:03.7274958 GameState.DebugPrintPowerList() - Count=9
+D 13:18:03.7274958 GameState.DebugPrintPower() - BLOCK_END

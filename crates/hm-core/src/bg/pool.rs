@@ -29,7 +29,7 @@ use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 /// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
 /// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录每等级份数常量，
 /// 无法交叉核对；本表为单一来源，改版后需重新核对。
-/// 单人模式份数；Duos 另有一套（见 [`bg_pool_remaining_doubt`]）。
+/// 单人与 Duo 同表（wiki.gg 2026-09 核对，Q8 / D-16 结案，见 [`bg_pool_remaining_doubt`]）。
 pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
     [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
 
@@ -90,6 +90,16 @@ fn pool_card_by_name_and_tier(card_id: &str, cards: &dyn CardsDb) -> Option<Stri
         .iter()
         .find(|c| c.name == card.name)
         .map(|c| c.id.clone())
+}
+
+/// Duo 专属随从（B3-06）：卡号 `BGDUO_*` / `BGDUO31_*` / `BGDUO33_*`…。快照没有
+/// `BG_DUO_EXCLUSIVE`（3166）字段，按前缀判；单人局的池子不该列出它们（build 251952 里 28 张，
+/// wiki.gg 列出的 17 张 Duo 专属全在其中）。
+#[must_use]
+pub fn is_bg_duo_exclusive(card_id: &str) -> bool {
+    card_id
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("BGDUO"))
 }
 
 /// 某等级的池份数。`tier` 缺省 → 默认份数；表外等级（0、8+）→ `None`，
@@ -156,7 +166,7 @@ pub fn build_bg_pool_vm(
             return cached.vm.clone();
         }
     }
-    // B1：份数表是单人口径，Duo 另有一套 → 不可信时隐藏数字并给出原因
+    // B1：口径不可信时隐藏数字并给出原因（D-16：Duo 份数表与单人相同，已不再打标记）
     let doubt = bg_pool_remaining_doubt(is_duo);
     let mut tier_keys: Vec<i64> = by_tier.keys().copied().collect();
     tier_keys.sort_unstable();
@@ -172,6 +182,7 @@ pub fn build_bg_pool_vm(
         };
         let minions: Vec<BgPoolMinionVM> = cards
             .iter()
+            .filter(|c| is_duo || !is_bg_duo_exclusive(&c.id))
             .filter(|c| bg_minion_in_available_races(&c.races, &session.bg_available_races))
             .map(|c| pool_minion_vm(session, c, copies))
             .collect();

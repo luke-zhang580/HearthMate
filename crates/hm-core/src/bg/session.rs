@@ -55,6 +55,14 @@ pub struct BgHeroPower {
     pub entity_id: i64,
 }
 
+/// 英雄实体在登记前就到达的生命值标签（B3-02）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BgHeroVitals {
+    pub health: Option<i64>,
+    pub armor: Option<i64>,
+    pub damage: Option<i64>,
+}
+
 /// 任务奖励实体（TS `bgQuestRewardEids` 的值）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgQuestReward {
@@ -143,6 +151,8 @@ pub struct BgSession {
     pub bg_dark_gift_seen: bool,
     pub bg_anomaly_card_id: Option<String>,
     pub bg_my_trinkets: IndexMap<i64, String>,
+    /// 我方饰品槽位实体（`BG30_Trinket_1st/2nd`）：选定后槽位经 CHANGE_ENTITY 变成那件饰品（B3-08）。
+    pub bg_my_trinket_slots: IndexSet<i64>,
     pub bg_pending_trinkets: IndexMap<i64, IndexMap<i64, String>>,
     pub bg_seen_races: BTreeSet<String>,
     pub bg_available_races: BTreeSet<String>,
@@ -153,7 +163,10 @@ pub struct BgSession {
     /// 实体 id → 它占用的池份；释放时按这里回补，不再反查卡库
     pub bg_pool_held: IndexMap<i64, BgPoolHold>,
     pub bg_gold: IndexMap<i64, i64>,
+    /// 下回合额外金币（`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN`，B3-16）
     pub bg_gold_next: IndexMap<i64, i64>,
+    /// 下回合透支（预支）金币（`BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`，B3-16）
+    pub bg_gold_overdrawn: IndexMap<i64, i64>,
     pub bg_blood_gem_atk: IndexMap<i64, i64>,
     pub bg_blood_gem_health: IndexMap<i64, i64>,
     pub bg_hp_curve: Vec<BgHpCurvePointVM>,
@@ -161,12 +174,31 @@ pub struct BgSession {
     pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,
     pub bg_quest_reward_eids: IndexMap<i64, BgQuestReward>,
     pub bg_hero_picks: IndexMap<i64, String>,
-    /// **本包新增**：我方回合镜像。
+    /// B3-02：英雄候选在手牌里就带了 HEALTH / ARMOR / DAMAGE，选定进 PLAY 时日志不会重发。
+    /// 手牌期被拒收（CR-17）的英雄生命先记在这里，英雄登记时补上（实体 id → 生命 / 护甲 / 伤害）。
+    pub bg_hero_vitals_pending: IndexMap<i64, BgHeroVitals>,
+    /* ── B3-01 / B3-03 / B3-05：真实日志形态 ── */
+    /// 英雄实体 → 大厅 playerId（英雄实体上的 `PLAYER_ID` 标签）。
     ///
-    /// TS 侧这个值住在 `cs.game.myTurn`，而 `tracker.ts` 的 `onTurn` 在调用 bg 之前
-    /// 就把它改成了新值，开战 / 收战的判定用的是局部变量 `wasMyTurn`。把「上一拍是否我方回合」
-    /// 放进 bg 自己的状态，调用方就不必再保证「先调 bg 再更新 game.myTurn」这种隐式时序。
-    pub bg_my_turn: bool,
+    /// 真实日志只有两个 Player 实体（本地、酒馆座位），7 名对手的英雄都挂在酒馆座位下，
+    /// 大厅身份只在英雄的 `PLAYER_ID` 上；战斗副本与 Duo 的预建副本也带同一个值。
+    pub bg_lobby_pid_by_eid: IndexMap<i64, i64>,
+    /// 酒馆座位（`BACON_DUMMY_PLAYER` / Bob 的控制者）的 playerId；0 = 尚未见到。
+    pub bg_seat_pid: i64,
+    /// 本场战斗里各座位正在出战的大厅 playerId（`BACON_CURRENT_COMBAT_PLAYER_ID`，两个座位都有）。
+    /// 键是座位（控制者 playerId），商店阶段清空。
+    pub bg_combat_pid_by_seat: IndexMap<i64, i64>,
+    /// 已首攻（阵容已冻结）的出战者；Duo 里队友接力上场时新出战者重新开始收集。
+    pub bg_frozen_fighters: IndexSet<i64>,
+    /// Duo：本地玩家的队友（`BACON_DUO_TEAMMATE_PLAYER_ID`）。
+    pub bg_duo_teammate_pid: i64,
+    /// Duo：给出上面那个队友关系的本地玩家 playerId。
+    pub bg_duo_local_pid: i64,
+    /// Duo：下个对手的队友（`NEXT_OPPONENT_TEAMMATE_PLAYER_ID`）。
+    pub bg_next_opp_mate_pid: i64,
+    /// Duo：大厅 playerId → 队伍（英雄实体与本地 Player 实体上的 `BACON_DUO_TEAM_ID`）。
+    /// 与 `TEAM_ID`（真实日志里恒等于 PlayerID，没有信息量）分开存。
+    pub bg_duo_team_by_pid: IndexMap<i64, i64>,
 }
 
 impl BgSession {
@@ -188,18 +220,50 @@ impl BgSession {
             .filter(|id| !id.is_empty())
     }
 
-    /// Duo 队友 pid（同 `TEAM_ID` 的另一位）；未知返回 0。
+    /// Duo 队友 pid；未知返回 0（B3-05）。
+    ///
+    /// 口径优先级：本地玩家的 `BACON_DUO_TEAMMATE_PLAYER_ID` / 下个对手的
+    /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 旧的 `TEAM_ID` 同队
+    /// （真实日志里 `TEAM_ID` 恒等于 PlayerID，只有合成夹具靠它）。
     #[must_use]
     pub fn bg_teammate_of(&self, pid: i64) -> i64 {
-        let Some(team) = self.bg_team_by_pid.get(&pid).copied() else {
+        if pid <= 0 {
             return 0;
-        };
-        for (candidate, candidate_team) in &self.bg_team_by_pid {
-            if *candidate != pid && *candidate_team == team {
+        }
+        if self.bg_duo_teammate_pid > 0 {
+            // 本地玩家的队友关系由本地 Player 实体直接给出
+            if let Some(me) = self.bg_duo_team_anchor() {
+                if pid == me {
+                    return self.bg_duo_teammate_pid;
+                }
+                if pid == self.bg_duo_teammate_pid {
+                    return me;
+                }
+            }
+        }
+        if self.bg_next_opp_mate_pid > 0 && self.bg_next_opp_pid > 0 {
+            if pid == self.bg_next_opp_pid {
+                return self.bg_next_opp_mate_pid;
+            }
+            if pid == self.bg_next_opp_mate_pid {
+                return self.bg_next_opp_pid;
+            }
+        }
+        for map in [&self.bg_duo_team_by_pid, &self.bg_team_by_pid] {
+            let Some(team) = map.get(&pid).copied() else {
+                continue;
+            };
+            if let Some((candidate, _)) = map.iter().find(|(c, t)| **c != pid && **t == team) {
                 return *candidate;
             }
         }
         0
+    }
+
+    /// 队友关系里「本地玩家」那一端：`bg_duo_team_by_pid` 里与队友同队的另一位，
+    /// 退回任何已知的 `BACON_DUO_TEAMMATE_PLAYER_ID` 持有者（见 `bg_duo_local_pid`）。
+    fn bg_duo_team_anchor(&self) -> Option<i64> {
+        (self.bg_duo_local_pid > 0).then_some(self.bg_duo_local_pid)
     }
 
     /// 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（TS `bgSimOppPid`，B-20）。
@@ -285,13 +349,31 @@ pub fn looks_like_bg_hero(card_id: &str) -> bool {
     card_id.starts_with("BGDUO_HERO") || card_id.starts_with("BG_Hero")
 }
 
+/// 本地玩家开局先拿到的占位英雄（B3-02）：真实日志里它以 `CONTROLLER = 本地` 进 PLAY，
+/// 选定英雄后移到 SETASIDE。酒馆座位那边也有一份（在 SETASIDE）。
+pub const BG_HERO_PLACEHOLDER: &str = "TB_BaconShop_HERO_PH";
+
+/// 占位英雄：只占住「我方英雄」这个槽，身份等真英雄到达后迁移（B3-02）。
+#[must_use]
+pub fn is_bg_hero_placeholder(card_id: &str) -> bool {
+    card_id == BG_HERO_PLACEHOLDER
+}
+
+/// 克尔苏加德：本地玩家名下 SETASIDE 里的一份，对阵已出局玩家的「幽灵」时代打的英雄。
+/// 不是任何大厅玩家（B3-01）。
+#[must_use]
+pub fn is_bg_ghost_hero(card_id: &str) -> bool {
+    card_id == "TB_BaconShop_HERO_KelThuzad"
+}
+
 /// 该 pid 的英雄是不是酒馆老板 Bob（TS `isBgBobController` 的判定部分）。
+///
+/// B3-02：占位英雄 `TB_BaconShop_HERO_PH` **不是** Bob——以前把它算进来，本地玩家开局就被判成
+/// 酒馆老板，英雄候选、随从池占用一概跳过，「商店」变成我方场上。
 #[must_use]
 pub fn is_bob_hero_card(card_id: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    card_id == "TB_BaconShopBob"
-        || card_id == "TB_BaconShop_HERO_PH"
-        || re(&RE, r"(?i)BaconShopBob").is_match(card_id)
+    card_id == "TB_BaconShopBob" || re(&RE, r"(?i)BaconShopBob").is_match(card_id)
 }
 
 /// 本局异常卡（TS `isBgAnomalyCard`）：卡库类型优先，类型未知时才用 id 形态兜底。
@@ -324,6 +406,13 @@ pub fn is_bg_trinket_card(card_type: Option<&str>, card_id: &str) -> bool {
             re(&RE, r"(?i)_(?:MagicItem|Trinket)_").is_match(card_id)
         }
     }
+}
+
+/// 饰品槽位占位（`BG30_Trinket_1st` / `BG30_Trinket_2nd`）：开局就在 PLAY，选定前不是任何饰品（B3-08）。
+#[must_use]
+pub fn is_bg_trinket_slot(card_id: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    re(&RE, r"(?i)^BG\d*_Trinket_(?:1st|2nd)$").is_match(card_id)
 }
 
 /// 噩梦礼品附魔 id 形态兜底（卡库 `DARK_GIFTS` 名单缺失时用）。
@@ -377,7 +466,10 @@ mod tests {
         assert!(!looks_like_bg_hero("BG22_001"));
         assert!(!looks_like_bg_hero(""));
         assert!(is_bob_hero_card("TB_BaconShopBob"));
-        assert!(is_bob_hero_card("TB_BaconShop_HERO_PH"));
+        assert!(is_bob_hero_card("TB_BaconShopBob_SKIN_A"));
+        // B3-02：占位英雄不是 Bob
+        assert!(!is_bob_hero_card("TB_BaconShop_HERO_PH"));
+        assert!(is_bg_hero_placeholder("TB_BaconShop_HERO_PH"));
         assert!(!is_bob_hero_card("TB_BaconShop_HERO_01"));
     }
 
@@ -392,6 +484,9 @@ mod tests {
         assert!(!is_bg_trinket_card(Some("SPELL"), "BG30_MagicItem_801"));
         assert!(is_bg_trinket_card(None, "BG30_MagicItem_801"));
         assert!(is_bg_trinket_card(None, "BG30_Trinket_9"));
+        assert!(is_bg_trinket_slot("BG30_Trinket_1st"));
+        assert!(is_bg_trinket_slot("BG30_Trinket_2nd"));
+        assert!(!is_bg_trinket_slot("BG30_MagicItem_426"));
         assert!(looks_like_dark_gift_id("BG36_MidGameEffect_007e"));
         assert!(!looks_like_dark_gift_id("BG36_110"));
         assert!(is_golden_card_id("BG26_135_G"));

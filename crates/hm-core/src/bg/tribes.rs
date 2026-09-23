@@ -10,9 +10,8 @@ use std::collections::BTreeSet;
 
 /// 酒馆战棋当前会轮换的随从种族（HearthstoneJSON `races` 字符串），按 TS 声明序。
 ///
-/// `ABERRATION`（畸变）只按名字层收录（CR-16）：`@firestone-hs/reference-data` 3.0.204 的
-/// `Race` 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名待真机核对，
-/// 见 [`BG_TRIBES_WITHOUT_RACE_INT`]。
+/// `ABERRATION`（畸变）：`TAG_RACE` 整型 126、子集标签 `BACON_SUBSET_ABERRATION`（HearthDb 实查；
+/// `@firestone-hs/reference-data` 3.0.211 起 `Race.ABERRATION = 126`，B3-17 / B4-15）。
 pub const BG_TRIBE_RACES: [&str; 11] = [
     "ABERRATION",
     "BEAST",
@@ -28,7 +27,8 @@ pub const BG_TRIBE_RACES: [&str; 11] = [
 ];
 
 /// 白名单里尚无 `TAG_RACE` 整型的部落（`src/test/bgTribes.test.ts` 读本表核对 reference-data 仍无其整型）。
-pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 1] = ["ABERRATION"];
+/// 畸变补上 126 之后为空（B3-17）；保留这张表给下一个新部落用。
+pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 0] = [];
 
 /// 战棋部落 Race 整型上限（= 当前会轮换的部落数）；IPC / 内存侧车防撑大。
 pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
@@ -37,7 +37,7 @@ pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
 ///
 /// 手写值必须与 `@firestone-hs/reference-data` 的 `Race` 枚举逐值一致
 /// （`src/test/bgTribes.test.ts` 直接读本表与 `Race` 枚举逐值对拍，B-17）。
-pub const BG_TAG_RACE_INT: [(i64, &str); 10] = [
+pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
     (11, "UNDEAD"),
     (14, "MURLOC"),
     (15, "DEMON"),
@@ -48,22 +48,26 @@ pub const BG_TAG_RACE_INT: [(i64, &str); 10] = [
     (24, "DRAGON"),
     (43, "QUILBOAR"),
     (92, "NAGA"),
+    (126, "ABERRATION"),
 ];
 
 /// `BACON_SUBSET_<KEY>` 的别名表（`MECHANICAL` → `MECH`、`PET` → `BEAST`）。
-const SUBSET_ALIAS: [(&str, &str); 13] = [
+/// B3-07：HearthDb 的真实标签名是 `BACON_SUBSET_ELEMENTALS` / `BACON_SUBSET_QUILLBOAR`，一并收。
+const SUBSET_ALIAS: [(&str, &str); 15] = [
     ("ABERRATION", "ABERRATION"),
     ("BEAST", "BEAST"),
     ("PET", "BEAST"),
     ("DEMON", "DEMON"),
     ("DRAGON", "DRAGON"),
     ("ELEMENTAL", "ELEMENTAL"),
+    ("ELEMENTALS", "ELEMENTAL"),
     ("MECH", "MECH"),
     ("MECHANICAL", "MECH"),
     ("MURLOC", "MURLOC"),
     ("NAGA", "NAGA"),
     ("PIRATE", "PIRATE"),
     ("QUILBOAR", "QUILBOAR"),
+    ("QUILLBOAR", "QUILBOAR"),
     ("UNDEAD", "UNDEAD"),
 ];
 
@@ -101,6 +105,18 @@ pub fn race_from_bacon_subset_tag(tag: &str) -> Option<&'static str> {
         .iter()
         .find(|(alias, _)| *alias == key)
         .map(|(_, race)| *race)
+}
+
+/// 部落名列表 → 白名单部落集合（内存侧车 `bgRaces` 用，B3-07）：归一 `MECHANICAL` → `MECH`，
+/// 非白名单名字丢弃。
+#[must_use]
+pub fn bg_tribe_set(races: &[String]) -> BTreeSet<String> {
+    races
+        .iter()
+        .map(|r| normalize_bg_race(r.trim()))
+        .filter(|r| BG_TRIBE_RACES.contains(r))
+        .map(str::to_string)
+        .collect()
 }
 
 /// `TAG_RACE` 整型 → 战棋部落；表外返回 `None`。
@@ -164,6 +180,15 @@ mod tests {
 
     #[test]
     fn subset_tag_aliases() {
+        // B3-07：HearthDb 的真实标签名
+        assert_eq!(
+            race_from_bacon_subset_tag("BACON_SUBSET_ELEMENTALS"),
+            Some("ELEMENTAL")
+        );
+        assert_eq!(
+            race_from_bacon_subset_tag("BACON_SUBSET_QUILLBOAR"),
+            Some("QUILBOAR")
+        );
         assert_eq!(
             race_from_bacon_subset_tag("BACON_SUBSET_MURLOC"),
             Some("MURLOC")
@@ -202,10 +227,17 @@ mod tests {
 
     /// CR-16：ABERRATION（畸变）在白名单内。`@firestone-hs/reference-data` 3.0.204 的 `Race`
     /// 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名只能按名字层
-    /// 先收，待真机核对。
+    /// B3-17：畸变的整型是 126（HearthDb / reference-data 3.0.211），侧车报上来的不再被丢掉。
     #[test]
     fn aberration_is_whitelisted_by_name() {
         assert!(BG_TRIBE_RACES.contains(&"ABERRATION"));
+        assert_eq!(race_from_tag_race_int(126), Some("ABERRATION"));
+        assert_eq!(parse_mem_race_ints(&[126]), vec!["ABERRATION".to_string()]);
+        assert_eq!(
+            BG_TAG_RACE_INT.len() + BG_TRIBES_WITHOUT_RACE_INT.len(),
+            BG_TRIBE_RACES.len(),
+            "每个白名单部落要么有整型，要么登记在无整型表里"
+        );
         assert_eq!(
             race_from_bacon_subset_tag("BACON_SUBSET_ABERRATION"),
             Some("ABERRATION")
