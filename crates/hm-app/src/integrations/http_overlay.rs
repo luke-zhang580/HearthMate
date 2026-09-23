@@ -609,7 +609,9 @@ pub struct HttpOverlayStatus {
 #[derive(Debug, Clone)]
 struct OverlayState {
     token: Arc<std::sync::RwLock<String>>,
-    lang: Lang,
+    /// 页面语言（IR-D-09）：`Arc<RwLock>` 热更新，同 `token`——切语言不该重启监听，
+    /// 见 [`HttpOverlayIntegration::start`] 的「只有 lang 变了」分支。
+    lang: Arc<std::sync::RwLock<Lang>>,
     host: Arc<dyn IntegrationHost>,
 }
 
@@ -619,6 +621,11 @@ impl OverlayState {
         self.token
             .read()
             .map_or_else(|_| String::new(), |t| t.clone())
+    }
+
+    fn lang(&self) -> Lang {
+        // 毒化时退回默认语言；不影响鉴权，最坏是页面语言不对
+        self.lang.read().map_or_else(|_| Lang::default(), |l| *l)
     }
 
     fn deck(&self) -> Option<OverlayDeckJson> {
@@ -708,7 +715,7 @@ async fn deck_html_handler(
         return plain(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let deck = state.deck();
-    let html = build_deck_html(deck.as_ref(), &state.token(), state.lang);
+    let html = build_deck_html(deck.as_ref(), &state.token(), state.lang());
     (StatusCode::OK, no_store("text/html; charset=utf-8"), html).into_response()
 }
 
@@ -735,6 +742,8 @@ struct Running {
     /// 实际绑定到的端口
     bound_port: u16,
     token: Arc<std::sync::RwLock<String>>,
+    /// 与 [`OverlayState::lang`] 共享，切语言时原地热更新（IR-D-09）
+    lang: Arc<std::sync::RwLock<Lang>>,
     shutdown: watch::Sender<bool>,
     status: watch::Sender<HttpOverlayStatus>,
     task: JoinHandle<()>,
@@ -771,12 +780,26 @@ impl HttpOverlayIntegration {
             self.stop();
             return Ok(());
         }
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|r| &r.cfg == cfg && !r.task.is_finished())
-        {
-            return Ok(());
+        if let Some(r) = self.running.as_mut() {
+            if !r.task.is_finished() {
+                if &r.cfg == cfg {
+                    return Ok(());
+                }
+                // IR-D-09：只有 lang 变了——原地热更新共享状态，不重启监听。旧实现拿整个
+                // cfg 比较，切语言也走「stop() 再在同一端口上重新 bind()」，而 stop() 只发
+                // 关闭信号、不等旧的 serve 任务真正退出释放端口，紧跟着的 bind() 会跟旧监听
+                // 抢同一个端口（Windows 不设 SO_REUSEADDR，Linux 上旧监听存活时同样 EADDRINUSE）。
+                let same_endpoint = r.cfg.enabled == cfg.enabled
+                    && r.cfg.port == cfg.port
+                    && r.cfg.token == cfg.token;
+                if same_endpoint {
+                    if let Ok(mut slot) = r.lang.write() {
+                        *slot = cfg.lang;
+                    }
+                    r.cfg.lang = cfg.lang;
+                    return Ok(());
+                }
+            }
         }
         let token_reset = self.idle.token_reset;
         self.stop();
@@ -823,9 +846,10 @@ impl HttpOverlayIntegration {
         };
 
         let token = Arc::new(std::sync::RwLock::new(cfg.token.clone()));
+        let lang = Arc::new(std::sync::RwLock::new(cfg.lang));
         let state = OverlayState {
             token: Arc::clone(&token),
-            lang: cfg.lang,
+            lang: Arc::clone(&lang),
             host: Arc::clone(host),
         };
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -844,6 +868,7 @@ impl HttpOverlayIntegration {
             cfg: cfg.clone(),
             bound_port,
             token,
+            lang,
             shutdown: shutdown_tx,
             status: status_tx,
             task,
@@ -980,7 +1005,7 @@ mod tests {
         };
         OverlayState {
             token: Arc::new(std::sync::RwLock::new(TOKEN.to_owned())),
-            lang: Lang::ZhCn,
+            lang: Arc::new(std::sync::RwLock::new(Lang::ZhCn)),
             host,
         }
     }
@@ -1431,6 +1456,36 @@ mod tests {
             Some(first),
             "配置没变不该重新绑定端口"
         );
+        svc.stop();
+    }
+
+    /// IR-D-09：切语言不该重启监听。旧实现里 `start()` 拿新旧 `cfg` 整体比较，`lang` 参与
+    /// 比较，改了语言就走「先 `stop()` 再在同一个端口上重新 `bind()`」的分支；`stop()`
+    /// 只发关闭信号、不等旧的 `serve` 任务真正退出并释放监听套接字。本测试是单线程
+    /// `current_thread` 运行时且循环体里没有任何 `.await`：旧的 `serve` 任务永远得不到
+    /// 一次调度机会去让出端口，紧跟着的 `bind()` 必然撞见「端口被自己占着」
+    /// （Windows 不设 `SO_REUSEADDR`，Linux 上旧监听存活时同样 `EADDRINUSE`）。
+    #[tokio::test]
+    async fn switching_lang_does_not_restart_the_listener() {
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let mut svc = HttpOverlayIntegration::default();
+        let mut cfg = HttpOverlayConfig {
+            enabled: true,
+            port: 0,
+            lang: Lang::ZhCn,
+            token: TOKEN.to_owned(),
+        };
+        svc.start(&cfg, &host).expect("第一次 start");
+        let port = svc.status().bound_port.expect("已绑定端口");
+        cfg.port = port;
+        for i in 0..20 {
+            cfg.lang = if i % 2 == 0 { Lang::EnUs } else { Lang::ZhCn };
+            svc.start(&cfg, &host)
+                .unwrap_or_else(|e| panic!("第 {i} 次切语言应当成功，实际：{e}"));
+            let st = svc.status();
+            assert!(st.ready, "第 {i} 次切语言后应处于就绪态");
+            assert_eq!(st.bound_port, Some(port), "第 {i} 次切语言不该换端口");
+        }
         svc.stop();
     }
 

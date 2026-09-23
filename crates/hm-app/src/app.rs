@@ -1685,14 +1685,22 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
             }),
     );
     // 集成状态按 TS `whenEnabled` 口径：开关没开就不下发（main.ts:607-640）
-    let integrations =
-        data.shell
-            .integrations
-            .hs_fields(crate::integrations::IntegrationsEnabled {
-                obs: c.settings.flag("obsEnabled"),
-                twitch: c.settings.flag("twitchEnabled"),
-                http_overlay: c.settings.flag("httpOverlayEnabled"),
-            });
+    let enabled = crate::integrations::IntegrationsEnabled {
+        obs: c.settings.flag("obsEnabled"),
+        twitch: c.settings.flag("twitchEnabled"),
+        http_overlay: c.settings.flag("httpOverlayEnabled"),
+    };
+    let integrations = data.shell.integrations.hs_fields(enabled);
+    // IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时判定不可用的具体原因，同样套
+    // whenEnabled——集成没开，密钥缺不缺都不重要，不打扰用户。
+    let obs_secret_issue = enabled
+        .obs
+        .then(|| c.settings.secret_issue("obsPassword"))
+        .flatten();
+    let twitch_secret_issue = enabled
+        .twitch
+        .then(|| c.settings.secret_issue("twitchOauth"))
+        .flatten();
     // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
@@ -1724,10 +1732,12 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         obs_connected: integrations.obs_connected,
         obs_foreign_recording: integrations.obs_foreign_recording,
         obs_auth_error: integrations.obs_auth_error,
+        obs_secret_issue,
         // TS `extraDeckWindowReady()` 不套 whenEnabled：没开面板就是 false
         extra_deck_window_ready: Some(data.shell.extra_deck_window_ready),
         twitch_connected: integrations.twitch_connected,
         twitch_auth_error: integrations.twitch_auth_error,
+        twitch_secret_issue,
         obs_remote_blocked: integrations.obs_remote_blocked,
         http_overlay_ready: integrations.http_overlay_ready,
         http_overlay_token_reset: integrations.http_overlay_token_reset,
@@ -2613,6 +2623,18 @@ mod tests {
 
     /// 运行期契约测试的「全填满」夹具：`Ctx` 与数据面的每个输入都有值。
     fn maximal_frame_inputs(dir: &std::path::Path) -> (Ctx, DataPlane) {
+        // IR-D-06：预置一份带迁移密钥的 settings.json，让 obsSecretIssue / twitchSecretIssue
+        // 在真实装配链上被点亮（而不是靠改 Ctx/DataPlane 造假字段）
+        std::fs::write(
+            dir.join("settings.json"),
+            serde_json::json!({
+                "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
+                "obsPassword": "safeStorage:v1:QUJD",
+                "twitchOauth": "keyring:v1:twitchOauth",
+            })
+            .to_string(),
+        )
+        .expect("预置 settings.json");
         let mut c = ctx(dir);
         let mut patch = serde_json::Map::new();
         for key in ["obsEnabled", "twitchEnabled", "httpOverlayEnabled"] {
@@ -3639,6 +3661,51 @@ mod tests {
         assert_eq!(on["httpOverlayTokenReset"], serde_json::json!(true));
         data.shell.integrations.http_overlay_token_reset = false;
         assert!(hs_json(&c, &data).get("httpOverlayTokenReset").is_none());
+    }
+
+    /// IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时被判定不可用时（Electron 密文解不开 /
+    /// 占位还在但凭据后端查不到条目），要在 `hs` 里逐键标出具体原因，而不是静默折成空串——
+    /// 状态页与设置页据此提示「需要重填」，用户才知道 OBS 认证失败 / 机器人不连是密钥丢了，
+    /// 不是密码本身错了。同 `obsAuthError` 等字段一样套 `whenEnabled`：开关关着不下发。
+    #[test]
+    fn secret_issues_reach_hs_distinctly() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::json!({
+                "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
+                "obsPassword": "safeStorage:v1:QUJD",
+                "twitchOauth": "keyring:v1:twitchOauth",
+            })
+            .to_string(),
+        )
+        .expect("预置 settings.json");
+        let mut c = ctx(dir.path());
+        let mut patch = serde_json::Map::new();
+        for key in ["obsEnabled", "twitchEnabled"] {
+            patch.insert(key.to_string(), serde_json::json!(true));
+        }
+        c.settings.set(&patch).expect("写盘");
+        let hs = hs_json(&c, &DataPlane::default());
+        assert_eq!(
+            hs["obsSecretIssue"],
+            serde_json::json!("electron-ciphertext"),
+            "Electron safeStorage 密文解不开，要标成 electron-ciphertext"
+        );
+        assert_eq!(
+            hs["twitchSecretIssue"],
+            serde_json::json!("missing"),
+            "占位还在但凭据后端（这里是空的文件回落）查不到条目，要标成 missing"
+        );
+
+        // 开关关着时不下发（与 obsAuthError / twitchAuthError 同一口径）
+        let mut off = serde_json::Map::new();
+        off.insert("obsEnabled".to_string(), serde_json::json!(false));
+        off.insert("twitchEnabled".to_string(), serde_json::json!(false));
+        c.settings.set(&off).expect("写盘");
+        let hs_off = hs_json(&c, &DataPlane::default());
+        assert!(hs_off.get("obsSecretIssue").is_none(), "关着不下发");
+        assert!(hs_off.get("twitchSecretIssue").is_none(), "关着不下发");
     }
 
     /// C2-02：`panel-deck` 渲染层就绪 → `hs.extraDeckWindowReady = true`（全屏悬浮层让出回合

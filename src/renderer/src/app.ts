@@ -1333,19 +1333,26 @@ function renderStatus(): void {
   const obsRow = $('#st-obs-row');
   if (state.settings.obsEnabled) {
     obsRow.classList.remove('hidden');
-    // 认证熔断优先于普通「未连接」：此时重连已停止，用户须改密码才能恢复
+    // IR-D-06：密钥缺失（读不出来）优先于认证熔断——此时密码框本来就是空的，「认证失败，
+    // 请检查密码」会误导用户去改一个不存在的密码；真正要做的是重新填一次
     setV(
       '#st-obs',
-      hs.obsAuthError
-        ? t('status.obsAuthFailed')
-        : hs.obsRemoteBlocked
-          ? t('status.obsRemoteBlocked')
-          : hs.obsForeignRecording
-            ? t('status.obsForeign')
-            : hs.obsConnected
-              ? t('status.obsConnected')
-              : t('status.obsDisconnected'),
-      hs.obsAuthError || hs.obsRemoteBlocked
+      hs.obsSecretIssue === 'electron-ciphertext'
+        ? t('status.obsSecretIssue.electronCiphertext')
+        : hs.obsSecretIssue === 'missing'
+          ? t('status.obsSecretIssue.missing')
+          : hs.obsSecretIssue === 'backend-error'
+            ? t('status.obsSecretIssue.backendError')
+            : hs.obsAuthError
+              ? t('status.obsAuthFailed')
+              : hs.obsRemoteBlocked
+                ? t('status.obsRemoteBlocked')
+                : hs.obsForeignRecording
+                  ? t('status.obsForeign')
+                  : hs.obsConnected
+                    ? t('status.obsConnected')
+                    : t('status.obsDisconnected'),
+      hs.obsSecretIssue || hs.obsAuthError || hs.obsRemoteBlocked
         ? 'err'
         : hs.obsForeignRecording
           ? 'warn'
@@ -1353,7 +1360,7 @@ function renderStatus(): void {
             ? 'ok'
             : 'warn',
       // N14「OBS 断开 / 认证失败」→ 深链设置页 OBS 密码行
-      hs.obsConnected && !hs.obsAuthError && !hs.obsRemoteBlocked
+      hs.obsConnected && !hs.obsSecretIssue && !hs.obsAuthError && !hs.obsRemoteBlocked
         ? null
         : { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') },
     );
@@ -1391,15 +1398,22 @@ function renderStatus(): void {
   const twitchRow = $('#st-twitch-row');
   if (state.settings.twitchEnabled) {
     twitchRow.classList.remove('hidden');
-    // 登录失败优先于普通「未连接」：此时重连已停止，用户须换 OAuth 令牌才能恢复
+    // IR-D-06：密钥缺失优先于登录失败——令牌本来就是空的，「登录失败，令牌可能已过期」
+    // 会误导用户去撤销重发一个不存在的令牌；真正要做的是重新填一次
     setV(
       '#st-twitch',
-      hs.twitchAuthError
-        ? fmt('status.twitchAuthFailed', { msg: hs.twitchAuthError })
-        : hs.twitchConnected
-          ? t('status.twitch.connected')
-          : t('status.twitch.disconnected'),
-      hs.twitchAuthError ? 'err' : hs.twitchConnected ? 'ok' : 'warn',
+      hs.twitchSecretIssue === 'electron-ciphertext'
+        ? t('status.twitchSecretIssue.electronCiphertext')
+        : hs.twitchSecretIssue === 'missing'
+          ? t('status.twitchSecretIssue.missing')
+          : hs.twitchSecretIssue === 'backend-error'
+            ? t('status.twitchSecretIssue.backendError')
+            : hs.twitchAuthError
+              ? fmt('status.twitchAuthFailed', { msg: hs.twitchAuthError })
+              : hs.twitchConnected
+                ? t('status.twitch.connected')
+                : t('status.twitch.disconnected'),
+      hs.twitchSecretIssue || hs.twitchAuthError ? 'err' : hs.twitchConnected ? 'ok' : 'warn',
     );
   } else {
     twitchRow.classList.add('hidden');

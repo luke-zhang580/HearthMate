@@ -1938,6 +1938,25 @@ pub enum StoreIssueKind {
     PersistFailed,
 }
 
+/// 密钥（OBS 密码 / Twitch OAuth）在设置加载时被判定不可用的具体原因（IR-D-06）。
+///
+/// 三种情况此前都会被静默折成空串，界面上与「用户压根没填」无法区分：
+/// - `electron-ciphertext`：盘上是 Electron `safeStorage:v1:` 密文，本实现解不开；
+/// - `missing`：占位 `keyring:v1:` 还在，但凭据后端（Windows 凭据管理器 / 文件回落）
+///   里已经没有这个条目（例如把备份恢复到另一台机器）；
+/// - `backend-error`：读凭据后端本身失败（钥匙环被锁定等），是否还在存不确定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SecretIssueKind {
+    #[default]
+    #[serde(rename = "electron-ciphertext")]
+    ElectronCiphertext,
+    #[serde(rename = "missing")]
+    Missing,
+    #[serde(rename = "backend-error")]
+    BackendError,
+}
+
 /// `HsVM.restoreNotice.kind`：本次启动「从备份恢复」换入的结论（B4-08）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -2277,6 +2296,10 @@ contract! {
         /// OBS 认证失败（缺密码/错密码）。i18n: status.obsAuthFailed
         #[serde(skip_serializing_if = "Option::is_none")]
         pub obs_auth_error: Option<String>,
+        /// OBS 密码在设置加载时判定不可用的具体原因（IR-D-06）；密码本身缺失（从没填过）时
+        /// 缺省，只在「盘上曾经有过、现在读不出来」时才下发。i18n: status.obsSecretIssue.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub obs_secret_issue: Option<SecretIssueKind>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub extra_deck_window_ready: Option<bool>,
         /// Twitch IRC 机器人是否已连接
@@ -2285,6 +2308,10 @@ contract! {
         /// Twitch 登录失败原文。i18n: status.twitchAuthFailed
         #[serde(skip_serializing_if = "Option::is_none")]
         pub twitch_auth_error: Option<String>,
+        /// 同 [`HsVM::obs_secret_issue`]，但对应 Twitch OAuth 令牌（IR-D-06）。
+        /// i18n: status.twitchSecretIssue.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub twitch_secret_issue: Option<SecretIssueKind>,
         /// OBS 地址为非本机且未 opt-in 远程连接而被拒连。i18n: status.obsRemoteBlocked
         #[serde(skip_serializing_if = "Option::is_none")]
         pub obs_remote_blocked: Option<bool>,
