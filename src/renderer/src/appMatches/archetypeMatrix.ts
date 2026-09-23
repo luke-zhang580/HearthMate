@@ -10,7 +10,7 @@
  * 自带一份小状态与指纹，不进 appMatches 的整表指纹：矩阵晚到不必重建战绩表。
  */
 import { currentState as liveState } from '../shared/context.js';
-import { t, fmt } from '../shared/i18n.js';
+import { t, fmt, fmtPlural } from '../shared/i18n.js';
 import { onAsync } from '../shared/dom.js';
 import { tEnum, wrTone } from '../shared/format.js';
 import { setTip } from '../ui/tip.js';
@@ -101,16 +101,16 @@ function rowLabel(r: ArchetypeMatrixRowVM): string {
 /** 原型库来源行（D-11：写明来源与授权状态） */
 function libraryText(lib: ArchetypeLibraryVM | undefined): string {
   if (!lib || !lib.count) return t('matrix.library.none');
-  const vars = { patch: lib.patch ?? '—', n: lib.count };
+  const vars = { patch: lib.patch ?? '—' };
   switch (lib.origin) {
     case 'none':
       return t('matrix.library.none');
     case 'bundled':
-      return fmt('matrix.library.bundled', vars);
+      return fmtPlural('matrix.library.bundled', lib.count, vars);
     case 'user':
-      return fmt('matrix.library.user', vars);
+      return fmtPlural('matrix.library.user', lib.count, vars);
     case 'refreshed':
-      return fmt('matrix.library.refreshed', vars);
+      return fmtPlural('matrix.library.refreshed', lib.count, vars);
   }
 }
 
@@ -296,7 +296,7 @@ function buildDraftBody(body: HTMLElement, r: ArchetypeRefreshReportVM): void {
   );
   body.append(
     infoParagraph(
-      fmt('matrix.draft.summary', {
+      fmtPlural('matrix.draft.summary', r.localCount, {
         local: r.localCount,
         cloud: r.cloudCount,
         added: r.additions.length,
@@ -325,7 +325,9 @@ function buildDraftBody(body: HTMLElement, r: ArchetypeRefreshReportVM): void {
   listSection(
     body,
     t('matrix.draft.stale'),
-    r.report.likelyStale.map((s) => (s.nameEn ? `${s.id}（${s.nameEn}）` : s.id)),
+    r.report.likelyStale.map((s) =>
+      s.nameEn ? fmt('matrix.draft.staleItem', { id: s.id, name: s.nameEn }) : s.id,
+    ),
   );
   listSection(
     body,
@@ -344,9 +346,7 @@ function buildDraftBody(body: HTMLElement, r: ArchetypeRefreshReportVM): void {
     r.report.unknownCoreCards.map((u) => `${u.archetypeId}: ${u.cardId}`),
   );
   if (r.detailFailures.length) {
-    body.append(
-      infoParagraph(fmt('matrix.draft.failures', { n: r.detailFailures.length }), 'hint'),
-    );
+    body.append(infoParagraph(fmtPlural('matrix.draft.failures', r.detailFailures.length), 'hint'));
   }
   body.append(infoParagraph(t('matrix.draft.confirmNote'), 'hint'));
 }
@@ -385,7 +385,7 @@ async function startRefresh(btn: HTMLButtonElement | null): Promise<void> {
   if (!shown) {
     const ok = await confirmModal({
       title: t('matrix.draft.title'),
-      body: fmt('matrix.draft.summary', {
+      body: fmtPlural('matrix.draft.summary', report.localCount, {
         local: report.localCount,
         cloud: report.cloudCount,
         added: report.additions.length,

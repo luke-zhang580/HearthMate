@@ -593,7 +593,7 @@ function renderAnalysisPanel(a: DeckAnalysis | null | undefined): HTMLElement {
   panel.append(metrics, mkCurveChart(a.curve));
   // 卡库查不到的牌不进曲线 / 类型 / 尘（补丁日卡库落后时常见）：数字偏少要说清楚（IR-G1c-11）
   if (a.unknownCards)
-    panel.append(mkNote('warn', fmt('analysis.unknownCards', { n: a.unknownCards })));
+    panel.append(mkNote('warn', fmtPlural('analysis.unknownCards', a.unknownCards)));
   return panel;
 }
 

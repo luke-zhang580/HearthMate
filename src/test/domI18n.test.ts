@@ -27,7 +27,7 @@ const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
 /** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1672;
+export const EXPECTED_I18N_KEYS = 1680;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -239,7 +239,7 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'matches.clearFilters',
     'deck.matchupTitle',
     'arena.loadMoreRuns',
-    'overlay.bgEngine',
+    'overlay.secretHint',
     'state.sample',
     'state.lowSample',
     'settings.group.appearance',

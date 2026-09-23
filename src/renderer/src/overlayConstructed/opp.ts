@@ -557,7 +557,7 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
       const games = opp.archetype?.historyGames ?? 0;
       sepTip.push([
         t('overlay.guessInferred'),
-        games > 0 ? fmt('overlay.guessBasis', { n: games }) : t('overlay.guessBasisCore'),
+        games > 0 ? fmtPlural('overlay.guessBasis', games) : t('overlay.guessBasisCore'),
       ]);
     }
     if (sepTip.length) setTipKv(sep, sepTip);
