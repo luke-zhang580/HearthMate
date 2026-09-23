@@ -645,7 +645,7 @@
           "WEAPON"
         ]
       },
-      "EDR_001": {
+      "CORE_EDR_001": {
         "poolClasses": [
           "MAGE"
         ],
@@ -1886,13 +1886,6 @@
         "anyClass": true,
         "cost": 4,
         "type": "MINION",
-        "excludeSelf": false
-      },
-      "TLC_479": {
-        "anyClass": true,
-        "spellSchool": "FEL",
-        "race": "BEAST",
-        "type": "SPELL",
         "excludeSelf": false
       },
       "TLC_514": {
@@ -3525,6 +3518,22 @@
           "TIME_850",
           "TIME_850t",
           "TIME_850t1"
+        ]
+      },
+      "EDR_001": {
+        "ids": [
+          "DREAM_01",
+          "DREAM_02",
+          "DREAM_03",
+          "DREAM_04",
+          "DREAM_05"
+        ]
+      },
+      "TLC_479": {
+        "ids": [
+          "TLC_446t2",
+          "TLC_446t3",
+          "TLC_446t4"
         ]
       }
     }
