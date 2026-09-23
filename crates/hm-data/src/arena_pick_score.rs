@@ -44,7 +44,8 @@ pub enum ArenaStatsMode {
 }
 
 /// 按模式挑表。**普通 / 地下统计表不可交叉回退**；
-/// 模式未知时仅 live 选秀可选用「当前有数据的那张表」。
+/// 模式未知时仅 live 选秀可选用「当前有数据的那张表」，**普通优先**（B3-13：普通是默认入口，
+/// 新一轮普通选秀在第一局 / 第一次重抽之前 `run.mode` 未知，旧口径先取地下表打分）。
 #[must_use]
 pub fn pick_arena_cloud_map<'a, T>(
     run_mode: Option<ArenaStatsMode>,
@@ -56,10 +57,10 @@ pub fn pick_arena_cloud_map<'a, T>(
         Some(ArenaStatsMode::Underground) => (underground, Some(ArenaStatsMode::Underground)),
         Some(ArenaStatsMode::Normal) => (normal, Some(ArenaStatsMode::Normal)),
         None if fallback_when_unknown => {
-            if underground.is_some_and(|m| !m.is_empty()) {
-                (underground, Some(ArenaStatsMode::Underground))
-            } else if normal.is_some_and(|m| !m.is_empty()) {
+            if normal.is_some_and(|m| !m.is_empty()) {
                 (normal, Some(ArenaStatsMode::Normal))
+            } else if underground.is_some_and(|m| !m.is_empty()) {
+                (underground, Some(ArenaStatsMode::Underground))
             } else {
                 (None, None)
             }
@@ -994,10 +995,16 @@ mod tests {
             pick_arena_cloud_map(Some(ArenaStatsMode::Normal), None, Some(&ug), true);
         assert!(missing.is_none());
         assert_eq!(mode, Some(ArenaStatsMode::Normal));
-        // 模式未知 + 允许回退 → 地下优先
+        // 模式未知 + 允许回退 → 普通优先（B3-13：新一轮普通选秀还没有对局也没有重抽时
+        // run.mode 未知，普通是默认入口；旧实现先取地下表，普通三选一拿地下胜率打分）
         let (fallback, mode) = pick_arena_cloud_map(None, Some(&normal), Some(&ug), true);
+        assert_eq!(mode, Some(ArenaStatsMode::Normal));
+        assert!(fallback.expect("map").contains_key("A"));
+        // 普通表空着才退到地下表
+        let empty = stats_of(&[]);
+        let (only_ug, mode) = pick_arena_cloud_map(None, Some(&empty), Some(&ug), true);
         assert_eq!(mode, Some(ArenaStatsMode::Underground));
-        assert!(fallback.expect("map").contains_key("B"));
+        assert!(only_ug.expect("map").contains_key("B"));
         // 模式未知且不允许回退
         let (none, none_mode) = pick_arena_cloud_map(None, Some(&normal), Some(&ug), false);
         assert!(none.is_none() && none_mode.is_none());

@@ -4609,6 +4609,50 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.build_arena_offer(&only_scene, true).is_none());
     }
 
+    /// B3-13：新一轮选秀模式未知（没有对局、没有重抽）时三选一用**普通**表打分——普通是默认
+    /// 入口；旧实现先取地下表。
+    #[test]
+    fn unknown_mode_offer_scores_with_the_normal_table() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 },
+                { "id": "CS2_033", "dbfId": 395, "name": "水元素", "cost": 4 },
+                { "id": "CS2_024", "dbfId": 662, "name": "寒冰箭", "cost": 2 }
+            ]),
+        );
+        let stat = |wr: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(5000.0),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(52.0))]));
+            st.arena_ug_cards = Some(IndexMap::from([("CS2_029".to_string(), stat(66.0))]));
+        });
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:9"), Some(1), false);
+        });
+        let offer = s
+            .build_arena_offer(
+                &ArenaOfferInput {
+                    choices: Some(vec!["CS2_029".into(), "CS2_033".into(), "CS2_024".into()]),
+                    scene: Some("DRAFT".into()),
+                    ..ArenaOfferInput::default()
+                },
+                true,
+            )
+            .expect("有候选");
+        assert_eq!(
+            offer.stats_mode,
+            Some(hm_core::types::ArenaStatsMode::Normal),
+            "模式未知：普通表优先"
+        );
+        assert_eq!(offer.cards[0].wr, Some(52.0));
+    }
+
     /// C2-03：Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。
     /// 卡库未就绪时只记码、挂起；卡库就绪（`retry_pending_arena_decks`）后重投，轮次牌组换成
     /// 开局码的牌表——内存侧车关着时，这是漏抓 / 礼包子卡 / 重抽后牌组得到纠正的唯一来源。
