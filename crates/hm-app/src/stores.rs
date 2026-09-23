@@ -2359,6 +2359,11 @@ impl Stores {
                 losses: r["losses"].as_i64().unwrap_or(0),
                 done: r["done"].as_bool().unwrap_or(false),
                 score: r.get("score").and_then(Value::as_f64),
+                format: if r["format"] == "underground" {
+                    hm_core::types::ArenaMode::Underground
+                } else {
+                    hm_core::types::ArenaMode::Normal
+                },
             })
             .collect();
         let season = season_mod::arena_season_recap(&season_rows, season_start);
@@ -2442,6 +2447,12 @@ impl Stores {
         let mut out = Vec::with_capacity(runs.len());
         for (run, window) in runs.iter().zip(grouped.iter()) {
             let record = runs_mod::arena_run_record_from_matches(run.mode, window);
+            // 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断；W-L 判色与赛季分列共用这一份
+            let format = hm_data::arena::season::arena_run_format(
+                run.mode.or(record.observed_mode),
+                record.wins,
+                record.losses,
+            );
             let hero_class =
                 score_mod::arena_hero_card_class(run.hero_card_id.as_deref(), |id: &str| {
                     cards.get(id).and_then(|c| c.card_class.clone())
@@ -2521,6 +2532,10 @@ impl Stores {
             );
             row.insert("wins".to_string(), json!(record.wins));
             row.insert("losses".to_string(), json!(record.losses));
+            row.insert(
+                "format".to_string(),
+                serde_json::to_value(format).unwrap_or(Value::Null),
+            );
             if let Some(s) = score {
                 row.insert("score".to_string(), json!(s));
             }
@@ -2838,6 +2853,14 @@ impl Stores {
 fn arena_season_vm(
     recap: &hm_data::arena::season::ArenaSeasonRecap,
 ) -> hm_core::types::ArenaSeasonVM {
+    let mode_vm =
+        |m: &hm_data::arena::season::ArenaSeasonModeRecap| hm_core::types::ArenaSeasonModeVM {
+            games: m.games,
+            wins: m.wins,
+            losses: m.losses,
+            avg_wins: m.avg_wins,
+            high_wins: m.high_wins,
+        };
     hm_core::types::ArenaSeasonVM {
         games: recap.games,
         wins: recap.wins,
@@ -2846,6 +2869,8 @@ fn arena_season_vm(
         avg_score: recap.avg_score,
         high_wins: recap.high_wins,
         start_ts: recap.start_ts,
+        normal: recap.normal.as_ref().map(mode_vm),
+        underground: recap.underground.as_ref().map(mode_vm),
     }
 }
 

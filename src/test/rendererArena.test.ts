@@ -242,3 +242,56 @@ test('历史轮次每一抓：tooltip 的样本行读宿主产出的 n（C2-07�
     );
   });
 });
+
+test('轮次 W-L 胶囊按赛制判色：普通满 5 胜 ok、3-2 不标红；地下 ≥7 ok、结束且 ≤3 标红（B3-14 / D-15）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({}), [
+      run({ id: 'n-5-0', done: true, format: 'normal', wins: 5, losses: 0 }),
+      run({ id: 'n-3-2', done: true, format: 'normal', wins: 3, losses: 2 }),
+      run({ id: 'n-1-2', done: true, format: 'normal', wins: 1, losses: 2 }),
+      run({ id: 'u-7-3', done: true, format: 'underground', wins: 7, losses: 3 }),
+      run({ id: 'u-3-3', done: true, format: 'underground', wins: 3, losses: 3 }),
+      // 旧宿主没给 format：mode 缺省时按战绩推断（>5 胜或 >2 负只可能是 12 胜赛制）
+      run({ id: 'legacy-9-3', done: true, wins: 9, losses: 3 }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const pill = (id: string) =>
+      (doc.querySelector(`[data-run-id="${id}"] .arena-run-record .pill`) as HTMLElement).className;
+    assert.match(pill('n-5-0'), /\bok\b/, '普通竞技场满 5 胜要标 ok');
+    assert.doesNotMatch(pill('n-3-2'), /\berr\b/, '普通 3-2 不是差成绩');
+    assert.match(pill('n-1-2'), /\berr\b/);
+    assert.match(pill('u-7-3'), /\bok\b/);
+    assert.match(pill('u-3-3'), /\berr\b/);
+    assert.match(pill('legacy-9-3'), /\bok\b/);
+  });
+});
+
+test('赛季摘要按普通 / 地下分列（B3-14 / D-15）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const season = {
+      games: 5,
+      wins: 20,
+      losses: 11,
+      highWins: 1,
+      startTs: 0,
+      normal: { games: 3, wins: 8, losses: 5, avgWins: 2.7, highWins: 1 },
+      underground: { games: 2, wins: 12, losses: 6, avgWins: 6, highWins: 1 },
+    };
+    const arena = await setupArena(doc, baseState({ hs: { arenaSeason: season } }), [
+      run({ id: 'r1', done: true, format: 'normal', wins: 5, losses: 0 }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const host = doc.getElementById('arena-season-host') as HTMLElement;
+    const rows = host.querySelectorAll('.arena-season.metric-row');
+    assert.equal(rows.length, 2, '两种赛制各一行');
+    const text = host.textContent ?? '';
+    assert.ok(text.includes('arena.seasonMode.normal'), text);
+    assert.ok(text.includes('arena.seasonMode.underground'), text);
+    // 普通那一行的「高胜」是满 5 胜，不是只有地下才够得着的 10+
+    assert.ok(
+      (rows[0] as HTMLElement).textContent!.includes('arena.seasonPerfectLabel'),
+      (rows[0] as HTMLElement).textContent!,
+    );
+    assert.ok((rows[1] as HTMLElement).textContent!.includes('arena.seasonHighWinsLabel'));
+  });
+});

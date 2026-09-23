@@ -1180,7 +1180,7 @@ export interface HsVM {
    * 与 arenaSeason 同一次记忆化计算，不额外扫盘。
    */
   arenaRunsTotal?: number;
-  /** 本赛季本地竞技场摘要 */
+  /** 本赛季本地竞技场摘要（顶层是两种赛制合计；`normal` / `underground` 分列，D-15） */
   arenaSeason?: {
     games: number;
     wins: number;
@@ -1189,6 +1189,10 @@ export interface HsVM {
     avgScore?: number;
     highWins: number;
     startTs: number;
+    /** 普通竞技场（5 胜 2 负）；本季没有该赛制的轮次时缺省。`highWins` = 满 5 胜的套数 */
+    normal?: ArenaSeasonModeVM;
+    /** 地下竞技场（12 胜 3 负）；`highWins` = 10 胜以上的套数 */
+    underground?: ArenaSeasonModeVM;
   };
   /** 竞技场当前三选一评分；无可靠候选时缺省 */
   arenaOffer?: ArenaOfferVM;
@@ -1204,6 +1208,17 @@ export interface HsVM {
    * 期间状态页据此显示进度。空闲时缺省。phase: scan=定位对局锚点 / replay=分块回放。
    */
   catchup?: { phase: 'scan' | 'replay'; bytesDone: number; bytesTotal: number };
+}
+
+/** 赛季摘要里某一种赛制的分列（`HsVM.arenaSeason.normal` / `.underground`，D-15）。 */
+export interface ArenaSeasonModeVM {
+  games: number;
+  wins: number;
+  losses: number;
+  /** 场均胜场（只按已结束的轮次） */
+  avgWins?: number;
+  /** 高胜套数：普通 = 满 5 胜，地下 = 10 胜以上 */
+  highWins: number;
 }
 
 export interface CardsDbVM {

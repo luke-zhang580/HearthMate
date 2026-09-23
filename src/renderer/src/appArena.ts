@@ -30,7 +30,12 @@ import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 import { arenaPanelSlice } from '../../shared/fpSlices.js';
-import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../../shared/arena.js';
+import {
+  arenaRecordTone,
+  arenaRunFormat,
+  arenaRunsInSeason,
+  arenaSeasonHighWinRuns,
+} from '../../shared/arena.js';
 import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
 interface AppArenaHost {
@@ -525,8 +530,35 @@ function sideHost(id: string, fallback: HTMLElement): HTMLElement {
   return el;
 }
 
-/** 赛季摘要四格 `.metric.mini`（§5.6）：本季场次 / W-L / 场均胜 / 最高胜 */
-function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>): HTMLElement {
+type ArenaSeasonVM = NonNullable<AppState['hs']['arenaSeason']>;
+
+/**
+ * 赛季摘要（§5.6，D-15）：普通（5 胜 2 负）与地下（12 胜 3 负）分列，各一行四格——
+ * 场均胜场与高胜口径两种赛制不可混算（普通满胜 5，地下 10+ 才够得着）。
+ * 旧宿主没给分列时退回合并的一行。
+ */
+function mkArenaSeasonSummary(season: ArenaSeasonVM): HTMLElement {
+  const modes = (['normal', 'underground'] as const).filter((m) => season[m]?.games);
+  if (!modes.length) return mkArenaSeasonMetrics(season);
+  const box = document.createElement('div');
+  box.className = 'arena-season-modes';
+  for (const mode of modes) {
+    const part = season[mode]!;
+    const head = document.createElement('div');
+    head.className = 'arena-season-mode t-3';
+    head.textContent = t(`arena.seasonMode.${mode}`);
+    box.append(head, mkArenaSeasonMetrics(part, mode));
+  }
+  return box;
+}
+
+/** 赛季摘要四格 `.metric.mini`（§5.6）：本季场次 / W-L / 场均胜 / 高胜（普通 = 满 5 胜，地下 = 10+） */
+function mkArenaSeasonMetrics(
+  season: Pick<ArenaSeasonVM, 'games' | 'wins' | 'losses' | 'avgWins' | 'highWins'> & {
+    avgScore?: number;
+  },
+  mode?: 'normal' | 'underground',
+): HTMLElement {
   const bar = document.createElement('div');
   bar.className = 'arena-season metric-row';
   const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
@@ -541,11 +573,17 @@ function mkArenaSeasonMetrics(season: NonNullable<AppState['hs']['arenaSeason']>
     season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : undefined,
   );
   if (season.avgWins != null) setTip(avg, fmt('arena.seasonAvgWins', { n: season.avgWins }));
+  const perfect = mode === 'normal';
   const high = mkMetric(
-    t('arena.seasonHighWinsLabel'),
+    t(perfect ? 'arena.seasonPerfectLabel' : 'arena.seasonHighWinsLabel'),
     season.highWins ? String(season.highWins) : '',
   );
-  if (season.highWins) setTip(high, fmt('arena.seasonHighWins', { n: season.highWins }));
+  if (season.highWins) {
+    setTip(
+      high,
+      fmt(perfect ? 'arena.seasonPerfect' : 'arena.seasonHighWins', { n: season.highWins }),
+    );
+  }
   bar.append(games, record, avg, high);
   return bar;
 }
@@ -614,7 +652,7 @@ function renderArenaContent(state: AppState): void {
 
   // 赛季摘要单源：主进程随 get-arena-runs 计算并经 state.hs.arenaSeason 下发（R-12）
   const seasonHost = sideHost('arena-season-host', list);
-  if (season && season.games > 0) seasonHost.append(mkArenaSeasonMetrics(season));
+  if (season && season.games > 0) seasonHost.append(mkArenaSeasonSummary(season));
 
   const ladderHost = sideHost('arena-class-ladder-host', list);
   const ladders = state.cloud?.arenaClasses;
@@ -713,9 +751,11 @@ function renderArenaContent(state: AppState): void {
     setTip(hero, heroName.textContent);
     const rec = document.createElement('div');
     rec.className = 'arena-run-record';
-    // W-L 胶囊（§5.6）：≥7 胜 ok / ≤3 胜 err，套分跟在后面
+    // W-L 胶囊（§5.6，D-15）：按赛制判色——普通满 5 胜 ok / 结束且 ≤1 胜 err，
+    // 地下 ≥7 胜 ok / 结束且 ≤3 胜 err；套分跟在后面
     const recPill = document.createElement('span');
-    recPill.className = `pill${run.wins >= 7 ? ' ok' : run.wins <= 3 && run.done ? ' err' : ''}`;
+    const tone = arenaRecordTone(arenaRunFormat(run), run.wins, !!run.done);
+    recPill.className = `pill${tone ? ` ${tone}` : ''}`;
     recPill.textContent = fmt('arena.record', { w: run.wins, l: run.losses });
     rec.append(recPill);
     if (run.score != null) {

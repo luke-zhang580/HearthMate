@@ -134,6 +134,8 @@ interface ArenaRunVM {
   picks: ArenaPickVM[];
   done?: boolean;
   mode?: 'normal' | 'underground';
+  /** 赛制（D-15）：宿主按轮次模式 / 对局 gameType / 战绩定出的普通或地下，决定 W-L 判色与赛季分列 */
+  format?: 'normal' | 'underground';
   /** 实际使用的云统计模式；缺失表示没有跨模式回退。 */
   statsMode?: 'normal' | 'underground';
   wins: number;

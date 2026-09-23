@@ -2209,6 +2209,26 @@ contract! {
         pub avg_score: Option<f64>,
         pub high_wins: i64,
         pub start_ts: i64,
+        /// 普通竞技场分列（5 胜 2 负，D-15）；本季没有该赛制的轮次时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub normal: Option<ArenaSeasonModeVM>,
+        /// 地下竞技场分列（12 胜 3 负）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub underground: Option<ArenaSeasonModeVM>,
+    }
+}
+
+contract! {
+    /// 赛季摘要里某一种赛制的分列（`ArenaSeasonVM.normal` / `.underground`，D-15）。
+    pub struct ArenaSeasonModeVM {
+        pub games: i64,
+        pub wins: i64,
+        pub losses: i64,
+        /// 场均胜场（只按已结束的轮次）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub avg_wins: Option<f64>,
+        /// 高胜套数：普通 = 满 5 胜，地下 = 10 胜以上
+        pub high_wins: i64,
     }
 }
 

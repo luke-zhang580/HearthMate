@@ -42,8 +42,9 @@ pub use runs::{
     is_arena_match_game_type, sort_arena_runs_chronologically, ArenaMatchRef, ArenaRunRecord,
 };
 pub use season::{
-    arena_patch_date_ms, arena_season_clock, arena_season_recap, arena_season_start_ts,
-    ArenaSeasonRecap, ArenaSeasonRow, ARENA_CLASS_CONTEXTS,
+    arena_high_wins_threshold, arena_patch_date_ms, arena_run_format, arena_season_clock,
+    arena_season_recap, arena_season_start_ts, ArenaSeasonModeRecap, ArenaSeasonRecap,
+    ArenaSeasonRow, ARENA_CLASS_CONTEXTS,
 };
 pub use store::{
     arena_pre_clear_backup_file, merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions,

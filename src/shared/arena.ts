@@ -34,6 +34,39 @@ export const ARENA_CLASS_CONTEXTS = [
 /** 竞技场云统计上下文：global 全职业表或 Firestone 职业分表。 */
 export type ArenaStatContext = 'global' | (typeof ARENA_CLASS_CONTEXTS)[number];
 
+/** 竞技场赛制（D-15）：普通 5 胜 2 负，地下 12 胜 3 负。 */
+export type ArenaFormat = 'normal' | 'underground';
+
+/**
+ * 一轮的赛制：宿主给的 `format` 优先（Rust 按轮次模式 / 对局 gameType 定），旧宿主没给时
+ * 看 `mode`，再不行按战绩推断——超过 5 胜或 2 负只可能是 12 胜 3 负的赛制（地下 / 旧版竞技场）。
+ */
+export function arenaRunFormat(run: {
+  format?: ArenaFormat;
+  mode?: ArenaFormat;
+  wins: number;
+  losses: number;
+}): ArenaFormat {
+  if (run.format === 'normal' || run.format === 'underground') return run.format;
+  if (run.mode === 'normal' || run.mode === 'underground') return run.mode;
+  return run.wins > 5 || run.losses > 2 ? 'underground' : 'normal';
+}
+
+/**
+ * W-L 胶囊的判色（UI 规范 §5.6，D-15）：普通满 5 胜 ok、结束且 ≤1 胜 err；
+ * 地下 ≥7 胜（回本）ok、结束且 ≤3 胜 err。进行中的轮次不标红。
+ */
+export function arenaRecordTone(
+  format: ArenaFormat,
+  wins: number,
+  done: boolean,
+): '' | 'ok' | 'err' {
+  const [ok, err] = format === 'normal' ? [5, 1] : [7, 3];
+  if (wins >= ok) return 'ok';
+  if (done && wins <= err) return 'err';
+  return '';
+}
+
 /**
  * 竞技场页主列表口径：与 arenaSeason.arenaSeasonRecap / 高胜列表同一窗口——
  * 只取赛季起点之后的跑次。此前摘要按本补丁算、列表却铺全量，上个补丁的轮次会一直挂着。
