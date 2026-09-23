@@ -73,10 +73,8 @@ fn refresh_cards_blocking(app: AppHandle) -> Value {
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
     crate::stores::push_cards_snapshot(&app, &locale);
 
-    // 3. 竞技场待绑定开局码
-    if stores.flush_arena_queue_codes() {
-        stores.bump_arena_revision();
-    }
+    // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
+    stores.retry_pending_arena_decks();
 
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);

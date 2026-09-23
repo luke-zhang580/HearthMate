@@ -327,9 +327,8 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
                 })
                 .await;
                 crate::stores::push_cards_snapshot(&handle, &locale);
-                if stores.flush_arena_queue_codes() {
-                    stores.bump_arena_revision();
-                }
+                // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
+                stores.retry_pending_arena_decks();
                 crate::app::broadcast(&handle);
             });
             Ok(())

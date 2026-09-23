@@ -73,7 +73,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::deck_sync::{arena_pick_max_copies, deckstring_covers_deck, normalize_arena_picks};
+use super::deck_sync::{
+    arena_pick_max_copies, deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode,
+};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{
@@ -310,6 +312,9 @@ pub struct ArenaStore {
     pending_queued_slots: IndexMap<String, Vec<ArenaDeckEntry>>,
     /// 轮次尚未出现时挂起的开局码（规格 D3）：deckId → 卡组码。
     pending_queued_codes: IndexMap<String, String>,
+    /// 解码不完整（卡库未就绪 / 缺 dbf）而挂起的开局码：deckId → 卡组码（TS
+    /// `ctx.arenaQueueDeckCodes`，C2-03）；卡库就绪 / 刷新 / 切语言时重投。
+    undecoded_queued_codes: IndexMap<String, String>,
     /// 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。
     mode_run_ids: Vec<String>,
     /// 相邻 `IN_REWARDS → NO_ACTIVE_DRAFT` 属于同一结束边沿，不能消费两个 run。
@@ -350,6 +355,7 @@ impl ArenaStore {
             staging_ts: None,
             pending_queued_slots: IndexMap::new(),
             pending_queued_codes: IndexMap::new(),
+            undecoded_queued_codes: IndexMap::new(),
             mode_run_ids: Vec::new(),
             last_mode_signal: None,
             dirty: false,
@@ -1276,6 +1282,46 @@ impl ArenaStore {
             self.persist();
         }
         any
+    }
+
+    /// 竞技场开局码 → 轮次（TS `bindArenaQueueDeck`，C2-03）：先记码（不依赖卡库），
+    /// 解码完整就整表替换（[`Self::apply_queued_arena_deck`]），不完整挂起等重投。
+    ///
+    /// 解码在调用方做（[`super::deck_sync::decode_arena_deckstring`]，要读卡库）：
+    /// 卡库读锁不在本存储的锁里取。
+    pub fn bind_decoded_arena_deck(
+        &mut self,
+        deck_id: &str,
+        code: &str,
+        decoded: &ArenaDeckDecode,
+    ) -> bool {
+        let id = deck_id.trim();
+        let deck_code = code.trim();
+        if id.is_empty() || deck_code.is_empty() {
+            return false;
+        }
+        let noted = self.note_queued_arena_deck_code(id, deck_code);
+        if !decoded.complete {
+            if !self.undecoded_queued_codes.contains_key(id)
+                && self.undecoded_queued_codes.len() >= MAX_PENDING_QUEUED_CODES
+            {
+                self.undecoded_queued_codes.shift_remove_index(0);
+            }
+            self.undecoded_queued_codes
+                .insert(id.to_string(), deck_code.to_string());
+            return noted;
+        }
+        self.undecoded_queued_codes.shift_remove(id);
+        self.apply_queued_arena_deck(id, &decoded.slots) || noted
+    }
+
+    /// 还没解全的开局码（重投用；TS `flushPendingArenaQueueCodes` 的遍历对象，C2-03）。
+    #[must_use]
+    pub fn undecoded_queued_codes(&self) -> Vec<(String, String)> {
+        self.undecoded_queued_codes
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// 已解出的开局码牌集（TS `applyQueuedArenaDeck`）。

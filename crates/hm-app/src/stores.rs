@@ -1775,8 +1775,12 @@ impl Stores {
     }
 
     /// 竞技场开局码 → 轮次绑定（TS `bindArenaQueueDeck`，`decks.onQueued`）。
+    ///
+    /// 解码 → 完整即权威牌集整表替换，不完整挂起（C2-03）。解码时短持 `cards` 读锁、放掉之后
+    /// 才进 `arena` 锁：不新增嵌套边（锁序表里 `arena` → `cards` 只登记给 `CardsRarity`）。
     pub fn bind_arena_queue_deck(&self, deck_id: &str, code: &str) -> bool {
-        let changed = self.with_arena(|a| a.note_queued_arena_deck_code(deck_id, code));
+        let decoded = self.decode_arena_code(code);
+        let changed = self.with_arena(|a| a.bind_decoded_arena_deck(deck_id, code, &decoded));
         let flushed = self.flush_arena_queue_codes();
         if changed || flushed {
             self.bump_arena_revision();
@@ -1784,9 +1788,48 @@ impl Stores {
         changed || flushed
     }
 
-    /// 待绑定的开局码再试一轮（卡库就绪后 dbfId → cardId 才查得到）。
+    /// 开局码按当前卡库解码（dbfId → cardId）。
+    fn decode_arena_code(&self, code: &str) -> hm_data::arena::ArenaDeckDecode {
+        self.with_cards(|db| {
+            hm_data::arena::decode_arena_deckstring(code, &|dbf| {
+                db.get_by_dbf(dbf).map(|c| c.id.clone())
+            })
+        })
+    }
+
+    /// 待绑定的开局码再试一轮：之前解不全的重新解码（卡库就绪后 dbfId → cardId 才查得到），
+    /// 已解出、等轮次出现的冲刷到轮次上（TS `flushArenaQueueDeckCodes`，C2-03）。
     pub fn flush_arena_queue_codes(&self) -> bool {
-        self.with_arena(|a| a.flush_pending_queued_decks())
+        let pending = self.with_arena(|a| a.undecoded_queued_codes());
+        let ready: Vec<_> = pending
+            .into_iter()
+            .map(|(id, code)| {
+                let decoded = self.decode_arena_code(&code);
+                (id, code, decoded)
+            })
+            .filter(|(_, _, decoded)| decoded.complete)
+            .collect();
+        self.with_arena(|a| {
+            let mut any = false;
+            for (id, code, decoded) in &ready {
+                any |= a.bind_decoded_arena_deck(id, code, decoded);
+            }
+            a.flush_pending_queued_decks() || any
+        })
+    }
+
+    /// 卡库就绪 / 刷新 / 切语言后的统一补偿入口（TS `retryPendingArenaDecksFor`，C2-03 / C2-10）：
+    /// 重新注入稀有度查询（补做重放期读不到稀有度的传说团队预览折叠，A-22）、重投挂起的开局码。
+    /// 有变化时抬 `arenaRevision` 并返回 `true`（调用方广播）。
+    pub fn retry_pending_arena_decks(&self) -> bool {
+        let rarity: Arc<dyn RarityLookup> = Arc::new(CardsRarity(Arc::clone(&self.cards)));
+        let renormalized = self.with_arena(|a| a.set_rarity_of(Some(rarity)));
+        let queued = self.flush_arena_queue_codes();
+        let changed = renormalized || queued;
+        if changed {
+            self.bump_arena_revision();
+        }
+        changed
     }
 
     /// 内存侧车给出的权威牌集（TS `applyMemoryArenaDeckFromReader`）。
@@ -3154,9 +3197,12 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             stores_bg.load_cards_cache_only(&loc);
+            // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推；
+            // 竞技场挂起的开局码 / 稀有度折叠照样要补一轮（C2-03 / C2-10）
+            if stores_bg.retry_pending_arena_decks() {
+                crate::app::broadcast(&handle);
+            }
         });
-        // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推
-        let _ = handle;
         return;
     }
     if stores.cards_loading.swap(true, Ordering::AcqRel) {
@@ -3176,9 +3222,8 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         stores.cards_loading.store(false, Ordering::Release);
         // 卡库整份换新 → 只读快照换新 → 推给 Tracker（卡名 / 池子随之刷新）
         push_cards_snapshot(&handle, &locale);
-        if stores.flush_arena_queue_codes() {
-            stores.bump_arena_revision();
-        }
+        // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
+        stores.retry_pending_arena_decks();
         crate::app::broadcast(&handle);
     });
 }
@@ -4562,6 +4607,93 @@ exports.RELATED_CARDS_DATA = {
             ..super::ArenaOfferInput::default()
         };
         assert!(s.build_arena_offer(&only_scene, true).is_none());
+    }
+
+    /// C2-03：Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。
+    /// 卡库未就绪时只记码、挂起；卡库就绪（`retry_pending_arena_decks`）后重投，轮次牌组换成
+    /// 开局码的牌表——内存侧车关着时，这是漏抓 / 礼包子卡 / 重抽后牌组得到纠正的唯一来源。
+    /// 旧实现只把码记到轮次上，`apply_queued_arena_deck` 生产不可达。
+    #[test]
+    fn queued_arena_deckstring_becomes_the_authoritative_deck() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:42"), Some(100), false);
+            a.add_pick("CS2_029", "火球术", Some(110));
+        });
+        let code = deck_code(vec![(315, 2), (395, 3)]);
+        assert!(s.bind_arena_queue_deck("42", &code), "码先记到轮次上");
+        let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
+        assert_eq!(run.deck_codes, Some(vec![code.clone()]));
+        assert!(run.deck.is_none(), "卡库没就绪：解不全，不许拿残缺牌表覆盖");
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "rarity": "FREE" },
+                { "id": "CS2_033", "dbfId": 395, "name": "水元素", "cost": 4, "rarity": "FREE" }
+            ]),
+        );
+        let rev = s.arena_revision();
+        assert!(s.retry_pending_arena_decks(), "卡库就绪后重投");
+        assert!(s.arena_revision() > rev, "抬 arenaRevision");
+        let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
+        let deck: Vec<(String, i64)> = run
+            .deck
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.card_id, e.count))
+            .collect();
+        assert_eq!(
+            deck,
+            vec![("CS2_029".to_string(), 2), ("CS2_033".to_string(), 3)],
+            "竞技场不限张数：3 张水元素照记"
+        );
+        assert_eq!(run.picks.len(), 5, "选牌流水按权威牌集对齐");
+        // 卡库已就绪时直接落：新一轮的码一到就替换
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:43"), Some(200), false);
+        });
+        assert!(s.bind_arena_queue_deck("43", &deck_code(vec![(315, 1)])));
+        let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
+        assert_eq!(run.deck.map(|d| d.len()), Some(1));
+    }
+
+    /// C2-10：一次性修复（卡库未就绪的重放）里读不到稀有度的轮次，卡库就绪后补做传说团队
+    /// 预览折叠（A-22）。旧实现从不调 `set_rarity_of`，三张预览各记一次选牌、永不折叠。
+    #[test]
+    fn cards_ready_renormalizes_rarity_blind_replayed_runs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_arena(|a| {
+            a.begin_replay_session();
+            a.begin_run(Some("draft:7"), Some(1), true);
+            for (i, id) in ["LEG_A", "LEG_B", "LEG_C", "COM_A"].into_iter().enumerate() {
+                a.add_pick(id, "", Some(2 + i as i64));
+            }
+            a.end_replay_session();
+        });
+        assert_eq!(
+            s.with_arena(|a| a.current().map(|r| r.picks.len())),
+            Some(4),
+            "卡库没就绪：认不出传说，照记"
+        );
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "LEG_A", "dbfId": 9001, "name": "A", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_B", "dbfId": 9002, "name": "B", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_C", "dbfId": 9003, "name": "C", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "COM_A", "dbfId": 9004, "name": "D", "cost": 1, "rarity": "COMMON" }
+            ]),
+        );
+        assert!(s.retry_pending_arena_decks());
+        let picks: Vec<String> = s
+            .with_arena(|a| a.current().map(|r| r.picks.clone()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.card_id)
+            .collect();
+        assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
     }
 
     fn deck_code(cards: Vec<(i64, i64)>) -> String {

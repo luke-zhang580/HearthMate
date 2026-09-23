@@ -15,9 +15,10 @@
 //!
 //! # 开局码的解码
 //!
-//! 「记开局码」与「解牌集」拆开（TS D3）：开局码先记到轮次上，解码与挂起重投在
-//! [`super::store::ArenaStore`] 内部（`note_queued_arena_deck_code` /
-//! `flush_pending_queued_decks`）。本模块只留两者共用的纯函数。
+//! 「记开局码」与「解牌集」拆开（TS D3）：开局码先记到轮次上（不依赖卡库），
+//! 解码在 [`decode_arena_deckstring`]（dbfId → cardId 查表由调用方注入，卡库读锁在它外面取），
+//! 完整才整表替换（[`super::store::ArenaStore::bind_decoded_arena_deck`]），不完整挂起、
+//! 卡库就绪 / 刷新 / 切语言时重投（C2-03；TS `arenaDeckSync.ts:bindArenaQueueDeck`）。
 
 use hm_core::types::{ArenaDeckEntry, ArenaPick};
 use indexmap::IndexMap;
@@ -74,9 +75,26 @@ pub const ARENA_DECK_SOURCE_RULES: [ArenaDeckSourceRule; 5] = [
     },
 ];
 
-/* ───────────────────────── 选牌规范化 ───────────────────────── */
+/* ───────────────────────── 开局码解码 ───────────────────────── */
 
-/// 竞技场构筑规则：传说 1 张，其余最多 2 张（无稀有度信息时按 2）（TS `arenaPickMaxCopies`）。
+/// [`decode_arena_deckstring`] 的结果（TS `ArenaDeckDecode`，C2-03）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArenaDeckDecode {
+    /// 已映射到 cardId 的槽（张数 clamp 到 1–30）。
+    pub slots: Vec<ArenaDeckEntry>,
+    /// 码里的总张数。
+    pub total_cards: i64,
+    /// 其中查得到 cardId 的张数。
+    pub mapped_cards: i64,
+    /// 查不到的 dbfId（卡库未就绪 / 新卡）。
+    pub missing_dbfs: Vec<i64>,
+    /// 有牌且全部映射上：只有这时才能当权威牌集整表替换（规格 N03 优先级 2）。
+    pub complete: bool,
+}
+
+/// 竞技场开局码 → cardId × 张数（TS `decodeArenaDeckstring`，C2-03）。
+///
+/// 解不开的码与空码都给「不完整」（不抛错）；只看主牌区，与 TS 同（竞技场牌组没有备牌区）。
 #[must_use]
 pub fn arena_pick_max_copies(rarity: Option<&str>) -> usize {
     if rarity.unwrap_or("").to_uppercase() == "LEGENDARY" {
@@ -243,6 +261,17 @@ mod tests {
         }
     }
 
+    fn code_of(cards: Vec<(i64, i64)>) -> String {
+        hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            cards,
+            heroes: vec![7],
+            format: 2,
+            ..Default::default()
+        })
+        .expect("编码")
+    }
+
+    /// C2-03：开局码解码——全部映射上才算完整；缺 dbf（卡库未就绪 / 新卡）只给部分槽、不完整。
     #[test]
     fn copy_limits_follow_rarity() {
         assert_eq!(arena_pick_max_copies(Some("legendary")), 1);
