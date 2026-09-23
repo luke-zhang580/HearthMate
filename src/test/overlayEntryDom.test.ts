@@ -353,6 +353,29 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       },
     );
 
+    await t.test('布局校准层（UX-1）：解锁态预览画出五块避让区，锁定即收', async () => {
+      h.show(baseState({ deck: deck('AAA') as never, settings: { overlayPreview: true } }));
+      assert.equal(html.dataset.calib, 'preview');
+      const zones = [
+        ...(ctx.document.querySelectorAll('#calib-zones .calib-zone') as unknown as HTMLElement[]),
+      ];
+      assert.equal(zones.length, 5);
+      const endTurn = zones.find((z) => z.dataset.zone === 'endTurn');
+      assert.ok(endTurn, '缺结束回合避让区');
+      assert.equal(endTurn.textContent, ZH['overlay.zone.endTurn']);
+      assert.ok(endTurn.style.left.endsWith('px') && endTurn.style.width.endsWith('px'));
+      h.show(
+        baseState({
+          deck: deck('AAA') as never,
+          settings: { overlayPreview: true, clickThroughLocked: true },
+        }),
+      );
+      assert.equal(html.dataset.calib, 'off', '锁定态不画校准层');
+      h.show(baseState({ deck: deck('AAA') as never }));
+      assert.equal(html.dataset.calib, 'off');
+      await flush();
+    });
+
     await t.test(
       '竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失',
       () => {

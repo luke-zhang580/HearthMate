@@ -31,9 +31,12 @@ import {
   overlayFoldFamily,
   parseOverlayHotkey,
   SOLO_PANEL_NAMES,
+  type OverlayAvoidZoneId,
   type SoloPanelName,
   arenaDraftStageRect,
   handMarkersStageRect,
+  overlayAvoidZones,
+  overlayDefaultPanelPos,
   overlayEffectiveScale,
   overlayFontPx,
   overlayPanelWidth,
@@ -355,6 +358,10 @@ function applyFrameChrome(s: AppSettings): void {
   // 穿透锁定时工具条整体隐藏（CSS html[data-locked='true']）；solo 窗常显
   if (soloPanel) delete document.documentElement.dataset.locked;
   else document.documentElement.dataset.locked = s.clickThroughLocked ? 'true' : 'false';
+  // 布局校准层（UX-1）：解锁态预览时常显避让区；拖动 / 拉伸中由 overlayFrame 另打 data-dragging
+  document.documentElement.dataset.calib =
+    !soloPanel && !s.clickThroughLocked && s.overlayPreview ? 'preview' : 'off';
+  renderCalibZones();
   applyPhase(s);
   applyDefaultBlockSets(s);
 
@@ -366,6 +373,44 @@ function applyFrameChrome(s: AppSettings): void {
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
   // 穿透锁翻转时上次已发的穿透值失效（O-22）
   syncClickThroughLock(!!s.clickThroughLocked);
+}
+
+/** 避让区 → 标签文案键（两个英雄簇共用一个名字） */
+const CALIB_ZONE_LABEL: Record<OverlayAvoidZoneId, string> = {
+  endTurn: 'overlay.zone.endTurn',
+  history: 'overlay.zone.history',
+  heroOpp: 'overlay.zone.hero',
+  heroMine: 'overlay.zone.hero',
+  oppHand: 'overlay.zone.oppHand',
+};
+/** 上次重建校准层时的客户区尺寸 + 语言：没变就不碰 DOM */
+let lastCalibKey = '';
+
+/**
+ * 布局校准层（UX-1）：按当前客户区画出避让区虚线框（shared/overlay.overlayAvoidZones）。
+ * 显隐只靠 CSS（html[data-calib] / [data-dragging]），这里只在尺寸或语言变了时重建内容。
+ */
+function renderCalibZones(): void {
+  const host = document.getElementById('calib-zones');
+  if (!host || soloPanel) return;
+  const key = `${innerWidth}x${innerHeight}|${state?.lang ?? ''}`;
+  if (key === lastCalibKey) return;
+  lastCalibKey = key;
+  host.replaceChildren();
+  for (const zone of overlayAvoidZones(innerWidth, innerHeight)) {
+    const box = document.createElement('div');
+    box.className = 'calib-zone';
+    box.dataset.zone = zone.id;
+    box.style.left = `${zone.x}px`;
+    box.style.top = `${zone.y}px`;
+    box.style.width = `${zone.w}px`;
+    box.style.height = `${zone.h}px`;
+    const label = document.createElement('span');
+    label.className = 'calib-zone-label';
+    label.textContent = t(CALIB_ZONE_LABEL[zone.id]);
+    box.append(label);
+    host.append(box);
+  }
 }
 
 /**
@@ -435,10 +480,14 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     const deckW = overlayPanelWidth(s.overlaySizeDeck.w) * scale;
     const oppW = overlayPanelWidth(s.overlaySizeOpp.w) * scale;
     const listW = 280 * scale;
-    const deckPos = positionPanel(deckPanel, s.overlayPosDeck, innerWidth - deckW - 28, 110, deckW);
-    const oppPos = positionPanel(oppPanel, s.overlayPosOpp, 28, 110, oppW);
+    // UI-02：没拖过的面板按客户区比例落位、贴紧屏边让开结束回合按钮与出牌历史栏
+    const deckDef = overlayDefaultPanelPos('right', deckW, innerWidth, innerHeight);
+    const oppDef = overlayDefaultPanelPos('left', oppW, innerWidth, innerHeight);
+    const deckPos = positionPanel(deckPanel, s.overlayPosDeck, deckDef.x, deckDef.y, deckW);
+    const oppPos = positionPanel(oppPanel, s.overlayPosOpp, oppDef.x, oppDef.y, oppW);
     if (bgPanel) {
-      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, 28, 110, listW);
+      const bgDef = overlayDefaultPanelPos('left', listW, innerWidth, innerHeight);
+      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, bgDef.x, bgDef.y, listW);
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${scale})`;
     }

@@ -150,6 +150,86 @@ export function migrateOverlayPixelPos(
   };
 }
 
+/* ---- WP-3A（UI-02 / UX-1）：默认落位与避让带 ---- */
+
+/**
+ * 炉石核心牌桌区的横向跨度：任何宽高比下都按 4:3 居中、随客户区高缩放（16:9 两侧是装饰边框，
+ * 4:3 屏上牌桌铺满全宽）。
+ */
+export function hsBoardSpan(innerW: number, innerH: number): { left: number; right: number } {
+  const W = Math.max(1, innerW);
+  const half = (Math.max(1, innerH) * 2) / 3;
+  return { left: Math.max(0, W / 2 - half), right: Math.min(W, W / 2 + half) };
+}
+
+/** 避让区：结束回合按钮 / 出牌历史栏 / 双方英雄簇 / 对手手牌扇形 */
+export type OverlayAvoidZoneId = 'endTurn' | 'history' | 'heroMine' | 'heroOpp' | 'oppHand';
+
+export interface OverlayAvoidZone {
+  id: OverlayAvoidZoneId;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 游戏界面里悬浮层不该压住的地方（UI-02 / UX-1），客户区像素、整数。
+ *
+ * 系数一律以**客户区高**为单位、相对 4:3 牌桌区取（炉石 UI 随客户区高缩放），数值是 1080p
+ * 画面的估值——**待真机校准**（交付报告的真机复核项）。解锁态拖面板 / 预览时画成虚线框（UX-1），
+ * 默认落位据此让开结束回合与历史栏（{@link overlayDefaultPanelPos}）。
+ */
+export function overlayAvoidZones(innerW: number, innerH: number): OverlayAvoidZone[] {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const board = hsBoardSpan(W, H);
+  const box = (id: OverlayAvoidZoneId, x: number, y: number, w: number, h: number) => {
+    const x0 = Math.max(0, Math.round(x));
+    const x1 = Math.min(W, Math.round(x + w));
+    return { id, x: x0, y: Math.round(y), w: Math.max(0, x1 - x0), h: Math.round(h) };
+  };
+  return [
+    // 结束回合：牌桌右缘内侧、纵向正中偏上
+    box('endTurn', board.right - 0.17 * H, 0.4 * H, 0.15 * H, 0.14 * H),
+    // 出牌历史：贴牌桌左缘的一列，几乎通高
+    box('history', board.left - 0.02 * H, 0.12 * H, 0.095 * H, 0.74 * H),
+    // 英雄簇（英雄 + 技能 + 武器）：水平居中，对手在上、我方在下
+    box('heroOpp', W / 2 - 0.18 * H, 0.07 * H, 0.36 * H, 0.23 * H),
+    box('heroMine', W / 2 - 0.18 * H, 0.64 * H, 0.36 * H, 0.24 * H),
+    // 对手手牌扇形：顶边、略偏左（与手牌标记落位表同一坐标系）
+    box('oppHand', W / 2 - 0.25 * H, 0, 0.42 * H, 0.12 * H),
+  ];
+}
+
+/** 面板离屏边的默认间距：0.6% 客户区高，至少 4px（1080p 上 6px；旧版固定 28px） */
+export function overlayEdgeGap(innerH: number): number {
+  return Math.max(4, Math.round(Math.max(1, innerH) * 0.006));
+}
+
+/**
+ * 面板默认落位（UI-02）：按客户区比例、让开结束回合按钮与出牌历史栏。
+ *
+ * - 我方记牌器贴右、对手 / 战棋 / 竞技场面板贴左；上缘 10% 客户区高（再往上是对手手牌与英雄簇）。
+ * - 结束回合按钮在牌桌右缘内侧、历史栏贴牌桌左缘，两者都占了大半个纵向——面板只能在**横向**让：
+ *   贴紧屏边。屏边留白放得下面板（21:9、面板窄）就整块落在留白里、一点不压；放不下（16:9 上 280px
+ *   的面板、16:10、4:3）也是贴边压得最少。旧版固定 28 / 110px：1080p 上我方面板左缘 1612，
+ *   压住结束回合按钮右缘约 46px，对手面板压住历史栏约 90px。
+ * - 首启默认锁定穿透（D-6），压住的那一小条也不吃游戏点击；要挪开在解锁态拖，避让区会画出来（UX-1）。
+ */
+export function overlayDefaultPanelPos(
+  side: 'left' | 'right',
+  width: number,
+  innerW: number,
+  innerH: number,
+): { x: number; y: number } {
+  const W = Math.max(1, innerW);
+  const H = Math.max(1, innerH);
+  const gap = overlayEdgeGap(H);
+  const x = side === 'right' ? W - gap - Math.max(0, width) : gap;
+  return { x: Math.max(0, Math.round(x)), y: Math.round(H * 0.1) };
+}
+
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
 export function clampOverlayPanelPos(
   pos: { x: number; y: number },

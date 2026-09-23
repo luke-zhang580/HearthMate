@@ -2186,3 +2186,48 @@ html[data-peek='true'] .panel:not(.streamer-mask) {
   outline: 1px solid var(--hm-accent-line);
   outline-offset: -1px;
 }
+
+/* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
+   解锁态拖面板（html[data-dragging]，overlayFrame 打）或预览（html[data-calib='preview']）时画出
+   结束回合 / 出牌历史 / 英雄簇 / 对手手牌的避让区虚线框（shared/overlay/geometry.overlayAvoidZones）。
+   排在所有面板之前、不写 z-index：压在面板底下；pointer-events: none，也不进命中白名单。
+   锁定态一律不画（锁定时本来就拖不动）。避让区系数是 1080p 估值，待真机校准。 */
+.calib-zones {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+html[data-calib='preview'] .calib-zones,
+html[data-dragging='true'] .calib-zones {
+  display: block;
+}
+
+html[data-locked='true'] .calib-zones {
+  display: none;
+}
+
+.calib-zone {
+  position: absolute;
+  border: 1px dashed var(--hm-warn-line);
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-warn-soft);
+}
+
+.calib-zone-label {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 6px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-base-elevated);
+  color: var(--hm-warn-text);
+  /* 不在 .panel 里、没有 transform：下限是真实下限（同 .secret-cands 的写法） */
+  --fs: calc(1.2vh * var(--overlay-font-scale, 1));
+  --fs-min: 9px;
+  font-size: max(var(--fs), var(--fs-min));
+  font-family: var(--hm-font);
+  line-height: 1.3;
+  white-space: nowrap;
+}

@@ -16,8 +16,12 @@ import {
   arenaDraftStagePos,
   arenaDraftStageRect,
   handMarkersStageRect,
+  hsBoardSpan,
   migrateOverlayPixelPos,
   overlayAnchorFromPixel,
+  overlayAvoidZones,
+  overlayDefaultPanelPos,
+  overlayEdgeGap,
   overlayBaseScale,
   overlayEffectiveScale,
   overlayPixelFromAnchor,
@@ -279,4 +283,105 @@ test('D-7 迁移：旧像素按当前客户区解读、先夹进视口再记锚�
   // 舞台类按 center 口径迁移
   const stage = migrateOverlayPixelPos({ x: 300, y: 0 }, 1512, 1920, 1080, 'center');
   assert.deepEqual(stage?.anchor, { h: 'center', x: 0.08889, y: 0 });
+});
+
+/* ───────────────────────── UI-02 / UX-1：默认落位与避让带 ───────────────────────── */
+
+/** 面板 [x, x+w] 与避让区的横向重叠（两者纵向都覆盖面板默认高度段，只比横向） */
+const overlapX = (x: number, w: number, z: { x: number; w: number }): number =>
+  Math.max(0, Math.min(x + w, z.x + z.w) - Math.max(x, z.x));
+
+test('UX-1：避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内', () => {
+  assert.deepEqual(hsBoardSpan(1920, 1080), { left: 240, right: 1680 });
+  assert.deepEqual(hsBoardSpan(1440, 1080), { left: 0, right: 1440 }, '4:3 牌桌铺满');
+  const zones = overlayAvoidZones(1920, 1080);
+  assert.deepEqual(
+    zones.map((z) => z.id),
+    ['endTurn', 'history', 'heroOpp', 'heroMine', 'oppHand'],
+  );
+  assert.deepEqual(
+    zones.find((z) => z.id === 'endTurn'),
+    { id: 'endTurn', x: 1496, y: 432, w: 162, h: 151 },
+  );
+  assert.deepEqual(
+    zones.find((z) => z.id === 'history'),
+    { id: 'history', x: 218, y: 130, w: 103, h: 799 },
+  );
+  for (const [W, H] of [
+    [1920, 1080],
+    [1280, 800],
+    [1024, 768],
+    [3840, 1600],
+  ] as const) {
+    for (const z of overlayAvoidZones(W, H)) {
+      assert.ok(z.x >= 0 && z.w >= 0 && z.x + z.w <= W, `${W}x${H} ${z.id} 横向越界`);
+      assert.ok(z.y >= 0 && z.y + z.h <= H, `${W}x${H} ${z.id} 纵向越界`);
+    }
+  }
+});
+
+test('UI-02：默认落位按客户区比例贴紧屏边——比旧版少压结束回合 / 历史栏，21:9 整块让开', () => {
+  const W = 1920;
+  const H = 1080;
+  assert.equal(overlayEdgeGap(1080), 6);
+  assert.equal(overlayEdgeGap(480), 4, '至少 4px');
+  const deck = overlayDefaultPanelPos('right', 280, W, H);
+  const opp = overlayDefaultPanelPos('left', 280, W, H);
+  assert.deepEqual(deck, { x: 1634, y: 108 });
+  assert.deepEqual(opp, { x: 6, y: 108 });
+  const zones = overlayAvoidZones(W, H);
+  const endTurn = zones.find((z) => z.id === 'endTurn')!;
+  const history = zones.find((z) => z.id === 'history')!;
+  // 旧版固定 28 / 110：我方左缘 1612、对手 28..308
+  assert.equal(overlapX(1612, 280, endTurn), 46);
+  assert.equal(overlapX(deck.x, 280, endTurn), 24, '我方面板压结束回合按钮更少');
+  assert.equal(overlapX(28, 280, history), 90);
+  assert.equal(overlapX(opp.x, 280, history), 68, '对手面板压历史栏更少');
+  // 21:9：屏边留白放得下面板，一点不压
+  const ultra = overlayAvoidZones(2560, 1080);
+  const wideDeck = overlayDefaultPanelPos('right', 280, 2560, 1080);
+  const wideOpp = overlayDefaultPanelPos('left', 280, 2560, 1080);
+  assert.equal(
+    overlapX(
+      wideDeck.x,
+      280,
+      ultra.find((z) => z.id === 'endTurn')!,
+    ),
+    0,
+  );
+  assert.equal(
+    overlapX(
+      wideOpp.x,
+      280,
+      ultra.find((z) => z.id === 'history')!,
+    ),
+    0,
+  );
+  // 4K（自动基准 2 → 屏上宽 560）：仍贴右，上缘 10%
+  assert.deepEqual(overlayDefaultPanelPos('right', 560, 3840, 2160), { x: 3267, y: 216 });
+  // 面板比屏还宽：不给负坐标（负数是「用缺省」的哨兵）
+  assert.equal(overlayDefaultPanelPos('right', 900, 800, 600).x, 0);
+});
+
+test('UX-1：校准层解锁态拖动 / 预览时才显示、锁定不画，虚线框用 warn 令牌', () => {
+  const css = read('src/renderer/styles/overlay.css');
+  assert.match(ruleBody(css, '.calib-zones'), /display: none;/);
+  assert.match(ruleBody(css, '.calib-zones'), /pointer-events: none;/);
+  assert.match(
+    ruleBody(
+      css,
+      "html[data-calib='preview'] .calib-zones,\nhtml[data-dragging='true'] .calib-zones",
+    ),
+    /display: block;/,
+  );
+  assert.match(ruleBody(css, "html[data-locked='true'] .calib-zones"), /display: none;/);
+  const zone = ruleBody(css, '.calib-zone');
+  assert.match(zone, /border: 1px dashed var\(--hm-warn-line\);/);
+  assert.match(zone, /background: var\(--hm-warn-soft\);/);
+  // 校准层不进命中白名单：它只是参考线，不能吃游戏点击
+  assert.ok(!OVERLAY_IGNORE_CLOSEST_SEL.includes('calib'));
+  const html = read('src/renderer/overlay.html');
+  const at = html.indexOf('id="calib-zones"');
+  assert.ok(at > 0, 'overlay.html 缺 #calib-zones');
+  assert.ok(at < html.indexOf('id="deck-panel"'), '校准层要排在面板之前（压在面板底下）');
 });

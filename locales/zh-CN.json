@@ -1513,5 +1513,9 @@
   "about.source.blizzard": "《炉石传说》的卡牌名称、文本、卡图与游戏数据版权归暴雪娱乐所有；本应用为个人自用项目，与暴雪无关联，也未获其认可。",
   "about.feedbackTitle": "反馈",
   "about.feedbackHow": "遇到问题：在状态页点「导出诊断包」（日志 + 脱敏设置），连同复现步骤一起交给维护者；配置了发行来源时也可在发行页提交问题。",
-  "about.feedback": "导出诊断包"
+  "about.feedback": "导出诊断包",
+  "overlay.zone.endTurn": "结束回合",
+  "overlay.zone.history": "出牌历史",
+  "overlay.zone.hero": "英雄",
+  "overlay.zone.oppHand": "对手手牌"
 }

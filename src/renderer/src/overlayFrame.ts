@@ -377,6 +377,8 @@ function startDrag(
   } catch {
     // 指针已失效等场景：退化为无捕获拖拽，仍有 buttons 自愈兜底
   }
+  // 拖动中画出避让区（UX-1，CSS html[data-dragging]）：校准就发生在这一刻
+  document.documentElement.dataset.dragging = 'true';
   drag = {
     el: panel,
     key,
@@ -439,6 +441,7 @@ export function bindResize(panel: HTMLElement, key: 'overlaySizeDeck' | 'overlay
     } catch {
       // 同 startDrag：捕获失败仍可拖，靠自愈兜底
     }
+    document.documentElement.dataset.dragging = 'true';
     resize = {
       el: panel,
       key,
@@ -551,6 +554,8 @@ export function migrateLegacyPositions(s: AppSettings, jobs: readonly LegacyPosJ
 function commitPointerOps(): void {
   commitDrag();
   commitResize();
+  // 拖动 / 拉伸收尾：避让区跟着收起（幂等，没在拖也照删）
+  delete document.documentElement.dataset.dragging;
 }
 
 function updateIgnoreAt(x: number, y: number): void {

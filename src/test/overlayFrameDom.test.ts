@@ -277,12 +277,14 @@ test('锁定穿透态（D-8 / D-12）：按住 Alt 落到面板上的指针不�
     up();
     assert.equal(writes.length, 0, '锁定态不得写位置 / 尺寸');
 
-    // 解锁后照常可拖（校准在解锁态做）
+    // 解锁后照常可拖（校准在解锁态做）；拖动中画避让区（UX-1），松手收起
     settings.clickThroughLocked = false;
     down(head, 110, 110);
     assert.equal(frame.isPointerHeld(panel), true, '解锁后应能拖');
+    assert.equal(doc.documentElement.dataset.dragging, 'true', '拖动中要打 data-dragging');
     up();
     assert.equal(frame.isPointerHeld(panel), false);
+    assert.equal(doc.documentElement.dataset.dragging, undefined, '松手要收起避让区');
   });
 });
 
