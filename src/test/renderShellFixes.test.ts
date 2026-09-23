@@ -257,6 +257,33 @@ test('P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系�
   );
 });
 
+test('IR-E2-08：color-scheme:dark 只留 main.css 一份字面锁定的声明，skin.ts 不再重复用 JS 内联写', () => {
+  const tokens = readSrc('src/renderer/styles/tokens.css');
+  // main.css 那份才是被 P2-25 用例字面锁定的（见上一条用例）；tokens.css 的 D 段曾有一份
+  // 同选择器同声明的重复（注释自称「被 renderShellFixes.test.ts 锁定」，实际测试只读 main.css），
+  // 加载顺序上又必然被 main.css 的同特异性声明覆盖，是彻底的死代码。
+  const htmlBodyDark = [...tokens.matchAll(/html,\s*\nbody \{[^}]*color-scheme: dark;/g)];
+  assert.equal(
+    htmlBodyDark.length,
+    0,
+    'tokens.css 不该再有 `html, body { … color-scheme: dark }` ——那份重复声明是死代码，' +
+      '被 main.css 同特异性的同名声明覆盖，真正生效的锁定见 main.css（P2-25 用例）',
+  );
+
+  const skin = readSrc('src/renderer/src/skin.ts');
+  const at = skin.indexOf('export function applySkinFromSettings');
+  const end = skin.indexOf('function toggleBgImage', at);
+  assert.ok(at > 0 && end > at, 'skin.ts 缺 applySkinFromSettings / toggleBgImage');
+  const body = skin.slice(at, end);
+  assert.doesNotMatch(
+    body,
+    /\.style\.colorScheme/,
+    "applySkinFromSettings 不该再用 JS 写 style.colorScheme——`html[data-base='light']` / " +
+      "`html[data-base='light'] body` 的选择器特异性天然高于 `html`/`body`，CSS 已经够用，" +
+      'JS 内联属纯冗余（IR-E2-08）',
+  );
+});
+
 test('IR-H2-01：组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶', () => {
   const css = readSrc('src/renderer/styles/main.css');
   const nameAt = css.indexOf('#builder-results .card-row .name,\n#builder-list .card-row .name {');
