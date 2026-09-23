@@ -78,7 +78,7 @@ const SIM_FIELD_PREFIX: &str = "sim";
 
 /// 重写金标的开关（`HM_GOLDEN_BLESS=1`）。
 ///
-/// TS 导出器（`npm run dump-golden`）归档后金标就只剩 **Rust 的回归快照**：
+/// TS 导出器（原 `npm run dump-golden`，已随主进程归档）归档后金标就只剩 **Rust 的回归快照**：
 /// 契约加字段时没有第二个实现可以重跑，只能把当前 Rust 产出写回去。
 /// 因此 bless 是**有意为之的一次性动作**，必须人工核对 diff（见
 /// `scripts/golden-diff-check.mjs`），不在 CI 里跑。
@@ -412,10 +412,7 @@ fn case_dirs() -> Vec<PathBuf> {
 
 #[test]
 fn tracker_vm_matches_golden() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
-        return;
-    }
+    let _ = hm_golden::require_golden();
     let dirs = case_dirs();
     assert!(
         dirs.len() >= EXPECTED_CASES,
@@ -543,10 +540,7 @@ const TZ_REQUIRED_CASES: &[&str] = &[
 /// 取自行内时刻与墙钟差，必须一字不变。
 #[test]
 fn tracker_tz_variant_shifts_match_ts_by_offset() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
-        return;
-    }
+    let _ = hm_golden::require_golden();
     let mut covered: Vec<String> = Vec::new();
     let mut log_ts: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();

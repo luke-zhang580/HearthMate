@@ -37,7 +37,8 @@ use serde::{Deserialize, Serialize};
 /// 本文件所有类型共用的 derive 组合。
 ///
 /// `ts-export` feature 打开时额外派生 `ts_rs::TS`，由 hm-app 的契约测试导出
-/// `src/shared/generated/types.rs.ts`；平时不开，免得把 syn/quote 拉进依赖图。
+/// `types.rs.ts` 对照件（写在目标目录的 `CARGO_TARGET_TMPDIR/ts_contract/`，C3-14）；
+/// 平时不开，免得把 syn/quote 拉进依赖图。
 macro_rules! contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*

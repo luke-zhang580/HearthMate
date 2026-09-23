@@ -32,7 +32,7 @@ use hm_core::tracker::Tracker;
 use hm_core::CardsDb as CardsDbTrait;
 use hm_golden::cards_fixture::{production_snapshot_db, FixtureCardsDb, SharedCardsDb};
 use hm_golden::power::ConstructedStub;
-use hm_golden::{golden_available, golden_root, json_eq_canonical, repo_root};
+use hm_golden::{golden_root, json_eq_canonical, repo_root, require_file, require_golden};
 use serde_json::{json, Value};
 
 /// 每档各抽多少个 case。
@@ -220,10 +220,7 @@ fn tracker_vm(dir: &Path, cards: Box<dyn CardsDbTrait>) -> Result<Value, String>
 
 #[test]
 fn bg_minion_pool_is_identical() {
-    if !snapshot_file().is_file() {
-        eprintln!("随包快照不存在，跳过");
-        return;
-    }
+    require_file(&snapshot_file());
     let want = fixture_db().bg_minions_by_tier();
     let got = prod_db().bg_minions_by_tier();
     assert_eq!(got.len(), want.len(), "酒馆等级档数不一致");
@@ -241,10 +238,8 @@ fn bg_minion_pool_is_identical() {
 
 #[test]
 fn production_db_replays_bg_golden() {
-    if !golden_available() || !snapshot_file().is_file() {
-        eprintln!("金标或随包快照不存在，跳过");
-        return;
-    }
+    let _ = require_golden();
+    require_file(&snapshot_file());
     let cases = snapshot_cases(true);
     let picked = sample(&cases, SAMPLE);
     assert!(!picked.is_empty(), "没有可用的快照 bg case");
@@ -282,10 +277,8 @@ fn production_db_replays_bg_golden() {
 
 #[test]
 fn production_and_fixture_agree_on_tracker_vm() {
-    if !golden_available() || !snapshot_file().is_file() {
-        eprintln!("金标或随包快照不存在，跳过");
-        return;
-    }
+    let _ = require_golden();
+    require_file(&snapshot_file());
     let cases = snapshot_cases(false);
     let picked = sample(&cases, SAMPLE);
     assert!(!picked.is_empty(), "没有可用的快照 case");
@@ -317,10 +310,7 @@ fn production_and_fixture_agree_on_tracker_vm() {
 /// 在夹具库是 `archive/electron-ts:src/main/cards.ts` 的硬编码常量，两者本就不保证同步，比了是假红。
 #[test]
 fn collectible_pool_agrees_between_the_two_dbs() {
-    if !snapshot_file().is_file() {
-        eprintln!("随包快照不存在，跳过");
-        return;
-    }
+    require_file(&snapshot_file());
     let rules = hm_core::rules::RuleSet::load(&repo_root().join("data").join("rules"));
     assert!(rules.rule_data_issues().is_empty(), "仓库规则表应当干净");
     let mut all: Vec<(String, hm_core::rules::gen_pool::GenPoolFilter)> = rules

@@ -1082,7 +1082,7 @@
   "onboard.hint.hsPath": "自动检测安装目录，未找到时手动指定。",
   "onboard.hint.logConfig": "写入 log.config 后炉石才会输出对局日志。",
   "onboard.hint.logConfigChanged": "日志配置已写入 · 重启炉石后生效",
-  "onboard.hint.cards": "首次运行会下载卡牌数据库，约 20 MB。",
+  "onboard.hint.cards": "首次运行会下载当前语言的卡牌数据库（约 10 MB，压缩传输约 2 MB）。",
   "onboard.hint.preview": "打开预览，确认悬浮层的位置与大小。",
   "onboard.act.manualPath": "手动指定",
   "onboard.act.restarted": "我已重启",

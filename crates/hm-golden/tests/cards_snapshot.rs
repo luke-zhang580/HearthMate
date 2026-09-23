@@ -28,37 +28,31 @@ fn repo_root() -> PathBuf {
         .join("..")
 }
 
-fn sample_fixture() -> Option<Value> {
-    let path = hm_golden::golden_root()
+/// 金标里的快照样本；随仓库入库，缺失即失败（C3-01）。
+fn sample_fixture() -> Value {
+    let path = hm_golden::require_golden()
         .join("cards")
         .join("snapshot-zhCN-sample.json");
-    if !path.is_file() {
-        println!("skip: {} 不存在", path.display());
-        return None;
-    }
+    hm_golden::require_file(&path);
     let text = std::fs::read_to_string(&path).expect("读 snapshot-zhCN-sample.json 失败");
-    Some(serde_json::from_str(&text).expect("解析 snapshot-zhCN-sample.json 失败"))
+    serde_json::from_str(&text).expect("解析 snapshot-zhCN-sample.json 失败")
 }
 
-/// 解压并解码随包快照；文件缺失时返回 `None`。
-fn bundled_snapshot() -> Option<snapshot::CardsSnapshot> {
+/// 解压并解码随包快照；文件缺失即失败（C3-01）。
+fn bundled_snapshot() -> snapshot::CardsSnapshot {
     let path = repo_root().join("data").join("cards-snapshot-zhCN.json.gz");
-    if !path.is_file() {
-        println!("skip: {} 不存在", path.display());
-        return None;
-    }
+    hm_golden::require_file(&path);
     let gz = std::fs::read(&path).expect("读随包快照失败");
     let plain = hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024)
         .expect("gunzip 随包快照失败");
     let text = String::from_utf8(plain).expect("快照不是合法 UTF-8");
-    Some(snapshot::decode_cards_snapshot(&text).expect("decode_cards_snapshot 拒绝了随包快照"))
+    snapshot::decode_cards_snapshot(&text).expect("decode_cards_snapshot 拒绝了随包快照")
 }
 
 #[test]
 fn bundled_snapshot_header_matches_fixture() {
-    let (Some(snap), Some(fixture)) = (bundled_snapshot(), sample_fixture()) else {
-        return;
-    };
+    let snap = bundled_snapshot();
+    let fixture = sample_fixture();
     assert_eq!(snap.v, snapshot::CARDS_SNAPSHOT_VERSION);
     assert_eq!(snap.locale, fixture["locale"].as_str().expect("locale"));
     assert_eq!(snap.build, fixture["build"].as_i64().expect("build"));
@@ -77,14 +71,9 @@ fn bundled_snapshot_header_matches_fixture() {
 /// 两边对不上说明金标与随包快照来自不同版本，后续所有卡库相关断言都不可信。
 #[test]
 fn bundled_snapshot_build_matches_manifest() {
-    let Some(snap) = bundled_snapshot() else {
-        return;
-    };
-    let path = hm_golden::golden_root().join("MANIFEST.json");
-    if !path.is_file() {
-        println!("skip: MANIFEST.json 不存在");
-        return;
-    }
+    let snap = bundled_snapshot();
+    let path = hm_golden::require_golden().join("MANIFEST.json");
+    hm_golden::require_file(&path);
     let manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("读 MANIFEST.json 失败"))
             .expect("解析 MANIFEST.json 失败");
@@ -102,9 +91,8 @@ fn bundled_snapshot_build_matches_manifest() {
 
 #[test]
 fn fifty_sampled_cards_match_ts_trimming() {
-    let (Some(snap), Some(fixture)) = (bundled_snapshot(), sample_fixture()) else {
-        return;
-    };
+    let snap = bundled_snapshot();
+    let fixture = sample_fixture();
     let want_cards = fixture["cards"].as_array().expect("cards");
     assert_eq!(want_cards.len(), 50, "夹具应抽 50 张卡");
     let by_id: indexmap::IndexMap<&str, &CardDataWire> =
@@ -126,9 +114,7 @@ fn fifty_sampled_cards_match_ts_trimming() {
 /// 这正是 `tryLoadCache` 判「缓存损坏」的那把尺子，有一条不过整份快照就会被拒。
 #[test]
 fn every_snapshot_card_passes_deep_validation() {
-    let Some(snap) = bundled_snapshot() else {
-        return;
-    };
+    let snap = bundled_snapshot();
     let value = serde_json::to_value(&snap.cards).expect("序列化卡表失败");
     assert!(
         snapshot::is_valid_cards_array(&value),
@@ -138,9 +124,8 @@ fn every_snapshot_card_passes_deep_validation() {
 
 #[test]
 fn cards_db_built_from_snapshot_serves_lookups() {
-    let (Some(snap), Some(fixture)) = (bundled_snapshot(), sample_fixture()) else {
-        return;
-    };
+    let snap = bundled_snapshot();
+    let fixture = sample_fixture();
     let dir = std::env::temp_dir().join(format!("hm-golden-cards-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");
     let mut db = CardsDb::new(&dir, CardsDbOptions::default());
@@ -190,9 +175,7 @@ fn cards_db_built_from_snapshot_serves_lookups() {
 /// 且卡表逐条相等（随包快照脚本与运行期下载共用同一套裁剪规则的锁）。
 #[test]
 fn snapshot_round_trips_through_rust() {
-    let Some(snap) = bundled_snapshot() else {
-        return;
-    };
+    let snap = bundled_snapshot();
     let text = snapshot::encode_cards_snapshot(&snap).expect("encode 失败");
     let back = snapshot::decode_cards_snapshot(&text).expect("decode 失败");
     assert_eq!(back.build, snap.build);
@@ -205,9 +188,7 @@ fn snapshot_round_trips_through_rust() {
 /// `TB_BaconUps_*` 靠「同名 + 同 techLevel 的池卡」归一；实查 15 只全部命中、且只有这 15 只。
 #[test]
 fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {
-    let Some(snap) = bundled_snapshot() else {
-        return;
-    };
+    let snap = bundled_snapshot();
     let dir = std::env::temp_dir().join(format!("hm-golden-cards-ups-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");
     let mut db = CardsDb::new(&dir, CardsDbOptions::default());

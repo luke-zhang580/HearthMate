@@ -127,7 +127,6 @@ fn clamp_page_int(raw: Option<&Value>, fallback: i64, min: i64, max: i64) -> i64
     let Some(n) = raw.and_then(Value::as_f64).filter(|n| n.is_finite()) else {
         return fallback;
     };
-    #[allow(clippy::cast_possible_truncation)]
     let floored = n.floor().clamp(min as f64, max as f64) as i64;
     floored.clamp(min, max)
 }
@@ -323,11 +322,9 @@ pub fn parse_card_search(raw: Option<&Value>) -> Value {
 
 fn positive_int(v: Option<&Value>) -> Option<i64> {
     let n = v?.as_f64()?;
-    #[allow(clippy::float_cmp)]
     if !n.is_finite() || n.fract() != 0.0 || n <= 0.0 {
         return None;
     }
-    #[allow(clippy::cast_possible_truncation)]
     Some(n as i64)
 }
 

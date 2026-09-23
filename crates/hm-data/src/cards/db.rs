@@ -136,7 +136,8 @@ pub const CARDS_META_VERSION: i64 = 1;
 const DEFAULT_CACHE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// `/v1/latest/` 目录索引实测 8 KB；256 KB 足够。
 const LATEST_INDEX_MAX_BYTES: u64 = 256 * 1024;
-/// HearthstoneJSON `cards.json` 实测 zhCN ≈ 40 MB；64 MB 留余量（D-08）。
+/// HearthstoneJSON `cards.json` 实测 zhCN ≈ 10 MB（2026-09，36 022 张；gzip 传输约 2 MB）；
+/// 64 MB 是解压后的上限，留足余量（D-08）。
 const CARDS_JSON_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// `secrets_of_class` / `collectible_pool` 缓存条数上限（C-24）。
 const POOL_CACHE_MAX: usize = 64;
@@ -2012,7 +2013,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     match plan.download(http, &mut progress) {
         Ok(raw) => {
             // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
-            // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再下一遍 20 MB。
+            // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再整份下载一遍卡库。
             // 重探失败才回落到已知值。
             let probed = plan.fetch_latest_build(http);
             let index = CardIndex::build(raw.clone());

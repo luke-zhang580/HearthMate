@@ -39,12 +39,74 @@ fn ensure_frontend_dist() {
     std::process::exit(1);
 }
 
+/// 目录树里最新的修改时间（`skip` 为真的文件不算）；目录不存在返回 `None`。
+fn newest_mtime(
+    dir: &std::path::Path,
+    skip: &dyn Fn(&std::path::Path) -> bool,
+) -> Option<std::time::SystemTime> {
+    let mut newest = None;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if !skip(&path) {
+                if let Ok(t) = meta.modified() {
+                    newest = newest.max(Some(t));
+                }
+            }
+        }
+    }
+    newest
+}
+
+/// 前端改过却没重新装配时告警（C3-21）。
+///
+/// `npm run build` 只刷新 `dist/{renderer,shared}`（2026-09-23 起末尾自带 stage），而 hm-app 内嵌的是
+/// `dist/tauri`：手工 `tsc` 或只跑了一半的构建之后直接 `cargo build/test -p hm-app`，内嵌的是上一次
+/// 装配的旧前端，界面对不上源码且没有任何提示。装配（`scripts/stage-tauri-frontend.mjs`）按文件复制、
+/// 不保留时间戳，所以「源树里有比 `dist/tauri` 更新的文件」即说明装配过期。
+fn warn_if_stage_is_stale(dist: &std::path::Path) {
+    // 与装配脚本的 SHARED_SKIP 同口径：声明件与增量构建缓存不进前端资产
+    let shared_skip = |p: &std::path::Path| {
+        let name = p.to_string_lossy();
+        [".d.ts", ".tsbuildinfo", ".map"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+    };
+    let source = newest_mtime(&dist.join("renderer"), &|_| false)
+        .max(newest_mtime(&dist.join("shared"), &shared_skip));
+    let staged = newest_mtime(&dist.join("tauri"), &|_| false);
+    if let (Some(source), Some(staged)) = (source, staged) {
+        if source > staged {
+            println!(
+                "cargo:warning=dist/renderer 或 dist/shared 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
+                 请在仓库根执行 npm run stage:tauri（或 npm run build，末尾已含装配）后再编译"
+            );
+        }
+    }
+}
+
 fn main() {
     ensure_frontend_dist();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
     // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端构建（`scripts/stage-tauri-frontend.mjs`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
     println!("cargo:rerun-if-changed=../../dist/tauri");
+    // 源树变了也要重跑本脚本，才能发现「改了前端没装配」（C3-21）
+    println!("cargo:rerun-if-changed=../../dist/renderer");
+    println!("cargo:rerun-if-changed=../../dist/shared");
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
+    );
+    warn_if_stage_is_stale(&manifest_dir.join("../../dist"));
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(&IPC_COMMANDS)),

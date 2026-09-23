@@ -314,11 +314,28 @@ test('E-05：npm test 只写 .test-dist（渲染层产物落 .test-dist/renderer
     pkg.scripts['build:test']!,
     /node scripts\/write-esm-marker\.mjs \.test-dist\/renderer\/js/,
   );
-  // 独立检查生产渲染层工程：先出 shared 声明再 --noEmit
+  // 独立检查生产渲染层工程：先出 shared 声明再 --noEmit。C3-21：声明走测试树
+  // （.test-dist/shared），「类型检查」不得往生产 dist/ 里写东西（原先会写 dist/shared）
   assert.match(
     pkg.scripts['typecheck:renderer']!,
-    /tsconfig\.shared\.json.*tsconfig\.renderer\.json --noEmit/,
+    /tsconfig\.shared\.test\.json.*tsconfig\.renderer\.test\.json --noEmit/,
   );
+  assert.doesNotMatch(pkg.scripts['typecheck:renderer']!, /tsconfig\.shared\.json\b|\bdist\//);
+});
+
+test('C3-21：npm run build 末尾自带 stage:tauri，hm-app 不会内嵌过期前端', () => {
+  const pkg = readPkg();
+  // verify 在前、stage 在后：装配只接受已通过自检的产物
+  assert.match(
+    pkg.scripts.build!,
+    /verify-production-build\.mjs && node scripts\/stage-tauri-frontend\.mjs$/,
+  );
+  // build.rs 在源树比 dist/tauri 新时告警（手工 tsc / 只跑了一半的构建）
+  const buildRs = fs.readFileSync(path.join(REPO_ROOT, 'crates/hm-app/build.rs'), 'utf8');
+  assert.match(buildRs, /rerun-if-changed=\.\.\/\.\.\/dist\/renderer/);
+  assert.match(buildRs, /fn warn_if_stage_is_stale/);
+  // 原型装配脚本有正式入口，产物不入版本库（依赖产品 CSS，入库即必然过期）
+  assert.equal(pkg.scripts['build:prototype'], 'node scripts/build-prototype.mjs');
 });
 
 test('E-13：npm test 走用例数下限守卫，零匹配 / 零用例必须失败（旧写法在这里退出 0）', async () => {

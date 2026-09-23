@@ -534,7 +534,7 @@ pub enum ExitRequestPlan {
 
 /// 退出请求的输入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // 六个独立的是非量，拆枚举反而难对照 TS
+// 六个独立的是非量，拆枚举反而难对照 TS
 pub struct ExitRequestInput {
     /// 这次请求是「最后一扇窗关了」触发的（Tauri `ExitRequested { code: None }`），
     /// 而不是显式 `app.exit(code)`（托盘「退出」/ 冒烟 / 恢复备份）。

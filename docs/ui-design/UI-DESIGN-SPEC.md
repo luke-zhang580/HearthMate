@@ -4,6 +4,8 @@
 >
 > 事实基线（本次已在源码复核）：主窗 token 在 `src/renderer/styles/main.css:1-24`（`--bg / --surface / --accent / --green / --red / --orange / --radius 12 / --radius-sm 8 …`）；悬浮层 token 在 `src/renderer/styles/overlay.css:6-45`（`--hm-accent / --hm-green … --hm-glass: rgba(15,16,22,max(var(--panel-alpha,.86),.4))`，职业色 `.panel[data-klass]` 11 条 WoW 色）；`overlay.css` 含 38 处 px 字号、17 处 text-shadow；renderer 有 **94 处** `.title =` 写入；`OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos','overlaySize']`（settingsSchema.ts:304）；`SettingKind` 只有 lang / bool / num / str / posPx / posRatio / size / bounds / counterModes / version；`overlayOpacity` 范围 0.4–1、`overlayScale` 0.7–1.6、`overlayFontScale` 0.85–1.3；BrowserWindow `backgroundColor: '#131120'`（mainWindows.ts:380/596）；CSP `img-src` 已含 `data:` 不含 `file:`；测试锁 `renderShellFixes.test.ts` 锁定 `#builder-results .card-row` 六条字面声明、`.matches-filters input[type='search']` 三条、`body.solo-panel .panel` 三条、`html, body { color-scheme: dark }`、`.bg-place-wall{height:60px}`、`.panel-title{min-width:0}`、`.hand-chip.derived/.forged/.buffed` 无 box-shadow、`.arena-draft-stage` 无 transform / pointer-events:none；`overlayShouldShow` 在 `!inGame && !sceneGameplay && !arenaDrafting` 时返回 false（overlayPolicy.ts:46-58）；locale 932 键，`counterTip` 54 条。
 >
+> **2026-09-23 核对（C3-18）**：上面的「事实基线」是 2026-09-12 Electron 时代的快照（`mainWindows.ts` / `settingsSchema.ts` 等已随主进程归档）。正文里有一批类名、id 与令牌在源码中已被移除、改名或从未按此名落地——正文**不就地改名**，逐条对照见文末「附录 B」，冲突时以源码与附录 B 为准。
+>
 > 示例数据全部取自 `canvas/MOCK-DATA.md`（冰法 · 标准 vs 猎人 Rexxar#3124，回合 6，火球术 10.5%，战绩 56.3% 131/233，战棋 回合 9 伊利丹领先，竞技场 已选 12/30）。
 
 ---
@@ -996,3 +998,26 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | S18 deuteranopia sample 撞 warn | 建议 | 修：sample → `#a394c9` | §3.8、§7.3 |
 
 TOKENS.css 同步改动：`--hm-text-3`（深 .5 / 浅 .62）；兜底公式改 `--fs` 变量式（14 处）；`.rune-chip` / `.bg-bignum small` / `#streamer-mask` 去 px；`.hud-pill.spell`、`.turn-who.mine`、`#turn-line.mine`、`.bg-tier`、`.hand-chip.derived / .created`、`.hand-chip-arc .badge-ic` 换 token；`.panel-tools` 定位 + `.panel-sub-row` 预留；`.dep-overlay` 页级 `:has`；`.skin-card.selected` 1px；`.t-list-title`；`.k .skel` 规则；`--hm-panel-mask` 注释标 .3–.9。
+
+## 附录 B · 与现行源码的偏差（2026-09-23 核对，C3-18）
+
+脚本扫描本文所有 `.class` / `#id` / `--hm-*` 引用，对照 `src/renderer/**`（ts / css / html / svg）与 `src/shared/**`。正文保留原名作设计记录，这里标出现状。
+
+### B.1 已移除或改名的类名与 id
+
+| 正文里的名字 | 出现处 | 现状 |
+| --- | --- | --- |
+| `#hand-marks` / `#hand-marks-handle` / `.hand-marks-arc` / `.hand-chip-arc`（含 `.hand-chip-arc .badge-ic`） | §6 手牌弧形条、§8 组件表、§9 字面声明保留清单、TOKENS 同步改动 | 34e2bb7 移除弧形条；U10（2026-09-22）以 `#opp-hand-markers`（`.ohm-stage`）/ `#opp-hand-markers-handle`（`.ohm-handle`）/ `.ohm-chip` 恢复对手手牌标记层。正文所说的 `.hand-marks-arc .hand-chip-arc { transform … }`「字面保留（测试锁）」已不成立，对应的锁随之改写 |
+| `.bg-combat-tools` / `.bg-board-io` / `.bg-resim-moves`（以及 `.bg-sim-detail` 的重摆 / 最优站位 / 导入导出） | §6 战棋面板 ③、solo 面板 | 战斗模拟不移植（ROADMAP R1），TD-06 删除；剩余 `BgVM.sim*` 契约与 `showBgSim` 按 D-5 删除 |
+| `.draw-stats` / `.draw-stats-head` / `.mull-head` / `.hand-block` / `.chip-label` / `.bg-stat` / `.badge-ic` | §6 卡组 / 对手 / 战棋面板、§9 落地路径 | 源码中不存在：实现时改用了别的类名（如调度区是 `.mull-row` / `.mull-pill` / `.mulligan-*`，手牌区是 `.hand` / `.hand-head` / `.hand-chip`），以源码为准 |
+| `.row-bar` / `.panel-explain` / `.ready-chip` / `.panel-quick` / `.blurb` / `.page-blurb` | §0.2 否决表、§11 开放项 | 否决项，本来就不应存在于源码；`.row-bar` 仍是 §11 的 v2 开放项 |
+
+### B.2 已删除的设计令牌
+
+2026-09-19 按 U6「只保留仍被 `var()` 引用的」清理（4deaede）后，下列正文引用的令牌在源码里已没有定义或引用：
+`--hm-alpha-floor`、`--hm-glass-min`（这两条本是 §0.2 否决项）、`--hm-divider`、`--hm-ease`、`--hm-fill`、`--hm-fill-hover`、`--hm-glass-top`、`--hm-hairline`、`--hm-inset`、`--hm-label`、`--hm-secondary`、`--hm-tertiary`、`--hm-radius`、`--hm-shadow`、间距阶 `--hm-sp-1` ~ `--hm-sp-7`，以及色名 `--hm-red` / `--hm-green` / `--hm-orange` / `--hm-yellow` / `--hm-teal` / `--hm-purple` / `--hm-pink`（语义色改走 `--hm-ok` / `--hm-err` / `--hm-warn` 等与各自的 `-text` / `-fill` 派生）。现行令牌以 `src/renderer/styles/tokens.css` 为准。
+
+### B.3 其它
+
+- 图标：本目录 `icons.svg` 是设计稿时的 85 枚；产品 sprite `src/renderer/icons.svg` 其后新增到 91 枚，以产品为准。
+- 高保真原型 `prototype/prototype.html` 改为装配产物、不入版本库（`npm run build:prototype`，见 `prototype/README.md`）。

@@ -382,7 +382,10 @@ impl<'a, M: Mem> Reader<'a, M> {
         out
     }
 
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "四元组只在本文件两处解构，单独起结构体名不增加信息"
+    )]
     fn choices_from_object(
         &self,
         obj: u64,

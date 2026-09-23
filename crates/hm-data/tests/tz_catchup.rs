@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
+use hm_core::test_support::NullCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::MatchRecord;
 use hm_data::arena::store::{ArenaStore, ArenaStoreOptions};
@@ -22,54 +22,6 @@ const OFFSET_MIN: i32 = 480;
 const HOUR: i64 = 60 * 60 * 1000;
 /// 2026-09-10 00:00 **本地**（UTC+8）的 epoch。
 const LOCAL_0910: i64 = 1_788_998_400_000 - 8 * HOUR;
-
-/// 空卡库：本文件只看时间戳与去重，不看卡面。
-#[derive(Debug, Default)]
-struct NoCards;
-
-impl CardsDb for NoCards {
-    fn get(&self, _card_id: &str) -> Option<&CardData> {
-        None
-    }
-    fn get_by_alias(&self, _card_id: &str) -> Option<&CardData> {
-        None
-    }
-    fn get_by_dbf(&self, _dbf_id: i64) -> Option<&CardData> {
-        None
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, _card_id: &str) -> Option<String> {
-        None
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
-    }
-}
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -90,7 +42,7 @@ const SESSION: &str = "Logs/Hearthstone_2026_09_10_21_35_00";
 
 /// 按生产装配起一个 Tracker：会话键、本地偏移、墙钟、`Power.log` mtime 全部注入。
 fn tracker(now: i64, mtime: i64, sink: Arc<Mutex<Vec<(MatchRecord, bool)>>>) -> Tracker {
-    let mut t = Tracker::new(Box::new(NoCards)).with_now(Box::new(move || now));
+    let mut t = Tracker::new(Box::new(NullCardsDb::default())).with_now(Box::new(move || now));
     t.local_offset = LocalOffset::fixed(OFFSET_MIN);
     t.log_anchor = Box::new(move |_| mtime);
     t.on_match = Box::new(move |rec, catchup| {

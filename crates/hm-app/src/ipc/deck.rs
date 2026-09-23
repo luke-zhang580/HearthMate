@@ -19,7 +19,10 @@
 //! [`crate::stores::Stores::cards_snapshot`] 给的**不可变快照 `Arc`**。
 
 // 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
-#![allow(clippy::result_unit_err)]
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -403,7 +406,6 @@ fn encode_deck_blocking(
 /// `validate::parse_encode_deck` 的输出 → `hm_core::deckstring::DeckDefinition`。
 fn encode_input(parsed: &Value) -> Option<hm_core::deckstring::DeckDefinition> {
     let format = parsed.get("format")?.as_f64()?;
-    #[allow(clippy::cast_possible_truncation)]
     let format = format as i64;
     let heroes: Vec<i64> = parsed
         .get("heroes")?

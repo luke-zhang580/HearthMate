@@ -306,9 +306,7 @@ pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
 /// 2. settings.json 与 TS 版不再逐字节兼容（规格 §0.1 第 3 条）。
 #[must_use]
 fn setting_num_value(n: f64) -> Value {
-    #[allow(clippy::float_cmp)]
     if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SETTING_NUM {
-        #[allow(clippy::cast_possible_truncation)]
         return Value::from(n as i64);
     }
     Value::from(n)

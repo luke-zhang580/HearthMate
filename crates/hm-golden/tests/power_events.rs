@@ -157,10 +157,7 @@ fn case_name(case: &Path) -> String {
 
 #[test]
 fn power_events_match_golden() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出（先跑 `npm run dump-golden`）");
-        return;
-    }
+    let _ = hm_golden::require_golden();
     let cases = power_cases();
     assert!(!cases.is_empty(), "fixtures/golden/power 下没有任何用例");
 
@@ -187,10 +184,7 @@ fn power_events_match_golden() {
 /// 真实日志（`meta.source == "real"`）必须单独可见地通过——它是唯一一份非合成输入。
 #[test]
 fn real_log_case_matches_golden() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
-        return;
-    }
+    let _ = hm_golden::require_golden();
     let mut checked = 0usize;
     for case in power_cases() {
         let meta: Value = serde_json::from_str(
@@ -215,11 +209,7 @@ fn real_log_case_matches_golden() {
 #[test]
 #[ignore = "基准：cargo test -p hm-golden --release -- --ignored real_log_parse_benchmark --nocapture"]
 fn real_log_parse_benchmark() {
-    if !hm_golden::golden_available() {
-        println!("skip: 金标尚未导出");
-        return;
-    }
-    let case = hm_golden::golden_root()
+    let case = hm_golden::require_golden()
         .join("power")
         .join("real-arena-underground-2026-09-10");
     let input = std::fs::read_to_string(case.join("input.log")).expect("读 input.log 失败");

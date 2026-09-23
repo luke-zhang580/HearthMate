@@ -26,3 +26,6 @@ fixtures/golden/
 # 让 prettier 去改它只会让「重新生成 → format:check 红」循环往复
 crates/hm-core/tests/fixtures/
 crates/hm-app/tests/fixtures/
+# cargo-about 的 handlebars 模板（E1-12）：输出是纯文本许可证清单，prettier 的 glimmer 解析器
+# 不认三重花括号的原样插值，也不该去改模板里有意义的空行
+scripts/licenses/

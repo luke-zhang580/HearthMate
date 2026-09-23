@@ -937,7 +937,10 @@ pub enum ReplayOut {
 ///
 /// 有 Decks 要插时先预扫一遍 `[start, end)` 数 Power 行的跨日回退（CR-03），
 /// 让 Power 与 Decks 走同一套「文件尾锚定 + 前向展开」。两个锚点都须已在墙钟帧。
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "追赶回放的读指针、两份锚点与 Decks 存量逐个显式传入，裹成只用一次的结构体反而难读"
+)]
 pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     start: u64,

@@ -84,7 +84,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use hm_core::bg::BgOps;
 use hm_core::cards_db::{BgCard, BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
@@ -233,6 +233,47 @@ impl hm_core::CardsDb for SharedCards {
     }
 }
 
+/// 取引擎内部锁；**中毒时自愈**（C3-04，把 AR-05「panic 后重建」延伸到引擎）。
+///
+/// 持锁方 panic（如 `PowerLogParser::handle_line_into` 在某一行上 panic）后，监督器会捕获并
+/// 重启日志循环；但这些锁住在 [`Engine`] 里、不随循环重建，原先所有调用点都是
+/// `if let Ok(..) = m.lock()`，中毒后整场会话静默跳过、不再解析任何一行。
+///
+/// 现在：取出内部值、用 `recover` 把可能停在半途的状态重置、清掉中毒标记、记一条 error，
+/// 然后照常返回守卫。解析器的重置口径与「换会话」相同（`reset()`：等下一个 `CREATE_GAME`
+/// 重新开始），不会把半截实体表带进后续解析。
+fn lock_or_recover<'a, T>(
+    m: &'a Mutex<T>,
+    what: &str,
+    recover: impl FnOnce(&mut T),
+) -> MutexGuard<'a, T> {
+    match m.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            recover(&mut guard);
+            m.clear_poison();
+            tracing::error!("[engine] {what} 的锁已中毒（持锁方 panic），已重置状态后继续");
+            guard
+        }
+    }
+}
+
+/// Power.log 解析器的锁：中毒时 `reset()`（半截实体表不可信）。
+fn lock_power(m: &Mutex<PowerLogParser>) -> MutexGuard<'_, PowerLogParser> {
+    lock_or_recover(m, "Power.log 解析器", PowerLogParser::reset)
+}
+
+/// Decks.log 解析器的锁：中毒时 `reset()`（半截卡组块不可信）。
+fn lock_decks(m: &Mutex<DecksLogParser>) -> MutexGuard<'_, DecksLogParser> {
+    lock_or_recover(m, "Decks.log 解析器", DecksLogParser::reset)
+}
+
+/// 只存数值 / 队列、没有「半途状态」的锁：中毒时原样保留内容。
+fn lock_keep<'a, T>(m: &'a Mutex<T>, what: &str) -> MutexGuard<'a, T> {
+    lock_or_recover(m, what, |_| {})
+}
+
 /// `Decks.log` 解析器与 `Tracker::decks` 的桥。
 ///
 /// 解析器归 [`Engine`]（`reset_parsers` / 换会话要清它），`Tracker` 又要读它的两个候选
@@ -251,38 +292,34 @@ struct DecksBridge {
 
 impl DecksSource for DecksBridge {
     fn bindable_queued(&self) -> Option<DeckCandidate> {
-        let p = self.parser.lock().ok()?;
+        let p = lock_decks(&self.parser);
         DecksSource::bindable_queued(&*p)
     }
     fn last_edited(&self) -> Option<DeckCandidate> {
-        let p = self.parser.lock().ok()?;
+        let p = lock_decks(&self.parser);
         DecksSource::last_edited(&*p)
     }
     fn allow_stale_bind(&mut self) {
-        if let Ok(mut p) = self.parser.lock() {
-            DecksSource::allow_stale_bind(&mut *p);
-        }
+        let mut p = lock_decks(&self.parser);
+        DecksSource::allow_stale_bind(&mut *p);
     }
     fn reset(&mut self) {
-        if let Ok(mut p) = self.parser.lock() {
-            DecksSource::reset(&mut *p);
-        }
+        let mut p = lock_decks(&self.parser);
+        DecksSource::reset(&mut *p);
     }
     fn handle_line(&mut self, raw: &str) -> bool {
-        let Ok(mut p) = self.parser.lock() else {
-            return false;
-        };
+        let mut p = lock_decks(&self.parser);
         let Some(block) = DecksLogParser::handle_line(&mut p, raw) else {
             return false;
         };
         drop(p);
         let fires = block_triggers_sync(&block);
-        if let Ok(mut sink) = self.sink.lock() {
-            if sink.len() >= ARENA_QUEUE_MAX {
-                sink.remove(0);
-            }
-            sink.push(block);
+        // 块队列没有半途状态（push / remove 之间 panic 不会留下坏元素），中毒时原样保留
+        let mut sink = lock_keep(&self.sink, "Decks.log 卡组块队列");
+        if sink.len() >= ARENA_QUEUE_MAX {
+            sink.remove(0);
         }
+        sink.push(block);
         fires
     }
 }
@@ -441,9 +478,7 @@ impl Engine {
             // TS `clearAfterGame` 的 `this.power.reset()`：跨局实体 id 会复用，不清的话
             // 上一局的卡面会被带进新局。四个 `clear_after_game` 触发点都会调到这里。
             .with_power_reset(Box::new(move || {
-                if let Ok(mut p) = power_reset.lock() {
-                    p.reset();
-                }
+                lock_power(&power_reset).reset();
             }))
             .with_now(Box::new(hm_data::clock::system_now_ms));
         let mut tracker = tracker;
@@ -452,17 +487,17 @@ impl Engine {
         let local_offset = hm_data::clock::LocalTz::System.local_offset();
         tracker.local_offset = local_offset.clone();
         // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：锁内不做 IO，读锁外备好的缓存
-        tracker.log_anchor = Box::new(move |_key| anchor_read.lock().map(|v| *v).unwrap_or(0));
+        tracker.log_anchor = Box::new(move |_key| *lock_keep(&anchor_read, "Power.log 锚点"));
         tracker.on_change = Box::new(move || {
             change_sig.changed.store(true, Ordering::Release);
         });
         tracker.on_match = Box::new(move |record, catchup| {
-            if let Ok(mut q) = match_sig.matches.lock() {
-                if q.len() >= MATCH_QUEUE_MAX {
-                    q.remove(0);
-                }
-                q.push((record, catchup));
+            // 待落库战绩：中毒时原样保留，丢了就是丢战绩
+            let mut q = lock_keep(&match_sig.matches, "待落库战绩队列");
+            if q.len() >= MATCH_QUEUE_MAX {
+                q.remove(0);
             }
+            q.push((record, catchup));
         });
 
         let engine = Engine {
@@ -594,7 +629,8 @@ impl Engine {
         let mut events = Vec::new();
         // 解析器的锁**必须在喂事件之前放掉**：`clear_after_game` 会经
         // `Tracker::on_power_reset` 回调回来再锁一次同一把锁。
-        if let Ok(mut p) = self.power.lock() {
+        {
+            let mut p = lock_power(&self.power);
             for line in lines {
                 p.handle_line_into(line, &mut events);
             }
@@ -614,9 +650,7 @@ impl Engine {
     /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`（CR-06）：收口撤销守卫时
     /// 不能冲掉追赶回放里真实读到的「正在观战」。
     pub fn set_spectate_guard(&mut self, begin: bool) {
-        if let Ok(mut p) = self.power.lock() {
-            p.set_catchup_guard(begin);
-        }
+        lock_power(&self.power).set_catchup_guard(begin);
     }
 
     /// TS `decks.handleLine` → `syncDeck`（外加 `bootArena.wireArenaQueuedDeck` 的那一路）。
@@ -625,11 +659,10 @@ impl Engine {
         // 块时自己触发 `syncDeck`（`library` 块不触发，口径在 hm-core 那一侧）。
         self.tracker.feed_decks(lines.iter().map(String::as_str));
         // 桥顺带攒下的块搬到出口队列（`Stores::bind_arena_queue_deck` 的入料）
-        let blocks = self
-            .deck_block_sink
-            .lock()
-            .map(|mut q| std::mem::take(&mut *q))
-            .unwrap_or_default();
+        let blocks = std::mem::take(&mut *lock_keep(
+            &self.deck_block_sink,
+            "Decks.log 卡组块队列",
+        ));
         for b in blocks {
             if self.deck_blocks.len() >= ARENA_QUEUE_MAX {
                 self.deck_blocks.remove(0);
@@ -683,7 +716,8 @@ impl Engine {
     /// 换会话目录（TS `resetSession(logSessionKey)`）。`anchor_ms` 是 `Power.log` 的 mtime。
     pub fn reset_session(&mut self, key: &str, anchor_ms: i64, arena_anchor: SessionAnchor) {
         self.set_log_anchor(anchor_ms);
-        if let Ok(mut p) = self.power.lock() {
+        {
+            let mut p = lock_power(&self.power);
             p.reset();
             p.reset_spectating();
         }
@@ -695,20 +729,14 @@ impl Engine {
 
     /// 文件被截断（炉石重开了同名文件）：解析器状态必须一起丢。
     pub fn reset_parsers(&mut self) {
-        if let Ok(mut p) = self.power.lock() {
-            p.reset();
-        }
-        if let Ok(mut p) = self.decks.lock() {
-            p.reset();
-        }
+        lock_power(&self.power).reset();
+        lock_decks(&self.decks).reset();
         self.loading.reset();
     }
 
     /// 锁外读好的 `Power.log` mtime（`Tracker::log_anchor` 的数据源）。
     pub fn set_log_anchor(&mut self, mtime_ms: i64) {
-        if let Ok(mut v) = self.log_anchor_ms.lock() {
-            *v = mtime_ms;
-        }
+        *lock_keep(&self.log_anchor_ms, "Power.log 锚点") = mtime_ms;
     }
 
     /// 排一次「结算后 10 s 清场」与「解绑宽限」的到期时刻（TS 的两个 `setTimeout`）。
@@ -763,11 +791,7 @@ impl Engine {
 
     /// 取走待落库的战绩（→ `Stores::on_match`）。
     pub fn take_matches(&mut self) -> Vec<(MatchRecord, bool)> {
-        self.signals
-            .matches
-            .lock()
-            .map(|mut q| std::mem::take(&mut *q))
-            .unwrap_or_default()
+        std::mem::take(&mut *lock_keep(&self.signals.matches, "待落库战绩队列"))
     }
 
     /// 取走**全部**待消费的竞技场事件与各自的 `catchup` 旗标（→ `Stores::on_arena_event`）。
@@ -851,7 +875,7 @@ impl Engine {
     /// `hs.logIngestError`（watcher 降级文案 + 本局解析异常摘要）。
     #[must_use]
     pub fn log_ingest_error(&self) -> Option<String> {
-        let report = self.power.lock().ok().and_then(|p| p.parse_error_report());
+        let report = lock_power(&self.power).parse_error_report();
         let text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
         if self.arena_dropped == 0 {
             return text;
@@ -1213,6 +1237,63 @@ mod tests {
         let dir = std::env::temp_dir().join("hm-engine-test-cards");
         let db = hm_data::cards::CardsDb::new(dir, hm_data::cards::db::CardsDbOptions::default());
         Engine::new(Arc::new(db), "zhCN", &rules_dir())
+    }
+
+    /// 真实日志开头一段（`CREATE_GAME` 起），喂进去必然建出一局。
+    fn real_log_head(n: usize) -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log");
+        std::fs::read_to_string(&path)
+            .expect("读真实日志夹具")
+            .lines()
+            .take(n)
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// 让一把锁中毒：另起线程持锁 panic（与 `handle_line_into` 持锁 panic 同一形态）。
+    fn poison<T: Send + 'static>(m: &Arc<std::sync::Mutex<T>>) {
+        let m = Arc::clone(m);
+        let _ = std::thread::spawn(move || {
+            let _g = m.lock();
+            panic!("C3-04：模拟解析器持锁 panic");
+        })
+        .join();
+    }
+
+    /// 对照组：锁没中毒时，这段日志建出一局。
+    #[test]
+    fn real_log_head_starts_a_game() {
+        let mut e = engine();
+        e.feed_power(&real_log_head(400), false);
+        assert!(e.state_snapshot().game.in_game);
+    }
+
+    /// C3-04：解析器持锁 panic 后（监督器重启日志循环），引擎必须自愈继续解析；
+    /// 原先每次 `feed_power` 的 `if let Ok(..)` 都跳过，整场会话静默不再解析任何行。
+    #[test]
+    fn poisoned_power_parser_lock_recovers_and_keeps_parsing() {
+        let mut e = engine();
+        poison(&e.power);
+        assert!(e.power.is_poisoned());
+        e.feed_power(&real_log_head(400), false);
+        assert!(
+            e.state_snapshot().game.in_game,
+            "中毒后解析器必须重置并继续解析"
+        );
+        assert!(!e.power.is_poisoned(), "恢复后应清掉中毒标记");
+    }
+
+    /// C3-04：Decks.log 解析器（与 `Tracker::decks` 共持的那把锁）同样自愈。
+    #[test]
+    fn poisoned_decks_parser_lock_recovers() {
+        let mut e = engine();
+        poison(&e.decks);
+        e.reset_parsers();
+        assert!(!e.decks.is_poisoned());
+        poison(&e.deck_block_sink);
+        e.feed_decks(&["D 10:00:00.0000000 Decks.Note() - noise".to_string()]);
+        assert!(!e.deck_block_sink.is_poisoned());
     }
 
     #[test]

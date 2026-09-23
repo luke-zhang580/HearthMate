@@ -90,7 +90,10 @@ pub fn dpi_ok(dpi: u32) -> bool {
 
 /// 组装上报对象；frame/client 不合法就整条判「没找到窗口」，宁可回落显示器逻辑也不发脏数据。
 /// 最小化是例外：此时矩形本来就无意义，但 minimized 这个事实本身要送出去（悬浮层要隐藏）。
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "协议 §3 hsWindow 的各字段逐个传入，便于与协议文档逐项对照"
+)]
 pub fn build_window(
     pid: u32,
     hwnd: u64,
@@ -353,7 +356,6 @@ mod imp {
     /// 非 Windows 占位：侧车照常运行并输出 present=false，便于在开发机上跑协议与调度。
     pub fn init_dpi_awareness() {}
 
-    #[allow(dead_code)]
     pub fn find_main_window(_pid: u32) -> Option<u64> {
         None
     }

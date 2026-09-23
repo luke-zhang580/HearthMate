@@ -632,7 +632,8 @@ export interface MatchBgCombatMinion extends BgMinionTraits {
   name?: string;
   atk: number;
   health: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）；本波为避免与并行分支冲突保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   cost?: number;
   taunt?: boolean;
   divineShield?: boolean;
@@ -669,7 +670,8 @@ export interface BgBoardCardVM extends BgMinionTraits {
   cost: number;
   atk?: number;
   health?: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -1775,7 +1777,8 @@ export interface SimMinion extends BgMinionTraits {
   cardId: string;
   atk: number;
   health: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;

@@ -105,7 +105,7 @@ fn matches_cases_match_ts_golden() {
     let dir = cases_dir();
     assert!(
         dir.is_dir(),
-        "金标缺 {}（先跑 `npm run dump-golden`）",
+        "金标缺 {}（fixtures/golden 随仓库入库，缺失说明检出不完整）",
         dir.display()
     );
     let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)

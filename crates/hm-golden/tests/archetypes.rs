@@ -46,21 +46,16 @@ fn data_file() -> PathBuf {
         .join("archetypes.json")
 }
 
-/// 读 `data/archetypes.json` 原文；缺失时返回 `None`（skip 而不是红）。
-fn raw_file() -> Option<Value> {
+/// 读 `data/archetypes.json` 原文；随仓库入库，缺失即失败（C3-01：不再 skip 成通过）。
+fn raw_file() -> Value {
     let path = data_file();
-    if !path.is_file() {
-        println!("skip: {} 不存在", path.display());
-        return None;
-    }
-    Some(
-        serde_json::from_str(&std::fs::read_to_string(&path).expect("读 archetypes.json 失败"))
-            .expect("解析 archetypes.json 失败"),
-    )
+    hm_golden::require_file(&path);
+    serde_json::from_str(&std::fs::read_to_string(&path).expect("读 archetypes.json 失败"))
+        .expect("解析 archetypes.json 失败")
 }
 
-fn builtin_archetypes() -> Option<(Vec<Archetype>, Value)> {
-    let raw = raw_file()?;
+fn builtin_archetypes() -> (Vec<Archetype>, Value) {
+    let raw = raw_file();
     let list = raw
         .get("archetypes")
         .and_then(Value::as_array)
@@ -69,14 +64,14 @@ fn builtin_archetypes() -> Option<(Vec<Archetype>, Value)> {
         .iter()
         .map(|v| serde_json::from_value(v.clone()).expect("原型条目结构非法"))
         .collect();
-    Some((parsed, raw))
+    (parsed, raw)
 }
 
-fn loaded_db() -> Option<ArchetypeDb> {
-    let raw = raw_file()?;
+fn loaded_db() -> ArchetypeDb {
+    let raw = raw_file();
     let mut db = ArchetypeDb::new();
     db.load_from_values(std::slice::from_ref(&raw));
-    Some(db)
+    db
 }
 
 fn core_ids(a: &Archetype) -> Vec<String> {
@@ -88,9 +83,7 @@ fn core_ids(a: &Archetype) -> Vec<String> {
 
 #[test]
 fn builtin_file_is_structurally_valid() {
-    let Some((list, raw)) = builtin_archetypes() else {
-        return;
-    };
+    let (list, raw) = builtin_archetypes();
     assert!(
         list.len() >= 12,
         "原型数应覆盖主流环境，实际 {}",
@@ -158,9 +151,7 @@ fn builtin_file_is_structurally_valid() {
 
 #[test]
 fn builtin_has_no_classic_cards() {
-    let Some((list, _)) = builtin_archetypes() else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
     // TS：/^(?:CORE_)?(?:EX1|CS1|CS2|NEW1)_/
     let classic = |c: &str| {
         let base = c.strip_prefix("CORE_").unwrap_or(c);
@@ -184,9 +175,8 @@ fn builtin_has_no_classic_cards() {
 
 #[test]
 fn every_archetype_matches_its_own_core_cards() {
-    let (Some((list, _)), Some(db)) = (builtin_archetypes(), loaded_db()) else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
+    let db = loaded_db();
     for a in &list {
         let played = core_ids(a);
         let hit = db
@@ -225,9 +215,8 @@ fn every_archetype_matches_its_own_core_cards() {
 
 #[test]
 fn single_card_only_concludes_for_quest_archetypes() {
-    let (Some((list, _)), Some(db)) = (builtin_archetypes(), loaded_db()) else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
+    let db = loaded_db();
     for a in &list {
         let first = archetype_card_id(&a.core_cards[0]).to_string();
         if a.min_matches == 1 {
@@ -261,9 +250,8 @@ fn single_card_only_concludes_for_quest_archetypes() {
 
 #[test]
 fn quest_exclude_card_suppresses_sibling() {
-    let (Some((list, _)), Some(db)) = (builtin_archetypes(), loaded_db()) else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
+    let db = loaded_db();
     let face = list
         .iter()
         .find(|a| a.id.starts_with("hunter-companion"))
@@ -290,9 +278,8 @@ fn quest_exclude_card_suppresses_sibling() {
 
 #[test]
 fn core_prefix_normalization_on_real_data() {
-    let (Some((list, _)), Some(db)) = (builtin_archetypes(), loaded_db()) else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
+    let db = loaded_db();
     let face = list
         .iter()
         .find(|a| a.id.starts_with("hunter-companion"))
@@ -313,9 +300,7 @@ fn core_prefix_normalization_on_real_data() {
 
 #[test]
 fn same_class_core_cards_are_disjoint() {
-    let Some((list, _)) = builtin_archetypes() else {
-        return;
-    };
+    let (list, _) = builtin_archetypes();
     let mut by_class: IndexMap<&str, Vec<&Archetype>> = IndexMap::new();
     for a in &list {
         by_class.entry(a.klass.as_str()).or_default().push(a);
@@ -336,9 +321,8 @@ fn same_class_core_cards_are_disjoint() {
 
 #[test]
 fn builtin_patch_tag_matches_comment() {
-    let (Some(db), Some(raw)) = (loaded_db(), raw_file()) else {
-        return;
-    };
+    let db = loaded_db();
+    let raw = raw_file();
     let patch = raw["patch"].as_str().expect("patch 必须是字符串");
     assert_eq!(db.patch_tag(), Some(patch));
     assert!(

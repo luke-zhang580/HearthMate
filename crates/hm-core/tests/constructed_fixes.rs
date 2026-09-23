@@ -3,66 +3,12 @@
 //! 每条先按旧行为写成红测，再修到绿；场景都用 [`PowerEvent`] 直接喂 [`Tracker`]，
 //! 断言会话字段或 VM，出问题时能直接指到分支。
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::model::DeckEntry;
 use hm_core::tracker::Tracker;
 use hm_core::types::OppHandOrigin;
-use indexmap::IndexMap;
-
-#[derive(Debug, Default)]
-struct TinyDb {
-    by_id: IndexMap<String, CardData>,
-}
-
-impl CardsDb for TinyDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    /// 奥秘池：卡库里所有带 SECRET 机制的牌（职业不分）。
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        self.by_id
-            .values()
-            .filter(|c| c.has_mechanic("SECRET"))
-            .cloned()
-            .collect()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.by_id.get(card_id).and_then(|c| c.card_class.clone())
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
-    }
-}
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
     CardData {
@@ -84,8 +30,11 @@ fn secret(id: &str, dbf_id: i64) -> CardData {
 }
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    let db = TinyDb {
-        by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
+    // 共用替身（C3-14）：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
+    let db = MapCardsDb {
+        class_lookup: true,
+        secrets_by_mechanic: true,
+        ..MapCardsDb::from_cards(cards)
     };
     Tracker::new(Box::new(db)).with_now(Box::new(|| 1_789_819_200_000))
 }

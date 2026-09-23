@@ -2302,22 +2302,34 @@ fn push_hero_trinket(session: &mut BgSession, hero_eid: i64, entity_id: i64, car
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, RelatedGroups};
-    use std::sync::Arc;
+    use crate::cards_db::CardData;
+    use crate::test_support::{BgPoolRule, MapCardsDb};
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
     ///
-    /// [`CardsDb`] 的查表面统一成 `Option<&CardData>`，
-    /// `bg_card` / `bg_card_by_alias` 由 trait 默认实现从它投影，这里只存 `CardData`。
-    #[derive(Debug, Default)]
-    struct FakeDb {
-        cards: IndexMap<String, CardData>,
-        dark_gifts: Vec<String>,
-        /// 带 techLevel 但不在随从池里的卡（金卡 `TB_BaconUps_*` 之类）。
-        not_pool: Vec<String>,
+    /// 共用替身（C3-14）：精确 id、不查 dbf、非标准，随从池 = 有 techLevel 的卡减去排除名单
+    /// （金卡 `TB_BaconUps_*` 之类带等级却不在池里）。`bg_card` / `bg_card_by_alias` 由 trait
+    /// 默认实现从 `CardData` 投影。
+    type FakeDb = MapCardsDb;
+
+    fn fake_db() -> FakeDb {
+        MapCardsDb {
+            dbf_lookup: false,
+            standard_sets: false,
+            bg_pool: BgPoolRule::TechLevelExcept(Vec::new()),
+            ..MapCardsDb::default()
+        }
     }
 
-    impl FakeDb {
+    /// 造卡的便捷方法（扩展 trait：不在共用替身上加只服务本文件的固有方法）。
+    trait FakeDbExt: Sized {
+        fn with(self, id: &str, card_type: &str, cost: i64, tier: Option<i64>) -> Self;
+        fn with_races(self, id: &str, tier: i64, races: &[&str]) -> Self;
+        /// 带 techLevel 但不在随从池里的卡。
+        fn exclude_from_pool(&mut self, id: &str);
+    }
+
+    impl FakeDbExt for FakeDb {
         fn with(mut self, id: &str, card_type: &str, cost: i64, tier: Option<i64>) -> Self {
             self.cards.insert(
                 id.to_string(),
@@ -2347,60 +2359,11 @@ mod tests {
             );
             self
         }
-    }
 
-    impl CardsDb for FakeDb {
-        fn get(&self, card_id: &str) -> Option<&CardData> {
-            self.cards.get(card_id)
-        }
-        /// 假库不建别名索引：与合并前 `bg_card_by_alias == bg_card` 的口径一致。
-        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-            self.cards.get(card_id)
-        }
-        fn get_by_dbf(&self, _dbf_id: i64) -> Option<&CardData> {
-            None
-        }
-        fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-            RelatedGroups::default()
-        }
-        fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-            Vec::new()
-        }
-        fn collectible_pool(
-            &self,
-            _filter: &crate::rules::gen_pool::GenPoolFilter,
-            _format: crate::cards_db::CardPoolFormat,
-            _klass: Option<&str>,
-        ) -> Vec<CardData> {
-            Vec::new()
-        }
-        fn class_of(&self, _card_id: &str) -> Option<String> {
-            None
-        }
-        fn is_dark_gift(&self, card_id: &str) -> bool {
-            self.dark_gifts.iter().any(|id| id == card_id)
-        }
-        fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-            false
-        }
-        fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-            None
-        }
-        fn is_standard_set(&self, _set: &str) -> bool {
-            false
-        }
-        fn bg_minions_by_tier(&self) -> BgMinionPool {
-            let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
-            for card in self.cards.values() {
-                if self.not_pool.contains(&card.id) {
-                    continue;
-                }
-                let Some(tier) = card.tech_level else {
-                    continue;
-                };
-                buckets.entry(tier).or_default().push(card.to_bg_card());
+        fn exclude_from_pool(&mut self, id: &str) {
+            if let BgPoolRule::TechLevelExcept(excluded) = &mut self.bg_pool {
+                excluded.push(id.to_string());
             }
-            Arc::new(buckets)
         }
     }
 
@@ -2498,7 +2461,7 @@ mod tests {
     /// B1：只记我方占用（对手每场战斗都是新建实体，计进去只会越打越离谱）。
     #[test]
     fn pool_holding_counts_my_side_only() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
@@ -2514,7 +2477,7 @@ mod tests {
     /// B1：卖出 / 回手自动回补——日志里并没有「卖出」这个事件，靠的就是离场释放。
     #[test]
     fn pool_holding_refunds_on_leave() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         assert_eq!(h.ops.session().bg_pool_seen.get("BG_A"), Some(&1));
@@ -2525,7 +2488,7 @@ mod tests {
     /// 三连守恒：金卡占 3 份。
     #[test]
     fn golden_minion_holds_three_copies() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(60, "BG_A_G", 1, "HAND", "PLAY"));
         assert_eq!(
@@ -2538,7 +2501,7 @@ mod tests {
     /// 战斗窗口内的离场是过程态，不释放份额（否则「余 n」会在每场战斗里来回跳）。
     #[test]
     fn combat_window_does_not_refund_pool_holding() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         h.ops.session_mut().bg_in_combat = true;
@@ -2556,7 +2519,7 @@ mod tests {
     /// 按可用部落过滤 + Duo 的「余 n」不可信标记。
     #[test]
     fn pool_vm_filters_races_and_flags_duo_doubt() {
-        let db = FakeDb::default()
+        let db = fake_db()
             .with_races("BG_M", 1, &["MURLOC"])
             .with_races("BG_K", 1, &["MECH"])
             .with_races("BG_N", 1, &[]);
@@ -2599,7 +2562,7 @@ mod tests {
     /// 契约：本构建不提供战斗模拟。
     #[test]
     fn bg_vm_always_reports_simulation_unsupported() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let h = Harness::new("GT_BATTLEGROUNDS");
         let vm = h.ops.bg_vm(&h.cs.ctx(&db)).expect("战棋局必有 VM");
         assert_eq!(
@@ -2620,7 +2583,7 @@ mod tests {
     /// 英雄选择候选只在对局早期收；选定后离手即清。
     #[test]
     fn hero_picks_only_before_turn_cutoff() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         let mut hero_zone = zone(70, "TB_BaconShop_HERO_11", 1, "CREATED", "HAND");
         if let PowerEvent::Zone { card_type, .. } = &mut hero_zone {
@@ -2646,7 +2609,7 @@ mod tests {
     /// Dark Gift：卡库名单优先，名单缺失时退回 BG36 礼品附魔 id 形态。
     #[test]
     fn dark_gift_falls_back_to_id_shape() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         let ctx_db: &dyn CardsDb = &db;
         h.ops.note_bg_dark_gift("BG36_110", &h.cs.ctx(ctx_db));
@@ -2657,7 +2620,7 @@ mod tests {
 
         let listed = FakeDb {
             dark_gifts: vec!["WHATEVER".into()],
-            ..FakeDb::default()
+            ..fake_db()
         };
         let mut h2 = Harness::new("GT_BATTLEGROUNDS");
         let listed_db: &dyn CardsDb = &listed;
@@ -2668,7 +2631,7 @@ mod tests {
     /// 血线与英雄行都走 `bg_hero_hp` 这**唯一**一份有效生命算法。
     #[test]
     fn hp_curve_and_hero_row_share_one_effective_health() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "HEALTH", 40));
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "DAMAGE", 12));
@@ -2696,7 +2659,7 @@ mod tests {
     /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记。
     #[test]
     fn next_opponent_flag_is_refreshed_for_all_heroes() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &tag(10, 1, "TB_BaconShop_HERO_01", "HEALTH", 40));
         h.feed(&db, &tag(11, 2, "TB_BaconShop_HERO_02", "HEALTH", 40));
@@ -2726,7 +2689,7 @@ mod tests {
     /// 一局结束整份换新。
     #[test]
     fn reset_after_game_clears_everything() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
         assert!(!h.ops.session().bg_pool_seen.is_empty());
@@ -2764,7 +2727,7 @@ mod tests {
     /// 「战斗过程态」拦下 → 卖出不回补。释放守卫只看 `bg_in_combat`。
     #[test]
     fn shop_phase_after_combat_refunds_sold_minion() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &turn(1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
@@ -2781,7 +2744,7 @@ mod tests {
     /// CR-14：战后商店阶段三连——3 张普通离场 −3、金卡入手 +3，净 3 份（余 12，不是 9）。
     #[test]
     fn triple_in_shop_after_combat_holds_three_copies() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &turn(1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
@@ -2813,7 +2776,7 @@ mod tests {
     /// 战斗中阵亡的原占用照旧不释放。
     #[test]
     fn combat_clones_do_not_add_holding() {
-        let db = FakeDb::default().with("BG_A", "MINION", 0, Some(1));
+        let db = fake_db().with("BG_A", "MINION", 0, Some(1));
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &turn(1));
         h.feed(&db, &zone(50, "BG_A", 1, "HAND", "PLAY"));
@@ -2838,9 +2801,10 @@ mod tests {
     /// 本局有机械时机械随从不能整档消失；「已见种族」也按同一口径记。
     #[test]
     fn mech_subset_keeps_mechanical_minions_in_pool() {
-        let db = FakeDb::default()
-            .with_races("BG_K", 1, &["MECHANICAL"])
-            .with_races("BG_M", 1, &["MURLOC"]);
+        let db =
+            fake_db()
+                .with_races("BG_K", 1, &["MECHANICAL"])
+                .with_races("BG_M", 1, &["MURLOC"]);
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(&db, &tag(1, 1, "", "BACON_SUBSET_MECHANICAL", 1));
         let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
@@ -2865,7 +2829,7 @@ mod tests {
                 ..base
             },
         );
-        db.not_pool.push(golden_id.to_string());
+        db.exclude_from_pool(golden_id);
         db
     }
 
@@ -2874,7 +2838,7 @@ mod tests {
     #[test]
     fn tb_bacon_ups_golden_normalizes_to_pool_card() {
         let db = with_ups_golden(
-            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            fake_db().with("BGS_004", "MINION", 0, Some(1)),
             "TB_BaconUps_079",
             "BGS_004",
         );
@@ -2898,7 +2862,7 @@ mod tests {
     #[test]
     fn golden_normalization_requires_same_tier() {
         let mut db = with_ups_golden(
-            FakeDb::default().with("BGS_004", "MINION", 0, Some(1)),
+            fake_db().with("BGS_004", "MINION", 0, Some(1)),
             "TB_BaconUps_079",
             "BGS_004",
         );
@@ -2933,7 +2897,7 @@ mod tests {
     /// 登记成「我的英雄」，真选的那个反被当成重复拒收。
     #[test]
     fn hero_candidates_in_hand_do_not_claim_my_hero() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS");
         h.feed(
             &db,
@@ -2968,7 +2932,7 @@ mod tests {
     /// 否则队友的交手对手会覆盖我的，对手随从全被拒收。
     #[test]
     fn next_opponent_only_from_local_player_entity() {
-        let db = FakeDb::default();
+        let db = fake_db();
         let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
         h.feed(&db, &tag(2, 1, "", "NEXT_OPPONENT_PLAYER_ID", 3));
         h.feed(&db, &tag(5, 4, "", "NEXT_OPPONENT_PLAYER_ID", 7));

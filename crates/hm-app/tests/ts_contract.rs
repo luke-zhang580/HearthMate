@@ -1,7 +1,11 @@
-//! 契约守卫：把 hm-core 的契约类型用 ts-rs 导出到 `src/shared/generated/types.rs.ts`，
+//! 契约守卫：把 hm-core 的契约类型用 ts-rs 导出成 `types.rs.ts` 对照件，
 //! 再与 `src/shared/types.ts` 中**同名接口的字段集合**逐一比对（缺字段 / 多字段都红）。
 //!
 //! 规格 §2.1 最后一条。前端**暂不** import 生成物——它只是给人看的对照件与本测试的产物。
+//!
+//! 对照件写到 `CARGO_TARGET_TMPDIR/ts_contract/types.rs.ts`（C3-14）：此前写进源码树
+//! `src/shared/generated/`，一条「只读」的测试会改动工作区，并行跑 `cargo test` 时几个进程还会
+//! 用非原子 `fs::write` 抢写同一个文件。现在落在目标目录里，先写临时文件再改名。
 //!
 //! TS 侧的扫描是手写的括号深度扫描，不引 TypeScript 编译器：`src/shared/types.ts` 里
 //! 只有 `export interface`（含 `extends`）与 `export type` 两种声明，够用了。
@@ -450,9 +454,12 @@ fn export_and_compare_with_types_ts() {
         // `number`）。这里只做这一处文字替换，让对照件读起来与 types.ts 同构。
         let _ = writeln!(file, "export {}\n", e.decl.replace("bigint", "number"));
     }
-    let out_dir = root.join("src").join("shared").join("generated");
-    std::fs::create_dir_all(&out_dir).expect("创建 generated 目录失败");
-    std::fs::write(out_dir.join("types.rs.ts"), &file).expect("写导出物失败");
+    // 对照件落在目标目录（C3-14）：不改源码树；临时文件 + rename，并行测试进程不会读到半份
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ts_contract");
+    std::fs::create_dir_all(&out_dir).expect("创建对照件目录失败");
+    let tmp = out_dir.join(format!("types.rs.ts.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, &file).expect("写导出物失败");
+    std::fs::rename(&tmp, out_dir.join("types.rs.ts")).expect("改名导出物失败");
 
     // ── 2. 扫描 TS 契约 ──
     let ts_src = std::fs::read_to_string(root.join("src").join("shared").join("types.ts"))

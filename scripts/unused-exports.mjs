@@ -30,8 +30,9 @@ const ALL = Symbol('all');
 const rel = (abs) => path.relative(projectRoot, abs).replaceAll('\\', '/');
 
 /**
- * 扫描面之外的目录。`src/shared/generated/` 是 Rust 侧 `cargo test --features ts-export`
- * 写出的契约对照件：不入版本库（.gitignore）、前端不 import，eslint 与 prettier 都已排除。
+ * 扫描面之外的目录。`src/shared/generated/` 曾是 Rust 侧 `cargo test --features ts-export`
+ * 写出契约对照件的位置（C3-14 起改写到 cargo 目标目录，旧检出里可能还残留）：不入版本库
+ * （.gitignore）、前端不 import，eslint 与 prettier 都已排除。
  * 把它算进来会让本脚本的结论**取决于跑没跑过 cargo**——实测「零 import 的导出」会从 58 跳到 220，
  * 其中 162 条全是那一个文件里的类型别名。
  */

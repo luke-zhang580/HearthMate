@@ -25,10 +25,13 @@
 //!
 //! # 前置条件
 //!
-//! 需要 `dist/main/stats.js`（`npm run build`，或只跑
-//! `tsc -p tsconfig.shared.json && tsc -p tsconfig.main.prod.json`）与本机 `node`。
-//! 两者缺一时本测试**打印跳过说明并通过**——它是兼容性实测，不是工作区门禁；
-//! 缺 TS 产物时让整条 `cargo test` 变红只会逼着人去删测试。
+//! 需要 TS 版的 `dist/main/stats.js` 与本机 `node`。2026-09-22 起 TS 主进程归档到
+//! `archive/electron-ts`，主线的 `npm run build` 不再产出 `dist/main`（`verify-production-build`
+//! 断言它不存在），所以两条用例在主线上**永远缺前置条件**。此前它们「打印跳过说明并通过」，
+//! 每次都计进 passed 却什么都没比（C3-01 同类假绿）；现在标成 `#[ignore]`，在 `cargo test` 的
+//! ignored 计数里可见。要实跑：在归档分支上 `npm run build` 产出 `dist/main/stats.js`，把它放到
+//! 本仓库根的同一路径后执行
+//! `cargo test -p hm-golden --test matches_interop -- --ignored`；前置条件缺失时显式失败。
 //!
 //! # 已知不在覆盖范围内的字段
 //!
@@ -263,20 +266,20 @@ fn run_node(script: &Path, args: &[&str]) -> Option<()> {
     Some(())
 }
 
-fn prerequisites() -> Option<PathBuf> {
+/// 前置条件（只在 `--ignored` 显式运行时求值）：缺哪一样就直接失败，不再静默通过。
+fn prerequisites() -> PathBuf {
     let root = repo_root();
-    if !root.join("dist/main/stats.js").is_file() {
-        println!(
-            "skip: 缺 {}（先跑 `npm run build`）——本测试是格式兼容实测，不是工作区门禁。",
-            root.join("dist/main/stats.js").display()
-        );
-        return None;
-    }
-    if Command::new("node").arg("--version").output().is_err() {
-        println!("skip: 本机没有 node。");
-        return None;
-    }
-    Some(root)
+    let stats = root.join("dist/main/stats.js");
+    assert!(
+        stats.is_file(),
+        "缺 {}：它来自归档分支 archive/electron-ts 的 `npm run build`（主线不再产出 dist/main）",
+        stats.display()
+    );
+    assert!(
+        Command::new("node").arg("--version").output().is_ok(),
+        "本机没有 node，无法跑 TS 一侧"
+    );
+    root
 }
 
 fn read_json(file: &Path) -> Value {
@@ -302,8 +305,9 @@ fn assert_lists_match(actual: &[Value], expected: &[Value], direction: &str) {
 }
 
 #[test]
+#[ignore = "需要归档分支 archive/electron-ts 的 dist/main/stats.js（主线不产出）；见文件头「前置条件」"]
 fn ts_written_store_reads_identically_in_rust() {
-    let Some(root) = prerequisites() else { return };
+    let root = prerequisites();
     let work = tempfile::tempdir().expect("临时目录");
     let script = work.path().join("interop.cjs");
     std::fs::write(&script, INTEROP_CJS).expect("写脚本");
@@ -352,8 +356,9 @@ fn ts_written_store_reads_identically_in_rust() {
 }
 
 #[test]
+#[ignore = "需要归档分支 archive/electron-ts 的 dist/main/stats.js（主线不产出）；见文件头「前置条件」"]
 fn rust_written_store_reads_identically_in_ts() {
-    let Some(root) = prerequisites() else { return };
+    let root = prerequisites();
     let work = tempfile::tempdir().expect("临时目录");
     let script = work.path().join("interop.cjs");
     std::fs::write(&script, INTEROP_CJS).expect("写脚本");
