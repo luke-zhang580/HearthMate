@@ -193,7 +193,7 @@ function forcedColorsBlock(css: string, rel: string): string {
       if (depth === 0) return css.slice(start + head.length, i);
     }
   }
-  assert.fail(`${rel} 的 forced-colors 段花括号不配对`);
+  throw new Error(`${rel} 的 forced-colors 段花括号不配对`);
 }
 
 test('UI-18：强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色', () => {
