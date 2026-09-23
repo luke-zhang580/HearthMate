@@ -354,6 +354,8 @@ pub struct ArenaStore {
     legendary_browse: Vec<ArenaPick>,
     /// 一次性日志重放期（规格 A-22）。
     replaying: bool,
+    /// 冷启动追赶期（`catchup = true` 的事件；IR-B-05）：与重放期同样登记读不到稀有度的轮次。
+    catching_up: bool,
     /// 已记过的选牌事件：run id → {(cardId, 日志时刻)}（B3-15，仅进程内）。
     ///
     /// 同一条 `Client chooses` 重放第二遍（一次性修复重读本会话日志、会话日志里没有 `OnBegin`
@@ -397,6 +399,7 @@ impl ArenaStore {
             package_members_of: None,
             legendary_browse: Vec::new(),
             replaying: false,
+            catching_up: false,
             pick_events: IndexMap::new(),
             rarity_blind_run_ids: IndexSet::new(),
             draft_mode: None,
@@ -947,8 +950,9 @@ impl ArenaStore {
         if safe_card_id.is_empty() || self.runs[index].picks.len() >= MAX_PICKS_PER_RUN {
             return;
         }
-        // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，set_rarity_of 后补做折叠
-        if self.replaying
+        // A-22：重放期卡库还没就绪，读不到稀有度；记下该轮，set_rarity_of 后补做折叠。
+        // 冷启动追赶同理（IR-B-05：C2-10 只补了一次性修复那条路）
+        if (self.replaying || self.catching_up)
             && self
                 .rarity_of
                 .as_ref()
@@ -1535,6 +1539,14 @@ impl ArenaStore {
             self.persist();
         }
         changed
+    }
+
+    /// 标记接下来的事件是否来自冷启动追赶（`catchup = true`，IR-B-05）。
+    ///
+    /// 追赶期与一次性修复一样可能赶在卡库就绪之前：读不到稀有度的选牌要登记，卡库就绪后
+    /// [`ArenaStore::set_rarity_of`] 按同口径补做传说团队预览折叠。调用方处理完这批事件要置回 `false`。
+    pub fn set_catching_up(&mut self, catching_up: bool) {
+        self.catching_up = catching_up;
     }
 
     /// 开始一份日志文件的重放（TS `beginReplaySession`，规格 A-22）。

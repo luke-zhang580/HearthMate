@@ -2007,7 +2007,12 @@ impl Stores {
             self.arena_contains_due.store(0, Ordering::Relaxed);
             self.with_arena(|a| a.finish_contains());
         }
-        self.with_arena(|a| apply_arena_event(a, event, catchup));
+        self.with_arena(|a| {
+            // 冷启动追赶也可能赶在卡库就绪之前：读不到稀有度的选牌照一次性修复同口径登记（IR-B-05）
+            a.set_catching_up(catchup);
+            apply_arena_event(a, event, catchup);
+            a.set_catching_up(false);
+        });
         match event {
             CoreArenaEvent::ContainsBegin { .. } | CoreArenaEvent::Contains { .. } => {
                 self.arena_contains_due.store(
@@ -6109,6 +6114,54 @@ exports.RELATED_CARDS_DATA = {
             ]),
         );
         assert!(s.retry_pending_arena_decks());
+        let picks: Vec<String> = s
+            .with_arena(|a| a.current().map(|r| r.picks.clone()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.card_id)
+            .collect();
+        assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
+    }
+
+    /// IR-B-05：冷启动追赶（`catchup = true`，不走一次性修复）赶在卡库就绪之前时，传说团队预览的
+    /// 多张传说同样登记，卡库就绪后补折叠。旧实现只在一次性修复的重放期登记（C2-10 只补了那条路）。
+    #[test]
+    fn cards_ready_renormalizes_rarity_blind_catchup_runs() {
+        use hm_core::log::arena::ArenaEvent;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.on_arena_event(
+            &ArenaEvent::Begin {
+                run_key: Some("draft:8".into()),
+                ts: Some(1),
+            },
+            true,
+        );
+        for (i, id) in ["LEG_A", "LEG_B", "LEG_C", "COM_A"].into_iter().enumerate() {
+            s.on_arena_event(
+                &ArenaEvent::Pick {
+                    card_id: id.to_string(),
+                    name: String::new(),
+                    ts: Some(2 + i as i64),
+                },
+                true,
+            );
+        }
+        assert_eq!(
+            s.with_arena(|a| a.current().map(|r| r.picks.len())),
+            Some(4),
+            "卡库没就绪：认不出传说，照记"
+        );
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "LEG_A", "dbfId": 9001, "name": "A", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_B", "dbfId": 9002, "name": "B", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "LEG_C", "dbfId": 9003, "name": "C", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "COM_A", "dbfId": 9004, "name": "D", "cost": 1, "rarity": "COMMON" }
+            ]),
+        );
+        assert!(s.retry_pending_arena_decks(), "追赶期登记过的轮次要补折叠");
         let picks: Vec<String> = s
             .with_arena(|a| a.current().map(|r| r.picks.clone()))
             .unwrap_or_default()
