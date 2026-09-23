@@ -643,6 +643,43 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       h.show(baseState());
     });
 
+    await t.test(
+      'IR-E-16：「清除手动卡组」只在真是手动卡组时可点；空态「保存当前卡组」按钮同步禁用态',
+      () => {
+        const withDeck = (source: 'auto' | 'manual', code: string): AppState =>
+          ({
+            ...baseState(),
+            deck: { source, code } as unknown as AppState['deck'],
+            seq: h.bridge.state.seq + 1,
+          }) as AppState;
+        const clearBtn = () => h.el('#btn-clear-manual') as unknown as HTMLButtonElement;
+        const saveBtn = () => h.el('#btn-decklib-save-current') as unknown as HTMLButtonElement;
+        const emptySaveBtn = () =>
+          h.el('#btn-decklib-empty-save-current') as unknown as HTMLButtonElement;
+
+        // 自动识别的卡组：清除手动卡组不该可点（清了也什么都不会变）
+        h.show(withDeck('auto', 'AAECAR8AAAA='));
+        assert.equal(clearBtn().disabled, true, '自动识别的卡组下「清除手动卡组」不该可点');
+        assert.equal(saveBtn().disabled, false);
+        assert.equal(emptySaveBtn().disabled, false, '空态保存按钮应跟着 save-current 同步');
+
+        // 手动粘贴的卡组：可以清
+        h.show(withDeck('manual', 'AAECAR8AAAA='));
+        assert.equal(clearBtn().disabled, false);
+
+        // 没有卡组：两个「保存当前卡组」都不该可点
+        h.show({ ...baseState(), deck: null, seq: h.bridge.state.seq + 1 } as AppState);
+        assert.equal(clearBtn().disabled, true);
+        assert.equal(saveBtn().disabled, true);
+        assert.equal(
+          emptySaveBtn().disabled,
+          true,
+          '没有当前卡组时，空态「保存当前卡组」点了也不该有反应',
+        );
+        h.show(baseState());
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });

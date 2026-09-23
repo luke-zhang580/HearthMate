@@ -1698,8 +1698,13 @@ function syncActionButtons(): void {
   const libCode = $('#decklib-code') as HTMLTextAreaElement;
   ($('#btn-import') as HTMLButtonElement).disabled = !importTa.value.trim();
   ($('#btn-import-opp') as HTMLButtonElement).disabled = !oppTa.value.trim();
-  ($('#btn-clear-manual') as HTMLButtonElement).disabled = !state?.deck;
+  // IR-E-16：只有手动粘贴的卡组才有「清除手动卡组」可清；自动识别的卡组下点了它
+  // 会弹「已清除」toast 却什么都没变——用户以为清空了自动检测，其实原样还在
+  ($('#btn-clear-manual') as HTMLButtonElement).disabled = state?.deck?.source !== 'manual';
   ($('#btn-decklib-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
+  // 卡组库空态的「保存当前卡组」代理点击这颗按钮；没同步禁用态时，代理点击一个
+  // disabled 按钮不会触发任何反馈，用户会觉得按钮坏了（IR-E-16）
+  ($('#btn-decklib-empty-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
   ($('#btn-decklib-add') as HTMLButtonElement).disabled = !libCode.value.trim();
   ($('#btn-export-csv') as HTMLButtonElement).disabled = getMatchesCache().length === 0;
   ($('#btn-share-image') as HTMLButtonElement).disabled = filteredMatches().length === 0;
