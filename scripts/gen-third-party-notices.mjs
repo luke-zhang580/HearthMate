@@ -11,12 +11,13 @@
  * 做法：
  *   1. `cargo about generate`（配置 `scripts/licenses/about.toml`：msvc 目标、只取运行期依赖、
  *      不列本仓库自己的 crate）按模板 `scripts/licenses/third-party-notices.hbs` 输出 crate 部分；
- *   2. 前面拼上固定的文件头（含 `Cargo.lock` 的 SHA-256）与不以 crate 形式引入的组件署名
+ *   2. 前面拼上固定的文件头（含 Cargo.lock 外部包清单的 SHA-256，见 {@link lockHash}）与不以
+ *      crate 形式引入的组件署名
  *      （unityspy 等，见 NON_CRATE_NOTICES）；
  *   3. 输出不含时间戳，同一份 Cargo.lock 重跑结果逐字节相同。
  *
  * `scripts/verify-production-build.mjs`（`npm run build` 末步）用 {@link noticesProblems}
- * 断言文件存在、记录的 Cargo.lock 哈希与当前一致——依赖变了而没重新生成，构建即红。
+ * 断言文件存在、记录的哈希与当前 Cargo.lock 一致——外部依赖变了而没重新生成，构建即红。
  *
  * cargo-about 安装：`cargo install cargo-about --locked --features cli`（0.9 起命令行入口在
  * `cli` feature 后面，不加只装库）。
@@ -33,14 +34,29 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 /** 仓库根下的声明文件名（也是安装包资源目录里的文件名）。 */
 export const THIRD_PARTY_NOTICES = 'THIRD-PARTY-NOTICES.txt';
 
-const LOCK_LINE_PREFIX = 'Cargo.lock SHA-256: ';
+const LOCK_LINE_PREFIX = 'Cargo.lock external packages SHA-256: ';
 
 /**
- * Cargo.lock 的 SHA-256。先把 CRLF 归一成 LF：Windows 检出（core.autocrlf）不该让哈希变。
+ * Cargo.lock 里**外部包**（带 `source` 的 `[[package]]`：crates.io / git）的 `名字 版本 来源`
+ * 排序后的 SHA-256。
+ *
+ * 只取外部包：工作区成员（本仓库的 hm-*，没有 `source`）之间的依赖连线改动——比如给某个 crate
+ * 加一条 path 依赖或 dev 自依赖——不影响第三方声明，不该逼人重新生成；外部包的增删与升版
+ * 一律算。按行解析，CRLF / LF 都认（Windows 检出的 core.autocrlf 不该让哈希变）。
  * @param {string} text
  */
 export function lockHash(text) {
-  return createHash('sha256').update(text.replaceAll('\r\n', '\n'), 'utf8').digest('hex');
+  const lines = [];
+  for (const block of text
+    .replaceAll('\r\n', '\n')
+    .split(/^\[\[package\]\]$/m)
+    .slice(1)) {
+    const field = (key) => new RegExp(`^${key} = "([^"]*)"$`, 'm').exec(block)?.[1];
+    const source = field('source');
+    if (source) lines.push(`${field('name')} ${field('version')} ${source}`);
+  }
+  lines.sort();
+  return createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
 }
 
 /**
@@ -69,7 +85,7 @@ export function noticesProblems({ notices, cargoLock }) {
   if (!recorded)
     problems.push(`${THIRD_PARTY_NOTICES} 缺「${LOCK_LINE_PREFIX.trim()}」一行；${regen}`);
   else if (recorded !== lockHash(cargoLock)) {
-    problems.push(`${THIRD_PARTY_NOTICES} 与当前 Cargo.lock 不同步（依赖变过）；${regen}`);
+    problems.push(`${THIRD_PARTY_NOTICES} 与当前 Cargo.lock 不同步（外部依赖变过）；${regen}`);
   }
   // 最低限度的内容检查：真的列了 crate 与许可证正文，而不是空壳
   if (!/^\s+- \S+ \d+\.\d+/m.test(notices))
