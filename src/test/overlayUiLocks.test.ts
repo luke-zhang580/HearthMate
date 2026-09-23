@@ -1,0 +1,88 @@
+/**
+ * 悬浮层视觉修复的样式锁（WP-1J，D2 截图审阅）。
+ *
+ * 渲染层 CSS 进不了 happy-dom 的布局，这里做两类断言：
+ *   · 源码锁：那条声明确实按修复后的形态存在（每条扫描先断言扫描面非空，零匹配不许静默全绿）；
+ *   · 按真实令牌算对比度：取 skinToCssVars 的产出，按底色合成后算 WCAG 比值。
+ * 布局类的真实效果（胶囊折行、部落两行、图例不裁字）另有 D2 截图工具前后对比，见交付报告。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import {
+  contrast,
+  deriveSimple,
+  over,
+  parseColor,
+  skinToCssVars,
+  SKIN_SETTING_DEFAULTS,
+} from '../shared/skin.js';
+import type { SkinSettings } from '../shared/skin.js';
+
+const ROOT = path.resolve(__dirname, '../..');
+const read = (rel: string): string => {
+  const text = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(text.length > 1000, `${rel} 内容异常（${text.length} 字节），扫描不作数`);
+  return text;
+};
+const OVERLAY = 'src/renderer/styles/overlay.css';
+const COMP = 'src/renderer/styles/components-overlay.css';
+const TOKENS = 'src/renderer/styles/tokens.css';
+
+/** 取一条规则的声明体；找不到直接失败 */
+function ruleBody(css: string, selector: string): string {
+  const start = css.indexOf(selector);
+  assert.ok(start >= 0, `找不到规则 ${selector}`);
+  const open = css.indexOf('{', start);
+  const close = css.indexOf('}', open);
+  assert.ok(open > 0 && close > open, `${selector} 规则体不完整`);
+  return css.slice(open + 1, close);
+}
+
+function vars(patch: Partial<SkinSettings>): Record<string, string> {
+  return skinToCssVars(deriveSimple({ ...SKIN_SETTING_DEFAULTS, ...patch }), 'overlay', {});
+}
+
+function rgbTriple(v: string): { r: number; g: number; b: number; a: number } {
+  const [r, g, b] = v.split(' ').map(Number);
+  return { r: r!, g: g!, b: b!, a: 1 };
+}
+
+test('D2-06：战棋英雄名走 --hm-text，浅色皮肤下压在 .98 shade 上仍读得出', () => {
+  const css = read(OVERLAY);
+  const name = ruleBody(css, '.bg-hero-row .name {');
+  assert.match(name, /color: var\(--hm-text\);/, '.bg-hero-row .name 应取 --hm-text');
+  assert.doesNotMatch(name, /--hm-text-on-tile/, '白字压浅色 shade：「象牙」下 1.22:1');
+  // 名牌区就是 shade 最不透明的那一段（.98）：按两种皮肤、黑 / 白两种卡图像素垫底核算
+  assert.match(ruleBody(css, '.bg-hero-row .shade {'), /rgba\(var\(--hm-shade-rgb\) \/ 0\.98\)/);
+  const rows: string[] = [];
+  for (const patch of [
+    { skinPreset: 'ivory', skinBase: 'light' as const, skinBgColor: '#f2f2f5' },
+    { skinPreset: 'slate', skinBase: 'dark' as const },
+  ]) {
+    const v = vars(patch);
+    const shade = { ...rgbTriple(v['--hm-shade-rgb']!), a: 0.98 };
+    for (const art of [0, 255]) {
+      const bg = over(shade, { r: art, g: art, b: art, a: 1 });
+      const ratio = contrast(parseColor(v['--hm-text'])!, bg);
+      if (ratio < 4.5) rows.push(`${patch.skinPreset} 卡图 ${art}：${ratio.toFixed(2)}:1`);
+      if (patch.skinPreset === 'ivory') {
+        // 反证：旧写法（--hm-text-on-tile 白字）在这里确实看不见
+        assert.ok(contrast(parseColor(v['--hm-text-on-tile'])!, bg) < 1.5);
+      }
+    }
+  }
+  assert.deepEqual(rows, [], '英雄名对比度不足');
+});
+
+test('浅色底片名单与 .bg-hero-row 互不冲突：名字不再是白字，名单里也不该有它', () => {
+  const tokens = read(TOKENS);
+  assert.ok(tokens.includes("html[data-base='light'] .row .name > span"), '浅色底片名单不见了');
+  assert.ok(!tokens.includes("html[data-base='light'] .bg-hero-row"), '.bg-hero-row 不再需要底片');
+  // 下个对手行原来单独改成 --hm-text 才可读，现在与普通行同色，特例规则只留字重
+  const css = read(OVERLAY);
+  const next = ruleBody(css, '.bg-hero-row.next-opp .name {');
+  assert.match(next, /font-weight: 600/);
+  void COMP;
+});

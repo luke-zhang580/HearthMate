@@ -910,7 +910,9 @@ body.solo-panel .resize-grip {
   --fs: 0.92em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   font-weight: 500;
-  color: var(--hm-text-on-tile);
+  /* 名牌区压在 .98 的 shade 上，底色就是面板底：跟面板文字走 --hm-text。
+     原先取卡图上的恒白字，浅色皮肤下白字压浅 shade 只有 1.22:1（D2-06） */
+  color: var(--hm-text);
   text-shadow: var(--hm-text-shadow);
   white-space: nowrap;
   overflow: hidden;
@@ -946,7 +948,6 @@ body.solo-panel .resize-grip {
 
 /* 下个对手走通道 ⑤：1px inset accent 外框，规则在 tokens.css（`.row.next-opp, .bg-hero-row.next-opp`） */
 .bg-hero-row.next-opp .name {
-  color: var(--hm-text);
   font-weight: 600;
 }
 
