@@ -483,6 +483,36 @@ struct IssueBoard {
     matches: Vec<StoreIssue>,
     /// 本次启动「从备份恢复」的换入结论（B4-08）
     restore: Option<RestoreNotice>,
+    /// 用户可编辑配置文件的有损读（IR-C-06）：文件名 → 那一条；重读时按文件替换 / 清掉。
+    config: IndexMap<String, StoreIssue>,
+}
+
+impl IssueBoard {
+    /// 按这一次读盘的结论更新某个配置文件的有损读问题（IR-C-06）。
+    fn note_config_read(&mut self, file_name: &str, lossy: bool) {
+        if lossy {
+            self.config
+                .insert(file_name.to_string(), lossy_config_issue(file_name));
+        } else {
+            self.config.shift_remove(file_name);
+        }
+    }
+}
+
+/// 用户可编辑配置文件不是 UTF-8 时挂的存档问题（IR-C-06）：`detail` = `invalid-utf8: <文件名>`。
+///
+/// 旧实现只写一行 warn：记事本另存 ANSI 的 `archetypes.json` 按 U+FFFD 替换后照常生效，
+/// 原型名显示成「��」，状态页的存档问题一栏却是空的。
+fn lossy_config_issue(file_name: &str) -> StoreIssue {
+    StoreIssue {
+        store: hm_core::types::StoreKind::Config,
+        kind: hm_core::types::StoreIssueKind::Corrupt,
+        ts: Clock::System.now_ms(),
+        backup: None,
+        dropped: None,
+        total: None,
+        detail: Some(format!("{}: {file_name}", hm_data::fs::INVALID_UTF8_DETAIL)),
+    }
 }
 
 /// 「从备份恢复」换入结论的种类（B4-08）。
@@ -902,6 +932,11 @@ fn lock_or_recover<T>(lock: &OrderedMutex<T>) -> Ranked<MutexGuard<'_, T>> {
 /// 旧实现 `read_to_string`：记事本改完另存 ANSI（GBK）即整份读不出，用户覆盖静默失效、
 /// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）。
 fn read_text_lossy(path: &Path) -> Option<String> {
+    read_text_lossy_flagged(path).map(|(text, _)| text)
+}
+
+/// 同 [`read_text_lossy`]，另返回是否有损（用户可编辑的配置文件据此挂存档问题，IR-C-06）。
+fn read_text_lossy_flagged(path: &Path) -> Option<(String, bool)> {
     match hm_data::fs::read_text_file_with_retry(path) {
         Ok(read) => {
             if read.lossy {
@@ -910,25 +945,32 @@ fn read_text_lossy(path: &Path) -> Option<String> {
                     path.display()
                 );
             }
-            Some(read.text)
+            Some((read.text, read.lossy))
         }
         Err(_) => None,
     }
 }
 
 /// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
-fn user_then_bundled(paths: &StorePaths, file_name: &str) -> Vec<(String, Value)> {
-    [
-        paths.user_data.join(file_name),
-        paths.bundled_data.join(file_name),
+///
+/// 另返回用户目录那一份是否有损读入（IR-C-06；随包快照不算用户问题）。
+fn user_then_bundled(paths: &StorePaths, file_name: &str) -> (Vec<(String, Value)>, bool) {
+    let mut user_lossy = false;
+    let rows: Vec<(String, Value)> = [
+        (paths.user_data.join(file_name), true),
+        (paths.bundled_data.join(file_name), false),
     ]
     .into_iter()
-    .filter_map(|p| {
-        let text = read_text_lossy(&p)?;
+    .filter_map(|(p, is_user)| {
+        let (text, lossy) = read_text_lossy_flagged(&p)?;
+        if is_user && lossy {
+            user_lossy = true;
+        }
         let json = serde_json::from_str::<Value>(&text).ok()?;
         Some((p.to_string_lossy().to_string(), json))
     })
-    .collect()
+    .collect();
+    (rows, user_lossy)
 }
 
 /// 衍生关系文件名。
@@ -1064,9 +1106,10 @@ impl Stores {
             },
         );
         let spill = PendingMatchSpill::new(&paths.pending_matches, clock);
-        let issue_board = IssueBoard {
+        let mut issue_board = IssueBoard {
             matches: matches.issues(),
             restore: None,
+            config: IndexMap::new(),
         };
         let matches_issue_rev = matches.issues_revision();
 
@@ -1091,7 +1134,9 @@ impl Stores {
 
         // 7. 本地 meta（内置样本按 metaDemoMode 决定上不上屏）
         let mut meta = MetaStatsDb::new();
-        let meta_sources: Vec<MetaStatsSource> = user_then_bundled(&paths, "meta-stats.json")
+        let (meta_rows, meta_lossy) = user_then_bundled(&paths, "meta-stats.json");
+        issue_board.note_config_read("meta-stats.json", meta_lossy);
+        let meta_sources: Vec<MetaStatsSource> = meta_rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
@@ -1103,10 +1148,10 @@ impl Stores {
 
         // 8. 对手原型库
         let mut archetypes = ArchetypeDb::new();
-        let archetype_values: Vec<Value> = user_then_bundled(&paths, "archetypes.json")
-            .into_iter()
-            .map(|(_, json)| json)
-            .collect();
+        let (archetype_rows, archetypes_lossy) = user_then_bundled(&paths, "archetypes.json");
+        issue_board.note_config_read("archetypes.json", archetypes_lossy);
+        let archetype_values: Vec<Value> =
+            archetype_rows.into_iter().map(|(_, json)| json).collect();
         archetypes.load_from_values(&archetype_values);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
@@ -1124,8 +1169,12 @@ impl Stores {
         let override_file = paths
             .user_data
             .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE);
-        let override_json =
-            read_text_lossy(&override_file).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let override_text = read_text_lossy_flagged(&override_file);
+        issue_board.note_config_read(
+            hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE,
+            override_text.as_ref().is_some_and(|(_, lossy)| *lossy),
+        );
+        let override_json = override_text.and_then(|(t, _)| serde_json::from_str::<Value>(&t).ok());
         let load =
             hm_data::cloud::endpoints::load_cloud_endpoints_config(override_json.as_ref(), &merged);
         if !load.overridden.is_empty() || !load.rejected.is_empty() {
@@ -1688,14 +1737,16 @@ impl Stores {
     ///
     /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面。
     pub fn store_issues(&self) -> Vec<StoreIssue> {
-        let (mut out, restore) = {
+        let (mut out, restore, config) = {
             let board = lock_or_recover(&self.issue_board);
             (
                 board.matches.clone(),
                 board.restore.as_ref().and_then(RestoreNotice::issue),
+                board.config.values().cloned().collect::<Vec<_>>(),
             )
         };
         out.extend(restore);
+        out.extend(config);
         out.extend(self.with_deck_lib(|d| d.issues()));
         out.extend(self.with_quality(|q| q.issues()));
         out.extend(self.with_arena(|a| a.issues()));
@@ -2370,7 +2421,9 @@ impl Stores {
     /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self, demo_mode: bool) {
-        let sources: Vec<MetaStatsSource> = user_then_bundled(&self.paths, "meta-stats.json")
+        let (rows, lossy) = user_then_bundled(&self.paths, "meta-stats.json");
+        lock_or_recover(&self.issue_board).note_config_read("meta-stats.json", lossy);
+        let sources: Vec<MetaStatsSource> = rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
@@ -5199,9 +5252,45 @@ exports.RELATED_CARDS_DATA = {
         std::fs::write(user.join("archetypes.json"), &body).expect("写用户文件");
         std::fs::write(bundled.join("archetypes.json"), r#"{"archetypes":[]}"#).expect("写内置");
         let paths = StorePaths::new(&user, &bundled);
-        let got = super::user_then_bundled(&paths, "archetypes.json");
+        let (got, lossy) = super::user_then_bundled(&paths, "archetypes.json");
         assert_eq!(got.len(), 2, "用户文件不能因为一个非 UTF-8 字节整份被忽略");
         assert!(got[0].0.contains("user"));
+        assert!(lossy, "用户文件有损读要报出来（IR-C-06）");
+    }
+
+    /// IR-C-06：用户可编辑的配置文件（这里是 GBK 另存的 `archetypes.json`）有损读入后进存档问题，
+    /// 标明文件；旧实现只写一行 warn，状态页的存档问题一栏空白。改回 UTF-8 后重开即消失。
+    #[test]
+    fn lossy_user_config_file_is_reported_as_a_store_issue() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut body = br#"{"archetypes":[{"name":""#.to_vec();
+        body.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]); // GBK「张三」
+        body.extend_from_slice(br#""}]}"#);
+        std::fs::write(dir.path().join("archetypes.json"), &body).expect("写用户文件");
+        let s = open(dir.path());
+        let issues = s.store_issues();
+        let issue = issues
+            .iter()
+            .find(|i| i.store == hm_core::types::StoreKind::Config)
+            .unwrap_or_else(|| panic!("要挂一条配置文件问题：{issues:?}"));
+        assert_eq!(
+            issue.detail.as_deref(),
+            Some("invalid-utf8: archetypes.json")
+        );
+        assert_eq!(issue.kind, hm_core::types::StoreIssueKind::Corrupt);
+        drop(s);
+        std::fs::write(
+            dir.path().join("archetypes.json"),
+            r#"{"archetypes":[{"name":"张三"}]}"#,
+        )
+        .expect("改回 UTF-8");
+        let s = open(dir.path());
+        assert!(
+            s.store_issues()
+                .iter()
+                .all(|i| i.store != hm_core::types::StoreKind::Config),
+            "改回 UTF-8 后不再报"
+        );
     }
 
     /// B2-09 / F2-15：游戏 build 高于卡库 build 时要自动刷新卡库并在 `cardsDb` 上带落后标记；

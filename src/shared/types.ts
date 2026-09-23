@@ -1058,7 +1058,7 @@ export interface SessionRecapVM {
  * 正常时缺省；状态页据此提示用户（i18n: status.storeIssue.*）。backup 为备份文件名（同目录）。
  */
 export interface StoreIssue {
-  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings' | 'restore';
+  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings' | 'restore' | 'config';
   kind: 'corrupt' | 'read-error' | 'archive-failed' | 'persist-failed';
   ts: number;
   backup?: string;

@@ -2063,6 +2063,10 @@ pub enum StoreKind {
     /// 「从备份恢复」的换入（B4-08）：失败 / 延期时挂一条，界面据此提示没恢复成。
     #[serde(rename = "restore")]
     Restore,
+    /// 用户可编辑的配置文件（`archetypes.json` / `meta-stats.json` / `cloud-endpoints.json`）：
+    /// 不是 UTF-8 时有损读入并挂一条，`detail` = `invalid-utf8: <文件名>`（IR-C-06）。
+    #[serde(rename = "config")]
+    Config,
 }
 
 /// `StoreIssue.kind`：出了什么问题。
