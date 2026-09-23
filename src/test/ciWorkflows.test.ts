@@ -105,3 +105,44 @@ test('E1-05：cfg(windows) 代码进 lint 门禁（ubuntu 交叉 clippy x86_64-p
   assert.match(rust, /targets:\s*x86_64-pc-windows-gnu/);
   assert.match(rust, /apt-get install[^\n]*gcc-mingw-w64-x86-64/);
 });
+
+/** `jobs:` 下按作业切块（作业 id 缩进 2 格）。 */
+const jobBlocks = (text: string) => {
+  const jobs = new Map<string, string>();
+  const body = text.slice(text.indexOf('\njobs:\n') + 7);
+  const parts = body.split(/\r?\n(?= {2}[\w-]+:\s*$)/m);
+  for (const part of parts) {
+    const id = /^ {2}([\w-]+):/.exec(part)?.[1];
+    if (id) jobs.set(id, part);
+  }
+  return jobs;
+};
+
+test('E1-01：release 拆成只读的 build 与只管发布的 publish，写权限不和构建代码同作业', () => {
+  // 去掉注释行再看（头注释里会提到 contents: write）
+  const text = read('.github/workflows/release.yml')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  // 工作流级只读，contents: write 只出现一次且在 publish 作业里
+  assert.match(text, /\npermissions:\n\s+contents: read\n/);
+  assert.equal(text.match(/contents:\s*write/g)?.length, 1);
+  const jobs = jobBlocks(text);
+  const build = jobs.get('build');
+  const publish = jobs.get('publish');
+  assert.ok(build && publish, [...jobs.keys()].join(', '));
+  assert.match(build, /contents:\s*read/);
+  assert.match(build, /persist-credentials:\s*false/);
+  assert.doesNotMatch(build, /rust-cache|cache:\s*npm|actions\/cache@/, 'build 作业不读写缓存');
+  assert.match(publish, /needs:\s*build/);
+  assert.match(publish, /contents:\s*write/);
+  assert.doesNotMatch(publish, /actions\/checkout@|npm |cargo /, 'publish 不检出、不跑构建');
+  assert.match(publish, /actions\/download-artifact@/);
+  assert.match(publish, /sha256sum -c SHA256SUMS/);
+  assert.match(publish, /gh release create "\$TAG" --draft --verify-tag/);
+  // tag 名经 env 进脚本（E1-02）：run: 块里不直接内插 github.ref_name
+  for (const step of stepBlocks(text)) {
+    const run = step.indexOf('run:');
+    if (run >= 0) assert.doesNotMatch(step.slice(run), /\$\{\{\s*github\.ref_name/, step);
+  }
+});
