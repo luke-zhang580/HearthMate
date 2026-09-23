@@ -2467,12 +2467,12 @@ mod tests {
         let store = FileSecretStore::new(&path);
         for i in 0..40 {
             assert_eq!(
-                store.get(&format!("s{i}")).as_deref(),
+                store.get(&format!("s{i}")).unwrap().as_deref(),
                 Some("x"),
                 "s{i} 丢了"
             );
             assert_eq!(
-                store.get(&format!("i{i}")).as_deref(),
+                store.get(&format!("i{i}")).unwrap().as_deref(),
                 Some("y"),
                 "i{i} 丢了"
             );

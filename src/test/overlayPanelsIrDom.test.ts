@@ -124,7 +124,7 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
         // ① 构筑局、预览开着、卡组未识别：卡组面板进 nodeck 出等待卡，对手面板不受波及
         h.show(
           baseState({
-            deck: null,
+            deck: null as never,
             opp: oppWithPlayed() as never,
             game: { inGame: true, turn: 3, myTurn: true, gameType: 'GT_RANKED' },
             settings: { overlayPreview: true },
@@ -142,7 +142,7 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
         // ② 战棋局（卡组面板本就隐藏）：不进 nodeck，今日战棋一行 / 主区都不被阶段规则波及
         h.show(
           baseState({
-            deck: null,
+            deck: null as never,
             bg: { heroes: [], availableRaces: [] } as never,
             session: bgSession as never,
             game: bgGame,
