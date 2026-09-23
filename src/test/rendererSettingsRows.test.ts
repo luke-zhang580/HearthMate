@@ -8,6 +8,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
 import { Event } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
@@ -377,8 +379,25 @@ test('端到端：普通模式把平铺行搬进平铺容器，切回专家原�
       'set-opacity',
       'set-hotkey',
       'set-skin-base',
+      // 内存读取：D-19 放行进普通模式（F2-07 / F2-19：此前普通模式找不到关闭入口）
+      'set-memory-reader',
     ]) {
       assert.ok(flat.querySelector(`#${id}`), `普通模式的平铺行里少了 #${id}（生成的行搬不过去）`);
+    }
+    // 内存读取的说明不得再是 C# 侧车时代的「需 .NET 编译 sidecar」，且要说清它管什么
+    //（本文件的字典按键名回显：先确认行上挂的是那把键，再核对两份 locale 的正文）
+    const memHintKey = (
+      flat.querySelector('#set-memory-reader')?.closest('.setting-row') as
+        HTMLElement | null | undefined
+    )?.querySelector<HTMLElement>('.hnt')?.dataset.i18n;
+    assert.equal(memHintKey, 'settings.memoryReaderHint');
+    for (const lang of ['zh-CN', 'en-US']) {
+      const dict = JSON.parse(
+        fs.readFileSync(path.join(__dirname, `../../locales/${lang}.json`), 'utf8'),
+      ) as Record<string, string>;
+      const memHint = dict['settings.memoryReaderHint'] ?? '';
+      assert.doesNotMatch(memHint, /\.NET|编译|sidecar/i, `${lang} 说明仍是侧车时代的：${memHint}`);
+      assert.match(memHint, /竞技场|Arena/, `${lang} 说明没讲它用于什么：${memHint}`);
     }
 
     // 切回专家：行回到各自折叠组，平铺容器清空

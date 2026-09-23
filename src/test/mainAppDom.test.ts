@@ -140,6 +140,26 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
     );
 
     await t.test(
+      '首启告知内存读取（F2-07 / D-19）：引导卡说明作用与 EULA 风险并给出关闭入口',
+      () => {
+        h.show(baseState({ settings: { onboardingDone: false, onboardingStep: 0, hsPath: '' } }));
+        const note = h.el('#onboard-memory-note');
+        assert.equal(note.classList.contains('hidden'), false, '引导期间应显示内存读取说明');
+        const text = (note.textContent ?? '').trim();
+        assert.match(text, /竞技场/, text);
+        assert.match(text, /暴雪|EULA|许可协议/, text);
+        const go = note.querySelector('button') as unknown as HTMLElement | null;
+        assert.ok(go, '缺「去设置」入口');
+        // 状态页进程探测失败的文案不再提 WMI（现走 Toolhelp 快照）
+        assert.doesNotMatch(ZH['status.processError']!, /WMI/);
+        h.show(baseState());
+        assert.ok(
+          h.el('#onboard-memory-note').closest('#onboard-card')?.classList.contains('hidden'),
+        );
+      },
+    );
+
+    await t.test(
       '就绪旅程：未完成时显示五步与进度、胶囊让位；全绿 400ms 后折叠并落 onboardingDone',
       async () => {
         h.show(

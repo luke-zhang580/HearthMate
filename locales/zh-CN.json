@@ -16,7 +16,7 @@
   "status.notFound": "未找到",
   "status.running": "运行中",
   "status.notRunning": "未运行",
-  "status.processError": "进程探测失败（权限/WMI）",
+  "status.processError": "进程探测失败（权限不足）",
   "status.cloudStats.degraded": "数据源异常（已回落缓存或部分端点失败）",
   "status.obsForeign": "已连接（OBS 端有非本端录像，未打断）",
   "status.memReader.offsetsSuspect": "已附加（偏移可能不匹配，等待适配）",
@@ -376,8 +376,8 @@
   "settings.arenaTimeSlice": "竞技场时间窗",
   "settings.arenaTimeSliceHint": "默认 last-patch 与 Firestone 悬浮层一致：当前竞技场补丁不足 3 天时自动改用 past-3。其它选项按你选的切片拉取。",
   "settings.bgMmrHint": "战棋英雄统计目前仅核实 mmr-100 一档，无其它可选切片。",
-  "settings.memoryReader": "实验性内存读取（侧车）",
-  "settings.memoryReaderHint": "默认开启。只读进程内存、不注入、不修改游戏；实验性功能。需本机 .NET Framework 编译 sidecar。竞技场逐 pick 评分依赖此侧车读取三张候选。",
+  "settings.memoryReader": "实验性内存读取",
+  "settings.memoryReaderHint": "默认开启。只读炉石进程内存（不注入、不修改游戏、不做自动操作），用于竞技场三选一评分、段位 / 战棋分与游戏内悬停高亮；关闭后这几项不再显示，记牌与战绩照常（只靠日志）。读内存可能触及暴雪最终用户许可协议中关于数据挖掘的条款，是否开启由你决定。",
   "settings.streamerMode": "主播模式（游戏画面内遮住对手名字）",
   "settings.streamerMaskAlways": "遮罩整局常驻（默认仅对局开始约 20 秒）",
   "settings.streamerModeHint": "开启后悬浮层在对手名字位置盖上不透明的「你的对手」名牌贴片（可拖动微调，按屏幕比例记忆；战棋另有一块盖左侧排行榜名字区域），并同步隐去战绩列表与对手面板中的对手名。建议同时开启游戏内原生主播模式（Ctrl+Shift+S）遮住悬停浮窗等无法覆盖的位置。",
@@ -1427,5 +1427,6 @@
   "settings.hsPath.picked": "已设为炉石安装目录：{path}",
   "settings.hsPath.reject.shape": "路径格式不对：请填以盘符开头的完整路径，例如 D:\\Games\\Hearthstone",
   "settings.hsPath.reject.missing": "这个目录不存在，没有采用：请检查拼写或用「浏览…」选择",
-  "settings.hsPath.reject.notHs": "这个目录里没有 Hearthstone.exe，也没有 Hearthstone 子目录，没有采用：请选到炉石安装目录本身"
+  "settings.hsPath.reject.notHs": "这个目录里没有 Hearthstone.exe，也没有 Hearthstone 子目录，没有采用：请选到炉石安装目录本身",
+  "onboard.memoryNote": "关于内存读取（默认开启）：只读炉石进程内存，不注入、不修改游戏、不做自动操作，用于竞技场三选一评分、段位 / 战棋分与游戏内悬停高亮。读内存可能触及暴雪最终用户许可协议（EULA）中关于数据挖掘的条款；介意的话可随时在设置里关掉，记牌与战绩照常。"
 }

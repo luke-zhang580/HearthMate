@@ -16,7 +16,7 @@
   "status.notFound": "Not found",
   "status.running": "Running",
   "status.notRunning": "Not running",
-  "status.processError": "Process probe failed (permissions/WMI)",
+  "status.processError": "Process probe failed (insufficient permissions)",
   "status.cloudStats.degraded": "Data source error (stale cache or a failed endpoint)",
   "status.obsForeign": "Connected (OBS already recording elsewhere; left untouched)",
   "status.memReader.offsetsSuspect": "Attached (offsets may not match; waiting for an update)",
@@ -376,8 +376,8 @@
   "settings.arenaTimeSlice": "Arena time window",
   "settings.arenaTimeSliceHint": "Default last-patch matches Firestone overlay: if the current arena patch is younger than 3 days, the app switches to past-3. Other values are used as-is.",
   "settings.bgMmrHint": "Battlegrounds hero stats are verified for mmr-100 only; no other slice is published.",
-  "settings.memoryReader": "Experimental memory reader (sidecar)",
-  "settings.memoryReaderHint": "Enabled by default. Read-only process memory; no injection, no game modification. Experimental. Requires local .NET Framework to build the sidecar. Arena per-pick scoring uses it to read the 3 offered cards.",
+  "settings.memoryReader": "Experimental memory reader",
+  "settings.memoryReaderHint": "On by default. Reads Hearthstone process memory read-only (no injection, no game modification, no automation) for Arena pick scores, rank / Battlegrounds rating and in-game hover highlights; turning it off hides only those, tracking and match history keep working from the logs. Reading memory may touch the data-mining clause of Blizzard’s End User License Agreement; whether to keep it on is your call.",
   "settings.streamerMode": "Streamer mode (cover opponent name on screen)",
   "settings.streamerMaskAlways": "Keep mask for the whole game (default: ~20s from game start)",
   "settings.streamerModeHint": "Renders an opaque \"Your Opponent\" nameplate over the opponent's name (drag to fine-tune; position remembered as a screen ratio; Battlegrounds gets an extra tile covering the left leaderboard names), and hides opponent names in the match list and opponent panel. Recommended: also enable the in-game native Streamer Mode (Ctrl+Shift+S) to cover hover tooltips and other spots this overlay cannot reach.",
@@ -1427,5 +1427,6 @@
   "settings.hsPath.picked": "Hearthstone install folder set: {path}",
   "settings.hsPath.reject.shape": "Invalid path: use a full path starting with a drive letter, e.g. D:\\Games\\Hearthstone",
   "settings.hsPath.reject.missing": "This folder does not exist, so it was not used: check the spelling or use “Browse…”",
-  "settings.hsPath.reject.notHs": "No Hearthstone.exe (or Hearthstone subfolder) here, so it was not used: pick the Hearthstone install folder itself"
+  "settings.hsPath.reject.notHs": "No Hearthstone.exe (or Hearthstone subfolder) here, so it was not used: pick the Hearthstone install folder itself",
+  "onboard.memoryNote": "About memory reading (on by default): it reads Hearthstone process memory read-only — no injection, no game modification, no automation — for Arena pick scores, rank / Battlegrounds rating and in-game hover highlights. Reading memory may touch the data-mining clause of Blizzard’s EULA; if that concerns you, turn it off in Settings at any time — tracking and match history keep working."
 }

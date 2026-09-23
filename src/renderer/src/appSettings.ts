@@ -2254,6 +2254,7 @@ const NORMAL_ROWS: readonly string[] = [
   '#set-hotkey', // 显示 / 隐藏快捷键
   '#set-skin-base', // 外观（深色 / 浅色）
   '#set-cloud-stats', // 上传匿名统计（现有键是「联网拉取环境统计」）
+  '#set-memory-reader', // 内存读取：D-19 放行进普通模式，与云统计并列（F2-07 / F2-19）
   '#set-updates', // 自动检查更新
   '[data-ui-mode-row]', // 专家模式开关
 ];

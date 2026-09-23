@@ -1864,6 +1864,10 @@ function bindOnboardEvents(): void {
       void applyUiMode(level, item as HTMLButtonElement);
     },
   });
+  // 内存读取说明里的「去设置」：深链到开关那一行（普通模式平铺行里也有它，D-19）
+  document.getElementById('btn-onboard-memory')?.addEventListener('click', () => {
+    deepLink('settings', 'set-memory-reader');
+  });
   document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {
     document.getElementById('onboard-card')?.classList.add('hidden');
     void writeSetting({ onboardingDone: true });
