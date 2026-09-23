@@ -257,6 +257,28 @@ test('P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系�
   );
 });
 
+test('IR-H2-01：组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶', () => {
+  const css = readSrc('src/renderer/styles/main.css');
+  const nameAt = css.indexOf('#builder-results .card-row .name,\n#builder-list .card-row .name {');
+  assert.ok(nameAt > 0, '缺 #builder-results/#builder-list .card-row .name 规则');
+  const nameRule = css.slice(nameAt, css.indexOf('}', nameAt));
+  assert.match(
+    nameRule,
+    /color: var\(--hm-text\);/,
+    '搜索结果卡名必须显式取普通文字色，否则被 .hm-cardrow .name 的 --hm-text-on-tile 盖成白字压浅底',
+  );
+
+  const gemAt = css.indexOf('#builder-results .card-row .gem,\n#builder-list .card-row .gem {');
+  assert.ok(gemAt > 0, '缺 #builder-results/#builder-list .card-row .gem 规则');
+  const gemRule = css.slice(gemAt, css.indexOf('}', gemAt));
+  assert.doesNotMatch(
+    gemRule,
+    /color:\s*var\(--hm-text-2\)/,
+    '宝石数字不得覆盖成 --hm-text-2（那是给卡片底文字准备的色阶，压彩色宝石底约 2.6:1；\
+应留给 tokens.css 的白字 + 描边规则）',
+  );
+});
+
 test('P2-27：名次分布柱按像素算高，柱高与局数成正比而不是一律 2px', () => {
   // 轨道高度（shared/overlay 内部常量），与 main.css .bg-place-wall{height:60px} 配套
   const TRACK = 40;
