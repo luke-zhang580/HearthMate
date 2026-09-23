@@ -339,14 +339,20 @@ export function renderDeckMatchup(deck: DeckVM): void {
   if (sampleSlot) sampleSlot.textContent = '';
   if (!host) return;
   host.innerHTML = '';
-  if (!deck.code) return;
+  // 空态（规范 §8 / D2-20）：没有卡组、或本套还没有对局时写一句 .note，而不是只剩一个卡片标题
+  const empty = (): void => {
+    host.append(mkNote('info', t('deck.matchupEmpty')));
+  };
+  if (!deck.code) {
+    empty();
+    return;
+  }
   // 带上卡组名：统计口径是「同名 ∪ 同牌表」，换一张牌不至于把历史清零（U8）
   const stats = ensureDeckStats(deck.code, deck.name);
-  if (
-    !stats ||
-    deckStatsFailed.has(deckStatsKey(deck.code, deck.name)) ||
-    !Object.keys(stats.byOpp).length
-  ) {
+  // 在途（stats 未到）不抢先说「没有数据」；统计失败的出口在卡组库行上，这里留空
+  if (!stats || deckStatsFailed.has(deckStatsKey(deck.code, deck.name))) return;
+  if (!Object.keys(stats.byOpp).length) {
+    empty();
     return;
   }
   /** 条目标签 → 职业枚举，回填 `.bar-label` 的 data-klass */

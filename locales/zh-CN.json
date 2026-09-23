@@ -1297,6 +1297,7 @@
   "deck.empty.desc": "进入对局后自动识别，也可以手动粘贴卡组码。",
   "deck.empty.paste": "粘贴卡组码",
   "deck.matchupTitle": "本套对阵",
+  "deck.matchupEmpty": "开局后按对手职业统计",
   "deck.matchupSample": "样本 {n} 场",
   "deck.matchupSample.one": "样本 {n} 场",
   "decklib.emptyDesc": "新增卡组码，或保存当前卡组",

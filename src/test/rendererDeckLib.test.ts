@@ -299,3 +299,26 @@ test('D1-16：卡库未就绪时的分析结果不跨卡库代次命中——卡
     assert.equal(mod.peekDeckAnalysis('AAE'), undefined);
   });
 });
+
+test('D2-20：「本套对阵」没有卡组 / 没有对局时给空态 note，不只剩一个标题', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = { decks: [], fail: false, statsCalls: [], statsResolvers: [] };
+    const mod = (await setupDeckLib(doc, h)) as DeckLibModule & {
+      renderDeckMatchup(deck: Record<string, unknown>): void;
+    };
+    const host = doc.getElementById('deck-matchup') as unknown as HTMLElement;
+    mod.renderDeckMatchup({ name: '', cards: [] });
+    assert.ok(host.querySelector('.note'), '无卡组码时应给空态 note');
+    assert.match(host.textContent, /deck\.matchupEmpty/);
+
+    mod.renderDeckMatchup({ name: '快攻猎', code: 'AAECAR8=', cards: [] });
+    assert.equal(host.querySelector('.note'), null, '统计在途时不抢先给「无数据」');
+    h.statsResolvers[0]!({
+      ok: true,
+      stats: { byOpp: {}, total: 0, w: 0, l: 0, tied: 0, rate: 0, byNameCount: 0 },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    mod.renderDeckMatchup({ name: '快攻猎', code: 'AAECAR8=', cards: [] });
+    assert.ok(host.querySelector('.note'), '本套还没有对局时应给空态 note');
+  });
+});

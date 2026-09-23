@@ -1297,6 +1297,7 @@
   "deck.empty.desc": "Detected automatically when a match starts, or paste a deck code.",
   "deck.empty.paste": "Paste deck code",
   "deck.matchupTitle": "Matchups for this deck",
+  "deck.matchupEmpty": "Stats by opponent class appear after your first game",
   "deck.matchupSample": "Sample {n} games",
   "deck.matchupSample.one": "Sample {n} game",
   "decklib.emptyDesc": "Add a deck code or save the current deck",
