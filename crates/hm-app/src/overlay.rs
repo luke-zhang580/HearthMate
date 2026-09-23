@@ -5,7 +5,9 @@
 //! 1. **跟窗**：把 [`crate::context::Ctx::hs_window_vm`]（DIP）算出的目标矩形贴到窗口上；
 //! 2. **显隐**：按 [`crate::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
 //! 3. **穿透**：60 fps 轮询 `GetCursorPos`，对前端上报的可交互矩形做命中测试后
-//!    `set_ignore_cursor_events`。锁定态直接忽略，连命中测试都不做。
+//!    `set_ignore_cursor_events`。锁定态平时直接忽略、连命中测试都不做；**按住 Alt** 时
+//!    照常命中测试，光标压在面板上即临时取消穿透，松开恢复（D-12，WP-3A，见
+//!    [`crate::policy::click_through_should_ignore`]），进出都经 `overlay-peek` 事件告诉前端。
 //!
 //! # 为什么穿透要轮询光标而不是听 hover
 //!
@@ -219,7 +221,8 @@ pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
 
 /// 下发穿透状态（TS `applyOverlayIgnore`）。
 ///
-/// `ignore` 是前端请求的值；锁定态压过它。与**窗口上已生效的**值相同时不重复下发。
+/// `ignore` 是前端请求的值；锁定态压过它（锁定 + Alt 临时交互期间前端请求不生效，
+/// 见 [`policy::overlay_ignore_from_request`]）。与**窗口上已生效的**值相同时不重复下发。
 ///
 /// # 未显示的窗口一律不下发
 ///
@@ -231,10 +234,22 @@ pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    let peek = ctx.overlay_peek();
     ctx.with(|c| {
         let locked = c.settings.flag("clickThroughLocked");
-        c.overlay_ignoring = policy::overlay_click_through_ignore(locked, ignore);
+        c.overlay_ignoring =
+            policy::overlay_ignore_from_request(locked, peek, ignore, c.overlay_ignoring);
     });
+    sync_overlay_ignore_after_show(app);
+}
+
+/// 轮询算出的穿透结论直接作期望值下发（锁定与 Alt 已在 [`policy::click_through_decision`] 里算过，
+/// 不能再过一遍「锁定即穿透」——那样 Alt 临时交互永远生效不了）。
+fn apply_polled_ignore(app: &AppHandle, ignore: bool) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    ctx.with(|c| c.overlay_ignoring = ignore);
     sync_overlay_ignore_after_show(app);
 }
 
@@ -262,7 +277,7 @@ pub fn sync_overlay_ignore_after_show(app: &AppHandle) {
 
 /// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
 ///
-/// 锁定态直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
+/// 锁定态没按 Alt 时直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
 ///
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
 /// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
@@ -309,18 +324,39 @@ fn click_through_tick(handle: &AppHandle) {
     if !geom.is_some_and(|g| g.visible) {
         return;
     }
-    let cursor = cursor_position();
+    let locked = ctx.with(|c| c.settings.flag("clickThroughLocked"));
+    // D-12：锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
+    let alt = locked && alt_key_down();
+    let cursor = if locked && !alt {
+        None
+    } else {
+        cursor_position()
+    };
     let decision = ctx.with(|c| {
-        policy::click_through_decision(
-            geom.as_ref(),
-            c.settings.flag("clickThroughLocked"),
-            &c.overlay_rects,
-            cursor,
-        )
+        policy::click_through_decision(geom.as_ref(), locked, alt, &c.overlay_rects, cursor)
     });
-    // apply 自带去重，只有状态真变了才下发
-    if let Some(ignore) = decision {
-        apply_overlay_ignore(handle, ignore);
+    let Some(ignore) = decision else {
+        return;
+    };
+    // 先切换临时交互态再下发：命令线程据此决定是否理会前端的穿透请求
+    let peek = policy::alt_peek_active(locked, alt, ignore);
+    if ctx.set_overlay_peek(peek) {
+        notify_overlay_peek(handle, peek);
+    }
+    // 下发自带去重，只有状态真变了才真的打到窗口上
+    apply_polled_ignore(handle, ignore);
+}
+
+/// 告诉悬浮层 Alt 临时交互的进出（D-12）。退出时 webview 已收不到鼠标事件，
+/// Alt 唤出的说明 / 卡牌大图只能靠这条事件收起。
+fn notify_overlay_peek(app: &AppHandle, peek: bool) {
+    if let Err(e) = crate::app::emit_to_window(
+        app,
+        crate::windows::OVERLAY_LABEL,
+        policy::OVERLAY_PEEK_CHANNEL,
+        peek,
+    ) {
+        tracing::debug!("[overlay] overlay-peek 投递失败：{e}");
     }
 }
 
@@ -335,6 +371,10 @@ pub fn force_click_through(app: &AppHandle) {
         c.overlay_ignoring = true;
         c.overlay_ignoring_applied = None;
     });
+    // 兜底回到穿透即退出 Alt 临时交互态（前端据此收起 Alt 唤出的说明）
+    if ctx.set_overlay_peek(false) {
+        notify_overlay_peek(app, false);
+    }
     sync_overlay_ignore_after_show(app);
 }
 
@@ -366,6 +406,28 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     None
 }
 
+/// Alt（左右任一）此刻是否按着（D-12，WP-3A）。
+///
+/// 悬浮层窗口不抢焦点，键盘消息到不了它；`GetAsyncKeyState` 读的是全局物理键态，
+/// 与哪个窗口在前台无关。最高位 = 当前按下。
+#[cfg(windows)]
+#[must_use]
+pub fn alt_key_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+
+    // SAFETY 前置条件：GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
+    // 不保存状态，任何线程调用都安全；返回值为 i16，最高位（负数）表示此刻按下。
+    let state = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) };
+    state < 0
+}
+
+/// Linux 占位：恒「没按」——Linux 上锁定态本来就恒穿透（读不到光标），Alt 没有意义。
+#[cfg(not(windows))]
+#[must_use]
+pub fn alt_key_down() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::cursor_position;
@@ -388,6 +450,36 @@ mod tests {
     #[test]
     fn linux_cursor_is_unavailable_not_panicking() {
         assert!(cursor_position().is_none());
+        assert!(!super::alt_key_down(), "Linux 占位恒「没按」");
+    }
+
+    /// D-12 接线守卫：轮询的结论直接作期望值（不再过「锁定即穿透」），临时交互态先于下发切换，
+    /// 进出经 `overlay-peek` 事件告诉前端；命令线程的请求走 `overlay_ignore_from_request`。
+    #[test]
+    fn polled_decision_bypasses_lock_and_notifies_peek() {
+        let src = include_str!("overlay.rs");
+        let tick = src
+            .split("fn click_through_tick(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(tick.contains("alt_key_down()"), "锁定态要读 Alt");
+        assert!(tick.contains("policy::alt_peek_active("));
+        assert!(tick.contains("notify_overlay_peek("));
+        assert!(tick.contains("apply_polled_ignore("));
+        assert!(
+            !tick.contains("apply_overlay_ignore("),
+            "轮询结论不能再走前端请求那条（会被锁定态压回穿透）"
+        );
+        let peek_at = tick.find("set_overlay_peek(").expect("切换临时态");
+        let apply_at = tick.find("apply_polled_ignore(").expect("下发");
+        assert!(peek_at < apply_at, "先切临时态再下发");
+        let request = src
+            .split("pub fn apply_overlay_ignore(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(request.contains("policy::overlay_ignore_from_request("));
     }
 
     #[cfg(windows)]

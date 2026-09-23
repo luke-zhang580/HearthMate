@@ -382,14 +382,20 @@ impl InteractiveRect {
 /// 60 fps 命中测试的结论：光标落在任一可交互矩形里就**不**忽略鼠标。
 ///
 /// `rects` 为空（前端还没上报 / 面板全收起）时一律忽略——这正是「透明层不该吃掉点击」的缺省。
+///
+/// 锁定态（D-12，WP-3A）：平时恒穿透、连命中测试都不做；**按住 Alt** 时照未锁定一样按矩形
+/// 命中测试——光标压在面板上即临时取消穿透（看说明 / 滚动奥秘候选 / 悬停调度评分块），
+/// 松开 Alt 的下一拍恢复。Tauri 的 `set_ignore_cursor_events(true)` 没有 Electron
+/// `forward:true` 那样的鼠标转发，webview 在穿透态收不到任何事件，所以 Alt 只能由 Rust 侧读
+/// （[`crate::overlay::alt_key_down`]）。
 #[must_use]
 pub fn click_through_should_ignore(
     locked: bool,
+    alt_down: bool,
     rects: &[InteractiveRect],
     cursor: Option<(f64, f64)>,
 ) -> bool {
-    if locked {
-        // 锁定态直接忽略，连命中测试都不做
+    if locked && !alt_down {
         return true;
     }
     let Some((x, y)) = cursor else {
@@ -449,11 +455,12 @@ impl OverlayGeom {
 /// 穿透轮询一拍的结论（AR-09：只吃缓存的几何）。
 ///
 /// `None` = 这一拍什么都不做（没有悬浮层 / 未显示 / 缩放非法）；否则 `Some(ignore)`。
-/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。
+/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。`alt_down` 只在锁定态有意义（D-12）。
 #[must_use]
 pub fn click_through_decision(
     geom: Option<&OverlayGeom>,
     locked: bool,
+    alt_down: bool,
     rects: &[InteractiveRect],
     cursor_physical: Option<(f64, f64)>,
 ) -> Option<bool> {
@@ -461,7 +468,37 @@ pub fn click_through_decision(
     let origin = geom.logical_bounds()?;
     let cursor =
         cursor_physical.map(|(px, py)| (px / geom.scale - origin.x, py / geom.scale - origin.y));
-    Some(click_through_should_ignore(locked, rects, cursor))
+    Some(click_through_should_ignore(locked, alt_down, rects, cursor))
+}
+
+/// 主进程 → 悬浮层的「Alt 临时交互」通道（D-12）：载荷是 `bool`（进入 / 退出）。
+///
+/// 退出时 webview 已经又被设成穿透、收不到任何鼠标事件——Alt 唤出的说明 / 卡牌大图没有
+/// `mouseout` 可以收起，只能由宿主推一条事件告诉它。
+pub const OVERLAY_PEEK_CHANNEL: &str = "overlay-peek";
+
+/// 这一拍是否处于「锁定 + 按住 Alt + 光标压在面板上」的临时交互态（D-12）。
+///
+/// `ignore` 是同一拍 [`click_through_decision`] 的结论：只有锁定态下被 Alt 解除的那一种才算。
+#[must_use]
+pub fn alt_peek_active(locked: bool, alt_down: bool, ignore: bool) -> bool {
+    locked && alt_down && !ignore
+}
+
+/// 前端上报（`overlay-set-ignore`）的穿透请求落到期望值上（D-12）。
+///
+/// - 未锁定：照前端请求（与 TS `overlayClickThroughIgnore(false, x)` 同）；
+/// - 锁定且不在 Alt 临时交互态：恒穿透（同 TS）；
+/// - 锁定且正处于 Alt 临时交互态：**不理会**前端请求、保持当前值——锁定时前端按旧语义永远报
+///   `ignore = true`（`nextIgnoreSend`），照单全收会在轮询解除穿透后的下一条上报里又把它盖回去，
+///   面板在 Alt 期间一闪一闪。临时交互态由 60 fps 轮询独占。
+#[must_use]
+pub fn overlay_ignore_from_request(locked: bool, peek: bool, request: bool, current: bool) -> bool {
+    match (locked, peek) {
+        (false, _) => request,
+        (true, false) => true,
+        (true, true) => current,
+    }
 }
 
 /* ───────────────────────── 主窗 / 托盘 / 剪贴板 ───────────────────────── */
@@ -1248,17 +1285,26 @@ mod tests {
         // 光标（物理）落在矩形里：逻辑 (1000+150, 200+80) → 窗内 (150, 80)
         let inside = Some((1_150.0 * 1.5, 280.0 * 1.5));
         assert_eq!(
-            click_through_decision(Some(&geom), false, &rects, inside),
+            click_through_decision(Some(&geom), false, false, &rects, inside),
             Some(false)
         );
         let outside = Some((1_000.0 * 1.5, 200.0 * 1.5));
         assert_eq!(
-            click_through_decision(Some(&geom), false, &rects, outside),
+            click_through_decision(Some(&geom), false, false, &rects, outside),
             Some(true)
         );
         // 锁定：不做命中测试，恒穿透
         assert_eq!(
-            click_through_decision(Some(&geom), true, &rects, inside),
+            click_through_decision(Some(&geom), true, false, &rects, inside),
+            Some(true)
+        );
+        // 锁定 + 按住 Alt（D-12）：照常命中测试，压在面板上即临时取消穿透
+        assert_eq!(
+            click_through_decision(Some(&geom), true, true, &rects, inside),
+            Some(false)
+        );
+        assert_eq!(
+            click_through_decision(Some(&geom), true, true, &rects, outside),
             Some(true)
         );
         // 未显示 / 没有缓存：这一拍什么都不做（不去问主线程）
@@ -1267,10 +1313,13 @@ mod tests {
             ..geom
         };
         assert_eq!(
-            click_through_decision(Some(&hidden), false, &rects, inside),
+            click_through_decision(Some(&hidden), false, false, &rects, inside),
             None
         );
-        assert_eq!(click_through_decision(None, false, &rects, inside), None);
+        assert_eq!(
+            click_through_decision(None, false, false, &rects, inside),
+            None
+        );
         // 逻辑外框可以从缓存还原（跟窗比对用）
         let back = geom.logical_bounds().expect("缩放合法");
         assert!((back.x - 1_000.0).abs() < 1e-9 && (back.height - 720.0).abs() < 1e-9);
@@ -1567,15 +1616,18 @@ mod tests {
         ];
         assert!(!click_through_should_ignore(
             false,
+            false,
             &rects,
             Some((5.0, 5.0))
         ));
         assert!(!click_through_should_ignore(
             false,
+            false,
             &rects,
             Some((205.0, 205.0))
         ));
         assert!(click_through_should_ignore(
+            false,
             false,
             &rects,
             Some((150.0, 5.0))
@@ -1583,17 +1635,95 @@ mod tests {
         // 右/下边界是开区间
         assert!(click_through_should_ignore(
             false,
+            false,
             &rects,
             Some((100.0, 5.0))
         ));
         // 锁定态：命中也忽略
-        assert!(click_through_should_ignore(true, &rects, Some((5.0, 5.0))));
+        assert!(click_through_should_ignore(
+            true,
+            false,
+            &rects,
+            Some((5.0, 5.0))
+        ));
         // 没有矩形 / 读不到光标：保持穿透
-        assert!(click_through_should_ignore(false, &[], Some((5.0, 5.0))));
-        assert!(click_through_should_ignore(false, &rects, None));
+        assert!(click_through_should_ignore(
+            false,
+            false,
+            &[],
+            Some((5.0, 5.0))
+        ));
+        assert!(click_through_should_ignore(false, false, &rects, None));
+        // 未锁定时 Alt 不改变任何结论（只在锁定态有意义）
+        assert!(!click_through_should_ignore(
+            false,
+            true,
+            &rects,
+            Some((5.0, 5.0))
+        ));
+        assert!(click_through_should_ignore(
+            false,
+            true,
+            &rects,
+            Some((150.0, 5.0))
+        ));
         // 与 TS 的 overlayClickThroughIgnore 同语义
         assert!(overlay_click_through_ignore(true, false));
         assert!(!overlay_click_through_ignore(false, false));
+    }
+
+    /// D-12（WP-3A）：锁定态按住 Alt 的临时交互状态机。
+    ///
+    /// 一段完整的按键序列（锁定 → 指针在面板上 → 按下 Alt → 前端又报一次 ignore=true →
+    /// 松开 Alt），逐拍核对期望值与「临时交互态」的进出，外加两条旁路：未锁定时 Alt 无意义、
+    /// Alt 按住但指针不在面板上不算进入。
+    #[test]
+    fn locked_alt_peek_state_machine() {
+        use super::{alt_peek_active, overlay_ignore_from_request};
+        let rects = [InteractiveRect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        }];
+        let on_panel = Some((10.0, 10.0));
+        let off_panel = Some((500.0, 10.0));
+
+        // 一拍 = (锁定, Alt, 光标) → (期望 ignore, 是否临时交互态)
+        let tick = |locked: bool, alt: bool, cursor: Option<(f64, f64)>| {
+            let ignore = click_through_should_ignore(locked, alt, &rects, cursor);
+            (ignore, alt_peek_active(locked, alt, ignore))
+        };
+        // 锁定、没按 Alt：恒穿透，不在临时态
+        assert_eq!(tick(true, false, on_panel), (true, false));
+        // 按下 Alt、指针压在面板上：临时取消穿透，进入临时态
+        assert_eq!(tick(true, true, on_panel), (false, true));
+        // 临时态期间前端按旧语义又报 ignore=true：不理会，保持当前值（不闪）
+        assert!(!overlay_ignore_from_request(true, true, true, false));
+        // Alt 仍按着、指针移出面板：恢复穿透，退出临时态
+        assert_eq!(tick(true, true, off_panel), (true, false));
+        // 松开 Alt：恢复穿透，退出临时态
+        assert_eq!(tick(true, false, on_panel), (true, false));
+        // 读不到光标（fail-open）：即使按着 Alt 也保持穿透
+        assert_eq!(tick(true, true, None), (true, false));
+        // 未锁定：Alt 不产生临时态，命中测试照常
+        assert_eq!(tick(false, true, on_panel), (false, false));
+        assert_eq!(tick(false, false, off_panel), (true, false));
+
+        // 前端请求的三种落法
+        assert!(
+            !overlay_ignore_from_request(false, false, false, true),
+            "未锁定照请求"
+        );
+        assert!(overlay_ignore_from_request(false, false, true, false));
+        assert!(
+            overlay_ignore_from_request(true, false, false, false),
+            "锁定且不在临时态：恒穿透"
+        );
+        assert!(
+            overlay_ignore_from_request(true, true, true, true),
+            "临时态：保持当前值"
+        );
     }
 
     #[test]

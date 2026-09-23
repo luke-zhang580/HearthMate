@@ -89,10 +89,12 @@ tauri-plugin-single-instance.workspace = true
 [target.'cfg(windows)'.dependencies]
 # Win32_Globalization：首启语言取 GetUserDefaultLocaleName（CR-43，app.rs::platform_locale）。
 # Win32_System_Threading：安装目录由运行中炉石进程的映像路径兜底（B1-04，hs_path::process_image_path）。
+# Win32_UI_Input_KeyboardAndMouse：锁定态「按住 Alt 临时交互」读全局键态 GetAsyncKeyState（D-12，overlay.rs）。
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

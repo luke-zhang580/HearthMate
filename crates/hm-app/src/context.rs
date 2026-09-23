@@ -492,6 +492,9 @@ pub struct AppContext {
     /// 穿透「比对 → 下发 → 记账」的小锁（A2-11），见 [`AppContext::apply_overlay_ignore_with`]。
     /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
     overlay_ignore_apply: Mutex<()>,
+    /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
+    /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
+    overlay_peek: AtomicBool,
 }
 
 impl AppContext {
@@ -559,7 +562,19 @@ impl AppContext {
             shell: Mutex::new(ShellPlane::default()),
             settings_order: SettingsSequencer::default(),
             overlay_ignore_apply: Mutex::new(()),
+            overlay_peek: AtomicBool::new(false),
         }
+    }
+
+    /// 锁定态 Alt 临时交互是否生效中（D-12，WP-3A）。
+    #[must_use]
+    pub fn overlay_peek(&self) -> bool {
+        self.overlay_peek.load(Ordering::Relaxed)
+    }
+
+    /// 写入 Alt 临时交互态；返回是否真的变了（变了由调用方推 `overlay-peek` 事件）。
+    pub fn set_overlay_peek(&self, on: bool) -> bool {
+        self.overlay_peek.swap(on, Ordering::Relaxed) != on
     }
 
     /// 借出锁内状态。**闭包里不要 emit / 动窗口**（见模块头的锁约定）。
