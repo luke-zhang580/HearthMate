@@ -1148,9 +1148,14 @@ impl SettingsStore {
         }
         data.insert("settingsVersion".to_string(), Value::from(migrated.version));
         store.data = data;
-        if migrated.future {
-            store.future_unknown = migrated.leftover;
-        }
+        // B4-18（D-14：R2 补充）：同版本的未知键也原样保留。本项目新增设置键不升版本，
+        // 旧实现只在版本高于当前时保留——回退到旧构建后任何一次保存都删掉新版本加的键，
+        // 再升级回来该项被重置。取迁移**之后**的数据：迁移改名 / 删除的旧键不会被写回来。
+        store.future_unknown = if migrated.future {
+            migrated.leftover
+        } else {
+            collect_unknown_settings(&migrated.data)
+        };
 
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
         let needs_write = fresh || migrated.migrated || store.has_plaintext_secret();
@@ -1382,14 +1387,29 @@ impl SettingsStore {
     }
 
     /// 退出 / 备份前把待写结果落盘；无待写时是空操作（TS `flush`）。失败只记账。
+    ///
+    /// B4-17：失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
+    /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
     pub fn flush(&mut self) {
+        self.flush_at(crate::logging::now_ms());
+    }
+
+    /// [`SettingsStore::flush`] 的可注入时刻版。
+    pub fn flush_at(&mut self, now_ms: i64) {
         if !self.deferred_pending {
             return;
         }
         self.deferred_pending = false;
-        if let Err(e) = self.save() {
-            self.initial_save_error = Some(e.to_string());
-            tracing::warn!("[settings] flush 失败：{e}");
+        match self.save() {
+            Ok(()) => {
+                self.initial_save_error = None;
+                self.initial_save_error_at = None;
+            }
+            Err(e) => {
+                self.initial_save_error = Some(e.to_string());
+                self.initial_save_error_at = Some(now_ms);
+                tracing::warn!("[settings] flush 失败：{e}");
+            }
         }
     }
 
@@ -2207,6 +2227,61 @@ mod tests {
         .expect("合法 JSON");
         assert_eq!(v["lang"], json!("en-US"));
         assert_eq!(v["overlayPosOpp"], json!({"x": 1, "y": 1}));
+    }
+
+    /// B4-17：几何合并写失败要记时刻（状态页不再显示 ts=0），下一次成功要清掉错误——
+    /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
+    #[test]
+    fn deferred_flush_failure_is_timestamped_and_cleared_on_success() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let file = dir.path().join("settings.json");
+        std::fs::remove_file(&file).expect("删");
+        std::fs::create_dir(&file).expect("占位目录：rename 必失败");
+        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 3, "y": 4}})));
+        s.flush_at(42);
+        let issue = s
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == "persist-failed")
+            .expect("记落盘失败");
+        assert_eq!(issue.ts, 42);
+        std::fs::remove_dir(&file).expect("移除占位");
+        s.set_deferred(&patch(json!({"overlayPosDeck": {"x": 5, "y": 6}})));
+        s.flush_at(43);
+        assert!(
+            s.issues().iter().all(|i| i.kind != "persist-failed"),
+            "成功后清掉错误：{:?}",
+            s.issues()
+        );
+    }
+
+    /// B4-18（D-14：R2 补充）：同版本的未知键原样保留——新版本加的设置键不升版本号，
+    /// 回退到旧构建（或与归档 Electron 构建来回切）后任何一次保存都不能把它们删掉。
+    #[test]
+    fn same_version_unknown_keys_survive_a_save_by_an_older_build() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            json!({
+                "settingsVersion": super::CURRENT_SETTINGS_VERSION,
+                "lang": "zh-CN",
+                "keyFromANewerBuild": { "a": 1 },
+            })
+            .to_string(),
+        )
+        .expect("写");
+        let mut s = store_in(dir.path());
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json");
+        assert_eq!(v["keyFromANewerBuild"], json!({ "a": 1 }), "未知键原样写回");
+        assert_eq!(v["showGrave"], json!(false));
+        assert!(
+            s.redacted().get("keyFromANewerBuild").is_none(),
+            "未知键不下发给渲染层"
+        );
     }
 
     /// 数凭据后端写入次数的 [`FileSecretStore`] 包装（AR-11）。

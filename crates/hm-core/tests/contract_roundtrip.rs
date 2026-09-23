@@ -451,8 +451,9 @@ fn literal_enums_roundtrip_every_value() {
             StoreKind::Quality,
             StoreKind::Arena,
             StoreKind::Settings,
+            StoreKind::Restore,
         ],
-        &["matches", "decks", "quality", "arena", "settings"],
+        &["matches", "decks", "quality", "arena", "settings", "restore"],
     );
     check(
         &[

@@ -168,10 +168,11 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 - **备份**：战绩页「备份数据」把用户数据打进 `%APPDATA%\HearthMate\backups\` 下的一个带时间戳的目录。
 - **恢复**：状态页「从备份恢复」选一个备份目录，确认后 HearthMate 自动重启完成恢复。OBS / Twitch 等密钥在 Windows 凭据管理器里，不随备份走，换机后需重新填写。
 - **清除全部战绩**（设置 → 数据）：二次确认后先备份、再清空；任一步失败按 `matches.clear-journal.json` 回滚，不会留下半清空数据。
-  清除前的备份目前是用户数据根目录里的改名文件（`matches.pre-clear-<时间戳>.json`、同名 `.wal`、`matches.archive.pre-clear-<时间戳>.jsonl`、
-  `pending-matches.pre-clear-<时间戳>.json`），「从备份恢复」认不出它们。要撤销：退出 HearthMate，把这几个文件改回
-  `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`（要一起改，不要只改一个）；
-  若还留着 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 `.clear-restore-*` 副本直接重启，程序会按日志回滚。
+  清除前会另写一份标准备份包 `%APPDATA%\HearthMate\backups\hearthmate-backup-<时间戳>-pre-clear\`（只含战绩文件）。
+- **一键撤销清除**：清除成功的提示条上点「撤销」，或在状态页「从备份恢复」里选那个 `…-pre-clear` 备份包；确认后 HearthMate 自动重启并换回清除前的战绩（只动战绩，不动设置 / 卡组库 / 竞技场）。
+  两种方式都用不了时，用户数据根目录里还留着改名的副本（`matches.pre-clear-<时间戳>.json`、同名 `.wal`、`matches.archive.pre-clear-<时间戳>.jsonl`、
+  `pending-matches.pre-clear-<时间戳>.json`）：退出 HearthMate，把它们一起改回 `matches.json`、`matches.json.wal`、`matches.archive.jsonl`、`pending-matches.json`；
+  若还留着 `matches.clear-journal.json` 且 `phase` 为 `mutating`，保留 `.clear-restore-*` 副本直接重启，程序会按日志回滚（`phase` 为 `committed` 表示清除已完成，重启只清理残留）。
 
 ### 卸载与数据清理
 

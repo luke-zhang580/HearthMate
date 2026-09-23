@@ -354,11 +354,9 @@ struct PoolState {
 /// 卡牌库。
 #[derive(Debug)]
 pub struct CardsDb {
-    cards: Vec<CardData>,
-    by_id: IndexMap<String, usize>,
-    by_dbf: IndexMap<i64, usize>,
-    token_by_base: IndexMap<String, Vec<usize>>,
-    search_index: Vec<SearchEntry>,
+    /// 卡表与各索引（B4-14：`Arc` 共享——只读快照 [`CardsDb::snapshot_copy`] 与工作库共用
+    /// 同一份，不再常驻两份、也不再为了建快照从磁盘缓存重读一遍）。整份换新、永不就地改。
+    index: std::sync::Arc<CardIndex>,
 
     pub status: CardsDbStatus,
     pub locale: String,
@@ -407,7 +405,6 @@ pub struct CardsDb {
     /// 竞技场系列上次派生时的 build（只记录，不做跳过判据）。
     arena_sets_build: Option<i64>,
 
-    arena_sentinel: ArenaSetsSentinelResult,
     secret_pool: Mutex<IndexMap<String, Vec<String>>>,
     gen_pool_cache: Mutex<IndexMap<String, Vec<String>>>,
     /// [`hm_core::CardsDb::bg_minions_by_tier`] 的缓存。
@@ -446,11 +443,7 @@ impl CardsDb {
     #[must_use]
     pub fn new(cache_dir: impl Into<PathBuf>, opts: CardsDbOptions) -> Self {
         let mut db = Self {
-            cards: Vec::new(),
-            by_id: IndexMap::new(),
-            by_dbf: IndexMap::new(),
-            token_by_base: IndexMap::new(),
-            search_index: Vec::new(),
+            index: std::sync::Arc::new(CardIndex::default()),
             status: CardsDbStatus::Idle,
             locale: "zhCN".into(),
             error: None,
@@ -482,13 +475,62 @@ impl CardsDb {
             arena_sets_state: PoolState::default(),
             standard_sets_build: None,
             arena_sets_build: None,
-            arena_sentinel: ArenaSetsSentinelResult::default(),
             secret_pool: Mutex::new(IndexMap::new()),
             gen_pool_cache: Mutex::new(IndexMap::new()),
             bg_minions_cache: Mutex::new(None),
         };
         db.load_card_sets_cache();
         db
+    }
+
+    /// 只读快照（B4-14）：卡表与索引按 `Arc` 共享，其余（衍生关系 / Firestone 包 / 系列派生 /
+    /// 状态）复制一份，池缓存从空开始。旧口径是从磁盘缓存重建——常驻两份卡库（每份约 80 MB），
+    /// 而缓存落盘失败时 Tracker 用旧库、界面用新库。
+    #[must_use]
+    pub fn snapshot_copy(&self) -> Self {
+        Self {
+            index: std::sync::Arc::clone(&self.index),
+            status: self.status,
+            locale: self.locale.clone(),
+            error: self.error.clone(),
+            persist_error: self.persist_error.clone(),
+            related_persist_error: self.related_persist_error.clone(),
+            source: self.source,
+            build: self.build,
+            latest_build: self.latest_build,
+            last_related_error: self.last_related_error.clone(),
+            loaded_locale: self.loaded_locale.clone(),
+            changed: false,
+            cache_dir: self.cache_dir.clone(),
+            bundled_dir: self.bundled_dir.clone(),
+            fetch_timeout: self.fetch_timeout,
+            cache_ttl_ms: self.cache_ttl_ms,
+            download_max_attempts: self.download_max_attempts,
+            download_retry_base_delay: self.download_retry_base_delay,
+            related: self.related.clone(),
+            related_reverse: self.related_reverse.clone(),
+            firestone_related: self.firestone_related.clone(),
+            firestone_parents: self.firestone_parents.clone(),
+            dark_gifts: self.dark_gifts.clone(),
+            firestone_groups: self.firestone_groups.clone(),
+            firestone_version: self.firestone_version.clone(),
+            firestone_related_count: self.firestone_related_count,
+            derived_standard: self.derived_standard.clone(),
+            derived_arena: self.derived_arena.clone(),
+            standard_sets_state: self.standard_sets_state.clone(),
+            arena_sets_state: self.arena_sets_state.clone(),
+            standard_sets_build: self.standard_sets_build,
+            arena_sets_build: self.arena_sets_build,
+            secret_pool: Mutex::new(IndexMap::new()),
+            gen_pool_cache: Mutex::new(IndexMap::new()),
+            bg_minions_cache: Mutex::new(None),
+        }
+    }
+
+    /// 两个库是否共用同一份卡表（B4-14 的判据；测试用）。
+    #[must_use]
+    pub fn shares_index_with(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.index, &other.index)
     }
 
     /// 语言码归一（TS 的 `CardsDb.localeOf`）。
@@ -509,7 +551,7 @@ impl CardsDb {
     /// 当前卡数（TS 的 `count`）。
     #[must_use]
     pub fn count(&self) -> usize {
-        self.cards.len()
+        self.index.cards.len()
     }
 
     fn mark_changed(&mut self) {
@@ -600,12 +642,7 @@ impl CardsDb {
 
     /// 换上一份在锁外建好的索引（锁内只做字段交换 + 清池缓存）。
     fn install_index(&mut self, index: CardIndex, locale: &str) {
-        self.cards = index.cards;
-        self.by_id = index.by_id;
-        self.by_dbf = index.by_dbf;
-        self.token_by_base = index.token_by_base;
-        self.search_index = index.search_index;
-        self.arena_sentinel = index.arena_sentinel;
+        self.index = std::sync::Arc::new(index);
         self.clear_pool_caches();
         self.loaded_locale = Some(locale.to_string());
     }
@@ -635,13 +672,7 @@ impl CardsDb {
     /// [`CardData`]（`hm_core::cards_db::CardData`）。
     fn index(&mut self, raw: Vec<CardDataWire>) {
         let locale = self.loaded_locale.clone();
-        let index = CardIndex::build(raw);
-        self.cards = index.cards;
-        self.by_id = index.by_id;
-        self.by_dbf = index.by_dbf;
-        self.token_by_base = index.token_by_base;
-        self.search_index = index.search_index;
-        self.arena_sentinel = index.arena_sentinel;
+        self.index = std::sync::Arc::new(CardIndex::build(raw));
         self.clear_pool_caches();
         self.loaded_locale = locale;
     }
@@ -663,7 +694,7 @@ impl CardsDb {
     /// 精确 id 查询（TS 的 `get`）。
     #[must_use]
     pub fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id).map(|idx| &self.cards[*idx])
+        self.index.by_id.get(card_id).map(|idx| &self.index.cards[*idx])
     }
 
     /// 精确 id 优先，再试剥 `CORE_` / `VAN_` 与复刻前缀。
@@ -680,7 +711,7 @@ impl CardsDb {
     /// 按 dbfId 查询。
     #[must_use]
     pub fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_dbf.get(&dbf_id).map(|idx| &self.cards[*idx])
+        self.index.by_dbf.get(&dbf_id).map(|idx| &self.index.cards[*idx])
     }
 
     /// Firestone `AllCardsService.getRootCardId`：
@@ -737,8 +768,8 @@ impl CardsDb {
             return Vec::new();
         }
         let mut out: Vec<&CardData> = Vec::new();
-        for e in &self.search_index {
-            let c = &self.cards[e.idx];
+        for e in &self.index.search_index {
+            let c = &self.index.cards[e.idx];
             if matches!(e.type_upper.as_str(), "HERO" | "HERO_POWER" | "ENCHANTMENT")
                 && e.id_lower != q
             {
@@ -795,7 +826,7 @@ impl CardsDb {
             }
         }
         let mut idx_buckets: IndexMap<i64, Vec<usize>> = IndexMap::new();
-        for (idx, c) in self.cards.iter().enumerate() {
+        for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.bg_pool {
                 continue;
             }
@@ -806,10 +837,10 @@ impl CardsDb {
         }
         let mut buckets: IndexMap<i64, Vec<BgCard>> = IndexMap::new();
         for (tier, mut idxs) in idx_buckets {
-            idxs.sort_by(|a, b| compare_by_cost_then_name(&self.cards[*a], &self.cards[*b]));
+            idxs.sort_by(|a, b| compare_by_cost_then_name(&self.index.cards[*a], &self.index.cards[*b]));
             buckets.insert(
                 tier,
-                idxs.iter().map(|i| self.cards[*i].to_bg_card()).collect(),
+                idxs.iter().map(|i| self.index.cards[*i].to_bg_card()).collect(),
             );
         }
         let pool: BgMinionPool = std::sync::Arc::new(buckets);
@@ -838,7 +869,7 @@ impl CardsDb {
             return Vec::new();
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
-        for (idx, c) in self.cards.iter().enumerate() {
+        for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible
                 || c.card_type.as_deref() != Some("SPELL")
                 || c.card_class.as_deref() != Some(klass)
@@ -857,7 +888,7 @@ impl CardsDb {
                     by_name.insert(c.name.clone(), idx);
                 }
                 Some(prev) => {
-                    let prev_known = known_secret(&self.cards[prev].id);
+                    let prev_known = known_secret(&self.index.cards[prev].id);
                     let cur_known = known_secret(&c.id);
                     if cur_known && !prev_known {
                         by_name.insert(c.name.clone(), idx);
@@ -887,7 +918,7 @@ impl CardsDb {
             return Vec::new();
         }
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
-        for (idx, c) in self.cards.iter().enumerate() {
+        for (idx, c) in self.index.cards.iter().enumerate() {
             if !c.collectible || c.set.as_deref() == Some("VANILLA") {
                 continue;
             }
@@ -903,7 +934,7 @@ impl CardsDb {
                 }
                 Some(prev) => {
                     if c.set.as_deref() == Some("CORE")
-                        && self.cards[prev].set.as_deref() != Some("CORE")
+                        && self.index.cards[prev].set.as_deref() != Some("CORE")
                     {
                         by_name.insert(c.name.clone(), idx);
                     }
@@ -984,7 +1015,7 @@ impl CardsDb {
     ) -> Vec<CardData> {
         let mut out: Vec<CardData> = by_name
             .values()
-            .map(|idx| self.cards[*idx].clone())
+            .map(|idx| self.index.cards[*idx].clone())
             .collect();
         out.sort_by(compare_by_cost_then_name);
         if let Ok(mut map) = cache.lock() {
@@ -1056,7 +1087,7 @@ impl CardsDb {
     /// 卡牌库加载后的赛季哨兵结论（供协调层挂状态 / 徽标）。
     #[must_use]
     pub fn arena_sets_status(&self) -> ArenaSetsSentinelResult {
-        self.arena_sentinel.clone()
+        self.index.arena_sentinel.clone()
     }
 
     fn load_card_sets_cache(&mut self) {
@@ -1148,7 +1179,7 @@ impl CardsDb {
 
     /// 标准系列刷新的 plan 段：该跳过时 `None`，否则给出抓取用的超时与重试间隔。
     fn standard_sets_plan(&self, force: bool) -> Option<(Duration, Duration)> {
-        if self.cards.is_empty() {
+        if self.index.cards.is_empty() {
             return None;
         }
         if !force
@@ -1373,7 +1404,7 @@ impl CardsDb {
     fn related_parents_of(&self, card_id: &str, base: Option<&CardData>) -> Vec<usize> {
         let mut by_name: IndexMap<String, usize> = IndexMap::new();
         let take = |idx: usize, by_name: &mut IndexMap<String, usize>| -> bool {
-            let c = &self.cards[idx];
+            let c = &self.index.cards[idx];
             if c.id != card_id
                 && c.card_type.as_deref() != Some("ENCHANTMENT")
                 && !by_name.contains_key(&c.name)
@@ -1391,7 +1422,7 @@ impl CardsDb {
                 parent_dbfs.extend(rev.iter().copied());
             }
             for dbf in parent_dbfs {
-                if let Some(idx) = self.by_dbf.get(&dbf).copied() {
+                if let Some(idx) = self.index.by_dbf.get(&dbf).copied() {
                     if take(idx, &mut by_name) {
                         return by_name.into_values().collect();
                     }
@@ -1412,7 +1443,7 @@ impl CardsDb {
         for parent_id in &seen {
             let idx = card_id_lookup_keys(parent_id)
                 .iter()
-                .find_map(|k| self.by_id.get(k).copied());
+                .find_map(|k| self.index.by_id.get(k).copied());
             if let Some(idx) = idx {
                 if take(idx, &mut by_name) {
                     break;
@@ -1428,7 +1459,7 @@ impl CardsDb {
         let mut out: IndexMap<String, usize> = IndexMap::new();
         let add =
             |idx: usize, keep_self: bool, keep_ench: bool, out: &mut IndexMap<String, usize>| {
-                let c = &self.cards[idx];
+                let c = &self.index.cards[idx];
                 if !keep_self && c.id == card_id {
                     return;
                 }
@@ -1440,7 +1471,7 @@ impl CardsDb {
         if let Some(base) = base.filter(|b| b.dbf_id != 0) {
             if let Some(kids) = self.related.children.get(&base.dbf_id.to_string()) {
                 for dbf in kids {
-                    if let Some(idx) = self.by_dbf.get(dbf).copied() {
+                    if let Some(idx) = self.index.by_dbf.get(dbf).copied() {
                         add(idx, false, false, &mut out);
                     }
                 }
@@ -1449,7 +1480,7 @@ impl CardsDb {
         for id in self.firestone_related_ids(card_id) {
             let idx = card_id_lookup_keys(id)
                 .iter()
-                .find_map(|k| self.by_id.get(k).copied());
+                .find_map(|k| self.index.by_id.get(k).copied());
             if let Some(idx) = idx {
                 add(idx, false, false, &mut out);
             }
@@ -1458,7 +1489,7 @@ impl CardsDb {
         for eid in base.and_then(|b| b.entourage.as_deref()).unwrap_or(&[]) {
             let idx = card_id_lookup_keys(eid)
                 .iter()
-                .find_map(|k| self.by_id.get(k).copied());
+                .find_map(|k| self.index.by_id.get(k).copied());
             if let Some(idx) = idx {
                 add(idx, true, true, &mut out);
             }
@@ -1471,7 +1502,7 @@ impl CardsDb {
             vec![card_id, stripped]
         };
         for key in keys {
-            if let Some(idxs) = self.token_by_base.get(key) {
+            if let Some(idxs) = self.index.token_by_base.get(key) {
                 for idx in idxs.clone() {
                     add(idx, false, true, &mut out);
                 }
@@ -1487,12 +1518,12 @@ impl CardsDb {
         let parent_idxs = self.related_parents_of(card_id, base);
         let token_idxs = self.related_tokens_of(card_id, base);
         let mut parents: Vec<CardData> =
-            parent_idxs.iter().map(|i| self.cards[*i].clone()).collect();
+            parent_idxs.iter().map(|i| self.index.cards[*i].clone()).collect();
         parents.sort_by(compare_by_cost_then_name);
         let parent_ids: IndexSet<&str> = parents.iter().map(|c| c.id.as_str()).collect();
         let mut tokens: Vec<CardData> = token_idxs
             .iter()
-            .map(|i| self.cards[*i].clone())
+            .map(|i| self.index.cards[*i].clone())
             .filter(|c| !parent_ids.contains(c.id.as_str()))
             .collect();
         tokens.sort_by(compare_by_cost_then_name);
@@ -1652,25 +1683,54 @@ struct CardsLoadPlan {
     download_retry_base_delay: Duration,
 }
 
-/// 锁外读到的本地数据（v6 缓存 → v5 缓存 → 随包快照，先到先得）。
+/// 锁外读到的本地数据（v6 缓存 → v5 缓存 → 随包快照，先到先得；随包 build 更高时随包胜出）。
 #[derive(Debug)]
 struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
     /// v5 旧缓存缺 attack：无论 build 如何都要升级到 v6。
     upgradable: bool,
+    /// 随包快照顶替了 build 更旧的用户缓存（B4-09）：装上后立即落成用户缓存。
+    supersedes_cache: bool,
     /// 卡表本体（磁盘形态）。
     cards: Vec<CardDataWire>,
 }
+
+/// 卡表下载的条数劣化闸门（B4-19）：新卡表不足当前同语言卡库的这个比例即拒收、保留旧库。
+pub const CARDS_DOWNLOAD_MIN_RATIO: f64 = 0.9;
 
 impl CardsLoadPlan {
     /// 读本地数据（**无锁**）：损坏的缓存文件就地删除（自愈），与旧 `load_local_data` 同序。
     fn read_local(&self) -> Option<LocalCardsRead> {
         if let Some(cards) = read_cards_cache_file(&self.cache) {
+            let build = read_cache_meta_at(&self.meta).and_then(|m| m.build);
+            // B4-09：随包快照比缓存新（较久没联网后升级了 HearthMate，而启动探测 / 下载又失败）
+            // 就改用随包——旧实现有缓存就不看随包，离线时旧缓存永远压过更新的随包快照
+            if let Some(cached) = build {
+                let bundled = peek_bundled_snapshot_build(self.bundled_dir.as_deref(), &self.locale);
+                if bundled.is_some_and(|b| b > cached) {
+                    if let Some(snapshot) =
+                        load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)
+                    {
+                        tracing::info!(
+                            "[cards] 随包卡库 build {} 新于缓存 {cached}，改用随包",
+                            snapshot.build
+                        );
+                        return Some(LocalCardsRead {
+                            source: CardsDbSource::Bundled,
+                            build: Some(snapshot.build),
+                            upgradable: false,
+                            supersedes_cache: true,
+                            cards: snapshot.cards,
+                        });
+                    }
+                }
+            }
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
-                build: read_cache_meta_at(&self.meta).and_then(|m| m.build),
+                build,
                 upgradable: false,
+                supersedes_cache: false,
                 cards,
             });
         }
@@ -1680,6 +1740,7 @@ impl CardsLoadPlan {
                 source: CardsDbSource::Cache,
                 build: None,
                 upgradable: true,
+                supersedes_cache: false,
                 cards,
             });
         }
@@ -1688,6 +1749,7 @@ impl CardsLoadPlan {
             source: CardsDbSource::Bundled,
             build: Some(snapshot.build),
             upgradable: false,
+            supersedes_cache: false,
             cards: snapshot.cards,
         })
     }
@@ -1748,13 +1810,24 @@ impl CardsLoadPlan {
 }
 
 /// 读一份 `cards-*.json` 缓存；缺失返回 `None`，解析 / 校验失败删除坏文件后返回 `None`（自愈）。
+///
+/// B4-12：**读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
+/// 旧实现把读失败与内容损坏混为一谈。读按字节 + 退避重试，有损解码。
 fn read_cards_cache_file(cache: &Path) -> Option<Vec<CardDataWire>> {
     if !cache.exists() {
         return None;
     }
-    let parsed = std::fs::read_to_string(cache)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let text = match crate::fs::read_text_file_with_retry(cache) {
+        Ok(read) => read.text,
+        Err(error) => {
+            tracing::warn!(
+                "[cards] 卡库缓存读取失败（保留文件，下次再读）：{} {error}",
+                cache.display()
+            );
+            return None;
+        }
+    };
+    let parsed = serde_json::from_str::<Value>(&text).ok();
     if !parsed.as_ref().is_some_and(is_valid_cards_array) {
         let _ = std::fs::remove_file(cache);
         return None;
@@ -1784,6 +1857,30 @@ fn read_cache_meta_at(meta_path: &Path) -> Option<CardsCacheMeta> {
         build,
         fetched_at: o.get("fetchedAt").and_then(Value::as_i64),
     })
+}
+
+/// 只看随包快照的 build 号（B4-09）：解压开头 4 KB、找头部的 `"locale"` 与 `"build"`，
+/// 不解析整份卡表——每次有缓存的启动都要比一次，不能多付一次完整解压。
+fn peek_bundled_snapshot_build(dir: Option<&Path>, locale: &str) -> Option<i64> {
+    use std::io::Read as _;
+    let file = dir?.join(cards_snapshot_file_name(locale));
+    let handle = std::fs::File::open(file).ok()?;
+    let mut head = Vec::new();
+    flate2::read::GzDecoder::new(handle)
+        .take(4096)
+        .read_to_end(&mut head)
+        .ok()?;
+    let text = String::from_utf8_lossy(&head);
+    let field = |name: &str| -> Option<&str> {
+        let at = text.find(&format!("\"{name}\":"))? + name.len() + 3;
+        Some(text[at..].trim_start())
+    };
+    let locale_ok = field("locale")?.starts_with(&format!("\"{locale}\""));
+    let digits: String = field("build")?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    locale_ok.then(|| digits.parse().ok()).flatten()
 }
 
 /// 首装离线兜底（D1）：解压随包裁剪快照，卡名立即可用。
@@ -1817,7 +1914,7 @@ fn load_bundled_snapshot_at(dir: Option<&Path>, locale: &str) -> Option<snapshot
 }
 
 /// 在锁外建好的整份索引（[`CardsDb::install_index`] 在锁内一次换上）。
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct CardIndex {
     cards: Vec<CardData>,
     by_id: IndexMap<String, usize>,
@@ -1981,6 +2078,13 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             d.install_index(index, locale);
             d.mark_loaded(local.source, local.build);
         });
+        // B4-09：随包顶替了更旧的缓存——立刻落成用户缓存，离线也不再回到旧缓存
+        if local.supersedes_cache {
+            if let Some(cards) = bundled_cards.as_ref() {
+                let result = plan.persist(cards, local.build);
+                db.with_db(|d| d.note_persist(result));
+            }
+        }
         // 过期判定（D2）：以 HearthstoneJSON 的 build 号为准；探测不到才回落 mtime TTL。
         let current = if local.upgradable {
             false
@@ -2010,7 +2114,20 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         d.mark_changed();
     });
     progress(0, None);
-    match plan.download(http, &mut progress) {
+    let downloaded = plan.download(http, &mut progress).and_then(|raw| {
+        // B4-19：条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
+        // 大量卡名退化成 cardId 直到下个 build；不足当前同语言卡库的 90% 即拒收、保留旧库
+        let current = db.with_db(|d| {
+            (d.loaded_locale.as_deref() == Some(locale))
+                .then(|| d.index.cards.len())
+                .unwrap_or(0)
+        });
+        match snapshot_regression("card table", raw.len(), current, CARDS_DOWNLOAD_MIN_RATIO) {
+            Some(reason) => Err(reason),
+            None => Ok(raw),
+        }
+    });
+    match downloaded {
         Ok(raw) => {
             // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
             // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再整份下载一遍卡库。
@@ -2035,7 +2152,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             let kept = db.with_db(|d| {
                 d.error = Some(e);
                 // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
-                let kept = d.loaded_locale.as_deref() == Some(locale) && !d.cards.is_empty();
+                let kept = d.loaded_locale.as_deref() == Some(locale) && !d.index.cards.is_empty();
                 if kept {
                     d.status = CardsDbStatus::Ready;
                     d.mark_changed();
@@ -2736,6 +2853,110 @@ mod tests {
         db.load(&stub, "zhCN", false);
         assert_eq!(db.status, CardsDbStatus::Error);
         assert!(db.error.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B4-09：随包快照 build 新于用户缓存时改用随包并落成缓存——旧实现有缓存就不看随包，
+    /// 较久没联网后升级、启动探测又失败时一直用旧缓存，新卡显示成 cardId。
+    #[test]
+    fn newer_bundled_snapshot_supersedes_older_cache_offline() {
+        let dir = tmp_dir("bundled-newer");
+        std::fs::write(
+            dir.join("cards-zhCN-v6.json"),
+            json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]).to_string(),
+        )
+        .expect("写缓存");
+        std::fs::write(
+            dir.join("cards-zhCN-v6.meta.json"),
+            json!({ "v": 1, "build": 100, "fetchedAt": now_ms() }).to_string(),
+        )
+        .expect("写 meta");
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let bundled_build =
+            peek_bundled_snapshot_build(Some(&bundled), "zhCN").expect("随包快照头部有 build");
+        assert!(bundled_build > 100);
+        let mut db = CardsDb::new(
+            &dir,
+            CardsDbOptions {
+                bundled_dir: Some(bundled),
+                ..CardsDbOptions::default()
+            },
+        );
+        db.load(&StubHttpClient::new(), "zhCN", false); // 全部 404 = 离线
+        assert_eq!(db.build, Some(bundled_build));
+        assert!(db.count() > 1000, "用的是随包卡表：{}", db.count());
+        assert!(db.get("OLD_1").is_none());
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+        )
+        .expect("json");
+        assert_eq!(meta["build"], json!(bundled_build), "随包落成用户缓存");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B4-19：下载结果条数骤减（上游发布不完整）时拒收、保留旧库并记错误。
+    #[test]
+    fn collapsed_card_table_download_is_rejected() {
+        let dir = tmp_dir("collapse");
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/100/\">".to_vec(),
+        );
+        let full: Vec<Value> = (1..=20)
+            .map(|i| json!({ "id": format!("C_{i}"), "dbfId": i, "name": format!("卡{i}"), "cost": 1 }))
+            .collect();
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &Value::Array(full));
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.count(), 20);
+        // 新 build 上线，但发布残缺：只剩 5 张
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            b"<a href=\"/v1/101/\">".to_vec(),
+        );
+        let broken: Vec<Value> = (1..=5)
+            .map(|i| json!({ "id": format!("C_{i}"), "dbfId": i, "name": format!("卡{i}"), "cost": 1 }))
+            .collect();
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &Value::Array(broken));
+        db.load(&stub, "zhCN", true);
+        assert_eq!(db.count(), 20, "保留旧库");
+        assert_eq!(db.status, CardsDbStatus::Ready);
+        assert!(
+            db.error.as_deref().is_some_and(|e| e.contains("card table")),
+            "{:?}",
+            db.error
+        );
+        let cached: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("缓存"),
+        )
+        .expect("json");
+        assert_eq!(cached.as_array().map(Vec::len), Some(20), "残缺卡表不落盘");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B4-12：缓存读失败（杀软 / 共享冲突）不是损坏，不得删文件。
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_cache_is_not_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp_dir("unreadable");
+        let cache = dir.join("cards-zhCN-v6.json");
+        std::fs::write(
+            &cache,
+            json!([{ "id": "A", "dbfId": 1, "name": "甲", "cost": 1 }]).to_string(),
+        )
+        .expect("写");
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        if std::fs::read(&cache).is_ok() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return; // root
+        }
+        let mut db = db_in(&dir);
+        assert!(!db.load_cache_only("zhCN"));
+        std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert!(cache.exists(), "读失败不删缓存");
+        assert!(db.load_cache_only("zhCN"), "恢复可读后照常用");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

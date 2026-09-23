@@ -256,6 +256,8 @@ interface MainApi {
     steps?: string[];
     detail?: string;
     error?: string;
+    /** 清除前自动写的标准备份包（F2-13）；toast 的「撤销」恢复它 */
+    undoBackup?: string;
   }>;
   /** 保存并复制战绩分享图（dataURL → PNG） */
   encodeDeck(payload: {
@@ -366,8 +368,11 @@ interface MainApi {
     files?: string[];
     error?: string;
   }>;
-  /** 从备份恢复（M8 / CR-44）：ok 时 restored 为已暂存的文件名，restarting 为真表示应用即将自动重启换入 */
-  restoreData(): Promise<{
+  /**
+   * 从备份恢复（M8 / CR-44）：ok 时 restored 为已暂存的文件名，restarting 为真表示应用即将自动重启换入。
+   * `{ preClear: true }`：不开目录选择器，直接恢复最新一份清除前备份（清除战绩的「撤销」，F2-13）
+   */
+  restoreData(opts?: { preClear?: boolean }): Promise<{
     ok: boolean;
     restored?: string[];
     restarting?: boolean;

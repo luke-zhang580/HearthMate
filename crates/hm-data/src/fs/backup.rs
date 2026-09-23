@@ -340,6 +340,97 @@ pub fn backup_manifest_json(
     Ok(text)
 }
 
+/// 清除战绩前自动写的标准备份包，目录名后缀（F2-13）：`hearthmate-backup-<stamp>-pre-clear`。
+///
+/// 仍以 [`is_backup_dir_name`] 的前缀开头，「从备份恢复」能认出它；只含战绩那几个文件，
+/// 恢复它只撤销清除，不动设置 / 卡组库 / 竞技场。
+pub const PRE_CLEAR_BACKUP_SUFFIX: &str = "-pre-clear";
+
+/// 清除前备份里的文件（战绩快照 + WAL + 归档 + 待重投队列）。
+pub const PRE_CLEAR_BACKUP_FILES: [&str; 4] = [
+    "matches.json",
+    "matches.json.wal",
+    "matches.archive.jsonl",
+    "pending-matches.json",
+];
+
+/// 最新一份清除前备份（`backups/` 下名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾的备份包）。
+#[must_use]
+pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
+    discover_backup_dirs(user_data)
+        .into_iter()
+        .filter(|dir| dir.join("manifest.json").is_file())
+        .find(|dir| {
+            dir.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(PRE_CLEAR_BACKUP_SUFFIX))
+        })
+}
+
+/// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用，F2-13）。
+///
+/// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
+/// （`include_trees` 时）整树复制 → 逐文件 sha256 写 manifest → 整体改名为
+/// `hearthmate-backup-<stamp><dir_suffix>`。任一步失败清掉暂存目录、返回错误。
+///
+/// 返回 `(备份包目录, 复制了哪些文件)`。
+///
+/// # Errors
+/// 建暂存目录 / 复制 / 写 manifest / 改名任一失败。
+#[allow(clippy::too_many_arguments)]
+pub fn publish_backup(
+    parent: &Path,
+    user_data: &Path,
+    version: &str,
+    created_at_iso: &str,
+    now_ms: i64,
+    dir_suffix: &str,
+    include_trees: bool,
+    copy_files: impl FnOnce(&Path) -> Result<Vec<String>, FsError>,
+) -> Result<(PathBuf, Vec<String>), FsError> {
+    fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
+    let staging = backup_staging_dir(parent, std::process::id(), now_ms);
+    let final_dir = backup_dest_dir(
+        parent,
+        &format!("{}{dir_suffix}", backup_dir_stamp(created_at_iso)),
+    );
+    fs::create_dir(&staging).map_err(|e| FsError::io("mkdir", &staging, e))?;
+    let result = (|| -> Result<Vec<String>, FsError> {
+        let mut copied = copy_files(&staging)?;
+        if include_trees {
+            for tree in BACKUP_USER_DATA_TREES {
+                copied.extend(backup_copy_user_data_tree(tree, user_data, &staging)?);
+            }
+        }
+        let entries: Vec<BackupManifestEntry> = copied
+            .iter()
+            .filter_map(|name| {
+                let bytes = fs::read(staging.join(name)).ok()?;
+                Some(BackupManifestEntry {
+                    name: name.clone(),
+                    bytes: bytes.len() as u64,
+                    sha256: hm_core::util::sha256_hex(&bytes),
+                })
+            })
+            .collect();
+        let manifest = backup_manifest_json(version, created_at_iso, &copied, Some(&entries))?;
+        super::atomic::write_file_atomic(
+            &staging.join("manifest.json"),
+            manifest.as_bytes(),
+            super::atomic::AtomicWriteOptions::fast(),
+        )?;
+        fs::rename(&staging, &final_dir).map_err(|e| FsError::io("rename", &staging, e))?;
+        Ok(copied)
+    })();
+    match result {
+        Ok(copied) => Ok((final_dir, copied)),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staging);
+            Err(e)
+        }
+    }
+}
+
 /// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorruptBackupGroup {
@@ -483,6 +574,45 @@ mod tests {
         assert_eq!(copied, vec!["matches.json".to_string()]);
         assert!(dest.join("matches.json").exists());
         assert!(!dest.join("settings.json").exists());
+    }
+
+    /// F2-13：清除前备份以标准前缀命名，「从备份恢复」认得出；最新一份按名字倒序取。
+    #[test]
+    fn pre_clear_backup_is_discoverable_and_latest_wins() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(&user).expect("mkdir");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        let parent = backups_dir(&user);
+        assert!(latest_pre_clear_backup(&user).is_none());
+        for (iso, ms) in [
+            ("2026-09-20T00:00:00.000Z", 1_i64),
+            ("2026-09-21T00:00:00.000Z", 2_i64),
+        ] {
+            let (out, copied) = publish_backup(
+                &parent,
+                &user,
+                "9.9.9",
+                iso,
+                ms,
+                PRE_CLEAR_BACKUP_SUFFIX,
+                false,
+                |staging| backup_copy_user_data_files(&PRE_CLEAR_BACKUP_FILES, &user, staging),
+            )
+            .expect("发布");
+            assert_eq!(copied, vec!["matches.json".to_string()]);
+            assert!(is_backup_dir_name(
+                out.file_name().and_then(|n| n.to_str()).expect("名")
+            ));
+            assert!(out.join("manifest.json").is_file());
+        }
+        // 普通备份包不算
+        fs::create_dir_all(parent.join("hearthmate-backup-2026-09-22T00-00-00-000Z"))
+            .expect("mkdir");
+        assert_eq!(
+            latest_pre_clear_backup(&user),
+            Some(parent.join("hearthmate-backup-2026-09-21T00-00-00-000Z-pre-clear"))
+        );
     }
 
     #[test]

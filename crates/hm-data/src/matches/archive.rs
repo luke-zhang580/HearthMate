@@ -110,6 +110,13 @@ impl MatchArchiveIndex {
             months: IndexMap::new(),
         }
     }
+
+    /// 计入一条归档记录（不动 `size`；增量追加时由调用方改指纹）。
+    pub fn add(&mut self, rec: &MatchRecord, tz: LocalTz) {
+        self.total += 1;
+        let key = match_month_key(rec.ts, tz);
+        add_summary_result(self.months.entry(key).or_default(), &rec.result);
+    }
 }
 
 /// 把一条结果记进胜负桶（TS `addSummaryResult`）。
@@ -180,17 +187,35 @@ pub fn decode_archive_index(text: &str) -> Option<MatchArchiveIndex> {
 /// 由归档记录算按月聚合（TS `archiveIndexFrom`）：索引重建与测试共用。
 #[must_use]
 pub fn archive_index_from(records: &[MatchRecord], size: u64, tz: LocalTz) -> MatchArchiveIndex {
-    let mut months: IndexMap<String, MatchSummaryBucket> = IndexMap::new();
-    for rec in records {
-        let key = match_month_key(rec.ts, tz);
-        add_summary_result(months.entry(key).or_default(), &rec.result);
-    }
-    MatchArchiveIndex {
-        v: MATCH_ARCHIVE_INDEX_VERSION,
+    archive_index_from_iter(records.iter(), size, tz)
+}
+
+/// [`archive_index_from`] 的迭代器版（存储层从轻量缓存算，不必先摊成切片）。
+#[must_use]
+pub fn archive_index_from_iter<'a>(
+    records: impl Iterator<Item = &'a MatchRecord>,
+    size: u64,
+    tz: LocalTz,
+) -> MatchArchiveIndex {
+    let mut index = MatchArchiveIndex {
         size,
-        total: records.len() as i64,
-        months,
+        ..MatchArchiveIndex::empty()
+    };
+    for rec in records {
+        index.add(rec, tz);
     }
+    index
+}
+
+/// 一次追加写下的位置（B4-02：存储层据此**增量**更新索引与归档缓存，不再整份重读）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ArchiveAppend {
+    /// 追加前的文件字节数（= 追加前索引 / 缓存的指纹）。
+    pub start_size: u64,
+    /// 追加后的文件字节数。
+    pub end_size: u64,
+    /// 每条记录那一行的 `(起始偏移, 字节数)`（不含行尾 `\n`），与入参一一对应。
+    pub lines: Vec<(u64, u32)>,
 }
 
 /// 追加归档（TS `appendMatchArchive`，规格 D-01）：一次 `O_APPEND` 写入 + fsync。
@@ -200,9 +225,17 @@ pub fn archive_index_from(records: &[MatchRecord], size: u64, tz: LocalTz) -> Ma
 ///
 /// # Errors
 /// 建目录 / 打开 / 写入 / fsync 任一失败。
-pub fn append_match_archive(file: &Path, records: &[MatchRecord]) -> Result<(), FsError> {
+pub fn append_match_archive(
+    file: &Path,
+    records: &[MatchRecord],
+) -> Result<ArchiveAppend, FsError> {
     if records.is_empty() {
-        return Ok(());
+        let size = archive_size(file);
+        return Ok(ArchiveAppend {
+            start_size: size,
+            end_size: size,
+            lines: Vec::new(),
+        });
     }
     let dir = crate::fs::atomic::parent_dir(file);
     fs::create_dir_all(&dir).map_err(|e| FsError::io("mkdir", &dir, e))?;
@@ -215,42 +248,132 @@ pub fn append_match_archive(file: &Path, records: &[MatchRecord]) -> Result<(), 
         .metadata()
         .map_err(|e| FsError::io("fstat", file, e))?
         .len();
-    let mut body = String::new();
+    let mut payload = String::new();
+    if size > 0 {
+        payload.push('\n');
+    }
+    let mut lines = Vec::with_capacity(records.len());
     for rec in records {
         let line = serde_json::to_string(rec).map_err(FsError::json)?;
-        body.push_str(&line);
-        body.push('\n');
+        let len = u32::try_from(line.len()).unwrap_or(u32::MAX);
+        lines.push((size + payload.len() as u64, len));
+        payload.push_str(&line);
+        payload.push('\n');
     }
-    let payload = if size > 0 { format!("\n{body}") } else { body };
     handle
         .write_all(payload.as_bytes())
         .map_err(|e| FsError::io("write", file, e))?;
     handle
         .sync_all()
         .map_err(|e| FsError::io("fsync", file, e))?;
-    Ok(())
+    Ok(ArchiveAppend {
+        start_size: size,
+        end_size: size + payload.len() as u64,
+        lines,
+    })
 }
 
-/// 读取归档文件（TS `readMatchArchive`）：跳过空行与半行。读不到文件返回空表。
+/// 归档里的一行：清洗后的记录 + 它在文件里的位置（B4-02 的轻量缓存据此按需回读整条）。
+#[derive(Debug, Clone)]
+pub struct ArchiveLine {
+    /// 清洗后的记录。
+    pub record: MatchRecord,
+    /// 行首字节偏移。
+    pub offset: u64,
+    /// 行字节数（不含 `\n` / `\r`）。
+    pub len: u32,
+}
+
+/// 归档正文 → 带位置的行（坏行 / 半行 / 清洗不过的一律跳过）。
 #[must_use]
-pub fn read_match_archive(file: &Path) -> Vec<MatchRecord> {
-    let Ok(text) = fs::read_to_string(file) else {
-        return Vec::new();
-    };
+pub fn parse_match_archive_lines(bytes: &[u8]) -> Vec<ArchiveLine> {
     let mut out = Vec::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.trim().is_empty() {
-            continue;
-        }
-        // 半行 / 非法 JSON / 清洗不过：跳过
-        if let Ok(value) = serde_json::from_str::<Value>(line) {
-            if let Some(rec) = sanitize_match_record(&value) {
-                out.push(rec);
-            }
+    let mut offset = 0u64;
+    for raw in bytes.split(|b| *b == b'\n') {
+        let start = offset;
+        offset += raw.len() as u64 + 1;
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if let Some(record) = parse_match_archive_line(raw) {
+            out.push(ArchiveLine {
+                record,
+                offset: start,
+                len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+            });
         }
     }
     out
+}
+
+/// 一行 → 记录：逐行有损解码（CR-31 同口径），空白 / 半行 / 非法 JSON / 清洗不过返回 `None`。
+#[must_use]
+pub fn parse_match_archive_line(raw: &[u8]) -> Option<MatchRecord> {
+    if raw.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    let line = String::from_utf8_lossy(raw);
+    let value = serde_json::from_str::<Value>(&line).ok()?;
+    sanitize_match_record(&value)
+}
+
+/// 带位置读整份归档；不存在 = 空，读失败 = 错误（同 [`read_match_archive_checked`]）。
+///
+/// # Errors
+/// 文件存在但读不出来。
+pub fn read_match_archive_lines(file: &Path) -> Result<Vec<ArchiveLine>, std::io::Error> {
+    match crate::fs::read_bytes_with_retry(file) {
+        Ok(bytes) => Ok(parse_match_archive_lines(&bytes)),
+        Err(error) if crate::fs::is_not_found_error(&error) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 按位置回读一行（B4-02：轻量缓存里只有投影，分页结果页的整条记录从文件取）。
+#[must_use]
+pub fn read_match_archive_line_at(
+    handle: &mut fs::File,
+    offset: u64,
+    len: u32,
+) -> Option<MatchRecord> {
+    use std::io::{Read, Seek, SeekFrom};
+    handle.seek(SeekFrom::Start(offset)).ok()?;
+    let mut buf = vec![0u8; len as usize];
+    handle.read_exact(&mut buf).ok()?;
+    parse_match_archive_line(&buf)
+}
+
+/// 读取归档文件（TS `readMatchArchive`）：跳过空行与半行；读不到（含读失败）返回空表。
+///
+/// 只给不关心「读失败」的调用方（工具 / 测试）用；存储层走 [`read_match_archive_checked`]，
+/// 否则一次读失败会被当成「归档是空的」建索引落盘（B4-01）。
+#[must_use]
+pub fn read_match_archive(file: &Path) -> Vec<MatchRecord> {
+    read_match_archive_checked(file).unwrap_or_default()
+}
+
+/// 读取归档文件，区分「不存在 = 空」与「读失败 = 错误」（B4-01）。
+///
+/// 按**字节**切行、逐行有损解码（CR-31 同口径）：截在多字节字符中间的半行只算坏行，
+/// GBK 字节换成 U+FFFD 后该行 JSON 仍合法就保留（TS `readFileSync(file, 'utf8')` 同口径）。
+/// 旧实现 `read_to_string` 遇到一个非法字节就整份失败——全部归档记录从「含归档」里消失。
+///
+/// # Errors
+/// 文件存在但读不出来（权限 / 占用 / 是目录），带短退避重试后仍失败。
+pub fn read_match_archive_checked(file: &Path) -> Result<Vec<MatchRecord>, std::io::Error> {
+    let bytes = match crate::fs::read_bytes_with_retry(file) {
+        Ok(bytes) => bytes,
+        Err(error) if crate::fs::is_not_found_error(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    Ok(parse_match_archive_bytes(&bytes))
+}
+
+/// 归档正文 → 记录（坏行 / 半行 / 清洗不过的一律跳过）。
+#[must_use]
+pub fn parse_match_archive_bytes(bytes: &[u8]) -> Vec<MatchRecord> {
+    parse_match_archive_lines(bytes)
+        .into_iter()
+        .map(|line| line.record)
+        .collect()
 }
 
 /// 归档文件的字节数；读不到（尚不存在）返回 0（TS `archiveSize`）。
@@ -321,6 +444,48 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].ts, 1);
         assert_eq!(got[1].ts, 3);
+    }
+
+    /// B4-01：半行截在多字节 UTF-8 中间（追加中途被杀 / 掉电）。旧实现 `read_to_string`
+    /// 整份失败 → 一条都读不出；现在只丢那一行（TS `readMatchArchive` 口径）。
+    #[test]
+    fn utf8_torn_half_line_only_drops_that_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("a.jsonl");
+        let good1 = r#"{"ts":1,"result":"WON","oppName":"对手甲"}"#;
+        let good2 = r#"{"ts":3,"result":"LOST","oppName":"对手丙"}"#;
+        let torn = r#"{"ts":2,"result":"WON","oppName":"对手乙"}"#;
+        let cut = torn.find("对手").expect("有中文") + 4; // 截在「手」的 3 字节中间
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(good1.as_bytes());
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&torn.as_bytes()[..cut]);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(good2.as_bytes());
+        bytes.push(b'\n');
+        fs::write(&file, &bytes).expect("写");
+        let got = read_match_archive(&file);
+        assert_eq!(got.iter().map(|r| r.ts).collect::<Vec<_>>(), vec![1, 3]);
+        // GBK 字节（记事本另存 ANSI）同理：有损解码后该行 JSON 仍合法就保留
+        let mut gbk = br#"{"ts":4,"result":"WON","oppName":""#.to_vec();
+        gbk.extend_from_slice(&[0xd5, 0xc5]);
+        gbk.extend_from_slice(b"\"}\n");
+        fs::write(&file, &gbk).expect("写");
+        assert_eq!(read_match_archive(&file).len(), 1);
+    }
+
+    /// B4-01：读不到（不存在）是「空」，读失败是错误——两者必须分开。
+    #[test]
+    fn checked_read_separates_missing_from_unreadable() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let missing = dir.path().join("none.jsonl");
+        assert!(read_match_archive_checked(&missing)
+            .expect("不存在 = 空")
+            .is_empty());
+        // 目录冒充文件：读必失败（跨平台的「读不到」）
+        let as_dir = dir.path().join("dir.jsonl");
+        fs::create_dir(&as_dir).expect("建目录");
+        assert!(read_match_archive_checked(&as_dir).is_err());
     }
 
     #[test]

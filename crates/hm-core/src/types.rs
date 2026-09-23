@@ -2001,6 +2001,9 @@ pub enum StoreKind {
     Arena,
     #[serde(rename = "settings")]
     Settings,
+    /// 「从备份恢复」的换入（B4-08）：失败 / 延期时挂一条，界面据此提示没恢复成。
+    #[serde(rename = "restore")]
+    Restore,
 }
 
 /// `StoreIssue.kind`：出了什么问题。
@@ -2412,6 +2415,10 @@ contract! {
         /// 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub build: Option<i64>,
+        /// 游戏客户端 build（Power.log `BuildNumber`）高于卡库 build 时给出（B2-09）：
+        /// 补丁日卡库落后，新卡会显示成编号；后台已在刷新，界面据此提示
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub game_build: Option<i64>,
     }
 }
 

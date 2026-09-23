@@ -916,9 +916,38 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
     if (issue.dropped !== undefined) return fmt('status.storeIssue.corruptElements', vars);
     return fmt('status.storeIssue.corrupt', vars);
   }
+  // B4-01：归档读失败不拒写，只是「含归档」的视图暂缺归档记录
+  if (issue.kind === 'read-error' && issue.detail?.startsWith('archive:'))
+    return fmt('status.storeIssue.archiveReadError', vars);
   if (issue.kind === 'read-error') return fmt('status.storeIssue.readError', vars);
   if (issue.kind === 'archive-failed') return fmt('status.storeIssue.archiveFailed', vars);
+  if (issue.store === 'restore') return fmt('status.storeIssue.restoreFailed', vars);
   return fmt('status.storeIssue.persistFailed', vars);
+}
+
+/** 已提示过的换入结论（按 ts；主窗重载也不重复弹，B4-08） */
+let restoreNoticeShownTs = 0;
+const RESTORE_NOTICE_KEY = 'hm.restoreNoticeShown';
+
+/** 本次启动「从备份恢复」的换入结论：成功 / 延期 / 失败都 toast 一次（B4-08） */
+function maybeToastRestoreNotice(hs: AppState['hs'] | undefined): void {
+  const notice = hs?.restoreNotice;
+  if (!notice || notice.ts === restoreNoticeShownTs) return;
+  restoreNoticeShownTs = notice.ts;
+  try {
+    if (sessionStorage.getItem(RESTORE_NOTICE_KEY) === String(notice.ts)) return;
+    sessionStorage.setItem(RESTORE_NOTICE_KEY, String(notice.ts));
+  } catch {
+    /* 存储不可用：只按内存记一次 */
+  }
+  const vars = {
+    n: String(notice.kind === 'applied' ? notice.files : notice.attempts),
+    error: notice.error ?? '',
+  };
+  if (notice.kind === 'applied') toast('ok', fmt('status.restoreNotice.applied', vars));
+  else if (notice.kind === 'deferred') toast('warn', fmt('status.restoreNotice.deferred', vars));
+  else if (notice.kind === 'discarded') toast('warn', fmt('status.restoreNotice.discarded', vars));
+  else toast('err', fmt('status.restoreNotice.failed', vars));
 }
 
 function renderStatus(): void {
@@ -1022,7 +1051,14 @@ function renderStatus(): void {
   }
 
   const db = state.cardsDb;
-  if (db.status === 'ready')
+  if (db.status === 'ready' && db.gameBuild)
+    // B2-09：补丁日卡库落后于游戏，新卡会暂时显示成编号；后台已在刷新
+    setV(
+      '#st-cards',
+      fmt('cards.behindGame', { count: db.count, game: db.gameBuild, cards: db.build ?? '?' }),
+      'warn',
+    );
+  else if (db.status === 'ready')
     setV('#st-cards', fmt('cards.ready', { count: db.count, locale: db.locale }), 'ok');
   else if (db.status === 'downloading')
     setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
@@ -1750,6 +1786,7 @@ async function main(): Promise<void> {
     scheduleRender();
   });
   state = await api.getState();
+  maybeToastRestoreNotice(state?.hs);
   bindEvents();
   render();
   syncActionButtons();
@@ -1758,6 +1795,7 @@ async function main(): Promise<void> {
     const arenaChanged = !!state && s.arenaRevision !== state.arenaRevision;
     const matchesChanged = !!state && s.matchesRevision !== state.matchesRevision;
     state = s;
+    maybeToastRestoreNotice(s.hs);
     if (arenaChanged) scheduleArenaRefetch();
     if (matchesChanged) void maybeRefetchMatches(true);
     scheduleRender();

@@ -695,77 +695,61 @@ pub async fn backup_data(app: AppHandle, window: Window) -> Result<Value, ()> {
         let stores = ctx.stores();
         ctx.with(|c| c.settings.flush());
         stores.cancel_arena_contains();
-        stores.flush_dirty();
         let user_data = ctx.paths().user_data.clone();
         let parent = hm_data::fs::backup::backups_dir(&user_data);
-        if std::fs::create_dir_all(&parent).is_err() {
-            return json!({ "ok": false, "copied": [], "error": "write" });
-        }
-        run_backup(&parent, &user_data, ctx.app_version())
+        backup_stores_into(&stores, &parent, ctx.app_version())
     })
     .await
     .unwrap_or_else(|()| json!({ "ok": false, "copied": [], "error": "write" }));
     Ok(out)
 }
 
+/// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
+/// 再在各自的锁内复制（B4-03）。
+pub(crate) fn backup_stores_into(
+    stores: &crate::stores::Stores,
+    parent: &std::path::Path,
+    version: &str,
+) -> Value {
+    if let Err(e) = stores.flush_for_backup() {
+        tracing::warn!("[backup] 冲刷失败，放弃备份：{e}");
+        return json!({ "ok": false, "copied": [], "error": "write" });
+    }
+    if std::fs::create_dir_all(parent).is_err() {
+        return json!({ "ok": false, "copied": [], "error": "write" });
+    }
+    let user_data = stores.paths().user_data.clone();
+    run_backup_with(parent, &user_data, version, |staging| {
+        stores.backup_copy_into(staging, &mut |_| {})
+    })
+}
+
+#[cfg(test)]
 fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &str) -> Value {
     use hm_data::fs::backup as bk;
+    run_backup_with(parent, user_data, version, |staging| {
+        bk::backup_copy_user_data_files(&bk::BACKUP_USER_DATA_FILES, user_data, staging)
+    })
+}
+
+/// 暂存目录 → 复制（`copy_files` 负责白名单文件）→ 目录树 → manifest → 原子改名发布。
+fn run_backup_with(
+    parent: &std::path::Path,
+    user_data: &std::path::Path,
+    version: &str,
+    copy_files: impl FnOnce(&std::path::Path) -> Result<Vec<String>, hm_data::fs::FsError>,
+) -> Value {
     let now = crate::logging::now_ms();
     let iso = crate::logging::iso_ms(now);
-    let staging = bk::backup_staging_dir(parent, std::process::id(), now);
-    let final_dir = bk::backup_dest_dir(parent, &bk::backup_dir_stamp(&iso));
-    let cleanup = |dir: &std::path::Path| {
-        let _ = std::fs::remove_dir_all(dir);
-    };
-    if std::fs::create_dir(&staging).is_err() {
-        return json!({ "ok": false, "copied": [], "error": "write" });
-    }
-    let mut copied: Vec<String> = Vec::new();
-    match bk::backup_copy_user_data_files(&bk::BACKUP_USER_DATA_FILES, user_data, &staging) {
-        Ok(names) => copied.extend(names),
+    match hm_data::fs::backup::publish_backup(
+        parent, user_data, version, &iso, now, "", true, copy_files,
+    ) {
+        Ok((dir, copied)) => json!({ "ok": true, "copied": copied, "path": dir.to_string_lossy() }),
         Err(e) => {
-            tracing::warn!("[backup] 复制失败：{e}");
-            cleanup(&staging);
-            return json!({ "ok": false, "copied": [], "error": "write" });
+            tracing::warn!("[backup] 失败：{e}");
+            json!({ "ok": false, "copied": [], "error": "write" })
         }
     }
-    for tree in bk::BACKUP_USER_DATA_TREES {
-        match bk::backup_copy_user_data_tree(tree, user_data, &staging) {
-            Ok(names) => copied.extend(names),
-            Err(e) => {
-                tracing::warn!("[backup] 复制目录树失败：{e}");
-                cleanup(&staging);
-                return json!({ "ok": false, "copied": [], "error": "write" });
-            }
-        }
-    }
-    let entries: Vec<bk::BackupManifestEntry> = copied
-        .iter()
-        .filter_map(|name| {
-            let bytes = std::fs::read(staging.join(name)).ok()?;
-            Some(bk::BackupManifestEntry {
-                name: name.clone(),
-                bytes: bytes.len() as u64,
-                sha256: hm_core::util::sha256_hex(&bytes),
-            })
-        })
-        .collect();
-    let Ok(manifest) = bk::backup_manifest_json(version, &iso, &copied, Some(&entries)) else {
-        cleanup(&staging);
-        return json!({ "ok": false, "copied": [], "error": "write" });
-    };
-    if hm_data::fs::write_file_atomic(
-        &staging.join("manifest.json"),
-        manifest.as_bytes(),
-        hm_data::fs::AtomicWriteOptions::fast(),
-    )
-    .is_err()
-        || std::fs::rename(&staging, &final_dir).is_err()
-    {
-        cleanup(&staging);
-        return json!({ "ok": false, "copied": [], "error": "write" });
-    }
-    json!({ "ok": true, "copied": copied, "path": final_dir.to_string_lossy() })
 }
 
 /// 通道 `restore-data`：从备份目录恢复（M8 / CR-44）。
@@ -774,19 +758,31 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
 /// 并写标记，随即自动重启；下次启动在任何 store 打开之前换入（[`crate::app::boot`]）。
 /// 直接覆盖 userData 不行：内存里的旧 store 在重启前的退出 flush、设置变更、下一局落库
 /// 都会把刚恢复的文件盖回旧态。
+///
+/// `opts.preClear = true`（清除战绩成功 toast 的「撤销」，F2-13）：不开目录选择器，
+/// 直接取 `backups/` 下最新一份清除前备份包；没有就回 `empty`。确认框照旧。
 #[tauri::command]
 pub async fn restore_data(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
+    opts: Option<Value>,
 ) -> Result<Value, ()> {
     if let Some(denied) = crate::ipc::deny(window.label(), "restore-data") {
         return Ok(denied);
     }
     let user_data = ctx.paths().user_data.clone();
-    let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
-    let Some(dir) = pick_folder_from(&app, Some(&start)).await else {
-        return Ok(reply::canceled());
+    let dir = if validate::parse_restore_opts(opts.as_ref()) {
+        match hm_data::fs::backup::latest_pre_clear_backup(&user_data) {
+            Some(dir) => dir,
+            None => return Ok(json!({ "ok": false, "error": "empty" })),
+        }
+    } else {
+        let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
+        let Some(dir) = pick_folder_from(&app, Some(&start)).await else {
+            return Ok(reply::canceled());
+        };
+        dir
     };
     let (title, message, confirm, cancel) = ctx.with(|c| {
         (
@@ -1069,6 +1065,32 @@ mod tests {
         );
     }
 
+    /// F2-13：清除前另写一份标准备份包，「从备份恢复」认得出、能一键撤销——
+    /// 旧实现只写 userData 根下的改名文件，恢复入口认不出，撤销只能手工改名。
+    #[test]
+    fn clear_matches_writes_a_restorable_pre_clear_backup_and_undo_restores_it() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let out = s.clear_matches();
+        assert!(out.ok, "{out:?}");
+        let undo = out.undo_backup.clone().expect("带撤销用的备份包");
+        assert_eq!(
+            hm_data::fs::backup::latest_pre_clear_backup(dir.path()).as_deref(),
+            Some(undo.as_path()),
+            "「从备份恢复」认得出"
+        );
+        assert!(undo.join("manifest.json").is_file());
+        assert_eq!(s.with_matches(|m| m.len()), 0);
+        s.shutdown();
+        // 撤销 = 两段式恢复这个备份包：暂存 → 下次启动换入 → 两局回来
+        let staged = super::restore_backup_blocking(&undo, dir.path());
+        assert_eq!(staged["ok"], json!(true), "{staged}");
+        drop(s);
+        hm_data::fs::restore::apply_pending_restore(dir.path()).expect("换入");
+        let reopened = test_stores(dir.path());
+        assert_eq!(reopened.with_matches(|m| m.len()), 2, "撤销后清除前的两局回来");
+    }
+
     #[test]
     fn png_size_reads_ihdr_and_rejects_garbage() {
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -1137,6 +1159,104 @@ mod tests {
             leftovers.is_empty(),
             "暂存目录应当已 rename 走：{leftovers:?}"
         );
+    }
+
+    /// B4-03：备份的快照与 WAL 必须是同一时刻——两次复制之间落库线程凑满 100 条 WAL 触发
+    /// compact（快照重写 + WAL 清空）时，旧实现得到「旧快照 + 空 WAL」，缺最多 99 局却报成功。
+    /// 这里在复制完 `matches.json` 的那一刻让另一条线程落 50 局：修复后它要等备份放开
+    /// `matches` 锁才落得下去，备份照样是开始时的 150 局。
+    #[test]
+    fn backup_copies_snapshot_and_wal_atomically_with_respect_to_compaction() {
+        use hm_data::matches::store::{MatchStore, MatchStoreOptions};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        for i in 0..150 {
+            assert!(s.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false).appended);
+        }
+        let staging = tempfile::tempdir().expect("暂存");
+        let mut writer: Option<std::thread::JoinHandle<()>> = None;
+        let stores = std::sync::Arc::clone(&s);
+        let copied = s
+            .backup_copy_into(staging.path(), &mut |name| {
+                if name != "matches.json" || writer.is_some() {
+                    return;
+                }
+                let st = std::sync::Arc::clone(&stores);
+                let h = std::thread::spawn(move || {
+                    for i in 150..200 {
+                        st.on_match(&record(1_700_000_000_000 + i * 60_000, "WON", "A"), false);
+                    }
+                });
+                // 修复前落库线程会在这里跑完（第 100 个 WAL op 触发 compact）
+                let started = std::time::Instant::now();
+                while !h.is_finished() && started.elapsed() < std::time::Duration::from_millis(500) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                writer = Some(h);
+            })
+            .expect("复制");
+        writer.expect("落库线程").join().expect("落库");
+        assert!(copied.contains(&"matches.json".to_string()), "{copied:?}");
+        let restored = MatchStore::open(
+            &staging.path().join("matches.json"),
+            MatchStoreOptions::default(),
+        );
+        assert!(
+            restored.len() >= 150,
+            "备份开始时已落盘 150 局，备份只恢复出 {} 局",
+            restored.len()
+        );
+        assert_eq!(s.with_matches(|m| m.len()), 200, "备份之后那 50 局照常落库");
+    }
+
+    /// B4-10：备份前冲刷口径——重试队列 spill 写不出时必须回 `write`（TS 同），
+    /// 否则正在重试的战绩不进备份包，界面却显示成功。
+    #[test]
+    fn backup_fails_when_pending_spill_cannot_be_written() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        // pending-matches.json 被一个同名目录占住：spill 必失败
+        std::fs::create_dir(dir.path().join("pending-matches.json")).expect("占位目录");
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let out = super::backup_stores_into(&s, out_dir.path(), "9.9.9");
+        assert_eq!(out["ok"], json!(false), "{out}");
+        assert_eq!(out["error"], json!("write"));
+        let published: Vec<_> = std::fs::read_dir(out_dir.path())
+            .expect("readdir")
+            .flatten()
+            .collect();
+        assert!(published.is_empty(), "失败不得留下备份包 / 暂存目录");
+    }
+
+    /// B4-03：新复制路径与旧的整表复制产物一致（白名单顺序、目录树、manifest）。
+    #[test]
+    fn backup_stores_into_publishes_whitelisted_files_in_order() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        std::fs::write(dir.path().join("settings.json"), "{}").expect("写设置");
+        std::fs::write(dir.path().join("decks.json"), "[]").expect("写卡组库");
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let out = super::backup_stores_into(&s, out_dir.path(), "9.9.9");
+        assert_eq!(out["ok"], json!(true), "{out}");
+        let copied: Vec<&str> = out["copied"]
+            .as_array()
+            .expect("copied")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let order: Vec<usize> = copied
+            .iter()
+            .map(|n| {
+                hm_data::fs::backup::BACKUP_USER_DATA_FILES
+                    .iter()
+                    .position(|w| w == n)
+                    .expect("白名单内")
+            })
+            .collect();
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(order, sorted, "manifest 按白名单顺序：{copied:?}");
+        assert!(copied.contains(&"settings.json") && copied.contains(&"decks.json"));
     }
 
     /// 恢复：只搬白名单，空目录回 `empty`。

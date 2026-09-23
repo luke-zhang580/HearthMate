@@ -1026,7 +1026,7 @@ export interface SessionRecapVM {
  * 正常时缺省；状态页据此提示用户（i18n: status.storeIssue.*）。backup 为备份文件名（同目录）。
  */
 export interface StoreIssue {
-  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings';
+  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings' | 'restore';
   kind: 'corrupt' | 'read-error' | 'archive-failed' | 'persist-failed';
   ts: number;
   backup?: string;
@@ -1103,6 +1103,17 @@ export interface HsVM {
   pendingMatchWrites?: { retrying: number; failed: number; spillError?: string };
   /** 战绩 / 卡组库 / 品质档案的存档问题；无问题时缺省。i18n: status.storeIssue.* */
   storeIssues?: StoreIssue[];
+  /**
+   * 本次启动「从备份恢复」的换入结论（B4-08）：渲染层按 ts 只 toast 一次；本次启动没有待换入的恢复时缺省。
+   * i18n: status.restoreNotice.*
+   */
+  restoreNotice?: {
+    kind: 'applied' | 'deferred' | 'failed' | 'discarded';
+    files: number;
+    attempts: number;
+    error?: string;
+    ts: number;
+  };
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**
@@ -1227,6 +1238,11 @@ export interface CardsDbVM {
   source?: 'bundled' | 'cache' | 'network';
   /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
   build?: number;
+  /**
+   * 游戏客户端 build 高于卡库 build 时给出（B2-09 / F2-15）：补丁日卡库落后、新卡会显示成编号，
+   * 后台已在刷新；不落后时缺省。i18n: cards.behindGame
+   */
+  gameBuild?: number;
 }
 
 export interface OverlayPos {
