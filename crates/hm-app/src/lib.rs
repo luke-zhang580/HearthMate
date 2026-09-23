@@ -141,6 +141,10 @@ pub mod windows;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+/// 编排层接线测试（C1-09 / A2-17）：MockRuntime + 真上下文 / 真引擎 / 真存储驱动生产的编排函数。
+#[cfg(test)]
+mod wiring_tests;
+
 /// OBS / Twitch / HTTP 覆盖页 / 主播模式脱敏 / 密钥存储（`obs` / `twitchBot` /
 /// `httpOverlay` / `streamerMode` / `mainIntegrations` 的密钥段）。本体在 `src/integrations/`；
 /// 壳侧接线点在 [`crate::ipc::core::SideEffect`]（`SyncObs` / `SyncTwitch` / `SyncHttpOverlay`）与

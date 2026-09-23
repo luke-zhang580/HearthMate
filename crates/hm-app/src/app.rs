@@ -2099,45 +2099,94 @@ pub(crate) fn refresh_hs_install_dir(app: &AppHandle) {
 /// - 窗口全关（`code == None`）且托盘在、非退出中：拦下，驻留托盘；
 /// - OBS 在跑且还没拦过：拦下、置退出中，锁外等 OBS 收尾（≤ 5.5 s）后清理并以原退出码重发退出；
 /// - 其余直接清理（随后 Tauri 真正退出）。
+///
+/// 判定与三种去向的接线在 [`handle_exit_request`]（可测）；这里只把 Tauri 的 `ExitRequestApi`
+/// 与真的清理 / OBS 收尾装成 [`ExitEffects`]。
 pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         shutdown(app);
         return;
     };
+    let obs_running = crate::integrations::host::obs_running(app);
+    handle_exit_request(&ctx, code, obs_running, &TauriExit { app, api });
+}
+
+/// `ExitRequested` 三种去向的执行面（CR-52 / CR-53）。
+///
+/// C1-09 / A2-17：生产接 `ExitRequestApi` 与真的清理（`TauriExit`），接线测试接记录型替身——
+/// 此前这段绑死 `AppHandle<Wry>` 与不可构造的 `ExitRequestApi`，三种去向回退了也没有测试会红。
+pub trait ExitEffects {
+    /// 拦下这次退出（`ExitRequestApi::prevent_exit`）。
+    fn prevent_exit(&self);
+    /// 直接清理（[`shutdown`]；随后 Tauri 真正退出）。
+    fn shutdown(&self);
+    /// 锁外等 OBS 收尾（≤ `OBS_SETTLE_QUIT_MS`）后清理，并以原退出码重发退出。
+    fn settle_obs_then_exit(&self, code: Option<i32>);
+}
+
+/// 退出请求的判定 + 接线（[`on_exit_requested`] 的可测主体）；返回走了哪条路。
+pub fn handle_exit_request(
+    ctx: &AppContext,
+    code: Option<i32>,
+    obs_running: bool,
+    fx: &impl ExitEffects,
+) -> crate::policy::ExitRequestPlan {
+    use crate::policy::ExitRequestPlan;
     let (has_tray, is_quitting) = ctx.with(|c| (c.tray_present, c.is_quitting));
     let plan = crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
         all_windows_closed: code.is_none(),
         has_tray,
         is_quitting,
-        obs_running: crate::integrations::host::obs_running(app),
+        obs_running,
         obs_settled: ctx.runtime().obs_quit_settled(),
         can_prevent: code != Some(tauri::RESTART_EXIT_CODE),
     });
     match plan {
-        crate::policy::ExitRequestPlan::StayAliveForTray => {
+        ExitRequestPlan::StayAliveForTray => {
             tracing::info!("[shutdown] 窗口已全关，托盘驻留");
-            api.prevent_exit();
+            fx.prevent_exit();
         }
-        crate::policy::ExitRequestPlan::SettleObsThenExit => {
+        ExitRequestPlan::SettleObsThenExit => {
             if !ctx.runtime().claim_obs_quit_settle() {
-                shutdown(app);
-                return;
+                fx.shutdown();
+                return plan;
             }
-            api.prevent_exit();
+            fx.prevent_exit();
             ctx.with(|c| c.is_quitting = true);
             tracing::info!("[shutdown] 等 OBS 收尾后退出");
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                crate::integrations::host::settle_obs(
-                    &handle,
-                    std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
-                )
-                .await;
-                shutdown(&handle);
-                handle.exit(code.unwrap_or(0));
-            });
+            fx.settle_obs_then_exit(code);
         }
-        crate::policy::ExitRequestPlan::Shutdown => shutdown(app),
+        ExitRequestPlan::Shutdown => fx.shutdown(),
+    }
+    plan
+}
+
+/// 生产的 [`ExitEffects`]：Tauri 的退出 API + 真的清理 / OBS 收尾。
+struct TauriExit<'a> {
+    app: &'a AppHandle,
+    api: &'a tauri::ExitRequestApi,
+}
+
+impl ExitEffects for TauriExit<'_> {
+    fn prevent_exit(&self) {
+        self.api.prevent_exit();
+    }
+
+    fn shutdown(&self) {
+        crate::app::shutdown(self.app);
+    }
+
+    fn settle_obs_then_exit(&self, code: Option<i32>) {
+        let handle = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::integrations::host::settle_obs(
+                &handle,
+                std::time::Duration::from_millis(crate::integrations::obs::OBS_SETTLE_QUIT_MS),
+            )
+            .await;
+            crate::app::shutdown(&handle);
+            handle.exit(code.unwrap_or(0));
+        });
     }
 }
 

@@ -141,14 +141,13 @@ fn set_setting_blocking(
         return reply::invalid();
     }
 
-    let geometry_only = settings::settings_patch_is_geometry_only(&clean);
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）。纯几何补丁（面板拖动 / 缩放）不排这把锁
-    // （A2-09）：它只改内存、合并写，副作用只有广播；排在「开独立面板同步建 4 个 WebView2」
-    // 之类的慢副作用后面会超过渲染层 1.5 s 的回显超时，面板先闪回旧位置再跳到新位置。
-    let _serial = (!geometry_only).then(|| ctx.settings_serial());
-    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
-    // M6：纯几何补丁走合并写，不在拖动路径上同步写盘；同键上已过期的写被剔除（A2-09）
-    let saved = ctx.write_settings_ordered(&mut clean, seq, geometry_only);
+    // AR-01：取串行闸 → 读旧热键 → 写，守卫持到副作用跑完（见 `write_setting_patch`）
+    let PatchWrite {
+        serial: _serial,
+        prev_hotkey,
+        geometry_only,
+        saved,
+    } = write_setting_patch(&ctx, &mut clean, seq);
     match saved {
         Ok(true) => {}
         // 整个补丁都已被更晚到达的写覆盖：设置本身没问题，只是这次不用写（也不跑副作用）
@@ -168,6 +167,46 @@ fn set_setting_blocking(
         &ctx,
         &side_effects_for(&clean, &prev_hotkey),
     ))
+}
+
+/// [`write_setting_patch`] 的结论。
+#[derive(Debug)]
+pub(crate) struct PatchWrite<'a> {
+    /// 设置类命令的串行闸守卫（纯几何补丁为 `None`）：调用方**持到副作用跑完**
+    pub serial: Option<std::sync::MutexGuard<'a, ()>>,
+    /// 写之前的 `hotkeyToggleOverlay`（副作用据此判「热键变了没有」）
+    pub prev_hotkey: String,
+    /// 纯几何补丁（面板拖动 / 缩放）：走合并写，调用方随后排一次落盘
+    pub geometry_only: bool,
+    /// 写入结论（`Ok(false)` = 整个补丁都已被更晚到达的写覆盖）
+    pub saved: Result<bool, SettingsError>,
+}
+
+/// `set-setting` 的「取串行闸 → 读旧热键 → 写」段（AR-01 / A2-09）。
+///
+/// 非几何补丁取 [`AppContext::settings_serial`] 并把守卫交回调用方：读旧值 → 写盘 → 按旧值算副作用 →
+/// 跑副作用整段串行。否则两条同键的读改写会交错——两边都以为旧热键是 A，各注销一次 A、各注册
+/// 一个新值，泄漏一个全局热键。纯几何补丁（面板拖动 / 缩放）不排这把锁（A2-09）：它只改内存、合并写，
+/// 副作用只有广播；排在「开独立面板同步建 4 个 WebView2」之类的慢副作用后面会超过渲染层 1.5 s 的
+/// 回显超时，面板先闪回旧位置再跳到新位置。M6：几何补丁不在拖动路径上同步写盘；同键上已过期的写
+/// 被剔除（A2-09）。
+///
+/// A2-17：从命令体里抽出来，接线测试直接并发驱动它（此前回退串行闸也没有测试会红）。
+pub(crate) fn write_setting_patch<'a>(
+    ctx: &'a AppContext,
+    clean: &mut Map<String, Value>,
+    seq: u64,
+) -> PatchWrite<'a> {
+    let geometry_only = settings::settings_patch_is_geometry_only(clean);
+    let serial = (!geometry_only).then(|| ctx.settings_serial());
+    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+    let saved = ctx.write_settings_ordered(clean, seq, geometry_only);
+    PatchWrite {
+        serial,
+        prev_hotkey,
+        geometry_only,
+        saved,
+    }
 }
 
 /// `set-setting` 的命令名（Tauri 把渲染层的 `set-setting` 换成下划线形式分发）。
@@ -514,32 +553,32 @@ mod tests {
             lib.contains("ipc::core::note_settings_invoke(&invoke.message);"),
             "invoke 包装层没有给设置类命令领号"
         );
-        let src = include_str!("core.rs");
-        for head in ["fn set_setting_blocking(", "fn set_lang_blocking("] {
-            let body = src
-                .split(head)
+        fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+            src.split(head)
                 .nth(1)
                 .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体");
+                .expect("函数体")
+        }
+        let src = include_str!("core.rs");
+        // set-setting 的写入段抽到了 `write_setting_patch`（A2-17：接线测试并发驱动它）
+        for (head, writer) in [
+            ("fn set_setting_blocking(", "write_setting_patch("),
+            ("fn set_lang_blocking(", "write_settings_ordered("),
+        ] {
+            let body = body_of(src, head);
             let claim = body.find("settings_order().claim(").expect("认领到达序");
             let guard = body.find("guard!(").expect("guard");
             assert!(claim < guard, "{head}：被拒的调用也要认领");
-            assert!(
-                body.contains("write_settings_ordered("),
-                "{head}：要按到达序写"
-            );
+            assert!(body.contains(writer), "{head}：要按到达序写");
             assert!(
                 !body.contains("c.settings.set("),
                 "{head}：不得绕过到达序直接写"
             );
         }
-        let set_setting = src
-            .split("fn set_setting_blocking(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
+        let helper = body_of(src, "pub(crate) fn write_setting_patch<'a>(");
+        assert!(helper.contains("write_settings_ordered("), "要按到达序写");
         assert!(
-            set_setting.contains("(!geometry_only).then(|| ctx.settings_serial())"),
+            helper.contains("(!geometry_only).then(|| ctx.settings_serial())"),
             "纯几何补丁不该排设置闸"
         );
     }
