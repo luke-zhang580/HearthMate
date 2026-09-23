@@ -154,7 +154,12 @@ test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击
   assert.ok(at > 0, 'overlay.css 缺 .secret-cands');
   const block = css.slice(at, at + 2800);
   assert.match(block, /pointer-events:\s*none/, '.secret-cands 必须 pointer-events: none');
-  assert.match(block, /top:\s*36vh/, '奥秘浮窗须在对手英雄/武器/奥秘计数下方');
+  // UI-03 / D2-29（WP-3A）：旧落位 top 36vh + 贴右会压住两排随从的最右格；改到对手英雄簇右侧、
+  // 对手手牌下方，底边停在对手随从行之上（数值见 overlay.css 注释，待真机校准）
+  assert.match(block, /left:\s*calc\(50% \+ 24vh\)/, '奥秘浮窗须在对手英雄簇右侧');
+  assert.match(block, /top:\s*11vh/, '奥秘浮窗须在对手手牌扇形下方');
+  assert.match(block, /max-height:\s*20vh/, '奥秘浮窗底边须停在对手随从行之上');
+  assert.doesNotMatch(block, /--board-inset|top:\s*36vh/, '旧落位（压随从行）不许回来');
 });
 
 /* ───────────────── 战场部件的闸门与节流（D1 / D2 / D6） ───────────────── */

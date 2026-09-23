@@ -1876,7 +1876,7 @@ body.solo-panel .resize-grip {
 /* ===== 战场部件：奥秘候选浮窗 =====
    这块**不在 .panel 里**：不吃 .panel 的 transform: scale(--overlay-scale)、不吃玻璃底与
    职业色带，而是像 .arena-draft-stage 一样直接贴在游戏画面上。所以落位一律 vh（跟着分辨率缩放，
-   §6 悬浮层口径），只有「躲开面板默认落位」的横向下限被迫带一个 px（见 --board-inset）。
+   §6 悬浮层口径）；横向以客户区中线为基准（牌桌区水平居中、随客户区高缩放）。
 
    压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在面板之后，
    因而落在面板之上、主播遮罩（--z-streamer-mask）与 #card-pop 之下，与文件头的三档表一致。
@@ -1884,12 +1884,6 @@ body.solo-panel .resize-grip {
    它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
 .secret-cands {
   position: absolute;
-  /* 离屏边的横向留白。面板默认落位（overlay.ts positionPanel）：对手面板 left 28 + 宽 280，
-     我方记牌器贴右边同宽 —— 即左右各 308px 是「默认被占」的列。34vh 在 1080p 是 367px，
-     已让开 59px；但 900p 以下 34vh 反而比 308px 窄，会正好压在面板上，故取 332px（308+24 间隙）
-     作下限。这是全块唯一参与落位的 px —— 它是「躲开 px 尺寸面板」的补偿项，本就不该跟着分辨率缩
-     （1px 发丝线、2px 进度条下限属于视觉下限，不在此列）。 */
-  --board-inset: max(34vh, 332px);
   /* 字号基准也走 vh：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
      分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
      这里额外乘用户倍率 --overlay-user-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
@@ -1924,17 +1918,21 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 奥秘候选：贴对手一侧，让开两块面板的默认落位。
-   top 用 36vh：20vh 会压住对手英雄、武器和场上奥秘 3/3 计数；下移到英雄簇下方。
+/* 奥秘候选（UI-03 / D2-29，WP-3A）：落在对手英雄簇右侧、对手手牌扇形下方——
+   旧落位（离右缘 34vh / 至少 332px、上缘 36 个 vh）正好压在两排随从的最右一两格（1080p 约 x 1286–1553、
+   y 389–756，1280×800 压住对手第 4 个随从位），对手挂奥秘的回合那几个随从点不到。
+   left 50% + 24vh：让过英雄 + 技能 + 武器（中线 ±18vh，shared/overlay.overlayAvoidZones 的 heroOpp）；
+   top 11vh：让过对手手牌（0–12vh 偏左，横向已错开）；max-height 20vh：底边停在 31vh，
+   对手随从行之上。16:10 / 4:3 上右缘仍在结束回合按钮左侧。数值待真机校准。
    行骨架直接复用 tokens.css 的 .secret-row，这里只补浮窗容器与「已排除」的表现。 */
 .secret-cands {
-  right: var(--board-inset);
-  top: 36vh;
+  left: calc(50% + 24vh);
+  top: 11vh;
   display: flex;
   flex-direction: column;
   gap: 0.2em;
   width: 19em;
-  max-height: 34vh;
+  max-height: 20vh;
   padding: 0.3em;
   border-radius: var(--hm-radius-md);
   /* 浮窗没有面板的玻璃底垫着，行与游戏画面直接相邻会发飘：补一层最轻的面积色 + 发丝线 */
@@ -1963,8 +1961,8 @@ body.solo-panel .resize-grip {
   display: flex;
   flex-direction: column;
   gap: 0.2em;
-  /* 外层 max-height 是 34vh，减去标题行与内距后留给列表 */
-  max-height: 34vh;
+  /* 外层 max-height 是 20vh（UI-03），列表不超过它；标题行与内距由外层 overflow 兜住 */
+  max-height: 20vh;
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
