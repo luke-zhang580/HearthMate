@@ -202,6 +202,14 @@ h2 {
   margin-top: 10px;
 }
 
+#clear-matches-msg {
+  /* [FIX] IR-H-03-r1：`.clear-matches-row` 是 flex 行，备份路径这类无空格长串
+     默认不会在 word 内换行，会横向溢出设置卡右缘（与 IR-H-03 的 toast 同一种
+     毛病）；anywhere 允许在任意字符处折行。 */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- 状态页（.kv / .st-group / .status-hero / #onboard-card / .metric-strip
    全在 tokens.css；这里只留超长 URL 的换行兜底） ---------- */
 #st-http-overlay,
