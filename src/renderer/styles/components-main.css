@@ -640,13 +640,18 @@ select option {
   color: var(--st, var(--hm-ok));
 }
 .status-hero .lead {
-  /* flex:1 的 basis 是 0%；中文 min-content 又是单字宽，结论会被挤成竖排。
-     nowrap 保证不会按字换行，按钮优先去 .btn-row 里折行，文案保持横向。
+  /* nowrap 保证不会按字换行，按钮优先去 .btn-row 里折行，文案保持横向。
      [FIX] IR-H-02：flex-shrink 原来钉死为 0——短文案没问题，但复述的错误原因
      可以很长（含路径 / 技术串），按钮折完行之后 .lead 自己仍会溢出卡片与窗口。
-     允许收缩到 0 并配 ellipsis：短文案不受影响（还没到需要收缩的地步），
-     真正超长时省略号收口，悬停看全文（下面 setTip 已经在做）。 */
-  flex: 1 1 auto;
+     允许收缩到 0 并配 ellipsis：短文案不受影响，真正超长时省略号收口，
+     悬停看全文（下面 setTip 已经在做）。
+     [FIX] IR-H-02 验收打回（r1）：basis 原写 auto——`.status-hero` 本身
+     flex-wrap:wrap，换行判断按各项的假想主尺寸（flex-basis）求和，
+     basis:auto 在长文案下取内容宽度（900+px），比图标行剩余空间还宽，
+     `.lead` 在换行判断阶段就被单独挤到第二行（图标留第一行）。
+     basis 改 0：假想尺寸恒为 0，永远排得进第一行，再靠 flex-grow:1
+     撑满剩余空间；shrink + ellipsis 收超长文案的逻辑不变。 */
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
