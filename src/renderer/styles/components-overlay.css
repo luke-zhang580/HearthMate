@@ -1151,3 +1151,16 @@ body.solo-panel .panel {
 body.solo-panel #streamer-mask {
   display: none;
 }
+
+/* ---- 今日会话行（卡组面板：W-L；战棋面板：四项，D2-24）----
+   `.sep` 是 nowrap 的 flex 行：文字包在 .txt 里才能省略号截断，完整内容在 tip */
+.session-recap {
+  min-width: 0;
+  overflow: hidden;
+}
+.session-recap > .txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

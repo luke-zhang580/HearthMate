@@ -9,6 +9,7 @@ import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './over
 import { patchBgMainValues, renderBgMain } from './overlayBg/main.js';
 import { combatSliceState } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
+import { renderBgSessionRecap } from './overlayBg/session.js';
 import { bgPanelShouldShow } from '../../shared/overlay.js';
 import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
@@ -60,6 +61,8 @@ export function renderBgPanel(): boolean {
     return false;
   }
 
+  // 今日战棋一行：常驻宿主 + 自己的指纹（D2-24），不进主区整建
+  renderBgSessionRecap();
   let dirty = false;
   // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const bgBody = host.$('#bg-body');
