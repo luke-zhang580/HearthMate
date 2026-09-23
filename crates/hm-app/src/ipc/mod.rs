@@ -864,14 +864,8 @@ mod tests {
         }
     }
 
-    /// 入参名与前端 shim 的唯一登记面逐条对拍。
-    ///
-    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
-    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
-    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
-    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
-    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
-    /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里。
+    /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里（IR-G-06：这份文档注释此前
+    /// 错贴了 `arg_names_match_frontend_shim` 的说明，两条用例各自的注释已拆开）。
     ///
     /// 取不到时 `t()` 回落到硬编码的中文 fallback，**不报错**——于是英文界面上冒出中文，
     /// 而且只有把界面切到英文才看得见。`mask.opponent` 一度被写成 `streamer.opponent`
@@ -971,6 +965,167 @@ mod tests {
         );
     }
 
+    /// `card_id` → `cardId`（Tauri 命令参数的默认 `rename_all`）。
+    fn snake_to_camel(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut upper_next = false;
+        for ch in s.chars() {
+            if ch == '_' {
+                upper_next = true;
+            } else if upper_next {
+                out.extend(ch.to_uppercase());
+                upper_next = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    /// 按 `,` 顶层切分（`<...>` / `(...)` / `[...]` 内的逗号不算，如
+    /// `State<'_, AppContext>`）。
+    fn split_top_level_commas(s: &str) -> Vec<&str> {
+        let mut depth = 0i32;
+        let mut start = 0usize;
+        let mut out = Vec::new();
+        for (i, ch) in s.char_indices() {
+            match ch {
+                '<' | '(' | '[' => depth += 1,
+                '>' | ')' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < s.len() {
+            out.push(&s[start..]);
+        }
+        out
+    }
+
+    /// 解析源码文本里每个 `#[tauri::command]` 函数的真实形参：剔除框架注入的
+    /// `AppHandle` / `Window` / `State<..>`，其余按 snake_case→camelCase 换算。
+    /// 返回 `(函数名, 形参名)[]`，顺序即源码里出现的顺序。
+    ///
+    /// `#[tauri::command` 这串字符本身也会出现在文档注释与本函数自己的字符串字面量里
+    /// （本文件的模块级文档、`every_command_is_async` 的字符串常量……），逐字符找子串会
+    /// 把这些误当成真实属性。所以命中之后先校验：这一行在该位置之前只有空白——真实属性
+    /// 一定顶格或缩进后独占一行，文档注释行会带 `///` / `//!` 前缀，字符串字面量所在的行
+    /// 也一定有代码前缀，两者都过不了这一校验。
+    fn scan_tauri_command_args(text: &str) -> Vec<(String, Vec<String>)> {
+        let mut out = Vec::new();
+        let mut pos = 0usize;
+        while let Some(rel) = text[pos..].find("#[tauri::command") {
+            let at = pos + rel;
+            let line_start = text[..at].rfind('\n').map_or(0, |p| p + 1);
+            if !text[line_start..at].trim().is_empty() {
+                pos = at + 1; // 同一行还可能藏着别的假匹配，逐字符往后找
+                continue;
+            }
+            let Some(fn_rel) = text[at..].find("pub async fn ") else {
+                break;
+            };
+            let fn_at = at + fn_rel;
+            let name_start = fn_at + "pub async fn ".len();
+            let name_len = text[name_start..]
+                .find(|c: char| c == '(' || c.is_whitespace())
+                .expect("解不出函数名");
+            let name = text[name_start..name_start + name_len].to_string();
+            let open = text[name_start..].find('(').expect("函数名后面没有 (") + name_start;
+            let mut depth = 0i32;
+            let mut end = open;
+            for (i, ch) in text[open..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let params_text = &text[open + 1..end];
+            let args = split_top_level_commas(params_text)
+                .into_iter()
+                .filter_map(|part| {
+                    let part = part.trim();
+                    if part.is_empty() {
+                        return None;
+                    }
+                    let (pname, ty) = part
+                        .split_once(':')
+                        .unwrap_or_else(|| panic!("{name}：形参 `{part}` 没有类型标注"));
+                    let ty = ty.trim();
+                    if ty.starts_with("AppHandle") || ty.starts_with("Window") || ty.starts_with("State")
+                    {
+                        None
+                    } else {
+                        Some(snake_to_camel(pname.trim()))
+                    }
+                })
+                .collect();
+            out.push((name, args));
+            pos = end + 1;
+        }
+        out
+    }
+
+    /// IR-G-02：扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
+    /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
+    /// 逐条比对。`arg_names_match_frontend_shim` 只对拍两份手抄的登记面（`ChannelPolicy::args`
+    /// 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
+    /// `card_id`→`id`）后 Tauri 按名字取值收不到，命令**静默**按缺参运行，前一道对拍照样
+    /// 全绿（见 `ir_g_02_hand_copied_tables_miss_signature_rename` 曾经的红测）。这里直接
+    /// 读源码堵住这个盲区。
+    #[test]
+    fn command_args_match_real_signatures() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
+        let policy: std::collections::BTreeMap<String, Vec<&str>> = IPC_CHANNEL_POLICY
+            .iter()
+            .map(|p| (p.command(), p.args.to_vec()))
+            .collect();
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(&dir).expect("读 src/ipc") {
+            let path = entry.expect("目录项").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("读源文件");
+            for (name, args) in scan_tauri_command_args(&text) {
+                seen += 1;
+                let want = policy.get(&name).unwrap_or_else(|| {
+                    panic!(
+                        "{name}：IPC_CHANNEL_POLICY 里没有这条命令（{}）",
+                        path.display()
+                    )
+                });
+                assert_eq!(
+                    want.as_slice(),
+                    args.iter().map(String::as_str).collect::<Vec<_>>(),
+                    "{name}：真实形参（剔除 AppHandle / Window / State 后）与 IPC_CHANNEL_POLICY.args 不一致（{}）",
+                    path.display()
+                );
+            }
+        }
+        assert_eq!(seen, IPC_COMMANDS.len(), "扫到的命令数与登记面不一致");
+    }
+
+    /// 入参名与前端 shim 的唯一登记面逐条对拍。
+    ///
+    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
+    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
+    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
+    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
+    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
+    ///
+    /// 这条用例只对拍两份手抄的登记面（`ChannelPolicy::args` ↔ `IPC_ARG_NAMES`），**不**读
+    /// 真实的 `#[tauri::command]` 形参——两份手抄表可以一起改错、一起漏改，这里照样全绿。
+    /// 真正读源码签名的对拍见 `command_args_match_real_signatures`（IR-G-02）。
     #[test]
     fn arg_names_match_frontend_shim() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

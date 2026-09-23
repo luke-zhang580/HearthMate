@@ -49,7 +49,7 @@ interface AuditResult {
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
   parseBlessAllow(text: string): BlessAllow;
-  planAudit(changes: Change[], allow: BlessAllow): AuditPlan;
+  planAudit(changes: Change[], allow: BlessAllow, opts?: { strict?: boolean }): AuditPlan;
   compileRule(text: string): Rule;
   diffPaths(a: unknown, b: unknown, prefix: string, out: DiffEntry[]): DiffEntry[];
   isAllowed(rules: Rule[], entry: DiffEntry): boolean;
@@ -158,6 +158,57 @@ test('EN-13c：审计计划——raw 行放行 JSON 比对管不到的文件', a
   assert.deepEqual(plan.offenders, []);
   assert.equal(plan.raw.length, 2);
   assert.equal(plan.compare.size, 0);
+});
+
+test('IR-G-01：raw 行不该放行「修改」过的 vm.json / records.json（JSON 比对管得到的文件）', async () => {
+  const lib = await load();
+  // README 的口径：raw 只放行 JSON 比对管不到的文件、或新增 / 删除整份 case；
+  // 027c7f2 一类的真实 bless 提交却写了能覆盖整个 case 目录的 raw glob，vm.json 的
+  // 「修改」（M）也被一起放行，字段级审计对它形同虚设。
+  const VM_1 = 'fixtures/golden/power/real-bg-1/vm.json';
+  const RECORDS = 'fixtures/golden/power/real-bg-1/records.json';
+  const allow = lib.parseBlessAllow('raw power/real-bg-1/**\nchanged:game.result\n');
+  const plan = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: VM_1 },
+      { status: 'M', path: RECORDS },
+    ],
+    allow,
+  );
+  // 修复前：raw 命中即放行，plan.raw 里有这两份文件、compare 是空的。
+  assert.equal(plan.raw.length, 0, 'raw 不该放行状态为 M 的可比对 JSON');
+  assert.deepEqual(
+    [...plan.compare.entries()],
+    [['power', [VM_1, RECORDS]]],
+    'vm.json 与 records.json 的修改都应进入逐路径比对（该不该放行由 power 的规则说了算），而不是被 raw 放行',
+  );
+
+  // 没有 power 规则时改按「越界」处理，不再是「raw 放行」：raw 只兜底 JSON 比对管不到的文件。
+  const noRule = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: VM_1 },
+    ],
+    lib.parseBlessAllow('raw power/real-bg-1/**\n'),
+  );
+  assert.deepEqual(noRule.raw, []);
+  assert.ok(noRule.offenders.some((o) => o.includes('没有 power 的规则')));
+
+  // strict:false（IR-G-01 的迁移开关）复原旧口径：raw 命中即放行，records.json 不算可比对文件，
+  // 只给 auditHistory 判定「新口径生效之前」的历史提交用，不给别处调。
+  const legacy = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: VM_1 },
+      { status: 'M', path: RECORDS },
+    ],
+    lib.parseBlessAllow('raw power/real-bg-1/**\n'),
+    { strict: false },
+  );
+  assert.deepEqual(legacy.offenders, []);
+  assert.equal(legacy.raw.length, 2);
+  assert.equal(legacy.compare.size, 0);
 });
 
 test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中整棵子树）', async () => {
@@ -271,6 +322,40 @@ const DECKS = 'fixtures/golden/deckstring/vectors.json';
 const quiet = { log: () => {} };
 const verdicts = (r: AuditResult) => r.commits.map((c) => [c.sha, c.verdict]);
 
+test('IR-G-01：raw 的新口径（不放行 M 状态可比对 JSON）只对新提交生效，历史 bless 不追溯越界', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { counters: { x: 0 } });
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单 + 初版 vm.json');
+    // 历史提交：靠旧口径的 raw 整目录放行 vm.json 的「修改」——027c7f2 一类真实提交当时就是
+    // 这么过审的，且真的通过了那时的 CI。
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n');
+    const legacyBless = repo.commit('历史 bless：raw 整目录放行修改（旧口径下合规）');
+    // 模拟「IR-G-01 新口径落地」：脚本自己的源码里出现这个标记字符串的那个提交，就是
+    // rawStrictSinceCommit 认定的分界点（不影响 fixtures/golden，不出现在审计范围内）。
+    repo.write('scripts/golden-diff-check.mjs', '// IR-G-01:raw-strict-since\n');
+    repo.commit('落地 IR-G-01：raw 不再放行 M 状态可比对 JSON');
+    // 新提交：还想用同一招（raw 整目录放行「修改」），新口径下必须越界。
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n# 本轮：IR-G-01 自测\n');
+    const newBless = repo.commit('新提交：还想用 raw 整目录放行修改（新口径下应越界）');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    const byShaVerdict = new Map(verdicts(r) as [string, string][]);
+    assert.equal(byShaVerdict.get(legacyBless), 'pass', '新口径落地之前的历史 bless 不追溯越界');
+    assert.equal(
+      byShaVerdict.get(newBless),
+      'fail',
+      '新口径落地之后，raw 不能再放行 M 状态的可比对 JSON（也没有 power 的逐路径规则兜底）',
+    );
+  } finally {
+    repo.dispose();
+  }
+});
+
 test('A3-01：跨多轮 bless 的推送逐提交审计，每轮用自己提交里的清单（整段拿最新清单审必红）', async () => {
   const lib = await load();
   const repo = new TempRepo();
@@ -366,7 +451,7 @@ test('A3-01：清单没随提交改、清单引入后另起旧基线不带清单
   }
 });
 
-test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提交，不退到默认分支的 merge-base', async () => {
+test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有的提交，不按 before 取范围、不退到默认分支的 merge-base', async () => {
   const lib = await load();
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
   const repo = new TempRepo();
@@ -405,9 +490,11 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
     const legacy = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
     assert.equal(legacy.bad, 1);
 
-    // 普通推送用 before；before 不在历史里（强推后被丢弃）按首推处理；PR 用 base
+    // IR-G2-02：普通推送不再按 before 取范围（不粘滞的口子已堵上）——不管 before 有效、无效
+    // 还是全 0，都和首推同一套「排除远端其它分支已有的提交」；PR 仍然用 base（PR diff 天然只
+    // 针对 base 之后的改动，且合并后进 push 事件时仍会被再审一遍）。
     const pushed = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: root, branch: 'wp' });
-    assert.deepEqual(pushed.excludes, [root]);
+    assert.deepEqual(pushed.excludes, first.excludes);
     const gone = lib.resolveAuditExcludes({
       cwd: repo.dir,
       pushBefore: 'f'.repeat(40),
@@ -429,6 +516,38 @@ test('A3-01：首推（before 全 0）只审远端其它分支都还没有的提
   } finally {
     repo.dispose();
     removeQuietly(origin);
+  }
+});
+
+test('IR-G2-02：红测——push 按 before 取范围不粘滞，上一次推送越界的提交在下一次推送里再也审不到', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    repo.commit('引入清单');
+    // 第一次推送：一次清单没覆盖的越界 bless（可能是 CI 被 cancel-in-progress 取消、或还没来得
+    // 及标红就有了下一次推送——不管哪种，它当时都没有真正被判过）。
+    repo.write(VM_A, { counters: { x: 1 } });
+    const bad = repo.commit('越界 bless（清单没覆盖，第一次推送）');
+    // 第二次推送：新的合规 bless。before 是上一次推送后的位置，也就是 bad 本身。
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.write(ALLOW, 'changed:counters.x\n');
+    repo.commit('合规 bless（第二次推送）');
+
+    const { excludes } = lib.resolveAuditExcludes({
+      cwd: repo.dir,
+      pushBefore: bad,
+      branch: 'main',
+    });
+    const r = lib.auditHistory({ cwd: repo.dir, excludes, worktree: false, ...quiet });
+    // 现状（修复前）：excludes=[bad] 把 bad 排除在审计范围之外——它的越界永远不会被发现，
+    // 这条断言现在应为红。
+    assert.ok(
+      r.commits.some((c) => c.sha === bad && c.verdict === 'fail'),
+      `bad 提交应在后续推送里仍被审到并判越界，实际只审到：${JSON.stringify(verdicts(r))}`,
+    );
+  } finally {
+    repo.dispose();
   }
 });
 
