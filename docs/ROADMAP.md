@@ -10,11 +10,11 @@
 远端：`origin/feat/rust-rewrite` 已存在（本机 remote-tracking 引用可见）；`archive/electron-ts` 远端未见，仍只在本机。
 本机无 GitHub 凭据，此后的提交推送需在有凭据的环境完成。
 
-| 面                 | 位置                                                  | 门禁（本机实跑）                                                                                                                                                                                             |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 前端（TS）         | `src/renderer`、`src/shared`、`src/test`              | `npm test` **401 pass / 0 fail**（52 个文件，2026-09-22 WP-4C 交付实测）；`i18n:audit` 门禁 0 问题                                                                                                           |
-| 宿主与业务（Rust） | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | `cargo test --workspace` **1220 pass / 0 fail**（2026-09-22 批 3 + 4A 合并后主线口径）；开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过 |
-| 归档（只读）       | 分支 `archive/electron-ts`                            | 冻结在 `dab45be`：`npm test` 2043 pass / 2 skipped（2026-09-20 口径）                                                                                                                                        |
+| 面                 | 位置                                                  | 门禁（本机实跑）                                                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 前端（TS）         | `src/renderer`、`src/shared`、`src/test`              | `npm test` **555 pass / 0 fail**（71 个文件，2026-09-23 批 1 集成 @ 92e030d）；`i18n:audit` 门禁 0 问题                                                                                                                |
+| 宿主与业务（Rust） | `crates/{hm-core,hm-data,hm-memory,hm-app,hm-golden}` | `cargo test --workspace --all-features` **1503 pass / 0 fail**（2026-09-23 批 1 集成 @ 92e030d）；开发版已挂接本机炉石（`offsets=6000.3`）；全工作区 `cargo test` 会与正在跑的 `hearthmate.exe` 抢写目标，库测单独通过 |
+| 归档（只读）       | 分支 `archive/electron-ts`                            | 冻结在 `dab45be`：`npm test` 2043 pass / 2 skipped（2026-09-20 口径）                                                                                                                                                  |
 
 前端不重写：`src/renderer`、`src/shared`、`locales/`、`data/` 原样保留，只把 `window.api` 桥换成
 `src/renderer/src/tauri/api.ts`。**金标从此是 Rust 回归快照**（`fixtures/golden/**` 由 `hm-golden`

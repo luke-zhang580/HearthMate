@@ -143,7 +143,7 @@
 | WP-1J | 等待卡被整建删掉、对手头部胶囊越界、浅色皮肤下舞台格与英雄名不可读、部落行被裁、低样本只靠透明度、卡名 tip 重复、按卡组码文本认当前卡组（A3-04、A3-07、D1-13 = D2-25、D2-03～06、D2-08、D2-23、D2-24、D2-28）                                                                              | 整建前摘下等待卡、教练提示确认显示后才计数；舞台色按深底取（`--hm-stage-*`）；低样本改「○ + 样本少 + 样本量」、影响值加 ▲▼；按牌表指纹认卡组（`shared/deckFingerprint.ts`）；构筑面板只放 W-L、战棋四项进战棋面板                                                                                                                         | `fixtures/overlayHost.ts` 起真入口的接线用例（`overlayWaitingDom`、皮肤注入计数）；`deckFingerprint.test.ts`；`overlayUiLocks` 对比度核算                                                                                    |
 | WP-1K | 数据来源与许可无声明、README 仍宣传战斗模拟、金标缺失照绿、解析器锁中毒后整场停解析、复杂度门禁未生效、测试桩八份手抄、构建链静默内嵌旧前端、规格漂移（C3-01、C3-04、C3-10、C3-14、C3-18、C3-19、C3-21、E1-12～14、F2-18、F2-20、F2-21）                                                   | LICENSE / NOTICE / THIRD-PARTY-NOTICES 随包（D-11 口径）；README 拆「用户指南」、删模拟承诺；`require_golden` 缺即失败；`lock_or_recover` 中毒自愈；`#[expect]` 取代 allow、`cognitive_complexity` 开启并记基线；`hm_core::test_support` 共用桩；`npm run build` 末尾自带装配；新增补丁日 SOP（[`rust/03`](rust/03-补丁日与规则维护.md)） | `licenseNotices.test.ts`、`buildManifest.test.ts`；`poisoned_*_parser_lock_recovers`；夹具目录改名后 hm-golden 15 个测试二进制全红（反证）                                                                                   |
 
-C2-09（17 个无读者 VM 字段逐字段定性）在 WP-1I 的提交里没有对应记录，未计入本表，仍按改进计划 §3.7 跟踪。
+C2-09（17 个无读者 VM 字段逐字段定性）批 1 未做，顺延批 2 随 D-1 契约生成处理，仍按改进计划 §3.7 跟踪。
 
 **上一轮条目结案 / 更正**（编号见 [改进计划-2026-09-22.md](改进计划-2026-09-22.md)）：
 
