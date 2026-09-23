@@ -376,6 +376,27 @@ impl App {
     }
 }
 
+/// 竞技场一副牌的张数。
+const DRAFT_DECK_SIZE: i32 = 30;
+
+/// 当前模式的牌集已选满 30 张（选完了，三选一候选本来就不在）：按 `m_undergroundActive` 看对应
+/// 模式读到的牌集，旗标未知时取读到的最大一副（IR-D-04）。宁可在地下重抽期少报一次，也不在
+/// 牌集已满时误报「读不到候选」。
+fn draft_deck_complete(decks: &hs::DraftDecks) -> bool {
+    let total = |d: &Option<Vec<protocol::DeckSlot>>| -> Option<i32> {
+        d.as_ref()
+            .map(|slots| slots.iter().map(|s| s.count.max(0)).sum())
+    };
+    let normal = total(&decks.draft);
+    let underground = total(&decks.underground_draft).max(total(&decks.underground_redraft));
+    let active = match decks.underground_active {
+        Some(true) => underground,
+        Some(false) => normal,
+        None => normal.max(underground),
+    };
+    active.is_some_and(|n| n >= DRAFT_DECK_SIZE)
+}
+
 /// 竞技场落帧 + 悬停 / 商店 / 部落 + 场景诊断（与 v1 Capture 后半段同序）。
 fn finish_game_data<M: mem::Mem>(
     frame: &mut Frame,
@@ -385,19 +406,22 @@ fn finish_game_data<M: mem::Mem>(
     in_draft: bool,
     has_critical: &mut bool,
 ) {
-    if in_draft && !choices.is_hit() && !decks.is_hit() {
-        // 诊断串：类缺失 / 无单例 / 列表尺寸，真机对照字段用
+    // IR-D-04：只看候选。选秀一开始 `DraftManager.m_draftDeck` 就在（`m_slots` 为空也算读到），
+    // 旧条件「候选与牌集都读不到」让这一支基本不可达；牌集选满 30 张时候选本来就没有，不报
+    if in_draft && !choices.is_hit() && !draft_deck_complete(decks) {
+        // 诊断串：类缺失 / 无单例 / 列表尺寸，真机对照字段用；牌集一侧的缺失只作附加诊断
         let mut miss = choices.miss.clone().unwrap_or_default();
+        if miss.is_empty() {
+            // 候选列表读到了但不是三张（也没有礼包弹层）
+            miss = format!(
+                "choices:len={}",
+                choices.choices.as_ref().map_or(0, Vec::len)
+            );
+        }
         if let Some(d) = decks.miss.as_ref().filter(|d| !d.is_empty()) {
-            miss = if miss.is_empty() {
-                d.clone()
-            } else {
-                format!("{miss};{d}")
-            };
+            miss = format!("{miss};{d}");
         }
-        if !miss.is_empty() {
-            frame.arena_miss = Some(miss);
-        }
+        frame.arena_miss = Some(miss);
     }
     if let Some(arena) = hs::build_arena_draft(choices, decks) {
         *has_critical = true;
