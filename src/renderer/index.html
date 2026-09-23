@@ -7,7 +7,7 @@
          不写进源码以免白白扩大 Electron 侧的来源面；依据与差异表见 docs/rust/01-前端桥.md。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <title>HearthMate</title>
     <link rel="stylesheet" href="./styles/tokens.css" />
@@ -16,7 +16,7 @@
   </head>
   <body>
     <!-- icons:start — 由 scripts/sync-icons.mjs 从 src/renderer/icons.svg 注入，勿手改 -->
-    <svg xmlns="http://www.w3.org/2000/svg" style="display: none" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" class="hidden" aria-hidden="true">
       <!-- ===== Navigation ===== -->
 
       <symbol id="i-status" viewBox="0 0 20 20">
@@ -2313,38 +2313,32 @@
             <h2><span data-i18n="status.group.game"></span><span class="normal"></span></h2>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.hsPath"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-hspath"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.hsPath"><span class="skel"></span></span
+              ><span class="v" id="st-hspath"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.logsDir"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-logsdir"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.logsDir"><span class="skel"></span></span
+              ><span class="v" id="st-logsdir"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.process"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-process"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.process"><span class="skel"></span></span
+              ><span class="v" id="st-process"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.scene"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-scene"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.scene"><span class="skel"></span></span
+              ><span class="v" id="st-scene"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.logConfig"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-logconfig"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.logConfig"><span class="skel"></span></span
+              ><span class="v" id="st-logconfig"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
           </section>
@@ -2353,73 +2347,57 @@
             <h2><span data-i18n="status.group.data"></span><span class="normal"></span></h2>
             <div class="kv">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.cards"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-cards"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.cards"><span class="skel"></span></span
+              ><span class="v" id="st-cards"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-related-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.related"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-related"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.related"><span class="skel"></span></span
+              ><span class="v" id="st-related"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-update-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-info-f"></use></svg
-              ><span class="k" data-i18n="status.update"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v ok" id="st-update"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.update"><span class="skel"></span></span
+              ><span class="v ok" id="st-update"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-store-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
-              ><span class="k" data-i18n="status.storeIssue"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-store"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.storeIssue"><span class="skel"></span></span
+              ><span class="v err" id="st-store"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-pending-matches-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
-              ><span class="k" data-i18n="status.pendingMatches"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-pending-matches"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.pendingMatches"><span class="skel"></span></span
+              ><span class="v err" id="st-pending-matches"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-loops-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
-              ><span class="k" data-i18n="status.loops"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v warn" id="st-loops"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.loops"><span class="skel"></span></span
+              ><span class="v warn" id="st-loops"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-ingest-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
-              ><span class="k" data-i18n="status.logIngest"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-ingest"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.logIngest"><span class="skel"></span></span
+              ><span class="v err" id="st-ingest"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-local-unresolved-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-unknown"></use></svg
-              ><span class="k" data-i18n="status.localUnresolved"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v warn" id="st-local-unresolved"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.localUnresolved"><span class="skel"></span></span
+              ><span class="v warn" id="st-local-unresolved"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <!-- 原型库过期提醒（D12）：只在 cloud.archetypesStale 为真时露出 -->
             <div class="kv hidden" id="st-archetypes-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
-              ><span class="k" data-i18n="status.archetypes"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v warn" id="st-archetypes"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.archetypes"><span class="skel"></span></span
+              ><span class="v warn" id="st-archetypes"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
           </section>
@@ -2428,61 +2406,51 @@
             <h2><span data-i18n="status.group.integrations"></span><span class="normal"></span></h2>
             <div class="kv hidden" id="st-obs-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.obs"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-obs"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.obs"><span class="skel"></span></span
+              ><span class="v" id="st-obs"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-twitch-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.twitch"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-twitch"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.twitch"><span class="skel"></span></span
+              ><span class="v" id="st-twitch"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-http-overlay-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.httpOverlay"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-http-overlay" style="user-select: all"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.httpOverlay"><span class="skel"></span></span
+              ><span class="v" id="st-http-overlay"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-http-token-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
-              ><span class="k" data-i18n="status.httpOverlay"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-http-token"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.httpOverlay"><span class="skel"></span></span
+              ><span class="v err" id="st-http-token"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv" id="st-cloud-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.cloudStats"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-cloud"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.cloudStats"><span class="skel"></span></span
+              ><span class="v" id="st-cloud"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-mem-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.memReader"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-mem"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.memReader"><span class="skel"></span></span
+              ><span class="v" id="st-mem"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-hswindow-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
-              ><span class="k" data-i18n="status.hsWindow"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-hswindow"><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.hsWindow"><span class="skel"></span></span
+              ><span class="v" id="st-hswindow"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-mem-arena-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
               ><span class="k" data-i18n="status.memReader.arenaDeckFrames"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v" id="st-mem-arena"
-                ><span class="skel" style="width: 60px"></span></span
+                ><span class="skel"></span></span
+              ><span class="v" id="st-mem-arena"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
           </section>
@@ -2491,18 +2459,14 @@
             <h2><span data-i18n="status.group.system"></span><span class="normal"></span></h2>
             <div class="kv hidden" id="st-hotkey-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
-              ><span class="k" data-i18n="status.hotkey"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-hotkey"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.hotkey"><span class="skel"></span></span
+              ><span class="v err" id="st-hotkey"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-autolaunch-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
-              ><span class="k" data-i18n="status.autoLaunch"
-                ><span class="skel" style="width: 48px"></span></span
-              ><span class="v err" id="st-autolaunch"
-                ><span class="skel" style="width: 60px"></span></span
+              ><span class="k" data-i18n="status.autoLaunch"><span class="skel"></span></span
+              ><span class="v err" id="st-autolaunch"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
           </section>
@@ -2511,11 +2475,8 @@
           <div class="metric-strip col-12" id="status-session-strip">
             <div class="metric" data-metric="session">
               <div class="kv" id="st-session-row">
-                <span class="k" data-i18n="session.title"
-                  ><span class="skel" style="width: 48px"></span></span
-                ><span class="v" id="st-session"
-                  ><span class="skel" style="width: 60px"></span
-                ></span>
+                <span class="k" data-i18n="session.title"><span class="skel"></span></span
+                ><span class="v" id="st-session"><span class="skel"></span></span>
               </div>
               <div class="sub" id="st-session-sub"></div>
             </div>
@@ -2981,7 +2942,7 @@
             </div>
             <div class="metric">
               <span class="label" data-i18n="matches.metric.streak"></span>
-              <span id="matches-streak" class="value streak-badge" style="display: none"></span>
+              <span id="matches-streak" class="value streak-badge hidden"></span>
             </div>
             <div class="metric">
               <span class="label" data-i18n="matches.metric.bgAvg"></span>
@@ -3006,7 +2967,7 @@
             <div id="matches-trend-chart" class="trend-chart cols"></div>
             <div class="axis" id="matches-trend-axis" aria-hidden="true"></div>
             <div class="chart-ticks" id="matches-trend-ticks" aria-hidden="true"></div>
-            <div id="matches-rank-chart" class="rank-chart" style="display: none"></div>
+            <div id="matches-rank-chart" class="rank-chart hidden"></div>
           </div>
           <div class="stats-grid col-12">
             <div class="card stats-card">
@@ -3026,11 +2987,7 @@
               <div id="stats-by-duration" class="bar-stats"></div>
             </div>
           </div>
-          <div
-            id="matches-bg-stats"
-            class="card stats-card matches-bg-stats col-12"
-            style="display: none"
-          >
+          <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12 hidden">
             <h2 data-i18n="matches.bgTitle"></h2>
             <div id="matches-bg-overview" class="bg-overview metric-row"></div>
             <div class="table-wrap">
@@ -3384,7 +3341,7 @@
                    本组若要加手写行，请写在这个宿主之外——生成器只管宿主里的内容。 -->
               <div data-setting-rows="data"></div>
 
-              <div class="btn-row" style="margin-top: 10px">
+              <div class="btn-row clear-matches-row">
                 <button type="button" id="btn-clear-matches" class="btn danger">
                   <svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg
                   ><span data-i18n="btn.clearMatches"></span>

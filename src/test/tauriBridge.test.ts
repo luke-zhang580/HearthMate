@@ -588,3 +588,36 @@ test('D2-26：「底图示例」的 asset:texture-1.jpg 随包附带，并映射
     assert.equal(bridge.hostBgImageCss('none'), 'none');
   });
 });
+
+/* ═══════════════ CSP（D1-19） ═══════════════ */
+
+test('D1-19：两份 HTML 零内联 style=""、style-src 去掉 \'unsafe-inline\'；tauri.conf.json 写同一份装配后的 CSP 作纵深', async () => {
+  const { tauriCsp } = await loadScript<StageModule>('scripts/stage-tauri-frontend.mjs');
+  const metas: string[] = [];
+  for (const host of ['index', 'overlay']) {
+    const html = fs.readFileSync(path.join(ROOT, `src/renderer/${host}.html`), 'utf8');
+    const inline = html.match(/\sstyle="[^"]*"/g) ?? [];
+    assert.deepEqual(
+      inline,
+      [],
+      `${host}.html 仍有内联 style（去掉 'unsafe-inline' 后会被 CSP 拦下）`,
+    );
+    const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
+    assert.ok(csp, `${host}.html 缺 CSP meta`);
+    const styleSrc = /style-src([^;]*)/.exec(csp)?.[1] ?? '';
+    assert.ok(styleSrc.includes("'self'"), `${host}.html 的 style-src 缺 'self'`);
+    assert.doesNotMatch(styleSrc, /'unsafe-inline'/, `${host}.html 的 style-src 仍放行内联样式`);
+    metas.push(csp);
+  }
+  assert.equal(metas[0], metas[1], '两个宿主的 CSP 应当同一份');
+  const conf = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'crates/hm-app/tauri.conf.json'), 'utf8'),
+  ) as {
+    app: { security: { csp: unknown } };
+  };
+  assert.equal(
+    conf.app.security.csp,
+    tauriCsp(metas[0]!),
+    'tauri.conf.json 的 csp 应等于装配后的 meta（宿主注入响应头作纵深，meta 仍保留）',
+  );
+});

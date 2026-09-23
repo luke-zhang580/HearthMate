@@ -540,6 +540,10 @@ select option {
 .kv .k .skel {
   width: 48px;
 } /* applyI18n 前占位，不写默认中文 */
+/* 值槽占位条：宽度原先写在 56 处内联 style 上，CSP 去掉 'unsafe-inline' 后收进这里（D1-19） */
+.kv .v .skel {
+  width: 60px;
+}
 .kv .k:not(:empty) > .skel:not(:only-child) {
   display: none;
 }

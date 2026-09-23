@@ -239,11 +239,12 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const avgPlace = n ? placeSum / n : 0;
   renderBgAvgMetric(!bgGames || modeIsNonBg || !n ? null : avgPlace);
   if (!wrap) return;
+  // 显隐走 .hidden 类：初始态写在 HTML 的 class 上（CSP 去掉 'unsafe-inline' 后不再有内联 style，D1-19）
   if (!bgGames || modeIsNonBg) {
-    wrap.style.display = 'none';
+    wrap.classList.add('hidden');
     return;
   }
-  wrap.style.display = '';
+  wrap.classList.remove('hidden');
 
   const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
   const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
@@ -568,10 +569,10 @@ function renderRankSparkline(recs: MatchRecord[]): void {
     .map((m) => ({ ts: m.ts, score: matchRankScore(m.rank), rank: m.rank }))
     .filter((p): p is { ts: number; score: number; rank: MatchRankMedal } => p.score != null);
   if (points.length < 2) {
-    chartEl.style.display = 'none';
+    chartEl.classList.add('hidden');
     return;
   }
-  chartEl.style.display = '';
+  chartEl.classList.remove('hidden');
   const title = document.createElement('div');
   title.className = 'hint';
   // 段位折线只有本地已加载记录（无服务端全量）：标明样本范围（R-18）

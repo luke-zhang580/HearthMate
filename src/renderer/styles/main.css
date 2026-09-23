@@ -192,6 +192,11 @@ h2 {
   letter-spacing: 0;
 }
 
+/* 设置页数据组「清除战绩」按钮行与上面的设置行隔开（原内联 style，D1-19） */
+.clear-matches-row {
+  margin-top: 10px;
+}
+
 /* ---------- 状态页（.kv / .st-group / .status-hero / #onboard-card / .metric-strip
    全在 tokens.css；这里只留超长 URL 的换行兜底） ---------- */
 #st-http-overlay,
