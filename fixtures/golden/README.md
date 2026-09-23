@@ -44,14 +44,25 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
   - **有变动** → C 里必须同时改了 [`BLESS.allow`](BLESS.allow)（上一轮留下的清单不能自动放行这一轮；
     规则与上一轮相同时写一行 `# 本轮：<条目号>`，让清单确实随本提交改过），且每一处变动都要被清单
     覆盖，否则红：
-    - `power/<case>/vm.json` 与其它子目录下的 `.json` 按清单规则逐路径求差（同上面的手工核对）；
-      某个子目录变了、清单里却没有它的规则 → 越界（**不会**退回「只允许 `deck.hand`」的缺省）；
+    - `power/<case>/vm.json`、`power/<case>/records.json` 与其它子目录下的 `.json` 按清单规则
+      逐路径求差（同上面的手工核对）；某个子目录变了、清单里却没有它的规则 → 越界（**不会**退回
+      「只允许 `deck.hand`」的缺省）；
     - JSON 比对管不到的文件（`input.log` / `events.jsonl` / `meta.json` / `Arena.log`、新增或删除的
-      case）必须显式写 `raw <glob>` 放行；
+      case）必须显式写 `raw <glob>` 放行——`raw` **不能**放行「修改」（status `M`）过的可比对 JSON
+      （即上一条能逐路径求差的那些文件），那种改动字段级审计管得到，写 `raw` 等于整个绕过它。
+      027c7f2 一类只用 `raw power/real-bg-*/**` 整目录放行 vm.json / records.json 修改的写法（IR-G-01）
+      从此不再是合法用法；这条新口径只对引入它之后的提交生效，见下一条；
   - **删掉** `BLESS.allow` → 越界（只能覆盖重写）；
   - **清单引入之前的历史 bless**：树里还没有 `BLESS.allow`、且是清单最早引入提交（`42edf2a`）祖先的
     提交——CR-11 `643b751`、CR-47 `c7061e2`、CR-36 `05d1184` 等，当时没有清单可写——按历史 bless
-    跳过并打印；清单引入之后另起旧基线、不带清单的金标改动照样越界。
+    跳过并打印；清单引入之后另起旧基线、不带清单的金标改动照样越界；
+  - **`raw` 不放行「修改」这条口径引入之前的历史 bless**（IR-G-01）：与上面「清单引入之前」是两码
+    事——那几轮提交（027c7f2、d1296ae、dd76458、22d42b2、4de56c5、fa28792 等）当时树里已经有
+    `BLESS.allow`，只是 `raw` 的口径更宽松，靠它整目录放行过 real-bg-\* 的改动并且真的通过了当时
+    的 CI。追溯性判它们越界既改不了历史又没有意义，所以按引入这条新口径的提交（脚本里的
+    `rawStrictSinceCommit`）分界：之前的提交继续按旧口径审（`raw` 命中即放行、`records.json` 不算
+    可比对文件），自那次提交起（含）的提交一律按新口径。**不需要改这些历史提交或迁移
+    `BLESS.allow`**——只对新提交生效。
 - **合并提交**：合并带进来的改动由原提交审计（原提交也在范围里，或早在推送基线时审过），合并本身只看
   「与每个父提交都不同」的金标文件（解决冲突、重新 bless、夹带）。有这类文件时，合并提交里的
   `BLESS.allow` 要能放行「相对**某一个**父提交」的这些差异，且清单相对那个父提交改过。两边都 bless 过
@@ -62,7 +73,10 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
   ```text
   added:deck.hand                              # 缺省作用于 power/<case>/vm.json
   deckstring changed:vectors[*].reencoded      # <子目录> <规则>
-  raw power/*/events.jsonl                     # glob 相对 fixtures/golden/，* 不跨目录、** 跨
+  raw power/*/events.jsonl                     # glob 相对 fixtures/golden/，* 不跨目录、** 跨；
+                                                # 不放行「修改」过的 vm.json / records.json 等
+                                                # 可比对 JSON（IR-G-01），只放行比对管不到的
+                                                # 文件、或新增 / 删除整份 case
   ```
 
 - 每一轮 bless **覆盖重写**整份 `BLESS.allow`，只写这一轮的规则；历史看 `git log -p BLESS.allow`

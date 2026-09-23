@@ -160,28 +160,55 @@ test('EN-13c：审计计划——raw 行放行 JSON 比对管不到的文件', a
   assert.equal(plan.compare.size, 0);
 });
 
-test('IR-G-01：红测——raw 行不该放行「修改」过的 vm.json / records.json（JSON 比对管得到的文件）', async () => {
+test('IR-G-01：raw 行不该放行「修改」过的 vm.json / records.json（JSON 比对管得到的文件）', async () => {
   const lib = await load();
   // README 的口径：raw 只放行 JSON 比对管不到的文件、或新增 / 删除整份 case；
   // 027c7f2 一类的真实 bless 提交却写了能覆盖整个 case 目录的 raw glob，vm.json 的
   // 「修改」（M）也被一起放行，字段级审计对它形同虚设。
-  const allow = lib.parseBlessAllow('raw power/real-bg-1/**\n');
+  const VM_1 = 'fixtures/golden/power/real-bg-1/vm.json';
   const RECORDS = 'fixtures/golden/power/real-bg-1/records.json';
+  const allow = lib.parseBlessAllow('raw power/real-bg-1/**\nchanged:game.result\n');
   const plan = lib.planAudit(
     [
       { status: 'M', path: ALLOW },
-      { status: 'M', path: 'fixtures/golden/power/real-bg-1/vm.json' },
+      { status: 'M', path: VM_1 },
       { status: 'M', path: RECORDS },
     ],
     allow,
   );
-  // 修复前：raw 命中即放行，plan.raw 里有这两份文件、compare 是空的——本用例现在应为红。
+  // 修复前：raw 命中即放行，plan.raw 里有这两份文件、compare 是空的。
   assert.equal(plan.raw.length, 0, 'raw 不该放行状态为 M 的可比对 JSON');
   assert.deepEqual(
     [...plan.compare.entries()],
-    [['power', ['fixtures/golden/power/real-bg-1/vm.json', RECORDS]]],
-    'vm.json 与 records.json 的修改都应进入逐路径比对，而不是被 raw 放行',
+    [['power', [VM_1, RECORDS]]],
+    'vm.json 与 records.json 的修改都应进入逐路径比对（该不该放行由 power 的规则说了算），而不是被 raw 放行',
   );
+
+  // 没有 power 规则时改按「越界」处理，不再是「raw 放行」：raw 只兜底 JSON 比对管不到的文件。
+  const noRule = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: VM_1 },
+    ],
+    lib.parseBlessAllow('raw power/real-bg-1/**\n'),
+  );
+  assert.deepEqual(noRule.raw, []);
+  assert.ok(noRule.offenders.some((o) => o.includes('没有 power 的规则')));
+
+  // strict:false（IR-G-01 的迁移开关）复原旧口径：raw 命中即放行，records.json 不算可比对文件，
+  // 只给 auditHistory 判定「新口径生效之前」的历史提交用，不给别处调。
+  const legacy = lib.planAudit(
+    [
+      { status: 'M', path: ALLOW },
+      { status: 'M', path: VM_1 },
+      { status: 'M', path: RECORDS },
+    ],
+    lib.parseBlessAllow('raw power/real-bg-1/**\n'),
+    { strict: false },
+  );
+  assert.deepEqual(legacy.offenders, []);
+  assert.equal(legacy.raw.length, 2);
+  assert.equal(legacy.compare.size, 0);
 });
 
 test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中整棵子树）', async () => {
@@ -294,6 +321,40 @@ const VM_C = 'fixtures/golden/power/case-c/vm.json';
 const DECKS = 'fixtures/golden/deckstring/vectors.json';
 const quiet = { log: () => {} };
 const verdicts = (r: AuditResult) => r.commits.map((c) => [c.sha, c.verdict]);
+
+test('IR-G-01：raw 的新口径（不放行 M 状态可比对 JSON）只对新提交生效，历史 bless 不追溯越界', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { counters: { x: 0 } });
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单 + 初版 vm.json');
+    // 历史提交：靠旧口径的 raw 整目录放行 vm.json 的「修改」——027c7f2 一类真实提交当时就是
+    // 这么过审的，且真的通过了那时的 CI。
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n');
+    const legacyBless = repo.commit('历史 bless：raw 整目录放行修改（旧口径下合规）');
+    // 模拟「IR-G-01 新口径落地」：脚本自己的源码里出现这个标记字符串的那个提交，就是
+    // rawStrictSinceCommit 认定的分界点（不影响 fixtures/golden，不出现在审计范围内）。
+    repo.write('scripts/golden-diff-check.mjs', '// IR-G-01:raw-strict-since\n');
+    repo.commit('落地 IR-G-01：raw 不再放行 M 状态可比对 JSON');
+    // 新提交：还想用同一招（raw 整目录放行「修改」），新口径下必须越界。
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n# 本轮：IR-G-01 自测\n');
+    const newBless = repo.commit('新提交：还想用 raw 整目录放行修改（新口径下应越界）');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    const byShaVerdict = new Map(verdicts(r) as [string, string][]);
+    assert.equal(byShaVerdict.get(legacyBless), 'pass', '新口径落地之前的历史 bless 不追溯越界');
+    assert.equal(
+      byShaVerdict.get(newBless),
+      'fail',
+      '新口径落地之后，raw 不能再放行 M 状态的可比对 JSON（也没有 power 的逐路径规则兜底）',
+    );
+  } finally {
+    repo.dispose();
+  }
+});
 
 test('A3-01：跨多轮 bless 的推送逐提交审计，每轮用自己提交里的清单（整段拿最新清单审必红）', async () => {
   const lib = await load();

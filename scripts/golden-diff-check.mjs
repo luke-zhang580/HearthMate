@@ -197,6 +197,9 @@ function compileGlob(glob) {
  *   `deckstring changed:vectors[*].reencoded`；
  * - `raw <glob>`：放行 JSON 比对管不到的文件（`input.log` / `events.jsonl` / `meta.json` /
  *   `Arena.log`、新增或删除的 case），glob 相对 `fixtures/golden/`，`*` 不跨目录、`**` 跨。
+ *   **不**放行「修改」（status `M`）过的 `vm.json` / `records.json` 等可比对 JSON——那种改动
+ *   `planAudit` 管得到，写 `raw` 等于整个绕开字段级审计（IR-G-01；`planAudit` 的 `strict` 选项，
+ *   只对新提交生效，见 `rawStrictSinceCommit`）。
  *
  * 返回 `{ rules: Map<子目录, string[]>, raw: { text, re }[], errors: string[] }`。
  */
@@ -233,10 +236,18 @@ export function parseBlessAllow(text) {
  *
  * - 无金标变动 → `{ skip: true }`；
  * - 有变动但 `BLESS.allow` 不在本次变动里 → 越界（上一轮的清单不能自动放行这一轮）；
- * - 可比对的文件：`power/<case>/vm.json`，或其它子目录下的 `.json`，且未被删除；
- *   对应子目录在清单里没有规则 → 越界（不会退回「只允许 deck.hand」的缺省）。
+ * - 可比对的文件：`power/<case>/vm.json` 与 `power/<case>/records.json`，或其它子目录下的
+ *   `.json`，且未被删除；对应子目录在清单里没有规则 → 越界（不会退回「只允许 deck.hand」的缺省）。
+ *
+ * `strict`（缺省 true，IR-G-01 / IR-G2-01）：raw 不放行**修改**（`status === 'M'`）过的可比对
+ * JSON——那种改动 JSON 比对管得到，字段级审计不该被 raw 整个绕过；raw 仍然放行 JSON 比对管不到
+ * 的文件（`input.log` / `events.jsonl` / `meta.json` / `Arena.log`）与新增 / 删除整份 case
+ * （status 为 `A` / `D`，没有「改之前」可比）。`strict:false` 复原改口径之前的旧行为（raw 命中
+ * 即放行，且 `records.json` 不算可比对文件），只给 `auditHistory` 判定清单引入之后、这条新口径
+ * 生效之前的历史提交用（那些提交当时就是靠这个更宽松的口径过审的，追溯性判它们越界既改不了
+ * 历史又没有意义）——只对新提交生效，见 `rawStrictSinceCommit`。
  */
-export function planAudit(changes, allow) {
+export function planAudit(changes, allow, { strict = true } = {}) {
   const golden = changes.filter((c) => !AUDIT_EXEMPT.has(c.path));
   if (golden.length === 0) return { skip: true, compare: new Map(), raw: [], offenders: [] };
   const offenders = [];
@@ -248,16 +259,21 @@ export function planAudit(changes, allow) {
   const raw = [];
   for (const c of golden) {
     const inner = c.path.slice(GOLDEN_ROOT.length + 1);
-    const hit = allow.raw.find((r) => r.re.test(inner));
-    if (hit) {
-      raw.push({ ...c, glob: hit.text });
-      continue;
-    }
     const dir = inner.split('/')[0];
     const comparable =
       c.status !== 'D' &&
       inner.includes('/') &&
-      (dir === 'power' ? inner.endsWith('/vm.json') : inner.endsWith('.json'));
+      (dir === 'power'
+        ? inner.endsWith('/vm.json') || (strict && inner.endsWith('/records.json'))
+        : inner.endsWith('.json'));
+    // strict 下，raw 不能放行「修改」过的可比对 JSON——只能放行比对管不到的文件，或新增 /
+    // 删除整份 case（status 不是 M）。
+    const rawEligible = !strict || !comparable || c.status !== 'M';
+    const hit = rawEligible && allow.raw.find((r) => r.re.test(inner));
+    if (hit) {
+      raw.push({ ...c, glob: hit.text });
+      continue;
+    }
     if (!comparable) {
       offenders.push(`${c.path}（${c.status}）：JSON 比对管不到，需在 BLESS.allow 写 raw 行`);
       continue;
@@ -404,6 +420,31 @@ function manifestIntroCommit(cwd, head) {
   return adds.at(-1) ?? null;
 }
 
+/**
+ * IR-G-01 / IR-G2-01：raw 不再放行「修改」过的可比对 JSON（`planAudit` 的 `strict` 口径）这一条
+ * 新规矩，只对**引入它之后**的提交生效——引入之前，好几轮真实 bless（027c7f2 等）已经靠旧口径
+ * 的 raw 整目录放行过 real-bg-* 的改动并且通过了当时的 CI，追溯性判它们越界既改不了历史又没有
+ * 意义（同 `manifestIntroCommit` 的「只对新提交生效」思路）。取法也一样：找脚本自己源码里最早
+ * 引入这个标记字符串的提交（`-S` pickaxe，只会新增一次、不会再变化）。标记不存在时（本仓库还没
+ * 合入这个新口径）返回 null，调用方一律按旧口径判。
+ */
+const RAW_STRICT_MARKER = 'IR-G-01:raw-strict-since';
+function rawStrictSinceCommit(cwd, head) {
+  const hits = gitIn(cwd, [
+    'log',
+    '--format=%H',
+    '-S',
+    RAW_STRICT_MARKER,
+    '--topo-order',
+    head,
+    '--',
+    'scripts/golden-diff-check.mjs',
+  ])
+    .split('\n')
+    .filter(Boolean);
+  return hits.at(-1) ?? null;
+}
+
 function isAncestor(cwd, a, b) {
   return tryGit(cwd, ['merge-base', '--is-ancestor', a, b]) != null;
 }
@@ -418,7 +459,7 @@ function emptyTree(cwd) {
  * 不打印，返回 `{ verdict, offenders, raw, summaries }`，verdict 取
  *   no-golden（只动了清单 / README）/ historical（清单引入之前）/ pass / fail。
  */
-function judge(cwd, intro, { sha, from, to, changes }) {
+function judge(cwd, intro, strictSince, { sha, from, to, changes }) {
   const result = (verdict, offenders = [], extra = {}) => ({
     verdict,
     offenders,
@@ -438,7 +479,10 @@ function judge(cwd, intro, { sha, from, to, changes }) {
     ]);
   }
   const allow = parseBlessAllow(allowText);
-  const plan = planAudit(changes, allow);
+  // 工作区（sha == null）永远是最新的、走严格口径；已提交的历史按是否在 strictSince 之后判断
+  // （IR-G-01：raw 不放行 M 状态的可比对 JSON 这条新规矩只对新提交生效）。
+  const strict = sha == null || (strictSince != null && isAncestor(cwd, strictSince, sha));
+  const plan = planAudit(changes, allow, { strict });
   const offenders = [...plan.offenders];
   const summaries = [];
   for (const [dir, files] of plan.compare) {
@@ -460,7 +504,7 @@ function judge(cwd, intro, { sha, from, to, changes }) {
  * 差异，合并结果就是可追溯的。两边都 bless 过同一份单行 JSON 时，常见做法是合并后重新 bless，
  * 清单写两边规则的并集。
  */
-function judgeMerge(cwd, intro, sha, parents) {
+function judgeMerge(cwd, intro, strictSince, sha, parents) {
   const perParent = parents.map((p) => nameStatus(cwd, p, sha));
   let own = null;
   for (const list of perParent) {
@@ -472,7 +516,7 @@ function judgeMerge(cwd, intro, sha, parents) {
   }
   const attempts = parents.map((parent, i) => ({
     parent,
-    ...judge(cwd, intro, {
+    ...judge(cwd, intro, strictSince, {
       sha,
       from: parent,
       to: sha,
@@ -525,6 +569,7 @@ export function auditHistory({
   log = console.log,
 } = {}) {
   const intro = manifestIntroCommit(cwd, head);
+  const strictSince = rawStrictSinceCommit(cwd, head);
   const args = ['rev-list', '--reverse', '--topo-order', '--full-history', head];
   if (excludes.length) args.push('--not', ...excludes);
   args.push('--', GOLDEN_ROOT);
@@ -547,10 +592,10 @@ export function auditHistory({
     const subject = gitIn(cwd, ['show', '-s', '--format=%s', sha]).trim();
     let r;
     if (parents.length > 1) {
-      r = judgeMerge(cwd, intro, sha, parents);
+      r = judgeMerge(cwd, intro, strictSince, sha, parents);
     } else {
       const from = parents[0] ?? emptyTree(cwd);
-      r = judge(cwd, intro, { sha, from, to: sha, changes: nameStatus(cwd, from, sha) });
+      r = judge(cwd, intro, strictSince, { sha, from, to: sha, changes: nameStatus(cwd, from, sha) });
     }
     const entry = { sha, subject, ...r };
     commits.push(entry);
@@ -564,7 +609,7 @@ export function auditHistory({
       wt = {
         sha: null,
         subject: '工作区（未提交）',
-        ...judge(cwd, intro, { sha: null, from: 'HEAD', to: null, changes }),
+        ...judge(cwd, intro, strictSince, { sha: null, from: 'HEAD', to: null, changes }),
       };
       if (wt.verdict !== 'no-golden') report(wt);
       if (wt.verdict === 'fail') bad++;
