@@ -46,7 +46,7 @@ use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, prune_corrupt_backups, read_json_object_safe,
-    write_json_atomic, AtomicWriteOptions,
+    to_json_bytes, write_file_atomic, AtomicWriteOptions, FsError,
 };
 
 /// 磁盘格式版本（TS `QUALITY_FILE_VERSION`）。
@@ -142,12 +142,52 @@ fn migrate_legacy_quality_data(raw: &serde_json::Map<String, Value>) -> IndexMap
     out
 }
 
+/// [`QualityStore::begin_flush`] 的结论（C1-06：锁内序列化、锁外写）。
+#[derive(Debug)]
+pub enum QualityFlushStep {
+    /// 没有未落盘的改动
+    Clean,
+    /// 有脏数据却处于拒写模式（读失败 / 未来版本 / 纯内存实例）
+    Blocked,
+    /// 待写：锁外 [`QualityFlushJob::write`]，结论交回 [`QualityStore::finish_flush`]
+    Write(QualityFlushJob),
+}
+
+/// 一次品质档案落盘作业：锁内序列化好的字节 + 目标路径 + 这份内容对应的修订号。
+#[derive(Debug)]
+pub struct QualityFlushJob {
+    file: PathBuf,
+    body: Vec<u8>,
+    rev: u64,
+}
+
+impl QualityFlushJob {
+    /// 原子写（durable：品质档案不可再生）。**在品质锁外调**：fsync 期间 Tracker 在 `Ctx` 锁内
+    /// 经桥学品质、读品质都不必等它（C1-06）。
+    ///
+    /// # Errors
+    ///
+    /// 原子写失败。
+    pub fn write(&self) -> Result<(), FsError> {
+        write_file_atomic(&self.file, &self.body, AtomicWriteOptions::durable())
+    }
+
+    /// 这份作业对应的修订号（交回 [`QualityStore::finish_flush`]）。
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+}
+
 /// 全局品质档案（dbfId → 最高 premium）；`deck_key` 参数仅为 API 兼容保留。
 #[derive(Debug)]
 pub struct QualityStore {
     file: Option<PathBuf>,
     global: IndexMap<String, i64>,
     dirty: bool,
+    /// 内容修订号：每次标脏递增。落盘作业写的是哪一版由它认（C1-06：写盘在锁外，
+    /// 期间又学到的新品质不能被「写成功」一并清掉脏标记）
+    rev: u64,
     /// 读失败后内存可能是空档案；品质可再学习，但绝不能用空档案覆盖用户积累。
     load_failed: bool,
     /// 读到未知 / 未来版本：生命周期内禁止写盘。
@@ -172,6 +212,7 @@ impl QualityStore {
             file: file.map(Path::to_path_buf),
             global: IndexMap::new(),
             dirty: false,
+            rev: 0,
             load_failed: false,
             future_version: false,
             persist_retries: 0,
@@ -228,6 +269,7 @@ impl QualityStore {
         store.global = migrate_legacy_quality_data(&raw);
         if !store.global.is_empty() {
             store.dirty = true;
+            store.rev += 1;
         }
         store
     }
@@ -332,6 +374,7 @@ impl QualityStore {
         }
         self.global.insert(key, premium);
         self.dirty = true;
+        self.rev = self.rev.wrapping_add(1);
         // 上一轮已放弃后的新学习：重置重试预算
         if self.persist_warned {
             self.persist_retries = 0;
@@ -370,38 +413,82 @@ impl QualityStore {
 
     /// 落盘（TS `flush`）。成功或无需写盘返回 `true`；
     /// **有脏数据却写不出返回 `false`（备份流程须据此中止）**。
+    ///
+    /// 就地写（析构 / 测试 / 不持别的锁的调用方）。宿主里持着品质锁的路径改走
+    /// [`QualityStore::begin_flush`] → 锁外 [`QualityFlushJob::write`] → [`QualityStore::finish_flush`]（C1-06）。
     pub fn flush(&mut self) -> bool {
+        match self.begin_flush() {
+            QualityFlushStep::Clean => true,
+            QualityFlushStep::Blocked => false,
+            QualityFlushStep::Write(job) => {
+                let result = job.write();
+                self.finish_flush(job.rev(), result)
+            }
+        }
+    }
+
+    /// 锁内那一半（C1-06）：有脏数据就把当前档案序列化成一份落盘作业。
+    pub fn begin_flush(&mut self) -> QualityFlushStep {
         if !self.dirty {
-            return true;
+            return QualityFlushStep::Clean;
         }
         // 读失败 / 未来版本：品质可再学习，但绝不能覆盖用户积累或新格式文件
         if self.persist_blocked() {
-            return false;
+            return QualityFlushStep::Blocked;
         }
         let Some(file) = self.file.clone() else {
-            return false;
+            return QualityFlushStep::Blocked;
         };
         let body = QualityFile {
             version: QUALITY_FILE_VERSION,
             global: &self.global,
         };
-        match write_json_atomic(&file, &body, None, AtomicWriteOptions::durable()) {
+        match to_json_bytes(&body, None) {
+            Ok(body) => QualityFlushStep::Write(QualityFlushJob {
+                file,
+                body,
+                rev: self.rev,
+            }),
+            Err(error) => {
+                // 序列化失败（理论上不会发生）按一次写盘失败记账
+                self.note_persist_failure(&error.to_string());
+                QualityFlushStep::Blocked
+            }
+        }
+    }
+
+    /// 锁内记账（C1-06）：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
+    /// （锁外写盘期间又学到的新品质留给下一次）；失败按重试预算记账（连败放弃并记 issue）。
+    /// 返回这次写成了没有。
+    pub fn finish_flush(&mut self, rev: u64, result: Result<(), FsError>) -> bool {
+        match result {
             Ok(()) => {
-                self.dirty = false;
+                if self.rev == rev {
+                    self.dirty = false;
+                }
                 self.persist_retries = 0;
                 self.persist_warned = false;
                 true
             }
             Err(error) => {
-                self.persist_retries += 1;
-                if self.persist_retries >= QUALITY_PERSIST_MAX_RETRIES && !self.persist_warned {
-                    self.persist_warned = true;
-                    let text = error.to_string();
-                    tracing::warn!("[quality] persist failed after retries: {text}");
-                    self.note_issue(StoreIssueKind::PersistFailed, None, None, None, Some(text));
-                }
+                self.note_persist_failure(&error.to_string());
                 false
             }
+        }
+    }
+
+    fn note_persist_failure(&mut self, text: &str) {
+        self.persist_retries += 1;
+        if self.persist_retries >= QUALITY_PERSIST_MAX_RETRIES && !self.persist_warned {
+            self.persist_warned = true;
+            tracing::warn!("[quality] persist failed after retries: {text}");
+            self.note_issue(
+                StoreIssueKind::PersistFailed,
+                None,
+                None,
+                None,
+                Some(text.to_string()),
+            );
         }
     }
 }
@@ -420,6 +507,38 @@ mod tests {
 
     fn clock() -> Clock {
         Clock::Fixed(1_768_478_400_000)
+    }
+
+    /// C1-06：锁内序列化、锁外写。写盘期间又学到的新品质不会被「写成功」一并清掉脏标记。
+    #[test]
+    fn flush_job_keeps_newer_learning_dirty() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("quality.json");
+        let mut store = QualityStore::open(Some(&file), clock());
+        assert!(store.set("deck", 1234, 2));
+        let QualityFlushStep::Write(job) = store.begin_flush() else {
+            panic!("有脏数据就要出落盘作业");
+        };
+        // 「锁外」写盘期间又学到一张
+        assert!(store.set("deck", 5678, 3));
+        let written = job.write();
+        assert!(store.finish_flush(job.rev(), written));
+        assert!(store.is_dirty(), "新学到的那张还没落盘");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读回"),
+            r#"{"version":2,"global":{"1234":2}}"#
+        );
+        assert!(store.flush());
+        assert!(!store.is_dirty());
+        assert!(matches!(store.begin_flush(), QualityFlushStep::Clean));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("读回"),
+            r#"{"version":2,"global":{"1234":2,"5678":3}}"#
+        );
+        // 纯内存实例有脏数据却写不出
+        let mut mem = QualityStore::open(None, clock());
+        assert!(mem.set("deck", 1, 1));
+        assert!(matches!(mem.begin_flush(), QualityFlushStep::Blocked));
     }
 
     #[test]

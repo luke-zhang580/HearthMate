@@ -2709,6 +2709,13 @@ impl BgOps {
         );
         Some(vm)
     }
+
+    /// 上一次 [`Self::bg_pool_vm`] 给出的那份池 VM 的身份（C1-08，见 [`BgPoolCache::id`]）；
+    /// 非战棋局 / 尚未组装 / 一局结束后为 `None`。
+    #[must_use]
+    pub fn pool_vm_identity(&self) -> Option<u64> {
+        self.pool_cache.as_ref().map(BgPoolCache::id)
+    }
 }
 
 /* ═════════════════════ 自由函数 ═════════════════════ */

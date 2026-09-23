@@ -1544,6 +1544,12 @@ impl Tracker {
     pub fn bg_pool_vm(&mut self) -> Option<BgPoolVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_pool_vm(ctx))
     }
+
+    /// 上一次 [`Tracker::bg_pool_vm`] 那份池 VM 的身份（C1-08，见 `BgOps::bg_pool_identity`）。
+    #[must_use]
+    pub fn bg_pool_identity(&self) -> Option<u64> {
+        self.bg_ops.bg_pool_identity()
+    }
 }
 
 /// `clearAfterGame` 的两个原因（TS `'session' | 'gameEnded'`）。

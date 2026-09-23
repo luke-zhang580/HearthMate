@@ -36,7 +36,7 @@ use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use crate::context::{AppContext, AppPaths, Ctx, I18n};
 use crate::settings::SettingsStore;
-use crate::state::Emit;
+use crate::state::{Emit, EmitTarget};
 use crate::stores::StoreLookups;
 
 /// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
@@ -299,7 +299,10 @@ pub fn boot_runtime(app: &AppHandle) {
 
     // 7. 常驻服务
     tracing::debug!("[boot] 常驻服务");
-    ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    let log_config = crate::log_config::run_hs_log_config(smoke);
+    let now = crate::logging::now_ms();
+    ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
     // 日志轮询 / 内存读取 / 引擎定时器
     crate::watcher::spawn_log_watcher(app);
     crate::engine::spawn_engine_timers(app);
@@ -1078,9 +1081,14 @@ pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, V
 /// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
 /// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**。
 ///
-/// 分片直接带 revision 出来（AR-06）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
-/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` / `bgPool` / `metaStatsSample`
-/// 这几片小的按序列化内容取指纹。热帧里不再夹着分片，广播时不必再拆一次。
+/// 分片直接带 revision 出来（AR-06 / C1-08）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
+/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` 用 `SettingsStore` 的修订号
+/// （脱敏副本按修订号记忆化）、`bgPool` 用引擎的池身份、`metaStatsSample` 用布尔值本身——
+/// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
+///
+/// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
+/// 由 [`crate::state::hot_frame_json`] 直接写成 JSON（旧实现 `to_value` → `Map` 手术 →
+/// 广播器再 `to_string`，两遍序列化外加一棵 `Value` 树，全在 `Ctx` 锁内）。
 ///
 /// `data` 是锁外先算好的数据面快照：`Ctx` 锁内禁止 IO，而存储调用会读写磁盘。
 #[must_use]
@@ -1090,6 +1098,8 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
     // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
     // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
     let mut snapshot = c.tracker.state_snapshot();
+    // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
+    let cloud_keys = crate::engine::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
@@ -1101,53 +1111,48 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
         };
         crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
     }
-    let mut hot = match serde_json::to_value(snapshot) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
+    // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
+    // 热帧直出时整键跳过）
+    let bg_pool = snapshot.bg_pool.take();
+    let bg_pool_shard = match c.tracker.as_engine_mut() {
+        Some(engine) => engine.bg_pool_shard(bg_pool),
+        None => ShardValue::by_content(serde_json::to_value(bg_pool).unwrap_or(Value::Null)),
     };
-    // 对局态里唯一的分片是 bgPool；其余分片键在快照里只是契约缺省值，一并摘掉
-    let bg_pool = hot.remove("bgPool").unwrap_or(Value::Null);
-    for key in crate::state::STATE_SHARD_KEYS {
-        hot.remove(key);
-    }
-    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）
-    hot.remove("seq");
-    hot.remove("i18n");
-    hot.insert("lang".to_string(), Value::from(c.i18n.lang()));
     // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
-    hot.insert(
-        "hs".to_string(),
-        serde_json::to_value(build_hs_vm(c, data)).unwrap_or(Value::Null),
-    );
+    snapshot.hs = build_hs_vm(c, data);
     // 数据面
-    hot.insert(
-        "cardsDb".to_string(),
-        serde_json::to_value(&data.cards_db).unwrap_or(Value::Null),
-    );
-    hot.insert(
-        "matchesRevision".to_string(),
-        Value::from(data.matches_revision),
-    );
-    hot.insert(
-        "arenaRevision".to_string(),
-        Value::from(data.arena_revision),
-    );
-    crate::state::StateFrame {
+    snapshot.cards_db = data.cards_db.clone();
+    snapshot.matches_revision = data.matches_revision;
+    snapshot.arena_revision = data.arena_revision;
+    snapshot.lang = c.i18n.lang().to_string();
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
+    let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧序列化失败：{e}");
+        "{}".to_string()
+    });
+    // 下发的设置永远是脱敏副本（按修订号记忆化）
+    let (settings_rev, settings) = c.settings.redacted_shard();
+    let mut frame = crate::state::StateFrame::new(
         seq,
-        hot,
-        shards: vec![
-            // 下发的设置永远是脱敏副本
-            ("settings", ShardValue::by_content(c.settings.redacted())),
+        hot_json,
+        snapshot.lang,
+        vec![
+            ("settings", ShardValue::versioned(settings_rev, settings)),
             ("metaStats", data.meta.clone()),
             ("metaStatsSources", data.meta_sources.clone()),
             (
                 "metaStatsSample",
-                ShardValue::by_content(Value::from(data.meta_sample)),
+                ShardValue::versioned(
+                    u64::from(data.meta_sample),
+                    std::sync::Arc::new(Value::from(data.meta_sample)),
+                ),
             ),
             ("cloud", data.cloud.clone()),
-            ("bgPool", ShardValue::by_content(bg_pool)),
+            ("bgPool", bg_pool_shard),
         ],
-    }
+    );
+    frame.cloud_keys = Some(cloud_keys);
+    frame
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -1492,20 +1497,35 @@ pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
     app.emit_to(tauri::EventTarget::webview_window(label), channel, payload)
 }
 
-/// 把算好的消息按顺序发出去（i18n → state-shard → state），每条只到它的目标窗口。
+/// 把算好的消息按顺序发出去（i18n → state-shard → state），返回实际投递的条数。
 ///
-/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str_to`：
-/// 同一批热帧只序列化一次（AR-06），这里不再逐窗口 `to_string`。
-pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) {
+/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str*`，不再逐窗口
+/// `to_string`（AR-06）。常规广播是 [`EmitTarget::All`]：**一条消息一次 emit**，tauri 在每个
+/// 有监听的 webview 里各 eval 一次（K 扇窗 = K 次）；定向的只有 `renderer-ready` 补发
+/// （D-4，C1-03：旧实现每帧逐窗定向，K 次 emit × K 次 eval）。
+pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize {
+    let mut sent = 0;
     for e in emits {
-        if app.get_webview_window(&e.label).is_none() {
-            continue;
-        }
-        let target = tauri::EventTarget::webview_window(&e.label);
-        if let Err(err) = app.emit_str_to(target, e.channel, e.payload.to_string()) {
-            tracing::warn!("[broadcast] 发送 {} 到 {} 失败：{err}", e.channel, e.label);
+        let result = match &e.target {
+            EmitTarget::All => app.emit_str(e.channel, e.payload.to_string()),
+            EmitTarget::Window(label) => {
+                if app.get_webview_window(label).is_none() {
+                    continue;
+                }
+                let target = tauri::EventTarget::webview_window(label);
+                app.emit_str_to(target, e.channel, e.payload.to_string())
+            }
+        };
+        match result {
+            Ok(()) => sent += 1,
+            Err(err) => tracing::warn!(
+                "[broadcast] 发送 {} 失败（{:?}）：{err}",
+                e.channel,
+                e.target
+            ),
         }
     }
+    sent
 }
 
 /// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
@@ -1513,14 +1533,15 @@ pub fn flush_now(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`；`buildState` 里不许有网络副作用）
-    schedule_cloud_refreshes(app, &ctx);
-    let labels = crate::windows::live_labels(app);
     let mut sf = serial_frame(&ctx, false);
-    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序
-    let emits = sf.broadcaster.flush(&labels, &sf.frame, &sf.i18n);
+    // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）
+    let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
     dispatch(app, &emits);
+    let cloud_keys = sf.frame.cloud_keys.take();
     drop(sf);
+    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
+    // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
+    schedule_cloud_refreshes(app, &ctx, cloud_keys.unwrap_or_default());
     maybe_flash_turn(app);
 }
 
@@ -1531,28 +1552,29 @@ pub struct SerialFrame<'a> {
     pub frame: crate::state::StateFrame,
     /// 字典 JSON（`i18n` 事件载荷）
     pub i18n: std::sync::Arc<str>,
-    pub lang: String,
     /// 整本字典（只有 `get-state` 要，`want_dict = true` 时才克隆）
     pub dict: Option<Value>,
 }
 
-/// 串行构建一帧（AR-14）。
+/// 串行构建一帧（AR-14 / C1-13）。
 ///
-/// 1. 锁外采数据面（会碰磁盘；放在取广播锁**之前**，别的路径不会因为这里在等 IO 而排队）；
-/// 2. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
-/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**（旧实现先取 seq 再采数据，并发时
-///    后构建的帧可能拿到更小的 seq 被前端丢掉，或者「新 seq 带旧对局态」）。
+/// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
+/// 2. 锁内采数据面（`Ctx` 锁之外；C1-04 之后 `collect` 只剩记忆化命中，微秒级）；
+/// 3. 进 `Ctx` 锁构建，**构建的那一刻才取 `seq`**。
+///
+/// 数据面必须在广播锁**之内**采（C1-13）：早先放在取锁之前，两次并发构建时先采数据的
+/// 那一次可能后拿到锁、拿到更大的 seq——「新 seq 带旧数据面」（更旧的 `matchesRevision` /
+/// `arenaRevision` / `hs.pendingMatchWrites`），渲染层按 revision 变化触发的重拉多跑一轮。
 ///
 /// 返回时广播锁仍持着：调用方在锁内 `flush` / 投递，投递顺序因此也与 seq 同序。
 pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
-    let data = DataPlane::collect(ctx);
     let broadcaster = ctx.broadcaster();
-    let (frame, i18n, lang, dict) = ctx.with(|c| {
+    let data = DataPlane::collect(ctx);
+    let (frame, i18n, dict) = ctx.with(|c| {
         let seq = ctx.next_seq();
         (
             build_frame(c, seq, &data),
             c.i18n.json(),
-            c.i18n.lang().to_string(),
             want_dict.then(|| c.i18n.all()),
         )
     });
@@ -1560,17 +1582,16 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
         broadcaster,
         frame,
         i18n,
-        lang,
         dict,
     }
 }
 
 /// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
+///
+/// 不再按窗口记账（D-4）：字典随快照给出，之后的换语言由全局 `i18n` 事件补上。
 #[must_use]
-pub fn state_snapshot(ctx: &AppContext, label: &str) -> Value {
+pub fn state_snapshot(ctx: &AppContext) -> Value {
     let mut sf = serial_frame(ctx, true);
-    // get-state 把字典一并给出，于是这个窗口就不欠 i18n 了（TS `noteI18nPushed`）
-    sf.broadcaster.note_i18n_pushed(label, &sf.lang);
     let mut state = sf.frame.to_state_map();
     state.insert(
         "i18n".to_string(),
@@ -1579,7 +1600,7 @@ pub fn state_snapshot(ctx: &AppContext, label: &str) -> Value {
     Value::Object(state)
 }
 
-/// `renderer-ready`：给这一扇窗补发完整快照，经同一条串行路径（AR-14）。
+/// `renderer-ready`：给这一扇窗定向补发完整快照，经同一条串行路径（AR-14）。
 pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.on_renderer_ready(label, &sf.frame, &sf.i18n);
@@ -1611,7 +1632,11 @@ pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
 /// 1. 构筑卡组刷新——键没变直接返回，变了排 500 ms 合并窗；
 /// 2. 竞技场职业分表——缓存缺失才真的出网（内部按 `职业@切片` 去重在途请求）；
 /// 3. 战棋榜——模式判定收在 `spawn_leaderboard_loop` 里，这里不重复挡。
-fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
+fn schedule_cloud_refreshes(
+    app: &AppHandle,
+    ctx: &AppContext,
+    keys: crate::engine::ConstructedCloudKeys,
+) {
     let stores = ctx.stores();
     let (cloud_enabled, demo_mode) = ctx.with(|c| {
         (
@@ -1620,7 +1645,7 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
         )
     });
     if cloud_enabled {
-        let input = constructed_cloud_input(ctx, &stores);
+        let input = constructed_cloud_input(keys, &stores);
         stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
     crate::stores::ensure_arena_class_stats(app);
@@ -1631,19 +1656,13 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
 /// `currentConstructedCloudFormat` / `currentConstructedHeroClass`）。
 ///
-/// 前三项全在对局引擎里；`heroClass` 在对局外要回落到当前卡组的英雄 dbfId，
-/// 那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
+/// 前三项全在对局引擎里（`keys` 取自本帧快照，C1-05）；`heroClass` 在对局外要回落到当前卡组的
+/// 英雄 dbfId，那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
 fn constructed_cloud_input(
-    ctx: &AppContext,
+    keys: crate::engine::ConstructedCloudKeys,
     stores: &crate::stores::Stores,
 ) -> crate::stores::ConstructedInput {
     use hm_data::cloud::parse as cloud_parse;
-    let keys = ctx.with(|c| {
-        c.tracker
-            .as_engine()
-            .map(crate::engine::Engine::constructed_cloud_keys)
-            .unwrap_or_default()
-    });
     let hero_class = keys
         .my_class
         .clone()
@@ -1707,7 +1726,8 @@ pub fn schedule_settings_flush(app: &AppHandle) {
         .await;
         if let Some(ctx) = handle.try_state::<AppContext>() {
             ctx.runtime().release_settings_flush();
-            ctx.with(|c| c.settings.flush());
+            // 写盘在 `Ctx` 锁外（C1-06）
+            ctx.flush_settings();
         }
     });
 }
@@ -1792,18 +1812,23 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
     let smoke = ctx.smoke();
-    let mut should_broadcast = ctx.with(|c| {
+    let (mut should_broadcast, exited) = ctx.with(|c| {
         let exited = c.onboard.hs_launch.pid.is_some() && pid.is_none();
         let mut changed = note_hs_process_probe(c, pid, running, detection_error);
         changed |= note_hs_launch(c, pid, created_ms);
-        // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
-        if exited {
-            let before = (c.log_config_changed, c.log_config_error.clone());
-            crate::log_config::ensure_hs_log_config(c, smoke);
-            changed |= before != (c.log_config_changed, c.log_config_error.clone());
-        }
-        changed
+        (changed, exited)
     });
+    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）。
+    // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
+    if exited {
+        let log_config = crate::log_config::run_hs_log_config(smoke);
+        let now = crate::logging::now_ms();
+        should_broadcast |= ctx.with(|c| {
+            let before = (c.log_config_changed, c.log_config_error.clone());
+            crate::log_config::apply_hs_log_config(c, log_config, now);
+            before != (c.log_config_changed, c.log_config_error.clone())
+        });
+    }
     should_broadcast |= refresh_hs_logs_silent(&ctx);
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
@@ -1997,11 +2022,9 @@ pub fn shutdown(app: &AppHandle) {
     }
     tracing::info!("[shutdown] 开始清理");
     if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.with(|c| {
-            c.is_quitting = true;
-            // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）
-            c.settings.flush();
-        });
+        ctx.with(|c| c.is_quitting = true);
+        // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
+        ctx.flush_settings();
         // 退出中不补建任何窗口（AR-10）
         ctx.recovery().cancel_all();
         // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
@@ -2364,6 +2387,38 @@ mod tests {
         let mut idle = ctx(dir.path());
         assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
         assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
+    }
+
+    /// C1-06：log.config 自检拆成「锁外 IO（`run_hs_log_config`）+ 锁内落账（`apply_hs_log_config`）」，
+    /// 落账那一半是纯内存：冒烟不动、拿不到 `%LOCALAPPDATA%` 记「不可用」、读改写结论照旧落进 `Ctx`。
+    #[test]
+    fn log_config_check_applies_an_out_of_lock_result() {
+        use crate::log_config::{apply_hs_log_config, run_hs_log_config, HsLogConfigRun};
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert!(matches!(run_hs_log_config(true), HsLogConfigRun::Skipped));
+        apply_hs_log_config(&mut c, HsLogConfigRun::Skipped, T);
+        assert!(c.log_config_error.is_none() && !c.log_config_changed);
+        apply_hs_log_config(&mut c, HsLogConfigRun::NoLocalAppData, T);
+        assert_eq!(
+            c.log_config_error.as_deref(),
+            Some(crate::log_config::LOG_CONFIG_NO_LOCALAPPDATA)
+        );
+        apply_hs_log_config(
+            &mut c,
+            HsLogConfigRun::Done(Ok(("log.config".into(), false))),
+            T,
+        );
+        assert!(c.log_config_error.is_none(), "读改写成功清掉错误");
+        // 落账那一半不得再碰文件：源码里只调结论落账，不调读改写
+        let src = include_str!("log_config.rs");
+        let body = src
+            .split("pub fn apply_hs_log_config(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .expect("apply_hs_log_config 函数体");
+        assert!(!body.contains("ensure_log_config("), "落账里不得做 IO");
     }
 
     /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
@@ -2981,7 +3036,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let (mut c, data) = maximal_frame_inputs(dir.path());
         let frame = super::build_frame(&mut c, 1, &data);
-        let hs = frame.hot["hs"].as_object().expect("hs 是对象");
+        let hot = frame.hot_map();
+        let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
         let want = crate::test_support::ts_contract_fields("HsVM");
         assert!(
@@ -3199,35 +3255,160 @@ mod tests {
         );
     }
 
-    /// AR-04 回归：一次广播（三扇窗各一份热帧）每扇窗只收到自己那一份。
-    ///
-    /// 旧实现 `win.emit` 是全局广播：N 扇窗 × N 份。
+    /// C1-08：设置没变时 `settings` 分片复用同一个 `Arc`、版本号不变（旧实现每帧
+    /// `redacted()` 整份克隆 + 脱敏 + 序列化取指纹，都在 `Ctx` 锁内）；改了设置才换新版本。
     #[test]
-    fn dispatch_delivers_one_frame_per_window() {
-        let labels = ["main", "overlay", "panel-deck"];
-        let app = crate::test_support::mock_app(&labels);
-        let got = crate::test_support::count_window_events(
-            app.handle(),
-            &labels,
-            crate::state::STATE_CHANNEL,
+    fn settings_shard_is_memoized_by_settings_revision() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let shard = |f: &crate::state::StateFrame| {
+            f.shards
+                .iter()
+                .find(|(k, _)| *k == "settings")
+                .map(|(_, v)| v.clone())
+                .expect("settings 分片")
+        };
+        let a = shard(&super::build_frame(&mut c, 1, &data));
+        let b = shard(&super::build_frame(&mut c, 2, &data));
+        assert_eq!(a.rev, b.rev);
+        assert!(
+            std::sync::Arc::ptr_eq(&a.value, &b.value),
+            "设置没变：复用同一份脱敏副本"
         );
-        let mut b = Broadcaster::new();
+        let mut patch = serde_json::Map::new();
+        patch.insert("notifyTurnFlash".to_string(), serde_json::json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let after = shard(&super::build_frame(&mut c, 3, &data));
+        assert_ne!(after.rev, a.rev, "改了设置：换新版本");
+        assert!(!std::sync::Arc::ptr_eq(&after.value, &a.value));
+        assert_eq!(after.value["notifyTurnFlash"], serde_json::json!(true));
+    }
+
+    /// C1-13：数据面在广播锁**内**采——拿到更大 seq 的帧不会带着更旧的数据面。
+    ///
+    /// 复现：测试线程先占住广播锁；构建线程随后开始构建（旧实现此刻已把数据面采走、再去排锁）；
+    /// 测试线程推进 `matchesRevision` 后才放锁。旧实现那一帧的 seq 取在放锁之后，
+    /// 却带着推进之前的 revision（渲染层据此重拉的那一轮白跑）。
+    #[test]
+    fn serial_frame_collects_the_data_plane_under_the_broadcast_lock() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = Arc::new(crate::context::test_context(dir.path()));
+        let before = ctx.stores().matches_revision();
+        let guard = ctx.broadcaster();
+        let worker = {
+            let ctx = Arc::clone(&ctx);
+            std::thread::spawn(move || {
+                let sf = super::serial_frame(&ctx, false);
+                let map = sf.frame.to_state_map();
+                drop(sf);
+                map["matchesRevision"].clone()
+            })
+        };
+        // 让构建线程走到「排广播锁」那一步（旧实现此时数据面已经采完）
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let bumped = ctx.stores().bump_matches_revision();
+        assert!(bumped > before);
+        drop(guard);
+        let got = worker.join().expect("构建线程");
+        assert_eq!(got, serde_json::json!(bumped), "新 seq 带旧数据面（C1-13）");
+    }
+
+    fn hot_only_frame() -> crate::state::StateFrame {
         let serde_json::Value::Object(state) =
             serde_json::json!({ "seq": 1, "lang": "zh-CN", "game": {} })
         else {
             unreachable!()
         };
-        let owned: Vec<String> = labels.iter().map(|l| (*l).to_string()).collect();
-        let frame = crate::state::StateFrame::from_state_map(&state);
-        let emits = b.flush(&owned, &frame, &std::sync::Arc::from("{}"));
-        super::dispatch(app.handle(), &emits);
-        for label in labels {
+        crate::state::StateFrame::from_state_map(&state)
+    }
+
+    /// AR-04 回归 + D-4（C1-03）：一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
+    ///
+    /// AR-04 之前逐窗 `win.emit`（全局广播）：N 扇窗 × N 份；AR-04 改成逐窗定向后每扇窗只回调
+    /// 一次，但仍是 N 次 emit——tauri 对每个有监听的 webview 各 eval 一次载荷，共 N² 次解析。
+    #[test]
+    fn dispatch_delivers_one_frame_per_window_with_a_single_emit() {
+        let sets: [&[&str]; 3] = [
+            &["main"],
+            &["main", "overlay", "panel-deck"],
+            &[
+                "main",
+                "overlay",
+                "panel-deck",
+                "panel-opp",
+                "panel-bg",
+                "panel-arena",
+            ],
+        ];
+        for labels in sets {
+            let app = crate::test_support::mock_app(labels);
+            let got = crate::test_support::count_window_events(
+                app.handle(),
+                labels,
+                crate::state::STATE_CHANNEL,
+            );
+            let mut b = Broadcaster::new();
+            let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from("{}"));
+            let hot: Vec<_> = emits
+                .iter()
+                .filter(|e| e.channel == crate::state::STATE_CHANNEL)
+                .collect();
+            assert_eq!(hot.len(), 1, "{} 扇窗：热帧投递次数", labels.len());
+            assert_eq!(hot[0].target, crate::state::EmitTarget::All);
+            assert_eq!(super::dispatch(app.handle(), &emits), emits.len());
+            for label in labels {
+                assert_eq!(
+                    crate::test_support::count(&got, label),
+                    1,
+                    "{label} 收到的热帧份数"
+                );
+            }
+        }
+    }
+
+    /// D-4：`renderer-ready` 的整份补发是唯一的定向投递——只有那一扇窗回调；
+    /// 窗口已不在时不投递。
+    #[test]
+    fn renderer_ready_replay_reaches_only_that_window() {
+        let labels = ["main", "overlay", "panel-deck"];
+        let app = crate::test_support::mock_app(&labels);
+        let states = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::STATE_CHANNEL,
+        );
+        let dicts = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::I18N_CHANNEL,
+        );
+        let mut b = Broadcaster::new();
+        let dict: std::sync::Arc<str> = std::sync::Arc::from("{}");
+        let frame = hot_only_frame();
+        super::dispatch(app.handle(), &b.flush(&frame, &dict));
+        super::dispatch(
+            app.handle(),
+            &b.on_renderer_ready("panel-deck", &frame, &dict),
+        );
+        for (label, want) in [("main", 1), ("overlay", 1), ("panel-deck", 2)] {
             assert_eq!(
-                crate::test_support::count(&got, label),
-                1,
-                "{label} 收到的热帧份数"
+                crate::test_support::count(&states, label),
+                want,
+                "{label} 热帧"
+            );
+            assert_eq!(
+                crate::test_support::count(&dicts, label),
+                want,
+                "{label} 字典"
             );
         }
+        assert_eq!(
+            super::dispatch(app.handle(), &b.on_renderer_ready("gone", &frame, &dict)),
+            0,
+            "窗口不在：定向补发不投递"
+        );
     }
 
     #[test]

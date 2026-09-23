@@ -276,7 +276,7 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
 
 /// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用）。
 ///
-/// 读、取反、写是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]）：旧实现读与写分两次进 `Ctx`，
+/// 读、取反、改内存是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]；写盘在 `Ctx` 锁外，C1-06）：旧实现读与写分两次进 `Ctx`，
 /// 中间插进一条同键的 `set-setting` 就会被这里的旧值取反覆盖。主线程上**不取** `settings_serial`。
 pub fn toggle_overlay_enabled(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {

@@ -279,6 +279,10 @@ impl TrackerBgOps for BgOps {
         self.with_session(session, |ops| BgOps::bg_pool_vm(ops, &inner))
     }
 
+    fn bg_pool_identity(&self) -> Option<u64> {
+        self.pool_vm_identity()
+    }
+
     /* ── 生命周期 ── */
 
     fn reset(&mut self) {
