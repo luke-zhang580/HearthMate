@@ -101,3 +101,24 @@ test('D2-04：HUD 胶囊组可收缩、单行高度内折行整枚隐藏；标�
   // overlay.css 的 .panel-hp 同口径（此前被 id 选择器的 flex: none 压住）
   assert.match(ruleBody(read(OVERLAY), '.panel-hp {'), /flex: 0 1 auto;/);
 });
+
+test('D2-08：战棋「可用部落 / 饰品 / 差一张三连」行可以换到第二行，不被 .bg-chip 的定高裁掉', () => {
+  const chip = ruleBody(read(COMP), '.bg-chip {');
+  // 前提：.bg-chip 本身是定高 + 裁切（这三行同时挂着它）
+  assert.match(chip, /height: 20px;/);
+  assert.match(chip, /overflow: hidden;/);
+  const css = read(OVERLAY);
+  const rows = ruleBody(css, '.bg-env-trinkets,\n.bg-env-races,\n.bg-env-triples {');
+  assert.match(rows, /flex-wrap: wrap;/);
+  assert.match(rows, /height: auto;/, '可换行却被钉成一行高：第 5 个部落看不见');
+  assert.match(rows, /min-height: 20px;/);
+  // overlay.css 在 components-overlay.css 之后加载，同特异性后者生效
+  const html = read('src/renderer/overlay.html');
+  assert.ok(
+    html.indexOf('styles/components-overlay.css') < html.indexOf('styles/overlay.css'),
+    '加载顺序变了：overlay.css 的放开高度会被 .bg-chip 的定高压回去',
+  );
+  // TS 侧三行确实同时挂着 .bg-chip（否则这条锁锁的是空气）
+  const ts = read('src/renderer/src/overlayBg/main.ts');
+  assert.match(ts, /'bg-chip bg-env-races/);
+});

@@ -1119,6 +1119,8 @@ body.solo-panel .resize-grip {
   text-overflow: ellipsis;
 }
 
+/* 这三行同时挂 `.bg-chip`（定高 20px + overflow:hidden）：可换行却被钉成一行高，英文下
+   第 5 个部落折到第二行就被裁掉，也没有「+N」（D2-08）。放开高度，最矮仍是一枚 chip 高。 */
 .bg-env-trinkets,
 .bg-env-races,
 .bg-env-triples {
@@ -1126,6 +1128,10 @@ body.solo-panel .resize-grip {
   flex-wrap: wrap;
   align-items: center;
   gap: 3px;
+  height: auto;
+  min-height: 20px;
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 /* 战棋 chip 一律 radius 4 + --hm-chip-bg 底（§2.3 圆角归档） */
