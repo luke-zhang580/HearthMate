@@ -66,6 +66,7 @@ import {
   initOverlayFrame,
   positionPanel,
   applySize,
+  applyAutoMaxHeight,
   fitBodiesZoom,
   enqueueZoom,
   bindBodyLoadRefit,
@@ -492,9 +493,17 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     const oppPos = positionPanel(oppPanel, s.overlayPosOpp, oppDef.x, oppDef.y, oppW);
     if (bgPanel) {
       const bgDef = overlayDefaultPanelPos('left', listW, innerWidth, innerHeight);
-      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, bgDef.x, bgDef.y, listW);
+      const bgPos = positionPanel(
+        bgPanel,
+        s.overlayPosBg ?? { x: -1, y: -1 },
+        bgDef.x,
+        bgDef.y,
+        listW,
+      );
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${scale})`;
+      // 战棋面板只有自动高度：上限按上缘与缩放折算，拖低 / 放大后底部不掉出屏外（IR-F-08）
+      applyAutoMaxHeight(bgPanel, bgPos?.y ?? bgPanel.offsetTop, scale);
     }
     // 全屏选秀用卡下舞台（CSS vh），不再定位可拖列表面板
     if (arenaDraftPanel && !arenaDraftPanel.classList.contains('hidden')) {
