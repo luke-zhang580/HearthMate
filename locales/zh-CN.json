@@ -401,7 +401,7 @@
   "settings.httpOverlay.copied": "已复制",
   "settings.httpOverlay.copyFailed": "复制失败",
   "settings.saveFailed": "设置保存失败",
-  "settings.clearMatchesHint": "清除前会备份活动快照 matches.json（及 .wal）、归档 matches.archive.jsonl、待落盘 pending-matches.json（写为 pending-matches.pre-clear-<时间戳>.json），并写 matches.clear-journal.json。任一步失败会按日志回滚。误删恢复见 README，也可用 npm run verify-restore 校验。竞技场轮次不受影响。",
+  "settings.clearMatchesHint": "清除前会备份活动快照 matches.json（及 .wal）、归档 matches.archive.jsonl、待落盘 pending-matches.json，并写 matches.clear-journal.json；任一步失败会按日志回滚。误删后可在状态页「从备份恢复」里选择备份（点「查看恢复说明」看步骤）。竞技场轮次不受影响。",
   "settings.clearMatches.ok": "已清除 {n} 条战绩；备份：{path}",
   "settings.clearMatches.okNoBackup": "已清除 {n} 条战绩（此前没有战绩文件，无需备份）",
   "settings.clearMatches.backupFailed": "备份失败，已放弃清除，战绩未变",
@@ -1308,7 +1308,7 @@
   "settings.streamerModeHint3": "建议同时开启游戏内主播模式（Ctrl+Shift+S），遮住悬停浮窗。",
   "settings.clearMatchesHint1": "清除前会备份活动快照 matches.json（含 .wal）、归档 matches.archive.jsonl 与 pending-matches.json。",
   "settings.clearMatchesHint2": "同时写入 matches.clear-journal.json；任一步失败都会按日志回滚。",
-  "settings.clearMatchesHint3": "误删恢复见 README，也可用 npm run verify-restore 校验。竞技场轮次不受影响。",
+  "settings.clearMatchesHint3": "误删后可在状态页「从备份恢复」里选择备份（点「查看恢复说明」看步骤）。竞技场轮次不受影响。",
   "settings.hint1": "所有设置即时生效并自动保存。",
   "settings.hint2": "拖动面板标题栏移动位置，拖右缘或下缘调整大小。",
   "settings.hint3": "点击卡牌可查看大图与它生成的牌。",
@@ -1432,5 +1432,10 @@
   "status.catchup": "日志追赶",
   "status.catchup.progress": "正在追赶历史日志：{phase} {done} / {total} MB（{pct}%）",
   "status.catchup.scan": "扫描",
-  "status.catchup.replay": "回放"
+  "status.catchup.replay": "回放",
+  "settings.restoreGuide.title": "从备份恢复战绩与设置",
+  "settings.restoreGuide.body1": "1. 到状态页点「从备份恢复」，选一个备份目录（数据目录下 backups 文件夹里的 hearthmate-backup-…；「备份数据」按钮生成的也在这里）。HearthMate 会先暂存备份，随即自动重启，在读取任何数据之前把它换进来。",
+  "settings.restoreGuide.body2": "2. 「清除全部战绩」前会自动备份：若 backups 里有带 pre-clear 字样的备份，直接按第 1 步恢复；较早版本把清除前的副本留在数据目录里（文件名形如 matches.pre-clear-<时间>.json），需先退出 HearthMate，再把它们改回原名（matches.json 等）。",
+  "settings.restoreGuide.body3": "3. 不确定有哪些备份时，先点下方「打开备份目录」看看；恢复不成功可在状态页「导出诊断包」后反馈。竞技场轮次不受清除影响。",
+  "settings.restoreGuide.goStatus": "去状态页恢复"
 }

@@ -3430,6 +3430,16 @@
     <div id="main-card-pop" class="hidden"></div>
     <div id="toast-host" aria-live="polite"></div>
     <div id="hm-tip" class="tip" role="tooltip" hidden></div>
+    <!-- 说明型对话框（恢复说明 / 关于）：内容由 ui/infoDialog.ts 填 -->
+    <dialog id="hm-info" class="hm-modal hm-info" aria-labelledby="hm-info-title">
+      <h2 id="hm-info-title"></h2>
+      <div id="hm-info-body" class="hm-info-body"></div>
+      <div class="actions" id="hm-info-actions">
+        <button type="button" id="hm-info-close" class="btn primary">
+          <span data-i18n="fatal.dismiss"></span>
+        </button>
+      </div>
+    </dialog>
     <dialog id="hm-modal" class="hm-modal">
       <h2 id="hm-modal-title"></h2>
       <p id="hm-modal-body"></p>

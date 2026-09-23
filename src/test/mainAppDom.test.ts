@@ -426,6 +426,34 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       h.show(baseState());
     });
 
+    await t.test(
+      '恢复说明（F2-12）：「查看恢复说明」弹出内置说明并指向「从备份恢复」，不再叫人看 README / 跑 npm',
+      async () => {
+        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
+        for (const key of ['settings.clearMatchesHint', 'settings.clearMatchesHint3']) {
+          assert.doesNotMatch(ZH[key]!, /README|npm/, `${key} 仍叫终端用户看 README / 跑 npm`);
+        }
+        h.el('#btn-restore-doc').click();
+        const dialog = h.el('#hm-info') as unknown as HTMLElement & { open: boolean };
+        assert.equal(dialog.open, true, '「查看恢复说明」是死按钮');
+        assert.equal(h.text('#hm-info-title'), ZH['settings.restoreGuide.title']);
+        const body = h.text('#hm-info-body');
+        assert.ok(body.includes(ZH['btn.restoreData']!), `说明没指向「从备份恢复」：${body}`);
+        assert.doesNotMatch(body, /README|npm/);
+        // 「去状态页恢复」：关框并切到状态页
+        const go = [...(dialog.querySelectorAll('button') as unknown as HTMLElement[])].find(
+          (b) => (b.textContent ?? '').trim() === ZH['settings.restoreGuide.goStatus'],
+        );
+        assert.ok(go, '缺「去状态页恢复」');
+        go.click();
+        await flush();
+        assert.equal(dialog.open, false);
+        assert.ok(h.el('#tab-status').classList.contains('active'));
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });

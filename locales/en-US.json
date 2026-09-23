@@ -401,7 +401,7 @@
   "settings.httpOverlay.copied": "Copied",
   "settings.httpOverlay.copyFailed": "Copy failed",
   "settings.saveFailed": "Failed to save setting",
-  "settings.clearMatchesHint": "Clearing backs up the active snapshot (matches.json and .wal), archive (matches.archive.jsonl), and pending-matches.json (as pending-matches.pre-clear-<timestamp>.json), and writes matches.clear-journal.json. Any failed step rolls back. See README or npm run verify-restore. Arena runs are not affected.",
+  "settings.clearMatchesHint": "Before clearing, the active snapshot matches.json (and .wal), the archive matches.archive.jsonl and pending-matches.json are backed up and matches.clear-journal.json is written; any failed step is rolled back from the journal. If you cleared by mistake, use “Restore from backup” on the Status page (see “Read the restore guide”). Arena runs are not affected.",
   "settings.clearMatches.ok": "Cleared {n} matches; backup: {path}",
   "settings.clearMatches.okNoBackup": "Cleared {n} matches (no match file existed, nothing to back up)",
   "settings.clearMatches.backupFailed": "Backup failed; clear aborted, matches unchanged",
@@ -1308,7 +1308,7 @@
   "settings.streamerModeHint3": "Also enable the in-game Streamer Mode (Ctrl+Shift+S) to cover hover tooltips this overlay cannot reach.",
   "settings.clearMatchesHint1": "Clearing first backs up the active snapshot (matches.json and .wal), the archive (matches.archive.jsonl) and pending-matches.json.",
   "settings.clearMatchesHint2": "It also writes matches.clear-journal.json; any failed step is rolled back from that journal.",
-  "settings.clearMatchesHint3": "To restore, see the README or run npm run verify-restore. Arena runs are not affected.",
+  "settings.clearMatchesHint3": "If you cleared by mistake, use “Restore from backup” on the Status page (see “Read the restore guide”). Arena runs are not affected.",
   "settings.hint1": "Every setting applies instantly and is saved automatically.",
   "settings.hint2": "Drag a panel header to move it; drag the right or bottom edge to resize.",
   "settings.hint3": "Click a card to see its full art and the cards it generates.",
@@ -1432,5 +1432,10 @@
   "status.catchup": "Log catch-up",
   "status.catchup.progress": "Catching up on earlier logs: {phase} {done} / {total} MB ({pct}%)",
   "status.catchup.scan": "scanning",
-  "status.catchup.replay": "replaying"
+  "status.catchup.replay": "replaying",
+  "settings.restoreGuide.title": "Restore matches and settings from a backup",
+  "settings.restoreGuide.body1": "1. On the Status page click “Restore from backup” and pick a backup folder (hearthmate-backup-… inside the backups folder of the data directory; the “Back up data” button saves there too). HearthMate stages the backup, restarts automatically and swaps it in before loading any data.",
+  "settings.restoreGuide.body2": "2. “Clear all matches” backs up first: if backups contains a backup marked pre-clear, restore it as in step 1; older versions left the pre-clear copies in the data directory (named like matches.pre-clear-<time>.json) — quit HearthMate first, then rename them back (matches.json, …).",
+  "settings.restoreGuide.body3": "3. Not sure which backups exist? Click “Open backup folder” below. If restoring fails, use “Export diagnostics” on the Status page and report it. Arena runs are never affected by clearing.",
+  "settings.restoreGuide.goStatus": "Restore on the Status page"
 }

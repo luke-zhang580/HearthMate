@@ -61,6 +61,7 @@ import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
+import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -1931,6 +1932,37 @@ function bindStatusEvents(): void {
     });
   });
   bindOnboardEvents();
+  bindRestoreGuide();
+}
+
+/**
+ * 设置「数据」组的「查看恢复说明」（F2-12）：此前 #btn-restore-doc 全仓无绑定，是死按钮；配套文案
+ * 还叫安装包用户去看 README、跑 npm。现在弹内置说明，指向状态页真正可用的「从备份恢复」
+ * （两段式自动重启）。绑在这里而不是 appSettings：要用深链切页，appSettings 引 deepLink 会成环。
+ */
+function bindRestoreGuide(): void {
+  document.getElementById('btn-restore-doc')?.addEventListener('click', () => {
+    showInfoDialog({
+      title: t('settings.restoreGuide.title'),
+      build: (body) => {
+        for (const key of [
+          'settings.restoreGuide.body1',
+          'settings.restoreGuide.body2',
+          'settings.restoreGuide.body3',
+        ]) {
+          body.append(infoParagraph(t(key)));
+        }
+      },
+      actions: [
+        { labelKey: 'btn.openBackups', run: () => openBackupsDirectory() },
+        {
+          labelKey: 'settings.restoreGuide.goStatus',
+          closes: true,
+          run: () => deepLink('status', 'btn-restore-data'),
+        },
+      ],
+    });
+  });
 }
 
 /** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */

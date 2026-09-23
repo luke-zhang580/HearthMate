@@ -738,6 +738,21 @@ dialog.hm-modal .actions {
   justify-content: flex-end;
   gap: 8px;
 }
+/* 说明型对话框（恢复说明 / 关于，ui/infoDialog.ts）：正文是多段 / 多行，宽一档、可滚 */
+dialog.hm-modal.hm-info {
+  width: 560px;
+}
+dialog.hm-modal.hm-info .hm-info-body {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  margin: 0 0 16px;
+}
+dialog.hm-modal.hm-info .hm-info-body p {
+  margin: 0 0 8px;
+}
+dialog.hm-modal.hm-info .actions {
+  flex-wrap: wrap;
+}
 
 /* ---- 表格 .table ---- */
 .table-wrap {
