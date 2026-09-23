@@ -371,7 +371,28 @@ function applyFrameChrome(s: AppSettings): void {
   if (bgPanel) bgPanel.style.fontSize = fontPx;
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
   // 穿透锁翻转时上次已发的穿透值失效（O-22）
-  syncClickThroughLock(!!s.clickThroughLocked);
+  const locked = !!s.clickThroughLocked;
+  syncClickThroughLock(locked);
+  // 锁上的那一帧收起浮层（IR-F-06）：托盘 / 主窗 / 工具条三条锁定路径都经由设置回推到这里
+  if (!soloPanel && locked && lastChromeLocked === false) collapseFloatingPops();
+  lastChromeLocked = locked;
+}
+
+/** 上一帧窗壳的穿透锁定值（IR-F-06 判「锁上」这一翻转）；null = 首帧，首帧不算翻转 */
+let lastChromeLocked: boolean | null = null;
+
+/**
+ * 锁定后窗口整体穿透：图例、工具弹层、卡牌大图（含点击钉住的）、自绘说明都等不来点击与 mouseout，
+ * 留着就是一块关不掉的浮层压在游戏上，直到解锁再点（IR-F-06）。锁定的来源——托盘 / 主窗
+ * （宿主翻设置后推帧）、工具条锁定按钮（写设置后回推）、锁定热键（事件可能先于新一帧到达）——
+ * 都走这里；解锁不收（解锁正是为了交互）。
+ */
+function collapseFloatingPops(): void {
+  closeToolPops();
+  hideLegend();
+  hideCardPop();
+  // 自绘说明同理：锁上后等不来 mouseout（与松开 Alt 退出临时交互同一处理）
+  hideTip();
 }
 
 /** 避让区 → 标签文案键（两个英雄簇共用一个名字） */
@@ -1701,10 +1722,10 @@ function handleOverlayHotkey(raw: unknown): void {
   if (ev.action === 'toggle-lock') {
     // 宿主刚翻转过；这一帧的 state 多半还是翻转前的值，按它推断翻转后的方向
     const nowLocked = !state.settings.clickThroughLocked;
-    // 解锁：把工具条亮出来；锁定：顺手收起弹层与图例，免得它们留在屏幕上还点不到
+    // 解锁：把工具条亮出来；锁定：收起弹层、图例与卡牌大图（含钉住的），免得它们留在屏幕上还点不到
+    // ——事件可能先于翻转后的那一帧到达，窗壳那条路径（applyFrameChrome）这时还没看到锁定（IR-F-06）
     if (nowLocked) {
-      closeToolPops();
-      hideLegend();
+      collapseFloatingPops();
     } else {
       flashPanelTools();
     }
