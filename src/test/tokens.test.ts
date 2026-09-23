@@ -449,3 +449,105 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
     assert.ok(d.a > 0 && d.a < 0.5 && l.a > 0 && l.a < 0.5, `${name} alpha 越界`);
   }
 });
+
+/* ───────── D1-08 / D2-01：静态令牌按三种底色（卡片 / 侧栏 / 输入框）× 两主题核算 ───────── */
+
+/**
+ * 从一段规则体解析 `--name: value`（prettier 会把长值折行，先压平空白）。
+ * 只认本测试需要的四种写法：`#rrggbb`、`rgba(r, g, b, a)`、`var(--x)`、
+ * `color-mix(in srgb, var(--x) p%, #fff)`；解析不了就让测试失败。
+ */
+function tokenTable(...bodies: string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const body of bodies) {
+    const flat = body
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/\( /g, '(')
+      .replace(/ \)/g, ')');
+    for (const m of flat.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) map.set(m[1]!, m[2]!.trim());
+  }
+  return map;
+}
+
+type Rgba = [number, number, number, number];
+
+function resolveToken(map: Map<string, string>, name: string, depth = 0): Rgba {
+  assert.ok(depth < 8, `${name} 的 var() 链过深`);
+  const raw = map.get(name);
+  assert.ok(raw, `令牌表里没有 ${name}`);
+  const hex = /^#([0-9a-f]{6})$/i.exec(raw);
+  if (hex) return [...[0, 2, 4].map((i) => parseInt(hex[1]!.slice(i, i + 2), 16)), 1] as Rgba;
+  const rgba = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)$/.exec(raw);
+  if (rgba) return [+rgba[1]!, +rgba[2]!, +rgba[3]!, rgba[4] === undefined ? 1 : +rgba[4]];
+  const ref = /^var\((--[a-z0-9-]+)\)$/.exec(raw);
+  if (ref) return resolveToken(map, ref[1]!, depth + 1);
+  const mix = /^color-mix\(in srgb, var\((--[a-z0-9-]+)\) (\d+)%, #fff\)$/.exec(raw);
+  if (mix) {
+    const c = resolveToken(map, mix[1]!, depth + 1);
+    const p = +mix[2]! / 100;
+    return [c[0] * p + 255 * (1 - p), c[1] * p + 255 * (1 - p), c[2] * p + 255 * (1 - p), 1];
+  }
+  assert.fail(`${name} 的值写法本测试不认识：${raw}`);
+}
+
+/** 多层合成后的 WCAG 对比度（layers 自底向上；最底层必须不透明） */
+function layered(fg: Rgba, layers: Rgba[]): number {
+  const over = (top: Rgba, bottom: Rgba): Rgba => [
+    top[0] * top[3] + bottom[0] * (1 - top[3]),
+    top[1] * top[3] + bottom[1] * (1 - top[3]),
+    top[2] * top[3] + bottom[2] * (1 - top[3]),
+    1,
+  ];
+  assert.equal(layers[0]![3], 1, '最底层必须不透明');
+  const bg = layers.slice(1).reduce((acc, l) => over(l, acc), layers[0]!);
+  const lin = (c: number): number => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (c: Rgba): number => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const a = lum(over(fg, bg));
+  const b = lum(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵）', () => {
+  const css = read(TOKENS);
+  const dark = ruleBody(css, ':root {', 'A 段');
+  const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
+  const themes: [string, Map<string, string>][] = [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ];
+  const rows: string[] = [];
+  let checked = 0;
+  for (const [label, map] of themes) {
+    const tok = (n: string): Rgba => resolveToken(map, n);
+    const base = tok('--hm-base');
+    const bgs: [string, Rgba[]][] = [
+      ['base', [base]],
+      ['卡片', [base, tok('--hm-surface-1')]],
+      ['侧栏', [tok('--hm-base-sidebar')]],
+      ['输入框', [base, tok('--hm-surface-3')]],
+      ['页头 / 菜单', [tok('--hm-base-elevated')]],
+    ];
+    for (const [bgName, layers] of bgs) {
+      for (const fg of ['--hm-text', '--hm-text-2', '--hm-text-3']) {
+        const r = layered(tok(fg), layers);
+        checked += 1;
+        if (r < 4.5) rows.push(`${label} ${fg} on ${bgName}: ${r.toFixed(2)}`);
+      }
+      // 徽章 / chip / 胶囊：`-text` 字压在「底 + 该色 14%」上（tokens.css -soft 公式）
+      for (const st of ['ok', 'warn', 'err', 'sample', 'unknown', 'info']) {
+        const c = tok(`--hm-${st}`);
+        const soft: Rgba = [c[0], c[1], c[2], 0.14];
+        const r = layered(tok(`--hm-${st}-text`), [...layers, soft]);
+        checked += 1;
+        if (r < 4.5)
+          rows.push(`${label} --hm-${st}-text on ${st}-soft（${bgName}）: ${r.toFixed(2)}`);
+      }
+    }
+  }
+  assert.ok(checked >= 80, `只核算了 ${checked} 对，扫描不作数`);
+  assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
+});

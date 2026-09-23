@@ -16,6 +16,7 @@ import {
   SEMANTIC_SCHEMES,
   SKIN_SCHEMA_VERSION,
   WARN_AMBER_FALLBACK,
+  baseSwitchPatch,
   classColor,
   clampPanelAlpha,
   contrast,
@@ -565,4 +566,210 @@ test('primary 实底 --hm-accent-fill：任何预设 / 强调色 / 基底下白�
   assert.deepEqual(bad, [], '这些组合的 primary 按钮白字不达 AA：\n' + bad.join('\n'));
   // 默认强调色（#3b8de0）本身对白字只有 3.46:1——正是它需要另一档实底的原因
   assert.ok(contrastRatio('#ffffff', '#3b8de0')! < 4.5);
+});
+
+/* ───────────── D2-01：浅色主题进测试矩阵（侧栏 / 页头 / 卡片 / 输入框 × 两种基底） ───────────── */
+
+/** 多层合成后的 WCAG 对比度：layers 自底向上，每层可半透明；独立实现，不复用被测模块 */
+function layeredContrast(fg: string, layers: string[]): number {
+  const parse = (s: string): number[] => {
+    const v = s.trim();
+    let m = /^#([0-9a-f]{6})$/i.exec(v);
+    if (m) return [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16)).concat(1);
+    m = /^rgba?\(([^)]+)\)$/i.exec(v);
+    assert.ok(m, `解析不出颜色：${s}`);
+    const p = m[1]!
+      .split(/[\s,/]+/)
+      .filter(Boolean)
+      .map(Number);
+    return [p[0]!, p[1]!, p[2]!, p[3] ?? 1];
+  };
+  const over = (top: number[], bottom: number[]): number[] =>
+    [0, 1, 2].map((i) => top[i]! * top[3]! + bottom[i]! * (1 - top[3]!)).concat(1);
+  const lin = (c: number): number => {
+    const x = c / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  };
+  const lum = (c: number[]): number =>
+    0.2126 * lin(c[0]!) + 0.7152 * lin(c[1]!) + 0.0722 * lin(c[2]!);
+  assert.ok(layers.length > 0);
+  let bg = parse(layers[0]!);
+  assert.equal(bg[3], 1, `最底层必须不透明：${layers[0]}`);
+  for (const l of layers.slice(1)) bg = over(parse(l), bg);
+  const f = over(parse(fg), bg);
+  const [hi, lo] = [lum(f), lum(bg)].sort((a, b) => b - a);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/** `#rrggbb` / `rgba()` 的明暗档（相对亮度 <.5 记深），用来断言「data-base 与真实底色同档」 */
+function toneOfColor(value: string): 'dark' | 'light' {
+  const c = parseColor(value);
+  assert.ok(c, `解析不出颜色：${value}`);
+  const lin = (x: number): number => {
+    const v = x / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const l = 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  return l < 0.5 ? 'dark' : 'light';
+}
+
+/** 薄叠加层不经 JS 注入，取 tokens.css A / B 段的静态值（与 tokens.test 同源的四个数） */
+const THIN = {
+  dark: {
+    card: 'rgba(255,255,255,.045)',
+    active: 'rgba(255,255,255,.12)',
+    input: 'rgba(0,0,0,.28)',
+  },
+  light: { card: 'rgba(0,0,0,.035)', active: 'rgba(0,0,0,.09)', input: 'rgba(0,0,0,.05)' },
+} as const;
+
+/**
+ * 一套运行时 token（skinToCssVars 产出）在主窗四种底上的前景对：
+ * 侧栏（导航文字 / 当前项）、页头（elevated 86% 叠 base）、卡片（base + surface-1）、输入框（base + surface-3）。
+ * 状态徽章 / chip：`-text` 字压在「底 + 该色 14%」上（与 tokens.css 的 -soft 公式同）。
+ */
+function mainPairs(vars: Record<string, string>, tone: 'dark' | 'light'): [string, number][] {
+  const base = vars['--hm-base']!;
+  const side = vars['--hm-base-sidebar']!;
+  const elev = vars['--hm-base-elevated']!;
+  const elevRgb = parseColor(elev)!;
+  const head = `rgba(${elevRgb.r},${elevRgb.g},${elevRgb.b},.86)`;
+  const bgs: [string, string[]][] = [
+    ['侧栏', [side]],
+    ['侧栏当前项', [side, THIN[tone].active]],
+    ['页头', [base, head]],
+    ['卡片', [base, THIN[tone].card]],
+    ['输入框', [base, THIN[tone].input]],
+  ];
+  const out: [string, number][] = [];
+  for (const [bgName, layers] of bgs) {
+    // 当前项只有一级字（`.nav-btn[aria-current]` 取 --hm-text，图标走 accent）
+    const fgs =
+      bgName === '侧栏当前项' ? ['--hm-text'] : ['--hm-text', '--hm-text-2', '--hm-text-3'];
+    for (const fg of fgs) out.push([`${fg} on ${bgName}`, layeredContrast(vars[fg]!, layers)]);
+  }
+  for (const st of ['ok', 'warn', 'err', 'sample', 'unknown', 'info']) {
+    const c = parseColor(vars[`--hm-${st}`]!)!;
+    const soft = `rgba(${c.r},${c.g},${c.b},.14)`;
+    for (const [bgName, layers] of [bgs[3]!, bgs[2]!])
+      out.push([
+        `--hm-${st}-text on ${st}-soft（${bgName}）`,
+        layeredContrast(vars[`--hm-${st}-text`]!, [...layers, soft]),
+      ]);
+  }
+  return out;
+}
+
+test('D2-01：基底切浅色 / 跟随系统 + 系统浅色而背景色仍是出厂深色时，主题整套变浅，侧栏 / 页头 / 卡片 / 输入框文字都 ≥4.5:1', () => {
+  // 09-15 真机反馈「浅色模式下菜单项都不见了」的原路径：普通模式只露「基底」一个外观控件，
+  // skinBgColor 的出厂值是深色 #151517 —— 修复前侧栏导航 1.05:1、当前项 1.32:1。
+  // dbff849 的断言只拿 --hm-base 比，侧栏 / 页头不在覆盖面里（假绿）。
+  const cases: { label: string; patch: Partial<SkinSettings>; light: boolean }[] = [];
+  for (const preset of PRESET_IDS) {
+    if (preset === 'photo') continue; // 底色由底图决定
+    const own = presetSkin(preset).surface.baseColor;
+    const owns = typeof own === 'string' ? [own] : [own.dark, own.light];
+    for (const [skinBase, light] of [
+      ['dark', false],
+      ['light', false],
+      ['auto', true],
+      ['auto', false],
+    ] as const) {
+      for (const skinBgColor of new Set(['#151517', '#f2f2f5', ...owns])) {
+        cases.push({
+          label: `${preset} / ${skinBase}${skinBase === 'auto' ? (light ? '(系统浅)' : '(系统深)') : ''} / ${skinBgColor}`,
+          patch: { skinPreset: preset, skinBase, skinBgColor },
+          light,
+        });
+      }
+    }
+  }
+  assert.ok(cases.length >= 64, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  const bad: string[] = [];
+  for (const { label, patch, light } of cases) {
+    const skin = deriveSimple(simple(patch), light);
+    const vars = skinToCssVars(skin, 'main', {});
+    const want = resolveSkinBase(patch.skinBase!, light);
+    // 用户没动过的出厂底色（本侧 / 对侧 / 别的预设的默认）不该把基底选择架空
+    if (skin.base !== want) bad.push(`${label}：基底应为 ${want}，实际 ${skin.base}`);
+    const tone = toneOfColor(vars['--hm-base']!);
+    if (tone !== skin.base) bad.push(`${label}：data-base=${skin.base} 但真实底色是${tone}`);
+    for (const [pair, r] of mainPairs(vars, skin.base))
+      if (r < 4.5) bad.push(`${label} ${pair} → ${r.toFixed(2)}:1`);
+  }
+  assert.deepEqual(bad, [], '这些组合在主窗上看不清：\n' + bad.join('\n'));
+});
+
+test('D2-01：自定义背景色与基底明暗相反时，底色说了算 —— 调色板整套跟着换，侧栏不会浅底浅字', () => {
+  const bad: string[] = [];
+  for (const [skinBase, skinBgColor, want] of [
+    ['light', '#2a2a40', 'dark'],
+    ['dark', '#e8e0d0', 'light'],
+    ['auto', '#1e2a1e', 'dark'],
+  ] as const) {
+    for (const preset of ['slate', 'ink', 'ivory', 'high-contrast'] as const) {
+      const skin = deriveSimple(simple({ skinPreset: preset, skinBase, skinBgColor }), true);
+      const vars = skinToCssVars(skin, 'main', {});
+      const label = `${preset} / ${skinBase} / ${skinBgColor}`;
+      if (vars['--hm-base'] !== skinBgColor)
+        bad.push(`${label}：自定义底色没生效（${vars['--hm-base']}）`);
+      if (skin.base !== want) bad.push(`${label}：基底应跟底色走 ${want}，实际 ${skin.base}`);
+      for (const [pair, r] of mainPairs(vars, skin.base))
+        if (r < 4.5) bad.push(`${label} ${pair} → ${r.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(bad, [], bad.join('\n'));
+});
+
+test('D2-01：高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页头 / 线跟真实底色走', () => {
+  const res = validateSkin(
+    JSON.stringify({ base: 'light', surface: { baseColor: '#161820' } }),
+    deriveSimple(simple()),
+  );
+  assert.ok(res.ok, res.errors.join('\n'));
+  const vars = skinToCssVars(res.skin, 'main', {});
+  assert.equal(vars['--hm-base'], '#161820');
+  assert.equal(toneOfColor(vars['--hm-base-sidebar']!), 'dark');
+  assert.equal(toneOfColor(vars['--hm-base-elevated']!), 'dark');
+  // 线画在底上：深底配浅线
+  assert.equal(toneOfColor(vars['--hm-line']!), 'light');
+  const bad = mainPairs(vars, 'dark')
+    .filter(([, r]) => r < 4.5)
+    .map(([pair, r]) => `${pair} → ${r.toFixed(2)}`);
+  assert.deepEqual(bad, [], bad.join('\n'));
+});
+
+test('D2-01：设置页切基底时，与新基底明暗相反的背景色一并换成该预设在新基底下的底色', () => {
+  // 出厂深色底 + 点「浅色」→ 连同背景色一起写（像 presetPatch 一样），取色器回显与实际一致
+  assert.deepEqual(baseSwitchPatch(simple(), 'light'), {
+    skinBase: 'light',
+    skinBgColor: '#f2f2f5',
+  });
+  // 同向不动背景色
+  assert.deepEqual(baseSwitchPatch(simple({ skinBase: 'light', skinBgColor: '#f2f2f5' }), 'dark'), {
+    skinBase: 'dark',
+    skinBgColor: '#151517',
+  });
+  assert.deepEqual(baseSwitchPatch(simple({ skinBgColor: '#202030' }), 'dark'), {
+    skinBase: 'dark',
+  });
+  // 预设只写了深色底（炭墨）：浅色一侧回落到默认调色板的浅底
+  assert.deepEqual(
+    baseSwitchPatch(simple({ skinPreset: 'ink', skinBgColor: '#0f0f10' }), 'light'),
+    {
+      skinBase: 'light',
+      skinBgColor: '#f2f2f5',
+    },
+  );
+  // 跟随系统：按点下时的系统偏好落档
+  assert.deepEqual(baseSwitchPatch(simple(), 'auto', true), {
+    skinBase: 'auto',
+    skinBgColor: '#f2f2f5',
+  });
+  assert.deepEqual(baseSwitchPatch(simple(), 'auto', false), { skinBase: 'auto' });
+  // 自定义深色底 + 点浅色：同样换掉（否则底色说了算，点了等于没点）
+  assert.deepEqual(baseSwitchPatch(simple({ skinBgColor: '#202030' }), 'light'), {
+    skinBase: 'light',
+    skinBgColor: '#f2f2f5',
+  });
 });

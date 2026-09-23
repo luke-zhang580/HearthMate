@@ -29,8 +29,10 @@ import {
 } from './skin.js';
 import type { SkinApplyInput } from './skin.js';
 import {
+  baseSwitchPatch,
   classColor,
   deriveSimple,
+  presetBgColor,
   presetSkin,
   resolveColor,
   resolveSkinBase,
@@ -1702,11 +1704,31 @@ function bindSkinSeg(id: string, key: 'skinBase' | 'skinBgMode'): void {
   bindSeg(seg, {
     select: (value) => {
       syncSeg(seg, value);
-      writeSetting(key, value);
       const s = liveState()?.settings;
-      if (s) applyLiveSkin({ ...s, [key]: value } as AppSettings);
+      // 切基底时背景色与新基底明暗相反就一并换掉（D2-01：普通模式只露这一个外观控件，
+      // 只写 skinBase 时出厂深色底不动，侧栏浅底浅字 1.05:1）
+      const patch: Partial<AppSettings> =
+        key === 'skinBase' && s
+          ? (baseSwitchPatch(
+              skinInput(s),
+              value as AppSettings['skinBase'],
+              prefersLightScheme(),
+            ) as Partial<AppSettings>)
+          : ({ [key]: value } as Partial<AppSettings>);
+      if (Object.keys(patch).length > 1) void writeSettings(patch);
+      else writeSetting(key, value);
+      if (patch.skinBgColor) syncBgColorUi(patch.skinBgColor);
+      if (s) applyLiveSkin({ ...s, ...patch } as AppSettings);
     },
   });
+}
+
+/** 背景色取色器与旁边 hex 文本的回显（程序改写 skinBgColor 时用） */
+function syncBgColorUi(color: string): void {
+  const input = byId<HTMLInputElement>('set-skin-bg-color');
+  if (input) input.value = color;
+  const hex = byId('skin-bg-hex');
+  if (hex) hex.textContent = color;
 }
 
 /** 所有 skin* 控件：拖动 / 取色期间就即时换肤（落盘仍由声明式绑定负责） */
@@ -1744,14 +1766,18 @@ function bindColorDots(): void {
     const row = dot.closest('.setting-row, .row');
     const key = row?.querySelector('#set-skin-bg-color') ? 'skinBgColor' : 'skinAccent';
     dot.addEventListener('click', () => {
-      const color = dot.dataset.color ?? '';
-      if (!color) return;
       const s = liveState()?.settings;
+      let color = dot.dataset.color ?? '';
+      // 背景色的「恢复默认」取当前预设在当前基底下的底色：浅色基底下复位成出厂深色没有意义（D2-01）
+      if (key === 'skinBgColor' && dot.classList.contains('reset') && s)
+        color = presetBgColor(s.skinPreset, resolveSkinBase(s.skinBase, prefersLightScheme()));
+      if (!color) return;
       writeSetting(key, color);
-      const input = byId<HTMLInputElement>(
-        key === 'skinBgColor' ? 'set-skin-bg-color' : 'set-skin-accent',
-      );
-      if (input) input.value = color;
+      if (key === 'skinBgColor') syncBgColorUi(color);
+      else {
+        const input = byId<HTMLInputElement>('set-skin-accent');
+        if (input) input.value = color;
+      }
       if (s) applyLiveSkin({ ...s, [key]: color } as AppSettings);
     });
   });

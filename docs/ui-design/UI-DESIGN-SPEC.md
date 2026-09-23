@@ -152,8 +152,8 @@
 | `--hm-track` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.08)` | 进度 / 胜率条 / 柱图 / 生命曲线的空轨道 | 新（UI-09） |
 | `--hm-line-focus` | `var(--hm-accent)` | 同 | focus-visible outline | 新 |
 | `--hm-text` | `#f2f2f4`（16.3:1 于 base） | `#1c1c1e`（15.2:1） | 一级文字 | `--text`、`--hm-label` |
-| `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.64)`（实效 `#5f5f66`，5.7:1） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
-| `--hm-text-3` | `rgba(242,242,244,.5)`（实效 `#848486`，4.9:1——11px 标注 / 版本号 / 指标标签 / 表头都用它，需满足 AA 4.5:1） | `rgba(28,28,30,.62)`（实效 `#6d6d70`，4.6:1） | 三级文字、占位、非活动图标 | `--text-faint`、`--hm-tertiary`、`--muted`（原未定义） |
+| `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.74)`（base 上 6.8:1；2026-09-23 D1-08 随三级上调，保持二级深于三级） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
+| `--hm-text-3` | `rgba(242,242,244,.5)`（实效 `#848486`，4.9:1——11px 标注 / 版本号 / 指标标签 / 表头都用它，需满足 AA 4.5:1） | `rgba(28,28,30,.66)`（base 5.2 · 侧栏 5.05 · 卡片 5.05 · 输入框 4.98:1；.62 叠在卡片 / 侧栏 / 输入框上只有 4.41–4.47，D1-08） | 三级文字、占位、非活动图标 | `--text-faint`、`--hm-tertiary`、`--muted`（原未定义） |
 | `--hm-text-on-accent` | `#ffffff` | `#ffffff` | primary 按钮字 | 新 |
 | `--hm-text-on-tile` | `#ffffff` | `#ffffff` | 卡图 tile 上的名字 | 新 |
 | `--hm-text-shadow` | `0 1px 1px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)`（C 双层） | `none` | tile 上文字、gem 数字 | 新（替换 17 处字面 text-shadow） |
@@ -171,17 +171,18 @@
 | `--hm-accent-fill-hover` / `-active` | `#2668b7`（5.61:1）/ `#235fa6`（6.44:1） | `#1f5cb0`（6.53:1）/ `#1a4f99`（8.01:1） | primary hover / active：只往深走，任何一档白字都不低于 fill | 新 |
 | `--hm-accent-soft` | `color-mix(in srgb, var(--hm-accent) 14%, transparent)` | 同式 | 选中底、B 级区块底 2% | 新 |
 | `--hm-accent-line` | `color-mix(in srgb, var(--hm-accent) 45%, transparent)` | 同式 | 关联 / hover 1px inset | 新 |
-| `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1f5cb0` | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
+| `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1a4f99`（压 accent-soft 叠输入框 5.4:1；`#1f5cb0` 仅 4.38，D1-08） | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
 | `--hm-ok` | `#6fb07a`（7.1:1） | `#2e7a40`（4.7:1） | 成功状态；= 语义 good | `--green`、`--hm-green` |
-| `--hm-ok-text` | `#8fcf98`（10.0:1） | `#2e7a40` | 深底上 ok 文字 | 新 |
+| `--hm-ok-text` | `#8fcf98`（10.0:1） | `#256535`（压 ok-soft 叠卡片 / 侧栏 / 输入框 ≥4.7:1；D1-08） | 深底上 ok 文字 | 新 |
 | `--hm-warn` | `#d9a441`（8.1:1） | `#93601a`（4.8:1） | 需要处理；回合 ≥55s 段 | `--orange`、`--hm-orange`、`--hm-yellow`（原 `#ffd60a` 废） |
-| `--hm-warn-text` | `#e6bb62`（10.1:1） | `#93601a` | 深底上 warn 文字 | 新 |
+| `--hm-warn-text` | `#e6bb62`（10.1:1） | `#7d5214`（同上 ≥4.59:1） | 深底上 warn 文字 | 新 |
 | `--hm-err` | `#d05a4e`（4.6:1；悬浮层行底 `#23242b` 上 3.87:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段；**作文字一律用 `--hm-err-text`** | `--red`、`--hm-red`、`--danger`（原未定义） |
-| `--hm-err-text` | `#e88579`（7.0:1） | `#b5453a` | 深底上 err 文字 | 新 |
+| `--hm-err-text` | `#e88579`（7.0:1） | `#9c3a30`（同上 ≥4.58:1） | 深底上 err 文字 | 新 |
 | `--hm-info` | `var(--hm-accent)` | 同 | 信息提示（独立 token，不与 accent 混用于语义） | 新 |
 | `--hm-sample` | `#9a8fb0`（6.0:1） | `#6f6390`（4.9:1） | 示例 / 样本不足 / 估算 / 疑似 | `--hm-purple`（原 `#bf5af2`） |
-| `--hm-sample-text` | `#b9b0d0`（8.8:1） | `#6f6390` | 深底上 sample 文字 | 新 |
+| `--hm-sample-text` | `#b9b0d0`（8.8:1） | `#5e5380`（同上 ≥4.71:1） | 深底上 sample 文字 | 新 |
 | `--hm-unknown` | `#8a93a8`（5.9:1） | `#646b78`（4.8:1） | 未知 / 不可靠（永远配 1px dashed + 「?」） | 新 |
+| `--hm-unknown-text` | `color-mix(--hm-unknown 78%, #fff)` | `#545a66`（压 unknown-soft 叠卡片 / 侧栏 / 输入框 ≥4.71:1；D1-08） | unknown 徽章 / chip 文字 | 新 |
 | `--hm-mark` | `#cfd8ff`（13.0:1） | `#3a3f52` | marks 槽单色图标 | 新 |
 | `--hm-tone-resource` | `#64d2ff` | `#1f7fa8` | 仅计数器「资源」类值有语义时（默认不用） | `--hm-teal` |
 | `--hm-wr-high / -mid / -low` | `var(--hm-ok) / var(--hm-text-2) / var(--hm-err)` | 同 | 胜率三档（主窗与悬浮层统一，mid 不再黄） | 新 |

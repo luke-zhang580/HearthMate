@@ -580,3 +580,57 @@ test('演示模式开关（D5）：落在数据组、挂 metaDemoMode、文案�
     assert.ok(row.textContent.includes('settings.metaDemoMode.tip'));
   });
 });
+
+test('D2-01：外观「基底」点浅色时，出厂深色背景色连同基底一起写，取色器回显跟着换', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const writes: Record<string, unknown>[] = [];
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    const settings = fakeSettings({
+      skinBase: 'dark',
+      skinBgMode: 'color',
+      skinBgColor: '#151517',
+      skinPreset: 'slate',
+    });
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings,
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: (patch: Record<string, unknown>) => {
+          writes.push(patch);
+          return Promise.resolve({ ok: true });
+        },
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    const light = doc.querySelector(
+      '#set-skin-base [data-value="light"]',
+    ) as unknown as HTMLElement;
+    assert.ok(light, '找不到「基底 · 浅色」分段项');
+    light.click();
+    assert.deepEqual(
+      writes.at(-1),
+      { skinBase: 'light', skinBgColor: '#f2f2f5' },
+      '只写 skinBase 时背景色还是出厂深色——侧栏浅底浅字 1.05:1（09-15 原症状）',
+    );
+    const input = doc.getElementById('set-skin-bg-color') as unknown as HTMLInputElement;
+    assert.equal(input.value, '#f2f2f5', '取色器要回显新底色');
+    assert.equal(doc.getElementById('skin-bg-hex')!.textContent, '#f2f2f5');
+  });
+});

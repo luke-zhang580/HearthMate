@@ -237,8 +237,10 @@ html[data-base='light'] {
   --hm-grid: rgba(0, 0, 0, 0.07);
   --hm-track: rgba(0, 0, 0, 0.08);
   --hm-text: #1c1c1e; /* 15.2:1 */
-  --hm-text-2: rgba(28, 28, 30, 0.64); /* 实效 #5f5f66 5.7:1 */
-  --hm-text-3: rgba(28, 28, 30, 0.62); /* 实效 #6d6d70 4.6:1（.45 实测仅 2.8:1） */
+  /* 二 / 三级：D1-08 按「叠在卡片 / 侧栏 / 输入框上」核算，.62 的三级字只有 4.41–4.47:1 → .66；
+     二级同步 .64 → .74，保持二级深于三级 */
+  --hm-text-2: rgba(28, 28, 30, 0.74); /* base 上 6.8:1 */
+  --hm-text-3: rgba(28, 28, 30, 0.66); /* base 5.2 · 侧栏 5.05 · 输入框 4.98:1 */
   --hm-text-shadow: none;
   --hm-on-tile-halo: rgba(255, 255, 255, 0.92); /* 浅色皮肤下 --hm-mark 是深色，描白才拱得出来 */
   --hm-gem-text-shadow:
@@ -246,20 +248,20 @@ html[data-base='light'] {
   --hm-accent: #2468c4; /* 4.9:1 */
   --hm-accent-hover: #1f5cb0;
   --hm-accent-active: #1a4f99;
-  --hm-accent-text: #1f5cb0;
+  --hm-accent-text: #1a4f99; /* 压 accent-soft 叠输入框仍 5.4:1（#1f5cb0 仅 4.38） */
   --hm-accent-fill: #2468c4; /* 白字 5.45:1（浅色 accent 本身已达 AA） */
   --hm-accent-fill-hover: #1f5cb0; /* 白字 6.53:1 */
   --hm-accent-fill-active: #1a4f99; /* 白字 8.01:1 */
   --hm-ok: #2e7a40;
-  --hm-ok-text: #2e7a40;
+  --hm-ok-text: #256535; /* -text 深一档：压 -soft 叠卡片 / 侧栏 / 输入框 ≥4.7:1（D1-08） */
   --hm-warn: #93601a;
-  --hm-warn-text: #93601a;
+  --hm-warn-text: #7d5214;
   --hm-err: #b5453a;
-  --hm-err-text: #b5453a;
+  --hm-err-text: #9c3a30;
   --hm-sample: #6f6390;
-  --hm-sample-text: #6f6390;
+  --hm-sample-text: #5e5380;
   --hm-unknown: #646b78;
-  --hm-unknown-text: #646b78;
+  --hm-unknown-text: #545a66;
   --hm-mark: #3a3f52;
   --hm-tone-resource: #1f7fa8;
   --hm-tie: #6b6b70;
