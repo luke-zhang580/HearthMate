@@ -152,6 +152,16 @@ const DEFAULT_REPLIES: Record<string, () => unknown> = {
   getHttpOverlayUrl: () => null,
   skinPresetList: () => ({ ok: true, schemaVersion: 1, presets: [] }),
   getCardDetails: () => Promise.reject(new Error('no card details in tests')),
+  // WP-4A：对阵矩阵是裸对象；刷新原型库缺省按「云统计关着」回
+  getArchetypeMatrix: () => ({
+    decks: [],
+    rows: [],
+    total: 0,
+    identified: 0,
+    backfilled: 0,
+    scope: 'active',
+  }),
+  refreshArchetypes: () => ({ ok: false, error: 'cloudDisabled' }),
 };
 
 export function fakeBridge<Api extends object>(initial: AppState): FakeBridge<Api> {
