@@ -2469,6 +2469,9 @@ impl PowerLogParser {
         };
         self.emit(ev);
         self.emit_counts();
+        if to == "SECRET" {
+            self.emit_secret_entry_tags(id);
+        }
     }
 
     /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06）：最内层块的序号与发起方、CREATOR 的控制者、
@@ -2518,9 +2521,6 @@ impl PowerLogParser {
         };
         self.emit(ev);
         self.emit_counts();
-        if to == "SECRET" {
-            self.emit_secret_entry_tags(id);
-        }
     }
 
     /// 奥秘入区后补发它的 `CLASS` 与（已带锁时的）`SECRET_LOCKED`（B2-03 / B2-04）。
