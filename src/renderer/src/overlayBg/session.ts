@@ -1,0 +1,67 @@
+/**
+ * 战棋面板顶部的「今日战棋」一行：场均名次 / 吃鸡 / 前四 / 段位变化（D2-24）。
+ *
+ * 这四项原先拼在构筑卡组面板的今日会话行里——战棋局里卡组面板是隐藏的，四项反倒没有出口；
+ * 构筑局里又用不上，还把那一行挤到行尾被硬裁。现在只在这里出。
+ *
+ * 宿主 `#bg-session` 是 overlay.html 里的常驻节点（不在 `#bg-main` 里，不随主区整建），
+ * 按自己的指纹更新：会话数据只在对局结算时变，每帧只比一次指纹。
+ */
+import { currentState as liveState } from '../shared/context.js';
+import { fmt, t } from '../shared/i18n.js';
+import { contentFp } from '../shared/schedule.js';
+import { setTipKv } from '../ui/tip.js';
+
+let lastFp = '';
+
+/** 键值表的键：短句模板去掉 `{n}`（与卡组面板底栏「今日」胶囊的键值表同一口径） */
+function label(key: string): string {
+  const raw = t(key);
+  return raw.replaceAll('{n}', '').trim() || raw;
+}
+
+/** 战棋四项（有值才出）：[行内短句, 键值表的键, 值] */
+function bgSessionBits(s: SessionRecapVM): [string, string, string][] {
+  const delta =
+    s.bgRatingDelta != null ? `${s.bgRatingDelta > 0 ? '+' : ''}${s.bgRatingDelta}` : null;
+  const items: [string, number | string | null | undefined][] = [
+    ['session.bgAvg', s.bgAvgPlace],
+    ['session.bgTop1', s.bgTop1],
+    ['session.bgTop4', s.bgTop4],
+    ['session.bgRating', delta],
+  ];
+  return items
+    .filter((it): it is [string, number | string] => it[1] != null)
+    .map(([key, n]) => [fmt(key, { n }), label(key), String(n)]);
+}
+
+/** 每帧调用；指纹未变直接返回 */
+export function renderBgSessionRecap(): void {
+  const el = document.getElementById('bg-session');
+  if (!el) return;
+  const st = liveState();
+  const session = st?.settings.showSession ? (st.session ?? null) : null;
+  const fp = contentFp({
+    lang: st?.lang ?? '',
+    s: session ? [session.bgAvgPlace, session.bgTop1, session.bgTop4, session.bgRatingDelta] : null,
+  });
+  if (fp === lastFp) return;
+  lastFp = fp;
+  const bits = session ? bgSessionBits(session) : [];
+  el.classList.toggle('hidden', bits.length === 0);
+  el.replaceChildren();
+  if (!bits.length) {
+    el.removeAttribute('data-tip-kv');
+    el.removeAttribute('title');
+    return;
+  }
+  const span = document.createElement('span');
+  span.className = 'txt';
+  span.textContent = bits.map((b) => b[0]).join(' · ');
+  el.append(span);
+  setTipKv(
+    el,
+    bits.map((b) => [b[1], b[2]]),
+    t('session.title'),
+  );
+}

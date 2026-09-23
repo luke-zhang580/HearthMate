@@ -17,6 +17,8 @@ import {
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';
+import { shape } from './ui.js';
+import { compactCount } from '../../../shared/format.js';
 
 function hideMulliganStage(): void {
   const stage = ui.mulliganStage;
@@ -69,6 +71,10 @@ function mulliganAdvice(cardId: string): {
   advCls: string;
   recommended: boolean;
   lowData: boolean;
+  /** 有留牌数据但不可信（样本不足 / 示例 / 聚合）：徽章挂 ○（§4.2 sample 态），与「无数据」分开 */
+  lowSample: boolean;
+  /** 留牌率样本量；未知时缺省 */
+  sampleN?: number;
 } {
   const state = liveState()!;
   const meta = metaOf(cardId);
@@ -80,6 +86,8 @@ function mulliganAdvice(cardId: string): {
   let advCls = 'mull-adv-none';
   let recommended = false;
   let lowData = true;
+  let lowSample = false;
+  const sampleN = meta?.mullKeepN || undefined;
   if (meta?.mullKeep != null) {
     const k = meta.mullKeep;
     keepPct = `${metaNum(k)}%`;
@@ -107,6 +115,7 @@ function mulliganAdvice(cardId: string): {
             ? 'overlay.mullLowSample'
             : 'overlay.mullAggregate';
       advCls = 'mull-adv-none';
+      lowSample = true;
     } else {
       lowData = false;
       const tone = mullKeepToneOf(k);
@@ -123,7 +132,7 @@ function mulliganAdvice(cardId: string): {
       }
     }
   }
-  return { keepPct, keepWr, keepTitle, advKey, advCls, recommended, lowData };
+  return { keepPct, keepWr, keepTitle, advKey, advCls, recommended, lowData, lowSample, sampleN };
 }
 
 function keepValueClass(advCls: string): string | undefined {
@@ -146,8 +155,11 @@ function renderMulliganOnCards(
   layoutMulliganStage(stage);
   options.dataset.count = String(cards.length);
   options.innerHTML = '';
-  for (const c of cards) {
-    const advice = mulliganAdvice(c.cardId);
+  const advices = cards.map((c) => mulliganAdvice(c.cardId));
+  // 样本量写进格子（舞台 pointer-events:none，tip 永远弹不出来，D1-13）；有一格有就都出头行
+  const withHead = advices.some((a) => a.sampleN != null);
+  for (const [i, c] of cards.entries()) {
+    const advice = advices[i]!;
     const widget = document.createElement('section');
     widget.className = 'mulligan-card-widget';
     // 协同高亮的锚点（overlay.ts 把 #mulligan-options 也登记成悬停容器）：
@@ -158,10 +170,23 @@ function renderMulliganOnCards(
     setTip(widget, [c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · '));
     const badge = document.createElement('div');
     badge.className = `mulligan-card-badge ${advice.advCls}`;
-    badge.textContent = t(advice.advKey);
+    // 低样本不再整块降透明：徽章前挂 ○（sample 形状通道），数值照常显示（§4.2）
+    if (advice.lowSample) {
+      badge.classList.add('mull-adv-sample');
+      badge.append(shape('sample', 'pre'));
+    }
+    badge.append(document.createTextNode(t(advice.advKey)));
     widget.append(badge);
     const stats = document.createElement('div');
     stats.className = 'mulligan-card-stats';
+    if (withHead) {
+      const head = document.createElement('div');
+      head.className = 'mulligan-card-head';
+      if (advice.sampleN != null) {
+        head.textContent = fmt('meta.sampleN', { n: compactCount(advice.sampleN) });
+      }
+      stats.append(head);
+    }
     appendMullStat(
       stats,
       t('overlay.mullKeepLabel'),

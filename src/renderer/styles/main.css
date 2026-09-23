@@ -1763,10 +1763,6 @@ tr.match-detail-row td {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
-.arena-offer-list .arena-offer-low-data {
-  opacity: 0.85;
-}
-
 .arena-offer-list .arena-offer-package {
   padding-left: 16px;
 }

@@ -852,3 +852,100 @@ test('D1-09：校验 / 守卫 / 兜底只产出 {code, params}（无中文），
   assert.ok(codes.size >= 12, `只覆盖到 ${codes.size} 种码：${[...codes].join(', ')}`);
   assert.deepEqual(bad, [], bad.join('\n'));
 });
+
+/* ───────────────────────── 舞台格（D2-05） ───────────────────────── */
+
+/** 舞台底 `--hm-stage-bg`（半透明）叠在一种游戏像素上的实际底色（十六进制） */
+function stageOver(stageBg: string, game: number): string {
+  const m = /rgba?\(([^)]+)\)/.exec(stageBg);
+  assert.ok(m, `--hm-stage-bg 不是 rgba 字面：${stageBg}`);
+  const [r, g, b, a = 1] = m[1]!.split(',').map((x) => parseFloat(x.trim()));
+  const mix = (c: number): string =>
+    Math.round(c * a + game * (1 - a))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${mix(r!)}${mix(g!)}${mix(b!)}`;
+}
+
+test('舞台格文字与语义色：任何预设 / 基底 / 背景色下都按深底派生，黑 / 灰 / 白游戏画面上都读得出（D2-05）', () => {
+  // 旧行为：舞台格底恒深（--hm-stage-bg），文字却直接吃悬浮层那套——「象牙」预设下
+  // 留牌徽章「均可」1.09:1、「保留」/ 三选一「推荐」2.49:1、影响值 2.04–2.47:1
+  const cases: { label: string; patch: Partial<SkinSettings> }[] = [];
+  for (const preset of PRESET_IDS)
+    for (const skinBase of ['dark', 'light'] as const)
+      for (const skinBgColor of ['#151517', '#f2f2f5'])
+        cases.push({
+          label: `${preset} / ${skinBase} / ${skinBgColor}`,
+          patch: { skinPreset: preset, skinBase, skinBgColor },
+        });
+  assert.ok(cases.length >= 30, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  // 舞台上真的会被当作文字色用的那几个（overlay.css 舞台段 + 低样本 / 影响值）
+  const body = [
+    '--hm-stage-text',
+    '--hm-stage-text-2',
+    '--hm-stage-ok-text',
+    '--hm-stage-err-text',
+    '--hm-stage-warn-text',
+    '--hm-stage-sample-text',
+    '--hm-stage-unknown',
+  ];
+  const bad: string[] = [];
+  for (const { label, patch } of cases) {
+    const vars = skinToCssVars(deriveSimple(simple(patch)), 'overlay', {});
+    const stageBg = vars['--hm-stage-bg']!;
+    for (const [game, min] of [
+      [0, 4.5],
+      [128, 4.5],
+      // 舞台底 .82 不透明：正下方恰是纯白像素时最亮。舞台字是 1.05–1.55vh / 600–700，按大字 3:1
+      [255, 3],
+    ] as const) {
+      const bg = stageOver(stageBg, game);
+      for (const key of [...body, '--hm-stage-text-3']) {
+        const floor = key === '--hm-stage-text-3' ? 3 : min;
+        const r = contrastRatio(vars[key]!, bg);
+        assert.ok(r != null, `${label} 的 ${key} 解析不出颜色（${vars[key]}）`);
+        if (r! < floor)
+          bad.push(`${label} ${key}=${vars[key]} on ${bg}（游戏像素 ${game}）→ ${r!.toFixed(2)}:1`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], '这些组合的舞台文字看不清：\n' + bad.join('\n'));
+});
+
+test('舞台格与基底无关：同一预设深 / 浅两档（含「基底浅 + 背景深」混搭）舞台色一致（O-06）', () => {
+  let compared = 0;
+  for (const preset of PRESET_IDS) {
+    const stageOf = (patch: Partial<SkinSettings>): Record<string, string> => {
+      const vars = skinToCssVars(
+        deriveSimple(simple({ skinPreset: preset, ...patch })),
+        'overlay',
+        {},
+      );
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(vars)) if (k.startsWith('--hm-stage-')) out[k] = v;
+      return out;
+    };
+    const dark = stageOf({ skinBase: 'dark' });
+    assert.ok(
+      Object.keys(dark).length >= 20,
+      `${preset}：舞台令牌只有 ${Object.keys(dark).length} 个`,
+    );
+    for (const patch of [
+      { skinBase: 'light' as const, skinBgColor: '#f2f2f5' },
+      { skinBase: 'light' as const, skinBgColor: '#151517' },
+    ]) {
+      assert.deepEqual(stageOf(patch), dark, `${preset} / ${JSON.stringify(patch)}`);
+      compared += 1;
+    }
+  }
+  assert.ok(compared >= 16);
+  // 色盲方案的意义是换色：舞台上也得是换过的那套，不能被锁回默认的红绿
+  const cb = skinToCssVars(
+    deriveSimple(simple({ skinBase: 'light', skinSemanticScheme: 'deuteranopia' })),
+    'overlay',
+    {},
+  );
+  const slate = skinToCssVars(deriveSimple(simple({ skinBase: 'light' })), 'overlay', {});
+  assert.notEqual(cb['--hm-stage-ok'], slate['--hm-stage-ok']);
+  assert.equal(cb['--hm-stage-ok'], SEMANTIC_SCHEMES.deuteranopia.ok);
+});

@@ -174,6 +174,8 @@ export function buildCardRow(
   nameLabel.textContent = opts.name;
   name.append(nameLabel);
   setTip(name, opts.name);
+  // 卡名 tip 只在名字被省略号截断时才出：悬停卡牌行本来就弹卡牌大图（D2-28）
+  name.setAttribute('data-tip-overflow', '');
   const cnt = document.createElement('div');
   cnt.className = 'cnt' + (opts.cntUpper ? ' upper' : '') + (opts.best ? ' best' : '');
   cnt.textContent = opts.right;

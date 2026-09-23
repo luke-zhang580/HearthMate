@@ -100,7 +100,8 @@ type DeckStructureMustCover = {
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
-  session: SessionRecapVM | null;
+  /** 今日会话只有 W-L 上卡组面板（D2-24）：[wins, losses] */
+  session: readonly [number, number] | null;
   board: BoardMinionVM[] | null;
   discover: DiscoverVM | null;
   showDiscover: boolean;
@@ -202,7 +203,8 @@ function deckStructureSlice(): unknown {
     // effects / grave 的内容不进结构指纹：它们各有常驻宿主与自己的指纹（sections.ts）。
     // 开关仍要进——关掉时宿主虽在、内容为空，但空宿主折 0 高不影响布局，
     // 留着开关是为了让「关掉时其它区块的 order 计算」这类未来改动不至于悄悄失效。
-    session: st.showSession ? (s.session ?? null) : null,
+    // 只有 W-L 上这块面板（战棋四项在战棋面板，D2-24）：四项变了不必整建卡组列表
+    session: st.showSession && s.session ? ([s.session.wins, s.session.losses] as const) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
     discover: st.showDiscover ? (s.discover ?? null) : null,
@@ -398,14 +400,17 @@ export function renderDeckPanel(): boolean {
   const body = ui.$('#deck-body');
   // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
-  // 静态的预览等待卡（§6.13，overlay.applyPhase 每帧按 id 找它）住在 body 里：整建前摘下、
-  // 建完放回。此前 innerHTML='' 连它一起删掉，第一帧之后等待卡与教练行再也不出现
-  const waiting = body.querySelector<HTMLElement>(':scope > #deck-waiting');
+  // §6.13 等待卡是 overlay.html 里的常驻节点（overlay.ts 的 applyPhase 按阶段填内容、每帧
+  // getElementById 找它）。整建时随列表一起清掉，applyPhase 此后每帧取到 null 早退，
+  // body[data-phase] 又把其余子节点全藏了——预览 / 独立卡组窗只剩标题和底栏（D2-03）。
+  // 与墓地 / 持续物的常驻宿主同一做法：清空前摘下，建完挂回（CSS order -3 负责落位）。
+  const waiting = document.getElementById('deck-waiting');
+  const keepWaiting = waiting?.parentElement === body ? waiting : null;
   body.innerHTML = '';
   // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；withTileLoader 的 try/finally 保证出口恢复（O-11）
   deckTiles.reset();
   withTileLoader(deckTiles, () => buildDeckBody(body, deck, game));
-  if (waiting) body.prepend(waiting);
+  if (keepWaiting) body.prepend(keepWaiting);
   restoreScrollTop(body, prevScroll);
   lastFp.deck = fp;
   lastDeckValueFp = valueFp;
@@ -436,24 +441,23 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM): void {
   }
 }
 
-/** 今日会话摘要（§6.4 B 级）：一行 `.sep`，战棋四项有值才拼上 */
+/**
+ * 今日会话摘要（§6.4 B 级）：一行 `.sep`，只放 W-L。
+ * 战棋四项（场均 / 吃鸡 / 前四 / 段位）原先也拼在这一行：构筑局里用不上、窄宽时把行尾硬裁成
+ * 「MMI」，而战棋局里卡组面板又是隐藏的，四项反倒没有出口——现在只进战棋面板（D2-24，
+ * overlayBg/session.ts）。文字进内层 span 以便省略号截断，完整内容挂 tip。
+ */
 function buildSessionRecap(body: HTMLElement): void {
   const session = liveState()?.session;
   if (!liveState()?.settings.showSession || !session) return;
   const recap = document.createElement('div');
   recap.className = 'sep session-recap';
-  const bits = [
-    fmt('session.today', { w: session.wins, l: session.losses }),
-    session.bgAvgPlace != null ? fmt('session.bgAvg', { n: session.bgAvgPlace }) : '',
-    session.bgTop1 != null ? fmt('session.bgTop1', { n: session.bgTop1 }) : '',
-    session.bgTop4 != null ? fmt('session.bgTop4', { n: session.bgTop4 }) : '',
-    session.bgRatingDelta != null
-      ? fmt('session.bgRating', {
-          n: `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
-        })
-      : '',
-  ].filter(Boolean);
-  recap.textContent = bits.join(' · ');
+  const text = fmt('session.today', { w: session.wins, l: session.losses });
+  const span = document.createElement('span');
+  span.className = 'txt';
+  span.textContent = text;
+  recap.append(span);
+  setTip(recap, text);
   setOrder(recap, DECK_ORDER.session);
   body.append(recap);
 }

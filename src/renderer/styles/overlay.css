@@ -841,7 +841,9 @@ body.solo-panel .resize-grip {
   --fs: 0.92em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   font-weight: 500;
-  color: var(--hm-text-on-tile);
+  /* 名牌区压在 .98 的 shade 上，底色就是面板底：跟面板文字走 --hm-text。
+     原先取卡图上的恒白字，浅色皮肤下白字压浅 shade 只有 1.22:1（D2-06） */
+  color: var(--hm-text);
   text-shadow: var(--hm-text-shadow);
   white-space: nowrap;
   overflow: hidden;
@@ -877,7 +879,6 @@ body.solo-panel .resize-grip {
 
 /* 下个对手走通道 ⑤：1px inset accent 外框，规则在 tokens.css（`.row.next-opp, .bg-hero-row.next-opp`） */
 .bg-hero-row.next-opp .name {
-  color: var(--hm-text);
   font-weight: 600;
 }
 
@@ -1049,6 +1050,8 @@ body.solo-panel .resize-grip {
   text-overflow: ellipsis;
 }
 
+/* 这三行同时挂 `.bg-chip`（定高 20px + overflow:hidden）：可换行却被钉成一行高，英文下
+   第 5 个部落折到第二行就被裁掉，也没有「+N」（D2-08）。放开高度，最矮仍是一枚 chip 高。 */
 .bg-env-trinkets,
 .bg-env-races,
 .bg-env-triples {
@@ -1056,6 +1059,10 @@ body.solo-panel .resize-grip {
   flex-wrap: wrap;
   align-items: center;
   gap: 3px;
+  height: auto;
+  min-height: 20px;
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 /* 战棋 chip 一律 radius 4 + --hm-chip-bg 底（§2.3 圆角归档） */
@@ -1305,10 +1312,6 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
-#arena-draft-panel .row.arena-offer-low-data {
-  opacity: 0.72;
-}
-
 #arena-draft-panel .row.arena-offer-package {
   padding-left: 16px;
 }
@@ -1378,7 +1381,7 @@ body.solo-panel .resize-grip {
   touch-action: none;
   pointer-events: auto;
   opacity: 0.5;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
+  background: var(--hm-stage-bg); /* 与舞台格同一块深底：浅色皮肤下不变成白圆片 */
   border: 1px solid var(--hm-line);
   transition:
     color var(--hm-motion-fast) ease,
@@ -1403,6 +1406,8 @@ body.solo-panel .resize-grip {
   height: 18vh;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 第二行是整宽的 .arena-draft-note：两行都按内容高、贴顶排，不被 18vh 拉开 */
+  align-content: start;
   gap: 0;
   pointer-events: none;
 }
@@ -1438,10 +1443,6 @@ body.solo-panel .resize-grip {
 
 .arena-draft-card-widget.arena-offer-best .arena-draft-card-stats {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
-}
-
-.arena-draft-card-widget.arena-offer-low-data {
-  opacity: 0.78;
 }
 
 .arena-draft-card-badge {
@@ -1541,7 +1542,7 @@ body.solo-panel .resize-grip {
   touch-action: none;
   pointer-events: auto;
   opacity: 0.5;
-  background: rgba(var(--hm-surface-rgb) / 0.8);
+  background: var(--hm-stage-bg); /* 与舞台格同一块深底：浅色皮肤下不变成白圆片 */
   border: 1px solid var(--hm-line);
   transition:
     color var(--hm-motion-fast) ease,
@@ -1588,10 +1589,6 @@ body.solo-panel .resize-grip {
 
 .mulligan-card-widget.mull-offer-best .mulligan-card-stats {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
-}
-
-.mulligan-card-widget.mull-offer-low-data {
-  opacity: 0.78;
 }
 
 .mulligan-card-badge {
@@ -1673,6 +1670,94 @@ body.solo-panel .resize-grip {
 
 .mulligan-stat .value.is-empty {
   color: rgba(220, 228, 240, 0.55);
+}
+
+/* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
+   样本量与「○ 样本少」直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
+   影响值带 ▲▼ 形状通道；舞台下方 .arena-draft-note 写统计模式与样本口径。 */
+.arena-draft-card-head,
+.mulligan-card-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5vh;
+  min-height: 1.3em;
+  line-height: 1.2;
+  color: var(--hm-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.arena-draft-card-head {
+  font-size: calc(1vh * var(--arena-draft-font-scale, 1));
+}
+.mulligan-card-head {
+  font-size: calc(1vh * var(--mulligan-font-scale, 1));
+}
+.arena-draft-card-head .low {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  font-weight: 600;
+  color: var(--hm-sample-text);
+}
+.arena-draft-card-head .shape.pre::before,
+.mulligan-card-badge .shape.pre::before {
+  font-size: 1em;
+  width: auto;
+}
+.mulligan-card-badge .shape.pre {
+  margin-right: 0.25em;
+}
+.arena-draft-stat .value .shape::after,
+.mulligan-stat .value .shape::after {
+  font-size: 0.6em;
+  width: auto;
+  margin-left: 0.2em;
+}
+/* 留牌徽章：有数据但不可信（样本不足 / 示例 / 聚合）= sample 态，与「无数据」的虚线 unknown 分开 */
+.mulligan-card-badge.mull-adv-sample {
+  color: var(--hm-sample-text);
+  box-shadow: inset 0 0 0 1px var(--hm-sample-line);
+  border-style: solid;
+}
+/* 注记落在游戏画面上（不在统计格里）：垫同一块舞台深底，否则亮处的游戏画面上读不出 */
+.arena-draft-options > .arena-draft-note {
+  grid-column: 1 / -1;
+  justify-self: center;
+  padding: 0.2vh 0.8vh;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-stage-bg);
+  color: var(--hm-text-2);
+  font-size: calc(0.9vh * var(--arena-draft-font-scale, 1));
+}
+
+/* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色
+   换成按舞台底色派生的 --hm-stage-* 那套（skin.ts / tokens.css A 段）。不换的话浅色皮肤下
+   ok / err / 次级文字取的是浅色版，压在深底上只剩 1.1–2.5:1（D2-05）。
+   放在两条舞台主规则之后：renderShellFixes 按 `.arena-draft-stage {` / `.mulligan-stage {`
+   的首个出现位置锁主规则体。 */
+.arena-draft-stage,
+.mulligan-stage {
+  --hm-text: var(--hm-stage-text);
+  --hm-text-2: var(--hm-stage-text-2);
+  --hm-text-3: var(--hm-stage-text-3);
+  --hm-line: var(--hm-stage-line);
+  --hm-ok: var(--hm-stage-ok);
+  --hm-ok-text: var(--hm-stage-ok-text);
+  --hm-ok-line: var(--hm-stage-ok-line);
+  --hm-warn: var(--hm-stage-warn);
+  --hm-warn-text: var(--hm-stage-warn-text);
+  --hm-warn-line: var(--hm-stage-warn-line);
+  --hm-err: var(--hm-stage-err);
+  --hm-err-text: var(--hm-stage-err-text);
+  --hm-err-line: var(--hm-stage-err-line);
+  --hm-sample: var(--hm-stage-sample);
+  --hm-sample-text: var(--hm-stage-sample-text);
+  --hm-sample-line: var(--hm-stage-sample-line);
+  --hm-unknown: var(--hm-stage-unknown);
+  --hm-unknown-text: var(--hm-stage-unknown-text);
+  --hm-unknown-line: var(--hm-stage-unknown-line);
 }
 
 /* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====
