@@ -481,6 +481,168 @@ fn render_index(mods: &[Module]) -> String {
     out
 }
 
+/// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts`）的对拍向量。
+///
+/// 口径源是 Rust（`hm_data::matches::record`、`hm_core::card_id`、`hm_core::game_type`、
+/// `hm_data::arena::season`）：这里用 Rust 实现把一组输入算成期望值，生成到
+/// `src/shared/contract/vectors.ts`（运行期常量，不进 `index.ts` 的类型出口）；
+/// `src/test/contractVectors.test.ts` 用同一组输入跑 TS 复刻逐条比对。任一侧改口径、另一侧没跟，
+/// 不是这里的门禁红（Rust 变了没重新生成），就是那边的 TS 用例红（TS 变了）——此前两边只靠
+/// 「TS 注释写着单源、Rust 注释写着照抄 TS」维持一致，没有任何测试把它们连起来。
+fn render_vectors() -> String {
+    use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
+    use hm_core::game_type::is_battlegrounds_type;
+    use hm_data::arena::season::{arena_high_wins_threshold, arena_run_format};
+    use hm_data::clock::LocalTz;
+    use hm_data::matches::record::{
+        match_duration_bucket, match_month_key, match_opp_name_hits, match_rate_from_wl,
+        match_wl_of,
+    };
+    use serde_json::{json, Value};
+
+    let rate: Vec<Value> = [
+        (0, 0),
+        (3, 1),
+        (1, 2),
+        (2, 1),
+        (1, 1),
+        (5, 3),
+        (1, 6),
+        (7, 2),
+        (2, 5),
+    ]
+    .into_iter()
+    .map(|(w, l)| json!([w, l, match_rate_from_wl(w, l)]))
+    .collect();
+    let wl_inputs: [&[&str]; 4] = [
+        &[],
+        &["WON", "LOST", "TIED", "WON"],
+        &["LOST", "LOST", "WON"],
+        &["WON", "UNKNOWN"],
+    ];
+    let wl: Vec<Value> = wl_inputs
+        .iter()
+        .map(|results| {
+            let o = match_wl_of(results);
+            json!({
+                "results": results,
+                "out": {
+                    "w": o.w,
+                    "l": o.l,
+                    "tied": o.tied,
+                    "decided": o.decided,
+                    "total": o.total,
+                    "rate": o.rate,
+                },
+            })
+        })
+        .collect();
+    let duration: Vec<Value> = [0, 299, 300, 900, 901, 3600]
+        .into_iter()
+        .map(|sec| json!([sec, match_duration_bucket(sec)]))
+        .collect();
+    // 各月 15 日 12:00 UTC：任何时区下都落在同一个自然月（TS 用本地时区算）
+    let month: Vec<Value> = [
+        945_259_200_000_i64,
+        1_700_049_600_000,
+        1_705_320_000_000,
+        1_789_473_600_000,
+    ]
+    .into_iter()
+    .map(|ts| json!([ts, match_month_key(ts, LocalTz::Fixed(0))]))
+    .collect();
+    let opp: Vec<Value> = [
+        (Some("Foo#1234"), "foo"),
+        (Some("Foo#1234"), "1234"),
+        (Some("Foo#1234"), "bar"),
+        (Some("Foo#1234"), "  FOO#12  "),
+        (None, "x"),
+        (None, ""),
+        (Some("Bar"), "   "),
+    ]
+    .into_iter()
+    .map(|(name, q)| json!([name, q, match_opp_name_hits(name, q)]))
+    .collect();
+    let bg: Vec<Value> = [
+        Some("GT_BATTLEGROUNDS"),
+        Some("GT_BATTLEGROUNDS_DUO_FRIENDLY"),
+        Some("GT_RANKED"),
+        Some(""),
+        None,
+    ]
+    .into_iter()
+    .map(|gt| json!([gt, is_battlegrounds_type(gt)]))
+    .collect();
+    let ids = [
+        "CORE_CS2_029",
+        "VAN_EX1_001",
+        "core_EX1_002",
+        "CS2_029",
+        "CORE",
+        "",
+    ];
+    let strip: Vec<Value> = ids
+        .into_iter()
+        .map(|id| json!([id, strip_set_prefix(id)]))
+        .collect();
+    let lookup: Vec<Value> = ids
+        .into_iter()
+        .map(|id| json!([id, card_id_lookup_keys(id)]))
+        .collect();
+    let coin: Vec<Value> = [
+        "GAME_005",
+        "CORE_GAME_005",
+        "REV_COIN2",
+        "TLC_COIN1",
+        "JAIL_EVENT_COIN",
+        "GAME_005e",
+        "CS2_029",
+        "",
+    ]
+    .into_iter()
+    .map(|id| json!([id, is_the_coin(id)]))
+    .collect();
+    let format: Vec<Value> = [
+        (None, 3, 1),
+        (None, 5, 2),
+        (None, 6, 0),
+        (None, 2, 3),
+        (Some(ArenaMode::Normal), 7, 0),
+        (Some(ArenaMode::Underground), 1, 1),
+    ]
+    .into_iter()
+    .map(|(mode, wins, losses)| json!([mode, wins, losses, arena_run_format(mode, wins, losses)]))
+    .collect();
+    let threshold: Vec<Value> = [ArenaMode::Normal, ArenaMode::Underground]
+        .into_iter()
+        .map(|mode| json!([mode, arena_high_wins_threshold(mode)]))
+        .collect();
+    let vectors = json!({
+        "matchRateFromWl": rate,
+        "matchWlOf": wl,
+        "matchDurationBucket": duration,
+        "matchMonthKey": month,
+        "matchOppNameHits": opp,
+        "isBattlegroundsType": bg,
+        "stripSetPrefix": strip,
+        "cardIdLookupKeys": lookup,
+        "isTheCoin": coin,
+        "arenaRunFormat": format,
+        "arenaHighWinsThreshold": threshold,
+    });
+    let mut out = String::new();
+    out.push_str(HEADER);
+    out.push_str(
+        "// 展示口径对拍向量（C1-11）：Rust 实现算出的期望值；src/test/contractVectors.test.ts 用同一组输入跑 TS 复刻逐条比对。\n\n",
+    );
+    let _ = writeln!(
+        out,
+        "export const CONTRACT_VECTORS = {};",
+        serde_json::to_string_pretty(&vectors).expect("序列化对拍向量")
+    );
+    out
+}
+
 /// 全部生成物：文件名 → 内容。
 fn render_all() -> BTreeMap<String, String> {
     let mods = modules();
@@ -490,6 +652,7 @@ fn render_all() -> BTreeMap<String, String> {
         files.insert(m.file.to_string(), render_module(m, &owner));
     }
     files.insert("index.ts".to_string(), render_index(&mods));
+    files.insert("vectors.ts".to_string(), render_vectors());
     files
 }
 

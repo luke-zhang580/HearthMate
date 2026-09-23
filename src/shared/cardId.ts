@@ -1,6 +1,7 @@
 /**
- * 卡牌 id 归一（D-17 唯一实现）：主进程 cards / cloudParse / cloudStats / archetypes / metaStats /
- * firestonePack 与渲染层共用；不得在别处再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
+ * 卡牌 id 归一（D-17）：渲染层的唯一实现，不得在别处再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
+ * 口径源是 Rust `hm_core::card_id`（宿主侧卡库 / 云统计 / 原型都用它）；这里的复刻与 Rust 由生成的
+ * 对拍向量逐条锁住（C1-11，src/test/contractVectors.test.ts）。
  */
 
 /** 剥去 CORE_/VAN_ 集合前缀（大小写不敏感）。 */

@@ -79,27 +79,23 @@ export function arenaRecordTone(
 }
 
 /**
- * 竞技场页主列表口径：与 arenaSeason.arenaSeasonRecap / 高胜列表同一窗口——
- * 只取赛季起点之后的跑次。此前摘要按本补丁算、列表却铺全量，上个补丁的轮次会一直挂着。
- * seasonStart 为 0（无赛季信息）时退化为全部。
+ * 该赛制的「高胜」门槛：普通 = 满 5 胜，地下 = 10 胜以上。口径源是 Rust
+ * `hm_data::arena::season::arena_high_wins_threshold`（赛季摘要 `hs.arenaSeason.highWins` 按它数），
+ * 这里是渲染层的复刻，由生成的对拍向量锁住（C1-11，src/test/contractVectors.test.ts）。
  */
-export function arenaRunsInSeason<T extends { startTs: number }>(
-  runs: readonly T[],
-  seasonStart: number,
-): T[] {
-  if (!(seasonStart > 0)) return [...runs];
-  return runs.filter((r) => r.startTs >= seasonStart);
+export function arenaHighWinsThreshold(format: ArenaFormat): number {
+  return format === 'normal' ? 5 : 10;
 }
 
 /**
- * 「高胜场次」列表口径（R-27）：与 arenaSeason.arenaSeasonRecap 的 highWins 同一窗口——
- * 只取赛季起点之后的跑次。此前列表取全量 arenaCache 而摘要只算本赛季，两处数字对不上。
- * seasonStart 为 0（无赛季信息）时退化为全部。
+ * 「高胜场次」列表：与赛季摘要 `highWins` **同一门槛**（按赛制，C1-11）。此前列表一律按 ≥10 胜筛，
+ * D-15 起摘要把普通竞技场满 5 胜也算高胜，两处数字对不上。
+ *
+ * 赛季窗口不在这里筛：`get-arena-runs` 的载荷宿主已按同一个赛季起点筛过（R-27 / C1-11：
+ * 渲染层不再对已筛过的载荷再筛一遍，赛季起点变了由 appArena 重新拉取）。
  */
-export function arenaSeasonHighWinRuns<T extends { wins: number; startTs: number }>(
-  runs: readonly T[],
-  seasonStart: number,
-  minWins = 10,
-): T[] {
-  return arenaRunsInSeason(runs, seasonStart).filter((r) => r.wins >= minWins);
+export function arenaHighWinRuns<
+  T extends { wins: number; losses: number; format?: ArenaFormat; mode?: ArenaFormat },
+>(runs: readonly T[]): T[] {
+  return runs.filter((r) => r.wins >= arenaHighWinsThreshold(arenaRunFormat(r)));
 }

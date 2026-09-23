@@ -51,7 +51,7 @@ import {
 } from '../shared/fpSlices.js';
 import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../shared/overlay.js';
 import { makeScopedSlot } from '../shared/scopedSlot.js';
-import { arenaRunsInSeason, arenaSeasonHighWinRuns } from '../shared/arena.js';
+import { arenaHighWinRuns } from '../shared/arena.js';
 import type { DeckVM } from '../shared/contract/index.js';
 
 /* ---------- R-14：时长分桶单源 ---------- */
@@ -398,42 +398,22 @@ test('makeScopedSlot：嵌套按层恢复，body 抛出也不泄漏槽位', () =
   );
 });
 
-/* ---------- R-27：主列表 / 高胜场次与赛季窗口同一口径（摘要侧在 Rust hm-data::arena） ---------- */
+/* ---------- R-27 / C1-11：高胜场次与赛季摘要同一门槛（摘要侧在 Rust hm-data::arena） ---------- */
 
-test('arenaRunsInSeason：只取赛季窗口内的轮次', () => {
+test('arenaHighWinRuns：按赛制门槛筛（普通满 5 胜、地下 10 胜以上），与 hs.arenaSeason.highWins 同口径', () => {
   const runs = [
-    { id: 'old', startTs: 100, wins: 12, losses: 1 },
-    { id: 'in', startTs: 1000, wins: 4, losses: 2 },
-    { id: 'in2', startTs: 2000, wins: 0, losses: 0 },
+    { id: 'normal-5', wins: 5, losses: 1, format: 'normal' as const },
+    { id: 'normal-4', wins: 4, losses: 2, format: 'normal' as const },
+    { id: 'ug-10', wins: 10, losses: 3, format: 'underground' as const },
+    { id: 'ug-9', wins: 9, losses: 3, mode: 'underground' as const },
+    // 旧宿主没给 format / mode：超过 5 胜只可能是 12 胜 3 负的赛制
+    { id: 'legacy-11', wins: 11, losses: 2 },
   ];
-  const seasonStart = 1000;
-  const visible = arenaRunsInSeason(runs, seasonStart);
   assert.deepEqual(
-    visible.map((r) => r.id),
-    ['in', 'in2'],
+    arenaHighWinRuns(runs).map((r) => r.id),
+    ['normal-5', 'ug-10', 'legacy-11'],
+    '此前一律按 ≥10 胜筛：普通竞技场满 5 胜进了摘要的 highWins，却不在高胜列表里',
   );
-  assert.deepEqual(
-    arenaRunsInSeason(runs, 0).map((r) => r.id),
-    ['old', 'in', 'in2'],
-    '无赛季信息退化为全部',
-  );
-});
-
-test('arenaSeasonHighWinRuns：只取赛季窗口内的 ≥10 胜', () => {
-  const runs = [
-    { id: 'old-high', startTs: 100, wins: 12, losses: 1 },
-    { id: 'in-high', startTs: 1000, wins: 10, losses: 3 },
-    { id: 'in-high2', startTs: 2000, wins: 11, losses: 2 },
-    { id: 'in-low', startTs: 1500, wins: 9, losses: 3 },
-  ];
-  const seasonStart = 1000;
-  const high = arenaSeasonHighWinRuns(runs, seasonStart);
-  assert.deepEqual(
-    high.map((r) => r.id),
-    ['in-high', 'in-high2'],
-  );
-  // 无赛季信息（startTs 0）退化为全部
-  assert.equal(arenaSeasonHighWinRuns(runs, 0).length, 3);
 });
 
 /* ---------- R-24：卡图 URL 进 CSS url() 必须被引号包裹 ---------- */

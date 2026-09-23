@@ -31,12 +31,7 @@ import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
 import type { CardRowOpts } from './shared/cardRow.js';
 import { arenaPanelSlice } from '../../shared/fpSlices.js';
-import {
-  arenaRecordTone,
-  arenaRunFormat,
-  arenaRunsInSeason,
-  arenaSeasonHighWinRuns,
-} from '../../shared/arena.js';
+import { arenaRecordTone, arenaHighWinRuns, arenaRunFormat } from '../../shared/arena.js';
 import { arenaSynergyI18nKey } from '../../shared/overlay.js';
 
 interface AppArenaHost {
@@ -642,9 +637,10 @@ function renderArenaContent(state: AppState): void {
   const emptyErr = document.getElementById('arena-empty-err');
   const legend = document.getElementById('arena-legend');
   list.innerHTML = '';
-  // 与赛季摘要 / 高胜列表同一窗口：上个补丁的轮次不占主列表（R-27 主列表补齐）
   const season = state.hs.arenaSeason;
-  const visible = arenaRunsInSeason(arenaCache, season?.startTs ?? 0);
+  // 赛季窗口由宿主定：get-arena-runs 的载荷已按 hs.arenaSeason 的同一个起点筛过（R-27）；
+  // 渲染层不再对它再筛一遍（C1-11），起点变了 maybeRefetchArena 会重新拉取
+  const visible = arenaCache;
   const has = visible.length > 0;
   // 两份空态壳按加载结果切换（§5.6）：有缓存时失败只在列表顶上挂一行 `.note.err`，不吞列表
   empty?.classList.toggle('hidden', has || arenaLoadError);
@@ -683,8 +679,8 @@ function renderArenaContent(state: AppState): void {
     mkLadder('arena.classLadderNormal', ladders.normal);
   }
 
-  // 「高胜场次」与 season.highWins 同口径：只算本赛季窗口内（R-27）；无赛季信息时退回全部
-  const high = arenaSeasonHighWinRuns(visible, season?.startTs ?? 0).sort(
+  // 「高胜场次」与 season.highWins 同门槛（按赛制：普通满 5 胜、地下 10 胜以上，C1-11）
+  const high = arenaHighWinRuns(visible).sort(
     (a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0),
   );
   const highHost = sideHost('arena-high-wins-host', list);
@@ -893,7 +889,8 @@ function bindArenaRetry(): void {
 export async function maybeRefetchArena(force = false): Promise<void> {
   const state = liveState();
   if (!state) return;
-  const key = `${state.game.inGame}|${state.game.result ?? ''}|${getMatchesCache().length}`;
+  // 赛季起点进键：载荷按它筛（C1-11），补丁日起点一变就得重拉，否则上个补丁的轮次会挂着
+  const key = `${state.game.inGame}|${state.game.result ?? ''}|${getMatchesCache().length}|${state.hs.arenaSeason?.startTs ?? 0}`;
   if (!force && key === arenaKey && arenaLoaded && !arenaLoadError) return;
   arenaKey = key;
   const seq = ++arenaFetchSeq;
