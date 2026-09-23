@@ -1999,6 +1999,92 @@ mod tests {
         assert!(f.take_matches().is_empty(), "截断后的半局不记");
     }
 
+    /// IR-A-02（B1-02 残留）：观战好友一局后客户端只打了 `End Spectator Game`（好友下线 / 被踢回
+    /// 主界面，或 `End Spectator Mode` 随断线丢失），玩家回主界面、进竞技场、自己排队进对局——
+    /// 这一局必须照常记战绩。旧实现退出观战只认 `End Spectator Mode`、没有任何兜底：本次炉石会话内
+    /// 自己的全部对局 `local_resolved = false`，战绩静默不记、不报错，直到重启炉石。
+    /// 对照：连看同一好友、在竞技场界面点开好友观战、正常退出观战，三种都不得被兜底误伤。
+    #[test]
+    fn stale_spectating_is_cleared_when_queueing_an_own_game() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let game = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let loading = |prev: &str, curr: &str| {
+            format!(
+                "D 21:30:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode={prev} currMode={curr}"
+            )
+        };
+        let mark = |token: &str| {
+            vec![format!(
+                "D 21:00:00.0000000 ================== {token} =================="
+            )]
+        };
+        // 按给定前奏喂完，再喂一局自己的真实竞技场对局（DRAFT → GAMEPLAY 由前奏负责），返回记下的战绩数
+        let own_game_after = |prelude: &dyn Fn(&mut Engine)| -> usize {
+            let mut e = engine();
+            e.reset_session(
+                "Logs/Hearthstone_2026_09_10_21_35_00",
+                0,
+                hm_core::log::arena::SessionAnchor::default(),
+            );
+            prelude(&mut e);
+            for chunk in game.chunks(400) {
+                e.feed_power(chunk, false);
+            }
+            e.take_matches().len()
+        };
+        // 夹具：没有观战时这一局照常记
+        assert_eq!(
+            own_game_after(
+                &|e| e.feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")])
+            ),
+            1
+        );
+        // 陈旧观战：观战一局 → 只打 End Spectator Game → 回主界面 → 竞技场 → 自己排队
+        let stale = own_game_after(&|e| {
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Game"), false);
+            e.feed_loading(&[
+                loading("GAMEPLAY", "HUB"),
+                loading("HUB", "DRAFT"),
+                loading("DRAFT", "GAMEPLAY"),
+            ]);
+        });
+        assert_eq!(stale, 1, "自己排队进的对局不是观战，必须记战绩");
+
+        // 对照 1：连看同一好友——局间 End Spectator Game → 回主界面 → Start Spectator Game 被拉进下一局
+        let rewatch = own_game_after(&|e| {
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Game"), false);
+            e.feed_loading(&[loading("GAMEPLAY", "HUB")]);
+            e.feed_power(&mark("Start Spectator Game"), false);
+            e.feed_loading(&[loading("HUB", "GAMEPLAY")]);
+        });
+        assert_eq!(rewatch, 0, "连看好友仍是观战");
+        // 对照 2：在竞技场界面点开好友观战（观战标记先于进入 GAMEPLAY 到达）
+        let from_draft = own_game_after(&|e| {
+            e.feed_loading(&[loading("HUB", "DRAFT")]);
+            e.feed_power(&mark("Begin Spectating 2nd player"), false);
+            e.feed_loading(&[loading("DRAFT", "GAMEPLAY")]);
+        });
+        assert_eq!(from_draft, 0, "刚点开的观战不得被兜底清掉");
+        // 对照 3：正常退出观战
+        let ended = own_game_after(&|e| {
+            e.feed_power(&mark("Begin Spectating 1st player"), false);
+            e.feed_power(&mark("End Spectator Mode"), false);
+            e.feed_loading(&[loading("HUB", "DRAFT"), loading("DRAFT", "GAMEPLAY")]);
+        });
+        assert_eq!(ended, 1);
+    }
+
     /// B1-13：两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
     #[test]
     fn log_format_drift_surfaces_in_ingest_error() {
