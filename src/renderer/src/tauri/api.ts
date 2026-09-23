@@ -205,6 +205,9 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   // WP-4A（PR-02 / PR-01）
   'get-archetype-matrix': ['query'],
   'refresh-archetypes': ['payload'],
+  // WP-4E / F1-10：战绩回放（本机片段重放）与环境卡组（云统计开关下）
+  'get-match-replay': ['key'],
+  'get-meta-decks': ['query'],
 };
 
 /**
@@ -633,6 +636,8 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     // WP-4A：对阵矩阵（入参同战绩摘要）与应用内刷新原型库
     getArchetypeMatrix: (query) => call('get-archetype-matrix', query),
     refreshArchetypes: (payload) => call('refresh-archetypes', payload),
+    getMatchReplay: (key) => call('get-match-replay', key),
+    getMetaDecks: (format) => call('get-meta-decks', { format }),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
     getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),

@@ -664,6 +664,15 @@ impl Default for RateLimiter {
     }
 }
 
+/// `get-meta-decks` 入参（WP-4E）：`{ format }` 只认 `standard` / `wild`，缺省或其它一律 `standard`。
+#[must_use]
+pub fn parse_meta_decks_query(raw: Option<&Value>) -> String {
+    let format = obj(raw)
+        .and_then(|o| o.get("format"))
+        .and_then(Value::as_str);
+    hm_data::cloud::meta_decks::normalize_meta_format(format).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

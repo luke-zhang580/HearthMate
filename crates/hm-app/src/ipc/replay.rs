@@ -1,0 +1,275 @@
+//! WP-4E / F1-10：战绩回放与环境卡组两条通道。
+//!
+//! | 通道 | 入参 | 返回 |
+//! | --- | --- | --- |
+//! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`；没有片段 `notfound`、片段损坏 `corrupt`、读盘失败 `io` |
+//! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
+//!
+//! 两条都只读：片段由对局结束时的落库链写（`crate::app::deliver_drain`），这里只读回
+//! `<userData>/replays/` 并用 hm-core 重放；环境卡组的「一键导入」走既有 `deck-lib-save`
+//! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
+
+// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager as _, Window};
+
+use hm_data::matches::snippet::{read_snippet, snippet_dir, SnippetError};
+
+use crate::context::AppContext;
+use crate::ipc::{reply, validate};
+use crate::stores::Stores;
+
+/// 通道 `get-match-replay`：按战绩键找回本局 Power.log 片段，重放出逐回合快照 + 文字战报。
+#[tauri::command]
+pub async fn get_match_replay(
+    app: AppHandle,
+    window: Window,
+    key: Option<Value>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "get-match-replay") {
+        return Ok(denied);
+    }
+    let key = validate::parse_match_key(key.as_ref());
+    crate::ipc::blocking(app, move |app| {
+        let ctx = app.state::<AppContext>();
+        // 界面语言的整本字典：取一份就出锁，重放与写战报都在锁外
+        let dict = ctx.with(|c| c.i18n.all());
+        match_replay_payload(&ctx.stores(), &dict, &key)
+    })
+    .await
+}
+
+/// `get-match-replay` 的业务体（与命令分开，便于用真存储做行为测试）。
+///
+/// `dict` 是当前界面语言的 `locales` 字典（文字战报的模板来源）。
+pub(crate) fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &str) -> Value {
+    // 只有带来源键的战绩才可能有片段（旧记录的 `legacy:` / `ts:` 键没有）
+    let Some(source_key) = record_key.strip_prefix("source:").filter(|k| !k.is_empty()) else {
+        return reply::not_found();
+    };
+    let dir = snippet_dir(&stores.paths().user_data);
+    let snippet = match read_snippet(&dir, source_key) {
+        Ok(s) => s,
+        Err(SnippetError::NotFound) => return reply::not_found(),
+        Err(SnippetError::Corrupt(detail)) => {
+            tracing::warn!("[replay] 片段损坏（{source_key}）：{detail}");
+            return reply::err("corrupt");
+        }
+        Err(SnippetError::Io(detail)) => {
+            tracing::warn!("[replay] 读片段失败（{source_key}）：{detail}");
+            return reply::err("io");
+        }
+    };
+    let cards = crate::engine::SharedCards(stores.cards_snapshot());
+    let mut vm = hm_core::replay::replay_power_lines(snippet.lines(), Box::new(cards));
+    vm.truncated = snippet.meta.truncated.then_some(true);
+    let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);
+    vm.report = hm_core::replay::replay_report(&vm, &template);
+    json!({ "ok": true, "error": null, "replay": vm })
+}
+
+/// 通道 `get-meta-decks`：环境卡组榜（Firestone 公开统计；云统计开关下，D-11）。
+#[tauri::command]
+pub async fn get_meta_decks(
+    app: AppHandle,
+    window: Window,
+    query: Option<Value>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "get-meta-decks") {
+        return Ok(denied);
+    }
+    let format = validate::parse_meta_decks_query(query.as_ref());
+    crate::ipc::blocking(app, move |app| {
+        let ctx = app.state::<AppContext>();
+        meta_decks_payload(&ctx.stores(), &format)
+    })
+    .await
+}
+
+/// `get-meta-decks` 的业务体：取云服务工作副本（开关 / 切片按当前设置），锁外出网。
+///
+/// 云统计关着直接回 `disabled`，**一个请求都不发**（D-11「关掉云统计即不请求」）。
+pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> Value {
+    let mut round = stores.cloud_working_copy();
+    if !round.service.enabled {
+        return reply::err("disabled");
+    }
+    let http = stores.http();
+    let Some(load) = round.service.constructed_meta_decks(&*http, format) else {
+        return reply::unavailable();
+    };
+    let data = hm_core::types::MetaDecksVM {
+        decks: load.decks,
+        format: load.format,
+        rank: load.rank,
+        time: load.time,
+        updated_at: load.source_updated_at.map(|t| t as i64),
+        fetched_at: load.fetched_at as i64,
+        stale: !load.fresh,
+        source: "firestone".to_string(),
+    };
+    json!({ "ok": true, "error": null, "data": data })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{match_replay_payload, meta_decks_payload};
+    use crate::stores::{test_stores, SettingsSnapshot};
+    use hm_data::matches::snippet::{save_snippet, snippet_dir, snippet_path, SnippetCapture};
+    use hm_data::net::http_client::StubHttpClient;
+    use serde_json::Value;
+    use std::sync::Arc;
+
+    const SESSION: &str = "Logs/Hearthstone_2026_09_10_21_35_00";
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn zh_dict() -> Value {
+        let text =
+            std::fs::read_to_string(repo_root().join("locales/zh-CN.json")).expect("读 zh-CN.json");
+        serde_json::from_str(&text).expect("解析 zh-CN.json")
+    }
+
+    /// 真实竞技场局过生产解析器截成片段，存进这份存储的 `replays/`；返回来源键。
+    fn stage_real_snippet(stores: &crate::stores::Stores) -> String {
+        let text = std::fs::read_to_string(
+            repo_root().join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let mut parser = hm_core::log::power::PowerLogParser::new();
+        let mut cap = SnippetCapture::new();
+        let mut events = Vec::new();
+        for line in text
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .filter(|l| !l.is_empty())
+        {
+            let before = events.len();
+            parser.handle_line_into(line, &mut events);
+            cap.observe_line(line, &events[before..], SESSION);
+        }
+        let key =
+            hm_core::tracker::match_::match_source_key_for_session(SESSION, "21:37:31.5476207")
+                .expect("来源键");
+        let snippet = cap.claim(&key).expect("片段");
+        save_snippet(&snippet_dir(&stores.paths().user_data), &snippet).expect("写盘");
+        key
+    }
+
+    #[test]
+    fn match_replay_payload_replays_saved_snippet_with_localized_report() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let key = stage_real_snippet(&stores);
+        let out = match_replay_payload(&stores, &zh_dict(), &format!("source:{key}"));
+        assert_eq!(out["ok"], Value::Bool(true), "{out}");
+        let replay = &out["replay"];
+        assert_eq!(replay["result"], "WON");
+        assert_eq!(replay["bgMode"], Value::Bool(false));
+        let turns = replay["turns"].as_array().expect("turns");
+        assert_eq!(turns.len(), 12);
+        assert_eq!(turns[0]["side"], "opp", "后手：第 1 个日志回合是对手的");
+        let report: Vec<&str> = replay["report"]
+            .as_array()
+            .expect("report")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(report.first().copied(), Some("第 1 回合 · 对手"));
+        assert_eq!(report.last().copied(), Some("结果：胜利"));
+        assert!(replay.get("truncated").is_none(), "没截断就不写这个键");
+    }
+
+    #[test]
+    fn match_replay_payload_reports_missing_and_corrupt_snippets() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let dict = zh_dict();
+        // 旧记录（没有来源键）与没有片段的局：notfound，目录也不会被建出来（R2）
+        for key in ["legacy:abc", "ts:123", "source:", ""] {
+            assert_eq!(
+                match_replay_payload(&stores, &dict, key)["error"],
+                "notfound",
+                "{key}"
+            );
+        }
+        let missing = hm_core::util::sha256_hex(b"x");
+        assert_eq!(
+            match_replay_payload(&stores, &dict, &format!("source:{missing}"))["error"],
+            "notfound"
+        );
+        assert!(!snippet_dir(&stores.paths().user_data).exists());
+        // 损坏的片段：corrupt，不 panic
+        let replays = snippet_dir(&stores.paths().user_data);
+        std::fs::create_dir_all(&replays).expect("建目录");
+        std::fs::write(snippet_path(&replays, &missing), b"\x1f\x8b\x08 broken").expect("写坏文件");
+        assert_eq!(
+            match_replay_payload(&stores, &dict, &format!("source:{missing}"))["error"],
+            "corrupt"
+        );
+    }
+
+    #[test]
+    fn meta_decks_query_only_accepts_standard_or_wild() {
+        use crate::ipc::validate::parse_meta_decks_query;
+        use serde_json::json;
+        assert_eq!(
+            parse_meta_decks_query(Some(&json!({ "format": "wild" }))),
+            "wild"
+        );
+        assert_eq!(
+            parse_meta_decks_query(Some(&json!({ "format": "twist" }))),
+            "standard"
+        );
+        assert_eq!(parse_meta_decks_query(Some(&json!("wild"))), "standard");
+        assert_eq!(parse_meta_decks_query(None), "standard");
+    }
+
+    /// D-11：云统计关着回 `disabled` 且一个请求都不发；打开后按当前切片拉取并回 MetaDecksVM。
+    #[test]
+    fn meta_decks_payload_respects_cloud_switch() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let stub = Arc::new(StubHttpClient::new());
+        stores.set_http_for_test(stub.clone());
+        let off = meta_decks_payload(&stores, "standard");
+        assert_eq!(off["ok"], Value::Bool(false));
+        assert_eq!(off["error"], "disabled");
+        assert_eq!(stub.call_count(""), 0);
+
+        let _ = stores.apply_cloud_settings(&SettingsSnapshot {
+            cloud_stats_enabled: true,
+            ..SettingsSnapshot::default()
+        });
+        let base = stores
+            .cloud_working_copy()
+            .service
+            .endpoints_base()
+            .trim_end_matches('/')
+            .to_string();
+        let url = format!(
+            "{base}/constructed/stats/decks/standard/legend-diamond/last-patch/overview-from-hourly.gz.json"
+        );
+        let sample = std::fs::read_to_string(
+            repo_root().join("fixtures/cloud/constructed-decks-sample.json"),
+        )
+        .expect("读环境卡组夹具");
+        stub.route_bytes(&url, sample.into_bytes());
+        let on = meta_decks_payload(&stores, "standard");
+        assert_eq!(on["ok"], Value::Bool(true), "{on}");
+        assert_eq!(stub.call_count(&url), 1);
+        let data = &on["data"];
+        assert_eq!(data["source"], "firestone");
+        assert_eq!(data["format"], "standard");
+        assert_eq!(data["stale"], Value::Bool(false));
+        assert_eq!(data["decks"].as_array().map(Vec::len), Some(8));
+        assert_eq!(data["decks"][0]["klass"], "WARRIOR");
+        assert!(data["updatedAt"].as_i64().is_some_and(|t| t > 0));
+    }
+}

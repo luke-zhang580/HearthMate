@@ -11,6 +11,7 @@
 //! | [`clear`] | 「手动清除战绩」的先备份后清空顺序与结果形态 |
 //! | [`pending`] | 落库失败的受控重试队列与退出前 spill |
 //! | [`insights`] | 战绩的二次统计：留牌统计（WP-4B，F1-02） |
+//! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（WP-4E，新文件 `replays/`） |
 //!
 //! # 卡组码 → 牌表指纹
 //!
@@ -27,6 +28,7 @@ pub mod filter;
 pub mod insights;
 pub mod pending;
 pub mod record;
+pub mod snippet;
 pub mod store;
 
 pub use archive::{

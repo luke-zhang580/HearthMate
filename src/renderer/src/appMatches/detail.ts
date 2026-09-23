@@ -8,6 +8,7 @@ import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host, st, hooks } from './state.js';
 import { matchRecordKey } from './filters.js';
 import { renderPlayedList, renderMatchTimeline } from './replay.js';
+import { makeBoardReplayButton, renderBoardReplaySection } from './boardReplay.js';
 import { icon, makeButton, setButtonIcon } from './ui.js';
 import { renderMatchMulligan } from './mulligan.js';
 
@@ -139,7 +140,11 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
       });
   });
   actions.append(exportReplay);
+  // 逐回合复盘（WP-4E / F1-10）：只有带来源键的战绩才可能存过本局 Power.log 片段
+  if (m.sourceKey) actions.append(makeBoardReplayButton(recordKey));
   td.append(actions);
+  const boardReplay = renderBoardReplaySection(recordKey);
+  if (boardReplay) td.append(boardReplay);
 
   const grid = document.createElement('div');
   grid.className = 'match-detail-grid';

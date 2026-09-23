@@ -69,6 +69,9 @@ pub mod util;
 /// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
 pub mod game_type;
 
+/// 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10）。
+pub mod replay;
+
 /// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

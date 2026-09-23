@@ -682,6 +682,17 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             hm_data::clock::system_now_ms(),
         );
     }
+
+    // 5. 本局 Power.log 片段（WP-4E / F1-10）：新文件 `<userData>/replays/`，同键已存在（追赶重放）
+    //    不重写；写盘失败只记日志，不影响战绩与广播
+    if !drain.snippets.is_empty() {
+        let dir = hm_data::matches::snippet::snippet_dir(&stores.paths().user_data);
+        for snippet in &drain.snippets {
+            if let Err(e) = hm_data::matches::snippet::save_snippet(&dir, snippet) {
+                tracing::warn!("[replay] 片段写盘失败（{}）：{e}", snippet.source_key);
+            }
+        }
+    }
     changed
 }
 

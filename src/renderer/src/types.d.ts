@@ -101,6 +101,19 @@ type MatchRecord = import('../../shared/contract/index.js').MatchRecord & { reco
 
 type MatchSummaryBucket = import('../../shared/contract/index.js').MatchSummaryBucket;
 
+/* ---- WP-4E / F1-10：战绩回放与环境卡组 ---- */
+type ReplayCardVM = import('../../shared/contract/index.js').ReplayCardVM;
+
+type ReplaySideVM = import('../../shared/contract/index.js').ReplaySideVM;
+
+type ReplayTurnVM = import('../../shared/contract/index.js').ReplayTurnVM;
+
+type MatchReplayVM = import('../../shared/contract/index.js').MatchReplayVM;
+
+type MetaDeckVM = import('../../shared/contract/index.js').MetaDeckVM;
+
+type MetaDecksVM = import('../../shared/contract/index.js').MetaDecksVM;
+
 type MatchSummary = import('../../shared/contract/index.js').MatchSummary;
 
 type SavedDeck = import('../../shared/contract/index.js').SavedDeck;
@@ -498,6 +511,20 @@ interface MainApi {
     | { ok: true; added?: number; count?: number; origin?: ArchetypeLibraryVM['origin'] }
     | ArchetypeRefreshFail
   >;
+  /**
+   * 战绩逐回合回放（WP-4E / F1-10）：本局保存的 Power.log 片段经 hm-core 重放出的快照 + 文字战报。
+   * 失败 `error`：`notfound`（旧记录 / 没存下 / 已被淘汰）、`corrupt`（片段损坏）、`io`。
+   */
+  getMatchReplay(
+    key: string,
+  ): Promise<{ ok: true; error: null; replay: MatchReplayVM } | { ok: false; error: string }>;
+  /**
+   * 环境卡组榜（WP-4E / PR-09；Firestone 公开统计，云统计开关下）。云统计关着回
+   * `disabled` 且主进程不发任何请求（D-11）；取不到回 `unavailable`。
+   */
+  getMetaDecks(
+    format: 'standard' | 'wild',
+  ): Promise<{ ok: true; error: null; data: MetaDecksVM } | { ok: false; error: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

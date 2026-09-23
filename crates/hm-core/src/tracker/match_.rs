@@ -41,6 +41,17 @@ pub fn match_source_key(session_key: &str, log_time: &str) -> String {
     crate::util::sha256_hex(&buf)
 }
 
+/// 会话目录 + CREATE_GAME 行时刻 → 战绩来源键，与 [`Tracker`] 开局时写进
+/// `cs.match_source_key` 的**同一口径**（会话键先取目录名并转小写）。
+///
+/// WP-4E：本局 Power.log 片段按它归档，事后凭战绩的 `sourceKey` 找回。会话键为空时 `None`
+/// （此时战绩也没有来源键）。
+#[must_use]
+pub fn match_source_key_for_session(log_session_key: &str, log_time: &str) -> Option<String> {
+    let key = super::stable_session_key(log_session_key)?;
+    (!key.is_empty()).then(|| match_source_key(&key, log_time))
+}
+
 impl Tracker {
     /// 行内时间 → 绝对毫秒（TS `logTimestamp`，L7）。
     ///
@@ -423,6 +434,26 @@ mod tests {
         assert_eq!(a.len(), 64);
         // 与 TS 的 `createHash('sha256').update(`${key}\0${logTime}`)` 等价
         assert_eq!(a, crate::util::sha256_hex(b"sess\x0012:00:00.0"));
+    }
+
+    /// WP-4E：片段归档键与开局时写进 `cs.match_source_key` 的同一口径——会话键取目录名、转小写，
+    /// 两种路径分隔符与末尾分隔符都不影响结果；会话键为空时没有来源键。
+    #[test]
+    fn session_source_key_uses_lowercased_dir_name() {
+        let lt = "21:37:31.5476207";
+        let got = super::match_source_key_for_session(
+            "C:\\Games\\Logs\\Hearthstone_2026_09_10_21_35_00\\",
+            lt,
+        );
+        assert_eq!(
+            got,
+            Some(match_source_key("hearthstone_2026_09_10_21_35_00", lt))
+        );
+        assert_eq!(
+            super::match_source_key_for_session("Logs/Hearthstone_2026_09_10_21_35_00", lt),
+            got
+        );
+        assert_eq!(super::match_source_key_for_session("", lt), None);
     }
 }
 

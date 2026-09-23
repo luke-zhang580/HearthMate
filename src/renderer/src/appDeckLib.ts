@@ -17,6 +17,7 @@ import {
   type DeckLibReloadOpts,
 } from '../../shared/deckLibReload.js';
 import { renderBarSummary } from './appMatches.js';
+import { initMetaDecks } from './appMetaDecks.js';
 
 interface AppDeckLibHost {
   $(sel: string): HTMLElement;
@@ -31,6 +32,13 @@ let lastDeckLibFp = '';
 export function initAppDeckLib(h: AppDeckLibHost): void {
   ui = h;
   bindDeckLibNav();
+  // 环境卡组（WP-4E / PR-09）：导入成功后强制重载列表（变更后必须 force，X-06）
+  initMetaDecks({
+    api: h.api,
+    onImported: () => {
+      void reloadDeckLib({ force: true });
+    },
+  });
 }
 
 function markDeckLibNav(anchor: string): void {

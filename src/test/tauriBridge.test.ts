@@ -303,11 +303,11 @@ for (const which of ['main', 'overlay'] as const) {
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 
-test('暴露面：主窗 60 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
+test('暴露面：主窗 62 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
   const mod = await loadApi();
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
-  assert.equal(main.length, 60, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  assert.equal(main.length, 62, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
   // 14 个与归档 preload-overlay.ts 同名（D-5 删了 simulateBgBattle）+ WP-3A 的 onOverlayPeek（锁定态 Alt 临时交互，D-12）
   assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
   assert.ok(overlay.includes('onOverlayPeek'));
@@ -323,6 +323,9 @@ test('暴露面：主窗 60 个成员、悬浮层 15 个成员，特权面不下
     'skinImport',
     'setLang',
     'onClipboardDeck',
+    // WP-4E：读本机回放片段 / 出网取环境卡组，只在主窗
+    'getMatchReplay',
+    'getMetaDecks',
   ])
     assert.equal(overlay.includes(privileged), false, `${privileged} 不得出现在悬浮层暴露面`);
 });
@@ -336,6 +339,8 @@ test('主窗：常用通道的命令名与具名参数；setSetting 不做键过
   await call<Promise<unknown>>(api, 'getDeckStats', 'AAECAQ==', '快攻');
   await call<Promise<unknown>>(api, 'exportMatchesCsv');
   await call<Promise<unknown>>(api, 'exportMatchReplay', 'source:k');
+  await call<Promise<unknown>>(api, 'getMatchReplay', 'source:k');
+  await call<Promise<unknown>>(api, 'getMetaDecks', 'wild');
   assert.deepEqual(host.invokes, [
     { cmd: 'set_lang', args: { lang: 'en-US' } },
     { cmd: 'set_setting', args: { patch: { obsPassword: 'secret', overlayPosDeck: 1 } } },
@@ -346,6 +351,9 @@ test('主窗：常用通道的命令名与具名参数；setSetting 不做键过
       cmd: 'export_match_replay',
       args: { payload: { key: 'source:k', preserveRealNames: false } },
     },
+    // WP-4E：战绩键原样传；环境卡组的格式包成 { format }
+    { cmd: 'get_match_replay', args: { key: 'source:k' } },
+    { cmd: 'get_meta_decks', args: { query: { format: 'wild' } } },
   ]);
 });
 

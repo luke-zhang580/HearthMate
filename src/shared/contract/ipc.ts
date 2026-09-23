@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { MatchRecord } from './records.js';
+import type { MatchRecord, MatchSide } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -37,3 +37,153 @@ export type SearchCardsReply = { cards: Array<SearchCardRow>,
 truncated: boolean, };
 
 export type HeroDbfReply = { ok: boolean, error: string | null, dbfId?: number, };
+
+export type ReplayCardVM = { cardId: string, name: string, 
+/**
+ * 随从攻击（场上 / 阵容才有）
+ */
+atk?: number, 
+/**
+ * 随从剩余生命（HEALTH − DAMAGE）
+ */
+health?: number, };
+
+export type ReplaySideVM = { 
+/**
+ * 英雄剩余生命（HEALTH − DAMAGE，不含护甲）；缺标签时缺省
+ */
+heroHp?: number, heroArmor?: number, 
+/**
+ * 手牌张数
+ */
+hand: number, 
+/**
+ * 牌库张数
+ */
+deck: number, 
+/**
+ * 法力水晶（RESOURCES）
+ */
+manaMax?: number, 
+/**
+ * 回合末场上随从（入场序）
+ */
+board: Array<ReplayCardVM>, 
+/**
+ * 本回合打出的牌（按打出顺序；只在行动方一侧有值）
+ */
+played: Array<ReplayCardVM>, };
+
+export type ReplayBgVM = { 
+/**
+ * 剩余生命（不含护甲）
+ */
+health?: number, armor?: number, techLevel?: number, 
+/**
+ * 当时的排行榜名次
+ */
+place?: number, 
+/**
+ * 本轮战斗开始时的我方阵容
+ */
+board: Array<ReplayCardVM>, 
+/**
+ * 本轮交手的对手英雄名
+ */
+opponent?: string, };
+
+export type ReplayTurnVM = { 
+/**
+ * 日志 TURN（构筑是半回合计数；战棋是本轮战斗的 TURN）
+ */
+turn: number, 
+/**
+ * 游戏回合（双方各走一次 = 1；战棋 = 第几轮）
+ */
+round: number, 
+/**
+ * 本回合行动方（战棋恒 `me`）
+ */
+side: MatchSide, me: ReplaySideVM, opp: ReplaySideVM, 
+/**
+ * 战棋专有部分；构筑缺省
+ */
+bg?: ReplayBgVM, };
+
+export type MatchReplayVM = { bgMode: boolean, turns: Array<ReplayTurnVM>, gameType?: string, 
+/**
+ * `WON` / `LOST` / `TIED`；片段里没有结算时缺省
+ */
+result?: string, 
+/**
+ * 战棋最终名次
+ */
+bgPlace?: number, 
+/**
+ * 片段保存时超出上限被截断（后半局缺失）
+ */
+truncated?: boolean, 
+/**
+ * 快照数到了上限，之后的回合没有列出
+ */
+turnsCapped?: boolean, 
+/**
+ * 重放的日志行数
+ */
+lines: number, 
+/**
+ * 文字战报（本地逐回合叙述，不含 AI；按界面语言）
+ */
+report: Array<string>, };
+
+export type MetaDeckVM = { deckCode: string, 
+/**
+ * 大写职业码（与 `MatchRecord.myClass` 同口径，如 `DEATHKNIGHT`）
+ */
+klass: string, 
+/**
+ * 上游原型 id；缺省为 0
+ */
+archetypeId: number, 
+/**
+ * 上游原型名（英文短名，如 `dragon-warrior`）；缺省为空串
+ */
+archetypeName: string, 
+/**
+ * 胜率 0–100
+ */
+winrate: number, 
+/**
+ * 场次
+ */
+games: number, };
+
+export type MetaDecksVM = { decks: Array<MetaDeckVM>, 
+/**
+ * `standard` / `wild`
+ */
+format: string, 
+/**
+ * 段位切片（云统计设置里的构筑段位）
+ */
+rank: string, 
+/**
+ * 时间窗切片（云统计设置里的构筑时间窗）
+ */
+time: string, 
+/**
+ * 数据源自报的更新时间（epoch ms）
+ */
+updatedAt?: number, 
+/**
+ * 本地抓取 / 缓存落盘时间（epoch ms）
+ */
+fetchedAt: number, 
+/**
+ * 网络失败、用的是过期缓存
+ */
+stale: boolean, 
+/**
+ * 数据来源标注（恒 `firestone`，界面按它写出处与「未获授权、仅供个人使用」）
+ */
+source: string, };

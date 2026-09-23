@@ -61,6 +61,8 @@
     "allow-get-about-info",
     "allow-open-app-dir",
     "allow-get-archetype-matrix",
-    "allow-refresh-archetypes"
+    "allow-refresh-archetypes",
+    "allow-get-match-replay",
+    "allow-get-meta-decks"
   ]
 }

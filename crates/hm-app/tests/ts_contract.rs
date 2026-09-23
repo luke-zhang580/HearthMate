@@ -315,6 +315,14 @@ fn modules() -> Vec<Module> {
                 SearchCardRow,
                 SearchCardsReply,
                 HeroDbfReply,
+                // WP-4E / F1-10：回放与环境卡组（get-match-replay / get-meta-decks 的返回体）
+                ReplayCardVM,
+                ReplaySideVM,
+                ReplayBgVM,
+                ReplayTurnVM,
+                MatchReplayVM,
+                MetaDeckVM,
+                MetaDecksVM,
             ],
         },
     ]

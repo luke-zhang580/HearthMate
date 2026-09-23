@@ -897,6 +897,96 @@ tr.match-detail-row td {
   margin: 0 0 8px;
 }
 
+/* 逐回合复盘（WP-4E / F1-10）：本机 Power.log 片段重放出的快照 + 文字战报 */
+.match-board-replay {
+  margin: 12px 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--hm-line);
+}
+
+.match-board-replay h3 {
+  font: 600 13px/18px var(--hm-font);
+  color: var(--hm-text-2);
+  margin: 0 0 4px;
+}
+
+.match-board-replay h4 {
+  font: 600 12px/16px var(--hm-font);
+  color: var(--hm-text-2);
+  margin: 10px 0 4px;
+}
+
+.match-board-replay-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.match-board-replay-side {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
+}
+
+.match-board-replay-side h4 {
+  margin-top: 0;
+}
+
+.match-board-replay-stat {
+  margin: 0 0 6px;
+  font: 400 12px/16px var(--hm-font);
+}
+
+.match-board-replay-cards ul {
+  margin: 2px 0 6px;
+  padding-left: 16px;
+}
+
+.match-replay-report {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
+  font: 400 12px/18px var(--hm-font);
+  white-space: pre-wrap;
+}
+
+/* 卡组库 · 环境卡组（WP-4E / PR-09） */
+.meta-decks-toolbar {
+  margin: 0 0 8px;
+}
+
+.meta-deck-list {
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-md);
+}
+
+.meta-deck-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+}
+
+.meta-deck-row + .meta-deck-row {
+  border-top: 1px solid var(--hm-line);
+}
+
+.meta-deck-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-deck-stats {
+  flex: none;
+}
+
 /* 名次墙：柱轨道 BG_PLACE_WALL_TRACK_PX(40) + 2px 间距 + 一行 11px 名次标签。
    [LOCK] renderShellFixes P2-27：`.bg-place-wall { height: 60px }` 与
    `.bg-place-wall .col i { flex-shrink: 0 }` 两条字面锁定。 */

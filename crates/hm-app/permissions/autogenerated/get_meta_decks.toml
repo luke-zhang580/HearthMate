@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-meta-decks"
+description = "Enables the get_meta_decks command without any pre-configured scope."
+commands.allow = ["get_meta_decks"]
+
+[[permission]]
+identifier = "deny-get-meta-decks"
+description = "Denies the get_meta_decks command without any pre-configured scope."
+commands.deny = ["get_meta_decks"]

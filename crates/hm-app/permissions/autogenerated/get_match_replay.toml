@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-match-replay"
+description = "Enables the get_match_replay command without any pre-configured scope."
+commands.allow = ["get_match_replay"]
+
+[[permission]]
+identifier = "deny-get-match-replay"
+description = "Denies the get_match_replay command without any pre-configured scope."
+commands.deny = ["get_match_replay"]
