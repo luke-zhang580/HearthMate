@@ -2338,6 +2338,25 @@ html[data-locked='true'] .panel > .resize-grip {
   display: none;
 }
 
+/* UX-3：锁定态常驻小锁角标（标题行，i-lock）。锁定后工具条整体隐藏，这是面板上唯一能看出
+   「现在点不到、要按住 Alt / 去托盘解锁」的标识；说明走 data-i18n-tip，按住 Alt 悬停可读。
+   独立面板窗不写 data-locked（没有穿透语义），角标不出。 */
+.lock-badge {
+  display: none;
+  flex: none;
+  align-items: center;
+  color: var(--hm-text-3);
+}
+
+.lock-badge .ic {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-locked='true'] .lock-badge {
+  display: inline-flex;
+}
+
 /* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
    此刻指针落在面板上会被悬浮层接住，松开 Alt 即恢复穿透。主播遮罩不描（它不是信息面板）。 */
 html[data-peek='true'] .panel:not(.streamer-mask) {

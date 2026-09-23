@@ -165,6 +165,21 @@ test('UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的�
   assert.match(halo, /text-shadow: var\(--hm-text-halo\);/);
 });
 
+test('UX-3：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示', () => {
+  const html = read('src/renderer/overlay.html');
+  for (const id of ['deck-title', 'opp-title', 'bg-title']) {
+    const at = html.indexOf(`id="${id}"`);
+    assert.ok(at > 0, `找不到 #${id}`);
+    const row = html.slice(at, html.indexOf('</div>', at));
+    assert.match(row, /class="lock-badge"/, `#${id} 所在标题行没有锁定角标`);
+    assert.match(row, /data-i18n-tip="status\.overlay\.locked"/);
+    assert.match(row, /href="#i-lock"/);
+  }
+  const css = read(OVERLAY);
+  assert.match(ruleBody(css, '\n.lock-badge {'), /display: none;/, '解锁态不该常挂锁标');
+  assert.match(ruleBody(css, "html[data-locked='true'] .lock-badge {"), /display: inline-flex;/);
+});
+
 test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
   const tokens = read(TOKENS);
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出

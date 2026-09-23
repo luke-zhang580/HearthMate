@@ -435,6 +435,21 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       },
     );
 
+    await t.test('UX-3：锁定角标带本地化说明，窗壳按锁定态打 data-locked（CSS 据此显隐）', () => {
+      const html = ctx.document.documentElement as unknown as HTMLElement;
+      const badges = [
+        ...(ctx.document.querySelectorAll('.panel .lock-badge') as unknown as HTMLElement[]),
+      ];
+      assert.equal(badges.length, 3, '卡组 / 对手 / 战棋三块面板各一枚锁定角标');
+      for (const b of badges) {
+        assert.equal(b.getAttribute('data-tip'), ZH['status.overlay.locked'], '角标没有说明 tip');
+      }
+      h.show(baseState({ settings: { clickThroughLocked: true } }));
+      assert.equal(html.dataset.locked, 'true');
+      h.show(baseState());
+      assert.equal(html.dataset.locked, 'false');
+    });
+
     await flush();
   });
 });
