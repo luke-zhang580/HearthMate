@@ -1671,15 +1671,22 @@ function handleOverlayPeek(active: boolean): void {
   if (cardPopCtl.activeCardId()) hideCardPop();
 }
 
-/** 处理一条热键推送；载荷先过 shared 的校验，认不出来就什么都不做 */
+/**
+ * 处理一条热键推送；载荷先过 shared 的校验，认不出来就什么都不做。
+ *
+ * IR-F-05：`toggle-lock` / `next-deck` 的权威动作宿主已经做过（hm-app hotkeys.rs::run_hotkey
+ * 先翻设置 / 换卡组，再推这条事件），这里**只做反馈**——再写一次设置 / 再导入一次，就是
+ * 每扇收到事件的窗口（全屏层 + 最多 4 扇独立面板窗）各执行一遍：锁定在 80 ms 广播去抖里互相抵消，
+ * 下一套卡组连跳几套。只有 `toggle-panel` 是纯渲染层的显隐，宿主只转发。
+ */
 function handleOverlayHotkey(raw: unknown): void {
   const ev = parseOverlayHotkey(raw);
   if (!ev || !state) return;
   if (ev.action === 'toggle-lock') {
-    const next = !state.settings.clickThroughLocked;
-    void api.setSetting({ clickThroughLocked: next });
+    // 宿主刚翻转过；这一帧的 state 多半还是翻转前的值，按它推断翻转后的方向
+    const nowLocked = !state.settings.clickThroughLocked;
     // 解锁：把工具条亮出来；锁定：顺手收起弹层与图例，免得它们留在屏幕上还点不到
-    if (next) {
+    if (nowLocked) {
       closeToolPops();
       hideLegend();
     } else {
@@ -1694,7 +1701,7 @@ function handleOverlayHotkey(raw: unknown): void {
     render();
     return;
   }
-  void switchToNextDeck();
+  // next-deck：宿主已换好并广播，新卡组随下一帧 state 到达，这里什么都不用做
 }
 
 async function main(): Promise<void> {
