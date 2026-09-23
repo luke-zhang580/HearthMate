@@ -43,10 +43,45 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁，**锁序**固定为下表自上而下，跨存储操作必须按序取、且尽量不嵌套：
+//! 每个存储各一把锁（共 19 把），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
+//! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
+//! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
 //!
-//! `cards_load_gate` → `cards` → `matches` → `pending` → `arena` → `deck_lib` → `quality` →
-//! `cloud_config` → `meta` → `archetypes` → `cloud` → `cloud_state` → `art` → `official` → `memo`
+//! <!-- lock-order:begin -->
+//! | 秩 | 字段 | 类型 | 持着它还会取（出处） |
+//! | --- | --- | --- | --- |
+//! | 1 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族） |
+//! | 2 | `matches` | `Mutex<MatchStore>` | — |
+//! | 3 | `spill` | `Mutex<PendingMatchSpill>` | — |
+//! | 4 | `queue` | `Mutex<PendingQueue>` | — |
+//! | 5 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
+//! | 6 | `arena` | `Mutex<ArenaStore>` | `cards` 读锁（`ArenaStore` 经 `CardsRarity` 查稀有度） |
+//! | 7 | `deck_lib` | `Mutex<DeckLibrary>` | — |
+//! | 8 | `quality` | `Mutex<QualityStore>` | — |
+//! | 9 | `cards` | `Arc<RwLock<CardsDb>>` | `cloud_state` 读锁（`build_arena_run_rows` / `build_arena_offer`） |
+//! | 10 | `cards_ro` | `RwLock<Arc<CardsDb>>` | —（只取 / 换 `Arc`） |
+//! | 11 | `cloud_config` | `Mutex<CloudConfig>` | `cloud`、`cloud_state` 写锁、`meta` 写锁（`commit_cloud_round` / `apply_cloud_settings`） |
+//! | 12 | `meta` | `RwLock<MetaStatsDb>` | — |
+//! | 13 | `archetypes` | `RwLock<ArchetypeDb>` | `cloud_state` 读锁（`cloud_shard` 未命中时的构建） |
+//! | 14 | `cloud` | `Mutex<CloudStatsService>` | — |
+//! | 15 | `cloud_state` | `RwLock<CloudState>` | — |
+//! | 16 | `art` | `Mutex<CardArtCache>` | — |
+//! | 17 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
+//! | 18 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
+//! | 19 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
+//! <!-- lock-order:end -->
+//!
+//! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
+//! 新读者也要等。于是「T1 持 A 读、等 B 读」+「T2 持 B 读、等 A 读」+ A、B 上各一个排队写者
+//! 即成环；生产里写者常驻（每帧 `flush_now` 的 [`Stores::schedule_constructed_refresh`]、
+//! 竞技场期间的 [`ensure_arena_class_stats`]、卡库下载 / 切语言）。旧实现的两处反序——
+//! `arena_runs_view` 持 `memo` 构建（构建里读 `cloud_state`）对 `cloud_shard` 持 `cloud_state`
+//! 取 `memo`、`build_arena_run_rows` 先 `cloud_state` 后 `cards` 对 `build_arena_offer` 先 `cards`
+//! 后 `cloud_state`——都已按上表改正，每帧那两个写者也改成「先读锁比较、真要改才取写锁」。
+//!
+//! 与 `Stores` 之外的锁：`Ctx` → `quality` / `archetypes`（Tracker 在 `Ctx` 锁内经
+//! [`QualityBridge`] / [`ArchetypeBridge`] 取）；反过来**持着任何存储锁都不得进 `Ctx`**。
 //!
 //! 云统计三把锁（AR-01 / FN-D-02）：`cloud_config`（开关 / 切片 / 代际）与 `cloud`（服务本体）
 //! **都不跨网络持有**——一轮刷新是「持 `cloud` 取工作副本 → 锁外出网 → 持 `cloud_config`
@@ -79,7 +114,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
@@ -121,6 +156,7 @@ use hm_data::net::policy::resolve_proxy_config;
 use hm_data::quality::QualityStore;
 
 use crate::context::AppContext;
+use crate::lock_order::{read_ranked, write_ranked, LockRank, OrderedMutex, OrderedRwLock, Ranked};
 
 /* ───────────────────────────── 常量 ───────────────────────────── */
 
@@ -340,6 +376,9 @@ pub struct CloudRound {
 ///
 /// 每次重建 `rev` +1：分片广播按 revision 判变（[`crate::state::ShardValue`]，AR-06），
 /// 与 TS 的「按引用判变」同义——键没变 → 同一个 `rev`、同一个 `Arc<Value>`，不深拷贝、不深比较。
+///
+/// **只做查 / 存**（A2-04 = C1-02）：`memo` 是锁序表里的叶子，持着它不许再取任何锁，
+/// 所以构建一律在锁外做完再 [`Memo::store`]。
 #[derive(Debug, Default)]
 struct Memo {
     key: String,
@@ -355,20 +394,34 @@ impl Memo {
             .then(|| crate::state::ShardValue::versioned(self.rev, Arc::clone(&self.value)))
     }
 
+    /// 存一份锁外构建好的值。
+    ///
+    /// 构建在锁外，两条线程可能同时未命中、各建一份：同键已被别人先存上时沿用那一份
+    /// （同键 ⇒ 同输入 ⇒ 同值），`rev` 不空跳——否则分片会被白白重发一次。
     fn store(&mut self, key: &str, value: Value) -> crate::state::ShardValue {
+        if let Some(hit) = self.hit(key) {
+            return hit;
+        }
         self.key = key.to_string();
         self.value = Arc::new(value);
         self.rev += 1;
         self.primed = true;
         crate::state::ShardValue::versioned(self.rev, Arc::clone(&self.value))
     }
+}
 
-    fn get(&mut self, key: &str, build: impl FnOnce() -> Value) -> Value {
-        if let Some(hit) = self.hit(key) {
-            return (*hit.value).clone();
-        }
-        (*self.store(key, build()).value).clone()
-    }
+/// 竞技场轮次视图（`get-arena-runs` 的行 + `hs.arenaSeason`，C1-04）。
+///
+/// 记忆化存 `Arc`：每帧 [`Stores::arena_season`] 只读赛季摘要与行数，命中时零深拷贝
+/// （旧实现命中也把整份轮次行 `Value` 深拷贝两遍，500 轮每帧 +73 ms）。
+#[derive(Debug)]
+pub struct ArenaRunsView {
+    /// 全部轮次行（时间正序，未按赛季过滤）
+    pub rows: Vec<Value>,
+    /// 赛季摘要
+    pub season: hm_data::arena::season::ArenaSeasonRecap,
+    /// `hs.arenaSeason` 的 JSON（每帧直接克隆这份小对象）
+    pub season_json: Value,
 }
 
 #[derive(Debug, Default)]
@@ -377,7 +430,10 @@ struct StateMemo {
     meta_sources: Memo,
     cloud: Memo,
     cards_db: Memo,
-    arena_runs: Memo,
+    /// 竞技场轮次视图（类型化 `Arc`，C1-04）
+    arena_runs: Option<(String, Arc<ArenaRunsView>)>,
+    /// 轮次视图真正重建的次数（回归测试据此断言「连续两帧不重建」）
+    arena_runs_builds: u64,
     /// [`StoreLookups`] 的类型化缓存（`Memo` 只存 `Value`，这里存的是结构体）
     lookups: Option<(String, Arc<StoreLookups>)>,
 }
@@ -594,8 +650,9 @@ impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
 struct CardsRarity(Arc<RwLock<CardsDb>>);
 
 impl RarityLookup for CardsRarity {
+    /// `ArenaStore` 持着 `arena` 锁调它：锁序表里 `arena` 排在 `cards` 之前。
     fn rarity_of(&self, card_id: &str) -> Option<String> {
-        let db = read_or_recover(&self.0);
+        let db = read_ranked(&self.0, LockRank::Cards);
         db.get(card_id).and_then(|c| c.rarity.clone())
     }
 }
@@ -606,40 +663,42 @@ impl RarityLookup for CardsRarity {
 #[derive(Debug)]
 pub struct Stores {
     paths: StorePaths,
+    /// 工作卡库。与 hm-data 的分段加载、`ArenaStore` 的稀有度桥共用，所以是裸 `RwLock`；
+    /// 本模块内一律经 [`Stores::cards_read`] / [`Stores::cards_write`]（带秩记账）取。
     cards: Arc<RwLock<CardsDb>>,
     /// 不可变卡库快照（[`Stores::cards_snapshot`]）：整份换新，永不就地改。
-    cards_ro: RwLock<Arc<CardsDb>>,
-    matches: Mutex<MatchStore>,
-    spill: Mutex<PendingMatchSpill>,
-    queue: Mutex<PendingQueue>,
+    cards_ro: OrderedRwLock<Arc<CardsDb>>,
+    matches: OrderedMutex<MatchStore>,
+    spill: OrderedMutex<PendingMatchSpill>,
+    queue: OrderedMutex<PendingQueue>,
     /// 侧车补录队列（TS `mainIntegrations.pendingSidecarEnrichment`，进程内有效，CR-22）：
     /// 落库时侧车还没读到 MMR / 段位的近期对局，等后续内存帧补写。
-    sidecar_enrich: Mutex<Vec<PendingSidecarEnrichment>>,
-    arena: Mutex<ArenaStore>,
-    deck_lib: Mutex<DeckLibrary>,
-    quality: Mutex<QualityStore>,
-    meta: RwLock<MetaStatsDb>,
-    archetypes: RwLock<ArchetypeDb>,
+    sidecar_enrich: OrderedMutex<Vec<PendingSidecarEnrichment>>,
+    arena: OrderedMutex<ArenaStore>,
+    deck_lib: OrderedMutex<DeckLibrary>,
+    quality: OrderedMutex<QualityStore>,
+    meta: OrderedRwLock<MetaStatsDb>,
+    archetypes: OrderedRwLock<ArchetypeDb>,
     /// 云统计开关 / 切片 / 代际（AR-01 / FN-D-02 的独立小锁，从不跨 IO 持有）。
-    cloud_config: Mutex<CloudConfig>,
+    cloud_config: OrderedMutex<CloudConfig>,
     /// 服务本体：只在「取工作副本」与「提交一轮」时短持，出网在副本上做。
-    cloud: Mutex<CloudStatsService>,
-    cloud_state: RwLock<CloudState>,
-    art: Mutex<CardArtCache>,
+    cloud: OrderedMutex<CloudStatsService>,
+    cloud_state: OrderedRwLock<CloudState>,
+    art: OrderedMutex<CardArtCache>,
     /// 卡图缓存根目录（不可变：协议处理器算路径不取锁，AR-03）。
     art_root: PathBuf,
     /// 卡图回源池（单飞 + 有界工作线程，AR-03）。
     art_fetch: crate::card_art::ArtFetchPool,
-    official: Mutex<OfficialImagesCache>,
-    http: RwLock<Arc<dyn HttpClient>>,
-    memo: Mutex<StateMemo>,
+    official: OrderedMutex<OfficialImagesCache>,
+    http: OrderedRwLock<Arc<dyn HttpClient>>,
+    memo: OrderedMutex<StateMemo>,
     revisions: Revisions,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
     arena_contains_due: AtomicI64,
     /// 卡库加载者之间的互斥（AR-02）：`load` / `refresh_*` 分段执行、写锁只在换索引时短持，
     /// 两个加载者交错会互相覆盖，所以加载者之间串行——**读者不经过这把锁**。
     /// 锁序在 `cards` 之前。
-    cards_load_gate: Mutex<()>,
+    cards_load_gate: OrderedMutex<()>,
     /// 卡库下载 / 云刷新是否已经在跑（避免叠任务）。
     cards_loading: AtomicBool,
     cloud_refreshing: AtomicBool,
@@ -647,26 +706,17 @@ pub struct Stores {
     constructed_due: AtomicI64,
 }
 
-/// 读锁；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
-fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    lock.read().unwrap_or_else(|p| {
-        tracing::error!("[stores] 读锁曾被 panic 毒化，继续使用既有数据");
-        p.into_inner()
-    })
+/// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
+fn read_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockReadGuard<'_, T>> {
+    lock.read()
 }
 
-fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    lock.write().unwrap_or_else(|p| {
-        tracing::error!("[stores] 写锁曾被 panic 毒化，继续使用既有数据");
-        p.into_inner()
-    })
+fn write_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockWriteGuard<'_, T>> {
+    lock.write()
 }
 
-fn lock_or_recover<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
-    lock.lock().unwrap_or_else(|p| {
-        tracing::error!("[stores] 互斥锁曾被 panic 毒化，继续使用既有数据");
-        p.into_inner()
-    })
+fn lock_or_recover<T>(lock: &OrderedMutex<T>) -> Ranked<MutexGuard<'_, T>> {
+    lock.lock()
 }
 
 /// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
@@ -803,7 +853,7 @@ impl Stores {
         let cards = Arc::new(RwLock::new(new_cards_db(&paths)));
         // 只读快照先挂一份空的：真正的那一份由 `crate::app::install_engine` 在冷启动时
         // 用 [`Stores::load_cards_offline`] 装上（缓存 → 随包快照，绝不出网）。
-        let cards_ro = RwLock::new(Arc::new(new_cards_db(&paths)));
+        let cards_ro = OrderedRwLock::new(LockRank::CardsRo, Arc::new(new_cards_db(&paths)));
 
         // 2. 战绩 + spill
         let matches = MatchStore::open(
@@ -898,31 +948,34 @@ impl Stores {
             paths,
             cards,
             cards_ro,
-            matches: Mutex::new(matches),
-            spill: Mutex::new(spill),
-            queue: Mutex::new(PendingQueue::default()),
-            sidecar_enrich: Mutex::new(Vec::new()),
-            arena: Mutex::new(arena),
-            deck_lib: Mutex::new(deck_lib),
-            quality: Mutex::new(quality),
-            meta: RwLock::new(meta),
-            archetypes: RwLock::new(archetypes),
-            cloud_config: Mutex::new(CloudConfig {
-                enabled: settings.cloud_stats_enabled,
-                slice: settings.cloud_slice(),
-                generation: 0,
-            }),
-            cloud: Mutex::new(cloud),
-            cloud_state: RwLock::new(CloudState::default()),
+            matches: OrderedMutex::new(LockRank::Matches, matches),
+            spill: OrderedMutex::new(LockRank::Spill, spill),
+            queue: OrderedMutex::new(LockRank::Queue, PendingQueue::default()),
+            sidecar_enrich: OrderedMutex::new(LockRank::SidecarEnrich, Vec::new()),
+            arena: OrderedMutex::new(LockRank::Arena, arena),
+            deck_lib: OrderedMutex::new(LockRank::DeckLib, deck_lib),
+            quality: OrderedMutex::new(LockRank::Quality, quality),
+            meta: OrderedRwLock::new(LockRank::Meta, meta),
+            archetypes: OrderedRwLock::new(LockRank::Archetypes, archetypes),
+            cloud_config: OrderedMutex::new(
+                LockRank::CloudConfig,
+                CloudConfig {
+                    enabled: settings.cloud_stats_enabled,
+                    slice: settings.cloud_slice(),
+                    generation: 0,
+                },
+            ),
+            cloud: OrderedMutex::new(LockRank::Cloud, cloud),
+            cloud_state: OrderedRwLock::new(LockRank::CloudState, CloudState::default()),
             art_root: art.dir().to_path_buf(),
-            art: Mutex::new(art),
+            art: OrderedMutex::new(LockRank::Art, art),
             art_fetch: crate::card_art::ArtFetchPool::default(),
-            official: Mutex::new(OfficialImagesCache::new()),
-            http: RwLock::new(http),
-            memo: Mutex::new(StateMemo::default()),
+            official: OrderedMutex::new(LockRank::Official, OfficialImagesCache::new()),
+            http: OrderedRwLock::new(LockRank::Http, http),
+            memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
             arena_contains_due: AtomicI64::new(0),
-            cards_load_gate: Mutex::new(()),
+            cards_load_gate: OrderedMutex::new(LockRank::CardsLoadGate, ()),
             cards_loading: AtomicBool::new(false),
             cloud_refreshing: AtomicBool::new(false),
             constructed_due: AtomicI64::new(0),
@@ -942,9 +995,19 @@ impl Stores {
         &self.cards
     }
 
+    /// 工作卡库的读锁（带秩记账：`cards` 在锁序表第 9 位）。
+    fn cards_read(&self) -> Ranked<RwLockReadGuard<'_, CardsDb>> {
+        read_ranked(&self.cards, LockRank::Cards)
+    }
+
+    /// 工作卡库的写锁（同上）。
+    fn cards_write(&self) -> Ranked<RwLockWriteGuard<'_, CardsDb>> {
+        write_ranked(&self.cards, LockRank::Cards)
+    }
+
     /// 只读借卡库。
     pub fn with_cards<R>(&self, f: impl FnOnce(&CardsDb) -> R) -> R {
-        f(&read_or_recover(&self.cards))
+        f(&self.cards_read())
     }
 
     /// 可写借卡库（只有下载 / 刷新才需要）。
@@ -952,7 +1015,7 @@ impl Stores {
     /// **改完卡库要调 [`Stores::refresh_cards_snapshot`]**，否则 `Tracker` 手上那份
     /// 只读快照还是旧的。走 [`push_cards_snapshot`] 可以一步把新快照推给引擎。
     pub fn with_cards_mut<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
-        f(&mut write_or_recover(&self.cards))
+        f(&mut self.cards_write())
     }
 
     /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。
@@ -1710,6 +1773,9 @@ impl Stores {
     /// 作废判据是 [`hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud`]：
     /// **牌表 / 环境 / 职业**变了才丢旧云数据；切片段（先后手 / 对阵）变化只重拉，
     /// 不作废——否则一换牌就把留牌率打成「无统计」。
+    ///
+    /// 每次 `flush_now` 都调：键没变（绝大多数帧）只取读锁比较就返回，真变了才取写锁
+    /// （A2-04 = C1-02：每帧一个 cloud_state 写者，是锁环里常驻的那一方）。
     pub fn schedule_constructed_refresh(
         &self,
         input: ConstructedInput,
@@ -1722,8 +1788,12 @@ impl Stores {
             &input.format,
             &input.hero_class,
         );
+        if read_or_recover(&self.cloud_state).constructed_deck_key == key {
+            return false;
+        }
         let invalidated = {
             let mut state = write_or_recover(&self.cloud_state);
+            // 两次取锁之间别的帧可能已经写过同一个键
             if state.constructed_deck_key == key {
                 return false;
             }
@@ -1754,6 +1824,25 @@ impl Stores {
             Ordering::Relaxed,
         );
         true
+    }
+
+    /// 竞技场职业分表：当前职业缺表、且没有同键的拉取在途时认领这次拉取
+    /// （返回普通 / 地下各缺不缺），否则 `None`（[`ensure_arena_class_stats`] 每帧都问）。
+    ///
+    /// 竞技场期间每帧都走：表已齐 / 拉取在途（绝大多数帧）只取读锁就返回，真要认领才取写锁
+    /// 并在写锁里复核（A2-04 = C1-02：每帧一个 cloud_state 写者是锁环里常驻的那一方）。
+    pub fn claim_arena_class_fetch(&self, class_ctx: &str, key: &str) -> Option<(bool, bool)> {
+        let unclaimed = |state: &CloudState| {
+            let need_normal = !state.arena_by_class_normal.contains_key(class_ctx);
+            let need_ug = !state.arena_by_class_ug.contains_key(class_ctx);
+            ((need_normal || need_ug) && state.arena_class_fetch_key != key)
+                .then_some((need_normal, need_ug))
+        };
+        unclaimed(&read_or_recover(&self.cloud_state))?;
+        let mut state = write_or_recover(&self.cloud_state);
+        let need = unclaimed(&state)?;
+        state.arena_class_fetch_key = key.to_string();
+        Some(need)
     }
 
     /// 合并窗到期了吗（[`spawn_flush_loop`] 每拍问一次）。到期即消费掉。
@@ -1872,7 +1961,11 @@ impl Stores {
                 )
             });
         let key = format!("{status:?}|{locale}|{count}|{error:?}|{source:?}|{build:?}");
-        lock_or_recover(&self.memo).cards_db.get(&key, || {
+        if let Some(hit) = lock_or_recover(&self.memo).cards_db.hit(&key) {
+            return (*hit.value).clone();
+        }
+        // memo 是叶子：锁外构建、短持写回
+        let built = {
             let mut out = Map::new();
             out.insert(
                 "status".to_string(),
@@ -1910,7 +2003,9 @@ impl Stores {
                 out.insert("build".to_string(), json!(b));
             }
             Value::Object(out)
-        })
+        };
+        let stored = lock_or_recover(&self.memo).cards_db.store(&key, built);
+        (*stored.value).clone()
     }
 
     /// `AppState.metaStats`（按 `metaStatsRevision` 记忆化）。
@@ -1961,14 +2056,32 @@ impl Stores {
     /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
     ///
     /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
-    /// 取锁顺序按模块头的锁序：`archetypes` → `cloud_state` → `memo`（旧实现持 `cloud_state`
-    /// 再取 `archetypes`，与声明的锁序相反）。
+    ///
+    /// 锁序（A2-04 = C1-02）：`memo` 是叶子，**不在持 `cloud_state` 时取**——旧实现持着
+    /// `cloud_state` 读锁取 `memo`，而 `arena_runs_view` 持着 `memo` 构建时要读 `cloud_state`，
+    /// 加一个排队的 cloud_state 写者即三方死锁、状态帧停发。现在：读锁里算键 → 放锁查 memo →
+    /// 未命中再按 `archetypes` → `cloud_state` 取锁构建（键与值出自同一次持锁）→ 放锁写回。
     #[must_use]
     pub fn cloud_shard(&self, cloud_enabled: bool) -> crate::state::ShardValue {
-        let archetypes = read_or_recover(&self.archetypes);
-        let state = read_or_recover(&self.cloud_state);
+        let key = self.cloud_shard_key(&read_or_recover(&self.cloud_state), cloud_enabled);
+        if let Some(hit) = lock_or_recover(&self.memo).cloud.hit(&key) {
+            return hit;
+        }
+        let (key, built) = {
+            let archetypes = read_or_recover(&self.archetypes);
+            let state = read_or_recover(&self.cloud_state);
+            (
+                self.cloud_shard_key(&state, cloud_enabled),
+                build_cloud_value(&state, cloud_enabled, &archetypes),
+            )
+        };
+        lock_or_recover(&self.memo).cloud.store(&key, built)
+    }
+
+    /// [`Stores::cloud_shard`] 的记忆化键（`build_cloud_value` 读到的全部输入）。
+    fn cloud_shard_key(&self, state: &CloudState, cloud_enabled: bool) -> String {
         let archetypes_len = state.archetypes.as_ref().map_or(0, IndexMap::len);
-        let key = format!(
+        format!(
             "{cloud_enabled}|{}|{}|{archetypes_len}|{:?}|{:?}|{}|{}|{:?}|{}|{}",
             state.degraded,
             self.revisions.cloud_generation.load(Ordering::Relaxed),
@@ -1979,13 +2092,7 @@ impl Stores {
             state.upstream_constructed_patch,
             state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
             state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
-        );
-        let mut memo = lock_or_recover(&self.memo);
-        if let Some(hit) = memo.cloud.hit(&key) {
-            return hit;
-        }
-        let built = build_cloud_value(&state, cloud_enabled, &archetypes);
-        memo.cloud.store(&key, built)
+        )
     }
 
     /* ─────────────────── 竞技场轮次视图 ─────────────────── */
@@ -1995,32 +2102,38 @@ impl Stores {
     /// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
     /// `score` / `statsMode` / `statsContext` / `refCards`（**参考榜**，只给进行中的轮次）。
     /// 与 `hs.arenaSeason` 共用同一次计算（[`Stores::arena_season`]）。
+    ///
+    /// 载荷要交给渲染层，这里是唯一一处复制轮次行：先按引用筛赛季、排倒序，再只克隆可见的那些。
     #[must_use]
     pub fn arena_runs_payload(&self, cloud_enabled: bool) -> Value {
-        let (rows, season) = self.arena_runs_view(cloud_enabled);
-        let visible =
-            hm_data::arena::season::arena_runs_in_season(&rows, season.start_ts, &|r: &Value| {
-                r["startTs"].as_i64().unwrap_or(0)
-            });
+        let view = self.arena_runs_view(cloud_enabled);
+        let refs: Vec<&Value> = view.rows.iter().collect();
+        let visible = hm_data::arena::season::arena_runs_in_season(
+            &refs,
+            view.season.start_ts,
+            &|r: &&Value| r["startTs"].as_i64().unwrap_or(0),
+        );
         let newest_first = hm_data::arena::runs::arena_runs_newest_first(&visible);
-        Value::Array(newest_first)
+        Value::Array(newest_first.into_iter().cloned().collect())
     }
 
     /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`] 同一份记忆化）。
+    ///
+    /// 每帧都调（[`crate::app::DataPlane::collect`]）：命中时只克隆赛季摘要这一个小对象、
+    /// 读一次行数，不碰轮次行（C1-04）。
     #[must_use]
     pub fn arena_season(&self, cloud_enabled: bool) -> (Value, i64) {
-        let (rows, season) = self.arena_runs_view(cloud_enabled);
-        (
-            serde_json::to_value(&season).unwrap_or(Value::Null),
-            rows.len() as i64,
-        )
+        let view = self.arena_runs_view(cloud_enabled);
+        (view.season_json.clone(), view.rows.len() as i64)
     }
 
-    /// 轮次行 + 赛季摘要。按 `arenaRevision | matchesRevision | 卡库指纹 | 云表指纹` 记忆化。
-    fn arena_runs_view(
-        &self,
-        cloud_enabled: bool,
-    ) -> (Vec<Value>, hm_data::arena::season::ArenaSeasonRecap) {
+    /// 轮次行 + 赛季摘要。按 `arenaRevision | matchesRevision | 卡库指纹 | 云表指纹 | 赛季起点`
+    /// 记忆化，存 `Arc`（C1-04）：键没变时返回同一份，不重建、不深拷贝。
+    ///
+    /// 锁序（A2-04 = C1-02）：`memo` 只做查 / 存，构建在锁外——旧实现持着 `memo` 跑
+    /// [`Stores::build_arena_run_rows`]（里头要 `arena` / `matches` / `cards` / `cloud_state`），
+    /// 与 [`Stores::cloud_shard`] 反序成环；每局结束那次 100–300 ms 的重建期间所有分片也都排在 `memo` 上。
+    pub(crate) fn arena_runs_view(&self, cloud_enabled: bool) -> Arc<ArenaRunsView> {
         use hm_data::arena::season as season_mod;
         let now = Clock::System.now_ms();
         let cards_token =
@@ -2049,37 +2162,45 @@ impl Stores {
             self.arena_revision(),
             self.matches_revision(),
         );
-        let built = lock_or_recover(&self.memo).arena_runs.get(&key, || {
-            let rows = self.build_arena_run_rows(cloud_enabled);
-            let season_rows: Vec<season_mod::ArenaSeasonRow> = rows
-                .iter()
-                .map(|r| season_mod::ArenaSeasonRow {
-                    start_ts: r["startTs"].as_i64().unwrap_or(0),
-                    wins: r["wins"].as_i64().unwrap_or(0),
-                    losses: r["losses"].as_i64().unwrap_or(0),
-                    done: r["done"].as_bool().unwrap_or(false),
-                    score: r.get("score").and_then(Value::as_f64),
-                })
-                .collect();
-            let season = season_mod::arena_season_recap(&season_rows, season_start);
-            json!({
-                "rows": rows,
-                "season": serde_json::to_value(&season).unwrap_or(Value::Null),
+        if let Some((cached, view)) = lock_or_recover(&self.memo).arena_runs.as_ref() {
+            if cached == &key {
+                return Arc::clone(view);
+            }
+        }
+        // 未命中：锁外构建
+        let rows = self.build_arena_run_rows(cloud_enabled);
+        let season_rows: Vec<season_mod::ArenaSeasonRow> = rows
+            .iter()
+            .map(|r| season_mod::ArenaSeasonRow {
+                start_ts: r["startTs"].as_i64().unwrap_or(0),
+                wins: r["wins"].as_i64().unwrap_or(0),
+                losses: r["losses"].as_i64().unwrap_or(0),
+                done: r["done"].as_bool().unwrap_or(false),
+                score: r.get("score").and_then(Value::as_f64),
             })
+            .collect();
+        let season = season_mod::arena_season_recap(&season_rows, season_start);
+        let built = Arc::new(ArenaRunsView {
+            season_json: serde_json::to_value(&season).unwrap_or(Value::Null),
+            season,
+            rows,
         });
-        let rows = built["rows"].as_array().cloned().unwrap_or_default();
-        let season = serde_json::from_value(built["season"].clone()).unwrap_or(
-            season_mod::ArenaSeasonRecap {
-                games: 0,
-                wins: 0,
-                losses: 0,
-                avg_wins: None,
-                avg_score: None,
-                high_wins: 0,
-                start_ts: season_start,
-            },
-        );
-        (rows, season)
+        let mut memo = lock_or_recover(&self.memo);
+        // 两条线程同时未命中时，同键先存上的那份为准（与 [`Memo::store`] 同口径）
+        if let Some((cached, view)) = memo.arena_runs.as_ref() {
+            if cached == &key {
+                return Arc::clone(view);
+            }
+        }
+        memo.arena_runs = Some((key, Arc::clone(&built)));
+        memo.arena_runs_builds += 1;
+        built
+    }
+
+    /// 轮次视图实际重建过几次（回归测试用：连续两帧不应重建）。
+    #[cfg(test)]
+    pub(crate) fn arena_runs_builds(&self) -> u64 {
+        lock_or_recover(&self.memo).arena_runs_builds
     }
 
     fn build_arena_run_rows(&self, cloud_enabled: bool) -> Vec<Value> {
@@ -2113,6 +2234,9 @@ impl Stores {
             fp
         };
         let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, Some(&fingerprint_of));
+        // 锁序（A2-04 = C1-02）：先 `cards` 后 `cloud_state`，与 `build_arena_offer` 同向。
+        // 旧实现反过来取，两边各遇一个排队写者（卡库提交 / 每帧的 cloud_state 写）即四方死锁
+        let cards = self.cards_read();
         let state = read_or_recover(&self.cloud_state);
         let empty: IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat> = IndexMap::new();
         let normal_bundle = score_mod::ArenaStatBundle {
@@ -2133,7 +2257,6 @@ impl Stores {
                 IndexMap::new()
             },
         };
-        let cards = read_or_recover(&self.cards);
         let mut out = Vec::with_capacity(runs.len());
         for (run, window) in runs.iter().zip(grouped.iter()) {
             let record = runs_mod::arena_run_record_from_matches(run.mode, window);
@@ -2273,7 +2396,8 @@ impl Stores {
         }
         let run = self.with_arena(|a| a.current().cloned());
         let active = hm_data::arena::live::arena_active_draft_run(run.as_ref());
-        let cards = read_or_recover(&self.cards);
+        // 锁序：`cards` → `cloud_state`（见模块头锁序表）
+        let cards = self.cards_read();
         let hero_class = score_mod::arena_hero_card_class(
             active.and_then(|r| r.hero_card_id.as_deref()),
             |id: &str| cards.get(id).and_then(|c| c.card_class.clone()),
@@ -3072,15 +3196,8 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "last-patch".to_string());
     let key = format!("{class_ctx}@{time}");
-    let (need_normal, need_ug) = {
-        let mut state = write_or_recover(&stores.cloud_state);
-        let need_normal = !state.arena_by_class_normal.contains_key(&class_ctx);
-        let need_ug = !state.arena_by_class_ug.contains_key(&class_ctx);
-        if (!need_normal && !need_ug) || state.arena_class_fetch_key == key {
-            return;
-        }
-        state.arena_class_fetch_key = key.clone();
-        (need_normal, need_ug)
+    let Some((need_normal, need_ug)) = stores.claim_arena_class_fetch(&class_ctx, &key) else {
+        return;
     };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -3470,6 +3587,11 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
     ro.load_from_array(rows);
     stores.publish_cards_snapshot(Arc::new(ro));
 }
+
+/// 锁序回归（A2-04 = C1-02）：死锁判定一律限时，修复回退时超时变红而不是把 CI 挂死。
+#[cfg(test)]
+#[path = "stores_lock_tests.rs"]
+mod lock_tests;
 
 #[cfg(test)]
 mod tests {
