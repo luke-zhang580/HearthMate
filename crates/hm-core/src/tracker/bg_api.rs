@@ -28,11 +28,11 @@
 //! | [`BgOps::bg_vm`] | `:1827 bgVM` | `tracker.ts:929`、`trackerMatch.ts:373` |
 //! | [`BgOps::bg_pool_vm`] | `:2012 bgPoolVM` | `tracker.ts:942` |
 //! | [`BgOps::bg_live_sim_block_reason`] | `:1180` | `mainIpcHandlers.ts:896`（hm-app，不经 Tracker） |
-//! | [`BgOps::bg_manual_sim_extras`] | `:1195` | `mainIpcHandlers.ts:897`（同上；本波不进 trait，见下） |
+//! | （无：TS `bgManualSimExtras`） | `:1195` | `mainIpcHandlers.ts:897`（未移植，见下） |
 //!
-//! `bg_manual_sim_extras` 的返回形状 `SimSideExtras` 含模拟器输入
-//! （`BgsPlayerGlobalInfoPatch` 等），而模拟**已定案不移植**（规格 §0.1）；
-//! 本波不进 trait。
+//! TS 的 `bgManualSimExtras` 返回形状 `SimSideExtras` 含模拟器输入
+//! （`BgsPlayerGlobalInfoPatch` 等），而模拟**已定案不移植**（规格 §0.1 / ROADMAP R1），
+//! 所以它没有进 trait，Rust 侧也没有同名函数（C3-18：此前这里的 rustdoc 链接指向已删除的方法）。
 //!
 //! # 为什么方法都吃一个 [`BgCtx`]
 //!

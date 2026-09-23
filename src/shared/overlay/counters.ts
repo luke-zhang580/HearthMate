@@ -73,15 +73,6 @@ export function manaCrystalLine(
   return `${current}/${max}`;
 }
 
-/** 本回合剩余法力 = RESOURCES − RESOURCES_USED */
-export function remainingMana(
-  resources: number | undefined,
-  used: number | undefined,
-): number | undefined {
-  if (resources == null || !Number.isFinite(resources)) return undefined;
-  return Math.max(0, Math.floor(resources) - Math.max(0, Math.floor(used ?? 0)));
-}
-
 /** 武器攻/剩余耐久；缺一边则只出另一边 */
 export function weaponAtkDurability(
   atk: number | undefined,

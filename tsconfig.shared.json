@@ -18,6 +18,6 @@
     "tsBuildInfoFile": "dist/shared/.tsbuildinfo"
   },
   "include": ["src/shared/**/*.ts"],
-  "//exclude": "src/shared/generated/ 是 `cargo test -p hm-app --test ts_contract` 写出的 Rust↔TS 契约对照件（未入版本库、前端不 import），不参与编译。",
+  "//exclude": "src/shared/generated/ 曾是 `cargo test -p hm-app --test ts_contract` 写出 Rust↔TS 契约对照件的位置（C3-14 起改写到 cargo 目标目录，旧检出可能残留；未入版本库、前端不 import），不参与编译。",
   "exclude": ["src/shared/generated/**"]
 }

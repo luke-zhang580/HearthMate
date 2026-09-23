@@ -30,22 +30,31 @@ const ALL = Symbol('all');
 const rel = (abs) => path.relative(projectRoot, abs).replaceAll('\\', '/');
 
 /**
- * 扫描面之外的目录。`src/shared/generated/` 是 Rust 侧 `cargo test --features ts-export`
- * 写出的契约对照件：不入版本库（.gitignore）、前端不 import，eslint 与 prettier 都已排除。
+ * 扫描面之外的目录。`src/shared/generated/` 曾是 Rust 侧 `cargo test --features ts-export`
+ * 写出契约对照件的位置（C3-14 起改写到 cargo 目标目录，旧检出里可能还残留）：不入版本库
+ * （.gitignore）、前端不 import，eslint 与 prettier 都已排除。
  * 把它算进来会让本脚本的结论**取决于跑没跑过 cargo**——实测「零 import 的导出」会从 58 跳到 220，
  * 其中 162 条全是那一个文件里的类型别名。
  */
 export const SKIP_DIRS = ['src/shared/generated'];
 
+/**
+ * 扫描面。`.d.ts` 也要进来（C2-15）：渲染层的全局声明 `src/renderer/src/types.d.ts` 用
+ * `import('../../shared/types').X` 引用契约类型，跳过它会把 57 个真在用的类型报成「零 import」，
+ * 噪声盖住真死。`.d.ts` 只作消费方，不产出导出（它的声明是全局的，没有 import 方）。
+ */
 const walk = (dir, acc = []) => {
   for (const name of readdirSync(dir)) {
     const full = path.join(dir, name);
     if (statSync(full).isDirectory()) {
       if (!SKIP_DIRS.includes(rel(full))) walk(full, acc);
-    } else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) acc.push(full);
+    } else if (name.endsWith('.ts')) acc.push(full);
   }
   return acc;
 };
+const isDts = (abs) => abs.endsWith('.d.ts');
+/** 渲染层测试产物根：`importRenderer('x/y.js')` 的路径相对它，源码在 src/renderer/src/x/y.ts */
+const rendererSrc = path.join(srcRoot, 'renderer', 'src');
 const isTest = (abs) => rel(abs).startsWith('src/test/');
 
 function resolveSpec(fromFile, spec) {
@@ -133,6 +142,26 @@ export function analyzeExports({ includeTests = false } = {}) {
         const isRequire = ts.isIdentifier(callee) && callee.text === 'require';
         const isDynImport = callee.kind === ts.SyntaxKind.ImportKeyword;
         if ((isRequire || isDynImport) && arg && ts.isStringLiteral(arg)) use(arg.text, ALL);
+        // 渲染层 DOM 用例经 fixtures/dom.importRenderer('x/y.js') 动态加载真模块：整文件算测试消费，
+        // 否则只被 DOM 用例用到的导出会被误报成「零 import」而不是「只被测试引用」
+        if (
+          ts.isIdentifier(callee) &&
+          callee.text === 'importRenderer' &&
+          arg &&
+          ts.isStringLiteral(arg)
+        ) {
+          const target = path.join(rendererSrc, arg.text.replace(/\.js$/, '.ts'));
+          if (existsSync(target)) info.uses.push({ target, names: ALL });
+        }
+      }
+      // 类型位置的 `import('./x').Name`（.d.ts 里的主流写法）：只消费限定名的第一段
+      if (ts.isImportTypeNode(node)) {
+        const lit = node.argument;
+        if (ts.isLiteralTypeNode(lit) && ts.isStringLiteral(lit.literal)) {
+          let q = node.qualifier;
+          while (q && ts.isQualifiedName(q)) q = q.left;
+          use(lit.literal.text, q && ts.isIdentifier(q) ? [q.text] : ALL);
+        }
       }
       if (ts.isExportDeclaration(node)) {
         const spec =
@@ -245,6 +274,7 @@ export function analyzeExports({ includeTests = false } = {}) {
   const report = { zero: [], testOnly: [], totalExports: 0 };
   for (const [file, info] of [...files].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (!includeTests && isTest(file)) continue;
+    if (isDts(file)) continue; // 只作消费方（见 walk 的说明）
     for (const name of [...info.exports].sort()) {
       if (info.reexportNamed.has(name)) continue; // 再导出本身不是定义
       report.totalExports += 1;

@@ -2,67 +2,10 @@
 //! `bg::tracker_bridge` 细口）回归。`bg::ops` 的单测走 `handle_game_event`，
 //! 两条路径的回合 / 首攻状态机是分开写的，这里补一条整链路（CR-14）。
 
-use std::sync::Arc;
-
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::test_support::{BgPoolRule, MapCardsDb};
 use hm_core::tracker::Tracker;
-use indexmap::IndexMap;
-
-#[derive(Debug, Default)]
-struct BgDb {
-    by_id: IndexMap<String, CardData>,
-}
-
-impl CardsDb for BgDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, _card_id: &str) -> Option<String> {
-        None
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        let mut buckets: IndexMap<i64, Vec<hm_core::cards_db::BgCard>> = IndexMap::new();
-        for c in self.by_id.values().filter(|c| c.bg_pool) {
-            if let Some(tier) = c.tech_level {
-                buckets.entry(tier).or_default().push(c.to_bg_card());
-            }
-        }
-        Arc::new(buckets)
-    }
-}
 
 fn minion(id: &str) -> CardData {
     CardData {
@@ -77,11 +20,10 @@ fn minion(id: &str) -> CardData {
 }
 
 fn tracker() -> Tracker {
-    let db = BgDb {
-        by_id: [minion("BG_A")]
-            .into_iter()
-            .map(|c| (c.id.clone(), c))
-            .collect(),
+    // 共用替身（C3-14）：战棋随从池按 `bg_pool` 标记与 techLevel 分桶
+    let db = MapCardsDb {
+        bg_pool: BgPoolRule::BgPoolFlag,
+        ..MapCardsDb::from_cards([minion("BG_A")])
     };
     Tracker::new(Box::new(db))
         .with_bg(Box::new(hm_core::bg::BgOps::new()))
@@ -110,6 +52,7 @@ fn zone(entity_id: i64, card_id: &str, from: &str, to: &str) -> PowerEvent {
         identity_changed: None,
         synthesized_snapshot: None,
         secret_triggered_in_play: None,
+        block_ctx: None,
     }
 }
 

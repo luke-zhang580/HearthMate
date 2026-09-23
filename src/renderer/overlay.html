@@ -7,7 +7,7 @@
          不写进源码以免白白扩大 Electron 侧的来源面；依据与差异表见 docs/rust/01-前端桥.md。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
     <title>HearthMate Overlay</title>
     <link rel="stylesheet" href="./styles/tokens.css" />
@@ -16,7 +16,7 @@
   </head>
   <body>
     <!-- icons:start — 由 scripts/sync-icons.mjs 从 src/renderer/icons.svg 注入，勿手改 -->
-    <svg xmlns="http://www.w3.org/2000/svg" style="display: none" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" class="hidden" aria-hidden="true">
       <!-- ===== Navigation ===== -->
 
       <symbol id="i-status" viewBox="0 0 20 20">
@@ -2390,6 +2390,8 @@
       </div>
       <!-- 主区（英雄/战斗）与随从池分属两个稳定宿主，各自按独立指纹重建 -->
       <div class="panel-body" id="bg-body">
+        <!-- 今日战棋一行（场均 / 吃鸡 / 前四 / 段位）：内容由 overlayBg/session.ts 渲染 -->
+        <div class="sep session-recap hidden" id="bg-session"></div>
         <!-- 上次战斗比例条宿主（§6.11 ③）：内容由 bg.ts 渲染 -->
         <div class="bg-combat-block hidden" id="bg-combat"></div>
         <div id="bg-main"></div>
@@ -2428,6 +2430,6 @@
          pointer-events: none，不参与穿透判定 -->
     <div id="hm-tip" class="tip" role="tooltip" hidden></div>
 
-    <script type="module" src="./js/overlay.js"></script>
+    <script type="module" src="./js/overlay.entry.js"></script>
   </body>
 </html>

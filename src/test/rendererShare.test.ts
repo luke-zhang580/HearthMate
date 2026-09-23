@@ -91,6 +91,8 @@ test('分享图：画布按 SHARE_SCALE 倍出图、坐标系 scale 一次；字
     assert.match(String(title?.font), /^600 20px /);
     const total = texts.find((o) => o.args[0] === '2');
     assert.match(String(total?.font), /^600 40px /);
+    // 原则 5 禁「双线框」（D1-20）：外框只描一次
+    assert.equal(ops.filter((o) => o.op === 'strokeRect').length, 1, '外框又成了双线');
   });
 });
 

@@ -4,7 +4,7 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { mkCurveChart, mkIcon, mkKlassTile, reloadDeckLib } from './appDeckLib.js';
-import { fillSelect, onAsync } from './shared/dom.js';
+import { fillSelect, onAsync, preserveFocus } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setTip } from './ui/tip.js';
 import { toast } from './ui/toast.js';
@@ -96,6 +96,19 @@ function builderRowBody(row: HTMLElement, cost: number, name: string, suffix = '
 function renderBuilderList(): void {
   const host = document.getElementById('builder-list');
   if (!host) return;
+  // 整表重建保住键盘焦点（D1-07）：按 data-focus-key 找回同一张牌的「−」；那张减没了就落到
+  // 剩下的第一行，全空了落到搜索框
+  preserveFocus(
+    host,
+    () => fillBuilderList(host),
+    () =>
+      host.querySelector<HTMLElement>('[data-focus-key^="builder:minus:"]') ??
+      document.getElementById('builder-search'),
+  );
+  renderBuilderMeta();
+}
+
+function fillBuilderList(host: HTMLElement): void {
   host.innerHTML = '';
   for (const c of builderCards) {
     const row = document.createElement('div');
@@ -107,8 +120,9 @@ function renderBuilderList(): void {
     // 图标按钮，不用「−」字符当图标（§2.4 / 铁律 4）
     minus.className = 'btn ghost icon sm';
     minus.append(mkIcon('i-minus'));
-    minus.setAttribute('aria-label', t('decklib.delete'));
-    setTip(minus, t('decklib.delete'));
+    minus.dataset.focusKey = `builder:minus:${c.dbfId}`;
+    minus.setAttribute('aria-label', t('builder.removeOne'));
+    setTip(minus, t('builder.removeOne'));
     minus.addEventListener('click', () => {
       c.count -= 1;
       if (c.count <= 0) {
@@ -121,6 +135,9 @@ function renderBuilderList(): void {
     row.append(minus);
     host.append(row);
   }
+}
+
+function renderBuilderMeta(): void {
   const meta = document.getElementById('builder-meta');
   if (meta) {
     meta.innerHTML = '';
@@ -149,6 +166,8 @@ function syncBuilderRing(n: number, cap: number): void {
   const CIRC = 2 * Math.PI * 14;
   const pct = cap > 0 ? Math.max(0, Math.min(1, n / cap)) : 0;
   fg.setAttribute('stroke-dasharray', `${(CIRC * pct).toFixed(1)} ${CIRC.toFixed(1)}`);
+  // 齐了转 ok 色（main.css `.builder-draft.is-full`，此前没人挂这个类，D1-15）
+  ring.closest('.builder-draft')?.classList.toggle('is-full', cap > 0 && n >= cap);
   setTip(ring, fmt('builder.count', { n, cap }));
 }
 
@@ -156,12 +175,44 @@ function syncBuilderRing(n: number, cap: number): void {
 function syncBuilderHeroTile(): void {
   const sel = document.getElementById('builder-hero') as HTMLSelectElement | null;
   if (!sel?.parentElement) return;
-  let tile = sel.parentElement.querySelector<HTMLElement>(':scope > .klass-tile');
+  // 方块与下拉包进同一个行内容器（D2-21）：筛选标签是纵向 flex，方块直接插在 select 前面会
+  // 自占一行，把职业下拉挤低 9px、与同排其它下拉错位
+  let pick = sel.parentElement;
+  if (!pick.classList.contains('builder-hero-pick')) {
+    pick = document.createElement('span');
+    pick.className = 'builder-hero-pick';
+    sel.replaceWith(pick);
+    pick.append(sel);
+  }
+  let tile = pick.querySelector<HTMLElement>(':scope > .klass-tile');
   if (!tile) {
     tile = mkKlassTile(sel.value, 'sm');
-    sel.parentElement.insertBefore(tile, sel);
+    pick.insertBefore(tile, sel);
   }
   tile.dataset.klass = (sel.value || 'NEUTRAL').toUpperCase();
+}
+
+/**
+ * 卡池首查（D2-21）：职业下拉一进页就有选中值，此前却要先换职业或输入才会查询。
+ * 卡池区第一次进入视口时按当前筛选查一次（组卡器在卡组库页下方，启动期不白查）。
+ */
+function primeBuilderSearch(): void {
+  const results = document.getElementById('builder-results');
+  if (!results || results.dataset.primed) return;
+  results.dataset.primed = '1';
+  const run = (): void => {
+    if (!results.childElementCount) void runBuilderSearch();
+  };
+  if (typeof IntersectionObserver !== 'function') {
+    run();
+    return;
+  }
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    run();
+  });
+  io.observe(results);
 }
 
 const BUILDER_CLASSES = [
@@ -406,7 +457,7 @@ async function loadBuilderCode(): Promise<void> {
   const sideboards = res.sideboards?.length ?? 0;
   setBuilderMsg(
     sideboards
-      ? fmt('builder.loadedWithSideboard', { n: builderTotal(), side: sideboards })
+      ? fmtPlural('builder.loadedWithSideboard', builderTotal(), { side: sideboards })
       : fmtPlural('builder.loaded', builderTotal()),
     sideboards ? 'warn' : 'ok',
   );
@@ -414,6 +465,9 @@ async function loadBuilderCode(): Promise<void> {
 
 export function bindBuilderEvents(): void {
   fillBuilderHeroSelect();
+  // 首屏就画草稿计数「0 / 30」与空环（D2-21：此前只剩一个空环，像在加载）
+  renderBuilderList();
+  primeBuilderSearch();
   const search = document.getElementById('builder-search') as HTMLInputElement | null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const schedule = () => {

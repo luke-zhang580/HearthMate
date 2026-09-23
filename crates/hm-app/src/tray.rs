@@ -78,11 +78,6 @@ impl Canvas {
     }
 
     /// 圆角矩形（坐标为像素，半径 0 即直角）；越界部分自动裁掉。
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss
-    )]
     fn fill_round_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64, color: Rgba) {
         let radius = r.clamp(0.0, (w.min(h)) / 2.0);
         let y0 = y.floor().max(0.0) as usize;
@@ -118,11 +113,6 @@ fn inside_round_rect(cx: f64, cy: f64, x: f64, y: f64, w: f64, h: f64, r: f64) -
 }
 
 /// `scale` 倍画布 → 目标尺寸（盒式降采样，等价 `scale²` 次超采样）。
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 fn downsample(src: &Canvas, size: usize, scale: usize) -> Vec<u8> {
     let mut out = vec![0u8; size * size * 4];
     let n = (scale * scale) as f64;
@@ -153,7 +143,6 @@ fn downsample(src: &Canvas, size: usize, scale: usize) -> Vec<u8> {
 
 /// 画一张 `size × size` 的托盘图标位图（RGBA，TS `drawTrayIconBitmap`）。
 #[must_use]
-#[allow(clippy::cast_precision_loss)]
 pub fn draw_tray_icon_bitmap(size: usize, scale: usize) -> Vec<u8> {
     let s = size * scale;
     let mut c = Canvas::new(s, s);
@@ -286,36 +275,40 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
 }
 
 /// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用）。
+///
+/// 读、取反、写是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]）：旧实现读与写分两次进 `Ctx`，
+/// 中间插进一条同键的 `set-setting` 就会被这里的旧值取反覆盖。主线程上**不取** `settings_serial`。
 pub fn toggle_overlay_enabled(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let next = ctx.with(|c| !c.settings.flag("overlayEnabled"));
-    let mut patch = serde_json::Map::new();
-    patch.insert("overlayEnabled".to_string(), serde_json::Value::from(next));
-    if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
-        tracing::warn!("[tray] 切换悬浮层失败：{e}");
-        return;
+    match ctx.toggle_setting_flag("overlayEnabled") {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!("[tray] 切换悬浮层失败：{e}");
+            return;
+        }
     }
     sync_tray_menu(app);
     crate::app::broadcast(app);
 }
 
 /// 锁定 / 解锁鼠标穿透（O5）：**权威动作在主进程**，改设置后立即应用到悬浮层。
+///
+/// 读改写同 [`toggle_overlay_enabled`]（A2-10）。
 pub fn toggle_click_through_lock(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let locked = ctx.with(|c| !c.settings.flag("clickThroughLocked"));
-    let mut patch = serde_json::Map::new();
-    patch.insert(
-        "clickThroughLocked".to_string(),
-        serde_json::Value::from(locked),
-    );
-    if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
-        tracing::warn!("[tray] 切换锁定失败：{e}");
-        return;
-    }
+    let locked = match ctx.toggle_setting_flag("clickThroughLocked") {
+        Ok(Some(locked)) => locked,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!("[tray] 切换锁定失败：{e}");
+            return;
+        }
+    };
     // 与 set-setting 同口径：先把 ignoring 置成与目标相反，apply 才会真的下发
     ctx.with(|c| c.overlay_ignoring = crate::policy::overlay_ignoring_force_refresh_seed(locked));
     crate::overlay::apply_overlay_ignore(app, true);
@@ -356,6 +349,31 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{draw_tray_icon_bitmap, TRAY_BAND, TRAY_BG, TRAY_CARD, TRAY_ICON_SIZE};
+
+    /// A2-10 接线守卫：托盘 / 热键的两个开关都走一次持锁的读改写，不再「先读、再另进一次锁写」。
+    #[test]
+    fn tray_toggles_are_single_lock_read_modify_writes() {
+        let src = include_str!("tray.rs");
+        for head in [
+            "pub fn toggle_overlay_enabled(",
+            "pub fn toggle_click_through_lock(",
+        ] {
+            let body = src
+                .split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .expect("函数体");
+            assert!(body.contains("ctx.toggle_setting_flag("), "{head}");
+            assert!(
+                !body.contains("c.settings.set("),
+                "{head}：不得分两次持锁写"
+            );
+            assert!(
+                !body.contains("!c.settings.flag("),
+                "{head}：不得在锁外取反"
+            );
+        }
+    }
 
     #[test]
     fn bitmap_has_expected_size_and_is_not_blank() {

@@ -269,61 +269,11 @@ mod tests {
     use indexmap::IndexMap;
 
     use super::{constructed_hero_vitals, grave_vm_from, remaining_mana, titan_abilities_used};
-    use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
-    use crate::rules::gen_pool::GenPoolFilter;
+    use crate::cards_db::CardData;
+    use crate::test_support::MapCardsDb;
     use crate::tracker::model::GraveEntry;
     use crate::tracker::session::HeroVitals;
     use crate::types::GraveKind;
-
-    /// 只认 `get` / `get_by_alias` 的最小卡库（机制池只查卡面的 `mechanics` / `races`）。
-    #[derive(Debug, Default)]
-    struct TinyDb {
-        by_id: IndexMap<String, CardData>,
-    }
-
-    impl CardsDb for TinyDb {
-        fn get(&self, card_id: &str) -> Option<&CardData> {
-            self.by_id.get(card_id)
-        }
-        fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-            self.by_id.get(card_id)
-        }
-        fn get_by_dbf(&self, _dbf_id: i64) -> Option<&CardData> {
-            None
-        }
-        fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-            RelatedGroups::default()
-        }
-        fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-            Vec::new()
-        }
-        fn collectible_pool(
-            &self,
-            _filter: &GenPoolFilter,
-            _format: CardPoolFormat,
-            _klass: Option<&str>,
-        ) -> Vec<CardData> {
-            Vec::new()
-        }
-        fn class_of(&self, _card_id: &str) -> Option<String> {
-            None
-        }
-        fn is_dark_gift(&self, _card_id: &str) -> bool {
-            false
-        }
-        fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-            false
-        }
-        fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-            None
-        }
-        fn is_standard_set(&self, _set: &str) -> bool {
-            true
-        }
-        fn bg_minions_by_tier(&self) -> BgMinionPool {
-            BgMinionPool::default()
-        }
-    }
 
     fn minion(id: &str, name: &str, cost: i64, mechanics: &[&str], races: &[&str]) -> CardData {
         CardData {
@@ -338,16 +288,16 @@ mod tests {
         }
     }
 
-    fn db() -> TinyDb {
-        TinyDb {
-            by_id: [
+    /// 只认 `get` / `get_by_alias` 的最小卡库（机制池只查卡面的 `mechanics` / `races`；
+    /// 共用替身，C3-14）。
+    fn db() -> MapCardsDb {
+        MapCardsDb {
+            dbf_lookup: false,
+            ..MapCardsDb::from_cards([
                 minion("MUR", "亡语鱼人", 2, &["DEATHRATTLE"], &["MURLOC"]),
                 minion("PLAIN", "白板随从", 4, &[], &[]),
                 minion("SPELLY", "法术", 1, &[], &[]),
-            ]
-            .into_iter()
-            .map(|c| (c.id.clone(), c))
-            .collect(),
+            ])
         }
     }
 

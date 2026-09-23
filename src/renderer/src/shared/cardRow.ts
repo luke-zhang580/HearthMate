@@ -18,7 +18,6 @@
 import { t } from './i18n.js';
 import { cardArtTileCss, svgIcon, type TileLazyLoader } from './dom.js';
 import { setTip } from '../ui/tip.js';
-import { qualityGlyph } from '../../../shared/overlay.js';
 
 /** 数据语义形状（§3.8）：▲▼●?○ 由 CSS `.shape::after` 生成，TS 只加类 */
 type ShapeTone = 'good' | 'bad' | 'neutral' | 'unknown' | 'sample';
@@ -29,16 +28,9 @@ export function shapeMark(tone: ShapeTone, cls = ''): HTMLElement {
   return el;
 }
 
-/** 品质标记：1/缺省 ★，2 ◆，3 ✦。单源：src/shared/overlay.qualityGlyph（R-14） */
-export const QUALITY_GLYPH: Readonly<Record<number, string>> = {
-  1: qualityGlyph(1),
-  2: qualityGlyph(2),
-  3: qualityGlyph(3),
-};
-
 /**
  * 品质 → marks 槽图标（§3.3）。金卡 `i-star-f` / 钻石 `i-diamond-f` / 异画 `i-brush-f`；
- * 异画与「生成」`i-sparkle` 彻底分离。字符版 QUALITY_GLYPH 只留给非 DOM 场合。
+ * 异画与「生成」`i-sparkle` 彻底分离。字符版在 src/shared/overlay.qualityGlyph（非 DOM 场合）。
  */
 const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
   1: 'i-star-f',
@@ -52,29 +44,18 @@ const QUALITY_ICON: Readonly<Record<1 | 2 | 3, string>> = {
  */
 const RARITY_CLASS: ReadonlySet<string> = new Set(['FREE', 'COMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 
-/** rarity → ' r-XXX' class 片段；不在白名单返回空串 */
+/**
+ * rarity → ' r-xxx' class 片段（小写，与 tokens.css 的 `.gem.r-*` 同形）；不在白名单返回空串。
+ * 此前拼大写 `r-LEGENDARY`，CSS 只好补大写别名块（只补了底色），传说宝石右上角的星标
+ * （`.gem.r-legendary::after`）因此从未显示（C2-17）。
+ */
 function rarityClass(rarity?: string): string {
-  return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity}` : '';
+  return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity.toLowerCase()}` : '';
 }
 
 /** premium 白名单：仅 1/2/3 为有效品质档，其余（含 NaN/越界）按普通卡处理 */
 export function premiumTier(premium?: number): 0 | 1 | 2 | 3 {
   return premium === 1 || premium === 2 || premium === 3 ? premium : 0;
-}
-
-/** 留 / 换 / 中三态（§3.5）；`none` = 无数据 */
-type MullTone = 'keep' | 'swap' | 'mid' | 'none';
-
-/**
- * 调度阈值单源（§3.5）：≥.55 留 / ≤.45 换 / 其余 中。主窗与悬浮层同一份。
- * 入参可以是 0–1 的比率，也可以是 0–100 的百分数（>1 视为百分数）。
- */
-export function mullTone(keepRate: number): MullTone {
-  if (!Number.isFinite(keepRate)) return 'none';
-  const rate = keepRate > 1 ? keepRate / 100 : keepRate;
-  if (rate >= 0.55) return 'keep';
-  if (rate <= 0.45) return 'swap';
-  return 'mid';
 }
 
 /** `.marks` 槽里的一枚 14px 图标（§6.3；最多 2 枚，其余进「+n」） */
@@ -193,6 +174,8 @@ export function buildCardRow(
   nameLabel.textContent = opts.name;
   name.append(nameLabel);
   setTip(name, opts.name);
+  // 卡名 tip 只在名字被省略号截断时才出：悬停卡牌行本来就弹卡牌大图（D2-28）
+  name.setAttribute('data-tip-overflow', '');
   const cnt = document.createElement('div');
   cnt.className = 'cnt' + (opts.cntUpper ? ' upper' : '') + (opts.best ? ' best' : '');
   cnt.textContent = opts.right;

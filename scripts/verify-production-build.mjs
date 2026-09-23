@@ -7,7 +7,9 @@ import { execFileSync } from 'node:child_process';
  * - 可解析性：dist/shared 与 dist/renderer/js（均为 ESM，说明符必须原样存在）的相对 import
  *   全部能落到文件；
  * - HTML 引用的脚本存在且为 type=module；
- * - 随包资源（EN-01）：tauri.conf.json 的 bundle.resources 覆盖 data/ 与 locales/ 的全部文件。
+ * - 随包资源（EN-01）：tauri.conf.json 的 bundle.resources 覆盖 data/ 与 locales/ 的全部文件；
+ * - 许可与声明（E1-12）：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包，且第三方声明与
+ *   Cargo.lock 同步（依赖变了没重新生成即红，见 scripts/gen-third-party-notices.mjs）。
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
@@ -18,6 +20,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readVersionSources, versionMismatches } from './check-versions.mjs';
+import { noticesProblems, THIRD_PARTY_NOTICES } from './gen-third-party-notices.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -87,6 +90,28 @@ for (const locale of ['zhCN', 'enUS']) {
   );
 }
 
+/* ---------- Windows 安装器形状（E1-11 / F2-17） ---------- */
+// E1-11（D-17）：WebView2 引导程序随包（embedBootstrapper，约 +1.8 MB），不再依赖安装时在线下载引导器；
+// 安装包体积上限在 CI 出包后由 scripts/check-installer-size.mjs 断言（本步在出包之前跑，量不到体积）。
+// F2-17：卸载勾「删除应用程序数据」时补删 %APPDATA%\HearthMate（Tauri 模板只删 identifier 目录）。
+{
+  const win = readJson('crates/hm-app/tauri.conf.json').bundle?.windows ?? {};
+  assert.equal(
+    win.webviewInstallMode?.type,
+    'embedBootstrapper',
+    'tauri.conf.json 的 bundle.windows.webviewInstallMode 必须是 embedBootstrapper（D-17）',
+  );
+  const hooks = win.nsis?.installerHooks;
+  assert.ok(hooks, 'tauri.conf.json 缺 bundle.windows.nsis.installerHooks（F2-17 卸载删数据）');
+  const hooksPath = path.join(projectRoot, 'crates/hm-app', hooks);
+  assert.ok(existsSync(hooksPath), `installerHooks 指向的文件不存在: ${hooks}`);
+  assert.match(
+    readFileSync(hooksPath, 'utf8'),
+    /NSIS_HOOK_POSTUNINSTALL[\s\S]*\$DeleteAppDataCheckboxState[\s\S]*RmDir \/r "\$APPDATA\\HearthMate"/,
+    'installerHooks 必须在勾选删除数据时删 $APPDATA\\HearthMate',
+  );
+}
+
 /* ---------- 随包资源（EN-01）：tauri.conf 的 bundle.resources 必须覆盖运行期要读的全部文件 ---------- */
 // hm-app 在 release 构建里只认 resource 目录（CARGO_MANIFEST_DIR 回落仅限 debug），
 // 漏打一项 = 安装版离线首启就缺那份数据。这里按「运行期相对路径」逐文件核对：
@@ -122,6 +147,7 @@ const RUNTIME_RESOURCES = [
   'data/rules/secrets.json',
   'data/rules/genPool.json',
   'data/rules/deckAffect.json',
+  'data/rules/deckModel.json',
   'data/rules/specialCounters.json',
   'data/rules/oracles.json',
   'data/rules/poolRules.json',
@@ -159,6 +185,28 @@ for (const repoRel of resourceFiles) {
   );
 }
 
+/* ---------- 许可与声明（E1-12）：随包、放在资源根目录、第三方声明与 Cargo.lock 同步 ---------- */
+// 安装包以二进制形式分发约 300 个 crate，MIT / BSD / Apache-2.0 / MPL-2.0 都要求随二进制附上
+// 许可证与版权声明；NOTICE 写明卡牌数据与 Firestone 数据的版权归属与授权状态（D-11）。
+for (const file of ['LICENSE', 'NOTICE', THIRD_PARTY_NOTICES]) {
+  assert.ok(
+    existsSync(path.join(projectRoot, file)),
+    `缺 ${file}（安装包必须附许可与声明，E1-12）`,
+  );
+  assert.equal(
+    bundledPathOf(file),
+    file,
+    `${file} 必须经 tauri.conf.json 的 bundle.resources 打进安装包资源根目录（关于页从这里读）`,
+  );
+}
+{
+  const problems = noticesProblems({
+    notices: readFileSync(path.join(projectRoot, THIRD_PARTY_NOTICES), 'utf8'),
+    cargoLock: readFileSync(path.join(projectRoot, 'Cargo.lock'), 'utf8'),
+  });
+  assert.deepEqual(problems, [], problems.join('\n'));
+}
+
 /* ---------- 结构：源码树 ↔ 产物树（E-03） ---------- */
 for (const tree of BUILD_TREES) {
   const srcRoot = path.join(projectRoot, tree.src);
@@ -191,7 +239,10 @@ for (const tree of BUILD_TREES) {
 for (const [relativePath, description] of [
   ['dist/renderer/index.html', '主窗口 HTML'],
   ['dist/renderer/overlay.html', 'overlay HTML'],
+  // 入口只做取桥 + 启动（D1-14）；编排逻辑在 app.js / overlay.js，由入口 import
+  ['dist/renderer/js/app.entry.js', '主窗口入口脚本（index.html 引用）'],
   ['dist/renderer/js/app.js', '主窗口脚本'],
+  ['dist/renderer/js/overlay.entry.js', 'overlay 入口脚本（overlay.html 引用）'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
   ['dist/renderer/styles/tokens.css', '设计令牌（两个宿主都先引它，缺了整套界面退回无样式）'],
   ['dist/renderer/styles/components-main.css', '主窗组件层（index.html 在 main.css 之前引）'],
@@ -232,16 +283,28 @@ for (const tree of BUILD_TREES) {
 assert.equal(missingImports.length, 0, `产物相对 import 无法解析: ${missingImports.join(', ')}`);
 
 /* ---------- HTML 脚本引用 ---------- */
-for (const htmlRel of ['dist/renderer/index.html', 'dist/renderer/overlay.html']) {
+// 每个宿主 HTML 恰好引用它自己的入口（D1-14：引成 app.js / overlay.js 会只加载工厂、不启动，整窗空白）
+const HTML_ENTRY = {
+  'dist/renderer/index.html': './js/app.entry.js',
+  'dist/renderer/overlay.html': './js/overlay.entry.js',
+};
+for (const [htmlRel, entry] of Object.entries(HTML_ENTRY)) {
   const htmlPath = path.join(projectRoot, htmlRel);
   const html = readFileSync(htmlPath, 'utf8');
+  const srcs = [];
   for (const tag of html.matchAll(/<script\b[^>]*>/gi)) {
     const src = /(?:^|\s)src=["']([^"']+)["']/i.exec(tag[0])?.[1];
     if (!src) continue;
+    srcs.push(src);
     const resolved = path.normalize(path.join(path.dirname(htmlPath), src));
     assert.ok(existsSync(resolved), `${htmlRel} 引用的脚本不存在: ${src}`);
     assert.match(tag[0], /type=["']module["']/i, `${htmlRel} 的 ${src} 必须是 type=module`);
   }
+  assert.deepEqual(
+    srcs,
+    [entry],
+    `${htmlRel} 必须且只能引用入口 ${entry}（实为 ${srcs.join(', ')}）`,
+  );
 }
 
 console.log('production build manifest verified');

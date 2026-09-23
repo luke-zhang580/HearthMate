@@ -33,7 +33,11 @@ interface StatusRowsModule {
   ): void;
   renderLoopHealthRow(
     write: (sel: string, text: string, cls?: string) => void,
-    i18n: { t(k: string): string; fmt(k: string, v: Record<string, string | number>): string },
+    i18n: {
+      t(k: string): string;
+      fmt(k: string, v: Record<string, string | number>): string;
+      fmtPlural(k: string, n: number, v?: Record<string, string | number>): string;
+    },
     input: { restarts: number },
   ): void;
 }
@@ -47,13 +51,18 @@ function writer(): {
   return { calls, write: (sel, text, cls) => calls.push({ sel, text, cls }) };
 }
 
+const I18N_FMT = (k: string, v: Record<string, string | number>): string =>
+  `${k}|${Object.entries(v)
+    .map(([key, val]) => `${key}=${String(val)}`)
+    .join(',')}`;
+
 const I18N = {
   t: (k: string) => k,
-  fmt: (k: string, v: Record<string, string | number>) =>
-    `${k}|${Object.entries(v)
-      .map(([key, val]) => `${key}=${String(val)}`)
-      .join(',')}`,
+  fmt: I18N_FMT,
   localTime: (ms: number) => `T${ms}`,
+  /** 复数走 `.one` 与否由 shared/i18n 决定；这里只记「按哪个数取复数」 */
+  fmtPlural: (k: string, n: number, v: Record<string, string | number> = {}) =>
+    I18N_FMT(k, { n, ...v }),
 };
 
 test('云端数据：stale 回落且未抓到新鲜数据时说「离线缓存」，不拿 updatedAt 冒充「更新于」', async () => {

@@ -113,6 +113,11 @@ pub enum PowerEvent {
         /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。只写 `Some(true)`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret_triggered_in_play: Option<bool>,
+        /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者，B2-07 / CR-50 / B2-06）。
+        /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标；从 JSON 读回恒为 `None`，
+        /// tracker 按「块信息未知」退回旧口径。
+        #[serde(skip)]
+        block_ctx: Option<ZoneBlockCtx>,
     },
 
     /// 控制权变更（精神控制/偷手牌/换手牌等），zone 不变。
@@ -282,6 +287,29 @@ pub enum PowerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spectated: Option<bool>,
     },
+
+    /// 回溯（Rewind）边界：整局状态退回到那张牌打出之前再重放（B2-06，⏳ 真实日志）。
+    /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
+    /// Rust 新增（TS 联合里没有），排在最后。
+    Rewind { source: String },
+}
+
+/// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
+///
+/// 「同一次效果」在日志里就是同一个块：一次「洗入 3 张」是一个块里的 3 次 CREATED→DECK，
+/// 游戏按「次」计（B2-07）；谁的效果把牌洗进了谁的牌库，看块的发起方（CR-50）。
+/// 回溯（Rewind）的整局重置发生在 GAME_RESET 块内（B2-06，⏳ 真实日志）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ZoneBlockCtx {
+    /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
+    /// `None` = 这次移动不在任何块里（开局发牌、调度等顶层行）。
+    pub block_seq: Option<i64>,
+    /// 最内层块发起者在块开始时的控制者；发起者是 GameEntity / 无法解析时为 0。
+    pub block_controller: i64,
+    /// CREATOR 实体的控制者；没有 CREATOR 或查不到时为 0。
+    pub creator_controller: i64,
+    /// 这次移动发生在 GAME_RESET 块内（回溯的整局重置）。
+    pub in_game_reset: bool,
 }
 
 /// `PowerEvent::Discover` 的一个候选（TS 的内联对象 `{ entityId, cardId }`）。
@@ -325,15 +353,16 @@ impl PowerEvent {
             PowerEvent::PlayerTeam { .. } => "playerTeam",
             PowerEvent::PlayerName { .. } => "playerName",
             PowerEvent::GameOver { .. } => "gameOver",
+            PowerEvent::Rewind { .. } => "rewind",
         }
     }
 }
 
-/// TS 联合里全部 22 个 `type` 字面量，按声明序。
+/// 全部 23 个 `type` 字面量，按声明序（TS 联合的 22 个 + Rust 新增的 `rewind`）。
 ///
 /// 解析器新增事件时这里必须同步——`powerLog.ts` 改了而这里没改，
 /// 下面的用例会红。
-pub const POWER_EVENT_KINDS: [&str; 22] = [
+pub const POWER_EVENT_KINDS: [&str; 23] = [
     "gameStart",
     "gameMeta",
     "localPlayer",
@@ -356,6 +385,7 @@ pub const POWER_EVENT_KINDS: [&str; 22] = [
     "playerTeam",
     "playerName",
     "gameOver",
+    "rewind",
 ];
 
 #[cfg(test)]
@@ -492,6 +522,7 @@ mod tests {
                 identity_changed: None,
                 synthesized_snapshot: None,
                 secret_triggered_in_play: None,
+                block_ctx: None,
             },
             PowerEvent::ControlChange {
                 entity_id: 1,
@@ -590,6 +621,9 @@ mod tests {
                 local_resolved: true,
                 log_time: None,
                 spectated: None,
+            },
+            PowerEvent::Rewind {
+                source: String::new(),
             },
         ];
         assert_eq!(

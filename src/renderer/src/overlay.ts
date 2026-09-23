@@ -1,4 +1,3 @@
-import { initOverlayBridge } from './shared/bridge.js';
 import { reportRendererError, setRendererLogSink } from './shared/fatal.js';
 import { initSharedState } from './shared/context.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
@@ -26,6 +25,7 @@ import {
   graveTotalCount,
   isSoloPanelName,
   autoExpandKeys,
+  deckIndexOf,
   nextDeckIndex,
   overlayFoldFamily,
   parseOverlayHotkey,
@@ -88,20 +88,17 @@ import {
   setGraveCollapsed,
 } from './overlayHud.js';
 
-/** 独立窗口单面板：?panel=deck|opp；全屏悬浮层为空 */
-const soloPanel = new URLSearchParams(location.search).get('panel');
+/** 独立窗口单面板：?panel=deck|opp；全屏悬浮层为空（createOverlay 里按 location 取） */
+let soloPanel: string | null = null;
 
 let state: AppState | null = null;
-// 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
-initSharedState(() => state);
 
 /**
  * 本窗口的宿主桥（OverlayApi 最小面）：tauri/api.ts 的 shim。
- * 取桥逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ * 取桥在入口 overlay.entry.ts（shared/bridge.ts），经 createOverlay 注入；本模块 import 期
+ * 不取桥、不碰 DOM，happy-dom 用例可带一份假桥加载它（D1-14）。
  */
-const api = initOverlayBridge();
-// 悬浮层异常同时落主进程日志（EN-07）：悬浮层没有 devtools 可看，release 下这是唯一的现场
-setRendererLogSink((level, message) => api.rendererLog(level, message));
+let api!: OverlayApi;
 /**
  * 悬浮层分区折叠（默认展开）。
  *
@@ -161,27 +158,42 @@ function makeKeyboardClickable(el: HTMLElement): void {
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
-const deckPanel = $('#deck-panel');
-const oppPanel = $('#opp-panel');
-const bgPanel = $('#bg-panel');
-const arenaDraftPanel = document.getElementById('arena-draft-panel');
-const arenaDraftStage = document.getElementById('arena-draft-stage');
-const mulliganStage = document.getElementById('mulligan-stage');
-const oppHandMarkersStage = document.getElementById('opp-hand-markers');
-const cardPop = $('#card-pop');
-const streamerMask = document.getElementById('streamer-mask');
-const streamerMaskBg = document.getElementById('streamer-mask-bg');
+/* 宿主节点：createOverlay → queryOverlayHosts 取（import 期不碰 DOM，D1-14） */
+let deckPanel!: HTMLElement;
+let oppPanel!: HTMLElement;
+let bgPanel!: HTMLElement;
+let arenaDraftPanel: HTMLElement | null = null;
+let arenaDraftStage: HTMLElement | null = null;
+let mulliganStage: HTMLElement | null = null;
+let oppHandMarkersStage: HTMLElement | null = null;
+let cardPop!: HTMLElement;
+let streamerMask: HTMLElement | null = null;
+let streamerMaskBg: HTMLElement | null = null;
 
 /**
  * ?panel= 名字 → 面板元素（solo 布局与 main() 的「只留自己」共用一张表）。
  * Record<SoloPanelName,…> 保证名单里新增面板时这里编译期就会缺键报错。
  */
-const panelByName: Record<SoloPanelName, HTMLElement | null> = {
-  deck: deckPanel,
-  opp: oppPanel,
-  bg: bgPanel,
-  arena: arenaDraftPanel,
-};
+let panelByName!: Record<SoloPanelName, HTMLElement | null>;
+
+function queryOverlayHosts(): void {
+  deckPanel = $('#deck-panel');
+  oppPanel = $('#opp-panel');
+  bgPanel = $('#bg-panel');
+  arenaDraftPanel = document.getElementById('arena-draft-panel');
+  arenaDraftStage = document.getElementById('arena-draft-stage');
+  mulliganStage = document.getElementById('mulligan-stage');
+  oppHandMarkersStage = document.getElementById('opp-hand-markers');
+  cardPop = $('#card-pop');
+  streamerMask = document.getElementById('streamer-mask');
+  streamerMaskBg = document.getElementById('streamer-mask-bg');
+  panelByName = {
+    deck: deckPanel,
+    opp: oppPanel,
+    bg: bgPanel,
+    arena: arenaDraftPanel,
+  };
+}
 
 /** 枚举翻译（缺 raw 回退空串，与主窗 misc.unknown 不同）；口径单源见 i18n.tEnumOr */
 function tEnum(prefix: string, raw?: string): string {
@@ -211,79 +223,82 @@ function mkRow(opts: CardRowOpts): HTMLElement {
  */
 const { render, scheduleRender } = makeRenderScheduler(renderOverlayFrame);
 
-initOverlayFrame({
-  soloPanel,
-  api,
-  deckPanel,
-  oppPanel,
-});
-initOverlayHud({
-  soloPanel,
-  $,
-  mkRow,
-  api,
-  render,
-  scheduleRender,
-  makeKeyboardClickable,
-  bindOverlayFold,
-  overlayFold,
-  tEnum,
-  streamerMask,
-  streamerMaskBg,
-});
-initOverlayConstructed({
-  soloPanel,
-  deckPanel,
-  oppPanel,
-  bgPanel,
-  arenaDraftPanel,
-  arenaDraftStage,
-  mulliganStage,
-  $,
-  mkRow,
-  tEnum,
-  api,
-  render,
-  makeKeyboardClickable,
-  bindOverlayFold,
-  secretSection,
-  graveSection,
-  effectsSection,
-  playOrderSection,
-  discoverSection,
-  fillFooterThink,
-  sessionFootPill,
-  unknownRow,
-  overlayFold,
-  get graveMineCollapsed() {
-    return getGraveMineCollapsed();
-  },
-  get graveOppCollapsed() {
-    return getGraveOppCollapsed();
-  },
-  metaForIds,
-  metaSourcesForIds,
-  updateTurnElapsed,
-  ensureTurnElapsedTimer,
-  positionPanel,
-});
-initOverlayBoard({
-  toggleSecret: (cardId) => api.toggleSecret(cardId),
-  showCardPop: (cardId, anchor) => {
-    void cardPopCtl.show(cardId, anchor).catch(() => hideCardPop());
-  },
-  makeKeyboardClickable,
-});
-initOverlayBg({
-  soloPanel,
-  bgPanel,
-  $,
-  mkRow,
-  render,
-  makeKeyboardClickable,
-  tEnum,
-  api,
-});
+/** 各子模块的宿主注入（createOverlay 调；原为模块顶层语句，D1-14 挪进工厂，顺序不变） */
+function initOverlayModules(): void {
+  initOverlayFrame({
+    soloPanel,
+    api,
+    deckPanel,
+    oppPanel,
+  });
+  initOverlayHud({
+    soloPanel,
+    $,
+    mkRow,
+    api,
+    render,
+    scheduleRender,
+    makeKeyboardClickable,
+    bindOverlayFold,
+    overlayFold,
+    tEnum,
+    streamerMask,
+    streamerMaskBg,
+  });
+  initOverlayConstructed({
+    soloPanel,
+    deckPanel,
+    oppPanel,
+    bgPanel,
+    arenaDraftPanel,
+    arenaDraftStage,
+    mulliganStage,
+    $,
+    mkRow,
+    tEnum,
+    api,
+    render,
+    makeKeyboardClickable,
+    bindOverlayFold,
+    secretSection,
+    graveSection,
+    effectsSection,
+    playOrderSection,
+    discoverSection,
+    fillFooterThink,
+    sessionFootPill,
+    unknownRow,
+    overlayFold,
+    get graveMineCollapsed() {
+      return getGraveMineCollapsed();
+    },
+    get graveOppCollapsed() {
+      return getGraveOppCollapsed();
+    },
+    metaForIds,
+    metaSourcesForIds,
+    updateTurnElapsed,
+    ensureTurnElapsedTimer,
+    positionPanel,
+  });
+  initOverlayBoard({
+    toggleSecret: (cardId) => api.toggleSecret(cardId),
+    showCardPop: (cardId, anchor) => {
+      void cardPopCtl.show(cardId, anchor).catch(() => hideCardPop());
+    },
+    makeKeyboardClickable,
+  });
+  initOverlayBg({
+    soloPanel,
+    bgPanel,
+    $,
+    mkRow,
+    render,
+    makeKeyboardClickable,
+    tEnum,
+    api,
+  });
+}
 
 /**
  * 贴屏浮窗（奥秘候选）。on=false 时渲染函数自己加 hidden 并清空，所以隐藏路径也要走
@@ -473,6 +488,7 @@ function renderOverlayFrame(): void {
 
   applyHotkeyPanelHides();
   markJustShown();
+  reportCoachHintIfShown();
 
   const anyDirty = deckDirty || oppDirty || bgDirty || arenaDirty || mullDirty || handMarksDirty;
   if (anyDirty) {
@@ -606,6 +622,8 @@ function markJustShown(): void {
  * overlayShouldShow 隐藏，设了也没人看见，反而会在下一次真进对局前留下空壳）。
  */
 let hintReportedThisEpisode = false;
+/** 本轮等待态已渲染出教练提示、还没确认显示过（D2-03：提示要真被看见才计数） */
+let coachHintPending = false;
 /** IPC 自增失败时的会话内退化计数（§6.13：正常路径由主进程落盘） */
 let sessionHintsSeen = 0;
 
@@ -643,17 +661,27 @@ function applyPhase(s: AppSettings): void {
     !previewable || drafting || !deckHosted ? '' : !inGame ? 'waiting' : noDeck ? 'nodeck' : '';
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
-  if (!phase) hintReportedThisEpisode = false;
+  if (!phase) {
+    hintReportedThisEpisode = false;
+    coachHintPending = false;
+  }
 
   const card = document.getElementById('deck-waiting');
   if (!card) return;
   card.classList.toggle('hidden', !phase);
-  if (!phase) return;
+  if (!phase) {
+    // 签名随阶段一起作废：下一轮等待态（哪怕场景相同）要重新渲染、重新计一次显示
+    delete card.dataset.sig;
+    return;
+  }
 
   const running = !!state?.hs.processRunning;
   const scene = state?.hs.scene ?? '';
   const coach = coachVisible(s);
-  const sig = [phase, state?.lang ?? '', running, scene, coach].join('|');
+  // 全局热键实际绑的是「整层显示 / 隐藏」（hotkeys.rs → tray::toggle_overlay_enabled，并落盘），
+  // 不是锁定键：教练行按真实绑定与当前按键写（F2-02）
+  const hotkey = (s.hotkeyToggleOverlay ?? '').trim();
+  const sig = [phase, state?.lang ?? '', running, scene, coach, hotkey].join('|');
   if (card.dataset.sig === sig) return;
   card.dataset.sig = sig;
 
@@ -686,20 +714,19 @@ function applyPhase(s: AppSettings): void {
     coachHost.replaceChildren();
     if (coach) {
       const lines = waiting
-        ? [t('waiting.coach1'), t('waiting.coach2'), t('waiting.coach3')]
+        ? [
+            t('waiting.coach1'),
+            t('waiting.coach2'),
+            hotkey ? fmt('waiting.coach3', { hotkey }) : t('waiting.coach3.noHotkey'),
+          ]
         : [t('waiting.noDeckCoach')];
       for (const line of lines) {
         const row = document.createElement('div');
         row.textContent = line;
         coachHost.append(row);
       }
-      // 每显示一次记一次（主进程自增并落盘；IPC 不可用时退化为会话内计数）
-      if (!hintReportedThisEpisode) {
-        hintReportedThisEpisode = true;
-        void Promise.resolve(api.overlayHintShown()).catch(() => {
-          sessionHintsSeen++;
-        });
-      }
+      // 每显示一次记一次：这里只登记，帧末确认卡片真的在屏上再报（reportCoachHintIfShown）
+      if (!hintReportedThisEpisode) coachHintPending = true;
     }
   }
 
@@ -716,6 +743,25 @@ function applyPhase(s: AppSettings): void {
           }),
     );
   }
+}
+
+/**
+ * 帧末上报教练提示（§6.13：每显示一次记一次，主进程自增并落盘；IPC 不可用时退化为会话内计数）。
+ * 放在热键显隐、主播早退之后判：等待卡还在文档里、没收起、卡组面板也没被藏，才算用户看见了。
+ * 此前 applyPhase 填完就报，而同一帧的面板重建随即把卡删掉——计数满 3 次后提示永久消失，
+ * 用户一次都没看到（D2-03）。
+ */
+function reportCoachHintIfShown(): void {
+  if (!coachHintPending || hintReportedThisEpisode) return;
+  const card = document.getElementById('deck-waiting');
+  if (!card?.isConnected || card.classList.contains('hidden')) return;
+  if (deckPanel.classList.contains('hidden')) return;
+  if (!card.querySelector('.coach')?.childElementCount) return;
+  coachHintPending = false;
+  hintReportedThisEpisode = true;
+  void Promise.resolve(api.overlayHintShown()).catch(() => {
+    sessionHintsSeen++;
+  });
 }
 
 /* ---------- §6.1 面板内工具条 ---------- */
@@ -951,11 +997,9 @@ async function loadDeckLib(): Promise<SavedDeck[]> {
   return deckLibCache;
 }
 
-/** 当前生效卡组在库里的下标（按卡组码认身份）；不在库里返回 -1 */
+/** 当前生效卡组在库里的下标（按牌表指纹认身份，A3-07）；不在库里返回 -1 */
 function currentDeckIndex(decks: readonly SavedDeck[]): number {
-  const code = state?.deck?.code;
-  if (!code) return -1;
-  return decks.findIndex((d) => d.code === code);
+  return deckIndexOf(decks, state?.deck?.code);
 }
 
 /** 换上指定卡组；失败时不做局部回滚——state 回推是唯一事实来源 */
@@ -1293,36 +1337,40 @@ let lastMemHover = '';
 /** 内存读卡悬停的协同键集合（只留 Set，不长期持有整份 CardDetailVM，O-21） */
 let lastMemHoverKeys: ReadonlySet<string> | null = null;
 
-const cardPopCtl = createCardPop({
-  pop: cardPop,
-  popSelector: '#card-pop',
-  guardPopLeave: true,
-  position: positionPop,
-  findAnchor: findCardRow,
-  getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
-  onDetails: (cardId, det, anchor) => {
-    popSynergy.note(cardId, det, anchor.dataset.possibleIds ?? '', cardPopCtl.isPinned());
-  },
-  // 点击固定发生在 show() 之后：钉住这一刻整组换成 locked 档，不必重新取详情
-  onPinChange: (pinned) => {
-    popSynergy.setLocked(pinned);
-  },
-  onHide: () => {
-    popSynergy.clear();
-    lastMemHover = '';
-    lastMemHoverKeys = null;
-  },
-  // 卡图异步加载：onload 后重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
-  asyncArt: true,
-  // 未知生成牌（✦ chip）：用创建者 related 作「可能的牌」池
-  possiblePool: true,
-  buildMetaLine: buildPopMetaLine,
-  // 详情返回时锚点已脱离 DOM：收起，避免大图按旧矩形跳位
-  hideWhenDetailAnchorLost: true,
-  // 全屏悬浮层窗口 focusable:false，搜索框永远收不到键盘（P2-24）：只在独立面板窗渲染
-  genPoolSearch: genPoolSearchEnabled(soloPanel),
-  clickToPin: true,
-});
+let cardPopCtl!: ReturnType<typeof createCardPop>;
+
+function createOverlayCardPop(): ReturnType<typeof createCardPop> {
+  return createCardPop({
+    pop: cardPop,
+    popSelector: '#card-pop',
+    guardPopLeave: true,
+    position: positionPop,
+    findAnchor: findCardRow,
+    getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
+    onDetails: (cardId, det, anchor) => {
+      popSynergy.note(cardId, det, anchor.dataset.possibleIds ?? '', cardPopCtl.isPinned());
+    },
+    // 点击固定发生在 show() 之后：钉住这一刻整组换成 locked 档，不必重新取详情
+    onPinChange: (pinned) => {
+      popSynergy.setLocked(pinned);
+    },
+    onHide: () => {
+      popSynergy.clear();
+      lastMemHover = '';
+      lastMemHoverKeys = null;
+    },
+    // 卡图异步加载：onload 后重新按视口裁剪+定位（否则加载前测得偏矮而溢出）
+    asyncArt: true,
+    // 未知生成牌（✦ chip）：用创建者 related 作「可能的牌」池
+    possiblePool: true,
+    buildMetaLine: buildPopMetaLine,
+    // 详情返回时锚点已脱离 DOM：收起，避免大图按旧矩形跳位
+    hideWhenDetailAnchorLost: true,
+    // 全屏悬浮层窗口 focusable:false，搜索框永远收不到键盘（P2-24）：只在独立面板窗渲染
+    genPoolSearch: genPoolSearchEnabled(soloPanel),
+    clickToPin: true,
+  });
+}
 
 function hideCardPop(): void {
   cardPopCtl.hide();
@@ -1665,12 +1713,15 @@ function showFatalBanner(kind: 'boot' | 'unhandled', err: unknown): void {
   }
 }
 
-window.addEventListener('unhandledrejection', (e) => {
-  showFatalBanner('unhandled', e.reason);
-});
-window.addEventListener('error', (e) => {
-  showFatalBanner('unhandled', e.error ?? e.message);
-});
+/** 运行期未捕获异常落左上角横幅（createOverlay().start() 装；原为模块顶层，D1-14） */
+function bindOverlayFatalHandlers(): void {
+  window.addEventListener('unhandledrejection', (e) => {
+    showFatalBanner('unhandled', e.reason);
+  });
+  window.addEventListener('error', (e) => {
+    showFatalBanner('unhandled', e.error ?? e.message);
+  });
+}
 
 /** WebAudio 两声提示：880Hz / 1320Hz 各 120ms，音量随设置（默认 0.5） */
 let chimeCtx: AudioContext | null = null;
@@ -1706,4 +1757,34 @@ function playTurnChime(): void {
   }
 }
 
-main().catch((err: unknown) => showFatalBanner('boot', err));
+/** createOverlay 的返回面：入口只调 start；render 给 DOM 用例同步刷一帧（不经 rAF） */
+export interface OverlayHandle {
+  /** 装异常兜底并跑 main()；返回的 Promise 在 main 结束（或失败落横幅）后 resolve */
+  start(): Promise<void>;
+  /** 立即渲染一帧（与 IPC 推送后 rAF 合并的那一帧同一个函数） */
+  render(): void;
+}
+
+/**
+ * 悬浮层 / 独立面板窗工厂（D1-14）：原先 import 期执行的初始化（读 ?panel=、注入共享 state
+ * 闭包、渲染层日志落盘、取宿主节点、子模块宿主注入、悬停大图控制器）按原顺序挪到这里；
+ * 取桥与 start() 留在 overlay.entry.ts。一个页面只建一次——子模块本身是模块级单例。
+ */
+export function createOverlay(bridge: OverlayApi): OverlayHandle {
+  soloPanel = new URLSearchParams(location.search).get('panel');
+  // 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
+  initSharedState(() => state);
+  api = bridge;
+  // 悬浮层异常同时落主进程日志（EN-07）：悬浮层没有 devtools 可看，release 下这是唯一的现场
+  setRendererLogSink((level, message) => api.rendererLog(level, message));
+  queryOverlayHosts();
+  initOverlayModules();
+  cardPopCtl = createOverlayCardPop();
+  return {
+    start(): Promise<void> {
+      bindOverlayFatalHandlers();
+      return main().catch((err: unknown) => showFatalBanner('boot', err));
+    },
+    render,
+  };
+}

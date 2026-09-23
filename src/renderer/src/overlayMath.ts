@@ -2,7 +2,7 @@
  * 悬浮层纯函数：CORE_/VAN_ 归一、链接键、meta 文案。
  */
 import { currentState } from './shared/context.js';
-import { t, fmt } from './shared/i18n.js';
+import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
 
 export {
@@ -79,7 +79,7 @@ export function metaSampleSuffix(
     : '—';
   const slice = opts?.sliced === false ? '' : constructedSliceSuffix(source);
   if (!source.aggregate && source.archetypeName) {
-    return `\n${fmt('meta.cloudSourceArchetype', {
+    return `\n${fmtPlural('meta.cloudSourceArchetype', source.matchedCards ?? 0, {
       source: source.source,
       archetype: source.archetypeName,
       matched: source.matchedCards ?? 0,

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 
-use crate::events::{DiscoverChoice, PowerEvent};
+use crate::events::{DiscoverChoice, PowerEvent, ZoneBlockCtx};
 
 /* ------------------------------------------------------------ 小工具 */
 
@@ -90,6 +90,21 @@ const UNKNOWN_PLAYER: &str = "UNKNOWN HUMAN PLAYER";
 
 /// 单局内 `handle_line` 吞掉的异常达到该数即视为摄入故障，经 `parse_error_report` 透出到状态页。
 pub const PARSE_ERROR_ALERT_THRESHOLD: u32 = 10;
+
+/// `handle_power` 里按前缀分流的结构行：前缀命中而内层正则失配 = 行格式变了（B1-13）。
+const STRUCTURAL_POWER_PREFIXES: [&str; 11] = [
+    "tag=",
+    "GameEntity",
+    "Player ",
+    "FULL_ENTITY - Creating",
+    "FULL_ENTITY - Updating",
+    "SHOW_ENTITY",
+    "CHANGE_ENTITY",
+    "TRANSFORMING_ENTITY",
+    "HIDE_ENTITY",
+    "TAG_CHANGE",
+    "BLOCK_START",
+];
 /// 局内实体表软上限：超过后在顶层 `BLOCK_END` 回收已进终态区的实体。
 const ENTITY_SOFT_CAP: usize = 3000;
 /// 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成）。
@@ -99,6 +114,37 @@ const ENTITY_RECYCLE_TURN_GRACE: i64 = 2;
 const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 /// 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 `BLOCK_END`。
 const MAX_PLAY_STACK: usize = 64;
+
+/// `CLASS` 的两种写法（客户端认识的标签打名字，不认识的打数值）。
+const CLASS_ALIASES: [&str; 2] = ["CLASS", "199"];
+/// `SECRET_LOCKED` 的两种写法（HearthDb 2676）。
+const SECRET_LOCKED_ALIASES: [&str; 2] = ["SECRET_LOCKED", "2676"];
+/// 任务类标签：`QUEST`（462）/ `SIDE_QUEST`（1192，旧名 `SIDEQUEST`）/ `QUESTLINE`（1725）。
+const QUEST_TAG_ALIASES: [&str; 7] = [
+    "QUEST",
+    "462",
+    "SIDE_QUEST",
+    "SIDEQUEST",
+    "1192",
+    "QUESTLINE",
+    "1725",
+];
+
+/// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
+///
+/// `IMBUES_THIS_GAME` 的名字写法走原有分支，这里只认领它的数值写法 `3527`。
+fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
+    Some(match tag {
+        "CLASS" | "199" => "CLASS",
+        "SECRET_LOCKED" | "2676" => "SECRET_LOCKED",
+        "COUNTER" | "340" => "COUNTER",
+        "PREPARE" | "4354" => "PREPARE",
+        "PREPARE_REVEALED" | "4459" => "PREPARE_REVEALED",
+        "HERALD_COLOSSAL_AMOUNT" | "4327" => "HERALD_COLOSSAL_AMOUNT",
+        "3527" => "IMBUES_THIS_GAME",
+        _ => return None,
+    })
+}
 
 /// 终态区：进入后实体不再回到对局（`SETASIDE` 不算，战棋阵容缓存会取回）。
 fn is_terminal_zone(zone: &str) -> bool {
@@ -287,6 +333,10 @@ struct PlayFrame {
     entity_id: i64,
     /// 仅 `ATTACK` 块使用：伤害归因的当前目标（`PROPOSED_DEFENDER` 可改写）。
     target_entity_id: Option<i64>,
+    /// 块序号（[`PowerLogParser::block_seq`] 单调递增）：同一次效果 = 同一个块（B2-07）。
+    seq: i64,
+    /// 块开始时发起者的控制者（玩家实体取其 PlayerID；GameEntity / 未知为 0）。
+    actor_controller: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -316,6 +366,8 @@ struct PendingCtrl {
 struct PendingCreateGame {
     log_time: Option<String>,
     lines: Vec<String>,
+    /// 缓存时解析器是否 `running`（false = 离场后重连或普通新局，见 [`PowerLogParser::end_batch_into`]）。
+    was_running: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -381,6 +433,9 @@ pub struct PowerLogParser {
     emit_secret_triggered_in_play: bool,
     /// 定义块内推迟发出的控制权变化（若同块还有 zone 变化则并入 zone 事件）。
     pending_ctrl: Option<PendingCtrl>,
+    /// 发起方自己的 PLAY 块里被压住的手牌换控（B2-01）：随后的 ZONE=PLAY 带发起方发出；
+    /// 块结束时仍没移区才补发。键是被打出的实体。
+    suppressed_play_ctrl: IndexMap<i64, PendingCtrl>,
     /// 定义块内出现过的战斗标签；收尾时按最终身份 / 区域仅发一次（保序）。
     pending_combat_tags: IndexSet<String>,
     /// 定义块内 CARDTYPE 改变了 HAND/DECK 计数槽；收尾统一发布一次。
@@ -430,10 +485,15 @@ pub struct PowerLogParser {
     pending_discover: Option<PendingDiscover>,
     parse_error_count: u32,
     last_parse_error: String,
+    /// 「无法识别行」的累计数（不随局清零，诊断用）。
+    malformed_total: u64,
     dispatch_error_count: u32,
     last_dispatch_error: String,
     /// 本行累积的事件（TS 的 `onEvent` 回调出口）。
     out: Vec<PowerEvent>,
+    /// 最近一次 `BLOCK_START` 的序号。**跨局不归零**（`reset_game` / `reset` 都不动它）：
+    /// 客户端内重连时 tracker 不清会话，块序号若从头数会与断线前的撞号（B2-07 的去重表）。
+    block_seq: i64,
 }
 
 impl PowerLogParser {
@@ -457,8 +517,26 @@ impl PowerLogParser {
         sink.append(&mut self.out);
     }
 
+    /// 一批行喂完（宿主每次 tail 读出的一批末尾调一次），事件追加进 `sink`。
+    ///
+    /// 解析器在 `running=false` 时缓存的 `CREATE_GAME`（B1-03：要等 GameEntity 头部的 STEP
+    /// 才能定夺是不是重连）不留到下一批：批尾就地定夺，新局的 `gameStart` 不因日志恰好停在
+    /// `CREATE_GAME` 这一行而推迟。批界若恰好切在 CREATE_GAME 与 STEP 之间，退回旧口径
+    /// （按新局处理，快照不消费）。客户端内重连（缓存时 running=true）仍跨批等头部读完。
+    pub fn end_batch_into(&mut self, sink: &mut Vec<PowerEvent>) {
+        if self
+            .pending_create_game
+            .as_ref()
+            .is_some_and(|p| !p.was_running)
+        {
+            self.settle_pending_create_game();
+        }
+        sink.append(&mut self.out);
+    }
+
     /// 本局解析异常摘要：畸形行超过阈值才给出（正常日志偶发畸形行不打扰）。
     ///
+    /// 畸形行的 Rust 口径见 [`PowerLogParser::note_malformed`]（B1-13）。
     /// TS 还统计「下游派发抛异常」（`dispatchErrorCount`）。Rust 没有回调出口，
     /// 下游异常回流不进解析器，该计数恒为 0；分支保留以对齐文案形状。
     #[must_use]
@@ -527,6 +605,22 @@ impl PowerLogParser {
         self.out.push(ev);
     }
 
+    /// 记一行「无法识别」（B1-13）：TS 靠 `handleLine` 捕获异常计数，Rust 解析器不抛异常，
+    /// 改为在「已知前缀命中、结构正则失配」处计数——客户端改版微调行格式时，这正是
+    /// 解析器静默丢行的地方。超 [`PARSE_ERROR_ALERT_THRESHOLD`] 进 `hs.logIngestError`。
+    fn note_malformed(&mut self, what: &str, line: &str) {
+        self.parse_error_count = self.parse_error_count.saturating_add(1);
+        self.malformed_total = self.malformed_total.saturating_add(1);
+        let snippet: String = line.chars().take(80).collect();
+        self.last_parse_error = format!("{what}: {snippet}");
+    }
+
+    /// 自解析器建立以来的「无法识别行」总数（诊断 / 测试用；本局计数随 `reset_game` 清零）。
+    #[must_use]
+    pub fn malformed_lines_total(&self) -> u64 {
+        self.malformed_total
+    }
+
     /* -------------------------------------------------- 行分流 */
 
     fn dispatch_line(&mut self, raw: &str) {
@@ -536,11 +630,15 @@ impl PowerLogParser {
             return;
         };
 
-        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信
+        // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信。
+        // token 按 HearthSim hslog（B1-02）：`Begin Spectating 1st/2nd player` /
+        // `Start Spectator Game` 进入，`End Spectator Mode` 退出；`End Spectator Game` 只是
+        // 单局结束——连看同一好友时下一局只打 `Start Spectator Game`，按子串把它当退出会让
+        // 第 2 局起的被观战对局落成自己的战绩
         if rest.starts_with("====") {
-            if rest.contains("Begin Spectat") {
+            if rest.contains("Begin Spectat") || rest.contains("Start Spectator") {
                 self.spectating = true;
-            } else if rest.contains("End Spectator") {
+            } else if rest.contains("End Spectator Mode") {
                 self.spectating = false;
             }
             return;
@@ -551,6 +649,8 @@ impl PowerLogParser {
             if let Some(caps) = RE_POWER.captures(rest) {
                 let payload = caps.get(1).map_or("", |m| m.as_str());
                 self.handle_power(payload, Some(log_time));
+            } else {
+                self.note_malformed("unrecognized DebugPrintPower line", rest);
             }
             return;
         }
@@ -562,6 +662,8 @@ impl PowerLogParser {
             if let Some(caps) = RE_GAME_INFO.captures(rest) {
                 let t = caps.get(1).map_or("", |m| m.as_str()).trim().to_owned();
                 self.handle_game_info(&t);
+            } else {
+                self.note_malformed("unrecognized DebugPrintGame line", rest);
             }
             return;
         }
@@ -684,6 +786,9 @@ impl PowerLogParser {
     /// 说明这局早就开打了——同一局的重连快照，而不是新对局：标 `reconnect` 让 Tracker 走
     /// 快照恢复而不是 `resetAfterGame`，并打开 `synthesized_snapshot_active`，使随后整副牌库 /
     /// 整手牌的 `CREATED→DECK/HAND` 按「快照对齐」而不是对局中「获得」处理。
+    ///
+    /// 解析器是否 `running` 不参与判定（B1-03）：客户端内重连（running）与「先回主界面再重连」
+    /// （tracker 离场时已 reset，running=false）走同一条路，由 Tracker 按自己是否仍在局内分流。
     fn settle_pending_create_game(&mut self) {
         let Some(pending) = self.pending_create_game.take() else {
             return;
@@ -746,6 +851,18 @@ impl PowerLogParser {
             }
         }
         0
+    }
+
+    /// 实体的「控制者」：玩家实体取其 PlayerID，其余取 CONTROLLER 标签（GameEntity / 未知为 0）。
+    fn controller_of(&self, entity_id: i64) -> i64 {
+        let pid = self.player_id_of_entity(entity_id);
+        if pid != 0 {
+            return pid;
+        }
+        if entity_id == self.game_entity_id {
+            return 0;
+        }
+        self.tag_int(entity_id, "CONTROLLER")
     }
 
     fn player_id_of_entity(&self, entity_id: i64) -> i64 {
@@ -1089,6 +1206,10 @@ impl PowerLogParser {
 /* ------------------------------------------------------------ Power 行状态机 */
 
 impl PowerLogParser {
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "复杂度门禁基线（C3-10，2026-09-23 为 43/40）：TS handlePower 的逐分支翻译，拆分时删掉本属性"
+    )]
     fn handle_power(&mut self, payload: &str, log_time: Option<&str>) {
         let t = payload.trim();
         if t.is_empty() {
@@ -1097,21 +1218,17 @@ impl PowerLogParser {
         let log_time_owned = || log_time.filter(|s| !s.is_empty()).map(str::to_owned);
 
         if t == "CREATE_GAME" {
-            // 对局中重打 CREATE_GAME = 客户端内断线重连（同一局重发全量实体快照）。
-            // 是不是重连要看 GameEntity 头部的 STEP，先缓存该块再定夺（L2）。
-            if self.running {
-                self.pending_create_game = Some(PendingCreateGame {
-                    log_time: log_time_owned(),
-                    lines: Vec::new(),
-                });
-                return;
+            // 重打 CREATE_GAME + 全量实体快照 = 断线重连。是不是重连只看 GameEntity 头部的 STEP，
+            // 先缓存该块再定夺（L2）。**不看 `running`**（B1-03 = CR-08）：断线后客户端先退回
+            // 主界面，tracker 离场时已经 `reset()` 过解析器（running=false），重连快照照样要认出来。
+            if self.pending_create_game.is_some() {
+                // 连着两行 CREATE_GAME（畸形日志）：前一块按已有内容先定夺，不静默吞掉
+                self.settle_pending_create_game();
             }
-            self.reset_game();
-            self.running = true;
-            self.emit(PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
+            self.pending_create_game = Some(PendingCreateGame {
                 log_time: log_time_owned(),
+                lines: Vec::new(),
+                was_running: self.running,
             });
             return;
         }
@@ -1277,18 +1394,44 @@ impl PowerLogParser {
                 if self.play_stack.len() >= MAX_PLAY_STACK {
                     self.play_stack.remove(0);
                 }
+                self.block_seq += 1;
+                let actor_controller = actor.map_or(0, |id| self.controller_of(id));
                 self.play_stack.push(PlayFrame {
                     block_type: block_type.clone(),
                     entity_id: actor.unwrap_or(0),
                     target_entity_id: None,
+                    seq: self.block_seq,
+                    actor_controller,
                 });
+                // 回溯的整局重置块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
+                if block_type == "GAME_RESET" {
+                    self.emit(PowerEvent::Rewind {
+                        source: "GAME_RESET".to_owned(),
+                    });
+                }
                 // 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套的奥秘 TRIGGER 先到
-                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）
-                if block_type == "TRIGGER"
-                    && actor.is_some_and(|id| self.tag_str(id, "ZONE") == "SECRET")
-                {
-                    for pz in &mut self.pending_play_zones {
-                        pz.secret_triggered_in_play = true;
+                // （法术反制等）→ 给栈上挂起的打出打标记，tracker 据此不按「已施放」排除其它奥秘（CR-46）。
+                // 只认「打出方的对手」的奥秘（A1-05）：任务 / 支线任务 / 任务线也住在 SECRET 区，
+                // 打出方自己的任务在自己的 PLAY 块里推进不是「奥秘响应了这次打出」。
+                if let Some(trigger_id) = actor.filter(|id| {
+                    block_type == "TRIGGER"
+                        && self.tag_str(*id, "ZONE") == "SECRET"
+                        && !self.is_quest_entity(*id)
+                }) {
+                    let trigger_ctrl = self.tag_int(trigger_id, "CONTROLLER");
+                    let play_ctrls: Vec<i64> = self
+                        .pending_play_zones
+                        .iter()
+                        .map(|pz| {
+                            pz.from_controller
+                                .unwrap_or_else(|| self.tag_int(pz.entity_id, "CONTROLLER"))
+                        })
+                        .collect();
+                    for (pz, play_ctrl) in self.pending_play_zones.iter_mut().zip(play_ctrls) {
+                        // 控制者未知（0）时按旧口径保守打标记：少排除不会错排
+                        if trigger_ctrl == 0 || play_ctrl == 0 || trigger_ctrl != play_ctrl {
+                            pz.secret_triggered_in_play = true;
+                        }
                     }
                 }
                 if block_type == "ATTACK" {
@@ -1348,6 +1491,7 @@ impl PowerLogParser {
                 .is_some_and(|f| f.block_type == "PLAY");
             if ending_is_play {
                 self.flush_pending_play_zone();
+                self.release_suppressed_play_ctrl();
             }
             self.play_stack.pop();
             if self.play_stack.is_empty() {
@@ -1398,8 +1542,18 @@ impl PowerLogParser {
             self.pending_joust_infos = 0;
         }
 
+        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
+        if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
+            self.note_malformed("unrecognized power line", t);
+        }
         // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
+        // RESET_GAME（PowerType 10）：回溯边界的另一种形态（B2-06，⏳ 真实日志）
+        if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
+            self.emit(PowerEvent::Rewind {
+                source: "RESET_GAME".to_owned(),
+            });
+        }
     }
 
     /* -------------------------------------------------- DebugPrintGame */
@@ -1631,6 +1785,11 @@ impl PowerLogParser {
             return;
         }
 
+        // WP-1C：奥秘职业 / 锁定、反制、预备、兆示等标签（名字与数值两种写法都认，统一成名字转发）
+        if self.forward_secret_and_counter_tag(id, tag, value) {
+            return;
+        }
+
         if tag.starts_with("BACON_SUBSET_") && id == self.game_entity_id {
             let ev = PowerEvent::EntityTag {
                 entity_id: id,
@@ -1704,6 +1863,24 @@ impl PowerLogParser {
                             });
                         }
                     }
+                } else if self.pending_play_zones.iter().any(|p| p.entity_id == id) {
+                    // 打出的区移动已挂起（ZONE 先于 CONTROLLER）：换控并进那条 zone 事件
+                    // （controller = 新控制者、from_controller = 发起方），不另发「换控」（B2-01）
+                    self.emit_counts();
+                } else if self.tag_of(id, "ZONE") == Some("HAND")
+                    && self.play_actor_controller(id) == Some(from_c)
+                {
+                    // 发起方自己的 PLAY 块里手牌换控（伪装随从打到另一侧，CONTROLLER 先于 ZONE）：
+                    // 这是打出的一部分，不是「偷牌」。先压住，随后的 ZONE=PLAY 带着发起方发出；
+                    // 块结束时仍在手里（没有移区）才补发这条换控（B2-01）
+                    self.suppressed_play_ctrl.insert(
+                        id,
+                        PendingCtrl {
+                            from: from_c,
+                            to: to_c,
+                        },
+                    );
+                    self.emit_counts();
                 } else {
                     let ev = PowerEvent::ControlChange {
                         entity_id: id,
@@ -1962,6 +2139,17 @@ impl PowerLogParser {
                 self.maybe_emit_damage_taken(id, old.as_deref(), value);
                 self.emit_combat_tag(id, tag, value);
             }
+            "USED_REWIND" => {
+                // 回溯已使用（GameTag 3945，B2-06）：独立 TAG_CHANGE 值变大即一次回溯边界
+                // （定义块 / 重连快照里的初值不是边界）
+                if self.pending_def_id != Some(id)
+                    && int_or_zero(value) > old.as_deref().map_or(0, int_or_zero)
+                {
+                    self.emit(PowerEvent::Rewind {
+                        source: "USED_REWIND".to_owned(),
+                    });
+                }
+            }
             "EXHAUSTED" => {
                 // 战棋英雄技能「本回合已用」信号（D5）：仅 HERO_POWER 实体需要转发。
                 if self.tag_str(id, "CARDTYPE") == "HERO_POWER" {
@@ -1995,10 +2183,12 @@ impl PowerLogParser {
             match self.pending_zone.as_mut() {
                 Some(pz) => pz.to = value.to_owned(),
                 None => {
-                    // 移动前控制者：若本块已有控制权变化取其旧值，否则取当前值
-                    let from_ctrl = match self.pending_ctrl {
-                        Some(c) => c.from,
-                        None => self.tag_int(id, "CONTROLLER"),
+                    // 移动前控制者：若本块已有控制权变化取其旧值（含 PLAY 块里被压住的手牌换控，
+                    // B2-01），否则取当前值
+                    let suppressed = self.suppressed_play_ctrl.shift_remove(&id);
+                    let from_ctrl = match (self.pending_ctrl, suppressed) {
+                        (Some(c), _) | (None, Some(c)) => c.from,
+                        (None, None) => self.tag_int(id, "CONTROLLER"),
                     };
                     self.pending_zone = Some(PendingZone {
                         from: from_zone,
@@ -2019,7 +2209,12 @@ impl PowerLogParser {
             if self.pending_play_zones.len() >= MAX_PLAY_STACK {
                 self.pending_play_zones.remove(0);
             }
-            let fc = self.tag_int(id, "CONTROLLER");
+            // 移动前控制者取 PLAY 块发起方（块开始时的控制者）：伪装随从「可打到任意一侧」，
+            // 块内 CONTROLLER 可能先于 ZONE 改成另一方，此时标签值已是新控制者（B2-01）
+            let fc = self
+                .play_actor_controller(id)
+                .unwrap_or_else(|| self.tag_int(id, "CONTROLLER"));
+            self.suppressed_play_ctrl.shift_remove(&id);
             self.pending_play_zones.push(PendingPlayZone {
                 entity_id: id,
                 from: from_zone,
@@ -2029,7 +2224,9 @@ impl PowerLogParser {
             });
             return;
         }
-        self.emit_zone_change(id, &from_zone, value, None, false, false);
+        // PLAY 块里被压住的手牌换控（B2-01）：这次移区不是挂起的那条打出，换控随它一起发出
+        let from_ctrl = self.suppressed_play_ctrl.shift_remove(&id).map(|c| c.from);
+        self.emit_zone_change(id, &from_zone, value, from_ctrl, false, false);
         if value == "PLAY" {
             self.emit_cached_constructed_play_combat(id, &[]);
         }
@@ -2128,7 +2325,8 @@ impl PowerLogParser {
         if self.is_bg() {
             return;
         }
-        let amount = int_or_zero(value) - old.map_or(0, int_or_zero);
+        // 畸形 / 被篡改的日志可给出 i64 极值：差值饱和而不是溢出（B1-09）
+        let amount = int_or_zero(value).saturating_sub(old.map_or(0, int_or_zero));
         if amount <= 0 {
             return;
         }
@@ -2240,6 +2438,7 @@ impl PowerLogParser {
                 .play_stack
                 .iter()
                 .any(|b| b.block_type == "TRIGGER" && b.entity_id == id);
+        let block_ctx = self.zone_block_ctx(id);
         let ev = PowerEvent::Zone {
             entity_id: id,
             card_id: self.card_id_of(id),
@@ -2266,9 +2465,161 @@ impl PowerLogParser {
             },
             secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play)
                 .then_some(true),
+            block_ctx: Some(block_ctx),
         };
         self.emit(ev);
         self.emit_counts();
+    }
+
+    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06）：最内层块的序号与发起方、CREATOR 的控制者、
+    /// 是否在 GAME_RESET 块内。
+    fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
+        let top = self.play_stack.last();
+        let creator_eid = self.tag_int(id, "CREATOR");
+        ZoneBlockCtx {
+            block_seq: top.map(|b| b.seq),
+            block_controller: top.map_or(0, |b| b.actor_controller),
+            creator_controller: if creator_eid > 0 && self.entities.contains_key(&creator_eid) {
+                self.controller_of(creator_eid)
+            } else {
+                0
+            },
+            in_game_reset: self.play_stack.iter().any(|b| b.block_type == "GAME_RESET"),
+        }
+    }
+
+    /// 实体若是某个进行中 PLAY 块的发起者，返回该块开始时的控制者（最内层那个；0 视为未知）。
+    fn play_actor_controller(&self, id: i64) -> Option<i64> {
+        self.play_stack
+            .iter()
+            .rev()
+            .find(|b| b.block_type == "PLAY" && b.entity_id == id)
+            .map(|b| b.actor_controller)
+            .filter(|c| *c != 0)
+    }
+
+    /// PLAY 块结束：被压住的手牌换控（B2-01）若到块尾都没有移区，按原样补发。
+    fn release_suppressed_play_ctrl(&mut self) {
+        let Some(actor) = self.play_stack.last().map(|b| b.entity_id) else {
+            return;
+        };
+        let Some(c) = self.suppressed_play_ctrl.shift_remove(&actor) else {
+            return;
+        };
+        if !self.entities.contains_key(&actor) {
+            return;
+        }
+        let ev = PowerEvent::ControlChange {
+            entity_id: actor,
+            card_id: self.card_id_of(actor),
+            from_controller: c.from,
+            to_controller: c.to,
+            zone: self.tag_str(actor, "ZONE"),
+        };
+        self.emit(ev);
+        self.emit_counts();
+        if to == "SECRET" {
+            self.emit_secret_entry_tags(id);
+        }
+    }
+
+    /// 奥秘入区后补发它的 `CLASS` 与（已带锁时的）`SECRET_LOCKED`（B2-03 / B2-04）。
+    ///
+    /// 两者都写在 FULL_ENTITY 定义块里、先于延迟到块尾的 Zone 事件就位；跟在 Zone 之后发，
+    /// tracker 收到时奥秘已经在 `active_secrets` 里。
+    fn emit_secret_entry_tags(&mut self, id: i64) {
+        self.emit_secret_class(id);
+        if let Some(v) = self.tag_by_alias(id, &SECRET_LOCKED_ALIASES) {
+            if v != "0" {
+                let v = v.to_owned();
+                self.emit_named_entity_tag(id, "SECRET_LOCKED", &v);
+            }
+        }
+    }
+
+    /// SECRET 区实体的职业（`EntityTag { tag: "CLASS", value: CardClass 数值码 }`）。
+    fn emit_secret_class(&mut self, id: i64) {
+        let code = self
+            .tag_by_alias(id, &CLASS_ALIASES)
+            .and_then(crate::cards_db::card_class_code);
+        if let Some(code) = code {
+            self.emit_named_entity_tag(id, "CLASS", &code.to_string());
+        }
+    }
+
+    /// 以规范名转发实体标签（日志里可能是数值写法，tracker 只认名字）。
+    fn emit_named_entity_tag(&mut self, id: i64, name: &str, value: &str) {
+        let ev = PowerEvent::EntityTag {
+            entity_id: id,
+            controller: self.tag_int(id, "CONTROLLER"),
+            card_id: self.card_id_of(id),
+            tag: name.to_owned(),
+            value: int_or_zero(value),
+            card_type: self.tag_opt(id, "CARDTYPE"),
+            zone: self.tag_opt(id, "ZONE"),
+        };
+        self.emit(ev);
+    }
+
+    /// 同一标签的名字 / 数值两种写法里，实体上实际存着的那个值。
+    fn tag_by_alias(&self, id: i64, aliases: &[&str]) -> Option<&str> {
+        aliases.iter().find_map(|a| self.tag_of(id, a))
+    }
+
+    /// 实体是任务 / 支线任务 / 任务线（它们也住在 SECRET 区，A1-05）。
+    fn is_quest_entity(&self, id: i64) -> bool {
+        QUEST_TAG_ALIASES
+            .iter()
+            .any(|a| self.tag_of(id, a).is_some_and(|v| v != "0"))
+    }
+
+    /// WP-1C 新转发的标签；认领了（无论是否发出事件）返回 `true`。
+    ///
+    /// | 标签 | 转发 | 用途 |
+    /// | --- | --- | --- |
+    /// | `CLASS`（199） | SECRET 区实体的块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池（B2-03） |
+    /// | `SECRET_LOCKED`（2676） | 块外变更 | 锁定期间不排除（B2-04） |
+    /// | `COUNTER`（340） | 块外变更 | 被反制的法术不计法术类计数（B2-15） |
+    /// | `PREPARE` / `PREPARE_REVEALED`（4354 / 4459） | 手牌实体的块外变更 | 对手手牌「已预备」（B2-20） |
+    /// | `HERALD_COLOSSAL_AMOUNT`（4327） | 玩家计数（`PlayerTag`，CONTROLLER 兜底） | 兆示层数（B2-21） |
+    /// | `3527` | 同 `IMBUES_THIS_GAME`（HDT 按数值读灌注计数） | 灌注计数的数值写法 |
+    fn forward_secret_and_counter_tag(&mut self, id: i64, tag: &str, value: &str) -> bool {
+        let Some(name) = wp1c_tag_name(tag) else {
+            return false;
+        };
+        let in_def = self.pending_def_id == Some(id);
+        match name {
+            "IMBUES_THIS_GAME" | "HERALD_COLOSSAL_AMOUNT" => {
+                let mut pid = self.player_id_of_entity(id);
+                if pid == 0 {
+                    pid = self.tag_int(id, "CONTROLLER");
+                }
+                if pid != 0 {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id: pid,
+                        tag: name.to_owned(),
+                        value: int_or_zero(value),
+                    });
+                }
+            }
+            "CLASS" => {
+                if !in_def && self.tag_of(id, "ZONE") == Some("SECRET") {
+                    self.emit_secret_class(id);
+                }
+            }
+            "SECRET_LOCKED" | "COUNTER" => {
+                if !in_def {
+                    self.emit_named_entity_tag(id, name, value);
+                }
+            }
+            _ => {
+                // PREPARE / PREPARE_REVEALED：只看手牌里的块外变更（定义块里的初值不是「预备」动作）
+                if !in_def && self.tag_of(id, "ZONE") == Some("HAND") {
+                    self.emit_named_entity_tag(id, name, value);
+                }
+            }
+        }
+        true
     }
 
     /// `BLOCK_END`：发出最近一条挂起的打出区移动（LIFO，与嵌套 PLAY 块的结束顺序一致）。
@@ -2548,6 +2899,7 @@ impl PowerLogParser {
         self.pending_zone = None;
         self.pending_play_zones.clear();
         self.pending_ctrl = None;
+        self.suppressed_play_ctrl.clear();
         self.pending_combat_tags.clear();
         self.pending_count_dirty = false;
         self.hero_wanted.clear();
@@ -2584,7 +2936,7 @@ impl PowerLogParser {
 
 #[cfg(test)]
 mod tests {
-    use super::{entity_is_hero, js_parse_int, PowerLogParser};
+    use super::{entity_is_hero, js_parse_int, PowerLogParser, PARSE_ERROR_ALERT_THRESHOLD};
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
@@ -2711,6 +3063,144 @@ mod tests {
             })
             .expect("应发 GameOver");
         assert_eq!(over, (false, Some(true)), "观战局不得记战绩");
+    }
+
+    /// 一局「本地玩家由玩家名解析」的对局（战绩门槛只剩观战标志）。
+    fn named_local_game(t: &str) -> Vec<String> {
+        [
+            "GameState.DebugPrintPower() - CREATE_GAME",
+            "GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+            "GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+            "GameState.DebugPrintPower() -         tag=CARDTYPE value=PLAYER",
+            "GameState.DebugPrintGame() - GameType=GT_VS_FRIEND",
+            "GameState.DebugPrintGame() - PlayerID=1, PlayerName=Friend#123",
+            "GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=TURN value=2",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=Friend#123 tag=PLAYSTATE value=WON",
+            "GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE",
+        ]
+        .iter()
+        .map(|l| format!("D {t} {l}"))
+        .collect()
+    }
+
+    fn game_over_gate(events: &[PowerEvent]) -> Option<(bool, Option<bool>)> {
+        events.iter().find_map(|e| match e {
+            PowerEvent::GameOver {
+                local_resolved,
+                spectated,
+                ..
+            } => Some((*local_resolved, *spectated)),
+            _ => None,
+        })
+    }
+
+    fn feed_owned(p: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        feed(p, &refs)
+    }
+
+    /// B1-02：连看同一好友两局。首局前 `Begin Spectating 1st player`，局间
+    /// `End Spectator Game` → `Start Spectator Game`：第 2 局仍是观战，不得记成自己的战绩。
+    /// 旧实现按子串把 `End Spectator Game` 当退出、又不认 `Start Spectator Game`，
+    /// 第 2 局 `local_resolved = true`（玩家名解析出了「本地」= 被观战者）。
+    #[test]
+    fn consecutive_spectated_games_stay_spectated() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &["D 09:59:59.0000000 ================== Begin Spectating 1st player =================="],
+        );
+        let first = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&first), Some((false, Some(true))));
+        p.reset();
+        feed(
+            &mut p,
+            &[
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+                "D 10:10:05.0000000 ================== Start Spectator Game ==================",
+            ],
+        );
+        let second = feed_owned(&mut p, &named_local_game("10:11:00.0000000"));
+        assert_eq!(
+            game_over_gate(&second),
+            Some((false, Some(true))),
+            "连看第 2 局不得记成自己的战绩"
+        );
+        // 只有单局结束、没有 Start 的形态也一样：会话级观战标志不因单局结束而清
+        let mut q = PowerLogParser::new();
+        feed(
+            &mut q,
+            &[
+                "D 09:59:59.0000000 ================== Begin Spectating 2nd player ==================",
+                "D 10:10:00.0000000 ================== End Spectator Game ==================",
+            ],
+        );
+        let third = feed_owned(&mut q, &named_local_game("10:11:00.0000000"));
+        assert_eq!(game_over_gate(&third), Some((false, Some(true))));
+    }
+
+    /// B1-02 对照：`End Spectator Mode` 才是退出观战，此后自己的对局照常记。
+    #[test]
+    fn end_spectator_mode_leaves_spectating() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &[
+                "D 09:00:00.0000000 ================== Start Spectator Game ==================",
+                "D 09:30:00.0000000 ================== End Spectator Mode ==================",
+            ],
+        );
+        let own = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&own), Some((true, None)));
+    }
+
+    /// B1-13：前缀命中、结构正则失配的行计数；本局超阈值给出摘要，`reset` 清零。
+    /// 旧实现全文件无自增，这条诊断整条失效（客户端改版后记牌器不动、状态页全绿）。
+    #[test]
+    fn malformed_structural_lines_are_counted() {
+        let mut p = PowerLogParser::new();
+        feed(
+            &mut p,
+            &[
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            ],
+        );
+        // 改版后 TAG_CHANGE 换了分隔写法：前缀还在，正则认不出
+        let drifted: Vec<String> = (0..PARSE_ERROR_ALERT_THRESHOLD)
+            .map(|i| {
+                format!(
+                    "D 10:00:0{}.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}",
+                    i % 10
+                )
+            })
+            .collect();
+        for (i, l) in drifted.iter().enumerate() {
+            p.handle_line(l);
+            if i + 1 < PARSE_ERROR_ALERT_THRESHOLD as usize {
+                assert!(p.parse_error_report().is_none(), "阈值以下不打扰");
+            }
+        }
+        let report = p.parse_error_report().expect("超阈值给出摘要");
+        assert_eq!(report.count, PARSE_ERROR_ALERT_THRESHOLD);
+        assert!(
+            report.last.contains("TAG_CHANGE Entity:GameEntity"),
+            "{}",
+            report.last
+        );
+        // DebugPrintPower 本身的分隔改了也算
+        p.handle_line("D 10:00:10.0000000 GameState.DebugPrintPower() : CREATE_GAME");
+        assert_eq!(
+            p.malformed_lines_total(),
+            u64::from(PARSE_ERROR_ALERT_THRESHOLD) + 1
+        );
+        p.reset();
+        assert!(p.parse_error_report().is_none(), "按局清零");
     }
 
     #[test]

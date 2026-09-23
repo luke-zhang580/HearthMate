@@ -32,6 +32,7 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             cs.my_cards_played_this_turn = 0;
             cs.my_cards_drawn_this_turn = 0;
             cs.my_minions_died_this_turn = 0;
+            cs.my_kindred.roll();
         }
         Side::Opp => {
             cs.opp_elemental_streak = if cs.opp_elementals_this_turn > 0 {
@@ -46,8 +47,33 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             cs.opp_cards_played_this_turn = 0;
             cs.opp_cards_drawn_this_turn = 0;
             cs.opp_minions_died_this_turn = 0;
+            cs.opp_kindred.roll();
         }
     }
+}
+
+/// 已打出牌里「施放」口径的计数：扣掉被反制的那部分（B2-15）。
+fn cast_count(
+    played: &IndexMap<String, i64>,
+    countered: &IndexMap<String, i64>,
+    count: impl Fn(&IndexMap<String, i64>) -> i64,
+) -> i64 {
+    (count(played) - count(countered)).max(0)
+}
+
+/// 非空才给（B2-21 的新计数器缺省即空，见 `CountersVM` 注释）。
+fn non_empty(set: &indexmap::IndexSet<String>) -> Option<Vec<String>> {
+    if set.is_empty() {
+        return None;
+    }
+    let mut v: Vec<String> = set.iter().cloned().collect();
+    v.sort();
+    Some(v)
+}
+
+/// 非零才给。
+fn non_zero(n: i64) -> Option<i64> {
+    (n != 0).then_some(n)
 }
 
 /// TS `cthunPiecesCount`。
@@ -284,10 +310,11 @@ impl Tracker {
         let mut opp_board_atk = 0;
         for (eid, m) in &cs.minions_in_play {
             let atk = cs.board.get(eid).and_then(|b| b.atk).unwrap_or(0);
+            // ATK 来自日志，极值下求和饱和而不是溢出（B1-09）
             if m.controller == me {
-                my_board_atk += atk;
+                my_board_atk = i64::saturating_add(my_board_atk, atk);
             } else if self.is_opp_controller(m.controller, opp_pid) {
-                opp_board_atk += atk;
+                opp_board_atk = i64::saturating_add(opp_board_atk, atk);
             }
         }
         let cards = &*self.cards;
@@ -371,14 +398,26 @@ impl Tracker {
             opp_imbue: opp_of(&cs.imbue),
             my_starship: my_of(&cs.starship_discount),
             opp_starship: opp_of(&cs.starship_discount),
-            my_secrets: count_played_with_mechanic(&cs.my_played, "SECRET", cards),
-            opp_secrets: count_played_with_mechanic(&cs.opp_played, "SECRET", cards),
-            my_holy: count_played_spell_school(&cs.my_played, "HOLY", cards),
-            opp_holy: count_played_spell_school(&cs.opp_played, "HOLY", cards),
+            my_secrets: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_with_mechanic(m, "SECRET", cards)
+            }),
+            opp_secrets: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_with_mechanic(m, "SECRET", cards)
+            }),
+            my_holy: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_spell_school(m, "HOLY", cards)
+            }),
+            opp_holy: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_spell_school(m, "HOLY", cards)
+            }),
             my_starship_pieces: self.starship_pieces(&|c| c == me),
             opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
-            my_spells_played: count_played_with_type(&cs.my_played, "SPELL", cards),
-            opp_spells_played: count_played_with_type(&cs.opp_played, "SPELL", cards),
+            my_spells_played: cast_count(&cs.my_played, &cs.my_countered_played, |m| {
+                count_played_with_type(m, "SPELL", cards)
+            }),
+            opp_spells_played: cast_count(&cs.opp_played, &cs.opp_countered_played, |m| {
+                count_played_with_type(m, "SPELL", cards)
+            }),
             my_combo: count_played_with_mechanic(&cs.my_played, "COMBO", cards),
             opp_combo: count_played_with_mechanic(&cs.opp_played, "COMBO", cards),
             my_other_class: count_played_other_class(
@@ -441,7 +480,68 @@ impl Tracker {
                 cs.my_minions_died,
                 cs.opp_minions_died,
             ),
+            my_herald: non_zero(my_of(&cs.herald)),
+            opp_herald: non_zero(opp_of(&cs.herald)),
+            my_kindred_races: non_empty(&cs.my_kindred.races_last_turn),
+            opp_kindred_races: non_empty(&cs.opp_kindred.races_last_turn),
+            my_kindred_schools: non_empty(&cs.my_kindred.schools_last_turn),
+            opp_kindred_schools: non_empty(&cs.opp_kindred.schools_last_turn),
+            my_rafaam: non_zero(self.distinct_played(&cs.my_played, T::RafaamTokenIds)),
+            opp_rafaam: non_zero(self.distinct_played(&cs.opp_played, T::RafaamTokenIds)),
             ..CountersVM::default()
+        }
+    }
+
+    /// 表内**不同**的牌打出过几张（时空大盗拉法姆：9 个拉法姆各算一次，B2-21）。
+    fn distinct_played(&self, played: &IndexMap<String, i64>, table: T) -> i64 {
+        let mut seen: indexmap::IndexSet<&str> = indexmap::IndexSet::new();
+        for (id, n) in played {
+            if *n > 0 && self.rules.counter_table_contains(table, id) {
+                seen.insert(crate::card_id::strip_set_prefix(id));
+            }
+        }
+        seen.len() as i64
+    }
+
+    /// Kindred：记下这次从手牌打出的种族 / 法术学派（B2-21）。
+    ///
+    /// Kindred 只看「从手牌打出」，召唤不算（wiki）；被反制的法术也是打出过的牌，照记。
+    pub(crate) fn note_kindred_play(&mut self, ev: &super::constructed::ZoneEv, from_mine: bool) {
+        if self.bg.bg_mode
+            || ev.from != "HAND"
+            || !ev.being_played
+            || ev.card_id.is_empty()
+            || ev.setup_phase
+            || ev.during_mulligan
+        {
+            return;
+        }
+        let Some(card) = self.cards.get_by_alias(&ev.card_id) else {
+            return;
+        };
+        let races: Vec<String> = if card.card_type.as_deref() == Some("MINION") {
+            card.races
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| r.to_uppercase())
+                .filter(|r| !r.is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let school = (card.card_type.as_deref() == Some("SPELL"))
+            .then(|| card.spell_school.clone())
+            .flatten()
+            .map(|s| s.to_uppercase());
+        let log = if from_mine {
+            &mut self.cs.my_kindred
+        } else {
+            &mut self.cs.opp_kindred
+        };
+        log.races_this_turn.extend(races);
+        if let Some(school) = school {
+            log.schools_this_turn.insert(school);
         }
     }
 
@@ -451,10 +551,11 @@ impl Tracker {
             .minions_in_play
             .values()
             .filter(|m| is_side(m.controller))
+            // 零件挂的是 STARSHIP_PIECE；STARSHIP 只在 8 个已发射星舰衍生物上（B2-14）
             .filter(|m| {
                 super::constructed::card_has_mechanic(
                     self.cards.get_by_alias(&m.card_id),
-                    "STARSHIP",
+                    "STARSHIP_PIECE",
                 )
             })
             .count() as i64
@@ -600,8 +701,15 @@ impl Tracker {
         );
         vm.my_relic_synergy = touches(&my_ids, T::RelicCounterCards);
         vm.my_abyssal_synergy = touches(&my_ids, T::AbyssalCounterCards);
-        vm.my_imbue_synergy = mech(&my_cards, "IMBUE");
-        vm.my_starship_synergy = mech(&my_cards, "STARSHIP");
+        // IMBUE / STARSHIP 在 HSJSON 里不进 `mechanics`（B2-14）：走协同表，mechanics 兜底
+        vm.my_imbue_synergy = or(
+            touches(&my_ids, T::ImbueCounterCards),
+            mech(&my_cards, "IMBUE"),
+        );
+        vm.my_starship_synergy = or(
+            touches(&my_ids, T::StarshipCounterCards),
+            mech(&my_cards, "STARSHIP_PIECE"),
+        );
         vm.my_secrets_synergy = mech(&my_cards, "SECRET");
         vm.my_holy_synergy = school(&my_cards, "HOLY");
         vm.my_spells_played_synergy = touches(&my_ids, T::SpellsPlayedCounterCards);
@@ -627,6 +735,11 @@ impl Tracker {
         vm.my_discovers_synergy = touches(&my_ids, T::DiscoverCounterCards);
         vm.my_dragons_in_hand_synergy = touches(&my_ids, T::DragonsInHandCounterCards);
         let my_ceaseless = touches(&my_ids, T::CeaselessCounterCards) == Some(true);
+        // B2-21 的新协同位只在为真时写出（见 `CountersVM` 注释）
+        let only_true = |b: Option<bool>| b.filter(|v| *v);
+        vm.my_herald_synergy = only_true(touches(&my_ids, T::HeraldCounterCards));
+        vm.my_kindred_synergy = only_true(touches(&my_ids, T::KindredCounterCards));
+        vm.my_rafaam_synergy = only_true(touches(&my_ids, T::RafaamCounterCards));
 
         vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
         vm.opp_elementals_synergy = race(&opp_cards, "ELEMENTAL");
@@ -652,8 +765,14 @@ impl Tracker {
         );
         vm.opp_relic_synergy = touches(&opp_ids, T::RelicCounterCards);
         vm.opp_abyssal_synergy = touches(&opp_ids, T::AbyssalCounterCards);
-        vm.opp_imbue_synergy = mech(&opp_cards, "IMBUE");
-        vm.opp_starship_synergy = mech(&opp_cards, "STARSHIP");
+        vm.opp_imbue_synergy = or(
+            touches(&opp_ids, T::ImbueCounterCards),
+            mech(&opp_cards, "IMBUE"),
+        );
+        vm.opp_starship_synergy = or(
+            touches(&opp_ids, T::StarshipCounterCards),
+            mech(&opp_cards, "STARSHIP_PIECE"),
+        );
         vm.opp_secrets_synergy = mech(&opp_cards, "SECRET");
         vm.opp_holy_synergy = school(&opp_cards, "HOLY");
         vm.opp_spells_played_synergy = touches(&opp_ids, T::SpellsPlayedCounterCards);
@@ -677,6 +796,9 @@ impl Tracker {
         vm.opp_spell_mana_synergy = touches(&opp_ids, T::SpellManaCounterCards);
         vm.opp_libram_reduction_synergy = touches(&opp_ids, T::LibramReductionCounterCards);
         let opp_ceaseless = touches(&opp_ids, T::CeaselessCounterCards) == Some(true);
+        vm.opp_herald_synergy = only_true(touches(&opp_ids, T::HeraldCounterCards));
+        vm.opp_kindred_synergy = only_true(touches(&opp_ids, T::KindredCounterCards));
+        vm.opp_rafaam_synergy = only_true(touches(&opp_ids, T::RafaamCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }

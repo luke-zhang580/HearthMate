@@ -19,6 +19,7 @@
 //! 原先的 `DeckLibLike` / `MatchStoreLike` 两个占位 trait 已随之删除，
 //! 命令体改成先 [`AppContext::stores`] 再调用存储。
 
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -255,6 +256,22 @@ pub struct Ctx {
     pub overlay_rects: Vec<InteractiveRect>,
     /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
     pub own_overlay_foreground: bool,
+
+    // --- 首启诊断（写：log_config.rs / app::hs_process_check_tick / hs_path） ---
+    pub onboard: OnboardDiag,
+}
+
+/// 首启诊断状态（F2-01 / F2-05）。收成一个带 `Default` 的子结构：各处 `Ctx` 字面量只多一行。
+#[derive(Debug, Clone, Default)]
+pub struct OnboardDiag {
+    /// 本会话最近一次**真正改写** `log.config` 的记录；「需要重启」据它与进程创建时间判定
+    pub log_config_write: Option<crate::log_config::LogConfigWrite>,
+    /// 最近一拍进程探测的炉石快照（pid + 创建时间）
+    pub hs_launch: crate::log_config::HsLaunch,
+    /// 炉石在跑过了宽限期、最新会话目录里却没有 Power.log / LoadingScreen.log
+    pub hs_logs_silent: bool,
+    /// 设置里的自定义安装目录为什么没被采用（F2-05）；未设置或合格时为 `None`
+    pub hs_path_reject: Option<crate::hs_path::HsPathReject>,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
@@ -342,6 +359,93 @@ pub struct ShellPlane {
     pub extra_deck_window_ready: bool,
 }
 
+/* ───────────────────────────── 设置到达序 ───────────────────────────── */
+
+/// 设置写入的到达序（A2-09）。
+///
+/// 命令异步化（AR-01）之后，`set-setting` 的命令体跑在阻塞线程池里：tokio 任务的起跑顺序、
+/// `spawn_blocking` 的到达顺序、`settings_serial`（std Mutex，Windows 上是 SRWLOCK）的放行顺序
+/// 都不等于 invoke 顺序。同一个键连写两次（勾选后又取消、连点色点）时旧值可能后落盘。
+///
+/// 做法：invoke 包装层（`lib.rs` 的 `invoke_handler`，**主线程上按到达顺序**执行）给设置类命令
+/// 领号（[`SettingsSequencer::issue`]）；命令体按「命令 + 窗口 + 参数」指纹认领自己的号
+/// （[`SettingsSequencer::claim`]），写入时丢掉同键上已被更晚到达的写覆盖过的值
+/// （[`AppContext::write_settings_ordered`]）。指纹相同的调用内容完全一样、可以互换，
+/// 所以同指纹取最早的号即可。
+///
+/// 这把锁是**叶子锁**：可以在 `Ctx` 锁内取，持有期间不取任何别的锁。
+#[derive(Debug, Default)]
+pub struct SettingsSequencer {
+    inner: Mutex<SequencerState>,
+}
+
+#[derive(Debug, Default)]
+struct SequencerState {
+    next: u64,
+    /// 已领号、命令体尚未认领的调用（指纹, 序号），按到达顺序
+    pending: VecDeque<(String, u64)>,
+    /// 每个设置键最近一次生效写入的到达序号
+    applied: HashMap<String, u64>,
+}
+
+impl SettingsSequencer {
+    /// 待认领表的上限：命令体没跑到认领那一步（极少见）的号不会无限堆积。
+    pub const PENDING_CAP: usize = 256;
+
+    fn state(&self) -> MutexGuard<'_, SequencerState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn bump(st: &mut SequencerState) -> u64 {
+        st.next += 1;
+        st.next
+    }
+
+    /// invoke 包装层领号（主线程，按到达顺序）。
+    pub fn issue(&self, fingerprint: String) -> u64 {
+        let mut st = self.state();
+        let seq = Self::bump(&mut st);
+        if st.pending.len() >= Self::PENDING_CAP {
+            st.pending.pop_front();
+        }
+        st.pending.push_back((fingerprint, seq));
+        seq
+    }
+
+    /// 命令体认领自己的号：同指纹里最早的那一个；没领过就现领一个（= 此刻到达）。
+    pub fn claim(&self, fingerprint: &str) -> u64 {
+        let mut st = self.state();
+        if let Some(pos) = st.pending.iter().position(|(f, _)| f == fingerprint) {
+            if let Some((_, seq)) = st.pending.remove(pos) {
+                return seq;
+            }
+        }
+        Self::bump(&mut st)
+    }
+
+    /// 非 IPC 的写（托盘 / 热键 / 窗口事件）：此刻到达。
+    pub fn fresh(&self) -> u64 {
+        Self::bump(&mut self.state())
+    }
+
+    /// 剔除补丁里已被更晚到达的写覆盖过的键。
+    pub fn drop_stale(&self, patch: &mut Map<String, Value>, seq: u64) {
+        let st = self.state();
+        patch.retain(|k, _| st.applied.get(k).is_none_or(|&last| last <= seq));
+    }
+
+    /// 记下这些键在 `seq` 生效（只在真的写成之后调）。
+    pub fn mark_applied<'a>(&self, keys: impl IntoIterator<Item = &'a String>, seq: u64) {
+        let mut st = self.state();
+        for k in keys {
+            let slot = st.applied.entry(k.clone()).or_insert(seq);
+            *slot = (*slot).max(seq);
+        }
+    }
+}
+
 /// 进程内共享上下文。
 #[derive(Debug)]
 pub struct AppContext {
@@ -383,6 +487,11 @@ pub struct AppContext {
     overlay_serial: Mutex<()>,
     /// 壳层状态（C1-01）。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
     shell: Mutex<ShellPlane>,
+    /// 设置写入的到达序（A2-09），见 [`SettingsSequencer`]。
+    settings_order: SettingsSequencer,
+    /// 穿透「比对 → 下发 → 记账」的小锁（A2-11），见 [`AppContext::apply_overlay_ignore_with`]。
+    /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
+    overlay_ignore_apply: Mutex<()>,
 }
 
 impl AppContext {
@@ -430,6 +539,7 @@ impl AppContext {
                 overlay_ignoring_applied: None,
                 overlay_rects: Vec::new(),
                 own_overlay_foreground: false,
+                onboard: OnboardDiag::default(),
             }),
             seq: AtomicI64::new(0),
             broadcast: Mutex::new(Broadcaster::new()),
@@ -447,6 +557,8 @@ impl AppContext {
             settings_serial: Mutex::new(()),
             overlay_serial: Mutex::new(()),
             shell: Mutex::new(ShellPlane::default()),
+            settings_order: SettingsSequencer::default(),
+            overlay_ignore_apply: Mutex::new(()),
         }
     }
 
@@ -576,7 +688,9 @@ impl AppContext {
     /// 下面这些命令的正确性依赖串行，命令体开头取这把锁、**持到副作用跑完**：
     ///
     /// - `set-setting` / `set-lang`：`prev_hotkey` 读 → 写盘 → 副作用（`ApplyLanguage(lang)` 用的是
-    ///   补丁里的值，两次交错会让字典与设置不一致；云统计 / 托盘 / 热键同理按先后生效）；
+    ///   补丁里的值，两次交错会让字典与设置不一致；云统计 / 托盘 / 热键同理按先后生效）。
+    ///   纯几何补丁（面板拖动）不取这把锁（A2-09）；同键写入的先后由 [`SettingsSequencer`]
+    ///   按 invoke 到达序裁决，不依赖这把锁的放行顺序（std Mutex 不保证 FIFO）；
     /// - `overlay-hint-shown`：计数读-改-写；
     /// - `skin-*`（选图 / 移除 / 预设存取选删）：设置与 `userData/skins` 文件的组合读-改-写；
     /// - `rotate-http-overlay-token`：换 token 与重启覆盖页服务。
@@ -616,6 +730,99 @@ impl AppContext {
         let before = guard.clone();
         f(&mut guard);
         *guard != before
+    }
+
+    /// 设置写入的到达序（A2-09）。
+    #[must_use]
+    pub fn settings_order(&self) -> &SettingsSequencer {
+        &self.settings_order
+    }
+
+    /// 按到达序写设置补丁（A2-09）：剔除同键上已被更晚到达的写覆盖过的值，其余照写
+    /// （`deferred` = 纯几何补丁走合并写），写成之后记账。剔除、写入、记账在同一次 `Ctx` 持锁内完成，
+    /// 两条并发的写不会「先比对、后落盘」地交错。
+    ///
+    /// 返回 `Ok(false)`：整个补丁都已过期，什么也没写（调用方不跑副作用）。`patch` 会被就地剔除，
+    /// 调用方据此算副作用。
+    ///
+    /// # Errors
+    ///
+    /// 设置落盘失败（内存已回滚，不记账）。
+    pub fn write_settings_ordered(
+        &self,
+        patch: &mut Map<String, Value>,
+        seq: u64,
+        deferred: bool,
+    ) -> Result<bool, crate::settings::SettingsError> {
+        let order = &self.settings_order;
+        self.with(|c| {
+            order.drop_stale(patch, seq);
+            if patch.is_empty() {
+                return Ok(false);
+            }
+            if deferred {
+                c.settings.set_deferred(patch);
+            } else {
+                c.settings.set(patch)?;
+            }
+            order.mark_applied(patch.keys(), seq);
+            Ok(true)
+        })
+    }
+
+    /// 托盘 / 热键的布尔开关切换（A2-10）：读、取反、写在**同一次** `Ctx` 持锁内，并按「此刻到达」
+    /// 记账——之前到达、命令体还没跑的同键 `set-setting` 不会再把它盖回去。
+    ///
+    /// 返回新值；`Ok(None)` 表示此刻已有更晚到达的写生效（不切换）。主线程调用：**不取**
+    /// `settings_serial`（设置副作用会同步等主线程，主线程等那把锁会死锁）。
+    ///
+    /// # Errors
+    ///
+    /// 设置落盘失败（内存已回滚）。
+    pub fn toggle_setting_flag(
+        &self,
+        key: &str,
+    ) -> Result<Option<bool>, crate::settings::SettingsError> {
+        let seq = self.settings_order.fresh();
+        let order = &self.settings_order;
+        self.with(|c| {
+            let next = !c.settings.flag(key);
+            let mut patch = Map::new();
+            patch.insert(key.to_string(), Value::from(next));
+            order.drop_stale(&mut patch, seq);
+            if patch.is_empty() {
+                return Ok(None);
+            }
+            c.settings.set(&patch)?;
+            order.mark_applied(patch.keys(), seq);
+            Ok(Some(next))
+        })
+    }
+
+    /// 穿透下发（A2-11）：「比对期望值与已生效值 → 下发 → 记账」整段持一把小锁。
+    ///
+    /// 旧实现三段各自持锁：命令线程（`overlay-set-ignore`）与 60 fps 轮询同时下发不同值时，
+    /// 两次 setter 以一种顺序到达主线程、记账以另一种顺序写回，已生效值与窗口实际状态不一致，
+    /// 而记账又等于期望值 → 不再重发（悬浮层短时点不动或挡鼠标）。`send` 是窗口 setter
+    /// （非阻塞投递到事件循环，锁内调用安全），投递顺序因此等于记账顺序。
+    ///
+    /// 返回 `None` = 期望值已生效，没下发；`Some(Ok(v))` = 下发并记账；`Some(Err)` = 下发失败（不记账）。
+    /// **不要在 [`AppContext::with`] 的闭包里调**（锁序：本锁 → `Ctx`）。
+    pub fn apply_overlay_ignore_with<E>(
+        &self,
+        send: impl FnOnce(bool) -> Result<(), E>,
+    ) -> Option<Result<bool, E>> {
+        let _apply = self
+            .overlay_ignore_apply
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let next = self.with(|c| {
+            (c.overlay_ignoring_applied != Some(c.overlay_ignoring)).then_some(c.overlay_ignoring)
+        })?;
+        Some(send(next).map(|()| {
+            self.with(|c| c.overlay_ignoring_applied = Some(next));
+            next
+        }))
     }
 
     /// 数据层存储。**在 [`AppContext::with`] 的闭包之外**调用：存储操作会读写磁盘，
@@ -866,6 +1073,141 @@ mod tests {
     }
 
     /// 存储挂在锁外：命令拿得到、且与 `Ctx` 锁无关。
+    fn patch(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().expect("对象").clone()
+    }
+
+    /// A2-09：同一补丁（同窗口、同命令、同内容）可以互换，认领按到达顺序取最早的号；
+    /// 没领过号（直接调用 / 指纹对不上）就当作此刻到达，现领一个。
+    #[test]
+    fn settings_order_claims_identical_payloads_in_arrival_order() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let order = c.settings_order();
+        let a = order.issue("set_setting|main|{\"k\":1}".to_string());
+        let b = order.issue("set_setting|main|{\"k\":2}".to_string());
+        let a2 = order.issue("set_setting|main|{\"k\":1}".to_string());
+        assert!(a < b && b < a2);
+        assert_eq!(order.claim("set_setting|main|{\"k\":2}"), b);
+        assert_eq!(order.claim("set_setting|main|{\"k\":1}"), a);
+        assert_eq!(order.claim("set_setting|main|{\"k\":1}"), a2);
+        let fresh = order.claim("set_setting|main|{\"k\":1}");
+        assert!(fresh > a2, "没领过号：按此刻到达");
+    }
+
+    /// A2-09：命令体的执行顺序 ≠ invoke 到达顺序时，同一个键上先到的旧值不得后落盘。
+    /// 旧实现按命令体抢到 `settings_serial` 的顺序写，第二次写（后到的 v2）可能被先到的 v1 覆盖。
+    #[test]
+    fn stale_setting_write_is_dropped_when_bodies_run_out_of_order() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let fp1 = "set_setting|main|v1".to_string();
+        let fp2 = "set_setting|main|v2".to_string();
+        c.settings_order().issue(fp1.clone());
+        c.settings_order().issue(fp2.clone());
+        // 后到的 v2 先跑完
+        let s2 = c.settings_order().claim(&fp2);
+        let mut p2 = patch(serde_json::json!({"overlayOpacity": 0.5}));
+        assert!(c.write_settings_ordered(&mut p2, s2, false).expect("写入"));
+        // 先到的 v1 后跑：overlayOpacity 已被更晚到达的写覆盖 → 丢弃；同补丁里别的键照写
+        let s1 = c.settings_order().claim(&fp1);
+        let mut p1 = patch(serde_json::json!({"overlayOpacity": 0.9, "showGrave": false}));
+        assert!(c.write_settings_ordered(&mut p1, s1, false).expect("写入"));
+        assert!(
+            !p1.contains_key("overlayOpacity"),
+            "过期的键要从补丁里剔除（副作用也不跑）"
+        );
+        c.with(|x| {
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.5))
+            );
+            assert_eq!(x.settings.get("showGrave"), Some(&serde_json::json!(false)));
+        });
+        // 整个补丁都过期：什么也不写，返回 false（调用方回 ok、不跑副作用）
+        let mut p0 = patch(serde_json::json!({"overlayOpacity": 0.1}));
+        assert!(!c.write_settings_ordered(&mut p0, s1, false).expect("写入"));
+        c.with(|x| {
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.5))
+            )
+        });
+    }
+
+    /// A2-10：托盘 / 热键的开关切换是一次读改写；它也是一次「此刻到达」的写，
+    /// 之前到达、命令体还没跑的同键 set-setting 不能再把它覆盖回去。
+    #[test]
+    fn toggle_setting_flag_flips_once_and_outranks_earlier_arrivals() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let before = c.with(|x| x.settings.flag("overlayEnabled"));
+        let fp = "set_setting|main|early".to_string();
+        c.settings_order().issue(fp.clone());
+        assert_eq!(
+            c.toggle_setting_flag("overlayEnabled").expect("切换"),
+            Some(!before)
+        );
+        let early = c.settings_order().claim(&fp);
+        let mut p = patch(serde_json::json!({"overlayEnabled": before}));
+        assert!(!c
+            .write_settings_ordered(&mut p, early, false)
+            .expect("写入"));
+        c.with(|x| assert_eq!(x.settings.flag("overlayEnabled"), !before));
+        assert_eq!(
+            c.toggle_setting_flag("overlayEnabled").expect("切换"),
+            Some(before)
+        );
+    }
+
+    /// A2-11：「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发
+    /// 同时在途（下发顺序 = 记账顺序），结束时已生效值恒等于最后一次真正下发的值。
+    #[test]
+    fn overlay_ignore_compare_send_record_is_atomic() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = Arc::new(ctx(dir.path()));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let sent = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let workers: Vec<_> = (0..4)
+            .map(|t| {
+                let (c, in_flight, max_in_flight, sent) = (
+                    Arc::clone(&c),
+                    Arc::clone(&in_flight),
+                    Arc::clone(&max_in_flight),
+                    Arc::clone(&sent),
+                );
+                std::thread::spawn(move || {
+                    for i in 0..200 {
+                        let want = (i + t) % 2 == 0;
+                        c.with(|x| x.overlay_ignoring = want);
+                        let _ = c.apply_overlay_ignore_with(|v| {
+                            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_in_flight.fetch_max(now, Ordering::SeqCst);
+                            std::thread::yield_now();
+                            sent.lock().expect("log").push(v);
+                            in_flight.fetch_sub(1, Ordering::SeqCst);
+                            Ok::<(), String>(())
+                        });
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().expect("线程");
+        }
+        assert_eq!(max_in_flight.load(Ordering::SeqCst), 1, "下发不得并发在途");
+        let last = *sent.lock().expect("log").last().expect("至少下发过一次");
+        assert_eq!(c.with(|x| x.overlay_ignoring_applied), Some(last));
+        // 期望值与已生效值一致时不重发
+        c.with(|x| x.overlay_ignoring = last);
+        assert!(c
+            .apply_overlay_ignore_with(|_| Ok::<(), String>(()))
+            .is_none());
+    }
+
     #[test]
     fn stores_are_reachable_outside_the_lock() {
         let dir = tempfile::tempdir().expect("临时目录");

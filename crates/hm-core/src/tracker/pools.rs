@@ -348,7 +348,7 @@ impl Tracker {
                 if !self.has_imported_deck() {
                     return None;
                 }
-                let cards = self
+                let mut cards: Vec<crate::cards_db::CardData> = self
                     .deck
                     .entries()
                     .values()
@@ -357,6 +357,20 @@ impl Tracker {
                     .filter(|c| zone_matches_gen_pool(c, filter, klass))
                     .cloned()
                     .collect();
+                // 已知身份的洗入牌也在牌库里（B2-19）；「?」桶身份未知，不进池
+                for (card_id, n) in &self.cs.created {
+                    if *n <= 0 || card_id == "?" {
+                        continue;
+                    }
+                    let Some(c) = self.cards.get(card_id) else {
+                        continue;
+                    };
+                    if zone_matches_gen_pool(c, filter, klass)
+                        && !cards.iter().any(|x| x.id == c.id)
+                    {
+                        cards.push(c.clone());
+                    }
+                }
                 Some(sort_gen_pool(refine_died_gen_pool(cards, filter)))
             }
             GenPoolSource::Hand => Some(self.zone_pool_by_id(

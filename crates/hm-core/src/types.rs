@@ -37,7 +37,8 @@ use serde::{Deserialize, Serialize};
 /// 本文件所有类型共用的 derive 组合。
 ///
 /// `ts-export` feature 打开时额外派生 `ts_rs::TS`，由 hm-app 的契约测试导出
-/// `src/shared/generated/types.rs.ts`；平时不开，免得把 syn/quote 拉进依赖图。
+/// `types.rs.ts` 对照件（写在目标目录的 `CARGO_TARGET_TMPDIR/ts_contract/`，C3-14）；
+/// 平时不开，免得把 syn/quote 拉进依赖图。
 macro_rules! contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
@@ -208,6 +209,10 @@ contract! {
         pub top_known: Vec<DeckKnownCardVM>,
         /// 我方牌库底已知牌（挖掘置底等，L4）
         pub bottom_known: Vec<DeckKnownCardVM>,
+        /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余与抽牌概率不再可信，渲染层降级
+        /// （剩余按上界显示、不给概率）。只写 `Some(true)`，本局粘性。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub model_tainted: Option<bool>,
     }
 }
 
@@ -347,6 +352,9 @@ contract! {
         /// Firestone 具名生成池（CONCOCTIONS / 动物伙伴等）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_key: Option<String>,
+        /// 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub prepared: Option<bool>,
     }
 }
 
@@ -832,7 +840,7 @@ contract! {
 }
 
 contract! {
-    /// 机制计数器面板。字段与 TS `CountersVM` 逐条对应（54 组专用计数器 + 协同标志）。
+    /// 机制计数器面板。字段与 TS `CountersVM` 逐条对应（57 组专用计数器 + 协同标志）。
     ///
     /// 全部数值字段都是**离散计数**，按口径用 `i64`；`*Synergy` 是 TS 里的 `boolean?`。
     pub struct CountersVM {
@@ -1164,6 +1172,42 @@ contract! {
         pub my_starship_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_starship_synergy: Option<bool>,
+        // ---- 2025–26 新机制计数器（B2-21，D-13 放行）----
+        // 口径：缺省即 0 / 空 / false——只有非零 / 非空 / 为真才写出。渲染层按缺省读
+        // （`num` / `flag` 早就把 undefined 当 0 / false），这样老金标的 391 份 `counters`
+        // 不因加字段整体漂移。
+        /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，0 值不覆盖）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_herald: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_herald: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_herald_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_herald_synergy: Option<bool>,
+        /// 上一回合打出的种族（Kindred）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_races: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_races: Option<Vec<String>>,
+        /// 上一回合施放的法术学派（Kindred）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_schools: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_schools: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_synergy: Option<bool>,
+        /// 时空大盗拉法姆：已打出的不同拉法姆张数（满 9 张即斩杀）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_rafaam: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_rafaam: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_rafaam_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_rafaam_synergy: Option<bool>,
     }
 }
 
@@ -2000,6 +2044,9 @@ pub enum StoreKind {
     Arena,
     #[serde(rename = "settings")]
     Settings,
+    /// 「从备份恢复」的换入（B4-08）：失败 / 延期时挂一条，界面据此提示没恢复成。
+    #[serde(rename = "restore")]
+    Restore,
 }
 
 /// `StoreIssue.kind`：出了什么问题。
@@ -2015,6 +2062,34 @@ pub enum StoreIssueKind {
     ArchiveFailed,
     #[serde(rename = "persist-failed")]
     PersistFailed,
+}
+
+/// `HsVM.restoreNotice.kind`：本次启动「从备份恢复」换入的结论（B4-08）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum RestoreNoticeKind {
+    /// 已换入。
+    #[default]
+    Applied,
+    /// 失败、已撤销，下次启动再试。
+    Deferred,
+    /// 失败且不再重试。
+    Failed,
+    /// 标记无效，已丢弃（数据未动）。
+    Discarded,
+}
+
+contract! {
+    /// 本次启动「从备份恢复」的换入结论（B4-08）：渲染层按 `ts` 只 toast 一次。
+    pub struct RestoreNoticeVM {
+        pub kind: RestoreNoticeKind,
+        pub files: i64,
+        pub attempts: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+        pub ts: i64,
+    }
 }
 
 contract! {
@@ -2164,6 +2239,12 @@ contract! {
         /// A-01 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_deck_frame_stats: Option<IndexMap<String, ArenaDeckFrameStat>>,
+        /// 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub access_denied: Option<bool>,
+        /// 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_miss: Option<String>,
     }
 }
 
@@ -2273,6 +2354,14 @@ contract! {
         pub log_config_changed: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_config_error: Option<String>,
+        /// 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。
+        /// i18n: logConfig.silent
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub logs_silent: Option<bool>,
+        /// 设置里的自定义安装目录没被采用的原因码（F2-05）：`shape` / `missing` / `notHs`。
+        /// i18n: settings.hsPath.reject.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hs_path_rejected: Option<String>,
         /// 日志摄入故障；正常时缺省。i18n: status.logIngestError
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_ingest_error: Option<String>,
@@ -2299,6 +2388,9 @@ contract! {
         /// 战绩 / 卡组库 / 品质档案的存档问题。i18n: status.storeIssue.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub store_issues: Option<Vec<StoreIssue>>,
+        /// 本次启动「从备份恢复」的换入结论（B4-08）。i18n: status.restoreNotice.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub restore_notice: Option<RestoreNoticeVM>,
         /// OBS WebSocket 是否已连接（Identified）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub obs_connected: Option<bool>,
@@ -2431,6 +2523,10 @@ contract! {
         /// 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub build: Option<i64>,
+        /// 游戏客户端 build（Power.log `BuildNumber`）高于卡库 build 时给出（B2-09）：
+        /// 补丁日卡库落后，新卡会显示成编号；后台已在刷新，界面据此提示
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub game_build: Option<i64>,
     }
 }
 
@@ -2701,7 +2797,7 @@ contract! {
     }
 }
 
-/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，54 项）。
+/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，57 项）。
 ///
 /// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
 /// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
@@ -2763,10 +2859,16 @@ pub enum SpecialCounterId {
     OverloadGame,
     SpellMana,
     LibramReduction,
+    /// 兆示层数（CATACLYSM，B2-21）
+    Herald,
+    /// 上一回合打出的种族 / 学派（Kindred 的激活条件，B2-21）
+    Kindred,
+    /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
+    Rafaam,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 57] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -2823,6 +2925,9 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
         C::OverloadGame,
         C::SpellMana,
         C::LibramReduction,
+        C::Herald,
+        C::Kindred,
+        C::Rafaam,
     ]
 };
 
@@ -2830,7 +2935,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
 ///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
 pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
 
-/// TS `defaultCounterModes()`：全部 54 项双方都是 `auto`。
+/// TS `defaultCounterModes()`：全部 57 项双方都是 `auto`。
 #[must_use]
 pub fn default_counter_modes() -> CounterModes {
     SPECIAL_COUNTER_IDS

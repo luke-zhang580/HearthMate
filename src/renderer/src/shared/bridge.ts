@@ -74,9 +74,16 @@ function filePathFromFileUrl(url: string): string {
  * 无宿主（单测）时整值原样返回。
  */
 export function hostBgImageCss(value: string): string {
-  if (!TAURI) return value;
   const m = /^url\("(.*)"\)$/.exec(value.trim());
   const src = m?.[1];
-  if (!src || !src.startsWith('file://')) return value;
+  if (!src) return value;
+  // 内置纹理（D2-26）：`asset:<名>` 是 skin JSON 里的不透明引用，随包放在 renderer/assets/skins/，
+  // 映射成与页面同源的绝对地址（写进自定义属性的相对 url() 按谁解析各引擎不一，绝对地址最稳）。
+  // 与宿主无关：Tauri 的 frontendDist 与本地静态页都能取到；此前两边都解析不到，一选就回退纯色。
+  const asset = /^asset:([A-Za-z0-9._-]{1,64})$/.exec(src);
+  if (asset && typeof document !== 'undefined') {
+    return `url("${new URL(`assets/skins/${asset[1]}`, document.baseURI).href}")`;
+  }
+  if (!TAURI || !src.startsWith('file://')) return value;
   return `url("${TAURI.core.convertFileSrc(filePathFromFileUrl(src))}")`;
 }

@@ -110,7 +110,8 @@ export function toast(kind: ToastKind, text: string, opts: ToastOptions = {}): (
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'close';
-    close.setAttribute('aria-label', t('modal.cancel'));
+    // 读作「关闭」：常驻条没有什么可「取消」的（D1-05）
+    close.setAttribute('aria-label', t('fatal.dismiss'));
     close.append(icon('i-close', 'ic sm'));
     close.addEventListener('click', dismiss);
     el.append(close);

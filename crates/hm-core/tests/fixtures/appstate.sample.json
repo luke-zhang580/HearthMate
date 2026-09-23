@@ -235,6 +235,18 @@
       "libramReduction": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "herald": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "kindred": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "rafaam": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -759,7 +771,8 @@
             "name": "增益"
           }
         ],
-        "poolKey": "CONCOCTIONS"
+        "poolKey": "CONCOCTIONS",
+        "prepared": true
       }
     ],
     "mulliganCount": 3,
@@ -1191,7 +1204,33 @@
     "myImbueSynergy": false,
     "oppImbueSynergy": true,
     "myStarshipSynergy": false,
-    "oppStarshipSynergy": true
+    "oppStarshipSynergy": true,
+    "myHerald": 195,
+    "oppHerald": 196,
+    "myHeraldSynergy": false,
+    "oppHeraldSynergy": true,
+    "myKindredRaces": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "oppKindredRaces": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "myKindredSchools": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "oppKindredSchools": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "myKindredSynergy": false,
+    "oppKindredSynergy": true,
+    "myRafaam": 201,
+    "oppRafaam": 202,
+    "myRafaamSynergy": false,
+    "oppRafaamSynergy": true
   },
   "effects": {
     "mine": [

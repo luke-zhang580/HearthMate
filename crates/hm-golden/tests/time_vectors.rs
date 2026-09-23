@@ -2,21 +2,25 @@
 //!
 //! 金标导出进程钉死 `TZ=UTC`（`fixtures/golden/README.md`），Rust 侧按 UTC 折日，
 //! 两边逐位可比。
+//!
+//! **本文件不覆盖本地时区**（A1-09）：这里只锁 UTC 口径的纯函数，回退任何一处墙钟换帧
+//! 都照样全绿。时区族（CR-01～03、A1-01）的守护在 `hm-data/tests/tz_catchup.rs`、
+//! `tracker_vm.rs` 的 UTC+8 变体与 `hm-app/tests/replay_e2e.rs` 的 `Fixed(480)` 用例。
 
 use hm_core::log::time::{
     anchored_log_time_ms, day_start_ms, line_time_of_day_ms, log_time_of_day_ms, log_time_ticks,
-    session_day_start_ms, LogDayCursor,
+    session_day_start_ms, LocalOffset, LogDayCursor,
 };
 use serde_json::Value;
 
-fn vectors() -> Option<Value> {
-    let file = hm_golden::golden_root().join("time").join("vectors.json");
-    if !file.is_file() {
-        println!("skip: 金标尚未导出（{}）", file.display());
-        return None;
-    }
+/// 时间向量金标；随仓库入库，缺失即失败（C3-01）。
+fn vectors() -> Value {
+    let file = hm_golden::require_golden()
+        .join("time")
+        .join("vectors.json");
+    hm_golden::require_file(&file);
     let text = std::fs::read_to_string(&file).expect("读 time/vectors.json 失败");
-    Some(serde_json::from_str(&text).expect("time/vectors.json 不是合法 JSON"))
+    serde_json::from_str(&text).expect("time/vectors.json 不是合法 JSON")
 }
 
 /// `null` ←→ `None`，数字 ←→ `Some(i64)`。
@@ -36,7 +40,7 @@ fn rows<'a>(root: &'a Value, key: &str) -> &'a Vec<Value> {
 
 #[test]
 fn time_vectors_match_ts() {
-    let Some(root) = vectors() else { return };
+    let root = vectors();
     assert_eq!(root["tz"], "UTC", "金标时区口径变了，Rust 侧折日假设失效");
 
     for row in rows(&root, "logTimeOfDayMs") {
@@ -89,7 +93,7 @@ fn time_vectors_match_ts() {
         let tod_text = row["tod"].as_str().expect("tod");
         let tod = log_time_of_day_ms(Some(tod_text)).expect("向量里的 tod 必可解析");
         assert_eq!(
-            anchored_log_time_ms(tod, anchor),
+            anchored_log_time_ms(tod, anchor, &LocalOffset::utc()),
             expect_opt(&row["out"]),
             "anchoredLogTimeMs({tod_text}, {anchor})"
         );

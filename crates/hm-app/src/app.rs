@@ -175,8 +175,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     // 1.2 asset 协议只放行 `<userData>/skins`（EN-02：静态 `$APPDATA` scope 落在 identifier 目录）
     allow_skin_asset_scope(app, &paths.user_data);
 
-    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）
-    apply_pending_restore(&paths.user_data);
+    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）；
+    //     结果随首帧上屏（B4-08：以前只写日志，失败时用户以为已恢复）
+    let restore_notice = apply_pending_restore(&paths.user_data);
 
     // 2. 设置
     let secrets = crate::settings::default_secret_store(&paths.user_data);
@@ -192,7 +193,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
             "lang".to_string(),
             Value::from(crate::settings::default_lang_for_locale(&os_locale())),
         );
-        let _ = settings.set(&patch);
+        // C3-12：写不进去照样按内存里的语言跑，但要留痕
+        if let Err(e) = settings.set(&patch) {
+            tracing::warn!("[boot] 首装语言写入设置失败：{e}");
+        }
     }
     let lang = settings.text("lang").to_string();
 
@@ -207,6 +211,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         crate::stores::StorePaths::new(&paths.user_data, &bundled_data_dir(app)),
         &snapshot,
     );
+    if let Some(notice) = restore_notice {
+        stores.set_restore_notice(notice);
+    }
 
     // 5. 上下文
     // D3：运行期环境变量 > 编译期内嵌的 package.json（EN-04）> 空
@@ -311,7 +318,11 @@ pub fn boot_runtime(app: &AppHandle) {
     broadcast(app);
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
-    crate::windows::show_main_window(app);
+    // 「启动时最小化到托盘」时不显示（A2-06，TS `if (!smoke && !startHidden()) show()`）：
+    // 第一阶段已按同一判定 hide，这里再 show 会让每次登录都弹出主窗并抢焦点。
+    if !start_hidden_now(&ctx) {
+        crate::windows::show_main_window(app);
+    }
 }
 
 /// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
@@ -649,16 +660,18 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     {
         return false;
     }
-    let rows: Vec<crate::engine::SessionRow> = stores
-        .with_matches(|m| m.list())
-        .into_iter()
-        .map(|m| crate::engine::SessionRow {
-            ts: m.ts,
-            result: m.result,
-            bg_place: m.bg_place,
-            bg_rating: m.bg_rating,
-        })
-        .collect();
+    // 锁内只投影四列（B4-02：旧实现先 `list()` 深拷贝整个活动集）
+    let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
+        m.records()
+            .iter()
+            .map(|m| crate::engine::SessionRow {
+                ts: m.ts,
+                result: m.result.clone(),
+                bg_place: m.bg_place,
+                bg_rating: m.bg_rating,
+            })
+            .collect()
+    });
     ctx.with(|c| {
         if let Some(e) = c.tracker.as_engine_mut() {
             e.set_session_rows(rows);
@@ -667,28 +680,78 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     true
 }
 
-/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；只留痕，不阻塞启动。
+/// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；不阻塞启动。
 ///
-/// 失败时 hm-data 已撤销到恢复前并丢弃标记——照旧数据启动，不会每次启动反复失败。
-fn apply_pending_restore(user_data: &std::path::Path) {
+/// 失败时 hm-data 已撤销到恢复前（暂存保留、下次启动再试，到上限才丢弃）——照旧数据启动。
+/// 结论交给界面（B4-08）：成功 / 延期 / 失败都在首帧 toast 一次，未成功的另挂一条存档问题。
+fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::RestoreNotice> {
+    use crate::stores::{RestoreNotice, RestoreNoticeKind};
     use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
+    let now = crate::logging::now_ms();
     match apply_pending_restore(user_data) {
-        Ok(RestoreOutcome::Nothing) => {}
+        Ok(RestoreOutcome::Nothing) => None,
         Ok(RestoreOutcome::Applied {
             files,
             displaced,
             previous_dir,
-        }) => tracing::warn!(
-            "[restore] 已从备份换入 {} 个文件（{}）；挪走旧 WAL {:?}；换入前的原文件在 {}",
-            files.len(),
-            files.join(", "),
-            displaced,
-            previous_dir.display()
-        ),
+        }) => {
+            tracing::warn!(
+                "[restore] 已从备份换入 {} 个文件（{}）；挪走旧文件 {:?}；换入前的原文件在 {}",
+                files.len(),
+                files.join(", "),
+                displaced,
+                previous_dir.display()
+            );
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Applied,
+                files.len(),
+                0,
+                None,
+                now,
+            ))
+        }
         Ok(RestoreOutcome::Discarded(why)) => {
             tracing::error!("[restore] 待换入的备份标记无效，已丢弃（数据未动）：{why}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Discarded,
+                0,
+                0,
+                Some(why),
+                now,
+            ))
         }
-        Err(e) => tracing::error!("[restore] 换入备份失败，已回退到恢复前的数据：{e}"),
+        Ok(RestoreOutcome::Deferred { attempts, error }) => {
+            tracing::error!(
+                "[restore] 换入备份失败（第 {attempts} 次），已回退到恢复前的数据，下次启动再试：{error}"
+            );
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Deferred,
+                0,
+                attempts,
+                Some(error),
+                now,
+            ))
+        }
+        Ok(RestoreOutcome::GaveUp { error }) => {
+            tracing::error!("[restore] 换入备份连续失败，已放弃并回退到恢复前的数据：{error}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Failed,
+                0,
+                hm_data::fs::restore::RESTORE_MAX_ATTEMPTS,
+                Some(error),
+                now,
+            ))
+        }
+        Err(e) => {
+            tracing::error!("[restore] 换入备份失败，撤销未完成（下次启动继续）：{e}");
+            Some(RestoreNotice::new(
+                RestoreNoticeKind::Failed,
+                0,
+                0,
+                Some(e.to_string()),
+                now,
+            ))
+        }
     }
 }
 
@@ -705,6 +768,26 @@ fn with_arena_deck_frame_stats(
     out
 }
 
+/// 启动时是否隐藏主窗（TS `startHidden`）：勾了「启动时最小化」与「最小化到托盘」，且托盘真的建起来了。
+///
+/// 没有托盘就必须照常显示，否则应用等于没启动。第一阶段（[`apply_start_visibility`]）与
+/// 第二阶段（[`boot_runtime`] 末尾）共用这一个判定（A2-06）。
+#[must_use]
+pub fn start_hidden(start_minimized: bool, minimize_to_tray: bool, tray_present: bool) -> bool {
+    start_minimized && minimize_to_tray && tray_present
+}
+
+/// 按当前设置与托盘状态求 [`start_hidden`]（只读 `Ctx`，不碰窗口）。
+fn start_hidden_now(ctx: &AppContext) -> bool {
+    ctx.with(|c| {
+        start_hidden(
+            c.settings.flag("startMinimized"),
+            c.settings.flag("minimizeToTray"),
+            c.tray_present,
+        )
+    })
+}
+
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
 fn apply_start_visibility(app: &AppHandle) {
     let Some(win) = crate::windows::main_window(app) else {
@@ -713,10 +796,7 @@ fn apply_start_visibility(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let hide = ctx.with(|c| {
-        // 没有托盘就必须照常显示，否则应用等于没启动
-        c.settings.flag("startMinimized") && c.settings.flag("minimizeToTray") && c.tray_present
-    });
+    let hide = start_hidden_now(&ctx);
     if hide || ctx.smoke() {
         let _ = win.hide();
     } else {
@@ -735,16 +815,22 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
     };
     let want = ctx.with(|c| c.settings.flag("autoLaunch"));
     let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
-    let desired = crate::settings::auto_launch_login_settings(want, portable.as_deref());
+    // E1-07：Windows 上安装版与便携版都走 winreg，写带引号的 Run 值（插件的 enable() 写
+    // `format!("{} {}", path, args)`：不带引号、末尾多一个空格，CWE-428；也不核对路径）。
+    // 便携版登记 PORTABLE_EXECUTABLE_FILE（不指向临时解压目录），安装版登记当前 exe
     #[cfg(windows)]
-    let result = if desired.path.is_some() {
-        apply_portable_auto_launch(&desired)
-    } else {
-        apply_plugin_auto_launch(app, want)
+    let result = {
+        let exe = portable.filter(|p| !p.trim().is_empty()).or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        });
+        let desired = crate::settings::auto_launch_login_settings(want, exe.as_deref());
+        apply_windows_auto_launch(&desired)
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = desired;
+        let _ = portable;
         apply_plugin_auto_launch(app, want)
     };
     let message = result.as_ref().err().cloned();
@@ -761,6 +847,7 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
     result
 }
 
+#[cfg(not(windows))]
 fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt as _;
     let manager = app.autolaunch();
@@ -775,9 +862,10 @@ fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     }
 }
 
-/// 把便携版 exe 变成注册表 Run 项的单一命令。
+/// 把 exe 路径变成注册表 Run 项的单一命令（便携版与安装版共用，E1-07）。
 ///
-/// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数。
+/// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数；
+/// 结果一律带引号（路径含空格时不加引号，登录时 Windows 会先试 `C:\Program.exe`）。
 pub fn portable_autostart_command(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     let candidate = trimmed
@@ -789,7 +877,7 @@ pub fn portable_autostart_command(path: &str) -> Result<String, String> {
         || candidate.chars().any(char::is_control)
         || !windows_path_is_absolute(candidate)
     {
-        return Err("PORTABLE_EXECUTABLE_FILE 不是安全的绝对 Windows 路径".to_string());
+        return Err("自启路径不是安全的绝对 Windows 路径".to_string());
     }
     Ok(format!("\"{candidate}\""))
 }
@@ -809,42 +897,115 @@ fn windows_path_is_absolute(path: &str) -> bool {
     drive || unc
 }
 
+/// Windows 自启要做什么（E1-07，纯函数）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsAutostartPlan {
+    /// 注册表已是期望状态
+    Keep,
+    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用
+    Write,
+    /// 删 Run 值（连同 StartupApproved 残留）
+    Delete,
+}
+
+/// Windows 自启计划（E1-07）：Run 值必须**逐字**等于带引号的命令
+/// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
+/// 旧路径都会被改写；任务管理器里被禁用时与插件 `is_enabled()` 同口径视为未启用、重新启用。
+/// 要开却没有可用命令（exe 路径不合规）时不写半截值。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[must_use]
+pub fn windows_autostart_plan(
+    current_value: Option<&str>,
+    task_manager_disabled: bool,
+    want: bool,
+    command: Option<&str>,
+) -> WindowsAutostartPlan {
+    match (want, command) {
+        (true, Some(cmd)) if current_value == Some(cmd) && !task_manager_disabled => {
+            WindowsAutostartPlan::Keep
+        }
+        (true, Some(_)) => WindowsAutostartPlan::Write,
+        (true, None) => WindowsAutostartPlan::Keep,
+        (false, _) if current_value.is_some() => WindowsAutostartPlan::Delete,
+        (false, _) => WindowsAutostartPlan::Keep,
+    }
+}
+
+/// 任务管理器「启动应用」的 StartupApproved 值是否表示禁用（与 auto-launch 0.5 同口径：
+/// 末 8 字节全零 = 启用；读不懂（长度不足）按启用，不因为格式意外就去改用户的选择）。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[must_use]
+pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && !bytes.iter().rev().take(8).all(|b| *b == 0)
+}
+
+/// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
-fn apply_portable_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
-    use winreg::RegKey;
+fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
+    use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
+    use winreg::{RegKey, RegValue};
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const APPROVED_KEY: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    const APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let value_name = AUTOSTART_ENTRY_NAME;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let current_value = hkcu
         .open_subkey_with_flags(RUN_KEY, KEY_READ)
         .ok()
         .and_then(|key| key.get_value::<String, _>(value_name).ok());
-    let current = crate::settings::LoginItemSettings {
-        open_at_login: current_value.is_some(),
-        path: current_value,
+    let task_manager_disabled = hkcu
+        .open_subkey_with_flags(APPROVED_KEY, KEY_READ)
+        .ok()
+        .and_then(|key| key.get_raw_value(value_name).ok())
+        .is_some_and(|v| startup_approved_disabled(&v.bytes));
+    let command = match desired.path.as_deref() {
+        Some(path) if desired.open_at_login => Some(portable_autostart_command(path)?),
+        Some(_) => None,
+        None if desired.open_at_login => return Err("自启路径缺失".to_string()),
+        None => None,
     };
-    if !crate::settings::auto_launch_needs_write(Some(&current), desired) {
-        return Ok(());
-    }
-
-    if desired.open_at_login {
-        let path = desired.path.as_deref().ok_or("便携版自启路径缺失")?;
-        let command = portable_autostart_command(path)?;
-        let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
-        key.set_value(value_name, &command)
-            .map_err(|e| e.to_string())
-    } else {
-        let key = match hkcu.open_subkey_with_flags(RUN_KEY, KEY_WRITE) {
-            Ok(key) => key,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-        };
-        match key.delete_value(value_name) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.to_string()),
+    match windows_autostart_plan(
+        current_value.as_deref(),
+        task_manager_disabled,
+        desired.open_at_login,
+        command.as_deref(),
+    ) {
+        WindowsAutostartPlan::Keep => Ok(()),
+        WindowsAutostartPlan::Write => {
+            let command = command.ok_or("自启命令缺失")?;
+            let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
+            key.set_value(value_name, &command)
+                .map_err(|e| e.to_string())?;
+            // 任务管理器里禁用过：置回启用（键可能不存在，不存在就不建）
+            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
+                let _ = approved.set_raw_value(
+                    value_name,
+                    &RegValue {
+                        vtype: REG_BINARY,
+                        bytes: APPROVED_ENABLED.to_vec(),
+                    },
+                );
+            }
+            Ok(())
+        }
+        WindowsAutostartPlan::Delete => {
+            let not_found = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+            match hkcu.open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE) {
+                Ok(key) => match key.delete_value(value_name) {
+                    Ok(()) => {}
+                    Err(e) if not_found(&e) => {}
+                    Err(e) => return Err(e.to_string()),
+                },
+                Err(e) if not_found(&e) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
+                let _ = approved.delete_value(value_name);
+            }
+            Ok(())
         }
     }
 }
@@ -1078,6 +1239,8 @@ pub struct DataPlane {
     pub loop_health: Option<hm_core::types::LoopHealthVM>,
     /// 壳层状态：三个集成的状态 + 独立卡组面板存活（C1-01 / C2-02）
     pub shell: crate::context::ShellPlane,
+    /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（B4-08，首帧 toast）
+    pub restore_notice: Option<hm_core::types::RestoreNoticeVM>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
 }
@@ -1131,6 +1294,7 @@ impl DataPlane {
             store_issues: stores.store_issues(),
             loop_health: Some(ctx.supervisor().vm()),
             shell: ctx.shell_plane(),
+            restore_notice: stores.restore_notice_vm(),
             lookups: stores.state_lookups(),
         }
     }
@@ -1238,6 +1402,12 @@ pub(crate) fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
         arena_draft_mode: data.arena_draft_mode.clone(),
         card_sets_degraded: data.card_sets_degraded.then_some(true),
         catchup: engine.and_then(crate::engine::Engine::catchup).cloned(),
+        // F2-01：炉石在跑却没有输出对局日志
+        logs_silent: c.onboard.hs_logs_silent.then_some(true),
+        // F2-05：设置里的自定义安装目录没被采用的原因码
+        hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().to_string()),
+        // B4-08：本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
+        restore_notice: data.restore_notice.clone(),
     }
 }
 
@@ -1395,6 +1565,8 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
         stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
     crate::stores::ensure_arena_class_stats(app);
+    // 补丁日自检（B2-09）：游戏 build 高于卡库时后台刷新卡库（自带节流）
+    crate::stores::ensure_cards_current(app);
 }
 
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
@@ -1511,7 +1683,8 @@ pub fn maybe_flash_turn(app: &AppHandle) {
 /// **独立循环，2 s 一拍，不受 `memoryReaderEnabled` 门控**（AR-07）。旧实现 8 s 一拍且取
 /// 跟窗帧的 `present`，而跟窗被内存读取开关门控 → 关掉内存读取后 `processRunning` 恒假：
 /// OBS 永不开录、状态页显示炉石未运行。现在自己探 pid（阻塞调用进 `spawn_blocking`），
-/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用（跟窗是否受门控维持现状）。
+/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用。跟窗同样不受门控（D-19），探 pid 只用进程快照与
+/// 窗口枚举、不打开游戏进程（[`crate::memory::hearthstone_pid`]）。
 ///
 /// 其它平台不跟进程走（[`crate::hs_path::hs_process_running_from_probe`]），
 /// 循环仍在但恒判「在跑」，免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉。
@@ -1552,12 +1725,27 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    let probe = tauri::async_runtime::spawn_blocking(crate::memory::hearthstone_pid).await;
+    // 同一个 pid 的创建时间不会变：命中上一拍的就不再开进程句柄（F2-01）
+    let known = ctx.with(|c| c.onboard.hs_launch);
+    let probe = tauri::async_runtime::spawn_blocking(move || probe_hs_launch(known)).await;
     let detection_error = probe.is_err();
-    let pid = probe.ok().flatten();
+    let (pid, created_ms) = probe.ok().unwrap_or((None, None));
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
-    let should_broadcast = ctx.with(|c| note_hs_process_probe(c, pid, running, detection_error));
+    let smoke = ctx.smoke();
+    let mut should_broadcast = ctx.with(|c| {
+        let exited = c.onboard.hs_launch.pid.is_some() && pid.is_none();
+        let mut changed = note_hs_process_probe(c, pid, running, detection_error);
+        changed |= note_hs_launch(c, pid, created_ms);
+        // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
+        if exited {
+            let before = (c.log_config_changed, c.log_config_error.clone());
+            crate::log_config::ensure_hs_log_config(c, smoke);
+            changed |= before != (c.log_config_changed, c.log_config_error.clone());
+        }
+        changed
+    });
+    should_broadcast |= refresh_hs_logs_silent(&ctx);
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
@@ -1592,28 +1780,103 @@ pub(crate) fn note_hs_process_probe(
     changed
 }
 
+/// 探一次炉石 pid 与进程创建时间；pid 与上一拍相同且已知创建时间时直接复用（阻塞调用）。
+pub(crate) fn probe_hs_launch(known: crate::log_config::HsLaunch) -> (Option<u32>, Option<i64>) {
+    let pid = crate::memory::hearthstone_pid();
+    let created = match pid {
+        Some(p) if known.pid == Some(p) && known.created_ms.is_some() => known.created_ms,
+        Some(p) => hm_memory::proc::process_created_ms(p),
+        None => None,
+    };
+    (pid, created)
+}
+
+/// 进程探测一拍对首启诊断的影响（F2-01）：刷新炉石快照、重算「需要重启」，返回它是否翻转。
+pub(crate) fn note_hs_launch(c: &mut Ctx, pid: Option<u32>, created_ms: Option<i64>) -> bool {
+    c.onboard.hs_launch = crate::log_config::HsLaunch {
+        probed: true,
+        pid,
+        created_ms: pid.and(created_ms),
+    };
+    if c.log_config_error.is_some() {
+        return false;
+    }
+    let pending = crate::log_config::log_config_restart_pending(
+        c.onboard.log_config_write.as_ref(),
+        &c.onboard.hs_launch,
+    );
+    let flipped = pending != c.log_config_changed;
+    c.log_config_changed = pending;
+    flipped
+}
+
+/// 「炉石在跑却没有对局日志」一拍（F2-01）：文件探测在锁外做，返回结论是否翻转。
+fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
+    let (hs, blocked, logs_dir) = ctx.with(|c| {
+        let logs_dir = crate::hs_path::resolve_hs_logs_dir(
+            c.watcher_logs_dir.as_deref(),
+            &c.hs_install_dir,
+            |p| std::path::Path::new(p).is_dir(),
+        );
+        (
+            c.onboard.hs_launch,
+            c.log_config_changed || c.log_config_error.is_some(),
+            logs_dir,
+        )
+    });
+    let now = crate::logging::now_ms();
+    // 「需要重启」已经在说同一件事；配置写失败另有一行：这两种情况不再叠一条
+    let silent = !blocked
+        && hs
+            .created_ms
+            .is_some_and(|c| now.saturating_sub(c) >= crate::log_config::HS_LOGS_SILENT_GRACE_MS)
+        && crate::log_config::hs_logs_silent(
+            &hs,
+            now,
+            crate::log_config::probe_session_logs(&logs_dir),
+        );
+    ctx.with(|c| {
+        let flipped = c.onboard.hs_logs_silent != silent;
+        c.onboard.hs_logs_silent = silent;
+        flipped
+    })
+}
+
 /// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
-fn refresh_hs_install_dir(app: &AppHandle) {
+pub(crate) fn refresh_hs_install_dir(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let custom = ctx.with(|c| c.settings.text("hsPath").to_string());
+    // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
+    let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
     let now = crate::logging::now_ms();
     // 缓存住在上下文里（AR-15，原函数内 static）
     let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
         return;
     };
-    if cache.fresh(&custom, now) {
+    if cache.fresh_for_pid(&custom, now, pid) {
         return;
     }
-    let candidates = crate::hs_path::hs_install_candidates(Some(&custom));
+    cache.probed_pid = pid;
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    // 自定义路径先过一遍解析（F2-05）：上一级 / 选中 exe 自动纠正，不合格记下原因给设置页，
+    // 不再静默跳过、只剩一句「未找到」
+    let (custom_dir, reject) = match crate::hs_path::resolve_custom_hs_path(&custom, &exists) {
+        Ok(dir) => (dir, None),
+        Err(r) => (None, Some(r)),
+    };
+    let candidates = crate::hs_path::hs_install_candidates(custom_dir.as_deref());
     let dir = crate::hs_path::pick_hs_install_dir(
         &candidates,
-        &|p: &str| std::path::Path::new(p).exists(),
+        &exists,
         &|| crate::hs_path::detect_hs_install_dirs(std::env::var("PROGRAMDATA").ok().as_deref()),
+        &|| pid.and_then(crate::hs_path::process_image_path),
     );
     cache.record(&custom, dir.clone(), now);
-    ctx.with(|c| c.hs_install_dir = dir);
+    ctx.with(|c| {
+        c.hs_install_dir = dir;
+        c.onboard.hs_path_reject = reject;
+    });
 }
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
@@ -1766,6 +2029,116 @@ mod tests {
         }
     }
 
+    /// A2-06（= F2-06）：「启动时最小化到托盘」三项同时满足才隐藏（TS `startHidden`）；
+    /// 没有托盘宿主时必须照常显示，否则应用等于没启动。
+    #[test]
+    fn start_hidden_needs_start_minimized_tray_setting_and_a_live_tray() {
+        use super::start_hidden;
+        assert!(start_hidden(true, true, true));
+        assert!(!start_hidden(false, true, true));
+        assert!(!start_hidden(true, false, true));
+        assert!(
+            !start_hidden(true, true, false),
+            "托盘没建起来：必须显示主窗"
+        );
+    }
+
+    /// A2-06 接线守卫：第二阶段末尾只在「非启动隐藏」时显示主窗。旧实现无条件
+    /// `show_main_window`，第一阶段刚按设置 hide 的主窗在每次登录时又弹出来并抢焦点。
+    /// `boot_runtime` 绑死 `AppHandle<Wry>`，在源码上钉住。
+    #[test]
+    fn boot_runtime_only_shows_main_window_when_not_start_hidden() {
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn boot_runtime(app: &AppHandle) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("boot_runtime 的函数体");
+        let show = body
+            .find("crate::windows::show_main_window(app)")
+            .expect("第二阶段仍要负责显示主窗");
+        let gate = body
+            .find("if !start_hidden_now(&ctx)")
+            .expect("显示主窗前要判 start_hidden");
+        assert!(gate < show, "判定要在显示之前");
+        assert!(
+            !body[gate..show].contains('}'),
+            "show_main_window 必须在 start_hidden 判定的分支里"
+        );
+    }
+
+    /// E1-07：Windows 自启按「Run 值是否**逐字**等于带引号的当前 exe」判定要不要重写。
+    /// 插件写的旧值（不带引号、末尾多一个空格，CWE-428）与换过安装目录后的旧路径都要被纠正；
+    /// 任务管理器里被禁用时与插件同口径重新启用；关掉时有值才删。
+    #[test]
+    fn windows_autostart_plan_rewrites_unquoted_or_stale_run_values() {
+        use super::{windows_autostart_plan as plan, WindowsAutostartPlan as P};
+        let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
+        assert_eq!(plan(Some(cmd), false, true, Some(cmd)), P::Keep);
+        // 插件写的旧值：没引号、尾随空格
+        assert_eq!(
+            plan(
+                Some(r"C:\Program Files\HearthMate\hearthmate.exe "),
+                false,
+                true,
+                Some(cmd)
+            ),
+            P::Write
+        );
+        // 换了安装目录（按用户 → 全机）
+        assert_eq!(
+            plan(
+                Some(r#""C:\Users\u\AppData\Local\Programs\HearthMate\hearthmate.exe""#),
+                false,
+                true,
+                Some(cmd)
+            ),
+            P::Write
+        );
+        assert_eq!(plan(None, false, true, Some(cmd)), P::Write);
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd)),
+            P::Write,
+            "任务管理器禁用"
+        );
+        assert_eq!(plan(Some(cmd), false, false, Some(cmd)), P::Delete);
+        assert_eq!(plan(None, false, false, None), P::Keep);
+        // 要开却拿不到可用路径：不写半截值
+        assert_eq!(plan(None, false, true, None), P::Keep);
+    }
+
+    /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
+    #[test]
+    fn startup_approved_disabled_matches_task_manager_encoding() {
+        use super::startup_approved_disabled as disabled;
+        assert!(!disabled(&[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(disabled(&[
+            0x03, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01
+        ]));
+        assert!(
+            !disabled(&[0x03]),
+            "长度不够：按启用（不因读不懂就改用户设置）"
+        );
+    }
+
+    /// E1-07 接线守卫：Windows 上不再调插件的 enable()（它写不带引号的 Run 值），一律走 winreg。
+    #[test]
+    fn windows_autostart_never_goes_through_the_plugin() {
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("apply_auto_launch 的函数体");
+        let win = body
+            .split("#[cfg(windows)]")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(not(windows))]").next())
+            .expect("Windows 分支");
+        assert!(win.contains("apply_windows_auto_launch("));
+        assert!(!win.contains("apply_plugin_auto_launch("));
+    }
+
     #[test]
     fn portable_autostart_command_accepts_only_one_absolute_executable() {
         assert_eq!(
@@ -1811,6 +2184,8 @@ mod tests {
         c.hotkey_register_error = Some("Alt+H".to_string());
         c.auto_launch_error = Some("reg".to_string());
         c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
+        c.onboard.hs_logs_silent = true;
+        c.onboard.hs_path_reject = Some(crate::hs_path::HsPathReject::Missing);
         let db = hm_data::cards::CardsDb::new(
             dir.join("cards"),
             hm_data::cards::db::CardsDbOptions::default(),
@@ -1845,6 +2220,7 @@ mod tests {
             update_source_configured: true,
             store_issues: vec![hm_core::types::StoreIssue::default()],
             loop_health: Some(hm_core::types::LoopHealthVM::default()),
+            restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
                 integrations: crate::integrations::IntegrationsFrame {
@@ -1910,6 +2286,7 @@ mod tests {
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
             own_overlay_foreground: false,
+            onboard: crate::context::OnboardDiag::default(),
         }
     }
 
@@ -1928,6 +2305,102 @@ mod tests {
         let mut idle = ctx(dir.path());
         assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
         assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
+    }
+
+    /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
+    /// （创建时间晚于写入）才清「需要重启」。修前第二次自检 changed=false 直接把它清掉。
+    #[test]
+    fn log_config_restart_stays_pending_until_hearthstone_really_restarts() {
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        // 首启时炉石已经开着（进程创建于写入之前）
+        super::note_hs_launch(&mut c, Some(7), Some(T - 60_000));
+        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        assert!(c.log_config_changed, "炉石早于写入启动：需要重启");
+        // 没重启就点「我已重启」：文件已合规（changed=false）
+        crate::log_config::apply_log_config_result(
+            &mut c,
+            Ok(("log.config".into(), false)),
+            T + 10_000,
+        );
+        assert!(c.log_config_changed, "文件已合规不等于炉石已读到新配置");
+        // 同一个进程再探一拍：仍需要
+        assert!(!super::note_hs_launch(&mut c, Some(7), Some(T - 60_000)));
+        assert!(c.log_config_changed);
+        // 真重启：新进程创建于写入之后 → 翻转并清掉
+        assert!(super::note_hs_launch(&mut c, Some(9), Some(T + 20_000)));
+        assert!(!c.log_config_changed);
+        assert_eq!(
+            hs_json(&c, &DataPlane::default()).get("logConfigChanged"),
+            None
+        );
+    }
+
+    /// F2-01 反向误报：写入时炉石没开 → 之后启动的炉石自然读到新配置，不挂 warn。
+    #[test]
+    fn log_config_written_while_hearthstone_idle_is_not_pending() {
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        super::note_hs_launch(&mut c, None, None);
+        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        assert!(!c.log_config_changed);
+        assert!(!super::note_hs_launch(&mut c, Some(9), Some(T + 30_000)));
+        assert!(!c.log_config_changed);
+        // 启动期写入早于第一拍探测：未探测前暂按需要，第一拍探到「没在跑」即清
+        let mut boot = ctx(dir.path());
+        crate::log_config::apply_log_config_result(&mut boot, Ok(("log.config".into(), true)), T);
+        assert!(boot.log_config_changed);
+        assert!(super::note_hs_launch(&mut boot, None, None));
+        assert!(!boot.log_config_changed);
+    }
+
+    /// 写失败：err 行而不是「需要重启」，进程探测也不把它改回来。
+    #[test]
+    fn log_config_write_failure_is_an_error_not_a_restart_prompt() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        super::note_hs_launch(&mut c, Some(7), Some(0));
+        crate::log_config::apply_log_config_result(
+            &mut c,
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            )),
+            1,
+        );
+        assert!(!c.log_config_changed);
+        assert!(c.log_config_error.is_some());
+        assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
+        assert!(!c.log_config_changed);
+    }
+
+    #[test]
+    fn hs_vm_reports_custom_path_rejection() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert_eq!(
+            hs_json(&c, &DataPlane::default()).get("hsPathRejected"),
+            None
+        );
+        c.onboard.hs_path_reject = Some(crate::hs_path::HsPathReject::NotHearthstone);
+        assert_eq!(
+            hs_json(&c, &DataPlane::default())["hsPathRejected"],
+            serde_json::json!("notHs")
+        );
+    }
+
+    #[test]
+    fn hs_vm_reports_hearthstone_logs_silent() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert_eq!(hs_json(&c, &DataPlane::default()).get("logsSilent"), None);
+        c.onboard.hs_logs_silent = true;
+        assert_eq!(
+            hs_json(&c, &DataPlane::default())["logsSilent"],
+            serde_json::json!(true)
+        );
     }
 
     /* ───────── 数据面叠加（attach_store_lookups） ───────── */
@@ -2549,6 +3022,31 @@ mod tests {
             again.cloud.value["constructed"]["time"],
             serde_json::json!("past-three")
         );
+    }
+
+    /// B4-08：换入结论经数据面进 `hs.restoreNotice`（渲染层首帧 toast 一次）；没有就缺省。
+    #[test]
+    fn restore_notice_reaches_hs() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        assert!(hs_json(&c, &DataPlane::default())
+            .get("restoreNotice")
+            .is_none());
+        let hs = hs_json(
+            &c,
+            &DataPlane {
+                restore_notice: Some(hm_core::types::RestoreNoticeVM {
+                    kind: hm_core::types::RestoreNoticeKind::Applied,
+                    files: 2,
+                    attempts: 0,
+                    error: None,
+                    ts: 1,
+                }),
+                ..DataPlane::default()
+            },
+        );
+        assert_eq!(hs["restoreNotice"]["kind"], serde_json::json!("applied"));
+        assert_eq!(hs["restoreNotice"]["files"], serde_json::json!(2));
     }
 
     /// `hs.updateSourceConfigured` 不是恒 false：`update_repo` 在 `AppContext` 上，

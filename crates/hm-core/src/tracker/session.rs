@@ -122,6 +122,17 @@ pub struct PendingSecretElim {
     pub require_in_play_entity_id: Option<i64>,
 }
 
+/// 本回合进墓地的一条登记（B2-06：回溯回滚时撤销墓地条目与阵亡计数）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TurnGraved {
+    /// 进的是我方墓地。
+    pub mine: bool,
+    /// 墓地表的键（`${cardId}\0${kind}`）。
+    pub key: String,
+    /// 这次进墓地计过一次随从阵亡（PLAY→GRAVEYARD 的随从）。
+    pub minion_died: bool,
+}
+
 /// 双方手牌 / 牌库计数（TS `cs.counts`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
@@ -238,6 +249,8 @@ pub struct ConstructedSession {
     pub opp_dbf_by_card_id: IndexMap<String, Option<i64>>,
     pub opp_deck_imported: bool,
     pub opp_deck_model_tainted: bool,
+    /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余不再可信，`DeckVM.modelTainted` 让界面降级。
+    pub my_deck_model_tainted: bool,
     pub opp_hand: IndexMap<i64, OppHandRec>,
     pub mulligan_count: i64,
     pub opening_coin_play: Option<crate::types::CoinPlay>,
@@ -263,6 +276,9 @@ pub struct ConstructedSession {
     pub my_deck_debited: IndexSet<i64>,
     pub opp_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
+    /// 从我方牌库抽到、卡库查不到、而卡组里还有未解析新卡的实体 → cardId（B2-09）。
+    /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
+    pub my_unresolved_draws: IndexMap<i64, String>,
     pub opp_deck_generated: IndexSet<i64>,
     /// 牌库中身份已知的牌（L3/L4），按实体 id 索引。
     pub my_deck_known: IndexMap<i64, DeckKnownEntry>,
@@ -319,9 +335,11 @@ pub struct ConstructedSession {
     /// 本局在己方回合内英雄受到的伤害合计。
     pub my_damage_on_turn: i64,
     pub opp_damage_on_turn: i64,
-    /// 本局洗入牌库的牌数。
+    /// 本局洗入牌库的次数（B2-07：同一块洗进同一副牌库只算一次）。
     pub my_shuffled: i64,
     pub opp_shuffled: i64,
+    /// 已计过洗入的 `(块序号, 牌库主人)`（B2-07 的块内去重表）。
+    pub shuffle_blocks: IndexSet<(i64, i64)>,
     /// 本局地标使用次数。
     pub my_locations_used: i64,
     pub opp_locations_used: i64,
@@ -405,6 +423,65 @@ pub struct ConstructedSession {
     pub turn_start_wall: i64,
     pub effects: IndexMap<i64, EffectEntry>,
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
+    // ---- 奥秘助手 / 新机制计数器（WP-1C；解析器新转发的实体标签）----
+    /// 奥秘实体的职业（`CLASS`，入 SECRET 区时由解析器转发）：entityId → 职业名（B2-03）。
+    /// 跨职业奥秘（无面谜团 / Sketchy Stranger / Perjury / Observer）按它取候选池。
+    pub secret_classes: IndexMap<i64, String>,
+    /// 带 `SECRET_LOCKED` 的奥秘实体（Tight-Lipped Witness 在场时奥秘不会揭示，B2-04）：
+    /// 这期间「没触发」不说明任何事，排除一律不落。
+    pub secret_locked: IndexSet<i64>,
+    /// 无面谜团（TIME_860）的结算记录，按回合聚合（B2-03）。
+    pub faceless_enigma: IndexMap<i64, FacelessEnigmaRec>,
+    /// 被反制的实体（`COUNTER` = 1，B2-15）：这次打出不计法术类计数。
+    pub countered: IndexSet<i64>,
+    /// 被反制的已打出牌（cardId → 次数）：`my_played` / `opp_played` 仍记这次打出（卡确实打出了），
+    /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
+    pub my_countered_played: IndexMap<String, i64>,
+    pub opp_countered_played: IndexMap<String, i64>,
+    /// 对手手牌里做过「预备」的实体（`PREPARE_REVEALED` 出现过，B2-20）。
+    pub opp_prepared: IndexSet<i64>,
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
+    pub herald: IndexMap<i64, i64>,
+    /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
+    pub my_kindred: KindredLog,
+    pub opp_kindred: KindredLog,
+    /// 最近一次回溯边界所在的回合（B2-06）；回合变了即失效。
+    pub rewind_turn: Option<i64>,
+    /// 本回合打出过的实体（双方；B2-06 回溯重放去重）。
+    pub turn_played: IndexSet<i64>,
+    /// 本回合抽到过的实体（双方；B2-06 回溯重放去重、回滚撤销）。
+    pub turn_drawn: IndexSet<i64>,
+    /// 本回合进墓地的实体（B2-06 回溯回滚撤销）。
+    pub turn_graved: IndexMap<i64, TurnGraved>,
+}
+
+/// 无面谜团一次结算（B2-03）：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。
+///
+/// * 我方打出：`offer` 是我看到的两张（发现事件），`mine` 是我选中的那张 → 对手那个奥秘
+///   只能是 `offer − mine`；
+/// * 对手打出：没有 `offer`，`mine` 是分给我的那张 → 对手自己的奥秘不会是它（两张不同，HDT 同口径）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FacelessEnigmaRec {
+    pub offer: Vec<String>,
+    pub mine: Option<String>,
+    pub opp_secrets: Vec<i64>,
+}
+
+/// 一侧打出的种族 / 学派，按回合滚动（Kindred：上一回合打出过同种族 / 同学派即激活）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KindredLog {
+    pub races_this_turn: IndexSet<String>,
+    pub schools_this_turn: IndexSet<String>,
+    pub races_last_turn: IndexSet<String>,
+    pub schools_last_turn: IndexSet<String>,
+}
+
+impl KindredLog {
+    /// 回合结束：本回合 → 上一回合。
+    pub fn roll(&mut self) {
+        self.races_last_turn = std::mem::take(&mut self.races_this_turn);
+        self.schools_last_turn = std::mem::take(&mut self.schools_this_turn);
+    }
 }
 
 // ───────────────────────── 战棋会话（已收口） ─────────────────────────

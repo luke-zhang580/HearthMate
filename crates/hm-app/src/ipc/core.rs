@@ -1,7 +1,10 @@
 //! 状态快照 / 就绪信号 / 语言 / 设置补丁（TS `mainIpcHandlers.registerCoreIpc`）。
 
 // 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
-#![allow(clippy::result_unit_err)]
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -66,16 +69,27 @@ fn set_lang_blocking(
     ctx: State<'_, AppContext>,
     lang: Option<Value>,
 ) -> Value {
+    // A2-09：先认领到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SET_LANG_COMMAND,
+        window.label(),
+        lang.as_ref(),
+    ));
     guard!(window, "set-lang");
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let safe = settings::normalize_lang(lang.as_ref());
     let mut patch = Map::new();
     patch.insert("lang".to_string(), Value::from(safe));
-    if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
-        // settings 读失败会话 / 密钥后端不可用时 set 会失败：不能让渲染层拿到未处理拒绝（M-07）
-        tracing::warn!("[settings] set-lang 失败：{e}");
-        return reply::write();
+    match ctx.write_settings_ordered(&mut patch, seq, false) {
+        Ok(true) => {}
+        // 更晚到达的切语言已经生效：这次什么也不做（A2-09）
+        Ok(false) => return reply::ok_applied(&[]),
+        Err(e) => {
+            // settings 读失败会话 / 密钥后端不可用时 set 会失败：不能让渲染层拿到未处理拒绝（M-07）
+            tracing::warn!("[settings] set-lang 失败：{e}");
+            return reply::write();
+        }
     }
     reply::ok_applied(&run_side_effects(
         &app,
@@ -107,9 +121,13 @@ fn set_setting_blocking(
     ctx: State<'_, AppContext>,
     patch: Option<Value>,
 ) -> Value {
+    // A2-09：先认领到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SET_SETTING_COMMAND,
+        window.label(),
+        patch.as_ref(),
+    ));
     guard!(window, "set-setting");
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
-    let _serial = ctx.settings_serial();
     let raw = patch.unwrap_or(Value::Null);
     // P1-7 纵深：主进程不信任前端——非主窗角色只允许写 overlayPos* / overlaySize* 与
     // 三个就地工具条键，其余（含密钥 / 集成开关）丢弃
@@ -118,27 +136,29 @@ fn set_setting_blocking(
     } else {
         settings::restrict_settings_patch_to_overlay_keys(&raw)
     };
-    let clean = settings::sanitize_settings_patch(&scoped);
+    let mut clean = settings::sanitize_settings_patch(&scoped);
     if clean.is_empty() {
         return reply::invalid();
     }
 
-    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
     let geometry_only = settings::settings_patch_is_geometry_only(&clean);
-    let saved = ctx.with(|c| {
-        if geometry_only {
-            // M6：纯几何补丁（面板拖动 / 缩放）走合并写，不在拖动路径上同步写盘
-            c.settings.set_deferred(&clean);
-            Ok(())
-        } else {
-            c.settings.set(&clean)
+    // AR-01：依赖串行（见 `AppContext::settings_serial`）。纯几何补丁（面板拖动 / 缩放）不排这把锁
+    // （A2-09）：它只改内存、合并写，副作用只有广播；排在「开独立面板同步建 4 个 WebView2」
+    // 之类的慢副作用后面会超过渲染层 1.5 s 的回显超时，面板先闪回旧位置再跳到新位置。
+    let _serial = (!geometry_only).then(|| ctx.settings_serial());
+    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+    // M6：纯几何补丁走合并写，不在拖动路径上同步写盘；同键上已过期的写被剔除（A2-09）
+    let saved = ctx.write_settings_ordered(&mut clean, seq, geometry_only);
+    match saved {
+        Ok(true) => {}
+        // 整个补丁都已被更晚到达的写覆盖：设置本身没问题，只是这次不用写（也不跑副作用）
+        Ok(false) => return reply::ok_applied(&[]),
+        Err(e) => {
+            tracing::warn!("[settings] 保存失败：{e}");
+            return match e {
+                SettingsError::LoadFailed | SettingsError::Write(_) => reply::write(),
+            };
         }
-    });
-    if let Err(e) = saved {
-        tracing::warn!("[settings] 保存失败：{e}");
-        return match e {
-            SettingsError::LoadFailed | SettingsError::Write(_) => reply::write(),
-        };
     }
     if geometry_only {
         crate::app::schedule_settings_flush(&app);
@@ -148,6 +168,51 @@ fn set_setting_blocking(
         &ctx,
         &side_effects_for(&clean, &prev_hotkey),
     ))
+}
+
+/// `set-setting` 的命令名（Tauri 把渲染层的 `set-setting` 换成下划线形式分发）。
+pub const SET_SETTING_COMMAND: &str = "set_setting";
+/// `set-lang` 的命令名。
+pub const SET_LANG_COMMAND: &str = "set_lang";
+
+/// 设置类命令的参数名（A2-09 指纹只取这一个参数）；别的命令 `None`。
+fn settings_invoke_arg(command: &str) -> Option<&'static str> {
+    match command {
+        SET_SETTING_COMMAND => Some("patch"),
+        SET_LANG_COMMAND => Some("lang"),
+        _ => None,
+    }
+}
+
+/// 设置类调用的指纹（A2-09）：命令 + 窗口 + 参数的 JSON。缺参数与 `null` 同形。
+///
+/// invoke 包装层从原始载荷里取参数、命令体从反序列化后的参数取，两边序列化同一个 `Value`，
+/// 结果逐字相同。指纹相同的调用内容完全一样，互换号码不影响结果。
+#[must_use]
+pub fn settings_invoke_fingerprint(command: &str, label: &str, arg: Option<&Value>) -> String {
+    let body = arg.map_or_else(|| "null".to_string(), Value::to_string);
+    format!("{command}\u{1f}{label}\u{1f}{body}")
+}
+
+/// invoke 包装层的领号（A2-09）：`lib.rs` 的 `invoke_handler` 在**主线程上按到达顺序**逐条调用，
+/// 设置类命令在这里领到达序，命令体（阻塞线程池里、顺序不定）凭指纹认领。别的命令直接返回。
+pub fn note_settings_invoke<R: tauri::Runtime>(message: &tauri::ipc::InvokeMessage<R>) {
+    let Some(arg) = settings_invoke_arg(message.command()) else {
+        return;
+    };
+    let tauri::ipc::InvokeBody::Json(payload) = message.payload() else {
+        return;
+    };
+    let webview = message.webview_ref();
+    let Some(ctx) = webview.try_state::<AppContext>() else {
+        return;
+    };
+    let fingerprint = settings_invoke_fingerprint(
+        message.command(),
+        webview.label(),
+        payload.get(arg).filter(|v| !v.is_null()),
+    );
+    ctx.settings_order().issue(fingerprint);
 }
 
 /// `set-setting` 之后要跑的副作用（TS 的 `steps` 数组）。
@@ -409,6 +474,76 @@ mod tests {
 
     fn steps(patch: serde_json::Value, prev_hotkey: &str) -> Vec<SideEffect> {
         side_effects_for(&sanitize_settings_patch(&patch), prev_hotkey)
+    }
+
+    /// A2-09：包装层与命令体算出的指纹逐字相同（缺参数与 null 同形，窗口 / 命令不同就不同）。
+    #[test]
+    fn settings_invoke_fingerprint_matches_between_wrapper_and_body() {
+        use super::{settings_invoke_fingerprint as fp, SET_LANG_COMMAND, SET_SETTING_COMMAND};
+        let payload = json!({"patch": {"overlayOpacity": 0.5, "showGrave": true}});
+        // 包装层：从原始载荷取；命令体：反序列化后的 Option<Value>
+        let body: Option<serde_json::Value> =
+            serde_json::from_value(payload["patch"].clone()).expect("反序列化");
+        assert_eq!(
+            fp(SET_SETTING_COMMAND, "main", payload.get("patch")),
+            fp(SET_SETTING_COMMAND, "main", body.as_ref())
+        );
+        assert_eq!(
+            fp(SET_SETTING_COMMAND, "main", None),
+            fp(
+                SET_SETTING_COMMAND,
+                "main",
+                Some(&json!(null)).filter(|v| !v.is_null())
+            )
+        );
+        assert_ne!(
+            fp(SET_SETTING_COMMAND, "main", body.as_ref()),
+            fp(SET_SETTING_COMMAND, "overlay", body.as_ref()),
+            "窗口不同：补丁过滤口径不同，不能互换"
+        );
+        assert_ne!(
+            fp(SET_SETTING_COMMAND, "main", Some(&json!("en-US"))),
+            fp(SET_LANG_COMMAND, "main", Some(&json!("en-US")))
+        );
+    }
+
+    /// A2-09 接线守卫：invoke 包装层领号、命令体认领并按到达序写；纯几何补丁不排 `settings_serial`。
+    /// 命令体绑死 `AppHandle<Wry>`，在源码上钉住。
+    #[test]
+    fn settings_commands_use_arrival_order_and_geometry_skips_the_serial_gate() {
+        let lib = include_str!("../lib.rs");
+        assert!(
+            lib.contains("ipc::core::note_settings_invoke(&invoke.message);"),
+            "invoke 包装层没有给设置类命令领号"
+        );
+        let src = include_str!("core.rs");
+        for head in ["fn set_setting_blocking(", "fn set_lang_blocking("] {
+            let body = src
+                .split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .expect("函数体");
+            let claim = body.find("settings_order().claim(").expect("认领到达序");
+            let guard = body.find("guard!(").expect("guard");
+            assert!(claim < guard, "{head}：被拒的调用也要认领");
+            assert!(
+                body.contains("write_settings_ordered("),
+                "{head}：要按到达序写"
+            );
+            assert!(
+                !body.contains("c.settings.set("),
+                "{head}：不得绕过到达序直接写"
+            );
+        }
+        let set_setting = src
+            .split("fn set_setting_blocking(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(
+            set_setting.contains("(!geometry_only).then(|| ctx.settings_serial())"),
+            "纯几何补丁不该排设置闸"
+        );
     }
 
     #[test]

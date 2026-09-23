@@ -15,6 +15,9 @@ default = []
 # ts-rs 导出只在 `cargo test --features ts-export` 下开启：
 # 平时编译不必把 ts-rs 拉进依赖图（它会带 syn/quote 一整套过程宏）。
 ts-export = ["dep:ts-rs"]
+# 测试替身 `hm_core::test_support`（`MapCardsDb` / `NullCardsDb`，C3-14）：只给测试用，
+# 其它 crate 在 [dev-dependencies] 里打开；生产构建不带。
+test-support = []
 
 [dependencies]
 serde.workspace = true
@@ -26,3 +29,8 @@ regex.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
 ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+# 自依赖只为给本 crate 的集成测试（tests/*.rs）打开 test-support：
+# 单跑 `cargo test -p hm-core` 时它们也拿得到 `hm_core::test_support`。
+hm-core = { path = ".", features = ["test-support"] }

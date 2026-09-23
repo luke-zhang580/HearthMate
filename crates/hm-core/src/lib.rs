@@ -66,4 +66,8 @@ pub mod util;
 /// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
 pub mod game_type;
 
+/// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 pub use cards_db::CardsDb;

@@ -2,7 +2,9 @@
 //!
 //! 破坏性动作原则（规格 §3.1）：**备份先于清空；备份失败即放弃，不碰 store**；
 //! 结果里带上备份路径，用户随时能把 `matches.pre-clear-<ts>.json` 改名回
-//! `matches.json` 恢复。
+//! `matches.json` 恢复。F2-13 起 hm-app 另写一份标准备份包
+//! `backups/hearthmate-backup-<stamp>-pre-clear/`（[`ClearMatchesResult::undo_backup`]），
+//! 「从备份恢复」与清除成功 toast 的「撤销」都用它。
 //!
 //! 与 [`super::store::MatchStore::clear_all`] 的分工：这里管「UI 层的顺序与结果形态」，
 //! 那里管「磁盘上的事务」。两层都各自先备份——外层备份给用户看（`pre-clear`），
@@ -63,6 +65,10 @@ pub struct ClearMatchesResult {
     /// 失败细节。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// 清除前自动写的标准备份包（`backups/hearthmate-backup-<stamp>-pre-clear`，F2-13）：
+    /// 「从备份恢复」认得出，toast 的「撤销」就恢复它。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_backup: Option<PathBuf>,
 }
 
 impl ClearMatchesResult {
@@ -78,6 +84,7 @@ impl ClearMatchesResult {
             backups: None,
             steps: None,
             detail: None,
+            undo_backup: None,
         }
     }
 
@@ -234,6 +241,7 @@ where
                 backups: (!copied.is_empty()).then_some(copied),
                 steps: None,
                 detail: None,
+                undo_backup: None,
             }
         }
     }
@@ -315,6 +323,7 @@ mod tests {
                 backups: None,
                 steps: None,
                 detail: None,
+                undo_backup: None,
             },
         );
         assert!(out.ok, "品质档案与战绩队列无关，不应阻断清除");
@@ -332,6 +341,7 @@ mod tests {
             backups: Some(vec![main.clone()]),
             steps: None,
             detail: None,
+            undo_backup: None,
         }
         .with_diagnostics(
             &["journal".to_string()],

@@ -8,6 +8,8 @@
  * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
  */
 
+import type { OverlayPixelPosKey, OverlayPos, OverlayRatioPosKey, OverlaySize } from './types.js';
+
 /**
  * 渲染进程看到的密钥占位符。IPC 写入时同值会被丢弃，防止占位符回写覆盖真实密钥。
  * 取六个 U+2022：正常用户几乎不可能把它当真实密码输入，避免与曾经的 '***' 这类
@@ -50,6 +52,26 @@ export function maskedHttpOverlayUrl(url: string): string {
   );
 }
 
+/**
+ * 「复位悬浮层布局」一次写回的补丁（D1-03）：全部位置键回 `{-1,-1}`（按默认锚点重新落位）、
+ * 两个面板尺寸回出厂值。原先手写在 appSettings 里，漏了对手手牌标记层——而拖柄是那一层唯一的
+ * 校准手段。`satisfies` 让新增的位置键类型在这里漏登记就编译不过；rendererSettingsRows.test 另按
+ * Rust 设置 schema 与出厂设置夹具逐键核对。
+ */
+export const OVERLAY_LAYOUT_RESET_PATCH = {
+  overlayPosDeck: { x: -1, y: -1 },
+  overlayPosOpp: { x: -1, y: -1 },
+  overlayPosBg: { x: -1, y: -1 },
+  overlayPosArena: { x: -1, y: -1 },
+  overlayPosMulligan: { x: -1, y: -1 },
+  overlayPosOppHandMarkers: { x: -1, y: -1 },
+  overlayPosStreamerMask: { x: -1, y: -1 },
+  overlayPosStreamerMaskBg: { x: -1, y: -1 },
+  overlaySizeDeck: { w: 280, h: -1 },
+  overlaySizeOpp: { w: 280, h: -1 },
+} as const satisfies Record<OverlayPixelPosKey | OverlayRatioPosKey, OverlayPos> &
+  Record<'overlaySizeDeck' | 'overlaySizeOpp', OverlaySize>;
+
 /* ═══════════════════ 设置页行元数据（schema → UI 的「差的那一半」） ═══════════════════ */
 
 /** 设置页折叠组；顺序即左侧导航顺序 */
@@ -71,7 +93,13 @@ export type SettingControl =
       readonly kind: 'select';
       readonly options: readonly { readonly value: string; readonly labelKey: string }[];
     }
-  | { readonly kind: 'text'; readonly placeholder?: string; readonly autocompleteOff?: boolean }
+  | {
+      readonly kind: 'text';
+      readonly placeholder?: string;
+      readonly autocompleteOff?: boolean;
+      /** 输入框右侧「浏览…」按钮（F2-05：安装目录不必手敲）；点击由渲染层按 id 绑定 */
+      readonly browse?: { readonly id: string; readonly labelKey: string };
+    }
   /** 语言：不是 AppSettings 的 data-setting 键，走专用 set-lang IPC，选项文案不翻译 */
   | {
       readonly kind: 'lang';
@@ -663,7 +691,10 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     labelKey: 'settings.hsPath',
     rowClass: 'col',
     tag: 'label',
-    control: { kind: 'text' },
+    control: {
+      kind: 'text',
+      browse: { id: 'btn-hspath-browse', labelKey: 'settings.hsPath.browse' },
+    },
   },
   {
     key: 'minimizeToTray',

@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `archive/electron-ts:src/main/cards.ts` 的 `CardData` | [`CardData`]（= [`hm_core::cards_db::CardData`]），磁盘形态见 [`CardDataWire`] |
 //! | `archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类 | [`db::CardsDb`] |
-//! | `archive/electron-ts:src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`db::card_details_lite`] 等 |
+//! | `archive/electron-ts:src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`hm_core::cards_db::CardData::to_lite`] + hm-app `ipc/cards.rs` 的 `get_card_details` 组装 |
 //! | `archive/electron-ts:src/main/cardsSnapshot.ts` | [`snapshot`] |
 //! | `archive/electron-ts:src/main/cardSets.ts` | [`sets`] |
 //! | `archive/electron-ts:src/main/officialCards.ts` | [`official`] |

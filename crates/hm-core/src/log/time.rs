@@ -231,19 +231,51 @@ pub fn civil_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
     crate::util::days_from_civil(year, month, day) * DAY_MS
 }
 
-/// 锚定折叠：把日内时刻贴到锚点所在的自然日；落在锚点之后太远就回卷一天。
+/// 锚定折叠（TS `anchoredLogTimeMs`）：把日内时刻贴到锚点所在的**本地**自然日；
+/// 落在锚点之后太远就回卷一天。
+///
+/// 本地时区必须显式给出（A1-09）：早先这里是按 UTC 折日的无参版本，生产零调用，
+/// 新调用方一旦直接用它就回到 CR-02。`anchor_ms` 与返回值都是 epoch。
 ///
 /// 只处理单日回卷，多日会话请用 [`LogDayCursor`]。
 #[must_use]
-pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64) -> Option<i64> {
+pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64, tz: &LocalOffset) -> Option<i64> {
     if anchor_ms <= 0 {
         return None;
     }
-    let mut candidate = day_start_ms(anchor_ms) + tod_ms;
+    let mut candidate = tz.local_day_start_ms(anchor_ms) + tod_ms;
     if candidate > anchor_ms + MIDNIGHT_ROLLBACK_WINDOW_MS {
         candidate -= DAY_MS;
     }
     Some(candidate)
+}
+
+/// 追赶首行所在日的「文件尾锚定」推算（B1-08 / A1-01 ②）。
+///
+/// 由 watcher 预扫回放区间（`tail::TickRollbackCounter`）得出：以 `Power.log` mtime
+/// 锚死最后一行，再按回退次数反推首行所在日。与 Decks 交错（CR-03）、竞技场（P2-13）同口径。
+/// 两个字段都在**墙钟帧**。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatchupDayHint {
+    /// 回放区间首个带时间的行所在日 00:00（墙钟帧）。
+    pub day_ms: i64,
+    /// 该行的日内毫秒（与 `day_ms` 配对：`day_ms` 是**这一行**的日期）。
+    pub first_tod_ms: i64,
+}
+
+/// 游标以 `(day_ms, reference_tod_ms)` 起步时，`tod_ms` 这一行会落在哪一天（不计上限钳制）。
+///
+/// `reference_tod_ms < 0` = 无参照（首行就在 `day_ms` 当天）；`day_ms <= 0` = 未就绪，返回 0。
+#[must_use]
+pub fn cursor_first_line_day(day_ms: i64, reference_tod_ms: i64, tod_ms: i64) -> i64 {
+    if day_ms <= 0 {
+        return 0;
+    }
+    if reference_tod_ms >= 0 && reference_tod_ms - tod_ms > DAY_ROLLBACK_MS {
+        day_ms + DAY_MS
+    } else {
+        day_ms
+    }
 }
 
 /// 跨多日前向推进的日期游标（追赶用）。
@@ -251,6 +283,10 @@ pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64) -> Option<i64> {
 /// 日志行按文件顺序到达，时刻回退超阈值即跨日；推进后若落到「现在」之后（超容差）
 /// 说明回退是乱序而非跨日，拒绝推进。单调水位保证同一次追赶内事件不回退
 /// （否则战绩 / 轮次窗口会串）。
+///
+/// **帧无关**：起始日、上限与返回值必须同一帧。日志时刻是本地墙钟，所以调用方一律喂
+/// **墙钟帧**（起始日 = 目录名日期零点、上限 = `LocalOffset::to_wall(mtime)`），出口再逐条
+/// `LocalOffset::from_wall`（B1-07：在 epoch 帧里「epoch 午夜 + 本地时刻」跨夏令时会偏 1 h）。
 #[derive(Debug, Clone, Default)]
 pub struct LogDayCursor {
     day_ms: i64,
@@ -271,8 +307,20 @@ impl LogDayCursor {
 
     /// 以 `start_day_ms`（会话起始日 00:00）开始计。0 表示未就绪。
     pub fn reset(&mut self, start_day_ms: i64) {
+        self.reset_with_reference(start_day_ms, -1);
+    }
+
+    /// 同 [`LogDayCursor::reset`]，另给首行一个参照时刻（A1-01 ①）：`start_day_ms` 是
+    /// `reference_tod_ms` **那一刻**所在的日期。会话目录名 `Hearthstone_…_23_00_00` 的
+    /// 启动时刻就是这样的参照——首行 00:37 比 23:00 回退 >1 h，即已跨午夜
+    /// （与竞技场 `catchup_last_tod_ms` 取会话启动时刻同口径）。`-1` = 无参照。
+    pub fn reset_with_reference(&mut self, start_day_ms: i64, reference_tod_ms: i64) {
         self.day_ms = if start_day_ms > 0 { start_day_ms } else { 0 };
-        self.last_tod_ms = -1;
+        self.last_tod_ms = if reference_tod_ms >= 0 {
+            reference_tod_ms
+        } else {
+            -1
+        };
         self.last_ts = 0;
     }
 
@@ -393,10 +441,24 @@ mod tests {
     fn anchored_rolls_back_over_midnight() {
         // 锚点 2026-09-18 00:30，行是前一晚 23:50 → 归到 09-17。
         let anchor = 1_789_691_400_000;
+        let utc = LocalOffset::utc();
         assert_eq!(
-            anchored_log_time_ms(85_800_000, anchor),
+            anchored_log_time_ms(85_800_000, anchor, &utc),
             Some(1_789_689_000_000)
         );
-        assert_eq!(anchored_log_time_ms(85_800_000, 0), None);
+        assert_eq!(anchored_log_time_ms(85_800_000, 0, &utc), None);
+    }
+
+    /// A1-09：折日走注入的本地时区。UTC+8 下锚点 2026-09-18 00:30（本地）=
+    /// 09-17 16:30Z，行 23:50 是本地前一晚 → 09-17 23:50 本地 = 09-17 15:50Z。
+    /// 按 UTC 折日会贴到 09-17 23:50Z（晚 8 h）。
+    #[test]
+    fn anchored_folds_on_the_injected_local_day() {
+        let cst = LocalOffset::fixed(480);
+        let anchor = 1_789_691_400_000 - 8 * 3_600_000;
+        assert_eq!(
+            anchored_log_time_ms(85_800_000, anchor, &cst),
+            Some(1_789_689_000_000 - 8 * 3_600_000)
+        );
     }
 }

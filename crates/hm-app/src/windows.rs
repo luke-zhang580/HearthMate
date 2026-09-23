@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow};
 
 use crate::context::AppContext;
-use crate::policy::{ExtraPanel, EXTRA_PANELS};
+use crate::policy::{ExtraPanel, MonitorArea, EXTRA_PANELS};
 
 /// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
 /// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
@@ -211,7 +211,68 @@ pub fn resolve_extra_panel_bounds(
     )
 }
 
+/// 面板该按哪块工作区夹（A2-03，TS `resolveExtraBounds`）：哨兵（还没摆过）按主屏居中；
+/// 否则按存下的矩形找它所在的显示器（[`crate::policy::display_matching`]），读不到显示器才回落主屏。
+///
+/// 旧实现一律按主屏夹：副屏上的面板每次启动 / 每次显示器变化（CR-54）都被拽回主屏右缘。
+#[must_use]
+pub fn resolve_extra_panel_bounds_on_displays(
+    saved: SavedBounds,
+    offset_x: f64,
+    monitors: &[MonitorArea],
+    primary: &DipRect,
+) -> DipRect {
+    let work = if saved.is_sentinel() {
+        primary
+    } else {
+        let (w, h) = extra_panel_requested_size(saved);
+        let rect = DipRect {
+            x: saved.x,
+            y: saved.y,
+            width: w,
+            height: h,
+        };
+        crate::policy::display_matching(&rect, monitors).map_or(primary, |i| &monitors[i].work)
+    };
+    resolve_extra_panel_bounds(saved, offset_x, work)
+}
+
 /* ─────────────────────────── 窗口操作 ─────────────────────────── */
+
+/// 一台显示器的物理几何 → 逻辑（按该屏自己的缩放，见 [`MonitorArea`]）。
+fn monitor_area(m: &tauri::window::Monitor) -> MonitorArea {
+    let scale = m.scale_factor();
+    let dip = |x: i32, y: i32, w: u32, h: u32| DipRect {
+        x: f64::from(x) / scale,
+        y: f64::from(y) / scale,
+        width: f64::from(w) / scale,
+        height: f64::from(h) / scale,
+    };
+    let wa = m.work_area();
+    MonitorArea {
+        bounds: dip(
+            m.position().x,
+            m.position().y,
+            m.size().width,
+            m.size().height,
+        ),
+        work: dip(wa.position.x, wa.position.y, wa.size.width, wa.size.height),
+    }
+}
+
+/// 当前全部显示器的逻辑几何（读不到给空表，调用方回落主屏）。
+///
+/// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
+fn display_areas(app: &AppHandle) -> Vec<MonitorArea> {
+    let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
+        return Vec::new();
+    };
+    win.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(monitor_area)
+        .collect()
+}
 
 /// 主显示器工作区（DIP）。取不到时给一个保守的 1280×720 —— 宁可窗口小一点，
 /// 也不要因为读不到显示器信息把悬浮层建成 0×0。
@@ -227,16 +288,7 @@ pub fn primary_work_area(app: &AppHandle) -> DipRect {
         return fallback;
     };
     match win.primary_monitor() {
-        Ok(Some(m)) => {
-            let scale = m.scale_factor();
-            let wa = m.work_area();
-            DipRect {
-                x: f64::from(wa.position.x) / scale,
-                y: f64::from(wa.position.y) / scale,
-                width: f64::from(wa.size.width) / scale,
-                height: f64::from(wa.size.height) / scale,
-            }
-        }
+        Ok(Some(m)) => monitor_area(&m).work,
         _ => fallback,
     }
 }
@@ -437,8 +489,13 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
                 .to_string(),
         )
     });
-    let wa = primary_work_area(app);
-    let b = resolve_extra_panel_bounds(saved, panel.offset_x(), &wa);
+    // A2-03：按面板所在的显示器夹（显示器几何在锁外取：问的是主线程）
+    let b = resolve_extra_panel_bounds_on_displays(
+        saved,
+        panel.offset_x(),
+        &display_areas(app),
+        &primary_work_area(app),
+    );
     let win = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
@@ -769,7 +826,9 @@ pub fn refit_on_display_change(app: &AppHandle) {
 
 /// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
 pub fn refit_extra_windows_to_displays(app: &AppHandle) {
-    let wa = primary_work_area(app);
+    // A2-03：每个面板按它**当前所在**的显示器夹，副屏上的不再被拽回主屏
+    let monitors = display_areas(app);
+    let primary = primary_work_area(app);
     for panel in EXTRA_PANELS {
         let Some(win) = app.get_webview_window(panel.label()) else {
             continue;
@@ -777,7 +836,7 @@ pub fn refit_extra_windows_to_displays(app: &AppHandle) {
         let Some(b) = current_bounds(&win) else {
             continue;
         };
-        let next = resolve_extra_panel_bounds(
+        let next = resolve_extra_panel_bounds_on_displays(
             SavedBounds {
                 x: b.x,
                 y: b.y,
@@ -785,7 +844,8 @@ pub fn refit_extra_windows_to_displays(app: &AppHandle) {
                 h: b.h,
             },
             panel.offset_x(),
-            &wa,
+            &monitors,
+            &primary,
         );
         if (next.x - b.x).abs() < f64::EPSILON
             && (next.y - b.y).abs() < f64::EPSILON
@@ -837,9 +897,10 @@ fn note_overlay_visible(win: &WebviewWindow, visible: bool) {
 mod tests {
     use super::{
         extra_panel_requested_size, fit_bounds_to_work_area, resolve_extra_panel_bounds,
-        taskbar_flash_spec, SavedBounds, EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
+        resolve_extra_panel_bounds_on_displays, taskbar_flash_spec, SavedBounds,
+        EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
     };
-    use crate::policy::ExtraPanel;
+    use crate::policy::{ExtraPanel, MonitorArea};
     use hm_core::types::DipRect;
     use serde_json::json;
 
@@ -1004,6 +1065,143 @@ mod tests {
         assert_eq!(arena.x, 1150.0);
         // 四个面板不会重叠在同一处
         assert_ne!(deck.x, arena.x);
+    }
+
+    /// A2-03：双屏布局——主屏 1920×1040（工作区），右侧副屏 2560×1400（工作区）。
+    fn two_monitors() -> Vec<MonitorArea> {
+        vec![
+            MonitorArea {
+                bounds: DipRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1920.0,
+                    height: 1080.0,
+                },
+                work: wa(),
+            },
+            MonitorArea {
+                bounds: DipRect {
+                    x: 1920.0,
+                    y: 0.0,
+                    width: 2560.0,
+                    height: 1440.0,
+                },
+                work: DipRect {
+                    x: 1920.0,
+                    y: 0.0,
+                    width: 2560.0,
+                    height: 1400.0,
+                },
+            },
+        ]
+    }
+
+    /// A2-03：副屏上的面板重启 / 显示器变化后保持原位（旧实现一律按主屏夹，落到主屏右缘 1620）。
+    #[test]
+    fn panel_on_secondary_display_keeps_its_position() {
+        let saved = SavedBounds {
+            x: 2600.0,
+            y: 300.0,
+            w: 300.0,
+            h: 600.0,
+        };
+        let b = resolve_extra_panel_bounds_on_displays(
+            saved,
+            ExtraPanel::Deck.offset_x(),
+            &two_monitors(),
+            &wa(),
+        );
+        assert_eq!((b.x, b.y, b.width, b.height), (2600.0, 300.0, 300.0, 600.0));
+        // 跨在两屏交界：按重叠更大的那块屏的工作区夹（这里主要在副屏上 → 不被拉回主屏）
+        let straddle = resolve_extra_panel_bounds_on_displays(
+            SavedBounds {
+                x: 1800.0,
+                y: 100.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Deck.offset_x(),
+            &two_monitors(),
+            &wa(),
+        );
+        assert_eq!(
+            straddle.x, 1920.0,
+            "重叠 180 vs 120：归副屏，左缘夹到副屏工作区"
+        );
+    }
+
+    /// A2-03：副屏被拔掉后，存下的位置与任何显示器都不重叠 → 取最近的显示器（主屏）夹回来。
+    #[test]
+    fn panel_returns_to_primary_when_secondary_is_unplugged() {
+        let primary_only = vec![two_monitors()[0].clone()];
+        let b = resolve_extra_panel_bounds_on_displays(
+            SavedBounds {
+                x: 2600.0,
+                y: 300.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Deck.offset_x(),
+            &primary_only,
+            &wa(),
+        );
+        assert_eq!((b.x, b.y), (1620.0, 300.0));
+        // 读不到任何显示器：回落主屏工作区（与旧行为一致）
+        let none = resolve_extra_panel_bounds_on_displays(
+            SavedBounds {
+                x: 2600.0,
+                y: 300.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Deck.offset_x(),
+            &[],
+            &wa(),
+        );
+        assert_eq!((none.x, none.y), (1620.0, 300.0));
+    }
+
+    /// A2-03：哨兵（还没摆过）才用主屏居中，哪怕副屏更大。
+    #[test]
+    fn sentinel_panel_centers_on_primary_even_with_a_secondary_display() {
+        let b = resolve_extra_panel_bounds_on_displays(
+            SavedBounds {
+                x: -1.0,
+                y: -1.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            ExtraPanel::Deck.offset_x(),
+            &two_monitors(),
+            &wa(),
+        );
+        assert_eq!((b.x, b.y), (640.0, 220.0));
+    }
+
+    /// A2-03 接线守卫：建窗与 refit 都走显示器匹配，不再直接按主屏工作区夹。
+    /// 两个函数绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住。
+    #[test]
+    fn panel_creation_and_refit_use_display_matching() {
+        let src = include_str!("windows.rs");
+        for head in [
+            "pub fn create_extra_panel_window(",
+            "pub fn refit_extra_windows_to_displays(",
+        ] {
+            let body = src
+                .split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .expect("函数体");
+            assert!(
+                body.contains("resolve_extra_panel_bounds_on_displays(")
+                    && body.contains("display_areas(app)"),
+                "{head} 没有按面板所在显示器夹取"
+            );
+            assert!(
+                !body.contains("resolve_extra_panel_bounds("),
+                "{head} 仍直接按单一（主屏）工作区夹取"
+            );
+        }
     }
 
     #[test]

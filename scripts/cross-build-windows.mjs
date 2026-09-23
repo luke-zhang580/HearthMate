@@ -8,7 +8,8 @@
  *    “Since Tauri officially only supports the MSVC Windows target, the setup is a bit
  *    more involved.” —— Tauri 官方支持的 Windows 目标**只有 MSVC**，跨平台构建推荐
  *    `--runner cargo-xwin --target x86_64-pc-windows-msvc`，由 cargo-xwin 自动下载
- *    Windows SDK / CRT（首次会提示接受微软许可，用 `XWIN_ACCEPT_LICENSE=1` 免交互）。
+ *    Windows SDK / CRT。下载即意味着接受微软 VS Build Tools / Windows SDK 许可：
+ *    **本脚本不替开发者接受**（E1-16），需要自己读过许可后显式设 `XWIN_ACCEPT_LICENSE=1`。
  *    Linux 侧另需 `lld` 与 `llvm`（`llvm-rc` 处理 Windows 资源文件）。
  * 2. `x86_64-pc-windows-gnu`（回落）。**已知限制**，按同一份文档与 Tauri 的实际情况：
  *    - 官方不支持该目标，CI 不覆盖，问题不受支持（“officially only supports the MSVC
@@ -30,7 +31,8 @@
  * 环境变量：
  *   CARGO_TARGET_DIR      目标目录（本仓库开发机指到仓库外共用）
  *   HEARTHMATE_CARGO_JOBS cargo 并行度（低配开发机用；默认不限）
- *   XWIN_ACCEPT_LICENSE=1 免交互接受微软 SDK 许可（本脚本会自动补上）
+ *   XWIN_ACCEPT_LICENSE=1 你已阅读并接受微软 SDK 许可（见 XWIN_LICENSE_URL）。
+ *                         没设时 msvc 目标不跑：显式 --target msvc 直接报错，缺省模式跳过并回落 gnu。
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,6 +42,20 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const MSVC = 'x86_64-pc-windows-msvc';
 const GNU = 'x86_64-pc-windows-gnu';
+/** cargo-xwin / xwin 下载的 CRT 与 Windows SDK 适用的微软许可（xwin 的 --accept-license 指向同一份）。 */
+const XWIN_LICENSE_URL = 'https://go.microsoft.com/fwlink/?LinkId=2086102';
+
+/** 开发者是否自己显式接受了微软许可（E1-16：脚本不再代为设置）。 */
+function xwinLicenseAccepted(env = process.env) {
+  return env.XWIN_ACCEPT_LICENSE === '1' || env.XWIN_ACCEPT_LICENSE === 'true';
+}
+
+function xwinLicenseHint() {
+  return (
+    `msvc 目标要由 cargo-xwin 下载微软 CRT / Windows SDK，须先接受微软许可：${XWIN_LICENSE_URL}\n` +
+    '  阅读并同意后显式设置环境变量再重跑，例如：XWIN_ACCEPT_LICENSE=1 npm run rust:cross-win'
+  );
+}
 
 function fail(message) {
   console.error(`[cross-build] ${message}`);
@@ -89,7 +105,8 @@ function run(target, debug) {
   if (!debug) args.push('--release');
   const jobs = process.env.HEARTHMATE_CARGO_JOBS;
   if (jobs && /^\d+$/.test(jobs)) args.push('-j', jobs);
-  const env = { ...process.env, XWIN_ACCEPT_LICENSE: '1' };
+  // E1-16：原样透传环境，不替开发者接受微软许可（XWIN_ACCEPT_LICENSE 只能由开发者自己设）
+  const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   console.log(`[cross-build] cargo ${args.join(' ')}`);
   const res = spawnSync('cargo', args, { cwd: projectRoot, stdio: 'inherit', env });
@@ -111,6 +128,11 @@ const candidates = args.target ? [args.target] : [MSVC, GNU];
 if (candidates.includes(MSVC) && !has('cargo', ['xwin', '--version'])) {
   if (args.target === MSVC) fail('未找到 cargo-xwin：cargo install --locked cargo-xwin');
   console.warn('[cross-build] 未找到 cargo-xwin，跳过 msvc 目标');
+  candidates.splice(candidates.indexOf(MSVC), 1);
+}
+if (candidates.includes(MSVC) && !xwinLicenseAccepted()) {
+  if (args.target === MSVC) fail(xwinLicenseHint());
+  console.warn(`[cross-build] 跳过 msvc 目标：${xwinLicenseHint()}`);
   candidates.splice(candidates.indexOf(MSVC), 1);
 }
 

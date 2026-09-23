@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data: tauri: http://tauri.localhost https://tauri.localhost http://card-art.localhost https://card-art.localhost asset: http://asset.localhost https://asset.localhost; style-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' tauri: http://tauri.localhost https://tauri.localhost; base-uri 'self'; object-src 'none'; form-action 'none'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost",
       "assetProtocol": {
         "enable": true
       }
@@ -50,12 +50,19 @@
       "../../data/firestone-pack.json": "data/firestone-pack.json",
       "../../data/cards-snapshot-zhCN.json.gz": "data/cards-snapshot-zhCN.json.gz",
       "../../data/cards-snapshot-enUS.json.gz": "data/cards-snapshot-enUS.json.gz",
-      "../../data/rules": "data/rules"
+      "../../data/rules": "data/rules",
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },
     "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
       "nsis": {
         "installMode": "both",
-        "languages": ["SimpChinese", "English"]
+        "languages": ["SimpChinese", "English"],
+        "installerHooks": "windows/installer-hooks.nsh"
       },
       "wix": {
         "language": "zh-CN"

@@ -386,3 +386,105 @@ fn replay_reports_missing_power_log() {
     let err = replay_log_file(&mut engine, &tmp.path().join("nope/Power.log")).expect_err("该报错");
     assert!(err.to_string().contains("Power.log"), "{err}");
 }
+
+/// 行首 `HH:MM:SS` 平移 `delta_s` 秒（按 24 h 取模；小数秒不动）。
+fn shift_log_text(text: &str, delta_s: i64) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let b = line.as_bytes();
+        let parsed = (b.len() >= 10 && b[1] == b' ' && b[4] == b':' && b[7] == b':')
+            .then(|| {
+                let num = |r: std::ops::Range<usize>| line[r].parse::<i64>().ok();
+                Some((num(2..4)?, num(5..7)?, num(8..10)?))
+            })
+            .flatten();
+        match parsed {
+            Some((h, m, s)) => {
+                let t = ((h * 60 + m) * 60 + s + delta_s).rem_euclid(24 * 3600);
+                out.push_str(&format!(
+                    "{}{:02}:{:02}:{:02}{}",
+                    &line[..2],
+                    t / 3600,
+                    (t / 60) % 60,
+                    t % 60,
+                    &line[10..]
+                ));
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// A1-06 ③ / B1-14：生产注入点（`Engine::with_local_tz` → Tracker / 竞技场解析器 /
+/// `replay_log_file` 的 tail 归并）在 `LocalTz::Fixed(480)` 下端到端跑一遍。
+///
+/// 对局平移到本地 19:52 → 19:56，LoadingScreen 19:50 进场、21:00 离场，四个文件的 mtime
+/// 都钉在本地 22:31（= 14:31Z）。归并锚点若不换进墙钟帧（CR-03 回退），21:00 的离场会被
+/// 折到前一天、排到对局之前——对局打完后没有离场清场，`game.result` 留在 WON。
+#[test]
+fn utc8_replay_merges_on_wall_clock_and_stamps_local_epoch() {
+    let fx = fixture_dir();
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let session = tmp.path().join("Logs/Hearthstone_2026_09_10_19_50_00");
+    std::fs::create_dir_all(&session).expect("建会话目录");
+    let shift = -(3600 + 45 * 60);
+    for (src, dst) in [
+        ("input.log", "Power.log"),
+        ("decks.log", "Decks.log"),
+        ("arena.log", "Arena.log"),
+    ] {
+        let text = std::fs::read_to_string(fx.join(src)).expect("读夹具");
+        std::fs::write(session.join(dst), shift_log_text(&text, shift)).expect("写夹具");
+    }
+    std::fs::write(
+        session.join("LoadingScreen.log"),
+        "D 19:50:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY\n\
+         D 21:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=HUB\n",
+    )
+    .expect("写 LoadingScreen.log");
+    // 本地 2026-09-10 22:31（UTC+8）= 14:31Z
+    let stamp =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_788_998_400 + 14 * 3600 + 31 * 60);
+    for name in ["Power.log", "Decks.log", "Arena.log", "LoadingScreen.log"] {
+        std::fs::File::options()
+            .write(true)
+            .open(session.join(name))
+            .expect("打开以改 mtime")
+            .set_times(std::fs::FileTimes::new().set_modified(stamp))
+            .expect("钉死 mtime");
+    }
+    let cards = snapshot_cards(&tmp.path().join("cache"));
+    let mut engine = Engine::with_local_tz(
+        cards,
+        "zhCN",
+        &rules_dir(),
+        hm_data::clock::LocalTz::Fixed(480),
+    );
+    replay_log_file(&mut engine, &session.join("Power.log")).expect("重放");
+
+    let state = engine.state_snapshot();
+    assert!(
+        state.game.result.is_none(),
+        "21:00 的离场在对局之后：结算已被清场（实得 {:?}）",
+        state.game.result
+    );
+    let matches = engine.take_matches();
+    assert_eq!(matches.len(), 1, "对局照常结算：{matches:?}");
+    let rec = &matches[0].0;
+    assert_eq!(rec.result, "WON");
+    assert_eq!(
+        rec.deck_code.as_deref(),
+        Some(EXPECTED_DECK_CODE),
+        "卡组照常绑上"
+    );
+    // 实时口径锚「现在」，日期随跑测时刻而变；日内时刻必须是**本地** 19:56:38.948
+    let day = 24 * 3_600_000;
+    let local_tod = (rec.ts + 8 * 3_600_000).rem_euclid(day);
+    assert_eq!(
+        local_tod,
+        ((19 * 60 + 56) * 60 + 38) * 1000 + 948,
+        "战绩 ts 必须按注入的 UTC+8 折日（ts = {}）",
+        rec.ts
+    );
+}

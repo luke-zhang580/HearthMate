@@ -492,11 +492,14 @@ impl DeckLibrary {
             } else {
                 format!("{}\n", valid_lines.join("\n"))
             };
-            let _ = write_file_atomic(
+            if let Err(error) = write_file_atomic(
                 &self.wal_file,
                 body.as_bytes(),
                 AtomicWriteOptions::durable(),
-            );
+            ) {
+                // C3-12：下次启动再试，但要留痕
+                tracing::warn!("[decks] WAL 坏行剔除重写失败（下次启动再试）：{error}");
+            }
         }
     }
 

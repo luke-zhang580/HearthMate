@@ -22,8 +22,7 @@
  *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。原 preload 是同步注册，无此问题。
  *
  * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
- * `archive/electron-ts:src/main/preload.ts:14-55`（归档分支上由 `archive/electron-ts:src/main/test/tauriBridge.test.ts`
- * 与 `preloadBridge.test.ts` / `stateShards.test.ts` 共同锁定）；主线上参数名由 Rust
+ * `archive/electron-ts:src/main/preload.ts:14-55`，主线由 `src/test/tauriBridge.test.ts` 锁定（C3-02）；参数名由 Rust
  * `hm-app::ipc` 的 `arg_names_match_frontend_shim` 读本文件对拍，分片键单源在
  * `hm_core::types::STATE_SHARD_KEYS`。
  */
@@ -173,7 +172,7 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'export-matches-csv': ['opts'],
   'backup-data': [],
   'export-diagnostics': [],
-  'restore-data': [],
+  'restore-data': ['opts'],
   'clear-matches': [],
   'save-share-image': ['dataUrl'],
   'encode-deck': ['payload'],
@@ -196,6 +195,9 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'overlay-hint-shown': [],
   'overlay-notify': ['notice'],
   'renderer-log': ['payload'],
+  'pick-hs-install-dir': [],
+  'get-about-info': [],
+  'open-app-dir': ['kind'],
 };
 
 /**
@@ -534,7 +536,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     exportMatchesCsv: (opts) => call('export-matches-csv', opts),
     backupData: () => call('backup-data'),
     exportDiagnostics: () => call('export-diagnostics'),
-    restoreData: () => call('restore-data'),
+    restoreData: (opts) => call('restore-data', opts),
     clearMatches: () => call('clear-matches'),
     encodeDeck: (payload) => call('encode-deck', payload),
     decodeDeck: (text) => call('decode-deck', text),
@@ -566,6 +568,9 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     openLogsDir: () => call('open-logs-dir'),
     openBackupsDir: () => call('open-backups-dir'),
     recheckLogConfig: () => call('recheck-log-config'),
+    pickHsInstallDir: () => call('pick-hs-install-dir'),
+    getAboutInfo: () => call('get-about-info'),
+    openAppDir: (kind) => call('open-app-dir', kind),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
     getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),

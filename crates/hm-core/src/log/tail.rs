@@ -30,8 +30,16 @@ pub const GAME_ENTITY_MARK: &str = "GameEntity EntityID=";
 /// GameState 路径的 Power 行前缀（解析器不在对局中时只认这一路）。
 pub const GAMESTATE_POWER_MARK: &str = "GameState.DebugPrintPower()";
 /// 观战标记（独立行，无 GameState 前缀；见 [`super::power`] 的观战识别）。
+///
+/// 按 HearthSim hslog 的 token 表（B1-02）：`Begin Spectating 1st/2nd player` 与
+/// `Start Spectator Game` 进入观战；`End Spectator Mode` 退出；`End Spectator Game`
+/// 只表示**单局**结束（连看同一好友的下一局前还会再打 `Start Spectator Game`），
+/// 不清会话级观战标志，所以不在标记表里。
 pub const SPECTATE_BEGIN_MARK: &str = "==== Begin Spectat";
-pub const SPECTATE_END_MARK: &str = "==== End Spectator";
+pub const SPECTATE_START_MARK: &str = "==== Start Spectator";
+pub const SPECTATE_END_MARK: &str = "==== End Spectator Mode";
+/// 冷启动反扫观战状态时认的全部标记（最近的一个决定追赶起点处的观战状态）。
+pub const SPECTATE_MARKS: [&str; 3] = [SPECTATE_BEGIN_MARK, SPECTATE_START_MARK, SPECTATE_END_MARK];
 
 const DAY_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -117,6 +125,65 @@ pub fn log_ingest_error_text(
     } else {
         Some(parts.join("; "))
     }
+}
+
+/// 进入 GAMEPLAY 后多久还一个 Power 事件都没有就告警（B1-13）。
+pub const POWER_SILENCE_ALERT_MS: i64 = 60_000;
+/// 同期至少读到多少行 Power 日志才算「有行无事件」：文件根本没在写是另一类问题
+/// （log.config / 读失败，各有自己的告警），不在这里报。
+pub const POWER_SILENCE_MIN_LINES: u64 = 50;
+
+/// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13 的第二个信号）。
+///
+/// 客户端改版把行前缀整个改掉时，结构前缀计数（`PowerLogParser` 的无法识别行）也数不到——
+/// 行进了解析器却一条都认不出。LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
+/// 持续 [`POWER_SILENCE_ALERT_MS`]，就是「记牌器不动了」。时间一律由调用方传入。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PowerSilenceMonitor {
+    gameplay_since: Option<i64>,
+    lines: u64,
+    events: u64,
+}
+
+impl PowerSilenceMonitor {
+    /// 场景变化（LoadingScreen）。进入 GAMEPLAY 开始计时，离开即清零。
+    pub fn on_scene(&mut self, scene: Option<&str>, now: i64) {
+        if scene == Some("GAMEPLAY") {
+            if self.gameplay_since.is_none() {
+                *self = Self {
+                    gameplay_since: Some(now),
+                    ..Self::default()
+                };
+            }
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    /// 一批 Power 行过完解析器：行数与产出的事件数。
+    pub fn on_power(&mut self, lines: usize, events: usize) {
+        if self.gameplay_since.is_some() {
+            self.lines = self.lines.saturating_add(lines as u64);
+            self.events = self.events.saturating_add(events as u64);
+        }
+    }
+
+    /// 需要告警时返回同期读到的行数。
+    #[must_use]
+    pub fn alert(&self, now: i64) -> Option<u64> {
+        let since = self.gameplay_since?;
+        (now - since >= POWER_SILENCE_ALERT_MS
+            && self.events == 0
+            && self.lines >= POWER_SILENCE_MIN_LINES)
+            .then_some(self.lines)
+    }
+}
+
+/// [`PowerSilenceMonitor::alert`] 的文案（与 [`log_ingest_error_text`] 同为英文诊断串，
+/// 状态页 / 悬浮层各自套本地化外壳）。
+#[must_use]
+pub fn power_silence_text(lines: u64) -> String {
+    format!("Power.log: {lines} lines in GAMEPLAY produced no events (log format changed?)")
 }
 
 /* ------------------------------------------------------------ 时间归并 */
@@ -613,6 +680,7 @@ impl CatchupDeckInterleave {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickRollbackCounter {
     rollbacks: i64,
+    first: Option<i64>,
     last: Option<i64>,
 }
 
@@ -625,6 +693,9 @@ impl TickRollbackCounter {
     /// 喂一行的日内 ticks（无时间的行传 `None`，不参与判定）。
     pub fn push(&mut self, ticks: Option<i64>) {
         let Some(t) = ticks else { return };
+        if self.first.is_none() {
+            self.first = Some(t);
+        }
         if let Some(prev) = self.last {
             if prev - t > DAY_ROLLBACK_TICKS {
                 self.rollbacks += 1;
@@ -644,6 +715,17 @@ impl TickRollbackCounter {
     pub fn start_day_ms(&self, anchor_ms: i64) -> Option<i64> {
         let last_at = anchored_ticks(self.last, anchor_ms)?;
         Some(day_start_ms(last_at.floor() as i64) - self.rollbacks * DAY_MS)
+    }
+
+    /// 交给 Tracker 的追赶起始日（B1-08 / A1-01 ②）：`anchor_ms` 是**墙钟帧**的 mtime。
+    #[must_use]
+    pub fn day_hint(&self, anchor_ms: i64) -> Option<super::time::CatchupDayHint> {
+        let day_ms = self.start_day_ms(anchor_ms)?;
+        let first = self.first?;
+        Some(super::time::CatchupDayHint {
+            day_ms,
+            first_tod_ms: first / 10_000,
+        })
     }
 }
 
@@ -955,6 +1037,64 @@ pub fn locate_power_catchup_start<R: Read + Seek>(
     }))
 }
 
+/// 追赶起点处的观战状态（[`plan_catchup_spectate`] 的结论）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatchupSpectate {
+    /// 窗口内最近的是退出标记，或窗口已覆盖到文件头仍无标记：照常记战绩。
+    Clear,
+    /// 窗口内无标记且窗口没覆盖到文件头：更老的观战状态无法确认，本次追赶不记战绩。
+    Guard,
+    /// 最近的是进入标记：把这一行作为追赶的**开头**重放（解析器据此进入观战）。
+    Replay(String),
+}
+
+/// 观战标记反扫的下界（B1-01）：以**回放起点**往前 `window` 字节（TS `markPos - 64 MiB`）。
+///
+/// 移植时（`dc1846e`）改成了以文件尾为准的 `size - 64 MiB`：Power.log 64–128 MiB 时
+/// 窗口被收窄到 `[size-64MiB, line_start)`，找不到窗口外的 `End Spectator Mode` 就挂守卫，
+/// 追赶补记的对局一律不记（TS 照常记）。返回 `(下界, 无标记时是否挂守卫)`。
+#[must_use]
+pub fn catchup_spectate_window(line_start: u64, window: u64) -> (u64, bool) {
+    let min = line_start.saturating_sub(window);
+    (min, min > 0)
+}
+
+/// 冷启动追赶前反扫 `[line_start - window, line_start)` 里最近的观战标记（TS `replaySpectateMarker`）。
+///
+/// # Errors
+/// 分块读失败。
+pub fn plan_catchup_spectate<R: Read + Seek>(
+    reader: &mut R,
+    line_start: u64,
+    window: u64,
+) -> Result<CatchupSpectate, TailError> {
+    let (min, guard_if_absent) = catchup_spectate_window(line_start, window);
+    let Some((marker, pos)) = scan_last_any_marker(reader, line_start, &SPECTATE_MARKS, min)?
+    else {
+        return Ok(if guard_if_absent {
+            CatchupSpectate::Guard
+        } else {
+            CatchupSpectate::Clear
+        });
+    };
+    if marker == SPECTATE_END_MARK {
+        return Ok(CatchupSpectate::Clear);
+    }
+    let Some(start) = find_line_start(reader, pos, min)? else {
+        return Ok(CatchupSpectate::Guard);
+    };
+    let buf = read_range(reader, start, pos + 256)?;
+    let text = String::from_utf8_lossy(&buf);
+    Ok(text
+        .split('\n')
+        .next()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .map_or(CatchupSpectate::Clear, |l| {
+            CatchupSpectate::Replay(l.to_owned())
+        }))
+}
+
 /* ------------------------------------------------------------ 分块计划 */
 
 /// 一个 64 KiB 追赶窗口。
@@ -1154,6 +1294,34 @@ mod tests {
         v.iter().map(|s| (*s).to_string()).collect()
     }
 
+    /// B1-13：GAMEPLAY 里 Power 有行无事件满 60 s 才告警；有事件、离场、行太少都不报。
+    #[test]
+    fn power_silence_alerts_only_on_lines_without_events() {
+        let mut m = PowerSilenceMonitor::default();
+        m.on_power(500, 0);
+        assert_eq!(m.alert(10_000_000), None, "不在对局里不计");
+        m.on_scene(Some("GAMEPLAY"), 1_000);
+        m.on_power(300, 0);
+        assert_eq!(
+            m.alert(1_000 + POWER_SILENCE_ALERT_MS - 1),
+            None,
+            "未满 60 s"
+        );
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS), Some(300));
+        assert!(power_silence_text(300).contains("300 lines"));
+        // 同场景重复进场不重置计时
+        m.on_scene(Some("GAMEPLAY"), 30_000);
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS), Some(300));
+        // 有事件：正常
+        m.on_power(10, 3);
+        assert_eq!(m.alert(1_000 + POWER_SILENCE_ALERT_MS * 2), None);
+        // 离场清零；行太少（文件没在写）不归这里报
+        m.on_scene(Some("HUB"), 100_000);
+        m.on_scene(Some("GAMEPLAY"), 100_000);
+        m.on_power(10, 0);
+        assert_eq!(m.alert(100_000 + POWER_SILENCE_ALERT_MS), None);
+    }
+
     #[test]
     fn merge_interleaves_by_log_time() {
         let power = lines(&[
@@ -1224,14 +1392,90 @@ mod tests {
 
     #[test]
     fn scan_last_any_marker_picks_latest() {
-        let text =
-            format!("a\n{SPECTATE_BEGIN_MARK}ing ====\nb\n{SPECTATE_END_MARK} Mode ====\nc\n");
+        let text = format!("a\n{SPECTATE_BEGIN_MARK}ing ====\nb\n{SPECTATE_END_MARK} ====\nc\n");
         let size = text.len() as u64;
         let mut cur = Cursor::new(text.into_bytes());
         let got =
             scan_last_any_marker(&mut cur, size, &[SPECTATE_BEGIN_MARK, SPECTATE_END_MARK], 0)
                 .expect("反扫失败");
         assert_eq!(got.map(|(m, _)| m), Some(SPECTATE_END_MARK.to_owned()));
+    }
+
+    /// B1-01：反扫下界以回放起点为准（TS `markPos - 64 MiB`），64 / 128 MiB 两个边界。
+    #[test]
+    fn spectate_window_is_anchored_at_line_start() {
+        const MIB: u64 = 1024 * 1024;
+        let w = MAX_REVERSE_SCAN_BYTES;
+        assert_eq!(
+            catchup_spectate_window(64 * MIB, w),
+            (0, false),
+            "恰好覆盖到文件头：不守卫"
+        );
+        assert_eq!(catchup_spectate_window(64 * MIB + 1, w), (1, true));
+        // 100 MiB 文件、窗口内最早一局在 40 MiB：下界 0（旧口径 size-64MiB = 36 MiB → 守卫）
+        assert_eq!(catchup_spectate_window(40 * MIB, w), (0, false));
+        assert_eq!(catchup_spectate_window(128 * MIB, w), (64 * MIB, true));
+    }
+
+    /// B1-01：小窗口复现「窗口按文件尾算会漏掉回放起点之前的 End」。
+    #[test]
+    fn spectate_plan_scans_back_from_line_start() {
+        let mut text = String::new();
+        text.push_str(&"x".repeat(900));
+        text.push_str("\nD 10:00:00.0 ================== End Spectator Mode ==================\n");
+        let line_start = text.len() as u64 + 400;
+        text.push_str(&"y".repeat(400));
+        text.push_str(&format!("\nD 11:00:00.0 {CREATE_GAME_MARK}\n"));
+        text.push_str(&"z".repeat(3000));
+        let mut cur = Cursor::new(text.into_bytes());
+        // 窗口 1 KiB：[line_start-1024, line_start) 覆盖到 End
+        assert_eq!(
+            plan_catchup_spectate(&mut cur, line_start, 1024).expect("反扫"),
+            CatchupSpectate::Clear
+        );
+        // 窗口太窄（只剩 100 字节）：找不到任何标记且没覆盖到文件头 → 守卫
+        assert_eq!(
+            plan_catchup_spectate(&mut cur, line_start, 100).expect("反扫"),
+            CatchupSpectate::Guard
+        );
+    }
+
+    /// B1-02：`End Spectator Game` 只是单局结束，不算退出观战；`Start Spectator Game` 算进入。
+    #[test]
+    fn spectate_plan_follows_hslog_tokens() {
+        let plan = |body: &str| {
+            let text = format!("{body}D 12:00:00.0 {CREATE_GAME_MARK}\n");
+            let line_start = text.find("D 12:00").expect("夹具") as u64;
+            let mut cur = Cursor::new(text.into_bytes());
+            plan_catchup_spectate(&mut cur, line_start, MAX_REVERSE_SCAN_BYTES).expect("反扫")
+        };
+        let begin =
+            "D 10:00:00.0 ================== Begin Spectating 1st player ==================";
+        assert_eq!(
+            plan(&format!(
+                "{begin}\nD 10:30:00.0 ================== End Spectator Game ==================\n"
+            )),
+            CatchupSpectate::Replay(begin.to_owned()),
+            "单局结束之后仍在观战"
+        );
+        let start = "D 11:00:00.0 ================== Start Spectator Game ==================";
+        assert_eq!(
+            plan(&format!(
+                "D 10:30:00.0 ================== End Spectator Mode ==================\n{start}\n"
+            )),
+            CatchupSpectate::Replay(start.to_owned())
+        );
+        assert_eq!(
+            plan(&format!(
+                "{begin}\nD 10:30:00.0 ================== End Spectator Mode ==================\n"
+            )),
+            CatchupSpectate::Clear
+        );
+        assert_eq!(
+            plan("D 09:00:00.0 nothing\n"),
+            CatchupSpectate::Clear,
+            "文件头起无标记"
+        );
     }
 
     #[test]

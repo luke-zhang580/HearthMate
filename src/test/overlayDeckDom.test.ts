@@ -249,6 +249,32 @@ test('卡组面板：已抽走的牌灰显留位 / 隐藏两档，以及下一�
       (graveHost.textContent ?? '').includes('冰枪术'),
       `墓地宿主没更新：${graveHost.textContent}`,
     );
+
+    /* ⑧ B2-16：我方卡组模型已污染（牌库整体变形 / 送进虚空）→ 剩余按上界、不给概率、出告警 */
+    render(makeState(cards, {}, { modelTainted: true }));
+    assert.deepEqual(
+      mainRows(document as unknown as Doc).map((r) => [r[0], r[1], r[3]]),
+      [
+        ['奥术飞弹', '≤2', false],
+        ['火球术', '', false],
+        ['炎爆术', '≤1', false],
+      ],
+      '污染后：张数写上界、抽光的不压暗（本来就不知道）',
+    );
+    assert.equal(
+      (document.querySelectorAll('#deck-body .row[data-deck-main] .pct') as unknown as unknown[])
+        .length,
+      0,
+      '污染后不给抽牌概率',
+    );
+    const alertLine = document.querySelector('#deck-alert') as unknown as HTMLElement | null;
+    const alertText = `${alertLine?.textContent ?? ''} ${alertLine?.getAttribute('data-tip') ?? ''} ${
+      document.querySelector('#deck-body')?.textContent ?? ''
+    }`;
+    assert.ok(
+      alertText.includes(ZH['overlay.deckModelTainted']!.slice(0, 6)),
+      `缺污染告警：${alertText}`,
+    );
   });
 });
 /* ───────────────────────── WP-4b #5 / #7 / #20 ───────────────────────── */

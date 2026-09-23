@@ -40,17 +40,6 @@ export function shape(tone: ShapeTone, cls = ''): HTMLElement {
   return el;
 }
 
-/** 图标 + 文字的行内小块（胶囊内容、图例行…） */
-export function iconText(iconId: string, text: string, cls?: string): HTMLElement {
-  const el = document.createElement('span');
-  if (cls) el.className = cls;
-  el.append(icon(iconId));
-  const span = document.createElement('span');
-  span.textContent = text;
-  el.append(span);
-  return el;
-}
-
 /**
  * 折叠标题前插 `<svg class="chev">`（§6.4）。
  * 调用方直接写标题文字、不再先拼 ▸ / ▾ 字符再由这里正则换掉（UI-19）。
@@ -177,7 +166,10 @@ export function fallbackAlertPlaceholders(
 /* ---------- §6.2 副标题 chip 行 ---------- */
 export interface SubChip {
   text: string;
-  /** 保留优先级：数字越小越先被截掉（职业 1 < 格式 2 < W-L 3 < 先后手 4） */
+  /**
+   * 保留优先级：数字越小越先被截掉。
+   * 卡组面板：职业 1 < 格式 2 < W-L 3 < 先后手 4；对手面板：疑似套路 1 < 历史 2 < 昵称 3 < 职业 4
+   */
   prio: number;
   cls?: string;
   /** 前置 12px 图标（icons.svg 的 symbol id）；不用 ⚔ 之类的字符当图标（§2.4 铁律） */

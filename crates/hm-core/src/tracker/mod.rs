@@ -331,8 +331,11 @@ pub struct Tracker {
     pub log_session_key: String,
     /// catchup 行的日期锚（Power.log mtime）。
     pub log_session_anchor_ts: i64,
-    /// 追赶期跨日推进的日期游标（L7）。
+    /// 追赶期跨日推进的日期游标（L7）。**墙钟帧**（B1-07）。
     pub log_day_cursor: LogDayCursor,
+    /// watcher 预扫回放区间得出的「文件尾锚定」首行日期（B1-08）；`None` = 没有预扫。
+    /// 只在游标初始化时读，且只把首行往后挪（与竞技场 P2-13 同口径）。
+    pub catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
     game_start_log_ts: Option<i64>,
     /// 本局由合成 gameStart（崩溃重连）开始（L-28）。
     synthesized_bind: bool,
@@ -358,12 +361,17 @@ pub struct Tracker {
     match_recorded: bool,
     /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**。
     pub used_queue_seq: i64,
+    /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
+    catchup_used_queue_seq_base: i64,
     /// 对局结束后自动清空残留的延迟（由宿主计时）。
     pub post_game_clear_ms: i64,
     /// 日志根目录瞬时不可读时的解绑宽限（L-22；由宿主计时）。
     pub detach_grace_ms: i64,
     /// Firestone 竞技场 discover/latest 池；非竞技场对局不用。
     arena_discover_ids: Option<IndexSet<String>>,
+    /// 备牌区「并入牌库」的主牌条目 dbf（B2-02，Commander Beatrix 的 10 张复制）：条目完全由备牌区
+    /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
+    pub sideboard_joined: IndexSet<i64>,
 }
 
 impl std::fmt::Debug for Tracker {
@@ -415,6 +423,7 @@ impl Tracker {
             log_session_key: String::new(),
             log_session_anchor_ts: 0,
             log_day_cursor: LogDayCursor::new(),
+            catchup_day_hint: None,
             game_start_log_ts: None,
             synthesized_bind: false,
             bg_sim_pro_seq: 0,
@@ -431,9 +440,11 @@ impl Tracker {
             game_start_wall: 0,
             match_recorded: false,
             used_queue_seq: 0,
+            catchup_used_queue_seq_base: 0,
             post_game_clear_ms: 10_000,
             detach_grace_ms: 3_000,
             arena_discover_ids: None,
+            sideboard_joined: IndexSet::new(),
         }
     }
 
@@ -510,6 +521,10 @@ impl Tracker {
     pub fn feed_power_events(&mut self, events: &[PowerEvent], catchup: bool, catchup_final: bool) {
         if catchup {
             self.refresh_log_anchor();
+            if !self.catchup_active {
+                // 本轮追赶的起点：失败重放时排队卡组序号回到这里（A1-02）
+                self.catchup_used_queue_seq_base = self.used_queue_seq;
+            }
             self.catchup_active = true;
         }
         self.catchup = catchup;
@@ -527,6 +542,21 @@ impl Tracker {
             return;
         }
         self.fire_change();
+    }
+
+    /// 冷启动追赶回放中途失败、下一拍要从回放起点**整段重放**之前调（A1-02，CR-07 的另一半）。
+    ///
+    /// 宿主已把解析器清掉；这里把 Tracker 自己的追赶状态一起作废，让重放与首轮逐位同构：
+    /// 日期游标（单调水位停在失败点，不清的话重放出的同一局 ts 被钳到失败点 → 与首轮
+    /// 不同 → 落库走碰撞键复制战绩）、预扫起始日（重试会重新预扫）、在途对局（重放会从
+    /// `CREATE_GAME` 重新开局）、以及本轮追赶里消费掉的排队卡组序号（否则重放时同一局
+    /// 绑不上同一副卡组）。场景（LoadingScreen 追赶先于 Power 喂完）保持不动。
+    pub fn restart_power_catchup(&mut self) {
+        self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
+        self.catchup_active = false;
+        self.used_queue_seq = self.catchup_used_queue_seq_base;
+        self.clear_after_game(ClearReason::Session);
     }
 
     /// LogWatcher 分块回放完整结束后才允许清理（TS `finishPowerCatchup`）。
@@ -591,13 +621,18 @@ impl Tracker {
             .iter()
             .map(|(dbf, e)| (*dbf, e.remaining))
             .collect();
-        self.reconnect_snapshot = Some(reconnect::capture_reconnect_snapshot(
+        let mut snapshot = reconnect::capture_reconnect_snapshot(
             &self.cs,
             &self.log_session_key,
             self.now_ms(),
             self.active_code.as_deref(),
             &deck_remaining,
-        ));
+        );
+        // 离场后重连（B1-03）沿用同一局的来源键与开局时刻
+        snapshot.match_source_key = self.cs.match_source_key.clone();
+        snapshot.game_start_log_ts = self.game_start_log_ts;
+        snapshot.game_start_wall = self.game_start_wall;
+        self.reconnect_snapshot = Some(snapshot);
     }
 
     /// TS `resetSession(logSessionKey)`。
@@ -609,6 +644,7 @@ impl Tracker {
         // 会话切换会作废在途追赶：标志不得留在 true
         self.catchup_active = false;
         self.log_day_cursor.reset(0);
+        self.catchup_day_hint = None;
         // 日期锚延迟到首批 catchup 行到达时再 stat（T-22 / L-29）
         self.log_session_anchor_ts = 0;
         self.decks.reset();
@@ -669,9 +705,13 @@ impl Tracker {
     }
 
     /// 卡牌数据库加载完成后刷新名称显示（TS `refreshNames`）。
+    ///
+    /// 这也是 tracker 的「卡库变更」入口（B2-09）：宿主换了一份卡库（`Engine::set_cards`，
+    /// 补丁日后台刷新 / 手动刷新 / 切语言）后调用，负缓存作废，补丁日记成「未知」的抽牌按新卡库重算。
     pub fn refresh_names(&mut self) {
         self.deck.invalidate_lookup();
         self.cs.opp_dbf_by_card_id.clear();
+        self.reconcile_unresolved_draws();
         self.fire_change();
     }
 
@@ -696,6 +736,10 @@ impl Tracker {
             PowerEvent::Turn { .. } => self.on_turn(ev),
             PowerEvent::Mulligan { active } => {
                 self.cs.game.during_mulligan = Some(*active);
+                if !*active {
+                    // 过了调度：开局把自己拆掉的牌（Dragon Soul, Shattered）不再在牌库（B2-16）
+                    self.consume_start_split_cards();
+                }
             }
             PowerEvent::GameOver { .. } => self.on_game_over(ev),
             PowerEvent::Fatigue { .. }
@@ -711,7 +755,8 @@ impl Tracker {
             | PowerEvent::Hero { .. }
             | PowerEvent::Attack { .. }
             | PowerEvent::Damage { .. }
-            | PowerEvent::EntityTag { .. } => {
+            | PowerEvent::EntityTag { .. }
+            | PowerEvent::Rewind { .. } => {
                 if self.cs.my_player_id == 0 {
                     // 环形缓冲：满则丢最旧；localPlayer 到达后按原顺序重放（含 turn）。
                     self.enqueue_pending(ev.clone());
@@ -727,7 +772,7 @@ impl Tracker {
         self.cs.pending.push(ev);
         let buffered = self.cs.pending.len() - self.cs.pending_head;
         // localPlayer 迟迟不解析时，每积累一批就试一次 tracker 侧弱启发（L-23）
-        if buffered % LOCAL_GUESS_EVERY == 0 && self.try_guess_local_player() {
+        if buffered.is_multiple_of(LOCAL_GUESS_EVERY) && self.try_guess_local_player() {
             return;
         }
         if buffered <= MAX_PENDING {
@@ -813,12 +858,15 @@ impl Tracker {
             return;
         }
         let synthesized = *synthesized == Some(true);
+        // 断线后先离开了对局场景（on_scene 已存快照并清场）再重连：解析器照样按 STEP 标出
+        // reconnect，但 tracker 已不在局内——与崩溃重连的合成局同样消费快照（B1-03 = CR-08）
+        let reconnect_after_leave = *reconnect == Some(true);
         self.synthesized_bind = synthesized;
         if synthesized {
             self.decks.allow_stale_bind();
         }
-        // 快照只在印记有效期内被合成局消费（T-03）
-        let usable = synthesized
+        // 快照只在印记有效期内被合成局 / 离场后的重连消费（T-03）
+        let usable = (synthesized || reconnect_after_leave)
             && reconnect_snapshot_usable(
                 self.reconnect_snapshot.as_ref().map(|s| &s.stamp),
                 self.now_ms(),
@@ -837,6 +885,20 @@ impl Tracker {
             _ => None,
         };
         self.game_start_log_ts = self.log_timestamp(log_time.as_deref());
+        // 离场后的重连是同一局：战绩来源键 / 开局时刻沿用断线前的（时长按整局算，
+        // 追赶重放同一段日志时也得到同一个来源键）
+        if let (true, Some(snap)) = (reconnect_after_leave, snapshot.as_ref()) {
+            if snap.match_source_key.is_some() {
+                self.cs.match_source_key = snap.match_source_key.clone();
+            }
+            if snap.game_start_log_ts.is_some() {
+                self.game_start_log_ts = snap.game_start_log_ts;
+            }
+        }
+        let resumed_wall = snapshot
+            .as_ref()
+            .filter(|_| reconnect_after_leave)
+            .and_then(|s| (s.game_start_wall > 0).then_some(s.game_start_wall));
         // 一份快照三张白名单
         if let Some(snapshot) = snapshot {
             let active_code = self.active_code.clone();
@@ -859,6 +921,9 @@ impl Tracker {
         self.cs.my_name = None;
         self.match_recorded = false;
         self.game_start_wall = self.now_ms();
+        if let Some(wall) = resumed_wall {
+            self.game_start_wall = wall;
+        }
     }
 
     /// TS `onGameMeta`。
@@ -996,6 +1061,10 @@ impl Tracker {
             self.cs.opp_cards_drawn_this_turn = 0;
             self.cs.my_minions_died_this_turn = 0;
             self.cs.opp_minions_died_this_turn = 0;
+            // 回溯只回滚到本回合那张牌打出之前（B2-06）：回合翻转即清
+            self.cs.turn_played.clear();
+            self.cs.turn_drawn.clear();
+            self.cs.turn_graved.clear();
         }
         let prev_cp = self.cs.current_player_at_turn;
         if turn_advanced && now_my_turn && prev_cp == self.cs.my_player_id {

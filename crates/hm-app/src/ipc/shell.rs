@@ -6,7 +6,10 @@
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
 // 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
 // 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
-#![allow(clippy::result_unit_err)]
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
@@ -132,10 +135,13 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<Value, (
     .await
 }
 
-/// 通道 `recheck-log-config`：引导第 2 步「我已重启」。
+/// 通道 `recheck-log-config`：引导第 2 步「我已重启」、状态页「重试」「复制配置」。
 ///
 /// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
-/// 不能只靠启动那一次。返回形状是 `ipcOk()` **加两个字段**（TS 就是这么展开的）。
+/// 不能只靠启动那一次。F2-01 起「需要重启」只按炉石进程创建时间与写入时间判定：这里先**当场
+/// 探一次进程**（玩家刚重启，别等下一拍 2 s），再重跑自检；文件已合规不再等于「已生效」。
+/// 返回形状是 `ipcOk()` 加 `changed`（= 仍需重启），另带 `path` / `config`（写入失败时
+/// 「复制配置」给玩家手动粘贴用）。
 #[tauri::command]
 pub async fn recheck_log_config(app: AppHandle, window: Window) -> Result<Value, ()> {
     crate::ipc::blocking(app, move |app| {
@@ -151,12 +157,156 @@ fn recheck_log_config_blocking(
 ) -> Value {
     guard!(window, "recheck-log-config");
     let smoke = ctx.smoke();
+    let known = ctx.with(|c| c.onboard.hs_launch);
+    let (pid, created_ms) = crate::app::probe_hs_launch(known);
     let (changed, error) = ctx.with(|c| {
+        crate::app::note_hs_launch(c, pid, created_ms);
         crate::log_config::ensure_hs_log_config(c, smoke);
         (c.log_config_changed, c.log_config_error.clone())
     });
     crate::app::broadcast(&app);
-    json!({ "ok": true, "error": error, "changed": changed })
+    let path =
+        crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));
+    json!({
+        "ok": true,
+        "error": error,
+        "changed": changed,
+        "path": path,
+        "config": crate::log_config::required_log_config_text(),
+    })
+}
+
+/// 通道 `pick-hs-install-dir`：设置页安装目录行的「浏览…」（F2-05）。
+///
+/// 弹目录选择（起点 = 当前自定义路径或已解析的安装目录），按
+/// [`crate::hs_path::resolve_custom_hs_path`] 校验：选中 `Hearthstone.exe` 或上一级目录会自动纠正；
+/// 不合格回 `{ok:false, error:<原因码>, path}` 让设置页就地说明原因，**不写设置**；
+/// 合格则写 `hsPath`、立即重解析安装目录并广播，回 `{ok:true, path}`。取消回 `error:"cancel"`。
+#[tauri::command]
+pub async fn pick_hs_install_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "pick-hs-install-dir") {
+        return Ok(denied);
+    }
+    let start = {
+        let ctx = app.state::<AppContext>();
+        ctx.with(|c| {
+            let custom = c.settings.text("hsPath").trim().to_string();
+            let dir = if custom.is_empty() {
+                c.hs_install_dir.clone()
+            } else {
+                custom
+            };
+            (!dir.is_empty()).then(|| std::path::PathBuf::from(dir))
+        })
+    };
+    let picked = crate::ipc::data::pick_folder_from(&app, start.as_deref()).await;
+    let Some(picked) = picked else {
+        return Ok(json!({ "ok": false, "error": "cancel" }));
+    };
+    let raw = picked.to_string_lossy().into_owned();
+    crate::ipc::blocking(app, move |app| apply_picked_hs_dir(&app, &raw)).await
+}
+
+/// 「浏览…」选中之后：校验 → 写设置 → 重解析 → 广播（阻塞线程池里跑）。
+fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> Value {
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    let dir = match crate::hs_path::resolve_custom_hs_path(raw, &exists) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return json!({ "ok": false, "error": "cancel" }),
+        Err(reject) => return json!({ "ok": false, "error": reject.code(), "path": raw }),
+    };
+    let ctx = app.state::<AppContext>();
+    {
+        // AR-01：设置写入依赖串行（与 set-setting 同一把闸）
+        let _serial = ctx.settings_serial();
+        let mut patch = serde_json::Map::new();
+        patch.insert("hsPath".to_string(), Value::from(dir.clone()));
+        let clean = crate::settings::sanitize_settings_patch(&Value::Object(patch));
+        if clean.is_empty() {
+            return json!({ "ok": false, "error": "shape", "path": raw });
+        }
+        if let Err(e) = ctx.with(|c| c.settings.set(&clean)) {
+            tracing::warn!("[settings] 写入安装目录失败：{e}");
+            return reply::write();
+        }
+    }
+    crate::app::refresh_hs_install_dir(app);
+    crate::app::broadcast(app);
+    json!({ "ok": true, "error": null, "path": dir })
+}
+
+/// 构建期注入的提交号（build.rs `emit_build_info`；拿不到 git 时为 `unknown`）。
+pub const BUILD_COMMIT: &str = env!("HM_BUILD_COMMIT");
+/// 构建期注入的构建日期（UTC，YYYY-MM-DD）。
+pub const BUILD_DATE: &str = env!("HM_BUILD_DATE");
+
+/// 「关于」页要的一包信息（F2-14）：版本 / 构建 / 两个目录 / 发布源。纯函数，便于单测。
+#[must_use]
+pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": BUILD_COMMIT,
+        "buildDate": BUILD_DATE,
+        "dataDir": paths.user_data.to_string_lossy(),
+        "logsDir": paths.logs.to_string_lossy(),
+        // 只在形状合法（owner/repo）时给出；未配置 = 空串，前端据此不出「检查更新」（D3）
+        "updateRepo": if crate::update::update_source_configured(update_repo) { update_repo } else { "" },
+    })
+}
+
+/// 通道 `get-about-info`：侧栏版本号 →「关于」（F2-14）。只读，不发网。
+#[tauri::command]
+pub async fn get_about_info(app: AppHandle, window: Window) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "get-about-info") {
+        return Ok(denied);
+    }
+    let ctx = app.state::<AppContext>();
+    Ok(about_info(ctx.paths(), ctx.update_repo()))
+}
+
+/// `open-app-dir` 的目录种类（白名单：不接受任意路径，F2-14）。
+#[must_use]
+pub fn app_dir_of(
+    paths: &crate::context::AppPaths,
+    kind: Option<&Value>,
+) -> Option<std::path::PathBuf> {
+    match kind.and_then(Value::as_str) {
+        Some("data") => Some(paths.user_data.clone()),
+        Some("logs") => Some(paths.logs.clone()),
+        _ => None,
+    }
+}
+
+/// 通道 `open-app-dir`：「关于」页打开数据目录 / 应用日志目录（入参 `kind`: `data` | `logs`）。
+#[tauri::command]
+pub async fn open_app_dir(
+    app: AppHandle,
+    window: Window,
+    kind: Option<Value>,
+) -> Result<Value, ()> {
+    if let Some(denied) = crate::ipc::deny(window.label(), "open-app-dir") {
+        return Ok(denied);
+    }
+    crate::ipc::blocking(app, move |app| {
+        let Some(dir) = app_dir_of(app.state::<AppContext>().paths(), kind.as_ref()) else {
+            return reply::invalid();
+        };
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("[shell] 创建目录失败：{e}");
+            return reply::open_dir_result(false, Some("unavailable"));
+        }
+        match app
+            .opener()
+            .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+        {
+            Ok(()) => reply::open_dir_result(true, None),
+            Err(e) => {
+                tracing::warn!("[shell] 打开目录失败：{e}");
+                reply::open_dir_result(false, Some("unavailable"))
+            }
+        }
+    })
+    .await
 }
 
 /// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。
@@ -270,7 +420,8 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
     {
         return reply::write();
     }
-    let url = file_url(&dest);
+    // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
+    let url = crate::skin_presets::file_url(&dest);
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
     patch.insert("skinBgMode".to_string(), Value::from("image"));
@@ -287,36 +438,12 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
 
 /// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
 const SKIN_IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）。
-const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：与存预设同一个常量（E1-08）。
+use crate::skin_presets::SKIN_IMAGE_MAX_BYTES;
 
 fn skin_image_ext(path: &std::path::Path) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     SKIN_IMAGE_EXTS.contains(&ext.as_str()).then_some(ext)
-}
-
-/// 本地路径 → `file://` URL（逐段百分号编码；盘符冒号还原）。
-fn file_url(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from("file://");
-    for (i, seg) in text.split('/').enumerate() {
-        if i > 0 {
-            out.push('/');
-        }
-        for ch in seg.chars() {
-            if ch.is_ascii_alphanumeric() || "-_.~!*'()".contains(ch) {
-                out.push(ch);
-            } else if ch == ':' && i == 0 {
-                out.push(':');
-            } else {
-                let mut buf = [0u8; 4];
-                for b in ch.encode_utf8(&mut buf).as_bytes() {
-                    out.push_str(&format!("%{b:02X}"));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// 回收 `skins/current` 下除 `keep` 外的全部文件（A03）。
@@ -718,9 +845,56 @@ fn skin_preset_delete_blocking(
 #[cfg(test)]
 mod tests {
     use super::is_skin_import_name;
+
+    /// C3-15：`file://` 只有一份实现（`skin_presets::file_url`，带 Windows 盘符的第三个斜杠）。
+    /// 旧的 shell.rs 私有副本少那个斜杠，写出 `file://C:/…`，读设置时被当 UNC 丢掉。
+    #[test]
+    fn skin_image_urls_come_from_the_single_file_url() {
+        let src = include_str!("shell.rs");
+        // needle 里是真换行：只匹配行首的函数定义，不会匹配到本断言自己的字面量
+        assert!(
+            !src.contains("\nfn file_url("),
+            "shell.rs 不得再有私有 file_url"
+        );
+        assert!(src.contains("crate::skin_presets::file_url(&dest)"));
+    }
     use std::path::Path;
 
     /// TD-12：皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
+    /// F2-14：关于页信息包——版本 / 构建 / 目录齐全；未配置发布源时 updateRepo 为空串（D3）。
+    #[test]
+    fn about_info_has_build_dirs_and_hides_unconfigured_repo() {
+        let paths = crate::context::AppPaths::from_user_data(
+            std::path::PathBuf::from("/tmp/hm-data"),
+            std::path::PathBuf::from("/tmp/locales"),
+        );
+        let info = super::about_info(&paths, "");
+        assert_eq!(
+            info["version"],
+            serde_json::json!(env!("CARGO_PKG_VERSION"))
+        );
+        assert!(!info["commit"].as_str().unwrap_or("").is_empty());
+        let date = info["buildDate"].as_str().unwrap_or("");
+        assert_eq!(date.len(), 10, "构建日期应是 YYYY-MM-DD：{date}");
+        assert_eq!(info["dataDir"], serde_json::json!("/tmp/hm-data"));
+        assert!(info["logsDir"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("/tmp/hm-data"));
+        assert_eq!(info["updateRepo"], serde_json::json!(""));
+        assert_eq!(
+            super::about_info(&paths, "owner/repo")["updateRepo"],
+            serde_json::json!("owner/repo")
+        );
+        // open-app-dir 只认白名单两种
+        assert_eq!(
+            super::app_dir_of(&paths, Some(&serde_json::json!("data"))),
+            Some(std::path::PathBuf::from("/tmp/hm-data"))
+        );
+        assert!(super::app_dir_of(&paths, Some(&serde_json::json!("../etc"))).is_none());
+        assert!(super::app_dir_of(&paths, None).is_none());
+    }
+
     #[test]
     fn skin_errors_reply_write_code() {
         let out =

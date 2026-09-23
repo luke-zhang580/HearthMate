@@ -522,6 +522,63 @@ impl DisplayWatch {
     }
 }
 
+/// 一台显示器的逻辑几何（A2-03）：整屏与工作区，都按**该屏自己的**缩放换算（物理 / scale）。
+///
+/// 与面板几何的换算口径一致：[`crate::windows`] 存面板位置时用的是窗口所在屏的缩放，
+/// tao 建窗时也按「逻辑坐标 × 某屏缩放落在该屏内」挑屏，所以同一块屏上的面板坐标
+/// 总落在这块屏的逻辑矩形里。混合 DPI 下不同屏的逻辑矩形可能互相重叠，取重叠最大者即可。
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorArea {
+    pub bounds: DipRect,
+    pub work: DipRect,
+}
+
+/// 两个矩形的重叠面积（不重叠为 0）。
+fn overlap_area(a: &DipRect, b: &DipRect) -> f64 {
+    let w = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+    let h = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    if w > 0.0 && h > 0.0 {
+        w * h
+    } else {
+        0.0
+    }
+}
+
+/// 两个矩形之间空隙的平方距离（相交 / 相接为 0）。
+fn gap_distance_sq(a: &DipRect, b: &DipRect) -> f64 {
+    let dx = (b.x - (a.x + a.width)).max(a.x - (b.x + b.width)).max(0.0);
+    let dy = (b.y - (a.y + a.height))
+        .max(a.y - (b.y + b.height))
+        .max(0.0);
+    dx * dx + dy * dy
+}
+
+/// 矩形落在哪块显示器上（A2-03，Electron `screen.getDisplayMatching` 的对位；Windows 上
+/// Chromium 走 `MonitorFromRect(MONITOR_DEFAULTTONEAREST)`）：
+/// 重叠面积最大者；与任何屏都不重叠（副屏拔掉、坐标漂出去）取空隙最近者；
+/// 同分取枚举顺序靠前的。没有显示器返回 `None`（调用方回落主屏）。
+#[must_use]
+pub fn display_matching(rect: &DipRect, monitors: &[MonitorArea]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, m) in monitors.iter().enumerate() {
+        let area = overlap_area(rect, &m.bounds);
+        if area > 0.0 && best.is_none_or(|(_, a)| area > a) {
+            best = Some((i, area));
+        }
+    }
+    if let Some((i, _)) = best {
+        return Some(i);
+    }
+    let mut nearest: Option<(usize, f64)> = None;
+    for (i, m) in monitors.iter().enumerate() {
+        let d = gap_distance_sq(rect, &m.bounds);
+        if nearest.is_none_or(|(_, n)| d < n) {
+            nearest = Some((i, d));
+        }
+    }
+    nearest.map(|(i, _)| i)
+}
+
 /// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitRequestPlan {
@@ -535,7 +592,7 @@ pub enum ExitRequestPlan {
 
 /// 退出请求的输入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // 六个独立的是非量，拆枚举反而难对照 TS
+// 六个独立的是非量，拆枚举反而难对照 TS
 pub struct ExitRequestInput {
     /// 这次请求是「最后一扇窗关了」触发的（Tauri `ExitRequested { code: None }`），
     /// 而不是显式 `app.exit(code)`（托盘「退出」/ 冒烟 / 恢复备份）。
@@ -1061,8 +1118,8 @@ impl WindowRecovery {
 #[cfg(test)]
 mod tests {
     use super::{
-        click_through_should_ignore, clipboard_poll_interval_ms, exit_request_plan,
-        hs_window_fingerprint, hs_window_to_vm, lost_window_rebuild_allowed,
+        click_through_should_ignore, clipboard_poll_interval_ms, display_matching,
+        exit_request_plan, hs_window_fingerprint, hs_window_to_vm, lost_window_rebuild_allowed,
         main_window_close_should_hide, next_deck_code, overlay_click_through_ignore,
         overlay_scene_flags, overlay_should_show, overlay_target_bounds, window_visibility_action,
         DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan, ExtraPanel, InteractiveRect,
@@ -1071,6 +1128,66 @@ mod tests {
     };
     use hm_core::types::{DipRect, HsWindowVM};
     use hm_memory::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> DipRect {
+        DipRect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn mon(x: f64, y: f64, width: f64, height: f64) -> super::MonitorArea {
+        super::MonitorArea {
+            bounds: rect(x, y, width, height),
+            work: rect(x, y, width, height - 40.0),
+        }
+    }
+
+    /// A2-03：Electron `screen.getDisplayMatching`（Windows 上是 `MonitorFromRect(…NEAREST)`）
+    /// 的对位——重叠面积最大者；都不重叠取最近；没有显示器为 `None`。
+    #[test]
+    fn display_matching_prefers_largest_overlap_then_nearest() {
+        let ms = [
+            mon(0.0, 0.0, 1920.0, 1080.0),
+            mon(1920.0, 0.0, 2560.0, 1440.0),
+        ];
+        assert_eq!(
+            display_matching(&rect(100.0, 100.0, 300.0, 600.0), &ms),
+            Some(0)
+        );
+        assert_eq!(
+            display_matching(&rect(2600.0, 100.0, 300.0, 600.0), &ms),
+            Some(1)
+        );
+        // 跨屏：主屏 20 px、副屏 280 px → 副屏
+        assert_eq!(
+            display_matching(&rect(1900.0, 100.0, 300.0, 600.0), &ms),
+            Some(1)
+        );
+        // 完全在外（副屏右侧更远处）→ 最近的是副屏
+        assert_eq!(
+            display_matching(&rect(9000.0, 100.0, 300.0, 600.0), &ms),
+            Some(1)
+        );
+        // 在主屏左侧外 → 主屏
+        assert_eq!(
+            display_matching(&rect(-900.0, 100.0, 300.0, 600.0), &ms),
+            Some(0)
+        );
+        // 副屏拔掉：原副屏坐标只剩主屏可选
+        assert_eq!(
+            display_matching(&rect(2600.0, 100.0, 300.0, 600.0), &ms[..1]),
+            Some(0)
+        );
+        assert_eq!(display_matching(&rect(0.0, 0.0, 10.0, 10.0), &[]), None);
+        // 零尺寸矩形（面板宽高缺失）按点处理：落在哪块屏里就是哪块
+        assert_eq!(
+            display_matching(&rect(2000.0, 10.0, 0.0, 0.0), &ms),
+            Some(1)
+        );
+    }
 
     fn base() -> OverlayShowInput {
         OverlayShowInput {

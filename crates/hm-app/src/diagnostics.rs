@@ -280,7 +280,9 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
     } else {
         Vec::new()
     };
-    let redacted = ctx.with(|c| c.settings.redacted());
+    // E1-09：诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
+    let redacted =
+        crate::settings::redact_settings_for_diagnostics(ctx.with(|c| c.settings.redacted()));
     let env = collect_environment(app, &iso);
     let environment = diagnostics_environment_text(&env);
     let state = collect_state(&ctx, &iso);
@@ -332,9 +334,12 @@ fn write_diagnostics_payload(
 ) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
     for (source, name) in logs {
-        let Ok(text) = std::fs::read_to_string(source) else {
+        // B4-13：按字节读、有损解码——日志尾行被截在多字节字符中间（进程被杀 / 正在写）时，
+        // 旧实现 `read_to_string` 整份跳过，诊断包里偏偏缺了出事那份日志（TS 是二进制复制）
+        let Ok(bytes) = std::fs::read(source) else {
             continue;
         };
+        let text = String::from_utf8_lossy(&bytes);
         let safe = crate::logging::redact_log_text(&text);
         if std::fs::write(out_dir.join(name), safe).is_ok() {
             files.push(name.clone());
@@ -487,6 +492,30 @@ mod tests {
             std::fs::read_to_string(out.join("settings.redacted.json")).expect("读脱敏设置");
         assert!(!settings.contains("still-secret"));
         assert!(settings.contains("token=***"));
+    }
+
+    /// B4-13：尾行被截在多字节字符中间的日志照样进诊断包（有损解码）——旧实现
+    /// `read_to_string` 整份跳过，偏偏缺了出事那份日志。
+    #[test]
+    fn payload_keeps_logs_with_a_torn_utf8_tail() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let source = dir.path().join("source.log");
+        let mut bytes = "[warn] 第一行\n[error] 第二行".as_bytes().to_vec();
+        bytes.extend_from_slice(&"截断".as_bytes()[..4]); // 截在「断」的中间
+        std::fs::write(&source, &bytes).expect("写日志夹具");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).expect("建输出目录");
+        let files = write_diagnostics_payload(
+            &out,
+            &[(source, "hearthmate.log".to_string())],
+            &serde_json::json!({}),
+            "environment",
+            &serde_json::Value::Null,
+        )
+        .expect("写诊断包");
+        assert!(files.contains(&"hearthmate.log".to_string()), "{files:?}");
+        let log = std::fs::read_to_string(out.join("hearthmate.log")).expect("读导出日志");
+        assert!(log.contains("第二行"));
     }
 
     /// EN-12：environment.txt 与设置里的主目录前缀换成 `<HOME>`（REVIEW §4.5 #7「脱敏后无绝对路径」）。

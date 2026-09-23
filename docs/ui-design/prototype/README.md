@@ -3,10 +3,13 @@
 按 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v1.1）画的 12 块画板，装配成一份可切换、可缩放的单文件 HTML。
 
 ```
-node scripts/build-prototype.mjs      # boards/*.html → prototype.html
+npm run build:prototype      # boards/*.html + 产品 CSS / 图标 → prototype.html
 ```
 
-直接用浏览器打开 `prototype.html` 即可：左侧 rail 切画板，右上角切 0.75×/1×/1.5× 缩放，`↑`/`↓` 翻画板。
+装配完用浏览器打开 `prototype.html`：左侧 rail 切画板，右上角切 0.75×/1×/1.5× 缩放，`↑`/`↓` 翻画板。
+
+`prototype.html` 是**装配产物，不入版本库**（2026-09-23，C3-21）：它内嵌产品的 CSS 与图标，产品样式
+每改一次入库的那份就过期一次，却没有任何检查会发现（原先入库 753 KB）。要看原型就现场装配一份。
 
 ## 为什么不是静态图
 

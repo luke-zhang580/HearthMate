@@ -90,7 +90,10 @@ pub fn dpi_ok(dpi: u32) -> bool {
 
 /// 组装上报对象；frame/client 不合法就整条判「没找到窗口」，宁可回落显示器逻辑也不发脏数据。
 /// 最小化是例外：此时矩形本来就无意义，但 minimized 这个事实本身要送出去（悬浮层要隐藏）。
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "协议 §3 hsWindow 的各字段逐个传入，便于与协议文档逐项对照"
+)]
 pub fn build_window(
     pid: u32,
     hwnd: u64,
@@ -188,6 +191,8 @@ mod imp {
 
     /// 侧车进程一启动就声明 per-monitor v2，之后所有矩形都是物理像素（协议 §3）。
     pub fn init_dpi_awareness() {
+        // SAFETY: 参数是系统定义的伪句柄常量，无指针入参；失败（已设过 / 清单里已声明）
+        // 只返回 FALSE，不影响进程状态，这里不关心结果。
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
@@ -199,14 +204,26 @@ mod imp {
         best_area: i64,
     }
 
+    /// `EnumWindows` 的回调。
+    ///
+    /// # Safety
+    ///
+    /// 只能由 [`find_main_window`] 经 `EnumWindows` 调用：`lparam` 必须是指向存活 `FindCtx` 的指针，
+    /// 且枚举期间没有别的引用指向它。
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam 是 find_main_window 栈上 FindCtx 的地址（见函数的 Safety 约定）；
+        // EnumWindows 同步回调，枚举结束前该 FindCtx 一直存活且只在这里被访问。
         let ctx = unsafe { &mut *(lparam as *mut FindCtx) };
         let mut pid: u32 = 0;
+        // SAFETY: hwnd 由系统枚举给出（窗口随时可能销毁，此时函数返回 0、pid 保持 0）；
+        // `pid` 是栈上 u32，函数只写它。
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        // SAFETY: 只读窗口属性，无指针入参；无效句柄返回 0。
         if pid != ctx.pid || unsafe { IsWindowVisible(hwnd) } == 0 {
             return TRUE;
         }
         // 工具窗 / 零尺寸窗不是主窗口（Unity 会建若干隐藏辅助窗）
+        // SAFETY: 只读窗口扩展样式，无指针入参；无效句柄返回 0。
         let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         if ex_style & WS_EX_TOOLWINDOW != 0 {
             return TRUE;
@@ -217,6 +234,7 @@ mod imp {
             right: 0,
             bottom: 0,
         };
+        // SAFETY: `r` 是栈上 RECT，函数只写这 16 字节；无效句柄返回 0。
         if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
             return TRUE;
         }
@@ -235,6 +253,8 @@ mod imp {
             best: std::ptr::null_mut(),
             best_area: 0,
         };
+        // SAFETY: 回调是本模块的 enum_proc，lparam 指向栈上的 `ctx`；EnumWindows 同步返回，
+        // 回调只在这期间被调用，`ctx` 活过整个调用且期间没有别的引用（满足 enum_proc 的约定）。
         unsafe {
             EnumWindows(Some(enum_proc), &mut ctx as *mut FindCtx as LPARAM);
         }
@@ -261,6 +281,7 @@ mod imp {
             right: 0,
             bottom: 0,
         };
+        // SAFETY: `wr` 是栈上 RECT，函数只写它；窗口已销毁时返回 0，按「没有窗口」处理。
         if unsafe { GetWindowRect(hwnd, &mut wr) } == 0 {
             return HsWindow::absent(ts);
         }
@@ -270,8 +291,10 @@ mod imp {
             right: 0,
             bottom: 0,
         };
+        // SAFETY: `cr` 是栈上 RECT，函数只写它；失败返回 0 时回落窗口矩形。
         let client = if unsafe { GetClientRect(hwnd, &mut cr) } != 0 {
             let mut origin = POINT { x: 0, y: 0 };
+            // SAFETY: `origin` 是栈上 POINT，函数原地改写这 8 字节。
             if unsafe { ClientToScreen(hwnd, &mut origin) } != 0 {
                 client_rect(
                     (cr.right - cr.left, cr.bottom - cr.top),
@@ -286,10 +309,13 @@ mod imp {
 
         let mut monitor: Option<MonitorRect> = None;
         let mut monitor_rect = Rect::default();
+        // SAFETY: 无指针入参；DEFAULTTONEAREST 下只要窗口还在就返回一块显示器，失败为空句柄。
         let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         if !hmon.is_null() {
+            // SAFETY: MONITORINFO 是纯 POD（整数与 RECT），全零合法；cbSize 随即按文档填好。
             let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
             mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            // SAFETY: hmon 非空；`mi` 是栈上结构体且 cbSize 正确，函数只写这块内存。
             if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
                 let m = rect_of(mi.rcMonitor);
                 let w = rect_of(mi.rcWork);
@@ -307,9 +333,13 @@ mod imp {
             }
         }
 
+        // SAFETY: 只读窗口样式，无指针入参；窗口已销毁时返回 0。
         let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+        // SAFETY: 只读窗口状态，无指针入参。
         let minimized = unsafe { IsIconic(hwnd) } != 0;
         let mut cloaked: u32 = 0;
+        // SAFETY: DWMWA_CLOAKED 的输出是一个 u32；传入栈上 `cloaked` 的地址与 size_of::<u32>()，
+        // 函数最多写这 4 字节；失败时返回非 0 的 HRESULT，按「未隐身」处理。
         let cloaked = unsafe {
             DwmGetWindowAttribute(
                 hwnd,
@@ -320,10 +350,13 @@ mod imp {
         } == 0
             && cloaked != 0;
 
+        // SAFETY: 只读窗口 DPI，无指针入参；无效句柄返回 0（dpi_ok 会拒掉）。
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let mut fg_pid: u32 = 0;
+        // SAFETY: 无参数，只返回一个句柄值（可能为空）。
         let fg = unsafe { GetForegroundWindow() };
         if !fg.is_null() {
+            // SAFETY: fg 非空；`fg_pid` 是栈上 u32，函数只写它。
             unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
         }
 
@@ -353,7 +386,6 @@ mod imp {
     /// 非 Windows 占位：侧车照常运行并输出 present=false，便于在开发机上跑协议与调度。
     pub fn init_dpi_awareness() {}
 
-    #[allow(dead_code)]
     pub fn find_main_window(_pid: u32) -> Option<u64> {
         None
     }

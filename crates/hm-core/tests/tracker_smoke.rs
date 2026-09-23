@@ -1,71 +1,18 @@
 //! `hm-core::tracker` 的公开面冒烟：金标覆盖的是「整串事件 → VM」，
 //! 这里补几条**单点语义**的断言，出问题时能直接指到分支。
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{CoinPlay, GraveKind};
-use indexmap::IndexMap;
 
-/// 最小卡库：按 id 建表，别名只做 `CORE_`/`VAN_` 回退。
-#[derive(Debug, Default)]
-struct TinyDb {
-    by_id: IndexMap<String, CardData>,
-}
-
-impl TinyDb {
-    fn with(cards: Vec<CardData>) -> Self {
-        Self {
-            by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
-        }
-    }
-}
-
-impl CardsDb for TinyDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        hm_core::card_id::card_id_lookup_keys(card_id)
-            .into_iter()
-            .find_map(|k| self.by_id.get(&k))
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.get_by_alias(card_id)
-            .and_then(|c| c.card_class.clone())
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    /// 构筑冒烟用不到战棋随从池（`bg_card` / `bg_card_by_alias` 走 trait 默认实现）。
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
+/// 最小卡库（共用替身，C3-14）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
+fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
+    MapCardsDb {
+        alias_lookup: true,
+        class_lookup: true,
+        ..MapCardsDb::from_cards(cards)
     }
 }
 
@@ -83,7 +30,7 @@ fn minion(id: &str, name: &str, cost: i64) -> CardData {
 const NOW: i64 = 1_789_819_200_000;
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    Tracker::new(Box::new(TinyDb::with(cards))).with_now(Box::new(|| NOW))
+    Tracker::new(Box::new(tiny_db(cards))).with_now(Box::new(|| NOW))
 }
 
 fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
@@ -108,6 +55,7 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         identity_changed: None,
         synthesized_snapshot: None,
         secret_triggered_in_play: None,
+        block_ctx: None,
     }
 }
 

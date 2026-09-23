@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 
 use crate::card_id::card_id_lookup_keys;
 use crate::collate::compare_card_name;
+use crate::rules::deck_model::SideboardKind;
 use crate::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
     OwnHandCardVM, SideboardGroupVM,
@@ -114,6 +115,7 @@ impl Tracker {
         self.active_hero_dbf = None;
         self.deck.clear();
         self.sideboards.clear();
+        self.sideboard_joined.clear();
         let Some(code) = code else {
             self.active_quality_key = String::new();
             return;
@@ -131,6 +133,7 @@ impl Tracker {
             self.active_hero_dbf = None;
             self.deck.clear();
             self.sideboards.clear();
+            self.sideboard_joined.clear();
             return;
         };
         // 英雄 dbf 只在这里解码一次（T-07）
@@ -143,6 +146,16 @@ impl Tracker {
             let m = self.sideboards.entry(sb.owner).or_default();
             let cur = m.get(&sb.card).copied().unwrap_or(0);
             m.insert(sb.card, cur + sb.count);
+        }
+        // 备牌区类型（deckModel.json，B2-02）：Commander Beatrix 的复制组卡时就进牌库，
+        // 按主牌条目记账（抽牌概率、剩余）；备牌区分组仍原样保留（弹层「组进去的牌」要用）
+        for sb in &def.sideboards {
+            if let Some(SideboardKind::Merge { copies }) = self.sideboard_kind_of(sb.owner) {
+                self.deck.add(sb.card, sb.count.saturating_mul(copies));
+                if !def.cards.iter().any(|(dbf, _)| *dbf == sb.card) {
+                    self.sideboard_joined.insert(sb.card);
+                }
+            }
         }
         // 套用已学习到的品质档案
         if let Some(stored) = self.quality.get(&self.active_quality_key) {
@@ -159,6 +172,55 @@ impl Tracker {
             && auto.as_ref().map_or(0, |a| a.seq) > self.used_queue_seq;
         if (self.cs.game.in_game || self.cs.game.result.is_some()) && !next_game_deck {
             self.recompute_remaining_from_history();
+            if self.cs.game.in_game && self.cs.game.during_mulligan == Some(false) {
+                self.consume_start_split_cards();
+            }
+        }
+    }
+
+    /// 备牌区主人的类型（`deckModel.json`，B2-02 / B2-18）：卡库里查得到主人就按卡牌 id，
+    /// 否则按 dbf（规则表里登记了主人的 dbfId）。
+    pub(crate) fn sideboard_kind_of(&self, owner_dbf: i64) -> Option<SideboardKind> {
+        let owner_id = self.cards.get_by_dbf(owner_dbf).map(|c| c.id.clone());
+        self.rules.sideboard_kind(owner_id.as_deref(), owner_dbf)
+    }
+
+    /// 「模块是主人一部分」的备牌区（Zilliax Deluxe 3000，B2-18）：主人的费用取备牌区各卡费用之和
+    /// （外观款 0 费不影响）。不是这种主人 / 备牌区为空时返回 `None`。
+    fn attached_owner_cost(&self, owner_dbf: i64) -> Option<i64> {
+        if self.sideboard_kind_of(owner_dbf) != Some(SideboardKind::Attached) {
+            return None;
+        }
+        let parts = self.sideboards.get(&owner_dbf)?;
+        let sum: i64 = parts
+            .iter()
+            .map(|(dbf, n)| {
+                self.cards
+                    .get_by_dbf(*dbf)
+                    .map_or(0, |c| c.cost.max(0).saturating_mul(*n))
+            })
+            .sum();
+        (sum > 0).then_some(sum)
+    }
+
+    /// 过了调度：开局把自己拆掉的牌（`deckModel.json` 的 `consumedAtStart`，B2-16）剩余归零。
+    /// 幂等（直接置 0，不做减法），日志若另有这张牌的离库记录也不会扣两次。
+    pub(crate) fn consume_start_split_cards(&mut self) {
+        let doomed: Vec<i64> = self
+            .deck
+            .values()
+            .filter(|e| e.remaining > 0)
+            .filter(|e| {
+                self.cards
+                    .get_by_dbf(e.dbf_id)
+                    .is_some_and(|c| self.rules.deck_consumed_at_start(&c.id))
+            })
+            .map(|e| e.dbf_id)
+            .collect();
+        for dbf in doomed {
+            if let Some(e) = self.deck.get_mut(dbf) {
+                e.remaining = 0;
+            }
         }
     }
 
@@ -180,6 +242,7 @@ impl Tracker {
         self.active_hero_dbf = None;
         self.deck.clear();
         self.sideboards.clear();
+        self.sideboard_joined.clear();
     }
 
     /// TS `recomputeRemainingFromHistory`（T-05）。
@@ -239,7 +302,10 @@ impl Tracker {
                     card_id: card.map(|c| c.id.clone()).unwrap_or_default(),
                     dbf_id: Some(e.dbf_id),
                     name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
-                    cost: card.map_or(0, |c| c.cost),
+                    // Zilliax 一类：卡库里本体 0 费，真实费用是模块之和（B2-18）
+                    cost: self
+                        .attached_owner_cost(e.dbf_id)
+                        .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
                     rarity: card.and_then(|c| c.rarity.clone()),
                     initial: e.initial,
                     remaining: e.remaining,
@@ -278,8 +344,20 @@ impl Tracker {
         let sideboards: Vec<SideboardGroupVM> = self
             .sideboards
             .iter()
+            // 并入牌库的备牌区（Beatrix）已在主列表里按条目记账，不再单列一组（B2-02）
+            .filter(|(owner_dbf, _)| {
+                !matches!(
+                    self.sideboard_kind_of(**owner_dbf),
+                    Some(SideboardKind::Merge { .. })
+                )
+            })
             .map(|(owner_dbf, card_map)| {
                 let owner = self.cards.get_by_dbf(*owner_dbf);
+                // 模块是主人一部分（Zilliax）：剩余跟随主人在牌库里的剩余，不等「单独打出」（B2-18）
+                let follow_owner = (self.sideboard_kind_of(*owner_dbf)
+                    == Some(SideboardKind::Attached))
+                .then(|| self.deck.get(*owner_dbf).map(|e| e.remaining))
+                .flatten();
                 let mut sb_cards: Vec<CardVM> = card_map
                     .iter()
                     .map(|(dbf, count)| {
@@ -292,10 +370,13 @@ impl Tracker {
                             cost: card.map_or(0, |c| c.cost),
                             rarity: card.and_then(|c| c.rarity.clone()),
                             initial: *count,
-                            remaining: sideboard_remaining(
-                                *count,
-                                self.sideboard_played(*dbf, &card_id),
-                            ),
+                            remaining: match follow_owner {
+                                Some(owner_left) => (*count).min(owner_left.max(0)),
+                                None => sideboard_remaining(
+                                    *count,
+                                    self.sideboard_played(*dbf, &card_id),
+                                ),
+                            },
                             premium: None,
                         }
                     })
@@ -397,6 +478,7 @@ impl Tracker {
             hand,
             runes,
             record: None,
+            model_tainted: self.cs.my_deck_model_tainted.then_some(true),
         })
     }
 

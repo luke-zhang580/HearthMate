@@ -14,8 +14,43 @@ import {
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
 import { isPointerHeld } from '../overlayFrame.js';
-import { addMarks, icon } from './ui.js';
+import { addMarks, icon, shape } from './ui.js';
+import { compactCount } from '../../../shared/format.js';
 import { arenaDraftModeAllowsOffer } from '../../../shared/arena.js';
+
+/**
+ * 选秀期没有可用候选时舞台上的一句原因（F2-10）：此前全屏悬浮层整片隐藏（「不挡画面」），
+ * 权限被拒 / 偏移失配 / 读不到候选在游戏里都表现为「什么都没有」。原因按可操作性排：
+ * 没开内存读取 → 权限被拒 → 偏移可能失配 → 读不到候选 → 仍在等待。
+ */
+function arenaDraftMissReason(state: AppState): string {
+  const mr = state.hs.memReader;
+  if (!state.settings.memoryReaderEnabled) return t('overlay.arenaDraftNeedMemory');
+  if (mr?.accessDenied) return t('arena.missAccessDenied');
+  if (mr?.offsetsSuspect) return t('arena.missOffsets');
+  if (mr?.arenaMiss) return t('arena.missNoCandidates');
+  return t('arena.offerWaiting');
+}
+
+/** 舞台只留一枚原因胶囊（`.arena-draft-miss`）：穿透、不占换牌区，配主窗参考榜指引 */
+function renderArenaDraftMiss(stage: HTMLElement, reason: string, fontScale: number): void {
+  const options = document.getElementById('arena-draft-options');
+  if (!options) return;
+  ui.arenaDraftPanel?.classList.add('hidden');
+  stage.classList.remove('hidden');
+  stage.setAttribute('aria-hidden', 'false');
+  stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
+  layoutArenaDraftStage(stage);
+  options.innerHTML = '';
+  const pill = document.createElement('div');
+  pill.className = 'arena-draft-miss';
+  pill.setAttribute('role', 'status');
+  pill.append(icon('i-info-f'));
+  const text = document.createElement('span');
+  text.textContent = `${reason} · ${t('arena.missRefHint')}`;
+  pill.append(text);
+  options.append(pill);
+}
 
 function hideArenaDraftUi(): void {
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -69,8 +104,59 @@ function appendArenaStat(
   const val = document.createElement('span');
   val.className = valueClass ? `value ${valueClass}` : 'value';
   val.textContent = valueText;
+  // §3.8 形状通道：影响值正 ▲ 负 ▼（颜色只是副通道，色盲 / 投屏下仍分得清）
+  if (valueClass === 'impact-pos') val.append(shape('good'));
+  if (valueClass === 'impact-neg') val.append(shape('bad'));
   cell.append(lab, val);
   host.append(cell);
+}
+
+/**
+ * 舞台格头行（§6.12，D1-13）：左「样本 2.4k」、右低样本「○ 样本少」。
+ * 舞台 pointer-events:none，挂在格子上的 tip 永远弹不出来——样本量与「样本少」必须直接写进格子，
+ * 不能再只靠整块降透明表达。三格里有一格要头行就三格都出，保持行高一致。
+ */
+function appendArenaCardHead(
+  stats: HTMLElement,
+  p: NonNullable<AppState['hs']['arenaOffer']>['cards'][number],
+): void {
+  const head = document.createElement('div');
+  head.className = 'arena-draft-card-head';
+  const sample = document.createElement('span');
+  sample.className = 'sample';
+  if (p.n != null && Number.isFinite(p.n)) {
+    sample.textContent = fmt('meta.sampleN', { n: compactCount(p.n) });
+  }
+  head.append(sample);
+  if (p.lowData) {
+    const low = document.createElement('span');
+    low.className = 'low';
+    low.append(shape('sample', 'pre'));
+    low.append(document.createTextNode(t('state.lowSample')));
+    head.append(low);
+  }
+  stats.append(head);
+}
+
+/** 舞台下方注记（§6.10 / §6.12）：统计模式 · 样本口径——舞台上没有 hover，出处只能直接写出来 */
+function arenaDraftNote(offer: NonNullable<AppState['hs']['arenaOffer']>): HTMLElement | null {
+  const bits = [
+    offer.statsMode === 'normal'
+      ? t('arena.mode.normal')
+      : offer.statsMode === 'underground'
+        ? t('arena.mode.underground')
+        : '',
+    offer.statsContext && offer.statsContext !== 'global'
+      ? fmt('arena.statsClass', { klass: t(`class.${offer.statsContext.toUpperCase()}`) })
+      : offer.statsContext === 'global'
+        ? t('arena.statsGlobal')
+        : '',
+  ].filter(Boolean);
+  if (!bits.length) return null;
+  const note = document.createElement('div');
+  note.className = 'arena-draft-note';
+  note.textContent = bits.join(' · ');
+  return note;
 }
 
 /** 上次写进舞台的几何键；未变则整帧不碰 style，拖拽中的舞台不会被状态推送拽回原位 */
@@ -118,6 +204,7 @@ function renderArenaDraftUnderCards(
   stage.style.setProperty('--arena-draft-font-scale', String(fontScale));
   layoutArenaDraftStage(stage);
   options.innerHTML = '';
+  const withHead = parents.some((p) => p.lowData || (p.n != null && Number.isFinite(p.n)));
   for (const p of parents) {
     const widget = document.createElement('section');
     widget.className = 'arena-draft-card-widget';
@@ -132,6 +219,7 @@ function renderArenaDraftUnderCards(
     }
     const stats = document.createElement('div');
     stats.className = 'arena-draft-card-stats';
+    if (withHead) appendArenaCardHead(stats, p);
     if (p.drawnImpact != null && Number.isFinite(p.drawnImpact)) {
       appendArenaStat(
         stats,
@@ -169,6 +257,8 @@ function renderArenaDraftUnderCards(
     widget.append(stats);
     options.append(widget);
   }
+  const note = arenaDraftNote(offer);
+  if (note) options.append(note);
   return true;
 }
 
@@ -242,7 +332,11 @@ function renderArenaDraftListPanel(
       row.classList.add('arena-offer-best');
       addMarks(row, ['i-ok-f']);
     }
-    if (p.lowData) row.classList.add('arena-offer-low-data');
+    if (p.lowData) {
+      // 低样本：通道 sample ○ 跟在胜率后（§6.12 solo 列表），不再整行降透明
+      row.classList.add('arena-offer-low-data');
+      row.querySelector('.pct')?.append(shape('sample'));
+    }
     if (p.isPackageCard) {
       row.classList.add('arena-offer-package');
       const mark = document.createElement('span');
@@ -285,6 +379,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   if (underCards && liveStage && !liveStage.classList.contains('hidden')) {
     layoutArenaDraftStage(liveStage);
   }
+  const missReason = arenaDraftMissReason(state);
   const fp = contentFp({
     lang: state.lang,
     offer,
@@ -292,6 +387,7 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
     cloud: !!state.settings.cloudStatsEnabled,
     underCards,
     fontScale,
+    missReason,
   });
   if (fp === lastFp.arena) return { drafting: true, dirty: false };
   lastFp.arena = fp;
@@ -299,8 +395,9 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   if (underCards) {
     if (offer && renderArenaDraftUnderCards(offer, fontScale))
       return { drafting: true, dirty: true };
-    // 全屏：尚未读到三张父卡时不挡画面（侧车等待中）
-    hideArenaDraftUi();
+    // 全屏：尚未读到三张父卡时只出一枚原因胶囊（F2-10），不再整片隐藏
+    if (liveStage) renderArenaDraftMiss(liveStage, missReason, fontScale);
+    else hideArenaDraftUi();
     return { drafting: true, dirty: true };
   }
   renderArenaDraftListPanel(offer, fontScale);

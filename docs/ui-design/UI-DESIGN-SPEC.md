@@ -4,6 +4,8 @@
 >
 > 事实基线（本次已在源码复核）：主窗 token 在 `src/renderer/styles/main.css:1-24`（`--bg / --surface / --accent / --green / --red / --orange / --radius 12 / --radius-sm 8 …`）；悬浮层 token 在 `src/renderer/styles/overlay.css:6-45`（`--hm-accent / --hm-green … --hm-glass: rgba(15,16,22,max(var(--panel-alpha,.86),.4))`，职业色 `.panel[data-klass]` 11 条 WoW 色）；`overlay.css` 含 38 处 px 字号、17 处 text-shadow；renderer 有 **94 处** `.title =` 写入；`OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos','overlaySize']`（settingsSchema.ts:304）；`SettingKind` 只有 lang / bool / num / str / posPx / posRatio / size / bounds / counterModes / version；`overlayOpacity` 范围 0.4–1、`overlayScale` 0.7–1.6、`overlayFontScale` 0.85–1.3；BrowserWindow `backgroundColor: '#131120'`（mainWindows.ts:380/596）；CSP `img-src` 已含 `data:` 不含 `file:`；测试锁 `renderShellFixes.test.ts` 锁定 `#builder-results .card-row` 六条字面声明、`.matches-filters input[type='search']` 三条、`body.solo-panel .panel` 三条、`html, body { color-scheme: dark }`、`.bg-place-wall{height:60px}`、`.panel-title{min-width:0}`、`.hand-chip.derived/.forged/.buffed` 无 box-shadow、`.arena-draft-stage` 无 transform / pointer-events:none；`overlayShouldShow` 在 `!inGame && !sceneGameplay && !arenaDrafting` 时返回 false（overlayPolicy.ts:46-58）；locale 932 键，`counterTip` 54 条。
 >
+> **2026-09-23 核对（C3-18）**：上面的「事实基线」是 2026-09-12 Electron 时代的快照（`mainWindows.ts` / `settingsSchema.ts` 等已随主进程归档）。正文里有一批类名、id 与令牌在源码中已被移除、改名或从未按此名落地——正文**不就地改名**，逐条对照见文末「附录 B」，冲突时以源码与附录 B 为准。
+>
 > 示例数据全部取自 `canvas/MOCK-DATA.md`（冰法 · 标准 vs 猎人 Rexxar#3124，回合 6，火球术 10.5%，战绩 56.3% 131/233，战棋 回合 9 伊利丹领先，竞技场 已选 12/30）。
 
 ---
@@ -96,7 +98,7 @@
 
 **文件与加载**：新建 `src/renderer/styles/tokens.css`，`index.html` 与 `overlay.html` 都在各自 css 之前引入。文件分三段：A 段 `--hm-*` 原语（深色默认值）；B 段 `html[data-base="light"]` 浅色覆盖（只覆盖本表标「浅」列有值的 token）；C 段旧名派生（`--surface: var(--hm-surface-1)` 等）。`main.css` 与 `overlay.css` 的 `:root` 块删除本地值，改为引用 tokens.css（仍在用的同名声明保留以便测试 grep，值改为 `var(--hm-*)`）。
 
-**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 12 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删（2026-09-22：`--red` 的最后一处引用 `td.loss` 改走 `--hm-err-text`，已删）。
+**旧名别名清除（2026-09-19 用户裁决，取代落地评审的「旧名是一等公民，永久保留，不排期删除」）**：全仓逐名 grep `var(--名)` 之后，零引用的自定义属性一律删声明；新代码只用 A–C 段令牌名，不得再往回加别名。C 段留下的 12 个（`--bg-2 / --surface / --surface-hover / --border / --text / --text-dim / --text-faint / --muted / --accent / --green / --radius / --radius-sm`）都仍有引用，随引用一起走——最后一处引用改完就删（2026-09-22：`--red` 的最后一处引用 `td.loss` 改走 `--hm-err-text`，已删）。**2026-09-23（D1-15）**：main.css 里这 12 个加 `--border-strong` 的最后 101 处引用全部改成 `--hm-*`，C 段与 main.css `:root` 别名块整体删除；`renderShellFixes.test.ts` 的 `.card-row` 字面锁同步改为 `--hm-*` 名。tokens.test 锁「渲染层零残留」。
 
 被删 30 个（实测口径，`src/renderer/styles/*.css` 五份全扫）：
 
@@ -152,8 +154,8 @@
 | `--hm-track` | `rgba(255,255,255,.08)` | `rgba(0,0,0,.08)` | 进度 / 胜率条 / 柱图 / 生命曲线的空轨道 | 新（UI-09） |
 | `--hm-line-focus` | `var(--hm-accent)` | 同 | focus-visible outline | 新 |
 | `--hm-text` | `#f2f2f4`（16.3:1 于 base） | `#1c1c1e`（15.2:1） | 一级文字 | `--text`、`--hm-label` |
-| `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.64)`（实效 `#5f5f66`，5.7:1） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
-| `--hm-text-3` | `rgba(242,242,244,.5)`（实效 `#848486`，4.9:1——11px 标注 / 版本号 / 指标标签 / 表头都用它，需满足 AA 4.5:1） | `rgba(28,28,30,.62)`（实效 `#6d6d70`，4.6:1） | 三级文字、占位、非活动图标 | `--text-faint`、`--hm-tertiary`、`--muted`（原未定义） |
+| `--hm-text-2` | `rgba(242,242,244,.64)`（实效 `#a2a2a4`，7.2:1） | `rgba(28,28,30,.74)`（base 上 6.8:1；2026-09-23 D1-08 随三级上调，保持二级深于三级） | 二级文字、标签 | `--text-dim`、`--hm-secondary` |
+| `--hm-text-3` | `rgba(242,242,244,.5)`（实效 `#848486`，4.9:1——11px 标注 / 版本号 / 指标标签 / 表头都用它，需满足 AA 4.5:1） | `rgba(28,28,30,.66)`（base 5.2 · 侧栏 5.05 · 卡片 5.05 · 输入框 4.98:1；.62 叠在卡片 / 侧栏 / 输入框上只有 4.41–4.47，D1-08） | 三级文字、占位、非活动图标 | `--text-faint`、`--hm-tertiary`、`--muted`（原未定义） |
 | `--hm-text-on-accent` | `#ffffff` | `#ffffff` | primary 按钮字 | 新 |
 | `--hm-text-on-tile` | `#ffffff` | `#ffffff` | 卡图 tile 上的名字 | 新 |
 | `--hm-text-shadow` | `0 1px 1px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)`（C 双层） | `none` | tile 上文字、gem 数字 | 新（替换 17 处字面 text-shadow） |
@@ -171,17 +173,18 @@
 | `--hm-accent-fill-hover` / `-active` | `#2668b7`（5.61:1）/ `#235fa6`（6.44:1） | `#1f5cb0`（6.53:1）/ `#1a4f99`（8.01:1） | primary hover / active：只往深走，任何一档白字都不低于 fill | 新 |
 | `--hm-accent-soft` | `color-mix(in srgb, var(--hm-accent) 14%, transparent)` | 同式 | 选中底、B 级区块底 2% | 新 |
 | `--hm-accent-line` | `color-mix(in srgb, var(--hm-accent) 45%, transparent)` | 同式 | 关联 / hover 1px inset | 新 |
-| `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1f5cb0` | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
+| `--hm-accent-text` | `#8fbfef`（9.4:1） | `#1a4f99`（压 accent-soft 叠输入框 5.4:1；`#1f5cb0` 仅 4.38，D1-08） | 深底上强调文字、`.foot-pill.deck` | 新（替换 `#8cc4ff / #9cc7ff / #7ab8ff`） |
 | `--hm-ok` | `#6fb07a`（7.1:1） | `#2e7a40`（4.7:1） | 成功状态；= 语义 good | `--green`、`--hm-green` |
-| `--hm-ok-text` | `#8fcf98`（10.0:1） | `#2e7a40` | 深底上 ok 文字 | 新 |
+| `--hm-ok-text` | `#8fcf98`（10.0:1） | `#256535`（压 ok-soft 叠卡片 / 侧栏 / 输入框 ≥4.7:1；D1-08） | 深底上 ok 文字 | 新 |
 | `--hm-warn` | `#d9a441`（8.1:1） | `#93601a`（4.8:1） | 需要处理；回合 ≥55s 段 | `--orange`、`--hm-orange`、`--hm-yellow`（原 `#ffd60a` 废） |
-| `--hm-warn-text` | `#e6bb62`（10.1:1） | `#93601a` | 深底上 warn 文字 | 新 |
+| `--hm-warn-text` | `#e6bb62`（10.1:1） | `#7d5214`（同上 ≥4.59:1） | 深底上 warn 文字 | 新 |
 | `--hm-err` | `#d05a4e`（4.6:1；悬浮层行底 `#23242b` 上 3.87:1） | `#b5453a`（4.9:1） | 错误；= 语义 bad；rope 段；**作文字一律用 `--hm-err-text`** | `--red`、`--hm-red`、`--danger`（原未定义） |
-| `--hm-err-text` | `#e88579`（7.0:1） | `#b5453a` | 深底上 err 文字 | 新 |
+| `--hm-err-text` | `#e88579`（7.0:1） | `#9c3a30`（同上 ≥4.58:1） | 深底上 err 文字 | 新 |
 | `--hm-info` | `var(--hm-accent)` | 同 | 信息提示（独立 token，不与 accent 混用于语义） | 新 |
 | `--hm-sample` | `#9a8fb0`（6.0:1） | `#6f6390`（4.9:1） | 示例 / 样本不足 / 估算 / 疑似 | `--hm-purple`（原 `#bf5af2`） |
-| `--hm-sample-text` | `#b9b0d0`（8.8:1） | `#6f6390` | 深底上 sample 文字 | 新 |
+| `--hm-sample-text` | `#b9b0d0`（8.8:1） | `#5e5380`（同上 ≥4.71:1） | 深底上 sample 文字 | 新 |
 | `--hm-unknown` | `#8a93a8`（5.9:1） | `#646b78`（4.8:1） | 未知 / 不可靠（永远配 1px dashed + 「?」） | 新 |
+| `--hm-unknown-text` | `color-mix(--hm-unknown 78%, #fff)` | `#545a66`（压 unknown-soft 叠卡片 / 侧栏 / 输入框 ≥4.71:1；D1-08） | unknown 徽章 / chip 文字 | 新 |
 | `--hm-mark` | `#cfd8ff`（13.0:1） | `#3a3f52` | marks 槽单色图标 | 新 |
 | `--hm-tone-resource` | `#64d2ff` | `#1f7fa8` | 仅计数器「资源」类值有语义时（默认不用） | `--hm-teal` |
 | `--hm-wr-high / -mid / -low` | `var(--hm-ok) / var(--hm-text-2) / var(--hm-err)` | 同 | 胜率三档（主窗与悬浮层统一，mid 不再黄） | 新 |
@@ -328,7 +331,7 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 | `--hm-gem-free / -common` | `#8a9099 → #5d636c` | 免费与普通同色 |
 | `--hm-gem-rare` | `#4a8ee8 → #2b64c4` | |
 | `--hm-gem-epic` | `#9a5bc9 → #6b3a94` | |
-| `--hm-gem-legendary` | `#e0a13a → #a86e14` | 不整行金框；宝石右上角 6px `i-star-f #f0c348`（`overlayRarityMarks` 默认开） |
+| `--hm-gem-legendary` | `#e0a13a → #a86e14` | 不整行金框；宝石右上角 6px `i-star-f #f0c348`（常开；`overlayRarityMarks` 开关未落地，2026-09-23 C2-17 从规范删去） |
 | `--hm-gem-unknown` | `#48484a → #3a3a3c` | 数字为「?」，配 1px dashed 外环 |
 
 宝石数字 `#fff` + `--hm-gem-text-shadow`；右侧 `inset -1px 0 0 rgba(0,0,0,.35)`。稀有度不出现在行边框 / 名字色。示例：冰法卡组里「血法师萨尔诺斯 2」「大法师安东尼达斯 7」「拉格纳罗斯 8」「阿莱克丝塔萨 9」金渐变 + 小星；「炎爆术 10」「寒冰屏障 3」紫渐变；「法术反制 3」「碧蓝幼龙 5」「暴风雪 6」「法力浮龙 1」蓝渐变。
@@ -405,9 +408,11 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 | 概率不可靠（drawOddsUnreliable） | unknown | 卡组页 `.note.unknown` + 悬浮层 pct 变 `--hm-unknown` + 「≤」 | 「抽牌概率不可靠 · 卡组与手牌不一致」 | pct 占位保留 34px |
 | 不支持模拟（战棋） | unknown | 结果条变虚线 + ? + 6 字原因 | 「不支持 · 双人模式」 | 不显示伪胜率 |
 | 未知牌 / 对手牌库推算不可靠 | unknown | 行尾「≤N」`--hm-text-2` + sep 前 ? | 「推算 ×12 · 已见 4」 | — |
-| 侧车未读到（内存侧车开但无数据） | unknown | 竞技场 / 战棋空态 | 「内存侧车未读到数据 · 重启炉石后重试」 | `.kv-act`「重试」 |
+| 侧车未读到（内存侧车开但无数据） | unknown | 竞技场 / 战棋空态；全屏选秀舞台出一枚原因胶囊 `.arena-draft-miss`（不再整片隐藏） | 按原因分说：「无权读取炉石进程」（`memReader.accessDenied`：炉石 / 战网以管理员运行或安全软件拦截）/「偏移可能已随补丁失配」/「没拿到三张候选」（`memReader.arenaMiss`，诊断串进状态页悬停）· 配「主窗「竞技场」页有高胜率选牌参考」 | `.kv-act`「重试」（F2-10） |
 | 侧车未开 / 云统计关 | info | dim 空态 + 深链 | 「需要开启内存侧车才能显示三选一」 | 按钮「去开启」→ `#set-memory-reader` 1.2s 高亮 |
-| 需重启炉石（logConfig.changed） | warn | 状态页行 + 引导第 2 步 | 「日志配置已写入 · 重启炉石后生效」 | `.kv-act`「我已重启」触发重检；检测到进程重启后自动变 ok（B） |
+| 需重启炉石（logConfig.changed） | warn | 状态页行 + 引导第 2 步 | 「已写入 · 炉石启动早于写入，需要重启炉石才开始记录」 | `.kv-act`「我已重启」触发当场重探；主进程按**炉石进程创建时间 vs 写入时间**判定，检测到新进程后自动变 ok，文件已合规不算数（F2-01） |
+| 炉石在跑却无对局日志（logsSilent） | warn | 状态页日志配置行 + 引导第 2 步 | 「炉石在运行但没有输出对局日志：请完全退出炉石后重新打开」 | 炉石启动满 60 s、最新会话目录无 Power.log 与 LoadingScreen.log 才报（F2-01） |
+| log.config 写入失败 | err | 状态页日志配置行 + 引导第 2 步 | 「配置失败：{原因}」 | `.kv-act`「重试」「复制配置」（剪贴板放入所需配置并提示粘贴路径，F2-01） |
 | 待落库（pending matches） | warn | `#st-pending-matches-row` | 「3 场对局待写入 · 稍后自动重试」 | — |
 | OBS 断开 / 认证失败 | warn | `#st-obs-row` | 「OBS 未连接 · 检查密码」 | `.kv-act`「去填密码」→ `#set-obs-password` |
 | 云端来源 / 统计模式 / 范围 | info | `.note.info` / 图例 chip | 「基于最近 2000 条活动集」 | — |
@@ -432,8 +437,8 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 - `#app` flex 不变。`#sidebar` 196px（820–999 宽仍 196，不折图标栏——中英文标签不裁切，B/D 的 64px 图标栏否决），底 `--hm-base-sidebar`，右 1px `--hm-line`。
 - `#logo`：`.logo-gem` 22×22 radius 6、底 `--hm-accent-soft` + 1px `--hm-accent-line`、内 `i-deck` 14px accent（去 `#64d2ff→#0a84ff` 渐变与阴影）；`app.title` 13/600。
 - `<nav>` 六个 `.nav-btn[data-tab]`：高 34、padding 0 12、radius 6、gap 2；结构 `<button class="nav-btn" data-tab="status"><svg class="ic"><use href="#i-status"/></svg><span data-i18n="nav.status">状态</span></button>`。默认 `--hm-text-2` + 图标 `--hm-text-3`；hover 底 `--hm-surface-hover` 文字 `--hm-text`；active（`aria-current=page`）底 `--hm-surface-active`、文字 `--hm-text`、图标 accent（无左色条）；focus-visible 2px accent outline。命名统一：nav 与页头同名 状态 / 卡组 / 卡组库 / 战绩 / 竞技场 / 设置（改 `status.title` 等键的值，不改键）。
-- 侧栏中部 `#health-pill`（加节点，只读，由状态页 render 同步）：24px 高胶囊、11/500：`i-ok-f`「运行正常」/ `i-warn-f`「2 项待处理」/ `i-err-f`「未找到炉石」；旅程未完成时替换为 `.readiness`「就绪 3 / 5」+ 4px 进度条 accent（D）；点击跳状态页。任何后台故障行出现时胶囊变 warn（B）。
-- `#sidebar-footer`：`#version` 11 `--hm-text-3` tabular 左 + 右侧 `#btn-lang-quick`（加节点，触发 `#set-lang` 同一 `api.setLang`）；有更新时版本号旁 `i-info-f` 点。
+- 侧栏中部 `#health-pill`（加节点，只读，由状态页 render 同步）：24px 高胶囊、11/500：`i-ok-f`「运行正常」/ `i-warn-f`「2 项待处理」/ `i-err-f`「未找到炉石」（仅安装目录报错时；其余 err 为「n 项错误」，与结论条同一条 err 行口径，F2-03）；旅程未完成时替换为 `.readiness`「就绪 3 / 5」+ 4px 进度条 accent（D）；点击跳状态页。任何后台故障行出现时胶囊变 warn（B）。
+- `#sidebar-footer`：`#version` 11 `--hm-text-3` tabular 左 + 右侧 `#btn-lang-quick`（加节点，触发 `#set-lang` 同一 `api.setLang`）；有更新时版本号旁 `i-info-f` 点。`#version` 是按钮（外观归零、悬停下划线），点击打开「关于」说明框（`#hm-info`，F2-14）：版本 + 构建提交号与日期（build.rs 注入）、数据目录 / 应用日志目录（「打开」走 `open-app-dir` 白名单）、版本与更新（配置了 `updateRepo` 才显示发行页地址与「检查更新」→ 深链 `#set-updates`；未配置如实写「本构建未配置发行来源」，D3）、数据来源与授权状态（HearthstoneJSON / CC0；Firestone 数据与端点「未获授权、仅供个人使用」；原型库；金标；暴雪版权，D-11，与 README / NOTICE 同口径）、反馈（导出诊断包）。状态页「偏移可能不匹配，等待适配」「原型库待更新」两行行尾给「关于 / 新版本」动作。
 - `#content`：`overflow:auto`；顶部 `#banner-stack`；每页 `.page-head`（sticky top 0，z 5，高 56，底 `--hm-base-elevated` + `backdrop-filter blur(14px)`——主窗唯一的玻璃，下 1px `--hm-line`，内含 h1 + 右侧 `.page-tools`）；820 宽时 sticky 关闭。
 - Electron `BrowserWindow.backgroundColor` 改 `#151517`（现 `#131120`）消首屏闪色；首屏前从 `localStorage` 读上次 skin token 先写 `documentElement.style`（C，防换肤闪色）。状态页 `.k` 空串不写默认中文（英文用户会先闪中文再被 `applyI18n` 覆盖），HTML 内放 `.skel` 48×12 占位条，`applyI18n` 写入后 CSS `.k:not(:empty) .skel { display:none }`；`.v` 的「—」改 `.skel` 60×12。
 - 托盘、全局热键、任务栏闪烁、DevTools、加载失败对话框、CSP meta 均为主进程能力，不改；CSP `img-src` 追加 `file:`（`data:` 已存在）。
@@ -444,17 +449,18 @@ overlay.ts 在写 `--panel-alpha` 的同一处注入 `--overlay-scale = overlayS
 
 **就绪旅程（D 五步，A 的卡体）**：`#onboard-card`（加节点 + TS）标题 15/600「五步开始」+ 右上 ghost「不再显示」。五行 40px，各行 = 20px 序号圆（未完成 1px `--hm-line-strong` 空心 / 完成 `--hm-ok` 实心 + `i-ok-f` / 出错 `--hm-err`——B）+ 标题 13/500 + 状态短语 12 `--hm-text-2` + 右侧动作按钮，完成态由现有 state 推导：
 1. 找到炉石安装目录：`hsPath ok` → 勾；否则「手动指定」→ 深链 `#set-hspath`。
-2. 写入日志配置：`logConfig.ok` → 勾；`changed` → warn「已写入 · 重启炉石后生效」+ 「我已重启」按钮触发重检；检测到进程重启后自动变绿（B）。
+2. 写入日志配置：`logConfig.ok` → 勾；`changed` → warn「日志配置已写入 · 炉石需要重启才开始记录」+ 「我已重启」按钮触发重检；检测到进程重启后自动变绿（B；F2-01 起按炉石进程创建时间客观判定，「我已重启」不再自证）；炉石在跑却无对局日志 → 不勾并提示；写入失败 → err +「重试」。
 3. 卡牌库：`cards.ready` → 勾；下载中 `i-loading` + 进度「12,431 / 12,431」。
 4. 预览悬浮层：按钮「预览」= `#btn-preview`；预览态下悬浮层显示 `.waiting-card` 教练行；用户关闭预览即勾（或曾 inGame）。
 5. 你想要多少信息：`.seg` 三段「精简 / 推荐 / 全部」（默认推荐），各段下一句 12px 说明（精简「只留卡组列表与回合」/ 推荐「常用区块与计数器」/ 全部「所有区块常显」）。选择即写入：精简 = `showEffects / showPlayOrder / showDiscover = false`、`counterModes` 全 auto、`showCounters = true`（**不动 `showSession`**：它同时控制主窗状态页今日会话摘要，关掉会让 §5.2 `.metric-strip` 首格变「—」）；推荐 = 当前 `defaultSettings`；全部 = `show* = true`、auto 类计数器改 always。写入前把被改动的键存 `prevSettingsSnapshot`（json ≤16KB）；`helpLevel` 记录档位。**只在 `onboardingDone=false` 首次显示时改写既有设置**；老用户升级时 `settingsMigrate` 设 `onboardingDone=true`、`helpLevel='all'` 不改现状（D）。
+卡片底部固定一条 `.note.info`（`#onboard-memory-note`）：内存读取默认开启，说明其用途（竞技场三选一 / 段位与战棋分 / 悬停高亮）与暴雪 EULA 数据挖掘条款风险，带「去设置」深链 `#set-memory-reader`（D-19 / F2-07）。
 五步全绿 → 400ms 后卡片折叠为 32px 行「已就绪 · 重看引导」；`onboardingDone=true`；侧栏进度消失。回滚入口唯一：设置 →「系统」组「引导」小节：「重新显示引导」「恢复上次设置」（读 `prevSettingsSnapshot`，空时 disabled）。
 
-**健康总览 `.status-hero`**（加节点）：一行 = 28px 状态图标 + 15/600 结论 + 右三按钮。结论由 render 汇总：err 存在 →「炉石未找到，请在设置中指定安装目录」+「去设置」；warn →「日志配置已写入，重启炉石后生效」；全 ok →「一切就绪，开一局即可看到悬浮层」。按钮：`#btn-preview`（primary `i-play`；on 态 secondary + `i-eye-off`「关闭预览」+ `aria-pressed`）、`#btn-refresh-cards`（`i-refresh`，失败 toast err，不再闪文字）、`#btn-open-logs`（`i-folder`）。
+**健康总览 `.status-hero`**（加节点）：一行 = 28px 状态图标 + 15/600 结论 + 右三按钮。结论由 render 汇总：err 存在 → 复述**第一条 err 行**（优先级：安装目录 → 游戏窗口（独占全屏）→ 日志配置 → 存档，其余按页面顺序）：是安装目录时用「未找到炉石 · 请在设置中指定安装目录」（自带去向）；其余写「{行名}：{短因}」，多条时追加「· 共 n 项错误」（F2-03：此前任何 err 都说成「未找到炉石」，把独占全屏 / 热键冲突 / 衍生关系失败的用户引去改安装目录）；warn →「有 n 项需要处理」；全 ok →「一切正常 · 等待对局」。按钮：`#btn-preview`（primary `i-play`；on 态 secondary + `i-eye-off`「关闭预览」+ `aria-pressed`）、`#btn-refresh-cards`（`i-refresh`，失败 toast err，不再闪文字）、`#btn-open-logs`（`i-folder`）。
 
 **四组**（加 `<section class="st-group" data-group>` 包裹，id 不动）：
-- 游戏：`#st-hspath #st-logsdir #st-process #st-scene #st-logconfig` + 底部 `status.tip` 改 `.note.info`。
-- 数据：`#st-cards #st-related-row #st-update-row #st-store-row #st-pending-matches-row #st-ingest-row #st-local-unresolved-row`。
+- 游戏：`#st-hspath #st-logsdir #st-process #st-scene #st-logconfig #st-overlay-row` + 底部 `status.tip` 改 `.note.info`。
+- 数据：`#st-cards #st-related-row #st-update-row #st-store-row #st-pending-matches-row #st-catchup-row #st-ingest-row #st-local-unresolved-row`（`#st-catchup-row`：冷启动追赶历史日志时的 info 行「正在追赶历史日志：扫描 / 回放 x / y MB（n%）」，空闲隐藏，C2-08）。
 - 集成：`#st-obs-row #st-twitch-row #st-http-overlay-row #st-http-token-row #st-cloud-row #st-mem-row #st-mem-arena-row`。
 - 系统：`#st-hotkey-row #st-autolaunch-row`。
 CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启用任何集成时整组消失）。组标题 h2 13/600 `--hm-text-2` + 右侧计数 chip「2 项注意」；无异常时右侧 11px `--hm-text-3`「正常」。
@@ -510,8 +516,8 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | 外观（新） | 主题画廊 → `#set-skin-base` → `#set-skin-bg-mode` / `#set-skin-bg-color` / `#btn-skin-bg-pick` / `#set-skin-bg-mask` / `#set-skin-bg-blur` / `#set-skin-bg-fit` → `#set-skin-accent` + 6 色点 → **`#set-opacity` / `#set-scale` / `#set-font-scale`（连同 `-v` 数值节点从悬浮层组 DOM 移入，不复制）** → `#set-skin-class-scheme` → `#set-skin-semantic-scheme` → 高级 JSON `#set-skin-json` 折叠 → 「全部重置外观」「另存为预设」；右侧 sticky `.skin-preview` 240×140 |
 | 悬浮层 | `#set-overlay`、**`#set-extra-windows`**（留在此组——引导评审）、`#set-showopp`、`#set-clickthrough`、`#set-hotkey`（捕获框）、`#set-notify-turn`、`#set-turn-sound`、`#set-turn-volume`、`#btn-reset-overlay`（从数据组移入）；组尾静态「图例与说明」折叠面板（收录 `overlay.secretHint / turnBudgetTip / turnRope / matchClock` 与 54 条 `counterTip`——锁定态兜底） |
 | 模块 | 14 个 show*：卡组面板小节 `#set-show-counters / -grave / -timer / -effects / -playorder / -discover / -session / -handmarks`；对手与战棋小节 `#set-show-secrets / -opphand / -oppdeckguess / -bg / -bgsim` |
-| 计数器 | `fieldset.counter-modes-wrap`：54 行按 tone 五小节（回合 / 对局 / 资源 / 部落 / 卡牌）可折叠，默认只展开「已改动 n 项」（D）；每行 36：label 13 + `i-question`（`data-tip` = counterTip）+ 两个 select 88（我方 / 对手，`aria-label` 保留；对手不可用「—」disabled）；`#counter-modes-search` 常驻；表头 sticky；select `.seg-like`（always 字 accent-text、never 字 text-3） |
-| 系统 | `#set-lang`、`#set-autodetect`、`#set-hspath`（失败原因「仅支持本地盘符绝对路径（如 D:\Hearthstone）」）、`#set-tray`、`#set-autolaunch`、`#set-clipboard`、`#set-updates`（+`#set-updates-nosource`）、`#set-cloud-stats` + `#set-constructed-rank / -constructed-time / -bg-time / -arena-time`（子项 `.dep-cloud`；`settings.bgMmrHint` 作 `#set-bg-time` 的 hint、`settings.arenaTimeSliceHint` 作 `#set-arena-time` 的 hint）、`#set-memory-reader`（「实验」sample 徽章）；小节「引导」：「重新显示引导」「恢复上次设置」「信息量：精简 / 推荐 / 全部」`.seg`（与首启第 5 步同源；**设置页里每次切换都改写 show* / counterModes，且每次改写前先把被改动键刷新进 `prevSettingsSnapshot`**——§5.2 的「只在首次」限制只针对首启卡片） |
+| 计数器 | `fieldset.counter-modes-wrap`：54 行按 tone 五小节（回合 / 对局 / 资源 / 部落 / 卡牌）可折叠，默认只展开「已改动 n 项」（D）；每行 36：label 13 + `i-question`（`data-tip` = counterTip）+ 两个 select 88（我方 / 对手，`aria-label` 保留；对手不可用「—」disabled）；`#counter-modes-search` 常驻；表头 sticky；select（`.seg-like` 着色未落地，2026-09-23 D1-15 删死样式） |
+| 系统 | `#set-lang`、`#set-autodetect`、`#set-hspath`（右侧「浏览…」`#btn-hspath-browse` 走目录选择，主进程校验：选中 exe 取父目录、选成上一级自动落到 Hearthstone 子目录；失败原因就地显示：形状「仅支持本地盘符绝对路径」/ 目录不存在 / 不是炉石目录，主进程随帧下发 `hs.hsPathRejected`——F2-05）、`#set-tray`、`#set-autolaunch`、`#set-clipboard`、`#set-updates`（+`#set-updates-nosource`）、`#set-cloud-stats` + `#set-constructed-rank / -constructed-time / -bg-time / -arena-time`（子项 `.dep-cloud`；`settings.bgMmrHint` 作 `#set-bg-time` 的 hint、`settings.arenaTimeSliceHint` 作 `#set-arena-time` 的 hint）、`#set-memory-reader`（「实验」sample 徽章；说明写清用途与暴雪 EULA 数据挖掘条款风险，不再写「需 .NET 编译 sidecar」；普通模式平铺行里也有它，与云统计并列——D-19 / F2-07）；小节「引导」：「重新显示引导」「恢复上次设置」「信息量：精简 / 推荐 / 全部」`.seg`（与首启第 5 步同源；**设置页里每次切换都改写 show* / counterModes，且每次改写前先把被改动键刷新进 `prevSettingsSnapshot`**——§5.2 的「只在首次」限制只针对首启卡片） |
 | 主播工具 | `#set-streamer-mode`、`#set-streamer-mask-always`（`.dep-streamer`）、OBS：`#set-obs-enabled` 主开关 + `#set-obs-url / -password / -allow-remote`（`.dep-obs`）、Twitch：`#set-twitch` + `-channel / -nick / -oauth`（`.dep-twitch`）、浏览器源：`#set-http-overlay` + `-port / -url` + `#btn-http-overlay-copy` + `#btn-http-overlay-rotate`（danger + modal，`.dep-http`）；`settings.streamerModeHint` 126 字拆 3 条 hint |
 | 数据 | `#set-record-friendly`（+`-label / -hint`）、`#btn-clear-matches`（`.btn.danger` + modal）+ `#clear-matches-msg`、`settings.clearMatchesHint` 218 字拆「备份与恢复说明」折叠（3 行 + 「查看恢复说明」）；`settings.hint` 拆 4 条各归所属组 |
 
@@ -548,7 +554,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 1. `i-sliders`「调整」→ `.tools-pop`（面板内绝对定位 200px，radius 8，底 `--hm-pop-bg`，1px `--hm-line-strong`，`--hm-shadow-2`，padding 8）：三行「点击循环」分段档（无 range 控件）：不透明度 `.4 / .55 / .7 / .85 / 1`（写 `overlayOpacity`）、字号 `.9 / 1 / 1.15`（写 `overlayFontScale`）、缩放 `.8 / .9 / 1 / 1.15 / 1.3`（写 `overlayScale`——**仅在特性开关 `INPANEL_SCALE` 打开时显示**，默认隐藏）；第四行「固定高度」toggle（写 `overlaySizeDeck.h`，前缀 `overlaySize` 已放行）、「重置本面板位置」（写 `overlayPos*`，已放行——C）；底部「更多设置…」→ IPC `focusMain('settings', 'set-opacity')`。
 2. `i-layers`「区块」→ `.tools-pop` 列出本面板 C 级区块的**折叠 / 展开**开关（走既有本地 collapse 键 `drawStatsCollapsed / gcMine / fxMine / poMine / secrets / grave`，不写 show*）+ 底部「显示 / 隐藏区块…」→ IPC 深链 `#set-show-*`。
-3. `i-lock`「锁定穿透」→ 单向：写 `clickThroughLocked=true`；**主反馈在悬浮层**：锁前工具条上方 `.tip` 行提示一次「锁定后需在主窗或热键解锁」（B），锁后 `.tip` 行变「已锁定 · 按 Alt+H 或在设置解锁」1.6s 后随工具条一起隐去；主窗 toast 同文案作次要反馈（用户在游戏内，主窗在后），经 IPC `notifyMain('locked')`（列入 §9.2 ⑧）。
+3. `i-lock`「锁定穿透」→ 单向：写 `clickThroughLocked=true`；**主反馈在悬浮层**：锁前工具条上方 `.tip` 行提示一次「锁定后鼠标穿透悬浮层、工具条隐藏，只能在托盘菜单或主窗解锁；再点一次锁定」（B），锁后 `.tip` 行变「已锁定（鼠标穿透）· 在托盘菜单「锁定鼠标穿透」或主窗解锁」1.6s 后随工具条一起隐去；主窗 toast 同文案作次要反馈并带「解锁」动作（用户在游戏内，主窗在后），经 IPC `notifyMain('locked')`（列入 §9.2 ⑧）。**全局热键不是锁定键**：它绑的是整层显示 / 隐藏（`overlayEnabled`，落盘），文案不得写「按热键解锁」（F2-02）；普通模式设置页平铺行含「锁定悬浮层」，状态页在锁定 / 关闭悬浮层时出 `#st-overlay-row`（锁定 info +「解锁」、关闭 warn +「重新启用」）。
 4. `i-question`「图例」→ `#card-pop` 文字模式渲染图例列表（§6.5）。
 
 **写入路径**（落地评审）：`settingsSchema.ts` 新增 `OVERLAY_INPANEL_KEYS = ['overlayOpacity','overlayFontScale','clickThroughLocked'] as const`（显式枚举，不加前缀），`isOverlayWritableKey(key) = 前缀匹配 || INPANEL_KEYS.includes(key)`；`preload-overlay.ts` 同步；主进程仍 `sanitize`（范围钳制）；`settingsSchema.test` 补三键断言 + 「其余键拒绝」断言。**退化路径**：若安全评审否决，1 的三行改为「打开设置」深链（IPC `focusMain('settings', id)`），2 / 4 本地态不受影响，3 改为「打开设置」。`overlayScale` 放行与否单列议题（§11）。
@@ -559,7 +565,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 - 行 2：`#deck-runes` 三枚 14px `.rune-chip` + `#deck-sub` chip 化（`.sub-chip` .81em/500 底 `rgba(var(--hm-surface-rgb)/.5)` radius 4，各 ≤6 字：「法师」「标准」「先手」+ 本机 W-L（MOCK 未给本机战绩，示例显示「—」）；超出按 先后手 > W-L > 格式 > 职业 从右截断——TS 拆段；第一档只加 `text-overflow`）。示例头部：● 冰法 · 标准 ｜ `i-heart-f` 24 · `i-sword` 0 · `i-spell` +1 · `i-mana` 6/6 ／ 法师 · 标准 · 先手 · —（示例只写图标 id，不用 ✧ / ♥ 等字符）。
 - `#turn-line`（局外 `:empty` 隐藏）：左 `.turn-no`「回合 6」.885em/500；`.turn-who` 胶囊——我的回合 = `--hm-accent-soft` 底 + `--hm-accent-text` 字 + 实心圆「我方回合」（accent 已定义为「当前」；不用 ok，避免 deuteranopia 方案下 ok 变蓝与 accent 混淆、也不把「我方」读成「良好」）；对手 = `rgba(surface/.5)` 底 `--hm-text-2` + 空心圆「对手回合」；结算 `.turn-result` 「胜」ok / 「负」err 700 带字；右 `#turn-elapsed` tabular「07:12 · ⏱ 00:41」（`i-timer`）；底 2px `.turn-progress`（normal `--hm-accent` / ≥55s `--hm-warn` / ≥75s `--hm-err` rope 闪 6 次 opacity，时钟文字 err 700）。示例：进度 55%（41/75s）。`overlay.turnBudgetTip` 35 字与 `overlay.turnRope`（拉绳）、`overlay.matchClock` 三条孤儿键进时钟 `data-tip` 键值表（引导评审点名）。我方回合时整行底 `color-mix(in srgb, var(--hm-accent) 4%, transparent)` **纯色**（不用渐变——原则 5 的 >120px 渐变禁令；不用 ok）；`showTimer` 关时只留回合号与胶囊。
 
-### 6.3 卡牌行规范（`.row` 27px / `.hm-cardrow` 主窗 34px / `.pop-rel-row` 26px 共用 CSS 变量 `--row-h / --gem-w / --name-size`）
+### 6.3 卡牌行规范（`.row` 27px / `.hm-cardrow` 主窗 34px 共用 CSS 变量 `--row-h / --gem-w / --name-size`；规划中的 `.pop-rel-row` 26px 未落地——弹层关联牌走 `.pop-rel-grid` 卡面，2026-09-23 D1-15 删其样式）
 
 结构不变 `[.shade][.gem][.name][.marks（新，可选）][.cnt][.pct]`，从左到右固定槽位：
 
@@ -657,7 +663,7 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 
 ### 6.13 等待态与结算态
 
-**等待态**（A 结构，落地评审触发条件）：`body[data-phase="waiting"]`，由 overlay.ts 在 `!inGame && (overlayPreview || solo)` 时设置（非预览非 solo 时窗口本就隐藏；不改 `overlayShouldShow`）。`#deck-panel` 只显示 header + `.waiting-card`（加节点于 body 内）：`i-status` 20 `--hm-text-3` + 「等待对局」.92em/600 + 状态行「炉石运行中 · 主界面」（复用 `status.scene`）或「未检测到炉石」warn；`.coach` 三行 .81em `--hm-text-2`：「拖动标题栏移动 · 右下角拉伸」「悬停卡牌看大图，Ctrl 固定」「Alt+H 隐藏 / 显示悬浮层」；底部「打开设置」按钮（IPC 让主窗聚焦设置页）；`overlayHintsSeen ≥3` 后 coach 行不再出现（跨启动生效——否决 B 的会话计数）。**写入方是主进程**：悬浮层 / solo 渲染进程每次展示 coach 行只发 IPC `overlayHintShown()`（无参数、无键名），主进程 `sanitize` 后把 `overlayHintsSeen` 自增（上限 9）并落盘，再经 `state.settings` 广播回来；悬浮层 preload 不放行 `overlayHintsSeen`（它既不在 `OVERLAY_INPANEL_KEYS` 三键内也不是 `overlayPos*/overlaySize*` 前缀，§6.1 / §7.5 的「其余键拒绝」保持不变）。预览模式下奥秘 / 调度示例数据带「示例」chip。**局内无卡组**（`inGame` 且 deck 空，`overlay.noDeck`）：`body[data-phase="nodeck"]`，复用 `.waiting-card` 结构，图标 `i-deck`、标题「未检测到卡组」、coach 行「在主窗粘贴卡组码」+「打开设置」按钮改为「打开卡组页」（IPC `focusMain('deck')`）；`#turn-line` 仍显示。战棋 `bg.waiting` / 竞技场 `arena.offerWaiting` 空态改用同一 `.waiting-card` 结构。**否决**：ready-chip、8s 结算延时。
+**等待态**（A 结构，落地评审触发条件）：`body[data-phase="waiting"]`，由 overlay.ts 在 `!inGame && (overlayPreview || solo)` 时设置（非预览非 solo 时窗口本就隐藏；不改 `overlayShouldShow`）。`#deck-panel` 只显示 header + `.waiting-card`（加节点于 body 内）：`i-status` 20 `--hm-text-3` + 「等待对局」.92em/600 + 状态行「炉石运行中 · 主界面」（复用 `status.scene`）或「未检测到炉石」warn；`.coach` 三行 .81em `--hm-text-2`：「拖动标题栏移动 · 右下角拉伸」「悬停卡牌看大图，Ctrl 固定」「按 {hotkey} 显示 / 隐藏整个悬浮层（会记住）」（按当前热键写；热键留空时改为「托盘菜单「悬浮层」可显示 / 隐藏整个悬浮层」，F2-02）；底部「打开设置」按钮（IPC 让主窗聚焦设置页）；`overlayHintsSeen ≥3` 后 coach 行不再出现（跨启动生效——否决 B 的会话计数）。**写入方是主进程**：悬浮层 / solo 渲染进程每次展示 coach 行只发 IPC `overlayHintShown()`（无参数、无键名），主进程 `sanitize` 后把 `overlayHintsSeen` 自增（上限 9）并落盘，再经 `state.settings` 广播回来；悬浮层 preload 不放行 `overlayHintsSeen`（它既不在 `OVERLAY_INPANEL_KEYS` 三键内也不是 `overlayPos*/overlaySize*` 前缀，§6.1 / §7.5 的「其余键拒绝」保持不变）。预览模式下奥秘 / 调度示例数据带「示例」chip。**局内无卡组**（`inGame` 且 deck 空，`overlay.noDeck`）：`body[data-phase="nodeck"]`，复用 `.waiting-card` 结构，图标 `i-deck`、标题「未检测到卡组」、coach 行「在主窗粘贴卡组码」+「打开设置」按钮改为「打开卡组页」（IPC `focusMain('deck')`）；`#turn-line` 仍显示。战棋 `bg.waiting` / 竞技场 `arena.offerWaiting` 空态改用同一 `.waiting-card` 结构。**否决**：ready-chip、8s 结算延时。
 
 **结算态**：对局结束时 `#turn-line` 只显示 `.turn-result`「胜」/「负」700 + 「本局 07:12 · 思考 2:40 / 3:05」；显隐时机仍由主进程决定，渲染层不延时。
 
@@ -804,13 +810,13 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 |---|---|---|---|
 | 按钮 `.btn` | 高 32、padding 0 14、**`border-radius: var(--hm-radius-sm)`（6，不是旧名 `--radius-sm` 8）**、13/500、gap 6（图标 16）；icon-only 28 / 24（悬浮层 20）；**结构**：`<svg class="ic">` + `<span data-i18n>`，`data-i18n` 永不挂在 `<button>` 本体（§2.4 按钮结构） | primary（底 `--hm-accent-fill` 字 `#fff`；hover `--hm-accent-fill-hover`；active `--hm-accent-fill-active`——三档白字都 ≥4.5:1）/ secondary（底 surface-1 + 1px line；hover surface-hover；active surface-active）/ ghost（无底无边 text-2；hover surface-hover 字 text）/ danger（ghost 变体字 err-text + 1px err-line；hover err-soft）/ disabled .45 / loading（`i-loading` + disabled 保宽）/ focus-visible 2px accent outline offset 2 / toggle（secondary + `aria-pressed` + accent-soft 底 accent-text 字） | `--hm-accent* / --hm-surface-* / --hm-err*` |
 | 文本输入 / textarea | 高 32（textarea min 72）、padding 0 10、radius 6、底 surface-3、1px line、13 text、placeholder text-3 | hover line-strong / focus 1px accent + `0 0 0 3px accent-soft` / disabled .45 / invalid 1px err + `.form-msg.err` / readonly 透明 + 虚线 / search 前缀 `i-search` + 右 `i-close` / password 右 `i-eye` 兄弟按钮 + 已设置态 / hotkey 捕获态 1px accent + placeholder | `--hm-surface-3 / --hm-line* / --hm-accent*` |
-| select | 高 32、radius 6、底 surface-3、1px line、右 `i-chevron-down` 12 text-3（data-URI mask）、option 底 `--hm-base-elevated` | 同输入；`.seg-like`（计数器矩阵）always 字 accent-text / never 字 text-3 | 同上 |
+| select | 高 32、radius 6、底 surface-3、1px line、右 `i-chevron-down` 12 text-3（data-URI mask）、option 底 `--hm-base-elevated` | 同输入；（`.seg-like` 计数器矩阵着色未落地，已删）always 字 accent-text / never 字 text-3 | 同上 |
 | 开关 `.switch` | 轨 36×20 radius 999 底 `rgba(120,120,128,.36)`、knob 16 白 shadow-1 | on 轨 accent / disabled .45 / focus-visible 轨外 2px accent / 右侧 16px 保存点 | `--hm-accent / --hm-shadow-1` |
 | 滑杆 `.range-wrap` | 轨 4px radius 2 底 `rgba(255,255,255,.14)`、已填 accent（linear-gradient 按 value）、thumb 16 白 1px line-strong shadow-1；右值 42px 12 tabular text-2 | hover thumb 18 / focus-visible thumb 外 3px accent-soft / disabled .45 | `--hm-accent` |
 | 分段 `.seg` | 容器 32 radius 6 底 surface-3 padding 2；项 padding 0 12 13/500 text-2 radius 4 | 选中底 `--hm-base-elevated` 字 text shadow-1 / focus-visible | 用于 精简 / 推荐 / 全部、纯色 / 图片、深 / 浅、卡组库导航 |
 | 卡片 `.card` | 底 surface-1、1px line、radius 12、padding 16 18、**无阴影**；h2 15/600 + `.card-tools`；卡内不嵌套卡片，二级只用 hairline + h3（D） | `.is-sticky` 右列 | `--hm-surface-1 / --hm-line` |
 | 指标卡 `.metric` | min-width 160、padding 14 16、底 surface-1、1px line、radius 12；label 11/400 text-3 上、value 32/700 `--hm-font-num` tabular、副行 12 text-2 + 形状；`.mini` 20/600 | 空值「—」text-3 / 骨架 / 只在有语义时上色 | `--hm-wr-* / --hm-ok / --hm-err` |
-| 表格 `.table` | 100% collapse 13；th 11/500 text-2 padding 8 10 上下 1px line-strong sticky top；td padding 8 10 下 1px line；行 36 | hover surface-hover / `tr[role=button]` focus-visible inset 2px accent / 展开行底 surface-1 radius 8 / 空态 td `.note` / 横向溢出容器 `overflow-x:auto` | |
+| 表格 `.table` | 100% collapse 13；th 11/500 text-2 padding 8 10 上下 1px line-strong sticky top；td padding 8 10 下 1px line；行 36 | hover surface-hover / 战绩行 `tr.match-row:focus-visible > td` inset 2px accent（上下每格、左右只画首尾格；行在横向滚动容器里，outline 会被裁，2026-09-23 D1-21）/ 展开行底 surface-1 radius 8 / 空态 td `.note` / 横向溢出容器 `overflow-x:auto` | |
 | 条形统计 `.bar-stats` | 行 24 grid 72px 1fr 64px；label 12 text-2 + `.klass-tile` 16；track 6 radius 4 底 `--hm-track`；fill wr 三色；text 11 tabular 右 + 形状 | 空 `.note` | `--hm-wr-*` |
 | 图表 | 柱 radius 2 gap 6、底轴 1px line-strong、网格 `--hm-grid`、标签 11 text-3、图例 8px 方块 + 11 文字、hover `data-tip`；颜色只用 accent（数量）、ok / tie / err（构成）；折线 stroke 2 accent + area 12%；无 3D / 渐变 / 阴影 / 纹理 | 空态 `.note` / 骨架 | |
 | 徽章 `.badge` | 18 高 radius 4 padding 0 6 11/600；状态 `-soft` 底 + `-text` 字；≤4 字 | ok / warn / err / info / sample / unknown（「实验」「示例」「重抽中」「进行中」「推荐」「样本少」） | 六态 token |
@@ -912,9 +918,9 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 |---|---|---|---|
 | `nav.` / `*.title` | 0 | 值统一（不新增键） | — |
 | `onboard.` | 24 | `title`「五步开始」、`step.hsPath / logConfig / cards / preview / helpLevel`（5）、`hint.hsPath / logConfig / logConfigChanged / cards / preview`（5）、`act.manualPath / restarted / preview`（3）、`dismiss`「不再显示」、`done`「已就绪 · 重看引导」、`reshow`「重新显示引导」、`restorePrev`「恢复上次设置」、`helpLevel.lean / recommended / all`（3）、`helpLevel.leanDesc / recommendedDesc / allDesc`（3） | `hint.logConfigChanged` = "Log config written · restart Hearthstone to apply" |
-| `status.` | 13 | `hero.ok / warn / err`（3）、`group.game / data / integrations / system`（4）、`attention`「{n} 项注意」、`normal`「正常」、`health.ok`「运行正常」、`health.pending`「{n} 项待处理」、`health.err`「未找到炉石」、`readiness`「就绪 {n} / 5」 | `hero.err` = "Hearthstone not found — set the install folder in Settings" |
+| `status.` | 13 | `hero.ok / warn / err`（3）、`group.game / data / integrations / system`（4）、`attention`「{n} 项注意」、`normal`「正常」、`health.ok`「运行正常」、`health.pending`「{n} 项待处理」、`health.err`「未找到炉石」、`health.errors`「{n} 项错误」、`hero.errRow` / `hero.errRows`「{row}：{reason}（· 共 {n} 项错误）」、`readiness`「就绪 {n} / 5」 | `hero.err` = "Hearthstone not found — set the install folder in Settings" |
 | `act.` | 8 | `restarted`「我已重启」、`manualPath`「手动指定」、`fillPassword`「去填密码」、`goSettings`「去设置」、`enable`「去开启」、`retry`「重试」、`openBackup`「打开备份目录」、`why`「了解原因」 | `openBackup` = "Open backup folder" |
-| `tools.` | 14 | `adjust / blocks / lock / legend / opacity / fontSize / scale / pinHeight / resetPos / moreSettings / showBlocks`（11）、`lockedToast`「已锁定 · 按 Alt+H 或在设置解锁」、`lockHint`「锁定后需在主窗或热键解锁」、`backToOverlay`「回到叠加层」 | `lockedToast` = "Locked · press Alt+H or unlock in Settings" |
+| `tools.` | 14 | `adjust / blocks / lock / legend / opacity / fontSize / scale / pinHeight / resetPos / moreSettings / showBlocks`（11）、`lockedToast`「已锁定（鼠标穿透）· 在托盘菜单「锁定鼠标穿透」或主窗解锁」、`lockHint`「锁定后鼠标穿透悬浮层、工具条隐藏，只能在托盘菜单或主窗解锁；再点一次锁定」、`backToOverlay`「回到叠加层」 | `lockedToast` = "Locked (click-through) · unlock from the tray menu or the main window" |
 | `legend.` | 17 | `title`、`ch1 … ch5`（5）、`mark.created / gift / forged / stolen / buffed / linked`（6）、`shape.good / bad / neutral / unknown / sample`（5） | `ch4` = "Faded row = used up / excluded / seen" |
 | `skin.` | 61 | `group`「外观」、`presets`、`preset.<id>.name` ×9 + `preset.<id>.desc` ×9（slate / ink / charcoalGold / deepSea / ivory / highContrast / colorblind / streamer / photo）、`base / bgMode / color / image / pick / remove / mask / maskLow / blur / fit / accent / classScheme / semanticScheme / advanced / validate / format / import / export / generate / clear / resetAll / saveAsPreset / restorePrev`（23）、`msg.ok / msg.err / msg.warn`（3）、`fallbackReason`、`imageFailed`「背景图加载失败，已改用纯色」、`imageMissing`「背景图文件缺失」、`tooBig / badExt / empty`（图片选择三类失败）、`reselect`「重新选择」、`blurNote`「模糊仅作用于底图」、`lightMinAlpha`「浅色下最低 .55」、`opacityClamped`「主播干净预设下不透明度固定为 1」、`hueGuard`「强调色与状态色过近，已改用 {c}」、`contrastFixed`「已自动提亮 {n} 个颜色」、`contrastFallback`「已回退：对比不足」、`zipHint`「含图片将打包 ZIP」、`v1SemanticOnly`「v1 语义层只接受 scheme」 | `preset.ivory.desc` = "Light base; light-glass overlay, best for a solo window or a second screen" |
 | `toast.` | 12 | `imported / saved / exported / backedUp / shared / copied / cleared / loadMoreFailed / settingFailed / locked / imageFailed / undo` | `loadMoreFailed` = "Couldn't load older records" |
@@ -996,3 +1002,26 @@ CSS `.st-group:not(:has(.kv:not(.hidden))) { display:none }`（集成组未启�
 | S18 deuteranopia sample 撞 warn | 建议 | 修：sample → `#a394c9` | §3.8、§7.3 |
 
 TOKENS.css 同步改动：`--hm-text-3`（深 .5 / 浅 .62）；兜底公式改 `--fs` 变量式（14 处）；`.rune-chip` / `.bg-bignum small` / `#streamer-mask` 去 px；`.hud-pill.spell`、`.turn-who.mine`、`#turn-line.mine`、`.bg-tier`、`.hand-chip.derived / .created`、`.hand-chip-arc .badge-ic` 换 token；`.panel-tools` 定位 + `.panel-sub-row` 预留；`.dep-overlay` 页级 `:has`；`.skin-card.selected` 1px；`.t-list-title`；`.k .skel` 规则；`--hm-panel-mask` 注释标 .3–.9。
+
+## 附录 B · 与现行源码的偏差（2026-09-23 核对，C3-18）
+
+脚本扫描本文所有 `.class` / `#id` / `--hm-*` 引用，对照 `src/renderer/**`（ts / css / html / svg）与 `src/shared/**`。正文保留原名作设计记录，这里标出现状。
+
+### B.1 已移除或改名的类名与 id
+
+| 正文里的名字 | 出现处 | 现状 |
+| --- | --- | --- |
+| `#hand-marks` / `#hand-marks-handle` / `.hand-marks-arc` / `.hand-chip-arc`（含 `.hand-chip-arc .badge-ic`） | §6 手牌弧形条、§8 组件表、§9 字面声明保留清单、TOKENS 同步改动 | 34e2bb7 移除弧形条；U10（2026-09-22）以 `#opp-hand-markers`（`.ohm-stage`）/ `#opp-hand-markers-handle`（`.ohm-handle`）/ `.ohm-chip` 恢复对手手牌标记层。正文所说的 `.hand-marks-arc .hand-chip-arc { transform … }`「字面保留（测试锁）」已不成立，对应的锁随之改写 |
+| `.bg-combat-tools` / `.bg-board-io` / `.bg-resim-moves`（以及 `.bg-sim-detail` 的重摆 / 最优站位 / 导入导出） | §6 战棋面板 ③、solo 面板 | 战斗模拟不移植（ROADMAP R1），TD-06 删除；剩余 `BgVM.sim*` 契约与 `showBgSim` 按 D-5 删除 |
+| `.draw-stats` / `.draw-stats-head` / `.mull-head` / `.hand-block` / `.chip-label` / `.bg-stat` / `.badge-ic` | §6 卡组 / 对手 / 战棋面板、§9 落地路径 | 源码中不存在：实现时改用了别的类名（如调度区是 `.mull-row` / `.mull-pill` / `.mulligan-*`，手牌区是 `.hand` / `.hand-head` / `.hand-chip`），以源码为准 |
+| `.row-bar` / `.panel-explain` / `.ready-chip` / `.panel-quick` / `.blurb` / `.page-blurb` | §0.2 否决表、§11 开放项 | 否决项，本来就不应存在于源码；`.row-bar` 仍是 §11 的 v2 开放项 |
+
+### B.2 已删除的设计令牌
+
+2026-09-19 按 U6「只保留仍被 `var()` 引用的」清理（4deaede）后，下列正文引用的令牌在源码里已没有定义或引用：
+`--hm-alpha-floor`、`--hm-glass-min`（这两条本是 §0.2 否决项）、`--hm-divider`、`--hm-ease`、`--hm-fill`、`--hm-fill-hover`、`--hm-glass-top`、`--hm-hairline`、`--hm-inset`、`--hm-label`、`--hm-secondary`、`--hm-tertiary`、`--hm-radius`、`--hm-shadow`、间距阶 `--hm-sp-1` ~ `--hm-sp-7`，以及色名 `--hm-red` / `--hm-green` / `--hm-orange` / `--hm-yellow` / `--hm-teal` / `--hm-purple` / `--hm-pink`（语义色改走 `--hm-ok` / `--hm-err` / `--hm-warn` 等与各自的 `-text` / `-fill` 派生）。现行令牌以 `src/renderer/styles/tokens.css` 为准。
+
+### B.3 其它
+
+- 图标：本目录 `icons.svg` 是设计稿时的 85 枚；产品 sprite `src/renderer/icons.svg` 其后新增到 91 枚，以产品为准。
+- 高保真原型 `prototype/prototype.html` 改为装配产物、不入版本库（`npm run build:prototype`，见 `prototype/README.md`）。

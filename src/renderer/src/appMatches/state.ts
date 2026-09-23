@@ -47,6 +47,8 @@ export const st = {
   matchesLastResult: '',
   matchesLastRequestedStreamerMode: null as boolean | null,
   matchesCacheStreamerMode: null as boolean | null,
+  /** 当前缓存对应的（主播模式|筛选键）：版本号刷新时同一范围才合并保留更早页（D1-17） */
+  matchesCacheScope: null as string | null,
   /** 战绩请求序号：主播模式切换或状态突发时丢弃乱序旧响应。 */
   matchesFetchSeq: 0,
   /** 在途分页请求键（主播模式|筛选键）：同键非 force 调用不再重复发 get-match-page（R-26） */

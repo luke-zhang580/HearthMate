@@ -12,7 +12,6 @@
 /* ---- 面板骨架 ---- */
 .panel {
   --bz: var(--body-zoom, 1);
-  position: relative;
   width: 280px;
   min-width: 220px;
   max-width: 420px;
@@ -37,9 +36,6 @@
   transform: scale(var(--overlay-scale, 1));
   transform-origin: top left;
   font-variant-numeric: tabular-nums;
-}
-.panel.fullh {
-  height: calc(82vh / var(--overlay-scale, 1));
 }
 .panel > * {
   position: relative;
@@ -106,10 +102,6 @@
   gap: 6px;
   min-width: 0;
 }
-/* [LOCK] `.panel-title { min-width: 0 }` */
-.panel-title {
-  min-width: 0;
-}
 .panel-title,
 #deck-title,
 #opp-title {
@@ -120,6 +112,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* D2-04：标题不许被胶囊组挤到宽 0。卡组名可长可短，给个下限；对手标题是固定短词
+   （「对手」/「Opponent」），整词不缩 */
+#deck-title {
+  min-width: 4em;
+}
+#opp-title {
+  flex: none;
+}
 .panel-sub-row {
   height: calc(18px * var(--bz));
   display: flex;
@@ -129,12 +129,23 @@
   overflow: hidden;
   padding-right: calc(92px * var(--bz));
 } /* 为工具条常驻预留 4×20 + 3×2 + 6；#deck-sub 从右截断 */
+/* D2-04：胶囊组可收缩（原 `flex: none` 压过 overlay.css 的 `.panel-hp { flex: 0 1 auto }`，
+   对手有护甲 + 手牌 + 牌库 + 奥秘时 298px 塞进 262px 的行，标题宽 0、末枚越出面板）。
+   放不下的胶囊整枚折到第二行，被单行高度裁掉——不出半枚。DOM 次序即删减次序：
+   生命 → 攻 / 法伤 / 法力 → 手牌 → 牌库 → 奥秘，队尾的牌库数、奥秘数与底栏 / 奥秘框重复，
+   先让出去；完整数值仍在胶囊组的键值表 tooltip 里。 */
 .hud-pills,
 #deck-hp,
 #opp-hp {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
 }
 .hud-pill {
   display: inline-flex;
@@ -237,8 +248,7 @@
   background: var(--hm-surface-hover);
   color: var(--hm-text);
 }
-html[data-locked='true'] .panel-tools,
-.panel.locked .panel-tools {
+html[data-locked='true'] .panel-tools {
   display: none;
 }
 body.solo-panel .panel-tools {
@@ -444,32 +454,6 @@ body.solo-panel .panel-tools {
   flex-direction: column;
   gap: 2px;
 }
-.rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 6px;
-  border-top: 1px solid var(--hm-line);
-  padding-top: 2px;
-} /* C 级 */
-.block.stage {
-  border-top: 0;
-  margin-top: 0;
-  padding: 2px;
-  border-radius: var(--hm-radius-md);
-  background: color-mix(in srgb, var(--hm-accent) 2%, transparent);
-} /* B 级 */
-.block.stage .sep {
-  color: var(--hm-accent-text);
-}
-.block.collapsed > :not(.sep) {
-  display: none;
-}
 /* ---- ⑥ 计数器 ---- */
 .panel-counters {
   display: flex;
@@ -482,7 +466,6 @@ body.solo-panel .panel-tools {
   opacity: 1;
 }
 .counter-badge {
-  --tone-text: var(--hm-text);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -551,9 +534,6 @@ body.solo-panel .panel-tools {
 .foot-pill b {
   color: var(--hm-text);
 }
-.foot-pill.deck {
-  color: var(--hm-accent-text);
-}
 .foot-pill .ic {
   width: 12px;
   height: 12px;
@@ -583,9 +563,6 @@ body.solo-panel .panel-tools {
 }
 .resize-grip:hover {
   color: var(--hm-accent);
-}
-body.solo-panel .resize-grip {
-  display: none;
 }
 
 /* ---- 手牌 chip（面板）与弧形 chip ---- */
@@ -647,14 +624,6 @@ body[data-phase='nodeck'] .panel-counters {
 }
 
 /* ---- 战棋 .bg-* ---- */
-.bg-env {
-  display: grid;
-  grid-template-rows: repeat(2, minmax(20px, auto));
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 2px 0;
-}
 .bg-chip {
   display: inline-flex;
   align-items: center;
@@ -692,9 +661,6 @@ body[data-phase='nodeck'] .panel-counters {
   border-color: var(--hm-accent-line);
   color: var(--hm-accent-text);
 }
-.bg-hp-curve {
-  height: 28px;
-}
 .bg-hp-curve .me {
   stroke: var(--hm-ok);
   stroke-width: 3;
@@ -706,12 +672,6 @@ body[data-phase='nodeck'] .panel-counters {
   fill: none;
 }
 .bg-hero-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(30px * var(--bz));
-  padding: 0 4px;
-  border-radius: var(--hm-radius-md);
   background: var(--hm-row-bg);
 }
 .bg-hero-row.me {
@@ -748,16 +708,6 @@ body[data-phase='nodeck'] .panel-counters {
 .bg-place.bottom {
   background: var(--hm-err-soft);
   color: var(--hm-err-text);
-}
-.bg-hero-row .name {
-  flex: 1;
-  min-width: 0;
-  font-weight: 500;
-  --fs: 0.92em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .bg-hero-row .me-dot {
   width: 6px;
@@ -810,7 +760,6 @@ body[data-phase='nodeck'] .panel-counters {
   flex-direction: column;
   gap: 4px;
   padding: 4px 0;
-  border-top: 1px solid var(--hm-line);
 }
 .bg-combat-block .head {
   height: 20px;
@@ -847,9 +796,6 @@ body[data-phase='nodeck'] .panel-counters {
 }
 .bg-ratio.unsupported {
   background: repeating-linear-gradient(90deg, var(--hm-unknown) 0 4px, transparent 4px 8px);
-}
-.bg-ratio.computing {
-  background: var(--hm-skel);
 }
 .bg-bignums {
   display: flex;
@@ -893,19 +839,12 @@ body[data-phase='nodeck'] .panel-counters {
   color: var(--hm-unknown);
 }
 .bg-sim-detail {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .bg-sim-detail.ok {
   color: var(--hm-ok-text);
-}
-.bg-combat-cols {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 6px;
 }
 .bg-combat-cols .row {
   --row-h: 26px;
@@ -917,19 +856,6 @@ body[data-phase='nodeck'] .panel-counters {
   justify-content: space-between;
   font-size: 0.81em;
   color: var(--hm-text-2);
-}
-.bg-pool-block .row {
-  --row-h: 26px;
-  --gem-w: 22px;
-}
-.bg-pool-block .row .gem {
-  background: var(--hm-gem-common);
-}
-.bg-pool-block .row .rem {
-  font-size: 0.81em;
-  color: var(--hm-text-2);
-  margin-right: 6px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 竞技场舞台 ---- */
@@ -1051,12 +977,6 @@ body[data-phase='nodeck'] .panel-counters {
   align-items: center;
   z-index: 2;
 }
-.arena-offer-low-data .head::after {
-  content: '○ 样本少';
-  font-size: 1vh;
-  color: var(--hm-sample-text);
-  flex: none;
-}
 .arena-draft-note {
   font-size: 0.9vh;
   color: var(--hm-text-3);
@@ -1108,21 +1028,10 @@ body[data-phase='nodeck'] .panel-counters {
 
 /* ---- 独立窗口 ---- */
 body.solo-panel {
-  background: var(--hm-base);
   margin: 0;
 }
-/* [LOCK] `body.solo-panel .panel {` 三条 + `.panel-header { -webkit-app-region: drag }` */
+/* 圆角 / 边框 / 投影清零与可拖标题栏只在 overlay.css 写一份（renderShellFixes P1-2 锁在那边；D1-15 去重） */
 body.solo-panel .panel {
-  border-radius: 0;
-  border: none;
-  box-shadow: none;
-}
-body.solo-panel .panel-header {
-  -webkit-app-region: drag;
-}
-body.solo-panel .panel {
-  width: 100%;
-  height: 100%;
   max-width: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1131,4 +1040,17 @@ body.solo-panel .panel {
 }
 body.solo-panel #streamer-mask {
   display: none;
+}
+
+/* ---- 今日会话行（卡组面板：W-L；战棋面板：四项，D2-24）----
+   `.sep` 是 nowrap 的 flex 行：文字包在 .txt 里才能省略号截断，完整内容在 tip */
+.session-recap {
+  min-width: 0;
+  overflow: hidden;
+}
+.session-recap > .txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

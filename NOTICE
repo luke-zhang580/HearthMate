@@ -1,0 +1,140 @@
+HearthMate — NOTICE / 声明
+================================================================================
+
+中文
+----
+
+1. 非官方工具
+
+   HearthMate 是非官方的第三方工具，与暴雪娱乐（Blizzard Entertainment, Inc.）没有任何
+   关联，也未获其认可或赞助。《炉石传说》（Hearthstone®）及相关名称、标识是暴雪娱乐的
+   商标或注册商标。
+
+2. 许可证的适用范围
+
+   HearthMate 的源代码以 MIT 许可证发布（见 LICENSE）。MIT 许可证**只覆盖代码**，不覆盖
+   下列卡牌数据、卡图与第三方数据；随包第三方软件的许可证见 THIRD-PARTY-NOTICES.txt。
+
+3. 卡牌数据与卡图：版权归暴雪娱乐
+
+   卡牌名称、文本、数值与卡图 © Blizzard Entertainment, Inc. 保留所有权利。
+   - data/cards-snapshot-zhCN.json.gz、data/cards-snapshot-enUS.json.gz：取自 HearthstoneJSON
+     （https://hearthstonejson.com）的卡牌数据裁剪快照；运行期从 api.hearthstonejson.com 更新。
+     HearthstoneJSON 声明其数据 "Copyright © Blizzard Entertainment - All Rights Reserved"。
+   - 卡图：不随安装包分发，运行期从 art.hearthstonejson.com 下载并缓存在本机用户目录；
+     品质卡（金卡等）图片另从 static.firestoneapp.com 与炉石官网卡牌库返回的图片地址获取。
+   - data/related-cards.json：炉石官网卡牌库（hearthstone.blizzard.com）公开页面接口里的
+     衍生关系（childIds / parentId）快照。
+   - data/rules/：本项目依据卡牌文本整理的规则表（卡牌 id 与文本出自上述暴雪数据）。
+   - 运行期对 hearthstone.blizzard.com 的请求（卡牌库检索、标准卡池、战棋排行榜）使用的是
+     官网页面接口，**不是**暴雪授权的开发者 API（Blizzard Developer API），也没有获得暴雪
+     授权。
+
+4. Firestone（Zero to Heroes）数据与接口：未获授权，仅供个人使用
+
+   - data/firestone-pack.json：从 Firestone（Overwolf 应用）安装包中提取的关联牌、具名分组与
+     统计接口地址。Firestone 应用本体没有开源许可证；其服务条款不允许复制、改编、制作衍生
+     作品或分发其服务内容。
+   - data/archetypes.json：依据 Firestone 公开统计生成、再人工维护的对手原型库。
+   - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
+     统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
+     扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
+   - **上述数据与接口的使用未获 Zero to Heroes 授权，仅供个人使用。** 公开发行前必须取得其
+     书面许可（contact@zerotoheroes.com），或从安装包中移除这些数据并停用相关接口。
+   - crates/hm-memory 读取竞技场信息时参考了 Firestone 以 MIT 许可证开源的
+     unity-spy-.net4.5 中所用的游戏对象字段路径与偏移值，代码为独立的 Rust 实现，未包含
+     Firestone 应用本体的代码（详见 THIRD-PARTY-NOTICES.txt）。
+
+5. 其他来源
+
+   - unityspy（MIT，https://github.com/hackf5/unityspy）：crates/hm-memory 的 Mono 结构读取
+     算法与偏移常量的来源，许可证全文见 THIRD-PARTY-NOTICES.txt。
+   - HearthSim：卡组码（deckstring）格式与 GameTag 名称参考 HearthSim 社区的公开描述；
+     fixtures/golden 中取自 HearthSim hsreplay-test-data 的真实对局日志以 CC0-1.0 发布
+     （仅用于测试，不随安装包分发）。
+   - @firestone-hs/reference-data（MIT）：仅作开发依赖，用于测试交叉核对，不进安装包。
+   - data/meta-stats.json：合成的占位样本，不是真实统计，默认不显示。
+
+6. 游戏客户端
+
+   HearthMate 读取炉石客户端写出的本地日志；「内存读取」（默认开启，可关闭）以只读方式
+   访问游戏进程内存，不注入、不写内存、不代替玩家操作。暴雪最终用户许可协议对第三方工具
+   有限制条款，请自行评估并承担使用风险。
+
+
+English
+-------
+
+1. Unofficial tool
+
+   HearthMate is an unofficial third-party tool. It is not affiliated with, endorsed or
+   sponsored by Blizzard Entertainment, Inc. Hearthstone® and related names and marks are
+   trademarks or registered trademarks of Blizzard Entertainment, Inc.
+
+2. Scope of the license
+
+   HearthMate's source code is released under the MIT License (see LICENSE). The MIT
+   License covers the code only; it does not cover the card data, card images and
+   third-party data listed below. Licenses of bundled third-party software are in
+   THIRD-PARTY-NOTICES.txt.
+
+3. Card data and images: © Blizzard Entertainment
+
+   Card names, text, stats and artwork © Blizzard Entertainment, Inc. All rights reserved.
+   - data/cards-snapshot-zhCN.json.gz, data/cards-snapshot-enUS.json.gz: trimmed snapshots
+     of card data from HearthstoneJSON (https://hearthstonejson.com), refreshed at runtime
+     from api.hearthstonejson.com. HearthstoneJSON states its data is "Copyright © Blizzard
+     Entertainment - All Rights Reserved".
+   - Card images are not shipped in the installer. They are downloaded at runtime from
+     art.hearthstonejson.com and cached locally; premium (golden etc.) images are also
+     fetched from static.firestoneapp.com and from image URLs returned by the official
+     Hearthstone card library.
+   - data/related-cards.json: a snapshot of the related-card links (childIds / parentId)
+     from the public card library on hearthstone.blizzard.com.
+   - data/rules/: rule tables compiled by this project from card text (card ids and text
+     come from the Blizzard data above).
+   - Runtime requests to hearthstone.blizzard.com (card library search, standard set list,
+     Battlegrounds leaderboards) use the website's own endpoints, not the licensed Blizzard
+     Developer API, and are not authorized by Blizzard.
+
+4. Firestone (Zero to Heroes) data and endpoints: not licensed, personal use only
+
+   - data/firestone-pack.json: related-card links, named groups and statistics endpoint
+     addresses extracted from the Firestone (Overwolf) application package. The Firestone
+     application has no open-source license, and its terms of service do not allow
+     copying, adapting, creating derivative works of, or distributing its service.
+   - data/archetypes.json: an opponent-archetype table generated from Firestone public
+     statistics and then maintained by hand.
+   - At runtime, "cloud stats" (on by default, can be turned off in Settings) fetch public
+     aggregate statistics from static.zerotoheroes.com; premium card images come from
+     static.firestoneapp.com; at startup, if Firestone (Overwolf extension) is installed
+     locally, its installed package is read to extract related-card data into HearthMate's
+     user data folder.
+   - **This use of Firestone data and endpoints is not licensed by Zero to Heroes and is
+     for personal use only.** Before any public distribution, obtain written permission
+     (contact@zerotoheroes.com) or remove this data from the installer and disable these
+     endpoints.
+   - crates/hm-memory consulted the game-object field paths and offset values used in
+     Firestone's MIT-licensed unity-spy-.net4.5; the code is an independent Rust
+     implementation and contains no code from the Firestone application (see
+     THIRD-PARTY-NOTICES.txt).
+
+5. Other sources
+
+   - unityspy (MIT, https://github.com/hackf5/unityspy): source of the Mono structure
+     walking algorithm and offset constants in crates/hm-memory; full license text in
+     THIRD-PARTY-NOTICES.txt.
+   - HearthSim: the deckstring format and GameTag names follow the HearthSim community's
+     public descriptions; real game logs under fixtures/golden taken from HearthSim's
+     hsreplay-test-data are CC0-1.0 (tests only, not shipped in the installer).
+   - @firestone-hs/reference-data (MIT): development dependency for test cross-checks only,
+     not shipped in the installer.
+   - data/meta-stats.json: synthetic placeholder samples, not real statistics; hidden by
+     default.
+
+6. Game client
+
+   HearthMate reads the local log files written by the Hearthstone client. The memory
+   reader (on by default, can be turned off) accesses the game process read-only: no
+   injection, no memory writes, no automated play. Blizzard's End User License Agreement
+   restricts third-party tools; evaluate and accept the risk yourself.

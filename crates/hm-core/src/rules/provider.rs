@@ -28,6 +28,7 @@
 //! | `libram_reduction_on_play` / `_on_death` | [`LIBRAM_REDUCTION_ON_PLAY`] / [`LIBRAM_REDUCTION_ON_DEATH`] |
 //! | `pool_kind_of` | [`RuleSet::pool_kind_of`] |
 //! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
+//! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
 //!
 //! 四个默认方法（`ids_touch_counter` / `count_played_against` / `count_died_against` /
 //! `libram_reduction_total`）**不覆盖**：它们在 trait 里就是按
@@ -49,6 +50,7 @@ use crate::tracker::rules_api::{
 use crate::types::OracleKind;
 
 use super::deck_affect::DeckAffectRule;
+use super::deck_model::SideboardKind;
 use super::gen_pool::GenPoolFilter;
 use super::pools::{DrawPoolFilter, PoolKind};
 use super::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
@@ -151,6 +153,7 @@ fn tag_kind_out(kind: PlayerCounterTagKind) -> ApiTagKind {
         K::CthunHeart => ApiTagKind::CthunHeart,
         K::Imbue => ApiTagKind::Imbue,
         K::Starship => ApiTagKind::Starship,
+        K::Herald => ApiTagKind::Herald,
     }
 }
 
@@ -250,6 +253,18 @@ impl RulesProvider for RuleSet {
 
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         RuleSet::deck_affect_of(self, card_id)
+    }
+
+    fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
+        RuleSet::sideboard_kind(self, owner_card_id, owner_dbf)
+    }
+
+    fn deck_taint_on_play(&self, card_id: &str) -> bool {
+        self.deck_model().taints_on_play(card_id)
+    }
+
+    fn deck_consumed_at_start(&self, card_id: &str) -> bool {
+        self.deck_model().is_consumed_at_start(card_id)
     }
 }
 

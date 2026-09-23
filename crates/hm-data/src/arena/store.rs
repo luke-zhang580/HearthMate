@@ -475,13 +475,16 @@ impl ArenaStore {
         let backup = self.copy_corrupt();
         match &backup {
             Some(_) => {
-                // 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目
-                let _ = write_json_atomic(
+                // 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目，
+                // 下次启动会再做一遍同样的修复（C3-12：失败要留痕）
+                if let Err(error) = write_json_atomic(
                     &self.file,
                     &ArenaFile { runs: &self.runs },
                     Some(1),
                     AtomicWriteOptions::durable(),
-                );
+                ) {
+                    tracing::warn!("[arena] 坏档修复重写失败（下次启动再试）：{error}");
+                }
             }
             None => self.snapshot_unprotected = true,
         }

@@ -70,8 +70,9 @@ pub fn product_db_path(program_data: Option<&str>) -> String {
 /// （Agent 写入时用正斜杠）。结尾不能再接字母 / 下划线 / 点：排除 `Hearthstone.exe`、
 /// `Hearthstone_Data`、`HearthstoneXxx`。返回去重后的 Windows 路径。
 ///
-/// 输入按 latin1 解读（与 TS 的 `db.toString('latin1')` 同口径）：这样每个字节就是一个
-/// 字符，不会因为任意二进制字节不是合法 UTF-8 而整段读不出来。
+/// 扫描按**字节**进行（任意二进制字节都不会让整段读不出来），切出的路径段再按 UTF-8 解码
+/// （B1-04：protobuf 字符串是 UTF-8；TS 的 `db.toString('latin1')` 把 `D:\游戏\Hearthstone`
+/// 还原成 `D:\æ¸¸æ…`，`exists` 必然失败）。不是合法 UTF-8 时才回落 latin1（旧口径）。
 #[must_use]
 pub fn hs_install_dirs_from_product_db(db: &[u8]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -108,10 +109,7 @@ pub fn hs_install_dirs_from_product_db(db: &[u8]) -> Vec<String> {
             best = Some(j);
         }
         if let Some(end) = best {
-            let path: String = db[start..end]
-                .iter()
-                .map(|b| if *b == b'/' { '\\' } else { *b as char })
-                .collect();
+            let path = decode_db_path(&db[start..end]);
             if seen.insert(path.clone()) {
                 out.push(path);
             }
@@ -119,6 +117,64 @@ pub fn hs_install_dirs_from_product_db(db: &[u8]) -> Vec<String> {
         i = j.max(start + 1);
     }
     out
+}
+
+/// product.db 里切出的路径段 → Windows 路径：UTF-8 优先，失败回落 latin1；`/` 换成 `\`。
+fn decode_db_path(bytes: &[u8]) -> String {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => bytes.iter().map(|b| char::from(*b)).collect(),
+    };
+    text.replace('/', "\\")
+}
+
+/// 运行中的炉石进程映像路径 → 安装目录（B1-04 / F2-04 的第三来源）。
+///
+/// 静态候选与 product.db 都落空、而进程探测已拿到 pid 时，`Hearthstone.exe` 的父目录就是
+/// 安装目录（中文路径、非常规盘符都能覆盖）。映像名不是 `Hearthstone.exe` 时不认。
+#[must_use]
+pub fn hs_install_dir_from_exe_path(exe: &str) -> Option<String> {
+    let trimmed = exe.trim();
+    let (dir, file) = trimmed.rsplit_once(['\\', '/'])?;
+    if !file.eq_ignore_ascii_case("Hearthstone.exe") || dir.is_empty() {
+        return None;
+    }
+    Some(dir.replace('/', "\\"))
+}
+
+/// `pid` 的映像完整路径（`QueryFullProcessImageNameW`）。非 Windows 恒 `None`。
+#[cfg(windows)]
+#[must_use]
+pub fn process_image_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY：`PROCESS_QUERY_LIMITED_INFORMATION` 只读查询；句柄非空才用、用完即关；
+    // 缓冲区长度经 `len` 传入，API 按码元数回写实际长度（不含结尾 NUL），不会越界。
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut len = u32::try_from(buf.len()).unwrap_or(0);
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        buf.truncate(usize::try_from(len).unwrap_or(0));
+        Some(String::from_utf16_lossy(&buf))
+    }
+}
+
+/// `pid` 的映像完整路径。非 Windows 占位：没有炉石进程可查。
+#[cfg(not(windows))]
+#[must_use]
+pub fn process_image_path(_pid: u32) -> Option<String> {
+    None
 }
 
 /// `db[start..end]` 是否以 `Hearthstone` 结尾且后面不再跟字母 / `_` / `.`。
@@ -149,6 +205,79 @@ pub fn is_hs_install_dir(dir: &str, exists: &impl Fn(&str) -> bool) -> bool {
         return true;
     }
     exists(&join("Logs")) && exists(&join("Data"))
+}
+
+/// 用户指定的安装目录为什么不被接受（F2-05：此前自定义路径不合格时静默跳过，状态只说「未找到」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HsPathReject {
+    /// 不是本地盘符绝对路径（UNC、相对路径、含 NUL…）
+    Shape,
+    /// 目录不存在
+    Missing,
+    /// 目录在，但既不是炉石安装目录、下面也没有 `Hearthstone` 子目录
+    NotHearthstone,
+}
+
+impl HsPathReject {
+    /// 下发给渲染层的原因码（i18n: `settings.hsPath.reject.<code>`）。
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            HsPathReject::Shape => "shape",
+            HsPathReject::Missing => "missing",
+            HsPathReject::NotHearthstone => "notHs",
+        }
+    }
+}
+
+/// 解析用户指定的安装目录（F2-05）：设置页文本框与「浏览…」目录选择共用。
+///
+/// - 空串 → `Ok(None)`（自动探测）；
+/// - 形状与设置页 `hsPathShapeValid` 同口径：只收本地盘符绝对路径；
+/// - 选中了 `Hearthstone.exe` 本身 → 取父目录；
+/// - 选成了上一级（下面有 `Hearthstone\Hearthstone.exe`）→ 自动落到那个子目录；
+/// - 其余按 [`is_hs_install_dir`] 判定，不合格给出原因。
+///
+/// # Errors
+///
+/// 不合格时返回原因 [`HsPathReject`]。
+pub fn resolve_custom_hs_path(
+    raw: &str,
+    exists: &impl Fn(&str) -> bool,
+) -> Result<Option<String>, HsPathReject> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let bytes = trimmed.as_bytes();
+    let drive_abs = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if trimmed.contains('\0') || !drive_abs {
+        return Err(HsPathReject::Shape);
+    }
+    let mut dir = trimmed.replace('/', "\\");
+    while dir.len() > 3 && dir.ends_with('\\') {
+        dir.pop();
+    }
+    if dir.to_ascii_lowercase().ends_with("\\hearthstone.exe") {
+        dir.truncate(dir.len() - "\\hearthstone.exe".len());
+        if dir.len() == 2 {
+            dir.push('\\');
+        }
+    }
+    if !exists(&dir) {
+        return Err(HsPathReject::Missing);
+    }
+    if is_hs_install_dir(&dir, exists) {
+        return Ok(Some(dir));
+    }
+    let child = format!("{}\\Hearthstone", dir.trim_end_matches('\\'));
+    if is_hs_install_dir(&child, exists) {
+        return Ok(Some(child));
+    }
+    Err(HsPathReject::NotHearthstone)
 }
 
 /// 自定义路径优先，再跟默认盘符候选（TS `hsInstallCandidates`）。
@@ -216,6 +345,8 @@ pub struct HsDirCache {
     pub dir: String,
     pub at: i64,
     pub miss_streak: u32,
+    /// 上次解析时的炉石 pid（B1-04）：未命中缓存期间炉石启动了，就不必等退避到期。
+    pub probed_pid: Option<u32>,
 }
 
 impl HsDirCache {
@@ -226,6 +357,16 @@ impl HsDirCache {
             return false;
         }
         now - self.at < hs_dir_cache_ttl_ms(!self.dir.is_empty(), self.miss_streak)
+    }
+
+    /// 同 [`HsDirCache::fresh`]，另外：未命中期间出现了新的炉石进程（`pid` 与上次解析时不同）
+    /// 视为过期——进程映像路径是新的一条来源（B1-04），不必等最长 5 分钟的退避。
+    #[must_use]
+    pub fn fresh_for_pid(&self, settings_path: &str, now: i64, pid: Option<u32>) -> bool {
+        if self.dir.is_empty() && pid.is_some() && pid != self.probed_pid {
+            return false;
+        }
+        self.fresh(settings_path, now)
     }
 
     /// 记一次解析结果。
@@ -241,11 +382,13 @@ impl HsDirCache {
     }
 }
 
-/// 自定义路径优先；都不中则读 `product.db` 兜底（TS `pickHsInstallDir`）。
+/// 自定义路径优先；都不中则读 `product.db` 兜底（TS `pickHsInstallDir`），再不中用运行中
+/// 炉石进程的映像路径（B1-04；`running_exe` 只在前两者都落空时才调）。
 pub fn pick_hs_install_dir(
     candidates: &[String],
     exists: &impl Fn(&str) -> bool,
     detect: &impl Fn() -> Vec<String>,
+    running_exe: &impl Fn() -> Option<String>,
 ) -> String {
     for dir in candidates {
         let trimmed = dir.trim();
@@ -257,6 +400,14 @@ pub fn pick_hs_install_dir(
         let trimmed = dir.trim();
         if !trimmed.is_empty() && is_hs_install_dir(trimmed, exists) {
             return trimmed.to_string();
+        }
+    }
+    if let Some(dir) = running_exe()
+        .as_deref()
+        .and_then(hs_install_dir_from_exe_path)
+    {
+        if is_hs_install_dir(&dir, exists) {
+            return dir;
         }
     }
     String::new()
@@ -375,6 +526,57 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert!(hs_install_dirs_from_product_db(b"Hearthstone").is_empty());
     }
 
+    /// B1-04：protobuf 字符串是 UTF-8。中文父目录按 latin1 逐字节转会变成 `D:\æ¸¸æ…`。
+    #[test]
+    fn product_db_scan_decodes_utf8_paths() {
+        let mut db = b"\x0a\x20".to_vec();
+        db.extend_from_slice("D:/游戏/Hearthstone".as_bytes());
+        db.push(0);
+        db.extend_from_slice("E:/Games/炉石传说/Hearthstone".as_bytes());
+        db.extend_from_slice(b"\x12\x03");
+        let dirs = hs_install_dirs_from_product_db(&db);
+        assert_eq!(
+            dirs,
+            vec![
+                "D:\\游戏\\Hearthstone".to_string(),
+                "E:\\Games\\炉石传说\\Hearthstone".to_string()
+            ]
+        );
+        // 不是合法 UTF-8：回落 latin1（旧口径，至少不丢这条候选）
+        let latin = hs_install_dirs_from_product_db(b"F:/Sp\xe9l/Hearthstone\x00");
+        assert_eq!(latin, vec!["F:\\Sp\u{e9}l\\Hearthstone".to_string()]);
+    }
+
+    /// B1-04：候选与 product.db 都落空时，用运行中炉石进程的映像路径反查安装目录。
+    #[test]
+    fn running_process_path_is_the_last_resort() {
+        assert_eq!(
+            super::hs_install_dir_from_exe_path(r"D:\游戏\Hearthstone\Hearthstone.exe").as_deref(),
+            Some(r"D:\游戏\Hearthstone")
+        );
+        assert_eq!(
+            super::hs_install_dir_from_exe_path("D:/HS/hearthstone.EXE").as_deref(),
+            Some(r"D:\HS")
+        );
+        assert!(super::hs_install_dir_from_exe_path(r"C:\Battle.net\Battle.net.exe").is_none());
+        assert!(super::hs_install_dir_from_exe_path("Hearthstone.exe").is_none());
+        let exists = |p: &str| p == r"D:\游戏\Hearthstone\Hearthstone.exe";
+        let exe = || Some(r"D:\游戏\Hearthstone\Hearthstone.exe".to_string());
+        assert_eq!(
+            pick_hs_install_dir(&hs_install_candidates_static(), &exists, &Vec::new, &exe),
+            r"D:\游戏\Hearthstone"
+        );
+        // 前两者命中时不查进程
+        let hit = |p: &str| p == r"D:\Hearthstone\Hearthstone.exe";
+        let never = || -> Option<String> { panic!("不该查进程") };
+        assert_eq!(
+            pick_hs_install_dir(&hs_install_candidates_static(), &hit, &Vec::new, &never),
+            r"D:\Hearthstone"
+        );
+        #[cfg(not(windows))]
+        assert!(super::process_image_path(1).is_none(), "非 Windows 占位");
+    }
+
     #[test]
     fn product_db_path_defaults_to_c_programdata() {
         assert_eq!(
@@ -387,6 +589,50 @@ G:/HearthstoneBeta\x00" as &[u8];
         );
         // 读不到文件时退化成空（不 panic）
         assert!(detect_hs_install_dirs(Some(r"Z:\definitely\missing")).is_empty());
+    }
+
+    /// F2-05：填错的三种典型（上一级目录、选中 exe、根本不存在）给出原因或自动纠正。
+    #[test]
+    fn custom_path_is_resolved_or_rejected_with_a_reason() {
+        use super::{resolve_custom_hs_path, HsPathReject};
+        let fs = |p: &str| {
+            matches!(
+                p,
+                r"D:\Games" | r"D:\Games\Hearthstone" | r"D:\Games\Hearthstone\Hearthstone.exe"
+            )
+        };
+        assert_eq!(resolve_custom_hs_path("  ", &fs), Ok(None));
+        assert_eq!(
+            resolve_custom_hs_path(r"D:\Games\Hearthstone", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        // 选成了上一级：自动落到 Hearthstone 子目录
+        assert_eq!(
+            resolve_custom_hs_path(r"D:\Games\", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        // 选中了 exe：取父目录；正斜杠也认
+        assert_eq!(
+            resolve_custom_hs_path("D:/Games/Hearthstone/Hearthstone.exe", &fs),
+            Ok(Some(r"D:\Games\Hearthstone".to_string()))
+        );
+        assert_eq!(
+            resolve_custom_hs_path(r"E:\Nope", &fs),
+            Err(HsPathReject::Missing)
+        );
+        let other = |p: &str| p == r"C:\Windows";
+        assert_eq!(
+            resolve_custom_hs_path(r"C:\Windows", &other),
+            Err(HsPathReject::NotHearthstone)
+        );
+        for bad in [r"\\server\share\HS", "relative\\HS", "C:foo"] {
+            assert_eq!(
+                resolve_custom_hs_path(bad, &fs),
+                Err(HsPathReject::Shape),
+                "{bad}"
+            );
+        }
+        assert_eq!(HsPathReject::NotHearthstone.code(), "notHs");
     }
 
     #[test]
@@ -409,18 +655,21 @@ G:/HearthstoneBeta\x00" as &[u8];
         let detect = || vec![r"E:\Custom".to_string()];
         // 静态候选全落空 → 走 product.db
         assert_eq!(
-            pick_hs_install_dir(&hs_install_candidates_static(), &exists, &detect),
+            pick_hs_install_dir(&hs_install_candidates_static(), &exists, &detect, &|| None),
             r"E:\Custom"
         );
         // 候选里就有 → 不必兜底
         let exists2 = |p: &str| p.starts_with(r"D:\Hearthstone") && p.ends_with("Hearthstone.exe");
         let never = || panic!("不该走到 product.db");
         assert_eq!(
-            pick_hs_install_dir(&hs_install_candidates_static(), &exists2, &never),
+            pick_hs_install_dir(&hs_install_candidates_static(), &exists2, &never, &|| None),
             r"D:\Hearthstone"
         );
         // 全落空
-        assert_eq!(pick_hs_install_dir(&[], &|_: &str| false, &Vec::new), "");
+        assert_eq!(
+            pick_hs_install_dir(&[], &|_: &str| false, &Vec::new, &|| None),
+            ""
+        );
     }
 
     #[test]
@@ -444,6 +693,14 @@ G:/HearthstoneBeta\x00" as &[u8];
             !cache.fresh(r"D:\Other", 1001),
             "设置里的 hsPath 变了立即作废"
         );
+        // 未命中缓存期间炉石启动：新 pid 让缓存立即过期（B1-04），同一个 pid 不反复重扫
+        let mut probe = HsDirCache::default();
+        probe.record("", String::new(), 1000);
+        assert!(probe.fresh_for_pid("", 1001, None));
+        assert!(!probe.fresh_for_pid("", 1001, Some(42)), "新 pid → 重解析");
+        probe.probed_pid = Some(42);
+        probe.record("", String::new(), 1002);
+        assert!(probe.fresh_for_pid("", 1003, Some(42)));
         // 连续未命中累加退避
         let mut miss = HsDirCache::default();
         miss.record("", String::new(), 0);

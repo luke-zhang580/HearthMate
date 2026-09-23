@@ -34,6 +34,8 @@ interface ModalParts {
   body: HTMLElement;
   confirm: HTMLButtonElement;
   cancel: HTMLButtonElement;
+  /** 取名类对话框的输入框（D1-18）；老 HTML 没有它时 promptModal 退回 window.prompt */
+  input: HTMLInputElement | null;
 }
 
 function parts(): ModalParts | null {
@@ -43,6 +45,7 @@ function parts(): ModalParts | null {
   const body = document.getElementById('hm-modal-body');
   const confirm = document.getElementById('hm-modal-confirm');
   const cancel = document.getElementById('hm-modal-cancel');
+  const input = document.getElementById('hm-modal-input');
   if (
     !title ||
     !body ||
@@ -50,7 +53,26 @@ function parts(): ModalParts | null {
     !(cancel instanceof HTMLButtonElement)
   )
     return null;
-  return { dialog, title, body, confirm, cancel };
+  return {
+    dialog,
+    title,
+    body,
+    confirm,
+    cancel,
+    input: input instanceof HTMLInputElement ? input : null,
+  };
+}
+
+/**
+ * 点击是否落在对话框外（= 点遮罩，D1-04）。
+ *
+ * `showModal()` 的遮罩点击在事件上表现为 target === dialog，但框内 padding、段落间隙的点击
+ * **同样**是 target === dialog——只看 target，用户想点确认时手一偏整框就消失。按坐标判：
+ * 落在 dialog 的包围盒外才算遮罩。
+ */
+function outsideDialog(dialog: HTMLDialogElement, e: MouseEvent): boolean {
+  const r = dialog.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
 }
 
 /**
@@ -60,6 +82,39 @@ function parts(): ModalParts | null {
 export function confirmModal(opts: ConfirmOptions): Promise<boolean> {
   const p = parts();
   if (!p) return Promise.resolve(window.confirm(`${opts.title}\n\n${opts.body}`));
+  return openModal(p, opts, false);
+}
+
+interface PromptOptions {
+  title: string;
+  /** 可选说明；缺省不显示正文 */
+  body?: string;
+  /** 输入框初值 */
+  value?: string;
+  maxLength?: number;
+  confirmLabel?: string;
+  fallbackFocus?: () => HTMLElement | null;
+}
+
+/**
+ * 带输入框的对话框（D1-18，替换皮肤预设命名处的 `window.prompt`：WebView2 原生框的标题带宿主
+ * 来源、样式与主题都不一致，规范 §4.3 要求 modal 取代原生对话框）。
+ * @returns 去掉首尾空白的输入；取消 / Esc / 点遮罩回 null
+ */
+export async function promptModal(opts: PromptOptions): Promise<string | null> {
+  const p = parts();
+  if (!p || !p.input) {
+    const raw = window.prompt(opts.title, opts.value ?? '');
+    return raw === null ? null : raw.trim();
+  }
+  p.input.value = opts.value ?? '';
+  if (opts.maxLength) p.input.maxLength = opts.maxLength;
+  else p.input.removeAttribute('maxlength');
+  const ok = await openModal(p, { ...opts, body: opts.body ?? '' }, true);
+  return ok ? p.input.value.trim() : null;
+}
+
+function openModal(p: ModalParts, opts: ConfirmOptions, withInput: boolean): Promise<boolean> {
   if (p.dialog.open) return Promise.resolve(false);
 
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -68,6 +123,8 @@ export function confirmModal(opts: ConfirmOptions): Promise<boolean> {
 
   p.title.textContent = opts.title;
   p.body.textContent = opts.body;
+  p.body.classList.toggle('hidden', !opts.body);
+  p.input?.classList.toggle('hidden', !withInput);
   p.confirm.textContent = opts.confirmLabel ?? t('modal.confirm');
   p.cancel.textContent = opts.cancelLabel ?? t('modal.cancel');
   p.confirm.className = opts.danger ? 'btn danger' : 'btn primary';
@@ -81,6 +138,7 @@ export function confirmModal(opts: ConfirmOptions): Promise<boolean> {
       p.cancel.removeEventListener('click', onCancel);
       p.dialog.removeEventListener('close', onClose);
       p.dialog.removeEventListener('click', onBackdrop);
+      p.input?.removeEventListener('keydown', onInputKey);
       if (p.dialog.open) p.dialog.close();
       restoreFocus();
       resolve(value);
@@ -106,19 +164,32 @@ export function confirmModal(opts: ConfirmOptions): Promise<boolean> {
     const onCancel = (): void => finish(false);
     /** Esc 走原生 close 事件，落在「取消」语义上 */
     const onClose = (): void => finish(false);
-    /** 点遮罩关闭：dialog 本体的点击落在 backdrop 上（内容区是子元素） */
+    /** 点遮罩关闭：目标是 dialog 本体**且**坐标在框外（框内 padding 也是 dialog 本体） */
     const onBackdrop = (e: MouseEvent): void => {
-      if (e.target === p.dialog) finish(false);
+      if (e.target === p.dialog && outsideDialog(p.dialog, e)) finish(false);
+    };
+    /** 输入框里回车 = 确认（原生 prompt 的肌肉记忆） */
+    const onInputKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      finish(true);
     };
 
     p.confirm.addEventListener('click', onConfirm);
     p.cancel.addEventListener('click', onCancel);
     p.dialog.addEventListener('close', onClose);
     p.dialog.addEventListener('click', onBackdrop);
+    if (withInput) p.input?.addEventListener('keydown', onInputKey);
 
     p.dialog.showModal();
-    // 默认焦点给「取消」：破坏性动作不该一个回车就执行（§4.3）
-    p.cancel.focus();
+    if (withInput && p.input) {
+      // 取名框：焦点给输入框并全选初值，直接打字即替换
+      p.input.focus();
+      p.input.select();
+    } else {
+      // 默认焦点给「取消」：破坏性动作不该一个回车就执行（§4.3）
+      p.cancel.focus();
+    }
   });
 }
 

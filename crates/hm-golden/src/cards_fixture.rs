@@ -28,6 +28,7 @@ use hm_core::cards_db::{
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
+use hm_data::cards::db::ARENA_SETS_36_0;
 use indexmap::IndexMap;
 
 /// `archive/electron-ts:src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
@@ -40,6 +41,25 @@ const STANDARD_SETS: [&str; 7] = [
     "CATACLYSM",
     "ESCAPEFROM_VIOLET_HOLD",
 ];
+
+/// 格式裁剪（口径同 `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
+/// 经典只出 `VANILLA`，其余格式都不出；标准按 [`STANDARD_SETS`]；竞技场按
+/// `hm_data` 的赛季白名单回落值 [`ARENA_SETS_36_0`]（夹具库没有派生来源）。
+fn fixture_format_allows(
+    format: CardPoolFormat,
+    set: &str,
+    is_standard_set: impl Fn(&str) -> bool,
+) -> bool {
+    if (set == "VANILLA") != (format == CardPoolFormat::Classic) {
+        return false;
+    }
+    match format {
+        CardPoolFormat::Standard => is_standard_set(set),
+        CardPoolFormat::Arena => !set.is_empty() && ARENA_SETS_36_0.contains(&set),
+        CardPoolFormat::Wild | CardPoolFormat::Classic => true,
+        CardPoolFormat::None => false,
+    }
+}
 
 /// `archive/electron-ts:src/main/hs/handPools.ts:9 SPECIAL_HAND_POOLS`（顺序即优先级）。
 const SPECIAL_HAND_POOLS: [&str; 13] = [
@@ -544,12 +564,9 @@ impl CardsDb for FixtureCardsDb {
             {
                 continue;
             }
-            if c.set.as_deref() == Some("VANILLA") {
-                continue;
-            }
-            if format == CardPoolFormat::Standard
-                && !self.is_standard_set(c.set.as_deref().unwrap_or(""))
-            {
+            if !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
+                self.is_standard_set(s)
+            }) {
                 continue;
             }
             // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版（`curKnown && !prevKnown`
@@ -591,11 +608,10 @@ impl CardsDb for FixtureCardsDb {
         }
         let mut by_name: IndexMap<String, CardData> = IndexMap::new();
         for c in self.by_id.values() {
-            if !c.collectible || c.set.as_deref() == Some("VANILLA") {
-                continue;
-            }
-            if format == CardPoolFormat::Standard
-                && !self.is_standard_set(c.set.as_deref().unwrap_or(""))
+            if !c.collectible
+                || !fixture_format_allows(format, c.set.as_deref().unwrap_or(""), |s| {
+                    self.is_standard_set(s)
+                })
             {
                 continue;
             }

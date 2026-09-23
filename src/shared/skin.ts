@@ -104,13 +104,50 @@ export interface SkinJson {
   semantic: { classScheme: ClassScheme; semanticScheme: SemanticScheme };
 }
 
+/**
+ * 校验 / 守卫 / 兜底产生的一条提示（D1-09）：shared 层只产出**码与参数**，人话由渲染层按
+ * `skin.issue.<code>` 取当前语言的模板格式化——此前这里直接写中文句子，英文界面原样上屏。
+ * `params.n` 为数时渲染层走复数（`<key>.one`）。
+ */
+export interface SkinIssue {
+  code: SkinIssueCode;
+  params?: Record<string, string | number>;
+}
+
+/** 全部提示码（locale 覆盖面由 skin.test 对拍） */
+export const SKIN_ISSUE_CODES = [
+  'imageSrc',
+  'tooLarge',
+  'jsonParse',
+  'notObject',
+  'schemaVersionInvalid',
+  'schemaVersionTooNew',
+  'badColor',
+  'badRgbTriple',
+  'maskOpaque',
+  'glassMinAlpha',
+  'motionReduce',
+  'classScheme',
+  'semanticScheme',
+  'v1SemanticOnly',
+  'unknownKeys',
+  'contrastFallback',
+  'warnAmber',
+  'hueGuard',
+  'contrastFixed',
+] as const;
+export type SkinIssueCode = (typeof SKIN_ISSUE_CODES)[number];
+
+const issue = (code: SkinIssueCode, params?: SkinIssue['params']): SkinIssue =>
+  params ? { code, params } : { code };
+
 interface SkinValidation {
   ok: boolean;
   skin: SkinJson;
   /** 直接可注入的 `--hm-*` 表（host = 'main'） */
   tokens: Record<string, string>;
-  warnings: string[];
-  errors: string[];
+  warnings: SkinIssue[];
+  errors: SkinIssue[];
   /** 被忽略的未知键数量（§7.2：未知键忽略并列出计数） */
   unknownKeys: number;
 }
@@ -124,11 +161,6 @@ export interface UserSkinPreset {
   name: string;
   createdAt: number;
   updatedAt: number;
-}
-
-export interface UserSkinPresetList {
-  schemaVersion: 1;
-  presets: UserSkinPreset[];
 }
 
 export interface UserSkinPresetSelection {
@@ -389,8 +421,10 @@ export const DEFAULT_SKIN: SkinJson = {
   },
   text: {
     primary: { dark: '#f2f2f4', light: '#1c1c1e' },
-    secondary: { dark: 'rgba(242,242,244,.64)', light: 'rgba(28,28,30,.64)' },
-    tertiary: { dark: 'rgba(242,242,244,.5)', light: 'rgba(28,28,30,.62)' },
+    // 浅色二 / 三级：.62 的三级字叠到卡片 / 侧栏 / 输入框上只有 4.41–4.47:1（D1-08），提到 .66；
+    // 二级同步提到 .74，保持「二级比三级深」的层级
+    secondary: { dark: 'rgba(242,242,244,.64)', light: 'rgba(28,28,30,.74)' },
+    tertiary: { dark: 'rgba(242,242,244,.5)', light: 'rgba(28,28,30,.66)' },
     onTile: '#ffffff',
     tileShadow: 'auto',
   },
@@ -608,7 +642,20 @@ export const SKIN_SETTING_DEFAULTS: SkinSettings = {
  */
 export function deriveSimple(s: SkinSettings, prefersLight = false): SkinJson {
   const skin = presetSkin(s.skinPreset.startsWith('custom:') ? 'slate' : s.skinPreset);
-  skin.base = resolveSkinBase(s.skinBase, prefersLight);
+  let base = resolveSkinBase(s.skinBase, prefersLight);
+  // 底色与基底必须同档（D2-01）。纯色背景与基底明暗相反时分两种：
+  //   · 出厂底色（设置默认 #151517、本预设 / 别的预设在任一侧的默认）= 用户没动过，
+  //     让位给基底——否则普通模式点「浅色」只换了调色板、底还是深的，侧栏浅底浅字 1.05:1；
+  //   · 用户自己挑的底色 = 明确意图，底色说了算，整套调色板跟着它的明暗走。
+  const bgColor = s.skinBgMode === 'color' && isColor(s.skinBgColor) ? s.skinBgColor : '';
+  let useBg = !!bgColor;
+  const bgTone = bgColor ? toneOf(bgColor) : undefined;
+  if (bgTone && bgTone !== base) {
+    if (isFactoryBgColor(bgColor)) useBg = false;
+    else base = bgTone;
+  }
+  skin.base = base;
+  fitPaletteToBase(skin);
   skin.semantic.classScheme = s.skinClassScheme;
   skin.semantic.semanticScheme = s.skinSemanticScheme;
   if (isColor(s.skinAccent)) skin.accent.color = s.skinAccent;
@@ -618,7 +665,7 @@ export function deriveSimple(s: SkinSettings, prefersLight = false): SkinJson {
     skin.accent.text = '';
   }
   if (s.skinBgMode === 'color') {
-    if (isColor(s.skinBgColor)) skin.surface.baseColor = s.skinBgColor;
+    if (useBg) skin.surface.baseColor = bgColor;
     skin.surface.image = { ...NO_IMAGE };
     skin.overlay.image = { ...NO_IMAGE };
   } else if (s.skinBgImage) {
@@ -637,6 +684,111 @@ export function deriveSimple(s: SkinSettings, prefersLight = false): SkinJson {
 
 function clamp(n: number, min: number, max: number): number {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+}
+
+/* ═══════════════════════ 基底与底色同档（D2-01） ═══════════════════════ */
+
+/** 颜色（或 `"r g b"` 三元组）的明暗档：相对亮度 <.5 记深；解析不了返回 undefined */
+function toneOf(value: string): SkinBase | undefined {
+  const triple = parseRgbTriple(value);
+  const c = triple
+    ? ((): Rgb => {
+        const [r, g, b] = triple.split(' ').map(Number);
+        return { r: r!, g: g!, b: b!, a: 1 };
+      })()
+    : parseColor(value);
+  if (!c) return undefined;
+  return luminance(c) < 0.5 ? 'dark' : 'light';
+}
+
+/** 浅色基底下主窗面积色的 RGB 源（= tokens.css B 段 / 象牙预设） */
+const LIGHT_SURFACE_RGB = '246 246 249';
+
+/**
+ * 预设里只写了一侧的颜色（「炭墨」的深底、「象牙」的浅底、「高对比」的白字…）在对侧基底下不适用：
+ * 回落到默认调色板在该侧的值。面（底 / 侧栏 / 浮起面 / 面积 RGB）要与基底同档，
+ * 画在面上的线与文字要与基底反档。成对颜色本来就按基底取，不受影响。
+ */
+function fitPaletteToBase(skin: SkinJson): void {
+  const base = skin.base;
+  const def = DEFAULT_SKIN;
+  for (const key of ['baseColor', 'sidebarColor', 'elevatedColor'] as const) {
+    const tone = toneOf(resolveColor(skin.surface[key], base, ''));
+    if (tone && tone !== base) skin.surface[key] = clone(def.surface[key]);
+  }
+  // 单值的线色 / 字色只适合另一侧（如 ink 的浅字 #f7f7f5、炭金的暖白细线）：主窗这一侧让位给
+  // 默认，另一侧保留原值——舞台格恒深（stageVars 按深色支取色），整套替换会让同一预设的
+  // 舞台色随基底变（O-06）
+  const other: SkinBase = base === 'light' ? 'dark' : 'light';
+  const fitOtherSide = (cur: SkinColor, dflt: SkinColor): SkinColor =>
+    typeof cur === 'string' && cur
+      ? { [base]: resolveColor(dflt, base, ''), [other]: cur }
+      : clone(dflt);
+  for (const key of ['line', 'lineStrong'] as const) {
+    if (toneOf(resolveColor(skin.surface[key], base, '')) === base)
+      skin.surface[key] = fitOtherSide(skin.surface[key], def.surface[key]);
+  }
+  for (const key of ['primary', 'secondary', 'tertiary'] as const) {
+    if (toneOf(resolveColor(skin.text[key], base, '')) === base)
+      skin.text[key] = fitOtherSide(skin.text[key], def.text[key]);
+  }
+  const rgbTone = toneOf(skin.surface.surfaceRgb);
+  if (rgbTone && rgbTone !== base)
+    skin.surface.surfaceRgb = base === 'light' ? LIGHT_SURFACE_RGB : def.surface.surfaceRgb;
+}
+
+/** 出厂底色集合（小写 #rrggbb）：设置默认值 + 每个内置预设在两侧的默认底色 */
+let factoryBgColors: Set<string> | undefined;
+
+/**
+ * 这个背景色是不是「出厂的」——设置默认 `#151517`，或任一内置预设在任一侧的默认底色。
+ * 用户没动过背景色时它只是某一侧的默认，基底换了就该让位（D2-01）。
+ */
+export function isFactoryBgColor(color: string): boolean {
+  if (!factoryBgColors) {
+    const set = new Set<string>();
+    const add = (v: unknown): void => {
+      const c = parseColor(v);
+      if (c) set.add(rgbToHex(c));
+    };
+    add(SKIN_SETTING_DEFAULTS.skinBgColor);
+    for (const id of PRESET_IDS) {
+      const bc = presetSkin(id).surface.baseColor;
+      if (typeof bc === 'string') add(bc);
+      else {
+        add(bc.dark);
+        add(bc.light);
+      }
+    }
+    factoryBgColors = set;
+  }
+  const c = parseColor(color);
+  return !!c && c.a >= 1 && factoryBgColors.has(rgbToHex(c));
+}
+
+/** 某预设在某基底下的出厂底色（预设只写了对侧的底色时回落到默认调色板的该侧） */
+export function presetBgColor(preset: string, base: SkinBase): string {
+  const skin = presetSkin(preset.startsWith('custom:') ? 'slate' : preset);
+  skin.base = base;
+  fitPaletteToBase(skin);
+  return resolveColor(skin.surface.baseColor, base, SKIN_SETTING_DEFAULTS.skinBgColor);
+}
+
+/**
+ * 设置页切「基底」时一并要写的键（D2-01）：当前背景色与新基底明暗相反时，像 presetPatch
+ * 一样连同背景色一起写成该预设在新基底下的底色——否则取色器回显的还是另一侧的颜色，
+ * 用户自选的对侧底色又会按「底色说了算」把这次点击架空。`auto` 按点下时的系统偏好落档。
+ */
+export function baseSwitchPatch(
+  s: SkinSettings,
+  next: SkinBaseSetting,
+  prefersLight = false,
+): Partial<SkinSettings> {
+  const patch: Partial<SkinSettings> = { skinBase: next };
+  const base = resolveSkinBase(next, prefersLight);
+  const tone = isColor(s.skinBgColor) ? toneOf(s.skinBgColor) : undefined;
+  if (tone && tone !== base) patch.skinBgColor = presetBgColor(s.skinPreset, base);
+  return patch;
 }
 
 /* ═══════════════════════ 校验 ═══════════════════════ */
@@ -687,7 +839,12 @@ function countUnknown(raw: unknown, ref: unknown): number {
   return n;
 }
 
-function validImage(raw: unknown, fallback: SkinImage, errors: string[], path: string): SkinImage {
+function validImage(
+  raw: unknown,
+  fallback: SkinImage,
+  errors: SkinIssue[],
+  path: string,
+): SkinImage {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback };
   const o = raw as Record<string, unknown>;
   const out: SkinImage = { ...fallback };
@@ -698,10 +855,7 @@ function validImage(raw: unknown, fallback: SkinImage, errors: string[], path: s
       (src.startsWith('file://') && src.includes('/skins/') && !src.includes('..')) ||
       (src.startsWith('data:image/') && utf8Bytes(src) <= MAX_DATA_URI_BYTES);
     if (ok) out.src = src;
-    else
-      errors.push(
-        `${path}.src 不是合法的图片来源（asset: / userData 下的 file:// / ≤48KB 的 data:）`,
-      );
+    else errors.push(issue('imageSrc', { path: `${path}.src` }));
   }
   if (typeof o.mask === 'number') out.mask = clamp(o.mask, 0.3, 0.9);
   if (typeof o.blur === 'number') out.blur = clamp(o.blur, 0, 20);
@@ -720,21 +874,21 @@ export function validateSkin(
   input: unknown,
   fallbackSkin: SkinJson = DEFAULT_SKIN,
 ): SkinValidation {
-  const warnings: string[] = [];
-  const errors: string[] = [];
+  const warnings: SkinIssue[] = [];
+  const errors: SkinIssue[] = [];
   let raw: unknown = input;
   if (typeof input === 'string') {
     if (utf8Bytes(input) > MAX_SKIN_JSON_BYTES) {
-      return fail('皮肤 JSON 超过 64KB');
+      return fail(issue('tooLarge', { kb: MAX_SKIN_JSON_BYTES / 1024 }));
     }
     try {
       raw = JSON.parse(input.trim() || '{}');
     } catch (e) {
-      return fail(`JSON 解析失败：${(e as Error).message}`);
+      // 引擎的解析错误原文（位置 / 行列）作参数带出，由模板决定怎么拼
+      return fail(issue('jsonParse', { why: (e as Error).message }));
     }
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    return fail('皮肤必须是一个 JSON 对象');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail(issue('notObject'));
 
   const o = raw as Record<string, unknown>;
   if (o.schemaVersion !== undefined) {
@@ -743,12 +897,10 @@ export function validateSkin(
       !Number.isInteger(o.schemaVersion) ||
       o.schemaVersion < 1
     ) {
-      return fail('schemaVersion 必须是 ≥1 的整数');
+      return fail(issue('schemaVersionInvalid'));
     }
     if (o.schemaVersion > SKIN_SCHEMA_VERSION) {
-      return fail(
-        `schemaVersion ${o.schemaVersion} 高于本版本支持的 ${SKIN_SCHEMA_VERSION}，请升级 HearthMate`,
-      );
+      return fail(issue('schemaVersionTooNew', { v: o.schemaVersion, max: SKIN_SCHEMA_VERSION }));
     }
   }
 
@@ -763,7 +915,7 @@ export function validateSkin(
   const colorField = (raw2: unknown, path: string, apply: (v: SkinColor) => void): void => {
     if (raw2 === undefined) return;
     if (pickColor(raw2, base) === undefined) {
-      errors.push(`${path} 不是合法颜色（只接受 #rgb / #rrggbb / #rrggbbaa / rgb() / rgba()）`);
+      errors.push(issue('badColor', { path }));
       return;
     }
     apply(raw2 as SkinColor);
@@ -783,7 +935,7 @@ export function validateSkin(
   if (surface.surfaceRgb !== undefined) {
     const t = parseRgbTriple(surface.surfaceRgb);
     if (t) skin.surface.surfaceRgb = t;
-    else errors.push('surface.surfaceRgb 必须是三个 0–255 整数，形如 "21 21 23"');
+    else errors.push(issue('badRgbTriple', { path: 'surface.surfaceRgb' }));
   }
   skin.surface.image = validImage(surface.image, skin.surface.image, errors, 'surface.image');
 
@@ -820,7 +972,7 @@ export function validateSkin(
     if (overlay[key] === undefined) continue;
     const t = parseRgbTriple(overlay[key]);
     if (t) skin.overlay[key] = t;
-    else errors.push(`overlay.${key} 必须是三个 0–255 整数`);
+    else errors.push(issue('badRgbTriple', { path: `overlay.${key}` }));
   }
   if (typeof overlay.blur === 'number') skin.overlay.blur = clamp(overlay.blur, 0, 40);
   if (typeof overlay.saturate === 'number') skin.overlay.saturate = clamp(overlay.saturate, 0.5, 2);
@@ -829,17 +981,17 @@ export function validateSkin(
   if (typeof overlay.popAlpha === 'number') skin.overlay.popAlpha = clamp(overlay.popAlpha, 0.6, 1);
   if (overlay.stageBg !== undefined) {
     if (isColor(overlay.stageBg)) skin.overlay.stageBg = String(overlay.stageBg);
-    else errors.push('overlay.stageBg 不是合法颜色');
+    else errors.push(issue('badColor', { path: 'overlay.stageBg' }));
   }
   if (overlay.maskBg !== undefined) {
     const c = parseColor(overlay.maskBg);
     // §3.9 硬拒绝：主播遮罩 alpha 恒 1，任何层不可覆盖
-    if (!c) errors.push('overlay.maskBg 不是合法颜色');
-    else if (c.a < 1) errors.push('overlay.maskBg 必须完全不透明（主播遮罩 alpha 恒 1）');
+    if (!c) errors.push(issue('badColor', { path: 'overlay.maskBg' }));
+    else if (c.a < 1) errors.push(issue('maskOpaque'));
     else skin.overlay.maskBg = String(overlay.maskBg);
   }
   if (overlay.glassMinAlpha !== undefined) {
-    warnings.push('overlay.glassMinAlpha 不存在：玻璃下限是 CSS 字面 .4，不可配置');
+    warnings.push(issue('glassMinAlpha'));
   }
   skin.overlay.image = validImage(overlay.image, skin.overlay.image, errors, 'overlay.image');
 
@@ -854,7 +1006,7 @@ export function validateSkin(
   // motion.reduce 只能加严：false → true 可以，true → false 不行
   if (motion.reduce === true) skin.motion.reduce = true;
   else if (motion.reduce === false && fallbackSkin.motion.reduce) {
-    warnings.push('motion.reduce 只能加严，已忽略 false');
+    warnings.push(issue('motionReduce'));
   }
 
   /* ---- semantic（v1 只接受两个枚举） ---- */
@@ -862,30 +1014,30 @@ export function validateSkin(
   if (semantic.classScheme === 'wow' || semantic.classScheme === 'frame') {
     skin.semantic.classScheme = semantic.classScheme;
   } else if (semantic.classScheme !== undefined) {
-    warnings.push('semantic.classScheme 只接受 wow / frame，已忽略');
+    warnings.push(issue('classScheme'));
   }
   if (typeof semantic.semanticScheme === 'string' && semantic.semanticScheme in SEMANTIC_SCHEMES) {
     skin.semantic.semanticScheme = semantic.semanticScheme as SemanticScheme;
   } else if (semantic.semanticScheme !== undefined) {
-    warnings.push('semantic.semanticScheme 值非法，已忽略');
+    warnings.push(issue('semanticScheme'));
   }
   if (SEMANTIC_REJECTED.some((k) => k in semantic)) {
-    warnings.push('v1 语义层只接受 scheme：semantic 下的颜色键已忽略');
+    warnings.push(issue('v1SemanticOnly'));
   }
 
   const unknownKeys = countUnknown(raw, DEFAULT_SKIN);
-  if (unknownKeys) warnings.push(`已忽略 ${unknownKeys} 个未知键`);
+  if (unknownKeys) warnings.push(issue('unknownKeys', { n: unknownKeys }));
 
   const tokens = skinToCssVars(skin, 'main', { warnings });
   return { ok: errors.length === 0, skin, tokens, warnings, errors, unknownKeys };
 
-  function fail(msg: string): SkinValidation {
+  function fail(err: SkinIssue): SkinValidation {
     return {
       ok: false,
       skin: clone(fallbackSkin),
       tokens: skinToCssVars(fallbackSkin, 'main'),
       warnings,
-      errors: [...errors, msg],
+      errors: [...errors, err],
       unknownKeys: 0,
     };
   }
@@ -895,7 +1047,7 @@ export function validateSkin(
 
 interface SkinVarsOptions {
   /** 收集回退 / 守卫产生的提示（§7.8 回退原因行） */
-  warnings?: string[];
+  warnings?: SkinIssue[];
 }
 
 /** 语义 token 的 -text 派生：朝对比度更高的方向提亮 / 压暗直到 ≥7:1 或到头 */
@@ -925,13 +1077,39 @@ function fillVariant(color: Rgb): Rgb {
   return cur;
 }
 
+/**
+ * tokens.css A / B 段里不经 JS 注入的两种薄叠加层：卡片（`--hm-surface-1`）与输入框凹底
+ * （`--hm-surface-3`）。文字最常压在它们上面，AA 护栏按「底 + 这一层」核算。
+ */
+const THIN_LAYERS: Record<SkinBase, Rgb[]> = {
+  dark: [
+    { r: 255, g: 255, b: 255, a: 0.045 },
+    { r: 0, g: 0, b: 0, a: 0.28 },
+  ],
+  light: [
+    { r: 0, g: 0, b: 0, a: 0.035 },
+    { r: 0, g: 0, b: 0, a: 0.05 },
+  ],
+};
+
+/** 半透明文字在最难的一层底上 <4.5:1 时逐档（.02）加 alpha，最多加到不透明 */
+function ensureAaAlpha(value: string, layers: Rgb[]): string {
+  const c = parseColor(value);
+  if (!c || c.a >= 1) return value;
+  const worst = (a: number): number => Math.min(...layers.map((bg) => contrast({ ...c, a }, bg)));
+  if (worst(c.a) >= FILL_MIN_CONTRAST) return value;
+  let a = c.a;
+  while (a < 1 && worst(a) < FILL_MIN_CONTRAST) a = Math.min(1, Math.round((a + 0.02) * 100) / 100);
+  return `rgba(${c.r},${c.g},${c.b},${String(a).replace(/^0\./, '.')})`;
+}
+
 /** 对比度兜底（§7.2）：<3:1 时同色相 L±20，仍不足回默认 */
 function ensureContrast(
   value: string,
   bg: Rgb,
   fallback: string,
   path: string,
-  warnings: string[] | undefined,
+  warnings: SkinIssue[] | undefined,
   fixed: { n: number },
 ): string {
   const c = parseColor(value);
@@ -942,8 +1120,105 @@ function ensureContrast(
     fixed.n += 1;
     return rgbToHex(lifted);
   }
-  warnings?.push(`已回退：${path} 对比不足`);
+  warnings?.push(issue('contrastFallback', { path }));
   return fallback;
+}
+
+/** 舞台格上会用到的语义状态（info 走 accent，舞台上没有） */
+export const STAGE_STATUS_NAMES = ['ok', 'warn', 'err', 'sample', 'unknown'] as const;
+
+const GAME_GRAY: Rgb = { r: 128, g: 128, b: 128, a: 1 };
+
+/**
+ * `--hm-stage-*`：舞台格（固定 --hm-stage-bg）上的文字 / 语义色 / 细线。
+ *
+ * 舞台底是半透明的，背后是游戏画面：明暗按「叠在中灰上」判。皮肤与舞台同向时直接抄
+ * `current` 里已算好的那套（深色皮肤零变化）；反向时按同向皮肤的口径重算一套。
+ * 对比度门槛由 skin.test.ts 按黑 / 灰 / 白三种游戏像素垫底核算。
+ */
+function stageVars(
+  skin: SkinJson,
+  textBase: SkinBase,
+  current: Record<string, string>,
+  sem: {
+    scheme: { ok: string; err: string; sample: string; warn?: string };
+    isDefaultScheme: boolean;
+    amberWarn: boolean;
+  },
+): Record<string, string> {
+  const def = DEFAULT_SKIN;
+  const out: Record<string, string> = {};
+  const stage = parseColor(skin.overlay.stageBg) ?? { r: 12, g: 12, b: 16, a: 0.82 };
+  const stageBase: SkinBase = luminance(over(stage, GAME_GRAY)) < 0.5 ? 'dark' : 'light';
+  // 调色板与文字都已是舞台这一侧（深色皮肤）才整套照抄；「基底浅 + 背景深」这类混搭下
+  // 状态色取的是浅色支，照抄会把 1.1:1 的那种组合原样带上舞台
+  if (skin.base === stageBase && textBase === stageBase) {
+    for (const key of ['text', 'text-2', 'text-3', 'line'])
+      out[`--hm-stage-${key}`] = current[`--hm-${key}`]!;
+    for (const name of STAGE_STATUS_NAMES)
+      for (const suffix of ['', '-text', '-line'])
+        out[`--hm-stage-${name}${suffix}`] = current[`--hm-${name}${suffix}`]!;
+    return out;
+  }
+  // 派生口径与同向皮肤的悬浮层完全一样（深：出厂悬浮层底 15 16 22；浅：244 244 248）——
+  // 浅色皮肤下的舞台因此与深色皮肤下的舞台同色，正是 O-06「舞台格深底不变 · 白字不变」
+  const [pr, pg, pb] = (stageBase === 'dark' ? def.overlay.surfaceRgb : '244 244 248')
+    .split(' ')
+    .map(Number);
+  const bg: Rgb = { r: pr ?? 15, g: pg ?? 16, b: pb ?? 22, a: 1 };
+  // 舞台这套只是局部重映射：兜底提亮不进「已自动提亮 n 个颜色」的提示，也不进回退原因
+  const scratch = { n: 0 };
+  const text = (key: 'primary' | 'secondary' | 'tertiary', fallback: string): string => {
+    const dflt = resolveColor(def.text[key], stageBase, fallback);
+    return ensureContrast(
+      resolveColor(skin.text[key], stageBase, dflt),
+      bg,
+      dflt,
+      `stage.${key}`,
+      undefined,
+      scratch,
+    );
+  };
+  out['--hm-stage-text'] = text('primary', '#f2f2f4');
+  out['--hm-stage-text-2'] = text('secondary', 'rgba(242,242,244,.64)');
+  out['--hm-stage-text-3'] = text('tertiary', 'rgba(242,242,244,.5)');
+  out['--hm-stage-line'] = resolveColor(
+    skin.surface.line,
+    stageBase,
+    resolveColor(def.surface.line, stageBase, 'rgba(255,255,255,.08)'),
+  );
+  const raw = (name: (typeof STAGE_STATUS_NAMES)[number]): string => {
+    if (name === 'warn') {
+      if (sem.amberWarn) return WARN_AMBER_FALLBACK;
+      return (
+        sem.scheme.warn ??
+        resolveColor(skin.status.warn, stageBase, resolveColor(def.status.warn, stageBase, ''))
+      );
+    }
+    if (name === 'unknown') {
+      return resolveColor(
+        skin.status.unknown,
+        stageBase,
+        resolveColor(def.status.unknown, stageBase, '#8a93a8'),
+      );
+    }
+    if (!sem.isDefaultScheme) return sem.scheme[name];
+    return resolveColor(
+      skin.status[name],
+      stageBase,
+      resolveColor(def.status[name], stageBase, sem.scheme[name]),
+    );
+  };
+  for (const name of STAGE_STATUS_NAMES) {
+    const r = raw(name);
+    const value = ensureContrast(r, bg, r, `stage.${name}`, undefined, scratch);
+    const rgb = parseColor(value) ?? { r: 128, g: 128, b: 128, a: 1 };
+    out[`--hm-stage-${name}`] = value;
+    out[`--hm-stage-${name}-text`] =
+      name === 'warn' && sem.amberWarn ? WARN_AMBER_FALLBACK_TEXT : textVariant(rgb, bg);
+    out[`--hm-stage-${name}-line`] = `color-mix(in srgb, ${value} 45%, transparent)`;
+  }
+  return out;
 }
 
 /**
@@ -971,22 +1246,29 @@ export function skinToCssVars(
   );
   const bgRgb = parseColor(baseColor) ?? { r: 21, g: 21, b: 23, a: 1 };
   out['--hm-base'] = baseColor;
-  out['--hm-base-sidebar'] = resolveColor(skin.surface.sidebarColor, base, baseColor);
-  out['--hm-base-elevated'] = resolveColor(
+  /* 侧栏 / 浮起面（页头、菜单、modal）/ 线一律按**真实底色的明暗**取（D2-01）：简单层已由
+     deriveSimple 保证底色与基底同档，这里兜高级层 JSON 写出「浅基底 + 深底色」这类组合——
+     否则侧栏还是浅色调色板，而文字（见下）已按深底取了浅色，浅底浅字 1.05:1。
+     面与底色不同档、线与底色同档时回落到默认调色板在该侧的值。 */
+  const surfBase: SkinBase = luminance(bgRgb) < 0.5 ? 'dark' : 'light';
+  const surfaceOf = (c: SkinColor, fallback: SkinColor, lineLike: boolean): string => {
+    const v = resolveColor(c, surfBase, '');
+    const tone = v ? toneOf(v) : undefined;
+    const fits = tone !== undefined && (lineLike ? tone !== surfBase : tone === surfBase);
+    return fits ? v : resolveColor(fallback, surfBase, baseColor);
+  };
+  out['--hm-base-sidebar'] = surfaceOf(
+    skin.surface.sidebarColor || baseColor,
+    def.surface.sidebarColor,
+    false,
+  );
+  out['--hm-base-elevated'] = surfaceOf(
     skin.surface.elevatedColor,
-    base,
-    light ? '#ffffff' : '#1c1c1f',
+    def.surface.elevatedColor,
+    false,
   );
-  out['--hm-line'] = resolveColor(
-    skin.surface.line,
-    base,
-    resolveColor(def.surface.line, base, ''),
-  );
-  out['--hm-line-strong'] = resolveColor(
-    skin.surface.lineStrong,
-    base,
-    resolveColor(def.surface.lineStrong, base, ''),
-  );
+  out['--hm-line'] = surfaceOf(skin.surface.line, def.surface.line, true);
+  out['--hm-line-strong'] = surfaceOf(skin.surface.lineStrong, def.surface.lineStrong, true);
 
   /* ---- 表面 RGB：主窗用 surface.surfaceRgb，悬浮层 / solo 用 overlay.surfaceRgb ---- */
   const surfaceRgb = host === 'main' ? skin.surface.surfaceRgb : skin.overlay.surfaceRgb;
@@ -1036,6 +1318,15 @@ export function skinToCssVars(
     warnings,
     fixed,
   );
+  // 主窗二 / 三级字的 AA 护栏（D1-08 / D2-01）：11px 标注、表头、指标标签都用它们，
+  // 叠在侧栏 / 卡片 / 输入框上也要 ≥4.5:1。半透明字不够时逐档加 alpha——自定义底色
+  // （如偏亮的深绿 #1e2a1e）下 .5 的三级字只剩 4.16:1。悬浮层压在游戏画面上，另由 UI-07 定数。
+  if (host === 'main') {
+    const layers = [bgRgb, parseColor(out['--hm-base-sidebar']) ?? bgRgb];
+    for (const thin of THIN_LAYERS[light ? 'light' : 'dark']) layers.push(over(thin, bgRgb));
+    for (const key of ['--hm-text-2', '--hm-text-3'] as const)
+      out[key] = ensureAaAlpha(out[key]!, layers);
+  }
   out['--hm-text-on-tile'] = resolveColor(skin.text.onTile, base, '#ffffff');
   const noShadow = skin.text.tileShadow === 'none' || light;
   out['--hm-text-shadow'] = noShadow ? 'none' : '0 1px 1px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)';
@@ -1071,7 +1362,7 @@ export function skinToCssVars(
     if (warnRgb && hueTooClose(accentRgb, warnRgb)) {
       // 金 / 琥珀区：不动 accent，改 warn 为橙
       warn = WARN_AMBER_FALLBACK;
-      warnings?.push(`强调色落在琥珀区，警告色已改为橙 ${WARN_AMBER_FALLBACK}`);
+      warnings?.push(issue('warnAmber', { c: WARN_AMBER_FALLBACK }));
     }
     for (const [name, value] of [
       ['ok', ok],
@@ -1081,7 +1372,7 @@ export function skinToCssVars(
       const other = parseColor(value);
       if (!other || !hueTooClose(accentRgb, other)) continue;
       const snapped = nearestAccentPoint(accentRgb, [ok, err, sample, warn]);
-      warnings?.push(`强调色与状态色（${name}）过近，已改用 ${snapped}`);
+      warnings?.push(issue('hueGuard', { name, c: snapped }));
       accent = snapped;
       break;
     }
@@ -1139,6 +1430,20 @@ export function skinToCssVars(
   out['--hm-wr-mid'] = 'var(--hm-text-2)';
   out['--hm-wr-low'] = 'var(--hm-err)';
 
+  /* ---- 舞台（§6.12 / §7.7「舞台统计条固定深底不变」）----
+     三选一 / 留牌舞台格贴在游戏画面上，底是固定的 --hm-stage-bg；上面那套文字与语义色却是
+     按悬浮层底色取的——浅色皮肤下取了深色版，压回深底只剩 1.1–2.5:1（D2-05）。这里按舞台
+     底色另出一套 --hm-stage-*，CSS 在舞台容器里把 --hm-text* / --hm-<状态>* 重映射过去。
+     舞台与悬浮层同向（深色皮肤）时原样沿用上面那套：深色下舞台一个像素都不变。 */
+  Object.assign(
+    out,
+    stageVars(skin, textBase, out, {
+      scheme,
+      isDefaultScheme,
+      amberWarn: warn === WARN_AMBER_FALLBACK,
+    }),
+  );
+
   /* ---- 悬浮层面 ---- */
   out['--hm-glass-blur'] = `${skin.overlay.blur}px`;
   out['--hm-glass-saturate'] = String(skin.overlay.saturate);
@@ -1167,7 +1472,7 @@ export function skinToCssVars(
     ? '0ms'
     : `${Math.round(skin.motion.base * 0.94)}ms`;
 
-  if (fixed.n) warnings?.push(`已自动提亮 ${fixed.n} 个颜色`);
+  if (fixed.n) warnings?.push(issue('contrastFixed', { n: fixed.n }));
   return out;
 }
 

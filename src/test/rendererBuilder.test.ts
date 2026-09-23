@@ -332,3 +332,66 @@ test('组卡器搜索：草稿类提示（如载入结果）不归搜索管，�
     assert.equal(msgOf(doc).textContent, before, '搜索把不归它管的提示清掉了');
   });
 });
+
+test('D1-07：草稿行「−」按下后整表重建，焦点留在同一张牌的「−」上；那张减没了落到剩下的行', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const harness: Harness = {
+      decode: { ok: true, format: 1, heroClass: 'MAGE', heroes: [637], cards: CARDS },
+      decodeCalls: [],
+      searchCalls: 0,
+    };
+    await setupBuilder(doc, harness);
+    clickLoad(doc, 'AAECAf0E');
+    await settle();
+    const minus = (dbf: number): HTMLElement =>
+      doc.querySelector(`[data-focus-key="builder:minus:${dbf}"]`) as unknown as HTMLElement;
+    const old = minus(2);
+    assert.ok(old, '草稿行的「−」要带 data-focus-key');
+    assert.equal(
+      old.getAttribute('aria-label'),
+      'builder.removeOne',
+      '读作「移除一张」而不是「删除」',
+    );
+    old.focus();
+    old.click();
+    assert.deepEqual(draftNames(doc), ['寒冰箭 ×1', '雪崩 ×1']);
+    assert.notEqual(minus(2), old, '用例前提：整表确实重建了');
+    assert.equal(doc.activeElement, minus(2), '连减多张不该每次从页首重新 Tab');
+    minus(2).click();
+    assert.deepEqual(draftNames(doc), ['寒冰箭 ×1']);
+    assert.equal(doc.activeElement, minus(1), '减没的那张之后焦点落到剩下那行');
+  });
+});
+
+test('D2-21：组卡器首屏就渲染「0 / 30」计数，首次进入视口按已选职业查卡池；职业方块与下拉同一行', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    // 进入视口即触发：替换成一个 observe 就回调的观察器
+    const fired: unknown[] = [];
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
+      constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(el: unknown): void {
+        fired.push(el);
+        this.cb([{ isIntersecting: true }]);
+      }
+      disconnect(): void {}
+      unobserve(): void {}
+    };
+    const harness: Harness = { decode: { ok: false }, decodeCalls: [], searchCalls: 0 };
+    await setupBuilder(doc, harness);
+    await settle();
+
+    const meta = doc.getElementById('builder-meta') as HTMLElement;
+    assert.ok(meta.querySelector('.hint'), '首屏草稿计数没渲染，只剩一个空环像加载中');
+    const ring = doc.querySelector(
+      '.builder-ring .fg, .builder-ring circle:last-child',
+    ) as HTMLElement | null;
+    if (ring) assert.ok(ring.getAttribute('stroke-dasharray'), '空环也要按 0 / 30 写 dasharray');
+    assert.equal(fired.length, 1, '卡池区要登记进入视口的观察');
+    assert.equal(harness.searchCalls, 1, '已选中职业却不出卡池');
+
+    const sel = doc.getElementById('builder-hero') as HTMLElement;
+    const tile = sel.parentElement!.querySelector(':scope > .klass-tile');
+    assert.ok(tile, '职业方块要和下拉放在同一个行内容器里');
+    assert.ok(sel.parentElement!.classList.contains('builder-hero-pick'));
+  });
+});

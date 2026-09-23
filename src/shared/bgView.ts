@@ -5,39 +5,6 @@
  */
 
 /**
- * 本局可用部落下，该随从是否还会出现在酒馆。
- *
- * - `available` 为空 = 本局部落未知（日志 BACON_SUBSET_* 尚未到达）：不过滤，
- *   宁可多列也不要在部落信息缺失时凭空把半个池子藏起来。
- * - 无种族 / 含 `ALL` 的随从（中立与全部落牌）不受轮换影响，恒保留。
- */
-export function bgMinionInAvailableRaces(
-  races: readonly string[] | undefined,
-  available: ReadonlySet<string>,
-): boolean {
-  if (available.size === 0) return true;
-  if (!races || races.length === 0) return true;
-  for (const race of races) {
-    if (race === 'ALL') return true;
-    if (available.has(race)) return true;
-  }
-  return false;
-}
-
-/**
- * 「余 n」是否可信。
- *
- * 每酒馆等级的池份数表（BG_POOL_COPIES_BY_TIER）是**单人模式**口径；
- * Duos 另有一套份数，用单人表去减会给出一个看着精确、实际系统性偏小的数字。
- * 不可信时应当隐藏数字并说明原因，而不是照样显示。
- */
-type BgPoolRemainingDoubt = 'duo';
-
-export function bgPoolRemainingDoubt(isDuo: boolean): BgPoolRemainingDoubt | undefined {
-  return isDuo ? 'duo' : undefined;
-}
-
-/**
  * 模拟迭代数（B8）。主进程 pro 的缺省迭代、basic 的跑满迭代、以及悬浮层标题右侧
  * 「Firestone 引擎 · N 次」里的 N 原先是三处各写一遍的 2000；渲染层那份还专门写了
  * 「两边改动时需同步」的注释。收敛到这里，任何一侧改值都不会再对不上。

@@ -15,7 +15,8 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.9.0"
 edition = "2021"
-rust-version = "1.85"
+# C3-09：锁定依赖的最低要求（obws 0.15 → 1.89）；clippy.toml 的 msrv 同步
+rust-version = "1.89"
 license = "MIT"
 publish = false
 
@@ -57,6 +58,11 @@ tauri-plugin-opener = "2"
 # 成员 crate 用 `[lints] workspace = true` 继承。
 [workspace.lints.clippy]
 unwrap_used = "deny"
+# 复杂度门禁（C3-10）：阈值见 clippy.toml 的 cognitive-complexity-threshold。这条 lint 默认不开
+# （nursery 组），此前那行阈值配置实际不生效。开启时（2026-09-23）超标的只有
+# `hm-core::log::power::PowerLogParser::handle_power`（43/40），以 `#[expect]` 记为基线；
+# 新增超标函数会红，基线函数拆分到阈值以下后 `#[expect]` 未触发同样会红，届时删掉它。
+cognitive_complexity = "warn"
 
 # 依赖在测试 / 开发档也做优化（C3-06）：金标回放等重测试从约 212 s 降到约 19 s（实测），
 # 工作区 crate 仍是 opt-level 0，断言、溢出检查与增量编译不受影响。

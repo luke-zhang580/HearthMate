@@ -78,10 +78,6 @@ export function initOverlayFrame(h: OverlayFrameHost): void {
   bindOverlayPointerChrome();
 }
 
-export function isOverlayPointerBusy(): boolean {
-  return !!(drag || resize);
-}
-
 /**
  * 这块节点正被指针拖着 / 拉着（UI-04）。每帧 render 都会按设置值重写位置与尺寸，
  * 而设置值要等 pointerup 提交、主进程回显之后才更新——拖动中照写就会把面板一帧一帧

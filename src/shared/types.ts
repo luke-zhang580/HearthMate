@@ -92,6 +92,11 @@ export interface DeckVM {
   topKnown: DeckKnownCardVM[];
   /** 我方牌库底已知牌（挖掘置底等，L4） */
   bottomKnown: DeckKnownCardVM[];
+  /**
+   * 我方牌库整体变形 / 送进虚空（B2-16：Envoy of the Glade、Irida Sinseeker、牌库内变形）：
+   * 逐张剩余与抽牌概率不再可信，渲染层降级（剩余按上界显示、不给概率）。本局粘性。
+   */
+  modelTainted?: boolean;
 }
 
 /** 卡组分析结果（analyze-deck IPC / deckAnalysis.analyzeDeck） */
@@ -151,6 +156,8 @@ export interface OppHandCardVM {
   buffs?: { cardId: string; name: string }[];
   /** Firestone 具名生成池（CONCOCTIONS / 动物伙伴等） */
   poolKey?: string;
+  /** 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费 */
+  prepared?: boolean;
 }
 
 export interface OppSummonedVM {
@@ -598,6 +605,24 @@ export interface CountersVM {
   oppImbueSynergy?: boolean;
   myStarshipSynergy?: boolean;
   oppStarshipSynergy?: boolean;
+  // ---- 2025–26 新机制计数器（B2-21）：缺省即 0 / 空 / false，只在非零 / 非空 / 为真时下发 ----
+  /** 兆示层数（HERALD_COLOSSAL_AMOUNT） */
+  myHerald?: number;
+  oppHerald?: number;
+  myHeraldSynergy?: boolean;
+  oppHeraldSynergy?: boolean;
+  /** 上一回合打出的种族 / 施放的学派（Kindred 的激活条件） */
+  myKindredRaces?: string[];
+  oppKindredRaces?: string[];
+  myKindredSchools?: string[];
+  oppKindredSchools?: string[];
+  myKindredSynergy?: boolean;
+  oppKindredSynergy?: boolean;
+  /** 时空大盗拉法姆：已打出的不同拉法姆张数（满 9 张即斩杀） */
+  myRafaam?: number;
+  oppRafaam?: number;
+  myRafaamSynergy?: boolean;
+  oppRafaamSynergy?: boolean;
 }
 
 /** 场上持续物：武器 / 任务进度 / 地标 */
@@ -632,7 +657,8 @@ export interface MatchBgCombatMinion extends BgMinionTraits {
   name?: string;
   atk: number;
   health: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）；本波为避免与并行分支冲突保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   cost?: number;
   taunt?: boolean;
   divineShield?: boolean;
@@ -669,7 +695,8 @@ export interface BgBoardCardVM extends BgMinionTraits {
   cost: number;
   atk?: number;
   health?: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;
@@ -1024,7 +1051,7 @@ export interface SessionRecapVM {
  * 正常时缺省；状态页据此提示用户（i18n: status.storeIssue.*）。backup 为备份文件名（同目录）。
  */
 export interface StoreIssue {
-  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings';
+  store: 'matches' | 'decks' | 'quality' | 'arena' | 'settings' | 'restore';
   kind: 'corrupt' | 'read-error' | 'archive-failed' | 'persist-failed';
   ts: number;
   backup?: string;
@@ -1069,8 +1096,13 @@ export interface HsVM {
   processRunning: boolean;
   /** 进程探测失败（权限/WMI 等）；成功探测后清掉 */
   processDetectionError?: boolean;
+  /** 写入 log.config 之后炉石仍需重启（F2-01：按炉石进程创建时间与写入时间判定，不再自证） */
   logConfigChanged?: boolean;
   logConfigError?: string;
+  /** 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。i18n: logConfig.silent */
+  logsSilent?: boolean;
+  /** 设置里的自定义安装目录没被采用的原因码（F2-05）；未设置或合格时缺省。i18n: settings.hsPath.reject.* */
+  hsPathRejected?: 'shape' | 'missing' | 'notHs';
   /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
   logIngestError?: string;
   /**
@@ -1101,6 +1133,17 @@ export interface HsVM {
   pendingMatchWrites?: { retrying: number; failed: number; spillError?: string };
   /** 战绩 / 卡组库 / 品质档案的存档问题；无问题时缺省。i18n: status.storeIssue.* */
   storeIssues?: StoreIssue[];
+  /**
+   * 本次启动「从备份恢复」的换入结论（B4-08）：渲染层按 ts 只 toast 一次；本次启动没有待换入的恢复时缺省。
+   * i18n: status.restoreNotice.*
+   */
+  restoreNotice?: {
+    kind: 'applied' | 'deferred' | 'failed' | 'discarded';
+    files: number;
+    attempts: number;
+    error?: string;
+    ts: number;
+  };
   /** OBS WebSocket 是否已连接（Identified） */
   obsConnected?: boolean;
   /**
@@ -1167,6 +1210,10 @@ export interface HsVM {
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
+    /** 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10） */
+    accessDenied?: boolean;
+    /** 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10） */
+    arenaMiss?: string;
   };
   /**
    * 侧车上报的炉石窗口（协议 v2 §4）：矩形已由主进程经 screen.screenToDipRect 转成 DIP。
@@ -1240,6 +1287,11 @@ export interface CardsDbVM {
   source?: 'bundled' | 'cache' | 'network';
   /** 当前数据对应的 HearthstoneJSON build 号（D2 过期判定依据）；未知时缺省 */
   build?: number;
+  /**
+   * 游戏客户端 build 高于卡库 build 时给出（B2-09 / F2-15）：补丁日卡库落后、新卡会显示成编号，
+   * 后台已在刷新；不落后时缺省。i18n: cards.behindGame
+   */
+  gameBuild?: number;
 }
 
 export interface OverlayPos {
@@ -1790,7 +1842,8 @@ export interface SimMinion extends BgMinionTraits {
   cardId: string;
   atk: number;
   health: number;
-  // TODO(E-14): 以下字段与 BgMinionTraits 逐字重复；本波保留，第二波删除
+  // 以下字段与 BgMinionTraits 逐字重复（类型一致，TS 允许重声明）。E-14 的「第二波删除」没有排进任何批次；
+  // D-1（契约改由 Rust ts-rs 生成、前端 import，WP-2D）落地时随生成物一并收口，届时删掉这段手写重复（C3-18）
   taunt?: boolean;
   divineShield?: boolean;
   poisonous?: boolean;

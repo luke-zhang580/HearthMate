@@ -159,7 +159,51 @@ pub enum CardPoolFormat {
     Wild,
     /// 不出候选。
     None,
+    /// 本赛季竞技场 / 地下竞技场卡池（B2-05；系列由卡库按官方赛季白名单派生）。
+    Arena,
+    /// 经典模式：只取 `VANILLA` 系列（B2-05；其余格式一律排除 `VANILLA`）。
+    Classic,
 }
+
+/// 日志 `CLASS` 标签值（HearthDb `CardClass` 枚举名或其数值）→ 数值码。
+///
+/// 解析器把 SECRET 区实体的 `CLASS` 以 `EntityTag` 转发（B2-03），`EntityTag.value` 是整数，
+/// 两头都经这张表换算；表外的名字返回 `None`（不转发，候选池退回英雄职业）。
+#[must_use]
+pub fn card_class_code(raw: &str) -> Option<i64> {
+    if let Ok(n) = raw.trim().parse::<i64>() {
+        return card_class_name(n).map(|_| n);
+    }
+    CARD_CLASSES
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(raw.trim()))
+        .map(|(code, _)| *code)
+}
+
+/// [`card_class_code`] 的反查：数值码 → 卡库 `cardClass` 口径的职业名。
+#[must_use]
+pub fn card_class_name(code: i64) -> Option<&'static str> {
+    CARD_CLASSES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, name)| *name)
+}
+
+/// HearthDb `CardClass`（`INVALID` / `DREAM` / `WHIZBANG` 不是奥秘职业，不收）。
+const CARD_CLASSES: [(i64, &str); 12] = [
+    (1, "DEATHKNIGHT"),
+    (2, "DRUID"),
+    (3, "HUNTER"),
+    (4, "MAGE"),
+    (5, "PALADIN"),
+    (6, "PRIEST"),
+    (7, "ROGUE"),
+    (8, "SHAMAN"),
+    (9, "WARLOCK"),
+    (10, "WARRIOR"),
+    (12, "NEUTRAL"),
+    (14, "DEMONHUNTER"),
+];
 
 /// 战棋追踪读到的卡面（[`CardData`] 的战棋子集）。
 ///

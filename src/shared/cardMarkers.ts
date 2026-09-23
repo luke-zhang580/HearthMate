@@ -25,8 +25,6 @@ export const TRACKED_MECHANICS = [
 
 export type TrackedMechanic = (typeof TRACKED_MECHANICS)[number];
 
-const TRACKED_SET: ReadonlySet<string> = new Set(TRACKED_MECHANICS);
-
 /** 标记 → i18n 键；渲染层应用它而不是手拼 `marker.${m}`。 */
 export const MARKER_I18N: Readonly<Record<TrackedMechanic, `marker.${TrackedMechanic}`>> = {
   TAUNT: 'marker.TAUNT',
@@ -48,10 +46,6 @@ export const MARKER_I18N: Readonly<Record<TrackedMechanic, `marker.${TrackedMech
   TRADEABLE: 'marker.TRADEABLE',
   TITAN: 'marker.TITAN',
 };
-
-export function isTrackedMechanic(id: string): id is TrackedMechanic {
-  return TRACKED_SET.has(id);
-}
 
 /** 身份已知时行上不写「可能 N」，悬停仍可用 possibleJson。 */
 export function showPossibleCount(knownCardId: string | undefined, poolLen: number): boolean {

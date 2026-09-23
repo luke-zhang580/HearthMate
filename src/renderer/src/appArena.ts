@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { picksToCurve } from '../../shared/curve.js';
-import { t, fmt, tOr } from './shared/i18n.js';
+import { t, fmt, fmtPlural, tOr } from './shared/i18n.js';
 import { getMatchesCache } from './appMatches.js';
 import {
   mkBadge,
@@ -25,6 +25,7 @@ import {
   restoreScrollTop,
   makeTileLazyLoader,
   onAsync,
+  preserveFocus,
 } from './shared/dom.js';
 import { withTileLoader } from './shared/tileLoader.js';
 import { tEnum, fmtTime, wrTone } from './shared/format.js';
@@ -177,6 +178,7 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   modeLab.textContent = t('arena.mode.choose');
   const mode = document.createElement('select');
   mode.className = 'arena-mode-select';
+  mode.dataset.focusKey = `arena:mode:${run.id}`;
   setTip(mode, t('arena.mode.choose'));
   mode.setAttribute('aria-label', t('arena.mode.choose'));
   for (const [value, label] of [
@@ -418,6 +420,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   const head = document.createElement('button');
   head.type = 'button';
   head.className = 'arena-ref-head';
+  head.dataset.focusKey = 'arena:ref';
   head.setAttribute('aria-expanded', String(!arenaRefCollapsed));
   const title = document.createElement('span');
   title.className = 'arena-ref-title';
@@ -515,7 +518,11 @@ export function renderArena(): void {
   // 竞技场列表可达数千行卡牌：tile 背景懒加载（P2-15c）；作用域槽位 try/finally 保证出口恢复（R-08）
   arenaTiles.reset();
   bindArenaRetry();
-  withTileLoader(arenaTiles, () => renderArenaContent(state));
+  // 整块重建保住键盘焦点（D1-07）：折叠头 / 模式下拉按 data-focus-key 找回
+  const list = document.getElementById('arena-list');
+  const rebuild = (): void => withTileLoader(arenaTiles, () => renderArenaContent(state));
+  if (list) preserveFocus(list, rebuild);
+  else rebuild();
   restoreScrollTop(ui.$('#content'), contentScroll);
   ui.reconcileMainCardPop();
 }
@@ -562,7 +569,7 @@ function mkArenaSeasonMetrics(
   const bar = document.createElement('div');
   bar.className = 'arena-season metric-row';
   const games = mkMetric(t('arena.seasonGamesLabel'), String(season.games));
-  setTip(games, fmt('arena.seasonGames', { n: season.games }));
+  setTip(games, fmtPlural('arena.seasonGames', season.games));
   const record = mkMetric(
     t('nav.matches'),
     fmt('arena.record', { w: season.wins, l: season.losses }),

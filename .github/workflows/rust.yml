@@ -139,8 +139,8 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-      # 契约守卫会把 ts-rs 导出物写进 src/shared/generated/（未入版本库）。
-      # 它不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
+      # 契约守卫的 ts-rs 对照件写在目标目录（CARGO_TARGET_TMPDIR，C3-14；此前写进
+      # src/shared/generated/）。测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
       - name: Working tree must stay clean
         shell: bash
@@ -237,8 +237,9 @@ jobs:
         run: npm run build && npm run stage:tauri
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
       - run: cargo test --locked --workspace --all-features
-      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。版本与 Cargo.lock 里的
-      # tauri 2.11.5 对齐；升级 tauri 时一并改这里。rust-cache 默认缓存 ~/.cargo/bin，
+      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
+      # （E1-06：GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
+      # 升级 tauri 时一并核对这里。rust-cache 默认缓存 ~/.cargo/bin，
       # 命中后这一步直接跳过编译。
       - name: Install tauri-cli
         shell: bash
@@ -265,6 +266,9 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
+      # E1-11：安装包体积预算（上限与理由见脚本头注释）；放在上传之后，超标时仍能下载下来看
+      - name: Installer size budget
+        run: node scripts/check-installer-size.mjs target/release/bundle
       # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
       # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。A3-02：installMode=both 时 Tauri 的 NSIS 模板在 .onInit
       # 末尾无条件 MULTIUSER_INIT，MultiUser.nsh 的 CURRENTUSER 分支把 $INSTDIR 改写成
