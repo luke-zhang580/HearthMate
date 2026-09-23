@@ -142,14 +142,127 @@ impl LocalOffset {
     }
 }
 
-/// 把整行按 [`RE_LOG_LINE`] 拆成 `(时间段, 正文)`；不匹配返回 `None`。
+/// 把整行按 [`RE_LOG_LINE`] 的口径拆成 `(时间段, 正文)`；不匹配返回 `None`。
+///
+/// **手写前缀解析，逐位等价于 [`RE_LOG_LINE`]**（B1-05）：冷启动追赶里同一行要被切三遍
+/// （预扫 ticks、Decks 交错、解析器分流），全行正则（两个捕获组 + Unicode 排除类）
+/// 实测 3.4 µs/行，是追赶 98% CPU 的来源；前缀解析约 0.1 µs/行。等价性由
+/// `split_log_line_matches_the_regex_oracle`（生成的边角行逐条对拍正则）守住：
+///
+/// - `[DIWE]` + 一个 ASCII 空格；
+/// - 时间段 = 其后**最长**的 `[0-9:.]` 串（至少一个字符；正则的贪婪回溯不会给出更短的解）；
+/// - 至少一个空白，再**贪婪**吃掉整段空白（`\s` = Unicode `White_Space`，与
+///   [`char::is_whitespace`] 同一集合，含 `\r` `\u{2028}` `\u{2029}`）；
+/// - 剩余正文不得含 `\n` `\r` `\u{2028}` `\u{2029}`（[`JS_DOT`]），否则整行拒收。
 #[must_use]
 pub fn split_log_line(line: &str) -> Option<(&str, &str)> {
-    let caps = RE_LOG_LINE.captures(line)?;
-    let time = caps.get(1)?.as_str();
-    let rest = caps.get(2)?.as_str();
-    // 借用原始行的切片，避免热路径上每行两次 String 分配。
-    Some((time, rest))
+    // 纯下标循环、不走迭代器适配器：调试档（工作区代码 opt-level 0）里也要比正则快
+    let b = line.as_bytes();
+    let n = b.len();
+    if n < 4 || !matches!(b[0], b'D' | b'I' | b'W' | b'E') || b[1] != b' ' {
+        return None;
+    }
+    let mut i = 2;
+    while i < n && matches!(b[i], b'0'..=b'9' | b':' | b'.') {
+        i += 1;
+    }
+    let time_end = i;
+    if time_end == 2 {
+        return None;
+    }
+    while i < n {
+        match b[i] {
+            // ASCII 里的 White_Space：\t \n \v \f \r 与空格
+            b'\t'..=b'\r' | b' ' => i += 1,
+            0x80.. => match line[i..].chars().next() {
+                Some(c) if c.is_whitespace() => i += c.len_utf8(),
+                _ => break,
+            },
+            _ => break,
+        }
+    }
+    if i == time_end {
+        return None;
+    }
+    // 时间段全是 ASCII，`i` 停在字符边界上
+    let rest = &line[i..];
+    if has_js_line_break(rest) {
+        return None;
+    }
+    // 借用原始行的切片，热路径上不分配
+    Some((&line[2..time_end], rest))
+}
+
+/// 串里有没有 [`JS_DOT`] 排除的字符（`\n` `\r` `\u{2028}` `\u{2029}`）。
+///
+/// `\u{2028}` / `\u{2029}` 的 UTF-8 是 `E2 80 A8` / `E2 80 A9`：按字节找 `\n` `\r` `0xE2`
+/// 三个候选（`memchr3`），命中 `0xE2` 再看后两个字节。
+fn has_js_line_break(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut from = 0;
+    while let Some(i) = memchr::memchr3(b'\n', b'\r', 0xE2, &b[from..]) {
+        let at = from + i;
+        if b[at] != 0xE2 {
+            return true;
+        }
+        if b.get(at + 1) == Some(&0x80) && matches!(b.get(at + 2), Some(0xA8 | 0xA9)) {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
+}
+
+/// 行内时间段拆出的时、分、秒与小数位（[`RE_LOG_TIME_PART`] 的口径）。
+struct TimeParts<'a> {
+    h: i64,
+    m: i64,
+    s: i64,
+    /// 小数点后的数字串（没有小数部分为 `None`；有则至少一位）
+    frac: Option<&'a str>,
+}
+
+/// 手写解析，逐位等价于 [`RE_LOG_TIME_PART`]
+/// （`^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$`，B1-05）。
+fn parse_time_part(t: &str) -> Option<TimeParts<'_>> {
+    let b = t.as_bytes();
+    let n = b.len();
+    let digit = |i: usize| -> Option<i64> {
+        match b.get(i) {
+            Some(d @ b'0'..=b'9') => Some(i64::from(d - b'0')),
+            _ => None,
+        }
+    };
+    // 时：1–2 位，紧跟 ':'
+    let (h, m_at) = if b.get(1) == Some(&b':') {
+        (digit(0)?, 2)
+    } else if b.get(2) == Some(&b':') {
+        (digit(0)? * 10 + digit(1)?, 3)
+    } else {
+        return None;
+    };
+    let m = digit(m_at)? * 10 + digit(m_at + 1)?;
+    if b.get(m_at + 2) != Some(&b':') {
+        return None;
+    }
+    let s = digit(m_at + 3)? * 10 + digit(m_at + 4)?;
+    let tail_at = m_at + 5;
+    let frac = if tail_at == n {
+        None
+    } else {
+        if b[tail_at] != b'.' || tail_at + 1 == n {
+            return None;
+        }
+        let mut i = tail_at + 1;
+        while i < n {
+            if !b[i].is_ascii_digit() {
+                return None;
+            }
+            i += 1;
+        }
+        Some(&t[tail_at + 1..])
+    };
+    Some(TimeParts { h, m, s, frac })
 }
 
 /// 行内时间 → 日内毫秒；无法解析返回 `None`。
@@ -158,11 +271,8 @@ pub fn split_log_line(line: &str) -> Option<(&str, &str)> {
 /// `.9999999` 一致地落到 999 而不是进位成 1000（金标向量里有这一条）。
 #[must_use]
 pub fn log_time_of_day_ms(time_part: Option<&str>) -> Option<i64> {
-    let caps = RE_LOG_TIME_PART.captures(time_part.unwrap_or(""))?;
-    let h: i64 = caps.get(1)?.as_str().parse().ok()?;
-    let m: i64 = caps.get(2)?.as_str().parse().ok()?;
-    let s: i64 = caps.get(3)?.as_str().parse().ok()?;
-    let millis = fraction_millis(caps.get(4).map(|g| g.as_str()));
+    let TimeParts { h, m, s, frac } = parse_time_part(time_part.unwrap_or(""))?;
+    let millis = fraction_millis(frac);
     Some(((h * 60 + m) * 60 + s) * 1000 + millis)
 }
 
@@ -182,19 +292,15 @@ pub fn line_time_of_day_ms(line: &str) -> Option<i64> {
 /// 整行 → 日内 100ns ticks（LogWatcher 的归并排序口径）；无时间返回 `None`。
 #[must_use]
 pub fn log_time_ticks(line: &str) -> Option<i64> {
-    let time_part = split_log_line(line).map(|(time, _)| time).unwrap_or("");
-    let caps = RE_LOG_TIME_PART.captures(time_part)?;
-    let h: i64 = caps.get(1)?.as_str().parse().ok()?;
-    let m: i64 = caps.get(2)?.as_str().parse().ok()?;
-    let s: i64 = caps.get(3)?.as_str().parse().ok()?;
+    let (time_part, _) = split_log_line(line)?;
+    let TimeParts { h, m, s, frac } = parse_time_part(time_part)?;
     // TS：`Number(frac.slice(0, 7).padEnd(7, '0'))`。缺省小数位按 0 补足到 7 位。
-    let raw = caps.get(4).map(|g| g.as_str()).unwrap_or("");
-    let mut fraction = String::with_capacity(7);
-    fraction.push_str(&raw[..raw.len().min(7)]);
-    while fraction.len() < 7 {
-        fraction.push('0');
+    // 小数位全是 ASCII 数字（`parse_time_part` 已校验），按位累加，不再拼串再 parse。
+    let raw = frac.unwrap_or("").as_bytes();
+    let mut fraction = 0_i64;
+    for i in 0..7 {
+        fraction = fraction * 10 + raw.get(i).map_or(0, |d| i64::from(d - b'0'));
     }
-    let fraction: i64 = fraction.parse().unwrap_or(0);
     Some((h * 3600 + m * 60 + s) * 10_000_000 + fraction)
 }
 
@@ -373,6 +479,196 @@ mod tests {
         assert!(
             split_log_line("D 03:14:15.1234567 GameState.DebugPrintPower() - CREATE_GAME")
                 .is_some()
+        );
+    }
+
+    /// 正则口径的参照实现（B1-05 之前的生产代码，逐字保留作对拍基准）。
+    fn split_by_regex(line: &str) -> Option<(&str, &str)> {
+        let caps = RE_LOG_LINE.captures(line)?;
+        Some((caps.get(1)?.as_str(), caps.get(2)?.as_str()))
+    }
+
+    fn ticks_by_regex(line: &str) -> Option<i64> {
+        let time_part = split_by_regex(line).map(|(time, _)| time).unwrap_or("");
+        let caps = RE_LOG_TIME_PART.captures(time_part)?;
+        let h: i64 = caps.get(1)?.as_str().parse().ok()?;
+        let m: i64 = caps.get(2)?.as_str().parse().ok()?;
+        let s: i64 = caps.get(3)?.as_str().parse().ok()?;
+        let raw = caps.get(4).map(|g| g.as_str()).unwrap_or("");
+        let mut fraction = String::with_capacity(7);
+        fraction.push_str(&raw[..raw.len().min(7)]);
+        while fraction.len() < 7 {
+            fraction.push('0');
+        }
+        let fraction: i64 = fraction.parse().unwrap_or(0);
+        Some((h * 3600 + m * 60 + s) * 10_000_000 + fraction)
+    }
+
+    fn tod_by_regex(time_part: Option<&str>) -> Option<i64> {
+        let caps = RE_LOG_TIME_PART.captures(time_part.unwrap_or(""))?;
+        let h: i64 = caps.get(1)?.as_str().parse().ok()?;
+        let m: i64 = caps.get(2)?.as_str().parse().ok()?;
+        let s: i64 = caps.get(3)?.as_str().parse().ok()?;
+        let millis = fraction_millis(caps.get(4).map(|g| g.as_str()));
+        Some(((h * 60 + m) * 60 + s) * 1000 + millis)
+    }
+
+    /// 时间段的边角（含正则 `[0-9]{1,2}` 的位数边界、缺 / 多冒号、空小数、非 ASCII 数字）。
+    const TIME_PARTS: [&str; 24] = [
+        "10:00:00.0000000",
+        "9:05:03",
+        "23:59:59.9999999",
+        "00:00:01.5",
+        "1:2:3",
+        "9:5:3",
+        "123:45:67",
+        "12:34",
+        "12:34:5",
+        "12:34:567",
+        "12:34:56.",
+        "12:34:56..1",
+        "12:34:56.12345678901",
+        "::",
+        ":00:00",
+        "1::00:00",
+        ".",
+        "",
+        "12:34:56.1a",
+        "１２:34:56",
+        "99:99:99.9",
+        "0:00:00",
+        "12:3a:56",
+        "12:34:56:78",
+    ];
+
+    /// 生成的边角行：级别 × 时间段 × 分隔空白 × 正文（含 `\r` / `\u{2028}` / 形似的 `E2 80 xx`）。
+    fn edge_lines() -> Vec<String> {
+        let levels = ["D", "I", "W", "E", "X", "d", ""];
+        let seps = [" ", "", "\t", "  "];
+        let gaps = [
+            " ",
+            "  ",
+            "",
+            "\t",
+            "\u{3000}",
+            "\u{a0}",
+            "\u{85}",
+            "\u{feff}",
+            "\r",
+            "\u{2028}",
+            " \u{2029} ",
+        ];
+        let bodies = [
+            "GameState.DebugPrintPower() - CREATE_GAME",
+            "",
+            "x\r",
+            "a\u{2028}b",
+            "tail\u{2029}",
+            "中文 ♥",
+            "\u{2027}\u{20ac}\u{e2}",
+            "trailing   ",
+            "PowerTaskList.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "\r\n",
+        ];
+        let mut out = Vec::new();
+        for level in levels {
+            for sep in seps {
+                for time in TIME_PARTS {
+                    for gap in gaps {
+                        for body in bodies {
+                            out.push(format!("{level}{sep}{time}{gap}{body}"));
+                        }
+                    }
+                }
+            }
+        }
+        out.push("\u{feff}D 10:00:00 x".to_string());
+        out.push("D".to_string());
+        out.push("D ".to_string());
+        out.push("D 1".to_string());
+        out.push("D 1 ".to_string());
+        out
+    }
+
+    /// B1-05：手写前缀解析与 [`RE_LOG_LINE`] 逐条等价（任何一处口径漂移都会在这里红）。
+    #[test]
+    fn split_log_line_matches_the_regex_oracle() {
+        let lines = edge_lines();
+        assert!(lines.len() > 40_000, "边角覆盖面：{}", lines.len());
+        for line in &lines {
+            assert_eq!(
+                split_log_line(line),
+                split_by_regex(line),
+                "split_log_line 与正则口径不一致：{line:?}"
+            );
+            assert_eq!(
+                log_time_ticks(line),
+                ticks_by_regex(line),
+                "log_time_ticks 与正则口径不一致：{line:?}"
+            );
+            assert_eq!(
+                line_time_of_day_ms(line),
+                tod_by_regex(split_by_regex(line).map(|(t, _)| t)),
+                "line_time_of_day_ms 与正则口径不一致：{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn time_part_matches_the_regex_oracle() {
+        for t in TIME_PARTS {
+            assert_eq!(
+                log_time_of_day_ms(Some(t)),
+                tod_by_regex(Some(t)),
+                "时间段 {t:?}"
+            );
+        }
+        assert_eq!(log_time_of_day_ms(None), tod_by_regex(None));
+    }
+
+    /// B1-05 计时回归（相对口径，免受机器负载影响）：同一批真实形态的行，手写路径
+    /// 必须比正则路径快 2 倍以上（release 实测约 30 倍；调试档工作区代码 opt-level 0、
+    /// 正则库按 `opt-level = 2` 编译，2026-09-23 实测约 3 倍）。两边交替测三轮取各自最小值。
+    #[test]
+    fn fast_split_is_several_times_faster_than_the_regex() {
+        let lines: Vec<String> = (0..4000)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!(
+                        "D 10:{:02}:{:02}.{:07} PowerTaskList.DebugPrintPower() -     tag=ZONE value=PLAY",
+                        i % 60,
+                        (i / 60) % 60,
+                        i
+                    )
+                } else {
+                    format!(
+                        "D 10:{:02}:{:02}.{:07} GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=中文随从 id={i} zone=PLAY zonePos=1 cardId=CS2_231 player=1] tag=ATK value=3",
+                        i % 60,
+                        (i / 60) % 60,
+                        i
+                    )
+                }
+            })
+            .collect();
+        let run = |f: &dyn Fn(&str) -> Option<i64>| {
+            let t = std::time::Instant::now();
+            let mut acc = 0_i64;
+            for l in &lines {
+                acc = acc.wrapping_add(f(l).unwrap_or(0));
+            }
+            (t.elapsed(), acc)
+        };
+        let (mut fast, mut slow) = (std::time::Duration::MAX, std::time::Duration::MAX);
+        for _ in 0..3 {
+            let (d, a) = run(&log_time_ticks);
+            let (e, b) = run(&ticks_by_regex);
+            assert_eq!(a, b);
+            fast = fast.min(d);
+            slow = slow.min(e);
+        }
+        assert!(
+            fast * 2 < slow,
+            "手写 {fast:?} vs 正则 {slow:?}：快速路径退化（B1-05）"
         );
     }
 

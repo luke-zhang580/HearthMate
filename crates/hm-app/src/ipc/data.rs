@@ -695,7 +695,7 @@ pub async fn backup_data(app: AppHandle, window: Window) -> Result<Value, ()> {
     let out = crate::ipc::blocking(app, |app| {
         let ctx = app.state::<AppContext>();
         let stores = ctx.stores();
-        ctx.with(|c| c.settings.flush());
+        ctx.flush_settings();
         stores.cancel_arena_contains();
         let user_data = ctx.paths().user_data.clone();
         let parent = hm_data::fs::backup::backups_dir(&user_data);
