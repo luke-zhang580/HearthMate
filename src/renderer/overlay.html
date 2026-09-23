@@ -2397,8 +2397,8 @@
       <div class="panel-body" id="bg-body">
         <!-- 今日战棋一行（场均 / 吃鸡 / 前四 / 段位）：内容由 overlayBg/session.ts 渲染 -->
         <div class="sep session-recap hidden" id="bg-session"></div>
-        <!-- 上次战斗比例条宿主（§6.11 ③）：内容由 bg.ts 渲染 -->
-        <div class="bg-combat-block hidden" id="bg-combat"></div>
+        <!-- 「上次战斗」区块由 overlayBg/combat.ts 建在 #bg-main 里；原先这里的静态 #bg-combat 宿主
+             从来没有写入者（IR-F-07 顺带删除） -->
         <div id="bg-main"></div>
         <div id="bg-pool-host"></div>
       </div>

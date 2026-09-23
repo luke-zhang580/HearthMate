@@ -11,7 +11,10 @@ import { combatSliceState } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
 import { renderBgSessionRecap } from './overlayBg/session.js';
 import { currentBgPinsFp, syncBgPinsSession } from './overlayBg/pins.js';
-import { bgPanelShouldShow } from '../../shared/overlay.js';
+import { renderAlertLine } from './overlayConstructed/ui.js';
+import { t } from './shared/i18n.js';
+import { setTip } from './ui/tip.js';
+import { bgPanelShouldShow, ingestAlertKeys } from '../../shared/overlay.js';
 import { bgMainStructureSlice, bgMainValuesSlice } from '../../shared/bgView.js';
 
 export type { OverlayBgHost } from './overlayBg/state.js';
@@ -41,6 +44,35 @@ function bgStructureSlice(): unknown {
   });
 }
 
+/** 上次写进 #bg-alert 的告警指纹（语言 + 告警键）：没变就不碰 DOM */
+let lastBgAlertFp = '';
+
+/**
+ * 战棋面板告警行（IR-F-07）：「整局视图可能不可信」三条（本地玩家未解析 / 追赶丢事件 / 日志摄入异常，
+ * 口径单源 shared/overlay.ingestAlertKeys）。战棋局卡组面板整块隐藏，此前 `#bg-alert` 没有写入者——
+ * 真实日志格式漂移时战棋面板照常显示错数，悬浮层上没有任何提示。
+ * 每帧跑、自带指纹，不进主区结构指纹：告警翻转不该整建英雄列表。
+ */
+function renderBgAlert(): void {
+  const line = document.getElementById('bg-alert');
+  const s = liveState();
+  if (!line || !s) return;
+  const alerts = ingestAlertKeys({
+    inGame: s.game.inGame,
+    localUnresolved: s.game.localUnresolved,
+    pendingOverflow: s.game.pendingOverflow,
+    logIngestError: s.hs?.logIngestError,
+  });
+  const fp = `${s.lang}|${alerts.map((a) => a.key).join(',')}`;
+  if (fp === lastBgAlertFp) return;
+  lastBgAlertFp = fp;
+  renderAlertLine(
+    line,
+    alerts.map((a) => ({ state: a.state, text: t(a.key) })),
+    setTip,
+  );
+}
+
 /** 酒馆战棋英雄面板 */
 export function renderBgPanel(): boolean {
   if (!host.bgPanel || !liveState()) return false;
@@ -57,6 +89,7 @@ export function renderBgPanel(): boolean {
     lastBgFp.bg = '';
     lastBgFp.bgValues = '';
     lastBgFp.bgPool = '';
+    lastBgAlertFp = '';
     // 离开战棋：断开 tile 懒加载观察器并清空随从池 DOM，不留 detached 观察目标
     bgPoolTiles.reset();
     const poolHost = host.$('#bg-pool-host');
@@ -66,6 +99,8 @@ export function renderBgPanel(): boolean {
 
   // 今日战棋一行：常驻宿主 + 自己的指纹（D2-24），不进主区整建
   renderBgSessionRecap();
+  // 告警行同理：常驻宿主 + 自己的指纹（IR-F-07）
+  renderBgAlert();
   let dirty = false;
   // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const bgBody = host.$('#bg-body');

@@ -303,6 +303,28 @@ export function pendingOverflowShouldShow(inGame: boolean, overflow?: boolean): 
   return inGame && !!overflow;
 }
 
+/**
+ * 「整局视图可能不可信」三条告警的口径单源（IR-F-07）：本地玩家未解析（L-23）、日志追赶丢事件、
+ * 日志摄入异常（B1-13）。它们说的是日志链路本身，不是哪一块面板的数据——卡组面板、战棋面板、
+ * 独立对手窗都要有出口。此前只接了卡组面板：战棋局卡组面板整块隐藏、双屏时对手窗单独一扇，
+ * 格式漂移时这两处照常显示错数，没有任何提示。
+ * 返回告警态与文案键（顺序即同级告警的上行顺序），文案由渲染层取。
+ */
+export function ingestAlertKeys(opts: {
+  inGame: boolean;
+  localUnresolved?: boolean;
+  pendingOverflow?: boolean;
+  logIngestError?: string | null;
+}): { state: 'err' | 'warn'; key: string }[] {
+  const out: { state: 'err' | 'warn'; key: string }[] = [];
+  if (opts.localUnresolved) out.push({ state: 'err', key: 'overlay.localUnresolved' });
+  if (pendingOverflowShouldShow(opts.inGame, opts.pendingOverflow)) {
+    out.push({ state: 'warn', key: 'overlay.pendingOverflow' });
+  }
+  if (opts.logIngestError) out.push({ state: 'err', key: 'overlay.logIngest' });
+  return out;
+}
+
 export function statusProcessKind(running: boolean, detectError?: boolean): 'ok' | 'err' | '' {
   if (detectError && !running) return 'err';
   return running ? 'ok' : '';
