@@ -587,13 +587,12 @@ impl ArenaStore {
         self.draft_mode.as_deref()
     }
 
-    /// 写入 `SetDraftMode`（TS `setDraftMode`）：非 `DRAFTING` 时清掉直播三选一。
+    /// 写入 `SetDraftMode`（TS `setDraftMode`）：离开选秀态（DRAFTING / REDRAFTING 之外）时
+    /// 清掉直播三选一（B3-12：地下竞技场重抽期不清）。
     pub fn set_draft_mode(&mut self, mode: Option<&str>) {
         self.draft_mode = mode.filter(|m| !m.is_empty()).map(str::to_string);
-        if let Some(mode) = mode.filter(|m| !m.is_empty()) {
-            if mode != "DRAFTING" {
-                self.live_offer = None;
-            }
+        if !super::events::arena_offer_ui_drafting(mode) {
+            self.live_offer = None;
         }
     }
 
@@ -1604,6 +1603,42 @@ mod tests {
             clock: Clock::Fixed(1_789_819_200_000),
             rarity_of: None,
         }
+    }
+
+    /// B3-12：`SetDraftMode - REDRAFTING` 不清直播三选一（重抽的 5 抓照样评分），
+    /// 其它非选秀 mode（做好准备 / 奖励 / 无选秀）照旧清掉。
+    #[test]
+    fn redrafting_mode_keeps_the_live_offer() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.set_live_offer(Some(ArenaOfferVM::default()));
+        store.set_draft_mode(Some("REDRAFTING"));
+        assert!(store.live_offer().is_some(), "重抽期不得清掉三选一");
+        store.set_draft_mode(Some("ACTIVE_DRAFT_DECK"));
+        assert!(store.live_offer().is_none());
+    }
+
+    /// B3-12：`SetDraftMode - REDRAFTING` 同时是重抽开始的冗余信号——客户端不打
+    /// `OnRedraftBegin` 时，重抽快照仍要整表替换（`redrafting` 置位）。
+    #[test]
+    fn redrafting_mode_begins_a_redraft() {
+        use crate::arena::events::ArenaEvent;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        crate::arena::repair::apply_arena_event(
+            &mut store,
+            &ArenaEvent::Mode {
+                mode: "REDRAFTING".into(),
+                ts: Some(200),
+            },
+            false,
+        );
+        let run = store.current().expect("轮次");
+        assert_eq!(run.redrafting, Some(true));
+        assert_eq!(run.redrafted, Some(true));
+        assert_eq!(run.mode, Some(ArenaMode::Underground));
+        assert_eq!(store.draft_mode(), Some("REDRAFTING"));
     }
 
     #[test]

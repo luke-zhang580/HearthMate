@@ -128,7 +128,8 @@ pub fn foreground_is_own_overlay(foreground: Option<isize>, own: &[isize]) -> bo
 
 /// 场景标志（TS `overlaySceneFlags`）。
 ///
-/// Arena.log 已离开 DRAFTING（做好准备等）时，勿因内存里残留的三选一或 DRAFT 场景吊着悬浮层。
+/// Arena.log 已离开选秀态（做好准备等）时，勿因内存里残留的三选一或 DRAFT 场景吊着悬浮层；
+/// 地下竞技场输后重抽（REDRAFTING）仍是选秀态（B3-12，谓词见 `arena_offer_ui_drafting`）。
 #[must_use]
 pub fn overlay_scene_flags(
     scene: Option<&str>,
@@ -136,10 +137,10 @@ pub fn overlay_scene_flags(
     draft_mode: Option<&str>,
 ) -> (bool, bool) {
     let gameplay = scene == Some("GAMEPLAY");
-    match draft_mode {
-        Some(m) if !m.is_empty() && m != "DRAFTING" => (gameplay, false),
-        _ => (gameplay, scene == Some("DRAFT") || has_arena_choices),
+    if !hm_core::log::arena::arena_offer_ui_drafting(draft_mode) {
+        return (gameplay, false);
     }
+    (gameplay, scene == Some("DRAFT") || has_arena_choices)
 }
 
 /// 运行平台（AR-07）。
@@ -1283,6 +1284,11 @@ mod tests {
         assert_eq!(
             overlay_scene_flags(Some("GAMEPLAY"), true, Some("DRAFTING")),
             (true, true)
+        );
+        // B3-12：地下竞技场输后重抽（REDRAFTING）也是选秀态，悬浮层照常进竞技场态
+        assert_eq!(
+            overlay_scene_flags(Some("DRAFT"), true, Some("REDRAFTING")),
+            (false, true)
         );
     }
 

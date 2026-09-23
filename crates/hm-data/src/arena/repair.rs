@@ -107,10 +107,16 @@ pub fn apply_arena_event(store: &mut ArenaStore, event: &ArenaEvent, reset_picks
             ts,
         } => store.begin_contains(run_key.as_deref(), related_run_key.as_deref(), *ts),
         ArenaEvent::Contains { card_id, .. } => store.add_contains(card_id),
-        ArenaEvent::Mode { mode, .. } => {
+        ArenaEvent::Mode { mode, ts } => {
             store.set_draft_mode(Some(mode));
             if arena_draft_mode_ends_run(mode) {
                 store.mark_done(Some(mode));
+            } else if mode == hm_core::log::arena::ARENA_REDRAFTING_MODE
+                && store.current().is_none_or(|r| r.redrafting != Some(true))
+            {
+                // 重抽开始的冗余信号（B3-12）：客户端没打 `OnRedraftBegin` 时照样进重抽，
+                // 随后的快照才会整表替换；已在重抽中就不重复置位
+                store.begin_redraft(*ts);
             }
         }
     }

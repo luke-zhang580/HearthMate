@@ -147,16 +147,23 @@ pub fn arena_draft_mode_ends_run(mode: &str) -> bool {
     mode == "IN_REWARDS" || mode == "NO_ACTIVE_DRAFT"
 }
 
-/// 三选一评分 UI：仅 `SetDraftMode=DRAFTING` 显示。
+/// 选秀态 / 三选一评分的共用谓词：`SetDraftMode=DRAFTING`，以及地下竞技场输后重抽的
+/// `REDRAFTING`（B3-12：35.2 真实日志先打它再打 `Client chooses`，重抽的 5 抓也要评分）。
 /// `ACTIVE_DRAFT_DECK`（做好准备）/ `IN_REWARDS` / `NO_ACTIVE_DRAFT` 等一律隐藏；
 /// mode 未知时不禁（等 Arena.log 或侧车候选）。
+///
+/// 五处门禁共用它：`ArenaStore::set_draft_mode`、`resolve_arena_live_offer`、`arena_draft_active`、
+/// `policy::overlay_scene_flags`、渲染层 `arenaDraftModeAllowsOffer`（`src/shared/arena.ts`）。
 #[must_use]
 pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
     match mode {
         None | Some("") => true,
-        Some(m) => m == "DRAFTING",
+        Some(m) => m == "DRAFTING" || m == ARENA_REDRAFTING_MODE,
     }
 }
+
+/// 地下竞技场输后重抽的 `SetDraftMode` 值（B3-12）。
+pub const ARENA_REDRAFTING_MODE: &str = "REDRAFTING";
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// 行内时间比上一行回退超过该阈值才视为跨日，避免秒级乱序误加一天。
@@ -719,6 +726,8 @@ mod tests {
         assert!(arena_offer_ui_drafting(Some("DRAFTING")));
         assert!(!arena_offer_ui_drafting(Some("ACTIVE_DRAFT_DECK")));
         assert!(!arena_offer_ui_drafting(Some("IN_REWARDS")));
+        // B3-12：地下竞技场输后重抽
+        assert!(arena_offer_ui_drafting(Some("REDRAFTING")));
     }
 
     #[test]

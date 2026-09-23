@@ -854,7 +854,7 @@ pub fn flatten_arena_offer_with_packages(
 /// 直播 offer 生命周期。
 ///
 /// 有本帧内存候选用计算值；仅 `DRAFT` 场景允许回放上一帧（防侧车漏帧）；
-/// Arena.log 非 `DRAFTING` 或离开 `DRAFT` 场景必须清空——
+/// Arena.log 离开选秀态（DRAFTING / REDRAFTING 之外，B3-12）或离开 `DRAFT` 场景必须清空——
 /// Mono 常残留上次 `m_choices`，不能只靠侧车候选。
 #[must_use]
 pub fn resolve_arena_live_offer<T: Clone>(
@@ -864,7 +864,7 @@ pub fn resolve_arena_live_offer<T: Clone>(
     scene: Option<&str>,
     draft_mode: Option<&str>,
 ) -> Option<T> {
-    if draft_mode.is_some_and(|m| !m.is_empty() && m != "DRAFTING") {
+    if !crate::arena::events::arena_offer_ui_drafting(draft_mode) {
         return None;
     }
     if let Some(computed) = computed {
@@ -886,7 +886,7 @@ pub fn arena_draft_active(
     offer_cards_len: usize,
     draft_mode: Option<&str>,
 ) -> bool {
-    if draft_mode.is_some_and(|m| !m.is_empty() && m != "DRAFTING") {
+    if !crate::arena::events::arena_offer_ui_drafting(draft_mode) {
         return false;
     }
     scene == Some("DRAFT") || offer_cards_len > 0
@@ -1274,6 +1274,18 @@ mod tests {
             resolve_arena_live_offer(None::<&i32>, Some(&2), false, Some("HUB"), None),
             None
         );
+    }
+
+    /// B3-12：地下竞技场输后重抽先打 `SetDraftMode - REDRAFTING` 再打 `Client chooses`
+    /// （35.2 真实日志）。重抽的 5 抓也要评分：三选一不清空、仍算选秀态。
+    #[test]
+    fn redrafting_counts_as_drafting() {
+        assert_eq!(
+            resolve_arena_live_offer(Some(&1), Some(&2), false, Some("DRAFT"), Some("REDRAFTING")),
+            Some(1)
+        );
+        assert!(arena_draft_active(Some("DRAFT"), 0, Some("REDRAFTING")));
+        assert!(arena_draft_active(Some("HUB"), 3, Some("REDRAFTING")));
     }
 
     #[test]
