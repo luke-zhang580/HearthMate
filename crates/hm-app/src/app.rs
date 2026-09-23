@@ -295,7 +295,10 @@ pub fn boot_runtime(app: &AppHandle) {
 
     // 7. 常驻服务
     tracing::debug!("[boot] 常驻服务");
-    ctx.with(|c| crate::log_config::ensure_hs_log_config(c, smoke));
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    let log_config = crate::log_config::run_hs_log_config(smoke);
+    let now = crate::logging::now_ms();
+    ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
     // 日志轮询 / 内存读取 / 引擎定时器
     crate::watcher::spawn_log_watcher(app);
     crate::engine::spawn_engine_timers(app);
@@ -1679,7 +1682,8 @@ pub fn schedule_settings_flush(app: &AppHandle) {
         .await;
         if let Some(ctx) = handle.try_state::<AppContext>() {
             ctx.runtime().release_settings_flush();
-            ctx.with(|c| c.settings.flush());
+            // 写盘在 `Ctx` 锁外（C1-06）
+            ctx.flush_settings();
         }
     });
 }
@@ -1764,18 +1768,23 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let running =
         crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
     let smoke = ctx.smoke();
-    let mut should_broadcast = ctx.with(|c| {
+    let (mut should_broadcast, exited) = ctx.with(|c| {
         let exited = c.onboard.hs_launch.pid.is_some() && pid.is_none();
         let mut changed = note_hs_process_probe(c, pid, running, detection_error);
         changed |= note_hs_launch(c, pid, created_ms);
-        // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
-        if exited {
-            let before = (c.log_config_changed, c.log_config_error.clone());
-            crate::log_config::ensure_hs_log_config(c, smoke);
-            changed |= before != (c.log_config_changed, c.log_config_error.clone());
-        }
-        changed
+        (changed, exited)
     });
+    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）。
+    // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
+    if exited {
+        let log_config = crate::log_config::run_hs_log_config(smoke);
+        let now = crate::logging::now_ms();
+        should_broadcast |= ctx.with(|c| {
+            let before = (c.log_config_changed, c.log_config_error.clone());
+            crate::log_config::apply_hs_log_config(c, log_config, now);
+            before != (c.log_config_changed, c.log_config_error.clone())
+        });
+    }
     should_broadcast |= refresh_hs_logs_silent(&ctx);
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）
     refresh_hs_install_dir(handle);
@@ -1969,11 +1978,9 @@ pub fn shutdown(app: &AppHandle) {
     }
     tracing::info!("[shutdown] 开始清理");
     if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.with(|c| {
-            c.is_quitting = true;
-            // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）
-            c.settings.flush();
-        });
+        ctx.with(|c| c.is_quitting = true);
+        // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
+        ctx.flush_settings();
         // 退出中不补建任何窗口（AR-10）
         ctx.recovery().cancel_all();
         // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
@@ -2336,6 +2343,38 @@ mod tests {
         let mut idle = ctx(dir.path());
         assert!(!super::note_hs_process_probe(&mut idle, None, false, false));
         assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
+    }
+
+    /// C1-06：log.config 自检拆成「锁外 IO（`run_hs_log_config`）+ 锁内落账（`apply_hs_log_config`）」，
+    /// 落账那一半是纯内存：冒烟不动、拿不到 `%LOCALAPPDATA%` 记「不可用」、读改写结论照旧落进 `Ctx`。
+    #[test]
+    fn log_config_check_applies_an_out_of_lock_result() {
+        use crate::log_config::{apply_hs_log_config, run_hs_log_config, HsLogConfigRun};
+        const T: i64 = 1_758_600_000_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        assert!(matches!(run_hs_log_config(true), HsLogConfigRun::Skipped));
+        apply_hs_log_config(&mut c, HsLogConfigRun::Skipped, T);
+        assert!(c.log_config_error.is_none() && !c.log_config_changed);
+        apply_hs_log_config(&mut c, HsLogConfigRun::NoLocalAppData, T);
+        assert_eq!(
+            c.log_config_error.as_deref(),
+            Some(crate::log_config::LOG_CONFIG_NO_LOCALAPPDATA)
+        );
+        apply_hs_log_config(
+            &mut c,
+            HsLogConfigRun::Done(Ok(("log.config".into(), false))),
+            T,
+        );
+        assert!(c.log_config_error.is_none(), "读改写成功清掉错误");
+        // 落账那一半不得再碰文件：源码里只调结论落账，不调读改写
+        let src = include_str!("log_config.rs");
+        let body = src
+            .split("pub fn apply_hs_log_config(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .expect("apply_hs_log_config 函数体");
+        assert!(!body.contains("ensure_log_config("), "落账里不得做 IO");
     }
 
     /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过

@@ -374,7 +374,9 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
     match step {
         SideEffect::ApplyLanguage(lang) => {
             let dir = ctx.paths().locales.clone();
-            ctx.with(|c| c.i18n.load(&dir, lang));
+            // C1-06：字典在 `Ctx` 锁外读好再整份换入（旧实现持 `Ctx` 读文件）
+            let loaded = crate::context::I18n::read(&dir, lang);
+            ctx.with(|c| c.i18n = loaded);
             // 托盘文案要重建（菜单是不可变模板）
             crate::tray::sync_tray_menu(app);
             crate::app::broadcast(app);

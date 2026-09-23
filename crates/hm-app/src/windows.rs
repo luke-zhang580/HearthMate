@@ -758,7 +758,7 @@ pub fn destroy_extra_windows(app: &AppHandle) {
     }
     if let Some(ctx) = app.try_state::<AppContext>() {
         if !patch.is_empty() {
-            if let Err(e) = ctx.with(|c| c.settings.set(&patch)) {
+            if let Err(e) = ctx.write_settings(&patch) {
                 tracing::warn!("[windows] 面板几何落盘失败：{e}");
             }
         }
