@@ -4172,8 +4172,10 @@ fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
             .lines()
             .flat_map(|line| parser.handle_line(line, true, now))
             .collect();
-        // Arena.log 之后再喂 Decks.log：轮次已建好，开局码直接落到对应轮（D3，A1-07）
-        let decks_text = std::fs::read_to_string(dir.join("Decks.log")).ok();
+        // Arena.log 之后再喂 Decks.log：轮次已建好，开局码直接落到对应轮（D3，A1-07）。
+        // 与 Arena.log 同口径有损读 + 重试（IR-B-03）：炉石正在写的最新会话尾部常截在多字节字符中间，
+        // 严格 UTF-8 会整份丢掉、该会话轮次拿不到开局码
+        let decks_text = read_text_lossy(&dir.join("Decks.log"));
         stores.with_arena(|store| {
             hm_data::arena::repair::replay_arena_events(store, &events, true);
             store.end_replay_session();
@@ -6114,6 +6116,103 @@ exports.RELATED_CARDS_DATA = {
             .map(|p| p.card_id)
             .collect();
         assert_eq!(picks, vec!["LEG_C".to_string(), "COM_A".to_string()]);
+    }
+
+    /// 一份跨两天的会话目录：Arena.log 只有 `OnBegin - Draft Deck ID: 555` + 一次选牌，
+    /// 最后一次写入在 09-22 12:30（与 A1-07 用例同一份口径）。
+    fn write_multi_day_arena_session(root: &std::path::Path) -> std::path::PathBuf {
+        use std::time::{Duration, UNIX_EPOCH};
+        let logs = root.join("Logs");
+        let session = logs.join("Hearthstone_2026_09_20_10_00_00");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        std::fs::write(
+            session.join("Arena.log"),
+            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 555\n\
+             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
+        )
+        .expect("写 Arena.log");
+        let mtime = UNIX_EPOCH + Duration::from_millis(1_790_080_200_000);
+        std::fs::File::options()
+            .write(true)
+            .open(session.join("Arena.log"))
+            .and_then(|f| f.set_modified(mtime))
+            .expect("改 mtime");
+        logs
+    }
+
+    /// IR-B-02：跑过 Rust v2 的用户，v2 缺跨日锚定落下的偏早轮次在 v3 补跑时纠正到文件尾锚定那一天。
+    /// 旧实现 `begin_run` 命中已有 runKey 从不改 `start_ts`，A1-07 升 v3 只兑现了开局码重绑那一半。
+    #[test]
+    fn one_shot_repair_redates_runs_left_early_by_v2() {
+        const DAY: i64 = 24 * 3_600_000;
+        // 同一份会话在空存储上修一遍，拿到文件尾锚定的正确时刻（与跑测试的机器时区无关）
+        let fresh_dir = tempfile::tempdir().expect("临时目录");
+        let fresh = open(fresh_dir.path());
+        let fresh_logs = write_multi_day_arena_session(fresh_dir.path());
+        assert!(super::repair_arena_once(
+            &fresh,
+            &fresh_logs.to_string_lossy()
+        ));
+        let expected = fresh
+            .with_arena(|a| a.list().first().map(|r| r.start_ts))
+            .expect("修出一轮");
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        // v2 落盘的同一轮：开始时刻早了两天
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:555"), Some(expected - 2 * DAY), false);
+            a.flush();
+        });
+        std::fs::write(dir.path().join("arena-repaired-v2"), "1\nfiles=1\n").expect("写旧标记");
+        let logs = write_multi_day_arena_session(dir.path());
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let runs = s.with_arena(|a| a.list().to_vec());
+        assert_eq!(runs.len(), 1, "同键复用同一轮");
+        assert_eq!(runs[0].run_key.as_deref(), Some("draft:555"));
+        assert_eq!(
+            runs[0].start_ts, expected,
+            "偏早两天的存量轮次按文件尾锚定纠正"
+        );
+    }
+
+    /// IR-B-03：一次性修复里 Decks.log 与 Arena.log 同口径有损读——炉石正在写的会话尾部截在多字节
+    /// 字符中间，旧实现 `read_to_string` 严格 UTF-8 整份丢掉，该会话轮次拿不到开局码。
+    #[test]
+    fn one_shot_repair_reads_a_truncated_decks_log() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let logs = dir.path().join("Logs");
+        let session = logs.join("Hearthstone_2026_09_21_10_00_00");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        std::fs::write(
+            session.join("Arena.log"),
+            "D 11:00:00.0000000 DraftManager.OnBegin - Draft Deck ID: 777\n\
+             D 12:00:00.0000000 Client chooses: 火球术 (CS2_029)\n",
+        )
+        .expect("写 Arena.log");
+        let code = deck_code(vec![(315, 2)]);
+        let mut decks = format!(
+            "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
+             I 12:30:00.0000000 ### 竞技场\n\
+             I 12:30:00.0000000 # Deck ID: 777\n\
+             I 12:30:00.0000000 {code}\n\
+             I 12:40:00.0000000 Finding Game With Deck: 竞"
+        )
+        .into_bytes();
+        // 「竞」的三个字节只写进去两个：整份不再是合法 UTF-8
+        decks.truncate(decks.len() - 1);
+        assert!(String::from_utf8(decks.clone()).is_err());
+        std::fs::write(session.join("Decks.log"), &decks).expect("写 Decks.log");
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let run = s
+            .with_arena(|a| a.list().first().cloned())
+            .expect("修出一轮");
+        assert_eq!(
+            run.deck_codes,
+            Some(vec![code]),
+            "截断的 Decks.log 照样重绑开局码"
+        );
     }
 
     fn deck_code(cards: Vec<(i64, i64)>) -> String {

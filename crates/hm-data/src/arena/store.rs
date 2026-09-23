@@ -299,6 +299,25 @@ pub fn merge_arena_snapshot_counts(
     out
 }
 
+/// 一次性修复（v2 → v3，A1-07）重放出的 `OnBegin` 时刻能不能拿来纠正存量轮次的 `start_ts`（IR-B-02）。
+///
+/// v2 没做跨日锚定：多日会话里午夜之后的行被记到前一天（时区口径错时差整小时），同一行日志、
+/// 同一个时分秒毫秒，只是日期 / 时区锚错了。所以只认这个签名：重放时刻**更晚**、差值不超过
+/// 8 天、且是整 15 分钟的倍数（±1 s）。日志轮转后首个残存 `OnBegin` 来自更晚的会话、或同一轮
+/// 被后续会话再次打开，这两种都不会恰好差整刻钟到毫秒，不会被误改。
+#[must_use]
+pub fn redated_start_ts(stored: i64, replayed: i64) -> Option<i64> {
+    const QUARTER_HOUR_MS: i64 = 15 * 60 * 1000;
+    const MAX_SHIFT_MS: i64 = 8 * 24 * 3_600_000;
+    const SLACK_MS: i64 = 1_000;
+    let diff = replayed - stored;
+    if diff <= 0 || diff > MAX_SHIFT_MS {
+        return None;
+    }
+    let rem = diff % QUARTER_HOUR_MS;
+    (rem <= SLACK_MS || QUARTER_HOUR_MS - rem <= SLACK_MS).then_some(replayed)
+}
+
 /// 竞技场轮抽记录（`arena.json`）。
 #[derive(Debug)]
 pub struct ArenaStore {
@@ -737,6 +756,16 @@ impl ArenaStore {
                 if self.runs[found].done == Some(true) {
                     self.runs[found].done = None;
                     changed = true;
+                }
+                // IR-B-02：一次性修复按文件尾锚定重放出的 OnBegin 时刻，纠正 v2 缺跨日锚定
+                // 落下的偏早 start_ts（只认「同一行、换了日期 / 时区锚定」的签名）
+                if self.replaying {
+                    if let Some(corrected) =
+                        ts.and_then(|t| redated_start_ts(self.runs[found].start_ts, t))
+                    {
+                        self.runs[found].start_ts = corrected;
+                        changed = true;
+                    }
                 }
                 if reset_picks {
                     // 整文件从 OnBegin 重放：本轮的选牌事件从头记（B3-15）
@@ -2126,5 +2155,63 @@ mod tests {
         assert_eq!(issues[0].store, StoreKind::Arena);
         store.begin_run(Some("draft:1"), Some(100), false);
         assert!(file.exists(), "arena.json 照常落盘");
+    }
+
+    /// IR-B-02：一次性修复重放出的 OnBegin 时刻只在「同一行、换了日期 / 时区锚定」时纠正存量 start_ts。
+    #[test]
+    fn redated_start_ts_only_accepts_the_same_line_reanchored() {
+        const DAY: i64 = 24 * 3_600_000;
+        let t = 1_789_900_000_123;
+        assert_eq!(redated_start_ts(t - DAY, t), Some(t), "跨日锚定早一天");
+        assert_eq!(redated_start_ts(t - 2 * DAY, t), Some(t));
+        assert_eq!(
+            redated_start_ts(t - 8 * 3_600_000, t),
+            Some(t),
+            "时区整小时"
+        );
+        assert_eq!(redated_start_ts(t - DAY - 500, t), Some(t), "±1 s 容差");
+        assert_eq!(redated_start_ts(t - DAY - 12_345, t), None, "不是同一行");
+        assert_eq!(redated_start_ts(t + DAY, t), None, "只往后纠正");
+        assert_eq!(redated_start_ts(t, t), None, "没变");
+        assert_eq!(redated_start_ts(t - 9 * DAY, t), None, "超过 8 天不认");
+    }
+
+    /// IR-B-02：v2 落盘的偏早轮次在一次性修复里被纠正；实时路径（非重放）同 key 再开不改。
+    #[test]
+    fn replay_redates_existing_runs_but_live_begin_does_not() {
+        const DAY: i64 = 24 * 3_600_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+        let t1 = 1_789_900_000_123;
+        let t2 = 1_789_950_000_456;
+        store.begin_run(Some("draft:1"), Some(t1 - 2 * DAY), false);
+        store.begin_run(Some("draft:2"), Some(t2 - 12_345), false);
+        store.begin_replay_session();
+        store.begin_run(Some("draft:1"), Some(t1), true);
+        store.begin_run(Some("draft:2"), Some(t2), true);
+        store.end_replay_session();
+        let start = |store: &ArenaStore, key: &str| {
+            store
+                .list()
+                .iter()
+                .find(|r| r.run_key.as_deref() == Some(key))
+                .map(|r| r.start_ts)
+        };
+        assert_eq!(
+            start(&store, "draft:1"),
+            Some(t1),
+            "偏早两天：按重放时刻纠正"
+        );
+        assert_eq!(
+            start(&store, "draft:2"),
+            Some(t2 - 12_345),
+            "不是同一行：不动"
+        );
+        store.begin_run(Some("draft:1"), Some(t1 + DAY), false);
+        assert_eq!(
+            start(&store, "draft:1"),
+            Some(t1),
+            "实时再开同一轮不改开始时刻"
+        );
     }
 }
