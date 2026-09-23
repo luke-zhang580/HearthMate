@@ -229,9 +229,10 @@ const DISABLED_IDLE_MS: u64 = 500;
 
 /// 起内存读取线程（TS `MemoryReaderService.start()` 的进程内对位物）。
 ///
-/// 线程内先 `App::new(embedded_table())`，之后每拍 `capture()` 一帧。节奏按 v1：
-/// 疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
-/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致）。
+/// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
+/// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
+/// （[`hm_memory::sched::full_interval_ms`]，与侧车逐值一致，IR-D-03）；两次采样之间按
+/// ≤500 ms 的切片睡眠，只为及时响应退出与开关。
 ///
 /// **Linux**：`hm_memory::proc::find_hearthstone()` 恒 `NotRunning`，`capture()` 每帧
 /// 返回 `{ok:true, attached:false}`，本线程因此只会往 `hs.memReader` 写一次
@@ -319,38 +320,50 @@ impl SampleFacts {
     }
 }
 
-/// 内存读取线程的采样节拍。
-#[derive(Debug)]
+/// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
+const MIN_SLEEP_SLICE_MS: u64 = 10;
+
+/// 内存读取线程的采样节拍（IR-D-03）。
+///
+/// 复用侧车 [`hm_memory::sched::Scheduler`] 的到期语义：采样周期与
+/// [`hm_memory::sched::full_interval_ms`] 逐值一致（疑点 5 s / 热态 200 ms / 关键数据 1 s /
+/// 心跳 2 s）。线程睡眠只是 ≤ [`DISABLED_IDLE_MS`] 的切片，用来及时响应退出与设置开关，
+/// **不兼作采样周期**——旧实现把周期截到 ≤500 ms：未附着时每 500 ms 做一次进程快照并尝试附着，
+/// 补丁日偏移失配时每 500 ms 整表扫类（侧车 5 s 一次），对局中可感知为卡顿。
 pub(crate) struct ReaderCadence {
-    due_at: u64,
+    sched: hm_memory::sched::Scheduler,
 }
 
 impl ReaderCadence {
     /// 新起的节拍：立刻采样。
     pub(crate) fn new() -> Self {
-        ReaderCadence { due_at: 0 }
+        ReaderCadence {
+            sched: hm_memory::sched::Scheduler::new(0),
+        }
     }
 
-    /// `now`（线程启动以来的毫秒）这一拍该不该采样。
+    /// `now`（线程启动以来的毫秒）这一拍该不该采样。跟窗由独立线程负责
+    /// （[`spawn_window_tracker`]），这里只排完整帧。
     pub(crate) fn due(&self, now: u64) -> bool {
-        now >= self.due_at
+        self.sched.plan(now, false).full
     }
 
-    /// 采样一帧之后排下一次采样。
+    /// 采样一帧之后排下一次采样（侧车 `Scheduler::note_full` 同一口径）。
     pub(crate) fn note_sample(&mut self, now: u64, facts: SampleFacts) {
-        let wait = hm_memory::sched::full_interval_ms(
+        self.sched.note_full(
+            now,
             facts.attached,
             facts.has_critical,
             facts.hot,
             facts.suspect,
         );
-        // 上限 500 ms：退出与设置开关要能及时响应（侧车靠 stdin，进程内靠这一拍）
-        self.due_at = now + wait.min(DISABLED_IDLE_MS);
     }
 
-    /// 距下一次采样该睡多久。
+    /// 距下一次采样该睡多久：切片 ≤ [`DISABLED_IDLE_MS`]，醒来没到期就再睡一片。
     pub(crate) fn sleep_ms(&self, now: u64) -> u64 {
-        self.due_at.saturating_sub(now).min(DISABLED_IDLE_MS)
+        self.sched
+            .full_wait_ms(now)
+            .clamp(MIN_SLEEP_SLICE_MS, DISABLED_IDLE_MS)
     }
 }
 
