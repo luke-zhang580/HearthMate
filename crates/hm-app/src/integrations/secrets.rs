@@ -176,9 +176,23 @@ pub use keyring_store::KeyringStore;
 ///
 /// **只用于非 Windows 的开发机**。每次读写都重新过一遍文件，没有内存缓存——
 /// 密钥的读写频率是「设置变更时一次」，不值得为它引入缓存一致性问题。
+///
+/// 这是 secrets.json 的**唯一**文件实现（E1-10）：设置那一侧的
+/// [`crate::settings::FileSecretStore`] 也委托到这里。读改写全程持进程内互斥
+/// （[`FILE_STORE_LOCK`]），两个门面并发写各自的键不会互相覆盖；临时文件一创建就是 `0600`
+/// （`OpenOptionsExt::mode`），不存在「先按 umask 建、再 chmod」的窗口。
 #[derive(Debug, Clone)]
 pub struct FileStore {
     path: PathBuf,
+}
+
+/// 文件回落的进程内互斥（E1-10）。叶子锁：持有期间只做本文件的读写。
+static FILE_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn file_store_lock() -> std::sync::MutexGuard<'static, ()> {
+    FILE_STORE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl FileStore {
@@ -202,49 +216,73 @@ impl FileStore {
         }
     }
 
-    /// 原子写 + `0600`（先写同目录临时文件，设好权限再 rename）。
+    /// 原子写 + `0600`：同目录临时文件**创建时**就是 0600，写完 fsync 再 rename。调用方持锁。
     fn store(&self, map: &BTreeMap<String, String>) -> Result<(), IntegrationError> {
+        use std::io::Write as _;
         let body = serde_json::to_string_pretty(map).map_err(|e| secret_err("set", e))?;
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| secret_err("set", e))?;
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, body).map_err(|e| secret_err("set", e))?;
-        restrict_permissions(&tmp)?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| secret_err("set", e))
+        let tmp = self.path.with_file_name(format!(
+            ".{SECRETS_FILE_NAME}.{}.{:x}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let written = (|| {
+            let mut file = owner_only_create(&tmp)?;
+            file.write_all(body.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written.map_err(|e| secret_err("set", e))
+    }
+
+    /// 读改写一个键（`None` = 删除），全程持进程内互斥。返回是否真的改了文件。
+    fn update(&self, key: &str, value: Option<&str>) -> Result<bool, IntegrationError> {
+        let _guard = file_store_lock();
+        let mut map = self.load()?;
+        let changed = match value {
+            Some(v) => map.insert(key.to_owned(), v.to_owned()).as_deref() != Some(v),
+            None => map.remove(key).is_some(),
+        };
+        if changed {
+            self.store(&map)?;
+        }
+        Ok(changed)
     }
 }
 
-/// Unix 上把文件权限收到 `0600`；其它平台无操作（Windows 走凭据管理器，不会到这里）。
-#[cfg(unix)]
-fn restrict_permissions(path: &std::path::Path) -> Result<(), IntegrationError> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| secret_err("set", e))
-}
-
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &std::path::Path) -> Result<(), IntegrationError> {
-    Ok(())
+/// 新建只有属主可读写的文件（Unix `0600`，创建即生效；其它平台普通新建——
+/// Windows 走凭据管理器，不会到这里）。`create_new`：临时文件名带 pid + 纳秒，撞名即报错。
+fn owner_only_create(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    opts.open(path)
 }
 
 impl SecretStore for FileStore {
     fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
+        let _guard = file_store_lock();
         Ok(self.load()?.get(key).cloned())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
-        let mut map = self.load()?;
-        map.insert(key.to_owned(), value.to_owned());
-        self.store(&map)
+        self.update(key, Some(value)).map(|_| ())
     }
 
     fn delete(&self, key: &str) -> Result<(), IntegrationError> {
-        let mut map = self.load()?;
-        if map.remove(key).is_none() {
-            return Ok(());
-        }
-        self.store(&map)
+        self.update(key, None).map(|_| ())
     }
 
     fn backend(&self) -> &'static str {

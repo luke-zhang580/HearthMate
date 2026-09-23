@@ -105,8 +105,8 @@ pub struct RotationPlan {
     pub renames: Vec<(String, String)>,
 }
 
-/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth，
-/// 以及用户主目录前缀（EN-12，见 [`redact_home_paths`]；TS 版没有这一步）。
+/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth、
+/// URL 里的账号密码（E1-09），以及用户主目录前缀（EN-12，见 [`redact_home_paths`]；TS 版没有这一步）。
 ///
 /// 诊断包是要发给别人的，这三类必须在写盘那一刻就抹掉。用手写扫描而不是 `regex`：
 /// 这个函数在每一条日志上跑，不该为三条固定模式去过一遍正则引擎。
@@ -129,6 +129,16 @@ pub fn redact_log_text(text: &str) -> String {
                 continue;
             }
         }
+        // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）
+        if bytes[i] == b':' && text[i..].starts_with("://") {
+            let auth = i + 3;
+            let n = span(bytes, auth, is_url_authority_byte);
+            if let Some(at) = text[auth..auth + n].rfind('@') {
+                out.push_str("://***@");
+                i = auth + at + 1;
+                continue;
+            }
+        }
         // `[?&]token=` → 值整段换成 ***
         if (bytes[i] == b'?' || bytes[i] == b'&')
             && match_prefix_ci(text, i + 1, "token=").is_some()
@@ -145,6 +155,14 @@ pub fn redact_log_text(text: &str) -> String {
     }
     // EN-12：最后把主目录前缀换成占位符（userData / hsPath / logsDir 等启动日志都经过这里）
     redact_home_paths(&out, process_homes())
+}
+
+/// URL authority 段（`userinfo@host:port`）里可能出现的字节：遇到路径 / 查询 / 片段分隔符、
+/// 空白、引号、尖括号、反斜杠就截止（E1-09 的扫描边界）。
+fn is_url_authority_byte(b: u8) -> bool {
+    !(b.is_ascii_whitespace()
+        || b.is_ascii_control()
+        || matches!(b, b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
 }
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
@@ -828,6 +846,32 @@ mod tests {
         let one = rotation_plan("a.log", 1);
         assert_eq!(one.drop, "a.1.log");
         assert_eq!(one.renames.len(), 1);
+    }
+
+    /// E1-09：URL 里的账号密码（`scheme://user:pass@host`）落盘前换成 `scheme://***@`；
+    /// 不带 userinfo 的 URL、`file:///` 与邮箱样式的文本原样保留。
+    #[test]
+    fn redaction_masks_url_userinfo() {
+        assert_eq!(
+            redact_log_text("[net] proxy=http://alice:s3cr%40t@proxy.lan:8080/ ok"),
+            "[net] proxy=http://***@proxy.lan:8080/ ok"
+        );
+        assert_eq!(
+            redact_log_text(r#"{"obsUrl":"ws://bob:pw@127.0.0.1:4455"}"#),
+            r#"{"obsUrl":"ws://***@127.0.0.1:4455"}"#
+        );
+        assert_eq!(
+            redact_log_text("socks5://user@10.0.0.1:1080"),
+            "socks5://***@10.0.0.1:1080"
+        );
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "file:///C:/x/y.png",
+            "mail me at a@b.com",
+            "https://host/p@th",
+        ] {
+            assert_eq!(redact_log_text(keep), keep);
+        }
     }
 
     #[test]
