@@ -374,7 +374,8 @@ function setKvAct(row: Element | null | undefined, act: KvActs): void {
 /* ---------- 侧栏导航分模式（uiMode） ---------- */
 
 /**
- * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家。
+ * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家——
+ * 被深链点名时例外，就地露出（见 decklibNamed，D1-12）。
  * 用白名单而不是黑名单：以后新增的页默认不在普通模式露出，要露出得显式登记进来——
  * 漏登记只是少一项，错漏进来则违背「普通模式只留必需」的初衷。
  */
@@ -386,6 +387,13 @@ const NORMAL_NAV_TABS: readonly string[] = ['status', 'deck', 'matches', 'settin
  * 侧栏项跟着时有时无比多显示一项更糟，所以只升不降。
  */
 let arenaTabSeen = false;
+
+/**
+ * 卡组库在普通模式下被深链点名（悬浮层「切换卡组 → 打开卡组库」）后就地露出，本会话保留
+ * （D1-12，与 U1「深链就地露出」、竞技场「被点名即算上下文」同口径）。此前落回状态页、
+ * 没有任何说明——空库时弹层唯一的出路就是这条链接。
+ */
+let decklibNamed = false;
 
 /** 有没有「这个人玩竞技场」的现成信号；只读 state 与已加载的战绩缓存，不额外发 IPC */
 function hasArenaContext(): boolean {
@@ -413,6 +421,7 @@ function navTabVisible(tab: string): boolean {
     if (!arenaTabSeen && hasArenaContext()) arenaTabSeen = true;
     return arenaTabSeen;
   }
+  if (tab === 'decklib' && decklibNamed) return true;
   return NORMAL_NAV_TABS.includes(tab);
 }
 
@@ -425,7 +434,7 @@ let navSyncing = false;
 function syncNavVisibility(): void {
   if (!state || navSyncing) return;
   const normal = state.settings.uiMode !== 'expert';
-  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}`;
+  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}|${decklibNamed ? '1' : '0'}`;
   if (fp === lastNavFp) return;
   lastNavFp = fp;
   navSyncing = true;
@@ -447,9 +456,11 @@ function syncNavVisibility(): void {
 /** 切页：导航点击 / 深链 / 健康胶囊共用；`aria-current="page"` 与 `.active` 同步（§5.1） */
 function activateTab(want: string): void {
   // 目标页当前不在侧栏时先收口：竞技场是「有上下文才出现」，被点名（深链 / 程序化切页）
-  // 就算上下文，就地点亮；专家页（卡组库）在普通模式下不认，落回主页，免得停在看不见的 tab 上。
-  if (want === 'arena' && !navTabVisible(want)) {
-    arenaTabSeen = true;
+  // 就算上下文，就地点亮；卡组库在普通模式下被点名同样就地露出（D1-12）。其余不认的页落回
+  // 主页，免得停在看不见的 tab 上。
+  if ((want === 'arena' || want === 'decklib') && !navTabVisible(want)) {
+    if (want === 'arena') arenaTabSeen = true;
+    else decklibNamed = true;
     syncNavVisibility();
   }
   const tab = navTabVisible(want) ? want : 'status';

@@ -383,6 +383,25 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       assert.equal(nav('decklib').classList.contains('hidden'), false, '专家模式应露出卡组库');
     });
 
+    await t.test(
+      '卡组库深链（D1-12）：普通模式下被悬浮层点名时就地露出，不再落回状态页',
+      async () => {
+        h.show(baseState({ settings: { uiMode: 'normal' } }));
+        const nav = h.el('.nav-btn[data-tab="decklib"]');
+        assert.ok(nav.classList.contains('hidden'), '前提：普通模式默认不露卡组库');
+        // 悬浮层「切换卡组 → 打开卡组库」= focusMain('decklib')
+        h.bridge.emit('onFocusMain', { tab: 'decklib' });
+        await flush();
+        assert.ok(h.el('#tab-decklib').classList.contains('active'), '被点名的卡组库没有切过去');
+        assert.equal(nav.classList.contains('hidden'), false, '侧栏应就地露出卡组库');
+        assert.equal(nav.getAttribute('aria-current'), 'page');
+        // 本会话保留（与竞技场「被点名即算上下文」同口径）：切走再推一帧也不消失
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.show(baseState({ settings: { uiMode: 'normal' } }));
+        assert.equal(nav.classList.contains('hidden'), false);
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);
   });
