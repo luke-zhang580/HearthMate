@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { baseState, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
+import { baseState, EN, fakeBridge, flush, sleep, ZH, type FakeBridge } from './fixtures/entry';
 import type { AppState } from '../shared/types';
 
 interface MainAppModule {
@@ -631,6 +631,17 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         h.show(baseState());
       },
     );
+
+    await t.test('IR-E-11：切语言后组卡器草稿计数跟着变，不停在切换前那门语言', () => {
+      h.show({ ...baseState(), seq: h.bridge.state.seq + 1 } as AppState);
+      const zhText = h.text('#builder-meta .hint');
+      assert.match(zhText, /张/, zhText);
+      h.show({ ...baseState(), lang: 'en-US', i18n: EN, seq: h.bridge.state.seq + 1 } as AppState);
+      const enText = h.text('#builder-meta .hint');
+      assert.match(enText, /cards/, enText);
+      assert.notEqual(enText, zhText);
+      h.show(baseState());
+    });
 
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await sleep(30);

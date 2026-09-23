@@ -48,6 +48,7 @@ import {
   initAppBuilder,
   bindBuilderEvents,
   fillBuilderHeroSelect,
+  renderBuilderList,
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
 import { initAppDeck, renderDeck, bindDeckEvents } from './appDeck.js';
@@ -140,6 +141,9 @@ function applyI18n(): void {
   applyI18nAttrs(document);
   refreshCounterModesLabels();
   fillBuilderHeroSelect();
+  // IR-E-11：组卡器草稿计数「0 / 30」、曲线标题与草稿行卡名（「移除」可访问名）走的是
+  // 事件触发的重建，不在常规的按 state 渲染循环里，语言切换不会自动碰到它们
+  renderBuilderList();
 }
 
 /** 计数器 id 表单源：src/shared/counters.SPECIAL_COUNTER_IDS（R-16；shared 新增 id 时设置页自动跟上） */

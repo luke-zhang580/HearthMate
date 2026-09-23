@@ -1178,7 +1178,9 @@ let lastSkinSig = '';
 /** 注入皮肤并把回退原因渲染成 `.note.warn`（§7.8）；注入失败不阻断设置页 */
 function applyLiveSkin(s: AppSettings): void {
   const input = skinInput(s);
-  const sig = JSON.stringify(input);
+  // IR-E-11：指纹只按皮肤输入算，不含语言——切语言时皮肤 token 本身没变，
+  // renderSkinNotes 被短路跳过，回退提示（.note.warn/.err）停在切语言前的那门语言。
+  const sig = `${liveState()?.lang ?? ''}|${JSON.stringify(input)}`;
   if (sig === lastSkinSig) return;
   lastSkinSig = sig;
   try {

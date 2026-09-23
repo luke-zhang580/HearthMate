@@ -93,7 +93,11 @@ function builderRowBody(row: HTMLElement, cost: number, name: string, suffix = '
   row.append(gem, nameEl);
 }
 
-function renderBuilderList(): void {
+/**
+ * 重建草稿列表（卡名 / 「−」按钮的可访问名）+ 计数 / 曲线（IR-E-11：切语言时也要调，
+ * 否则草稿栏「0 / 30」、曲线标题、行内卡名停在切语言前的那门语言，直到用户再动一次草稿）。
+ */
+export function renderBuilderList(): void {
   const host = document.getElementById('builder-list');
   if (!host) return;
   // 整表重建保住键盘焦点（D1-07）：按 data-focus-key 找回同一张牌的「−」；那张减没了就落到
