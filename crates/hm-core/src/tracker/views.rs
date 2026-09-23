@@ -414,7 +414,11 @@ mod tests {
     /// IR-A2-02：临时水晶加回来，过载锁定扣掉；两者都缺省时口径不变。
     #[test]
     fn remaining_mana_covers_temp_resources_and_overload_locked() {
-        assert_eq!(remaining_mana(Some(2), Some(1), None, None), Some(3), "硬币后 +1");
+        assert_eq!(
+            remaining_mana(Some(2), Some(1), None, None),
+            Some(3),
+            "硬币后 +1"
+        );
         assert_eq!(
             remaining_mana(Some(7), None, None, Some(2)),
             Some(5),

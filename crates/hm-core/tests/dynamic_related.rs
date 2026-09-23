@@ -269,9 +269,7 @@ fn edr_001_core_id_collision_resolves_by_exact_id_first() {
         "EDR_001（树妖）必须是梦境牌固定集，不是法师法术"
     );
 
-    let bookcase = t
-        .dynamic_related("CORE_EDR_001")
-        .expect("魔橱应出生成池");
+    let bookcase = t.dynamic_related("CORE_EDR_001").expect("魔橱应出生成池");
     assert_eq!(bookcase.kind, DynamicRelatedKind::Genpool);
     assert_eq!(
         names(&bookcase),

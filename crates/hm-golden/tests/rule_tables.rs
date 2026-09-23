@@ -519,7 +519,12 @@ fn wild_secret_gaps_are_the_registered_ones() {
 /// IR-A2-01 护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
 /// 写反会让过滤器自相矛盾、快照上恒空（如 `TLC_479` 曾写成
 /// `type:SPELL + race:BEAST + spellSchool:FEL`，递归下钻 `branches` / `any` 子池）。
-fn push_gen_pool_contradictions(table: &str, id: &str, filter: &GenPoolFilter, out: &mut Vec<String>) {
+fn push_gen_pool_contradictions(
+    table: &str,
+    id: &str,
+    filter: &GenPoolFilter,
+    out: &mut Vec<String>,
+) {
     if let Some(branches) = filter.branches.as_deref() {
         for b in branches {
             push_gen_pool_contradictions(table, id, &b.filter, out);
@@ -532,9 +537,12 @@ fn push_gen_pool_contradictions(table: &str, id: &str, filter: &GenPoolFilter, o
     }
     let ty = filter.card_type.as_deref();
     if filter.race.is_some() && ty == Some("SPELL") {
-        out.push(format!("{table}:{id} type:SPELL 却写了 race（只对随从有意义）"));
+        out.push(format!(
+            "{table}:{id} type:SPELL 却写了 race（只对随从有意义）"
+        ));
     }
-    if filter.spell_school.is_some() && matches!(ty, Some("MINION") | Some("WEAPON") | Some("HERO")) {
+    if filter.spell_school.is_some() && matches!(ty, Some("MINION") | Some("WEAPON") | Some("HERO"))
+    {
         out.push(format!(
             "{table}:{id} type:{} 却写了 spellSchool（只对法术有意义）",
             ty.unwrap_or("?")
