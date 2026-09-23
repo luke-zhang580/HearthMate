@@ -521,9 +521,7 @@ impl TwitchIntegration {
     ///
     /// 频道 / 昵称 / 令牌没过白名单时返回 [`IntegrationError::TwitchBadConfig`] 并保持停机。
     ///
-    /// # Panics
-    ///
-    /// 必须在 tokio 运行时上下文里调用。
+    /// 任意线程都可调用：任务经 [`super::runtime_handle`] 投递（A2-01）。
     pub fn start(
         &mut self,
         cfg: &TwitchConfig,
@@ -551,7 +549,7 @@ impl TwitchIntegration {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (status_tx, status_rx) = watch::channel(TwitchStatus::default());
-        let task = tokio::spawn(twitch_task(
+        let task = super::runtime_handle().spawn(twitch_task(
             norm.clone(),
             Arc::clone(host),
             status_tx,

@@ -179,6 +179,28 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     }
 }
 
+/// 集成后台任务落在哪个 Tokio 运行时上（A2-01）。
+///
+/// `start()` 有两类调用方：
+///
+/// - 设置副作用（`SyncObs` / `SyncTwitch` / `SyncHttpOverlay`）：命令体跑在 Tauri 运行时的
+///   阻塞池线程上，线程自带运行时上下文；
+/// - 启动第二阶段 `app::boot_runtime`：跑在 `RunEvent::Ready` 回调里，也就是**事件循环主线程**，
+///   这条线程**没有** Tokio 上下文。
+///
+/// 裸 `tokio::spawn` / `TcpListener::from_std` 在后者上直接 panic（`there is no reactor running`），
+/// 于是开着任一集成的用户每次启动都在「第一阶段就绪」之后崩掉。
+///
+/// 口径：当前线程有运行时就用它（生产里就是 Tauri 运行时；单测里是 `#[tokio::test]` 的那个），
+/// 否则取 Tauri 的全局运行时（与 `tauri::async_runtime::spawn` 同一个）。需要 reactor 的构造
+/// （`TcpListener::from_std`）在 [`tokio::runtime::Handle::enter`] 之内做，任务用
+/// [`tokio::runtime::Handle::spawn`] 投递——两者都不要求调用线程自带上下文。
+#[must_use]
+pub fn runtime_handle() -> tokio::runtime::Handle {
+    tokio::runtime::Handle::try_current()
+        .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone())
+}
+
 /// 三个集成共享的错误类型。
 ///
 /// 运行期一律 `Result`，不 `unwrap`（规格 §2.4）。
@@ -442,6 +464,144 @@ mod tests {
         assert_eq!(st.obs, super::obs::ObsStatus::default());
         assert_eq!(st.twitch, super::twitch::TwitchStatus::default());
         integrations.stop_all();
+    }
+
+    /// A2-01：启动第二阶段（`app::boot_runtime`，跑在 `RunEvent::Ready` 的事件循环主线程上）
+    /// **没有** Tokio 上下文。三个集成都开着时，在这样一条线程上 `sync` 不许 panic
+    /// （旧实现裸 `tokio::spawn` / `TcpListener::from_std` → `there is no reactor running`，
+    /// 开着任一集成的用户每次启动即崩），而且起来的服务要真的在运行时上跑：
+    /// 覆盖页能在绑定的端口上回 200。
+    #[test]
+    fn sync_on_a_thread_without_tokio_context_starts_every_integration() {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        // 先让内核挑一个空闲端口再交给覆盖页（`from_settings` 把 0 回退成固定的 9666，
+        // 会与本机 / 并行测试抢端口）
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .expect("取空闲端口");
+        let joined = std::thread::spawn(move || {
+            assert!(
+                tokio::runtime::Handle::try_current().is_err(),
+                "前提：本线程没有 Tokio 上下文（与 Tauri 事件循环主线程相同）"
+            );
+            let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
+            let settings = hm_core::types::AppSettings {
+                // 端口 1 上不会有 obs-websocket：任务起得来、连接立刻失败进退避
+                obs_enabled: true,
+                obs_url: "ws://127.0.0.1:1".to_owned(),
+                twitch_enabled: true,
+                twitch_channel: "mychannel".to_owned(),
+                twitch_oauth: "oauth:abc123token".to_owned(),
+                twitch_nick: "mynick".to_owned(),
+                http_overlay_enabled: true,
+                http_overlay_port: i64::from(port),
+                ..hm_core::types::AppSettings::default()
+            };
+            let mut integrations = super::Integrations::default();
+            let errs = integrations.sync(&settings, &host, TOKEN);
+            let status = integrations.status();
+            // 服务确实在跑：同步 socket 发一个带 token 的请求
+            let reply = (|| -> std::io::Result<String> {
+                use std::io::{Read as _, Write as _};
+                let mut sock = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+                write!(
+                    sock,
+                    "GET /deck.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+                     x-overlay-token: {TOKEN}\r\nConnection: close\r\n\r\n"
+                )?;
+                let mut out = String::new();
+                sock.read_to_string(&mut out)?;
+                Ok(out)
+            })();
+            integrations.stop_all();
+            (errs.len(), status, reply)
+        })
+        .join();
+        let (errs, status, reply) =
+            joined.expect("无 Tokio 上下文的线程上 sync 不许 panic（A2-01）");
+        assert_eq!(errs, 0, "三个集成的配置都合法");
+        assert!(status.http_overlay.ready, "覆盖页已监听");
+        assert_eq!(status.http_overlay.bound_port, Some(port));
+        let reply = reply.expect("覆盖页可连");
+        assert!(
+            reply.starts_with("HTTP/1.1 200"),
+            "服务任务要真的跑在运行时上：{reply}"
+        );
+    }
+
+    /// A2-01 源码守卫：要求调用线程自带 Tokio 上下文的几种写法（裸 `tokio::spawn` /
+    /// `Handle::current()` / `TcpListener::from_std`），只许出现在白名单函数里，且该函数要么是
+    /// **异步函数**（已经跑在运行时上），要么在调用之前显式 `.enter()` 了运行时。
+    /// 其余同步路径（可能在事件循环主线程上被调）一律经 [`super::runtime_handle`] 或
+    /// `tauri::async_runtime::spawn`。
+    #[test]
+    fn runtime_bound_calls_only_in_allowlisted_async_bodies() {
+        const ALLOW: &[(&str, &str)] = &[
+            // async fn：每连接一条任务
+            ("integrations/http_overlay.rs", "serve"),
+            // 同步 fn：`from_std` 包在 `runtime_handle().enter()` 里
+            ("integrations/http_overlay.rs", "start"),
+        ];
+        const NEEDLES: &[&str] = &[
+            "tokio::spawn(",
+            "tokio::task::spawn(",
+            "Handle::current()",
+            "TcpListener::from_std(",
+        ];
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let mut offenders = Vec::new();
+        for file in files {
+            let rel = file
+                .strip_prefix(&root)
+                .expect("相对路径")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == "integrations/mod.rs" {
+                continue; // 本守卫自己的字面量
+            }
+            let text = std::fs::read_to_string(&file).expect("读源码");
+            for needle in NEEDLES {
+                for (at, _) in text.match_indices(needle) {
+                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let line = text[line_start..at].trim_start();
+                    if line.starts_with("//") {
+                        continue; // 注释
+                    }
+                    // 所在函数：往回找最近的 `fn <名字>`
+                    let before = &text[..at];
+                    let fn_at = before.rfind("fn ").unwrap_or(0);
+                    let name: String = before[fn_at + 3..]
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    let is_async = before[..fn_at].trim_end().ends_with("async");
+                    let entered = before[fn_at..].contains(".enter()");
+                    let allowed =
+                        (is_async || entered) && ALLOW.contains(&(rel.as_str(), name.as_str()));
+                    if !allowed {
+                        offenders.push(format!("{rel}: fn {name} → {needle}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "要求 Tokio 上下文的调用出现在同步路径上（A2-01：事件循环主线程没有运行时）：{offenders:#?}"
+        );
     }
 
     #[test]
