@@ -94,6 +94,29 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       assert.ok(h.el('.status-hero').classList.contains('ok'), '隐藏的 OBS 行不该把结论拉成 err');
     });
 
+    await t.test(
+      'IR-D-06：密钥缺失原因按键区分，且优先于「认证失败」/「登录失败」的通用文案',
+      () => {
+        // OBS：占位还在但凭据后端查不到条目——不能说「认证失败，请检查密码」，密码框本来就是空的
+        h.show(
+          baseState({
+            hs: { obsSecretIssue: 'missing', obsAuthError: 'bad password' },
+            settings: { obsEnabled: true },
+          }),
+        );
+        assert.equal(h.text('#st-obs'), ZH['status.obsSecretIssue.missing']);
+        assert.ok(h.el('#st-obs').classList.contains('err'));
+        // Twitch：Electron 密文解不开
+        h.show(
+          baseState({
+            hs: { twitchSecretIssue: 'electron-ciphertext' },
+            settings: { twitchEnabled: true },
+          }),
+        );
+        assert.equal(h.text('#st-twitch'), ZH['status.twitchSecretIssue.electronCiphertext']);
+      },
+    );
+
     await t.test('err：安装目录未找到 → 结论条 / 胶囊给出「未找到炉石」并深链设置', () => {
       h.show(baseState({ hs: { hsPath: undefined } }));
       assert.ok(h.el('.status-hero').classList.contains('err'));

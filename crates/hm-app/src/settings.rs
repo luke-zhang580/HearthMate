@@ -1459,16 +1459,33 @@ impl SettingsStore {
                 .persisted_secrets
                 .insert(key.to_string(), value.clone());
             if let Some(id) = value.strip_prefix(KEYRING_SECRET_PREFIX) {
-                // TODO(IR-D-06)：`Ok(None)`（条目不存在）与 `Err`（后端读失败）目前都折成
-                // 空串，界面看不出该不该提示用户重填；`secret_issues` 暂时不登记。
-                let plain = store.secrets.get(id).unwrap_or_default().unwrap_or_default();
-                if !plain.is_empty() {
-                    store.synced_secrets.insert(key.to_string(), plain.clone());
+                match store.secrets.get(id) {
+                    Ok(Some(plain)) if !plain.is_empty() => {
+                        store.synced_secrets.insert(key.to_string(), plain.clone());
+                        clean.insert(key.to_string(), Value::from(plain));
+                    }
+                    Ok(_) => {
+                        // 占位还在，后端里却查不到这个条目（例如备份恢复到了另一台机器）
+                        store
+                            .secret_issues
+                            .insert(key.to_string(), SecretIssueKind::Missing);
+                        clean.insert(key.to_string(), Value::from(""));
+                    }
+                    Err(e) => {
+                        // 后端本身读失败（钥匙环锁定等）：是否还在存不确定，不能当「用户没填过」处理
+                        tracing::warn!("[settings] 读凭据失败 {key}: {e}");
+                        store
+                            .secret_issues
+                            .insert(key.to_string(), SecretIssueKind::BackendError);
+                        clean.insert(key.to_string(), Value::from(""));
+                    }
                 }
-                clean.insert(key.to_string(), Value::from(plain));
             } else if value.starts_with(ENCRYPTED_SECRET_PREFIX) {
                 // Electron safeStorage 密文：本实现解不开，按「已丢失」处理（不删原值）
                 store.secret_migration_pending = true;
+                store
+                    .secret_issues
+                    .insert(key.to_string(), SecretIssueKind::ElectronCiphertext);
                 clean.insert(key.to_string(), Value::from(""));
             }
             // 明文（safeStorage 不可用时的老形态）原样留在内存里，下次落盘自动搬进凭据管理器
@@ -1864,6 +1881,11 @@ impl SettingsStore {
             self.persisted_secrets.insert(k, v);
         }
         self.synced_secrets = next_synced;
+        // IR-D-06：用户在这次落盘里主动改过这个密钥（哪怕改成空串主动清空）就清掉缺失提示——
+        // 旧的「缺失」是相对旧值说的，用户已经给出新答案，不该继续挂着过时的告警。
+        for k in written_dirty.keys() {
+            self.secret_issues.remove(k);
+        }
         self.dirty_secrets
             .retain(|k, _| !written_dirty.contains_key(k));
     }
@@ -2405,7 +2427,10 @@ mod tests {
             "secrets.json 必须是 0600，实得 {:o}",
             mode & 0o777
         );
-        assert_eq!(store.get("obsPassword").expect("get").as_deref(), Some("pw"));
+        assert_eq!(
+            store.get("obsPassword").expect("get").as_deref(),
+            Some("pw")
+        );
     }
 
     /// E1-10：设置与集成（覆盖页 token）两套门面读改写的是同一个 secrets.json：
@@ -3008,7 +3033,8 @@ mod tests {
         .expect("合法 JSON");
         assert_eq!(v["obsPassword"], json!("safeStorage:v1:QUJD"));
         // 用户重填成功后要清掉缺失提示（IR-D-06 验收项）
-        s.set(&patch(json!({"obsPassword": "new-pw"}))).expect("写盘");
+        s.set(&patch(json!({"obsPassword": "new-pw"})))
+            .expect("写盘");
         assert_eq!(
             s.secret_issue("obsPassword"),
             None,

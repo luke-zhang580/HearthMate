@@ -1685,14 +1685,22 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
             }),
     );
     // 集成状态按 TS `whenEnabled` 口径：开关没开就不下发（main.ts:607-640）
-    let integrations =
-        data.shell
-            .integrations
-            .hs_fields(crate::integrations::IntegrationsEnabled {
-                obs: c.settings.flag("obsEnabled"),
-                twitch: c.settings.flag("twitchEnabled"),
-                http_overlay: c.settings.flag("httpOverlayEnabled"),
-            });
+    let enabled = crate::integrations::IntegrationsEnabled {
+        obs: c.settings.flag("obsEnabled"),
+        twitch: c.settings.flag("twitchEnabled"),
+        http_overlay: c.settings.flag("httpOverlayEnabled"),
+    };
+    let integrations = data.shell.integrations.hs_fields(enabled);
+    // IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时判定不可用的具体原因，同样套
+    // whenEnabled——集成没开，密钥缺不缺都不重要，不打扰用户。
+    let obs_secret_issue = enabled
+        .obs
+        .then(|| c.settings.secret_issue("obsPassword"))
+        .flatten();
+    let twitch_secret_issue = enabled
+        .twitch
+        .then(|| c.settings.secret_issue("twitchOauth"))
+        .flatten();
     // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
@@ -1724,10 +1732,12 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         obs_connected: integrations.obs_connected,
         obs_foreign_recording: integrations.obs_foreign_recording,
         obs_auth_error: integrations.obs_auth_error,
+        obs_secret_issue,
         // TS `extraDeckWindowReady()` 不套 whenEnabled：没开面板就是 false
         extra_deck_window_ready: Some(data.shell.extra_deck_window_ready),
         twitch_connected: integrations.twitch_connected,
         twitch_auth_error: integrations.twitch_auth_error,
+        twitch_secret_issue,
         obs_remote_blocked: integrations.obs_remote_blocked,
         http_overlay_ready: integrations.http_overlay_ready,
         http_overlay_token_reset: integrations.http_overlay_token_reset,
