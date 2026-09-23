@@ -1091,8 +1091,13 @@ export interface HsVM {
   processRunning: boolean;
   /** 进程探测失败（权限/WMI 等）；成功探测后清掉 */
   processDetectionError?: boolean;
+  /** 写入 log.config 之后炉石仍需重启（F2-01：按炉石进程创建时间与写入时间判定，不再自证） */
   logConfigChanged?: boolean;
   logConfigError?: string;
+  /** 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。i18n: logConfig.silent */
+  logsSilent?: boolean;
+  /** 设置里的自定义安装目录没被采用的原因码（F2-05）；未设置或合格时缺省。i18n: settings.hsPath.reject.* */
+  hsPathRejected?: 'shape' | 'missing' | 'notHs';
   /** 日志摄入故障（某日志追赶超预算被跳过 / 本局解析异常超阈值）；正常时缺省。i18n: status.logIngestError */
   logIngestError?: string;
   /**
@@ -1200,6 +1205,10 @@ export interface HsVM {
      * 低频刷新（约 60 s），用于真机评估是否保留非选秀场景读取（Q6）
      */
     arenaDeckFrameStats?: Record<string, { frames: number; firstTs: number; lastTs: number }>;
+    /** 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截，F2-10） */
+    accessDenied?: boolean;
+    /** 选秀期没读到三张候选时的诊断串（类缺失 / 无单例 / 列表尺寸，F2-10） */
+    arenaMiss?: string;
   };
   /**
    * 侧车上报的炉石窗口（协议 v2 §4）：矩形已由主进程经 screen.screenToDipRect 转成 DIP。

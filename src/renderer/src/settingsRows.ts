@@ -123,6 +123,9 @@ function appendControl(meta: SettingRowMeta, ctl: SettingControl, host: HTMLElem
       if (ctl.placeholder) input.placeholder = ctl.placeholder;
       if (ctl.autocompleteOff) input.autocomplete = 'off';
       host.append(input);
+      if (ctl.browse) {
+        host.append(iconButton(ctl.browse.id, 'i-folder', ctl.browse.labelKey, 'btn secondary'));
+      }
       return;
     }
     case 'hotkey': {

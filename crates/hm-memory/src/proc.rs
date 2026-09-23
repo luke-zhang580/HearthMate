@@ -42,7 +42,24 @@ pub enum FindOutcome {
     Attached(Box<Attached>),
     /// 进程在但 mono 尚未加载（v1：pid 有值、attached=false）
     ProcessOnly(u32),
+    /// 进程在，但每个候选都 `OpenProcess` 被拒（ERROR_ACCESS_DENIED）：炉石 / 战网以管理员运行、
+    /// 或安全软件拦了 `PROCESS_VM_READ`（F2-10：此前与「未加载 mono」混成一种）
+    Denied(u32),
     NotRunning,
+}
+
+/// 候选进程都没附着上时该报哪一种（跨平台纯函数，便于在非 Windows 上测）：
+/// 一个都没打开、且至少一个是被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
+#[must_use]
+pub fn unattached_outcome(
+    first_pid: u32,
+    opened_any: bool,
+    denied_pid: Option<u32>,
+) -> FindOutcome {
+    match denied_pid {
+        Some(pid) if !opened_any => FindOutcome::Denied(pid),
+        _ => FindOutcome::ProcessOnly(first_pid),
+    }
 }
 
 #[cfg(windows)]
@@ -50,7 +67,7 @@ mod imp {
     use super::*;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
@@ -66,7 +83,7 @@ mod imp {
     };
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
-        PROCESS_VM_READ,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
     };
 
     const STILL_ACTIVE: u32 = 259;
@@ -321,10 +338,17 @@ mod imp {
         let Some(&first) = pids.first() else {
             return FindOutcome::NotRunning;
         };
+        let mut opened_any = false;
+        let mut denied: Option<u32> = None;
         for pid in pids {
             let Some(mem) = ProcMem::open(pid) else {
+                // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话（F2-10）
+                if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                    denied.get_or_insert(pid);
+                }
                 continue;
             };
+            opened_any = true;
             // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）
             if process_age_sec(&mem).unwrap_or(0) < MIN_PROCESS_AGE_SEC {
                 continue;
@@ -345,13 +369,45 @@ mod imp {
                 unity_version,
             }));
         }
-        // 进程在但尚未加载 mono
-        FindOutcome::ProcessOnly(first)
+        // 进程在但尚未加载 mono；或者全部被拒
+        super::unattached_outcome(first, opened_any, denied)
     }
 
     pub fn process_alive(mem: &ProcMem) -> bool {
         mem.alive()
     }
+
+    /// 进程创建时刻（epoch ms）。只要 `PROCESS_QUERY_LIMITED_INFORMATION`：炉石 / 战网以管理员
+    /// 运行时 VM_READ 会被拒，这一档普通权限仍打得开（F2-01 判「需要重启炉石」用）。
+    pub fn process_created_ms(pid: u32) -> Option<i64> {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut creation = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let mut exit = creation;
+        let mut kernel = creation;
+        let mut user = creation;
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        unsafe { CloseHandle(handle) };
+        if ok == 0 {
+            return None;
+        }
+        super::filetime_to_epoch_ms(filetime_to_u64(creation))
+    }
+}
+
+/// FILETIME（1601-01-01 起的 100 ns 计数）→ UNIX epoch 毫秒；早于 1970 视为无效。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
+    const EPOCH_DIFF_100NS: u64 = 11_644_473_600 * 10_000_000;
+    let since_unix = ft.checked_sub(EPOCH_DIFF_100NS)?;
+    i64::try_from(since_unix / 10_000).ok()
+}
 
     #[cfg(test)]
     mod tests {
@@ -406,9 +462,15 @@ mod imp {
     pub fn process_alive(mem: &ProcMem) -> bool {
         mem.alive()
     }
+
+    /// 非 Windows 占位：拿不到进程创建时间。
+    pub fn process_created_ms(pid: u32) -> Option<i64> {
+        let _ = pid;
+        None
+    }
 }
 
-pub use imp::{find_hearthstone, find_hearthstone_pid, process_alive, ProcMem};
+pub use imp::{find_hearthstone, find_hearthstone_pid, process_alive, process_created_ms, ProcMem};
 
 #[cfg(test)]
 mod tests {
@@ -438,6 +500,36 @@ mod tests {
         }
         assert!(body.contains("hearthstone_pids()"));
         assert!(body.contains("find_main_window("));
+    }
+
+    /// F2-10：全部被拒才报 Denied；打开过任何一个（只是还没加载 mono）仍是 ProcessOnly。
+    #[test]
+    fn unattached_outcome_separates_access_denied() {
+        assert!(matches!(
+            unattached_outcome(7, false, Some(7)),
+            FindOutcome::Denied(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, true, Some(9)),
+            FindOutcome::ProcessOnly(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, false, None),
+            FindOutcome::ProcessOnly(7)
+        ));
+    }
+
+    #[test]
+    fn filetime_converts_to_epoch_ms() {
+        // 1970-01-01T00:00:00Z
+        assert_eq!(filetime_to_epoch_ms(116_444_736_000_000_000), Some(0));
+        // 2026-09-23T00:00:00Z = 1_790_121_600_000 ms
+        let ft = 116_444_736_000_000_000 + 1_790_121_600_000 * 10_000;
+        assert_eq!(filetime_to_epoch_ms(ft), Some(1_790_121_600_000));
+        assert_eq!(filetime_to_epoch_ms(0), None, "早于 1970 视为无效");
+        // 非 Windows 占位
+        #[cfg(not(windows))]
+        assert_eq!(process_created_ms(1), None);
     }
 
     #[test]

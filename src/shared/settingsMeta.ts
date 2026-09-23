@@ -71,7 +71,13 @@ export type SettingControl =
       readonly kind: 'select';
       readonly options: readonly { readonly value: string; readonly labelKey: string }[];
     }
-  | { readonly kind: 'text'; readonly placeholder?: string; readonly autocompleteOff?: boolean }
+  | {
+      readonly kind: 'text';
+      readonly placeholder?: string;
+      readonly autocompleteOff?: boolean;
+      /** 输入框右侧「浏览…」按钮（F2-05：安装目录不必手敲）；点击由渲染层按 id 绑定 */
+      readonly browse?: { readonly id: string; readonly labelKey: string };
+    }
   /** 语言：不是 AppSettings 的 data-setting 键，走专用 set-lang IPC，选项文案不翻译 */
   | {
       readonly kind: 'lang';
@@ -663,7 +669,10 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     labelKey: 'settings.hsPath',
     rowClass: 'col',
     tag: 'label',
-    control: { kind: 'text' },
+    control: {
+      kind: 'text',
+      browse: { id: 'btn-hspath-browse', labelKey: 'settings.hsPath.browse' },
+    },
   },
   {
     key: 'minimizeToTray',

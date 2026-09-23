@@ -1236,6 +1236,10 @@ pub fn frame_to_mem_reader(
         ),
         offsets_suspect: (frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT))
             .then_some(true),
+        // F2-10：权限被拒与「没读到三张候选」的诊断串进 VM，状态页 / 竞技场舞台据此说出原因
+        access_denied: (frame.diag == Some(hm_memory::protocol::DIAG_ACCESS_DENIED))
+            .then_some(true),
+        arena_miss: frame.arena_miss.clone().filter(|m| !m.is_empty()),
         ..MemReaderVM::default()
     };
     if let Some(rank) = frame.rank.as_ref() {
@@ -1345,6 +1349,25 @@ mod tests {
     use super::{format_rank, rank_detail, Engine};
     use hm_memory::protocol::{Rank, RankMedal};
     use std::sync::Arc;
+
+    /// F2-10：权限被拒与「没读到三张候选」的诊断进 MemReaderVM（此前都只剩「什么都没有」）。
+    #[test]
+    fn mem_reader_vm_surfaces_access_denied_and_arena_miss() {
+        let mut denied = hm_memory::Frame::detached(Some(7));
+        denied.diag = Some(hm_memory::protocol::DIAG_ACCESS_DENIED);
+        let vm = super::frame_to_mem_reader(&denied, "schema", "embedded");
+        assert!(!vm.attached);
+        assert_eq!(vm.access_denied, Some(true));
+        assert_eq!(vm.offsets_suspect, None);
+        let mut miss = hm_memory::Frame::attached(7);
+        miss.arena_miss = Some("DraftDisplay:noInst\tvt=0".to_string());
+        let vm = super::frame_to_mem_reader(&miss, "schema", "embedded");
+        assert_eq!(vm.arena_miss.as_deref(), Some("DraftDisplay:noInst\tvt=0"));
+        assert_eq!(vm.access_denied, None);
+        // 普通未附着帧：两项都缺省
+        let vm = super::frame_to_mem_reader(&hm_memory::Frame::detached(None), "s", "e");
+        assert_eq!((vm.access_denied, vm.arena_miss), (None, None));
+    }
 
     /// 仓库根的 `data/rules`（开发档的规则表落点）。
     fn rules_dir() -> std::path::PathBuf {

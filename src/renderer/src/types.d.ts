@@ -378,8 +378,26 @@ interface MainApi {
     restarting?: boolean;
     error?: string;
   }>;
-  /** 重跑 log.config 自检；`changed` 为真表示文件刚被改过，仍需重启炉石才生效 */
-  recheckLogConfig(): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
+  /**
+   * 当场探一次炉石进程并重跑 log.config 自检；`changed` 为真表示炉石仍需重启（进程创建早于写入，
+   * F2-01）。`config` 是所需的最小配置全文、`path` 是 log.config 路径（写入失败时「复制配置」用）。
+   */
+  recheckLogConfig(): Promise<{
+    ok: boolean;
+    changed?: boolean;
+    error?: string | null;
+    path?: string | null;
+    config?: string;
+  }>;
+  /**
+   * 设置页「浏览…」选炉石安装目录（F2-05）：主进程弹目录选择并校验；合格即写 hsPath。
+   * 失败 `error` 为 `cancel` / `shape` / `missing` / `notHs`（附选中的 `path`）/ 写入失败码。
+   */
+  pickHsInstallDir(): Promise<{ ok: boolean; error?: string | null; path?: string }>;
+  /** 「关于」页（F2-14）：版本 / 构建提交与日期 / 数据与应用日志目录 / 发布源（未配置为空串） */
+  getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
+  /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
+  openAppDir(kind: 'data' | 'logs'): Promise<{ ok: boolean; error?: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

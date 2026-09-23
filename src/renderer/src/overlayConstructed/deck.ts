@@ -398,10 +398,14 @@ export function renderDeckPanel(): boolean {
   const body = ui.$('#deck-body');
   // 重建会瞬时清空 body 使滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const prevScroll = body.scrollTop;
+  // 静态的预览等待卡（§6.13，overlay.applyPhase 每帧按 id 找它）住在 body 里：整建前摘下、
+  // 建完放回。此前 innerHTML='' 连它一起删掉，第一帧之后等待卡与教练行再也不出现
+  const waiting = body.querySelector<HTMLElement>(':scope > #deck-waiting');
   body.innerHTML = '';
   // 本面板 build 期间 mkRow 全部走懒加载（P2-15c）；withTileLoader 的 try/finally 保证出口恢复（O-11）
   deckTiles.reset();
   withTileLoader(deckTiles, () => buildDeckBody(body, deck, game));
+  if (waiting) body.prepend(waiting);
   restoreScrollTop(body, prevScroll);
   lastFp.deck = fp;
   lastDeckValueFp = valueFp;

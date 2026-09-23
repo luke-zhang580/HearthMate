@@ -27,11 +27,10 @@ interface TipModule {
   setTipKv(el: Element | null, rows: [string, string][], title?: string): void;
 }
 
-test('overlay.html 自带 #hm-tip 宿主，且 overlay.ts 真的装了事件委托', () => {
+test('overlay.html 自带 #hm-tip 宿主；锁定穿透那条路读 altKey', () => {
   const html = fs.readFileSync(path.join(ROOT, 'src/renderer/overlay.html'), 'utf8');
   assert.match(html, /id="hm-tip"[^>]*class="tip"/, 'overlay.html 缺 #hm-tip 宿主');
-  const overlay = fs.readFileSync(path.join(ROOT, 'src/renderer/src/overlay.ts'), 'utf8');
-  assert.match(overlay, /\binstallTips\(\);/, 'overlay.ts 没调用 installTips');
+  // 「overlay 入口真的装了事件委托」由 overlayEntryDom.test.ts 在真入口上悬停断言（D1-14）
   // 锁定穿透那条路：转发的 mousemove 上读 altKey
   const frame = fs.readFileSync(path.join(ROOT, 'src/renderer/src/overlayFrame.ts'), 'utf8');
   assert.match(frame, /updateAltTip\(e\.altKey, e\.clientX, e\.clientY\)/);

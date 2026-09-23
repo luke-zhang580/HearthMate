@@ -366,23 +366,53 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
     Ok((file, changed))
 }
 
-/// 启动期与 `recheck-log-config` 共用的那条路径（TS `bootEnv.ensureHsLogConfig`）。
+/// 启动期、`recheck-log-config` 与「炉石刚退出」共用的那条路径（TS `bootEnv.ensureHsLogConfig`）。
 ///
 /// `smoke` 为真时跳过（冒烟不该改用户的炉石配置）。结果写进 [`Ctx`]，随 `state` 下发。
 pub fn ensure_hs_log_config(ctx: &mut Ctx, smoke: bool) {
     if smoke {
         return;
     }
-    let Some(local) = std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty()) else {
+    let Some(local) = local_app_data() else {
         // 非 Windows 开发宿主必然走这条；状态页显示「日志配置不可用」而不是假装成功
         ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
         ctx.log_config_changed = false;
         return;
     };
-    match ensure_log_config(&local) {
+    let result = ensure_log_config(&local);
+    apply_log_config_result(ctx, result, crate::logging::now_ms());
+}
+
+/// `%LOCALAPPDATA%`；读不到（非 Windows 开发宿主）为 `None`。
+#[must_use]
+pub fn local_app_data() -> Option<String> {
+    std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty())
+}
+
+/// 把一次 [`ensure_log_config`] 的结果落进 [`Ctx`]（F2-01）。
+///
+/// 「真的改写了」才记一笔 [`LogConfigWrite`]；文件本来就合规（含「我已重启」重跑时发现已合规）
+/// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
+/// 第一局静默不记录。「需要重启」只由 [`log_config_restart_pending`] 按进程创建时间判定。
+pub fn apply_log_config_result(
+    ctx: &mut Ctx,
+    result: std::io::Result<(String, bool)>,
+    now_ms: i64,
+) {
+    match result {
         Ok((_, changed)) => {
-            ctx.log_config_changed = changed;
+            if changed {
+                let hs = ctx.onboard.hs_launch;
+                ctx.onboard.log_config_write = Some(LogConfigWrite {
+                    at_ms: now_ms,
+                    probe: hs.probed.then_some(hs.pid),
+                });
+            }
             ctx.log_config_error = None;
+            ctx.log_config_changed = log_config_restart_pending(
+                ctx.onboard.log_config_write.as_ref(),
+                &ctx.onboard.hs_launch,
+            );
         }
         Err(e) => {
             ctx.log_config_error = Some(clip_log_config_error(&e.to_string(), 300));
@@ -391,11 +421,120 @@ pub fn ensure_hs_log_config(ctx: &mut Ctx, smoke: bool) {
     }
 }
 
+/* ─────────────── 「需要重启炉石」的客观判定（F2-01） ─────────────── */
+
+/// 一次**真正改写了** `log.config` 的记录。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogConfigWrite {
+    /// 写入时刻（epoch ms）
+    pub at_ms: i64,
+    /// 写入那一刻最近一次进程探测：`None` = 启动期写入早于第一拍探测（不知道炉石在不在跑）；
+    /// `Some(None)` = 炉石没在跑；`Some(Some(pid))` = 在跑的那个 pid。
+    /// 只在拿不到进程创建时间时兜底用（按 pid 是否换过判断）。
+    pub probe: Option<Option<u32>>,
+}
+
+/// 进程探测给出的炉石现状（判定的另一半）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HsLaunch {
+    /// 本会话是否已经探测过至少一次（启动期 log.config 写在第一拍探测之前）
+    pub probed: bool,
+    pub pid: Option<u32>,
+    /// 该进程的创建时刻（epoch ms，`GetProcessTimes`）；拿不到（权限 / 非 Windows）为 `None`
+    pub created_ms: Option<i64>,
+}
+
+/// 写入 `log.config` 之后，炉石是否**仍需重启**才能开始输出对局日志（F2-01）。
+///
+/// 判据：炉石只在启动时读一次 `log.config`，所以「当前在跑的那个炉石进程创建于写入之前」
+/// 才需要重启。
+/// - 没写过 → 不需要；
+/// - 还没探测过进程（启动期）→ 暂按需要（宁可多挂一拍 warn，也不让就绪旅程误判全绿后折叠）；
+/// - 炉石不在跑 → 不需要（下次启动自然读到新配置——这正是「首启时炉石没开」那一类用户，
+///   此前 warn 会挂满整个会话）；
+/// - 拿得到创建时间 → 创建早于写入才需要；
+/// - 拿不到 → 退回按 pid：写入时就是这个 pid 才需要，写入时没在跑则不需要，写入时状态未知则需要。
+#[must_use]
+pub fn log_config_restart_pending(write: Option<&LogConfigWrite>, hs: &HsLaunch) -> bool {
+    let Some(write) = write else {
+        return false;
+    };
+    if !hs.probed {
+        return true;
+    }
+    let Some(pid) = hs.pid else {
+        return false;
+    };
+    if let Some(created) = hs.created_ms {
+        return created < write.at_ms;
+    }
+    match write.probe {
+        Some(Some(at_write)) => at_write == pid,
+        Some(None) => false,
+        None => true,
+    }
+}
+
+/// 炉石启动后多久还没有任何对局日志才告警（F2-01）：登录 / 进主界面通常 20–40 s。
+pub const HS_LOGS_SILENT_GRACE_MS: i64 = 60_000;
+
+/// 最新一次炉石会话日志目录的探测结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLogs {
+    /// 日志根目录都定位不到（安装目录未知）：交给安装目录那一行，这里不判
+    NoLogsDir,
+    /// 根目录在，但一个 `Hearthstone_*` 会话目录都没有
+    NoSession,
+    /// 最新会话目录里 `Power.log` / `LoadingScreen.log` 各在不在
+    Session { power: bool, loading: bool },
+}
+
+/// 「炉石在跑、却没有输出对局日志」（F2-01）：配置写了但没生效（被还原 / 被别的工具改回 /
+/// 炉石以别的用户身份运行读的是另一份 log.config）时，状态页必须说出来，而不是全绿。
+///
+/// 只在拿得到进程创建时间、且已过宽限期时判定；两份日志都不在（或连会话目录都没有）才算。
+/// 旧会话目录里的日志会让它保守地判「不沉默」——宁可漏报，不误报。
+#[must_use]
+pub fn hs_logs_silent(hs: &HsLaunch, now_ms: i64, logs: SessionLogs) -> bool {
+    let Some(created) = hs.created_ms.filter(|_| hs.pid.is_some()) else {
+        return false;
+    };
+    if now_ms.saturating_sub(created) < HS_LOGS_SILENT_GRACE_MS {
+        return false;
+    }
+    match logs {
+        SessionLogs::NoLogsDir => false,
+        SessionLogs::NoSession => true,
+        SessionLogs::Session { power, loading } => !power && !loading,
+    }
+}
+
+/// 按日志根目录探测最新会话目录里的两份日志（进程探测那一拍调，锁外做）。
+#[must_use]
+pub fn probe_session_logs(logs_dir: &str) -> SessionLogs {
+    let root = std::path::Path::new(logs_dir);
+    if logs_dir.trim().is_empty() || !root.is_dir() {
+        return SessionLogs::NoLogsDir;
+    }
+    match crate::watcher::find_newest_session_dir(root) {
+        None => SessionLogs::NoSession,
+        Some(dir) => SessionLogs::Session {
+            power: dir.join("Power.log").is_file(),
+            loading: dir.join("LoadingScreen.log").is_file(),
+        },
+    }
+}
+
+/// 所需的最小配置全文（写入失败时「复制配置」给玩家手动粘贴用）：对空文件做一遍补齐即得。
+#[must_use]
+pub fn required_log_config_text() -> String {
+    edit_log_config_text("").0
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config,
-        ensure_log_config, log_config_path, ConfigEncoding,
+        clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config, ensure_log_config, hs_logs_silent, log_config_path, log_config_restart_pending, required_log_config_text, ConfigEncoding, HS_LOGS_SILENT_GRACE_MS, HsLaunch, LogConfigWrite, SessionLogs,
     };
 
     /// 在临时目录里摆一份 `log.config`（路径拼法同生产：`<LOCALAPPDATA>\Blizzard\Hearthstone\log.config`）。
@@ -469,6 +608,119 @@ mod tests {
         let (text, enc) = decode_log_config(&std::fs::read(&file).expect("读回"));
         assert_eq!(enc, ConfigEncoding::Utf16Le);
         assert!(text.contains("[LoadingScreen]"));
+    }
+
+
+    const T: i64 = 1_758_600_000_000;
+
+    fn running(pid: u32, created_ms: Option<i64>) -> HsLaunch {
+        HsLaunch {
+            probed: true,
+            pid: Some(pid),
+            created_ms,
+        }
+    }
+
+    /// F2-01：炉石创建于写入之前 → 需要重启；创建于写入之后（真重启过）→ 不需要。
+    #[test]
+    fn restart_pending_follows_process_creation_time() {
+        let w = LogConfigWrite {
+            at_ms: T,
+            probe: Some(Some(7)),
+        };
+        assert!(log_config_restart_pending(
+            Some(&w),
+            &running(7, Some(T - 60_000))
+        ));
+        assert!(!log_config_restart_pending(
+            Some(&w),
+            &running(9, Some(T + 5_000))
+        ));
+        // 没写过：永不需要
+        assert!(!log_config_restart_pending(
+            None,
+            &running(7, Some(T - 60_000))
+        ));
+    }
+
+    /// F2-01 反向误报：写入时 / 之后炉石没在跑 → 下次启动自然生效，不挂 warn。
+    #[test]
+    fn restart_not_pending_when_hearthstone_is_not_running() {
+        let w = LogConfigWrite {
+            at_ms: T,
+            probe: Some(None),
+        };
+        let idle = HsLaunch {
+            probed: true,
+            pid: None,
+            created_ms: None,
+        };
+        assert!(!log_config_restart_pending(Some(&w), &idle));
+        // 启动期写入早于第一拍探测：未知时暂按需要，免得就绪旅程误判全绿后折叠
+        assert!(log_config_restart_pending(Some(&w), &HsLaunch::default()));
+    }
+
+    /// 拿不到创建时间（权限）时退回按 pid 判断。
+    #[test]
+    fn restart_pending_falls_back_to_pid_without_creation_time() {
+        let same = LogConfigWrite {
+            at_ms: T,
+            probe: Some(Some(7)),
+        };
+        assert!(log_config_restart_pending(Some(&same), &running(7, None)));
+        assert!(!log_config_restart_pending(Some(&same), &running(8, None)));
+        let was_idle = LogConfigWrite {
+            at_ms: T,
+            probe: Some(None),
+        };
+        assert!(!log_config_restart_pending(
+            Some(&was_idle),
+            &running(8, None)
+        ));
+        let unknown = LogConfigWrite {
+            at_ms: T,
+            probe: None,
+        };
+        assert!(log_config_restart_pending(
+            Some(&unknown),
+            &running(8, None)
+        ));
+    }
+
+    /// F2-01：炉石在跑过宽限期、会话目录里两份日志都没有 → 沉默；有任一份或未过宽限期 → 不报。
+    #[test]
+    fn hearthstone_silent_needs_grace_and_missing_logs() {
+        let old = running(7, Some(T - HS_LOGS_SILENT_GRACE_MS - 1));
+        let none = SessionLogs::Session {
+            power: false,
+            loading: false,
+        };
+        assert!(hs_logs_silent(&old, T, none));
+        assert!(hs_logs_silent(&old, T, SessionLogs::NoSession));
+        assert!(!hs_logs_silent(
+            &old,
+            T,
+            SessionLogs::Session {
+                power: false,
+                loading: true
+            }
+        ));
+        assert!(!hs_logs_silent(&old, T, SessionLogs::NoLogsDir));
+        let fresh = running(7, Some(T - 1_000));
+        assert!(!hs_logs_silent(&fresh, T, none), "宽限期内不报");
+        assert!(
+            !hs_logs_silent(&running(7, None), T, none),
+            "没有创建时间不报"
+        );
+    }
+
+    #[test]
+    fn required_text_has_the_four_sections_and_is_already_compliant() {
+        let text = required_log_config_text();
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+            assert!(text.contains(s), "缺 {s}");
+        }
+        assert!(!edit_log_config_text(&text).1, "复制出去的配置本身要合规");
     }
 
     #[test]

@@ -226,6 +226,7 @@ export function renderSettings(): void {
     httpUrl: ui.getHttpOverlayUrl(),
     updateSrc: liveState()!.hs.updateSourceConfigured ?? null,
     hotkeyErr: liveState()!.hs.hotkeyRegisterError ?? null,
+    hsPathRejected: liveState()!.hs.hsPathRejected ?? null,
     writes: settingWriteFingerprint(settingWrites),
   });
   if (fp === lastSettingsFp) return;
@@ -1998,10 +1999,29 @@ function syncSecretUi(s: AppSettings): void {
 
 /* ═══════════════════ 炉石安装目录校验（§5.7） ═══════════════════ */
 
+/** 安装目录不被采用的原因码 → 文案（F2-05）；未知码按「不是炉石目录」说 */
+function hsPathRejectText(code: string): string {
+  const known = code === 'shape' || code === 'missing' || code === 'notHs';
+  return t(`settings.hsPath.reject.${known ? code : 'notHs'}`);
+}
+
+/**
+ * 形状不对（即时）优先；形状对、但主进程说设置里的这条路径没被采用（目录不存在 / 不是炉石），
+ * 就把原因就地说出来（F2-05：此前自定义路径不合格时静默跳过，状态页只剩「未找到」）。
+ * 主进程的原因只对应已保存的值：输入框里正在改的另一串不套用它。
+ */
 function showHsPathState(input: HTMLInputElement, value: string): void {
   const ok = hsPathShapeValid(value);
   input.classList.toggle('is-invalid', !ok);
-  setRowError(input, ok ? '' : tOr('settings.hsPathInvalid', 'Invalid install path'));
+  if (!ok) {
+    setRowError(input, tOr('settings.hsPathInvalid', 'Invalid install path'));
+    return;
+  }
+  const saved = liveState()?.settings.hsPath ?? '';
+  const reject = liveState()?.hs.hsPathRejected;
+  const applies = !!reject && value.trim() !== '' && value.trim() === saved.trim();
+  input.classList.toggle('is-invalid', applies);
+  setRowError(input, applies ? hsPathRejectText(reject) : '');
 }
 
 function bindHsPathValidation(): void {
@@ -2011,6 +2031,39 @@ function bindHsPathValidation(): void {
   const check = (): void => showHsPathState(input, input.value);
   input.addEventListener('input', check);
   input.addEventListener('change', check);
+  bindHsPathBrowse(input);
+}
+
+/** 「浏览…」：主进程弹目录选择并校验；不合格就地说原因，不写设置（F2-05） */
+function bindHsPathBrowse(input: HTMLInputElement): void {
+  const btn = byId<HTMLButtonElement>('btn-hspath-browse');
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  btn.addEventListener('click', (e) => {
+    // 按钮在 <label> 行里：别让这次点击顺带把焦点 / 激活转给输入框
+    e.preventDefault();
+    void withButtonLoading(btn, async () => {
+      try {
+        const res = await ui.api.pickHsInstallDir();
+        if (res.ok) {
+          if (res.path) input.value = res.path;
+          input.classList.remove('is-invalid');
+          setRowError(input, '');
+          toastOk(fmt('settings.hsPath.picked', { path: res.path ?? '' }));
+          return;
+        }
+        if (res.error === 'cancel') return;
+        if (res.error === 'shape' || res.error === 'missing' || res.error === 'notHs') {
+          input.classList.add('is-invalid');
+          setRowError(input, `${hsPathRejectText(res.error)}（${res.path ?? ''}）`);
+          return;
+        }
+        toast('err', tOr('settings.saveFailed', 'Failed to save setting'));
+      } catch {
+        toast('err', tOr('settings.saveFailed', 'Failed to save setting'));
+      }
+    });
+  });
 }
 
 function syncHsPathUi(s: AppSettings): void {
@@ -2207,18 +2260,20 @@ function syncDetailUi(s: AppSettings): void {
 
 const NORMAL_HOST_ID = 'settings-normal';
 
-/** 普通模式保留的 12 项，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
+/** 普通模式保留的平铺行，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
 const NORMAL_ROWS: readonly string[] = [
   '#set-lang', // 语言
   '#set-autolaunch', // 开机自启动
   '#set-tray', // 最小化到托盘
   '#set-overlay', // 显示悬浮层
+  '#set-clickthrough', // 锁定悬浮层：锁上之后普通模式也得能在这里解（F2-02）
   '#set-opacity', // 悬浮层不透明度
   '#set-scale', // 悬浮层大小
   DETAIL_ROW_SEL, // 显示内容（本文件生成）
   '#set-hotkey', // 显示 / 隐藏快捷键
   '#set-skin-base', // 外观（深色 / 浅色）
   '#set-cloud-stats', // 上传匿名统计（现有键是「联网拉取环境统计」）
+  '#set-memory-reader', // 内存读取：D-19 放行进普通模式，与云统计并列（F2-07 / F2-19）
   '#set-updates', // 自动检查更新
   '[data-ui-mode-row]', // 专家模式开关
 ];

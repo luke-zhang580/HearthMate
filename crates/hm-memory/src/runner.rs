@@ -195,6 +195,14 @@ impl App {
                     self.has_critical = false;
                     return Frame::detached(Some(pid));
                 }
+                FindOutcome::Denied(pid) => {
+                    // 权限被拒：同样是未附着，但要让宿主说出原因（F2-10）
+                    self.diag.reset();
+                    self.has_critical = false;
+                    let mut frame = Frame::detached(Some(pid));
+                    frame.diag = Some(protocol::DIAG_ACCESS_DENIED);
+                    return frame;
+                }
                 FindOutcome::NotRunning => {
                     self.diag.reset();
                     self.has_critical = false;

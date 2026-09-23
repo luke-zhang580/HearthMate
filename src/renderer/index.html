@@ -2155,7 +2155,8 @@
         </div>
         <div id="sidebar-footer">
           <span class="version-wrap">
-            <span id="version">v0.9.0</span>
+            <!-- 点版本号打开「关于」（F2-14） -->
+            <button type="button" id="version" data-i18n-tip="about.versionTip">v0.9.0</button>
             <button type="button" id="btn-update-dot" class="update-dot hidden"></button>
           </span>
           <button
@@ -2275,6 +2276,14 @@
               <p class="hint" data-i18n="onboard.uiMode.normalDesc"></p>
               <p class="hint" data-i18n="onboard.uiMode.expertDesc"></p>
             </div>
+            <!-- 首启告知内存读取的作用与 EULA 风险（D-19：默认仍开，可关） -->
+            <p class="note info" id="onboard-memory-note">
+              <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
+              ><span data-i18n="onboard.memoryNote"></span
+              ><button type="button" id="btn-onboard-memory" class="btn ghost xs">
+                <span data-i18n="act.goSettings"></span>
+              </button>
+            </p>
           </section>
 
           <!-- ② 健康总览 -->
@@ -2347,6 +2356,12 @@
                 ><span class="skel" style="width: 60px"></span></span
               ><span class="kv-act"></span>
             </div>
+            <!-- 悬浮层被关掉 / 锁定穿透时才显示（F2-02） -->
+            <div class="kv hidden" id="st-overlay-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-ok-f"></use></svg
+              ><span class="k" data-i18n="status.overlay"></span
+              ><span class="v" id="st-overlay"></span><span class="kv-act"></span>
+            </div>
           </section>
 
           <section class="st-group col-12" data-group="data">
@@ -2396,6 +2411,12 @@
               ><span class="v warn" id="st-loops"
                 ><span class="skel" style="width: 60px"></span></span
               ><span class="kv-act"></span>
+            </div>
+            <!-- 冷启动追赶大 Power.log 时的阶段与字节进度（C2-08；hs.catchup 空闲时缺省） -->
+            <div class="kv hidden" id="st-catchup-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-info-f"></use></svg
+              ><span class="k" data-i18n="status.catchup"></span
+              ><span class="v" id="st-catchup"></span><span class="kv-act"></span>
             </div>
             <div class="kv hidden" id="st-ingest-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-err-f"></use></svg
@@ -3410,6 +3431,16 @@
     <div id="main-card-pop" class="hidden"></div>
     <div id="toast-host" aria-live="polite"></div>
     <div id="hm-tip" class="tip" role="tooltip" hidden></div>
+    <!-- 说明型对话框（恢复说明 / 关于）：内容由 ui/infoDialog.ts 填 -->
+    <dialog id="hm-info" class="hm-modal hm-info" aria-labelledby="hm-info-title">
+      <h2 id="hm-info-title"></h2>
+      <div id="hm-info-body" class="hm-info-body"></div>
+      <div class="actions" id="hm-info-actions">
+        <button type="button" id="hm-info-close" class="btn primary">
+          <span data-i18n="fatal.dismiss"></span>
+        </button>
+      </div>
+    </dialog>
     <dialog id="hm-modal" class="hm-modal">
       <h2 id="hm-modal-title"></h2>
       <p id="hm-modal-body"></p>
@@ -3418,6 +3449,6 @@
         <button type="button" id="hm-modal-confirm" class="btn primary"></button>
       </div>
     </dialog>
-    <script type="module" src="./js/app.js"></script>
+    <script type="module" src="./js/app.entry.js"></script>
   </body>
 </html>

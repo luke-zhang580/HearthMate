@@ -196,6 +196,9 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'overlay-hint-shown': [],
   'overlay-notify': ['notice'],
   'renderer-log': ['payload'],
+  'pick-hs-install-dir': [],
+  'get-about-info': [],
+  'open-app-dir': ['kind'],
 };
 
 /**
@@ -566,6 +569,9 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     openLogsDir: () => call('open-logs-dir'),
     openBackupsDir: () => call('open-backups-dir'),
     recheckLogConfig: () => call('recheck-log-config'),
+    pickHsInstallDir: () => call('pick-hs-install-dir'),
+    getAboutInfo: () => call('get-about-info'),
+    openAppDir: (kind) => call('open-app-dir', kind),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
     getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),

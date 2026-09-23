@@ -1,4 +1,3 @@
-import { initMainBridge } from './shared/bridge.js';
 import { initSharedState } from './shared/context.js';
 import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
@@ -62,6 +61,8 @@ import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
+import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
+import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
 import {
@@ -73,16 +74,13 @@ import {
 } from './appSettings.js';
 
 let state: AppState | null = null;
-// 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
-initSharedState(() => state);
 
 /**
  * 本窗口的宿主桥（MainApi）：src/renderer/src/tauri/api.ts 的 shim。
- * 取桥逻辑在 shared/bridge.ts，本文件其余部分不感知宿主。
+ * 取桥在入口 app.entry.ts（shared/bridge.ts），经 createMainApp 注入；本模块 import 期
+ * 不取桥、不碰 DOM，happy-dom 用例可带一份假桥加载它（D1-14）。
  */
-const api = initMainBridge();
-// 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
-setRendererLogSink((level, message) => api.rendererLog(level, message));
+let api!: MainApi;
 
 /* ---------- OBS 浏览器源地址（拉取式） ---------- */
 /** getHttpOverlayUrl 拉取结果缓存；服务未就绪/失败时为 null */
@@ -363,18 +361,23 @@ function mkActButton(act: KvAct): HTMLButtonElement {
   return btn;
 }
 
+/** 一行的修复动作：多数一个，少数两个（如 log.config 写失败的「重试 / 复制配置」，F2-01） */
+type KvActs = KvAct | readonly KvAct[] | null;
+
 /** 填 `.kv-act` 插槽；传 null 清空。行或插槽不存在时跳过（铁律 5） */
-function setKvAct(row: Element | null | undefined, act: KvAct | null): void {
+function setKvAct(row: Element | null | undefined, act: KvActs): void {
   const slot = row?.querySelector<HTMLElement>('.kv-act');
   if (!slot) return;
   slot.textContent = '';
-  if (act) slot.append(mkActButton(act));
+  if (!act) return;
+  for (const one of Array.isArray(act) ? act : [act as KvAct]) slot.append(mkActButton(one));
 }
 
 /* ---------- 侧栏导航分模式（uiMode） ---------- */
 
 /**
- * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家。
+ * 普通模式保留的侧栏页：主页 / 卡组 / 战绩 + 设置。卡组库（组卡器与它同页）只给专家——
+ * 被深链点名时例外，就地露出（见 decklibNamed，D1-12）。
  * 用白名单而不是黑名单：以后新增的页默认不在普通模式露出，要露出得显式登记进来——
  * 漏登记只是少一项，错漏进来则违背「普通模式只留必需」的初衷。
  */
@@ -386,6 +389,13 @@ const NORMAL_NAV_TABS: readonly string[] = ['status', 'deck', 'matches', 'settin
  * 侧栏项跟着时有时无比多显示一项更糟，所以只升不降。
  */
 let arenaTabSeen = false;
+
+/**
+ * 卡组库在普通模式下被深链点名（悬浮层「切换卡组 → 打开卡组库」）后就地露出，本会话保留
+ * （D1-12，与 U1「深链就地露出」、竞技场「被点名即算上下文」同口径）。此前落回状态页、
+ * 没有任何说明——空库时弹层唯一的出路就是这条链接。
+ */
+let decklibNamed = false;
 
 /** 有没有「这个人玩竞技场」的现成信号；只读 state 与已加载的战绩缓存，不额外发 IPC */
 function hasArenaContext(): boolean {
@@ -413,6 +423,7 @@ function navTabVisible(tab: string): boolean {
     if (!arenaTabSeen && hasArenaContext()) arenaTabSeen = true;
     return arenaTabSeen;
   }
+  if (tab === 'decklib' && decklibNamed) return true;
   return NORMAL_NAV_TABS.includes(tab);
 }
 
@@ -425,7 +436,7 @@ let navSyncing = false;
 function syncNavVisibility(): void {
   if (!state || navSyncing) return;
   const normal = state.settings.uiMode !== 'expert';
-  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}`;
+  const fp = `${normal ? 'n' : 'e'}|${navTabVisible('arena') ? '1' : '0'}|${decklibNamed ? '1' : '0'}`;
   if (fp === lastNavFp) return;
   lastNavFp = fp;
   navSyncing = true;
@@ -447,9 +458,11 @@ function syncNavVisibility(): void {
 /** 切页：导航点击 / 深链 / 健康胶囊共用；`aria-current="page"` 与 `.active` 同步（§5.1） */
 function activateTab(want: string): void {
   // 目标页当前不在侧栏时先收口：竞技场是「有上下文才出现」，被点名（深链 / 程序化切页）
-  // 就算上下文，就地点亮；专家页（卡组库）在普通模式下不认，落回主页，免得停在看不见的 tab 上。
-  if (want === 'arena' && !navTabVisible(want)) {
-    arenaTabSeen = true;
+  // 就算上下文，就地点亮；卡组库在普通模式下被点名同样就地露出（D1-12）。其余不认的页落回
+  // 主页，免得停在看不见的 tab 上。
+  if ((want === 'arena' || want === 'decklib') && !navTabVisible(want)) {
+    if (want === 'arena') arenaTabSeen = true;
+    else decklibNamed = true;
     syncNavVisibility();
   }
   const tab = navTabVisible(want) ? want : 'status';
@@ -473,6 +486,20 @@ function activateTab(want: string): void {
   if (tab === 'arena') void maybeRefetchArena(true);
   // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
   renderActivePanels();
+}
+
+/**
+ * 悬浮层 notify 的附带动作（F2-02）：锁定后工具条整体隐藏，热键又只管整层显隐——
+ * 锁定 toast 必须自带「解锁」，否则普通模式用户只剩托盘这一条路。
+ */
+function overlayNotifyOptions(key: string): Parameters<typeof toast>[2] {
+  if (key !== 'tools.lockedToast') return {};
+  return {
+    action: {
+      label: t('act.unlock'),
+      onClick: () => void writeSetting({ clickThroughLocked: false }),
+    },
+  };
 }
 
 /** 悬浮层 notify 的 kind 收窄（IPC 来的是裸 string） */
@@ -514,10 +541,9 @@ async function writeSetting(patch: Partial<AppSettings>): Promise<boolean> {
 }
 
 /**
- * 「我已重启」：先让主进程重跑一次 log.config 自检，再拉 state 并强制重建状态页。
- * 只拉 state 是不够的——logConfigChanged 原来只在主进程启动时算一次，玩家真重启了炉石
- * 提示也不会变，得一路挂到下次重启 HearthMate。重算还顺带覆盖另一种情况：
- * 炉石退出时把 log.config 写回旧内容，此时提示应当继续停在 warn。
+ * 「我已重启」：让主进程当场探一次炉石进程并重跑 log.config 自检，再拉 state 并强制重建状态页。
+ * F2-01 起主进程按「炉石进程创建时间 vs 写入时间」判定是否仍需重启——文件已合规不再算数，
+ * 没真重启就点不会变绿；真重启之后即便不点，下一拍进程探测也会自动清掉。
  */
 async function recheckStatus(): Promise<void> {
   try {
@@ -536,7 +562,10 @@ async function recheckStatus(): Promise<void> {
   lastFp.status = '';
   lastFp.statusSidebar = '';
   render();
-  if (state?.hs.logConfigChanged) toast('warn', t('logConfig.changed'));
+  // 「需要重启」由 Rust 按进程创建时间判定：仍为真说明当前这个炉石就是写入前开的那个（F2-01）
+  if (state?.hs.logConfigError)
+    toast('err', fmt('logConfig.error', { err: state.hs.logConfigError }));
+  else if (state?.hs.logConfigChanged) toast('warn', t('logConfig.stillPending'));
   else toast('ok', t('logConfig.ok'));
 }
 
@@ -551,6 +580,30 @@ async function retryMemoryReader(): Promise<void> {
 interface HealthCounts {
   err: number;
   warn: number;
+  /** 结论条 / 侧栏胶囊要复述的那条 err 行（按 ERR_PRIORITY 取；无 err 为 null，F2-03） */
+  firstErr: ErrRowSummary | null;
+}
+
+/** 一条 err 行的摘要：行 id（`.v` 的 id）、行名（`.k`）、短因（`.v` 的文案） */
+interface ErrRowSummary {
+  id: string;
+  row: string;
+  reason: string;
+}
+
+/**
+ * 结论条复述哪条 err（F2-03）：安装目录 → 独占全屏 → 日志配置 → 存档，其余按页面顺序。
+ * 此前结论条只看 err 计数，独占全屏 / 热键冲突 / 衍生关系失败都被说成「未找到炉石」，
+ * 把人引去改一个本来正确的安装目录。
+ */
+const ERR_PRIORITY: readonly string[] = ['st-hspath', 'st-hswindow', 'st-logconfig', 'st-store'];
+
+function pickFirstErr(rows: readonly ErrRowSummary[]): ErrRowSummary | null {
+  for (const id of ERR_PRIORITY) {
+    const hit = rows.find((r) => r.id === id);
+    if (hit) return hit;
+  }
+  return rows[0] ?? null;
 }
 
 /**
@@ -560,6 +613,7 @@ interface HealthCounts {
 function summarizeStatusRows(): HealthCounts {
   let err = 0;
   let warn = 0;
+  const errRows: ErrRowSummary[] = [];
   document.querySelectorAll<HTMLElement>('#tab-status .st-group').forEach((group) => {
     let attention = 0;
     group.querySelectorAll<HTMLElement>('.kv').forEach((kv) => {
@@ -567,6 +621,12 @@ function summarizeStatusRows(): HealthCounts {
       if (kv.classList.contains('err')) {
         err++;
         attention++;
+        const v = kv.querySelector<HTMLElement>('.v');
+        errRows.push({
+          id: v?.id ?? '',
+          row: (kv.querySelector('.k')?.textContent ?? '').trim(),
+          reason: (v?.textContent ?? '').trim(),
+        });
       } else if (kv.classList.contains('warn')) {
         warn++;
         attention++;
@@ -581,7 +641,24 @@ function summarizeStatusRows(): HealthCounts {
         : t('status.normal');
     }
   });
-  return { err, warn };
+  return { err, warn, firstErr: pickFirstErr(errRows) };
+}
+
+/**
+ * err 态的结论条文案（§5.2 ② / F2-03）：安装目录报错仍用「未找到炉石 · 请在设置中指定安装目录」
+ * （它自带去向）；其余复述第一条 err 行「{行名}：{短因}」，多条时带总数。
+ */
+function heroErrText(health: HealthCounts): string {
+  const first = health.firstErr;
+  if (!first || first.id === 'st-hspath') return t('status.hero.err');
+  const vars = { row: first.row, reason: first.reason, n: health.err };
+  return health.err > 1 ? fmt('status.hero.errRows', vars) : fmt('status.hero.errRow', vars);
+}
+
+/** 侧栏胶囊的 err 文案：安装目录报错说「未找到炉石」，其余只报错误条数（F2-03） */
+function pillErrText(health: HealthCounts): string {
+  if (health.firstErr?.id === 'st-hspath') return t('status.health.err');
+  return fmtPlural('status.health.errors', health.err);
 }
 
 /** 健康总览结论条（§5.2 ②） */
@@ -593,11 +670,14 @@ function renderStatusHero(health: HealthCounts): void {
   setIcon(hero.querySelector(':scope > .ic'), STATE_ICON[kind]);
   const lead = document.getElementById('status-hero-lead');
   if (!lead) return;
-  lead.textContent = health.err
-    ? t('status.hero.err')
+  const text = health.err
+    ? heroErrText(health)
     : health.warn
       ? fmtPlural('status.hero.warn', health.warn)
       : t('status.hero.ok');
+  lead.textContent = text;
+  // 复述的短因可能很长（存档问题会串起多条）：单行省略，悬停看全文
+  setTip(lead, text);
 }
 
 /** 今日会话指标条（§5.2 ④）：首格大数由 #st-session 契约文本承担，三个 mini 格无数据写「—」 */
@@ -630,7 +710,7 @@ function syncSidebarHealth(health: HealthCounts, readySteps: number): void {
     setStateClass(pill, kind);
     setIcon(pill.querySelector('.ic'), STATE_ICON[kind]);
     const text = health.err
-      ? t('status.health.err')
+      ? pillErrText(health)
       : health.warn
         ? fmt('status.health.pending', { n: health.warn })
         : t('status.health.ok');
@@ -762,6 +842,7 @@ function onboardStepModels(): OnboardStep[] {
   const hsPathOk = !!hs.hsPath;
   const logErr = !!hs.logConfigError;
   const logChanged = !!hs.logConfigChanged;
+  const logSilent = !logErr && !logChanged && !!hs.logsSilent;
   return [
     {
       done: hsPathOk,
@@ -771,15 +852,21 @@ function onboardStepModels(): OnboardStep[] {
       act: hsPathOk ? null : { labelKey: 'onboard.act.manualPath', run: goHsPathSetting },
     },
     {
-      done: !logErr && !logChanged,
+      done: !logErr && !logChanged && !logSilent,
       err: logErr,
       loading: false,
       text: logErr
         ? fmt('logConfig.error', { err: hs.logConfigError! })
         : logChanged
           ? t('onboard.hint.logConfigChanged')
-          : t('logConfig.ok'),
-      act: logChanged ? { labelKey: 'onboard.act.restarted', run: runRecheck } : null,
+          : logSilent
+            ? t('logConfig.silent')
+            : t('logConfig.ok'),
+      act: logChanged
+        ? { labelKey: 'onboard.act.restarted', run: runRecheck }
+        : logErr
+          ? { labelKey: 'act.retry', run: runRecheck }
+          : null,
     },
     {
       done: db.status === 'ready',
@@ -814,23 +901,56 @@ function onboardStepModels(): OnboardStep[] {
 
 let onboardCollapsed = false;
 let onboardCollapseTimer = 0;
+/** 上一次渲染看到的 onboardingDone：true → false 的那一跳就是「重新显示引导」（D1-11） */
+let lastOnboardingDone: boolean | null = null;
+
+/** 「重新显示引导」：设置页那颗按钮与折叠行共用同一个写入 */
+function reshowOnboarding(): void {
+  void writeSetting({ onboardingDone: false, onboardingStep: 0 });
+}
 
 /** 全绿 400ms 后折叠为 32px 行「已就绪 · 重看引导」并落 onboardingDone（§5.2） */
 function collapseOnboardCard(card: HTMLElement): void {
   card.classList.add('collapsed');
   for (const child of Array.from(card.children)) child.classList.add('hidden');
   if (!card.querySelector('[data-onboard-collapsed]')) {
-    const label = document.createElement('span');
+    // 折叠行本身就是「重看引导」按钮（D1-11：此前只是一段文字，点了没反应）
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'btn ghost';
     label.dataset.onboardCollapsed = '1';
     label.dataset.i18n = 'onboard.done';
     label.textContent = t('onboard.done');
+    label.addEventListener('click', reshowOnboarding);
     card.append(label);
   }
+}
+
+/**
+ * 摘掉折叠态并复位本地进度（D1-11）：同一会话里折叠之后点「重新显示引导」，此前
+ * `onboardCollapsed` 没有任何复位点，renderOnboard 第一行就早退，卡片保持折叠直到重启；
+ * 预览步骤的本地进度（markedStep / previewOpenSeen）也不复位，第 4 步不会重新落盘。
+ */
+function resetOnboardCard(card: HTMLElement): void {
+  onboardCollapsed = false;
+  if (onboardCollapseTimer) {
+    window.clearTimeout(onboardCollapseTimer);
+    onboardCollapseTimer = 0;
+  }
+  markedStep = 0;
+  previewOpenSeen = false;
+  card.classList.remove('collapsed');
+  card.querySelector('[data-onboard-collapsed]')?.remove();
+  for (const child of Array.from(card.children)) child.classList.remove('hidden');
 }
 
 function renderOnboard(steps: OnboardStep[]): void {
   const card = document.getElementById('onboard-card');
   if (!card || !state) return;
+  const done = state.settings.onboardingDone;
+  // 只认「已落盘为 true 之后又变回 false」：折叠定时器写 true 之前 state 仍是 false，那段不能算
+  if (lastOnboardingDone === true && !done) resetOnboardCard(card);
+  lastOnboardingDone = done;
   if (onboardCollapsed) return;
   if (state.settings.onboardingDone || steps.length === 0) {
     card.classList.add('hidden');
@@ -870,6 +990,18 @@ function renderOnboard(steps: OnboardStep[]): void {
 
 /* ---------- 状态页 / 引导共用的动作 ---------- */
 
+/** 打开「关于」（侧栏版本号 / 补丁日两处「等待适配」「待更新」的去向，F2-14） */
+function runOpenAbout(): void {
+  void openAbout({
+    getAboutInfo: () => api.getAboutInfo(),
+    openAppDir: (kind) => api.openAppDir(kind),
+    fallbackVersion: () => (state?.hs.appVersion ? appVersionLabel(state.hs.appVersion) : ''),
+    goUpdateSetting: () => deepLink('settings', 'set-updates'),
+    goDiagnostics: () => deepLink('status', 'btn-export-diagnostics'),
+    notifyFail: (message) => toast('err', message),
+  });
+}
+
 function goHsPathSetting(): void {
   deepLink('settings', 'set-hspath');
 }
@@ -902,6 +1034,111 @@ function runTogglePreview(): void {
 }
 
 /* ---------- 状态页 ---------- */
+
+/**
+ * 日志配置行（F2-01）：
+ * - 写失败（只读 / 杀软拦截）→ err +「重试」「复制配置」（手动粘贴的出路）；
+ * - 需要重启（Rust 按炉石进程创建时间早于写入判定，不再自证）→ warn +「我已重启」（触发当场重探）；
+ * - 炉石在跑却没有对局日志 → warn（配置被还原 / 别的账户的 log.config 之类）；
+ * - 其余 ok。
+ */
+function renderLogConfigRow(setV: StatusRowSetter): void {
+  if (!state) return;
+  const hs = state.hs;
+  if (hs.logConfigError) {
+    setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err', [
+      { labelKey: 'act.retry', run: runRecheck },
+      { labelKey: 'act.copyConfig', run: () => void copyLogConfig() },
+    ]);
+  } else if (hs.logConfigChanged) {
+    // N14「需重启炉石」→「我已重启」触发重检
+    setV('#st-logconfig', t('logConfig.changed'), 'warn', {
+      labelKey: 'act.restarted',
+      run: runRecheck,
+    });
+  } else if (hs.logsSilent) {
+    setV('#st-logconfig', t('logConfig.silent'), 'warn');
+  } else {
+    setV('#st-logconfig', t('logConfig.ok'), 'ok');
+  }
+}
+
+/** log.config 的缺省位置：回包没带路径时（理论上只在非 Windows 宿主）给用户看的写法 */
+const LOG_CONFIG_PATH_HINT = '%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.config';
+
+/** 「复制配置」：向主进程要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪（F2-01） */
+async function copyLogConfig(): Promise<void> {
+  try {
+    const res = await api.recheckLogConfig();
+    if (!res.config) throw new Error('no config');
+    await navigator.clipboard.writeText(res.config);
+    toast('ok', fmt('logConfig.copied', { path: res.path || LOG_CONFIG_PATH_HINT }));
+  } catch {
+    toast('err', t('settings.httpOverlay.copyFailed'));
+  }
+}
+
+type StatusRowSetter = (id: string, text: string, cls?: string, act?: KvActs) => void;
+
+/**
+ * 悬浮层开关 / 锁定行（F2-02）：误按热键把整层关了（落盘，下一局也不出）→ warn +「重新启用」；
+ * 锁定穿透中 → info +「解锁」（不计入待处理）；开着且没锁定 → 整行隐藏。
+ */
+function renderOverlaySwitchRow(setV: StatusRowSetter): void {
+  const row = document.getElementById('st-overlay-row');
+  if (!row || !state) return;
+  const s = state.settings;
+  if (s.overlayEnabled && !s.clickThroughLocked) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  if (!s.overlayEnabled) {
+    setV('#st-overlay', t('status.overlay.off'), 'warn', {
+      labelKey: 'act.enable',
+      run: () => void writeSetting({ overlayEnabled: true }),
+    });
+    return;
+  }
+  setV('#st-overlay', t('status.overlay.locked'), 'info', {
+    labelKey: 'act.unlock',
+    run: () => void writeSetting({ clickThroughLocked: false }),
+  });
+}
+
+/** 字节 → MB（一位小数）：追赶进度行用 */
+function mbText(bytes: number): string {
+  return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
+}
+
+/**
+ * 冷启动追赶进度（C2-08）：`hs.catchup` 只在追赶大 Power.log 期间产出（scan 找锚点 / replay 回放），
+ * 此前无人消费——冷启动时状态页没有任何「正在追赶」提示，记牌器看着像卡住了。
+ * info 行：是过程提示，不计入待处理。
+ */
+function renderCatchupRow(setV: StatusRowSetter): void {
+  const row = document.getElementById('st-catchup-row');
+  const catchup = state?.hs.catchup;
+  if (!row) return;
+  if (!catchup) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  const total = Math.max(0, catchup.bytesTotal);
+  const pct = total > 0 ? Math.min(100, Math.floor((catchup.bytesDone / total) * 100)) : 0;
+  setV(
+    '#st-catchup',
+    fmt('status.catchup.progress', {
+      phase: t(`status.catchup.${catchup.phase}`),
+      done: mbText(catchup.bytesDone),
+      total: mbText(total),
+      pct,
+    }),
+    'info',
+  );
+}
+
 /** StoreIssue → 状态页文案；store 名与错误种类均走 i18n */
 function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number]): string {
   const vars = {
@@ -964,6 +1201,9 @@ function renderStatus(): void {
     cloud: state.settings.cloudStatsEnabled,
     mem: state.settings.memoryReaderEnabled,
     preview: state.settings.overlayPreview,
+    // 悬浮层开关 / 锁定：#st-overlay-row 与 #st-hswindow-row 的显隐都看它们
+    overlay: state.settings.overlayEnabled,
+    locked: state.settings.clickThroughLocked,
     relatedErr: state.cardsDb.relatedError?.message,
     processErr: state.hs.processDetectionError ?? false,
     session: state.session,
@@ -1005,7 +1245,7 @@ function renderStatus(): void {
    * + `.kv` 行类 + 行首 `svg.ic.state` 图标 + `.kv-act` 修复动作。
    * 节点缺失时整行跳过（旧 HTML / 独立面板窗）。
    */
-  const setV = (id: string, text: string, cls?: string, act?: KvAct | null) => {
+  const setV = (id: string, text: string, cls?: string, act?: KvActs) => {
     const el = document.querySelector<HTMLElement>(id);
     if (!el) return;
     const kind = stateKind(cls);
@@ -1038,17 +1278,8 @@ function renderStatus(): void {
     );
   }
   setV('#st-scene', sceneLabel(hs.scene));
-  if (hs.logConfigError) {
-    setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err');
-  } else {
-    setV(
-      '#st-logconfig',
-      hs.logConfigChanged ? t('logConfig.changed') : t('logConfig.ok'),
-      hs.logConfigChanged ? 'warn' : 'ok',
-      // N14「需重启炉石」→「我已重启」触发重检
-      hs.logConfigChanged ? { labelKey: 'act.restarted', run: runRecheck } : null,
-    );
-  }
+  renderOverlaySwitchRow(setV);
+  renderLogConfigRow(setV);
 
   const db = state.cardsDb;
   if (db.status === 'ready' && db.gameBuild)
@@ -1236,6 +1467,8 @@ function renderStatus(): void {
     httpTokenRow.classList.add('hidden');
   }
 
+  renderCatchupRow(setV);
+
   // 日志摄入故障（L-02 追赶降级 / L-20 解析异常超阈值）：失败才显示行
   const ingestRow = $('#st-ingest-row');
   ingestRow.classList.toggle('hidden', !hs.logIngestError);
@@ -1295,10 +1528,16 @@ function renderStatus(): void {
   }
 
   // 原型库过期（D12）：标注补丁落后于上游主版本，对手原型识别可能整体失准
-  renderArchetypesRow(setV, statusI18n, {
-    stale: !!state.cloud?.archetypesStale,
-    patch: state.cloud?.archetypesPatch,
-  });
+  renderArchetypesRow(
+    setV,
+    statusI18n,
+    {
+      stale: !!state.cloud?.archetypesStale,
+      patch: state.cloud?.archetypesPatch,
+    },
+    // 「待更新」给出去向：「关于」里是版本与发行来源（F2-14）
+    { labelKey: 'act.about', run: runOpenAbout },
+  );
 
   const memRow = $('#st-mem-row');
   if (state.settings.memoryReaderEnabled) {
@@ -1310,6 +1549,9 @@ function renderStatus(): void {
       setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
       setV('#st-mem', mr.error, 'err', retryAct);
+    } else if (mr.accessDenied) {
+      // F2-10：权限被拒（炉石 / 战网以管理员运行、安全软件拦截）此前也说成「炉石未运行」
+      setV('#st-mem', t('status.memReader.accessDenied'), 'warn', retryAct);
     } else if (!mr.attached) {
       setV('#st-mem', t('status.memReader.detached'), 'warn', retryAct);
     } else {
@@ -1319,7 +1561,17 @@ function renderStatus(): void {
       if (typeof mr.bgRating === 'number')
         bits.push(fmt('status.memReader.bgRating', { n: mr.bgRating }));
       if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
-      setV('#st-mem', bits.join(' · '), mr.offsetsSuspect ? 'warn' : 'ok');
+      // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
+      if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
+      const warn = !!mr.offsetsSuspect || !!mr.arenaMiss;
+      // 「等待适配」给出去向：新版本从哪里来看「关于」（F2-14）
+      setV(
+        '#st-mem',
+        bits.join(' · '),
+        warn ? 'warn' : 'ok',
+        mr.offsetsSuspect ? { labelKey: 'act.about', run: runOpenAbout } : null,
+      );
+      if (mr.arenaMiss) setTip($('#st-mem'), `${bits.join(' · ')}\n${mr.arenaMiss}`);
     }
   } else {
     memRow.classList.add('hidden');
@@ -1383,7 +1635,8 @@ function arenaDeckFrameStatsText(stats: Record<string, { frames: number }> | und
 }
 
 /* ---------- 卡组页 ---------- */
-const mainCardPop = $('#main-card-pop');
+/** 主窗悬停大图宿主；createMainApp 里取（import 期不碰 DOM） */
+let mainCardPop!: HTMLElement;
 
 /** 主窗卡牌行样式：行根 class 与品质卡名 title 文案（与悬浮层 mkRow 的差异点） */
 const DECK_ROW_STYLE: CardRowStyle = {
@@ -1402,28 +1655,32 @@ function mkDeckRow(opts: CardRowOpts): HTMLElement {
 }
 
 /* ---------- 悬停卡牌大图（共享控制器；主窗差异经配置注入） ---------- */
-const cardPopCtl = createCardPop({
-  pop: mainCardPop,
-  popSelector: '#main-card-pop',
-  position: positionMainPop,
-  // 模块重建后找回锚点：限当前 tab 内（其他 tab 的同名行不接管悬停）
-  findAnchor: (cardId) => {
-    const scope = document.querySelector('.tab.active') ?? document;
-    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-      return scope.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`) as HTMLElement | null;
-    }
-    return (
-      [...scope.querySelectorAll<HTMLElement>('[data-card-id]')].find(
-        (el) => el.dataset.cardId === cardId,
-      ) ?? null
-    );
-  },
-  getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
-  // 详情返回时锚点已脱离 DOM：退回旧锚定位（与悬浮层「收起」策略不同）
-  hideWhenDetailAnchorLost: false,
-  // 主窗可聚焦：Ctrl 走 keydown，不注册 document 级 mousemove（R-13）
-  mouseCtrlPin: false,
-});
+let cardPopCtl!: ReturnType<typeof createCardPop>;
+
+function createMainCardPop(): ReturnType<typeof createCardPop> {
+  return createCardPop({
+    pop: mainCardPop,
+    popSelector: '#main-card-pop',
+    position: positionMainPop,
+    // 模块重建后找回锚点：限当前 tab 内（其他 tab 的同名行不接管悬停）
+    findAnchor: (cardId) => {
+      const scope = document.querySelector('.tab.active') ?? document;
+      if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+        return scope.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`) as HTMLElement | null;
+      }
+      return (
+        [...scope.querySelectorAll<HTMLElement>('[data-card-id]')].find(
+          (el) => el.dataset.cardId === cardId,
+        ) ?? null
+      );
+    },
+    getCardDetails: (cardId, premium) => api.getCardDetails(cardId, premium),
+    // 详情返回时锚点已脱离 DOM：退回旧锚定位（与悬浮层「收起」策略不同）
+    hideWhenDetailAnchorLost: false,
+    // 主窗可聚焦：Ctrl 走 keydown，不注册 document 级 mousemove（R-13）
+    mouseCtrlPin: false,
+  });
+}
 
 function hideCardPop(): void {
   cardPopCtl.hide();
@@ -1531,58 +1788,61 @@ function renderMainWindow(): void {
 /** IPC 连续 state 合并到下一帧一次 render，始终以最新 state 为准（共享 rAF 合并基建） */
 const { render, scheduleRender } = makeRenderScheduler(renderMainWindow);
 
-initAppArena({
-  $,
-  api,
-  mkDeckRow,
-  reconcileMainCardPop,
-});
-initAppDeckLib({
-  $,
-  api,
-  scheduleRender,
-  syncActionButtons,
-});
-initAppBuilder({
-  $,
-  api,
-  scheduleRender,
-});
-initAppDeck({
-  $,
-  api,
-  mkDeckRow,
-  reconcileMainCardPop,
-  syncActionButtons,
-});
-initAppSettings({
-  $,
-  api,
-  scheduleRender,
-  getHttpOverlayUrl: () => httpOverlayUrl,
-  setHttpOverlayUrl: (url) => {
-    httpOverlayUrl = url;
-  },
-  clearHttpOverlayUrlKey: () => {
-    httpOverlayUrlKey = '';
-  },
-  maskedHttpOverlayUrl,
-  syncCounterModesUi,
-  replaceState: (next) => {
-    state = next;
-  },
-});
-initAppMatches({
-  $,
-  api,
-  syncActionButtons,
-  reconcileMainCardPop,
-  renderDeckLibIfLoaded: () => {
-    if (isDeckLibLoaded()) renderDeckLib();
-  },
-  // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
-  scheduleRender,
-});
+/** 各页模块的宿主注入（createMainApp 调；原为模块顶层语句，D1-14 挪进工厂，顺序不变） */
+function initTabModules(): void {
+  initAppArena({
+    $,
+    api,
+    mkDeckRow,
+    reconcileMainCardPop,
+  });
+  initAppDeckLib({
+    $,
+    api,
+    scheduleRender,
+    syncActionButtons,
+  });
+  initAppBuilder({
+    $,
+    api,
+    scheduleRender,
+  });
+  initAppDeck({
+    $,
+    api,
+    mkDeckRow,
+    reconcileMainCardPop,
+    syncActionButtons,
+  });
+  initAppSettings({
+    $,
+    api,
+    scheduleRender,
+    getHttpOverlayUrl: () => httpOverlayUrl,
+    setHttpOverlayUrl: (url) => {
+      httpOverlayUrl = url;
+    },
+    clearHttpOverlayUrlKey: () => {
+      httpOverlayUrlKey = '';
+    },
+    maskedHttpOverlayUrl,
+    syncCounterModesUi,
+    replaceState: (next) => {
+      state = next;
+    },
+  });
+  initAppMatches({
+    $,
+    api,
+    syncActionButtons,
+    reconcileMainCardPop,
+    renderDeckLibIfLoaded: () => {
+      if (isDeckLibLoaded()) renderDeckLib();
+    },
+    // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
+    scheduleRender,
+  });
+}
 
 /**
  * 事件绑定按域拆分（P2-17）：导航 / 状态页 / 卡组&卡组库 / 战绩 / 设置 / 隐私。
@@ -1619,6 +1879,8 @@ function bindNavEvents(): void {
   document.getElementById('health-pill')?.addEventListener('click', () => {
     activateTab('status');
   });
+  // 侧栏版本号 →「关于」（F2-14）
+  document.getElementById('version')?.addEventListener('click', runOpenAbout);
   document.getElementById('btn-lang-quick')?.addEventListener('click', () => {
     const next = state?.lang === 'en-US' ? 'zh-CN' : 'en-US';
     api
@@ -1740,6 +2002,37 @@ function bindStatusEvents(): void {
     });
   });
   bindOnboardEvents();
+  bindRestoreGuide();
+}
+
+/**
+ * 设置「数据」组的「查看恢复说明」（F2-12）：此前 #btn-restore-doc 全仓无绑定，是死按钮；配套文案
+ * 还叫安装包用户去看 README、跑 npm。现在弹内置说明，指向状态页真正可用的「从备份恢复」
+ * （两段式自动重启）。绑在这里而不是 appSettings：要用深链切页，appSettings 引 deepLink 会成环。
+ */
+function bindRestoreGuide(): void {
+  document.getElementById('btn-restore-doc')?.addEventListener('click', () => {
+    showInfoDialog({
+      title: t('settings.restoreGuide.title'),
+      build: (body) => {
+        for (const key of [
+          'settings.restoreGuide.body1',
+          'settings.restoreGuide.body2',
+          'settings.restoreGuide.body3',
+        ]) {
+          body.append(infoParagraph(t(key)));
+        }
+      },
+      actions: [
+        { labelKey: 'btn.openBackups', run: () => openBackupsDirectory() },
+        {
+          labelKey: 'settings.restoreGuide.goStatus',
+          closes: true,
+          run: () => deepLink('status', 'btn-restore-data'),
+        },
+      ],
+    });
+  });
 }
 
 /** 就绪旅程：档位三选一 + 「不再显示」（§5.2） */
@@ -1751,6 +2044,10 @@ function bindOnboardEvents(): void {
     select: (level, item) => {
       void applyUiMode(level, item as HTMLButtonElement);
     },
+  });
+  // 内存读取说明里的「去设置」：深链到开关那一行（普通模式平铺行里也有它，D-19）
+  document.getElementById('btn-onboard-memory')?.addEventListener('click', () => {
+    deepLink('settings', 'set-memory-reader');
   });
   document.getElementById('btn-onboard-dismiss')?.addEventListener('click', () => {
     document.getElementById('onboard-card')?.classList.add('hidden');
@@ -1836,11 +2133,39 @@ async function main(): Promise<void> {
   });
   // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）
   api.onOverlayNotify(({ kind, key }) => {
-    toast(toToastKind(kind), t(key));
+    toast(toToastKind(kind), t(key), overlayNotifyOptions(key));
   });
   api.rendererReady();
 }
 
-// 致命错误兜底（R-02）：全局 unhandledrejection / error + main() 拒绝都落到顶部横幅（shared/fatal.ts）
-bindFatalHandlers();
-main().catch((err: unknown) => showFatalBanner(err, 'init'));
+/** createMainApp 的返回面：入口只调 start；render 给 DOM 用例同步刷一帧（不经 rAF） */
+export interface MainAppHandle {
+  /** 装致命错误兜底并跑 main()；返回的 Promise 在 main 结束（或失败落横幅）后 resolve */
+  start(): Promise<void>;
+  /** 立即渲染一帧（与 IPC 推送后 rAF 合并的那一帧同一个函数） */
+  render(): void;
+}
+
+/**
+ * 主窗工厂（D1-14）：原先 import 期执行的初始化（注入共享 state 闭包、渲染层日志落盘、
+ * 取悬停大图宿主、各页模块的宿主注入）按原顺序挪到这里；取桥与 start() 留在 app.entry.ts。
+ * 一个页面只建一次——各页模块本身是模块级单例。
+ */
+export function createMainApp(bridge: MainApi): MainAppHandle {
+  api = bridge;
+  // 共享模块（i18n / 卡行 / 弹层）经此闭包读取本窗口最新 state
+  initSharedState(() => state);
+  // 渲染层异常同时落主进程日志（EN-07）：横幅照旧，另经 renderer-log 通道写盘
+  setRendererLogSink((level, message) => api.rendererLog(level, message));
+  mainCardPop = $('#main-card-pop');
+  cardPopCtl = createMainCardPop();
+  initTabModules();
+  return {
+    start(): Promise<void> {
+      // 致命错误兜底（R-02）：全局 unhandledrejection / error + main() 拒绝都落到顶部横幅（shared/fatal.ts）
+      bindFatalHandlers();
+      return main().catch((err: unknown) => showFatalBanner(err, 'init'));
+    },
+    render,
+  };
+}

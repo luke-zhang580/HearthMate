@@ -28,6 +28,8 @@ pub const CAPABILITIES: [&str; 8] = [
 
 /// 一次性诊断值，与 Node 端 `DIAG_OFFSETS_SUSPECT` 对齐。
 pub const DIAG_OFFSETS_SUSPECT: &str = "offsets-suspect";
+/// 炉石进程在，但打不开（权限被拒）：随每个未附着帧下发（F2-10）。
+pub const DIAG_ACCESS_DENIED: &str = "access-denied";
 
 #[derive(Serialize)]
 pub struct Hello<'a> {

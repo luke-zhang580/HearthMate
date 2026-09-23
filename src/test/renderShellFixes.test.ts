@@ -39,16 +39,8 @@ test('P1-2：solo 面板名单单源在 shared/overlay，四种窗口都进 body
   for (const bad of [null, undefined, '', 'deck ', 'DECK', 'streamer'])
     assert.equal(isSoloPanelName(bad), false, String(bad));
 
-  const src = readSrc('src/renderer/src/overlay.ts');
-  // 加 body.solo-panel 的判据必须是名单，不能再是 deck/opp 的手写二选一
-  assert.match(
-    src,
-    /if \(isSoloPanelName\(soloPanel\)\) \{\s*\n\s*document\.body\.classList\.add\('solo-panel'\)/,
-  );
-  assert.doesNotMatch(
-    src,
-    /soloPanel === 'deck' \|\| soloPanel === 'opp'\) \{\s*\n\s*document\.body/,
-  );
+  // 「按名单进 body.solo-panel、只留自己那块」由 overlaySoloEntryDom.test.ts 用 ?panel=opp
+  // 在真入口上断言（D1-14 前只能对 overlay.ts 做源码正则锁）
 });
 
 test('P1-2：body.solo-panel 同时给出可拖标题栏与无边框窗内的圆角/边框/投影清零', () => {

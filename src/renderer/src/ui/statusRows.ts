@@ -7,8 +7,14 @@
  */
 import { cloudStatusClock } from '../../../shared/overlay.js';
 
-/** 六态写行；与 app.ts 的 setV 同签名（act 参数这两行用不到） */
-type StatusRowWriter = (sel: string, text: string, cls?: string) => void;
+/** 行尾修复动作（与 app.ts 的 KvAct 同形） */
+interface StatusRowAct {
+  labelKey: string;
+  run: () => void;
+}
+
+/** 六态写行；与 app.ts 的 setV 同签名 */
+type StatusRowWriter = (sel: string, text: string, cls?: string, act?: StatusRowAct | null) => void;
 
 interface StatusRowsI18n {
   t(key: string): string;
@@ -70,6 +76,8 @@ export function renderArchetypesRow(
   write: StatusRowWriter,
   i18n: StatusRowsI18n,
   input: { stale: boolean; patch?: string },
+  /** 「原型库待更新」的去向（F2-14：打开「关于」看版本来源） */
+  act?: StatusRowAct | null,
 ): void {
   const row = document.querySelector('#st-archetypes-row');
   if (!input.stale) {
@@ -77,7 +85,12 @@ export function renderArchetypesRow(
     return;
   }
   row?.classList.remove('hidden');
-  write('#st-archetypes', i18n.fmt('status.archetypes.stale', { p: input.patch ?? '—' }), 'warn');
+  write(
+    '#st-archetypes',
+    i18n.fmt('status.archetypes.stale', { p: input.patch ?? '—' }),
+    'warn',
+    act ?? null,
+  );
 }
 
 /**
