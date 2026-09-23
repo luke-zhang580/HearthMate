@@ -1701,6 +1701,37 @@ mod tests {
         assert!(!overlay_click_through_ignore(false, false));
     }
 
+    /// IR-G-04（A3-07 的兄弟路径）：「下一套卡组」热键按**牌表指纹**认当前卡组，不按码文本。
+    ///
+    /// 同一副牌的两种写法（组卡器编码 vs 游戏收藏复制的官方码、多 owner 备牌排序、旧码缺尾 0x00）
+    /// 文本不同：按文本比较认不出当前是库里第几套，回到第 1 套；渲染层早已按指纹认（panel.ts）。
+    #[test]
+    fn next_deck_code_matches_by_deck_list_not_text() {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        // 同英雄、同三张单卡，只是卡牌的写入顺序不同
+        let repo = b64(&[0, 1, 1, 1, 7, 3, 9, 10, 11, 0, 0, 0]);
+        let official = b64(&[0, 1, 1, 1, 7, 3, 11, 10, 9, 0, 0, 0]);
+        let other = b64(&[0, 1, 1, 1, 7, 3, 9, 10, 12, 0, 0, 0]);
+        assert_ne!(repo, official, "夹具：同牌表、不同写法");
+        let decks = vec![repo.clone(), other.clone()];
+        assert_eq!(
+            next_deck_code(&decks, Some(official.as_str())),
+            Some(other.clone()),
+            "当前是库里第 1 套的另一种写法：下一套应是第 2 套，而不是回到第 1 套"
+        );
+        assert_eq!(
+            next_deck_code(&decks, Some(repo.as_str())),
+            Some(other.clone())
+        );
+        assert_eq!(
+            next_deck_code(&decks, Some(other.as_str())),
+            Some(repo.clone())
+        );
+        assert_eq!(next_deck_code(&decks, Some("not a deck")), Some(repo));
+        assert_eq!(next_deck_code(&[], Some(other.as_str())), None);
+    }
+
     /// IR-F-02（P1）：独立面板窗按对局模式分窗显隐——构筑局只出卡组 / 对手两扇，战棋局只出战棋那扇，
     /// 选秀期只出竞技场那扇；全屏层不该显示时一扇都不出。
     ///

@@ -829,6 +829,24 @@ mod tests {
         assert_eq!(back.sideboards, def.sideboards);
     }
 
+    /// IR-G-04（A3-07 的兄弟路径）：剪贴板里是当前卡组的另一种写法（游戏收藏复制的官方码、
+    /// 旧码缺尾 0x00、备牌排序不同）时不弹「剪贴板卡组」横幅——按牌表指纹比，不按码文本。
+    #[test]
+    fn clipboard_ignores_the_same_list_written_differently() {
+        let repo = b64_encode(&[0, 1, 1, 1, 7, 3, 9, 10, 11, 0, 0, 0]);
+        let official = b64_encode(&[0, 1, 1, 1, 7, 3, 11, 10, 9, 0, 0, 0]);
+        assert_ne!(repo, official, "夹具：同牌表、不同写法");
+        let r = super::clipboard_deck_if_changed(&official, "", Some(repo.as_str()));
+        assert_eq!(r.notify, None, "同一副牌的另一种写法不该弹横幅");
+        assert_eq!(r.last_text, official);
+        // 真换了一套照常通知
+        let other = b64_encode(&[0, 1, 1, 1, 7, 3, 9, 10, 12, 0, 0, 0]);
+        assert_eq!(
+            super::clipboard_deck_if_changed(&other, &official, Some(repo.as_str())).notify,
+            Some(other.clone())
+        );
+    }
+
     #[test]
     fn extracts_code_from_share_text() {
         let text = format!("### 学徒圣骑士\n# 职业: 圣骑士\n#\n{SAMPLE}\n#\n");
