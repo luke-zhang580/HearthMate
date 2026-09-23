@@ -134,6 +134,7 @@ export function applyMatchReplayDom(recordKey: string): boolean {
   pos.textContent = fmt('matches.replayStep', { n: step + 1, total: events.length });
   const playing = st.matchReplayPlayKey === recordKey && st.matchReplayPlayTimer != null;
   setReplayButtonText(play, playing ? t('matches.replayPause') : t('matches.replayPlay'));
+  play.setAttribute('aria-pressed', String(playing));
   const jump = replayBarEl<HTMLSelectElement>(wrap, 'jump');
   const currentTurn = events[step]?.turn;
   if (jump && currentTurn != null) jump.value = String(currentTurn);
@@ -315,6 +316,8 @@ export function renderMatchTimeline(
         playing ? t('matches.replayPause') : t('matches.replayPlay'),
       );
       play.dataset.replay = 'play';
+      // 开关键（§5.5 / D1-20）：播放态随 applyMatchReplayDom 同步
+      play.setAttribute('aria-pressed', String(playing));
       play.addEventListener('click', () => {
         const nowPlaying = st.matchReplayPlayKey === recordKey && st.matchReplayPlayTimer != null;
         if (nowPlaying) {

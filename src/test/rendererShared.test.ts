@@ -17,6 +17,7 @@ import {
   replayArrowTarget,
   settleMatchSummaryReq,
   mergeRefreshedMatchPage,
+  rankMedalParts,
 } from '../shared/matches.js';
 import { setBounded } from '../shared/cache.js';
 import {
@@ -657,4 +658,18 @@ test('mergeRefreshedMatchPage：同范围刷新保留更早段；新页不满 / 
     '总数变少（清除 / 归档）',
   );
   assert.equal(mergeRefreshedMatchPage([], 0, [1, 2, 3], 3, 3, k), null);
+});
+
+test('rankMedalParts：StarLevel 1–50 → 青铜 10 … 钻石 1，传说名次优先；缺值 / 越界不编段位（D1-20 / D2-10）', () => {
+  assert.deepEqual(rankMedalParts({ stars: 1 }), { tier: 'bronze', n: 10 });
+  assert.deepEqual(rankMedalParts({ league: 5, stars: 3 }), { tier: 'bronze', n: 8 });
+  assert.deepEqual(rankMedalParts({ stars: 10 }), { tier: 'bronze', n: 1 });
+  assert.deepEqual(rankMedalParts({ stars: 11 }), { tier: 'silver', n: 10 });
+  assert.deepEqual(rankMedalParts({ stars: 46 }), { tier: 'diamond', n: 5 });
+  assert.deepEqual(rankMedalParts({ stars: 50 }), { tier: 'diamond', n: 1 });
+  assert.deepEqual(rankMedalParts({ stars: 51, legend: 1234 }), { legend: 1234 });
+  assert.equal(rankMedalParts({ stars: 51 }), null, '传说却没有名次：不编');
+  assert.equal(rankMedalParts({ stars: 0 }), null);
+  assert.equal(rankMedalParts({ league: 5 }), null);
+  assert.equal(rankMedalParts(undefined), null);
 });

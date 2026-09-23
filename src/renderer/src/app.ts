@@ -61,6 +61,7 @@ import {
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
+import { rankDetailText } from './ui/rankText.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
@@ -1279,7 +1280,9 @@ function renderStatus(): void {
     } else {
       const bits: string[] = [t('status.memReader.attached')];
       if (typeof mr.scene === 'number') bits.push(fmt('status.memReader.scene', { n: mr.scene }));
-      if (mr.rank) bits.push(mr.rank);
+      // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
+      const rankLine = rankDetailText(mr.rankDetail);
+      if (rankLine) bits.push(rankLine);
       if (typeof mr.bgRating === 'number')
         bits.push(fmt('status.memReader.bgRating', { n: mr.bgRating }));
       if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));

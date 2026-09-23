@@ -738,8 +738,12 @@ test('回放控件：按钮保持 svg + span，动态播放文案只更新 span'
     const play = timeline.querySelector('[data-replay="play"]')!;
     assert.equal(play.querySelector('span')!.textContent, '暂停');
     assert.ok(play.querySelector('svg use[href="#i-timer"]'), '更新文案时图标被 textContent 抹掉');
+    // 自动回放是开关键（§5.5 / D1-20）：读屏要听到「已按下」
+    assert.equal(play.getAttribute('aria-pressed'), 'true');
     state.st.matchReplayPlayTimer = null;
     state.st.matchReplayPlayKey = '';
+    assert.equal(replay.applyMatchReplayDom('r1'), true);
+    assert.equal(play.getAttribute('aria-pressed'), 'false');
     state.st.matchReplayStep.clear();
   });
 });

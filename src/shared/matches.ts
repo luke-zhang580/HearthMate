@@ -34,6 +34,25 @@ export function countPlaysByCard(
   return [...map.values()];
 }
 
+/** 天梯五段（StarLevel 每 10 级一段），与 locales 的 `rank.<tier>` 同名 */
+export const RANK_TIERS = ['bronze', 'silver', 'gold', 'platinum', 'diamond'] as const;
+export type RankTier = (typeof RANK_TIERS)[number];
+
+/**
+ * 段位徽章 → 可读的段位（D1-20 / D2-10）：侧车读的 `stars` 是 HS 的 StarLevel（1 = 青铜 10 …
+ * 50 = 钻石 1，51 起传说），`league` 是天梯联赛 id，不是段位。传说名次优先；
+ * 缺值 / 越界（含「传说但没名次」）返回 null，不凭空编段位。
+ */
+export function rankMedalParts(
+  rank: RankMedal | undefined,
+): { legend: number } | { tier: RankTier; n: number } | null {
+  if (!rank) return null;
+  if (rank.legend != null && rank.legend > 0) return { legend: rank.legend };
+  const level = rank.stars;
+  if (level == null || !Number.isInteger(level) || level < 1 || level > 50) return null;
+  return { tier: RANK_TIERS[Math.floor((level - 1) / 10)]!, n: 10 - ((level - 1) % 10) };
+}
+
 /** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
 const MATCH_RANK_LEGEND_MAX = 20_000;
 /** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */

@@ -770,3 +770,22 @@ test('D1-15：C 段退役的 13 个旧名在渲染层零残留（声明与 var()
   }
   assert.deepEqual(hits, [], '旧名又回来了：');
 });
+
+test('D1-21：战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline', () => {
+  const css = stripComments(read('src/renderer/styles/components-main.css'));
+  // UI-17 摘掉 tr 的 role=button 之后，专给它的焦点规则已不命中任何行
+  assert.doesNotMatch(css, /tr\[role='button'\]/, '死选择器 tr[role=button] 还在');
+  const body = ruleBody(css, 'tr.match-row:focus-visible > td {', 'components-main.css');
+  assert.match(body, /box-shadow:[^;]*inset 0 2px 0 var\(--hm-accent\)/);
+  assert.match(body, /inset 0 -2px 0 var\(--hm-accent\)/);
+  for (const edge of ['first-child', 'last-child'])
+    assert.ok(
+      css.includes(`tr.match-row:focus-visible > td:${edge} {`),
+      `首尾格要补左右边（${edge}）`,
+    );
+  assert.match(
+    ruleBody(css, 'tr.match-row:focus-visible {', 'components-main.css'),
+    /outline:\s*none/,
+    '行本身的 outline 要关掉，否则两层框',
+  );
+});

@@ -2,6 +2,7 @@
  * 图表：职业/先后手/时长柱状、战棋总览与英雄表、月度趋势与连胜、段位折线。
  */
 import { t, fmt, fmtPlural } from '../shared/i18n.js';
+import { rankText } from '../ui/rankText.js';
 import { tEnum, wrTone } from '../shared/format.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { SAMPLE_MIN, icon, placeShape, q, wrShape } from './ui.js';
@@ -552,11 +553,9 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   renderRankSparkline(recs);
 }
 
-/** 段位标注：只有传说名次有现成文案（`slice.legend`），普通段位没有名称键，留空 */
+/** 段位标注（§5.5「钻石 5」）：传说名次与五段段位都按 locale 拼（D1-20，此前普通段位留空） */
 function rankEndLabel(rank: MatchRankMedal | undefined): string {
-  if (!rank) return '';
-  if (rank.legend != null && rank.legend > 0) return `${t('slice.legend')} #${rank.legend}`;
-  return '';
+  return rankText(rank);
 }
 
 function renderRankSparkline(recs: MatchRecord[]): void {

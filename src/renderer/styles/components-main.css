@@ -762,12 +762,27 @@ dialog.hm-modal .actions {
 .table tbody tr:hover {
   background: var(--hm-surface-hover);
 }
-.table tr[role='button'] {
-  cursor: pointer;
-}
-.table tr[role='button']:focus-visible {
+/* 战绩行键盘焦点（D1-21）：行在 .table-scroll（overflow-x:auto）里，全局 outline 会被左右裁掉；
+   改在格子里画 inset 线——上下两条每格都画，左右只画首尾格，拼成一个完整的框 */
+tr.match-row:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--hm-accent);
+}
+tr.match-row:focus-visible > td {
+  box-shadow:
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
+}
+tr.match-row:focus-visible > td:first-child {
+  box-shadow:
+    inset 2px 0 0 var(--hm-accent),
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
+}
+tr.match-row:focus-visible > td:last-child {
+  box-shadow:
+    inset -2px 0 0 var(--hm-accent),
+    inset 0 2px 0 var(--hm-accent),
+    inset 0 -2px 0 var(--hm-accent);
 }
 .table td.num,
 .table th.num {

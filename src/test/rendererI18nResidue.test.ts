@@ -255,3 +255,28 @@ test('D1-10：渲染层界面字符串不写死全角标点（、；（）拼接
   assert.ok(scanned > 2000, `只扫到 ${scanned} 个字符串字面量，扫描不作数`);
   assert.deepEqual(hits, [], '英文界面会出现中文标点：');
 });
+
+test('D2-10 / D1-20：段位文案按 locale 拼（英文不再出现「标准段5★3」），状态页只用结构化 rankDetail', async () => {
+  await withDom('<div></div>', async () => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    let st = { lang: 'en-US', i18n: EN };
+    ctx.initSharedState(() => st);
+    const mod = await importRenderer<{
+      rankText(rank?: { league?: number; stars?: number; legend?: number }): string;
+      rankDetailText(detail?: Record<string, unknown>): string;
+    }>('ui/rankText.js');
+    assert.equal(mod.rankText({ stars: 46 }), 'Diamond 5');
+    assert.equal(mod.rankText({ stars: 51, legend: 1234 }), 'Legend #1234');
+    assert.equal(
+      mod.rankDetailText({ standard: { league: 5, stars: 3 }, wild: { legend: 1234 } }),
+      'Standard Bronze 8 / Wild Legend #1234',
+    );
+    assert.equal(mod.rankDetailText({}), '');
+    st = { lang: 'zh-CN', i18n: ZH };
+    assert.equal(mod.rankText({ stars: 46 }), '钻石 5');
+  });
+  // app.ts 仍进不了 happy-dom（D1-14）：锁「内存侧车行不再直接拼宿主中文段位串」
+  const app = fs.readFileSync(path.join(ROOT, 'src/renderer/src/app.ts'), 'utf8');
+  assert.doesNotMatch(app, /bits\.push\(mr\.rank\)/, '状态页仍把宿主的中文段位串原样上屏');
+  assert.match(app, /rankDetailText\(mr\.rankDetail\)/);
+});
