@@ -1513,5 +1513,10 @@
   "about.source.blizzard": "《炉石传说》的卡牌名称、文本、卡图与游戏数据版权归暴雪娱乐所有；本应用为个人自用项目，与暴雪无关联，也未获其认可。",
   "about.feedbackTitle": "反馈",
   "about.feedbackHow": "遇到问题：在状态页点「导出诊断包」（日志 + 脱敏设置），连同复现步骤一起交给维护者；配置了发行来源时也可在发行页提交问题。",
-  "about.feedback": "导出诊断包"
+  "about.feedback": "导出诊断包",
+  "status.net": "网络",
+  "status.net.slow": "离线快照模式：卡库 / 卡图数据源接连超时或连不上，已缩短等待；卡名与卡图以随包快照和本地缓存为主。可换代理，或在 cloud-endpoints.json 里配置镜像",
+  "status.net.cnFallbackUnavailable": "国服官网卡库暂不可用（{err}），中文卡图兜底未生效",
+  "settings.cnCardsFallback": "国服官网卡图兜底",
+  "settings.cnCardsFallback.tip": "HearthstoneJSON 卡图连不上时，改从国服官网卡牌浏览器（webapi.blizzard.cn）按卡名取中文卡图。只发送卡名，不发送账号、设备或对局信息；默认关闭。"
 }

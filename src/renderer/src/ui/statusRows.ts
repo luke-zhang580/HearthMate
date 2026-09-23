@@ -113,3 +113,38 @@ export function renderLoopHealthRow(
   // 走复数（D1-10）：英文此前读作「restarted 1 times」
   write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn');
 }
+
+/** `HsVM.netHealth` 里状态页要用的两项（WP-4F / F1-08） */
+interface NetHealthRowInput {
+  /** 离线快照模式 */
+  slow: boolean;
+  /** 国服官网卡库兜底已开启、但最近一次请求失败的原因 */
+  cnFallbackError?: string;
+}
+
+/**
+ * 网络行（WP-4F / F1-08）：离线快照模式、或国服官网卡库兜底不可用时露出，一切正常时收起。
+ *
+ * 离线快照模式影响所有数据源，排在前面、按 warn；只有国服兜底不可用时按 err——那是用户
+ * 自己打开的功能没生效，要如实说，不能静默。两件事同时成立时两句都写。
+ */
+export function renderNetHealthRow(
+  write: StatusRowWriter,
+  i18n: Pick<StatusRowsI18n, 't' | 'fmt'>,
+  input: NetHealthRowInput | undefined,
+  /** 行尾去向：离线快照模式 → 代理设置；国服兜底不可用 → 兜底开关 */
+  act?: StatusRowAct | null,
+): void {
+  const row = document.querySelector('#st-net-row');
+  if (!input || (!input.slow && !input.cnFallbackError)) {
+    row?.classList.add('hidden');
+    return;
+  }
+  row?.classList.remove('hidden');
+  const parts: string[] = [];
+  if (input.slow) parts.push(i18n.t('status.net.slow'));
+  if (input.cnFallbackError) {
+    parts.push(i18n.fmt('status.net.cnFallbackUnavailable', { err: input.cnFallbackError }));
+  }
+  write('#st-net', parts.join(' · '), input.slow ? 'warn' : 'err', act ?? null);
+}

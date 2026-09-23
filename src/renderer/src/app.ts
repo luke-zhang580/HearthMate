@@ -59,7 +59,12 @@ import {
 } from './skin.js';
 import { deepLink, initDeepLink } from './ui/deepLink.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
-import { renderArchetypesRow, renderCloudStatsRow, renderLoopHealthRow } from './ui/statusRows.js';
+import {
+  renderArchetypesRow,
+  renderCloudStatsRow,
+  renderLoopHealthRow,
+  renderNetHealthRow,
+} from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
 import { renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
@@ -1447,6 +1452,20 @@ function renderStatus(): void {
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
   renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
+
+  // 离线快照模式 / 国服官网卡库兜底不可用（WP-4F / F1-08）：出事才显示行
+  const net = hs.netHealth;
+  renderNetHealthRow(
+    setV,
+    { t, fmt },
+    net,
+    net
+      ? {
+          labelKey: 'act.goSettings',
+          run: () => deepLink('settings', net.slow ? 'set-proxy-mode' : 'set-cn-cards-fallback'),
+        }
+      : null,
+  );
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');
