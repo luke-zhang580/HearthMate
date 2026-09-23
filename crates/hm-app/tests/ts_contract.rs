@@ -104,7 +104,7 @@ macro_rules! exported {
 
 fn exported_types() -> Vec<Exported> {
     exported![
-        // ── src/shared/types.ts 里的 67 个 export interface ──
+        // ── src/shared/types.ts 里的 74 个 export interface（含 WP-4E 的 7 个） ──
         AppSettings,
         AppState,
         ArenaOfferCard,
@@ -172,6 +172,14 @@ fn exported_types() -> Vec<Exported> {
         SideboardGroupVM,
         SimMinion,
         StoreIssue,
+        // WP-4E / F1-10：回放与环境卡组（两条 IPC 的返回体）
+        MatchReplayVM,
+        MetaDeckVM,
+        MetaDecksVM,
+        ReplayBgVM,
+        ReplayCardVM,
+        ReplaySideVM,
+        ReplayTurnVM,
         // ── 由 TS 内联对象 / 交叉类型提升而来的具名结构体（TS 侧没有同名接口） ──
         ArenaDeckEntry,
         ArenaDeckFrameStat,

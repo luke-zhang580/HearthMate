@@ -59,6 +59,8 @@
     "allow-renderer-log",
     "allow-pick-hs-install-dir",
     "allow-get-about-info",
-    "allow-open-app-dir"
+    "allow-open-app-dir",
+    "allow-get-match-replay",
+    "allow-get-meta-decks"
   ]
 }

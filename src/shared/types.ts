@@ -1934,3 +1934,109 @@ export interface BgMinionTraits {
    */
   enchantScriptNums2?: number[];
 }
+
+/* ═════════════ 回放与环境卡组（WP-4E / F1-10；两条 IPC 的返回体，不进 AppState） ═════════════ */
+
+/** 回放快照里的一张牌（打出的牌 / 场上随从 / 战棋阵容） */
+export interface ReplayCardVM {
+  cardId: string;
+  name: string;
+  /** 随从攻击（场上 / 阵容才有） */
+  atk?: number;
+  /** 随从剩余生命（HEALTH − DAMAGE） */
+  health?: number;
+}
+
+/** 回放：一方在某回合结束时的状态（构筑） */
+export interface ReplaySideVM {
+  /** 英雄剩余生命（不含护甲）；缺标签时缺省 */
+  heroHp?: number;
+  heroArmor?: number;
+  hand: number;
+  deck: number;
+  /** 法力水晶（RESOURCES） */
+  manaMax?: number;
+  /** 回合末场上随从（入场序） */
+  board: ReplayCardVM[];
+  /** 本回合打出的牌（按打出顺序） */
+  played: ReplayCardVM[];
+}
+
+/** 回放：战棋一轮（商店 + 战斗）结束时的我方状态 */
+export interface ReplayBgVM {
+  health?: number;
+  armor?: number;
+  techLevel?: number;
+  /** 当时的排行榜名次 */
+  place?: number;
+  /** 本轮战斗开始时的我方阵容 */
+  board: ReplayCardVM[];
+  /** 本轮交手的对手英雄名 */
+  opponent?: string;
+}
+
+/** 回放的一个快照：构筑是一个日志回合（半回合）结束时，战棋是一轮结束时 */
+export interface ReplayTurnVM {
+  /** 日志 TURN（构筑是半回合计数；战棋是本轮战斗的 TURN） */
+  turn: number;
+  /** 游戏回合（双方各走一次 = 1；战棋 = 第几轮） */
+  round: number;
+  /** 本回合行动方（战棋恒 me） */
+  side: 'me' | 'opp';
+  me: ReplaySideVM;
+  opp: ReplaySideVM;
+  /** 战棋专有部分；构筑缺省 */
+  bg?: ReplayBgVM;
+}
+
+/** `get-match-replay` 的回放体：本机保存的 Power.log 片段经 hm-core 重放得出 */
+export interface MatchReplayVM {
+  bgMode: boolean;
+  turns: ReplayTurnVM[];
+  gameType?: string;
+  /** WON / LOST / TIED；片段里没有结算时缺省 */
+  result?: string;
+  /** 战棋最终名次 */
+  bgPlace?: number;
+  /** 片段保存时超出上限被截断（后半局缺失） */
+  truncated?: boolean;
+  /** 快照数到了上限，之后的回合没有列出 */
+  turnsCapped?: boolean;
+  /** 重放的日志行数 */
+  lines: number;
+  /** 文字战报（本地逐回合叙述，不含 AI；按界面语言） */
+  report: string[];
+}
+
+/** 环境卡组一条（`get-meta-decks`；Firestone 公开统计，D-11 自用口径） */
+export interface MetaDeckVM {
+  deckCode: string;
+  /** 大写职业码（与 MatchRecord.myClass 同口径） */
+  klass: string;
+  /** 上游原型 id；缺省为 0 */
+  archetypeId: number;
+  /** 上游原型名（英文短名，如 dragon-warrior）；缺省为空串 */
+  archetypeName: string;
+  /** 胜率 0–100 */
+  winrate: number;
+  games: number;
+}
+
+/** `get-meta-decks` 的返回体（ok 时的 data） */
+export interface MetaDecksVM {
+  decks: MetaDeckVM[];
+  /** standard / wild */
+  format: string;
+  /** 段位切片（云统计设置里的构筑段位） */
+  rank: string;
+  /** 时间窗切片（云统计设置里的构筑时间窗） */
+  time: string;
+  /** 数据源自报的更新时间（epoch ms） */
+  updatedAt?: number;
+  /** 本地抓取 / 缓存落盘时间（epoch ms） */
+  fetchedAt: number;
+  /** 网络失败、用的是过期缓存 */
+  stale: boolean;
+  /** 数据来源标注（恒 firestone） */
+  source: string;
+}

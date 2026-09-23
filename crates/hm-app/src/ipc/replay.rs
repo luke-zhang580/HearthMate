@@ -67,11 +67,7 @@ pub(crate) fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &s
     let cards = crate::engine::SharedCards(stores.cards_snapshot());
     let mut vm = hm_core::replay::replay_power_lines(snippet.lines(), Box::new(cards));
     vm.truncated = snippet.meta.truncated.then_some(true);
-    let template = |key: &str| {
-        dict.get(key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);
     vm.report = hm_core::replay::replay_report(&vm, &template);
     json!({ "ok": true, "error": null, "replay": vm })
 }
@@ -135,8 +131,8 @@ mod tests {
     }
 
     fn zh_dict() -> Value {
-        let text = std::fs::read_to_string(repo_root().join("locales/zh-CN.json"))
-            .expect("读 zh-CN.json");
+        let text =
+            std::fs::read_to_string(repo_root().join("locales/zh-CN.json")).expect("读 zh-CN.json");
         serde_json::from_str(&text).expect("解析 zh-CN.json")
     }
 
@@ -158,8 +154,9 @@ mod tests {
             parser.handle_line_into(line, &mut events);
             cap.observe_line(line, &events[before..], SESSION);
         }
-        let key = hm_core::tracker::match_::match_source_key_for_session(SESSION, "21:37:31.5476207")
-            .expect("来源键");
+        let key =
+            hm_core::tracker::match_::match_source_key_for_session(SESSION, "21:37:31.5476207")
+                .expect("来源键");
         let snippet = cap.claim(&key).expect("片段");
         save_snippet(&snippet_dir(&stores.paths().user_data), &snippet).expect("写盘");
         key
@@ -196,7 +193,11 @@ mod tests {
         let dict = zh_dict();
         // 旧记录（没有来源键）与没有片段的局：notfound，目录也不会被建出来（R2）
         for key in ["legacy:abc", "ts:123", "source:", ""] {
-            assert_eq!(match_replay_payload(&stores, &dict, key)["error"], "notfound", "{key}");
+            assert_eq!(
+                match_replay_payload(&stores, &dict, key)["error"],
+                "notfound",
+                "{key}"
+            );
         }
         let missing = hm_core::util::sha256_hex(b"x");
         assert_eq!(
@@ -218,8 +219,14 @@ mod tests {
     fn meta_decks_query_only_accepts_standard_or_wild() {
         use crate::ipc::validate::parse_meta_decks_query;
         use serde_json::json;
-        assert_eq!(parse_meta_decks_query(Some(&json!({ "format": "wild" }))), "wild");
-        assert_eq!(parse_meta_decks_query(Some(&json!({ "format": "twist" }))), "standard");
+        assert_eq!(
+            parse_meta_decks_query(Some(&json!({ "format": "wild" }))),
+            "wild"
+        );
+        assert_eq!(
+            parse_meta_decks_query(Some(&json!({ "format": "twist" }))),
+            "standard"
+        );
         assert_eq!(parse_meta_decks_query(Some(&json!("wild"))), "standard");
         assert_eq!(parse_meta_decks_query(None), "standard");
     }

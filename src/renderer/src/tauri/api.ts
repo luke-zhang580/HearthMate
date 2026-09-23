@@ -200,6 +200,9 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'pick-hs-install-dir': [],
   'get-about-info': [],
   'open-app-dir': ['kind'],
+  // WP-4E / F1-10：战绩回放（本机片段重放）与环境卡组（云统计开关下）
+  'get-match-replay': ['key'],
+  'get-meta-decks': ['query'],
 };
 
 /**
@@ -573,6 +576,8 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     pickHsInstallDir: () => call('pick-hs-install-dir'),
     getAboutInfo: () => call('get-about-info'),
     openAppDir: (kind) => call('open-app-dir', kind),
+    getMatchReplay: (key) => call('get-match-replay', key),
+    getMetaDecks: (format) => call('get-meta-decks', { format }),
     getHttpOverlayUrl: () => call('get-http-overlay-url'),
     rotateHttpOverlayToken: () => call('rotate-http-overlay-token'),
     getCardDetails: (cardId, premium) => call('get-card-details', cardId, premium),
