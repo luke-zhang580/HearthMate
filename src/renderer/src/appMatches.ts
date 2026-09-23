@@ -59,6 +59,11 @@ import {
 } from './appMatches/ui.js';
 import { bindMatchesIoButtons } from './appMatches/io.js';
 import { bindMatchesMoreButton } from './appMatches/paging.js';
+import {
+  bindArchetypeMatrix,
+  refreshArchetypeMatrix,
+  renderArchetypeMatrix,
+} from './appMatches/archetypeMatrix.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
 export { filteredMatches, wlOf } from './appMatches/filters.js';
@@ -103,6 +108,9 @@ function matchNoteEditing(): boolean {
 
 export function renderMatches(): void {
   if (!liveState()) return;
+  // WP-4A（PR-02）：原型对阵矩阵自带数据与指纹（按钮态跟云统计开关、行名跟语言），
+  // 放在整表指纹早退之前——开关云统计不改整表指纹，按钮也得跟着变
+  renderArchetypeMatrix();
   // 指纹含 replay 游标：整表重建（筛选/展开/rev）按当前步进画时间轴。
   // 回放 tick / 单步走 applyMatchReplayDom 并 syncMatchesReplayFp，避免步进把整表标 dirty。
   const fp = matchesContentFp();
@@ -546,6 +554,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     setMatchesLoading(false);
     renderMatches();
     void refreshMatchSummary();
+    void refreshArchetypeMatrix();
     host.renderDeckLibIfLoaded();
     host.syncActionButtons();
     // 卡组页对阵分布读战绩缓存：当前 tab 按指纹补渲染（R-15）
@@ -588,6 +597,7 @@ export function bindMatchesEvents(): void {
     // 分页与摘要并行；两者都有同键在途去重，不再多发一次全量请求（R-26）
     void maybeRefetchMatches(true);
     void refreshMatchSummary();
+    void refreshArchetypeMatrix();
     host.syncActionButtons();
   };
   document.querySelectorAll<HTMLButtonElement>('.nav-btn').forEach((btn) => {
@@ -677,6 +687,7 @@ export function bindMatchesEvents(): void {
 
   bindMatchesIoButtons();
   bindMatchesMoreButton();
+  bindArchetypeMatrix();
 }
 
 hooks.renderMatches = renderMatches;

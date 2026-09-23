@@ -3008,6 +3008,33 @@
               <div id="stats-by-duration" class="bar-stats"></div>
             </div>
           </div>
+          <!-- WP-4A（PR-02 / PR-01）：「对手原型 × 我的卡组」对阵矩阵 + 应用内刷新原型库；
+               内容由 appMatches/archetypeMatrix.ts 渲染，范围与筛选同上面的摘要 -->
+          <div id="matches-archetype-matrix" class="card stats-card archetype-matrix col-12">
+            <div class="card-tools">
+              <h2 data-i18n="matrix.title"></h2>
+              <button type="button" id="btn-archetypes-refresh" class="btn ghost">
+                <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                ><span data-i18n="matrix.refresh"></span>
+              </button>
+              <button type="button" id="btn-archetypes-revert" class="btn ghost hidden">
+                <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                ><span data-i18n="matrix.revert"></span>
+              </button>
+            </div>
+            <p class="hint" data-i18n="matrix.hint"></p>
+            <p id="matrix-source" class="hint"></p>
+            <div class="table-wrap">
+              <div class="table-scroll">
+                <table id="matrix-table" class="table matrix-table hidden">
+                  <thead id="matrix-head"></thead>
+                  <tbody id="matrix-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <p id="matrix-summary" class="hint"></p>
+            <p id="matrix-empty" class="hint hidden" data-i18n="matrix.empty"></p>
+          </div>
           <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12 hidden">
             <h2 data-i18n="matches.bgTitle"></h2>
             <div id="matches-bg-overview" class="bg-overview metric-row"></div>

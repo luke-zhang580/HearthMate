@@ -65,8 +65,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::types::{
-    MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket,
-    MatchSummaryFacets, MatchSummaryScope, RankMedal, StoreIssue, StoreIssueKind, StoreKind,
+    MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
+    MatchSummaryBucket, MatchSummaryFacets, MatchSummaryScope, RankMedal, StoreIssue,
+    StoreIssueKind, StoreKind,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -1480,6 +1481,10 @@ impl MatchStore {
             if self.records[index].note.is_some() && clean.note.is_none() {
                 clean.note = self.records[index].note.clone();
             }
+            // WP-4A：同上，已有的对手原型不被没判出原型的新记录冲掉
+            if self.records[index].opp_archetype.is_some() && clean.opp_archetype.is_none() {
+                clean.opp_archetype = self.records[index].opp_archetype.clone();
+            }
             inherit_unknown_fields(&mut clean, &self.records[index]);
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
@@ -1679,6 +1684,96 @@ impl MatchStore {
         Ok(true)
     }
 
+    /// 历史战绩离线回填对手原型（WP-4A / F1-03）。
+    ///
+    /// - **只补缺**：已有 `oppArchetype` 的记录不动；`classify` 只给出新字段，其它字段一概不改；
+    /// - 只动活动集（归档是只追加文件，不改写；归档时带着的原型照旧在）；
+    /// - 改完在内存里**一次性**压缩落盘（原子写快照）：中途退出时磁盘仍是旧快照，没有半截状态，
+    ///   下次再跑一遍即可——已补的因为「只补缺」不会被重复处理；
+    /// - `max_fill` 限制本轮最多补几条（测试用它模拟「补到一半中断」）。
+    ///
+    /// 快照没能完整读入（`snapshot_load_failed`）时直接返回 0：不在残缺的内存上落盘。
+    ///
+    /// # Errors
+    /// 清空还原未完成（拒写）或压缩落盘失败。
+    pub fn backfill_opp_archetypes(
+        &mut self,
+        mut classify: impl FnMut(&MatchRecord) -> Option<MatchOppArchetype>,
+        max_fill: usize,
+    ) -> Result<usize, MatchStoreError> {
+        if self.snapshot_load_failed || max_fill == 0 {
+            return Ok(0);
+        }
+        self.ensure_writable()?;
+        let mut filled = 0usize;
+        for rec in &mut self.records {
+            if filled >= max_fill {
+                break;
+            }
+            if rec.opp_archetype.is_some() {
+                continue;
+            }
+            if let Some(hit) = classify(&*rec) {
+                rec.opp_archetype = Some(hit);
+                filled += 1;
+            }
+        }
+        if filled == 0 {
+            return Ok(0);
+        }
+        self.bump_revision();
+        self.compact()?;
+        Ok(filled)
+    }
+
+    /// 「对手原型 × 我的卡组」对阵矩阵（WP-4A / PR-02）：范围与筛选同 [`MatchStore::summary`]，
+    /// 卡组按牌表指纹合并（同 `byDeckList`）；分桶见 [`crate::archetypes::matrix`]。
+    pub fn archetype_matrix(
+        &mut self,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+        label_of: &dyn Fn(&str) -> Option<crate::archetypes::db::ArchetypeLabel>,
+    ) -> crate::archetypes::matrix::ArchetypeMatrix {
+        use crate::archetypes::matrix::{build_archetype_matrix, MatrixInput, MATRIX_MAX_DECKS};
+        let tz = self.tz;
+        let slots = self.scope(include_archived);
+        let hits: Vec<Slot> = slots
+            .into_iter()
+            .filter(|s| {
+                let r = self.slot_record(*s);
+                hm_core::game_type::is_archetype_eligible(r.game_type.as_deref())
+                    && matches_filter(r, filter, tz)
+            })
+            .collect();
+        // 卡组键先算好（指纹记忆化要可变借用 self，分桶阶段只读借用）
+        let mut keys: Vec<String> = Vec::with_capacity(hits.len());
+        for slot in &hits {
+            let (code, name) = {
+                let r = self.slot_record(*slot);
+                (
+                    r.deck_code.clone().filter(|c| !c.is_empty()),
+                    r.deck_name.clone().filter(|n| !n.is_empty()),
+                )
+            };
+            keys.push(match (code, name) {
+                (Some(code), _) => self.deck_list_fingerprint_memo(&code).unwrap_or(code),
+                (None, Some(name)) => format!("name:{name}"),
+                (None, None) => String::new(),
+            });
+        }
+        let inputs: Vec<MatrixInput<'_>> = hits
+            .iter()
+            .zip(keys.iter())
+            .map(|(slot, key)| MatrixInput {
+                record: self.slot_record(*slot),
+                deck_key: key.as_str(),
+            })
+            .collect();
+        let mut out = build_archetype_matrix(&inputs, label_of, MATRIX_MAX_DECKS);
+        out.scope = if include_archived { "all" } else { "active" }.to_string();
+        out
+    }
+
     /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
     /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。指纹无变化则不写 WAL（重复 catchup 不膨胀日志）。
     fn merge_replay_into(
@@ -1697,6 +1792,10 @@ impl MatchStore {
         }
         if existing.note.is_some() && clean.note.is_none() {
             merged.note = existing.note.clone();
+        }
+        // WP-4A：重放那份没判出原型（或当时没有原型库）时，保留已有的（含离线回填的）
+        if existing.opp_archetype.is_some() && clean.opp_archetype.is_none() {
+            merged.opp_archetype = existing.opp_archetype.clone();
         }
         inherit_unknown_fields(&mut merged, &existing);
         if same_match_fingerprint(&existing, &merged) {
@@ -3501,3 +3600,8 @@ mod tests {
         assert_eq!(err.to_string(), "invalid match record");
     }
 }
+
+/// WP-4A（F1-03，R2）：对手原型回填 / 对阵矩阵的读写测试（单独成文件，免与本文件的大测试块冲突）。
+#[cfg(test)]
+#[path = "store_archetype_tests.rs"]
+mod archetype_tests;

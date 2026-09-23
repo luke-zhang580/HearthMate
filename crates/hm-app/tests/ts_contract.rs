@@ -261,6 +261,8 @@ fn modules() -> Vec<Module> {
                 MatchPlayedCard,
                 MatchSide,
                 MatchTimelinePlay,
+                // WP-4A（F1-03）：战绩里的对手原型
+                MatchOppArchetype,
                 MatchRecord,
                 MatchSummaryBucket,
                 MatchSummaryFacets,

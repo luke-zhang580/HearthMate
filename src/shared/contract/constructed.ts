@@ -80,9 +80,26 @@ export type OppArchetypeVM = { name: string, matchedCount: number,
 /**
  * 置信度 0–1
  */
-confidence?: number, ambiguous?: boolean, };
+confidence?: number, ambiguous?: boolean, 
+/**
+ * 逐张推测用到的本机历史局数（WP-4A / F1-09）；0 局（只按原型核心牌先验）时缺省
+ */
+historyGames?: number, };
 
-export type OppGuessCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, seen: boolean, };
+export type OppGuessCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, seen: boolean, 
+/**
+ * 推测概率 0–1（原型核心牌先验 + 本机历史该原型对手的出现频率；**推测**，不是确定结论）。
+ * 已见的牌不给
+ */
+prob?: number, 
+/**
+ * 原型核心牌（否则是本机历史学到的常见牌）
+ */
+core?: boolean, 
+/**
+ * 按基础费用，对手下回合法力不够打出（未计减费 / 过载）
+ */
+unplayable?: boolean, };
 
 export type OppHistoryVM = { wins: number, losses: number, };
 

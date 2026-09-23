@@ -2305,3 +2305,27 @@ tr.match-detail-row td {
 .arena-offer-stat.neg {
   color: var(--hm-err-text);
 }
+
+/* ---- 原型对阵矩阵（WP-4A / PR-02，appMatches/archetypeMatrix.ts）---- */
+.matrix-table td.matrix-cell {
+  white-space: nowrap;
+}
+.matrix-table .matrix-rate {
+  font-weight: 600;
+}
+/* 样本少于阈值：数值本身不变灰（§4.2），只把「W-L」退一档，旁边叠 ○ 样本标记 */
+.matrix-table td.matrix-thin > span:first-child {
+  color: var(--hm-text-2);
+}
+.matrix-table td.matrix-empty-cell {
+  color: var(--hm-text-3);
+}
+.matrix-table tr.matrix-unknown td:first-child {
+  color: var(--hm-text-2);
+}
+.matrix-draft-list {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  font: 400 12px/18px var(--hm-font);
+  color: var(--hm-text-2);
+}

@@ -23,6 +23,28 @@ export type MatchSide = "me" | "opp";
 
 export type MatchTimelinePlay = { turn: number, side: MatchSide, cardId: string, name: string, };
 
+export type MatchOppArchetype = { 
+/**
+ * 本地原型库条目 id（如 `druid-attack-2609`）
+ */
+id: string, 
+/**
+ * 云端（Firestone）原型 id；原型库条目没标时缺省
+ */
+cloudId?: number, 
+/**
+ * 判定置信度 0–1（3 位小数）
+ */
+confidence?: number, 
+/**
+ * 榜首与次名分差过小（判定存疑）
+ */
+ambiguous?: boolean, 
+/**
+ * 离线回填（不是结算当时判定的）
+ */
+backfilled?: boolean, };
+
 export type MatchRecord = { ts: number, 
 /**
  * 日志会话目录 + CREATE_GAME 时间组成的稳定键，用于冷启动追赶幂等
@@ -63,7 +85,12 @@ rank?: RankMedal,
 /**
  * 开局先后手；旧记录或缺证据时缺省
  */
-coinPlay?: CoinPlay, };
+coinPlay?: CoinPlay, 
+/**
+ * 对手原型（WP-4A / F1-03）：结算时按本地原型库判定写入；历史记录离线回填（带 `backfilled`）。
+ * 旧记录、非构筑 PvP、证据不足或并列时缺省
+ */
+oppArchetype?: MatchOppArchetype, };
 
 export type MatchSummaryBucket = { w: number, l: number, tied: number, total: number, };
 

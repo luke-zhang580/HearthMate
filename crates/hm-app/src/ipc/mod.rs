@@ -1,4 +1,4 @@
-//! IPC 命令面：58 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：60 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -61,6 +61,7 @@
 //! 两道的真相单源都是 [`IPC_CHANNEL_POLICY`]：`capabilities` 三份 JSON 的内容由
 //! `tests::capabilities_match_policy` 逐条比对，漏一条、多一条都红。
 
+pub mod archetypes;
 pub mod bridge;
 pub mod cards;
 pub mod core;
@@ -496,6 +497,20 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["kind"],
         validators: &[],
     },
+    // WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 get-match-summary
+    ChannelPolicy {
+        channel: "get-archetype-matrix",
+        roles: MAIN_ONLY,
+        args: &["query"],
+        validators: &["parse_match_filter"],
+    },
+    // WP-4A（PR-01）：应用内刷新原型库——草稿 + 差异报告 → 用户确认才写入 → 可撤销
+    ChannelPolicy {
+        channel: "refresh-archetypes",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_refresh_archetypes_payload"],
+    },
 ];
 
 // `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
@@ -567,7 +582,7 @@ pub(crate) async fn blocking(
         .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
 }
 
-/// 把 58 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 60 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -631,6 +646,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         shell::pick_hs_install_dir,
         shell::get_about_info,
         shell::open_app_dir,
+        archetypes::get_archetype_matrix,
+        archetypes::refresh_archetypes,
     ]
 }
 
@@ -668,7 +685,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 59 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 60 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -732,8 +749,10 @@ mod tests {
             ("pick-hs-install-dir", true, false, false),
             ("get-about-info", true, false, false),
             ("open-app-dir", true, false, false),
+            ("get-archetype-matrix", true, false, false),
+            ("refresh-archetypes", true, false, false),
         ];
-        assert_eq!(MATRIX.len(), 58);
+        assert_eq!(MATRIX.len(), 60);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -760,9 +779,9 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 58);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 60);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 59, "通道名重复");
+        assert_eq!(unique.len(), 60, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -772,7 +791,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 59, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 60, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
@@ -967,7 +986,7 @@ mod tests {
                 .collect();
             from_ts.push((key.to_string(), args));
         }
-        assert_eq!(from_ts.len(), 59, "从 api.ts 解出的通道数不对");
+        assert_eq!(from_ts.len(), 60, "从 api.ts 解出的通道数不对");
         let want: std::collections::BTreeMap<&str, Vec<&str>> = IPC_CHANNEL_POLICY
             .iter()
             .map(|p| (p.channel, p.args.to_vec()))

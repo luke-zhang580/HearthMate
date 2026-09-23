@@ -493,27 +493,55 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     const sep = document.createElement('div');
     sep.className = 'sep';
     sep.textContent = t('overlay.oppDeckGuess');
+    // WP-4A / F1-09：宿主给了逐张概率 = 这一段是**推测**（核心牌先验 + 本机历史出现频率），
+    // 标题旁挂「推测」标签，不让百分比冒充确定结论
+    const inferred = !opp.deckImported && !!opp.guess?.some((g) => g.prob != null);
+    const sepTip: [string, string][] = [];
     if (opp.archetype?.confidence != null) {
-      setTipKv(sep, [
-        [
-          t('overlay.oppDeckGuess'),
-          fmt('overlay.archetypeConfidence', {
-            n: Math.round(opp.archetype.confidence * 100),
-          }),
-        ],
+      sepTip.push([
+        t('overlay.oppDeckGuess'),
+        fmt('overlay.archetypeConfidence', {
+          n: Math.round(opp.archetype.confidence * 100),
+        }),
       ]);
     }
+    if (inferred) {
+      const tag = document.createElement('span');
+      tag.className = 'sample-tag guess-inferred';
+      tag.textContent = t('overlay.guessInferred');
+      sep.append(' ', tag);
+      const games = opp.archetype?.historyGames ?? 0;
+      sepTip.push([
+        t('overlay.guessInferred'),
+        games > 0 ? fmt('overlay.guessBasis', { n: games }) : t('overlay.guessBasisCore'),
+      ]);
+    }
+    if (sepTip.length) setTipKv(sep, sepTip);
     guessBlock.push(sep);
     body.append(sep);
     if (opp.guess?.length && !opp.deckImported) {
       for (const g of opp.guess) {
+        const pct = inferred && !g.seen && g.prob != null ? formatDrawPct(g.prob) : '';
         const row = ui.mkRow({
           cost: g.cost,
           name: g.name,
-          right: g.seen ? t('overlay.guessSeen') : t('overlay.guessUnseen'),
+          // 有概率时右端让给概率列；旧宿主（只给核心牌）照旧写已见 / 未见
+          right: g.seen ? t('overlay.guessSeen') : inferred ? '' : t('overlay.guessUnseen'),
           cardId: g.cardId,
           depleted: g.seen,
+          ...(inferred ? { pct } : {}),
+          ...(pct ? { pctTitle: fmt('overlay.guessProbTip', { pct }) } : {}),
         });
+        if (inferred) {
+          const lines: string[] = [];
+          if (g.core !== true) lines.push(t('overlay.guessLearned'));
+          if (g.unplayable) {
+            // DeckPredictor 的可打出性提示：按基础费用下回合打不出的淡化
+            row.classList.add('guess-unplayable');
+            lines.push(t('overlay.guessUnplayable'));
+          }
+          if (lines.length) setTip(row, lines.join('\n'));
+        }
         guessBlock.push(row);
         body.append(row);
       }

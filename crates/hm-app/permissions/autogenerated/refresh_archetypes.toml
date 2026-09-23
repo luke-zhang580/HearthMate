@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-refresh-archetypes"
+description = "Enables the refresh_archetypes command without any pre-configured scope."
+commands.allow = ["refresh_archetypes"]
+
+[[permission]]
+identifier = "deny-refresh-archetypes"
+description = "Denies the refresh_archetypes command without any pre-configured scope."
+commands.deny = ["refresh_archetypes"]

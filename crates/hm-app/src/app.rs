@@ -704,6 +704,8 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     });
     // 只取引擎锁（S5）；持久化线程上调，不进 `Ctx`
     ctx.engine().with(|e| e.set_session_rows(rows));
+    // WP-4A（F1-09）：逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
+    stores.refresh_archetype_history();
     true
 }
 

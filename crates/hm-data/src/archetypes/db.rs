@@ -16,7 +16,7 @@
 //!   `confidence ≥ ` [`ARCHETYPE_CONFIDENCE_GATE`]；
 //! - `confidence = evidence × (0.6 + 0.4 × coverage) × (0.8 + 0.2 × sample)`。
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -95,12 +95,47 @@ pub struct Archetype {
     /// 负信号（可选）：对手打出其中任意一张，本原型总分即被强降权。
     #[serde(rename = "excludeCards", skip_serializing_if = "Option::is_none")]
     pub exclude_cards: Option<Vec<String>>,
+    /// 云端（Firestone）原型 id（可选，WP-4A）：人工从刷新草稿合并进来，结算时随判定写进战绩。
+    ///
+    /// 宽松读：非整数 / 非数字一律当缺省，**不**因为这一项把整条原型丢掉。
+    #[serde(
+        rename = "cloudId",
+        default,
+        deserialize_with = "lenient_cloud_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub cloud_id: Option<i64>,
+}
+
+/// `cloudId` 的宽松反序列化：整数（含 `42204.0` 这种整值浮点）取值，其余一律 `None`。
+fn lenient_cloud_id<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<Value>::deserialize(deserializer)?;
+    Ok(raw.as_ref().and_then(cloud_id_of))
+}
+
+/// JSON 值 → 云端原型 id（有限的整值数字才算）。
+#[must_use]
+pub fn cloud_id_of(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_i64() {
+        return Some(n);
+    }
+    v.as_f64()
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0)
+        .map(|n| n as i64)
 }
 
 /// `match` 的返回值。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeMatch {
+    /// 原型库条目 id（WP-4A：战绩与逐张推测按它索引）。
+    pub id: String,
+    /// 云端原型 id（条目标了才有）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_id: Option<i64>,
     pub name: String,
     pub matched_count: i64,
     /// 带权命中分（负信号惩罚后），保留 3 位小数。
@@ -268,13 +303,62 @@ fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
+/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArchetypeOrigin {
+    /// 没有任何可用文件（库为空）。
+    #[default]
+    None,
+    /// 随包 `data/archetypes.json`（人工策展）。
+    Bundled,
+    /// 用户目录里手工放的 `archetypes.json`。
+    User,
+    /// 用户目录里由应用内「刷新原型库」确认写入的文件（带 `_source` 标记）。
+    Refreshed,
+}
+
+/// 原型的显示信息（WP-4A：战绩里只存 id，读取时按当前库解析名字）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchetypeLabel {
+    pub name: String,
+    pub klass: String,
+}
+
+/// 判定候选（WP-4A：[`ArchetypeDb::ranked_picks`] 的元素；分数 / 置信保留 3 位小数）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArchetypePick {
+    pub id: String,
+    pub cloud_id: Option<i64>,
+    pub matched_count: i64,
+    pub score: f64,
+    pub confidence: f64,
+}
+
+/// 过了全部门槛的一个候选（内部排序用，未取整）。
+#[derive(Debug, Clone, Copy)]
+struct RankedCandidate {
+    idx: usize,
+    matched_count: i64,
+    score: f64,
+    confidence: f64,
+}
+
 /// 对手原型库。
-#[derive(Debug, Default)]
+///
+/// `Clone`（WP-4A）：离线回填要在 `matches` 锁里逐条判定，取一份副本进去，免得两把存储锁嵌套。
+#[derive(Debug, Default, Clone)]
 pub struct ArchetypeDb {
     list: Vec<Archetype>,
     compiled: Vec<CompiledArchetype>,
     /// 当前生效文件标注的补丁号（D12）。
     patch: Option<String>,
+    /// 当前生效文件的来源（WP-4A）。
+    origin: ArchetypeOrigin,
+    /// 本机历史：原型 id → 该原型对手出过的牌（WP-4A / F1-09；换库时保留）。
+    history: IndexMap<String, super::predict::ArchetypeHistory>,
+    /// 历史索引对应的战绩版本号（`None` = 还没建过）。
+    history_revision: Option<i64>,
 }
 
 impl ArchetypeDb {
@@ -323,8 +407,15 @@ impl ArchetypeDb {
     ///
     /// `candidates` 是已读出的 JSON（读盘与大小闸门由调用方完成，便于离线测试）。
     pub fn load_from_values(&mut self, candidates: &[Value]) {
+        let _ = self.load_from_values_indexed(candidates);
+    }
+
+    /// 同 [`Self::load_from_values`]，返回生效的是第几个候选（WP-4A：装配方据此标注来源）。
+    ///
+    /// 换库**不动**本机历史索引（id 不变的原型历史照用）。
+    pub fn load_from_values_indexed(&mut self, candidates: &[Value]) -> Option<usize> {
         self.set_list(Vec::new(), None);
-        for raw in candidates {
+        for (i, raw) in candidates.iter().enumerate() {
             let Some(list) = raw.get("archetypes").and_then(Value::as_array) else {
                 continue;
             };
@@ -339,8 +430,9 @@ impl ArchetypeDb {
             }
             let patch = raw.get("patch").and_then(Value::as_str).map(str::to_owned);
             self.set_list(valid, patch);
-            return;
+            return Some(i);
         }
+        None
     }
 
     /// 测试注入：不经文件直接设置原型列表（同样过校验）。
@@ -365,6 +457,71 @@ impl ArchetypeDb {
         played_card_ids: &[String],
         lang: &str,
     ) -> Option<ArchetypeMatch> {
+        let (played, candidates) = self.rank(klass, played_card_ids)?;
+        let best_c = candidates[0];
+        let ambiguous = candidates
+            .get(1)
+            .is_some_and(|runner| best_c.score - runner.score < AMBIGUOUS_SCORE_MARGIN);
+        let best = &self.compiled[best_c.idx];
+        let core = best
+            .arch
+            .core_cards
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| ArchetypeCoreCard {
+                card_id: archetype_card_id(entry).to_string(),
+                seen: played.contains(best.core_norm[i].as_str()),
+            })
+            .collect();
+        Some(ArchetypeMatch {
+            id: best.arch.id.clone(),
+            cloud_id: best.arch.cloud_id,
+            name: if lang == "zh" {
+                best.arch.name.zh.clone()
+            } else {
+                best.arch.name.en.clone()
+            },
+            matched_count: best_c.matched_count,
+            score: round3(best_c.score),
+            confidence: round3(best_c.confidence),
+            ambiguous,
+            core: Some(core),
+        })
+    }
+
+    /// 同职业里过了全部门槛的候选，按（分数，置信）降序（WP-4A：判定纯函数用它看并列）。
+    ///
+    /// 分数 / 置信保留 3 位小数；排序稳定（同分同置信保持数据文件顺序）。没有候选时为空。
+    #[must_use]
+    pub fn ranked_picks(
+        &self,
+        klass: Option<&str>,
+        played_card_ids: &[String],
+    ) -> Vec<ArchetypePick> {
+        let Some((_, candidates)) = self.rank(klass, played_card_ids) else {
+            return Vec::new();
+        };
+        candidates
+            .into_iter()
+            .map(|c| {
+                let arch = &self.compiled[c.idx].arch;
+                ArchetypePick {
+                    id: arch.id.clone(),
+                    cloud_id: arch.cloud_id,
+                    matched_count: c.matched_count,
+                    score: round3(c.score),
+                    confidence: round3(c.confidence),
+                }
+            })
+            .collect()
+    }
+
+    /// 评分（见模块头口径）：返回归一后的已打牌集合与排好序的候选；无职业 / 空库 / 无候选为 `None`。
+    fn rank<'a>(
+        &self,
+        klass: Option<&str>,
+        played_card_ids: &'a [String],
+    ) -> Option<(IndexSet<&'a str>, Vec<RankedCandidate>)> {
         let klass = klass.filter(|k| !k.is_empty())?;
         if self.list.is_empty() {
             return None;
@@ -373,7 +530,7 @@ impl ArchetypeDb {
             .iter()
             .map(|id| super::normalize_card_id(id))
             .collect();
-        let mut candidates: Vec<(usize, i64, f64, f64)> = Vec::new();
+        let mut candidates: Vec<RankedCandidate> = Vec::new();
         for (idx, c) in self.compiled.iter().enumerate() {
             if c.arch.klass != klass {
                 continue;
@@ -416,44 +573,115 @@ impl ArchetypeDb {
             if confidence < ARCHETYPE_CONFIDENCE_GATE {
                 continue;
             }
-            candidates.push((idx, matched_count, score, confidence));
+            candidates.push(RankedCandidate {
+                idx,
+                matched_count,
+                score,
+                confidence,
+            });
         }
         if candidates.is_empty() {
             return None;
         }
         // 稳定排序：同分同置信时保持数据文件顺序
         candidates.sort_by(|a, b| {
-            b.2.partial_cmp(&a.2)
+            b.score
+                .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then(b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal))
+                .then(
+                    b.confidence
+                        .partial_cmp(&a.confidence)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
         });
-        let (best_idx, matched_count, score, confidence) = candidates[0];
-        let ambiguous = candidates
-            .get(1)
-            .is_some_and(|runner| score - runner.2 < AMBIGUOUS_SCORE_MARGIN);
-        let best = &self.compiled[best_idx];
-        let core = best
+        Some((played, candidates))
+    }
+
+    /* ─────────────── WP-4A：来源、显示信息、本机历史与逐张推测 ─────────────── */
+
+    /// 当前生效文件的来源。
+    #[must_use]
+    pub fn origin(&self) -> ArchetypeOrigin {
+        self.origin
+    }
+
+    /// 由装配方（知道每个候选文件是哪来的）标注来源。
+    pub fn set_origin(&mut self, origin: ArchetypeOrigin) {
+        self.origin = origin;
+    }
+
+    /// 按 id 取原型定义。
+    #[must_use]
+    pub fn by_id(&self, id: &str) -> Option<&Archetype> {
+        self.list.iter().find(|a| a.id == id)
+    }
+
+    /// 按 id 取显示信息（`lang == "zh"` 取中文名，其余取英文名）。
+    #[must_use]
+    pub fn label_of(&self, id: &str, lang: &str) -> Option<ArchetypeLabel> {
+        let a = self.by_id(id)?;
+        Some(ArchetypeLabel {
+            name: if lang == "zh" {
+                a.name.zh.clone()
+            } else {
+                a.name.en.clone()
+            },
+            klass: a.klass.clone(),
+        })
+    }
+
+    /// 换本机历史索引（见 [`super::predict::build_archetype_history`]）。
+    pub fn set_history(
+        &mut self,
+        history: IndexMap<String, super::predict::ArchetypeHistory>,
+        revision: i64,
+    ) {
+        self.history = history;
+        self.history_revision = Some(revision);
+    }
+
+    /// 历史索引建于哪个战绩版本号（`None` = 还没建过）。
+    #[must_use]
+    pub fn history_revision(&self) -> Option<i64> {
+        self.history_revision
+    }
+
+    /// 某原型的本机历史。
+    #[must_use]
+    pub fn history_of(&self, id: &str) -> Option<&super::predict::ArchetypeHistory> {
+        self.history.get(id)
+    }
+
+    /// 逐张推测（F1-09）：该原型核心牌 ∪ 本机历史里该原型对手出过的牌，按出现频率给概率。
+    ///
+    /// 口径见 [`super::predict::predict_archetype_cards`]；`id` 不在库里返回 `None`。
+    #[must_use]
+    pub fn predict_cards(
+        &self,
+        id: &str,
+        played_card_ids: &[String],
+    ) -> Option<super::predict::ArchetypePrediction> {
+        let c = self.compiled.iter().find(|c| c.arch.id == id)?;
+        let core: Vec<super::predict::CoreCardRef> = c
             .arch
             .core_cards
             .iter()
             .enumerate()
-            .map(|(i, entry)| ArchetypeCoreCard {
+            .map(|(i, entry)| super::predict::CoreCardRef {
                 card_id: archetype_card_id(entry).to_string(),
-                seen: played.contains(best.core_norm[i].as_str()),
+                norm: c.core_norm[i].clone(),
+                weight: c.weights[i],
             })
             .collect();
-        Some(ArchetypeMatch {
-            name: if lang == "zh" {
-                best.arch.name.zh.clone()
-            } else {
-                best.arch.name.en.clone()
-            },
-            matched_count,
-            score: round3(score),
-            confidence: round3(confidence),
-            ambiguous,
-            core: Some(core),
-        })
+        let played: IndexSet<String> = played_card_ids
+            .iter()
+            .map(|id| super::normalize_card_id(id).to_string())
+            .collect();
+        Some(super::predict::predict_archetype_cards(
+            &core,
+            self.history.get(id),
+            &played,
+        ))
     }
 }
 
@@ -677,5 +905,96 @@ mod tests {
         let text = r#"{"id":"a","klass":"MAGE","name":{"zh":"中","en":"en"},"coreCards":["A",{"id":"B","weight":3.0}],"minMatches":2,"excludeCards":["X"]}"#;
         let a: Archetype = serde_json::from_str(text).expect("parse");
         assert_eq!(serde_json::to_string(&a).expect("serialize"), text);
+    }
+
+    /// WP-4A：`cloudId` 随条目读进来、原样写回；畸形值只丢这一项，不丢整条原型。
+    #[test]
+    fn cloud_id_is_read_leniently() {
+        let text = r#"{"id":"a","klass":"MAGE","name":{"zh":"中","en":"en"},"coreCards":["A","B"],"minMatches":2,"cloudId":42204}"#;
+        let a: Archetype = serde_json::from_str(text).expect("parse");
+        assert_eq!(a.cloud_id, Some(42204));
+        assert_eq!(serde_json::to_string(&a).expect("serialize"), text);
+        let mut v: Value = serde_json::from_str(text).expect("json");
+        v["cloudId"] = json!(42204.0);
+        let a: Archetype = serde_json::from_value(v.clone()).expect("整值浮点");
+        assert_eq!(a.cloud_id, Some(42204));
+        v["cloudId"] = json!("x");
+        let a: Archetype = serde_json::from_value(v.clone()).expect("字符串不算");
+        assert_eq!(a.cloud_id, None);
+        v["cloudId"] = json!(1.5);
+        let a: Archetype = serde_json::from_value(v).expect("非整值不算");
+        assert_eq!(a.cloud_id, None);
+        let db = db_with(vec![{
+            let mut x = arch("a", "MAGE", json!(["A", "B"]), 2);
+            x["cloudId"] = json!("bad");
+            x
+        }]);
+        assert_eq!(db.len(), 1, "cloudId 畸形不得丢掉整条原型");
+    }
+
+    /// WP-4A：命中结果带条目 id 与 cloudId（战绩按 id 存）。
+    #[test]
+    fn match_carries_id_and_cloud_id() {
+        let mut a = arch("mage-x", "MAGE", json!(["A", "B"]), 2);
+        a["cloudId"] = json!(7);
+        let db = db_with(vec![a]);
+        let hit = db
+            .match_archetype(Some("MAGE"), &["A".into(), "B".into()], "zh")
+            .expect("应命中");
+        assert_eq!(hit.id, "mage-x");
+        assert_eq!(hit.cloud_id, Some(7));
+        let label = db.label_of("mage-x", "en").expect("label");
+        assert_eq!(label.name, "en-mage-x");
+        assert_eq!(label.klass, "MAGE");
+        assert!(db.label_of("nope", "zh").is_none());
+    }
+
+    /// WP-4A：候选排名与 `match_archetype` 同口径（榜首一致、同分保持文件顺序）。
+    #[test]
+    fn ranked_picks_agree_with_match() {
+        let db = db_with(vec![
+            arch("a", "MAGE", json!(["X", "Y"]), 2),
+            arch("b", "MAGE", json!(["X", "Y", "Z"]), 2),
+            arch("c", "PRIEST", json!(["X", "Y"]), 2),
+        ]);
+        let played = vec!["X".to_string(), "Y".into()];
+        let picks = db.ranked_picks(Some("MAGE"), &played);
+        assert_eq!(
+            picks.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"],
+            "只收同职业；同分按文件顺序"
+        );
+        let hit = db
+            .match_archetype(Some("MAGE"), &played, "zh")
+            .expect("hit");
+        assert_eq!(hit.id, picks[0].id);
+        assert_eq!(hit.score, picks[0].score);
+        assert!(db.ranked_picks(None, &played).is_empty());
+        assert!(db.ranked_picks(Some("MAGE"), &[]).is_empty());
+    }
+
+    /// WP-4A：换库不丢本机历史；返回生效候选的下标。
+    #[test]
+    fn reload_keeps_history_and_reports_index() {
+        let mut db = ArchetypeDb::new();
+        let mut hist = IndexMap::new();
+        hist.insert(
+            "ok".to_string(),
+            super::super::predict::ArchetypeHistory {
+                games: 3,
+                ..Default::default()
+            },
+        );
+        db.set_history(hist, 9);
+        let idx = db.load_from_values_indexed(&[
+            json!({ "archetypes": [] }),
+            json!({ "archetypes": [arch("ok", "MAGE", json!(["A", "B"]), 2)] }),
+        ]);
+        assert_eq!(idx, Some(1));
+        assert_eq!(db.history_revision(), Some(9));
+        assert_eq!(db.history_of("ok").map(|h| h.games), Some(3));
+        assert_eq!(db.load_from_values_indexed(&[json!({})]), None);
+        assert!(db.is_empty());
+        assert_eq!(db.history_revision(), Some(9), "空库也不清历史");
     }
 }

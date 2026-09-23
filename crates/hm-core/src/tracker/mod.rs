@@ -260,6 +260,27 @@ pub struct ArchetypeHit {
     pub confidence: Option<f64>,
     pub ambiguous: bool,
     pub core: Vec<ArchetypeCoreCard>,
+    /// 原型库条目 id（WP-4A）。
+    pub id: String,
+    /// 云端原型 id（WP-4A）。
+    pub cloud_id: Option<i64>,
+    /// 逐张推测（WP-4A / F1-09）：原型核心牌 ∪ 本机历史里该原型对手出过的牌。
+    /// 空 = 宿主没给推测，`oppVM.guess` 退回只列 `core` 的已见 / 未见。
+    pub guess: Vec<ArchetypeGuessCard>,
+    /// 推测用到的本机历史局数（0 = 只按核心牌先验）。
+    pub history_games: i64,
+}
+
+/// 推测出的一张牌（WP-4A / F1-09）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArchetypeGuessCard {
+    pub card_id: String,
+    /// 推测概率 0–1。
+    pub prob: f64,
+    /// 原型核心牌。
+    pub core: bool,
+    /// 本局已见。
+    pub seen: bool,
 }
 
 /// 原型核心卡（TS `{ cardId, seen }`）。
@@ -278,6 +299,19 @@ pub trait ArchetypeDb: Send + Sync {
         played: &[String],
         lang: &str,
     ) -> Option<ArchetypeHit>;
+
+    /// 结算时写进战绩的对手原型（WP-4A / F1-03）。
+    ///
+    /// 口径与历史离线回填是同一个纯函数（`hm_data::archetypes::classify`）：证据不足或并列不写。
+    /// 缺省 `None`（不接原型库的宿主与金标重放都不写这个字段）。
+    fn classify_for_record(
+        &self,
+        klass: Option<&str>,
+        played: &[String],
+    ) -> Option<crate::types::MatchOppArchetype> {
+        let _ = (klass, played);
+        None
+    }
 }
 
 /// 把三个日志解析器的事件聚合成 UI 需要的视图状态（TS `class Tracker`）。
