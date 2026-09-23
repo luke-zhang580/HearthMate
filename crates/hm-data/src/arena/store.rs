@@ -1552,6 +1552,13 @@ impl ArenaStore {
         self.dirty
     }
 
+    /// 是否处于拒写模式（读盘失败 / 损坏档案没能留底，P2-15）：此时 [`ArenaStore::flush`] 返回
+    /// `false` 是在保护盘上原文件，不是写失败（IR-C-03：备份前冲刷据此区分）。
+    #[must_use]
+    pub fn write_blocked(&self) -> bool {
+        self.load_failed || self.snapshot_unprotected
+    }
+
     fn persist(&mut self) {
         self.dirty = true;
         if self.persist_debounce_ms == 0 {

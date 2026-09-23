@@ -3331,6 +3331,10 @@ impl Stores {
     /// 全部落盘，**任何一项失败即返回 `Err`**——否则备份包里是旧轮次 / 缺正在重试的战绩，
     /// 界面却报成功。与写盘退避无关：这里总是真写一次。
     ///
+    /// IR-C-03：处于拒写态的存储（竞技场读失败 / 损坏没能留底；品质读失败 / 未来版本）视为
+    /// 「无需写盘」——拒写是在保护盘上原文件，备份照常把原文件打进包。旧实现把它当写失败，
+    /// 存储一变脏「备份」就恒失败，恰是最需要先手动备份的时候。真的写不出仍中止。
+    ///
     /// # Errors
     /// spill 失败（原因原样带回）或竞技场 / 品质有脏数据却写不出。
     pub fn flush_for_backup(&self) -> Result<(), String> {
@@ -3338,10 +3342,10 @@ impl Stores {
         if let Some(error) = lock_or_recover(&self.queue).spill_error.clone() {
             return Err(format!("pending-matches: {error}"));
         }
-        if !self.with_arena(|a| a.flush()) {
+        if !self.with_arena(|a| a.flush() || a.write_blocked()) {
             return Err("arena flush failed".to_string());
         }
-        if !self.flush_quality().0 {
+        if !self.flush_quality().0 && !self.with_quality(|q| q.write_blocked()) {
             return Err("quality flush failed".to_string());
         }
         Ok(())
@@ -5594,6 +5598,58 @@ exports.RELATED_CARDS_DATA = {
             "成功不挂存档问题"
         );
         assert_eq!(s.restore_notice_vm().expect("vm").files, 3);
+    }
+
+    /// IR-C-03：品质档案是未来版本（回退到旧构建）时拒写是保护——变脏后「备份」照常成功，
+    /// 盘上原文件原样进包、也不被覆盖；旧实现把拒写当写失败，恒回 `{ok:false,error:"write"}`。
+    #[test]
+    fn backup_succeeds_while_quality_store_refuses_writes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let future = r#"{"version":99,"global":{"1":2}}"#;
+        std::fs::write(ud.join("quality.json"), future).expect("写");
+        let s = open(ud);
+        assert!(s.with_quality(|q| q.set("deck", 7, 2)), "夹具：品质变脏");
+        assert!(s.with_quality(|q| q.write_blocked()), "夹具：未来版本拒写");
+        let parent = tempfile::tempdir().expect("备份目录");
+        let out = crate::ipc::data::backup_stores_into(&s, parent.path(), "t");
+        assert_eq!(out["ok"], json!(true), "{out}");
+        let pkg = std::path::PathBuf::from(out["path"].as_str().expect("path"));
+        assert_eq!(
+            std::fs::read_to_string(pkg.join("quality.json")).expect("原文件进包"),
+            future
+        );
+        assert_eq!(
+            std::fs::read_to_string(ud.join("quality.json")).expect("原文件"),
+            future,
+            "未来版本文件不被覆盖"
+        );
+    }
+
+    /// IR-C-03：`arena.json` 启动时读失败（杀软独占）后打过一局竞技场——拒写态不算写失败；
+    /// 对照：真实写失败（品质档案位置被目录占住）仍中止备份。
+    #[test]
+    fn backup_flush_skips_refusing_arena_but_fails_on_real_write_errors() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        std::fs::create_dir_all(ud.join("arena.json").join("x"))
+            .expect("占位：读 arena.json 必失败");
+        let s = open(ud);
+        let now = hm_data::clock::system_now_ms();
+        let run_id = s.with_arena(|a| a.begin_run(Some("draft:1"), Some(now), false));
+        assert!(!run_id.is_empty());
+        assert!(
+            s.with_arena(|a| a.is_dirty() && a.write_blocked()),
+            "夹具：竞技场拒写且变脏"
+        );
+        assert_eq!(s.flush_for_backup(), Ok(()));
+        std::fs::create_dir(ud.join("quality.json")).expect("占位目录");
+        assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+        assert_eq!(
+            s.flush_for_backup(),
+            Err("quality flush failed".to_string()),
+            "真实写失败仍中止"
+        );
     }
 
     /// B4-11：品质写盘失败后不再每拍（250 ms）重试——旧实现磁盘满 / 只读时每秒 4 次
