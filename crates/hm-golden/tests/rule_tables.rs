@@ -35,6 +35,8 @@ struct RuleCard {
     #[serde(default)]
     mechanics: Vec<String>,
     #[serde(default)]
+    referenced_tags: Vec<String>,
+    #[serde(default)]
     set: Option<String>,
     #[serde(default)]
     collectible: bool,
@@ -268,6 +270,7 @@ fn expect_checker_rejects_wrong_semantics() {
         name: "Libram of Wisdom".to_owned(),
         card_type: "SPELL".to_owned(),
         mechanics: vec!["SECRET".to_owned()],
+        referenced_tags: Vec::new(),
         set: Some("BLACK_TEMPLE".to_owned()),
         collectible: true,
         text: Some("Give a minion +1/+1.".to_owned()),
@@ -289,6 +292,38 @@ fn expect_checker_rejects_wrong_semantics() {
         ..RuleExpect::default()
     };
     assert!(check_expect("T", &mech, &card).is_some());
+}
+
+/// B2-14：灌注 / 星舰协同表按 HSJSON 的标签生成（IMBUE 只在 `referencedTags`，零件挂
+/// `STARSHIP_PIECE`），每个 id 都得真带这些标签——卡文正则之外再核一层结构化字段。
+#[test]
+fn imbue_and_starship_tables_follow_hsjson_tags() {
+    let set = rules();
+    let cards = fixture();
+    let has = |c: &RuleCard, tags: &[&str]| {
+        c.mechanics
+            .iter()
+            .chain(c.referenced_tags.iter())
+            .any(|t| tags.contains(&t.as_str()))
+    };
+    let tables = set.special_counters();
+    for (name, tags) in [
+        ("IMBUE_COUNTER_CARDS", &["IMBUE"][..]),
+        (
+            "STARSHIP_COUNTER_CARDS",
+            &["STARSHIP", "STARSHIP_PIECE"][..],
+        ),
+    ] {
+        let ids = tables.table(name);
+        assert!(!ids.is_empty(), "{name} 空表");
+        for id in ids {
+            let c = cards
+                .get(id)
+                .unwrap_or_else(|| panic!("{name}:{id} 不在夹具"));
+            assert!(c.collectible, "{name}:{id} 不是可收藏卡");
+            assert!(has(c, tags), "{name}:{id} 不带 {tags:?}");
+        }
+    }
 }
 
 #[test]

@@ -56,10 +56,12 @@ pub enum PlayerCounterTagKind {
     CthunHeart,
     Imbue,
     Starship,
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
+    Herald,
 }
 
-/// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 18] = {
+/// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`）；未知 kind 丢弃。
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 19] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -80,6 +82,7 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 18] = {
         K::CthunHeart,
         K::Imbue,
         K::Starship,
+        K::Herald,
     ]
 };
 
@@ -107,6 +110,7 @@ impl PlayerCounterTagKind {
             K::CthunHeart => "cthunHeart",
             K::Imbue => "imbue",
             K::Starship => "starship",
+            K::Herald => "herald",
         }
     }
 
@@ -200,6 +204,7 @@ impl SpecialCounterTables {
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         const HSJSON: &str = "HSJSON enUS cards.json";
         const FS: &str = "Firestone 18.13.9 counters/impl + HSJSON enUS cards.json";
+        const HDT_HSJSON: &str = "HDT CounterSystem (2026-09) + HSJSON enUS cards.json";
         let v = self.verified.as_str();
         let mut out = Vec::new();
         // 闭包借走 `out`，登记完白名单后出作用域再追加两张代码常量表。
@@ -409,6 +414,33 @@ impl SpecialCounterTables {
                 FS,
                 RuleExpect::text("(?i)spells"),
             );
+            push("IMBUE_COUNTER_CARDS", HSJSON, RuleExpect::text("(?i)imbue"));
+            push(
+                "STARSHIP_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::name_or_text("(?i)starship"),
+            );
+            // 六张巨型士兵传说的卡文写的是 Colossal（兆示召唤 / 升级的正是它们）
+            push(
+                "HERALD_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text(r"(?i)\bherald\b|colossal"),
+            );
+            push(
+                "KINDRED_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::text("(?i)kindred"),
+            );
+            push(
+                "RAFAAM_TOKEN_IDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)r'?a?faam").with_types(&["MINION"]),
+            );
+            push(
+                "RAFAAM_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::name("(?i)^timethief rafaam$"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -455,7 +487,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 44] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 50] = [$($key,)*];
     };
 }
 
@@ -549,6 +581,20 @@ counter_tables! {
     spell_mana_counter_cards => "SPELL_MANA_COUNTER_CARDS",
     /// 圣契减费 Auto：圣契本体 + 减费源。
     libram_reduction_counter_cards => "LIBRAM_REDUCTION_COUNTER_CARDS",
+    /// 灌注协同（B2-14）：HSJSON 里 IMBUE 只在 `referencedTags`，`mechanics` 从来没有——
+    /// 按可收藏卡的 `referencedTags ∪ mechanics` 生成。
+    imbue_counter_cards => "IMBUE_COUNTER_CARDS",
+    /// 星舰协同（B2-14）：`STARSHIP` 只挂在 8 个已发射星舰衍生物上，零件挂 `STARSHIP_PIECE`——
+    /// 按可收藏卡的 `STARSHIP_PIECE` 机制或 `referencedTags` 含 STARSHIP / STARSHIP_PIECE 生成。
+    starship_counter_cards => "STARSHIP_COUNTER_CARDS",
+    /// 兆示协同（B2-21）：卡文带 Herald 的 15 张 + 六职业巨型士兵传说（HDT `HeraldCounter` 同集）。
+    herald_counter_cards => "HERALD_COUNTER_CARDS",
+    /// Kindred 协同（B2-21）：卡文带 Kindred 的可收藏卡。
+    kindred_counter_cards => "KINDRED_COUNTER_CARDS",
+    /// 时空大盗拉法姆的 9 个拉法姆（打出不同的几张，B2-21；HDT `TimethiefRafaamCounter` 同集）。
+    rafaam_token_ids => "RAFAAM_TOKEN_IDS",
+    /// 拉法姆协同：时空大盗拉法姆本体。
+    rafaam_counter_cards => "RAFAAM_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

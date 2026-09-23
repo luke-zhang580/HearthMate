@@ -339,8 +339,9 @@ impl Tracker {
         // 场上随从登记最后更新
         self.track_minions_in_play(&ev);
         // ---- pipeline 结束 ----
-        // WP-1C：奥秘职业 / 锁定清理、无面谜团记录
+        // WP-1C：奥秘职业 / 锁定清理、无面谜团记录、预备标记清理；Kindred 种族 / 学派
         self.note_secret_zone(&ev);
+        self.note_kindred_play(&ev, from_mine);
         if ev.from == "HAND" {
             self.cs.my_hand_enter_turn.shift_remove(&ev.entity_id);
             self.cs.entity_cost.shift_remove(&ev.entity_id);
@@ -645,7 +646,7 @@ impl Tracker {
         let Some(ev) = TagEv::from_event(raw) else {
             return;
         };
-        // WP-1C：奥秘职业 / 锁定、反制（见 `super::secrets`）
+        // WP-1C：奥秘职业 / 锁定、反制、预备（见 `super::secrets`）
         if self.on_secret_entity_tag(&ev) {
             return;
         }
@@ -811,7 +812,10 @@ impl Tracker {
             return;
         };
         let (player_id, value) = (*player_id, *value);
-        if let Some(field) = self.rules.player_counter_tag(tag) {
+        // 兆示层数只收非零值（HDT `HeraldCounter` 同口径：清零不覆盖已兆示的层数，B2-21）
+        let herald_reset =
+            self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::Herald) && value == 0;
+        if let Some(field) = self.rules.player_counter_tag(tag).filter(|_| !herald_reset) {
             let slot = match field {
                 PlayerCounterTagKind::Corpses => &mut self.cs.corpses,
                 PlayerCounterTagKind::CorpsesSpent => &mut self.cs.corpses_spent,
@@ -831,6 +835,7 @@ impl Tracker {
                 PlayerCounterTagKind::CthunHeart => &mut self.cs.cthun_heart,
                 PlayerCounterTagKind::Imbue => &mut self.cs.imbue,
                 PlayerCounterTagKind::Starship => &mut self.cs.starship_discount,
+                PlayerCounterTagKind::Herald => &mut self.cs.herald,
             };
             slot.insert(player_id, value);
         }

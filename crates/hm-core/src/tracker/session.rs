@@ -405,7 +405,7 @@ pub struct ConstructedSession {
     pub turn_start_wall: i64,
     pub effects: IndexMap<i64, EffectEntry>,
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
-    // ---- 奥秘助手（WP-1C；解析器新转发的实体标签）----
+    // ---- 奥秘助手 / 新机制计数器（WP-1C；解析器新转发的实体标签）----
     /// 奥秘实体的职业（`CLASS`，入 SECRET 区时由解析器转发）：entityId → 职业名（B2-03）。
     /// 跨职业奥秘（无面谜团 / Sketchy Stranger / Perjury / Observer）按它取候选池。
     pub secret_classes: IndexMap<i64, String>,
@@ -420,6 +420,13 @@ pub struct ConstructedSession {
     /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
     pub my_countered_played: IndexMap<String, i64>,
     pub opp_countered_played: IndexMap<String, i64>,
+    /// 对手手牌里做过「预备」的实体（`PREPARE_REVEALED` 出现过，B2-20）。
+    pub opp_prepared: IndexSet<i64>,
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
+    pub herald: IndexMap<i64, i64>,
+    /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
+    pub my_kindred: KindredLog,
+    pub opp_kindred: KindredLog,
 }
 
 /// 无面谜团一次结算（B2-03）：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」。
@@ -432,6 +439,23 @@ pub struct FacelessEnigmaRec {
     pub offer: Vec<String>,
     pub mine: Option<String>,
     pub opp_secrets: Vec<i64>,
+}
+
+/// 一侧打出的种族 / 学派，按回合滚动（Kindred：上一回合打出过同种族 / 同学派即激活）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KindredLog {
+    pub races_this_turn: IndexSet<String>,
+    pub schools_this_turn: IndexSet<String>,
+    pub races_last_turn: IndexSet<String>,
+    pub schools_last_turn: IndexSet<String>,
+}
+
+impl KindredLog {
+    /// 回合结束：本回合 → 上一回合。
+    pub fn roll(&mut self) {
+        self.races_last_turn = std::mem::take(&mut self.races_this_turn);
+        self.schools_last_turn = std::mem::take(&mut self.schools_this_turn);
+    }
 }
 
 // ───────────────────────── 战棋会话（已收口） ─────────────────────────

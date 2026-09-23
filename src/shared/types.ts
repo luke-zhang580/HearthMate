@@ -151,6 +151,8 @@ export interface OppHandCardVM {
   buffs?: { cardId: string; name: string }[];
   /** Firestone 具名生成池（CONCOCTIONS / 动物伙伴等） */
   poolKey?: string;
+  /** 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费 */
+  prepared?: boolean;
 }
 
 export interface OppSummonedVM {
@@ -598,6 +600,24 @@ export interface CountersVM {
   oppImbueSynergy?: boolean;
   myStarshipSynergy?: boolean;
   oppStarshipSynergy?: boolean;
+  // ---- 2025–26 新机制计数器（B2-21）：缺省即 0 / 空 / false，只在非零 / 非空 / 为真时下发 ----
+  /** 兆示层数（HERALD_COLOSSAL_AMOUNT） */
+  myHerald?: number;
+  oppHerald?: number;
+  myHeraldSynergy?: boolean;
+  oppHeraldSynergy?: boolean;
+  /** 上一回合打出的种族 / 施放的学派（Kindred 的激活条件） */
+  myKindredRaces?: string[];
+  oppKindredRaces?: string[];
+  myKindredSchools?: string[];
+  oppKindredSchools?: string[];
+  myKindredSynergy?: boolean;
+  oppKindredSynergy?: boolean;
+  /** 时空大盗拉法姆：已打出的不同拉法姆张数（满 9 张即斩杀） */
+  myRafaam?: number;
+  oppRafaam?: number;
+  myRafaamSynergy?: boolean;
+  oppRafaamSynergy?: boolean;
 }
 
 /** 场上持续物：武器 / 任务进度 / 地标 */

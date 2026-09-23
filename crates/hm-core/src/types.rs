@@ -347,6 +347,9 @@ contract! {
         /// Firestone 具名生成池（CONCOCTIONS / 动物伙伴等）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_key: Option<String>,
+        /// 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub prepared: Option<bool>,
     }
 }
 
@@ -832,7 +835,7 @@ contract! {
 }
 
 contract! {
-    /// 机制计数器面板。字段与 TS `CountersVM` 逐条对应（54 组专用计数器 + 协同标志）。
+    /// 机制计数器面板。字段与 TS `CountersVM` 逐条对应（57 组专用计数器 + 协同标志）。
     ///
     /// 全部数值字段都是**离散计数**，按口径用 `i64`；`*Synergy` 是 TS 里的 `boolean?`。
     pub struct CountersVM {
@@ -1164,6 +1167,42 @@ contract! {
         pub my_starship_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_starship_synergy: Option<bool>,
+        // ---- 2025–26 新机制计数器（B2-21，D-13 放行）----
+        // 口径：缺省即 0 / 空 / false——只有非零 / 非空 / 为真才写出。渲染层按缺省读
+        // （`num` / `flag` 早就把 undefined 当 0 / false），这样老金标的 391 份 `counters`
+        // 不因加字段整体漂移。
+        /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，0 值不覆盖）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_herald: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_herald: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_herald_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_herald_synergy: Option<bool>,
+        /// 上一回合打出的种族（Kindred）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_races: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_races: Option<Vec<String>>,
+        /// 上一回合施放的法术学派（Kindred）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_schools: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_schools: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_kindred_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_kindred_synergy: Option<bool>,
+        /// 时空大盗拉法姆：已打出的不同拉法姆张数（满 9 张即斩杀）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_rafaam: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_rafaam: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_rafaam_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_rafaam_synergy: Option<bool>,
     }
 }
 
@@ -2681,7 +2720,7 @@ contract! {
     }
 }
 
-/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，54 项）。
+/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，57 项）。
 ///
 /// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
 /// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
@@ -2743,10 +2782,16 @@ pub enum SpecialCounterId {
     OverloadGame,
     SpellMana,
     LibramReduction,
+    /// 兆示层数（CATACLYSM，B2-21）
+    Herald,
+    /// 上一回合打出的种族 / 学派（Kindred 的激活条件，B2-21）
+    Kindred,
+    /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
+    Rafaam,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 57] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -2803,6 +2848,9 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
         C::OverloadGame,
         C::SpellMana,
         C::LibramReduction,
+        C::Herald,
+        C::Kindred,
+        C::Rafaam,
     ]
 };
 
@@ -2810,7 +2858,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 54] = {
 ///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
 pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
 
-/// TS `defaultCounterModes()`：全部 54 项双方都是 `auto`。
+/// TS `defaultCounterModes()`：全部 57 项双方都是 `auto`。
 #[must_use]
 pub fn default_counter_modes() -> CounterModes {
     SPECIAL_COUNTER_IDS

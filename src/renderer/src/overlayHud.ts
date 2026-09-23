@@ -1301,6 +1301,32 @@ const COUNTER_SPECS: readonly CounterSpec[] = [
     'oppLibramReductionSynergy',
     (v) => `-${v}`,
   ),
+  // ---- 2025–26 新机制（B2-21）：字段缺省即 0 / 空 / false，num / flag 已按缺省读 ----
+  cardCounter('herald', 'card', 'myHerald', 'oppHerald', 'myHeraldSynergy', 'oppHeraldSynergy'),
+  {
+    id: 'kindred',
+    tone: 'tribe',
+    // 上一回合打出的种族 + 施放的学派：同种族 / 同学派的延系牌本回合激活
+    value: (c, s) => {
+      const races = (s === 'mine' ? c.myKindredRaces : c.oppKindredRaces) ?? [];
+      const schools = (s === 'mine' ? c.myKindredSchools : c.oppKindredSchools) ?? [];
+      const parts = [
+        ...races.map((r) => ui.tEnum('race', r)),
+        ...schools.map((k) => ui.tEnum('school', k)),
+      ];
+      return parts.length > 0 ? parts.join(' ') : '0';
+    },
+    auto: (c, s, x) => synergyOnlyAuto(x.bg, flag(c, s, 'myKindredSynergy', 'oppKindredSynergy')),
+  },
+  cardCounter(
+    'rafaam',
+    'card',
+    'myRafaam',
+    'oppRafaam',
+    'myRafaamSynergy',
+    'oppRafaamSynergy',
+    (v) => `${v}/9`,
+  ),
 ];
 
 /** 计数徽章：色调点 + 标签 + 数值；悬停出解释文案（counterTip.*） */

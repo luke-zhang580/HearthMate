@@ -1,7 +1,7 @@
 //! `archive/electron-ts:src/main/trackerSecrets.ts` 的机械翻译：候选池的手动排除状态与 `SecretVM`。
 //!
 //! 触发 / 排除的事件处理在 [`super::constructed`]；WP-1C 起本模块另管奥秘助手用到的
-//! 实体标签（`CLASS` / `SECRET_LOCKED` / `COUNTER`）与无面谜团记录。
+//! 实体标签（`CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE_REVEALED`）与无面谜团记录。
 //!
 //! # 候选池（B2-03 / B2-05）
 //!
@@ -248,7 +248,7 @@ impl Tracker {
 
     /* ═══════════ WP-1C 转发的实体标签 ═══════════ */
 
-    /// `CLASS` / `SECRET_LOCKED` / `COUNTER`；认领了返回 `true`。
+    /// `CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE(_REVEALED)`；认领了返回 `true`。
     pub(crate) fn on_secret_entity_tag(&mut self, ev: &TagEv) -> bool {
         match ev.tag.as_str() {
             "CLASS" => {
@@ -268,6 +268,16 @@ impl Tracker {
                     self.cs.countered.insert(ev.entity_id);
                 }
             }
+            "PREPARE_REVEALED" => {
+                // 对手把手牌拖进牌库做「预备」时短暂置 1（真实日志 1→0）；标记要留到它离手
+                if ev.value > 0
+                    && ev.controller != self.cs.my_player_id
+                    && self.cs.opp_hand.contains_key(&ev.entity_id)
+                {
+                    self.cs.opp_prepared.insert(ev.entity_id);
+                }
+            }
+            "PREPARE" => {}
             _ => return false,
         }
         true
@@ -327,11 +337,14 @@ impl Tracker {
             || ev.creator_dbf_id == Some(FACELESS_ENIGMA_DBF)
     }
 
-    /// 区移动收尾（pipeline 之后）：奥秘职业 / 锁定的清理、无面谜团记录。
+    /// 区移动收尾（pipeline 之后）：奥秘职业 / 锁定的清理、无面谜团记录、预备标记清理。
     pub(crate) fn note_secret_zone(&mut self, ev: &ZoneEv) {
         if ev.from == "SECRET" && ev.to != "SECRET" {
             self.cs.secret_classes.shift_remove(&ev.entity_id);
             self.cs.secret_locked.shift_remove(&ev.entity_id);
+        }
+        if ev.from == "HAND" && ev.to != "HAND" {
+            self.cs.opp_prepared.shift_remove(&ev.entity_id);
         }
         if ev.to == "SECRET" && ev.from != "SECRET" && self.is_faceless_creator(ev) {
             let turn = self.cs.game.turn;

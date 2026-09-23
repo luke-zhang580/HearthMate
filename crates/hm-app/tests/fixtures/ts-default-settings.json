@@ -226,6 +226,18 @@
     "libramReduction": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "herald": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "kindred": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "rafaam": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

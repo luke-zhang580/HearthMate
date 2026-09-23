@@ -322,6 +322,29 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
       [ZH['legend.mark.buffed'], '力量祝福 · 王者祝福'],
       '手牌行 tooltip 缺附魔名（marks 槽只说得出数量）',
     );
+    /* B2-20：对手做过「预备」的手牌有标记，tooltip 说明下回合减费 */
+    render(
+      makeState({
+        handSize: 1,
+        hand: [card({ prepared: true })],
+      }),
+    );
+    const prepared = document.querySelector(
+      '#opp-body .row[data-opp-hand]',
+    ) as unknown as HTMLElement;
+    assert.deepEqual(
+      [...prepared.querySelectorAll('.marks use')].map((u) => u.getAttribute('href')),
+      ['#i-mana'],
+      '预备牌缺标记',
+    );
+    const preparedKv = JSON.parse(prepared.getAttribute('data-tip-kv') ?? '[]') as [
+      string,
+      string,
+    ][];
+    assert.deepEqual(
+      preparedKv.find(([k]) => k === ZH['legend.mark.prepared']),
+      [ZH['legend.mark.prepared'], ZH['overlay.oppHandPrepared']],
+    );
   });
 });
 /* ───────────────────────── WP-4b #6 / #9 / #13 / #18 / #19 ───────────────────────── */

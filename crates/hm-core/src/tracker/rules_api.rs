@@ -223,6 +223,8 @@ pub enum PlayerCounterTagKind {
     CthunHeart,
     Imbue,
     Starship,
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
+    Herald,
 }
 
 /// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
@@ -275,6 +277,12 @@ pub enum CounterTable {
     OverloadGameCounterCards,
     SpellManaCounterCards,
     LibramReductionCounterCards,
+    ImbueCounterCards,
+    StarshipCounterCards,
+    HeraldCounterCards,
+    KindredCounterCards,
+    RafaamTokenIds,
+    RafaamCounterCards,
 }
 
 impl CounterTable {
@@ -330,12 +338,18 @@ impl CounterTable {
             T::OverloadGameCounterCards => "OVERLOAD_GAME_COUNTER_CARDS",
             T::SpellManaCounterCards => "SPELL_MANA_COUNTER_CARDS",
             T::LibramReductionCounterCards => "LIBRAM_REDUCTION_COUNTER_CARDS",
+            T::ImbueCounterCards => "IMBUE_COUNTER_CARDS",
+            T::StarshipCounterCards => "STARSHIP_COUNTER_CARDS",
+            T::HeraldCounterCards => "HERALD_COUNTER_CARDS",
+            T::KindredCounterCards => "KINDRED_COUNTER_CARDS",
+            T::RafaamTokenIds => "RAFAAM_TOKEN_IDS",
+            T::RafaamCounterCards => "RAFAAM_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 44] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 50] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -382,6 +396,12 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 44] = {
         T::OverloadGameCounterCards,
         T::SpellManaCounterCards,
         T::LibramReductionCounterCards,
+        T::ImbueCounterCards,
+        T::StarshipCounterCards,
+        T::HeraldCounterCards,
+        T::KindredCounterCards,
+        T::RafaamTokenIds,
+        T::RafaamCounterCards,
     ]
 };
 
