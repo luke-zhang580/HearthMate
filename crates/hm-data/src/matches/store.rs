@@ -1111,6 +1111,27 @@ impl MatchStore {
         let tz = self.tz;
         // B4-02：按下标取范围、按引用汇总（旧实现先深拷贝整个范围）
         let slots = self.scope(include_archived);
+        // 卡组码 → 指纹先算好（记忆化要可变借用 self，汇总阶段只读借用）；F1-02 留牌统计按牌表归组
+        let mut codes: indexmap::IndexSet<String> = indexmap::IndexSet::new();
+        for slot in &slots {
+            if let Some(code) = self
+                .slot_record(*slot)
+                .deck_code
+                .as_deref()
+                .filter(|c| !c.is_empty())
+            {
+                if !codes.contains(code) {
+                    codes.insert(code.to_string());
+                }
+            }
+        }
+        let mut fingerprints: IndexMap<String, String> = IndexMap::new();
+        for code in codes {
+            let fp = self
+                .deck_list_fingerprint_memo(&code)
+                .unwrap_or_else(|| code.clone());
+            fingerprints.insert(code, fp);
+        }
         let scope: Vec<&MatchRecord> = slots.iter().map(|s| self.slot_record(*s)).collect();
         let mut out = MatchSummary {
             w: 0,

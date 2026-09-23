@@ -44,7 +44,7 @@ use super::FsError;
 /// 用户目录里可进备份包的文件名；缺文件跳过，不造空档（TS `BACKUP_USER_DATA_FILES`）。
 ///
 /// 顺序即 TS 里的顺序，manifest 的 `files` 逐字节可比。
-pub const BACKUP_USER_DATA_FILES: [&str; 14] = [
+pub const BACKUP_USER_DATA_FILES: [&str; 15] = [
     "matches.json",
     "matches.json.wal",
     // 只追加的战绩归档与退出时 spill 的待重投队列：不备份等于备份包缺一段历史

@@ -652,10 +652,12 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
             deck: { source, code } as unknown as AppState['deck'],
             seq: h.bridge.state.seq + 1,
           }) as AppState;
-        const clearBtn = () => h.el('#btn-clear-manual') as unknown as HTMLButtonElement;
-        const saveBtn = () => h.el('#btn-decklib-save-current') as unknown as HTMLButtonElement;
+        const clearBtn = () =>
+          h.el('#btn-clear-manual') as unknown as HTMLElement & { disabled: boolean };
+        const saveBtn = () =>
+          h.el('#btn-decklib-save-current') as unknown as HTMLElement & { disabled: boolean };
         const emptySaveBtn = () =>
-          h.el('#btn-decklib-empty-save-current') as unknown as HTMLButtonElement;
+          h.el('#btn-decklib-empty-save-current') as unknown as HTMLElement & { disabled: boolean };
 
         // 自动识别的卡组：清除手动卡组不该可点（清了也什么都不会变）
         h.show(withDeck('auto', 'AAECAR8AAAA='));
