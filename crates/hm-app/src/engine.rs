@@ -778,6 +778,8 @@ impl Engine {
 
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
+        // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
+        lock_power(&self.power).settle_spectate_marks();
         self.tracker.finish_power_catchup();
         self.arm_timers();
     }
@@ -813,7 +815,16 @@ impl Engine {
     pub fn feed_loading(&mut self, lines: &[String]) {
         let mut changed = false;
         for line in lines {
+            let prev = self.loading.scene().map(str::to_owned);
             if let Some(scene) = self.loading.handle_line(line) {
+                // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
+                // 下面 `Tracker::on_scene` 的清场回调会再锁一次）
+                if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
+                    tracing::info!(
+                        "[power] {} → GAMEPLAY：没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                        prev.as_deref().unwrap_or("?")
+                    );
+                }
                 self.power_silence
                     .on_scene(Some(scene.as_str()), hm_data::clock::system_now_ms());
                 self.tracker.on_scene(Some(scene));
