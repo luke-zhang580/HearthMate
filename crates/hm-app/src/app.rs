@@ -1051,6 +1051,8 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
     // board / counters / effects / discover / session / bg / bgPool / cardsDb）；
     // 其中 `cardsDb` 随即被数据面那一份整体覆盖（它多 source / build / firestone 几项）。
     let mut snapshot = c.tracker.state_snapshot();
+    // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
+    let cloud_keys = crate::engine::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
@@ -1083,7 +1085,7 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
     });
     // 下发的设置永远是脱敏副本（按修订号记忆化）
     let (settings_rev, settings) = c.settings.redacted_shard();
-    crate::state::StateFrame::new(
+    let mut frame = crate::state::StateFrame::new(
         seq,
         hot_json,
         snapshot.lang,
@@ -1101,7 +1103,9 @@ pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::Sta
             ("cloud", data.cloud.clone()),
             ("bgPool", bg_pool_shard),
         ],
-    )
+    );
+    frame.cloud_keys = Some(cloud_keys);
+    frame
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -1482,13 +1486,15 @@ pub fn flush_now(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`；`buildState` 里不许有网络副作用）
-    schedule_cloud_refreshes(app, &ctx);
     let mut sf = serial_frame(&ctx, false);
     // 序列化在 `Ctx` 锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）
     let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
     dispatch(app, &emits);
+    let cloud_keys = sf.frame.cloud_keys.take();
     drop(sf);
+    // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
+    // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
+    schedule_cloud_refreshes(app, &ctx, cloud_keys.unwrap_or_default());
     maybe_flash_turn(app);
 }
 
@@ -1579,7 +1585,11 @@ pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
 /// 1. 构筑卡组刷新——键没变直接返回，变了排 500 ms 合并窗；
 /// 2. 竞技场职业分表——缓存缺失才真的出网（内部按 `职业@切片` 去重在途请求）；
 /// 3. 战棋榜——模式判定收在 `spawn_leaderboard_loop` 里，这里不重复挡。
-fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
+fn schedule_cloud_refreshes(
+    app: &AppHandle,
+    ctx: &AppContext,
+    keys: crate::engine::ConstructedCloudKeys,
+) {
     let stores = ctx.stores();
     let (cloud_enabled, demo_mode) = ctx.with(|c| {
         (
@@ -1588,7 +1598,7 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
         )
     });
     if cloud_enabled {
-        let input = constructed_cloud_input(ctx, &stores);
+        let input = constructed_cloud_input(keys, &stores);
         stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
     crate::stores::ensure_arena_class_stats(app);
@@ -1599,19 +1609,13 @@ fn schedule_cloud_refreshes(app: &AppHandle, ctx: &AppContext) {
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
 /// `currentConstructedCloudFormat` / `currentConstructedHeroClass`）。
 ///
-/// 前三项全在对局引擎里；`heroClass` 在对局外要回落到当前卡组的英雄 dbfId，
-/// 那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
+/// 前三项全在对局引擎里（`keys` 取自本帧快照，C1-05）；`heroClass` 在对局外要回落到当前卡组的
+/// 英雄 dbfId，那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
 fn constructed_cloud_input(
-    ctx: &AppContext,
+    keys: crate::engine::ConstructedCloudKeys,
     stores: &crate::stores::Stores,
 ) -> crate::stores::ConstructedInput {
     use hm_data::cloud::parse as cloud_parse;
-    let keys = ctx.with(|c| {
-        c.tracker
-            .as_engine()
-            .map(crate::engine::Engine::constructed_cloud_keys)
-            .unwrap_or_default()
-    });
     let hero_class = keys
         .my_class
         .clone()

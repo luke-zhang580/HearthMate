@@ -176,6 +176,9 @@ pub struct StateFrame {
     pub lang: String,
     /// 分片，键取自 [`STATE_SHARD_KEYS`]
     pub shards: Vec<(&'static str, ShardValue)>,
+    /// 构筑云统计的入参，取自本帧快照（C1-05：下发后据此排云侧刷新，不再在 `Ctx` 内重算三件 VM）。
+    /// 只有 [`crate::app::build_frame`] 装得出；其余构造路径为 `None`。
+    pub cloud_keys: Option<crate::engine::ConstructedCloudKeys>,
 }
 
 impl StateFrame {
@@ -193,6 +196,7 @@ impl StateFrame {
             hot_json: Arc::from(hot_json),
             lang,
             shards,
+            cloud_keys: None,
         }
     }
 

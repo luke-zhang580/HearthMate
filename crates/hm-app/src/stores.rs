@@ -4465,9 +4465,12 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
                 return;
             }
             // 模式判定在退避判定之前：非战棋时连时间戳都不该被碰
+            // C1-05：窄接口，不再为两个判据在 `Ctx` 内装整份快照
             let (bg_present, game_type) = ctx.with(|c| {
-                let snapshot = c.tracker.state_snapshot();
-                (snapshot.bg.is_some(), snapshot.game.game_type.clone())
+                c.tracker
+                    .as_engine()
+                    .map(crate::engine::Engine::bg_leaderboard_probe)
+                    .unwrap_or_default()
             });
             if !hm_data::cloud::orchestrate::bg_leaderboard_wanted(bg_present, game_type.as_deref())
             {
