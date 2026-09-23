@@ -2345,6 +2345,13 @@ html[data-peek='true'] .panel:not(.streamer-mask) {
   outline-offset: -1px;
 }
 
+/* UI-07：面板实际不透明度（钳制后的 --panel-alpha）< .7 时窗壳打 data-halo=on（overlay.ts 按
+   shared/overlay.overlayTextHaloOn 判），面板文字加一圈光晕——半透明底透出亮色游戏画面时字仍读得出。
+   text-shadow 继承：卡牌行名字 / 宝石数字自带阴影的照旧用自己的。主播遮罩恒不透明，不吃。 */
+html[data-halo='on'] .panel:not(.streamer-mask) {
+  text-shadow: var(--hm-text-halo);
+}
+
 /* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
    解锁态拖面板（html[data-dragging]，overlayFrame 打）或预览（html[data-calib='preview']）时画出
    结束回合 / 出牌历史 / 英雄簇 / 对手手牌的避让区虚线框（shared/overlay/geometry.overlayAvoidZones）。

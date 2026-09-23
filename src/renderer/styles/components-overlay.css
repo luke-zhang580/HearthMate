@@ -18,10 +18,9 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--hm-radius-panel);
-  background:
-    linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass); /* 56px 职业渐变色带 + 玻璃 */
-  backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
+  /* 56px 职业渐变色带 + 半透明底。不再挂 backdrop-filter（UI-07）：透明置顶窗里 WebView2 只采样得到
+     自己窗口的透明底，模糊不到游戏画面，白占 GPU；低不透明度下的可读性改由文字光晕兜（overlay.css data-halo） */
+  background: linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass);
   border: 1px solid var(--hm-line);
   box-shadow:
     inset 0 2px 0 var(--klass-line),
@@ -963,8 +962,6 @@ body.solo-panel {
 /* 圆角 / 边框 / 投影清零与可拖标题栏只在 overlay.css 写一份（renderShellFixes P1-2 锁在那边；D1-15 去重） */
 body.solo-panel .panel {
   max-width: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   transform: none;
   --panel-alpha: 1;
 }

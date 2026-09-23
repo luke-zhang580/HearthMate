@@ -40,6 +40,7 @@ import {
   overlayEffectiveScale,
   overlayFontPx,
   overlayPanelWidth,
+  overlayTextHaloOn,
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
@@ -346,6 +347,11 @@ function applyFrameChrome(s: AppSettings): void {
     console.error('[overlay] applySkin failed:', err);
     document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
   }
+  // UI-07：面板实际不透明度（皮肤按预设 / 基底钳过的 --panel-alpha）< .7 时文字加光晕（CSS data-halo）
+  const panelAlpha = Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--panel-alpha'),
+  );
+  document.documentElement.dataset.halo = overlayTextHaloOn(panelAlpha, !!soloPanel) ? 'on' : 'off';
   // §2.2 字号兜底公式的分母 = 面板实际缩放（UI-06：自动基准 × 用户倍率）；独立面板窗由 OS 缩放，
   // 面板本身不 scale，故恒 1。按 vh 落位的部件（奥秘候选）自己已随客户区缩放，只吃用户倍率
   document.documentElement.style.setProperty(

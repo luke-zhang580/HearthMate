@@ -304,6 +304,15 @@ export function pendingOverflowShouldShow(inGame: boolean, overflow?: boolean): 
 }
 
 /**
+ * 悬浮层面板文字要不要加光晕（UI-07）：按**实际**面板不透明度（皮肤钳制后的 `--panel-alpha`）判，
+ * 低于 .7 时半透明底会透出亮色游戏画面，一级文字对比度掉到 2.4:1 上下。独立面板窗整窗不透明，不加。
+ * 取不到数（皮肤未注入）时不加——缺省底 .86。
+ */
+export function overlayTextHaloOn(panelAlpha: number, solo: boolean): boolean {
+  return !solo && Number.isFinite(panelAlpha) && panelAlpha < 0.7;
+}
+
+/**
  * 「整局视图可能不可信」三条告警的口径单源（IR-F-07）：本地玩家未解析（L-23）、日志追赶丢事件、
  * 日志摄入异常（B1-13）。它们说的是日志链路本身，不是哪一块面板的数据——卡组面板、战棋面板、
  * 独立对手窗都要有出口。此前只接了卡组面板：战棋局卡组面板整块隐藏、双屏时对手窗单独一扇，
