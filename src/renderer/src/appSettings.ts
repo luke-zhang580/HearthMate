@@ -3,7 +3,7 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
-import { t, tOr, fmt, fmtOr } from './shared/i18n.js';
+import { t, tOr, fmt, fmtOr, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
   beginSettingWrite,
@@ -42,7 +42,7 @@ import {
   SKIN_SETTING_DEFAULTS,
   SKIN_PRESETS,
 } from '../../shared/skin.js';
-import type { PresetId, SkinJson, UserSkinPreset } from '../../shared/skin.js';
+import type { PresetId, SkinIssue, SkinJson, UserSkinPreset } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
 import { hsPathShapeValid, OVERLAY_LAYOUT_RESET_PATCH } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
@@ -1166,20 +1166,33 @@ function skinNoteHost(): HTMLElement | null {
   return host;
 }
 
+/**
+ * 皮肤提示码 → 当前语言的一句话（D1-09）：shared/skin 只产出 `{code, params}`，
+ * 模板在 `skin.issue.<code>`；带计数的走复数（英文 n = 1 取 `.one`）。
+ */
+function skinIssueText(i: SkinIssue): string {
+  const key = `skin.issue.${i.code}`;
+  const params = i.params ?? {};
+  return typeof params.n === 'number' ? fmtPlural(key, params.n, params) : fmt(key, params);
+}
+
 /** 回退原因行：errors 走 `.note.err`，warnings 走 `.note.warn`（§7.8） */
-function renderSkinNotes(warnings: string[], errors: string[]): void {
+function renderSkinNotes(warnings: SkinIssue[], errors: SkinIssue[]): void {
   const host = skinNoteHost();
   if (!host) return;
   host.replaceChildren();
-  const rows: [string, string[]][] = [
+  const rows: [string, SkinIssue[]][] = [
     ['err', errors],
     ['warn', warnings],
   ];
   for (const [kind, list] of rows) {
-    for (const text of list) {
+    for (const item of list) {
       const note = document.createElement('p');
       note.className = `note ${kind}`;
-      note.append(icon(kind === 'err' ? 'i-err-f' : 'i-warn-f'), document.createTextNode(text));
+      note.append(
+        icon(kind === 'err' ? 'i-err-f' : 'i-warn-f'),
+        document.createTextNode(skinIssueText(item)),
+      );
       host.append(note);
     }
   }
@@ -1516,7 +1529,8 @@ function validateAdvanced(save: boolean): boolean {
   const text = advancedText();
   const res = validateSkin(text, deriveSimple(skinInput(s)));
   if (!res.ok) {
-    showSkinMsg('err', res.errors[0] ?? tOr('settings.saveFailed', 'Invalid'));
+    const first = res.errors[0];
+    showSkinMsg('err', first ? skinIssueText(first) : tOr('settings.saveFailed', 'Invalid'));
     renderSkinNotes([], res.errors);
     return false;
   }
@@ -1559,7 +1573,8 @@ async function saveCurrentAsPreset(): Promise<void> {
   const json = JSON.stringify(skin, null, 2);
   const check = validateSkin(json, skin);
   if (!check.ok) {
-    notifyErr(check.errors[0] ?? tOr('settings.saveFailed', 'Failed to save setting'));
+    const first = check.errors[0];
+    notifyErr(first ? skinIssueText(first) : tOr('settings.saveFailed', 'Failed to save setting'));
     return;
   }
   const res = await ui.api.skinPresetSave({
@@ -1649,7 +1664,10 @@ function bindAppearanceEvents(): void {
       ta.value = JSON.stringify(JSON.parse(ta.value.trim() || '{}'), null, 2);
       validateAdvanced(false);
     } catch (err) {
-      showSkinMsg('err', (err as Error).message);
+      showSkinMsg(
+        'err',
+        skinIssueText({ code: 'jsonParse', params: { why: (err as Error).message } }),
+      );
     }
   });
 

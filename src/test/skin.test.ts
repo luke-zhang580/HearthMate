@@ -32,7 +32,7 @@ import {
   utf8Bytes,
   validateSkin,
 } from '../shared/skin.js';
-import type { SkinSettings } from '../shared/skin.js';
+import type { SkinIssue, SkinSettings } from '../shared/skin.js';
 
 const simple = (patch: Partial<SkinSettings> = {}): SkinSettings => ({
   skinPreset: 'slate',
@@ -121,13 +121,13 @@ test('validateSkin：未知键忽略并计数（不报错）', () => {
   assert.equal(r.ok, true);
   // 未知子树只计一次（不下钻），所以 `nope` + `alien` = 2
   assert.equal(r.unknownKeys, 2);
-  assert.ok(r.warnings.some((w) => w.includes('未知键')));
+  assert.ok(r.warnings.some((w) => w.code === 'unknownKeys'));
 });
 
 test('validateSkin：非法颜色进 errors 且不落值', () => {
   const r = validateSkin({ surface: { baseColor: 'url(http://evil/x.png)' } });
   assert.equal(r.ok, false);
-  assert.ok(r.errors.some((e) => e.includes('surface.baseColor')));
+  assert.ok(r.errors.some((e) => e.code === 'badColor' && e.params?.path === 'surface.baseColor'));
   assert.deepEqual(
     r.skin.surface.baseColor,
     DEFAULT_SKIN.surface.baseColor,
@@ -141,7 +141,7 @@ test('validateSkin：schemaVersion 高于当前 → 整份拒绝', () => {
     surface: { baseColor: '#101010' },
   });
   assert.equal(r.ok, false);
-  assert.ok(r.errors.some((e) => e.includes('schemaVersion')));
+  assert.ok(r.errors.some((e) => e.code === 'schemaVersionTooNew'));
   assert.deepEqual(
     r.skin.surface.baseColor,
     DEFAULT_SKIN.surface.baseColor,
@@ -159,14 +159,14 @@ test('validateSkin：主播遮罩 maskBg 必须完全不透明（§3.9 硬拒绝
   assert.equal(validateSkin({ overlay: { maskBg: '#1a1c22' } }).ok, true);
   const r = validateSkin({ overlay: { maskBg: 'rgba(26,28,34,.5)' } });
   assert.equal(r.ok, false);
-  assert.ok(r.errors.some((e) => e.includes('maskBg')));
+  assert.ok(r.errors.some((e) => e.code === 'maskOpaque'));
   assert.equal(validateSkin({ overlay: { maskBg: '#1a1c2280' } }).ok, false);
 });
 
 test('validateSkin：glassMinAlpha 不是可配置键，只给 warn', () => {
   const r = validateSkin({ overlay: { glassMinAlpha: 0 } });
   assert.equal(r.ok, true, '未知键不该让整份失败');
-  assert.ok(r.warnings.some((w) => w.includes('glassMinAlpha')));
+  assert.ok(r.warnings.some((w) => w.code === 'glassMinAlpha'));
 });
 
 test('validateSkin：图片来源三种形式之外一律拒绝', () => {
@@ -211,7 +211,7 @@ test('validateSkin：v1 语义层只接受两个枚举，颜色键忽略并 warn
   assert.equal(r.ok, true);
   assert.equal(r.skin.semantic.classScheme, 'frame');
   assert.equal(r.skin.semantic.semanticScheme, 'tritanopia');
-  assert.ok(r.warnings.some((w) => w.includes('v1 语义层只接受 scheme')));
+  assert.ok(r.warnings.some((w) => w.code === 'v1SemanticOnly'));
   // 非法枚举值忽略 + warn，不报错
   const bad = validateSkin({ semantic: { classScheme: 'rainbow', semanticScheme: 'nope' } });
   assert.equal(bad.ok, true);
@@ -224,7 +224,7 @@ test('validateSkin：motion.reduce 只能加严', () => {
   const strict = { ...DEFAULT_SKIN, motion: { ...DEFAULT_SKIN.motion, reduce: true } };
   const r = validateSkin({ motion: { reduce: false } }, strict);
   assert.equal(r.skin.motion.reduce, true, 'true → false 不生效');
-  assert.ok(r.warnings.some((w) => w.includes('只能加严')));
+  assert.ok(r.warnings.some((w) => w.code === 'motionReduce'));
 });
 
 test('validateSkin：超 64KB 与坏 JSON 直接失败', () => {
@@ -239,14 +239,14 @@ test('validateSkin：超 64KB 与坏 JSON 直接失败', () => {
 
 test('对比度兜底：<3:1 先同色相提亮，仍不足回默认并 warn', () => {
   // 深底上写一个几乎同色的文字：必须被提亮到 ≥3:1
-  const warnings: string[] = [];
+  const warnings: SkinIssue[] = [];
   const vars = skinToCssVars(validateSkin({ text: { primary: '#1a1a1c' } }).skin, 'main', {
     warnings,
   });
   const text = parseColor(vars['--hm-text']!)!;
   const bg = parseColor(vars['--hm-base']!)!;
   assert.ok(contrast(text, bg) >= 3, `提亮后应 ≥3:1，实际 ${contrast(text, bg).toFixed(2)}`);
-  assert.ok(warnings.some((w) => w.includes('自动提亮') || w.includes('已回退')));
+  assert.ok(warnings.some((w) => w.code === 'contrastFixed' || w.code === 'contrastFallback'));
 });
 
 test('hue 守卫定义：<30° 算近，但「≥15° 且明度差 ≥.3」豁免', () => {
@@ -258,16 +258,16 @@ test('hue 守卫定义：<30° 算近，但「≥15° 且明度差 ≥.3」豁�
 });
 
 test('hue 守卫：accent 落进琥珀区时改 warn，不动 accent（§2.1.3 处理分支一）', () => {
-  const warnings: string[] = [];
+  const warnings: SkinIssue[] = [];
   const skin = deriveSimple(simple({ skinAccent: '#e0a13a' }));
   const vars = skinToCssVars(skin, 'main', { warnings });
   assert.equal(vars['--hm-accent'], '#e0a13a', 'accent 不被吸附');
   assert.equal(vars['--hm-warn'], WARN_AMBER_FALLBACK);
-  assert.ok(warnings.some((w) => w.includes('琥珀')));
+  assert.ok(warnings.some((w) => w.code === 'warnAmber'));
 });
 
 test('hue 守卫：accent 与 ok / err / sample 过近时吸附到预校验色点（分支二）', () => {
-  const warnings: string[] = [];
+  const warnings: SkinIssue[] = [];
   // 紫灰 sample #9a8fb0 附近的紫
   const vars = skinToCssVars(deriveSimple(simple({ skinAccent: '#9a7fd0' })), 'main', { warnings });
   assert.notEqual(vars['--hm-accent'], '#9a7fd0');
@@ -275,7 +275,7 @@ test('hue 守卫：accent 与 ok / err / sample 过近时吸附到预校验色�
     (ACCENT_POINTS as readonly string[]).includes(vars['--hm-accent']!),
     `应吸附到预校验色点，实际 ${vars['--hm-accent']}`,
   );
-  assert.ok(warnings.some((w) => w.includes('过近')));
+  assert.ok(warnings.some((w) => w.code === 'hueGuard'));
 });
 
 /* ───────────────────────── 注入表 ───────────────────────── */
@@ -726,7 +726,7 @@ test('D2-01：高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页
     JSON.stringify({ base: 'light', surface: { baseColor: '#161820' } }),
     deriveSimple(simple()),
   );
-  assert.ok(res.ok, res.errors.join('\n'));
+  assert.ok(res.ok, JSON.stringify(res.errors));
   const vars = skinToCssVars(res.skin, 'main', {});
   assert.equal(vars['--hm-base'], '#161820');
   assert.equal(toneOfColor(vars['--hm-base-sidebar']!), 'dark');
@@ -772,4 +772,83 @@ test('D2-01：设置页切基底时，与新基底明暗相反的背景色一并
     skinBase: 'light',
     skinBgColor: '#f2f2f5',
   });
+});
+
+/* ───────────── D1-09：shared 层只产出码与参数，人话交给 locale ───────────── */
+
+test('D1-09：校验 / 守卫 / 兜底只产出 {code, params}（无中文），每个码两份 locale 都有 skin.issue.<code> 且占位符对得上', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = path.resolve(__dirname, '../..');
+  const zh = JSON.parse(fs.readFileSync(path.join(root, 'locales/zh-CN.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  const en = JSON.parse(fs.readFileSync(path.join(root, 'locales/en-US.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  type Issue = { code: string; params?: Record<string, string | number> };
+  const issues: Issue[] = [];
+  const collect = (r: { warnings: unknown[]; errors: unknown[] }): void => {
+    issues.push(...(r.warnings as Issue[]), ...(r.errors as Issue[]));
+  };
+  collect(validateSkin('{bad'));
+  collect(validateSkin('x'.repeat(MAX_SKIN_JSON_BYTES + 1)));
+  collect(validateSkin('[]'));
+  collect(validateSkin(JSON.stringify({ schemaVersion: 0 })));
+  collect(validateSkin(JSON.stringify({ schemaVersion: SKIN_SCHEMA_VERSION + 1 })));
+  collect(
+    validateSkin(
+      JSON.stringify({
+        surface: { baseColor: 'url(x)', surfaceRgb: 'nope', image: { src: 'http://evil' } },
+        overlay: { rowRgb: '1 2', stageBg: 'x', maskBg: 'rgba(0,0,0,.5)', glassMinAlpha: 0.2 },
+        motion: { reduce: false },
+        semantic: { classScheme: 'x', semanticScheme: 'x', classColors: {} },
+        extra: 1,
+      }),
+      { ...DEFAULT_SKIN, motion: { ...DEFAULT_SKIN.motion, reduce: true } },
+    ),
+  );
+  const guard: unknown[] = [];
+  skinToCssVars(deriveSimple(simple({ skinAccent: '#e0a13a' })), 'main', {
+    warnings: guard as never,
+  });
+  skinToCssVars(deriveSimple(simple({ skinAccent: '#9a7fd0' })), 'main', {
+    warnings: guard as never,
+  });
+  const low = deriveSimple(simple());
+  low.text.primary = '#1a1a1a';
+  low.status.ok = '#161616';
+  skinToCssVars(low, 'main', { warnings: guard as never });
+  issues.push(...(guard as Issue[]));
+
+  assert.ok(issues.length >= 15, `只收集到 ${issues.length} 条，覆盖面不作数`);
+  const bad: string[] = [];
+  const codes = new Set<string>();
+  for (const issue of issues) {
+    if (!issue || typeof issue !== 'object' || typeof issue.code !== 'string') {
+      bad.push(`不是 {code, params}：${JSON.stringify(issue)}`);
+      continue;
+    }
+    codes.add(issue.code);
+    if (/[一-鿿]/.test(JSON.stringify(issue))) bad.push(`带中文：${JSON.stringify(issue)}`);
+    for (const [lang, table] of [
+      ['zh-CN', zh],
+      ['en-US', en],
+    ] as const) {
+      const tpl = table[`skin.issue.${issue.code}`];
+      if (!tpl) {
+        bad.push(`${lang} 缺 skin.issue.${issue.code}`);
+        continue;
+      }
+      for (const m of tpl.matchAll(/\{(\w+)\}/g))
+        if (!(m[1]! in (issue.params ?? {})))
+          bad.push(
+            `${lang} skin.issue.${issue.code} 要 {${m[1]}}，${JSON.stringify(issue.params)} 没给`,
+          );
+    }
+  }
+  assert.ok(codes.size >= 12, `只覆盖到 ${codes.size} 种码：${[...codes].join(', ')}`);
+  assert.deepEqual(bad, [], bad.join('\n'));
 });

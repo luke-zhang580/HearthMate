@@ -737,3 +737,69 @@ test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖�
     assert.deepEqual(nameless, [], '这些控件读屏只报「滑块 55」「组合框」');
   });
 });
+
+test('D1-09：英文界面下外观组的回退原因行与高级层校验消息是英文（按 skin.issue.* 翻译）', async () => {
+  const en = JSON.parse(fs.readFileSync(path.join(REPO, 'locales/en-US.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    // 炭金预设的强调色落在琥珀区 → 守卫把 warn 改橙，产出一条回退原因
+    const settings = fakeSettings({
+      lang: 'en-US',
+      skinPreset: 'charcoal-gold',
+      skinBase: 'dark',
+      skinBgMode: 'color',
+      skinBgColor: '#1a1614',
+      skinAccent: '#e0a13a',
+      skinClassScheme: 'frame',
+      skinSemanticScheme: 'default',
+      skinAdvancedJson: '{}',
+      skinBgMask: 0.55,
+      skinBgBlur: 6,
+      overlayOpacity: 0.86,
+    });
+    ctx.initSharedState(() => ({
+      i18n: en,
+      lang: 'en-US',
+      settings,
+      hs: { updateSourceConfigured: true },
+      game: {},
+      cloud: {},
+    }));
+    const mod = await importRenderer<AppSettingsModule>('appSettings.js', { fresh: true });
+    mod.initAppSettings({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        setSetting: () => Promise.resolve({ ok: true }),
+        setLang: () => Promise.resolve({ ok: true }),
+        getMatchSummary: () => new Promise(() => {}),
+      },
+      scheduleRender: () => {},
+      getHttpOverlayUrl: () => null,
+      setHttpOverlayUrl: () => {},
+      clearHttpOverlayUrlKey: () => {},
+      maskedHttpOverlayUrl: (u: string) => u,
+      syncCounterModesUi: () => {},
+      replaceState: () => {},
+    });
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+    const notes = [...doc.querySelectorAll('#skin-warn-host .note')].map(
+      (n) => (n as unknown as HTMLElement).textContent,
+    );
+    assert.ok(notes.length >= 1, '炭金预设应产出至少一条回退原因');
+    for (const text of notes) assert.doesNotMatch(text, /[一-鿿]/, `英文界面出现中文：${text}`);
+    assert.ok(
+      notes.some((n) => /amber/i.test(n)),
+      notes.join(' | '),
+    );
+
+    const ta = doc.getElementById('set-skin-json') as unknown as HTMLInputElement;
+    ta.value = '{bad';
+    (doc.getElementById('btn-skin-validate') as unknown as HTMLElement).click();
+    const msg = doc.getElementById('skin-msg')?.textContent ?? '';
+    assert.match(msg, /^JSON parse error: /, msg);
+  });
+});

@@ -15,6 +15,7 @@ import {
   skinToCssVars,
   validateSkin,
   type SkinHost,
+  type SkinIssue,
   type SkinJson,
   type SkinSettings,
 } from '../../shared/skin.js';
@@ -112,8 +113,8 @@ interface SkinApplyResult {
   skin: SkinJson;
   vars: Record<string, string>;
   /** 高级层校验 / hue 守卫 / 对比度兜底产生的回退原因行（§7.8） */
-  warnings: string[];
-  errors: string[];
+  warnings: SkinIssue[];
+  errors: SkinIssue[];
 }
 
 /**

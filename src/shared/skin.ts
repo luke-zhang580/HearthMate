@@ -104,13 +104,50 @@ export interface SkinJson {
   semantic: { classScheme: ClassScheme; semanticScheme: SemanticScheme };
 }
 
+/**
+ * 校验 / 守卫 / 兜底产生的一条提示（D1-09）：shared 层只产出**码与参数**，人话由渲染层按
+ * `skin.issue.<code>` 取当前语言的模板格式化——此前这里直接写中文句子，英文界面原样上屏。
+ * `params.n` 为数时渲染层走复数（`<key>.one`）。
+ */
+export interface SkinIssue {
+  code: SkinIssueCode;
+  params?: Record<string, string | number>;
+}
+
+/** 全部提示码（locale 覆盖面由 skin.test 对拍） */
+export const SKIN_ISSUE_CODES = [
+  'imageSrc',
+  'tooLarge',
+  'jsonParse',
+  'notObject',
+  'schemaVersionInvalid',
+  'schemaVersionTooNew',
+  'badColor',
+  'badRgbTriple',
+  'maskOpaque',
+  'glassMinAlpha',
+  'motionReduce',
+  'classScheme',
+  'semanticScheme',
+  'v1SemanticOnly',
+  'unknownKeys',
+  'contrastFallback',
+  'warnAmber',
+  'hueGuard',
+  'contrastFixed',
+] as const;
+export type SkinIssueCode = (typeof SKIN_ISSUE_CODES)[number];
+
+const issue = (code: SkinIssueCode, params?: SkinIssue['params']): SkinIssue =>
+  params ? { code, params } : { code };
+
 interface SkinValidation {
   ok: boolean;
   skin: SkinJson;
   /** 直接可注入的 `--hm-*` 表（host = 'main'） */
   tokens: Record<string, string>;
-  warnings: string[];
-  errors: string[];
+  warnings: SkinIssue[];
+  errors: SkinIssue[];
   /** 被忽略的未知键数量（§7.2：未知键忽略并列出计数） */
   unknownKeys: number;
 }
@@ -799,7 +836,12 @@ function countUnknown(raw: unknown, ref: unknown): number {
   return n;
 }
 
-function validImage(raw: unknown, fallback: SkinImage, errors: string[], path: string): SkinImage {
+function validImage(
+  raw: unknown,
+  fallback: SkinImage,
+  errors: SkinIssue[],
+  path: string,
+): SkinImage {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback };
   const o = raw as Record<string, unknown>;
   const out: SkinImage = { ...fallback };
@@ -810,10 +852,7 @@ function validImage(raw: unknown, fallback: SkinImage, errors: string[], path: s
       (src.startsWith('file://') && src.includes('/skins/') && !src.includes('..')) ||
       (src.startsWith('data:image/') && utf8Bytes(src) <= MAX_DATA_URI_BYTES);
     if (ok) out.src = src;
-    else
-      errors.push(
-        `${path}.src 不是合法的图片来源（asset: / userData 下的 file:// / ≤48KB 的 data:）`,
-      );
+    else errors.push(issue('imageSrc', { path: `${path}.src` }));
   }
   if (typeof o.mask === 'number') out.mask = clamp(o.mask, 0.3, 0.9);
   if (typeof o.blur === 'number') out.blur = clamp(o.blur, 0, 20);
@@ -832,21 +871,21 @@ export function validateSkin(
   input: unknown,
   fallbackSkin: SkinJson = DEFAULT_SKIN,
 ): SkinValidation {
-  const warnings: string[] = [];
-  const errors: string[] = [];
+  const warnings: SkinIssue[] = [];
+  const errors: SkinIssue[] = [];
   let raw: unknown = input;
   if (typeof input === 'string') {
     if (utf8Bytes(input) > MAX_SKIN_JSON_BYTES) {
-      return fail('皮肤 JSON 超过 64KB');
+      return fail(issue('tooLarge', { kb: MAX_SKIN_JSON_BYTES / 1024 }));
     }
     try {
       raw = JSON.parse(input.trim() || '{}');
     } catch (e) {
-      return fail(`JSON 解析失败：${(e as Error).message}`);
+      // 引擎的解析错误原文（位置 / 行列）作参数带出，由模板决定怎么拼
+      return fail(issue('jsonParse', { why: (e as Error).message }));
     }
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    return fail('皮肤必须是一个 JSON 对象');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail(issue('notObject'));
 
   const o = raw as Record<string, unknown>;
   if (o.schemaVersion !== undefined) {
@@ -855,12 +894,10 @@ export function validateSkin(
       !Number.isInteger(o.schemaVersion) ||
       o.schemaVersion < 1
     ) {
-      return fail('schemaVersion 必须是 ≥1 的整数');
+      return fail(issue('schemaVersionInvalid'));
     }
     if (o.schemaVersion > SKIN_SCHEMA_VERSION) {
-      return fail(
-        `schemaVersion ${o.schemaVersion} 高于本版本支持的 ${SKIN_SCHEMA_VERSION}，请升级 HearthMate`,
-      );
+      return fail(issue('schemaVersionTooNew', { v: o.schemaVersion, max: SKIN_SCHEMA_VERSION }));
     }
   }
 
@@ -875,7 +912,7 @@ export function validateSkin(
   const colorField = (raw2: unknown, path: string, apply: (v: SkinColor) => void): void => {
     if (raw2 === undefined) return;
     if (pickColor(raw2, base) === undefined) {
-      errors.push(`${path} 不是合法颜色（只接受 #rgb / #rrggbb / #rrggbbaa / rgb() / rgba()）`);
+      errors.push(issue('badColor', { path }));
       return;
     }
     apply(raw2 as SkinColor);
@@ -895,7 +932,7 @@ export function validateSkin(
   if (surface.surfaceRgb !== undefined) {
     const t = parseRgbTriple(surface.surfaceRgb);
     if (t) skin.surface.surfaceRgb = t;
-    else errors.push('surface.surfaceRgb 必须是三个 0–255 整数，形如 "21 21 23"');
+    else errors.push(issue('badRgbTriple', { path: 'surface.surfaceRgb' }));
   }
   skin.surface.image = validImage(surface.image, skin.surface.image, errors, 'surface.image');
 
@@ -932,7 +969,7 @@ export function validateSkin(
     if (overlay[key] === undefined) continue;
     const t = parseRgbTriple(overlay[key]);
     if (t) skin.overlay[key] = t;
-    else errors.push(`overlay.${key} 必须是三个 0–255 整数`);
+    else errors.push(issue('badRgbTriple', { path: `overlay.${key}` }));
   }
   if (typeof overlay.blur === 'number') skin.overlay.blur = clamp(overlay.blur, 0, 40);
   if (typeof overlay.saturate === 'number') skin.overlay.saturate = clamp(overlay.saturate, 0.5, 2);
@@ -941,17 +978,17 @@ export function validateSkin(
   if (typeof overlay.popAlpha === 'number') skin.overlay.popAlpha = clamp(overlay.popAlpha, 0.6, 1);
   if (overlay.stageBg !== undefined) {
     if (isColor(overlay.stageBg)) skin.overlay.stageBg = String(overlay.stageBg);
-    else errors.push('overlay.stageBg 不是合法颜色');
+    else errors.push(issue('badColor', { path: 'overlay.stageBg' }));
   }
   if (overlay.maskBg !== undefined) {
     const c = parseColor(overlay.maskBg);
     // §3.9 硬拒绝：主播遮罩 alpha 恒 1，任何层不可覆盖
-    if (!c) errors.push('overlay.maskBg 不是合法颜色');
-    else if (c.a < 1) errors.push('overlay.maskBg 必须完全不透明（主播遮罩 alpha 恒 1）');
+    if (!c) errors.push(issue('badColor', { path: 'overlay.maskBg' }));
+    else if (c.a < 1) errors.push(issue('maskOpaque'));
     else skin.overlay.maskBg = String(overlay.maskBg);
   }
   if (overlay.glassMinAlpha !== undefined) {
-    warnings.push('overlay.glassMinAlpha 不存在：玻璃下限是 CSS 字面 .4，不可配置');
+    warnings.push(issue('glassMinAlpha'));
   }
   skin.overlay.image = validImage(overlay.image, skin.overlay.image, errors, 'overlay.image');
 
@@ -966,7 +1003,7 @@ export function validateSkin(
   // motion.reduce 只能加严：false → true 可以，true → false 不行
   if (motion.reduce === true) skin.motion.reduce = true;
   else if (motion.reduce === false && fallbackSkin.motion.reduce) {
-    warnings.push('motion.reduce 只能加严，已忽略 false');
+    warnings.push(issue('motionReduce'));
   }
 
   /* ---- semantic（v1 只接受两个枚举） ---- */
@@ -974,30 +1011,30 @@ export function validateSkin(
   if (semantic.classScheme === 'wow' || semantic.classScheme === 'frame') {
     skin.semantic.classScheme = semantic.classScheme;
   } else if (semantic.classScheme !== undefined) {
-    warnings.push('semantic.classScheme 只接受 wow / frame，已忽略');
+    warnings.push(issue('classScheme'));
   }
   if (typeof semantic.semanticScheme === 'string' && semantic.semanticScheme in SEMANTIC_SCHEMES) {
     skin.semantic.semanticScheme = semantic.semanticScheme as SemanticScheme;
   } else if (semantic.semanticScheme !== undefined) {
-    warnings.push('semantic.semanticScheme 值非法，已忽略');
+    warnings.push(issue('semanticScheme'));
   }
   if (SEMANTIC_REJECTED.some((k) => k in semantic)) {
-    warnings.push('v1 语义层只接受 scheme：semantic 下的颜色键已忽略');
+    warnings.push(issue('v1SemanticOnly'));
   }
 
   const unknownKeys = countUnknown(raw, DEFAULT_SKIN);
-  if (unknownKeys) warnings.push(`已忽略 ${unknownKeys} 个未知键`);
+  if (unknownKeys) warnings.push(issue('unknownKeys', { n: unknownKeys }));
 
   const tokens = skinToCssVars(skin, 'main', { warnings });
   return { ok: errors.length === 0, skin, tokens, warnings, errors, unknownKeys };
 
-  function fail(msg: string): SkinValidation {
+  function fail(err: SkinIssue): SkinValidation {
     return {
       ok: false,
       skin: clone(fallbackSkin),
       tokens: skinToCssVars(fallbackSkin, 'main'),
       warnings,
-      errors: [...errors, msg],
+      errors: [...errors, err],
       unknownKeys: 0,
     };
   }
@@ -1007,7 +1044,7 @@ export function validateSkin(
 
 interface SkinVarsOptions {
   /** 收集回退 / 守卫产生的提示（§7.8 回退原因行） */
-  warnings?: string[];
+  warnings?: SkinIssue[];
 }
 
 /** 语义 token 的 -text 派生：朝对比度更高的方向提亮 / 压暗直到 ≥7:1 或到头 */
@@ -1069,7 +1106,7 @@ function ensureContrast(
   bg: Rgb,
   fallback: string,
   path: string,
-  warnings: string[] | undefined,
+  warnings: SkinIssue[] | undefined,
   fixed: { n: number },
 ): string {
   const c = parseColor(value);
@@ -1080,7 +1117,7 @@ function ensureContrast(
     fixed.n += 1;
     return rgbToHex(lifted);
   }
-  warnings?.push(`已回退：${path} 对比不足`);
+  warnings?.push(issue('contrastFallback', { path }));
   return fallback;
 }
 
@@ -1225,7 +1262,7 @@ export function skinToCssVars(
     if (warnRgb && hueTooClose(accentRgb, warnRgb)) {
       // 金 / 琥珀区：不动 accent，改 warn 为橙
       warn = WARN_AMBER_FALLBACK;
-      warnings?.push(`强调色落在琥珀区，警告色已改为橙 ${WARN_AMBER_FALLBACK}`);
+      warnings?.push(issue('warnAmber', { c: WARN_AMBER_FALLBACK }));
     }
     for (const [name, value] of [
       ['ok', ok],
@@ -1235,7 +1272,7 @@ export function skinToCssVars(
       const other = parseColor(value);
       if (!other || !hueTooClose(accentRgb, other)) continue;
       const snapped = nearestAccentPoint(accentRgb, [ok, err, sample, warn]);
-      warnings?.push(`强调色与状态色（${name}）过近，已改用 ${snapped}`);
+      warnings?.push(issue('hueGuard', { name, c: snapped }));
       accent = snapped;
       break;
     }
@@ -1321,7 +1358,7 @@ export function skinToCssVars(
     ? '0ms'
     : `${Math.round(skin.motion.base * 0.94)}ms`;
 
-  if (fixed.n) warnings?.push(`已自动提亮 ${fixed.n} 个颜色`);
+  if (fixed.n) warnings?.push(issue('contrastFixed', { n: fixed.n }));
   return out;
 }
 
