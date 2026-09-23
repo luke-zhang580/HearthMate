@@ -539,8 +539,9 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   if (hasGold) {
     const row = document.createElement('div');
-    // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）
-    row.className = 'bg-chip bg-env-races bg-gold-row';
+    // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）；
+    // 整串纯文本，挂 .bg-env-text 放开折行（IR-F-10）
+    row.className = 'bg-chip bg-env-races bg-gold-row bg-env-text';
     row.textContent = bgGoldRowText(bg);
     env.append(row);
   }
@@ -583,7 +584,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   }
   if (hasMmr && bg.oppMmr) {
     const row = document.createElement('div');
-    row.className = 'bg-chip bg-env-races';
+    row.className = 'bg-chip bg-env-races bg-env-text';
     // B9：公开榜只返回昵称、跨区重名取首条 → 只按昵称匹配上的分数标「疑似」
     row.textContent = bg.oppMmr
       .map((m) => {

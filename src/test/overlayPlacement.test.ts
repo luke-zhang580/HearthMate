@@ -24,6 +24,7 @@ import {
   overlayEdgeGap,
   overlayBaseScale,
   overlayEffectiveScale,
+  overlayPanelAutoMaxHeight,
   overlayPixelFromAnchor,
   overlayRectSelector,
   resolveOverlayPanelPos,
@@ -144,6 +145,31 @@ test('UI-06：面板高度上限按缩放前坐标写；奥秘候选（vh）只�
     /--fs: calc\(1\.3vh \* var\(--overlay-font-scale, 1\) \* var\(--overlay-user-scale, 1\)\);/,
   );
   assert.doesNotMatch(secrets, /--fs:[^;]*var\(--overlay-scale/);
+});
+
+test('IR-F-08：自动高度上限按上缘与缩放折算，屏上底边不越过客户区；有下限、坏缩放按 1', () => {
+  const gap = overlayEdgeGap(1080);
+  for (const scale of [0.8, 1, 1.3, 1.6, 2]) {
+    for (const top of [0, 108, 300, 500, 800]) {
+      const max = overlayPanelAutoMaxHeight(top, 1080, scale);
+      assert.ok(Number.isInteger(max), `上限带小数：${max}`);
+      // 不超过八成屏高（与 CSS calc(82vh / scale) 同口径）
+      assert.ok(max * scale <= 0.82 * 1080 + 1e-6, `s=${scale} y=${top}：超过 82vh`);
+      // 没顶到下限时，底边留出间距落在客户区里
+      if (max > 160) assert.ok(top + max * scale <= 1080 - gap, `s=${scale} y=${top}：底栏越界`);
+    }
+  }
+  // 缺省落位（y = 0.1H）下与 CSS 口径一致：1080p / 缩放 1 → 885
+  assert.equal(overlayPanelAutoMaxHeight(108, 1080, 1), 885);
+  // 拖低：可用高度按上缘扣
+  assert.equal(overlayPanelAutoMaxHeight(500, 1080, 1.3), Math.floor((1080 - 500 - gap) / 1.3));
+  // 贴底：宁可越界也不压成一条（与固定高度同一下限 160）
+  assert.equal(overlayPanelAutoMaxHeight(1020, 1080, 1), 160);
+  assert.equal(overlayPanelAutoMaxHeight(108, 1080, 0), overlayPanelAutoMaxHeight(108, 1080, 1));
+  assert.equal(
+    overlayPanelAutoMaxHeight(108, 1080, Number.NaN),
+    overlayPanelAutoMaxHeight(108, 1080, 1),
+  );
 });
 
 /* ───────────────────────── D-7：锚边 + 比例 ───────────────────────── */

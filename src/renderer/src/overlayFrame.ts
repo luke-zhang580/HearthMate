@@ -15,6 +15,7 @@ import {
   overlayAnchorFromPixel,
   overlayDragPos,
   overlayEffectiveScale,
+  overlayPanelAutoMaxHeight,
   overlayPanelFixedHeight,
   overlayPanelWidth,
   overlayPanelZoomKey,
@@ -193,23 +194,32 @@ function panelScale(): number {
   return overlayEffectiveScale(liveState()?.settings.overlayScale, innerHeight);
 }
 
-/** 宽默认 280；固定高夹进视口（单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight） */
+/**
+ * 宽默认 280；固定高夹进视口；自动高度按上缘与缩放写上限
+ * （单源：shared/overlay.overlayPanelWidth / overlayPanelFixedHeight / overlayPanelAutoMaxHeight）
+ */
 export function applySize(panel: HTMLElement, saved: { w: number; h: number }, top?: number): void {
   // 拉伸中：宽高归指针管（UI-04）
   if (isPointerHeld(panel)) return;
   const size = resolvePendingSize(panel, saved);
   const w = overlayPanelWidth(size.w);
   panel.style.width = `${w}px`;
-  // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容，CSS 上限 82vh）
+  const scale = panelScale();
+  const y = top ?? panel.offsetTop;
+  // h>0：面板整体固定高（内容随之缩放）；h<=0：自动高度（随内容）
   if (size.h > 0) {
-    const scale = panelScale();
-    const y = top ?? panel.offsetTop;
     panel.style.height = `${overlayPanelFixedHeight(size.h, y, innerHeight, scale)}px`;
     panel.style.maxHeight = 'none';
   } else {
     panel.style.height = '';
-    panel.style.maxHeight = '';
+    // IR-F-08：CSS 的 82vh / 缩放只管「不超过八成屏高」，拖低之后底栏照样掉出屏外——按上缘折算
+    applyAutoMaxHeight(panel, y, scale);
   }
+}
+
+/** 自动高度面板的上限（IR-F-08）：战棋面板不走 applySize，由 layoutPanels 直接调 */
+export function applyAutoMaxHeight(panel: HTMLElement, top: number, scale: number): void {
+  panel.style.maxHeight = `${overlayPanelAutoMaxHeight(top, innerHeight, scale)}px`;
 }
 
 /** 内容区自然高度（首尾子元素跨度 + 上下内边距）。scrollHeight 不会小于容器高，不能用于"内容比面板矮"的场景 */

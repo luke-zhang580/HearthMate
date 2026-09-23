@@ -22,7 +22,7 @@ import {
   ownHandTurnLabel,
   OWN_HAND_SOURCE_ICON,
   OWN_HAND_SOURCE_I18N,
-  pendingOverflowShouldShow,
+  ingestAlertKeys,
   secretsFallbackToDeck,
   timesCountLabel,
   turnElapsedShouldShow,
@@ -432,19 +432,20 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): 
   if (game.unsupportedMode) {
     alerts.push({ state: 'unknown', text: t(`overlay.unsupported.${game.unsupportedMode}`) });
   }
-  // L-23：本地玩家未解析 → 整局事件被丢弃，面板为空不是「没牌」
-  if (game.localUnresolved) alerts.push({ state: 'err', text: t('overlay.localUnresolved') });
-  if (pendingOverflowShouldShow(game.inGame, game.pendingOverflow)) {
-    alerts.push({ state: 'warn', text: t('overlay.pendingOverflow') });
+  // L-23 本地玩家未解析（整局事件被丢弃，面板为空不是「没牌」）/ 追赶丢事件 / B1-13 日志读取降级、
+  // 行格式漂移（记牌可能不准，明细在主窗状态页「日志摄入」一行）：口径单源，战棋面板与独立对手窗
+  // 同用一份（IR-F-07）。三条之间的顺序与旧写法一致，告警行按严重度排序后上行
+  for (const a of ingestAlertKeys({
+    inGame: game.inGame,
+    localUnresolved: game.localUnresolved,
+    pendingOverflow: game.pendingOverflow,
+    logIngestError: liveState()?.hs?.logIngestError,
+  })) {
+    alerts.push({ state: a.state, text: t(a.key) });
   }
   // L9 / C2-09：本局打出序列超长被截断——依赖「最早打出」的生成池条件不再可全信
   if (game.inGame && game.playTimelineTruncated) {
     alerts.push({ state: 'unknown', text: t('overlay.playTimelineTruncated') });
-  }
-  // B1-13：日志读取降级 / 行格式漂移（无法识别行、对局中有行无事件）→ 记牌可能不准；
-  // 明细在主窗状态页「日志摄入」一行（UI 规范「日志丢事件」：状态页 + 悬浮层告警行）
-  if (liveState()?.hs?.logIngestError) {
-    alerts.push({ state: 'err', text: t('overlay.logIngest') });
   }
   // B2-16：牌库整体变形 / 送进虚空后逐张剩余只是上界，概率列不再给（不拿错数冒充精度）
   if (deck?.modelTainted) {

@@ -40,6 +40,7 @@ import {
   overlayEffectiveScale,
   overlayFontPx,
   overlayPanelWidth,
+  overlayTextHaloOn,
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
@@ -55,6 +56,7 @@ import {
 } from './shared/synergy.js';
 import {
   initOverlayConstructed,
+  invalidateOverlayFps,
   renderArenaDraftPanel,
   renderMulliganStage,
   renderDeckPanel,
@@ -65,6 +67,7 @@ import {
   initOverlayFrame,
   positionPanel,
   applySize,
+  applyAutoMaxHeight,
   fitBodiesZoom,
   enqueueZoom,
   bindBodyLoadRefit,
@@ -344,6 +347,11 @@ function applyFrameChrome(s: AppSettings): void {
     console.error('[overlay] applySkin failed:', err);
     document.documentElement.style.setProperty('--panel-alpha', String(s.overlayOpacity));
   }
+  // UI-07：面板实际不透明度（皮肤按预设 / 基底钳过的 --panel-alpha）< .7 时文字加光晕（CSS data-halo）
+  const panelAlpha = Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--panel-alpha'),
+  );
+  document.documentElement.dataset.halo = overlayTextHaloOn(panelAlpha, !!soloPanel) ? 'on' : 'off';
   // §2.2 字号兜底公式的分母 = 面板实际缩放（UI-06：自动基准 × 用户倍率）；独立面板窗由 OS 缩放，
   // 面板本身不 scale，故恒 1。按 vh 落位的部件（奥秘候选）自己已随客户区缩放，只吃用户倍率
   document.documentElement.style.setProperty(
@@ -371,7 +379,28 @@ function applyFrameChrome(s: AppSettings): void {
   if (bgPanel) bgPanel.style.fontSize = fontPx;
   if (arenaDraftPanel) arenaDraftPanel.style.fontSize = fontPx;
   // 穿透锁翻转时上次已发的穿透值失效（O-22）
-  syncClickThroughLock(!!s.clickThroughLocked);
+  const locked = !!s.clickThroughLocked;
+  syncClickThroughLock(locked);
+  // 锁上的那一帧收起浮层（IR-F-06）：托盘 / 主窗 / 工具条三条锁定路径都经由设置回推到这里
+  if (!soloPanel && locked && lastChromeLocked === false) collapseFloatingPops();
+  lastChromeLocked = locked;
+}
+
+/** 上一帧窗壳的穿透锁定值（IR-F-06 判「锁上」这一翻转）；null = 首帧，首帧不算翻转 */
+let lastChromeLocked: boolean | null = null;
+
+/**
+ * 锁定后窗口整体穿透：图例、工具弹层、卡牌大图（含点击钉住的）、自绘说明都等不来点击与 mouseout，
+ * 留着就是一块关不掉的浮层压在游戏上，直到解锁再点（IR-F-06）。锁定的来源——托盘 / 主窗
+ * （宿主翻设置后推帧）、工具条锁定按钮（写设置后回推）、锁定热键（事件可能先于新一帧到达）——
+ * 都走这里；解锁不收（解锁正是为了交互）。
+ */
+function collapseFloatingPops(): void {
+  closeToolPops();
+  hideLegend();
+  hideCardPop();
+  // 自绘说明同理：锁上后等不来 mouseout（与松开 Alt 退出临时交互同一处理）
+  hideTip();
 }
 
 /** 避让区 → 标签文案键（两个英雄簇共用一个名字） */
@@ -470,9 +499,17 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     const oppPos = positionPanel(oppPanel, s.overlayPosOpp, oppDef.x, oppDef.y, oppW);
     if (bgPanel) {
       const bgDef = overlayDefaultPanelPos('left', listW, innerWidth, innerHeight);
-      positionPanel(bgPanel, s.overlayPosBg ?? { x: -1, y: -1 }, bgDef.x, bgDef.y, listW);
+      const bgPos = positionPanel(
+        bgPanel,
+        s.overlayPosBg ?? { x: -1, y: -1 },
+        bgDef.x,
+        bgDef.y,
+        listW,
+      );
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${scale})`;
+      // 战棋面板只有自动高度：上限按上缘与缩放折算，拖低 / 放大后底部不掉出屏外（IR-F-08）
+      applyAutoMaxHeight(bgPanel, bgPos?.y ?? bgPanel.offsetTop, scale);
     }
     // 全屏选秀用卡下舞台（CSS vh），不再定位可拖列表面板
     if (arenaDraftPanel && !arenaDraftPanel.classList.contains('hidden')) {
@@ -738,15 +775,23 @@ function applyPhase(s: AppSettings): void {
   const inGame = !!state?.game.inGame;
   const previewable = !!s.overlayPreview || !!soloPanel;
   const noDeck = !state?.deck?.cards.length;
-  // data-phase 在 body 上，会连带清空**所有**面板的 body（CSS `.panel-body > :not(.waiting-card)`）。
-  // 三种情况必须不设，否则会把有内容的面板抹白：
+  // data-phase 在 body 上，CSS 只拿它藏卡组面板自己的内容（#deck-body / #deck-counters / #turn-line，
+  // IR-F-04；此前 `.panel-body > :not(.waiting-card)` 连对手 / 战棋面板一起抹白）。仍有几种情况不设：
   //   · 竞技场选秀（局外但舞台 / 列表要显示）；
   //   · 只承载 opp / bg / arena 的独立面板窗（它们没有 .waiting-card 节点）；
-  //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）。
+  //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）；
+  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事。
   const drafting = !!state?.hs.arenaOffer;
   const deckHosted = !soloPanel || soloPanel === 'deck';
+  const bgGame = !!state?.bg;
   const phase =
-    !previewable || drafting || !deckHosted ? '' : !inGame ? 'waiting' : noDeck ? 'nodeck' : '';
+    !previewable || drafting || !deckHosted
+      ? ''
+      : !inGame
+        ? 'waiting'
+        : noDeck && !bgGame
+          ? 'nodeck'
+          : '';
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
   if (!phase) {
@@ -1643,6 +1688,12 @@ function applyHotkeyPanelHides(): void {
     if (!hotkeyHiddenPanels.has(name)) continue;
     panelByName[name]?.classList.add('hidden');
   }
+  // 全屏层选秀走三选一评分舞台，竞技场列表面板只在独立竞技场窗出现：「显隐：竞技场面板」
+  // 在这里收的是舞台（IR-F-09）——只藏本就隐藏的列表面板，单屏用户按下去什么都不发生
+  if (!soloPanel && arenaDraftStage && hotkeyHiddenPanels.has('arena')) {
+    arenaDraftStage.classList.add('hidden');
+    arenaDraftStage.setAttribute('aria-hidden', 'true');
+  }
 }
 
 let toolsFlashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1693,10 +1744,10 @@ function handleOverlayHotkey(raw: unknown): void {
   if (ev.action === 'toggle-lock') {
     // 宿主刚翻转过；这一帧的 state 多半还是翻转前的值，按它推断翻转后的方向
     const nowLocked = !state.settings.clickThroughLocked;
-    // 解锁：把工具条亮出来；锁定：顺手收起弹层与图例，免得它们留在屏幕上还点不到
+    // 解锁：把工具条亮出来；锁定：收起弹层、图例与卡牌大图（含钉住的），免得它们留在屏幕上还点不到
+    // ——事件可能先于翻转后的那一帧到达，窗壳那条路径（applyFrameChrome）这时还没看到锁定（IR-F-06）
     if (nowLocked) {
-      closeToolPops();
-      hideLegend();
+      collapseFloatingPops();
     } else {
       flashPanelTools();
     }
@@ -1704,8 +1755,13 @@ function handleOverlayHotkey(raw: unknown): void {
   }
   if (ev.action === 'toggle-panel') {
     if (!ev.panel) return;
-    if (hotkeyHiddenPanels.has(ev.panel)) hotkeyHiddenPanels.delete(ev.panel);
-    else hotkeyHiddenPanels.add(ev.panel);
+    if (hotkeyHiddenPanels.has(ev.panel)) {
+      hotkeyHiddenPanels.delete(ev.panel);
+      // 舞台被热键藏着时内容指纹照常记账：放回来要按内容补渲染一次，否则指纹早退、舞台一直藏着
+      if (ev.panel === 'arena') invalidateOverlayFps(['arena']);
+    } else {
+      hotkeyHiddenPanels.add(ev.panel);
+    }
     render();
     return;
   }

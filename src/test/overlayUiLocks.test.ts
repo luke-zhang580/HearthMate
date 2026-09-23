@@ -123,6 +123,109 @@ test('D2-08：战棋「可用部落 / 饰品 / 差一张三连」行可以换到
   assert.match(ts, /'bg-chip bg-env-races/);
 });
 
+test('IR-F-10：战棋环境区单列排布；金币 / MMR 纯文本行可折行，不被 .bg-chip 的 nowrap 硬裁', () => {
+  const css = read(OVERLAY);
+  const env = ruleBody(css, '.bg-env {');
+  // 旧写法「固定两行、按列增长」：部落 / 金币 / 商店 / 三连 / 饰品 / MMR 常同时 4–6 项 → 三列 × 83px
+  assert.doesNotMatch(env, /grid-auto-flow: column/, '环境区仍按列增长：≥3 项挤成窄列');
+  assert.doesNotMatch(env, /grid-template-rows/);
+  assert.match(env, /display: flex;/);
+  assert.match(env, /flex-direction: column;/);
+  // 纯文本行（金币 / MMR）：.bg-chip 是定高 20px + nowrap + overflow:hidden，文本超宽被硬裁、无省略号
+  const text = ruleBody(css, '.bg-env-text {');
+  assert.match(text, /white-space: normal;/);
+  assert.match(text, /height: auto;/);
+  assert.match(text, /overflow-wrap: anywhere;/);
+  const ts = read('src/renderer/src/overlayBg/main.ts');
+  assert.match(ts, /bg-gold-row bg-env-text/, '金币行没挂 .bg-env-text');
+});
+
+test('UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的文字光晕走 --hm-text-halo（深浅两套）', () => {
+  // 透明置顶窗里 backdrop-filter 采样不到游戏画面（WebView2 只看得到自己窗口的透明底），白占 GPU
+  const comp = read(COMP);
+  const panel = ruleBody(comp, '\n.panel {');
+  assert.doesNotMatch(panel, /backdrop-filter/, '.panel 仍挂着 backdrop-filter');
+  for (const css of [comp, read(OVERLAY)]) {
+    assert.doesNotMatch(
+      css.replace(/\/\*[\s\S]*?\*\//g, ''),
+      /backdrop-filter:\s*blur/,
+      '悬浮层样式里还有 blur 背景滤镜',
+    );
+  }
+  // 光晕 token：深色（暗晕）与浅色（亮晕）各一份，浅色块必须覆盖
+  const tokens = read(TOKENS);
+  assert.match(ruleBody(tokens, ':root {'), /--hm-text-halo:/, 'A 段缺 --hm-text-halo');
+  assert.match(
+    ruleBody(tokens, "html[data-base='light'] {"),
+    /--hm-text-halo:[^;]*255, 255, 255/,
+    '浅色块没把光晕换成亮色（深字配暗晕更糊）',
+  );
+  // 窗壳 data-halo=on 时面板文字吃光晕；主播遮罩不透明，不吃
+  const halo = ruleBody(read(OVERLAY), "html[data-halo='on'] .panel:not(.streamer-mask) {");
+  assert.match(halo, /text-shadow: var\(--hm-text-halo\);/);
+});
+
+test('UX-3：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示', () => {
+  const html = read('src/renderer/overlay.html');
+  for (const id of ['deck-title', 'opp-title', 'bg-title']) {
+    const at = html.indexOf(`id="${id}"`);
+    assert.ok(at > 0, `找不到 #${id}`);
+    const row = html.slice(at, html.indexOf('</div>', at));
+    assert.match(row, /class="lock-badge"/, `#${id} 所在标题行没有锁定角标`);
+    assert.match(row, /data-i18n-tip="status\.overlay\.locked"/);
+    assert.match(row, /href="#i-lock"/);
+  }
+  const css = read(OVERLAY);
+  assert.match(ruleBody(css, '\n.lock-badge {'), /display: none;/, '解锁态不该常挂锁标');
+  assert.match(ruleBody(css, "html[data-locked='true'] .lock-badge {"), /display: inline-flex;/);
+});
+
+/** 取 `@media (forced-colors: active) { … }` 整段（按花括号配对）；找不到直接失败 */
+function forcedColorsBlock(css: string, rel: string): string {
+  const head = '@media (forced-colors: active) {';
+  const start = css.indexOf(head);
+  assert.ok(start >= 0, `${rel} 没有 forced-colors 段`);
+  let depth = 0;
+  for (let i = start + head.length - 1; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(start + head.length, i);
+    }
+  }
+  throw new Error(`${rel} 的 forced-colors 段花括号不配对`);
+}
+
+test('UI-18：强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色', () => {
+  const overlay = forcedColorsBlock(read(OVERLAY), OVERLAY);
+  // 3A 移交清单点名的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
+  for (const sel of [
+    'button:focus-visible',
+    '[data-card-id].synergy {',
+    '[data-card-id].synergy-src {',
+    '[data-card-id].synergy-locked {',
+    '.row.linked::before',
+    '.arena-draft-card-widget.arena-offer-best .arena-draft-card-stats',
+    '.mulligan-card-widget.mull-offer-best .mulligan-card-stats',
+    '.mulligan-card-badge {',
+    '.ohm-chips .ohm-chip.known {',
+  ]) {
+    assert.ok(overlay.includes(sel), `forced-colors 段漏了 ${sel}`);
+  }
+  // 强制配色下 box-shadow 被丢弃：这一段里写 box-shadow 等于没写
+  assert.doesNotMatch(overlay, /box-shadow/, 'forced-colors 段不能再靠 box-shadow');
+  assert.match(overlay, /Highlight/);
+  assert.match(overlay, /CanvasText/);
+  // 伪元素色条的背景会被系统换掉：必须钉住
+  assert.match(overlay, /forced-color-adjust: none;/);
+  // 两个窗口共用的卡牌行 / 焦点环在 tokens.css
+  const shared = forcedColorsBlock(read(TOKENS), TOKENS);
+  assert.match(shared, /:focus-visible \{\s*outline: 2px solid Highlight;/);
+  assert.ok(shared.includes('.hm-cardrow.linked'), 'tokens.css forced-colors 段漏了主窗关联行');
+  assert.ok(shared.includes('.row.arena-offer-best'), 'tokens.css forced-colors 段漏了推荐行');
+  assert.doesNotMatch(shared, /box-shadow/);
+});
+
 test('D2-23：悬浮层文字弹层只给宿主定宽，内层随宿主（不再比内容区宽出一个 padding）', () => {
   const tokens = read(TOKENS);
   // 宿主：border-box 定宽 + 内边距 + overflow:hidden（overlay.css）——内层再定同宽必然溢出

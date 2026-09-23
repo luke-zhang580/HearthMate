@@ -101,6 +101,7 @@ import {
   bgShopCompletesTriple,
   bgPoolRenderKey,
   deckPanelHiddenForBg,
+  oppPanelHiddenForBg,
   secretsFallbackToDeck,
   turnLineMode,
   turnElapsedShouldShow,
@@ -462,6 +463,10 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   });
   assert.equal(deckPanelHiddenForBg(true, false), true);
   assert.equal(deckPanelHiddenForBg(true, true), false);
+  // IR-F-20：对手面板与卡组面板同口径（全屏层战棋局藏，独立窗交给宿主按模式分窗）
+  assert.equal(oppPanelHiddenForBg(true, false), true);
+  assert.equal(oppPanelHiddenForBg(true, true), false);
+  assert.equal(oppPanelHiddenForBg(false, false), false);
   assert.equal(secretsFallbackToDeck(true, false), true);
   assert.equal(turnLineMode({ result: 'WON', inGame: true, turn: 3 }), 'result');
   assert.equal(turnLineMode({ inGame: true, turn: 2 }), 'turn');

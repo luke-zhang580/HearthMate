@@ -16,7 +16,9 @@ import {
   oppHandKnown,
   oppHandSource,
   oppHandTurnLabel,
+  oppPanelHiddenForBg,
   i18nKeyOrRaw,
+  ingestAlertKeys,
   OPP_HAND_SOURCE_I18N,
   timesCountLabel,
   oppPanelFpSlice,
@@ -106,7 +108,29 @@ function oppStructureSlice(): unknown {
     }),
     // 显隐随模式翻转：不进指纹的话切模式后面板不重建
     normal,
+    // 独立对手窗的整局告警行（IR-F-07）：告警翻转是结构性的，只改它也要重建
+    ingest: soloOppIngestAlertKeys().join(','),
   };
+}
+
+/**
+ * 独立对手窗要带的「整局视图可能不可信」告警（IR-F-07，口径单源 shared/overlay.ingestAlertKeys）。
+ * 全屏层里这几条已在卡组面板告警行（战棋局在战棋面板），对手面板不重复；双屏时卡组面板在另一扇窗、
+ * 对手窗单独一扇，这里要自己带。
+ */
+function soloOppIngestAlerts(): { state: 'err' | 'warn'; key: string }[] {
+  if (ui.soloPanel !== 'opp') return [];
+  const s = liveState()!;
+  return ingestAlertKeys({
+    inGame: s.game.inGame,
+    localUnresolved: s.game.localUnresolved,
+    pendingOverflow: s.game.pendingOverflow,
+    logIngestError: s.hs?.logIngestError,
+  });
+}
+
+function soloOppIngestAlertKeys(): string[] {
+  return soloOppIngestAlerts().map((a) => a.key);
 }
 
 /**
@@ -137,6 +161,10 @@ export function renderOppPanel(): boolean {
   if (ui.soloPanel === 'opp') {
     ui.oppPanel.classList.remove('hidden');
   } else if (ui.soloPanel) {
+    return false;
+  } else if (oppPanelHiddenForBg(!!liveState()!.bg, false)) {
+    // 战棋对局（IR-F-20）：与卡组面板同口径隐藏，不更新指纹——回到构筑局若 VM 未变可直接复用 DOM
+    ui.oppPanel.classList.add('hidden');
     return false;
   } else {
     ui.oppPanel.classList.toggle('hidden', !s.showOpponentPanel);
@@ -701,6 +729,7 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     orderAll(summonedBlock, OPP_ORDER.summoned);
   }
   appendSectionHost(body, 'grave', 'opp', OPP_ORDER.grave);
+  for (const a of soloOppIngestAlerts()) alerts.push({ state: a.state, text: t(a.key) });
   if (!renderAlertLine(document.getElementById('opp-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, OPP_ORDER.placeholder);
   }

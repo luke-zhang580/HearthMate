@@ -274,6 +274,24 @@ export function overlayPanelWidth(w: number, fallback = 280): number {
   return w > 0 ? w : fallback;
 }
 
+/**
+ * 自动高度面板的上限（IR-F-08），单位是缩放前的像素（面板整体 `transform: scale`、原点左上）。
+ * 屏上占用 = 上限 × 缩放，须同时不超过客户区高的 82%（规范 §6.16）、底边不越过客户区（留
+ * {@link overlayEdgeGap}）。CSS 那条 `calc(82vh / var(--overlay-scale))` 只管前者：缺省落位时够用，
+ * 面板被拖低之后底栏照样掉出屏外。不低于 `minH`（与固定高度同一下限），贴底时宁可越界也不压成一条。
+ */
+export function overlayPanelAutoMaxHeight(
+  top: number,
+  innerH: number,
+  scale: number,
+  minH = 160,
+): number {
+  const H = Math.max(1, innerH);
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const screen = Math.min(0.82 * H, H - Math.max(0, top) - overlayEdgeGap(H));
+  return Math.max(minH, Math.floor(screen / s));
+}
+
 /** 固定高度：不低于 160，不超过视口剩余 / scale */
 export function overlayPanelFixedHeight(
   requestedH: number,
@@ -433,6 +451,22 @@ export function handArcOffsetVh(
   return {
     leftVh: round1(leftTable[i]! * HAND_ARC_VH_SCALE),
     topVh: round1(topTable[i]! * HAND_ARC_VH_SCALE),
+  };
+}
+
+/**
+ * 对手手牌标记的密排口径（D2-07）。上表的扇形里相邻两张牌在 9 张时只隔约 4vh（1080p 上 ~42px），
+ * 带卡名的揭示牌胶囊约 150px，会把旁边的回合胶囊整枚盖住（真实金标 9 张手牌时 4 对互相压盖）：
+ *  · `compact`：≥7 张时揭示牌胶囊只放回合 + 宝石，卡名进悬停提示；
+ *  · `lower`：≥9 张时奇数下标向下错一排，同一排相邻间距翻倍。扇形贴着客户区顶边，只能往下错。
+ */
+export function oppHandMarkerDensity(
+  handSize: number,
+  index: number,
+): { compact: boolean; lower: boolean } {
+  return {
+    compact: handSize >= 7,
+    lower: handSize >= 9 && index % 2 === 1,
   };
 }
 

@@ -18,10 +18,9 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--hm-radius-panel);
-  background:
-    linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass); /* 56px 职业渐变色带 + 玻璃 */
-  backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--hm-glass-blur)) saturate(var(--hm-glass-saturate));
+  /* 56px 职业渐变色带 + 半透明底。不再挂 backdrop-filter（UI-07）：透明置顶窗里 WebView2 只采样得到
+     自己窗口的透明底，模糊不到游戏画面，白占 GPU；低不透明度下的可读性改由文字光晕兜（overlay.css data-halo） */
+  background: linear-gradient(to bottom, var(--klass-soft), transparent 56px), var(--hm-glass);
   border: 1px solid var(--hm-line);
   box-shadow:
     inset 0 2px 0 var(--klass-line),
@@ -574,14 +573,17 @@ body.solo-panel .panel-tools {
   gap: 3px;
 }
 
-/* ---- 等待态 / 结算态 ---- */
-body[data-phase='waiting'] .panel-body > :not(.waiting-card),
+/* ---- 等待态 / 结算态 ----
+   阶段标记在 body 上，但等待卡只属于卡组面板：规则只藏 #deck-body / #deck-counters（IR-F-04）。
+   旧写法 `.panel-body > :not(.waiting-card)` 作用于所有面板——预览开着、构筑局卡组未识别时
+   对手面板只剩标题与底栏，战棋局里今日战棋一行也被一起抹掉。 */
+body[data-phase='waiting'] #deck-body > :not(.waiting-card),
 body[data-phase='waiting'] #turn-line,
-body[data-phase='waiting'] .panel-counters {
+body[data-phase='waiting'] #deck-counters {
   display: none;
 }
-body[data-phase='nodeck'] .panel-body > :not(.waiting-card),
-body[data-phase='nodeck'] .panel-counters {
+body[data-phase='nodeck'] #deck-body > :not(.waiting-card),
+body[data-phase='nodeck'] #deck-counters {
   display: none;
 } /* 局内无卡组：#turn-line 仍显示 */
 .waiting-card {
@@ -960,8 +962,6 @@ body.solo-panel {
 /* 圆角 / 边框 / 投影清零与可拖标题栏只在 overlay.css 写一份（renderShellFixes P1-2 锁在那边；D1-15 去重） */
 body.solo-panel .panel {
   max-width: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   transform: none;
   --panel-alpha: 1;
 }

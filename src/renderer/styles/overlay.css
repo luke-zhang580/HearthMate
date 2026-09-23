@@ -987,15 +987,16 @@ body.solo-panel .resize-grip {
   white-space: nowrap;
 }
 
-/* ===== 战棋环境 / 饰品 / 种族 ===== */
+/* ===== 战棋环境 / 饰品 / 种族 =====
+   单列、每行按内容自适应高度（IR-F-10）。旧写法是「固定两行、按列增长」的网格：部落 / 金币 / 商店 /
+   三连 / 饰品 / MMR 常同时出现 4–6 项，排成三列 × 83px——部落与商店折成窄高条，金币与 MMR 行被硬裁。 */
 .bg-env {
   margin: 0 0 6px;
   padding: 4px 2px 6px;
   border-bottom: 1px solid var(--hm-line);
-  display: grid;
-  grid-template-rows: repeat(2, minmax(20px, auto));
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 4px;
 }
 
@@ -1075,6 +1076,15 @@ body.solo-panel .resize-grip {
   min-height: 20px;
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+/* 金币 / 对手 MMR 两行是整串纯文本、没有子 chip 可换行：同挂的 .bg-chip 是 nowrap + overflow:hidden，
+   超宽的尾巴被硬裁、连省略号都没有（IR-F-10，英文金币行 scrollWidth 135 > 125）。放开折行。 */
+.bg-env-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  line-height: 1.35;
 }
 
 /* 战棋 chip 一律 radius 4 + --hm-chip-bg 底（§2.3 圆角归档） */
@@ -2305,6 +2315,13 @@ body.solo-panel .resize-grip {
   color: var(--hm-text-3);
 }
 
+/* D2-07：对手手牌 ≥9 张时奇数位胶囊向下错一排（JS 打 .lower，口径 shared/overlay.oppHandMarkerDensity）。
+   胶囊高约 1.7em（宝石 1.35em + 上下内距 + 边框），scale 以中心为原点：错 1.8em × --ohm-scale 两排不相交。
+   用 margin-top 而不是改 transform——上面那两条 transform 是 [LOCK]（P2-23）。 */
+.ohm-chips .ohm-chip.lower {
+  margin-top: calc(1.8em * var(--ohm-scale, 1));
+}
+
 /* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
    锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
    命中矩形那一侧由 tauri/api.ts 按同一张 shared/overlay/geometry.OVERLAY_DRAG_HANDLE_SELS 剔除，
@@ -2321,11 +2338,37 @@ html[data-locked='true'] .panel > .resize-grip {
   display: none;
 }
 
+/* UX-3：锁定态常驻小锁角标（标题行，i-lock）。锁定后工具条整体隐藏，这是面板上唯一能看出
+   「现在点不到、要按住 Alt / 去托盘解锁」的标识；说明走 data-i18n-tip，按住 Alt 悬停可读。
+   独立面板窗不写 data-locked（没有穿透语义），角标不出。 */
+.lock-badge {
+  display: none;
+  flex: none;
+  align-items: center;
+  color: var(--hm-text-3);
+}
+
+.lock-badge .ic {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-locked='true'] .lock-badge {
+  display: inline-flex;
+}
+
 /* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
    此刻指针落在面板上会被悬浮层接住，松开 Alt 即恢复穿透。主播遮罩不描（它不是信息面板）。 */
 html[data-peek='true'] .panel:not(.streamer-mask) {
   outline: 1px solid var(--hm-accent-line);
   outline-offset: -1px;
+}
+
+/* UI-07：面板实际不透明度（钳制后的 --panel-alpha）< .7 时窗壳打 data-halo=on（overlay.ts 按
+   shared/overlay.overlayTextHaloOn 判），面板文字加一圈光晕——半透明底透出亮色游戏画面时字仍读得出。
+   text-shadow 继承：卡牌行名字 / 宝石数字自带阴影的照旧用自己的。主播遮罩恒不透明，不吃。 */
+html[data-halo='on'] .panel:not(.streamer-mask) {
+  text-shadow: var(--hm-text-halo);
 }
 
 /* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
@@ -2378,4 +2421,90 @@ html[data-locked='true'] .calib-zones {
 .row.guess-unplayable .name,
 .row.guess-unplayable .pct {
   color: var(--hm-text-3);
+}
+
+/* ===== Windows 高对比度 / 强制配色（forced-colors，UI-18）=====
+   系统接管配色时 box-shadow 一律失效、背景色换成 Canvas：悬浮层靠内阴影 / 彩底 / 伪元素色条表达的
+   状态全部消失。改用 outline / border + 系统色关键字（Highlight / CanvasText / GrayText），
+   位置与形状通道不变。两个窗口共用的卡牌行 / 焦点环在 tokens.css 同名段。 */
+@media (forced-colors: active) {
+  /* 面板底被换成 Canvas：给一圈系统色边框，面板边界仍看得见 */
+  .panel {
+    border: 1px solid CanvasText;
+  }
+  [role='button']:focus-visible,
+  button:focus-visible {
+    outline: 2px solid Highlight;
+  }
+  /* 通道 ① 关联 / 已知：伪元素色条的背景会被系统换掉，钉住它的颜色 */
+  .row.linked::before,
+  .row.known::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  /* 协同高亮三档：受影响 = 虚线、来源 = 实线、钉住 = 加粗实线（原先靠描边粗细 + 外发光区分） */
+  .card-row.synergy,
+  [data-card-id].synergy {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  .card-row.synergy-src,
+  [data-card-id].synergy-src {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .card-row.synergy-locked,
+  [data-card-id].synergy-locked {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  /* 推荐格 / 推荐行（通道 ⑤）与留牌 / 推荐徽章：边框代替内阴影 */
+  #arena-draft-panel .row.arena-offer-best,
+  .arena-draft-card-widget.arena-offer-best .arena-draft-card-stats,
+  .mulligan-card-widget.mull-offer-best .mulligan-card-stats {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .arena-draft-card-badge,
+  .mulligan-card-badge {
+    border: 1px solid CanvasText;
+  }
+  .mulligan-card-badge.mull-adv-keep,
+  .mulligan-card-badge.mull-adv-swap {
+    border-width: 2px;
+  }
+  .mulligan-card-badge.mull-adv-none {
+    border-style: dashed;
+    color: GrayText;
+  }
+  /* 对手手牌标记：已知 = 左缘粗边（通道 ①），悬停 = 外框 */
+  .ohm-chips .ohm-chip {
+    border-color: CanvasText;
+  }
+  .ohm-chips .ohm-chip.known {
+    border-left: 3px solid Highlight;
+  }
+  .ohm-chips .ohm-chip:hover {
+    outline: 1px solid Highlight;
+  }
+  /* 战棋商店：可三连 = 实线、置顶 = 虚线 */
+  .bg-env-trinket.want,
+  .bg-chip.want {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .bg-env-trinket.pinned {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  /* 工具条分段档的当前格、Alt 临时交互的描边、校准避让区 */
+  .tools-pop .steps > span.on {
+    outline: 1px solid Highlight;
+  }
+  html[data-peek='true'] .panel:not(.streamer-mask) {
+    outline: 2px solid Highlight;
+  }
+  .calib-zone {
+    border-color: Highlight;
+  }
 }
