@@ -391,6 +391,9 @@ pub struct MatchStore {
     recovery_blocked: Option<String>,
     /// 上一次重试还原的时刻（节流，免得每个内存帧的补录都去读一遍副本；单调时钟）。
     recovery_retry_at: Option<std::time::Instant>,
+    /// WAL 累计到这么多条才压缩（IR-C-16：压缩失败后退避 [`MAX_WAL_OPS`] 次写操作再试，
+    /// 不再每一局都整份序列化 + 失败写一遍）。成功即回到 [`MAX_WAL_OPS`]。
+    next_compact_at: usize,
     /// 测试用：`clear_all` 成功后跳过全部清理（模拟删 journal / 删副本失败，C3-03）。
     #[cfg(test)]
     skip_clear_cleanup_for_test: bool,
@@ -524,6 +527,7 @@ impl MatchStore {
             last_clear_error: None,
             recovery_blocked: None,
             recovery_retry_at: None,
+            next_compact_at: MAX_WAL_OPS,
             #[cfg(test)]
             skip_clear_cleanup_for_test: false,
         };
@@ -1428,18 +1432,19 @@ impl MatchStore {
     /// 追加一条战绩（TS `append`）。
     ///
     /// # Errors
-    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL / 快照写盘失败。
+    /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL 写盘失败。随后的快照压缩失败不算
+    /// （记录已在 WAL 与内存里，改记 `PersistFailed`，IR-C-16）。
     pub fn append(&mut self, rec: &Value) -> Result<(), MatchStoreError> {
         self.ensure_writable()?;
         let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         self.records.push(clean);
         self.bump_revision();
-        let should_compact = self.wal_ops >= MAX_WAL_OPS;
+        let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
         self.trim_to_cap(false);
         if should_compact {
-            self.compact()?;
+            self.compact_after_write();
         }
         Ok(())
     }
@@ -1515,10 +1520,10 @@ impl MatchStore {
             None => self.records.push(clean),
         }
         self.bump_revision();
-        let should_compact = self.wal_ops >= MAX_WAL_OPS;
+        let should_compact = self.wal_ops >= self.next_compact_at;
         self.trim_to_cap(false);
         if should_compact {
-            self.compact()?;
+            self.compact_after_write();
         }
         Ok(true)
     }
@@ -1644,7 +1649,7 @@ impl MatchStore {
     /// 按稳定键定位并更新笔记（TS `setNote`）；成功返回 `true`。
     ///
     /// # Errors
-    /// WAL 追加或压缩失败。
+    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
     pub fn set_note(&mut self, key: &str, note: &str) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
         let Some(index) = self.records.iter().position(|r| record_matches_key(r, key)) else {
@@ -1658,8 +1663,8 @@ impl MatchStore {
         })?;
         self.records[index].note = Some(clean);
         self.bump_revision();
-        if self.wal_ops >= MAX_WAL_OPS {
-            self.compact()?;
+        if self.wal_ops >= self.next_compact_at {
+            self.compact_after_write();
         }
         Ok(true)
     }
@@ -1667,7 +1672,7 @@ impl MatchStore {
     /// 只补写缺失的侧车分数（`bgRating` / `rank`）；已有值不覆盖（TS `patchMissingSidecar`）。
     ///
     /// # Errors
-    /// WAL 追加或压缩失败。
+    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
     pub fn patch_missing_sidecar(
         &mut self,
         key: &str,
@@ -1700,8 +1705,8 @@ impl MatchStore {
             self.records[index].rank = next_rank;
         }
         self.bump_revision();
-        if self.wal_ops >= MAX_WAL_OPS {
-            self.compact()?;
+        if self.wal_ops >= self.next_compact_at {
+            self.compact_after_write();
         }
         Ok(true)
     }
@@ -1761,6 +1766,39 @@ impl MatchStore {
     /// 必定不匹配任何检查点（TS 的 `-1`）。
     fn snapshot_file_bytes(&self) -> Option<u64> {
         fs::metadata(&self.file).ok().map(|m| m.len())
+    }
+
+    /// 写操作之后的压缩（IR-C-16）。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
+    /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 以 `compact:`
+    /// 开头），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
+    /// 跳过侧车补录登记，之后每一局都再整份序列化 + 失败写一遍。
+    fn compact_after_write(&mut self) {
+        match self.compact() {
+            Ok(()) => {
+                self.next_compact_at = MAX_WAL_OPS;
+                let before = self.issue_list.len();
+                self.issue_list.retain(|i| {
+                    !(i.kind == StoreIssueKind::PersistFailed
+                        && i.detail
+                            .as_deref()
+                            .is_some_and(|d| d.starts_with("compact:")))
+                });
+                if self.issue_list.len() != before {
+                    self.issue_rev += 1;
+                }
+            }
+            Err(error) => {
+                tracing::warn!("[matches] 快照压缩失败（本次写入已在 WAL 里，稍后再压）：{error}");
+                self.next_compact_at = self.wal_ops.saturating_add(MAX_WAL_OPS);
+                self.note_issue(
+                    StoreIssueKind::PersistFailed,
+                    None,
+                    None,
+                    None,
+                    Some(format!("compact: {error}")),
+                );
+            }
+        }
     }
 
     /// 压缩快照（TS `compact`）。
@@ -2136,6 +2174,7 @@ impl MatchStore {
                 self.records = Vec::new();
                 self.snapshot_load_failed = false;
                 self.wal_ops = 0;
+                self.next_compact_at = MAX_WAL_OPS;
                 self.archive_cache = None;
                 self.archive_index_cache = None;
                 // 索引残留会在下次 archive_index() 因 size 不符而重建
@@ -3401,6 +3440,66 @@ mod tests {
         .expect("json");
         assert_eq!(on_disk["total"], json!(1));
         assert_eq!(on_disk["dedup"], json!(true));
+    }
+
+    /// IR-C-16：记录已写进 WAL 与内存之后，同一次调用里的快照压缩失败（磁盘将满：几 KB 的 WAL 行
+    /// 写得进、十几 MB 的快照写不进）不再让 `append` 返回 `Err`——旧实现宿主把已落库的局放进重试队列、
+    /// 跳过侧车补录，之后每一局都再整份序列化 + 失败写一遍。现在记 `PersistFailed`，退避 100 次写操作再试。
+    #[test]
+    fn compact_failure_does_not_fail_the_append() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let mut store = MatchStore::open(&file, opts());
+        fs::create_dir_all(file.join("x")).expect("占位目录：快照的原子改名必失败");
+        for i in 1..=150 {
+            store
+                .append(&rec_json(i))
+                .expect("记录已在 WAL 里，压缩失败不算写失败");
+        }
+        assert_eq!(store.len(), 150);
+        let issue = store
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == StoreIssueKind::PersistFailed)
+            .expect("记 issue");
+        assert!(
+            issue
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("compact:")),
+            "{issue:?}"
+        );
+        let checkpoints = |text: &str| {
+            text.lines()
+                .filter(|l| l.contains("\"checkpoint\""))
+                .count()
+        };
+        assert_eq!(
+            checkpoints(&fs::read_to_string(&wal).expect("读 WAL")),
+            1,
+            "失败后退避，不每一局都重压"
+        );
+        // 空间腾出：退避期满的那一次压缩成功，issue 清掉
+        fs::remove_dir_all(&file).expect("解除占位");
+        for i in 151..=200 {
+            store.append(&rec_json(i)).expect("写入");
+        }
+        assert!(
+            store
+                .issues()
+                .iter()
+                .all(|i| i.kind != StoreIssueKind::PersistFailed),
+            "{:?}",
+            store.issues()
+        );
+        assert_eq!(
+            fs::read_to_string(&wal).expect("读 WAL"),
+            "",
+            "压缩成功清空 WAL"
+        );
+        drop(store);
+        assert_eq!(MatchStore::open(&file, opts()).len(), 200);
     }
 
     #[test]
