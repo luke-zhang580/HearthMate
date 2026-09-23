@@ -191,6 +191,17 @@ test('悬浮层入口：createOverlay 带假桥可起、热键 / 默认展开集
       assert.equal(folds.get(PO), false);
     });
 
+    await t.test('预览等待卡（§6.13）：卡组面板整建之后等待卡节点仍在、预览时显示', () => {
+      // 计划外缺陷：renderDeckPanel 整建 `#deck-body.innerHTML = ''` 连带删掉了静态的
+      // #deck-waiting，第一帧之后 applyPhase 就再也找不到它——等待卡与教练行在生产里从未出现过
+      h.show(baseState({ deck: deck('AAA') as never, settings: { overlayPreview: true } }));
+      const card = ctx.document.getElementById('deck-waiting') as unknown as HTMLElement | null;
+      assert.ok(card, '#deck-waiting 被卡组面板整建删掉了');
+      assert.equal(card.classList.contains('hidden'), false, '预览等待态应显示等待卡');
+      assert.equal(ctx.document.body.dataset.phase, 'waiting');
+      h.show(baseState({ deck: deck('AAA') as never }));
+    });
+
     await t.test('锁定按钮：首次只出提示，再点才锁并通知主窗', async () => {
       const lock = h.el('#deck-panel [data-tool="lock"]');
       const before = h.bridge.argsOf('setSetting').length;
