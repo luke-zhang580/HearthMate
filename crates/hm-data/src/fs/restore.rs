@@ -32,6 +32,10 @@
 //! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
 //!
+//! 整树资源（[`BACKUP_USER_DATA_TREES`]，即 `skins`：皮肤底图与命名预设）同样暂存、整树换入、
+//! 失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、它指向的
+//! `skins/<槽>/` 底图却没回来。备份里没有这棵树时现存的原样保留。
+//!
 //! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（旧备份 /
 //! 当时还没滚动过）时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
 //! 之后每次滚动还会再归档一遍。归档索引 `matches.archive.index.json` 不进备份白名单，
@@ -44,7 +48,8 @@ use serde::{Deserialize, Serialize};
 
 use super::atomic::{write_json_atomic, AtomicWriteOptions};
 use super::backup::{
-    backup_copy_user_data_files, backup_join, backups_dir, publish_backup, BACKUP_USER_DATA_FILES,
+    backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
+    publish_backup, BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES,
 };
 use super::FsError;
 
@@ -120,6 +125,9 @@ pub struct RestoreMarker {
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// 整树换入的目录（`skins`，IR-C-11；旧标记没有这个字段 = 不换目录）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trees: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde 的 skip_serializing_if 签名
@@ -134,7 +142,7 @@ pub enum RestoreOutcome {
     Nothing,
     /// 已换入。
     Applied {
-        /// 换进 userData 的文件。
+        /// 换进 userData 的文件（随后是整树换入的目录名，如 `skins`）。
         files: Vec<String>,
         /// 实际挪走的旧 WAL。
         displaced: Vec<String>,
@@ -231,7 +239,8 @@ fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError>
 
 /// 第一段：把备份暂存进 `userData/.restore-staging/` 并写标记；**不动 userData 里的现有文件**。
 ///
-/// 返回暂存了哪些文件；备份里一个白名单文件都没有时返回空列表且不留标记。
+/// 返回暂存了哪些文件（白名单文件在前，随后是整树的目录名，如 `skins`，IR-C-11）；
+/// 备份里一个白名单文件、一棵树都没有时返回空列表且不留标记。
 /// 已有的待换入恢复会被这一次替换（以最后一次用户操作为准）。
 ///
 /// # Errors
@@ -246,8 +255,14 @@ pub fn stage_restore(
     remove_dir_if_present(&staging)?;
     let staged = (|| -> Result<Vec<String>, FsError> {
         let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
-        if files.is_empty() {
-            return Ok(files);
+        let mut trees = Vec::new();
+        for tree in BACKUP_USER_DATA_TREES {
+            if !backup_copy_user_data_tree(tree, backup_dir, &staging)?.is_empty() {
+                trees.push(tree.to_string());
+            }
+        }
+        if files.is_empty() && trees.is_empty() {
+            return Ok(Vec::new());
         }
         let displaced = displaced_for(&files);
         write_marker(
@@ -259,9 +274,10 @@ pub fn stage_restore(
                 displaced,
                 attempts: 0,
                 last_error: None,
+                trees: trees.clone(),
             },
         )?;
-        Ok(files)
+        Ok(files.into_iter().chain(trees).collect())
     })();
     match staged {
         Ok(files) if !files.is_empty() => Ok(files),
@@ -288,6 +304,22 @@ fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
         else {
             continue;
         };
+        if saved.exists() {
+            keep(rename(&saved, &live));
+        }
+    }
+    // 整树（IR-C-11）与文件同一套规则：暂存里缺这棵树 ⇔ 它已被改名进 userData
+    for name in marker.trees.iter().rev() {
+        let (Ok(staged), Ok(saved), Ok(live)) = (
+            backup_join(&staging, name),
+            backup_join(&rollback, name),
+            backup_join(user_data, name),
+        ) else {
+            continue;
+        };
+        if !staged.exists() && live.exists() {
+            keep(rename(&live, &staged));
+        }
         if saved.exists() {
             keep(rename(&saved, &live));
         }
@@ -325,6 +357,16 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
         }
         rename(&staged, &live)?;
         clear_readonly(&live);
+    }
+    // 整树换入（IR-C-11）：现存的整棵挪进回滚目录，暂存的整棵改名进来
+    for name in &marker.trees {
+        let staged = backup_join(&staging, name)?;
+        let saved = backup_join(&rollback, name)?;
+        let live = backup_join(user_data, name)?;
+        if live.exists() {
+            rename(&live, &saved)?;
+        }
+        rename(&staged, &live)?;
     }
     let mut moved = Vec::new();
     for name in &marker.displaced {
@@ -377,7 +419,11 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    if names.is_empty() {
+    // 整树（换入前的旧 `skins`，IR-C-11）一并进包
+    let has_trees = BACKUP_USER_DATA_TREES
+        .iter()
+        .any(|tree| dir.join(tree).is_dir());
+    if names.is_empty() && !has_trees {
         return Ok(None);
     }
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -388,7 +434,7 @@ fn publish_dir_as_backup(
         &iso_utc(now_ms),
         now_ms,
         suffix,
-        false,
+        true,
         |staging| backup_copy_user_data_files(&refs, dir, staging),
     )?;
     Ok(Some(pkg))
@@ -529,7 +575,7 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     let _ = remove_dir_if_present(&staging_dir(user_data));
     let previous_dir = keep_pre_restore_files(user_data, &rollback, now_ms);
     Ok(RestoreOutcome::Applied {
-        files: marker.files,
+        files: marker.files.into_iter().chain(marker.trees).collect(),
         displaced,
         previous_dir,
     })
@@ -820,6 +866,78 @@ mod tests {
                 .any(|dir| read(dir, "matches.json").as_deref() == Some("legacy-previous")),
             "旧的 .restore-previous 落成了备份包"
         );
+    }
+
+    /// IR-C-11：备份包整树带着 `skins`（皮肤底图 / 命名预设），恢复以前只换入白名单文件——
+    /// 设置回来了、它指向的底图没回来。现在 `skins` 整树同样暂存、换入，旧树进 pre-restore 包。
+    #[test]
+    fn skins_tree_is_staged_and_swapped_in() {
+        let (_root, ud, bk) = fixture();
+        write(&bk, "settings.json", "new-settings");
+        write(&bk.join("skins").join("a"), "bg.png", "new-bg");
+        write(&ud.join("skins").join("a"), "bg.png", "old-bg");
+        write(&ud.join("skins"), "index.json", "old-index");
+        let staged = stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "skins"), "{staged:?}");
+        assert_eq!(
+            read(&ud.join("skins").join("a"), "bg.png").as_deref(),
+            Some("old-bg"),
+            "暂存不动 userData"
+        );
+        let RestoreOutcome::Applied { previous_dir, .. } =
+            apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert_eq!(
+            read(&ud.join("skins").join("a"), "bg.png").as_deref(),
+            Some("new-bg")
+        );
+        assert!(
+            read(&ud.join("skins"), "index.json").is_none(),
+            "整树换入，旧树的文件不残留"
+        );
+        assert_eq!(read(&ud, "settings.json").as_deref(), Some("new-settings"));
+        assert_eq!(
+            read(&previous_dir.join("skins").join("a"), "bg.png").as_deref(),
+            Some("old-bg"),
+            "旧皮肤进 pre-restore 包"
+        );
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+    }
+
+    /// IR-C-11：整树换入失败与文件同样撤销到恢复前。
+    #[test]
+    fn failed_tree_swap_rolls_back() {
+        let (_root, ud, bk) = fixture();
+        write(&bk.join("skins").join("a"), "bg.png", "new-bg");
+        write(&ud.join("skins").join("a"), "bg.png", "old-bg");
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        // 暂存的整树凭空消失 → 换入这一步失败
+        fs::remove_dir_all(ud.join(RESTORE_STAGING_DIR).join("skins")).expect("删暂存树");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("撤销成功"),
+            RestoreOutcome::Deferred { .. }
+        ));
+        assert_eq!(
+            read(&ud.join("skins").join("a"), "bg.png").as_deref(),
+            Some("old-bg")
+        );
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+        assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
+    }
+
+    /// R2：旧标记（没有 `trees` 字段）照常读、照常换入。
+    #[test]
+    fn marker_without_trees_field_still_applies() {
+        let (_root, ud, bk) = fixture();
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let text = fs::read_to_string(ud.join(RESTORE_MARKER_FILE)).expect("读标记");
+        assert!(!text.contains("trees"), "没有整树时不写这个字段：{text}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
     }
 
     /// B4-08：同一份暂存连续失败到上限才放弃（丢弃标记与暂存，userData 保持原样）。
