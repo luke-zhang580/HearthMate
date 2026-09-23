@@ -173,3 +173,33 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
   // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test
   assert.equal(jobsWithCargo, 5);
 });
+
+test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
+  const release = read('.github/workflows/release.yml');
+  const jobs = jobBlocks(release);
+  const gate = jobs.get('ci-gate');
+  assert.ok(gate, [...jobs.keys()].join(', '));
+  assert.match(gate, /checks:\s*read/);
+  assert.match(gate, /gh api --paginate "repos\/\$GH_REPO\/commits\/\$sha\/check-runs/);
+  assert.doesNotMatch(gate, /actions\/checkout@|npm |cargo /, 'ci-gate 只读 API，不跑门禁');
+  assert.match(jobs.get('build') ?? '', /\n\s+needs:\s*ci-gate\n/, 'CI 不绿就不开 windows 出包');
+  // 必需项清单 = ci.yml 与 rust.yml 全部作业的 check-run 名（有 name: 取 name，否则取作业 id）
+  const listed = /done <<'EOF'\n([\s\S]*?)\n\s*EOF\n/.exec(gate)?.[1];
+  assert.ok(listed, '找不到必需项清单');
+  const required = listed
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .sort();
+  const expected: string[] = [];
+  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/rust.yml']) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      expected.push(/^ {4}name:\s*(.+?)\s*$/m.exec(job)?.[1] ?? id);
+    }
+  }
+  assert.deepEqual(
+    required,
+    expected.sort(),
+    '作业改名 / 增删后要同步 release.yml 的 ci-gate 清单',
+  );
+});

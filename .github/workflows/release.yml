@@ -7,7 +7,11 @@
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
 # - 门禁不在这里重跑：tag 指向的提交在推分支时已由 rust.yml（含 Windows 装包 smoke）与
-#   ci.yml 判过；windows-verify.yml 也在 v* tag 上触发。发布前确认那几条是绿的。
+#   ci.yml 判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
+#   断言这个提交上 ci.yml 与 rust.yml 的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
+#   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发，
+#   tag 要打在跑过它的提交上（发版提交改了版本号，自然会触发）。CI 没跑完就打了 tag：等它绿了
+#   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里。
 # - E1-01：写权限与构建代码隔离。build 作业只读令牌、检出不留凭据（persist-credentials: false）、
 #   不读写任何缓存（不复用缓存里的 cargo-tauri 与依赖产物），出包 + SHA256SUMS 后只传 workflow
 #   artifact；publish 作业才有 contents: write，它不检出代码、不跑任何构建脚本，只下载 artifact、
@@ -15,8 +19,8 @@
 #   tauri-cli 任何一个被投毒，都拿不到能改 Release 的令牌。
 # - tag 名一律经 env 交给脚本（E1-02），不把 `${{ github.ref_name }}` 直接内插进 shell。
 #
-# 成本：build 在 windows runner（2x 计费），不用缓存、每次源码装 tauri-cli，2 核冷编译估 50–60 分钟；
-# publish 在 ubuntu（1x，1 分钟内）。只在打 tag 时跑。
+# 成本：ci-gate 在 ubuntu（1x，1 分钟内，CI 不绿就不花 windows 的钱）；build 在 windows runner（2x 计费），
+# 不用缓存、每次源码装 tauri-cli，2 核冷编译估 50–60 分钟；publish 在 ubuntu（1x，1 分钟内）。只在打 tag 时跑。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Release
@@ -39,8 +43,61 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # E1-04：发版前断言 CI 结论。只读 check-runs，不检出、不跑任何构建代码。
+  # 必需项 = ci.yml 与 rust.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是作业 id）；
+  # 每项取这个提交上最新的一次（id 最大，re-run 会产生新的一次），必须 completed + success。
+  # 作业改名 / 增删时同步下面的清单（src/test/ciWorkflows.test.ts 会拦）。
+  ci-gate:
+    name: CI must be green on the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # GET /repos/{owner}/{repo}/commits/{ref}（解析 tag）与 …/check-runs
+      contents: read
+      checks: read
+    steps:
+      - name: Assert check runs (ci.yml + rust.yml) succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # tag 可能是 annotated tag：经 commits 端点解到它指向的提交，别直接拿 tag 对象查
+          sha="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+          echo "tag $TAG → 提交 $sha（GITHUB_SHA=$GITHUB_SHA）"
+          runs="$(gh api --paginate "repos/$GH_REPO/commits/$sha/check-runs?filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | [.id, .name, .status, (.conclusion // "")] | @tsv')"
+          bad=0
+          while IFS= read -r name; do
+            line="$(printf '%s\n' "$runs" | awk -F '\t' -v n="$name" '$2 == n' | sort -t "$(printf '\t')" -k1,1n | tail -n 1)"
+            if [ -z "$line" ]; then
+              echo "::error::「$name」：这个提交上没有这项检查（CI 没在这个提交上跑过？rust.yml 对纯文档提交不触发）"
+              bad=1
+              continue
+            fi
+            IFS=$'\t' read -r id _ status conclusion <<< "$line"
+            if [ "$status" = completed ] && [ "$conclusion" = success ]; then
+              echo "ok 「$name」（check run $id）"
+            else
+              echo "::error::「$name」：最新一次是 $status / ${conclusion:-—}（check run $id）"
+              bad=1
+            fi
+          done <<'EOF'
+          check
+          golden bless audit
+          fmt + clippy + test (ubuntu)
+          clippy (x86_64-pc-windows-gnu, cross)
+          test + tauri build (windows)
+          EOF
+          if [ "$bad" != 0 ]; then
+            echo "::error::$sha 上的 CI 没有全绿，不出包。CI 跑完变绿后在 Actions 页面 Re-run 本工作流"
+            exit 1
+          fi
+
   build:
     name: build installers (windows)
+    needs: ci-gate
     runs-on: windows-latest
     # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量
     timeout-minutes: 90
