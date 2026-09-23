@@ -595,6 +595,67 @@ mod tests {
         assert_eq!(read.failed[0].record.ts, 10, "保留最近 50 条");
     }
 
+    /// IR-C-01：`failed` 截断只裁 `invalid`。exhausted / overflow 是写盘故障挤出来的合法战绩、
+    /// 下次启动还要重投，旧实现一律只留最近 50 条，第 51 条起最旧的永久丢失。
+    #[test]
+    fn failed_cap_never_drops_retryable_entries() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join(PENDING_MATCHES_FILE);
+        let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(1));
+        let failed: Vec<FailedMatchWrite> = (0..180)
+            .map(|i| FailedMatchWrite {
+                record: rec(i),
+                reason: match i % 3 {
+                    0 => FailedMatchReason::Invalid,
+                    1 => FailedMatchReason::Exhausted,
+                    _ => FailedMatchReason::Overflow,
+                },
+                at: i,
+            })
+            .collect();
+        assert!(spill.write(&[], &failed).is_none());
+        let read = PendingMatchSpill::new(&file, Clock::Fixed(1)).read();
+        let count =
+            |reason: FailedMatchReason| read.failed.iter().filter(|f| f.reason == reason).count();
+        assert_eq!(
+            count(FailedMatchReason::Exhausted),
+            60,
+            "exhausted 一条不丢"
+        );
+        assert_eq!(count(FailedMatchReason::Overflow), 60, "overflow 一条不丢");
+        assert_eq!(
+            count(FailedMatchReason::Invalid),
+            MAX_FAILED_MATCH_WRITES,
+            "invalid 仍只留最近 50 条"
+        );
+        let oldest_invalid = read
+            .failed
+            .iter()
+            .find(|f| f.reason == FailedMatchReason::Invalid)
+            .map(|f| f.record.ts);
+        assert_eq!(oldest_invalid, Some(30), "裁掉的是最旧的 10 条 invalid");
+        let ts: Vec<i64> = read.failed.iter().map(|f| f.record.ts).collect();
+        assert!(ts.windows(2).all(|w| w[0] < w[1]), "保持原顺序：{ts:?}");
+    }
+
+    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending`）是等外部条件的拒写，不是一次失败的写入，
+    /// 不得把这一局推向 exhausted。
+    #[test]
+    fn recovery_pending_never_exhausts() {
+        let err = MatchStoreError::RecoveryPending("journal: read: busy".into());
+        for attempts in [
+            0,
+            MAX_MATCH_WRITE_ATTEMPTS - 1,
+            MAX_MATCH_WRITE_ATTEMPTS * 10,
+        ] {
+            assert_eq!(
+                classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS),
+                (MatchDeliverOutcome::Retry, None),
+                "attempts={attempts}"
+            );
+        }
+    }
+
     #[test]
     fn classify_splits_permanent_from_retryable() {
         let invalid = MatchStoreError::InvalidRecord;

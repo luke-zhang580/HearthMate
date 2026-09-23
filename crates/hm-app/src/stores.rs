@@ -5364,6 +5364,141 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(keys(&s), vec!["test:1", "test:2", "test:3"]);
     }
 
+    /// 读回 `pending-matches.json`。
+    fn read_spill(ud: &std::path::Path) -> serde_json::Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(ud.join("pending-matches.json")).expect("读 spill"),
+        )
+        .expect("spill 是 JSON")
+    }
+
+    /// `matches.json.wal` 的位置被同名非空目录占住：`append_wal` 必失败（`Fs`，可重试）。
+    fn block_match_wal(ud: &std::path::Path) -> std::path::PathBuf {
+        let wal = ud.join("matches.json.wal");
+        let _ = std::fs::remove_file(&wal);
+        std::fs::create_dir_all(wal.join("blocker")).expect("占位目录");
+        wal
+    }
+
+    /// 可重试故障一直持续，直到这一局的累计重试次数耗尽（生产节拍约 30 s 一次，这里连投）。
+    fn exhaust_match_write(s: &Stores, rec: &serde_json::Value) {
+        let landed = s.on_match(rec, false);
+        assert!(landed.queued && !landed.appended, "{landed:?}");
+        for _ in 0..hm_data::matches::pending::MAX_MATCH_WRITE_ATTEMPTS {
+            s.retry_pending_matches();
+        }
+    }
+
+    /// IR-C-01（并 IR-G-09）：可重试故障（磁盘满 / 杀软独占 WAL）累计 40 次后，旧实现把这一局转进
+    /// `failed`（exhausted）就再也不投——下次启动 `replay_pending_matches` 只重投 `pending`，
+    /// 腾出空间、重启之后这一局仍不在战绩里。现在：启动时把 exhausted 的条目重新入队、重投即落库。
+    #[test]
+    fn exhausted_match_write_is_redelivered_on_next_start() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        {
+            let s = open(ud);
+            let wal = block_match_wal(ud);
+            exhaust_match_write(&s, &record(1));
+            let spill = read_spill(ud);
+            assert_eq!(spill["pending"], json!([]), "{spill}");
+            assert_eq!(
+                spill["failed"][0]["reason"],
+                json!("exhausted"),
+                "夹具：重试次数已耗尽：{spill}"
+            );
+            // 故障消失（腾出空间 / 杀软放手），本会话之后没有再打新的一局
+            std::fs::remove_dir_all(&wal).expect("解除占位");
+            s.retry_pending_matches();
+            s.shutdown();
+        }
+        let s = open(ud);
+        s.replay_pending_matches();
+        assert_eq!(s.with_matches(|m| m.len()), 1, "耗尽的那一局下次启动要落库");
+        assert!(
+            s.pending_match_writes_vm().is_none(),
+            "{:?}",
+            s.pending_match_writes_vm()
+        );
+    }
+
+    /// IR-C-01：写路径恢复（本会话任一次落库成功）后自动重投 exhausted 的条目，不必等重启。
+    #[test]
+    fn exhausted_match_writes_are_redelivered_once_a_write_succeeds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let s = open(ud);
+        let wal = block_match_wal(ud);
+        exhaust_match_write(&s, &record(1));
+        std::fs::remove_dir_all(&wal).expect("解除占位");
+        assert!(s.on_match(&record(2), false).appended, "写盘已恢复");
+        s.retry_pending_matches();
+        let mut ts: Vec<i64> = s.with_matches(|m| m.list().iter().map(|r| r.ts).collect());
+        ts.sort_unstable();
+        assert_eq!(ts, vec![1, 2], "耗尽的那一局随后补进战绩");
+        assert!(
+            s.pending_match_writes_vm().is_none(),
+            "{:?}",
+            s.pending_match_writes_vm()
+        );
+    }
+
+    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending` 拒写）不计入重试次数——旧实现每次拒写 +1，
+    /// 还原在会话内持续失败约 20 min 后这一局就转成永久失败，还原成功了也不再落库。
+    #[cfg(unix)]
+    #[test]
+    fn recovery_pending_rejections_do_not_exhaust_the_match_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let snap_backup = ud.join("matches.json.clear-restore-1");
+        let wal_backup = ud.join("matches.json.wal.clear-restore-1");
+        std::fs::write(&snap_backup, json!([record(1)]).to_string()).expect("写");
+        std::fs::write(
+            &wal_backup,
+            format!("{}\n", json!({ "op": "append", "rec": record(2) })),
+        )
+        .expect("写");
+        std::fs::write(ud.join("matches.json"), "[]").expect("写");
+        std::fs::write(ud.join("matches.json.wal"), "").expect("写");
+        std::fs::write(
+            ud.join("matches.clear-journal.json"),
+            json!({ "v": 1, "phase": "mutating", "snapshotBackup": snap_backup, "walBackup": wal_backup })
+                .to_string(),
+        )
+        .expect("写 journal");
+        std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        if std::fs::read(&wal_backup).is_ok() {
+            return; // root：权限挡不住读
+        }
+        let s = open(ud);
+        assert!(s.on_match(&record(3), false).queued);
+        // 还原重试按 1 s 节流：这一串重投全部直接被拒写
+        for _ in 0..hm_data::matches::pending::MAX_MATCH_WRITE_ATTEMPTS + 5 {
+            s.retry_pending_matches();
+        }
+        let vm = s.pending_match_writes_vm().expect("有挂起");
+        assert_eq!((vm.retrying, vm.failed), (1, 0), "拒写不耗尽重试：{vm:?}");
+        assert_eq!(
+            read_spill(ud)["pending"][0]["attempts"],
+            json!(0),
+            "拒写不计次"
+        );
+        std::fs::set_permissions(&wal_backup, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod");
+        std::thread::sleep(std::time::Duration::from_millis(1_100)); // 还原重试节流 1 s
+        assert_eq!(s.retry_pending_matches(), 1);
+        let mut keys: Vec<String> = s.with_matches(|m| {
+            m.list()
+                .iter()
+                .filter_map(|r| r.source_key.clone())
+                .collect()
+        });
+        keys.sort();
+        assert_eq!(keys, vec!["test:1", "test:2", "test:3"]);
+    }
+
     /// B4-08：换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
     #[test]
     fn restore_notice_surfaces_as_store_issue_and_vm() {
