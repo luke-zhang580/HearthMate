@@ -888,23 +888,56 @@ function onboardStepModels(): OnboardStep[] {
 
 let onboardCollapsed = false;
 let onboardCollapseTimer = 0;
+/** 上一次渲染看到的 onboardingDone：true → false 的那一跳就是「重新显示引导」（D1-11） */
+let lastOnboardingDone: boolean | null = null;
+
+/** 「重新显示引导」：设置页那颗按钮与折叠行共用同一个写入 */
+function reshowOnboarding(): void {
+  void writeSetting({ onboardingDone: false, onboardingStep: 0 });
+}
 
 /** 全绿 400ms 后折叠为 32px 行「已就绪 · 重看引导」并落 onboardingDone（§5.2） */
 function collapseOnboardCard(card: HTMLElement): void {
   card.classList.add('collapsed');
   for (const child of Array.from(card.children)) child.classList.add('hidden');
   if (!card.querySelector('[data-onboard-collapsed]')) {
-    const label = document.createElement('span');
+    // 折叠行本身就是「重看引导」按钮（D1-11：此前只是一段文字，点了没反应）
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'btn ghost';
     label.dataset.onboardCollapsed = '1';
     label.dataset.i18n = 'onboard.done';
     label.textContent = t('onboard.done');
+    label.addEventListener('click', reshowOnboarding);
     card.append(label);
   }
+}
+
+/**
+ * 摘掉折叠态并复位本地进度（D1-11）：同一会话里折叠之后点「重新显示引导」，此前
+ * `onboardCollapsed` 没有任何复位点，renderOnboard 第一行就早退，卡片保持折叠直到重启；
+ * 预览步骤的本地进度（markedStep / previewOpenSeen）也不复位，第 4 步不会重新落盘。
+ */
+function resetOnboardCard(card: HTMLElement): void {
+  onboardCollapsed = false;
+  if (onboardCollapseTimer) {
+    window.clearTimeout(onboardCollapseTimer);
+    onboardCollapseTimer = 0;
+  }
+  markedStep = 0;
+  previewOpenSeen = false;
+  card.classList.remove('collapsed');
+  card.querySelector('[data-onboard-collapsed]')?.remove();
+  for (const child of Array.from(card.children)) child.classList.remove('hidden');
 }
 
 function renderOnboard(steps: OnboardStep[]): void {
   const card = document.getElementById('onboard-card');
   if (!card || !state) return;
+  const done = state.settings.onboardingDone;
+  // 只认「已落盘为 true 之后又变回 false」：折叠定时器写 true 之前 state 仍是 false，那段不能算
+  if (lastOnboardingDone === true && !done) resetOnboardCard(card);
+  lastOnboardingDone = done;
   if (onboardCollapsed) return;
   if (state.settings.onboardingDone || steps.length === 0) {
     card.classList.add('hidden');

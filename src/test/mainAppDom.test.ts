@@ -201,6 +201,37 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
     );
 
     await t.test(
+      '重看引导（D1-11）：同一会话折叠之后「重新显示引导」能把卡片展开，折叠行本身可点',
+      async () => {
+        const card = h.el('#onboard-card');
+        // 折叠后落盘回流
+        h.show(baseState({ settings: { onboardingDone: true, onboardingStep: 5 } }));
+        // 设置页「重新显示引导」写回 {onboardingDone:false, onboardingStep:0}
+        h.show(baseState({ settings: { onboardingDone: false, onboardingStep: 0 } }));
+        assert.equal(card.classList.contains('hidden'), false);
+        assert.equal(card.classList.contains('collapsed'), false, '折叠态没摘掉，重看引导无效');
+        const steps = [...card.querySelectorAll('.step')] as unknown as HTMLElement[];
+        assert.ok(
+          steps.every((st) => !st.classList.contains('hidden')),
+          '五步仍被折叠态藏着',
+        );
+        assert.equal(card.querySelector('[data-onboard-collapsed]:not(.hidden)'), null);
+        // 再走完一遍 → 再次折叠；折叠行是按钮，点它 = 重新显示引导
+        h.show(baseState({ settings: { onboardingDone: false, onboardingStep: 5 } }));
+        await sleep(460);
+        assert.ok(card.classList.contains('collapsed'));
+        const again = card.querySelector('[data-onboard-collapsed]') as unknown as HTMLElement;
+        assert.equal(again.tagName, 'BUTTON', '折叠行「已就绪 · 重看引导」应可点');
+        again.click();
+        await flush();
+        assert.deepEqual(h.bridge.argsOf('setSetting').at(-1), [
+          { onboardingDone: false, onboardingStep: 0 },
+        ]);
+        h.show(baseState());
+      },
+    );
+
+    await t.test(
       '日志配置行（F2-01）：写失败给「重试 / 复制配置」，沉默给告警，「我已重启」按回包说话',
       async () => {
         const row = (): HTMLElement =>
