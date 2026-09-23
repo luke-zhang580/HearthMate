@@ -79,6 +79,42 @@ pub fn content_type_for(key: &str) -> &'static str {
 
 /// 回源工作线程数（AR-03：有界，2–4）。
 pub const ART_FETCH_WORKERS: usize = 3;
+/// 协议请求未命中时最多等回源多久（B4-06；与单次回源超时同为 10 s）。
+pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// 回源全失败（上游 404 / 不可达）后的负缓存（B4-06）：期间同一张图直接 404，不再排回源。
+pub const ART_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// 负缓存条数上限（超出时先剔掉已过期的）。
+const ART_NEGATIVE_MAX: usize = 2048;
+
+/// 一次回源的结果槽：工作线程填 `Some(成功与否)` 后唤醒所有等它的协议请求。
+#[derive(Debug, Default)]
+pub struct ArtWaiter {
+    done: std::sync::Mutex<Option<bool>>,
+    cv: std::sync::Condvar,
+}
+
+impl ArtWaiter {
+    /// 等结果，最多 `timeout`；超时返回 `None`。
+    pub fn wait(&self, timeout: std::time::Duration) -> Option<bool> {
+        let guard = self
+            .done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (guard, _) = self
+            .cv
+            .wait_timeout_while(guard, timeout, |done| done.is_none())
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+
+    fn finish(&self, ok: bool) {
+        *self
+            .done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ok);
+        self.cv.notify_all();
+    }
+}
 
 /// 卡图回源池（AR-03）：**单飞集合**（同一缓存键在途只回源一次）+ **有界工作线程**。
 ///
@@ -87,10 +123,14 @@ pub const ART_FETCH_WORKERS: usize = 3;
 /// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream`]），只有落盘 / 淘汰
 /// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
 ///
+/// B4-06：在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404
+/// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]。
+///
 /// 工作线程懒启动；任务自带 `Arc<Stores>`，池本身不持有它（`Stores` 析构即关通道、线程退出）。
 #[derive(Debug, Default)]
 pub struct ArtFetchPool {
-    inflight: std::sync::Mutex<std::collections::HashSet<String>>,
+    inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
+    failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
 
@@ -102,22 +142,60 @@ struct ArtJob {
 }
 
 impl ArtFetchPool {
-    /// 排一次回源。同键已在途返回 `false`（去重）。
+    /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内也返回 `false`。
     pub fn request(
         &self,
         stores: &std::sync::Arc<crate::stores::Stores>,
         art: hm_data::art::url::NormalizedCardArt,
     ) -> bool {
+        matches!(self.enqueue(stores, art), Some((_, true)))
+    }
+
+    /// 排（或并入）一次回源并等结果，最多 `timeout`（B4-06）。返回回源是否成功；
+    /// 负缓存期内 / 超时 / 池不可用返回 `false`。
+    pub fn request_and_wait(
+        &self,
+        stores: &std::sync::Arc<crate::stores::Stores>,
+        art: hm_data::art::url::NormalizedCardArt,
+        timeout: std::time::Duration,
+    ) -> bool {
+        self.enqueue(stores, art)
+            .and_then(|(waiter, _)| waiter.wait(timeout))
+            .unwrap_or(false)
+    }
+
+    /// 这张图是否在负缓存期内（上游刚回过全失败）。
+    #[must_use]
+    pub fn recently_failed(&self, key: &str) -> bool {
+        self.failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .is_some_and(|at| at.elapsed() < ART_NEGATIVE_TTL)
+    }
+
+    /// 返回结果槽与「是否新排了任务」；负缓存期内返回 `None`。
+    fn enqueue(
+        &self,
+        stores: &std::sync::Arc<crate::stores::Stores>,
+        art: hm_data::art::url::NormalizedCardArt,
+    ) -> Option<(std::sync::Arc<ArtWaiter>, bool)> {
         let key = hm_data::art::url::card_art_cache_key(&art);
-        {
+        if self.recently_failed(&key) {
+            return None;
+        }
+        let waiter = {
             let mut inflight = self
                 .inflight
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !inflight.insert(key.clone()) {
-                return false;
+            if let Some(existing) = inflight.get(&key) {
+                return Some((std::sync::Arc::clone(existing), false));
             }
-        }
+            let waiter = std::sync::Arc::new(ArtWaiter::default());
+            inflight.insert(key.clone(), std::sync::Arc::clone(&waiter));
+            waiter
+        };
         let job = ArtJob {
             key: key.clone(),
             art,
@@ -125,10 +203,12 @@ impl ArtFetchPool {
         };
         let sent = self.sender().is_some_and(|tx| tx.send(job).is_ok());
         if !sent {
-            self.finish(&key);
+            // 池不可用不算上游失败：不进负缓存
+            self.complete(&key, None);
             tracing::warn!("[card-art] 回源池不可用，本次跳过：{key}");
+            return None;
         }
-        sent
+        Some((waiter, true))
     }
 
     /// 在途键数（测试 / 诊断用）。
@@ -140,11 +220,34 @@ impl ArtFetchPool {
             .len()
     }
 
-    fn finish(&self, key: &str) {
-        self.inflight
+    /// 一次回源收尾：出在途集合、填结果槽；`Some(false)`（上游全失败）记负缓存。
+    fn complete(&self, key: &str, ok: Option<bool>) {
+        let waiter = self
+            .inflight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(key);
+        {
+            let mut failed = self
+                .failed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match ok {
+                Some(false) => {
+                    if failed.len() >= ART_NEGATIVE_MAX {
+                        failed.retain(|_, at| at.elapsed() < ART_NEGATIVE_TTL);
+                    }
+                    failed.insert(key.to_string(), std::time::Instant::now());
+                }
+                Some(true) => {
+                    failed.remove(key);
+                }
+                None => {}
+            }
+        }
+        if let Some(waiter) = waiter {
+            waiter.finish(ok.unwrap_or(false));
+        }
     }
 
     /// 取发送端；第一次调用时起 [`ART_FETCH_WORKERS`] 条工作线程。
@@ -185,31 +288,35 @@ fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
         let Ok(job) = job else {
             return; // 池已析构
         };
-        run_art_job(&job);
-        job.stores.art_fetch().finish(&job.key);
+        let ok = run_art_job(&job);
+        job.stores.art_fetch().complete(&job.key, Some(ok));
     }
 }
 
-/// 一次回源：锁外下载，只有落盘取 `art` 锁。
-fn run_art_job(job: &ArtJob) {
+/// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上有没有这张图。
+fn run_art_job(job: &ArtJob) -> bool {
     let stores = &job.stores;
     let Some(file) = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &job.art)
     else {
-        return;
+        return false;
     };
     // 排队期间别的请求可能已经落过盘
     if std::fs::metadata(&file).is_ok_and(|m| m.len() > 0) {
-        return;
+        return true;
     }
     let http = stores.http();
     let timeout = stores.with_art(|cache| cache.fetch_timeout());
     match hm_data::art::cache::fetch_card_art_upstream(http.as_ref(), &job.art, timeout) {
-        Ok(bytes) => stores.with_art(|cache| cache.store_fetched(&file, &bytes)),
+        Ok(bytes) => {
+            stores.with_art(|cache| cache.store_fetched(&file, &bytes));
+            true
+        }
         Err(err) => {
             tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
             if let Some(err) = err {
                 stores.with_art(|cache| cache.note_fetch_error(err));
             }
+            false
         }
     }
 }
@@ -232,12 +339,23 @@ pub fn handle_async<R: Runtime>(
 
 /// 协议的业务体（无 Tauri，便于测试）。
 ///
-/// **磁盘命中即返回字节；未命中只排一个后台回源，本次回 404**（与 TS `cardArtCache` 同口径）。
-/// 缓存根目录不可变、算路径不取锁；下一次渲染层重试同一张图时缓存已在。
+/// 磁盘命中即返回字节；未命中排（或并入）一次回源并**等结果**（最多 [`ART_WAIT_TIMEOUT]），
+/// 落盘了就当次回图，否则 404（B4-06，TS `cardArtCache` 同口径——旧实现当次回 404、只在后台
+/// 排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
+/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，期间同一张图直接 404。
+/// 本函数跑在阻塞线程池里（[`handle_async`]），等待不占 webview / tokio 工作线程。
 #[must_use]
 pub fn respond(
     stores: Option<&std::sync::Arc<crate::stores::Stores>>,
     path: &str,
+) -> Response<Vec<u8>> {
+    respond_with_wait(stores, path, ART_WAIT_TIMEOUT)
+}
+
+fn respond_with_wait(
+    stores: Option<&std::sync::Arc<crate::stores::Stores>>,
+    path: &str,
+    wait: std::time::Duration,
 ) -> Response<Vec<u8>> {
     let key = cache_key_from_path(path);
     if key.is_empty() {
@@ -250,12 +368,18 @@ pub fn respond(
         return error_response(StatusCode::BAD_REQUEST);
     };
     let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
-    let bytes = file
-        .as_ref()
-        .and_then(|f| std::fs::read(f).ok())
-        .filter(|b| !b.is_empty());
+    let read = |file: Option<&std::path::PathBuf>| {
+        file.and_then(|f| std::fs::read(f).ok())
+            .filter(|b| !b.is_empty())
+    };
+    let bytes = read(file.as_ref()).or_else(|| {
+        stores
+            .art_fetch()
+            .request_and_wait(stores, art, wait)
+            .then(|| read(file.as_ref()))
+            .flatten()
+    });
     let Some(bytes) = bytes else {
-        stores.request_card_art(art);
         return error_response(StatusCode::NOT_FOUND);
     };
     Response::builder()
@@ -350,10 +474,11 @@ mod tests {
         std::fs::write(&cached, PNG).expect("写缓存");
         let (http, entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
         stores.set_http_for_test(http.clone());
-        assert_eq!(
-            super::respond(Some(&stores), "/tile/MISS_1.png").status(),
-            tauri::http::StatusCode::NOT_FOUND
-        );
+        // 未命中的那一次要等回源（B4-06），放到别的线程里等
+        let miss = {
+            let stores = std::sync::Arc::clone(&stores);
+            std::thread::spawn(move || super::respond(Some(&stores), "/tile/MISS_1.png").status())
+        };
         entered
             .recv_timeout(Duration::from_secs(10))
             .expect("回源没发出去");
@@ -364,7 +489,60 @@ mod tests {
         http.open();
         let (status, _) = served.expect("回源在途时已缓存的卡图被挡住（>100 ms）");
         assert_eq!(status, tauri::http::StatusCode::OK);
+        assert_eq!(
+            miss.join().expect("未命中请求"),
+            tauri::http::StatusCode::OK,
+            "等到回源落盘，当次回图"
+        );
         wait_until("回源收尾", || stores.art_fetch().inflight() == 0);
+    }
+
+    /// B4-06：未命中时等这一次回源的结果、当次回 200（TS 口径）。旧实现当次回 404，
+    /// 列表行 tile 是 CSS 背景图、没有回退链，要等容器重建才补上。
+    #[test]
+    fn miss_waits_for_the_fetch_and_serves_the_image() {
+        use crate::test_support::GatedHttp;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let (http, entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
+        stores.set_http_for_test(http.clone());
+        let pending = {
+            let stores = std::sync::Arc::clone(&stores);
+            std::thread::spawn(move || super::respond(Some(&stores), "/tile/NEW_001.png"))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("回源没发出去");
+        http.open();
+        let res = pending.join().expect("协议请求");
+        assert_eq!(res.status(), tauri::http::StatusCode::OK);
+        assert_eq!(res.body(), &PNG.to_vec());
+    }
+
+    /// B4-06：上游全失败要记负缓存——旧实现每次重建都再排一次回源。
+    #[test]
+    fn upstream_failure_is_negatively_cached() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // 全部 404
+        stores.set_http_for_test(stub.clone());
+        let url = "https://art.hearthstonejson.com/v1/tiles/GONE_001.png";
+        assert_eq!(
+            super::respond(Some(&stores), "/tile/GONE_001.png").status(),
+            tauri::http::StatusCode::NOT_FOUND
+        );
+        let first = stub.call_count(url);
+        assert!(first >= 1, "第一次要回源");
+        for _ in 0..5 {
+            assert_eq!(
+                super::respond(Some(&stores), "/tile/GONE_001.png").status(),
+                tauri::http::StatusCode::NOT_FOUND
+            );
+        }
+        assert_eq!(stub.call_count(url), first, "负缓存期内不再回源");
+        assert!(stores.art_fetch().recently_failed("tile/GONE_001"));
     }
 
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。

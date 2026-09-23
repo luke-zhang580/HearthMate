@@ -167,6 +167,9 @@ pub const STORE_FLUSH_TICK_MS: u64 = 250;
 pub const CLOUD_REFRESH_INTERVAL_MS: i64 = CLOUD_CACHE_TTL_MS;
 /// 战棋榜刷新的轮询节拍；真正该不该刷由 `bg_leaderboard_refresh_blocked` 判。
 pub const LEADERBOARD_TICK_MS: u64 = 60_000;
+/// 竞技场职业分表拉取失败（404 / 网络）后的冷却（B4-05）：旧实现失败即清在途键，
+/// 进行中的轮次存在时**每个广播帧**都重打 CDN（每次 2 个 URL）。
+pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
 
 /* ───────────────────────────── 路径 ───────────────────────────── */
 
@@ -291,6 +294,9 @@ pub struct CloudState {
     pub arena_by_class_ug: IndexMap<String, IndexMap<String, ArenaCardCloudStat>>,
     /// 在途的职业分表拉取键（`职业@时间切片`）；空 = 没有在跑的。
     pub arena_class_fetch_key: String,
+    /// 职业分表拉取失败的时刻（B4-05）：键 `arena|职业@时间切片` / `underground|…`，
+    /// [`ARENA_CLASS_FETCH_COOLDOWN_MS`] 内不再出网。
+    pub arena_class_failed_at: IndexMap<String, i64>,
     pub archetypes: Option<IndexMap<String, ConstructedArchetypeCloudStat>>,
     pub constructed_loaded: bool,
     pub constructed_format: String,
@@ -788,7 +794,14 @@ pub struct Stores {
     /// 卡图回源池（单飞 + 有界工作线程，AR-03）。
     art_fetch: crate::card_art::ArtFetchPool,
     official: OrderedMutex<OfficialImagesCache>,
-    http: OrderedRwLock<Arc<dyn HttpClient>>,
+    http: OrderedRwLock<HttpSlot>,
+    /// 上一次比对系统代理签名的时刻（B4-07；节流，免得每张卡图都读一遍注册表）。
+    proxy_checked_at: AtomicI64,
+    /// 存档问题快照（B4-02）：`with_matches` 见到 issues 变了才发布，
+    /// 每帧的 [`Stores::store_issues`] 只读它，不再取 `matches` 锁（分页持锁时广播不被挡）。
+    issue_board: OrderedMutex<IssueBoard>,
+    /// `issue_board.matches` 对应的 [`MatchStore::issues_revision`]。
+    matches_issue_rev: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
     revisions: Revisions,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
@@ -1085,7 +1098,10 @@ impl Stores {
             art: OrderedMutex::new(LockRank::Art, art),
             art_fetch: crate::card_art::ArtFetchPool::default(),
             official: OrderedMutex::new(LockRank::Official, OfficialImagesCache::new()),
-            http: OrderedRwLock::new(LockRank::Http, http),
+            http: OrderedRwLock::new(LockRank::Http, HttpSlot::new(http, settings)),
+            proxy_checked_at: AtomicI64::new(0),
+            issue_board: OrderedMutex::new(LockRank::IssueBoard, issue_board),
+            matches_issue_rev: std::sync::atomic::AtomicU64::new(matches_issue_rev),
             memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
             arena_contains_due: AtomicI64::new(0),
@@ -1419,7 +1435,17 @@ impl Stores {
     /// 单测用：换取数客户端（生产路径经 [`Stores::apply_proxy`]）。
     #[cfg(test)]
     pub fn set_http_for_test(&self, http: Arc<dyn HttpClient>) {
-        *write_or_recover(&self.http) = http;
+        let mut slot = write_or_recover(&self.http);
+        slot.client = http;
+        slot.system_sig = None;
+    }
+
+    /// 单测用：换系统代理签名的探针（生产读注册表 / 环境变量）并按「跟随系统代理」重建。
+    #[cfg(test)]
+    pub fn set_system_proxy_probe_for_test(&self, probe: Arc<dyn Fn() -> String + Send + Sync>) {
+        let mut slot = write_or_recover(&self.http);
+        slot.system_sig = Some(probe());
+        slot.probe = probe;
     }
 
     pub fn with_art<R>(&self, f: impl FnOnce(&mut CardArtCache) -> R) -> R {
@@ -1448,15 +1474,67 @@ impl Stores {
     }
 
     /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
+    ///
+    /// B4-07：「跟随系统代理」时，reqwest 只在建客户端那一刻读一次系统代理（Windows 注册表
+    /// `ProxyEnable` / `ProxyServer` / `ProxyOverride`）。这里出网前比对签名（节流
+    /// [`PROXY_PROBE_INTERVAL_MS`]），变了就按同一设置重建——开机自启时 HearthMate 先于
+    /// Clash / v2rayN 起来、或中途开关系统代理，都不必再重启。
     #[must_use]
     pub fn http(&self) -> Arc<dyn HttpClient> {
-        Arc::clone(&read_or_recover(&self.http))
+        let (client, sig, probe) = {
+            let slot = read_or_recover(&self.http);
+            (
+                Arc::clone(&slot.client),
+                slot.system_sig.clone(),
+                Arc::clone(&slot.probe),
+            )
+        };
+        let Some(sig) = sig else {
+            return client;
+        };
+        let now = Clock::System.now_ms();
+        let last = self.proxy_checked_at.load(Ordering::Relaxed);
+        if last != 0 && now - last < PROXY_PROBE_INTERVAL_MS {
+            return client;
+        }
+        self.proxy_checked_at.store(now, Ordering::Relaxed);
+        let current = probe();
+        if current == sig {
+            return client;
+        }
+        let mut slot = write_or_recover(&self.http);
+        if slot.system_sig.as_deref() != Some(sig.as_str()) {
+            // 别的线程已经重建过
+            return Arc::clone(&slot.client);
+        }
+        let snapshot = SettingsSnapshot {
+            proxy_mode: slot.proxy_mode.clone(),
+            proxy_url: slot.proxy_url.clone(),
+            ..SettingsSnapshot::default()
+        };
+        tracing::info!("[net] 系统代理变了，重建取数客户端（{}）", describe_system_proxy(&current));
+        slot.client = build_http_client(&snapshot);
+        slot.system_sig = Some(current);
+        Arc::clone(&slot.client)
+    }
+
+    /// 出网整轮失败后调：下一次 [`Stores::http`] 立即重新比对系统代理（不等节流窗）。
+    pub fn recheck_system_proxy(&self) {
+        self.proxy_checked_at.store(0, Ordering::Relaxed);
     }
 
     /// 设置里的代理变了：重建取数客户端（TS `applyProxySettings`）。
     pub fn apply_proxy(&self, settings: &SettingsSnapshot) {
         let next = build_http_client(settings);
-        *write_or_recover(&self.http) = next;
+        {
+            let mut slot = write_or_recover(&self.http);
+            let probe = Arc::clone(&slot.probe);
+            *slot = HttpSlot::new(next, settings);
+            slot.probe = Arc::clone(&probe);
+            if slot.system_sig.is_some() {
+                slot.system_sig = Some(probe());
+            }
+        }
         let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
         tracing::info!(
             "[net] 代理口径：{}",
@@ -1980,10 +2058,30 @@ impl Stores {
     ///
     /// 竞技场期间每帧都走：表已齐 / 拉取在途（绝大多数帧）只取读锁就返回，真要认领才取写锁
     /// 并在写锁里复核（A2-04 = C1-02：每帧一个 cloud_state 写者是锁环里常驻的那一方）。
+    ///
+    /// B4-05：某一档刚失败过（[`ARENA_CLASS_FETCH_COOLDOWN_MS`] 内）就不认领那一档。
     pub fn claim_arena_class_fetch(&self, class_ctx: &str, key: &str) -> Option<(bool, bool)> {
+        self.claim_arena_class_fetch_at(class_ctx, key, Clock::System.now_ms())
+    }
+
+    /// [`Stores::claim_arena_class_fetch`] 的可注入时刻版。
+    pub fn claim_arena_class_fetch_at(
+        &self,
+        class_ctx: &str,
+        key: &str,
+        now: i64,
+    ) -> Option<(bool, bool)> {
+        let cooling = |state: &CloudState, mode: &str| {
+            state
+                .arena_class_failed_at
+                .get(&format!("{mode}|{key}"))
+                .is_some_and(|at| now - *at < ARENA_CLASS_FETCH_COOLDOWN_MS)
+        };
         let unclaimed = |state: &CloudState| {
-            let need_normal = !state.arena_by_class_normal.contains_key(class_ctx);
-            let need_ug = !state.arena_by_class_ug.contains_key(class_ctx);
+            let need_normal = !state.arena_by_class_normal.contains_key(class_ctx)
+                && !cooling(state, "arena");
+            let need_ug =
+                !state.arena_by_class_ug.contains_key(class_ctx) && !cooling(state, "underground");
             ((need_normal || need_ug) && state.arena_class_fetch_key != key)
                 .then_some((need_normal, need_ug))
         };
@@ -1992,6 +2090,52 @@ impl Stores {
         let need = unclaimed(&state)?;
         state.arena_class_fetch_key = key.to_string();
         Some(need)
+    }
+
+    /// 职业分表一轮拉取回来（锁内只做内存写）：成功的装表、失败的记冷却（B4-05），清在途键。
+    /// 返回是否装了新表。`requested` 是认领时两档各要不要拉。
+    pub fn finish_arena_class_fetch(
+        &self,
+        class_ctx: &str,
+        key: &str,
+        requested: (bool, bool),
+        fetched: (
+            Option<IndexMap<String, ArenaCardCloudStat>>,
+            Option<IndexMap<String, ArenaCardCloudStat>>,
+        ),
+        now: i64,
+    ) -> bool {
+        let mut changed = false;
+        let mut state = write_or_recover(&self.cloud_state);
+        for (mode, wanted, table) in [
+            ("arena", requested.0, fetched.0),
+            ("underground", requested.1, fetched.1),
+        ] {
+            if !wanted {
+                continue;
+            }
+            let failed_key = format!("{mode}|{key}");
+            match table.filter(|m| !m.is_empty()) {
+                Some(m) => {
+                    let slot = if mode == "arena" {
+                        &mut state.arena_by_class_normal
+                    } else {
+                        &mut state.arena_by_class_ug
+                    };
+                    slot.insert(class_ctx.to_string(), m);
+                    state.arena_class_failed_at.shift_remove(&failed_key);
+                    changed = true;
+                }
+                None => {
+                    // 职业表失败保持 global，不打断选秀（TS 的 catch 分支）；冷却期内不再重打
+                    state.arena_class_failed_at.insert(failed_key, now);
+                }
+            }
+        }
+        if state.arena_class_fetch_key == key {
+            state.arena_class_fetch_key.clear();
+        }
+        changed
     }
 
     /// 合并窗到期了吗（[`spawn_flush_loop`] 每拍问一次）。到期即消费掉。
@@ -3151,6 +3295,93 @@ fn constructed_view(state: &CloudState) -> Value {
 
 /* ───────────────────────── 取数客户端 ───────────────────────── */
 
+/// 系统代理签名的最短比对间隔（B4-07）。
+const PROXY_PROBE_INTERVAL_MS: i64 = 2_000;
+
+/// 取数客户端槽位：客户端 + 建它时的代理设置 + 「跟随系统代理」时的系统代理签名（B4-07）。
+struct HttpSlot {
+    client: Arc<dyn HttpClient>,
+    proxy_mode: String,
+    proxy_url: String,
+    /// 只有按「跟随系统代理」建的客户端才有；手动 / 直连为 `None`（不必比对）。
+    system_sig: Option<String>,
+    /// 读系统代理签名（生产：[`system_proxy_signature`]；测试可换）。
+    probe: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+impl std::fmt::Debug for HttpSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpSlot")
+            .field("proxy_mode", &self.proxy_mode)
+            .field("system_sig", &self.system_sig)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HttpSlot {
+    fn new(client: Arc<dyn HttpClient>, settings: &SettingsSnapshot) -> Self {
+        let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
+        let follows_system = config.mode == Some("system");
+        let probe: Arc<dyn Fn() -> String + Send + Sync> = Arc::new(system_proxy_signature);
+        Self {
+            client,
+            proxy_mode: settings.proxy_mode.clone(),
+            proxy_url: settings.proxy_url.clone(),
+            system_sig: follows_system.then(|| probe()),
+            probe,
+        }
+    }
+}
+
+/// 系统代理签名（B4-07）：Windows 读 `HKCU\…\Internet Settings` 的
+/// `ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`（reqwest 读前三个；
+/// PAC 它不认，但变化同样值得重建一次并在日志里说明）；其它平台读代理环境变量。
+#[cfg(windows)]
+fn system_proxy_signature() -> String {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+    else {
+        return String::new();
+    };
+    let enable: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    let server: String = key.get_value("ProxyServer").unwrap_or_default();
+    let bypass: String = key.get_value("ProxyOverride").unwrap_or_default();
+    let pac: String = key.get_value("AutoConfigURL").unwrap_or_default();
+    format!("enable={enable}|server={server}|bypass={bypass}|pac={pac}")
+}
+
+#[cfg(not(windows))]
+fn system_proxy_signature() -> String {
+    [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ]
+    .iter()
+    .map(|k| format!("{k}={}", std::env::var(k).unwrap_or_default()))
+    .collect::<Vec<_>>()
+    .join("|")
+}
+
+/// 日志用：签名里带 PAC 时点明「PAC 不支持」（reqwest 不读 `AutoConfigURL`，TS 走 Electron 认 PAC）。
+fn describe_system_proxy(sig: &str) -> String {
+    let pac = sig
+        .split('|')
+        .find_map(|kv| kv.strip_prefix("pac="))
+        .filter(|v| !v.is_empty());
+    match pac {
+        Some(url) => format!("{sig}；系统代理用 PAC（{url}），本程序不解析 PAC，按直连 / ProxyServer 出网"),
+        None => sig.to_string(),
+    }
+}
+
 /// 按设置里的代理口径建一个 [`HttpClient`]。
 ///
 /// `proxyMode = manual` 且地址合法 → 走该代理；`direct` → 不走代理；
@@ -3622,21 +3853,13 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
         };
         let fetched = (normal, ug);
         let committed = stores.commit_cloud_round(round, false, || {
-            let mut changed = false;
-            let mut state = write_or_recover(&stores.cloud_state);
-            if let Some(m) = fetched.0.filter(|m| !m.is_empty()) {
-                state.arena_by_class_normal.insert(class_ctx.clone(), m);
-                changed = true;
-            }
-            if let Some(m) = fetched.1.filter(|m| !m.is_empty()) {
-                state.arena_by_class_ug.insert(class_ctx.clone(), m);
-                changed = true;
-            }
-            // 职业表失败保持 global，不打断选秀（TS 的 catch 分支）
-            if state.arena_class_fetch_key == key {
-                state.arena_class_fetch_key.clear();
-            }
-            changed
+            stores.finish_arena_class_fetch(
+                &class_ctx,
+                &key,
+                (need_normal, need_ug),
+                fetched,
+                Clock::System.now_ms(),
+            )
         });
         if committed == Some(true) {
             stores.bump_arena_revision();
@@ -3766,6 +3989,8 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         if outcome.action == CloudRoundAction::RetryAll {
             state.retry.next_delay_ms();
             tracing::warn!("[cloud] 本轮全失败，进入退避重试");
+            // B4-07：可能是系统代理刚变（开机自启早于代理软件）——下一轮出网前立即重新比对
+            stores.recheck_system_proxy();
             // 全失败：只推进退避，不抬云代际（与改前同口径）
             return false;
         }
@@ -3792,6 +4017,8 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
             state.arena_by_class_normal.clear();
             state.arena_by_class_ug.clear();
             state.arena_class_fetch_key.clear();
+            // 新一轮全局表到手：上游可能已补上职业表，冷却一并作废（至多 12 h 一次）
+            state.arena_class_failed_at.clear();
         }
         if archetypes.is_some() {
             state.archetypes = archetypes;
