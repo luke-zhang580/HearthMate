@@ -401,6 +401,9 @@ pub struct Engine {
     arena_dropped: usize,
     /// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13，进 `hs.logIngestError`）。
     power_silence: tail::PowerSilenceMonitor,
+    /// 上次交给驱动方的 `hs.logIngestError`（IR-D-01：翻转即要广播，见
+    /// [`Engine::take_ingest_changed_at`]）。
+    ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
@@ -628,6 +631,7 @@ impl Engine {
             arena_events: VecDeque::new(),
             arena_dropped: 0,
             power_silence: tail::PowerSilenceMonitor::default(),
+            ingest_published: None,
             deck_blocks: Vec::new(),
             arena_draft_mode: None,
             log_anchor_ms: anchor,
@@ -953,8 +957,31 @@ impl Engine {
     /* ────────────────────── 出口 ────────────────────── */
 
     /// 取走「自上次以来 `onChange` 触发过没有」（驱动方据此决定要不要广播）。
+    ///
+    /// 另把 `hs.logIngestError` 的翻转算进来（IR-D-01，见 [`Engine::take_ingest_changed_at`]）。
     pub fn take_changed(&mut self) -> bool {
-        self.signals.changed.swap(false, Ordering::AcqRel)
+        self.take_changed_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::take_changed`] 的可测版本：`now` 由调用方给（引擎定时器用上下文注入的时钟）。
+    pub fn take_changed_at(&mut self, now: i64) -> bool {
+        let changed = self.signals.changed.swap(false, Ordering::AcqRel);
+        let ingest = self.take_ingest_changed_at(now);
+        changed || ingest
+    }
+
+    /// `hs.logIngestError` 与上次交给驱动方的值不同吗（取走即记账，IR-D-01）。
+    ///
+    /// 这一项在装帧时现算（watcher 降级 + 解析异常 + GAMEPLAY 无事件 + 竞技场积压），其中
+    /// 「GAMEPLAY 有行无事件」（B1-13）按时间到点成立，而它的触发条件恰好是 tracker 零事件——
+    /// `on_change` 从不触发。不在这里比对，告警成立 / 消失都没有任何路径推帧。
+    pub fn take_ingest_changed_at(&mut self, now: i64) -> bool {
+        let current = self.log_ingest_error_at(now);
+        if current == self.ingest_published {
+            return false;
+        }
+        self.ingest_published = current;
+        true
     }
 
     /// 取走待落库的战绩（→ `Stores::on_match`）。
@@ -1522,7 +1549,9 @@ pub fn engine_timers_step<R: tauri::Runtime>(
         .engine()
         .with(|e| {
             let fired = e.tick_timers(now);
-            fired || e.take_changed()
+            // IR-D-01：日志告警按注入时钟到点翻转也算变化
+            let changed = e.take_changed_at(now);
+            fired || changed
         })
         .unwrap_or(false);
     let drained = crate::app::drain_engine(app);

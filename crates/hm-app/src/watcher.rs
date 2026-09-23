@@ -765,11 +765,11 @@ impl LogWatcher {
             ],
         );
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
-            // 无新行：仅在故障文案变化时才广播
+            // 无新行：仅在 `hs.logIngestError` 变化时才广播（IR-D-01：与上次交给驱动方的值比，
+            // 不只比同一拍前后——解析计数 / GAMEPLAY 无事件告警按时间到点的翻转也要推帧）
             let changed = with_engine(app, |e| {
-                let before = e.log_ingest_error();
                 e.set_watcher_error(watcher_error.clone());
-                before != e.log_ingest_error()
+                e.take_ingest_changed_at(now)
             })
             .unwrap_or(false);
             if changed {
@@ -787,7 +787,7 @@ impl LogWatcher {
                 e.feed_arena(&arena_lines, false, now);
             }
             e.feed_batches(&batches, false);
-            e.take_changed()
+            e.take_changed_at(now)
         })
         .unwrap_or(false);
         // 落库链在锁外（战绩 / 竞技场事件 / 开局码都在这一步真正进存储）
