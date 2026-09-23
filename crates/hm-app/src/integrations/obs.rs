@@ -269,6 +269,25 @@ pub fn obs_record_transition(
     }
 }
 
+/// 断线重连后按实况收敛所有权（IR-D-08）。
+///
+/// `owned` 是 [`run_session`] 唯一的所有权位；断线期间没法观察对端，`obs_task` 的每次
+/// 重连此前都会新起一份 `run_session`，把它清零——如果 OBS 那头其实还在录（断线只是
+/// WebSocket 掉线，录像本身没停），重连后第一拍会把「我们自己开的录像」误判成「他人
+/// 录像」（`start_recording` 的 `!*owned` 分支），终局也不会再发 `StopRecord`（`stop_recording`
+/// 的 `!*owned` 直接放行），录像就此失控地一直录到用户手动停。
+///
+/// 返回 `(owned, foreign_recording)`：
+/// - 断线前是我们的、重连后仍在录 → 仍是我们的，不提示「他人录像」；
+/// - 断线前是我们的、重连后已经不在录了（对端 / 用户手动停掉）→ 所有权作废；
+/// - 断线前不是我们的 → 维持原判：在录就是他人录像，不认领。
+#[must_use]
+fn reconcile_after_reconnect(owned_prev: bool, active: bool) -> (bool, bool) {
+    // TODO(IR-D-08)：现状——重连一律清零所有权，不看断线前的状态（`owned_prev` 暂未用上）。
+    let _ = owned_prev;
+    (false, active)
+}
+
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
 /// `obs.ts:100 obsClientConfigFromSettings` 的产物。
@@ -747,10 +766,11 @@ mod tests {
         obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth, obs_effective_in_game,
         obs_escalate_on_latch, obs_process_allows_recording, obs_record_transition,
         obs_should_clear_awaiting_fresh, obws_close_code_matches_ts, parse_obs_endpoint,
-        settle_awaiting_fresh, ObsConfig, ObsIntegration, ObsRecordAction, ObsStatus,
-        OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED,
-        OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
-        OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
+        reconcile_after_reconnect, settle_awaiting_fresh, ObsConfig, ObsIntegration,
+        ObsRecordAction, ObsStatus, OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED,
+        OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS,
+        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS,
+        OBS_STOP_DELAY_MS,
     };
 
     /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算）。
@@ -936,6 +956,31 @@ mod tests {
             obs_record_transition(false, false, true),
             ObsRecordAction::None
         );
+    }
+
+    /// IR-D-08：断线重连要按实况收敛所有权，而不是一律清零——否则我们自己开的录像
+    /// 在重连后第一拍会被误判成「他人录像」，终局也不会再发 `StopRecord`。
+    #[test]
+    fn reconnect_keeps_ownership_when_still_recording() {
+        // 断线前是我们开的、重连后 OBS 还在录：仍然是我们的，不提示「他人录像」
+        assert_eq!(reconcile_after_reconnect(true, true), (true, false));
+    }
+
+    #[test]
+    fn reconnect_drops_ownership_when_recording_already_stopped() {
+        // 断线前是我们开的，重连时录像已经停了（对端 / 用户手动停掉）：所有权作废
+        assert_eq!(reconcile_after_reconnect(true, false), (false, false));
+    }
+
+    #[test]
+    fn reconnect_flags_foreign_recording_when_never_owned() {
+        // 断线前不是我们的，重连后发现在录：维持原判，提示他人录像、不认领
+        assert_eq!(reconcile_after_reconnect(false, true), (false, true));
+    }
+
+    #[test]
+    fn reconnect_stays_idle_when_nothing_recording() {
+        assert_eq!(reconcile_after_reconnect(false, false), (false, false));
     }
 
     #[test]
