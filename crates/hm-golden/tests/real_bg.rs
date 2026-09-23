@@ -184,9 +184,8 @@ fn finished(case: &str) -> Arc<Finished> {
 /// 三份整局日志都只投出一条战绩，模式、本地玩家名与日志一致。
 #[test]
 fn real_logs_record_exactly_one_match() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     for (case, game_type, my_name) in [
         ("real-bg-139963", "GT_BATTLEGROUNDS", "MuNGGG#2882"),
         ("real-bg-36393", "GT_BATTLEGROUNDS", "BehEh#1355"),
@@ -205,9 +204,8 @@ fn real_logs_record_exactly_one_match() {
 /// 回合号就是 GameEntity 的 TURN：139963 第 12983 行才进入 TURN 10。
 #[test]
 fn game_turn_follows_game_entity_turn() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     assert_eq!(r.game().turn, 9);
     assert!(r.game().in_game);
@@ -232,9 +230,8 @@ fn my_hero_ids(bg: &BgVM) -> Vec<String> {
 /// 139963 第 159–202 行 4 名候选进我方手牌（273–278 行的三选一 Choices 同样列出这 4 名）。
 #[test]
 fn hero_picks_are_offered_while_placeholder_is_in_play() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-pick");
     let picks: Vec<String> = r
         .bg()
@@ -265,9 +262,8 @@ fn hero_picks_are_offered_while_placeholder_is_in_play() {
 /// B3-02：选定的英雄（139963 第 445 行 93 号进 PLAY）才是我方英雄，战绩也记它。
 #[test]
 fn chosen_hero_replaces_placeholder_everywhere() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     for (case, hero) in [
         ("real-bg-139963", "TB_BaconShop_HERO_49_SKIN_A"),
         ("real-bg-36393", "TB_BaconShop_HERO_38"),
@@ -292,9 +288,8 @@ fn chosen_hero_replaces_placeholder_everywhere() {
 /// （40 血，第 4 名出局）。以前血线恒为占位的 40。
 #[test]
 fn chosen_hero_health_is_tracked_to_elimination() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-36393");
     let bg = r.bg();
     let mine = bg
@@ -315,9 +310,8 @@ fn chosen_hero_health_is_tracked_to_elimination() {
 /// 我方场上 BGS_055×2、BG21_029、BGS_001、BG_TID_713×2、BGS_127，手牌空（gt.py 核对）。
 #[test]
 fn pool_holding_matches_board_in_shop_phase() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     // 2022 年的随从多数已不在随包卡库（2026）的池里，直接核对占用记账本身
     let mut seen: Vec<(String, i64)> = r
@@ -421,9 +415,8 @@ fn owned(list: &[(&str, i64)]) -> Vec<(String, i64)> {
 /// 与克尔苏加德，共 17 行。
 #[test]
 fn lobby_heroes_one_row_per_player_id() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963");
     let mut rows: Vec<(String, Option<i64>)> = r
         .bg()
@@ -454,9 +447,8 @@ fn lobby_heroes_one_row_per_player_id() {
 /// 第 4595 行叫「Gvr」。以前所有行的名字都是「The Innkeeper」，对手 MMR 永远查不到。
 #[test]
 fn opponent_names_come_from_seat_renames() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     let bg = r.bg();
     let name_of = |hero: &str| {
@@ -483,9 +475,8 @@ fn opponent_names_come_from_seat_renames() {
 /// （TB_BaconShop_HERO_75），以前它永远对不上 controller，下个对手从不高亮。
 #[test]
 fn next_opponent_is_highlighted_by_lobby_id() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     let flagged: Vec<String> = r
         .bg()
@@ -503,9 +494,8 @@ fn next_opponent_is_highlighted_by_lobby_id() {
 /// - 交手对手 8 号的阵容是座位上开战时新建的 BG23_000（3751 行），首攻即冻结。
 #[test]
 fn combat_phase_follows_game_entity_turn_parity() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-combat");
     assert_eq!(r.game().turn, 4);
     assert!(!r.game().my_turn, "战斗回合不是我方回合");
@@ -540,9 +530,8 @@ fn combat_phase_follows_game_entity_turn_parity() {
 /// 双方 `CURRENT_PLAYER` 已交接（座位此时叫「LadyGagaFTW」之后的新名字），`myTurn` 转为假。
 #[test]
 fn shop_phase_tracks_seat_minions() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let mut r = Replay::open("real-bg-139963-shop");
     r.feed_through(11200);
     assert!(r.game().my_turn, "商店阶段是我方回合");
@@ -572,9 +561,8 @@ fn shop_phase_tracks_seat_minions() {
 /// `COPIED_FROM_ENTITY_ID`，第 11467 行（TURN 7 商店末尾）场上 GVG_085、ICC_038、BGS_025、CFM_315、CFM_315t。
 #[test]
 fn pool_holding_survives_combat_copies() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let mut r = Replay::open("real-bg-139963");
     r.feed_through(32172);
     assert_eq!(
@@ -608,9 +596,8 @@ fn pool_holding_survives_combat_copies() {
 /// 四支队伍来自英雄实体的 `BACON_DUO_TEAM_ID`。整局 8 行，一人一行。
 #[test]
 fn duo_teams_come_from_bacon_duo_tags() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-duo-206605");
     let bg = &r.session;
     assert_eq!(bg.bg_teammate_of(2), 3, "我的队友");
@@ -646,9 +633,8 @@ fn duo_teams_come_from_bacon_duo_tags() {
 /// 以前槽位、候选、副本全算作已拥有（本局累计出几十条）。
 #[test]
 fn my_trinkets_are_the_chosen_ones_in_play() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let r = finished("real-bg-duo-206605");
     let mine: Vec<String> = r
         .bg()
@@ -669,9 +655,8 @@ fn my_trinkets_are_the_chosen_ones_in_play() {
 /// B3-06：单人局的随从池不列 Duo 专属随从（随包快照 build 251952 里 28 张 `BGDUO*`）；Duo 局照列。
 #[test]
 fn solo_pool_has_no_duo_exclusive_minions() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let duo_ids = |case: &str| -> usize {
         finished(case)
             .pool()
@@ -689,9 +674,8 @@ fn solo_pool_has_no_duo_exclusive_minions() {
 /// 恒记 WON。单人第 4 名（36393）仍是前四算胜。
 #[test]
 fn duo_result_uses_top_two_cutoff() {
-    if !hm_golden::golden_available() {
-        return;
-    }
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
     let duo = &finished("real-bg-duo-206605").records()[0];
     assert_eq!(duo.bg_place, Some(4));
     assert_eq!(duo.result, "LOST");

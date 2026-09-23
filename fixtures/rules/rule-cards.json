@@ -1973,6 +1973,18 @@
       "text": "Shatter Draw 3 minions. Give minions in your hand +2/+2."
     },
     {
+      "id": "CATA_EVENT_110",
+      "name": "Dragon Soul, Shattered",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "referencedTags": ["START_OF_GAME_KEYWORD"],
+      "rarity": "LEGENDARY",
+      "set": "EVENT",
+      "collectible": true,
+      "text": "Start of Game : Break into 6 Essences. Adjoining Essences are cast together."
+    },
+    {
       "id": "CFM_026",
       "name": "Hidden Cache",
       "type": "SPELL",
@@ -4785,6 +4797,18 @@
       "text": "Choose One - Discover a Mage spell; or Discover a Druid spell."
     },
     {
+      "id": "EDR_873",
+      "name": "Envoy of the Glade",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Battlecry: Transform all Neutral cards in your deck into random Druid ones."
+    },
+    {
       "id": "EDR_888",
       "name": "Malorne the Waywatcher",
       "type": "MINION",
@@ -5035,6 +5059,18 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "Combo: Add a random Combo card to your hand."
+    },
+    {
+      "id": "ETC_080",
+      "name": "E.T.C., Band Manager",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY", "DISCOVER"],
+      "rarity": "LEGENDARY",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "While building your deck, assemble a band of 3 cards. Battlecry: Discover one!"
     },
     {
       "id": "ETC_082",
@@ -7204,6 +7240,18 @@
       "text": "Deathrattle: If your deck has no Neutral cards, get a random Paladin card. It costs (2) less."
     },
     {
+      "id": "JAIL_397",
+      "name": "Commander Beatrix",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "PALADIN",
+      "mechanics": ["START_OF_GAME_KEYWORD", "TAUNT"],
+      "rarity": "LEGENDARY",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Taunt While building your deck, pick a 2-Cost minion. Ten copies join your deck!"
+    },
+    {
       "id": "JAIL_407",
       "name": "Vanessa the Ringleader",
       "type": "MINION",
@@ -7302,6 +7350,18 @@
       "text": "Get two random 4-Cost spells. Reduce their Costs by (2)."
     },
     {
+      "id": "JAIL_719",
+      "name": "Irida Sinseeker",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["BATTLECRY", "LIFESTEAL"],
+      "rarity": "LEGENDARY",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Lifesteal . Battlecry: Send your deck to the Void, except 1 card. At the start of your turns, get two cards from the Void."
+    },
+    {
       "id": "JAIL_732",
       "name": "Void Soul",
       "type": "SPELL",
@@ -7336,6 +7396,19 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Battlecry: Get a random spell that costs (5) or more. If your deck started with no spells, it costs (5) less."
+    },
+    {
+      "id": "JAIL_831",
+      "name": "King of the Underbelly",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "HUNTER",
+      "mechanics": ["BATTLECRY", "DISCOVER"],
+      "races": ["BEAST"],
+      "rarity": "LEGENDARY",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "While building your deck, pick 3 contraband Beasts. Battlecry: Discover one. It costs (3) less."
     },
     {
       "id": "JAIL_866",
@@ -11519,6 +11592,18 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Battlecry: If you've cast a spell while holding this, Discover a card from your deck."
+    },
+    {
+      "id": "TOY_330",
+      "name": "Zilliax Deluxe 3000",
+      "type": "MINION",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "races": ["MECHANICAL"],
+      "rarity": "LEGENDARY",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "While building your deck, customize your very own Zilliax Deluxe 3000!"
     },
     {
       "id": "TOY_352",
