@@ -35,6 +35,7 @@ import {
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
+  sceneI18nKey,
   synergyKeySet,
   turnChimeVolume,
 } from '../../shared/overlay.js';
@@ -693,10 +694,17 @@ function applyPhase(s: AppSettings): void {
   const stateLine = card.querySelector<HTMLElement>('.state');
   if (stateLine) {
     stateLine.replaceChildren();
+    // IR-H-05：`hs.scene` 是内部枚举（"HUB" / "GAMEPLAY" …），此前原样拼进等待卡上屏；
+    // 状态页的 sceneLabel（app.ts）已经在做本地化回显，这里改走同一份 scene.* 字典
+    // （单源 shared/overlay.sceneI18nKey），缺译时回退「未知场景（原值）」而不是裸英文。
+    const sceneText = scene
+      ? (state?.i18n[sceneI18nKey(scene)] ??
+        fmtOr('scene.unknown', 'Unknown scene ({raw})', { raw: scene }))
+      : '';
     const text = waiting
       ? running
-        ? scene
-          ? `${t('waiting.running')} · ${scene}`
+        ? sceneText
+          ? `${t('waiting.running')} · ${sceneText}`
           : t('waiting.running')
         : t('waiting.notRunning')
       : t('waiting.noDeckCoach');

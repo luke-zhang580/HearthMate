@@ -568,7 +568,9 @@ async function recheckStatus(): Promise<void> {
   if (state?.hs.logConfigError)
     toast('err', fmt('logConfig.error', { err: state.hs.logConfigError }));
   else if (state?.hs.logConfigChanged) toast('warn', t('logConfig.stillPending'));
-  else toast('ok', t('logConfig.ok'));
+  // IR-H-06：`logConfig.ok` 是状态行里的短值（「正常」），拿来单独当 toast 正文时看不出
+  // 是哪件事正常——重探成功换一句完整话，状态行继续用短值
+  else toast('ok', t('logConfig.recheckOk'));
 }
 
 /** 侧车「重试」：关掉再打开内存侧车，触发主进程重新附加 */

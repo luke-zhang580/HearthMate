@@ -292,6 +292,20 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
           (last?.textContent ?? '').includes(ZH['logConfig.stillPending']!),
           last?.textContent ?? '',
         );
+        // IR-H-06：真的重启成功（changed:false）时，toast 得是完整句，不能只有「正常」一词
+        h.bridge.reply('recheckLogConfig', () =>
+          Promise.resolve({ ok: true, changed: false, error: null }),
+        );
+        h.bridge.reply('getState', () => {
+          h.bridge.state = baseState({}, h.bridge.state.seq + 1);
+          return Promise.resolve(h.bridge.state);
+        });
+        (row().querySelector('.kv-act button') as unknown as HTMLElement).click();
+        await flush();
+        const success = ctx.document.querySelector('#toast-host .toast:last-child');
+        const successText = success?.textContent ?? '';
+        assert.ok(successText.includes(ZH['logConfig.recheckOk']!), successText);
+        assert.ok(!successText.includes(ZH['logConfig.ok']!), successText);
         h.bridge.reply('getState', () => Promise.resolve(h.bridge.state));
       },
     );
@@ -423,6 +437,24 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       );
       assert.ok(row.classList.contains('info'), '追赶是过程提示，不计入待处理');
       assert.ok(h.el('.status-hero').classList.contains('ok'));
+      h.show(baseState());
+    });
+
+    await t.test('IR-H-07：衍生关系刷新失败一行不重复「衍生关系」三个字', () => {
+      h.show(
+        baseState({
+          cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
+        }),
+      );
+      const row = h.el('#st-related-row');
+      assert.equal(row.classList.contains('hidden'), false);
+      const label = (row.querySelector('.k')?.textContent ?? '').trim();
+      const value = h.text('#st-related');
+      assert.equal(label, ZH['status.related']);
+      // 修前：value 是「衍生关系刷新失败：…」，与行首的「衍生关系」标签拼在一起变成
+      // 「衍生关系：衍生关系刷新失败：…」——同一个词出现两次
+      assert.ok(!value.includes(ZH['status.related']!), `一行里 label 与 value 重复：${value}`);
+      assert.ok(value.includes('getaddrinfo ENOTFOUND'));
       h.show(baseState());
     });
 
