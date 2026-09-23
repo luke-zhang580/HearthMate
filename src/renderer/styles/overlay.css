@@ -2154,3 +2154,10 @@ body.solo-panel .resize-grip {
 .ohm-chips .ohm-chip.aged .ohm-turn {
   color: var(--hm-text-3);
 }
+
+/* 对手牌库推测（WP-4A / F1-09）：按基础费用下回合打不出的只压暗卡名与概率——
+   是提示，不是「这张牌不可能出现」，所以不按 .depleted 整行压掉 */
+.row.guess-unplayable .name,
+.row.guess-unplayable .pct {
+  color: var(--hm-text-3);
+}
