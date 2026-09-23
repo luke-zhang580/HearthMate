@@ -285,3 +285,26 @@ test('状态页结论条文案保持横向，不被按钮挤成竖排', () => {
   assert.match(block, /white-space:\s*nowrap/, '结论文案必须 nowrap，否则中文会按单字竖折');
   assert.match(block, /flex:\s*1 0 auto/, '结论文案不得 flex:1（basis 0% 会被按钮挤没）');
 });
+
+/* ───────────────────────── IR-H-01：主窗对话框贴左上角 ───────────────────────── */
+
+test('IR-H-01：main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margin:auto}`，dialog.hm-modal 必须显式声明居中', () => {
+  const reset = read('src/renderer/styles/main.css');
+  const resetAt = reset.indexOf('* {');
+  assert.ok(resetAt > 0, 'main.css 缺全局 * 清零规则，扫描不作数（回归根因）');
+  const resetBlock = reset.slice(resetAt, reset.indexOf('}', resetAt));
+  assert.match(resetBlock, /margin:\s*0;/, 'main.css 的全局清零规则变了，IR-H-01 的根因假设不成立');
+
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('dialog.hm-modal {');
+  assert.ok(at > 0, 'components-main.css 缺 dialog.hm-modal');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 20, 'dialog.hm-modal 规则体扫空了，断言不作数');
+  // `dialog.hm-modal`（0-1-1）比 `*`（0-0-0）更具体，显式 margin:auto 能找回 UA 的居中，
+  // 不用去动 main.css 的全局清零（那条规则本身没有错——只是压过了它够不到的 UA 默认值）。
+  assert.match(
+    block,
+    /margin:\s*auto;/,
+    'dialog.hm-modal 缺显式 margin:auto——所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）会贴在视口左上角，盖住侧栏',
+  );
+});
