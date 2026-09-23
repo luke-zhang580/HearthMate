@@ -470,6 +470,15 @@ impl BgOps {
                 self.note_my_trinket(*entity_id, card_id, ctx);
             }
         }
+        // B3-09：英雄候选重掷是 CHANGE_ENTITY 改写同一实体（手牌区），候选表跟着换
+        if zone == "HAND"
+            && self.session.bg_hero_picks.contains_key(entity_id)
+            && (card_type == Some("HERO") || looks_like_bg_hero(card_id))
+        {
+            self.session
+                .bg_hero_picks
+                .insert(*entity_id, card_id.clone());
+        }
         if zone != "PLAY" {
             return;
         }
@@ -4222,6 +4231,32 @@ mod tests {
             .map(|t| t.card_id)
             .collect();
         assert_eq!(row, vec!["BG30_MagicItem_426"], "英雄行同一份");
+    }
+
+    /// B3-09：候选 92 从 `TB_BaconShop_HERO_23` 重掷成 `BG22_HERO_003`（CHANGE_ENTITY 改写同一实体），
+    /// 候选表要跟着换；以前只看 zone 事件，仍显示旧英雄与旧的云端场均。
+    #[test]
+    fn hero_pick_reroll_updates_candidate() {
+        let db = FakeDb::default();
+        let mut h = Harness::new("GT_BATTLEGROUNDS");
+        h.feed(
+            &db,
+            &hero_zone(91, "TB_BaconShop_HERO_67", 1, "CREATED", "HAND"),
+        );
+        h.feed(
+            &db,
+            &hero_zone(92, "TB_BaconShop_HERO_23", 1, "CREATED", "HAND"),
+        );
+        h.feed(&db, &reveal(92, "BG22_HERO_003", 1, "HAND", true));
+        let mut picks: Vec<&str> = h
+            .ops
+            .session()
+            .bg_hero_picks
+            .values()
+            .map(String::as_str)
+            .collect();
+        picks.sort_unstable();
+        assert_eq!(picks, vec!["BG22_HERO_003", "TB_BaconShop_HERO_67"]);
     }
 
     /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
