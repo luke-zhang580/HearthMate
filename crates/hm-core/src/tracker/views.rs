@@ -34,11 +34,20 @@ pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option
     })
 }
 
-/// TS `src/shared/overlay/counters.ts:77 remainingMana`。
+/// TS `src/shared/overlay/counters.ts:77 remainingMana`（IR-A2-02：纳入临时水晶与过载锁定，
+/// 口径 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED − OVERLOAD_LOCKED`）。
 #[must_use]
-pub fn remaining_mana(resources: Option<i64>, used: Option<i64>) -> Option<i64> {
+pub fn remaining_mana(
+    resources: Option<i64>,
+    temp: Option<i64>,
+    used: Option<i64>,
+    overload_locked: Option<i64>,
+) -> Option<i64> {
     let resources = resources?;
-    Some((resources - used.unwrap_or(0).max(0)).max(0))
+    let temp = temp.unwrap_or(0).max(0);
+    let used = used.unwrap_or(0).max(0);
+    let overload_locked = overload_locked.unwrap_or(0).max(0);
+    Some((resources + temp - used - overload_locked).max(0))
 }
 
 /// TS `sideGraveVM`。
@@ -395,11 +404,32 @@ mod tests {
 
     #[test]
     fn remaining_mana_clamps() {
-        assert_eq!(remaining_mana(None, Some(1)), None);
-        assert_eq!(remaining_mana(Some(10), None), Some(10));
-        assert_eq!(remaining_mana(Some(10), Some(3)), Some(7));
-        assert_eq!(remaining_mana(Some(2), Some(9)), Some(0));
-        assert_eq!(remaining_mana(Some(2), Some(-5)), Some(2));
+        assert_eq!(remaining_mana(None, None, Some(1), None), None);
+        assert_eq!(remaining_mana(Some(10), None, None, None), Some(10));
+        assert_eq!(remaining_mana(Some(10), None, Some(3), None), Some(7));
+        assert_eq!(remaining_mana(Some(2), None, Some(9), None), Some(0));
+        assert_eq!(remaining_mana(Some(2), None, Some(-5), None), Some(2));
+    }
+
+    /// IR-A2-02：临时水晶加回来，过载锁定扣掉；两者都缺省时口径不变。
+    #[test]
+    fn remaining_mana_covers_temp_resources_and_overload_locked() {
+        assert_eq!(remaining_mana(Some(2), Some(1), None, None), Some(3), "硬币后 +1");
+        assert_eq!(
+            remaining_mana(Some(7), None, None, Some(2)),
+            Some(5),
+            "过载锁定 2 点要扣"
+        );
+        assert_eq!(
+            remaining_mana(Some(7), Some(1), Some(3), Some(2)),
+            Some(3),
+            "四项同时生效：7+1-3-2"
+        );
+        assert_eq!(
+            remaining_mana(Some(2), Some(-5), None, Some(-1)),
+            Some(2),
+            "负值一律钳到 0 再参与运算"
+        );
     }
 
     #[test]

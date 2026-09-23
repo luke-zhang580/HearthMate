@@ -2155,6 +2155,8 @@ impl PowerLogParser {
             | "NUM_TIMES_HERO_POWER_USED_THIS_GAME"
             | "RESOURCES"
             | "RESOURCES_USED"
+            // IR-A2-02：硬币 / 激活后的临时水晶，不转发会导致剩余法力少报
+            | "TEMP_RESOURCES"
             // B3-16：战棋下回合金币 / 血宝石的真实标签名（HearthDb）
             | "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"
             | "BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN"

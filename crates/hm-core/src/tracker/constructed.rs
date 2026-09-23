@@ -957,6 +957,10 @@ impl Tracker {
         if tag == "RESOURCES_USED" && !self.bg.bg_mode {
             self.cs.mana_used.insert(player_id, value);
         }
+        // IR-A2-02：硬币 / 激活后的临时水晶，剩余法力要把它加回来。
+        if tag == "TEMP_RESOURCES" && !self.bg.bg_mode {
+            self.cs.temp_mana.insert(player_id, value);
+        }
         if tag == "CURRENT_SPELLPOWER" && !self.bg.bg_mode {
             self.cs.spell_power.insert(player_id, value);
         }

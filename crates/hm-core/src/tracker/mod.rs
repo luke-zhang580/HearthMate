@@ -1411,11 +1411,15 @@ impl Tracker {
             let my_pid = self.cs.my_player_id;
             let my_mana = views::remaining_mana(
                 self.cs.mana.get(&my_pid).copied(),
+                self.cs.temp_mana.get(&my_pid).copied(),
                 self.cs.mana_used.get(&my_pid).copied(),
+                self.cs.overload_locked.get(&my_pid).copied(),
             );
             let opp_mana = views::remaining_mana(
                 self.cs.mana.get(&opp_pid).copied(),
+                self.cs.temp_mana.get(&opp_pid).copied(),
                 self.cs.mana_used.get(&opp_pid).copied(),
+                self.cs.overload_locked.get(&opp_pid).copied(),
             );
             if let Some(m) = mine {
                 vm.my_hero_hp = Some(m.hp);
