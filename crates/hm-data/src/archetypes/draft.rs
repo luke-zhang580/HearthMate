@@ -421,7 +421,7 @@ fn merged_library(input: &RefreshInput<'_>, entries: &[Value], added: usize, kep
     obj.entry("version").or_insert(json!(3));
     if let Some(p) = input
         .upstream_patch
-        .filter(|p| archetype_patch_number(Some(p)).is_some())
+        .filter(|p| archetype_patch_number(Some(*p)).is_some())
     {
         let base = obj.get("patch").cloned().unwrap_or(Value::Null);
         obj.insert("_basePatch".to_string(), base);
