@@ -1517,5 +1517,9 @@
   "overlay.zone.endTurn": "End turn",
   "overlay.zone.history": "Play history",
   "overlay.zone.hero": "Hero",
-  "overlay.zone.oppHand": "Opponent hand"
+  "overlay.zone.oppHand": "Opponent hand",
+  "session.duoAvg": "Duo avg {n}",
+  "session.duoTop1": "Duo 1st {n}",
+  "session.duoTop2": "Top 2 {n}",
+  "session.duoRating": "Duo MMR {n}"
 }

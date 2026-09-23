@@ -1517,5 +1517,9 @@
   "overlay.zone.endTurn": "结束回合",
   "overlay.zone.history": "出牌历史",
   "overlay.zone.hero": "英雄",
-  "overlay.zone.oppHand": "对手手牌"
+  "overlay.zone.oppHand": "对手手牌",
+  "session.duoAvg": "Duo 场均 {n}",
+  "session.duoTop1": "Duo 第一 {n}",
+  "session.duoTop2": "前二 {n}",
+  "session.duoRating": "Duo 分 {n}"
 }

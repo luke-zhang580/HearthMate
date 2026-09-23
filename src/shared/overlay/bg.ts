@@ -82,6 +82,24 @@ export function pickOppCombatBoard<
   return { turn: pick.latest.turn, cards: pick.latest.cards, label: pick.hero.name };
 }
 
+/**
+ * 今日会话该看哪个战棋桶（IR-B-06）：B3-11 起 `SessionRecapVM.bg*` 只算单人局、Duo 另进 `bgDuo*`。
+ * 当前对局是 Duo 且今天有 Duo 局 → Duo；否则有单人局看单人，只有 Duo 局看 Duo；两桶都空 → `null`。
+ * 主窗状态页三格同一套判定（4B `ui/sessionStrip.ts`）；Duo 判定与 hm-core `is_battlegrounds_duo` 相同
+ * （gameType 含 `BATTLEGROUNDS_DUO`，含好友 Duo）。
+ */
+export function bgSessionBucket(
+  session: { bgGames?: number; bgDuoGames?: number } | null | undefined,
+  gameType: string | undefined,
+): 'solo' | 'duo' | null {
+  if (!session) return null;
+  const solo = session.bgGames ?? 0;
+  const duo = session.bgDuoGames ?? 0;
+  if (duo > 0 && !!gameType && gameType.includes('BATTLEGROUNDS_DUO')) return 'duo';
+  if (solo > 0) return 'solo';
+  return duo > 0 ? 'duo' : null;
+}
+
 export function bgPanelShouldShow(hasBg: boolean, showBgPanel: boolean | undefined): boolean {
   return hasBg && showBgPanel !== false;
 }
