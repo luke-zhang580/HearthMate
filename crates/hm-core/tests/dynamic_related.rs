@@ -102,6 +102,16 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("P_2", 304, "牌库里的牧师牌", 7, "MINION"), "PRIEST"),
         // 我方英雄（决定 classOfPlayer，异职业启发式靠它）
         with_class(card("HERO_08", 637, "吉安娜", 0, "HERO"), "MAGE"),
+        // IR-A2-01：EDR_001（满怀希望的树妖，中立）与 CORE_EDR_001（呓语魔橱，法师）
+        // 剥前缀后同名 "EDR_001"，规则表按精确 id 分开登记后，两边各自的池子要对得上。
+        card("SPELL_MAGE_1", 920, "法师法术甲", 2, "SPELL"),
+        card("SPELL_MAGE_2", 921, "法师法术乙", 4, "SPELL"),
+        with_class(card("DREAM_01", 922, "梦境牌甲", 1, "MINION"), "NEUTRAL"),
+        with_class(card("DREAM_02", 923, "梦境牌乙", 3, "SPELL"), "NEUTRAL"),
+        // TLC_479（死烂巨口）亡语召唤的邪能野兽，固定 3 张 token
+        with_class(card("TLC_446t2", 924, "邪能野兽甲", 3, "MINION"), "WARLOCK"),
+        with_class(card("TLC_446t3", 925, "邪能野兽乙", 4, "MINION"), "WARLOCK"),
+        with_class(card("TLC_446t4", 926, "邪能野兽丙", 5, "MINION"), "WARLOCK"),
     ]
 }
 
@@ -240,6 +250,52 @@ fn draw_pool_wins_over_gen_pool() {
         "抽牌池优先于生成池（TS 的分派顺序）"
     );
     assert!(vm.pool_source.is_none(), "抽牌池块不带 poolSource");
+}
+
+/// IR-A2-01：`CORE_EDR_001`（呓语魔橱，法师，`genPool{poolClasses:[MAGE],type:SPELL}`）
+/// 与 `EDR_001`（满怀希望的树妖，中立，卡文「随机获取一张梦境牌」）剥前缀后撞成同一张表项，
+/// 生成器按剥前缀合表、树妖被当成魔橱：树妖弹层曾显示法师法术，而不是梦境牌。
+/// 规则表按精确 id 分开登记后，两个查询各自要拿到自己的池。
+#[test]
+fn edr_001_core_id_collision_resolves_by_exact_id_first() {
+    let mut t = tracker();
+    start(&mut t);
+
+    let dryad = t.dynamic_related("EDR_001").expect("树妖应出生成池");
+    assert_eq!(dryad.kind, DynamicRelatedKind::Genpool);
+    assert_eq!(
+        names(&dryad),
+        vec!["DREAM_01", "DREAM_02"],
+        "EDR_001（树妖）必须是梦境牌固定集，不是法师法术"
+    );
+
+    let bookcase = t.dynamic_related("CORE_EDR_001").expect("魔橱应出生成池");
+    assert_eq!(bookcase.kind, DynamicRelatedKind::Genpool);
+    assert_eq!(
+        names(&bookcase),
+        vec!["SPELL_MAGE_1", "SPELL_MAGE_2"],
+        "CORE_EDR_001（魔橱）必须是法师法术，查表须先按精确 id 命中，\
+         不能被剥前缀撞到树妖的表项"
+    );
+}
+
+/// IR-A2-01：`TLC_479`（死烂巨口）卡文「亡语：随机召唤一只邪能野兽」，规则表原写成
+/// `type:SPELL + race:BEAST + spellSchool:FEL` 自相矛盾，快照上恒为空池；
+/// 邪能野兽是固定的 3 个 token（`TLC_446t2/t3/t4`），改用精确 id 固定集。
+#[test]
+fn tlc_479_fel_beast_pool_is_the_three_named_tokens() {
+    let mut t = tracker();
+    start(&mut t);
+
+    let vm = t
+        .dynamic_related("TLC_479")
+        .expect("死烂巨口应出生成池（哪怕规则写错也不该隐藏）");
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    assert_eq!(
+        names(&vm),
+        vec!["TLC_446t2", "TLC_446t3", "TLC_446t4"],
+        "邪能野兽是固定 3 token，不是「类型+种族+学派」的自相矛盾过滤器（恒空）"
+    );
 }
 
 /* ─────────── 来源谓词（gained / foreign / includeDeck） ─────────── */

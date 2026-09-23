@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::meta::{RuleExpect, RuleTable};
 use hm_core::rules::RuleSet;
 use indexmap::IndexMap;
@@ -513,4 +514,52 @@ fn wild_secret_gaps_are_the_registered_ones() {
         .map(|s| (*s).to_owned())
         .collect();
     assert_eq!(ids, want, "狂野池未登记奥秘与已登记清单不符：{missing:?}");
+}
+
+/// IR-A2-01 护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
+/// 写反会让过滤器自相矛盾、快照上恒空（如 `TLC_479` 曾写成
+/// `type:SPELL + race:BEAST + spellSchool:FEL`，递归下钻 `branches` / `any` 子池）。
+fn push_gen_pool_contradictions(
+    table: &str,
+    id: &str,
+    filter: &GenPoolFilter,
+    out: &mut Vec<String>,
+) {
+    if let Some(branches) = filter.branches.as_deref() {
+        for b in branches {
+            push_gen_pool_contradictions(table, id, &b.filter, out);
+        }
+    }
+    if let Some(any) = filter.any.as_deref() {
+        for sub in any {
+            push_gen_pool_contradictions(table, id, sub, out);
+        }
+    }
+    let ty = filter.card_type.as_deref();
+    if filter.race.is_some() && ty == Some("SPELL") {
+        out.push(format!(
+            "{table}:{id} type:SPELL 却写了 race（只对随从有意义）"
+        ));
+    }
+    if filter.spell_school.is_some() && matches!(ty, Some("MINION") | Some("WEAPON") | Some("HERO"))
+    {
+        out.push(format!(
+            "{table}:{id} type:{} 却写了 spellSchool（只对法术有意义）",
+            ty.unwrap_or("?")
+        ));
+    }
+}
+
+#[test]
+fn gen_pool_filters_are_not_self_contradictory() {
+    let set = rules();
+    let gp = set.gen_pool();
+    let mut bad = Vec::new();
+    for (id, filter) in gp.generated() {
+        push_gen_pool_contradictions("GENERATED_GENPOOL", id, filter, &mut bad);
+    }
+    for (id, filter) in gp.manual() {
+        push_gen_pool_contradictions("MANUAL_GENPOOL", id, filter, &mut bad);
+    }
+    assert!(bad.is_empty(), "生成池过滤器自相矛盾（IR-A2-01）：{bad:?}");
 }

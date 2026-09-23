@@ -2331,6 +2331,18 @@
       "text": "Secret: After an enemy minion deals 3 or more damage, destroy it."
     },
     {
+      "id": "CORE_EDR_001",
+      "name": "Babbling Bookcase",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "CORE",
+      "collectible": true,
+      "text": "Battlecry: Add 2 random Mage spells to your hand."
+    },
+    {
       "id": "CORE_EX1_130",
       "name": "Noble Sacrifice",
       "type": "SPELL",

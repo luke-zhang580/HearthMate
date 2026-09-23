@@ -199,7 +199,13 @@ test('载入卡组码：空输入与解码失败都给错误提示，且不动�
 
 /* ───────────────────────── 搜索提示与加载态（UI-11） ───────────────────────── */
 
-type SearchHit = { dbfId: number; cardId: string; name: string; cost: number };
+type SearchHit = {
+  dbfId: number;
+  cardId: string;
+  name: string;
+  cost: number;
+  cardClass?: string;
+};
 type SearchReply = { cards: SearchHit[]; truncated: boolean };
 const hits = (cards: SearchHit[], truncated = false): SearchReply => ({ cards, truncated });
 
@@ -294,6 +300,55 @@ test('组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一�
     assert.equal(msgOf(doc).textContent, '', '在途期间还挂着上一轮的「无结果」');
     pending.shift()!(hits([]));
     await settle();
+  });
+});
+
+test('组卡器搜索结果：职业后缀拆成独立的 .t-3 小字，不与卡名糊成一个文本节点（IR-H2-01）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      game: { myClass: '' },
+      hs: {},
+      settings: {},
+    }));
+    const builder = await importRenderer<BuilderModule>('appBuilder.js', { fresh: true });
+    builder.initAppBuilder({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        searchCards: () =>
+          Promise.resolve(
+            hits([
+              { dbfId: 9, cardId: 'EX1_009', name: '地精炸弹', cost: 2, cardClass: 'NEUTRAL' },
+            ]),
+          ),
+        decodeDeck: () => Promise.resolve({ ok: false }),
+      },
+      scheduleRender: () => {},
+    });
+    builder.bindBuilderEvents();
+    (doc.getElementById('builder-search') as unknown as HTMLInputElement).value = '炸弹';
+    doc.getElementById('builder-type')!.dispatchEvent(new Event('change'));
+    await settle();
+
+    const row = doc.querySelector('#builder-results .card-row') as HTMLElement;
+    assert.ok(row, '应有一条搜索结果');
+    const nameEl = row.querySelector('.name') as HTMLElement;
+    assert.ok(nameEl, '结果行缺 .name');
+    const suffixEl = nameEl.querySelector('span.t-3');
+    assert.ok(
+      suffixEl,
+      '职业后缀必须是独立的 .t-3 子节点（走 --hm-text-3 色阶），不能和卡名糊成一个文本节点',
+    );
+    assert.equal(suffixEl!.textContent, 'class.NEUTRAL');
+    assert.equal(
+      nameEl.firstChild?.textContent,
+      '地精炸弹',
+      '卡名本身仍是 .name 的首个（未着色）文本节点',
+    );
+    // dataset 兜底与悬停提示只认卡名本身，不受后缀拆分影响
+    assert.equal(row.dataset.cardName, '地精炸弹');
   });
 });
 

@@ -298,6 +298,52 @@ fn game_over_delivers_a_match_record_once() {
     assert!(!t.game_vm().in_game);
 }
 
+/// IR-A2-02：剩余法力必须扣掉过载锁定，否则过载回合整回合多报。
+#[test]
+fn remaining_mana_subtracts_overload_locked() {
+    let mut t = tracker(vec![]);
+    let mut evs = start();
+    evs.push(PowerEvent::PlayerTag {
+        player_id: 1,
+        tag: "RESOURCES".into(),
+        value: 7,
+    });
+    evs.push(PowerEvent::PlayerTag {
+        player_id: 1,
+        tag: "OVERLOAD_LOCKED".into(),
+        value: 2,
+    });
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(
+        t.game_vm().my_mana,
+        Some(5),
+        "RESOURCES=7、OVERLOAD_LOCKED=2 时可用法力应为 5，不是满水晶"
+    );
+}
+
+/// IR-A2-02：解析器须转发 `TEMP_RESOURCES`（硬币 / 激活后临时水晶），否则少报。
+#[test]
+fn remaining_mana_adds_temp_resources() {
+    let mut t = tracker(vec![]);
+    let mut evs = start();
+    evs.push(PowerEvent::PlayerTag {
+        player_id: 1,
+        tag: "RESOURCES".into(),
+        value: 2,
+    });
+    evs.push(PowerEvent::PlayerTag {
+        player_id: 1,
+        tag: "TEMP_RESOURCES".into(),
+        value: 1,
+    });
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(
+        t.game_vm().my_mana,
+        Some(3),
+        "打出幸运币后 RESOURCES=2、TEMP_RESOURCES=1，可用法力应为 3"
+    );
+}
+
 #[test]
 fn ai_games_are_not_recorded() {
     let mut t = tracker(vec![]);

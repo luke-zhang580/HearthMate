@@ -398,6 +398,8 @@ pub struct ConstructedSession {
     pub board: IndexMap<i64, BoardEntityState>,
     pub mana: IndexMap<i64, i64>,
     pub mana_used: IndexMap<i64, i64>,
+    /// 玩家标签 `TEMP_RESOURCES`（硬币 / 激活后的临时水晶，IR-A2-02）。
+    pub temp_mana: IndexMap<i64, i64>,
     pub hero_atk: IndexMap<i64, i64>,
     pub spell_power: IndexMap<i64, i64>,
     pub weapon_atk: IndexMap<i64, i64>,

@@ -190,6 +190,24 @@ test('IR-B-06：只打 Duo——战绩页战棋统计不消失，指标卡写 Du
   });
 });
 
+test('IR-B-06-r1：只打 Duo、单人 0 局时，单人英雄表整块隐藏，不留空表头 + 「暂无统计数据」', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setupCharts(doc);
+    charts.renderMatchCharts(DUO_RECS, DUO_ONLY_SUMMARY);
+    assert.equal(hidden(doc, 'matches-bg-stats'), false, '战棋统计块本身仍显示（Duo 有数据）');
+    assert.equal(
+      hidden(doc, 'matches-bg-heroes-wrap'),
+      true,
+      '单人英雄表（bgGames=0）应整体隐藏，不是显示空表头 + 空态行',
+    );
+    assert.equal(
+      doc.querySelectorAll('#matches-bg-heroes-body tr').length,
+      0,
+      '隐藏时不应该还塞一行「暂无统计数据」占位',
+    );
+  });
+});
+
 test('IR-B-06：摘要未到（本地回退）时只打 Duo 也出战棋统计，Duo 汇总按本地记录算', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const charts = await setupCharts(doc);

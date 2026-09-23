@@ -210,10 +210,9 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   else delete root.dataset.base;
   root.dataset.classScheme = result.skin.semantic.classScheme;
   root.dataset.semanticScheme = result.skin.semantic.semanticScheme;
-  // 测试锁保留 `html, body { color-scheme: dark }` 字面，浅色时 html 与 body 都要写，
-  // 只写 html 覆盖不到 body 上那条同等特异性的声明（§7.5）
-  root.style.colorScheme = light ? 'light' : '';
-  if (document.body) document.body.style.colorScheme = light ? 'light' : '';
+  // color-scheme 不必再用 JS 内联覆盖（IR-E2-08）：`html[data-base='light']` /
+  // `html[data-base='light'] body` 的选择器特异性天然高于裸 `html`/`body`
+  // （main.css 的 color-scheme: dark 就是这么写的），data-base 一改，CSS 自己就切对了。
 
   applySkin(result.vars);
 

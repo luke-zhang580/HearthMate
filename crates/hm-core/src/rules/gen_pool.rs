@@ -550,9 +550,15 @@ impl GenPoolTables {
     }
 
     /// 查询卡 → 生成池过滤器（id 归一化）。
+    ///
+    /// IR-A2-01：`CORE_`/`VAN_` 剥前缀后同名不代表同一张卡（如 `CORE_EDR_001`
+    /// 呓语魔橱 ≠ `EDR_001` 满怀希望的树妖），先精确 id 查表，查不到再退到剥前缀，
+    /// 这样碰撞的两张卡各自按精确 id 登记后就不会互相覆盖。
     #[must_use]
     pub fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
-        self.rules.get(strip_set_prefix(card_id))
+        self.rules
+            .get(card_id)
+            .or_else(|| self.rules.get(strip_set_prefix(card_id)))
     }
 
     /// 规则表登记（C-12）：生成表的核对日期由 `build-genpool.mjs` 写入。
