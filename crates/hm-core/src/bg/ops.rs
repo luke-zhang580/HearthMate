@@ -34,7 +34,7 @@ use crate::bg::session::{
     BgHeroVitals, BgPlayMinion, BgPoolHold, BgQuestReward, BgSession, BgTrinketRef, BG_BOARDS_MAX,
     BG_GOLDEN_POOL_COPIES, BG_MINION_COMBAT_SOFT_CAP, MAX_BG_ENCHANT_IDS,
 };
-use crate::bg::tribes::{apply_bacon_subset_tag, normalize_bg_race};
+use crate::bg::tribes::normalize_bg_race;
 use crate::cards_db::{BgCard, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
@@ -642,12 +642,8 @@ impl BgOps {
         else {
             return;
         };
-        // trackerCs.onEntityTag 里这几支都 `return`，走不到 applyBgTag
-        if tag.starts_with("BACON_SUBSET_") {
-            apply_bacon_subset_tag(&mut self.session.bg_available_races, tag, *value);
-            self.pool_cache = None;
-            return;
-        }
+        // trackerCs.onEntityTag 里这几支都 `return`，走不到 applyBgTag。
+        // （BACON_SUBSET_* 不再由解析器转发：真实日志里它挂在随从上，本局种族只读内存，B3-07）
         if tag == "ZONE_POSITION" {
             if self.session.bg_mode {
                 if *value > 0 {
@@ -3413,15 +3409,16 @@ mod tests {
         );
     }
 
-    /// CR-16：`BACON_SUBSET_MECHANICAL` 归一成 `MECH`，卡库随从种族是 `MECHANICAL`——
-    /// 本局有机械时机械随从不能整档消失；「已见种族」也按同一口径记。
+    /// CR-16 / B3-07：内存侧车给的 `MECH` 与卡库随从种族 `MECHANICAL` 同一口径——本局有机械时
+    /// 机械随从不能整档消失；「已见种族」也按同一口径记。
     #[test]
     fn mech_subset_keeps_mechanical_minions_in_pool() {
         let db = FakeDb::default()
             .with_races("BG_K", 1, &["MECHANICAL"])
             .with_races("BG_M", 1, &["MURLOC"]);
         let mut h = Harness::new("GT_BATTLEGROUNDS");
-        h.feed(&db, &tag(1, 1, "", "BACON_SUBSET_MECHANICAL", 1));
+        h.ops.session_mut().bg_available_races =
+            crate::bg::tribes::bg_tribe_set(&["MECHANICAL".to_string()]);
         let vm = h.ops.bg_pool_vm(&h.cs.ctx(&db)).expect("池");
         let ids: Vec<&str> = vm.tiers[0]
             .minions
@@ -3432,6 +3429,14 @@ mod tests {
         h.feed(&db, &zone(50, "BG_K", 1, "HAND", "PLAY"));
         let bg = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
         assert_eq!(bg.seen_races, Some(vec!["MECH".to_string()]));
+        // 日志里挂在随从上的 BACON_SUBSET_* 不改本局种族（B3-07）
+        h.feed(&db, &tag(50, 1, "BG_K", "BACON_SUBSET_MURLOC", 1));
+        assert_eq!(
+            h.ops
+                .bg_vm(&h.cs.ctx(&db))
+                .and_then(|vm| vm.available_races),
+            Some(vec!["MECH".to_string()])
+        );
     }
 
     /// 金卡 `TB_BaconUps_*`：同名同 techLevel、不在池里。

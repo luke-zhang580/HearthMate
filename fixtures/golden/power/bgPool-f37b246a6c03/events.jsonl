@@ -1,8 +1,0 @@
-{"logTime":"10:00:00.0000000","type":"gameStart"}
-{"name":"Me#123","playerId":1,"type":"playerName"}
-{"name":"Me#123","playerId":1,"type":"localPlayer"}
-{"gameType":"GT_BATTLEGROUNDS","type":"gameMeta"}
-{"cardId":"TB_BaconShop_HERO_01","cardType":"HERO","controller":1,"entityId":10,"tag":"HEALTH","type":"entityTag","value":40,"zone":"PLAY"}
-{"beingPlayed":false,"cardId":"TB_BaconShop_HERO_01","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":10,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
-{"deck":{"1":0,"2":0},"hand":{"1":0,"2":0},"type":"counts"}
-{"cardId":"","cardType":"GAME","controller":0,"entityId":1,"tag":"BACON_SUBSET_MECHANICAL","type":"entityTag","value":1}

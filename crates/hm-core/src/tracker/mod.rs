@@ -1470,6 +1470,21 @@ impl Tracker {
         self.with_bg_ctx(|ops, ctx| ops.bg_vm(ctx))
     }
 
+    /// 内存侧车读到的本局可用种族（B3-07）。
+    ///
+    /// 真实日志里 `BACON_SUBSET_*` 挂在随从上、GameEntity 上没有，本局种族只有内存给得出
+    /// （HDT 同口径）。写进战棋会话，随从池按它过滤（缓存键含种族，自动失效）；非白名单名字丢弃，
+    /// 空列表不覆盖。
+    pub fn note_bg_memory_races(&mut self, races: &[String]) {
+        if !self.bg.bg_mode {
+            return;
+        }
+        let set = crate::bg::tribes::bg_tribe_set(races);
+        if !set.is_empty() && set != self.bg.bg_available_races {
+            self.bg.bg_available_races = set;
+        }
+    }
+
     /// TS `bgPoolVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`）。
     pub fn bg_pool_vm(&mut self) -> Option<BgPoolVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_pool_vm(ctx))

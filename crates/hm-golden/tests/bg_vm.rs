@@ -136,8 +136,8 @@ fn bg_vm_matches_golden() {
     let dirs = bg_case_dirs();
     // §9.1：零匹配不算通过
     assert!(
-        dirs.len() >= 24,
-        "bg != null 的 case 只有 {}（B3-18 退役 89 个合成战棋 case 后是 24：18 个合成 + 6 个真实），扫描面塌了",
+        dirs.len() >= 23,
+        "bg != null 的 case 只有 {}（B3-18 / B3-07 退役 91 个合成战棋 case 后是 23：17 个合成 + 6 个真实），扫描面塌了",
         dirs.len()
     );
 

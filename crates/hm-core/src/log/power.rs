@@ -1736,19 +1736,8 @@ impl PowerLogParser {
             return;
         }
 
-        if tag.starts_with("BACON_SUBSET_") && id == self.game_entity_id {
-            let ev = PowerEvent::EntityTag {
-                entity_id: id,
-                controller: self.tag_int(id, "CONTROLLER"),
-                card_id: self.card_id_of(id),
-                tag: tag.to_owned(),
-                value: int_or_zero(value),
-                card_type: self.tag_opt(id, "CARDTYPE"),
-                zone: None,
-            };
-            self.emit(ev);
-            return;
-        }
+        // B3-07：`BACON_SUBSET_*` 在真实日志（2019 / 2022 / 2024）里都挂在随从上，标记随从属于哪个子集，
+        // GameEntity 上从来没有；本局可用种族只能读内存（HDT 同口径），日志侧不再转发。
 
         match tag {
             "CARDTYPE" => {

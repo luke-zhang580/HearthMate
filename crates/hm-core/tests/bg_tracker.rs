@@ -185,3 +185,63 @@ fn shop_after_combat_releases_pool_holding_through_tracker() {
     );
     assert_eq!(remaining(&mut t), Some(12), "三连守恒：金卡 3 份");
 }
+
+/// B3-07：真实日志里 `BACON_SUBSET_*` 挂在随从上（标记随从属于哪个子集），GameEntity 上没有，
+/// 本局可用种族只有内存侧车给得出（HDT 同口径）。侧车种族要进随从池过滤，而不只是展示字段。
+#[test]
+fn memory_races_filter_pool_through_tracker() {
+    let mut murloc = minion("BG_M");
+    murloc.races = Some(vec!["MURLOC".into()]);
+    let mut mech = minion("BG_K");
+    mech.races = Some(vec!["MECHANICAL".into()]);
+    let db = BgDb {
+        by_id: [murloc, mech, minion("BG_N")]
+            .into_iter()
+            .map(|c| (c.id.clone(), c))
+            .collect(),
+    };
+    let mut t = Tracker::new(Box::new(db))
+        .with_bg(Box::new(hm_core::bg::BgOps::new()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    t.feed_power_events(
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::GameMeta {
+                build_number: None,
+                game_type: Some("GT_BATTLEGROUNDS".into()),
+                format_type: None,
+                scenario_id: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+        ],
+        false,
+        true,
+    );
+    let ids = |t: &mut Tracker| -> Vec<String> {
+        t.bg_pool_vm()
+            .expect("池")
+            .tiers
+            .into_iter()
+            .flat_map(|tier| tier.minions)
+            .map(|m| m.card_id)
+            .collect()
+    };
+    assert_eq!(ids(&mut t).len(), 3, "种族未知时不过滤");
+    t.note_bg_memory_races(&["MECH".to_string(), "NOT_A_TRIBE".to_string()]);
+    assert_eq!(
+        ids(&mut t),
+        vec!["BG_K", "BG_N"],
+        "轮出的鱼人不列，中立恒保留"
+    );
+    assert_eq!(
+        t.bg_vm().and_then(|vm| vm.available_races),
+        Some(vec!["MECH".to_string()])
+    );
+}

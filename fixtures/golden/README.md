@@ -150,6 +150,12 @@ Player 实体、英雄 CONTROLLER = 大厅 id、`TEAM_ID` = 队伍、我方回�
   模拟用的「四盘」输入；R-phase：「我方回合结束 = 开战」的阶段判定与 CR-14 的战斗窗口记账），或断言的是
   不移植的战斗模拟（R-sim，规格 §0.1、D-5）。对应行为改由真实日志 case（`real-bg-*`）与真实形态单测覆盖。
 
+B3-07 又退役两个：`powerLog-2843198adae6`（「parser: GameEntity BACON_SUBSET_* 发 entityTag」——真实日志的
+`BACON_SUBSET_*` 挂在随从上、GameEntity 上从来没有，解析器不再转发）与 `bgPool-f37b246a6c03`（「随从池按本局可用部落过滤；
+Duo 下余 n 隐藏」——种族改由内存侧车给，D-16 放开 Duo 余 n；改由 `bg_tracker.rs` 的
+`memory_races_filter_pool_through_tracker` 与 `ops.rs` 的 `mech_subset_keeps_mechanical_minions_in_pool` /
+`pool_vm_filters_races_and_flags_duo_doubt` 覆盖）。
+
 `powerLog-39d4bcba470e`（解析器伤害事件「战棋不发」）只是顺带在合成战棋形态里跑，事件流不变，保留并 bless
 （`opp.klass` 随身份改口径消失）。
 

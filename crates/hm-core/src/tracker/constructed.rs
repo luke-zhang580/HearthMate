@@ -643,17 +643,6 @@ impl Tracker {
         let Some(ev) = TagEv::from_event(raw) else {
             return;
         };
-        if ev.tag.starts_with("BACON_SUBSET_") {
-            // 与 bg::tribes 同一张表（含 MECHANICAL → MECH、ABERRATION，CR-16）
-            if let Some(race) = crate::bg::tribes::race_from_bacon_subset_tag(&ev.tag) {
-                if ev.value > 0 {
-                    self.bg.bg_available_races.insert(race.to_string());
-                } else {
-                    self.bg.bg_available_races.remove(race);
-                }
-            }
-            return;
-        }
         if ev.tag == "EXHAUSTED" {
             // D5 的「本回合已用」镜像（`bgHeroPowerByPid[].exhausted`）只喂战斗模拟，
             // 随模拟一起不移植（规格 §0.1 / `crate::bg` 模块文档的「被砍掉的模拟相关成员」）。

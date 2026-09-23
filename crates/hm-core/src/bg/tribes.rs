@@ -52,19 +52,22 @@ pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
 ];
 
 /// `BACON_SUBSET_<KEY>` 的别名表（`MECHANICAL` → `MECH`、`PET` → `BEAST`）。
-const SUBSET_ALIAS: [(&str, &str); 13] = [
+/// B3-07：HearthDb 的真实标签名是 `BACON_SUBSET_ELEMENTALS` / `BACON_SUBSET_QUILLBOAR`，一并收。
+const SUBSET_ALIAS: [(&str, &str); 15] = [
     ("ABERRATION", "ABERRATION"),
     ("BEAST", "BEAST"),
     ("PET", "BEAST"),
     ("DEMON", "DEMON"),
     ("DRAGON", "DRAGON"),
     ("ELEMENTAL", "ELEMENTAL"),
+    ("ELEMENTALS", "ELEMENTAL"),
     ("MECH", "MECH"),
     ("MECHANICAL", "MECH"),
     ("MURLOC", "MURLOC"),
     ("NAGA", "NAGA"),
     ("PIRATE", "PIRATE"),
     ("QUILBOAR", "QUILBOAR"),
+    ("QUILLBOAR", "QUILBOAR"),
     ("UNDEAD", "UNDEAD"),
 ];
 
@@ -102,6 +105,18 @@ pub fn race_from_bacon_subset_tag(tag: &str) -> Option<&'static str> {
         .iter()
         .find(|(alias, _)| *alias == key)
         .map(|(_, race)| *race)
+}
+
+/// 部落名列表 → 白名单部落集合（内存侧车 `bgRaces` 用，B3-07）：归一 `MECHANICAL` → `MECH`，
+/// 非白名单名字丢弃。
+#[must_use]
+pub fn bg_tribe_set(races: &[String]) -> BTreeSet<String> {
+    races
+        .iter()
+        .map(|r| normalize_bg_race(r.trim()))
+        .filter(|r| BG_TRIBE_RACES.contains(r))
+        .map(str::to_string)
+        .collect()
 }
 
 /// `TAG_RACE` 整型 → 战棋部落；表外返回 `None`。
@@ -165,6 +180,15 @@ mod tests {
 
     #[test]
     fn subset_tag_aliases() {
+        // B3-07：HearthDb 的真实标签名
+        assert_eq!(
+            race_from_bacon_subset_tag("BACON_SUBSET_ELEMENTALS"),
+            Some("ELEMENTAL")
+        );
+        assert_eq!(
+            race_from_bacon_subset_tag("BACON_SUBSET_QUILLBOAR"),
+            Some("QUILBOAR")
+        );
         assert_eq!(
             race_from_bacon_subset_tag("BACON_SUBSET_MURLOC"),
             Some("MURLOC")
