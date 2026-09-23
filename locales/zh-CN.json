@@ -918,7 +918,7 @@
   "overlay.titanAbilities": "技能 {n}/3",
   "overlay.bgPoolLeft": "余{n} 我占{seen}",
   "overlay.bgPoolBasis": "余 n = 该等级份数 − 我方当前占用（场上 + 手牌，金卡算 3 份）。其他玩家的消耗日志不可见，实际余量只会更少。",
-  "bg.poolRemainingDoubt.duo": "双人模式每等级份数与单人不同，「余 n」不可信，已隐藏数字",
+  "bg.poolRemainingDoubt.duo": "双人模式份数表与单人相同；「余 n」只扣掉我方的占用，其他玩家（含队友）的消耗看不到",
   "overlay.stolen": "偷取",
   "overlay.gift": "礼品",
   "pool.CONCOCTIONS": "药剂",

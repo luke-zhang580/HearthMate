@@ -918,7 +918,7 @@
   "overlay.titanAbilities": "Abilities {n}/3",
   "overlay.bgPoolLeft": "{n} left · {seen} yours",
   "overlay.bgPoolBasis": "Left = tier copies minus what you currently hold (board + hand; a golden counts as 3). Other players’ purchases are not visible in the log, so the real remainder can only be lower.",
-  "bg.poolRemainingDoubt.duo": "Duos uses a different copy count per tier, so “left” is unreliable and is hidden",
+  "bg.poolRemainingDoubt.duo": "Duos uses the same copies per tier as solo; “left” only subtracts your own copies — other players’ (including your teammate’s) are not visible",
   "overlay.stolen": "Stolen",
   "overlay.gift": "Gift",
   "pool.CONCOCTIONS": "Mix",

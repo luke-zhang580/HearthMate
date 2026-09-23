@@ -29,7 +29,7 @@ use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 /// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
 /// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录每等级份数常量，
 /// 无法交叉核对；本表为单一来源，改版后需重新核对。
-/// 单人模式份数；Duos 另有一套（见 [`bg_pool_remaining_doubt`]）。
+/// 单人与 Duo 同表（wiki.gg 2026-09 核对，Q8 / D-16 结案，见 [`bg_pool_remaining_doubt`]）。
 pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
     [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
 
@@ -166,7 +166,7 @@ pub fn build_bg_pool_vm(
             return cached.vm.clone();
         }
     }
-    // B1：份数表是单人口径，Duo 另有一套 → 不可信时隐藏数字并给出原因
+    // B1：口径不可信时隐藏数字并给出原因（D-16：Duo 份数表与单人相同，已不再打标记）
     let doubt = bg_pool_remaining_doubt(is_duo);
     let mut tier_keys: Vec<i64> = by_tier.keys().copied().collect();
     tier_keys.sort_unstable();

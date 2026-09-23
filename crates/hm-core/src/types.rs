@@ -1800,7 +1800,7 @@ contract! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum BgPoolRemainingDoubt {
-    /// 每等级份数表是单人口径，Duos 另有一套，用单人表去减会系统性偏小
+    /// 保留值（R2）：旧口径认为 Duos 份数表不同；D-16 核对后两者相同，当前不再产生
     #[serde(rename = "duo")]
     Duo,
 }

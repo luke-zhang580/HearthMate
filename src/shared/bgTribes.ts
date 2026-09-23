@@ -21,11 +21,11 @@ export const BG_TRIBE_RACES = [
 type BgTribeRace = (typeof BG_TRIBE_RACES)[number];
 
 /**
- * 白名单里尚无 TAG_RACE 整型的部落（CR-16）：@firestone-hs/reference-data 3.0.204 的 `Race`
- * 枚举与 GameTag 都查不到 ABERRATION，只按名字层收（卡库 races 与 BACON_SUBSET_ABERRATION），
- * 整型与子集标签名待真机核对。
+ * 白名单里尚无 TAG_RACE 整型的部落。B4-15 / B3-17：@firestone-hs/reference-data 3.0.211 起
+ * `Race.ABERRATION = 126`（HearthDb 同值），畸变已补进 BG_TAG_RACE_INT，此表为空；
+ * bgTribes.test 仍会在新部落出现整型时提醒补表。
  */
-export const BG_TRIBES_WITHOUT_RACE_INT: readonly BgTribeRace[] = ['ABERRATION'];
+export const BG_TRIBES_WITHOUT_RACE_INT: readonly BgTribeRace[] = [];
 
 const TRIBE_SET = new Set<string>(BG_TRIBE_RACES);
 
@@ -45,6 +45,7 @@ export const BG_TAG_RACE_INT: Readonly<Record<number, BgTribeRace>> = {
   24: 'DRAGON',
   43: 'QUILBOAR',
   92: 'NAGA',
+  126: 'ABERRATION',
 };
 
 const SUBSET_ALIAS: Record<string, BgTribeRace> = {

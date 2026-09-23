@@ -576,7 +576,7 @@ pub fn bg_pool_base_id(card_id: &str) -> &str {
 /// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
 /// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录该常量，无法交叉核对；
 /// 本表为单一来源，改版后需重新核对。旧值把 T1 写成 16（2019 上线口径），现行为 15。
-/// 单人模式份数；Duos 另有一套，本表不覆盖。
+/// 每等级份数（单人与 Duo 同表，D-16）。
 pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
     [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
 

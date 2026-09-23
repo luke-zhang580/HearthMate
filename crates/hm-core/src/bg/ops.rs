@@ -3112,16 +3112,11 @@ mod tests {
             "轮出的鱼人不再占列表，中立恒保留"
         );
 
+        // D-16：Duo 份数表与单人相同，「余 n」照常给出
         let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
         let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
-        assert_eq!(
-            vm.remaining_doubt,
-            Some(crate::types::BgPoolRemainingDoubt::Duo)
-        );
-        assert_eq!(
-            vm.tiers[0].minions[0].remaining, None,
-            "Duo 下份数表不可信，隐藏数字"
-        );
+        assert_eq!(vm.remaining_doubt, None);
+        assert_eq!(vm.tiers[0].minions[0].remaining, Some(15));
     }
 
     /// 契约：本构建不提供战斗模拟。

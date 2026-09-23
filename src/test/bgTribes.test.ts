@@ -81,7 +81,9 @@ test('B-17：TAG_RACE_INT 与 @firestone-hs/reference-data Race 逐值一致；p
   assert.equal(parseMemRaceInts([...all, ...all]).length, withInt, '重复不撑大');
 });
 
-test('CR-16：ABERRATION（畸变）按名字层进白名单；整型待真机', () => {
+test('CR-16 / B3-17：ABERRATION（畸变）进白名单，TAG_RACE 整型 126', () => {
+  assert.equal(BG_TAG_RACE_INT[126], 'ABERRATION');
+  assert.deepEqual(parseMemRaceInts([126]), ['ABERRATION'], '侧车报上来的畸变不再被丢掉');
   assert.equal(raceFromBaconSubsetTag('BACON_SUBSET_ABERRATION'), 'ABERRATION');
   assert.ok(BG_TRIBE_RACES.includes('ABERRATION'));
   assert.deepEqual(tribesForDisplay(['ABERRATION', 'MECH'], []), {

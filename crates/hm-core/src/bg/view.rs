@@ -43,21 +43,17 @@ pub fn bg_minion_in_available_races(races: &[String], available: &BTreeSet<Strin
 
 /// 「余 n」是否可信。
 ///
-/// 每酒馆等级的池份数表是**单人模式**口径；Duos 另有一套份数，用单人表去减会给出
-/// 一个看着精确、实际系统性偏小的数字。不可信时隐藏数字并说明原因。
+/// D-16 / B3-17：wiki.gg 的 Duo 份数表与单人逐档相同（15/15/13/11/9/7/5，2026-09 核对，Q8 结案），
+/// Duo 只是随从种类更多；「余 n」的上界口径（只扣我方占用）两种模式一样，因此不再隐藏。
+/// 契约里的 `BgPoolRemainingDoubt::Duo` 保留（R2），当前没有会产生它的口径。
 #[must_use]
-pub fn bg_pool_remaining_doubt(is_duo: bool) -> Option<BgPoolRemainingDoubt> {
-    if is_duo {
-        Some(BgPoolRemainingDoubt::Duo)
-    } else {
-        None
-    }
+pub fn bg_pool_remaining_doubt(_is_duo: bool) -> Option<BgPoolRemainingDoubt> {
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::{bg_minion_in_available_races, bg_pool_remaining_doubt};
-    use crate::types::BgPoolRemainingDoubt;
     use std::collections::BTreeSet;
 
     fn races(list: &[&str]) -> Vec<String> {
@@ -112,11 +108,9 @@ mod tests {
     }
 
     #[test]
-    fn duo_casts_doubt_on_remaining() {
-        assert_eq!(
-            bg_pool_remaining_doubt(true),
-            Some(BgPoolRemainingDoubt::Duo)
-        );
+    /// D-16：Duo 份数表与单人相同，「余 n」不再隐藏。
+    fn duo_no_longer_casts_doubt_on_remaining() {
+        assert_eq!(bg_pool_remaining_doubt(true), None);
         assert_eq!(bg_pool_remaining_doubt(false), None);
     }
 }

@@ -110,7 +110,8 @@ function renderBgPoolSection(poolHost: HTMLElement, pool: BgPoolVM): void {
   wrap.append(head);
 
   if (!bgPoolCollapsed) {
-    // B1：Duo 份数表与单人不同 → 数字已隐藏，必须说明原因，而不是让右列默默变空
+    // B1：口径不可信时数字会被隐藏，必须说明原因，而不是让右列默默变空。
+    // D-16：Duo 份数表与单人相同，主进程已不再给 Duo 打这个标记（契约保留）
     if (pool.remainingDoubt) {
       const doubt = document.createElement('div');
       // 复用既有的「不支持说明」样式（tokens.css 归 WP-G 拆分，本包不新增 CSS）

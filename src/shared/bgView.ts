@@ -27,14 +27,13 @@ export function bgMinionInAvailableRaces(
 /**
  * 「余 n」是否可信。
  *
- * 每酒馆等级的池份数表（BG_POOL_COPIES_BY_TIER）是**单人模式**口径；
- * Duos 另有一套份数，用单人表去减会给出一个看着精确、实际系统性偏小的数字。
- * 不可信时应当隐藏数字并说明原因，而不是照样显示。
+ * D-16 / B3-17：Duo 的每等级份数与单人逐档相同（wiki.gg 2026-09 核对，Q8 结案），「余 n」的上界口径
+ * （只扣我方占用）两种模式一样，不再隐藏。`'duo'` 保留在契约里（R2），当前没有会产生它的口径。
  */
 type BgPoolRemainingDoubt = 'duo';
 
-export function bgPoolRemainingDoubt(isDuo: boolean): BgPoolRemainingDoubt | undefined {
-  return isDuo ? 'duo' : undefined;
+export function bgPoolRemainingDoubt(_isDuo: boolean): BgPoolRemainingDoubt | undefined {
+  return undefined;
 }
 
 /**
