@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
+import { SETTING_ROWS } from '../shared/settingsMeta';
 import type {
   AppSettings,
   AppState,
@@ -359,6 +360,51 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
           await hotkey('opp');
           assert.equal(hidden('#opp-panel'), false);
           await host.push(() => constructed());
+        },
+      );
+
+      await t.test(
+        'IR-G1c-07：工具条「不透明度」档位落在设置页滑杆的 step 栅格上（点选后设置页回显不再被吸附走样）',
+        async () => {
+          await host.push(() => constructed());
+          const row = SETTING_ROWS.find((r) => r.key === 'overlayOpacity');
+          assert.ok(row && row.control.kind === 'range', '设置页没有不透明度滑杆行');
+          const { min, max, step } = row.control;
+          const onGrid = (v: number): boolean => {
+            const k = (v - min) / step;
+            return v >= min - 1e-9 && v <= max + 1e-9 && Math.abs(k - Math.round(k)) < 1e-6;
+          };
+          const btn = el('#deck-panel [data-tool="adjust"]');
+          const pop = el('#deck-tools-pop');
+          if (!pop.classList.contains('hidden')) btn.click();
+          btn.click();
+          assert.equal(pop.classList.contains('hidden'), false, '「调整」弹层没打开');
+          const cells = [
+            ...pop.querySelectorAll('.trow:first-child .steps > span'),
+          ] as unknown as HTMLElement[];
+          assert.ok(cells.length >= 3, `不透明度档位只扫到 ${cells.length} 格，扫描不作数`);
+          const values = cells.map((c) => Number(c.textContent) / 100);
+          const off = values.filter((v) => !onGrid(v));
+          assert.deepEqual(
+            off,
+            [],
+            `这些档位不在设置页 step ${step} 的栅格上（选中后滑杆吸附到别的值）`,
+          );
+          // 两端与设置页一致；点一格写的就是那一格的值
+          assert.equal(values[0], min);
+          assert.equal(values.at(-1), max);
+          const before = host.count('set_setting');
+          cells[1]!.click();
+          await host.settle();
+          assert.equal(host.count('set_setting'), before + 1);
+          const patch = host.calls.filter((c) => c.cmd === 'set_setting').at(-1)?.args?.patch as
+            Record<string, number> | undefined;
+          assert.ok(
+            patch && onGrid(patch.overlayOpacity!),
+            `写入的不透明度不在栅格上：${JSON.stringify(patch)}`,
+          );
+          btn.click();
+          assert.ok(pop.classList.contains('hidden'));
         },
       );
 
