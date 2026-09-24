@@ -33,10 +33,11 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  * 一个就把这里减一；确要新增一个只给测试用的 `pub fn`，先想想能不能改成 `#[cfg(test)]` 或私有。
  *
  * int/r7 实测：r7-infra 分支 48；其他包合入后 `advance` 接回生产（−1），`all_records`（IR2-A-01 删掉本地
- * 现算路径后只剩单测对拍）与 rules/data.rs 四个宽容自由函数（IR2-I2-07 装表改走留痕版后只剩单测）变成
- * 仅测试引用（+5），集成时这 5 个改为 `#[cfg(test)]` → 47。
+ * 现算路径后只剩测试对拍）与 rules/data.rs 四个宽容自由函数（IR2-I2-07 装表改走留痕版后只剩单测）变成
+ * 仅测试引用（+5）；四个宽容函数只在本模块单测里用，集成时改为 `#[cfg(test)]`（−4）；`all_records` 被
+ * hm-data 集成测试与 hm-app 测试跨 crate 使用，保留 → 48。
  */
-export const DEAD_PUB_FN_MAX = 47;
+export const DEAD_PUB_FN_MAX = 48;
 
 /** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
 const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);
