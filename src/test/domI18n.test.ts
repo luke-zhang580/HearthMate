@@ -49,7 +49,10 @@ const locale = (lang: string): Record<string, string> =>
 // int/r6 合入 r5 终态后再回填：r6 六包 + r6-archive + r5 收尾修复，两语种各 1801、键集合相同。
 // r7-infra（IR2-D-15）删掉 26 个生产与测试都不引用的键（C2-18 残留），实数降到 1775（b2bcb1aa 为 1801）：
 // 下限按删后的实数调低——并行包各自新增的键合并后只会更多。
-export const EXPECTED_I18N_KEYS = 1775;
+// int/r7 合完 12 包后按实数回填（IR-G2-06-r1 口径）：python 数 locales/zh-CN.json、en-US.json 两份，
+// 各 1841 键、键集合相同。其中 r7-infra 删 26、r7-ui-b 保留的 5 个零引用旧键在集成时删掉（D-15 锁
+// 「未引用 0」）、r7-ui-a 重新引用的 onboard.hint.hsPath / onboard.hint.cards 保留。
+export const EXPECTED_I18N_KEYS = 1841;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 

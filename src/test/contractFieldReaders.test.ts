@@ -53,6 +53,13 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'ArenaRun.runKeyAliases': '宿主自用',
   'ArenaRun.redrafted': '宿主自用',
   'ArenaRun.deckCodes': '宿主自用', // 开局码归轮
+  // IR2-I-05（r7-data）：轮次里固化的分账胜负只是取数口径的输入，行上下发的是合并后的 wins / losses
+  //（hm-app `arena_run_row` 删掉 `tally` 再下发）；集成 int/r7 时登记
+  'ArenaRun.tally': '宿主自用',
+  'ArenaRunTally.normalWins': '宿主自用',
+  'ArenaRunTally.normalLosses': '宿主自用',
+  'ArenaRunTally.undergroundWins': '宿主自用',
+  'ArenaRunTally.undergroundLosses': '宿主自用',
   'ArenaRunRow.runKey': '宿主自用',
   'ArenaRunRow.runKeyAliases': '宿主自用',
   'ArenaRunRow.redrafted': '宿主自用',
