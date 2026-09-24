@@ -4,7 +4,7 @@
          §3 炉石语义层 / §4 状态系统 / §6 悬浮层 / §7.6–7.7 皮肤 / §8 组件清单
    结构（与规范 §2.1「文件与加载」一致）：
      A 段  :root  --hm-* 原语（深色默认值）
-     A'段  悬浮层宿主覆盖（html[data-host="overlay"] / body.solo-panel）
+     A'段  悬浮层宿主覆盖（html[data-host="overlay"]；独立面板窗同样从 html 继承）
      B 段  html[data-base="light"] 浅色覆盖
      C 段  旧名派生（只剩仍被 var() 引用的那些；零引用的别名 2026-09-19 已清除）
      D 段  基础样式、字体阶 utility、状态六色派生、语义形状
@@ -231,10 +231,12 @@ body.solo-panel,
 
 /* ---------------------------------------------------------------------
    A' 段 · 悬浮层宿主覆盖（overlay.css :root 在真实工程里覆盖；这里用宿主标记等价）
-   用法：overlay.html 的 <html data-host="overlay">；独立面板窗是 body.solo-panel
+   用法：overlay.html 的 <html data-host="overlay">；独立面板窗也是这份 HTML（另挂 body.solo-panel），
+   缺省值同样从 <html> 继承。**不要**再在 body.solo-panel 上重设 --hm-surface-rgb：皮肤把面色与
+   按面色校过对比度的文字令牌一起写在 <html> 行内，body 上的规则会盖掉继承来的注入值——
+   非「象牙」预设 + 浅色基底时独立窗成了浅面配浅字（IR-H2-02-r1，soloPanelSurfaceSkin.test 锁）。
    --------------------------------------------------------------------- */
-html[data-host='overlay'],
-body.solo-panel {
+html[data-host='overlay'] {
   --hm-surface-rgb: 15 16 22;
 }
 
@@ -291,9 +293,9 @@ html[data-base='light'] {
   --hm-tone-resource: #1f7fa8;
   --hm-tie: #6b6b70;
 }
-/* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4 */
-html[data-base='light'][data-host='overlay'],
-html[data-base='light'] body.solo-panel {
+/* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4。
+   独立面板窗同样继承 <html> 上的这份（皮肤注入时是行内值），不单独挂 body.solo-panel（IR-H2-02-r1） */
+html[data-base='light'][data-host='overlay'] {
   --hm-surface-rgb: 244 244 248;
 }
 /* 工程内由 JS 写 style.colorScheme='light'（测试锁保留下面 D 段 dark 字面）；独立渲染时给个等价声明 */
