@@ -63,7 +63,18 @@ impl Tracker {
             PoolKind::Deathrattle => {
                 mechanic_pool_cards(grave, cards, &|c| c.has_mechanic("DEATHRATTLE"))
             }
-            PoolKind::Murloc => mechanic_pool_cards(grave, cards, &|c| c.has_race("MURLOC")),
+            PoolKind::Murloc => {
+                // 「亡者归来」（LOE_026，名称兜底的 Anyfin 同口径）卡文不带「友方」：双方本局阵亡的
+                // 鱼人都会被召唤（IR-A2-09，⏳ 真机核实）；同表其余种类都写「友方」，只看我方墓地
+                let is_murloc = |c: &crate::cards_db::CardData| c.has_race("MURLOC");
+                let mut out = mechanic_pool_cards(grave, cards, &is_murloc);
+                for c in mechanic_pool_cards(&self.cs.opp_grave, cards, &is_murloc) {
+                    if !out.iter().any(|x| x.id == c.id) {
+                        out.push(c);
+                    }
+                }
+                sort_gen_pool(out)
+            }
             PoolKind::Mech => mechanic_pool_cards(grave, cards, &|c| {
                 c.has_race("MECHANICAL") || c.has_race("MECH")
             }),
