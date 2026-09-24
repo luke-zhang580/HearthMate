@@ -24,14 +24,16 @@ export interface AboutInfo {
   dataDir: string;
   /** 应用自身日志目录 */
   logsDir: string;
+  /** LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（IR-G3-04）；旧宿主未升级时缺省 */
+  licensesDir?: string;
   /** 配置的发布源（owner/repo）；未配置为空串 */
   updateRepo: string;
 }
 
 export interface AboutHost {
   getAboutInfo(): Promise<AboutInfo>;
-  /** 打开数据目录 / 应用日志目录 */
-  openAppDir(kind: 'data' | 'logs'): Promise<{ ok: boolean; error?: string }>;
+  /** 打开数据目录 / 应用日志目录 / 许可证与第三方声明所在目录（IR-G3-04 新增 licenses） */
+  openAppDir(kind: 'data' | 'logs' | 'licenses'): Promise<{ ok: boolean; error?: string }>;
   /** 回落用：state 里的版本号 */
   fallbackVersion(): string;
   /** 「检查更新」：跳到设置页更新检查那一行 */
@@ -95,7 +97,7 @@ export function releasesUrl(repo: string): string | null {
     : null;
 }
 
-async function openDir(host: AboutHost, kind: 'data' | 'logs'): Promise<void> {
+async function openDir(host: AboutHost, kind: 'data' | 'logs' | 'licenses'): Promise<void> {
   try {
     const res = await host.openAppDir(kind);
     if (!res.ok) host.notifyFail(t('about.openFailed'));
@@ -148,6 +150,8 @@ export async function openAbout(host: AboutHost): Promise<boolean> {
       body.append(
         dirRow('about.dataDir', info.dataDir, () => void openDir(host, 'data')),
         dirRow('about.logsDir', info.logsDir, () => void openDir(host, 'logs')),
+        // IR-G3-04：此前找许可证 / 第三方声明只能去装目录翻，这里补一个入口
+        dirRow('about.licensesDir', info.licensesDir ?? '', () => void openDir(host, 'licenses')),
       );
       section(body, 'about.release');
       body.append(

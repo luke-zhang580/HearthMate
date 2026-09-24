@@ -12,6 +12,19 @@ workarounds = ["chrono", "ring", "rustls", "unicode-ident"]
 # 本仓库自己的 crate（publish = false）不列（由根目录 LICENSE 覆盖）
 private = { ignore = true }
 
+# IR-G3-04（未做，需要能跑 cargo-about 迭代验证的环境）：cargo-about 在 crate 自带许可证文件
+# 找不到时会回退到 SPDX 模板或源码头注释，正文质量没人核过。至少 3 组正文异常：
+#   - aws-lc-rs / aws-lc-sys（ISC 组）：正文是 SPDX 模板，版权行写成 "Internet Systems Consortium"；
+#   - dpi / webview2-com(-sys,-macros)（MIT 组）：正文是 "Copyright (c) <year> <copyright holders>" 模板；
+#   - alloc-stdlib / aws-lc-sys / sha1_smol（BSD-3 组）：正文是 "<year> <owner>" 模板。
+# 三者的真实 LICENSE 文件里许可证文本相互拼接（同一份文件里混了好几种许可证，类似下面
+# workarounds 里 ring 的情况），需要按 cargo-about 文档的 `[[<crate>.clarify.files]]` 语法
+# （path + license + checksum + start/end 子串定位）逐个截取，且 checksum 必须精确匹配
+# crate 实际发布的文件内容——本仓库这一轮改动的环境跑不了 `cargo about generate` 做迭代验证
+# （只允许只读脚本，不允许跑 cargo 子命令），贸然写 clarify 块又验证不了对不对，比不写风险更高，
+# 留给下一轮能跑 cargo-about 的环境处理。验收标准与复现见独立审阅 IR-G3-04；
+# src/test/licenseNotices.test.ts 已有一条断言这几个占位符不再出现，改完后应变绿。
+#
 # 允许出现在安装包里的许可证。新增依赖带来清单外的许可证时生成会失败，
 # 需要人工确认其二进制分发条件后再加进来（E1-12：运行期没有 GPL / LGPL）。
 accepted = [

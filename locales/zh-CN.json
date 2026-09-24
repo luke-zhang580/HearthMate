@@ -1468,6 +1468,7 @@
   "about.dirs": "目录",
   "about.dataDir": "数据目录",
   "about.logsDir": "日志目录",
+  "about.licensesDir": "许可证与第三方声明",
   "about.open": "打开",
   "about.openFailed": "无法打开该目录",
   "about.release": "版本与更新",

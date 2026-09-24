@@ -255,6 +255,12 @@ pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> Value 
         "buildDate": BUILD_DATE,
         "dataDir": paths.user_data.to_string_lossy(),
         "logsDir": paths.logs.to_string_lossy(),
+        // IR-G3-04：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（见 app_dir_of 的
+        // `licenses` 分支同一注释），关于页据此给出「许可证与第三方声明」的打开入口
+        "licensesDir": paths
+            .locales
+            .parent()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
         // 只在形状合法（owner/repo）时给出；未配置 = 空串，前端据此不出「检查更新」（D3）
         "updateRepo": if crate::update::update_source_configured(update_repo) { update_repo } else { "" },
     })
@@ -271,6 +277,11 @@ pub async fn get_about_info(app: AppHandle, window: Window) -> Result<Value, ()>
 }
 
 /// `open-app-dir` 的目录种类（白名单：不接受任意路径，F2-14）。
+///
+/// IR-G3-04：新增 `licenses`——LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随
+/// `tauri.conf.json` 的 `bundle.resources` 与 `locales/` 装进同一个资源根目录
+/// （`"../../LICENSE": "LICENSE"` 与 `"../../locales": "locales"` 都是资源根的直接子项，
+/// 见该文件），所以 `paths.locales` 的父目录就是这三个文件所在的目录，不用新开一条路径解析。
 #[must_use]
 pub fn app_dir_of(
     paths: &crate::context::AppPaths,
@@ -279,11 +290,13 @@ pub fn app_dir_of(
     match kind.and_then(Value::as_str) {
         Some("data") => Some(paths.user_data.clone()),
         Some("logs") => Some(paths.logs.clone()),
+        Some("licenses") => paths.locales.parent().map(std::path::Path::to_path_buf),
         _ => None,
     }
 }
 
-/// 通道 `open-app-dir`：「关于」页打开数据目录 / 应用日志目录（入参 `kind`: `data` | `logs`）。
+/// 通道 `open-app-dir`：「关于」页打开数据目录 / 应用日志目录 / 许可证与第三方声明所在目录
+/// （入参 `kind`: `data` | `logs` | `licenses`，`licenses` 为 IR-G3-04 新增）。
 #[tauri::command]
 pub async fn open_app_dir(
     app: AppHandle,
@@ -865,15 +878,21 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .starts_with("/tmp/hm-data"));
+        assert_eq!(info["licensesDir"], serde_json::json!("/tmp"));
         assert_eq!(info["updateRepo"], serde_json::json!(""));
         assert_eq!(
             super::about_info(&paths, "owner/repo")["updateRepo"],
             serde_json::json!("owner/repo")
         );
-        // open-app-dir 只认白名单两种
+        // open-app-dir 只认白名单三种（IR-G3-04 新增 licenses：locales 的父目录，
+        // LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 与 locales/ 装在同一个资源根）
         assert_eq!(
             super::app_dir_of(&paths, Some(&serde_json::json!("data"))),
             Some(std::path::PathBuf::from("/tmp/hm-data"))
+        );
+        assert_eq!(
+            super::app_dir_of(&paths, Some(&serde_json::json!("licenses"))),
+            Some(std::path::PathBuf::from("/tmp"))
         );
         assert!(super::app_dir_of(&paths, Some(&serde_json::json!("../etc"))).is_none());
         assert!(super::app_dir_of(&paths, None).is_none());

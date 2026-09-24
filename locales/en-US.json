@@ -1468,6 +1468,7 @@
   "about.dirs": "Folders",
   "about.dataDir": "Data folder",
   "about.logsDir": "Logs folder",
+  "about.licensesDir": "Licenses & third-party notices",
   "about.open": "Open",
   "about.openFailed": "Could not open that folder",
   "about.release": "Version and updates",
