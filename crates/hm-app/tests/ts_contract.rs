@@ -667,7 +667,15 @@ fn render_vectors() -> String {
     // renderer shared/dom.ts 与 cardPop 都经它）与宿主 `card-art` 协议未命中时的回源同一口径；
     // IR-G3-02：同一组输入的缓存键（shared/cardArt.cardArtCacheKey ↔ card_art_cache_key）。
     // 第 7–10 条是非法品质 / 语言 / 尺寸、tile 忽略维度、首尾空白与非法 cardId 的归一
-    let art_inputs: [(&str, CardArtKind, Option<i64>, Option<&str>, Option<i64>); 10] = [
+    // (cardId, 种类, 品质, 语言, 尺寸)
+    type ArtInput<'a> = (
+        &'a str,
+        CardArtKind,
+        Option<i64>,
+        Option<&'a str>,
+        Option<i64>,
+    );
+    let art_inputs: [ArtInput<'_>; 10] = [
         ("CS2_029", CardArtKind::Tile, None, None, None),
         (
             "CS2_029",
