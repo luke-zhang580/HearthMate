@@ -464,6 +464,29 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
   }
 });
 
+test('IR2-E-10：四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边）', () => {
+  const dark = ruleBody(read(TOKENS), ':root {', 'A 段');
+  const gem = ruleBody(read(TOKENS), '.gem {', '.gem');
+  // 宝石数字恒白：主窗 / 悬浮层 / 弹层都是这一条（浅色基底也不换字色）
+  assert.match(gem, /(?:^|[\s;])color:\s*#fff;/, '.gem 的数字色不再是白色，本用例的前提变了');
+  const rows: string[] = [];
+  for (const rarity of ['common', 'rare', 'epic', 'legendary']) {
+    const m = new RegExp(
+      `--hm-gem-${rarity}:\\s*linear-gradient\\(180deg,\\s*(#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`,
+      'i',
+    ).exec(dark);
+    assert.ok(m, `A 段缺 --hm-gem-${rarity} 两色标渐变`);
+    for (const stop of [m[1]!, m[2]!]) {
+      const r = wcag('#ffffff', stop);
+      if (r < 4.5) rows.push(`--hm-gem-${rarity} 色标 ${stop}: 白字 ${r.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(rows, [], `宝石白字不达 AA：\n${rows.join('\n')}`);
+  // 反证：修前的上段色标确实不达标（传说 #e0a13a 2.25、普通 #8a9099 3.22、稀有 #4a8ee8 3.32）
+  for (const old of ['#e0a13a', '#8a9099', '#4a8ee8'])
+    assert.ok(wcag('#ffffff', old) < 4.5, `${old} 压白字本应 <4.5`);
+});
+
 /* ───────── IR-E2-05-r1：非文本 UI 元素（WCAG 1.4.11 ≥3:1；实底圆点上的白字按文字 ≥4.5:1） ───────── */
 
 /**
