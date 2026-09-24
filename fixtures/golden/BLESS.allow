@@ -3,28 +3,31 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：<条目号>`，让本文件确实随本提交改过。流程见 README.md「重写（bless）流程」。
+# `# 本轮：IR2-I-07（战绩金标的战棋行与 tracker 口径一致 + 补一局 Duo）
 #
-# 语法（每行一条；空行与 # 之后的内容忽略）：
-#   <规则>                  作用于 power/<case>/vm.json，例：added:deck.hand
-#   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
-#   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
-#                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
-# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
-#
-# 本轮：IR-H2-04（战棋拆出总胜负）
-#
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）。
-# 用户拍板：战绩汇总的顶层胜负 / 场次 / 月份 / 先后手 / 连胜只算非战棋局，战棋只进 bg / bgDuo。
-# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，result LOST、bgPlace 2、2026-01）退出
-# 顶层与月份桶：summary / summary_with_archive 的 l 3→2、total 5→4，months.2026-01 的 l 3→2、total 5→4；
-# w（2）、streak（最新构筑局仍是 LOST ×1）、byCoin（本就为空）、firstTs / lastTs（仍覆盖全部记录）、
-# facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。逐条：
-matches changed:summary.l
-matches changed:summary.total
-matches changed:summary.months.2026-01.l
-matches changed:summary.months.2026-01.total
-matches changed:summary_with_archive.l
-matches changed:summary_with_archive.total
-matches changed:summary_with_archive.months.2026-01.l
-matches changed:summary_with_archive.months.2026-01.total
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需 bless）。
+# 起因：mixed-modes-for-filters 唯一的战棋行是「名次 2 却记 LOST」，与 tracker 口径（单人前四 / Duo 前二记 WON）
+# 矛盾，「战棋前四记胜被剔除出总胜负」在金标层零覆盖（修前口径下 summary.w 本就是 2，回归也不红）。
+# 本轮把该行改成 WON（与名次 2 一致），并在末尾追加一局 Duo（GT_BATTLEGROUNDS_DUO，名次 2 → WON，2026-01-20，
+# 最新一局）。修后：summary / summary_with_archive 的 w（2）/ l（2）/ total（4）/ months / streak 均不变——
+# 两局战棋都不进总胜负；bg.top4 = 1、新增 bgDuo.top2 = 1；lastTs 覆盖全部筛选后记录（含战棋）改为 Duo 那局；
+# facets.gameTypes 多出 GT_BATTLEGROUNDS_DUO；分页窗口（最新两局 / offset 1）随新局整体平移。逐条：
+matches changed:[2].result
+matches added:[5]
+matches changed:list[2].result
+matches added:list[5]
+matches changed+added+removed:page_0_2.records
+matches changed:page_0_2.total
+matches changed+added+removed:page_1_2.records
+matches changed:page_1_2.total
+matches changed:page_all_with_archive.records[2].result
+matches added:page_all_with_archive.records[5]
+matches changed:page_all_with_archive.total
+matches added:summary.bgDuo
+matches changed+added:summary.facets.gameTypes
+matches changed:summary.lastTs
+matches changed+added:summary_ranked.facets.gameTypes
+matches added:summary_with_archive.bgDuo
+matches changed+added:summary_with_archive.facets.gameTypes
+matches changed:summary_with_archive.lastTs
+matches changed:total
