@@ -507,8 +507,8 @@ function buildPopArt(opts: {
     img.onload = opts.onLoad;
   }
   const locale = artLocale();
-  // 品质卡优先直连 Firestone 品质图（缓存协议只有普图口径的回退价值）：CDN 段与宿主回源同一份，
-  // 末档恒为 HearthstoneJSON 256x 普图——upgradePremiumArt 据它判断「还停在普图」（IR-G3-10）
+  // 品质卡浮窗沿用既有行为：直接从 Firestone 品质图起试，不先走缓存协议。这一串就是宿主回源的
+  // 那一份（IR-G3-10），末档恒为 HearthstoneJSON 256x 普图——upgradePremiumArt 据它判断「还停在普图」
   const cdn = cardArtCdnRenderUrls(locale, cardId, premium, 256);
   const hsJsonUrl = cdn[cdn.length - 1] ?? '';
   const artUrls = premium > 0 ? cdn : cardArtRenderUrls(locale, cardId, 0);
