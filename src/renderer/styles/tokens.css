@@ -136,10 +136,11 @@
      .res-loss）但漏了这两条，一并改指 -text。 */
   --hm-wr-high-text: var(--hm-ok-text);
   --hm-wr-low-text: var(--hm-err-text);
-  --hm-tie: #8e8e93; /* 平局 */
-  --hm-tie-text: var(
-    --hm-tie
-  ); /* 深色下 --hm-tie 本身作字已 ≥4.7:1（卡片/悬停/展开行），无需再提亮 */
+  --hm-tie: #8e8e93; /* 平局（背景口径：趋势柱 / 条形填充） */
+  /* IR-E2-05（r5 验收打回）：战绩表在 .card 里，行底是「base + 卡片 + 悬停 / 展开」三层叠加，
+     --hm-tie 直接作字在卡片 + 悬停行只有 3.96:1、卡片 + 展开行 4.18:1（此前按两层算得 4.5 / 4.7，
+     漏了卡片那层）。作字提一档：卡片 6.36 / 卡片 + 悬停 5.02 / 卡片 + 展开 5.29。 */
+  --hm-tie-text: #a1a1a6;
 
   /* 派生：-soft / -line（color-mix，§2.1.3 表头公式） */
   --hm-accent-soft: color-mix(in srgb, var(--hm-accent) 14%, transparent);
@@ -303,7 +304,7 @@ html[data-base='light'] {
   --hm-tone-resource: #1f7fa8;
   --hm-tie: #6b6b70;
   /* IR-E2-05：浅色下 --hm-tie 直接作字（.res-tie）只有约 4.4:1（展开行更低），
-     -text 深一档到卡片 5.6 / 悬停 5.3 / 展开行（accent-soft）5.0，同 -text 家族口径 */
+     -text 深一档到卡片 6.24 / 卡片 + 悬停 5.47 / 卡片 + 展开行（accent-soft）5.20，同 -text 家族口径 */
   --hm-tie-text: #54545a;
 }
 /* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4。
