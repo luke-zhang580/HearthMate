@@ -796,6 +796,48 @@ mod tests {
         assert!(stores.net_health_vm().is_none());
     }
 
+    /// IR2-A-15：品质键只收品质图。Firestone 两档都没有时回 404、HearthstoneJSON 普图一次都不碰
+    /// （旧实现把普图落进品质键：渲染层分不清、Firestone 补图后也一直是普图）；普通键照常回普图；
+    /// Firestone 有品质图时当次回图。
+    #[test]
+    fn premium_key_only_serves_premium_art() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // 未登记的一律 404
+        let plain = "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/EX1_145.png";
+        stub.route_bytes(plain, PNG.to_vec());
+        stores.set_http_for_test(stub.clone());
+
+        assert_eq!(
+            super::respond(Some(&stores), "/render/zhCN/256/EX1_145_golden.png").status(),
+            tauri::http::StatusCode::NOT_FOUND,
+            "Firestone 没有品质图：品质键回 404，不拿普图顶替"
+        );
+        assert_eq!(stub.call_count(plain), 0, "品质键不回源普图");
+        assert!(
+            stub.call_count("https://static.firestoneapp.com/cards/zhCN/512/EX1_145_golden.png")
+                >= 1,
+            "品质键要试 Firestone"
+        );
+        let res = super::respond(Some(&stores), "/render/zhCN/256/EX1_145.png");
+        assert_eq!(
+            res.status(),
+            tauri::http::StatusCode::OK,
+            "普通键照常回普图"
+        );
+
+        let gold = "https://static.firestoneapp.com/cards/zhCN/256/CS2_029_golden.png";
+        stub.route_bytes(gold, PNG.to_vec());
+        let res = super::respond(Some(&stores), "/render/zhCN/256/CS2_029_golden.png");
+        assert_eq!(
+            res.status(),
+            tauri::http::StatusCode::OK,
+            "有品质图就当次回图"
+        );
+        assert_eq!(res.body(), &PNG.to_vec());
+    }
+
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。
     #[test]
     fn both_platform_uri_shapes_yield_the_same_key() {
