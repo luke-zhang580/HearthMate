@@ -840,7 +840,8 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-bg-time',
     group: 'system',
     labelKey: 'settings.bgTimeSlice',
-    hintKey: 'settings.bgMmrHint',
+    // IR2-D-12：此前借挂 MMR 的说明「无其它可选切片」，正下方却是三个可选时间窗
+    hintKey: 'settings.bgTimeSliceHint',
     rowClass: 'dep dep-cloud',
     tag: 'label',
     control: {
