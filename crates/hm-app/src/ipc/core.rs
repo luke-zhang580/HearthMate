@@ -681,17 +681,25 @@ mod tests {
         assert_eq!(settings_invoke_arg(SKIN_REMOVE_IMAGE_COMMAND), Some(None));
         assert_eq!(settings_invoke_arg("skin_preset_list"), None);
 
-        let api = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../src/renderer/src/tauri/api.ts"),
-        )
-        .expect("读 api.ts");
-        for decl in [
-            "'skin-remove-image': [],",
-            "'skin-preset-select': ['id'],",
-            "'skin-preset-delete': ['id'],",
+        // 指纹取的参数名 = 通道登记面的入参名（r7-wasm0a 起对 Rust 单源 `IPC_CHANNEL_POLICY` 比，不再读
+        // api.ts；登记面 ↔ 渲染层 `IPC_ARG_NAMES` 由对拍向量 `ipcArgNames` 在 src/test/tauriBridge.test.ts 锁）
+        for command in [
+            SET_SETTING_COMMAND,
+            SET_LANG_COMMAND,
+            SKIN_PRESET_SELECT_COMMAND,
+            SKIN_PRESET_DELETE_COMMAND,
+            SKIN_REMOVE_IMAGE_COMMAND,
         ] {
-            assert!(api.contains(decl), "渲染层参数登记变了：{decl}");
+            let policy = crate::ipc::IPC_CHANNEL_POLICY
+                .iter()
+                .find(|p| p.command() == command)
+                .unwrap_or_else(|| panic!("{command} 不在 IPC_CHANNEL_POLICY 里"));
+            assert!(policy.args.len() <= 1, "{command}：设置类命令至多一个入参");
+            assert_eq!(
+                settings_invoke_arg(command),
+                Some(policy.args.first().copied()),
+                "{command}：指纹参数名与通道登记面的入参名不一致"
+            );
         }
 
         fn body_of<'s>(src: &'s str, head: &str) -> &'s str {

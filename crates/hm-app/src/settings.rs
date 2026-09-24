@@ -2306,56 +2306,28 @@ mod tests {
     /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
     /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档
     /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
+    ///
+    /// 模块开关表（`UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`）在渲染层 `src/shared/uiMode.ts`，此前这条
+    /// 用例直接读那份 TS 源码逐键比对；r7-wasm0a 起 Rust 测试不再读 TS 源（WASM 重写批 0，Rust 为唯一真源）：
+    /// 出厂 `show*` 值经对拍向量 `defaultShowSettings`（`tests/ts_contract.rs` 生成到
+    /// `src/shared/contract/vectors.ts`）交给 `src/test/contractVectors.test.ts` 逐键比对。这里只锁 Rust 侧：
+    /// 出厂 `uiMode` 是 normal，`show*` 模块开关都是布尔且扫描面非空（向量取的就是这些键）。
     #[test]
-    fn defaults_match_normal_ui_mode_show_patch() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/uiMode.ts");
-        let src = std::fs::read_to_string(&path).expect("读 src/shared/uiMode.ts");
-        let show_keys = ts_string_array(&src, "export const UI_MODE_SHOW_KEYS = [");
-        let off_keys = ts_string_array(
-            &src,
-            "export const NORMAL_MODULE_OFF: readonly UiModeShowKey[] = [",
-        );
-        // 扫描面非空才算数（零匹配会静默全绿）
-        assert!(
-            show_keys.len() >= 10,
-            "UI_MODE_SHOW_KEYS 扫描面塌了：{show_keys:?}"
-        );
-        assert!(
-            off_keys.len() >= 4,
-            "NORMAL_MODULE_OFF 扫描面塌了：{off_keys:?}"
-        );
+    fn defaults_are_normal_ui_mode_with_boolean_show_keys() {
         let defaults = default_settings_map();
         assert_eq!(defaults.get("uiMode"), Some(&json!("normal")));
-        for key in &show_keys {
-            let want = !off_keys.contains(key);
-            assert_eq!(
-                defaults.get(key.as_str()),
-                Some(&json!(want)),
-                "AppSettings::default().{key} 与 uiModeShowPatch('normal') 不一致"
-            );
-        }
-        for key in &off_keys {
+        let show: Vec<(&String, &Value)> = defaults
+            .iter()
+            .filter(|(key, _)| key.starts_with("show"))
+            .collect();
+        // 扫描面非空才算数（零匹配会静默全绿）
+        assert!(show.len() >= 10, "show* 模块开关扫描面塌了：{show:?}");
+        for (key, value) in show {
             assert!(
-                show_keys.contains(key),
-                "NORMAL_MODULE_OFF 的 {key} 不在 UI_MODE_SHOW_KEYS 里"
+                value.is_boolean(),
+                "AppSettings::default().{key} 不是布尔：{value}"
             );
         }
-    }
-
-    /// 从 TS 源码里取某个字符串数组字面量的元素（`'a', 'b'`），到第一个 `]` 为止。
-    fn ts_string_array(src: &str, decl: &str) -> Vec<String> {
-        let start = src
-            .find(decl)
-            .unwrap_or_else(|| panic!("uiMode.ts 里找不到 {decl}"))
-            + decl.len();
-        let body = &src[start..];
-        let end = body.find(']').expect("数组字面量没有闭合");
-        body[..end]
-            .split(',')
-            .map(|s| s.trim().trim_matches('\'').trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
     }
 
     #[test]

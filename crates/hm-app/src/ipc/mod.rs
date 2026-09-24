@@ -29,7 +29,10 @@
 //! （见 `docs/rust/01-前端桥.md` §2）：`#[tauri::command]` 的形参名、[`ChannelPolicy::args`]
 //! 都必须与它逐条一致。名字对不上 Tauri **不报错**——形参是 `Option<Value>`，直接收到
 //! `None`，于是命令静默按「没传参」跑（`overlay-set-ignore` 会变成整层死穿透、
-//! `get-match-summary` 会变成永不筛选）。`arg_names_match_frontend_shim` 用例读那份表对拍。
+//! `get-match-summary` 会变成永不筛选）。两份登记面由对拍向量 `ipcArgNames` 锁：`tests/ts_contract.rs`
+//! 把 [`IPC_CHANNEL_POLICY`] 的 (通道, 入参名) 写进 `src/shared/contract/vectors.ts`，
+//! `src/test/tauriBridge.test.ts` 读生成物与 `IPC_ARG_NAMES` 逐条比对（r7-wasm0a 起 Rust 不再读 TS 源码；
+//! 此前是本模块的 `arg_names_match_frontend_shim` 用例读 api.ts）。
 //! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
 //! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
 //!
@@ -869,7 +872,7 @@ mod tests {
     }
 
     /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里（IR-G-06：这份文档注释此前
-    /// 错贴了 `arg_names_match_frontend_shim` 的说明，两条用例各自的注释已拆开）。
+    /// 错贴了入参名对拍用例的说明，两条用例各自的注释已拆开；那条用例 r7-wasm0a 起移到 TS 侧）。
     ///
     /// 取不到时 `t()` 回落到硬编码的中文 fallback，**不报错**——于是英文界面上冒出中文，
     /// 而且只有把界面切到英文才看得见。`mask.opponent` 一度被写成 `streamer.opponent`
@@ -1083,8 +1086,8 @@ mod tests {
 
     /// IR-G-02：扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
     /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
-    /// 逐条比对。`arg_names_match_frontend_shim` 只对拍两份手抄的登记面（`ChannelPolicy::args`
-    /// 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
+    /// 逐条比对。入参名对拍（对拍向量 `ipcArgNames`，`src/test/tauriBridge.test.ts`）只比两份手抄的
+    /// 登记面（`ChannelPolicy::args` 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
     /// `card_id`→`id`）后 Tauri 按名字取值收不到，命令**静默**按缺参运行，前一道对拍照样
     /// 全绿（见 `ir_g_02_hand_copied_tables_miss_signature_rename` 曾经的红测）。这里直接
     /// 读源码堵住这个盲区。
@@ -1121,70 +1124,11 @@ mod tests {
         assert_eq!(seen, IPC_COMMANDS.len(), "扫到的命令数与登记面不一致");
     }
 
-    /// 入参名与前端 shim 的唯一登记面逐条对拍。
-    ///
-    /// 这条用例是补出来的：迁移收口时发现五条通道的形参名与
-    /// `IPC_ARG_NAMES` 不一致（`get-match-summary` / `overlay-set-ignore` /
-    /// `encode-deck` / `decode-deck` / `get-deck-stats`），而 Tauri 对「多给的键」与
-    /// 「没给的键」都不报错，于是五条命令**静默**按缺参跑，既有用例（只比对通道名键集）
-    /// 一条都红不了。口径与 `ts_contract.rs` 一样：Rust 侧直接读那份 TS 源做对拍。
-    ///
-    /// 这条用例只对拍两份手抄的登记面（`ChannelPolicy::args` ↔ `IPC_ARG_NAMES`），**不**读
-    /// 真实的 `#[tauri::command]` 形参——两份手抄表可以一起改错、一起漏改，这里照样全绿。
-    /// 真正读源码签名的对拍见 `command_args_match_real_signatures`（IR-G-02）。
-    #[test]
-    fn arg_names_match_frontend_shim() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src/renderer/src/tauri/api.ts");
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
-        let body = text
-            .split_once("export const IPC_ARG_NAMES")
-            .and_then(|(_, rest)| rest.split_once('{'))
-            .map(|(_, rest)| rest.split_once("\n};").map_or(rest, |(b, _)| b))
-            .expect("api.ts 里找不到 IPC_ARG_NAMES");
-        // 每行形如 `  'get-card-details': ['cardId', 'premium'],`
-        let mut from_ts: Vec<(String, Vec<String>)> = Vec::new();
-        for line in body.lines() {
-            let line = line.trim();
-            let Some((key, rest)) = line.split_once(':') else {
-                continue;
-            };
-            let key = key.trim().trim_matches('\'');
-            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-                continue;
-            }
-            let args: Vec<String> = rest
-                .trim()
-                .trim_start_matches('[')
-                .split(']')
-                .next()
-                .unwrap_or("")
-                .split(',')
-                .map(|a| a.trim().trim_matches('\'').to_string())
-                .filter(|a| !a.is_empty())
-                .collect();
-            from_ts.push((key.to_string(), args));
-        }
-        assert_eq!(from_ts.len(), 62, "从 api.ts 解出的通道数不对");
-        let want: std::collections::BTreeMap<&str, Vec<&str>> = IPC_CHANNEL_POLICY
-            .iter()
-            .map(|p| (p.channel, p.args.to_vec()))
-            .collect();
-        for (channel, args) in &from_ts {
-            let mine = want
-                .get(channel.as_str())
-                .unwrap_or_else(|| panic!("api.ts 有 {channel}，Rust 登记面没有"));
-            assert_eq!(
-                mine.as_slice(),
-                args.iter().map(String::as_str).collect::<Vec<_>>(),
-                "{channel}: 入参名与 api.ts 的 IPC_ARG_NAMES 不一致"
-            );
-        }
-        let listed: BTreeSet<&str> = from_ts.iter().map(|(c, _)| c.as_str()).collect();
-        let policy: BTreeSet<&str> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(listed, policy, "两边的通道集合必须相同");
-    }
+    // 入参名与前端 shim 登记面（api.ts 的 `IPC_ARG_NAMES`）的逐条对拍原是这里的
+    // `arg_names_match_frontend_shim`（读 TS 源码）。r7-wasm0a（WASM 重写批 0）起 Rust 不再读 TS：
+    // `tests/ts_contract.rs` 把 `IPC_CHANNEL_POLICY` 的 (通道, 入参名) 写进对拍向量 `ipcArgNames`，
+    // `src/test/tauriBridge.test.ts` 读生成物与 `IPC_ARG_NAMES` 比对（键集相同、逐条入参名相同）。
+    // 真实 `#[tauri::command]` 形参名的对拍仍是上面的 `command_args_match_real_signatures`。
 
     /// 三份 capability 与登记面逐条对齐：漏一条（命令调不通）、多一条（越权）都红。
     #[test]

@@ -70,54 +70,28 @@ mod tests {
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
-    /// 读 `src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS` 字面量数组（AR-13）。
-    fn ts_special_counter_ids() -> Vec<String> {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/counters.ts");
-        let src = std::fs::read_to_string(&path).expect("读 src/shared/counters.ts");
-        let decl = "export const SPECIAL_COUNTER_IDS = [";
-        let start = src
-            .find(decl)
-            .expect("counters.ts 里找不到 SPECIAL_COUNTER_IDS")
-            + decl.len();
-        let body = &src[start..];
-        let end = body
-            .find("] as const")
-            .expect("SPECIAL_COUNTER_IDS 数组没有闭合");
-        body[..end]
-            .split(',')
-            .map(|s| s.trim().trim_matches('\'').trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    }
-
-    /// AR-13：计数器 id 表直接对 TS 源文件逐项比对（此前只比归档前冻结的
-    /// `fixtures/golden/counters/vectors.json`，TS 加了计数器而向量没重导就会静默全绿）。
+    /// AR-13：计数器 id 表在 Rust 侧的三处登记互相一致——[`SPECIAL_COUNTER_IDS`] 不重复、
+    /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）等于 `as_str`、
+    /// `default_counter_modes()` 的键序等于 id 表。
     ///
-    /// Rust 侧三处登记必须与 TS 数组同序同集：[`SPECIAL_COUNTER_IDS`]、
-    /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）与 `as_str` / `from_key`、
-    /// 以及 `default_counter_modes()` 的键序。
+    /// 与 TS 数组（`src/shared/counters.ts`）同序同集，原先由这里直接读 TS 源码逐项比对；
+    /// r7-wasm0a 起 Rust 测试不再读 TS 源（WASM 重写批 0，Rust 为唯一真源）：id 表经对拍向量
+    /// `specialCounterIds`（hm-app `tests/ts_contract.rs` 生成到 `src/shared/contract/vectors.ts`）
+    /// 交给 `src/test/contractVectors.test.ts` 逐项比对，TS 改了数组没跟 Rust 就在那边红；
+    /// Rust 多出的 id 由 TS 侧 `SPECIAL_COUNTER_IDS_COMPLETE` 编译期拦。
     #[test]
-    fn ids_match_ts_source_one_by_one() {
-        let ts = ts_special_counter_ids();
-        // 扫描面非空才算数（零匹配会静默全绿）
-        assert!(ts.len() >= 50, "SPECIAL_COUNTER_IDS 扫描面塌了：{ts:?}");
+    fn ids_agree_with_serde_names_and_default_order() {
         let rust: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|c| c.as_str()).collect();
-        for (i, want) in ts.iter().enumerate() {
-            assert_eq!(
-                rust.get(i).copied(),
-                Some(want.as_str()),
-                "第 {i} 项：TS 为 {want}，Rust SPECIAL_COUNTER_IDS 不一致"
-            );
-            let id = SpecialCounterId::from_key(want)
-                .unwrap_or_else(|| panic!("{want} 不在 SpecialCounterId 枚举里"));
+        let unique: std::collections::BTreeSet<&str> = rust.iter().copied().collect();
+        assert_eq!(unique.len(), rust.len(), "SPECIAL_COUNTER_IDS 有重复项");
+        for id in SPECIAL_COUNTER_IDS {
             assert_eq!(
                 serde_json::to_value(id).expect("序列化"),
-                serde_json::json!(want),
-                "{want} 的 serde 名与 TS 字面量不一致"
+                serde_json::json!(id.as_str()),
+                "{} 的 serde 名与 as_str 不一致",
+                id.as_str()
             );
         }
-        assert_eq!(rust.len(), ts.len(), "Rust 多出了 TS 没有的计数器");
         let defaults: Vec<&str> = super::default_counter_modes()
             .keys()
             .map(|c| c.as_str())

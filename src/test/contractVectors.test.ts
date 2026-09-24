@@ -6,9 +6,16 @@
  * 生成到 `src/shared/contract/vectors.ts`（没重新生成那边就红）。这里用同一组输入跑 TS 复刻：
  * 任一侧改了口径、另一侧没跟，总有一边红。此前两边只靠「TS 注释写着单源、Rust 注释写着照抄 TS」
  * 维持一致（审阅 C1-11），计数器 id 表则靠 Rust 用正则读 TS 源码。
+ *
+ * r7-wasm0a（WASM 重写批 0）：Rust 是唯一真源，Rust 测试不再读 `src/**` 的手写 TS。原先由 Rust 读 TS
+ * 源码对拍的登记表（计数器 id 表、出厂模块开关、手写 types.d.ts 不重复声明契约类型）改为 Rust 把自己的
+ * 值写进向量（`specialCounterIds` / `defaultShowSettings` / `contractTypeNames`），在文件末尾由这里比对；
+ * IPC 入参名（`ipcArgNames`）在 tauriBridge.test.ts 对 `IPC_ARG_NAMES` 比对。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
 import {
   isBattlegroundsType,
@@ -23,6 +30,8 @@ import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../sha
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 import { manaCurveBucket } from '../shared/curve.js';
 import { hsPathShapeValid } from '../shared/settingsMeta.js';
+import { SPECIAL_COUNTER_IDS } from '../shared/counters.js';
+import { NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS, uiModeShowPatch } from '../shared/uiMode.js';
 
 /** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
 interface Vectors {
@@ -60,6 +69,14 @@ interface Vectors {
   ][];
   hsPathShapeValid: [string, boolean][];
   manaCurveBucket: [number, number][];
+  /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
+  specialCounterIds: string[];
+  /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
+  defaultShowSettings: [string, boolean][];
+  /** r7-wasm0a：Rust `IPC_CHANNEL_POLICY` 的 [通道, 入参名]（tauriBridge.test.ts 对 IPC_ARG_NAMES 比对） */
+  ipcArgNames: [string, string[]][];
+  /** r7-wasm0a：全部生成的契约类型名（字典序） */
+  contractTypeNames: string[];
 }
 const V = CONTRACT_VECTORS as unknown as Vectors;
 
@@ -179,4 +196,66 @@ test('IR-G3-02：curve.manaCurveBucket 与 Rust cards::analysis::mana_curve_buck
   for (const [cost, bucket] of V.manaCurveBucket) {
     assert.equal(manaCurveBucket(cost), bucket, `manaCurveBucket(${cost})`);
   }
+});
+
+/* ───── r7-wasm0a：Rust 单源登记表（此前由 Rust 测试读 TS 源码对拍，现由这里读生成物比对） ───── */
+
+test('r7-wasm0a：counters.ts 的 SPECIAL_COUNTER_IDS 与 Rust 同序同集（原 hm-core counters::tests 读 TS 源）', () => {
+  assert.ok(V.specialCounterIds.length >= 50, `计数器 id 向量塌了：${V.specialCounterIds.length}`);
+  assert.deepEqual(
+    [...SPECIAL_COUNTER_IDS],
+    V.specialCounterIds,
+    'SPECIAL_COUNTER_IDS 与 Rust hm_contract::types::SPECIAL_COUNTER_IDS 不同序或不同集',
+  );
+});
+
+test("r7-wasm0a：出厂模块开关 = uiModeShowPatch('normal')（U1 裁决；原 hm-app settings::tests 读 uiMode.ts）", () => {
+  const rust = new Map(V.defaultShowSettings);
+  assert.ok(rust.size >= 10, `出厂 show* 向量塌了：${rust.size}`);
+  const off = new Set<string>(NORMAL_MODULE_OFF);
+  const normal = uiModeShowPatch('normal');
+  for (const key of UI_MODE_SHOW_KEYS) {
+    const want = !off.has(key);
+    assert.equal(
+      rust.get(key),
+      want,
+      `AppSettings::default().${key} 与 uiModeShowPatch('normal') 不一致`,
+    );
+    // showSession 在普通模式补丁里不出现（NORMAL_UNTOUCHED），只比出厂值
+    const patched = normal[key];
+    if (patched !== undefined) assert.equal(patched, want, `uiModeShowPatch('normal').${key}`);
+  }
+  for (const key of NORMAL_MODULE_OFF) {
+    assert.ok(
+      (UI_MODE_SHOW_KEYS as readonly string[]).includes(key),
+      `NORMAL_MODULE_OFF 的 ${key} 不在 UI_MODE_SHOW_KEYS 里`,
+    );
+  }
+});
+
+test('D-1：手写 TS 不重复声明契约类型，src/shared/types.ts 已删（原 hm-app ts_contract 读 types.d.ts）', () => {
+  const root = path.resolve(__dirname, '../..');
+  assert.ok(
+    !fs.existsSync(path.join(root, 'src/shared/types.ts')),
+    'src/shared/types.ts 已随 D-1 删除：契约类型从 src/shared/contract 生成',
+  );
+  const names = new Set(V.contractTypeNames);
+  assert.ok(names.has('AppState') && names.size >= 100, `契约类型名向量塌了：${names.size}`);
+  const text = fs.readFileSync(path.join(root, 'src/renderer/src/types.d.ts'), 'utf8');
+  let scanned = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trimStart();
+    for (const prefix of ['interface ', 'type ']) {
+      if (!t.startsWith(prefix)) continue;
+      scanned += 1;
+      const rest = t.slice(prefix.length);
+      const name = /^[A-Za-z0-9_]*/.exec(rest)?.[0] ?? '';
+      const aliased = rest.includes("import('../../shared/contract/index.js')");
+      assert.ok(
+        !names.has(name) || aliased,
+        `types.d.ts 手写了契约类型 ${name}（应改为 import 生成物）：${line}`,
+      );
+    }
+  }
+  assert.ok(scanned > 0, 'types.d.ts 里一条 interface / type 都没扫到，扫描不作数');
 });

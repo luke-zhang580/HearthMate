@@ -3,7 +3,8 @@
  *
  * - 与宿主共享的形状一律来自生成物 `src/shared/contract/`（Rust `hm_core::types` 经 ts-rs 生成，
  *   `HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract` 重新生成），这里只写 `import()` 类型别名，
- *   不得手写同名 interface / type（`tests/ts_contract.rs` 的 `hand_written_ts_does_not_redeclare_contract_types` 拦）；
+ *   不得手写同名 interface / type（`src/test/contractVectors.test.ts` 按对拍向量 `contractTypeNames` 扫本文件拦；
+ *   r7-wasm0a 之前是 Rust `tests/ts_contract.rs` 读本文件）；
  * - 本文件自己声明的只有渲染层私有的东西：宿主桥暴露面 `MainApi` / `OverlayApi`。
  */
 type CardVM = import('../../shared/contract/index.js').CardVM;
