@@ -7704,27 +7704,6 @@ Used by:
  * OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
  * CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. */
 
-#ifndef OPENSSL_HEADER_EC_ECP_NISTZ384_H
-#define OPENSSL_HEADER_EC_ECP_NISTZ384_H
-
-#include "../../limbs/limbs.h"
-
-#define P384_LIMBS (384u / LIMB_BITS)
-
-typedef struct {
-  Limb X[P384_LIMBS];
-  Limb Y[P384_LIMBS];
-  Limb Z[P384_LIMBS];
-} P384_POINT;
-
-typedef struct {
-  Limb X[P384_LIMBS];
-  Limb Y[P384_LIMBS];
-} P384_POINT_AFFINE;
-
-
-#endif // OPENSSL_HEADER_EC_ECP_NISTZ384_H
-
 ================================================================================
 ISC License (ISC)
 
@@ -7744,25 +7723,6 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-//! EdDSA Signatures.
-
-use super::ops::ELEM_LEN;
-use crate::digest;
-
-pub mod signing;
-pub mod verification;
-
-/// The length of an Ed25519 public key.
-pub const ED25519_PUBLIC_KEY_LEN: usize = ELEM_LEN;
-
-pub fn eddsa_digest(signature_r: &[u8], public_key: &[u8], msg: &[u8]) -> digest::Digest {
-    let mut ctx = digest::Context::new(&digest::SHA512);
-    ctx.update(signature_r);
-    ctx.update(public_key);
-    ctx.update(msg);
-    ctx.finish()
-}
 
 ================================================================================
 ISC License (ISC)
@@ -7804,30 +7764,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-use crate::limb::Limb;
-
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-pub struct N0([Limb; 2]);
-
-impl N0 {
-    #[cfg(feature = "alloc")]
-    pub(super) const LIMBS_USED: usize = 64 / crate::limb::LIMB_BITS;
-
-    #[inline]
-    pub const fn precalculated(n0: u64) -> Self {
-        #[cfg(target_pointer_width = "64")]
-        {
-            Self([n0, 0])
-        }
-
-        #[cfg(target_pointer_width = "32")]
-        {
-            Self([n0 as Limb, (n0 >> crate::limb::LIMB_BITS) as Limb])
-        }
-    }
-}
-
 ================================================================================
 ISC License (ISC)
 
@@ -7847,15 +7783,6 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-use crate::{bb, error};
-
-#[deprecated(
-    note = "To be removed. Internal function not intended for external use with no promises regarding side channels."
-)]
-pub fn verify_slices_are_equal(a: &[u8], b: &[u8]) -> Result<(), error::Unspecified> {
-    bb::verify_slices_are_equal(a, b)
-}
 
 ================================================================================
 ISC License (ISC)
@@ -7877,15 +7804,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-//! Elliptic curve operations and schemes using Curve25519.
-
-pub mod ed25519;
-
-pub mod x25519;
-
-mod ops;
-mod scalar;
-
 ================================================================================
 ISC License (ISC)
 
@@ -7905,26 +7823,6 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-use crate::error::{KeyRejected, Unspecified};
-
-impl From<untrusted::EndOfInput> for Unspecified {
-    fn from(source: untrusted::EndOfInput) -> Self {
-        super::erase(source)
-    }
-}
-
-impl From<core::array::TryFromSliceError> for Unspecified {
-    fn from(source: core::array::TryFromSliceError) -> Self {
-        super::erase(source)
-    }
-}
-
-impl From<KeyRejected> for Unspecified {
-    fn from(source: KeyRejected) -> Self {
-        super::erase(source)
-    }
-}
 
 ================================================================================
 ISC License (ISC)
@@ -7946,24 +7844,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-//! Serialization and deserialization.
-
-#[doc(hidden)]
-pub mod der;
-
-#[cfg(feature = "alloc")]
-mod writer;
-
-#[cfg(feature = "alloc")]
-pub(crate) mod der_writer;
-
-pub(crate) mod positive;
-
-pub use self::positive::Positive;
-
-#[cfg(feature = "alloc")]
-pub(crate) use self::writer::TooLongError;
-
 ================================================================================
 ISC License (ISC)
 
@@ -7984,26 +7864,25 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-use super::BlockLen;
+================================================================================
+ISC License (ISC)
 
-pub(super) use self::{
-    sha2_32::{block_data_order_32, State32, SHA256_BLOCK_LEN},
-    sha2_64::{block_data_order_64, State64, SHA512_BLOCK_LEN},
-};
+Used by:
+  - ring 0.17.14  <https://github.com/briansmith/ring>
 
-pub(super) const CHAINING_WORDS: usize = 8;
-
-#[cfg(any(
-    all(target_arch = "aarch64", target_endian = "little"),
-    all(target_arch = "arm", target_endian = "little"),
-    target_arch = "x86_64"
-))]
-#[macro_use]
-mod ffi;
-
-pub(super) mod fallback;
-mod sha2_32;
-mod sha2_64;
+// Copyright 2024 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
 ISC License (ISC)
@@ -8025,20 +7904,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-// TODO(MSRV 1.76): Replace with `core::ptr::from_mut`.
-#[allow(dead_code)]
-#[inline(always)]
-pub fn from_mut<T: ?Sized>(r: &mut T) -> *mut T {
-    r
-}
-
-// TODO(MSRV 1.76): Replace with `core::ptr::from_ref`.
-#[allow(dead_code)]
-#[inline(always)]
-pub const fn from_ref<T: ?Sized>(r: &T) -> *const T {
-    r
-}
-
 ================================================================================
 ISC License (ISC)
 
@@ -8059,17 +7924,13 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-//! Integration tests for non-public APIs.
-
-mod bits_tests;
-
 ================================================================================
 ISC License (ISC)
 
 Used by:
   - ring 0.17.14  <https://github.com/briansmith/ring>
 
-// Copyright 2024 Brian Smith.
+// Copyright 2025 Brian Smith.
 //
 // Permission to use, copy, modify, and/or distribute this software for any
 // purpose with or without fee is hereby granted, provided that the above
@@ -8082,16 +7943,6 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-pub use self::{
-    array::Array,
-    base::{IndexError, Overlapping},
-    partial_block::PartialBlock,
-};
-
-mod array;
-mod base;
-mod partial_block;
 
 ================================================================================
 ISC License (ISC)
@@ -8113,10 +7964,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-#![cfg(all(target_arch = "aarch64", target_endian = "little"))]
-
-pub(in super::super) mod mont;
-
 ================================================================================
 ISC License (ISC)
 
@@ -8137,10 +7984,6 @@ Used by:
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-#![cfg(target_arch = "x86_64")]
-
-pub(in super::super::super) mod mont;
-
 ================================================================================
 ISC License (ISC)
 
@@ -8160,33 +8003,6 @@ Used by:
 // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-mod storage;
-
-pub(super) use self::storage::{AlignedStorage, LIMBS_PER_CHUNK};
-
-================================================================================
-ISC License (ISC)
-
-Used by:
-  - ring 0.17.14  <https://github.com/briansmith/ring>
-
-// Copyright 2025 Brian Smith.
-//
-// Permission to use, copy, modify, and/or distribute this software for any
-// purpose with or without fee is hereby granted, provided that the above
-// copyright notice and this permission notice appear in all copies.
-//
-// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
-// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
-// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
-// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-pub(super) mod aarch64;
-pub(super) mod x86_64;
 
 ================================================================================
 ISC License (ISC)
@@ -8279,7 +8095,6 @@ MIT License (MIT)
 Used by:
   - schemars_derive 0.8.22  <https://github.com/GREsau/schemars>
 
-#![allow(clippy::all)]
 // Copied from regex_syntax crate to avoid pulling in the whole crate just for a utility function
 // https://github.com/rust-lang/regex/blob/431c4e4867e1eb33eb39b23ed47c9934b2672f8f/regex-syntax/src/lib.rs
 //
@@ -8308,30 +8123,6 @@ Used by:
 // OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 // IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
-
-pub fn escape(text: &str) -> String {
-    let mut quoted = String::new();
-    escape_into(text, &mut quoted);
-    quoted
-}
-
-fn escape_into(text: &str, buf: &mut String) {
-    buf.reserve(text.len());
-    for c in text.chars() {
-        if is_meta_character(c) {
-            buf.push('\\');
-        }
-        buf.push(c);
-    }
-}
-
-fn is_meta_character(c: char) -> bool {
-    match c {
-        '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
-        | '#' | '&' | '-' | '~' => true,
-        _ => false,
-    }
-}
 
 ================================================================================
 MIT License (MIT)

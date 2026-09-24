@@ -57,6 +57,9 @@ interface NoticesLib {
   }): string[];
   runtimeClosure(metadata: CargoMetadata): string[];
   targetCfgMatches(target: string | null): boolean;
+  looksLikeSourceCode(line: string): boolean;
+  trimSourceHeaderLicense(text: string): string;
+  trimSourceHeaderLicenses(section: string): string;
 }
 const loadNotices = () =>
   import(
@@ -186,6 +189,96 @@ test('IR-G3-04：noticesProblems 把 cargo-about 的模板占位判为问题（�
     assert.equal(problems.length, 1, `${placeholder}：${problems.join(' | ')}`);
     assert.ok(problems[0].includes(placeholder), problems[0]);
   }
+});
+
+/* ---------- IR2-B-10：cargo-about 把整个源文件当成许可证正文时只留文件头的许可声明 ---------- */
+
+const SEP = '='.repeat(80);
+const ISC_HEAD = [
+  '/* Copyright (c) 2014, Intel Corporation.',
+  ' *',
+  ' * Permission to use, copy, modify, and/or distribute this software for any',
+  ' * CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. */',
+];
+
+test('IR2-B-10：源文件头式许可证正文——/* */ 与 // 两种注释都只留许可声明、截掉代码；普通许可证原样', async () => {
+  const lib = await loadNotices();
+  const c = [
+    ...ISC_HEAD,
+    '',
+    '#ifndef X_H',
+    '#define X_H',
+    'typedef struct {',
+    '} P;',
+    '#endif',
+    '',
+  ];
+  assert.equal(lib.trimSourceHeaderLicense(c.join('\n')), `${ISC_HEAD.join('\n')}\n`);
+  const rust = [
+    '#![allow(clippy::all)]',
+    '// Copied from regex_syntax crate',
+    '//',
+    '// Permission is hereby granted, free of charge, to any',
+    '// DEALINGS IN THE SOFTWARE.',
+    '',
+    'pub fn escape(text: &str) -> String {',
+    '}',
+    '',
+  ];
+  assert.equal(lib.trimSourceHeaderLicense(rust.join('\n')), `${rust.slice(1, 5).join('\n')}\n`);
+  const mit =
+    'MIT License\n\nPermission is hereby granted, free of charge, to any person\nuse of this software\n';
+  assert.equal(
+    lib.trimSourceHeaderLicense(mit),
+    mit,
+    '没有代码行的正文原样返回（「use of」不是 use 语句）',
+  );
+  for (const line of [
+    '#include "x.h"',
+    'typedef struct {',
+    'pub mod signing;',
+    'use crate::digest;',
+    'fn f() {',
+  ])
+    assert.ok(lib.looksLikeSourceCode(line), line);
+  for (const line of [
+    '   use, offer to sell, sell, import',
+    'use of the Software',
+    '   END OF TERMS AND CONDITIONS',
+  ])
+    assert.ok(!lib.looksLikeSourceCode(line), line);
+  // 按组套用：组头与组尾空行保留，其余组不动
+  const section = [
+    `${SEP}\nISC License (ISC)\n\nUsed by:\n  - ring 0.17.14  <https://github.com/briansmith/ring>\n\n${c.join('\n')}\n`,
+    `${SEP}\nMIT License (MIT)\n\nUsed by:\n  - a 1.0.0\n\n${mit}\n`,
+  ].join('');
+  assert.equal(
+    lib.trimSourceHeaderLicenses(section),
+    [
+      `${SEP}\nISC License (ISC)\n\nUsed by:\n  - ring 0.17.14  <https://github.com/briansmith/ring>\n\n${ISC_HEAD.join('\n')}\n\n`,
+      `${SEP}\nMIT License (MIT)\n\nUsed by:\n  - a 1.0.0\n\n${mit}\n`,
+    ].join(''),
+  );
+});
+
+test('IR2-B-10：noticesProblems 把许可证正文里夹带的源码判为问题；仓库里的声明文件没有源码行', async () => {
+  const lib = await loadNotices();
+  const lock = '# @generated\nversion = 4\n';
+  const clean = sampleNotices(lib.lockHash(lock));
+  assert.deepEqual(lib.noticesProblems({ notices: clean, cargoLock: lock }), []);
+  const dirty = lib.noticesProblems({
+    notices: `${clean}\n#ifndef OPENSSL_HEADER_EC_ECP_NISTZ384_H\n`,
+    cargoLock: lock,
+  });
+  assert.equal(dirty.length, 1, dirty.join(' | '));
+  assert.match(dirty[0]!, /源码/);
+  const real = readText(lib.THIRD_PARTY_NOTICES);
+  const code = real.split(/\r?\n/).filter((l) => lib.looksLikeSourceCode(l));
+  assert.deepEqual(
+    code,
+    [],
+    'THIRD-PARTY-NOTICES.txt 里还有源码行（ring 的 ISC 组 / schemars_derive 的 MIT 组曾经如此）',
+  );
 });
 
 /* ---------- IR-G3-05：声明口径 = Windows msvc 目标下实际链进二进制的依赖闭包 ---------- */
