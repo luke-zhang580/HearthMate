@@ -21,6 +21,7 @@ import {
   builderMaxCopies,
   builderStandardSetsStaleVisible,
   builderTotal as builderTotalOf,
+  compareBuilderDraftCards,
 } from '../../shared/deckBuilder.js';
 
 interface AppBuilderHost {
@@ -494,8 +495,9 @@ async function loadBuilderCode(): Promise<void> {
       ...(c.rarity ? { rarity: c.rarity } : {}),
     });
   }
-  // 按费用再按名字排，和主进程给的顺序无关——草稿栏要稳定可读
-  builderCards.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
+  // 按费用再按名字排，和主进程给的顺序无关——草稿栏要稳定可读。卡名口径与 Rust 卡组 VM 行相同
+  //（ICU zh-Hans-CN 整理序，不随系统区域 / 界面语言变，IR2-A-12）
+  builderCards.sort(compareBuilderDraftCards);
   invalidateBuilderCode();
   renderBuilderList();
   renderBuilderStandardStaleHint();

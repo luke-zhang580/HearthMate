@@ -36,6 +36,7 @@ import {
   builderMaxCopies,
   builderStandardSetsStaleVisible,
   builderTotal,
+  compareBuilderDraftCards,
 } from '../shared/deckBuilder.js';
 import {
   deckLibReloadIsCurrent,
@@ -193,6 +194,46 @@ test('builderDraftProblems：职业冲突与未完成草稿可编码但不是合
   assert.equal(builderIsLegalDeck(problems), false);
   assert.deepEqual(new Set(builderDraftProblems([], '')), new Set(['empty', 'noClass']));
   assert.equal(builderCanEncode(['empty', 'noClass']), false);
+});
+
+/**
+ * IR2-A-12：组卡器草稿按「费用 → 卡名」排，卡名口径 = Rust `hm_core::collate::compare_card_name`
+ *（ICU zh-Hans-CN：汉字按拼音、汉字在拉丁字母之前）。期望顺序逐条取自 Rust 同一组输入的用例：
+ * `collate::tests::card_names_sort_by_pinyin_not_codepoint`（拔线机 < 爆裂飓风 < 催眠机器人，码点序是
+ * 催 < 拔 < 爆）、`golden_pool_tier1_prefix_order`（夺金健将 < 厄运先知 < 愤怒编织者）与
+ * `card_names_follow_pinyin_not_code_points`（亡灵随从 < Stonehill Defender：汉字先于拉丁字母）。
+ */
+test('IR2-A-12：compareBuilderDraftCards 与 Rust 卡名整理序同口径（先费用，同费按拼音、汉字先于拉丁字母）', () => {
+  const card = (name: string, cost: number) => ({ name, cost });
+  const names = (xs: { name: string }[]) => xs.map((x) => x.name);
+  const sameCost = [
+    card('Stonehill Defender', 3),
+    card('催眠机器人', 3),
+    card('爆裂飓风', 3),
+    card('亡灵随从', 3),
+    card('拔线机', 3),
+  ];
+  assert.deepEqual(names([...sameCost].sort(compareBuilderDraftCards)), [
+    '拔线机',
+    '爆裂飓风',
+    '催眠机器人',
+    '亡灵随从',
+    'Stonehill Defender',
+  ]);
+  // 费用仍是第一键：1 费拉丁名排在 2 费汉字名前
+  assert.deepEqual(
+    names(
+      [card('厄运先知', 2), card('Zap', 1), card('夺金健将', 2), card('愤怒编织者', 2)].sort(
+        compareBuilderDraftCards,
+      ),
+    ),
+    ['Zap', '夺金健将', '厄运先知', '愤怒编织者'],
+  );
+  // 反证：码点序与拼音序不同，这组输入确实能区分两种口径
+  assert.notDeepEqual(
+    names([...sameCost].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))),
+    names([...sameCost].sort(compareBuilderDraftCards)),
+  );
 });
 
 /* ---------- R-02：致命提示文案 ---------- */

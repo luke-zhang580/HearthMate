@@ -87,6 +87,24 @@ export function builderCanAdd(
   return 'ok';
 }
 
+/**
+ * 卡名整理序（IR2-A-12）：与 Rust `hm_core::collate::compare_card_name` 同一口径——ICU `zh-Hans-CN`
+ * 默认整理（汉字按拼音、汉字排在拉丁字母之前），**不随界面语言、也不随系统区域变**。卡组页 / 悬浮层
+ * 记牌器的行由 Rust VM 按「费用 → 卡名」用它排好（`hm-core` `tracker/deck.rs`），组卡器草稿用同一口径
+ * 才与之逐行一致。此前是无参 `localeCompare`：取 WebView2 的默认区域（= Windows 显示语言），英文系统 +
+ * 中文界面时同费卡按码点 / 部首序排，与卡组页不同。Rust 侧注释写明其实现与
+ * `Intl.Collator(['zh-Hans-CN','zh'])` 在 24796 个快照卡名上逐字一致。
+ */
+const CARD_NAME_COLLATOR = new Intl.Collator(['zh-Hans-CN', 'zh']);
+
+/** 组卡器草稿行序：费用升序 → 卡名（IR2-A-12，与 Rust 卡组 VM 行同口径，见 CARD_NAME_COLLATOR） */
+export function compareBuilderDraftCards(
+  a: { cost: number; name: string },
+  b: { cost: number; name: string },
+): number {
+  return a.cost - b.cost || CARD_NAME_COLLATOR.compare(a.name, b.name);
+}
+
 /** 组卡器格式下拉：2 = 标准（默认）、1 = 狂野；与 ipcSchema.parseSearchCards 同口径 */
 export const BUILDER_FORMAT_WILD = 1;
 export const BUILDER_FORMAT_STANDARD = 2;
