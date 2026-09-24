@@ -861,6 +861,58 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
     }
 }
 
+/// IR-A-04：对手打出的牌是隐藏的，PLAY 块里通常先有一条 `SHOW_ENTITY` 揭示身份；换控若写在
+/// 这个定义块里（`tag=CONTROLLER value=<我>`），旧实现把它当成「对手手牌被偷到我手」发成 HAND 区
+/// `ControlChange`，随后的 ZONE=PLAY 照常记成对手打出，我方手牌里却留下一条幽灵条目。
+/// ⏳ 真实伪装随从日志的行序待真机核实（raw A.md IR-A-04），这里按防御口径锁住。
+#[test]
+fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
+    let mut t = tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
+    let hidden =
+        "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=10 zone=HAND zonePos=1 cardId= player=2]";
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("TAG_CHANGE Entity=GameEntity tag=TURN value=4"),
+        pw("TAG_CHANGE Entity=Opp#456 tag=CURRENT_PLAYER value=1"),
+        pw("TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0"),
+        pw("FULL_ENTITY - Creating ID=10 CardID="),
+        pw("    tag=ZONE value=HAND"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=CARDTYPE value=INVALID"),
+        pw(&format!(
+            "BLOCK_START BlockType=PLAY Entity={hidden} EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 "
+        )),
+        pw(&format!("    SHOW_ENTITY - Updating Entity={hidden} CardID=JAIL_455")),
+        pw("        tag=CONTROLLER value=1"),
+        pw("        tag=CARDTYPE value=MINION"),
+        pw("        tag=ZONE value=HAND"),
+        pw(&format!(
+            "    TAG_CHANGE Entity={} tag=ZONE value=PLAY ",
+            eref(10, "HAND", "JAIL_455", 1)
+        )),
+        pw("BLOCK_END"),
+    ]);
+    let mut parser = PowerLogParser::new();
+    let evs = parse(&mut parser, &lines);
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e, PowerEvent::ControlChange { entity_id: 10, .. })),
+        "打出的一部分，不是偷牌：{evs:?}"
+    );
+    feed(&mut t, &evs);
+    assert!(!t.cs.game.my_turn, "前置：对手回合");
+    assert!(!t.cs.my_hand.contains_key(&10), "我方手牌不留幽灵条目");
+    assert!(!t.cs.my_stolen_hand.contains(&10));
+    assert!(!t.cs.my_hand_gained.contains_key(&10));
+    assert_eq!(t.cs.opp_played.get("JAIL_455"), Some(&1), "记成对手打出");
+    assert_eq!(t.cs.my_played.get("JAIL_455"), None);
+    assert_eq!(
+        t.cs.minions_in_play.get(&10).map(|m| m.controller),
+        Some(1),
+        "场上它站在我方一侧"
+    );
+}
+
 /* ─────────────── B2-02 / B2-18 / B2-16：备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
 
 use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
