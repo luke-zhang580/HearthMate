@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_record, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 墓地池种类。
@@ -73,8 +73,12 @@ impl PoolKind {
 /// 已知抽牌池：从剩余牌库抽取「确定集合」的查询卡的声明式过滤器。
 ///
 /// 不含发现 / 生成；无名称启发式。id 不含 `CORE_` / `VAN_`（查询时归一化）。
+///
+/// 拒未知键（IR-A-07）：`"minCosts"` 这类拼错不是丢条目而是**丢约束**——过滤器静默放宽成
+/// 「牌库里所有随从」，比没有更坏。反序列化失败的条目由装表处丢弃并留痕。
+/// 键名清单见 [`DRAW_POOL_FILTER_KEYS`]（`deckAffect` 平铺同一组键时靠它拒未知键）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DrawPoolFilter {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
@@ -107,6 +111,25 @@ pub struct DrawPoolFilter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<DrawPoolFilter>>,
 }
+
+/// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
+///
+/// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
+/// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
+pub const DRAW_POOL_FILTER_KEYS: [&str; 12] = [
+    "type",
+    "mechanic",
+    "race",
+    "cost",
+    "minCost",
+    "maxCost",
+    "attack",
+    "health",
+    "hasRace",
+    "spellSchool",
+    "namePrefix",
+    "any",
+];
 
 impl DrawPoolFilter {
     /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`：父过滤器去掉 `any` 后，
@@ -303,12 +326,21 @@ impl PoolTables {
         let pool_section = raw.and_then(|v| v.get("pool"));
         let draw_section = raw.and_then(|v| v.get("drawPool"));
 
-        // 未知池种类一律丢弃：错的池比没有更坏。
-        let pool_rules: IndexMap<String, PoolKind> =
-            string_record(pool_section.and_then(|v| v.get("rules")))
-                .into_iter()
-                .filter_map(|(id, kind)| PoolKind::from_key(&kind).map(|k| (id, k)))
-                .collect();
+        // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕（IR-A-07）。
+        let mut pool_rules: IndexMap<String, PoolKind> = IndexMap::new();
+        if let Some(map) = pool_section
+            .and_then(|v| v.get("rules"))
+            .and_then(serde_json::Value::as_object)
+        {
+            for (id, value) in map {
+                match value.as_str().and_then(PoolKind::from_key) {
+                    Some(kind) => {
+                        pool_rules.insert(id.clone(), kind);
+                    }
+                    None => loader.note(FILE, format!("墓地池 {id} 的种类 {value} 未知，已丢弃")),
+                }
+            }
+        }
         let draw_pool_rules =
             loader.typed_record::<DrawPoolFilter>(FILE, draw_section.and_then(|v| v.get("rules")));
 
@@ -429,6 +461,36 @@ mod tests {
         assert!(card_matches_draw_pool(&card, &f));
         card.name = Some("Lightforged".to_owned());
         assert!(!card_matches_draw_pool(&card, &f));
+    }
+
+    /// [`super::DRAW_POOL_FILTER_KEYS`] 与结构体的序列化键同集（新增字段忘了加会红）。
+    #[test]
+    fn draw_pool_filter_keys_match_the_struct() {
+        let full = DrawPoolFilter {
+            card_type: Some("MINION".to_owned()),
+            mechanic: Some("TAUNT".to_owned()),
+            race: Some("BEAST".to_owned()),
+            cost: Some(1),
+            min_cost: Some(1),
+            max_cost: Some(2),
+            attack: Some(1),
+            health: Some(1),
+            has_race: Some(true),
+            spell_school: Some("FIRE".to_owned()),
+            name_prefix: Some("X".to_owned()),
+            any: Some(Vec::new()),
+        };
+        let value = serde_json::to_value(&full).expect("序列化不应失败");
+        let mut got: Vec<&str> = value
+            .as_object()
+            .expect("应是对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        got.sort_unstable();
+        let mut want = super::DRAW_POOL_FILTER_KEYS.to_vec();
+        want.sort_unstable();
+        assert_eq!(got, want);
     }
 
     #[test]

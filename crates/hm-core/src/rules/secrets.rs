@@ -33,6 +33,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::card_id::strip_set_prefix;
 
@@ -187,7 +188,10 @@ pub struct SecretTriggerCtx {
 /// `side` 存成 `Option<String>` 而不是枚举：TS 里未知字面量既不等于 `'owner'`
 /// 也不等于 `'actor'`，各算子对它的处置不同（`boardFree` 判否、`minionsAtLeast` 退回
 /// owner 口径），枚举化会抹掉这层差别。
+///
+/// 拒未知键（IR-A-07）：`"vaule": 3` 这类拼错会让算子缺值而永远判否，装表时就要留痕。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SecretConditionClause {
     pub op: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +212,7 @@ impl SecretConditionClause {
 /// `{ "impl": "code" }`，由 [`SecretTables::register_secret_code_condition`] 在代码里
 /// 补一个兜底判定；没补的按「永不排除」处理。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SecretConditionRule {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub all: Option<Vec<SecretConditionClause>>,
@@ -265,20 +270,23 @@ impl SecretTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
 
-        // 未知触发名一律丢弃；丢空的条目整条不登记（TS 的 `.filter(list.length > 0)`）。
+        // 未知触发名一律丢弃并留痕（IR-A-07：拼错的名字此前静默消失，奥秘少排除也没人知道）；
+        // 丢空的条目整条不登记（TS 的 `.filter(list.length > 0)`）。
         let mut triggers: IndexMap<String, Vec<SecretTrigger>> = IndexMap::new();
         for (id, names) in string_list_record(raw.and_then(|v| v.get("triggers"))) {
-            let list: Vec<SecretTrigger> = names
-                .iter()
-                .filter_map(|n| SecretTrigger::from_name(n))
-                .collect();
+            let mut list: Vec<SecretTrigger> = Vec::new();
+            for n in &names {
+                match SecretTrigger::from_name(n) {
+                    Some(t) => list.push(t),
+                    None => loader.note(FILE, format!("奥秘 {id} 的触发名 {n} 未知，已丢弃")),
+                }
+            }
             if !list.is_empty() {
                 triggers.insert(id, list);
             }
         }
 
-        let conditions =
-            loader.typed_record::<SecretConditionRule>(FILE, raw.and_then(|v| v.get("conditions")));
+        let conditions = load_conditions(loader, raw.and_then(|v| v.get("conditions")));
         let manual_only = string_set(raw.and_then(|v| v.get("manualOnly")));
         let aliases = string_record(raw.and_then(|v| v.get("aliases")));
 
@@ -524,6 +532,58 @@ impl SecretTables {
             game_build,
         )]
     }
+}
+
+/// 装 `conditions` 段（IR-A-07）。
+///
+/// * 算子 / `side` / `impl` 不认识：照常登记（求值时整条判否 = 永不排除），但留痕；
+/// * 条目结构非法（值不是对象、字段类型错、键名拼错）：**不能丢条目**——丢了等于「无条件」，
+///   该奥秘会被每一次触发动作排除（fail-open）。改登记一条空规则（求值恒 false = 永不自动排除）
+///   并留痕。
+fn load_conditions(
+    loader: &mut RuleLoader,
+    section: Option<&Value>,
+) -> IndexMap<String, SecretConditionRule> {
+    let mut out = IndexMap::new();
+    let Some(map) = section.and_then(Value::as_object) else {
+        return out;
+    };
+    for (id, value) in map {
+        let rule = match serde_json::from_value::<SecretConditionRule>(value.clone()) {
+            Ok(rule) => rule,
+            Err(err) => {
+                loader.note(
+                    FILE,
+                    format!("条件 {id} 结构非法（{err}），按永不自动排除登记"),
+                );
+                out.insert(id.clone(), SecretConditionRule::default());
+                continue;
+            }
+        };
+        for clause in rule.all.as_deref().unwrap_or_default() {
+            if !SECRET_DSL_OPS.contains(&clause.op.as_str()) {
+                loader.note(
+                    FILE,
+                    format!("条件 {id} 的算子 {} 未知（该奥秘永不自动排除）", clause.op),
+                );
+            }
+            if let Some(side) = clause.side.as_deref() {
+                if side != "owner" && side != "actor" {
+                    loader.note(FILE, format!("条件 {id} 的 side {side} 未知"));
+                }
+            }
+        }
+        if let Some(kind) = rule.impl_kind.as_deref() {
+            if kind != "code" {
+                loader.note(
+                    FILE,
+                    format!("条件 {id} 的 impl {kind} 未知（该奥秘永不自动排除）"),
+                );
+            }
+        }
+        out.insert(id.clone(), rule);
+    }
+    out
 }
 
 /// 奥秘方场上有空位（召唤类触发前提）：优先占格口径（随从 + 地标），缺省回退随从数。

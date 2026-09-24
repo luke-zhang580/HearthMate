@@ -124,7 +124,7 @@ impl RuleSet {
         let oracles = OracleTables::load(loader);
         let deck_affect = DeckAffectTables::load(loader);
         let deck_model = DeckModelTables::load(loader);
-        Self {
+        let mut set = Self {
             secrets,
             pools,
             gen_pool,
@@ -134,7 +134,21 @@ impl RuleSet {
             deck_model,
             game_build: loader.rule_game_build().to_owned(),
             issues: loader.issues().to_vec(),
-        }
+        };
+        // 登记失败（`verified` 非法）的表在装表时就留痕（IR-A-07）：此前只有测试调
+        // `rule_tables_checked` 才看得到，宿主的 `rule_data_issues` 告警永远收不到
+        let bad: Vec<RuleDataIssue> = set
+            .rule_table_rows()
+            .into_iter()
+            .filter_map(|(file, row)| {
+                row.err().map(|e| RuleDataIssue {
+                    file: file.to_owned(),
+                    reason: e.reason(),
+                })
+            })
+            .collect();
+        set.issues.extend(bad);
+        set
     }
 
     /// 载入过程中出现的问题（文件缺失 / JSON 坏 / schema 不符 / 条目结构非法）；正常为空。
@@ -313,29 +327,39 @@ impl RuleSet {
         self.rule_tables_checked().0
     }
 
-    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出）。
+    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出；Rust 侧装表时已记进
+    /// [`RuleSet::rule_data_issues`]）。
     #[must_use]
     pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<meta::RuleMetaError>) {
-        let build = &self.game_build;
         let mut ok = Vec::new();
         let mut bad = Vec::new();
-        let all = self
-            .pools
-            .rule_tables(build)
-            .into_iter()
-            .chain(self.gen_pool.rule_tables(build))
-            .chain(self.oracles.rule_tables(build))
-            .chain(self.deck_affect.rule_tables(build))
-            .chain(self.secrets.rule_tables(build))
-            .chain(self.special_counters.rule_tables(build))
-            .chain(self.deck_model.rule_tables(build));
-        for row in all {
+        for (_, row) in self.rule_table_rows() {
             match row {
                 Ok(t) => ok.push(t),
                 Err(e) => bad.push(e),
             }
         }
         (ok, bad)
+    }
+
+    /// 逐份文件登记的表，带文件名（装表留痕要知道是哪份文件）。
+    fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, meta::RuleMetaError>)> {
+        let build = self.game_build.as_str();
+        let mut rows = Vec::new();
+        let mut push = |file: &'static str, list: Vec<Result<RuleTable, meta::RuleMetaError>>| {
+            rows.extend(list.into_iter().map(|row| (file, row)));
+        };
+        push("poolRules.json", self.pools.rule_tables(build));
+        push("genPool.json", self.gen_pool.rule_tables(build));
+        push("oracles.json", self.oracles.rule_tables(build));
+        push("deckAffect.json", self.deck_affect.rule_tables(build));
+        push("secrets.json", self.secrets.rule_tables(build));
+        push(
+            "specialCounters.json",
+            self.special_counters.rule_tables(build),
+        );
+        push("deckModel.json", self.deck_model.rule_tables(build));
+        rows
     }
 }
 
@@ -553,7 +577,10 @@ mod tests {
             }),
         );
         assert!(has(&issues, "spellschool"), "{issues:?}");
-        assert!(has(&issues, "minCosts"), "分支里的过滤器同样拒未知键：{issues:?}");
+        assert!(
+            has(&issues, "minCosts"),
+            "分支里的过滤器同样拒未知键：{issues:?}"
+        );
         assert!(rules.gen_pool_of("A").is_none(), "不得按放宽的过滤器出池");
         assert!(rules.gen_pool_of("B").is_none());
         assert!(rules.gen_pool_of("OK").is_some());

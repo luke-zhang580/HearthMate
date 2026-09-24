@@ -26,9 +26,13 @@ pub use crate::types::AffectKind;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::RuleLoader;
+use super::data::{object_record, RuleLoader};
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
-use super::pools::{card_matches_draw_pool, DrawPoolCard, DrawPoolFilter};
+use super::pools::{card_matches_draw_pool, DrawPoolCard, DrawPoolFilter, DRAW_POOL_FILTER_KEYS};
+
+/// [`DeckAffectRule`] 自己的键（过滤器平铺进来的键见 [`DRAW_POOL_FILTER_KEYS`]）。
+pub const DECK_AFFECT_OWN_KEYS: [&str; 5] =
+    ["affect", "source", "gained", "foreign", "includeDeck"];
 
 /// 联动来源：牌库还是手牌。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -145,9 +149,39 @@ impl DeckAffectTables {
     pub(super) fn load(loader: &mut RuleLoader) -> Self {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
-        // `affect` / `source` 是必填枚举：值非法时 serde 反序列化失败，
-        // `typed_record` 丢弃该条目并留痕，与 TS 的 `.filter(KINDS.has(...))` 同效。
-        let rules = loader.typed_record::<DeckAffectRule>(FILE, raw.and_then(|v| v.get("rules")));
+        // `affect` / `source` 是必填枚举：值非法时 serde 反序列化失败，丢弃该条目并留痕，
+        // 与 TS 的 `.filter(KINDS.has(...))` 同效。
+        //
+        // 键名拼错（IR-A-07）：过滤器是 `flatten` 平铺进来的，serde 的 `deny_unknown_fields`
+        // 管不到这一层，未知键会被静默吞掉、约束随之消失（fail-open）。按两张键表手查，
+        // 有未知键的条目整条丢弃并留痕；`any` 子池是直接反序列化的 [`DrawPoolFilter`]，
+        // 由它自己的 `deny_unknown_fields` 拒。
+        let mut rules = IndexMap::new();
+        for (key, obj) in object_record(raw.and_then(|v| v.get("rules"))) {
+            let unknown: Vec<String> = obj
+                .keys()
+                .filter(|k| {
+                    !DECK_AFFECT_OWN_KEYS.contains(&k.as_str())
+                        && !DRAW_POOL_FILTER_KEYS.contains(&k.as_str())
+                })
+                .cloned()
+                .collect();
+            if !unknown.is_empty() {
+                loader.note(
+                    FILE,
+                    format!(
+                        "条目 {key} 含未知键 {unknown:?}，已丢弃（键名拼错会让过滤器静默放宽）"
+                    ),
+                );
+                continue;
+            }
+            match serde_json::from_value::<DeckAffectRule>(serde_json::Value::Object(obj)) {
+                Ok(rule) => {
+                    rules.insert(key, rule);
+                }
+                Err(err) => loader.note(FILE, format!("条目 {key} 结构非法（{err}），已丢弃")),
+            }
+        }
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             rules,
