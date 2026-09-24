@@ -1841,10 +1841,10 @@ impl Stores {
 
     /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
     ///
-    /// B4-07：「跟随系统代理」时，reqwest 只在建客户端那一刻读一次系统代理（Windows 注册表
-    /// `ProxyEnable` / `ProxyServer` / `ProxyOverride`）。这里出网前比对签名（节流
-    /// [`PROXY_PROBE_INTERVAL_MS`]），变了就按同一设置重建——开机自启时 HearthMate 先于
-    /// Clash / v2rayN 起来、或中途开关系统代理，都不必再重启。
+    /// B4-07：「跟随系统代理」时，系统代理设置只在建客户端那一刻读一次（Windows：IE 代理设置——自动检测 /
+    /// 设置脚本 / 固定代理 / 绕过表，IR2-D-02 起经 WinHTTP 逐地址解析；其它平台：代理环境变量）。这里出网前
+    /// 比对签名（节流 [`PROXY_PROBE_INTERVAL_MS`]），变了就按同一设置重建——开机自启时 HearthMate 先于
+    /// Clash / v2rayN 起来、或中途开关系统代理 / 改 PAC 地址 / 勾「自动检测设置」，都不必再重启。
     #[must_use]
     pub fn http(&self) -> Arc<dyn HttpClient> {
         let (client, sig, probe) = {
@@ -4961,8 +4961,9 @@ impl HttpSlot {
 }
 
 /// 系统代理签名（B4-07）：Windows 读 `HKCU\…\Internet Settings` 的
-/// `ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`（reqwest 读前三个；
-/// PAC 它不认，但变化同样值得重建一次并在日志里说明）；其它平台读代理环境变量。
+/// `ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`，外加经 WinHTTP 读的「自动检测设置」
+/// （IR2-D-02：它不在这几个字符串值里；这几项都进「跟随系统」的解析计划，变了就重建客户端、重读计划）；
+/// 其它平台读代理环境变量。
 #[cfg(windows)]
 fn system_proxy_signature() -> String {
     use winreg::enums::HKEY_CURRENT_USER;
@@ -4976,7 +4977,8 @@ fn system_proxy_signature() -> String {
     let server: String = key.get_value("ProxyServer").unwrap_or_default();
     let bypass: String = key.get_value("ProxyOverride").unwrap_or_default();
     let pac: String = key.get_value("AutoConfigURL").unwrap_or_default();
-    format!("enable={enable}|server={server}|bypass={bypass}|pac={pac}")
+    let auto = u8::from(crate::system_proxy::ie_auto_detect());
+    format!("enable={enable}|server={server}|bypass={bypass}|pac={pac}|auto={auto}")
 }
 
 #[cfg(not(windows))]
@@ -4997,24 +4999,43 @@ fn system_proxy_signature() -> String {
     .join("|")
 }
 
-/// 日志用：签名里带 PAC 时点明「PAC 不支持」（reqwest 不读 `AutoConfigURL`，TS 走 Electron 认 PAC）。
+/// 日志用：签名里带设置脚本（PAC）或「自动检测设置」（WPAD）时点明按 WinHTTP 逐地址解析（IR2-D-02）；
+/// PAC 地址去掉账号口令与查询串（有的带令牌）。
 fn describe_system_proxy(sig: &str) -> String {
-    let pac = sig
-        .split('|')
-        .find_map(|kv| kv.strip_prefix("pac="))
-        .filter(|v| !v.is_empty());
-    match pac {
-        Some(url) => {
-            format!("{sig}；系统代理用 PAC（{url}），本程序不解析 PAC，按直连 / ProxyServer 出网")
+    use hm_data::net::system_proxy::redact_pac_url;
+    let mut auto_sources: Vec<String> = Vec::new();
+    let mut shown: Vec<String> = Vec::new();
+    for kv in sig.split('|') {
+        match kv.strip_prefix("pac=").filter(|url| !url.is_empty()) {
+            Some(url) => {
+                let url = redact_pac_url(url);
+                auto_sources.push(format!("设置脚本 PAC（{url}）"));
+                shown.push(format!("pac={url}"));
+            }
+            None => {
+                if kv == "auto=1" {
+                    auto_sources.insert(0, "自动检测（WPAD）".to_string());
+                }
+                shown.push(kv.to_string());
+            }
         }
-        None => sig.to_string(),
     }
+    let shown = shown.join("|");
+    if auto_sources.is_empty() {
+        return shown;
+    }
+    format!(
+        "{shown}；系统代理用 {}，按 WinHTTP 逐地址解析，都不可用时回落固定代理 / 直连",
+        auto_sources.join(" + ")
+    )
 }
 
 /// 按设置里的代理口径建一个 [`HttpClient`]。
 ///
 /// `proxyMode = manual` 且地址合法 → 走该代理；`direct` → 不走代理；
-/// 其余（含 `manual` 但地址非法）→ 跟随系统环境变量（reqwest 默认）。
+/// 其余（含 `manual` 但地址非法）→ 跟随系统：Windows 按 WinHTTP 解析 PAC / WPAD / 固定代理
+/// （[`crate::system_proxy::system_mode_proxy`]，IR2-D-02），其它平台沿用 reqwest 的环境变量口径。
+/// 每次建都改写诊断摘要 [`crate::system_proxy::proxy_route_report`]。
 #[must_use]
 pub fn build_http_client(settings: &SettingsSnapshot) -> Arc<dyn HttpClient> {
     let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
@@ -5028,6 +5049,7 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
         reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none());
     if config.mode == Some("direct") {
         builder = builder.no_proxy();
+        crate::system_proxy::set_proxy_route_report("direct".to_string());
     } else if let Some(rules) = &config.proxy_rules {
         // CR-37：socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
         // reqwest 的逗号口径，否则分号串整条被当成一个域名、本机地址也走代理。
@@ -5037,9 +5059,19 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
                     config.proxy_bypass_rules.as_deref().unwrap_or_default(),
                 );
                 builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&bypass)));
+                crate::system_proxy::set_proxy_route_report(format!("manual {rules}"));
             }
-            Err(e) => tracing::warn!("[net] 手动代理地址不可用，回落系统代理：{e}"),
+            Err(e) => {
+                tracing::warn!("[net] 手动代理地址不可用，回落 reqwest 的系统代理口径：{e}");
+                crate::system_proxy::set_proxy_route_report(format!(
+                    "manual {rules} rejected by reqwest, fell back to reqwest system proxy"
+                ));
+            }
         }
+    } else if let Some(proxy) = crate::system_proxy::system_mode_proxy() {
+        // 跟随系统（IR2-D-02）：Windows 上逐地址解析 PAC / WPAD / 固定代理（自定义代理会关掉 reqwest
+        // 自带的系统代理匹配器，由解析器管全部来源）；`None` = 沿用 reqwest（其它平台 / 环境变量优先）
+        builder = builder.proxy(proxy);
     }
     match builder.build() {
         Ok(client) => Arc::new(ReqwestHttpClient::with_client(client)),
@@ -6829,13 +6861,30 @@ exports.RELATED_CARDS_DATA = {
         assert!(!s.cn_fallback_enabled());
     }
 
+    /// IR2-D-02：签名里带 PAC / 自动检测时，日志点明按 WinHTTP 逐地址解析（不再说「不解析 PAC」），
+    /// PAC 地址去掉查询串；两样都没有时原样。
     #[test]
     fn describe_system_proxy_names_pac() {
-        let text = super::describe_system_proxy("enable=0|server=|bypass=|pac=http://x/p.pac");
-        assert!(text.contains("PAC"), "{text}");
+        let text = super::describe_system_proxy(
+            "enable=0|server=|bypass=|pac=http://x/p.pac?token=secret|auto=0",
+        );
+        assert!(text.contains("PAC（http://x/p.pac）"), "{text}");
+        assert!(text.contains("pac=http://x/p.pac|"), "{text}");
+        assert!(text.contains("WinHTTP"), "{text}");
+        assert!(!text.contains("不解析"), "{text}");
+        assert!(!text.contains("WPAD"), "{text}");
+        assert!(!text.contains("secret"), "PAC 地址不带查询串：{text}");
+        let auto =
+            super::describe_system_proxy("enable=1|server=127.0.0.1:7890|bypass=|pac=|auto=1");
+        assert!(auto.contains("自动检测（WPAD）"), "{auto}");
+        assert_eq!(
+            super::describe_system_proxy("enable=0|server=|bypass=|pac=|auto=0"),
+            "enable=0|server=|bypass=|pac=|auto=0"
+        );
         assert_eq!(
             super::describe_system_proxy("enable=0|server=|bypass=|pac="),
-            "enable=0|server=|bypass=|pac="
+            "enable=0|server=|bypass=|pac=",
+            "非 Windows / 老签名没有 auto= 字段"
         );
     }
 
