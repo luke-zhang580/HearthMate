@@ -278,8 +278,14 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
       '已使用行被重建了',
     );
     assert.equal(playedRowBefore.querySelector('.cnt')?.textContent, '×2', '已使用计数没原位更新');
-    const foot = document.querySelector('#opp-footer')?.textContent ?? '';
-    assert.ok(foot.includes('19'), `底栏牌库数没原位更新：${foot}`);
+    // IR2-F-19：手牌 / 牌库数只在头部胶囊出一次，底栏不再重复（清空后 :empty 收起）；
+    // 逐张列表漏牌时分区的「已知 M / N」随原位 patch 更新（此前只写底栏，分区计数停在旧值）
+    assert.equal(document.querySelector('#opp-footer')?.childElementCount, 0, '底栏仍重复计数');
+    assert.equal(
+      document.querySelector('#opp-body .sep[data-opp-hand-head] .sep-count')?.textContent,
+      ZH['overlay.oppHandKnownOf']!.replace('{m}', '1').replace('{n}', '3'),
+      '原位 patch 没更新分区的「已知 M / N」',
+    );
     /* ⑧ 锻造 / 礼物 / 增益三种标记同时出现时都要有出口（P2-29 的后继：
        当年 chip 版的 box-shadow 会把它们抹掉，行版走 marks 槽 + 「+n」溢出） */
     render(
@@ -487,9 +493,9 @@ test('对手面板：牌库已知分节 / 存疑套路 / 池名标签 / 已知 M
       ZH['overlay.oppHandKnownOf']!.replace('{m}', '2').replace('{n}', '4'),
       '逐张列表漏了两张时要直说「已知 2 / 4」，不拿已知数冒充总数',
     );
-    // 两个数一致时回到 ×N
+    // 两个数一致时不再写「×N」（IR2-F-19：手牌总数只在头部胶囊出一次）
     render(makeState({ handSize: 1, hand: [card({ cardId: 'H', name: '火球术', cost: 4 })] }));
-    assert.equal(document.querySelector('#opp-body .sep .sep-count')?.textContent, '×1');
+    assert.equal(document.querySelector('#opp-body .sep[data-opp-hand-head] .sep-count'), null);
 
     /* (4) #18：衍生 / 召唤行的机制标记用空格分隔，不连写成一个词 */
     render(

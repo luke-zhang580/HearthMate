@@ -603,6 +603,53 @@ test('矩形上报（D-8）：锁定态不报三枚舞台拖柄，锁定翻转�
   );
 });
 
+test('矩形上报（IR2-H-17）：命中元素内部的样式写入（计时条 --p、卡条背景）不再触发整表重采；命中元素自身的样式照常', async () => {
+  await withDom(
+    '<div class="panel" id="p"><div class="panel-turn"><span class="bar" id="bar"></span></div>' +
+      '<div class="row" id="row"></div></div>',
+    async (ctx) => {
+      const host = fakeTauri();
+      const api = (await loadApi()).createTauriOverlayApi(host.tauri);
+      const panel = ctx.byId('p');
+      const rect = { x: 10, y: 10, w: 100, h: 100 };
+      let reads = 0;
+      (panel as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => {
+        reads += 1;
+        return {
+          left: rect.x,
+          top: rect.y,
+          width: rect.w,
+          height: rect.h,
+          right: rect.x + rect.w,
+          bottom: rect.y + rect.h,
+          x: rect.x,
+          y: rect.y,
+        };
+      };
+      void call<Promise<void>>(api, 'overlaySetIgnore', false);
+      await waitFor(() => host.invokes.length > 0);
+      await delay(40);
+      const before = reads;
+      // 回合计时器每秒写一次 --p、卡条懒加载回填 background-image：都落在命中元素（.panel）内部
+      for (let i = 0; i < 10; i += 1) {
+        ctx.byId('bar').setAttribute('style', `--p: ${i / 10}`);
+        ctx.byId('row').setAttribute('style', `background-image: url(x${i}.png)`);
+        await delay(20);
+      }
+      await delay(40);
+      assert.equal(reads, before, `内部样式写入触发了 ${reads - before} 次整表矩形重采`);
+      // 命中元素自己的样式（拖动 / 缩放写 left / transform）：照常重采、照常上报
+      rect.x = 40;
+      panel.setAttribute('style', 'left:40px');
+      await waitFor(() => host.invokes.length > 1);
+      assert.ok(reads > before, '面板自身样式变化没有触发重采');
+      assert.deepEqual((host.invokes.at(-1)!.args!.payload as { rects: unknown[] }).rects, [
+        { x: 40, y: 10, w: 100, h: 100 },
+      ]);
+    },
+  );
+});
+
 /* ═══════════════ 装配脚本：clean-dist / stage-tauri-frontend ═══════════════ */
 
 interface StageModule {

@@ -1,0 +1,426 @@
+/**
+ * 第五波（r7）悬浮层包的模块级用例：几何纯函数、样式层叠与令牌对比度、文案。
+ * 入口接线类的用例在 overlayR7Dom.test.ts（入口是页级单例，一个入口一个文件）；拥挤态手牌标记在
+ * overlayOppHandDenseDom.test.ts；需要真实排版的几何另在 scripts/cascade-smoke（IR2-F-02 / 03 / 04 / 05 / 06）。
+ *
+ * 样式断言走 fixtures/cssCascade（按宿主 HTML 的样式表顺序求层叠胜出值、展开 var()），断言「谁赢了 /
+ * 解析成什么字面值」，不量尺寸。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { Element, HTMLElement } from 'happy-dom';
+import { hostBodyHtml, withDom, type DomContext } from './fixtures/dom';
+import { hostSheets, loadRules, usedValue, winning, type CascadeEnv } from './fixtures/cssCascade';
+import {
+  arenaDraftStagePos,
+  arenaDraftStageRect,
+  bodyZoomFit,
+  bodyZoomRefit,
+  measureVisibleSpan,
+  mulliganStatsRects,
+  overlayAvoidZones,
+  overlayDefaultPanelPos,
+  overlayEdgeGap,
+  overlayEffectiveScale,
+  overlayPanelTopAvoiding,
+  overlayStageScale,
+  secretCandsPlacement,
+} from '../shared/overlay/geometry';
+import {
+  contrast,
+  deriveSimple,
+  parseColor,
+  skinToCssVars,
+  SKIN_SETTING_DEFAULTS,
+} from '../shared/skin';
+import type { SkinSettings } from '../shared/skin';
+
+const ROOT = path.resolve(__dirname, '../..');
+const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const locale = (lang: 'zh-CN' | 'en-US'): Record<string, string> =>
+  JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
+
+/* ═════════════════════════ 几何 ═════════════════════════ */
+
+test('IR2-F-03：奥秘浮窗与我方面板互避——面板挡在浮窗右侧时先缩宽再左移，右缘 ≤ 面板左缘 − 4', () => {
+  const cases: [number, number, number][] = [
+    [1920, 1080, 1.6],
+    [1280, 800, 1.6],
+    [1366, 768, 1.4],
+    [1024, 768, 1],
+  ];
+  for (const [W, H, user] of cases) {
+    const deckW = 280 * overlayEffectiveScale(user, H);
+    // 面板停在屏顶（拖回顶部 / 旧版位置）：贴右缘、上缘 10%
+    const deck = { x: Math.round(W - overlayEdgeGap(H) - deckW), y: Math.round(H * 0.1) };
+    const opts = { innerW: W, innerH: H, fontScale: 1, userScale: user };
+    const before = secretCandsPlacement({ ...opts, avoid: null });
+    assert.ok(
+      before.left + before.width > deck.x,
+      `${W}x${H} s${user}：前置——缺省浮窗右缘 ${before.left + before.width} 应压住面板左缘 ${deck.x}`,
+    );
+    const p = secretCandsPlacement({ ...opts, avoid: deck });
+    assert.ok(
+      p.left + p.width <= deck.x - 4,
+      `${W}x${H} s${user}：浮窗右缘 ${p.left + p.width} 越过面板左缘 ${deck.x} − 4`,
+    );
+    assert.ok(p.width >= Math.floor(13 * p.fontPx) - 1, `${W}x${H} s${user}：浮窗被压得太窄`);
+    assert.ok(p.left >= 0);
+  }
+  // 面板整块在浮窗下方（16:10 默认让到结束回合下方，IR2-F-05）或被拖到浮窗左侧：照缺省
+  const base = { innerW: 1280, innerH: 800, fontScale: 1, userScale: 1 };
+  const plain = secretCandsPlacement({ ...base, avoid: null });
+  assert.deepEqual(secretCandsPlacement({ ...base, avoid: { x: 1051, y: 437 } }), plain);
+  assert.deepEqual(secretCandsPlacement({ ...base, avoid: { x: 5, y: 80 } }), plain);
+  // 缺省与 overlay.css 同口径：左缘 50% + 24vh、宽 19em、字号 1.3vh
+  const hd = secretCandsPlacement({
+    innerW: 1920,
+    innerH: 1080,
+    fontScale: 1,
+    userScale: 1,
+    avoid: null,
+  });
+  assert.equal(hd.left, 1219);
+  assert.equal(hd.width, 267);
+});
+
+test('IR2-F-04：留牌评分格压住面板时面板上缘让到评分格下方（16:10 / 4:3 / 1080p × 1.4）', () => {
+  const cases: [number, number, number][] = [
+    [1280, 800, 1],
+    [1024, 768, 1],
+    [1920, 1080, 1.4],
+    [1366, 768, 1],
+  ];
+  for (const [W, H, user] of cases) {
+    const stage = arenaDraftStagePos(null, arenaDraftStageRect(W, H), W, H);
+    const rects = mulliganStatsRects({
+      innerH: H,
+      stageX: stage.x,
+      stageY: stage.y,
+      count: 4,
+      scale: overlayStageScale(1, user),
+    });
+    assert.equal(rects.length, 4);
+    const w = 280 * overlayEffectiveScale(user, H);
+    for (const side of ['left', 'right'] as const) {
+      const def = overlayDefaultPanelPos(side, w, W, H);
+      const y = overlayPanelTopAvoiding({ x: def.x, y: def.y, w }, rects);
+      for (const r of rects) {
+        const xOverlap = Math.min(def.x + w, r.x + r.w) - Math.max(def.x, r.x);
+        if (xOverlap > 0)
+          assert.ok(
+            y >= r.y + r.h,
+            `${W}x${H} s${user} ${side}：面板上缘 ${y} 仍压评分格（格底 ${r.y + r.h}）`,
+          );
+      }
+    }
+  }
+  // 前置（修前实测 hits x61）：1280×800 缺省对手面板横向压住最左一格 61px、上缘在格底之上
+  const s800 = arenaDraftStagePos(null, arenaDraftStageRect(1280, 800), 1280, 800);
+  const r800 = mulliganStatsRects({
+    innerH: 800,
+    stageX: s800.x,
+    stageY: s800.y,
+    count: 4,
+    scale: 1,
+  });
+  const opp = overlayDefaultPanelPos('left', 224, 1280, 800);
+  assert.equal(Math.min(opp.x + 224, r800[0]!.x + r800[0]!.w) - Math.max(opp.x, r800[0]!.x), 61);
+  assert.ok(opp.y < r800[0]!.y + r800[0]!.h);
+  // 3 张（先手）时选项区在中间 100vh：1280×800 两侧面板都不压
+  const three = mulliganStatsRects({
+    innerH: 800,
+    stageX: s800.x,
+    stageY: s800.y,
+    count: 3,
+    scale: 1,
+  });
+  assert.equal(overlayPanelTopAvoiding({ x: opp.x, y: opp.y, w: 224 }, three), opp.y);
+  // 评分格宽随格内字号倍率放大（IR2-F-18），列宽封顶
+  const k14 = mulliganStatsRects({ innerH: 1080, stageX: 0, stageY: 0, count: 4, scale: 1.4 });
+  const k10 = mulliganStatsRects({ innerH: 1080, stageX: 0, stageY: 0, count: 4, scale: 1 });
+  assert.ok(k14[0]!.w > k10[0]!.w && k14[0]!.h > k10[0]!.h);
+  assert.ok(k14[0]!.w <= (128 * 10.8) / 4);
+});
+
+test('IR2-F-05：16:10 / 4:3 / 1366×768 上我方面板缺省落位让到结束回合下方；16:9 / 21:9 与对手面板不动', () => {
+  for (const [W, H] of [
+    [1280, 800],
+    [1366, 768],
+    [1024, 768],
+    [1440, 900],
+    [1920, 1200],
+  ] as const) {
+    const w = 280 * overlayEffectiveScale(1, H);
+    const def = overlayDefaultPanelPos('right', w, W, H);
+    const endTurn = overlayAvoidZones(W, H).find((z) => z.id === 'endTurn')!;
+    const xOverlap = Math.min(def.x + w, endTurn.x + endTurn.w) - Math.max(def.x, endTurn.x);
+    assert.ok(xOverlap > 0, `${W}x${H}：前置——贴边面板横向确实压着结束回合区`);
+    assert.ok(
+      def.y >= endTurn.y + endTurn.h,
+      `${W}x${H}：我方面板上缘 ${def.y} 仍压结束回合区（区底 ${endTurn.y + endTurn.h}）`,
+    );
+    assert.ok(def.y <= H - 160, `${W}x${H}：让位后面板只剩 ${H - def.y}px`);
+  }
+  // 16:9（压 15%）与 21:9（不压）照旧 10%；对手面板不因为历史栏下移（有意保留，见函数注释）
+  assert.deepEqual(overlayDefaultPanelPos('right', 280, 1920, 1080), { x: 1634, y: 108 });
+  assert.equal(overlayDefaultPanelPos('right', 280, 2560, 1080).y, 108);
+  assert.equal(overlayDefaultPanelPos('left', 224, 1280, 800).y, 80);
+});
+
+test('IR2-F-06：内容高只量可见子元素；固定高度面板只缩不放、缩到 0.7 也装不下就不缩', () => {
+  // 末尾空墓地宿主 display:none（offsetTop / offsetHeight 都是 0）不再把自然高量成 ≈ 内距
+  assert.equal(
+    measureVisibleSpan(
+      [
+        { top: 8, height: 200, visible: true },
+        { top: 0, height: 0, visible: false },
+      ],
+      8,
+    ),
+    208,
+  );
+  // CSS order 让 DOM 顺序与视觉顺序不一致：取极值，不看首尾
+  assert.equal(
+    measureVisibleSpan(
+      [
+        { top: 300, height: 30, visible: true },
+        { top: 4, height: 40, visible: true },
+      ],
+      8,
+    ),
+    334,
+  );
+  assert.equal(measureVisibleSpan([{ top: 0, height: 0, visible: false }], 8), 0);
+  assert.equal(bodyZoomFit(433, 200), 1, '装得下不放大（此前开局 / 等待态 2.2 倍）');
+  assert.equal(bodyZoomFit(433, 500), 0.866);
+  assert.equal(bodyZoomFit(525, 848), 1, '缩到 0.7 也装不下（0.62）：不缩，滚动');
+  assert.equal(bodyZoomFit(0, 100), 1);
+  assert.equal(bodyZoomRefit(1, 400, 500), 1, '上一轮没缩就不校正');
+  assert.equal(bodyZoomRefit(0.8, 400, 420), 0.762);
+  assert.equal(bodyZoomRefit(0.75, 400, 300), 1, '校正后仍只缩不放');
+  assert.equal(bodyZoomRefit(0.72, 400, 500), 0.7);
+});
+
+test('IR2-F-18：舞台格内字号倍率 = 字号 × 悬浮层大小（坏值按 1）', () => {
+  assert.equal(overlayStageScale(1, 1.4), 1.4);
+  assert.equal(overlayStageScale(1.15, 1.2), 1.38);
+  assert.equal(overlayStageScale(undefined, undefined), 1);
+  assert.equal(overlayStageScale(0, Number.NaN), 1);
+});
+
+/* ═════════════════════════ 样式层叠 ═════════════════════════ */
+
+/** 在 overlay.html 的 body 上补几块运行期才有的节点，按宿主样式表求层叠 */
+const EXTRA = `
+  <div id="r7-sandbox">
+    <div class="panel"><div class="bg-combat-block"><div class="sep bg-combat-head head" id="combat-head"><span class="sep-label">x</span></div></div></div>
+    <div class="panel"><div class="bg-hero-row"><span class="name">Ambassador Faelin</span><div class="bg-meta" id="bg-meta"><span class="bg-cloud-avg" id="bg-avg">Avg 3.21</span></div></div></div>
+    <div class="panel"><div class="panel-body"><div class="sep"><span class="sep-label">x</span><span class="sample-tag" id="sample-tag">x</span></div>
+      <div class="row secret-row" id="secret-row"><div class="gem">3</div><div class="name"><span>x</span></div><span class="secret-trigs" id="secret-trigs"></span></div>
+      <div class="row unknown"><div class="gem r-unknown" id="gem-unknown">?</div></div>
+      <div class="panel-turn"><span class="turn-elapsed"><svg class="ic" id="turn-ic"></svg></span></div>
+    </div><div class="panel-footer" id="r7-footer"><span class="foot-pill think think-line" id="think"><span>x</span></span></div></div>
+  </div>`;
+
+/** withDom 给的文档（happy-dom 的 Document；测试工程不带 lib.dom） */
+type Doc = DomContext['document'];
+
+function cascade<T>(fn: (doc: Doc, env: CascadeEnv) => T): Promise<T> {
+  const env: CascadeEnv = { rules: loadRules(hostSheets('overlay')), containerWidth: 1000 };
+  return withDom(hostBodyHtml('overlay') + EXTRA, ({ document }) => fn(document, env));
+}
+
+const q = (doc: Doc, sel: string): Element => {
+  const el = doc.querySelector(sel);
+  assert.ok(el, `文档里没有 ${sel}`);
+  return el as unknown as Element;
+};
+
+test('IR2-F-15：「上次战斗」标题行不再 space-between，标签紧跟折叠箭头（与「随从池」同对齐）', async () => {
+  await cascade((doc, env) => {
+    const head = q(doc, '#combat-head');
+    assert.notEqual(usedValue(head, 'justify-content', env) ?? 'normal', 'space-between');
+  });
+});
+
+test('IR2-F-16：独立竞技场窗胜率格至少 34px、不换行，低样本 ○ 与数字同行', async () => {
+  await cascade((doc, env) => {
+    const body = q(doc, '#arena-draft-body');
+    (body as unknown as HTMLElement).innerHTML =
+      '<div class="row"><span class="pct" id="arena-pct">51%</span></div>';
+    const pct = q(doc, '#arena-pct');
+    assert.equal(usedValue(pct, 'white-space', env), 'nowrap');
+    assert.equal(usedValue(pct, 'width', env), 'auto');
+    assert.equal(usedValue(pct, 'min-width', env), '34px');
+  });
+});
+
+test('IR2-F-24：各面板副标题行的右内距 ≥ 工具条实际宽（卡组面板 5 枚 = 114px）', async () => {
+  await cascade((doc, env) => {
+    for (const id of ['deck-panel', 'opp-panel', 'bg-panel']) {
+      const panel = q(doc, `#${id}`);
+      const tools = panel.querySelectorAll('.panel-tools [data-tool]').length;
+      assert.ok(tools >= 4, `#${id} 工具条枚数异常：${tools}`);
+      const need = tools * 20 + (tools - 1) * 2 + 6;
+      const row = panel.querySelector('.panel-sub-row');
+      assert.ok(row, `#${id} 缺副标题行`);
+      const pad = usedValue(row, 'padding-right', env) ?? '';
+      const px = Number(/([\d.]+)px/.exec(pad)?.[1]);
+      assert.ok(px >= need, `#${id}：副标题行右内距 ${pad} 小于工具条 ${tools} 枚所需 ${need}px`);
+    }
+  });
+});
+
+test('IR2-F-22：三枚舞台拖柄各带文字角标（两种语言都有、留牌与手牌标记可区分），静止态不再半透明', async () => {
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  await cascade((doc, env) => {
+    const labelOf = (handle: string): string => {
+      const label = q(doc, `${handle} .handle-label`);
+      const key = label.getAttribute('data-i18n') ?? '';
+      assert.ok(zh[key] && en[key], `${handle} 角标文案键 ${key} 缺语言`);
+      return key;
+    };
+    const keys = ['#arena-draft-handle', '#mulligan-handle', '#opp-hand-markers-handle'].map(
+      labelOf,
+    );
+    assert.equal(new Set(keys).size, 3, '三枚拖柄的角标不该同一句');
+    assert.notEqual(zh[keys[1]!], zh[keys[2]!], '调度期并排的两枚拖柄中文角标相同');
+    for (const handle of ['#arena-draft-handle', '#mulligan-handle', '#opp-hand-markers-handle'])
+      assert.equal(usedValue(q(doc, handle), 'opacity', env), '1', `${handle} 静止态仍半透明`);
+  });
+});
+
+test('IR2-F-10 / F-23：解锁态工具条 / 拉伸把手常显、回合计时图标用正文色；解锁态有开锁角标、锁定态有锁标', async () => {
+  await cascade((doc, env) => {
+    const html = doc.documentElement as unknown as HTMLElement;
+    const tools = q(doc, '#deck-panel .panel-tools');
+    assert.equal(usedValue(tools, 'opacity', env), '1', '工具条静止态仍压暗');
+    const grip = q(doc, '#deck-panel .resize-grip');
+    assert.equal(usedValue(grip, 'opacity', env), '1', '拉伸把手静止态仍压暗');
+    assert.equal(winning(grip, 'color', env)?.value, 'var(--hm-text-2)');
+    assert.equal(winning(q(doc, '#turn-ic'), 'color', env)?.value, 'var(--hm-text)');
+    const unlock = q(doc, '#deck-panel .unlock-badge');
+    const lock = q(doc, '#deck-panel .lock-badge');
+    assert.equal(winning(unlock, 'color', env)?.value, 'var(--hm-warn-text)');
+    assert.equal(winning(lock, 'color', env)?.value, 'var(--hm-text-2)');
+    html.dataset.locked = 'false';
+    assert.equal(usedValue(unlock, 'display', env), 'inline-flex', '解锁态没有开锁角标');
+    assert.equal(usedValue(lock, 'display', env), 'none');
+    html.dataset.locked = 'true';
+    assert.equal(usedValue(unlock, 'display', env), 'none', '锁定态不该挂开锁角标');
+    assert.equal(usedValue(lock, 'display', env), 'inline-flex');
+    // 三块面板标题行都有开锁角标，说明文案两种语言都在
+    for (const id of ['deck-title', 'opp-title', 'bg-title']) {
+      const row = q(doc, `#${id}`).parentElement;
+      assert.ok(row?.querySelector('.unlock-badge[data-i18n-tip="overlay.unlockedTip"]'), id);
+    }
+  });
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  assert.ok(zh['overlay.unlockedTip'] && en['overlay.unlockedTip']);
+});
+
+/** 皮肤注入表里的面板面 RGB（'15 16 22'）→ 颜色 */
+function surfaceOf(vars: Record<string, string>): { r: number; g: number; b: number; a: number } {
+  const [r, g, b] = (vars['--hm-surface-rgb'] ?? '').split(' ').map(Number);
+  assert.ok(Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b), '取不到面板面色');
+  return { r: r!, g: g!, b: b!, a: 1 };
+}
+
+test('IR2-F-10 / F-23：静止态图标（二级字）与开锁角标（warn 字）压面板面 ≥3:1，深浅两套皮肤', () => {
+  const skins: [string, Partial<SkinSettings>][] = [
+    ['石板 · 深色', {}],
+    ['象牙 · 浅色', { skinPreset: 'ivory', skinBase: 'light', skinBgColor: '#f2f2f5' }],
+  ];
+  for (const [label, patch] of skins) {
+    const vars = skinToCssVars(deriveSimple({ ...SKIN_SETTING_DEFAULTS, ...patch }), 'overlay', {});
+    const bg = surfaceOf(vars);
+    for (const key of ['--hm-text-2', '--hm-warn-text', '--hm-text']) {
+      const fg = parseColor(vars[key]);
+      assert.ok(fg, `${label} 取不到 ${key}：${vars[key]}`);
+      const ratio = contrast(fg, bg);
+      assert.ok(ratio >= 3, `${label} ${key} 压面板面只有 ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test('IR2-F-11：次级小字补 9px 兜底公式并提到二级字；舞台格头行二级字；思考计时是普通胶囊', async () => {
+  await cascade((doc, env) => {
+    const tag = q(doc, '#sample-tag');
+    const size = winning(tag, 'font-size', env)?.value ?? '';
+    assert.match(size, /calc\(9px \/ var\(--overlay-scale/, `sample-tag 字号没接兜底公式：${size}`);
+    assert.equal(winning(tag, 'color', env)?.value, 'var(--hm-text-2)');
+    const opts = q(doc, '#mulligan-options') as unknown as HTMLElement;
+    opts.innerHTML = '<div class="mulligan-card-head" id="mull-head">x</div>';
+    assert.equal(winning(q(doc, '#mull-head'), 'color', env)?.value, 'var(--hm-text-2)');
+    const think = q(doc, '#think');
+    assert.equal(usedValue(think, 'width', env), undefined, '思考胶囊仍独占一行');
+    assert.equal(winning(think, 'color', env)?.value, 'var(--hm-text-2)');
+  });
+});
+
+test('IR2-F-12：悬浮层未知牌的「?」宝石用正文色（宝石渐变白字由 r7-uicss IR2-E-10 同源修复）', async () => {
+  // 普通 / 稀有 / 史诗 / 传说四档宝石的白字对比度是两窗共用的 --hm-gem-* 渐变问题，r7-uicss（IR2-E-10）
+  // 已按「上段白字 ≥4.5」压暗渐变；悬浮层这边只剩自己选择器上的一处：未知牌行的「?」压深灰渐变用了二级字
+  await cascade((doc, env) => {
+    assert.equal(winning(q(doc, '#gem-unknown'), 'color', env)?.value, 'var(--hm-text)');
+  });
+  const vars = skinToCssVars(deriveSimple({ ...SKIN_SETTING_DEFAULTS }), 'overlay', {});
+  const fg = parseColor(vars['--hm-text']);
+  assert.ok(fg, '取不到 --hm-text');
+  const tokens = read('src/renderer/styles/tokens.css');
+  const stops = [
+    .../--hm-gem-unknown: linear-gradient\(180deg, (#[0-9a-f]{6}), (#[0-9a-f]{6})\)/i
+      .exec(tokens)!
+      .slice(1),
+  ];
+  for (const stop of stops) {
+    const ratio = contrast(fg, parseColor(stop)!);
+    assert.ok(ratio >= 4.5, `「?」压 ${stop} 只有 ${ratio.toFixed(2)}:1`);
+  }
+});
+
+test('IR2-F-20：底栏单行不折（胶囊收缩省略）；奥秘行卡名留 6 字、触发标签先收；战棋英雄名留 7.5em、场均先省略', async () => {
+  await cascade((doc, env) => {
+    const foot = q(doc, '#r7-footer');
+    assert.equal(usedValue(foot, 'flex-wrap', env), 'nowrap');
+    assert.equal(usedValue(foot, 'overflow-y', env), 'hidden');
+    assert.equal(usedValue(q(doc, '#think'), 'min-width', env), '0');
+    const trigs = q(doc, '#secret-trigs');
+    assert.equal(usedValue(trigs, 'flex', env), '0 1 auto');
+    assert.equal(usedValue(trigs, 'min-width', env), '0');
+    const name = q(doc, '#secret-row .name');
+    assert.equal(usedValue(name, 'min-width', env), 'min(6em, 45%)');
+    assert.equal(usedValue(q(doc, '#bg-meta'), 'flex-shrink', env), '1');
+    assert.equal(usedValue(q(doc, '#bg-avg'), 'text-overflow', env), 'ellipsis');
+    assert.equal(usedValue(q(doc, '.bg-hero-row .name'), 'min-width', env), 'min(7.5em, 50%)');
+  });
+});
+
+/* ═════════════════════════ 文案 ═════════════════════════ */
+
+test('IR2-F-21：战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」）', () => {
+  const en = locale('en-US');
+  for (const key of ['session.bgTop1', 'session.bgTop4', 'session.duoTop1', 'session.duoTop2']) {
+    const v = en[key] ?? '';
+    assert.match(v, /×\{n\}/, `${key} 数量前缺 ×：${v}`);
+  }
+  assert.doesNotMatch(en['session.bgTop4'] ?? '', /Top 4 \{n\}/);
+});
+
+test('IR2-F-17 / F-13 文案：入组样本少与收起两种语言都在', () => {
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  for (const key of [
+    'arena.lowDeckSample',
+    'arena.offerLowDeckSampleTip',
+    'overlay.countersCollapse',
+  ])
+    assert.ok(zh[key] && en[key], `缺文案 ${key}`);
+  // 「入组样本少」与胜率格的「样本 N」不是一个口径：说明里两个都点名
+  assert.ok((zh['arena.offerLowDeckSampleTip'] ?? '').includes('样本'));
+});

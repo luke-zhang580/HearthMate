@@ -303,6 +303,51 @@ test('makeTileLazyLoader：prepare 清掉同步背景并挂观察目标，reset 
   });
 });
 
+test('makeTileLazyLoader（IR2-H-14）：回填过的卡图在面板整建后的新行上直接写背景，不再先清空闪一下', async () => {
+  await withDom('<div id="a"></div><div id="b"></div><div id="c"></div>', async ({ byId }) => {
+    const { makeTileLazyLoader } = await loadDom();
+    // 可控的观察器替身：记下回调，由用例决定何时「进入视口」
+    type Entry = { isIntersecting: boolean; target: unknown };
+    const hook: { fire?: (entries: Entry[]) => void } = {};
+    class FakeIO {
+      constructor(cb: (entries: Entry[]) => void) {
+        hook.fire = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    const g = globalThis as unknown as { IntersectionObserver: unknown };
+    const saved = g.IntersectionObserver;
+    g.IntersectionObserver = FakeIO;
+    try {
+      const loader = makeTileLazyLoader();
+      const first = byId('a');
+      loader.prepare(first, 'CS2_029');
+      assert.equal(first.style.backgroundImage, '', '首次：进视口前不写背景');
+      assert.ok(hook.fire, '观察器没建起来');
+      hook.fire([{ isIntersecting: true, target: first }]);
+      assert.ok(first.style.backgroundImage.includes('CS2_029'), '进视口后应回填');
+      // 面板整建：旧节点作废、同一张牌换成新节点——已经加载过，直接写，不经空串
+      loader.reset();
+      const rebuilt = byId('b');
+      loader.prepare(rebuilt, 'CS2_029');
+      assert.ok(
+        rebuilt.style.backgroundImage.includes('CS2_029'),
+        `整建后的同卡新行仍先清空背景：「${rebuilt.style.backgroundImage}」`,
+      );
+      assert.equal(rebuilt.getAttribute('data-tile-src'), null);
+      // 没加载过的牌照旧懒加载
+      const fresh = byId('c');
+      loader.prepare(fresh, 'CS2_033');
+      assert.equal(fresh.style.backgroundImage, '');
+      assert.equal(fresh.getAttribute('data-tile-src'), 'CS2_033');
+    } finally {
+      g.IntersectionObserver = saved;
+    }
+  });
+});
+
 test('onAsync：异步处理器被真事件驱动；目标为 null 时不注册也不抛', async () => {
   await withDom('<button id="go"></button>', async ({ byId }) => {
     const { onAsync } = await loadDom();

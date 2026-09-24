@@ -36,6 +36,7 @@ interface FrameModule {
   bindDrag(panel: HTMLElement, key: string, handle?: HTMLElement): void;
   bindResize(panel: HTMLElement, key: string): void;
   isPointerHeld(el: HTMLElement): boolean;
+  measureContentH(body: HTMLElement): number;
   PENDING_ECHO_TIMEOUT_MS: number;
 }
 interface ContextModule {
@@ -339,4 +340,78 @@ test('D-7：旧像素位置在可信客户区里迁移一次（原 x / y 照留�
     frame.migrateLegacyPositions(s, jobs);
     assert.equal(writes.length, 1);
   });
+});
+
+test('IR2-F-14：标题栏原地单击（位移 < 3px）不挪面板、不提交落位；位移够了照常拖、照常提交', async () => {
+  await withDom(HTML, async ({ window: win, document: doc, byId }) => {
+    viewport(win, 1920, 1080);
+    const { frame, writes } = await setup(doc);
+    const panel = byId('deck-panel');
+    const head = byId('deck-head');
+    layoutFromStyle(panel);
+    frame.bindDrag(panel, 'overlayPosDeck');
+    // 没拖过的面板（{-1,-1} = 用缺省）落在缺省位置
+    frame.positionPanel(panel, { x: -1, y: -1 }, 1634, 108);
+    assert.equal(panel.style.left, '1634px');
+    const down = (x: number, y: number): void => {
+      head.dispatchEvent(
+        new win.PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    };
+    const move = (x: number, y: number): void => {
+      doc.dispatchEvent(
+        new win.PointerEvent('pointermove', { bubbles: true, buttons: 1, clientX: x, clientY: y }),
+      );
+    };
+    const up = (): void => {
+      doc.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, buttons: 0 }));
+    };
+
+    // 单击：按下 → 手抖 2px → 抬起。面板不动、设置不写（此前 {-1,-1} 被改写成像素 + 锚点并落盘）
+    down(1700, 122);
+    move(1702, 123);
+    assert.equal(panel.style.left, '1634px', '门槛以内不该挪面板');
+    up();
+    assert.equal(frame.isPointerHeld(panel), false);
+    assert.deepEqual(writes, [], '标题栏原地单击提交了一次落位');
+
+    // 位移过门槛：照常跟手、松手提交
+    down(1700, 122);
+    move(1690, 122);
+    assert.equal(panel.style.left, '1624px');
+    up();
+    assert.equal(writes.length, 1);
+    assert.ok('overlayPosDeck' in writes[0]!, `提交的键不对：${JSON.stringify(writes[0])}`);
+  });
+});
+
+test('IR2-F-06：内容高只量可见子元素——首尾 display:none 的等待卡 / 空宿主不再把自然高量成 ≈ 内距', async () => {
+  await withDom(
+    '<div id="deck-panel"></div><div id="opp-panel"></div>' +
+      '<div class="panel-body" id="body" style="padding-top: 4px; padding-bottom: 4px">' +
+      '<div class="waiting-card" id="w" style="display: none"></div>' +
+      '<div id="a"></div><div id="b"></div>' +
+      '<div class="empty-slot sec-host" id="z" style="display: none"></div></div>',
+    async ({ document: doc, byId }) => {
+      const { frame } = await setup(doc);
+      const fake = (id: string, top: number, height: number): void => {
+        Object.defineProperties(byId(id), {
+          offsetTop: { get: () => top },
+          offsetHeight: { get: () => height },
+        });
+      };
+      // 隐藏节点的 offsetTop / offsetHeight 都是 0（浏览器口径）；可见两段 4..184、184..244
+      fake('w', 0, 0);
+      fake('a', 4, 180);
+      fake('b', 184, 60);
+      fake('z', 0, 0);
+      assert.equal(frame.measureContentH(byId('body')), 248, '自然高应为可见跨度 240 + 内距 8');
+    },
+  );
 });
