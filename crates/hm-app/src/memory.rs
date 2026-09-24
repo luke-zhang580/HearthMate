@@ -100,7 +100,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     };
     // D-19：跟窗与 `memoryReaderEnabled` 解耦——关掉内存读取只停内存读取线程，这里照常采样
     // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
-    // 炉石失焦（被悬浮层抢走）的那一帧和这个结论要在同一次显隐刷新里生效
+    // 炉石失焦（被用户点中的独立面板抢走）的那一帧和这个结论要在同一次显隐刷新里生效
     let own_fg = policy::foreground_is_own_overlay(
         crate::windows::foreground_window_handle(),
         &ctx.own_overlay_hwnds(),
