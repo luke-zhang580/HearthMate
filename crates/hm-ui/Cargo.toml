@@ -1,0 +1,81 @@
+# hm-ui：渲染层 Rust→WASM 重写的 PoC 骨架（Leptos CSR + trunk；IR2 台账 ir2/raw/C.md §4 / §5.1 批 0 ⑤）。
+#
+# 本 crate **不是**根工作区成员（根 Cargo.toml 的 `exclude`），而是自带 `[workspace]` 的独立工作区：
+#   · 根工作区 CI 跑 `cargo clippy/test --locked --workspace`：若 hm-ui 进了 members，Leptos 整棵依赖
+#     会写进根 Cargo.lock（`--locked` 当场失败），没有 wasm32 target / 离线的机器也会因解析不到
+#     依赖而整个工作区编不过——与「不接入现有构建、发布与 CI，产品行为零变化」冲突；
+#   · 放在 default-members 之外也不够：`--workspace` 无视 default-members，且依赖解析是整工作区的；
+#   · 用 cfg / target 门控留在 members 里，同样改根 Cargo.lock。
+# 所以选择 exclude + 独立工作区：根工作区的 Cargo.lock、门禁、发布一概不变；hm-ui 自己的 Cargo.lock
+# 在第一次 `trunk build` 时生成（测试代理实测后提交）。批 1 接入正式构建时再决定是否并回根工作区。
+#
+# 版本钉死（台账 §4.3「钉死 leptos = "=0.x.y"」）：本机 cargo 缓存里没有任何 leptos 版本，按 crates.io
+# 索引选 0.8 系最新稳定版 0.8.20（2026-06-25 发布；0.9 仍是 beta）。首次构建需联网拉取 Leptos 一系
+# （leptos_macro / tachys / reactive_graph / server_fn …）。wasm-bindgen / js-sys / web-sys 钉在本机
+# 缓存里已有、根工作区 Cargo.lock 同款的 0.2.128 / 0.3.105：trunk 按 Cargo.lock 里的 wasm-bindgen
+# 版本取同版 wasm-bindgen-cli，两边必须逐版一致。
+#
+# 合入 r7-wasm0a 的 hm-contract 后：删掉 src/contract.rs 的镜像类型，改依赖
+# `hm-contract = { path = "../hm-contract" }`（它只依赖 serde / indexmap，wasm32 可编）。
+[package]
+name = "hm-ui"
+description = "HearthMate 渲染层 WASM 重写 PoC（Leptos CSR）：悬浮层卡组面板 + 主窗状态页结论条，用于实测体积与帧耗时"
+version = "0.0.0"
+edition = "2021"
+# leptos 0.8.20 要求 1.88；与根工作区的 MSRV 声明（1.89）对齐。实际编译用仓库根 rust-toolchain.toml 钉的版本。
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# 独立工作区的根（见文件头）。lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步）；
+# 成员以 `[lints] workspace = true` 继承——根仓库 src/test/rustLintAttrs.test.ts 要求 crates/*/Cargo.toml 都这么写。
+[workspace]
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+cognitive_complexity = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints]
+workspace = true
+
+[dependencies]
+leptos = { version = "=0.8.20", features = ["csr"] }
+wasm-bindgen = "=0.2.128"
+js-sys = "=0.3.105"
+web-sys = { version = "=0.3.105", features = [
+  "CssStyleDeclaration",
+  "Document",
+  "Element",
+  "HtmlElement",
+  "HtmlHeadElement",
+  "HtmlLinkElement",
+  "Location",
+  "MessageChannel",
+  "MessagePort",
+  "Node",
+  "Performance",
+  "Response",
+  "Window",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+console_error_panic_hook = "=0.1.7"
+
+# 独立工作区，下面两档只作用于本 crate（根工作区的 [profile.*] 不受影响）。
+#
+# panic = "abort"（两档都写）：wasm32-unknown-unknown 本来就是 abort；显式写出后 wasm-bindgen 0.2.12x
+# 的 `MaybeUnwindSafe` 约束对闭包是空约束——否则 `Closure::new` 捕获 `Rc<RefCell<…>>` 在
+# panic=unwind 的构建里编不过。panic 文本由 console_error_panic_hook 打到控制台。
+[profile.dev]
+panic = "abort"
+
+# 体积优先（台账 §4.3：opt-level="z" 只用于 release）。不写 strip：wasm-bindgen 需要读 wasm 里的
+# 自定义段，产物里的名字段由 wasm-bindgen / wasm-opt 自己剥。
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

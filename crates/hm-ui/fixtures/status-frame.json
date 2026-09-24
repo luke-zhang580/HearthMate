@@ -1,0 +1,14 @@
+{
+  "_comment": "hm-ui PoC 状态页样例帧：健康汇总（宿主暂无此 VM，TS 扫状态页 DOM 得出，见台账 M-00）。sampleErr 供帧驱动切到 err 态时复述。",
+  "seq": 1,
+  "lang": "zh-CN",
+  "health": {
+    "err": 0,
+    "warn": 2,
+    "unknown": 0
+  },
+  "sampleErr": {
+    "row": "日志配置",
+    "reason": "log.config 未开启 Power 日志"
+  }
+}
