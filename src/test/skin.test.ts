@@ -801,7 +801,8 @@ const THIN = {
 
 /**
  * 一套运行时 token（skinToCssVars 产出）在主窗四种底上的前景对：
- * 侧栏（导航文字 / 当前项）、页头（elevated 86% 叠 base）、卡片（base + surface-1）、输入框（base + surface-3）。
+ * 侧栏（导航文字 / 当前项）、页头（elevated 86% 叠 base）、卡片（base + surface-1）、输入框（base + surface-3）、
+ * 嵌套卡片（base + 两层 surface-1，IR2-E-03）。
  * 状态徽章 / chip：`-text` 字压在「底 + 该色 14%」上（与 tokens.css 的 -soft 公式同）。
  */
 function mainPairs(vars: Record<string, string>, tone: 'dark' | 'light'): [string, number][] {
@@ -816,6 +817,8 @@ function mainPairs(vars: Record<string, string>, tone: 'dark' | 'light'): [strin
     ['页头', [base, head]],
     ['卡片', [base, THIN[tone].card]],
     ['输入框', [base, THIN[tone].input]],
+    // IR2-E-03：卡片里再叠一层卡片（指标小卡、组卡器过滤区）——深色出厂三级字 .5 在这里只有 4.39
+    ['嵌套卡片', [base, THIN[tone].card, THIN[tone].card]],
   ];
   const out: [string, number][] = [];
   for (const [bgName, layers] of bgs) {

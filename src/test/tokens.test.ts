@@ -702,9 +702,24 @@ test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、
           rows.push(`${label} --hm-${st}-text on ${st}-soft（${bgName}）: ${r.toFixed(2)}`);
       }
     }
+    // IR2-E-03：卡片里再叠一层卡片（战绩 / 对局详情的指标小卡、组卡器过滤区、竞技场摘要块）——
+    // 每叠一层 --hm-surface-1 底色抬一档，上面的矩阵只算到一层；三档文字在这一层也要 ≥4.5
+    const nested: Rgba[] = [base, tok('--hm-surface-1'), tok('--hm-surface-1')];
+    for (const fg of ['--hm-text', '--hm-text-2', '--hm-text-3']) {
+      const r = layered(tok(fg), nested);
+      checked += 1;
+      if (r < 4.5) rows.push(`${label} ${fg} on 嵌套卡面: ${r.toFixed(2)}`);
+    }
   }
-  assert.ok(checked >= 80, `只核算了 ${checked} 对，扫描不作数`);
+  assert.ok(checked >= 86, `只核算了 ${checked} 对，扫描不作数`);
   assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
+  // 反证：修前深色三级字 rgba(242,242,244,.5) 在嵌套卡面上确实不达标（回退令牌这里就会变红）
+  const dark0 = tokenTable(dark);
+  const card0 = resolveToken(dark0, '--hm-surface-1');
+  assert.ok(
+    layered([242, 242, 244, 0.5], [resolveToken(dark0, '--hm-base'), card0, card0]) < 4.5,
+    '深色 .5 三级字在嵌套卡面上本应 <4.5（IR2-E-03 实测 4.42）',
+  );
 });
 
 /* ───────── IR-E2-05：胜率 / 胜负原色作字，D1-08 矩阵没覆盖的表面（悬停行 / 展开行） ───────── */

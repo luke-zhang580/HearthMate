@@ -422,9 +422,10 @@ export const DEFAULT_SKIN: SkinJson = {
   text: {
     primary: { dark: '#f2f2f4', light: '#1c1c1e' },
     // 浅色二 / 三级：.62 的三级字叠到卡片 / 侧栏 / 输入框上只有 4.41–4.47:1（D1-08），提到 .66；
-    // 二级同步提到 .74，保持「二级比三级深」的层级
+    // 二级同步提到 .74，保持「二级比三级深」的层级。深色三级 .5 → .55：卡片里再叠一层卡片
+    //（指标小卡、组卡器过滤区）只有 4.39:1（IR2-E-03），与 tokens.css A 段同值
     secondary: { dark: 'rgba(242,242,244,.64)', light: 'rgba(28,28,30,.74)' },
-    tertiary: { dark: 'rgba(242,242,244,.5)', light: 'rgba(28,28,30,.66)' },
+    tertiary: { dark: 'rgba(242,242,244,.55)', light: 'rgba(28,28,30,.66)' },
     onTile: '#ffffff',
     tileShadow: 'auto',
   },
@@ -1080,7 +1081,8 @@ function fillVariant(color: Rgb): Rgb {
 
 /**
  * tokens.css A / B 段里不经 JS 注入的两种薄叠加层：卡片（`--hm-surface-1`）与输入框凹底
- * （`--hm-surface-3`）。文字最常压在它们上面，AA 护栏按「底 + 这一层」核算。
+ * （`--hm-surface-3`）。文字最常压在它们上面，AA 护栏按「底 + 这一层」核算；第一项（卡片）
+ * 另按「卡片里再叠一层卡片」再算一次（IR2-E-03，见 skinToCssVars 的主窗护栏）。
  */
 const THIN_LAYERS: Record<SkinBase, Rgb[]> = {
   dark: [
@@ -1363,7 +1365,12 @@ export function skinToCssVars(
   // （如偏亮的深绿 #1e2a1e）下 .5 的三级字只剩 4.16:1。悬浮层压在游戏画面上，另由 UI-07 定数。
   if (host === 'main') {
     const layers = [bgRgb, parseColor(out['--hm-base-sidebar']) ?? bgRgb];
-    for (const thin of THIN_LAYERS[light ? 'light' : 'dark']) layers.push(over(thin, bgRgb));
+    const thinLayers = THIN_LAYERS[light ? 'light' : 'dark'];
+    for (const thin of thinLayers) layers.push(over(thin, bgRgb));
+    // 卡片里再叠一层卡片（战绩 / 对局详情的指标小卡、组卡器过滤区、竞技场摘要块）：每叠一层
+    // --hm-surface-1 底色就抬一档，深色出厂三级字 .5 到这一层只剩 4.39:1（IR2-E-03）
+    const card = thinLayers[0];
+    if (card) layers.push(over(card, over(card, bgRgb)));
     for (const key of ['--hm-text-2', '--hm-text-3'] as const)
       out[key] = ensureAaAlpha(out[key]!, layers);
   }
