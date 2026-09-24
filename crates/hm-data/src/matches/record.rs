@@ -37,7 +37,7 @@
 //! | `matchMonthKey` / `matchDurationBucket` | [`match_month_key`] / [`match_duration_bucket`] |
 //! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
-//! | `matchStreakFrom` / `todayRecordFrom` | [`match_streak_from`] / [`today_record_from`] |
+//! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from`] |
 //! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
@@ -839,16 +839,6 @@ pub fn streak_of_newest_first(newest: &[&str]) -> Option<StreakVM> {
     };
     let count = newest.iter().take_while(|r| **r == first).count() as i64;
     (count > 0).then_some(StreakVM { result, count })
-}
-
-/// 从最新记录往回数同结果次数（TS `matchStreakFrom`）；内部先按 ts 降序排。
-#[must_use]
-pub fn match_streak_from(records: &[MatchRecord]) -> Option<StreakVM> {
-    let mut ordered: Vec<&MatchRecord> = records.iter().collect();
-    // TS 用 Array.prototype.sort（稳定排序），这里用 sort_by 同样稳定
-    ordered.sort_by_key(|r| std::cmp::Reverse(r.ts));
-    let results: Vec<&str> = ordered.iter().map(|r| r.result.as_str()).collect();
-    streak_of_newest_first(&results)
 }
 
 /// 今日战棋一个模式的名次累计（[`today_record_from`]；Twitch `!wr` 的战棋段）。

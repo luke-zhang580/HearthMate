@@ -136,22 +136,12 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
 }
 
 /// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按
-/// [`super::url::card_art_upstream_urls`] 依次尝试，第一张像图片的即返回。走内置基址。
+/// [`super::url::card_art_upstream_urls`] 依次尝试，第一张像图片的即返回；基址取自覆盖文件
+/// （F1-08 / WP-4F：卡图镜像，缺省即内置基址）。原先另有一个固定走内置基址的
+/// `fetch_card_art_upstream`，生产零调用，IR2-B-09 删除。
 ///
 /// # Errors
 /// 全部候选失败：`Err(Some(最后一次传输错误))`；都是非图片响应时 `Err(None)`。
-pub fn fetch_card_art_upstream(
-    http: &dyn HttpClient,
-    art: &NormalizedCardArt,
-    timeout: Duration,
-) -> Result<Vec<u8>, Option<String>> {
-    fetch_card_art_upstream_from(http, art, &DataSourceBases::default(), timeout)
-}
-
-/// 同 [`fetch_card_art_upstream`]，基址取自覆盖文件（F1-08 / WP-4F：卡图镜像）。
-///
-/// # Errors
-/// 同 [`fetch_card_art_upstream`]。
 pub fn fetch_card_art_upstream_from(
     http: &dyn HttpClient,
     art: &NormalizedCardArt,
@@ -287,7 +277,7 @@ impl CardArtCache {
         }
     }
 
-    /// 单次回源超时（调用方在锁外回源时用，见 [`fetch_card_art_upstream`]）。
+    /// 单次回源超时（调用方在锁外回源时用，见 [`fetch_card_art_upstream_from`]）。
     #[must_use]
     pub fn fetch_timeout(&self) -> Duration {
         self.fetch_timeout

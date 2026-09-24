@@ -26,19 +26,9 @@ pub const BG_LEADERBOARD_MAX_PAGES: u32 = hm_core::bg::leaderboard::BG_LEADERBOA
 const PAGE_MAX_BYTES: u64 = 512_000;
 const PAGE_TIMEOUT_MS: u64 = 8_000;
 
-/// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）。
-///
-/// 至少一页成功即返回已得行；全部失败返回 `None`。
-#[must_use]
-pub fn fetch_bg_leaderboard_region(
-    http: &dyn HttpClient,
-    region: &str,
-    max_pages: u32,
-) -> Option<Vec<BgLeaderboardRow>> {
-    fetch_bg_leaderboard_region_for(http, region, max_pages, false)
-}
-
-/// 同 [`fetch_bg_leaderboard_region`]，按模式选榜（B3-11：Duo 局查 Duo 榜）。
+/// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）；按模式选榜（B3-11：Duo 局查
+/// Duo 榜）。至少一页成功即返回已得行；全部失败返回 `None`。原先另有一个固定查单人榜的
+/// `fetch_bg_leaderboard_region`，只被单测调用，IR2-B-09 删除，单测改打本函数。
 #[must_use]
 pub fn fetch_bg_leaderboard_region_for(
     http: &dyn HttpClient,
@@ -88,7 +78,7 @@ mod tests {
             .collect();
         stub.route_json(bg_leaderboard_url("US", 1), &page(&full));
         stub.route_json(bg_leaderboard_url("US", 2), &page(&[("Late", 100)]));
-        let rows = fetch_bg_leaderboard_region(&stub, "US", 4).expect("rows");
+        let rows = fetch_bg_leaderboard_region_for(&stub, "US", 4, false).expect("rows");
         assert!(rows.iter().any(|r| r.name == "Late"));
         assert_eq!(
             stub.call_count(&bg_leaderboard_url("US", 3)),
@@ -118,6 +108,6 @@ mod tests {
     fn region_fetch_returns_none_when_first_page_fails() {
         let stub = StubHttpClient::new();
         stub.route_status(bg_leaderboard_url("CN", 1), 503);
-        assert!(fetch_bg_leaderboard_region(&stub, "CN", 4).is_none());
+        assert!(fetch_bg_leaderboard_region_for(&stub, "CN", 4, false).is_none());
     }
 }

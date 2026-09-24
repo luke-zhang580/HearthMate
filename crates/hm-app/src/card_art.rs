@@ -125,7 +125,7 @@ impl ArtWaiter {
 ///
 /// 以前每次未命中新起一条 OS 线程、无去重，且回源全程持着 `Stores.art` 锁——
 /// 同步协议处理器在 UI 线程上算路径也要拿这把锁，于是悬浮层一屏卡图未命中就能把界面卡住。
-/// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream`]），只有落盘 / 淘汰
+/// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream_from`]），只有落盘 / 淘汰
 /// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
 ///
 /// B4-06：在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404

@@ -260,12 +260,6 @@ impl MetaCardStats {
 /// `ts_contract` 护着的是 `hm_core::types` 里那份，生产下发的却是副本，改副本时所有契约门禁都绿。
 pub use hm_core::types::{MetaStatSource, MetaStatSourceEntry};
 
-/// 空库时返回 `None`（TS 的 `metaStatsOrNull`）。
-#[must_use]
-pub fn meta_stats_or_null<T>(empty: bool, value: T) -> Option<T> {
-    (!empty).then_some(value)
-}
-
 /// 空库时不下 sample 标（TS 的 `metaStatsSampleFlag`）。
 #[must_use]
 pub fn meta_stats_sample_flag(empty: bool, sample: bool) -> bool {
@@ -408,12 +402,6 @@ impl MetaStatsDb {
     #[must_use]
     pub fn has_external(&self) -> bool {
         !self.cloud_overlay.is_empty()
-    }
-
-    /// 当前是否演示模式。
-    #[must_use]
-    pub fn demo_mode_enabled(&self) -> bool {
-        self.demo_mode
     }
 
     /// 按优先级加载（先用户目录后内置）。
@@ -708,15 +696,6 @@ impl MetaStatsDb {
     #[must_use]
     pub fn to_source_map(&self) -> IndexMap<String, MetaStatSourceEntry> {
         self.metric_sources.clone()
-    }
-
-    /// 广播用的契约形状（`AppState.metaStats`）。
-    #[must_use]
-    pub fn to_vm_map(&self) -> IndexMap<String, hm_core::types::MetaStatEntry> {
-        self.cards
-            .iter()
-            .map(|(id, st)| (id.clone(), st.to_vm()))
-            .collect()
     }
 }
 

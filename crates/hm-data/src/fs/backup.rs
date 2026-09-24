@@ -29,7 +29,7 @@
 //! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
 //! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
 //! | `restoreUserDataFiles` | [`crate::fs::restore::stage_restore`]（暂存 + 重启前换入；IR2-B-02 删了只在测试里用的同名副本） |
-//! | `listCorruptBackups` | [`list_corrupt_backups`] / [`list_corrupt_backups_from`] |
+//! | `listCorruptBackups` | [`list_corrupt_backups_from`]（按文件名分组；读目录的磁盘版生产零调用，IR2-B-09 删除） |
 //! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
 //! | `backupManifestJson` | [`backup_manifest_json`] |
 //! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
@@ -501,19 +501,6 @@ pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
         .collect();
     groups.sort_by(|a, b| a.target.cmp(&b.target));
     groups
-}
-
-/// [`list_corrupt_backups_from`] 的磁盘版；读目录失败返回空表。
-#[must_use]
-pub fn list_corrupt_backups(user_data: &Path) -> Vec<CorruptBackupGroup> {
-    let Ok(entries) = fs::read_dir(user_data) else {
-        return Vec::new();
-    };
-    let names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .collect();
-    list_corrupt_backups_from(&names)
 }
 
 #[cfg(test)]
