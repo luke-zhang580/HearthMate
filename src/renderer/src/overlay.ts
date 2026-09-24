@@ -376,6 +376,11 @@ function applyFrameChrome(s: AppSettings): void {
   applyPhase(s);
   applyDefaultBlockSets(s);
 
+  // 字号倍率注入点（IR-F-15）：不在 .panel 里的部件——贴屏奥秘浮窗、对手手牌标记层、卡牌弹层、
+  // 校准层标签——按 `--overlay-font-scale` 缩字号（overlay.css / components-overlay.css），此前全仓没人写它，
+  // 工具条 / 设置里的「字号」对这几块无效。面板本身走下面的行内 px，同一个设置值
+  const fontScale = Number.isFinite(s.overlayFontScale) ? s.overlayFontScale : 1;
+  document.documentElement.style.setProperty('--overlay-font-scale', String(fontScale));
   // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
   const fontPx = `${overlayFontPx(s.overlayFontScale)}px`;
   deckPanel.style.fontSize = fontPx;
