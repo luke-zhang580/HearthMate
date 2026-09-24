@@ -573,7 +573,6 @@ function requireTauri(g?: TauriGlobal): TauriGlobal {
 export function createTauriMainApi(g?: TauriGlobal): MainApi {
   const tauri = requireTauri(g);
   const state = createStateBridge(tauri);
-  const ignore = createIgnoreReporter(tauri);
   const call = <T>(channel: string, ...args: unknown[]): Promise<T> =>
     tauri.core.invoke(ipcCommandName(channel), ipcArgs(channel, args)) as Promise<T>;
 
@@ -622,11 +621,7 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     deckLibUpdate: (payload) => call('deck-lib-update', payload),
     deckLibDelete: (id) => call('deck-lib-delete', id),
     deckLibSaveCurrent: () => call('deck-lib-save-current'),
-    // 语义适配：渲染层给布尔，宿主收 { ignore, rects }（见 createIgnoreReporter）
-    overlaySetIgnore: (value) => {
-      ignore.report(value);
-      return Promise.resolve();
-    },
+    // overlaySetIgnore 只在悬浮层暴露面（IR-G-15：宿主 ACL 收窄为 overlay，主窗从不调用）
     openLogsDir: () => call('open-logs-dir'),
     openBackupsDir: () => call('open-backups-dir'),
     recheckLogConfig: () => call('recheck-log-config'),

@@ -114,6 +114,8 @@ pub const ALL_WINDOWS: &[IpcRole] = &[IpcRole::Main, IpcRole::Overlay, IpcRole::
 pub const MAIN_ONLY: &[IpcRole] = &[IpcRole::Main];
 /// 悬浮层与独立面板共用同一最小暴露面。
 pub const OVERLAY_WINDOWS: &[IpcRole] = &[IpcRole::Overlay, IpcRole::Extra];
+/// 只有全屏悬浮层（IR-G-15）：穿透上报作用在悬浮层窗口上，主窗 / 独立面板持有它只是多给的权限面。
+pub const OVERLAY_ONLY: &[IpcRole] = &[IpcRole::Overlay];
 
 /// 一条通道的登记项（TS `IpcChannelPolicy` + 通道名）。
 #[derive(Debug, Clone, Copy)]
@@ -272,10 +274,12 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
         validators: &[],
     },
-    // 入参形状已变（见模块头注释）：一个对象 { ignore, rects? }，按登记面叫 payload
+    // 入参形状已变（见模块头注释）：一个对象 { ignore, rects? }，按登记面叫 payload。
+    // 只放行全屏悬浮层（IR-G-15）：命令体覆写全局可交互矩形并作用到悬浮层，主窗从不调用，
+    // 独立面板在渲染层就被挡掉（overlayFrame）——两者持有它只会让被注入的页面把悬浮层整层设成不穿透
     ChannelPolicy {
         channel: "overlay-set-ignore",
-        roles: ALL_WINDOWS,
+        roles: OVERLAY_ONLY,
         args: &["payload"],
         validators: &["parse_overlay_ignore", "parse_overlay_rects"],
     },
