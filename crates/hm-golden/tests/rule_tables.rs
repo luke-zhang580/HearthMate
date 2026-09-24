@@ -605,3 +605,16 @@ fn gen_pool_branch_labels_are_distinct_and_translated() {
         problems.join("\n")
     );
 }
+
+/// IR-A2-08：`specialCounters.json` 的每张白名单都得登记进 `rule_tables()`——漏登记的表
+/// （曾是 `LIBRAM_REDUCTION_COUNTER_CARDS`）逐表的 id 存在性 / 语义校验全都绕过。
+#[test]
+fn every_counter_table_is_registered() {
+    let names: BTreeSet<String> = tables(&rules()).into_iter().map(|t| t.name).collect();
+    let missing: Vec<&str> = hm_core::rules::special_counters::COUNTER_TABLE_NAMES
+        .iter()
+        .copied()
+        .filter(|n| !names.contains(*n))
+        .collect();
+    assert!(missing.is_empty(), "未登记的计数器白名单：{missing:?}");
+}

@@ -437,9 +437,11 @@ mod tests {
 
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
-        assert!(tables
-            .iter()
-            .all(|t| t.game_build.as_deref() == Some("244584")));
+        // IR-A2-08：每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
+        // deckModel.json 按随包快照 251952 核过，登记出来就得是 251952
+        for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
+            assert_eq!(t.game_build.as_deref(), Some("251952"), "{}", t.name);
+        }
     }
 
     /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
