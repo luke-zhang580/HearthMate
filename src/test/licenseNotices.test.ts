@@ -14,11 +14,49 @@ import { pathToFileURL } from 'node:url';
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const readText = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
+/** `cargo metadata --format-version 1` 里 IR-G3-05 用得到的那部分形状（夹具只填这些字段）。 */
+interface MetaDep {
+  name: string;
+  kind: null | 'dev' | 'build';
+  rename: string | null;
+  optional: boolean;
+  uses_default_features: boolean;
+  features: string[];
+  target: string | null;
+}
+interface MetaPkg {
+  id: string;
+  name: string;
+  version: string;
+  source: string | null;
+  dependencies: MetaDep[];
+  features: Record<string, string[]>;
+}
+interface MetaNode {
+  id: string;
+  features: string[];
+  deps: {
+    name: string;
+    pkg: string;
+    dep_kinds: { kind: null | 'dev' | 'build'; target: string | null }[];
+  }[];
+}
+interface CargoMetadata {
+  packages: MetaPkg[];
+  resolve: { root: string; nodes: MetaNode[] };
+}
+
 interface NoticesLib {
   THIRD_PARTY_NOTICES: string;
   lockHash(text: string): string;
   recordedLockHash(notices: string): string | null;
-  noticesProblems(input: { notices: string | null; cargoLock: string }): string[];
+  noticesProblems(input: {
+    notices: string | null;
+    cargoLock: string;
+    metadata?: CargoMetadata;
+  }): string[];
+  runtimeClosure(metadata: CargoMetadata): string[];
+  targetCfgMatches(target: string | null): boolean;
 }
 const loadNotices = () =>
   import(
@@ -122,6 +160,222 @@ test('IR-G3-04：第三方声明不含 cargo-about 的模板占位，且含 WebV
     notices.includes('WebView2'),
     `${lib.THIRD_PARTY_NOTICES} 缺 WebView2（静态链接的微软组件，随 webview2-com-sys 分发但不是它的一部分）`,
   );
+});
+
+test('IR-G3-04：noticesProblems 把 cargo-about 的模板占位判为问题（生成与构建自检同一道闸）', async () => {
+  const lib = await loadNotices();
+  const lock = '# @generated\nversion = 4\n';
+  const clean = sampleNotices(lib.lockHash(lock));
+  assert.deepEqual(lib.noticesProblems({ notices: clean, cargoLock: lock }), []);
+  // SPDX 模板正文：cargo-about 在 crate 没带对应许可证文件时回退到它
+  for (const [placeholder, line] of [
+    ['<year>', 'Copyright (c) <year> <copyright holders>'],
+    ['<owner>', 'Copyright (c) <year> <owner>. '],
+    ['Internet Systems Consortium', 'Copyright (c) 2004-2010 by Internet Systems Consortium, Inc.'],
+  ]) {
+    const problems = lib.noticesProblems({ notices: `${clean}\n${line}\n`, cargoLock: lock });
+    assert.equal(problems.length, 1, `${placeholder}：${problems.join(' | ')}`);
+    assert.ok(problems[0].includes(placeholder), problems[0]);
+  }
+});
+
+/* ---------- IR-G3-05：声明口径 = Windows msvc 目标下实际链进二进制的依赖闭包 ---------- */
+
+const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
+const dep = (name: string, extra: Partial<MetaDep> = {}): MetaDep => ({
+  name,
+  kind: null,
+  rename: null,
+  optional: false,
+  uses_default_features: true,
+  features: [],
+  target: null,
+  ...extra,
+});
+/**
+ * 夹具：按 `cargo metadata --filter-platform` 的真实形状缩出来的一小片。resolve 图与 cargo 一样
+ * 是「上界」——可选依赖、dev 依赖、其它平台的依赖都连着边（reqwest→quinn 在真实输出里就是这样，
+ * 哪怕 http3 没开），实际链进哪些得按特性与目标重新推一遍。
+ */
+function fixtureMetadata(tweak: (pkgs: Record<string, MetaPkg>) => void = () => {}): CargoMetadata {
+  const ids: Record<string, string> = {};
+  const pkgs: Record<string, MetaPkg> = {};
+  const add = (
+    name: string,
+    version: string,
+    workspace: boolean,
+    dependencies: MetaDep[] = [],
+    features: Record<string, string[]> = {},
+  ) => {
+    const id = workspace
+      ? `path+file:///repo/crates/${name}#${version}`
+      : `${REGISTRY}#${name}@${version}`;
+    ids[name] = id;
+    pkgs[name] = {
+      id,
+      name,
+      version,
+      source: workspace ? null : REGISTRY,
+      dependencies,
+      features,
+    };
+  };
+  add(
+    'hm-app',
+    '0.9.0',
+    true,
+    [
+      dep('reqwest', { optional: true, uses_default_features: false, features: ['rustls'] }),
+      dep('hm-core'),
+      // dev 依赖打开的特性不进生产二进制（ts-rs 就是这样被 cargo metadata 的统一特性带进 resolve 的）
+      dep('hm-core', { kind: 'dev', features: ['ts-export'] }),
+      dep('tauri-build', { kind: 'build' }),
+      dep('objc2', { target: 'cfg(target_os = "macos")' }),
+      dep('libc', { target: 'cfg(all(unix, not(target_os = "macos")))' }),
+      dep('windows-sys', { rename: 'wsys', target: 'cfg(windows)' }),
+      dep('webview2-com', { target: 'x86_64-pc-windows-msvc' }),
+      dep('core-foundation', { target: 'aarch64-apple-darwin' }),
+    ],
+    { default: ['reqwest-net'], 'reqwest-net': ['dep:reqwest'] },
+  );
+  add('hm-core', '0.9.0', true, [dep('ts-rs', { optional: true })], {
+    'ts-export': ['dep:ts-rs'],
+  });
+  add(
+    'reqwest',
+    '0.13.2',
+    false,
+    [
+      dep('h2', { optional: true }),
+      dep('quinn', { optional: true }),
+      dep('rustls', { optional: true }),
+    ],
+    {
+      default: ['http2'],
+      http2: ['dep:h2'],
+      http3: ['dep:quinn'],
+      // 弱依赖特性：h2 开着才给它加 tls，本身不把 h2 拉进来
+      rustls: ['dep:rustls', 'h2?/tls'],
+    },
+  );
+  for (const [name, version] of [
+    ['h2', '0.4.13'],
+    ['quinn', '0.11.12'],
+    ['rustls', '0.23.36'],
+    ['ts-rs', '11.1.0'],
+    ['tauri-build', '2.5.6'],
+    ['objc2', '0.6.3'],
+    ['libc', '0.2.189'],
+    ['windows-sys', '0.61.2'],
+    ['webview2-com', '0.38.2'],
+    ['core-foundation', '0.10.1'],
+  ] as const) {
+    add(name, version, false);
+  }
+  tweak(pkgs);
+  // resolve：每条声明都连一条边（上界），dep_kinds 带上声明里的 kind / target
+  const nodes: MetaNode[] = Object.values(pkgs).map((p) => {
+    const deps = new Map<string, MetaNode['deps'][number]>();
+    for (const d of p.dependencies) {
+      const pkg = ids[d.name];
+      const name = (d.rename ?? d.name).replaceAll('-', '_');
+      const edge = deps.get(pkg) ?? { name, pkg, dep_kinds: [] };
+      edge.dep_kinds.push({ kind: d.kind, target: d.target });
+      deps.set(pkg, edge);
+    }
+    return { id: p.id, features: Object.keys(p.features), deps: [...deps.values()] };
+  });
+  const root = nodes.find((n) => n.id === ids['hm-app']);
+  assert.ok(root);
+  root.features = ['default', 'reqwest-net'];
+  return { packages: Object.values(pkgs), resolve: { root: root.id, nodes } };
+}
+const BASE_CLOSURE = [
+  'reqwest 0.13.2',
+  'rustls 0.23.36',
+  'webview2-com 0.38.2',
+  'windows-sys 0.61.2',
+];
+
+test('IR-G3-05：runtimeClosure 按特性与 msvc 目标重推依赖闭包（dev / build / 其它平台 / 未开的可选依赖都不算）', async () => {
+  const lib = await loadNotices();
+  assert.deepEqual(lib.runtimeClosure(fixtureMetadata()), BASE_CLOSURE);
+  // 目标表达式按 x86_64-pc-windows-msvc 求值（与 cargo-about 所用的 krates / cfg-expr 同口径）
+  for (const [target, expected] of [
+    [null, true],
+    ['cfg(windows)', true],
+    ['cfg(unix)', false],
+    ['cfg(target_os = "windows")', true],
+    ['cfg(target_env = "msvc")', true],
+    ['cfg(target_env = "gnu")', false],
+    ['cfg(all(windows, target_arch = "x86_64"))', true],
+    ['cfg(any(target_os = "macos", target_os = "ios"))', false],
+    ['cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none"))))', true],
+    ['cfg(target_has_atomic = "64")', true],
+    ['cfg(target_pointer_width = "32")', false],
+    // 编译期才有的 cfg（test / 自定义 --cfg）在依赖选择时一律不成立
+    ['cfg(tracing_unstable)', false],
+    ['cfg(not(test))', true],
+    ['x86_64-pc-windows-msvc', true],
+    ['x86_64-pc-windows-gnu', false],
+  ] as const) {
+    assert.equal(lib.targetCfgMatches(target), expected, String(target));
+  }
+});
+
+test('IR-G3-05：只改特性（Cargo.lock 不变）让新 crate 链进 Windows 二进制，声明门禁要红', async () => {
+  const lib = await loadNotices();
+  const lock = '# @generated\nversion = 4\n';
+  const notices = (crates: readonly string[]) =>
+    [
+      'HearthMate — Third-party notices',
+      `Cargo.lock external packages SHA-256: ${lib.lockHash(lock)}`,
+      '',
+      'MIT License (MIT)',
+      'Used by:',
+      ...crates.map((c) => `  - ${c}  <https://example.invalid/${c.split(' ')[0]}>`),
+      '',
+      'Permission is hereby granted, free of charge, to any person obtaining a copy',
+    ].join('\n');
+  const ok = notices(BASE_CLOSURE);
+  assert.deepEqual(
+    lib.noticesProblems({ notices: ok, cargoLock: lock, metadata: fixtureMetadata() }),
+    [],
+  );
+  // 变异 1：给 reqwest 加 http3——锁文件与 resolve 图一行不变（quinn 早已连着边），只是特性变了
+  const http3 = fixtureMetadata((p) => {
+    p['hm-app'].dependencies[0].features.push('http3');
+  });
+  assert.deepEqual(lib.runtimeClosure(http3), [...BASE_CLOSURE, 'quinn 0.11.12'].sort());
+  const missing = lib.noticesProblems({ notices: ok, cargoLock: lock, metadata: http3 }).join('\n');
+  assert.match(missing, /quinn 0\.11\.12/);
+  // 变异 2：生产依赖上打开原本只有 dev 依赖才开的特性
+  const tsExport = fixtureMetadata((p) => {
+    p['hm-app'].dependencies[1].features.push('ts-export');
+  });
+  assert.match(
+    lib.noticesProblems({ notices: ok, cargoLock: lock, metadata: tsExport }).join('\n'),
+    /ts-rs 11\.1\.0/,
+  );
+  // 变异 3：平台条件放宽（macOS 专属依赖改成全平台）
+  const allTargets = fixtureMetadata((p) => {
+    p['hm-app'].dependencies[4].target = null;
+  });
+  assert.match(
+    lib.noticesProblems({ notices: ok, cargoLock: lock, metadata: allTargets }).join('\n'),
+    /objc2 0\.6\.3/,
+  );
+  // 反方向：声明里列着、却已不在闭包里的 crate（依赖删了没重新生成）
+  const stale = lib
+    .noticesProblems({
+      notices: notices([...BASE_CLOSURE, 'old-dep 1.0.0']),
+      cargoLock: lock,
+      metadata: fixtureMetadata(),
+    })
+    .join('\n');
+  assert.match(stale, /old-dep 1\.0\.0/);
+  // 不给 metadata（ci.yml 的 npm run build 没有 Rust 工具链）时只做 Cargo.lock 口径，行为不变
+  assert.deepEqual(lib.noticesProblems({ notices: ok, cargoLock: lock }), []);
 });
 
 test('E1-12：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 进安装包资源根目录', () => {
