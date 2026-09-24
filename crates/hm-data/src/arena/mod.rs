@@ -28,8 +28,9 @@ pub mod season;
 pub mod store;
 
 pub use deck_sync::{
-    collapse_arena_legendary_browse_prefix, deckstring_covers_deck, decode_arena_deckstring,
-    decode_arena_deckstring_full, normalize_arena_picks, ArenaDeckDecode, SideboardMergeCopiesFn,
+    arena_deck_with_sideboards, collapse_arena_legendary_browse_prefix, deckstring_covers_deck,
+    decode_arena_deckstring, decode_arena_deckstring_full, normalize_arena_picks,
+    strip_merged_sideboard_copies, ArenaDeckDecode, SideboardMergeCopiesFn,
     ARENA_DECK_SOURCE_RULES,
 };
 pub use events::{

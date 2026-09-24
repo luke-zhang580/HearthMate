@@ -273,7 +273,7 @@
   "arena.wrLegend": "云端胜率",
   "arena.noPicks": "暂无选牌记录",
   "arena.sideboard": "备牌区 · {owner}",
-  "arena.sideboardMerge": "组卡并入 ×{n}",
+  "arena.sideboardMerge": "{owner}：组卡时并入 {name} ×{n}，已计入上方牌表",
   "arena.refTitle": "高胜率选牌参考",
   "arena.refSub": "{klass} · 云端环境数据，仅供参考",
   "arena.refUnavailable": "数据源未就绪",

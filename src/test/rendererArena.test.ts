@@ -435,15 +435,24 @@ test('D1-07：「选牌参考」折叠头与轮次模式下拉在整块重建后
   });
 });
 
-test('IR2-I-08：开局码的备牌区按主人分组列在牌表下方，并入牌库类写并入张数', async () => {
+test('IR2-I-08：并入牌库类按份数并进牌表（只写一行出处说明、不重复列卡），其余备牌区按主人分组列在牌表下方', async () => {
+  // 宿主口径（用户裁决）：贝阿特丽克丝的 10 张并入随从已按份数并进 `picks`；`sideboards` 里的并入类条目
+  // 只供写出处说明。旧口径把并入类也画成一组卡行（与牌表重复），且门禁红在已结束轮次默认折叠
+  //（IR2-E-40）之后备牌区根本没画出来——这里先点开「选牌 N 张」
+  const mini = { cardId: 'M1', name: '小随从', cost: 2 };
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const arena = await setupArena(doc, baseState({}), [
       run({
         id: 'sb-run',
         done: true,
+        deck: [
+          { cardId: 'ETC_080', count: 1 },
+          { cardId: 'JAIL_397', count: 1 },
+        ],
         picks: [
           { cardId: 'ETC_080', name: '乐队经理', cost: 3 },
           { cardId: 'JAIL_397', name: '贝阿特丽克丝', cost: 5 },
+          ...Array.from({ length: 10 }, () => ({ ...mini })),
         ],
         sideboards: [
           {
@@ -483,16 +492,24 @@ test('IR2-I-08：开局码的备牌区按主人分组列在牌表下方，并入
       }),
     ]);
     await arena.maybeRefetchArena(true);
-    const card = doc.querySelector('[data-run-id="sb-run"]')!;
-    const groups = [...card.querySelectorAll('.arena-sideboard')];
-    assert.equal(groups.length, 2, '两位主人各一组');
-    assert.equal(card.querySelectorAll('.arena-sideboard-title').length, 2);
+    const card = (): HTMLElement => doc.querySelector('[data-run-id="sb-run"]') as HTMLElement;
+    const toggle = card().querySelector('.arena-picks-toggle') as HTMLElement | null;
+    assert.ok(toggle, '已结束的轮次默认折叠，得有「选牌 N 张」开关');
+    toggle.click();
+    const pickRows = [...card().querySelectorAll('.arena-picks:not(.arena-sideboard) .hm-cardrow')];
+    assert.equal(pickRows.length, 12, '牌表 = 两张主人 + 并入的 10 张');
+    assert.equal(
+      pickRows.filter((r) => /小随从/.test(r.textContent ?? '')).length,
+      10,
+      '并入的 10 张在牌表里',
+    );
+    const groups = [...card().querySelectorAll('.arena-sideboard')];
+    assert.equal(groups.length, 1, '只有不进牌库的 E.T.C. 乐队单列一组；并入类不再重复列卡');
+    assert.equal(card().querySelectorAll('.arena-sideboard-title').length, 1);
     assert.equal(groups[0]!.querySelectorAll('.hm-cardrow').length, 3, 'E.T.C. 的乐队三张都在');
-    const merge = groups[1]!.querySelector('.hm-cardrow') as HTMLElement | null;
-    assert.ok(merge, '并入随从那一行');
-    assert.match(merge.textContent ?? '', /小随从/);
-    assert.match(merge.textContent ?? '', /arena\.sideboardMerge/, '并入类行尾写并入张数');
-    // 选牌区不受影响：仍是两张
-    assert.equal(card.querySelectorAll('.arena-picks:not(.arena-sideboard) .hm-cardrow').length, 2);
+    assert.doesNotMatch(groups[0]!.textContent ?? '', /小随从/, '并入随从不出现在备牌区分组里');
+    const notes = [...card().querySelectorAll('.arena-sideboard-merge')];
+    assert.equal(notes.length, 1, '并入类只写一行出处说明');
+    assert.match(notes[0]!.textContent ?? '', /arena\.sideboardMerge/);
   });
 });

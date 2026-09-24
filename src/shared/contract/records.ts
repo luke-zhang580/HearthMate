@@ -397,7 +397,7 @@ runKey?: string,
  */
 runKeyAliases?: Array<string>, startTs: number, heroCardId?: string, picks: Array<ArenaPick>, 
 /**
- * 权威牌集快照
+ * 权威牌集快照（并入前的主牌区，IR2-I-08）
  */
 deck?: Array<ArenaDeckEntry>, 
 /**
@@ -418,7 +418,7 @@ deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean,
  */
 tally?: ArenaRunTally, 
 /**
- * 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌；不并进 `deck`
+ * 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌。`deck` 存并入前的主牌区，「组卡时并入牌库」类在取数时按份数并入牌表
  */
 sideboards?: Array<ArenaSideboardEntry>, };
 

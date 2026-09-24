@@ -555,6 +555,33 @@ fn run_deck_fingerprint(deck: &[hm_core::types::ArenaDeckEntry]) -> String {
         .join("|")
 }
 
+/// 侧车牌表归一到**并入前的主牌区**（IR2-I-08）：`m_draftDeck` 带不带贝阿特丽克丝组卡并入的复制还待真机
+/// 确认（⏳），按轮次备牌区里的并入类条目剥掉（[`hm_data::arena::strip_merged_sideboard_copies`]），与
+/// `ArenaRun.deck` 同口径比指纹、写入——两种口径的同一副牌不会被当成「牌集变了」来回改写。
+fn arena_memory_main_slots(
+    slots: &[hm_memory::protocol::DeckSlot],
+    sideboards: &[hm_core::types::ArenaSideboardEntry],
+) -> Vec<hm_memory::protocol::DeckSlot> {
+    if !sideboards.iter().any(|e| e.merge_copies.is_some()) {
+        return slots.to_vec();
+    }
+    let rows: Vec<hm_core::types::ArenaDeckEntry> = slots
+        .iter()
+        .map(|s| hm_core::types::ArenaDeckEntry {
+            card_id: s.card_id.clone(),
+            count: i64::from(s.count),
+        })
+        .collect();
+    hm_data::arena::strip_merged_sideboard_copies(&rows, sideboards)
+        .into_iter()
+        .map(|e| hm_memory::protocol::DeckSlot {
+            // 只减不增：不会超出原来的 i32
+            count: i32::try_from(e.count).unwrap_or(i32::MAX),
+            card_id: e.card_id,
+        })
+        .collect()
+}
+
 /// `DeckSlots` → `apply_authoritative_card_ids` 要的逐张 id 列表。
 #[must_use]
 fn expand_slots(slots: &[hm_memory::protocol::DeckSlot]) -> Vec<String> {
@@ -603,15 +630,17 @@ impl ArenaMemoryDeckApply {
         now: i64,
     ) -> bool {
         use hm_core::types::ArenaMode;
-        let (run_id, run_mode, redrafting, run_deck_fp) = stores.with_arena(|a| {
-            a.current().map_or((None, None, false, String::new()), |r| {
-                (
-                    Some(r.id.clone()),
-                    r.mode,
-                    r.redrafting == Some(true),
-                    run_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
-                )
-            })
+        let (run_id, run_mode, redrafting, run_deck_fp, run_sideboards) = stores.with_arena(|a| {
+            a.current()
+                .map_or((None, None, false, String::new(), Vec::new()), |r| {
+                    (
+                        Some(r.id.clone()),
+                        r.mode,
+                        r.redrafting == Some(true),
+                        run_deck_fingerprint(r.deck.as_deref().unwrap_or_default()),
+                        r.sideboards.clone().unwrap_or_default(),
+                    )
+                })
         });
         let mut changed = false;
         // 模式回写（run.mode 未知时才写）
@@ -644,14 +673,16 @@ impl ArenaMemoryDeckApply {
             self.last_run_id.clone_from(&run_id);
             self.last_fp.clear();
         }
-        let fp = arena_deck_fingerprint(&slots.slots);
+        // IR2-I-08：按并入前的主牌区比指纹 / 写入（侧车含不含并入的复制都读成同一副）
+        let main_slots = arena_memory_main_slots(&slots.slots, &run_sideboards);
+        let fp = arena_deck_fingerprint(&main_slots);
         // 跳过条件与 TS 同（CR-27）：与上次写入相同**且**轮次当前牌集也相同。
         // 只比 last_fp 的话，牌集被开局码 / 日志快照改写后同一侧车帧永远不会再纠正
         if fp == self.last_fp && run_deck_fp == fp {
             return changed;
         }
         // 只在真的写入后记指纹：没写成（内容相同 / 门禁挡下）的下一帧还要再试
-        if stores.apply_memory_arena_deck(&expand_slots(&slots.slots), Some(&run_id)) {
+        if stores.apply_memory_arena_deck(&expand_slots(&main_slots), Some(&run_id)) {
             self.last_fp = fp;
             changed = true;
         }
@@ -1374,6 +1405,74 @@ mod tests {
         assert_eq!(run_state(&s).1, vec!["CS2_029x2".to_string()]);
         // 这回真的相同：跳过
         assert!(!st.apply(&s, &draft, None, 0));
+    }
+
+    /// IR2-I-08（用户裁决 + ⏳ 真机待核）：侧车 `m_draftDeck` 带不带贝阿特丽克丝组卡并入的 10 张复制都要
+    /// 读成同一副——按并入前的主牌区比指纹 / 写入：两种口径的同一副牌都不改写轮次牌集（不抬版本号、不来回翻）；
+    /// 真的换了牌照常整表替换，写进去的仍是并入前的主牌区。
+    #[test]
+    fn sidecar_deck_with_or_without_merged_sideboard_copies_reads_as_the_same_deck() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = crate::stores::test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let entry = |id: &str, count: i64| hm_core::types::ArenaDeckEntry {
+            card_id: id.to_string(),
+            count,
+        };
+        let decoded = hm_data::arena::ArenaDeckDecode {
+            slots: vec![entry("JAIL_397", 1), entry("CS2_029", 2)],
+            total_cards: 3,
+            mapped_cards: 3,
+            missing_dbfs: Vec::new(),
+            complete: true,
+            sideboards: vec![hm_core::types::ArenaSideboardEntry {
+                owner_card_id: "JAIL_397".to_string(),
+                card_id: "SB_MINI".to_string(),
+                count: 1,
+                merge_copies: Some(10),
+            }],
+        };
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+            a.bind_decoded_arena_deck("1", "AAEC", &decoded);
+        });
+        let main = vec!["JAIL_397x1".to_string(), "CS2_029x2".to_string()];
+        assert_eq!(run_state(&s).1, main, "前提：开局码的主牌区");
+        let frame = |cards: &[(&str, i32)]| hm_memory::protocol::ArenaDraft {
+            decks: Some(ArenaDecks {
+                draft: Some(DeckSlots {
+                    slots: cards
+                        .iter()
+                        .map(|(id, count)| DeckSlot {
+                            card_id: (*id).to_string(),
+                            count: *count,
+                        })
+                        .collect(),
+                }),
+                ..ArenaDecks::default()
+            }),
+            ..hm_memory::protocol::ArenaDraft::default()
+        };
+        let without: &[(&str, i32)] = &[("JAIL_397", 1), ("CS2_029", 2)];
+        let with: &[(&str, i32)] = &[("JAIL_397", 1), ("CS2_029", 2), ("SB_MINI", 10)];
+        let mut st = super::ArenaMemoryDeckApply::default();
+        let rev = s.arena_revision();
+        for (i, cards) in [without, with, with, without].into_iter().enumerate() {
+            let _ = st.apply(&s, &frame(cards), None, i as i64);
+            assert_eq!(run_state(&s).1, main, "第 {i} 帧：同一副牌不改写轮次牌集");
+        }
+        assert_eq!(
+            s.arena_revision(),
+            rev,
+            "两种口径之间不来回改写（不抬 arenaRevision）"
+        );
+        // 真的换了牌（含并入复制的口径）：整表替换，写进去的仍是并入前的主牌区
+        let changed: &[(&str, i32)] = &[("JAIL_397", 1), ("CS2_213", 2), ("SB_MINI", 10)];
+        assert!(st.apply(&s, &frame(changed), None, 10));
+        assert_eq!(
+            run_state(&s).1,
+            vec!["JAIL_397x1".to_string(), "CS2_213x2".to_string()]
+        );
     }
 
     /// CR-28：Q6 的裁决依据——按「有无轮次 × slots none/empty/nonEmpty × scene」计数，

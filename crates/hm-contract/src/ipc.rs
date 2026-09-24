@@ -692,6 +692,7 @@ pub struct ArenaRefCard {
 
 /// `get-arena-runs` 行上的一条备牌区（IR2-I-08）：[`crate::types::ArenaSideboardEntry`] 补上宿主查到的
 /// 卡名 / 费用 / 主人名，只列主人仍在这一轮牌表里的条目（`hm-app` 的 `arena_run_row`）。
+/// 「组卡时并入牌库」类已按份数并进同一行的 `picks`，渲染层对它只写一行出处说明、不再重复列卡。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(optional_fields))]
@@ -705,7 +706,7 @@ pub struct ArenaRunSideboardRow {
     pub name: String,
     pub cost: i64,
     pub count: i64,
-    /// 「组卡时并入牌库」类（指挥官贝阿特丽克丝）每张并入的份数；其余类型缺省
+    /// 「组卡时并入牌库」类（指挥官贝阿特丽克丝）每张并入的份数（已按份数并进本行 `picks`，只供写出处说明）；其余类型缺省
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_copies: Option<i64>,
 }
@@ -736,9 +737,9 @@ pub struct ArenaRunRow {
     /// 英雄卡名（卡库里查得到时）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hero_name: Option<String>,
-    /// 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示）
+    /// 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示，「组卡时并入牌库」类备牌区按份数并入）
     pub picks: Vec<crate::types::ArenaOfferCard>,
-    /// 权威牌集快照
+    /// 权威牌集快照（并入前的主牌区，IR2-I-08）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deck: Option<Vec<crate::types::ArenaDeckEntry>>,
     /// 地下竞技场重抽进行中

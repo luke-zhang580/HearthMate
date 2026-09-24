@@ -1072,14 +1072,18 @@ function renderArenaContent(state: AppState): void {
 /**
  * 备牌区（IR2-I-08）：开局码里随主人带进对局的牌（E.T.C. 的乐队、奇利亚斯的模块、贝阿特丽克丝的并入随从、
  * 下水道之王的违禁野兽）。此前开局码的备牌区整段丢弃，竞技场页牌表比悬浮层记牌少这几张。
- * 按主人分组、每组一个小标题；「组卡时并入牌库」类在行尾写并入张数（count × 份数）。
+ *
+ * 用户裁决：「组卡时并入牌库」类（带 `mergeCopies`，贝阿特丽克丝 ×10）宿主已按份数并进上方牌表
+ * （`picks`，与悬浮层记牌同口径），这里不再重复列卡，只写一行出处说明（主人 · 牌 × 并入张数），
+ * 免得牌表里平白多出十张同名随从却看不出来由；其余类型不进牌库，按主人分组、每组一个小标题列出。
  */
 function appendArenaSideboards(card: HTMLElement, run: ArenaRunVM): void {
   const entries = run.sideboards ?? [];
   if (!entries.length) return;
-  const owners = [...new Set(entries.map((e) => e.ownerCardId))];
+  const separate = entries.filter((e) => !e.mergeCopies);
+  const owners = [...new Set(separate.map((e) => e.ownerCardId))];
   for (const owner of owners) {
-    const group = entries.filter((e) => e.ownerCardId === owner);
+    const group = separate.filter((e) => e.ownerCardId === owner);
     const title = document.createElement('div');
     title.className = 'arena-picks-title arena-sideboard-title';
     title.textContent = fmt('arena.sideboard', { owner: group[0]!.ownerName || owner });
@@ -1089,7 +1093,7 @@ function appendArenaSideboards(card: HTMLElement, run: ArenaRunVM): void {
       const row = ui.mkDeckRow({
         cost: e.cost,
         name: e.count > 1 ? `${e.name || e.cardId} ×${e.count}` : e.name || e.cardId,
-        right: e.mergeCopies ? fmt('arena.sideboardMerge', { n: e.count * e.mergeCopies }) : '',
+        right: '',
         pct: '',
         pctClass: '',
         cardId: e.cardId,
@@ -1098,6 +1102,19 @@ function appendArenaSideboards(card: HTMLElement, run: ArenaRunVM): void {
       rows.append(row);
     }
     card.append(title, rows);
+  }
+  for (const e of entries) {
+    if (!e.mergeCopies) continue;
+    const note = mkNote(
+      'info',
+      fmt('arena.sideboardMerge', {
+        owner: e.ownerName || e.ownerCardId,
+        name: e.name || e.cardId,
+        n: e.count * e.mergeCopies,
+      }),
+    );
+    note.classList.add('arena-sideboard-merge');
+    card.append(note);
   }
 }
 

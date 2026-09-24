@@ -3788,8 +3788,10 @@ impl Stores {
             picked.stats_mode,
             hero_class.as_deref(),
         );
+        // 三选一的卡组修正看的是牌库里真有的牌：「组卡时并入牌库」类备牌区按份数算进去（IR2-I-08）
         let picked_ids = active.map_or_else(Vec::new, |r| {
-            hm_data::arena::live::arena_live_deck_card_ids(&r.picks, r.deck.as_deref())
+            let deck = arena_run_effective_deck(r);
+            hm_data::arena::live::arena_live_deck_card_ids(&r.picks, deck.as_deref())
         });
         let score = |ids: &[String]| {
             score_mod::score_arena_offer(&score_mod::ScoreArenaOfferInput {
@@ -4439,8 +4441,10 @@ fn arena_run_row(
         picked.stats_mode,
         hero_class.as_deref(),
     );
-    // 展示 / 打分行：有权威牌集时以它为准，否则退回 Client chooses 流水
-    let rows = runs_mod::arena_run_pick_rows(&run.picks, run.deck.as_deref());
+    // 展示 / 打分行：有权威牌集时以它为准，否则退回 Client chooses 流水。IR2-I-08（用户裁决）：
+    // 「组卡时并入牌库」类备牌区（贝阿特丽克丝 ×10）按份数并进牌表——牌表展示、逐抓评分与套分同口径
+    let effective_deck = arena_run_effective_deck(run);
+    let rows = runs_mod::arena_run_pick_rows(&run.picks, effective_deck.as_deref());
     let named: Vec<(String, Option<String>)> = rows
         .iter()
         .map(|p| {
@@ -4480,7 +4484,8 @@ fn arena_run_row(
     // 固化快照只是取数口径的输入（IR2-I-05），行上给的是合并后的 wins / losses
     row.remove("tally");
     // 备牌区（IR2-I-08）：只列主人仍在这一轮牌表里的条目（重抽换掉主人后开局码留下的
-    // 备牌区不再展示），补卡名 / 费用 / 主人名给竞技场页直接画
+    // 备牌区不再展示），补卡名 / 费用 / 主人名给竞技场页直接画。「组卡时并入牌库」类已按份数
+    // 并进上面的 `picks`，这里带着 `mergeCopies` 只供竞技场页写一行出处说明（不再重复列卡）
     row.remove("sideboards");
     let sideboards: Vec<Value> = run
         .sideboards
@@ -4560,8 +4565,24 @@ fn arena_run_row(
     (Value::Object(row), redraft)
 }
 
+/// 一轮用于展示 / 评分的牌表（IR2-I-08）：`ArenaRun.deck`（并入前的主牌区）+「组卡时并入牌库」类备牌区
+/// 按份数并入（[`hm_data::arena::arena_deck_with_sideboards`]）。没有权威牌集时 `None`（调用方退回选牌流水）。
+fn arena_run_effective_deck(
+    run: &hm_core::types::ArenaRun,
+) -> Option<Vec<hm_core::types::ArenaDeckEntry>> {
+    run.deck.as_deref().map(|deck| {
+        hm_data::arena::arena_deck_with_sideboards(
+            deck,
+            run.sideboards.as_deref().unwrap_or_default(),
+        )
+    })
+}
+
 /// 地下竞技场输后重抽（WP-4D，F1-06 b）：进行中、正在重抽、且有统计表时给整副排序。
 /// 牌组取权威牌集（侧车开着时即重抽工作牌组），没有才退回选牌流水。
+///
+/// 这里用**并入前的主牌区**（IR2-I-08）：贝阿特丽克丝组卡并入的复制不是重抽能换掉的牌，
+/// 列进「可考虑替换」只会误导；要换的是主人本身，它在主牌区里照常参与排序。
 fn arena_run_redraft(
     ctx: &ArenaRowCtx<'_>,
     run: &hm_core::types::ArenaRun,
@@ -8200,8 +8221,9 @@ exports.RELATED_CARDS_DATA = {
     }
 
     /// IR2-I-08：竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
-    /// 按随包 deckModel.json 标出并入份数；主牌区不混进备牌区的牌；轮次行给竞技场页补好卡名 / 主人名。
-    /// 旧实现只解主牌区，备牌区整段丢弃。
+    /// 按随包 deckModel.json 标出并入份数；`ArenaRun.deck` 存并入前的主牌区。用户裁决：并入类按份数并进
+    /// 轮次行的牌表（逐抓评分 / 套分同口径），不进牌库的乐队单列；轮次行给竞技场页补好卡名 / 主人名。
+    /// 旧实现只解主牌区，备牌区整段丢弃；r7-data 只单列、没并进牌表。
     #[test]
     fn arena_opening_code_sideboards_reach_the_run_and_the_row() {
         use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -8274,6 +8296,41 @@ exports.RELATED_CARDS_DATA = {
             "贝阿特丽克丝按 deckModel.json 并入 ×10"
         );
         let rows = s.build_arena_run_rows(false, "", None).rows;
+        let picks: Vec<(String, String)> = rows[0]["picks"]
+            .as_array()
+            .expect("逐抓评分行")
+            .iter()
+            .map(|p| {
+                (
+                    p["cardId"].as_str().unwrap_or_default().to_string(),
+                    p["name"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            picks.len(),
+            1 + 1 + 2 + 10,
+            "两张主人 + 两张火球 + 并入的 10 张：{picks:?}"
+        );
+        assert_eq!(
+            picks
+                .iter()
+                .filter(|(id, name)| id == "SB_MINI" && name == "小随从")
+                .count(),
+            10,
+            "贝阿特丽克丝按份数并进牌表（卡名取卡库）"
+        );
+        assert!(
+            picks
+                .iter()
+                .all(|(id, _)| id != "SB_DRUM" && id != "SB_GUITAR"),
+            "E.T.C. 的乐队不进牌库：{picks:?}"
+        );
+        assert_eq!(
+            rows[0]["deck"].as_array().map(Vec::len),
+            Some(3),
+            "行上的 deck 仍是并入前的主牌区"
+        );
         let row_sideboards = rows[0]["sideboards"].as_array().expect("行上带备牌区");
         assert_eq!(row_sideboards.len(), 3);
         let mini = row_sideboards

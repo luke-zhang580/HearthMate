@@ -273,7 +273,7 @@
   "arena.wrLegend": "Cloud win rate",
   "arena.noPicks": "No picks recorded",
   "arena.sideboard": "Sideboard · {owner}",
-  "arena.sideboardMerge": "Joins deck ×{n}",
+  "arena.sideboardMerge": "{owner}: {name} ×{n} joined the deck at deckbuilding (included in the list above)",
   "arena.refTitle": "Top draft picks",
   "arena.refSub": "{klass} · cloud meta stats, reference only",
   "arena.refUnavailable": "Data source unavailable",
