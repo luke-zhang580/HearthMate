@@ -105,10 +105,14 @@ function readAt(cwd, rev, rel) {
 /**
  * 逐路径求差；返回 `{ kind, path, detail? }[]`，kind ∈ added / removed / changed。
  *
- * 数组长度变了记成数组自身路径上的一条 `changed`，长度写进 `detail`（A1-04：原先把长度拼进
- * path，成了 `x[] 长度 1→0`，`changed:x` 这类精确规则一律匹配不上，只能放开整个父子树）。
+ * 数组长度变了（IR2-B-08，缺省口径）：公共前缀逐下标照常比，多出来的下标记 `added <数组>[i]`、
+ * 少掉的记 `removed <数组>[i]`——「末尾追加一行」的同一提交里顺手改了旧元素的值，照样看得见。
+ *
+ * `elementwise: false` 是 IR2-B-08 之前的旧口径（只给审计里该口径生效之前的历史提交用，见
+ * `markerSinceCommit`）：长度一变就在数组自身路径上记一条 `changed`、长度写进 `detail`，不再逐元素比
+ *（A1-04 把长度从 path 挪进了 detail，但比对粒度仍是整数组——bless 者被迫把规则写到数组或根这一级）。
  */
-export function diffPaths(a, b, prefix, out) {
+export function diffPaths(a, b, prefix, out, { elementwise = true } = {}) {
   if (Object.is(a, b)) return out;
   const bothObjects =
     a &&
@@ -120,24 +124,40 @@ export function diffPaths(a, b, prefix, out) {
     if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ kind: 'changed', path: prefix });
     return out;
   }
+  const opts = { elementwise };
   if (Array.isArray(a)) {
-    if (a.length !== b.length) {
+    if (a.length !== b.length && !elementwise) {
       out.push({ kind: 'changed', path: prefix, detail: `长度 ${a.length}→${b.length}` });
       return out;
     }
-    for (let i = 0; i < a.length; i++) diffPaths(a[i], b[i], `${prefix}[${i}]`, out);
+    const common = Math.min(a.length, b.length);
+    for (let i = 0; i < common; i++) diffPaths(a[i], b[i], `${prefix}[${i}]`, out, opts);
+    for (let i = common; i < b.length; i++) out.push({ kind: 'added', path: `${prefix}[${i}]` });
+    for (let i = common; i < a.length; i++) out.push({ kind: 'removed', path: `${prefix}[${i}]` });
     return out;
   }
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     const p = prefix ? `${prefix}.${k}` : k;
     if (!(k in a)) out.push({ kind: 'added', path: p });
     else if (!(k in b)) out.push({ kind: 'removed', path: p });
-    else diffPaths(a[k], b[k], p, out);
+    else diffPaths(a[k], b[k], p, out, opts);
   }
   return out;
 }
 
 const KINDS = ['added', 'removed', 'changed'];
+
+/** `[kinds:]path` → `{ kinds, pattern }`（kinds 缺省 `added`；冒号前不全是合法 kind 时整串当路径）。 */
+function splitRule(text) {
+  const colon = text.indexOf(':');
+  if (colon > 0) {
+    const parts = text.slice(0, colon).split('+');
+    if (parts.length > 0 && parts.every((k) => KINDS.includes(k))) {
+      return { kinds: parts, pattern: text.slice(colon + 1) };
+    }
+  }
+  return { kinds: ['added'], pattern: text };
+}
 
 /**
  * 把一条 `[kinds:]path` 规则编译成 `{ kinds, text, re }`。
@@ -146,17 +166,7 @@ const KINDS = ['added', 'removed', 'changed'];
  * 不认 `deckXhand`。尾部允许 `.子键` 或 `[下标]…`，即命中整棵子树。
  */
 export function compileRule(text) {
-  const colon = text.indexOf(':');
-  let kinds = ['added'];
-  let pattern = text;
-  if (colon > 0) {
-    const head = text.slice(0, colon);
-    const parts = head.split('+');
-    if (parts.length > 0 && parts.every((k) => KINDS.includes(k))) {
-      kinds = parts;
-      pattern = text.slice(colon + 1);
-    }
-  }
+  const { kinds, pattern } = splitRule(text);
   const body = pattern
     .split('[*]')
     .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
@@ -199,11 +209,15 @@ function compileGlob(glob) {
  *   `Arena.log`、新增或删除的 case），glob 相对 `fixtures/golden/`，`*` 不跨目录、`**` 跨。
  *   **不**放行「修改」（status `M`）过的 `vm.json` / `records.json` 等可比对 JSON——那种改动
  *   `planAudit` 管得到，写 `raw` 等于整个绕开字段级审计（IR-G-01；`planAudit` 的 `strict` 选项，
- *   只对新提交生效，见 `rawStrictSinceCommit`）。
+ *   只对新提交生效，见 `markerSinceCommit`（RAW_STRICT_MARKER））。
+ *
+ * `strict`（缺省 true，IR2-B-08）：路径为空的规则（`cloud changed:`、`changed:`）判语法错误——
+ * 空路径编译出来命中根与根数组的全部下标子树，等于整份文件放行（c60d77f 的 `cloud changed:` 就是
+ * 这样放行了两份 JSON）。`strict:false` 只给该口径生效之前的历史提交用（见 `markerSinceCommit`）。
  *
  * 返回 `{ rules: Map<子目录, string[]>, raw: { text, re }[], errors: string[] }`。
  */
-export function parseBlessAllow(text) {
+export function parseBlessAllow(text, { strict = true } = {}) {
   const rules = new Map();
   const raw = [];
   const errors = [];
@@ -222,6 +236,12 @@ export function parseBlessAllow(text) {
     const [dir, rule] = parts.length === 2 ? parts : ['power', parts[0]];
     if (!/^[A-Za-z0-9_-]+$/.test(dir)) {
       errors.push(`第 ${i + 1} 行：子目录 ${dir} 不合法`);
+      return;
+    }
+    if (strict && splitRule(rule).pattern === '') {
+      errors.push(
+        `第 ${i + 1} 行：规则 ${rule} 的路径为空（会放行整份文件）；写到具体路径——数组长度变化现在逐下标记 added / removed`,
+      );
       return;
     }
     if (!rules.has(dir)) rules.set(dir, []);
@@ -245,7 +265,7 @@ export function parseBlessAllow(text) {
  * （status 为 `A` / `D`，没有「改之前」可比）。`strict:false` 复原改口径之前的旧行为（raw 命中
  * 即放行，且 `records.json` 不算可比对文件），只给 `auditHistory` 判定清单引入之后、这条新口径
  * 生效之前的历史提交用（那些提交当时就是靠这个更宽松的口径过审的，追溯性判它们越界既改不了
- * 历史又没有意义）——只对新提交生效，见 `rawStrictSinceCommit`。
+ * 历史又没有意义）——只对新提交生效，见 `markerSinceCommit`（RAW_STRICT_MARKER）。
  */
 export function planAudit(changes, allow, { strict = true } = {}) {
   const golden = changes.filter((c) => !AUDIT_EXEMPT.has(c.path));
@@ -295,9 +315,9 @@ function short(rev) {
 
 /**
  * 逐文件比对：from 版本 vs to 版本（to 为 null = 工作区），返回越界说明（空 = 全部放行）。
- * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印。
+ * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印。`elementwise` 见 `diffPaths`。
  */
-function checkFiles(cwd, from, to, files, rules, perPath) {
+function checkFiles(cwd, from, to, files, rules, perPath, { elementwise = true } = {}) {
   const offenders = [];
   for (const rel of files) {
     const beforeText = readAt(cwd, from, rel);
@@ -316,7 +336,7 @@ function checkFiles(cwd, from, to, files, rules, perPath) {
       offenders.push(`${rel}：不是合法 JSON（${err instanceof Error ? err.message : err}）`);
       continue;
     }
-    const entries = diffPaths(before, after, '', []);
+    const entries = diffPaths(before, after, '', [], { elementwise });
     const bad = entries.filter((e) => !isAllowed(rules, e));
     for (const e of entries) {
       const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]') || '<根>'}${e.detail ? '（长度变化）' : ''}`;
@@ -429,12 +449,21 @@ function manifestIntroCommit(cwd, head) {
  * 合入这个新口径）返回 null，调用方一律按旧口径判。
  */
 const RAW_STRICT_MARKER = 'IR-G-01:raw-strict-since';
-function rawStrictSinceCommit(cwd, head) {
+/**
+ * IR2-B-08：数组长度变化逐下标求差（`diffPaths` 的 `elementwise`）与「空路径规则判语法错误」
+ * （`parseBlessAllow` 的 `strict`）同样只对引入它们之后的提交生效——c60d77f 的 `cloud changed:`、
+ * 8a96815 的 `changed:bg.hpCurve`（血线变长）都是按旧粒度写的清单、当时合规，追溯性判越界没有意义。
+ * 分界取法同上。
+ */
+const DIFF_STRICT_MARKER = 'IR2-B-08:diff-strict-since';
+
+/** 脚本自己源码里最早引入 `marker` 的提交（`-S` pickaxe）；没有返回 null（调用方按旧口径判）。 */
+function markerSinceCommit(cwd, head, marker) {
   const hits = gitIn(cwd, [
     'log',
     '--format=%H',
     '-S',
-    RAW_STRICT_MARKER,
+    marker,
     '--topo-order',
     head,
     '--',
@@ -459,7 +488,7 @@ function emptyTree(cwd) {
  * 不打印，返回 `{ verdict, offenders, raw, summaries }`，verdict 取
  *   no-golden（只动了清单 / README）/ historical（清单引入之前）/ pass / fail。
  */
-function judge(cwd, intro, strictSince, { sha, from, to, changes }) {
+function judge(cwd, intro, strictSince, diffSince, { sha, from, to, changes }) {
   const result = (verdict, offenders = [], extra = {}) => ({
     verdict,
     offenders,
@@ -478,17 +507,22 @@ function judge(cwd, intro, strictSince, { sha, from, to, changes }) {
       `树里没有 ${BLESS_ALLOW_FILE}：清单自 ${intro ? short(intro) : '?'} 引入，此后的金标改动必须同提交写清单`,
     ]);
   }
-  const allow = parseBlessAllow(allowText);
-  // 工作区（sha == null）永远是最新的、走严格口径；已提交的历史按是否在 strictSince 之后判断
-  // （IR-G-01：raw 不放行 M 状态的可比对 JSON 这条新规矩只对新提交生效）。
-  const strict = sha == null || (strictSince != null && isAncestor(cwd, strictSince, sha));
+  // 工作区（sha == null）永远是最新的、走严格口径；已提交的历史按是否在分界提交之后判断
+  // （IR-G-01：raw 不放行 M 状态的可比对 JSON；IR2-B-08：逐下标求差 + 空路径规则判错——
+  // 两条新规矩都只对新提交生效）。
+  const since = (marker) => sha == null || (marker != null && isAncestor(cwd, marker, sha));
+  const strict = since(strictSince);
+  const diffStrict = since(diffSince);
+  const allow = parseBlessAllow(allowText, { strict: diffStrict });
   const plan = planAudit(changes, allow, { strict });
   const offenders = [...plan.offenders];
   const summaries = [];
   for (const [dir, files] of plan.compare) {
     const rules = allow.rules.get(dir).map(compileRule);
     const perPath = new Map();
-    offenders.push(...checkFiles(cwd, from, to, files, rules, perPath));
+    offenders.push(
+      ...checkFiles(cwd, from, to, files, rules, perPath, { elementwise: diffStrict }),
+    );
     summaries.push(...summaryLines(`${GOLDEN_ROOT}/${dir}（${files.length} 份）`, rules, perPath));
   }
   return result(offenders.length ? 'fail' : 'pass', offenders, { raw: plan.raw, summaries });
@@ -504,7 +538,7 @@ function judge(cwd, intro, strictSince, { sha, from, to, changes }) {
  * 差异，合并结果就是可追溯的。两边都 bless 过同一份单行 JSON 时，常见做法是合并后重新 bless，
  * 清单写两边规则的并集。
  */
-function judgeMerge(cwd, intro, strictSince, sha, parents) {
+function judgeMerge(cwd, intro, strictSince, diffSince, sha, parents) {
   const perParent = parents.map((p) => nameStatus(cwd, p, sha));
   let own = null;
   for (const list of perParent) {
@@ -516,7 +550,7 @@ function judgeMerge(cwd, intro, strictSince, sha, parents) {
   }
   const attempts = parents.map((parent, i) => ({
     parent,
-    ...judge(cwd, intro, strictSince, {
+    ...judge(cwd, intro, strictSince, diffSince, {
       sha,
       from: parent,
       to: sha,
@@ -569,7 +603,8 @@ export function auditHistory({
   log = console.log,
 } = {}) {
   const intro = manifestIntroCommit(cwd, head);
-  const strictSince = rawStrictSinceCommit(cwd, head);
+  const strictSince = markerSinceCommit(cwd, head, RAW_STRICT_MARKER);
+  const diffSince = markerSinceCommit(cwd, head, DIFF_STRICT_MARKER);
   const args = ['rev-list', '--reverse', '--topo-order', '--full-history', head];
   if (excludes.length) args.push('--not', ...excludes);
   args.push('--', GOLDEN_ROOT);
@@ -592,10 +627,10 @@ export function auditHistory({
     const subject = gitIn(cwd, ['show', '-s', '--format=%s', sha]).trim();
     let r;
     if (parents.length > 1) {
-      r = judgeMerge(cwd, intro, strictSince, sha, parents);
+      r = judgeMerge(cwd, intro, strictSince, diffSince, sha, parents);
     } else {
       const from = parents[0] ?? emptyTree(cwd);
-      r = judge(cwd, intro, strictSince, {
+      r = judge(cwd, intro, strictSince, diffSince, {
         sha,
         from,
         to: sha,
@@ -614,7 +649,12 @@ export function auditHistory({
       wt = {
         sha: null,
         subject: '工作区（未提交）',
-        ...judge(cwd, intro, strictSince, { sha: null, from: 'HEAD', to: null, changes }),
+        ...judge(cwd, intro, strictSince, diffSince, {
+          sha: null,
+          from: 'HEAD',
+          to: null,
+          changes,
+        }),
       };
       if (wt.verdict !== 'no-golden') report(wt);
       if (wt.verdict === 'fail') bad++;
