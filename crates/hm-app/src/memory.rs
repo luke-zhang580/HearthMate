@@ -349,6 +349,32 @@ pub(crate) fn mem_reader_vm(
     vm
 }
 
+/// 一帧 → 交给引擎的两份输入：`hs.memReader` 与投给 `ArenaStore` 的侧车牌集
+/// （[`crate::engine::Engine::set_mem_reader`] 的两个参数）。
+///
+/// 偏移疑点期间（当帧 `diag` 或锁存，即 `vm.offsets_suspect == Some(true)`）牌集**不交**
+/// （IR-B-10-r1）：[`mem_reader_vm`] 只清了 VM 里的候选 / 商店 / 悬停卡，而 `arena_draft.decks`
+/// 会经 [`ArenaMemoryDeckApply::apply`] 整表替换进行中轮次的牌组并落盘、`underground_active`
+/// 会回写轮次模式——偏移失准时读到的「像 id」的垃圾串写进 `ArenaStore` 比显示错候选更重。
+/// 引擎那边 `set_mem_reader(.., None)` 不覆盖上一份尚未取走的可信牌集。
+pub(crate) fn mem_reader_inputs(
+    frame: &hm_memory::Frame,
+    suspect_latched: bool,
+    schema: &str,
+    source: &str,
+) -> (
+    hm_core::types::MemReaderVM,
+    Option<hm_memory::protocol::ArenaDraft>,
+) {
+    let vm = mem_reader_vm(frame, suspect_latched, schema, source);
+    let arena_deck = if vm.offsets_suspect == Some(true) {
+        None
+    } else {
+        frame.arena_draft.clone()
+    };
+    (vm, arena_deck)
+}
+
 /// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
 const MIN_SLEEP_SLICE_MS: u64 = 10;
 
@@ -438,8 +464,8 @@ fn memory_reader_tick(
     let frame = reader.capture(now);
     // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
-    let vm = mem_reader_vm(&frame, suspect, schema, source);
-    let arena_deck = frame.arena_draft.clone();
+    // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）
+    let (vm, arena_deck) = mem_reader_inputs(&frame, suspect, schema, source);
     let facts = SampleFacts::of(&frame, suspect);
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
@@ -902,6 +928,83 @@ mod tests {
         // 锁存放掉之后照常采信
         let vm = super::mem_reader_vm(&frame, false, "schema", "embedded");
         assert_eq!(vm.bg_shop.map(|v| v.len()), Some(2));
+    }
+
+    /// IR-B-10-r1：偏移疑点期间（当帧 `diag` 或锁存）侧车牌集不交给引擎——进行中轮次的牌组与模式
+    /// 都不被改写（`decks` 会整表替换牌组并落盘，`underground_active` 会回写模式）；疑点放掉后
+    /// 可信读取照常写入。走生产那一串：`mem_reader_inputs` → `Engine::set_mem_reader` →
+    /// `Engine::drain` → `app::deliver_drain` → `ArenaStore`。
+    #[test]
+    fn offsets_suspect_arena_deck_never_reaches_the_arena_store() {
+        use hm_memory::protocol::{ArenaDraft, DIAG_OFFSETS_SUSPECT};
+        fn run_mode(s: &crate::stores::Stores) -> Option<ArenaMode> {
+            s.with_arena(|a| a.current().and_then(|r| r.mode))
+        }
+        let frame = |deck: DeckSlots, underground: bool| hm_memory::Frame {
+            attached: true,
+            arena_draft: Some(ArenaDraft {
+                underground_active: Some(underground),
+                decks: Some(ArenaDecks {
+                    draft: Some(deck.clone()),
+                    underground_draft: Some(deck),
+                    ..ArenaDecks::default()
+                }),
+                ..ArenaDraft::default()
+            }),
+            ..hm_memory::Frame::default()
+        };
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let s: &crate::stores::Stores = &stores;
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+        });
+        assert_eq!(run_mode(s), None, "前提：模式未知的进行中轮次");
+        let mut engine = crate::test_support::test_engine();
+
+        // 偏移失准时读到的「像 id」的字段名；①当帧 diag 起疑 ②锁存（后续帧不再带 diag）
+        let garbage = frame(slots("m_actor"), true);
+        let mut diag_frame = garbage.clone();
+        diag_frame.diag = Some(DIAG_OFFSETS_SUSPECT);
+        for (f, latched) in [(&diag_frame, false), (&garbage, true)] {
+            let (vm, deck) = super::mem_reader_inputs(f, latched, "schema", "embedded");
+            assert_eq!(vm.offsets_suspect, Some(true), "夹具：疑点成立");
+            assert!(deck.is_none(), "疑点期的侧车牌集不交给引擎");
+            engine.set_mem_reader(Some(vm), deck);
+            let drain = engine.drain();
+            assert!(drain.memory_deck.is_none());
+            let _ = crate::app::deliver_drain(s, &drain);
+        }
+        assert!(
+            run_state(s).1.is_empty(),
+            "疑点期 ArenaStore 的牌组不被写入"
+        );
+        assert_eq!(run_mode(s), None, "疑点期不回写轮次模式");
+
+        // 疑点放掉：可信读取照常写入（模式回写 + 牌组）
+        let trusted = frame(slots("CS2_029"), false);
+        let (vm, deck) = super::mem_reader_inputs(&trusted, false, "schema", "embedded");
+        assert_eq!(vm.offsets_suspect, None);
+        assert!(deck.is_some());
+        engine.set_mem_reader(Some(vm), deck);
+        assert!(crate::app::deliver_drain(s, &engine.drain()));
+        assert_eq!(run_state(s).1, vec!["CS2_029x2".to_string()]);
+        assert_eq!(run_mode(s), Some(ArenaMode::Normal));
+
+        // 接线：读取线程一拍经 `mem_reader_inputs` 取牌集，不再直接克隆 `frame.arena_draft`
+        // （`memory_reader_tick` 要 `AppHandle`，钉在源码上）
+        let src = include_str!("memory.rs");
+        let tick = src
+            .split("fn memory_reader_tick(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("memory_reader_tick 的函数体");
+        assert!(tick.contains("mem_reader_inputs(&frame, suspect, schema, source)"));
+        assert!(
+            !tick.contains("arena_draft.clone()"),
+            "牌集必须经 mem_reader_inputs 的疑点闸"
+        );
     }
 
     fn first(d: Option<&DeckSlots>) -> Option<&str> {
