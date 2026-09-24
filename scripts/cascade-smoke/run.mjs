@@ -16,6 +16,7 @@
  * 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，见工作流文件）。
  * 退出码：任一断言未过 → 1（工作流用 `continue-on-error: true` 兜底，见其头注释）。
  */
+/* global document, getComputedStyle -- page.evaluate 的回调被 Playwright 序列化后在浏览器页面里执行，用的是页面全局（本文件其余部分是 Node） */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
