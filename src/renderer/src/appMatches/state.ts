@@ -57,6 +57,11 @@ export const st = {
   matchesSummaryInFlightKey: null as string | null,
   matchesRetryTimer: null as number | null,
   matchesRetryDelayMs: 1000,
+  /**
+   * 首页拉取失败且手上没有任何记录（IR-E-14）：空态改显示「读取失败 · 正在自动重试」+「重试」，
+   * 不再冒充「还没有对局记录」。拉取成功即清。
+   */
+  matchesLoadError: false,
   /** 战绩表展开中的稳定记录键（sourceKey；旧记录回退 ts）。 */
   expandedMatchKeys: new Set<string>(),
   /** 战绩缓存拉取版本号：整表 JSON 不进指纹，重新拉取处自增 */

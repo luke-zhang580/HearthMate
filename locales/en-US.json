@@ -1721,5 +1721,9 @@
   "arena.refEmpty.loadingSub": "Loading",
   "arena.refEmpty.loading": "Fetching this class's cloud stats; they'll show up automatically",
   "arena.highWinList.one": "{n} local 10+ win run (not a community deck)",
-  "arena.seasonAvgWins.one": "Avg {n} win"
+  "arena.seasonAvgWins.one": "Avg {n} win",
+  "matches.rankTrendOtherFormats": "Only {format} ranks are drawn (the latest game's format); {n} more games are in other formats — filter by format to see their curves",
+  "matches.rankTrendOtherFormats.one": "Only {format} ranks are drawn (the latest game's format); {n} more game is in another format — filter by format to see its curve",
+  "matches.empty.loadFailed": "Couldn't load your matches — retrying automatically",
+  "matches.empty.loadFailedDesc": "Reading the local match store failed — this doesn't mean you have no matches. It retries on its own, or you can retry now"
 }

@@ -142,10 +142,14 @@ function renderMatchesEmpty(hide: boolean): void {
     empty.textContent = st.matchesCache.length ? t('matches.emptyFiltered') : t('matches.empty'); // matchesEmptyKey
     return;
   }
+  // 拉取失败且手上没有记录（IR-E-14）：错误空态 +「重试」，压过另外两份
+  const errorVariant = empty.querySelector<HTMLElement>('[data-variant="error"]');
+  const failed = !!errorVariant && st.matchesLoadError && st.matchesCache.length === 0;
+  errorVariant?.classList.toggle('hidden', !failed);
   // 缓存里有记录却筛没了，或十个控件里还有值 —— 都归「筛选筛空了」那一份
   const byFilter = anyFilterActive() || st.matchesCache.length > 0;
-  filteredVariant.classList.toggle('hidden', !byFilter);
-  noneVariant.classList.toggle('hidden', byFilter);
+  filteredVariant.classList.toggle('hidden', failed || !byFilter);
+  noneVariant.classList.toggle('hidden', failed || byFilter);
 }
 
 /**
@@ -550,6 +554,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
       : MATCH_PAGE_SIZE;
     st.matchesCacheScope = flightKey;
     st.matchesLoaded = true;
+    st.matchesLoadError = false;
     st.matchesCacheStreamerMode = streamerMode;
     if (st.matchesRetryTimer != null) {
       window.clearTimeout(st.matchesRetryTimer);
@@ -571,6 +576,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     // 允许后续 state/render 重试；主播模式下继续保持空缓存，绝不回显未脱敏旧值。
     st.matchesKey = '';
     st.matchesLoaded = false;
+    st.matchesLoadError = true;
     setMatchesLoading(false);
     if (streamerMode) {
       st.matchesCache = [];
@@ -690,6 +696,12 @@ export function bindMatchesEvents(): void {
   };
   q('#btn-filter-clear')?.addEventListener('click', clearFilters);
   q('#btn-matches-empty-clear')?.addEventListener('click', clearFilters);
+  // 错误空态的「重试」（IR-E-14）：立即重拉，不等退避定时器
+  q('#btn-matches-empty-retry')?.addEventListener('click', () => {
+    setMatchesLoading(true);
+    renderMatches();
+    void maybeRefetchMatches(true);
+  });
   syncFilterMoreLabel();
 
   bindMatchesIoButtons();

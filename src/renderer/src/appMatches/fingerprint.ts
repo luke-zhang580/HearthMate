@@ -31,6 +31,8 @@ export function matchesBaseFpInput(): unknown {
     // 加载态进指纹：筛选拉取在途 ↔ 回来之间 rev 可能不变（失败路径），
     // 不进指纹的话骨架会一直挂着（§5.5 `.is-loading`）。
     loading: matchesLoading(),
+    // 拉取失败的空态（IR-E-14）：失败路径 rev 不变，不进指纹就一直停在「还没有对局记录」
+    loadError: st.matchesLoadError,
   };
 }
 

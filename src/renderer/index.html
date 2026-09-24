@@ -3186,6 +3186,18 @@
                 <div class="title" data-i18n="matches.empty.none"></div>
                 <div class="desc" data-i18n="matches.empty.noneDesc"></div>
               </div>
+              <!-- 首页拉取失败且没有任何记录（IR-E-14）：不冒充「还没有对局记录」 -->
+              <div class="empty-state hidden" data-variant="error">
+                <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg>
+                <div class="title" data-i18n="matches.empty.loadFailed"></div>
+                <div class="desc" data-i18n="matches.empty.loadFailedDesc"></div>
+                <div class="btn-row">
+                  <button type="button" id="btn-matches-empty-retry" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                    ><span data-i18n="act.retry"></span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
