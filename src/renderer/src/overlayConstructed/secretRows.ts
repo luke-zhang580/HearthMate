@@ -29,7 +29,7 @@ export interface SecretRowDeps {
  * 候选行的说明（锁定穿透下按住 Alt 可见）：会被哪些我方动作检验、是不是条件型 / 仅手动、
  * 已排除时是谁排的，末尾是操作提示。
  */
-export function secretRowTip(c: SecretCardVM): string {
+function secretRowTip(c: SecretCardVM): string {
   const bits: string[] = [];
   if (c.manualOnly) {
     bits.push(t('overlay.secretManualOnly'));
