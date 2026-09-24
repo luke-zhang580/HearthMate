@@ -656,7 +656,9 @@ export function oppHandMarkerDrops(
         const iy = Math.min(r.y1, p.y1) - Math.max(r.y0, p.y0);
         if (ix > 0 && iy > 0) cost += ix * iy;
       }
-      if (cost < bestCost) {
+      // 排数用尽仍有交叠时取压得最少的一排；同样压得最少时取更靠后的一排（`<=`），
+      // 不然「放不下」的最后一枚会被判定「留在原位」而不是分摊到下一排（IR2-F-02）。
+      if (cost <= bestCost) {
         best = d;
         bestCost = cost;
       }
