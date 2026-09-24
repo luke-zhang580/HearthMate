@@ -11,11 +11,10 @@ import {
   matchDurationBucket,
   matchRankScore,
 } from '../../../shared/matches.js';
-import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 import { buildSparkline } from './sparkline.js';
-import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
+import { buildPlaceWall, renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
 import {
   bgBucketFromRecords,
   bgPlaceHeadline,
@@ -80,16 +79,29 @@ function appendNoStats(container: HTMLElement): void {
   container.append(hint);
 }
 
-/** 记录数组直出的横条榜（战绩页四宫格内部用） */
+/** 按时长桶的固定顺序（短 / 中 / 长，口径同 shared/matches.matchDurationBucket） */
+const DURATION_ORDER: readonly string[] = ['short', 'mid', 'long'];
+
+/** 把按时长分的桶排成 短 / 中 / 长（其余未知键按原序跟在后面）；只重排，不增删 */
+function durationOrdered<T>(groups: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const key of DURATION_ORDER) if (key in groups) out[key] = groups[key]!;
+  for (const [key, value] of Object.entries(groups)) if (!(key in out)) out[key] = value;
+  return out;
+}
+
+/** 记录数组直出的横条榜（战绩页四宫格内部用）；`keepOrder` 时照调用方给的键序（有序类别，如时长） */
 function renderBarStats(
   container: HTMLElement,
   groups: Map<string, { result: string }[]>,
   labelOf: (k: string) => string,
   klassOf?: (key: string) => string | undefined,
+  keepOrder = false,
 ): void {
   if (!container) return;
   container.innerHTML = '';
-  const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  const entries = [...groups.entries()];
+  if (!keepOrder) entries.sort((a, b) => b[1].length - a[1].length);
   if (!entries.length) {
     appendNoStats(container);
     return;
@@ -185,7 +197,14 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
     renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass, (key) => key);
     renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass, (key) => key);
     renderBarSummary(host.$('#stats-by-coin'), summary.byCoin ?? {}, labelCoin);
-    renderBarSummary(host.$('#stats-by-duration'), summary.byDuration ?? {}, labelDuration);
+    // 时长是有序类别：固定按 短 / 中 / 长 排，不按样本数（IR2-E-25：原先显示成「5–15 / >15 / <5」）
+    renderBarSummary(
+      host.$('#stats-by-duration'),
+      durationOrdered(summary.byDuration ?? {}),
+      labelDuration,
+      undefined,
+      true,
+    );
   } else {
     renderBarStats(host.$('#stats-by-class'), byClass, labelClass, (key) => key);
     renderBarStats(host.$('#stats-vs-class'), vsClass, labelClass, (key) => key);
@@ -204,7 +223,15 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
       }
     }
     renderBarStats(host.$('#stats-by-coin'), byCoin, labelCoin);
-    renderBarStats(host.$('#stats-by-duration'), byDuration, labelDuration);
+    // 同上：时长桶固定按 短 / 中 / 长 排（IR2-E-25）
+    const durationSorted = new Map<string, MatchRecord[]>();
+    for (const key of DURATION_ORDER) {
+      const list = byDuration.get(key);
+      if (list) durationSorted.set(key, list);
+    }
+    for (const [key, list] of byDuration)
+      if (!durationSorted.has(key)) durationSorted.set(key, list);
+    renderBarStats(host.$('#stats-by-duration'), durationSorted, labelDuration, undefined, true);
   }
   renderMatchTrend(recs, summary);
   renderBgStats(recs, summary);
@@ -326,26 +353,13 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     ? summaryPlaces.map((n) => Math.max(0, n))
     : bgPlacesFromRecords(bgRecs);
   if (wallCounts.some((n) => n > 0)) {
-    const wall = document.createElement('div');
-    wall.className = 'bg-place-wall';
-    setTip(
-      wall,
-      wallFromSummary
-        ? t('matches.bgPlaceWall')
-        : `${t('matches.bgPlaceWall')} · ${fmtPlural('matches.showingLatest', bgGames, { n: bgRecs.length, total: bgGames })}`,
-    );
-    const max = Math.max(1, ...wallCounts);
-    wallCounts.forEach((count, i) => {
-      const col = document.createElement('span');
-      col.className = 'col';
-      const bar = document.createElement('i');
-      // 像素高度（单源：shared/overlay.bgPlaceBarHeightPx）；百分比在 auto 高度的父列里失效（P2-27）
-      bar.style.height = `${bgPlaceBarHeightPx(count, max)}px`;
-      const lab = document.createElement('span');
-      lab.textContent = String(i + 1);
-      col.append(bar, lab);
-      wall.append(col);
-    });
+    // 与「今日会话」同一份名次墙（IR2-E-17）：单人第 5–8 名挂 .bottom（红柱），两处口径一致
+    const wall = buildPlaceWall(wallCounts, 4);
+    if (!wallFromSummary)
+      setTip(
+        wall,
+        `${t('matches.bgPlaceWall')} · ${fmtPlural('matches.showingLatest', bgGames, { n: bgRecs.length, total: bgGames })}`,
+      );
     overview.append(wall);
   }
 
@@ -529,11 +543,12 @@ function renderStreakMetric(
   numEl.className = 'value';
   numEl.textContent = String(streak.n);
   setTip(numEl, fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n }));
-  // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则
+  // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则。
+  // 胶囊只说方向（连胜 / 连败），不再复述大数（IR2-E-25：大数「1」下面又挂一枚「连胜 1」）
   badgeEl.className = `sub pill ${won ? 'ok' : 'err'} streak-badge ${won ? 'win' : 'loss'}`;
   badgeEl.append(icon(won ? 'i-ok-f' : 'i-err-f', 'ic sm f'));
   const text = document.createElement('span');
-  text.textContent = fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n });
+  text.textContent = t(won ? 'matches.streakDirWin' : 'matches.streakDirLoss');
   badgeEl.append(text);
 }
 

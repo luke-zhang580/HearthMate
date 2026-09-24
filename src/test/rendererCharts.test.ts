@@ -39,6 +39,8 @@ async function setup(doc: Doc): Promise<ChartsModule> {
       'matches.rankTrendAria': '段位走势：{n} 个点，最近 {last}',
       'matches.streakWin': '连胜 {n}',
       'matches.streakLoss': '连败 {n}',
+      'matches.streakDirWin': '连胜',
+      'matches.streakDirLoss': '连败',
     },
     settings: {},
   }));
@@ -203,7 +205,9 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     assert.equal(numEl().className, 'value', '有连胜时大数不该带 empty');
     assert.ok(!badgeEl().classList.contains('hidden'), '有连胜时副行胶囊应露出');
     assert.ok(badgeEl().classList.contains('ok'), '连胜胶囊应走 ok 六态');
-    assert.equal((badgeEl().textContent ?? '').trim(), '连胜 3');
+    // IR2-E-25：胶囊只说方向，不再复述大数（「3」下面再挂「连胜 3」）；完整说法在大数的 tip 里
+    assert.equal((badgeEl().textContent ?? '').trim(), '连胜');
+    assert.equal(numEl().getAttribute('data-tip'), '连胜 3');
 
     // 2 连败：大数「2」、胶囊 err 态
     charts.renderMatchCharts([
@@ -212,12 +216,70 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     ]);
     assert.equal(numEl().textContent, '2');
     assert.ok(badgeEl().classList.contains('err'));
-    assert.equal((badgeEl().textContent ?? '').trim(), '连败 2');
+    assert.equal((badgeEl().textContent ?? '').trim(), '连败');
 
     // 无连胜可算（0 条记录）：大数回到「—」空值态，胶囊重新隐藏
     charts.renderMatchCharts([], summaryOf({}));
     assert.equal(numEl().textContent, '—');
     assert.equal(numEl().className, 'value empty');
     assert.ok(badgeEl().classList.contains('hidden'), '无连胜时副行胶囊应重新隐藏');
+  });
+});
+
+test('IR2-E-25：按时长条形统计固定按 短 / 中 / 长 排，不按样本数（摘要与本地回退两条路径）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const order = (): string[] =>
+      [...doc.querySelectorAll('#stats-by-duration .bar-row .bar-label')].map((el) =>
+        (el.textContent ?? '').trim(),
+      );
+    // 摘要：长局最多、短局最少——旧实现按局数排成「长 / 中 / 短」
+    charts.renderMatchCharts([], {
+      ...summaryOf({ '2026-08': bucket(10, 6) }),
+      byDuration: { long: bucket(6, 4), short: bucket(1, 0), mid: bucket(3, 2) },
+    });
+    assert.deepEqual(order(), [
+      'matches.filter.durShort',
+      'matches.filter.durMid',
+      'matches.filter.durLong',
+    ]);
+    // 本地回退（摘要未到）：同样固定顺序
+    const rec = (ts: number, durationSec: number): Record<string, unknown> => ({
+      ts,
+      result: 'WON',
+      gameType: 'GT_RANKED',
+      myClass: 'MAGE',
+      oppClass: 'DRUID',
+      durationSec,
+    });
+    charts.renderMatchCharts([rec(1, 1200), rec(2, 1300), rec(3, 1400), rec(4, 600), rec(5, 60)]);
+    assert.deepEqual(order(), [
+      'matches.filter.durShort',
+      'matches.filter.durMid',
+      'matches.filter.durLong',
+    ]);
+  });
+});
+
+test('IR2-E-17：战棋统计卡的名次墙与「今日会话」同一份实现——单人第 5–8 名挂 .bottom（红柱）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const recs = [1, 2, 3, 4, 5, 6, 7, 8].map((place) => ({
+      ts: place,
+      result: place <= 4 ? 'WON' : 'LOST',
+      gameType: 'GT_BATTLEGROUNDS',
+      bgPlace: place,
+      bgHeroCardId: 'TB_BaconShop_HERO_01',
+      bgHeroName: 'Hero',
+    }));
+    charts.renderMatchCharts(recs);
+    const cols = [...doc.querySelectorAll('#matches-bg-overview .bg-place-wall .col')];
+    assert.equal(cols.length, 8, '单人名次墙 8 档');
+    assert.deepEqual(
+      cols.map((c) => c.classList.contains('bottom')),
+      [false, false, false, false, true, true, true, true],
+      '统计墙第 5–8 名应与会话墙同为 .bottom（修前全绿）',
+    );
+    assert.equal(doc.querySelectorAll('#matches-bg-overview .bg-place-wall').length, 1);
   });
 });
