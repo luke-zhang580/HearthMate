@@ -101,15 +101,13 @@
   gap: 6px;
   min-width: 0;
 }
+/* 单行省略（nowrap / overflow / ellipsis / min-width:0）只在 overlay.css 的 `.panel-title` 写一份（IR-F-14） */
 .panel-title,
 #deck-title,
 #opp-title {
   flex: 1;
   font-weight: 600;
   font-size: 1em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 /* D2-04：标题不许被胶囊组挤到宽 0。卡组名可长可短，给个下限；对手标题是固定短词
    （「对手」/「Opponent」），整词不缩 */
@@ -791,20 +789,10 @@ body[data-phase='nodeck'] #deck-counters {
   color: var(--hm-text-2);
 }
 
-/* ---- 竞技场舞台 ---- */
-/* [LOCK] .arena-draft-stage 无 max-width、无 transform、含 pointer-events: none；.arena-draft-handle pointer-events: auto */
-.arena-draft-stage {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: var(--z-arena-stage);
-  font-family: var(--hm-font);
-  color: var(--hm-text);
-  font-size: calc(13px * var(--arena-draft-font-scale, 1));
-}
+/* ---- 竞技场舞台 ----
+   舞台主规则、评分格、统计格与「推荐」胶囊只在 overlay.css 写一份（IR-F-14：原先两处各一份、
+   8 个属性互相覆盖，推荐胶囊一处钉 18px 高、另一处按 vh 放字，4K 下字高溢出底色）；
+   这里只留全屏层与独立窗共用的拖柄。 */
 .arena-draft-handle {
   pointer-events: auto;
   position: absolute;
@@ -822,93 +810,6 @@ body[data-phase='nodeck'] #deck-counters {
 }
 .arena-draft-handle:hover {
   opacity: 1;
-}
-.arena-draft-cards {
-  display: flex;
-  gap: 2vw;
-  justify-content: center;
-  align-items: flex-start;
-}
-.arena-draft-card-widget {
-  position: relative;
-  width: 14vw;
-  min-width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5vh;
-}
-.arena-draft-card-widget .head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-.arena-draft-card-widget .head .nm {
-  font-weight: 600;
-  font-size: 1.1vh;
-  text-shadow: var(--hm-text-shadow);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.arena-draft-card-widget .head .n {
-  font-size: 1vh;
-  color: rgba(220, 228, 240, 0.78);
-  flex: none;
-}
-.arena-draft-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4vh;
-}
-.arena-draft-stat {
-  border-radius: var(--hm-radius-sm);
-  background: var(--hm-stage-bg);
-  border: 1px solid var(--hm-line);
-  padding: 0.5vh 0.7vw;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2vh;
-}
-.arena-draft-stat .l {
-  font-weight: 500;
-  font-size: 1.05vh;
-  color: rgba(220, 228, 240, 0.78);
-}
-.arena-draft-stat .v {
-  font-weight: 700;
-  font-size: 1.55vh;
-  font-variant-numeric: tabular-nums;
-  color: #fff;
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-}
-.arena-draft-stat .v.pos {
-  color: var(--hm-ok-text);
-}
-.arena-draft-stat .v.neg {
-  color: var(--hm-err-text);
-}
-.arena-draft-card-widget.best .arena-draft-stats {
-  box-shadow: 0 0 0 1px var(--hm-ok-line);
-  border-radius: var(--hm-radius-sm);
-}
-.arena-draft-card-badge {
-  position: absolute;
-  top: -0.8vh;
-  left: 50%;
-  transform: translateX(-50%);
-  height: 18px;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-ok);
-  color: #fff;
-  font-weight: 600;
-  font-size: 1.05vh;
-  display: inline-flex;
-  align-items: center;
-  z-index: 2;
 }
 .arena-draft-note {
   font-size: 0.9vh;
