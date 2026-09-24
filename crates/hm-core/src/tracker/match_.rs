@@ -180,6 +180,11 @@ impl Tracker {
         duration_override_sec: Option<i64>,
     ) -> MatchRecord {
         let now = self.now_ms();
+        // IR2-I-01：战棋 / 佣兵不用构筑卡组，排队也不写 Decks.log——`active_*` 只是上一局构筑留下的，
+        // 照写会让战棋前四（WON）记进那副卡组的战绩。竞技场 / 乱斗的卡组照旧写（乱斗另有
+        // `drop_stale_brawl_deck` 守卫）。
+        let deckless = self.bg.bg_mode
+            || crate::game_type::is_deckless_type(self.cs.meta.game_type.as_deref());
         let mut rec = MatchRecord {
             ts: recorded_at.unwrap_or(now),
             source_key: self.cs.match_source_key.clone(),
@@ -197,8 +202,13 @@ impl Tracker {
             },
             result: result.to_string(),
             turns,
-            deck_name: (!self.active_name.is_empty()).then(|| self.active_name.clone()),
-            deck_code: self.active_code.clone(),
+            deck_name: (!deckless && !self.active_name.is_empty())
+                .then(|| self.active_name.clone()),
+            deck_code: if deckless {
+                None
+            } else {
+                self.active_code.clone()
+            },
             duration_sec: duration_override_sec.unwrap_or_else(|| {
                 if self.game_start_wall != 0 {
                     ((now - self.game_start_wall) as f64 / 1000.0).round() as i64

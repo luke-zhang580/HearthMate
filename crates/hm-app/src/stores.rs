@@ -661,6 +661,9 @@ pub struct MatchLite {
     pub deck_fingerprint: Option<String>,
     pub opp_name: Option<String>,
     pub result: String,
+    /// 对局类型（IR2-I-01）：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
+    /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
+    pub game_type: Option<String>,
 }
 
 impl MatchLite {
@@ -2686,12 +2689,20 @@ impl Stores {
                 }
             }
         }
-        // 锁内只投影三列（B4-02：旧实现先 `list()` 深拷贝整个活动集再投影）；
+        // 锁内只投影四列（B4-02：旧实现先 `list()` 深拷贝整个活动集再投影；IR2-I-01 加对局类型）；
         // 指纹要 base64 解码，放到锁外算
-        let rows: Vec<(Option<String>, Option<String>, String)> = self.with_matches(|m| {
+        type Row = (Option<String>, Option<String>, String, Option<String>);
+        let rows: Vec<Row> = self.with_matches(|m| {
             m.records()
                 .iter()
-                .map(|r| (r.deck_code.clone(), r.opp_name.clone(), r.result.clone()))
+                .map(|r| {
+                    (
+                        r.deck_code.clone(),
+                        r.opp_name.clone(),
+                        r.result.clone(),
+                        r.game_type.clone(),
+                    )
+                })
                 .collect()
         });
         // WP-4C：饰品 / 黑暗赠礼的本机统计（纯计数，只扫带 `bgOfferPicks` 的战棋记录）
@@ -2699,11 +2710,12 @@ impl Stores {
             self.with_matches(|m| hm_core::bg::offers::bg_offer_personal_stats(m.records()));
         let matches = rows
             .into_iter()
-            .map(|(deck_code, opp_name, result)| MatchLite {
+            .map(|(deck_code, opp_name, result, game_type)| MatchLite {
                 deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck_code.as_deref()),
                 deck_code,
                 opp_name,
                 result,
+                game_type,
             })
             .collect::<Vec<_>>();
         let discover_wr = self.with_meta(|meta| {
@@ -6854,6 +6866,7 @@ exports.RELATED_CARDS_DATA = {
             deck_code: code.map(str::to_owned),
             opp_name: None,
             result: "WON".to_string(),
+            game_type: None,
         };
         let cases: [(Option<&str>, &str); 8] = [
             (Some(A), A),       // 逐字相等

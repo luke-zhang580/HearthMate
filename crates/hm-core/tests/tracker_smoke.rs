@@ -3,11 +3,14 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
+use hm_core::log::decks::DecksLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::MapCardsDb;
+use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
-use hm_core::types::{CoinPlay, GraveKind};
+use hm_core::types::{CoinPlay, GraveKind, MatchRecord};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// 最小卡库（共用替身，C3-14）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
 fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
@@ -393,4 +396,93 @@ fn ai_games_are_not_recorded() {
     });
     t.feed_power_events(&evs, false, true);
     assert_eq!(seen.lock().map(|n| *n).unwrap_or(99), 0);
+}
+
+/// IR2-I-01：同一次游戏启动里先打构筑、再打战棋 / 佣兵。战棋排队不写 Decks.log，追踪器手上仍是
+/// 上一局构筑的排队卡组（回到构筑还要用，不清）；但战棋 / 佣兵的战绩落库时 `deckCode` / `deckName`
+/// 必须为空——旧实现照写，战棋前四（WON）因此记进这副构筑卡组的战绩。
+#[test]
+fn battlegrounds_after_constructed_records_no_deck() {
+    // 真实 Decks.log 里的一串卡组码（`replay_e2e` 同款，HmDeckstring 解得开）
+    const CODE: &str = "AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA";
+    let mut t = tracker(vec![])
+        .with_decks(Box::new(DecksLogParser::new()))
+        .with_deckstring(Box::new(HmDeckstring));
+    let seen: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    t.on_match = Box::new(move |rec, _| {
+        if let Ok(mut v) = sink.lock() {
+            v.push(rec);
+        }
+    });
+    let code_line = format!("I 21:35:10.4 {CODE}");
+    t.feed_decks([
+        "I 21:35:10.4 Finding Game With Deck:",
+        "I 21:35:10.4 ### 我的构筑",
+        "I 21:35:10.4 # Deck ID: 1000000001",
+        code_line.as_str(),
+    ]);
+    assert_eq!(t.active_code.as_deref(), Some(CODE), "前提：排队卡组已绑定");
+
+    let games = [
+        "GT_RANKED",
+        "GT_BATTLEGROUNDS",
+        "GT_BATTLEGROUNDS_DUO",
+        "GT_MERCENARIES_PVP",
+        "GT_CASUAL",
+    ];
+    for gt in games {
+        let mut evs = start();
+        evs.push(PowerEvent::GameMeta {
+            build_number: None,
+            game_type: Some(gt.into()),
+            format_type: None,
+            scenario_id: None,
+        });
+        evs.push(PowerEvent::GameOver {
+            result: "WON".into(),
+            turns: 10,
+            my_name: None,
+            opp_name: None,
+            local_resolved: true,
+            log_time: None,
+            spectated: None,
+        });
+        t.feed_power_events(&evs, false, true);
+    }
+
+    let got: Vec<(Option<String>, Option<String>, Option<String>)> = seen
+        .lock()
+        .map(|v| {
+            v.iter()
+                .map(|r| {
+                    (
+                        r.game_type.clone(),
+                        r.deck_code.clone(),
+                        r.deck_name.clone(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(got.len(), games.len(), "每局都落库：{got:?}");
+    for (gt, code, name) in &got {
+        match gt.as_deref() {
+            Some("GT_RANKED" | "GT_CASUAL") => assert_eq!(
+                (code.as_deref(), name.as_deref()),
+                (Some(CODE), Some("我的构筑")),
+                "{gt:?} 照旧带卡组"
+            ),
+            _ => assert_eq!(
+                (code.as_deref(), name.as_deref()),
+                (None, None),
+                "{gt:?} 不用构筑卡组，不得带上一局的卡组码 / 卡组名"
+            ),
+        }
+    }
+    assert_eq!(
+        t.active_code.as_deref(),
+        Some(CODE),
+        "打完战棋 / 佣兵回到构筑，卡组仍绑定（源头只清战绩字段，不解绑）"
+    );
 }
