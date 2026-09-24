@@ -3020,6 +3020,19 @@ mod tests {
         assert_eq!(db.count(), 1);
         assert_eq!(stub.call_count(snapshot::HSJSON_LATEST_INDEX_URL), 0);
         assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
+        // IR-C-09-r1 之后卡表先按 build 目录取：这一请求同样走镜像（镜像没登记 build 目录
+        // → 404 → 回落镜像别名）。只查别名的话，build 目录误打缺省地址也会被 404 回落掩住、
+        // 照样绿（int-r6）。
+        assert_eq!(
+            stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
+            1,
+            "build 目录走镜像"
+        );
+        assert_eq!(
+            stub.call_count(&snapshot::hsjson_build_cards_url(251_952, "zhCN")),
+            0,
+            "build 目录也不碰缺省地址"
+        );
         assert_eq!(db.snapshot_copy().sources, mirror);
         let _ = std::fs::remove_dir_all(&dir);
     }

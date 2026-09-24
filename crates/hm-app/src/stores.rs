@@ -6086,6 +6086,17 @@ exports.RELATED_CARDS_DATA = {
             0,
             "配了镜像就不打缺省地址"
         );
+        // IR-C-09-r1 之后卡表先按 build 目录取：同样走镜像，缺省地址一次都不碰（int-r6）
+        assert_eq!(
+            stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
+            1,
+            "build 目录走镜像"
+        );
+        assert_eq!(
+            stub.call_count("https://api.hearthstonejson.com/v1/251952/zhCN/cards.json"),
+            0,
+            "build 目录也不打缺省地址"
+        );
 
         // 老文件 / 没有覆盖文件：四项全缺省
         let plain = tempfile::tempdir().expect("临时目录");
