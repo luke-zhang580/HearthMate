@@ -352,7 +352,7 @@ async function probeHost(combo: Combo, host: 'overlay' | 'solo'): Promise<HostRe
       ['.ohm-buff', '标记增益图标', 'icon'],
       ['.ohm-turn', '标记入手回合', 'text'],
     ] as const) {
-      const el = chip.querySelector(sel);
+      const el: Element | null = chip.querySelector(sel);
       assert.ok(el, `标记胶囊里没有 ${sel}`);
       const fg = colorOf(inheritedValue(el, 'color', env), label);
       for (const px of [0, 255]) check(`${label}（画面 ${px}）`, kind, fg, over(chipBg, gray(px)));
