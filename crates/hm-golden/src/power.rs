@@ -116,6 +116,17 @@ impl ConstructedStub {
             }
             PowerEvent::Mulligan { .. } => {}
             PowerEvent::GameOver { .. } => {
+                // IR2-I2-05：生产 `Tracker::on_game_over`（tracker/mod.rs）在结算时直接调
+                // `note_bg_hp_curve` 补采终局一点——最后一场战斗之后没有下一个 `TURN`，出局
+                // 那场的伤害只能在这里补上，否则曲线停在上一轮开战前、与同一份 VM 里 0 血的
+                // 英雄表自相矛盾。`BgOps::handle_game_event` 的分派表管的是「trackerCs /
+                // tracker 里所有会写 bg.* 的分支」，GameOver 不在表里（它是 Tracker 直接调用
+                // 的特例，见 tracker/mod.rs 的注释），这个对拍副本入口之前没有照抄这一拍，
+                // 导致 bg_vm / cards_db_parity 走的重放停在旧末点，与 tracker_vm（走真
+                // Tracker）不一致。
+                if bg.bg_mode() {
+                    bg.note_bg_hp_curve(&self.ctx(cards));
+                }
                 self.in_game = false;
             }
             // 以下都要先有 myPlayerId 才能归边（tracker.onPower 的 default 分支）

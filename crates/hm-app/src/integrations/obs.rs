@@ -1968,7 +1968,19 @@ mod tests {
         })
         .await;
         assert!(polled.is_some(), "前提：会话在对账");
-        assert!(status_rx.borrow().connected);
+        // 测试时序：假服务端在 `events_tx.send` 记下这条请求之后才把应答写回 WebSocket
+        // （见 `fake_obs` 循环），`serve_connection` 要等应答 `.await` 完才把 `status.connected`
+        // 置真——`next_matching` 只证明请求已发出，不保证这一轮应答已经跑完。原写法紧接着单次
+        // `borrow()` 在多线程运行时上偶发落在这个往返之间，与实现无关；改成按截止时间轮询到变化
+        // 为止（不加长睡眠，只是把「等一次」换成「等到位或超时」）。
+        let deadline = tokio::time::Instant::now() + limit;
+        while !status_rx.borrow().connected {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "前提：首次对账后应很快变为已连接"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
 
         obs.kick.send(false).expect("不发关闭帧直接断 TCP");
         let again = next_matching(&mut obs.events, limit, |c, name| {

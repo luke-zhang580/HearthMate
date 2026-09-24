@@ -1857,9 +1857,15 @@ mod tests {
             crate::test_support::mock_app_with_ctx(&["main", "panel-deck", "panel-bg"]);
         let locales = dir.path().join("locales-j15");
         std::fs::create_dir_all(&locales).expect("建字典目录");
+        // 根因（测试夹具，非实现回归）：`ExtraPanel::{Deck,Bg}::title_fallback()` 分别恰好就是
+        // "HearthMate — Deck" / "HearthMate — Battlegrounds"（policy.rs）。`test_context` 的默认
+        // `I18n` 是空字典，`extra_panel_titles` 缺键时回落到这两个常量——本用例原先把「切换后」的
+        // 字典值也写成同样的字符串，导致「切换前」（走 fallback）与「切换后」（走字典）逐字节相同，
+        // `assert_ne!` 恒假，与 `retitle_extra_panels` / `extra_panel_titles` 的实现无关。改成与
+        // fallback 不同的文案，真正验证「换了字典就换了标题」。
         std::fs::write(
             locales.join("en-US.json"),
-            r#"{"win.extraDeckTitle":"HearthMate — Deck","win.extraBgTitle":"HearthMate — Battlegrounds"}"#,
+            r#"{"win.extraDeckTitle":"HearthMate — Deck (EN)","win.extraBgTitle":"HearthMate — Battlegrounds (EN)"}"#,
         )
         .expect("写字典");
         let ctx = app.state::<crate::context::AppContext>();
@@ -1872,9 +1878,16 @@ mod tests {
                 .map(|(_, t)| t.clone())
                 .expect("四个面板都有标题")
         };
-        assert_ne!(title(&before, ExtraPanel::Deck), "HearthMate — Deck");
-        assert_eq!(title(&after, ExtraPanel::Deck), "HearthMate — Deck");
-        assert_eq!(title(&after, ExtraPanel::Bg), "HearthMate — Battlegrounds");
+        assert_ne!(title(&before, ExtraPanel::Deck), "HearthMate — Deck (EN)");
+        assert_eq!(title(&after, ExtraPanel::Deck), "HearthMate — Deck (EN)");
+        assert_ne!(
+            title(&before, ExtraPanel::Bg),
+            "HearthMate — Battlegrounds (EN)"
+        );
+        assert_eq!(
+            title(&after, ExtraPanel::Bg),
+            "HearthMate — Battlegrounds (EN)"
+        );
         assert_eq!(
             super::retitle_extra_panels(app.handle()),
             2,
