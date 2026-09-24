@@ -11,6 +11,11 @@
 //!                                "months":{"2026-01":{"w":…,"l":…,"tied":…,"total":…}}}
 //! ```
 //!
+//! `total` 是全部归档局数（含战棋，界面「已归档 N 局」）；`months` 只算**非战棋**局
+//! （IR-H2-04③，与战绩汇总的 `months` 同口径：战棋「前四记 WON」不算胜），所以
+//! `months` 各桶 `total` 之和可以小于 `total`。旧口径（months 含战棋）的盘上索引由存储层按标记
+//! 重建一次（`store.rs` 的 `ARCHIVE_INDEX_MONTHS_FLAG`）。
+//!
 //! **`size` 就是指纹**：归档是 append-only 的，字节数不变即内容不变，索引可直接复用，
 //! 不必为了一个「共几局」把整份 JSONL 重读一遍。`clearAll` 把归档截成 0 字节，
 //! size 同样变化，不存在「清空后还报旧数字」。
@@ -32,7 +37,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::record::{match_month_key, sanitize_match_record};
+use super::record::{is_battlegrounds_type, match_month_key, sanitize_match_record};
 use crate::clock::LocalTz;
 use crate::fs::FsError;
 
@@ -93,9 +98,9 @@ pub struct MatchArchiveIndex {
     pub v: i64,
     /// 生成该索引时归档文件的字节数——**即内容指纹**。
     pub size: u64,
-    /// 归档条数。
+    /// 归档条数（含战棋）。
     pub total: i64,
-    /// 按月胜负。
+    /// 按月胜负（只算非战棋，IR-H2-04③）。
     pub months: IndexMap<String, MatchSummaryBucket>,
 }
 
@@ -112,8 +117,14 @@ impl MatchArchiveIndex {
     }
 
     /// 计入一条归档记录（不动 `size`；增量追加时由调用方改指纹）。
+    ///
+    /// 战棋局只进 `total`、不进 `months`（IR-H2-04③，用户拍板 2026-09-24）：与战绩汇总同口径，
+    /// 战棋按名次统计、不计胜负。
     pub fn add(&mut self, rec: &MatchRecord, tz: LocalTz) {
         self.total += 1;
+        if is_battlegrounds_type(rec.game_type.as_deref()) {
+            return;
+        }
         let key = match_month_key(rec.ts, tz);
         add_summary_result(self.months.entry(key).or_default(), &rec.result);
     }
@@ -525,5 +536,59 @@ mod tests {
         )
         .is_none());
         assert!(decode_archive_index("not json").is_none());
+    }
+
+    /// IR-H2-04③（用户拍板 2026-09-24）：归档索引的 `months` 只算非战棋局，与战绩汇总同口径
+    /// （战棋「前四记 WON」不算胜）；`total` 仍是全部归档局数（「已归档 N 局」不变）。
+    /// 旧实现把单人 / Duo 战棋都记进当月胜负。
+    #[test]
+    fn index_months_exclude_battlegrounds() {
+        let jan = 1_768_478_400_000; // 2026-01-15T12:00:00Z
+        let feb = 1_771_156_800_000; // 2026-02-15T12:00:00Z
+        let typed = |ts: i64, result: &str, game_type: &str| MatchRecord {
+            game_type: Some(game_type.to_string()),
+            bg_place: game_type.starts_with("GT_BATTLEGROUNDS").then_some(3),
+            ..rec(ts, result)
+        };
+        let records = [
+            typed(jan, "WON", "GT_RANKED"),
+            typed(jan, "TIED", "GT_ARENA"),
+            typed(jan, "WON", "GT_BATTLEGROUNDS"),
+            typed(jan, "LOST", "GT_BATTLEGROUNDS_DUO"),
+            // 只打了战棋的一个月：不出现在 months 里
+            typed(feb, "WON", "GT_BATTLEGROUNDS_FRIENDLY"),
+            // 没有 gameType 的旧记录照旧算非战棋
+            rec(jan, "LOST"),
+        ];
+        let index = archive_index_from(&records, 64, LocalTz::Fixed(0));
+        assert_eq!(index.total, 6, "total 含战棋");
+        assert_eq!(
+            index.months.get("2026-01"),
+            Some(&MatchSummaryBucket {
+                w: 1,
+                l: 1,
+                tied: 1,
+                total: 3
+            }),
+            "一月只数天梯 / 竞技场 / 无类型三局"
+        );
+        assert!(!index.months.contains_key("2026-02"), "{:?}", index.months);
+        // 增量追加（滚动归档）走同一个 add：战棋只进 total
+        let mut grown = index.clone();
+        grown.add(&typed(feb, "WON", "GT_BATTLEGROUNDS"), LocalTz::Fixed(0));
+        grown.add(&typed(feb, "LOST", "GT_CASUAL"), LocalTz::Fixed(0));
+        assert_eq!(grown.total, 8);
+        assert_eq!(
+            grown.months.get("2026-02"),
+            Some(&MatchSummaryBucket {
+                w: 0,
+                l: 1,
+                tied: 0,
+                total: 1
+            })
+        );
+        // 新索引往返一致
+        let text = serde_json::to_string(&grown).expect("序列化");
+        assert_eq!(decode_archive_index(&text), Some(grown));
     }
 }

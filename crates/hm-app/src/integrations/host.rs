@@ -160,12 +160,13 @@ impl IntegrationHost for AppHost {
             return WinrateSummary::default();
         };
         let records = ctx.stores().with_matches(|m| m.list());
-        let (w, l) = hm_data::matches::record::today_record_from(
+        // IR-H2-04：胜负只数非战棋，战棋按名次另计（`!wr` 只打战棋 / 混打时说名次）
+        hm_data::matches::record::today_record_from(
             &records,
             crate::logging::now_ms(),
             hm_data::clock::LocalTz::System,
-        );
-        WinrateSummary { w, l }
+        )
+        .into()
     }
 
     fn in_game(&self) -> bool {
@@ -466,7 +467,11 @@ mod tests {
             None
         }
         fn winrate_summary(&self) -> WinrateSummary {
-            WinrateSummary { w: 1, l: 2 }
+            WinrateSummary {
+                w: 1,
+                l: 2,
+                ..WinrateSummary::default()
+            }
         }
         fn in_game(&self) -> bool {
             true
@@ -494,7 +499,14 @@ mod tests {
         assert!(!host.hs_process_running(), "默认实现是 true");
         assert!(host.awaiting_fresh_game_state(), "默认实现是 false");
         assert_eq!(host.text("k", "fallback"), "t:k", "默认实现回 fallback");
-        assert_eq!(host.winrate_summary(), WinrateSummary { w: 1, l: 2 });
+        assert_eq!(
+            host.winrate_summary(),
+            WinrateSummary {
+                w: 1,
+                l: 2,
+                ..WinrateSummary::default()
+            }
+        );
         assert!(host.in_game());
     }
 

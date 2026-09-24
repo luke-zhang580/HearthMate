@@ -834,26 +834,92 @@ pub fn match_streak_from(records: &[MatchRecord]) -> Option<StreakVM> {
     streak_of_newest_first(&results)
 }
 
+/// 今日战棋一个模式的名次累计（[`today_record_from`]；Twitch `!wr` 的战棋段）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TodayBgRecord {
+    /// 有名次的局数（与今日会话 `SessionRecapVM.bgGames` 同口径：没名次的局不计）
+    pub games: i64,
+    /// 名次之和（均名次 = `place_sum / games`）
+    pub place_sum: i64,
+    /// 进前四（单人）/ 前二（Duo）的局数
+    pub top: i64,
+}
+
+impl TodayBgRecord {
+    fn add(&mut self, place: i64, top_cut: i64) {
+        self.games += 1;
+        self.place_sum += place;
+        if place <= top_cut {
+            self.top += 1;
+        }
+    }
+
+    /// 均名次的文本，一位小数、四舍五入（与 `SessionRecapVM.bgAvgPlace` 同口径），如 `3.3` / `4.0`；
+    /// 没有局数时 `None`。整数运算，不经浮点（`{:.1}` 对 `x.x5` 是银行家舍入）。
+    #[must_use]
+    pub fn avg_place_text(&self) -> Option<String> {
+        (self.games > 0).then(|| {
+            let tenths = (20 * self.place_sum + self.games) / (2 * self.games);
+            format!("{}.{}", tenths / 10, tenths % 10)
+        })
+    }
+
+    /// 前四率（单人）/ 前二率（Duo），百分比整数、四舍五入（渲染层 `Math.round(top / games * 100)`）；
+    /// 没有局数时 `None`。
+    #[must_use]
+    pub fn top_rate(&self) -> Option<i64> {
+        (self.games > 0).then(|| (200 * self.top + self.games) / (2 * self.games))
+    }
+}
+
+/// 今日战绩（[`today_record_from`]）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TodayRecord {
+    /// 非战棋胜场
+    pub w: i64,
+    /// 非战棋负场
+    pub l: i64,
+    /// 非战棋局数（任意结果，含平局）：与两个战棋桶一起区分「一局没打」与「只打了战棋」
+    pub games: i64,
+    /// 战棋单人（名次 1–8，前四）
+    pub bg: TodayBgRecord,
+    /// 战棋 Duo（名次 1–4，前二；B3-11 分桶）
+    pub bg_duo: TodayBgRecord,
+}
+
 /// 今日战绩（TS `todayRecordFrom`）：按**本地**日历日（now 所在日 00:00）过滤。
 ///
-/// IR-H2-04：与战绩页 / 今日会话 / 悬浮层「今日 W-L」同口径，只数非战棋局（战棋「前四记 WON」
-/// 不算胜）；Twitch `!wr` 的「今日 xW-yL」读的就是它。
+/// IR-H2-04：与战绩页 / 今日会话 / 悬浮层「今日 W-L」同口径，胜负只数非战棋局（战棋「前四记 WON」
+/// 不算胜）；战棋按名次单独累计（单人前四、Duo 前二），Twitch `!wr` 据此在只打战棋 / 混打时
+/// 回名次指标（用户拍板 2026-09-24）。
 #[must_use]
-pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> (i64, i64) {
+pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> TodayRecord {
     let start = local_day_start_ms(now_ms, tz);
-    let mut w = 0;
-    let mut l = 0;
+    let mut out = TodayRecord::default();
     for m in records {
-        if m.ts < start || is_battlegrounds_type(m.game_type.as_deref()) {
+        if m.ts < start {
             continue;
         }
+        let game_type = m.game_type.as_deref();
+        if is_battlegrounds_type(game_type) {
+            let Some(place) = m.bg_place.filter(|p| *p > 0) else {
+                continue;
+            };
+            if hm_core::game_type::is_battlegrounds_duo(game_type) {
+                out.bg_duo.add(place, 2);
+            } else {
+                out.bg.add(place, 4);
+            }
+            continue;
+        }
+        out.games += 1;
         match m.result.as_str() {
-            "WON" => w += 1,
-            "LOST" => l += 1,
+            "WON" => out.w += 1,
+            "LOST" => out.l += 1,
             _ => {}
         }
     }
-    (w, l)
+    out
 }
 
 /// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`，AR-13）。
@@ -897,11 +963,109 @@ mod tests {
         let mut yesterday = rec(now - 24 * 60 * 60 * 1000);
         yesterday.result = "WON".to_string();
         let records = [won, lost, bg, duo, yesterday];
+        let today = today_record_from(&records, now, LocalTz::Fixed(0));
         assert_eq!(
-            today_record_from(&records, now, LocalTz::Fixed(0)),
+            (today.w, today.l),
             (1, 1),
             "两局战棋前四不算胜（旧实现 3-1）"
         );
+        assert_eq!(today.games, 2, "非战棋局数不含战棋");
+    }
+
+    /// IR-H2-04（用户拍板 2026-09-24：Twitch `!wr` 回战棋名次指标）：战棋按名次单独累计——单人数
+    /// 前四、Duo 数前二，均名次 / 前 N 率四舍五入；没名次的战棋局与昨天的局不计；只打了战棋的一天
+    /// 胜负与非战棋局数全 0（`!wr` 据此走「今日战棋 n 局 · 均名次 x · 前四 y%」）。
+    #[test]
+    fn today_record_tallies_battlegrounds_places_by_bucket() {
+        let now = 1_789_819_200_000; // 2026-09-19T12:00:00Z
+        let bg = |ts: i64, game_type: &str, place: Option<i64>| {
+            let mut r = rec(ts);
+            r.game_type = Some(game_type.to_string());
+            // 存的 result 原样（前四记 WON），不算胜
+            r.result = "WON".to_string();
+            r.bg_place = place;
+            r
+        };
+        let yesterday = bg(now - 24 * 60 * 60 * 1000, "GT_BATTLEGROUNDS", Some(1));
+        // 只打了战棋：单人 3 / 5 / 2，Duo 1 / 4，另有一局没名次
+        let only_bg = [
+            bg(now - 1_000, "GT_BATTLEGROUNDS", Some(3)),
+            bg(now - 2_000, "GT_BATTLEGROUNDS", Some(5)),
+            bg(now - 3_000, "GT_BATTLEGROUNDS_FRIENDLY", Some(2)),
+            bg(now - 4_000, "GT_BATTLEGROUNDS_DUO", Some(1)),
+            bg(now - 5_000, "GT_BATTLEGROUNDS_DUO", Some(4)),
+            bg(now - 6_000, "GT_BATTLEGROUNDS", None),
+            yesterday,
+        ];
+        let today = today_record_from(&only_bg, now, LocalTz::Fixed(0));
+        assert_eq!((today.w, today.l, today.games), (0, 0, 0), "只打了战棋");
+        assert_eq!(
+            today.bg,
+            TodayBgRecord {
+                games: 3,
+                place_sum: 10,
+                top: 2
+            }
+        );
+        assert_eq!(today.bg.avg_place_text().as_deref(), Some("3.3"));
+        assert_eq!(today.bg.top_rate(), Some(67));
+        assert_eq!(
+            today.bg_duo,
+            TodayBgRecord {
+                games: 2,
+                place_sum: 5,
+                top: 1
+            },
+            "Duo 第 4 名进不了前二"
+        );
+        assert_eq!(today.bg_duo.avg_place_text().as_deref(), Some("2.5"));
+        assert_eq!(today.bg_duo.top_rate(), Some(50));
+
+        // 舍入：13 / 4 = 3.25 → 3.3（不是银行家舍入的 3.2）；1 / 8 = 12.5% → 13%
+        let r = TodayBgRecord {
+            games: 4,
+            place_sum: 13,
+            top: 0,
+        };
+        assert_eq!(r.avg_place_text().as_deref(), Some("3.3"));
+        let r = TodayBgRecord {
+            games: 8,
+            place_sum: 36,
+            top: 1,
+        };
+        assert_eq!(r.avg_place_text().as_deref(), Some("4.5"));
+        assert_eq!(r.top_rate(), Some(13));
+        assert_eq!(TodayBgRecord::default().avg_place_text(), None);
+        assert_eq!(TodayBgRecord::default().top_rate(), None);
+
+        // 一局没打：全 0
+        assert_eq!(
+            today_record_from(&[], now, LocalTz::Fixed(0)),
+            TodayRecord::default()
+        );
+
+        // 混打：胜负只算非战棋（平局也算打过），战棋照样按名次累计
+        let mut won = rec(now - 7_000);
+        won.result = "WON".to_string();
+        let mut tied = rec(now - 8_000);
+        tied.result = "TIED".to_string();
+        let mixed = [
+            won,
+            rec(now - 9_000),
+            tied,
+            bg(now - 1_000, "GT_BATTLEGROUNDS", Some(4)),
+        ];
+        let today = today_record_from(&mixed, now, LocalTz::Fixed(0));
+        assert_eq!((today.w, today.l, today.games), (1, 1, 3));
+        assert_eq!(
+            today.bg,
+            TodayBgRecord {
+                games: 1,
+                place_sum: 4,
+                top: 1
+            }
+        );
+        assert_eq!(today.bg_duo, TodayBgRecord::default());
     }
 
     /// 每个具名字段都给值的一条战绩（IR-C-04 的登记表核对用）。

@@ -416,6 +416,14 @@ const RECOVERY_RETRY_MIN: std::time::Duration = std::time::Duration::from_secs(1
 /// 重建一次。不进 [`MatchArchiveIndex`]（金标与 IPC 的形状不变）；TS 版读到多出的键照常忽略。
 const ARCHIVE_INDEX_DEDUP_FLAG: &str = "dedup";
 
+/// 磁盘归档索引里「`months` 已剔除战棋」的标记（IR-H2-04③）：没有它的旧索引（`months` 含战棋）
+/// 重建一次。与 [`ARCHIVE_INDEX_DEDUP_FLAG`] 同一做法、理由也相同——
+/// - 读时就地重算不可行：索引只存聚合，战棋已混进各月桶里，要剔除只能重读归档，那就是重建；
+/// - 不升 `v`：`v` 在 [`MatchArchiveIndex`] 里，升版会改动金标 `archiveIndex` 与 IPC 形状，且新旧构建
+///   来回切换时各自拒收对方的版本、每次都重建；标记是多出来的键，旧构建（只认 `dedup`）照常读新索引，
+///   `total` 两种口径相同（「已归档 N 局」不变），只有界面不显示的 `months` 口径不同。
+const ARCHIVE_INDEX_MONTHS_FLAG: &str = "monthsNonBg";
+
 /// `clearAll` 的事务日志（TS `MatchClearJournal`）。
 ///
 /// 写出与 TS 同形（驼峰，R2）；读时另认旧 Rust 版写出的蛇形键（CR-59：只认蛇形时，
@@ -776,18 +784,16 @@ impl MatchStore {
         index
     }
 
-    /// 盘上的索引；没有去重标记（旧口径逐行计数）的一律当缺失，重建一次（IR-C-07）。
+    /// 盘上的索引；缺任一口径标记的一律当缺失，重建一次：没有去重标记 = 旧口径逐行计数（IR-C-07），
+    /// 没有 `months` 标记 = 旧口径 `months` 含战棋（IR-H2-04③）。
     fn read_disk_index(&self) -> Option<MatchArchiveIndex> {
         let text =
             crate::fs::read_text_file_with_retry(&match_archive_index_path(&self.archive_file))
                 .ok()?
                 .text;
-        let deduped = serde_json::from_str::<Value>(&text)
-            .ok()?
-            .get(ARCHIVE_INDEX_DEDUP_FLAG)
-            .and_then(Value::as_bool)
-            == Some(true);
-        if !deduped {
+        let parsed = serde_json::from_str::<Value>(&text).ok()?;
+        let flagged = |flag: &str| parsed.get(flag).and_then(Value::as_bool) == Some(true);
+        if !flagged(ARCHIVE_INDEX_DEDUP_FLAG) || !flagged(ARCHIVE_INDEX_MONTHS_FLAG) {
             return None;
         }
         decode_archive_index(&text)
@@ -805,6 +811,7 @@ impl MatchStore {
         };
         if let Value::Object(map) = &mut body {
             map.insert(ARCHIVE_INDEX_DEDUP_FLAG.to_string(), Value::Bool(true));
+            map.insert(ARCHIVE_INDEX_MONTHS_FLAG.to_string(), Value::Bool(true));
         }
         if let Err(error) =
             write_json_atomic(&index_file, &body, None, AtomicWriteOptions::durable())
@@ -3835,6 +3842,100 @@ mod tests {
         .expect("json");
         assert_eq!(on_disk["total"], json!(1));
         assert_eq!(on_disk["dedup"], json!(true));
+    }
+
+    /// IR-H2-04③（用户拍板 2026-09-24）：上一版写的盘上索引（有去重标记、`months` 含战棋）重建一次，
+    /// 读入后 `months` 只算非战棋；「已归档 N 局」与 IR-C-07 去重口径不变（战棋照算、同键算一局、
+    /// 活动集里有的不算）。新写出的索引带两个标记，下次开档直接复用（往返一致）。
+    #[test]
+    fn legacy_archive_index_months_are_rebuilt_without_battlegrounds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(
+            &file,
+            serde_json::to_string(&json!([rec_json(5)])).expect("json"),
+        )
+        .expect("写快照");
+        let archive = match_archive_path(&file);
+        let line = |v: Value| {
+            serde_json::to_string(&sanitize_match_record(&v).expect("清洗")).expect("json")
+        };
+        // 归档：天梯 m-1（两行，同键算一局）、m-5（活动集里也有，不算）、单人战棋、Duo 战棋
+        let body = [
+            line(rec_json(1)),
+            line(rec_json(1)),
+            line(rec_json(5)),
+            line(bg_json(2, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_01", 3)),
+            line(bg_json(
+                3,
+                "GT_BATTLEGROUNDS_DUO",
+                "TB_BaconShop_HERO_02",
+                1,
+            )),
+        ]
+        .join("\n")
+            + "\n";
+        fs::write(&archive, body).expect("写归档");
+        let size = fs::metadata(&archive).expect("stat").len();
+        // 上一版写的索引：去重口径已对（total 3），但 months 把两局战棋（存的都是 WON）算成了胜
+        let month = match_month_key(1, LocalTz::Fixed(0));
+        let index_file = match_archive_index_path(&archive);
+        fs::write(
+            &index_file,
+            json!({
+                "v": 1,
+                "size": size,
+                "total": 3,
+                "months": { month.as_str(): { "w": 3, "l": 0, "tied": 0, "total": 3 } },
+                "dedup": true
+            })
+            .to_string(),
+        )
+        .expect("写旧索引");
+
+        let mut store = MatchStore::open(&file, opts());
+        assert_eq!(
+            store.archived_count(),
+            3,
+            "战棋照算；m-1 两行算一局、m-5 在活动集里不算"
+        );
+        let months = store.archive_months();
+        assert_eq!(
+            months.get(&month),
+            Some(&MatchSummaryBucket {
+                w: 1,
+                l: 0,
+                tied: 0,
+                total: 1
+            }),
+            "只剩天梯 m-1：{months:?}"
+        );
+        assert_eq!(months.len(), 1);
+        let active_only = store.page(0, 50, None, None, false);
+        assert_eq!(
+            active_only.total + active_only.archived.expect("archived"),
+            store.page(0, 50, None, None, true).total
+        );
+
+        // 重建后的盘上索引：两个标记都在，解码与内存里的一致
+        let text = fs::read_to_string(&index_file).expect("读索引");
+        let on_disk: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(on_disk["dedup"], json!(true));
+        assert_eq!(on_disk[ARCHIVE_INDEX_MONTHS_FLAG], json!(true));
+        assert_eq!(on_disk["total"], json!(3));
+        assert_eq!(decode_archive_index(&text), Some(store.archive_index()));
+
+        // 下次开档直接复用带两个标记的新索引（不重建）：把 months 换成哨兵，重开读到的就是哨兵
+        let mut tagged = on_disk;
+        tagged["months"] = json!({ "1999-01": { "w": 9, "l": 9, "tied": 0, "total": 18 } });
+        fs::write(&index_file, tagged.to_string()).expect("写哨兵");
+        drop(store);
+        let mut reopened = MatchStore::open(&file, opts());
+        assert_eq!(reopened.archived_count(), 3);
+        assert!(
+            reopened.archive_months().contains_key("1999-01"),
+            "带两个标记的新索引直接复用"
+        );
     }
 
     /// IR-C-16：记录已写进 WAL 与内存之后，同一次调用里的快照压缩失败（磁盘将满：几 KB 的 WAL 行

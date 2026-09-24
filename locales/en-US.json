@@ -1775,5 +1775,13 @@
   "race.TOTEM": "Totem",
   "bg.subTavern": "Tavern {n}",
   "arena.statsMissNoData": "No cloud stats yet: the fetch failed or this pool has no sample",
-  "slice.mmr-100": "All MMR"
+  "slice.mmr-100": "All MMR",
+  "twitch.reply.bgToday": "Today BG: {n} games · avg place {avg} · Top 4 {rate}%",
+  "twitch.reply.bgToday.one": "Today BG: {n} game · avg place {avg} · Top 4 {rate}%",
+  "twitch.reply.duoToday": "Today Duo: {n} games · avg place {avg} · Top 2 {rate}%",
+  "twitch.reply.duoToday.one": "Today Duo: {n} game · avg place {avg} · Top 2 {rate}%",
+  "twitch.reply.bg": "BG: {n} games · avg place {avg} · Top 4 {rate}%",
+  "twitch.reply.bg.one": "BG: {n} game · avg place {avg} · Top 4 {rate}%",
+  "twitch.reply.duo": "Duo: {n} games · avg place {avg} · Top 2 {rate}%",
+  "twitch.reply.duo.one": "Duo: {n} game · avg place {avg} · Top 2 {rate}%"
 }

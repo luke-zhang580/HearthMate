@@ -111,15 +111,35 @@ pub mod secrets;
 pub mod streamer;
 pub mod twitch;
 
-/// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`）。
+/// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
+/// IR-H2-04 起另带战棋名次）。
 ///
-/// Twitch 的 `!wr` 用它作 `{w}` / `{l}` 的替换值。
+/// Twitch 的 `!wr` 用它作 `{w}` / `{l}` 的替换值；只打了战棋 / 混打时另说战棋名次
+/// （[`twitch::wr_reply`]）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WinrateSummary {
-    /// 今日胜场
+    /// 今日胜场（只数非战棋）
     pub w: i64,
-    /// 今日负场
+    /// 今日负场（只数非战棋）
     pub l: i64,
+    /// 今日非战棋局数（任意结果）：区分「一局没打」与「只打了战棋」
+    pub games: i64,
+    /// 今日战棋单人（前四）
+    pub bg: hm_data::matches::record::TodayBgRecord,
+    /// 今日战棋 Duo（前二）
+    pub bg_duo: hm_data::matches::record::TodayBgRecord,
+}
+
+impl From<hm_data::matches::record::TodayRecord> for WinrateSummary {
+    fn from(t: hm_data::matches::record::TodayRecord) -> Self {
+        WinrateSummary {
+            w: t.w,
+            l: t.l,
+            games: t.games,
+            bg: t.bg,
+            bg_duo: t.bg_duo,
+        }
+    }
 }
 
 /// 集成读取应用状态的唯一入口。
@@ -534,7 +554,12 @@ pub(crate) mod test_host {
         pub fn with_deck() -> Self {
             Self {
                 has_deck: true,
-                record: WinrateSummary { w: 3, l: 1 },
+                record: WinrateSummary {
+                    w: 3,
+                    l: 1,
+                    games: 4,
+                    ..WinrateSummary::default()
+                },
                 ..Self::default()
             }
         }
@@ -603,7 +628,7 @@ mod tests {
             host.text("twitch.reply.noDeck", "No deck right now"),
             "No deck right now"
         );
-        assert_eq!(host.winrate_summary(), WinrateSummary { w: 0, l: 0 });
+        assert_eq!(host.winrate_summary(), WinrateSummary::default());
         assert!(host.deck_vm().is_none());
     }
 
@@ -1063,7 +1088,15 @@ mod tests {
     fn host_is_object_safe_and_shareable() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
         let cloned = Arc::clone(&host);
-        assert_eq!(cloned.winrate_summary(), WinrateSummary { w: 3, l: 1 });
+        assert_eq!(
+            cloned.winrate_summary(),
+            WinrateSummary {
+                w: 3,
+                l: 1,
+                games: 4,
+                ..WinrateSummary::default()
+            }
+        );
         assert_eq!(
             cloned.deck_vm().map(|d| d.name),
             Some("测试卡组".to_owned())
