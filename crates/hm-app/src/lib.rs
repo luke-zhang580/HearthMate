@@ -388,6 +388,58 @@ fn spawn_smoke_exit(
 mod tests {
     use super::startup_failure_text;
 
+    /// IR-G3-08：hm-app 的每个 `unsafe` 块都要紧挨一条 clippy 认得的 `// SAFETY:` 注释（半角冒号；
+    /// 全角「SAFETY：」或「SAFETY 前置条件：」`undocumented_unsafe_blocks` 认不出），工作区 lint 表
+    /// 开着这条。Win32 分支只在 Windows 目标上编译，Linux 上的 clippy 看不到，这里在源码上补一道。
+    #[test]
+    fn every_unsafe_block_has_a_safety_comment() {
+        let manifest = include_str!("../../../Cargo.toml");
+        assert!(
+            manifest.contains("undocumented_unsafe_blocks = \"warn\""),
+            "工作区 lint 表没开 undocumented_unsafe_blocks"
+        );
+        let sources = [
+            ("app.rs", include_str!("app.rs")),
+            ("hs_path.rs", include_str!("hs_path.rs")),
+            ("overlay.rs", include_str!("overlay.rs")),
+            ("lib.rs", include_str!("lib.rs")),
+            ("windows.rs", include_str!("windows.rs")),
+        ];
+        let needle = concat!("unsafe", " {");
+        let mut blocks = 0;
+        for (name, src) in sources {
+            let prod = src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src);
+            let lines: Vec<&str> = prod.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                let code = line.trim_start();
+                if code.starts_with("//") || !code.contains(needle) {
+                    continue;
+                }
+                blocks += 1;
+                // 语句可能折成两行（`let x =` 换行 `unsafe { … }`）：往上跳过至多一行代码，再看紧挨着的注释块
+                let mut j = i;
+                if j > 0 && !lines[j - 1].trim_start().starts_with("//") {
+                    j -= 1;
+                }
+                let mut documented = false;
+                while j > 0 && lines[j - 1].trim_start().starts_with("//") {
+                    j -= 1;
+                    let text = lines[j].trim_start().trim_start_matches('/').trim_start();
+                    documented |= text.starts_with("SAFETY:");
+                }
+                assert!(
+                    documented,
+                    "{name}:{} 的 unsafe 块缺 clippy 认得的 `// SAFETY:` 注释",
+                    i + 1
+                );
+            }
+        }
+        assert!(
+            blocks >= 7,
+            "夹具：应扫到 hm-app 的全部 unsafe 块（实际 {blocks}）"
+        );
+    }
+
     /// EN-07：启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
     #[test]
     fn startup_failure_text_names_cause_webview2_and_logs() {
