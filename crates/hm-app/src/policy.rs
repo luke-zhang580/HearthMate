@@ -996,6 +996,33 @@ pub fn overlay_hotkey_accel(raw: Option<&str>) -> &str {
     raw.unwrap_or("").trim()
 }
 
+/// Electron `globalShortcut` 认、`global-hotkey 0.8`（Tauri 全局热键插件的解析器）不认的主键名
+/// → 它认的写法（IR2-C-02）。设置页热键捕获曾按 Electron 语法把 Enter 记成 `Return`：
+/// `parse_key` 只收 `ENTER`，`Ctrl+Return` 永远注册失败，还被状态页误报成「可能被其它程序占用」。
+const ACCEL_KEY_ALIASES: [(&str, &str); 1] = [("Return", "Enter")];
+
+/// 加速键归一：去首尾空白，逐段把 [`ACCEL_KEY_ALIASES`] 里的旧键名（大小写不敏感）换成
+/// global-hotkey 认的写法，其余段原样保留。空白串回空串（= 未配置）。
+///
+/// 注册前（`hotkeys::parse_accelerator`）与设置净化（落盘值迁移）共用这一处。
+#[must_use]
+pub fn normalize_hotkey_accel(raw: &str) -> String {
+    let accel = raw.trim();
+    if accel.is_empty() {
+        return String::new();
+    }
+    accel
+        .split('+')
+        .map(|token| {
+            ACCEL_KEY_ALIASES
+                .iter()
+                .find(|(from, _)| from.eq_ignore_ascii_case(token.trim()))
+                .map_or(token, |(_, to)| *to)
+        })
+        .collect::<Vec<&str>>()
+        .join("+")
+}
+
 /* ─────────────────────── 窗口丢失后的再建闸门 ─────────────────────── */
 
 /// 异常丢失后防抖再建，避免崩溃风暴连打窗口创建。
