@@ -991,7 +991,6 @@ fn windows_path_is_absolute(path: &str) -> bool {
 }
 
 /// Windows 自启要做什么（E1-07，纯函数）。
-#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsAutostartPlan {
     /// 注册表已是期望状态
@@ -1006,7 +1005,6 @@ pub enum WindowsAutostartPlan {
 /// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
 /// 旧路径都会被改写；任务管理器里被禁用时与插件 `is_enabled()` 同口径视为未启用、重新启用。
 /// 要开却没有可用命令（exe 路径不合规）时不写半截值。
-#[cfg_attr(not(windows), allow(dead_code))]
 #[must_use]
 pub fn windows_autostart_plan(
     current_value: Option<&str>,
@@ -1027,7 +1025,6 @@ pub fn windows_autostart_plan(
 
 /// 任务管理器「启动应用」的 StartupApproved 值是否表示禁用（与 auto-launch 0.5 同口径：
 /// 末 8 字节全零 = 启用；读不懂（长度不足）按启用，不因为格式意外就去改用户的选择）。
-#[cfg_attr(not(windows), allow(dead_code))]
 #[must_use]
 pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
     bytes.len() >= 8 && !bytes.iter().rev().take(8).all(|b| *b == 0)

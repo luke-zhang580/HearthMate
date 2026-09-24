@@ -7,20 +7,16 @@
 use crate::mem::Mem;
 
 /// 炉石进程名（v1 用 Process.GetProcessesByName("Hearthstone")）。
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const PROC_NAME: &str = "Hearthstone.exe";
 /// Mono 运行时模块名，同时是帧里 `module` 字段的取值。
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const MONO_DLL: &str = "mono-2.0-bdwgc.dll";
 /// Unity 版本探测用模块（D8 的偏移表选表依据）。
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const UNITY_DLL: &str = "UnityPlayer.dll";
 /// 启动期不要碰进程：战网「正在运行炉石传说」时 Unity 仍在加载，闪屏也已经有主窗口。
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const MIN_PROCESS_AGE_SEC: u64 = 8;
 
-// 非 Windows 只保留形状（占位实现永不构造），字段未读属正常
-#[cfg_attr(not(windows), allow(dead_code))]
+/// 模块基址 / 大小 / 路径。非 Windows 只保留形状（占位实现永不构造）；`pub` 项经 `pub mod proc`
+/// 对外可达，`dead_code` 本就不报，不需要按平台放行（IR-G2-04-r1）。
 #[derive(Debug, Clone, Default)]
 pub struct ModuleInfo {
     pub base: u64,
@@ -36,7 +32,6 @@ pub struct Attached {
     pub unity_version: Option<String>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum FindOutcome {
     /// 已附着
     Attached(Box<Attached>),
@@ -513,7 +508,10 @@ mod imp {
 }
 
 /// FILETIME（1601-01-01 起的 100 ns 计数）→ UNIX epoch 毫秒；早于 1970 视为无效。
-#[cfg_attr(not(windows), allow(dead_code))]
+///
+/// 只有 Windows 实现与测试用它：按 `cfg(any(windows, test))` 只在这两处编译，不靠
+/// `#[allow(dead_code)]` 压非 Windows 构建的告警（IR-G2-04-r1）。
+#[cfg(any(windows, test))]
 fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
     const EPOCH_DIFF_100NS: u64 = 11_644_473_600 * 10_000_000;
     let since_unix = ft.checked_sub(EPOCH_DIFF_100NS)?;

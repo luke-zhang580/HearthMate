@@ -65,9 +65,9 @@ pub const EXTRA_PANEL_BOUNDS_SAVE_MS: u64 = 500;
 /// `FlashWindowEx` 的入参规划结果。
 ///
 /// 唯一的生产调用点在下面 `set_main_taskbar_flashing` 的 `#[cfg(windows)]` 实现里，
-/// 非 Windows 目标的 lib 里确实无人构造（只有 `#[cfg(test)]` 的两条断言用它），
-/// 故按平台放行 `dead_code`，而不是无条件压掉。
-#[cfg_attr(not(windows), allow(dead_code))]
+/// 非 Windows 目标只有 `#[cfg(test)]` 的断言用它：按 `cfg(any(windows, test))` 只在这两处编译，
+/// 不靠 `#[allow(dead_code)]` 压告警（IR-G2-04-r1：工作区已开 `clippy::allow_attributes`）。
+#[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TaskbarFlashSpec {
     flags: u32,
@@ -76,8 +76,8 @@ struct TaskbarFlashSpec {
 
 /// `FlashWindowEx` 参数规划：开始时闪标题栏与任务栏，直到窗口回到前台；停止时复原。
 ///
-/// 同上：非 Windows 目标的 lib 里没有调用点。
-#[cfg_attr(not(windows), allow(dead_code))]
+/// 同上：非 Windows 目标的 lib 里没有调用点，只在 Windows 与测试构建里编译。
+#[cfg(any(windows, test))]
 fn taskbar_flash_spec(flashing: bool) -> TaskbarFlashSpec {
     if flashing {
         TaskbarFlashSpec {

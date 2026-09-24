@@ -67,15 +67,22 @@ unwrap_used = "deny"
 # IR-G2-04：这条基线只登记「降」不登记「升」——`#[expect(cognitive_complexity)]` 站点数
 # 目前是 2（`power.rs` 的 `handle_power` 43/40 与另一处 42/40），新增第 3 处必须同时把这条
 # 注释和 `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
-# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。
+# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。IR-G2-04-r1：该用例只数 power.rs，
+# 全工作区的站点数由 `src/test/rustLintAttrs.test.ts` 数（上限同为 2），两处上限一起改。
 cognitive_complexity = "warn"
 # IR-G2-04：C3-10 之后当天就有 4 处 `#[allow]` 回流（1 处属 pedantic 从未开启的死注解，已删；
-# 其余 3 处已改 `#[expect(…, reason)]`）。原本想在这里顺手加 `allow_attributes` /
-# `allow_attributes_without_reason`（warn）逼全仓库都写明理由、优先用 `#[expect]`，但
-# `hm-memory` 还有 10 处 `#[cfg_attr(not(windows), allow(dead_code | unused_imports))]`
-# 平台占位没写 reason（那个 crate 是另一个包的领地，且这两条 lint 配 `-D warnings` 一旦漏改
-# 一处就让 windows-clippy 作业整个红，没法在不能跑 clippy 的前提下确认改对）——先不加，
-# 留给下一轮或负责 hm-memory 的包一并做。
+# 其余 3 处已改 `#[expect(…, reason)]`）。IR-G2-04-r1 起由下面两条 lint 拦回流（门禁 `-D warnings`，
+# Linux 与 windows-gnu 交叉两道 clippy 都跑）：
+# - `allow_attributes`：外层 `#[allow(…)]` 一律改 `#[expect(…, reason = …)]`——`expect` 在告警
+#   消失时自己报 `unfulfilled_lint_expectations`，不会像 `allow` 那样悄悄变成死注解；
+# - `allow_attributes_without_reason`：`#[expect]` 与内层 `#![allow]` 都必须写 `reason`。
+# 平台占位的写法：`pub` 项经 `pub mod` 对外可达，`dead_code` / `unused_imports` 本就不报，不加
+# 任何属性；只在 Windows 实现与测试里用的私有 helper 用 `#[cfg(any(windows, test))]` 只在那里编译。
+# 不要写 `#[cfg_attr(not(windows), expect(dead_code, …))]`：`--all-targets` 的测试构建里 helper
+# 被用例用到、期望落空，Linux clippy 会红。源码守卫 `src/test/rustLintAttrs.test.ts` 另扫全部
+# `crates/**/*.rs`（含 clippy 看不到的其它平台 cfg 分支），并锁住这两条 lint 仍在本表。
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 # 每个 unsafe 块紧挨一条 `// SAFETY:` 写明前置条件（IR-G3-08）：C3-11 只给 hm-memory 开了这条，
 # hm-app 的 Win32 调用（locale / 进程路径 / 光标 / Alt 键态 / 任务栏闪烁 / 前台窗 / 启动失败弹窗）
 # 没有机械护栏。hm-core / hm-data / hm-golden 本就 `deny(unsafe_code)`，不受影响。
