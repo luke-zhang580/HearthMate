@@ -3818,6 +3818,39 @@ mod tests {
         assert_eq!(h.ops.session().bg_last_combat_opp_pid, 8);
     }
 
+    /// IR-B-08：「是否队友」只有一个口径——`is_bg_teammate_of`（tracker 的 `resolve_opp_pid` 用）
+    /// 走 `BgSession::bg_teammate_of`（B3-05 的 `BACON_DUO_*`），不再只比真实日志里恒等于
+    /// PlayerID、毫无信息量的 `TEAM_ID`。
+    #[test]
+    fn is_bg_teammate_of_agrees_with_session_teammate() {
+        let db = fake_db();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: 1,
+                team_id: 1,
+            },
+        );
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: SEAT,
+                team_id: SEAT,
+            },
+        );
+        h.feed(&db, &player_tag(1, "BACON_DUO_TEAMMATE_PLAYER_ID", 3));
+        assert_eq!(h.ops.session().bg_teammate_of(1), 3, "前置：会话认出队友 3");
+        let ctx = h.cs.ctx(&db);
+        assert!(
+            is_bg_teammate_of(h.ops.session(), 3, &ctx),
+            "与 bg_teammate_of 同口径：3 是队友"
+        );
+        assert!(!is_bg_teammate_of(h.ops.session(), SEAT, &ctx));
+        assert!(!is_bg_teammate_of(h.ops.session(), 1, &ctx), "自己不是队友");
+        assert!(!is_bg_teammate_of(h.ops.session(), 0, &ctx));
+    }
+
     /// B3-05：真实 Duo 的队伍关系来自本地 Player 实体的 `BACON_DUO_TEAMMATE_PLAYER_ID` /
     /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` 与英雄上的 `BACON_DUO_TEAM_ID`；`TEAM_ID` 恒等于 PlayerID。
     /// 队友在我方座位出战（我方座位的 `BACON_CURRENT_COMBAT_PLAYER_ID` = 队友）时上场的是队友的阵容；
