@@ -79,10 +79,15 @@ pub fn content_type_for(key: &str) -> &'static str {
 
 /// 回源工作线程数（AR-03：有界，2–4）。
 pub const ART_FETCH_WORKERS: usize = 3;
-/// 协议请求未命中时最多等回源多久（B4-06；与单次回源超时同为 10 s）。
-pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// 协议请求未命中时最多等回源多久（B4-06；IR-C-13 起与单次回源超时同为 5 s：上游不可达时
+/// 首屏 tile 在 5 s 内给出确定结果，旧值 10 s 期间 tile 一直空白）。
+pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// 回源全失败（上游 404 / 不可达）后的负缓存（B4-06）：期间同一张图直接 404，不再排回源。
 pub const ART_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// 等回源**超时**后的短负缓存（IR-C-13）：上游「超时型」不可达（丢包而非拒连）时，回源在后台
+/// 还没跑完，协议请求已经等满——旧实现不记，容器每重建一次就再等满一轮、再占一条阻塞线程。
+/// 期间同一张图直接 404；后台回源成功即撤销（下次重建当场命中），失败改记 [`ART_NEGATIVE_TTL`]。
+pub const ART_TIMEOUT_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// 负缓存条数上限（超出时先剔掉已过期的）。
 const ART_NEGATIVE_MAX: usize = 2048;
 
@@ -124,12 +129,14 @@ impl ArtWaiter {
 /// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
 ///
 /// B4-06：在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404
-/// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]。
+/// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，
+/// 等回源超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]（IR-C-13）。
 ///
 /// 工作线程懒启动；任务自带 `Arc<Stores>`，池本身不持有它（`Stores` 析构即关通道、线程退出）。
 #[derive(Debug, Default)]
 pub struct ArtFetchPool {
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
+    /// 负缓存：键 → **到期时刻**（IR-C-13 起两种时长共用一张表）。
     failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
@@ -159,19 +166,59 @@ impl ArtFetchPool {
         art: hm_data::art::url::NormalizedCardArt,
         timeout: std::time::Duration,
     ) -> bool {
-        self.enqueue(stores, art)
-            .and_then(|(waiter, _)| waiter.wait(timeout))
-            .unwrap_or(false)
+        let key = hm_data::art::url::card_art_cache_key(&art);
+        let Some((waiter, _)) = self.enqueue(stores, art) else {
+            return false;
+        };
+        match waiter.wait(timeout) {
+            Some(ok) => ok,
+            None => {
+                // IR-C-13：等满仍没结果（上游超时型不可达）——记短负缓存，重建时不再等满一轮
+                self.note_wait_timeout(&key);
+                false
+            }
+        }
     }
 
-    /// 这张图是否在负缓存期内（上游刚回过全失败）。
+    /// 这张图是否在负缓存期内（上游刚回过全失败，或刚等回源超时）。
     #[must_use]
     pub fn recently_failed(&self, key: &str) -> bool {
         self.failed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(key)
-            .is_some_and(|at| at.elapsed() < ART_NEGATIVE_TTL)
+            .is_some_and(|until| std::time::Instant::now() < *until)
+    }
+
+    /// 等回源超时：回源仍在途时记 [`ART_TIMEOUT_NEGATIVE_TTL`]（已有更长的负缓存不缩短；
+    /// 回源恰好已收尾则不记——成功的已落盘，失败的已记长负缓存）。
+    fn note_wait_timeout(&self, key: &str) {
+        let still_inflight = self
+            .inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(key);
+        if !still_inflight {
+            return;
+        }
+        let until = std::time::Instant::now() + ART_TIMEOUT_NEGATIVE_TTL;
+        let mut failed = self
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::prune_negative(&mut failed);
+        let entry = failed.entry(key.to_string()).or_insert(until);
+        if *entry < until {
+            *entry = until;
+        }
+    }
+
+    /// 负缓存到上限时先剔掉已过期的。
+    fn prune_negative(failed: &mut std::collections::HashMap<String, std::time::Instant>) {
+        if failed.len() >= ART_NEGATIVE_MAX {
+            let now = std::time::Instant::now();
+            failed.retain(|_, until| now < *until);
+        }
     }
 
     /// 返回结果槽与「是否新排了任务」；负缓存期内返回 `None`。
@@ -234,11 +281,13 @@ impl ArtFetchPool {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match ok {
                 Some(false) => {
-                    if failed.len() >= ART_NEGATIVE_MAX {
-                        failed.retain(|_, at| at.elapsed() < ART_NEGATIVE_TTL);
-                    }
-                    failed.insert(key.to_string(), std::time::Instant::now());
+                    Self::prune_negative(&mut failed);
+                    failed.insert(
+                        key.to_string(),
+                        std::time::Instant::now() + ART_NEGATIVE_TTL,
+                    );
                 }
+                // 成功：撤掉负缓存（含等超时记下的短负缓存，IR-C-13）
                 Some(true) => {
                     failed.remove(key);
                 }
@@ -382,10 +431,11 @@ pub fn handle_async<R: Runtime>(
 
 /// 协议的业务体（无 Tauri，便于测试）。
 ///
-/// 磁盘命中即返回字节；未命中排（或并入）一次回源并**等结果**（最多 [`ART_WAIT_TIMEOUT]），
+/// 磁盘命中即返回字节；未命中排（或并入）一次回源并**等结果**（最多 [`ART_WAIT_TIMEOUT`]），
 /// 落盘了就当次回图，否则 404（B4-06，TS `cardArtCache` 同口径——旧实现当次回 404、只在后台
 /// 排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
-/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，期间同一张图直接 404。
+/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]
+/// （IR-C-13），期间同一张图直接 404。
 /// 本函数跑在阻塞线程池里（[`handle_async`]），等待不占 webview / tokio 工作线程。
 #[must_use]
 pub fn respond(
@@ -588,6 +638,64 @@ mod tests {
         }
         assert_eq!(stub.call_count(url), first, "负缓存期内不再回源");
         assert!(stores.art_fetch().recently_failed("tile/GONE_001"));
+    }
+
+    /// IR-C-13：上游「超时型」不可达（回源卡住）时，等满超时的协议请求记短负缓存——同一张图再请求
+    /// 立刻 404、不再等满一轮；后台回源稍后成功即撤销，下次请求当场回图。旧实现不记：容器每重建一次
+    /// 就再等满（旧值 10 s）并多占一条阻塞线程。
+    #[test]
+    fn wait_timeout_is_briefly_negatively_cached_until_the_fetch_lands() {
+        use crate::test_support::{within, GatedHttp};
+        use std::time::Duration;
+        assert!(
+            super::ART_WAIT_TIMEOUT <= Duration::from_secs(5),
+            "首屏 tile 在上游不可达时 ≤5 s 给出确定结果"
+        );
+        assert!(hm_data::art::cache::CARD_ART_FETCH_TIMEOUT <= Duration::from_secs(5));
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let (http, entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
+        stores.set_http_for_test(http.clone());
+        let first = super::respond_with_wait(
+            Some(&stores),
+            "/tile/SLOW_001.png",
+            Duration::from_millis(50),
+        );
+        assert_eq!(
+            first.status(),
+            tauri::http::StatusCode::NOT_FOUND,
+            "等满超时回 404"
+        );
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("回源发出去了");
+        assert!(
+            stores.art_fetch().recently_failed("tile/SLOW_001"),
+            "等超时要记短负缓存"
+        );
+        // 负缓存期内不再等（给 10 s 预算也立即返回）
+        let again = within(Duration::from_secs(2), {
+            let stores = std::sync::Arc::clone(&stores);
+            move || {
+                super::respond_with_wait(
+                    Some(&stores),
+                    "/tile/SLOW_001.png",
+                    Duration::from_secs(10),
+                )
+                .status()
+            }
+        });
+        let (status, _) = again.expect("负缓存期内不该再等满一轮");
+        assert_eq!(status, tauri::http::StatusCode::NOT_FOUND);
+        // 后台回源成功：撤销负缓存、当场回图
+        http.open();
+        wait_until("回源成功撤掉负缓存", || {
+            !stores.art_fetch().recently_failed("tile/SLOW_001")
+        });
+        wait_until("回源收尾", || stores.art_fetch().inflight() == 0);
+        let res = super::respond(Some(&stores), "/tile/SLOW_001.png");
+        assert_eq!(res.status(), tauri::http::StatusCode::OK);
+        assert_eq!(res.body(), &PNG.to_vec());
     }
 
     /// WP-4F / F1-08：HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、
