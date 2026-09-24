@@ -180,7 +180,8 @@ export function secretSection(): HTMLElement | null {
   wrap.className = 'secret-block';
   const head = document.createElement('div');
   head.className = 'sep secret-head';
-  // 竞技场未建模轮换池，助手用狂野全集——标题追加小注避免误导
+  // 竞技场局：候选按本赛季竞技场池收（B2-05，CardPoolFormat::Arena；只有「生成」的奥秘才放宽），
+  // 标题追加「(竞技场池)」小注，说明候选口径与天梯不同（IR-F-11：旧注「(全卡池)」已不成立）
   let secretsTitle = `${t('overlay.secrets')} ×${sec.count}`;
   if (preview) secretsTitle += ` ${t('overlay.secretsDemoNote')}`;
   else if (isArenaGameType(liveState()?.game.gameType)) {
