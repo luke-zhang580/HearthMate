@@ -129,7 +129,15 @@ fn deck_cards() -> Vec<CardData> {
             Some("ROGUE"),
             &["ROGUE", "MAGE"],
         ),
+        // IR-A2-09：亡者归来（LOE_026）的鱼人池
+        with_race(card("MUR_1", 950, "我方鱼人", 1, "MINION"), "MURLOC"),
+        with_race(card("MUR_2", 951, "对手鱼人", 2, "MINION"), "MURLOC"),
     ]
+}
+
+fn with_race(mut c: CardData, race: &str) -> CardData {
+    c.races = Some(vec![race.into()]);
+    c
 }
 
 fn with_classes(mut c: CardData, card_class: Option<&str>, classes: &[&str]) -> CardData {
@@ -285,6 +293,33 @@ fn gen_pool_branches_carry_their_pool_source() {
         Some(PoolSource::Died),
         "顶层 cards 是第一支，来源随之"
     );
+}
+
+/// IR-A2-09（⏳ 真机核实）：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带
+/// 「友方」，双方阵亡的鱼人都会被召唤；同表其余条目都写「友方」。旧实现只取我方墓地。
+#[test]
+fn anyfin_pool_reads_both_graveyards() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[
+            zone(31, "MUR_1", 1, "PLAY", "GRAVEYARD"),
+            zone(41, "MUR_2", 2, "PLAY", "GRAVEYARD"),
+            zone(42, "M_1", 2, "PLAY", "GRAVEYARD"),
+        ],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("LOE_026").expect("应出鱼人池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(
+        names(&vm),
+        vec!["MUR_1", "MUR_2"],
+        "对手阵亡的鱼人也在池里，非鱼人不进"
+    );
+    // 只写「友方」的同族规则仍只看我方墓地（AV_207：我方亡语随从）
+    let vm = t.dynamic_related("AV_207").expect("应出生成池");
+    assert!(names(&vm).is_empty(), "对手阵亡的随从不进我方墓地池");
 }
 
 /// 分派顺序（修过的语义差异）：`DAL_173` 同时登记了
