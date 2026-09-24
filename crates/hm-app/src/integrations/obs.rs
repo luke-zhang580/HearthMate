@@ -71,6 +71,12 @@ pub const OBS_DEFAULT_PORT: u16 = 4455;
 pub const OBS_RECONCILE_TICK: Duration = Duration::from_millis(500);
 /// `GetRecordStatus` 对账节拍：刷新「他人录像」提示位，同时兼作连接健康检查。
 pub const OBS_STATUS_POLL: Duration = Duration::from_secs(4);
+/// 单条请求的应答超时（`obs.ts:52 REQUEST_TIMEOUT_MS`；[`OBS_SETTLE_QUIT_MS`] = 它 + 500 ms）。
+///
+/// obws 的请求等一个 oneshot 应答，只有接收循环退出时才清掉**已登记**的等待者。OBS 崩溃 / 被杀时
+/// 对端只关 TCP、不发 WebSocket 关闭帧：此后发出的第一条请求写进套接字不报错，又登记在清单被清
+/// 之后，就永远等不到应答——会话卡死在这条请求上，状态页一直「已连接」，OBS 重启后也不重连。
+pub const OBS_REQUEST_TIMEOUT_MS: u64 = 5_000;
 
 /// 任务节拍（生产恒为 [`ObsTimings::PRODUCTION`]；单测注入短值，免得一条重连用例等满 10 s 退避、
 /// 4 s 对账才察觉断线）。
@@ -82,14 +88,17 @@ struct ObsTimings {
     reconnect_min_ms: u64,
     /// `GetRecordStatus` 对账节拍（[`OBS_STATUS_POLL`]）
     status_poll: Duration,
+    /// 单条请求的应答超时（[`OBS_REQUEST_TIMEOUT_MS`]）
+    request: Duration,
 }
 
 impl ObsTimings {
-    /// 生产口径：三个常量原样。
+    /// 生产口径：各常量原样。
     const PRODUCTION: Self = Self {
         handshake: Duration::from_millis(OBS_HANDSHAKE_TIMEOUT_MS),
         reconnect_min_ms: OBS_RECONNECT_MIN_MS,
         status_poll: OBS_STATUS_POLL,
+        request: Duration::from_millis(OBS_REQUEST_TIMEOUT_MS),
     };
 }
 
@@ -674,6 +683,37 @@ fn log_connect_failure(err: &obws::error::Error, tls: bool) {
     }
 }
 
+/// 一条 OBS 请求的失败（[`obs_request`]）。
+#[derive(Debug)]
+enum ObsRequestError {
+    /// obws 报错：请求发不出去、连接已断、或 OBS 回了失败状态
+    Failed(obws::error::Error),
+    /// 超时没等到应答：对端可能已经照办，只是应答丢了
+    TimedOut(Duration),
+}
+
+impl std::fmt::Display for ObsRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(e) => write!(f, "{e}"),
+            Self::TimedOut(t) => write!(f, "{} ms 内没有应答", t.as_millis()),
+        }
+    }
+}
+
+/// 给一条 OBS 请求罩上应答超时（[`OBS_REQUEST_TIMEOUT_MS`]，计划外修复）；调用方把两种失败都按
+/// 断线处理（退出会话、退避重连），重连后按 `GetRecordStatus` 实况收敛。
+async fn obs_request<T>(
+    request: impl std::future::Future<Output = Result<T, obws::error::Error>>,
+    timeout: Duration,
+) -> Result<T, ObsRequestError> {
+    match tokio::time::timeout(timeout, request).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(ObsRequestError::Failed(e)),
+        Err(_) => Err(ObsRequestError::TimedOut(timeout)),
+    }
+}
+
 /// 一次建连的结局（IR-D-13）。
 #[derive(Debug)]
 enum ConnectOutcome<T, E> {
@@ -772,7 +812,7 @@ async fn obs_task(
                 backoff = timings.reconnect_min_ms;
                 // 断线期间没法观察对端：重连后先按实况对一次账，而不是简单清零——
                 // 如果 OBS 那头其实还在录（掉线只是 WS 抖动），这段录像仍然是我们的。
-                let active = match client.recording().status().await {
+                let active = match obs_request(client.recording().status(), timings.request).await {
                     Ok(st) => st.active,
                     Err(e) => {
                         tracing::warn!(error = %e, "OBS 重连后查录像状态失败，按未拥有处理");
@@ -786,15 +826,8 @@ async fn obs_task(
                     s.auth_error = None;
                     s.foreign_recording = foreign;
                 });
-                let exit = run_session(
-                    &client,
-                    &host,
-                    &status,
-                    &mut cmd,
-                    &mut state,
-                    timings.status_poll,
-                )
-                .await;
+                let exit =
+                    run_session(&client, &host, &status, &mut cmd, &mut state, timings).await;
                 // 断线后无法观察对端录像状态：不保留可能过时的他人录像提示
                 // （`state` 本身留着——下次重连按上面的收敛逻辑重新对账，第一拍补错过的沿）
                 status.send_modify(|s| {
@@ -841,7 +874,7 @@ async fn run_session(
     status: &watch::Sender<ObsStatus>,
     cmd: &mut mpsc::UnboundedReceiver<ObsCmd>,
     state: &mut ObsTaskState,
-    poll_every: Duration,
+    timings: ObsTimings,
 ) -> SessionExit {
     let mut stop_at: Option<Instant> = None;
     // IR2-J-04：本次连接的第一拍
@@ -849,7 +882,7 @@ async fn run_session(
 
     let mut tick = tokio::time::interval(OBS_RECONCILE_TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut poll = tokio::time::interval(poll_every);
+    let mut poll = tokio::time::interval(timings.status_poll);
     poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     loop {
@@ -861,7 +894,7 @@ async fn run_session(
             _ = cmd.recv() => {
                 if state.owned {
                     // 退出前 best-effort 停掉本端开的录像（TS settleAndDisconnect 的核心）
-                    if let Err(e) = client.recording().stop().await {
+                    if let Err(e) = obs_request(client.recording().stop(), timings.request).await {
                         tracing::warn!(error = %e, "退出前停止 OBS 录像失败");
                     }
                 }
@@ -869,7 +902,9 @@ async fn run_session(
             }
             () = tokio::time::sleep_until(stop_deadline), if stop_at.is_some() => {
                 stop_at = None;
-                if stop_recording(client, &mut state.owned, status).await.is_err() {
+                if stop_recording(client, &mut state.owned, status, timings.request)
+                    .await
+                    .is_err() {
                     return SessionExit::Disconnected;
                 }
             }
@@ -896,7 +931,9 @@ async fn run_session(
                 match action {
                     ObsRecordAction::Start => {
                         stop_at = None;
-                        if start_recording(client, &mut state.owned, status).await.is_err() {
+                        if start_recording(client, &mut state.owned, status, timings.request)
+                            .await
+                            .is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -905,7 +942,9 @@ async fn run_session(
                     }
                     ObsRecordAction::StopNow => {
                         stop_at = None;
-                        if stop_recording(client, &mut state.owned, status).await.is_err() {
+                        if stop_recording(client, &mut state.owned, status, timings.request)
+                    .await
+                    .is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -915,7 +954,7 @@ async fn run_session(
                 state.last_in_game = in_game;
             }
             _ = poll.tick() => {
-                match client.recording().status().await {
+                match obs_request(client.recording().status(), timings.request).await {
                     Ok(st) => note_record_status(st.active, &mut state.owned, status),
                     Err(e) => {
                         tracing::warn!(error = %e, "OBS GetRecordStatus 失败，按断线处理");
@@ -952,8 +991,9 @@ async fn start_recording(
     client: &Client,
     owned: &mut bool,
     status: &watch::Sender<ObsStatus>,
+    timeout: Duration,
 ) -> Result<(), ()> {
-    let active = match client.recording().status().await {
+    let active = match obs_request(client.recording().status(), timeout).await {
         Ok(st) => st.active,
         Err(e) => {
             tracing::warn!(error = %e, "OBS 开录前查状态失败");
@@ -967,13 +1007,18 @@ async fn start_recording(
         }
         return Ok(());
     }
-    match client.recording().start().await {
+    match obs_request(client.recording().start(), timeout).await {
         Ok(()) => {
             *owned = true;
             status.send_modify(|s| s.foreign_recording = false);
             Ok(())
         }
         Err(e) => {
+            if matches!(e, ObsRequestError::TimedOut(_)) {
+                // 应答可能只是丢了：先按「已开」记所有权，重连后按 GetRecordStatus 实况收敛
+                // （真没开就在那一步作废）——免得 OBS 其实开了录却被当成他人录像、终局不停
+                *owned = true;
+            }
             tracing::warn!(error = %e, "OBS StartRecord 失败");
             Err(())
         }
@@ -985,11 +1030,12 @@ async fn stop_recording(
     client: &Client,
     owned: &mut bool,
     status: &watch::Sender<ObsStatus>,
+    timeout: Duration,
 ) -> Result<(), ()> {
     if !*owned {
         return Ok(());
     }
-    match client.recording().stop().await {
+    match obs_request(client.recording().stop(), timeout).await {
         Ok(path) => {
             tracing::info!(path = %path, "OBS 录像已停止");
             *owned = false;
@@ -1526,8 +1572,9 @@ mod tests {
         port: u16,
         /// `(连接序号, requestType)`；握手完成时另发 `(序号, FAKE_CONNECTED)`。序号从 1 起
         events: tokio::sync::mpsc::UnboundedReceiver<(usize, String)>,
-        /// 发一次就断开当前连接：先发关闭帧再丢掉连接（OBS 重启 WebSocket 服务同形）
-        kick: tokio::sync::mpsc::UnboundedSender<()>,
+        /// 发一次就断开当前连接：`true` 先发关闭帧再丢掉连接（OBS 重启 WebSocket 服务同形），
+        /// `false` 直接丢掉 TCP、不发关闭帧（OBS 崩溃 / 被杀同形）
+        kick: tokio::sync::mpsc::UnboundedSender<bool>,
         /// `gated` 时第 2 条起每条连接要先拿到一张放行票才受理（测试借此卡住重连的时机）
         admit: tokio::sync::mpsc::UnboundedSender<()>,
         /// OBS 是否在录
@@ -1599,7 +1646,7 @@ mod tests {
             .expect("监听");
         let port = listener.local_addr().expect("端口").port();
         let (events_tx, events) = tokio::sync::mpsc::unbounded_channel();
-        let (kick, mut kick_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let (kick, mut kick_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
         let (admit, mut admit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let recording = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let rec = Arc::clone(&recording);
@@ -1632,8 +1679,10 @@ mod tests {
                 let _ = events_tx.send((conn, FAKE_CONNECTED.to_owned()));
                 loop {
                     tokio::select! {
-                        Some(()) = kick_rx.recv() => {
-                            let _ = ws.send(Message::close(None, "")).await;
+                        Some(graceful) = kick_rx.recv() => {
+                            if graceful {
+                                let _ = ws.send(Message::close(None, "")).await;
+                            }
                             break;
                         }
                         msg = ws.next() => {
@@ -1702,6 +1751,7 @@ mod tests {
                 handshake: Duration::from_secs(5),
                 reconnect_min_ms: 50,
                 status_poll: Duration::from_millis(200),
+                ..ObsTimings::PRODUCTION
             },
         ));
         let limit = Duration::from_secs(5);
@@ -1715,7 +1765,7 @@ mod tests {
         assert!(obs.recording.load(Ordering::SeqCst));
 
         // 断线：等本端察觉（放行票没给之前第二条连接受理不了，断开态是稳定的）
-        obs.kick.send(()).expect("断线");
+        obs.kick.send(true).expect("断线");
         let deadline = tokio::time::Instant::now() + limit;
         while status_rx.borrow().connected {
             assert!(
@@ -1743,6 +1793,60 @@ mod tests {
             "重连后要补上终局下沿，停掉本端开的录像"
         );
         assert!(!obs.recording.load(Ordering::SeqCst));
+
+        cmd_tx.send(ObsCmd::Shutdown).expect("停机");
+        tokio::time::timeout(limit, task)
+            .await
+            .expect("停机后应退出")
+            .expect("任务不 panic");
+        obs.server.abort();
+    }
+
+    /// 计划外（请求应答超时）：OBS 崩溃时对端只关 TCP、不发关闭帧，obws 此后发出的第一条请求
+    /// 永远等不到应答。旧实现没有请求超时，会话卡死在对账请求上、状态恒为「已连接」、不再重连；
+    /// 现在按 [`ObsTimings::request`] 超时后按断线处理，退避后重连。
+    #[tokio::test]
+    async fn silent_tcp_drop_times_out_the_pending_request_and_reconnects() {
+        use tokio::sync::{mpsc, watch};
+        let mut obs = fake_obs(false).await;
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let (status_tx, status_rx) = watch::channel(ObsStatus::default());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let task = super::super::runtime_handle().spawn(obs_task(
+            ep("127.0.0.1", obs.port, false),
+            String::new(),
+            host,
+            status_tx,
+            cmd_rx,
+            ObsTimings {
+                handshake: Duration::from_secs(5),
+                reconnect_min_ms: 50,
+                status_poll: Duration::from_millis(200),
+                request: Duration::from_millis(500),
+            },
+        ));
+        let limit = Duration::from_secs(5);
+        let first = next_matching(&mut obs.events, limit, |c, name| {
+            c == 1 && name == FAKE_CONNECTED
+        })
+        .await;
+        assert!(first.is_some(), "应连上");
+        let polled = next_matching(&mut obs.events, limit, |c, name| {
+            c == 1 && name == "GetRecordStatus"
+        })
+        .await;
+        assert!(polled.is_some(), "前提：会话在对账");
+        assert!(status_rx.borrow().connected);
+
+        obs.kick.send(false).expect("不发关闭帧直接断 TCP");
+        let again = next_matching(&mut obs.events, limit, |c, name| {
+            c == 2 && name == FAKE_CONNECTED
+        })
+        .await;
+        assert!(
+            again.is_some(),
+            "卡住的请求要按超时处理并重连，不能永远挂在等应答上"
+        );
 
         cmd_tx.send(ObsCmd::Shutdown).expect("停机");
         tokio::time::timeout(limit, task)
