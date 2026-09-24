@@ -167,7 +167,7 @@ pub fn build_bg_pool_vm(
     cache: &mut Option<BgPoolCache>,
 ) -> BgPoolVM {
     // B1：本局轮出的部落不该继续占着列表——它们已经不会再出现在酒馆里。
-    // 部落未知（BACON_SUBSET_* 未到）时不过滤，见 bg_minion_in_available_races。
+    // 部落未知（内存侧车没给 AvailableRaces）时不过滤，见 bg_minion_in_available_races。
     let races_key = session
         .bg_available_races
         .iter()

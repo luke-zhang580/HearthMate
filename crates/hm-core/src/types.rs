@@ -1575,7 +1575,7 @@ contract! {
         /// 本局已见随从种族集合（渐进近似）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen_races: Option<Vec<String>>,
-        /// 本局可用部落（GameEntity BACON_SUBSET_* 或内存 AvailableRaces）
+        /// 本局可用部落（内存侧车 GameState.AvailableRaces；B3-07 起日志侧不再给，侧车关闭时缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub available_races: Option<Vec<String>>,
         /// 差一张三连（场+手，不含商店）
@@ -1594,7 +1594,7 @@ contract! {
         /// 本局英雄有效生命曲线（按回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hp_curve: Option<Vec<BgHpCurvePointVM>>,
-        /// 鲍勃商店随从（控制者为 Bob）
+        /// 酒馆商店随从：商店阶段座位新进 PLAY 的随从；内存侧车读到商店时以内存为准
         #[serde(skip_serializing_if = "Option::is_none")]
         pub shop: Option<Vec<CardLiteVM>>,
         /// 官方榜命中的对手 MMR；未命中或缺网缺省

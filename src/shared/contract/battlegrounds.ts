@@ -132,7 +132,7 @@ myTrinkets?: Array<BgCardRefVM>,
  */
 seenRaces?: Array<string>, 
 /**
- * 本局可用部落（GameEntity BACON_SUBSET_* 或内存 AvailableRaces）
+ * 本局可用部落（内存侧车 GameState.AvailableRaces；B3-07 起日志侧不再给，侧车关闭时缺省）
  */
 availableRaces?: Array<string>, 
 /**
@@ -152,7 +152,7 @@ goldNext?: number, bloodGemAtk?: number, bloodGemHealth?: number,
  */
 hpCurve?: Array<BgHpCurvePointVM>, 
 /**
- * 鲍勃商店随从（控制者为 Bob）
+ * 酒馆商店随从：商店阶段座位新进 PLAY 的随从；内存侧车读到商店时以内存为准
  */
 shop?: Array<CardLiteVM>, 
 /**
