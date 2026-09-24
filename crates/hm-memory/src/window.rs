@@ -22,8 +22,12 @@ pub struct WindowFacts {
     pub has_caption: bool,
     /// IsIconic
     pub minimized: bool,
-    /// DwmGetWindowAttribute(DWMWA_CLOAKED) != 0，独占全屏的尽力特征
+    /// DwmGetWindowAttribute(DWMWA_CLOAKED) != 0：窗口被 DWM 遮蔽（另一个虚拟桌面 / UWP 挂起 /
+    /// Shell 隐藏），此刻用户看不见它
     pub cloaked: bool,
+    /// 炉石在前台，且 `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN`
+    /// （Shell 报告有 D3D 独占全屏应用在跑，IR-D-28）
+    pub d3d_fullscreen: bool,
     /// 客户区（屏幕坐标、物理像素）
     pub client: Rect,
     /// 所在显示器的 rcMonitor
@@ -182,6 +186,9 @@ mod imp {
     };
     use windows_sys::Win32::UI::HiDpi::{
         GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUERY_USER_NOTIFICATION_STATE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClientRect, GetForegroundWindow, GetWindowLongW, GetWindowRect,
@@ -359,6 +366,15 @@ mod imp {
             // SAFETY: fg 非空；`fg_pid` 是栈上 u32，函数只写它。
             unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
         }
+        // 独占全屏的可靠特征（IR-D-28）：Shell 报告「D3D 全屏应用在跑」，且前台就是炉石。
+        // DWMWA_CLOAKED 管的是虚拟桌面 / 挂起 / Shell 隐藏，与独占全屏无关
+        let d3d_fullscreen = fg_pid == pid && {
+            let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
+            // SAFETY: 出参是栈上 i32，函数只写这 4 字节、不保存指针；失败返回非 0 的 HRESULT，
+            // 按「不是独占全屏」处理。
+            let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+            hr == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN
+        };
 
         build_window(
             pid,
@@ -368,6 +384,7 @@ mod imp {
                 has_caption: style & WS_CAPTION == WS_CAPTION,
                 minimized,
                 cloaked,
+                d3d_fullscreen,
                 client,
                 monitor: monitor_rect,
             },
@@ -448,6 +465,52 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(decide_mode(&second), WindowMode::Borderless);
+    }
+
+    /// IR-D-28：`DWMWA_CLOAKED` 不是独占全屏的特征（它指虚拟桌面 / UWP 挂起 / Shell 隐藏）。
+    /// 旧判据下真正的独占全屏（不遮蔽）被判成 borderless，「悬浮层画不上去，请改无边框」的提示
+    /// 不出现；无边框炉石切到另一个虚拟桌面（被遮蔽）反被判成 fullscreen，状态页报 err。
+    /// 修后：Shell 报告 D3D 独占全屏（且炉石在前台）才是 fullscreen；被遮蔽只算「看不见」——
+    /// mode 判不出、minimized 报 true（悬浮层随之收起）。
+    #[test]
+    fn exclusive_fullscreen_is_not_judged_by_cloaking() {
+        let borderless = WindowFacts {
+            has_caption: false,
+            client: r(0, 0, 2560, 1440),
+            monitor: r(0, 0, 2560, 1440),
+            ..Default::default()
+        };
+        let exclusive = WindowFacts {
+            d3d_fullscreen: true,
+            ..borderless
+        };
+        assert_eq!(decide_mode(&exclusive), WindowMode::Fullscreen);
+        let other_desktop = WindowFacts {
+            cloaked: true,
+            ..borderless
+        };
+        assert_eq!(decide_mode(&other_desktop), WindowMode::Unknown);
+        let w = build_window(
+            3,
+            0x1,
+            r(0, 0, 2560, 1440),
+            other_desktop,
+            None,
+            96,
+            false,
+            1,
+        );
+        assert!(w.present);
+        assert_eq!(w.minimized, Some(true), "被遮蔽 = 看不见，悬浮层要收起");
+        assert_eq!(w.mode, Some(WindowMode::Unknown));
+        // 两个特征同时出现时以 Shell 的独占全屏为准（遮蔽只作「看不见」处理）
+        let both = WindowFacts {
+            cloaked: true,
+            ..exclusive
+        };
+        assert_eq!(decide_mode(&both), WindowMode::Fullscreen);
+        let w = build_window(3, 0x1, r(0, 0, 2560, 1440), both, None, 96, true, 1);
+        assert_eq!(w.minimized, Some(false));
     }
 
     #[test]
