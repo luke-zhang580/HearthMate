@@ -486,6 +486,96 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
     );
 }
 
+/// IR-A-03：离场后重连走「清场 + 快照白名单恢复」，白名单漏了我方手牌入手回合与被反制账——
+/// 整手牌入手回合被改写成重连回合（`turnsInHand` 归零），被反制的法术重新计入「本局法术」。
+#[test]
+fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
+    let mut t = tracker(vec![card("A", 11, "MINION"), card("S", 12, "SPELL")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 1,
+                current_player_id: 1,
+            },
+            zone(20, "A", 1, "DECK", "HAND"),
+            zone(21, "S", 1, "DECK", "HAND"),
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            // 对手的法术反制（奥秘 TRIGGER 里 COUNTER=1）落在我方这张法术上
+            entity_tag(21, 1, "S", "COUNTER", 1),
+            played(21, "S", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：打出照记");
+    let before = t.counters_vm().expect("对局中");
+    assert_eq!(before.my_spells_played, 0, "前置：被反制的法术不计");
+    let hand_before = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
+    assert_eq!(
+        hand_before.iter().map(|h| h.turn).collect::<Vec<_>>(),
+        vec![Some(1)],
+        "前置：A 第 1 回合入手"
+    );
+
+    // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连，快照把整手牌重放成 CREATED→HAND
+    t.on_scene(Some("HUB".into()));
+    assert!(!t.cs.game.in_game, "离场即清场");
+    t.on_scene(Some("GAMEPLAY".into()));
+    let mut replayed = zone(20, "A", 1, "CREATED", "HAND");
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        ..
+    } = &mut replayed
+    {
+        *synthesized_snapshot = Some(true);
+    }
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            replayed,
+        ],
+    );
+    assert!(t.cs.game.in_game);
+    assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：出牌历史从快照恢复");
+    let hand = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
+    assert_eq!(
+        hand.iter().map(|h| h.turn).collect::<Vec<_>>(),
+        vec![Some(1)],
+        "入手回合保留断线前的第 1 回合，不改写成重连回合"
+    );
+    assert_eq!(hand[0].turns_in_hand, Some(1), "在手 1 个游戏回合，不归零");
+    let after = t.counters_vm().expect("对局中");
+    assert_eq!(
+        after.my_spells_played, before.my_spells_played,
+        "被反制的法术不因重连重新计入本局法术"
+    );
+}
+
 /// B1-03 的反面：离场后开的是**新局**（GameEntity 头部没有 MAIN_* STEP），快照必须作废。
 #[test]
 fn b1_03_new_game_after_leaving_discards_snapshot() {
