@@ -407,38 +407,6 @@ fn arena_view_is_shared_across_frames_without_rebuild_or_copy() {
     assert_eq!(payload.as_array().map(Vec::len), Some(1));
 }
 
-/// A2-08 接线守卫：存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列）每拍经 supervisor
-/// 隔离 panic，且**不在循环里 await 云刷新**——一轮云统计 7+ 个端点顺序出网（单端点超时
-/// 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。
-/// `spawn_flush_loop` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这两点。
-#[test]
-fn store_flush_loop_is_supervised_and_never_awaits_the_cloud_round() {
-    let src = include_str!("stores.rs");
-    let body_of = |sig: &str| -> &str {
-        src.split(sig)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("找不到 {sig}"))
-    };
-    let spawn = body_of("pub fn spawn_flush_loop(");
-    assert!(
-        spawn.contains("tick_async(") && spawn.contains("LoopId::StoreFlush"),
-        "flush 循环每拍要经 supervisor.tick_async（LoopId::StoreFlush）"
-    );
-    let tick = body_of("async fn store_flush_tick(");
-    assert!(
-        !tick.contains("refresh_cloud_stats("),
-        "flush 循环里不许直接（await）跑云刷新"
-    );
-    assert!(tick.contains("spawn_constructed_cloud_refresh("));
-    let spawner = body_of("fn spawn_constructed_cloud_refresh(");
-    assert!(
-        spawner.contains("tauri::async_runtime::spawn(")
-            && spawner.contains("refresh_cloud_stats("),
-        "构筑刷新要另起任务跑"
-    );
-}
-
 /// IR2-C-05 / IR2-A-04：`get-arena-runs` 的行以契约类型 [`hm_core::ipc::ArenaRunRow`] 为准——
 /// 真实构建出的行（`build_arena_run_rows`：`ArenaRun` 各键 + 逐抓评分 + 宿主派生键）按该类型读回再
 /// 写出必须逐键相等。构建处新增 / 改名一个键而契约没跟（渲染层手写形状时 `statsContext` 就这样漂移过），
@@ -468,5 +436,37 @@ fn arena_rows_conform_to_contract() {
         first.get("picks").and_then(|p| p.as_array()).map(Vec::len),
         Some(2),
         "逐抓评分覆盖到 picks：{payload}"
+    );
+}
+
+/// A2-08 接线守卫：存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列）每拍经 supervisor
+/// 隔离 panic，且**不在循环里 await 云刷新**——一轮云统计 7+ 个端点顺序出网（单端点超时
+/// 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。
+/// `spawn_flush_loop` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这两点。
+#[test]
+fn store_flush_loop_is_supervised_and_never_awaits_the_cloud_round() {
+    let src = include_str!("stores.rs");
+    let body_of = |sig: &str| -> &str {
+        src.split(sig)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("找不到 {sig}"))
+    };
+    let spawn = body_of("pub fn spawn_flush_loop(");
+    assert!(
+        spawn.contains("tick_async(") && spawn.contains("LoopId::StoreFlush"),
+        "flush 循环每拍要经 supervisor.tick_async（LoopId::StoreFlush）"
+    );
+    let tick = body_of("async fn store_flush_tick(");
+    assert!(
+        !tick.contains("refresh_cloud_stats("),
+        "flush 循环里不许直接（await）跑云刷新"
+    );
+    assert!(tick.contains("spawn_constructed_cloud_refresh("));
+    let spawner = body_of("fn spawn_constructed_cloud_refresh(");
+    assert!(
+        spawner.contains("tauri::async_runtime::spawn(")
+            && spawner.contains("refresh_cloud_stats("),
+        "构筑刷新要另起任务跑"
     );
 }
