@@ -806,7 +806,8 @@ impl HttpOverlayIntegration {
                 }
             }
         }
-        let token_reset = self.idle.token_reset;
+        // IR-D-11：提示位取「当前」状态（在跑时在运行实例的 status 里，`idle` 那份已被清成默认）
+        let token_reset = self.status().token_reset;
         self.stop();
 
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, cfg.port));
@@ -881,13 +882,15 @@ impl HttpOverlayIntegration {
         Ok(())
     }
 
-    /// 停机（关监听、停止接受新连接）。
+    /// 停机（关监听、停止接受新连接）。「旧地址已失效」提示位跨停机保留（IR-D-11）。
     pub fn stop(&mut self) {
+        // 在跑时提示位在运行实例的 status 里（`start` 成功后 `idle` 被清成默认）
+        let token_reset = self.status().token_reset;
         if let Some(r) = self.running.take() {
             let _ = r.shutdown.send(true);
         }
         self.idle = HttpOverlayStatus {
-            token_reset: self.idle.token_reset,
+            token_reset,
             ..HttpOverlayStatus::default()
         };
     }
@@ -1494,6 +1497,41 @@ mod tests {
             assert!(st.ready, "第 {i} 次切语言后应处于就绪态");
             assert_eq!(st.bound_port, Some(port), "第 {i} 次切语言不该换端口");
         }
+        svc.stop();
+    }
+
+    /// IR-D-11：「旧地址已失效」提示位跨停机、跨换端口重启保留。旧实现 `start` 成功后把 `idle`
+    /// 清成默认，之后的 `stop` / 换端口 `start` 又从 `idle` 取值——启动前置的提示位一停就丢。
+    #[tokio::test]
+    async fn token_reset_survives_stop_and_restart() {
+        let free_port = || {
+            std::net::TcpListener::bind(("127.0.0.1", 0))
+                .and_then(|l| l.local_addr())
+                .map(|a| a.port())
+                .expect("取空闲端口")
+        };
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let mut svc = HttpOverlayIntegration::default();
+        // 与旧 `host::sync` 同序：先置提示位、再启动
+        svc.set_token_reset(true);
+        let mut cfg = HttpOverlayConfig {
+            enabled: true,
+            port: free_port(),
+            lang: Lang::ZhCn,
+            token: TOKEN.to_owned(),
+        };
+        svc.start(&cfg, &host).expect("启动");
+        assert!(svc.status().token_reset, "启动后带着提示位");
+        // 换端口：旧实例停掉、新端口重绑
+        cfg.port = free_port();
+        svc.start(&cfg, &host).expect("换端口");
+        assert!(svc.status().token_reset, "换端口重启不丢提示位");
+        svc.stop();
+        assert!(svc.status().token_reset, "停机不丢提示位");
+        // 换一个端口再开：stop() 只发关闭信号、不等旧监听释放端口（见 IR-D-09 的用例说明）
+        cfg.port = free_port();
+        svc.start(&cfg, &host).expect("再启动");
+        assert!(svc.status().token_reset, "关了再开也还在");
         svc.stop();
     }
 

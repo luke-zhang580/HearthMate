@@ -1,5 +1,5 @@
 /**
- * 设置项的展示侧元数据与口径助手（主进程与渲染层共用）。
+ * 设置项的展示侧元数据与口径助手（渲染层用；与 Rust 宿主 `crates/hm-app/src/settings.rs` 同口径）。
  *
  * Rust 宿主 `crates/hm-app/src/settings.rs` 的 `SETTING_SCHEMA` 只说每个键「是什么类型」，
  * 设置页此前把「叫什么、归哪组、用什么控件」全写死在 index.html 里，于是同一条规则在
@@ -21,6 +21,7 @@ import type {
   OverlayRatioPosKey,
   OverlaySize,
 } from './contract/index.js';
+import { utf8Bytes } from './skin.js';
 
 /**
  * 渲染进程看到的密钥占位符。IPC 写入时同值会被丢弃，防止占位符回写覆盖真实密钥。
@@ -83,6 +84,21 @@ export const OVERLAY_LAYOUT_RESET_PATCH = {
   overlaySizeOpp: { w: 280, h: -1 },
 } as const satisfies Record<OverlayPixelPosKey | OverlayRatioPosKey, OverlayPos> &
   Record<'overlaySizeDeck' | 'overlaySizeOpp', OverlaySize>;
+
+/**
+ * `prevSettingsSnapshot` 的体积上限（IR-G1c-09）：与 Rust `settings.rs:setting_json_max_bytes`
+ * 同值、同口径——**UTF-8 字节**。
+ */
+export const PREV_SETTINGS_SNAPSHOT_MAX_BYTES = 16 * 1024;
+
+/**
+ * 快照 JSON 是否在上限内（IR-G1c-09）。按 UTF-8 字节计：JS 的 `length` 是 UTF-16 码元，
+ * 中文值会少算约两倍（`'中'.repeat(6000)` → 6000 vs 18000）——渲染层以为没超，Rust 净化按字节
+ * 判超限，只丢这一个键、补丁其余照写并回 ok，「恢复上一个」就此静默失效。
+ */
+export function snapshotFitsLimit(json: string): boolean {
+  return utf8Bytes(json) <= PREV_SETTINGS_SNAPSHOT_MAX_BYTES;
+}
 
 /* ═══════════════════ 设置页行元数据（schema → UI 的「差的那一半」） ═══════════════════ */
 

@@ -44,7 +44,11 @@ import {
 } from '../../shared/skin.js';
 import type { PresetId, SkinIssue, SkinJson, UserSkinPreset } from '../../shared/skin.js';
 import { counterVisSelectValue } from '../../shared/counters.js';
-import { hsPathShapeValid, OVERLAY_LAYOUT_RESET_PATCH } from '../../shared/settingsMeta.js';
+import {
+  hsPathShapeValid,
+  OVERLAY_LAYOUT_RESET_PATCH,
+  snapshotFitsLimit,
+} from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
 import {
   UI_MODE_SHOW_KEYS,
@@ -1083,7 +1087,18 @@ function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
  */
 type SnapshotKind = 'mode' | 'skin';
 
-/** 被改动键的快照（§5.2 / §7.8「恢复上一个」；超 16KB 直接放弃，不写半截） */
+/** 快照超限：这次不保留「恢复上一个」，并告诉用户（IR-G1c-09：此前静默放弃） */
+function noteSnapshotTooLarge(): void {
+  toast(
+    'warn',
+    tOr('toast.snapshotTooLarge', 'Too many settings changed to keep an undo snapshot this time'),
+  );
+}
+
+/**
+ * 被改动键的快照（§5.2 / §7.8「恢复上一个」）。超 16 KB 直接放弃、不写半截；上限按 UTF-8 字节计，
+ * 与 Rust 净化同口径（IR-G1c-09，`snapshotFitsLimit`），超限时提示用户。
+ */
 function snapshotOf(s: AppSettings, keys: readonly string[], kind: SnapshotKind): string {
   const out: Record<string, unknown> = { __kind: kind };
   for (const key of keys) {
@@ -1091,7 +1106,9 @@ function snapshotOf(s: AppSettings, keys: readonly string[], kind: SnapshotKind)
     out[key] = settingField(s, key);
   }
   const json = JSON.stringify(out);
-  return json.length <= 16 * 1024 ? json : '{}';
+  if (snapshotFitsLimit(json)) return json;
+  noteSnapshotTooLarge();
+  return '{}';
 }
 
 /** 按 `kind` 取快照；标记不匹配（槽位是另一侧写的）一律当空，不越界读 */

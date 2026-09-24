@@ -15,8 +15,15 @@
 //!    used" 的 `warn!`。
 //! 2. TS 把 `eventSubscriptions` 设成 0（一条事件都不订阅）。`obws` 在**关闭** `events`
 //!    特性时同样发 `EventSubscription::NONE`，所以本包不启用 `events`。
-//! 3. TS 的 `WebSocket` 是全局实现，握手超时自己拿 timer 罩；`obws` 用
-//!    `ConnectConfig::connect_timeout`，这里设成同一个 [`OBS_HANDSHAKE_TIMEOUT_MS`]。
+//! 3. TS 的 `WebSocket` 是全局实现，握手超时自己拿 timer（`armHandshakeTimer`）罩住**整个**握手；
+//!    `obws` 的 `ConnectConfig::connect_timeout` 只覆盖 TCP 与 WS 升级，等 Identified / GetVersion
+//!    没有超时。所以本模块在外面再罩一层同值的 [`OBS_HANDSHAKE_TIMEOUT_MS`]，并让建连与停机
+//!    命令一起 `select!`（[`connect_or_shutdown`]，IR-D-13）——OBS 回了 Hello 之后卡住时任务不再
+//!    永远挂在连接阶段，连接期间关掉集成也能立即退出。
+//! 4. **不支持 `wss://`**（IR-D-14）：`obws` 以 `default-features = false` 编译、没开 `tls`，
+//!    拼出来的永远是 `ws://`——`wss` 地址若照常放行，要么握手永远失败、无限退避，要么对端恰好
+//!    也收明文，用户不知情地走了明文。[`parse_obs_endpoint`] 因此拒绝 `wss`（`ObsBadUrl`，
+//!    设置页的 `settings.obsHint` 写明只支持 `ws://`）。
 
 use std::{sync::Arc, time::Duration};
 
@@ -156,10 +163,13 @@ pub fn is_loopback_obs_url(raw: &str) -> bool {
 ///
 /// TS 侧把整条 URL 交给 `new WebSocket(url)`；`obws` 只收 host + port，所以这里拆一次。
 /// 没写端口时用 [`OBS_DEFAULT_PORT`]（obs-websocket 的默认值）而不是 ws 的 80。
+///
+/// **只收 `ws://`**（IR-D-14）：`obws` 没开 `tls` 特性，`wss://` 会被悄悄降成明文 `ws://`，
+/// 这里直接拒绝（调用方回 [`IntegrationError::ObsBadUrl`]），不在用户不知情时走明文。
 #[must_use]
 pub fn parse_obs_endpoint(raw: &str) -> Option<(String, u16)> {
     let u = url::Url::parse(raw.trim()).ok()?;
-    if u.scheme() != "ws" && u.scheme() != "wss" {
+    if u.scheme() != "ws" {
         return None;
     }
     let host = u.host_str()?.to_owned();
@@ -438,6 +448,7 @@ impl ObsIntegration {
             Arc::clone(host),
             status_tx,
             cmd_rx,
+            Duration::from_millis(OBS_HANDSHAKE_TIMEOUT_MS),
         ));
         self.idle = ObsStatus::default();
         self.running = Some(Running {
@@ -494,7 +505,15 @@ impl ObsIntegration {
 ///
 /// 显式跳过 `obws` 的两处版本校验：TS 版只要 obs-websocket 是 v5 就工作，
 /// 而 `obws` 0.15 要求 OBS ≥ 30.2 / 插件 ^5.5，不跳过等于把老用户挡在外面。
-async fn connect_obs(host: &str, port: u16, password: &str) -> Result<Client, obws::error::Error> {
+///
+/// `timeout` 只喂给 `obws` 的 `connect_timeout`（TCP + WS 升级）；整个握手的超时由
+/// [`connect_or_shutdown`] 在外面罩（IR-D-13）。
+async fn connect_obs(
+    host: &str,
+    port: u16,
+    password: &str,
+    timeout: Duration,
+) -> Result<Client, obws::error::Error> {
     Client::connect_with_config(ConnectConfig {
         host,
         port,
@@ -502,13 +521,48 @@ async fn connect_obs(host: &str, port: u16, password: &str) -> Result<Client, ob
         // `events` 特性未启用时 obws 自己发 EventSubscription::NONE（= OBS_EVENT_SUBSCRIPTIONS）
         event_subscriptions: None,
         broadcast_capacity: obws::client::DEFAULT_BROADCAST_CAPACITY,
-        connect_timeout: Duration::from_millis(OBS_HANDSHAKE_TIMEOUT_MS),
+        connect_timeout: timeout,
         dangerous: Some(DangerousConnectConfig {
             skip_studio_version_check: true,
             skip_websocket_version_check: true,
         }),
     })
     .await
+}
+
+/// 一次建连的结局（IR-D-13）。
+#[derive(Debug)]
+enum ConnectOutcome<T, E> {
+    /// 握手完成
+    Connected(T),
+    /// 握手失败（认证熔断 / 连不上 / 版本校验等）
+    Failed(E),
+    /// 整个握手（含等 Identified / GetVersion）超过 `timeout`：走退避重连
+    TimedOut,
+    /// 连接期间收到停机（或命令通道关闭）：任务立即退出
+    Shutdown,
+}
+
+/// 把**整个**握手罩在 `timeout` 里，并与停机命令一起 `select!`（IR-D-13）。
+///
+/// `obws` 的 `connect_timeout` 只覆盖 TCP 与 WS 升级：OBS 回了 Hello 之后不再应答时，
+/// 旧实现永远挂在 `connect_obs(..).await` 上——状态恒为「未连接」、不再重连，改设置时旧任务泄露；
+/// 连接期间关掉集成也收不到停机。`biased;` + 命令放第一位：停机与握手同时就绪时停机优先，
+/// 不会「先连上、再开录、再停」留下一段不到一秒的录像。
+async fn connect_or_shutdown<T, E>(
+    connect: impl std::future::Future<Output = Result<T, E>>,
+    timeout: Duration,
+    cmd: &mut mpsc::UnboundedReceiver<ObsCmd>,
+) -> ConnectOutcome<T, E> {
+    tokio::select! {
+        biased;
+        _ = cmd.recv() => ConnectOutcome::Shutdown,
+        res = tokio::time::timeout(timeout, connect) => match res {
+            Ok(Ok(client)) => ConnectOutcome::Connected(client),
+            Ok(Err(err)) => ConnectOutcome::Failed(err),
+            Err(_) => ConnectOutcome::TimedOut,
+        },
+    }
 }
 
 /// 连接错误 → 认证熔断原因；不是认证类返回 `None`（可重连）。
@@ -540,6 +594,8 @@ fn obws_close_code_matches_ts() -> bool {
 }
 
 /// OBS 任务主体：连接 → session → 退避重连；认证熔断则停在原地等停机。
+///
+/// `handshake_timeout` 生产恒为 [`OBS_HANDSHAKE_TIMEOUT_MS`]，单测注入短值。
 async fn obs_task(
     host_name: String,
     port: u16,
@@ -547,6 +603,7 @@ async fn obs_task(
     host: Arc<dyn IntegrationHost>,
     status: watch::Sender<ObsStatus>,
     mut cmd: mpsc::UnboundedReceiver<ObsCmd>,
+    handshake_timeout: Duration,
 ) {
     debug_assert!(
         obws_close_code_matches_ts(),
@@ -558,8 +615,14 @@ async fn obs_task(
     // （见 `ObsIntegration::start`），所有权天然不会串到别的端点。
     let mut owned = false;
     loop {
-        match connect_obs(&host_name, port, &password).await {
-            Ok(client) => {
+        let connecting = connect_obs(&host_name, port, &password, handshake_timeout);
+        match connect_or_shutdown(connecting, handshake_timeout, &mut cmd).await {
+            // IR-D-13：连接期间收到停机——还没连上，也就没有要收尾的录像
+            ConnectOutcome::Shutdown => return,
+            ConnectOutcome::TimedOut => {
+                tracing::warn!("OBS 握手超时（等不到 Identified / GetVersion），退避后重试");
+            }
+            ConnectOutcome::Connected(client) => {
                 backoff = OBS_RECONNECT_MIN_MS;
                 // 断线期间没法观察对端：重连后先按实况对一次账，而不是简单清零——
                 // 如果 OBS 那头其实还在录（掉线只是 WS 抖动），这段录像仍然是我们的。
@@ -588,7 +651,7 @@ async fn obs_task(
                     return;
                 }
             }
-            Err(err) => {
+            ConnectOutcome::Failed(err) => {
                 if let Some(reason) = classify_auth_error(&err, !password.is_empty()) {
                     tracing::warn!(?reason, "OBS 认证失败，停止重连（改密码后会重建连接）");
                     status.send_modify(|s| {
@@ -637,6 +700,8 @@ async fn run_session(
         // `stop_at` 为空时给一个远期的 deadline，让 select 分支形状保持一致
         let stop_deadline = stop_at.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
         tokio::select! {
+            // IR-D-13：停机优先——与首拍 tick 同时就绪时不再随机挑一个先跑
+            biased;
             _ = cmd.recv() => {
                 if *owned {
                     // 退出前 best-effort 停掉本端开的录像（TS settleAndDisconnect 的核心）
@@ -782,15 +847,15 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        apply_reconnect_jitter, is_loopback_obs_url, obs_auth_string,
+        apply_reconnect_jitter, connect_or_shutdown, is_loopback_obs_url, obs_auth_string,
         obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth, obs_effective_in_game,
         obs_escalate_on_latch, obs_process_allows_recording, obs_record_transition,
-        obs_should_clear_awaiting_fresh, obws_close_code_matches_ts, parse_obs_endpoint,
-        reconcile_after_reconnect, settle_awaiting_fresh, ObsConfig, ObsIntegration,
-        ObsRecordAction, ObsStatus, OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED,
-        OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS,
-        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS,
-        OBS_STOP_DELAY_MS,
+        obs_should_clear_awaiting_fresh, obs_task, obws_close_code_matches_ts, parse_obs_endpoint,
+        reconcile_after_reconnect, settle_awaiting_fresh, ConnectOutcome, ObsCmd, ObsConfig,
+        ObsIntegration, ObsRecordAction, ObsStatus, OBS_AUTH_FAILED_I18N,
+        OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT,
+        OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
+        OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
 
     /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算）。
@@ -896,6 +961,140 @@ mod tests {
         );
         assert_eq!(parse_obs_endpoint("http://127.0.0.1:4455"), None);
         assert_eq!(parse_obs_endpoint("nonsense"), None);
+    }
+
+    /// IR-D-14：`obws` 没开 `tls` 特性，`wss://` 会被悄悄拼成明文 `ws://`。解析直接拒绝，
+    /// `start()` 回 `ObsBadUrl`（本机 wss 与 opt-in 的远程 wss 都一样），不在用户不知情时走明文。
+    #[tokio::test]
+    async fn wss_is_rejected_instead_of_silently_downgraded() {
+        assert_eq!(parse_obs_endpoint("wss://h:4455"), None);
+        assert_eq!(parse_obs_endpoint("wss://127.0.0.1:4455"), None);
+        assert_eq!(parse_obs_endpoint("WSS://127.0.0.1:4455"), None);
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let mut obs = ObsIntegration::default();
+        for (url, allow_remote) in [
+            ("wss://127.0.0.1:4455", false),
+            ("wss://obs.lan:4455", true),
+        ] {
+            let err = obs
+                .start(
+                    &ObsConfig {
+                        enabled: true,
+                        url: url.to_owned(),
+                        password: "pw".to_owned(),
+                        allow_remote,
+                    },
+                    &host,
+                )
+                .expect_err("wss 不支持");
+            assert!(
+                matches!(&err, IntegrationError::ObsBadUrl(u) if u == url),
+                "{url}：{err:?}"
+            );
+            assert!(!obs.is_running(), "{url}：不得起任务");
+        }
+    }
+
+    /// IR-D-13：整个握手（不只是 TCP + WS 升级）罩在超时里；连接期间收到停机立即返回；
+    /// 停机与握手同时就绪时停机优先（`biased`）。
+    #[tokio::test]
+    async fn whole_handshake_is_bounded_and_shutdown_interrupts_it() {
+        use tokio::sync::mpsc;
+        // 1. 握手永远不完成（OBS 回了 Hello 之后不再应答）：到点判超时，而不是永远挂着
+        let (_keep, mut rx) = mpsc::unbounded_channel::<ObsCmd>();
+        let started = std::time::Instant::now();
+        let out = connect_or_shutdown(
+            std::future::pending::<Result<(), ()>>(),
+            Duration::from_millis(100),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::TimedOut), "{out:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // 2. 连接期间收到停机：立即返回
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(ObsCmd::Shutdown).expect("发送");
+        let out = connect_or_shutdown(
+            std::future::pending::<Result<(), ()>>(),
+            Duration::from_secs(3600),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::Shutdown), "{out:?}");
+        // 3. 停机与握手同时就绪：停机优先
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(ObsCmd::Shutdown).expect("发送");
+        let out = connect_or_shutdown(
+            std::future::ready(Ok::<u8, ()>(7)),
+            Duration::from_secs(1),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::Shutdown), "{out:?}");
+        // 4. 命令通道已关闭（发送端随 `Running` 一起 drop）同样视为停机
+        let (tx, mut rx) = mpsc::unbounded_channel::<ObsCmd>();
+        drop(tx);
+        let out = connect_or_shutdown(
+            std::future::pending::<Result<(), ()>>(),
+            Duration::from_secs(3600),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::Shutdown), "{out:?}");
+        // 5. 正常完成 / 失败原样带回
+        let (_keep, mut rx) = mpsc::unbounded_channel::<ObsCmd>();
+        let out = connect_or_shutdown(
+            std::future::ready(Ok::<u8, ()>(7)),
+            Duration::from_secs(1),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::Connected(7)), "{out:?}");
+        let out = connect_or_shutdown(
+            std::future::ready(Err::<u8, &str>("refused")),
+            Duration::from_secs(1),
+            &mut rx,
+        )
+        .await;
+        assert!(matches!(out, ConnectOutcome::Failed("refused")), "{out:?}");
+    }
+
+    /// IR-D-13 端到端：假 OBS 收下 TCP 连接后一个字节都不回（握手卡住）。连接期间发停机，
+    /// 任务要立即退出——旧实现 `connect_obs(..).await` 不与命令一起 select，要等满握手超时。
+    #[tokio::test]
+    async fn obs_task_exits_on_shutdown_while_handshake_is_stuck() {
+        use tokio::sync::{mpsc, watch};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        let fake_obs = super::super::runtime_handle().spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                held.push(sock);
+            }
+        });
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let (status_tx, status_rx) = watch::channel(ObsStatus::default());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let task = super::super::runtime_handle().spawn(obs_task(
+            "127.0.0.1".to_owned(),
+            port,
+            String::new(),
+            host,
+            status_tx,
+            cmd_rx,
+            Duration::from_secs(60),
+        ));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!task.is_finished(), "前提：任务卡在握手阶段");
+        assert!(!status_rx.borrow().connected);
+        cmd_tx.send(ObsCmd::Shutdown).expect("发送停机");
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("连接期间收到停机要立即退出，不能等满握手超时")
+            .expect("任务不 panic");
+        fake_obs.abort();
     }
 
     #[test]

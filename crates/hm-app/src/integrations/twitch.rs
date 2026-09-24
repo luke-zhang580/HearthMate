@@ -379,6 +379,45 @@ pub fn twitch_next_reconnect_delay(
     (delay_ms, (base * 2).min(max_ms))
 }
 
+/// 重连退避的状态（IR-D-10）：从未入房的连续失败按 [`twitch_next_reconnect_delay`] 翻倍、
+/// 封顶 [`TWITCH_RECONNECT_MAX_MS`]；**某次 session 曾入房成功，下一次重连就回到下限**。
+///
+/// TS 在 `setConnected(true)` 里把 `reconnectDelayMs` 复位成 `RECONNECT_MIN_MS`；OBS 在
+/// `obs_task` 连上时同样复位。移植时 Rust 只在任务开头设了一次初值、入房后从不复位——
+/// 常驻数日、经历几次睡眠唤醒后，之后每次断线都要等 4–5 min 才重连。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwitchBackoff {
+    /// 下一次等待的基数（抖动前）
+    base_ms: u64,
+}
+
+impl Default for TwitchBackoff {
+    fn default() -> Self {
+        Self {
+            base_ms: TWITCH_RECONNECT_MIN_MS,
+        }
+    }
+}
+
+impl TwitchBackoff {
+    /// 一次 session 结束后该等多久（含 ±15% 抖动），并推进下一档基数。
+    ///
+    /// `joined`：这次 session 曾入房（001 + 目标频道 JOIN 都到齐）。`random` 取 `[0, 1)`。
+    pub fn after_session(&mut self, joined: bool, random: f64) -> u64 {
+        if joined {
+            self.base_ms = TWITCH_RECONNECT_MIN_MS;
+        }
+        let (delay, next) = twitch_next_reconnect_delay(
+            self.base_ms,
+            random,
+            TWITCH_RECONNECT_MIN_MS,
+            TWITCH_RECONNECT_MAX_MS,
+        );
+        self.base_ms = next;
+        delay
+    }
+}
+
 /// 每命令冷却判定（`twitchBot.ts:502`）：距上次回复 `< COOLDOWN_MS` 就不回。
 ///
 /// `elapsed` 是距上次回复的时长；从未回复过为 `None`（放行）。
@@ -639,9 +678,11 @@ async fn twitch_task(
             return;
         }
     };
-    let mut backoff = TWITCH_RECONNECT_MIN_MS;
+    let mut backoff = TwitchBackoff::default();
     loop {
-        let exit = run_session(&cfg, &host, &status, &mut cmd, &tls).await;
+        // IR-D-10：本次 session 是否曾入房——入过房，下一次重连回到最小退避
+        let mut joined = false;
+        let exit = run_session(&cfg, &host, &status, &mut cmd, &tls, &mut joined).await;
         status.send_modify(|s| s.connected = false);
         match exit {
             SessionExit::Shutdown => return,
@@ -652,13 +693,7 @@ async fn twitch_task(
             }
             SessionExit::Disconnected => {}
         }
-        let (delay, next) = twitch_next_reconnect_delay(
-            backoff,
-            rand::random::<f64>(),
-            TWITCH_RECONNECT_MIN_MS,
-            TWITCH_RECONNECT_MAX_MS,
-        );
-        backoff = next;
+        let delay = backoff.after_session(joined, rand::random::<f64>());
         tokio::select! {
             () = tokio::time::sleep(Duration::from_millis(delay)) => {}
             _ = cmd.recv() => return,
@@ -667,12 +702,16 @@ async fn twitch_task(
 }
 
 /// 一次完整的连接 + 登录 + 服务循环。
+///
+/// `connected` 是出参：001 + 目标频道 JOIN 到齐时置真，session 结束后调用方据此判断
+/// 「这次曾入房」（IR-D-10：入过房的下一次重连回到最小退避）。
 async fn run_session(
     cfg: &NormalizedConfig,
     host: &Arc<dyn IntegrationHost>,
     status: &watch::Sender<TwitchStatus>,
     cmd: &mut mpsc::UnboundedReceiver<TwitchCmd>,
     tls: &Arc<tokio_rustls::rustls::ClientConfig>,
+    connected: &mut bool,
 ) -> SessionExit {
     use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
 
@@ -715,7 +754,7 @@ async fn run_session(
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0_u8; 4096];
     let mut authenticated = false;
-    let mut connected = false;
+    *connected = false;
     let mut last_deck: Option<Instant> = None;
     let mut last_wr: Option<Instant> = None;
 
@@ -730,7 +769,7 @@ async fn run_session(
     loop {
         tokio::select! {
             _ = cmd.recv() => return SessionExit::Shutdown,
-            () = tokio::time::sleep_until(login_deadline), if !connected => {
+            () = tokio::time::sleep_until(login_deadline), if !*connected => {
                 tracing::warn!("Twitch 登录超时（等不到 001 / JOIN）");
                 return SessionExit::Disconnected;
             }
@@ -760,7 +799,7 @@ async fn run_session(
                 for line in take_irc_lines(&mut buf, &chunk[..n], MAX_IRC_BUF) {
                     match handle_line(
                         &line, cfg, host, status, &mut writer,
-                        &mut authenticated, &mut connected, &mut last_deck, &mut last_wr,
+                        &mut authenticated, &mut *connected, &mut last_deck, &mut last_wr,
                     ).await {
                         Ok(()) => {}
                         Err(exit) => return exit,
@@ -873,7 +912,7 @@ mod tests {
         normalize_irc_name, normalize_oauth_token, parse_irc_line, sanitize_outbound_message,
         strip_control_and_space, take_irc_lines, twitch_deck_share, twitch_next_reconnect_delay,
         twitch_reply_format, BotCommand, IrcLine, IrcWriter, NormalizedConfig, SessionExit,
-        TwitchConfig, TwitchDeckShare, TwitchIntegration, TwitchStatus, MAX_IRC_BUF,
+        TwitchBackoff, TwitchConfig, TwitchDeckShare, TwitchIntegration, TwitchStatus, MAX_IRC_BUF,
         MAX_PRIVMSG_LEN, TWITCH_COOLDOWN_MS, TWITCH_IDLE_TIMEOUT_MS, TWITCH_LOGIN_TIMEOUT_MS,
         TWITCH_PING_INTERVAL_MS, TWITCH_RECONNECT_MAX_MS, TWITCH_RECONNECT_MIN_MS,
         TWITCH_TLS_TIMEOUT_MS,
@@ -1198,6 +1237,36 @@ mod tests {
                 TWITCH_RECONNECT_MAX_MS
             ),
             (345_000, 300_000)
+        );
+    }
+
+    /// IR-D-10：入房成功后的下一次重连回到最小退避（TS `setConnected(true)` 复位）；从未入房的
+    /// 连续失败仍然翻倍、封顶 5 min。旧实现入房后从不复位：常驻数日后每次断线都等 4–5 min。
+    #[test]
+    fn backoff_resets_after_a_joined_session() {
+        let within_min = |delay: u64| {
+            let min = TWITCH_RECONNECT_MIN_MS as f64;
+            (min * 0.85..=min * 1.15).contains(&(delay as f64))
+        };
+        // 连续 6 次「入房成功后断线」：每次等待都落在 10 s ±15%
+        let mut backoff = TwitchBackoff::default();
+        for (round, random) in [0.0, 0.99, 0.5, 0.2, 0.8, 0.999].into_iter().enumerate() {
+            let delay = backoff.after_session(true, random);
+            assert!(within_min(delay), "第 {round} 次入房后断线等了 {delay} ms");
+        }
+        // 从未入房的连续失败：翻倍并封顶（抖动取中值，等待 = 基数）
+        let mut backoff = TwitchBackoff::default();
+        let waits: Vec<u64> = (0..8).map(|_| backoff.after_session(false, 0.5)).collect();
+        assert_eq!(
+            waits,
+            vec![10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000, 300_000]
+        );
+        // 退到封顶之后一次入房成功：下一次又回到 10 s
+        assert!(within_min(backoff.after_session(true, 0.5)));
+        assert_eq!(
+            backoff.after_session(false, 0.5),
+            20_000,
+            "之后的失败从下限重新翻倍"
         );
     }
 

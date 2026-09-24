@@ -546,9 +546,17 @@ fn percent_decode(s: &str) -> Option<String> {
 }
 
 /// JSON 文本键（TS `sanitizeSettingJson`）：必须可解析且顶层是对象，受体积上限约束。
+///
+/// 上限按 **UTF-8 字节**计（IR-G1c-09；渲染层 `shared/settingsMeta.ts:snapshotFitsLimit` 同口径）。
+/// 超限只丢这一个键、补丁其余照写——所以这里记一条 `warn!`，不再静默丢弃。
 fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
     let s = value.as_str()?;
-    if s.len() > setting_json_max_bytes(key) {
+    let max = setting_json_max_bytes(key);
+    if s.len() > max {
+        tracing::warn!(
+            "[settings] {key} 超过 {max} 字节上限（UTF-8，实为 {} 字节），本次丢弃该键",
+            s.len()
+        );
         return None;
     }
     let text = if s.trim().is_empty() { "{}" } else { s.trim() };
@@ -612,6 +620,42 @@ pub fn sanitize_counter_modes(value: &Value) -> Option<Value> {
         }
     }
     Some(Value::Object(out))
+}
+
+/// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21，B4-18 / D-14 的嵌套层）。
+///
+/// [`sanitize_counter_modes`] 只遍历本构建的默认表，新版本新增的计数器 id 在旧构建里被丢掉，
+/// 任何一次保存都会把它们删掉——用户在新版里把某个新计数器设成 never，回退旧版保存一次再升级
+/// 回来，该项被重置为 auto。`CounterModes` 以枚举为键、放不进内存数据，所以侧存在
+/// [`SettingsStore`] 里、落盘时并回（[`merge_unknown_counter_modes`]）。只收对象形态的项。
+#[must_use]
+pub fn collect_unknown_counter_modes(raw: &Map<String, Value>) -> Map<String, Value> {
+    let Some(modes) = raw.get("counterModes").and_then(Value::as_object) else {
+        return Map::new();
+    };
+    let Ok(Value::Object(known)) = serde_json::to_value(hm_core::types::default_counter_modes())
+    else {
+        return Map::new();
+    };
+    modes
+        .iter()
+        .filter(|(id, row)| !known.contains_key(id.as_str()) && row.is_object())
+        .map(|(id, row)| (id.clone(), row.clone()))
+        .collect()
+}
+
+/// 把侧存的未知计数器 id 并回落盘体的 `counterModes`（IR-D-21）；本构建认识的 id 以内存值为准。
+pub fn merge_unknown_counter_modes(body: &mut Map<String, Value>, unknown: &Map<String, Value>) {
+    if unknown.is_empty() {
+        return;
+    }
+    if let Some(Value::Object(modes)) = body.get_mut("counterModes") {
+        for (id, row) in unknown {
+            if !modes.contains_key(id) {
+                modes.insert(id.clone(), row.clone());
+            }
+        }
+    }
 }
 
 /// 设置补丁净化的核心（TS `sanitizeSettings`）。
@@ -738,14 +782,18 @@ pub fn redact_settings(mut s: Value) -> Value {
     s
 }
 
-/// URL 的 authority 段里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
+/// URL 里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
 /// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
+///
+/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18）：记号到第一个空白为止，
+/// 密码里含 `/`、`?`、`#` 时 userinfo 延伸到最后一个 `@`——旧实现在第一个 `/?#` 处截 authority，
+/// `http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
 fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
     let start = url.find("://").map_or(0, |p| p + 3);
-    let end = url[start..]
-        .find(['/', '?', '#'])
+    let limit = url[start..]
+        .find(char::is_whitespace)
         .map_or(url.len(), |i| start + i);
-    url[start..end].rfind('@').map(|at| (start, start + at + 1))
+    crate::logging::url_userinfo_at(url, start, limit).map(|at| (start, at + 1))
 }
 
 /// 剥掉 URL 里的账号密码（E1-09）：`http://user:pass@proxy:8080` → `http://proxy:8080`。
@@ -1210,6 +1258,8 @@ pub struct SettingsWrite {
     secrets: Arc<dyn SecretStore>,
     data: Map<String, Value>,
     future_unknown: Map<String, Value>,
+    /// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21）
+    counter_modes_unknown: Map<String, Value>,
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
     synced_secrets: BTreeMap<String, String>,
@@ -1235,6 +1285,9 @@ pub struct SettingsWriteDone {
     rollback: Option<SetRollback>,
     /// 这次落盘时的脏密钥（成功后只清这些）
     written_dirty: BTreeMap<String, ()>,
+    /// 失败时：凭据后端已被本次改写、又没能补偿回去的密钥（IR-D-20）——记账时从同步缓存里
+    /// 移除，下一次保存按内存值重写
+    unsynced: Vec<String>,
 }
 
 impl SettingsWriteDone {
@@ -1247,23 +1300,35 @@ impl SettingsWriteDone {
 
 impl SettingsWrite {
     /// 做 IO（**在 `Ctx` 锁外调**）：密钥进凭据管理器、`settings.json` 原子写。
+    ///
+    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件没写成（或第二个密钥写失败）时，
+    /// 已经改写的后端条目按写入前确定存着的值补回去；补偿不了的交给记账从同步缓存里移除——
+    /// 否则内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是这个值」
+    /// 而跳过重写，重启读到的是那个「没保存上」的新值。
     #[must_use]
     pub fn run(self) -> SettingsWriteDone {
-        let result = self.persist();
+        let mut touched = Vec::new();
+        let result = self.persist(&mut touched);
+        let unsynced = if result.is_err() {
+            self.compensate_secrets(&touched)
+        } else {
+            Vec::new()
+        };
         SettingsWriteDone {
             result,
             rollback: self.rollback,
             written_dirty: self.dirty_secrets,
+            unsynced,
         }
     }
 
-    fn persist(&self) -> Result<WrittenSecrets, SettingsError> {
+    fn persist(&self, touched: &mut Vec<String>) -> Result<WrittenSecrets, SettingsError> {
         if self.load_failed {
             return Err(SettingsError::LoadFailed);
         }
         #[cfg(test)]
         io_probe::note();
-        let (body, next_secrets, next_synced) = self.persist_payload()?;
+        let (body, next_secrets, next_synced) = self.persist_payload(touched)?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
             .map_err(|e| SettingsError::Write(e.to_string()))?;
         write_settings_file(&self.file, text.as_bytes())
@@ -1271,11 +1336,45 @@ impl SettingsWrite {
         Ok((next_secrets, next_synced))
     }
 
+    /// 落盘失败后把本次改写过的凭据后端条目补回写入前的值（IR-D-20）。返回补偿不了的键。
+    ///
+    /// 写入前的值：同步缓存里有 → 那就是后端里确定存着的明文；缓存里没有、盘上也不是
+    /// `keyring:v1:` 占位（空 / 明文 / Electron 密文）→ 写入前后端里没有这一项，删掉；
+    /// 盘上是占位却不知道原值（加载时后端读失败）→ 补偿不了。
+    fn compensate_secrets(&self, touched: &[String]) -> Vec<String> {
+        let mut unsynced = Vec::new();
+        for key in touched {
+            let previous = match self.synced_secrets.get(key) {
+                Some(v) => Some(v.as_str()),
+                None if !self
+                    .persisted_secrets
+                    .get(key)
+                    .is_some_and(|v| v.starts_with(KEYRING_SECRET_PREFIX)) =>
+                {
+                    Some("")
+                }
+                None => None,
+            };
+            match previous.map(|v| self.secrets.set(key, v)) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    tracing::warn!("[settings] 落盘失败后补偿凭据失败 {key}：{e}");
+                    unsynced.push(key.clone());
+                }
+                None => {
+                    tracing::warn!("[settings] 落盘失败，凭据 {key} 写入前的值未知，下次保存重写");
+                    unsynced.push(key.clone());
+                }
+            }
+        }
+        unsynced
+    }
+
     /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
     ///
     /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
-    /// 已空又被清空一次的也不再删第二遍。
-    fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
+    /// 已空又被清空一次的也不再删第二遍。`touched` 记下本次真的改写了后端的键（IR-D-20）。
+    fn persist_payload(&self, touched: &mut Vec<String>) -> Result<PersistPayload, SettingsError> {
         let mut persisted = self.data.clone();
         let mut next_secrets = BTreeMap::new();
         let mut next_synced = self.synced_secrets.clone();
@@ -1292,6 +1391,7 @@ impl SettingsWrite {
                 // 读不出来产生的运行时空值 ≠ 用户主动清空
                 if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
                     self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    touched.push(key.to_string());
                     next_synced.remove(key);
                     String::new()
                 } else if dirty {
@@ -1308,6 +1408,7 @@ impl SettingsWrite {
             } else {
                 match self.secrets.set(key, &plain) {
                     Ok(()) => {
+                        touched.push(key.to_string());
                         next_synced.insert(key.to_string(), plain.clone());
                         placeholder
                     }
@@ -1326,6 +1427,8 @@ impl SettingsWrite {
         for (k, v) in persisted {
             body.insert(k, v);
         }
+        // IR-D-21：新版本加的计数器 id 原样写回
+        merge_unknown_counter_modes(&mut body, &self.counter_modes_unknown);
         Ok((body, next_secrets, next_synced))
     }
 }
@@ -1374,6 +1477,8 @@ pub struct SettingsStore {
     synced_secrets: BTreeMap<String, String>,
     /// 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回
     future_unknown: Map<String, Value>,
+    /// 盘上 `counterModes` 里本构建不认识的计数器 id；保存时并回（IR-D-21）
+    counter_modes_unknown: Map<String, Value>,
     load_failed: bool,
     load_failed_at: Option<i64>,
     corrupt_backup: Option<String>,
@@ -1427,6 +1532,7 @@ impl SettingsStore {
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
             future_unknown: Map::new(),
+            counter_modes_unknown: Map::new(),
             load_failed: false,
             load_failed_at: None,
             corrupt_backup: None,
@@ -1511,6 +1617,8 @@ impl SettingsStore {
         } else {
             collect_unknown_settings(&migrated.data)
         };
+        // IR-D-21：嵌套一层——`counterModes` 里新版本新增的计数器 id 同样保留
+        store.counter_modes_unknown = collect_unknown_counter_modes(&migrated.data);
 
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
         let needs_write = fresh || migrated.migrated || store.has_plaintext_secret();
@@ -1806,6 +1914,7 @@ impl SettingsStore {
             secrets: Arc::clone(&self.secrets),
             data: self.data.clone(),
             future_unknown: self.future_unknown.clone(),
+            counter_modes_unknown: self.counter_modes_unknown.clone(),
             persisted_secrets: self.persisted_secrets.clone(),
             dirty_secrets: self.dirty_secrets.clone(),
             synced_secrets: self.synced_secrets.clone(),
@@ -1830,7 +1939,12 @@ impl SettingsStore {
             result,
             rollback,
             written_dirty,
+            unsynced,
         } = done;
+        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存必须按内存值重写
+        for key in &unsynced {
+            self.synced_secrets.remove(key);
+        }
         match result {
             Ok(written) => {
                 self.commit_written(written, &written_dirty);
@@ -1893,6 +2007,10 @@ impl SettingsStore {
     /// 就地落盘（启动期的机会主义回写用）：失败不回滚、不记账，由调用方处理。
     fn save(&mut self) -> Result<(), SettingsError> {
         let done = self.write_job(None).run();
+        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存按内存值重写
+        for key in &done.unsynced {
+            self.synced_secrets.remove(key);
+        }
         let written = done.result?;
         self.commit_written(written, &done.written_dirty);
         Ok(())
@@ -2497,6 +2615,53 @@ mod tests {
         );
         let stored = sanitize_stored_settings(&json!({"proxyUrl": "https://a:b@p.lan:3128"}));
         assert_eq!(stored["proxyUrl"], json!("https://p.lan:3128"));
+    }
+
+    /// IR-D-18：明文密码里含 `#`、`?`、`/` 时，写入剥离与诊断包打码同样生效。旧实现按第一个
+    /// `/?#` 截 authority、找不到 `@`，三种输入都原样通过（密码明文落盘、下发、带进诊断包）。
+    #[test]
+    fn url_userinfo_with_delimiters_in_password_is_stripped_and_masked() {
+        for (input, stripped, masked) in [
+            ("http://bob:p#ss@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:p?ss@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:pa/ss@h:1", "http://h:1", "http://***@h:1"),
+        ] {
+            assert_eq!(super::strip_url_userinfo(input), stripped, "{input}");
+            assert_eq!(super::mask_url_userinfo(input), masked, "{input}");
+            assert_eq!(
+                patch(json!({ "proxyUrl": input }))["proxyUrl"],
+                json!(stripped)
+            );
+            let diag = super::redact_settings_for_diagnostics(json!({ "obsUrl": input }));
+            assert_eq!(diag["obsUrl"], json!(masked), "{input}");
+        }
+        // 端口后面是路径：`@` 在路径 / 查询里，不是 userinfo
+        for keep in ["http://proxy.lan:8080/path?a=b@c", "socks5://10.0.0.1:1080"] {
+            assert_eq!(super::strip_url_userinfo(keep), keep);
+            assert_eq!(super::mask_url_userinfo(keep), keep);
+        }
+    }
+
+    /// IR-G1c-09：JSON 文本键的上限按 UTF-8 字节计（渲染层 `snapshotFitsLimit` 同口径）。
+    /// `'中'.repeat(6000)` 的快照 UTF-16 只有 6008 个码元、UTF-8 却有 18008 字节：超限，丢这一个键。
+    #[test]
+    fn json_setting_limit_counts_utf8_bytes() {
+        let snapshot = |n: usize| json!({ "k": "中".repeat(n) }).to_string();
+        let small = snapshot(5_458); // 8 + 3×5458 = 16382 字节
+        assert!(small.len() <= 16 * 1024);
+        assert_eq!(
+            patch(json!({ "prevSettingsSnapshot": small.clone(), "showGrave": false }))
+                ["prevSettingsSnapshot"],
+            json!(small)
+        );
+        let big = snapshot(6_000);
+        assert!(big.chars().count() < 16 * 1024 && big.len() > 16 * 1024);
+        let out = patch(json!({ "prevSettingsSnapshot": big, "showGrave": false }));
+        assert!(
+            !out.contains_key("prevSettingsSnapshot"),
+            "超限只丢这一个键"
+        );
+        assert_eq!(out["showGrave"], json!(false), "补丁其余照写");
     }
 
     /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
@@ -3321,6 +3486,195 @@ mod tests {
         let (again, _) = counting_store_in(dir.path());
         assert_eq!(again.text("twitchOauth"), "oauth:new");
         assert_eq!(again.text("obsPassword"), "");
+    }
+
+    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件写失败时后端要补回写入前的值——
+    /// 旧实现不补偿：内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是
+    /// 这个值」而跳过重写，重启读到的是那条「保存失败」的新令牌。清空密钥同理。
+    #[test]
+    fn failed_settings_write_restores_the_secret_backend() {
+        use super::SecretStore as _;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        {
+            let mut s = store_in(dir.path());
+            s.set(&patch(
+                json!({"twitchOauth": "oauth:old", "obsPassword": "pw"}),
+            ))
+            .expect("写盘");
+            // settings.json 被同名目录占住：原子写的 rename 必失败
+            std::fs::remove_file(&file).expect("删文件");
+            std::fs::create_dir(&file).expect("占位目录");
+            assert!(s.set(&patch(json!({"twitchOauth": "oauth:new"}))).is_err());
+            assert!(
+                s.set(&patch(json!({"obsPassword": ""}))).is_err(),
+                "清空也失败"
+            );
+            let backend = FileSecretStore::new(dir.path());
+            assert_eq!(
+                backend.get("twitchOauth").expect("读后端").as_deref(),
+                Some("oauth:old"),
+                "写失败后后端要补回旧值"
+            );
+            assert_eq!(
+                backend.get("obsPassword").expect("读后端").as_deref(),
+                Some("pw"),
+                "清空失败后后端要补回旧值"
+            );
+            assert_eq!(s.text("twitchOauth"), "oauth:old", "内存已回滚");
+            std::fs::remove_dir(&file).expect("移除占位");
+            // 之后别的设置保存成功
+            s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        }
+        let again = store_in(dir.path());
+        assert_eq!(
+            again.text("twitchOauth"),
+            "oauth:old",
+            "重启读到的是保存成功的值"
+        );
+        assert_eq!(again.text("obsPassword"), "pw");
+    }
+
+    /// 补偿写也失败的后端：第 `fail_from` 次起的 `set` 一律失败（IR-D-20）。
+    #[derive(Debug)]
+    struct FlakySecrets {
+        inner: FileSecretStore,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        fail_from: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl super::SecretStore for FlakySecrets {
+        fn backend(&self) -> &'static str {
+            "flaky"
+        }
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let n = self.calls.fetch_add(1, SeqCst) + 1;
+            if n >= self.fail_from.load(SeqCst) {
+                return Err(format!("第 {n} 次写被拒"));
+            }
+            self.inner.set(key, value)
+        }
+    }
+
+    /// IR-D-20 的兜底：补偿写也失败时，把这个密钥从同步缓存里移除，下一次成功保存按内存值重写。
+    #[test]
+    fn uncompensated_secret_is_rewritten_by_the_next_save() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fail_from = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let mut s = SettingsStore::load(
+            file.clone(),
+            Box::new(FlakySecrets {
+                inner: FileSecretStore::new(dir.path()),
+                calls: Arc::clone(&calls),
+                fail_from: Arc::clone(&fail_from),
+            }),
+            1_700_000_000_000,
+        );
+        s.set(&patch(json!({"twitchOauth": "oauth:old"})))
+            .expect("写盘");
+        std::fs::remove_file(&file).expect("删文件");
+        std::fs::create_dir(&file).expect("占位目录");
+        // 下一次写（新令牌）成功进后端，紧跟着的补偿写被拒
+        fail_from.store(calls.load(SeqCst) + 2, SeqCst);
+        assert!(s.set(&patch(json!({"twitchOauth": "oauth:new"}))).is_err());
+        fail_from.store(usize::MAX, SeqCst);
+        std::fs::remove_dir(&file).expect("移除占位");
+        let before = calls.load(SeqCst);
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        assert_eq!(
+            calls.load(SeqCst),
+            before + 1,
+            "同步缓存已作废：按内存值重写一次"
+        );
+        drop(s);
+        let again = store_in(dir.path());
+        assert_eq!(again.text("twitchOauth"), "oauth:old");
+    }
+
+    /// IR-D-21（R2）：`counterModes` 里新版本新增的计数器 id，旧构建保存时原样写回。旧实现
+    /// 只保住了顶层未知键：用户在新版里把某个新计数器设成 never，回退到旧版保存一次再升级回来，
+    /// 该项被重置为 auto。未知 id 不进内存、不下发渲染层；本构建认识的 id 以内存值为准。
+    #[test]
+    fn unknown_counter_ids_survive_a_save_by_an_older_build() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let known = sanitize_counter_modes(&json!({}))
+            .expect("对象")
+            .as_object()
+            .expect("对象")
+            .keys()
+            .next()
+            .expect("至少一项")
+            .clone();
+        std::fs::write(
+            &file,
+            json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "counterModes": {
+                    &known: {"mine": "never", "opp": "always"},
+                    "futureCounter": {"mine": "never", "opp": "auto"},
+                },
+            })
+            .to_string(),
+        )
+        .expect("写夹具");
+        let read_back = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json")
+        };
+        let mut s = store_in(dir.path());
+        assert!(
+            s.raw()["counterModes"].get("futureCounter").is_none(),
+            "未知 id 不进内存"
+        );
+        assert!(s.redacted()["counterModes"].get("futureCounter").is_none());
+        assert_eq!(
+            s.raw()["counterModes"][&known],
+            json!({"mine": "never", "opp": "always"})
+        );
+
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        let v = read_back();
+        assert_eq!(
+            v["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"}),
+            "旧构建保存一次，新版本的计数器 id 仍在"
+        );
+        assert_eq!(
+            v["counterModes"][&known],
+            json!({"mine": "never", "opp": "always"})
+        );
+
+        // 在旧构建里改了认识的 id：以内存值为准，未知 id 照旧保留
+        s.set(&patch(
+            json!({"counterModes": { &known: {"mine": "auto", "opp": "auto"} }}),
+        ))
+        .expect("写盘");
+        let v = read_back();
+        assert_eq!(
+            v["counterModes"][&known],
+            json!({"mine": "auto", "opp": "auto"})
+        );
+        assert_eq!(
+            v["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"})
+        );
+
+        // 再加载、再保存（往返）
+        drop(s);
+        let mut again = store_in(dir.path());
+        again.set(&patch(json!({"showGrave": true}))).expect("写盘");
+        assert_eq!(
+            read_back()["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"})
+        );
     }
 
     /// AR-11 的反面：盘上还是明文（老形态）时，第一次保存必须把它搬进凭据后端。

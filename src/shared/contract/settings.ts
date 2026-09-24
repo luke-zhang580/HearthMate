@@ -296,7 +296,7 @@ bgMmrSlice: BgMmrSlice,
  */
 bgTimeSlice: BgTimeSlice, 
 /**
- * 竞技场云统计时间窗（白名单；上游实测仅这两档，见 cloudSlices.ARENA_TIME_SLICES）
+ * 竞技场云统计时间窗（白名单五档，见 hm-data `cloud::slices::ARENA_TIME_SLICES`）
  */
 arenaTimeSlice: ArenaTimeSlice, 
 /**
@@ -382,11 +382,11 @@ onboardingDone: boolean,
  */
 onboardingStep: number, 
 /**
- * 信息量档位；老用户迁移为 'all'（不改现状）
+ * 信息量档位；老用户由 v2→v3 迁移落 'expert'（不改现状）
  */
 uiMode: UiMode, 
 /**
- * 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚
+ * 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
  */
 prevSettingsSnapshot: string, 
 /**

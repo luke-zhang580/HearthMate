@@ -3,7 +3,7 @@ import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
-import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
+import { maskedHttpOverlayUrl, snapshotFitsLimit } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -786,8 +786,17 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
     const snapshot: Record<string, unknown> = { __kind: 'mode' };
     for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
     const json = JSON.stringify(snapshot);
-    // 上限由 SETTING_JSON_MAX_BYTES.prevSettingsSnapshot 定（16KB）；超了就不写，宁可不能回滚
-    if (json.length <= 16 * 1024) patch.prevSettingsSnapshot = json;
+    // 上限 16 KB，按 UTF-8 字节计、与 Rust 净化同口径（IR-G1c-09）；超了就不写，宁可不能回滚，
+    // 但要让用户知道「恢复上次设置」这次不可用
+    if (snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
+    else
+      toast(
+        'warn',
+        tOr(
+          'toast.snapshotTooLarge',
+          'Too many settings changed to keep an undo snapshot this time',
+        ),
+      );
   }
   await withButtonLoading(btn, async () => {
     await writeSetting(patch);

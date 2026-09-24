@@ -234,8 +234,8 @@ pub enum IntegrationError {
     /// OBS 地址不是本机且未 opt-in `obsAllowRemote`（A-18）。
     #[error("OBS 地址非本机且未开启 obsAllowRemote：{0}")]
     ObsRemoteBlocked(String),
-    /// OBS 地址不是合法的 `ws://host:port`。
-    #[error("OBS 地址无法解析为 ws/wss 端点：{0}")]
+    /// OBS 地址不是合法的 `ws://host:port`（`wss://` 不支持：obws 未开 `tls`，IR-D-14）。
+    #[error("OBS 地址无法解析为 ws:// 端点（不支持 wss://）：{0}")]
     ObsBadUrl(String),
     /// Twitch 频道 / 昵称 / 令牌没通过白名单。
     #[error(
@@ -265,6 +265,87 @@ pub enum IntegrationError {
     /// 集成尚未 `start()`。
     #[error("集成未启动")]
     NotStarted,
+}
+
+impl IntegrationError {
+    /// 「预期态」（IR-D-12）：已经经 `AppState.hs` 的字段呈现给用户，不算设置副作用失败。
+    ///
+    /// | 变体 | 呈现在 |
+    /// | --- | --- |
+    /// | `ObsRemoteBlocked`（非本机地址且未 opt-in） | `hs.obsRemoteBlocked` |
+    /// | `TwitchBadConfig`（频道 / 令牌还没填，或没过白名单） | `hs.twitchConnected = false` |
+    /// | `HttpOverlayListen`（端口被占用等） | `hs.httpOverlayReady = false` |
+    ///
+    /// TS 的三个 `sync*` 用 try/catch 吞掉这些情形、只打 warn。Rust 旧实现让它们把整次同步标成
+    /// 失败：刚打开 Twitch、还没填频道时，每改一次集成设置都弹「已保存，但部分功能未生效」。
+    #[must_use]
+    pub fn is_expected_state(&self) -> bool {
+        matches!(
+            self,
+            Self::ObsRemoteBlocked(_) | Self::TwitchBadConfig | Self::HttpOverlayListen { .. }
+        )
+    }
+}
+
+/// 三个集成之一（IR-D-12：同步失败按集成归属到设置副作用的步骤名）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegrationKind {
+    /// OBS 自动录制（`syncObsClient`）
+    Obs,
+    /// Twitch 聊天机器人（`syncTwitchBot`）
+    Twitch,
+    /// OBS 浏览器源 HTTP 覆盖页（`syncHttpOverlay`）
+    HttpOverlay,
+}
+
+impl IntegrationKind {
+    /// 三个集成，按 TS 的同步顺序。
+    pub const ALL: [IntegrationKind; 3] = [
+        IntegrationKind::Obs,
+        IntegrationKind::Twitch,
+        IntegrationKind::HttpOverlay,
+    ];
+}
+
+/// 一次三集成同步的逐项结果（IR-D-12）。
+///
+/// 旧实现把三个集成的错误拍平成一个列表、再整体当作「当前这一步」的失败：Twitch 配置不完整时
+/// 改 OBS 密码，报的却是 `syncObsClient`；一个补丁同时碰到两个集成还会重复记。
+#[derive(Debug, Default)]
+pub struct IntegrationsSyncReport {
+    /// OBS 那一项（含预期态）
+    pub obs: Option<IntegrationError>,
+    /// Twitch 那一项（含预期态）
+    pub twitch: Option<IntegrationError>,
+    /// 覆盖页那一项（含预期态）
+    pub http_overlay: Option<IntegrationError>,
+}
+
+impl IntegrationsSyncReport {
+    /// 某个集成的原始错误（含只经 `hs` 字段呈现的预期态）。
+    #[must_use]
+    pub fn error(&self, kind: IntegrationKind) -> Option<&IntegrationError> {
+        match kind {
+            IntegrationKind::Obs => self.obs.as_ref(),
+            IntegrationKind::Twitch => self.twitch.as_ref(),
+            IntegrationKind::HttpOverlay => self.http_overlay.as_ref(),
+        }
+    }
+
+    /// 某个集成**真正的**失败：剔除预期态（[`IntegrationError::is_expected_state`]）。
+    #[must_use]
+    pub fn failure(&self, kind: IntegrationKind) -> Option<&IntegrationError> {
+        self.error(kind).filter(|e| !e.is_expected_state())
+    }
+
+    /// 全部真正的失败，按 OBS / Twitch / 覆盖页的顺序。
+    #[must_use]
+    pub fn failures(&self) -> Vec<&IntegrationError> {
+        IntegrationKind::ALL
+            .into_iter()
+            .filter_map(|kind| self.failure(kind))
+            .collect()
+    }
 }
 
 /// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
@@ -378,33 +459,32 @@ impl Integrations {
     /// 按当前设置重新拉起三个集成（设置变更时调用；等价 TS 的
     /// `syncObsClient()` + `syncTwitchBot()` + `syncHttpOverlay()`）。
     ///
-    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个，失败原因按序返回。
+    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个。结果**逐集成**返回
+    /// （IR-D-12），预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
     pub fn sync(
         &mut self,
         settings: &hm_core::types::AppSettings,
         host: &std::sync::Arc<dyn IntegrationHost>,
         token: &str,
-    ) -> Vec<IntegrationError> {
-        let mut errs = Vec::new();
-        if let Err(e) = self
-            .obs
-            .start(&obs::ObsConfig::from_settings(settings), host)
-        {
-            errs.push(e);
+    ) -> IntegrationsSyncReport {
+        // 结构体字面量按书写顺序求值：OBS → Twitch → 覆盖页，与 TS 同序
+        IntegrationsSyncReport {
+            obs: self
+                .obs
+                .start(&obs::ObsConfig::from_settings(settings), host)
+                .err(),
+            twitch: self
+                .twitch
+                .start(&twitch::TwitchConfig::from_settings(settings), host)
+                .err(),
+            http_overlay: self
+                .http_overlay
+                .start(
+                    &http_overlay::HttpOverlayConfig::from_settings(settings, token),
+                    host,
+                )
+                .err(),
         }
-        if let Err(e) = self
-            .twitch
-            .start(&twitch::TwitchConfig::from_settings(settings), host)
-        {
-            errs.push(e);
-        }
-        if let Err(e) = self.http_overlay.start(
-            &http_overlay::HttpOverlayConfig::from_settings(settings, token),
-            host,
-        ) {
-            errs.push(e);
-        }
-        errs
     }
 
     /// 三个集成的当前状态。
@@ -533,8 +613,11 @@ mod tests {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
         let settings = hm_core::types::AppSettings::default();
         let mut integrations = super::Integrations::default();
-        let errs = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
-        assert!(errs.is_empty(), "三个开关都是关的，不该有错：{errs:?}");
+        let report = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
+        assert!(
+            report.obs.is_none() && report.twitch.is_none() && report.http_overlay.is_none(),
+            "三个开关都是关的，不该有错：{report:?}"
+        );
         assert_eq!(integrations.status(), super::IntegrationsStatus::default());
         integrations.stop_all();
         integrations.stop_all();
@@ -682,7 +765,11 @@ mod tests {
                 ..hm_core::types::AppSettings::default()
             };
             let mut integrations = super::Integrations::default();
-            let errs = integrations.sync(&settings, &host, TOKEN);
+            let report = integrations.sync(&settings, &host, TOKEN);
+            let errs = super::IntegrationKind::ALL
+                .into_iter()
+                .filter(|kind| report.error(*kind).is_some())
+                .count();
             let status = integrations.status();
             // 服务确实在跑：同步 socket 发一个带 token 的请求
             let reply = (|| -> std::io::Result<String> {
@@ -699,7 +786,7 @@ mod tests {
                 Ok(out)
             })();
             integrations.stop_all();
-            (errs.len(), status, reply)
+            (errs, status, reply)
         })
         .join();
         let (errs, status, reply) =
@@ -714,11 +801,97 @@ mod tests {
         );
     }
 
-    /// A2-01 源码守卫：要求调用线程自带 Tokio 上下文的几种写法（裸 `tokio::spawn` /
-    /// `Handle::current()` / `TcpListener::from_std`），只许出现在白名单函数里，且该函数要么是
-    /// **异步函数**（已经跑在运行时上），要么在调用之前显式 `.enter()` 了运行时。
+    /// IR-D-12：三个集成的同步结果逐项归属。Twitch 开着但频道还没填、OBS 地址非本机未 opt-in、
+    /// 端口被占——这些「预期态」经 `hs` 字段呈现，不算副作用失败；真正的失败（地址解析不出）
+    /// 只记在自己那一项上，不串到别的集成。
+    #[tokio::test]
+    async fn sync_report_attributes_errors_per_integration_and_skips_expected_states() {
+        use super::{IntegrationError, IntegrationKind};
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let base = hm_core::types::AppSettings {
+            // 端口 1 上不会有 obs-websocket：任务起得来、连接失败进退避
+            obs_enabled: true,
+            obs_url: "ws://127.0.0.1:1".to_owned(),
+            // 刚打开 Twitch、还没填频道
+            twitch_enabled: true,
+            twitch_channel: String::new(),
+            ..hm_core::types::AppSettings::default()
+        };
+        let mut integrations = super::Integrations::default();
+
+        let report = integrations.sync(&base, &host, TOKEN);
+        assert!(
+            matches!(report.twitch, Some(IntegrationError::TwitchBadConfig)),
+            "{report:?}"
+        );
+        assert!(
+            report.failure(IntegrationKind::Twitch).is_none(),
+            "配置不完整是预期态"
+        );
+        assert!(report.error(IntegrationKind::Obs).is_none());
+        assert!(report.failures().is_empty(), "{report:?}");
+
+        // 远程被拒：同样是预期态（hs.obsRemoteBlocked）
+        let remote = hm_core::types::AppSettings {
+            obs_url: "ws://192.168.1.4:4455".to_owned(),
+            ..base.clone()
+        };
+        let report = integrations.sync(&remote, &host, TOKEN);
+        assert!(matches!(
+            report.obs,
+            Some(IntegrationError::ObsRemoteBlocked(_))
+        ));
+        assert!(report.failure(IntegrationKind::Obs).is_none());
+        assert!(report.failures().is_empty(), "{report:?}");
+
+        // 真正的失败（wss 不支持 → ObsBadUrl）只归 OBS
+        let bad = hm_core::types::AppSettings {
+            obs_url: "wss://127.0.0.1:4455".to_owned(),
+            ..base.clone()
+        };
+        let report = integrations.sync(&bad, &host, TOKEN);
+        assert!(matches!(
+            report.failure(IntegrationKind::Obs),
+            Some(IntegrationError::ObsBadUrl(_))
+        ));
+        assert!(report.failure(IntegrationKind::Twitch).is_none());
+        assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
+        assert_eq!(report.failures().len(), 1);
+
+        // 端口被占：预期态（hs.httpOverlayReady = false）
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("占端口");
+        let port = busy.local_addr().expect("端口").port();
+        let overlay = hm_core::types::AppSettings {
+            http_overlay_enabled: true,
+            http_overlay_port: i64::from(port),
+            ..base.clone()
+        };
+        let report = integrations.sync(&overlay, &host, TOKEN);
+        assert!(matches!(
+            report.http_overlay,
+            Some(IntegrationError::HttpOverlayListen { .. })
+        ));
+        assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
+        assert!(integrations.status().http_overlay.failed, "经 hs 字段呈现");
+        integrations.stop_all();
+    }
+
+    /// A2-01 源码守卫（IR-D-16 补齐）：要求调用线程自带 Tokio 上下文的写法分两类。
+    ///
+    /// 1. 裸 `tokio::spawn` / `tokio::task::spawn` / `Handle::current()` / `TcpListener::from_std`：
+    ///    只许出现在白名单函数里，且该函数要么是**异步函数**（已经跑在运行时上），要么在调用之前
+    ///    显式 `.enter()` 了运行时；
+    /// 2. `tokio::time::{sleep, sleep_until, interval, interval_at, timeout, timeout_at}` 与
+    ///    `tokio::task::spawn_blocking`：构造时同样要取当前运行时（没有就 panic），只许出现在异步
+    ///    上下文里——`async fn` 的函数体，或同步函数里一个尚未闭合的 `async { … }` /
+    ///    `async move { … }` 块（交给 `tauri::async_runtime::spawn` 之类跑在运行时上）；同步路径上
+    ///    只有显式 `.enter()` 之后才行。旧守卫只查第 1 类，同步 fn 里写一个 `tokio::time::timeout`
+    ///    门禁照样全绿，开着集成的用户每次启动都崩（A2-01 复发）。
+    ///
     /// 其余同步路径（可能在事件循环主线程上被调）一律经 [`super::runtime_handle`] 或
-    /// `tauri::async_runtime::spawn`。
+    /// `tauri::async_runtime::{spawn, spawn_blocking}`。只豁免本守卫所在的 `tests` 模块（它自己的
+    /// 字面量）；`mod.rs` 的非测试代码照查（旧守卫整个文件跳过）。
     #[test]
     fn runtime_bound_calls_only_in_allowlisted_async_bodies() {
         const ALLOW: &[(&str, &str)] = &[
@@ -733,6 +906,122 @@ mod tests {
             "Handle::current()",
             "TcpListener::from_std(",
         ];
+        /// 只要求异步上下文、不要求白名单的写法（IR-D-16）。按 `time::` / `task::` 匹配，
+        /// `use tokio::time;` 之后的 `time::sleep(` 也照得出。
+        const ASYNC_ONLY_NEEDLES: &[&str] = &[
+            "time::sleep(",
+            "time::sleep_until(",
+            "time::interval(",
+            "time::interval_at(",
+            "time::timeout(",
+            "time::timeout_at(",
+            "task::spawn_blocking(",
+        ];
+        /// 本守卫所在的 `tests` 模块的起点：`mod.rs` 只扫它之前的部分。
+        const OWN_TESTS: &str = "\n#[cfg(test)]\nmod tests {";
+
+        /// 调用点是否落在一个尚未闭合的 `async { … }` / `async move { … }` 块里
+        /// （按花括号配对；`seg` 是所在函数从 `fn ` 到调用点的源码）。
+        fn inside_async_block(seg: &str) -> bool {
+            ["async move {", "async {"].iter().any(|pat| {
+                seg.match_indices(pat).any(|(i, _)| {
+                    let mut depth = 1_i32;
+                    for ch in seg[i + pat.len()..].chars() {
+                        match ch {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            return false;
+                        }
+                    }
+                    true
+                })
+            })
+        }
+
+        /// 一份源码里的违例（`rel` 是相对 `src/` 的路径）。
+        fn offenders_in(rel: &str, text: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            let needles = NEEDLES
+                .iter()
+                .map(|n| (*n, true))
+                .chain(ASYNC_ONLY_NEEDLES.iter().map(|n| (*n, false)));
+            for (needle, strict) in needles {
+                for (at, _) in text.match_indices(needle) {
+                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let line = text[line_start..at].trim_start();
+                    if line.starts_with("//") {
+                        continue; // 注释
+                    }
+                    // 所在函数：往回找最近的 `fn <名字>`
+                    let before = &text[..at];
+                    let fn_at = before.rfind("fn ").unwrap_or(0);
+                    let name: String = before[(fn_at + 3).min(before.len())..]
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    let is_async = before[..fn_at].trim_end().ends_with("async");
+                    let entered = before[fn_at..].contains(".enter()");
+                    let allowed = if strict {
+                        (is_async || entered) && ALLOW.contains(&(rel, name.as_str()))
+                    } else {
+                        is_async || entered || inside_async_block(&before[fn_at..])
+                    };
+                    if !allowed {
+                        out.push(format!("{rel}: fn {name} → {needle}"));
+                    }
+                }
+            }
+            out
+        }
+
+        // 守卫自检（IR-D-16 的复现）：同步 fn 里的 `tokio::time::sleep` 必须照出来；
+        // 交给运行时的 async 块里、async fn 里的不算
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "pub fn start() {\n    let _ = tokio::time::sleep(d);\n}\n"
+            ),
+            vec!["x.rs: fn start → time::sleep(".to_string()]
+        );
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    let t = tokio::time::timeout(d, f);\n}\n"
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    let _ = tokio::task::spawn_blocking(f);\n}\n"
+            )
+            .len(),
+            1
+        );
+        assert!(offenders_in(
+            "x.rs",
+            "fn start() {\n    rt.spawn(async move {\n        tokio::time::sleep(d).await;\n    });\n}\n"
+        )
+        .is_empty());
+        assert!(offenders_in(
+            "x.rs",
+            "async fn run() {\n    tokio::time::sleep(d).await;\n}\n"
+        )
+        .is_empty());
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    rt.spawn(async move {\n        work().await;\n    });\n    let _ = tokio::time::interval(d);\n}\n"
+            )
+            .len(),
+            1,
+            "async 块已经闭合，之后的调用又回到同步路径"
+        );
+
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
                 let path = entry.path();
@@ -753,33 +1042,14 @@ mod tests {
                 .expect("相对路径")
                 .to_string_lossy()
                 .replace('\\', "/");
-            if rel == "integrations/mod.rs" {
-                continue; // 本守卫自己的字面量
-            }
-            let text = std::fs::read_to_string(&file).expect("读源码");
-            for needle in NEEDLES {
-                for (at, _) in text.match_indices(needle) {
-                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-                    let line = text[line_start..at].trim_start();
-                    if line.starts_with("//") {
-                        continue; // 注释
-                    }
-                    // 所在函数：往回找最近的 `fn <名字>`
-                    let before = &text[..at];
-                    let fn_at = before.rfind("fn ").unwrap_or(0);
-                    let name: String = before[fn_at + 3..]
-                        .chars()
-                        .take_while(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    let is_async = before[..fn_at].trim_end().ends_with("async");
-                    let entered = before[fn_at..].contains(".enter()");
-                    let allowed =
-                        (is_async || entered) && ALLOW.contains(&(rel.as_str(), name.as_str()));
-                    if !allowed {
-                        offenders.push(format!("{rel}: fn {name} → {needle}"));
-                    }
-                }
-            }
+            let full = std::fs::read_to_string(&file).expect("读源码");
+            let text = if rel == "integrations/mod.rs" {
+                assert!(full.contains(OWN_TESTS), "找不到守卫所在的 tests 模块");
+                full.split(OWN_TESTS).next().unwrap_or_default().to_string()
+            } else {
+                full
+            };
+            offenders.extend(offenders_in(&rel, &text));
         }
         assert!(
             offenders.is_empty(),

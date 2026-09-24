@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use hm_core::types::DeckVM;
 use tauri::{AppHandle, Manager as _};
 
-use super::{IntegrationHost, Integrations, WinrateSummary};
+use super::{IntegrationHost, Integrations, IntegrationsSyncReport, WinrateSummary};
 use crate::context::AppContext;
 
 /// 三个集成 + 密钥库，进 Tauri 托管状态（与 [`AppContext`] 平级，互不持有）。
@@ -40,8 +40,54 @@ pub struct IntegrationsState {
     pub host: Arc<dyn IntegrationHost>,
     /// Electron 版覆盖页 token 文件（`userData/http-overlay.token`，CR-38 迁移源）
     pub legacy_token_file: std::path::PathBuf,
-    /// 本会话在用的覆盖页 token：密钥库写不进去时沿用它，OBS 地址不漂移（CR-40）
-    pub session_token: Mutex<Option<String>>,
+    /// 覆盖页 token 的会话态：本会话在用的 token（密钥库写不进 / 读不出时沿用它，OBS 地址不漂移，
+    /// CR-40 / IR-D-15）+ 粘性的「旧地址已失效」提示位（IR-D-11）。叶子锁：持有期间只做密钥库 IO，
+    /// 不取 [`IntegrationsState::inner`]。
+    pub overlay_token: Mutex<OverlayTokenSession>,
+}
+
+/// 覆盖页 token 的会话态（CR-40 / IR-D-11 / IR-D-15）。
+#[derive(Debug, Default)]
+pub struct OverlayTokenSession {
+    /// 本会话在用的 token
+    token: Option<String>,
+    /// 「旧的 OBS 浏览器源地址已失效」提示位（`hs.httpOverlayTokenReset` 的原料）：
+    /// 进程内**粘性**，只有轮换成功（[`OverlayTokenSession::rotated`]）才清
+    reset: bool,
+}
+
+impl OverlayTokenSession {
+    /// 取本次同步要用的 token（必要时生成并落密钥库），并把这次装载的 `reset` 并进粘性提示位。
+    ///
+    /// IR-D-11：提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
+    /// 旧实现每次同步都把它原样写回——用户还没去复制新地址，改一下 OBS 密码提示就没了；
+    /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。TS 只在创建实例时算一次。
+    pub fn refresh(
+        &mut self,
+        store: &dyn super::secrets::SecretStore,
+        legacy_file: Option<&std::path::Path>,
+    ) -> String {
+        let loaded = super::secrets::load_overlay_token(store, legacy_file, self.token.as_deref());
+        if let Some(e) = &loaded.persist_error {
+            // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
+            tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
+        }
+        self.token = Some(loaded.token.clone());
+        self.reset |= loaded.reset;
+        loaded.token
+    }
+
+    /// 粘性提示位（进帧的 `hs.httpOverlayTokenReset` 原料）。
+    #[must_use]
+    pub fn reset(&self) -> bool {
+        self.reset
+    }
+
+    /// 用户主动轮换成功：换上新 token、清提示位（旧地址失效是预期行为，M-28）。
+    pub fn rotated(&mut self, token: String) {
+        self.token = Some(token);
+        self.reset = false;
+    }
 }
 
 impl IntegrationsState {
@@ -53,7 +99,7 @@ impl IntegrationsState {
             secrets: super::secrets::open_default(user_data),
             host: Arc::new(AppHost { app: app.clone() }),
             legacy_token_file: user_data.join(super::secrets::LEGACY_OVERLAY_TOKEN_FILE),
-            session_token: Mutex::new(None),
+            overlay_token: Mutex::new(OverlayTokenSession::default()),
         }
     }
 
@@ -184,8 +230,28 @@ pub fn publish_status(app: &AppHandle) -> bool {
 
 /// 按当前设置重新拉起三个集成（TS 的 `syncObsClient` + `syncTwitchBot` + `syncHttpOverlay`）。
 ///
-/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`（M-28）。
+/// 只有**真正的**失败才回 `Err`（IR-D-12）：远程被拒、Twitch 配置不完整、端口被占这些预期态
+/// 经 `hs` 字段呈现，不算失败。设置副作用按集成归属失败，走 [`sync_report`]。
 pub fn sync(app: &AppHandle) -> Result<(), String> {
+    let report = sync_report(app)?;
+    let failures = report.failures();
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let detail = failures
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("；");
+    tracing::warn!("[integrations] 同步部分失败：{detail}");
+    Err(detail)
+}
+
+/// 同步三个集成并逐项回报（IR-D-12）；`Err` 只表示集成 / 上下文没装配。
+///
+/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`（M-28），
+/// 提示位进程内粘性（IR-D-11，见 [`OverlayTokenSession::refresh`]）。
+pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
     let Some(state) = app.try_state::<IntegrationsState>() else {
         return Err("集成未装配".to_string());
     };
@@ -195,38 +261,33 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
     let settings = ctx.with(|c| c.settings.typed());
     let (token, reset) = {
         let mut session = state
-            .session_token
+            .overlay_token
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let loaded = super::secrets::load_overlay_token(
-            state.secrets.as_ref(),
-            Some(&state.legacy_token_file),
-            session.as_deref(),
-        );
-        if let Some(e) = &loaded.persist_error {
-            // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
-            tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
-        }
-        *session = Some(loaded.token.clone());
-        (loaded.token, loaded.reset)
+        let token = session.refresh(state.secrets.as_ref(), Some(&state.legacy_token_file));
+        (token, session.reset())
     };
     let host = Arc::clone(&state.host);
-    let errs = state.with(|integrations| {
-        integrations.http_overlay.set_token_reset(reset);
-        integrations.sync(&settings, &host, &token)
-    });
+    let report =
+        state.with(|integrations| sync_integrations(integrations, &settings, &host, &token, reset));
     // 启停 / 拒连 / 监听失败在 `start()` 里同步定下，不经状态 `watch`：锁外补发布一次（C1-01）
     publish_status(app);
-    if errs.is_empty() {
-        return Ok(());
-    }
-    let detail = errs
-        .iter()
-        .map(std::string::ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("；");
-    tracing::warn!("[integrations] 同步部分失败：{detail}");
-    Err(detail)
+    Ok(report)
+}
+
+/// 三集成同步 + 粘性提示位下发（IR-D-11）。在 [`IntegrationsState::with`] 里调。
+///
+/// 提示位在启停**之后**再下发一次：`start` / `stop` 换掉覆盖页实例时它不会丢。
+pub(crate) fn sync_integrations(
+    integrations: &mut Integrations,
+    settings: &hm_core::types::AppSettings,
+    host: &Arc<dyn IntegrationHost>,
+    token: &str,
+    token_reset: bool,
+) -> IntegrationsSyncReport {
+    let report = integrations.sync(settings, host, token);
+    integrations.http_overlay.set_token_reset(token_reset);
+    report
 }
 
 /// 退出前停机（含 OBS 的「我们开的才停」收尾）。
@@ -289,11 +350,13 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
         });
         return Err("write");
     }
-    *state
-        .session_token
+    // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）；
+    // 粘性提示位只在这里清（IR-D-11）
+    state
+        .overlay_token
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
-    // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .rotated(token);
     state.with(|i| i.http_overlay.set_token_reset(false));
     let url = state.with(|i| i.http_overlay.status().url.clone());
     publish_status(app);
@@ -302,7 +365,92 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
 
 #[cfg(test)]
 mod tests {
-    use super::{IntegrationHost, WinrateSummary};
+    use std::sync::Arc;
+
+    use hm_core::types::AppSettings;
+
+    use super::{sync_integrations, IntegrationHost, OverlayTokenSession, WinrateSummary};
+    use crate::integrations::{
+        http_overlay::new_token,
+        secrets::{MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN},
+        test_host::StubHost,
+        Integrations, IntegrationsEnabled,
+    };
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .expect("取空闲端口")
+    }
+
+    fn token_reset_in_frame(integrations: &Integrations) -> Option<bool> {
+        integrations
+            .status()
+            .frame()
+            .hs_fields(IntegrationsEnabled {
+                http_overlay: true,
+                ..IntegrationsEnabled::default()
+            })
+            .http_overlay_token_reset
+    }
+
+    /// IR-D-11：「旧的 OBS 浏览器源地址已失效」提示位进程内粘性——token 重生成后的第二次同步
+    /// 不清它（旧实现每次同步都按这次装载的 `reset` 覆盖，第二次恒为 false）；启动时覆盖页关着、
+    /// 之后再打开也还在；开→关→开不丢；只有轮换成功才清。走的是 `sync_report` 的同一段代码
+    /// （`OverlayTokenSession::refresh` + `sync_integrations`）。
+    #[tokio::test]
+    async fn token_reset_hint_is_sticky_until_rotation() {
+        let store = MemoryStore::default();
+        // 恢复到新机器：库里是本机解不开的 Electron 密文
+        store
+            .set(KEY_HTTP_OVERLAY_TOKEN, "safeStorage:v1:AQIDBAUGBwg=")
+            .expect("预置");
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
+        let mut integrations = Integrations::default();
+        let mut session = OverlayTokenSession::default();
+        let mut settings = AppSettings {
+            http_overlay_enabled: false,
+            http_overlay_port: i64::from(free_port()),
+            ..AppSettings::default()
+        };
+
+        // 启动时的第一次同步：覆盖页关着，token 重生成
+        let token = session.refresh(&store, None);
+        assert!(session.reset(), "token 重生成要提示");
+        let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
+
+        // 第二次同步（例如改了一下 OBS 密码）：这次装载的 reset 为 false，提示位不得被清
+        let again = session.refresh(&store, None);
+        assert_eq!(again, token, "同一会话 token 不变");
+        assert!(session.reset(), "第二次同步不得清掉提示");
+
+        // 之后才打开覆盖页：提示要出现
+        settings.http_overlay_enabled = true;
+        let token = session.refresh(&store, None);
+        let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
+        assert!(integrations.status().http_overlay.ready, "覆盖页已监听");
+        assert_eq!(token_reset_in_frame(&integrations), Some(true));
+
+        // 开 → 关 → 开：实例换了，提示位还在
+        integrations.http_overlay.stop();
+        assert!(
+            integrations.http_overlay.status().token_reset,
+            "停机不丢提示位"
+        );
+        settings.http_overlay_port = i64::from(free_port());
+        let token = session.refresh(&store, None);
+        let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
+        assert_eq!(token_reset_in_frame(&integrations), Some(true));
+
+        // 轮换成功才清
+        session.rotated(new_token());
+        assert!(!session.reset());
+        let token = session.refresh(&store, None);
+        let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
+        assert_eq!(token_reset_in_frame(&integrations), None);
+        integrations.stop_all();
+    }
 
     /// 「无一走默认」：七个方法里带默认实现的四条必须被真实现覆盖。
     ///

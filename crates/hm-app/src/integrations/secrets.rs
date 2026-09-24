@@ -360,6 +360,8 @@ pub struct LoadedOverlayToken {
     pub persisted: bool,
     /// 写回失败的原因（CR-40：此时 token 仍可用，调用方沿用内存值）
     pub persist_error: Option<String>,
+    /// 读密钥库失败的原因（IR-D-15：此时**不写回**，本会话用内存 token）
+    pub read_error: Option<String>,
 }
 
 /// 取出（必要时生成并落盘）覆盖页 token。
@@ -379,7 +381,12 @@ pub struct LoadedOverlayToken {
 ///
 /// **写回失败不换 token**（CR-40）：结果里带 `persist_error`，调用方把 token 留在内存，
 /// 下次同步作为 `in_memory` 传回来——否则凭据管理器不可用时每次集成同步都换新 token，
-/// OBS 地址跟着漂移。读失败按「没有」处理并记一条 `warn!`。
+/// OBS 地址跟着漂移。
+///
+/// **读失败不写回**（IR-D-15）：读报错时不知道库里有没有 token，按「没有」处理就会生成新 token
+/// 并覆盖掉真实值（启动时凭据管理器临时读不出——服务刚起、被安全软件拦——主播的 OBS 浏览器源
+/// 地址就此失效，还没有任何提示）。此时本会话用内存 token（旧文件里有合法 token 就沿用它），
+/// 结果带 `read_error`；只能新生成时置 `reset`，让状态页提示这次的地址对不上。
 pub fn load_overlay_token(
     store: &dyn SecretStore,
     legacy_file: Option<&std::path::Path>,
@@ -395,11 +402,11 @@ pub fn load_overlay_token(
             .map(str::to_ascii_lowercase)
     };
 
-    let stored = match store.get(KEY_HTTP_OVERLAY_TOKEN) {
-        Ok(v) => v.filter(|s| !s.trim().is_empty()),
+    let (stored, read_error) = match store.get(KEY_HTTP_OVERLAY_TOKEN) {
+        Ok(v) => (v.filter(|s| !s.trim().is_empty()), None),
         Err(e) => {
-            tracing::warn!(error = %e, "读取覆盖页 token 失败，按缺失处理");
-            None
+            tracing::warn!(error = %e, "读取覆盖页 token 失败：本会话用内存 token，不写回密钥库");
+            (None, Some(e.to_string()))
         }
     };
     // 密钥库里没有 → Electron 版的独立文件（TS `httpOverlayPersistedToken` = trim 后的正文）
@@ -415,12 +422,16 @@ pub fn load_overlay_token(
     let usable = usable_of(stored.as_deref()).or_else(|| usable_of(legacy.as_deref()));
     let in_memory = in_memory.filter(|t| token_is_well_formed(t));
 
-    // 内存里已有本会话的 token（上次写回失败）时不算重置：reset 在那一次已经报过
-    let reset = had_something && usable.is_none() && in_memory.is_none();
+    // 内存里已有本会话的 token（上次写回失败）时不算重置：reset 在那一次已经报过。
+    // 读失败（IR-D-15）时库里可能有 token、只是读不出：只要这次只能新生成，地址就对不上
+    let fresh = usable.is_none() && in_memory.is_none();
+    let reset = fresh && (had_something || read_error.is_some());
     let token = normalize_or_new_token(usable.as_deref().or(in_memory));
     let mut persisted = false;
     let mut persist_error = None;
-    if http_overlay_token_needs_persist(true, stored.as_deref().unwrap_or_default(), &token) {
+    if read_error.is_none()
+        && http_overlay_token_needs_persist(true, stored.as_deref().unwrap_or_default(), &token)
+    {
         match store.set(KEY_HTTP_OVERLAY_TOKEN, &token) {
             Ok(()) => persisted = true,
             Err(e) => {
@@ -434,6 +445,7 @@ pub fn load_overlay_token(
         reset,
         persisted,
         persist_error,
+        read_error,
     }
 }
 
@@ -614,6 +626,63 @@ mod tests {
         fn backend(&self) -> &'static str {
             "read-only"
         }
+    }
+
+    /// 读永远失败、写只记账的后端（模拟启动时凭据管理器临时读不出：服务刚起、被安全软件拦）。
+    #[derive(Debug, Default)]
+    struct UnreadableStore {
+        writes: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl SecretStore for UnreadableStore {
+        fn get(&self, _key: &str) -> Result<Option<String>, IntegrationError> {
+            Err(IntegrationError::Secret {
+                op: "get",
+                detail: "credential manager busy".into(),
+            })
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
+            self.writes
+                .lock()
+                .expect("记账锁")
+                .push((key.to_owned(), value.to_owned()));
+            Ok(())
+        }
+        fn delete(&self, _key: &str) -> Result<(), IntegrationError> {
+            Ok(())
+        }
+        fn backend(&self) -> &'static str {
+            "unreadable"
+        }
+    }
+
+    /// IR-D-15：读密钥库报错时不能按「没有」处理去生成新 token 并写回——那会覆盖掉真实 token，
+    /// 主播的 OBS 浏览器源地址失效且没有任何提示。读失败：不写回、本会话用内存 token、置 reset。
+    #[test]
+    fn read_failure_never_overwrites_the_stored_token() {
+        let store = UnreadableStore::default();
+        let loaded = load_overlay_token(&store, None, None);
+        assert!(
+            store.writes.lock().expect("记账锁").is_empty(),
+            "读失败时不得写回（会覆盖真实 token）"
+        );
+        assert!(token_is_well_formed(&loaded.token));
+        assert!(loaded.reset, "这次只能新生成，地址对不上要提示");
+        assert!(!loaded.persisted);
+        assert!(loaded.read_error.is_some());
+        // 同一会话的下一次同步仍读不出：沿用内存 token，不写回、不重复提示
+        let again = load_overlay_token(&store, None, Some(&loaded.token));
+        assert_eq!(again.token, loaded.token, "同一会话 token 不得漂移");
+        assert!(!again.reset);
+        assert!(store.writes.lock().expect("记账锁").is_empty());
+        // Electron 版旧文件里有合法 token：沿用（地址不变），不提示、也不写回
+        let dir = tempfile::tempdir().expect("临时目录");
+        let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
+        std::fs::write(&legacy, format!("{TOKEN}\n")).expect("旧文件");
+        let from_legacy = load_overlay_token(&store, Some(&legacy), None);
+        assert_eq!(from_legacy.token, TOKEN);
+        assert!(!from_legacy.reset);
+        assert!(store.writes.lock().expect("记账锁").is_empty());
     }
 
     /// CR-38：Electron 版的 `http-overlay.token`（明文）要迁进密钥库沿用，OBS 地址不变。

@@ -213,12 +213,27 @@ pub(crate) fn write_setting_patch<'a>(
 pub const SET_SETTING_COMMAND: &str = "set_setting";
 /// `set-lang` 的命令名。
 pub const SET_LANG_COMMAND: &str = "set_lang";
+/// `skin-remove-image` 的命令名（IR-D-17）。
+pub const SKIN_REMOVE_IMAGE_COMMAND: &str = "skin_remove_image";
+/// `skin-preset-select` 的命令名（IR-D-17）。
+pub const SKIN_PRESET_SELECT_COMMAND: &str = "skin_preset_select";
+/// `skin-preset-delete` 的命令名（IR-D-17）。
+pub const SKIN_PRESET_DELETE_COMMAND: &str = "skin_preset_delete";
 
-/// 设置类命令的参数名（A2-09 指纹只取这一个参数）；别的命令 `None`。
-fn settings_invoke_arg(command: &str) -> Option<&'static str> {
+/// 在 invoke 包装层领到达序的设置类命令（A2-09 / IR-D-17）→ 指纹取的那一个参数名
+/// （内层 `None` = 无参数，指纹只含命令与窗口）；别的命令 `None`。
+///
+/// 除 `set-setting` / `set-lang` 外，用户一点就改设置、会与同键 `set-setting` 竞速的 `skin-*`
+/// 也在这里领号（IR-D-17：先点内置配色、马上又点自定义预设，两条命令体的执行顺序不保证）。
+/// 不在这里领号的设置写入走 [`AppContext::write_settings`]，按「此刻到达」领号并记账：
+/// 带文件对话框的（`pick-hs-install-dir`、`skin-pick-image`，用户的决定发生在对话框关闭时）、
+/// 可交换的计数（`overlay-hint-shown`：按到达序剔除会丢掉并发的自增）与非 IPC 写入（面板几何）。
+fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
     match command {
-        SET_SETTING_COMMAND => Some("patch"),
-        SET_LANG_COMMAND => Some("lang"),
+        SET_SETTING_COMMAND => Some(Some("patch")),
+        SET_LANG_COMMAND => Some(Some("lang")),
+        SKIN_PRESET_SELECT_COMMAND | SKIN_PRESET_DELETE_COMMAND => Some(Some("id")),
+        SKIN_REMOVE_IMAGE_COMMAND => Some(None),
         _ => None,
     }
 }
@@ -249,7 +264,7 @@ pub fn note_settings_invoke<R: tauri::Runtime>(message: &tauri::ipc::InvokeMessa
     let fingerprint = settings_invoke_fingerprint(
         message.command(),
         webview.label(),
-        payload.get(arg).filter(|v| !v.is_null()),
+        arg.and_then(|a| payload.get(a)).filter(|v| !v.is_null()),
     );
     ctx.settings_order().issue(fingerprint);
 }
@@ -285,6 +300,18 @@ pub enum SideEffect {
 }
 
 impl SideEffect {
+    /// 三个集成同步步骤对应的集成（IR-D-12：同步失败按集成归属）；别的步骤 `None`。
+    #[must_use]
+    pub fn integration(&self) -> Option<crate::integrations::IntegrationKind> {
+        use crate::integrations::IntegrationKind;
+        match self {
+            SideEffect::SyncObs => Some(IntegrationKind::Obs),
+            SideEffect::SyncTwitch => Some(IntegrationKind::Twitch),
+            SideEffect::SyncHttpOverlay => Some(IntegrationKind::HttpOverlay),
+            _ => None,
+        }
+    }
+
     /// 诊断名（失败时进 `applyErrors`，与 TS 的字符串逐字相同）。
     #[must_use]
     pub fn name(&self) -> &'static str {
@@ -404,13 +431,35 @@ fn run_side_effects(
     let typed = ctx.with(|c| c.settings.typed());
     ctx.engine().with(|e| e.apply_settings(typed));
     let mut failed = Vec::new();
+    // IR-D-12：三个集成共用**一次**同步（它本来就拉起全部三个），每一步只认自己那个集成的
+    // 结果；预期态（远程被拒 / Twitch 配置不完整 / 端口被占）经 `hs` 字段呈现，不算失败
+    let mut integrations: Option<Result<crate::integrations::IntegrationsSyncReport, String>> =
+        None;
     for step in steps {
-        if let Err(e) = run_one(app, ctx, step) {
+        let result = match step.integration() {
+            Some(kind) => integration_step_result(
+                integrations.get_or_insert_with(|| crate::integrations::host::sync_report(app)),
+                kind,
+            ),
+            None => run_one(app, ctx, step),
+        };
+        if let Err(e) = result {
             tracing::warn!("[settings] 副作用失败：{} — {e}", step.name());
             failed.push(step.name().to_string());
         }
     }
     failed
+}
+
+/// 集成同步步骤的结论（IR-D-12）：只看本集成那一项；预期态不算失败；集成没装配时每一步都失败。
+pub(crate) fn integration_step_result(
+    report: &Result<crate::integrations::IntegrationsSyncReport, String>,
+    kind: crate::integrations::IntegrationKind,
+) -> Result<(), String> {
+    match report {
+        Ok(report) => report.failure(kind).map_or(Ok(()), |e| Err(e.to_string())),
+        Err(e) => Err(e.clone()),
+    }
 }
 
 fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> Result<(), String> {
@@ -470,7 +519,8 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
         SideEffect::SyncExtraWindows => {
             crate::windows::sync_extra_windows(app).map_err(|e| e.to_string())
         }
-        // 三个集成：接线点在这里，实现在 crate::integrations
+        // 三个集成：`run_side_effects` 按集成归属、只同步一次（IR-D-12），不走到这里；
+        // 保留分支让单步调用仍然成立
         SideEffect::SyncObs | SideEffect::SyncTwitch | SideEffect::SyncHttpOverlay => {
             crate::integrations::host::sync(app)
         }
@@ -599,6 +649,164 @@ mod tests {
             helper.contains("(!geometry_only).then(|| ctx.settings_serial())"),
             "纯几何补丁不该排设置闸"
         );
+    }
+
+    /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
+    /// 包装层领号，命令体先认领（被 guard 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
+    /// `ctx.write_settings(`。指纹取的参数名必须与渲染层登记面（`tauri/api.ts` 的 `IPC_ARG_NAMES`）
+    /// 一致，否则包装层与命令体的指纹对不上、号永远认领不到。
+    #[test]
+    fn skin_commands_are_sequenced_by_invoke_arrival() {
+        use super::{
+            settings_invoke_arg, SET_LANG_COMMAND, SET_SETTING_COMMAND, SKIN_PRESET_DELETE_COMMAND,
+            SKIN_PRESET_SELECT_COMMAND, SKIN_REMOVE_IMAGE_COMMAND,
+        };
+        assert_eq!(
+            settings_invoke_arg(SET_SETTING_COMMAND),
+            Some(Some("patch"))
+        );
+        assert_eq!(settings_invoke_arg(SET_LANG_COMMAND), Some(Some("lang")));
+        assert_eq!(
+            settings_invoke_arg(SKIN_PRESET_SELECT_COMMAND),
+            Some(Some("id"))
+        );
+        assert_eq!(
+            settings_invoke_arg(SKIN_PRESET_DELETE_COMMAND),
+            Some(Some("id"))
+        );
+        assert_eq!(settings_invoke_arg(SKIN_REMOVE_IMAGE_COMMAND), Some(None));
+        assert_eq!(settings_invoke_arg("skin_preset_list"), None);
+
+        let api = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/renderer/src/tauri/api.ts"),
+        )
+        .expect("读 api.ts");
+        for decl in [
+            "'skin-remove-image': [],",
+            "'skin-preset-select': ['id'],",
+            "'skin-preset-delete': ['id'],",
+        ] {
+            assert!(api.contains(decl), "渲染层参数登记变了：{decl}");
+        }
+
+        fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .expect("函数体")
+        }
+        let shell = include_str!("shell.rs");
+        for (head, command) in [
+            (
+                "fn skin_remove_image_blocking(",
+                "SKIN_REMOVE_IMAGE_COMMAND",
+            ),
+            (
+                "fn skin_preset_select_blocking(",
+                "SKIN_PRESET_SELECT_COMMAND",
+            ),
+            (
+                "fn skin_preset_delete_blocking(",
+                "SKIN_PRESET_DELETE_COMMAND",
+            ),
+        ] {
+            let body = body_of(shell, head);
+            let claim = body.find("settings_order().claim(").expect("认领到达序");
+            let guard = body.find("guard!(").expect("guard");
+            assert!(claim < guard, "{head}：被拒的调用也要认领");
+            assert!(body.contains(command), "{head}：指纹要用本命令名");
+            assert!(
+                !body.contains("ctx.write_settings("),
+                "{head}：不得绕过到达序直接写"
+            );
+        }
+        let select = body_of(shell, "fn select_preset_settings(");
+        assert!(
+            select.contains("write_settings_ordered("),
+            "选预设要按到达序写"
+        );
+        assert!(
+            body_of(shell, "fn skin_remove_image_blocking(").contains("write_settings_ordered(")
+        );
+        assert!(
+            body_of(shell, "fn skin_preset_delete_blocking(").contains("write_settings_ordered(")
+        );
+    }
+
+    /// IR-D-12：三个集成共用一次同步，失败按集成归属、预期态不算失败。复现：Twitch 开着、
+    /// 频道还没填时改 OBS 密码——旧实现整次同步返回 Err，`applyErrors == ["syncObsClient"]`。
+    #[tokio::test]
+    async fn integration_failures_are_attributed_to_their_own_step() {
+        use std::sync::Arc;
+
+        use super::integration_step_result;
+        use crate::integrations::{test_host::StubHost, IntegrationHost, Integrations};
+
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let mut integrations = Integrations::default();
+        let settings = hm_core::types::AppSettings {
+            obs_enabled: true,
+            obs_url: "ws://127.0.0.1:1".to_owned(),
+            twitch_enabled: true,
+            twitch_channel: String::new(),
+            ..hm_core::types::AppSettings::default()
+        };
+        let apply_errors =
+            |report: &Result<crate::integrations::IntegrationsSyncReport, String>,
+             patch: serde_json::Value| {
+                steps(patch, "")
+                    .iter()
+                    .filter_map(|step| step.integration().map(|kind| (step.name(), kind)))
+                    .filter(|(_, kind)| integration_step_result(report, *kind).is_err())
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>()
+            };
+
+        let report = Ok(integrations.sync(&settings, &host, TOKEN));
+        assert!(
+            apply_errors(&report, json!({"obsPassword": "x"})).is_empty(),
+            "Twitch 配置不完整是预期态，也不该记到 OBS 头上"
+        );
+        assert!(apply_errors(&report, json!({"twitchEnabled": true})).is_empty());
+
+        // 真正的失败（OBS 地址不支持）只记在 syncObsClient 上，一个补丁碰到两个集成也只记一次
+        let bad = hm_core::types::AppSettings {
+            obs_url: "wss://127.0.0.1:4455".to_owned(),
+            ..settings.clone()
+        };
+        let report = Ok(integrations.sync(&bad, &host, TOKEN));
+        assert_eq!(
+            apply_errors(
+                &report,
+                json!({"obsUrl": "wss://127.0.0.1:4455", "twitchChannel": ""})
+            ),
+            vec!["syncObsClient"]
+        );
+        assert!(apply_errors(&report, json!({"twitchNick": "x"})).is_empty());
+
+        // 集成没装配：每个集成步骤都失败
+        let missing: Result<crate::integrations::IntegrationsSyncReport, String> =
+            Err("集成未装配".to_owned());
+        assert_eq!(
+            apply_errors(
+                &missing,
+                json!({"obsPassword": "x", "httpOverlayPort": 9700})
+            ),
+            vec!["syncObsClient", "syncHttpOverlay"]
+        );
+        integrations.stop_all();
+
+        // 接线：`run_side_effects` 只同步一次、按集成归属
+        let src = include_str!("core.rs");
+        let body = src
+            .split("fn run_side_effects(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(body.contains("get_or_insert_with(|| crate::integrations::host::sync_report(app))"));
+        assert!(body.contains("integration_step_result("));
     }
 
     #[test]
