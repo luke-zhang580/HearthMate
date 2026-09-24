@@ -1,10 +1,27 @@
 //! 全局热键组（`mainShell.ts` 的热键段，O5）。
 //!
 //! 七个键：整层开关 `hotkeyToggleOverlay` + [`crate::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
-//! 任一热键改动都要**整组重注册**（`unregister_all` 后重来）。
+//! 任一热键改动都要**整组重注册**（逐个注销上一轮注册成功的键，再逐个注册这一轮的）。
 //!
 //! 失败（被别的程序占用）只记第一个失败的加速键给状态页，其余照常注册——
 //! 一个键被占用不该把整组热键都废掉。
+//!
+//! # 线程（IR2-J-01 / IR2-J-11）
+//!
+//! 插件（tauri-plugin-global-shortcut 2.3.2）有一把 `shortcuts` 锁：`unregister_all` 与多键注册在
+//! **持这把锁**的同时把 Win32 调用投到事件循环主线程并阻塞等回包（`lib.rs:194-226`）；而 `WM_HOTKEY`
+//! 在主线程的隐藏窗口过程里同步派发，插件的事件回调同样先取这把锁（`lib.rs:416-424`）。旧实现在
+//! 命令线程上 `unregister_all`：改热键的那一刻用户按下任一已注册热键 → 主线程等锁、命令线程等主线程
+//! → 整个应用永久卡死；托盘退出的收尾（`app::shutdown`）走的是同一条路径。
+//!
+//! 现在注册 / 注销**一律在主线程上执行**（[`schedule_apply`] / [`schedule_clear`] →
+//! [`HotkeyBackend::run_on_main`]；已在主线程上时就地执行，boot 那一次也一样）：主线程上插件宏
+//! 就地执行，没有跨线程等待，`WM_HOTKEY` 只能排在整段之前或之后。命令线程只算「要注册的清单」
+//! （[`hotkey_plan`]）；注销也不再调插件的全量注销，逐个注销上一轮登记过的键（[`HotkeyRegistry`]）。
+//!
+//! 热键回调本身在主线程上：回调体只做投递（`spawn_blocking`，IR2-J-11），写设置 / 读卡组库 /
+//! 取引擎锁都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic
+//! （IR2-J-10）。
 //!
 //! # 加速键语法
 //!
@@ -13,8 +30,10 @@
 //! 既有 settings.json 里的字符串**不用迁移**。解析不了的串按「未配置」处理
 //! （[`parse_accelerator`]），不让一个手改坏的设置值把整组热键带崩。
 
+use std::sync::Mutex;
+
 use tauri::{AppHandle, Manager as _};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutState};
 
 use hm_core::types::HotkeyRegisterFailure;
 
@@ -34,72 +53,267 @@ pub fn parse_accelerator(raw: &str) -> Option<Shortcut> {
     accel.parse::<Shortcut>().ok()
 }
 
+/// 一轮注册里的一项（命令线程上算好，IR2-J-01）。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PlannedHotkey {
+    /// 解析成功，待在主线程上注册
+    Register {
+        key: &'static str,
+        accel: String,
+        shortcut: Shortcut,
+        /// `None` = 整层开关
+        payload: Option<OverlayHotkeyPayload>,
+    },
+    /// 解析不了：直接记失败，不进主线程
+    Unparsable(HotkeyRegisterFailure),
+}
+
+/// 设置里的七个热键（设置键, 原始串, 动作）。
+type WantedHotkey = (&'static str, String, Option<OverlayHotkeyPayload>);
+
+/// 设置 → 注册清单（纯函数，顺序即设置顺序；空白串 = 未配置，跳过）。
+pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
+    wanted
+        .into_iter()
+        .filter_map(|(key, raw, payload)| {
+            let accel = policy::overlay_hotkey_accel(Some(&raw)).to_string();
+            if accel.is_empty() {
+                return None;
+            }
+            Some(match parse_accelerator(&accel) {
+                Some(shortcut) => PlannedHotkey::Register {
+                    key,
+                    accel,
+                    shortcut,
+                    payload,
+                },
+                None => {
+                    tracing::warn!("[hotkey] 无法解析加速键：{accel}");
+                    PlannedHotkey::Unparsable(HotkeyRegisterFailure {
+                        key: key.to_string(),
+                        accel,
+                    })
+                }
+            })
+        })
+        .collect()
+}
+
+/// 上一轮真正注册成功的键（IR2-J-01：逐个注销用，不再调插件的全量注销）。
+///
+/// 只在主线程任务里读写；锁只为满足 `Sync`，不会有争用。叶子锁：持锁期间不调插件。
+#[derive(Debug, Default)]
+pub struct HotkeyRegistry {
+    registered: Mutex<Vec<Shortcut>>,
+}
+
+impl HotkeyRegistry {
+    fn take(&self) -> Vec<Shortcut> {
+        std::mem::take(&mut *crate::supervise::lock_recover(&self.registered).0)
+    }
+
+    fn push(&self, shortcut: Shortcut) {
+        crate::supervise::lock_recover(&self.registered)
+            .0
+            .push(shortcut);
+    }
+
+    #[cfg(test)]
+    fn snapshot(&self) -> Vec<Shortcut> {
+        crate::supervise::lock_recover(&self.registered).0.clone()
+    }
+}
+
+/// 热键注册的执行面（IR2-J-01）。生产 = 插件 + 事件循环主线程（`PluginBackend`）；
+/// 测试 = 复刻插件锁语义的替身。
+///
+/// `unregister` / `register` **只许在 [`HotkeyBackend::run_on_main`] 投递的任务里调**
+/// （[`schedule_apply`] / [`schedule_clear`] 是仅有的两个入口）。
+pub(crate) trait HotkeyBackend: Clone + Send + 'static {
+    /// 把任务投到事件循环主线程；已在主线程上时就地执行。
+    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String>;
+    /// 上一轮注册成功的键。
+    fn registry(&self) -> &HotkeyRegistry;
+    /// 注销一个（主线程上）。
+    fn unregister(&self, shortcut: Shortcut) -> Result<(), String>;
+    /// 注册一个并挂回调（主线程上）。
+    fn register(
+        &self,
+        shortcut: Shortcut,
+        payload: Option<OverlayHotkeyPayload>,
+    ) -> Result<(), String>;
+    /// 一轮的失败清单（实现方离开主线程再写 `Ctx` / 广播）。
+    fn report(&self, failed: Vec<HotkeyRegisterFailure>);
+}
+
+/// 把一轮注册整段投到主线程（IR2-J-01）：逐个注销上一轮 → 逐个注册这一轮 → 回报失败清单。
+pub(crate) fn schedule_apply<B: HotkeyBackend>(
+    backend: &B,
+    plan: Vec<PlannedHotkey>,
+) -> Result<(), String> {
+    let b = backend.clone();
+    backend.run_on_main(Box::new(move || {
+        let failed = apply_on_main(&b, plan);
+        b.report(failed);
+    }))
+}
+
+/// 注销全部（退出清理），同样投到主线程（IR2-J-01）；不回报。
+pub(crate) fn schedule_clear<B: HotkeyBackend>(backend: &B) -> Result<(), String> {
+    let b = backend.clone();
+    backend.run_on_main(Box::new(move || {
+        let _ = apply_on_main(&b, Vec::new());
+    }))
+}
+
+/// 主线程任务体：返回失败清单（顺序同设置；解析失败与注册失败交错保序）。
+fn apply_on_main<B: HotkeyBackend>(
+    backend: &B,
+    plan: Vec<PlannedHotkey>,
+) -> Vec<HotkeyRegisterFailure> {
+    for shortcut in backend.registry().take() {
+        if let Err(e) = backend.unregister(shortcut) {
+            tracing::warn!("[hotkey] 反注册失败：{e}");
+        }
+    }
+    // 失败的每一个都记下（设置键 + 加速键，IR-E-08）：错误挂到对应那一行
+    let mut failed = Vec::new();
+    for item in plan {
+        match item {
+            PlannedHotkey::Unparsable(f) => failed.push(f),
+            PlannedHotkey::Register {
+                key,
+                accel,
+                shortcut,
+                payload,
+            } => match backend.register(shortcut, payload) {
+                Ok(()) => backend.registry().push(shortcut),
+                Err(e) => {
+                    tracing::warn!("[hotkey] 注册失败 {accel}：{e}");
+                    failed.push(HotkeyRegisterFailure {
+                        key: key.to_string(),
+                        accel,
+                    });
+                }
+            },
+        }
+    }
+    failed
+}
+
+/// 生产执行面：插件 + 事件循环主线程。
+#[derive(Clone)]
+struct PluginBackend {
+    app: AppHandle,
+}
+
+impl PluginBackend {
+    fn new(app: &AppHandle) -> Self {
+        // 幂等：已托管时 `manage` 什么也不做
+        app.manage(HotkeyRegistry::default());
+        PluginBackend { app: app.clone() }
+    }
+}
+
+impl HotkeyBackend for PluginBackend {
+    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
+        self.app.run_on_main_thread(task).map_err(|e| e.to_string())
+    }
+
+    fn registry(&self) -> &HotkeyRegistry {
+        self.app.state::<HotkeyRegistry>().inner()
+    }
+
+    fn unregister(&self, shortcut: Shortcut) -> Result<(), String> {
+        self.app
+            .global_shortcut()
+            .unregister(shortcut)
+            .map_err(|e| e.to_string())
+    }
+
+    fn register(
+        &self,
+        shortcut: Shortcut,
+        payload: Option<OverlayHotkeyPayload>,
+    ) -> Result<(), String> {
+        let handle = self.app.clone();
+        self.app
+            .global_shortcut()
+            .on_shortcut(shortcut, move |_app, _sc, event| {
+                crate::supervise::guard_main("全局热键", || {
+                    on_hotkey_event(&handle, event.state(), payload);
+                });
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    fn report(&self, failed: Vec<HotkeyRegisterFailure>) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || set_hotkey_register_failures(&app, failed));
+    }
+}
+
 /// 注册全部全局热键（TS `registerOverlayHotkey`）。
+///
+/// 命令线程上只读设置、算清单；注册整段投到事件循环主线程（IR2-J-01），本函数不等它跑完。
+/// 单个键注册失败不算错误，只写进 `hotkeyRegisterError` / `hotkeyRegisterFailures` 供状态页提示
+/// （主线程跑完后在阻塞池里写、变了才广播）。
 ///
 /// # Errors
 ///
-/// `unregister_all` 失败时返回错误串（此时新的注册可能与旧的冲突）。
-/// 单个键注册失败不算错误，只写进 `hotkeyRegisterError` 供状态页提示。
+/// 上下文未装配，或排不进主线程（事件循环已退出）时返回错误串。
 pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), String> {
-    let gs = app.global_shortcut();
-    if let Err(e) = gs.unregister_all() {
-        tracing::warn!("[hotkey] 反注册失败：{e}");
-    }
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    let mut wanted: Vec<(&'static str, String, Option<OverlayHotkeyPayload>)> =
-        Vec::with_capacity(7);
-    ctx.with(|c| {
-        wanted.push((
-            TOGGLE_OVERLAY_KEY,
-            c.settings.text(TOGGLE_OVERLAY_KEY).to_string(),
-            None,
-        ));
-        for (key, payload) in OVERLAY_HOTKEY_BINDINGS {
-            wanted.push((key, c.settings.text(key).to_string(), Some(payload)));
-        }
-    });
-
-    // 失败的每一个都记下（设置键 + 加速键，IR-E-08）：错误挂到对应那一行
-    let mut failed: Vec<HotkeyRegisterFailure> = Vec::new();
-    for (key, raw, payload) in wanted {
-        let accel = policy::overlay_hotkey_accel(Some(&raw)).to_string();
-        if accel.is_empty() {
-            continue;
-        }
-        let Some(shortcut) = parse_accelerator(&accel) else {
-            tracing::warn!("[hotkey] 无法解析加速键：{accel}");
-            failed.push(HotkeyRegisterFailure {
-                key: key.to_string(),
-                accel,
-            });
-            continue;
-        };
-        let handle = app.clone();
-        let registered = gs.on_shortcut(shortcut, move |_app, _sc, event| {
-            // 只响应按下，否则一次按键会触发两遍（按下 + 抬起）
-            if event.state() != tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                return;
-            }
-            // settings 读失败拒写会返回 Err；未捕获会打穿命令线程
-            if let Err(e) = run_hotkey(&handle, payload) {
-                tracing::warn!("[hotkey] 动作失败：{e}");
-            }
-        });
-        if let Err(e) = registered {
-            tracing::warn!("[hotkey] 注册失败 {accel}：{e}");
-            failed.push(HotkeyRegisterFailure {
-                key: key.to_string(),
-                accel,
-            });
-        }
-    }
-    set_hotkey_register_failures(app, failed);
-    Ok(())
+    let wanted = ctx.with(|c| wanted_hotkeys(&c.settings));
+    schedule_apply(&PluginBackend::new(app), hotkey_plan(wanted))
 }
 
-/// 一次热键动作。
+/// 退出清理：注销全部热键（IR2-J-01：投到主线程，不在收尾线程上持插件锁等主线程）。
+pub fn unregister_overlay_hotkeys(app: &AppHandle) {
+    if app.try_state::<HotkeyRegistry>().is_none() {
+        // 从没注册过（smoke / 启动失败）：没有可注销的
+        return;
+    }
+    if let Err(e) = schedule_clear(&PluginBackend::new(app)) {
+        tracing::warn!("[hotkey] 退出时注销热键失败：{e}");
+    }
+}
+
+/// 设置里的七个热键（整层开关在前，其余按 [`OVERLAY_HOTKEY_BINDINGS`] 的顺序）。
+fn wanted_hotkeys(settings: &crate::settings::SettingsStore) -> Vec<WantedHotkey> {
+    let mut wanted: Vec<WantedHotkey> = Vec::with_capacity(OVERLAY_HOTKEY_BINDINGS.len() + 1);
+    wanted.push((
+        TOGGLE_OVERLAY_KEY,
+        settings.text(TOGGLE_OVERLAY_KEY).to_string(),
+        None,
+    ));
+    for (key, payload) in OVERLAY_HOTKEY_BINDINGS {
+        wanted.push((key, settings.text(key).to_string(), Some(payload)));
+    }
+    wanted
+}
+
+/// 热键回调（事件循环主线程上，IR2-J-11）：只认按下、只做投递。
+///
+/// 写设置（含凭据管理器）、读卡组库（会碰磁盘缓存）、取引擎锁都在阻塞池里做：旧实现在主线程上
+/// 同步做，日志追赶的大批次持引擎锁期间按「下一套卡组」，所有窗口一起停摆。
+fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<OverlayHotkeyPayload>) {
+    // 只响应按下，否则一次按键会触发两遍（按下 + 抬起）
+    if state != ShortcutState::Pressed {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // settings 读失败拒写会返回 Err；阻塞池里的 panic 只废掉这一次动作
+        if let Err(e) = run_hotkey(&handle, payload) {
+            tracing::warn!("[hotkey] 动作失败：{e}");
+        }
+    });
+}
+
+/// 一次热键动作（阻塞池里）。
 ///
 /// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
 /// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
@@ -289,5 +503,426 @@ mod tests {
     fn seven_hotkeys_total() {
         // 六个绑定 + 整层开关
         assert_eq!(OVERLAY_HOTKEY_BINDINGS.len() + 1, 7);
+    }
+
+    /// 源码里 `head` 起、到下一个顶格 `}` 为止的函数体（接线守卫用）。
+    fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("找不到 {head}"))
+    }
+
+    fn prod(src: &str) -> &str {
+        src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src)
+    }
+
+    /// IR2-J-01 源码守卫：热键的注册 / 注销只经主线程任务进入。
+    ///
+    /// - hotkeys.rs / app.rs 的生产代码里不再调插件的全量注销（它持插件锁跨主线程往返）；
+    /// - 注册入口只经 `schedule_apply`（→ `run_on_main`），退出注销只经 `schedule_clear`；
+    /// - 插件句柄（`global_shortcut()`）只出现在 `PluginBackend` 的实现里。
+    #[test]
+    fn hotkey_plugin_calls_only_run_inside_main_thread_tasks() {
+        let src = prod(include_str!("hotkeys.rs"));
+        let app_src = prod(include_str!("app.rs"));
+        let full_unregister = concat!("unregister", "_all(");
+        assert_eq!(src.matches(full_unregister).count(), 0, "hotkeys.rs");
+        assert_eq!(app_src.matches(full_unregister).count(), 0, "app.rs");
+        assert!(fn_body(src, "pub fn register_overlay_hotkeys(").contains("schedule_apply("));
+        assert!(fn_body(src, "pub fn unregister_overlay_hotkeys(").contains("schedule_clear("));
+        for head in [
+            "pub(crate) fn schedule_apply<",
+            "pub(crate) fn schedule_clear<",
+        ] {
+            assert!(
+                fn_body(src, head).contains("backend.run_on_main("),
+                "{head} 没有投到主线程"
+            );
+        }
+        let plugin_impl = fn_body(src, "impl HotkeyBackend for PluginBackend {");
+        let handle = concat!("global_shortcut", "()");
+        assert_eq!(
+            src.matches(handle).count(),
+            plugin_impl.matches(handle).count(),
+            "插件句柄出现在 PluginBackend 之外"
+        );
+        assert!(
+            app_src.contains("crate::hotkeys::unregister_overlay_hotkeys(app)"),
+            "退出清理没有走主线程注销"
+        );
+    }
+
+    /// IR2-J-11 / IR2-J-10 源码守卫：热键回调体以 `guard_main(` 开头，只做投递——写设置 / 卡组库 /
+    /// 引擎锁都在 `spawn_blocking` 里。
+    #[test]
+    fn hotkey_callback_only_dispatches_off_the_main_thread() {
+        let src = prod(include_str!("hotkeys.rs"));
+        let plugin_impl = fn_body(src, "impl HotkeyBackend for PluginBackend {");
+        let callback = plugin_impl
+            .split(".on_shortcut(shortcut, move |_app, _sc, event| {")
+            .nth(1)
+            .expect("on_shortcut 回调");
+        assert!(
+            callback
+                .trim_start()
+                .starts_with("crate::supervise::guard_main("),
+            "热键回调没有经 guard_main 兜住 panic（IR2-J-10）"
+        );
+        let body = fn_body(src, "fn on_hotkey_event(");
+        let (before, after) = body
+            .split_once("spawn_blocking(move ||")
+            .expect("回调体要投到阻塞池");
+        for forbidden in [
+            "run_hotkey(",
+            "toggle_setting_flag(",
+            ".engine()",
+            ".stores()",
+            "toggle_",
+        ] {
+            assert!(
+                !before.contains(forbidden),
+                "主线程上直接做了 {forbidden}（IR2-J-11）"
+            );
+        }
+        assert!(after.contains("run_hotkey(&handle, payload)"));
+    }
+}
+
+/// IR2-J-01：复刻插件锁语义的替身 + 模拟的事件循环主线程，复现「命令线程持插件锁等主线程 ×
+/// 主线程的 `WM_HOTKEY` 回调等同一把锁」的锁顺序。
+#[cfg(test)]
+mod lock_order_tests {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::thread::ThreadId;
+    use std::time::Duration;
+
+    use hm_core::types::HotkeyRegisterFailure;
+    use tauri_plugin_global_shortcut::Shortcut;
+
+    use super::{
+        apply_on_main, hotkey_plan, parse_accelerator, schedule_apply, schedule_clear,
+        HotkeyBackend, HotkeyRegistry, PlannedHotkey,
+    };
+    use crate::policy::OverlayHotkeyPayload;
+
+    type Task = Box<dyn FnOnce() + Send>;
+    type Hook = Box<dyn FnOnce() + Send>;
+
+    struct Inner {
+        main_tx: Mutex<mpsc::Sender<Task>>,
+        main_id: ThreadId,
+        /// 插件的 `shortcuts` 锁：id → 这一键被按下的次数
+        shortcuts: Mutex<HashMap<u32, Arc<AtomicUsize>>>,
+        registry: HotkeyRegistry,
+        reports: Mutex<Vec<Vec<HotkeyRegisterFailure>>>,
+        /// 注册时要拒掉的键（模拟「被别的程序占用」）
+        rejected: Mutex<Vec<u32>>,
+        /// 离开主线程的插件调用拿到锁之后执行一次（用例在这里塞进一个 `WM_HOTKEY`）
+        on_locked_off_main: Mutex<Option<Hook>>,
+        off_main_calls: AtomicUsize,
+        deadlocked: AtomicBool,
+        timeout: Duration,
+    }
+
+    /// 替身。主线程 = 一条按 FIFO 执行任务的线程：`run_on_main` 投来的任务与模拟的 `WM_HOTKEY`
+    /// 排在同一个队列里，与 Win32 消息循环同构。
+    #[derive(Clone)]
+    struct FakePlugin(Arc<Inner>);
+
+    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    impl FakePlugin {
+        fn spawn(timeout: Duration) -> Self {
+            let (tx, rx) = mpsc::channel::<Task>();
+            let (id_tx, id_rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = id_tx.send(std::thread::current().id());
+                while let Ok(task) = rx.recv() {
+                    task();
+                }
+            });
+            let main_id = id_rx.recv().expect("主线程 id");
+            FakePlugin(Arc::new(Inner {
+                main_tx: Mutex::new(tx),
+                main_id,
+                shortcuts: Mutex::new(HashMap::new()),
+                registry: HotkeyRegistry::default(),
+                reports: Mutex::new(Vec::new()),
+                rejected: Mutex::new(Vec::new()),
+                on_locked_off_main: Mutex::new(None),
+                off_main_calls: AtomicUsize::new(0),
+                deadlocked: AtomicBool::new(false),
+                timeout,
+            }))
+        }
+
+        fn on_main(&self) -> bool {
+            std::thread::current().id() == self.0.main_id
+        }
+
+        fn post(&self, task: Task) {
+            lock(&self.0.main_tx).send(task).expect("主线程还在");
+        }
+
+        /// 等主线程把此刻之前排进队列的任务全部跑完。
+        fn drain(&self) {
+            let (tx, rx) = mpsc::channel();
+            self.post(Box::new(move || {
+                let _ = tx.send(());
+            }));
+            rx.recv_timeout(Duration::from_secs(20))
+                .expect("主线程卡死了");
+        }
+
+        /// 模拟 `WM_HOTKEY`：主线程上**持插件锁**调回调（插件 `lib.rs:416-424` 的形状）；
+        /// `entered` 在取锁之前报到。
+        fn press(&self, shortcut: Shortcut, entered: Option<mpsc::Sender<()>>) {
+            let me = self.clone();
+            self.post(Box::new(move || {
+                if let Some(tx) = entered {
+                    let _ = tx.send(());
+                }
+                let guard = lock(&me.0.shortcuts);
+                if let Some(hits) = guard.get(&shortcut.id()) {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                }
+            }));
+        }
+
+        /// 下一次离开主线程的插件调用一拿到锁，用户就按下 `shortcut`（并等主线程开始处理它）。
+        fn press_while_plugin_lock_is_held(&self, shortcut: Shortcut) {
+            let me = self.clone();
+            *lock(&self.0.on_locked_off_main) = Some(Box::new(move || {
+                let (tx, rx) = mpsc::channel();
+                me.press(shortcut, Some(tx));
+                let _ = rx.recv_timeout(Duration::from_secs(20));
+            }));
+        }
+
+        /// 插件的一次 Win32 调用。主线程上就地执行；离开主线程时按插件全量注销 / 多键注册的形状：
+        /// **先取锁，再持锁把任务投到主线程并阻塞等回包**（`lib.rs:194-226`，最坏情形）。
+        fn plugin_call(
+            &self,
+            op: impl FnOnce(&mut HashMap<u32, Arc<AtomicUsize>>) -> Result<(), String>,
+        ) -> Result<(), String> {
+            if self.on_main() {
+                return op(&mut lock(&self.0.shortcuts));
+            }
+            self.0.off_main_calls.fetch_add(1, Ordering::SeqCst);
+            let mut guard = lock(&self.0.shortcuts);
+            let hook = lock(&self.0.on_locked_off_main).take();
+            if let Some(hook) = hook {
+                hook();
+            }
+            let (tx, rx) = mpsc::channel();
+            self.post(Box::new(move || {
+                let _ = tx.send(());
+            }));
+            if rx.recv_timeout(self.0.timeout).is_err() {
+                self.0.deadlocked.store(true, Ordering::SeqCst);
+                return Err("主线程在等插件锁、本线程持锁在等主线程：互等".to_string());
+            }
+            op(&mut guard)
+        }
+
+        fn registered_ids(&self) -> Vec<u32> {
+            let mut ids: Vec<u32> = lock(&self.0.shortcuts).keys().copied().collect();
+            ids.sort_unstable();
+            ids
+        }
+
+        fn hits(&self, shortcut: Shortcut) -> usize {
+            lock(&self.0.shortcuts)
+                .get(&shortcut.id())
+                .map_or(0, |h| h.load(Ordering::SeqCst))
+        }
+
+        fn reports(&self) -> Vec<Vec<HotkeyRegisterFailure>> {
+            lock(&self.0.reports).clone()
+        }
+    }
+
+    impl HotkeyBackend for FakePlugin {
+        fn run_on_main(&self, task: Task) -> Result<(), String> {
+            if self.on_main() {
+                task();
+            } else {
+                self.post(task);
+            }
+            Ok(())
+        }
+
+        fn registry(&self) -> &HotkeyRegistry {
+            &self.0.registry
+        }
+
+        fn unregister(&self, shortcut: Shortcut) -> Result<(), String> {
+            self.plugin_call(move |m| {
+                m.remove(&shortcut.id());
+                Ok(())
+            })
+        }
+
+        fn register(
+            &self,
+            shortcut: Shortcut,
+            _payload: Option<OverlayHotkeyPayload>,
+        ) -> Result<(), String> {
+            let rejected = lock(&self.0.rejected).contains(&shortcut.id());
+            self.plugin_call(move |m| {
+                if rejected {
+                    return Err("HotKey already registered".to_string());
+                }
+                m.insert(shortcut.id(), Arc::new(AtomicUsize::new(0)));
+                Ok(())
+            })
+        }
+
+        fn report(&self, failed: Vec<HotkeyRegisterFailure>) {
+            lock(&self.0.reports).push(failed);
+        }
+    }
+
+    fn sc(accel: &str) -> Shortcut {
+        parse_accelerator(accel).expect("合法加速键")
+    }
+
+    fn plan(items: &[(&'static str, &str)]) -> Vec<PlannedHotkey> {
+        hotkey_plan(
+            items
+                .iter()
+                .map(|(k, a)| (*k, (*a).to_string(), None))
+                .collect(),
+        )
+    }
+
+    /// 替身确实复现了缺陷：在命令线程上直接跑注册（旧实现的形状），插件锁一到手主线程就来了
+    /// `WM_HOTKEY` → 两边互等（这里靠超时脱困并记下）。否则下一条用例什么也证明不了。
+    #[test]
+    fn fake_plugin_reproduces_the_deadlock_when_registration_runs_off_the_main_thread() {
+        let fake = FakePlugin::spawn(Duration::from_millis(300));
+        schedule_apply(&fake, plan(&[("hotkeyToggleOverlay", "Alt+H")])).expect("排进主线程");
+        fake.drain();
+        assert_eq!(fake.registered_ids(), vec![sc("Alt+H").id()]);
+        fake.press_while_plugin_lock_is_held(sc("Alt+H"));
+        // 用例线程 = 命令线程：直接调主线程任务体
+        let _ = apply_on_main(
+            &fake,
+            plan(&[
+                ("hotkeyToggleOverlay", "Alt+H"),
+                ("hotkeyNextDeck", "Ctrl+Alt+N"),
+            ]),
+        );
+        fake.drain();
+        assert!(
+            fake.0.deadlocked.load(Ordering::SeqCst),
+            "离开主线程持插件锁等主线程时，挂起的 WM_HOTKEY 应当让两边互等"
+        );
+    }
+
+    /// IR2-J-01：改热键与按热键同时发生——注册 / 注销整段在主线程上执行，没有任何插件调用
+    /// 离开主线程，也就没有「持锁等主线程」；挂起的 `WM_HOTKEY` 排在整段之前或之后照常派发。
+    #[test]
+    fn hotkey_changes_run_on_the_main_thread_and_survive_a_concurrent_press() {
+        let fake = FakePlugin::spawn(Duration::from_secs(2));
+        schedule_apply(&fake, plan(&[("hotkeyToggleOverlay", "Alt+H")])).expect("排进主线程");
+        fake.drain();
+        // 旧实现在这里会被塞进 WM_HOTKEY 而互等
+        fake.press_while_plugin_lock_is_held(sc("Alt+H"));
+        fake.press(sc("Alt+H"), None);
+        schedule_apply(
+            &fake,
+            plan(&[
+                ("hotkeyToggleOverlay", "Alt+H"),
+                ("hotkeyNextDeck", "Ctrl+Alt+N"),
+            ]),
+        )
+        .expect("排进主线程");
+        fake.press(sc("Alt+H"), None);
+        fake.drain();
+        assert!(
+            !fake.0.deadlocked.load(Ordering::SeqCst),
+            "插件锁 × 主线程互等（IR2-J-01）"
+        );
+        assert_eq!(
+            fake.0.off_main_calls.load(Ordering::SeqCst),
+            0,
+            "注册 / 注销必须在主线程上执行"
+        );
+        let mut want = vec![sc("Alt+H").id(), sc("Ctrl+Alt+N").id()];
+        want.sort_unstable();
+        assert_eq!(fake.registered_ids(), want);
+        assert_eq!(fake.0.registry.snapshot().len(), 2, "登记表与插件一致");
+        assert_eq!(fake.hits(sc("Alt+H")), 1, "重注册之后的按键照常派发");
+        let reports = fake.reports();
+        assert_eq!(reports.len(), 2, "两轮各回报一次");
+        assert!(
+            reports.iter().all(Vec::is_empty),
+            "两轮都没有失败：{reports:?}"
+        );
+    }
+
+    /// IR2-J-01：退出清理的注销同样在主线程上执行，注销的是上一轮登记过的全部键。
+    #[test]
+    fn shutdown_unregisters_every_hotkey_on_the_main_thread() {
+        let fake = FakePlugin::spawn(Duration::from_secs(2));
+        schedule_apply(
+            &fake,
+            plan(&[
+                ("hotkeyToggleOverlay", "Alt+H"),
+                ("hotkeyToggleLock", "Ctrl+Alt+L"),
+            ]),
+        )
+        .expect("排进主线程");
+        fake.drain();
+        fake.press_while_plugin_lock_is_held(sc("Alt+H"));
+        schedule_clear(&fake).expect("排进主线程");
+        fake.drain();
+        assert!(fake.registered_ids().is_empty(), "退出后不留热键");
+        assert!(fake.0.registry.snapshot().is_empty());
+        assert_eq!(fake.0.off_main_calls.load(Ordering::SeqCst), 0);
+        assert!(!fake.0.deadlocked.load(Ordering::SeqCst));
+        assert_eq!(
+            fake.reports().len(),
+            1,
+            "退出清理不回报（不在退出途中广播）"
+        );
+    }
+
+    /// 失败清单按设置顺序：解析失败与注册失败交错保序；被占用的键不进登记表（下一轮不会去注销它）。
+    #[test]
+    fn failures_keep_setting_order_and_rejected_keys_are_not_registered() {
+        let fake = FakePlugin::spawn(Duration::from_secs(2));
+        lock(&fake.0.rejected).push(sc("Ctrl+L").id());
+        schedule_apply(
+            &fake,
+            plan(&[
+                ("hotkeyToggleOverlay", "Alt+H"),
+                ("hotkeyNextDeck", "NotAKey+++"),
+                ("hotkeyToggleLock", "  Ctrl+L  "),
+                ("hotkeyTogglePanelDeck", "   "),
+            ]),
+        )
+        .expect("排进主线程");
+        fake.drain();
+        assert_eq!(
+            fake.reports(),
+            vec![vec![
+                HotkeyRegisterFailure {
+                    key: "hotkeyNextDeck".to_string(),
+                    accel: "NotAKey+++".to_string(),
+                },
+                HotkeyRegisterFailure {
+                    key: "hotkeyToggleLock".to_string(),
+                    accel: "Ctrl+L".to_string(),
+                },
+            ]]
+        );
+        assert_eq!(fake.0.registry.snapshot(), vec![sc("Alt+H")]);
     }
 }

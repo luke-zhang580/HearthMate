@@ -2429,8 +2429,9 @@ pub fn shutdown(app: &AppHandle) {
     crate::integrations::host::stop_all(app);
     // 面板几何先收齐再一次原子写（M-16）
     crate::windows::destroy_extra_windows(app);
-    use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
-    let _ = app.global_shortcut().unregister_all();
+    // 热键注销投到主线程（IR2-J-01）：`SettleObsThenExit` 在 tokio 线程上走到这里，旧实现在此
+    // 持插件锁等主线程，期间按一下热键进程就挂在退出途中
+    crate::hotkeys::unregister_overlay_hotkeys(app);
     crate::tray::destroy_tray(app);
     tracing::info!("[shutdown] 清理完成");
     // 日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件

@@ -183,10 +183,12 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
         .icon(tray_icon_image())
         .tooltip("HearthMate")
         .on_tray_icon_event(move |_tray: &TrayIcon, event| {
-            // 双击托盘 = 显示主窗口（与 Electron 的 'double-click' 同）
-            if let TrayIconEvent::DoubleClick { .. } = event {
-                crate::windows::show_main_window(&handle);
-            }
+            crate::supervise::guard_main("托盘图标事件", || {
+                // 双击托盘 = 显示主窗口（与 Electron 的 'double-click' 同）
+                if let TrayIconEvent::DoubleClick { .. } = event {
+                    crate::windows::show_main_window(&handle);
+                }
+            });
         })
         .build(app)
         .map_err(|e| e.to_string())?;
@@ -257,12 +259,15 @@ pub fn sync_tray_menu(app: &AppHandle) {
     }
 }
 
-/// 托盘菜单点击分发（在 `app::run` 里挂到 `on_menu_event`）。
+/// 托盘菜单点击分发（在 `app::run` 里挂到 `on_menu_event`，外层经 `guard_main` 兜 panic）。
+///
+/// 这里在事件循环主线程上（IR2-J-11）：两个开关要写 settings.json（有待同步密钥时还写凭据管理器）、
+/// 取 `settings_io` 落盘闸，只投递到阻塞池（[`off_main`]）；主线程上等锁 / 等盘期间所有窗口都停摆。
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     match id {
         MENU_SHOW => crate::windows::show_main_window(app),
-        MENU_OVERLAY => toggle_overlay_enabled(app),
-        MENU_LOCK => toggle_click_through_lock(app),
+        MENU_OVERLAY => off_main(app, toggle_overlay_enabled),
+        MENU_LOCK => off_main(app, toggle_click_through_lock),
         MENU_QUIT => {
             if let Some(ctx) = app.try_state::<AppContext>() {
                 ctx.with(|c| c.is_quitting = true);
@@ -274,7 +279,13 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
-/// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用）。
+/// 把托盘动作挪出事件循环主线程（IR2-J-11）：读改写与落盘在阻塞池里，panic 只废掉这一次动作。
+fn off_main(app: &AppHandle, action: fn(&AppHandle)) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || action(&handle));
+}
+
+/// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用；两处都在阻塞池里调，IR2-J-11）。
 ///
 /// 读、取反、改内存是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]；写盘在 `Ctx` 锁外，C1-06）：旧实现读与写分两次进 `Ctx`，
 /// 中间插进一条同键的 `set-setting` 就会被这里的旧值取反覆盖。主线程上**不取** `settings_serial`。
@@ -373,6 +384,39 @@ mod tests {
                 "{head}：不得在锁外取反"
             );
         }
+    }
+
+    /// IR2-J-11 接线守卫：托盘菜单在事件循环主线程上，两个开关（写设置 / 凭据）只投递到阻塞池，
+    /// 分发体里不直接出现读改写、引擎或存储调用；托盘图标事件经 `guard_main` 兜 panic（IR2-J-10）。
+    #[test]
+    fn tray_menu_toggles_run_off_the_main_thread() {
+        let src = include_str!("tray.rs");
+        let body = |head: &str| {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("找不到 {head}"))
+        };
+        let dispatch = body("pub fn on_menu_event(");
+        assert!(dispatch.contains("MENU_OVERLAY => off_main(app, toggle_overlay_enabled)"));
+        assert!(dispatch.contains("MENU_LOCK => off_main(app, toggle_click_through_lock)"));
+        for forbidden in ["toggle_setting_flag(", ".engine()", ".stores()"] {
+            assert!(
+                !dispatch.contains(forbidden),
+                "主线程上直接做了 {forbidden}"
+            );
+        }
+        assert!(body("fn off_main(").contains("spawn_blocking("));
+        let tray = body("pub fn create_tray(");
+        let icon = tray
+            .split(".on_tray_icon_event(move |_tray: &TrayIcon, event| {")
+            .nth(1)
+            .expect("托盘图标回调");
+        assert!(
+            icon.trim_start()
+                .starts_with("crate::supervise::guard_main("),
+            "托盘图标回调没有经 guard_main 兜住 panic（IR2-J-10）"
+        );
     }
 
     #[test]
