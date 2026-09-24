@@ -1856,6 +1856,63 @@ mod tests {
         obs.server.abort();
     }
 
+    /// IR2-J-14：对局中改 OBS 设置（这里只改密码）不得停掉本端正在录的这一局，也不得立刻换连接；
+    /// 终局在旧连接上照常停录之后再按新设置重连（口径 ①：本端在录时推迟重建）。旧实现 `start()`
+    /// 发现配置不同就停旧任务（旧任务收尾时 StopRecord）、起新任务：一局被截成两段或后半局没录像。
+    #[tokio::test]
+    async fn changing_obs_settings_mid_game_defers_until_owned_recording_stops() {
+        use std::sync::atomic::Ordering;
+        let mut obs = fake_obs(false).await;
+        let stub = Arc::new(StubHost::default());
+        stub.in_game.store(true, Ordering::SeqCst);
+        let host: Arc<dyn IntegrationHost> = stub.clone();
+        let mut integration = ObsIntegration::default();
+        let cfg = ObsConfig {
+            enabled: true,
+            url: format!("ws://127.0.0.1:{}", obs.port),
+            password: "old".to_owned(),
+            allow_remote: false,
+        };
+        integration.start(&cfg, &host).expect("起任务");
+        let limit = Duration::from_secs(5);
+        let started = next_matching(&mut obs.events, limit, |c, name| {
+            c == 1 && name == "StartRecord"
+        })
+        .await;
+        assert!(started.is_some(), "对局中应开录");
+
+        // 对局中改密码
+        integration
+            .start(
+                &ObsConfig {
+                    password: "new".to_owned(),
+                    ..cfg.clone()
+                },
+                &host,
+            )
+            .expect("改设置不报错");
+        let early = next_matching(&mut obs.events, Duration::from_millis(1500), |_, name| {
+            name == "StopRecord" || name == FAKE_CONNECTED
+        })
+        .await;
+        assert_eq!(early, None, "对局中改设置不得停录、不得立刻换连接");
+        assert!(obs.recording.load(Ordering::SeqCst), "这一局还在录");
+        assert!(integration.status().connected, "旧连接照常工作");
+
+        // 终局：先在旧连接上停录，再按新设置重连
+        stub.in_game.store(false, Ordering::SeqCst);
+        let stop = next_matching(&mut obs.events, limit, |_, name| name == "StopRecord").await;
+        assert_eq!(stop.map(|(c, _)| c), Some(1), "终局照常停录（旧连接上）");
+        let reconnected = next_matching(&mut obs.events, limit, |c, name| {
+            c == 2 && name == FAKE_CONNECTED
+        })
+        .await;
+        assert!(reconnected.is_some(), "停录之后按新设置重连");
+
+        integration.stop();
+        obs.server.abort();
+    }
+
     #[test]
     fn process_gate_is_windows_only() {
         use crate::policy::Platform;
