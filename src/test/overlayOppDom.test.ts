@@ -334,7 +334,8 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
     ) as unknown as HTMLElement;
     assert.deepEqual(
       [...prepared.querySelectorAll('.marks use')].map((u) => u.getAttribute('href')),
-      ['#i-mana'],
+      // IR-F-16：不再借用 HUD 法力胶囊的 i-mana，与手牌标记层 / 图例同源（OPP_HAND_PREPARED_ICON）
+      ['#i-bolt'],
       '预备牌缺标记',
     );
     const preparedKv = JSON.parse(prepared.getAttribute('data-tip-kv') ?? '[]') as [
