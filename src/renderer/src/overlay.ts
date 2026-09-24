@@ -576,6 +576,9 @@ function renderOverlayFrame(): void {
   const s = state.settings;
   const normal = state.settings.uiMode !== 'expert';
   applyFrameChrome(s);
+  // 新一局开始：热键收起的面板放回来（IR-F-18）。放在各面板渲染之前——对手面板的告警出口
+  // （IR-F-07-r1）与帧末的 applyHotkeyPanelHides 都读这份集合
+  resetHotkeyHidesOnNewMatch();
 
   // IR-F-03：面板在独立窗里时全屏层只画贴屏部件（舞台 / 手牌标记 / 奥秘浮窗 / 主播遮罩）
   const detached = panelsDetached(s);
@@ -1686,9 +1689,35 @@ function unknownRow(count: number): HTMLElement {
  *
  * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（`tauri/api.ts` 的悬浮层桥只放行
  * overlayPos* / overlaySize* 与就地工具条三键），写了也会被丢掉。逐面板热键要的是
- * 「这一局先把它收起来」，本来也不该落盘——退出重开回到设置里的那份配置才合理。
+ * 「这一局先把它收起来」，本来也不该落盘——下一局开始时复位（resetHotkeyHidesOnNewMatch），
+ * 回到设置里的那份配置。
  */
 const hotkeyHiddenPanels = new Set<SoloPanelName>();
+
+/** 上一帧是否在局内、上一次在局内看到的本局键（matchStartedAt）：热键收起按它判「下一局开始」 */
+let hotkeyLastInGame = false;
+let hotkeyMatchKey: string | null = null;
+
+/**
+ * 热键收起只管本局（IR-F-18）：进入新一局（本局键 matchStartedAt 变了；宿主没给键时按「由局外进局内」）
+ * 就把收起的面板放回来。此前这个集合整个进程生命周期都不复位，面板上也没有任何标识——常驻托盘的
+ * 用户某局按了「显隐：对手面板」，之后几天都没有对手面板，设置页里却显示开着。
+ * 一局之内（含结算画面、局间等待）保持收起。
+ */
+function resetHotkeyHidesOnNewMatch(): void {
+  const g = state?.game;
+  const inGame = !!g?.inGame;
+  const risen = inGame && !hotkeyLastInGame;
+  hotkeyLastInGame = inGame;
+  if (!inGame) return;
+  const key = g?.matchStartedAt != null ? String(g.matchStartedAt) : '';
+  const newMatch = key ? key !== hotkeyMatchKey : risen;
+  hotkeyMatchKey = key;
+  if (!newMatch || hotkeyHiddenPanels.size === 0) return;
+  // 舞台被热键藏着时内容指纹照常记账：放回来要按内容补渲染一次（与热键「再按一次」同一处理）
+  if (hotkeyHiddenPanels.has('arena')) invalidateOverlayFps(['arena']);
+  hotkeyHiddenPanels.clear();
+}
 
 /** 把热键收起的面板压在各面板自己的显隐之后（renderOverlayFrame 末尾调用） */
 function applyHotkeyPanelHides(): void {
