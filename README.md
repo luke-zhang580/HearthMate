@@ -179,7 +179,10 @@ HearthMate **不上传你的对局、战绩或账号信息**。它会访问的�
 1. 在「设置 → 应用」或控制面板里卸载 HearthMate（msi / nsis 都可以）。
 2. nsis 卸载页勾选「删除应用程序数据」会一并删除 `%APPDATA%\HearthMate`（战绩、卡库 / 卡图缓存、备份、设置与日志）、WebView 数据目录，
    以及 Windows 凭据管理器里的三条 HearthMate 凭据（`obsPassword.HearthMate` / `twitchOauth.HearthMate` / `httpOverlayToken.HearthMate`）；
-   不勾则全部保留，重装后原样可用。msi 卸载不删用户数据。需要手动彻底清理时删除：
+   不勾则全部保留，重装后原样可用。msi 卸载不删用户数据。静默卸载（`uninstall.exe /S`）没有这个复选框，加 `/DELETEAPPDATA` 等同于勾选。
+   已知限制：按机器安装、由标准用户输入管理员凭据「过肩提权」卸载时，删的是**管理员账户**的数据目录与凭据，
+   用过 HearthMate 的那个标准用户的 `%APPDATA%\HearthMate` 与三条凭据仍在，需要在该用户下按下面的清单手动删。
+   需要手动彻底清理时删除：
    - `%APPDATA%\HearthMate\`（战绩、设置、卡库与卡图缓存、日志、备份——删之前确认不再需要备份）
    - `%LOCALAPPDATA%\com.hearthmate.app\`
    - Windows 凭据管理器 →「Windows 凭据」→「普通凭据」里名称含 `HearthMate` 的条目
@@ -357,7 +360,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - **Network and privacy**: nothing about your games is uploaded. Hosts contacted: `api.hearthstonejson.com` (card database), `art.hearthstonejson.com` and `static.firestoneapp.com` (card images), `hearthstone.blizzard.com` (official card library, standard sets, Battlegrounds leaderboards — website endpoints, not the licensed Developer API) and the image CDNs it returns, `static.zerotoheroes.com` (Firestone cloud stats; switch "fetch meta statistics"), `api.github.com` (update checks, only when a release repository is configured), `irc.chat.twitch.tv` and OBS only when you enable them. At startup a locally installed Firestone (Overwolf) package is read to extract related-card data. The local HTTP overlay page listens on `127.0.0.1` only. Diagnostics bundles are redacted; CSV exports are not (they contain opponent BattleTags).
 - **China / Asia servers**: same log folder and `log.config` location; UI and card language follow the `lang` setting; Battlegrounds leaderboards cover US / EU / AP / CN. From mainland China the third-party hosts may be slow or unreachable — the app falls back to caches and the bundled snapshot. Auto-detection may fail for install paths with Chinese characters; set the path manually.
 - **Backup and restore**: "Back up data" on the Matches page writes a timestamped folder under `backups\`; "Restore from backup" picks one and restarts the app. Clearing all matches first renames the old files to `*.pre-clear-<timestamp>*` in the user data root; the restore button does not recognize those, so undo by renaming them back together while the app is closed.
-- **Uninstall**: uninstall from Windows settings. Ticking the NSIS "delete application data" box removes `%APPDATA%\HearthMate`, the WebView data folder and the three `HearthMate` entries in Windows Credential Manager (`obsPassword.HearthMate`, `twitchOauth.HearthMate`, `httpOverlayToken.HearthMate`); MSI never removes user data. For a manual full cleanup delete `%APPDATA%\HearthMate\`, `%LOCALAPPDATA%\com.hearthmate.app\` and those credentials. The four `log.config` sections can stay (other trackers use them).
+- **Uninstall**: uninstall from Windows settings. Ticking the NSIS "delete application data" box removes `%APPDATA%\HearthMate`, the WebView data folder and the three `HearthMate` entries in Windows Credential Manager (`obsPassword.HearthMate`, `twitchOauth.HearthMate`, `httpOverlayToken.HearthMate`); MSI never removes user data. A silent uninstall (`uninstall.exe /S`) has no checkbox; add `/DELETEAPPDATA` for the same effect. Known limitation: for a per-machine install uninstalled by a standard user through an administrator prompt (over-the-shoulder elevation), the administrator's data folder and credentials are the ones removed — the standard user's `%APPDATA%\HearthMate` and credentials stay and must be removed from that account. For a manual full cleanup delete `%APPDATA%\HearthMate\`, `%LOCALAPPDATA%\com.hearthmate.app\` and those credentials. The four `log.config` sections can stay (other trackers use them).
 
 ### Development
 

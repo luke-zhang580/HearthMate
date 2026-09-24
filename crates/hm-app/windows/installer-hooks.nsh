@@ -15,6 +15,24 @@
 ; 条目不存在时 API 只返回失败（ERROR_NOT_FOUND），不影响卸载。凭据按用户存放：卸载程序以当前
 ; 用户身份运行时删的就是写入它们的那个账户的条目。
 
+; IR2-J-16：静默卸载（/S）不显示卸载页，复选框状态恒为 0——下面这段删除从没被任何门禁真正执行过。
+; 给一个与复选框等价的命令行开关 /DELETEAPPDATA（CI 的 Windows 装卸步骤用它真跑一遍并断言结果，
+; 管理员静默卸载也可以用）。在 PREUNINSTALL 里置位，模板自己的删除块（identifier 目录）与下面的
+; POSTUNINSTALL 都据此生效；/UPDATE 升级照旧不删（两处都另判 $UpdateMode）。
+;
+; 已知限制（README「卸载与数据清理」同步写明）：按机器安装时卸载程序提权运行，标准用户以管理员凭据
+; 「过肩提权」（OTS）卸载时，SetShellVarContext current 与凭据管理器都是**管理员账户**的——真正用过
+; 应用的标准用户的 %APPDATA%\HearthMate 与三条凭据不会被删，需在该用户下手动清理。
+!macro NSIS_HOOK_PREUNINSTALL
+  Push $R0
+  ClearErrors
+  ${GetOptions} $CMDLINE "/DELETEAPPDATA" $R0
+  ${IfNot} ${Errors}
+    StrCpy $DeleteAppDataCheckboxState 1
+  ${EndIf}
+  Pop $R0
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1

@@ -402,6 +402,9 @@ jobs:
           if ($body -ne 'SMOKE_OK') { throw "replay 附带的 smoke 失败：$body" }
       # 静默卸载后安装目录必须删净（目录取自装包步骤读出的注册表）。NSIS 卸载器会把自己拷到 %TEMP% 再
       # 异步执行，原进程立即返回，所以轮询目录消失（上限 60 s）；「应用和功能」卸载项没删掉只告警。
+      # IR2-J-16：带 /DELETEAPPDATA（installer-hooks.nsh 的 PREUNINSTALL，与卸载页勾「删除应用程序数据」
+      # 等价）真跑一遍数据清理钩子：卸载前种下 %APPDATA%\HearthMate 标记文件与一条 HearthMate 凭据
+      # （Target Name = <键>.HearthMate，与 keyring 同形），卸载后断言两者都没了。
       - name: Uninstall (silent) and verify clean
         if: ${{ always() && steps.install.outputs.dir != '' }}
         shell: pwsh
@@ -412,7 +415,15 @@ jobs:
           $dir = $env:HM_DIR
           $un = Join-Path $dir 'uninstall.exe'
           if (-not (Test-Path -LiteralPath $un)) { throw "找不到卸载器 $un" }
-          $p = Start-Process -FilePath $un -ArgumentList '/CURRENTUSER', '/S' -PassThru -Wait
+          $data = Join-Path $env:APPDATA 'HearthMate'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          Set-Content -LiteralPath (Join-Path $data 'ci-uninstall-marker.txt') -Value 'IR2-J-16'
+          $cred = 'twitchOauth.HearthMate'
+          cmdkey "/generic:$cred" /user:twitchOauth /pass:ci-dummy | Out-Host
+          if (-not ((cmdkey "/list:$cred" | Out-String) -match "Target:[^\r\n]*$([regex]::Escape($cred))")) {
+            throw "夹具：凭据 $cred 没种上"
+          }
+          $p = Start-Process -FilePath $un -ArgumentList '/CURRENTUSER', '/S', '/DELETEAPPDATA' -PassThru -Wait
           Write-Host "卸载器退出码 $($p.ExitCode)"
           $deadline = (Get-Date).AddSeconds(60)
           while ((Test-Path -LiteralPath $dir) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
@@ -423,6 +434,17 @@ jobs:
             throw "卸载后安装目录未删净：$dir"
           }
           Write-Host "安装目录已删净：$dir"
+          # IR2-J-16：数据目录与凭据（同一段卸载代码里、紧随安装目录之后执行）
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Test-Path -LiteralPath $data) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $data) { throw "带 /DELETEAPPDATA 卸载后用户数据目录仍在：$data" }
+          $deadline = (Get-Date).AddSeconds(10)
+          do {
+            $left = (cmdkey "/list:$cred" | Out-String) -match "Target:[^\r\n]*$([regex]::Escape($cred))"
+            if ($left) { Start-Sleep -Milliseconds 500 }
+          } while ($left -and ((Get-Date) -lt $deadline))
+          if ($left) { throw "带 /DELETEAPPDATA 卸载后凭据 $cred 仍在" }
+          Write-Host "用户数据目录与凭据已删净：$data / $cred"
           $product = (Get-Content -Raw crates/hm-app/tauri.conf.json | ConvertFrom-Json).productName
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
           $deadline = (Get-Date).AddSeconds(10)
