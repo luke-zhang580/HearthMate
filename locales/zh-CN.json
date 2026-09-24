@@ -399,7 +399,7 @@
   "settings.obsEnabled": "对局自动开始/停止 OBS 录制",
   "settings.obsUrl": "OBS WebSocket 地址",
   "settings.obsPassword": "OBS WebSocket 密码",
-  "settings.obsHint": "需在 OBS → 工具 → WebSocket 服务器设置中启用（v5 协议，默认端口 4455）。对局开始时 StartRecord，结束约 3 秒后 StopRecord。地址只支持 ws://（不支持 wss:// 加密连接）。",
+  "settings.obsHint": "需在 OBS → 工具 → WebSocket 服务器设置中启用（v5 协议，默认端口 4455）。对局开始时 StartRecord，结束约 3 秒后 StopRecord。OBS 自身只提供 ws://；wss:// 用于经 TLS 反向代理连接，证书须由公共 CA 签发，未写端口时按 443。",
   "settings.obsAllowRemote": "允许连接非本机 OBS 地址",
   "settings.obsAllowRemoteHint": "默认只连 127.0.0.1 / localhost，其他地址会被拒绝并在状态页提示。开启后地址可指向局域网内另一台机器；密码会发往该地址，请确认网络可信。",
   "settings.streamer.twitchEnabled": "启用 Twitch 聊天机器人",
