@@ -8,7 +8,7 @@
  */
 import { SETTING_ROWS } from '../../../shared/settingsMeta.js';
 import type { HotkeyRegisterFailure, HsVM, IngestIssue } from '../../../shared/contract/index.js';
-import { fmt, fmtPlural, t } from '../shared/i18n.js';
+import { fmtPlural, t } from '../shared/i18n.js';
 
 /** 一条日志摄入故障 → 本地化短句（原始诊断 `detail` 不进正文，见 {@link ingestTip}） */
 function ingestIssueText(issue: IngestIssue): string {
@@ -67,28 +67,4 @@ export function hotkeyFailuresOf(
 /** 设置键 → 设置页那一行的控件 id（深链锚点）；登记面外的键回落到「显示 / 隐藏悬浮层」 */
 export function hotkeyRowId(key: string | undefined): string {
   return SETTING_ROWS.find((row) => row.key === key)?.id ?? 'set-hotkey';
-}
-
-/**
- * 内存侧车读到的场景整型（`SceneMgr.Mode`）→ 场景名（IR-E-05：此前上屏裸场景号「场景 2」）。
- * 只收已有场景文案、编号确定的几档（与 hm-memory 的 `SCENE_DRAFT = 10` 同一张枚举表），
- * 其余照旧给编号。
- */
-const MEM_SCENE_NAMES: Readonly<Record<number, string>> = {
-  1: 'STARTUP',
-  2: 'LOGIN',
-  3: 'HUB',
-  4: 'GAMEPLAY',
-  5: 'COLLECTIONMANAGER',
-  6: 'PACKOPENING',
-  7: 'TOURNAMENT',
-  8: 'FRIENDLY',
-  10: 'DRAFT',
-  13: 'ADVENTURE',
-  16: 'BACON',
-};
-
-export function memSceneText(scene: number): string {
-  const name = MEM_SCENE_NAMES[scene];
-  return name ? t(`scene.${name}`) : fmt('status.memReader.scene', { n: scene });
 }

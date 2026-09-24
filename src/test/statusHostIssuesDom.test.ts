@@ -69,10 +69,20 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
     });
 
     await t.test('IR-E-05：侧车行的场景按名字说，不再是裸场景号', () => {
+      // 合并后场景行取 r5-ui 口径（IR-H2-07）：`status.memReader.scene` =「场景：{scene}」填译名，
+      // 认不出的编号不上屏、原值只进悬停
       h.show(baseState({ hs: { memReader: { attached: true, scene: 2 } } }));
       const text = h.text('#st-mem');
-      assert.ok(text.includes(ZH['scene.LOGIN']!), text);
-      assert.ok(!text.includes(fill(ZH['status.memReader.scene']!, { n: 2 })), text);
+      assert.ok(
+        text.includes(fill(ZH['status.memReader.scene']!, { scene: ZH['scene.LOGIN']! })),
+        text,
+      );
+      assert.doesNotMatch(text, /场景 ?2|\{scene\}|\{n\}/, text);
+      assert.ok(tipOf(h.el('#st-mem')).includes('scene=2'), '原值应进悬停');
+
+      h.show(baseState({ hs: { memReader: { attached: true, scene: 99 } } }));
+      assert.doesNotMatch(h.text('#st-mem'), /99/, '认不出的场景号不上屏');
+      assert.ok(tipOf(h.el('#st-mem')).includes('scene=99'), '认不出的原值也进悬停');
     });
 
     const issues: IngestIssue[] = [
