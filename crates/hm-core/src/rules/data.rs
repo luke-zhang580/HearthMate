@@ -187,7 +187,13 @@ impl RuleLoader {
                 );
                 break;
             }
-            self.remember_build(file_name, meta.game_build);
+            // 循环还借着 `self.dirs`：这里只能按字段写（`remember_build` 要整个 `&mut self`）
+            if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
+                if self.game_build.is_empty() {
+                    self.game_build = build.clone();
+                }
+                self.file_builds.insert(file_name.to_owned(), build);
+            }
             return Some(parsed);
         }
         self.note(file_name, last_error);
