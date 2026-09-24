@@ -1245,7 +1245,6 @@
   "toast.imported": "已导入",
   "toast.saved": "已保存",
   "toast.exported": "已导出",
-  "toast.backedUp": "已备份",
   "toast.shared": "已生成分享图",
   "toast.copied": "已复制",
   "toast.cleared": "已清除",
