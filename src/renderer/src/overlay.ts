@@ -27,7 +27,7 @@ import { buildCardRow, buildUnknownRow, type CardRowOpts } from './shared/cardRo
 import { createCardPop } from './shared/cardPop.js';
 import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
-import { errorText } from '../../shared/format.js';
+import { errorText, readingMs } from '../../shared/format.js';
 import {
   cardPopPosition,
   fitMoreTotal,
@@ -772,6 +772,23 @@ function coachVisible(s: AppSettings): boolean {
   return Math.max(s.overlayHintsSeen ?? 0, sessionHintsSeen) < 3;
 }
 
+/** 卡组库的后台探测（IR2-G-26）：只在第一次进无卡组态、缓存还没拉过时发一次 */
+let deckLibProbe: Promise<unknown> | null = null;
+
+/**
+ * 卡组库里有没有存货：缓存（工具条「切换卡组」弹层拉过的那份）没拉过就后台拉一次，
+ * 回来后重画一帧，等待卡的签名里带着它，教练行随之换成「用工具条『卡组』换上库里的卡组」。
+ */
+function deckLibHasDecks(): boolean {
+  if (deckLibCache === null && !deckLibProbe) {
+    deckLibProbe = loadDeckLib().finally(() => {
+      deckLibProbe = null;
+      scheduleRender();
+    });
+  }
+  return Array.isArray(deckLibCache) && deckLibCache.length > 0;
+}
+
 function waitingButton(labelKey: string, iconId: string, onClick: () => void): HTMLElement {
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -829,7 +846,9 @@ function applyPhase(s: AppSettings): void {
   // 全局热键实际绑的是「整层显示 / 隐藏」（hotkeys.rs → tray::toggle_overlay_enabled，并落盘），
   // 不是锁定键：教练行按真实绑定与当前按键写（F2-02）
   const hotkey = (s.hotkeyToggleOverlay ?? '').trim();
-  const sig = [phase, state?.lang ?? '', running, scene, coach, hotkey].join('|');
+  // IR2-G-26：无卡组态的教练行要知道卡组库有没有存货（有就指向工具条「卡组」直接换上）
+  const libHas = phase === 'nodeck' && deckLibHasDecks();
+  const sig = [phase, state?.lang ?? '', running, scene, coach, hotkey, libHas].join('|');
   if (card.dataset.sig === sig) return;
   card.dataset.sig = sig;
 
@@ -848,13 +867,15 @@ function applyPhase(s: AppSettings): void {
       ? (state?.i18n[sceneI18nKey(scene)] ??
         fmtOr('scene.unknown', 'Unknown scene ({raw})', { raw: scene }))
       : '';
+    // 无卡组态的状态行说「本局没认出卡组」，怎么办交给下面的教练行（IR2-G-26：此前两行取同一个键，
+    // 「在主窗粘贴卡组码」说两遍）
     const text = waiting
       ? running
         ? sceneText
           ? `${t('waiting.running')} · ${sceneText}`
           : t('waiting.running')
         : t('waiting.notRunning')
-      : t('waiting.noDeckCoach');
+      : t('waiting.noDeckState');
     stateLine.append(icon(waiting && !running ? 'i-warn-f' : 'i-status'));
     const span = document.createElement('span');
     span.textContent = text;
@@ -874,7 +895,8 @@ function applyPhase(s: AppSettings): void {
             t('waiting.coach2'),
             hotkey ? fmt('waiting.coach3', { hotkey }) : t('waiting.coach3.noHotkey'),
           ]
-        : [t('waiting.noDeckCoach')];
+        : // 卡组库有存货：工具条第一枚「卡组」就能直接换上，比回主窗粘贴卡组码近（IR2-G-26）
+          [libHas ? t('waiting.noDeckCoachLib') : t('waiting.noDeckCoach')];
       for (const line of lines) {
         const row = document.createElement('div');
         row.textContent = line;
@@ -1378,7 +1400,9 @@ function onToolClick(
     closeToolPops();
     if (!lockHintShown) {
       lockHintShown = true;
-      showToolTipOnce(tipOnce, t('tools.lockHint'), 2600);
+      // IR2-G-20：停留按字数放宽（≥ 字数 × 60 ms）——此前 89 字的说明只停 2.6 s，读不完就没了
+      const hint = t('tools.lockHint');
+      showToolTipOnce(tipOnce, hint, readingMs(hint, 2600));
       return;
     }
     void api.setSetting({ clickThroughLocked: true });

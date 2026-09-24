@@ -66,3 +66,15 @@ export function errorText(err: unknown, max = 200): string {
   text = text.replace(/\s+/g, ' ').trim() || 'Unknown error';
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+/** 每个字符的阅读时长（ms）：中文约 17 字 / 秒，英文按字符计同样够读（IR2-G-20） */
+const READING_MS_PER_CHAR = 60;
+
+/**
+ * 一次性提示该停留多久（IR2-G-20）：至少 `minMs`，长句按「字数 × 60 ms」放宽。
+ * 此前悬浮层第一次点锁的 89 字说明只显示 2.6 s，读不完就没了。按码点计（`[...text]`），
+ * 中文一个字算一个。
+ */
+export function readingMs(text: string, minMs: number): number {
+  return Math.max(minMs, [...text].length * READING_MS_PER_CHAR);
+}

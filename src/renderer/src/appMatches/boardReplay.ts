@@ -284,9 +284,11 @@ export async function toggleBoardReplay(recordKey: string): Promise<void> {
 /** 明细行操作区的开合按钮（只给带来源键的战绩：旧记录没有片段） */
 export function makeBoardReplayButton(recordKey: string): HTMLButtonElement {
   const open = replays.has(recordKey);
+  // IR2-E-34：与出牌列表的「逐条显示出牌」（▷ i-play）区分——这里是重放本局日志片段的场面复盘，
+  // 用沙漏（按回合推进），文案也各说各的
   const btn = makeButton(open ? t('matches.boardReplay.close') : t('matches.boardReplay.open'), {
     className: 'btn secondary',
-    icon: 'i-play',
+    icon: 'i-hourglass',
   });
   btn.dataset.boardReplayToggle = '1';
   btn.setAttribute('aria-expanded', String(open));
