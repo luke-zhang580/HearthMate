@@ -566,6 +566,71 @@ test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、
   assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
 });
 
+/* ───────── IR-E2-05：胜率 / 胜负原色作字，D1-08 矩阵没覆盖的表面（悬停行 / 展开行） ───────── */
+
+test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡片 / 悬停行 / 展开行三种表面达 AA', () => {
+  const css = read(TOKENS);
+  const dark = ruleBody(css, ':root {', 'A 段');
+  const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
+
+  // 令牌本身必须指向 -text（不是原始 --hm-ok/--hm-err，那两条要留给需要饱和色的 .bar-fill 背景）
+  for (const [name, textOf] of [
+    ['--hm-wr-high-text', '--hm-ok-text'],
+    ['--hm-wr-low-text', '--hm-err-text'],
+  ] as const) {
+    assert.match(
+      dark,
+      new RegExp(`${name}:\\s*var\\(${textOf}\\)`),
+      `A 段：${name} 必须指向 ${textOf}`,
+    );
+  }
+  assert.match(dark, /--hm-wr-high:\s*var\(--hm-ok\);/, '--hm-wr-high（背景用）不该被顺手改掉');
+  assert.match(dark, /--hm-wr-low:\s*var\(--hm-err\);/, '--hm-wr-low（背景用）不该被顺手改掉');
+
+  // 选择器必须换成 -text 版本
+  assert.match(css, /\.wr-high\s*\{\s*color:\s*var\(--hm-wr-high-text\)/, '.wr-high 应作 -text');
+  assert.match(css, /\.wr-low\s*\{\s*color:\s*var\(--hm-wr-low-text\)/, '.wr-low 应作 -text');
+  const resWin = ruleBody(css, '.res-win {', '.res-win');
+  assert.match(
+    resWin,
+    /var\(--hm-ok-text\)/,
+    '.res-win 应作 -text（IR-E2-05，UI-08 当时漏了这条）',
+  );
+  const resTie = ruleBody(css, '.res-tie {', '.res-tie');
+  assert.match(resTie, /var\(--hm-tie-text\)/, '.res-tie 应作 -text');
+  const main = read(MAIN);
+  const tdWin = ruleBody(main, 'td.win {', 'td.win');
+  assert.match(tdWin, /var\(--hm-ok-text\)/, 'td.win 应作 -text（IR-E2-05，UI-08 当时漏了这条）');
+
+  // 对比度：卡片 / 悬停行 / 展开行（accent-soft 叠 base）三种表面，两主题
+  const themes: [string, Map<string, string>][] = [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ];
+  const rows: string[] = [];
+  let checked = 0;
+  for (const [label, map] of themes) {
+    const tok = (n: string): Rgba => resolveToken(map, n);
+    const base = tok('--hm-base');
+    const accent = tok('--hm-accent');
+    const accentSoft: Rgba = [accent[0], accent[1], accent[2], 0.14];
+    const surfaces: [string, Rgba[]][] = [
+      ['卡片', [base, tok('--hm-surface-1')]],
+      ['悬停行', [base, tok('--hm-surface-hover')]],
+      ['展开行', [base, accentSoft]],
+    ];
+    for (const [surfName, layers] of surfaces) {
+      for (const fg of ['--hm-wr-high-text', '--hm-wr-low-text', '--hm-ok-text', '--hm-tie-text']) {
+        const r = layered(tok(fg), layers);
+        checked += 1;
+        if (r < 4.5) rows.push(`${label} ${fg} on ${surfName}: ${r.toFixed(2)}`);
+      }
+    }
+  }
+  assert.ok(checked >= 20, `只核算了 ${checked} 对，扫描不作数`);
+  assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
+});
+
 /* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
 /**

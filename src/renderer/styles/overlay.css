@@ -1465,13 +1465,13 @@ body.solo-panel .resize-grip {
 }
 
 #arena-draft-panel .pct.wr-high {
-  color: var(--hm-wr-high);
+  color: var(--hm-wr-high-text);
 }
 #arena-draft-panel .pct.wr-mid {
   color: var(--hm-wr-mid);
 }
 #arena-draft-panel .pct.wr-low {
-  color: var(--hm-wr-low);
+  color: var(--hm-wr-low-text);
 }
 
 #arena-draft-panel .empty-state {
