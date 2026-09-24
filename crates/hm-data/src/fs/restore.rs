@@ -82,6 +82,16 @@ const WAL_COMPANIONS: [(&str, &str); 3] = [
 /// 归档索引（派生文件，不在备份白名单里）：快照或归档被恢复时一律挪走。
 const ARCHIVE_INDEX_FILE: &str = "matches.archive.index.json";
 
+/// 战绩「清空」的事务日志（`matches::store`，不在备份白名单里）：战绩快照被恢复时一律挪走（IR-G-10）。
+///
+/// 清空中断、还原又没做完时它停在 `mutating`，开档（[`crate::matches::MatchStore::open`]）按它回滚——
+/// 留着它，刚换入的备份会被清空前的副本整份覆盖（用户选的备份白恢复了）。
+const MATCH_CLEAR_JOURNAL_FILE: &str = "matches.clear-journal.json";
+
+/// 清空事务自建的恢复副本名里的标记（`matches.json.clear-restore-<ts>` 等，IR-G-03）。
+/// journal 挪走后它们就没人清理了，换入时一并挪进回滚目录（随 pre-restore 包留底，IR-G-10）。
+const CLEAR_RESTORE_TAG: &str = ".clear-restore-";
+
 /// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
 ///
 /// D-2：恢复了带版本的存储、备份里却没有版本文件（D-2 之前的备份）时，现存的
@@ -97,6 +107,10 @@ fn displaced_for(files: &[String]) -> Vec<String> {
         .collect();
     if has("matches.json") || has("matches.archive.jsonl") {
         out.push(ARCHIVE_INDEX_FILE.to_string());
+    }
+    // IR-G-10：换入的是另一代战绩，上一代没做完的清空事务不能再拿来回滚
+    if has("matches.json") {
+        out.push(MATCH_CLEAR_JOURNAL_FILE.to_string());
     }
     let restores_versioned_store = VERSIONED_STORES
         .iter()
@@ -354,6 +368,45 @@ fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
     first_err.map_or(Ok(()), Err)
 }
 
+/// userData 根下清空事务自建的恢复副本（战绩快照 / WAL / 归档 / 待重投队列各一份，IR-G-03）。
+/// 读不了目录当没有。
+fn clear_restore_copies(user_data: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(user_data) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| {
+            n.contains(CLEAR_RESTORE_TAG)
+                && (n.starts_with("matches.") || n.starts_with("pending-matches."))
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// 这一次换入实际要挪走的现存文件：标记里的 `displaced`，外加清空事务的残留（IR-G-10）。
+///
+/// 战绩快照在换入之列时：journal 一并挪走（旧构建暂存的标记里没有它，这里补上），它指向的
+/// `.clear-restore-*` 副本按换入这一刻的现状补进来——暂存之后、重启之前运行中的还原可能已经把它们删了。
+fn displaced_at_apply(user_data: &Path, marker: &RestoreMarker) -> Vec<String> {
+    let mut out = marker.displaced.clone();
+    if !marker.files.iter().any(|f| f == "matches.json") {
+        return out;
+    }
+    let extra = std::iter::once(MATCH_CLEAR_JOURNAL_FILE.to_string())
+        .chain(clear_restore_copies(user_data))
+        .collect::<Vec<_>>();
+    for name in extra {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// 换入；返回实际挪走的旧 WAL（标记里列的是「可能存在」的全部伴生 WAL——暂存之后、
 /// 重启之前内存里的旧 store 仍可能新建它们，所以标记不按暂存那一刻的现状裁剪）。
 fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsError> {
@@ -550,8 +603,10 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
         salvage_then_remove(user_data, &rollback, RESTORE_ROLLBACK_BACKUP_SUFFIX, now_ms);
     }
     remove_dir_if_present(&rollback)?;
+    // 先落进 swapping 标记再动文件：中断后下次启动按同一份清单撤销（IR-G-10 的动态残留也在内）
     let swapping = RestoreMarker {
         phase: RestorePhase::Swapping,
+        displaced: displaced_at_apply(user_data, &marker),
         ..marker.clone()
     };
     write_marker(user_data, &swapping)?;
@@ -1043,6 +1098,87 @@ mod tests {
             read(&ud2, "store-versions.json").as_deref(),
             Some(r#"{"matches":1}"#)
         );
+    }
+
+    /// IR-G-10：清空中断、还原没做完（journal 停在 mutating）时「从备份恢复」——换入战绩快照要把
+    /// journal 与它的 `.clear-restore-*` 副本一并挪走。旧实现两者都不在换入清单里，开档时按 journal
+    /// 回滚，用清空前的副本（m-1）覆盖刚换入的备份（m-9）。
+    #[test]
+    fn restore_displaces_an_interrupted_clear_journal() {
+        use crate::matches::{MatchStore, MatchStoreOptions};
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        let records = |key: &str| {
+            serde_json::to_string(&serde_json::json!([{
+                "ts": 1_700_000_000_000_i64,
+                "sourceKey": key,
+                "result": "WON",
+                "turns": 8,
+                "durationSec": 300,
+                "gameType": "GT_RANKED",
+                "formatType": "FT_STANDARD",
+            }]))
+            .expect("序列化")
+        };
+        write(&bk, "matches.json", &records("m-9"));
+        write(&ud, "matches.json", "[]");
+        write(&ud, "matches.json.clear-restore-1", &records("m-1"));
+        let copy = ud.join("matches.json.clear-restore-1");
+        write(
+            &ud,
+            MATCH_CLEAR_JOURNAL_FILE,
+            &serde_json::json!({ "v": 1, "phase": "mutating", "snapshotBackup": copy }).to_string(),
+        );
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            displaced,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().any(|d| d == MATCH_CLEAR_JOURNAL_FILE),
+            "journal 要挪走：{displaced:?}"
+        );
+        assert!(!ud.join(MATCH_CLEAR_JOURNAL_FILE).exists());
+        assert!(!copy.exists(), "恢复副本随 journal 挪走，不留孤儿");
+        assert!(
+            previous_dir.join(MATCH_CLEAR_JOURNAL_FILE).is_file(),
+            "挪走的留在 pre-restore 包：{}",
+            previous_dir.display()
+        );
+        let store = MatchStore::open(&ud.join("matches.json"), MatchStoreOptions::default());
+        let keys: Vec<Option<String>> = store
+            .records()
+            .iter()
+            .map(|r| r.source_key.clone())
+            .collect();
+        assert_eq!(keys, vec![Some("m-9".to_string())], "开档后是所选备份");
+    }
+
+    /// 只恢复设置、不动战绩时，清空 journal 属于现存战绩，原样留着（下次开档照常回滚）。
+    #[test]
+    fn restore_without_matches_keeps_the_clear_journal() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&bk, "settings.json", "new-settings");
+        write(
+            &ud,
+            MATCH_CLEAR_JOURNAL_FILE,
+            r#"{"v":1,"phase":"mutating"}"#,
+        );
+        write(&ud, "matches.json.clear-restore-1", "[]");
+        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert!(ud.join(MATCH_CLEAR_JOURNAL_FILE).is_file());
+        assert!(ud.join("matches.json.clear-restore-1").is_file());
     }
 
     /// 标记损坏：丢弃，不动 userData。
