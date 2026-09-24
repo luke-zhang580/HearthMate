@@ -402,7 +402,7 @@
   "settings.streamer.twitchNick": "Bot login name (optional)",
   "settings.streamer.twitchNickHint": "If the bot account differs from the channel, enter the bot's login; leave blank to use the channel name.",
   "settings.streamer.twitchOauth": "Twitch OAuth token",
-  "settings.streamer.twitchOauthHint": "Needs an OAuth token with chat:read / chat:edit scopes (looks like oauth:xxxxx); get one from the official Twitch developer console or a token generator you trust. Tokens expire — regenerate when login fails. Stored encrypted in local settings.json, or in plaintext if system encryption is unavailable. Chat commands: !deck / !卡组, !wr.",
+  "settings.streamer.twitchOauthHint": "Needs an OAuth token with chat:read / chat:edit scopes (looks like oauth:xxxxx); get one from the official Twitch developer console or a token generator you trust. Tokens expire — regenerate when login fails. The token is stored in Windows Credential Manager and settings.json only keeps a placeholder; if Credential Manager can't be written, saving fails instead of falling back to plaintext. Chat commands: !deck / !卡组, !wr.",
   "settings.streamer.httpOverlayEnabled": "Enable OBS browser source server",
   "settings.streamer.httpOverlayPort": "Browser source port",
   "settings.streamer.httpOverlayUrl": "Browser source URL",

@@ -1,11 +1,12 @@
 /**
- * 设置项的展示侧元数据与口径助手（主进程与渲染层共用）。
+ * 设置项的展示侧元数据与口径助手（渲染层用；与 Rust 宿主 `crates/hm-app/src/settings.rs` 同口径）。
  *
- * 主进程 `settingsSchema.SETTING_SCHEMA` 只说每个键「是什么类型」（83 项 kind），
+ * Rust 侧 `settings.rs` 的 `SETTING_SCHEMA` 只说每个键「是什么类型」（kind），
  * 设置页此前把「叫什么、归哪组、用什么控件」全写死在 index.html 里，于是同一条规则在
  * 两边各有一份：安装目录的合法形状、密钥占位符、浏览器源地址的脱敏方式……
- * 这个模块存放那些**两侧都要用到、且与宿主 / DOM 无关**的口径，
- * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
+ * 这个模块存放那些**两侧都要对齐、且与宿主 / DOM 无关**的口径（Rust 侧的对位实现写在各条
+ * 注释里）；设置页生成结果由 `src/test/rendererSettingsRows.test.ts` 锁定。（IR-G1c-10：旧注释
+ * 仍描述已归档的 Electron 主进程 `settingsSchema`。）
  */
 
 import type {

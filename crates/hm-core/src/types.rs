@@ -3067,7 +3067,7 @@ contract_custom_default! {
         pub bg_mmr_slice: BgMmrSlice,
         /// 战棋英雄统计时间窗（白名单）
         pub bg_time_slice: BgTimeSlice,
-        /// 竞技场云统计时间窗（白名单；上游实测仅这两档，见 cloudSlices.ARENA_TIME_SLICES）
+        /// 竞技场云统计时间窗（白名单五档，见 hm-data `cloud::slices::ARENA_TIME_SLICES`）
         pub arena_time_slice: ArenaTimeSlice,
         /// 实验性只读内存侧车（unityspy 风格）。
         /// 只读进程内存、不注入、不修改游戏；默认开启。
@@ -3116,7 +3116,7 @@ contract_custom_default! {
         pub onboarding_done: bool,
         /// 就绪旅程当前步 0–5
         pub onboarding_step: i64,
-        /// 信息量档位；老用户迁移为 'all'（不改现状）
+        /// 信息量档位；老用户由 v2→v3 迁移落 'expert'（不改现状）
         pub ui_mode: UiMode,
         /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
         pub prev_settings_snapshot: String,
