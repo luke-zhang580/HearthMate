@@ -561,7 +561,11 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
         ],
     );
     assert!(t.cs.game.in_game);
-    assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：出牌历史从快照恢复");
+    assert_eq!(
+        t.cs.my_played.get("S"),
+        Some(&1),
+        "前置：出牌历史从快照恢复"
+    );
     let hand = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
     assert_eq!(
         hand.iter().map(|h| h.turn).collect::<Vec<_>>(),
