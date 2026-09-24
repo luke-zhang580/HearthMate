@@ -332,7 +332,16 @@ build?: number,
  * 游戏客户端 build（Power.log `BuildNumber`）高于卡库 build 时给出（B2-09）：
  * 补丁日卡库落后，新卡会显示成编号；后台已在刷新，界面据此提示
  */
-gameBuild?: number, };
+gameBuild?: number, 
+/**
+ * 最近一次探测到的 HearthstoneJSON 线上 build（IR-C-09 / IR-E-13）；探测失败（离线）时缺省。
+ * 卡库落后于游戏而它不比 `build` 新 = 数据源还没发布这个客户端 build（等待数据源，不是在下载）
+ */
+latestBuild?: number, 
+/**
+ * 卡库落后于游戏时下一次自动追版本的时刻（epoch ms，30 min 节流，IR-E-13）；不落后 / 还没试过时缺省
+ */
+catchupNextAt?: number, };
 
 export type MetaStatEntry = { 
 /**

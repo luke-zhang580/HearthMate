@@ -2,7 +2,7 @@
  * 卡组面板：结构/数值双指纹、抽牌概率区块、DK 符文、主列表与备牌/衍生行、原位数值 patch。
  */
 import { currentState as liveState } from '../shared/context.js';
-import { t, fmt, fmtPlural, tOr, displayDeckName } from '../shared/i18n.js';
+import { t, fmt, fmtPlural, tOr, displayDeckName, isArenaGameType } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
@@ -812,6 +812,12 @@ function deckRowPct(
       fmt('meta.wr', { wr: metaNum(meta.wr) }) +
         metaSampleSuffix(wrSource) +
         (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
+    );
+  } else if (meta?.wrReliable === false && isArenaGameType(liveState()?.game.gameType)) {
+    // IR-C-14：竞技场对局里 wr 只留竞技场口径——表外 / 样本不足的牌宿主已清掉构筑胜率并标
+    // wrReliable=false：写「—」并注明竞技场样本不足，不挂任何构筑注记
+    lines.push(
+      t('meta.wrArenaLowSample') + (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
     );
   }
   return { pct, pctTitle: lines.length ? lines.join('\n') : undefined };

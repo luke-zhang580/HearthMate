@@ -152,3 +152,33 @@ test('图表有文字替代：趋势图逐月一句、段位折线点数 + 最�
     );
   });
 });
+
+test('IR-H2-04：本地回退的分职业 / 对阵职业 / 按时长不数战棋局（不再多一行「未知」）', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    charts.renderMatchCharts([
+      {
+        ts: 1,
+        result: 'WON',
+        turns: 8,
+        durationSec: 300,
+        gameType: 'GT_RANKED',
+        myClass: 'MAGE',
+        oppClass: 'DRUID',
+      },
+      {
+        ts: 2,
+        result: 'WON',
+        turns: 12,
+        durationSec: 1200,
+        gameType: 'GT_BATTLEGROUNDS',
+        bgPlace: 3,
+        bgHeroName: 'Hero',
+      },
+    ]);
+    const rows = (sel: string) => doc.querySelectorAll(`${sel} .bar-row`).length;
+    assert.equal(rows('#stats-by-class'), 1, '战棋局不进分职业');
+    assert.equal(rows('#stats-vs-class'), 1, '战棋局不进对阵职业');
+    assert.equal(rows('#stats-by-duration'), 1, '战棋局（20 分钟）不进按时长');
+  });
+});

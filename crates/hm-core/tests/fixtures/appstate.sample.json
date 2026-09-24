@@ -263,27 +263,57 @@
     "hsPath": "",
     "overlayPosDeck": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlayPosOpp": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlayPosBg": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlayPosArena": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlayPosMulligan": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlayPosOppHandMarkers": {
       "x": -1,
-      "y": -1
+      "y": -1,
+      "anchor": {
+        "h": "right",
+        "x": 0.05,
+        "y": 0.125
+      }
     },
     "overlaySizeDeck": {
       "w": 280,
@@ -398,7 +428,23 @@
     "processDetectionError": false,
     "logConfigChanged": true,
     "logConfigError": "no log.config",
+    "logsSilent": true,
+    "hsPathRejected": "notHs",
     "logIngestError": "catchup budget exceeded",
+    "loopHealth": {
+      "restarts": 1,
+      "loops": [
+        {
+          "name": "StoreFlush",
+          "lastTickAt": 1758268800200,
+          "restarts": 1
+        },
+        {
+          "name": "DrainPersister",
+          "restarts": 0
+        }
+      ]
+    },
     "updateAvailable": "v1.2.3",
     "updateCheckError": "timeout",
     "updateSourceConfigured": true,
@@ -425,12 +471,21 @@
         "ts": 1758268800124
       }
     ],
+    "restoreNotice": {
+      "kind": "deferred",
+      "files": 3,
+      "attempts": 1,
+      "error": "EBUSY",
+      "ts": 1758268800125
+    },
     "obsConnected": true,
     "obsForeignRecording": false,
     "obsAuthError": "bad password",
+    "obsSecretIssue": "missing",
     "extraDeckWindowReady": true,
     "twitchConnected": false,
     "twitchAuthError": "login failed",
+    "twitchSecretIssue": "electron-ciphertext",
     "obsRemoteBlocked": true,
     "httpOverlayReady": true,
     "httpOverlayTokenReset": false,
@@ -442,6 +497,7 @@
       "scene": 1,
       "rank": "D5",
       "bgRating": 8123,
+      "bgDuosRating": 7456,
       "arenaChoices": [
         "CS2_029",
         "CS2_032",
@@ -469,7 +525,9 @@
           "legend": 120
         },
         "wild": {
-          "league": 5
+          "league": 5,
+          "stars": 2,
+          "legend": 999
         }
       },
       "bgRaces": [
@@ -491,7 +549,9 @@
           "firstTs": 1,
           "lastTs": 99
         }
-      }
+      },
+      "accessDenied": false,
+      "arenaMiss": "no-draft-scene"
     },
     "hsWindow": {
       "client": {
@@ -520,7 +580,21 @@
       "avgWins": 5.5,
       "avgScore": 61.25,
       "highWins": 10,
-      "startTs": 1756000000000
+      "startTs": 1756000000000,
+      "normal": {
+        "games": 7,
+        "wins": 18,
+        "losses": 6,
+        "avgWins": 5.25,
+        "highWins": 6
+      },
+      "underground": {
+        "games": 5,
+        "wins": 12,
+        "losses": 3,
+        "avgWins": 6.5,
+        "highWins": 4
+      }
     },
     "arenaOffer": {
       "cards": [
@@ -549,7 +623,11 @@
           ],
           "lowData": false,
           "isPackageCard": true,
-          "packageOf": "EX1_050"
+          "packageOf": "EX1_050",
+          "packageAvg": 58.5,
+          "packageMin": 51.25,
+          "packageSize": 3,
+          "packageScored": 2
         }
       ],
       "source": "memory",
@@ -563,6 +641,32 @@
       "phase": "replay",
       "bytesDone": 1024,
       "bytesTotal": 65536
+    },
+    "arenaRedraft": {
+      "runId": "run-17",
+      "cards": [
+        {
+          "cardId": "CS2_029",
+          "name": "火球术",
+          "cost": 4,
+          "count": 1,
+          "score": 61.5,
+          "wr": 56.5,
+          "wrKind": "drawn",
+          "n": 800,
+          "deckImpact": 1.5,
+          "lowData": false,
+          "replaceCount": 1
+        }
+      ],
+      "replaceN": 5,
+      "statsMode": "underground",
+      "statsContext": "mage"
+    },
+    "netHealth": {
+      "slow": true,
+      "slowSince": 1758268700000,
+      "cnFallbackError": "HTTP 503"
     }
   },
   "cardsDb": {
@@ -580,7 +684,12 @@
       "related": 812
     },
     "source": "cache",
-    "build": 231234
+    "build": 231234,
+    "downloadedBytes": 1048576,
+    "totalBytes": 4194304,
+    "gameBuild": 231300,
+    "latestBuild": 231234,
+    "catchupNextAt": 1758270600000
   },
   "deck": {
     "name": "奥秘法",
@@ -704,7 +813,8 @@
         "source": "joust",
         "position": 3
       }
-    ]
+    ],
+    "modelTainted": true
   },
   "opp": {
     "klass": "MAGE",
@@ -795,7 +905,9 @@
       "name": "奥秘法",
       "matchedCount": 12,
       "confidence": 0.82,
-      "ambiguous": false
+      "ambiguous": false,
+      "historyGames": 9,
+      "cloudKey": "secret-mage"
     },
     "guess": [
       {
@@ -811,7 +923,10 @@
           "DEATHRATTLE"
         ],
         "pos": 2,
-        "seen": true
+        "seen": true,
+        "prob": 0.62,
+        "core": true,
+        "unplayable": false
       }
     ],
     "history": {
@@ -834,6 +949,56 @@
         "pos": 2,
         "source": "reveal",
         "position": "bottom"
+      }
+    ],
+    "arenaPackageHints": [
+      {
+        "face": {
+          "cardId": "EX1_050",
+          "name": "狡诈的盗贼",
+          "cost": 2,
+          "type": "MINION",
+          "rarity": "RARE",
+          "attack": 3,
+          "health": 4,
+          "mechanics": [
+            "TAUNT",
+            "DEATHRATTLE"
+          ],
+          "pos": 2
+        },
+        "played": [
+          {
+            "cardId": "CS2_029",
+            "name": "火球术",
+            "cost": 4,
+            "type": "MINION",
+            "rarity": "RARE",
+            "attack": 3,
+            "health": 4,
+            "mechanics": [
+              "TAUNT",
+              "DEATHRATTLE"
+            ],
+            "pos": 2
+          }
+        ],
+        "rest": [
+          {
+            "cardId": "CS2_032",
+            "name": "暴风雪",
+            "cost": 6,
+            "type": "MINION",
+            "rarity": "RARE",
+            "attack": 3,
+            "health": 4,
+            "mechanics": [
+              "TAUNT",
+              "DEATHRATTLE"
+            ],
+            "pos": 2
+          }
+        ]
       }
     ]
   },
@@ -940,11 +1105,73 @@
         "count": 1,
         "names": [
           "C"
+        ],
+        "cards": [
+          {
+            "cardId": "EX1_012",
+            "name": "血法师萨尔诺斯",
+            "cost": 2,
+            "count": 1
+          }
         ]
       },
       "murloc": {
-        "count": 0,
-        "names": []
+        "count": 1,
+        "names": [
+          "D"
+        ],
+        "cards": [
+          {
+            "cardId": "CS2_168",
+            "name": "鱼人袭击者",
+            "cost": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    "oppPools": {
+      "resurrect": {
+        "count": 1,
+        "names": [
+          "E"
+        ],
+        "cards": [
+          {
+            "cardId": "CS2_032",
+            "name": "暴风雪",
+            "cost": 6,
+            "count": 1
+          }
+        ]
+      },
+      "deathrattle": {
+        "count": 1,
+        "names": [
+          "F"
+        ],
+        "cards": [
+          {
+            "cardId": "FP1_007",
+            "name": "蛛魔之卵",
+            "cost": 2,
+            "count": 1
+          }
+        ]
+      },
+      "murloc": {
+        "count": 1,
+        "names": [
+          "G"
+        ],
+        "cards": [
+          {
+            "cardId": "EX1_506",
+            "name": "鱼人猎潮者",
+            "cost": 2,
+            "count": 1
+          }
+        ]
       }
     }
   },
@@ -978,6 +1205,27 @@
         "name": "暴风雪",
         "cost": 6,
         "playIndex": 2
+      },
+      {
+        "cardId": "EX1_012",
+        "name": "血法师萨尔诺斯",
+        "cost": 2,
+        "playIndex": 3,
+        "atk": 1,
+        "health": 1,
+        "taunt": false,
+        "divineShield": true,
+        "poisonous": false,
+        "reborn": true,
+        "windfury": false,
+        "stealth": true,
+        "frozen": false,
+        "dormant": true,
+        "lifesteal": false,
+        "silenced": true,
+        "immune": false,
+        "cantAttack": true,
+        "titanUsed": 0
       }
     ]
   },
@@ -1253,6 +1501,19 @@
         "name": "任务",
         "cost": 1,
         "kind": "quest"
+      },
+      {
+        "cardId": "CS2_114",
+        "name": "武器",
+        "cost": 3,
+        "kind": "weapon",
+        "progress": 2,
+        "total": 4,
+        "durability": 1,
+        "damage": 3,
+        "atk": 3,
+        "cooldown": 0,
+        "uses": 1
       }
     ]
   },
@@ -1286,7 +1547,18 @@
     ],
     "bgTop1": 1,
     "bgTop4": 2,
-    "bgRatingDelta": -25
+    "bgRatingDelta": -25,
+    "bgDuoGames": 3,
+    "bgDuoAvgPlace": 2.25,
+    "bgDuoTop1": 1,
+    "bgDuoTop2": 2,
+    "bgDuoRatingDelta": 40,
+    "bgDuoPlaces": [
+      1,
+      1,
+      0,
+      1
+    ]
   },
   "bg": {
     "heroes": [
@@ -1359,13 +1631,31 @@
         "heroName": "队友",
         "board": {
           "turn": 6,
-          "cards": []
+          "cards": [
+            {
+              "cardId": "BG_CS2_029",
+              "name": "随从",
+              "cost": 3,
+              "atk": 5,
+              "health": 6
+            }
+          ]
         }
       },
       "oppTeammate": {
+        "heroCardId": "H3",
+        "heroName": "对手队友",
         "board": {
           "turn": 6,
-          "cards": []
+          "cards": [
+            {
+              "cardId": "BG_CS2_030",
+              "name": "随从乙",
+              "cost": 2,
+              "atk": 2,
+              "health": 3
+            }
+          ]
         }
       }
     },

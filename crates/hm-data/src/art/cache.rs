@@ -181,6 +181,10 @@ pub struct CardArtHit {
     pub bytes: Vec<u8>,
 }
 
+/// 单次回源（每个候选 URL）的缺省超时（IR-C-13：10 s → 5 s）。上游「超时型」不可达（丢包而非拒连）时，
+/// 回源池只有 3 条工作线程，一屏 N 张新 tile 要 N/3 × 超时才排完；协议请求那头也只等 5 s。
+pub const CARD_ART_FETCH_TIMEOUT: Duration = Duration::from_millis(5_000);
+
 /// 卡图磁盘缓存。
 #[derive(Debug)]
 pub struct CardArtCache {
@@ -201,7 +205,7 @@ impl CardArtCache {
     pub fn new(user_data: &Path) -> Self {
         Self {
             root: card_art_dir(user_data),
-            fetch_timeout: Duration::from_millis(10_000),
+            fetch_timeout: CARD_ART_FETCH_TIMEOUT,
             bases: DataSourceBases::default(),
             max_files: CARD_ART_MAX_FILES,
             max_bytes: CARD_ART_MAX_TOTAL_BYTES,

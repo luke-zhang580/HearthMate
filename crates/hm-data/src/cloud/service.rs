@@ -1620,6 +1620,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// IR-G3-03：draft 的 `statsByWins` 漂移（没有解析器读的 "0" 档）时——旧校验放行：好缓存被覆盖、
+    /// 端点记健康、选取率整列消失。现在拒收：旧缓存原样保留并回落、端点记降级（状态页报数据源异常）。
+    #[test]
+    fn drifted_arena_draft_payload_keeps_the_good_cache() {
+        let dir = tmp_dir("arena-draft-drift");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(&dir, clock.clone());
+        let stub = StubHttpClient::new();
+        let time = svc.arena_time();
+        let vars = [
+            ("mode", "arena"),
+            ("time", time.as_str()),
+            ("context", "global"),
+        ];
+        let match_url = append_query_if_bare(
+            &svc.endpoint_url(EndpointField::ArenaCardsPath, &vars),
+            "v=6",
+        );
+        let draft_url = append_query_if_bare(
+            &svc.endpoint_url(EndpointField::ArenaDraftPath, &vars),
+            "v=6",
+        );
+        stub.route_json(
+            &match_url,
+            &json!({ "stats": [
+                { "cardId": "X", "stats": { "drawn": 10, "drawnThenWin": 5 } }
+            ] }),
+        );
+        stub.route_json(
+            &draft_url,
+            &json!({ "stats": [
+                { "cardId": "X", "statsByWins": { "0": { "offered": 10, "picked": 2 } } }
+            ] }),
+        );
+        let first = svc
+            .arena_card_stats(&stub, "arena", "global")
+            .expect("first");
+        assert_eq!(first["X"].offered_n, Some(10.0));
+        let draft_name = format!("arena-draft-arena-{time}-global");
+        let cache_file = dir.join(format!("{draft_name}.json"));
+        let good = std::fs::read_to_string(&cache_file).expect("首轮写好缓存");
+
+        clock.advance(CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        stub.route_json(
+            &draft_url,
+            &json!({ "stats": [
+                { "cardId": "X", "statsByWins": { "1": { "offered": 10, "picked": 2 } } }
+            ] }),
+        );
+        let second = svc
+            .arena_card_stats(&stub, "arena", "global")
+            .expect("second");
+        assert_eq!(
+            second["X"].offered_n,
+            Some(10.0),
+            "回落旧缓存，选取率不消失"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&cache_file).expect("缓存"),
+            good,
+            "好缓存不被漂移载荷覆盖"
+        );
+        assert!(svc.cloud_degraded(), "端点记降级");
+        let status = svc
+            .endpoint_statuses()
+            .get(&draft_name)
+            .cloned()
+            .expect("status");
+        assert_eq!(
+            status.last_error.map(|e| e.reason),
+            Some(CloudEndpointFailReason::InvalidPayload)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn future_fetched_at_within_week_counts_as_expired() {
         // CR-33：时钟回拨后未来 ≤7 天的 fetchedAt 不能被夹成 now 当新鲜数据

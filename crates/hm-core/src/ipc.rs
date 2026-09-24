@@ -113,13 +113,17 @@ ipc_contract! {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts-export",
-    ts(type = "MatchRecord & { recordKey?: string }")
+    ts(type = "MatchRecord & { recordKey?: string, archived?: boolean }")
 )]
 pub struct MatchPageRow {
     #[serde(flatten)]
     pub record: MatchRecord,
     #[serde(rename = "recordKey", skip_serializing_if = "Option::is_none")]
     pub record_key: Option<String>,
+    /// 这一行来自归档（IR-E-09）：只在「含归档」范围、且记录不在活动集时为 `true`，否则缺省。
+    /// 归档是只追加的 JSONL，笔记写不进去——渲染层据此把笔记框改成只读并说明原因。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }
 
 ipc_contract! {
@@ -239,6 +243,7 @@ mod tests {
                 ..MatchRecord::default()
             },
             record_key: Some("k1".into()),
+            archived: None,
         };
         let json = serde_json::to_value(&row).expect("序列化");
         assert_eq!(json["ts"], json!(1));

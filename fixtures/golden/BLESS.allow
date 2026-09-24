@@ -22,3 +22,16 @@
 # 两份文件都是根数组变长（4 → 7），golden-diff-check 记成根路径的 changed（长度变化）。
 # 手工改写（非 cargo bless），期望值按 hm-data parse_arena_discover_pool 的逐行口径推出。
 cloud changed:
+#
+# 本轮：r5-data IR-H2-04（战绩汇总的分职业 / 对阵职业 / 按时长三个分项不再统计战棋局）
+#
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）：
+# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，myClass 缺省、oppClass ROGUE、LOST、300 s）
+# 退出三个分项——byClass 删掉 `_` 桶、vsClass.ROGUE 与 byDuration.mid 各少 1 场 1 负；w / l / total、
+# months、facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。
+matches changed+removed:summary.byClass._
+matches changed:summary.vsClass.ROGUE
+matches changed:summary.byDuration.mid
+matches changed+removed:summary_with_archive.byClass._
+matches changed:summary_with_archive.vsClass.ROGUE
+matches changed:summary_with_archive.byDuration.mid

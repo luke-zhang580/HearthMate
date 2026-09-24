@@ -12,7 +12,7 @@ export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 
 export type IpcOpenResult = { ok: boolean, error?: string, };
 
-export type MatchPageRow = MatchRecord & { recordKey?: string };
+export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean };
 
 export type MatchPageReply = { 
 /**

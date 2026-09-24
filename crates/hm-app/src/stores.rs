@@ -124,7 +124,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _};
 
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
@@ -1376,15 +1376,16 @@ impl Stores {
         f(&mut self.cards_write())
     }
 
-    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。
+    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。返回卡表有没有换（IR-C-09：`false` 时
+    /// 调用方不必换只读快照、不必重推引擎，见 [`hm_data::cards::db::load_cards_phased`]）。
     ///
     /// AR-02：分段执行（[`hm_data::cards::db::load_cards_phased`]），出网与读盘都不持写锁——
     /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
-    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
+    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) -> bool {
         let _gate = lock_or_recover(&self.cards_load_gate);
         let locale = self.target_cards_locale(locale);
         // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
-        hm_data::cards::db::load_cards_phased(
+        let replaced = hm_data::cards::db::load_cards_phased(
             self.cards.as_ref(),
             http,
             locale,
@@ -1392,6 +1393,7 @@ impl Stores {
             |received, total| self.note_cards_progress(Some((received, total))),
         );
         self.note_cards_progress(None);
+        replaced
     }
 
     /// 设置语言变了（切语言）：记下卡库目标语言（IR-C-08）。**在发起重载之前调**——
@@ -1474,7 +1476,7 @@ impl Stores {
     ///
     /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
-        self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+        let _ = self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
     }
 
@@ -2776,6 +2778,11 @@ impl Stores {
         use hm_data::cards::db::{CardsDbSource, CardsDbStatus};
         // 卡库落后于游戏（B2-09）：自己要取卡库读锁，放在下面那次取锁之前（不重入）
         let game_build = self.cards_behind_game();
+        // 下一次自动追版本（IR-E-13）：只在为这个游戏 build 试过之后给出（节流 30 min）
+        let catchup_next_at = game_build.and_then(|game| {
+            (self.cards_catchup_build.load(Ordering::Relaxed) == game)
+                .then(|| self.cards_catchup_at.load(Ordering::Relaxed) + CARDS_CATCHUP_INTERVAL_MS)
+        });
         self.with_cards(|db| hm_core::types::CardsDbVM {
             status: match db.status {
                 CardsDbStatus::Idle => St::Idle,
@@ -2813,11 +2820,14 @@ impl Stores {
             }),
             build: db.build,
             game_build,
+            latest_build: db.latest_build,
+            catchup_next_at,
         })
     }
 
-    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里再叠上
-    /// 当前模式 + 职业的竞技场卡牌胜率（C2-04）。
+    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
+    /// 换成当前模式 + 职业的竞技场卡牌胜率（C2-04），竞技场表外 / 样本不足的牌不再保留构筑 `wr`
+    /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
     ///
     /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
     /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
@@ -2832,9 +2842,9 @@ impl Stores {
             (!meta.is_empty()).then(|| meta.to_map())
         };
         let merged = match arena {
-            Some(a) => hm_data::arena_pick_score::merge_arena_meta_into(
+            Some(a) => hm_data::arena_pick_score::merge_arena_meta_exclusive(
                 base.as_ref(),
-                &self.arena_meta_overlay(a),
+                self.arena_meta_table(a).as_ref(),
             ),
             None => base,
         };
@@ -2850,10 +2860,12 @@ impl Stores {
         lock_or_recover(&self.memo).meta.store(&key, value)
     }
 
-    /// `AppState.metaStatsSources`（同上）。竞技场对局里叠上的那些牌 `wr` 来源记为 `local`：
-    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）。
+    /// `AppState.metaStatsSources`（同上）。竞技场对局里换上竞技场胜率的牌 `wr` 来源记为 `local`：
+    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）；
+    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
     #[must_use]
     pub fn meta_sources_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
+        use hm_data::arena_pick_score::{arena_stats_as_meta, arena_wr_covered};
         let key = self.meta_shard_key(arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
             return hit;
@@ -2863,12 +2875,19 @@ impl Stores {
             (!meta.is_empty()).then(|| meta.to_source_map())
         };
         if let Some(a) = arena {
-            let overlay = self.arena_meta_overlay(a);
+            let table = self.arena_meta_table(a);
+            let table = table.as_ref().filter(|m| !m.is_empty());
+            if let Some(sources) = map.as_mut() {
+                for (id, src) in sources.iter_mut() {
+                    src.wr = arena_wr_covered(table, id)
+                        .then_some(hm_core::types::MetaStatSource::Local);
+                }
+            }
+            let overlay = arena_stats_as_meta(table);
             if !overlay.is_empty() {
                 let sources = map.get_or_insert_with(IndexMap::new);
-                for id in overlay.keys() {
-                    sources.entry(id.clone()).or_default().wr =
-                        Some(hm_data::meta::MetaMetricSource::Local);
+                for id in overlay.into_keys() {
+                    sources.entry(id).or_default().wr = Some(hm_core::types::MetaStatSource::Local);
                 }
             }
         }
@@ -2906,14 +2925,15 @@ impl Stores {
         )
     }
 
-    /// 竞技场对局要叠进 meta 的那张表（TS `arenaStatsAsMeta(pickArenaStatBundle(..).map)`，C2-04）。
-    fn arena_meta_overlay(
+    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`，C2-04）：职业分表
+    /// 优先、缺表回退全职业表；模式已知，普通 / 地下不交叉回退。云统计关或还没拉到时 `None`。
+    fn arena_meta_table(
         &self,
         a: &ArenaMetaInput,
-    ) -> IndexMap<String, hm_data::meta::MetaCardStats> {
+    ) -> Option<IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat>> {
         use hm_data::arena_pick_score as score_mod;
         if !a.cloud_enabled {
-            return IndexMap::new();
+            return None;
         }
         let state = read_or_recover(&self.cloud_state);
         let normal = score_mod::ArenaStatBundle {
@@ -2936,7 +2956,7 @@ impl Stores {
             &underground,
             false,
         );
-        score_mod::arena_stats_as_meta(picked.map)
+        picked.map.cloned()
     }
 
     /// `AppState.metaStatsSample`。
@@ -2968,7 +2988,7 @@ impl Stores {
         attach_mulligan_advice(mulligan, |card_id| {
             let st = meta.get(card_id)?;
             let from_cloud = meta.sources_of(card_id).and_then(|s| s.mull_keep)
-                == Some(hm_data::meta::MetaMetricSource::Cloud);
+                == Some(hm_core::types::MetaStatSource::Cloud);
             mulligan_advice_for(&MulliganAdviceInput {
                 keep: st.mull_keep,
                 keep_n: st.mull_keep_n,
@@ -4047,13 +4067,30 @@ fn arena_lookup_info(
 
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
 
+/// `AppState.cloud` 分片的值：类型化构造（[`build_cloud_vm`]）再序列化；没有可挂的内容时 `null`。
 fn build_cloud_value(
     state: &CloudState,
     input: &CloudShardInput,
     archetypes: &ArchetypeDb,
 ) -> Value {
+    build_cloud_vm(state, input, archetypes).map_or(Value::Null, |vm| {
+        serde_json::to_value(vm).unwrap_or(Value::Null)
+    })
+}
+
+/// `AppState.cloud`（TS `buildCloudState`）按契约类型 [`hm_core::types::CloudVM`] 逐字段构造（IR-D-30）。
+///
+/// 旧实现用 `Map` + `json!` 手拼：契约类型零构造、键名与大小写只靠人眼对齐，改字段时静态守卫照不出
+/// （C2-05 的 rank / time 空串就出在这段）。现在字段集由类型决定，运行期键集另有对拍测试。
+/// 没有任何可挂的内容时返回 `None`（帧里是 `null`）。
+fn build_cloud_vm(
+    state: &CloudState,
+    input: &CloudShardInput,
+    archetypes: &ArchetypeDb,
+) -> Option<hm_core::types::CloudVM> {
+    use hm_core::types::{CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM, CloudVM};
     let enabled = input.enabled;
-    let mut cloud = Map::new();
+    let mut cloud = CloudVM::default();
     let mut attached = false;
     if hm_data::cloud::parse::cloud_state_should_attach(
         enabled,
@@ -4061,101 +4098,101 @@ fn build_cloud_value(
         state.constructed_loaded,
     ) {
         attached = true;
-        if let Some(map) = state.archetypes.as_ref().filter(|m| !m.is_empty()) {
-            let rows: IndexMap<String, Value> = map
-                .iter()
-                .map(|(k, v)| (k.clone(), json!({ "wr": v.wr, "n": v.n })))
-                .collect();
-            cloud.insert(
-                "archetypes".to_string(),
-                serde_json::to_value(rows).unwrap_or(Value::Null),
-            );
-        }
+        cloud.archetypes = state
+            .archetypes
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            .map(|map| {
+                map.iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            CloudArchetypeStat {
+                                wr: v.wr,
+                                n: v.n as i64,
+                            },
+                        )
+                    })
+                    .collect()
+            });
         if state.constructed_loaded {
-            cloud.insert("constructed".to_string(), constructed_view(state, input));
+            cloud.constructed = Some(constructed_view(state, input));
         }
     }
     if enabled {
-        let ug = hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_ug.as_ref());
-        let normal =
-            hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_normal.as_ref());
+        let ladder =
+            |stats: Option<&IndexMap<String, ArenaClassCloudStat>>| -> Vec<CloudArenaClassRow> {
+                hm_data::cloud::parse::arena_class_ladder_of(stats)
+                    .into_iter()
+                    .map(|r| CloudArenaClassRow {
+                        player_class: r.player_class,
+                        games: r.games as i64,
+                        wins: r.wins as i64,
+                        wr: r.wr,
+                    })
+                    .collect()
+            };
+        let ug = ladder(state.arena_class_ug.as_ref());
+        let normal = ladder(state.arena_class_normal.as_ref());
         if !ug.is_empty() || !normal.is_empty() {
-            let mut classes = Map::new();
-            if !ug.is_empty() {
-                classes.insert(
-                    "underground".to_string(),
-                    serde_json::to_value(&ug).unwrap_or(Value::Null),
-                );
-            }
-            if !normal.is_empty() {
-                classes.insert(
-                    "normal".to_string(),
-                    serde_json::to_value(&normal).unwrap_or(Value::Null),
-                );
-            }
-            cloud.insert("arenaClasses".to_string(), Value::Object(classes));
+            cloud.arena_classes = Some(CloudArenaClassesVM {
+                underground: (!ug.is_empty()).then_some(ug),
+                normal: (!normal.is_empty()).then_some(normal),
+            });
             attached = true;
         }
     }
     if enabled && state.degraded {
-        cloud.insert("degraded".to_string(), json!(true));
+        cloud.degraded = Some(true);
         attached = true;
     }
     // D12：本地原型库补丁落后上游主版本即提示过期
     if archetypes.is_stale(state.upstream_constructed_patch.as_deref()) {
-        cloud.insert("archetypesStale".to_string(), json!(true));
-        if let Some(patch) = archetypes.patch_tag() {
-            cloud.insert("archetypesPatch".to_string(), json!(patch));
-        }
+        cloud.archetypes_stale = Some(true);
+        cloud.archetypes_patch = archetypes.patch_tag().map(str::to_string);
         attached = true;
     }
-    if attached {
-        Value::Object(cloud)
-    } else {
-        Value::Null
-    }
+    attached.then_some(cloud)
 }
 
-fn constructed_view(state: &CloudState, input: &CloudShardInput) -> Value {
-    let mut out = Map::new();
-    out.insert("source".to_string(), json!("Firestone"));
-    out.insert("format".to_string(), json!(state.constructed_format));
-    // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
-    out.insert("rank".to_string(), json!(input.constructed_rank));
-    out.insert("time".to_string(), json!(input.constructed_time));
-    if let Some(v) = state.stats_updated_at {
-        out.insert("updatedAt".to_string(), json!(v as i64));
+/// `AppState.cloud.constructed`（TS `cloudConstructedView`）。
+fn constructed_view(
+    state: &CloudState,
+    input: &CloudShardInput,
+) -> hm_core::types::CloudConstructedVM {
+    use hm_core::types::{CloudConstructedVM, CloudSource, CoinPlay};
+    let mut out = CloudConstructedVM {
+        source: CloudSource::Firestone,
+        format: state.constructed_format.clone(),
+        // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
+        rank: input.constructed_rank.clone(),
+        time: input.constructed_time.clone(),
+        updated_at: state.stats_updated_at.map(|v| v as i64),
+        fetched_at: state.stats_fetched_at.map(|v| v as i64),
+        aggregate: true,
+        ..CloudConstructedVM::default()
+    };
+    if let Some(ConstructedSelection::Archetype {
+        archetype_id,
+        archetype_name,
+        matched_cards,
+        coin_play,
+        opponent_class,
+    }) = &state.constructed_selection
+    {
+        out.aggregate = false;
+        out.archetype_id = Some(*archetype_id);
+        out.archetype_name = Some(archetype_name.clone());
+        out.matched_cards = Some(*matched_cards);
+        // 切片只收已核实的 coin / play（`constructed_mulligan_slice_from`）
+        out.coin_play = coin_play.as_deref().and_then(|cp| match cp {
+            "coin" => Some(CoinPlay::Coin),
+            "play" => Some(CoinPlay::Play),
+            _ => None,
+        });
+        out.opponent_class = opponent_class.clone();
     }
-    if let Some(v) = state.stats_fetched_at {
-        out.insert("fetchedAt".to_string(), json!(v as i64));
-    }
-    match &state.constructed_selection {
-        Some(ConstructedSelection::Archetype {
-            archetype_id,
-            archetype_name,
-            matched_cards,
-            coin_play,
-            opponent_class,
-        }) => {
-            out.insert("aggregate".to_string(), json!(false));
-            out.insert("archetypeId".to_string(), json!(archetype_id));
-            out.insert("archetypeName".to_string(), json!(archetype_name));
-            out.insert("matchedCards".to_string(), json!(matched_cards));
-            if let Some(cp) = coin_play {
-                out.insert(
-                    "coinPlay".to_string(),
-                    serde_json::to_value(cp).unwrap_or(Value::Null),
-                );
-            }
-            if let Some(c) = opponent_class {
-                out.insert("opponentClass".to_string(), json!(c));
-            }
-        }
-        _ => {
-            out.insert("aggregate".to_string(), json!(true));
-        }
-    }
-    Value::Object(out)
+    out
 }
 
 /* ───────────────────────── 取数客户端 ───────────────────────── */
@@ -4524,15 +4561,21 @@ pub fn ensure_cards_current(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
         let loc = locale.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        let replaced = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
-            stores_bg.load_cards(http.as_ref(), &loc, false);
+            stores_bg.load_cards(http.as_ref(), &loc, false)
         })
-        .await;
+        .await
+        // 任务 panic：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
+        .unwrap_or(true);
         stores.cards_loading.store(false, Ordering::Release);
-        push_cards_snapshot(&handle, &locale);
-        // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
-        stores.retry_pending_arena_decks();
+        // IR-C-09：线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
+        // （旧实现每 30 min 换一次快照，引擎池缓存全作废）；状态帧照常广播（latestBuild / 下次重试时刻）
+        if replaced {
+            push_cards_snapshot(&handle, &locale);
+            // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
+            stores.retry_pending_arena_decks();
+        }
         crate::app::broadcast(&handle);
     });
 }
@@ -5260,10 +5303,12 @@ mod tests {
                 attempts: Some(2),
             });
             db.firestone_version = Some("v1".to_string());
+            db.latest_build = Some(1);
         });
         s.note_cards_progress(Some((1024, Some(4096))));
-        // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在
+        // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在；试过一次追版本后给下次重试时刻（IR-E-13）
         s.note_game_build(Some(2));
+        assert!(s.claim_cards_catchup(1_800_000_000_000));
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         let got: std::collections::BTreeSet<String> =
             vm.as_object().expect("对象").keys().cloned().collect();
@@ -5735,6 +5780,80 @@ exports.RELATED_CARDS_DATA = {
             "线上 build 没变：索引与快照不换"
         );
         assert_eq!(s.with_cards(|db| db.latest_build), Some(build));
+    }
+
+    /// IR-C-09 ②③：追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
+    /// 不重建索引），`load_cards` 报「没换」，追版本任务据此不换只读快照、不重推引擎；拒收原因留在
+    /// `cardsDb.error`，线上 build 与下次自动重试时刻进帧（状态页区分「等待数据源」与「更新失败」）。
+    /// 旧实现两种情况都整份重读缓存、重建索引、换快照（引擎池缓存全作废），每 30 min 一次。
+    #[test]
+    fn catchup_reload_keeps_the_index_when_offline_or_rejected() {
+        use hm_data::net::http_client::{OfflineHttpClient, StubHttpClient};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(
+            s.load_cards(&OfflineHttpClient, "zhCN", false),
+            "冷启动装上随包卡表"
+        );
+        let old = s.refresh_cards_snapshot("zhCN");
+        let build = old.build.expect("随包快照有 build");
+        s.note_game_build(Some(build + 1));
+        let t0 = 1_800_000_000_000;
+        assert!(s.claim_cards_catchup(t0), "游戏 build 更新：该追版本");
+
+        // 离线：探测失败
+        assert!(
+            !s.load_cards(&OfflineHttpClient, "zhCN", false),
+            "离线：卡表没换"
+        );
+        assert!(
+            s.with_cards(|db| db.shares_index_with(&old)),
+            "离线不重读缓存、不重建索引"
+        );
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.latest_build, None, "探测失败：线上 build 未知");
+        assert_eq!(
+            vm.catchup_next_at,
+            Some(t0 + super::CARDS_CATCHUP_INTERVAL_MS),
+            "下次自动重试时刻进帧"
+        );
+
+        // 线上有新 build，但发布残缺（B4-19 拒收）
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{}/\">", build + 1).into_bytes(),
+        );
+        stub.route_json(
+            hm_data::cards::snapshot::hsjson_cards_url("zhCN"),
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 }]),
+        );
+        assert!(!s.load_cards(&stub, "zhCN", false), "拒收：卡表没换");
+        assert!(
+            s.with_cards(|db| db.shares_index_with(&old)),
+            "拒收前不再先整份重读缓存"
+        );
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.status, hm_core::types::CardsDbStatus::Ready, "保留旧库");
+        assert!(
+            vm.error
+                .as_deref()
+                .is_some_and(|e| e.contains("card table")),
+            "拒收原因留在 cardsDb.error：{:?}",
+            vm.error
+        );
+        assert_eq!(vm.latest_build, Some(build + 1));
+        assert_eq!(vm.game_build, Some(build + 1));
+
+        // 线上回到与卡库相同（数据源没为这个客户端 build 发布）：旧的失败原因作废
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{build}/\">").into_bytes(),
+        );
+        assert!(!s.load_cards(&stub, "zhCN", false));
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.error, None);
+        assert_eq!(vm.latest_build, Some(build), "等待数据源：线上不比卡库新");
     }
 
     /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
@@ -6488,6 +6607,210 @@ exports.RELATED_CARDS_DATA = {
             s.meta_shard(Some(&ug_mage)).rev,
             before,
             "竞技场数据变了换键"
+        );
+    }
+
+    /// IR-C-14（= IR-G-08，用户拍板）：竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
+    /// （< `ARENA_MIN_WR_SAMPLE`）的牌不再给构筑 `wr`（`wrReliable = false`，界面「—」+「竞技场样本不足」），
+    /// 也不再挂 Firestone 构筑注记（来源撤掉）。旧实现保留构筑值与 `cloud` 来源。
+    #[test]
+    fn arena_game_meta_drops_constructed_wr_outside_the_arena_table() {
+        use hm_core::types::ArenaMode;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let constructed = |wr: f64| hm_data::meta::MetaCardStats {
+            wr: Some(wr),
+            wr_n: Some(800.0),
+            wr_reliable: Some(true),
+            ..hm_data::meta::MetaCardStats::default()
+        };
+        let cloud = IndexMap::from([
+            // 竞技场表有、样本够
+            ("CS2_029".to_string(), constructed(50.0)),
+            // 竞技场表有、样本不足
+            ("CS2_033".to_string(), constructed(52.0)),
+            // 竞技场表没有
+            ("EX1_277".to_string(), constructed(48.0)),
+        ]);
+        super::write_or_recover(&s.meta).merge_external(&cloud);
+        s.revisions
+            .meta
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stat = |wr: f64, n: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(n),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_cards = Some(IndexMap::from([
+                ("CS2_029".to_string(), stat(58.0, 5000.0)),
+                ("CS2_033".to_string(), stat(70.0, 40.0)),
+            ]));
+        });
+        assert_eq!(
+            s.meta_shard(None).value["EX1_277"]["wr"],
+            json!(48.0),
+            "构筑对局照旧"
+        );
+        let normal = super::ArenaMetaInput {
+            mode: ArenaMode::Normal,
+            hero_class: Some("MAGE".to_string()),
+            cloud_enabled: true,
+        };
+        let merged = s.meta_shard(Some(&normal));
+        assert_eq!(
+            merged.value["CS2_029"]["wr"],
+            json!(58.0),
+            "表内换竞技场胜率"
+        );
+        for id in ["CS2_033", "EX1_277"] {
+            assert!(
+                merged.value[id].get("wr").is_none(),
+                "{id}：表外 / 样本不足不再给构筑 wr：{}",
+                merged.value[id]
+            );
+            assert_eq!(
+                merged.value[id]["wrReliable"],
+                json!(false),
+                "{id}：标样本不足"
+            );
+        }
+        assert_eq!(
+            merged.value["CS2_033"]["wrN"],
+            json!(40),
+            "样本数记竞技场的"
+        );
+        assert!(merged.value["EX1_277"].get("wrN").is_none());
+
+        let sources = s.meta_sources_shard(Some(&normal));
+        assert_eq!(sources.value["CS2_029"]["wr"], json!("local"));
+        for id in ["CS2_033", "EX1_277"] {
+            assert!(
+                sources.value[id].get("wr").is_none(),
+                "{id}：不再挂 Firestone 构筑注记：{}",
+                sources.value
+            );
+        }
+        assert_eq!(
+            s.meta_sources_shard(None).value["EX1_277"]["wr"],
+            json!("cloud"),
+            "构筑对局的来源不动"
+        );
+
+        // 云统计关（没有竞技场表）：构筑 wr 同样不给，但不标样本不足（没有数据 ≠ 样本不够）
+        let off = super::ArenaMetaInput {
+            cloud_enabled: false,
+            ..normal.clone()
+        };
+        let merged_off = s.meta_shard(Some(&off));
+        assert!(merged_off.value["EX1_277"].get("wr").is_none());
+        assert!(merged_off.value["EX1_277"].get("wrReliable").is_none());
+    }
+
+    /// IR-D-30 / IR-G-12：`cloud` 与 `metaStatsSources` 两片按契约类型构造——装满每个可选字段后，
+    /// 生产分片（含嵌套）的键集与生成物逐层一致。旧实现 `cloud` 手拼 `Map`、`metaStatsSources` 走
+    /// hm-data 的同形副本：改键名 / 大小写时 ts_contract 与 roundtrip 都绿，渲染层静默缺值。
+    #[test]
+    fn production_cloud_and_meta_sources_cover_every_ts_field() {
+        use hm_data::cloud::parse::{
+            ArenaClassCloudStat, ConstructedArchetypeCloudStat, ConstructedSelection,
+        };
+        use std::collections::BTreeSet;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_cloud_state_mut_for_test(|st| {
+            st.archetypes = Some(IndexMap::from([(
+                "pure-paladin".to_string(),
+                ConstructedArchetypeCloudStat {
+                    wr: 55.0,
+                    n: 1200.0,
+                },
+            )]));
+            st.constructed_loaded = true;
+            st.constructed_format = "standard".to_string();
+            st.stats_updated_at = Some(1_700_000_000_000.0);
+            st.stats_fetched_at = Some(1_700_000_100_000.0);
+            st.constructed_selection = Some(ConstructedSelection::Archetype {
+                archetype_id: 7,
+                archetype_name: "pure-paladin".to_string(),
+                matched_cards: 6,
+                coin_play: Some("coin".to_string()),
+                opponent_class: Some("mage".to_string()),
+            });
+            let row = |class: &str| ArenaClassCloudStat {
+                player_class: class.to_string(),
+                games: 100.0,
+                wins: 55.0,
+                wr: 55.0,
+            };
+            st.arena_class_normal = Some(IndexMap::from([("MAGE".to_string(), row("MAGE"))]));
+            st.arena_class_ug = Some(IndexMap::from([("ROGUE".to_string(), row("ROGUE"))]));
+            st.degraded = true;
+            // 随包原型库标注 36.x：上游主版本更高即过期（archetypesStale / archetypesPatch）
+            st.upstream_constructed_patch = Some("99.0".to_string());
+        });
+        let cloud = s.cloud_shard(&super::CloudShardInput {
+            enabled: true,
+            constructed_rank: "legend".to_string(),
+            constructed_time: "past-seven".to_string(),
+        });
+        let keys = |v: &serde_json::Value| -> BTreeSet<String> {
+            v.as_object()
+                .unwrap_or_else(|| panic!("应是对象：{v}"))
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let fields = crate::test_support::ts_contract_fields;
+        let v = &cloud.value;
+        assert_eq!(keys(v), fields("CloudVM"), "cloud：{v}");
+        assert_eq!(keys(&v["constructed"]), fields("CloudConstructedVM"));
+        assert_eq!(keys(&v["arenaClasses"]), fields("CloudArenaClassesVM"));
+        assert_eq!(
+            keys(&v["arenaClasses"]["normal"][0]),
+            fields("CloudArenaClassRow")
+        );
+        assert_eq!(
+            keys(&v["archetypes"]["pure-paladin"]),
+            fields("CloudArchetypeStat")
+        );
+        assert_eq!(v["constructed"]["coinPlay"], json!("coin"));
+        assert_eq!(v["constructed"]["source"], json!("Firestone"));
+        assert_eq!(v["archetypes"]["pure-paladin"]["n"], json!(1200));
+        // 反序列化回契约类型也要成立（形状由类型决定，不靠手拼对齐）
+        let typed: hm_core::types::CloudVM =
+            serde_json::from_value((**v).clone()).expect("cloud 分片是 CloudVM");
+        assert_eq!(typed.degraded, Some(true));
+
+        let full = hm_data::meta::MetaCardStats {
+            wr: Some(55.0),
+            wr_n: Some(500.0),
+            wr_reliable: Some(true),
+            mull_keep: Some(40.0),
+            mull_keep_n: Some(300.0),
+            mull_keep_reliable: Some(true),
+            mull_wr: Some(52.0),
+            mull_wr_n: Some(300.0),
+            mull_wr_reliable: Some(true),
+            ..hm_data::meta::MetaCardStats::default()
+        };
+        super::write_or_recover(&s.meta)
+            .merge_external(&IndexMap::from([("CS2_029".to_string(), full)]));
+        s.revisions
+            .meta
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sources = s.meta_sources_shard(None);
+        assert_eq!(
+            keys(&sources.value["CS2_029"]),
+            fields("MetaStatSourceEntry"),
+            "metaStatsSources：{}",
+            sources.value
+        );
+        let typed: IndexMap<String, hm_core::types::MetaStatSourceEntry> =
+            serde_json::from_value((*sources.value).clone()).expect("是 MetaStatSourceEntry 表");
+        assert_eq!(
+            typed["CS2_029"].wr,
+            Some(hm_core::types::MetaStatSource::Cloud)
         );
     }
 

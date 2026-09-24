@@ -96,8 +96,11 @@ type MatchBgCombatMinion = import('../../shared/contract/index.js').MatchBgComba
 
 type MatchBgCombat = import('../../shared/contract/index.js').MatchBgCombat;
 
-/** get-match-page 经 attachMatchRecordKeys 附加 recordKey（必有）；渲染层按防御口径声明为可选。 */
-type MatchRecord = import('../../shared/contract/index.js').MatchRecord & { recordKey?: string };
+/**
+ * get-match-page 的一行（契约 MatchPageRow）：记录 + recordKey（必有；渲染层按防御口径声明为可选）
+ * + archived（「含归档」范围里来自归档的行，IR-E-09）。
+ */
+type MatchRecord = import('../../shared/contract/index.js').MatchPageRow;
 
 type MatchSummaryBucket = import('../../shared/contract/index.js').MatchSummaryBucket;
 

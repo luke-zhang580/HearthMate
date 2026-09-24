@@ -10,7 +10,16 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { AppSettings, AppState } from '../../shared/contract/index.js';
+import type {
+  AppSettings,
+  AppState,
+  CardDetailVM,
+  DeckAnalysis,
+  MatchPageReply,
+  MatchSummary,
+  MatchSummaryBucket,
+  SavedDeck,
+} from '../../shared/contract/index.js';
 
 /** `.test-dist/test/fixtures` → 仓库根 */
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -127,28 +136,97 @@ export interface FakeBridge<Api> {
   argsOf(method: string): unknown[][];
 }
 
-/** 未覆盖方法的缺省回值：按「调用方会怎么用返回值」给形状，其余一律 { ok: true, error: null } */
+/**
+ * `get-deck-stats` 的回包（`crates/hm-app/src/ipc/cards.rs` 的 `get_deck_stats`：`{ ok, error, stats }`，
+ * `stats` 是 `hm_data::matches::store::DeckStats`）。不是契约生成物，这里照 Rust 逐字段写。
+ */
+interface DeckStatsReply {
+  ok: true;
+  error: null;
+  stats: {
+    scope: 'active';
+    activeLimit: number;
+    listKey: string;
+    w: number;
+    l: number;
+    tied: number;
+    total: number;
+    rate: number;
+    byOpp: Record<string, MatchSummaryBucket>;
+    byNameCount: number;
+  };
+}
+
+/** `backup-data` 的回包（`crates/hm-app/src/ipc/data.rs` 的 `run_backup_with`：成功 `{ ok, copied, path }`） */
+interface BackupReply {
+  ok: boolean;
+  copied: string[];
+  path?: string;
+  error?: string;
+}
+
+/**
+ * 未覆盖方法的缺省回值：与宿主（Rust handler）**同形**，契约类型能约束的一律 `satisfies`——生成物
+ * （`src/shared/contract`）改了形状，这里编译期就报错。其余方法一律 `{ ok: true, error: null }`。
+ *
+ * IR-E2-09：旧版 `set-match-note` / `analyze-deck`（宿主回裸值）也落到信封对象、`get-deck-stats` /
+ * `backup-data` 缺必读字段、摘要的 `bg` 缺 4 个必填字段、`get-card-details` 直接 reject（宿主未命中回
+ * `card: null`、从不 reject）——没显式 `reply()` 的用例测的是宿主不会发出的形状。
+ */
 const DEFAULT_REPLIES: Record<string, () => unknown> = {
-  getMatchPage: () => ({ records: [], total: 0 }),
-  getMatchSummary: () => ({
-    w: 0,
-    l: 0,
-    tied: 0,
-    total: 0,
-    byClass: {},
-    vsClass: {},
-    months: {},
-    byCoin: {},
-    byDuration: {},
-    facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
-    bg: { games: 0, placeN: 0 },
-  }),
+  getMatchPage: () => ({ records: [], total: 0 }) satisfies MatchPageReply,
+  getMatchSummary: () =>
+    ({
+      w: 0,
+      l: 0,
+      tied: 0,
+      total: 0,
+      byClass: {},
+      vsClass: {},
+      months: {},
+      byCoin: {},
+      byDuration: {},
+      facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
+      bg: {
+        games: 0,
+        placeN: 0,
+        placeSum: 0,
+        top4: 0,
+        top1: 0,
+        places: [0, 0, 0, 0, 0, 0, 0, 0],
+        heroes: {},
+      },
+      scope: 'active',
+    }) satisfies MatchSummary,
   getArchiveSummary: () => ({ total: 0, months: {} }),
   getArenaRuns: () => [],
-  deckLibList: () => [],
+  deckLibList: () => [] satisfies SavedDeck[],
   getHttpOverlayUrl: () => null,
   skinPresetList: () => ({ ok: true, schemaVersion: 1, presets: [] }),
-  getCardDetails: () => Promise.reject(new Error('no card details in tests')),
+  // 宿主未命中回 `{ card: null, parents: [], related: [], dynamic: null }`，从不 reject
+  getCardDetails: () =>
+    ({ card: null, parents: [], related: [], dynamic: null }) satisfies CardDetailVM,
+  // 裸 bool / 裸 `DeckAnalysis | null`（没有信封）
+  setMatchNote: () => true satisfies boolean,
+  analyzeDeck: () => null satisfies DeckAnalysis | null,
+  getDeckStats: () =>
+    ({
+      ok: true,
+      error: null,
+      stats: {
+        scope: 'active',
+        activeLimit: 2000,
+        listKey: '',
+        w: 0,
+        l: 0,
+        tied: 0,
+        total: 0,
+        rate: 0,
+        byOpp: {},
+        byNameCount: 0,
+      },
+    }) satisfies DeckStatsReply,
+  backupData: () => ({ ok: true, copied: [], path: '' }) satisfies BackupReply,
   // WP-4A：对阵矩阵是裸对象；刷新原型库缺省按「云统计关着」回
   getArchetypeMatrix: () => ({
     decks: [],

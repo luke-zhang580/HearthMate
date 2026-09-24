@@ -159,6 +159,24 @@ export function syncArchivedScopeLabel(): void {
   label.textContent = n ? fmt('matches.archivedCount', { n }) : '';
 }
 
+/**
+ * 统计口径说明的文案键（IR-E-09）：勾上「含归档」后胜率 / 筛选 / 导出 / 分享都含归档，
+ * 页顶说明与场次格 tip 不能还写「只算最近 2000 条」。
+ */
+function matchesScopeHintKey(): string {
+  return includeArchivedSelected() ? 'stats.archivedScopeHint' : 'stats.activeScopeHint';
+}
+
+/** 页顶口径说明随「含归档」切换（写 data-i18n，换语言时 applyI18n 照新键重翻） */
+export function syncMatchesScopeNote(): void {
+  const span = q('#matches-scope')?.querySelector<HTMLElement>('span[data-i18n]');
+  if (!span) return;
+  const key = matchesScopeHintKey();
+  if (span.dataset.i18n === key && span.textContent) return;
+  span.dataset.i18n = key;
+  span.textContent = t(key);
+}
+
 /** 「更多筛选 · n」：n = 第二行已激活的筛选数（§5.5） */
 function syncFilterMoreLabel(): void {
   const btn = q<HTMLButtonElement>('#btn-filter-more');
@@ -214,7 +232,7 @@ function renderMatchMetrics(wl: {
   if (games) {
     games.textContent = total ? String(total) : '—';
     games.className = total ? 'value' : 'value empty';
-    setTip(games, t('stats.activeScopeHint'));
+    setTip(games, t(matchesScopeHintKey()));
   }
   const gamesSub = q('#matches-games-sub');
   if (gamesSub) {
@@ -246,6 +264,7 @@ function renderMatchesChrome(): MatchRecord[] | null {
   refreshMatchFilters();
   syncFilterMoreLabel();
   syncArchivedScopeLabel();
+  syncMatchesScopeNote();
   const table = q('#matches-table');
   const clickHint = q('#matches-click-hint');
   const cap = q('#matches-cap');
@@ -367,10 +386,13 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
     ? t('matches.bgLobby')
     : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
 
+  // IR-H2-04：战棋局没有职业，「我方」列写英雄名（旧实现 tEnum 缺职业 →「未知」）
+  const mineText = isBg && m.bgHeroName ? m.bgHeroName : tEnum('class', m.myClass);
+
   const cells: string[] = [
     fmtTime(m.ts),
     tEnum('gt', m.gameType),
-    tEnum('class', m.myClass),
+    mineText,
     oppText,
     '', // 结果列单独填（形状 / 颜色 / 星）
     String(m.turns),
