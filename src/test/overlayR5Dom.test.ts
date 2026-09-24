@@ -765,6 +765,61 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-C-14（悬浮层尾巴）：竞技场对局表外 / 样本不足的牌，卡牌大图的 meta 行写「胜率 —（竞技场样本不足）」；云统计关 / 无竞技场表时不写',
+        async () => {
+          host.reply('get_card_details', {
+            card: { cardId: 'CS2_029', name: '火球术', cost: 4 },
+            related: [],
+            parents: [],
+          });
+          const withMeta = (meta: Record<string, unknown>, gameType = 'GT_ARENA'): AppState =>
+            constructed({
+              game: { gameType },
+              extra: { metaStats: { CS2_029: meta } } as unknown as Partial<AppState>,
+            });
+          // 点卡组行钉住大图，读 meta 行；读完用一次锁定翻转收起（IR-F-06：锁上那一帧收起钉住的大图）
+          const popMeta = async (state: AppState): Promise<string | null> => {
+            await host.push(() => state);
+            el('#deck-body .row[data-deck-main][data-card-id="CS2_029"]').click();
+            await host.settle();
+            assert.equal(hidden('#card-pop'), false, '点击卡组行没弹出大图');
+            const line = document.querySelector('#card-pop .pop-meta:not(.pop-pin-note)');
+            const text = line ? (line.textContent ?? '') : null;
+            await host.push((s) => ({
+              ...s,
+              settings: { ...s.settings, clickThroughLocked: true },
+            }));
+            assert.ok(hidden('#card-pop'), '前置：锁定翻转收起大图');
+            await host.push((s) => ({
+              ...s,
+              settings: { ...s.settings, clickThroughLocked: false },
+            }));
+            return text;
+          };
+          // ① 竞技场对局、宿主已清掉构筑 wr 并标 wrReliable=false（表外 / 样本 < 门槛）：写明原因
+          const low = await popMeta(withMeta({ wrReliable: false, wrN: 12 }));
+          assert.ok(low !== null, '竞技场样本不足的牌，大图上连 meta 行都没有（只剩「—」或空白）');
+          assert.ok(
+            low.includes(fill('meta.wrArenaLowSample')),
+            `meta 行没注明竞技场样本不足：${low}`,
+          );
+          // ② 云统计关着 / 没有竞技场表：宿主只清 wr、不标 wrReliable=false —— 不写「样本不足」
+          const noTable = await popMeta(withMeta({ mullKeep: 61 }));
+          assert.ok(
+            !(noTable ?? '').includes(fill('meta.wrArenaLowSample')),
+            `没有竞技场表时不该写样本不足：${noTable}`,
+          );
+          // ③ 非竞技场对局：同样的标记不按竞技场口径解释
+          const ranked = await popMeta(withMeta({ wrReliable: false, wrN: 12 }, 'GT_RANKED'));
+          assert.ok(
+            !(ranked ?? '').includes(fill('meta.wrArenaLowSample')),
+            `天梯对局写成了竞技场样本不足：${ranked}`,
+          );
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
