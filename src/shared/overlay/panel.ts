@@ -388,6 +388,40 @@ export function turnLineMode(opts: {
   return 'idle';
 }
 
+/**
+ * 结算画面（§6.13 结算态）：对局已结束（inGame=false、胜负已写好），炉石还停在 GAMEPLAY。
+ * 这段时间不是「局间等待」——卡组面板要留着这一局的牌表与 `#turn-line` 的「胜 / 负」行；
+ * 回到主界面（scene 换掉）才算进入等待态（IR-F-04-r1）。
+ */
+export function overlaySettling(opts: {
+  inGame: boolean;
+  result?: string;
+  scene?: string;
+}): boolean {
+  return !opts.inGame && !!opts.result && opts.scene === 'GAMEPLAY';
+}
+
+/**
+ * 悬浮层阶段（§6.13）：`body[data-phase]` 的取值，空串 = 不挂阶段标记（隐藏规则只作用于卡组面板，IR-F-04）。
+ * 只在预览或独立卡组窗里设；竞技场选秀、只承载 opp / bg / arena 的独立窗、战棋局（卡组面板整块隐藏）
+ * 与结算画面（IR-F-04-r1）都不设。局外 = waiting，局内无卡组 = nodeck。
+ */
+export function overlayPhase(opts: {
+  /** 预览开着或本窗口是独立面板窗 */
+  previewable: boolean;
+  drafting: boolean;
+  /** 本窗口承载卡组面板（全屏层，或 ?panel=deck） */
+  deckHosted: boolean;
+  inGame: boolean;
+  settling: boolean;
+  noDeck: boolean;
+  bgGame: boolean;
+}): '' | 'waiting' | 'nodeck' {
+  if (!opts.previewable || opts.drafting || !opts.deckHosted || opts.settling) return '';
+  if (!opts.inGame) return 'waiting';
+  return opts.noDeck && !opts.bgGame ? 'nodeck' : '';
+}
+
 export function turnElapsedShouldShow(
   showTimer: boolean,
   inGame: boolean,

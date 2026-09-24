@@ -41,6 +41,8 @@ import {
   overlayFontPx,
   overlayPanelWidth,
   overlayTextHaloOn,
+  overlayPhase,
+  overlaySettling,
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
@@ -780,18 +782,17 @@ function applyPhase(s: AppSettings): void {
   //   · 竞技场选秀（局外但舞台 / 列表要显示）；
   //   · 只承载 opp / bg / arena 的独立面板窗（它们没有 .waiting-card 节点）；
   //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）；
-  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事。
-  const drafting = !!state?.hs.arenaOffer;
-  const deckHosted = !soloPanel || soloPanel === 'deck';
-  const bgGame = !!state?.bg;
-  const phase =
-    !previewable || drafting || !deckHosted
-      ? ''
-      : !inGame
-        ? 'waiting'
-        : noDeck && !bgGame
-          ? 'nodeck'
-          : '';
+  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事；
+  //   · 结算画面（inGame=false、胜负已出、炉石仍在 GAMEPLAY）：保留这一局的牌表与结果行（IR-F-04-r1）。
+  const phase = overlayPhase({
+    previewable,
+    drafting: !!state?.hs.arenaOffer,
+    deckHosted: !soloPanel || soloPanel === 'deck',
+    inGame,
+    settling: overlaySettling({ inGame, result: state?.game.result, scene: state?.hs.scene }),
+    noDeck,
+    bgGame: !!state?.bg,
+  });
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
   if (!phase) {
