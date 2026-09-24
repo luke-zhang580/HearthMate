@@ -557,12 +557,21 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
           box.checked = expert;
           dispatch(h.ctx, box, 'change');
           await flush();
-          const patch = h.patches().at(-1)!;
+          const patch = h.lastPatchWith('uiMode')!;
           s = { ...s, ...(patch as Partial<AppSettings>) };
           h.show(baseState({ settings: s }));
         }
-        const modePatches = h.patches().slice(before);
+        const modePatches = h
+          .patches()
+          .slice(before)
+          .filter((p) => 'uiMode' in p);
         assert.equal(modePatches.length, 2, '两次切换应各写一次');
+        // 往返期间没有任何一次写入碰模块键 / 计数器表
+        for (const p of h.patches().slice(before))
+          assert.ok(
+            !Object.keys(p).some((k) => k.startsWith('show') || k === 'counterModes'),
+            `模式往返期间写了模块键：${Object.keys(p)}`,
+          );
         for (const p of modePatches) {
           // 审阅验收：writeUiMode 的补丁键集 = {uiMode, prevSettingsSnapshot}
           assert.deepEqual(Object.keys(p).sort(), ['prevSettingsSnapshot', 'uiMode']);
