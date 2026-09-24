@@ -35,14 +35,22 @@ export const TEST_ROOT = '.test-dist/test';
 /**
  * 下限。2026-09-22 归档 Electron 主进程后实测 42 个文件 / 349 个用例（此前 108 / 1394——
  * 那套数字里有 128 个只测 src/main 的用例文件，已随主进程移到 archive/electron-ts），当时下限
- * 定在 40 / 320。2026-09-23（C3-14）实测 54 / 421，旧下限松到删掉约 80 条用例都不红，收紧到
- * 50 / 400。IR-G2-05：这条下限又过时了——批 2–4 + 独立审阅两波修复之后（r5 起点 `3cb9208`）
- * `src/test/*.test.ts` 已到 91 个文件、`test(` 调用约 613 处，旧下限松到能再删掉约 40 个文件、
- * 200 多条用例都不红。收紧到实测的约 90%（其余包仍在并行加测试，合并后只会更多，不会更少）。
+ * 定在 40 / 320。2026-09-23（C3-14）实测 54 / 421，收紧到 50 / 400；IR-G2-05（r5 起点 `3cb9208`）
+ * 实测 91 / 约 613，收紧到 80 / 550。IR2-B-11：两轮修复之后又涨了 30%（int/r6 `b2bcb1aa` 门禁
+ * 111 个文件 / 813 个用例），80 / 550 松到删掉约 240 条用例 / 29 个文件都不红——这是第三次手改
+ * 常量跟不上实测。本轮起：
+ *   - 下限 = 实测（`MEASURED`，取最近一次门禁日志）× `FLOOR_RATIO`（0.95），删 10% 即红；
+ *   - 文件数另按源文件数兜底：`src/test/**\/*.test.ts` 每一份都必须编译出一个 .test.js
+ *     （`sourceFileCount`，与常量无关，改歪 tsconfig 只少出一个文件也红）；
+ *   - **下限落后实测 10% 以上本身即红**（`STALE_RATIO`）：用例涨了而常量没跟，门禁直接报出该调到
+ *     多少，不再靠下一轮审阅发现。合并后超出时按报错把 `MEASURED` 与两个下限回写到新实测。
  * 调低必须是一次有意的、写进提交信息的决定。
  */
-export const MIN_TEST_FILES = 80;
-export const MIN_TESTS = 550;
+export const MEASURED = Object.freeze({ files: 111, tests: 813, at: 'b2bcb1aa（int/r6 门禁）' });
+export const FLOOR_RATIO = 0.95;
+export const STALE_RATIO = 0.9;
+export const MIN_TEST_FILES = 105;
+export const MIN_TESTS = 772;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的
@@ -102,6 +110,21 @@ export function collectTestFiles(root) {
   return out;
 }
 
+/** 源测试文件数：`src/test` 下递归的 *.test.ts（IR2-B-11：编译产物不得少于它）。 */
+export function countSourceTestFiles(root) {
+  let n = 0;
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (name.endsWith('.test.ts')) n++;
+    }
+  };
+  walk(root);
+  return n;
+}
+
 /**
  * 解析 tap reporter 结尾的汇总行（顶层汇总不缩进；子测试的同名行有缩进，不会误命中）。
  * @returns {{ tests: number | null; pass: number | null; fail: number | null }}
@@ -116,10 +139,14 @@ export function parseTapCounts(tap) {
 
 /**
  * 下限判定（纯函数，便于用例直接锁住「零匹配必须失败」）。
- * @param {{ fileCount: number; counts?: { tests: number | null; fail: number | null } }} input
+ * @param {{
+ *   fileCount: number;
+ *   sourceFileCount?: number;
+ *   counts?: { tests: number | null; fail: number | null };
+ * }} input sourceFileCount 为 src/test 下的 *.test.ts 数（缺省不查）
  * @returns {string[]} 违例说明；空数组 = 通过
  */
-export function guardViolations({ fileCount, counts }) {
+export function guardViolations({ fileCount, sourceFileCount, counts }) {
   const problems = [];
   if (fileCount < MIN_TEST_FILES) {
     problems.push(
@@ -128,11 +155,32 @@ export function guardViolations({ fileCount, counts }) {
         `而不是真的没有测试。`,
     );
   }
+  if (sourceFileCount != null) {
+    if (fileCount < sourceFileCount) {
+      problems.push(
+        `${TEST_ROOT} 下只收集到 ${fileCount} 个 *.test.js，少于 src/test 的 ${sourceFileCount} 个 *.test.ts——` +
+          `有测试源文件没编译出产物。`,
+      );
+    }
+    if (MIN_TEST_FILES < Math.floor(sourceFileCount * STALE_RATIO)) {
+      problems.push(
+        `文件数下限过时：src/test 已有 ${sourceFileCount} 个测试文件，MIN_TEST_FILES=${MIN_TEST_FILES} ` +
+          `落后 ${Math.round((1 - STALE_RATIO) * 100)}% 以上——把 MEASURED.files 回写为 ${sourceFileCount}、` +
+          `MIN_TEST_FILES 调到 ${Math.floor(sourceFileCount * FLOOR_RATIO)}（IR2-B-11）。`,
+      );
+    }
+  }
   if (counts) {
     if (counts.tests === null) {
       problems.push('无法从 tap 汇总里解析出用例数（reporter 输出格式变了？）');
     } else if (counts.tests < MIN_TESTS) {
       problems.push(`实际执行 ${counts.tests} 个用例，低于下限 ${MIN_TESTS}`);
+    } else if (MIN_TESTS < Math.floor(counts.tests * STALE_RATIO)) {
+      problems.push(
+        `用例数下限过时：实际执行 ${counts.tests} 个用例，MIN_TESTS=${MIN_TESTS} 落后 ` +
+          `${Math.round((1 - STALE_RATIO) * 100)}% 以上——把 MEASURED.tests 回写为 ${counts.tests}、` +
+          `MIN_TESTS 调到 ${Math.floor(counts.tests * FLOOR_RATIO)}（IR2-B-11）。`,
+      );
     }
   }
   return problems;
@@ -151,7 +199,8 @@ function main() {
     : undefined;
   if (lcovPath) mkdirSync(path.dirname(lcovPath), { recursive: true });
 
-  const preflight = guardViolations({ fileCount: files.length });
+  const sourceFileCount = countSourceTestFiles(path.join(projectRoot, 'src', 'test'));
+  const preflight = guardViolations({ fileCount: files.length, sourceFileCount });
   if (preflight.length) {
     for (const p of preflight) console.error(`用例数下限守卫失败：${p}`);
     process.exit(1);
@@ -167,7 +216,7 @@ function main() {
     if (result.error) throw result.error;
 
     const counts = parseTapCounts(existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : '');
-    const violations = guardViolations({ fileCount: files.length, counts });
+    const violations = guardViolations({ fileCount: files.length, sourceFileCount, counts });
     if (violations.length) {
       for (const v of violations) console.error(`用例数下限守卫失败：${v}`);
       process.exit(1);
