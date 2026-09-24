@@ -441,6 +441,7 @@
   "clipboard.dismiss": "Dismiss",
   "tray.show": "Show main window",
   "tray.quit": "Quit",
+  "tray.hint.stillRunning": "HearthMate is still running in the tray: closing the window only hides it, and the overlay and memory reader keep working. To quit, right-click the tray icon and choose “{quit}”, or turn off “{setting}” in Settings.",
   "status.update": "Update",
   "status.updateAvailable": "New version available {v}",
   "status.net.item.update": "Update check",

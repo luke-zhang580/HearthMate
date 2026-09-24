@@ -651,6 +651,39 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
       },
     );
 
+    await t.test(
+      'IR2-G-13：第一次关窗被拦成藏进托盘时给一条常驻提示（带「去设置」），之后不再提示',
+      async () => {
+        // happy-dom 窗口的 localStorage（withDom 搬到了全局上）；类型按用到的两个方法写，不依赖 DOM lib
+        const store = (
+          globalThis as unknown as {
+            localStorage: { getItem(k: string): string | null; removeItem(k: string): void };
+          }
+        ).localStorage;
+        store.removeItem('hm.trayHintShown');
+        h.ctx.document
+          .querySelectorAll('#toast-host .toast')
+          .forEach((n) => (n as unknown as HTMLElement).remove());
+        h.bridge.emit('onMainHiddenToTray', true);
+        const want = fill(ZH['tray.hint.stillRunning']!, {
+          quit: ZH['tray.quit']!,
+          setting: ZH['settings.tray']!,
+        });
+        assert.deepEqual(h.toasts(), [want], '第一次藏进托盘没有任何提示');
+        const toastEl = h.el('#toast-host .toast');
+        assert.ok(toastEl.querySelector('button.close'), '窗口此刻已隐藏，提示必须常驻到下次露面');
+        assert.equal(store.getItem('hm.trayHintShown'), '1', '已提示过没落本机记录');
+        // 之后每次关窗都不再提示
+        h.bridge.emit('onMainHiddenToTray', true);
+        assert.equal(h.toasts().length, 1);
+        // 「去设置」直达「关闭窗口时最小化到托盘」那一行
+        (toastEl.querySelector('button.action') as unknown as HTMLElement).click();
+        await flush();
+        assert.ok(h.el('#tab-settings').classList.contains('active'));
+        h.tab('status');
+      },
+    );
+
     await flush();
   });
 });

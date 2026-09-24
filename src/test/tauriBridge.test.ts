@@ -410,6 +410,29 @@ test('主窗：onClipboardDeck / onFocusMain / onOverlayNotify 订阅、载荷�
   assert.deepEqual(notices, [{ kind: 'warn', key: 'overlay.locked' }]);
 });
 
+test('IR2-G-13：主窗 onMainHiddenToTray 订阅宿主 main-hidden-to-tray（无载荷）并可退订；悬浮层不下发', async () => {
+  const host = fakeTauri();
+  const mod = await loadApi();
+  const api = mod.createTauriMainApi(host.tauri);
+  let hits = 0;
+  const off = call<() => void>(api, 'onMainHiddenToTray', () => {
+    hits += 1;
+  });
+  host.emit('main-hidden-to-tray', null);
+  off();
+  host.emit('main-hidden-to-tray', null);
+  assert.equal(hits, 1, '订阅 / 退订不对');
+  assert.equal(
+    Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri)).includes('onMainHiddenToTray'),
+    false,
+    '托盘驻留提示只推给主窗',
+  );
+  // 宿主推的就是这个名字（windows.rs MAIN_HIDDEN_TO_TRAY_EVENT，关窗被拦成隐藏时 emit_to_window）
+  const rs = fs.readFileSync(path.join(ROOT, 'crates/hm-app/src/windows.rs'), 'utf8');
+  assert.match(rs, /MAIN_HIDDEN_TO_TRAY_EVENT: &str = "main-hidden-to-tray"/);
+  assert.match(rs, /emit_to_window\([\s\S]{0,200}MAIN_HIDDEN_TO_TRAY_EVENT/);
+});
+
 test('悬浮层：setSetting 只放行 overlayPos* / overlaySize* 与三个就地键', async () => {
   const host = fakeTauri();
   const api = (await loadApi()).createTauriOverlayApi(host.tauri);

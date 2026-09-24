@@ -441,6 +441,7 @@
   "clipboard.dismiss": "忽略",
   "tray.show": "显示主窗口",
   "tray.quit": "退出",
+  "tray.hint.stillRunning": "HearthMate 仍在托盘运行：关窗只是隐藏，悬浮层与内存读取照常工作。要退出请右键托盘图标选「{quit}」，或在设置里关掉「{setting}」。",
   "status.update": "更新",
   "status.updateAvailable": "有新版本 {v}",
   "status.net.item.update": "更新检查",

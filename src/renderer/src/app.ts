@@ -2313,6 +2313,35 @@ function bindOnboardEvents(): void {
   });
 }
 
+/**
+ * 「仍在托盘运行」的一次性提示（IR2-G-13）。出厂开着「关闭窗口时最小化到托盘」，点 × 静默藏进托盘，
+ * 托盘图标在 Windows 默认收进溢出区——新用户以为已经退出，悬浮层与内存读取却仍在运行。
+ * 宿主每次拦下关窗都推一次 `main-hidden-to-tray`；这里只在第一次给一条常驻 toast（窗口此刻已隐藏，
+ * 常驻才能等到主窗下次露面），带「去设置」直达那个开关。已提示过记在本机 localStorage
+ * （每台机器一次、不进 settings.json；读写失败时退回本次运行内只提示一次）。
+ */
+const TRAY_HINT_KEY = 'hm.trayHintShown';
+let trayHintShownThisRun = false;
+
+function maybeShowTrayHint(): void {
+  if (trayHintShownThisRun) return;
+  trayHintShownThisRun = true;
+  try {
+    if (localStorage.getItem(TRAY_HINT_KEY) === '1') return;
+    localStorage.setItem(TRAY_HINT_KEY, '1');
+  } catch {
+    /* 存储不可用：按本次运行只提示一次 */
+  }
+  toast(
+    'info',
+    fmt('tray.hint.stillRunning', { quit: t('tray.quit'), setting: t('settings.tray') }),
+    {
+      sticky: true,
+      action: { label: t('act.goSettings'), onClick: () => deepLink('settings', 'set-tray') },
+    },
+  );
+}
+
 let pendingClipboardCode = '';
 
 function hideClipboardBanner(): void {
@@ -2358,6 +2387,8 @@ async function main(): Promise<void> {
   api.onClipboardDeck((code) => {
     showClipboardBanner(code);
   });
+  // 关窗被拦成「藏进托盘」（IR2-G-13）：第一次给一条常驻提示，主窗下次露面时就在那儿
+  api.onMainHiddenToTray(() => maybeShowTrayHint());
   onAsync($('#clipboard-import'), 'click', async () => {
     if (!pendingClipboardCode) return;
     const code = pendingClipboardCode;
