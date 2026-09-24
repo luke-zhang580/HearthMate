@@ -1659,7 +1659,29 @@ impl MatchStore {
         }
     }
 
+    /// 按稳定键取一条整记录：先查活动集，`include_archived` 时再查归档（IR-E-09）。
+    ///
+    /// 「含归档」范围里展开的归档行也要能导入对手卡组 / 导出回放——两者只读这一条；旧实现只在
+    /// 活动集里找，归档行必然「找不到」。归档一侧与 [`MatchStore::page`] 同口径去重（同键留最后一条、
+    /// 活动集里有的以活动集为准），整条按位置从文件回读（回读不到退回轻量投影）。
+    pub fn find_record(&mut self, key: &str, include_archived: bool) -> Option<MatchRecord> {
+        if let Some(found) = self.records.iter().find(|r| record_matches_key(r, key)) {
+            return Some(found.clone());
+        }
+        if !include_archived || key.is_empty() {
+            return None;
+        }
+        let hit =
+            self.scope(true).into_iter().rev().find(|slot| {
+                matches!(slot, Slot::Archived(_)) && self.slot_matches_key(*slot, key)
+            })?;
+        self.materialize(&[hit]).into_iter().next()
+    }
+
     /// 按稳定键定位并更新笔记（TS `setNote`）；成功返回 `true`。
+    ///
+    /// 只认活动集：归档是只追加的 JSONL，改不了单条——归档行的笔记在渲染层只读（IR-E-09，
+    /// 分页行带 `archived: true`）。
     ///
     /// # Errors
     /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
@@ -2997,6 +3019,43 @@ mod tests {
         assert!(store.last_clear_steps.contains(&"wal".to_string()));
         assert_eq!(fs::read_to_string(&file).expect("读快照"), "[]");
         assert!(!match_clear_journal_path(&file).exists(), "事务日志须清掉");
+    }
+
+    /// IR-E-09：「含归档」范围里的归档行按键取得到整条记录（导入对手卡组 / 导出回放只读这一条；
+    /// 旧实现只查活动集，必然「找不到」）。笔记仍只写活动集（归档是只追加的 JSONL），归档键回 false。
+    #[test]
+    fn find_record_reaches_archived_rows_but_notes_stay_active_only() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut old = rec_json(1);
+        old["oppPlayed"] = json!([{ "cardId": "CS2_029", "name": "Fireball", "count": 1 }]);
+        append_match_archive(
+            &match_archive_path(&file),
+            &[sanitize_match_record(&old).expect("清洗")],
+        )
+        .expect("归档");
+        let mut store = MatchStore::open(&file, opts());
+        store.append(&rec_json(2)).expect("写入");
+        assert_eq!(
+            store.find_record("source:m-2", false).map(|r| r.ts),
+            Some(2)
+        );
+        assert!(
+            store.find_record("source:m-1", false).is_none(),
+            "不含归档时只查活动集"
+        );
+        let archived = store.find_record("source:m-1", true).expect("归档行取得到");
+        assert_eq!(archived.ts, 1);
+        assert_eq!(
+            archived.opp_played.as_ref().map(Vec::len),
+            Some(1),
+            "整条回读，不是去掉出牌的轻量投影"
+        );
+        assert!(store.find_record("source:none", true).is_none());
+        assert!(
+            !store.set_note("source:m-1", "x").expect("不报错"),
+            "归档行笔记不可写"
+        );
     }
 
     /// 写一份「清空进行到一半」的事务日志（TS `MatchClearJournal`，phase = mutating）。

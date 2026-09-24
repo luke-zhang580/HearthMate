@@ -173,9 +173,18 @@ export function renderMatchDetailRow(m: MatchRecord): HTMLTableRowElement {
   ta.value = m.note ?? '';
   const hint = document.createElement('span');
   setNoteHint(hint, 'none');
+  // IR-E-09：归档是只追加的文件，笔记写不进去——只读并说明原因，不挂保存（旧实现照常可编辑，
+  // 失焦必「保存失败」）。导入对手卡组 / 导出回放是只读操作，宿主会到归档里取这一条，照常可用。
+  if (m.archived) {
+    ta.readOnly = true;
+    ta.placeholder = '';
+    hint.className = 'match-note-hint info';
+    hint.textContent = t('matches.noteArchivedReadonly');
+  }
   // 提示序号：连续两次 blur 时旧的成功/失败不许覆盖新的（1.6s 自动收起也按序号判）
   let hintSeq = 0;
   ta.addEventListener('blur', () => {
+    if (m.archived) return;
     const value = ta.value;
     const seq = ++hintSeq;
     setNoteHint(hint, 'saving', t('settings.saving'));

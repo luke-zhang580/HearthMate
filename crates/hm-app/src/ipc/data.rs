@@ -115,14 +115,24 @@ pub(crate) fn match_page_payload(
     let offset = q["offset"].as_i64().unwrap_or(0);
     let limit = q["limit"].as_i64().unwrap_or(500);
     let before = q["before"].as_str().unwrap_or("").to_string();
-    let page = stores.with_matches(|m| {
-        m.page(
+    let (page, active_keys) = stores.with_matches(|m| {
+        let page = m.page(
             offset,
             limit,
             Some(&filter),
             (!before.is_empty()).then_some(before.as_str()),
             include_archived,
-        )
+        );
+        // IR-E-09：含归档时标出哪几行来自归档（渲染层把它们的笔记改成只读并说明原因）
+        let active: std::collections::HashSet<String> = if include_archived {
+            m.records()
+                .iter()
+                .map(hm_data::matches::record::match_record_key)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
+        (page, active)
     });
     let keys: Vec<String> = page
         .records
@@ -143,9 +153,11 @@ pub(crate) fn match_page_payload(
             record.scenario_id = None;
             record.my_name = None;
             record.bg_last_combat = None;
+            let archived = (include_archived && !active_keys.contains(&key)).then_some(true);
             hm_core::ipc::MatchPageRow {
                 record,
                 record_key: Some(key),
+                archived,
             }
         })
         .collect();
@@ -238,6 +250,17 @@ fn set_match_note_blocking(
     Value::Bool(ok)
 }
 
+/// 按战绩键取一条整记录：活动集优先，查不到再查归档（IR-E-09）。
+///
+/// 「含归档」范围里展开的归档行也有「导入对手卡组」「导出回放」——两者只读这一条；旧实现只在
+/// 活动集（`m.list()`）里找，归档行必然回 notfound。
+pub(crate) fn find_match_record(
+    stores: &crate::stores::Stores,
+    key: &str,
+) -> Option<hm_core::types::MatchRecord> {
+    stores.with_matches(|m| m.find_record(key, true))
+}
+
 /// 通道 `import-opp-from-match`：把某条战绩里的对手卡组载入追踪器。
 #[tauri::command]
 pub async fn import_opp_from_match(
@@ -263,11 +286,7 @@ fn import_opp_from_match_blocking(
         return reply::not_found();
     }
     let stores = ctx.stores();
-    let Some(record) = stores.with_matches(|m| {
-        m.list()
-            .into_iter()
-            .find(|r| hm_data::matches::record::match_record_key(r) == key)
-    }) else {
+    let Some(record) = find_match_record(&stores, &key) else {
         return reply::not_found();
     };
     let played = record.opp_played.clone().unwrap_or_default();
@@ -539,13 +558,7 @@ pub async fn export_match_replay(
             let ctx = app.state::<AppContext>();
             // 与 CSV 相同，先读 Ctx 再拿 Matches 锁，避免与状态构建路径形成反向锁序。
             let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
-            ctx.stores()
-                .with_matches(|m| {
-                    m.list()
-                        .into_iter()
-                        .find(|r| hm_data::matches::record::match_record_key(r) == lookup_key)
-                })
-                .map(|record| (record, export_mask))
+            find_match_record(&ctx.stores(), &lookup_key).map(|record| (record, export_mask))
         }
     })
     .await
@@ -912,7 +925,8 @@ pub async fn export_diagnostics(app: AppHandle, window: Window) -> Result<Value,
 #[cfg(test)]
 mod tests {
     use super::{
-        archive_summary_payload, decode_base64, filter_of, match_page_payload, png_size, run_backup,
+        archive_summary_payload, decode_base64, filter_of, find_match_record, match_page_payload,
+        png_size, run_backup,
     };
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
@@ -964,6 +978,53 @@ mod tests {
             None,
         );
         assert!(all.get("archived").is_none(), "含归档时不下发 archived");
+    }
+
+    /// IR-E-09：「含归档」时归档行带 `archived: true`（活动集的行、不含归档的分页都不带）；
+    /// 导入对手卡组 / 导出回放共用的按键查找能取到归档行（旧实现只查活动集，必回 notfound）。
+    #[test]
+    fn archived_rows_are_flagged_and_still_resolvable() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let old =
+            hm_data::matches::sanitize_match_record(&record(1_600_000_000_000, "WON", "Old#1"))
+                .expect("清洗");
+        hm_data::matches::append_match_archive(
+            &hm_data::matches::match_archive_path(&dir.path().join("matches.json")),
+            &[old],
+        )
+        .expect("归档");
+        let s = seeded(dir.path());
+        let all = match_page_payload(
+            &s,
+            &validate::parse_match_page_query(Some(&json!({ "includeArchived": true }))),
+            true,
+            None,
+        );
+        let rows = all["records"].as_array().expect("records");
+        assert_eq!(rows.len(), 3, "{all}");
+        let archived: Vec<&serde_json::Value> = rows
+            .iter()
+            .filter(|r| r["archived"] == json!(true))
+            .collect();
+        assert_eq!(archived.len(), 1, "只有归档那一行带标记：{all}");
+        assert_eq!(archived[0]["oppName"], json!("Old#1"));
+        let key = archived[0]["recordKey"]
+            .as_str()
+            .expect("recordKey")
+            .to_string();
+        assert_eq!(
+            find_match_record(&s, &key).map(|r| r.opp_name),
+            Some(Some("Old#1".to_string())),
+            "归档行按键取得到"
+        );
+        assert!(!s.with_matches(|m| m.set_note(&key, "x").unwrap_or(false)));
+
+        let active = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
+        assert!(active["records"]
+            .as_array()
+            .expect("records")
+            .iter()
+            .all(|r| r.get("archived").is_none()));
     }
 
     /// IR-G1c-11：`myName` / `scenarioId` / `bgLastCombat` 照常落盘（R2），但渲染层零读者，不随分页下发。
