@@ -813,3 +813,36 @@ fn duo_my_tier_ups_ignore_tag_transfer_resets() {
         .collect();
     assert_eq!(solo_ups, vec![(2, 5), (3, 9), (4, 11), (5, 15), (6, 17)]);
 }
+
+/// IR-B-07：Duo 的队伍口径进实时 VM——队友那一行带 `isTeammate`，整块带 `isDuo`（渲染层据此
+/// 标出队友、按前二着色）；单人局两者都缺省。
+#[test]
+fn duo_vm_marks_the_teammate_row() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    let r = finished("real-bg-duo-206605");
+    let mate_hero = r
+        .session
+        .hero_card_for_player(3)
+        .expect("队友 3 号的英雄")
+        .to_owned();
+    let bg = r.bg();
+    assert_eq!(bg.is_duo, Some(true));
+    let mates: Vec<&str> = bg
+        .heroes
+        .iter()
+        .filter(|h| h.is_teammate == Some(true))
+        .map(|h| h.hero_card_id.as_str())
+        .collect();
+    assert_eq!(mates, vec![mate_hero.as_str()], "只有 3 号那一行标队友");
+    let me = bg
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("我方英雄行");
+    assert_eq!(me.is_teammate, None, "自己不标队友");
+
+    let solo = finished("real-bg-139963").bg();
+    assert_eq!(solo.is_duo, None);
+    assert!(solo.heroes.iter().all(|h| h.is_teammate.is_none()));
+}

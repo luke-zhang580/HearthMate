@@ -2542,6 +2542,8 @@ impl BgOps {
         });
         let mut out = BgVM {
             heroes,
+            // IR-B-07：Duo 的名次是队伍名次（1–4）、前二为胜；渲染层按它换着色口径
+            is_duo: is_battlegrounds_duo(ctx.game_type).then_some(true),
             ..BgVM::default()
         };
         out.gold = self.session.bg_gold.get(&ctx.my_player_id).copied();
@@ -2642,6 +2644,8 @@ impl BgOps {
 
     fn hero_vms(&self, ctx: &BgContext<'_>) -> Vec<BgHeroVM> {
         let mut heroes = Vec::new();
+        // Duo 队友（B3-05 的 BACON_DUO_* 口径；单人局为 0）
+        let my_mate = self.session.bg_teammate_of(ctx.my_player_id);
         for hero in self.session.heroes_bg.values() {
             if hero.hero_card_id.is_empty() {
                 continue;
@@ -2668,6 +2672,8 @@ impl BgOps {
                     && hero.player_id == self.session.bg_last_combat_opp_pid)
                     .then_some(true),
                 player_name: ctx.player_names.get(&hero.player_id).cloned(),
+                // IR-B-07：队伍口径进实时 VM，渲染层据此标出队友
+                is_teammate: (my_mate > 0 && hero.player_id == my_mate).then_some(true),
                 ..BgHeroVM::default()
             };
             if let Some(board) = hero.last_board.as_ref().filter(|b| !b.is_empty()) {

@@ -1550,6 +1550,9 @@ contract! {
         pub top1_pct: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cloud_n: Option<i64>,
+        /// Duo：我方队友那一行（IR-B-07）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_teammate: Option<bool>,
     }
 }
 
@@ -1603,6 +1606,9 @@ contract! {
         /// WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub offer: Option<BgOfferVM>,
+        /// Duo 局（名次是队伍名次、前二为胜，IR-B-07）；单人局缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_duo: Option<bool>,
     }
 }
 
