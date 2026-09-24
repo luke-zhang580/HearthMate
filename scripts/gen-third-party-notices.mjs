@@ -141,7 +141,7 @@ export function targetCfgMatches(target) {
     if (tokens[i] === '=') {
       i++;
       const value = (tokens[i++] ?? '').slice(1, -1);
-      return (TARGET_CFG[id] ?? []).includes(value);
+      return (Object.hasOwn(TARGET_CFG, id) ? TARGET_CFG[id] : []).includes(value);
     }
     // 裸标识符：`windows` / `unix` 是 target_family 的简写；其余（test、debug_assertions、
     // docsrs、tracing_unstable 等编译期 cfg）在依赖选择时不成立
