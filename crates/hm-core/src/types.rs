@@ -810,6 +810,9 @@ contract! {
     pub struct DynamicRelatedBranchVM {
         pub label: String,
         pub cards: Vec<CardLiteVM>,
+        /// 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pool_source: Option<PoolSource>,
     }
 }
 
@@ -1547,6 +1550,9 @@ contract! {
         pub top1_pct: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cloud_n: Option<i64>,
+        /// Duo：我方队友那一行（IR-B-07）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_teammate: Option<bool>,
     }
 }
 
@@ -1569,7 +1575,7 @@ contract! {
         /// 本局已见随从种族集合（渐进近似）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen_races: Option<Vec<String>>,
-        /// 本局可用部落（GameEntity BACON_SUBSET_* 或内存 AvailableRaces）
+        /// 本局可用部落（内存侧车 GameState.AvailableRaces；B3-07 起日志侧不再给，侧车关闭时缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub available_races: Option<Vec<String>>,
         /// 差一张三连（场+手，不含商店）
@@ -1588,7 +1594,7 @@ contract! {
         /// 本局英雄有效生命曲线（按回合）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hp_curve: Option<Vec<BgHpCurvePointVM>>,
-        /// 鲍勃商店随从（控制者为 Bob）
+        /// 酒馆商店随从：商店阶段座位新进 PLAY 的随从；内存侧车读到商店时以内存为准
         #[serde(skip_serializing_if = "Option::is_none")]
         pub shop: Option<Vec<CardLiteVM>>,
         /// 官方榜命中的对手 MMR；未命中或缺网缺省
@@ -1600,6 +1606,9 @@ contract! {
         /// WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub offer: Option<BgOfferVM>,
+        /// Duo 局（名次是队伍名次、前二为胜，IR-B-07）；单人局缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_duo: Option<bool>,
     }
 }
 

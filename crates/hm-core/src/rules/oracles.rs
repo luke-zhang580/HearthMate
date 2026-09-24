@@ -31,7 +31,7 @@ pub use crate::types::OracleKind;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_record, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 与 TS `ORACLE_KINDS` 同集；未知 kind 一律丢弃，不让脏数据进查询路径。
@@ -86,16 +86,29 @@ impl OracleTables {
     pub(super) fn load(loader: &mut RuleLoader) -> Self {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
-        let rules: IndexMap<String, OracleKind> = string_record(raw.and_then(|v| v.get("rules")))
-            .into_iter()
-            .filter_map(|(id, kind)| OracleKind::from_key(&kind).map(|k| (id, k)))
-            .collect();
-        // 重放上限：Sivara / Pupil 为 3，其余按实际持有期全记；非正数与非数值丢弃。
+        // 未知种类丢弃并留痕（IR-A-07）
+        let mut rules: IndexMap<String, OracleKind> = IndexMap::new();
+        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("rules")) {
+            for (id, value) in map {
+                match value.as_str().and_then(OracleKind::from_key) {
+                    Some(kind) => {
+                        rules.insert(id.clone(), kind);
+                    }
+                    None => loader.note(FILE, format!("oracle {id} 的种类 {value} 未知，已丢弃")),
+                }
+            }
+        }
+        // 重放上限：Sivara / Pupil 为 3，其余按实际持有期全记；非正数与非数值丢弃并留痕。
         let mut held_cap = IndexMap::new();
         if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("heldCap")) {
             for (id, value) in map {
-                if let Some(n) = value.as_i64().filter(|n| *n > 0) {
-                    held_cap.insert(id.clone(), n);
+                match value.as_i64().filter(|n| *n > 0) {
+                    Some(n) => {
+                        held_cap.insert(id.clone(), n);
+                    }
+                    None => {
+                        loader.note(FILE, format!("heldCap {id} 须为正整数（{value}），已丢弃"))
+                    }
                 }
             }
         }

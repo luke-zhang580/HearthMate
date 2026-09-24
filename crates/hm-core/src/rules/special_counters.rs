@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_record, string_set, RuleLoader};
+use super::data::{string_set, RuleLoader};
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 日志玩家实体上的计数器标签 → 内部字段。
@@ -148,14 +148,42 @@ impl SpecialCounterTables {
         let mut tables: IndexMap<String, IndexSet<String>> = IndexMap::new();
         if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("tables")) {
             for (name, value) in map {
+                // 表名拼错：代码按名取表永远取不到，对应计数器静默变空（IR-A-07）
+                if !COUNTER_TABLE_NAMES.contains(&name.as_str()) {
+                    loader.note(
+                        FILE,
+                        format!("表名 {name} 不在 COUNTER_TABLE_NAMES 里，已忽略"),
+                    );
+                    continue;
+                }
+                if !value.is_array() {
+                    loader.note(FILE, format!("表 {name} 不是 id 数组，按空表降级"));
+                }
                 tables.insert(name.clone(), string_set(Some(value)));
             }
         }
-        let player_counter_tags: IndexMap<String, PlayerCounterTagKind> =
-            string_record(raw.and_then(|v| v.get("playerCounterTags")))
-                .into_iter()
-                .filter_map(|(tag, kind)| PlayerCounterTagKind::from_key(&kind).map(|k| (tag, k)))
-                .collect();
+        if raw.is_some() {
+            for name in COUNTER_TABLE_NAMES {
+                if !tables.contains_key(name) {
+                    loader.note(FILE, format!("缺表 {name}，按空表降级"));
+                }
+            }
+        }
+        // 未知计数器种类丢弃并留痕（IR-A-07）
+        let mut player_counter_tags: IndexMap<String, PlayerCounterTagKind> = IndexMap::new();
+        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("playerCounterTags")) {
+            for (tag, value) in map {
+                match value.as_str().and_then(PlayerCounterTagKind::from_key) {
+                    Some(kind) => {
+                        player_counter_tags.insert(tag.clone(), kind);
+                    }
+                    None => loader.note(
+                        FILE,
+                        format!("玩家标签 {tag} 的计数器种类 {value} 未知，已丢弃"),
+                    ),
+                }
+            }
+        }
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             tables,
@@ -414,6 +442,13 @@ impl SpecialCounterTables {
                 FS,
                 RuleExpect::text("(?i)spells"),
             );
+            // 圣契减费 Auto：圣契本体 + 奥尔多侍从 / 真理追寻者 / 星际旅行者 / 斩星巨刃（IR-A2-08：
+            // 此前漏登记，逐表的 id 存在性 / 语义校验都绕过它）
+            push(
+                "LIBRAM_REDUCTION_COUNTER_CARDS",
+                FS,
+                RuleExpect::name_or_text("(?i)libram"),
+            );
             push("IMBUE_COUNTER_CARDS", HSJSON, RuleExpect::text("(?i)imbue"));
             push(
                 "STARSHIP_COUNTER_CARDS",
@@ -473,7 +508,7 @@ impl SpecialCounterTables {
     }
 }
 
-/// 为 44 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
+/// 为 50 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
 macro_rules! counter_tables {
     ($($(#[$doc:meta])* $method:ident => $key:literal,)*) => {
         impl SpecialCounterTables {

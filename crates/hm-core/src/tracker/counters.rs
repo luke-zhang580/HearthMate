@@ -578,7 +578,8 @@ impl Tracker {
             }
             any = true;
             match self.cs.script_data_num1.get(&eid) {
-                Some(n) => total += n,
+                // 层数取自日志 TAG_SCRIPT_DATA_NUM_1：畸形值下裸加会回绕（IR-A-08）
+                Some(n) => total = i64::saturating_add(total, *n),
                 None => missing = true,
             }
         };

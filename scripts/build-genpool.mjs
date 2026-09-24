@@ -10,6 +10,13 @@
  *   --report <file>  报表 JSON（缺省 build/genpool-report.json）：skip / conflict / 与旧表的 diff
  *   --date <YYYY-MM-DD>  写入表的核对日期（缺省今天）
  *
+ * 合表口径（IR-A2-01-r1）：表键缺省剥 `CORE_` / `VAN_`（同一张卡的复刻共用一条规则），但剥完同
+ * tableId 的几张可收藏卡英文名不同（去掉「[CORE 2024]」这类复刻标注后比较）就不是同一张卡——
+ * 例：`CORE_EDR_001` 呓语魔橱 ≠ `EDR_001` 满怀希望的树妖——这时按精确 id 分开登记，并在报表
+ * `idCollisions` 里列出。同一张卡（同名）一版解析成功、另一版 skip 时记 conflict（reason
+ * `parsed-vs-skipped`，规则照写，待人工核对两版卡文）。过滤器自相矛盾（`type:SPELL` 带 `race`、
+ * 随从 / 武器 / 英雄带 `spellSchool`，快照上恒空）的卡 skip，reason `contradictory`。
+ *
  * excludeSelf 口径（C-06）：Discover 不会发现来源卡自身（游戏规则）→ 缺省 true；
  * 「Add / Summon / Get / Cast a random …」与「from your class」随机生成可以产生自身
  * （Menacing Nimbus 自己就是元素）→ 一律写 excludeSelf: false。
@@ -173,6 +180,46 @@ function clean(text) {
 
 function tableId(id) {
   return String(id).replace(/^(CORE_|VAN_)/i, '');
+}
+
+/** 复刻标注（「[CORE 2024] Cheat Death」）不算改名：去掉再比。 */
+function normName(name) {
+  return String(name || '')
+    .replace(/^\s*\[[^\]]*\]\s*/, '')
+    .trim()
+    .toLowerCase();
+}
+
+// IR-A2-01-r1：剥前缀合表前核对「同 tableId 两边同名」
+const namesByTableId = new Map();
+for (const c of cards) {
+  if (!c.collectible || c.set === 'BATTLEGROUNDS') continue;
+  const tid = tableId(c.id);
+  if (!namesByTableId.has(tid)) namesByTableId.set(tid, new Map());
+  namesByTableId.get(tid).set(c.id, c.name);
+}
+const idCollisions = [];
+const collidingIds = new Set();
+for (const [tid, byId] of namesByTableId) {
+  if (new Set([...byId.values()].map(normName)).size > 1) {
+    idCollisions.push({ tableId: tid, cards: [...byId].map(([id, name]) => ({ id, name })) });
+    for (const id of byId.keys()) collidingIds.add(id);
+  }
+}
+
+/** 规则表的键：同 tableId 的几张不是同一张卡（英文名不同）时按精确 id 分开登记。 */
+function ruleKey(cardId) {
+  return collidingIds.has(cardId) ? String(cardId) : tableId(cardId);
+}
+
+/** 过滤器自相矛盾（race 只对随从、spellSchool 只对法术有意义）：快照上恒空，不入表。 */
+function isContradictory(f) {
+  if (!f || typeof f !== 'object') return false;
+  if (Array.isArray(f.any) && f.any.some(isContradictory)) return true;
+  if (Array.isArray(f.branches) && f.branches.some((b) => isContradictory(b.filter))) return true;
+  if (f.race && f.type === 'SPELL') return true;
+  if (f.spellSchool && ['MINION', 'WEAPON', 'HERO'].includes(f.type)) return true;
+  return false;
 }
 
 function extractClauses(text) {
@@ -454,7 +501,19 @@ for (const c of cards) {
         if (p.filter) branches.push({ label: branchLabel(p.filter), filter: p.filter });
       }
       if (branches.length >= 2) {
-        const id = tableId(c.id);
+        // 两支同名（EDR_872 生命火花：法师法术 / 德鲁伊法术都判成 spell）时按单一职业区分，
+        // 否则弹层两个页签都叫「法术」（IR-A2-07；label 走 pop.pool_<label> 文案）
+        const labels = branches.map((b) => b.label);
+        if (new Set(labels).size !== labels.length) {
+          for (const b of branches) {
+            if (b.filter.poolClasses?.length === 1) b.label = b.filter.poolClasses[0].toLowerCase();
+          }
+        }
+        if (isContradictory({ branches })) {
+          skipped.push({ id: c.id, name: c.name, reason: 'contradictory', text });
+          continue;
+        }
+        const id = ruleKey(c.id);
         if (!matched.has(id)) {
           matched.set(id, { id: c.id, name: c.name, filter: { branches }, text, set: c.set });
         }
@@ -478,13 +537,32 @@ for (const c of cards) {
     skipped.push({ id: c.id, name: c.name, reason: 'multi-pool', text });
     continue;
   }
-  const id = tableId(c.id);
+  if (isContradictory(filters[0])) {
+    skipped.push({ id: c.id, name: c.name, reason: 'contradictory', text });
+    continue;
+  }
+  const id = ruleKey(c.id);
   const prev = matched.get(id);
   if (prev && !sameFilter(prev.filter, filters[0])) {
     conflicts.push({ id, a: prev, b: { id: c.id, name: c.name, filter: filters[0], text } });
     continue;
   }
   if (!prev) matched.set(id, { id: c.id, name: c.name, filter: filters[0], text, set: c.set });
+}
+
+// IR-A2-01-r1：同一张卡（同 tableId、同名）一版解析成功、另一版 skip——两版卡文不同（CORE 常改字），
+// 解析成功那版的规则会经剥前缀套到另一版上。规则照写，记 conflict 待人工核对。
+const skippedByKey = new Map();
+for (const s of skipped) {
+  const k = ruleKey(s.id);
+  if (!skippedByKey.has(k)) skippedByKey.set(k, []);
+  skippedByKey.get(k).push(s);
+}
+for (const [k, row] of matched) {
+  const sk = skippedByKey.get(k);
+  if (sk?.length) {
+    conflicts.push({ id: k, reason: 'parsed-vs-skipped', a: row, b: sk[0] });
+  }
 }
 
 const byReason = {};
@@ -530,12 +608,14 @@ const report = {
   matched: matched.size,
   skipped: skipped.length,
   conflicts: conflicts.length,
+  idCollisions: idCollisions.length,
   diff: { added: added.length, removed: removed.length, changed: changed.length },
   skipReasons: Object.entries(byReason).sort((a, b) => b[1] - a[1]),
   added,
   removed,
   changed,
   conflictRows: conflicts,
+  idCollisionRows: idCollisions,
   skippedRows: skipped,
 };
 fs.mkdirSync(path.dirname(reportPath), { recursive: true });
@@ -546,6 +626,7 @@ console.log(
       matched: matched.size,
       skipped: skipped.length,
       conflicts: conflicts.length,
+      idCollisions: idCollisions.length,
       diff: report.diff,
       report: path.relative(root, reportPath),
     },

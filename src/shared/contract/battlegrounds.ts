@@ -66,7 +66,11 @@ trinkets?: Array<BgCardRefVM>,
 /**
  * 酒馆升级时机（等级升高时的回合）
  */
-tierUps?: Array<BgTierUpVM>, avgPlace?: number, top4Pct?: number, top1Pct?: number, cloudN?: number, };
+tierUps?: Array<BgTierUpVM>, avgPlace?: number, top4Pct?: number, top1Pct?: number, cloudN?: number, 
+/**
+ * Duo：我方队友那一行（IR-B-07）
+ */
+isTeammate?: boolean, };
 
 export type BgOfferKind = "trinket" | "darkGift";
 
@@ -128,7 +132,7 @@ myTrinkets?: Array<BgCardRefVM>,
  */
 seenRaces?: Array<string>, 
 /**
- * 本局可用部落（GameEntity BACON_SUBSET_* 或内存 AvailableRaces）
+ * 本局可用部落（内存侧车 GameState.AvailableRaces；B3-07 起日志侧不再给，侧车关闭时缺省）
  */
 availableRaces?: Array<string>, 
 /**
@@ -148,7 +152,7 @@ goldNext?: number, bloodGemAtk?: number, bloodGemHealth?: number,
  */
 hpCurve?: Array<BgHpCurvePointVM>, 
 /**
- * 鲍勃商店随从（控制者为 Bob）
+ * 酒馆商店随从：商店阶段座位新进 PLAY 的随从；内存侧车读到商店时以内存为准
  */
 shop?: Array<CardLiteVM>, 
 /**
@@ -162,7 +166,11 @@ heroPicks?: Array<BgHeroPickVM>,
 /**
  * WP-4C（F1-07）：饰品 / 黑暗赠礼选择时刻的候选与统计；选择窗口关闭即缺省
  */
-offer?: BgOfferVM, };
+offer?: BgOfferVM, 
+/**
+ * Duo 局（名次是队伍名次、前二为胜，IR-B-07）；单人局缺省
+ */
+isDuo?: boolean, };
 
 export type BgPoolMinionVM = { cardId: string, name: string, races: Array<string>, 
 /**

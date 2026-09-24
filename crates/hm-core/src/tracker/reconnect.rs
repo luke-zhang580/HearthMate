@@ -8,12 +8,17 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 42 项（标量 / Map / Set / 深拷贝） | 合成局无条件恢复 |
+//! | history | 53 项（标量 / Map / Set / 深拷贝；IR-A-03 补收 11 项） | 合成局无条件恢复 |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B） | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit` | 仅当 `activeCode` 与快照一致 |
 //!
 //! `oppHand` / `myHandGained` **不整表还原**（断线期间离手的牌不会再有 `from:'HAND'` 事件，
 //! 整表还原会留幽灵条目）：改放 `reconnect_*_replay`，由合成重放逐张命中时恢复。
+//!
+//! **新增 `ConstructedSession` 字段必须同步本文件**（IR-A-03）：测试
+//! `tests::every_session_field_is_classified_for_reconnect` 对 `ConstructedSession` 做穷尽解构，
+//! 新字段不在那里归类（进快照的哪一组 / 为什么不进）就编不过。批 1 新增的入手回合、
+//! 被反制账、延系、预备、无面谜团、未解析抽牌账就是因为没有这道闸漏收的。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -58,7 +63,7 @@ pub struct ReconnectSnapshot {
     pub game_start_wall: i64,
 }
 
-/// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段）。
+/// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
     // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS`，37 项）──
@@ -119,6 +124,27 @@ pub struct ReconnectHistory {
     pub my_hand_gained: IndexMap<i64, super::session::HandGained>,
     pub my_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
     pub opp_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
+    // ── IR-A-03：批 1 之后新增、此前漏收的历史字段 ──
+    /// 我方手牌入手回合：快照重放的 CREATED→HAND 命中已有记录时保留（CR-45）。
+    pub my_hand_enter_turn: IndexMap<i64, super::session::HandEnterTurn>,
+    /// 被反制的已打出牌（B2-15）：`my_played` / `opp_played` 在 oracle 组里恢复，这两本账不跟上
+    /// 就会把被反制的那几张重新计入法术类计数。
+    pub my_countered_played: IndexMap<String, i64>,
+    pub opp_countered_played: IndexMap<String, i64>,
+    /// 延系（B2-21）：本回合 / 上一回合打出的种族与学派。
+    pub my_kindred: super::session::KindredLog,
+    pub opp_kindred: super::session::KindredLog,
+    /// 对手手牌「已预备」（B2-20）。
+    pub opp_prepared: IndexSet<i64>,
+    /// 无面谜团钉死信息（B2-03）。
+    pub faceless_enigma: IndexMap<i64, super::session::FacelessEnigmaRec>,
+    /// 未解析抽牌账（B2-09）：丢了卡库刷新后就不再补扣，新卡那行多 1。
+    pub my_unresolved_draws: IndexMap<i64, String>,
+    /// 出牌时间线已丢过最早的记录（L9；时间线本体在 oracle 组）。
+    pub play_timeline_truncated: bool,
+    /// 本局双方思考时长累计（`GameVM.*ThinkSec`）。
+    pub my_think_ms: i64,
+    pub opp_think_ms: i64,
 }
 
 /// oracle 组（TS `RECONNECT_ORACLE_KEYS`）。
@@ -212,6 +238,17 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         my_hand_gained: cs.my_hand_gained.clone(),
         my_deck_known: cs.my_deck_known.clone(),
         opp_deck_known: cs.opp_deck_known.clone(),
+        my_hand_enter_turn: cs.my_hand_enter_turn.clone(),
+        my_countered_played: cs.my_countered_played.clone(),
+        opp_countered_played: cs.opp_countered_played.clone(),
+        my_kindred: cs.my_kindred.clone(),
+        opp_kindred: cs.opp_kindred.clone(),
+        opp_prepared: cs.opp_prepared.clone(),
+        faceless_enigma: cs.faceless_enigma.clone(),
+        my_unresolved_draws: cs.my_unresolved_draws.clone(),
+        play_timeline_truncated: cs.play_timeline_truncated,
+        my_think_ms: cs.my_think_ms,
+        opp_think_ms: cs.opp_think_ms,
     }
 }
 
@@ -274,6 +311,19 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     // 牌库已知牌整表还原
     cs.my_deck_known = h.my_deck_known.clone();
     cs.opp_deck_known = h.opp_deck_known.clone();
+    // IR-A-03：入手回合整表还原——只按实体查，快照重放命中在手的那几张时保留（`keep_enter_turn`），
+    // 断线期间离手的条目不会再被读到
+    cs.my_hand_enter_turn = h.my_hand_enter_turn.clone();
+    cs.my_countered_played = h.my_countered_played.clone();
+    cs.opp_countered_played = h.opp_countered_played.clone();
+    cs.my_kindred = h.my_kindred.clone();
+    cs.opp_kindred = h.opp_kindred.clone();
+    cs.opp_prepared = h.opp_prepared.clone();
+    cs.faceless_enigma = h.faceless_enigma.clone();
+    cs.my_unresolved_draws = h.my_unresolved_draws.clone();
+    cs.play_timeline_truncated = h.play_timeline_truncated;
+    cs.my_think_ms = h.my_think_ms;
+    cs.opp_think_ms = h.opp_think_ms;
 }
 
 /// TS `cloneOracle`。
@@ -409,6 +459,124 @@ mod tests {
         assert!(fresh.mulligan_capture.is_frozen());
         fresh.mulligan_capture.on_event(&deal(30, "D"), 1);
         assert_eq!(fresh.mulligan_capture.hands(), before, "恢复后不再收");
+    }
+
+    /// IR-A-03 护栏：`ConstructedSession` 的每个字段都必须在这里归类。
+    ///
+    /// 穷尽解构（没有 `..`）：新增字段不写进来就编不过——写的时候顺带回答「它是不是本局
+    /// 历史、重连后还要不要」。要进快照的，同时改 [`super::ReconnectHistory`] /
+    /// [`super::ReconnectOracle`] / [`super::ReconnectDeckState`] 与对应的 capture / restore。
+    #[test]
+    fn every_session_field_is_classified_for_reconnect() {
+        let cs = ConstructedSession::default();
+        #[rustfmt::skip]
+        let ConstructedSession {
+            // ── history 组（`restore_reconnect_history` 无条件恢复）──
+            death_seq: _, my_minions_died: _, opp_minions_died: _, my_cards_drawn: _,
+            opp_cards_drawn: _, my_dragons_played: _, opp_dragons_played: _, my_class_played: _,
+            opp_class_played: _, my_hero_attacks: _, opp_hero_attacks: _, my_damage_on_turn: _,
+            opp_damage_on_turn: _, my_shuffled: _, opp_shuffled: _, my_locations_used: _,
+            opp_locations_used: _, my_discovers: _, my_elemental_streak: _,
+            opp_elemental_streak: _, my_dragons_summoned: _, opp_dragons_summoned: _,
+            my_pirates_summoned: _, opp_pirates_summoned: _, my_treants: _, opp_treants: _,
+            my_earthen_golems: _, opp_earthen_golems: _, my_spell_mana: _, opp_spell_mana: _,
+            my_not_in_deck_played: _, opp_not_in_deck_played: _, opp_deck_imported: _,
+            mulligan_count: _, opening_coin_play: _, my_spell_schools: _, opp_spell_schools: _,
+            opp_deck_origin: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
+            opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
+            my_grave: _, opp_grave: _, opp_entries: _, opp_summoned: _, opp_hand_buffs: _,
+            my_deck_known: _, opp_deck_known: _,
+            // IR-A-03 补收
+            my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
+            my_kindred: _, opp_kindred: _, opp_prepared: _, faceless_enigma: _,
+            my_unresolved_draws: _, play_timeline_truncated: _, my_think_ms: _, opp_think_ms: _,
+            // ── history 组里「不整表还原、走合成重放逐张命中」的两张（见模块头）──
+            opp_hand: _, my_hand_gained: _,
+            // ── oracle 组（无条件恢复）──
+            my_played: _, opp_played: _, play_timeline: _, held_spell_casts: _,
+            fizzle_snapshot: _, last_battlecry_card_id: _, mulligan_capture: _,
+            // ── deck 组（`activeCode` 与快照一致才恢复）──
+            created: _, my_deck_origin: _, my_deck_debited: _, my_deck_generated: _,
+            pending_deck_exit: _,
+            // ── 快照顶层：变形污染标记；held oracle 在手实体 ──
+            opp_deck_model_tainted: _, my_deck_model_tainted: _,
+            // ── 恢复的落点（由快照写入，本身不被采集）与派生缓存 ──
+            reconnect_held_replay: _, reconnect_opp_hand_replay: _,
+            reconnect_my_hand_gained_replay: _, opp_dbf_by_card_id: _,
+            // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
+            my_player_id: _, entity_pos: _, my_hand: _, heroes: _, counts: _, game: _, meta: _,
+            my_name: _, opp_name: _, player_names: _, active_secrets: _, secret_creators: _,
+            opp_known_secrets: _, my_secret_cards: _, minions_in_play: _,
+            unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
+            spell_power: _, weapon_atk: _, entity_cost: _, hero_vitals: _, hero_entity_id: _,
+            overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
+            corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
+            jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
+            cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
+            script_data_num2: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
+            titan_used3: _, herald: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
+            ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
+            fatigue: _,
+            // ── 不进快照：按回合滚动的临时量（重连落在某个回合中间，回合边界会重置它们）──
+            my_cards_played_this_turn: _, opp_cards_played_this_turn: _,
+            my_cards_drawn_this_turn: _, opp_cards_drawn_this_turn: _, my_spells_this_turn: _,
+            opp_spells_this_turn: _, my_spells_last_turn: _, opp_spells_last_turn: _,
+            my_elementals_this_turn: _, opp_elementals_this_turn: _, my_elementals_last_turn: _,
+            opp_elementals_last_turn: _, my_minions_died_this_turn: _,
+            opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
+            turn_start_wall: _, rewind_turn: _, turn_played: _, turn_drawn: _, turn_graved: _,
+            // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入已记进上面的历史账）──
+            countered: _, shuffle_blocks: _, play_seq: _,
+            // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
+            pending: _, pending_head: _, pending_drop_warned: _, pending_overflowed: _,
+            local_heuristic: _, local_heuristic_conflict: _, recent_discovers: _, discover: _,
+            pending_secret_elims: _, match_source_key: _,
+        } = &cs;
+    }
+
+    /// IR-A-03：补收的字段真的随快照往返（离场后重连 / 崩溃重连的合成局）。
+    #[test]
+    fn batch1_history_fields_survive_reconnect_snapshot() {
+        use crate::tracker::session::{FacelessEnigmaRec, HandEnterTurn};
+        let mut cs = ConstructedSession::default();
+        cs.my_hand_enter_turn.insert(
+            20,
+            HandEnterTurn {
+                turn: 1,
+                from_mulligan: true,
+            },
+        );
+        cs.my_countered_played.insert("FB".into(), 1);
+        cs.opp_countered_played.insert("FROST".into(), 2);
+        cs.my_kindred.races_last_turn.insert("BEAST".into());
+        cs.opp_kindred.schools_this_turn.insert("FIRE".into());
+        cs.opp_prepared.insert(33);
+        cs.faceless_enigma.insert(
+            5,
+            FacelessEnigmaRec {
+                offer: vec!["A".into(), "B".into()],
+                mine: Some("A".into()),
+                opp_secrets: vec![44],
+            },
+        );
+        cs.my_unresolved_draws.insert(21, "NEW_1".into());
+        cs.play_timeline_truncated = true;
+        cs.my_think_ms = 12_000;
+        cs.opp_think_ms = 34_000;
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+
+        let mut fresh = ConstructedSession::default();
+        let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
+        assert_eq!(fresh.my_hand_enter_turn, cs.my_hand_enter_turn);
+        assert_eq!(fresh.my_countered_played, cs.my_countered_played);
+        assert_eq!(fresh.opp_countered_played, cs.opp_countered_played);
+        assert_eq!(fresh.my_kindred, cs.my_kindred);
+        assert_eq!(fresh.opp_kindred, cs.opp_kindred);
+        assert_eq!(fresh.opp_prepared, cs.opp_prepared);
+        assert_eq!(fresh.faceless_enigma, cs.faceless_enigma);
+        assert_eq!(fresh.my_unresolved_draws, cs.my_unresolved_draws);
+        assert!(fresh.play_timeline_truncated);
+        assert_eq!((fresh.my_think_ms, fresh.opp_think_ms), (12_000, 34_000));
     }
 
     #[test]

@@ -31,17 +31,17 @@ use indexmap::IndexMap;
 use crate::cards_db::CardData;
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{gen_pool_needs_klass, GenPoolFilter, GenPoolSource};
-use crate::rules::pools::DrawPoolFilter;
+use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
 use crate::types::{
     CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM,
     GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
 };
 
 use super::related::{
-    collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview, hand_affect_cards,
-    last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids, refine_died_gen_pool,
-    remaining_draw_pool_cards, resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards,
-    zone_matches_gen_pool,
+    card_is_other_class, collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview,
+    hand_affect_cards, last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids,
+    refine_died_gen_pool, remaining_draw_pool_cards, resolve_deck_affect_related, sort_gen_pool,
+    tess_oracle_cards, zone_matches_gen_pool,
 };
 use super::rules_api::PoolKind;
 use super::views::{grave_vm_from, mechanic_pool_cards};
@@ -63,7 +63,18 @@ impl Tracker {
             PoolKind::Deathrattle => {
                 mechanic_pool_cards(grave, cards, &|c| c.has_mechanic("DEATHRATTLE"))
             }
-            PoolKind::Murloc => mechanic_pool_cards(grave, cards, &|c| c.has_race("MURLOC")),
+            PoolKind::Murloc => {
+                // 「亡者归来」（LOE_026，名称兜底的 Anyfin 同口径）卡文不带「友方」：双方本局阵亡的
+                // 鱼人都会被召唤（IR-A2-09，⏳ 真机核实）；同表其余种类都写「友方」，只看我方墓地
+                let is_murloc = |c: &crate::cards_db::CardData| c.has_race("MURLOC");
+                let mut out = mechanic_pool_cards(grave, cards, &is_murloc);
+                for c in mechanic_pool_cards(&self.cs.opp_grave, cards, &is_murloc) {
+                    if !out.iter().any(|x| x.id == c.id) {
+                        out.push(c);
+                    }
+                }
+                sort_gen_pool(out)
+            }
             PoolKind::Mech => mechanic_pool_cards(grave, cards, &|c| {
                 c.has_race("MECHANICAL") || c.has_race("MECH")
             }),
@@ -163,9 +174,31 @@ impl Tracker {
         !(self.active_source == DeckSource::None && self.deck.is_empty())
     }
 
-    /// TS `remainingDrawPool`。
+    /// TS `remainingDrawPool`：卡组剩余 + 已知身份的洗入牌。
+    ///
+    /// 洗入牌（`cs.created`，非「?」桶）同样在牌库里（IR-A2-05）：抽牌池与
+    /// `deckAffect source:deck` 与生成池 `Deck` 源（B2-19）同口径。
     fn remaining_draw_pool(&self, filter: &DrawPoolFilter) -> Vec<crate::cards_db::CardData> {
-        remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter)
+        let mut cards =
+            remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter);
+        let before = cards.len();
+        for (card_id, n) in &self.cs.created {
+            if *n <= 0 || card_id == "?" {
+                continue;
+            }
+            let Some(c) = self.cards.get(card_id) else {
+                continue;
+            };
+            if card_matches_draw_pool(&draw_pool_card_of(c), filter)
+                && !cards.iter().any(|x| x.id == c.id)
+            {
+                cards.push(c.clone());
+            }
+        }
+        if cards.len() == before {
+            return cards;
+        }
+        sort_gen_pool(cards)
     }
 
     /// TS 里 `dynamicRelated` 内联的 `resolveDeckAffectRelated(...)` 调用。
@@ -199,18 +232,21 @@ impl Tracker {
     /// | 只在 `my_hand_gained` 上、已不在手牌的实体 | `myHandGained` 的其余部分 |
     /// | `created`（已知洗入牌库的获得牌） | `fuzzy` 里来自 `created` 的那批 |
     ///
-    /// `foreign` 是两件事的**并集**，同样照搬旧分支：来源确定的敌方复制
-    /// （`HandGained.foreign`，内战同职业也算），或「卡牌职业既非中立也非本人
-    /// 职业」的启发式判定。
+    /// 「从对手复制」与「另一职业」分开判（IR-A2-06，原先合成一个 `foreign` 并集）：
+    ///
+    /// * `copied_from_opponent`：来源确定的敌方复制（`HandGained.foreign`，内战同职业也算）；
+    ///   `created` 里的已知洗入牌没有逐张来源，一律不算；
+    /// * `other_class`：[`card_is_other_class`]（与 tess 同一个判定；我方职业或卡牌职业未知时不算）。
     fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
         let my_klass = self.class_of_player(self.cs.my_player_id);
-        let foreign_by_class = |card_id: &str| {
-            let klass = self
-                .cards
+        let other_class = |card_id: &str| {
+            let Some(my_klass) = my_klass.as_deref().filter(|k| !k.is_empty()) else {
+                return false;
+            };
+            self.cards
                 .get(card_id)
-                .and_then(|c| c.card_class.as_deref())
-                .unwrap_or_default();
-            !klass.is_empty() && klass != "NEUTRAL" && Some(klass) != my_klass.as_deref()
+                .and_then(|c| card_is_other_class(c, my_klass))
+                .unwrap_or(false)
         };
         let mut out: Vec<HandAffectEntity> = Vec::new();
         for (eid, card_id) in &self.cs.my_hand {
@@ -221,7 +257,8 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: gained.is_some(),
-                foreign: gained.is_some_and(|g| g.foreign) || foreign_by_class(card_id),
+                copied_from_opponent: gained.is_some_and(|g| g.foreign),
+                other_class: other_class(card_id),
                 in_hand: true,
             });
         }
@@ -232,7 +269,8 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: g.card_id.clone(),
                 gained: true,
-                foreign: g.foreign || foreign_by_class(&g.card_id),
+                copied_from_opponent: g.foreign,
+                other_class: other_class(&g.card_id),
                 in_hand: false,
             });
         }
@@ -244,7 +282,9 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: true,
-                foreign: foreign_by_class(card_id),
+                // 牌库侧的已知洗入牌没有逐张来源：不当成「从对手复制」（宁可少列，不猜）
+                copied_from_opponent: false,
+                other_class: other_class(card_id),
                 in_hand: false,
             });
         }
@@ -269,12 +309,15 @@ impl Tracker {
                 out.push(DynamicRelatedBranchVM {
                     label: b.label.clone(),
                     cards: cards.iter().map(CardData::to_lite).collect(),
+                    // 分支各有来源（`TIME_432` 我方 / 对手牌库），不能丢（IR-A2-07）
+                    pool_source: b.filter.source.map(pool_source_of),
                 });
             }
             let first = out.first()?.clone();
             return Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Genpool,
                 cards: first.cards,
+                pool_source: first.pool_source,
                 branches: Some(out),
                 ..DynamicRelatedVM::default()
             });

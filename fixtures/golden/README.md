@@ -331,3 +331,12 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 初版导出时的约定：发现 TS 有 bug 时不得在导出器里绕过，在对应 `meta.json` 写 `knownDivergence`。
 初版没有登记任何 `knownDivergence`。此后的口径修正（如 CR-11、CR-47）走上面的 bless 流程，
 理由记在提交信息与 docs/改进计划 的状态表里。
+
+## 口径修正后「附带归零」的计数器（IR-A-05 登记）
+
+口径修正把期望 bless 成 0 时，要么改夹具输入让它继续表达原意，要么在这里登记。
+
+| bless 提交 | case | 归零的字段 | 结论 |
+| --- | --- | --- | --- |
+| 4bbcc1b（零件改判 `STARSHIP_PIECE`） | `counters-890dadc5a7dd`（「奥秘打出 / 神圣法术 / 场上星舰零件」） | `counters.myStarshipPieces` 1 → 0 | **已修夹具**（IR-A-05）：`cards.json` 的 `SC_403a` 改挂 `STARSHIP_PIECE`，期望回到 1；`tests/golden.rs::watched_counters_keep_a_positive_golden_case` 锁住「至少一份非零」 |
+| c7061e2（HAND→PLAY 只在 `being_played` 时计打出，CR-47） | `counters-a199960cf6eb`、`deckExtras-82677a7987bb`、`reconnectSnapshot-6fa2cbf50ea9`、`powerLog-ea0e2510110e`、`bgPool-c07e23addd77` 等 10 份 | `counters.ceaseless`、`myNotInDeck`、`mySpellsPlayed` / `mySpellSchools`、`myTribes` | **原测试意图未丢**：这几份用例名测的是场攻、获得牌洗回、L2 重连、快照重放、战棋池，归零的是无 PLAY 块的合成 HAND→PLAY 顺带算出的计数器，不是它们要护的字段；这些计数器的正向断言在 `hm-core/tests/constructed_fixes.rs::cr47_*` 与其它带 PLAY 块的 case 里 |

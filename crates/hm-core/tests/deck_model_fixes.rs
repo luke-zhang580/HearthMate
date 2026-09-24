@@ -224,6 +224,109 @@ fn b1_09_damage_on_turn_saturates() {
     assert_eq!(t.cs.my_damage_on_turn, i64::MAX);
 }
 
+/* ─────────────── IR-A-08：B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
+
+/// 手牌 / 场上实体的一条标签（`zone` 由调用方给，法术在手里是 `HAND`）。
+fn tag_in(
+    entity_id: i64,
+    controller: i64,
+    card_id: &str,
+    card_type: &str,
+    zone: &str,
+    tag: &str,
+    value: i64,
+) -> PowerEvent {
+    PowerEvent::EntityTag {
+        entity_id,
+        controller,
+        card_id: card_id.into(),
+        tag: tag.into(),
+        value,
+        card_type: Some(card_type.into()),
+        zone: Some(zone.into()),
+    }
+}
+
+/// IR-A-08：法术法力 `my_spell_mana += spent` / `opp_spell_mana += spent` 裸加，`spent` 取自日志
+/// `COST` 标签；畸形日志两张 `COST=i64::MAX` 的法术打出后 debug 档 panic、release 档回绕成负数。
+#[test]
+fn ir_a_08_spell_mana_saturates() {
+    let mut t = started(vec![card("S", 12, "SPELL")]);
+    feed(
+        &mut t,
+        &[
+            zone(40, "S", 1, "DECK", "HAND"),
+            zone(41, "S", 1, "DECK", "HAND"),
+            tag_in(40, 1, "S", "SPELL", "HAND", "COST", i64::MAX),
+            tag_in(41, 1, "S", "SPELL", "HAND", "COST", i64::MAX),
+            played(40, "S", 1, "PLAY"),
+            played(41, "S", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_spell_mana, i64::MAX, "我方法术法力饱和");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_spell_mana, i64::MAX);
+
+    // 对手一侧同口径（`note_opp_play`）
+    feed(
+        &mut t,
+        &[
+            tag_in(50, 2, "S", "SPELL", "HAND", "COST", i64::MAX),
+            tag_in(51, 2, "S", "SPELL", "HAND", "COST", i64::MAX),
+            played(50, "S", 2, "PLAY"),
+            played(51, "S", 2, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.opp_spell_mana, i64::MAX, "对手法术法力饱和");
+}
+
+/// IR-A-08：深渊诅咒 `total += n` 裸加，`n` 取自手牌诅咒的 `TAG_SCRIPT_DATA_NUM_1`。
+#[test]
+fn ir_a_08_abyssal_curse_total_saturates() {
+    let mut t = tracker(vec![card("TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            zone(60, "TSC_955t", 1, "SETASIDE", "HAND"),
+            zone(61, "TSC_955t", 1, "SETASIDE", "HAND"),
+            tag_in(
+                60,
+                1,
+                "TSC_955t",
+                "SPELL",
+                "HAND",
+                "TAG_SCRIPT_DATA_NUM_1",
+                i64::MAX,
+            ),
+            tag_in(
+                61,
+                1,
+                "TSC_955t",
+                "SPELL",
+                "HAND",
+                "TAG_SCRIPT_DATA_NUM_1",
+                i64::MAX,
+            ),
+        ],
+    );
+    assert_eq!(t.cs.my_hand.len(), 2, "前置：两张诅咒在手");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_abyssal_curse, Some(i64::MAX));
+}
+
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
 
 /// B1-03：running=false 时的 CREATE_GAME 要等 GameEntity 头部才定夺；日志恰好停在这一行时，
@@ -340,6 +443,100 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
     assert!(
         !zones.is_empty() && zones.iter().all(|s| *s),
         "重连快照的整局实体按「快照对齐」发出：{zones:?}"
+    );
+}
+
+/// IR-A-03：离场后重连走「清场 + 快照白名单恢复」，白名单漏了我方手牌入手回合与被反制账——
+/// 整手牌入手回合被改写成重连回合（`turnsInHand` 归零），被反制的法术重新计入「本局法术」。
+#[test]
+fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
+    let mut t = tracker(vec![card("A", 11, "MINION"), card("S", 12, "SPELL")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 1,
+                current_player_id: 1,
+            },
+            zone(20, "A", 1, "DECK", "HAND"),
+            zone(21, "S", 1, "DECK", "HAND"),
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            // 对手的法术反制（奥秘 TRIGGER 里 COUNTER=1）落在我方这张法术上
+            entity_tag(21, 1, "S", "COUNTER", 1),
+            played(21, "S", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：打出照记");
+    let before = t.counters_vm().expect("对局中");
+    assert_eq!(before.my_spells_played, 0, "前置：被反制的法术不计");
+    let hand_before = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
+    assert_eq!(
+        hand_before.iter().map(|h| h.turn).collect::<Vec<_>>(),
+        vec![Some(1)],
+        "前置：A 第 1 回合入手"
+    );
+
+    // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连，快照把整手牌重放成 CREATED→HAND
+    t.on_scene(Some("HUB".into()));
+    assert!(!t.cs.game.in_game, "离场即清场");
+    t.on_scene(Some("GAMEPLAY".into()));
+    let mut replayed = zone(20, "A", 1, "CREATED", "HAND");
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        ..
+    } = &mut replayed
+    {
+        *synthesized_snapshot = Some(true);
+    }
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            replayed,
+        ],
+    );
+    assert!(t.cs.game.in_game);
+    assert_eq!(
+        t.cs.my_played.get("S"),
+        Some(&1),
+        "前置：出牌历史从快照恢复"
+    );
+    let hand = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
+    assert_eq!(
+        hand.iter().map(|h| h.turn).collect::<Vec<_>>(),
+        vec![Some(1)],
+        "入手回合保留断线前的第 1 回合，不改写成重连回合"
+    );
+    assert_eq!(hand[0].turns_in_hand, Some(1), "在手 1 个游戏回合，不归零");
+    let after = t.counters_vm().expect("对局中");
+    assert_eq!(
+        after.my_spells_played, before.my_spells_played,
+        "被反制的法术不因重连重新计入本局法术"
     );
 }
 
@@ -624,6 +821,58 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
     }
 }
 
+/// IR-A-04：对手打出的牌是隐藏的，PLAY 块里通常先有一条 `SHOW_ENTITY` 揭示身份；换控若写在
+/// 这个定义块里（`tag=CONTROLLER value=<我>`），旧实现把它当成「对手手牌被偷到我手」发成 HAND 区
+/// `ControlChange`，随后的 ZONE=PLAY 照常记成对手打出，我方手牌里却留下一条幽灵条目。
+/// ⏳ 真实伪装随从日志的行序待真机核实（raw A.md IR-A-04），这里按防御口径锁住。
+#[test]
+fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
+    let mut t = tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
+    let hidden =
+        "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=10 zone=HAND zonePos=1 cardId= player=2]";
+    let mut lines = midgame_head();
+    lines.extend([
+        pw("TAG_CHANGE Entity=GameEntity tag=TURN value=4"),
+        pw("TAG_CHANGE Entity=Opp#456 tag=CURRENT_PLAYER value=1"),
+        pw("TAG_CHANGE Entity=Me#123 tag=CURRENT_PLAYER value=0"),
+        pw("FULL_ENTITY - Creating ID=10 CardID="),
+        pw("    tag=ZONE value=HAND"),
+        pw("    tag=CONTROLLER value=2"),
+        pw("    tag=CARDTYPE value=INVALID"),
+        pw(&format!(
+            "BLOCK_START BlockType=PLAY Entity={hidden} EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=0 SubOption=-1 "
+        )),
+        pw(&format!("    SHOW_ENTITY - Updating Entity={hidden} CardID=JAIL_455")),
+        pw("        tag=CONTROLLER value=1"),
+        pw("        tag=CARDTYPE value=MINION"),
+        pw("        tag=ZONE value=HAND"),
+        pw(&format!(
+            "    TAG_CHANGE Entity={} tag=ZONE value=PLAY ",
+            eref(10, "HAND", "JAIL_455", 1)
+        )),
+        pw("BLOCK_END"),
+    ]);
+    let mut parser = PowerLogParser::new();
+    let evs = parse(&mut parser, &lines);
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e, PowerEvent::ControlChange { entity_id: 10, .. })),
+        "打出的一部分，不是偷牌：{evs:?}"
+    );
+    feed(&mut t, &evs);
+    assert!(!t.cs.game.my_turn, "前置：对手回合");
+    assert!(!t.cs.my_hand.contains_key(&10), "我方手牌不留幽灵条目");
+    assert!(!t.cs.my_stolen_hand.contains(&10));
+    assert!(!t.cs.my_hand_gained.contains_key(&10));
+    assert_eq!(t.cs.opp_played.get("JAIL_455"), Some(&1), "记成对手打出");
+    assert_eq!(t.cs.my_played.get("JAIL_455"), None);
+    assert_eq!(
+        t.cs.minions_in_play.get(&10).map(|m| m.controller),
+        Some(1),
+        "场上它站在我方一侧"
+    );
+}
+
 /* ─────────────── B2-02 / B2-18 / B2-16：备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
 
 use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
@@ -872,7 +1121,11 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
 /// 打「模型已污染」标记，界面降级而不是给错数。
 #[test]
 fn b2_16_deck_transform_cards_taint_my_deck_model() {
-    for taint in ["EDR_873", "JAIL_719"] {
+    // IR-A2-10：B2-16 只收了计划点名的两张标准卡；卡文「Transform … in your deck」的狂野同效卡
+    // （龙眠净化者 / 利亚姆王子 / 普瑞斯托女士 / 愚人套牌）同样让逐张剩余不可信
+    for taint in [
+        "EDR_873", "JAIL_719", "DRG_062", "GIL_694", "SW_078", "DMF_108",
+    ] {
         let mut t = bound(
             vec![card("A", 11, "MINION"), card(taint, 116495, "MINION")],
             DecodedDeck {

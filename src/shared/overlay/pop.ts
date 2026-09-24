@@ -32,9 +32,18 @@ export function genPoolHeadingKey(poolSource: string | undefined): string {
   return (poolSource && GEN_POOL_HEADING_KEYS[poolSource]) || 'pop.genPool';
 }
 
+/**
+ * 空池文案按来源分（IR-A2-07）：对局内来源（牌库 / 手牌 / 阵亡 / 已打出 / 弃牌）的空池说的是
+ * 「本局还没有」，不能退回收藏池那句「当前格式下没有符合条件的可收藏牌」。
+ * collectible / oppClass 走缺省那句：对手职业未知时 Rust 侧整块隐藏（C-09），
+ * 能显示出来的 oppClass 空池只可能是「该职业下没有符合条件的牌」。
+ */
 const GEN_POOL_EMPTY_KEYS: Record<string, string> = {
+  deck: 'pop.genPoolDeckEmpty',
+  hand: 'pop.genPoolHandEmpty',
+  died: 'pop.genPoolDiedEmpty',
+  oppDied: 'pop.genPoolOppDiedEmpty',
   oppDeck: 'pop.genPoolNeedOppDeck',
-  oppClass: 'pop.genPoolNeedOppClass',
   played: 'pop.genPoolPlayedEmpty',
   oppPlayed: 'pop.genPoolOppPlayedEmpty',
   discarded: 'pop.genPoolDiscardedEmpty',

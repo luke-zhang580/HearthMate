@@ -62,9 +62,15 @@ export function renderBgMain(bg: BgVM): void {
     body.append(card);
   }
 
+  // IR-B-07：Duo 的名次是队伍名次（1–4）、前二为胜——着色口径跟着换，不再把 4 支队伍全标「前四」
+  const topCut = bg.isDuo ? 2 : 4;
   for (const h of bg.heroes) {
     const row = document.createElement('div');
-    row.className = 'bg-hero-row' + (h.isNextOpponent ? ' next-opp' : '') + (h.isMine ? ' me' : '');
+    row.className =
+      'bg-hero-row' +
+      (h.isNextOpponent ? ' next-opp' : '') +
+      (h.isMine ? ' me' : '') +
+      (h.isTeammate ? ' teammate' : '');
     if (h.heroCardId) {
       row.dataset.cardId = h.heroCardId;
       row.style.backgroundImage = cardArtTileCss(h.heroCardId);
@@ -72,12 +78,12 @@ export function renderBgMain(bg: BgVM): void {
     const shade = document.createElement('div');
     shade.className = 'shade';
 
-    // 名次 tile 20×20（§6.11 ②）：第 1 名 ok 底 + i-star-f、1–4 top4、5–8 err-soft。
+    // 名次 tile 20×20（§6.11 ②）：第 1 名 ok 底 + i-star-f、前四（Duo 前二）top4、其余 err-soft。
     // 名次未解析时不建 tile，不留空胶囊。
     const p = h.place;
     const place = p != null ? document.createElement('div') : null;
     if (place && p != null) {
-      place.className = 'bg-place ' + (p === 1 ? 'top1' : p <= 4 ? 'top4' : 'bottom');
+      place.className = 'bg-place ' + (p === 1 ? 'top1' : p <= topCut ? 'top4' : 'bottom');
       if (p === 1) place.append(svgIcon('i-star-f', 'ic xs'));
       else {
         const n = document.createElement('span');
@@ -175,6 +181,12 @@ export function renderBgMain(bg: BgVM): void {
       // 自己那行：实心圆点标记（行本体走 .me 的左缘线）
       const dot = document.createElement('span');
       dot.className = 'me-dot';
+      row.append(dot);
+    } else if (h.isTeammate) {
+      // Duo 队友：同一个圆点（我方队伍），tooltip 写明是队友（IR-B-07）
+      const dot = document.createElement('span');
+      dot.className = 'me-dot teammate-dot';
+      setTip(dot, t('bg.myTeammateBoard'));
       row.append(dot);
     }
     if (h.isNextOpponent) {

@@ -722,7 +722,8 @@ impl<'a, M: Mem> Reader<'a, M> {
         None
     }
 
-    /// GameState 上的 AvailableRaces；读不到就当没有——Node 侧回退日志 BACON_SUBSET_*。
+    /// GameState 上的 AvailableRaces；读不到就当没有（本局部落的唯一来源，B3-07 起日志侧无兜底，
+    /// 宿主按「部落未知」不过滤随从池）。
     pub fn read_available_races(&self) -> Option<Vec<i32>> {
         let ci = self.classes.get("GameState")?;
         let inst = mono::read_singleton(self.mem, &ci, &self.off)?;

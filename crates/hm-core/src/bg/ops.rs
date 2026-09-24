@@ -2547,6 +2547,8 @@ impl BgOps {
         });
         let mut out = BgVM {
             heroes,
+            // IR-B-07：Duo 的名次是队伍名次（1–4）、前二为胜；渲染层按它换着色口径
+            is_duo: is_battlegrounds_duo(ctx.game_type).then_some(true),
             ..BgVM::default()
         };
         out.gold = self.session.bg_gold.get(&ctx.my_player_id).copied();
@@ -2647,6 +2649,8 @@ impl BgOps {
 
     fn hero_vms(&self, ctx: &BgContext<'_>) -> Vec<BgHeroVM> {
         let mut heroes = Vec::new();
+        // Duo 队友（B3-05 的 BACON_DUO_* 口径；单人局为 0）
+        let my_mate = self.session.bg_teammate_of(ctx.my_player_id);
         for hero in self.session.heroes_bg.values() {
             if hero.hero_card_id.is_empty() {
                 continue;
@@ -2673,6 +2677,8 @@ impl BgOps {
                     && hero.player_id == self.session.bg_last_combat_opp_pid)
                     .then_some(true),
                 player_name: ctx.player_names.get(&hero.player_id).cloned(),
+                // IR-B-07：队伍口径进实时 VM，渲染层据此标出队友
+                is_teammate: (my_mate > 0 && hero.player_id == my_mate).then_some(true),
                 ..BgHeroVM::default()
             };
             if let Some(board) = hero.last_board.as_ref().filter(|b| !b.is_empty()) {
@@ -2820,15 +2826,16 @@ impl BgOps {
 /* ═════════════════════ 自由函数 ═════════════════════ */
 
 /// `pid` 是否与我同队（TS `isBgTeammate`），按显式会话。
+///
+/// 与 [`BgSession::bg_teammate_of`] 同一个口径（IR-B-08）：`BACON_DUO_TEAMMATE_PLAYER_ID` /
+/// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 合成夹具才有意义的 `TEAM_ID`。
+/// 此前这里只比 `TEAM_ID`（真实日志恒等于 PlayerID），`resolve_opp_pid` 会把队友当成对手。
 #[must_use]
 pub fn is_bg_teammate_of(session: &BgSession, pid: i64, ctx: &BgContext<'_>) -> bool {
-    if pid == 0 || pid == ctx.my_player_id {
+    if pid <= 0 || pid == ctx.my_player_id {
         return false;
     }
-    let Some(mine) = session.bg_team_by_pid.get(&ctx.my_player_id) else {
-        return false;
-    };
-    session.bg_team_by_pid.get(&pid) == Some(mine)
+    session.bg_teammate_of(ctx.my_player_id) == pid
 }
 
 /// 对手最近阵容（TS `latestOppBoardCards`），按显式会话。
@@ -3821,6 +3828,39 @@ mod tests {
             .collect();
         assert_eq!(board, vec!["BG_A"], "开战时的阵容，首攻后阵亡 / 召唤不改");
         assert_eq!(h.ops.session().bg_last_combat_opp_pid, 8);
+    }
+
+    /// IR-B-08：「是否队友」只有一个口径——`is_bg_teammate_of`（tracker 的 `resolve_opp_pid` 用）
+    /// 走 `BgSession::bg_teammate_of`（B3-05 的 `BACON_DUO_*`），不再只比真实日志里恒等于
+    /// PlayerID、毫无信息量的 `TEAM_ID`。
+    #[test]
+    fn is_bg_teammate_of_agrees_with_session_teammate() {
+        let db = fake_db();
+        let mut h = Harness::new("GT_BATTLEGROUNDS_DUO");
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: 1,
+                team_id: 1,
+            },
+        );
+        h.feed(
+            &db,
+            &PowerEvent::PlayerTeam {
+                player_id: SEAT,
+                team_id: SEAT,
+            },
+        );
+        h.feed(&db, &player_tag(1, "BACON_DUO_TEAMMATE_PLAYER_ID", 3));
+        assert_eq!(h.ops.session().bg_teammate_of(1), 3, "前置：会话认出队友 3");
+        let ctx = h.cs.ctx(&db);
+        assert!(
+            is_bg_teammate_of(h.ops.session(), 3, &ctx),
+            "与 bg_teammate_of 同口径：3 是队友"
+        );
+        assert!(!is_bg_teammate_of(h.ops.session(), SEAT, &ctx));
+        assert!(!is_bg_teammate_of(h.ops.session(), 1, &ctx), "自己不是队友");
+        assert!(!is_bg_teammate_of(h.ops.session(), 0, &ctx));
     }
 
     /// B3-05：真实 Duo 的队伍关系来自本地 Player 实体的 `BACON_DUO_TEAMMATE_PLAYER_ID` /

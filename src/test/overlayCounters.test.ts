@@ -199,7 +199,15 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(genPoolHeadingKey('discarded'), 'pop.genPoolDiscarded');
   assert.equal(genPoolHeadingKey(undefined), 'pop.genPool');
   assert.equal(genPoolEmptyKey('oppDeck'), 'pop.genPoolNeedOppDeck');
-  assert.equal(genPoolEmptyKey('died'), 'pop.genPoolEmpty');
+  // IR-A2-07：对局内来源的空池不再退回「当前格式下没有符合条件的可收藏牌」
+  assert.equal(genPoolEmptyKey('died'), 'pop.genPoolDiedEmpty');
+  assert.equal(genPoolEmptyKey('oppDied'), 'pop.genPoolOppDiedEmpty');
+  assert.equal(genPoolEmptyKey('deck'), 'pop.genPoolDeckEmpty');
+  assert.equal(genPoolEmptyKey('hand'), 'pop.genPoolHandEmpty');
+  // 对手职业未知时 Rust 侧整块隐藏，oppClass 的空池只可能是「该职业下没有符合条件的牌」
+  assert.equal(genPoolEmptyKey('oppClass'), 'pop.genPoolEmpty');
+  assert.equal(genPoolEmptyKey('collectible'), 'pop.genPoolEmpty');
+  assert.equal(genPoolEmptyKey(undefined), 'pop.genPoolEmpty');
   assert.equal(overlayMetaNum(12), '12');
   assert.equal(overlayMetaNum(12.34), '12.3');
   assert.deepEqual(oraclePopKeys('mixtape'), {

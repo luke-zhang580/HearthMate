@@ -9,7 +9,7 @@
 //! 用到的五张卡（`EX1_145` / `DAL_752` / `LOOT_211` / `DAL_173` / `AV_207`）的规则在
 //! 文件头逐条注明，赛季改表时这些断言会红——那正是要人看一眼的时候。
 //!
-//! 文件后半段是**来源谓词**（`gained` / `foreign` / `includeDeck`）的六张卡，
+//! 文件后半段是**来源谓词**（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）的六张卡，
 //! 它们取代了 `tracker/pools.rs` 里的 `REV_246` 硬编码分支。每条断言的文档注释
 //! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
 //! 卡文，说明这条规则凭什么这么写。
@@ -112,7 +112,38 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("TLC_446t2", 924, "邪能野兽甲", 3, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t3", 925, "邪能野兽乙", 4, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t4", 926, "邪能野兽丙", 5, "MINION"), "WARLOCK"),
+        // IR-A2-04：星际研究员（GDB_728）「抽一张圣契」；卡库按界面语言装卡名（缺省 zh-CN）
+        with_class(card("GDB_728", 930, "星际研究员", 2, "MINION"), "PALADIN"),
+        with_class(card("BT_011", 931, "正义圣契", 1, "SPELL"), "PALADIN"),
+        // IR-A2-05：洗进牌库的已知法术（职业不是法师，免得混进 CORE_EDR_001 那条法师法术池）
+        with_class(card("S_2", 202, "洗入的法术", 3, "SPELL"), "PRIEST"),
+        // IR-A2-06：双职业牌。跨越时空的 END_* 在快照里 cardClass 为空、只有 classes；
+        // 通灵学园等系列是 cardClass = 其一、classes = 两个
+        with_classes(
+            card("END_X", 940, "双职业牌（牧师/术士）", 3, "MINION"),
+            None,
+            &["PRIEST", "WARLOCK"],
+        ),
+        with_classes(
+            card("SCH_X", 941, "双职业牌（潜行者/法师）", 4, "MINION"),
+            Some("ROGUE"),
+            &["ROGUE", "MAGE"],
+        ),
+        // IR-A2-09：亡者归来（LOE_026）的鱼人池
+        with_race(card("MUR_1", 950, "我方鱼人", 1, "MINION"), "MURLOC"),
+        with_race(card("MUR_2", 951, "对手鱼人", 2, "MINION"), "MURLOC"),
     ]
+}
+
+fn with_race(mut c: CardData, race: &str) -> CardData {
+    c.races = Some(vec![race.into()]);
+    c
+}
+
+fn with_classes(mut c: CardData, card_class: Option<&str>, classes: &[&str]) -> CardData {
+    c.card_class = card_class.map(str::to_owned);
+    c.classes = Some(classes.iter().map(|s| (*s).to_owned()).collect());
+    c
 }
 
 /// 把若干 dbfId 组成卡组码并手动导入（= TS 的 `importDeck`）。
@@ -235,6 +266,62 @@ fn gen_pool_reads_the_graveyard() {
     assert_eq!(names(&vm), vec!["M_DR"], "只有亡语随从进复活池");
 }
 
+/// IR-A2-07：分支结果各带自己的来源。`VAC_457` 两支分别取我方 / 对手墓地，旧 VM 的分支
+/// 没有 `poolSource`，弹层标题退回「发现/生成池」、空态退回收藏池那句文案。
+#[test]
+fn gen_pool_branches_carry_their_pool_source() {
+    let mut t = tracker();
+    start(&mut t);
+    let vm = t.dynamic_related("VAC_457").expect("应出分支生成池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    let got: Vec<(String, Option<PoolSource>)> = vm
+        .branches
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|b| (b.label.clone(), b.pool_source))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("mine".to_owned(), Some(PoolSource::Died)),
+            ("opp".to_owned(), Some(PoolSource::OppDied)),
+        ]
+    );
+    assert_eq!(
+        vm.pool_source,
+        Some(PoolSource::Died),
+        "顶层 cards 是第一支，来源随之"
+    );
+}
+
+/// IR-A2-09（⏳ 真机核实）：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带
+/// 「友方」，双方阵亡的鱼人都会被召唤；同表其余条目都写「友方」。旧实现只取我方墓地。
+#[test]
+fn anyfin_pool_reads_both_graveyards() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[
+            zone(31, "MUR_1", 1, "PLAY", "GRAVEYARD"),
+            zone(41, "MUR_2", 2, "PLAY", "GRAVEYARD"),
+            zone(42, "M_1", 2, "PLAY", "GRAVEYARD"),
+        ],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("LOE_026").expect("应出鱼人池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(
+        names(&vm),
+        vec!["MUR_1", "MUR_2"],
+        "对手阵亡的鱼人也在池里，非鱼人不进"
+    );
+    // 只写「友方」的同族规则仍只看我方墓地（AV_207：我方亡语随从）
+    let vm = t.dynamic_related("AV_207").expect("应出生成池");
+    assert!(names(&vm).is_empty(), "对手阵亡的随从不进我方墓地池");
+}
+
 /// 分派顺序（修过的语义差异）：`DAL_173` 同时登记了
 /// `drawPool { type: MINION }` 与 `genPool { source: deck, … }`。
 /// 抽牌池在前，命中就 `return`；继续往后派会显示生成池，是错的。
@@ -311,7 +398,59 @@ fn tlc_479_fel_beast_pool_is_the_three_named_tokens() {
     );
 }
 
-/* ─────────── 来源谓词（gained / foreign / includeDeck） ─────────── */
+/// IR-A2-04：`GDB_728` 星际研究员「战吼和法术迸发：抽一张圣契」。抽牌池原写成
+/// `namePrefix: "Libram of"`，拿英文前缀比**本地化**卡名——中文界面（缺省语言）下圣契叫
+/// 「正义圣契 / 智慧圣契……」，池恒空。改按 id 登记后与卡名语言无关。
+#[test]
+fn gdb_728_libram_pool_ignores_localized_names() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(931, 2), (101, 1)]);
+    let vm = t.dynamic_related("GDB_728").expect("应出抽牌池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(
+        names(&vm),
+        vec!["BT_011"],
+        "中文卡名「正义圣契」不以 Libram of 开头，照样按 id 进池；随从 M_1 不进"
+    );
+}
+
+/// IR-A2-05：B2-19 只把「已知身份的洗入牌」并进了生成池 `Deck` 源；同语义的抽牌池
+/// （「抽一张 X / 从牌库召唤 X」）与 `deckAffect source:deck` 仍只看卡组条目。
+/// `DAL_173` / `TIME_870` 等 5 张同时登记了抽牌池与生成池 `Deck` 源，抽牌池先命中，
+/// B2-19 的修复对它们整段不可达。
+#[test]
+fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2), (201, 1)]);
+    t.feed_power_events(
+        &[
+            zone(15, "M_2", 1, "", "DECK"),
+            zone(16, "S_2", 1, "", "DECK"),
+        ],
+        false,
+        true,
+    );
+    for id in ["TIME_870", "DAL_173"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出抽牌池"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Drawpool, "{id}");
+        assert_eq!(
+            names(&vm),
+            vec!["M_1", "M_2"],
+            "{id}：洗入的已知随从 M_2 也在牌库里（与生成池 Deck 源同口径）"
+        );
+    }
+    // `BT_002` 咒术洪流：deckAffect { source: deck, costReduce, type: SPELL }
+    let vm = t.dynamic_related("BT_002").expect("应出受影响列表");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
+    assert_eq!(names(&vm), vec!["S_1", "S_2"], "洗入的已知法术同样受影响");
+}
+
+/* ─────────── 来源谓词（gained / copiedFromOpponent / otherClass / includeDeck） ─────────── */
 
 /// `REV_246` 神秘访客（PRIEST 随从 2 费，随包快照 zhCN）：
 /// 「<b>战吼：</b>使你从对手处复制的卡牌的法力值消耗减少（3）点。」
@@ -329,9 +468,10 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
     assert_eq!(
         names(&vm),
-        vec!["COPY_M", "P_1", "P_2"],
-        "同职业的敌方复制靠来源账进来，异职业靠启发式；\
-         自己牌库抽到的 M_1 与中立的 N_1 都不算"
+        vec!["COPY_M"],
+        "只认来源确定的敌方复制（IR-A2-06：「从对手复制」与「另一职业」是两个谓词）——\
+         凭空进手的牧师牌 P_1（发现 / 生成）与没有来源证据的洗入牌 P_2 都不是从对手复制来的；\
+         自己牌库抽到的 M_1 与中立的 N_1 也不算"
     );
     assert_eq!(
         vm.unknown_count,
@@ -355,7 +495,11 @@ fn jail434_stays_inside_the_hand() {
 
     let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
-    assert_eq!(names(&vm), vec!["COPY_M", "P_1"], "牌库里的复制不算");
+    assert_eq!(
+        names(&vm),
+        vec!["COPY_M"],
+        "牌库里的复制不算；发现来的他职业牌 P_1 不是从对手复制的（IR-A2-06）"
+    );
     assert_eq!(vm.unknown_count, None, "只看手牌的卡不谈牌库未知数");
 }
 
@@ -401,8 +545,46 @@ fn foreign_only_rules_ignore_provenance() {
             .unwrap_or_else(|| panic!("{id} 应出列表"));
         assert_eq!(
             names(&vm),
-            vec!["COPY_M", "P_1"],
-            "{id}：中立的 N_1 不是「其他职业」，自己牌库的 M_1 也不是"
+            vec!["P_1"],
+            "{id}：同职业的敌方复制 COPY_M 不是「其他职业」（IR-A2-06）；\
+             中立的 N_1、自己牌库的 M_1 也不是"
+        );
+    }
+}
+
+/// IR-A2-06：「另一职业」与 tess 同一个职业判定——多职业卡看 `classes`（含我方职业即不算
+/// 他职业），单职业卡才看 `cardClass`。旧实现只看 `cardClass`：`END_*` 双职业牌（`cardClass`
+/// 为空）永远判不成他职业，`cardClass=ROGUE, classes=[ROGUE, MAGE]` 在法师手里却被判成他职业。
+#[test]
+fn other_class_uses_the_classes_list_like_tess() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(
+        &[
+            zone(11, "M_1", 1, "DECK", "HAND"),
+            zone(21, "END_X", 1, "", "HAND"),
+            zone(22, "SCH_X", 1, "", "HAND"),
+        ],
+        false,
+        true,
+    );
+    for id in ["KAR_070", "VAC_463"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出列表"));
+        assert_eq!(
+            names(&vm),
+            vec!["END_X"],
+            "{id}：牧师/术士双职业牌是他职业；潜行者/法师双职业牌对法师不是"
         );
     }
 }

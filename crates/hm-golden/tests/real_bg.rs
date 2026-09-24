@@ -813,3 +813,59 @@ fn duo_my_tier_ups_ignore_tag_transfer_resets() {
         .collect();
     assert_eq!(solo_ups, vec![(2, 5), (3, 9), (4, 11), (5, 15), (6, 17)]);
 }
+
+/// IR-B-07：Duo 的队伍口径进实时 VM——队友那一行带 `isTeammate`，整块带 `isDuo`（渲染层据此
+/// 标出队友、按前二着色）；单人局两者都缺省。
+#[test]
+fn duo_vm_marks_the_teammate_row() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    let r = finished("real-bg-duo-206605");
+    let mate_hero = r
+        .session
+        .hero_card_for_player(3)
+        .expect("队友 3 号的英雄")
+        .to_owned();
+    let bg = r.bg();
+    assert_eq!(bg.is_duo, Some(true));
+    let mates: Vec<&str> = bg
+        .heroes
+        .iter()
+        .filter(|h| h.is_teammate == Some(true))
+        .map(|h| h.hero_card_id.as_str())
+        .collect();
+    assert_eq!(mates, vec![mate_hero.as_str()], "只有 3 号那一行标队友");
+    let me = bg
+        .heroes
+        .iter()
+        .find(|h| h.is_mine == Some(true))
+        .expect("我方英雄行");
+    assert_eq!(me.is_teammate, None, "自己不标队友");
+
+    let solo = finished("real-bg-139963").bg();
+    assert_eq!(solo.is_duo, None);
+    assert!(solo.heroes.iter().all(|h| h.is_teammate.is_none()));
+}
+
+/// IR-B-09：血线曲线每轮一点（同一轮的商店 / 战斗两次采样合并），整局都在曲线上。
+/// 修前上限 16 点、每个 `TURN` 都采样，139963 只剩 TURN 22–32、36393 只剩 TURN 14–24，
+/// 前中期掉血完全看不到，同一轮还重复两三根柱。
+#[test]
+fn hp_curve_covers_the_whole_game_one_point_per_round() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    for case in ["real-bg-139963", "real-bg-36393"] {
+        let bg = finished(case).bg();
+        let curve = bg.hp_curve.unwrap_or_default();
+        assert!(curve.len() > 6, "{case}：血线只有 {} 点", curve.len());
+        let first = curve.first().map(|p| p.turn);
+        assert!(
+            first.is_some_and(|t| t <= 2),
+            "{case}：血线首点 TURN {first:?}，开局几轮被挤掉了"
+        );
+        let rounds: Vec<i64> = curve.iter().map(|p| (p.turn + 1) / 2).collect();
+        let mut distinct = rounds.clone();
+        distinct.dedup();
+        assert_eq!(rounds, distinct, "{case}：同一轮只留一点");
+    }
+}

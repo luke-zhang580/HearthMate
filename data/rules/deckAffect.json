@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckAffect/1",
-  "gameBuild": "244584",
+  "gameBuild": "251952",
   "generatedAt": "2026-09-19",
   "src": "HSJSON enUS cards.json",
-  "verified": "2026-09-22",
+  "verified": "2026-09-24",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -19,7 +19,7 @@
       "affect": "costReduce",
       "source": "hand"
     },
-    "AV_109": {
+    "AV_119": {
       "affect": "costReduce",
       "source": "hand",
       "type": "MINION"
@@ -28,14 +28,14 @@
       "affect": "costReduce",
       "source": "hand",
       "gained": true,
-      "foreign": true,
+      "copiedFromOpponent": true,
       "includeDeck": true
     },
     "JAIL_434": {
       "affect": "costReduce",
       "source": "hand",
       "gained": true,
-      "foreign": true
+      "copiedFromOpponent": true
     },
     "LOOT_537": {
       "affect": "costReduce",
@@ -50,23 +50,17 @@
     "KAR_070": {
       "affect": "costReduce",
       "source": "hand",
-      "foreign": true
+      "otherClass": true
     },
     "VAC_463": {
       "affect": "costReduce",
       "source": "hand",
-      "foreign": true
+      "otherClass": true
     },
     "SW_315": {
       "affect": "buff",
       "source": "hand",
       "type": "MINION"
-    },
-    "ONY_017": {
-      "affect": "costReduce",
-      "source": "deck",
-      "type": "MINION",
-      "race": "DRAGON"
     },
     "ULD_726": {
       "affect": "costReduce",

@@ -1,6 +1,6 @@
 {
   "source": "HearthstoneJSON enUS cards.json (last-modified 2026-09-16, 36022 cards)",
-  "generated": "2026-09-23",
+  "generated": "2026-09-24",
   "cards": [
     {
       "id": "AT_002",
@@ -187,18 +187,6 @@
       "text": "Discover an 8-Cost minion. Summon and Freeze it."
     },
     {
-      "id": "AV_109",
-      "name": "Frozen Buckler",
-      "type": "SPELL",
-      "cost": 2,
-      "cardClass": "WARRIOR",
-      "spellSchool": "FROST",
-      "rarity": "EPIC",
-      "set": "ALTERAC_VALLEY",
-      "collectible": true,
-      "text": "Gain 10 Armor. At the start of your next turn, lose 5 Armor."
-    },
-    {
       "id": "AV_113",
       "name": "Beaststalker Tavish",
       "type": "HERO",
@@ -210,6 +198,17 @@
       "set": "ALTERAC_VALLEY",
       "collectible": true,
       "text": "Battlecry: Discover and cast 2 Improved Secrets ."
+    },
+    {
+      "id": "AV_119",
+      "name": "To the Front!",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "WARRIOR",
+      "rarity": "RARE",
+      "set": "ALTERAC_VALLEY",
+      "collectible": true,
+      "text": "Your minions cost (2) less this turn (but not less than 1) ."
     },
     {
       "id": "AV_147",
@@ -3564,6 +3563,17 @@
       "text": "Secret: If you didn't take any damage during your opponent's turn, draw 3 cards."
     },
     {
+      "id": "DMF_108",
+      "name": "Deck of Lunacy",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "rarity": "LEGENDARY",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Transform spells in your deck into ones that cost (3) more. (They keep their original Cost.)"
+    },
+    {
       "id": "DMF_122",
       "name": "Mystery Winner",
       "type": "MINION",
@@ -3889,6 +3899,18 @@
       "set": "DRAGONS",
       "collectible": true,
       "text": "Sidequest: Spend 10 Mana on minions. Reward: Summon a minion from your deck."
+    },
+    {
+      "id": "DRG_062",
+      "name": "Wyrmrest Purifier",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Battlecry: Transform all Neutral cards in your deck into random cards from your class."
     },
     {
       "id": "DRG_072",
@@ -6732,6 +6754,19 @@
       "set": "GILNEAS",
       "collectible": true,
       "text": "Echo Battlecry: Add a random Legendary minion to your hand."
+    },
+    {
+      "id": "GIL_694",
+      "name": "Prince Liam",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Battlecry: Transform all 1-Cost cards in your deck into Legendary minions."
     },
     {
       "id": "GIL_696",
@@ -10329,6 +10364,18 @@
       "set": "STORMWIND",
       "collectible": true,
       "text": "Deathrattle: If you had 10 Elwynn Boars die this game, equip a 15/3 Sword of a Thousand Truths.@ (@/10)"
+    },
+    {
+      "id": "SW_078",
+      "name": "Lady Prestor",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "Battlecry: Transform minions in your deck into random Dragons. (They keep their original stats and Cost.)"
     },
     {
       "id": "SW_081",

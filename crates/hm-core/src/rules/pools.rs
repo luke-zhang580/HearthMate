@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_record, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 墓地池种类。
@@ -73,8 +73,12 @@ impl PoolKind {
 /// 已知抽牌池：从剩余牌库抽取「确定集合」的查询卡的声明式过滤器。
 ///
 /// 不含发现 / 生成；无名称启发式。id 不含 `CORE_` / `VAN_`（查询时归一化）。
+///
+/// 拒未知键（IR-A-07）：`"minCosts"` 这类拼错不是丢条目而是**丢约束**——过滤器静默放宽成
+/// 「牌库里所有随从」，比没有更坏。反序列化失败的条目由装表处丢弃并留痕。
+/// 键名清单见 [`DRAW_POOL_FILTER_KEYS`]（`deckAffect` 平铺同一组键时靠它拒未知键）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DrawPoolFilter {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
@@ -100,13 +104,35 @@ pub struct DrawPoolFilter {
     /// 法术学派精确匹配（如 Herald of Lokholar 抽冰霜法术）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
-    /// 名称前缀（如 `Libram of …`）；大小写不敏感。
+    /// 精确卡牌 id 集（剥 `CORE_` / `VAN_` 后比较），如「抽一张圣契」列出全部圣契。
+    ///
+    /// 取代原先的 `namePrefix`（IR-A2-04）：卡库按界面语言装卡名，英文前缀比本地化卡名在
+    /// 中文界面下恒不命中。过滤器拒未知键，旧写法 `namePrefix` 装表即留痕、整条不用。
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub name_prefix: Option<String>,
+    pub ids: Option<Vec<String>>,
     /// OR 子池（如 Countess 的突袭 / 吸血 / 亡语）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<DrawPoolFilter>>,
 }
+
+/// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
+///
+/// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
+/// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
+pub const DRAW_POOL_FILTER_KEYS: [&str; 12] = [
+    "type",
+    "mechanic",
+    "race",
+    "cost",
+    "minCost",
+    "maxCost",
+    "attack",
+    "health",
+    "hasRace",
+    "spellSchool",
+    "ids",
+    "any",
+];
 
 impl DrawPoolFilter {
     /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`：父过滤器去掉 `any` 后，
@@ -127,7 +153,7 @@ impl DrawPoolFilter {
                 .spell_school
                 .clone()
                 .or_else(|| self.spell_school.clone()),
-            name_prefix: sub.name_prefix.clone().or_else(|| self.name_prefix.clone()),
+            ids: sub.ids.clone().or_else(|| self.ids.clone()),
             // 父的 `any` 被显式清掉；子若自带 `any` 则带上（递归再展开）。
             any: sub.any.clone(),
         }
@@ -138,6 +164,9 @@ impl DrawPoolFilter {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawPoolCard {
+    /// 卡牌 id（`ids` 过滤器用；缺省时 `ids` 过滤器一律不命中）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,6 +188,7 @@ pub struct DrawPoolCard {
 #[must_use]
 pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
     DrawPoolCard {
+        id: Some(c.id.clone()),
         card_type: c.card_type.clone(),
         mechanics: c.mechanics.clone(),
         races: c.races.clone(),
@@ -209,14 +239,9 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
     if filter.spell_school.is_some() && card.spell_school != filter.spell_school {
         return false;
     }
-    if let Some(prefix) = &filter.name_prefix {
-        if !card
-            .name
-            .as_deref()
-            .unwrap_or_default()
-            .to_lowercase()
-            .starts_with(&prefix.to_lowercase())
-        {
+    if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
+        let id = card.id.as_deref().map(strip_set_prefix).unwrap_or_default();
+        if id.is_empty() || !ids.iter().any(|x| strip_set_prefix(x) == id) {
             return false;
         }
     }
@@ -303,12 +328,21 @@ impl PoolTables {
         let pool_section = raw.and_then(|v| v.get("pool"));
         let draw_section = raw.and_then(|v| v.get("drawPool"));
 
-        // 未知池种类一律丢弃：错的池比没有更坏。
-        let pool_rules: IndexMap<String, PoolKind> =
-            string_record(pool_section.and_then(|v| v.get("rules")))
-                .into_iter()
-                .filter_map(|(id, kind)| PoolKind::from_key(&kind).map(|k| (id, k)))
-                .collect();
+        // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕（IR-A-07）。
+        let mut pool_rules: IndexMap<String, PoolKind> = IndexMap::new();
+        if let Some(map) = pool_section
+            .and_then(|v| v.get("rules"))
+            .and_then(serde_json::Value::as_object)
+        {
+            for (id, value) in map {
+                match value.as_str().and_then(PoolKind::from_key) {
+                    Some(kind) => {
+                        pool_rules.insert(id.clone(), kind);
+                    }
+                    None => loader.note(FILE, format!("墓地池 {id} 的种类 {value} 未知，已丢弃")),
+                }
+            }
+        }
         let draw_pool_rules =
             loader.typed_record::<DrawPoolFilter>(FILE, draw_section.and_then(|v| v.get("rules")));
 
@@ -418,17 +452,54 @@ mod tests {
         assert!(!card_matches_draw_pool(&spell, &f));
     }
 
+    /// IR-A2-04：`ids` 按剥前缀后的 id 比，与卡名（界面语言）无关；旧写法 `namePrefix` 不再认。
     #[test]
-    fn name_prefix_is_case_insensitive() {
+    fn exact_ids_ignore_names_and_normalize_prefix() {
         let f = DrawPoolFilter {
-            name_prefix: Some("Libram of".to_owned()),
+            ids: Some(vec!["BT_011".to_owned()]),
             ..DrawPoolFilter::default()
         };
         let mut card = beast(1);
-        card.name = Some("LIBRAM OF WISDOM".to_owned());
+        card.name = Some("正义圣契".to_owned());
+        card.id = Some("CORE_BT_011".to_owned());
         assert!(card_matches_draw_pool(&card, &f));
-        card.name = Some("Lightforged".to_owned());
+        card.id = Some("BT_024".to_owned());
         assert!(!card_matches_draw_pool(&card, &f));
+        card.id = None;
+        assert!(!card_matches_draw_pool(&card, &f), "没有 id 的卡不命中 ids");
+        let legacy: Result<DrawPoolFilter, _> =
+            serde_json::from_value(serde_json::json!({ "namePrefix": "Libram of" }));
+        assert!(legacy.is_err(), "namePrefix 已退役，装表时按未知键拒收");
+    }
+
+    /// [`super::DRAW_POOL_FILTER_KEYS`] 与结构体的序列化键同集（新增字段忘了加会红）。
+    #[test]
+    fn draw_pool_filter_keys_match_the_struct() {
+        let full = DrawPoolFilter {
+            card_type: Some("MINION".to_owned()),
+            mechanic: Some("TAUNT".to_owned()),
+            race: Some("BEAST".to_owned()),
+            cost: Some(1),
+            min_cost: Some(1),
+            max_cost: Some(2),
+            attack: Some(1),
+            health: Some(1),
+            has_race: Some(true),
+            spell_school: Some("FIRE".to_owned()),
+            ids: Some(vec!["X".to_owned()]),
+            any: Some(Vec::new()),
+        };
+        let value = serde_json::to_value(&full).expect("序列化不应失败");
+        let mut got: Vec<&str> = value
+            .as_object()
+            .expect("应是对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        got.sort_unstable();
+        let mut want = super::DRAW_POOL_FILTER_KEYS.to_vec();
+        want.sort_unstable();
+        assert_eq!(got, want);
     }
 
     #[test]

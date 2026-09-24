@@ -186,3 +186,88 @@ fn memory_races_filter_pool_through_tracker() {
         Some(vec!["MECH".to_string()])
     );
 }
+
+/// 开一局单人战棋、认领本地玩家、进第 1 个商店阶段。
+fn start_bg(t: &mut Tracker) {
+    t.feed_power_events(
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::GameMeta {
+                build_number: None,
+                game_type: Some("GT_BATTLEGROUNDS".into()),
+                format_type: None,
+                scenario_id: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            turn(1, 1),
+        ],
+        false,
+        true,
+    );
+}
+
+fn triples_near(t: &mut Tracker) -> Vec<String> {
+    t.bg_vm()
+        .and_then(|vm| vm.triples_near)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.card_id)
+        .collect()
+}
+
+/// IR-B-11：退役合成金标 battlegrounds-45cd7f6087fa 护的那条——卡库查不到的手牌随从（新卡 /
+/// 卡库未就绪）靠日志 `CARDTYPE=MINION` 照样提示三连。改写后的 `bg::ops` 单测里所有卡都在假卡库里，
+/// 这条分支（`known_minion` 且卡库无类型）没人护。经 Tracker 生产入口。
+#[test]
+fn triples_near_counts_unknown_hand_minions_by_log_cardtype() {
+    let mut t = tracker();
+    start_bg(&mut t);
+    t.feed_power_events(
+        &[
+            zone(60, "X_NEW", "SETASIDE", "HAND"),
+            zone(61, "X_NEW", "SETASIDE", "HAND"),
+        ],
+        false,
+        true,
+    );
+    assert_eq!(triples_near(&mut t), vec!["X_NEW".to_owned()]);
+}
+
+/// IR-B-11：金卡 id（`_G` 后缀）不计三连——与 PREMIUM 标记是两条路，改写后的单测只测了后者。
+#[test]
+fn golden_card_ids_do_not_count_toward_triples() {
+    let db = MapCardsDb {
+        bg_pool: BgPoolRule::BgPoolFlag,
+        ..MapCardsDb::from_cards([minion("BG_A"), minion("BG_A_G")])
+    };
+    let mut t = Tracker::new(Box::new(db))
+        .with_bg(Box::new(hm_core::bg::BgOps::new()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    start_bg(&mut t);
+    t.feed_power_events(
+        &[
+            zone(62, "BG_A_G", "SETASIDE", "HAND"),
+            zone(63, "BG_A_G", "SETASIDE", "HAND"),
+        ],
+        false,
+        true,
+    );
+    assert!(triples_near(&mut t).is_empty(), "两张金卡不是差一张三连");
+    // 反面：同样两张普通卡要提示（这条通路确实在工作）
+    t.feed_power_events(
+        &[
+            zone(64, "BG_A", "SETASIDE", "HAND"),
+            zone(65, "BG_A", "SETASIDE", "HAND"),
+        ],
+        false,
+        true,
+    );
+    assert_eq!(triples_near(&mut t), vec!["BG_A".to_owned()]);
+}

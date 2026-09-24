@@ -414,26 +414,13 @@ pub fn tess_oracle_cards(
             continue;
         }
         let card = cards_db.get(id);
-        let classes: Vec<&str> = card
-            .and_then(|c| c.classes.as_deref())
-            .map(|v| {
-                v.iter()
-                    .map(String::as_str)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let klass = card.and_then(|c| c.card_class.as_deref()).unwrap_or("");
-        let Some(card) = card.filter(|_| !klass.is_empty() || !classes.is_empty()) else {
+        let Some((card, other)) =
+            card.and_then(|c| card_is_other_class(c, my_klass).map(|o| (c, o)))
+        else {
             unknown += *n;
             continue;
         };
-        let is_mine = if classes.is_empty() {
-            klass == "NEUTRAL" || klass == my_klass
-        } else {
-            classes.contains(&my_klass)
-        };
-        if is_mine || seen.contains(&card.id) {
+        if !other || seen.contains(&card.id) {
             continue;
         }
         seen.push(card.id.clone());
@@ -447,6 +434,35 @@ pub fn tess_oracle_cards(
         unknown_count: (unknown > 0).then_some(unknown),
         ..DynamicRelatedVM::default()
     }
+}
+
+/// 「另一个职业的牌」的唯一判定（tess 与 `deckAffect` 的 `otherClass` 共用，IR-A2-06）。
+///
+/// 多职业卡看 `classes`（含我方职业即不是他职业；跨越时空的 `END_*` 在快照里 `cardClass`
+/// 为空、只有 `classes`），单职业卡才看 `cardClass`（中立不算他职业）。
+/// 卡库没有职业信息时返回 `None`，由调用方决定怎么计（tess 记「未知」，不猜）。
+#[must_use]
+pub fn card_is_other_class(card: &CardData, my_klass: &str) -> Option<bool> {
+    let classes: Vec<&str> = card
+        .classes
+        .as_deref()
+        .map(|v| {
+            v.iter()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let klass = card.card_class.as_deref().unwrap_or("");
+    if klass.is_empty() && classes.is_empty() {
+        return None;
+    }
+    let is_mine = if classes.is_empty() {
+        klass == "NEUTRAL" || klass == my_klass
+    } else {
+        classes.contains(&my_klass)
+    };
+    Some(!is_mine)
 }
 
 /// TS `mixtapeOracleCards`：本局对手打出过的牌。

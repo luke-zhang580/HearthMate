@@ -45,14 +45,18 @@ pub enum GenPoolSource {
 
 /// Choose One 等互斥分支，分别展示。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenPoolBranch {
     pub label: String,
     pub filter: GenPoolFilter,
 }
 
 /// 生成 / 发现池的声明式过滤器。
+///
+/// 拒未知键（IR-A-07）：`"spellschool"` 这类拼错会丢掉一条约束、让池静默放宽；
+/// 反序列化失败的条目由 `typed_record` 丢弃并留痕。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GenPoolFilter {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
