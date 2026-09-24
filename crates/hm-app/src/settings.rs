@@ -717,12 +717,23 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 finite_num(value.get("w")),
                 finite_num(value.get("h")),
             ) {
-                (Some(x), Some(y), Some(w), Some(h)) => Some(serde_json::json!({
-                    "x": setting_num_value(x),
-                    "y": setting_num_value(y),
-                    "w": setting_num_value(w),
-                    "h": setting_num_value(h),
-                })),
+                (Some(x), Some(y), Some(w), Some(h)) => {
+                    let mut bounds = serde_json::json!({
+                        "x": setting_num_value(x),
+                        "y": setting_num_value(y),
+                        "w": setting_num_value(w),
+                        "h": setting_num_value(h),
+                    });
+                    // 独立面板的物理左上角（IR2-J-05，混合 DPI 下重启复位到原屏）：两项都合法才留，
+                    // 按整像素存；缺了就是旧形状，读的一方按逻辑 x / y 走旧路径（R2 兼容）
+                    if let (Some(px), Some(py)) =
+                        (finite_num(value.get("px")), finite_num(value.get("py")))
+                    {
+                        bounds["px"] = setting_num_value(px.round());
+                        bounds["py"] = setting_num_value(py.round());
+                    }
+                    Some(bounds)
+                }
                 _ => None,
             },
             SettingKind::CounterModes => sanitize_counter_modes(value),
@@ -2098,6 +2109,36 @@ mod tests {
         assert_eq!(setting_num_value(0.94), serde_json::json!(0.94));
         assert!(setting_num_value(4.0).is_i64());
         assert!(setting_num_value(0.94).is_f64());
+    }
+
+    /// IR2-J-05：独立面板几何的物理左上角（`px` / `py`）随逻辑四项一起留下（整像素）；只给一半、
+    /// 非数值时丢掉这两项、逻辑四项照留（旧形状 = 旧路径）；逻辑四项不全时整项作废（与旧口径同）。
+    #[test]
+    fn panel_bounds_keep_the_physical_anchor() {
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "extraWinDeckBounds": { "x": 1333.3333, "y": 66.0, "w": 300.0, "h": 600.0, "px": 2000.0, "py": 99.4 },
+            "extraWinOppBounds": { "x": 10.0, "y": 20.0, "w": 300.0, "h": 600.0, "px": 15.0 },
+            "extraWinBgBounds": { "x": 10.0, "y": 20.0, "w": 300.0, "h": 600.0, "px": "a", "py": 1.0 },
+            "extraWinArenaBounds": { "x": 10.0, "px": 5.0, "py": 5.0 },
+        }));
+        assert_eq!(
+            patch["extraWinDeckBounds"],
+            serde_json::json!({ "x": 1333.3333, "y": 66, "w": 300, "h": 600, "px": 2000, "py": 99 })
+        );
+        assert!(patch["extraWinDeckBounds"]["px"].is_i64());
+        assert_eq!(
+            patch["extraWinOppBounds"],
+            serde_json::json!({ "x": 10, "y": 20, "w": 300, "h": 600 }),
+            "只有一半物理坐标：按旧形状"
+        );
+        assert_eq!(
+            patch["extraWinBgBounds"],
+            serde_json::json!({ "x": 10, "y": 20, "w": 300, "h": 600 })
+        );
+        assert!(
+            patch.get("extraWinArenaBounds").is_none(),
+            "逻辑四项不全：整项作废"
+        );
     }
 
     /// 几何四项（PosPx / PosRatio / Size / Bounds）的分量同样不许落成 `12.0`。

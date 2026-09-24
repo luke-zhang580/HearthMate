@@ -24,10 +24,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hm_core::types::DipRect;
 use serde_json::{json, Value};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow};
 
 use crate::context::AppContext;
-use crate::policy::{ExtraPanel, MonitorArea, EXTRA_PANELS};
+use crate::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 
 /// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
 /// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
@@ -239,6 +239,175 @@ pub fn resolve_extra_panel_bounds_on_displays(
     resolve_extra_panel_bounds(saved, offset_x, work)
 }
 
+/// 面板左上角的**物理**像素（IR2-J-05），与逻辑 `x / y / w / h` 一起落在 `extraWin*Bounds` 里
+/// （`px` / `py`；TS 版不认识这两项，照旧只读逻辑四项）。
+///
+/// 为什么要存：逻辑坐标 = 物理 / **面板所在屏**的缩放，混合 DPI（低 DPI 主屏 + 高 DPI 副屏）下
+/// 副屏左段的逻辑坐标同时落在主屏的逻辑矩形里，重启时选屏（`display_matching` 与 tao 建窗）都取
+/// 枚举靠前的主屏，面板被搬到主屏、正压在炉石上。物理像素没有这种歧义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysAnchor {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl PhysAnchor {
+    /// 从设置值读：`px` / `py` 都在且是有限数才算；缺任一项 = 旧形状（按逻辑坐标走旧路径）。
+    #[must_use]
+    pub fn from_value(v: Option<&Value>) -> Option<Self> {
+        let n = |k: &str| -> Option<f64> { v?.get(k)?.as_f64().filter(|n| n.is_finite()) };
+        Some(PhysAnchor {
+            x: px_of(n("px")?),
+            y: px_of(n("py")?),
+        })
+    }
+}
+
+/// 物理像素取整（设置里的值已由净化层限在 ±1e9 内；`as` 在越界时饱和，不会回绕）。
+fn px_of(v: f64) -> i32 {
+    v.round() as i32
+}
+
+/// 面板几何的落盘形状：逻辑四项（TS `extraPanelBoundsPatch` 同形）+ 物理左上角（IR2-J-05）。
+#[must_use]
+pub fn panel_bounds_value(b: SavedBounds, anchor: Option<PhysAnchor>) -> Value {
+    let mut v = b.to_value();
+    if let Some(a) = anchor {
+        v["px"] = json!(a.x);
+        v["py"] = json!(a.y);
+    }
+    v
+}
+
+/// 面板按物理像素该落在哪（IR2-J-05）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelTarget {
+    /// 夹进所在屏工作区之后的物理左上角
+    pub anchor: PhysAnchor,
+    /// 同一位置按所在屏缩放换成的逻辑矩形（建窗器与 `set_size` 用）
+    pub logical: DipRect,
+    /// 所在屏在显示器列表里的下标
+    pub display: usize,
+}
+
+/// 物理左上角落在哪块屏：按「假设就在这块屏上」的物理外框（逻辑尺寸 × 该屏缩放）与该屏重叠面积
+/// 取大者；都不重叠（屏被拔掉 / 坐标漂出去）取空隙最近的；同分取枚举靠前的。
+fn physical_display_matching(
+    anchor: PhysAnchor,
+    w: f64,
+    h: f64,
+    displays: &[DisplaySig],
+) -> Option<usize> {
+    let rect_on = |d: &DisplaySig| DipRect {
+        x: f64::from(anchor.x),
+        y: f64::from(anchor.y),
+        width: w * d.scale(),
+        height: h * d.scale(),
+    };
+    let mut best: Option<(usize, f64)> = None;
+    for (i, d) in displays.iter().enumerate() {
+        let area = crate::policy::overlap_area(&rect_on(d), &d.physical_bounds());
+        if area > 0.0 && best.is_none_or(|(_, a)| area > a) {
+            best = Some((i, area));
+        }
+    }
+    if let Some((i, _)) = best {
+        return Some(i);
+    }
+    displays
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            (
+                i,
+                crate::policy::gap_distance_sq(&rect_on(d), &d.physical_bounds()),
+            )
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// 面板按物理左上角复位（IR2-J-05）：找所在屏 → 按该屏缩放换成逻辑坐标、夹进该屏工作区 →
+/// 换回物理。没有显示器时 `None`（调用方走旧路径）。
+#[must_use]
+pub fn physical_panel_target(
+    saved: SavedBounds,
+    anchor: PhysAnchor,
+    displays: &[DisplaySig],
+) -> Option<PanelTarget> {
+    let (rw, rh) = extra_panel_requested_size(saved);
+    let display = physical_display_matching(anchor, rw, rh, displays)?;
+    let d = &displays[display];
+    let scale = d.scale();
+    let logical = fit_bounds_to_work_area(
+        f64::from(anchor.x) / scale,
+        f64::from(anchor.y) / scale,
+        rw,
+        rh,
+        &d.monitor_area().work,
+        EXTRA_WIN_MIN_WIDTH,
+        EXTRA_WIN_MIN_HEIGHT,
+    );
+    Some(PanelTarget {
+        anchor: PhysAnchor {
+            x: px_of(logical.x * scale),
+            y: px_of(logical.y * scale),
+        },
+        logical,
+        display,
+    })
+}
+
+/// tao 建窗时会把逻辑位置放到哪块屏（`tao 0.35.3` `platform_impl/windows/window.rs` 的
+/// `create_window`）：按枚举顺序找第一块「逻辑坐标 × 该屏缩放（取整）落在该屏物理外框内（含边）」
+/// 的屏；都不满足时 tao 用主屏 + 系统默认位置（`None`）。忽略 tao 对带阴影窗口左缘的边框补偿。
+#[must_use]
+pub fn tao_creation_display(x: f64, y: f64, displays: &[DisplaySig]) -> Option<usize> {
+    displays.iter().position(|d| {
+        let s = d.scale();
+        let (px, py) = ((x * s).round(), (y * s).round());
+        let b = d.physical_bounds();
+        b.x <= px && px <= b.x + b.width && b.y <= py && py <= b.y + b.height
+    })
+}
+
+/// 独立面板的建窗位置（IR2-J-05）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelPlacement {
+    /// 交给建窗器的逻辑矩形
+    pub logical: DipRect,
+    /// 建窗后还要按物理像素摆一次的左上角：tao 按逻辑坐标挑中的屏不是面板保存时那块屏
+    /// （混合 DPI 下逻辑坐标同时落在两块屏里）时才有
+    pub physical_fix: Option<PhysAnchor>,
+}
+
+/// 面板建窗位置（IR2-J-05 + A2-03）：有物理左上角就按物理像素复位到保存时那块屏
+/// （[`physical_panel_target`]），并预判 tao 会不会挑错屏（[`tao_creation_display`]）；
+/// 旧数据（只有逻辑四项）与哨兵走 [`resolve_extra_panel_bounds_on_displays`]。
+#[must_use]
+pub fn resolve_extra_panel_placement(
+    saved: SavedBounds,
+    anchor: Option<PhysAnchor>,
+    offset_x: f64,
+    displays: &[DisplaySig],
+    primary: &DipRect,
+) -> PanelPlacement {
+    if !saved.is_sentinel() {
+        if let Some(t) = anchor.and_then(|a| physical_panel_target(saved, a, displays)) {
+            let tao_pick = tao_creation_display(t.logical.x, t.logical.y, displays);
+            return PanelPlacement {
+                logical: t.logical,
+                physical_fix: (tao_pick != Some(t.display)).then_some(t.anchor),
+            };
+        }
+    }
+    let areas: Vec<MonitorArea> = displays.iter().map(DisplaySig::monitor_area).collect();
+    PanelPlacement {
+        logical: resolve_extra_panel_bounds_on_displays(saved, offset_x, &areas, primary),
+        physical_fix: None,
+    }
+}
+
 /* ─────────────────────────── 窗口操作 ─────────────────────────── */
 
 /// 一台显示器的物理几何 → 逻辑（按该屏自己的缩放，见 [`MonitorArea`]）。
@@ -260,20 +429,6 @@ fn monitor_area(m: &tauri::window::Monitor) -> MonitorArea {
         ),
         work: dip(wa.position.x, wa.position.y, wa.size.width, wa.size.height),
     }
-}
-
-/// 当前全部显示器的逻辑几何（读不到给空表，调用方回落主屏）。
-///
-/// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
-fn display_areas(app: &AppHandle) -> Vec<MonitorArea> {
-    let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
-        return Vec::new();
-    };
-    win.available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(monitor_area)
-        .collect()
 }
 
 /// 主显示器工作区（DIP）。取不到时给一个保守的 1280×720 —— 宁可窗口小一点，
@@ -543,21 +698,25 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(WindowError::NoContext);
     };
-    let (saved, title) = ctx.with(|c| {
+    let (saved, anchor, title) = ctx.with(|c| {
+        let v = c.settings.get(panel.bounds_setting_key());
         (
-            SavedBounds::from_value(c.settings.get(panel.bounds_setting_key())),
+            SavedBounds::from_value(v),
+            PhysAnchor::from_value(v),
             c.i18n
                 .t(panel.title_key(), panel.title_fallback())
                 .to_string(),
         )
     });
-    // A2-03：按面板所在的显示器夹（显示器几何在锁外取：问的是主线程）
-    let b = resolve_extra_panel_bounds_on_displays(
+    // A2-03 / IR2-J-05：按面板保存时所在的显示器复位（显示器几何在锁外取：问的是主线程）
+    let placement = resolve_extra_panel_placement(
         saved,
+        anchor,
         panel.offset_x(),
-        &display_areas(app),
+        &display_signature(app),
         &primary_work_area(app),
     );
+    let b = placement.logical;
     let win = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
@@ -574,6 +733,12 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .position(b.x, b.y)
     .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
     .build()?;
+    if let Some(fix) = placement.physical_fix {
+        // tao 按逻辑坐标挑的不是保存时那块屏（IR2-J-05）：按物理像素摆回去，再按逻辑尺寸设一次
+        // （换屏后按新屏缩放）。窗口此刻还没显示，用户看不到这一跳
+        let _ = win.set_position(PhysicalPosition::new(fix.x, fix.y));
+        let _ = win.set_size(LogicalSize::new(b.width, b.height));
+    }
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
     ctx.recovery()
         .note_created(crate::policy::LostWindow::Panel(panel));
@@ -941,13 +1106,13 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
     let Some(win) = app.get_webview_window(panel.label()) else {
         return;
     };
-    let Some(b) = current_bounds(&win) else {
+    let Some((b, anchor)) = current_bounds(&win) else {
         return;
     };
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    if record_panel_bounds(&ctx, panel, b) {
+    if record_panel_bounds(&ctx, panel, b, Some(anchor)) {
         crate::app::schedule_settings_flush(app);
     }
 }
@@ -957,26 +1122,37 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
 /// 按「此刻到达」领号、经 [`AppContext::write_settings_ordered`] 的合并写（IR-D-17-r1）：剔除与记账
 /// 在同一次持锁内完成。以前直接 `set_deferred`、不领号不记账——更早到达、命令体却排在后面的同键
 /// 写不会被剔除，会把刚关掉的面板的几何盖回去。
-fn record_panel_bounds(ctx: &AppContext, panel: ExtraPanel, b: SavedBounds) -> bool {
+fn record_panel_bounds(
+    ctx: &AppContext,
+    panel: ExtraPanel,
+    b: SavedBounds,
+    anchor: Option<PhysAnchor>,
+) -> bool {
     let mut patch = serde_json::Map::new();
-    patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+    patch.insert(
+        panel.bounds_setting_key().to_string(),
+        panel_bounds_value(b, anchor),
+    );
     let seq = ctx.settings_order().fresh();
     // 合并写只改内存、不写盘，不会失败
     ctx.write_settings_ordered(&mut patch, seq, true)
         .unwrap_or(false)
 }
 
-/// 窗口当前几何（逻辑像素）。
-fn current_bounds<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<SavedBounds> {
+/// 窗口当前几何：逻辑四项（按窗口自己所在屏的缩放）+ 物理左上角（IR2-J-05）。
+fn current_bounds<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<(SavedBounds, PhysAnchor)> {
     let scale = win.scale_factor().ok()?;
     let pos = win.outer_position().ok()?;
     let size = win.inner_size().ok()?;
-    Some(SavedBounds {
-        x: f64::from(pos.x) / scale,
-        y: f64::from(pos.y) / scale,
-        w: f64::from(size.width) / scale,
-        h: f64::from(size.height) / scale,
-    })
+    Some((
+        SavedBounds {
+            x: f64::from(pos.x) / scale,
+            y: f64::from(pos.y) / scale,
+            w: f64::from(size.width) / scale,
+            h: f64::from(size.height) / scale,
+        },
+        PhysAnchor { x: pos.x, y: pos.y },
+    ))
 }
 
 /// 按 `extraWindows` 开关建 / 拆四个面板（TS `syncExtraWindows`）。
@@ -1015,8 +1191,11 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
         let Some(win) = app.get_webview_window(panel.label()) else {
             continue;
         };
-        if let Some(b) = current_bounds(&win) {
-            patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+        if let Some((b, anchor)) = current_bounds(&win) {
+            patch.insert(
+                panel.bounds_setting_key().to_string(),
+                panel_bounds_value(b, Some(anchor)),
+            );
         }
         open.push(win);
     }
@@ -1039,8 +1218,10 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 当前显示器布局的指纹（读不到给空表）。
-fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
+/// 当前显示器布局（物理几何 + 缩放，枚举顺序 = tao 建窗时挑屏的顺序；读不到给空表）。
+///
+/// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
+fn display_signature(app: &AppHandle) -> Vec<DisplaySig> {
     let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
         return Vec::new();
     };
@@ -1049,7 +1230,7 @@ fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
         .iter()
         .map(|m| {
             let wa = m.work_area();
-            crate::policy::DisplaySig {
+            DisplaySig {
                 x: m.position().x,
                 y: m.position().y,
                 width: m.size().width,
@@ -1086,37 +1267,32 @@ pub fn refit_on_display_change(app: &AppHandle) {
 }
 
 /// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
+///
+/// A2-03 / IR2-J-05：每个面板按它**当前所在**的显示器夹（物理左上角定屏，不按逻辑矩形猜），
+/// 副屏上的不再被拽回主屏。读不到显示器时不动（旧实现按 1280×720 的兜底主屏夹，会把面板乱挪）。
 pub fn refit_extra_windows_to_displays(app: &AppHandle) {
-    // A2-03：每个面板按它**当前所在**的显示器夹，副屏上的不再被拽回主屏
-    let monitors = display_areas(app);
-    let primary = primary_work_area(app);
+    let displays = display_signature(app);
+    if displays.is_empty() {
+        return;
+    }
     for panel in EXTRA_PANELS {
         let Some(win) = app.get_webview_window(panel.label()) else {
             continue;
         };
-        let Some(b) = current_bounds(&win) else {
+        let Some((b, anchor)) = current_bounds(&win) else {
             continue;
         };
-        let next = resolve_extra_panel_bounds_on_displays(
-            SavedBounds {
-                x: b.x,
-                y: b.y,
-                w: b.w,
-                h: b.h,
-            },
-            panel.offset_x(),
-            &monitors,
-            &primary,
-        );
-        if (next.x - b.x).abs() < f64::EPSILON
-            && (next.y - b.y).abs() < f64::EPSILON
-            && (next.width - b.w).abs() < f64::EPSILON
-            && (next.height - b.h).abs() < f64::EPSILON
+        let Some(t) = physical_panel_target(b, anchor, &displays) else {
+            continue;
+        };
+        if t.anchor == anchor
+            && (t.logical.width - b.w).abs() < f64::EPSILON
+            && (t.logical.height - b.h).abs() < f64::EPSILON
         {
             continue;
         }
-        let _ = win.set_position(LogicalPosition::new(next.x, next.y));
-        let _ = win.set_size(LogicalSize::new(next.width, next.height));
+        let _ = win.set_position(PhysicalPosition::new(t.anchor.x, t.anchor.y));
+        let _ = win.set_size(LogicalSize::new(t.logical.width, t.logical.height));
     }
 }
 
@@ -1249,7 +1425,12 @@ mod tests {
             w: 300.0,
             h: 400.0,
         };
-        assert!(super::record_panel_bounds(&ctx, ExtraPanel::Deck, now));
+        assert!(super::record_panel_bounds(
+            &ctx,
+            ExtraPanel::Deck,
+            now,
+            None
+        ));
         // 更早到达的那次写这才跑到：同键已被更晚的写覆盖 → 剔除，整个补丁作废
         let seq = ctx.settings_order().claim(&fp);
         let mut stale = serde_json::Map::new();
@@ -1659,30 +1840,171 @@ mod tests {
         assert_eq!((b.x, b.y), (640.0, 220.0));
     }
 
-    /// A2-03 接线守卫：建窗与 refit 都走显示器匹配，不再直接按主屏工作区夹。
+    /// A2-03 / IR2-J-05 接线守卫：建窗与 refit 都按面板所在显示器复位（建窗走
+    /// `resolve_extra_panel_placement` 并按需物理修正，refit 按物理左上角定屏），不再直接按主屏工作区夹。
     /// 两个函数绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住。
     #[test]
     fn panel_creation_and_refit_use_display_matching() {
         let src = include_str!("windows.rs");
-        for head in [
-            "pub fn create_extra_panel_window(",
-            "pub fn refit_extra_windows_to_displays(",
-        ] {
-            let body = src
-                .split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体");
-            assert!(
-                body.contains("resolve_extra_panel_bounds_on_displays(")
-                    && body.contains("display_areas(app)"),
-                "{head} 没有按面板所在显示器夹取"
-            );
+        let create = fn_body(src, "pub fn create_extra_panel_window(");
+        assert!(
+            create.contains("resolve_extra_panel_placement(")
+                && create.contains("display_signature(app)")
+        );
+        assert!(
+            create.contains("if let Some(fix) = placement.physical_fix {")
+                && create.contains("win.set_position(PhysicalPosition::new(fix.x, fix.y))"),
+            "建窗后没有按物理像素修正（IR2-J-05）"
+        );
+        let refit = fn_body(src, "pub fn refit_extra_windows_to_displays(");
+        assert!(
+            refit.contains("physical_panel_target(") && refit.contains("display_signature(app)")
+        );
+        for body in [create, refit] {
             assert!(
                 !body.contains("resolve_extra_panel_bounds("),
-                "{head} 仍直接按单一（主屏）工作区夹取"
+                "仍直接按单一（主屏）工作区夹取"
             );
         }
+        // 落盘带物理左上角
+        let save = fn_body(src, "fn save_panel_bounds_now(");
+        assert!(save.contains("record_panel_bounds(&ctx, panel, b, Some(anchor))"));
+        let destroy = fn_body(src, "pub fn destroy_extra_windows<");
+        assert!(destroy.contains("panel_bounds_value(b, Some(anchor))"));
+    }
+
+    /// IR2-J-05 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
+    /// 3840×2160@150%（物理 1920–5760，逻辑矩形 1280–3840 与主屏逻辑矩形重叠）。
+    fn mixed_dpi() -> Vec<crate::policy::DisplaySig> {
+        let sig = |x: i32, w: u32, h: u32, work_h: u32, scale: f64| crate::policy::DisplaySig {
+            x,
+            y: 0,
+            width: w,
+            height: h,
+            work_x: x,
+            work_y: 0,
+            work_width: w,
+            work_height: work_h,
+            scale_bits: scale.to_bits(),
+        };
+        vec![
+            sig(0, 1920, 1080, 1040, 1.0),
+            sig(1920, 3840, 2160, 2100, 1.5),
+        ]
+    }
+
+    /// 按生产的两步（建窗器按逻辑坐标 + tao 挑屏，必要时再按物理像素修正）算出面板最终的物理左上角。
+    fn effective_physical(
+        placement: &super::PanelPlacement,
+        displays: &[crate::policy::DisplaySig],
+    ) -> (i32, i32) {
+        if let Some(fix) = placement.physical_fix {
+            return (fix.x, fix.y);
+        }
+        let pick = super::tao_creation_display(placement.logical.x, placement.logical.y, displays)
+            .expect("夹具：落在某块屏里");
+        let s = displays[pick].scale();
+        (
+            (placement.logical.x * s).round() as i32,
+            (placement.logical.y * s).round() as i32,
+        )
+    }
+
+    /// IR2-J-05：混合 DPI 下副屏左段的面板，保存 → 重启复位后物理坐标不变（旧实现只存逻辑坐标：
+    /// 1333 同时落在主屏逻辑矩形里，选屏与 tao 建窗都取主屏，面板跳到主屏物理 (1333, 66)）。
+    #[test]
+    fn mixed_dpi_panel_restores_to_its_saved_physical_position() {
+        use super::{panel_bounds_value, resolve_extra_panel_placement, PhysAnchor};
+        let displays = mixed_dpi();
+        // 面板在副屏物理 (2000, 99)、逻辑尺寸 300×600：落盘（逻辑 = 物理 / 1.5）
+        let saved = SavedBounds {
+            x: 2000.0 / 1.5,
+            y: 99.0 / 1.5,
+            w: 300.0,
+            h: 600.0,
+        };
+        let anchor = PhysAnchor { x: 2000, y: 99 };
+        let value = panel_bounds_value(saved, Some(anchor));
+        // 设置净化层保留物理坐标（与生产同一条路径）
+        let stored =
+            crate::settings::sanitize_settings_patch(&json!({ "extraWinDeckBounds": value }));
+        let stored = stored.get("extraWinDeckBounds");
+        let (saved2, anchor2) = (
+            SavedBounds::from_value(stored),
+            PhysAnchor::from_value(stored),
+        );
+        assert_eq!(anchor2, Some(anchor), "物理左上角随设置落盘");
+        let primary = displays[0].monitor_area().work;
+        let placement = resolve_extra_panel_placement(
+            saved2,
+            anchor2,
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(
+            effective_physical(&placement, &displays),
+            (2000, 99),
+            "重启后应回到副屏物理 (2000, 99)"
+        );
+        assert!(
+            placement.physical_fix.is_some(),
+            "tao 会把逻辑 (1333, 66) 挑到主屏：必须按物理像素修正"
+        );
+        // 旧数据（只有逻辑四项）照旧路径：tao 放到主屏（这正是旧行为，按主屏缩放解读）
+        let legacy = resolve_extra_panel_placement(
+            saved2,
+            None,
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(legacy.physical_fix, None);
+        assert_eq!(effective_physical(&legacy, &displays), (1333, 66));
+    }
+
+    /// IR2-J-05：副屏右段（逻辑坐标只落在副屏里）不需要修正；反向布局（高 DPI 主屏）同样不需要。
+    #[test]
+    fn panel_outside_the_ambiguous_band_needs_no_physical_fix() {
+        use super::{resolve_extra_panel_placement, PhysAnchor};
+        let displays = mixed_dpi();
+        let primary = displays[0].monitor_area().work;
+        let saved = SavedBounds {
+            x: 4000.0 / 1.5,
+            y: 300.0 / 1.5,
+            w: 300.0,
+            h: 600.0,
+        };
+        let p = resolve_extra_panel_placement(
+            saved,
+            Some(PhysAnchor { x: 4000, y: 300 }),
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(p.physical_fix, None);
+        assert_eq!(effective_physical(&p, &displays), (4000, 300));
+    }
+
+    /// IR2-J-05：保存时那块屏被拔掉 → 按物理坐标取最近的屏并夹进它的工作区。
+    #[test]
+    fn panel_on_an_unplugged_display_is_clamped_into_the_nearest_one() {
+        use super::{physical_panel_target, PhysAnchor};
+        let primary_only = vec![mixed_dpi()[0]];
+        let t = physical_panel_target(
+            SavedBounds {
+                x: 2000.0 / 1.5,
+                y: 66.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            PhysAnchor { x: 2000, y: 99 },
+            &primary_only,
+        )
+        .expect("有显示器");
+        assert_eq!(t.display, 0);
+        assert_eq!(t.anchor, PhysAnchor { x: 1620, y: 99 }, "夹回主屏右缘");
+        assert_eq!((t.logical.width, t.logical.height), (300.0, 600.0));
     }
 
     #[test]
