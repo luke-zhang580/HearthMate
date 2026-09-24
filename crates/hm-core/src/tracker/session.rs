@@ -339,6 +339,9 @@ pub struct ConstructedSession {
     pub my_deck_known: IndexMap<i64, DeckKnownEntry>,
     pub opp_deck_known: IndexMap<i64, DeckKnownEntry>,
     pub heroes: IndexMap<i64, String>,
+    /// 英雄实体自己的 `CLASS` 标签（playerId → 职业名，IR2-I-04）：`class_of_player` 在卡库查不到
+    /// 英雄卡（补丁日 / 新皮肤上架）时退回它。
+    pub hero_classes: IndexMap<i64, String>,
     pub counts: Counts,
     pub game: GameVM,
     pub meta: GameMeta,

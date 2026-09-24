@@ -486,3 +486,82 @@ fn battlegrounds_after_constructed_records_no_deck() {
         "打完战棋 / 佣兵回到构筑，卡组仍绑定（源头只清战绩字段，不解绑）"
     );
 }
+
+/// IR2-I-04：卡库还没收录的新英雄皮肤（补丁日 / 商城上新）——战绩的我方 / 对手职业退回英雄实体
+/// 自己的 `CLASS` 标签，不再永久记成空（分职业统计进「未知」、职业筛选漏局、对手原型不判）。
+#[test]
+fn match_record_class_falls_back_to_the_hero_class_tag() {
+    let mut t = tracker(vec![]);
+    let seen: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    t.on_match = Box::new(move |rec, _| {
+        if let Ok(mut v) = sink.lock() {
+            v.push(rec);
+        }
+    });
+    let mut evs = start();
+    evs.extend([
+        PowerEvent::GameMeta {
+            build_number: None,
+            game_type: Some("GT_RANKED".into()),
+            format_type: Some("FT_STANDARD".into()),
+            scenario_id: None,
+        },
+        PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08zz".into(),
+            card_class: Some("MAGE".into()),
+        },
+        PowerEvent::Hero {
+            player_id: 2,
+            hero_card_id: "HERO_01zz".into(),
+            card_class: Some("WARRIOR".into()),
+        },
+        PowerEvent::GameOver {
+            result: "WON".into(),
+            turns: 10,
+            my_name: None,
+            opp_name: None,
+            local_resolved: true,
+            log_time: None,
+            spectated: None,
+        },
+    ]);
+    t.feed_power_events(&evs, false, true);
+    let got: Vec<(Option<String>, Option<String>)> = seen
+        .lock()
+        .map(|v| {
+            v.iter()
+                .map(|r| (r.my_class.clone(), r.opp_class.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        got,
+        vec![(Some("MAGE".to_string()), Some("WARRIOR".to_string()))],
+        "卡库查不到英雄卡：职业取日志标签"
+    );
+}
+
+/// IR2-I-04 的口径：卡库查得到时仍以卡库为准（日志标签只是兜底）。
+#[test]
+fn hero_class_prefers_the_card_database() {
+    let hero = CardData {
+        id: "HERO_08".into(),
+        dbf_id: 637,
+        name: "吉安娜".into(),
+        card_type: Some("HERO".into()),
+        card_class: Some("MAGE".into()),
+        ..CardData::default()
+    };
+    let mut t = tracker(vec![hero]);
+    let mut evs = start();
+    evs.push(PowerEvent::Hero {
+        player_id: 1,
+        hero_card_id: "HERO_08".into(),
+        card_class: Some("PRIEST".into()),
+    });
+    t.feed_power_events(&evs, false, true);
+    assert_eq!(t.class_of_player(1).as_deref(), Some("MAGE"));
+    assert_eq!(t.game_vm().my_class.as_deref(), Some("MAGE"));
+}

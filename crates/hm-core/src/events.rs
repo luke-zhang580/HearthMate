@@ -186,6 +186,10 @@ pub enum PowerEvent {
     Hero {
         player_id: i64,
         hero_card_id: String,
+        /// 英雄实体自己的 `CLASS` 标签（卡库 `cardClass` 口径的职业名，IR2-I-04）：卡库还没收录的
+        /// 新英雄皮肤靠它定职业。标签缺席或为 `NEUTRAL`（战棋英雄）时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_class: Option<String>,
     },
 
     /// 攻击。
@@ -561,6 +565,7 @@ mod tests {
             PowerEvent::Hero {
                 player_id: 1,
                 hero_card_id: String::new(),
+                card_class: None,
             },
             PowerEvent::Attack {
                 attacker_controller: 1,

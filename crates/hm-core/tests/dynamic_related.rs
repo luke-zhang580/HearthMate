@@ -571,6 +571,7 @@ fn other_class_uses_the_classes_list_like_tess() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -610,6 +611,7 @@ fn hand_copies_are_recognized_by_their_creator() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -709,6 +711,7 @@ fn provenance_rules_hide_when_nothing_qualifies() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -738,6 +741,7 @@ fn rev246_shows_up_for_unknown_copies_alone() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -796,6 +800,7 @@ fn seed_mixed_hand(t: &mut Tracker) {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,

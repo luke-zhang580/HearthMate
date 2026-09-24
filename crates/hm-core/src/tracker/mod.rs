@@ -1289,10 +1289,16 @@ impl Tracker {
     }
 
     /// TS `classOfPlayer`。
+    ///
+    /// 卡库查不到英雄卡（补丁日 / 商城新皮肤，HearthstoneJSON 与随包快照都还没收录）时退回英雄
+    /// 实体自己的 `CLASS` 标签（IR2-I-04）：否则这一局的职业永久记成空，分职业统计进「未知」、
+    /// 职业筛选漏局、对手原型不判。卡库查得到时仍以卡库为准（与既有口径一致）。
     #[must_use]
     pub fn class_of_player(&self, pid: i64) -> Option<String> {
         let hero = self.cs.heroes.get(&pid)?;
-        self.cards.class_of(hero)
+        self.cards
+            .class_of(hero)
+            .or_else(|| self.cs.hero_classes.get(&pid).cloned())
     }
 
     /// 先后手只在调度窗口判定（TS `noteOpeningCoinPlay`）。

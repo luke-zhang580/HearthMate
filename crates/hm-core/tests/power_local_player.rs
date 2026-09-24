@@ -185,3 +185,56 @@ fn nested_secret_trigger_marks_the_pending_play() {
         "挂起的打出带奥秘已响应标记"
     );
 }
+
+/// IR2-I-04：英雄实体自己的 `CLASS` 标签随 `Hero` 事件转发（名字与数值两种写法都认；
+/// 战棋英雄的 `NEUTRAL` 不转发），追踪器在卡库查不到英雄卡时拿它定职业。
+#[test]
+fn hero_event_carries_the_hero_class_tag() {
+    let hero_lines: &[&str] = &[
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=GAME",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=HERO_ENTITY value=10",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=HERO_ENTITY value=11",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     Player EntityID=4 PlayerID=3 GameAccountId=[hi=1 lo=4]",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -         tag=HERO_ENTITY value=12",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=10 CardID=HERO_08zz",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CLASS value=MAGE",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=11 CardID=HERO_01zz",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=199 value=10",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=12 CardID=TB_BaconShop_HERO_01",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=3",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CLASS value=NEUTRAL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=BEGIN_MULLIGAN",
+    ];
+    let events = run(&[hero_lines]);
+    let heroes: Vec<(i64, String, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            PowerEvent::Hero {
+                player_id,
+                hero_card_id,
+                card_class,
+            } => Some((*player_id, hero_card_id.clone(), card_class.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heroes,
+        vec![
+            (1, "HERO_08zz".to_string(), Some("MAGE".to_string())),
+            (2, "HERO_01zz".to_string(), Some("WARRIOR".to_string())),
+            (3, "TB_BaconShop_HERO_01".to_string(), None),
+        ]
+    );
+}

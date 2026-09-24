@@ -12,13 +12,11 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR2-I2-01（重连快照重放的 Turn{N, 0} 不再判成回合翻转）
+# 本轮：IR2-I-04（Hero 事件转发英雄实体自己的 CLASS 标签，卡库查不到英雄卡时做职业兜底）
 #
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test tracker_vm` 通过即可）。
-# 唯一受影响的 case 是 reconnectSnapshot-6fa2cbf50ea9（客户端内重连、断线时是我方第 5 回合）：
-# 重连头部 GameEntity 的 TURN 先于 CURRENT_PLAYER 到达，解析器发 Turn{5, 0}，旧追踪器把它当成
-# 「我方回合结束」——my_turn 置假、本回合抽牌 / 阵亡计数清零。修后仍是我方回合，断线前本回合
-# 抽的 1 张（A1）与阵亡的 1 个（A1）照旧计在「本回合」。逐条：
-changed:game.myTurn
-changed:counters.myCardsDrawnThisTurn
-changed:counters.myMinionsDiedThisTurn
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test power_events` 通过即可）。
+# 逐事件金标里只有真实日志 real-arena-underground-2026-09-10 的英雄实体带 CLASS 标签（其余合成
+# case 的英雄 FULL_ENTITY 都没有这一行）：两条 hero 事件新增 cardClass（HERO_01q → WARRIOR、
+# HERO_08b → MAGE，与 input.log 第 287 / 320 行实体的 `tag=CLASS` 一致）。VM 不变：卡库查得到
+# 这两张英雄卡时仍以卡库为准（vm.json 的 game.myClass / opp.klass 本来就是 WARRIOR / MAGE）。
+raw power/real-arena-underground-2026-09-10/events.jsonl

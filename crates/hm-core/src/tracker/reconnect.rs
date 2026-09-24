@@ -554,7 +554,8 @@ mod tests {
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
             // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01；
             // `my_hand` 只收实体集合作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
-            my_player_id: _, entity_pos: _, my_hand: _, heroes: _, counts: _, game: _, meta: _,
+            my_player_id: _, entity_pos: _, my_hand: _, heroes: _, hero_classes: _, counts: _,
+            game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
             spell_power: _, weapon_atk: _, entity_cost: _, hero_vitals: _, hero_entity_id: _,

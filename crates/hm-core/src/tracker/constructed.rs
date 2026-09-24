@@ -222,8 +222,13 @@ impl Tracker {
             PowerEvent::Hero {
                 player_id,
                 hero_card_id,
+                card_class,
             } => {
                 self.cs.heroes.insert(*player_id, hero_card_id.clone());
+                // 英雄实体的 CLASS 标签：卡库查不到这个英雄（新皮肤）时的职业兜底（IR2-I-04）
+                if let Some(class) = card_class {
+                    self.cs.hero_classes.insert(*player_id, class.clone());
+                }
             }
             PowerEvent::Reveal { .. } => self.on_reveal(ev),
             PowerEvent::Joust { .. } => self.on_joust(ev),
