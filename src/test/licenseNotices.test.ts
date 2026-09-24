@@ -155,10 +155,19 @@ test('IR-G3-04：第三方声明不含 cargo-about 的模板占位，且含 WebV
     );
   }
   // 静态链接进 hearthmate.exe 的 WebView2LoaderStatic.lib 不以 crate 形式出现在 Cargo.lock 里，
-  // 只能靠 NON_CRATE_NOTICES 补登记（本条目前是占位说明，不是核对过的 SDK 许可证原文，见该常量注释）。
+  // 只能靠生成脚本的「非 crate 组件」段补登记：附 Microsoft.Web.WebView2 NuGet 包 LICENSE.txt 原文
+  // （scripts/licenses/Microsoft.Web.WebView2-<版本>-LICENSE.txt，脚本按 SHA-256 校验不许手改）。
   assert.ok(
     notices.includes('WebView2'),
     `${lib.THIRD_PARTY_NOTICES} 缺 WebView2（静态链接的微软组件，随 webview2-com-sys 分发但不是它的一部分）`,
+  );
+  assert.ok(
+    notices.includes('WebView2LoaderStatic.lib'),
+    '缺 WebView2LoaderStatic.lib 的静态链接声明',
+  );
+  assert.ok(
+    notices.includes('Copyright (C) Microsoft Corporation. All rights reserved.'),
+    '缺 WebView2 SDK 许可证原文的版权行',
   );
 });
 
