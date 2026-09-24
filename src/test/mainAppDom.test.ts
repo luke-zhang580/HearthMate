@@ -513,6 +513,18 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         for (const key of ['settings.clearMatchesHint1', 'settings.clearMatchesHint3']) {
           assert.doesNotMatch(ZH[key]!, /README|npm/, `${key} 仍叫终端用户看 README / 跑 npm`);
         }
+        // R7-X1：第 3 段与确认框 / 恢复说明同口径——恢复入口只在设置页（IR2-G-05 裁决），清除连带清零
+        // 竞技场轮次胜负、撤销时恢复（IR2-I-05 裁决）；此前仍写「状态页从备份恢复」「竞技场轮次不受影响」
+        const hint3 = {
+          zh: ZH['settings.clearMatchesHint3']!,
+          en: EN['settings.clearMatchesHint3']!,
+        };
+        assert.doesNotMatch(hint3.zh, /状态页|不受影响/, '清除说明仍指向状态页或说竞技场不受影响');
+        assert.match(hint3.zh, /清零/);
+        assert.match(hint3.zh, /撤销/);
+        assert.doesNotMatch(hint3.en, /Status page|not affected/i);
+        assert.match(hint3.en, /zero/i);
+        assert.match(hint3.en, /undo/i);
         h.el('#btn-restore-doc').click();
         const dialog = h.el('#hm-info') as unknown as HTMLElement & { open: boolean };
         assert.equal(dialog.open, true, '「查看恢复说明」是死按钮');

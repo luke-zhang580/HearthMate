@@ -1331,7 +1331,7 @@
   "settings.streamerModeHint3": "Also enable the in-game Streamer Mode (Ctrl+Shift+S) to cover hover tooltips this overlay cannot reach.",
   "settings.clearMatchesHint1": "Clearing first backs up all match data, including the archive and matches not yet written.",
   "settings.clearMatchesHint2": "Any failed step is rolled back automatically, so the store is never left half-cleared.",
-  "settings.clearMatchesHint3": "If you cleared by mistake, use “Restore from backup” on the Status page (see “Read the restore guide”). Arena runs are not affected.",
+  "settings.clearMatchesHint3": "Cleared by mistake? Undo from the notification within 15 seconds (undo restarts the app); after that, restore the pre-clear backup from the “Data & backups” row on this page (see “Read the restore guide”). Clearing also zeroes every arena run’s win–loss record; undo or restore brings it back.",
   "settings.hint1": "Every setting applies instantly and is saved automatically.",
   "settings.hint2": "Drag a panel header to move it; drag the bottom-right grip to resize.",
   "settings.memoryReader.keywords": "memory sidecar sidecar memory reader read-only memory",

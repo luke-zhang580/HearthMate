@@ -1331,7 +1331,7 @@
   "settings.streamerModeHint3": "建议同时开启游戏内主播模式（Ctrl+Shift+S），遮住悬停浮窗。",
   "settings.clearMatchesHint1": "清除前会备份全部战绩（含归档与尚未写入的对局）。",
   "settings.clearMatchesHint2": "任一步失败都会自动回滚，不会留下半清空的存档。",
-  "settings.clearMatchesHint3": "误删后可在状态页「从备份恢复」里选择备份（点「查看恢复说明」看步骤）。竞技场轮次不受影响。",
+  "settings.clearMatchesHint3": "误删后 15 秒内可在提示里撤销（撤销会重启应用）；之后可在本页「数据与备份」一行用清除前的备份恢复（点「查看恢复说明」看步骤）。清除会一并清零竞技场轮次的胜负，撤销或恢复时随之找回。",
   "settings.hint1": "所有设置即时生效并自动保存。",
   "settings.hint2": "拖动面板标题栏移动位置，拖右下角把手调整大小。",
   "settings.memoryReader.keywords": "内存侧车 侧车 只读内存 内存读取 sidecar",
