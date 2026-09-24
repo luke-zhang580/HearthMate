@@ -785,9 +785,9 @@ pub fn redact_settings(mut s: Value) -> Value {
 /// URL 里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
 /// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
 ///
-/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18）：记号到第一个空白为止，
-/// 密码里含 `/`、`?`、`#` 时 userinfo 延伸到最后一个 `@`——旧实现在第一个 `/?#` 处截 authority，
-/// `http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
+/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18 / IR-D-18-r1）：记号到第一个
+/// 空白为止，密码里含 `/`、`?`、`#`、`@` 时按它的三级判据延伸到真正的 userinfo 结尾——旧实现在第一个
+/// `/?#` 处截 authority，`http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
 fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
     let start = url.find("://").map_or(0, |p| p + 3);
     let limit = url[start..]
@@ -2637,6 +2637,50 @@ mod tests {
         }
         // 端口后面是路径：`@` 在路径 / 查询里，不是 userinfo
         for keep in ["http://proxy.lan:8080/path?a=b@c", "socks5://10.0.0.1:1080"] {
+            assert_eq!(super::strip_url_userinfo(keep), keep);
+            assert_eq!(super::mask_url_userinfo(keep), keep);
+        }
+    }
+
+    /// IR-D-18-r1：r5 两级判据漏掉的三种形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
+    /// 写入剥离、`patch()` 落盘值与诊断包打码同样生效；E1-09 的保留用例不变。
+    #[test]
+    fn url_userinfo_forms_missed_by_the_two_level_rule_are_stripped_and_masked() {
+        for (input, stripped, masked) in [
+            ("http://bob:1234/x@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:p@ss#x@h:1", "http://h:1", "http://***@h:1"),
+            ("http://tok#en@h:1", "http://h:1", "http://***@h:1"),
+            ("http://:p#ss@h:1", "http://h:1", "http://***@h:1"),
+            ("bob:p@ss#x@proxy:8080", "proxy:8080", "***@proxy:8080"),
+            // userinfo 之后的查询里还有 `@`：旧口径取最后一个 `@`，把代理主机剥成 `b`
+            (
+                "http://bob:p/ss@h:1/p?q=a@b",
+                "http://h:1/p?q=a@b",
+                "http://***@h:1/p?q=a@b",
+            ),
+        ] {
+            assert_eq!(super::strip_url_userinfo(input), stripped, "{input}");
+            assert_eq!(super::mask_url_userinfo(input), masked, "{input}");
+            assert_eq!(
+                patch(json!({ "proxyUrl": input }))["proxyUrl"],
+                json!(stripped),
+                "{input}"
+            );
+            let diag = super::redact_settings_for_diagnostics(json!({ "obsUrl": input }));
+            assert_eq!(diag["obsUrl"], json!(masked), "{input}");
+        }
+        // authority 里已是完整的 host:port：只剥 authority 里的 userinfo
+        assert_eq!(
+            super::strip_url_userinfo("http://u:pw@host:8080/a@b:1"),
+            "http://host:8080/a@b:1"
+        );
+        // 保留用例；`bob:1234/x@h`（最后一个 `@` 之后不带端口）与 E1-09 保留用例逐字节同形，判不出
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "https://host/p@th",
+            "ws://[::1]:4455/x@y",
+            "http://bob:1234/x@h",
+        ] {
             assert_eq!(super::strip_url_userinfo(keep), keep);
             assert_eq!(super::mask_url_userinfo(keep), keep);
         }

@@ -4,9 +4,6 @@
 //! `GetMonitorInfoW` / `DwmGetWindowAttribute` 的原始结果喂进来——这样 mode 判定、矩形换算与
 //! 范围校验在 Linux host 上也能测。进程启动时声明 PER_MONITOR_AWARE_V2，保证矩形是物理像素。
 
-// 常量与纯函数由 Windows 实现与用例使用；host（无 Win32）构建下未被引用属正常。
-#![cfg_attr(not(windows), allow(dead_code))]
-
 use crate::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
 
 /// Node 端 `parseSidecarFrame` 的范围校验口径（协议 §4）；侧车先自查一遍，不把垃圾矩形发出去。
@@ -428,8 +425,8 @@ mod imp {
     }
 }
 
-// find_main_window 只有 Windows 的 proc.rs 用；host 构建下允许未使用
-#[cfg_attr(not(windows), allow(unused_imports))]
+// find_main_window 只有 Windows 的 proc.rs 用；`pub use` 经 `pub mod window` 对外导出，
+// host 构建下 rustc 也不报 unused_imports（IR-G2-04-r1）
 pub use imp::{find_main_window, init_dpi_awareness, sample};
 
 #[cfg(test)]

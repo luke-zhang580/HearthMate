@@ -135,7 +135,6 @@ pub struct Rect {
 }
 
 impl Rect {
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn from_ltrb(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Rect {
             x: left,
@@ -164,7 +163,6 @@ pub struct MonitorRect {
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum WindowMode {
     Windowed,
     Borderless,

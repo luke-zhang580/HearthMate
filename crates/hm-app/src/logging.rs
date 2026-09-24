@@ -130,7 +130,7 @@ pub fn redact_log_text(text: &str) -> String {
             }
         }
         // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
-        // 密码里含 `/`、`?`、`#` 时 userinfo 延伸到记号内最后一个 `@`（IR-D-18）
+        // 密码里含 `/`、`?`、`#`、`@` 时 userinfo 的边界按 `url_userinfo_at` 的三级判据定（IR-D-18 / -r1）
         if bytes[i] == b':' && text[i..].starts_with("://") {
             let auth = i + 3;
             let limit = auth + span(bytes, auth, is_url_token_byte);
@@ -171,34 +171,87 @@ fn is_url_token_byte(b: u8) -> bool {
 /// URL 里 userinfo 结尾那个 `@` 的字节下标（E1-09 / IR-D-18）；没有 userinfo 返回 `None`。
 ///
 /// `auth` 是 `://` 之后（或无 scheme 时整串开头）的下标，`limit` 是这个 URL 记号的边界
-/// （设置值取第一个空白，日志取 [`is_url_token_byte`] 的截止处）。两级判据：
+/// （设置值取第一个空白，日志取 [`is_url_token_byte`] 的截止处）。下面的 authority 指记号里
+/// 第一个 `/`、`?`、`#` 之前的部分，「锚点」指记号内最后一个其后紧跟带显式端口的 `host:port`
+/// 的 `@`（`…@h:1`、`…@[::1]:4455/…`）。三级判据（写入剥离、诊断包打码、日志脱敏三道共用）：
 ///
-/// 1. authority（到第一个 `/`、`?`、`#` 为止）里有 `@` → 取其中最后一个（E1-09 原口径）；
-/// 2. 否则，若 authority 形如 `user:xxx`、`xxx` 不是纯数字端口、且其后还有 `/?#`——这是密码里
-///    含 `/?#` 的形态（`http://bob:p#ss@h:1`），userinfo 延伸到记号内最后一个 `@`。
-///    `host:8080/path?a=b@c`（端口后面是路径）与 `[::1]:4455/…` 不算，原样保留。
+/// 1. authority 里有 `@` → 取其中最后一个（E1-09 原口径）。例外（IR-D-18-r1）：authority 里
+///    `@` 之后不是 `host:port`、而锚点在 authority 之后——密码里的 `@` 出现在 `/?#` 之前
+///    （`bob:p@ss#x@h:1`），延伸到锚点。authority 里已是完整的 `host:port` 时不延伸
+///    （`u:pw@host:8080/a@b:1` 的路径里的 `@` 不是 userinfo）。
+/// 2. authority 里没有 `@`、但它不可能是主机：用户名为空（`:p#ss@h:1`），或冒号后不是纯数字
+///    端口（`bob:p#ss@h:1`）——密码里含 `/?#`（IR-D-18）。取锚点；没有锚点取记号内最后一个 `@`。
+/// 3. authority 形如 `host:port` 或 `host` → 与 `host:8080/path?a=b@c`、`https://host/p@th` 同形，
+///    只有存在锚点才算 userinfo（纯数字密码 `bob:1234/x@h:1`、只有用户名的 `tok#en@h:1`，
+///    IR-D-18-r1）。`[` 开头的 IPv6 字面量主机不延伸（`[::1]:4455/x@y`）。
 ///
-/// 旧实现只有第 1 级：明文密码里一旦含 `/?#`，找不到 userinfo，写入剥离、诊断包打码、
-/// 日志脱敏三道防线全部原样放过。
+/// 取锚点而不是「最后一个 `@`」：userinfo 之后的路径 / 查询里还有 `@` 时（`bob:p/ss@h:1/p?q=a@b`），
+/// 旧口径把查询里的 `a` 也算进密码、写入剥离把代理主机改成 `b`。
+///
+/// 有意放过的残留：第 3 级里没有锚点的形态，如 `http://bob:1234/x@h`（纯数字密码）、
+/// `http://tok/en@h`（只有用户名）。它们与 E1-09 的保留用例 `http://proxy.lan:8080/path?a=b@c`、
+/// `https://host/p@th` 逐字节同形（`名字:数字/…@名字`、`名字/…@名字`），只看记号本身的判据分不开；
+/// 代理 / OBS 地址几乎都带端口，判据以「`@` 之后有没有显式端口」为界。
 #[must_use]
 pub fn url_userinfo_at(text: &str, auth: usize, limit: usize) -> Option<usize> {
     let token = text.get(auth..limit)?;
+    let last_at = token.rfind('@')?;
     let authority_end = token.find(['/', '?', '#']).unwrap_or(token.len());
     let authority = &token[..authority_end];
+    let anchor = token
+        .rmatch_indices('@')
+        .map(|(i, _)| i)
+        .find(|&i| starts_with_host_port(&token[i + 1..]));
     if let Some(at) = authority.rfind('@') {
-        return Some(auth + at);
+        let end = match anchor {
+            Some(a) if a > at && !starts_with_host_port(&authority[at + 1..]) => a,
+            _ => at,
+        };
+        return Some(auth + end);
     }
-    if authority_end == token.len() {
-        return None; // 整个记号就是 authority，里面没有 `@`
+    if authority.starts_with('[') {
+        return None; // IPv6 字面量主机：`@` 在路径 / 查询里
     }
-    let (user, rest) = authority.split_once(':')?;
-    if user.is_empty() || user.starts_with('[') {
-        return None;
+    match authority.split_once(':') {
+        Some((user, port))
+            if user.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            Some(auth + anchor.unwrap_or(last_at))
+        }
+        _ => anchor.map(|a| auth + a),
     }
-    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None; // `host:port/…`：端口后面是路径，不是密码
+}
+
+/// `s` 是否以带显式端口的 `host:port` 开头（IR-D-18-r1）：主机名（或 `[IPv6]`）、冒号、1–5 位
+/// 数字，其后是结尾、非主机名字节（`/`、`?`、`#`、`,`、`)` 等），或句末的一个 `.`。
+fn starts_with_host_port(s: &str) -> bool {
+    let b = s.as_bytes();
+    let host_len = if b.first() == Some(&b'[') {
+        match b.iter().position(|&c| c == b']') {
+            Some(i) => i + 1,
+            None => return false,
+        }
+    } else {
+        b.iter().take_while(|&&c| is_host_byte(c)).count()
+    };
+    if host_len == 0 || b.get(host_len) != Some(&b':') {
+        return false;
     }
-    token.rfind('@').map(|at| auth + at)
+    let port = &b[host_len + 1..];
+    let digits = port.iter().take_while(|c| c.is_ascii_digit()).count();
+    if !(1..=5).contains(&digits) {
+        return false;
+    }
+    match &port[digits..] {
+        [] => true,
+        [b'.', rest @ ..] => rest.first().is_none_or(|&c| !is_host_byte(c)),
+        [c, ..] => !is_host_byte(*c),
+    }
+}
+
+/// 主机名里可能出现的字节：字母数字、`-._~`、百分号编码，以及国际化域名的非 ASCII 字节。
+fn is_host_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%') || b >= 0x80
 }
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
@@ -973,6 +1026,54 @@ mod tests {
             "http://proxy.lan:8080/path?a=b@c",
             "https://host/p@th",
             "ws://[::1]:4455/x@y",
+        ] {
+            assert_eq!(redact_log_text(keep), keep);
+        }
+    }
+
+    /// IR-D-18-r1：r5 的两级判据还漏三种形态——纯数字密码后接 `/?#`、密码里的 `@` 在 `/?#`
+    /// 之前、只有用户名（或用户名为空）。旧判据下第一、三种原样落盘，第二种只打掉一半
+    /// （`http://***@ss#x@h:1`，密码尾段 `ss#x` 带出）。
+    #[test]
+    fn redaction_masks_userinfo_forms_missed_by_the_two_level_rule() {
+        for (input, want) in [
+            // 纯数字密码：最后一个 `@` 之后是带端口的 host:port
+            ("http://bob:1234/x@h:1", "http://***@h:1"),
+            // 密码里的 `@` 在 `/?#` 之前
+            ("http://bob:p@ss#x@h:1", "http://***@h:1"),
+            (
+                r#"{"obsUrl":"ws://bob:p@ss#x@127.0.0.1:4455"}"#,
+                r#"{"obsUrl":"ws://***@127.0.0.1:4455"}"#,
+            ),
+            // 只有用户名（令牌型代理）/ 用户名为空
+            ("http://tok#en@h:1", "http://***@h:1"),
+            (
+                "proxy=http://tok/en@[::1]:8080, next",
+                "proxy=http://***@[::1]:8080, next",
+            ),
+            ("http://:p#ss@h:1", "http://***@h:1"),
+            // 句末标点不妨碍端口判定
+            ("url http://bob:1234/x@h:1. end", "url http://***@h:1. end"),
+            // userinfo 之后的路径 / 查询里还有 `@`：止于 `@host:port`，不吞到查询里的 `@`
+            ("http://bob:p/ss@h:1/p?q=a@b", "http://***@h:1/p?q=a@b"),
+            ("http://bob:1234/x@h:1/p?q=a@b", "http://***@h:1/p?q=a@b"),
+            ("http://bob:p@ss#x@h:1/p?q=a@b", "http://***@h:1/p?q=a@b"),
+        ] {
+            assert_eq!(redact_log_text(input), want, "{input}");
+        }
+        // authority 里 `@` 之后已是完整的 host:port：路径里再出现 `@host:port` 也不延伸
+        assert_eq!(
+            redact_log_text("http://u:pw@host:8080/a@b:1"),
+            "http://***@host:8080/a@b:1"
+        );
+        // E1-09 / IR-D-18 的保留用例不变。最后一个 `@` 之后不带端口时不延伸：`bob:1234/x@h`
+        // 与 `proxy.lan:8080/path?a=b@c` 逐字节同形，判不出（见 `url_userinfo_at` 的注释）
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "https://host/p@th",
+            "ws://[::1]:4455/x@y",
+            "https://cdn.example/npm/@scope/pkg@1.0/x.js",
+            "http://bob:1234/x@h",
         ] {
             assert_eq!(redact_log_text(keep), keep);
         }
