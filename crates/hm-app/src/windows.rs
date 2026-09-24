@@ -20,6 +20,8 @@
 //! 2. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量（见
 //!    [`crate::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
 use hm_core::types::DipRect;
 use serde_json::{json, Value};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow};
@@ -571,6 +573,12 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                 ctx.recovery()
                     .note_user_close(crate::policy::LostWindow::Panel(p));
             }
+            // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
+            // 在途的防抖定时器随之作废这一轮
+            if let Some(p) = panel {
+                BOUNDS_SAVE.cancel(p);
+                save_panel_bounds_now(&handle, p);
+            }
         }
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
@@ -712,25 +720,150 @@ fn note_overlay_geometry_event(app: &AppHandle, event: &tauri::WindowEvent) {
     });
 }
 
-/// 面板几何落盘：500 ms 防抖后写设置（走合并写，不在拖动路径上同步写盘）。
+/// 防抖定时器睡醒后的结论（[`BoundsSaveDebouncer::settle`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoundsSettle {
+    /// 睡着期间没有新事件：落盘，定时器退场
+    Save,
+    /// 睡着期间又动过：再睡一轮
+    Wait,
+}
+
+/// 一个面板的防抖槽：事件代际 + 「有没有在途定时器」。
+#[derive(Debug)]
+struct DebounceSlot {
+    generation: AtomicU64,
+    pending: AtomicBool,
+}
+
+impl DebounceSlot {
+    const fn new() -> Self {
+        DebounceSlot {
+            generation: AtomicU64::new(0),
+            pending: AtomicBool::new(false),
+        }
+    }
+}
+
+/// 面板几何落盘的防抖器（IR-D-22，TS `scheduleSaveBounds` 的 `clearTimeout`）：每个面板只留
+/// **一个**待落盘定时器。
+///
+/// 拖动 / 缩放期间每个 Moved / Resized 事件只做两次原子操作（代际 +1、看有没有在途定时器）；
+/// 跨线程窗口 getter（`scale_factor` / `outer_position` / `inner_size`）与合并写只在静止满
+/// [`EXTRA_PANEL_BOUNDS_SAVE_MS`] 之后做一次。旧实现每个事件各起一个任务、各自睡 500 ms 后各做
+/// 三次 getter 加一次写：拖 3 s（约 60 Hz）排出约 180 个任务，每个都让 tokio worker 同步等主线程
+/// 回包，而主线程此时正处在拖动的模态循环里。不是锁（只有原子量），不进锁序表。
+#[derive(Debug)]
+pub(crate) struct BoundsSaveDebouncer {
+    slots: [DebounceSlot; 4],
+}
+
+impl Default for BoundsSaveDebouncer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BoundsSaveDebouncer {
+    pub(crate) const fn new() -> Self {
+        BoundsSaveDebouncer {
+            slots: [
+                DebounceSlot::new(),
+                DebounceSlot::new(),
+                DebounceSlot::new(),
+                DebounceSlot::new(),
+            ],
+        }
+    }
+
+    fn slot(&self, panel: ExtraPanel) -> &DebounceSlot {
+        let idx = match panel {
+            ExtraPanel::Deck => 0,
+            ExtraPanel::Opp => 1,
+            ExtraPanel::Bg => 2,
+            ExtraPanel::Arena => 3,
+        };
+        &self.slots[idx]
+    }
+
+    /// 一个 Moved / Resized 事件：代际 +1。返回 `true` = 当前没有在途定时器，调用方起一个。
+    pub(crate) fn note_event(&self, panel: ExtraPanel) -> bool {
+        let s = self.slot(panel);
+        s.generation.fetch_add(1, Ordering::SeqCst);
+        !s.pending.swap(true, Ordering::SeqCst)
+    }
+
+    /// 当前代际（定时器每轮起睡前记下）。
+    pub(crate) fn generation(&self, panel: ExtraPanel) -> u64 {
+        self.slot(panel).generation.load(Ordering::SeqCst)
+    }
+
+    /// 定时器睡醒：`seen` 之后没有新事件 → 放掉在途标记、返回 [`BoundsSettle::Save`]；
+    /// 有新事件 → [`BoundsSettle::Wait`]（同一个定时器再睡一轮）。
+    ///
+    /// 放掉标记与新事件之间有一个窗口：放掉之后到来的事件若看到标记已空，会自己起定时器；
+    /// 若没起（它先看到了旧标记），这里重新认领、再睡一轮——最后一次移动总有定时器兜住。
+    pub(crate) fn settle(&self, panel: ExtraPanel, seen: u64) -> BoundsSettle {
+        let s = self.slot(panel);
+        if s.generation.load(Ordering::SeqCst) != seen {
+            return BoundsSettle::Wait;
+        }
+        s.pending.store(false, Ordering::SeqCst);
+        if s.generation.load(Ordering::SeqCst) != seen && !s.pending.swap(true, Ordering::SeqCst) {
+            return BoundsSettle::Wait;
+        }
+        BoundsSettle::Save
+    }
+
+    /// 同步落过一次之后（关面板）：让在途定时器的这一轮作废（它醒来看到代际变了会再睡一轮，
+    /// 窗口已不在就直接退场）。
+    pub(crate) fn cancel(&self, panel: ExtraPanel) {
+        self.slot(panel).generation.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// 四个面板共用的落盘防抖器。
+static BOUNDS_SAVE: BoundsSaveDebouncer = BoundsSaveDebouncer::new();
+
+/// 面板几何落盘：静止满 500 ms 后写设置（走合并写，不在拖动路径上同步写盘）。
+///
+/// 真防抖（IR-D-22）：每个面板只有一个在途定时器，见 [`BoundsSaveDebouncer`]。
 fn schedule_save_bounds(app: &AppHandle, panel: ExtraPanel) {
+    if !BOUNDS_SAVE.note_event(panel) {
+        // 已有在途定时器：它醒来看到代际变了会再睡一轮
+        return;
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(EXTRA_PANEL_BOUNDS_SAVE_MS)).await;
-        let Some(win) = handle.get_webview_window(panel.label()) else {
-            return;
-        };
-        let Some(b) = current_bounds(&win) else {
-            return;
-        };
-        let Some(ctx) = handle.try_state::<AppContext>() else {
-            return;
-        };
-        let mut patch = serde_json::Map::new();
-        patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
-        ctx.with(|c| c.settings.set_deferred(&patch));
-        crate::app::schedule_settings_flush(&handle);
+        loop {
+            let seen = BOUNDS_SAVE.generation(panel);
+            tokio::time::sleep(std::time::Duration::from_millis(EXTRA_PANEL_BOUNDS_SAVE_MS)).await;
+            if BOUNDS_SAVE.settle(panel, seen) == BoundsSettle::Save {
+                break;
+            }
+        }
+        save_panel_bounds_now(&handle, panel);
     });
+}
+
+/// 立即把面板当前几何写进设置（合并写 + 排一次落盘）。窗口已不在就什么也不做。
+///
+/// 也在面板的 `CloseRequested` 里（主线程）同步调一次：窗口 getter 在主线程上直接执行、
+/// 不经事件循环往返；写盘本身仍由 [`crate::app::schedule_settings_flush`] 在锁外排队。
+fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
+    let Some(win) = app.get_webview_window(panel.label()) else {
+        return;
+    };
+    let Some(b) = current_bounds(&win) else {
+        return;
+    };
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let mut patch = serde_json::Map::new();
+    patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+    ctx.with(|c| c.settings.set_deferred(&patch));
+    crate::app::schedule_settings_flush(app);
 }
 
 /// 窗口当前几何（逻辑像素）。
@@ -999,6 +1132,37 @@ mod tests {
             close.contains("save_panel_bounds_now(&handle, p)"),
             "关面板时没有同步落几何"
         );
+    }
+
+    /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；
+    /// 四个面板互不干扰；关面板（`cancel`）作废在途定时器这一轮。
+    #[test]
+    fn bounds_save_debouncer_lands_once_per_burst() {
+        use super::{BoundsSaveDebouncer, BoundsSettle};
+        let d = BoundsSaveDebouncer::new();
+        let p = ExtraPanel::Deck;
+        // 一阵拖动：只有第一个事件起定时器
+        let spawned = (0..100).filter(|_| d.note_event(p)).count();
+        assert_eq!(spawned, 1, "每个面板只留一个待落盘定时器");
+        // 定时器睡前记下代际；睡着期间又来了 50 个事件 → 再睡一轮，不落盘
+        let seen = d.generation(p);
+        let more = (0..50).filter(|_| d.note_event(p)).count();
+        assert_eq!(more, 0, "在途定时器还在，不再起新的");
+        assert_eq!(d.settle(p, seen), BoundsSettle::Wait);
+        // 静止满一轮：落盘一次，定时器退场
+        let seen = d.generation(p);
+        assert_eq!(d.settle(p, seen), BoundsSettle::Save);
+        // 落完之后再动：起新的定时器
+        assert!(d.note_event(p), "上一轮已退场，新一阵拖动要起新的定时器");
+        // 其它面板互不干扰
+        assert!(d.note_event(ExtraPanel::Opp));
+        assert!(!d.note_event(ExtraPanel::Opp));
+        // 关面板：同步落过一次，在途定时器的这一轮作废
+        let seen = d.generation(p);
+        d.cancel(p);
+        assert_eq!(d.settle(p, seen), BoundsSettle::Wait);
+        let seen = d.generation(p);
+        assert_eq!(d.settle(p, seen), BoundsSettle::Save);
     }
 
     fn wa() -> DipRect {
