@@ -338,6 +338,26 @@ pub fn read_match_archive_lines(file: &Path) -> Result<Vec<ArchiveLine>, std::io
     }
 }
 
+/// 带位置读归档的前 `limit` 字节（IR2-H-11：导出在锁外读归档，只读取快照那一刻的字节数，
+/// 之后的滚动追加不进本次导出；截断点恰是当时的文件尾，不会切在半行里）。
+/// 不存在 = 空，读失败 = 错误（同 [`read_match_archive_lines`]）。
+///
+/// # Errors
+/// 文件存在但读不出来。
+pub fn read_match_archive_lines_upto(
+    file: &Path,
+    limit: u64,
+) -> Result<Vec<ArchiveLine>, std::io::Error> {
+    match crate::fs::read_bytes_with_retry(file) {
+        Ok(mut bytes) => {
+            bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            Ok(parse_match_archive_lines(&bytes))
+        }
+        Err(error) if crate::fs::is_not_found_error(&error) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
 /// 按位置回读一行（B4-02：轻量缓存里只有投影，分页结果页的整条记录从文件取）。
 #[must_use]
 pub fn read_match_archive_line_at(
