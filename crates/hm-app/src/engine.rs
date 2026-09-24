@@ -850,8 +850,17 @@ impl Engine {
         self.tracker.set_catchup_day_hint(hint);
     }
 
+    /// 冷启动追赶开始前：盘上已有片段的文件名主干（watcher 在引擎锁外列目录得出，IR2-H-07）。
+    /// 追赶期间这些局不开流式压缩；[`Engine::finish_power_catchup`] 清空。
+    pub fn set_catchup_snippet_skips(&mut self, stems: std::collections::HashSet<String>) {
+        self.snippets.set_existing_stems(stems);
+    }
+
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
+        // 追赶收口：实时对局照常截取片段（IR2-H-07）
+        self.snippets
+            .set_existing_stems(std::collections::HashSet::new());
         // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
         // （追赶窗口内的场景切换已按时间插进回放喂过兜底，IR-A-02-r1）
         lock_power(&self.power).settle_spectate_marks();

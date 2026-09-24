@@ -58,6 +58,26 @@ pub const MAX_TAIL_READ_BYTES: u64 = 4 * 1024 * 1024;
 pub const INCREMENTAL_READ_ALERT_FAILURES: u32 = 3;
 /// 追赶进度上报节流（TS `CATCHUP_PROGRESS_MS`）：逐块上报会把广播变成新的抖动源。
 pub const CATCHUP_PROGRESS_MS: i64 = 200;
+/// 回放区间不超过这么大时整段只读一遍、留在内存里，预扫（跨日回退计数）与回放共用（IR2-H-07）。
+///
+/// 旧实现对回放区间读两遍（预扫一遍切行算 ticks、回放再按块读一遍）；回放区间最多覆盖 64 MiB 的定位
+/// 窗口，更大的区间仍分块读两遍，峰值内存有界。
+pub const CATCHUP_SINGLE_READ_MAX: u64 = 32 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// 单测覆盖 [`CATCHUP_SINGLE_READ_MAX`]（0 = 强制走分块读两遍的路径，失败读者用例要用）。
+    static SINGLE_READ_MAX_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// 本次回放「整段读一遍」的上限（单测可覆盖）。
+fn catchup_single_read_max() -> u64 {
+    #[cfg(test)]
+    if let Some(max) = SINGLE_READ_MAX_OVERRIDE.with(std::cell::Cell::get) {
+        return max;
+    }
+    CATCHUP_SINGLE_READ_MAX
+}
 
 /// 我们关心的四个日志文件。
 pub const WATCHED_FILES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
@@ -1035,6 +1055,12 @@ impl LogWatcher {
         power_anchor: i64,
         scene_boundary: Option<&str>,
     ) -> Result<u64, CatchupError> {
+        // IR2-H-07：盘上已有片段的旧局追赶时不开流式压缩（目录列一次，引擎锁外）
+        if let Some(ctx) = app.try_state::<AppContext>() {
+            let dir = hm_data::matches::snippet::snippet_dir(&ctx.paths().user_data);
+            let stems = hm_data::matches::snippet::existing_snippet_stems(&dir);
+            with_engine(app, |e| e.set_catchup_snippet_skips(stems));
+        }
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
         // 场景行借出来（回调要可变借 self 报进度）；失败重试还要用，回放完原样放回
         let scene_lines: Vec<String> = std::mem::take(&mut self.pending_scenes);
@@ -1293,7 +1319,15 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     let boundary = scenes
         .boundary
         .filter(|b| !scenes.lines.is_empty() && hm_core::log::time::log_time_ticks(b).is_some());
-    let (power_scan, scene_scan) = scan_power_rollbacks(reader, start, end, boundary).await?;
+    // 区间不大时整段只读一遍（IR2-H-07）：预扫与回放都从这份内存里切块。读失败发生在取走 Decks 之前，
+    // 与旧实现预扫失败同口径（Decks 原样留在调用方）
+    let cached: Option<Vec<u8>> = if end.saturating_sub(start) <= catchup_single_read_max() {
+        Some(read_range(reader, start, end).await?)
+    } else {
+        None
+    };
+    let (power_scan, scene_scan) =
+        scan_power_rollbacks(reader, start, end, boundary, cached.as_deref()).await?;
     feed(ReplayOut::DayHint(power_scan.day_hint(power_anchor)));
     let mut interleave = tail::CatchupDeckInterleave::new(
         std::mem::take(decks),
@@ -1315,7 +1349,7 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
-        let buf = match read_chunk(reader, plan) {
+        let buf = match chunk_bytes(cached.as_deref(), start, reader, plan) {
             Ok(b) => b,
             Err(e) => {
                 *decks = interleave.into_decks();
@@ -1441,6 +1475,49 @@ fn first_timed_line_after<R: std::io::Read + std::io::Seek>(
         .map(str::to_owned))
 }
 
+/// 整段读回放区间（IR2-H-07）：逐块读满、每块让出一次；读到 EOF 就停（返回可能短于区间）。
+async fn read_range<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>, CatchupError> {
+    let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
+    for plan in tail::plan_chunks(start, end) {
+        let len = usize::try_from(plan.len()).unwrap_or(0);
+        let buf = read_chunk(reader, plan).map_err(CatchupError::Read)?;
+        let read = buf.len();
+        out.extend_from_slice(&buf);
+        tokio::task::yield_now().await;
+        if read < len {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// 一个追赶分块的字节：整段已在内存里（`cached`，起点 `base`）就切片借出，否则现读（IR2-H-07）。
+/// 内存里那份比区间短（读到了 EOF）时，越过末尾的分块是空的——调用方按「读不满 = EOF」收口。
+fn chunk_bytes<'a, R: std::io::Read + std::io::Seek>(
+    cached: Option<&'a [u8]>,
+    base: u64,
+    reader: &mut R,
+    plan: tail::ChunkPlan,
+) -> std::io::Result<std::borrow::Cow<'a, [u8]>> {
+    match cached {
+        Some(bytes) => {
+            let at = |pos: u64| {
+                usize::try_from(pos.saturating_sub(base))
+                    .unwrap_or(usize::MAX)
+                    .min(bytes.len())
+            };
+            Ok(std::borrow::Cow::Borrowed(
+                &bytes[at(plan.start)..at(plan.end)],
+            ))
+        }
+        None => read_chunk(reader, plan).map(std::borrow::Cow::Owned),
+    }
+}
+
 /// 读满一个追赶分块（B1-11）：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
 /// 读到 0 字节才算到头（TS `logWatcher` 同口径）。返回可能短于分块长度——那才是真 EOF。
 fn read_chunk<R: std::io::Read + std::io::Seek>(
@@ -1472,6 +1549,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     start: u64,
     end: u64,
     lead: Option<&str>,
+    cached: Option<&[u8]>,
 ) -> Result<(tail::TickRollbackCounter, tail::TickRollbackCounter), CatchupError> {
     let mut counter = tail::TickRollbackCounter::new();
     let mut led = tail::TickRollbackCounter::new();
@@ -1481,7 +1559,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
-        let buf = read_chunk(reader, plan).map_err(CatchupError::Read)?;
+        let buf = chunk_bytes(cached, start, reader, plan).map_err(CatchupError::Read)?;
         let read = buf.len();
         for line in splitter.push(plan.start, &buf) {
             let ticks = hm_core::log::time::log_time_ticks(&line);
@@ -2032,8 +2110,12 @@ mod tests {
 
     /// CR-07：Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），
     /// 否则已发出的那部分永久丢失、重试时前面的对局绑不上卡组。
+    ///
+    /// 只有「分块读两遍」的路径（区间大于 [`super::CATCHUP_SINGLE_READ_MAX`]）会在回放中途读盘：
+    /// 这里把上限压到 0 强制走那条路（IR2-H-07 之后小区间整段只读一遍，读失败只会发生在取走 Decks 之前）。
     #[tokio::test]
     async fn replay_failure_puts_decks_back() {
+        super::SINGLE_READ_MAX_OVERRIDE.with(|c| c.set(Some(0)));
         let mut text = String::new();
         let mut t = 0;
         while text.len() < (hm_core::log::tail::CATCHUP_CHUNK as usize) * 2 {
@@ -2076,6 +2158,7 @@ mod tests {
             &mut |_| {},
         )
         .await;
+        super::SINGLE_READ_MAX_OVERRIDE.with(|c| c.set(None));
         assert!(result.is_err(), "第二块读失败");
         assert!(
             fed.iter().any(|o| matches!(o, super::ReplayOut::Batches(b)
@@ -2083,6 +2166,91 @@ mod tests {
             "失败前已发出过 early"
         );
         assert_eq!(decks, original, "失败后整份 Decks 放回，等重试从头回放");
+    }
+
+    /// 数一共读了多少字节的读者（IR2-H-07）。
+    struct CountingReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        bytes: usize,
+    }
+
+    impl std::io::Read for CountingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = std::io::Read::read(&mut self.inner, buf)?;
+            self.bytes += n;
+            Ok(n)
+        }
+    }
+
+    impl std::io::Seek for CountingReader {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    /// IR2-H-07 ①：回放区间只读一遍——跨日回退预扫与回放共用同一份字节（旧实现先预扫读一遍、
+    /// 回放再按块读一遍 ≈ 2 × 区间）。读取字节总和 ≤ 1.05 × 区间，且每一行照常回放；
+    /// 强制走分块两遍的路径时逐行结果相同。
+    #[tokio::test]
+    async fn catchup_replay_reads_the_range_once() {
+        let mut text = String::new();
+        for i in 0..4000 {
+            text.push_str(&format!(
+                "D 10:{:02}:{:02}.0000000 GameState.DebugPrintPower() - line {i}\n",
+                (i / 60) % 60,
+                i % 60
+            ));
+        }
+        let size = text.len() as u64;
+        assert!(size > 3 * hm_core::log::tail::CATCHUP_CHUNK, "至少跨四块");
+        let bytes = text.into_bytes();
+        let run = |bytes: Vec<u8>| async move {
+            let mut reader = CountingReader {
+                inner: std::io::Cursor::new(bytes),
+                bytes: 0,
+            };
+            let mut decks: Vec<String> = Vec::new();
+            let mut lines: Vec<String> = Vec::new();
+            let utc = super::LocalOffset::utc();
+            let boundary = super::replay_power_stream(
+                &mut reader,
+                super::ReplayRange {
+                    start: 0,
+                    end: size,
+                },
+                &mut decks,
+                super::ReplayClock {
+                    tz: &utc,
+                    decks_anchor: 0,
+                    power_anchor: 1_789_603_200_000 + 12 * 3_600_000,
+                },
+                &mut |out| {
+                    if let super::ReplayOut::Batches(b) = out {
+                        lines.extend(b.into_iter().flat_map(|x| x.lines));
+                    }
+                },
+                &mut |_| {},
+            )
+            .await
+            .expect("回放");
+            (reader.bytes, lines, boundary)
+        };
+        let (read, lines, boundary) = run(bytes.clone()).await;
+        assert_eq!(lines.len(), 4000, "每一行都在追赶里回放");
+        assert_eq!(boundary, size);
+        assert!(
+            read as f64 <= 1.05 * size as f64,
+            "回放区间读了 {read} 字节（区间 {size}）：应只读一遍"
+        );
+        // 对照：强制分块读两遍，逐行结果相同（读的字节约是两倍）
+        super::SINGLE_READ_MAX_OVERRIDE.with(|c| c.set(Some(0)));
+        let (read_twice, lines_twice, _) = run(bytes).await;
+        super::SINGLE_READ_MAX_OVERRIDE.with(|c| c.set(None));
+        assert_eq!(lines_twice, lines);
+        assert!(
+            read_twice as f64 >= 1.9 * size as f64,
+            "对照路径读两遍：{read_twice}"
+        );
     }
 
     /// B1-08：没有 Decks 也要预扫回放区间，把文件尾锚定的首行日期**最先**交给 Tracker。
