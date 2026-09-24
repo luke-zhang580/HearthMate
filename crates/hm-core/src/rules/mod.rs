@@ -418,6 +418,183 @@ mod tests {
             .all(|t| t.game_build.as_deref() == Some("244584")));
     }
 
+    /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
+
+    /// 只给一份规则文件装表，返回该文件名下的留痕（其余六份按 ENOENT 降级，不看）。
+    fn load_one(file: &str, doc: &serde_json::Value) -> (RuleSet, Vec<String>) {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(file.to_owned(), doc.to_string());
+        let rules = RuleSet::from_texts(&texts);
+        let issues = rules
+            .rule_data_issues()
+            .iter()
+            .filter(|i| i.file == file)
+            .map(ToString::to_string)
+            .collect();
+        (rules, issues)
+    }
+
+    fn has(issues: &[String], needle: &str) -> bool {
+        issues.iter().any(|i| i.contains(needle))
+    }
+
+    #[test]
+    fn ir_a_07_unknown_secret_trigger_and_op_are_recorded() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        let (rules, issues) = load_one(
+            "secrets.json",
+            &serde_json::json!({
+                "schema": super::secrets::SCHEMA,
+                "triggers": {
+                    "X": ["MINION_PLAYED", "MINION_PLAYD"],
+                    "Y": ["SPELL_PLAYED"],
+                },
+                "conditions": {
+                    "X": { "all": [{ "op": "boardfree" }] },
+                    // 值写成字符串：结构非法
+                    "Y": { "all": [{ "op": "handLt", "value": "3" }] },
+                },
+            }),
+        );
+        assert!(has(&issues, "MINION_PLAYD"), "未知触发名要留痕：{issues:?}");
+        assert!(has(&issues, "boardfree"), "未知算子要留痕：{issues:?}");
+        assert!(has(&issues, "Y"), "结构非法的条件要留痕：{issues:?}");
+        // 认识的部分照常装表
+        assert_eq!(
+            rules.secrets().triggers().get("X"),
+            Some(&vec![SecretTrigger::MinionPlayed])
+        );
+        // 结构非法的条件不能整条丢掉——丢了等于「无条件」，会把 Y 按每次施法都排除（fail-open）；
+        // 按永不自动排除登记
+        let ctx = SecretTriggerCtx {
+            owner_hand_size: Some(0),
+            ..SecretTriggerCtx::default()
+        };
+        assert!(
+            !rules
+                .secrets_eliminated_by(SecretTrigger::SpellPlayed, Some(&ctx))
+                .contains(&"Y".to_owned()),
+            "条件读不懂的奥秘不得被自动排除"
+        );
+    }
+
+    #[test]
+    fn ir_a_07_bad_pool_kind_and_draw_pool_key_are_recorded() {
+        let (rules, issues) = load_one(
+            "poolRules.json",
+            &serde_json::json!({
+                "schema": super::pools::SCHEMA,
+                "pool": { "rules": { "A": "resurect", "B": "murloc" } },
+                "drawPool": { "rules": {
+                    "C": { "type": "MINION", "minCosts": 3 },
+                    "D": { "type": "SPELL" },
+                } },
+            }),
+        );
+        assert!(has(&issues, "resurect"), "未知墓地池种类要留痕：{issues:?}");
+        assert!(has(&issues, "minCosts"), "抽牌池键名拼错要留痕：{issues:?}");
+        assert!(rules.pools().pool_rules().contains_key("B"));
+        assert!(!rules.pools().pool_rules().contains_key("A"));
+        // 拼错的键不是丢约束（过滤器静默放宽成「牌库里所有随从」），而是整条不用
+        assert!(!rules.pools().draw_pool_rules().contains_key("C"));
+        assert!(rules.pools().draw_pool_rules().contains_key("D"));
+    }
+
+    #[test]
+    fn ir_a_07_bad_oracle_kind_and_held_cap_are_recorded() {
+        let (rules, issues) = load_one(
+            "oracles.json",
+            &serde_json::json!({
+                "schema": super::oracles::SCHEMA,
+                "rules": { "A": "tes", "B": "held3" },
+                "heldCap": { "B": 0, "C": "3", "D": 3 },
+            }),
+        );
+        assert!(has(&issues, "tes"), "未知 oracle 种类要留痕：{issues:?}");
+        assert!(has(&issues, "heldCap B"), "非正上限要留痕：{issues:?}");
+        assert!(has(&issues, "heldCap C"), "非数值上限要留痕：{issues:?}");
+        assert!(rules.oracles().rules().contains_key("B"));
+        assert!(!rules.oracles().rules().contains_key("A"));
+        assert_eq!(rules.held_oracle_cap("D"), Some(3));
+        assert_eq!(rules.held_oracle_cap("B"), None);
+    }
+
+    #[test]
+    fn ir_a_07_bad_player_counter_tag_kind_is_recorded() {
+        let (rules, issues) = load_one(
+            "specialCounters.json",
+            &serde_json::json!({
+                "schema": super::special_counters::SCHEMA,
+                "tables": { "DRAGON_COUNTER_CARDS": ["X"], "DRAGON_COUNTER_CARD": ["Y"] },
+                "playerCounterTags": { "CORPSES": "corpse", "JADE_GOLEM": "jade" },
+            }),
+        );
+        assert!(has(&issues, "corpse"), "未知计数器种类要留痕：{issues:?}");
+        assert!(
+            has(&issues, "DRAGON_COUNTER_CARD"),
+            "表名拼错要留痕：{issues:?}"
+        );
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 1);
+    }
+
+    #[test]
+    fn ir_a_07_gen_pool_filter_rejects_unknown_keys() {
+        let (rules, issues) = load_one(
+            "genPool.json",
+            &serde_json::json!({
+                "schema": super::gen_pool::SCHEMA,
+                "generated": { "rules": {
+                    "A": { "type": "SPELL", "spellschool": "FIRE" },
+                    "OK": { "type": "SPELL", "spellSchool": "FIRE" },
+                } },
+                "manual": { "rules": {
+                    "B": { "branches": [{ "label": "x", "filter": { "minCosts": 1 } }] },
+                } },
+            }),
+        );
+        assert!(has(&issues, "spellschool"), "{issues:?}");
+        assert!(has(&issues, "minCosts"), "分支里的过滤器同样拒未知键：{issues:?}");
+        assert!(rules.gen_pool_of("A").is_none(), "不得按放宽的过滤器出池");
+        assert!(rules.gen_pool_of("B").is_none());
+        assert!(rules.gen_pool_of("OK").is_some());
+    }
+
+    #[test]
+    fn ir_a_07_deck_affect_rule_rejects_unknown_keys() {
+        let (rules, issues) = load_one(
+            "deckAffect.json",
+            &serde_json::json!({
+                "schema": super::deck_affect::SCHEMA,
+                "rules": {
+                    "A": { "affect": "costReduce", "source": "hand", "spellschool": "FIRE" },
+                    "B": { "affect": "buff", "source": "deck", "type": "MINION" },
+                    "C": { "affect": "costReduce", "source": "hand",
+                           "any": [{ "race": "BEAST", "minCosts": 2 }] },
+                },
+            }),
+        );
+        assert!(has(&issues, "spellschool"), "{issues:?}");
+        assert!(has(&issues, "minCosts"), "any 子池同样拒未知键：{issues:?}");
+        assert!(rules.deck_affect_of("A").is_none());
+        assert!(rules.deck_affect_of("C").is_none());
+        assert!(rules.deck_affect_of("B").is_some());
+    }
+
+    /// `verified` 非法的表：文档一直说「原因已记入 `rule_data_issues`」，此前装表从不调
+    /// `rule_tables_checked`，只有测试里看得到。
+    #[test]
+    fn ir_a_07_bad_verified_date_is_recorded_at_load() {
+        let (_rules, issues) = load_one(
+            "oracles.json",
+            &serde_json::json!({
+                "schema": super::oracles::SCHEMA,
+                "verified": "2026-9-9",
+                "rules": { "A": "tess" },
+            }),
+        );
+        assert!(has(&issues, "ORACLE_RULES"), "{issues:?}");
+    }
+
     #[test]
     fn declared_rules_win_over_name_fallback() {
         let rules = RuleSet::load(&repo_rules_dir());
