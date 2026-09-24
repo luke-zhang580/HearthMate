@@ -257,7 +257,6 @@
   "arena.refTitle": "高胜率选牌参考",
   "arena.refSub": "{klass} · 云端环境数据，仅供参考",
   "arena.refUnavailable": "数据源未就绪",
-  "arena.refEmpty": "暂无参考数据：请确认设置中已开启云端环境数据，并在下方选择普通/地下竞技场模式",
   "arena.refNeutral": "中立",
   "arena.refDeckWr": "入组胜率",
   "arena.refDrawnWr": "抽到胜率",
@@ -1709,5 +1708,18 @@
   "status.hsPathRejected.missing": "已指定的目录不存在：{path}",
   "status.hsPathRejected.shape": "已指定的路径格式不对：{path}",
   "act.repick": "重新选择",
-  "session.off": "今日会话已关闭"
+  "session.off": "今日会话已关闭",
+  "arena.mode.notFound": "这一轮已不在记录里，模式没有保存，已恢复原值",
+  "arena.mode.saveFailed": "轮次模式保存失败，已恢复原值",
+  "arena.refEmpty.cloudOff": "云端环境数据已关闭：打开后这里显示本职业的高胜率选牌",
+  "arena.refEmpty.failedSub": "拉取失败",
+  "arena.refEmpty.fetchFailed": "云端统计拉取失败（网络或数据源异常），会自动重试",
+  "arena.refEmpty.noDataSub": "该职业暂无数据",
+  "arena.refEmpty.noClassData": "当前统计里这个职业（含中立）还没有选牌数据",
+  "arena.refEmpty.noModeSub": "未选统计模式",
+  "arena.refEmpty.noMode": "本轮还没选统计模式：在「选择本轮模式」下拉里选普通 / 地下竞技场统计",
+  "arena.refEmpty.loadingSub": "拉取中",
+  "arena.refEmpty.loading": "正在拉取这个职业的云端统计表，拉到后自动显示",
+  "arena.highWinList.one": "本地 10+ 胜 {n} 套（非社区套）",
+  "arena.seasonAvgWins.one": "场均 {n} 胜"
 }

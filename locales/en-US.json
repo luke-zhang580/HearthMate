@@ -257,7 +257,6 @@
   "arena.refTitle": "Top draft picks",
   "arena.refSub": "{klass} · cloud meta stats, reference only",
   "arena.refUnavailable": "Data source unavailable",
-  "arena.refEmpty": "No reference data yet — enable Cloud stats in Settings and pick Arena / Underground mode below",
   "arena.refNeutral": "Neutral",
   "arena.refDeckWr": "Deck WR",
   "arena.refDrawnWr": "Drawn WR",
@@ -1709,5 +1708,18 @@
   "status.hsPathRejected.missing": "The folder you chose does not exist: {path}",
   "status.hsPathRejected.shape": "The path you entered is not a full local path: {path}",
   "act.repick": "Choose again",
-  "session.off": "Today's session is turned off"
+  "session.off": "Today's session is turned off",
+  "arena.mode.notFound": "That run is no longer on record; the mode wasn't saved and was reverted",
+  "arena.mode.saveFailed": "Couldn't save the run mode; reverted",
+  "arena.refEmpty.cloudOff": "Cloud stats are off — turn them on to see top picks for this class",
+  "arena.refEmpty.failedSub": "Fetch failed",
+  "arena.refEmpty.fetchFailed": "Couldn't fetch cloud stats (network or source problem); retrying automatically",
+  "arena.refEmpty.noDataSub": "No data for this class",
+  "arena.refEmpty.noClassData": "The current stats have no pick data for this class (incl. neutral) yet",
+  "arena.refEmpty.noModeSub": "Mode not chosen",
+  "arena.refEmpty.noMode": "No stats mode for this run yet — pick Arena or Underground in “Choose run mode”",
+  "arena.refEmpty.loadingSub": "Loading",
+  "arena.refEmpty.loading": "Fetching this class's cloud stats; they'll show up automatically",
+  "arena.highWinList.one": "{n} local 10+ win run (not a community deck)",
+  "arena.seasonAvgWins.one": "Avg {n} win"
 }

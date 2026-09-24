@@ -159,8 +159,6 @@ const PLURAL_EXEMPT: Readonly<Record<string, string>> = {
   'builder.count': '{cap} 是 30 / 40 上限',
   'builder.full': '{cap} 是 30 / 40 上限',
   'matches.cacheFull': '本地列表上限（数千）',
-  'skin.msg.ok': '覆盖 token 数恒为数十',
-  'arena.seasonAvgWins': '平均胜场是小数，英文小数用复数',
   'overlay.bgPoolLeft': '「yours」不是复数名词（误报）',
   'status.storeIssue.corruptElements': '「{dropped}/{total} entries」是分数读法，名词随分母',
   'stats.activeScope': '{n} 是活跃窗口上限常量（数千）',
