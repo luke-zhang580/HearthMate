@@ -49,7 +49,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **竞技场轮抽记录**：自动记录每次轮抽的英雄与选牌过程（含地下竞技场），按开局卡组码指纹关联对局战绩统计 W-L（时间窗只作兜底）；进行中的轮抽显示**已选计数与法力曲线**、每张已选牌的云端胜率徽章（样本 / 选取率 / 提供样本 / 协同均在行内直出，不藏在 tooltip 里），以及**高胜率选牌参考面板**（当前职业、多职业适配卡与中立卡的云端胜率 Top 30，并明确普通/地下统计模式；对应数据缺失时不跨模式回退）。**开启内存读取（默认开启）后**，选秀期悬浮层直接列出当前这三张候选，带云端胜率徽章、推荐标记、套牌包提示与低样本标记；关闭内存读取或读不到候选时只在主窗竞技场页保留上面的 Top 30 参考榜
 - **系统集成**：轮到你时任务栏闪烁提醒、开机自启（安装版；Tauri 只出 msi / nsis，不出便携版）、剪贴板卡组码自动识别；配置真实 GitHub 发布仓库后才会启用启动更新检查
   - **托盘**：真图标 + 菜单（显示主窗 / 悬浮层开关 / 锁定穿透 / 退出）；**默认**关闭主窗口时最小化到托盘（`minimizeToTray`，可在设置里关掉改回「点 × 即退出」；托盘建不出来时自动降级为退出），另有启动即最小化（默认关）
-  - **全局热键组**：显示隐藏悬浮层（默认 Alt+H，它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透（默认未绑定）、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；被其它程序占用时状态页如实提示，不静默失效
+  - **全局热键组**：显示隐藏悬浮层（它是整层开关，不是锁定键）、锁定 / 解锁鼠标穿透、逐面板显隐（卡组 / 对手 / 战棋 / 竞技场）、切换到下一套卡组；**全新安装出厂不预设任何组合键**，需要在设置页自行绑定（老用户此前已存的设置，包括旧版本默认的 Alt+H，原样保留，不做迁移清空）；两个热键设成同一组合时状态页与设置页均提示「重复」，被其它程序占用时如实提示「被占用」，两者不再混为一谈
   - **出网走宿主的 HTTP 客户端**（「跟随系统」在 Windows 上认 PAC 自动配置脚本与「自动检测设置」（WPAD，经 WinHTTP 按请求地址取代理），都不可用时回落系统设置里的固定代理服务器；设了 `HTTP(S)_PROXY` 环境变量时以它为准），另有手动代理设置（`proxyMode` / `proxyUrl`）；诊断包的 `environment.txt` 记这次走的是哪条路（`proxyRoute`）
   - **可取证**：滚动文件日志、状态页「导出诊断包」（日志 + 脱敏设置 + 环境说明）、崩溃与常驻线程重启记录（状态页「追踪线程已重启 N 次」）、「从备份恢复」入口（选备份目录回填 userData 后自动重启完成恢复）
 - **墓地机制池**：我方墓地自动统计可复活随从 / 亡语随从 / 鱼人池，复活类卡牌悬停直接显示当前目标池（`data/rules/poolRules.json` 表驱动可扩充）
@@ -100,14 +100,14 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 
 - 悬浮层只在**对局中**自动出现；想先看效果可在「状态」页点击**预览悬浮层**。
 - 未锁定时鼠标移到面板上即可交互，按住标题栏**拖动**位置；勾选「锁定悬浮层」（设置页或托盘菜单；全新安装首启默认锁定）后鼠标穿透、游戏照常可点，
-  面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**Alt+H 是显示 / 隐藏整个悬浮层的开关**（会记住状态），不是锁定键。
+  面板标题行出现小锁图标；锁定时**按住 Alt** 把指针移到面板上可临时交互，松开即恢复。解锁在托盘菜单或设置里。**显示 / 隐藏整个悬浮层的热键**（会记住状态）不是锁定键；全新安装出厂不预设这个组合键，需要在设置页自行绑定——老用户此前已存的设置（包括旧版本默认的 Alt+H）原样保留。
 - 战绩统计、筛选、CSV 导出默认只覆盖**最近 2000 条活动记录**；更早对局在 `matches.archive.jsonl`。战绩页「更多筛选 → 含归档」勾上后，分页、摘要与 CSV 一并改到含归档的范围。分享图与 CSV 都使用当前筛选。
 - 程序不会在升级后自动清空任何战绩。
 
 ### 常见问题
 
 - **悬浮层不出现**：依次看 ① 是否在对局中（或点预览）；② 炉石是否独占全屏（状态页「游戏窗口」行会提示，改无边框）；
-  ③ 改过 `log.config` 后是否重启过炉石；④ 是否按过 Alt+H 把整层关了（再按一次，或设置里打开「显示悬浮层」）；
+  ③ 改过 `log.config` 后是否重启过炉石；④ 是否用「显示 / 隐藏悬浮层」热键（若已绑定）把整层关了（再按一次，或设置里打开「显示悬浮层」；全新安装出厂未绑定该热键）；
   ⑤ 状态页有没有报错行。状态页页首的结论条目前对任何错误都写「未找到炉石」，以具体报错行为准。
 - **记牌不动 / 没有战绩**：多半是 `log.config` 生效前开的这局（重启炉石），或炉石大版本更新调整了日志格式（等新版本）。
 - **竞技场选秀时悬浮层什么都没有**：内存读取没附着上（权限不够、偏移表不匹配新客户端、安全软件拦截）。主窗「竞技场」页仍有 Top 30 参考榜。
@@ -346,7 +346,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - Deck library and deck builder (expert mode); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup
 - Battlegrounds panel (heroes' hp/armor/tier/place, last seen boards, minion pool browser with per-tier remaining estimates, hero pick stats). **Battlegrounds combat simulation is not provided** in this build (no win / tie / loss probabilities; ROADMAP R1)
 - Arena draft recording with run stats and cloud pick-rate hints; with the memory reader on, the three current draft choices are shown on the overlay
-- QoL: turn taskbar flash, a global hotkey group (Alt+H shows/hides the whole overlay; the click-through lock hotkey is unbound by default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
+- QoL: turn taskbar flash, a global hotkey group (show/hide the whole overlay, lock/unlock click-through, per-panel show/hide, next deck — a fresh install ships with none of these bound, set them in Settings; an existing install keeps whatever it already had, including the old Alt+H default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
 - Card art is cached on disk and served through a `card-art://` protocol; window following and focus-loss hiding use the Win32 window APIs and do not depend on the memory reader (D-19)
 - Bilingual UI and card names switch together (one `lang` setting; the HearthstoneJSON cache reloads with it)
 - Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Status / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode
