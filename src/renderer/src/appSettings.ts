@@ -1868,6 +1868,12 @@ function bindSkinLivePreview(): void {
     };
     el.addEventListener('input', preview);
     el.addEventListener('change', preview);
+    // render 循环不再拿旧设置盖掉预览（IR-E-18，见 skin.applySkinIfChanged）；那么预览没落盘就离开
+    // 控件（取色框按了取消）时由这里扳回已存的皮肤。写回在途（已 change）时不动，等 state 回流。
+    el.addEventListener('blur', () => {
+      const s = liveState()?.settings;
+      if (s && !settingWrites.pending.has(key)) applyLiveSkin(s);
+    });
   });
 }
 
