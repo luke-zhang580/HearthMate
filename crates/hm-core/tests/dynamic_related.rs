@@ -132,6 +132,8 @@ fn deck_cards() -> Vec<CardData> {
         // IR-A2-09：亡者归来（LOE_026）的鱼人池
         with_race(card("MUR_1", 950, "我方鱼人", 1, "MINION"), "MURLOC"),
         with_race(card("MUR_2", 951, "对手鱼人", 2, "MINION"), "MURLOC"),
+        // IR-A2-06-r2：「复制对手牌」的生成者（心灵咒术师），供只带 CREATOR_DBID 的用例按 dbf 反查
+        with_class(card("EX1_193", 960, "心灵咒术师", 1, "MINION"), "PRIEST"),
     ]
 }
 
@@ -589,6 +591,56 @@ fn other_class_uses_the_classes_list_like_tess() {
     }
 }
 
+/// IR-A2-06-r2：直接进手牌的敌方复制——身份窃贼（`REV_253`）发现来的、思维窃取（`EX1_339`）
+/// 复制的、心灵咒术师（`EX1_193`）复制的——都是凭空进手、CREATOR 指向那张复制卡。r5 把
+/// 「从对手复制」与「另一职业」拆开后只认裂魂者与「抽到却不在卡组码里」两条证据，这些一张都
+/// 不列（fail-closed 假阴性）。按「复制对手牌」的 creator 表（`deckAffect.json` 的
+/// `copiedFromOpponentCreators`）认：核心系列变体剥前缀命中，只有 CREATOR_DBID 的按卡库反查。
+#[test]
+fn hand_copies_are_recognized_by_their_creator() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(
+        &[
+            zone(11, "M_1", 1, "DECK", "HAND"),
+            // 身份窃贼（核心系列变体）发现来的对手牌：牧师牌
+            zone_created_by(21, "P_1", "", "HAND", Some("CORE_REV_253"), None),
+            // 思维窃取复制的对手牌：中立
+            zone_created_by(22, "N_1", "", "HAND", Some("EX1_339"), None),
+            // 心灵咒术师：只带 CREATOR_DBID；同职业（法师）的牌同样是从对手复制来的
+            zone_created_by(23, "M_2", "", "HAND", None, Some(960)),
+            // 对照：CREATOR 不是复制卡（发现 / 生成来的牌）
+            zone_created_by(24, "P_2", "", "HAND", Some("LOOT_537"), None),
+        ],
+        false,
+        true,
+    );
+    for id in ["REV_246", "JAIL_434"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出受影响列表"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Affected, "{id}");
+        assert_eq!(
+            names(&vm),
+            vec!["N_1", "M_2", "P_1"],
+            "{id}：三张 CREATOR 是复制卡的都是从对手复制来的，不论职业；\
+             P_2 的 CREATOR 不是复制卡，卡组码里抽到的 M_1 也不算"
+        );
+    }
+    // 「另一职业」只看职业，不看来源
+    let vm = t.dynamic_related("KAR_070").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["P_1", "P_2"]);
+}
+
 /// 手牌与获得账都空时整块隐藏——包括神秘访客（未知复制数为 0 时没得可说）。
 #[test]
 fn provenance_rules_hide_when_nothing_qualifies() {
@@ -727,4 +779,26 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         secret_triggered_in_play: None,
         block_ctx: None,
     }
+}
+
+/// 我方一侧带 CREATOR 的区位移动（敌方复制的来源证据在 CREATOR / CREATOR_DBID 上）。
+fn zone_created_by(
+    entity_id: i64,
+    card_id: &str,
+    from: &str,
+    to: &str,
+    creator: Option<&str>,
+    creator_dbf: Option<i64>,
+) -> PowerEvent {
+    let mut ev = zone(entity_id, card_id, 1, from, to);
+    if let PowerEvent::Zone {
+        creator_card_id,
+        creator_dbf_id,
+        ..
+    } = &mut ev
+    {
+        *creator_card_id = creator.map(str::to_owned);
+        *creator_dbf_id = creator_dbf;
+    }
+    ev
 }
