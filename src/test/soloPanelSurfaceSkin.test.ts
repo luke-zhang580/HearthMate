@@ -107,7 +107,7 @@ test('IR-H2-02-r1：独立面板窗的面色继承皮肤注入值——样式表
       else html.removeAttribute('data-base');
       const hit: SurfaceRule[] = [];
       for (const r of rules) {
-        let matched = false;
+        let matched: boolean;
         try {
           matched = document.body.matches(r.selector);
         } catch {
