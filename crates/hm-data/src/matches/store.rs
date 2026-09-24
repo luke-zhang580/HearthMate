@@ -77,7 +77,8 @@ use super::archive::{
     add_summary_result, append_match_archive, archive_index_from_iter, archive_size,
     decode_archive_index, match_archive_index_path, match_archive_path,
     match_archive_pre_clear_path, match_pending_pre_clear_path, read_match_archive_line_at,
-    read_match_archive_lines, ArchiveAppend, ArchiveLine, MatchArchiveIndex,
+    read_match_archive_lines, read_match_archive_lines_upto, ArchiveAppend, ArchiveLine,
+    MatchArchiveIndex,
 };
 use super::filter::{matches_filter, MatchFilter};
 use super::record::{
@@ -124,6 +125,60 @@ pub enum MatchStoreError {
     /// 本会话往里写的东西会丢，所以拒写——**可重试**（每次写入先重试还原，成功即放行）。
     #[error("clear-recovery pending: {0}")]
     RecoveryPending(String),
+}
+
+/// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
+///
+/// 不借用存储：调用方在 matches 锁内取到它就放锁，[`Self::into_records`] 在锁外读归档、
+/// 反序列化、去重。
+#[derive(Debug, Clone)]
+pub struct MatchExportSnapshot {
+    /// 取快照时的活动集（时间升序）。
+    active: Vec<MatchRecord>,
+    /// 含归档时：归档路径与取快照那一刻的字节数（只读这么多，之后的滚动追加不进本次导出）。
+    archive: Option<(PathBuf, u64)>,
+}
+
+impl MatchExportSnapshot {
+    /// 锁外拼出全量记录（去重口径同 [`MatchStore::page`]：归档同键留最后一条、活动集里有的以
+    /// 活动集为准；归档按时刻排在活动集之前）。归档读失败时只给活动集，并把错误交回调用方
+    /// （回到锁内经 [`MatchStore::note_export_archive_read`] 记 issue）。
+    #[must_use]
+    pub fn into_records(self) -> (Vec<MatchRecord>, Option<std::io::Error>) {
+        let Some((file, limit)) = self.archive else {
+            return (self.active, None);
+        };
+        match read_match_archive_lines_upto(&file, limit) {
+            Ok(lines) => (merge_archive_before_active(lines, self.active), None),
+            Err(error) => (self.active, Some(error)),
+        }
+    }
+}
+
+/// 归档行（去重后、按时刻排序）+ 活动集（B4-01 / IR-C-07 的去重口径）。
+fn merge_archive_before_active(
+    mut lines: Vec<ArchiveLine>,
+    active: Vec<MatchRecord>,
+) -> Vec<MatchRecord> {
+    lines.sort_by_key(|l| l.record.ts);
+    let active_keys: std::collections::HashSet<String> =
+        active.iter().map(match_record_key).collect();
+    let keys: Vec<String> = lines.iter().map(|l| match_record_key(&l.record)).collect();
+    let mut last: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        last.insert(key.as_str(), i);
+    }
+    let mut out: Vec<MatchRecord> = lines
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let key = keys[*i].as_str();
+            last.get(key) == Some(i) && !active_keys.contains(key)
+        })
+        .map(|(_, line)| line.record)
+        .collect();
+    out.extend(active);
+    out
 }
 
 /// 一页战绩（TS `page()` 的返回值，`get-matches-page` IPC）。
@@ -347,6 +402,31 @@ fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record.bg_last_combat = None;
     record.extra = serde_json::Map::new();
     record
+}
+
+/// 按对局时刻把一条记录插进活动集（IR2-I-09）：放在最后一条 `ts <= rec.ts` 的记录之后。
+///
+/// 活动集约定时间升序（分页从尾部倒取、滚动归档从头部淘汰）。旧实现一律 `push`：落库失败进重试
+/// 队列的 20:00 那局在 20:30 重投成功时排到了 20:20 那局之后，战绩表把它显示成最新一局，滚动归档
+/// 也按插入序淘汰。从尾部往回找——实时对局几乎总是最新的，一步就停；同刻的记录保持先来后到。
+/// 对旧版本留下的乱序数组同样有确定结果（重放与实时写入走同一条规则，顺序一致）。
+fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) {
+    let at = records
+        .iter()
+        .rposition(|r| r.ts <= rec.ts)
+        .map_or(0, |i| i + 1);
+    records.insert(at, rec);
+}
+
+/// 用 `rec` 顶替第 `index` 条（IR2-I-09）：时刻没变原位替换；变了（旧记录顶替的整日偏差容忍）
+/// 就挪到新时刻的位置，免得活动集的时间升序被一条改过时刻的记录打破。
+fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: MatchRecord) {
+    if records[index].ts == rec.ts {
+        records[index] = rec;
+    } else {
+        records.remove(index);
+        insert_by_ts(records, rec);
+    }
 }
 
 /// 重放合并 / 旧记录顶替时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
@@ -618,6 +698,12 @@ impl MatchStore {
             );
         }
         store.replay_wal();
+        // IR2-I-09：旧版本按「落库先后」追加，重试队列晚到的旧局 / 晚于追赶重投的 spill 局排在了
+        // 最新位置。重放之后按对局时刻稳定排序一次（同刻保持原相对顺序；已有序时不动），
+        // 分页的「时间升序」与滚动归档的「最旧先出」从此成立；下一次压缩把有序结果落盘。
+        if !store.records.is_sorted_by_key(|r| r.ts) {
+            store.records.sort_by_key(|r| r.ts);
+        }
         // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
         // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动
@@ -978,39 +1064,38 @@ impl MatchStore {
     /// CSV / 工具用：按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page`]）。
     ///
     /// 要整条记录，归档部分现读一遍（不进缓存）；读失败时只给活动集并记 issue（B4-01）。
+    /// 调用方持着 matches 锁时整段都在锁内——导出这类重活改走 [`MatchStore::export_snapshot`]
+    /// （IR2-H-11：锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
     pub fn all_records(&mut self, include_archived: bool) -> Vec<MatchRecord> {
-        if !include_archived {
-            return self.records.clone();
+        let (records, archive_error) = self.export_snapshot(include_archived).into_records();
+        if include_archived {
+            self.note_export_archive_read(archive_error.as_ref());
         }
-        let mut lines = match read_match_archive_lines(&self.archive_file) {
-            Ok(lines) => {
-                self.clear_archive_read_issue();
-                lines
-            }
-            Err(error) => {
-                self.note_archive_read_issue(&error);
-                return self.records.clone();
-            }
-        };
-        lines.sort_by_key(|l| l.record.ts);
-        let active: std::collections::HashSet<String> =
-            self.records.iter().map(match_record_key).collect();
-        let keys: Vec<String> = lines.iter().map(|l| match_record_key(&l.record)).collect();
-        let mut last: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        for (i, key) in keys.iter().enumerate() {
-            last.insert(key.as_str(), i);
+        records
+    }
+
+    /// 导出用的锁内快照（IR2-H-11）：只克隆活动集，并记下归档路径与此刻的字节数。
+    ///
+    /// 旧实现 CSV 导出（含归档）整段在 matches 锁内：整读归档（1 万条约 60 MB）→ 逐行反序列化 →
+    /// 去重 → 生成 CSV，期间落库、局末查表、分页 / 汇总全部排队。快照是独立的值（不借用存储），
+    /// 取完即可放锁，[`MatchExportSnapshot::into_records`] 在锁外完成其余部分；读归档的结果再经
+    /// [`MatchStore::note_export_archive_read`] 回到锁内记 / 清 issue。
+    #[must_use]
+    pub fn export_snapshot(&self, include_archived: bool) -> MatchExportSnapshot {
+        MatchExportSnapshot {
+            active: self.records.clone(),
+            archive: include_archived
+                .then(|| (self.archive_file.clone(), archive_size(&self.archive_file))),
         }
-        let mut out: Vec<MatchRecord> = lines
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                let key = keys[*i].as_str();
-                last.get(key) == Some(i) && !active.contains(key)
-            })
-            .map(|(_, line)| line.record)
-            .collect();
-        out.extend(self.records.iter().cloned());
-        out
+    }
+
+    /// 锁外读归档的结果回写（IR2-H-11；与 [`MatchStore::all_records`] 同口径）：读失败记
+    /// 归档读失败的 issue（`ReadError`，detail 以 `archive` 起头），成功清掉旧的那条。
+    pub fn note_export_archive_read(&mut self, error: Option<&std::io::Error>) {
+        match error {
+            Some(error) => self.note_archive_read_issue(error),
+            None => self.clear_archive_read_issue(),
+        }
     }
 
     /* ─────────────────────────── 读：分页 / 汇总 ─────────────────────────── */
@@ -1476,7 +1561,8 @@ impl MatchStore {
         self.ensure_writable()?;
         let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
-        self.records.push(clean);
+        // IR2-I-09：按对局时刻就位（重试队列晚到的旧局不排在最新位置）
+        insert_by_ts(&mut self.records, clean);
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
@@ -1557,9 +1643,10 @@ impl MatchStore {
             inherit_unknown_fields(&mut clean, &self.records[index]);
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
+        // IR2-I-09：新局按对局时刻插入；顶替旧记录时刻变了（整日偏差容忍）就挪到新时刻的位置
         match legacy {
-            Some(index) => self.records[index] = clean,
-            None => self.records.push(clean),
+            Some(index) => replace_keeping_ts_order(&mut self.records, index, clean),
+            None => insert_by_ts(&mut self.records, clean),
         }
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
@@ -2097,14 +2184,15 @@ impl MatchStore {
                         existing = Some(candidates[0]);
                     }
                 }
+                // IR2-I-09：与实时写入同一套就位规则，重放后的顺序与写入时一致
                 match existing {
                     Some(index) => {
                         // IR-C-04：旧构建写的覆盖行没有新字段，照旧记录补回
                         let mut next = clean.clone();
                         inherit_unknown_fields(&mut next, &self.records[index]);
-                        self.records[index] = next;
+                        replace_keeping_ts_order(&mut self.records, index, next);
                     }
-                    None => self.records.push(clean.clone()),
+                    None => insert_by_ts(&mut self.records, clean.clone()),
                 }
             }
             WalOp::NoteByKey { key, note } => self.apply_note(key, note),
@@ -3049,6 +3137,63 @@ mod tests {
             .all(|g| g.opp_class.as_deref() != Some("PRIEST")));
     }
 
+    /// IR2-I-09：活动集按对局时刻排序——重试队列晚到的旧局、晚于追赶重投的 spill 局不再排在最新位置；
+    /// WAL 重放后顺序不变，旧版本留下的乱序快照开档即按时刻排好。
+    #[test]
+    fn late_landing_older_match_is_placed_by_ts_and_survives_reopen() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let ts_of = |recs: &[MatchRecord]| recs.iter().map(|r| r.ts).collect::<Vec<i64>>();
+        {
+            let mut store = MatchStore::open(&file, opts());
+            store.append(&rec_json(2000)).expect("写入");
+            // 20:00 那局落库失败，20:20 那局先落了；重试成功时它是更早的一局
+            store.append(&rec_json(1000)).expect("重试队列晚到");
+            assert!(store.append_unique(&rec_json(1500)).expect("spill 重投"));
+            store.append(&rec_json(3000)).expect("写入");
+            assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+            let page = store.page(0, 10, None, None, false);
+            assert_eq!(
+                ts_of(&page.records),
+                vec![1000, 1500, 2000, 3000],
+                "分页时间升序"
+            );
+            let latest = store.page(0, 1, None, None, false);
+            assert_eq!(
+                ts_of(&latest.records),
+                vec![3000],
+                "最新一页是时刻最晚的一局"
+            );
+            // 游标语义不变：按键定位，取它之前的
+            let before = store.page(0, 10, None, Some("source:m-2000"), false);
+            assert_eq!(ts_of(&before.records), vec![1000, 1500]);
+        }
+        // 全靠 WAL 重放：顺序与写入时一致
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+
+        // 旧版本按落库先后写下的乱序快照：开档即按时刻稳定排序
+        let legacy_dir = tempfile::tempdir().expect("临时目录");
+        let legacy = legacy_dir.path().join("matches.json");
+        fs::write(
+            &legacy,
+            serde_json::to_string(&json!([rec_json(3000), rec_json(1000), rec_json(2000)]))
+                .expect("json"),
+        )
+        .expect("写旧快照");
+        let mut store = MatchStore::open(&legacy, opts());
+        assert_eq!(ts_of(store.records()), vec![1000, 2000, 3000]);
+        store.append(&rec_json(1500)).expect("写入");
+        assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+        drop(store);
+        let store = MatchStore::open(&legacy, opts());
+        assert_eq!(
+            ts_of(store.records()),
+            vec![1000, 1500, 2000, 3000],
+            "乱序快照 + WAL 重放后同样有序"
+        );
+    }
+
     #[test]
     fn append_then_reopen_replays_wal() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -3698,6 +3843,42 @@ mod tests {
             body.push('\n');
         }
         fs::write(match_archive_path(file), body).expect("写归档");
+    }
+
+    /// IR2-H-11：导出快照是独立的值——取完即可放锁，存储照常写入（落库 / 滚动归档），
+    /// 锁外拼出的全量与取快照那一刻的 `all_records(true)` 一致：之后追加的活动集记录与归档行都不进来。
+    #[test]
+    fn export_snapshot_resolves_without_the_store() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        fs::write(&file, "[]").expect("快照");
+        write_archive_lines(&file, 3);
+        let mut store = MatchStore::open(&file, opts());
+        store.append(&rec_json(10)).expect("写入");
+        // 活动集与归档同键：以活动集为准，只出一条
+        store.append(&rec_json(2)).expect("写入");
+        let keys = |recs: &[MatchRecord]| recs.iter().map(match_record_key).collect::<Vec<_>>();
+        let expected = keys(&store.all_records(true));
+        assert_eq!(
+            expected.len(),
+            4,
+            "归档 3 条（其中 1 条被活动集顶替）+ 活动集 2 条"
+        );
+        let snapshot = store.export_snapshot(true);
+        // 「导出进行中」：存储不被占着，照常落库、归档文件也在变
+        store.append(&rec_json(20)).expect("导出期间照常落库");
+        append_match_archive(
+            &match_archive_path(&file),
+            &[sanitize_match_record(&rec_json(5)).expect("清洗")],
+        )
+        .expect("归档追加");
+        let (records, error) = snapshot.into_records();
+        assert!(error.is_none());
+        assert_eq!(keys(&records), expected, "只含取快照那一刻的内容");
+        // 不含归档：就是活动集快照
+        let (active, error) = store.export_snapshot(false).into_records();
+        assert!(error.is_none());
+        assert_eq!(active.len(), 3);
     }
 
     /// B4-01：归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并

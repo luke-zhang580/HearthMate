@@ -235,8 +235,11 @@ fn rules_backed_counters_and_pools_fill_in() {
 ///
 /// 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
 /// 这里挑金标里的真实 Duo 局（`real-bg-duo-206605`，HearthSim CC0；B3-18 起取代退役的
-/// 合成 Duo 局 `battlegrounds-d309b204a999`），直接拿夹具的 `input.log` 当 `Power.log` 喂
-/// （`replay_log_file` 认夹具的小写文件名）。期望值取自同目录 `vm.json`。
+/// 合成 Duo 局 `battlegrounds-d309b204a999`），把夹具的 `input.log` 当 `Power.log` 喂。
+/// 期望值取自同目录 `vm.json`。
+///
+/// IR2-B-05：金标超 1 MiB 的文件改存 `.gz`，这份 10 MB 的日志现在是 `input.log.gz`——先解压到
+/// 临时会话目录（夹具目录里没有 Decks / Arena 兄弟日志，单独一份 Power.log 与原先等价）。
 #[test]
 fn battlegrounds_fixture_replays_into_bg_vm() {
     let fx = repo_root().join("fixtures/golden/power/real-bg-duo-206605");
@@ -244,7 +247,14 @@ fn battlegrounds_fixture_replays_into_bg_vm() {
     let cards = snapshot_cards(&tmp.path().join("cache"));
     let mut engine = Engine::new(cards, "zhCN", &rules_dir());
 
-    replay_log_file(&mut engine, &fx.join("input.log")).expect("重放战棋夹具");
+    let session = tmp.path().join("duo-session");
+    std::fs::create_dir_all(&session).expect("建会话目录");
+    let power_log = session.join("Power.log");
+    let gz = std::fs::read(fx.join("input.log.gz")).expect("读 input.log.gz");
+    let plain =
+        hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024).expect("解压战棋夹具");
+    std::fs::write(&power_log, plain).expect("写 Power.log");
+    replay_log_file(&mut engine, &power_log).expect("重放战棋夹具");
 
     let state = engine.state_snapshot();
     let bg = state.bg.as_ref().expect("bg 面板该有（NoBg 时恒 None）");

@@ -20,7 +20,7 @@
 //! 完整才整表替换（[`super::store::ArenaStore::bind_decoded_arena_deck`]），不完整挂起、
 //! 卡库就绪 / 刷新 / 切语言时重投（C2-03；TS `arenaDeckSync.ts:bindArenaQueueDeck`）。
 
-use hm_core::types::{ArenaDeckEntry, ArenaPick};
+use hm_core::types::{ArenaDeckEntry, ArenaPick, ArenaSideboardEntry};
 use indexmap::IndexMap;
 
 use super::store::RarityLookup;
@@ -90,17 +90,41 @@ pub struct ArenaDeckDecode {
     pub missing_dbfs: Vec<i64>,
     /// 有牌且全部映射上：只有这时才能当权威牌集整表替换（规格 N03 优先级 2）。
     pub complete: bool,
+    /// 备牌区（IR2-I-08）：主人与牌都查得到 cardId 的条目；查不到的跳过、不影响 `complete`
+    /// （主牌区照常整表替换，备牌区是附带信息，卡库追上后随下一次解码补齐）。
+    pub sideboards: Vec<ArenaSideboardEntry>,
 }
+
+/// 备牌区主人 → 「组卡时并入牌库」的份数（[`decode_arena_deckstring_full`] 的注入查询）。
+///
+/// 参数是主人的 cardId（查不到时 `None`）与 dbfId；只有 `deckModel.json` 里的 `merge` 类
+/// （指挥官贝阿特丽克丝）返回 `Some(份数)`，其余类型与未登记的主人返回 `None`。
+pub type SideboardMergeCopiesFn<'a> = &'a dyn Fn(Option<&str>, i64) -> Option<i64>;
 
 /// 竞技场开局码 → cardId × 张数（TS `decodeArenaDeckstring`，C2-03）。
 ///
-/// 解不开的码与空码都给「不完整」（不抛错）；只看主牌区，与 TS 同。注意 36.0 起竞技场可以选到带
-/// 备牌区的卡（改进计划 §3.5），这里不解备牌区——备牌区的牌是否进牌库按类型而定（见 hm-core
-/// `rules::deck_model` 的 merge / attached / separate），并入权威牌集要另做。
+/// 解不开的码与空码都给「不完整」（不抛错）。备牌区照样解出（IR2-I-08），但不知道哪些是
+/// 「组卡时并入牌库」类——要这一项用 [`decode_arena_deckstring_full`]。
 #[must_use]
 pub fn decode_arena_deckstring(
     code: &str,
     card_id_of: &dyn Fn(i64) -> Option<String>,
+) -> ArenaDeckDecode {
+    decode_arena_deckstring_full(code, card_id_of, &|_, _| None)
+}
+
+/// [`decode_arena_deckstring`] + 备牌区类型（IR2-I-08）。
+///
+/// 36.0 起竞技场可以选到带备牌区的卡（改进计划 §3.5：E.T.C. 的乐队、奇利亚斯豪华版 3000 的模块、
+/// 指挥官贝阿特丽克丝的并入随从、下水道之王的违禁野兽），此前开局码的备牌区段整段丢弃，竞技场页
+/// 牌表与悬浮层记牌（tracker 按 `deckModel.json` 处理备牌区）口径不一。备牌区单列在
+/// [`ArenaDeckDecode::sideboards`]，**不**并进主牌区的 `slots`——主牌区是选牌评分、重抽守卫与
+/// 侧车权威牌集比对的对象，侧车 `m_draftDeck` 是否带备牌区还待真机核实（⏳）。
+#[must_use]
+pub fn decode_arena_deckstring_full(
+    code: &str,
+    card_id_of: &dyn Fn(i64) -> Option<String>,
+    merge_copies_of: SideboardMergeCopiesFn<'_>,
 ) -> ArenaDeckDecode {
     let Ok(def) = hm_core::deckstring::decode_deckstring(code) else {
         return ArenaDeckDecode::default();
@@ -121,6 +145,33 @@ pub fn decode_arena_deckstring(
         }
     }
     out.complete = out.total_cards > 0 && out.missing_dbfs.is_empty();
+    for sb in &def.sideboards {
+        let n = sb.count.min(30);
+        if n <= 0 {
+            continue;
+        }
+        let owner = card_id_of(sb.owner).filter(|id| !id.is_empty());
+        let (Some(owner_card_id), Some(card_id)) = (
+            owner.clone(),
+            card_id_of(sb.card).filter(|id| !id.is_empty()),
+        ) else {
+            continue;
+        };
+        let merge_copies = merge_copies_of(owner.as_deref(), sb.owner);
+        match out
+            .sideboards
+            .iter_mut()
+            .find(|e| e.owner_card_id == owner_card_id && e.card_id == card_id)
+        {
+            Some(existing) => existing.count = (existing.count + n).min(30),
+            None => out.sideboards.push(ArenaSideboardEntry {
+                owner_card_id,
+                card_id,
+                count: n,
+                merge_copies,
+            }),
+        }
+    }
     out
 }
 
@@ -293,6 +344,89 @@ mod tests {
         assert_eq!(got.mapped_cards, 3);
         assert!(!decode_arena_deckstring("not a deck", &full).complete);
         assert!(!decode_arena_deckstring("", &full).complete);
+    }
+
+    /// IR2-I-08：开局码的备牌区不再整段丢弃——E.T.C. 的三张乐队成员、贝阿特丽克丝的并入随从都解出来，
+    /// 单列在 `sideboards`（不并进主牌区 `slots`，完整性照旧只看主牌区）；并入类带份数。
+    #[test]
+    fn deckstring_decode_keeps_sideboards_apart_from_main_slots() {
+        use hm_core::deckstring::SideboardCard;
+        let code = hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            cards: vec![(90749, 1), (126621, 1), (2, 2)],
+            heroes: vec![7],
+            format: 2,
+            sideboards: vec![
+                SideboardCard {
+                    card: 11,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 12,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 13,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 21,
+                    owner: 126621,
+                    count: 1,
+                },
+            ],
+        })
+        .expect("编码带备牌区的码");
+        let ids = |dbf: i64| -> Option<String> {
+            Some(match dbf {
+                90749 => "ETC_080".to_string(),
+                126621 => "JAIL_397".to_string(),
+                other => format!("C{other}"),
+            })
+        };
+        let merge = |owner: Option<&str>, _dbf: i64| (owner == Some("JAIL_397")).then_some(10);
+        let got = decode_arena_deckstring_full(&code, &ids, &merge);
+        assert!(got.complete, "主牌区全部映射上");
+        assert_eq!(got.total_cards, 4, "备牌区不计入主牌区张数");
+        assert!(
+            got.slots
+                .iter()
+                .all(|e| !["C11", "C12", "C13", "C21"].contains(&e.card_id.as_str())),
+            "备牌区不并进主牌区：{:?}",
+            got.slots
+        );
+        let band: Vec<&str> = got
+            .sideboards
+            .iter()
+            .filter(|e| e.owner_card_id == "ETC_080")
+            .map(|e| e.card_id.as_str())
+            .collect();
+        assert_eq!(band, ["C11", "C12", "C13"], "E.T.C. 的乐队三张都在");
+        assert!(got
+            .sideboards
+            .iter()
+            .filter(|e| e.owner_card_id == "ETC_080")
+            .all(|e| e.merge_copies.is_none()));
+        let beatrix = got
+            .sideboards
+            .iter()
+            .find(|e| e.owner_card_id == "JAIL_397")
+            .expect("贝阿特丽克丝的并入随从");
+        assert_eq!(
+            (beatrix.card_id.as_str(), beatrix.merge_copies),
+            ("C21", Some(10))
+        );
+        // 不注入类型查询的旧入口：备牌区照样解出，只是不知道份数
+        let plain = decode_arena_deckstring(&code, &ids);
+        assert_eq!(plain.sideboards.len(), 4);
+        assert!(plain.sideboards.iter().all(|e| e.merge_copies.is_none()));
+        // 备牌区的牌卡库还查不到：跳过该条，主牌区完整性不受影响
+        let no_band = |dbf: i64| (!(11..=13).contains(&dbf)).then(|| ids(dbf)).flatten();
+        let partial = decode_arena_deckstring_full(&code, &no_band, &merge);
+        assert!(partial.complete);
+        assert_eq!(partial.sideboards.len(), 1);
     }
 
     #[derive(Debug)]

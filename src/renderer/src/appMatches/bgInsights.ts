@@ -98,7 +98,7 @@ function renderDuoHeroes(duo: BgBucket): void {
 
 /**
  * 战棋统计卡里的 Duo 汇总：4 队、名次 1–4、以前二为胜（B3-11）；没有 Duo 局时隐藏。
- * `duo` 是摘要的 `bgDuo`，摘要未到时由调用方按本地记录算（shared/matchInsights.bgBucketFromRecords）。
+ * `duo` 是摘要的 `bgDuo`（IR2-A-01 起只读摘要；摘要未到时整张战棋统计卡收起）。
  */
 export function renderBgDuoOverview(duo: BgBucket | undefined): void {
   const block = q('#matches-bg-duo');

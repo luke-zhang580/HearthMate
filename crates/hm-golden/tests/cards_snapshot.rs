@@ -1,6 +1,6 @@
 //! 内置卡库快照对拍（自建夹具）。
 //!
-//! `npm run dump-golden` 没有导出卡库域（它只在 `MANIFEST.json` 里记了快照的 build
+//! 归档前的 TS 导出器没有导出卡库域（它只在 `MANIFEST.json` 里记了快照的 build
 //! 与卡数），所以这一组夹具由本包现场产生：
 //!
 //! ```text
@@ -67,7 +67,7 @@ fn bundled_snapshot_header_matches_fixture() {
     );
 }
 
-/// 快照 build 与 `MANIFEST.json` 里 dump-golden 记录的一致——
+/// 快照 build 与 `MANIFEST.json` 里记录的一致——
 /// 两边对不上说明金标与随包快照来自不同版本，后续所有卡库相关断言都不可信。
 #[test]
 fn bundled_snapshot_build_matches_manifest() {

@@ -4,16 +4,8 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum } from '../shared/format.js';
-import { isBattlegroundsType } from '../../../shared/matches.js';
-import {
-  bgBucketFromRecords,
-  bgPlaceHeadline,
-  isBattlegroundsDuoType,
-  summaryBgGames,
-  wlMatches,
-} from '../../../shared/matchInsights.js';
+import { bgPlaceHeadline, summaryBgGames } from '../../../shared/matchInsights.js';
 import { bgHeadlineSub } from './charts.js';
-import { wlOf, monthKey } from './filters.js';
 import { cssVarColor } from './ui.js';
 
 /**
@@ -73,11 +65,14 @@ function sharePalette(): {
 /**
  * 离屏 canvas 绘制 900×500 战绩分享图（底色/强调色跟随当前皮肤）。
  *
- * IR-H2-04（用户拍板：战棋拆出总胜负）：场次 / 胜率 / 分职业 / 月度趋势只算非战棋局（摘要同口径，
- * 本地回退先滤掉战棋）；有战棋局时右上另起一块写战棋场均名次 + 前四率（只打 Duo 时写前二率）与样本局数。
+ * IR-H2-04（用户拍板：战棋拆出总胜负）：场次 / 胜率 / 分职业 / 月度趋势只算非战棋局（摘要同口径）；
+ * 有战棋局时右上另起一块写战棋场均名次 + 前四率（只打 Duo 时写前二率）与样本局数。
  * 只有战棋局时胜负两块写「—」。
+ *
+ * IR2-A-01：只画摘要（全量口径）。旧实现摘要未到时按已加载页（最近 200 × n 局）现算，把局部数字
+ * 当全量写进日期范围与前 5 职业、图面无任何提示；现在摘要就绪前「分享」按钮禁用（`matchesSummaryReady`）。
  */
-export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSummary): string {
+export function buildShareImageDataUrl(summary: MatchSummary): string {
   const W = SHARE_W;
   const H = SHARE_H;
   const canvas = document.createElement('canvas');
@@ -110,44 +105,22 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.font = f(20, 600);
   ctx.fillText('HearthMate', 48, 64);
 
-  const wlRecs = wlMatches(recs);
-  const local = wlOf(wlRecs);
-  const w = summary?.w ?? local.w;
-  const l = summary?.l ?? local.l;
-  const tied = summary?.tied ?? local.tied;
-  const total = summary?.total ?? local.total;
+  const { w, l, tied, total } = summary;
   const rate = w + l ? Math.round((w / (w + l)) * 100) : 0;
-  // 战棋：摘要有就用摘要的两个桶（全量），否则按本地已加载记录现算（同 charts.ts 的回退口径）
-  const bgRecs = recs.filter((m) => isBattlegroundsType(m.gameType));
-  const bgGames = summary ? summaryBgGames(summary) : bgRecs.length;
-  const bgHead = summary
-    ? bgPlaceHeadline(summary.bg, summary.bgDuo)
-    : bgPlaceHeadline(
-        bgBucketFromRecords(
-          bgRecs.filter((m) => !isBattlegroundsDuoType(m.gameType)),
-          8,
-        ),
-        bgBucketFromRecords(
-          bgRecs.filter((m) => isBattlegroundsDuoType(m.gameType)),
-          4,
-        ),
-      );
+  // 战棋：摘要的单人 / Duo 两个桶（全量）
+  const bgGames = summaryBgGames(summary);
+  const bgHead = bgPlaceHeadline(summary.bg, summary.bgDuo);
   const bgOnly = !total && bgGames > 0;
   let rangeText = t('share.noData');
-  const firstTs = summary?.firstTs;
-  const lastTs = summary?.lastTs;
-  if ((firstTs != null && lastTs != null) || recs.length) {
-    const times =
-      firstTs != null && lastTs != null
-        ? [firstTs, lastTs]
-        : recs.map((m) => m.ts).sort((a, b) => a - b);
+  const { firstTs, lastTs } = summary;
+  if (firstTs != null && lastTs != null) {
     const fmtD = (ts: number) =>
       new Date(ts).toLocaleDateString(liveState()?.lang ?? 'zh-CN', {
         year: 'numeric',
         month: 'short',
         day: 'numeric',
       });
-    rangeText = fmt('share.range', { from: fmtD(times[0]!), to: fmtD(times[times.length - 1]!) });
+    rangeText = fmt('share.range', { from: fmtD(firstTs), to: fmtD(lastTs) });
   }
   // 日期范围（§5.5：12）
   ctx.fillStyle = muted;
@@ -216,19 +189,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.font = f(16, 600);
   ctx.fillText(t('share.byClass'), 48, 270);
 
-  const localByClass: Record<string, MatchSummaryBucket> = Object.create(null) as Record<
-    string,
-    MatchSummaryBucket
-  >;
-  for (const m of wlRecs) {
-    const k = m.myClass || '_';
-    const bucket = (localByClass[k] ??= { w: 0, l: 0, tied: 0, total: 0 });
-    bucket.total++;
-    if (m.result === 'WON') bucket.w++;
-    else if (m.result === 'LOST') bucket.l++;
-    else if (m.result === 'TIED') bucket.tied++;
-  }
-  const topClasses = Object.entries(summary?.byClass ?? localByClass)
+  const topClasses = Object.entries(summary.byClass)
     .sort((a, b) => b[1].total - a[1].total)
     .slice(0, 5);
   let y = 292;
@@ -268,19 +229,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.font = f(16, 600);
   ctx.fillText(t('share.trend'), 580, 270);
 
-  const localByMonth: Record<string, MatchSummaryBucket> = Object.create(null) as Record<
-    string,
-    MatchSummaryBucket
-  >;
-  for (const m of wlRecs) {
-    const k = monthKey(m.ts);
-    const bucket = (localByMonth[k] ??= { w: 0, l: 0, tied: 0, total: 0 });
-    bucket.total++;
-    if (m.result === 'WON') bucket.w++;
-    else if (m.result === 'LOST') bucket.l++;
-    else if (m.result === 'TIED') bucket.tied++;
-  }
-  const monthStats = summary?.months ?? localByMonth;
+  const monthStats = summary.months;
   const months = Object.keys(monthStats).sort().slice(-8);
   const maxN = Math.max(...months.map((k) => monthStats[k]!.total), 1);
   const barW = 28;

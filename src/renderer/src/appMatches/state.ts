@@ -42,6 +42,8 @@ export const st = {
   matchesSummarySeq: 0,
   matchesSummaryRetryTimer: null as number | null,
   matchesSummaryRetryDelayMs: 1000,
+  /** 摘要请求失败、退避重试中的筛选键（IR2-A-01）：与当前筛选键相同时界面写「统计暂不可用」；成功即清 */
+  matchesSummaryFailedKey: '',
   matchesKey: '',
   matchesLoaded: false,
   matchesLastResult: '',

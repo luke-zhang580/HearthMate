@@ -150,7 +150,7 @@ use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
     classify_match_write_failure, counts_toward_attempts, enqueue_pending_sidecar_enrichment,
     partition_sidecar_enrichment, pending_match_key, rank_for_format, revive_parked_matches,
-    should_enqueue_sidecar_enrichment, sidecar_enrich_kind, stamp_sidecar_enrichment,
+    should_enqueue_sidecar_enrichment, sidecar_enrich_kind_for, stamp_sidecar_enrichment,
     FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill,
     PendingMatchWrite, PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
     MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
@@ -950,6 +950,9 @@ pub struct Stores {
     /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
     /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
     cards_locale: AtomicU8,
+    /// 随包 `rules/deckModel.json`（IR2-I-08：竞技场开局码的备牌区类型，只取「组卡时并入牌库」的份数）。
+    /// 第一次解竞技场开局码时装一次，之后只读；不是锁，不进锁序表。
+    arena_deck_model: std::sync::OnceLock<hm_core::rules::deck_model::DeckModelTables>,
 }
 
 /// 卡库语言 → [`Stores::cards_locale`] 的编码（0 = 未设，按调用方参数）。
@@ -1368,6 +1371,7 @@ impl Stores {
             net_health,
             cn_fallback: CnCardsFallback::new(),
             cn_fallback_enabled: AtomicBool::new(settings.cn_cards_fallback),
+            arena_deck_model: std::sync::OnceLock::new(),
         })
     }
 
@@ -2015,8 +2019,15 @@ impl Stores {
     }
 
     /// 结束不足补录窗口且缺分数的对局登记进补录队列（TS `rememberPendingSidecarEnrichment`）。
+    ///
+    /// IR2-I-02：只有战棋（补 MMR）与天梯标准 / 狂野局（补段位）登记；竞技场 / 休闲 / 乱斗 /
+    /// 好友 / 幻变…没有可补的分数，不排队（旧实现一律按段位排队，5 分钟内补写此刻的天梯徽章）。
     fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
-        let kind = sidecar_enrich_kind(record.game_type.as_deref());
+        let Some(kind) =
+            sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref())
+        else {
+            return;
+        };
         if !should_enqueue_sidecar_enrichment(
             record.ts,
             now,
@@ -2205,14 +2216,19 @@ impl Stores {
                 };
             }
         };
-        // 2. 竞技场模式回写（冷启动 catchup 同样回写；setCurrentMode 按对局时间定位轮次）
+        // 2. 竞技场模式回写（冷启动 catchup 同样回写；setCurrentMode 按对局时间定位轮次）；
+        //    随后把各轮胜负固化进轮次（IR2-I-05：活动集滚动归档后旧轮次不再变成 0-0）
         let game_type = record.game_type.as_deref();
         if let Some(mode) = arena_mode_from_game_type(game_type) {
             if self.with_arena(|a| a.set_current_mode(mode, Some(record.ts))) {
                 self.bump_arena_revision();
             }
+            if self.settle_arena_run_tallies() {
+                self.bump_arena_revision();
+            }
         }
-        // 3. 版本号：竞技场 W/L 来自全历史战绩，同模式的后续比赛也要让页面重新取数
+        // 3. 版本号：竞技场 W/L 由活动集现算、与轮次里的固化快照取大（IR2-I-05），
+        //    同模式的后续比赛也要让页面重新取数
         self.bump_matches_revision();
         self.bump_arena_revision();
         // 4. 写路径已恢复：暂停重试的条目重新入队，下一拍重投（IR-C-01）
@@ -2414,12 +2430,34 @@ impl Stores {
         changed || flushed
     }
 
-    /// 开局码按当前卡库解码（dbfId → cardId）。
+    /// 随包卡组模型表（`rules/deckModel.json`，IR2-I-08）；读不到按空表（备牌区照样解出，只是不知道份数）。
+    fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
+        self.arena_deck_model.get_or_init(|| {
+            let file = self.paths.bundled_data.join("rules").join("deckModel.json");
+            let value = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or(Value::Null);
+            hm_core::rules::deck_model::from_value(&value)
+        })
+    }
+
+    /// 开局码按当前卡库解码（dbfId → cardId）；备牌区按随包卡组模型表标出「组卡时并入牌库」的份数
+    /// （IR2-I-08，此前备牌区整段丢弃）。
     fn decode_arena_code(&self, code: &str) -> hm_data::arena::ArenaDeckDecode {
+        use hm_core::rules::deck_model::SideboardKind;
+        let model = self.arena_deck_model();
+        let merge_copies =
+            |owner: Option<&str>, owner_dbf: i64| match model.sideboard_kind(owner, owner_dbf) {
+                Some(SideboardKind::Merge { copies }) => Some(copies),
+                _ => None,
+            };
         self.with_cards(|db| {
-            hm_data::arena::decode_arena_deckstring(code, &|dbf| {
-                db.get_by_dbf(dbf).map(|c| c.id.clone())
-            })
+            hm_data::arena::decode_arena_deckstring_full(
+                code,
+                &|dbf| db.get_by_dbf(dbf).map(|c| c.id.clone()),
+                &merge_copies,
+            )
         })
     }
 
@@ -3271,17 +3309,16 @@ impl Stores {
         lock_or_recover(&self.memo).arena_runs_builds
     }
 
-    /// 轮次行 + 重抽整副排序（WP-4D：进行中轮次处于重抽时，与该行同一份统计表口径）。
-    fn build_arena_run_rows(
+    /// 各轮（`runs` 须已按开始时间排好）在**活动集**里现算的 W/L 记账，与 `runs` 等长。
+    ///
+    /// 锁内只投影竞技场局的四列（IR-C-15，B4-02 同类漏网）：旧实现 `list()` 深拷贝整个活动集
+    /// （含出牌 / 时间轴，2000 条约 12 MB），任何模式落库后的下一帧都在 matches 锁内复制一次。
+    /// 归轮是开局码指纹优先（D3 / CR-23），时间窗只兜底。
+    fn arena_run_records(
         &self,
-        cloud_enabled: bool,
-    ) -> (Vec<Value>, Option<hm_core::types::ArenaRedraftVM>) {
+        runs: &[hm_core::types::ArenaRun],
+    ) -> Vec<hm_data::arena::runs::ArenaRunRecord> {
         use hm_data::arena::runs as runs_mod;
-        use hm_data::arena_pick_score as score_mod;
-        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
-        if runs.is_empty() {
-            return (Vec::new(), None);
-        }
         /// 归轮要的四列（IR-C-15）。
         struct ArenaMatchRow {
             ts: i64,
@@ -3289,8 +3326,6 @@ impl Stores {
             result: String,
             deck_code: Option<String>,
         }
-        // 锁内只投影竞技场局的四列（IR-C-15，B4-02 同类漏网）：旧实现 `list()` 深拷贝整个活动集
-        // （含出牌 / 时间轴，2000 条约 12 MB），任何模式落库后的下一帧都在 matches 锁内复制一次
         let rows: Vec<ArenaMatchRow> = self.with_matches(|m| {
             m.records()
                 .iter()
@@ -3312,8 +3347,7 @@ impl Stores {
                 deck_code: r.deck_code.as_deref(),
             })
             .collect();
-        // D3：开局码指纹优先归轮（CR-23），时间窗只兜底。同一串码在轮次表与战绩里反复出现，
-        // 按码记忆化（本次构建内有效；外层整份结果另有 revision 记忆化）
+        // 同一串码在轮次表与战绩里反复出现，按码记忆化（本次构建内有效；外层整份结果另有 revision 记忆化）
         let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
             std::cell::RefCell::default();
         let fingerprint_of = |code: &str| -> Option<String> {
@@ -3324,7 +3358,59 @@ impl Stores {
             fp_memo.borrow_mut().insert(code.to_string(), fp.clone());
             fp
         };
-        let grouped = runs_mod::group_arena_matches_by_run(&runs, &refs, Some(&fingerprint_of));
+        runs_mod::group_arena_matches_by_run(runs, &refs, Some(&fingerprint_of))
+            .iter()
+            .zip(runs)
+            .map(|(window, run)| runs_mod::arena_run_record_from_matches(run.mode, window))
+            .collect()
+    }
+
+    /// 竞技场对局落库后把各轮的胜负固化进轮次（IR2-I-05）。返回是否改了任何一轮。
+    ///
+    /// 竞技场页的 W/L 原先只从活动集（最近 2000 局、各模式合计）现算，轮次本身不存胜负；轮次保留
+    /// 500 轮，较早轮次的对局滚进归档后就显示 0-0、赛制被重判为普通竞技场。每局竞技场落库时对局都
+    /// 还在活动集里，此刻现算的就是完整战绩：按 [`hm_data::arena::runs::arena_run_tally_update`]
+    /// 「只增不减」写入 `ArenaRun.tally`，取数时与现算取局数多的一份。
+    ///
+    /// 锁序：先 `arena`（取轮次快照）后 `matches`（投影），各自取完即放，再回 `arena` 逐轮写，
+    /// 不嵌套持锁。
+    fn settle_arena_run_tallies(&self) -> bool {
+        use hm_data::arena::runs as runs_mod;
+        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
+        if runs.is_empty() {
+            return false;
+        }
+        let records = self.arena_run_records(&runs);
+        let updates: Vec<(String, hm_core::types::ArenaRunTally)> = runs
+            .iter()
+            .zip(&records)
+            .filter_map(|(run, record)| {
+                runs_mod::arena_run_tally_update(run.tally.as_ref(), record)
+                    .map(|tally| (run.id.clone(), tally))
+            })
+            .collect();
+        if updates.is_empty() {
+            return false;
+        }
+        self.with_arena(|a| {
+            updates.into_iter().fold(false, |changed, (id, tally)| {
+                a.set_run_tally(&id, tally) || changed
+            })
+        })
+    }
+
+    /// 轮次行 + 重抽整副排序（WP-4D：进行中轮次处于重抽时，与该行同一份统计表口径）。
+    fn build_arena_run_rows(
+        &self,
+        cloud_enabled: bool,
+    ) -> (Vec<Value>, Option<hm_core::types::ArenaRedraftVM>) {
+        use hm_data::arena::runs as runs_mod;
+        use hm_data::arena_pick_score as score_mod;
+        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
+        if runs.is_empty() {
+            return (Vec::new(), None);
+        }
+        let grouped = self.arena_run_records(&runs);
         // 锁序（A2-04 = C1-02）：先 `cards` 后 `cloud_state`，与 `build_arena_offer` 同向。
         // 旧实现反过来取，两边各遇一个排队写者（卡库提交 / 每帧的 cloud_state 写）即四方死锁
         let cards = self.cards_read();
@@ -3350,8 +3436,10 @@ impl Stores {
         };
         let mut out = Vec::with_capacity(runs.len());
         let mut redraft: Option<hm_core::types::ArenaRedraftVM> = None;
-        for (run, window) in runs.iter().zip(grouped.iter()) {
-            let record = runs_mod::arena_run_record_from_matches(run.mode, window);
+        for (run, computed) in runs.iter().zip(grouped) {
+            // IR2-I-05：活动集滚动归档后现算会变少甚至 0-0，与固化快照取局数多的一份
+            let record =
+                runs_mod::arena_run_record_with_tally(run.mode, computed, run.tally.as_ref());
             // 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断；W-L 判色与赛季分列共用这一份
             let format = hm_data::arena::season::arena_run_format(
                 run.mode.or(record.observed_mode),
@@ -3423,6 +3511,37 @@ impl Stores {
                     _ => None,
                 })
                 .unwrap_or_default();
+            // 固化快照只是取数口径的输入（IR2-I-05），行上给的是合并后的 wins / losses
+            row.remove("tally");
+            // 备牌区（IR2-I-08）：只列主人仍在这一轮牌表里的条目（重抽换掉主人后开局码留下的
+            // 备牌区不再展示），补卡名 / 费用 / 主人名给竞技场页直接画
+            row.remove("sideboards");
+            let sideboards: Vec<Value> = run
+                .sideboards
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter(|sb| rows.iter().any(|p| p.card_id == sb.owner_card_id))
+                .map(|sb| {
+                    let card = cards.get(&sb.card_id);
+                    let owner = cards.get(&sb.owner_card_id);
+                    let mut entry = json!({
+                        "ownerCardId": sb.owner_card_id,
+                        "ownerName": owner.map_or_else(|| sb.owner_card_id.clone(), |c| c.name.clone()),
+                        "cardId": sb.card_id,
+                        "name": card.map_or_else(|| sb.card_id.clone(), |c| c.name.clone()),
+                        "cost": card.map_or(0, |c| c.cost),
+                        "count": sb.count,
+                    });
+                    if let Some(copies) = sb.merge_copies {
+                        entry["mergeCopies"] = json!(copies);
+                    }
+                    entry
+                })
+                .collect();
+            if !sideboards.is_empty() {
+                row.insert("sideboards".to_string(), Value::Array(sideboards));
+            }
             if let Some(name) = run
                 .hero_card_id
                 .as_deref()
@@ -3719,7 +3838,7 @@ impl Stores {
 
     /// `clear-matches` 的事务体（TS `runClearMatchesAfterFlush` + `runClearMatches`）。
     ///
-    /// 顺序：冲刷重试队列 → 备份 `matches.json` / WAL → `clear_all`（含 journal 回滚）
+    /// 顺序：冲刷重试队列 → 标准备份包（唯一的用户可见备份，IR2-I-06）→ `clear_all`（含 journal 回滚）
     /// → 丢弃内存挂起队列 → 抬 `matchesRevision` / `arenaRevision`。
     #[must_use]
     pub fn clear_matches(&self) -> hm_data::matches::clear::ClearMatchesResult {
@@ -3761,9 +3880,12 @@ impl Stores {
                         return out;
                     }
                 };
+                // IR2-I-06：备份包就是唯一的用户可见备份——不再在 userData 根目录另写旧式快照 / WAL
+                // 副本（永不修剪、且与「撤销」恢复的不是同一份），结果里的备份路径即此包
                 let mut out = clear_mod::run_clear_matches(
                     &file,
                     now,
+                    Some(undo.as_path()),
                     || {
                         // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
                         self.with_matches(|m| {
@@ -7495,6 +7617,93 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(run.deck.map(|d| d.len()), Some(1));
     }
 
+    /// IR2-I-08：竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
+    /// 按随包 deckModel.json 标出并入份数；主牌区不混进备牌区的牌；轮次行给竞技场页补好卡名 / 主人名。
+    /// 旧实现只解主牌区，备牌区整段丢弃。
+    #[test]
+    fn arena_opening_code_sideboards_reach_the_run_and_the_row() {
+        use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "ETC_080", "dbfId": 90749, "name": "乐队经理", "cost": 3, "rarity": "LEGENDARY" },
+                { "id": "JAIL_397", "dbfId": 126621, "name": "贝阿特丽克丝", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "rarity": "FREE" },
+                { "id": "SB_DRUM", "dbfId": 900001, "name": "鼓手", "cost": 2, "rarity": "FREE" },
+                { "id": "SB_GUITAR", "dbfId": 900002, "name": "吉他手", "cost": 3, "rarity": "FREE" },
+                { "id": "SB_MINI", "dbfId": 900003, "name": "小随从", "cost": 2, "rarity": "FREE" }
+            ]),
+        );
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:9"), Some(100), false);
+        });
+        let code = encode_deckstring(&DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(90749, 1), (126621, 1), (315, 2)],
+            sideboards: vec![
+                SideboardCard {
+                    card: 900001,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900002,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900003,
+                    owner: 126621,
+                    count: 1,
+                },
+            ],
+        })
+        .expect("编码带备牌区的码");
+        assert!(s.bind_arena_queue_deck("9", &code));
+        let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
+        let mut deck: Vec<String> = run
+            .deck
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.card_id)
+            .collect();
+        deck.sort();
+        assert_eq!(
+            deck,
+            ["CS2_029", "ETC_080", "JAIL_397"],
+            "主牌区不混进备牌区的牌"
+        );
+        let sideboards = run.sideboards.clone().expect("备牌区落到轮次上");
+        let merge_of = |card: &str| {
+            sideboards
+                .iter()
+                .find(|e| e.card_id == card)
+                .map(|e| (e.owner_card_id.clone(), e.merge_copies))
+        };
+        assert_eq!(merge_of("SB_DRUM"), Some(("ETC_080".to_string(), None)));
+        assert_eq!(merge_of("SB_GUITAR"), Some(("ETC_080".to_string(), None)));
+        assert_eq!(
+            merge_of("SB_MINI"),
+            Some(("JAIL_397".to_string(), Some(10))),
+            "贝阿特丽克丝按 deckModel.json 并入 ×10"
+        );
+        let (rows, _redraft) = s.build_arena_run_rows(false);
+        let row_sideboards = rows[0]["sideboards"].as_array().expect("行上带备牌区");
+        assert_eq!(row_sideboards.len(), 3);
+        let mini = row_sideboards
+            .iter()
+            .find(|e| e["cardId"] == json!("SB_MINI"))
+            .expect("并入随从");
+        assert_eq!(mini["name"], json!("小随从"));
+        assert_eq!(mini["ownerName"], json!("贝阿特丽克丝"));
+        assert_eq!(mini["mergeCopies"], json!(10));
+        assert_eq!(mini["cost"], json!(2));
+    }
+
     /// C2-10：一次性修复（卡库未就绪的重放）里读不到稀有度的轮次，卡库就绪后补做传说团队
     /// 预览折叠（A-22）。旧实现从不调 `set_rarity_of`，三张预览各记一次选牌、永不折叠。
     #[test]
@@ -7739,5 +7948,105 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
         assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
+    }
+
+    /// IR2-I-05：竞技场轮次胜负在落库时固化进轮次；活动集滚动归档（2000 局上限）之后，
+    /// 较早轮次仍是原战绩、赛制不变（修前现算只读活动集：0-0，模式未知时被重判为普通竞技场）。
+    #[test]
+    fn arena_run_record_survives_rolling_archive() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let now = hm_data::clock::system_now_ms();
+        let hour = 3_600_000;
+        let codes = [
+            deck_code(vec![(315, 2), (1007, 2)]),
+            deck_code(vec![(315, 1), (1007, 1)]),
+            deck_code(vec![(315, 2), (1007, 1)]),
+        ];
+        let landed: Vec<serde_json::Value> = {
+            let s = open(dir.path());
+            s.with_arena(|a| {
+                for (i, code) in codes.iter().enumerate() {
+                    let n = i as i64;
+                    a.begin_run(
+                        Some(&format!("draft:{}", i + 1)),
+                        Some(now - (30 - 10 * n) * hour),
+                        false,
+                    );
+                    a.note_queued_arena_deck_code(&(i + 1).to_string(), code);
+                }
+            });
+            // 第 1 轮地下竞技场 2-1，第 2 轮普通 1-2，第 3 轮普通 3-0
+            let games: [(usize, &str, [&str; 3]); 3] = [
+                (0, "GT_UNDERGROUND_ARENA", ["WON", "LOST", "WON"]),
+                (1, "GT_ARENA", ["LOST", "WON", "LOST"]),
+                (2, "GT_ARENA", ["WON", "WON", "WON"]),
+            ];
+            for (run, game_type, results) in games {
+                for (k, result) in results.iter().enumerate() {
+                    let ts = now - (30 - 10 * run as i64) * hour + (k as i64 + 1) * 60_000;
+                    let mut rec = record(ts);
+                    rec["gameType"] = json!(game_type);
+                    rec["result"] = json!(result);
+                    rec["deckCode"] = json!(codes[run]);
+                    assert!(s.on_match(&rec, false).appended);
+                }
+            }
+            let tallies: Vec<Option<hm_core::types::ArenaRunTally>> = s.with_arena(|a| {
+                hm_data::arena::runs::sort_arena_runs_chronologically(a.list())
+                    .into_iter()
+                    .map(|r| r.tally)
+                    .collect()
+            });
+            assert_eq!(
+                tallies[0],
+                Some(hm_core::types::ArenaRunTally {
+                    normal_wins: 0,
+                    normal_losses: 0,
+                    underground_wins: 2,
+                    underground_losses: 1,
+                }),
+                "落库即固化分账"
+            );
+            s.flush_dirty();
+            s.with_matches(|m| m.list())
+                .iter()
+                .map(|r| serde_json::to_value(r).expect("序列化"))
+                .collect()
+        };
+        assert_eq!(landed.len(), 9);
+        // 之后又打了 2000 局天梯：写成快照（省掉 2000 次 WAL fsync），重开时 open 的滚动归档
+        // 把最旧的 9 局竞技场挪进归档——与运行期逐局滚出是同一个 trim_to_cap
+        let mut all = landed;
+        all.extend((0..2000).map(|i| record(now + i)));
+        std::fs::write(
+            dir.path().join("matches.json"),
+            serde_json::to_string(&serde_json::Value::Array(all)).expect("json"),
+        )
+        .expect("写快照");
+        let _ = std::fs::remove_file(dir.path().join("matches.json.wal"));
+        let s = open(dir.path());
+        assert_eq!(s.with_matches(|m| m.len()), 2000, "活动集只留最近 2000 局");
+        assert_eq!(
+            s.with_matches(|m| m.archived_count()),
+            9,
+            "竞技场 9 局已滚进归档"
+        );
+        let (rows, _redraft) = s.build_arena_run_rows(false);
+        assert_eq!(rows.len(), 3);
+        let wl = |i: usize| (rows[i]["wins"].clone(), rows[i]["losses"].clone());
+        assert_eq!(
+            wl(0),
+            (json!(2), json!(1)),
+            "第 1 轮仍是 2-1：{:?}",
+            rows[0]
+        );
+        assert_eq!(wl(1), (json!(1), json!(2)));
+        assert_eq!(wl(2), (json!(3), json!(0)));
+        assert_eq!(
+            rows[0]["format"],
+            json!("underground"),
+            "赛制不被重判为普通竞技场"
+        );
+        assert!(rows[0].get("tally").is_none(), "行上只给合并后的胜负");
     }
 }

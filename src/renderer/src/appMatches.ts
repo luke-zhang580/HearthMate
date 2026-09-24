@@ -18,16 +18,17 @@ import {
   mergeRefreshedMatchPage,
   replayArrowTarget,
 } from '../../shared/matches.js';
-import { summaryBgGames, wlMatches } from '../../shared/matchInsights.js';
+import { summaryBgGames } from '../../shared/matchInsights.js';
 import { host, st, hooks, setHost, type AppMatchesHost } from './appMatches/state.js';
 import {
-  wlOf,
   matchRecordKey,
   filteredMatches,
   matchFilterQuery,
   matchFilterKey,
   cancelMatchSummaryRetry,
   includeArchivedSelected,
+  readyMatchSummary,
+  matchSummaryFailed,
   refreshMatchSummary,
   refreshMatchFilters,
 } from './appMatches/filters.js';
@@ -88,6 +89,14 @@ export function getMatchesCache(): MatchRecord[] {
 /** 当前摘要对应的筛选键（卡组页对阵分布指纹用；R-15） */
 export function getMatchesSummaryKey(): string {
   return st.matchesSummaryKey;
+}
+
+/**
+ * 当前筛选的摘要是否已到（IR2-A-01）：分享图只画摘要（全量口径），摘要就绪前「分享」按钮禁用，
+ * 免得把已加载页的局部数字当全量写进图里。
+ */
+export function matchesSummaryReady(): boolean {
+  return readyMatchSummary() != null;
 }
 
 export function onStreamerMatchesOptimistic(): void {
@@ -268,6 +277,29 @@ function renderMatchMetrics(wl: {
   }
 }
 
+/**
+ * 摘要缺席时的指标卡①②（IR2-A-01）：胜率与场次写「—」并带 `loading` 类，场次副行写
+ * 「统计加载中…」/「统计暂不可用，正在重试」；不按已加载记录现算。
+ */
+function renderMatchMetricsPending(failed: boolean): void {
+  const note = t(failed ? 'matches.summaryUnavailable' : 'matches.summaryLoading');
+  const wrEl = q('#winrate');
+  if (wrEl) {
+    wrEl.textContent = '—';
+    wrEl.className = 'value winrate empty loading';
+    setTip(wrEl, note);
+  }
+  q('#winrate-sub')?.replaceChildren();
+  const games = q('#matches-games');
+  if (games) {
+    games.textContent = '—';
+    games.className = 'value empty loading';
+    setTip(games, t(matchesScopeHintKey()));
+  }
+  const gamesSub = q('#matches-games-sub');
+  if (gamesSub) gamesSub.textContent = note;
+}
+
 /** 结果列：胜 / 负 / 平永远带字（§3.6）；战棋写名次，第 1 名加星 */
 function fillResultCell(td: HTMLTableCellElement, m: MatchRecord, isBg: boolean): void {
   if (isBg && m.bgPlace != null) {
@@ -297,7 +329,7 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const more = q<HTMLButtonElement>('#btn-matches-more');
   const filtered = filteredMatches();
   const recs = [...filtered].reverse();
-  const summary = st.matchesSummaryKey === matchFilterKey() ? st.matchesSummary : null;
+  const summary = readyMatchSummary();
   const hasRows = recs.length > 0;
   // 筛选变更在途：先出骨架，不闪空态（§5.5 加载态）
   const loading = !hasRows && matchesLoading();
@@ -308,20 +340,21 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const canLoadOlder = matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal);
   more?.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
 
-  // IR-H2-04：总胜负只算非战棋局（摘要同口径）；战棋局数单独带给指标卡与截断提示
-  const localWl = wlOf(wlMatches(filtered));
-  const bgGames = summary
-    ? summaryBgGames(summary)
-    : filtered.filter((m) => isBattlegroundsMatch(m)).length;
-  const w = summary?.w ?? localWl.w;
-  const l = summary?.l ?? localWl.l;
-  const tied = summary?.tied ?? localWl.tied;
-  const total = summary?.total ?? localWl.total;
-  const decided = w + l;
-  const rate = decided ? Math.round((w / decided) * 100) : 0;
+  // IR-H2-04：总胜负只算非战棋局（摘要同口径）；战棋局数单独带给指标卡与截断提示。
+  // IR2-A-01：摘要是唯一数据源——摘要缺席时指标卡写「—」带加载态（失败退避中写「统计暂不可用」），
+  // 不再在已加载页（最近 200 × n 局）上现算一套与 Rust 全量摘要口径不同的汇总
   const shown = recs.slice(0, st.matchesDisplayLimit);
-  renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length, bg: bgGames });
-  renderMatchCharts(filtered, summary ?? undefined);
+  const failed = !summary && matchSummaryFailed();
+  if (summary) {
+    const { w, l, tied, total } = summary;
+    const decided = w + l;
+    const rate = decided ? Math.round((w / decided) * 100) : 0;
+    const bg = summaryBgGames(summary);
+    renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length, bg });
+  } else {
+    renderMatchMetricsPending(failed);
+  }
+  renderMatchCharts(filtered, summary ?? undefined, { failed });
   // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
   renderMulliganStats(summary ?? undefined);
 
@@ -337,7 +370,9 @@ function renderMatchesChrome(): MatchRecord[] | null {
     if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
       cap.classList.remove('hidden');
       // 截断提示数的是表格行（含战棋）：摘要的 total 只算非战棋，加回战棋局数（IR-H2-04）
-      const capTotal = summary ? summary.total + bgGames : Math.max(recs.length, st.matchesTotal);
+      const capTotal = summary
+        ? summary.total + summaryBgGames(summary)
+        : Math.max(recs.length, st.matchesTotal);
       const capText = fmtPlural('matches.showingLatest', capTotal, {
         n: shown.length,
         total: capTotal,

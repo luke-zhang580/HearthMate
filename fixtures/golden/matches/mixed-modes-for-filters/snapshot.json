@@ -24,7 +24,7 @@
  {
   "ts": 1768651200000,
   "sourceKey": "m-1768651200000",
-  "result": "LOST",
+  "result": "WON",
   "turns": 8,
   "durationSec": 300,
   "oppClass": "ROGUE",
@@ -55,5 +55,15 @@
   "formatType": "FT_STANDARD",
   "deckCode": "AAE",
   "deckName": "测试卡组"
+ },
+ {
+  "ts": 1768910400000,
+  "sourceKey": "m-1768910400000",
+  "result": "WON",
+  "turns": 8,
+  "durationSec": 300,
+  "gameType": "GT_BATTLEGROUNDS_DUO",
+  "formatType": "FT_STANDARD",
+  "bgPlace": 2
  }
 ]

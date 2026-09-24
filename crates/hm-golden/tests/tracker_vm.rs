@@ -75,7 +75,7 @@ use serde_json::{json, Value};
 
 /// 重写金标的开关（`HM_GOLDEN_BLESS=1`）。
 ///
-/// TS 导出器（原 `npm run dump-golden`，已随主进程归档）归档后金标就只剩 **Rust 的回归快照**：
+/// TS 导出器（`archive/electron-ts` 的 `goldenDomains.ts`，已随主进程归档）归档后金标就只剩 **Rust 的回归快照**：
 /// 契约加字段时没有第二个实现可以重跑，只能把当前 Rust 产出写回去。
 /// 因此 bless 是**有意为之的一次性动作**，必须人工核对 diff（见
 /// `scripts/golden-diff-check.mjs`），不在 CI 里跑。

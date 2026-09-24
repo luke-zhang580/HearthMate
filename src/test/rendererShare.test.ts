@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { importRenderer, withDom } from './fixtures/dom';
 
 interface ShareModule {
-  buildShareImageDataUrl(recs: unknown[], summary?: unknown): string;
+  buildShareImageDataUrl(summary: unknown): string;
   shareRateColor(rate: number, p: { ok: string; err: string; muted: string }): string;
   SHARE_SCALE: number;
   SHARE_W: number;
@@ -59,10 +59,27 @@ test('分享图：画布按 SHARE_SCALE 倍出图、坐标系 scale 一次；字
     };
     proto.toDataURL = () => 'data:image/png;base64,';
     try {
-      share.buildShareImageDataUrl([
-        { ts: Date.UTC(2026, 7, 1), result: 'WON', myClass: 'MAGE' },
-        { ts: Date.UTC(2026, 7, 2), result: 'LOST', myClass: 'MAGE' },
-      ]);
+      // IR2-A-01：分享图只画摘要（全量口径）
+      const bucket = { w: 1, l: 1, tied: 0, total: 2 };
+      share.buildShareImageDataUrl({
+        ...bucket,
+        byClass: { MAGE: bucket },
+        vsClass: {},
+        months: { '2026-08': bucket },
+        byCoin: {},
+        byDuration: {},
+        firstTs: Date.UTC(2026, 7, 1),
+        lastTs: Date.UTC(2026, 7, 2),
+        bg: {
+          games: 0,
+          placeN: 0,
+          placeSum: 0,
+          top4: 0,
+          top1: 0,
+          places: [0, 0, 0, 0, 0, 0, 0, 0],
+          heroes: {},
+        },
+      });
     } finally {
       Object.assign(proto, orig);
     }

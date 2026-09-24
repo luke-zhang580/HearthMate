@@ -23,6 +23,7 @@ import {
   bindMatchesEvents,
   getMatchesCache,
   filteredMatches,
+  matchesSummaryReady,
 } from './appMatches.js';
 import {
   initAppArena,
@@ -1887,7 +1888,9 @@ function syncActionButtons(): void {
   ($('#btn-decklib-empty-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
   ($('#btn-decklib-add') as HTMLButtonElement).disabled = !libCode.value.trim();
   ($('#btn-export-csv') as HTMLButtonElement).disabled = getMatchesCache().length === 0;
-  ($('#btn-share-image') as HTMLButtonElement).disabled = filteredMatches().length === 0;
+  // IR2-A-01：分享图只画摘要（全量口径），摘要就绪前禁用，不把已加载页的局部数字当全量出图
+  ($('#btn-share-image') as HTMLButtonElement).disabled =
+    filteredMatches().length === 0 || !matchesSummaryReady();
   // #btn-backup 不依赖战绩缓存：置灰/复位都由 io.ts 的点击处理器自己负责（R-03），
   // 这里不碰它，避免请求在途时被一次 render 提前复位而重复点击
 }

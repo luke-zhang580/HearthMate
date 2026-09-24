@@ -179,6 +179,19 @@ interface ArenaRunVM {
     /** wr 取值来源：deckWr 优先于 drawnWr */
     wrKind?: 'deck' | 'drawn';
   }[];
+  /**
+   * 开局码里的备牌区（IR2-I-08）：只列主人仍在牌表里的条目；宿主已补卡名 / 费用 / 主人名。
+   * `mergeCopies` 只在「组卡时并入牌库」类（指挥官贝阿特丽克丝）出现：每张并入的份数
+   */
+  sideboards?: {
+    ownerCardId: string;
+    ownerName: string;
+    cardId: string;
+    name: string;
+    cost: number;
+    count: number;
+    mergeCopies?: number;
+  }[];
 }
 
 type AppState = import('../../shared/contract/index.js').AppState;

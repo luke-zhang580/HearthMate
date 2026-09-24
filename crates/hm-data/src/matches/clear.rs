@@ -1,10 +1,10 @@
 //! 「手动清除战绩」的纯逻辑（TS：`archive/electron-ts:src/main/matchesClear.ts`）。
 //!
 //! 破坏性动作原则（规格 §3.1）：**备份先于清空；备份失败即放弃，不碰 store**；
-//! 结果里带上备份路径，用户随时能把 `matches.pre-clear-<ts>.json` 改名回
-//! `matches.json` 恢复。F2-13 起 hm-app 另写一份标准备份包
+//! 结果里带上备份路径。F2-13 起 hm-app 先写一份标准备份包
 //! `backups/hearthmate-backup-<stamp>-pre-clear/`（[`ClearMatchesResult::undo_backup`]），
-//! 「从备份恢复」与清除成功 toast 的「撤销」都用它。
+//! 「从备份恢复」与清除成功 toast 的「撤销」都用它；IR2-I-06 起有包时它就是唯一的用户可见备份，
+//! 不再在 userData 根目录另写 `matches.pre-clear-<ts>.json(.wal)`（见 [`run_clear_matches`]）。
 //!
 //! 与 [`super::store::MatchStore::clear_all`] 的分工：这里管「UI 层的顺序与结果形态」，
 //! 那里管「磁盘上的事务」。两层都各自先备份——外层备份给用户看（`pre-clear`），
@@ -205,11 +205,18 @@ where
 /// - 备份出错 → `backup` 失败且 `clear_all` 未被调用；
 /// - `clear_all` 出错 → `write` 失败，但备份已在。
 ///
+/// `packaged_backup`：调用方已经写好的标准备份包（F2-13，`backups/*-pre-clear`，含快照 / WAL /
+/// 归档 / 待重投，按 keep=3 修剪）。给了就**不再**在 userData 根目录另写
+/// `matches.pre-clear-<ts>.json(.wal)`——IR2-I-06：那份旧式副本每次清除都写、永不修剪（MB 级的整份
+/// 活动集随漫游配置越积越多），界面「备份：{path}」指的又是它、而不是「撤销」恢复的那个包；
+/// 此时结果的 `backup_path` / `backups` 就是这个包。没给（无包的旧调用口径）仍按 TS 写旧式副本。
+///
 /// `on_cleared` 只在成功后调用（TS 的 `afterMatchesCleared`：先丢弃内存挂起队列、
 /// 再抬 revision、清派生缓存、最后广播）。
 pub fn run_clear_matches<C, A>(
     matches_file: &Path,
     now_ms: i64,
+    packaged_backup: Option<&Path>,
     clear_all: C,
     on_cleared: A,
 ) -> ClearMatchesResult
@@ -217,9 +224,12 @@ where
     C: FnOnce() -> Result<i64, String>,
     A: FnOnce(),
 {
-    let copied = match backup_matches_before_clear(matches_file, now_ms) {
-        Ok(copied) => copied,
-        Err(_) => return ClearMatchesResult::failed(ClearMatchesError::Backup),
+    let copied = match packaged_backup {
+        Some(package) => vec![package.to_path_buf()],
+        None => match backup_matches_before_clear(matches_file, now_ms) {
+            Ok(copied) => copied,
+            Err(_) => return ClearMatchesResult::failed(ClearMatchesError::Backup),
+        },
     };
     let backup_path = copied.first().cloned();
     match clear_all() {
@@ -277,11 +287,45 @@ mod tests {
         let file = dir.path().join("matches.json");
         std::fs::write(&file, b"[]").expect("写");
         let called = Cell::new(false);
-        let out = run_clear_matches(&file, 7, || Err("boom".to_string()), || called.set(true));
+        let out = run_clear_matches(
+            &file,
+            7,
+            None,
+            || Err("boom".to_string()),
+            || called.set(true),
+        );
         assert!(!out.ok);
         assert_eq!(out.error, Some(ClearMatchesError::Write));
         assert!(out.backup_path.is_some(), "备份必须已在");
         assert!(!called.get(), "失败不得走收尾回调");
+    }
+
+    /// IR2-I-06：调用方已写标准备份包时不再在 userData 根目录另写旧式副本，
+    /// 结果里的备份路径就是那个包（界面「备份：{path}」与「撤销」同一份）。
+    #[test]
+    fn packaged_clear_writes_no_legacy_root_copy() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        std::fs::write(&file, b"[]").expect("写");
+        std::fs::write(dir.path().join("matches.json.wal"), b"").expect("写");
+        let package = dir
+            .path()
+            .join("backups")
+            .join("hearthmate-backup-x-pre-clear");
+        let called = Cell::new(false);
+        let out = run_clear_matches(&file, 7, Some(&package), || Ok(4), || called.set(true));
+        assert!(out.ok);
+        assert!(called.get());
+        assert_eq!(out.backup_path.as_deref(), Some(package.as_path()));
+        assert_eq!(out.backups, Some(vec![package.clone()]));
+        let (json, wal) = clear_matches_backup_paths(&file, 7);
+        assert!(!json.exists() && !wal.exists(), "不得再写旧式副本");
+        // 写失败时同样指向包（备份已在）
+        let out = run_clear_matches(&file, 8, Some(&package), || Err("boom".into()), || {});
+        assert_eq!(out.error, Some(ClearMatchesError::Write));
+        assert_eq!(out.backup_path.as_deref(), Some(package.as_path()));
+        let (json, _) = clear_matches_backup_paths(&file, 8);
+        assert!(!json.exists());
     }
 
     #[test]

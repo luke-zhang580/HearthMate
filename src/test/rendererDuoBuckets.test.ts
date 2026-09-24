@@ -4,7 +4,7 @@
  * 夹具按审阅报告：3 条 Duo 记录（名次 1、3、4），外加 1 条单人第 4 名作对照。
  *
  * 1. 战绩表名次格：Duo 以前二为胜，第 3 / 4 名必须是 `res-loss`（此前按 place<=4 一律染成胜）；
- * 2. 只打 Duo 的玩家：战绩页战棋统计不再整块消失（摘要与本地回退两条路）、指标卡「战棋场均名次」
+ * 2. 只打 Duo 的玩家：战绩页战棋统计不再整块消失（只读摘要，IR2-A-01）、指标卡「战棋场均名次」
  *    写 Duo 场均、Duo 有自己的英雄表（前二率列）；
  * 3. 状态页今日会话三格：只有 Duo 局时写 Duo 桶（场均 / 前二率 / 第一率，标签跟着换），两桶都有时
  *    按当前 gameType 选；状态页「战棋分」在 Duo 局读 Duo 分。
@@ -208,10 +208,18 @@ test('IR-B-06-r1：只打 Duo、单人 0 局时，单人英雄表整块隐藏，
   });
 });
 
-test('IR-B-06：摘要未到（本地回退）时只打 Duo 也出战棋统计，Duo 汇总按本地记录算', async () => {
+test('IR2-A-01：摘要未到时战棋统计不按已加载记录现算——指标卡④「—」带加载态、战棋统计卡收起；摘要一到照常', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const charts = await setupCharts(doc);
     charts.renderMatchCharts(DUO_RECS);
+    assert.equal(hidden(doc, 'matches-bg-stats'), true, '摘要未到：不拿已加载的 3 局 Duo 现算汇总');
+    assert.equal(text(doc, '#matches-bg-avg'), '—');
+    assert.ok(
+      (doc.getElementById('matches-bg-avg') as unknown as HTMLElement).classList.contains(
+        'loading',
+      ),
+    );
+    charts.renderMatchCharts(DUO_RECS, DUO_ONLY_SUMMARY);
     assert.equal(hidden(doc, 'matches-bg-stats'), false);
     assert.equal(hidden(doc, 'matches-bg-duo'), false);
     assert.equal(text(doc, '#matches-bg-avg'), '2.7');

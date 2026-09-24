@@ -1,6 +1,6 @@
 //! `fixtures/golden/arena/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 由 TS 侧 `npm run dump-golden`（`goldenDomains.ts` 的 `dumpArena`）产出：
+//! 每个 case 初版由归档前的 TS 导出器（`archive/electron-ts` 的 `goldenDomains.ts` / `dumpArena`）产出：
 //!
 //! ```text
 //! Arena.log   CRLF 连接的行序列（喂进 ArenaLogParser + ArenaStore）

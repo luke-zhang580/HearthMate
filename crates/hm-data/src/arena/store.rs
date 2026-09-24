@@ -69,8 +69,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::types::{
-    ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, StoreIssue, StoreIssueKind,
-    StoreKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
+    ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, ArenaRunTally,
+    ArenaSideboardEntry, StoreIssue, StoreIssueKind, StoreKind, ARENA_RUN_MAX_DECK_CODES,
+    MAX_ARENA_RUNS,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
@@ -171,6 +172,65 @@ fn clip(text: &str, max: usize) -> String {
     crate::matches::record::clip_utf16(text, max)
 }
 
+/// 固化胜负快照里单项计数的上限（IR2-I-05）：一轮竞技场最多十几局，远超它的只能是坏数据。
+const ARENA_TALLY_COUNT_MAX: i64 = 1000;
+
+/// `tally` 字段的清洗（IR2-I-05）：四项都是有限非负数才收（向下取整、夹到上限），否则整项丢弃
+/// （退回现算）。旧存档没有这个字段，缺省即 `None`。
+fn sanitize_arena_run_tally(raw: Option<&Value>) -> Option<ArenaRunTally> {
+    let obj = raw?.as_object()?;
+    let count = |key: &str| -> Option<i64> {
+        let n = obj
+            .get(key)?
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0)?;
+        Some((n.floor() as i64).min(ARENA_TALLY_COUNT_MAX))
+    };
+    let tally = ArenaRunTally {
+        normal_wins: count("normalWins")?,
+        normal_losses: count("normalLosses")?,
+        underground_wins: count("undergroundWins")?,
+        underground_losses: count("undergroundLosses")?,
+    };
+    let games =
+        tally.normal_wins + tally.normal_losses + tally.underground_wins + tally.underground_losses;
+    (games > 0).then_some(tally)
+}
+
+/// 单轮备牌区条目上限（IR2-I-08）：四类主人各带 1–3 张，远超它的只能是坏数据。
+const ARENA_SIDEBOARD_ENTRIES_MAX: usize = 30;
+
+/// `sideboards` 字段的清洗（IR2-I-08）：`ownerCardId` / `cardId` 非空、`count` 为有限正数（夹到 1–30）
+/// 的条目才收，`mergeCopies` 只认 1–40；清完为空即 `None`。旧存档没有这个字段，缺省即 `None`。
+fn sanitize_arena_sideboards(raw: Option<&Value>) -> Option<Vec<ArenaSideboardEntry>> {
+    let rows = raw?.as_array()?;
+    let out: Vec<ArenaSideboardEntry> = rows
+        .iter()
+        .filter_map(|row| {
+            let obj = row.as_object()?;
+            let owner = obj.get("ownerCardId")?.as_str().filter(|s| !s.is_empty())?;
+            let card = obj.get("cardId")?.as_str().filter(|s| !s.is_empty())?;
+            let count = obj
+                .get("count")?
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 1.0)?;
+            let merge_copies = obj
+                .get("mergeCopies")
+                .and_then(Value::as_f64)
+                .filter(|n| n.is_finite() && (1.0..=40.0).contains(n))
+                .map(|n| n.floor() as i64);
+            Some(ArenaSideboardEntry {
+                owner_card_id: clip(owner, 128),
+                card_id: clip(card, 128),
+                count: (count.floor() as i64).min(30),
+                merge_copies,
+            })
+        })
+        .take(ARENA_SIDEBOARD_ENTRIES_MAX)
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// 一条轮次记录的清洗（TS `sanitizeArenaRun`）。`None` = 整条丢弃。
 fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
     let v = raw.as_object()?;
@@ -262,6 +322,8 @@ fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
             _ => None,
         },
         done: (v.get("done") == Some(&Value::Bool(true))).then_some(true),
+        tally: sanitize_arena_run_tally(v.get("tally")),
+        sideboards: sanitize_arena_sideboards(v.get("sideboards")),
     })
 }
 
@@ -330,6 +392,8 @@ pub struct ArenaStore {
     staging_ts: Option<i64>,
     /// Decks.log 开局码已解出、但对应 `draft:id` 轮次尚未出现。
     pending_queued_slots: IndexMap<String, Vec<ArenaDeckEntry>>,
+    /// 与 `pending_queued_slots` 同一条开局码解出的备牌区（IR2-I-08），随主牌区一起落到轮次上。
+    pending_queued_sideboards: IndexMap<String, Vec<ArenaSideboardEntry>>,
     /// 轮次尚未出现时挂起的开局码（规格 D3）：deckId → 卡组码。
     pending_queued_codes: IndexMap<String, String>,
     /// 解码不完整（卡库未就绪 / 缺 dbf）而挂起的开局码：deckId → 卡组码（TS
@@ -383,6 +447,7 @@ impl ArenaStore {
             staging_run_id: None,
             staging_ts: None,
             pending_queued_slots: IndexMap::new(),
+            pending_queued_sideboards: IndexMap::new(),
             pending_queued_codes: IndexMap::new(),
             undecoded_queued_codes: IndexMap::new(),
             mode_run_ids: Vec::new(),
@@ -775,11 +840,13 @@ impl ArenaStore {
                         || run.deck.is_some()
                         || run.redrafting.is_some()
                         || run.redrafted.is_some()
+                        || run.sideboards.is_some()
                     {
                         run.picks = Vec::new();
                         run.deck = None;
                         run.redrafting = None;
                         run.redrafted = None;
+                        run.sideboards = None;
                         changed = true;
                     }
                 }
@@ -1052,6 +1119,22 @@ impl ArenaStore {
         self.runs[index].mode = Some(mode);
         self.persist();
         SetRunModeResult::Ok
+    }
+
+    /// 写入一轮的胜负固化快照（IR2-I-05；由 hm-app 在竞技场对局落库后按活动集现算的结果调用，
+    /// 「只增不减」的判定在 [`crate::arena::runs::arena_run_tally_update`]）。
+    ///
+    /// 以 run id 定位；找不到或没变化返回 `false`（不置脏）。
+    pub fn set_run_tally(&mut self, run_id: &str, tally: ArenaRunTally) -> bool {
+        let Some(index) = self.runs.iter().position(|item| item.id == run_id) else {
+            return false;
+        };
+        if self.runs[index].tally.as_ref() == Some(&tally) {
+            return false;
+        }
+        self.runs[index].tally = Some(tally);
+        self.persist();
+        true
     }
 
     /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
@@ -1390,6 +1473,13 @@ impl ArenaStore {
             return noted;
         }
         self.undecoded_queued_codes.shift_remove(id);
+        // IR2-I-08：备牌区随同一条开局码挂起，主牌区落到轮次上时一起写
+        if decoded.slots.is_empty() {
+            self.pending_queued_sideboards.shift_remove(id);
+        } else {
+            self.pending_queued_sideboards
+                .insert(id.to_string(), decoded.sideboards.clone());
+        }
         self.apply_queued_arena_deck(id, &decoded.slots) || noted
     }
 
@@ -1440,6 +1530,7 @@ impl ArenaStore {
                 continue;
             }
             self.pending_queued_slots.shift_remove(&deck_id);
+            let sideboards = self.pending_queued_sideboards.shift_remove(&deck_id);
             let run = &self.runs[index];
             let stale = run.redrafted == Some(true)
                 && run.deck.as_ref().is_some_and(|d| !d.is_empty())
@@ -1447,6 +1538,17 @@ impl ArenaStore {
             if stale {
                 continue;
             }
+            // IR2-I-08：只有带着解码结果来的（bind_decoded_arena_deck）才改备牌区；
+            // 直接投主牌区的旧入口（apply_queued_arena_deck）不碰它
+            if let Some(sideboards) = sideboards {
+                let next = (!sideboards.is_empty()).then_some(sideboards);
+                if self.runs[index].sideboards != next {
+                    self.runs[index].sideboards = next;
+                    self.persist();
+                    any = true;
+                }
+            }
+            let run = &self.runs[index];
             let run_id = run.id.clone();
             let opts = AuthoritativeDeckOpts {
                 run_id: Some(&run_id),
@@ -1826,6 +1928,58 @@ mod tests {
         assert!(store.issues().is_empty());
     }
 
+    /// IR2-I-05（R2）：轮次胜负固化快照是可选字段——旧存档没有它照读（`None`，取数走现算）；
+    /// 写入后落盘读回一致；坏形状（负数 / 非数 / 缺项 / 全 0）整项丢弃，轮次本身保留。
+    #[test]
+    fn run_tally_is_optional_and_round_trips() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(
+            &file,
+            json!({ "runs": [
+                { "id": "old", "startTs": 1, "picks": [] },
+                { "id": "neg", "startTs": 2, "picks": [],
+                  "tally": { "normalWins": -1, "normalLosses": 0, "undergroundWins": 0, "undergroundLosses": 0 } },
+                { "id": "partial", "startTs": 3, "picks": [], "tally": { "normalWins": 2 } },
+                { "id": "zero", "startTs": 4, "picks": [],
+                  "tally": { "normalWins": 0, "normalLosses": 0, "undergroundWins": 0, "undergroundLosses": 0 } },
+                { "id": "text", "startTs": 5, "picks": [], "tally": "3-1" },
+            ] })
+            .to_string(),
+        )
+        .expect("写");
+        let mut store = ArenaStore::open(&file, opts());
+        assert_eq!(store.list().len(), 5, "坏快照不牵连轮次本身");
+        assert!(store.list().iter().all(|r| r.tally.is_none()));
+        let tally = ArenaRunTally {
+            normal_wins: 3,
+            normal_losses: 2,
+            underground_wins: 0,
+            underground_losses: 0,
+        };
+        assert!(store.set_run_tally("old", tally.clone()));
+        assert!(!store.set_run_tally("old", tally.clone()), "没变不置脏");
+        assert!(!store.set_run_tally("missing", tally.clone()), "找不到轮次");
+        store.flush();
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert!(
+            text.contains("\"normalWins\": 3"),
+            "盘上按 camelCase 写出快照：{text}"
+        );
+        let reopened = ArenaStore::open(&file, opts());
+        let old = reopened
+            .list()
+            .iter()
+            .find(|r| r.id == "old")
+            .expect("轮次");
+        assert_eq!(old.tally.as_ref(), Some(&tally));
+        assert!(reopened
+            .list()
+            .iter()
+            .filter(|r| r.id != "old")
+            .all(|r| r.tally.is_none()));
+    }
+
     #[test]
     fn element_corruption_backs_up_before_rewriting() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2081,6 +2235,61 @@ mod tests {
                 .and_then(|r| r.deck_codes.as_ref().map(Vec::len)),
             Some(1)
         );
+    }
+
+    /// IR2-I-08：完整开局码的备牌区随主牌区一起落到 `draft:<id>` 轮次上（轮次后出现也一样），
+    /// 落盘读回一致；备牌区不进主牌区 `deck`。
+    #[test]
+    fn decoded_sideboards_land_on_the_run_and_round_trip() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(&file, opts());
+        let sideboard = |card: &str, copies: Option<i64>| ArenaSideboardEntry {
+            owner_card_id: copies.map_or("ETC_080", |_| "JAIL_397").to_string(),
+            card_id: card.to_string(),
+            count: 1,
+            merge_copies: copies,
+        };
+        let decoded = ArenaDeckDecode {
+            slots: vec![
+                ArenaDeckEntry {
+                    card_id: "ETC_080".into(),
+                    count: 1,
+                },
+                ArenaDeckEntry {
+                    card_id: "JAIL_397".into(),
+                    count: 1,
+                },
+            ],
+            total_cards: 2,
+            mapped_cards: 2,
+            missing_dbfs: Vec::new(),
+            complete: true,
+            sideboards: vec![
+                sideboard("B1", None),
+                sideboard("B2", None),
+                sideboard("M1", Some(10)),
+            ],
+        };
+        // 开局码先到、轮次后出现：挂起，begin_run 时一起冲刷
+        store.bind_decoded_arena_deck("7", "AAEC", &decoded);
+        assert!(store.list().is_empty());
+        store.begin_run(Some("draft:7"), Some(100), false);
+        let run = store.current().expect("轮次").clone();
+        assert_eq!(
+            run.deck.as_ref().map(Vec::len),
+            Some(2),
+            "主牌区只有两张主人"
+        );
+        assert_eq!(run.sideboards.as_ref().map(Vec::len), Some(3));
+        store.flush();
+        let reopened = ArenaStore::open(&file, opts());
+        let back = reopened.current().expect("读回").sideboards.clone();
+        assert_eq!(back, run.sideboards, "备牌区落盘读回一致（含并入份数）");
+        // 整文件重放（reset_picks）清掉旧备牌区，等开局码重新落
+        let mut store = reopened;
+        store.begin_run(Some("draft:7"), Some(100), true);
+        assert!(store.current().expect("轮次").sideboards.is_none());
     }
 
     #[test]

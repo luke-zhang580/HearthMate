@@ -1,6 +1,6 @@
 //! `fixtures/golden/matches/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 由 TS 侧 `npm run dump-golden`（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的
+//! 每个 case 初版由归档前的 TS 导出器（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的
 //! `dumpMatches`）产出：
 //!
 //! ```text
@@ -146,7 +146,7 @@ fn matches_cases_match_ts_golden() {
     );
 }
 
-/// 每个 case 的夹具文件齐全（缺哪一档就说明 dump-golden 漏了一类）。
+/// 每个 case 的夹具文件齐全（缺哪一档就说明夹具漏了一类）。
 #[test]
 fn matches_cases_have_required_files() {
     let dir = cases_dir();

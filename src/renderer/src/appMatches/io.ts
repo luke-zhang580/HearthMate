@@ -5,13 +5,8 @@
 import { t, fmt } from '../shared/i18n.js';
 import { onAsync } from '../shared/dom.js';
 import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
-import { host, st } from './state.js';
-import {
-  filteredMatches,
-  includeArchivedSelected,
-  matchFilterKey,
-  matchFilterQuery,
-} from './filters.js';
+import { host } from './state.js';
+import { includeArchivedSelected, matchFilterQuery, readyMatchSummary } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
 import { icon, q } from './ui.js';
 import { setTip } from '../ui/tip.js';
@@ -106,11 +101,12 @@ export function bindMatchesIoButtons(): void {
 
   onAsync(q('#btn-share-image'), 'click', async () => {
     const btn = q<HTMLButtonElement>('#btn-share-image');
+    // IR2-A-01：分享图只画摘要（全量口径）；摘要未到时按钮本就禁用，这里再兜一次
+    const summary = readyMatchSummary();
+    if (!summary) return;
     try {
-      const summary =
-        st.matchesSummaryKey === matchFilterKey() ? (st.matchesSummary ?? undefined) : undefined;
       const res = await withButtonLoading(btn, () =>
-        host.api.saveShareImage(buildShareImageDataUrl(filteredMatches(), summary)),
+        host.api.saveShareImage(buildShareImageDataUrl(summary)),
       );
       if (res.ok && res.path) {
         setIoMsg('ok', fmt('matches.share.ok', { path: res.path }));

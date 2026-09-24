@@ -10,7 +10,7 @@ import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 
 interface ChartsModule {
-  renderMatchCharts(recs: unknown[], summary?: unknown): void;
+  renderMatchCharts(recs: unknown[], summary?: unknown, opts?: { failed?: boolean }): void;
   trendTicks(maxN: number): [number, string][];
 }
 
@@ -39,6 +39,8 @@ async function setup(doc: Doc): Promise<ChartsModule> {
       'matches.rankTrendAria': '段位走势：{n} 个点，最近 {last}',
       'matches.streakWin': '连胜 {n}',
       'matches.streakLoss': '连败 {n}',
+      'matches.summaryLoading': '统计加载中',
+      'matches.summaryUnavailable': '统计暂不可用',
     },
     settings: {},
   }));
@@ -146,30 +148,24 @@ test('图表有文字替代：趋势图逐月一句、段位折线点数 + 最�
     assert.equal(spark.querySelector('svg')?.getAttribute('aria-hidden'), 'true');
 
     charts.renderMatchCharts([], summaryOf({}));
+    // 摘要缺席（IR2-A-01：骨架）：旧的文字替代同样要撤掉
     charts.renderMatchCharts([{ ts: 1, result: 'WON' }]);
-    assert.equal(
-      doc.getElementById('matches-trend-chart')!.getAttribute('aria-label')?.includes('2026-07'),
-      false,
+    assert.ok(
+      !(doc.getElementById('matches-trend-chart')!.getAttribute('aria-label') ?? '').includes(
+        '2026-07',
+      ),
       '数据换了，文字替代还是旧的',
     );
   });
 });
 
-test('IR-H2-04：本地回退的分职业 / 对阵职业 / 按时长不数战棋局（不再多一行「未知」）', async () => {
+test('IR2-A-01：摘要缺席时不在已加载页上现算——四宫格 / 趋势是骨架，连胜与战棋场均写「—」带加载态，段位折线照画', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const charts = await setup(doc);
-    charts.renderMatchCharts([
+    const recs = [
+      ...rankedRecs(),
       {
-        ts: 1,
-        result: 'WON',
-        turns: 8,
-        durationSec: 300,
-        gameType: 'GT_RANKED',
-        myClass: 'MAGE',
-        oppClass: 'DRUID',
-      },
-      {
-        ts: 2,
+        ts: 1_750_000_300_000,
         result: 'WON',
         turns: 12,
         durationSec: 1200,
@@ -177,11 +173,49 @@ test('IR-H2-04：本地回退的分职业 / 对阵职业 / 按时长不数战棋
         bgPlace: 3,
         bgHeroName: 'Hero',
       },
-    ]);
-    const rows = (sel: string) => doc.querySelectorAll(`${sel} .bar-row`).length;
-    assert.equal(rows('#stats-by-class'), 1, '战棋局不进分职业');
-    assert.equal(rows('#stats-vs-class'), 1, '战棋局不进对阵职业');
-    assert.equal(rows('#stats-by-duration'), 1, '战棋局（20 分钟）不进按时长');
+    ];
+    charts.renderMatchCharts(recs);
+    for (const sel of [
+      '#stats-by-class',
+      '#stats-vs-class',
+      '#stats-by-coin',
+      '#stats-by-duration',
+    ]) {
+      const box = doc.querySelector(sel)!;
+      assert.equal(box.querySelectorAll('.bar-row').length, 0, `${sel} 不按已加载记录现算`);
+      assert.equal(box.getAttribute('aria-busy'), 'true', `${sel} 标忙碌`);
+      assert.ok(box.querySelectorAll('.skel-row').length > 0, `${sel} 给骨架`);
+    }
+    const trend = doc.getElementById('matches-trend-chart')!;
+    assert.equal(trend.querySelectorAll('.trend-col').length, 0, '趋势柱不按已加载记录分月');
+    assert.equal(trend.getAttribute('role'), null, '骨架不带图表文字替代');
+    const streak = doc.getElementById('matches-streak-n') as unknown as HTMLElement;
+    assert.equal(streak.textContent, '—');
+    assert.ok(streak.classList.contains('loading'), '连胜格带加载态');
+    const bgAvg = doc.getElementById('matches-bg-avg') as unknown as HTMLElement;
+    assert.equal(bgAvg.textContent, '—', '战棋场均不按已加载记录现算');
+    assert.ok(bgAvg.classList.contains('loading'));
+    assert.ok(
+      (doc.getElementById('matches-bg-stats') as unknown as HTMLElement).classList.contains(
+        'hidden',
+      ),
+      '战棋统计卡收起',
+    );
+    // 段位折线是逐局序列（标明「显示最近 n 局」），不依赖摘要
+    assert.ok(doc.querySelector('#matches-rank-chart svg.rank-spark'), '段位折线照画');
+
+    // 失败退避中：一行「统计暂不可用」，不是骨架
+    charts.renderMatchCharts(recs, undefined, { failed: true });
+    const byClass = doc.querySelector('#stats-by-class')!;
+    assert.equal(byClass.getAttribute('aria-busy'), null);
+    assert.equal((byClass.textContent ?? '').trim(), '统计暂不可用');
+
+    // 摘要到了：四宫格按摘要画，忙碌标记撤掉
+    charts.renderMatchCharts(recs, summaryOf({ '2025-06': bucket(3, 0) }));
+    assert.equal(byClass.getAttribute('aria-busy'), null);
+    assert.equal(byClass.querySelectorAll('.skel-row').length, 0);
+    assert.equal(trend.querySelectorAll('.trend-col').length, 1, '趋势按摘要的月份画');
+    assert.equal(streak.classList.contains('loading'), false);
   });
 });
 
@@ -193,12 +227,16 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     const badgeEl = (): HTMLElement =>
       doc.getElementById('matches-streak') as unknown as HTMLElement;
 
-    // 3 连胜（时间倒序取首条）：大数是「3」，胶囊是 ok 态、带方向文案，不再隐藏
-    charts.renderMatchCharts([
+    // 3 连胜（摘要的 streak，IR2-A-01 起连胜只读摘要）：大数是「3」，胶囊是 ok 态、带方向文案，不再隐藏
+    const recs = [
       { ts: 3, result: 'WON' },
       { ts: 2, result: 'WON' },
       { ts: 1, result: 'WON' },
-    ]);
+    ];
+    charts.renderMatchCharts(recs, {
+      ...summaryOf({ '1970-01': bucket(3, 0) }),
+      streak: { result: 'WON', count: 3 },
+    });
     assert.equal(numEl().textContent, '3', '连胜大数应显示原始计数，不是百分比或胶囊文案');
     assert.equal(numEl().className, 'value', '有连胜时大数不该带 empty');
     assert.ok(!badgeEl().classList.contains('hidden'), '有连胜时副行胶囊应露出');
@@ -206,10 +244,13 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     assert.equal((badgeEl().textContent ?? '').trim(), '连胜 3');
 
     // 2 连败：大数「2」、胶囊 err 态
-    charts.renderMatchCharts([
-      { ts: 2, result: 'LOST' },
-      { ts: 1, result: 'LOST' },
-    ]);
+    charts.renderMatchCharts(
+      [
+        { ts: 2, result: 'LOST' },
+        { ts: 1, result: 'LOST' },
+      ],
+      { ...summaryOf({ '1970-01': bucket(0, 2) }), streak: { result: 'LOST', count: 2 } },
+    );
     assert.equal(numEl().textContent, '2');
     assert.ok(badgeEl().classList.contains('err'));
     assert.equal((badgeEl().textContent ?? '').trim(), '连败 2');
@@ -219,5 +260,64 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     assert.equal(numEl().textContent, '—');
     assert.equal(numEl().className, 'value empty');
     assert.ok(badgeEl().classList.contains('hidden'), '无连胜时副行胶囊应重新隐藏');
+  });
+});
+
+test('IR2-C-03：连胜只读摘要——本地「胜 负 胜」筛成「只看负」时不再闪出「连败 = 已加载败局数」', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const numEl = doc.getElementById('matches-streak-n') as unknown as HTMLElement;
+    const badgeEl = doc.getElementById('matches-streak') as unknown as HTMLElement;
+    // 结果筛选 = 负之后渲染层手上只剩败局（旧实现现算「连败 2」）
+    const lostOnly = [
+      { ts: 4, result: 'LOST' },
+      { ts: 2, result: 'LOST' },
+    ];
+    charts.renderMatchCharts(lostOnly);
+    assert.equal(numEl.textContent, '—', '摘要未到：不现算');
+    // 宿主摘要剔除结果筛选（`MatchFilter::without_result`）：最新一局是胜 → 连胜 1
+    charts.renderMatchCharts(lostOnly, {
+      ...summaryOf({ '1970-01': bucket(0, 2) }),
+      streak: { result: 'WON', count: 1 },
+    });
+    assert.equal(numEl.textContent, '1');
+    assert.ok(badgeEl.classList.contains('ok'), '是连胜，不是连败');
+  });
+});
+
+test('IR2-I-02：段位折线只取天梯标准 / 狂野局，旧记录里竞技场 / 休闲 / 幻变局带的天梯徽章不进点集', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const ranked = {
+      result: 'WON',
+      myClass: 'MAGE',
+      oppClass: 'HUNTER',
+      turns: 5,
+      gameType: 'GT_RANKED',
+      formatType: 'FT_STANDARD',
+    };
+    const at = (i: number): number => 1_750_000_000_000 + i * 100_000;
+    const medal = (stars: number) => ({ league: 5, stars, starScale: 50 });
+    charts.renderMatchCharts(
+      [
+        { ...ranked, ts: at(0), rank: medal(20) },
+        { ...ranked, ts: at(1), rank: medal(21) },
+        { ...ranked, gameType: 'GT_CASUAL', ts: at(2), rank: medal(21) },
+        { ...ranked, formatType: 'FT_TWIST', ts: at(3), rank: medal(21) },
+        { ...ranked, ts: at(4), rank: medal(22) },
+        // 最近一局是竞技场（日志赛制 FT_WILD）：旧实现把它当作「狂野」线的末点，折线整条换成狂野
+        { ...ranked, gameType: 'GT_ARENA', formatType: 'FT_WILD', ts: at(5), rank: medal(40) },
+      ],
+      summaryOf({ '2025-06': bucket(6, 0) }),
+    );
+    const poly = doc.querySelector('#matches-rank-chart svg.rank-spark polyline');
+    assert.ok(poly, '标准天梯 3 个点应画出折线');
+    const points = (poly.getAttribute('points') ?? '').trim().split(/\s+/);
+    assert.equal(points.length, 3, '只剩 3 局标准天梯');
+    assert.equal(
+      doc.querySelector('#matches-rank-chart .rank-spark-note'),
+      null,
+      '非天梯局不算「其他赛制」',
+    );
   });
 });

@@ -397,7 +397,7 @@ test('IR-E-10-r1：最近一局所在赛制不足 2 个段位点时改画上一�
         'matches.rankTrendFallback': '改画{format}：最近一局的{latest}不足 2 点；另有 {n} 局',
         'ft.FT_STANDARD': '标准',
         'ft.FT_WILD': '狂野',
-        'ft.FT_CLASSIC': '经典',
+        'misc.unknown': '未知',
       },
       settings: {},
     }));
@@ -441,24 +441,22 @@ test('IR-E-10-r1：最近一局所在赛制不足 2 个段位点时改画上一�
     assert.equal(pointCount(), 23, '应改画标准的 23 个点');
     assert.equal(noteText(), '改画标准：最近一局的狂野不足 2 点；另有 1 局');
 
-    // 多个赛制都够 2 点：取「自己最近一局」最晚的那个（狂野 3 点），不是点数最多的（标准 10 点）
+    // 多个赛制都够 2 点：取「自己最近一局」最晚的那个（狂野 3 点），不是点数最多的（标准 10 点）。
+    // 第三档用「缺赛制」的旧记录（IR2-I-02 之后经典 / 幻变天梯的段位不进折线）
     const mixed: Record<string, unknown>[] = [];
     for (let i = 0; i < 10; i += 1)
       mixed.push({ ...base, formatType: 'FT_STANDARD', ts: at(i), rank: { league: 4, stars: 2 } });
     for (let i = 10; i < 13; i += 1)
       mixed.push({ ...base, formatType: 'FT_WILD', ts: at(i), rank: { league: 2, stars: 3 } });
-    mixed.push({ ...base, formatType: 'FT_CLASSIC', ts: at(13), rank: { league: 5, stars: 1 } });
+    mixed.push({ ...base, ts: at(13), rank: { league: 5, stars: 1 } });
     charts.renderMatchCharts(mixed);
     assert.equal(pointCount(), 3, '应改画「上一个点数够的赛制」狂野的 3 个点');
-    assert.equal(noteText(), '改画狂野：最近一局的经典不足 2 点；另有 11 局');
+    assert.equal(noteText(), '改画狂野：最近一局的未知不足 2 点；另有 11 局');
 
     // 最近一局所在赛制本身够 2 点：维持 IR-E-10 的原样（只画它 + 原说明）
-    charts.renderMatchCharts([
-      ...mixed,
-      { ...base, formatType: 'FT_CLASSIC', ts: at(14), rank: { league: 5, stars: 2 } },
-    ]);
+    charts.renderMatchCharts([...mixed, { ...base, ts: at(14), rank: { league: 5, stars: 2 } }]);
     assert.equal(pointCount(), 2);
-    assert.equal(noteText(), '只画经典；另有 13 局');
+    assert.equal(noteText(), '只画未知；另有 13 局');
 
     // 所有赛制都不足 2 点：确实没有线可画，照旧隐藏
     charts.renderMatchCharts([

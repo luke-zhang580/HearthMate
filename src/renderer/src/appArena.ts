@@ -1012,10 +1012,43 @@ function renderArenaContent(state: AppState): void {
       picks.append(row);
     }
     card.append(picks);
+    appendArenaSideboards(card, run);
     list.append(card);
   }
 
   syncArenaMoreButton(visible.length);
+}
+
+/**
+ * 备牌区（IR2-I-08）：开局码里随主人带进对局的牌（E.T.C. 的乐队、奇利亚斯的模块、贝阿特丽克丝的并入随从、
+ * 下水道之王的违禁野兽）。此前开局码的备牌区整段丢弃，竞技场页牌表比悬浮层记牌少这几张。
+ * 按主人分组、每组一个小标题；「组卡时并入牌库」类在行尾写并入张数（count × 份数）。
+ */
+function appendArenaSideboards(card: HTMLElement, run: ArenaRunVM): void {
+  const entries = run.sideboards ?? [];
+  if (!entries.length) return;
+  const owners = [...new Set(entries.map((e) => e.ownerCardId))];
+  for (const owner of owners) {
+    const group = entries.filter((e) => e.ownerCardId === owner);
+    const title = document.createElement('div');
+    title.className = 'arena-picks-title arena-sideboard-title';
+    title.textContent = fmt('arena.sideboard', { owner: group[0]!.ownerName || owner });
+    const rows = document.createElement('div');
+    rows.className = 'deck-list arena-picks arena-sideboard';
+    for (const e of group) {
+      const row = ui.mkDeckRow({
+        cost: e.cost,
+        name: e.count > 1 ? `${e.name || e.cardId} ×${e.count}` : e.name || e.cardId,
+        right: e.mergeCopies ? fmt('arena.sideboardMerge', { n: e.count * e.mergeCopies }) : '',
+        pct: '',
+        pctClass: '',
+        cardId: e.cardId,
+      });
+      row.classList.add('hm-cardrow');
+      rows.append(row);
+    }
+    card.append(title, rows);
+  }
 }
 
 /** 「加载更早轮次」（§5.6，与战绩页 `#btn-matches-more` 同构）：>50 轮才出场，点击进 loading 态 */

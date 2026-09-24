@@ -90,7 +90,8 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
 
 ```
 fixtures/golden/
-  MANIFEST.json                 本次导出的统计与卡库快照 build 号
+  MANIFEST.json                 可核对的计数（power / 目录型域的 case 数、真实日志数）、墙钟 / 时区 / gzip 阈值
+                                与卡库快照 build 号（tests/golden.rs::manifest_counts_match_tree 核对，IR2-B-06）
   BLESS.allow                   本轮金标变动的允许清单（CI 审计用，见上）
   power/<case>/input.log        输入行（CRLF；按 meta.chunks 切回 feedPower 的批次）
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
@@ -100,7 +101,7 @@ fixtures/golden/
   power/<case>/{decks.log,arena.log}
                                 该 case 还喂了这两份日志时才有（见 meta.inputs）
   power/<case>/records.json     meta.records = true 时才有：on_match 投出的战绩（真实战棋局，B3-18）
-  power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（20 MiB）时改存 gzip（MTIME 0）
+  power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（1 MiB，IR2-B-05）时改存 gzip（MTIME 0）
   cards/snapshot-zhCN-sample.json  随包卡库快照的 50 张确定性抽样（按 sha256(id) 升序）
   deckstring/{vectors,random-valid,invalid}.json
   rules/secrets.json            每条 DSL 条件 × ctx 矩阵的判定表 + 触发表派生查询
@@ -123,7 +124,11 @@ fixtures/golden/
   取自 `Tracker` 的同名 VM getter。值为 `null` 表示该 getter 返回 null（不是「字段缺省」）。
 - TS 侧 `undefined` 的可选字段在 JSON 里**不出现**；Rust 侧用
   `Option<T> + skip_serializing_if`，比对按「缺省 = 不存在」。
-- 总大小未超过 20 MiB，`events.jsonl` 与 `input.log` 以明文存放（超阈值时导出器会自动改存 `*.gz`）。
+- 单个文件超过 1 MiB（`hm_golden::GZIP_THRESHOLD_BYTES`，与 `MANIFEST.gzipThresholdBytes` 同值）的
+  `input.log` / `events.jsonl` 以 `gzip -9n` 存 `*.gz`（IR2-B-05：原阈值 20 MiB，约 33 MB 明文入库）；
+  读取端 `read_case_text` 明文优先、否则读 `.gz`，bless 的 `write_case_text` 沿用已有形态。唯一例外是
+  `power/real-arena-underground-2026-09-10/input.log`（1.4 MB）：CI 的 Replay 步骤与 hm-app / hm-data 的
+  端到端用例按明文路径复制 / 读取它。`tests/golden.rs` 的 `oversize_golden_files_are_gzipped` 锁住这一口径。
 
 ## 真实战棋日志（B3-18，2026-09-23）
 
@@ -268,6 +273,30 @@ Duo 下余 n 隐藏」——种族改由内存侧车给，D-16 放开 Duo 余 n�
 | `bgStats-f920905acfb5` | 战棋局名次>4 记 LOST | 退役 | R-id | real-bg-* 的 records.json + B3-11 单测 |
 | `sessionMemory-11ff4bd72006` | T-23：随从池计数挂战棋会话——构筑局不写、跨局不累积 | 退役 | R-id | reset_after_game_clears_everything / pool_holding_counts_my_side_only |
 
+### 历史 bless 的字段级复核（IR2-B-07，2026-09-24）
+
+IR-G-01 的「raw 不放行修改过的可比对 JSON」只对新提交生效（见上文 CI 审计），下面 8 个提交当时靠
+`raw power/real-bg-*/**` 或逐文件 raw 整份放行了 real-bg-\* 的 `vm.json` / `records.json`，从没有人逐字段
+看过。本节按提交逐一补做字段级 diff（`git show <C>^` 对 `<C>`，数组按下标比公共前缀、多出 / 少掉的下标记
+added / removed，同 IR2-B-08 之后的审计口径；`bg.heroes` 在身份重建的提交里整体换序，下标比对噪声大，按
+字段类别汇总计数），并给出结论。**结论：全部是对应条目的合理连带，无需回修**；唯一一处记为「字段口径
+瑕疵」（027c7f2 的 Duo `opp.handSize`：全屏悬浮层不可见，独立对手面板窗可见），另行立项，不在金标层回修。
+
+| 提交 | 条目 | 被放行的文件 | 字段级变动（real-bg-\*） | 结论 |
+| --- | --- | --- | --- | --- |
+| `d1296ae` | B3-02 占位英雄不再当 Bob / 我方 | 6 份 vm.json、3 份 records.json | records：`bgHeroCardId` / `bgHeroName` 由 `TB_BaconShop_HERO_PH` / `BaconPHhero` 改为真实英雄（36393 → 穆克拉、duo → 堕落的乔治、139963 → 炎爆扣杀米尔豪斯），duo 另补 `bgLastCombat.myHero` / `myHealth`；vm：`bg.heroes[*]` 的英雄 / 名次 / 酒馆等级 / 升本 / `isMine` 按真实身份重排，`bg.shop` 在收尾于战斗 / 终局的 case 里清空，36393 与 duo 的 `bg.hpCurve[*].mine / .turn` 各 27 处改值（我方血线改跟真实英雄实体，不再跟占位英雄），`bgPool…remaining / seen` 各 1 处（商店识别换到真实 Bob 座位） | 合理连带：全部源于「我方 / Bob 身份不再落在占位英雄上」 |
+| `027c7f2` | B3-01/03/04/05 身份、阶段、占用、Duo 组队 | 6 份 vm.json、3 份 records.json、3 份 events.jsonl（另退役 89 个合成 case） | `bg.hpCurve`：`turn` 改按 TURN 奇偶换算的回合、新增 `opp`（对手血量）、36393 / duo 的 `mine` 改值；`bg.myCombatBoard` 新增、`bg.shop`（shop case）补回、duo 新增 `bg.duoBoards`；records 新增 `bgLastCombat`（duo 删 `myHealth`、补 `opp` / `oppHealth` / `oppHero` / `oppTier`）；`bg.triplesNear`（combat case）按新的占用口径重算；**`counters.*` 与 `game.myTurn`**：`myCardsPlayedThisTurn` 2→0、`oppMinionsDiedThisTurn` 13/99/69→0/7/7、`myElementalsThisTurn` 2→0 且 `myElementalsLastTurn` 0→2、`mySpellsThisTurn` 3→0 且 `mySpellsLastTurn` 0→3、`myElementalStreak` 1→7、`game.myTurn` true→false；duo 的 **`opp.handSize` 0→9** | `counters.*` / `game.myTurn`：合理连带——修前战棋局认不出回合边界，「本回合」计数从开局累计到终局（`oppMinionsDiedThisTurn` 99 / 69 是整局阵亡数），也从不滚到「上回合」；027c7f2 改为按 GameEntity TURN 奇偶分商店 / 战斗阶段后，日志末尾都停在战斗阶段（偶数 TURN，不是我方回合），本回合计数归零或只剩这一场战斗的阵亡（7），商店阶段打出的元素 / 法术滚进「上回合」，元素连续回合数按回合正确累计到 7。全屏悬浮层在战棋模式下收起卡组 / 对手面板，这些构筑计数不上屏（独立面板窗例外，见下一句）。`opp.handSize`：Duo 日志只有两个 Player 实体（本地 2 与酒馆座位 10「Cerberus」），战棋下的 `resolve_opp_pid` 在候选只剩座位 10 时取它，9 张是座位 10 HAND 区的酒馆牌（Bob 的 8P 强化产生、Costs 0）；全屏悬浮层在战棋模式下隐藏对手面板与对手手牌标记层（`oppPanelHiddenForBg` / `oppHandMarkersShouldShow`），但**独立对手面板窗（`soloPanel = opp`）始终显示本面板**，战棋局里会露出座位 10 的手牌数——记为字段口径瑕疵（建议战棋模式下 `opp.*` 置空或排除酒馆座位、独立对手窗在战棋局同样收起；属悬浮层 / 追踪口径，另行立项，不在金标层回修） |
+| `22d42b2` | B3-08 我的饰品只认 PLAY 区真饰品 | duo vm.json | `bg.myTrinkets` 与我方 `bg.heroes[*].trinkets`：67 条「小型饰品」槽位占位（`BG30_Trinket_1st`）删除、2 条改为选中的真实饰品（多彩罗盘 `BG30_MagicItem_426`），其余英雄补上 5 条真实饰品 | 合理连带（条目本意） |
+| `dd76458` | B3-06 单人局随从池不列 Duo 专属随从 | 5 份单人 vm.json | `bgPool.tiers[*].minions`：删掉 Duo 专属随从（`BGDUO_*`）后下标整体前移——每份 208 处 `cardId` / `name`、212 处种族改动与末尾 28 条 removed 都是同一次前移；shop case 的 `remaining` / `seen` 随之换位 | 合理连带（条目本意） |
+| `4de56c5` | B4-15 / D-16 Duo 放开随从池「余 n」 | duo vm.json | `bgPool.remainingDoubt`（"duo"）删除，302 个随从新增 `remaining` | 合理连带（条目本意） |
+| `fa28792` | B3-11 Duo 以前二为胜 | duo records.json | `result` WON→LOST（Duo 第 4 名） | 合理连带（条目本意） |
+| `c5edb29` | F1-07 饰品 / 黑暗赠礼选择记进战绩 | duo records.json | 新增 `bgOfferPicks` | 合理连带（条目本意） |
+| `774b0ad` | IR-B-01 Duo 升本不随每场战斗重复 | duo vm.json、records.json | 我方 `bg.heroes[*].techLevel` 0→4、`tierUps` 去掉 9 条重复并修正 3 条的回合 / 等级；records 新增 `bgLastCombat.myTier` | 合理连带（条目本意） |
+
+复核用的脚本只读 git 对象（`git show <C>^:<file>` / `git show <C>:<file>`）做逐路径求差，不跑任何实现；
+结论依据是提交说明与当前实现（`crates/hm-core/src/tracker/mod.rs` 的 `resolve_opp_pid`、
+`crates/hm-core/src/tracker/constructed.rs` 的 `on_counts`、渲染层 `overlayConstructed/opp.ts`）。
+
 ## Power case 是怎么收集来的
 
 TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts:src/main/test/fixtures/powerLog.ts` 的 DSL 就地拼行，
@@ -313,6 +342,8 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 落盘一致，且同一 case 连续重放两次字节相同）；该测试随 TS 主进程一起归档，现由 Rust 侧的金标 bless / 审计流程（R7）承担同等作用。
 
 ## 初版导出（TS，2026-09-19）
+
+（历史统计，不随夹具更新；现行计数见 `MANIFEST.json`。）
 
 - power：421 个 case（真实日志 1 个），事件 24208 条，
   合并重复输入 45 条，超长跳过 1 条，无 vm 的 0 个。

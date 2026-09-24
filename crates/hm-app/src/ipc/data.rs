@@ -502,6 +502,30 @@ pub async fn export_matches_csv(
     .await
 }
 
+/// 导出 CSV 的正文（IR2-H-11）：matches 锁内只取活动集快照与归档字节范围，归档读取（1 万条约
+/// 60 MB）/ 反序列化 / 去重 / 筛选 / 脱敏 / 生成 CSV 全在锁外——旧实现整段持锁，勾「含归档」导出时
+/// 正好一局结束，落库、局末查表、分页 / 汇总都要等它做完。读归档的结果再短暂回到锁内记 / 清 issue。
+pub(crate) fn matches_csv_text(
+    stores: &crate::stores::Stores,
+    filter: Option<&MatchFilter>,
+    include_archived: bool,
+    mask: Option<&str>,
+) -> String {
+    let snapshot = stores.with_matches(|m| m.export_snapshot(include_archived));
+    let (all, archive_error) = snapshot.into_records();
+    if include_archived {
+        stores.with_matches(|m| m.note_export_archive_read(archive_error.as_ref()));
+    }
+    let mut rows: Vec<hm_core::types::MatchRecord> = all
+        .into_iter()
+        .filter(|r| hm_data::matches::filter::matches_filter(r, filter, Default::default()))
+        .collect();
+    if let Some(label) = mask {
+        crate::integrations::streamer::mask_match_opponent_names(&mut rows, label);
+    }
+    hm_data::matches::csv::matches_to_csv(&rows, Default::default())
+}
+
 /// `export-matches-csv` 选完路径之后的落盘段。
 fn write_matches_csv(
     ctx: &AppContext,
@@ -513,17 +537,7 @@ fn write_matches_csv(
     // 先读 Ctx 再拿 Matches 锁，维持全局锁顺序；反过来会与 build_state 形成 ABBA。
     let export_mask = (!preserve_real_names).then(|| mask_label(ctx)).flatten();
     let stores = ctx.stores();
-    let csv = stores.with_matches(|m| {
-        let mut rows: Vec<hm_core::types::MatchRecord> = m
-            .all_records(include_archived)
-            .into_iter()
-            .filter(|r| hm_data::matches::filter::matches_filter(r, filter, Default::default()))
-            .collect();
-        if let Some(label) = export_mask.as_deref() {
-            crate::integrations::streamer::mask_match_opponent_names(&mut rows, label);
-        }
-        hm_data::matches::csv::matches_to_csv(&rows, Default::default())
-    });
+    let csv = matches_csv_text(&stores, filter, include_archived, export_mask.as_deref());
     match hm_data::fs::write_file_atomic(
         path,
         csv.as_bytes(),
@@ -1249,6 +1263,49 @@ mod tests {
         assert_eq!(csv.lines().count(), 3, "表头 + 两条");
     }
 
+    /// IR2-H-11：导出正文锁外拼装——含归档时归档行在前（去重）、筛选与脱敏照旧；
+    /// 与旧的「锁内 all_records」口径逐字节一致。
+    #[test]
+    fn csv_text_with_archive_matches_the_locked_path() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let archived = hm_data::matches::record::sanitize_match_record(&record(
+            1_600_000_000_000,
+            "WON",
+            "Old#9",
+        ))
+        .expect("清洗");
+        hm_data::matches::archive::append_match_archive(
+            &hm_data::matches::archive::match_archive_path(&dir.path().join("matches.json")),
+            &[archived],
+        )
+        .expect("归档");
+        let locked = s.with_matches(|m| {
+            hm_data::matches::csv::matches_to_csv(&m.all_records(true), Default::default())
+        });
+        let text = super::matches_csv_text(&s, None, true, None);
+        assert_eq!(text, locked);
+        assert_eq!(text.lines().count(), 4, "表头 + 归档 1 + 活动集 2");
+        assert!(text.contains("Old#9"));
+        let active_only = super::matches_csv_text(&s, None, false, None);
+        assert_eq!(active_only.lines().count(), 3);
+        let masked = super::matches_csv_text(&s, None, true, Some("对手"));
+        assert!(
+            !masked.contains("Alice#1") && !masked.contains("Old#9"),
+            "脱敏覆盖归档行"
+        );
+        let won = hm_data::matches::filter::MatchFilter {
+            result: Some("WON".to_string()),
+            ..hm_data::matches::filter::MatchFilter::default()
+        };
+        let filtered = super::matches_csv_text(&s, Some(&won), true, None);
+        assert_eq!(
+            filtered.lines().count(),
+            3,
+            "表头 + 两局胜（归档 1 + 活动集 1）"
+        );
+    }
+
     /// 清除战绩：先备份、后清空，journal 不残留，版本号抬起。
     #[test]
     fn clear_matches_backs_up_then_clears() {
@@ -1265,6 +1322,44 @@ mod tests {
             !dir.path().join("matches.clear-journal.json").exists(),
             "事务日志成功后必须删掉，否则下次启动会回滚"
         );
+    }
+
+    /// IR2-I-06：每次清除只留一份用户可见备份（标准包，按 keep=3 修剪）——不再在 userData 根目录
+    /// 另写 `matches.pre-clear-<ts>.json(.wal)`（旧实现每次都写、永不修剪）；结果里的「备份」路径
+    /// 就是「撤销」要恢复的那个包。
+    #[test]
+    fn repeated_clears_leave_no_legacy_root_copies() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        for i in 0..5_i64 {
+            if i > 0 {
+                // 备份包目录名到毫秒：错开一点，免得同名
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                assert!(
+                    s.on_match(&record(1_700_000_120_000 + i, "WON", "Carol#3"), false)
+                        .appended
+                );
+            }
+            let out = s.clear_matches();
+            assert!(out.ok, "{out:?}");
+            assert_eq!(
+                out.backup_path, out.undo_backup,
+                "界面「备份」与「撤销」必须是同一份"
+            );
+            assert_eq!(out.backups.as_ref().map(Vec::len), Some(1), "{out:?}");
+        }
+        let legacy: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("matches.pre-clear-"))
+            .collect();
+        assert!(legacy.is_empty(), "根目录不该再有旧式副本：{legacy:?}");
+        let packages = hm_data::fs::backup::discover_backup_dirs(dir.path())
+            .into_iter()
+            .filter(|d| d.to_string_lossy().ends_with("-pre-clear"))
+            .count();
+        assert_eq!(packages, hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP);
     }
 
     /// F2-13：清除前另写一份标准备份包，「从备份恢复」认得出、能一键撤销——

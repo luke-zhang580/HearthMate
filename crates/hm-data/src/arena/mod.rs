@@ -29,7 +29,8 @@ pub mod store;
 
 pub use deck_sync::{
     collapse_arena_legendary_browse_prefix, deckstring_covers_deck, decode_arena_deckstring,
-    normalize_arena_picks, ArenaDeckDecode, ARENA_DECK_SOURCE_RULES,
+    decode_arena_deckstring_full, normalize_arena_picks, ArenaDeckDecode, SideboardMergeCopiesFn,
+    ARENA_DECK_SOURCE_RULES,
 };
 pub use events::{
     arena_draft_mode_ends_run, arena_offer_ui_drafting, arena_should_flush_contains_on_event,

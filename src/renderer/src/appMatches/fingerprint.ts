@@ -33,6 +33,8 @@ export function matchesBaseFpInput(): unknown {
     loading: matchesLoading(),
     // 拉取失败的空态（IR-E-14）：失败路径 rev 不变，不进指纹就一直停在「还没有对局记录」
     loadError: st.matchesLoadError,
+    // 摘要失败（IR2-A-01）：同理，指标卡 / 图表要从「加载中」换成「统计暂不可用」
+    summaryFailed: st.matchesSummaryFailedKey,
   };
 }
 

@@ -48,10 +48,16 @@ interface AuditResult {
 }
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
-  parseBlessAllow(text: string): BlessAllow;
+  parseBlessAllow(text: string, opts?: { strict?: boolean }): BlessAllow;
   planAudit(changes: Change[], allow: BlessAllow, opts?: { strict?: boolean }): AuditPlan;
   compileRule(text: string): Rule;
-  diffPaths(a: unknown, b: unknown, prefix: string, out: DiffEntry[]): DiffEntry[];
+  diffPaths(
+    a: unknown,
+    b: unknown,
+    prefix: string,
+    out: DiffEntry[],
+    opts?: { elementwise?: boolean },
+  ): DiffEntry[];
   isAllowed(rules: Rule[], entry: DiffEntry): boolean;
   auditHistory(opts: {
     cwd: string;
@@ -221,12 +227,13 @@ test('EN-13c：规则编译与手工模式同口径（[*] 只认下标，命中�
   assert.deepEqual(lib.compileRule('deck.hand').kinds, ['added']);
 });
 
-test('A1-04：数组长度变化记在数组自身的路径上，精确规则放得行、长度写进 detail', async () => {
+test('A1-04（IR2-B-08 之前的旧口径）：数组长度变化记在数组自身的路径上，精确规则放得行、长度写进 detail', async () => {
   const lib = await load();
+  const legacy = { elementwise: false };
   // CR-47 那一轮的真实形态：myTribes [MECH]→[]、mySpellSchools [FIRE]→[]
   const before = { counters: { myTribes: ['MECH'], mySpellSchools: ['FIRE'], ceaseless: 2 } };
   const after = { counters: { myTribes: [], mySpellSchools: ['FIRE', 'FROST'], ceaseless: 1 } };
-  const entries = lib.diffPaths(before, after, '', []);
+  const entries = lib.diffPaths(before, after, '', [], legacy);
   assert.deepEqual(entries, [
     { kind: 'changed', path: 'counters.myTribes', detail: '长度 1→0' },
     { kind: 'changed', path: 'counters.mySpellSchools', detail: '长度 1→2' },
@@ -245,9 +252,54 @@ test('A1-04：数组长度变化记在数组自身的路径上，精确规则放
     false,
   );
   // 根本身是数组时路径为空串，照样带 detail
-  assert.deepEqual(lib.diffPaths([1], [1, 2], '', []), [
+  assert.deepEqual(lib.diffPaths([1], [1, 2], '', [], legacy), [
     { kind: 'changed', path: '', detail: '长度 1→2' },
   ]);
+});
+
+test('IR2-B-08：数组长度变化逐下标比公共前缀，多出的记 added、少掉的记 removed（追加一行时顺手改旧元素也看得见）', async () => {
+  const lib = await load();
+  assert.deepEqual(lib.diffPaths([1, 2, 3], [9, 2, 3, 4], '', []), [
+    { kind: 'changed', path: '[0]' },
+    { kind: 'added', path: '[3]' },
+  ]);
+  assert.deepEqual(lib.diffPaths({ x: ['a', 'b'] }, { x: ['a'] }, '', []), [
+    { kind: 'removed', path: 'x[1]' },
+  ]);
+  // CR-47 那一轮：myTribes [MECH]→[] 现在是 removed [0]，mySpellSchools 多一项是 added [1]
+  const entries = lib.diffPaths(
+    { counters: { myTribes: ['MECH'], mySpellSchools: ['FIRE'] } },
+    { counters: { myTribes: [], mySpellSchools: ['FIRE', 'FROST'] } },
+    '',
+    [],
+  );
+  assert.deepEqual(entries, [
+    { kind: 'removed', path: 'counters.myTribes[0]' },
+    { kind: 'added', path: 'counters.mySpellSchools[1]' },
+  ]);
+  // c60d77f 的真实形态：根数组 4→7、原 4 条不动——只报 3 条 added，不再整份放行
+  const four = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const seven = [...four, { id: 5 }, { id: 6 }, { id: 7 }];
+  assert.deepEqual(
+    lib.diffPaths(four, seven, '', []).map((e) => `${e.kind} ${e.path}`),
+    ['added [4]', 'added [5]', 'added [6]'],
+  );
+  const tampered = [{ id: 1 }, { id: 99 }, ...seven.slice(2)];
+  const rules = ['added:[*]'].map(lib.compileRule);
+  const bad = lib.diffPaths(four, tampered, '', []).filter((e) => !lib.isAllowed(rules, e));
+  assert.deepEqual(bad, [{ kind: 'changed', path: '[1].id' }], '追加的同时改了旧元素要越界');
+});
+
+test('IR2-B-08：路径为空的规则（`cloud changed:`）判清单语法错误，旧口径（strict:false）照读', async () => {
+  const lib = await load();
+  const strictParse = lib.parseBlessAllow('cloud changed:\nchanged:\nmatches changed:summary.l\n');
+  assert.equal(strictParse.errors.length, 2, strictParse.errors.join(' / '));
+  assert.match(strictParse.errors[0]!, /第 1 行.*路径为空/);
+  assert.deepEqual(strictParse.rules.get('matches'), ['changed:summary.l']);
+  assert.equal(strictParse.rules.has('cloud'), false, '空路径规则不进规则表');
+  const legacy = lib.parseBlessAllow('cloud changed:\n', { strict: false });
+  assert.deepEqual(legacy.errors, []);
+  assert.deepEqual(legacy.rules.get('cloud'), ['changed:']);
 });
 
 // ── A3-01：逐提交审计（在临时 git 仓库里造真实历史，跑真的 auditHistory） ──────────────
@@ -351,6 +403,47 @@ test('IR-G-01：raw 的新口径（不放行 M 状态可比对 JSON）只对新�
       'fail',
       '新口径落地之后，raw 不能再放行 M 状态的可比对 JSON（也没有 power 的逐路径规则兜底）',
     );
+  } finally {
+    repo.dispose();
+  }
+});
+
+test('IR2-B-08：逐下标求差与空路径规则判错只对新提交生效，历史 bless 不追溯越界', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  const CLOUD = 'fixtures/golden/cloud/pool/parsed.json';
+  try {
+    repo.write(CLOUD, [{ id: 1 }, { id: 2 }]);
+    repo.write(VM_A, { bg: { hpCurve: [30, 25] } });
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单 + 初版');
+    // 历史提交：c60d77f 一类 `cloud changed:` 放行整份、8a96815 一类 `changed:bg.hpCurve` 放行变长的血线
+    repo.write(CLOUD, [{ id: 1 }, { id: 2 }, { id: 3 }]);
+    repo.write(VM_A, { bg: { hpCurve: [30, 25, 20] } });
+    repo.write(ALLOW, 'cloud changed:\nchanged:bg.hpCurve\n');
+    const legacyBless = repo.commit('历史 bless：旧粒度的清单（当时合规）');
+    // 分界：脚本源码里出现 IR2-B-08 的标记（不影响 fixtures/golden）
+    repo.write('scripts/golden-diff-check.mjs', '// IR2-B-08:diff-strict-since\n');
+    repo.commit('落地 IR2-B-08');
+    // 新提交还用同样的清单：空路径规则判错；血线逐下标报 added [3]，`changed:` 规则放不行
+    repo.write(CLOUD, [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]);
+    repo.write(VM_A, { bg: { hpCurve: [30, 25, 20, 15] } });
+    repo.write(ALLOW, 'cloud changed:\nchanged:bg.hpCurve\n# 本轮：IR2-B-08 自测\n');
+    const newBless = repo.commit('新提交：还用旧粒度的清单（应越界）');
+    // 写到下标一级的清单：通过
+    repo.write(CLOUD, [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }]);
+    repo.write(VM_A, { bg: { hpCurve: [30, 25, 20, 15, 10] } });
+    repo.write(ALLOW, 'cloud added:[*]\nadded:bg.hpCurve[*]\n');
+    const precise = repo.commit('新提交：逐下标的清单');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    const byShaVerdict = new Map(verdicts(r) as [string, string][]);
+    assert.equal(byShaVerdict.get(legacyBless), 'pass', '分界之前的历史 bless 按旧口径审');
+    assert.equal(byShaVerdict.get(newBless), 'fail');
+    const offenders = r.commits.find((c) => c.sha === newBless)!.offenders.join('\n');
+    assert.match(offenders, /路径为空/);
+    assert.match(offenders, /added bg\.hpCurve\[3\]/);
+    assert.equal(byShaVerdict.get(precise), 'pass');
   } finally {
     repo.dispose();
   }
