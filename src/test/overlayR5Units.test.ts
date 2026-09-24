@@ -72,3 +72,73 @@ test('IR-F-12：告警行正文不再按 12 个 UTF-16 单元硬截，截断交�
   assert.match(txt, /overflow: hidden;/);
   assert.match(txt, /min-width: 0;/, '.txt 缺 min-width:0：flex 子项不收缩，省略号出不来');
 });
+
+interface CardRowModule {
+  buildCardRow(
+    style: { rowClass: string; premiumNameTitle: (n: string, q: string) => string },
+    opts: Record<string, unknown>,
+  ): HTMLElement;
+}
+interface MarksUiModule {
+  addMarks(row: HTMLElement | null, iconIds: readonly string[]): void;
+}
+
+test('IR-H2-06：标记槽超过两枚时只放 1 枚图标 +「+n」，不再溢出 32px 槽压到右侧计数胶囊', async () => {
+  await withDom('<div id="host"></div>', async ({ byId, document }) => {
+    const rows = await importRenderer<CardRowModule>('shared/cardRow.js');
+    const ui = await importRenderer<MarksUiModule>('overlayConstructed/ui.js');
+    const style = { rowClass: 'row', premiumNameTitle: (n: string) => n };
+    const host = byId('host');
+    const icons = (row: HTMLElement): string[] =>
+      [...row.querySelectorAll('.marks svg use')].map((u) => u.getAttribute('href') ?? '');
+    const more = (row: HTMLElement): string => row.querySelector('.marks .more')?.textContent ?? '';
+
+    // 三枚标记（生成 + 已预备 + 增益）：14 + 2 + 14 = 30px 已占满 32px 槽，「+1」越界压到「回合 1」胶囊
+    const three = rows.buildCardRow(style, {
+      cost: 1,
+      name: '血法师萨尔诺斯',
+      right: '回合 1',
+      cardId: 'EX1_012',
+      marks: [
+        { id: 'i-sparkle', label: '生成' },
+        { id: 'i-bolt', label: '已预备' },
+        { id: 'i-buff', label: '增益 ×1' },
+      ],
+    });
+    host.append(three);
+    assert.deepEqual(icons(three), ['#i-sparkle'], '溢出时只留优先级最高的一枚图标');
+    assert.equal(more(three), '+2');
+    assert.equal(
+      three.querySelector('.marks .more')?.getAttribute('data-tip') ?? '',
+      '已预备 · 增益 ×1',
+      '收进「+n」的标记要在说明里列全',
+    );
+    // 两枚：原样两枚，不出「+n」
+    const two = rows.buildCardRow(style, {
+      cost: 1,
+      name: '镜像',
+      right: '×1',
+      cardId: 'CS2_027',
+      marks: [
+        { id: 'i-sparkle', label: '生成' },
+        { id: 'i-gift', label: '礼物' },
+      ],
+    });
+    assert.deepEqual(icons(two), ['#i-sparkle', '#i-gift']);
+    assert.equal(two.querySelector('.marks .more'), null);
+    // 事后补标记（overlayConstructed/ui.addMarks）同口径
+    const late = document.createElement('div') as unknown as HTMLElement;
+    late.className = 'row';
+    late.innerHTML = '<div class="gem">1</div><div class="name"></div><div class="cnt">×1</div>';
+    ui.addMarks(late, ['i-ok-f', 'i-gift', 'i-buff']);
+    assert.deepEqual(icons(late), ['#i-ok-f']);
+    assert.equal(more(late), '+2');
+    ui.addMarks(null, ['i-gift']);
+  });
+  // 槽宽仍是规范的 0–32px：「1 枚 14px + gap 2 +「+n」」在槽内（字号 .77em 的「+2」约 12px）
+  const tokens = read('src/renderer/styles/tokens.css');
+  assert.match(
+    ruleBody(tokens, '.deck-row .marks,\n.row .marks,\n.hm-cardrow .marks {\n  display: flex;'),
+    /max-width: 32px;/,
+  );
+});
