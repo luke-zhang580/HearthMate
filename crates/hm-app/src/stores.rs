@@ -950,6 +950,9 @@ pub struct Stores {
     /// 卡库目标语言（IR-C-08）：按设置语言，[`Stores::open`] 与切语言（[`Stores::set_cards_locale`]）
     /// 时写入；加载者**取得闸门之后**按它加载，而不是按排队之前定死的参数。见 [`encode_cards_locale`]。
     cards_locale: AtomicU8,
+    /// 随包 `rules/deckModel.json`（IR2-I-08：竞技场开局码的备牌区类型，只取「组卡时并入牌库」的份数）。
+    /// 第一次解竞技场开局码时装一次，之后只读；不是锁，不进锁序表。
+    arena_deck_model: std::sync::OnceLock<hm_core::rules::deck_model::DeckModelTables>,
 }
 
 /// 卡库语言 → [`Stores::cards_locale`] 的编码（0 = 未设，按调用方参数）。
@@ -1368,6 +1371,7 @@ impl Stores {
             net_health,
             cn_fallback: CnCardsFallback::new(),
             cn_fallback_enabled: AtomicBool::new(settings.cn_cards_fallback),
+            arena_deck_model: std::sync::OnceLock::new(),
         })
     }
 
@@ -2417,12 +2421,34 @@ impl Stores {
         changed || flushed
     }
 
-    /// 开局码按当前卡库解码（dbfId → cardId）。
+    /// 随包卡组模型表（`rules/deckModel.json`，IR2-I-08）；读不到按空表（备牌区照样解出，只是不知道份数）。
+    fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
+        self.arena_deck_model.get_or_init(|| {
+            let file = self.paths.bundled_data.join("rules").join("deckModel.json");
+            let value = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or(Value::Null);
+            hm_core::rules::deck_model::from_value(&value)
+        })
+    }
+
+    /// 开局码按当前卡库解码（dbfId → cardId）；备牌区按随包卡组模型表标出「组卡时并入牌库」的份数
+    /// （IR2-I-08，此前备牌区整段丢弃）。
     fn decode_arena_code(&self, code: &str) -> hm_data::arena::ArenaDeckDecode {
+        use hm_core::rules::deck_model::SideboardKind;
+        let model = self.arena_deck_model();
+        let merge_copies =
+            |owner: Option<&str>, owner_dbf: i64| match model.sideboard_kind(owner, owner_dbf) {
+                Some(SideboardKind::Merge { copies }) => Some(copies),
+                _ => None,
+            };
         self.with_cards(|db| {
-            hm_data::arena::decode_arena_deckstring(code, &|dbf| {
-                db.get_by_dbf(dbf).map(|c| c.id.clone())
-            })
+            hm_data::arena::decode_arena_deckstring_full(
+                code,
+                &|dbf| db.get_by_dbf(dbf).map(|c| c.id.clone()),
+                &merge_copies,
+            )
         })
     }
 
@@ -3478,6 +3504,35 @@ impl Stores {
                 .unwrap_or_default();
             // 固化快照只是取数口径的输入（IR2-I-05），行上给的是合并后的 wins / losses
             row.remove("tally");
+            // 备牌区（IR2-I-08）：只列主人仍在这一轮牌表里的条目（重抽换掉主人后开局码留下的
+            // 备牌区不再展示），补卡名 / 费用 / 主人名给竞技场页直接画
+            row.remove("sideboards");
+            let sideboards: Vec<Value> = run
+                .sideboards
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter(|sb| rows.iter().any(|p| p.card_id == sb.owner_card_id))
+                .map(|sb| {
+                    let card = cards.get(&sb.card_id);
+                    let owner = cards.get(&sb.owner_card_id);
+                    let mut entry = json!({
+                        "ownerCardId": sb.owner_card_id,
+                        "ownerName": owner.map_or_else(|| sb.owner_card_id.clone(), |c| c.name.clone()),
+                        "cardId": sb.card_id,
+                        "name": card.map_or_else(|| sb.card_id.clone(), |c| c.name.clone()),
+                        "cost": card.map_or(0, |c| c.cost),
+                        "count": sb.count,
+                    });
+                    if let Some(copies) = sb.merge_copies {
+                        entry["mergeCopies"] = json!(copies);
+                    }
+                    entry
+                })
+                .collect();
+            if !sideboards.is_empty() {
+                row.insert("sideboards".to_string(), Value::Array(sideboards));
+            }
             if let Some(name) = run
                 .hero_card_id
                 .as_deref()
@@ -7551,6 +7606,93 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.bind_arena_queue_deck("43", &deck_code(vec![(315, 1)])));
         let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
         assert_eq!(run.deck.map(|d| d.len()), Some(1));
+    }
+
+    /// IR2-I-08：竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
+    /// 按随包 deckModel.json 标出并入份数；主牌区不混进备牌区的牌；轮次行给竞技场页补好卡名 / 主人名。
+    /// 旧实现只解主牌区，备牌区整段丢弃。
+    #[test]
+    fn arena_opening_code_sideboards_reach_the_run_and_the_row() {
+        use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "ETC_080", "dbfId": 90749, "name": "乐队经理", "cost": 3, "rarity": "LEGENDARY" },
+                { "id": "JAIL_397", "dbfId": 126621, "name": "贝阿特丽克丝", "cost": 5, "rarity": "LEGENDARY" },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "rarity": "FREE" },
+                { "id": "SB_DRUM", "dbfId": 900001, "name": "鼓手", "cost": 2, "rarity": "FREE" },
+                { "id": "SB_GUITAR", "dbfId": 900002, "name": "吉他手", "cost": 3, "rarity": "FREE" },
+                { "id": "SB_MINI", "dbfId": 900003, "name": "小随从", "cost": 2, "rarity": "FREE" }
+            ]),
+        );
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:9"), Some(100), false);
+        });
+        let code = encode_deckstring(&DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(90749, 1), (126621, 1), (315, 2)],
+            sideboards: vec![
+                SideboardCard {
+                    card: 900001,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900002,
+                    owner: 90749,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900003,
+                    owner: 126621,
+                    count: 1,
+                },
+            ],
+        })
+        .expect("编码带备牌区的码");
+        assert!(s.bind_arena_queue_deck("9", &code));
+        let run = s.with_arena(|a| a.current().cloned()).expect("轮次");
+        let mut deck: Vec<String> = run
+            .deck
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.card_id)
+            .collect();
+        deck.sort();
+        assert_eq!(
+            deck,
+            ["CS2_029", "ETC_080", "JAIL_397"],
+            "主牌区不混进备牌区的牌"
+        );
+        let sideboards = run.sideboards.clone().expect("备牌区落到轮次上");
+        let merge_of = |card: &str| {
+            sideboards
+                .iter()
+                .find(|e| e.card_id == card)
+                .map(|e| (e.owner_card_id.clone(), e.merge_copies))
+        };
+        assert_eq!(merge_of("SB_DRUM"), Some(("ETC_080".to_string(), None)));
+        assert_eq!(merge_of("SB_GUITAR"), Some(("ETC_080".to_string(), None)));
+        assert_eq!(
+            merge_of("SB_MINI"),
+            Some(("JAIL_397".to_string(), Some(10))),
+            "贝阿特丽克丝按 deckModel.json 并入 ×10"
+        );
+        let (rows, _redraft) = s.build_arena_run_rows(false);
+        let row_sideboards = rows[0]["sideboards"].as_array().expect("行上带备牌区");
+        assert_eq!(row_sideboards.len(), 3);
+        let mini = row_sideboards
+            .iter()
+            .find(|e| e["cardId"] == json!("SB_MINI"))
+            .expect("并入随从");
+        assert_eq!(mini["name"], json!("小随从"));
+        assert_eq!(mini["ownerName"], json!("贝阿特丽克丝"));
+        assert_eq!(mini["mergeCopies"], json!(10));
+        assert_eq!(mini["cost"], json!(2));
     }
 
     /// C2-10：一次性修复（卡库未就绪的重放）里读不到稀有度的轮次，卡库就绪后补做传说团队

@@ -266,6 +266,8 @@
   "arena.wrMid": "45–56% 中性",
   "arena.wrLow": "<45% 偏低",
   "arena.noPicks": "暂无选牌记录",
+  "arena.sideboard": "备牌区 · {owner}",
+  "arena.sideboardMerge": "组卡并入 ×{n}",
   "arena.refTitle": "高胜率选牌参考",
   "arena.refSub": "{klass} · 云端环境数据，仅供参考",
   "arena.refUnavailable": "数据源未就绪",

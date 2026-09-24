@@ -266,6 +266,8 @@
   "arena.wrMid": "45–56% average",
   "arena.wrLow": "<45% weak",
   "arena.noPicks": "No picks recorded",
+  "arena.sideboard": "Sideboard · {owner}",
+  "arena.sideboardMerge": "Joins deck ×{n}",
   "arena.refTitle": "Top draft picks",
   "arena.refSub": "{klass} · cloud meta stats, reference only",
   "arena.refUnavailable": "Data source unavailable",

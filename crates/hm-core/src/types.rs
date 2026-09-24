@@ -4014,6 +4014,24 @@ contract! {
         /// 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tally: Option<ArenaRunTally>,
+        /// 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌；不并进 `deck`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sideboards: Option<Vec<ArenaSideboardEntry>>,
+    }
+}
+
+contract! {
+    /// 竞技场开局码里的一条备牌区（`ArenaRun.sideboards`，IR2-I-08）。
+    ///
+    /// 36.0 起竞技场可以选到带备牌区的卡（E.T.C. / 奇利亚斯豪华版 3000 / 指挥官贝阿特丽克丝 / 下水道之王…），
+    /// 开局码的备牌区段此前整段丢弃。这里原样记下「主人 → 牌 × 张数」；是否进牌库按 `deckModel.json` 的
+    /// 类型而定——只有「组卡时并入牌库」类（贝阿特丽克丝）带 `mergeCopies`（每张并入的份数）。
+    pub struct ArenaSideboardEntry {
+        pub owner_card_id: String,
+        pub card_id: String,
+        pub count: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub merge_copies: Option<i64>,
     }
 }
 

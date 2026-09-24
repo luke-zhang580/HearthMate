@@ -309,6 +309,8 @@ fn modules() -> Vec<Module> {
                 ArenaRun,
                 // IR2-I-05：轮次胜负固化
                 ArenaRunTally,
+                // IR2-I-08：开局码备牌区
+                ArenaSideboardEntry,
             ],
         },
         Module {

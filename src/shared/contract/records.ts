@@ -416,6 +416,12 @@ deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean,
  * 本轮胜负的固化快照（IR2-I-05）：每局竞技场落库后按当时的活动集记一次，只增不减。
  * 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算
  */
-tally?: ArenaRunTally, };
+tally?: ArenaRunTally, 
+/**
+ * 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌；不并进 `deck`
+ */
+sideboards?: Array<ArenaSideboardEntry>, };
 
 export type ArenaRunTally = { normalWins: number, normalLosses: number, undergroundWins: number, undergroundLosses: number, };
+
+export type ArenaSideboardEntry = { ownerCardId: string, cardId: string, count: number, mergeCopies?: number, };

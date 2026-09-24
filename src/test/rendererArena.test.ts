@@ -432,3 +432,65 @@ test('D1-07：「选牌参考」折叠头与轮次模式下拉在整块重建后
     assert.equal(doc.activeElement, mode());
   });
 });
+
+test('IR2-I-08：开局码的备牌区按主人分组列在牌表下方，并入牌库类写并入张数', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({}), [
+      run({
+        id: 'sb-run',
+        done: true,
+        picks: [
+          { cardId: 'ETC_080', name: '乐队经理', cost: 3 },
+          { cardId: 'JAIL_397', name: '贝阿特丽克丝', cost: 5 },
+        ],
+        sideboards: [
+          {
+            ownerCardId: 'ETC_080',
+            ownerName: '乐队经理',
+            cardId: 'B1',
+            name: '鼓手',
+            cost: 2,
+            count: 1,
+          },
+          {
+            ownerCardId: 'ETC_080',
+            ownerName: '乐队经理',
+            cardId: 'B2',
+            name: '吉他手',
+            cost: 3,
+            count: 1,
+          },
+          {
+            ownerCardId: 'ETC_080',
+            ownerName: '乐队经理',
+            cardId: 'B3',
+            name: '主唱',
+            cost: 4,
+            count: 1,
+          },
+          {
+            ownerCardId: 'JAIL_397',
+            ownerName: '贝阿特丽克丝',
+            cardId: 'M1',
+            name: '小随从',
+            cost: 2,
+            count: 1,
+            mergeCopies: 10,
+          },
+        ],
+      }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const card = doc.querySelector('[data-run-id="sb-run"]')!;
+    const groups = [...card.querySelectorAll('.arena-sideboard')];
+    assert.equal(groups.length, 2, '两位主人各一组');
+    assert.equal(card.querySelectorAll('.arena-sideboard-title').length, 2);
+    assert.equal(groups[0]!.querySelectorAll('.hm-cardrow').length, 3, 'E.T.C. 的乐队三张都在');
+    const merge = groups[1]!.querySelector('.hm-cardrow') as HTMLElement | null;
+    assert.ok(merge, '并入随从那一行');
+    assert.match(merge.textContent ?? '', /小随从/);
+    assert.match(merge.textContent ?? '', /arena\.sideboardMerge/, '并入类行尾写并入张数');
+    // 选牌区不受影响：仍是两张
+    assert.equal(card.querySelectorAll('.arena-picks:not(.arena-sideboard) .hm-cardrow').length, 2);
+  });
+});
