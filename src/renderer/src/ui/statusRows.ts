@@ -148,3 +148,38 @@ export function renderNetHealthRow(
   }
   write('#st-net', parts.join(' · '), input.slow ? 'warn' : 'err', act ?? null);
 }
+
+/** `HsVM.restoreNotice` 里状态页要用的部分（B4-08） */
+interface RestoreRowInput {
+  kind: 'applied' | 'deferred' | 'failed' | 'discarded';
+  attempts: number;
+  error?: string;
+}
+
+/**
+ * 「从备份恢复」结论行（IR2-E-09）：延期 / 标记被丢弃 / 失败都意味着「你要的恢复没有发生」，
+ * 此前只有一条 6 秒的 warn toast（且每次会话只弹一次），错过即无处可查，状态页还是「一切正常」。
+ * 现在本次会话里一直挂在「数据」组：延期 / 丢弃按 warn、失败按 err，计入结论条与侧栏胶囊；
+ * 成功（applied）只 toast，不占行。文案与 toast 同键，全文在行的 tip 里。
+ */
+export function renderRestoreRow(
+  write: StatusRowWriter,
+  i18n: Pick<StatusRowsI18n, 'fmt'>,
+  notice: RestoreRowInput | undefined,
+  act?: StatusRowAct | null,
+): void {
+  const row = document.querySelector('#st-restore-row');
+  if (!notice || notice.kind === 'applied') {
+    row?.classList.add('hidden');
+    return;
+  }
+  row?.classList.remove('hidden');
+  const vars = { n: String(notice.attempts), error: notice.error ?? '' };
+  if (notice.kind === 'failed') {
+    write('#st-restore', i18n.fmt('status.restoreNotice.failed', vars), 'err', act ?? null);
+    return;
+  }
+  const key =
+    notice.kind === 'deferred' ? 'status.restoreNotice.deferred' : 'status.restoreNotice.discarded';
+  write('#st-restore', i18n.fmt(key, vars), 'warn', act ?? null);
+}

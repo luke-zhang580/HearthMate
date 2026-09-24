@@ -62,6 +62,7 @@ import {
   renderCloudStatsRow,
   renderLoopHealthRow,
   renderNetHealthRow,
+  renderRestoreRow,
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
 import { hotkeyFailuresOf, hotkeyRowId, ingestText, ingestTip } from './ui/hostIssues.js';
@@ -1300,8 +1301,11 @@ function maybeToastRestoreNotice(hs: AppState['hs'] | undefined): void {
   };
   if (notice.kind === 'applied')
     toast('ok', fmtPlural('status.restoreNotice.applied', notice.files, { error: vars.error }));
-  else if (notice.kind === 'deferred') toast('warn', fmt('status.restoreNotice.deferred', vars));
-  else if (notice.kind === 'discarded') toast('warn', fmt('status.restoreNotice.discarded', vars));
+  // 延期 / 丢弃 = 恢复没有发生：toast 常驻到用户关掉（IR2-E-09；状态页「数据」组另有一行一直挂着）
+  else if (notice.kind === 'deferred')
+    toast('warn', fmt('status.restoreNotice.deferred', vars), { sticky: true });
+  else if (notice.kind === 'discarded')
+    toast('warn', fmt('status.restoreNotice.discarded', vars), { sticky: true });
   else toast('err', fmt('status.restoreNotice.failed', vars));
 }
 
@@ -1607,6 +1611,12 @@ function renderStatus(): void {
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
   renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
+
+  // 「从备份恢复」没有如愿发生（延期 / 丢弃 / 失败）：本次会话一直挂着（IR2-E-09）
+  renderRestoreRow(setV, { fmt }, hs.restoreNotice, {
+    labelKey: 'act.openBackup',
+    run: () => void openBackupsDirectory(),
+  });
 
   // 离线快照模式 / 国服官网卡库兜底不可用（WP-4F / F1-08）：出事才显示行
   const net = hs.netHealth;
