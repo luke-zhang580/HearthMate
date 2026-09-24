@@ -2023,7 +2023,25 @@ impl PowerLogParser {
                 if from_c == 0 || to_c == 0 || from_c == to_c {
                     return;
                 }
-                if self.pending_def_id == Some(id) {
+                if self.pending_def_id == Some(id)
+                    && self.pending_zone.is_none()
+                    && self.pending_ctrl.is_none()
+                    && self.tag_of(id, "ZONE") == Some("HAND")
+                    && self.play_actor_controller(id) == Some(from_c)
+                {
+                    // 发起方 PLAY 块里的揭示定义块（对手打出的牌先 SHOW_ENTITY 再移区）同样可能带
+                    // 手牌换控：对手的伪装随从打到我方一侧。与块外「CONTROLLER 先于 ZONE」同口径压住，
+                    // 随后的 ZONE=PLAY 带着发起方发出；块尾仍在手里才补发换控（IR-A-04，B2-01 未覆盖的
+                    // 行序）。定义块内 ZONE 已先变（pending_zone）时换控照旧并进那条 zone 事件
+                    self.suppressed_play_ctrl.insert(
+                        id,
+                        PendingCtrl {
+                            from: from_c,
+                            to: to_c,
+                        },
+                    );
+                    self.pending_count_dirty = true;
+                } else if self.pending_def_id == Some(id) {
                     match self.pending_ctrl.as_mut() {
                         Some(c) => c.to = to_c,
                         None => {
