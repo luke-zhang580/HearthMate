@@ -34,12 +34,21 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <push before> --branch <分支>
 ```
 
-- **范围**：PR 是 base 之后的提交；push（含首推）恒定是「远端其它分支上都还没有的提交」——不看
-  `before`，不退到默认分支的 merge-base（wp/* 从 feat/rust-rewrite 分出，与 master 的 merge-base
-  会把整段重构历史卷进来）。IR-G2-02：此前普通推送按 `before` 取范围，不粘滞——`before` 那次推送
-  若因 `cancel-in-progress` 被取消、或还没跑完就有了下一次推送，中间引入的越界提交会一直待在
-  `before` 的历史里，此后任何一次推送都排除它，永远审不到；改为恒定口径后，每次推送都把「本分支
-  相对其它分支」的全部历史重新审一遍，代价很小（同仓库实测 48 个提交 1.6 秒）。
+发版时 `.github/workflows/release.yml` 的 `golden-audit` 作业再独立跑一遍全部历史
+（`node scripts/golden-diff-check.mjs --audit --full`），`build` 等它通过才出包（IR2-B-01）。
+
+- **范围**：PR 是 base 之后的提交（快速反馈）；push（含首推）是**全部历史**——不看 `before`、
+  不排除任何分支。清单引入之前的提交按历史 bless 跳过，合并提交只审自己产生的改动，所以整段
+  重构历史不会被当成越界（本仓库实测 91 个改金标的提交约 4 秒）。
+  - IR-G2-02：此前普通推送按 `before` 取范围，不粘滞——`before` 那次推送若因 `cancel-in-progress`
+    被取消、或还没跑完就有了下一次推送，中间引入的越界提交此后任何一次推送都排除它，永远审不到。
+  - IR2-B-01：IR-G2-02 之后 push 改成排除「远端其它分支已有的提交」，只堵了一半——越界提交先推到
+    分支 X（红），再合进分支 Y 推送：Y 的范围排除 `origin/X` 已有的提交，合并提交的金标又等于父
+    提交（merge-inherited），Y 判绿；快进合并、或任何别的远端分支也含它时同样洗绿，发版 `ci-gate`
+    只看 tag 提交上最新一次检查。现在越界提交在任何分支、任何一次推送里都红（粘滞）。
+  - **豁免**：已推送的越界提交改不了历史，只能在 `fixtures/golden/AUDIT.waive` 逐行登记
+    `<完整提交号> <理由>`（评审签字；不认简写，写错本身判失败）。豁免的提交照样打印越界明细，
+    判 `waived`、不计失败。豁免清单与 `BLESS.allow` / 本 README 一样不算金标变动。
 - **逐提交**：范围里每个改了 `fixtures/golden/**` 的提交 C，都用 **C 自己的** `BLESS.allow` 核对
   **C 自己的**改动（`C^..C`）。清单每轮覆盖重写、只写本轮规则，所以一次推送跨多轮 bless 时每轮各带
   各的清单都能过；原先拿最新一轮的清单审整段 base..HEAD，跨多轮必红（62bf5df 那次推送 14 处越界）。
@@ -65,7 +74,8 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
     的 CI。追溯性判它们越界既改不了历史又没有意义，所以按引入这条新口径的提交（脚本里的
     `rawStrictSinceCommit`）分界：之前的提交继续按旧口径审（`raw` 命中即放行、`records.json` 不算
     可比对文件），自那次提交起（含）的提交一律按新口径。**不需要改这些历史提交或迁移
-    `BLESS.allow`**——只对新提交生效。
+    `BLESS.allow`**——只对新提交生效。「之后」按**后代或提交时间晚于分界提交**算（IR2-B-01）：
+    从分界之前的旧基线分出的分支上、之后才写的 bless 同样走新口径。
 - **合并提交**：合并带进来的改动由原提交审计（原提交也在范围里，或早在推送基线时审过），合并本身只看
   「与每个父提交都不同」的金标文件（解决冲突、重新 bless、夹带）。有这类文件时，合并提交里的
   `BLESS.allow` 要能放行「相对**某一个**父提交」的这些差异，且清单相对那个父提交改过。两边都 bless 过

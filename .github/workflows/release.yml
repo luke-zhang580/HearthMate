@@ -6,8 +6,8 @@
 # - 只建 **draft**：人看过产物与校验和再手动发布。更新检查读的是 `releases/latest`，
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
-# - 门禁不在这里重跑：tag 指向的提交在推分支时已由 rust.yml（含 Windows 装包 smoke）与
-#   ci.yml 判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
+# - 门禁不在这里重跑（金标审计除外，见 golden-audit 作业，IR2-B-01）：tag 指向的提交在推分支时
+#   已由 rust.yml（含 Windows 装包 smoke）与 ci.yml 判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
 #   断言这个提交上 ci.yml 与 rust.yml 的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
 #   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发，
 #   tag 要打在跑过它的提交上（发版提交改了版本号，自然会触发）。CI 没跑完就打了 tag：等它绿了
@@ -95,9 +95,32 @@ jobs:
             exit 1
           fi
 
+  # IR2-B-01：发版前自己把金标审计按**全部历史**跑一遍，与分支拓扑、「哪次推送的检查最新」无关。
+  # ci-gate 只认 tag 提交上每个检查名最新的一次：越界 bless 若在别的分支推送时红过、又经合并推送
+  # 在另一次检查里判绿（IR-G2-02 之后 push 口径排除远端其它分支，合并即可洗绿），ci-gate 看到的是
+  # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只要 Node + git 历史，不装 Rust、不跑构建。
+  # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 golden-diff-check.mjs）。
+  golden-audit:
+    name: golden bless audit (full history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # 逐提交审计要完整历史；令牌不留在 .git/config
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: golden-diff-check --audit --full
+        run: node scripts/golden-diff-check.mjs --audit --full
+
   build:
     name: build installers (windows)
-    needs: ci-gate
+    needs: [ci-gate, golden-audit]
     runs-on: windows-latest
     # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量
     timeout-minutes: 90
