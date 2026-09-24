@@ -405,9 +405,10 @@ mod reqwest_client {
     //! | 等多久再来 | [`FetchPolicy::backoff`] |
     //! | 总共试几次 | [`FetchPolicy::attempts`] |
     //!
-    //! 代理：reqwest 默认读系统环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`），
-    //! 对应 TS 侧 Electron `net.fetch` 走系统代理的口径；手动代理由 hm-app 按
-    //! [`policy::resolve_proxy_config`] 的结果构造 client 时注入。
+    //! 代理：[`ReqwestHttpClient::new`] 用 reqwest 默认（环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，
+    //! Windows 另读注册表固定代理）。生产客户端由 hm-app 按 [`policy::resolve_proxy_config`] 的结果构造后经
+    //! [`ReqwestHttpClient::with_client`] 注入：手动代理 / 直连，以及 Windows「跟随系统」时按 WinHTTP 解析
+    //! PAC / WPAD 的逐地址代理回调（IR2-D-02，纯逻辑见 [`crate::net::system_proxy`]）。
 
     use super::{HttpClient, HttpError, HttpMethod, HttpRequest, MAX_REDIRECTS};
     use crate::net::policy::{self, FetchPolicy};

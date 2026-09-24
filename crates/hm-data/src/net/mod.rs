@@ -55,11 +55,18 @@
 //! - [`health`]：所有出站请求的记账与「离线快照模式」判定（接连超时 / 连不上 → 收紧超时、取消重试，
 //!   定时放一个试探）；hm-app 把 [`HealthTrackingHttpClient`] 套在生产客户端外面。
 //! - [`sources`]：卡库 / 卡图 / 国服官网卡库的基址，可在 `cloud-endpoints.json` 里覆盖成镜像。
+//!
+//! # 「跟随系统」代理（IR2-D-02，TS 版由 Chromium 网络栈代劳）
+//!
+//! [`system_proxy`]：PAC 结果串 / 注册表固定代理 / 绕过列表的解析与匹配、WPAD → PAC → 固定代理 → 直连的
+//! 优先级、自动来源失败退避——全是纯函数。Windows 上的 WinHTTP 调用与按「scheme + host」的缓存在
+//! hm-app `system_proxy`。
 
 pub mod health;
 pub mod http_client;
 pub mod policy;
 pub mod sources;
+pub mod system_proxy;
 
 pub use http_client::{
     gunzip_limited, parse_maybe_gz_json, HttpClient, HttpError, HttpMethod, HttpRequest,
