@@ -50,7 +50,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `new MatchStore(file, {pendingFile})` | [`MatchStore::open`] |
-//! | `list()` / `allRecords({includeArchived})` | [`MatchStore::list`] / [`MatchStore::all_records`] |
+//! | `list()` / `allRecords({includeArchived})` | [`MatchStore::list`] / [`MatchStore::export_snapshot`]（锁外拼全量，IR2-H-11） |
 //! | `page(offset, limit, filter, before, opts)` | [`MatchStore::page`] |
 //! | `summary(filter, opts)` / `deckStats(code, name)` | [`MatchStore::summary`] / [`MatchStore::deck_stats`] |
 //! | `append` / `appendUnique` | [`MatchStore::append`] / [`MatchStore::append_unique`] |
@@ -1148,11 +1148,13 @@ impl MatchStore {
             .collect()
     }
 
-    /// CSV / 工具用：按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page`]）。
+    /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page`]）。生产的 CSV / 导出
+    /// 已全部改走 [`MatchStore::export_snapshot`]（IR2-H-11），这里只留给单测当「锁内全量」的对拍基准。
     ///
     /// 要整条记录，归档部分现读一遍（不进缓存）；读失败时只给活动集并记 issue（B4-01）。
     /// 调用方持着 matches 锁时整段都在锁内——导出这类重活改走 [`MatchStore::export_snapshot`]
     /// （IR2-H-11：锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
+    #[cfg(test)]
     pub fn all_records(&mut self, include_archived: bool) -> Vec<MatchRecord> {
         let (records, archive_error) = self.export_snapshot(include_archived).into_records();
         if include_archived {
@@ -1176,7 +1178,7 @@ impl MatchStore {
         }
     }
 
-    /// 锁外读归档的结果回写（IR2-H-11；与 [`MatchStore::all_records`] 同口径）：读失败记
+    /// 锁外读归档的结果回写（IR2-H-11；与 [`MatchStore::export_snapshot`] 配对）：读失败记
     /// 归档读失败的 issue（`ReadError`，detail 以 `archive` 起头），成功清掉旧的那条。
     pub fn note_export_archive_read(&mut self, error: Option<&std::io::Error>) {
         match error {

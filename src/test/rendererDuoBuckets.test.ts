@@ -243,15 +243,19 @@ test('IR2-E-23（用户裁决）：只打 Duo 时顶部战棋四格按 Duo 口�
     const charts = await setupCharts(doc);
     charts.renderBgOnlyMetrics(DUO_ONLY_SUMMARY);
     assert.equal(hidden(doc, 'matches-bg-metrics'), false);
-    const labels = [...doc.querySelectorAll('#matches-bg-metrics .metric > .label')].map((el) =>
-      (el.textContent ?? '').trim(),
+    // 平均名次 / 最佳名次两格的标签是静态 data-i18n（由整页 applyI18nAttrs 填字，本用例不跑整页 i18n），
+    // 所以按键比：四格标签键就是 Duo 口径
+    const labelKeys = [...doc.querySelectorAll('#matches-bg-metrics .metric > .label')].map(
+      (el) => (el as unknown as HTMLElement).dataset.i18n,
     );
-    assert.deepEqual(labels, [
-      ZH['matches.metric.bgDuoGames'],
-      ZH['matches.metric.bgAvgPlace'],
-      ZH['matches.bgTop2'],
-      ZH['matches.metric.bgBest'],
+    assert.deepEqual(labelKeys, [
+      'matches.metric.bgDuoGames',
+      'matches.metric.bgAvgPlace',
+      'matches.bgTop2',
+      'matches.metric.bgBest',
     ]);
+    assert.equal(text(doc, '#matches-bgm-games-label').trim(), ZH['matches.metric.bgDuoGames']);
+    assert.equal(text(doc, '#matches-bgm-rate-label').trim(), ZH['matches.bgTop2']);
     // 切语言靠 data-i18n 重写：标签键跟着桶换，不能还留着单人口径的键
     assert.equal(
       (doc.getElementById('matches-bgm-rate-label') as unknown as HTMLElement).dataset.i18n,

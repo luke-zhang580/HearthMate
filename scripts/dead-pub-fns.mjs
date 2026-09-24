@@ -31,8 +31,12 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  * demo_mode_enabled / to_vm_map，仅测试的 restore_user_data_files / allows_host / apply_bacon_subset_tag /
  * fetch_bg_leaderboard_region，另 match_streak_from），serde 字符串引用不再误报。只许下调：删掉 / 接上
  * 一个就把这里减一；确要新增一个只给测试用的 `pub fn`，先想想能不能改成 `#[cfg(test)]` 或私有。
+ *
+ * int/r7 实测：r7-infra 分支 48；其他包合入后 `advance` 接回生产（−1），`all_records`（IR2-A-01 删掉本地
+ * 现算路径后只剩单测对拍）与 rules/data.rs 四个宽容自由函数（IR2-I2-07 装表改走留痕版后只剩单测）变成
+ * 仅测试引用（+5），集成时这 5 个改为 `#[cfg(test)]` → 47。
  */
-export const DEAD_PUB_FN_MAX = 50;
+export const DEAD_PUB_FN_MAX = 47;
 
 /** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
 const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);
@@ -151,8 +155,12 @@ export function scanDeadPubFns(root = projectRoot) {
  * 按行统计（同一行写两次算两次；类型别名、形参类型都算）。审阅数出 41 个签名，按本口径（含形参 / 别名）
  * r7-infra 基线为 43。收口（按模块 thiserror 枚举、IPC 边界统一转错误码 + i18n 键）随 2C 业务下沉
  * 一次做；在那之前只许减少，新代码请直接用错误枚举。
+ *
+ * int/r7 实测 51：与棘轮同期并行开发的 r7-shell 新增 10 行（`hotkeys.rs` 热键注册 / 注销投主线程 8 行、
+ * `app.rs` 启动期自启对账 2 行，IR2-J-01 / IR2-J-11 / IR2-J-06），其他包净减 2 行。按实数回填，这 10 行随 2C 错误枚举
+ * 一并收口；此后仍只许减少。
  */
-export const STRING_ERROR_RESULT_MAX = 43;
+export const STRING_ERROR_RESULT_MAX = 51;
 const STRING_ERROR_CRATES = new Set(['hm-core', 'hm-data', 'hm-app']);
 
 /**

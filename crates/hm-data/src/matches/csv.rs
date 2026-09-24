@@ -15,7 +15,7 @@
 //! - **公式注入防护**：以 `= + - @`（含前置空白 / 控制符）开头的字段前加一个单引号，
 //!   强制电子表格按文本解释，然后整体加引号。
 //!
-//! 是否含归档由调用方决定（规格 D4）：`MatchStore::all_records(include_archived)`。
+//! 是否含归档由调用方决定（规格 D4）：`MatchStore::export_snapshot(include_archived)`。
 
 use hm_core::types::MatchRecord;
 

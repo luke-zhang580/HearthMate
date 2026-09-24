@@ -1031,25 +1031,26 @@ function renderArenaContent(state: AppState): void {
       const row = ui.mkDeckRow({
         cost: p.cost,
         name: p.name || p.cardId,
-        right: p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
+        // 选牌格只写评分数字，「评分」二字进悬停键值表（IR2-E-32：1280 宽英文两列时「Score 48.0」占 78px，
+        // 26 张卡名被截 11 张；只写数字约省 40px，卡名列从 154px 放宽到约 194px）
+        right: p.rankScore != null ? p.rankScore.toFixed(1) : '',
         pct,
         pctClass,
         cardId: p.cardId,
       });
       row.classList.add('hm-cardrow');
+      // 原先挤在一个 title 里的十二段说明改键值表（§5.6）；右侧只剩数字后，有评分无胜率的行也要有悬停说明
+      const kv: [string, string][] = [];
       if (p.wr != null) {
-        // 原先挤在一个 title 里的十二段说明改键值表（§5.6）
-        const kv: [string, string][] = [
-          [
-            p.wrKind === 'deck' ? t('arena.refDeckWr') : t('arena.refDrawnWr'),
-            fmt('cloud.wr', { n: Math.round(p.wr) }),
-          ],
-        ];
+        kv.push([
+          p.wrKind === 'deck' ? t('arena.refDeckWr') : t('arena.refDrawnWr'),
+          fmt('cloud.wr', { n: Math.round(p.wr) }),
+        ]);
         // 样本量：宿主的每抓评分序列化自 ArenaOfferCard，只有 n（C2-07）
         if (p.n != null && p.n > 0) kv.push([t('arena.sampleLabel'), String(Math.round(p.n))]);
-        if (p.rankScore != null) {
-          kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
-        }
+      }
+      if (p.rankScore != null) kv.push([t('arena.scoreLabel'), p.rankScore.toFixed(1)]);
+      if (p.wr != null) {
         if (p.deckAdj) kv.push([t('arena.deckAdjLabel'), String(p.deckAdj)]);
         if (p.synergies?.length) {
           kv.push([
@@ -1057,8 +1058,8 @@ function renderArenaContent(state: AppState): void {
             p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
           ]);
         }
-        setTipKv(row, kv, p.name || p.cardId);
       }
+      if (kv.length) setTipKv(row, kv, p.name || p.cardId);
       picks.append(row);
     }
     card.append(picks);

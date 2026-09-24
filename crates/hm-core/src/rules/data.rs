@@ -5,12 +5,12 @@
 //! | `loadRuleFile` | [`RuleLoader::load_rule_file`] |
 //! | `ruleDataIssues` | [`RuleLoader::issues`] / [`super::RuleSet::rule_data_issues`] |
 //! | `ruleGameBuild` | [`RuleLoader::rule_game_build`] / [`super::RuleSet::rule_game_build`] |
-//! | `stringRecord` | [`string_record`] |
-//! | `stringListRecord` | [`string_list_record`] |
-//! | `objectRecord` | [`object_record`] |
-//! | `stringSet` | [`string_set`] |
+//! | `stringRecord` | [`RuleLoader::string_record_noted`] |
+//! | `stringListRecord` | [`RuleLoader::string_list_record_noted`] |
+//! | `objectRecord` | [`RuleLoader::object_record_noted`] |
+//! | `stringSet` | [`RuleLoader::string_set_noted`] |
 //!
-//! 装表一律走上面四个函数的**留痕版**（[`RuleLoader::string_record_noted`] /
+//! 装表一律走这四个**留痕版**（与 TS 同口径的宽容自由函数 `string_record` 等只剩单测对拍，`#[cfg(test)]`）（[`RuleLoader::string_record_noted`] /
 //! [`RuleLoader::string_list_record_noted`] / [`RuleLoader::object_record_noted`] /
 //! [`RuleLoader::string_set_noted`]，外加取段的 [`RuleLoader::object_section`] /
 //! [`RuleLoader::array_section`]，IR2-I2-07）：段存在却形态不对、条目值类型不对都留痕，
@@ -250,7 +250,7 @@ impl RuleLoader {
 
     /* ── 段读取的留痕版（IR2-I2-07）──
      *
-     * 下面四个自由函数（`string_record` 等）对「段存在但形态不对」与「条目值类型不对」一律静默
+     * 文件末尾四个宽容自由函数（`string_record` 等，现只在单测里对拍）对「段存在但形态不对」与「条目值类型不对」一律静默
      * 跳过：IR-A-07 声明的「装表前非法项一律留痕」只覆盖了条目级字段与键名。装表一律改走这组
      * 方法——段缺席照旧按空表（不留痕，缺席由各表的计数锁兜），段存在却形态不对、条目值类型
      * 不对都留痕后再按原口径丢弃。 */
@@ -432,6 +432,7 @@ fn io_code(err: &std::io::Error) -> String {
 }
 
 /// 只留字符串键 → 非空字符串值的条目（载入的 JSON 是外部数据，不可信）。
+#[cfg(test)]
 #[must_use]
 pub fn string_record(raw: Option<&Value>) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
@@ -447,6 +448,7 @@ pub fn string_record(raw: Option<&Value>) -> IndexMap<String, String> {
 }
 
 /// 只留字符串数组条目（数组内的非字符串项逐个丢弃）。
+#[cfg(test)]
 #[must_use]
 pub fn string_list_record(raw: Option<&Value>) -> IndexMap<String, Vec<String>> {
     let mut out = IndexMap::new();
@@ -468,6 +470,7 @@ pub fn string_list_record(raw: Option<&Value>) -> IndexMap<String, Vec<String>> 
 }
 
 /// 只留对象值条目（过滤器类表：结构由各消费方自行收窄）。
+#[cfg(test)]
 #[must_use]
 pub fn object_record(raw: Option<&Value>) -> IndexMap<String, Map<String, Value>> {
     let mut out = IndexMap::new();
@@ -483,6 +486,7 @@ pub fn object_record(raw: Option<&Value>) -> IndexMap<String, Map<String, Value>
 }
 
 /// 字符串数组 → 只读集合（保序）。
+#[cfg(test)]
 #[must_use]
 pub fn string_set(raw: Option<&Value>) -> IndexSet<String> {
     let Some(Value::Array(list)) = raw else {
