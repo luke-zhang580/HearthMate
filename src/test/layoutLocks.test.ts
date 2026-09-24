@@ -184,11 +184,23 @@ test('粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于
   );
 });
 
+/**
+ * 取 main.css 里某条容器查询的块体（从行首的 at-rule 到块尾的顶格 `}`）。
+ * 按行首匹配而不是 indexOf：注释里提到断点时（「见 @container (max-width: …)」）不能被当成规则本身——
+ * r5-uicss 的 D2-30 用例就栽在这里：indexOf 命中了注释，切出来的是上一条 1099 块。
+ */
+function containerBlock(css: string, query: string): string {
+  const esc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`^@container ${esc} \\{\\n`, 'm').exec(css);
+  if (!m) return '';
+  const end = css.indexOf('\n}\n', m.index);
+  return css.slice(m.index, end < 0 ? css.length : end);
+}
+
 test('窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库 / 战绩之类的页面不受 D2-30 断点下调影响', () => {
   const main = read('src/renderer/styles/main.css');
-  const qAt = main.indexOf('@container (max-width: 1099px)');
-  assert.ok(qAt > 0, 'main.css 缺窄屏容器查询');
-  const query = main.slice(qAt, main.indexOf('\n}\n', qAt));
+  const query = containerBlock(main, '(max-width: 1099px)');
+  assert.ok(query, 'main.css 缺窄屏容器查询');
   assert.match(query, /\.is-sticky\s*\{\s*position:\s*static/, '窄屏未取消粘顶');
   // D2-30 #1+#8：卡组 / 竞技场 / 设置三页断点降到 900，此处必须排除它们，
   // 否则两条规则会在 900–1099 区间同时命中、打架
@@ -203,9 +215,8 @@ test('窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库
 test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 900，设置页单列改横排的规则挪到同一断点', () => {
   const main = read('src/renderer/styles/main.css');
   // ≥900 两列网格（原 ≥1100）
-  const wideAt = main.indexOf('@container (min-width: 900px)');
-  assert.ok(wideAt > 0, 'main.css 缺 D2-30 的 ≥900 两列网格断点');
-  const wideBlock = main.slice(wideAt, main.indexOf('\n}\n', wideAt));
+  const wideBlock = containerBlock(main, '(min-width: 900px)');
+  assert.ok(wideBlock, 'main.css 缺 D2-30 的 ≥900 两列网格断点');
   for (const sel of [
     '#tab-settings:not(:has(.settings-nav.hidden))',
     '#tab-settings:not(:has(.settings-nav.hidden)) > .settings-nav',
@@ -214,9 +225,8 @@ test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 900�
     assert.ok(wideBlock.includes(sel), `D2-30：≥900 断点缺 ${sel}`);
 
   // ≤899 单列折叠 + 设置页横排导航（原挂在 ≤1099，现降到 899）
-  const narrowAt = main.indexOf('@container (max-width: 899px)');
-  assert.ok(narrowAt > 0, 'main.css 缺 D2-30 的 ≤899 单列折叠断点');
-  const narrowBlock = main.slice(narrowAt, main.indexOf('\n}\n', narrowAt));
+  const narrowBlock = containerBlock(main, '(max-width: 899px)');
+  assert.ok(narrowBlock, 'main.css 缺 D2-30 的 ≤899 单列折叠断点');
   for (const sel of ['#tab-deck > .col-7', '#tab-arena > .col-8', '#tab-settings > .col-8'])
     assert.ok(narrowBlock.includes(sel), `D2-30：≤899 断点缺 ${sel}`);
   assert.match(

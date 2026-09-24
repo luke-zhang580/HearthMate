@@ -121,7 +121,7 @@ nav {
 }
 
 /* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7）。
-   卡组 / 竞技场 / 设置三页断点已降到 900（见上/下两块 @container (max-width: 899px)），
+   卡组 / 竞技场 / 设置三页断点已降到 900（单列折叠在下一块，阈值 899），
    这里排除它们，避免两条规则在 900–1099 区间打架。 */
 @container (max-width: 1099px) {
   .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
