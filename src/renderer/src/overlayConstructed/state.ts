@@ -36,6 +36,11 @@ export interface OverlayConstructedHost {
   metaSourcesForIds(ids: string[]): unknown;
   updateTurnElapsed(): void;
   ensureTurnElapsedTimer(): void;
+  /**
+   * 全屏层卡组面板此刻是否被「显隐：卡组面板」热键收起（IR-F-07-r1：整局告警改走对手面板）。
+   * 可选：只接构筑面板的精简宿主（单测）不给，按「没收起」算。
+   */
+  deckPanelHotkeyHidden?(): boolean;
   positionPanel(
     panel: HTMLElement,
     pos: OverlayPixelPos,

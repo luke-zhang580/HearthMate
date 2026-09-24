@@ -293,6 +293,8 @@ function initOverlayModules(): void {
     metaSourcesForIds,
     updateTurnElapsed,
     ensureTurnElapsedTimer,
+    // IR-F-07-r1：卡组面板被热键收起时，整局告警改走对手面板告警行
+    deckPanelHotkeyHidden: () => hotkeyHiddenPanels.has('deck'),
     positionPanel,
   });
   initOverlayBoard({

@@ -108,18 +108,22 @@ function oppStructureSlice(): unknown {
     }),
     // 显隐随模式翻转：不进指纹的话切模式后面板不重建
     normal,
-    // 独立对手窗的整局告警行（IR-F-07）：告警翻转是结构性的，只改它也要重建
-    ingest: soloOppIngestAlertKeys().join(','),
+    // 对手面板要带的整局告警行（独立对手窗 IR-F-07 / 卡组面板被热键收起 IR-F-07-r1）：
+    // 告警翻转是结构性的，只改它（或只翻了热键收起态）也要重建
+    ingest: oppIngestAlertKeys().join(','),
   };
 }
 
 /**
- * 独立对手窗要带的「整局视图可能不可信」告警（IR-F-07，口径单源 shared/overlay.ingestAlertKeys）。
- * 全屏层里这几条已在卡组面板告警行（战棋局在战棋面板），对手面板不重复；双屏时卡组面板在另一扇窗、
- * 对手窗单独一扇，这里要自己带。
+ * 对手面板要带的「整局视图可能不可信」告警（口径单源 shared/overlay.ingestAlertKeys）。
+ * 这几条的常驻出口是卡组面板告警行（战棋局在战棋面板），对手面板只在卡组面板**看不见**时接手：
+ *   · 独立对手窗：双屏时卡组面板在另一扇窗，对手窗单独一扇，要自己带（IR-F-07）；
+ *   · 全屏层卡组面板被「显隐：卡组面板」热键收起：整局告警此前无出口（IR-F-07-r1）。
+ * 卡组面板可见时不重复（全屏层战棋局里对手面板本身隐藏，告警在战棋面板）。
  */
-function soloOppIngestAlerts(): { state: 'err' | 'warn'; key: string }[] {
-  if (ui.soloPanel !== 'opp') return [];
+function oppIngestAlerts(): { state: 'err' | 'warn'; key: string }[] {
+  const deckHidden = !ui.soloPanel && !!ui.deckPanelHotkeyHidden?.();
+  if (ui.soloPanel !== 'opp' && !deckHidden) return [];
   const s = liveState()!;
   return ingestAlertKeys({
     inGame: s.game.inGame,
@@ -129,8 +133,8 @@ function soloOppIngestAlerts(): { state: 'err' | 'warn'; key: string }[] {
   });
 }
 
-function soloOppIngestAlertKeys(): string[] {
-  return soloOppIngestAlerts().map((a) => a.key);
+function oppIngestAlertKeys(): string[] {
+  return oppIngestAlerts().map((a) => a.key);
 }
 
 /**
@@ -729,7 +733,7 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
     orderAll(summonedBlock, OPP_ORDER.summoned);
   }
   appendSectionHost(body, 'grave', 'opp', OPP_ORDER.grave);
-  for (const a of soloOppIngestAlerts()) alerts.push({ state: a.state, text: t(a.key) });
+  for (const a of oppIngestAlerts()) alerts.push({ state: a.state, text: t(a.key) });
   if (!renderAlertLine(document.getElementById('opp-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, OPP_ORDER.placeholder);
   }
