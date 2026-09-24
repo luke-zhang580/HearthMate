@@ -3344,7 +3344,9 @@ impl Default for AppSettings {
             streamer_mask_always: false,
             overlay_pos_streamer_mask: OverlayRatioPos { x: -1.0, y: -1.0 },
             overlay_pos_streamer_mask_bg: OverlayRatioPos { x: -1.0, y: -1.0 },
-            // 皮肤出厂值单源 shared/skin.SKIN_SETTING_DEFAULTS（「恢复默认外观」吃同一份）
+            // 皮肤出厂值与 shared/skin.SKIN_SETTING_DEFAULTS（「恢复默认外观」吃那一份）同值：
+            // 本段 ↔ 出厂设置夹具由 hm-app settings_compat 锁，TS 常量 ↔ 夹具由
+            // src/test/sharedModules.test「IR-G3-02 ③」锁
             skin_preset: "slate".to_string(),
             skin_base: SkinBase::Dark,
             skin_bg_mode: SkinBgMode::Color,

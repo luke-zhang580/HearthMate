@@ -20,6 +20,9 @@ import {
 } from '../shared/matches.js';
 import { cardIdLookupKeys, isTheCoin, stripSetPrefix } from '../shared/cardId.js';
 import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../shared/arena.js';
+import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
+import { manaCurveBucket } from '../shared/curve.js';
+import { hsPathShapeValid } from '../shared/settingsMeta.js';
 
 /** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
 interface Vectors {
@@ -37,6 +40,26 @@ interface Vectors {
   isTheCoin: [string, boolean][];
   arenaRunFormat: [ArenaFormat | null, number, number, ArenaFormat][];
   arenaHighWinsThreshold: [ArenaFormat, number][];
+  /** [cardId, kind, premium, locale, size, Rust card_art_upstream_urls 的回源链] */
+  cardArtUpstreamUrls: [
+    string,
+    'tile' | 'render',
+    number | null,
+    string | null,
+    number | null,
+    string[],
+  ][];
+  /** 同一组输入的缓存键；cardId 不过白名单为 null（IR-G3-02） */
+  cardArtCacheKey: [
+    string,
+    'tile' | 'render',
+    number | null,
+    string | null,
+    number | null,
+    string | null,
+  ][];
+  hsPathShapeValid: [string, boolean][];
+  manaCurveBucket: [number, number][];
 }
 const V = CONTRACT_VECTORS as unknown as Vectors;
 
@@ -102,5 +125,58 @@ test('C1-11：arena.ts 的赛制推断与高胜门槛与 Rust hm_data::arena::se
   }
   for (const [format, threshold] of V.arenaHighWinsThreshold) {
     assert.equal(arenaHighWinsThreshold(format), threshold, `arenaHighWinsThreshold(${format})`);
+  }
+});
+
+test('IR-G3-10：cardArt.ts 的卡图回源链与 Rust hm_data::art::url::card_art_upstream_urls 逐条一致', () => {
+  for (const [cardId, kind, premium, locale, size, urls] of V.cardArtUpstreamUrls) {
+    const art = normalizeCardArt({
+      cardId,
+      kind,
+      premium: premium ?? undefined,
+      locale: locale ?? undefined,
+      size: size ?? undefined,
+    });
+    if (urls.length === 0) {
+      assert.equal(art, undefined, `Rust 拒掉的 cardId「${cardId}」TS 也要拒`);
+      continue;
+    }
+    assert.ok(art, `normalizeCardArt(${cardId}) 不该拒掉合法 id`);
+    assert.deepEqual(
+      cardArtUpstreamUrls(art),
+      urls,
+      `cardArtUpstreamUrls(${cardId}, ${kind}, ${premium}, ${locale}, ${size})`,
+    );
+  }
+});
+
+test('IR-G3-02：cardArt.ts 的归一与缓存键与 Rust card_art_cache_key 逐条一致（协议路径 = 磁盘键）', () => {
+  assert.ok(V.cardArtCacheKey.length >= 8, '缓存键向量塌了');
+  for (const [cardId, kind, premium, locale, size, key] of V.cardArtCacheKey) {
+    const art = normalizeCardArt({
+      cardId,
+      kind,
+      premium: premium ?? undefined,
+      locale: locale ?? undefined,
+      size: size ?? undefined,
+    });
+    assert.equal(
+      art ? cardArtCacheKey(art) : null,
+      key,
+      `cardArtCacheKey(${cardId}, ${kind}, ${premium}, ${locale}, ${size})`,
+    );
+  }
+});
+
+test('IR-G3-02：settingsMeta.hsPathShapeValid 与宿主 settings::hs_path_shape_valid 逐条一致', () => {
+  assert.ok(V.hsPathShapeValid.some(([, ok]) => ok) && V.hsPathShapeValid.some(([, ok]) => !ok));
+  for (const [input, ok] of V.hsPathShapeValid) {
+    assert.equal(hsPathShapeValid(input), ok, `hsPathShapeValid(${JSON.stringify(input)})`);
+  }
+});
+
+test('IR-G3-02：curve.manaCurveBucket 与 Rust cards::analysis::mana_curve_bucket 逐条一致', () => {
+  for (const [cost, bucket] of V.manaCurveBucket) {
+    assert.equal(manaCurveBucket(cost), bucket, `manaCurveBucket(${cost})`);
   }
 });

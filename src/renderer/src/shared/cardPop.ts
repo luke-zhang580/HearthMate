@@ -8,13 +8,7 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import {
-  cardArtRenderUrls,
-  firestoneCardRenderUrl,
-  hsArtRenderUrl,
-  bindImgSrcFallback,
-  svgIcon,
-} from './dom.js';
+import { cardArtCdnRenderUrls, cardArtRenderUrls, bindImgSrcFallback, svgIcon } from './dom.js';
 import { premiumTier } from './cardRow.js';
 import { registerTextPopHost } from './cardPopText.js';
 import { setTip } from '../ui/tip.js';
@@ -513,15 +507,11 @@ function buildPopArt(opts: {
     img.onload = opts.onLoad;
   }
   const locale = artLocale();
-  const hsJsonUrl = hsArtRenderUrl(locale, cardId);
-  const artUrls =
-    premium > 0
-      ? [
-          firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
-          firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
-          hsJsonUrl,
-        ]
-      : cardArtRenderUrls(locale, cardId, 0);
+  // 品质卡浮窗沿用既有行为：直接从 Firestone 品质图起试，不先走缓存协议。这一串就是宿主回源的
+  // 那一份（IR-G3-10），末档恒为 HearthstoneJSON 256x 普图——upgradePremiumArt 据它判断「还停在普图」
+  const cdn = cardArtCdnRenderUrls(locale, cardId, premium, 256);
+  const hsJsonUrl = cdn[cdn.length - 1] ?? '';
+  const artUrls = premium > 0 ? cdn : cardArtRenderUrls(locale, cardId, 0);
   img.alt = rowName;
   bindImgSrcFallback(img, artUrls, () => {
     art.innerHTML = '';

@@ -9,7 +9,9 @@ import { execFileSync } from 'node:child_process';
  * - HTML 引用的脚本存在且为 type=module；
  * - 随包资源（EN-01）：tauri.conf.json 的 bundle.resources 覆盖 data/ 与 locales/ 的全部文件；
  * - 许可与声明（E1-12）：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包，且第三方声明与
- *   Cargo.lock 同步（依赖变了没重新生成即红，见 scripts/gen-third-party-notices.mjs）。
+ *   Cargo.lock 同步（依赖变了没重新生成即红）、不含 SPDX 模板占位（IR-G3-04）。这里不调 cargo
+ *   （ci.yml 的 TS 作业没有 Rust 工具链），「只改特性、锁不变」那一层由 rust.yml 的
+ *   `node scripts/gen-third-party-notices.mjs --check` 按 Windows 依赖闭包核对（IR-G3-05）。
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml

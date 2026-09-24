@@ -12,10 +12,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { importRenderer, withDom } from './fixtures/dom';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
 
 interface DomModule {
   cardArtTileCss(cardId: string): string;
-  cardArtRenderUrls(locale: string, cardId: string, premium?: number): string[];
+  cardArtTileUrls(cardId: string): string[];
+  cardArtRenderUrls(locale: string, cardId: string, premium?: number, size?: 256 | 512): string[];
   makeTileLazyLoader(rootMargin?: string): {
     prepare(row: unknown, cardId: string): void;
     reset(): void;
@@ -87,5 +89,35 @@ test('懒加载器进入视口后回填的同样是缓存协议地址', async ()
       `既没写缓存地址也没挂待回填标记：${bg}`,
     );
     loader.reset();
+  });
+});
+
+/** Rust 算好的回源链（src/shared/contract/vectors.ts，C1-11 同一套生成物）：[cardId, kind, premium, locale, size, urls] */
+type ArtVector = [string, 'tile' | 'render', number | null, string | null, number | null, string[]];
+const ART_VECTORS = (CONTRACT_VECTORS as unknown as { cardArtUpstreamUrls: ArtVector[] })
+  .cardArtUpstreamUrls;
+
+test('IR-G3-10：渲染层 <img> 回退链在 card-art:// 之后的 CDN 段与宿主回源（Rust）逐条相同', async () => {
+  await withDom('<div></div>', async () => {
+    const dom = await importRenderer<DomModule>('shared/dom.js');
+    let checked = 0;
+    for (const [cardId, kind, premium, locale, size, urls] of ART_VECTORS) {
+      if (kind === 'tile') {
+        assert.deepEqual(dom.cardArtTileUrls(cardId).slice(1), urls, `tile ${cardId}`);
+        checked++;
+        continue;
+      }
+      // 渲染层只会传 artLocale() 给出的 zhCN / enUS 与 256 / 512，归一用例留给 contractVectors
+      if ((locale !== 'zhCN' && locale !== 'enUS') || (size !== 256 && size !== 512)) continue;
+      const chain = dom.cardArtRenderUrls(locale, cardId, premium ?? 0, size);
+      assert.match(
+        chain[0]!,
+        /^card-art:\/\/localhost\/render\//,
+        `第一档应是缓存协议：${chain[0]}`,
+      );
+      assert.deepEqual(chain.slice(1), urls, `render ${cardId} p${premium} ${locale} ${size}`);
+      checked++;
+    }
+    assert.ok(checked >= 6, `只核对了 ${checked} 条向量`);
   });
 });

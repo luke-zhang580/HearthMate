@@ -615,8 +615,9 @@ export interface SkinSettings {
 /**
  * 12 个 `skin*` 设置键的出厂值。
  *
- * 主进程 `defaultSettings` 与渲染层「恢复默认外观」原先各写一份，改一个默认色就要
- * 两边一起改；放这里由两侧共用，settingsSchema.test 锁定主进程确实用的是这一份。
+ * 渲染层「恢复默认外观」吃这一份；Rust 宿主 `AppSettings::default`（hm-core types.rs）手抄同值——
+ * TS 常量 ↔ 出厂设置夹具由 src/test/sharedModules.test「IR-G3-02 ③」锁，夹具 ↔ Rust 由
+ * hm-app 的 settings_compat 锁，改一边另一边就红（原锁 `archive/electron-ts:src/main/test/settingsSchema.test.ts` 已随主进程归档）。
  */
 export const SKIN_SETTING_DEFAULTS: SkinSettings = {
   skinPreset: 'slate',
