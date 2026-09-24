@@ -3,7 +3,7 @@ import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
-import { maskedHttpOverlayUrl, snapshotFitsLimit } from '../../shared/settingsMeta.js';
+import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -807,18 +807,6 @@ function syncUpdateBanner(): void {
 /* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
 
 /**
- * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts，包装也只有一份
- * （IR-E-22）：设置页那个开关与这里都吃 appSettings.uiModePatch——counterModes 以
- * 「state ⊕ 待确认层」为底（settingsCounters.counterModeValue），此前这里叠待确认层、
- * 设置页那份不叠。`uiMode` 本身由调用方另写，这里只取被改写的模块键。
- * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
- */
-function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
-  const { uiMode: _mode, ...changes } = uiModePatch(mode);
-  return changes;
-}
-
-/**
  * `onboardingStep` 里记两件互相独立的事（IR-E-06）：第 4 步「悬浮层预览」与第 5 步「选档」。
  * 此前两步共用一个递增计数（预览 = ≥4、选档 = 5），直接在第 5 步选档就写 5，第 4 步随之变绿、
  * 五步全绿后折叠——从没打开过预览。Rust 侧只把它夹在 0–5 的整数里，不解释含义，
@@ -842,7 +830,11 @@ function onboardStepValue(flags: { preview: boolean; mode: boolean }): number {
   return flags.mode ? STEP_MODE_ONLY : 0;
 }
 
-/** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
+/**
+ * 引导第 5 步写模式。补丁与设置页开关同一份（appSettings.uiModePatch，IR-E-22），只有 `uiMode`
+ * 本身（IR2-G-03）：此前首次引导时还按模式整张改写 show* 与计数器表并存单槽快照——模式开关
+ * 只管界面复杂度，模块开关由用户在设置里亲手改。
+ */
 async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
   if (!state) return;
   if (raw !== 'normal' && raw !== 'expert') return;
@@ -853,27 +845,7 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
     preview: onboardFlags(settings.onboardingStep).preview || markedPreview,
     mode: true,
   });
-  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep };
-  if (!settings.onboardingDone) {
-    const changes = uiModeSettings(mode);
-    Object.assign(patch, changes);
-    // IR-E-02：带 __kind，与 appSettings.ts 的 snapshotOf/readSnapshot 同口径，
-    // 皮肤画廊的「恢复上一个」按 kind 过滤，不会读到这里写的模式/展示档位快照。
-    const snapshot: Record<string, unknown> = { __kind: 'mode' };
-    for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
-    const json = JSON.stringify(snapshot);
-    // 上限 16 KB，按 UTF-8 字节计、与 Rust 净化同口径（IR-G1c-09）；超了就不写，宁可不能回滚，
-    // 但要让用户知道「恢复上次设置」这次不可用
-    if (snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
-    else
-      toast(
-        'warn',
-        tOr(
-          'toast.snapshotTooLarge',
-          'Too many settings changed to keep an undo snapshot this time',
-        ),
-      );
-  }
+  const patch: Partial<AppSettings> = { ...uiModePatch(mode), onboardingStep };
   await withButtonLoading(btn, async () => {
     await writeSetting(patch);
   });

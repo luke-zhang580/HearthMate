@@ -51,13 +51,8 @@ import {
   snapshotFitsLimit,
 } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
-import { counterModeValue, initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
-import {
-  UI_MODE_SHOW_KEYS,
-  uiModeCounterModes,
-  uiModeShowPatch,
-  type UiMode,
-} from '../../shared/uiMode.js';
+import { initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
+import { UI_MODE_SHOW_KEYS, type UiMode } from '../../shared/uiMode.js';
 
 interface AppSettingsHost {
   $(sel: string): HTMLElement;
@@ -2308,30 +2303,28 @@ function syncHsPathUi(s: AppSettings): void {
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
 /**
- * 模式 → 设置补丁。口径单源在 shared/uiMode.ts，包装也只此一份（IR-E-22）：引导第 5 步
- * （app.ts）与设置页开关都调它。此前两处各包一层，一处叠计数器的待确认层、一处不叠——
- * 这里统一按 settingsCounters.counterModeValue（state ⊕ 待确认层）读。
+ * 模式 → 设置补丁：**只有 `uiMode` 本身**（IR2-G-03）。引导第 5 步（app.ts）与设置页开关都调它。
+ *
+ * 模式开关只管界面复杂度——设置页平铺 / 分组、侧栏页、悬浮层里由渲染层按 `uiMode` 直接不出的
+ * 助手类区块（关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率，见 overlayConstructed）。
+ * 此前每次切换都把 12 个 `show*` 与 57×2 个计数器模式按模式整张改写：专家用户切一次普通再切回，
+ * 自己关掉的回合计时 / 持续物回来、设成「从不」的计数器变成「始终」，单槽快照随之被覆盖、
+ * 无从找回。现在模块开关与计数器表只由用户在「模块开关」「计数器」「显示内容」里亲手改。
+ * 已有设置原样读（R2）：不迁移、不重写任何模块键。
  */
 export function uiModePatch(mode: UiMode): Partial<AppSettings> {
-  const s = liveState()?.settings;
-  return {
-    uiMode: mode,
-    ...uiModeShowPatch(mode),
-    counterModes: uiModeCounterModes(mode, (id, side) => counterModeValue(s, id, side)),
-  } as Partial<AppSettings>;
+  return { uiMode: mode };
 }
 
-/** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
+/** 设置页里每次切换只写 `uiMode`，改写前先把旧值刷新进 prevSettingsSnapshot（§5.7，「恢复上次设置」回退的就是模式本身） */
 function writeUiMode(mode: UiMode): void {
   const s = liveState()?.settings;
   if (!s) return;
   const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch), 'mode');
   void writeSettings(patch);
-  const next = { ...s, ...patch } as AppSettings;
-  syncCounterModesUi(next);
   // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
-  applyUiModeLayout(next);
+  applyUiModeLayout({ ...s, ...patch } as AppSettings);
 }
 
 function bindGuideEvents(): void {
@@ -2369,7 +2362,7 @@ function syncGuideUi(s: AppSettings): void {
 /**
  * 「显示内容」档位收编的 13 个 show* 开关 = SHOW_KEYS 去掉 showSession。
  * showSession 同时管状态页的今日会话摘要，不只是悬浮层信息量，档位不碰它
- *（与 uiModePatch 里「普通特意不动 showSession」同一理由）。
+ *（与 shared/uiMode.uiModeShowPatch 里普通不给 showSession 同一理由）。
  */
 const DETAIL_KEYS: readonly string[] = UI_MODE_SHOW_KEYS.filter((key) => key !== 'showSession');
 

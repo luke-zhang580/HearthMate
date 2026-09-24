@@ -13,8 +13,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { baseState, fakeBridge, flush, ZH, type FakeBridge } from './fixtures/entry';
-import type { AppState } from '../shared/contract/index.js';
+import {
+  baseState,
+  defaultSettings,
+  fakeBridge,
+  flush,
+  ZH,
+  type FakeBridge,
+} from './fixtures/entry';
+import type { AppSettings, AppState } from '../shared/contract/index.js';
 
 interface MainAppModule {
   createMainApp(api: unknown): { start(): Promise<void>; render(): void };
@@ -517,6 +524,73 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         // 竞技场提示引号里的名字 == 设置行标签（取标签本身，改名也跟着走）
         assert.match(ZH['arena.offerNeedMemory']!, /\{name\}/);
         h.tab('status');
+        h.show(baseState());
+      },
+    );
+
+    await t.test(
+      'IR2-G-03：普通 ↔ 专家开关只写 uiMode，往返一次后逐项设置（回合计时关、计数器「从不」）原样；引导第 5 步同口径',
+      async () => {
+        const base = defaultSettings();
+        const counterModes: AppSettings['counterModes'] = {
+          ...base.counterModes,
+          spells: { mine: 'never', opp: 'always' },
+        };
+        const tuned: Partial<AppSettings> = {
+          showTimer: false,
+          showEffects: true,
+          showCounters: true,
+          counterModes,
+        };
+        let s: AppSettings = { ...base, onboardingDone: true, uiMode: 'expert', ...tuned };
+        h.show(baseState({ settings: s }));
+        h.tab('settings');
+        const box = h.el('#set-ui-mode') as unknown as HTMLElement & { checked: boolean };
+        const before = h.patches().length;
+        // 专家 → 普通 → 专家；每一步都像宿主一样把补丁合并回 state 再推一帧
+        for (const expert of [false, true]) {
+          box.checked = expert;
+          dispatch(h.ctx, box, 'change');
+          await flush();
+          const patch = h.patches().at(-1)!;
+          s = { ...s, ...(patch as Partial<AppSettings>) };
+          h.show(baseState({ settings: s }));
+        }
+        const modePatches = h.patches().slice(before);
+        assert.equal(modePatches.length, 2, '两次切换应各写一次');
+        for (const p of modePatches) {
+          // 审阅验收：writeUiMode 的补丁键集 = {uiMode, prevSettingsSnapshot}
+          assert.deepEqual(Object.keys(p).sort(), ['prevSettingsSnapshot', 'uiMode']);
+        }
+        assert.equal(s.uiMode, 'expert');
+        assert.equal(s.showTimer, false, '往返后自己关掉的回合计时又回来了');
+        assert.equal(s.showEffects, true);
+        assert.equal(s.showCounters, true);
+        assert.deepEqual(s.counterModes.spells, { mine: 'never', opp: 'always' }, '「从不」被改写');
+        // 「恢复上次设置」回退的是模式本身，不再牵动模块键
+        const restore = h.el('#btn-restore-prev') as unknown as HTMLElement & { disabled: boolean };
+        assert.equal(restore.disabled, false);
+        restore.click();
+        await flush();
+        const back = h.lastPatchWith('uiMode')!;
+        assert.equal(back.uiMode, 'normal');
+        assert.ok(
+          !Object.keys(back).some((k) => k.startsWith('show') || k === 'counterModes'),
+          `恢复上次设置牵动了模块键：${Object.keys(back)}`,
+        );
+        h.tab('status');
+
+        // 引导第 5 步：只写 uiMode + onboardingStep（此前首次引导还整张改写 show* / 计数器）
+        h.show(
+          baseState({
+            settings: { ...tuned, onboardingDone: false, onboardingStep: 0, uiMode: 'normal' },
+          }),
+        );
+        (h.el('#onboard-ui-mode [data-level="expert"]') as unknown as HTMLElement).click();
+        await flush();
+        const step5 = h.lastPatchWith('onboardingStep')!;
+        assert.deepEqual(Object.keys(step5).sort(), ['onboardingStep', 'uiMode']);
+        assert.equal(step5.uiMode, 'expert');
         h.show(baseState());
       },
     );
