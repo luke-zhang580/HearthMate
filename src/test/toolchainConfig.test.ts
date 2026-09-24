@@ -355,10 +355,17 @@ test('IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = �
   assert.match(section, new RegExp(`合计 ${declared} 条`));
 
   // docs/rust/00 §2.2：主进程 → 渲染层事件清单覆盖宿主实际发射的每个通道
+  //
+  // 通道名字符类要带数字：`I18N_CHANNEL = "i18n"`（state.rs）此前是靠字面量 emit_to_window(…, "i18n", …)
+  // 抽到的；r7-perf 把 state / state-shard / i18n 都收进 FrameHub 的批量分发（`Emit { channel, .. }`），
+  // i18n 不再有字面量调用点、只剩 `pub const I18N_CHANNEL: &str = "i18n"` 这一处——原 `[a-z-]+` 抽不出
+  // 带数字的通道名，把 i18n 从 `emitted` 里漏掉，emitted.size 从 8 跌到 7，而不是 docs 缺项
+  // （docs/rust/00 §2.2 本就列着 i18n，共 8 条）。
   const emitted = new Set<string>();
   for (const src of hmAppSources()) {
-    for (const m of src.matchAll(/pub const \w+_CHANNEL: &str = "([a-z-]+)";/g)) emitted.add(m[1]!);
-    for (const m of src.matchAll(/emit_to_window\([^;]*?"([a-z-]+)"/g)) emitted.add(m[1]!);
+    for (const m of src.matchAll(/pub const \w+_CHANNEL: &str = "([a-z0-9-]+)";/g))
+      emitted.add(m[1]!);
+    for (const m of src.matchAll(/emit_to_window\([^;]*?"([a-z0-9-]+)"/g)) emitted.add(m[1]!);
   }
   assert.ok(emitted.has('overlay-peek') && emitted.size >= 8, [...emitted].join(', '));
   const arch = readText('docs/rust/00-架构与阶段.md');
