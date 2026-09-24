@@ -386,7 +386,7 @@ onboardingStep: number,
  */
 uiMode: UiMode, 
 /**
- * 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚
+ * 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
  */
 prevSettingsSnapshot: string, 
 /**

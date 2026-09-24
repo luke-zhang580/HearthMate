@@ -546,9 +546,17 @@ fn percent_decode(s: &str) -> Option<String> {
 }
 
 /// JSON 文本键（TS `sanitizeSettingJson`）：必须可解析且顶层是对象，受体积上限约束。
+///
+/// 上限按 **UTF-8 字节**计（IR-G1c-09；渲染层 `shared/settingsMeta.ts:snapshotFitsLimit` 同口径）。
+/// 超限只丢这一个键、补丁其余照写——所以这里记一条 `warn!`，不再静默丢弃。
 fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
     let s = value.as_str()?;
-    if s.len() > setting_json_max_bytes(key) {
+    let max = setting_json_max_bytes(key);
+    if s.len() > max {
+        tracing::warn!(
+            "[settings] {key} 超过 {max} 字节上限（UTF-8，实为 {} 字节），本次丢弃该键",
+            s.len()
+        );
         return None;
     }
     let text = if s.trim().is_empty() { "{}" } else { s.trim() };
@@ -2632,6 +2640,28 @@ mod tests {
             assert_eq!(super::strip_url_userinfo(keep), keep);
             assert_eq!(super::mask_url_userinfo(keep), keep);
         }
+    }
+
+    /// IR-G1c-09：JSON 文本键的上限按 UTF-8 字节计（渲染层 `snapshotFitsLimit` 同口径）。
+    /// `'中'.repeat(6000)` 的快照 UTF-16 只有 6008 个码元、UTF-8 却有 18008 字节：超限，丢这一个键。
+    #[test]
+    fn json_setting_limit_counts_utf8_bytes() {
+        let snapshot = |n: usize| json!({ "k": "中".repeat(n) }).to_string();
+        let small = snapshot(5_458); // 8 + 3×5458 = 16382 字节
+        assert!(small.len() <= 16 * 1024);
+        assert_eq!(
+            patch(json!({ "prevSettingsSnapshot": small.clone(), "showGrave": false }))
+                ["prevSettingsSnapshot"],
+            json!(small)
+        );
+        let big = snapshot(6_000);
+        assert!(big.chars().count() < 16 * 1024 && big.len() > 16 * 1024);
+        let out = patch(json!({ "prevSettingsSnapshot": big, "showGrave": false }));
+        assert!(
+            !out.contains_key("prevSettingsSnapshot"),
+            "超限只丢这一个键"
+        );
+        assert_eq!(out["showGrave"], json!(false), "补丁其余照写");
     }
 
     /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。

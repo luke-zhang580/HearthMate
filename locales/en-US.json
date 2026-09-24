@@ -1229,6 +1229,7 @@
   "toast.loadMoreFailed": "Couldn't load older records",
   "toast.settingFailed": "Couldn't save the setting",
   "toast.settingApplyFailed": "Saved, but some features did not apply: {steps}",
+  "toast.snapshotTooLarge": "Too many settings changed to keep an undo snapshot this time",
   "toast.locked": "Locked",
   "toast.imageFailed": "Image failed to load",
   "toast.undo": "Undo",

@@ -3118,7 +3118,7 @@ contract_custom_default! {
         pub onboarding_step: i64,
         /// 信息量档位；老用户迁移为 'all'（不改现状）
         pub ui_mode: UiMode,
-        /// 首启信息量改写前的设置快照（≤16KB），供「恢复上次设置」回滚
+        /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
         pub prev_settings_snapshot: String,
         /// 悬浮层教练提示已展示次数 0–9。
         /// **只由主进程经 IPC `overlayHintShown()` 自增**：悬浮层不在写入白名单里（§7.5）。
