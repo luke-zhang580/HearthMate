@@ -14,10 +14,14 @@ import {
 } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
 import { icon, q } from './ui.js';
+import { setTip } from '../ui/tip.js';
 
 /**
  * 行内提示（§4.3 Inline）：16px 状态图标 + 12px 文字，成功与失败视觉必不同。
  * 只写 `#matches-io-msg`，缺节点就跳过。
+ *
+ * IR-E2-04：结果路径这类不可断行的长词会把 56px 定高的页头撑破，CSS 侧已经把它收成
+ * 单行省略——这里补一份完整文本的 tooltip，省略号裁掉的部分仍然可读。
  */
 export function setIoMsg(kind: 'ok' | 'err' | 'info' | 'none', text: string): void {
   const msg = q('#matches-io-msg');
@@ -25,6 +29,7 @@ export function setIoMsg(kind: 'ok' | 'err' | 'info' | 'none', text: string): vo
   msg.replaceChildren();
   if (kind === 'none' || !text) {
     msg.className = 'hint';
+    setTip(msg, '');
     return;
   }
   msg.className = `form-msg ${kind}`;
@@ -32,6 +37,7 @@ export function setIoMsg(kind: 'ok' | 'err' | 'info' | 'none', text: string): vo
   const span = document.createElement('span');
   span.textContent = text;
   msg.append(span);
+  setTip(msg, text);
 }
 
 /** IO 按钮：导出 CSV / 备份 / 分享图。 */
