@@ -878,6 +878,30 @@ mod tests {
         }
     }
 
+    /// IR-B-10：偏移失配提示锁存期间（后续帧不再带 `diag`）读出的候选 / 商店 / 悬停卡同样不采信。
+    #[test]
+    fn latched_offsets_suspect_drops_untrusted_reads() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let frame = hm_memory::Frame {
+            attached: true,
+            arena_draft: Some(hm_memory::protocol::ArenaDraft {
+                choices: Some(s(&["Default", "m_actor", "CS2_029"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["Default", "m_minions"])),
+            hover_card: Some("m_cardId".to_string()),
+            ..hm_memory::Frame::default()
+        };
+        let vm = super::mem_reader_vm(&frame, true, "schema", "embedded");
+        assert_eq!(vm.offsets_suspect, Some(true));
+        assert!(vm.bg_shop.is_none());
+        assert!(vm.arena_choices.is_none());
+        assert!(vm.hover_card_id.is_none());
+        // 锁存放掉之后照常采信
+        let vm = super::mem_reader_vm(&frame, false, "schema", "embedded");
+        assert_eq!(vm.bg_shop.map(|v| v.len()), Some(2));
+    }
+
     fn first(d: Option<&DeckSlots>) -> Option<&str> {
         d.map(|d| d.slots[0].card_id.as_str())
     }

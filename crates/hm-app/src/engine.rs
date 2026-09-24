@@ -1653,6 +1653,51 @@ mod tests {
         assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
     }
 
+    /// IR-B-10：C2-14 的卡 id 形状校验与侧车源端同一谓词，偏移失准时读到的字段名 / 枚举名这类
+    /// 「像 id」的串（`Default` / `m_minions`）照样过——这一层零增益。`offsetsSuspect` 的帧一律不采信
+    /// 候选 / 礼包 / 弹层 / 商店 / 悬停卡；合法 id（`TB_BaconShop_HERO_xx`、`BG31_xxx_G`、`CORE_xxx`、
+    /// `_t` 衍生）在正常帧里照样通过。
+    #[test]
+    fn offsets_suspect_frame_reads_are_not_trusted() {
+        use hm_memory::protocol::{ArenaDraft, Frame, DIAG_OFFSETS_SUSPECT};
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let garbage = Frame {
+            attached: true,
+            diag: Some(DIAG_OFFSETS_SUSPECT),
+            arena_draft: Some(ArenaDraft {
+                choices: Some(s(&["Default", "m_actor", "CS2_029"])),
+                packages: Some(vec![s(&["Default"]), s(&["m_cards"]), s(&[])]),
+                package_popup: Some(s(&["m_entityDef"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["Default", "m_minions"])),
+            hover_card: Some("m_cardId".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&garbage, "schema", "source");
+        assert_eq!(vm.offsets_suspect, Some(true));
+        assert!(vm.bg_shop.is_none(), "{:?}", vm.bg_shop);
+        assert!(vm.arena_choices.is_none(), "{:?}", vm.arena_choices);
+        assert!(vm.arena_packages.is_none(), "{:?}", vm.arena_packages);
+        assert!(vm.arena_package_popup.is_none());
+        assert!(vm.hover_card_id.is_none());
+        // 对照：同样形状的合法 id 在正常帧里原样通过（审阅问题 5）
+        let ok = Frame {
+            attached: true,
+            arena_draft: Some(ArenaDraft {
+                choices: Some(s(&["CORE_CS2_029", "BG31_123_G", "CS2_024t"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["TB_BaconShop_HERO_01", "BG31_123_G"])),
+            hover_card: Some("CORE_EX1_116".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&ok, "schema", "source");
+        assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
+        assert_eq!(vm.bg_shop.map(|c| c.len()), Some(2));
+        assert_eq!(vm.hover_card_id.as_deref(), Some("CORE_EX1_116"));
+    }
+
     /// 真实日志开头一段（`CREATE_GAME` 起），喂进去必然建出一局。
     fn real_log_head(n: usize) -> Vec<String> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
