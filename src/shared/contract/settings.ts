@@ -265,8 +265,10 @@ cloudStatsEnabled: boolean,
  */
 metaDemoMode: boolean, 
 /**
- * 出网代理（M4）：system=跟随系统 / 企业策略 / PAC（默认）；direct=不走代理；
- * manual=用 proxyUrl。生产的 fetch 是 Electron net.fetch，走 Chromium 网络栈才认这些。
+ * 出网代理（M4）：system=跟随系统（默认）；direct=不走代理；manual=用 proxyUrl。
+ * 「跟随系统」= 系统设置（Windows 注册表 Internet Settings 的 ProxyEnable / ProxyServer /
+ * ProxyOverride）或环境变量里的固定代理服务器（reqwest system-proxy）；不支持自动配置脚本
+ * （PAC / WPAD，「使用设置脚本」「自动检测设置」），此类网络请选 manual（IR2-D-02）。
  * /
  */
 proxyMode: ProxyMode, 
