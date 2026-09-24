@@ -126,6 +126,8 @@ const state = {
     logsSilent: true,
     hsPathRejected: 'notHs',
     logIngestError: 'catchup budget exceeded',
+    // IR-E-05：日志摄入故障的结构化条目（每个可选字段都给值）
+    logIngestIssues: [{ kind: 'read-failing', n: 3, file: 'Power.log', detail: 'os error 32' }],
     loopHealth: {
       restarts: 1,
       loops: [
@@ -137,6 +139,8 @@ const state = {
     updateCheckError: 'timeout',
     updateSourceConfigured: true,
     hotkeyRegisterError: 'Alt+H',
+    // IR-E-08：每个注册失败的热键各一条
+    hotkeyRegisterFailures: [{ key: 'hotkeyToggleOverlay', accel: 'Alt+H' }],
     autoLaunchError: 'denied',
     pendingMatchWrites: { retrying: 2, failed: 1, spillError: 'EACCES' },
     storeIssues: [
@@ -672,6 +676,8 @@ const state = {
         top4Pct: 52.5,
         top1Pct: 13.5,
         cloudN: 12000,
+        // IR-B-07：Duo 我方队友那一行的标记（这一行是我方自己，给 false）
+        isTeammate: false,
       },
     ],
     myCombatBoard: {
@@ -740,6 +746,8 @@ const state = {
         },
       ],
     },
+    // IR-B-07：Duo 局标记（样本里 duoBoards 也有值）
+    isDuo: true,
   },
   bgPool: {
     tiers: [

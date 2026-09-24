@@ -431,6 +431,14 @@
     "logsSilent": true,
     "hsPathRejected": "notHs",
     "logIngestError": "catchup budget exceeded",
+    "logIngestIssues": [
+      {
+        "kind": "read-failing",
+        "n": 3,
+        "file": "Power.log",
+        "detail": "os error 32"
+      }
+    ],
     "loopHealth": {
       "restarts": 1,
       "loops": [
@@ -449,6 +457,12 @@
     "updateCheckError": "timeout",
     "updateSourceConfigured": true,
     "hotkeyRegisterError": "Alt+H",
+    "hotkeyRegisterFailures": [
+      {
+        "key": "hotkeyToggleOverlay",
+        "accel": "Alt+H"
+      }
+    ],
     "autoLaunchError": "denied",
     "pendingMatchWrites": {
       "retrying": 2,
@@ -1610,7 +1624,8 @@
         "avgPlace": 4.25,
         "top4Pct": 52.5,
         "top1Pct": 13.5,
-        "cloudN": 12000
+        "cloudN": 12000,
+        "isTeammate": false
       }
     ],
     "myCombatBoard": {
@@ -1747,7 +1762,8 @@
           "myAvgPlace": 3.5
         }
       ]
-    }
+    },
+    "isDuo": true
   },
   "bgPool": {
     "tiers": [
