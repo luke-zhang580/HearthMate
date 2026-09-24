@@ -877,11 +877,21 @@ mod tests {
         integrations.stop_all();
     }
 
-    /// A2-01 源码守卫：要求调用线程自带 Tokio 上下文的几种写法（裸 `tokio::spawn` /
-    /// `Handle::current()` / `TcpListener::from_std`），只许出现在白名单函数里，且该函数要么是
-    /// **异步函数**（已经跑在运行时上），要么在调用之前显式 `.enter()` 了运行时。
+    /// A2-01 源码守卫（IR-D-16 补齐）：要求调用线程自带 Tokio 上下文的写法分两类。
+    ///
+    /// 1. 裸 `tokio::spawn` / `tokio::task::spawn` / `Handle::current()` / `TcpListener::from_std`：
+    ///    只许出现在白名单函数里，且该函数要么是**异步函数**（已经跑在运行时上），要么在调用之前
+    ///    显式 `.enter()` 了运行时；
+    /// 2. `tokio::time::{sleep, sleep_until, interval, interval_at, timeout, timeout_at}` 与
+    ///    `tokio::task::spawn_blocking`：构造时同样要取当前运行时（没有就 panic），只许出现在异步
+    ///    上下文里——`async fn` 的函数体，或同步函数里一个尚未闭合的 `async { … }` /
+    ///    `async move { … }` 块（交给 `tauri::async_runtime::spawn` 之类跑在运行时上）；同步路径上
+    ///    只有显式 `.enter()` 之后才行。旧守卫只查第 1 类，同步 fn 里写一个 `tokio::time::timeout`
+    ///    门禁照样全绿，开着集成的用户每次启动都崩（A2-01 复发）。
+    ///
     /// 其余同步路径（可能在事件循环主线程上被调）一律经 [`super::runtime_handle`] 或
-    /// `tauri::async_runtime::spawn`。
+    /// `tauri::async_runtime::{spawn, spawn_blocking}`。只豁免本守卫所在的 `tests` 模块（它自己的
+    /// 字面量）；`mod.rs` 的非测试代码照查（旧守卫整个文件跳过）。
     #[test]
     fn runtime_bound_calls_only_in_allowlisted_async_bodies() {
         const ALLOW: &[(&str, &str)] = &[
@@ -896,6 +906,122 @@ mod tests {
             "Handle::current()",
             "TcpListener::from_std(",
         ];
+        /// 只要求异步上下文、不要求白名单的写法（IR-D-16）。按 `time::` / `task::` 匹配，
+        /// `use tokio::time;` 之后的 `time::sleep(` 也照得出。
+        const ASYNC_ONLY_NEEDLES: &[&str] = &[
+            "time::sleep(",
+            "time::sleep_until(",
+            "time::interval(",
+            "time::interval_at(",
+            "time::timeout(",
+            "time::timeout_at(",
+            "task::spawn_blocking(",
+        ];
+        /// 本守卫所在的 `tests` 模块的起点：`mod.rs` 只扫它之前的部分。
+        const OWN_TESTS: &str = "\n#[cfg(test)]\nmod tests {";
+
+        /// 调用点是否落在一个尚未闭合的 `async { … }` / `async move { … }` 块里
+        /// （按花括号配对；`seg` 是所在函数从 `fn ` 到调用点的源码）。
+        fn inside_async_block(seg: &str) -> bool {
+            ["async move {", "async {"].iter().any(|pat| {
+                seg.match_indices(pat).any(|(i, _)| {
+                    let mut depth = 1_i32;
+                    for ch in seg[i + pat.len()..].chars() {
+                        match ch {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            return false;
+                        }
+                    }
+                    true
+                })
+            })
+        }
+
+        /// 一份源码里的违例（`rel` 是相对 `src/` 的路径）。
+        fn offenders_in(rel: &str, text: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            let needles = NEEDLES
+                .iter()
+                .map(|n| (*n, true))
+                .chain(ASYNC_ONLY_NEEDLES.iter().map(|n| (*n, false)));
+            for (needle, strict) in needles {
+                for (at, _) in text.match_indices(needle) {
+                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let line = text[line_start..at].trim_start();
+                    if line.starts_with("//") {
+                        continue; // 注释
+                    }
+                    // 所在函数：往回找最近的 `fn <名字>`
+                    let before = &text[..at];
+                    let fn_at = before.rfind("fn ").unwrap_or(0);
+                    let name: String = before[(fn_at + 3).min(before.len())..]
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    let is_async = before[..fn_at].trim_end().ends_with("async");
+                    let entered = before[fn_at..].contains(".enter()");
+                    let allowed = if strict {
+                        (is_async || entered) && ALLOW.contains(&(rel, name.as_str()))
+                    } else {
+                        is_async || entered || inside_async_block(&before[fn_at..])
+                    };
+                    if !allowed {
+                        out.push(format!("{rel}: fn {name} → {needle}"));
+                    }
+                }
+            }
+            out
+        }
+
+        // 守卫自检（IR-D-16 的复现）：同步 fn 里的 `tokio::time::sleep` 必须照出来；
+        // 交给运行时的 async 块里、async fn 里的不算
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "pub fn start() {\n    let _ = tokio::time::sleep(d);\n}\n"
+            ),
+            vec!["x.rs: fn start → time::sleep(".to_string()]
+        );
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    let t = tokio::time::timeout(d, f);\n}\n"
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    let _ = tokio::task::spawn_blocking(f);\n}\n"
+            )
+            .len(),
+            1
+        );
+        assert!(offenders_in(
+            "x.rs",
+            "fn start() {\n    rt.spawn(async move {\n        tokio::time::sleep(d).await;\n    });\n}\n"
+        )
+        .is_empty());
+        assert!(offenders_in(
+            "x.rs",
+            "async fn run() {\n    tokio::time::sleep(d).await;\n}\n"
+        )
+        .is_empty());
+        assert_eq!(
+            offenders_in(
+                "x.rs",
+                "fn start() {\n    rt.spawn(async move {\n        work().await;\n    });\n    let _ = tokio::time::interval(d);\n}\n"
+            )
+            .len(),
+            1,
+            "async 块已经闭合，之后的调用又回到同步路径"
+        );
+
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("读源码目录").flatten() {
                 let path = entry.path();
@@ -916,33 +1042,14 @@ mod tests {
                 .expect("相对路径")
                 .to_string_lossy()
                 .replace('\\', "/");
-            if rel == "integrations/mod.rs" {
-                continue; // 本守卫自己的字面量
-            }
-            let text = std::fs::read_to_string(&file).expect("读源码");
-            for needle in NEEDLES {
-                for (at, _) in text.match_indices(needle) {
-                    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-                    let line = text[line_start..at].trim_start();
-                    if line.starts_with("//") {
-                        continue; // 注释
-                    }
-                    // 所在函数：往回找最近的 `fn <名字>`
-                    let before = &text[..at];
-                    let fn_at = before.rfind("fn ").unwrap_or(0);
-                    let name: String = before[fn_at + 3..]
-                        .chars()
-                        .take_while(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
-                    let is_async = before[..fn_at].trim_end().ends_with("async");
-                    let entered = before[fn_at..].contains(".enter()");
-                    let allowed =
-                        (is_async || entered) && ALLOW.contains(&(rel.as_str(), name.as_str()));
-                    if !allowed {
-                        offenders.push(format!("{rel}: fn {name} → {needle}"));
-                    }
-                }
-            }
+            let full = std::fs::read_to_string(&file).expect("读源码");
+            let text = if rel == "integrations/mod.rs" {
+                assert!(full.contains(OWN_TESTS), "找不到守卫所在的 tests 模块");
+                full.split(OWN_TESTS).next().unwrap_or_default().to_string()
+            } else {
+                full
+            };
+            offenders.extend(offenders_in(&rel, &text));
         }
         assert!(
             offenders.is_empty(),
