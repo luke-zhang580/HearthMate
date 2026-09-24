@@ -240,6 +240,8 @@ roundtrip_default!(
     ArenaRedraftCardVM,
     ArenaRedraftVM,
     ArenaRun,
+    // IR2-I-05
+    ArenaRunTally,
     ArenaSeasonVM,
     BgBoardCardVM,
     BgBoardSnapVM,

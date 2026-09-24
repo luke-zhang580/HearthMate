@@ -411,4 +411,11 @@ redrafted?: boolean,
 /**
  * 本轮排队进对局用过的开局卡组码（上限 `ARENA_RUN_MAX_DECK_CODES`）
  */
-deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean, };
+deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean, 
+/**
+ * 本轮胜负的固化快照（IR2-I-05）：每局竞技场落库后按当时的活动集记一次，只增不减。
+ * 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算
+ */
+tally?: ArenaRunTally, };
+
+export type ArenaRunTally = { normalWins: number, normalLosses: number, undergroundWins: number, undergroundLosses: number, };

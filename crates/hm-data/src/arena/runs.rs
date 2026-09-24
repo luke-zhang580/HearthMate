@@ -26,7 +26,7 @@
 //! `arenaRuns.ts` 的行构建（`buildArenaRunRows`）要 `cardsDb` / 云统计 / 每抓评分，
 //! 装配在 `hm-app` 的 `Stores::build_arena_run_rows`；这里只提供它依赖的纯函数。
 
-use hm_core::types::{ArenaMode, ArenaPick, ArenaRun};
+use hm_core::types::{ArenaMode, ArenaPick, ArenaRun, ArenaRunTally};
 use indexmap::IndexMap;
 
 /// 卡组码 → 牌表指纹（TS `deckListFingerprint`，实现在 `hm_core::deckstring`）。
@@ -126,6 +126,17 @@ pub fn arena_run_record_from_matches(
             _ => {}
         }
     }
+    arena_run_record_from_split(stored_mode, normal, underground)
+}
+
+/// 由两模式分账推出本轮的 W/L 与判定模式（[`arena_run_record_from_matches`] 的后半段；
+/// 固化快照 [`ArenaRunTally`] 取数时同一口径，IR2-I-05）。
+#[must_use]
+pub fn arena_run_record_from_split(
+    stored_mode: Option<ArenaMode>,
+    normal: (i64, i64),
+    underground: (i64, i64),
+) -> ArenaRunRecord {
     let games = |b: (i64, i64)| b.0 + b.1;
     let mut observed_mode = stored_mode;
     if observed_mode.is_none() {
@@ -158,6 +169,67 @@ pub fn arena_run_record_from_matches(
             normal,
             underground,
         },
+    }
+}
+
+/// 一份记账里两模式合计的局数（胜 + 负）。
+fn record_games(record: &ArenaRunRecord) -> i64 {
+    record.normal.0 + record.normal.1 + record.underground.0 + record.underground.1
+}
+
+/// 固化快照里两模式合计的局数（胜 + 负）。
+fn tally_games(tally: &ArenaRunTally) -> i64 {
+    tally.normal_wins + tally.normal_losses + tally.underground_wins + tally.underground_losses
+}
+
+/// 记账 → 固化快照（只存分账，IR2-I-05）。
+#[must_use]
+pub fn arena_run_tally_of(record: &ArenaRunRecord) -> ArenaRunTally {
+    ArenaRunTally {
+        normal_wins: record.normal.0,
+        normal_losses: record.normal.1,
+        underground_wins: record.underground.0,
+        underground_losses: record.underground.1,
+    }
+}
+
+/// 这一轮的固化快照该不该换成这次现算的记账（IR2-I-05）：返回要写入的新快照，`None` = 不动。
+///
+/// - 现算 0 局不写（还没打，或早已滚出活动集）；
+/// - **只增不减**：现算局数少于已固化的（活动集滚动归档、清除战绩之后）不覆盖——这正是固化的意义；
+/// - 局数不少、分账不同（新打了一局 / 同局数的结果更正）才写。
+#[must_use]
+pub fn arena_run_tally_update(
+    stored: Option<&ArenaRunTally>,
+    computed: &ArenaRunRecord,
+) -> Option<ArenaRunTally> {
+    let games = record_games(computed);
+    if games == 0 {
+        return None;
+    }
+    let next = arena_run_tally_of(computed);
+    match stored {
+        Some(prev) if tally_games(prev) > games || *prev == next => None,
+        _ => Some(next),
+    }
+}
+
+/// 取数口径（IR2-I-05）：活动集现算的记账与固化快照取局数多的一份——竞技场轮次保留 500 轮，
+/// 活动集只留最近 2000 局（各模式合计），较早轮次的对局滚进归档后现算会变少甚至 0-0；
+/// 固化快照按**当前**轮次模式重算（界面改过模式照样生效）。旧存档没有快照时就是现算。
+#[must_use]
+pub fn arena_run_record_with_tally(
+    stored_mode: Option<ArenaMode>,
+    computed: ArenaRunRecord,
+    tally: Option<&ArenaRunTally>,
+) -> ArenaRunRecord {
+    match tally {
+        Some(t) if tally_games(t) > record_games(&computed) => arena_run_record_from_split(
+            stored_mode,
+            (t.normal_wins, t.normal_losses),
+            (t.underground_wins, t.underground_losses),
+        ),
+        _ => computed,
     }
 }
 
@@ -434,5 +506,70 @@ mod tests {
         assert_eq!(rows[2].name, "", "没见过的牌名留空");
         // 无 deck 时退回流水
         assert_eq!(arena_run_pick_rows(&picks, None).len(), 1);
+    }
+
+    /// IR2-I-05：固化快照只增不减；现算少于快照（对局滚进归档）时取快照，并按当前轮次模式重算。
+    #[test]
+    fn tally_keeps_the_record_after_matches_roll_out_of_the_active_set() {
+        let full = [
+            m(10, "GT_UNDERGROUND_ARENA", "WON", None),
+            m(20, "GT_UNDERGROUND_ARENA", "WON", None),
+            m(30, "GT_UNDERGROUND_ARENA", "LOST", None),
+        ];
+        let record = arena_run_record_from_matches(None, &full);
+        assert_eq!((record.wins, record.losses), (2, 1));
+        let tally = arena_run_tally_update(None, &record).expect("首次落库即固化");
+        assert_eq!(
+            tally,
+            ArenaRunTally {
+                normal_wins: 0,
+                normal_losses: 0,
+                underground_wins: 2,
+                underground_losses: 1,
+            }
+        );
+        assert_eq!(
+            arena_run_tally_update(Some(&tally), &record),
+            None,
+            "没变不写"
+        );
+        // 前两局滚进归档：现算只剩 0-1，不覆盖快照
+        let partial = arena_run_record_from_matches(None, &full[2..]);
+        assert_eq!(
+            arena_run_tally_update(Some(&tally), &partial),
+            None,
+            "只增不减"
+        );
+        let shown = arena_run_record_with_tally(None, partial, Some(&tally));
+        assert_eq!((shown.wins, shown.losses), (2, 1), "取数以快照为准");
+        assert_eq!(
+            shown.observed_mode,
+            Some(ArenaMode::Underground),
+            "赛制不被重判为普通"
+        );
+        // 全部滚出：现算 0-0、模式未知 —— 修前的现象
+        let gone = arena_run_record_from_matches(None, &[]);
+        assert_eq!((gone.wins, gone.losses, gone.observed_mode), (0, 0, None));
+        assert_eq!(
+            arena_run_tally_update(Some(&tally), &gone),
+            None,
+            "0 局不写"
+        );
+        let shown = arena_run_record_with_tally(None, gone, Some(&tally));
+        assert_eq!((shown.wins, shown.losses), (2, 1));
+        assert_eq!(shown.observed_mode, Some(ArenaMode::Underground));
+        // 界面把轮次改成普通：快照按当前模式重算（普通账 0-0，不互相回退）
+        let as_normal = arena_run_record_with_tally(Some(ArenaMode::Normal), gone, Some(&tally));
+        assert_eq!((as_normal.wins, as_normal.losses), (0, 0));
+        // 又打了一局：现算多于快照，照常写新快照、以现算为准
+        let mut more = full.to_vec();
+        more.push(m(40, "GT_UNDERGROUND_ARENA", "WON", None));
+        let grown = arena_run_record_from_matches(None, &more);
+        let next = arena_run_tally_update(Some(&tally), &grown).expect("局数变多要更新");
+        assert_eq!(next.underground_wins, 3);
+        let shown = arena_run_record_with_tally(None, grown, Some(&next));
+        assert_eq!((shown.wins, shown.losses), (3, 1));
+        // 旧存档没有快照：就是现算
+        assert_eq!(arena_run_record_with_tally(None, partial, None), partial);
     }
 }

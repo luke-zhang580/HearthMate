@@ -69,8 +69,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::types::{
-    ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, StoreIssue, StoreIssueKind,
-    StoreKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
+    ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, ArenaRunTally, StoreIssue,
+    StoreIssueKind, StoreKind, ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
@@ -171,6 +171,31 @@ fn clip(text: &str, max: usize) -> String {
     crate::matches::record::clip_utf16(text, max)
 }
 
+/// 固化胜负快照里单项计数的上限（IR2-I-05）：一轮竞技场最多十几局，远超它的只能是坏数据。
+const ARENA_TALLY_COUNT_MAX: i64 = 1000;
+
+/// `tally` 字段的清洗（IR2-I-05）：四项都是有限非负数才收（向下取整、夹到上限），否则整项丢弃
+/// （退回现算）。旧存档没有这个字段，缺省即 `None`。
+fn sanitize_arena_run_tally(raw: Option<&Value>) -> Option<ArenaRunTally> {
+    let obj = raw?.as_object()?;
+    let count = |key: &str| -> Option<i64> {
+        let n = obj
+            .get(key)?
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0)?;
+        Some((n.floor() as i64).min(ARENA_TALLY_COUNT_MAX))
+    };
+    let tally = ArenaRunTally {
+        normal_wins: count("normalWins")?,
+        normal_losses: count("normalLosses")?,
+        underground_wins: count("undergroundWins")?,
+        underground_losses: count("undergroundLosses")?,
+    };
+    let games =
+        tally.normal_wins + tally.normal_losses + tally.underground_wins + tally.underground_losses;
+    (games > 0).then_some(tally)
+}
+
 /// 一条轮次记录的清洗（TS `sanitizeArenaRun`）。`None` = 整条丢弃。
 fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
     let v = raw.as_object()?;
@@ -262,6 +287,7 @@ fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
             _ => None,
         },
         done: (v.get("done") == Some(&Value::Bool(true))).then_some(true),
+        tally: sanitize_arena_run_tally(v.get("tally")),
     })
 }
 
@@ -1054,6 +1080,22 @@ impl ArenaStore {
         SetRunModeResult::Ok
     }
 
+    /// 写入一轮的胜负固化快照（IR2-I-05；由 hm-app 在竞技场对局落库后按活动集现算的结果调用，
+    /// 「只增不减」的判定在 [`crate::arena::runs::arena_run_tally_update`]）。
+    ///
+    /// 以 run id 定位；找不到或没变化返回 `false`（不置脏）。
+    pub fn set_run_tally(&mut self, run_id: &str, tally: ArenaRunTally) -> bool {
+        let Some(index) = self.runs.iter().position(|item| item.id == run_id) else {
+            return false;
+        };
+        if self.runs[index].tally.as_ref() == Some(&tally) {
+            return false;
+        }
+        self.runs[index].tally = Some(tally);
+        self.persist();
+        true
+    }
+
     /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
 
     /// 开始一批牌集快照（TS `beginContains`）。
@@ -1824,6 +1866,58 @@ mod tests {
         let store = ArenaStore::open(&file, opts());
         assert_eq!(store.list().len(), 1, "旧版裸数组必须照读（升级零迁移）");
         assert!(store.issues().is_empty());
+    }
+
+    /// IR2-I-05（R2）：轮次胜负固化快照是可选字段——旧存档没有它照读（`None`，取数走现算）；
+    /// 写入后落盘读回一致；坏形状（负数 / 非数 / 缺项 / 全 0）整项丢弃，轮次本身保留。
+    #[test]
+    fn run_tally_is_optional_and_round_trips() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        std::fs::write(
+            &file,
+            json!({ "runs": [
+                { "id": "old", "startTs": 1, "picks": [] },
+                { "id": "neg", "startTs": 2, "picks": [],
+                  "tally": { "normalWins": -1, "normalLosses": 0, "undergroundWins": 0, "undergroundLosses": 0 } },
+                { "id": "partial", "startTs": 3, "picks": [], "tally": { "normalWins": 2 } },
+                { "id": "zero", "startTs": 4, "picks": [],
+                  "tally": { "normalWins": 0, "normalLosses": 0, "undergroundWins": 0, "undergroundLosses": 0 } },
+                { "id": "text", "startTs": 5, "picks": [], "tally": "3-1" },
+            ] })
+            .to_string(),
+        )
+        .expect("写");
+        let mut store = ArenaStore::open(&file, opts());
+        assert_eq!(store.list().len(), 5, "坏快照不牵连轮次本身");
+        assert!(store.list().iter().all(|r| r.tally.is_none()));
+        let tally = ArenaRunTally {
+            normal_wins: 3,
+            normal_losses: 2,
+            underground_wins: 0,
+            underground_losses: 0,
+        };
+        assert!(store.set_run_tally("old", tally.clone()));
+        assert!(!store.set_run_tally("old", tally.clone()), "没变不置脏");
+        assert!(!store.set_run_tally("missing", tally.clone()), "找不到轮次");
+        store.flush();
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert!(
+            text.contains("\"normalWins\": 3"),
+            "盘上按 camelCase 写出快照：{text}"
+        );
+        let reopened = ArenaStore::open(&file, opts());
+        let old = reopened
+            .list()
+            .iter()
+            .find(|r| r.id == "old")
+            .expect("轮次");
+        assert_eq!(old.tally.as_ref(), Some(&tally));
+        assert!(reopened
+            .list()
+            .iter()
+            .filter(|r| r.id != "old")
+            .all(|r| r.tally.is_none()));
     }
 
     #[test]
