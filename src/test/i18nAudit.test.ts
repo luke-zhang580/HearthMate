@@ -94,6 +94,16 @@ test('i18n-audit：本仓库门禁零问题，skin.issue. / rank. / marker. / bg
   );
 });
 
+test('IR2-D-15：本仓库没有生产与测试都不引用的文案键（C2-18 残留 26 键已删；注入的 plural(…) 按 fmtPlural 认复数变体）', async () => {
+  const { analyzeI18n } = await load();
+  const report = analyzeI18n();
+  assert.deepEqual(
+    report.unused,
+    [],
+    '这些键没有任何引用：删掉它们，或补上引用点（动态拼接的键登记进 DYNAMIC_I18N_FAMILIES）',
+  );
+});
+
 test('IR-G1c-12：#[path="…_tests.rs"] 挂进来的整份测试文件与外部 cfg(test-support) 登记的文件都判定为测试文件', async () => {
   const { isTestFile } = await load();
   const abs = (rel: string) => path.resolve(__dirname, '../..', rel);

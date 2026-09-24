@@ -46,7 +46,9 @@ const locale = (lang: string): Record<string, string> =>
 // 及其 .one）= 1779，zh-CN / en-US 各 1779、键集合相同（node 直接数两个 locales 文件所得）。
 // 集成合入 FIX-r5b-rs（Twitch !wr 战棋名次 8 键）后再回填：int/r5 两语种各 1787、键集合相同。
 // FIX-r5c（IR2-G-01）新增 onboard.act.previewClose / onboard.hint.previewOn：两语种各 1789。
-export const EXPECTED_I18N_KEYS = 1789;
+// r7-infra（IR2-D-15）删掉 26 个生产与测试都不引用的键（C2-18 残留），实数降到 1775（b2bcb1aa 为 1801）：
+// 下限按删后的实数调低——并行包各自新增的键合并后只会更多。
+export const EXPECTED_I18N_KEYS = 1775;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
