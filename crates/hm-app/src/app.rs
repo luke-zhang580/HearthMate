@@ -273,7 +273,8 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         tracing::warn!("[boot] 热键注册：{e}");
     }
     tracing::debug!("[boot] 自启");
-    if let Err(e) = apply_auto_launch(app) {
+    // 启动期只修 Run 值，不改任务管理器里的「已禁用」（IR2-J-06）
+    if let Err(e) = apply_auto_launch(app, AutoLaunchSource::Boot) {
         tracing::warn!("[boot] 自启：{e}");
     }
     apply_start_visibility(app);
@@ -897,12 +898,22 @@ fn apply_start_visibility(app: &AppHandle) {
     }
 }
 
+/// 这次自启对账从哪来（IR2-J-06）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoLaunchSource {
+    /// 每次启动的例行对账：只修 Run 值（缺失 / 不带引号 / 路径过期），**不动**用户在任务管理器
+    /// 「启动应用」里设的「已禁用」（Electron 版的 `autoLaunchNeedsWrite` 同样不看 StartupApproved）
+    Boot,
+    /// 用户在设置页主动改了「开机自启」：打开时连同 StartupApproved 一起置回启用
+    UserToggle,
+}
+
 /// 开机自启（M8）：只在值真的变化时写登录项。
 ///
 /// # Errors
 ///
 /// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
+pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
@@ -919,11 +930,12 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
                 .map(|p| p.to_string_lossy().into_owned())
         });
         let desired = crate::settings::auto_launch_login_settings(want, exe.as_deref());
-        apply_windows_auto_launch(&desired)
+        apply_windows_auto_launch(&desired, source)
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = portable;
+        // 插件口径没有 StartupApproved：两种来源一样处理
+        let _ = (portable, source);
         apply_plugin_auto_launch(app, want)
     };
     let message = result.as_ref().err().cloned();
@@ -995,28 +1007,42 @@ fn windows_path_is_absolute(path: &str) -> bool {
 pub enum WindowsAutostartPlan {
     /// 注册表已是期望状态
     Keep,
-    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用
+    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用（只在用户主动打开自启时）
     Write,
+    /// 只写（或改写）Run 值，StartupApproved 原样保留（启动期对账，IR2-J-06）
+    RepairRun,
     /// 删 Run 值（连同 StartupApproved 残留）
     Delete,
 }
 
 /// Windows 自启计划（E1-07）：Run 值必须**逐字**等于带引号的命令
 /// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
-/// 旧路径都会被改写；任务管理器里被禁用时与插件 `is_enabled()` 同口径视为未启用、重新启用。
-/// 要开却没有可用命令（exe 路径不合规）时不写半截值。
+/// 旧路径都会被改写。要开却没有可用命令（exe 路径不合规）时不写半截值。
+///
+/// 任务管理器里的「已禁用」（IR2-J-06）：启动期对账（[`AutoLaunchSource::Boot`]）只修 Run 值、
+/// 不碰 StartupApproved——用户在任务管理器里禁用之后，下一次手动打开应用不会把它静默改回「已启用」
+/// （旧实现按插件 `is_enabled()` 口径视为未启用、每次启动都重新启用，相对 Electron 版回归）；
+/// 只有用户在设置页主动打开自启（[`AutoLaunchSource::UserToggle`]）才一并置回启用。
 #[must_use]
 pub fn windows_autostart_plan(
     current_value: Option<&str>,
     task_manager_disabled: bool,
     want: bool,
     command: Option<&str>,
+    source: AutoLaunchSource,
 ) -> WindowsAutostartPlan {
     match (want, command) {
-        (true, Some(cmd)) if current_value == Some(cmd) && !task_manager_disabled => {
-            WindowsAutostartPlan::Keep
+        (true, Some(cmd)) => {
+            let run_ok = current_value == Some(cmd);
+            match source {
+                AutoLaunchSource::Boot if run_ok => WindowsAutostartPlan::Keep,
+                AutoLaunchSource::Boot => WindowsAutostartPlan::RepairRun,
+                AutoLaunchSource::UserToggle if run_ok && !task_manager_disabled => {
+                    WindowsAutostartPlan::Keep
+                }
+                AutoLaunchSource::UserToggle => WindowsAutostartPlan::Write,
+            }
         }
-        (true, Some(_)) => WindowsAutostartPlan::Write,
         (true, None) => WindowsAutostartPlan::Keep,
         (false, _) if current_value.is_some() => WindowsAutostartPlan::Delete,
         (false, _) => WindowsAutostartPlan::Keep,
@@ -1032,7 +1058,10 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 
 /// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
-fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
+fn apply_windows_auto_launch(
+    desired: &crate::settings::LoginItemSettings,
+    source: AutoLaunchSource,
+) -> Result<(), String> {
     use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, RegValue};
 
@@ -1057,19 +1086,25 @@ fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Re
         None if desired.open_at_login => return Err("自启路径缺失".to_string()),
         None => None,
     };
-    match windows_autostart_plan(
+    let plan = windows_autostart_plan(
         current_value.as_deref(),
         task_manager_disabled,
         desired.open_at_login,
         command.as_deref(),
-    ) {
+        source,
+    );
+    match plan {
         WindowsAutostartPlan::Keep => Ok(()),
-        WindowsAutostartPlan::Write => {
+        WindowsAutostartPlan::Write | WindowsAutostartPlan::RepairRun => {
             let command = command.ok_or("自启命令缺失")?;
             let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
             key.set_value(value_name, &command)
                 .map_err(|e| e.to_string())?;
-            // 任务管理器里禁用过：置回启用（键可能不存在，不存在就不建）
+            if plan == WindowsAutostartPlan::RepairRun {
+                // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改（IR2-J-06）
+                return Ok(());
+            }
+            // 用户主动打开：任务管理器里禁用过就置回启用（键可能不存在，不存在就不建）
             if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
                 let _ = approved.set_raw_value(
                     value_name,
@@ -2548,7 +2583,11 @@ mod tests {
     /// 任务管理器里被禁用时与插件同口径重新启用；关掉时有值才删。
     #[test]
     fn windows_autostart_plan_rewrites_unquoted_or_stale_run_values() {
-        use super::{windows_autostart_plan as plan, WindowsAutostartPlan as P};
+        use super::{AutoLaunchSource, WindowsAutostartPlan as P};
+        // 设置页主动打开（UserToggle）的口径；启动期对账见下一条
+        let plan = |cur, disabled, want, cmd| {
+            super::windows_autostart_plan(cur, disabled, want, cmd, AutoLaunchSource::UserToggle)
+        };
         let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
         assert_eq!(plan(Some(cmd), false, true, Some(cmd)), P::Keep);
         // 插件写的旧值：没引号、尾随空格
@@ -2575,12 +2614,59 @@ mod tests {
         assert_eq!(
             plan(Some(cmd), true, true, Some(cmd)),
             P::Write,
-            "任务管理器禁用"
+            "设置页主动打开 + 任务管理器禁用：一并置回启用"
         );
         assert_eq!(plan(Some(cmd), false, false, Some(cmd)), P::Delete);
         assert_eq!(plan(None, false, false, None), P::Keep);
         // 要开却拿不到可用路径：不写半截值
         assert_eq!(plan(None, false, true, None), P::Keep);
+    }
+
+    /// IR2-J-06：启动期对账不把任务管理器里的「已禁用」改回「已启用」，只修 Run 值。
+    /// 旧实现 `windows_autostart_plan(Some(cmd), true, true, Some(cmd)) == Write`：用户在任务管理器
+    /// 里禁用之后手动打开一次应用，此后每次开机它又自动启动（相对 Electron 版回归）。
+    #[test]
+    fn boot_reconcile_respects_task_manager_disabled() {
+        use super::{
+            windows_autostart_plan as plan, AutoLaunchSource as S, WindowsAutostartPlan as P,
+        };
+        let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
+        let stale = r"C:\Program Files\HearthMate\hearthmate.exe ";
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd), S::Boot),
+            P::Keep,
+            "启动 + 任务管理器禁用：什么都不改"
+        );
+        assert_eq!(
+            plan(Some(stale), true, true, Some(cmd), S::Boot),
+            P::RepairRun,
+            "启动 + Run 值过期 + 任务管理器禁用：只修 Run 值，禁用保留"
+        );
+        assert_eq!(plan(None, false, true, Some(cmd), S::Boot), P::RepairRun);
+        assert_eq!(plan(Some(cmd), false, true, Some(cmd), S::Boot), P::Keep);
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd), S::UserToggle),
+            P::Write,
+            "设置页主动打开 + 任务管理器禁用：一并置回启用"
+        );
+        // 关掉自启：两种来源都删 Run 值
+        assert_eq!(plan(Some(cmd), true, false, Some(cmd), S::Boot), P::Delete);
+        assert_eq!(
+            plan(Some(cmd), true, false, Some(cmd), S::UserToggle),
+            P::Delete
+        );
+        // 设置页那条副作用走 UserToggle，启动走 Boot（接线）
+        let core = include_str!("ipc/core.rs");
+        assert!(core.contains(
+            "SideEffect::ApplyAutoLaunch => {\n            crate::app::apply_auto_launch(app, crate::app::AutoLaunchSource::UserToggle)"
+        ));
+        let src = include_str!("app.rs");
+        let boot = src
+            .split("pub fn boot(app: &AppHandle, smoke: bool) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("boot 的函数体");
+        assert!(boot.contains("apply_auto_launch(app, AutoLaunchSource::Boot)"));
     }
 
     /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
@@ -2602,7 +2688,7 @@ mod tests {
     fn windows_autostart_never_goes_through_the_plugin() {
         let src = include_str!("app.rs");
         let body = src
-            .split("pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {")
+            .split("pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {")
             .nth(1)
             .and_then(|s| s.split("\n}\n").next())
             .expect("apply_auto_launch 的函数体");

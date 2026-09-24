@@ -511,7 +511,10 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             Ok(())
         }
         SideEffect::SyncTray => crate::tray::sync_tray(app),
-        SideEffect::ApplyAutoLaunch => crate::app::apply_auto_launch(app),
+        // 设置页主动改了「开机自启」：打开时连同任务管理器的「已禁用」一起置回启用（IR2-J-06）
+        SideEffect::ApplyAutoLaunch => {
+            crate::app::apply_auto_launch(app, crate::app::AutoLaunchSource::UserToggle)
+        }
         SideEffect::SyncClipboardWatch => {
             crate::clipboard::sync_clipboard_watch(app);
             Ok(())
