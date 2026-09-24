@@ -931,6 +931,8 @@ pub struct Stores {
     /// 为追游戏 build 自动刷新卡库：上一次是为哪个 build、在什么时刻试的（节流）。
     cards_catchup_build: AtomicI64,
     cards_catchup_at: AtomicI64,
+    /// 为这个游戏 build 第一次追版本的时刻（等太久改慢节奏，IR-C-09-r1）。
+    cards_catchup_since: AtomicI64,
     /* ── WP-4F / F1-08：国服网络 ── */
     /// 数据源基址（`cloud-endpoints.json` 的镜像覆盖；启动时读一次，之后不变）。
     data_sources: DataSourceBases,
@@ -968,6 +970,31 @@ fn decode_cards_locale(code: u8) -> Option<&'static str> {
 /// 卡库落后于游戏时自动刷新的最短间隔（B2-09：补丁当天 HearthstoneJSON 常滞后数小时，
 /// 同一个游戏 build 每 30 min 最多探一次）。
 pub const CARDS_CATCHUP_INTERVAL_MS: i64 = 30 * 60 * 1000;
+
+/// 为同一个游戏 build 等数据源超过这么久（从第一次为它追版本算起）改用
+/// [`CARDS_CATCHUP_SLOW_INTERVAL_MS`]（IR-C-09-r1）。
+///
+/// 2026-09-24 线上核对 HearthstoneJSON：近 45 个 build（平均 11.5 天一个）的首次上传时刻 31 个在
+/// 16:26–18:55 UTC、43 个在 16:26–23:26 UTC（周二 24 个、周四 10 个，与暴雪惯常的上线窗口吻合），
+/// 另两个在 13:53 与 07:00 UTC——会发布的 build 一般当天就到；目录索引本身带
+/// `stale-while-revalidate=1800`，30 min 一探已是探测精度的下限。
+/// 等过 12 h 还没有，多半是数据源不单独发布的 build（客户端 build 未必与数据源同步：金标里
+/// 2026-09-10 的真实 zhCN 日志是 build 250339，同期数据源已发布 251332 / 251951），之后按慢节奏
+/// 探，直到数据源出了更新的 build；用户随时可以点「立即刷新」。
+pub const CARDS_CATCHUP_PATIENCE_MS: i64 = 12 * 60 * 60 * 1000;
+
+/// 等数据源超过 [`CARDS_CATCHUP_PATIENCE_MS`] 之后的追版本间隔。
+pub const CARDS_CATCHUP_SLOW_INTERVAL_MS: i64 = 3 * 60 * 60 * 1000;
+
+/// 追版本节流间隔：为同一个游戏 build 已等了多久（`since` = 第一次追、`last_at` = 最近一次）。
+#[must_use]
+pub fn cards_catchup_interval(since: i64, last_at: i64) -> i64 {
+    if last_at - since >= CARDS_CATCHUP_PATIENCE_MS {
+        CARDS_CATCHUP_SLOW_INTERVAL_MS
+    } else {
+        CARDS_CATCHUP_INTERVAL_MS
+    }
+}
 
 /// 读锁（带秩记账，见模块头锁序表）；毒化时继续用既有数据（与 `AppContext::with` 同口径）。
 fn read_or_recover<T>(lock: &OrderedRwLock<T>) -> Ranked<RwLockReadGuard<'_, T>> {
@@ -1327,6 +1354,7 @@ impl Stores {
             game_build: AtomicI64::new(0),
             cards_catchup_build: AtomicI64::new(0),
             cards_catchup_at: AtomicI64::new(0),
+            cards_catchup_since: AtomicI64::new(0),
             // 设置里没有语言（测试夹具）时不设，按调用方参数
             cards_locale: AtomicU8::new(if settings.lang.is_empty() {
                 0
@@ -2753,16 +2781,25 @@ impl Stores {
         (cards < game).then_some(game)
     }
 
-    /// 该不该为追游戏 build 刷一次卡库（B2-09 / F2-15）：落后、且这个游戏 build 在
-    /// [`CARDS_CATCHUP_INTERVAL_MS`] 内没试过。返回 `true` 即占用这一次（调用方去刷）。
+    /// 该不该为追游戏 build 刷一次卡库（B2-09 / F2-15）：落后、且这个游戏 build 在节流间隔内没试过。
+    /// 返回 `true` 即占用这一次（调用方去刷）。
+    ///
+    /// 间隔见 [`cards_catchup_interval`]：前 [`CARDS_CATCHUP_PATIENCE_MS`] 每
+    /// [`CARDS_CATCHUP_INTERVAL_MS`] 一次，之后每 [`CARDS_CATCHUP_SLOW_INTERVAL_MS`] 一次
+    /// （IR-C-09-r1）；游戏换了 build 立即重试并从头计时。
     pub fn claim_cards_catchup(&self, now: i64) -> bool {
         let Some(game) = self.cards_behind_game() else {
             return false;
         };
         let last_build = self.cards_catchup_build.load(Ordering::Relaxed);
         let last_at = self.cards_catchup_at.load(Ordering::Relaxed);
-        if last_build == game && now - last_at < CARDS_CATCHUP_INTERVAL_MS {
-            return false;
+        if last_build == game {
+            let since = self.cards_catchup_since.load(Ordering::Relaxed);
+            if now - last_at < cards_catchup_interval(since, last_at) {
+                return false;
+            }
+        } else {
+            self.cards_catchup_since.store(now, Ordering::Relaxed);
         }
         self.cards_catchup_build.store(game, Ordering::Relaxed);
         self.cards_catchup_at.store(now, Ordering::Relaxed);
@@ -2778,10 +2815,13 @@ impl Stores {
         use hm_data::cards::db::{CardsDbSource, CardsDbStatus};
         // 卡库落后于游戏（B2-09）：自己要取卡库读锁，放在下面那次取锁之前（不重入）
         let game_build = self.cards_behind_game();
-        // 下一次自动追版本（IR-E-13）：只在为这个游戏 build 试过之后给出（节流 30 min）
+        // 下一次自动追版本（IR-E-13）：只在为这个游戏 build 试过之后给出（节流见 claim_cards_catchup）
         let catchup_next_at = game_build.and_then(|game| {
-            (self.cards_catchup_build.load(Ordering::Relaxed) == game)
-                .then(|| self.cards_catchup_at.load(Ordering::Relaxed) + CARDS_CATCHUP_INTERVAL_MS)
+            (self.cards_catchup_build.load(Ordering::Relaxed) == game).then(|| {
+                let last_at = self.cards_catchup_at.load(Ordering::Relaxed);
+                let since = self.cards_catchup_since.load(Ordering::Relaxed);
+                last_at + cards_catchup_interval(since, last_at)
+            })
         });
         self.with_cards(|db| hm_core::types::CardsDbVM {
             status: match db.status {
@@ -4534,7 +4574,9 @@ pub fn load_cards_on_ready(app: &AppHandle) {
 /// 旧实现卡库只在启动与手动「刷新卡库」时探 build：常驻托盘 / 开机自启时整天不会再探，
 /// 新卡以 `#dbf`、0 费出现，状态页仍是绿的。这里每帧（[`crate::app::flush_now`]）问一次，
 /// 真正出网由 [`Stores::claim_cards_catchup`] 节流；HearthstoneJSON 还没跟上时这一轮只探 build、
-/// 不下载，30 min 后再探。界面经 `cardsDb.gameBuild` 提示「卡库落后」。
+/// 不下载，30 min 后再探（为同一个游戏 build 等过 12 h 后改 3 h，IR-C-09-r1）。数据源一有更新的
+/// build 就按它的 build 目录下载（[`hm_data::cards::db::load_cards_phased`]）。界面经
+/// `cardsDb.gameBuild` 提示「卡库落后」。
 pub fn ensure_cards_current(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -5751,6 +5793,44 @@ exports.RELATED_CARDS_DATA = {
         // 游戏又出了新 build：立即再试
         s.note_game_build(Some(cards_build + 2));
         assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 2));
+    }
+
+    /// IR-C-09-r1：为同一个游戏 build 等数据源超过 12 h 后改成每 3 h 探一次（前 12 h 仍是 30 min），
+    /// 下次自动检查时刻随之进帧；游戏换了 build 立即重试、重新计时。旧实现无限期每 30 min 一次——
+    /// 数据源不单独发布的客户端 build 要一直探到下一个补丁（平均约 12 天）。
+    #[test]
+    fn catchup_backs_off_after_waiting_long_for_the_same_game_build() {
+        use super::{
+            CARDS_CATCHUP_INTERVAL_MS as FAST, CARDS_CATCHUP_PATIENCE_MS as PATIENCE,
+            CARDS_CATCHUP_SLOW_INTERVAL_MS as SLOW,
+        };
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.load_cards(&hm_data::net::http_client::OfflineHttpClient, "zhCN", false);
+        let cards_build = s.with_cards(|db| db.build).expect("随包快照有 build");
+        s.note_game_build(Some(cards_build + 1));
+        let t0 = 1_800_000_000_000_i64;
+        assert!(s.claim_cards_catchup(t0));
+        // 前 12 h：每 30 min 一次
+        let mut t = t0;
+        while t - t0 < PATIENCE {
+            assert!(!s.claim_cards_catchup(t + FAST - 1), "30 min 内不重复");
+            t += FAST;
+            assert!(s.claim_cards_catchup(t), "等了 {} min", (t - t0) / 60_000);
+        }
+        // 等满 12 h：改成 3 h 一次
+        assert_eq!(s.cards_db_vm().catchup_next_at, Some(t + SLOW));
+        assert!(
+            !s.claim_cards_catchup(t + FAST),
+            "等满 12 h 后不再每 30 min 探"
+        );
+        assert!(!s.claim_cards_catchup(t + SLOW - 1));
+        assert!(s.claim_cards_catchup(t + SLOW));
+        // 游戏换了 build：立即重试，重新按 30 min
+        s.note_game_build(Some(cards_build + 2));
+        let t1 = t + SLOW + 1;
+        assert!(s.claim_cards_catchup(t1));
+        assert_eq!(s.cards_db_vm().catchup_next_at, Some(t1 + FAST));
     }
 
     /// IR-C-09 ①：追版本刷新先探 build——线上仍是当前 build 时不重读缓存、不重建索引、不换只读快照

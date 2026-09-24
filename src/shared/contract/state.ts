@@ -375,7 +375,7 @@ gameBuild?: number,
  */
 latestBuild?: number, 
 /**
- * 卡库落后于游戏时下一次自动追版本的时刻（epoch ms，30 min 节流，IR-E-13）；不落后 / 还没试过时缺省
+ * 卡库落后于游戏时下一次自动追版本的时刻（epoch ms，IR-E-13；同一游戏 build 前 12 h 每 30 min、之后每 3 h，IR-C-09-r1）；不落后 / 还没试过时缺省
  */
 catchupNextAt?: number, };
 
