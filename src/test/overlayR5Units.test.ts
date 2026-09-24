@@ -288,3 +288,14 @@ test('IR-F-14：竞技场「推荐」胶囊只在一处定义，高度随 vh 字
     /骨架（宽高、玻璃底[^）]*）\s*\n\s*全在 tokens\.css/,
   );
 });
+
+test('IR-F-10 收口：环境区单列之后卡名 chip 上限为整行宽，不再按 120px 把英文卡名截成省略号', () => {
+  const css = read('src/renderer/styles/overlay.css');
+  const chip = ruleBody(css, '.bg-env-trinket {');
+  assert.match(chip, /max-width: 100%;/, '卡名 chip 仍有固定像素上限');
+  assert.doesNotMatch(chip, /max-width: \d+px;/);
+  // 单列前提（PD 的 IR-F-10 修复）仍在：环境区是纵向 flex，不是两行按列增长的网格
+  const env = ruleBody(css, '.bg-env {');
+  assert.match(env, /flex-direction: column;/);
+  assert.doesNotMatch(env, /grid-auto-flow: column/);
+});
