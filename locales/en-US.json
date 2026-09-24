@@ -589,6 +589,7 @@
   "race.ABERRATION": "Aberration",
   "overlay.archetype": "Likely: {name}",
   "meta.wr": "WR {wr}%",
+  "meta.wrArenaLowSample": "WR — (not enough arena data)",
   "meta.sampleTag": "Sample data (not live stats)",
   "meta.sampleN": "Sample {n}",
   "meta.cloudSource": "{source} · {format} · {rank} · {time}{slice} · source updated {updated} · fetched {fetched}",

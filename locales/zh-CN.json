@@ -589,6 +589,7 @@
   "race.ABERRATION": "畸变",
   "overlay.archetype": "疑似：{name}",
   "meta.wr": "胜率 {wr}%",
+  "meta.wrArenaLowSample": "胜率 —（竞技场样本不足）",
   "meta.sampleTag": "示例数据（非实时统计）",
   "meta.sampleN": "样本 {n}",
   "meta.cloudSource": "{source} · {format} · {rank} · {time}{slice} · 源更新 {updated} · 抓取 {fetched}",

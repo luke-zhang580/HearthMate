@@ -2816,8 +2816,9 @@ impl Stores {
         })
     }
 
-    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里再叠上
-    /// 当前模式 + 职业的竞技场卡牌胜率（C2-04）。
+    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
+    /// 换成当前模式 + 职业的竞技场卡牌胜率（C2-04），竞技场表外 / 样本不足的牌不再保留构筑 `wr`
+    /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
     ///
     /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
     /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
@@ -2832,9 +2833,9 @@ impl Stores {
             (!meta.is_empty()).then(|| meta.to_map())
         };
         let merged = match arena {
-            Some(a) => hm_data::arena_pick_score::merge_arena_meta_into(
+            Some(a) => hm_data::arena_pick_score::merge_arena_meta_exclusive(
                 base.as_ref(),
-                &self.arena_meta_overlay(a),
+                self.arena_meta_table(a).as_ref(),
             ),
             None => base,
         };
@@ -2850,10 +2851,12 @@ impl Stores {
         lock_or_recover(&self.memo).meta.store(&key, value)
     }
 
-    /// `AppState.metaStatsSources`（同上）。竞技场对局里叠上的那些牌 `wr` 来源记为 `local`：
-    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）。
+    /// `AppState.metaStatsSources`（同上）。竞技场对局里换上竞技场胜率的牌 `wr` 来源记为 `local`：
+    /// 数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）；
+    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
     #[must_use]
     pub fn meta_sources_shard(&self, arena: Option<&ArenaMetaInput>) -> crate::state::ShardValue {
+        use hm_data::arena_pick_score::{arena_stats_as_meta, arena_wr_covered};
         let key = self.meta_shard_key(arena);
         if let Some(hit) = lock_or_recover(&self.memo).meta_sources.hit(&key) {
             return hit;
@@ -2863,11 +2866,19 @@ impl Stores {
             (!meta.is_empty()).then(|| meta.to_source_map())
         };
         if let Some(a) = arena {
-            let overlay = self.arena_meta_overlay(a);
+            let table = self.arena_meta_table(a);
+            let table = table.as_ref().filter(|m| !m.is_empty());
+            if let Some(sources) = map.as_mut() {
+                for (id, src) in sources.iter_mut() {
+                    src.wr = arena_wr_covered(table, id)
+                        .then_some(hm_data::meta::MetaMetricSource::Local);
+                }
+            }
+            let overlay = arena_stats_as_meta(table);
             if !overlay.is_empty() {
                 let sources = map.get_or_insert_with(IndexMap::new);
-                for id in overlay.keys() {
-                    sources.entry(id.clone()).or_default().wr =
+                for id in overlay.into_keys() {
+                    sources.entry(id).or_default().wr =
                         Some(hm_data::meta::MetaMetricSource::Local);
                 }
             }
@@ -2906,14 +2917,15 @@ impl Stores {
         )
     }
 
-    /// 竞技场对局要叠进 meta 的那张表（TS `arenaStatsAsMeta(pickArenaStatBundle(..).map)`，C2-04）。
-    fn arena_meta_overlay(
+    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`，C2-04）：职业分表
+    /// 优先、缺表回退全职业表；模式已知，普通 / 地下不交叉回退。云统计关或还没拉到时 `None`。
+    fn arena_meta_table(
         &self,
         a: &ArenaMetaInput,
-    ) -> IndexMap<String, hm_data::meta::MetaCardStats> {
+    ) -> Option<IndexMap<String, hm_data::cloud::parse::ArenaCardCloudStat>> {
         use hm_data::arena_pick_score as score_mod;
         if !a.cloud_enabled {
-            return IndexMap::new();
+            return None;
         }
         let state = read_or_recover(&self.cloud_state);
         let normal = score_mod::ArenaStatBundle {
@@ -2936,7 +2948,7 @@ impl Stores {
             &underground,
             false,
         );
-        score_mod::arena_stats_as_meta(picked.map)
+        picked.map.cloned()
     }
 
     /// `AppState.metaStatsSample`。
@@ -6489,6 +6501,103 @@ exports.RELATED_CARDS_DATA = {
             before,
             "竞技场数据变了换键"
         );
+    }
+
+    /// IR-C-14（= IR-G-08，用户拍板）：竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
+    /// （< `ARENA_MIN_WR_SAMPLE`）的牌不再给构筑 `wr`（`wrReliable = false`，界面「—」+「竞技场样本不足」），
+    /// 也不再挂 Firestone 构筑注记（来源撤掉）。旧实现保留构筑值与 `cloud` 来源。
+    #[test]
+    fn arena_game_meta_drops_constructed_wr_outside_the_arena_table() {
+        use hm_core::types::ArenaMode;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let constructed = |wr: f64| hm_data::meta::MetaCardStats {
+            wr: Some(wr),
+            wr_n: Some(800.0),
+            wr_reliable: Some(true),
+            ..hm_data::meta::MetaCardStats::default()
+        };
+        let cloud = IndexMap::from([
+            // 竞技场表有、样本够
+            ("CS2_029".to_string(), constructed(50.0)),
+            // 竞技场表有、样本不足
+            ("CS2_033".to_string(), constructed(52.0)),
+            // 竞技场表没有
+            ("EX1_277".to_string(), constructed(48.0)),
+        ]);
+        super::write_or_recover(&s.meta).merge_external(&cloud);
+        s.revisions
+            .meta
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stat = |wr: f64, n: f64| hm_data::cloud::parse::ArenaCardCloudStat {
+            deck_wr: Some(wr),
+            deck_n: Some(n),
+            ..Default::default()
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_cards = Some(IndexMap::from([
+                ("CS2_029".to_string(), stat(58.0, 5000.0)),
+                ("CS2_033".to_string(), stat(70.0, 40.0)),
+            ]));
+        });
+        assert_eq!(
+            s.meta_shard(None).value["EX1_277"]["wr"],
+            json!(48.0),
+            "构筑对局照旧"
+        );
+        let normal = super::ArenaMetaInput {
+            mode: ArenaMode::Normal,
+            hero_class: Some("MAGE".to_string()),
+            cloud_enabled: true,
+        };
+        let merged = s.meta_shard(Some(&normal));
+        assert_eq!(
+            merged.value["CS2_029"]["wr"],
+            json!(58.0),
+            "表内换竞技场胜率"
+        );
+        for id in ["CS2_033", "EX1_277"] {
+            assert!(
+                merged.value[id].get("wr").is_none(),
+                "{id}：表外 / 样本不足不再给构筑 wr：{}",
+                merged.value[id]
+            );
+            assert_eq!(
+                merged.value[id]["wrReliable"],
+                json!(false),
+                "{id}：标样本不足"
+            );
+        }
+        assert_eq!(
+            merged.value["CS2_033"]["wrN"],
+            json!(40),
+            "样本数记竞技场的"
+        );
+        assert!(merged.value["EX1_277"].get("wrN").is_none());
+
+        let sources = s.meta_sources_shard(Some(&normal));
+        assert_eq!(sources.value["CS2_029"]["wr"], json!("local"));
+        for id in ["CS2_033", "EX1_277"] {
+            assert!(
+                sources.value[id].get("wr").is_none(),
+                "{id}：不再挂 Firestone 构筑注记：{}",
+                sources.value
+            );
+        }
+        assert_eq!(
+            s.meta_sources_shard(None).value["EX1_277"]["wr"],
+            json!("cloud"),
+            "构筑对局的来源不动"
+        );
+
+        // 云统计关（没有竞技场表）：构筑 wr 同样不给，但不标样本不足（没有数据 ≠ 样本不够）
+        let off = super::ArenaMetaInput {
+            cloud_enabled: false,
+            ..normal.clone()
+        };
+        let merged_off = s.meta_shard(Some(&off));
+        assert!(merged_off.value["EX1_277"].get("wr").is_none());
+        assert!(merged_off.value["EX1_277"].get("wrReliable").is_none());
     }
 
     #[test]

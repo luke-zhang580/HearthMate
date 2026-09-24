@@ -14,7 +14,7 @@
 //! | `scoreArenaOffer` / `scoreArenaPicksSequential` | [`score_arena_offer`] / [`score_arena_picks_sequential`] |
 //! | `parseArenaDraftChoices` / `parseArenaDraftPackages` / `parseArenaPackagePopup` | 同名 snake_case |
 //! | `flattenArenaOfferWithPackages` | [`flatten_arena_offer_with_packages`] |
-//! | `arenaStatsAsMeta` / `mergeArenaMetaInto` | [`arena_stats_as_meta`] / [`merge_arena_meta_into`] |
+//! | `arenaStatsAsMeta` / `mergeArenaMetaInto` | [`arena_stats_as_meta`] / [`merge_arena_meta_exclusive`]（IR-C-14 改口径：表外牌不再给构筑 `wr`） |
 //! | —（WP-4D，F1-06 a：传说组整组分） | [`apply_arena_package_scores`] |
 //! | —（WP-4D，F1-06 b：地下竞技场重抽整副排序） | [`rank_arena_redraft`] |
 //!
@@ -284,21 +284,57 @@ pub fn arena_stats_as_meta(
     out
 }
 
-/// 把竞技场 meta 合进现有 meta 表（只覆盖 `wr` / `wrN` / `wrReliable` 三项）。
+/// 竞技场表里这张牌是否有够样本的胜率（[`arena_stats_as_meta`] 同口径：`deckWr` 优先、再 `drawnWr`，
+/// 样本 ≥ [`ARENA_MIN_WR_SAMPLE`]）。查表按 [`lookup_arena_stat`] 的多键口径。
 #[must_use]
-pub fn merge_arena_meta_into(
+pub fn arena_wr_covered(
+    stats: Option<&IndexMap<String, ArenaCardCloudStat>>,
+    card_id: &str,
+) -> bool {
+    let hit = stats.and_then(|s| lookup_arena_stat(s, card_id, None));
+    wr_row(hit, ARENA_MIN_WR_SAMPLE).is_some()
+}
+
+/// 竞技场对局的 meta 合并（C2-04；IR-C-14 用户拍板口径）：`wr` 一列**只留竞技场口径**。
+///
+/// - 竞技场表里样本够的牌：`wr / wrN / wrReliable` 换成竞技场入组（或每抓）胜率；
+/// - 其余牌（表里没有，或样本 < [`ARENA_MIN_WR_SAMPLE`]）：**不再保留构筑 `wr`**——清空 `wr`、标
+///   `wrReliable = false`（界面显示「—」并注明「竞技场样本不足」），表里有样本时 `wrN` 记竞技场样本数；
+/// - 竞技场表缺席（云统计关 / 还没拉到 / 空表）：构筑 `wr` 同样不给，但不标样本不足
+///   （没有数据不等于样本不够）。
+///
+/// 旧实现（`merge_arena_meta_into`）只覆盖表内够样本的牌，其余牌保留构筑 `wr` 与云端注记：同一列混着
+/// 竞技场入组胜率与构筑天梯胜率（IR-C-14 = IR-G-08）。留牌 / 抽到胜率等其余指标原样保留。
+#[must_use]
+pub fn merge_arena_meta_exclusive(
     base: Option<&IndexMap<String, MetaCardStats>>,
-    arena: &IndexMap<String, MetaCardStats>,
+    arena: Option<&IndexMap<String, ArenaCardCloudStat>>,
 ) -> Option<IndexMap<String, MetaCardStats>> {
-    if arena.is_empty() {
-        return base.cloned();
+    let arena = arena.filter(|m| !m.is_empty());
+    let overlay = arena_stats_as_meta(arena);
+    if base.is_none() && overlay.is_empty() {
+        return None;
     }
     let mut out = base.cloned().unwrap_or_default();
-    for (id, row) in arena {
-        let entry = out.entry(id.clone()).or_default();
-        entry.wr = row.wr;
-        entry.wr_n = row.wr_n;
-        entry.wr_reliable = row.wr_reliable;
+    for (id, entry) in &mut out {
+        let hit = arena.and_then(|stats| lookup_arena_stat(stats, id, None));
+        entry.wr_sliced = None;
+        if let Some((wr, _kind, n)) = wr_row(hit, ARENA_MIN_WR_SAMPLE) {
+            entry.wr = Some(wr);
+            entry.wr_n = Some(n);
+            entry.wr_reliable = Some(true);
+            continue;
+        }
+        entry.wr = None;
+        entry.wr_reliable = arena.map(|_| false);
+        entry.wr_n = hit
+            .and_then(|st| st.deck_n.or(st.drawn_n))
+            .filter(|n| n.is_finite() && *n > 0.0);
+    }
+    for (id, row) in overlay {
+        if !out.contains_key(&id) {
+            out.insert(id, row);
+        }
     }
     Some(out)
 }
@@ -1533,14 +1569,61 @@ mod tests {
                 ..MetaCardStats::default()
             },
         )]);
-        let merged = merge_arena_meta_into(Some(&base), &arena).expect("merged");
+        let merged = merge_arena_meta_exclusive(Some(&base), Some(&stats)).expect("merged");
         assert_eq!(merged["A"].wr, Some(60.0));
         assert_eq!(merged["A"].mull_keep, Some(30.0), "留牌率不得被覆盖");
-        // 空竞技场表 → 原样返回
-        assert_eq!(
-            merge_arena_meta_into(Some(&base), &IndexMap::new()).expect("base"),
-            base
+        assert!(
+            merged.get("THIN").is_none(),
+            "表内样本不足、构筑表也没有的牌不凭空加条目"
         );
+    }
+
+    /// IR-C-14（用户拍板）：竞技场对局里表外 / 样本不足的牌不再给构筑 `wr`——清空并标
+    /// `wrReliable = false`（界面「—」+「竞技场样本不足」），有样本时 `wrN` 记竞技场样本数；
+    /// 竞技场表缺席时同样清掉构筑 `wr`，但不标样本不足。旧口径保留构筑值（同一列混两种胜率）。
+    #[test]
+    fn arena_meta_merge_drops_constructed_wr_outside_the_table() {
+        let stats = stats_of(&[("A", stat(60.0, 5000.0)), ("THIN", stat(90.0, 40.0))]);
+        let constructed = |wr: f64| MetaCardStats {
+            wr: Some(wr),
+            wr_n: Some(800.0),
+            wr_reliable: Some(true),
+            wr_sliced: Some(true),
+            mull_keep: Some(30.0),
+            ..MetaCardStats::default()
+        };
+        let base: IndexMap<String, MetaCardStats> = IndexMap::from([
+            ("A".to_string(), constructed(50.0)),
+            ("THIN".to_string(), constructed(52.0)),
+            ("MISSING".to_string(), constructed(48.0)),
+        ]);
+        let merged = merge_arena_meta_exclusive(Some(&base), Some(&stats)).expect("merged");
+        assert_eq!(merged["A"].wr, Some(60.0));
+        assert_eq!(merged["A"].wr_sliced, None, "竞技场胜率不是构筑切片");
+        for id in ["THIN", "MISSING"] {
+            assert_eq!(merged[id].wr, None, "{id}：不再给构筑 wr");
+            assert_eq!(merged[id].wr_reliable, Some(false), "{id}：标样本不足");
+            assert_eq!(merged[id].wr_sliced, None);
+            assert_eq!(merged[id].mull_keep, Some(30.0), "{id}：其余指标不动");
+        }
+        assert_eq!(
+            merged["THIN"].wr_n,
+            Some(40.0),
+            "表内样本不足：wrN 记竞技场样本数"
+        );
+        assert_eq!(merged["MISSING"].wr_n, None, "表外：没有样本数");
+
+        let empty: IndexMap<String, ArenaCardCloudStat> = IndexMap::new();
+        for absent in [None, Some(&empty)] {
+            let off = merge_arena_meta_exclusive(Some(&base), absent).expect("base");
+            assert_eq!(off["MISSING"].wr, None, "没有竞技场表也不给构筑 wr");
+            assert_eq!(off["MISSING"].wr_reliable, None, "没有数据 ≠ 样本不足");
+            assert_eq!(off["MISSING"].wr_n, None);
+        }
+        assert!(merge_arena_meta_exclusive(None, None).is_none());
+        assert!(arena_wr_covered(Some(&stats), "A"));
+        assert!(!arena_wr_covered(Some(&stats), "THIN"));
+        assert!(!arena_wr_covered(None, "A"));
     }
 
     #[test]
