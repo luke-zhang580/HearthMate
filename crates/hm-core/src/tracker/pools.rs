@@ -31,7 +31,7 @@ use indexmap::IndexMap;
 use crate::cards_db::CardData;
 use crate::rules::deck_affect::{DeckAffectSource, HandAffectEntity};
 use crate::rules::gen_pool::{gen_pool_needs_klass, GenPoolFilter, GenPoolSource};
-use crate::rules::pools::DrawPoolFilter;
+use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
 use crate::types::{
     CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM,
     GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
@@ -163,9 +163,31 @@ impl Tracker {
         !(self.active_source == DeckSource::None && self.deck.is_empty())
     }
 
-    /// TS `remainingDrawPool`。
+    /// TS `remainingDrawPool`：卡组剩余 + 已知身份的洗入牌。
+    ///
+    /// 洗入牌（`cs.created`，非「?」桶）同样在牌库里（IR-A2-05）：抽牌池与
+    /// `deckAffect source:deck` 与生成池 `Deck` 源（B2-19）同口径。
     fn remaining_draw_pool(&self, filter: &DrawPoolFilter) -> Vec<crate::cards_db::CardData> {
-        remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter)
+        let mut cards =
+            remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter);
+        let before = cards.len();
+        for (card_id, n) in &self.cs.created {
+            if *n <= 0 || card_id == "?" {
+                continue;
+            }
+            let Some(c) = self.cards.get(card_id) else {
+                continue;
+            };
+            if card_matches_draw_pool(&draw_pool_card_of(c), filter)
+                && !cards.iter().any(|x| x.id == c.id)
+            {
+                cards.push(c.clone());
+            }
+        }
+        if cards.len() == before {
+            return cards;
+        }
+        sort_gen_pool(cards)
     }
 
     /// TS 里 `dynamicRelated` 内联的 `resolveDeckAffectRelated(...)` 调用。
