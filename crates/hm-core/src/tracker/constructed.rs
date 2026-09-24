@@ -733,9 +733,10 @@ impl Tracker {
     pub fn on_creator_update(&mut self, ev: &PowerEvent) {
         let PowerEvent::CreatorUpdate {
             entity_id,
+            controller,
+            zone,
             creator_card_id,
             creator_dbf_id,
-            ..
         } = ev
         else {
             return;
@@ -745,6 +746,10 @@ impl Tracker {
             .clone()
             .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
         let Some(cc) = cc else { return };
+        // 已在我方牌库里的实体补到创建者（IR-A2-06-r1：已知洗入牌的逐张来源）
+        if zone == "DECK" {
+            self.note_my_deck_creator(entity_id, *controller, Some(cc.as_str()), None);
+        }
         if let Some(rec) = self.cs.opp_hand.get_mut(&entity_id) {
             if rec.creator_card_id.is_none() {
                 rec.creator_card_id = Some(cc.clone());
@@ -1320,6 +1325,13 @@ impl Tracker {
         }
         // 我方牌库内的牌被揭示（探底/裂魂者的敌方复制 / 从牌库发现等）
         if controller == self.cs.my_player_id && zone == "DECK" && !card_id.is_empty() {
+            // 揭示时带的创建者同样是逐张来源（IR-A2-06-r1）
+            self.note_my_deck_creator(
+                entity_id,
+                controller,
+                creator_card_id.as_deref(),
+                *creator_dbf_id,
+            );
             self.note_my_deck_reveal(entity_id, card_id, *creator_dbf_id);
         }
         // 对手手牌被明示
@@ -1629,6 +1641,14 @@ impl Tracker {
         if ev.to != "DECK" {
             return;
         }
+        // 进我方牌库的实体记下创建者：`created` 只按 cardId 计张数，「从对手复制」的证据按实体记
+        // （IR-A2-06-r1；只收我方牌库，控制者判定在函数里）
+        self.note_my_deck_creator(
+            ev.entity_id,
+            ev.controller,
+            ev.creator_card_id.as_deref(),
+            ev.creator_dbf_id,
+        );
         // 我方把牌洗进对手牌库（L3）
         if !ev.card_id.is_empty()
             && !ev.setup_phase
@@ -2878,6 +2898,30 @@ impl Tracker {
             .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
         if let Some(cc) = cc {
             self.cs.my_hand_creator.insert(entity_id, cc);
+        }
+    }
+
+    /// 我方牌库实体的创建者（IR-A2-06-r1，Rust 新增）：同 [`Self::note_my_hand_creator`]，
+    /// 首次写入为准；`controller` 不是我方（进的是对手牌库）或战棋局时什么都不做。
+    fn note_my_deck_creator(
+        &mut self,
+        entity_id: i64,
+        controller: i64,
+        creator_card_id: Option<&str>,
+        creator_dbf_id: Option<i64>,
+    ) {
+        if self.bg.bg_mode
+            || controller != self.cs.my_player_id
+            || self.cs.my_deck_creator.contains_key(&entity_id)
+        {
+            return;
+        }
+        let cc = creator_card_id
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+            .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
+        if let Some(cc) = cc {
+            self.cs.my_deck_creator.insert(entity_id, cc);
         }
     }
 

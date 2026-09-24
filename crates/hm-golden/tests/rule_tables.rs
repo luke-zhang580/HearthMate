@@ -144,6 +144,7 @@ fn every_table_is_registered_with_src_and_date() {
         "MANUAL_GENPOOL",
         "ORACLE_RULES",
         "DECK_AFFECT_RULES",
+        "COPIED_FROM_OPPONENT_CREATORS",
         "SECRET_TRIGGERS",
         "LIBRAM_CARDS",
     ] {

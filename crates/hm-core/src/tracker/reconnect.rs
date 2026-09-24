@@ -10,7 +10,7 @@
 //! | --- | --- | --- |
 //! | history | 53 项（标量 / Map / Set / 深拷贝；IR-A-03 补收 11 项） | 合成局无条件恢复 |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B） | 无条件恢复 |
-//! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit` | 仅当 `activeCode` 与快照一致 |
+//! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1） | 仅当 `activeCode` 与快照一致 |
 //!
 //! `oppHand` / `myHandGained` **不整表还原**（断线期间离手的牌不会再有 `from:'HAND'` 事件，
 //! 整表还原会留幽灵条目）：改放 `reconnect_*_replay`，由合成重放逐张命中时恢复。
@@ -178,6 +178,9 @@ pub struct ReconnectDeckState {
     pub my_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
     pub pending_deck_exit: IndexMap<i64, super::session::PendingDeckExit>,
+    /// 牌库实体的创建者（IR-A2-06-r1）：与 `created` / `my_deck_origin` 同一本账的逐张来源，
+    /// 卡组组不恢复时它也不恢复（否则按 `my_deck_debited` 判在库会对不上）。
+    pub my_deck_creator: IndexMap<i64, String>,
 }
 
 /// TS `captureReconnectHistory`。
@@ -347,6 +350,7 @@ fn capture_deck_state(cs: &ConstructedSession) -> ReconnectDeckState {
         my_deck_debited: cs.my_deck_debited.clone(),
         my_deck_generated: cs.my_deck_generated.clone(),
         pending_deck_exit: cs.pending_deck_exit.clone(),
+        my_deck_creator: cs.my_deck_creator.clone(),
     }
 }
 
@@ -407,6 +411,7 @@ pub fn restore_reconnect_snapshot(
             cs.my_deck_debited = deck.state.my_deck_debited.clone();
             cs.my_deck_generated = deck.state.my_deck_generated.clone();
             cs.pending_deck_exit = deck.state.pending_deck_exit.clone();
+            cs.my_deck_creator = deck.state.my_deck_creator.clone();
         }
     }
     cs.my_played = snapshot.oracle.my_played.clone();
@@ -497,7 +502,7 @@ mod tests {
             fizzle_snapshot: _, last_battlecry_card_id: _, mulligan_capture: _,
             // ── deck 组（`activeCode` 与快照一致才恢复）──
             created: _, my_deck_origin: _, my_deck_debited: _, my_deck_generated: _,
-            pending_deck_exit: _,
+            pending_deck_exit: _, my_deck_creator: _,
             // ── 快照顶层：变形污染标记；held oracle 在手实体 ──
             opp_deck_model_tainted: _, my_deck_model_tainted: _,
             // ── 恢复的落点（由快照写入，本身不被采集）与派生缓存 ──
@@ -577,6 +582,31 @@ mod tests {
         assert_eq!(fresh.my_unresolved_draws, cs.my_unresolved_draws);
         assert!(fresh.play_timeline_truncated);
         assert_eq!((fresh.my_think_ms, fresh.opp_think_ms), (12_000, 34_000));
+    }
+
+    /// IR-A2-06-r1：牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复
+    /// （`created` / `my_deck_origin` 同样不恢复，逐张来源单独留下只会对不上账）。
+    #[test]
+    fn deck_creator_rides_with_the_deck_group() {
+        let mut cs = ConstructedSession::default();
+        cs.created.insert("P_3".into(), 1);
+        cs.my_deck_origin.insert(16, "P_3".into());
+        cs.my_deck_creator.insert(16, "ICC_215".into());
+        let snap = capture_reconnect_snapshot(&cs, "sess", 0, Some("CODE"), &IndexMap::new());
+
+        let mut same = ConstructedSession::default();
+        let restored = restore_reconnect_snapshot(&mut same, &snap, Some("CODE"));
+        assert!(restored.is_some(), "卡组码一致：卡组组命中");
+        assert_eq!(same.my_deck_creator, cs.my_deck_creator);
+        assert_eq!(same.created, cs.created);
+
+        let mut other = ConstructedSession::default();
+        let restored = restore_reconnect_snapshot(&mut other, &snap, Some("OTHER"));
+        assert!(restored.is_none());
+        assert!(
+            other.my_deck_creator.is_empty(),
+            "换了卡组：逐张来源随卡组组一起不恢复"
+        );
     }
 
     #[test]

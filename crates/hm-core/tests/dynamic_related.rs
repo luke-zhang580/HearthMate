@@ -100,6 +100,12 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("P_1", 302, "牧师的牌", 5, "MINION"), "PRIEST"),
         with_class(card("N_1", 303, "中立的牌", 2, "MINION"), "NEUTRAL"),
         with_class(card("P_2", 304, "牌库里的牧师牌", 7, "MINION"), "PRIEST"),
+        // IR-A2-06-r1：洗进牌库、带「复制对手牌」CREATOR 证据的两张
+        with_class(card("P_3", 305, "洗入的敌方复制", 4, "MINION"), "PRIEST"),
+        with_class(
+            card("P_4", 306, "后补来源的敌方复制", 6, "MINION"),
+            "PRIEST",
+        ),
         // 我方英雄（决定 classOfPlayer，异职业启发式靠它）
         with_class(card("HERO_08", 637, "吉安娜", 0, "HERO"), "MAGE"),
         // IR-A2-01：EDR_001（满怀希望的树妖，中立）与 CORE_EDR_001（呓语魔橱，法师）
@@ -132,6 +138,8 @@ fn deck_cards() -> Vec<CardData> {
         // IR-A2-09：亡者归来（LOE_026）的鱼人池
         with_race(card("MUR_1", 950, "我方鱼人", 1, "MINION"), "MURLOC"),
         with_race(card("MUR_2", 951, "对手鱼人", 2, "MINION"), "MURLOC"),
+        // IR-A2-06-r2：「复制对手牌」的生成者（心灵咒术师），供只带 CREATOR_DBID 的用例按 dbf 反查
+        with_class(card("EX1_193", 960, "心灵咒术师", 1, "MINION"), "PRIEST"),
     ]
 }
 
@@ -455,7 +463,7 @@ fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
 /// `REV_246` 神秘访客（PRIEST 随从 2 费，随包快照 zhCN）：
 /// 「<b>战吼：</b>使你从对手处复制的卡牌的法力值消耗减少（3）点。」
 ///
-/// 卡文不限区域，所以 `{ gained, foreign, includeDeck }` 三项全开：手牌里的敌方
+/// 卡文不限区域，所以 `{ gained, copiedFromOpponent, includeDeck }` 三项全开：手牌里的敌方
 /// 复制 + 牌库里已知的复制 + 身份未知的复制数。这条规则取代了 `tracker/pools.rs`
 /// 原先的硬编码分支，列表与 `unknownCount` 的语义都与它一致。
 #[test]
@@ -486,7 +494,7 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
 /// `JAIL_434` 被奴役的影魔（PRIEST 随从 2 费）：
 /// 「<b>亡语：</b>使你手牌中\n从对手处复制的牌的法力值消耗减少（1）点。」
 ///
-/// 与神秘访客同样是 `gained + foreign`，但卡文写死了「手牌中」——所以**不开**
+/// 与神秘访客同样是 `gained + copiedFromOpponent`，但卡文写死了「手牌中」——所以**不开**
 /// `includeDeck`：洗进牌库的那张 `P_2` 不进列表，也不报未知数。
 #[test]
 fn jail434_stays_inside_the_hand() {
@@ -589,6 +597,109 @@ fn other_class_uses_the_classes_list_like_tess() {
     }
 }
 
+/// IR-A2-06-r2：直接进手牌的敌方复制——身份窃贼（`REV_253`）发现来的、思维窃取（`EX1_339`）
+/// 复制的、心灵咒术师（`EX1_193`）复制的——都是凭空进手、CREATOR 指向那张复制卡。r5 把
+/// 「从对手复制」与「另一职业」拆开后只认裂魂者与「抽到却不在卡组码里」两条证据，这些一张都
+/// 不列（fail-closed 假阴性）。按「复制对手牌」的 creator 表（`deckAffect.json` 的
+/// `copiedFromOpponentCreators`）认：核心系列变体剥前缀命中，只有 CREATOR_DBID 的按卡库反查。
+#[test]
+fn hand_copies_are_recognized_by_their_creator() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(
+        &[
+            zone(11, "M_1", 1, "DECK", "HAND"),
+            // 身份窃贼（核心系列变体）发现来的对手牌：牧师牌
+            zone_created_by(21, "P_1", "", "HAND", Some("CORE_REV_253"), None),
+            // 思维窃取复制的对手牌：中立
+            zone_created_by(22, "N_1", "", "HAND", Some("EX1_339"), None),
+            // 心灵咒术师：只带 CREATOR_DBID；同职业（法师）的牌同样是从对手复制来的
+            zone_created_by(23, "M_2", "", "HAND", None, Some(960)),
+            // 对照：CREATOR 不是复制卡（发现 / 生成来的牌）
+            zone_created_by(24, "P_2", "", "HAND", Some("LOOT_537"), None),
+        ],
+        false,
+        true,
+    );
+    for id in ["REV_246", "JAIL_434"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出受影响列表"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Affected, "{id}");
+        assert_eq!(
+            names(&vm),
+            vec!["N_1", "M_2", "P_1"],
+            "{id}：三张 CREATOR 是复制卡的都是从对手复制来的，不论职业；\
+             P_2 的 CREATOR 不是复制卡，卡组码里抽到的 M_1 也不算"
+        );
+    }
+    // 「另一职业」只看职业，不看来源
+    let vm = t.dynamic_related("KAR_070").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["P_1", "P_2"]);
+}
+
+/// IR-A2-06-r1：牌库侧的已知洗入牌（`created`）只按 cardId 记张数、没有逐张来源，r5 起一律
+/// 不算「从对手复制」——大主教本尼迪塔斯（`ICC_215`）洗进来的对手牌库复制在神秘访客（卡文不限
+/// 区域，`includeDeck`）的列表里一张都不出。改为按实体记下牌库里的 CREATOR：有「复制对手牌」
+/// 证据的逐张认出（CREATOR 在入库之后才补到的也算）；没有证据的洗入牌（`P_2`）照旧不列。
+#[test]
+fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+    t.feed_power_events(
+        &[
+            // 大主教本尼迪塔斯：把对手牌库的复制洗进我的牌库（身份可见）
+            zone_created_by(16, "P_3", "", "DECK", Some("ICC_215"), None),
+            // 创建者标签在入库之后才补到（块外 TAG_CHANGE CREATOR → CreatorUpdate），核心系列变体
+            zone(17, "P_4", 1, "", "DECK"),
+            PowerEvent::CreatorUpdate {
+                entity_id: 17,
+                controller: 1,
+                zone: "DECK".into(),
+                creator_card_id: Some("CORE_ICC_215".into()),
+                creator_dbf_id: None,
+            },
+        ],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
+    assert_eq!(
+        names(&vm),
+        vec!["COPY_M", "P_3", "P_4"],
+        "牌库里带复制证据的已知洗入牌逐张列出；没有证据的 P_2 不列"
+    );
+    let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M"], "只看手牌的卡不列牌库里的复制");
+
+    // 抽到手里：牌库侧不再计这张，手牌侧接上（它仍是从对手复制来的）
+    t.feed_power_events(
+        &[zone_created_by(
+            16,
+            "P_3",
+            "DECK",
+            "HAND",
+            Some("ICC_215"),
+            None,
+        )],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M", "P_3"]);
+    let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M", "P_3", "P_4"]);
+}
+
 /// 手牌与获得账都空时整块隐藏——包括神秘访客（未知复制数为 0 时没得可说）。
 #[test]
 fn provenance_rules_hide_when_nothing_qualifies() {
@@ -672,13 +783,13 @@ fn without_rules_the_three_branches_stay_silent() {
 /// 全部走真事件，不直接写 `cs`：`myHandGained.foreign` 只有在
 /// 「从自己牌库抽到、却不在卡组码里」这条路径上才会被置真，写死会把它绕过去。
 ///
-/// | 实体 | 卡 | 怎么来的 | gained | foreign |
-/// | --- | --- | --- | --- | --- |
-/// | 11 | `M_1` 法师 | 卡组码里的牌，正常抽到 | 否 | 否 |
-/// | 12 | `COPY_M` 法师 | 从牌库抽到但不在卡组码里（敌方复制） | 是 | **是**（来源确定） |
-/// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成） | 是 | 是（异职业启发式） |
-/// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否（中立不算异职业） |
-/// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入的复制） | 是 | 是 |
+/// | 实体 | 卡 | 怎么来的 | gained | copiedFromOpponent | otherClass |
+/// | --- | --- | --- | --- | --- | --- |
+/// | 11 | `M_1` 法师 | 卡组码里的牌，正常抽到 | 否 | 否 | 否 |
+/// | 12 | `COPY_M` 法师 | 从牌库抽到但不在卡组码里（敌方复制） | 是 | **是**（来源确定） | 否 |
+/// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成，没有 CREATOR 证据） | 是 | 否 | 是 |
+/// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否 | 否（中立不算他职业） |
+/// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入，没有 CREATOR 证据） | 是 | 否 | 是 |
 fn seed_mixed_hand(t: &mut Tracker) {
     start(t);
     t.feed_power_events(
@@ -727,4 +838,26 @@ fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) ->
         secret_triggered_in_play: None,
         block_ctx: None,
     }
+}
+
+/// 我方一侧带 CREATOR 的区位移动（敌方复制的来源证据在 CREATOR / CREATOR_DBID 上）。
+fn zone_created_by(
+    entity_id: i64,
+    card_id: &str,
+    from: &str,
+    to: &str,
+    creator: Option<&str>,
+    creator_dbf: Option<i64>,
+) -> PowerEvent {
+    let mut ev = zone(entity_id, card_id, 1, from, to);
+    if let PowerEvent::Zone {
+        creator_card_id,
+        creator_dbf_id,
+        ..
+    } = &mut ev
+    {
+        *creator_card_id = creator.map(str::to_owned);
+        *creator_dbf_id = creator_dbf;
+    }
+    ev
 }
