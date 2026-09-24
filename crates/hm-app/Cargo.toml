@@ -111,3 +111,7 @@ tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "test"] }
 ts-rs.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
 tempfile = "3"
+# IR2-J-04 / IR2-J-14：假 obs-websocket v5 服务端（tokio-websockets 的 server 半边 + Sink / Stream 扩展，
+# 与 obws 自带 mock 同一套）。两个包本就经 obws 在依赖树里，只给 hm-app 加依赖边、不加新包
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["server"] }
