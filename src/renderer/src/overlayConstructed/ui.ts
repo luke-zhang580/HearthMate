@@ -11,6 +11,18 @@
  */
 
 import { svgIcon } from '../shared/dom.js';
+import { fmtOr } from '../shared/i18n.js';
+import { marksShownCount, type CardRowStyle } from '../shared/cardRow.js';
+
+/**
+ * 悬浮层卡牌行样式：行根 class 与品质卡名 title 文案（与主窗 mkDeckRow 的差异点）。
+ * overlay.ts 的 mkRow 与贴屏奥秘浮窗共用这一份（IR-F-21：浮窗原先抄了一份）。
+ */
+export const OVERLAY_ROW_STYLE: CardRowStyle = {
+  rowClass: 'row',
+  premiumNameTitle: (name, quality) =>
+    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
+};
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -58,25 +70,34 @@ export function chevronize(head: HTMLElement | null, collapsed: boolean): void {
 }
 
 /**
- * 行内标记槽（§6.3 `.marks`，最多 2 枚 14px 单色图标，其余进「+n」）。
- * `buildCardRow` 在 shared/ 里不归本轮改动，故标记由调用方事后插在 `.cnt` 之前。
+ * 行内标记槽（§6.3 `.marks`）：事后补的标记插在 `.cnt` 之前，与行里已有的标记合并计数——
+ * ≤2 枚原样，超过 2 枚只留 1 枚图标、其余合成「+n」（口径单源 shared/cardRow.marksShownCount，IR-H2-06）。
  */
 export function addMarks(row: HTMLElement | null, iconIds: readonly string[]): void {
   if (!row || !iconIds.length) return;
-  let marks = row.querySelector<HTMLElement>('.marks');
-  if (!marks) {
-    marks = document.createElement('span');
-    marks.className = 'marks';
+  let found = row.querySelector<HTMLElement>('.marks');
+  if (!found) {
+    found = document.createElement('span');
+    found.className = 'marks';
     const cnt = row.querySelector('.cnt');
-    if (cnt) row.insertBefore(marks, cnt);
-    else row.append(marks);
+    if (cnt) row.insertBefore(found, cnt);
+    else row.append(found);
   }
-  const shown = iconIds.slice(0, 2);
-  for (const id of shown) marks.append(icon(id));
-  if (iconIds.length > shown.length) {
+  const marks: HTMLElement = found;
+  const oldMore = marks.querySelector<HTMLElement>('.more');
+  const hiddenBefore = oldMore ? Number((oldMore.textContent ?? '').replace('+', '')) || 0 : 0;
+  oldMore?.remove();
+  const icons: Element[] = [...marks.querySelectorAll('svg'), ...iconIds.map((id) => icon(id))];
+  const total = icons.length + hiddenBefore;
+  const shown = marksShownCount(total);
+  icons.forEach((svg, i) => {
+    if (i < shown) marks.append(svg);
+    else svg.remove();
+  });
+  if (total > shown) {
     const more = document.createElement('span');
     more.className = 'more';
-    more.textContent = `+${iconIds.length - shown.length}`;
+    more.textContent = `+${total - shown}`;
     marks.append(more);
   }
 }
@@ -106,11 +127,11 @@ const ALERT_RANK: Readonly<Record<AlertState, number>> = {
   info: 2,
   ok: 1,
 };
-/** §6.4：行内文案 ≤12 字，超出省略（完整文案进 tooltip） */
-const ALERT_MAX_CHARS = 12;
-
 /**
- * 把一组告警压成一行：图标按六态换 use、≤12 字正文、「+n」。
+ * 把一组告警压成一行：图标按六态换 use、最紧要一条正文、「+n」。
+ * 正文整句写进 `.txt`，放不下时由 CSS（`.alert-line .txt` 的 ellipsis）按**实际宽度**在行尾省略，
+ * 完整的全部告警进 tooltip。§6.4「≤12 字」是中文口径：此前 JS 按 12 个 UTF-16 单元硬截，
+ * 英文只剩「Log issue · …」「Local player…」，行里还空着一大截（IR-F-12）。
  * 空集合时整行 `.hidden`（CSS `:empty` 折 0 对带常驻子节点的行不生效）。
  */
 export function renderAlertLine(
@@ -134,10 +155,7 @@ export function renderAlertLine(
   line.dataset.state = top.state;
   setIconId(line.querySelector('.ic'), ALERT_ICON[top.state]);
   const txt = line.querySelector<HTMLElement>('.txt');
-  if (txt) {
-    txt.textContent =
-      top.text.length > ALERT_MAX_CHARS ? `${top.text.slice(0, ALERT_MAX_CHARS)}…` : top.text;
-  }
+  if (txt) txt.textContent = top.text;
   const more = line.querySelector<HTMLElement>('.more');
   if (more) more.textContent = sorted.length > 1 ? `+${sorted.length - 1}` : '';
   setTipFn?.(line, sorted.map((a) => a.text).join(' · '));

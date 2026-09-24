@@ -104,7 +104,7 @@ type DeckStructureMustCover = {
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
-  /** 今日会话只有 W-L 上卡组面板（D2-24）：[wins, losses] */
+  /** 今日会话只有 W-L 上卡组面板底栏（D2-24 / IR-F-13）：[wins, losses] */
   session: readonly [number, number] | null;
   board: BoardMinionVM[] | null;
   discover: DiscoverVM | null;
@@ -209,7 +209,7 @@ function deckStructureSlice(): unknown {
     // effects / grave 的内容不进结构指纹：它们各有常驻宿主与自己的指纹（sections.ts）。
     // 开关仍要进——关掉时宿主虽在、内容为空，但空宿主折 0 高不影响布局，
     // 留着开关是为了让「关掉时其它区块的 order 计算」这类未来改动不至于悄悄失效。
-    // 只有 W-L 上这块面板（战棋四项在战棋面板，D2-24）：四项变了不必整建卡组列表
+    // 底栏「今日」胶囊只放 W-L（战棋四项在战棋面板，D2-24；正文不再重复一行，IR-F-13）：四项变了不必整建
     session: st.showSession && s.session ? ([s.session.wins, s.session.losses] as const) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
@@ -424,7 +424,7 @@ export function renderDeckPanel(): boolean {
 }
 
 /**
- * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）。
+ * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（最紧要一条 + 「+n」，放不下时 CSS 按宽度省略，IR-F-12）。
  * header 下那一行不存在（旧 HTML / 独立面板窗）时退回 body 里的 .placeholder。
  */
 function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): void {
@@ -457,28 +457,9 @@ function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): 
 }
 
 /**
- * 今日会话摘要（§6.4 B 级）：一行 `.sep`，只放 W-L。
- * 战棋四项（场均 / 吃鸡 / 前四 / 段位）原先也拼在这一行：构筑局里用不上、窄宽时把行尾硬裁成
- * 「MMI」，而战棋局里卡组面板又是隐藏的，四项反倒没有出口——现在只进战棋面板（D2-24，
- * overlayBg/session.ts）。文字进内层 span 以便省略号截断，完整内容挂 tip。
- */
-function buildSessionRecap(body: HTMLElement): void {
-  const session = liveState()?.session;
-  if (!liveState()?.settings.showSession || !session) return;
-  const recap = document.createElement('div');
-  recap.className = 'sep session-recap';
-  const text = fmt('session.today', { w: session.wins, l: session.losses });
-  const span = document.createElement('span');
-  span.className = 'txt';
-  span.textContent = text;
-  recap.append(span);
-  setTip(recap, text);
-  setOrder(recap, DECK_ORDER.session);
-  body.append(recap);
-}
-
-/**
- * 主列表之前的区块：发现助手 → 今日会话 → 奥秘助手退路 → 持续物 / 入场顺序。
+ * 主列表之前的区块：发现助手 → 奥秘助手退路 → 持续物 / 入场顺序。
+ * 今日会话只在底栏「今日」胶囊（§6.1 槽⑦，renderDeckFooter）：正文里原先还有一行 `.session-recap`
+ * 「今日 5-3」，与底栏同一个数出现两次（IR-F-13）。战棋四项在战棋面板（D2-24，overlayBg/session.ts）。
  *
  * 普通模式只回答「牌库里还剩什么」：奥秘候选 / 衍生牌不进面板。
  * 墓地两边都渲染（gravePanelVisible），不跟专家档绑在一起。
@@ -492,7 +473,6 @@ function buildDeckStageSections(body: HTMLElement, normal: boolean): void {
     setOrder(disc, DECK_ORDER.stage);
     body.append(disc);
   }
-  buildSessionRecap(body);
 
   // 对手面板被关闭时，奥秘助手退而显示在卡组面板顶部
   if (
@@ -622,6 +602,9 @@ function buildDeckBody(body: HTMLElement, deck: DeckVM | null, game: GameVM): vo
     appendSectionHost(body, 'grave', 'mine', DECK_ORDER.grave);
     const footEmpty = ui.$('#deck-footer');
     footEmpty.replaceChildren();
+    // 卡组未识别时底栏只剩「今日」与思考时间（今日会话的唯一出口，IR-F-13）
+    const todayEmpty = ui.sessionFootPill();
+    if (todayEmpty) footEmpty.append(todayEmpty);
     if (liveState()!.settings.showTimer) ui.fillFooterThink(footEmpty);
     return;
   }
@@ -808,9 +791,12 @@ function deckRowPct(
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {
+    // IR-G1c-04：胜率从非切片的原型总表补回（wrSliced=false）时，来源行不再标「后手 · 对阵 X」；
+    // 宿主判定样本不可信（wrReliable=false）时胜率后面挂「样本少」
     lines.push(
       fmt('meta.wr', { wr: metaNum(meta.wr) }) +
-        metaSampleSuffix(wrSource) +
+        (meta.wrReliable === false ? ` · ${t('state.lowSample')}` : '') +
+        metaSampleSuffix(wrSource, { sliced: meta.wrSliced }) +
         (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
     );
   } else if (meta?.wrReliable === false && isArenaGameType(liveState()?.game.gameType)) {

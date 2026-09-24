@@ -101,8 +101,7 @@ test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () 
     bgMmrSlice: (s) => (s.bgMmrSlice = 'mmr-50'),
     bgTimeSlice: (s) => (s.bgTimeSlice = 'past-seven'),
     'combat.bgCombatCollapsed': (s) => (s.combat.bgCombatCollapsed = true),
-    // 数值行的「有无」属于结构：首次出现 / 消失必须整建
-    hasGold: (s) => (s.bg = { ...s.bg, gold: undefined, goldNext: undefined }),
+    // 血线的「有无」属于结构：首次出现 / 消失必须整建
     hasCurve: (s) => (s.bg = { ...s.bg, hpCurve: [] }),
   });
 
@@ -111,12 +110,16 @@ test('bgMainStructureSlice：结构字段进指纹，纯数值变化不进', () 
   const goldChanged = structBase();
   goldChanged.bg = { ...goldChanged.bg, gold: 7, goldNext: 9 };
   assert.equal(fp(bgMainStructureSlice(goldChanged)), base, '金币变化不得整建');
+  // D2-30 #4：金币移到头部胶囊（自带指纹），金币出现 / 消失也与主区结构无关
+  const goldGone = structBase();
+  goldGone.bg = { ...goldGone.bg, gold: undefined, goldNext: undefined };
+  assert.equal(fp(bgMainStructureSlice(goldGone)), base, '金币有无不得整建主区');
   const curveChanged = structBase();
   curveChanged.bg = { ...curveChanged.bg, hpCurve: [{ turn: 1, mine: 31 }] };
   assert.equal(fp(bgMainStructureSlice(curveChanged)), base, '血线数值变化不得整建');
 });
 
-test('bgMainValuesSlice：金币 / 血宝石 / 血线数值全部进数值指纹', () => {
+test('bgMainValuesSlice：血线数值进数值指纹；金币三项不进（D2-30 #4 起在头部胶囊，自带指纹）', () => {
   const valueBase = () => ({
     gold: 3,
     goldNext: 4,
@@ -125,12 +128,11 @@ test('bgMainValuesSlice：金币 / 血宝石 / 血线数值全部进数值指纹
     hpCurve: [{ turn: 1, mine: 40 }],
   });
   assertEveryFieldChangesFp('bgMainValuesSlice', valueBase, bgMainValuesSlice, {
-    gold: (s) => (s.gold = 9),
-    goldNext: (s) => (s.goldNext = 9),
-    bloodGemAtk: (s) => (s.bloodGemAtk = 5),
-    bloodGemHealth: (s) => (s.bloodGemHealth = 5),
     hpCurve: (s) => (s.hpCurve = [{ turn: 1, mine: 30 }]),
   });
+  const base = fp(bgMainValuesSlice(valueBase()));
+  const gold = { ...valueBase(), gold: 9, goldNext: 9, bloodGemAtk: 5, bloodGemHealth: 5 };
+  assert.equal(fp(bgMainValuesSlice(gold)), base, '金币变化不该再触发主区 patch');
 });
 
 /* ---------- O-06：对手面板切片含 deckLink ---------- */

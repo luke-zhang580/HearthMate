@@ -36,6 +36,7 @@ import {
   oppHandMarkerTurn,
   oppHandMarkersShouldShow,
   oppHandSource,
+  OPP_HAND_PREPARED_ICON,
   OPP_HAND_SOURCE_I18N,
 } from '../../../shared/overlay.js';
 import { isBattlegroundsType } from '../../../shared/matches.js';
@@ -45,6 +46,7 @@ import { ui, lastFp } from './state.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { isPointerHeld, resolvePendingPos } from '../overlayFrame.js';
 import { icon } from './ui.js';
+import { poolKeyLabel } from './opp.js';
 
 const STAGE_ID = 'opp-hand-markers';
 const CHIPS_ID = 'opp-hand-markers-chips';
@@ -85,6 +87,9 @@ function chipTipRows(c: OppHandCardVM): [string, string][] {
   if (c.buffs?.length) {
     rows.push([t('legend.mark.buffed'), c.buffs.map((b) => b.name).join(' · ')]);
   }
+  // IR-F-16：「已预备」与具名生成池此前只在对手面板行里有，标记层（普通模式看对手手牌的主出口）缺
+  if (c.prepared) rows.push([t('legend.mark.prepared'), t('overlay.oppHandPrepared')]);
+  if (c.poolKey) rows.push([t('pop.possiblePool'), poolKeyLabel(c.poolKey)]);
   if (c.possibleCards?.length) {
     rows.push(['', fmt('overlay.possibleCount', { n: c.possibleCards.length })]);
   }
@@ -117,6 +122,13 @@ function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
     badge.className = 'ohm-src';
     badge.append(icon(src));
     chip.append(badge);
+  }
+  // 已预备（下回合减费）：与来源角标同款的单色小图标，图标与对手面板行 / 图例同源（IR-F-16）
+  if (c.prepared) {
+    const prep = document.createElement('span');
+    prep.className = 'ohm-src ohm-prep';
+    prep.append(icon(OPP_HAND_PREPARED_ICON));
+    chip.append(prep);
   }
 
   // 身份已知：费用宝石 + 卡名缩写。这是标记层唯一「能直接改打法」的一格；

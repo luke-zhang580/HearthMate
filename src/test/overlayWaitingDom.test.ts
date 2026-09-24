@@ -78,12 +78,15 @@ test('预览悬浮层：等待卡活过面板重建且可见，教练提示只�
       assert.ok(document.querySelector('#deck-body .row[data-deck-main]'), '主列表没有建出来');
       assert.equal(host.count('overlay_hint_shown'), 1, '一次等待态只上报一次');
 
-      // 热键藏起卡组面板 → 进一局再回到局外：这一轮等待卡没人看得见，不能上报
+      // 热键藏起卡组面板 → 新起一轮等待态（预览关一下再开）：这一轮等待卡没人看得见，不能上报。
+      // （IR-F-18 起热键收起只管本局，进一局就复位，所以这里不再靠「进一局再回到局外」起新一轮）
       await host.emit('overlay-hotkey', { action: 'toggle-panel', panel: 'deck' });
       assert.ok(document.querySelector('#deck-panel')?.classList.contains('hidden'));
-      await host.push((s) => ({ ...s, game: game({ inGame: true, turn: 1 }) }));
-      await host.push((s) => ({ ...s, game: game({}) }));
+      await host.push((s) => ({ ...s, settings: { ...s.settings, overlayPreview: false } }));
+      assert.equal(document.body.dataset.phase, undefined);
+      await host.push((s) => ({ ...s, settings: { ...s.settings, overlayPreview: true } }));
       assert.equal(document.body.dataset.phase, 'waiting');
+      assert.ok(document.querySelector('#deck-panel')?.classList.contains('hidden'));
       assert.equal(host.count('overlay_hint_shown'), 1, '面板藏着也上报了教练提示');
 
       // 面板重新露出来：这才算显示过一次

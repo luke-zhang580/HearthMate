@@ -98,7 +98,14 @@ function mulliganAdvice(cardId: string): {
         mullKeep: metaNum(k),
         mullWr: meta.mullWr != null ? metaNum(meta.mullWr) : '—',
       }) +
-      metaSampleSuffix(keepSource, { sliced: meta.mullKeepSliced }) +
+      // 这一行同时写留牌率与留牌胜率：两项有一项是从非切片总表补回的，就不能按切片标「后手 · 对阵 X」
+      // （此前只看留牌率的切片标记，留牌胜率回落总表时照标，IR-G1c-04）
+      metaSampleSuffix(keepSource, {
+        sliced: !(
+          meta.mullKeepSliced === false ||
+          (meta.mullWr != null && meta.mullWrSliced === false)
+        ),
+      }) +
       (meta.mullKeepN ? ` · ${fmt('meta.sampleN', { n: meta.mullKeepN })}` : '');
     const trusted = mullKeepAdviceTrusted({
       sample: !!state.metaStatsSample,
@@ -252,7 +259,16 @@ export function renderMulliganStage(): { active: boolean; dirty: boolean } {
     fontScale,
     meta: offer.map((c) => {
       const m = metaOf(c.cardId);
-      return [c.cardId, c.pos ?? 0, m?.mullKeep ?? null, m?.mullWr ?? null, m?.mullKeepN ?? 0];
+      // 切片标记决定提示里标不标「后手 · 对阵 X」（IR-G1c-04），同样进指纹
+      return [
+        c.cardId,
+        c.pos ?? 0,
+        m?.mullKeep ?? null,
+        m?.mullWr ?? null,
+        m?.mullKeepN ?? 0,
+        m?.mullKeepSliced ?? null,
+        m?.mullWrSliced ?? null,
+      ];
     }),
   });
   if (fp === lastFp.mulligan) return { active: true, dirty: false };

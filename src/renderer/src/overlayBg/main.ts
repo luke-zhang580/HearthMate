@@ -4,8 +4,9 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt, tOr } from '../shared/i18n.js';
 import { setTip, setTipKv } from '../ui/tip.js';
+import { renderSubChips, type SubChip } from '../overlayConstructed/ui.js';
 import { cardArtTileCss, svgIcon } from '../shared/dom.js';
-import { bgRound } from '../overlayMath.js';
+import { bgRound, cloudSliceLabel } from '../overlayMath.js';
 import {
   bgEnvRowShouldShow,
   bgHeroHpText,
@@ -20,7 +21,7 @@ import {
   latestHeroBoard,
 } from '../../../shared/overlay.js';
 import { tribesForDisplay } from '../../../shared/bgTribes.js';
-import { host } from './state.js';
+import { host, lastBgFp } from './state.js';
 import { renderBgLastCombatSection } from './combat.js';
 import { currentBgPins } from './pins.js';
 
@@ -33,7 +34,7 @@ import { currentBgPins } from './pins.js';
 /** 战棋主区：环境行 + 英雄列表 + 上次战斗（写入 #bg-main，不碰随从池宿主） */
 export function renderBgMain(bg: BgVM): void {
   host.$('#bg-title').textContent = t('overlay.bgTitle');
-  host.$('#bg-sub').textContent = '';
+  // #bg-sub（回合 / 酒馆 / 金币胶囊）每帧由 renderBgSub 按自己的指纹写，主区整建不碰它（D2-30 #4）
   const body = host.$('#bg-main');
   body.innerHTML = '';
 
@@ -165,8 +166,8 @@ export function renderBgMain(bg: BgVM): void {
       details.push(
         fmt('cloud.bgSlice', {
           source: 'Firestone',
-          mmr: liveState()?.settings.bgMmrSlice ?? 'mmr-100',
-          time: liveState()?.settings.bgTimeSlice ?? 'last-patch',
+          mmr: cloudSliceLabel(liveState()?.settings.bgMmrSlice ?? 'mmr-100'),
+          time: cloudSliceLabel(liveState()?.settings.bgTimeSlice ?? 'last-patch'),
         }),
       );
       setTip(cloud, details.join(' · '));
@@ -268,7 +269,7 @@ export function renderBgMain(bg: BgVM): void {
   renderBgLastCombatSection(body);
 }
 
-/** 金币行文案（建与 patch 共用，避免两处拼法漂移） */
+/** 金币一句话（金币 · 下回合额外 · 血宝石）：头部金币胶囊的说明文案 */
 function bgGoldRowText(bg: BgVM): string {
   return [
     bg.gold != null ? fmt('bg.gold', { n: bg.gold }) : '',
@@ -281,28 +282,90 @@ function bgGoldRowText(bg: BgVM): string {
     .join(' · ');
 }
 
-/** 血线柱状条：整行子节点重建（最多十几根柱子，比整建面板便宜两个数量级） */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** 折线画布：宽按 0–100 归一（preserveAspectRatio=none 横向拉满），高与 CSS 行高 28px 同坐标 */
+const HP_PLOT_W = 100;
+const HP_PLOT_H = 28;
+/** 上下各留 2px：3px 线宽的折线贴着顶 / 底时不被 svg 边界裁掉半条 */
+const HP_PLOT_PAD = 2;
+
+/** 一条折线的 points：只收有值的点（对手缺省的回合跳过，线段直接连到下一个有值的点） */
+function hpPolylinePoints(values: readonly (number | undefined)[], maxHp: number): string {
+  const n = values.length;
+  const pts: string[] = [];
+  values.forEach((v, i) => {
+    if (v == null || !Number.isFinite(v)) return;
+    const x = n > 1 ? (i / (n - 1)) * HP_PLOT_W : HP_PLOT_W / 2;
+    const y = HP_PLOT_PAD + (1 - Math.max(0, v) / maxHp) * (HP_PLOT_H - 2 * HP_PLOT_PAD);
+    pts.push(`${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`);
+  });
+  // 只有一个点时画成一小段横线（polyline 单点不可见）
+  if (pts.length === 1) {
+    const y = pts[0]!.split(',')[1]!;
+    return `0,${y} ${HP_PLOT_W},${y}`;
+  }
+  return pts.join(' ');
+}
+
+/** 图例一项：色标（我方实线 / 对手虚线，线型是颜色以外的第二通道）+ 名称 + 最新值 */
+function hpLegendKey(cls: 'k-me' | 'k-opp', label: string, value: number | undefined): HTMLElement {
+  const key = document.createElement('span');
+  key.className = `bg-hp-key ${cls}`;
+  const swatch = document.createElement('i');
+  swatch.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.textContent = value != null ? `${label} ${value}` : label;
+  key.append(swatch, text);
+  return key;
+}
+
+/**
+ * 生命曲线（D2-30 #4，用户拍板「改折线」）：我方 / 对手两条折线 + 右侧两色图例（带最新值）。
+ * 原来的柱对在全 40 血（金标常态）时是一排等高的红绿竖条，像条形码，也分不清哪根是谁。
+ * 整行子节点重建（最多十几个点，比整建面板便宜两个数量级）；逐回合数值进行提示的键值表。
+ */
 function fillBgHpCurve(
   row: HTMLElement,
   curve: readonly { turn: number; mine: number; opp?: number }[],
 ): void {
-  row.innerHTML = '';
+  row.replaceChildren();
   const maxHp = Math.max(1, ...curve.map((p) => Math.max(p.mine, p.opp ?? 0)));
-  for (const p of curve) {
-    const col = document.createElement('span');
-    col.className = 'bg-hp-col';
-    const mineBar = document.createElement('i');
-    mineBar.className = 'mine';
-    mineBar.style.height = `${Math.round((p.mine / maxHp) * 100)}%`;
-    col.append(mineBar);
-    if (p.opp != null) {
-      const oppBar = document.createElement('i');
-      oppBar.className = 'opp';
-      oppBar.style.height = `${Math.round((p.opp / maxHp) * 100)}%`;
-      col.append(oppBar);
-    }
-    row.append(col);
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'bg-hp-plot');
+  svg.setAttribute('viewBox', `0 0 ${HP_PLOT_W} ${HP_PLOT_H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const hasOpp = curve.some((p) => p.opp != null);
+  // 对手线先画、我方线后画：交叉处我方在上
+  const lines: ['opp' | 'me', readonly (number | undefined)[]][] = [];
+  if (hasOpp) lines.push(['opp', curve.map((p) => p.opp)]);
+  lines.push(['me', curve.map((p) => p.mine)]);
+  for (const [cls, values] of lines) {
+    const line = document.createElementNS(SVG_NS, 'polyline');
+    line.setAttribute('class', cls);
+    line.setAttribute('points', hpPolylinePoints(values, maxHp));
+    svg.append(line);
   }
+  const legend = document.createElement('div');
+  legend.className = 'bg-hp-legend';
+  const lastMine = curve.length ? curve[curve.length - 1]!.mine : undefined;
+  legend.append(hpLegendKey('k-me', t('bg.myBoard'), lastMine));
+  if (hasOpp) {
+    const lastOpp = [...curve].reverse().find((p) => p.opp != null)?.opp;
+    legend.append(hpLegendKey('k-opp', t('bg.oppBoard'), lastOpp));
+  }
+  row.append(svg, legend);
+  // 键值表：最近 8 个回合「我方 / 对手」（锁定态按住 Alt 可读；图上只画形状）
+  setTipKv(
+    row,
+    curve
+      .slice(-8)
+      .map((p): [string, string] => [
+        fmt('bg.turnLabel', { n: bgRound(p.turn) }),
+        p.opp != null ? `${p.mine} / ${p.opp}` : String(p.mine),
+      ]),
+    t('bg.hpCurve'),
+  );
 }
 
 /**
@@ -313,11 +376,7 @@ function fillBgHpCurve(
 export function patchBgMainValues(bg: BgVM): boolean {
   const body = host.bgPanel?.querySelector('#bg-main');
   if (!body) return false;
-  const goldRow = body.querySelector('.bg-gold-row');
-  const hasGold =
-    bg.gold != null || bg.goldNext != null || bg.bloodGemAtk != null || bg.bloodGemHealth != null;
-  if (hasGold !== !!goldRow) return false;
-  if (goldRow) goldRow.textContent = bgGoldRowText(bg);
+  // 金币已移到头部胶囊（renderBgSub 每帧按自己的指纹写，D2-30 #4），主区只剩血线要原位改
   const curveRow = body.querySelector('.bg-hp-curve');
   const hasCurve = !!bg.hpCurve?.length;
   if (hasCurve !== !!curveRow) return false;
@@ -420,8 +479,8 @@ function renderBgOffer(body: HTMLElement, bg: BgVM): void {
     head,
     cloudOn
       ? fmt('bg.offer.hint', {
-          mmr: settings?.bgMmrSlice ?? 'mmr-100',
-          time: settings?.bgTimeSlice ?? 'last-patch',
+          mmr: cloudSliceLabel(settings?.bgMmrSlice ?? 'mmr-100'),
+          time: cloudSliceLabel(settings?.bgTimeSlice ?? 'last-patch'),
         })
       : t('bg.offer.hintCloudOff'),
   );
@@ -456,8 +515,7 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
   const tribes = tribesForDisplay(bg.availableRaces, bg.seenRaces);
   const hasRaces = tribes.races.length > 0;
   const hasTriples = !!(bg.triplesNear && bg.triplesNear.length > 0);
-  const hasGold =
-    bg.gold != null || bg.goldNext != null || bg.bloodGemAtk != null || bg.bloodGemHealth != null;
+  // 金币不再占环境区一行：头部 #bg-sub 的金币胶囊（D2-30 #4），这里不看
   const hasCurve = !!(bg.hpCurve && bg.hpCurve.length);
   const hasShop = !!(bg.shop && bg.shop.length);
   const hasMmr = !!(bg.oppMmr && bg.oppMmr.length);
@@ -466,7 +524,6 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     trinkets: hasTrinkets,
     races: hasRaces,
     triples: hasTriples,
-    gold: hasGold,
     curve: hasCurve,
     shop: hasShop,
     mmr: hasMmr,
@@ -549,18 +606,9 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
     env.append(row);
   }
 
-  if (hasGold) {
-    const row = document.createElement('div');
-    // 数值行给稳定类名：结构不变时按类名原位 patch，不整建面板（见 patchBgMainValues）；
-    // 整串纯文本，挂 .bg-env-text 放开折行（IR-F-10）
-    row.className = 'bg-chip bg-env-races bg-gold-row bg-env-text';
-    row.textContent = bgGoldRowText(bg);
-    env.append(row);
-  }
   if (hasCurve && bg.hpCurve) {
     const row = document.createElement('div');
     row.className = 'bg-hp-curve';
-    setTip(row, t('bg.hpCurve'));
     fillBgHpCurve(row, bg.hpCurve);
     hpCurve = row;
   }
@@ -609,4 +657,29 @@ function renderBgEnvRow(body: HTMLElement, bg: BgVM): void {
 
   body.append(env);
   if (hpCurve) body.append(hpCurve);
+}
+
+/**
+ * 战棋面板头部副标题（D2-30 #4，用户拍板）：「回合 N · 酒馆 T · 金币 g」三枚胶囊。
+ * 数据都现成：回合 = game.turn（半回合，过 bgRound）、酒馆 = 我方英雄 techLevel、金币 = bg.gold；
+ * 下回合金币与血宝石放不进胶囊，整句进金币胶囊的说明。缺哪项就不出哪一枚（不留空胶囊）。
+ * 回合不在战棋主区指纹里、金币走数值指纹——这一行每帧跑、自带指纹，不连累英雄列表整建。
+ * 放不下时按保留优先级从回合开始摘（金币 > 酒馆 > 回合）。
+ */
+export function renderBgSub(bg: BgVM, turn: number): void {
+  const sub = host.$('#bg-sub');
+  const tier = bg.heroes.find((h) => h.isMine)?.techLevel;
+  const chips: SubChip[] = [];
+  if (turn > 0)
+    chips.push({ text: fmt('bg.turnLabel', { n: bgRound(turn) }), prio: 1, cls: 'bg-sub-turn' });
+  if (tier != null)
+    chips.push({ text: fmt('bg.subTavern', { n: tier }), prio: 2, cls: 'bg-sub-tier' });
+  if (bg.gold != null)
+    chips.push({ text: fmt('bg.gold', { n: bg.gold }), prio: 3, cls: 'bg-sub-gold' });
+  const goldTip = bg.gold != null ? bgGoldRowText(bg) : '';
+  const key = [liveState()?.lang ?? '', ...chips.map((c) => c.text), goldTip].join('|');
+  if (key === lastBgFp.bgSub) return;
+  lastBgFp.bgSub = key;
+  renderSubChips(sub, chips);
+  setTip(sub.querySelector('.bg-sub-gold'), goldTip);
 }

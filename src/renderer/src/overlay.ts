@@ -1,19 +1,29 @@
 import { reportRendererError, setRendererLogSink } from './shared/fatal.js';
 import { initSharedState } from './shared/context.js';
-import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
+import {
+  applyI18nAttrs,
+  t,
+  fmt,
+  fmtOr,
+  tEnumOr,
+  tOr,
+  displayDeckName,
+  isArenaGameType,
+} from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
 import { hideTip, installTips, setTip, setTipKv } from './ui/tip.js';
-import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
+import {
+  icon,
+  OVERLAY_ROW_STYLE,
+  setIconId,
+  shape,
+  type ShapeTone,
+} from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
 import { refocusKey } from './shared/dom.js';
 import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
-import {
-  buildCardRow,
-  buildUnknownRow,
-  type CardRowOpts,
-  type CardRowStyle,
-} from './shared/cardRow.js';
+import { buildCardRow, buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
@@ -26,6 +36,7 @@ import {
   isSoloPanelName,
   autoExpandKeys,
   OVERLAY_HOVER_CONTAINERS,
+  OPP_HAND_PREPARED_ICON,
   deckIndexOf,
   nextDeckIndex,
   overlayFoldFamily,
@@ -41,6 +52,8 @@ import {
   overlayFontPx,
   overlayPanelWidth,
   overlayTextHaloOn,
+  overlayPhase,
+  overlaySettling,
   fitPopExtraRows,
   fitPopKeepItems,
   popArtMaxHeightVh,
@@ -212,13 +225,6 @@ function tEnum(prefix: string, raw?: string): string {
   return tEnumOr(prefix, raw, t('misc.unknown'));
 }
 
-/** 悬浮层卡牌行样式：行根 class 与品质卡名 title 文案（与主窗 mkDeckRow 的差异点） */
-const ROW_STYLE: CardRowStyle = {
-  rowClass: 'row',
-  premiumNameTitle: (name, quality) =>
-    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
-};
-
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
 /**
  * 面板 build 期间由 withTileLoader 把共享槽位指到自己的 loader（shared/tileLoader.ts，
@@ -226,7 +232,7 @@ const ROW_STYLE: CardRowStyle = {
  * 槽位为 null 时 mkRow 保持同步写背景（战棋主区、弹层等小列表）。
  */
 function mkRow(opts: CardRowOpts): HTMLElement {
-  return buildCardRow(ROW_STYLE, opts, activeTileLoader());
+  return buildCardRow(OVERLAY_ROW_STYLE, opts, activeTileLoader());
 }
 
 /**
@@ -291,6 +297,8 @@ function initOverlayModules(): void {
     metaSourcesForIds,
     updateTurnElapsed,
     ensureTurnElapsedTimer,
+    // IR-F-07-r1：卡组面板被热键收起时，整局告警改走对手面板告警行
+    deckPanelHotkeyHidden: () => hotkeyHiddenPanels.has('deck'),
     positionPanel,
   });
   initOverlayBoard({
@@ -372,6 +380,11 @@ function applyFrameChrome(s: AppSettings): void {
   applyPhase(s);
   applyDefaultBlockSets(s);
 
+  // 字号倍率注入点（IR-F-15）：不在 .panel 里的部件——贴屏奥秘浮窗、对手手牌标记层、卡牌弹层、
+  // 校准层标签——按 `--overlay-font-scale` 缩字号（overlay.css / components-overlay.css），此前全仓没人写它，
+  // 工具条 / 设置里的「字号」对这几块无效。面板本身走下面的行内 px，同一个设置值
+  const fontScale = Number.isFinite(s.overlayFontScale) ? s.overlayFontScale : 1;
+  document.documentElement.style.setProperty('--overlay-font-scale', String(fontScale));
   // 根字号驱动面板内 em 文字缩放（布局尺寸仍用 px）
   const fontPx = `${overlayFontPx(s.overlayFontScale)}px`;
   deckPanel.style.fontSize = fontPx;
@@ -567,6 +580,9 @@ function renderOverlayFrame(): void {
   const s = state.settings;
   const normal = state.settings.uiMode !== 'expert';
   applyFrameChrome(s);
+  // 新一局开始：热键收起的面板放回来（IR-F-18）。放在各面板渲染之前——对手面板的告警出口
+  // （IR-F-07-r1）与帧末的 applyHotkeyPanelHides 都读这份集合
+  resetHotkeyHidesOnNewMatch();
 
   // IR-F-03：面板在独立窗里时全屏层只画贴屏部件（舞台 / 手牌标记 / 奥秘浮窗 / 主播遮罩）
   const detached = panelsDetached(s);
@@ -780,18 +796,17 @@ function applyPhase(s: AppSettings): void {
   //   · 竞技场选秀（局外但舞台 / 列表要显示）；
   //   · 只承载 opp / bg / arena 的独立面板窗（它们没有 .waiting-card 节点）；
   //   · 非预览的全屏层（窗口本就被 overlayShouldShow 隐藏，§0.2 #30）；
-  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事。
-  const drafting = !!state?.hs.arenaOffer;
-  const deckHosted = !soloPanel || soloPanel === 'deck';
-  const bgGame = !!state?.bg;
-  const phase =
-    !previewable || drafting || !deckHosted
-      ? ''
-      : !inGame
-        ? 'waiting'
-        : noDeck && !bgGame
-          ? 'nodeck'
-          : '';
+  //   · 战棋局：卡组面板整块隐藏（deckPanelHiddenForBg），「未检测到卡组」本来就不是战棋的事；
+  //   · 结算画面（inGame=false、胜负已出、炉石仍在 GAMEPLAY）：保留这一局的牌表与结果行（IR-F-04-r1）。
+  const phase = overlayPhase({
+    previewable,
+    drafting: !!state?.hs.arenaOffer,
+    deckHosted: !soloPanel || soloPanel === 'deck',
+    inGame,
+    settling: overlaySettling({ inGame, result: state?.game.result, scene: state?.hs.scene }),
+    noDeck,
+    bgGame: !!state?.bg,
+  });
   if (phase) document.body.dataset.phase = phase;
   else delete document.body.dataset.phase;
   if (!phase) {
@@ -907,7 +922,12 @@ function reportCoachHintIfShown(): void {
 /* ---------- §6.1 面板内工具条 ---------- */
 /** §6.1 ①：就地缩放档默认关闭（overlayScale 是否放行为 §11 单列议题） */
 const INPANEL_SCALE = false;
-const OPACITY_STEPS = [0.4, 0.55, 0.7, 0.85, 1];
+/**
+ * 不透明度档位必须落在设置页滑杆的栅格上（settingsMeta：0.4–1、step 0.02，IR-G1c-07）：
+ * 旧档 .55 / .85 不在栅格上，工具条点完设置页滑杆吸附到 .56 / .86、标签却写 55%。
+ * .56 恰在浅色皮肤的下限 .55 之上（不会被钳），.86 与 --panel-alpha 的 CSS 缺省同值。
+ */
+const OPACITY_STEPS = [0.4, 0.56, 0.7, 0.86, 1];
 const FONT_STEPS = [0.9, 1, 1.15];
 const SCALE_STEPS = [0.8, 0.9, 1, 1.15, 1.3];
 
@@ -1249,6 +1269,8 @@ const LEGEND_MARKS: readonly [string, string][] = [
   ['i-forge', 'legend.mark.forged'],
   ['i-steal', 'legend.mark.stolen'],
   ['i-buff', 'legend.mark.buffed'],
+  // 对手手牌「已预备」（IR-F-16）：图标与对手面板行 / 手牌标记层同源
+  [OPP_HAND_PREPARED_ICON, 'legend.mark.prepared'],
   ['i-link', 'legend.mark.linked'],
 ];
 const LEGEND_SHAPES: readonly [ShapeTone, string][] = [
@@ -1447,10 +1469,24 @@ function reconcileCardPop(): void {
 /** 弹层底部本地 meta 行（有数据才显示） */
 function buildPopMetaLine(cardId: string): HTMLElement | null {
   const meta = metaOf(cardId);
-  if (!meta || (meta.wr == null && meta.mullKeep == null)) return null;
+  if (!meta) return null;
+  const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
+  // IR-C-14：竞技场对局里 wr 只留竞技场口径——表外 / 样本不足的牌宿主已清掉构筑胜率并标
+  // wrReliable=false，这里写「胜率 —（竞技场样本不足）」（与卡组行 tooltip 同一句），不再只剩「—」或整行不出。
+  // 云统计关着 / 没有竞技场表时宿主只清 wr、不标 wrReliable=false：不写「样本不足」
+  if (meta.wr == null && meta.wrReliable === false && isArenaGameType(state?.game.gameType)) {
+    const line = document.createElement('div');
+    line.className = 'pop-meta';
+    const bits = [t('meta.wrArenaLowSample')];
+    if (meta.wrN) bits.push(fmt('meta.sampleN', { n: meta.wrN }));
+    if (meta.mullKeep != null)
+      bits.push(`${t('overlay.mullKeepLabel')} ${metaNum(meta.mullKeep)}%`);
+    line.textContent = bits.join(' · ') + sample;
+    return line;
+  }
+  if (meta.wr == null && meta.mullKeep == null) return null;
   const line = document.createElement('div');
   line.className = 'pop-meta';
-  const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
   line.textContent =
     fmt('meta.line', {
       wr: meta.wr != null ? metaNum(meta.wr) : '—',
@@ -1678,9 +1714,35 @@ function unknownRow(count: number): HTMLElement {
  *
  * 为什么不写 `show*` 设置：那几个键不在悬浮层的写白名单里（`tauri/api.ts` 的悬浮层桥只放行
  * overlayPos* / overlaySize* 与就地工具条三键），写了也会被丢掉。逐面板热键要的是
- * 「这一局先把它收起来」，本来也不该落盘——退出重开回到设置里的那份配置才合理。
+ * 「这一局先把它收起来」，本来也不该落盘——下一局开始时复位（resetHotkeyHidesOnNewMatch），
+ * 回到设置里的那份配置。
  */
 const hotkeyHiddenPanels = new Set<SoloPanelName>();
+
+/** 上一帧是否在局内、上一次在局内看到的本局键（matchStartedAt）：热键收起按它判「下一局开始」 */
+let hotkeyLastInGame = false;
+let hotkeyMatchKey: string | null = null;
+
+/**
+ * 热键收起只管本局（IR-F-18）：进入新一局（本局键 matchStartedAt 变了；宿主没给键时按「由局外进局内」）
+ * 就把收起的面板放回来。此前这个集合整个进程生命周期都不复位，面板上也没有任何标识——常驻托盘的
+ * 用户某局按了「显隐：对手面板」，之后几天都没有对手面板，设置页里却显示开着。
+ * 一局之内（含结算画面、局间等待）保持收起。
+ */
+function resetHotkeyHidesOnNewMatch(): void {
+  const g = state?.game;
+  const inGame = !!g?.inGame;
+  const risen = inGame && !hotkeyLastInGame;
+  hotkeyLastInGame = inGame;
+  if (!inGame) return;
+  const key = g?.matchStartedAt != null ? String(g.matchStartedAt) : '';
+  const newMatch = key ? key !== hotkeyMatchKey : risen;
+  hotkeyMatchKey = key;
+  if (!newMatch || hotkeyHiddenPanels.size === 0) return;
+  // 舞台被热键藏着时内容指纹照常记账：放回来要按内容补渲染一次（与热键「再按一次」同一处理）
+  if (hotkeyHiddenPanels.has('arena')) invalidateOverlayFps(['arena']);
+  hotkeyHiddenPanels.clear();
+}
 
 /** 把热键收起的面板压在各面板自己的显隐之后（renderOverlayFrame 末尾调用） */
 function applyHotkeyPanelHides(): void {

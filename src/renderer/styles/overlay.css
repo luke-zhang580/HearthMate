@@ -48,7 +48,7 @@ button:focus-visible {
 
 /* ===== 面板基础 =====
    骨架（宽高、玻璃底、职业色带、圆角、边框、阴影、contain、字号、transform-origin）
-   全在 tokens.css G 段 `.panel`；这里只留悬浮层页面级的落位与滚动上限。 */
+   全在 components-overlay.css 的 `.panel`；这里只留悬浮层页面级的落位与滚动上限。 */
 .panel {
   /* 面板在视口内绝对落位（JS 写 left/top），tokens.css 的 position: relative 只为画布预览 */
   position: absolute;
@@ -115,7 +115,7 @@ body.solo-panel .resize-grip {
 }
 
 .panel-title {
-  /* 字号 1.0em / 600 与 flex:1 由 tokens.css 的 `.panel-title, #deck-title, #opp-title` 给出 */
+  /* 字号 1.0em / 600 与 flex:1 由 components-overlay.css 的 `.panel-title, #deck-title, #opp-title` 给出 */
   white-space: nowrap;
   /* flex 子项默认 min-width:auto = min-content，nowrap 文本的 min-content 就是整行宽：
      不写 min-width:0 的话标题永不收缩，ellipsis 形同虚设、长卡组名被 .panel 硬切，
@@ -1096,7 +1096,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-xs);
   padding: 1px 5px;
-  max-width: 120px;
+  /* 环境区单列之后一行有整面板宽（IR-F-10 收口）：原 120px 上限把多数英文卡名截成省略号 */
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1122,32 +1123,56 @@ body.solo-panel .resize-grip {
   padding: 1px 5px;
 }
 
+/* 生命曲线（D2-30 #4，用户拍板「改折线」）：左侧折线画布拉满、右侧两色图例带最新值。
+   原来的柱对在全 40 血时是一排等高红绿竖条（像条形码），也读不出哪根是谁。
+   线色 / 线宽在 components-overlay.css 的 `.bg-hp-curve .me / .opp`（我方 ok 实线、对手 err 虚线）；
+   画布 preserveAspectRatio=none 横向拉伸，线宽靠 non-scaling-stroke 保持屏上像素。 */
 .bg-hp-curve {
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
   height: 28px;
   padding: 2px 0;
 }
-.bg-hp-col {
-  flex: 1;
-  min-width: 3px;
-  height: 100%;
-  display: flex;
-  align-items: flex-end;
-  gap: 1px;
-  background: var(--hm-track);
-  border-radius: 2px 2px 0 0;
-}
-.bg-hp-col i {
-  display: block;
+.bg-hp-plot {
   flex: 1;
   min-width: 0;
-  background: var(--hm-ok);
-  border-radius: 1px 1px 0 0;
+  height: 100%;
+  overflow: visible;
+  border-bottom: 1px solid var(--hm-line);
 }
-.bg-hp-col i.opp {
-  background: var(--hm-err);
+.bg-hp-plot polyline {
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.bg-hp-legend {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  --fs: 0.77em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  line-height: 1.15;
+  color: var(--hm-text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bg-hp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 色标与折线同形：我方实线、对手虚线（线型是颜色以外的第二通道，色盲 / 投屏下仍分得清） */
+.bg-hp-key i {
+  display: block;
+  width: 10px;
+  height: 0;
+  border-top: 2px solid var(--hm-ok);
+}
+.bg-hp-key.k-opp i {
+  border-top: 2px dashed var(--hm-err);
 }
 /* 差一张三连：通道 ⑤ 1px accent 外框，不再用金色 */
 .bg-env-trinket.want {
@@ -1497,6 +1522,9 @@ body.solo-panel .resize-grip {
   pointer-events: none;
   z-index: var(--z-arena-stage);
   animation: none;
+  font-family: var(--hm-font);
+  color: var(--hm-text);
+  font-size: calc(13px * var(--arena-draft-font-scale, 1));
 }
 
 /* 拖动手柄：与手牌弧形条同款（i-drag 22×22 圆底），舞台内唯一可交互元素。
@@ -1572,11 +1600,15 @@ body.solo-panel .resize-grip {
   pointer-events: none;
 }
 
+/* 评分格铺满自己那一列（80vh ÷ 3），内容居中：原先组件层另写的 `width: 14vw` 在宽高比 > 16:9 时
+   比列宽还宽、压到邻格（IR-F-14 收成一份时去掉）；position: relative 给「推荐」胶囊定位 */
 .arena-draft-card-widget {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
+  gap: 0.5vh;
   min-width: 0;
   padding: 0 0.4vh;
   box-sizing: border-box;
@@ -1586,10 +1618,19 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
+/* 「推荐」ok 胶囊置格顶中央（§6.12，-0.8vh）。高度不钉 px：由 vh 字号 × 行高 + vh 内距撑出，
+   任何分辨率下字都在底色里（IR-F-14：原先组件层另有一份 `height: 18px`，4K 下 1.05vh 字高约 29px） */
 .arena-draft-card-badge {
-  margin-bottom: 0.4vh;
+  position: absolute;
+  top: -0.8vh;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
   padding: 0.15vh 0.7vh;
-  border-radius: 999px;
+  border-radius: var(--hm-radius-pill);
   font-size: calc(1.05vh * var(--arena-draft-font-scale, 1));
   font-weight: 700;
   color: var(--hm-ok-text);
@@ -1613,6 +1654,7 @@ body.solo-panel .resize-grip {
   box-sizing: border-box;
 }
 
+/* 单格：固定深底小盒（原组件层那份的底 / 边 / 圆角 / 内距并进来，IR-F-14 各留一份） */
 .arena-draft-stat {
   display: flex;
   flex-direction: column;
@@ -1621,6 +1663,10 @@ body.solo-panel .resize-grip {
   min-width: 0;
   text-align: center;
   gap: 0.15vh;
+  border-radius: var(--hm-radius-sm);
+  background: var(--hm-stage-bg);
+  border: 1px solid var(--hm-line);
+  padding: 0.5vh 0.7vw;
 }
 
 .arena-draft-stat .label {
@@ -1930,10 +1976,9 @@ body.solo-panel .resize-grip {
 }
 
 /* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====
-   §6.2 hud 胶囊与 §6.1 底栏胶囊的尺寸 / 圆角 / 底 / 线 / 字号兜底公式在 tokens.css；
-   这里只留工程实际用到的语义类（hp / mana / atk / sp / deck / hand）与图标色。 */
+   §6.2 hud 胶囊与 §6.1 底栏胶囊的尺寸 / 圆角 / 底 / 线 / 字号 / tabular 与 hp<15 态在 components-overlay.css；
+   这里只留工程实际用到的语义类（hp / mana / atk / deck / hand；法伤是 .spell，图标色在组件层）的字色。 */
 .hud-pill {
-  font-variant-numeric: tabular-nums;
   text-shadow: var(--hm-text-shadow);
 }
 
@@ -1950,17 +1995,7 @@ body.solo-panel .resize-grip {
   color: var(--hm-text);
 }
 
-.hud-pill.sp {
-  color: var(--hm-tone-resource);
-}
-
-/* hp < 15：整枚胶囊 err-soft 底 + err-text 字（配 ▼，§6.2） */
-.hud-pill.hp.low,
-.hud-pill.hp[data-hp-low] {
-  background: var(--hm-err-soft);
-  border-color: var(--hm-err-line);
-  color: var(--hm-err-text);
-}
+/* hp < 15 的整枚 err-soft 态（配 ▼，§6.2）只在 components-overlay.css 写一份（IR-F-14） */
 
 .foot-pill.deck {
   color: var(--hm-accent-text);

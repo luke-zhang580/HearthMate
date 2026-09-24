@@ -6,7 +6,7 @@ import { currentState as liveState } from './shared/context.js';
 import { contentFp } from './shared/schedule.js';
 import { restoreScrollTop } from './shared/dom.js';
 import { host, setHost, lastBgFp, bgPoolTiles, type OverlayBgHost } from './overlayBg/state.js';
-import { patchBgMainValues, renderBgMain } from './overlayBg/main.js';
+import { patchBgMainValues, renderBgMain, renderBgSub } from './overlayBg/main.js';
 import { combatSliceState } from './overlayBg/combat.js';
 import { renderBgPoolIfChanged } from './overlayBg/pool.js';
 import { renderBgSessionRecap } from './overlayBg/session.js';
@@ -89,6 +89,7 @@ export function renderBgPanel(): boolean {
     lastBgFp.bg = '';
     lastBgFp.bgValues = '';
     lastBgFp.bgPool = '';
+    lastBgFp.bgSub = '';
     lastBgAlertFp = '';
     // 离开战棋：断开 tile 懒加载观察器并清空随从池 DOM，不留 detached 观察目标
     bgPoolTiles.reset();
@@ -101,6 +102,8 @@ export function renderBgPanel(): boolean {
   renderBgSessionRecap();
   // 告警行同理：常驻宿主 + 自己的指纹（IR-F-07）
   renderBgAlert();
+  // 头部「回合 · 酒馆 · 金币」胶囊（D2-30 #4）：回合不在主区指纹里、金币走数值指纹，这一行自带指纹每帧跑
+  renderBgSub(bg, liveState()!.game?.turn ?? 0);
   let dirty = false;
   // 主区或随从池任一重建都会把 #bg-body 滚动位置钳到 0：重建前记录、重建后恢复（P2-15a）
   const bgBody = host.$('#bg-body');

@@ -193,10 +193,9 @@ test('C2-09：本局打出序列被截断（playTimelineTruncated）在告警行
     const line = alert();
     assert.ok(line && !line.classList.contains('hidden'), '告警行露出');
     assert.equal(line?.dataset.state, 'unknown');
-    // §6.4：行内正文 ≤12 字、超出省略，完整文案进 tooltip（renderAlertLine 的 ALERT_MAX_CHARS）
+    // §6.4：行内正文整句写入、放不下时由 CSS 按宽度省略（IR-F-12 起不再 JS 硬截 12 字），完整文案进 tooltip
     const full = ZH['overlay.playTimelineTruncated']!;
-    assert.ok(full.length > 12, '这条文案本身超过 12 字，行内必然省略');
-    const inline = `${full.slice(0, 12)}…`;
+    const inline = full;
     assert.equal(line?.querySelector('.txt')?.textContent, inline);
     assert.equal(line?.getAttribute('data-tip'), full, '完整文案在 tooltip 里');
 

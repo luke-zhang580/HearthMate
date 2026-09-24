@@ -2,7 +2,7 @@
  * 悬浮层纯函数：CORE_/VAN_ 归一、链接键、meta 文案。
  */
 import { currentState } from './shared/context.js';
-import { t, fmt, fmtPlural } from './shared/i18n.js';
+import { t, tOr, fmt, fmtPlural } from './shared/i18n.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
 
 export {
@@ -47,6 +47,52 @@ export function metaSourceOf(
   return undefined;
 }
 
+/**
+ * 云统计切片值（段位 / 时间窗 / 战棋分段）→ 文案键（IR-G1c-03）。
+ * 值域 = 设置页三个下拉（shared/settingsMeta 的 constructedRank / constructedTime / bgTimeSlice）+
+ * 战棋分段 mmr-100 + 竞技场时间窗；键写成字面（i18n 审计按静态引用计数，不另登记动态族）。
+ * 表里没有的值原样回显——总比一片空白说得出更多。
+ */
+const CLOUD_SLICE_I18N: Readonly<Record<string, string>> = {
+  'legend-diamond': 'slice.legend-diamond',
+  legend: 'slice.legend',
+  diamond: 'rank.diamond',
+  platinum: 'rank.platinum',
+  gold: 'rank.gold',
+  silver: 'rank.silver',
+  bronze: 'rank.bronze',
+  'last-patch': 'slice.last-patch',
+  'past-seven': 'slice.past-seven',
+  'past-three': 'slice.past-three',
+  'current-season': 'slice.current-season',
+  'past-3': 'slice.past-3',
+  'past-7': 'slice.past-7',
+  'past-20': 'slice.past-20',
+  'mmr-100': 'slice.mmr-100',
+};
+
+/** 构筑格式 slug → 与主窗同一组 ft.* 文案 */
+const CLOUD_FORMAT_I18N: Readonly<Record<string, string>> = {
+  standard: 'ft.FT_STANDARD',
+  wild: 'ft.FT_WILD',
+  classic: 'ft.FT_CLASSIC',
+  twist: 'ft.FT_TWIST',
+};
+
+/** 云统计切片的展示名（tooltip 里的段位 / 时间窗 / 分段），此前原样上屏 slug（IR-G1c-03） */
+export function cloudSliceLabel(value: string | undefined): string {
+  if (!value) return '';
+  const key = Object.hasOwn(CLOUD_SLICE_I18N, value) ? CLOUD_SLICE_I18N[value] : undefined;
+  return key ? tOr(key, value) : value;
+}
+
+/** 云统计构筑格式的展示名（standard → 标准） */
+export function cloudFormatLabel(value: string | undefined): string {
+  if (!value) return '';
+  const key = Object.hasOwn(CLOUD_FORMAT_I18N, value) ? CLOUD_FORMAT_I18N[value] : undefined;
+  return key ? tOr(key, value) : value;
+}
+
 function constructedSliceSuffix(
   source: NonNullable<NonNullable<AppState['cloud']>['constructed']>,
 ): string {
@@ -84,9 +130,9 @@ export function metaSampleSuffix(
       archetype: source.archetypeName,
       matched: source.matchedCards ?? 0,
       slice,
-      format: source.format,
-      rank: source.rank,
-      time: source.time,
+      format: cloudFormatLabel(source.format),
+      rank: cloudSliceLabel(source.rank),
+      time: cloudSliceLabel(source.time),
       updated,
       fetched,
     })}`;
@@ -94,9 +140,9 @@ export function metaSampleSuffix(
   return `\n${fmt('meta.cloudSource', {
     source: source.source,
     slice,
-    format: source.format,
-    rank: source.rank,
-    time: source.time,
+    format: cloudFormatLabel(source.format),
+    rank: cloudSliceLabel(source.rank),
+    time: cloudSliceLabel(source.time),
     updated,
     fetched,
   })}`;

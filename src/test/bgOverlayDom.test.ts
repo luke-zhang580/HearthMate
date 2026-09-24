@@ -99,7 +99,7 @@ async function setup(
   return { main, setState: (next) => (current = { ...current, bg: next }) };
 }
 
-test('悬浮层战棋主区：金币只变数字时原位 patch，不重建英雄行（§4.4）', async () => {
+test('悬浮层战棋主区：血线只变数字时原位 patch，不重建英雄行；金币已不在主区（§4.4 / D2-30 #4）', async () => {
   await withDom(SHELL, async (ctx) => {
     const bg = makeBg();
     const { main, setState } = await setup(ctx, bg);
@@ -107,37 +107,38 @@ test('悬浮层战棋主区：金币只变数字时原位 patch，不重建英�
 
     const body = ctx.byId('bg-main');
     const heroRowBefore = body.querySelector('.bg-hero-row');
-    const goldRow = body.querySelector('.bg-gold-row');
     assert.ok(heroRowBefore, '前置：英雄行已渲染');
-    assert.ok(goldRow, '前置：金币行带稳定类名，patch 才找得到宿主');
-    assert.equal(goldRow!.textContent, '金币 3');
-    assert.equal(body.querySelectorAll('.bg-hp-curve .bg-hp-col').length, 2, '前置：血线两根柱');
+    // D2-30 #4：金币进头部 #bg-sub 胶囊（renderBgSub），主区不再有金币行
+    assert.equal(body.querySelector('.bg-gold-row'), null, '主区仍有金币行');
+    assert.ok(!(body.textContent ?? '').includes('金币 3'), '金币仍画在主区');
+    assert.equal(
+      body.querySelectorAll('.bg-hp-curve svg polyline.me').length,
+      1,
+      '前置：血线是一条我方折线',
+    );
 
     const next = makeBg({ gold: 7, goldNext: 9, hpCurve: [{ turn: 1, mine: 40 }] });
     setState(next);
     assert.equal(main.patchBgMainValues(next), true, 'patch 必须成立');
-    assert.equal(body.querySelector('.bg-gold-row')!.textContent, '金币 7 · 下回合 9');
-    assert.equal(
-      body.querySelectorAll('.bg-hp-curve .bg-hp-col').length,
-      1,
-      '血线那一行子节点按新数据重建',
-    );
+    const points = body.querySelector('.bg-hp-curve svg polyline.me')?.getAttribute('points') ?? '';
+    // 只剩一个点：画成贯穿画布的一小段横线（单点 polyline 不可见）
+    assert.equal(points.trim().split(/\s+/).length, 2, `血线那一行按新数据重建：${points}`);
     assert.equal(
       body.querySelector('.bg-hero-row'),
       heroRowBefore,
-      '英雄行必须是同一个节点——金币变一下整建英雄列表正是本次要修的问题',
+      '英雄行必须是同一个节点——金币变一下整建英雄列表正是 §4.4 要修的问题',
     );
   });
 });
 
-test('悬浮层战棋主区：数值行出现 / 消失属于结构变化，patch 拒绝并交回整建', async () => {
+test('悬浮层战棋主区：血线出现 / 消失属于结构变化，patch 拒绝并交回整建；金币有无与主区无关', async () => {
   await withDom(SHELL, async (ctx) => {
     const bg = makeBg();
     const { main } = await setup(ctx, bg);
     main.renderBgMain(bg);
-    // 金币消失：宿主还在但数据没了 → patch 不成立，调用方会整建
-    assert.equal(main.patchBgMainValues(makeBg({ gold: undefined })), false);
-    // 血线消失同理
+    // 金币消失：D2-30 #4 起主区不画金币，patch 照常成立
+    assert.equal(main.patchBgMainValues(makeBg({ gold: undefined })), true);
+    // 血线消失：宿主还在但数据没了 → patch 不成立，调用方会整建
     assert.equal(main.patchBgMainValues(makeBg({ hpCurve: [] })), false);
   });
 });
@@ -192,7 +193,7 @@ test('D-5 / F2-11：「上次战斗」只剩阵容回看，旧宿主带来的 si
   });
 });
 
-test('IR-F-10：环境区的金币行与对手 MMR 行挂可折行的文本行类，不再被 .bg-chip 的 nowrap 硬裁', async () => {
+test('IR-F-10：对手 MMR 行挂可折行的文本行类，不再被 .bg-chip 的 nowrap 硬裁；金币行已移出环境区（D2-30 #4）', async () => {
   await withDom(SHELL, async (ctx) => {
     const bg = makeBg({
       gold: 7,
@@ -212,13 +213,12 @@ test('IR-F-10：环境区的金币行与对手 MMR 行挂可折行的文本行�
     main.renderBgMain(bg);
     const env = ctx.document.querySelector('#bg-main .bg-env');
     assert.ok(env, '前置：环境区已渲染');
-    const gold = env!.querySelector('.bg-gold-row');
-    assert.ok(gold, '前置：金币行已渲染');
-    assert.ok(gold!.classList.contains('bg-env-text'), '金币行是纯文本，须可折行（.bg-env-text）');
+    assert.equal(env!.querySelector('.bg-gold-row'), null, '金币行应移到头部胶囊（D2-30 #4）');
+    assert.ok(!(env!.textContent ?? '').includes('金币 7'), '环境区仍有金币');
     const mmr = [...env!.children].find((el) => (el.textContent ?? '').includes('6500'));
     assert.ok(mmr, '前置：对手 MMR 行已渲染');
     assert.ok(mmr!.classList.contains('bg-env-text'), '对手 MMR 行是纯文本，须可折行');
-    // 数值 patch 仍按金币行的稳定类名找宿主（折行类不能顶掉 .bg-gold-row）
+    // 金币变化不影响主区：数值 patch 照常成立
     assert.equal(main.patchBgMainValues(makeBg({ ...bg, gold: 8 })), true);
   });
 });

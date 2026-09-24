@@ -23,10 +23,15 @@
 import { currentState as liveState } from './shared/context.js';
 
 import { contentFp } from './shared/schedule.js';
-import { buildCardRow, type CardRowStyle } from './shared/cardRow.js';
-import { addMarks } from './overlayConstructed/ui.js';
-import { setTip } from './ui/tip.js';
-import { fmt, fmtOr, t, tOr } from './shared/i18n.js';
+import { buildCardRow } from './shared/cardRow.js';
+import { OVERLAY_ROW_STYLE } from './overlayConstructed/ui.js';
+import {
+  buildSecretCandidateRow,
+  buildSecretKnownRow,
+  secretCandidatesFpSlice,
+  type SecretRowDeps,
+} from './overlayConstructed/secretRows.js';
+import { fmt } from './shared/i18n.js';
 import { secretPossibleCount, sortSecretCandidates } from '../../shared/overlay.js';
 import type { SecretVM } from '../../shared/contract/index.js';
 
@@ -62,81 +67,25 @@ export function initOverlayBoard(h: OverlayBoardHost): void {
   host = h;
 }
 
-/**
- * 给候选行挂交互。`excludable=false`（身份已确认的行）只给右键大图：
- * 「已经知道是什么」和「猜哪个」不是一回事，让人能把事实点掉只会制造误操作。
- */
-function bindSecretRow(row: HTMLElement, cardId: string, excludable: boolean): void {
-  const h = host;
-  if (!h) return;
-  row.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    h.showCardPop(cardId, row);
-  });
-  if (!excludable) return;
-  h.makeKeyboardClickable(row);
-  row.addEventListener('click', (e) => {
-    e.stopPropagation();
-    // 乐观更新：点击即本地切换排除态，state 回推后以主进程结果为准重建
-    row.classList.toggle('excluded');
-    h.toggleSecret(cardId).catch(() => {
-      // IPC 失败不会有 state 回推：回滚，避免显示与主进程排除态背离
-      row.classList.toggle('excluded');
-    });
-  });
-}
-
-/** 与 overlay.ts 的 ROW_STYLE 同口径（那份未导出）；奥秘候选无品质字段，title 实际不触发 */
-const ROW_STYLE: CardRowStyle = {
-  rowClass: 'row',
-  premiumNameTitle: (name, quality) =>
-    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
-};
-
 /** 内容指纹：每次 state 回推都会被调用，内容没变就不重建（卡图背景不必重设） */
 const lastFp = { secrets: '' };
 
 /**
- * 候选行：骨架复用 `.row.secret-row`，已排除走 buildCardRow 现成的 `excluded`
- * ——`.row.secret-row.excluded`（压暗 + 灰度 + 删除线）在 overlay.css / tokens.css 里
- * 都没有 `.panel` 限定，浮窗里直接就能用，不必另造一套同义类名。
+ * 行构建与交互单源 overlayConstructed/secretRows（IR-F-21：与专家模式面板里的奥秘助手同一套——
+ * 触发 chip / 仅手动 / 条件型 / 行说明）。浮窗这边多一个右键大图：它不在悬停委托容器里。
+ * 未注入宿主时只渲染不交互（独立面板窗不渲染本浮窗）。
  */
-/**
- * 候选行的解释（锁定穿透下按住 Alt 可见）：会被哪些我方动作检验、是不是条件型、
- * 以及已排除时是谁排的。文案与专家模式面板里那份 secretSection 逐条同源
- * （同一批 i18n 键，不另起一套说法）。
- */
-function secretRowTip(c: SecretVM['candidates'][number]): string {
-  const bits: string[] = [];
-  if (c.manualOnly) {
-    bits.push(t('overlay.secretManualOnly'));
-  } else {
-    const names = (c.triggers ?? []).map((tr) => tOr(`secretTrig.${tr}`, tr));
-    if (names.length) bits.push(fmt('overlay.secretTrigHint', { list: names.join(' / ') }));
-    if (c.conditional) bits.push(t('overlay.secretConditional'));
-  }
-  if (!c.possible) {
-    bits.push(c.manual ? t('overlay.secretManualExcluded') : t('overlay.secretAutoExcluded'));
-  }
-  bits.push(t('overlay.secretHint'));
-  return bits.join(' · ');
-}
-
-function buildSecretRow(c: SecretVM['candidates'][number]): HTMLElement {
-  const row = buildCardRow(ROW_STYLE, {
-    cost: c.cost,
-    name: c.name,
-    right: '',
-    cardId: c.cardId,
-    excluded: !c.possible,
-  });
-  row.classList.add('secret-row');
-  // 手动排除与自动排除表现不同（CSS 给 .manual 的名字后缀一个 ↺）：谁排的必须能看出来
-  if (c.manual) row.classList.add('manual');
-  setTip(row, secretRowTip(c));
-  bindSecretRow(row, c.cardId, true);
-  return row;
+function secretRowDeps(): SecretRowDeps {
+  const h = host;
+  const mkRow = (opts: Parameters<SecretRowDeps['mkRow']>[0]): HTMLElement =>
+    buildCardRow(OVERLAY_ROW_STYLE, opts);
+  if (!h) return { mkRow };
+  return {
+    mkRow,
+    toggleSecret: (cardId) => h.toggleSecret(cardId),
+    makeKeyboardClickable: (el) => h.makeKeyboardClickable(el),
+    showCardPop: (cardId, anchor) => h.showCardPop(cardId, anchor),
+  };
 }
 
 /**
@@ -173,29 +122,20 @@ export function renderSecretCandidates(sec: SecretVM | null, on: boolean): void 
     lang: liveState()?.lang,
     count: sec?.count,
     known: known.map((k) => [k.cardId, k.name, k.cost]),
-    candidates: candidates.map((c) => [c.cardId, c.name, c.cost, c.possible, c.manual]),
+    // 触发 / 条件 / 仅手动也进指纹（IR-F-21）：行上画了它们，漏了就冻在旧内容上
+    candidates: secretCandidatesFpSlice(candidates),
   });
   if (fp === lastFp.secrets) return;
   lastFp.secrets = fp;
 
+  const deps = secretRowDeps();
   const rows: HTMLElement[] = [];
   // 身份已确认的（我方奥秘被偷等）排在最前：它们是事实，不参与「还剩谁」的猜测
-  for (const k of known) {
-    const row = buildCardRow(ROW_STYLE, {
-      cost: k.cost,
-      name: k.name,
-      right: '',
-      cardId: k.cardId,
-    });
-    row.classList.add('secret-row', 'secret-known');
-    addMarks(row, ['i-ok-f']);
-    bindSecretRow(row, k.cardId, false);
-    rows.push(row);
-  }
+  for (const k of known) rows.push(buildSecretKnownRow(k, deps));
   // 仍可能的在前、已排除沉底压暗（sortSecretCandidates，与专家面板里那份同一个函数）。
   // 「位置是锚点」这条理由只在「排除几张就到头」时成立：浮窗一屏放不下十几张候选，
   // 把已排除的留在中间等于让人在可滚动列表里绕过一堆删除线去找还剩谁。
-  for (const c of sortSecretCandidates(candidates)) rows.push(buildSecretRow(c));
+  for (const c of sortSecretCandidates(candidates)) rows.push(buildSecretCandidateRow(c, deps));
 
   const list = document.createElement('div');
   list.className = SECRET_LIST_CLASS;

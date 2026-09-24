@@ -16,8 +16,11 @@ export interface OverlayBgHost {
 }
 
 export let host: OverlayBgHost;
-/** bg = 结构指纹（整建），bgValues = 数值指纹（原位 patch），bgPool = 随从池独立指纹 */
-export const lastBgFp = { bg: '', bgValues: '', bgPool: '' };
+/**
+ * bg = 结构指纹（整建），bgValues = 数值指纹（原位 patch），bgPool = 随从池独立指纹，
+ * bgSub = 头部「回合 · 酒馆 · 金币」胶囊行（D2-30 #4，每帧跑、只在文案变了时重写）
+ */
+export const lastBgFp = { bg: '', bgValues: '', bgPool: '', bgSub: '' };
 export const bgPoolTiles = makeTileLazyLoader();
 
 export function setHost(h: OverlayBgHost): void {

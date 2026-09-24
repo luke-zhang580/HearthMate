@@ -137,7 +137,9 @@ test('IR-F-10：战棋环境区单列排布；金币 / MMR 纯文本行可折行
   assert.match(text, /height: auto;/);
   assert.match(text, /overflow-wrap: anywhere;/);
   const ts = read('src/renderer/src/overlayBg/main.ts');
-  assert.match(ts, /bg-gold-row bg-env-text/, '金币行没挂 .bg-env-text');
+  // 金币行 D2-30 #4 起移到头部胶囊（环境区不再有它）；MMR 行仍是整串文本，须挂 .bg-env-text
+  assert.doesNotMatch(ts, /bg-gold-row/, '环境区仍在造金币行');
+  assert.match(ts, /'bg-chip bg-env-races bg-env-text'/, '对手 MMR 行没挂 .bg-env-text');
 });
 
 test('UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的文字光晕走 --hm-text-halo（深浅两套）', () => {

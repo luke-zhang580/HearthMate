@@ -272,6 +272,8 @@ test('战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两
         anomaly: { cardId: 'ANOMALY', name: '异常' },
         myTrinkets: [{ cardId: 'TRINKET', name: '饰品' }],
         availableRaces: ['BEAST', 'MURLOC'],
+        // 金币 D2-30 #4 起在头部胶囊（不占环境区一行）：补一行「差一张三连」保持扫描面 ≥4 项
+        triplesNear: [{ cardId: 'TRIPLE', name: '三连随从' }],
       };
       const ctx = await importRenderer<ContextModule>('shared/context.js');
       ctx.initSharedState(() => ({
