@@ -1258,6 +1258,10 @@ pub struct WindowRecovery {
     overlay_created: bool,
     /// 崩溃风暴的日志只打一次，别每 150 ms 刷屏
     storm_logged: bool,
+    /// 主窗渲染进程失败后的 reload 闸门（IR2-D-01：与补建同一套防抖 / 60 s 至多 5 次）
+    main_reload_gate: LostWindowRebuildGate,
+    /// 主窗崩溃风暴只告警一次（弹框 + error 日志）
+    main_storm_announced: bool,
 }
 
 /// 补建闸门拒绝时的理由（日志用）。
@@ -1367,8 +1371,163 @@ impl WindowRecovery {
     pub fn cancel_all(&mut self) {
         self.overlay_gate.cancel_pending();
         self.panel_gate.cancel_pending();
+        self.main_reload_gate.cancel_pending();
         self.panels_pending.clear();
     }
+
+    /// 主窗渲染进程失败（IR2-D-01）：要不要 reload、多久之后。风暴（60 s 内已 reload 5 次）时停手，
+    /// 并且只在这一轮风暴的第一次要求告警。
+    pub fn on_main_render_failed(&mut self, is_quitting: bool, now_ms: i64) -> RenderFailurePlan {
+        if is_quitting {
+            return RenderFailurePlan::Skip(SKIP_QUITTING);
+        }
+        match self.main_reload_gate.request(now_ms) {
+            RebuildDecision::Schedule(ms) => {
+                self.main_storm_announced = false;
+                RenderFailurePlan::ReloadMain(ms)
+            }
+            RebuildDecision::AlreadyPending => RenderFailurePlan::AlreadyPending,
+            RebuildDecision::Suppressed => RenderFailurePlan::Storm {
+                announce: !std::mem::replace(&mut self.main_storm_announced, true),
+            },
+        }
+    }
+
+    /// 主窗 reload 的防抖定时器到点：记一次尝试。
+    pub fn fire_main_reload(&mut self) {
+        self.main_reload_gate.fire();
+    }
+}
+
+/* ─────────────────────── WebView2 渲染进程失败（IR2-D-01） ─────────────────────── */
+
+/// `COREWEBVIEW2_PROCESS_FAILED_KIND` 的取值（WebView2 SDK；与 `webview2-com-sys` 同值）。
+pub mod process_failed_kind {
+    pub const BROWSER_PROCESS_EXITED: i32 = 0;
+    pub const RENDER_PROCESS_EXITED: i32 = 1;
+    pub const RENDER_PROCESS_UNRESPONSIVE: i32 = 2;
+    pub const FRAME_RENDER_PROCESS_EXITED: i32 = 3;
+    pub const UTILITY_PROCESS_EXITED: i32 = 4;
+    pub const SANDBOX_HELPER_PROCESS_EXITED: i32 = 5;
+    pub const GPU_PROCESS_EXITED: i32 = 6;
+    pub const PPAPI_PLUGIN_PROCESS_EXITED: i32 = 7;
+    pub const PPAPI_BROKER_PROCESS_EXITED: i32 = 8;
+    pub const UNKNOWN_PROCESS_EXITED: i32 = 9;
+}
+
+/// 一次 `ProcessFailed` 事件带来的取证信息（`ICoreWebView2ProcessFailedEventArgs(2)`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenderProcessFailure {
+    /// [`process_failed_kind`]；读不到为 -1
+    pub kind: i32,
+    /// `COREWEBVIEW2_PROCESS_FAILED_REASON`（老运行时没有 Args2 时缺省）
+    pub reason: Option<i32>,
+    /// 子进程退出码（同上）
+    pub exit_code: Option<i32>,
+}
+
+impl Default for RenderProcessFailure {
+    fn default() -> Self {
+        RenderProcessFailure {
+            kind: -1,
+            reason: None,
+            exit_code: None,
+        }
+    }
+}
+
+impl RenderProcessFailure {
+    /// 日志里的种类名（与 Electron `render-process-gone` / `child-process-gone` 的取证口径对齐）。
+    #[must_use]
+    pub fn kind_name(&self) -> &'static str {
+        use process_failed_kind as k;
+        match self.kind {
+            k::BROWSER_PROCESS_EXITED => "browser-process-exited",
+            k::RENDER_PROCESS_EXITED => "render-process-exited",
+            k::RENDER_PROCESS_UNRESPONSIVE => "render-process-unresponsive",
+            k::FRAME_RENDER_PROCESS_EXITED => "frame-render-process-exited",
+            k::UTILITY_PROCESS_EXITED => "utility-process-exited",
+            k::SANDBOX_HELPER_PROCESS_EXITED => "sandbox-helper-process-exited",
+            k::GPU_PROCESS_EXITED => "gpu-process-exited",
+            k::PPAPI_PLUGIN_PROCESS_EXITED => "ppapi-plugin-process-exited",
+            k::PPAPI_BROKER_PROCESS_EXITED => "ppapi-broker-process-exited",
+            k::UNKNOWN_PROCESS_EXITED => "unknown-process-exited",
+            _ => "unreadable",
+        }
+    }
+
+    /// 日志里的原因名（`COREWEBVIEW2_PROCESS_FAILED_REASON`）。
+    #[must_use]
+    pub fn reason_name(&self) -> &'static str {
+        match self.reason {
+            None => "n/a",
+            Some(0) => "unexpected",
+            Some(1) => "unresponsive",
+            Some(2) => "terminated",
+            Some(3) => "crashed",
+            Some(4) => "launch-failed",
+            Some(5) => "out-of-memory",
+            Some(6) => "profile-deleted",
+            Some(_) => "other",
+        }
+    }
+}
+
+/// 渲染进程失败之后怎么办（IR2-D-01）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderFailurePlan {
+    /// 主窗：`ms` 后 reload（防抖 + 60 s 内至多 5 次）
+    ReloadMain(u64),
+    /// 悬浮层 / 独立面板：销毁这扇窗（不记「我方销毁」），随后的 `Destroyed` 走 AR-10 补建闸门，
+    /// 同样防抖、限流
+    Rebuild(LostWindow),
+    /// 主窗 reload 已经排上了
+    AlreadyPending,
+    /// 主窗崩溃风暴：不再 reload；`announce` 为真时告警一次（error 日志 + 原生错误框）
+    Storm { announce: bool },
+    /// 不处理（附理由，进日志）
+    Skip(&'static str),
+}
+
+/// WebView2 会自己重启的子进程（GPU / 工具 / 沙箱辅助 / 插件）：页面不受影响，只记日志。
+pub const SKIP_SELF_HEALING: &str = "WebView2 会自行重启这个子进程，页面不受影响";
+/// 渲染进程「未响应」：可能只是一时繁忙，先观望（Electron 版的 `render-process-gone` 同样不含未响应）。
+pub const SKIP_UNRESPONSIVE: &str = "渲染进程未响应，先观望（真正退出时另有事件）";
+/// 不是本应用登记的窗口。
+pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
+
+/// [`RenderFailurePlan`] 的判定（纯状态机，IR2-D-01）。
+///
+/// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
+/// （崩溃 / 被杀 / OOM）需要恢复：主窗 reload，悬浮层 / 面板销毁后补建。退出中一律不动。
+pub fn render_failure_plan(
+    label: &str,
+    failure: &RenderProcessFailure,
+    is_quitting: bool,
+    recovery: &mut WindowRecovery,
+    now_ms: i64,
+) -> RenderFailurePlan {
+    use process_failed_kind as k;
+    match failure.kind {
+        k::BROWSER_PROCESS_EXITED | k::RENDER_PROCESS_EXITED => {}
+        k::RENDER_PROCESS_UNRESPONSIVE => return RenderFailurePlan::Skip(SKIP_UNRESPONSIVE),
+        _ => return RenderFailurePlan::Skip(SKIP_SELF_HEALING),
+    }
+    if is_quitting {
+        return RenderFailurePlan::Skip(SKIP_QUITTING);
+    }
+    if label == crate::windows::MAIN_LABEL {
+        return recovery.on_main_render_failed(false, now_ms);
+    }
+    if label == crate::windows::OVERLAY_LABEL {
+        return RenderFailurePlan::Rebuild(LostWindow::Overlay);
+    }
+    EXTRA_PANELS
+        .into_iter()
+        .find(|p| p.label() == label)
+        .map_or(RenderFailurePlan::Skip(SKIP_UNKNOWN_WINDOW), |p| {
+            RenderFailurePlan::Rebuild(LostWindow::Panel(p))
+        })
 }
 
 #[cfg(test)]
@@ -2385,5 +2544,108 @@ mod tests {
         assert!(!lost_window_rebuild_allowed(false, true, false, true));
         assert!(!lost_window_rebuild_allowed(false, false, true, true));
         assert!(!lost_window_rebuild_allowed(false, false, false, false));
+    }
+
+    /// IR2-D-01：伪造 `ProcessFailed` 事件——主窗走 reload（防抖、60 s 内至多 5 次，超限停手且只告警
+    /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动。
+    #[test]
+    fn render_process_failures_reload_main_rebuild_overlays_and_stop_on_storm() {
+        use super::{
+            process_failed_kind as k, render_failure_plan, LostWindow, RenderFailurePlan as P,
+            RenderProcessFailure, WindowRecovery, SKIP_QUITTING, SKIP_SELF_HEALING,
+            SKIP_UNKNOWN_WINDOW, SKIP_UNRESPONSIVE,
+        };
+        let crash = RenderProcessFailure {
+            kind: k::RENDER_PROCESS_EXITED,
+            reason: Some(3),
+            exit_code: Some(-1_073_741_819),
+        };
+        let mut rec = WindowRecovery::new();
+        let plan = |label: &str,
+                    f: &RenderProcessFailure,
+                    quitting: bool,
+                    now: i64,
+                    rec: &mut WindowRecovery| {
+            render_failure_plan(label, f, quitting, rec, now)
+        };
+        assert_eq!(
+            plan("overlay", &crash, false, 1_000, &mut rec),
+            P::Rebuild(LostWindow::Overlay)
+        );
+        assert_eq!(
+            plan("panel-deck", &crash, false, 1_000, &mut rec),
+            P::Rebuild(LostWindow::Panel(ExtraPanel::Deck))
+        );
+        assert_eq!(
+            plan("devtools", &crash, false, 1_000, &mut rec),
+            P::Skip(SKIP_UNKNOWN_WINDOW)
+        );
+        // 主窗：第一次排 reload，未到点前再报只算同一次
+        assert_eq!(
+            plan("main", &crash, false, 1_000, &mut rec),
+            P::ReloadMain(400)
+        );
+        assert_eq!(
+            plan("main", &crash, false, 1_100, &mut rec),
+            P::AlreadyPending
+        );
+        rec.fire_main_reload();
+        // 60 s 内共 5 次 reload
+        for i in 0..4 {
+            assert_eq!(
+                plan("main", &crash, false, 2_000 + i, &mut rec),
+                P::ReloadMain(400),
+                "第 {} 次",
+                i + 2
+            );
+            rec.fire_main_reload();
+        }
+        // 第 6 次：风暴，停手并告警一次
+        assert_eq!(
+            plan("main", &crash, false, 3_000, &mut rec),
+            P::Storm { announce: true }
+        );
+        assert_eq!(
+            plan("main", &crash, false, 3_500, &mut rec),
+            P::Storm { announce: false },
+            "同一轮风暴只告警一次"
+        );
+        // 时间窗过去：恢复 reload
+        assert_eq!(
+            plan("main", &crash, false, 70_000, &mut rec),
+            P::ReloadMain(400)
+        );
+        // 浏览器进程退出（整个环境没了）同样恢复
+        let browser = RenderProcessFailure {
+            kind: k::BROWSER_PROCESS_EXITED,
+            ..crash
+        };
+        assert_eq!(
+            plan("panel-bg", &browser, false, 70_000, &mut rec),
+            P::Rebuild(LostWindow::Panel(ExtraPanel::Bg))
+        );
+        // 不恢复的几种
+        for (kind, why) in [
+            (k::GPU_PROCESS_EXITED, SKIP_SELF_HEALING),
+            (k::UTILITY_PROCESS_EXITED, SKIP_SELF_HEALING),
+            (k::FRAME_RENDER_PROCESS_EXITED, SKIP_SELF_HEALING),
+            (k::RENDER_PROCESS_UNRESPONSIVE, SKIP_UNRESPONSIVE),
+            (-1, SKIP_SELF_HEALING),
+        ] {
+            let f = RenderProcessFailure { kind, ..crash };
+            assert_eq!(
+                plan("overlay", &f, false, 80_000, &mut rec),
+                P::Skip(why),
+                "kind={kind}"
+            );
+        }
+        assert_eq!(
+            plan("overlay", &crash, true, 80_000, &mut rec),
+            P::Skip(SKIP_QUITTING),
+            "退出中不补建"
+        );
+        assert_eq!(crash.kind_name(), "render-process-exited");
+        assert_eq!(crash.reason_name(), "crashed");
+        assert_eq!(RenderProcessFailure::default().kind_name(), "unreadable");
     }
 }

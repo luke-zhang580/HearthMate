@@ -544,6 +544,8 @@ pub fn attach_main_window(app: &AppHandle) {
         tracing::error!("[windows] 主窗不存在，tauri.conf.json 的 app.windows 被改坏了？");
         return;
     };
+    // WebView2 渲染进程挂了之后的恢复（IR2-D-01）：主窗 reload
+    attach_process_failed_watch(&win);
     let handle = app.clone();
     // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
     win.on_window_event(move |event| {
@@ -697,6 +699,8 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
+    // 渲染进程挂了之后销毁重建（IR2-D-01）
+    attach_process_failed_watch(&win);
     Ok(())
 }
 
@@ -765,6 +769,8 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
         .note_created(crate::policy::LostWindow::Panel(panel));
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
+    // 渲染进程挂了之后销毁重建（IR2-D-01）
+    attach_process_failed_watch(&win);
     Ok(())
 }
 
@@ -881,6 +887,198 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
             _ => {}
         });
     });
+}
+
+/// 给一扇 webview 挂 WebView2 的 `ProcessFailed`（IR2-D-01）。
+///
+/// 渲染进程崩溃 / 被杀 / OOM、或整个 WebView2 浏览器进程退出时，Tauri 窗口本身**不销毁**——
+/// 不会有 `Destroyed`，AR-10 的补建闸门永远不触发，窗口白屏或冻结在最后一帧直到重启，日志里也
+/// 没有记录。这里接住事件，交给 [`on_render_process_failed`]。`with_webview` 的闭包在主线程上跑
+/// （COM 调用都要在 UI 线程）；挂不上只记日志（老 WebView2 运行时 / 窗口正在销毁）。
+#[cfg(windows)]
+fn attach_process_failed_watch(win: &WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2ProcessFailedEventArgs,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+
+    let handle = win.app_handle().clone();
+    let label = win.label().to_string();
+    let attached = win.with_webview(move |webview| {
+        // SAFETY: controller 来自 Tauri 在主线程上交给本闭包的存活 webview；CoreWebView2 只取回
+        // 一个带引用计数的接口指针，失败时返回 Err（不解引用空指针）。
+        let core = match unsafe { webview.controller().CoreWebView2() } {
+            Ok(core) => core,
+            Err(e) => {
+                tracing::warn!(
+                    "[process] {label} 取不到 CoreWebView2，渲染进程失败将无法恢复：{e}"
+                );
+                return;
+            }
+        };
+        let who = label.clone();
+        let handler = ProcessFailedEventHandler::create(Box::new(
+            move |_sender: Option<ICoreWebView2>,
+                  args: Option<ICoreWebView2ProcessFailedEventArgs>|
+                  -> windows_core::Result<()> {
+                let failure = args.as_ref().map(read_process_failure).unwrap_or_default();
+                crate::supervise::guard_main("WebView2 ProcessFailed", || {
+                    on_render_process_failed(&handle, &who, failure);
+                });
+                Ok(())
+            },
+        ));
+        let mut token = 0_i64;
+        // SAFETY: core 是上面取到的存活接口；handler 是刚建好的 COM 事件处理器（add_ProcessFailed
+        // 自己 AddRef 一份，事件随 webview 一起释放）；token 是本栈帧上的出参。
+        if let Err(e) = unsafe { core.add_ProcessFailed(&handler, &mut token) } {
+            tracing::warn!("[process] {label} 挂 ProcessFailed 失败：{e}");
+        }
+    });
+    if let Err(e) = attached {
+        tracing::warn!("[process] 挂 ProcessFailed 失败：{e}");
+    }
+}
+
+/// 非 Windows（WebKitGTK）没有 WebView2 的 `ProcessFailed`：不挂。
+#[cfg(not(windows))]
+fn attach_process_failed_watch(win: &WebviewWindow) {
+    let _ = win;
+}
+
+/// 读 `ProcessFailed` 的取证信息：种类（基础接口），原因与退出码（`Args2`，老运行时没有就缺省）。
+#[cfg(windows)]
+fn read_process_failure(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
+) -> crate::policy::RenderProcessFailure {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_REASON,
+    };
+    use windows_core::Interface as _;
+
+    let mut raw_kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+    // SAFETY: args 是 WebView2 交给回调、回调期间存活的接口；raw_kind 是本栈帧上的出参。
+    let kind = match unsafe { args.ProcessFailedKind(&mut raw_kind) } {
+        Ok(()) => raw_kind.0,
+        Err(_) => -1,
+    };
+    let (reason, exit_code) = match args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+        Ok(args2) => {
+            let mut raw_reason = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+            let mut raw_code = 0_i32;
+            // SAFETY: args2 由 QueryInterface 成功得到、回调期间存活；出参在本栈帧上。
+            let reason = unsafe { args2.Reason(&mut raw_reason) }
+                .ok()
+                .map(|()| raw_reason.0);
+            // SAFETY: 同上。
+            let exit_code = unsafe { args2.ExitCode(&mut raw_code) }
+                .ok()
+                .map(|()| raw_code);
+            (reason, exit_code)
+        }
+        Err(_) => (None, None),
+    };
+    crate::policy::RenderProcessFailure {
+        kind,
+        reason,
+        exit_code,
+    }
+}
+
+/// WebView2 渲染进程失败一次（IR2-D-01）：先落取证日志，再按窗口类别恢复
+/// （[`crate::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
+/// 补建闸门重建，崩溃风暴时停手并告警一次。
+///
+/// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
+pub fn on_render_process_failed<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    failure: crate::policy::RenderProcessFailure,
+) -> crate::policy::RenderFailurePlan {
+    use crate::policy::RenderFailurePlan as P;
+    tracing::error!(
+        "[process] render-process-gone window={label} kind={} reason={} exit={}",
+        failure.kind_name(),
+        failure.reason_name(),
+        failure
+            .exit_code
+            .map_or_else(|| "n/a".to_string(), |c| c.to_string()),
+    );
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return P::Skip(crate::policy::SKIP_UNKNOWN_WINDOW);
+    };
+    let quitting = ctx.with(|c| c.is_quitting);
+    let now = crate::logging::now_ms();
+    let plan = {
+        let mut recovery = ctx.recovery();
+        crate::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
+    };
+    match plan {
+        P::ReloadMain(ms) => {
+            tracing::warn!("[process] 主窗渲染进程失败，{ms} ms 后重新载入");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                ctx.recovery().fire_main_reload();
+                if ctx.with(|c| c.is_quitting) {
+                    return;
+                }
+                if let Some(w) = main_window(&handle) {
+                    if let Err(e) = w.reload() {
+                        // 浏览器进程整个没了时 reload 也救不回来：告诉用户重启
+                        tracing::error!("[process] 主窗重新载入失败：{e}");
+                        announce_main_render_failure();
+                    }
+                }
+            });
+        }
+        P::Rebuild(which) => {
+            tracing::warn!("[process] {} 渲染进程失败：销毁后补建", which.label());
+            let handle = app.clone();
+            // 不在 WebView2 的回调里销毁它自己：挪到下一拍。不记「我方销毁」，随后的 Destroyed
+            // 走 AR-10 补建闸门（400 ms 防抖、60 s 内至多 5 次）
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = handle.get_webview_window(which.label()) {
+                    let _ = w.destroy();
+                }
+            });
+        }
+        P::Storm { announce } => {
+            if announce {
+                tracing::error!("[process] 主窗渲染进程 60 s 内反复失败，不再重新载入");
+                announce_main_render_failure();
+            }
+        }
+        P::AlreadyPending => {}
+        P::Skip(reason) => tracing::info!("[process] {label} 不处理：{reason}"),
+    }
+    plan
+}
+
+/// 主窗救不回来时告诉用户（Electron 版 `announceMainLoadFailure` 的对位）：Windows 上另起线程弹
+/// 原生错误框（不占主线程），文案固定双语（此刻页面可能已死，不走渲染层 i18n）。
+fn announce_main_render_failure() {
+    let text = format!(
+        "HearthMate 的界面进程反复崩溃，已停止自动恢复。请退出后重新打开 HearthMate。\n\
+         HearthMate's UI process keeps crashing; automatic recovery has stopped. Please quit and reopen HearthMate.\n\n\
+         日志 / Logs: {}",
+        crate::paths::early_logs_dir().display()
+    );
+    #[cfg(windows)]
+    {
+        let spawned = std::thread::Builder::new()
+            .name("render-failure-dialog".to_string())
+            .spawn(move || crate::show_native_error(crate::STARTUP_FAILURE_TITLE, &text));
+        if let Err(e) = spawned {
+            tracing::warn!("[process] 弹错误框失败：{e}");
+        }
+    }
+    #[cfg(not(windows))]
+    tracing::error!("{text}");
 }
 
 /// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
@@ -1582,6 +1780,57 @@ mod tests {
         assert!(
             close.contains("CloseRequestPlan::Prevent => api.prevent_close()"),
             "悬浮层的关闭请求没有拦下：Alt+F4 会销毁悬浮层（IR2-J-02）"
+        );
+    }
+
+    /// IR2-D-01：`ProcessFailed` 的接线——悬浮层 / 主窗 / 面板建窗（或接线）时都挂上，Windows 回调
+    /// 交给 `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 不处理（伪造事件驱动，
+    /// MockRuntime 下 reload / destroy 是空实现）。状态机本身见 `policy::tests`。
+    #[test]
+    fn render_process_failure_is_wired_and_routed_by_window() {
+        use crate::policy::{process_failed_kind as k, LostWindow, RenderFailurePlan as P};
+        let src = include_str!("windows.rs");
+        for head in [
+            "pub fn attach_main_window(",
+            "pub fn create_overlay_window(",
+            "pub fn create_extra_panel_window(",
+        ] {
+            assert!(
+                fn_body(src, head).contains("attach_process_failed_watch(&win);"),
+                "{head} 没有挂 ProcessFailed（IR2-D-01）"
+            );
+        }
+        let win_impl = fn_body(src, "#[cfg(windows)]\nfn attach_process_failed_watch(");
+        assert!(win_impl.contains("core.add_ProcessFailed(&handler, &mut token)"));
+        assert!(win_impl.contains("on_render_process_failed(&handle, &who, failure)"));
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay", "panel-opp"]);
+        let crash = crate::policy::RenderProcessFailure {
+            kind: k::RENDER_PROCESS_EXITED,
+            reason: Some(3),
+            exit_code: Some(1),
+        };
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "overlay", crash),
+            P::Rebuild(LostWindow::Overlay)
+        );
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "panel-opp", crash),
+            P::Rebuild(LostWindow::Panel(ExtraPanel::Opp))
+        );
+        assert!(matches!(
+            super::on_render_process_failed(app.handle(), "main", crash),
+            P::ReloadMain(_)
+        ));
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "main", crash),
+            P::AlreadyPending
+        );
+        use tauri::Manager as _;
+        app.state::<crate::context::AppContext>()
+            .with(|c| c.is_quitting = true);
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "overlay", crash),
+            P::Skip(crate::policy::SKIP_QUITTING)
         );
     }
 

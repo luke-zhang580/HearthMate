@@ -325,9 +325,10 @@ fn report_startup_failure(detail: &str) {
     show_native_error(STARTUP_FAILURE_TITLE, &text);
 }
 
-/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。
+/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。也给渲染进程反复崩溃的告警用（IR2-D-01，
+/// 另起线程调，不占主线程）。
 #[cfg(windows)]
-fn show_native_error(title: &str, text: &str) {
+pub(crate) fn show_native_error(title: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let (title, text) = (wide(title), wide(text));
