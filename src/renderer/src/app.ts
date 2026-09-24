@@ -687,12 +687,9 @@ const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
   'st-twitch': 'set-twitch-oauth',
   'st-http-overlay': 'set-http-overlay',
   'st-http-token': 'set-http-overlay',
-  'st-mem': 'set-memory-reader',
-  'st-cloud': 'set-cloud-stats',
-  'st-related': 'set-proxy-mode',
+  // 内存读取 / 云统计 / 衍生关系 / 更新检查的失败按 warn 计、不会成为 err 行（IR2-G-02），不再登记
   'st-cards': 'set-proxy-mode',
   'st-autolaunch': 'set-autolaunch',
-  'st-update': 'set-updates',
 };
 
 /**
@@ -1236,6 +1233,51 @@ function obsRowAct(hs: AppState['hs']): KvAct | null {
   return null;
 }
 
+/**
+ * 网络行（IR2-G-02）：各路联网增强的失败合成一行。动作按成因给：衍生关系失败给【重试】
+ * （refresh-cards 顺带重拉衍生关系，IR-H-07 同一条路）；只有国服兜底不可用去兜底开关，
+ * 其余（离线快照 / 云统计 / 更新检查，多半是网络或代理）去代理设置。
+ */
+function renderNetRow(setV: StatusRowSetter): void {
+  if (!state) return;
+  const hs = state.hs;
+  const net = hs.netHealth;
+  const relErr = state.cardsDb.relatedError;
+  const relatedError = relErr
+    ? `${relErr.message}${
+        relErr.page != null
+          ? fmt('cards.relatedErrorExtra', { page: relErr.page, attempts: relErr.attempts ?? 1 })
+          : ''
+      }`
+    : undefined;
+  const cloudDegraded = cloudStatusDegraded(
+    state.settings.cloudStatsEnabled,
+    state.cloud?.degraded,
+  );
+  const onlyCn =
+    !!net?.cnFallbackError && !net.slow && !relatedError && !cloudDegraded && !hs.updateCheckError;
+  const acts: KvAct[] = [];
+  if (relatedError) acts.push({ labelKey: 'act.retry', run: runRefreshCards });
+  acts.push({
+    labelKey: 'act.goSettings',
+    run: () => deepLink('settings', onlyCn ? 'set-cn-cards-fallback' : 'set-proxy-mode'),
+  });
+  const detail = renderNetHealthRow(
+    setV,
+    { t, fmt },
+    {
+      slow: !!net?.slow,
+      cnFallbackError: net?.cnFallbackError,
+      relatedError,
+      cloudDegraded,
+      updateCheckError: hs.updateCheckError,
+    },
+    acts,
+  );
+  const v = document.getElementById('st-net');
+  if (v && detail) setTip(v, `${v.textContent ?? ''}\n${detail}`);
+}
+
 /** 字节 → MB（一位小数）：追赶进度行用 */
 function mbText(bytes: number): string {
   return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
@@ -1444,26 +1486,6 @@ function renderStatus(): void {
     });
   else setV('#st-cards', t('cards.idle'));
 
-  const relatedRow = $('#st-related-row');
-  const relErr = db.relatedError;
-  if (relErr) {
-    relatedRow.classList.remove('hidden');
-    const extra =
-      relErr.page != null
-        ? fmt('cards.relatedErrorExtra', {
-            page: relErr.page,
-            attempts: relErr.attempts ?? 1,
-          })
-        : '';
-    // IR-H-07：「重试」= 刷新卡牌数据（refresh-cards 顺带重拉衍生关系）；结论条 err 态复用它
-    setV('#st-related', fmt('cards.relatedError', { err: `${relErr.message}${extra}` }), 'err', {
-      labelKey: 'act.retry',
-      run: runRefreshCards,
-    });
-  } else {
-    relatedRow.classList.add('hidden');
-  }
-
   const obsRow = $('#st-obs-row');
   if (state.settings.obsEnabled) {
     obsRow.classList.remove('hidden');
@@ -1578,11 +1600,9 @@ function renderStatus(): void {
   if (hs.updateAvailable) {
     updateRow.classList.remove('hidden');
     setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'info');
-  } else if (hs.updateCheckError) {
-    // 检查失败不弹窗，只在状态页给出可诊断信息
-    updateRow.classList.remove('hidden');
-    setV('#st-update', t('status.updateCheckFailed'), 'err');
   } else {
+    // 检查失败并进「网络」一行按 warn 计（IR2-G-02）：后台检查失败是可忽略的联网增强，
+    // 此前按 err 计，与「未找到炉石」同级把结论条与侧栏胶囊染红
     updateRow.classList.add('hidden');
   }
 
@@ -1652,19 +1672,9 @@ function renderStatus(): void {
     DIAGNOSTICS_ACT,
   );
 
-  // 离线快照模式 / 国服官网卡库兜底不可用（WP-4F / F1-08）：出事才显示行
-  const net = hs.netHealth;
-  renderNetHealthRow(
-    setV,
-    { t, fmt },
-    net,
-    net
-      ? {
-          labelKey: 'act.goSettings',
-          run: () => deepLink('settings', net.slow ? 'set-proxy-mode' : 'set-cn-cards-fallback'),
-        }
-      : null,
-  );
+  // 网络行（WP-4F / F1-08 + IR2-G-02）：离线快照模式、国服官网卡库兜底不可用，以及衍生关系 /
+  // 云统计 / 更新检查这几项可选联网增强的失败，同类合并为一行按 warn 计；宿主原文只进悬停
+  renderNetRow(setV);
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');
@@ -1737,9 +1747,11 @@ function renderStatus(): void {
     if (!mr) {
       setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
-      // IR-H-10：宿主给的是英文诊断常量（sidecar error），正文按 i18n 说，原文进悬停
+      // IR-H-10：宿主给的是英文诊断常量（sidecar error），正文按 i18n 说，原文进悬停。
+      // 按 warn（IR2-G-02）：内存读取是可选的实验性增强，出错时记牌与战绩照常（走日志），
+      // 与「未找到炉石」「存档损坏」这类核心链路错误不同档
       const text = t('status.memReader.sidecarError');
-      setV('#st-mem', text, 'err', retryAct);
+      setV('#st-mem', text, 'warn', retryAct);
       setTip($('#st-mem'), `${text}\n${mr.error}`);
     } else if (mr.accessDenied) {
       // F2-10：权限被拒（炉石 / 战网以管理员运行、安全软件拦截）此前也说成「炉石未运行」

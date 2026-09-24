@@ -463,23 +463,35 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       h.show(baseState());
     });
 
-    await t.test('IR-H-07：衍生关系刷新失败一行不重复「衍生关系」三个字', () => {
-      h.show(
-        baseState({
-          cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
-        }),
-      );
-      const row = h.el('#st-related-row');
-      assert.equal(row.classList.contains('hidden'), false);
-      const label = (row.querySelector('.k')?.textContent ?? '').trim();
-      const value = h.text('#st-related');
-      assert.equal(label, ZH['status.related']);
-      // 修前：value 是「衍生关系刷新失败：…」，与行首的「衍生关系」标签拼在一起变成
-      // 「衍生关系：衍生关系刷新失败：…」——同一个词出现两次
-      assert.ok(!value.includes(ZH['status.related']!), `一行里 label 与 value 重复：${value}`);
-      assert.ok(value.includes('getaddrinfo ENOTFOUND'));
-      h.show(baseState());
-    });
+    await t.test(
+      'IR-H-07 + IR2-G-02：衍生关系刷新失败并进「网络」一行，正文不重复标签、系统原文只进悬停',
+      () => {
+        h.show(
+          baseState({
+            cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
+          }),
+        );
+        assert.equal(
+          h.ctx.document.getElementById('st-related-row'),
+          null,
+          '单独的衍生关系行应已并入',
+        );
+        const row = h.el('#st-net-row');
+        assert.equal(row.classList.contains('hidden'), false);
+        const label = (row.querySelector('.k')?.textContent ?? '').trim();
+        const value = h.text('#st-net');
+        assert.equal(label, ZH['status.net']);
+        assert.ok(!value.includes(label), `一行里 label 与 value 重复：${value}`);
+        assert.ok(value.includes(ZH['status.net.item.related']!), value);
+        // 修前正文直接拼宿主英文串；现在原文只进悬停
+        assert.ok(!value.includes('getaddrinfo ENOTFOUND'), value);
+        assert.ok(
+          (h.el('#st-net').getAttribute('data-tip') ?? '').includes('getaddrinfo ENOTFOUND'),
+          '宿主原文没进悬停',
+        );
+        h.show(baseState());
+      },
+    );
 
     await t.test(
       '恢复说明（F2-12）：「查看恢复说明」弹出内置说明并指向「从备份恢复」，不再叫人看 README / 跑 npm',

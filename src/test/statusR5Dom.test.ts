@@ -177,19 +177,28 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
     );
 
     await t.test(
-      'IR-H-07：衍生关系刷新失败一行带「重试」，结论条 err 态复用它（点了真的去刷新）',
+      'IR-H-07 + IR2-G-02：衍生关系刷新失败并进「网络」一行带「重试」（点了真的去刷新），按 warn 计、结论条不复述英文系统串',
       async () => {
         h.show(
           baseState({
             cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
           }),
         );
-        const rowAct = h.el('#st-related').closest('.kv')?.querySelector('.kv-act button');
-        assert.equal((rowAct?.textContent ?? '').trim(), ZH['act.retry'], '衍生关系行缺「重试」');
-        const main = heroMain(h);
-        assert.deepEqual(main.slice(0, 2).map(label), [ZH['act.retry'], ZH['act.goSettings']]);
+        const acts = [
+          ...(h.el('#st-net').closest('.kv')?.querySelectorAll('.kv-act button') ?? []),
+        ];
+        assert.deepEqual(
+          acts.map((b) => (b.textContent ?? '').trim()),
+          [ZH['act.retry'], ZH['act.goSettings']],
+          '网络行缺「重试」/「去设置」',
+        );
+        assert.ok(
+          h.el('.status-hero').classList.contains('warn'),
+          '联网增强失败不该把结论条染成 err',
+        );
+        assert.doesNotMatch(h.text('#status-hero-lead'), /getaddrinfo/);
         const before = h.bridge.argsOf('refreshCards').length;
-        main[0]!.click();
+        (acts[0] as unknown as HTMLElement).click();
         await flush();
         assert.equal(h.bridge.argsOf('refreshCards').length, before + 1, '「重试」没触发刷新');
         h.show(baseState());

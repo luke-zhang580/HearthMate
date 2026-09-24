@@ -255,6 +255,69 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
       },
     );
 
+    await t.test(
+      'IR2-G-02：一次断网（衍生关系 / 云统计 / 更新检查 + 侧车）不再记成「N 项错误」，同类合并为一行',
+      async () => {
+        // 与截图场景 err-offline 同构
+        h.show(
+          baseState({
+            hs: {
+              cloudStatsFetchedAt: undefined,
+              cloudStatsStaleAt: 1_758_300_000_000,
+              updateCheckError: 'network timeout',
+              memReader: { attached: false, error: '侧车进程未响应（握手超时 5s）' },
+            },
+            cardsDb: {
+              relatedError: {
+                message: 'getaddrinfo ENOTFOUND api.hearthstonejson.com',
+                page: 3,
+                attempts: 4,
+              },
+            },
+            cloud: { degraded: true } as never,
+          }),
+        );
+        const pill = h.el('#health-pill');
+        assert.equal(
+          pill.classList.contains('err'),
+          false,
+          `侧栏胶囊仍是 err：${h.text('#health-pill .txt')}`,
+        );
+        assert.ok(pill.classList.contains('warn'));
+        assert.ok(h.el('.status-hero').classList.contains('warn'));
+        assert.doesNotMatch(h.text('#status-hero-lead'), /getaddrinfo|ENOTFOUND|timeout/);
+        // 网络一行：三项联网增强同列一句，带【重试】（衍生关系走 refresh-cards）与【去设置】（代理）
+        const net = h.el('#st-net-row');
+        assert.equal(net.classList.contains('hidden'), false);
+        assert.ok(net.classList.contains('warn'));
+        const text = h.text('#st-net');
+        for (const key of [
+          'status.net.item.related',
+          'status.net.item.cloud',
+          'status.net.item.update',
+        ])
+          assert.ok(text.includes(ZH[key]!), `网络行没列出 ${key}：${text}`);
+        assert.doesNotMatch(text, /getaddrinfo|timeout/, '正文不带宿主英文串');
+        assert.match(h.el('#st-net').getAttribute('data-tip') ?? '', /getaddrinfo ENOTFOUND/);
+        assert.deepEqual(rowActs(h, '#st-net'), [ZH['act.retry'], ZH['act.goSettings']]);
+        // 原来各自判 err 的三行：衍生关系行并入、更新行收起、云统计行只指个去向（info，不计待处理）
+        assert.equal(h.ctx.document.getElementById('st-related-row'), null);
+        assert.ok(h.el('#st-update-row').classList.contains('hidden'));
+        assert.ok(h.el('#st-cloud-row').classList.contains('info'));
+        assert.equal(h.text('#st-cloud'), ZH['status.cloudStats.degraded']);
+        // 内存读取出错：warn 且保留【重试】
+        assert.ok(h.el('#st-mem-row').classList.contains('warn'));
+        assert.deepEqual(rowActs(h, '#st-mem'), [ZH['act.retry']]);
+        // 【去设置】落到代理那一行
+        clickRowAct(h, '#st-net', 1);
+        await flush();
+        assert.ok(h.el('#tab-settings').classList.contains('active'));
+        h.tab('status');
+        h.show(baseState());
+        assert.ok(h.el('#st-net-row').classList.contains('hidden'), '恢复后网络行收起');
+      },
+    );
+
     await flush();
   });
 });

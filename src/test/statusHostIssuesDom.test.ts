@@ -62,7 +62,8 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
       h.show(baseState({ hs: { memReader: { attached: false, error: 'sidecar error' } } }));
       const v = h.el('#st-mem');
       assert.equal(h.text('#st-mem'), ZH['status.memReader.sidecarError']);
-      assert.ok((v.closest('.kv') as unknown as HTMLElement).classList.contains('err'));
+      // IR2-G-02：内存读取是可选的实验性增强，出错按 warn 计（记牌与战绩走日志，照常）
+      assert.ok((v.closest('.kv') as unknown as HTMLElement).classList.contains('warn'));
       assert.ok(tipOf(v).includes('sidecar error'), `宿主原文没进悬停：${tipOf(v)}`);
       // 结论条复述的是本地化文案，不是宿主常量
       assert.doesNotMatch(h.text('#status-hero-lead'), /sidecar error/);
