@@ -175,6 +175,7 @@ mod tests {
                 league: Some(5),
                 stars: Some(2),
                 legend: None,
+                star_scale: None,
             }),
             ..MatchRecord::default()
         };

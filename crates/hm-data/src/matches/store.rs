@@ -2843,6 +2843,28 @@ mod tests {
         );
     }
 
+    /// IR2-C-01：补录的段位（StarLevel 45 = 钻石 6，带量程标记）写进 WAL，重开重放后原样读回；
+    /// 旧实现 sanitize 时把 stars 夹到 10（读回「青铜 1」），量程标记也会丢。
+    #[test]
+    fn sidecar_rank_keeps_star_level_and_scale_across_reopen() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("matches.json");
+        {
+            let mut store = MatchStore::open(&path, opts());
+            store.append(&rec_json(1)).expect("天梯");
+            let rank = json!({ "league": 5, "stars": 45, "starScale": 50 });
+            assert!(store
+                .patch_missing_sidecar("source:m-1", None, Some(&rank))
+                .expect("补录"));
+        }
+        let store = MatchStore::open(&path, opts());
+        let got = store.records()[0].rank.clone().expect("段位已补");
+        assert_eq!(
+            (got.league, got.stars, got.star_scale),
+            (Some(5), Some(45), Some(50))
+        );
+    }
+
     /// IR-H2-04（用户拍板：战棋拆出总胜负）：顶层 w / l / tied / total、月份、先后手与连胜只数非战棋局；
     /// 战棋前四（`result = WON`）既不算胜也不打断构筑连胜，只进 `bg` / `bgDuo`。
     /// 全部局数 = total + bg.games + bgDuo.games；日期范围仍覆盖全部筛选后的记录。

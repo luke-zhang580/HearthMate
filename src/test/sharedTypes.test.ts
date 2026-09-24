@@ -27,7 +27,8 @@ test('E-08：rank 形状单源——RankDetail / MatchRecord / matchRankScore �
   const medal: RankMedal = { league: 5, stars: 3 };
   const detail: RankDetail = { standard: medal, wild: { legend: 120 } };
   const record: Pick<MatchRecord, 'rank'> = { rank: detail.standard };
-  assert.equal(matchRankScore(record.rank), 5 * 10 - 3);
+  // IR2-C-01：非传说按 StarLevel 打分（league 是联赛 id，不参与）
+  assert.equal(matchRankScore(record.rank), 3);
   assert.equal(matchRankScore(detail.wild), MATCH_RANK_LEGEND_BASE - 120);
 });
 
@@ -73,8 +74,9 @@ test('E-14：{cardId,name,cost} 内联形状已归 CardLiteVM；ExtraWinBounds =
 });
 
 test('P2-31：传奇分数必须严格高于任何非传奇分数，且名次越小分越高', () => {
-  const leagueMax = matchRankScore({ league: 10, stars: 0 })!;
-  const leagueMin = matchRankScore({ league: 0, stars: 10 })!;
+  // 非传奇分域是 StarLevel 1–50（IR2-C-01）：钻石 1 最高、青铜 10 最低
+  const leagueMax = matchRankScore({ league: 5, stars: 50 })!;
+  const leagueMin = matchRankScore({ league: 5, stars: 1 })!;
   const legendWorst = matchRankScore({ legend: 20_000 })!;
   const legendBad = matchRankScore({ legend: 12_000 })!;
   const legendMid = matchRankScore({ legend: 9961 })!;

@@ -432,7 +432,8 @@ test('IR-E-10-r1：最近一局所在赛制不足 2 个段位点时改画上一�
         ...base,
         formatType: 'FT_STANDARD',
         ts: at(i),
-        rank: { league: 3, stars: (i % 10) + 1 },
+        // 新口径的 StarLevel 带量程标记（IR2-C-01：无标记的 stars == 10 按旧记录「不可靠」处理、不进折线）
+        rank: { league: 3, stars: (i % 10) + 1, starScale: 50 },
       });
     recs.push({ ...base, formatType: 'FT_WILD', ts: at(23), rank: { legend: 500 } });
     charts.renderMatchCharts(recs);
