@@ -12,7 +12,7 @@
 //! | `cardMatchesDeckAffect` | [`card_matches_deck_affect`] |
 //! | （无，Rust 新增） | [`entity_matches_deck_affect`] / [`HandAffectEntity`] |
 //!
-//! # 来源谓词（`gained` / `foreign` / `includeDeck`）
+//! # 来源谓词（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）
 //!
 //! TS 侧的规则只能描述卡面形态，于是「神秘访客 REV_246」这类按**来源**取牌的卡
 //! 只能在 `trackerPools.ts` 里硬编码一支分支。Rust 侧把来源提成三个可选谓词，
@@ -31,8 +31,14 @@ use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use super::pools::{card_matches_draw_pool, DrawPoolCard, DrawPoolFilter, DRAW_POOL_FILTER_KEYS};
 
 /// [`DeckAffectRule`] 自己的键（过滤器平铺进来的键见 [`DRAW_POOL_FILTER_KEYS`]）。
-pub const DECK_AFFECT_OWN_KEYS: [&str; 5] =
-    ["affect", "source", "gained", "foreign", "includeDeck"];
+pub const DECK_AFFECT_OWN_KEYS: [&str; 6] = [
+    "affect",
+    "source",
+    "gained",
+    "copiedFromOpponent",
+    "otherClass",
+    "includeDeck",
+];
 
 /// 联动来源：牌库还是手牌。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,8 +55,12 @@ pub enum DeckAffectSource {
 ///
 /// `filter` 只能描述**卡面形态**（类型 / 种族 / 费用 / 学派…），
 /// 而「不在你的牌库中」「另一个职业的牌」这类卡说的是**来源**——同一张火球术
-/// 发现来的受影响、卡组里带的不受影响。三个可选的来源谓词补这一维，
+/// 发现来的受影响、卡组里带的不受影响。四个可选的来源谓词补这一维，
 /// 只对 `source: hand` 生效（`source: deck` 走剩余牌库，那里没有来源可谈）。
+///
+/// 「从对手复制」与「另一职业」是两个谓词（IR-A2-06）：同职业内战里偷来的法师牌不是
+/// 「另一职业」，发现来的异职业牌也不是「从对手复制」。原先合成一个 `foreign` 布尔，
+/// 两头都错。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeckAffectRule {
     pub affect: AffectKind,
@@ -60,11 +70,23 @@ pub struct DeckAffectRule {
     /// 法力值消耗减少（2）点」。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gained: Option<bool>,
-    /// 来自其它职业 / 对手。
+    /// 从对手处复制（来源确定的敌方复制，见 [`HandAffectEntity::copied_from_opponent`]）。
+    /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（3）点」。
+    #[serde(
+        default,
+        rename = "copiedFromOpponent",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub copied_from_opponent: Option<bool>,
+    /// 另一职业的牌（判定同 tess：多职业卡看 `classes`，中立不算）。
     /// 例：`KAR_070` 虚灵商人「如果你的手牌中有另一职业的卡牌，则其法力值消耗
     /// 减少（2）点」。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub foreign: Option<bool>,
+    #[serde(
+        default,
+        rename = "otherClass",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub other_class: Option<bool>,
     /// 效果不限于手牌：牌库里**已知**的获得牌（`createdCards`）一并列出，
     /// 并给出身份未知的复制数（`unknownCount`）。
     /// 例：`REV_246` 神秘访客「使你从对手处复制的卡牌的法力值消耗减少（3）点」
@@ -89,8 +111,11 @@ pub struct HandAffectEntity {
     pub card_id: String,
     /// 非本人牌库起始牌（登记在 `myHandGained` / `created` 上）
     pub gained: bool,
-    /// 来自其它职业 / 对手
-    pub foreign: bool,
+    /// 来源确定的敌方复制（`HandGained.foreign`：裂魂者复制，或从自己牌库抽到却不在卡组码里）。
+    /// 牌库侧已知的洗入牌（`created`）没有逐张来源，一律不算（宁可少列，不猜）。
+    pub copied_from_opponent: bool,
+    /// 另一职业的牌（`tracker::related::card_is_other_class`；职业未知不算）。
+    pub other_class: bool,
     /// 实体就在手牌里；`false` = 只在「获得账」上（已洗入牌库的敌方复制等），
     /// 只有 `includeDeck` 规则看得到
     pub in_hand: bool,
@@ -107,7 +132,16 @@ pub fn entity_matches_deck_affect(entity: &HandAffectEntity, rule: &DeckAffectRu
     if rule.gained.is_some_and(|want| want != entity.gained) {
         return false;
     }
-    if rule.foreign.is_some_and(|want| want != entity.foreign) {
+    if rule
+        .copied_from_opponent
+        .is_some_and(|want| want != entity.copied_from_opponent)
+    {
+        return false;
+    }
+    if rule
+        .other_class
+        .is_some_and(|want| want != entity.other_class)
+    {
         return false;
     }
     true
@@ -231,11 +265,14 @@ mod tests {
         serde_json::from_value(json).expect("应能反序列化")
     }
 
-    fn entity(gained: bool, foreign: bool, in_hand: bool) -> HandAffectEntity {
+    /// `copied`：来源确定的敌方复制；他职业谓词在这组用例里与之取同值（两个谓词的
+    /// 独立性由 `copied_and_other_class_are_independent` 单独锁）。
+    fn entity(gained: bool, copied: bool, in_hand: bool) -> HandAffectEntity {
         HandAffectEntity {
             card_id: "X".to_owned(),
             gained,
-            foreign,
+            copied_from_opponent: copied,
+            other_class: copied,
             in_hand,
         }
     }
@@ -244,21 +281,30 @@ mod tests {
     fn provenance_predicates_round_trip() {
         let r = rule(serde_json::json!({
             "affect": "costReduce", "source": "hand",
-            "gained": true, "foreign": true, "includeDeck": true
+            "gained": true, "copiedFromOpponent": true, "otherClass": false,
+            "includeDeck": true
         }));
         assert_eq!(r.gained, Some(true));
-        assert_eq!(r.foreign, Some(true));
+        assert_eq!(r.copied_from_opponent, Some(true));
+        assert_eq!(r.other_class, Some(false));
         assert_eq!(r.include_deck, Some(true));
         let back = serde_json::to_value(&r).expect("应能序列化");
         assert_eq!(back["includeDeck"], true, "落盘键名是 camelCase");
+        assert_eq!(back["copiedFromOpponent"], true);
+        assert_eq!(back["otherClass"], false);
 
         // 三项都缺省时不写出来（旧规则的 JSON 一字不变）
         let plain = rule(serde_json::json!({
             "affect": "costReduce", "source": "hand", "type": "SPELL"
         }));
         assert_eq!(
-            (plain.gained, plain.foreign, plain.include_deck),
-            (None, None, None)
+            (
+                plain.gained,
+                plain.copied_from_opponent,
+                plain.other_class,
+                plain.include_deck
+            ),
+            (None, None, None, None)
         );
         let back = serde_json::to_value(&plain).expect("应能序列化");
         assert!(back.get("gained").is_none() && back.get("includeDeck").is_none());
@@ -280,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn gained_and_foreign_are_independent_filters() {
+    fn gained_and_copied_are_independent_filters() {
         let gained_only = rule(serde_json::json!({
             "affect": "costReduce", "source": "hand", "gained": true
         }));
@@ -293,16 +339,16 @@ mod tests {
             &gained_only
         ));
 
-        let foreign_only = rule(serde_json::json!({
-            "affect": "costReduce", "source": "hand", "foreign": true
+        let copied_only = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "copiedFromOpponent": true
         }));
         assert!(entity_matches_deck_affect(
             &entity(false, true, true),
-            &foreign_only
+            &copied_only
         ));
         assert!(!entity_matches_deck_affect(
             &entity(true, false, true),
-            &foreign_only
+            &copied_only
         ));
 
         // `false` 是有意义的取值，不等于缺省
@@ -319,11 +365,44 @@ mod tests {
         ));
     }
 
+    /// IR-A2-06：「从对手复制」与「另一职业」各判各的——同职业的敌方复制只满足前者，
+    /// 发现来的他职业牌只满足后者。
+    #[test]
+    fn copied_and_other_class_are_independent() {
+        let copied = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "copiedFromOpponent": true
+        }));
+        let other = rule(serde_json::json!({
+            "affect": "costReduce", "source": "hand", "otherClass": true
+        }));
+        let same_class_copy = HandAffectEntity {
+            card_id: "COPY".to_owned(),
+            gained: true,
+            copied_from_opponent: true,
+            other_class: false,
+            in_hand: true,
+        };
+        let discovered_other_class = HandAffectEntity {
+            card_id: "DISC".to_owned(),
+            gained: true,
+            copied_from_opponent: false,
+            other_class: true,
+            in_hand: true,
+        };
+        assert!(entity_matches_deck_affect(&same_class_copy, &copied));
+        assert!(!entity_matches_deck_affect(&same_class_copy, &other));
+        assert!(!entity_matches_deck_affect(
+            &discovered_other_class,
+            &copied
+        ));
+        assert!(entity_matches_deck_affect(&discovered_other_class, &other));
+    }
+
     #[test]
     fn include_deck_opens_the_ledger_side() {
         let r = rule(serde_json::json!({
             "affect": "costReduce", "source": "hand",
-            "gained": true, "foreign": true, "includeDeck": true
+            "gained": true, "copiedFromOpponent": true, "includeDeck": true
         }));
         assert!(entity_matches_deck_affect(&entity(true, true, false), &r));
         assert!(entity_matches_deck_affect(&entity(true, true, true), &r));

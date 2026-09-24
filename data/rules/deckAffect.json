@@ -28,14 +28,14 @@
       "affect": "costReduce",
       "source": "hand",
       "gained": true,
-      "foreign": true,
+      "copiedFromOpponent": true,
       "includeDeck": true
     },
     "JAIL_434": {
       "affect": "costReduce",
       "source": "hand",
       "gained": true,
-      "foreign": true
+      "copiedFromOpponent": true
     },
     "LOOT_537": {
       "affect": "costReduce",
@@ -50,12 +50,12 @@
     "KAR_070": {
       "affect": "costReduce",
       "source": "hand",
-      "foreign": true
+      "otherClass": true
     },
     "VAC_463": {
       "affect": "costReduce",
       "source": "hand",
-      "foreign": true
+      "otherClass": true
     },
     "SW_315": {
       "affect": "buff",

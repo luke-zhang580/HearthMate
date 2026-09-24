@@ -9,7 +9,7 @@
 //! 用到的五张卡（`EX1_145` / `DAL_752` / `LOOT_211` / `DAL_173` / `AV_207`）的规则在
 //! 文件头逐条注明，赛季改表时这些断言会红——那正是要人看一眼的时候。
 //!
-//! 文件后半段是**来源谓词**（`gained` / `foreign` / `includeDeck`）的六张卡，
+//! 文件后半段是**来源谓词**（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）的六张卡，
 //! 它们取代了 `tracker/pools.rs` 里的 `REV_246` 硬编码分支。每条断言的文档注释
 //! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
 //! 卡文，说明这条规则凭什么这么写。
@@ -386,7 +386,7 @@ fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
     assert_eq!(names(&vm), vec!["S_1", "S_2"], "洗入的已知法术同样受影响");
 }
 
-/* ─────────── 来源谓词（gained / foreign / includeDeck） ─────────── */
+/* ─────────── 来源谓词（gained / copiedFromOpponent / otherClass / includeDeck） ─────────── */
 
 /// `REV_246` 神秘访客（PRIEST 随从 2 费，随包快照 zhCN）：
 /// 「<b>战吼：</b>使你从对手处复制的卡牌的法力值消耗减少（3）点。」

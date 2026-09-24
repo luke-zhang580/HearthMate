@@ -38,10 +38,10 @@ use crate::types::{
 };
 
 use super::related::{
-    collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview, hand_affect_cards,
-    last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids, refine_died_gen_pool,
-    remaining_draw_pool_cards, resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards,
-    zone_matches_gen_pool,
+    card_is_other_class, collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview,
+    hand_affect_cards, last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids,
+    refine_died_gen_pool, remaining_draw_pool_cards, resolve_deck_affect_related, sort_gen_pool,
+    tess_oracle_cards, zone_matches_gen_pool,
 };
 use super::rules_api::PoolKind;
 use super::views::{grave_vm_from, mechanic_pool_cards};
@@ -221,18 +221,21 @@ impl Tracker {
     /// | 只在 `my_hand_gained` 上、已不在手牌的实体 | `myHandGained` 的其余部分 |
     /// | `created`（已知洗入牌库的获得牌） | `fuzzy` 里来自 `created` 的那批 |
     ///
-    /// `foreign` 是两件事的**并集**，同样照搬旧分支：来源确定的敌方复制
-    /// （`HandGained.foreign`，内战同职业也算），或「卡牌职业既非中立也非本人
-    /// 职业」的启发式判定。
+    /// 「从对手复制」与「另一职业」分开判（IR-A2-06，原先合成一个 `foreign` 并集）：
+    ///
+    /// * `copied_from_opponent`：来源确定的敌方复制（`HandGained.foreign`，内战同职业也算）；
+    ///   `created` 里的已知洗入牌没有逐张来源，一律不算；
+    /// * `other_class`：[`card_is_other_class`]（与 tess 同一个判定；我方职业或卡牌职业未知时不算）。
     fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
         let my_klass = self.class_of_player(self.cs.my_player_id);
-        let foreign_by_class = |card_id: &str| {
-            let klass = self
-                .cards
+        let other_class = |card_id: &str| {
+            let Some(my_klass) = my_klass.as_deref().filter(|k| !k.is_empty()) else {
+                return false;
+            };
+            self.cards
                 .get(card_id)
-                .and_then(|c| c.card_class.as_deref())
-                .unwrap_or_default();
-            !klass.is_empty() && klass != "NEUTRAL" && Some(klass) != my_klass.as_deref()
+                .and_then(|c| card_is_other_class(c, my_klass))
+                .unwrap_or(false)
         };
         let mut out: Vec<HandAffectEntity> = Vec::new();
         for (eid, card_id) in &self.cs.my_hand {
@@ -243,7 +246,8 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: gained.is_some(),
-                foreign: gained.is_some_and(|g| g.foreign) || foreign_by_class(card_id),
+                copied_from_opponent: gained.is_some_and(|g| g.foreign),
+                other_class: other_class(card_id),
                 in_hand: true,
             });
         }
@@ -254,7 +258,8 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: g.card_id.clone(),
                 gained: true,
-                foreign: g.foreign || foreign_by_class(&g.card_id),
+                copied_from_opponent: g.foreign,
+                other_class: other_class(&g.card_id),
                 in_hand: false,
             });
         }
@@ -266,7 +271,9 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: true,
-                foreign: foreign_by_class(card_id),
+                // 牌库侧的已知洗入牌没有逐张来源：不当成「从对手复制」（宁可少列，不猜）
+                copied_from_opponent: false,
+                other_class: other_class(card_id),
                 in_hand: false,
             });
         }
