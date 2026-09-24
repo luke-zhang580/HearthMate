@@ -1273,11 +1273,6 @@ tr.match-row:focus-visible > td:last-child {
   border: 1px solid rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
-.color-dot.reset {
-  width: 8px;
-  height: 8px;
-  align-self: center;
-}
 #set-skin-json {
   font:
     400 12px/1.5 ui-monospace,

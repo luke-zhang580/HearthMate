@@ -151,13 +151,32 @@ test('专用控件：分段带 role=radiogroup、密钥带眼睛、热键只读�
     assert.equal(hotkey.readOnly, true, '热键框必须只读：手打的字符串不是合法 accelerator');
     assert.ok(doc.getElementById('btn-hotkey-clear'));
 
-    // 强调色：6 个预设点 + 复位点都在 .color-dots 里；背景色行没有预设点，复位点直接挂 .ctl
+    // 强调色：6 个预设点 + 「恢复默认」都在 .color-dots 里；背景色行没有预设点，「恢复默认」直接挂 .ctl
     const accentRow = rowOf(doc, 'set-skin-accent');
-    assert.equal(accentRow.querySelectorAll('.color-dots > .color-dot').length, 7);
-    assert.ok(accentRow.querySelector('#btn-skin-accent-reset'));
+    assert.equal(accentRow.querySelectorAll('.color-dots > .color-dot').length, 6);
+    assert.ok(accentRow.querySelector('.color-dots > #btn-skin-accent-reset'));
     const bgRow = rowOf(doc, 'set-skin-bg-color');
     assert.equal(bgRow.querySelectorAll('.color-dots').length, 0);
     assert.ok(bgRow.querySelector('.ctl > #btn-skin-bg-color-reset'));
+    // IR2-E-05：「恢复默认」是 24×24 的图标按钮（.btn.icon.sm），带复位图标与 tooltip，
+    // 不再是 8×8、拿出厂色当底色的无字圆点（深色卡面上 ≈1.1:1、浅色基底下画黑点却复位成浅色）
+    for (const [id, key] of [
+      ['btn-skin-accent-reset', 'a11y.resetAccent'],
+      ['btn-skin-bg-color-reset', 'a11y.resetBgColor'],
+    ] as const) {
+      const reset = doc.getElementById(id) as unknown as HTMLElement;
+      assert.ok(
+        reset.classList.contains('btn') && reset.classList.contains('icon'),
+        `${id} 不是图标按钮`,
+      );
+      assert.ok(reset.classList.contains('sm'), `${id} 应为 24×24（.btn.icon.sm）`);
+      assert.ok(!reset.classList.contains('color-dot'), `${id} 又成了色点`);
+      assert.equal(reset.querySelector('svg use')?.getAttribute('href'), '#i-reset');
+      assert.equal(reset.dataset.i18nTip, key, `${id} 缺 tooltip`);
+      assert.ok(reset.getAttribute('data-tip'), `${id} 的 tooltip 没落地`);
+      assert.equal(reset.dataset.i18nAria, key);
+      assert.equal(reset.style.background, '', `${id} 不该再拿出厂色当底色`);
+    }
     assert.ok(bgRow.querySelector('.ctl > #skin-bg-hex'), '背景色行少了十六进制回显槽');
   });
 });
