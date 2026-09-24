@@ -23,10 +23,29 @@ export function compactCount(n: number): string {
   return String(Math.round(n));
 }
 
-/** 下载进度的精确字节数；不换算 MB，避免把四舍五入值冒充真实进度。 */
+/** 字节单位阶梯（1024 进位） */
+const BYTE_UNITS = ['KB', 'MB', 'GB', 'TB'] as const;
+
+/**
+ * 字节数 → 人类可读（IR-H2-11）：不足 1 KB 原样写「512 B」，其余按 KB / MB / GB 自动换单位、
+ * 保留 1 位小数（「11.8 MB / 40.0 MB」）。此前恒输出「12,345,678 B」，八位数字加 B 不便读；
+ * 百分比仍由调用方按真实字节算，四舍五入只影响显示。
+ */
 export function formatByteCount(bytes: number, locale?: string): string {
   const value = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : 0;
-  return `${new Intl.NumberFormat(locale).format(value)} B`;
+  if (value < 1024) return `${new Intl.NumberFormat(locale).format(value)} B`;
+  let n = value / 1024;
+  let unit = 0;
+  // 按「保留 1 位之后」判进位：1023.96 KB 应写成 1.0 MB，而不是 1,024.0 KB
+  while (unit < BYTE_UNITS.length - 1 && Math.round(n * 10) / 10 >= 1024) {
+    n /= 1024;
+    unit += 1;
+  }
+  const text = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(n);
+  return `${text} ${BYTE_UNITS[unit]}`;
 }
 
 /** 把任意抛出值压成一行可读文案（渲染层致命提示 / 状态页用）；超长截断 */

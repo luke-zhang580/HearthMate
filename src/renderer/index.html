@@ -2317,6 +2317,14 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
                 ><span data-i18n="btn.restoreData"></span>
               </button>
+              <!-- 主动作最多 3 个，其余由 app.ts layoutHeroActions 挪进这里（D2-30 #7） -->
+              <details class="hero-more" id="status-hero-more">
+                <summary class="btn ghost" aria-haspopup="menu">
+                  <svg class="ic" aria-hidden="true"><use href="#i-more"></use></svg
+                  ><span data-i18n="status.hero.more"></span>
+                </summary>
+                <div class="menu" role="menu"></div>
+              </details>
             </div>
           </div>
 
@@ -3181,6 +3189,18 @@
                 <div class="title" data-i18n="matches.empty.none"></div>
                 <div class="desc" data-i18n="matches.empty.noneDesc"></div>
               </div>
+              <!-- 首页拉取失败且没有任何记录（IR-E-14）：不冒充「还没有对局记录」 -->
+              <div class="empty-state hidden" data-variant="error">
+                <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg>
+                <div class="title" data-i18n="matches.empty.loadFailed"></div>
+                <div class="desc" data-i18n="matches.empty.loadFailedDesc"></div>
+                <div class="btn-row">
+                  <button type="button" id="btn-matches-empty-retry" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                    ><span data-i18n="act.retry"></span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -3283,13 +3303,6 @@
               <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
               ><span data-i18n="settings.group.data"></span>
             </button>
-            <div class="settings-nav-advanced">
-              <span class="lbl" data-i18n="settings.advanced"></span>
-              <label class="switch">
-                <input type="checkbox" id="set-advanced" />
-                <span class="track"></span>
-              </label>
-            </div>
           </nav>
           <div class="card settings col-8">
             <details class="settings-fold" data-group="appearance" open>
@@ -3389,6 +3402,8 @@
               </label>
               <fieldset class="counter-modes-wrap">
                 <legend data-i18n="settings.counterModes"></legend>
+                <!-- 表头在 #counter-modes；57 行按 tone 分进下面五个小节（settingsCounters.ts，IR-E-04） -->
+                <p class="hnt hint" id="counter-modes-changed"></p>
                 <div id="counter-modes" class="counter-modes"></div>
                 <details class="fold" data-tone="turn">
                   <summary data-i18n="settings.counterTone.turn"></summary>
@@ -3426,7 +3441,7 @@
                 <span class="ctl">
                   <label class="switch">
                     <input type="checkbox" id="set-ui-mode" />
-                    <span class="track"></span>
+                    <span class="switch-knob"></span>
                   </label>
                 </span>
                 <span class="save-dot"></span>

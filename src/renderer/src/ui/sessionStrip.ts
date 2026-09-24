@@ -58,8 +58,14 @@ function sessionBgBucket(
 /**
  * @param session 未开「今日会话」或还没有对局时传 null
  * @param gameType 当前对局的 GameType（没在对局里时缺省）；决定两桶都有时看哪一桶
+ * @param off 用户关掉了「今日会话」（showSession=false）：副行如实写「已关闭」，
+ *   不再与「还没有对局记录」同一句（IR-E-12）
  */
-export function renderSessionStrip(session: SessionRecapVM | null, gameType?: string): void {
+export function renderSessionStrip(
+  session: SessionRecapVM | null,
+  gameType?: string,
+  off = false,
+): void {
   const value = document.getElementById('st-session');
   if (value) {
     value.classList.toggle('empty', !session);
@@ -74,9 +80,11 @@ export function renderSessionStrip(session: SessionRecapVM | null, gameType?: st
   }
   const sub = document.getElementById('st-session-sub');
   if (sub) {
-    sub.textContent = session
-      ? fmtPlural('session.gamesToday', session.wins + session.losses + session.tied)
-      : t('matches.empty.none');
+    sub.textContent = off
+      ? t('session.off')
+      : session
+        ? fmtPlural('session.gamesToday', session.wins + session.losses + session.tied)
+        : t('matches.empty.none');
   }
   const bucket = sessionBgBucket(session, gameType);
   setMetricLabels(bucket === 'duo');

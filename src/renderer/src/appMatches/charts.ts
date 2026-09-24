@@ -596,11 +596,24 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   const chartEl = q('#matches-rank-chart');
   if (!chartEl) return;
   chartEl.innerHTML = '';
-  const points = recs
+  const all = recs
     .filter((m) => m.rank)
     .sort((a, b) => a.ts - b.ts)
-    .map((m) => ({ ts: m.ts, score: matchRankScore(m.rank), rank: m.rank }))
-    .filter((p): p is { ts: number; score: number; rank: MatchRankMedal } => p.score != null);
+    .map((m) => ({
+      ts: m.ts,
+      score: matchRankScore(m.rank),
+      rank: m.rank,
+      format: m.formatType ?? '',
+    }))
+    .filter(
+      (p): p is { ts: number; score: number; rank: MatchRankMedal; format: string } =>
+        p.score != null,
+    );
+  // IR-E-10：标准局记标准段位、狂野局记狂野段位，混在一条线上就是两条天梯交错的锯齿、
+  // 末点标注的也只是最后一局那条天梯。只画最近一局所在赛制，其余局数在下面一行说明（按「赛制」筛选可看各自曲线）
+  const format = all.length ? all[all.length - 1]!.format : '';
+  const points = all.filter((p) => p.format === format);
+  const otherFormats = all.length - points.length;
   if (points.length < 2) {
     chartEl.classList.add('hidden');
     return;
@@ -622,4 +635,12 @@ function renderRankSparkline(recs: MatchRecord[]): void {
     label,
   );
   chartEl.append(title, wrap);
+  if (otherFormats > 0) {
+    const note = document.createElement('div');
+    note.className = 'hint rank-spark-note';
+    note.textContent = fmtPlural('matches.rankTrendOtherFormats', otherFormats, {
+      format: format ? tEnum('ft', format) : t('misc.unknown'),
+    });
+    chartEl.append(note);
+  }
 }

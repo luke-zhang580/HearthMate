@@ -180,15 +180,26 @@ export function skinFingerprint(s: SkinApplyInput): string {
   return [...SKIN_FP_KEYS.map((k) => String(s[k])), prefersLightScheme(), currentHost()].join('|');
 }
 
-/** 最近一次真正注入时的指纹（任何调用方注入都会更新它） */
+/** 最近一次真正注入时的指纹（任何调用方注入都会更新它，含设置页的拖动 / 取色预览） */
 let lastSkinFp = '';
 
 /**
- * 指纹守卫版的注入：与上次注入的指纹相同就什么都不做，返回 null。
+ * render 循环上次看到的**设置**指纹（IR-E-18）。
+ * 此前循环与预览共用 lastSkinFp：设置页拖取色器时预览改写了它，下一帧 state 推送
+ * （对局中每秒好几帧）时循环拿旧设置一比「变了」，把旧皮肤整套写回，预览在新旧之间闪。
+ * 现在循环只在**设置本身**变了时才注入；设置变成的恰好是当前已注入的样子（预览后落盘）就不再重写。
+ */
+let lastLoopFp = '';
+
+/**
+ * 指纹守卫版的注入：设置指纹与上一帧相同就什么都不做，返回 null。
  * 主窗 render 循环与悬浮层每帧的窗壳刷新都走这里。
  */
 export function applySkinIfChanged(s: SkinApplyInput): SkinApplyResult | null {
-  if (skinFingerprint(s) === lastSkinFp) return null;
+  const fp = skinFingerprint(s);
+  if (fp === lastLoopFp) return null;
+  lastLoopFp = fp;
+  if (fp === lastSkinFp) return null;
   return applySkinFromSettings(s);
 }
 
@@ -304,6 +315,7 @@ export function primeSkinFromCache(): void {
 /** 设置页「全部重置外观」用：把注入痕迹清干净，回到 tokens.css 静态默认 */
 export function clearSkin(): void {
   lastSkinFp = '';
+  lastLoopFp = '';
   const root = document.documentElement;
   for (const key of lastKeys) root.style.removeProperty(key);
   lastKeys = [];

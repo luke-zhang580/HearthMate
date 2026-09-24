@@ -397,38 +397,7 @@ select option {
   margin: 0;
   cursor: pointer;
 }
-.switch .track {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--hm-radius-pill);
-  background: rgba(120, 120, 128, 0.36);
-  transition: background var(--hm-motion-fast) ease;
-}
-.switch .track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: var(--hm-shadow-1);
-  transition: transform var(--hm-motion-fast) ease;
-}
-.switch input:checked + .track {
-  background: var(--hm-accent);
-}
-.switch input:checked + .track::after {
-  transform: translateX(16px);
-}
-.switch input:disabled + .track {
-  opacity: 0.45;
-}
-.switch input:focus-visible + .track {
-  outline: 2px solid var(--hm-accent);
-  outline-offset: 2px;
-}
+/* 轨道 .switch-knob 的样式在 main.css（IR-E-22：两套等价实现合为一套） */
 
 /* ---- 滑杆 .range-wrap ---- */
 .range-wrap {
@@ -657,6 +626,31 @@ select option {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 600 15px/20px var(--hm-font);
+}
+
+/* 结论条「更多」菜单（D2-30 #7）：主动作之外的按钮由 app.ts 挪进 .menu，保留 .btn 外壳、去掉按钮底色 */
+.hero-more {
+  position: relative;
+}
+.hero-more > summary {
+  list-style: none;
+}
+.hero-more > summary::-webkit-details-marker {
+  display: none;
+}
+.hero-more > .menu {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hero-more > .menu .btn {
+  width: 100%;
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
 }
 
 /* ---- 就绪旅程 #onboard-card ---- */
@@ -941,7 +935,7 @@ tr.match-row:focus-visible > td:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bar-stats .track,
+/* 原先还挂着 `.bar-stats .track`：全仓只有开关轨道产出 `.track`，开关合为 .switch-knob 后它是死选择器 */
 .bar-track {
   height: 6px;
   border-radius: 4px;

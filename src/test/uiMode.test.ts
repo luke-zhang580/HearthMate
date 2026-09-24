@@ -218,10 +218,18 @@ test('uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调�
   assert.equal(uiModeCounterModes('normal', () => 'never')[id].mine, 'auto');
 });
 
-test('模式补丁只有一份 —— 两个调用点都吃 shared/uiMode，不得再自带 show* 字面表', () => {
-  for (const rel of ['src/renderer/src/app.ts', 'src/renderer/src/appSettings.ts']) {
-    const src = read(rel);
-    assert.match(src, /from '\.\.\/\.\.\/shared\/uiMode\.js'/, `${rel} 没吃 shared/uiMode`);
+test('模式补丁只有一份 —— 口径吃 shared/uiMode，包装也只在 appSettings 一处，不得再自带 show* 字面表', () => {
+  const settings = read('src/renderer/src/appSettings.ts');
+  assert.match(settings, /from '\.\.\/\.\.\/shared\/uiMode\.js'/, 'appSettings 没吃 shared/uiMode');
+  assert.match(settings, /export function uiModePatch\(/, 'appSettings 缺导出的 uiModePatch');
+  // IR-E-22：引导第 5 步（app.ts）不再自己包一层，改调 appSettings.uiModePatch
+  const app = read('src/renderer/src/app.ts');
+  assert.match(app, /uiModePatch\(mode\)/, 'app.ts 没走 appSettings.uiModePatch');
+  assert.doesNotMatch(app, /uiModeCounterModes\(|uiModeShowPatch\(/, 'app.ts 仍自己包模式补丁');
+  for (const [rel, src] of [
+    ['src/renderer/src/app.ts', app],
+    ['src/renderer/src/appSettings.ts', settings],
+  ] as const) {
     // 两处此前各有一份 14 键字面表（SHOW_ALL_SETTINGS / SHOW_KEYS），expert 分支已经分叉过
     assert.doesNotMatch(src, /SHOW_ALL_SETTINGS|const SHOW_KEYS\b/, `${rel} 仍自带 show* 字面表`);
   }
@@ -236,6 +244,9 @@ test('墓地不进普通模式关掉的模块清单，简洁档也必须打开',
   const lite = /lite:\s*\[([^\]]*)\]/.exec(src);
   assert.ok(lite, '找不到 DETAIL_ON.lite');
   assert.match(lite[1]!, /showGrave/, '简洁档必须打开 showGrave，不能把墓地藏进专家');
+  // IR-E-17 拍板：战棋面板与对手手牌标记是对局事实类（ROADMAP U2 / U10），简洁档也保留
+  assert.match(lite[1]!, /showBgPanel/, '简洁档必须保留战棋面板');
+  assert.match(lite[1]!, /showOppHandMarkers/, '简洁档必须保留对手手牌标记');
   const deck = read('src/renderer/src/overlayConstructed/deck.ts');
   const opp = read('src/renderer/src/overlayConstructed/opp.ts');
   assert.match(deck, /gravePanelVisible/, '卡组面板墓地须走 gravePanelVisible，不得只认 showGrave');

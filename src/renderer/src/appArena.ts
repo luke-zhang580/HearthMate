@@ -207,10 +207,14 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     try {
       // R-21：只有「轮次已不存在」才回滚显示值；「值没变」保留用户的选择不动
       const result = await ui.api.setArenaMode(run.id, selected);
-      if (result === 'notfound') mode.value = previous;
-      else if (result === 'ok') scheduleArenaRefetch();
+      if (result === 'notfound') {
+        mode.value = previous;
+        // IR-E-14：此前静默回退，下拉自己跳回去，用户不知道为什么
+        toast('err', t('arena.mode.notFound'));
+      } else if (result === 'ok') scheduleArenaRefetch();
     } catch {
       mode.value = previous;
+      toast('err', t('arena.mode.saveFailed'));
     } finally {
       mode.disabled = false;
     }
@@ -520,6 +524,49 @@ function mkArenaRedraftPanel(redraft: ArenaRedraftVM): HTMLElement {
   return wrap;
 }
 
+/**
+ * 参考榜为空的原因（IR-H2-09）：此前一律「数据源未就绪」+「请开启云端环境数据并选择模式」，
+ * 已开云统计、已选模式、只是该职业表还没拉到的用户也被叫去做这两件事，且没有重试入口。
+ * 顺序即优先级：云统计关 → 拉取失败 → 该职业无数据（宿主给了空表）→ 未选模式 → 还在拉取 / 未就绪。
+ */
+function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLElement } {
+  const state = liveState();
+  const retry = { label: t('act.retry'), onClick: () => void maybeRefetchArena(true) };
+  if (!state?.settings.cloudStatsEnabled) {
+    return {
+      sub: t('arena.refUnavailable'),
+      note: () =>
+        mkNote('info', t('arena.refEmpty.cloudOff'), {
+          label: t('act.enable'),
+          onClick: () => deepLinkSetting('set-cloud-stats'),
+        }),
+    };
+  }
+  if (state.cloud?.degraded) {
+    return {
+      sub: t('arena.refEmpty.failedSub'),
+      note: () => mkNote('err', t('arena.refEmpty.fetchFailed'), retry),
+    };
+  }
+  // 宿主只在职业统计表确实在手时产出 refCards；给了空表 = 该职业（+中立）在当前统计里没有数据
+  if (run.refCards) {
+    return {
+      sub: t('arena.refEmpty.noDataSub'),
+      note: () => mkNote('unknown', t('arena.refEmpty.noClassData')),
+    };
+  }
+  if (!run.mode) {
+    return {
+      sub: t('arena.refEmpty.noModeSub'),
+      note: () => mkNote('warn', t('arena.refEmpty.noMode')),
+    };
+  }
+  return {
+    sub: t('arena.refEmpty.loadingSub'),
+    note: () => mkNote('info', t('arena.refEmpty.loading'), retry),
+  };
+}
+
 /** 进行中 run：可折叠高胜率选牌参考 */
 function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   const wrap = document.createElement('div');
@@ -545,7 +592,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
       : tOr('arena.mode.normal', 'Arena');
   sub.textContent = run.refCards?.length
     ? `${fmt('arena.refSub', { klass: arenaRefKlassLabel(run) })} · ${statsMode}`
-    : t('arena.refUnavailable');
+    : arenaRefEmptyReason(run).sub;
   head.append(title, sub);
   head.addEventListener('click', () => {
     arenaRefCollapsed = !arenaRefCollapsed;
@@ -557,7 +604,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   body.className = 'arena-ref-body';
   const cards = run.refCards;
   if (!cards || !cards.length) {
-    body.append(mkNote('unknown', t('arena.refEmpty')));
+    body.append(arenaRefEmptyReason(run).note());
   } else {
     const list = document.createElement('div');
     list.className = 'deck-list arena-picks arena-ref-list';
@@ -605,8 +652,8 @@ export function renderArena(): void {
   const state = liveState();
   if (!state) return;
   // 切片是 src/shared/fpSlices 的纯函数：赛季摘要整体进指纹（R-20），失败态进指纹（R-06）
-  const fp = contentFp(
-    arenaPanelSlice({
+  const fp = contentFp({
+    panel: arenaPanelSlice({
       lang: state.lang,
       rev: arenaRev,
       showAll: arenaShowAll,
@@ -619,7 +666,9 @@ export function renderArena(): void {
       loadError: arenaLoadError,
       redraft: state.hs.arenaRedraft,
     }),
-  );
+    // 参考榜空态按原因分文案（IR-H2-09）：云端降级翻转也要重画
+    cloudDegraded: !!state.cloud?.degraded,
+  });
   if (fp === lastArenaFp) return;
   lastArenaFp = fp;
   // 重建前记录滚动位置，重建后恢复（P2-15a）
@@ -690,7 +739,7 @@ function mkArenaSeasonMetrics(
     season.avgWins != null ? String(season.avgWins) : '',
     season.avgScore != null ? fmt('arena.seasonAvgScore', { n: season.avgScore }) : undefined,
   );
-  if (season.avgWins != null) setTip(avg, fmt('arena.seasonAvgWins', { n: season.avgWins }));
+  if (season.avgWins != null) setTip(avg, fmtPlural('arena.seasonAvgWins', season.avgWins));
   const perfect = mode === 'normal';
   const high = mkMetric(
     t(perfect ? 'arena.seasonPerfectLabel' : 'arena.seasonHighWinsLabel'),
@@ -803,7 +852,7 @@ function renderArenaContent(state: AppState): void {
     wrap.className = 'arena-high-wins';
     const hi = document.createElement('div');
     hi.className = 'arena-season';
-    hi.textContent = fmt('arena.highWinList', { n: high.length });
+    hi.textContent = fmtPlural('arena.highWinList', high.length);
     wrap.append(hi);
     for (const run of high) {
       const row = document.createElement('button');
