@@ -1775,5 +1775,13 @@
   "race.TOTEM": "图腾",
   "bg.subTavern": "酒馆 {n}",
   "arena.statsMissNoData": "暂无云端统计：拉取失败或本卡池还没有样本",
-  "slice.mmr-100": "全分段"
+  "slice.mmr-100": "全分段",
+  "twitch.reply.bgToday": "今日战棋 {n} 局 · 均名次 {avg} · 前四 {rate}%",
+  "twitch.reply.bgToday.one": "今日战棋 {n} 局 · 均名次 {avg} · 前四 {rate}%",
+  "twitch.reply.duoToday": "今日 Duo {n} 局 · 均名次 {avg} · 前二 {rate}%",
+  "twitch.reply.duoToday.one": "今日 Duo {n} 局 · 均名次 {avg} · 前二 {rate}%",
+  "twitch.reply.bg": "战棋 {n} 局 · 均名次 {avg} · 前四 {rate}%",
+  "twitch.reply.bg.one": "战棋 {n} 局 · 均名次 {avg} · 前四 {rate}%",
+  "twitch.reply.duo": "Duo {n} 局 · 均名次 {avg} · 前二 {rate}%",
+  "twitch.reply.duo.one": "Duo {n} 局 · 均名次 {avg} · 前二 {rate}%"
 }

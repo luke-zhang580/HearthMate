@@ -460,6 +460,86 @@ pub fn deck_reply(deck: Option<&TwitchDeckShare>, no_deck_text: &str) -> String 
     }
 }
 
+/// `!wr` 里「今日胜负」与战棋段之间的分隔：与 `!deck` 的「卡组名 | 卡组码」同一个，不分语言。
+const WR_SEGMENT_SEP: &str = " | ";
+
+/// `!wr` 的回复正文（IR-H2-04，用户拍板 2026-09-24）。
+///
+/// 胜负只数非战棋（战棋「前四记 WON」不算胜，[`hm_data::matches::record::today_record_from`]）；
+/// 战棋按名次单独说：
+///
+/// - 当天**只打了战棋**：「今日战棋 n 局 · 均名次 x · 前四 y%」，Duo 用前二
+///   （「今日 Duo n 局 · 均名次 x · 前二 y%」；两种都打了，Duo 段用 ` | ` 接在单人后面）；
+/// - **混打**：胜负照旧（`twitch.reply.record`），战棋段用 ` | ` 接在后面；
+/// - **一局没打**：保持 `twitch.reply.record` 的空态（「Today: 0W-0L」）。
+///
+/// 英文局数走 `.one` 变体（「1 game」），中文两条同文。
+#[must_use]
+pub fn wr_reply(host: &dyn IntegrationHost) -> String {
+    let rec = host.winrate_summary();
+    // (键, 英文回退)：[今日开头?][Duo?][一局?]
+    let template = |today: bool, duo: bool, one: bool| -> (&'static str, &'static str) {
+        match (today, duo, one) {
+            (true, false, false) => (
+                "twitch.reply.bgToday",
+                "Today BG: {n} games · avg place {avg} · Top 4 {rate}%",
+            ),
+            (true, false, true) => (
+                "twitch.reply.bgToday.one",
+                "Today BG: {n} game · avg place {avg} · Top 4 {rate}%",
+            ),
+            (true, true, false) => (
+                "twitch.reply.duoToday",
+                "Today Duo: {n} games · avg place {avg} · Top 2 {rate}%",
+            ),
+            (true, true, true) => (
+                "twitch.reply.duoToday.one",
+                "Today Duo: {n} game · avg place {avg} · Top 2 {rate}%",
+            ),
+            (false, false, false) => (
+                "twitch.reply.bg",
+                "BG: {n} games · avg place {avg} · Top 4 {rate}%",
+            ),
+            (false, false, true) => (
+                "twitch.reply.bg.one",
+                "BG: {n} game · avg place {avg} · Top 4 {rate}%",
+            ),
+            (false, true, false) => (
+                "twitch.reply.duo",
+                "Duo: {n} games · avg place {avg} · Top 2 {rate}%",
+            ),
+            (false, true, true) => (
+                "twitch.reply.duo.one",
+                "Duo: {n} game · avg place {avg} · Top 2 {rate}%",
+            ),
+        }
+    };
+    let mut parts: Vec<String> = Vec::new();
+    let played_other = rec.games > 0 || rec.w + rec.l > 0;
+    if played_other || (rec.bg.games == 0 && rec.bg_duo.games == 0) {
+        parts.push(twitch_reply_format(
+            &host.text("twitch.reply.record", "Today: {w}W-{l}L"),
+            &[("w", rec.w.to_string()), ("l", rec.l.to_string())],
+        ));
+    }
+    for (duo, bucket) in [(false, rec.bg), (true, rec.bg_duo)] {
+        let (Some(avg), Some(rate)) = (bucket.avg_place_text(), bucket.top_rate()) else {
+            continue;
+        };
+        // 前面没有胜负那一段时，由第一段战棋开头说「今日」
+        let (key, fallback) = template(parts.is_empty(), duo, bucket.games == 1);
+        parts.push(twitch_reply_format(
+            &host.text(key, fallback),
+            &[
+                ("n", bucket.games.to_string()),
+                ("avg", avg),
+                ("rate", rate.to_string()),
+            ],
+        ));
+    }
+    parts.join(WR_SEGMENT_SEP)
+}
+
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
 /// `twitchBot.ts:135 twitchBotSyncArgs` 的产物。
@@ -882,13 +962,8 @@ async fn handle_line<W: tokio::io::AsyncWrite + Unpin>(
                         &host.text("twitch.reply.noDeck", "No deck right now"),
                     )
                 }
-                BotCommand::Wr => {
-                    let rec = host.winrate_summary();
-                    twitch_reply_format(
-                        &host.text("twitch.reply.record", "Today: {w}W-{l}L"),
-                        &[("w", rec.w.to_string()), ("l", rec.l.to_string())],
-                    )
-                }
+                // IR-H2-04：只打战棋 / 混打时另说战棋名次
+                BotCommand::Wr => wr_reply(&**host),
             };
             if writer.privmsg(&cfg.channel, &reply).await.is_err() {
                 return Err(SessionExit::Disconnected);
@@ -1418,6 +1493,168 @@ mod tests {
         assert_eq!(bot.status(), TwitchStatus::default());
     }
 
+    /// 读真 locales 的宿主（与 `AppHost::text` 同一个 `I18n::t`），战绩由测试给定。
+    #[derive(Debug)]
+    struct LocalesHost {
+        i18n: crate::context::I18n,
+        rec: super::super::WinrateSummary,
+    }
+
+    impl LocalesHost {
+        fn new(lang: &str, rec: super::super::WinrateSummary) -> Self {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+            let i18n = crate::context::I18n::read(&dir, lang);
+            assert_eq!(i18n.lang(), lang, "夹具：语言");
+            Self { i18n, rec }
+        }
+    }
+
+    impl IntegrationHost for LocalesHost {
+        fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+            None
+        }
+        fn winrate_summary(&self) -> super::super::WinrateSummary {
+            self.rec
+        }
+        fn in_game(&self) -> bool {
+            false
+        }
+        fn text(&self, key: &str, fallback: &str) -> String {
+            self.i18n.t(key, fallback).to_owned()
+        }
+    }
+
+    fn bg_bucket(games: i64, place_sum: i64, top: i64) -> hm_data::matches::record::TodayBgRecord {
+        hm_data::matches::record::TodayBgRecord {
+            games,
+            place_sum,
+            top,
+        }
+    }
+
+    /// 只打了单人战棋：3 局、名次和 10（均 3.3）、前四 2 局（67%）。
+    fn bg_only_summary() -> super::super::WinrateSummary {
+        super::super::WinrateSummary {
+            bg: bg_bucket(3, 10, 2),
+            ..super::super::WinrateSummary::default()
+        }
+    }
+
+    /// IR-H2-04（用户拍板 2026-09-24）：`!wr` 在只打战棋 / 混打时回战棋名次指标，两种语言都走 locales。
+    /// 只打战棋 →「今日战棋 n 局 · 均名次 x · 前四 y%」（Duo 前二）；混打 → 胜负照旧只算非战棋、
+    /// 后面 ` | ` 接战棋段；一局没打 → 保持「0胜 0负」空态。旧实现三种情况都只回胜负
+    /// （只打战棋的一天回「0胜 0负」）。
+    #[test]
+    fn wr_reply_speaks_battlegrounds_places() {
+        use super::super::WinrateSummary;
+        use super::wr_reply;
+        let reply = |lang: &str, rec: WinrateSummary| wr_reply(&LocalesHost::new(lang, rec));
+        let duo_only = WinrateSummary {
+            bg_duo: bg_bucket(2, 5, 1),
+            ..WinrateSummary::default()
+        };
+        let both = WinrateSummary {
+            bg: bg_bucket(3, 10, 2),
+            bg_duo: bg_bucket(1, 2, 1),
+            ..WinrateSummary::default()
+        };
+        let mixed = WinrateSummary {
+            w: 3,
+            l: 1,
+            games: 4,
+            bg: bg_bucket(1, 4, 1),
+            ..WinrateSummary::default()
+        };
+        // 混打但非战棋只有平局：胜负段照样在（打过非战棋），不说「今日战棋」
+        let tied_and_duo = WinrateSummary {
+            games: 1,
+            bg_duo: bg_bucket(2, 3, 2),
+            ..WinrateSummary::default()
+        };
+        let cases: [(&str, WinrateSummary, &str); 12] = [
+            // ① 只打了战棋
+            (
+                "zh-CN",
+                bg_only_summary(),
+                "今日战棋 3 局 · 均名次 3.3 · 前四 67%",
+            ),
+            (
+                "en-US",
+                bg_only_summary(),
+                "Today BG: 3 games · avg place 3.3 · Top 4 67%",
+            ),
+            (
+                "zh-CN",
+                duo_only,
+                "今日 Duo 2 局 · 均名次 2.5 · 前二 50%",
+            ),
+            (
+                "en-US",
+                duo_only,
+                "Today Duo: 2 games · avg place 2.5 · Top 2 50%",
+            ),
+            (
+                "zh-CN",
+                both,
+                "今日战棋 3 局 · 均名次 3.3 · 前四 67% | Duo 1 局 · 均名次 2.0 · 前二 100%",
+            ),
+            (
+                "en-US",
+                both,
+                "Today BG: 3 games · avg place 3.3 · Top 4 67% | Duo: 1 game · avg place 2.0 · Top 2 100%",
+            ),
+            // ② 混打
+            (
+                "zh-CN",
+                mixed,
+                "今日战绩：3胜 1负 | 战棋 1 局 · 均名次 4.0 · 前四 100%",
+            ),
+            (
+                "en-US",
+                mixed,
+                "Today: 3W-1L | BG: 1 game · avg place 4.0 · Top 4 100%",
+            ),
+            (
+                "zh-CN",
+                tied_and_duo,
+                "今日战绩：0胜 0负 | Duo 2 局 · 均名次 1.5 · 前二 100%",
+            ),
+            (
+                "en-US",
+                tied_and_duo,
+                "Today: 0W-0L | Duo: 2 games · avg place 1.5 · Top 2 100%",
+            ),
+            // ③ 一局没打：空态不变
+            ("zh-CN", WinrateSummary::default(), "今日战绩：0胜 0负"),
+            ("en-US", WinrateSummary::default(), "Today: 0W-0L"),
+        ];
+        for (lang, rec, want) in cases {
+            assert_eq!(reply(lang, rec), want, "{lang} {rec:?}");
+        }
+        // 只打了一局战棋：英文单数
+        let one = WinrateSummary {
+            bg: bg_bucket(1, 1, 1),
+            ..WinrateSummary::default()
+        };
+        assert_eq!(
+            reply("en-US", one),
+            "Today BG: 1 game · avg place 1.0 · Top 4 100%"
+        );
+        assert_eq!(
+            reply("zh-CN", one),
+            "今日战棋 1 局 · 均名次 1.0 · 前四 100%"
+        );
+        // 纯非战棋：与旧回复逐字相同
+        let plain = WinrateSummary {
+            w: 2,
+            l: 5,
+            games: 7,
+            ..WinrateSummary::default()
+        };
+        assert_eq!(reply("zh-CN", plain), "今日战绩：2胜 5负");
+        assert_eq!(reply("en-US", plain), "Today: 2W-5L");
+    }
+
     /// 命令分发：`!deck` / `!wr` 的回复内容、i18n 回退与 10 s 冷却，
     /// 直接驱动 [`handle_line`]，不需要真的连 Twitch。
     #[tokio::test]
@@ -1549,6 +1786,16 @@ mod tests {
             .await
             .expect("冷却");
         assert!(s.drain().is_empty(), "每命令 10 s 冷却");
+
+        // IR-H2-04 接线：只打了战棋的一天，`!wr` 经 `wr_reply` 回战棋名次（不再是「0胜 0负」）
+        s.host = Arc::new(LocalesHost::new("zh-CN", bg_only_summary()));
+        s.last_wr = None;
+        s.feed(":v!v@v PRIVMSG #mychannel :!wr").await.expect("wr");
+        let out = s.drain();
+        assert!(
+            out.contains("PRIVMSG #mychannel :今日战棋 3 局 · 均名次 3.3 · 前四 67%\r\n"),
+            "实际：{out}"
+        );
 
         // 登录失败：原文透出并结束 session
         let exit = s
