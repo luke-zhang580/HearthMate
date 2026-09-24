@@ -434,6 +434,11 @@ pub fn is_valid_arena_match_payload(json: &Value) -> bool {
 }
 
 /// 竞技场 draft 端点校验器。
+///
+/// 与 [`parse_arena_card_stats`] 同口径（IR-G3-03）：解析器只从 `statsByWins["0"]` 取
+/// `offered / picked`，所以至少一行要在 `"0"` 档上 `offered > 0`。旧校验任一档有 `offered` 就放行——
+/// bucket 键一漂移（改名 / 改数组），校验照过、好缓存被覆盖、端点记健康，解析出来的牌却全无
+/// 选取率，参考榜整块消失。
 #[must_use]
 pub fn is_valid_arena_draft_payload(json: &Value) -> bool {
     let Some(stats) = json.get("stats").and_then(Value::as_array) else {
@@ -444,13 +449,8 @@ pub fn is_valid_arena_draft_payload(json: &Value) -> bool {
             .get("cardId")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty());
-        let Some(buckets) = row.get("statsByWins").and_then(Value::as_object) else {
-            return false;
-        };
-        has_id
-            && buckets
-                .values()
-                .any(|b| finite_non_negative(b.get("offered")).is_some_and(|n| n > 0.0))
+        let zero = bucket(row.get("statsByWins"), "0");
+        has_id && finite_non_negative(zero.and_then(|z| z.get("offered"))).is_some_and(|n| n > 0.0)
     })
 }
 
@@ -857,6 +857,10 @@ pub fn parse_constructed_archetypes(
 }
 
 /// 构筑概览端点校验器。
+///
+/// 与两个消费方同口径（IR-G3-03）：原型胜率表（[`parse_constructed_archetypes`]）要 `name` /
+/// `winrate` / `totalGames`，挑明细（[`select_constructed_archetypes_to_load`]）还要有限的 `id`。
+/// 旧校验不查 `id`——`id` 一漂移，概览照常写盘、端点记健康，单卡明细却永远选不出原型。
 #[must_use]
 pub fn is_valid_constructed_overview_payload(json: &Value) -> bool {
     let Some(list) = json.get("archetypeStats").and_then(Value::as_array) else {
@@ -871,6 +875,9 @@ pub fn is_valid_constructed_overview_payload(json: &Value) -> bool {
                 .and_then(Value::as_f64)
                 .is_some_and(f64::is_finite)
             && n.is_some_and(|n| n > 0.0)
+            && a.get("id")
+                .and_then(Value::as_f64)
+                .is_some_and(f64::is_finite)
     })
 }
 
@@ -2130,7 +2137,7 @@ mod tests {
         ] })));
         assert!(is_valid_constructed_overview_payload(
             &json!({ "archetypeStats": [
-            { "name": "a", "winrate": 0.5, "totalGames": 10 }
+            { "id": 1, "name": "a", "winrate": 0.5, "totalGames": 10 }
         ] })
         ));
         assert!(is_valid_constructed_detail_payload(&json!({ "cardsData": [
@@ -2141,5 +2148,46 @@ mod tests {
             { "cardId": "A", "drawn": 10 }
         ] })
         ));
+    }
+
+    /// IR-G3-03：校验器与解析器同口径——draft 只有非 "0" 档、概览行缺 `id` 时校验拒收。
+    /// 旧校验放行这两种载荷，而解析出来的东西不可用（牌无 `offeredN` / 选不出原型）。
+    #[test]
+    fn validators_reject_payloads_the_parsers_cannot_use() {
+        let drifted_draft = json!({ "stats": [
+            { "cardId": "X", "statsByWins": { "1": { "offered": 10, "picked": 2 } } }
+        ] });
+        let matches = json!({ "stats": [
+            { "cardId": "X", "stats": { "drawn": 10, "drawnThenWin": 5 } }
+        ] });
+        let parsed = parse_arena_card_stats(&matches, Some(&drifted_draft));
+        assert_eq!(parsed["X"].offered_n, None, "解析器只读 \"0\" 档");
+        assert!(
+            !is_valid_arena_draft_payload(&drifted_draft),
+            "解析不出选取率的 draft 不能放行"
+        );
+        assert!(
+            !is_valid_arena_draft_payload(&json!({ "stats": [
+                { "cardId": "X", "statsByWins": [{ "offered": 10, "picked": 2 }] }
+            ] })),
+            "bucket 改成数组同样拒收"
+        );
+
+        let no_id = json!({ "archetypeStats": [
+            { "name": "a", "winrate": 0.5, "totalGames": 10 }
+        ] });
+        let list = no_id["archetypeStats"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let (hot, _) = select_constructed_archetypes_to_load(&list, None, 12, 3);
+        assert!(hot.is_empty(), "没有 id 选不出原型");
+        assert!(!is_valid_constructed_overview_payload(&no_id));
+        assert!(
+            !is_valid_constructed_overview_payload(&json!({ "archetypeStats": [
+            { "id": "7", "name": "a", "winrate": 0.5, "totalGames": 10 }
+        ] })),
+            "id 改成字符串同样拒收"
+        );
     }
 }
