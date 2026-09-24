@@ -164,20 +164,37 @@ fn sanitize_timeline(value: Option<&Value>) -> Option<Vec<MatchTimelinePlay>> {
     Some(out)
 }
 
-/// 段位徽章清洗（TS `sanitizeMatchRank`）：三项全缺即 `None`。
+/// StarLevel 的上界：1 = 青铜 10 … 50 = 钻石 1（IR2-C-01）。也是 [`RankMedal::star_scale`] 唯一认的值。
+pub const RANK_STAR_LEVEL_MAX: i64 = 50;
+
+/// 段位徽章清洗（TS `sanitizeMatchRank`）：`league` / `stars` / `legend` 三项全缺即 `None`。
+///
+/// 口径（IR2-C-01，字段语义见 [`RankMedal`]）：
+/// - `stars` 是 `StarLevel`，保留 0–50。旧口径夹到 0–10，把白银及以上全压成 10（段位折线一条
+///   「青铜 1」直线）。大于 50 不是段位（传说另看 `legend`），直接丢弃，不夹成 50——夹了会把
+///   「传说但没读到名次」编成钻石 1；
+/// - `league` 是 `LeagueId`，只存不解读，0–10 沿用旧夹取挡脏值；
+/// - `legend` 1–20000；
+/// - `starScale` 只认 50（本版起写入的量程标记），其余一律当缺省。旧记录没有它，读回原样（R2）。
 #[must_use]
 pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
     let obj = raw?.as_object()?;
     let league = finite_opt(obj.get("league")).map(|n| clamp_floor(n, 0, 10));
-    let stars = finite_opt(obj.get("stars")).map(|n| clamp_floor(n, 0, 10));
+    let stars = finite_opt(obj.get("stars"))
+        .filter(|n| n.floor() <= RANK_STAR_LEVEL_MAX as f64)
+        .map(|n| clamp_floor(n, 0, RANK_STAR_LEVEL_MAX));
     let legend = finite_opt(obj.get("legend")).map(|n| clamp_floor(n, 1, 20_000));
     if league.is_none() && stars.is_none() && legend.is_none() {
         return None;
     }
+    let star_scale = finite_opt(obj.get("starScale"))
+        .map(|n| clamp_floor(n, 0, 2 * RANK_STAR_LEVEL_MAX))
+        .filter(|v| *v == RANK_STAR_LEVEL_MAX);
     Some(RankMedal {
         league,
         stars,
         legend,
+        star_scale,
     })
 }
 
@@ -1211,9 +1228,64 @@ mod tests {
             Some(RankMedal {
                 league: Some(10),
                 stars: Some(0),
-                legend: Some(1)
+                legend: Some(1),
+                star_scale: None,
             })
         );
+    }
+
+    /// IR2-C-01：`stars` 是 StarLevel（1 = 青铜 10 … 50 = 钻石 1），落库保留 1–50；旧口径夹到 0–10，
+    /// 白银及以上全被压成 10。量程标记 `starScale` 只认 50；旧记录（无标记）原样读回。
+    #[test]
+    fn sanitize_keeps_star_level_up_to_diamond_one() {
+        let medal = |raw: Value| sanitize_match_rank(Some(&raw));
+        // StarLevel 25 = 黄金 6、45 = 钻石 6：旧实现都读成 10
+        assert_eq!(
+            medal(json!({ "league": 5, "stars": 25, "starScale": 50 })),
+            Some(RankMedal {
+                league: Some(5),
+                stars: Some(25),
+                legend: None,
+                star_scale: Some(50),
+            })
+        );
+        assert_eq!(
+            medal(json!({ "league": 5, "stars": 45, "starScale": 50 })).and_then(|m| m.stars),
+            Some(45)
+        );
+        assert_eq!(
+            medal(json!({ "stars": 50 })).and_then(|m| m.stars),
+            Some(50)
+        );
+        // 大于 50 不是段位：丢掉 stars，传说名次照留；只剩一个越界 stars 时整枚徽章缺省
+        assert_eq!(
+            medal(json!({ "league": 5, "stars": 51, "legend": 1234, "starScale": 50 })),
+            Some(RankMedal {
+                league: Some(5),
+                stars: None,
+                legend: Some(1234),
+                star_scale: Some(50),
+            })
+        );
+        assert_eq!(medal(json!({ "stars": 99 })), None, "不把越界值夹成钻石 1");
+        // 旧记录：没有量程标记，读回原样（渲染层对 stars == 10 判「不可靠」）
+        assert_eq!(
+            medal(json!({ "league": 5, "stars": 10 })),
+            Some(RankMedal {
+                league: Some(5),
+                stars: Some(10),
+                legend: None,
+                star_scale: None,
+            })
+        );
+        // 量程标记只认 50
+        for bad in [json!(10), json!("50"), json!(null), json!(51)] {
+            assert_eq!(
+                medal(json!({ "stars": 3, "starScale": bad })).and_then(|m| m.star_scale),
+                None,
+                "{bad}"
+            );
+        }
     }
 
     /// WP-4C（R2）：旧记录没有 `bgOfferPicks` → 缺省；新记录原样读回；非法条目逐条丢弃。

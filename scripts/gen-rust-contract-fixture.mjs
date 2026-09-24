@@ -190,8 +190,8 @@ const state = {
       hoverCardId: 'CS2_029',
       bgShop: ['BG_CS2_029'],
       rankDetail: {
-        standard: { league: 4, stars: 3, legend: 120 },
-        wild: { league: 5, stars: 2, legend: 999 },
+        standard: { league: 4, stars: 3, legend: 120, starScale: 50 },
+        wild: { league: 5, stars: 2, legend: 999, starScale: 50 },
       },
       bgRaces: ['MURLOC', 'BEAST'],
       sidecarVersion: '1.0.0',

@@ -536,12 +536,14 @@
         "standard": {
           "league": 4,
           "stars": 3,
-          "legend": 120
+          "legend": 120,
+          "starScale": 50
         },
         "wild": {
           "league": 5,
           "stars": 2,
-          "legend": 999
+          "legend": 999,
+          "starScale": 50
         }
       },
       "bgRaces": [

@@ -1379,6 +1379,10 @@ impl MatchStore {
     ///
     /// 给了 `deck_name` 就按「同名 ∪ 同牌表」聚合：只按牌表指纹匹配意味着换一张牌统计就归零，
     /// 而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、未命名卡组）时退回纯牌表匹配。
+    ///
+    /// 战棋 / 佣兵记录一律不算（IR2-I-01，[`hm_core::game_type::is_deckless_type`]）：旧版本在
+    /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动（R2），
+    /// 读时排除——否则战棋前四（`WON`）会算进这副构筑卡组的胜负。
     pub fn deck_stats(&mut self, deck_code: &str, deck_name: Option<&str>) -> DeckStats {
         let code = deck_code.trim().to_string();
         let list_key = if code.is_empty() {
@@ -1400,6 +1404,7 @@ impl MatchStore {
             let codes: Vec<String> = self
                 .records
                 .iter()
+                .filter(|r| !hm_core::game_type::is_deckless_type(r.game_type.as_deref()))
                 .filter_map(|r| r.deck_code.clone())
                 .filter(|c| !c.is_empty())
                 .collect();
@@ -1413,6 +1418,10 @@ impl MatchStore {
                 }
             }
             for record in &self.records {
+                // IR2-I-01：战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
+                if hm_core::game_type::is_deckless_type(record.game_type.as_deref()) {
+                    continue;
+                }
                 let rec_key = record
                     .deck_code
                     .as_deref()
@@ -2785,6 +2794,75 @@ mod tests {
         );
         assert_eq!(summary.bg.games, 1);
         assert_eq!(summary.bg_duo.as_ref().map(|b| b.games), Some(1));
+    }
+
+    /// IR2-I-01：旧版本在「同一次启动先构筑后战棋」时，把上一局构筑的卡组码 / 卡组名写进了战棋记录
+    /// （佣兵同理）。盘上格式不动（R2），卡组战绩读时排除这类记录——按牌表、按卡组名两条匹配路都不收。
+    #[test]
+    fn deck_stats_skip_legacy_deckless_records_carrying_a_deck() {
+        const CODE: &str = "AAECAa0GAewHAoYIicMCAA==";
+        const NAME: &str = "我的构筑";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        let mut ranked = rec_json(1);
+        ranked["result"] = json!("LOST");
+        ranked["deckCode"] = json!(CODE);
+        ranked["deckName"] = json!(NAME);
+        store.append(&ranked).expect("构筑负");
+        // 三条旧数据：战棋前四 / Duo 第一（都记 WON）、佣兵胜，都带着那副构筑卡组
+        let mut solo = bg_json(2, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 3);
+        let mut duo = bg_json(3, "GT_BATTLEGROUNDS_DUO", "TB_BaconShop_HERO_15", 1);
+        let mut mercs = rec_json(4);
+        mercs["gameType"] = json!("GT_MERCENARIES_PVP");
+        for legacy in [&mut solo, &mut duo, &mut mercs] {
+            legacy["deckCode"] = json!(CODE);
+            legacy["deckName"] = json!(NAME);
+            store.append(&*legacy).expect("旧版本写下的带卡组记录");
+        }
+
+        let by_list = store.deck_stats(CODE, None);
+        assert_eq!(
+            (by_list.w, by_list.l, by_list.total),
+            (0, 1, 1),
+            "按牌表只数那局构筑：旧实现 3-1：{by_list:?}"
+        );
+        let by_name = store.deck_stats(CODE, Some(NAME));
+        assert_eq!(
+            (by_name.w, by_name.l, by_name.total, by_name.by_name_count),
+            (0, 1, 1, 0),
+            "同名那条路也不收战棋 / 佣兵：{by_name:?}"
+        );
+        // 读时过滤，不改盘上记录（R2）
+        assert_eq!(
+            store
+                .records()
+                .iter()
+                .filter(|r| r.deck_code.as_deref() == Some(CODE))
+                .count(),
+            4
+        );
+    }
+
+    /// IR2-C-01：补录的段位（StarLevel 45 = 钻石 6，带量程标记）写进 WAL，重开重放后原样读回；
+    /// 旧实现 sanitize 时把 stars 夹到 10（读回「青铜 1」），量程标记也会丢。
+    #[test]
+    fn sidecar_rank_keeps_star_level_and_scale_across_reopen() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("matches.json");
+        {
+            let mut store = MatchStore::open(&path, opts());
+            store.append(&rec_json(1)).expect("天梯");
+            let rank = json!({ "league": 5, "stars": 45, "starScale": 50 });
+            assert!(store
+                .patch_missing_sidecar("source:m-1", None, Some(&rank))
+                .expect("补录"));
+        }
+        let store = MatchStore::open(&path, opts());
+        let got = store.records()[0].rank.clone().expect("段位已补");
+        assert_eq!(
+            (got.league, got.stars, got.star_scale),
+            (Some(5), Some(45), Some(50))
+        );
     }
 
     /// IR-H2-04（用户拍板：战棋拆出总胜负）：顶层 w / l / tied / total、月份、先后手与连胜只数非战棋局；

@@ -45,7 +45,8 @@ const locale = (lang: string): Record<string, string> =>
 // 合并后的实数回填：4fe3aac 的 1777 + 本修复分支 IR-E-10-r1 新增 2 个（matches.rankTrendFallback
 // 及其 .one）= 1779，zh-CN / en-US 各 1779、键集合相同（node 直接数两个 locales 文件所得）。
 // 集成合入 FIX-r5b-rs（Twitch !wr 战棋名次 8 键）后再回填：int/r5 两语种各 1787、键集合相同。
-export const EXPECTED_I18N_KEYS = 1787;
+// FIX-r5c（IR2-G-01）新增 onboard.act.previewClose / onboard.hint.previewOn：两语种各 1789。
+export const EXPECTED_I18N_KEYS = 1789;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 

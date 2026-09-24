@@ -17,7 +17,9 @@ import {
   replayArrowTarget,
   settleMatchSummaryReq,
   mergeRefreshedMatchPage,
+  matchRankScore,
   rankMedalParts,
+  rankMedalUnreliable,
 } from '../shared/matches.js';
 import { setBounded } from '../shared/cache.js';
 import {
@@ -668,7 +670,8 @@ test('mergeRefreshedMatchPage：同范围刷新保留更早段；新页不满 / 
 test('rankMedalParts：StarLevel 1–50 → 青铜 10 … 钻石 1，传说名次优先；缺值 / 越界不编段位（D1-20 / D2-10）', () => {
   assert.deepEqual(rankMedalParts({ stars: 1 }), { tier: 'bronze', n: 10 });
   assert.deepEqual(rankMedalParts({ league: 5, stars: 3 }), { tier: 'bronze', n: 8 });
-  assert.deepEqual(rankMedalParts({ stars: 10 }), { tier: 'bronze', n: 1 });
+  // stars == 10 要带量程标记才算青铜 1（旧记录无标记时不可靠，见下一条用例）
+  assert.deepEqual(rankMedalParts({ stars: 10, starScale: 50 }), { tier: 'bronze', n: 1 });
   assert.deepEqual(rankMedalParts({ stars: 11 }), { tier: 'silver', n: 10 });
   assert.deepEqual(rankMedalParts({ stars: 46 }), { tier: 'diamond', n: 5 });
   assert.deepEqual(rankMedalParts({ stars: 50 }), { tier: 'diamond', n: 1 });
@@ -677,4 +680,42 @@ test('rankMedalParts：StarLevel 1–50 → 青铜 10 … 钻石 1，传说名�
   assert.equal(rankMedalParts({ stars: 0 }), null);
   assert.equal(rankMedalParts({ league: 5 }), null);
   assert.equal(rankMedalParts(undefined), null);
+});
+
+test('IR2-C-01：段位按 StarLevel 1–50 显示与打分；league 是联赛 id 不参与；旧记录 stars==10 无量程标记不可靠', () => {
+  // StarLevel 25 = 黄金 6、45 = 钻石 6（新口径带量程标记）
+  assert.deepEqual(rankMedalParts({ league: 5, stars: 25, starScale: 50 }), {
+    tier: 'gold',
+    n: 6,
+  });
+  assert.deepEqual(rankMedalParts({ league: 5, stars: 45, starScale: 50 }), {
+    tier: 'diamond',
+    n: 6,
+  });
+  // 折线分数按 StarLevel 单调：钻石 6 高于黄金 6；青铜 9 高于青铜 10（旧实现 league×10−stars 两处都反）
+  const s25 = matchRankScore({ league: 5, stars: 25, starScale: 50 })!;
+  const s45 = matchRankScore({ league: 5, stars: 45, starScale: 50 })!;
+  assert.ok(s45 > s25, `钻石 6（${s45}）应高于黄金 6（${s25}）`);
+  assert.ok(matchRankScore({ league: 5, stars: 2 })! > matchRankScore({ league: 5, stars: 1 })!);
+  // league 不参与：同一 StarLevel、不同联赛 id 同分；没有 league 也能打分
+  assert.equal(matchRankScore({ league: 1, stars: 25 }), matchRankScore({ league: 9, stars: 25 }));
+  assert.equal(matchRankScore({ stars: 25 }), 25);
+  // 非传奇分域 1–50，传奇恒高于钻石 1
+  assert.ok(matchRankScore({ legend: 20_000 })! > matchRankScore({ stars: 50 })!);
+  assert.equal(matchRankScore({ stars: 51 }), undefined, '传说却没有名次：不进折线');
+  assert.equal(matchRankScore({ league: 5 }), undefined, '只有联赛 id：读不出段位');
+
+  // 旧记录（落库夹到 0–10、无量程标记）：stars == 10 分不清青铜 1 与被夹过的更高段位 → 不编段位、不进折线
+  const legacyClamped = { league: 5, stars: 10 };
+  assert.equal(rankMedalUnreliable(legacyClamped), true);
+  assert.equal(rankMedalParts(legacyClamped), null);
+  assert.equal(matchRankScore(legacyClamped), undefined);
+  // 新口径的真青铜 1、旧记录的 1–9（没被夹过）、传说：都可信
+  assert.equal(rankMedalUnreliable({ league: 5, stars: 10, starScale: 50 }), false);
+  assert.equal(matchRankScore({ league: 5, stars: 10, starScale: 50 }), 10);
+  assert.equal(rankMedalUnreliable({ league: 5, stars: 9 }), false);
+  assert.deepEqual(rankMedalParts({ league: 5, stars: 9 }), { tier: 'bronze', n: 2 });
+  assert.equal(rankMedalUnreliable({ league: 5, stars: 10, legend: 321 }), false);
+  assert.deepEqual(rankMedalParts({ league: 5, stars: 10, legend: 321 }), { legend: 321 });
+  assert.equal(rankMedalUnreliable(undefined), false);
 });
