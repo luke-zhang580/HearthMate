@@ -318,6 +318,22 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-F-15：窗壳每帧注入 --overlay-font-scale（奥秘浮窗 / 手牌标记层 / 卡牌弹层的字号跟着「字号」走）',
+        async () => {
+          const rootVar = (): string =>
+            document.documentElement.style.getPropertyValue('--overlay-font-scale').trim();
+          await host.push(() => constructed({ settings: { overlayFontScale: 1.15 } }));
+          assert.equal(rootVar(), '1.15', '字号倍率没注入：浮窗与标记层吃不到「字号」');
+          // 面板本身走行内 px（overlayFontPx），与注入值同源
+          assert.equal(el('#deck-panel').style.fontSize, `${Math.round(13 * 1.15)}px`);
+          await host.push(() => constructed({ settings: { overlayFontScale: 0.9 } }));
+          assert.equal(rootVar(), '0.9');
+          await host.push(() => constructed());
+          assert.equal(rootVar(), '1');
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
