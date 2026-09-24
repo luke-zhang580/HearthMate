@@ -3142,8 +3142,8 @@ impl Stores {
         }
         let state = read_or_recover(&self.cloud_state);
         // 借用职业分表（IR2-H-01 ④：旧实现两份整张深拷贝，只为选出其中一张）
-        let normal = arena_stat_bundle(&*state, true, false);
-        let underground = arena_stat_bundle(&*state, true, true);
+        let normal = arena_stat_bundle(&state, true, false);
+        let underground = arena_stat_bundle(&state, true, true);
         let mode = match a.mode {
             hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
             hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
@@ -3617,11 +3617,11 @@ impl Stores {
             // 旧实现反过来取，两边各遇一个排队写者（卡库提交 / 每帧的 cloud_state 写）即四方死锁
             let cards = self.cards_read();
             let state = read_or_recover(&self.cloud_state);
-            let normal = arena_stat_bundle(&*state, cloud_enabled, false);
-            let underground = arena_stat_bundle(&*state, cloud_enabled, true);
+            let normal = arena_stat_bundle(&state, cloud_enabled, false);
+            let underground = arena_stat_bundle(&state, cloud_enabled, true);
             let ctx = ArenaRowCtx {
-                cards: &*cards,
-                state: &*state,
+                cards: &cards,
+                state: &state,
                 cloud_enabled,
                 normal: &normal,
                 underground: &underground,
@@ -3760,8 +3760,8 @@ impl Stores {
         );
         let state = read_or_recover(&self.cloud_state);
         let empty: ArenaClassTable = IndexMap::new();
-        let normal_bundle = arena_stat_bundle(&*state, cloud_enabled, false);
-        let ug_bundle = arena_stat_bundle(&*state, cloud_enabled, true);
+        let normal_bundle = arena_stat_bundle(&state, cloud_enabled, false);
+        let ug_bundle = arena_stat_bundle(&state, cloud_enabled, true);
         let stats_mode = run.and_then(|r| r.mode).map(|m| match m {
             hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
             hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
@@ -3783,7 +3783,7 @@ impl Stores {
             _ => None,
         };
         let class_wr = arena_class_wr(
-            &*state,
+            &state,
             cloud_enabled,
             picked.stats_mode,
             hero_class.as_deref(),

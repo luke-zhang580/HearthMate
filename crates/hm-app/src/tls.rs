@@ -32,7 +32,7 @@ static INSTALLED: OnceLock<&'static str> = OnceLock::new();
 /// 必须早于任何出网（reqwest 建客户端时取进程默认）与任何 `wss://` 连接；生产由 [`crate::run`]
 /// 最先调用。单测里要连 `wss://` 的用例自己先调一次。
 pub fn install_process_crypto_provider() -> &'static str {
-    *INSTALLED.get_or_init(|| {
+    INSTALLED.get_or_init(|| {
         if CryptoProvider::get_default().is_some() {
             return TLS_PROVIDER_PREINSTALLED;
         }
