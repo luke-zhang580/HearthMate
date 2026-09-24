@@ -36,8 +36,13 @@ pub struct WindowFacts {
 
 /// 协议 §3 的 mode 判定：
 /// - 有标题栏 → windowed；
-/// - 无标题栏且客户区铺满显示器 → borderless，若 DWM 报告被遮蔽则疑似独占全屏；
+/// - 无标题栏且客户区铺满显示器：Shell 报告 D3D 独占全屏（且炉石在前台）→ fullscreen，否则 borderless；
+/// - 被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏）→ unknown：此刻看不见，判不出；
 /// - 其余（含最小化时的无效矩形）判不出 → unknown。
+///
+/// IR-D-28：旧判据把 `DWMWA_CLOAKED` 当独占全屏特征。按 DWM 文档 cloaked 与独占全屏无关：真正的
+/// 独占全屏被判成 borderless（「请改无边框」的提示不出现），切到别的虚拟桌面的无边框炉石反被判成
+/// fullscreen（状态页报 err）。
 pub fn decide_mode(f: &WindowFacts) -> WindowMode {
     if f.has_caption {
         return WindowMode::Windowed;
@@ -46,13 +51,23 @@ pub fn decide_mode(f: &WindowFacts) -> WindowMode {
         // 最小化时 GetWindowRect 返回 (-32000,-32000)，拿它和显示器比毫无意义
         return WindowMode::Unknown;
     }
-    if f.client == f.monitor && f.client.w > 0 && f.client.h > 0 {
-        if f.cloaked {
-            return WindowMode::Fullscreen;
-        }
+    let covers_monitor = f.client == f.monitor && f.client.w > 0 && f.client.h > 0;
+    if covers_monitor && f.d3d_fullscreen {
+        return WindowMode::Fullscreen;
+    }
+    if f.cloaked {
+        return WindowMode::Unknown;
+    }
+    if covers_monitor {
         return WindowMode::Borderless;
     }
     WindowMode::Unknown
+}
+
+/// 窗口此刻是否「看不见」：最小化，或被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏，IR-D-28）。
+/// 独占全屏以 Shell 的判定为准，不因遮蔽标记算作看不见。
+fn hidden_from_user(f: &WindowFacts, mode: WindowMode) -> bool {
+    f.minimized || (f.cloaked && mode != WindowMode::Fullscreen)
 }
 
 /// 客户区换算：GetClientRect 给的是 (0,0,w,h)，ClientToScreen 把左上角搬到屏幕坐标。
@@ -125,7 +140,8 @@ pub fn build_window(
         monitor: monitor.filter(monitor_ok),
         dpi: if dpi_ok(dpi) { Some(dpi) } else { None },
         foreground: Some(foreground),
-        minimized: Some(facts.minimized),
+        // 被遮蔽按「看不见」上报（IR-D-28）：悬浮层随之收起，状态页不再误报独占全屏
+        minimized: Some(hidden_from_user(&facts, mode)),
         mode: Some(mode),
         ts,
     }
@@ -452,8 +468,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(decide_mode(&borderless), WindowMode::Borderless);
+        // 独占全屏看 Shell 的 D3D 全屏判定（IR-D-28），不看 DWMWA_CLOAKED
         let exclusive = WindowFacts {
-            cloaked: true,
+            d3d_fullscreen: true,
             ..borderless
         };
         assert_eq!(decide_mode(&exclusive), WindowMode::Fullscreen);

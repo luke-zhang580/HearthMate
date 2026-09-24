@@ -144,9 +144,11 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` 串可读。
 6. **窗口跟踪**：`hsWindow.frame` / `client` 与实际窗口一致（物理像素）；移动 / 缩放 / 换显示器时
    150 ms 内出帧且静止时不刷帧。
-7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素，`hm-app::memory`
-   按显示器 `scale_factor` 换算成 DIP 后悬浮层贴合。
-8. **mode 判定**：窗口化 → `windowed`；无边框全屏 → `borderless`；独占全屏 → 期望 `fullscreen`
-   （DWM cloaked 特征是尽力值，若判成 `borderless` 需记录并调整判据）；最小化 → `minimized:true`。
+7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素；`hm-app` 的状态页按炉石
+   窗口 DPI 换算成 DIP，悬浮层跟窗直接按物理像素贴合（IR-D-23），换到缩放不同的屏上也不偏移。
+8. **mode 判定**：窗口化 → `windowed`；无边框全屏 → `borderless`；独占全屏 → `fullscreen`
+   （判据是炉石在前台且 `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN`，IR-D-28）；
+   最小化 → `minimized:true`；无边框炉石切到另一个虚拟桌面（DWM cloaked）→ `mode:"unknown"`、
+   `minimized:true`（看不见，悬浮层收起），不得判成 `fullscreen`。
 9. **前台状态**：切到别的窗口后 `foreground:false` 在 150 ms 内到达；Alt-Tab 往返不抖动。
 10. **收尾**（仅 bin）：stdin 写 `exit` 后进程 0 退出；父进程被杀时侧车随 EOF 退出，不留孤儿。
