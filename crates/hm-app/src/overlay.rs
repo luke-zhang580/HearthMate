@@ -513,7 +513,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
     let mut pt = POINT { x: 0, y: 0 };
-    // SAFETY 前置条件：
+    // SAFETY: 前置条件——
     // - `pt` 是本函数栈上的有效 POINT，生命周期覆盖整个调用；
     // - GetCursorPos 只写这 8 个字节，不保存指针；
     // - 失败时返回 0 且不触碰 `pt`，我们据此回 None，不读未初始化值（POINT 已初始化为 0）。
@@ -542,7 +542,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
 pub fn alt_key_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
-    // SAFETY 前置条件：GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
+    // SAFETY: GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
     // 不保存状态，任何线程调用都安全；返回值为 i16，最高位（负数）表示此刻按下。
     let state = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) };
     state < 0

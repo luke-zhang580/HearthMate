@@ -129,7 +129,7 @@ fn platform_locale() -> Option<String> {
     /// `LOCALE_NAME_MAX_LENGTH`（winnls.h，含结尾 NUL）。
     const LOCALE_NAME_MAX_LENGTH: usize = 85;
     let mut buf = [0u16; LOCALE_NAME_MAX_LENGTH];
-    // SAFETY 前置条件：
+    // SAFETY: 前置条件——
     // - `buf` 是本函数栈上的可写 u16 数组，长度如实传入（85 远小于 i32::MAX）；
     // - 该 API 只在返回前写入不超过 `cchlocalename` 个 WCHAR（含结尾 NUL），不保存指针；
     // - 返回值是写入的字符数（含 NUL），0 = 失败，此时不读 `buf`。

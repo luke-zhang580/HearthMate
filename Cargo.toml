@@ -65,6 +65,10 @@ unwrap_used = "deny"
 # `hm-core::log::power::PowerLogParser::handle_power`（43/40），以 `#[expect]` 记为基线；
 # 新增超标函数会红，基线函数拆分到阈值以下后 `#[expect]` 未触发同样会红，届时删掉它。
 cognitive_complexity = "warn"
+# 每个 unsafe 块紧挨一条 `// SAFETY:` 写明前置条件（IR-G3-08）：C3-11 只给 hm-memory 开了这条，
+# hm-app 的 Win32 调用（locale / 进程路径 / 光标 / Alt 键态 / 任务栏闪烁 / 前台窗 / 启动失败弹窗）
+# 没有机械护栏。hm-core / hm-data / hm-golden 本就 `deny(unsafe_code)`，不受影响。
+undocumented_unsafe_blocks = "warn"
 
 # 依赖在测试 / 开发档也做优化（C3-06）：金标回放等重测试从约 212 s 降到约 19 s（实测），
 # 工作区 crate 仍是 opt-level 0，断言、溢出检查与增量编译不受影响。
