@@ -138,6 +138,8 @@ export function cardArtCacheKey(art: NormalizedCardArt): string {
  * 的整卡图，品质卡先试 Firestone 的 512 / 256 品质渲染图，再退回 HearthstoneJSON 普图。
  * 宿主 `card-art` 协议未命中时按同一顺序回源（Rust `card_art_upstream_urls`），渲染层在协议那一档
  * 失败后接着试的也是这一串——两边不一致时，同一张图宿主取得到、渲染层回退取不到（或反过来）。
+ * 例外（IR2-A-15）：宿主的品质键只收品质图、不落末档普图（`card_art::premium_only_upstream_urls`），
+ * 渲染层据 404 接着试普通键（`renderer/shared/dom.cardArtPopUrls`）。
  */
 export function cardArtUpstreamUrls(art: NormalizedCardArt): string[] {
   if (art.kind === 'tile') return [hsArtTileUrl(art.cardId)];

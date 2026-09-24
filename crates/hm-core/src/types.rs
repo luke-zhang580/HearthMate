@@ -2678,7 +2678,7 @@ pub enum Lang {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ProxyMode {
-    /// 跟随系统 / 企业策略 / PAC（默认）
+    /// 跟随系统（默认）：系统设置 / 环境变量里的固定代理服务器；不认 PAC / WPAD（IR2-D-02）
     #[default]
     #[serde(rename = "system")]
     System,
@@ -3129,8 +3129,10 @@ contract_custom_default! {
         /// 只有用户显式打开本开关（截图 / 演示）才让样本数据参与显示。
         /// /
         pub meta_demo_mode: bool,
-        /// 出网代理（M4）：system=跟随系统 / 企业策略 / PAC（默认）；direct=不走代理；
-        /// manual=用 proxyUrl。生产的 fetch 是 Electron net.fetch，走 Chromium 网络栈才认这些。
+        /// 出网代理（M4）：system=跟随系统（默认）；direct=不走代理；manual=用 proxyUrl。
+        /// 「跟随系统」= 系统设置（Windows 注册表 Internet Settings 的 ProxyEnable / ProxyServer /
+        /// ProxyOverride）或环境变量里的固定代理服务器（reqwest system-proxy）；不支持自动配置脚本
+        /// （PAC / WPAD，「使用设置脚本」「自动检测设置」），此类网络请选 manual（IR2-D-02）。
         /// /
         pub proxy_mode: ProxyMode,
         /// 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效

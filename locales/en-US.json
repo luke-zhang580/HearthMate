@@ -362,7 +362,7 @@
   "settings.proxyMode.direct": "No proxy",
   "settings.proxyMode.manual": "Manual",
   "settings.proxyUrl": "Proxy address",
-  "settings.proxyHint": "Applies to cloud stats and card database updates; local addresses always bypass it. Proxies that require a username and password are not supported; credentials in the address are removed when saved",
+  "settings.proxyHint": "Applies to cloud stats and card database updates; local addresses always bypass it. “Follow system” only uses a fixed proxy server from system settings or environment variables; automatic configuration scripts (PAC / automatically detect settings) are not supported — choose “Manual” on networks that rely on PAC. Proxies that require a username and password are not supported; credentials in the address are removed when saved",
   "settings.overlayHideWhenUnfocused": "Hide overlay when Hearthstone is not in the foreground",
   "settings.showOpp": "Show opponent panel",
   "settings.showSecrets": "Show secret helper",

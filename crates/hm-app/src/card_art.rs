@@ -356,12 +356,7 @@ fn run_art_job(job: &ArtJob) -> bool {
     let http = stores.http();
     // 基址取自覆盖文件（WP-4F / F1-08：卡图镜像）
     let (timeout, bases) = stores.with_art(|cache| (cache.fetch_timeout(), cache.bases().clone()));
-    match hm_data::art::cache::fetch_card_art_upstream_from(
-        http.as_ref(),
-        &job.art,
-        &bases,
-        timeout,
-    ) {
+    match fetch_art_upstream(http.as_ref(), &job.art, &bases, timeout) {
         Ok(bytes) => {
             stores.with_art(|cache| cache.store_fetched(&file, &bytes));
             true
@@ -381,6 +376,54 @@ fn run_art_job(job: &ArtJob) -> bool {
     }
 }
 
+/// 按键回源（锁外）。普通键与小图照 hm-data 的回源链（[`hm_data::art::cache::fetch_card_art_upstream_from`]）；
+/// **品质键只收品质图**（IR2-A-15）：只试 Firestone 两档，不退到 HearthstoneJSON 普图。
+///
+/// 品质卡浮窗改走 `card-art://` 之后，品质键若也落普图：渲染层分不清拿到的是不是品质图（官网品质图
+/// 升级 `upgradePremiumArt` 据此判断），普图还会一直占着品质键——Firestone 补上品质图之后也换不回来。
+/// 现在没有品质图就 404（记负缓存、过期后重试），渲染层接着试普通键的 `card-art://`，再按官网品质图升级。
+fn fetch_art_upstream(
+    http: &dyn hm_data::net::HttpClient,
+    art: &hm_data::art::url::NormalizedCardArt,
+    bases: &hm_data::net::DataSourceBases,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>, Option<String>> {
+    if art.premium == hm_data::art::url::CardArtPremium::Plain {
+        return hm_data::art::cache::fetch_card_art_upstream_from(http, art, bases, timeout);
+    }
+    let mut last_error = None;
+    for url in premium_only_upstream_urls(art, bases) {
+        let req =
+            hm_data::net::HttpRequest::new(url, hm_data::art::cache::CARD_ART_MAX_BYTES, timeout);
+        match http.fetch_bytes_limited(&req) {
+            Ok(bytes) if hm_data::art::cache::looks_like_image(&bytes) => return Ok(bytes),
+            Ok(_) => {}
+            Err(err) => last_error = Some(err.to_string()),
+        }
+    }
+    Err(last_error)
+}
+
+/// 品质键的回源候选：hm-data 回源链去掉同一张卡的普图档（IR2-A-15）。普通键原样返回。
+#[must_use]
+pub fn premium_only_upstream_urls(
+    art: &hm_data::art::url::NormalizedCardArt,
+    bases: &hm_data::net::DataSourceBases,
+) -> Vec<String> {
+    let all = hm_data::art::url::card_art_upstream_urls_with(art, bases);
+    if art.premium == hm_data::art::url::CardArtPremium::Plain {
+        return all;
+    }
+    let plain = hm_data::art::url::NormalizedCardArt {
+        premium: hm_data::art::url::CardArtPremium::Plain,
+        ..art.clone()
+    };
+    let plain_urls = hm_data::art::url::card_art_upstream_urls_with(&plain, bases);
+    all.into_iter()
+        .filter(|u| !plain_urls.contains(u))
+        .collect()
+}
+
 /// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到 dbfId 与中文卡名时才试。
 ///
 /// 检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
@@ -390,7 +433,11 @@ fn cn_fallback_art(
     http: &dyn hm_data::net::HttpClient,
     art: &hm_data::art::url::NormalizedCardArt,
 ) -> Option<Vec<u8>> {
-    if !stores.cn_fallback_enabled() || !hm_data::cards::cn_official::cn_fallback_applies(art) {
+    // 品质键不走国服兜底（IR2-A-15）：国服接口缺金卡图时回的是普图，同样不能落进品质键
+    if !stores.cn_fallback_enabled()
+        || !hm_data::cards::cn_official::cn_fallback_applies(art)
+        || art.premium != hm_data::art::url::CardArtPremium::Plain
+    {
         return None;
     }
     let db = stores.cards_snapshot();
@@ -794,6 +841,70 @@ mod tests {
         // 关掉开关后不再报（未启用时不算故障）
         stores.set_cn_fallback_enabled_for_test(false);
         assert!(stores.net_health_vm().is_none());
+    }
+
+    /// IR2-A-15：品质键只收品质图。Firestone 两档都没有时回 404、HearthstoneJSON 普图一次都不碰
+    /// （旧实现把普图落进品质键：渲染层分不清、Firestone 补图后也一直是普图）；普通键照常回普图；
+    /// Firestone 有品质图时当次回图。
+    #[test]
+    fn premium_key_only_serves_premium_art() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // 未登记的一律 404
+        let plain = "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/EX1_145.png";
+        stub.route_bytes(plain, PNG.to_vec());
+        stores.set_http_for_test(stub.clone());
+
+        assert_eq!(
+            super::respond(Some(&stores), "/render/zhCN/256/EX1_145_golden.png").status(),
+            tauri::http::StatusCode::NOT_FOUND,
+            "Firestone 没有品质图：品质键回 404，不拿普图顶替"
+        );
+        assert_eq!(stub.call_count(plain), 0, "品质键不回源普图");
+        assert!(
+            stub.call_count("https://static.firestoneapp.com/cards/zhCN/512/EX1_145_golden.png")
+                >= 1,
+            "品质键要试 Firestone"
+        );
+        let res = super::respond(Some(&stores), "/render/zhCN/256/EX1_145.png");
+        assert_eq!(
+            res.status(),
+            tauri::http::StatusCode::OK,
+            "普通键照常回普图"
+        );
+
+        let gold = "https://static.firestoneapp.com/cards/zhCN/256/CS2_029_golden.png";
+        stub.route_bytes(gold, PNG.to_vec());
+        let res = super::respond(Some(&stores), "/render/zhCN/256/CS2_029_golden.png");
+        assert_eq!(
+            res.status(),
+            tauri::http::StatusCode::OK,
+            "有品质图就当次回图"
+        );
+        assert_eq!(res.body(), &PNG.to_vec());
+    }
+
+    /// IR2-A-15：品质键的回源候选 = hm-data 回源链去掉普图档；普通键原样。
+    #[test]
+    fn premium_only_upstream_urls_drop_the_plain_tier() {
+        let bases = hm_data::net::DataSourceBases::default();
+        let key = |k: &str| hm_data::art::url::parse_card_art_key(k).expect("合法键");
+        assert_eq!(
+            super::premium_only_upstream_urls(&key("render/enUS/512/CS2_029_golden.png"), &bases),
+            vec![
+                "https://static.firestoneapp.com/cards/enUS/512/CS2_029_golden.png".to_owned(),
+                "https://static.firestoneapp.com/cards/enUS/256/CS2_029_golden.png".to_owned(),
+            ]
+        );
+        assert_eq!(
+            super::premium_only_upstream_urls(&key("render/enUS/512/CS2_029.png"), &bases),
+            vec!["https://art.hearthstonejson.com/v1/render/latest/enUS/512x/CS2_029.png"]
+        );
+        assert_eq!(
+            super::premium_only_upstream_urls(&key("tile/CS2_029.png"), &bases),
+            vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png"]
+        );
     }
 
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。
