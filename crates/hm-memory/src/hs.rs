@@ -195,13 +195,13 @@ impl<'a, M: Mem> Reader<'a, M> {
             return NetCacheRead::default();
         }
         // MonoArray: header 2ptr + bounds + max_length(nint) + data
-        let Some(count) = self.mem.read_i32(entries_arr + PTR_SIZE * 3) else {
+        let Some(count) = self.mem.read_i32(entries_arr.wrapping_add(PTR_SIZE * 3)) else {
             return NetCacheRead::default();
         };
         if !(0..=4096).contains(&count) {
             return NetCacheRead::default();
         }
-        let data_start = entries_arr + PTR_SIZE * 4;
+        let data_start = entries_arr.wrapping_add(PTR_SIZE * 4);
 
         let mut std_medal = RankMedal::default();
         let mut wild_medal = RankMedal::default();
@@ -211,7 +211,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         // Entry 布局粗估：hashCode(4)+next(4)+padding + key(ptr) + value(ptr) ≈ 0x18 或 0x20
         for stride in [0x18u64, 0x20, 0x28] {
             for i in 0..count as u64 {
-                let entry = data_start + i * stride;
+                let entry = data_start.wrapping_add(i * stride);
                 let Some(hash) = self.mem.read_i32(entry) else {
                     continue;
                 };
@@ -219,7 +219,7 @@ impl<'a, M: Mem> Reader<'a, M> {
                     continue; // 空槽
                 }
                 for val_off in [0x10u64, 0x18] {
-                    let Some(val) = self.mem.read_ptr_nz(entry + val_off) else {
+                    let Some(val) = self.mem.read_ptr_nz(entry.wrapping_add(val_off)) else {
                         continue;
                     };
                     let Some(tname) = mono::type_name_of_object(self.mem, val, &self.off) else {
@@ -486,7 +486,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         let mut ids = Vec::with_capacity(3);
         let mut pkgs: Vec<Vec<String>> = vec![Vec::new(), Vec::new(), Vec::new()];
         for i in 0..3u64 {
-            let Some(item) = self.mem.read_ptr_nz(c.items + i * PTR_SIZE) else {
+            let Some(item) = self.mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE)) else {
                 return ChoiceBundle::fail(c.size, &format!("nullItem{i}"));
             };
             let Some(id) = self.card_id_from_object(item, 0, &mut HashSet::new()) else {
@@ -561,7 +561,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         let c = mono::list_contents(self.mem, self.classes, list_obj, &self.off, min, max)?;
         let mut acc = Vec::with_capacity(c.size as usize);
         for i in 0..c.size as u64 {
-            let item = self.mem.read_ptr_nz(c.items + i * PTR_SIZE)?;
+            let item = self.mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE))?;
             let id = match mono::read_mono_string(self.mem, item) {
                 Some(s) if looks_like_card_id(&s) => s,
                 _ => self.card_id_from_object(item, 0, &mut HashSet::new())?,
@@ -650,7 +650,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         }
         let mut acc = Vec::with_capacity(c.size as usize);
         for i in 0..c.size as u64 {
-            let Some(item) = self.mem.read_ptr_nz(c.items + i * PTR_SIZE) else {
+            let Some(item) = self.mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE)) else {
                 continue;
             };
             let Some(id) = self.card_id_from_object(item, 0, &mut HashSet::new()) else {
