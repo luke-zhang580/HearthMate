@@ -868,6 +868,322 @@ fn hand_written_ts_does_not_redeclare_contract_types() {
     }
 }
 
+/* ───────────── IR-G-11：往返夹具覆盖契约的每一条字段路径 ───────────── */
+
+/// hm-core 契约往返测试的饱和样本（`node scripts/gen-rust-contract-fixture.mjs` 生成）。
+const APPSTATE_SAMPLE: &str = "crates/hm-core/tests/fixtures/appstate.sample.json";
+
+/// 去掉块注释（ts-rs 的字段文档是 `/** … */`）。
+fn strip_block_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        rest = match rest[start..].find("*/") {
+            Some(end) => &rest[start + end + 2..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 按顶层（括号 / 引号深度为 0）的 `sep` 切分，去空段。
+fn split_top(src: &str, sep: char) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in src.chars() {
+        if let Some(q) = quote {
+            cur.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                cur.push(ch);
+            }
+            '{' | '[' | '(' | '<' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '}' | ']' | ')' | '>' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            c if c == sep && depth == 0 => out.push(std::mem::take(&mut cur)),
+            c => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out.into_iter()
+        .map(|seg| seg.trim().to_string())
+        .filter(|seg| !seg.is_empty())
+        .collect()
+}
+
+/// 契约类型名 → 渲染后的声明体（`type X = <body>;` 里的 `<body>`，块注释已去掉）。
+fn contract_decls() -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for m in modules() {
+        for e in &m.types {
+            let decl = strip_block_comments(&render_decl(&e.decl));
+            let head = format!("type {} = ", e.name);
+            let body = decl
+                .trim()
+                .strip_prefix(&head)
+                .unwrap_or(decl.trim())
+                .trim()
+                .trim_end_matches(';')
+                .trim()
+                .to_string();
+            out.insert(e.name.to_string(), body);
+        }
+    }
+    out
+}
+
+/// 对象字面量类型 `{ a: T, b?: U, readonly __unit?: 'px' }` → `(名字, 类型)`。
+fn object_fields(obj: &str) -> Vec<(String, String)> {
+    let inner = obj
+        .trim()
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+        .unwrap_or("");
+    split_top(inner, ',')
+        .into_iter()
+        .filter_map(|seg| {
+            let (name, ty) = seg.split_once(':')?;
+            let name = name
+                .trim()
+                .trim_start_matches("readonly ")
+                .trim()
+                .trim_end_matches('?')
+                .trim()
+                .to_string();
+            Some((name, ty.trim().to_string()))
+        })
+        .collect()
+}
+
+/// `Array<T>` / `Record<K, V>` 的尖括号内文。
+fn generic_inner<'a>(ty: &'a str, head: &str) -> Option<&'a str> {
+    ty.strip_prefix(head)
+        .and_then(|rest| rest.strip_prefix('<'))
+        .and_then(|rest| rest.strip_suffix('>'))
+}
+
+/// 类型（去掉 `| null` 后）是否是有字段可查的对象（含数组 / 映射的元素）。
+fn is_object_type(decls: &BTreeMap<String, String>, ty: &str, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let alts = split_top(ty, '|');
+    let non_null: Vec<&String> = alts.iter().filter(|a| a.as_str() != "null").collect();
+    let [t] = non_null.as_slice() else {
+        return false;
+    };
+    let t = t.as_str();
+    if t.starts_with('{') || split_top(t, '&').len() > 1 {
+        return true;
+    }
+    if let Some(el) = generic_inner(t, "Array") {
+        return is_object_type(decls, el, depth + 1);
+    }
+    if let Some(args) = generic_inner(t, "Record") {
+        return split_top(args, ',')
+            .last()
+            .is_some_and(|value| is_object_type(decls, value, depth + 1));
+    }
+    decls
+        .get(t)
+        .is_some_and(|body| is_object_type(decls, body, depth + 1))
+}
+
+/// 路径覆盖记账：`seen` 是按契约应当出现的路径（数组元素记 `[]`、映射值记 `{}`），`present` 是
+/// 夹具里至少出现过一次的。
+#[derive(Default)]
+struct PathCoverage {
+    seen: BTreeSet<String>,
+    present: BTreeSet<String>,
+}
+
+impl PathCoverage {
+    fn note(&mut self, path: String, present: bool) {
+        if present {
+            self.present.insert(path.clone());
+        }
+        self.seen.insert(path);
+    }
+
+    /// 按类型 `ty` 遍历夹具里的值 `v`。
+    fn walk(
+        &mut self,
+        decls: &BTreeMap<String, String>,
+        v: &serde_json::Value,
+        ty: &str,
+        path: &str,
+    ) {
+        let alts = split_top(ty, '|');
+        let non_null: Vec<&String> = alts.iter().filter(|a| a.as_str() != "null").collect();
+        if v.is_null() {
+            // `T | null` 的对象字段要给非空值，否则下面整棵都没覆盖
+            if let [t] = non_null.as_slice() {
+                if is_object_type(decls, t, 0) {
+                    self.note(format!("{path} (non-null)"), false);
+                }
+            }
+            return;
+        }
+        // 字面量联合 / 基本类型：没有下一层
+        let [t] = non_null.as_slice() else {
+            return;
+        };
+        let t = t.as_str();
+        let parts = split_top(t, '&');
+        if parts.len() > 1 {
+            for part in &parts {
+                self.walk(decls, v, part, path);
+            }
+            return;
+        }
+        if t.starts_with('{') {
+            let Some(obj) = v.as_object() else {
+                return;
+            };
+            for (name, field_ty) in object_fields(t) {
+                // TS 品牌字段（`__unit`）只在编译期存在
+                if name.starts_with("__") {
+                    continue;
+                }
+                let child_path = format!("{path}.{name}");
+                self.note(child_path.clone(), obj.contains_key(&name));
+                if let Some(child) = obj.get(&name) {
+                    self.walk(decls, child, &field_ty, &child_path);
+                }
+            }
+            return;
+        }
+        if let Some(el) = generic_inner(t, "Array") {
+            let Some(items) = v.as_array() else {
+                return;
+            };
+            if is_object_type(decls, el, 0) {
+                self.note(format!("{path}[] (non-empty)"), !items.is_empty());
+            }
+            let item_path = format!("{path}[]");
+            for item in items {
+                self.walk(decls, item, el, &item_path);
+            }
+            return;
+        }
+        if let Some(args) = generic_inner(t, "Record") {
+            let Some(obj) = v.as_object() else {
+                return;
+            };
+            let args = split_top(args, ',');
+            let Some(value_ty) = args.last() else {
+                return;
+            };
+            if is_object_type(decls, value_ty, 0) {
+                self.note(format!("{path}{{}} (non-empty)"), !obj.is_empty());
+            }
+            let value_path = format!("{path}{{}}");
+            for value in obj.values() {
+                self.walk(decls, value, value_ty, &value_path);
+            }
+            return;
+        }
+        if let Some(body) = decls.get(t) {
+            self.walk(decls, v, body, path);
+        }
+    }
+}
+
+/// IR-G-11：往返夹具头注释称「每个可选字段都有值」，实缺 82 条路径（`hs.loopHealth` /
+/// `hs.restoreNotice` 整棵、`arenaSeason.normal/underground`、`cardsDb.downloadedBytes/totalBytes/
+/// gameBuild`、`session.bgDuo*` 等）——嵌套结构体加 / 改字段时往返测试照绿。现在按生成物（前端 import 的
+/// 同一份声明）从 `AppState` 逐层遍历：每条字段路径（数组元素 / 映射值里的嵌套字段按「任一实例出现即算」）
+/// 在夹具里至少出现一次，`T | null` 的对象字段与对象数组 / 映射至少给一个非空值。契约加了字段而夹具没补，
+/// 这里红；补法见 `scripts/gen-rust-contract-fixture.mjs`。
+#[test]
+fn appstate_sample_covers_every_contract_path() {
+    let decls = contract_decls();
+    assert!(
+        decls.get("AppState").is_some_and(|b| b.starts_with('{')),
+        "生成物里找不到 AppState 的对象声明"
+    );
+    let text = std::fs::read_to_string(repo_root().join(APPSTATE_SAMPLE))
+        .unwrap_or_else(|e| panic!("读 {APPSTATE_SAMPLE} 失败：{e}"));
+    let sample: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{APPSTATE_SAMPLE} 不是 JSON：{e}"));
+    let mut coverage = PathCoverage::default();
+    coverage.walk(&decls, &sample, "AppState", "$");
+    assert!(
+        coverage.seen.len() > 1000,
+        "遍历失灵：只见到 {} 条路径",
+        coverage.seen.len()
+    );
+    let missing: Vec<&String> = coverage
+        .seen
+        .iter()
+        // 字典另走 `i18n` 事件（M-04），样本里只放两条示意
+        .filter(|p| !coverage.present.contains(*p) && !p.starts_with("$.i18n"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{APPSTATE_SAMPLE} 没覆盖 {} 条契约路径（改 scripts/gen-rust-contract-fixture.mjs 补值后重跑）：\n{}",
+        missing.len(),
+        missing
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// 覆盖遍历的口径自测：缺字段、空对象数组、`T | null` 取 null 都记为未覆盖；品牌字段不算。
+#[test]
+fn path_coverage_walker_flags_gaps() {
+    let mut decls = BTreeMap::new();
+    decls.insert(
+        "Root".to_string(),
+        "{ a: number, b?: Inner, list: Array<Inner>, map: Record<string, Inner>, n: Inner | null, lit?: \"x\" | \"y\", readonly __unit?: 'px' }"
+            .to_string(),
+    );
+    decls.insert(
+        "Inner".to_string(),
+        "{ c?: string, d: boolean }".to_string(),
+    );
+    let sample = serde_json::json!({
+        "a": 1,
+        "list": [{ "d": true }, { "c": "x", "d": false }],
+        "map": {},
+        "n": null,
+    });
+    let mut coverage = PathCoverage::default();
+    coverage.walk(&decls, &sample, "Root", "$");
+    let missing: BTreeSet<&str> = coverage
+        .seen
+        .iter()
+        .filter(|p| !coverage.present.contains(*p))
+        .map(String::as_str)
+        .collect();
+    let want: BTreeSet<&str> = ["$.b", "$.map{} (non-empty)", "$.n (non-null)", "$.lit"]
+        .into_iter()
+        .collect();
+    assert_eq!(missing, want);
+    assert!(
+        coverage.present.contains("$.list[].c"),
+        "数组元素按任一实例出现即算覆盖"
+    );
+    assert!(!coverage.seen.iter().any(|p| p.contains("__unit")));
+}
+
 #[test]
 fn render_helpers() {
     let names = referenced_names(

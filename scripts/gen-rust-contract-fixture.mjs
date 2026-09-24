@@ -13,6 +13,11 @@
  * Rust 侧 `cargo test -p hm-core --test contract_roundtrip` 反序列化后再序列化，
  * 与本文件逐字段比对：字段名对不上会被 serde 当未知字段丢掉，比对随即变红。
  *
+ * 「每个可选字段都有值」由 `cargo test -p hm-app --test ts_contract` 的
+ * `appstate_sample_covers_every_contract_path` 机械核对（IR-G-11）：按生成物逐层遍历 AppState，
+ * 任何一条字段路径（含数组元素 / 映射值里的嵌套字段）在夹具里一次都没出现即红——契约加了字段，
+ * 要在这里补上值再重跑本脚本。
+ *
  * 用法：node scripts/gen-rust-contract-fixture.mjs
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +26,24 @@ import { fileURLToPath } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const outFile = path.join(projectRoot, 'crates/hm-core/tests/fixtures/appstate.sample.json');
+
+/**
+ * 像素位置设置（`OverlayPixelPos`）的可选 `anchor`（WP-3A / D-7）：出厂值没有它，饱和样本补一个
+ * （已有的不动）。键从生成物 settings.ts 里按类型取——主播遮罩两项是 `OverlayRatioPos`，没有 anchor，
+ * 写进去会被 serde 丢掉、往返变红。
+ */
+function withAnchors(settings) {
+  const text = readFileSync(path.join(projectRoot, 'src/shared/contract/settings.ts'), 'utf8');
+  const pixelKeys = [...text.matchAll(/(\w+): OverlayPixelPos\b/g)].map((m) => m[1]);
+  if (pixelKeys.length === 0) throw new Error('生成物 settings.ts 里找不到 OverlayPixelPos 字段');
+  const out = { ...settings };
+  for (const key of pixelKeys) {
+    const value = out[key];
+    if (!value || typeof value !== 'object' || 'anchor' in value) continue;
+    out[key] = { ...value, anchor: { h: 'right', x: 0.05, y: 0.125 } };
+  }
+  return out;
+}
 
 /** 夹具里已有的 `settings` 段：唯一来源已是 Rust，本脚本只负责把它原样带过去 */
 function existingSettings() {
@@ -87,7 +110,7 @@ const state = {
   matchesRevision: 42,
   lang: 'zh-CN',
   i18n: { 'status.title': '状态', 'deck.title': '我的卡组' },
-  settings: existingSettings(),
+  settings: withAnchors(existingSettings()),
   hs: {
     appVersion: '0.9.0',
     hsPath: 'C:/Hearthstone',
@@ -97,7 +120,16 @@ const state = {
     processDetectionError: false,
     logConfigChanged: true,
     logConfigError: 'no log.config',
+    logsSilent: true,
+    hsPathRejected: 'notHs',
     logIngestError: 'catchup budget exceeded',
+    loopHealth: {
+      restarts: 1,
+      loops: [
+        { name: 'StoreFlush', lastTickAt: 1758268800200, restarts: 1 },
+        { name: 'DrainPersister', restarts: 0 },
+      ],
+    },
     updateAvailable: 'v1.2.3',
     updateCheckError: 'timeout',
     updateSourceConfigured: true,
@@ -116,12 +148,21 @@ const state = {
       },
       { store: 'arena', kind: 'read-error', ts: 1758268800124 },
     ],
+    restoreNotice: {
+      kind: 'deferred',
+      files: 3,
+      attempts: 1,
+      error: 'EBUSY',
+      ts: 1758268800125,
+    },
     obsConnected: true,
     obsForeignRecording: false,
     obsAuthError: 'bad password',
+    obsSecretIssue: 'missing',
     extraDeckWindowReady: true,
     twitchConnected: false,
     twitchAuthError: 'login failed',
+    twitchSecretIssue: 'electron-ciphertext',
     obsRemoteBlocked: true,
     httpOverlayReady: true,
     httpOverlayTokenReset: false,
@@ -133,6 +174,7 @@ const state = {
       scene: 1,
       rank: 'D5',
       bgRating: 8123,
+      bgDuosRating: 7456,
       arenaChoices: ['CS2_029', 'CS2_032', 'EX1_050'],
       arenaPackages: [['CS2_029', 'CS2_032']],
       arenaPackagePopup: ['EX1_050'],
@@ -140,7 +182,10 @@ const state = {
       offsetsSuspect: false,
       hoverCardId: 'CS2_029',
       bgShop: ['BG_CS2_029'],
-      rankDetail: { standard: { league: 4, stars: 3, legend: 120 }, wild: { league: 5 } },
+      rankDetail: {
+        standard: { league: 4, stars: 3, legend: 120 },
+        wild: { league: 5, stars: 2, legend: 999 },
+      },
       bgRaces: ['MURLOC', 'BEAST'],
       sidecarVersion: '1.0.0',
       offsetsSchema: 'unity2019-22/v2',
@@ -148,6 +193,8 @@ const state = {
       sidecarImpl: 'rust',
       offsetsSource: 'embedded',
       arenaDeckFrameStats: { 'run:none:5': { frames: 12, firstTs: 1, lastTs: 99 } },
+      accessDenied: false,
+      arenaMiss: 'no-draft-scene',
     },
     hsWindow: {
       client: { x: 0, y: 0, width: 2560, height: 1440 },
@@ -167,6 +214,8 @@ const state = {
       avgScore: 61.25,
       highWins: 10,
       startTs: 1756000000000,
+      normal: { games: 7, wins: 18, losses: 6, avgWins: 5.25, highWins: 6 },
+      underground: { games: 5, wins: 12, losses: 3, avgWins: 6.5, highWins: 4 },
     },
     arenaOffer: {
       cards: [
@@ -194,6 +243,10 @@ const state = {
           lowData: false,
           isPackageCard: true,
           packageOf: 'EX1_050',
+          packageAvg: 58.5,
+          packageMin: 51.25,
+          packageSize: 3,
+          packageScored: 2,
         },
       ],
       source: 'memory',
@@ -204,6 +257,28 @@ const state = {
     arenaDraftMode: 'Underground',
     cardSetsDegraded: true,
     catchup: { phase: 'replay', bytesDone: 1024, bytesTotal: 65536 },
+    arenaRedraft: {
+      runId: 'run-17',
+      cards: [
+        {
+          cardId: 'CS2_029',
+          name: '火球术',
+          cost: 4,
+          count: 1,
+          score: 61.5,
+          wr: 56.5,
+          wrKind: 'drawn',
+          n: 800,
+          deckImpact: 1.5,
+          lowData: false,
+          replaceCount: 1,
+        },
+      ],
+      replaceN: 5,
+      statsMode: 'underground',
+      statsContext: 'mage',
+    },
+    netHealth: { slow: true, slowSince: 1758268700000, cnFallbackError: 'HTTP 503' },
   },
   cardsDb: {
     status: 'ready',
@@ -214,6 +289,11 @@ const state = {
     firestone: { version: '14.2.1', related: 812 },
     source: 'cache',
     build: 231234,
+    downloadedBytes: 1048576,
+    totalBytes: 4194304,
+    gameBuild: 231300,
+    latestBuild: 231234,
+    catchupNextAt: 1758270600000,
   },
   deck: {
     name: '奥秘法',
@@ -274,6 +354,7 @@ const state = {
     record: { w: 7, l: 3, rate: 0.7 },
     topKnown: [{ ...cardLite('CS2_032', '暴风雪', 6), source: 'dredge', position: 'top' }],
     bottomKnown: [{ ...cardLite('EX1_050', '狡诈的盗贼', 2), source: 'joust', position: 3 }],
+    modelTainted: true,
   },
   opp: {
     klass: 'MAGE',
@@ -330,10 +411,32 @@ const state = {
     ],
     deckImported: true,
     deckModelReliable: false,
-    archetype: { name: '奥秘法', matchedCount: 12, confidence: 0.82, ambiguous: false },
-    guess: [{ ...cardLite('CS2_029', '火球术', 4), seen: true }],
+    archetype: {
+      name: '奥秘法',
+      matchedCount: 12,
+      confidence: 0.82,
+      ambiguous: false,
+      historyGames: 9,
+      cloudKey: 'secret-mage',
+    },
+    guess: [
+      {
+        ...cardLite('CS2_029', '火球术', 4),
+        seen: true,
+        prob: 0.62,
+        core: true,
+        unplayable: false,
+      },
+    ],
     history: { wins: 2, losses: 1 },
     deckKnown: [{ ...cardLite('CS2_032', '暴风雪', 6), source: 'reveal', position: 'bottom' }],
+    arenaPackageHints: [
+      {
+        face: cardLite('EX1_050', '狡诈的盗贼', 2),
+        played: [cardLite('CS2_029', '火球术', 4)],
+        rest: [cardLite('CS2_032', '暴风雪', 6)],
+      },
+    ],
   },
   game: {
     inGame: true,
@@ -391,8 +494,33 @@ const state = {
         names: ['A', 'B'],
         cards: [{ cardId: 'CS2_029', name: '火球术', cost: 4, count: 1 }],
       },
-      deathrattle: { count: 1, names: ['C'] },
-      murloc: { count: 0, names: [] },
+      deathrattle: {
+        count: 1,
+        names: ['C'],
+        cards: [{ cardId: 'EX1_012', name: '血法师萨尔诺斯', cost: 2, count: 1 }],
+      },
+      murloc: {
+        count: 1,
+        names: ['D'],
+        cards: [{ cardId: 'CS2_168', name: '鱼人袭击者', cost: 1, count: 1 }],
+      },
+    },
+    oppPools: {
+      resurrect: {
+        count: 1,
+        names: ['E'],
+        cards: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, count: 1 }],
+      },
+      deathrattle: {
+        count: 1,
+        names: ['F'],
+        cards: [{ cardId: 'FP1_007', name: '蛛魔之卵', cost: 2, count: 1 }],
+      },
+      murloc: {
+        count: 1,
+        names: ['G'],
+        cards: [{ cardId: 'EX1_506', name: '鱼人猎潮者', cost: 2, count: 1 }],
+      },
     },
   },
   board: {
@@ -419,7 +547,30 @@ const state = {
         titanUsed: 2,
       },
     ],
-    opp: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 }],
+    opp: [
+      { cardId: 'CS2_032', name: '暴风雪', cost: 6, playIndex: 2 },
+      {
+        cardId: 'EX1_012',
+        name: '血法师萨尔诺斯',
+        cost: 2,
+        playIndex: 3,
+        atk: 1,
+        health: 1,
+        taunt: false,
+        divineShield: true,
+        poisonous: false,
+        reborn: true,
+        windfury: false,
+        stealth: true,
+        frozen: false,
+        dormant: true,
+        lifesteal: false,
+        silenced: true,
+        immune: false,
+        cantAttack: true,
+        titanUsed: 0,
+      },
+    ],
   },
   counters: saturatedCounters(),
   effects: {
@@ -438,7 +589,22 @@ const state = {
         uses: 2,
       },
     ],
-    opp: [{ cardId: 'CS2_113', name: '任务', cost: 1, kind: 'quest' }],
+    opp: [
+      { cardId: 'CS2_113', name: '任务', cost: 1, kind: 'quest' },
+      {
+        cardId: 'CS2_114',
+        name: '武器',
+        cost: 3,
+        kind: 'weapon',
+        progress: 2,
+        total: 4,
+        durability: 1,
+        damage: 3,
+        atk: 3,
+        cooldown: 0,
+        uses: 1,
+      },
+    ],
   },
   discover: {
     sourceName: '发现源',
@@ -455,6 +621,12 @@ const state = {
     bgTop1: 1,
     bgTop4: 2,
     bgRatingDelta: -25,
+    bgDuoGames: 3,
+    bgDuoAvgPlace: 2.25,
+    bgDuoTop1: 1,
+    bgDuoTop2: 2,
+    bgDuoRatingDelta: 40,
+    bgDuoPlaces: [1, 1, 0, 1],
   },
   bg: {
     heroes: [
@@ -515,9 +687,19 @@ const state = {
       myTeammate: {
         heroCardId: 'H1',
         heroName: '队友',
-        board: { turn: 6, cards: [] },
+        board: {
+          turn: 6,
+          cards: [{ cardId: 'BG_CS2_029', name: '随从', cost: 3, atk: 5, health: 6 }],
+        },
       },
-      oppTeammate: { board: { turn: 6, cards: [] } },
+      oppTeammate: {
+        heroCardId: 'H3',
+        heroName: '对手队友',
+        board: {
+          turn: 6,
+          cards: [{ cardId: 'BG_CS2_030', name: '随从乙', cost: 2, atk: 2, health: 3 }],
+        },
+      },
     },
     anomaly: { cardId: 'ANOM_1', name: '异常' },
     myTrinkets: [{ cardId: 'TRK_1', name: '饰品' }],
