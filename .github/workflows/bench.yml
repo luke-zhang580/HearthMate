@@ -11,8 +11,7 @@ name: Bench
 on:
   workflow_dispatch:
   schedule:
-    # 每周一 03:17 UTC
-    - cron: '17 3 * * 1'
+    - cron: '17 3 * * 1' # 每周一 03:17 UTC
 
 permissions:
   contents: read
