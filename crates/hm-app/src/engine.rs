@@ -383,6 +383,11 @@ pub struct Engine {
     /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
     local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
+    /// 冷启动追赶期按日志时间插进 Power 回放的场景切换（IR-A-02-r1）：独立的一份解析器，只为
+    /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
+    catchup_scenes: LoadingScreenParser,
+    /// 本轮追赶是否已经喂过回放区间的 Power 行：之前到的场景切换早于回放起点，不喂兜底。
+    catchup_scenes_live: bool,
     cards: Arc<hm_data::cards::CardsDb>,
     cards_locale: String,
     signals: Arc<Signals>,
@@ -623,6 +628,8 @@ impl Engine {
             arena: ArenaLogParser::new().with_local_offset(local_offset.clone()),
             local_offset,
             loading: LoadingScreenParser::new(),
+            catchup_scenes: LoadingScreenParser::new(),
+            catchup_scenes_live: false,
             cards,
             cards_locale: locale.to_string(),
             signals,
@@ -750,9 +757,54 @@ impl Engine {
 
     /// 冷启动追赶 Power 回放的一批（watcher 的 `replay_power_stream_with_scenes` 交出的批次）。
     ///
-    /// 现状：与 `feed_batches(batches, true)` 相同。
+    /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换
+    /// （IR-A-02-r1），**只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
+    /// 场景本身在追赶第 2 步已整批交给 Tracker（TS 同序，离场事件先于对局回放），这里不重放，
+    /// 免得 Tracker 二次清场。
+    ///
+    /// IR-A-02 的兜底原先只挂在实时路径上：追赶时 LoadingScreen 先于 Power 整段回放，兜底跑完了
+    /// 观战标记才回放出来，追赶窗口内「陈旧观战 → 自己排队」的对局仍按观战拦下。
+    ///
+    /// 回放区间第一批 Power 行到来之前的场景切换早于回放起点，只推进场景状态、不喂兜底，并把
+    /// 此前（`replay_spectate_marker`）单独重放的观战标记记为「已见过」：那一行在时间上早于回放起点，
+    /// 却是在这些切换之前喂进去的——按到达顺序喂兜底，会把真实观战前更早的「对战模式 → 对局」
+    /// 当成陈旧观战的证据，把被观战的那一局落成自己的战绩。
     pub fn feed_catchup_batches(&mut self, batches: &[LineBatch]) {
-        self.feed_batches(batches, true);
+        for b in batches {
+            match b.kind {
+                LogKind::Power => {
+                    self.feed_power(&b.lines, true);
+                    self.catchup_scenes_live = true;
+                }
+                LogKind::Loading => self.note_catchup_scenes(&b.lines),
+                LogKind::Decks => self.feed_decks(&b.lines),
+            }
+        }
+    }
+
+    /// 追赶期插进来的场景切换只喂观战兜底（见 [`Engine::feed_catchup_batches`]）。
+    fn note_catchup_scenes(&mut self, lines: &[String]) {
+        for line in lines {
+            let prev = self.catchup_scenes.scene().map(str::to_owned);
+            let Some(scene) = self.catchup_scenes.handle_line(line) else {
+                continue;
+            };
+            let mut p = lock_power(&self.power);
+            if !self.catchup_scenes_live {
+                p.settle_spectate_marks();
+            } else if p.on_scene_change(prev.as_deref(), &scene) {
+                tracing::info!(
+                    "[power] 追赶：{} → GAMEPLAY 且没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                    prev.as_deref().unwrap_or("?")
+                );
+            }
+        }
+    }
+
+    /// 追赶期场景兜底的状态复位（新会话 / 重放 / 收口）。
+    fn reset_catchup_scenes(&mut self) {
+        self.catchup_scenes.reset();
+        self.catchup_scenes_live = false;
     }
 
     /// TS `feedPower(lines, catchup, false)`。
@@ -789,7 +841,9 @@ impl Engine {
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
         // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
+        // （追赶窗口内的场景切换已按时间插进回放喂过兜底，IR-A-02-r1）
         lock_power(&self.power).settle_spectate_marks();
+        self.reset_catchup_scenes();
         self.tracker.finish_power_catchup();
         self.arm_timers();
     }
@@ -882,6 +936,7 @@ impl Engine {
             p.reset_spectating();
         }
         self.loading.reset();
+        self.reset_catchup_scenes();
         self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
@@ -897,6 +952,7 @@ impl Engine {
     pub fn restart_power_catchup(&mut self) {
         lock_power(&self.power).reset();
         lock_decks(&self.decks).reset();
+        self.reset_catchup_scenes();
         self.snippets.reset();
         self.tracker.restart_power_catchup();
         self.arm_timers();

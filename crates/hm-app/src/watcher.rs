@@ -16,7 +16,7 @@
 //! | `desiredPollMs()` | [`LogWatcher::poll_interval_ms`]：8 s 内有增长 → 400；进程不在 → 1800；任一 tail 正在读失败 → 400 |
 //! | `latestSessionDir()` | [`find_newest_session_dir`]：只收完整时间戳命名，按目录**创建时间**取最新、名字作平局裁决（B1-10；mtime 会被杀软改掉） |
 //! | `initSession(dir)` | `LogWatcher::init_session`：新建四个 tail、作废在途追赶、`resetSession(dir)`、四个 slot 置 pending |
-//! | `runInitialCatchup()` | `LogWatcher::run_catchup`：**顺序**decks（只读不发）→ loading → arena → power |
+//! | `runInitialCatchup()` | `LogWatcher::run_catchup`：**顺序**decks（只读不发）→ loading → arena → power；loading 的场景切换行另留一份，Power 回放时按日志时间插进去、只喂观战兜底（IR-A-02-r1，TS 无此步） |
 //! | `catchupPowerLog()` | `LogWatcher::catchup_power`：scan `CREATE_GAME`（取窗口内**最早**一局）→ 回退 `GameEntity` → 都没有就跳到文件尾 |
 //! | `streamCatchupPower()` | `LogWatcher::replay_power`：`plan_chunks` 64 KiB，每块 `yield_now`，Decks 行按日志时间交错插入 |
 //! | `replaySpectateMarker()` | `LogWatcher::replay_spectate_marker`：回放前一次反扫 Begin/End，`finally` 无条件配对（L-08） |
@@ -61,6 +61,9 @@ pub const CATCHUP_PROGRESS_MS: i64 = 200;
 
 /// 我们关心的四个日志文件。
 pub const WATCHED_FILES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
+
+/// LoadingScreen 的场景切换行（`hm_core::log::loading` 只认这一种），追赶期留给观战兜底（IR-A-02-r1）。
+const SCENE_LINE_MARK: &str = "LoadingScreen.OnSceneLoaded()";
 
 /// 会话目录名的前缀（`Logs/Hearthstone_2026_09_19_10_11_12`）。
 const SESSION_PREFIX: &str = "Hearthstone_";
@@ -482,6 +485,10 @@ pub struct LogWatcher {
     /// 追赶期先读进来、等和 Power 行交错发出的 Decks 行。
     pending_decks: Vec<String>,
     pending_decks_anchor: i64,
+    /// 追赶第 2 步整读到的 LoadingScreen 场景切换行（已整批交给 Tracker）：Power 回放时再按日志
+    /// 时间插进去，只喂观战兜底（IR-A-02-r1）。
+    pending_scenes: Vec<String>,
+    pending_scenes_anchor: i64,
     last_growth_at: i64,
     progress: Option<CatchupVM>,
     progress_at: i64,
@@ -510,6 +517,8 @@ impl LogWatcher {
             slots: TAIL_NAMES.iter().map(|n| Slot::new(n)).collect(),
             pending_decks: Vec::new(),
             pending_decks_anchor: 0,
+            pending_scenes: Vec::new(),
+            pending_scenes_anchor: 0,
             last_growth_at: 0,
             progress: None,
             progress_at: 0,
@@ -656,6 +665,8 @@ impl LogWatcher {
         self.logs_dir = None;
         self.pending_decks.clear();
         self.pending_decks_anchor = 0;
+        self.pending_scenes.clear();
+        self.pending_scenes_anchor = 0;
         self.progress = None;
         if self.session_dir.take().is_none() {
             return;
@@ -688,6 +699,8 @@ impl LogWatcher {
         }
         self.pending_decks.clear();
         self.pending_decks_anchor = 0;
+        self.pending_scenes.clear();
+        self.pending_scenes_anchor = 0;
         self.held = HeldLines::default();
         self.last_growth_at = crate::logging::now_ms();
 
@@ -858,6 +871,12 @@ impl LogWatcher {
                     if !lines.is_empty() {
                         with_engine(app, |e| e.feed_loading(&lines));
                     }
+                    // 场景切换行留一份：Power 回放时按日志时间插进去，只喂观战兜底（IR-A-02-r1）
+                    self.pending_scenes = lines
+                        .into_iter()
+                        .filter(|l| l.contains(SCENE_LINE_MARK))
+                        .collect();
+                    self.pending_scenes_anchor = self.tails[LOADING].anchor_ms;
                     self.slots[LOADING].pending = false;
                 }
                 Err(e) => {
@@ -1004,11 +1023,18 @@ impl LogWatcher {
         power_anchor: i64,
     ) -> Result<u64, CatchupError> {
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
+        // 场景行借出来（回调要可变借 self 报进度）；失败重试还要用，回放完原样放回
+        let scene_lines: Vec<String> = std::mem::take(&mut self.pending_scenes);
+        let scenes = CatchupScenes {
+            lines: &scene_lines,
+            anchor: self.pending_scenes_anchor,
+        };
         let tz = self.tz.clone();
-        let result = replay_power_stream(
+        let result = replay_power_stream_with_scenes(
             file,
             ReplayRange { start, end },
             &mut decks,
+            scenes,
             ReplayClock {
                 tz: &tz,
                 decks_anchor: self.pending_decks_anchor,
@@ -1034,6 +1060,7 @@ impl LogWatcher {
             },
         )
         .await;
+        self.pending_scenes = scene_lines;
         if result.is_err() {
             // CR-07：Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
             // （日期游标、在途对局）一起作废，重放才与首轮逐位同构
@@ -1081,6 +1108,8 @@ impl LogWatcher {
         let guard = std::mem::replace(&mut self.spectate_guard, false);
         let rest: Vec<String> = std::mem::take(&mut self.pending_decks);
         self.pending_decks_anchor = 0;
+        self.pending_scenes.clear();
+        self.pending_scenes_anchor = 0;
         self.progress = None;
         let error = self.ingest_error();
         let issues = self.ingest_issues();
@@ -1197,7 +1226,8 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
 /// （IR-A-02-r1：追赶窗口内「陈旧观战 → 自己排队」的观战兜底）。插进来的是 `LogKind::Loading`
 /// 批次，只交给 [`crate::engine::Engine::feed_catchup_batches`] 的观战兜底，不重放场景。
 ///
-/// 现状：场景行尚未插入（与 [`replay_power_stream`] 相同）。
+/// 场景行与 Decks 走同一套「文件尾锚定 + 前向展开」（复用 [`tail::CatchupDeckInterleave`]，
+/// 交出的批次改标 `Loading`）；最后一行 Power 之后的场景切换在收尾一次补发。
 pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     range: ReplayRange,
@@ -1207,7 +1237,6 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     feed: &mut (dyn FnMut(ReplayOut) + Send),
     on_chunk: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CatchupError> {
-    let _ = scenes;
     let ReplayRange { start, end } = range;
     let decks_anchor = clock.tz.anchor_to_wall(clock.decks_anchor);
     let power_anchor = clock.tz.anchor_to_wall(clock.power_anchor);
@@ -1219,6 +1248,14 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
         power_anchor,
         Some(&power_scan),
     );
+    let mut scene_interleave = (!scenes.lines.is_empty()).then(|| {
+        tail::CatchupDeckInterleave::new(
+            scenes.lines.to_vec(),
+            clock.tz.anchor_to_wall(scenes.anchor),
+            power_anchor,
+            Some(&power_scan),
+        )
+    });
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
@@ -1232,7 +1269,11 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
         let read = buf.len();
         let lines = splitter.push(plan.start, &buf);
         if !lines.is_empty() {
-            feed(ReplayOut::Batches(interleave.interleave(lines)));
+            feed(ReplayOut::Batches(interleave_chunk(
+                &mut interleave,
+                scene_interleave.as_mut(),
+                lines,
+            )));
         }
         on_chunk(read as u64);
         // 每块让出一次：追赶期间单次占用 = 一个 64 KiB 块的解析（L1）
@@ -1241,11 +1282,47 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
             break;
         }
     }
+    // 最后一行 Power 之后的场景切换（例如刚排进一局、Power 还没写行）同样交给观战兜底
+    if let Some(rest) = scene_interleave
+        .as_mut()
+        .filter(|s| s.has_pending())
+        .map(tail::CatchupDeckInterleave::take_rest)
+    {
+        feed(ReplayOut::Batches(vec![LineBatch {
+            kind: tail::LogKind::Loading,
+            lines: rest,
+        }]));
+    }
     // 剩余 Decks 末尾一次补发
     if interleave.has_pending() {
         feed(ReplayOut::RestDecks(interleave.take_rest()));
     }
     Ok(splitter.line_boundary())
+}
+
+/// 一块 Power 行 → 插好场景切换与 Decks 的批次（IR-A-02-r1）：场景切换先按时间插（批次改标
+/// `Loading`），再在每段 Power 行里插 Decks。两个交错器各自按原顺序看到全部 Power 行，
+/// 各自的前向展开状态互不干扰。没有场景行时与只插 Decks 完全相同。
+fn interleave_chunk(
+    decks: &mut tail::CatchupDeckInterleave,
+    scenes: Option<&mut tail::CatchupDeckInterleave>,
+    lines: Vec<String>,
+) -> Vec<LineBatch> {
+    let Some(scenes) = scenes else {
+        return decks.interleave(lines);
+    };
+    let mut out = Vec::new();
+    for batch in scenes.interleave(lines) {
+        if batch.kind == tail::LogKind::Power {
+            out.extend(decks.interleave(batch.lines));
+        } else {
+            out.push(LineBatch {
+                kind: tail::LogKind::Loading,
+                lines: batch.lines,
+            });
+        }
+    }
+    out
 }
 
 /// 读满一个追赶分块（B1-11）：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
