@@ -48,14 +48,30 @@ pub enum FindOutcome {
     NotRunning,
 }
 
+/// 单个候选进程的附着探测结论（跨平台纯数据，便于在非 Windows 上测）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateProbe {
+    /// `OpenProcess` 被拒（ERROR_ACCESS_DENIED）：炉石 / 战网以管理员运行，或安全软件拦了打开
+    OpenDenied,
+    /// 打开成功，但模块枚举被拒：句柄被安全软件（ObRegisterCallbacks 一类）剥掉了 `VM_READ`（IR-D-27）
+    RightsStripped,
+    /// 打开了但还没就绪（闪屏期 / 没有主窗口 / mono 还没加载 / 其它枚举失败）
+    NotReady,
+    /// 打开失败但不是被拒（进程刚退出等）
+    Gone,
+}
+
 /// 候选进程都没附着上时该报哪一种（跨平台纯函数，便于在非 Windows 上测）：
-/// 一个都没打开、且至少一个是被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
+/// 没有一个「打开了、只是还没就绪」、且至少一个被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
 #[must_use]
-pub fn unattached_outcome(
-    first_pid: u32,
-    opened_any: bool,
-    denied_pid: Option<u32>,
-) -> FindOutcome {
+pub fn unattached_outcome(first_pid: u32, probes: &[(u32, CandidateProbe)]) -> FindOutcome {
+    let opened_any = probes
+        .iter()
+        .any(|(_, p)| matches!(p, CandidateProbe::NotReady | CandidateProbe::RightsStripped));
+    let denied_pid = probes
+        .iter()
+        .find(|(_, p)| *p == CandidateProbe::OpenDenied)
+        .map(|(pid, _)| *pid);
     match denied_pid {
         Some(pid) if !opened_any => FindOutcome::Denied(pid),
         _ => FindOutcome::ProcessOnly(first_pid),
@@ -339,26 +355,33 @@ mod imp {
         let Some(&first) = pids.first() else {
             return FindOutcome::NotRunning;
         };
-        let mut opened_any = false;
-        let mut denied: Option<u32> = None;
+        let mut probes: Vec<(u32, CandidateProbe)> = Vec::with_capacity(pids.len());
         for pid in pids {
             let Some(mem) = ProcMem::open(pid) else {
                 // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话（F2-10）
                 // SAFETY: GetLastError 无参数、只读本线程的错误码；紧跟在失败的 OpenProcess 之后调用。
-                if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
-                    denied.get_or_insert(pid);
-                }
+                let denied = unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+                probes.push((
+                    pid,
+                    if denied {
+                        CandidateProbe::OpenDenied
+                    } else {
+                        CandidateProbe::Gone
+                    },
+                ));
                 continue;
             };
-            opened_any = true;
             // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）
             if process_age_sec(&mem).unwrap_or(0) < MIN_PROCESS_AGE_SEC {
+                probes.push((pid, CandidateProbe::NotReady));
                 continue;
             }
             if crate::window::find_main_window(pid).is_none() {
+                probes.push((pid, CandidateProbe::NotReady));
                 continue;
             }
             let Some(mono) = mem.find_module(MONO_DLL) else {
+                probes.push((pid, CandidateProbe::NotReady));
                 continue;
             };
             let unity_version = mem
@@ -372,7 +395,7 @@ mod imp {
             }));
         }
         // 进程在但尚未加载 mono；或者全部被拒
-        super::unattached_outcome(first, opened_any, denied)
+        super::unattached_outcome(first, &probes)
     }
 
     pub fn process_alive(mem: &ProcMem) -> bool {
@@ -510,16 +533,42 @@ mod tests {
     /// F2-10：全部被拒才报 Denied；打开过任何一个（只是还没加载 mono）仍是 ProcessOnly。
     #[test]
     fn unattached_outcome_separates_access_denied() {
+        use super::CandidateProbe::{Gone, NotReady, OpenDenied};
         assert!(matches!(
-            unattached_outcome(7, false, Some(7)),
+            unattached_outcome(7, &[(7, OpenDenied)]),
             FindOutcome::Denied(7)
         ));
         assert!(matches!(
-            unattached_outcome(7, true, Some(9)),
+            unattached_outcome(7, &[(7, NotReady), (9, OpenDenied)]),
             FindOutcome::ProcessOnly(7)
         ));
         assert!(matches!(
-            unattached_outcome(7, false, None),
+            unattached_outcome(7, &[(7, Gone)]),
+            FindOutcome::ProcessOnly(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, &[(7, Gone), (9, OpenDenied)]),
+            FindOutcome::Denied(9)
+        ));
+    }
+
+    /// IR-D-27：剥权类安全软件让 `OpenProcess` 成功、句柄却没有 `VM_READ`，模块枚举因
+    /// ERROR_ACCESS_DENIED 失败。旧实现把它算作「打开过」，落到 ProcessOnly：状态页永久「未附着」，
+    /// 不给「权限被拒」的可操作提示。修后与 `OpenProcess` 被拒同样报 Denied。
+    #[test]
+    fn stripped_handle_rights_count_as_access_denied() {
+        use super::CandidateProbe::{NotReady, OpenDenied, RightsStripped};
+        assert!(matches!(
+            unattached_outcome(7, &[(7, RightsStripped)]),
+            FindOutcome::Denied(7)
+        ));
+        assert!(matches!(
+            unattached_outcome(7, &[(7, OpenDenied), (9, RightsStripped)]),
+            FindOutcome::Denied(7)
+        ));
+        // 另有一个打开了、只是还没加载 mono 的候选：仍按「进程在、未就绪」
+        assert!(matches!(
+            unattached_outcome(7, &[(7, NotReady), (9, RightsStripped)]),
             FindOutcome::ProcessOnly(7)
         ));
     }
