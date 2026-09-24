@@ -952,6 +952,31 @@ mod tests {
         assert_eq!(root_domain(&FakeMem::new(), fn_addr), None);
     }
 
+    /// IR-D-26：目标进程里读出的指针值做地址运算必须回绕（`wrapping_add`）。字段值为 -1
+    /// （`u64::MAX`，或两个相邻 i32 的 -1）时，裸 `+` 在 dev / test 档溢出 panic，监督器随即
+    /// 重建 reader、重新附着扫类表，反复发生；修后读失败即返回 `None`。
+    #[test]
+    fn garbage_pointers_at_the_top_of_the_address_space_do_not_panic() {
+        let mem = FakeMem::new();
+        let classes = Classes::empty();
+        for p in [u64::MAX, u64::MAX - 8, u64::MAX - 0x13] {
+            assert_eq!(read_mono_string(&mem, p), None, "{p:#x}");
+            assert!(
+                list_contents(&mem, &classes, p, &OFF, 1, 7).is_none(),
+                "{p:#x}"
+            );
+            assert_eq!(read_int_list(&mem, &classes, p, &OFF, 1, 7), None, "{p:#x}");
+        }
+        assert_eq!(root_domain(&mem, u64::MAX - 2), None);
+        // List 对象本身正常、`_items` 指向地址空间顶端（数组头 + 3 个指针即溢出）
+        let mut h = Heap::new();
+        let list = h.alloc(0x40);
+        h.mem.put_u64(list + 0x10, u64::MAX - 8);
+        h.mem.put_i32(list + 0x18, 3);
+        assert!(list_contents(&h.mem, &classes, list, &OFF, 1, 7).is_none());
+        assert_eq!(read_int_list(&h.mem, &classes, list, &OFF, 1, 7), None);
+    }
+
     #[test]
     fn mono_string_round_trip() {
         let mut h = Heap::new();

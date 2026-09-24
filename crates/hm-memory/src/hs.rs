@@ -1374,6 +1374,62 @@ mod tests {
         assert_eq!(r.read_available_races(), Some(vec![20, 14, 15]));
     }
 
+    /// IR-D-26：`card_id_from_object` 把每个非静态字段都当指针读；字段值为 -1（`u64::MAX`）时
+    /// `read_mono_string` 里的裸 `obj + 0x10` 在 dev / test 档溢出 panic（`cargo tauri dev` 下内存线程
+    /// 反复重启、`loopHealth` 飙升）。商店列表的 `_items` 为 -1 时 `list_contents` 同理。
+    /// 修后跳过垃圾字段、照常从下一个字段读出卡 id；垃圾列表读不出即 `None`。
+    #[test]
+    fn garbage_field_values_do_not_panic_the_reader() {
+        let mut g = Game::new();
+        let (_, card_vt) = g.plain_class(
+            "Card",
+            vec![
+                FieldSpec {
+                    name: "m_cardId",
+                    offset: 0x10,
+                    is_static: false,
+                },
+                FieldSpec {
+                    name: "m_other",
+                    offset: 0x18,
+                    is_static: false,
+                },
+            ],
+        );
+        let hovered = g.heap.object(card_vt, 0x40);
+        g.heap.mem.put_u64(hovered + 0x10, u64::MAX);
+        let good = g.heap.mono_string("CS2_029");
+        g.heap.mem.put_u64(hovered + 0x18, good);
+        let (input_inst, _) = g.singleton_class(
+            "InputManager",
+            vec![FieldSpec {
+                name: "m_mousedOverCard",
+                offset: 0x20,
+                is_static: false,
+            }],
+        );
+        g.heap.mem.put_u64(input_inst + 0x20, hovered);
+
+        // 商店：List 对象无 vtable（走硬编码布局回退），`_items` 指向地址空间顶端
+        let shop_list = g.heap.alloc(0x40);
+        g.heap.mem.put_u64(shop_list + 0x10, u64::MAX - 8);
+        g.heap.mem.put_i32(shop_list + 0x18, 3);
+        let (bacon_inst, _) = g.singleton_class(
+            "BaconBoard",
+            vec![FieldSpec {
+                name: "m_minions",
+                offset: 0x20,
+                is_static: false,
+            }],
+        );
+        g.heap.mem.put_u64(bacon_inst + 0x20, shop_list);
+
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(r.read_hover().as_deref(), Some("CS2_029"));
+        assert_eq!(r.read_shop(), None);
+    }
+
     #[test]
     fn probe_budget_is_shared_across_readers_of_one_capture() {
         // 选秀重扫会换一份类表、从而换一个 Reader；预算必须跟着走，
