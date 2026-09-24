@@ -1266,7 +1266,7 @@
   "modal.resetLayout.title": "复位悬浮层布局？",
   "modal.resetLayout.body": "所有面板回到默认位置与大小，锁定与区块开关不变。",
   "modal.clearMatches.title": "清除全部战绩？",
-  "modal.clearMatches.body": "将删除全部对局记录。清除前会先备份全部战绩，任一步失败都会回滚；清除后可在提示里撤销（撤销会重启应用）。",
+  "modal.clearMatches.body": "将删除全部对局记录，竞技场各轮次的胜负也会一并清零。清除前会先备份全部战绩，任一步失败都会回滚；清除后可在提示里撤销（撤销会重启应用，轮次胜负随之恢复）。",
   "modal.clearMatches.confirm": "清除",
   "modal.rotateToken.title": "轮换访问令牌？",
   "modal.rotateToken.body": "旧令牌立即失效，已连接的浏览器源需要重新填入新地址。",

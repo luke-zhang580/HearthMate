@@ -3898,6 +3898,11 @@ impl Stores {
                 self.persist_queue();
                 let spill_error = lock_or_recover(&self.queue).spill_error.clone();
                 let quality_ok = self.flush_quality().0;
+                // IR2-I-05：竞技场轮次档随清除前备份包一起留底（撤销时恢复轮次胜负），先落盘；
+                // 写不成（拒写 / 磁盘错误）不阻断清除，包里是盘上现有的那份
+                if !self.flush_arena() {
+                    tracing::warn!("[matches] 清除前竞技场轮次档落盘失败，备份包里是盘上的旧版");
+                }
                 Ok(clear_mod::PersistFlushView {
                     ok: spill_error.is_none(),
                     spill_error,
@@ -3948,6 +3953,15 @@ impl Stores {
                             queue.failed.clear();
                         }
                         self.persist_queue();
+                        // IR2-I-05（用户裁决）：轮次胜负固化快照一并清零——取数回到现算（活动集已空即
+                        // 0-0）；撤销清除换回清除前备份包里的 arena.json，一并恢复。轮次行缓存的指纹含
+                        // 整个 ArenaRun（含 tally）与现算 W-L，下面抬 arenaRevision 后逐轮重建
+                        let tallies = self.with_arena(|a| a.clear_run_tallies());
+                        if tallies > 0 {
+                            tracing::info!(
+                                "[matches] 清除战绩：{tallies} 个竞技场轮次的胜负一并清零"
+                            );
+                        }
                         self.bump_matches_revision();
                         // 竞技场 W/L、对手重逢、卡组战绩都派生自 matches
                         self.bump_arena_revision();

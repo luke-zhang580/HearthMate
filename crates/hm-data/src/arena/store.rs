@@ -1185,6 +1185,24 @@ impl ArenaStore {
         true
     }
 
+    /// 清掉全部轮次的胜负固化快照（IR2-I-05，「清除全部战绩」成功之后调）；返回清掉的轮数。
+    ///
+    /// 用户裁决：清除全部战绩时竞技场轮次的胜负一并清零——活动集已空，取数回到现算即 0-0。
+    /// 撤销清除时一并恢复：清除前的标准备份包带着 `arena.json`（`hm_data::fs::backup::PRE_CLEAR_BACKUP_FILES`），
+    /// 撤销换回的就是清除前的快照。
+    pub fn clear_run_tallies(&mut self) -> usize {
+        let mut cleared = 0;
+        for run in &mut self.runs {
+            if run.tally.take().is_some() {
+                cleared += 1;
+            }
+        }
+        if cleared > 0 {
+            self.persist();
+        }
+        cleared
+    }
+
     /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
 
     /// 开始一批牌集快照（TS `beginContains`）。
@@ -2063,6 +2081,54 @@ mod tests {
             .iter()
             .filter(|r| r.id != "old")
             .all(|r| r.tally.is_none()));
+    }
+
+    /// IR2-I-05（用户裁决）：「清除全部战绩」时各轮的胜负固化快照一并清零——`clear_run_tallies`
+    /// 清掉每一轮的 `tally`（轮次本身、选牌、模式原样），落盘读回也没有；没有快照可清时不置脏。
+    #[test]
+    fn clear_run_tallies_drops_every_snapshot_and_persists() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(&file, opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.add_pick("CS2_029", "火球术", Some(110));
+        store.begin_run(Some("draft:2"), Some(200), false);
+        let ids: Vec<String> = store.list().iter().map(|r| r.id.clone()).collect();
+        assert_eq!(ids.len(), 2);
+        for (i, id) in ids.iter().enumerate() {
+            let tally = ArenaRunTally {
+                normal_wins: 3 + i as i64,
+                normal_losses: 1,
+                underground_wins: 0,
+                underground_losses: 0,
+            };
+            assert!(store.set_run_tally(id, tally));
+        }
+        store.flush();
+        let on_disk = || std::fs::read_to_string(&file).expect("读盘");
+        assert!(on_disk().contains("normalWins"), "前提：快照已落盘");
+        assert_eq!(store.clear_run_tallies(), 2);
+        assert!(store.list().iter().all(|r| r.tally.is_none()));
+        // opts() 是立即写：清零当场落盘
+        assert!(
+            !on_disk().contains("normalWins"),
+            "清零要落盘：{}",
+            on_disk()
+        );
+        assert_eq!(store.clear_run_tallies(), 0, "没有快照可清");
+        store.flush();
+        let reopened = ArenaStore::open(&file, opts());
+        assert_eq!(reopened.list().len(), 2, "轮次本身保留");
+        assert!(reopened.list().iter().all(|r| r.tally.is_none()));
+        assert_eq!(
+            reopened
+                .list()
+                .iter()
+                .find(|r| r.id == ids[0])
+                .map(|r| r.picks.len()),
+            Some(1),
+            "选牌不受影响"
+        );
     }
 
     #[test]

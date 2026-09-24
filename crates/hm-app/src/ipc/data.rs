@@ -1416,6 +1416,59 @@ mod tests {
         );
     }
 
+    /// IR2-I-05（用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零——
+    /// 轮次行（走增量缓存，指纹含 tally）立刻变 0-0；撤销清除（换回清除前备份包，包里带 arena.json）
+    /// 一并恢复原值。r7-data 原先保留快照：清完战绩竞技场页各轮照旧 3-1。
+    #[test]
+    fn clearing_matches_zeroes_arena_run_tallies_and_undo_restores_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let tally = hm_core::types::ArenaRunTally {
+            normal_wins: 3,
+            normal_losses: 1,
+            underground_wins: 0,
+            underground_losses: 0,
+        };
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(1_699_990_000_000), false);
+            let id = a.current().map(|r| r.id.clone()).expect("轮次");
+            assert!(a.set_run_tally(&id, tally.clone()));
+        });
+        s.bump_arena_revision();
+        let wl = |s: &std::sync::Arc<Stores>| {
+            let view = s.arena_runs_view(false);
+            assert_eq!(view.rows.len(), 1);
+            (view.rows[0]["wins"].clone(), view.rows[0]["losses"].clone())
+        };
+        // 首次构建把行放进增量缓存；天梯两局不归这一轮，胜负全来自固化快照
+        assert_eq!(wl(&s), (json!(3), json!(1)), "前提：固化快照 3-1");
+        let out = s.clear_matches();
+        assert!(out.ok, "{out:?}");
+        assert!(
+            s.with_arena(|a| a.list().iter().all(|r| r.tally.is_none())),
+            "清除战绩时轮次胜负快照一并清零"
+        );
+        assert_eq!(wl(&s), (json!(0), json!(0)), "轮次行（缓存重建）随之 0-0");
+        let undo = out.undo_backup.clone().expect("带撤销用的备份包");
+        assert!(
+            undo.join("arena.json").is_file(),
+            "清除前备份包带着竞技场轮次档"
+        );
+        s.shutdown();
+        let staged = super::restore_backup_blocking(&undo, dir.path());
+        assert_eq!(staged["ok"], json!(true), "{staged}");
+        drop(s);
+        hm_data::fs::restore::apply_pending_restore(dir.path()).expect("换入");
+        let reopened = test_stores(dir.path());
+        assert_eq!(reopened.with_matches(|m| m.len()), 2, "战绩回来");
+        assert_eq!(
+            reopened.with_arena(|a| a.list().first().and_then(|r| r.tally.clone())),
+            Some(tally),
+            "撤销清除时轮次胜负快照一并恢复"
+        );
+        assert_eq!(wl(&reopened), (json!(3), json!(1)));
+    }
+
     #[test]
     fn png_size_reads_ihdr_and_rejects_garbage() {
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

@@ -1266,7 +1266,7 @@
   "modal.resetLayout.title": "Reset the overlay layout?",
   "modal.resetLayout.body": "All panels return to their default position and size. Lock and block settings stay.",
   "modal.clearMatches.title": "Clear all match records?",
-  "modal.clearMatches.body": "This deletes every match record. All match data is backed up first and a failed step rolls back; you can undo from the notification afterwards (undo restarts the app).",
+  "modal.clearMatches.body": "This deletes every match record and resets the win–loss record of every arena run to 0–0. All match data is backed up first and a failed step rolls back; you can undo from the notification afterwards (undo restarts the app and brings the arena records back).",
   "modal.clearMatches.confirm": "Clear",
   "modal.rotateToken.title": "Rotate the access token?",
   "modal.rotateToken.body": "The old token stops working at once; connected browser sources need the new URL.",

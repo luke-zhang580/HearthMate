@@ -4027,7 +4027,7 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,
         /// 本轮胜负的固化快照（IR2-I-05）：每局竞技场落库后按当时的活动集记一次，只增不减。
-        /// 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算
+        /// 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算。清除全部战绩时清零（撤销清除时恢复）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tally: Option<ArenaRunTally>,
         /// 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌；不并进 `deck`
@@ -4056,6 +4056,7 @@ contract! {
     ///
     /// 只存分账、不存「取哪个模式」：轮次模式可在界面上改（`set-arena-mode`），取数时按当时的
     /// 模式与 `hm_data::arena::runs::arena_run_record_from_split` 同口径重算。
+    /// 「清除全部战绩」时清零（用户裁决）；撤销清除换回清除前备份包里的 `arena.json`，一并恢复。
     pub struct ArenaRunTally {
         pub normal_wins: i64,
         pub normal_losses: i64,
