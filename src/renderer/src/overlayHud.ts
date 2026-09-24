@@ -652,8 +652,10 @@ export function updateTurnElapsed(): void {
       delete el.dataset.sig;
     }
     setBar(0);
-    track?.classList.remove('warn', 'rope');
-    el?.classList.remove('warn', 'rope');
+    for (const cls of ['warn', 'rope']) {
+      setClassIfChanged(track, cls, false);
+      setClassIfChanged(el, cls, false);
+    }
     return;
   }
   const now = Date.now();
@@ -708,11 +710,20 @@ export function updateTurnElapsed(): void {
       rows.push([t('overlay.turnRope'), `${TURN_BUDGET_SEC}s`]);
       setTipKv(el, rows, t('overlay.turnBudgetTip'));
     }
-    el.classList.toggle('warn', tone === 'warn');
-    el.classList.toggle('rope', tone === 'rope');
+    setClassIfChanged(el, 'warn', tone === 'warn');
+    setClassIfChanged(el, 'rope', tone === 'rope');
   }
-  track?.classList.toggle('warn', tone === 'warn');
-  track?.classList.toggle('rope', tone === 'rope');
+  setClassIfChanged(track, 'warn', tone === 'warn');
+  setClassIfChanged(track, 'rope', tone === 'rope');
+}
+
+/**
+ * 只在状态真变了时才动 class（R7-X2）：秒表每秒都会走到这里，`classList.toggle(x, force)` 在状态不变时
+ * 按规范不写属性，但并非每个 DOM 实现都守这一条（happy-dom 会照写），一写就是一条 `class` 属性记录，
+ * 矩形上报的 MutationObserver 会因此每秒整表重采。先比对再写，各实现行为一致。
+ */
+function setClassIfChanged(node: Element | null, cls: string, on: boolean): void {
+  if (node && node.classList.contains(cls) !== on) node.classList.toggle(cls, on);
 }
 
 /**
