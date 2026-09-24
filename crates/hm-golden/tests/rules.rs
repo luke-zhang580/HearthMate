@@ -285,22 +285,29 @@ fn counter_tables_and_touch_helpers_match() {
     }
 }
 
+/// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08：此前被第一份文件的值统一覆盖，
+/// deckModel.json 按 251952 核过、登记出来却是 244584）。
 #[test]
 fn rule_tables_carry_the_file_game_build() {
     let set = rules();
-    let (tables, bad) = set.rule_tables_checked();
+    let (_, bad) = set.rule_tables_checked();
     assert!(bad.is_empty(), "规则表登记失败：{bad:?}");
-    assert_eq!(set.rule_game_build(), "244584");
-    for t in &tables {
+    let tables = set.rule_tables_by_file();
+    for (file, t) in &tables {
         assert_eq!(
             t.game_build.as_deref(),
-            Some(set.rule_game_build()),
-            "{} 的 gameBuild 未随文件头填入",
+            set.file_game_build(file),
+            "{} 的 gameBuild 未随 {file} 文件头填入",
             t.name
         );
     }
-    assert!(tables.iter().any(|t| t.name == "SECRET_TRIGGERS"));
-    assert!(tables.iter().any(|t| t.name == "LIBRAM_REDUCTION_ON_DEATH"));
+    assert!(tables.iter().any(|(_, t)| t.name == "SECRET_TRIGGERS"));
+    assert!(tables
+        .iter()
+        .any(|(_, t)| t.name == "LIBRAM_REDUCTION_ON_DEATH"));
+    assert!(tables
+        .iter()
+        .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("251952")));
 }
 
 /// `deckModel.json`（WP-1B）逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，

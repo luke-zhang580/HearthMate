@@ -74,6 +74,9 @@ pub struct RuleLoader {
     texts: IndexMap<String, String>,
     issues: Vec<RuleDataIssue>,
     game_build: String,
+    /// 每份文件头自己的 `gameBuild`（文件名 → 值；空值不记）。IR-A2-08：`RuleTable.gameBuild`
+    /// 取各自文件头，不再被第一份文件的值统一覆盖。
+    file_builds: IndexMap<String, String>,
 }
 
 impl RuleLoader {
@@ -85,6 +88,7 @@ impl RuleLoader {
             texts: IndexMap::new(),
             issues: Vec::new(),
             game_build: String::new(),
+            file_builds: IndexMap::new(),
         }
     }
 
@@ -96,6 +100,7 @@ impl RuleLoader {
             texts,
             issues: Vec::new(),
             game_build: String::new(),
+            file_builds: IndexMap::new(),
         }
     }
 
@@ -112,6 +117,23 @@ impl RuleLoader {
     #[must_use]
     pub fn issues(&self) -> &[RuleDataIssue] {
         &self.issues
+    }
+
+    /// 各份文件头自己的 `gameBuild`（文件名 → 值；读不到 / 空值的文件不在表里）。
+    #[must_use]
+    pub fn file_game_builds(&self) -> &IndexMap<String, String> {
+        &self.file_builds
+    }
+
+    /// 记下一份已接受文件的头信息（首个非空 `gameBuild` 兼作全局值，TS `cachedGameBuild` 同语义）。
+    fn remember_build(&mut self, file_name: &str, build: Option<String>) {
+        let Some(build) = build.filter(|b| !b.is_empty()) else {
+            return;
+        };
+        if self.game_build.is_empty() {
+            self.game_build = build.clone();
+        }
+        self.file_builds.insert(file_name.to_owned(), build);
     }
 
     /// 追加一条留痕（供上层在条目级校验失败时使用）。
@@ -165,11 +187,7 @@ impl RuleLoader {
                 );
                 break;
             }
-            if self.game_build.is_empty() {
-                if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
-                    self.game_build = build;
-                }
-            }
+            self.remember_build(file_name, meta.game_build);
             return Some(parsed);
         }
         self.note(file_name, last_error);
@@ -195,11 +213,7 @@ impl RuleLoader {
             self.note(file_name, format!("schema {got} ≠ {schema}"));
             return None;
         }
-        if self.game_build.is_empty() {
-            if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
-                self.game_build = build;
-            }
-        }
+        self.remember_build(file_name, meta.game_build);
         Some(parsed)
     }
 

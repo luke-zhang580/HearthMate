@@ -442,6 +442,13 @@ impl SpecialCounterTables {
                 FS,
                 RuleExpect::text("(?i)spells"),
             );
+            // 圣契减费 Auto：圣契本体 + 奥尔多侍从 / 真理追寻者 / 星际旅行者 / 斩星巨刃（IR-A2-08：
+            // 此前漏登记，逐表的 id 存在性 / 语义校验都绕过它）
+            push(
+                "LIBRAM_REDUCTION_COUNTER_CARDS",
+                FS,
+                RuleExpect::name_or_text("(?i)libram"),
+            );
             push("IMBUE_COUNTER_CARDS", HSJSON, RuleExpect::text("(?i)imbue"));
             push(
                 "STARSHIP_COUNTER_CARDS",
@@ -501,7 +508,7 @@ impl SpecialCounterTables {
     }
 }
 
-/// 为 44 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
+/// 为 50 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
 macro_rules! counter_tables {
     ($($(#[$doc:meta])* $method:ident => $key:literal,)*) => {
         impl SpecialCounterTables {

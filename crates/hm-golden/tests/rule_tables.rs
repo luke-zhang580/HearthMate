@@ -618,3 +618,67 @@ fn every_counter_table_is_registered() {
         .collect();
     assert!(missing.is_empty(), "未登记的计数器白名单：{missing:?}");
 }
+
+/// 还没按随包快照 build 逐条复核过的规则文件（IR-A2-08）。补丁日按
+/// `docs/rust/03-补丁日与规则维护.md` §3 第 7 行核对完，改文件头的 `gameBuild` / `verified`，
+/// 并从这里删掉——清单过期（文件已跟上）同样会红。
+const GAME_BUILD_EXEMPT: [(&str, &str); 4] = [
+    (
+        "poolRules.json",
+        "墓地池 14 / 抽牌池 221 条未按 251952 逐条复核（r5 只改了 GDB_728 一条）",
+    ),
+    (
+        "genPool.json",
+        "生成段 dry-run 与 HSJSON 09-16 一致，但手写段未逐条复核",
+    ),
+    ("oracles.json", "10 条未按 251952 复核"),
+    ("specialCounters.json", "50 张协同表未按 251952 逐 id 复核"),
+];
+
+/// 随包卡库快照（enUS）的 build。
+fn card_snapshot_build() -> u64 {
+    let path = repo_root().join("data").join("cards-snapshot-enUS.json.gz");
+    let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
+    let doc: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))
+            .expect("快照是 gzip JSON");
+    doc["build"].as_u64().expect("快照头带 build")
+}
+
+/// IR-A2-08：规则表登记的 `gameBuild` 不得落后于随包卡库快照，落后的文件必须显式豁免。
+#[test]
+fn rule_table_builds_are_not_behind_the_card_snapshot() {
+    let snapshot = card_snapshot_build();
+    let set = rules();
+    let mut problems = Vec::new();
+    let mut exempt_used = BTreeSet::new();
+    for (file, t) in set.rule_tables_by_file() {
+        let build: u64 = t
+            .game_build
+            .as_deref()
+            .and_then(|b| b.parse().ok())
+            .unwrap_or(0);
+        if build >= snapshot {
+            continue;
+        }
+        if GAME_BUILD_EXEMPT.iter().any(|(f, _)| *f == file) {
+            exempt_used.insert(file);
+            continue;
+        }
+        problems.push(format!(
+            "{file}:{} gameBuild {build} < 快照 {snapshot}",
+            t.name
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "规则表落后于随包快照（核对后改文件头，或写进 GAME_BUILD_EXEMPT 并说明理由）：\n{}",
+        problems.join("\n")
+    );
+    for (file, why) in GAME_BUILD_EXEMPT {
+        assert!(
+            exempt_used.contains(file),
+            "{file} 已跟上快照 build {snapshot}，删掉豁免（{why}）"
+        );
+    }
+}

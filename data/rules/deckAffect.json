@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckAffect/1",
-  "gameBuild": "244584",
+  "gameBuild": "251952",
   "generatedAt": "2026-09-19",
   "src": "HSJSON enUS cards.json",
-  "verified": "2026-09-22",
+  "verified": "2026-09-24",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",

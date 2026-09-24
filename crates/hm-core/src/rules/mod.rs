@@ -87,6 +87,8 @@ pub struct RuleSet {
     deck_affect: DeckAffectTables,
     deck_model: DeckModelTables,
     game_build: String,
+    /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
+    file_builds: indexmap::IndexMap<String, String>,
     issues: Vec<RuleDataIssue>,
 }
 
@@ -133,6 +135,7 @@ impl RuleSet {
             deck_affect,
             deck_model,
             game_build: loader.rule_game_build().to_owned(),
+            file_builds: loader.file_game_builds().clone(),
             issues: loader.issues().to_vec(),
         };
         // 登记失败（`verified` 非法）的表在装表时就留痕（IR-A-07）：此前只有测试调
@@ -157,11 +160,19 @@ impl RuleSet {
         &self.issues
     }
 
-    /// 规则表对应的游戏 build；未载入时空串。[`RuleSet::rule_tables`] 用它填
-    /// 每条 [`RuleTable`] 的 `gameBuild`。
+    /// 第一份带非空 `gameBuild` 的文件的值（TS `ruleGameBuild` 同语义）；未载入时空串。
+    ///
+    /// 逐表登记**不**用它（IR-A2-08）：[`RuleSet::rule_tables`] 的 `gameBuild` 取各表所在文件头
+    /// （[`RuleSet::file_game_build`]），各份表核对到哪个 build 各写各的。
     #[must_use]
     pub fn rule_game_build(&self) -> &str {
         &self.game_build
+    }
+
+    /// 某份规则文件头的 `gameBuild`（读不到 / 空值返回 `None`）。
+    #[must_use]
+    pub fn file_game_build(&self, file: &str) -> Option<&str> {
+        self.file_builds.get(file).map(String::as_str)
     }
 
     /* ─────────────────────────── 子表访问 ─────────────────────────── */
@@ -342,23 +353,58 @@ impl RuleSet {
         (ok, bad)
     }
 
+    /// 某份文件登记的表该写的 `gameBuild`：文件头的值，没写时退到全局值。
+    fn table_game_build(&self, file: &str) -> &str {
+        self.file_game_build(file).unwrap_or(&self.game_build)
+    }
+
+    /// 登记成功的表，带所在文件名（规则表校验按文件核对 `gameBuild` 用）。
+    #[must_use]
+    pub fn rule_tables_by_file(&self) -> Vec<(&'static str, RuleTable)> {
+        self.rule_table_rows()
+            .into_iter()
+            .filter_map(|(file, row)| row.ok().map(|t| (file, t)))
+            .collect()
+    }
+
     /// 逐份文件登记的表，带文件名（装表留痕要知道是哪份文件）。
+    ///
+    /// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08）；文件头没写时才退到全局值。
     fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, meta::RuleMetaError>)> {
-        let build = self.game_build.as_str();
+        let build = |file: &'static str| self.table_game_build(file);
         let mut rows = Vec::new();
         let mut push = |file: &'static str, list: Vec<Result<RuleTable, meta::RuleMetaError>>| {
             rows.extend(list.into_iter().map(|row| (file, row)));
         };
-        push("poolRules.json", self.pools.rule_tables(build));
-        push("genPool.json", self.gen_pool.rule_tables(build));
-        push("oracles.json", self.oracles.rule_tables(build));
-        push("deckAffect.json", self.deck_affect.rule_tables(build));
-        push("secrets.json", self.secrets.rule_tables(build));
+        push(
+            "poolRules.json",
+            self.pools.rule_tables(build("poolRules.json")),
+        );
+        push(
+            "genPool.json",
+            self.gen_pool.rule_tables(build("genPool.json")),
+        );
+        push(
+            "oracles.json",
+            self.oracles.rule_tables(build("oracles.json")),
+        );
+        push(
+            "deckAffect.json",
+            self.deck_affect.rule_tables(build("deckAffect.json")),
+        );
+        push(
+            "secrets.json",
+            self.secrets.rule_tables(build("secrets.json")),
+        );
         push(
             "specialCounters.json",
-            self.special_counters.rule_tables(build),
+            self.special_counters
+                .rule_tables(build("specialCounters.json")),
         );
-        push("deckModel.json", self.deck_model.rule_tables(build));
+        push(
+            "deckModel.json",
+            self.deck_model.rule_tables(build("deckModel.json")),
+        );
         rows
     }
 }
@@ -419,7 +465,8 @@ mod tests {
             "仓库内规则表不应有任何载入问题：{:?}",
             rules.rule_data_issues()
         );
-        assert_eq!(rules.rule_game_build(), "244584");
+        // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
+        assert_eq!(rules.rule_game_build(), "251952");
         assert_eq!(rules.secrets().triggers().len(), 70);
         assert_eq!(rules.secrets().conditions().len(), 45);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
@@ -442,6 +489,19 @@ mod tests {
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
             assert_eq!(t.game_build.as_deref(), Some("251952"), "{}", t.name);
         }
+        // 逐文件：登记值 = 该文件头（文件头的值直接读 JSON，不经装表逻辑）
+        for (file, t) in rules.rule_tables_by_file() {
+            let text = std::fs::read_to_string(repo_rules_dir().join(file)).expect("读规则文件");
+            let doc: serde_json::Value = serde_json::from_str(&text).expect("规则文件是 JSON");
+            assert_eq!(
+                t.game_build.as_deref(),
+                doc["gameBuild"].as_str(),
+                "{file} 的 {} 未取自己文件头的 gameBuild",
+                t.name
+            );
+        }
+        assert_eq!(rules.file_game_build("deckModel.json"), Some("251952"));
+        assert_eq!(rules.file_game_build("poolRules.json"), Some("244584"));
     }
 
     /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
