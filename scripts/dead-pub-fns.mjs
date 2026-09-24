@@ -32,16 +32,23 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  * fetch_bg_leaderboard_region，另 match_streak_from），serde 字符串引用不再误报。只许下调：删掉 / 接上
  * 一个就把这里减一；确要新增一个只给测试用的 `pub fn`，先想想能不能改成 `#[cfg(test)]` 或私有。
  *
- * int/r7 实测：r7-infra 分支 48；其他包合入后 `advance` 接回生产（−1），`all_records`（IR2-A-01 删掉本地
- * 现算路径后只剩测试对拍）与 rules/data.rs 四个宽容自由函数（IR2-I2-07 装表改走留痕版后只剩单测）变成
- * 仅测试引用（+5）；四个宽容函数只在本模块单测里用，集成时改为 `#[cfg(test)]`（−4）；`all_records` 被
- * hm-data 集成测试与 hm-app 测试跨 crate 使用，保留 → 48。
+ * int/r7 实测（R7-X3 更正）：r7-infra 分支 48（含 `FixedClock::advance`）。其他包合入后 `all_records`（IR2-A-01
+ * 删掉本地现算路径后只剩测试对拍；hm-data 集成测试与 hm-app 测试跨 crate 使用，保留 pub）与 rules/data.rs 四个
+ * 宽容自由函数（IR2-I2-07 后只剩本模块单测）变成仅测试引用 → 53；四个宽容函数改 `#[cfg(test)]` → 49；
+ * `FixedClock::advance` 只有本 crate 单测用，改 `#[cfg(test)]` → 48。另：wasm0b 合入后扫描曾把根工作区 `exclude`
+ * 的 `crates/hm-ui`（WASM PoC，从不进门禁编译）当生产引用来源，它的私有 `fn advance` 让 `FixedClock::advance`
+ * 看起来有生产引用（一度压出 47 / 48 的假数），现已排除（{@link isOutsideWorkspace}）。
  */
 export const DEAD_PUB_FN_MAX = 48;
 
 /** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
 const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);
 const SKIP_NAMES = new Set(['new', 'default', 'fmt', 'from']);
+
+/** 不在根工作区里的 crate（根 Cargo.toml `exclude`）：既不定义也不引用生产 `pub fn`。 */
+export function isOutsideWorkspace(rel) {
+  return rel.startsWith('crates/hm-ui/');
+}
 
 /** 整份文件都算测试的路径（相对仓库根，`/` 分隔）。 */
 export function isTestFile(rel) {
@@ -123,6 +130,9 @@ export function scanDeadPubFns(root = projectRoot) {
   const bump = (map, word) => map.set(word, (map.get(word) ?? 0) + 1);
   const defs = [];
   for (const rel of listRustFiles(root)) {
+    // hm-ui（WASM PoC）被根 Cargo.toml `exclude`，是独立工作区、不进门禁编译：它里面的同名标识符
+    // （如私有 `fn advance`）不算本工作区的生产引用（R7-X3：曾把 FixedClock::advance 误判为有生产引用）
+    if (isOutsideWorkspace(rel)) continue;
     const src = readFileSync(path.join(root, rel), 'utf8');
     const masked = maskRustSource(src);
     const mask = cfgTestLineMask(masked);

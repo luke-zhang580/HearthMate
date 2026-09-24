@@ -318,7 +318,10 @@ export function analyzeI18n() {
 
   const sourceFiles = [
     ...walk(path.join(projectRoot, 'src'), ['.ts', '.html']),
-    ...walk(path.join(projectRoot, 'crates'), ['.rs']),
+    // hm-ui（WASM PoC，根工作区 exclude、不进构建）不算引用来源：否则只有 PoC 用到的键会被当成「已引用」（R7-X3）
+    ...walk(path.join(projectRoot, 'crates'), ['.rs']).filter(
+      (f) => !f.split(path.sep).join('/').includes('/crates/hm-ui/'),
+    ),
   ];
   for (const file of sourceFiles) {
     const text = readFileSync(file, 'utf8');

@@ -28,6 +28,7 @@ interface HudModule {
   initOverlayHud(host: Record<string, unknown>): void;
   patchCounters(): { deck: boolean; opp: boolean };
   effectsSection(side: 'mine' | 'opp'): HTMLElement | null;
+  updateTurnElapsed(): void;
 }
 interface CardRowModule {
   buildCardRow(style: unknown, opts: unknown): HTMLElement;
@@ -286,5 +287,56 @@ test('计数徽章：B2-21 新机制（兆示 / 延系 / 拉法姆）按协同�
     assert.equal(valueOf('herald'), '0');
     assert.equal(valueOf('kindred'), '0');
     assert.equal(valueOf('rafaam'), '0/9');
+  });
+});
+
+test('IR2-H-17 / R7-X2：回合秒表每跳一秒只改文字节点，不产生会触发矩形整表重采的 DOM 记录', async () => {
+  // 回合行在运行期由卡组面板建出，这里补一个最小结构：命中元素 .panel 里的时钟 + 预算条
+  const extra =
+    '<div class="panel" id="h17-panel"><div class="panel-turn"><span id="turn-elapsed"></span>' +
+    '<span class="turn-track"><span id="turn-progress"></span></span></div></div>';
+  await withDom(hostBodyHtml('overlay') + extra, async ({ document, window }) => {
+    const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+    const { updateTurnElapsed } = await importRenderer<HudModule>('overlayHud.js');
+    const t0 = 1_790_000_000_000;
+    let now = t0 + 3_000;
+    const realNow = Date.now;
+    Date.now = () => now;
+    try {
+      const state = makeState({
+        game: { inGame: true, gameType: 'GT_RANKED', matchStartedAt: t0, turnStartedAt: t0 },
+      });
+      initSharedState(() => state);
+      updateTurnElapsed();
+      const el = document.getElementById('turn-elapsed') as unknown as HTMLElement;
+      assert.match(el.textContent ?? '', /0:03/);
+      // 与 tauri/api.ts 矩形上报的 MutationObserver 同一组观察项；style 写入另由 styleMovesRects 判
+      //（计时条在命中元素内部，不触发），这里只数其余会直接触发重采的记录
+      const triggering: string[] = [];
+      const mo = new window.MutationObserver((records) => {
+        for (const r of records) {
+          if (r.type !== 'attributes' || r.attributeName !== 'style') {
+            triggering.push(`${r.type}:${r.attributeName ?? ''}`);
+          }
+        }
+      });
+      mo.observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'data-locked'],
+      });
+      for (let i = 1; i <= 10; i += 1) {
+        now += 1_000;
+        updateTurnElapsed();
+        await Promise.resolve();
+      }
+      await new Promise((r) => setTimeout(r, 0));
+      mo.disconnect();
+      assert.deepEqual(triggering, [], '秒表跳秒产生了会触发整表重采的 DOM 记录');
+      assert.match(el.textContent ?? '', /0:13/, '文字没跟着走');
+    } finally {
+      Date.now = realNow;
+    }
   });
 });

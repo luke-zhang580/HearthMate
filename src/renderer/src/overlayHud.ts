@@ -646,7 +646,11 @@ export function updateTurnElapsed(): void {
     bar.style.setProperty('--p', turnProgressScale(pct).toFixed(4));
   };
   if (!g?.inGame) {
-    if (el) el.replaceChildren();
+    if (el) {
+      el.replaceChildren();
+      delete el.dataset.shape;
+      delete el.dataset.sig;
+    }
     setBar(0);
     track?.classList.remove('warn', 'rope');
     el?.classList.remove('warn', 'rope');
@@ -666,22 +670,38 @@ export function updateTurnElapsed(): void {
     setBar(0);
   }
   if (el) {
-    const sig = `${matchText}|${turnText}|${liveState()?.lang ?? ''}`;
-    if (el.dataset.sig !== sig) {
-      el.dataset.sig = sig;
+    const lang = liveState()?.lang ?? '';
+    // IR2-H-17 / R7-X2：只在结构（有没有对局钟 / 回合钟、语言）变了时重建子节点；每秒只改已有文字节点的
+    // nodeValue——那是 characterData 变更，不在矩形上报的 MutationObserver 观察范围内（tauri/api.ts
+    // observe()）。此前每秒 replaceChildren() 产生 childList 记录，每跳一秒触发一轮整表矩形重采。
+    const shape = `${matchText ? 'm' : ''}${turnText ? 't' : ''}|${lang}`;
+    if (el.dataset.shape !== shape) {
+      el.dataset.shape = shape;
       el.replaceChildren();
       el.classList.add('turn-elapsed');
       if (matchText) {
         const m = document.createElement('span');
-        m.textContent = matchText;
+        m.dataset.part = 'match';
+        m.append(document.createTextNode(''));
         el.append(m);
       }
       if (turnText) {
         el.append(icon('i-timer'));
         const c = document.createElement('span');
-        c.textContent = turnText;
+        c.dataset.part = 'turn';
+        c.append(document.createTextNode(''));
         el.append(c);
       }
+    }
+    const setPart = (part: string, text: string): void => {
+      const node = el.querySelector(`[data-part="${part}"]`)?.firstChild;
+      if (node && node.nodeValue !== text) node.nodeValue = text;
+    };
+    setPart('match', matchText);
+    setPart('turn', turnText);
+    const sig = `${matchText}|${lang}`;
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
       const rows: [string, string][] = [];
       // 「对局 {t}」模板去掉占位符即得标签，不新增文案键
       if (matchText) rows.push([tLabel('overlay.matchClock', 't'), matchText]);

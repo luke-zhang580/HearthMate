@@ -1488,7 +1488,10 @@ function onToolClick(
       return;
     }
     void api.setSetting({ clickThroughLocked: true });
-    showToolTipOnce(tipOnce, t('tools.lockedToast'), 1600);
+    // NEW-overlay-01：锁定提示补全四条解锁路径后变长（出厂不设热键时它是游戏内唯一的解锁教学），
+    // 停留同 IR2-G-20 口径按字数放宽（≥ 字数 × 60 ms），不再固定 1.6 s
+    const locked = t('tools.lockedToast');
+    showToolTipOnce(tipOnce, locked, readingMs(locked, 1600));
     // 用户此刻在游戏里，主窗在后台：主窗 toast 作次要反馈
     void Promise.resolve(api.notifyMain('warn', 'tools.lockedToast')).catch(() => {
       /* 主窗不在时静默：主反馈已在悬浮层给过 */

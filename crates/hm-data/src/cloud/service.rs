@@ -87,7 +87,8 @@ impl FixedClock {
     pub fn new(now_ms: f64) -> Self {
         Self(std::sync::Mutex::new(now_ms))
     }
-    /// 推进时钟。
+    /// 推进时钟（只有本 crate 的单测用；R7-X3）。
+    #[cfg(test)]
     pub fn advance(&self, delta_ms: f64) {
         if let Ok(mut t) = self.0.lock() {
             *t += delta_ms;
