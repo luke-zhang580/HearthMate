@@ -164,8 +164,11 @@ test('竞技场对局：表外 / 样本不足的牌写「胜率 —（竞技场�
       assert.ok(tip.includes(lowSample), `${id}：要写「竞技场样本不足」：${tip}`);
       assert.ok(!tip.includes('Firestone'), `${id}：不挂构筑注记：${tip}`);
     }
-    assert.ok(arena.get('CS2_033')?.includes('样本 40'), '有竞技场样本数就带上');
-    assert.ok(!arena.get('EX1_277')?.includes('样本'), '表外没有样本数');
+    const sampleN = (n: number): string => (ZH['meta.sampleN'] ?? '').replace('{n}', String(n));
+    assert.ok(arena.get('CS2_033')?.includes(sampleN(40)), '有竞技场样本数就带上');
+    // 「竞技场样本不足」本身含「样本」二字（上面刚断言过要写它），这里只锁「样本 N」计数不出现
+    const sampleCount = new RegExp(`${(ZH['meta.sampleN'] ?? '').replace('{n}', '')}\\d`);
+    assert.doesNotMatch(arena.get('EX1_277') ?? '', sampleCount, '表外没有样本数');
 
     state = makeState('GT_RANKED');
     invalidateOverlayFps(['deck']);
