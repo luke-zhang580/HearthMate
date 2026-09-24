@@ -90,7 +90,8 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
 
 ```
 fixtures/golden/
-  MANIFEST.json                 本次导出的统计与卡库快照 build 号
+  MANIFEST.json                 可核对的计数（power / 目录型域的 case 数、真实日志数）、墙钟 / 时区 / gzip 阈值
+                                与卡库快照 build 号（tests/golden.rs::manifest_counts_match_tree 核对，IR2-B-06）
   BLESS.allow                   本轮金标变动的允许清单（CI 审计用，见上）
   power/<case>/input.log        输入行（CRLF；按 meta.chunks 切回 feedPower 的批次）
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
@@ -317,6 +318,8 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 落盘一致，且同一 case 连续重放两次字节相同）；该测试随 TS 主进程一起归档，现由 Rust 侧的金标 bless / 审计流程（R7）承担同等作用。
 
 ## 初版导出（TS，2026-09-19）
+
+（历史统计，不随夹具更新；现行计数见 `MANIFEST.json`。）
 
 - power：421 个 case（真实日志 1 个），事件 24208 条，
   合并重复输入 45 条，超长跳过 1 条，无 vm 的 0 个。
