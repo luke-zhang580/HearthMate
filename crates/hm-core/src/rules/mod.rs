@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(rules.special_counters().tables().len(), 50);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 19);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
-        assert_eq!(rules.deck_model().taint_on_play().len(), 2);
+        assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
 
         let (tables, bad) = rules.rule_tables_checked();

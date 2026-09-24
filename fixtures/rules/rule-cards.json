@@ -3563,6 +3563,17 @@
       "text": "Secret: If you didn't take any damage during your opponent's turn, draw 3 cards."
     },
     {
+      "id": "DMF_108",
+      "name": "Deck of Lunacy",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "rarity": "LEGENDARY",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Transform spells in your deck into ones that cost (3) more. (They keep their original Cost.)"
+    },
+    {
       "id": "DMF_122",
       "name": "Mystery Winner",
       "type": "MINION",
@@ -3888,6 +3899,18 @@
       "set": "DRAGONS",
       "collectible": true,
       "text": "Sidequest: Spend 10 Mana on minions. Reward: Summon a minion from your deck."
+    },
+    {
+      "id": "DRG_062",
+      "name": "Wyrmrest Purifier",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Battlecry: Transform all Neutral cards in your deck into random cards from your class."
     },
     {
       "id": "DRG_072",
@@ -6731,6 +6754,19 @@
       "set": "GILNEAS",
       "collectible": true,
       "text": "Echo Battlecry: Add a random Legendary minion to your hand."
+    },
+    {
+      "id": "GIL_694",
+      "name": "Prince Liam",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Battlecry: Transform all 1-Cost cards in your deck into Legendary minions."
     },
     {
       "id": "GIL_696",
@@ -10328,6 +10364,18 @@
       "set": "STORMWIND",
       "collectible": true,
       "text": "Deathrattle: If you had 10 Elwynn Boars die this game, equip a 15/3 Sword of a Thousand Truths.@ (@/10)"
+    },
+    {
+      "id": "SW_078",
+      "name": "Lady Prestor",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "Battlecry: Transform minions in your deck into random Dragons. (They keep their original stats and Cost.)"
     },
     {
       "id": "SW_081",
