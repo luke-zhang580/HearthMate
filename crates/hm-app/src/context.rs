@@ -548,7 +548,7 @@ pub struct AppContext {
     smoke: bool,
     /// 滚动日志句柄（诊断包 / 状态页要用）
     logger: Option<LogHandle>,
-    /// 更新检查源（`hearthmate.updateRepo` 或环境变量）；空 = 未配置 → 禁用更新检查
+    /// 更新检查源（内嵌的 `update::BUNDLED_UPDATE_REPO` 或环境变量）；空 = 未配置 → 禁用更新检查
     update_repo: String,
     /// 应用版本（`CARGO_PKG_VERSION`）
     app_version: String,

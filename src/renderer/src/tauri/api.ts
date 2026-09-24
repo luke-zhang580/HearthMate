@@ -22,9 +22,9 @@
  *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。原 preload 是同步注册，无此问题。
  *
  * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
- * `archive/electron-ts:src/main/preload.ts:14-55`，主线由 `src/test/tauriBridge.test.ts` 锁定（C3-02）；参数名由 Rust
- * `hm-app::ipc` 的 `arg_names_match_frontend_shim` 读本文件对拍，分片键单源在
- * `hm_core::types::STATE_SHARD_KEYS`。
+ * `archive/electron-ts:src/main/preload.ts:14-55`，主线由 `src/test/tauriBridge.test.ts` 锁定（C3-02）；参数名与 Rust
+ * `hm-app::ipc::IPC_CHANNEL_POLICY` 的对拍经生成物（对拍向量 `ipcArgNames`）在同一份测试里做（r7-wasm0a 起
+ * Rust 不再读本文件），分片键单源在 `hm_core::types::STATE_SHARD_KEYS`。
  */
 import {
   OVERLAY_IGNORE_CLOSEST_SEL,
@@ -136,7 +136,7 @@ export function ipcCommandName(channel: string): string {
 
 /**
  * 62 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
- * `hm-app::ipc` 的通道登记（`arg_names_match_frontend_shim` 逐条比对；TS 时代的对照面是
+ * `hm-app::ipc` 的通道登记（`src/test/tauriBridge.test.ts` 按对拍向量 `ipcArgNames` 逐条比对；TS 时代的对照面是
  * `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。数组下标 i 即第 i 个位置参数的名字。
  *
  * 取名口径：传对象的通道一律叫 `payload`（`set-setting` 例外，沿用

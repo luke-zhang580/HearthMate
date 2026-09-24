@@ -1,6 +1,7 @@
 # HearthMate Rust 重构工作区（docs/rust/00-架构与阶段.md §1）。
 #
 # 成员：
+#   hm-contract 渲染契约（VM / 设置 / 记录 / IPC 回包的纯类型；serde + indexmap，可编到 wasm32）
 #   hm-core   纯逻辑，无 IO（日志解析 / 对局状态机 / 规则 / VM 组装）
 #   hm-data   数据层（卡库 / 云统计 / 存储 / 原子写 / 受限 fetch）
 #   hm-memory 只读内存侧车（由 sidecar-rs 迁入；lib + bin HmReader）
@@ -8,9 +9,11 @@
 #   hm-golden 金标对拍（dev-only，不发布）
 # 非成员：crates/hm-ui（WASM 渲染层 PoC，独立工作区，见下方 exclude）
 #
-# 依赖方向：hm-app → hm-data → hm-core；hm-app → hm-memory；hm-core 不依赖任何 IO crate。
+# 依赖方向：hm-app → hm-data → hm-core → hm-contract；hm-app → hm-memory；hm-core 不依赖任何 IO crate，
+# hm-contract 只依赖 serde / serde_json / indexmap（ts-rs 由 feature 门控）。
 [workspace]
 resolver = "2"
+# 通配已涵盖 crates/hm-contract（2026-09-24，WASM 重写批 0）；新成员 manifest 须写 `[lints] workspace = true`
 members = ["crates/*"]
 # hm-ui（渲染层 WASM 重写 PoC，r7-wasm0b）是自带 [workspace] 的独立工作区，不进本工作区：
 # 它的 Leptos 依赖树不写进本 Cargo.lock，`cargo test --workspace` / CI 在没有 wasm32 target、
@@ -28,6 +31,8 @@ publish = false
 # 版本在这里统一；成员 crate 一律写 `dep.workspace = true`，
 # 避免同一依赖在工作区内出现两个语义版本（编译两遍、类型不互通）。
 [workspace.dependencies]
+# 工作区内的纯类型 crate（渲染契约）：hm-core 经它重导出；以后 hm-app / hm-ui 直接依赖
+hm-contract = { path = "crates/hm-contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = { version = "2", features = ["serde"] }

@@ -27,41 +27,13 @@
 
 use indexmap::IndexMap;
 
-pub use crate::types::OracleKind;
+// `ORACLE_KINDS` 与 `OracleKind::{as_str, from_key}` 随类型在 hm-contract（孤儿规则），这里重导出、旧路径不变
+pub use crate::types::{OracleKind, ORACLE_KINDS};
 
 use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
-
-/// 与 TS `ORACLE_KINDS` 同集；未知 kind 一律丢弃，不让脏数据进查询路径。
-pub const ORACLE_KINDS: [OracleKind; 5] = [
-    OracleKind::Tess,
-    OracleKind::Mixtape,
-    OracleKind::Held3,
-    OracleKind::Fizzle,
-    OracleKind::Macaw,
-];
-
-impl OracleKind {
-    /// 序列化名。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            OracleKind::Tess => "tess",
-            OracleKind::Mixtape => "mixtape",
-            OracleKind::Held3 => "held3",
-            OracleKind::Fizzle => "fizzle",
-            OracleKind::Macaw => "macaw",
-        }
-    }
-
-    /// 反查；未知 kind 返回 `None`。
-    #[must_use]
-    pub fn from_key(key: &str) -> Option<Self> {
-        ORACLE_KINDS.into_iter().find(|k| k.as_str() == key)
-    }
-}
 
 /// 查询 id 归一化（剥 `CORE_` / `VAN_`）。
 #[must_use]

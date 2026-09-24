@@ -141,6 +141,52 @@ fn emit_build_info() {
     println!("cargo:rustc-env=HM_BUILD_DATE={}", ymd_from_epoch(epoch));
 }
 
+/// 更新检查源（D3 / EN-04）：本 crate `Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`
+/// → `cargo:rustc-env=HM_UPDATE_REPO`（`update::BUNDLED_UPDATE_REPO`）。
+///
+/// 此前是 `update.rs` 编译期 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；WASM 重写要删掉
+/// npm 物件，Rust 不再读 package.json（r7-wasm0a）。cargo 不把 `package.metadata` 暴露成环境变量，这里按行读；
+/// 读不到 / 形状不对一律空串（= 不检查更新，运行期 `update_source_configured` 还会再校验一次形状）。
+fn emit_update_repo() {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
+    );
+    let manifest = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap_or_default();
+    println!(
+        "cargo:rustc-env=HM_UPDATE_REPO={}",
+        manifest_update_repo(&manifest)
+    );
+}
+
+/// `[package.metadata.hearthmate]` 表下 `update-repo = "…"` 一行的值（去首尾空白）；没有这一行返回空串。
+fn manifest_update_repo(manifest: &str) -> String {
+    let mut in_table = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_table = line == "[package.metadata.hearthmate]";
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "update-repo" {
+            continue;
+        }
+        return value
+            .trim()
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once('"'))
+            .map(|(inner, _)| inner.trim().to_string())
+            .unwrap_or_default();
+    }
+    String::new()
+}
+
 /// epoch 秒 → `YYYY-MM-DD`（UTC；Howard Hinnant 的 civil_from_days，不引日期库）。
 fn ymd_from_epoch(secs: i64) -> String {
     let z = secs.div_euclid(86_400) + 719_468;
@@ -158,6 +204,7 @@ fn ymd_from_epoch(secs: i64) -> String {
 fn main() {
     ensure_frontend_dist();
     emit_build_info();
+    emit_update_repo();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
     // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端构建（`scripts/stage-tauri-frontend.mjs`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。

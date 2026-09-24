@@ -15,6 +15,10 @@
 //!
 //! 线上字节形态与改造前逐字节相同：各类型的字段顺序、「`error` 恒写出（`null`）」与「缺省不写出」
 //! 的口径都照抄原 `json!` 写法，hm-app `ipc::reply` 的单测逐字段锁死。
+//!
+//! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/ipc.rs`，WASM 重写批 0），
+//! `hm_core::ipc` 全量重导出。这里只留纯类型与无业务计算的构造辅助（[`IpcResult::success`] 一类）；
+//! 带派生计算的构造留在 hm-core——`ArchiveSummaryReply` 的派生是 `hm_core::ipc::archive_summary_from_index`。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -202,28 +206,6 @@ ipc_contract! {
     }
 }
 
-impl ArchiveSummaryReply {
-    /// 由归档索引的 `total`（含战棋）与 `months`（非战棋）派生其余字段。
-    ///
-    /// `months` 按键升序重排（`YYYY-MM` 的字典序即时间序；索引按归档写入顺序插键，恢复旧备份后
-    /// 不保证有序）。战棋局数按差值算，索引不自洽（`months` 之和大于 `total`）时记 0，不出负数。
-    #[must_use]
-    pub fn from_index(total: i64, mut months: IndexMap<String, MatchSummaryBucket>) -> Self {
-        months.sort_keys();
-        let non_bg_total: i64 = months.values().map(|b| b.total.max(0)).sum();
-        let first_month = months.first().map(|(k, _)| k.clone());
-        let last_month = months.last().map(|(k, _)| k.clone());
-        Self {
-            total,
-            bg_total: (total - non_bg_total).max(0),
-            non_bg_total,
-            months,
-            first_month,
-            last_month,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -299,54 +281,6 @@ mod tests {
         assert_eq!(keys.last().map(|k| k.as_str()), Some("recordKey"));
         let back: MatchPageRow = serde_json::from_value(json).expect("反序列化");
         assert_eq!(back, row);
-    }
-
-    /// r6-archive（IR2-D-05）：归档概览由索引两项派生——月份升序、非战棋局数 = 各月之和、
-    /// 战棋局数 = 差值（不自洽时记 0）、月份范围只看 `months`；原有两个键在前、字段只增不减。
-    #[test]
-    fn archive_summary_derives_from_index() {
-        let b = |w: i64, l: i64, tied: i64| MatchSummaryBucket {
-            w,
-            l,
-            tied,
-            total: w + l + tied,
-        };
-        let mut months = IndexMap::new();
-        months.insert("2026-02".to_string(), b(1, 0, 0));
-        months.insert("2025-12".to_string(), b(2, 1, 1));
-        let reply = ArchiveSummaryReply::from_index(9, months);
-        assert_eq!(
-            reply.months.keys().map(String::as_str).collect::<Vec<_>>(),
-            vec!["2025-12", "2026-02"],
-            "月份按键升序"
-        );
-        assert_eq!(reply.non_bg_total, 5);
-        assert_eq!(reply.bg_total, 4);
-        assert_eq!(reply.first_month.as_deref(), Some("2025-12"));
-        assert_eq!(reply.last_month.as_deref(), Some("2026-02"));
-        assert_eq!(
-            s(&reply),
-            r#"{"total":9,"months":{"2025-12":{"w":2,"l":1,"tied":1,"total":4},"2026-02":{"w":1,"l":0,"tied":0,"total":1}},"nonBgTotal":5,"bgTotal":4,"firstMonth":"2025-12","lastMonth":"2026-02"}"#
-        );
-        let back: ArchiveSummaryReply = serde_json::from_str(&s(&reply)).expect("反序列化");
-        assert_eq!(back, reply);
-
-        // 只有战棋归档：months 为空，范围缺省，全部算战棋
-        let bg_only = ArchiveSummaryReply::from_index(3, IndexMap::new());
-        assert_eq!((bg_only.non_bg_total, bg_only.bg_total), (0, 3));
-        assert_eq!(
-            s(&bg_only),
-            r#"{"total":3,"months":{},"nonBgTotal":0,"bgTotal":3}"#
-        );
-        // 没有归档
-        assert_eq!(
-            s(&ArchiveSummaryReply::from_index(0, IndexMap::new())),
-            r#"{"total":0,"months":{},"nonBgTotal":0,"bgTotal":0}"#
-        );
-        // 索引不自洽（months 之和大于 total）：战棋局数记 0，不出负数
-        let mut odd = IndexMap::new();
-        odd.insert("2026-01".to_string(), b(3, 0, 0));
-        assert_eq!(ArchiveSummaryReply::from_index(2, odd).bg_total, 0);
     }
 }
 

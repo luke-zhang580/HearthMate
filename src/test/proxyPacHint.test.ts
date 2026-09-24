@@ -27,7 +27,7 @@ test('IR2-D-02：设置页代理提示写明「跟随系统」不支持 PAC，�
 
 test('IR2-D-02：契约注释与 README 不再声称「跟随系统」认 PAC / 企业策略', () => {
   for (const rel of [
-    'crates/hm-core/src/types.rs',
+    'crates/hm-contract/src/types.rs',
     'src/shared/contract/settings.ts',
     'README.md',
   ]) {

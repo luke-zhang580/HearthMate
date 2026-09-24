@@ -8,7 +8,8 @@
 //! | `sanitizeCounterModes`（`hs/specialCounters`） | [`sanitize_counter_modes`] |
 //!
 //! TS 侧 `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源；Rust 侧两者都在
-//! [`crate::types`]（P0-A 契约），本模块只补 id 的字符串往返与设置清洗。
+//! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
+//! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
 //! 三态可见性（`shouldShowCounter` / `counterVisSelectValue`）、`SINGLETON_COUNTER_IDS` /
 //! `OPP_UNAVAILABLE_COUNTER_IDS` 与 `counterSideAvailable` 只有渲染层消费，不在 Rust 侧重复。
@@ -17,94 +18,6 @@ pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
     SPECIAL_COUNTER_IDS,
 };
-
-impl SpecialCounterId {
-    /// 序列化名（= TS 数组里的字面量，camelCase）。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        use SpecialCounterId as C;
-        match self {
-            C::Fatigue => "fatigue",
-            C::Died => "died",
-            C::Drawn => "drawn",
-            C::Played => "played",
-            C::Atk => "atk",
-            C::Schools => "schools",
-            C::Corpses => "corpses",
-            C::CorpsesSpent => "corpsesSpent",
-            C::Excavate => "excavate",
-            C::Dragons => "dragons",
-            C::MaxResources => "maxResources",
-            C::Overload => "overload",
-            C::Spells => "spells",
-            C::Elementals => "elementals",
-            C::HeroPower => "heroPower",
-            C::Menagerie => "menagerie",
-            C::ClassPlayed => "classPlayed",
-            C::Cthun => "cthun",
-            C::Jade => "jade",
-            C::Galakrond => "galakrond",
-            C::CthunShattered => "cthunShattered",
-            C::Pogo => "pogo",
-            C::WatchPost => "watchPost",
-            C::Libram => "libram",
-            C::Relic => "relic",
-            C::AbyssalCurse => "abyssalCurse",
-            C::Imbue => "imbue",
-            C::Starship => "starship",
-            C::Secrets => "secrets",
-            C::Holy => "holy",
-            C::StarshipPieces => "starshipPieces",
-            C::SpellsPlayed => "spellsPlayed",
-            C::Combo => "combo",
-            C::OtherClass => "otherClass",
-            C::Shuffled => "shuffled",
-            C::Discovers => "discovers",
-            C::HeroAttacks => "heroAttacks",
-            C::ElementalStreak => "elementalStreak",
-            C::LocationsUsed => "locationsUsed",
-            C::DamageOnTurn => "damageOnTurn",
-            C::DragonsSummoned => "dragonsSummoned",
-            C::PiratesSummoned => "piratesSummoned",
-            C::Treants => "treants",
-            C::TreantsDead => "treantsDead",
-            C::EarthenGolem => "earthenGolem",
-            C::VolatileSkeleton => "volatileSkeleton",
-            C::ElwynnBoar => "elwynnBoar",
-            C::ChaoticTendril => "chaoticTendril",
-            C::Ceaseless => "ceaseless",
-            C::DragonsInHand => "dragonsInHand",
-            C::NotInDeck => "notInDeck",
-            C::OverloadGame => "overloadGame",
-            C::SpellMana => "spellMana",
-            C::LibramReduction => "libramReduction",
-            C::Herald => "herald",
-            C::Kindred => "kindred",
-            C::Rafaam => "rafaam",
-        }
-    }
-
-    /// 反查；不在 [`SPECIAL_COUNTER_IDS`] 里返回 `None`。
-    #[must_use]
-    pub fn from_key(key: &str) -> Option<Self> {
-        SPECIAL_COUNTER_IDS
-            .iter()
-            .copied()
-            .find(|c| c.as_str() == key)
-    }
-}
-
-impl CounterVis {
-    /// 序列化名。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CounterVis::Auto => "auto",
-            CounterVis::Always => "always",
-            CounterVis::Never => "never",
-        }
-    }
-}
 
 /// 读取设置里的计数器模式表（TS `hs/specialCounters.sanitizeCounterModes`）。
 ///
@@ -157,54 +70,28 @@ mod tests {
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
-    /// 读 `src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS` 字面量数组（AR-13）。
-    fn ts_special_counter_ids() -> Vec<String> {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/counters.ts");
-        let src = std::fs::read_to_string(&path).expect("读 src/shared/counters.ts");
-        let decl = "export const SPECIAL_COUNTER_IDS = [";
-        let start = src
-            .find(decl)
-            .expect("counters.ts 里找不到 SPECIAL_COUNTER_IDS")
-            + decl.len();
-        let body = &src[start..];
-        let end = body
-            .find("] as const")
-            .expect("SPECIAL_COUNTER_IDS 数组没有闭合");
-        body[..end]
-            .split(',')
-            .map(|s| s.trim().trim_matches('\'').trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    }
-
-    /// AR-13：计数器 id 表直接对 TS 源文件逐项比对（此前只比归档前冻结的
-    /// `fixtures/golden/counters/vectors.json`，TS 加了计数器而向量没重导就会静默全绿）。
+    /// AR-13：计数器 id 表在 Rust 侧的三处登记互相一致——[`SPECIAL_COUNTER_IDS`] 不重复、
+    /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）等于 `as_str`、
+    /// `default_counter_modes()` 的键序等于 id 表。
     ///
-    /// Rust 侧三处登记必须与 TS 数组同序同集：[`SPECIAL_COUNTER_IDS`]、
-    /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）与 `as_str` / `from_key`、
-    /// 以及 `default_counter_modes()` 的键序。
+    /// 与 TS 数组（`src/shared/counters.ts`）同序同集，原先由这里直接读 TS 源码逐项比对；
+    /// r7-wasm0a 起 Rust 测试不再读 TS 源（WASM 重写批 0，Rust 为唯一真源）：id 表经对拍向量
+    /// `specialCounterIds`（hm-app `tests/ts_contract.rs` 生成到 `src/shared/contract/vectors.ts`）
+    /// 交给 `src/test/contractVectors.test.ts` 逐项比对，TS 改了数组没跟 Rust 就在那边红；
+    /// Rust 多出的 id 由 TS 侧 `SPECIAL_COUNTER_IDS_COMPLETE` 编译期拦。
     #[test]
-    fn ids_match_ts_source_one_by_one() {
-        let ts = ts_special_counter_ids();
-        // 扫描面非空才算数（零匹配会静默全绿）
-        assert!(ts.len() >= 50, "SPECIAL_COUNTER_IDS 扫描面塌了：{ts:?}");
+    fn ids_agree_with_serde_names_and_default_order() {
         let rust: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|c| c.as_str()).collect();
-        for (i, want) in ts.iter().enumerate() {
-            assert_eq!(
-                rust.get(i).copied(),
-                Some(want.as_str()),
-                "第 {i} 项：TS 为 {want}，Rust SPECIAL_COUNTER_IDS 不一致"
-            );
-            let id = SpecialCounterId::from_key(want)
-                .unwrap_or_else(|| panic!("{want} 不在 SpecialCounterId 枚举里"));
+        let unique: std::collections::BTreeSet<&str> = rust.iter().copied().collect();
+        assert_eq!(unique.len(), rust.len(), "SPECIAL_COUNTER_IDS 有重复项");
+        for id in SPECIAL_COUNTER_IDS {
             assert_eq!(
                 serde_json::to_value(id).expect("序列化"),
-                serde_json::json!(want),
-                "{want} 的 serde 名与 TS 字面量不一致"
+                serde_json::json!(id.as_str()),
+                "{} 的 serde 名与 as_str 不一致",
+                id.as_str()
             );
         }
-        assert_eq!(rust.len(), ts.len(), "Rust 多出了 TS 没有的计数器");
         let defaults: Vec<&str> = super::default_counter_modes()
             .keys()
             .map(|c| c.as_str())

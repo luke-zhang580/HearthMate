@@ -1844,9 +1844,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hm-contract"
+version = "0.9.0"
+dependencies = [
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
 name = "hm-core"
 version = "0.9.0"
 dependencies = [
+ "hm-contract",
  "hm-core",
  "icu_collator",
  "icu_locale_core",
@@ -1857,7 +1868,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.20",
- "ts-rs",
 ]
 
 [[package]]

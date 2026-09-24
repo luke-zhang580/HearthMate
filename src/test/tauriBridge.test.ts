@@ -20,6 +20,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { importRenderer, withDom } from './fixtures/dom';
 import { OVERLAY_IGNORE_CLOSEST_SEL } from '../shared/overlay/geometry';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors';
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -119,9 +120,12 @@ const loadApi = (): Promise<TauriApiModule> =>
 const call = <T>(api: AnyApi, name: string, ...args: unknown[]): T =>
   (api[name] as (...a: unknown[]) => T)(...args);
 
-/** Rust 侧的分片键单源（`hm_core::types::STATE_SHARD_KEYS`），按源码文本读 */
+/**
+ * Rust 侧的分片键单源（`hm_core::types::STATE_SHARD_KEYS`，定义在 hm-contract——2026-09-24
+ * 契约类型从 hm-core 抽出，hm_core::types 全量重导出），按源码文本读
+ */
 function rustShardKeys(): string[] {
-  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-core/src/types.rs'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-contract/src/types.rs'), 'utf8');
   const m = /pub const STATE_SHARD_KEYS: \[&str; (\d+)\] = \[([\s\S]*?)\];/.exec(src);
   assert.ok(m, 'types.rs 里找不到 STATE_SHARD_KEYS');
   const keys = [...m[2]!.matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]!);
@@ -146,6 +150,31 @@ test('命令名映射：IPC_ARG_NAMES 与 Rust IPC_COMMANDS 键集一致，`-`�
   for (const cmd of commands) assert.match(cmd, /^[a-z0-9_]+$/);
   // 多一条是幽灵命令（Rust 没实现），少一条是运行期「未登记的 IPC 通道」
   assert.deepEqual([...commands].sort(), [...rustCommands].sort());
+});
+
+/**
+ * r7-wasm0a：入参名与 Rust 通道登记面（`hm-app::ipc::IPC_CHANNEL_POLICY`）逐条对拍。
+ *
+ * 原先是 Rust 用例 `ipc::tests::arg_names_match_frontend_shim` 读本仓 `tauri/api.ts` 的文本；WASM 重写
+ * 批 0 起 Rust 不再读 TS 源码，改由 Rust 把登记面写进对拍向量 `ipcArgNames`
+ *（`cargo test -p hm-app --test ts_contract` 生成到 src/shared/contract/vectors.ts），这里读生成物比对。
+ * 形参名对不上时 Tauri 按名字取不到值、命令**静默**按缺参运行（`get-match-summary` 等五条通道出过事）。
+ */
+test('r7-wasm0a：IPC_ARG_NAMES 与 Rust IPC_CHANNEL_POLICY 逐条一致（对拍向量 ipcArgNames）', async () => {
+  const { IPC_ARG_NAMES } = await loadApi();
+  const rust = (CONTRACT_VECTORS as unknown as { ipcArgNames: [string, string[]][] }).ipcArgNames;
+  assert.ok(rust.length >= 50, `ipcArgNames 向量塌了：${rust.length}`);
+  const want = new Map(rust);
+  for (const [channel, args] of Object.entries(IPC_ARG_NAMES)) {
+    const mine = want.get(channel);
+    assert.ok(mine, `api.ts 有 ${channel}，Rust 登记面没有`);
+    assert.deepEqual([...args], mine, `${channel}: 入参名与 Rust IPC_CHANNEL_POLICY 不一致`);
+  }
+  assert.deepEqual(
+    Object.keys(IPC_ARG_NAMES).sort(),
+    [...want.keys()].sort(),
+    '两边的通道集合必须相同',
+  );
 });
 
 test('位置参数 → 具名参数：按登记名装箱，undefined 整键省略，未登记通道直接抛', async () => {

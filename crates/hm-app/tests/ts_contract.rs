@@ -3,7 +3,8 @@
 //! # 单源
 //!
 //! 渲染层与宿主之间的全部形状（`state` 帧 `AppState` 及其子 VM、设置、战绩 / 竞技场 / 卡组库记录、
-//! 卡面详情）只在 Rust 里定义一次：`crates/hm-core/src/types.rs`。本测试用 ts-rs 把它们渲染成 TS，
+//! 卡面详情）只在 Rust 里定义一次：`crates/hm-contract/src/{types,ipc}.rs`（2026-09-24 从 hm-core 抽出，
+//! `hm_core::types` / `hm_core::ipc` 全量重导出，本文件照旧按旧路径 import）。本测试用 ts-rs 把它们渲染成 TS，
 //! 按领域拆成几份模块文件（减少并行开发时的合并冲突），外加汇总出口 `index.ts`。手写的
 //! `src/shared/types.ts` 随之删除；渲染层私有的声明（宿主桥 `MainApi` / `OverlayApi`）留在
 //! `src/renderer/src/types.d.ts`。
@@ -30,6 +31,13 @@
 //!
 //! 运行期契约测试（`app.rs` 的 `production_hs_covers_every_ts_field`、`stores.rs` 的卡库帧测试）
 //! 读的也是这里的生成物（`test_support::ts_contract_fields`），不是手写 TS。
+//!
+//! # Rust 不读手写 TS（r7-wasm0a，WASM 重写批 0）
+//!
+//! Rust 是唯一真源：Rust 测试不再读 `src/**` 的手写 TS。原先靠读 TS 源码对拍的登记表
+//!（计数器 id 表、出厂模块开关 ↔ `uiModeShowPatch('normal')`、IPC 入参名 ↔ `IPC_ARG_NAMES`、
+//! 手写 `types.d.ts` 不得重复声明契约类型）改为由 [`render_vectors`] 把 Rust 侧的值写进
+//! `vectors.ts`，TS 用例读生成物逐条比对（`src/test/contractVectors.test.ts`、`tauriBridge.test.ts`）。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -561,7 +569,8 @@ fn render_index(mods: &[Module]) -> String {
 /// 不是这里的门禁红（Rust 变了没重新生成），就是那边的 TS 用例红（TS 变了）——此前两边只靠
 /// 「TS 注释写着单源、Rust 注释写着照抄 TS」维持一致，没有任何测试把它们连起来。
 fn render_vectors() -> String {
-    use hm_app::settings::hs_path_shape_valid;
+    use hm_app::ipc::IPC_CHANNEL_POLICY;
+    use hm_app::settings::{default_settings_map, hs_path_shape_valid};
     use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
     use hm_core::game_type::is_battlegrounds_type;
     use hm_data::arena::season::{arena_high_wins_threshold, arena_run_format};
@@ -808,6 +817,26 @@ fn render_vectors() -> String {
         .into_iter()
         .map(|cost: f64| json!([cost, mana_curve_bucket(cost)]))
         .collect();
+    // r7-wasm0a：下面四组不是口径函数，是 Rust 单源的登记表——此前由 Rust 测试读 TS 源码对拍，
+    // 现在 Rust 只写出自己的值，由 TS 用例读生成物比对（删 TS 源码不再让 cargo test panic）。
+    // ① 计数器 id 表（原 hm-core counters::tests 读 src/shared/counters.ts）：设置 counterModes 的键序
+    let counter_ids: Vec<&str> = SPECIAL_COUNTER_IDS.iter().map(|c| c.as_str()).collect();
+    // ② 出厂模块开关（原 hm-app settings::tests 读 src/shared/uiMode.ts）：`AppSettings::default()`
+    //    里的 `show*` 布尔键，按字段序；TS 侧逐键对 UI_MODE_SHOW_KEYS / NORMAL_MODULE_OFF
+    let show_defaults: Vec<Value> = default_settings_map()
+        .into_iter()
+        .filter(|(key, value)| key.starts_with("show") && value.is_boolean())
+        .map(|(key, value)| json!([key, value]))
+        .collect();
+    // ③ IPC 入参名（原 hm-app ipc::tests::arg_names_match_frontend_shim 读 tauri/api.ts）：
+    //    通道登记面的 (通道, 入参名)，按登记序；TS 侧与 IPC_ARG_NAMES 逐条比对
+    let ipc_args: Vec<Value> = IPC_CHANNEL_POLICY
+        .iter()
+        .map(|p| json!([p.channel, p.args]))
+        .collect();
+    // ④ 契约类型名（原本文件 hand_written_ts_does_not_redeclare_contract_types 读 types.d.ts）：
+    //    全部生成的类型名（字典序）；TS 侧扫 types.d.ts，不许手写同名 interface / type
+    let type_names: Vec<String> = owners(&modules()).into_keys().collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -824,11 +853,18 @@ fn render_vectors() -> String {
         "cardArtCacheKey": art_keys,
         "hsPathShapeValid": hs_path,
         "manaCurveBucket": curve,
+        "specialCounterIds": counter_ids,
+        "defaultShowSettings": show_defaults,
+        "ipcArgNames": ipc_args,
+        "contractTypeNames": type_names,
     });
     let mut out = String::new();
     out.push_str(HEADER);
     out.push_str(
-        "// 展示口径对拍向量（C1-11）：Rust 实现算出的期望值；src/test/contractVectors.test.ts 用同一组输入跑 TS 复刻逐条比对。\n\n",
+        "// 展示口径对拍向量（C1-11）：Rust 实现算出的期望值；src/test/contractVectors.test.ts 用同一组输入跑 TS 复刻逐条比对。\n",
+    );
+    out.push_str(
+        "// 末尾四组是 Rust 单源登记表（r7-wasm0a）：计数器 id / 出厂模块开关 / IPC 入参名 / 契约类型名，由 TS 用例读来对拍。\n\n",
     );
     let _ = writeln!(
         out,
@@ -997,36 +1033,9 @@ fn nullable_fields_render_as_null_unions() {
     assert!(settings.contains("counterModes: Record<SpecialCounterId, CounterSideModes>"));
 }
 
-/// 手写 TS 不得再声明契约类型（「types.ts 只留渲染层私有类型」的落地口径：types.ts 已删，
-/// 私有声明在 `src/renderer/src/types.d.ts`；那里不许再出现与生成物同名的 interface / type）。
-#[test]
-fn hand_written_ts_does_not_redeclare_contract_types() {
-    let root = repo_root();
-    assert!(
-        !root.join("src/shared/types.ts").exists(),
-        "src/shared/types.ts 已随 D-1 删除：契约类型从 src/shared/contract 生成"
-    );
-    let owner = owners(&modules());
-    let private = std::fs::read_to_string(root.join("src/renderer/src/types.d.ts"))
-        .expect("读 src/renderer/src/types.d.ts 失败");
-    for line in private.lines() {
-        let t = line.trim_start();
-        for prefix in ["interface ", "type "] {
-            let Some(rest) = t.strip_prefix(prefix) else {
-                continue;
-            };
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            let aliased = rest.contains("import('../../shared/contract/index.js')");
-            assert!(
-                !owner.contains_key(&name) || aliased,
-                "types.d.ts 手写了契约类型 {name}（应改为 import 生成物）：{line}"
-            );
-        }
-    }
-}
+// 「手写 TS 不得再声明契约类型」（原 `hand_written_ts_does_not_redeclare_contract_types`，读
+// `src/renderer/src/types.d.ts`）r7-wasm0a 起移到 TS 侧：`src/test/contractVectors.test.ts` 按对拍向量
+// `contractTypeNames`（上面 render_vectors ④）扫 types.d.ts，并断言 `src/shared/types.ts` 不存在。
 
 /* ───────────── IR-G-11：往返夹具覆盖契约的每一条字段路径 ───────────── */
 

@@ -8,12 +8,13 @@
 //! | `githubReleaseTagName` | [`github_release_tag_name`] |
 //! | `updateCheckAllowed` / `githubReleaseShouldNotify` | 内联在 [`schedule_update_check`] / [`run_update_check`] |
 //! | `githubReleasesFetchHeaders` | [`GITHUB_HEADERS`] |
-//! | `readPackageUpdateRepo` / `resolveUpdateRepo` / `UPDATE_REPO_ENV` | [`read_package_update_repo`] / [`resolve_update_repo`] / [`UPDATE_REPO_ENV`] |
+//! | `readPackageUpdateRepo` / `resolveUpdateRepo` / `UPDATE_REPO_ENV` | [`BUNDLED_UPDATE_REPO`]（Cargo 元数据，不再读 package.json）/ [`resolve_update_repo`] / [`UPDATE_REPO_ENV`] |
 //! | `updateCheckErrorMessage` | [`update_check_error_message`] |
 //! | `runGithubUpdateCheck` | [`run_update_check`] |
 //! | `UPDATE_CHECK_DELAY_MS` / `UPDATE_CHECK_TIMEOUT_MS` | 同名常量 |
 //!
-//! **默认关**：`checkUpdates` 出厂 false，且 `hearthmate.updateRepo` 为空时整条路径禁用
+//! **默认关**：`checkUpdates` 出厂 false，且内嵌更新源（hm-app `Cargo.toml` 的
+//! `[package.metadata.hearthmate] update-repo`，见 [`BUNDLED_UPDATE_REPO`]）为空时整条路径禁用
 //! （设置页开关呈禁用态；这一位经 `app::DataPlane::update_source_configured` 进
 //! `hs.updateSourceConfigured`）。HTTP 那一段由 [`JsonFetcher`] 注入，生产实现是
 //! [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 / 体积上限 / 超时）。
@@ -31,12 +32,14 @@ pub const UPDATE_CHECK_TIMEOUT_MS: u64 = 12_000;
 pub const UPDATE_CHECK_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// 运行期覆盖更新检查源的环境变量名（开发 / 自建发布仓库时用）。
 pub const UPDATE_REPO_ENV: &str = "HEARTHMATE_UPDATE_REPO";
-/// 编译期内嵌的仓库根 `package.json`（EN-04）。
+/// 编译期内嵌的更新检查源（`owner/repo`；空 = 未配置，EN-04 / D3）。
 ///
-/// 此前 boot 在**运行期**按 `CARGO_MANIFEST_DIR` 读编译机上的绝对路径，发布件里恒读不到，
-/// D3 的「package.json 分支」形同虚设。改成 `include_str!` 后 cargo 会跟踪该文件，
-/// 改 `hearthmate.updateRepo` 即触发重编；优先级仍是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空。
-pub const BUNDLED_PACKAGE_JSON: &str = include_str!("../../../package.json");
+/// 来源是本 crate `Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`，由 `build.rs` 经
+/// `HM_UPDATE_REPO` 编进二进制，改它即触发重编。沿革：boot 曾在**运行期**按 `CARGO_MANIFEST_DIR` 读编译机上的
+/// package.json（发布件恒读不到，EN-04），后改为 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；
+/// r7-wasm0a（WASM 重写批 0）起 Rust 不再读 npm 物件，这一项搬进 Cargo 元数据。
+/// 优先级仍是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空（[`resolve_update_repo`]）。
+pub const BUNDLED_UPDATE_REPO: &str = env!("HM_UPDATE_REPO");
 
 /// 请求头（TS `githubReleasesFetchHeaders`）。
 pub const GITHUB_HEADERS: [(&str, &str); 2] = [
@@ -141,28 +144,12 @@ pub fn update_source_configured(owner_repo: &str) -> bool {
     github_releases_latest_url(owner_repo).is_some()
 }
 
-/// `package.json` 里的构建期常量 `hearthmate.updateRepo`；缺省 / 非字符串回空串。
-#[must_use]
-pub fn read_package_update_repo(json: &str) -> String {
-    serde_json::from_str::<Value>(json)
-        .ok()
-        .and_then(|v| {
-            v.get("hearthmate")?
-                .get("updateRepo")?
-                .as_str()
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_default()
-}
-
 /// 更新检查源解析（E-07 / ROADMAP D3）。
 ///
-/// 环境变量 `HEARTHMATE_UPDATE_REPO` 优先，其次 `package.json` 的 `hearthmate.updateRepo`。
-/// 两者都必须是 `owner/repo` 形状，否则视为未配置（回空串 → 不检查更新）。
-pub fn resolve_update_repo(
-    env: impl Fn(&str) -> Option<String>,
-    read_package_json: impl Fn() -> Option<String>,
-) -> String {
+/// 环境变量 `HEARTHMATE_UPDATE_REPO` 优先，其次编译期内嵌的 `bundled`（生产传 [`BUNDLED_UPDATE_REPO`]）。
+/// 两者都必须是 `owner/repo` 形状，否则视为未配置（回空串 → 不检查更新）；环境变量填了非法值即明确关闭，
+/// 不回落内嵌值。
+pub fn resolve_update_repo(env: impl Fn(&str) -> Option<String>, bundled: &str) -> String {
     let from_env = env(UPDATE_REPO_ENV).unwrap_or_default().trim().to_string();
     if !from_env.is_empty() {
         return if update_source_configured(&from_env) {
@@ -171,12 +158,9 @@ pub fn resolve_update_repo(
             String::new()
         };
     }
-    let Some(pkg) = read_package_json() else {
-        return String::new();
-    };
-    let from_pkg = read_package_update_repo(&pkg);
-    if update_source_configured(&from_pkg) {
-        from_pkg
+    let bundled = bundled.trim();
+    if update_source_configured(bundled) {
+        bundled.to_string()
     } else {
         String::new()
     }
@@ -341,9 +325,9 @@ pub fn schedule_update_check(app: &AppHandle) {
 mod tests {
     use super::{
         github_release_tag_name, github_releases_latest_url, is_newer_version, newer_release_tag,
-        read_package_update_repo, resolve_update_repo, run_update_check,
-        update_check_error_message, update_source_configured, JsonFetcher, UnavailableFetcher,
-        UpdateCheckResult, BUNDLED_PACKAGE_JSON,
+        resolve_update_repo, run_update_check, update_check_error_message,
+        update_source_configured, JsonFetcher, UnavailableFetcher, UpdateCheckResult,
+        BUNDLED_UPDATE_REPO,
     };
     use serde_json::{json, Value};
 
@@ -397,54 +381,58 @@ mod tests {
         assert!(update_source_configured(" me/repo "));
     }
 
-    /// EN-04：内嵌的就是仓库根 package.json，且解析口径与运行期读文件一致。
+    /// EN-04 / r7-wasm0a：内嵌的更新源来自 hm-app `Cargo.toml` 的 `[package.metadata.hearthmate]`
+    /// （`build.rs` → `HM_UPDATE_REPO`），不再 `include_str!` 仓库根 package.json；解析口径与环境变量同。
     #[test]
-    fn bundled_package_json_is_repo_root_manifest() {
-        let v: serde_json::Value =
-            serde_json::from_str(BUNDLED_PACKAGE_JSON).expect("package.json");
-        assert_eq!(v["name"], "hearthmate");
+    fn bundled_update_repo_comes_from_cargo_metadata() {
+        let manifest = include_str!("../Cargo.toml");
         assert!(
-            v["hearthmate"].get("updateRepo").is_some(),
-            "hearthmate.updateRepo 字段须保留（D3）"
+            manifest.contains("[package.metadata.hearthmate]"),
+            "hm-app Cargo.toml 须保留 [package.metadata.hearthmate]（D3 更新源）"
         );
-        let expected = read_package_update_repo(BUNDLED_PACKAGE_JSON);
-        let resolved = resolve_update_repo(|_| None, || Some(BUNDLED_PACKAGE_JSON.to_string()));
-        if update_source_configured(&expected) {
-            assert_eq!(resolved, expected);
+        let line = manifest
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("update-repo"))
+            .expect("hm-app Cargo.toml 缺 update-repo 行（D3）");
+        assert!(
+            line.contains(&format!("\"{BUNDLED_UPDATE_REPO}\"")),
+            "build.rs 读出的 {BUNDLED_UPDATE_REPO:?} 与 Cargo.toml 的 `{line}` 不一致"
+        );
+        let resolved = resolve_update_repo(|_| None, BUNDLED_UPDATE_REPO);
+        if update_source_configured(BUNDLED_UPDATE_REPO) {
+            assert_eq!(resolved, BUNDLED_UPDATE_REPO.trim());
         } else {
             assert_eq!(resolved, "");
         }
         // 环境变量仍优先于内嵌值
         assert_eq!(
-            resolve_update_repo(
-                |_| Some("env/repo".to_string()),
-                || Some(BUNDLED_PACKAGE_JSON.to_string())
-            ),
+            resolve_update_repo(|_| Some("env/repo".to_string()), BUNDLED_UPDATE_REPO),
             "env/repo"
         );
     }
 
     #[test]
-    fn repo_resolution_prefers_env_then_package_json() {
-        let pkg = || Some(r#"{"hearthmate":{"updateRepo":"pkg/repo"}}"#.to_string());
+    fn repo_resolution_prefers_env_then_bundled() {
         assert_eq!(
-            resolve_update_repo(|_| Some("env/repo".to_string()), pkg),
+            resolve_update_repo(|_| Some("env/repo".to_string()), "pkg/repo"),
             "env/repo"
         );
-        assert_eq!(resolve_update_repo(|_| None, pkg), "pkg/repo");
-        // 环境变量脏 → 整体视为未配置（不回落 package.json，与 TS 同）
+        assert_eq!(resolve_update_repo(|_| None, "pkg/repo"), "pkg/repo");
+        assert_eq!(resolve_update_repo(|_| None, " pkg/repo "), "pkg/repo");
+        // 环境变量为空串等于没设，回落内嵌值
         assert_eq!(
-            resolve_update_repo(|_| Some("not a repo".to_string()), pkg),
+            resolve_update_repo(|_| Some(String::new()), "pkg/repo"),
+            "pkg/repo"
+        );
+        // 环境变量脏 → 整体视为未配置（不回落内嵌值，与 TS 同）
+        assert_eq!(
+            resolve_update_repo(|_| Some("not a repo".to_string()), "pkg/repo"),
             ""
         );
-        // package.json 读不到 / 无字段
-        assert_eq!(resolve_update_repo(|_| None, || None), "");
-        assert_eq!(resolve_update_repo(|_| None, || Some("{}".to_string())), "");
-        assert_eq!(read_package_update_repo("{ bad json"), "");
-        assert_eq!(
-            read_package_update_repo(r#"{"hearthmate":{"updateRepo":7}}"#),
-            ""
-        );
+        // 内嵌值为空 / 形状不对
+        assert_eq!(resolve_update_repo(|_| None, ""), "");
+        assert_eq!(resolve_update_repo(|_| None, "not a repo"), "");
     }
 
     struct Fake(Result<Value, (u16, String)>);

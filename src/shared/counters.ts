@@ -5,7 +5,8 @@
  * （`hm_core::types`），这里从生成物 re-export；本文件只保留**运行期**要用的有序 id 表
  * `SPECIAL_COUNTER_IDS`（设置页逐行渲染的顺序）。数组与 Rust 枚举的一致性由编译期双向对拍锁住：
  * 数组多一项 → `satisfies` 编不过；Rust 多一项 → `SPECIAL_COUNTER_IDS_COMPLETE` 编不过。
- * 顺序另由 Rust `counters::tests::ids_match_ts_source_one_by_one` 逐项比对。
+ * 顺序另由对拍向量 `specialCounterIds`（Rust 按 `SPECIAL_COUNTER_IDS` 生成到 `contract/vectors.ts`）在
+ * `src/test/contractVectors.test.ts` 逐项比对（r7-wasm0a 起 Rust 不再读本文件）。
  */
 import type { CounterSideModes, CounterVis, SpecialCounterId } from './contract/index.js';
 

@@ -102,7 +102,8 @@ function rankTierDomain() {
  * 「运行期覆盖率」。
  */
 function bgPoolRemainingDoubtDomain() {
-  const text = readFileSync(path.join(projectRoot, 'crates/hm-core/src/types.rs'), 'utf8');
+  // 契约类型 2026-09-24 迁到 hm-contract（WASM 重写批 0；hm_core::types 只是重导出）
+  const text = readFileSync(path.join(projectRoot, 'crates/hm-contract/src/types.rs'), 'utf8');
   const body = /enum BgPoolRemainingDoubt \{([\s\S]*?)\n\}/.exec(text)?.[1] ?? '';
   return [...body.matchAll(/rename\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
 }

@@ -237,10 +237,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     }
 
     // 5. 上下文
-    // D3：运行期环境变量 > 编译期内嵌的 package.json（EN-04）> 空
+    // D3：运行期环境变量 > 编译期内嵌的更新源（hm-app Cargo 元数据，EN-04 / r7-wasm0a）> 空
     let update_repo = crate::update::resolve_update_repo(
         |k| std::env::var(k).ok(),
-        || Some(crate::update::BUNDLED_PACKAGE_JSON.to_string()),
+        crate::update::BUNDLED_UPDATE_REPO,
     );
     app.manage(AppContext::new(
         paths,
@@ -1650,7 +1650,7 @@ pub struct DataPlane {
     pub cloud_stats_stale_at: Option<i64>,
     /// `hs.cardSetsDegraded`
     pub card_sets_degraded: bool,
-    /// `hs.updateSourceConfigured`（`hearthmate.updateRepo` / 环境变量解析得出）。
+    /// `hs.updateSourceConfigured`（内嵌更新源 `update::BUNDLED_UPDATE_REPO` / 环境变量解析得出）。
     ///
     /// **不在 `Ctx` 里**：`update_repo` 挂在 `AppContext` 上，而 [`build_hs_vm`] 只拿得到
     /// 锁内状态——早先的缺口（状态页恒显示「更新源未配置」），已随数据面补上。
