@@ -26,7 +26,19 @@ pub fn hsjson_cards_url(locale: &str) -> String {
     format!("https://api.hearthstonejson.com/v1/latest/{locale}/cards.json")
 }
 
+/// 指定 build 的 HearthstoneJSON 卡表 URL（IR-C-09-r1：运行期按目录索引给出的 build 下载）。
+#[must_use]
+pub fn hsjson_build_cards_url(build: i64, locale: &str) -> String {
+    format!("https://api.hearthstonejson.com/v1/{build}/{locale}/cards.json")
+}
+
 /// HearthstoneJSON 当前 build 的目录索引；正文里第一个 `/v1/<数字>` 即最新 build 号。
+///
+/// 2026-09-24 线上核对（IR-C-09-r1）：`/v1/latest/` 是 `tree` 生成的 HTML 目录页（约 8 KB），内容与
+/// `/v1/<build>/` 目录页逐字节相同（同一 ETag），首个链接即 `/v1/<build>`；`/v1/latest`（无斜杠）是
+/// 302 到相对地址 `/v1/latest/`，Location 里**没有** build 号。`/v1/` 根目录页（约 168 KB）只列
+/// 190920（2023-12）以来的 86 个 build、升序（第一个是最旧的），更早的 build 目录仍在但不列，
+/// 不是完整索引；也没有 JSON 形态的 build 列表。未发布的 build 目录返回 404（不进 CDN 缓存）。
 pub const HSJSON_LATEST_INDEX_URL: &str = "https://api.hearthstonejson.com/v1/latest/";
 
 /// 内置快照文件名（随包放在 `data/` 下）。
@@ -35,7 +47,7 @@ pub fn cards_snapshot_file_name(locale: &str) -> String {
     format!("cards-snapshot-{locale}.json.gz")
 }
 
-/// 从 `/v1/latest/` 的响应中取 build 号（Location 头或目录索引正文皆可）。
+/// 从 `/v1/latest/` 目录索引正文中取 build 号（线上 302 的 Location 是 `/v1/latest/`，不带 build）。
 ///
 /// TS：`/\/v1\/(\d{3,12})(?![\d])/`，取第一处匹配。
 #[must_use]
@@ -405,6 +417,63 @@ pub fn decode_cards_snapshot(text: &str) -> Option<CardsSnapshot> {
     })
 }
 
+/// 线上响应夹具（IR-C-09-r1）：测试里当作 HearthstoneJSON 的返回，测试本身不联网。
+#[cfg(test)]
+pub(crate) mod hsjson_fixture {
+    /// `GET https://api.hearthstonejson.com/v1/latest/` 2026-09-24 05:53 UTC 实抓正文的摘录
+    /// （`200`、`text/html`、8300 字节、`last-modified: Tue, 15 Sep 2026 17:50:09 GMT`、
+    /// `cache-control: public, max-age=60, stale-while-revalidate=1800`；与 `/v1/251952/` 目录页同一 ETag）。
+    /// 只删了样式块与中间的文件行、缩进的制表符换成空格，链接原样。
+    pub(crate) const LATEST_INDEX_251952: &str = r#"<!DOCTYPE html>
+<html>
+<head>
+ <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+ <meta name="Author" content="Made by 'tree'">
+ <meta name="GENERATOR" content="$Version: $ tree v1.7.0 (c) 1996 - 2014 by Steve Baker, Thomas Moore, Francesc Rocher, Florian Sesser, Kyosuke Tokoro $">
+ <title>HearthstoneJSON</title>
+ <!-- （样式块略） -->
+</head>
+<body>
+    <h1>HearthstoneJSON</h1><p>
+    <a href="/v1/251952">/v1/251952</a><br>
+    ├── <a href="/v1/251952/all/">all</a><br>
+    │   ├── <a href="/v1/251952/all/cards.collectible.json">cards.collectible.json</a><br>
+    │   ├── <a href="/v1/251952/all/cards.json">cards.json</a><br>
+    │   └── <a href="/v1/251952/all/mercenaries.json">mercenaries.json</a><br>
+    ├── <a href="/v1/251952/BountyDefs.xml">BountyDefs.xml</a><br>
+    <!-- （CardDefs.*.xml 与其它语言目录略） -->
+    ├── <a href="/v1/251952/zhCN/">zhCN</a><br>
+    │   ├── <a href="/v1/251952/zhCN/cards.collectible.json">cards.collectible.json</a><br>
+    │   ├── <a href="/v1/251952/zhCN/cards.json">cards.json</a><br>
+    │   └── <a href="/v1/251952/zhCN/mercenaries.json">mercenaries.json</a><br>
+    └── <a href="/v1/251952/zhTW/">zhTW</a><br>
+    &nbsp;&nbsp;&nbsp; ├── <a href="/v1/251952/zhTW/cards.collectible.json">cards.collectible.json</a><br>
+    &nbsp;&nbsp;&nbsp; ├── <a href="/v1/251952/zhTW/cards.json">cards.json</a><br>
+    &nbsp;&nbsp;&nbsp; └── <a href="/v1/251952/zhTW/mercenaries.json">mercenaries.json</a><br>
+    <br><br>
+    </p>
+    <p>
+
+15 directories, 63 files
+    <br><br>
+    </p>
+    <hr>
+    <p class="VERSION">
+         tree v1.7.0 © 1996 - 2014 by Steve Baker and Thomas Moore <br>
+         HTML output hacked and copyleft © 1998 by Francesc Rocher <br>
+         JSON output hacked and copyleft © 2014 by Florian Sesser <br>
+         Charsets / OS/2 support © 2001 by Kyosuke Tokoro
+    </p>
+</body>
+</html>
+"#;
+
+    /// 同一份目录页换成另一个 build（build 号在正文里只以 `/v1/<build>` 出现）。
+    pub(crate) fn latest_index(build: i64) -> String {
+        LATEST_INDEX_251952.replace("251952", &build.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,6 +491,21 @@ mod tests {
         );
         assert_eq!(parse_hsjson_build("/v1/12/"), None, "少于 3 位不认");
         assert_eq!(parse_hsjson_build("no build here"), None);
+    }
+
+    /// IR-C-09-r1：锁住线上目录页的真实形态（2026-09-24 实抓摘录）——首个链接 `/v1/251952`
+    /// 不带斜杠；`/v1/latest`（无斜杠）302 的 Location 是 `/v1/latest/`，里面没有 build 号。
+    #[test]
+    fn real_latest_index_yields_its_build() {
+        assert_eq!(
+            parse_hsjson_build(hsjson_fixture::LATEST_INDEX_251952),
+            Some(251_952)
+        );
+        assert_eq!(
+            parse_hsjson_build(&hsjson_fixture::latest_index(260_001)),
+            Some(260_001)
+        );
+        assert_eq!(parse_hsjson_build("/v1/latest/"), None);
     }
 
     #[test]

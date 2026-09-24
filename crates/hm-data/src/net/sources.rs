@@ -120,6 +120,16 @@ impl DataSourceBases {
         format!("{}/latest/{locale}/cards.json", self.cards_api)
     }
 
+    /// 指定 build 的 HearthstoneJSON 卡表（缺省即 [`crate::cards::snapshot::hsjson_build_cards_url`]）。
+    ///
+    /// IR-C-09-r1：卡表按 build 目录取，内容与 build 号由路径绑定；`latest/` 别名在 CDN 上与目录索引
+    /// 各自缓存（`stale-while-revalidate=1800`），两者可以不同步。镜像没有逐 build 目录时调用方回落到
+    /// [`Self::hsjson_cards_url`]。
+    #[must_use]
+    pub fn hsjson_build_cards_url(&self, build: i64, locale: &str) -> String {
+        format!("{}/{build}/{locale}/cards.json", self.cards_api)
+    }
+
     /// HearthstoneJSON 当前 build 目录索引（缺省即 [`crate::cards::snapshot::HSJSON_LATEST_INDEX_URL`]）。
     #[must_use]
     pub fn hsjson_latest_index_url(&self) -> String {
@@ -226,7 +236,9 @@ pub fn load_data_source_bases(raw: Option<&Value>) -> DataSourcesLoadResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cards::snapshot::{hsjson_cards_url, HSJSON_LATEST_INDEX_URL};
+    use crate::cards::snapshot::{
+        hsjson_build_cards_url, hsjson_cards_url, HSJSON_LATEST_INDEX_URL,
+    };
     use serde_json::json;
 
     /// 缺省基址派生出的地址必须与改造前写死的地址逐字相同——镜像覆盖是纯增量。
@@ -234,6 +246,14 @@ mod tests {
     fn defaults_reproduce_the_hardcoded_urls() {
         let b = DataSourceBases::default();
         assert_eq!(b.hsjson_cards_url("zhCN"), hsjson_cards_url("zhCN"));
+        assert_eq!(
+            b.hsjson_build_cards_url(251_952, "zhCN"),
+            hsjson_build_cards_url(251_952, "zhCN")
+        );
+        assert_eq!(
+            hsjson_build_cards_url(251_952, "zhCN"),
+            "https://api.hearthstonejson.com/v1/251952/zhCN/cards.json"
+        );
         assert_eq!(b.hsjson_latest_index_url(), HSJSON_LATEST_INDEX_URL);
         assert_eq!(
             b.art_tile_url("CS2_029"),

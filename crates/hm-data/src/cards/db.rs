@@ -2381,6 +2381,8 @@ fn file_mtime_ms(meta: &std::fs::Metadata) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::net::http_client::StubHttpClient;
+    // 红测提交：实现提交会把 HttpError 并进模块顶部的 import，这一行随之删掉
+    use crate::net::http_client::HttpError;
     use serde_json::json;
 
     fn card(id: &str, dbf: i64, cost: f64) -> CardDataWire {
@@ -2975,6 +2977,195 @@ mod tests {
         )
         .expect("meta json");
         assert_eq!(meta["build"], json!(260_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 在缓存目录里放一份 v6 卡表 + meta（`build` 盖章）。
+    fn seed_cache(dir: &Path, build: i64, cards: &Value) {
+        std::fs::write(dir.join("cards-zhCN-v6.json"), cards.to_string()).expect("写缓存");
+        std::fs::write(
+            dir.join("cards-zhCN-v6.meta.json"),
+            json!({ "v": 1, "build": build, "fetchedAt": now_ms() }).to_string(),
+        )
+        .expect("写 meta");
+    }
+
+    fn cached_build(dir: &Path) -> Option<i64> {
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-zhCN-v6.meta.json")).expect("meta"),
+        )
+        .expect("meta json");
+        meta["build"].as_i64()
+    }
+
+    /// 目录索引按调用次序依次应答（最后一份一直留着），其余地址交给桩：模拟「下载期间上游换了 build」。
+    #[derive(Debug)]
+    struct SequencedIndex {
+        stub: StubHttpClient,
+        bodies: Mutex<std::collections::VecDeque<String>>,
+    }
+
+    impl HttpClient for SequencedIndex {
+        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+            if req.url == snapshot::HSJSON_LATEST_INDEX_URL {
+                let mut bodies = self.bodies.lock().expect("lock");
+                let body = if bodies.len() > 1 {
+                    bodies.pop_front()
+                } else {
+                    bodies.front().cloned()
+                };
+                return body.map(String::into_bytes).ok_or(HttpError::Status(404));
+            }
+            self.stub.fetch_bytes_limited(req)
+        }
+    }
+
+    /// IR-C-09-r1：卡表按目录索引给出的 build 目录下载（`/v1/<build>/<locale>/cards.json`），不走
+    /// `latest/` 别名。2026-09-24 实抓：`/v1/latest/` 索引 `cf-cache-status: REVALIDATED` 的同时，
+    /// `latest/zhCN/cards.json` 是 `UPDATING`、`age: 284`——CDN 正拿旧副本应答（两者都是
+    /// `stale-while-revalidate=1800`、各自缓存）。旧实现按别名下载、再探索引盖章：旧卡表被盖成新
+    /// build，之后启动与追版本都认为已是最新，新卡直到下一个 build 都显示成 `#dbf`。
+    #[test]
+    fn download_uses_the_build_directory_named_by_the_index() {
+        let dir = tmp_dir("build-dir");
+        let old_cards = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        seed_cache(&dir, 251_951, &old_cards);
+        let sources = DataSourceBases::default();
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::LATEST_INDEX_251952,
+        );
+        // 别名：CDN 还拿着上一个 build 的副本
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &old_cards);
+        stub.route_json(
+            sources.hsjson_build_cards_url(251_952, "zhCN"),
+            &json!([
+                { "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 },
+                { "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }
+            ]),
+        );
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(db.build, Some(251_952));
+        assert!(db.get("NEW_1").is_some(), "装的是 251952 目录里的卡表");
+        assert_eq!(
+            stub.call_count(&sources.hsjson_build_cards_url(251_952, "zhCN")),
+            1
+        );
+        assert_eq!(
+            stub.call_count(&snapshot::hsjson_cards_url("zhCN")),
+            0,
+            "上游有 build 目录时不碰 latest 别名"
+        );
+        assert_eq!(cached_build(&dir), Some(251_952));
+        let cached = std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("缓存");
+        assert!(cached.contains("NEW_1"), "落盘的也是 251952 的卡表");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IR-C-09-r1：build 目录因超时 / 5xx 失败时不再回落到别名多等一轮（别名同源，大概率同样失败）；
+    /// 只有 403 / 404（镜像没有逐 build 目录）才回落。
+    #[test]
+    fn build_directory_outage_does_not_fall_back_to_the_alias() {
+        let dir = tmp_dir("build-dir-503");
+        let old_cards = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        seed_cache(&dir, 251_951, &old_cards);
+        let sources = DataSourceBases::default();
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::LATEST_INDEX_251952,
+        );
+        stub.route_status(sources.hsjson_build_cards_url(251_952, "zhCN"), 503);
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &old_cards);
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
+        assert_eq!(db.status, CardsDbStatus::Ready, "保留缓存");
+        assert_eq!(db.build, Some(251_951));
+        assert_eq!(db.latest_build, Some(251_952));
+        assert!(
+            db.error.as_deref().is_some_and(|e| e.contains("503")),
+            "{:?}",
+            db.error
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IR-C-09-r1：启动时本地 build **高于**探到的线上 build（CDN 拿旧索引应答 / 镜像落后）也算最新，
+    /// 不下载——旧口径要求相等，会去下一份更旧的卡表把新卡库换掉（与「已装好先探 build」口径不一致）。
+    #[test]
+    fn startup_keeps_a_cache_newer_than_the_probed_build() {
+        let dir = tmp_dir("cache-newer");
+        seed_cache(
+            &dir,
+            251_952,
+            &json!([
+                { "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 },
+                { "id": "NEW_1", "dbfId": 2, "name": "新", "cost": 2 }
+            ]),
+        );
+        let sources = DataSourceBases::default();
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::latest_index(251_951),
+        );
+        let stale = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &stale);
+        stub.route_json(sources.hsjson_build_cards_url(251_951, "zhCN"), &stale);
+        let mut db = db_in(&dir);
+        db.load(&stub, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Cache));
+        assert_eq!(db.build, Some(251_952));
+        assert_eq!(db.latest_build, Some(251_951));
+        assert!(db.get("NEW_1").is_some());
+        assert!(db.error.is_none(), "{:?}", db.error);
+        assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
+        assert_eq!(
+            stub.call_count(&sources.hsjson_build_cards_url(251_951, "zhCN")),
+            0
+        );
+        assert_eq!(cached_build(&dir), Some(251_952));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IR-C-09-r1：镜像没有逐 build 目录、回落到 `latest/` 别名时，下载前后两次探测不一致（下载期间
+    /// 上游换了 build）就按**较小**的盖章——别名给的可能还是旧卡表。旧实现拿下载后那次盖章，
+    /// 旧卡表被标成新 build。盖小号的代价只是下一轮再下一次；`latest_build` 记新的，状态页与追版本都
+    /// 看得到「数据源已有新 build」。
+    #[test]
+    fn alias_fallback_stamps_the_older_of_the_two_probes() {
+        let dir = tmp_dir("alias-min");
+        let cards = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        seed_cache(&dir, 251_950, &cards);
+        let stub = StubHttpClient::new();
+        // 两个 build 目录都没登记（404）= 镜像只同步了 latest/
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
+        let http = SequencedIndex {
+            stub,
+            bodies: Mutex::new(
+                [
+                    snapshot::hsjson_fixture::latest_index(251_951),
+                    snapshot::hsjson_fixture::latest_index(251_952),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+        let mut db = db_in(&dir);
+        db.load(&http, "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Network));
+        assert_eq!(
+            http.stub.call_count(&snapshot::hsjson_cards_url("zhCN")),
+            1,
+            "回落到别名"
+        );
+        assert_eq!(db.build, Some(251_951), "两次探测取小的盖章");
+        assert_eq!(db.latest_build, Some(251_952));
+        assert_eq!(cached_build(&dir), Some(251_951));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
