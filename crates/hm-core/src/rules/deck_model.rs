@@ -19,7 +19,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::data::{string_record, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use crate::card_id::strip_set_prefix;
 
@@ -113,8 +113,11 @@ impl DeckModelTables {
     pub(super) fn load(loader: &mut RuleLoader) -> Self {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
-        let typed =
-            loader.typed_record::<SideboardRule>(FILE, raw.and_then(|v| v.get("sideboards")));
+        let typed = loader.typed_record::<SideboardRule>(
+            FILE,
+            "sideboards",
+            raw.and_then(|v| v.get("sideboards")),
+        );
         let mut sideboards = IndexMap::new();
         let mut sideboards_by_dbf = IndexMap::new();
         for (owner, rule) in typed {
@@ -133,9 +136,17 @@ impl DeckModelTables {
                 .map(|(k, v)| (strip_set_prefix(&k).to_owned(), v))
                 .collect()
         };
-        let taint_on_play = normalize(string_record(raw.and_then(|v| v.get("taintOnPlay"))));
-        let consumed_at_start =
-            normalize(string_record(raw.and_then(|v| v.get("consumedAtStart"))));
+        // 非字符串值不再静默丢弃（IR2-I2-07）
+        let taint_on_play = normalize(loader.string_record_noted(
+            FILE,
+            "taintOnPlay",
+            raw.and_then(|v| v.get("taintOnPlay")),
+        ));
+        let consumed_at_start = normalize(loader.string_record_noted(
+            FILE,
+            "consumedAtStart",
+            raw.and_then(|v| v.get("consumedAtStart")),
+        ));
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             sideboards,

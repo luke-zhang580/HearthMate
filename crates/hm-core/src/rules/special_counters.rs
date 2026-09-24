@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_set, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 日志玩家实体上的计数器标签 → 内部字段。
@@ -146,7 +146,9 @@ impl SpecialCounterTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
         let mut tables: IndexMap<String, IndexSet<String>> = IndexMap::new();
-        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("tables")) {
+        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        if let Some(map) = loader.object_section(FILE, "tables", raw.and_then(|v| v.get("tables")))
+        {
             for (name, value) in map {
                 // 表名拼错：代码按名取表永远取不到，对应计数器静默变空（IR-A-07）
                 if !COUNTER_TABLE_NAMES.contains(&name.as_str()) {
@@ -156,10 +158,9 @@ impl SpecialCounterTables {
                     );
                     continue;
                 }
-                if !value.is_array() {
-                    loader.note(FILE, format!("表 {name} 不是 id 数组，按空表降级"));
-                }
-                tables.insert(name.clone(), string_set(Some(value)));
+                // 不是 id 数组、数组里的非字符串项都留痕后按空表 / 丢该项降级（IR2-I2-07）
+                let ids = loader.string_set_noted(FILE, &format!("tables.{name}"), Some(value));
+                tables.insert(name.clone(), ids);
             }
         }
         if raw.is_some() {
@@ -171,7 +172,11 @@ impl SpecialCounterTables {
         }
         // 未知计数器种类丢弃并留痕（IR-A-07）
         let mut player_counter_tags: IndexMap<String, PlayerCounterTagKind> = IndexMap::new();
-        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("playerCounterTags")) {
+        if let Some(map) = loader.object_section(
+            FILE,
+            "playerCounterTags",
+            raw.and_then(|v| v.get("playerCounterTags")),
+        ) {
             for (tag, value) in map {
                 match value.as_str().and_then(PlayerCounterTagKind::from_key) {
                     Some(kind) => {

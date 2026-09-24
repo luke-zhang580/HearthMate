@@ -664,6 +664,8 @@ impl Tracker {
         snapshot.match_source_key = self.cs.match_source_key.clone();
         snapshot.game_start_log_ts = self.game_start_log_ts;
         snapshot.game_start_wall = self.game_start_wall;
+        // 战棋局连整份战棋会话一起存（IR2-I-03）：离场清场的 reset_bg 会把它整份换新
+        snapshot.bg = self.bg.bg_mode.then(|| self.bg.clone());
         self.reconnect_snapshot = Some(snapshot);
     }
 
@@ -887,6 +889,9 @@ impl Tracker {
                 .copied()
                 .filter(|eid| self.cs.my_hand.contains_key(eid))
                 .collect();
+            // 场上随从 / 对手奥秘（连排除集）/ 持续物 / 我方奥秘与手牌同样以快照为准重建：断线期间
+            // 离场的实体只会以 CREATED→GRAVEYARD 之类重放，收不到 from:'PLAY' / 'SECRET'（IR2-I2-02）
+            self.begin_reconnect_board_replay();
             return;
         }
         let synthesized = *synthesized == Some(true);
@@ -935,6 +940,10 @@ impl Tracker {
             .and_then(|s| (s.game_start_wall > 0).then_some(s.game_start_wall));
         // 一份快照三张白名单
         if let Some(snapshot) = snapshot {
+            // 战棋会话整份还原（IR2-I-03）：之后与客户端内重连同一口径，快照重放在它上面走一遍
+            if let Some(bg) = &snapshot.bg {
+                self.bg = bg.clone();
+            }
             let active_code = self.active_code.clone();
             let deck_restore = reconnect::restore_reconnect_snapshot(
                 &mut self.cs,
@@ -1047,6 +1056,10 @@ impl Tracker {
                 return;
             }
         }
+        if current_player_id == 0 {
+            self.on_turn_without_current_player(turn);
+            return;
+        }
         let was_my_turn = self.cs.game.my_turn;
         let prev_turn = self.cs.game.turn;
         let turn_advanced = prev_turn > 0 && turn != prev_turn;
@@ -1113,6 +1126,22 @@ impl Tracker {
         }
     }
 
+    /// 「当前玩家 = 0」的回合事件（IR2-I2-01）。
+    ///
+    /// 重连快照重放时解析器已 reset（`current_player_id = 0`），先按 GameEntity 块发出 `TURN`，
+    /// `CURRENT_PLAYER` 要等其后的 Player 块才到。这一条不是回合翻转：不判翻转、不触发「我方回合
+    /// 结束」奥秘排除、不滚回合计数器、不结算思考计时，只记回合号。与「非我方回合收到 0」时
+    /// [`Tracker::on_turn`] 的旧行为逐项等价——旧实现只在 `my_turn` 为真时把它误判成一次翻转。
+    fn on_turn_without_current_player(&mut self, turn: i64) {
+        if turn != self.cs.game.turn {
+            self.cs.current_player_at_turn = 0;
+        }
+        self.cs.game.turn = turn;
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
+        }
+    }
+
     /// TS `onGameOver`。
     fn on_game_over(&mut self, ev: &PowerEvent) {
         let PowerEvent::GameOver {
@@ -1138,6 +1167,12 @@ impl Tracker {
         }
         self.cs.game.in_game = false;
         self.cs.game.result = Some(result.clone());
+        // 战棋血线的终局一点（IR2-I2-05）：血线只在 TURN 事件采样，最后一场战斗之后没有下一个
+        // TURN，这一场的伤害只能在结算时补采（同一轮就地覆盖末点）——否则出局时曲线停在上一轮
+        // 开战前的血量，与同一份 VM 的英雄表（0 血）自相矛盾
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
+        }
         self.cs.my_cards_played_this_turn = 0;
         self.cs.opp_cards_played_this_turn = 0;
         if my_name.is_some() {
@@ -1260,10 +1295,16 @@ impl Tracker {
     }
 
     /// TS `classOfPlayer`。
+    ///
+    /// 卡库查不到英雄卡（补丁日 / 商城新皮肤，HearthstoneJSON 与随包快照都还没收录）时退回英雄
+    /// 实体自己的 `CLASS` 标签（IR2-I-04）：否则这一局的职业永久记成空，分职业统计进「未知」、
+    /// 职业筛选漏局、对手原型不判。卡库查得到时仍以卡库为准（与既有口径一致）。
     #[must_use]
     pub fn class_of_player(&self, pid: i64) -> Option<String> {
         let hero = self.cs.heroes.get(&pid)?;
-        self.cards.class_of(hero)
+        self.cards
+            .class_of(hero)
+            .or_else(|| self.cs.hero_classes.get(&pid).cloned())
     }
 
     /// 先后手只在调度窗口判定（TS `noteOpeningCoinPlay`）。

@@ -692,6 +692,132 @@ mod tests {
         assert!(has(&issues, "ORACLE_RULES"), "{issues:?}");
     }
 
+    /* ─────── IR2-I2-07：段级形态错与非对象 / 非字符串条目同样留痕 ─────── */
+
+    /// 仓库里的 `secrets.json` 只把 `conditions` 改成数组：旧实现不留痕，45 张条件奥秘变成
+    /// 「无条件可排除」（fail-open）。修后留痕并整份触发表按空表降级（一律不自动排除）。
+    #[test]
+    fn ir2_i2_07_repo_secrets_with_array_conditions_fail_close() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        let text = std::fs::read_to_string(repo_rules_dir().join("secrets.json"))
+            .expect("读仓库 secrets.json");
+        let mut doc: serde_json::Value = serde_json::from_str(&text).expect("secrets.json 是 JSON");
+        doc["conditions"] = serde_json::json!([]);
+        let (rules, issues) = load_one("secrets.json", &doc);
+        assert!(!issues.is_empty(), "段形态错必须留痕");
+        assert!(has(&issues, "整份 triggers 按空表降级"), "{issues:?}");
+        assert!(
+            rules
+                .secrets_eliminated_by(
+                    SecretTrigger::MinionPlayed,
+                    Some(&SecretTriggerCtx::default())
+                )
+                .is_empty(),
+            "条件闸读不全时一律不自动排除"
+        );
+    }
+
+    /// `manualOnly` 写成对象、或混进非字符串项：同样 fail-close。
+    #[test]
+    fn ir2_i2_07_malformed_manual_only_fails_close() {
+        use super::secrets::{SecretTrigger, SecretTriggerCtx};
+        for manual in [
+            serde_json::json!({ "X": "说明" }),
+            serde_json::json!(["Y", 3]),
+        ] {
+            let (rules, issues) = load_one(
+                "secrets.json",
+                &serde_json::json!({
+                    "schema": super::secrets::SCHEMA,
+                    "triggers": { "X": ["MINION_PLAYED"], "Y": ["MINION_PLAYED"] },
+                    "manualOnly": manual,
+                }),
+            );
+            assert!(has(&issues, "manualOnly"), "{manual}: {issues:?}");
+            assert!(
+                has(&issues, "整份 triggers 按空表降级"),
+                "{manual}: {issues:?}"
+            );
+            assert!(rules.secrets().triggers().is_empty(), "{manual}");
+            assert!(rules
+                .secrets_eliminated_by(
+                    SecretTrigger::MinionPlayed,
+                    Some(&SecretTriggerCtx::default())
+                )
+                .is_empty());
+        }
+    }
+
+    /// 其余六份表：整段不是对象 / 数组、条目值类型不对，旧实现一律静默丢弃，现逐条留痕。
+    #[test]
+    fn ir2_i2_07_section_shape_and_entry_type_errors_are_recorded() {
+        let cases: [(&str, serde_json::Value, &[&str]); 7] = [
+            (
+                "deckModel.json",
+                serde_json::json!({ "schema": super::deck_model::SCHEMA, "taintOnPlay": { "A": 1 } }),
+                &["taintOnPlay 的条目 A"],
+            ),
+            (
+                "deckAffect.json",
+                serde_json::json!({ "schema": super::deck_affect::SCHEMA, "rules": { "A": "costReduce" } }),
+                &["rules 的条目 A"],
+            ),
+            (
+                "poolRules.json",
+                serde_json::json!({ "schema": super::pools::SCHEMA, "pool": { "rules": ["murloc"] } }),
+                &["段 pool.rules"],
+            ),
+            (
+                "genPool.json",
+                serde_json::json!({
+                    "schema": super::gen_pool::SCHEMA,
+                    "generated": { "rules": { "A": "SPELL" } },
+                    "manual": "x",
+                }),
+                &["generated.rules 的条目 A", "段 manual"],
+            ),
+            (
+                "oracles.json",
+                serde_json::json!({ "schema": super::oracles::SCHEMA, "rules": ["tess"] }),
+                &["段 rules"],
+            ),
+            (
+                "specialCounters.json",
+                serde_json::json!({
+                    "schema": super::special_counters::SCHEMA,
+                    "tables": { "DRAGON_COUNTER_CARDS": ["X", 3] },
+                    "playerCounterTags": [],
+                }),
+                &[
+                    "tables.DRAGON_COUNTER_CARDS 含非字符串项",
+                    "段 playerCounterTags",
+                ],
+            ),
+            (
+                "secrets.json",
+                serde_json::json!({
+                    "schema": super::secrets::SCHEMA,
+                    "triggers": { "X": "MINION_PLAYED", "Z": ["MINION_PLAYED", 7] },
+                    "aliases": { "Y": 1 },
+                }),
+                &[
+                    "triggers 的条目 X",
+                    "triggers 的条目 Z 含非字符串项",
+                    "aliases 的条目 Y",
+                ],
+            ),
+        ];
+        for (file, doc, needles) in cases {
+            let (_rules, issues) = load_one(file, &doc);
+            for needle in needles {
+                assert!(
+                    has(&issues, needle),
+                    "{file} 缺留痕「{needle}」：{issues:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn declared_rules_win_over_name_fallback() {
         let rules = RuleSet::load(&repo_rules_dir());

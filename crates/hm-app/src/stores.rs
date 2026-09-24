@@ -54,7 +54,7 @@
 //! | 1 | `engine` | `Mutex<Option<Engine>>`（`AppContext` 上的引擎槽，不在 `Stores` 里；S5） | `quality`（`QualityBridge`）、`archetypes` 读锁（`ArchetypeBridge`）：Tracker 在引擎锁内经桥查品质 / 原型 |
 //! | 2 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
 //! | 3 | `matches` | `Mutex<MatchStore>` | — |
-//! | 4 | `spill` | `Mutex<PendingMatchSpill>` | — |
+//! | 4 | `spill` | `Mutex<PendingMatchSpill>` | `queue`（`persist_queue`：持 spill 取队列快照、回写 `spill_error`，写序与快照序一致，IR2-A-13） |
 //! | 5 | `queue` | `Mutex<PendingQueue>` | — |
 //! | 6 | `sidecar_enrich` | `Mutex<Vec<PendingSidecarEnrichment>>` | — |
 //! | 7 | `arena_mem_deck` | `Mutex<ArenaMemoryDeckApply>` | `arena`（去重后投权威牌集）、`arena_frame_stats`（有变化时发布帧计数快照，C1-10） |
@@ -2296,12 +2296,21 @@ impl Stores {
         }
     }
 
+    /// 把重试队列写进 spill（`pending-matches.json`）。
+    ///
+    /// IR2-A-13：**持 `spill`（秩 4）取 `queue`（秩 5）的快照再写**，写序与快照序一致——并发时
+    /// 最后落盘的一定是较新的快照。旧实现「持 `queue` 取快照 → 放锁 → 再持 `spill` 写」：落库线程
+    /// 新入队一局并先写完，flush 循环再把更早取的、不含那一局的快照写上去，进程随即退出的话那一局
+    /// 既不在 `matches.json` 也不在 spill。写盘期间只占 `spill`，不占 `queue`（入队不被写盘挡住；
+    /// 入队方随后自己的 `persist_queue` 会排在这次之后、拿到含新局的快照）。`spill_error` 也在
+    /// `spill` 锁内回写，不会被较早那次写盘的结果覆盖。
     fn persist_queue(&self) {
+        let mut spill = lock_or_recover(&self.spill);
         let (pending, failed) = {
             let queue = lock_or_recover(&self.queue);
             (queue.pending.clone(), queue.failed.clone())
         };
-        let error = lock_or_recover(&self.spill).write(&pending, &failed);
+        let error = spill.write(&pending, &failed);
         lock_or_recover(&self.queue).spill_error = error;
     }
 

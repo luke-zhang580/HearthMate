@@ -869,3 +869,31 @@ fn hp_curve_covers_the_whole_game_one_point_per_round() {
         assert_eq!(rounds, distinct, "{case}：同一轮只留一点");
     }
 }
+
+/// IR2-I2-05：血线只在 `TURN` 采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点。出局的两局
+/// （36393 第 4 名、Duo 206605 第 4 名）曲线末点与英雄表一致是 0 血，不再停在上一轮开战前的血量；
+/// 吃鸡的 139963 末点仍是我方 40 血。
+#[test]
+fn hp_curve_ends_with_the_final_combat() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    for (case, want) in [
+        ("real-bg-36393", 0),
+        ("real-bg-duo-206605", 0),
+        ("real-bg-139963", 40),
+    ] {
+        let bg = finished(case).bg();
+        let mine = bg
+            .heroes
+            .iter()
+            .find(|h| h.is_mine == Some(true))
+            .expect("我方英雄行");
+        assert_eq!(mine.health, want, "{case}：英雄表");
+        let last = bg
+            .hp_curve
+            .as_deref()
+            .and_then(|curve| curve.last())
+            .map(|p| p.mine);
+        assert_eq!(last, Some(want), "{case}：血线末点与英雄表一致");
+    }
+}

@@ -37,7 +37,7 @@ use serde_json::Value;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{string_list_record, string_record, string_set, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleTable};
 
 /// 会检验奥秘的我方动作。
@@ -273,7 +273,8 @@ impl SecretTables {
         // 未知触发名一律丢弃并留痕（IR-A-07：拼错的名字此前静默消失，奥秘少排除也没人知道）；
         // 丢空的条目整条不登记（TS 的 `.filter(list.length > 0)`）。
         let mut triggers: IndexMap<String, Vec<SecretTrigger>> = IndexMap::new();
-        for (id, names) in string_list_record(raw.and_then(|v| v.get("triggers"))) {
+        let trigger_section = raw.and_then(|v| v.get("triggers"));
+        for (id, names) in loader.string_list_record_noted(FILE, "triggers", trigger_section) {
             let mut list: Vec<SecretTrigger> = Vec::new();
             for n in &names {
                 match SecretTrigger::from_name(n) {
@@ -286,9 +287,23 @@ impl SecretTables {
             }
         }
 
-        let conditions = load_conditions(loader, raw.and_then(|v| v.get("conditions")));
-        let manual_only = string_set(raw.and_then(|v| v.get("manualOnly")));
-        let aliases = string_record(raw.and_then(|v| v.get("aliases")));
+        let conditions_section = raw.and_then(|v| v.get("conditions"));
+        let manual_section = raw.and_then(|v| v.get("manualOnly"));
+        let conditions = load_conditions(loader, conditions_section);
+        let manual_only = loader.string_set_noted(FILE, "manualOnly", manual_section);
+        let aliases =
+            loader.string_record_noted(FILE, "aliases", raw.and_then(|v| v.get("aliases")));
+
+        // 条件 / 仅手动两段是挡住自动排除的闸（IR2-I2-07）：段形态写错（`conditions` 不是对象、
+        // `manualOnly` 不是字符串数组或混进了非字符串项）时读出来的只是半份闸——45 + 5 张奥秘会
+        // 变成「无条件可排除」（fail-open）。整份触发表按空表降级（一律不自动排除）并留痕。
+        if !gate_sections_well_formed(conditions_section, manual_section) {
+            loader.note(
+                FILE,
+                "conditions / manualOnly 段形态非法：整份 triggers 按空表降级（奥秘一律不自动排除）",
+            );
+            triggers.clear();
+        }
 
         // 触发 → 候选奥秘 id 的倒排索引（装表时建一次，不再每次触发重建 70 项表；C-15）。
         let mut by_trigger: IndexMap<SecretTrigger, Vec<String>> = IndexMap::new();
@@ -545,7 +560,7 @@ fn load_conditions(
     section: Option<&Value>,
 ) -> IndexMap<String, SecretConditionRule> {
     let mut out = IndexMap::new();
-    let Some(map) = section.and_then(Value::as_object) else {
+    let Some(map) = loader.object_section(FILE, "conditions", section) else {
         return out;
     };
     for (id, value) in map {
@@ -584,6 +599,17 @@ fn load_conditions(
         out.insert(id.clone(), rule);
     }
     out
+}
+
+/// `conditions` / `manualOnly` 两段的形态是否合法（IR2-I2-07）：缺席算合法（空表），存在则
+/// `conditions` 必须是对象、`manualOnly` 必须是全由字符串组成的数组。
+fn gate_sections_well_formed(conditions: Option<&Value>, manual_only: Option<&Value>) -> bool {
+    let conditions_ok = conditions.is_none_or(Value::is_object);
+    let manual_ok = manual_only.is_none_or(|v| {
+        v.as_array()
+            .is_some_and(|list| list.iter().all(Value::is_string))
+    });
+    conditions_ok && manual_ok
 }
 
 /// 奥秘方场上有空位（召唤类触发前提）：优先占格口径（随从 + 地标），缺省回退随从数。

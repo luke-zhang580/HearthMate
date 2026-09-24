@@ -16,7 +16,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::CardPoolFormat;
 use crate::events::{PowerEvent, ZoneBlockCtx};
 use crate::types::{
@@ -31,7 +31,7 @@ use super::rules_api::{PlayerCounterTagKind, SecretTrigger, SecretTriggerCtx};
 use super::session::{
     board_entity_state, DeckKnownEntry, DiscoverSession, HandEnterTurn, HandGained, HeldSpellCasts,
     HeroVitals, MinionInPlay, OppHandRec, OppSummonedRec, PendingDeckExit, PendingSecretElim,
-    QuestTagCache, TurnGraved,
+    QuestTagCache, ReconnectBoardReplay, TurnGraved,
 };
 use super::{model::EffectEntry, model::GraveEntry, Tracker};
 
@@ -222,8 +222,13 @@ impl Tracker {
             PowerEvent::Hero {
                 player_id,
                 hero_card_id,
+                card_class,
             } => {
                 self.cs.heroes.insert(*player_id, hero_card_id.clone());
+                // 英雄实体的 CLASS 标签：卡库查不到这个英雄（新皮肤）时的职业兜底（IR2-I-04）
+                if let Some(class) = card_class {
+                    self.cs.hero_classes.insert(*player_id, class.clone());
+                }
             }
             PowerEvent::Reveal { .. } => self.on_reveal(ev),
             PowerEvent::Joust { .. } => self.on_joust(ev),
@@ -292,6 +297,8 @@ impl Tracker {
                 .reconnect_opp_hand_replay
                 .shift_remove(&ev.entity_id);
         }
+        // 重连快照重放以快照为准重建在场 / 在手集合（IR2-I2-02 / I2-04）
+        self.apply_reconnect_replay(&ev, mine);
         // 战棋会话字段只在战棋局 / GameType 尚未知时维护（T-23）
         if self.bg_env_open() {
             if ev.premium > 0 {
@@ -502,6 +509,204 @@ impl Tracker {
             return;
         }
         self.note_opening_coin_play();
+    }
+
+    /* ═══════════ 重连快照重放（IR2-I2-02 / I2-04） ═══════════ */
+
+    /// 客户端内重连（L2）：快照重放开始前，把「在场 / 在手」集合整体移进
+    /// [`ReconnectBoardReplay`]（见该类型的文档）。
+    ///
+    /// 类型未知的在场实体没有可还原的内容，直接清掉：重放命中时由管线第 7 步重新登记。
+    /// 手牌只留实体集合作基线——重放的 `CREATED→HAND` 由管线重新登记（CR-45 的入手回合 /
+    /// 获得标记另有 replay 表）。
+    ///
+    /// 战棋局不做：战棋会话按 L2 原样保留、由战棋包自己维护（阶段切换时按场上 + 手牌重算随从池，
+    /// 这里清掉手牌会让重放前那一拍算少），追踪器这几张在场表在战棋局也不上屏；战棋侧
+    /// `bg_my_play_minions` 的同类幽灵见报告（战斗期副本语义待真实日志）。
+    pub(crate) fn begin_reconnect_board_replay(&mut self) {
+        if self.bg.bg_mode {
+            return;
+        }
+        let cs = &mut self.cs;
+        let hand = std::mem::take(&mut cs.my_hand);
+        cs.reconnect_board_replay = ReconnectBoardReplay {
+            minions: std::mem::take(&mut cs.minions_in_play),
+            secrets: std::mem::take(&mut cs.active_secrets),
+            secret_creators: std::mem::take(&mut cs.secret_creators),
+            opp_known_secrets: std::mem::take(&mut cs.opp_known_secrets),
+            secret_classes: std::mem::take(&mut cs.secret_classes),
+            secret_locked: std::mem::take(&mut cs.secret_locked),
+            my_secret_cards: std::mem::take(&mut cs.my_secret_cards),
+            effects: std::mem::take(&mut cs.effects),
+            hand_baseline: Some(hand.keys().copied().collect()),
+        };
+        cs.unknown_type_in_play.clear();
+    }
+
+    /// 区移动入口的重放钩子（pipeline 之前）：合成快照的 `CREATED→<区>` 命中基线即按重放给出的区
+    /// 还原或补记；第一条非快照的区移动到达时收尾，未命中的整体丢弃（断线期间离场的实体不留幽灵）。
+    ///
+    /// 还原放在 pipeline 之前：后续步骤看到的是「已在场」——场序（`seq`）、奥秘排除集
+    /// （`apply_secrets_zone` 的 CR-45 分支）、持续物状态都沿用断线前的。
+    fn apply_reconnect_replay(&mut self, ev: &ZoneEv, mine: bool) {
+        if ev.synthesized_snapshot != Some(true) {
+            if !self.cs.reconnect_board_replay.is_idle() {
+                self.finish_reconnect_board_replay();
+            }
+            return;
+        }
+        if ev.from != "CREATED" {
+            return;
+        }
+        let eid = ev.entity_id;
+        let replay = &mut self.cs.reconnect_board_replay;
+        let minion = replay.minions.shift_remove(&eid);
+        let effect = replay.effects.shift_remove(&eid);
+        let in_hand_before = replay.hand_baseline.as_ref().map(|b| b.contains(&eid));
+        if ev.to == "SECRET" {
+            self.restore_replayed_secret(eid);
+        } else {
+            self.drop_replayed_secret(eid);
+        }
+        // 任务在 SECRET 区，武器 / 地标在 PLAY 区
+        let effect_in_play = effect.as_ref().is_some_and(|e| e.kind != EffectKind::Quest);
+        let effect_stays = effect.as_ref().is_some_and(|e| {
+            if e.kind == EffectKind::Quest {
+                ev.to == "SECRET"
+            } else {
+                ev.to == "PLAY"
+            }
+        });
+        let minion_stays = minion.is_some() && ev.to == "PLAY";
+        let left_play = (minion.is_some() && !minion_stays) || (effect_in_play && !effect_stays);
+        if !self.bg.bg_mode && ev.to == "GRAVEYARD" {
+            // 断线期间阵亡：原在场的随从 / 武器（地标离场不算「阵亡」，collect_grave 也不收）
+            let dead = minion.as_ref().map(|m| m.card_id.clone()).or_else(|| {
+                effect
+                    .as_ref()
+                    .filter(|e| e.kind == EffectKind::Weapon)
+                    .map(|e| e.card_id.clone())
+            });
+            if let Some(card_id) = dead {
+                self.note_died_while_disconnected(ev, mine, card_id);
+            }
+        }
+        if left_play {
+            self.clear_constructed_board_combat(eid);
+            self.cs.weapon_atk.shift_remove(&eid);
+        }
+        if let Some(rec) = minion.filter(|_| minion_stays) {
+            self.cs.minions_in_play.insert(eid, rec);
+        }
+        if let Some(e) = effect.filter(|_| effect_stays) {
+            self.cs.effects.insert(eid, e);
+        }
+        if mine && !self.bg.bg_mode && ev.to == "HAND" && in_hand_before == Some(false) {
+            self.note_drawn_while_disconnected(ev);
+        }
+    }
+
+    /// 重放命中一个断线前在场的奥秘：排除集 / 来源 / 已知身份 / 职业 / 锁定一并回填。
+    fn restore_replayed_secret(&mut self, eid: i64) {
+        let replay = &mut self.cs.reconnect_board_replay;
+        let elims = replay.secrets.shift_remove(&eid);
+        let creator = replay.secret_creators.shift_remove(&eid);
+        let known = replay.opp_known_secrets.shift_remove(&eid);
+        let class = replay.secret_classes.shift_remove(&eid);
+        let locked = replay.secret_locked.shift_remove(&eid);
+        let mine = replay.my_secret_cards.shift_remove(&eid);
+        if let Some(set) = elims {
+            self.cs.active_secrets.insert(eid, set);
+        }
+        if let Some(c) = creator {
+            self.cs.secret_creators.insert(eid, c);
+        }
+        if let Some(k) = known {
+            self.cs.opp_known_secrets.insert(eid, k);
+        }
+        if let Some(c) = class {
+            self.cs.secret_classes.insert(eid, c);
+        }
+        if locked {
+            self.cs.secret_locked.insert(eid);
+        }
+        if let Some(c) = mine {
+            self.cs.my_secret_cards.insert(eid, c);
+        }
+    }
+
+    /// 重放给出的区不是 SECRET：这个奥秘断线期间已离场（触发 / 被摧毁），基线里的一切都作废。
+    fn drop_replayed_secret(&mut self, eid: i64) {
+        let replay = &mut self.cs.reconnect_board_replay;
+        replay.secrets.shift_remove(&eid);
+        replay.secret_creators.shift_remove(&eid);
+        replay.opp_known_secrets.shift_remove(&eid);
+        replay.secret_classes.shift_remove(&eid);
+        replay.secret_locked.shift_remove(&eid);
+        replay.my_secret_cards.shift_remove(&eid);
+    }
+
+    /// 快照重放结束：没被命中的基线就是断线期间离场的实体，整体丢弃（随从 / 武器的战斗状态一并清）。
+    ///
+    /// 快照里根本没重放的随从（墓地实体若不在快照里，⏳ 真实客户端内重连日志待证）无从判断是阵亡、
+    /// 回手还是被移出游戏，只丢不补记墓地。
+    fn finish_reconnect_board_replay(&mut self) {
+        let replay = std::mem::take(&mut self.cs.reconnect_board_replay);
+        for eid in replay.minions.keys().chain(replay.effects.keys()) {
+            self.clear_constructed_board_combat(*eid);
+            self.cs.weapon_atk.shift_remove(eid);
+        }
+    }
+
+    /// 断线期间阵亡（IR2-I2-02）：原在场、快照重放成 `CREATED→GRAVEYARD` 的随从 / 武器，按
+    /// `PLAY→GRAVEYARD` 补记墓地（`died`）与全局阵亡数。
+    ///
+    /// 回合不可考：墓地的死亡回合记成重连所在回合，「本回合阵亡」不补；也不触发奥秘——断线期间的
+    /// 动作不是本方能观察到的动作边界。管线第 5 步看到的仍是 `from = CREATED`，不会重复记。
+    fn note_died_while_disconnected(&mut self, ev: &ZoneEv, mine: bool, card_id: String) {
+        let mut dead = ev.clone();
+        dead.from = "PLAY".to_string();
+        if dead.card_id.is_empty() {
+            dead.card_id = card_id;
+        }
+        if dead.card_id.is_empty() {
+            return;
+        }
+        self.collect_grave(mine, &dead);
+        if self.card_type_alias(&dead.card_id).as_deref() == Some("MINION") {
+            if mine {
+                self.cs.my_minions_died += 1;
+            } else {
+                self.cs.opp_minions_died += 1;
+            }
+        }
+    }
+
+    /// 断线期间从我方牌库抽到的牌（IR2-I2-02）：快照里在手、断线时不在手、没有创建者、也没扣过
+    /// 牌库账——它以 `CREATED→HAND` 重放，牌库侧的 `from:'DECK'` 扣账永远等不到。按
+    /// [`Tracker::apply_deck_zone`] 的离库口径补扣并计一次抽牌（回合不可考：本回合抽牌数不补、
+    /// 不触发奥秘）。基线不可信（`hand_baseline = None`）时调用方不会走到这里。
+    fn note_drawn_while_disconnected(&mut self, ev: &ZoneEv) {
+        let eid = ev.entity_id;
+        if ev.card_id.is_empty()
+            || ev.creator_card_id.is_some()
+            || ev.creator_dbf_id.is_some()
+            || self.cs.my_deck_debited.contains(&eid)
+        {
+            return;
+        }
+        self.drop_deck_known(eid);
+        if self
+            .cs
+            .my_deck_origin
+            .get(&eid)
+            .is_none_or(String::is_empty)
+        {
+            self.cs.my_deck_origin.insert(eid, ev.card_id.clone());
+        }
+        self.debit_my_deck_card(eid, &ev.card_id);
+        self.cs.my_deck_debited.insert(eid);
+        self.cs.my_cards_drawn += 1;
     }
 
     /* ═══════════ controlChange ═══════════ */
@@ -1937,8 +2142,12 @@ impl Tracker {
             }
         } else if ev.to == "HAND"
             && !ev.card_id.is_empty()
-            && (az_copy || (!ev.setup_phase && !ev.during_mulligan))
+            && (az_copy
+                || (!ev.setup_phase && !ev.during_mulligan)
+                || (ev.from == "CREATED" && is_the_coin(&ev.card_id)))
         {
+            // 幸运币开局（setup / 调度期）CREATED→HAND 也登记「获得」：与对手侧（setup 阶段
+            // CREATED→HAND 记「生成」）同一口径计「非起始卡组牌」（IR2-I2-06，见 counters.rs）
             let own_draw = ev.from == "DECK" && from_mine;
             // 卡库还没收录的新卡（B2-09）：不知道是不是卡组里那张，记「未知」而不是「获得·异职业」
             let unresolved = own_draw && self.cs.my_unresolved_draws.contains_key(&ev.entity_id);
@@ -3158,18 +3367,15 @@ impl Tracker {
         self.quality.set(&key, dbf_id, premium);
     }
 
-    /// TS `constructedFormat`。
+    /// TS `constructedFormat`：生成 / 发现池（收藏池生成规则）的格式档。
+    ///
+    /// 与奥秘池共用 `Tracker::card_pool_format` 的分支表，按「本局生成的牌」取：B2-05 当初只改了
+    /// 奥秘池，这里仍把经典模式（`FT_CLASSIC`）当狂野，而狂野池恰好排除 `VANILLA`——经典局里收藏池
+    /// 生成牌的候选一张经典卡都没有（IR2-I2-03）。竞技场照旧放宽到狂野（与有来源奥秘同口径，
+    /// 竞技场生成 / 发现是否受当季竞技场池限制未证）。
     #[must_use]
     pub fn constructed_format(&self) -> CardPoolFormat {
-        let gt = self.cs.meta.game_type.as_deref();
-        if crate::game_type::is_arena_type(gt) || crate::game_type::GameType::TavernBrawl.is(gt) {
-            return CardPoolFormat::Wild;
-        }
-        if self.cs.game.format_type.as_deref() == Some("FT_STANDARD") {
-            CardPoolFormat::Standard
-        } else {
-            CardPoolFormat::Wild
-        }
+        self.card_pool_format(true)
     }
 
     /* ═══════════ Oracle 持有期 ═══════════ */

@@ -571,6 +571,7 @@ fn other_class_uses_the_classes_list_like_tess() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -610,6 +611,7 @@ fn hand_copies_are_recognized_by_their_creator() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -709,6 +711,7 @@ fn provenance_rules_hide_when_nothing_qualifies() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -738,6 +741,7 @@ fn rev246_shows_up_for_unknown_copies_alone() {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -796,6 +800,7 @@ fn seed_mixed_hand(t: &mut Tracker) {
         &[PowerEvent::Hero {
             player_id: 1,
             hero_card_id: "HERO_08".into(),
+            card_class: None,
         }],
         false,
         true,
@@ -860,4 +865,136 @@ fn zone_created_by(
         *creator_dbf_id = creator_dbf;
     }
     ev
+}
+
+/* ─────────────── IR2-I2-03：经典模式的收藏池生成 ─────────────── */
+
+/// 格式感知的卡库替身：`collectible_pool` 按生产卡库（`hm-data` 的 `cards/db.rs`）的口径裁
+/// `VANILLA`——经典只取 `VANILLA`，其余格式一律排除（共用替身 `MapCardsDb` 不看格式）。
+struct VanillaAwareDb(MapCardsDb);
+
+impl hm_core::cards_db::CardsDb for VanillaAwareDb {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        self.0.get(card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        self.0.get_by_alias(card_id)
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        self.0.get_by_dbf(dbf_id)
+    }
+    fn related_groups_of(&self, card_id: &str) -> hm_core::cards_db::RelatedGroups {
+        self.0.related_groups_of(card_id)
+    }
+    fn secrets_of_class(
+        &self,
+        class: &str,
+        format: hm_core::cards_db::CardPoolFormat,
+    ) -> Vec<CardData> {
+        self.0.secrets_of_class(class, format)
+    }
+    fn collectible_pool(
+        &self,
+        filter: &hm_core::rules::gen_pool::GenPoolFilter,
+        format: hm_core::cards_db::CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        let classic = format == hm_core::cards_db::CardPoolFormat::Classic;
+        self.0
+            .collectible_pool(filter, format, klass)
+            .into_iter()
+            .filter(|c| (c.set.as_deref() == Some("VANILLA")) == classic)
+            .collect()
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        self.0.class_of(card_id)
+    }
+    fn is_dark_gift(&self, card_id: &str) -> bool {
+        self.0.is_dark_gift(card_id)
+    }
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        self.0.pool_looks_like_dark_gifts(ids)
+    }
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        self.0.special_pool_key(ids)
+    }
+    fn is_standard_set(&self, set: &str) -> bool {
+        self.0.is_standard_set(set)
+    }
+    fn bg_minions_by_tier(&self) -> hm_core::cards_db::BgMinionPool {
+        self.0.bg_minions_by_tier()
+    }
+}
+
+/// 经典卡「末日灾祸」（`VAN_EX1_320` → 剥前缀命中 genPool 手写段 `EX1_320`：
+/// `{ type: MINION, race: DEMON, anyClass }`）+ 一经典一非经典两只恶魔。
+fn vanilla_tracker(game_type: &str, format_type: &str) -> Tracker {
+    let in_set = |id: &str, dbf: i64, card_type: &str, set: &str| CardData {
+        id: id.into(),
+        dbf_id: dbf,
+        name: id.into(),
+        cost: 4,
+        card_type: Some(card_type.into()),
+        card_class: Some("WARLOCK".into()),
+        set: Some(set.into()),
+        collectible: true,
+        ..CardData::default()
+    };
+    let cards = vec![
+        in_set("VAN_EX1_320", 900_320, "SPELL", "VANILLA"),
+        with_race(in_set("VAN_CS2_059", 900_059, "MINION", "VANILLA"), "DEMON"),
+        with_race(in_set("BT_199", 900_199, "MINION", "BLACK_TEMPLE"), "DEMON"),
+    ];
+    let mut t = Tracker::new(Box::new(VanillaAwareDb(tiny_db(cards))))
+        .with_rules(Box::new(repo_rules()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::GameMeta {
+            build_number: None,
+            game_type: Some(game_type.into()),
+            format_type: Some(format_type.into()),
+            scenario_id: None,
+        }],
+        false,
+        true,
+    );
+    t
+}
+
+/// IR2-I2-03：经典模式（`FT_CLASSIC`）的生成 / 发现池按经典池取——B2-05 只改了奥秘池，这里曾
+/// 把经典当狂野，而狂野池恰好排除 `VANILLA`：候选一张经典卡都没有。
+#[test]
+fn ir2_i2_03_classic_game_generates_from_the_vanilla_pool() {
+    let t = vanilla_tracker("GT_RANKED", "FT_CLASSIC");
+    assert_eq!(
+        t.constructed_format(),
+        hm_core::cards_db::CardPoolFormat::Classic
+    );
+    let vm = t.dynamic_related("VAN_EX1_320").expect("应出生成池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    assert_eq!(names(&vm), vec!["VAN_CS2_059"], "经典局只出经典卡");
+}
+
+/// IR2-I2-03 的对照：狂野局照旧排除 `VANILLA`；竞技场的生成池按狂野（与有来源奥秘同口径，
+/// 竞技场生成 / 发现是否受当季竞技场池限制未证）。
+#[test]
+fn ir2_i2_03_wild_and_arena_generate_from_the_wild_pool() {
+    let wild = vanilla_tracker("GT_RANKED", "FT_WILD");
+    assert_eq!(
+        wild.constructed_format(),
+        hm_core::cards_db::CardPoolFormat::Wild
+    );
+    let vm = wild.dynamic_related("VAN_EX1_320").expect("应出生成池");
+    assert_eq!(names(&vm), vec!["BT_199"]);
+    let arena = vanilla_tracker("GT_ARENA", "FT_WILD");
+    assert_eq!(
+        arena.constructed_format(),
+        hm_core::cards_db::CardPoolFormat::Wild
+    );
+    assert_eq!(
+        arena.secret_pool_format(false),
+        hm_core::cards_db::CardPoolFormat::Arena,
+        "卡组里带来的奥秘仍按本赛季竞技场池"
+    );
 }

@@ -128,13 +128,13 @@
 {"cardId":"HERO_01q","controller":1,"entityId":66,"tag":"PREMIUM","type":"entityTag","value":1}
 {"cardId":"HERO_01q","cardType":"HERO","controller":1,"entityId":66,"tag":"HEALTH","type":"entityTag","value":30,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"HERO_01q","cardType":"HERO","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":66,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
-{"heroCardId":"HERO_01q","playerId":1,"type":"hero"}
+{"cardClass":"WARRIOR","heroCardId":"HERO_01q","playerId":1,"type":"hero"}
 {"cardId":"HERO_01qbp","controller":1,"entityId":67,"tag":"PREMIUM","type":"entityTag","value":1}
 {"beingPlayed":false,"cardId":"HERO_01qbp","cardType":"HERO_POWER","controller":1,"creatorCardId":"HERO_01q","creatorDbfId":79966,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":67,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"cardId":"HERO_08b","controller":2,"entityId":68,"tag":"PREMIUM","type":"entityTag","value":1}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"HEALTH","type":"entityTag","value":30,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"HERO_08b","cardType":"HERO","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":68,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
-{"heroCardId":"HERO_08b","playerId":2,"type":"hero"}
+{"cardClass":"MAGE","heroCardId":"HERO_08b","playerId":2,"type":"hero"}
 {"cardId":"CS2_034_H2","controller":2,"entityId":69,"tag":"PREMIUM","type":"entityTag","value":1}
 {"beingPlayed":false,"cardId":"CS2_034_H2","cardType":"HERO_POWER","controller":2,"creatorCardId":"HERO_08b","creatorDbfId":39117,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":69,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}
 {"currentPlayerId":2,"turn":0,"type":"turn"}

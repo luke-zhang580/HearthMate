@@ -2160,7 +2160,7 @@ impl PowerLogParser {
                     }
                     let card = self.card_id_of(hero_eid);
                     if !card.is_empty() {
-                        self.emit_hero(pid, &card);
+                        self.emit_hero(pid, hero_eid, &card);
                     }
                 }
             }
@@ -2609,14 +2609,23 @@ impl PowerLogParser {
         self.emit_entity_tag(id, "COST", &value);
     }
 
-    fn emit_hero(&mut self, player_id: i64, hero_card_id: &str) {
+    fn emit_hero(&mut self, player_id: i64, hero_entity_id: i64, hero_card_id: &str) {
         if self.hero_emitted.contains(&player_id) {
             return;
         }
         self.hero_emitted.insert(player_id);
+        // 英雄实体自己的 CLASS 标签（IR2-I-04）：卡库还没收录的新英雄皮肤靠它定职业。
+        // NEUTRAL（战棋英雄）不转发——与「没有这个标签」同义
+        let card_class = self
+            .tag_by_alias(hero_entity_id, &CLASS_ALIASES)
+            .and_then(crate::cards_db::card_class_code)
+            .and_then(crate::cards_db::card_class_name)
+            .filter(|name| *name != "NEUTRAL")
+            .map(str::to_owned);
         self.emit(PowerEvent::Hero {
             player_id,
             hero_card_id: hero_card_id.to_owned(),
+            card_class,
         });
     }
 
@@ -2981,7 +2990,7 @@ impl PowerLogParser {
         let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
         let card_id = self.card_id_of(id);
         if hero_pid != 0 && !card_id.is_empty() {
-            self.emit_hero(hero_pid, &card_id);
+            self.emit_hero(hero_pid, id, &card_id);
         }
         // 块内已发过的战斗标签不重复；块外缓存的（手牌期被过滤的）按入场补发
         if entered_play {

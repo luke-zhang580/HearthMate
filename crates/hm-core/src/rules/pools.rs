@@ -327,13 +327,17 @@ impl PoolTables {
         let raw = file.as_ref();
         let pool_section = raw.and_then(|v| v.get("pool"));
         let draw_section = raw.and_then(|v| v.get("drawPool"));
+        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        loader.object_section(FILE, "pool", pool_section);
+        loader.object_section(FILE, "drawPool", draw_section);
 
         // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕（IR-A-07）。
         let mut pool_rules: IndexMap<String, PoolKind> = IndexMap::new();
-        if let Some(map) = pool_section
-            .and_then(|v| v.get("rules"))
-            .and_then(serde_json::Value::as_object)
-        {
+        if let Some(map) = loader.object_section(
+            FILE,
+            "pool.rules",
+            pool_section.and_then(|v| v.get("rules")),
+        ) {
             for (id, value) in map {
                 match value.as_str().and_then(PoolKind::from_key) {
                     Some(kind) => {
@@ -343,8 +347,11 @@ impl PoolTables {
                 }
             }
         }
-        let draw_pool_rules =
-            loader.typed_record::<DrawPoolFilter>(FILE, draw_section.and_then(|v| v.get("rules")));
+        let draw_pool_rules = loader.typed_record::<DrawPoolFilter>(
+            FILE,
+            "drawPool.rules",
+            draw_section.and_then(|v| v.get("rules")),
+        );
 
         let (pool_src, pool_verified) = super::data::src_and_verified(pool_section);
         let (draw_src, draw_verified) = super::data::src_and_verified(draw_section);

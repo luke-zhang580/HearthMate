@@ -438,3 +438,64 @@ fn store_flush_loop_is_supervised_and_never_awaits_the_cloud_round() {
         "构筑刷新要另起任务跑"
     );
 }
+
+/// 一条待重投的战绩（`on_match` 落库失败时入队的形态）。
+fn pending_write(ts: i64) -> hm_data::matches::pending::PendingMatchWrite {
+    hm_data::matches::pending::PendingMatchWrite {
+        record: hm_core::types::MatchRecord {
+            ts,
+            result: "WON".into(),
+            source_key: Some(format!("test:{ts}")),
+            ..hm_core::types::MatchRecord::default()
+        },
+        context: hm_data::matches::pending::PendingContext { catchup: false },
+        attempts: 1,
+    }
+}
+
+/// IR2-A-13：spill 写盘与队列快照串行——并发时最后落盘的一定是较新的快照。
+///
+/// 旧实现「持 queue 取快照 → 放锁 → 再持 spill 写」：flush 循环（T1）取完快照、卡在 spill 上时，
+/// 落库线程往队列里加了一局，T1 随后把不含那一局的旧快照写上去；进程若此后退出，那一局既不在
+/// `matches.json` 也不在 spill。测试线程占住 spill 锁排定先后：T1 调 `persist_queue`（新实现在
+/// 取快照之前就卡在 spill 上）→ 测试线程往队列里加一局 → 放开 spill，看 T1 写下的内容。
+#[test]
+fn persist_queue_last_writer_has_latest_snapshot() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let (tx, rx) = mpsc::channel::<&'static str>();
+    {
+        let _spill = stores.spill.lock();
+        let (s, tx1) = (Arc::clone(&stores), tx.clone());
+        std::thread::spawn(move || {
+            s.persist_queue();
+            let _ = tx1.send("persist_queue");
+        });
+        // 给 T1 足够时间走到 spill 锁前（旧实现此时已经取完快照）
+        std::thread::sleep(Duration::from_millis(200));
+        // 落库线程的入队（生产里是 deliver_match 写盘失败）；持 spill（秩 4）取 queue（秩 5）是正序
+        stores.queue.lock().pending.push(pending_write(7));
+    }
+    let done = wait_for(&rx, 1, DEADLOCK_TIMEOUT);
+    assert_eq!(done, vec!["persist_queue"], "T1 应在放开 spill 后写完");
+    let spill: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("pending-matches.json")).expect("读 spill"),
+    )
+    .expect("spill 是 JSON");
+    let keys: Vec<&str> = spill["pending"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r["record"]["sourceKey"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        keys,
+        vec!["test:7"],
+        "最后落盘的快照必须含后入队的那一局：{spill}"
+    );
+    assert!(stores
+        .pending_match_writes_vm()
+        .is_some_and(|vm| vm.spill_error.is_none()));
+}

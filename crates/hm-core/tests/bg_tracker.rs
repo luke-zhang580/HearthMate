@@ -271,3 +271,78 @@ fn golden_card_ids_do_not_count_toward_triples() {
     );
     assert_eq!(triples_near(&mut t), vec!["BG_A".to_owned()]);
 }
+
+/// IR2-I2-05：血线只在 `TURN` 事件采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点
+/// （同一轮就地覆盖末点），出局时曲线末点与英雄表一致是 0 血，而不是停在开战前的血量。
+#[test]
+fn hp_curve_takes_a_final_sample_at_game_over() {
+    let mut t = tracker();
+    t.feed_power_events(
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::GameMeta {
+                build_number: None,
+                game_type: Some("GT_BATTLEGROUNDS".into()),
+                format_type: None,
+                scenario_id: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+        ],
+        false,
+        true,
+    );
+    let hero = |eid: i64, pid: i64| hm_core::bg::BgHeroEntry {
+        entity_id: eid,
+        player_id: pid,
+        hero_card_id: format!("TB_BaconShop_HERO_{eid}"),
+        health: 30,
+        health_known: true,
+        ..hm_core::bg::BgHeroEntry::default()
+    };
+    t.bg.heroes_bg.insert(10, hero(10, 1));
+    t.bg.heroes_bg.insert(11, hero(11, 2));
+    t.bg.bg_player_hero.insert(1, 10);
+    t.bg.bg_player_hero.insert(2, 11);
+    t.bg.bg_next_opp_pid = 2;
+    // 第 2 轮战斗开始：采到开战前的血量
+    t.feed_power_events(&[turn(4, 1)], false, true);
+    let before: Vec<(i64, i64, Option<i64>)> =
+        t.bg.bg_hp_curve
+            .iter()
+            .map(|p| (p.turn, p.mine, p.opp))
+            .collect();
+    assert_eq!(
+        before.last(),
+        Some(&(4, 30, Some(30))),
+        "前置：开战前的一点"
+    );
+    // 这一场战斗我方出局，随后直接结算（没有下一个 TURN）
+    t.bg.heroes_bg.get_mut(&10).expect("我方英雄").damage = 30;
+    t.feed_power_events(
+        &[PowerEvent::GameOver {
+            result: "LOST".into(),
+            turns: 4,
+            my_name: None,
+            opp_name: None,
+            local_resolved: true,
+            log_time: None,
+            spectated: None,
+        }],
+        false,
+        true,
+    );
+    let after: Vec<(i64, i64, Option<i64>)> =
+        t.bg.bg_hp_curve
+            .iter()
+            .map(|p| (p.turn, p.mine, p.opp))
+            .collect();
+    assert_eq!(after.len(), before.len(), "同一轮就地覆盖，不另起一点");
+    assert_eq!(after.last(), Some(&(4, 0, Some(30))), "终局一点：我方 0 血");
+}

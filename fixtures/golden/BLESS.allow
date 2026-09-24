@@ -12,19 +12,12 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR-H2-04（战棋拆出总胜负）
+# 本轮：IR2-I2-06（幸运币的「非起始卡组牌」口径两侧一致：我方开局幸运币也登记「获得」）
 #
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）。
-# 用户拍板：战绩汇总的顶层胜负 / 场次 / 月份 / 先后手 / 连胜只算非战棋局，战棋只进 bg / bgDuo。
-# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，result LOST、bgPlace 2、2026-01）退出
-# 顶层与月份桶：summary / summary_with_archive 的 l 3→2、total 5→4，months.2026-01 的 l 3→2、total 5→4；
-# w（2）、streak（最新构筑局仍是 LOST ×1）、byCoin（本就为空）、firstTs / lastTs（仍覆盖全部记录）、
-# facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。逐条：
-matches changed:summary.l
-matches changed:summary.total
-matches changed:summary.months.2026-01.l
-matches changed:summary.months.2026-01.total
-matches changed:summary_with_archive.l
-matches changed:summary_with_archive.total
-matches changed:summary_with_archive.months.2026-01.l
-matches changed:summary_with_archive.months.2026-01.total
+# 手工改写（实现代理不跑 cargo）。对手侧 setup 阶段 CREATED→HAND 一直记「生成」、打出计入
+# oppNotInDeck；我方的幸运币此前被 setup 判定挡掉。修后我方开局 CREATED→HAND 的幸运币同样登记：
+#   mulligan-317595e522fa / mulligan-58b28aec0e74 / mulligan-8ca6d6a8804d：在手的幸运币
+#     deck.hand[0] 新增 gained: true（其余起手牌不变——合成夹具以 CREATED→HAND 写起手，只认幸运币）；
+#   real-arena-underground-2026-09-10：后手打出了 REV_COIN2，counters.myNotInDeck 4 → 5。
+added:deck.hand[*].gained
+changed:counters.myNotInDeck

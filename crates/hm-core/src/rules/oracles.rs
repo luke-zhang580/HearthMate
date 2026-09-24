@@ -88,7 +88,8 @@ impl OracleTables {
         let raw = file.as_ref();
         // 未知种类丢弃并留痕（IR-A-07）
         let mut rules: IndexMap<String, OracleKind> = IndexMap::new();
-        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("rules")) {
+        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        if let Some(map) = loader.object_section(FILE, "rules", raw.and_then(|v| v.get("rules"))) {
             for (id, value) in map {
                 match value.as_str().and_then(OracleKind::from_key) {
                     Some(kind) => {
@@ -100,7 +101,9 @@ impl OracleTables {
         }
         // 重放上限：Sivara / Pupil 为 3，其余按实际持有期全记；非正数与非数值丢弃并留痕。
         let mut held_cap = IndexMap::new();
-        if let Some(serde_json::Value::Object(map)) = raw.and_then(|v| v.get("heldCap")) {
+        if let Some(map) =
+            loader.object_section(FILE, "heldCap", raw.and_then(|v| v.get("heldCap")))
+        {
             for (id, value) in map {
                 match value.as_i64().filter(|n| *n > 0) {
                     Some(n) => {
