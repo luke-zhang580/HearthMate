@@ -50,8 +50,11 @@ export function isTestFile(rel) {
 }
 
 /**
- * 逐行标出落在 `#[cfg(test)]` 条目里的行（`masked` 为 {@link maskRustSource} 的输出）：属性之后到
- * 第一个顶层 `;`（无花括号的条目）或配对的 `}` 为止。
+ * 逐行标出落在 `#[cfg(test)]` 条目里的行（`masked` 为 {@link maskRustSource} 的输出）。条目的终点：
+ *   - 带花括号的（`mod tests { … }`、`fn f() { … }`、`if … { … }`）：配对的 `}`；
+ *   - 不带花括号的（`use …;`、语句）：第一个 `;`；
+ *   - 结构体字段 / 结构体字面量里的一项（`#[cfg(test)] flag: bool,`）：圆括号外的第一个 `,`，或所在
+ *     花括号块的 `}`（最后一项没有逗号）——审阅脚本的原版没处理这一种，会一路扫进后面的生产代码。
  * @returns {boolean[]}
  */
 export function cfgTestLineMask(masked) {
@@ -61,6 +64,7 @@ export function cfgTestLineMask(masked) {
   for (const m of masked.matchAll(/#\[cfg\((test|all\(test[^\]]*)\)\]/g)) {
     let j = m.index + m[0].length;
     let depth = 0;
+    let parens = 0;
     let started = false;
     while (j < masked.length) {
       const ch = masked[j];
@@ -68,12 +72,20 @@ export function cfgTestLineMask(masked) {
         depth += 1;
         started = true;
       } else if (ch === '}') {
+        if (!started) break;
         depth -= 1;
-        if (started && depth === 0) {
+        if (depth === 0) {
           j += 1;
           break;
         }
-      } else if (ch === ';' && !started) {
+      } else if (!started && (ch === '(' || ch === '[')) {
+        parens += 1;
+      } else if (!started && (ch === ')' || ch === ']')) {
+        parens -= 1;
+      } else if (!started && ch === ';' && parens === 0) {
+        j += 1;
+        break;
+      } else if (!started && ch === ',' && parens === 0) {
         j += 1;
         break;
       }
@@ -134,6 +146,70 @@ export function scanDeadPubFns(root = projectRoot) {
   return { dead, testOnly, defs: defs.length };
 }
 
+/**
+ * `Result<_, String>`（字符串错误）的棘轮上限（IR2-B-04）：`hm-core` / `hm-data` / `hm-app` 的生产代码里
+ * 按行统计（同一行写两次算两次；类型别名、形参类型都算）。审阅数出 41 个签名，按本口径（含形参 / 别名）
+ * r7-infra 基线为 43。收口（按模块 thiserror 枚举、IPC 边界统一转错误码 + i18n 键）随 2C 业务下沉
+ * 一次做；在那之前只许减少，新代码请直接用错误枚举。
+ */
+export const STRING_ERROR_RESULT_MAX = 43;
+const STRING_ERROR_CRATES = new Set(['hm-core', 'hm-data', 'hm-app']);
+
+/**
+ * 一行（已掩码）里 `Result<…>` 的最后一个顶层泛型参数恰为 `String` 的次数；`<` 没在本行闭合的不算。
+ * @param {string} line
+ */
+export function stringErrorResultsIn(line) {
+  let n = 0;
+  for (const m of line.matchAll(/\bResult</g)) {
+    let depth = 0;
+    let from = m.index + m[0].length;
+    const params = [];
+    let closed = false;
+    for (let k = from; k < line.length; k += 1) {
+      const ch = line[k];
+      if (ch === '-' && line[k + 1] === '>') {
+        k += 1;
+        continue;
+      }
+      if (ch === '<' || ch === '(' || ch === '[') depth += 1;
+      else if (ch === ')' || ch === ']') depth -= 1;
+      else if (ch === '>') {
+        if (depth === 0) {
+          params.push(line.slice(from, k));
+          closed = true;
+          break;
+        }
+        depth -= 1;
+      } else if (ch === ',' && depth === 0) {
+        params.push(line.slice(from, k));
+        from = k + 1;
+      }
+    }
+    if (closed && params.length >= 2 && params.at(-1).trim() === 'String') n += 1;
+  }
+  return n;
+}
+
+/**
+ * 扫 `hm-core` / `hm-data` / `hm-app` 生产代码里的 `Result<_, String>`（去注释字符串、去 `#[cfg(test)]`
+ * 条目，测试文件按路径认）。
+ * @returns {{ file: string; line: number }[]}
+ */
+export function scanStringErrorResults(root = projectRoot) {
+  const out = [];
+  for (const rel of listRustFiles(root)) {
+    if (!STRING_ERROR_CRATES.has(rel.split('/')[1]) || isTestFile(rel)) continue;
+    const masked = maskRustSource(readFileSync(path.join(root, rel), 'utf8'));
+    const mask = cfgTestLineMask(masked);
+    masked.split('\n').forEach((line, i) => {
+      if (mask[i]) return;
+      for (let k = stringErrorResultsIn(line); k > 0; k -= 1) out.push({ file: rel, line: i + 1 });
+    });
+  }
+  return out;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const { dead, testOnly, defs } = scanDeadPubFns();
@@ -145,6 +221,15 @@ if (isMain) {
   );
   if (total > DEAD_PUB_FN_MAX) {
     console.error('dead-pub-fns：超过上限——删掉或接上新增的生产不可达 pub fn');
+    process.exitCode = 1;
+  }
+  const stringErrors = scanStringErrorResults();
+  for (const e of stringErrors) console.log(`Result<_, String> ${e.file}:${e.line}`);
+  console.log(
+    `string-error-results：${stringErrors.length} 处，上限 ${STRING_ERROR_RESULT_MAX}（IR2-B-04）`,
+  );
+  if (stringErrors.length > STRING_ERROR_RESULT_MAX) {
+    console.error('string-error-results：超过上限——新代码请用错误枚举');
     process.exitCode = 1;
   }
 }
