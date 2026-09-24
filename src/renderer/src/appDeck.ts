@@ -487,14 +487,12 @@ export function bindDeckEvents(): void {
     }
   });
 
-  // 卡组库空态的两个主动作代理到表单里现成的按钮（§5.4）
+  // 卡组库空态的主动作：把焦点送进右侧表单的卡组码框（§5.4）。IR2-E-36 起空态只留这一颗——
+  // 「保存当前卡组」就在紧挨着的表单里，空态再放一颗是重复
   document.getElementById('btn-decklib-empty-add')?.addEventListener('click', () => {
     const input = document.getElementById('decklib-code');
     (input?.closest('.card') ?? input)?.scrollIntoView({ block: 'center' });
     (input as HTMLTextAreaElement | null)?.focus();
-  });
-  document.getElementById('btn-decklib-empty-save-current')?.addEventListener('click', () => {
-    document.getElementById('btn-decklib-save-current')?.click();
   });
 
   // 输入内容联动按钮可用态
