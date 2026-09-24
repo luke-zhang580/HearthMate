@@ -12,6 +12,7 @@
 import {
   clampPanelAlpha,
   deriveSimple,
+  resolvedSurfaceTone,
   skinToCssVars,
   validateSkin,
   type SkinHost,
@@ -215,8 +216,12 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   if (!skinEnabled()) return result;
 
   const root = document.documentElement;
-  const light = result.skin.base === 'light';
-  // 浅 / 深：tokens.css 的 B 段挂在 html[data-base="light"] 上
+  // 浅 / 深：tokens.css 的 B 段挂在 html[data-base="light"] 上。按**真实底色**的明暗取
+  // （IR-E2-06），不是名义 skin.base——高级层 JSON 可能写「浅基底 + 深底色」，那种组合下
+  // data-base 若仍按名义定成 light，B 段的薄叠加层（--hm-surface-1/-track/-tie 等，
+  // 不进 skinToCssVars 的内联输出）会跟内联写的深色文字 / 强调色对不上，卡片 / 输入框 /
+  // 进度条这些只靠薄叠加层撑的面几乎「消失」。
+  const light = resolvedSurfaceTone(result.skin) === 'light';
   if (light) root.dataset.base = 'light';
   else delete root.dataset.base;
   root.dataset.classScheme = result.skin.semantic.classScheme;
@@ -242,7 +247,12 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   writeLocal(CACHE_KEY, JSON.stringify(result.vars));
   writeLocal(
     CACHE_META_KEY,
-    JSON.stringify({ base: result.skin.base, classScheme: result.skin.semantic.classScheme }),
+    // IR-E2-06：缓存的也是真实底色（不是名义 skin.base），首屏预写（primeSkinFromCache）
+    // 才会给 data-base 挂对值，与本次刚写的内联 token 同一档
+    JSON.stringify({
+      base: light ? 'light' : 'dark',
+      classScheme: result.skin.semantic.classScheme,
+    }),
   );
   return result;
 }

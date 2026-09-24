@@ -105,7 +105,10 @@ nav {
    摁进第 2 列——导航空出的第 1 列变成一条谁都不占的空白，卡片整体偏右。
    `:not(:has(.settings-nav.hidden))` 让普通模式落回 `.tab` 的通用 12 栏网格
    （`.settings` 此时已经是 `.col-12`，天然占满整行，专家模式不受影响）。 */
-@container (min-width: 1100px) {
+/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页的两列断点降到容器宽 ≥900（其余页维持 1100，
+   见下面两块）——出厂 1000×700 主窗（侧栏 196 之后内容区约 804px）仍够不到，但常见的
+   900+ 宽窗口（含用户随手拉宽到 1000 出头）已经能用两列，不必再等到 1100/1280。 */
+@container (min-width: 900px) {
   #tab-settings:not(:has(.settings-nav.hidden)) {
     grid-template-columns: 168px minmax(0, 1fr);
   }
@@ -117,30 +120,50 @@ nav {
   }
 }
 
-/* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7） */
+/* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7）。
+   卡组 / 竞技场 / 设置三页断点已降到 900（见上/下两块 @container (max-width: 899px)），
+   这里排除它们，避免两条规则在 900–1099 区间打架。 */
 @container (max-width: 1099px) {
-  .tab > .col-7,
-  .tab > .col-5,
-  .tab > .col-8,
-  .tab > .col-4 {
+  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
+  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-5,
+  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-8,
+  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-4 {
     grid-column: 1 / -1;
   }
 
-  .tab > .is-sticky {
+  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .is-sticky {
+    position: static;
+  }
+}
+
+/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页各自的单列折叠，断点降到 899（其余页仍用上面的 1099）。 */
+@container (max-width: 899px) {
+  #tab-deck > .col-7,
+  #tab-deck > .col-5,
+  #tab-arena > .col-8,
+  #tab-arena > .col-4,
+  #tab-settings > .col-8,
+  #tab-settings > .col-4 {
+    grid-column: 1 / -1;
+  }
+
+  #tab-deck > .is-sticky,
+  #tab-arena > .is-sticky,
+  #tab-settings > .is-sticky {
     position: static;
   }
 
   /* 单列后设置页左栏分组导航改横向排布：竖着摆会在正文上方白占一屏三分之一。
      .nav-btn 基础规则是 width:100%（那是给主侧栏写的），横排时必须让它按内容宽，
      否则 flex-wrap 会每行只放得下一枚。 */
-  .tab > .settings-nav {
+  #tab-settings > .settings-nav {
     width: auto;
     flex-direction: row;
     flex-wrap: wrap;
     gap: 4px 6px;
   }
 
-  .tab > .settings-nav .nav-btn {
+  #tab-settings > .settings-nav .nav-btn {
     width: auto;
   }
 }
@@ -274,13 +297,25 @@ h2 {
   font: 400 12px/16px var(--hm-font);
 }
 
+/* IR-H2-05：appDeck.fillDeckMetaRest 把来源 / 职业 / 张数 / 尘 / 战绩胶囊依次 append 进
+   这个宿主，全仓一直没有它自己的规则——`#deck-meta` 的 flex gap 只管 `b` 与
+   `.deck-meta-rest` 两个直接子节点，管不到宿主内部这一串 chip，首尾相接、零间距，
+   且默认行内基线对齐让带图标的尘数 chip 与战绩胶囊各偏几像素。 */
+.deck-meta-rest {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
 .deck-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-/* tokens.css 的行基规则只列了 .row / .hm-cardrow / .pop-rel-row / .secret-row / .mull-row；
+/* [FIX] IR-E2-12：tokens.css 的行基规则现在只列 .row / .hm-cardrow / .secret-row
+   （.pop-rel-row / .mull-row 两个无来源的类已随 2026-09-23 D1-15 删除）；
    主窗 cardRow.ts 拼的行根 class 是 .deck-row（第 3 档改挂 .hm-cardrow 后本块可删）。
    --row-h(34) / --gem-w(28) / .shade / 子元素 z-index / 字号都已在 tokens.css，这里只补布局。 */
 .deck-row {
@@ -376,13 +411,13 @@ h2 {
 }
 
 .deck-row .pct.wr-high {
-  color: var(--hm-wr-high);
+  color: var(--hm-wr-high-text);
 }
 .deck-row .pct.wr-mid {
   color: var(--hm-wr-mid);
 }
 .deck-row .pct.wr-low {
-  color: var(--hm-wr-low);
+  color: var(--hm-wr-low-text);
 }
 
 .deck-row.unknown .name {
@@ -520,7 +555,7 @@ select:focus {
   gap: 4px;
 }
 
-/* 行 24 / label 72 / track 6 / text 右对齐都在 tokens.css 的 .bar-stats 块；
+/* 行 24 / label 104 / track 6 / text 右对齐都在 components-main.css 的 .bar-stats 块；
    charts.ts 写的是 .bar-text（不是 tokens 的 .text），这一条补齐。 */
 .bar-row .bar-text {
   color: var(--hm-text-2);
@@ -528,6 +563,9 @@ select:focus {
   font: 400 11px/1 var(--hm-font);
   text-align: right;
   font-variant-numeric: tabular-nums;
+  /* IR-E2-02：.bar-text 同时挂 .shape（tokens.css，display:inline-flex），
+     text-align:right 对 flex 子项不生效——与 main.css 里 .pct.shape 的成因、修法一致 */
+  justify-content: flex-end;
 }
 
 .bar-fill.wr-high {
@@ -754,11 +792,18 @@ select:focus {
 
 .table-scroll {
   overflow-x: auto;
+  /* IR-E2-03：只显式声明 x 轴会让 UA 把没写的 y 轴也算成 auto（CSS Overflow §3），
+     .table-scroll 就会被当成最近的滚动容器，表头的 `position:sticky` 相对它计算——
+     而它自身从不纵向滚动（高度随内容长，没什么可滚的），sticky 于是从未真正生效。
+     显式给 y 轴一个非 visible 的值（hidden，而不是让它保持隐式 visible）就不会触发这条换算规则；
+     .table-scroll 高度是 auto，hidden 不会裁掉任何东西。 */
+  overflow-y: hidden;
 }
 
-/* 结果列：胜 ok / 负 err，700（§5.5） */
+/* 结果列：胜 ok / 负 err，700（§5.5）；作字走 -text（IR-E2-05：--hm-ok 直接作字在浅色卡片 / 悬停 /
+   展开行上只有 3.8–4.4:1，不达 AA，-text 深一档才够） */
 td.win {
-  color: var(--hm-ok);
+  color: var(--hm-ok-text);
   font-weight: 700;
 }
 td.loss {
@@ -1116,7 +1161,9 @@ tr.match-detail-row td {
 .decklib-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  /* D2-30 #2：单行收进「使用」+「更多」按钮之后改用 center——baseline 只适合纯文字对齐，
+     按钮没有像样的文字基线，center 让名称 / 职业点 / 战绩胶囊 / 按钮在 56px 行内齐平。 */
+  align-items: center;
   gap: 4px 12px;
 }
 
@@ -1149,41 +1196,8 @@ tr.match-detail-row td {
   color: var(--hm-text-3);
 }
 
-.decklib-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.decklib-tag {
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-xs);
-  background: var(--hm-base-elevated);
-  border: 1px solid var(--hm-line);
-  color: var(--hm-text-2);
-  font: 500 11px/1 var(--hm-font);
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.decklib-notes {
-  color: var(--hm-text-3);
-  font: 400 12px/16px var(--hm-font);
-  margin-top: 4px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
+/* D2-30 #2：标签 / 备注不再单独占行——appDeckLib 把它们折进 .decklib-name 的 tip
+   （原 .decklib-tags / .decklib-tag / .decklib-notes 三条已随之删除，改动见提交说明）。 */
 .decklib-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1329,8 +1343,12 @@ tr.match-detail-row td {
   display: none;
 }
 
-/* tokens.css 的悬浮层卡牌行规则 `.row` 与设置行的 `class="setting-row row"` 同名同特异性，
-   且 .row 在 tokens.css 里更靠后 —— 这里按行本义还原底色 / 文字 / 裁剪（边线仍在 .setting-row）。
+/* [FIX] IR-E2-12：原注释说「.row 在 tokens.css 里更靠后」，但 `.setting-row` 早已搬到
+   components-main.css（不再和 `.row` 同文件），这句按现状不成立。真正的成因是：
+   `class="setting-row row"` 的元素上，`.row`（tokens.css，悬浮层定高卡牌行）声明了
+   background / color / border-radius / overflow / cursor / height 这些 `.setting-row`
+   （components-main.css）压根没写的属性——没人跟它抢，原样生效；这里按设置行的本义
+   还原（边线仍在 .setting-row）。
 
    **行高也必须在这里还原**：`.row` 是悬浮层的定高卡牌行，写了
    `height: calc(var(--row-h) * var(--body-zoom))`（27px）与 `min-height: 0`，
@@ -1553,8 +1571,6 @@ tr.match-detail-row td {
   grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
 }
 
-/* .pop-rel-row 的行基样式（26px / gem 22 / shade / z-index）在 tokens.css；这里只补卡名。 */
-
 #main-card-pop .pop-rel-more {
   color: var(--hm-text-2);
   font: 400 11px/14px var(--hm-font);
@@ -1637,7 +1653,9 @@ tr.match-detail-row td {
    顶部 `*{margin:0;padding:0}` 又抹掉了内边距，不补皮就是 ButtonFace 浅灰 + Arial
    的系统按钮横在深色卡片里（P2-26）。
    [LOCK] renderShellFixes P2-26：规则起始串 `#builder-results .card-row,\n#builder-list .card-row` + 左花括号
-   与六条字面声明逐字锁定；值通过 --surface / --radius-sm 等旧名派生到 --hm-*，不改写成 --hm-*。 */
+   与六条字面声明逐字锁定。[FIX] IR-E2-12：原注释说「值通过 --surface / --radius-sm 等旧名
+   派生到 --hm-*，不改写成 --hm-*」，与代码相反——六条声明的值早就全是 --hm-*（旧名
+   2026-09-23 D1-15 已删），测试锁的只是这份字面文本本身，不是什么派生关系。 */
 #builder-results .card-row,
 #builder-list .card-row {
   display: flex;
@@ -2039,10 +2057,17 @@ tr.match-detail-row td {
   gap: 4px;
   min-width: 0;
 }
-.fb-field > select,
 .fb-field > input {
   width: 120px;
   min-width: 0;
+}
+/* IR-E2-11：下拉框改 auto 宽度但给上下限——定宽 120px 放不下英文长选项（如
+   「Underground Arena」约 105–112px，26px 内边距后可用只剩约 82px），原生 select
+   闭合态直接裁字、没有省略号；auto 让浏览器按选中项内容自适应，200px 封顶避免过宽。 */
+.fb-field > select {
+  width: auto;
+  min-width: 120px;
+  max-width: 200px;
 }
 /* 范围开关（含归档）：勾选框与归档局数横排，整格高度与相邻下拉对齐 */
 .fb-check > .fb-check-row {
@@ -2271,6 +2296,10 @@ tr.match-detail-row td {
 
 /* #skin-preview：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板 */
 .skin-prev-wrap {
+  /* IR-H2-03：appSettings.box() 一律建 <span>（行内元素），width/height:100% 对行内元素
+     不生效，包裹层塌成 0×0——绝对定位的 .skin-prev-panel 以它为参照系，right:8px 就落到
+     240×140 预览框（.skin-preview，overflow:hidden）左外侧被裁掉，只剩迷你主窗卡片。 */
+  display: block;
   position: relative;
   width: 100%;
   height: 100%;

@@ -2610,7 +2610,7 @@
               </div>
               <span id="opp-import-msg" class="form-msg"></span>
             </div>
-            <div class="card">
+            <div class="card" id="deck-matchup-card">
               <h2>
                 <span data-i18n="deck.matchupTitle"></span
                 ><span class="t-meta t-3" id="deck-matchup-sample"></span>
@@ -2992,7 +2992,9 @@
             </div>
             <div class="metric">
               <span class="label" data-i18n="matches.metric.streak"></span>
-              <span id="matches-streak" class="value streak-badge hidden"></span>
+              <!-- D2-30 #5：与同排「场次」「战棋场均」一致，连胜也要有大数；胶囊降为副行 -->
+              <div id="matches-streak-n" class="value empty">—</div>
+              <span id="matches-streak" class="sub streak-badge hidden"></span>
             </div>
             <div class="metric">
               <span class="label" data-i18n="matches.metric.bgAvg"></span>

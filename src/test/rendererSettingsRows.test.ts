@@ -497,6 +497,33 @@ test('bindDataSettings：开关 / 下拉 / 数字 / 文本各按自己的类型�
   });
 });
 
+test('IR-E2-01：滑杆已填段按 (value-min)/(max-min) 写 --fill，min/中值/max 三点都不是缺省 50%', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    // overlayOpacity 的 min/max 是 0.4/1（settingsMeta.ts），min 值就该是 0%，不是缺省 50%
+    const settings = fakeSettings({ overlayOpacity: 0.4 });
+    const mod = await bootSettings(doc, settings);
+    mod.bindSettingsEvents();
+    mod.renderSettings();
+
+    const range = doc.getElementById('set-opacity') as unknown as HTMLInputElement;
+    assert.equal(range.style.getPropertyValue('--fill'), '0%', 'min 值应写 0%');
+
+    // 中值 0.7 = min + (max-min)/2
+    settings.overlayOpacity = 0.7;
+    mod.renderSettings();
+    assert.equal(range.style.getPropertyValue('--fill'), '50%', '中值应写 50%');
+
+    settings.overlayOpacity = 1;
+    mod.renderSettings();
+    assert.equal(range.style.getPropertyValue('--fill'), '100%', 'max 值应写 100%');
+
+    // 拖动中（input 事件，尚未 change 落盘）也要实时更新，不必等 commit
+    range.value = '0.4';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    assert.equal(range.style.getPropertyValue('--fill'), '0%', 'input 事件应实时更新 --fill');
+  });
+});
+
 test('applyDataSettingsFromState：从 state 铺值，但不覆盖正在编辑的输入框与在途写入', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const settings = fakeSettings({ obsUrl: 'ws://from-state:4455', showOpponentPanel: true });
@@ -571,7 +598,7 @@ test('设置搜索：切语言覆盖 label 后，按当前语言原文重建高�
   });
 });
 
-test('设置分组导航：56px 页头加 16px 栅格间距，锚点统一避让 72px', async () => {
+test('IR-E2-10：设置分组导航的避让量按页头是否真的 sticky 定——sticky 时 72px，≤640 页头改 relative 后只留 16px', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const mod = await bootSettings(doc, fakeSettings());
     mod.bindSettingsEvents();
@@ -583,9 +610,19 @@ test('设置分组导航：56px 页头加 16px 栅格间距，锚点统一避让
     fold.scrollIntoView = () => {
       scrolled = true;
     };
+    const head = doc.querySelector('#tab-settings .page-head') as unknown as HTMLElement;
+
+    // happy-dom 不跑层叠：手动摆出「页头仍 sticky」（≥640 宽的常态）
+    head.style.position = 'sticky';
     (doc.querySelector('.settings-nav [data-group="system"]') as unknown as HTMLElement).click();
     assert.equal(scrolled, true);
-    assert.equal(fold.style.scrollMarginTop, '72px');
+    assert.equal(fold.style.scrollMarginTop, '72px', '页头 sticky 时应避让 56+16=72px');
+
+    // 摆出「页头已改 position:relative」（≤640 宽，§2.3）：不该再避让 72px，
+    // 否则深链目标会停在视口下方 72px，露出上一段的尾巴（IR-E2-10）
+    head.style.position = 'relative';
+    (doc.querySelector('.settings-nav [data-group="system"]') as unknown as HTMLElement).click();
+    assert.equal(fold.style.scrollMarginTop, '16px', '页头不再 sticky 时只该留 16px 呼吸位');
   });
 });
 

@@ -173,7 +173,7 @@
   "matches.vsClass": "对阵职业胜率",
   "matches.byCoin": "先后手胜率",
   "matches.byDuration": "按时长",
-  "matches.barLine": "{w}-{l}（{rate}%）",
+  "matches.barLine": "{w}-{l} ({rate}%)",
   "matches.noStats": "暂无统计数据",
   "matches.trend": "趋势",
   "matches.streakWin": "连胜 {n}",

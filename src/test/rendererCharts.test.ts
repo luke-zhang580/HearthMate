@@ -37,6 +37,8 @@ async function setup(doc: Doc): Promise<ChartsModule> {
       'matches.trendAria': '按月趋势：{list}',
       'matches.rankTrend': '段位走势',
       'matches.rankTrendAria': '段位走势：{n} 个点，最近 {last}',
+      'matches.streakWin': '连胜 {n}',
+      'matches.streakLoss': '连败 {n}',
     },
     settings: {},
   }));
@@ -180,5 +182,42 @@ test('IR-H2-04：本地回退的分职业 / 对阵职业 / 按时长不数战棋
     assert.equal(rows('#stats-by-class'), 1, '战棋局不进分职业');
     assert.equal(rows('#stats-vs-class'), 1, '战棋局不进对阵职业');
     assert.equal(rows('#stats-by-duration'), 1, '战棋局（20 分钟）不进按时长');
+  });
+});
+
+test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均」一致；胶囊降为副行', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const numEl = (): HTMLElement =>
+      doc.getElementById('matches-streak-n') as unknown as HTMLElement;
+    const badgeEl = (): HTMLElement =>
+      doc.getElementById('matches-streak') as unknown as HTMLElement;
+
+    // 3 连胜（时间倒序取首条）：大数是「3」，胶囊是 ok 态、带方向文案，不再隐藏
+    charts.renderMatchCharts([
+      { ts: 3, result: 'WON' },
+      { ts: 2, result: 'WON' },
+      { ts: 1, result: 'WON' },
+    ]);
+    assert.equal(numEl().textContent, '3', '连胜大数应显示原始计数，不是百分比或胶囊文案');
+    assert.equal(numEl().className, 'value', '有连胜时大数不该带 empty');
+    assert.ok(!badgeEl().classList.contains('hidden'), '有连胜时副行胶囊应露出');
+    assert.ok(badgeEl().classList.contains('ok'), '连胜胶囊应走 ok 六态');
+    assert.equal((badgeEl().textContent ?? '').trim(), '连胜 3');
+
+    // 2 连败：大数「2」、胶囊 err 态
+    charts.renderMatchCharts([
+      { ts: 2, result: 'LOST' },
+      { ts: 1, result: 'LOST' },
+    ]);
+    assert.equal(numEl().textContent, '2');
+    assert.ok(badgeEl().classList.contains('err'));
+    assert.equal((badgeEl().textContent ?? '').trim(), '连败 2');
+
+    // 无连胜可算（0 条记录）：大数回到「—」空值态，胶囊重新隐藏
+    charts.renderMatchCharts([], summaryOf({}));
+    assert.equal(numEl().textContent, '—');
+    assert.equal(numEl().className, 'value empty');
+    assert.ok(badgeEl().classList.contains('hidden'), '无连胜时副行胶囊应重新隐藏');
   });
 });

@@ -249,11 +249,17 @@ function renderDeckContent(): void {
   withTileLoader(deckTiles, renderDeckContentInner);
 }
 
-/** 无卡组时的空态切换（§5.3）：`#deck-empty` 出场，卡组信息 / 列表两张卡收起。缺节点就跳过 */
+/**
+ * 无卡组时的空态切换（§5.3）：`#deck-empty` 出场，卡组信息 / 列表 / 本套对阵三张卡收起。
+ * IR-H2-14：D2-20 只处理了「有卡组、无对局」（写 `.note` 空态），这条无卡组路径漏了——
+ * `#deck-matchup-card` 原来不在收起名单里，只清空了 `#deck-matchup` 的内容，
+ * 卡片本身还在，变成一张只剩标题、66px 高的空卡。缺节点就跳过。
+ */
 function toggleDeckEmpty(empty: boolean): void {
   document.getElementById('deck-empty')?.classList.toggle('hidden', !empty);
   document.getElementById('deck-info')?.classList.toggle('hidden', empty);
   document.getElementById('deck-cards-card')?.classList.toggle('hidden', empty);
+  document.getElementById('deck-matchup-card')?.classList.toggle('hidden', empty);
 }
 
 function renderDeckContentInner(): void {

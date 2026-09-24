@@ -34,6 +34,23 @@ export function cardArtTileUrls(cardId: string): string[] {
 }
 
 /**
+ * 页头粘顶偏移（IR-E2-10）：卡组库锚点滚动、设置页深链滚动共用一份口径，别再各自硬编码
+ * 72（56 页头 + 16 栅格间距）。`≤640` 宽度下页头改 `position:relative`（不再 sticky，
+ * §2.3），此时没人再挡在内容上方，只留 16px 呼吸位——继续按 72 会把目标顶进上一段尾巴里。
+ * @param tabId 页面 `<section class="tab">` 的 id（如 `tab-settings` / `tab-decklib`）
+ */
+export function pageStickyOffsetPx(tabId: string): number {
+  const tab = document.getElementById(tabId);
+  const head = tab?.querySelector<HTMLElement>('.page-head');
+  if (!tab || !head) return 72;
+  if (getComputedStyle(head).position !== 'sticky') return 16;
+  const style = getComputedStyle(tab);
+  const h = Number.parseFloat(style.getPropertyValue('--hm-page-head-h')) || 56;
+  const gap = Number.parseFloat(style.getPropertyValue('--hm-tab-gap')) || 16;
+  return h + gap;
+}
+
+/**
  * 整卡渲染图的回退链（交给 bindImgSrcFallback 逐档尝试）：
  * `card-art://` → 品质卡的 Firestone 两档 → HearthstoneJSON 普图。
  * 第一档在协议不可用或宿主回源全失败时才轮空，随后的 CDN 直连

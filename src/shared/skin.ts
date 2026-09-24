@@ -1222,6 +1222,26 @@ function stageVars(
 }
 
 /**
+ * 真实底色的明暗档（IR-E2-06）。高级层 JSON 可能写出「浅基底 + 深底色」（`base:'light'`
+ * 但 `surface.baseColor` 是深色）这类名义与实际不同档的组合——`skin.base` 只是调色板挑的
+ * 是哪一套（名义），真正画在屏上的底色是 `--hm-base`（`surface.baseColor` 解出来那个）。
+ * `skinToCssVars` 内部算 `surfBase` 就是这个口径，这里单独导出，好让宿主注入器
+ * （renderer/src/skin.ts）决定 `data-base` / `color-scheme` 时也按真实底色走，而不是
+ * 直接拿名义 `skin.base` ——否则薄叠加层（`--hm-surface-1` / `--hm-track` 等，只随
+ * `html[data-base]` 切换、不进 `skinToCssVars` 的内联输出）会跟真实底色的明暗对不上。
+ */
+export function resolvedSurfaceTone(skin: SkinJson): SkinBase {
+  const base = skin.base;
+  const baseColor = resolveColor(
+    skin.surface.baseColor,
+    base,
+    resolveColor(DEFAULT_SKIN.surface.baseColor, base, '#151517'),
+  );
+  const bgRgb = parseColor(baseColor) ?? { r: 21, g: 21, b: 23, a: 1 };
+  return luminance(bgRgb) < 0.5 ? 'dark' : 'light';
+}
+
+/**
  * SkinJson → `--hm-*` 表。
  * `host` 决定表面 RGB 与底图层取主窗还是悬浮层的那一份；`solo` 与 `overlay` 同表，
  * 区别只在调用方是否额外钳 `--panel-alpha`（§7.7）。

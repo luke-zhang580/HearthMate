@@ -184,19 +184,57 @@ test('粘顶三件套只有 .is-sticky 一个出处 —— 复制一份就等于
   );
 });
 
-test('窄屏取消粘顶的规则确实存在，且 .settings-nav 在单列下改横排', () => {
+test('窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库 / 战绩之类的页面不受 D2-30 断点下调影响', () => {
   const main = read('src/renderer/styles/main.css');
   const qAt = main.indexOf('@container (max-width: 1099px)');
   assert.ok(qAt > 0, 'main.css 缺窄屏容器查询');
   const query = main.slice(qAt, main.indexOf('\n}\n', qAt));
-  assert.match(query, /\.tab > \.is-sticky\s*\{\s*position:\s*static/, '窄屏未取消粘顶');
+  assert.match(query, /\.is-sticky\s*\{\s*position:\s*static/, '窄屏未取消粘顶');
+  // D2-30 #1+#8：卡组 / 竞技场 / 设置三页断点降到 900，此处必须排除它们，
+  // 否则两条规则会在 900–1099 区间同时命中、打架
+  for (const id of ['#tab-deck', '#tab-arena', '#tab-settings'])
+    assert.match(
+      query,
+      new RegExp(`:not\\(${id}\\)`),
+      `1099px 断点必须排除 ${id}——它已降到 900（D2-30 #1+#8）`,
+    );
+});
+
+test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 900，设置页单列改横排的规则挪到同一断点', () => {
+  const main = read('src/renderer/styles/main.css');
+  // ≥900 两列网格（原 ≥1100）
+  const wideAt = main.indexOf('@container (min-width: 900px)');
+  assert.ok(wideAt > 0, 'main.css 缺 D2-30 的 ≥900 两列网格断点');
+  const wideBlock = main.slice(wideAt, main.indexOf('\n}\n', wideAt));
+  for (const sel of [
+    '#tab-settings:not(:has(.settings-nav.hidden))',
+    '#tab-settings:not(:has(.settings-nav.hidden)) > .settings-nav',
+    '#tab-settings:not(:has(.settings-nav.hidden)) > .settings',
+  ])
+    assert.ok(wideBlock.includes(sel), `D2-30：≥900 断点缺 ${sel}`);
+
+  // ≤899 单列折叠 + 设置页横排导航（原挂在 ≤1099，现降到 899）
+  const narrowAt = main.indexOf('@container (max-width: 899px)');
+  assert.ok(narrowAt > 0, 'main.css 缺 D2-30 的 ≤899 单列折叠断点');
+  const narrowBlock = main.slice(narrowAt, main.indexOf('\n}\n', narrowAt));
+  for (const sel of ['#tab-deck > .col-7', '#tab-arena > .col-8', '#tab-settings > .col-8'])
+    assert.ok(narrowBlock.includes(sel), `D2-30：≤899 断点缺 ${sel}`);
+  assert.match(
+    narrowBlock,
+    /#tab-deck > \.is-sticky,\s*\n\s*#tab-arena > \.is-sticky,\s*\n\s*#tab-settings > \.is-sticky\s*\{\s*position:\s*static/,
+    'D2-30：≤899 断点未取消这三页的粘顶',
+  );
   // 单列后左栏竖着摆会在正文上方白占一屏三分之一；.nav-btn 基础规则是 width:100%，
   // 横排时必须一并放开，否则 flex-wrap 每行只放得下一枚
-  assert.match(query, /\.tab > \.settings-nav\b[\s\S]*?flex-direction:\s*row/, '窄屏左栏未改横排');
   assert.match(
-    query,
-    /\.tab > \.settings-nav \.nav-btn\b[\s\S]*?width:\s*auto/,
-    '横排未放开按钮宽度',
+    narrowBlock,
+    /#tab-settings > \.settings-nav\b[\s\S]*?flex-direction:\s*row/,
+    'D2-30：≤899 断点里设置页左栏未改横排',
+  );
+  assert.match(
+    narrowBlock,
+    /#tab-settings > \.settings-nav \.nav-btn\b[\s\S]*?width:\s*auto/,
+    'D2-30：横排未放开按钮宽度',
   );
 });
 
@@ -354,6 +392,219 @@ test('IR-H-01：main.css 的 `* {margin:0}` 会压掉 UA 的 `dialog:modal{margi
     /margin:\s*auto;/,
     'dialog.hm-modal 缺显式 margin:auto——所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）会贴在视口左上角，盖住侧栏',
   );
+});
+
+/* ───────────────────────── IR-E2-02：条形统计数值列对齐 / 溢出 ───────────────────────── */
+
+test('IR-E2-02：.bar-text 挂 .shape 后是 flex 容器，text-align:right 不生效，必须补 justify-content', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('.bar-row .bar-text {');
+  assert.ok(at > 0, 'main.css 缺 .bar-row .bar-text');
+  const block = main.slice(at, main.indexOf('\n}', at));
+  assert.ok(block.length > 20, '.bar-row .bar-text 规则体扫空了，断言不作数');
+  assert.match(
+    block,
+    /justify-content:\s*flex-end/,
+    'IR-E2-02：.bar-text 是 .shape（inline-flex），text-align:right 对 flex 子项不生效，' +
+      '数字会左对齐——与 main.css 里 .pct.shape 同一种毛病、同一种修法',
+  );
+});
+
+test('IR-E2-02：条形三列改用 minmax 下限，四宫格 ≥1100 四列（每卡约 213px）时不溢出卡片', () => {
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('.bar-stats .bar-row {');
+  assert.ok(at > 0, 'components-main.css 缺 .bar-stats .bar-row');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 20, '.bar-stats .bar-row 规则体扫空了，断言不作数');
+  const m =
+    /grid-template-columns:\s*minmax\((\d+)px,\s*\d+px\)\s+minmax\((\d+)px,\s*1fr\)\s+minmax\((\d+)px,\s*\d+px\)/.exec(
+      block,
+    );
+  assert.ok(m, `.bar-row 的三列必须是 minmax(下限, 上限) 而不是死值：${block}`);
+  const [, labelMin, trackMin, textMin] = m.map(Number) as unknown as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  // 8px 列距 × 2 + 三列下限必须留在四宫格单卡内容区（约 213px）以内，
+  // 否则 1100–1199 宽度会像 D2-11 之前那样把行撑出卡片
+  const totalMin = labelMin + trackMin + textMin + 16;
+  assert.ok(totalMin <= 213, `三列下限合计 ${totalMin}px，超出四宫格单卡内容区（约 213px）`);
+});
+
+test('IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽）', () => {
+  const zh = JSON.parse(read('locales/zh-CN.json')) as Record<string, string>;
+  assert.equal(
+    zh['matches.barLine'],
+    '{w}-{l} ({rate}%)',
+    'zh-CN 的 matches.barLine 应与英文同用半角括号',
+  );
+  assert.doesNotMatch(zh['matches.barLine']!, /[（）]/, '不得再含全角括号');
+});
+
+/* ───────────────────────── IR-E2-03：表头 sticky 被 overflow-x:auto 吞掉 ───────────────────────── */
+
+test('IR-E2-03：.table-wrap / .table-scroll 只写 overflow-x 会被隐式换算出 overflow-y:auto，必须显式声明', () => {
+  const comp = read('src/renderer/styles/components-main.css');
+  const wrapAt = comp.indexOf('.table-wrap {');
+  assert.ok(wrapAt > 0, 'components-main.css 缺 .table-wrap');
+  const wrapBlock = comp.slice(wrapAt, comp.indexOf('\n}', wrapAt));
+  assert.match(
+    wrapBlock,
+    /overflow-y:\s*hidden/,
+    'IR-E2-03：.table-wrap 只写 overflow-x 时，UA 会把未声明的 overflow-y 换算成 auto，' +
+      '这层包裹就会变成离 th 最近的滚动容器（它自己从不纵向滚动），sticky 表头永远吸不住顶',
+  );
+
+  const main = read('src/renderer/styles/main.css');
+  const scrollAt = main.indexOf('.table-scroll {');
+  assert.ok(scrollAt > 0, 'main.css 缺 .table-scroll');
+  const scrollBlock = main.slice(scrollAt, main.indexOf('\n}', scrollAt));
+  assert.match(scrollBlock, /overflow-y:\s*hidden/, 'IR-E2-03：.table-scroll 同样缺 overflow-y');
+});
+
+test('IR-E2-03：表头 sticky 的 top 必须让位给 #content 的 56px sticky 页头，不能是裸 0', () => {
+  const comp = read('src/renderer/styles/components-main.css');
+  const at = comp.indexOf('.table th {');
+  assert.ok(at > 0, 'components-main.css 缺 .table th');
+  const block = comp.slice(at, comp.indexOf('\n}', at));
+  assert.match(block, /position:\s*sticky/, '.table th 必须仍是 sticky（前一条已修好滚动容器）');
+  assert.match(
+    block,
+    /top:\s*var\(--hm-page-head-h/,
+    'IR-E2-03：top 必须用 --hm-page-head-h 让位，裸 top:0 会被 56px 的页头整半行压住',
+  );
+  assert.doesNotMatch(block, /top:\s*0;/, '不得回退成裸 top:0');
+});
+
+/* ───────────────────────── IR-E2-11：筛选下拉定宽裁英文长选项 ───────────────────────── */
+
+test('IR-E2-11：.fb-field select 改 auto 宽度 + 上下限，不再是裁字的定宽 120px', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('.fb-field > select {');
+  assert.ok(at > 0, 'main.css 缺 .fb-field > select');
+  const block = main.slice(at, main.indexOf('\n}', at));
+  assert.ok(block.length > 10, '.fb-field > select 规则体扫空了，断言不作数');
+  assert.match(block, /width:\s*auto/, 'select 必须是 auto 宽度，不能再钉死 120px');
+  assert.match(block, /min-width:\s*120px/, '下限仍要保住短选项（如中文）不至于太窄');
+  assert.match(block, /max-width:\s*200px/, '上限避免过宽');
+  // input 那半不受影响（日期一类仍要固定宽）
+  const inputAt = main.indexOf('.fb-field > input {');
+  assert.ok(inputAt > 0, 'main.css 缺 .fb-field > input');
+  const inputBlock = main.slice(inputAt, main.indexOf('\n}', inputAt));
+  assert.match(inputBlock, /width:\s*120px/, '.fb-field > input 应保持定宽，本条只改 select');
+});
+
+/* ───────────────────────── IR-H2-03：外观预览的迷你悬浮面板被裁 ───────────────────────── */
+
+test('IR-H2-03：.skin-prev-wrap 必须是块级——appSettings.box() 建的是 <span>，行内元素上 width/height:100% 不生效', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('.skin-prev-wrap {');
+  assert.ok(at > 0, 'main.css 缺 .skin-prev-wrap');
+  const block = main.slice(at, main.indexOf('\n}', at));
+  assert.ok(block.length > 10, '.skin-prev-wrap 规则体扫空了，断言不作数');
+  assert.match(
+    block,
+    /display:\s*block/,
+    'IR-H2-03：缺 display:block——包裹层是 <span>，不显式转块级的话 width/height:100% 不生效，' +
+      '塌成 0×0，绝对定位的 .skin-prev-panel 会以它为参照落到预览框外侧被裁',
+  );
+
+  const ts = read('src/renderer/src/appSettings.ts');
+  assert.match(
+    ts,
+    /function box\([\s\S]{0,160}createElement\('span'\)/,
+    '前提假设（appSettings.box 建 <span>）已经不成立，本条注释 / 修法需要重新核实',
+  );
+});
+
+/* ───────────────────────── IR-H2-05：卡组页元信息 chip 零间距 ───────────────────────── */
+
+test('IR-H2-05：.deck-meta-rest 必须有自己的 flex + gap，appDeck 塞进去的 chip 才不会首尾相接', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('.deck-meta-rest {');
+  assert.ok(at > 0, 'main.css 缺 .deck-meta-rest 规则（appDeck.fillDeckMetaRest 的宿主）');
+  const block = main.slice(at, main.indexOf('\n}', at));
+  assert.ok(block.length > 10, '.deck-meta-rest 规则体扫空了，断言不作数');
+  assert.match(block, /display:\s*inline-flex/, '.deck-meta-rest 必须是 flex 容器才谈得上 gap');
+  assert.match(block, /gap:\s*4px/, '.deck-meta-rest 缺 gap，chip 之间零间距');
+  assert.match(
+    block,
+    /align-items:\s*center/,
+    '.deck-meta-rest 缺 align-items:center，带图标的 chip 会用默认基线对齐、跟邻居错位',
+  );
+});
+
+/* ───────────────────────── IR-H2-13：设置行按钮比输入框低 5px ───────────────────────── */
+
+test('IR-H2-13：.setting-row .ctl input 必须清掉全局 10px 下外边距，否则同行按钮比输入框低', () => {
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('.setting-row .ctl input {');
+  assert.ok(at > 0, 'components-main.css 缺 .setting-row .ctl input');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 5, '.setting-row .ctl input 规则体扫空了，断言不作数');
+  assert.match(block, /margin-bottom:\s*0/, '缺 margin-bottom:0');
+
+  // 前提：main.css 那条全局 10px 下外边距（P2-25 锁定）没被动过，否则本条修法失去意义
+  const main = read('src/renderer/styles/main.css');
+  assert.match(
+    main,
+    /textarea,\s*\ninput\[type='text'\],\s*\ninput\[type='password'\],\s*\ninput\[type='number'\],\s*\ninput\[type='search'\] \{\s*\n\s*margin-bottom:\s*10px;/,
+    'IR-H2-13 的前提（全局 input 10px margin-bottom）已经变了，需要重新核实这条修法是否还成立',
+  );
+});
+
+/* ───────────────────────── IR-H2-12：首启第 5 步说明与按钮错位 ───────────────────────── */
+
+test('IR-H2-12：.seg-help 改右对齐竖排，别再用 grid-auto-flow:column 从卡片左缘横铺两句', () => {
+  const css = read('src/renderer/styles/components-main.css');
+  const at = css.indexOf('.seg-help {');
+  assert.ok(at > 0, 'components-main.css 缺 .seg-help');
+  const block = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(block.length > 10, '.seg-help 规则体扫空了，断言不作数');
+  assert.doesNotMatch(
+    block,
+    /grid-auto-flow:\s*column/,
+    'IR-H2-12：grid-auto-flow:column 会让两句说明各自撑满内容宽度、从卡片左缘起铺，' +
+      '够不到最右侧的分段按钮组',
+  );
+  assert.match(block, /align-items:\s*flex-end/, '缺 align-items:flex-end——两句说明应贴右缘');
+  assert.match(block, /text-align:\s*right/, '缺 text-align:right');
+});
+
+/* ───────────────────────── UI-18-r1：主窗专有组件的 forced-colors 兜底 ───────────────────────── */
+
+/** 按花括号配对取出 `@media (forced-colors: active) { … }` 段的正文（与 overlayUiLocks.test.ts 同写法）。 */
+function forcedColorsBlock(css: string, rel: string): string {
+  const head = '@media (forced-colors: active) {';
+  const start = css.indexOf(head);
+  assert.ok(start >= 0, `${rel} 没有 forced-colors 段`);
+  let depth = 0;
+  for (let i = start + head.length - 1; i < css.length; i += 1) {
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return css.slice(start + head.length, i);
+    }
+  }
+  throw new Error(`${rel} 的 forced-colors 段花括号不配对`);
+}
+
+test('UI-18-r1：主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底', () => {
+  const COMP = 'src/renderer/styles/components-main.css';
+  const block = forcedColorsBlock(read(COMP), COMP);
+  for (const sel of [
+    ".nav-btn[aria-current='page'],",
+    '.nav-btn.active {',
+    ".seg > [aria-checked='true'],",
+    '.seg > .on {',
+    '.status-hero {',
+  ]) {
+    assert.ok(block.includes(sel), `forced-colors 段漏了 ${sel}`);
+  }
+  assert.match(block, /outline:\s*2px solid Highlight/, '侧栏当前项应改 outline + 系统色');
+  assert.match(block, /border-left:\s*3px solid Highlight/, '状态页结论条应有醒目左边框');
 });
 
 /* ───────────────────────── IR-E-07：普通模式设置页左侧空 168px 列 ───────────────────────── */
