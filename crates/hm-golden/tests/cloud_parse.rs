@@ -49,6 +49,24 @@ fn assert_cases(
             "cloud/{endpoint} 第 {i} 条不一致\n  got:  {got}\n  want: {want}\n  input: {input}"
         );
     }
+    // IR-G3-07：期望全是空值的一组对拍对正向路径没有任何约束（解析器键名改错照样全绿）——
+    // 每组至少要有一条非空产出
+    assert!(
+        expected.iter().any(|v| !is_empty_json(v)),
+        "cloud/{endpoint}：{} 条期望全是空值，这组对拍护不住正向解析",
+        expected.len()
+    );
+}
+
+/// `null` / `[]` / `{}` / `""`：解析器「什么都没解出来」的几种形态。
+fn is_empty_json(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        Value::String(s) => s.is_empty(),
+        _ => false,
+    }
 }
 
 /// `Map<String, T>` → JSON 对象（TS 侧 `mapToObject` 的等价物）。
