@@ -133,11 +133,12 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
         );
         const status = h.text('#st-hotkey');
         assert.ok(status.includes('Ctrl+L') && status.includes('Ctrl+N'), status);
-        const act = h
-          .el('#st-hotkey')
-          .closest('.kv')
-          ?.querySelector('.kv-act button') as unknown as HTMLElement | null;
-        assert.ok(act, '热键行缺「去设置」');
+        const goSettings = (): HTMLElement | null =>
+          h
+            .el('#st-hotkey')
+            .closest('.kv')
+            ?.querySelector('.kv-act button') as unknown as HTMLElement | null;
+        assert.ok(goSettings(), '热键行缺「去设置」');
 
         (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
         h.render();
@@ -154,6 +155,8 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
         // 状态页「去设置」深链到第一个失败的那一行
         (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
         h.render();
+        const act = goSettings();
+        assert.ok(act, '热键行缺「去设置」');
         act.click();
         await sleep(50);
         assert.ok(
