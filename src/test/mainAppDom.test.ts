@@ -672,10 +672,23 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
     await t.test(
       'IR-E-16：「清除手动卡组」只在真是手动卡组时可点；空态「保存当前卡组」按钮同步禁用态',
       () => {
+        // 卡组页真的会渲染这份卡组（下面 IR-H2-14 要看卡组页的卡片），必填字段给全
         const withDeck = (source: 'auto' | 'manual', code: string): AppState =>
           ({
             ...baseState(),
-            deck: { source, code } as unknown as AppState['deck'],
+            deck: {
+              name: '测试卡组',
+              source,
+              code,
+              totalRemaining: 0,
+              handSize: 0,
+              cards: [],
+              createdCards: [],
+              unknownCount: 0,
+              sideboards: [],
+              topKnown: [],
+              bottomKnown: [],
+            } satisfies AppState['deck'],
             seq: h.bridge.state.seq + 1,
           }) as AppState;
         const clearBtn = () =>
@@ -685,12 +698,16 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         const emptySaveBtn = () =>
           h.el('#btn-decklib-empty-save-current') as unknown as HTMLElement & { disabled: boolean };
 
+        // IR-H2-14 的断言看的是卡组页的「本套对阵」卡：renderActivePanels 只渲染当前 tab，
+        // 不切过去 renderDeck / toggleDeckEmpty 根本不跑，卡片停在 index.html 的初始态
+        (h.el('.nav-btn[data-tab="deck"]') as unknown as HTMLElement).click();
         // 自动识别的卡组：清除手动卡组不该可点（清了也什么都不会变）
         h.show(withDeck('auto', 'AAECAR8AAAA='));
         assert.equal(clearBtn().disabled, true, '自动识别的卡组下「清除手动卡组」不该可点');
         assert.equal(saveBtn().disabled, false);
         assert.equal(emptySaveBtn().disabled, false, '空态保存按钮应跟着 save-current 同步');
         // IR-H2-14：有卡组时「本套对阵」卡应该在
+        assert.ok(h.el('#tab-deck').classList.contains('active'), '前提：卡组页是当前页');
         assert.equal(h.el('#deck-matchup-card').classList.contains('hidden'), false);
 
         // 手动粘贴的卡组：可以清
@@ -713,6 +730,12 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
           true,
           'IR-H2-14：无卡组时「本套对阵」卡应该跟着卡组信息 / 列表一起收起',
         );
+        assert.equal(h.el('#deck-info').classList.contains('hidden'), true);
+        assert.equal(h.el('#deck-empty').classList.contains('hidden'), false);
+        // 再有卡组：三张卡一起回来
+        h.show(withDeck('auto', 'AAECAR8AAAA='));
+        assert.equal(h.el('#deck-matchup-card').classList.contains('hidden'), false);
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
         h.show(baseState());
       },
     );
