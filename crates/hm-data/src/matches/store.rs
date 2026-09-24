@@ -349,6 +349,31 @@ fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record
 }
 
+/// 按对局时刻把一条记录插进活动集（IR2-I-09）：放在最后一条 `ts <= rec.ts` 的记录之后。
+///
+/// 活动集约定时间升序（分页从尾部倒取、滚动归档从头部淘汰）。旧实现一律 `push`：落库失败进重试
+/// 队列的 20:00 那局在 20:30 重投成功时排到了 20:20 那局之后，战绩表把它显示成最新一局，滚动归档
+/// 也按插入序淘汰。从尾部往回找——实时对局几乎总是最新的，一步就停；同刻的记录保持先来后到。
+/// 对旧版本留下的乱序数组同样有确定结果（重放与实时写入走同一条规则，顺序一致）。
+fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) {
+    let at = records
+        .iter()
+        .rposition(|r| r.ts <= rec.ts)
+        .map_or(0, |i| i + 1);
+    records.insert(at, rec);
+}
+
+/// 用 `rec` 顶替第 `index` 条（IR2-I-09）：时刻没变原位替换；变了（旧记录顶替的整日偏差容忍）
+/// 就挪到新时刻的位置，免得活动集的时间升序被一条改过时刻的记录打破。
+fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: MatchRecord) {
+    if records[index].ts == rec.ts {
+        records[index] = rec;
+    } else {
+        records.remove(index);
+        insert_by_ts(records, rec);
+    }
+}
+
 /// 重放合并 / 旧记录顶替时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
 /// 整条覆盖会把新构建写的字段剥掉。重放记录自带的同名键优先。
 fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
@@ -618,6 +643,12 @@ impl MatchStore {
             );
         }
         store.replay_wal();
+        // IR2-I-09：旧版本按「落库先后」追加，重试队列晚到的旧局 / 晚于追赶重投的 spill 局排在了
+        // 最新位置。重放之后按对局时刻稳定排序一次（同刻保持原相对顺序；已有序时不动），
+        // 分页的「时间升序」与滚动归档的「最旧先出」从此成立；下一次压缩把有序结果落盘。
+        if !store.records.is_sorted_by_key(|r| r.ts) {
+            store.records.sort_by_key(|r| r.ts);
+        }
         // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
         // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动
@@ -1476,7 +1507,8 @@ impl MatchStore {
         self.ensure_writable()?;
         let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
-        self.records.push(clean);
+        // IR2-I-09：按对局时刻就位（重试队列晚到的旧局不排在最新位置）
+        insert_by_ts(&mut self.records, clean);
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
@@ -1557,9 +1589,10 @@ impl MatchStore {
             inherit_unknown_fields(&mut clean, &self.records[index]);
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
+        // IR2-I-09：新局按对局时刻插入；顶替旧记录时刻变了（整日偏差容忍）就挪到新时刻的位置
         match legacy {
-            Some(index) => self.records[index] = clean,
-            None => self.records.push(clean),
+            Some(index) => replace_keeping_ts_order(&mut self.records, index, clean),
+            None => insert_by_ts(&mut self.records, clean),
         }
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
@@ -2097,14 +2130,15 @@ impl MatchStore {
                         existing = Some(candidates[0]);
                     }
                 }
+                // IR2-I-09：与实时写入同一套就位规则，重放后的顺序与写入时一致
                 match existing {
                     Some(index) => {
                         // IR-C-04：旧构建写的覆盖行没有新字段，照旧记录补回
                         let mut next = clean.clone();
                         inherit_unknown_fields(&mut next, &self.records[index]);
-                        self.records[index] = next;
+                        replace_keeping_ts_order(&mut self.records, index, next);
                     }
-                    None => self.records.push(clean.clone()),
+                    None => insert_by_ts(&mut self.records, clean.clone()),
                 }
             }
             WalOp::NoteByKey { key, note } => self.apply_note(key, note),
@@ -3047,6 +3081,63 @@ mod tests {
             .groups
             .iter()
             .all(|g| g.opp_class.as_deref() != Some("PRIEST")));
+    }
+
+    /// IR2-I-09：活动集按对局时刻排序——重试队列晚到的旧局、晚于追赶重投的 spill 局不再排在最新位置；
+    /// WAL 重放后顺序不变，旧版本留下的乱序快照开档即按时刻排好。
+    #[test]
+    fn late_landing_older_match_is_placed_by_ts_and_survives_reopen() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let ts_of = |recs: &[MatchRecord]| recs.iter().map(|r| r.ts).collect::<Vec<i64>>();
+        {
+            let mut store = MatchStore::open(&file, opts());
+            store.append(&rec_json(2000)).expect("写入");
+            // 20:00 那局落库失败，20:20 那局先落了；重试成功时它是更早的一局
+            store.append(&rec_json(1000)).expect("重试队列晚到");
+            assert!(store.append_unique(&rec_json(1500)).expect("spill 重投"));
+            store.append(&rec_json(3000)).expect("写入");
+            assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+            let page = store.page(0, 10, None, None, false);
+            assert_eq!(
+                ts_of(&page.records),
+                vec![1000, 1500, 2000, 3000],
+                "分页时间升序"
+            );
+            let latest = store.page(0, 1, None, None, false);
+            assert_eq!(
+                ts_of(&latest.records),
+                vec![3000],
+                "最新一页是时刻最晚的一局"
+            );
+            // 游标语义不变：按键定位，取它之前的
+            let before = store.page(0, 10, None, Some("source:m-2000"), false);
+            assert_eq!(ts_of(&before.records), vec![1000, 1500]);
+        }
+        // 全靠 WAL 重放：顺序与写入时一致
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+
+        // 旧版本按落库先后写下的乱序快照：开档即按时刻稳定排序
+        let legacy_dir = tempfile::tempdir().expect("临时目录");
+        let legacy = legacy_dir.path().join("matches.json");
+        fs::write(
+            &legacy,
+            serde_json::to_string(&json!([rec_json(3000), rec_json(1000), rec_json(2000)]))
+                .expect("json"),
+        )
+        .expect("写旧快照");
+        let mut store = MatchStore::open(&legacy, opts());
+        assert_eq!(ts_of(store.records()), vec![1000, 2000, 3000]);
+        store.append(&rec_json(1500)).expect("写入");
+        assert_eq!(ts_of(store.records()), vec![1000, 1500, 2000, 3000]);
+        drop(store);
+        let store = MatchStore::open(&legacy, opts());
+        assert_eq!(
+            ts_of(store.records()),
+            vec![1000, 1500, 2000, 3000],
+            "乱序快照 + WAL 重放后同样有序"
+        );
     }
 
     #[test]
