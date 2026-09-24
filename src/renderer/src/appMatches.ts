@@ -498,6 +498,11 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
       td.textContent = text;
     }
     if (i === 3) setTip(td, text);
+    // IR2-E-24：固定表格布局下七格一律单行，放不下出省略号——模式 / 我方两格挂「截断才出」的 tip
+    if (i === 1 || i === 2) {
+      setTip(td, text);
+      td.setAttribute('data-tip-overflow', '');
+    }
     tr.append(td);
   });
 

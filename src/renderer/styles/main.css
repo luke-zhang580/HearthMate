@@ -217,6 +217,11 @@ nav {
   .table tbody tr {
     scroll-margin-top: 0;
   }
+  /* IR2-E-24：战绩表是固定布局（五列定宽 512px，我方 / 对方平分余下），这一档内容区只有 600 出头，
+     不给下限的话两列被挤到几十像素；给 720 的下限，放不下时在上面这层包裹里横向滚动 */
+  #matches-table {
+    min-width: 720px;
+  }
 
   /* 窄宽导出类按钮只留图标，文案保留给读屏（D2-22） */
   .page-tools .btn > span {
@@ -851,7 +856,7 @@ td.loss {
 }
 
 /* 模式（2）与结果（5）列也不折行：出厂 1000×700 英文下「Place #8」「Underground Arena」折成两行，
-   战棋 / 地下竞技场行 48px、其余 36px，行高参差（IR2-E-24）。两列都是短词组，整表仍放得下 */
+   战棋 / 地下竞技场行 48px、其余 36px，行高参差（IR2-E-24）。 */
 #matches-table td:nth-child(1),
 #matches-table td:nth-child(2),
 #matches-table td:nth-child(5),
@@ -865,6 +870,41 @@ td.loss {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* IR2-E-24（fix7）：只给 2 / 5 列 nowrap 不够——自动表格布局下七列最长内容之和超出 1000×700 英文的表宽
+   （约 710px）时，挤压落到唯一还能折行的「我方」列（战棋英雄名 / Demon Hunter 这类两词职业），
+   cascade-smoke 实测仍是 36 / 48 两种行高。改为固定表格布局：定宽的时间 / 模式 / 结果 / 回合 / 时长
+   五列按英文最长内容给宽（border-box 含 10px×2 内边距），「我方 / 对方」两列平分余下宽度；
+   对局行七格一律单行、放不下的出省略号（我方 / 模式两格在渲染层挂「截断才出」的 tip，对方格原本就带 tip）。
+   表宽恒等于卡片内宽，不会再撑出 #content 的横向滚动。明细行（colspan 7）不受单行规则影响。 */
+#matches-table {
+  table-layout: fixed;
+}
+#matches-table th {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#matches-table th:nth-child(1) {
+  width: 132px;
+}
+#matches-table th:nth-child(2) {
+  width: 156px;
+}
+#matches-table th:nth-child(5) {
+  width: 96px;
+}
+#matches-table th:nth-child(6) {
+  width: 56px;
+}
+#matches-table th:nth-child(7) {
+  width: 72px;
+}
+#matches-table tr.match-row > td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 tr.match-row {
