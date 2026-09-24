@@ -751,21 +751,21 @@ mod tests {
     /// 其余六份表：整段不是对象 / 数组、条目值类型不对，旧实现一律静默丢弃，现逐条留痕。
     #[test]
     fn ir2_i2_07_section_shape_and_entry_type_errors_are_recorded() {
-        let cases: Vec<(&str, serde_json::Value, Vec<&str>)> = vec![
+        let cases: [(&str, serde_json::Value, &[&str]); 7] = [
             (
                 "deckModel.json",
                 serde_json::json!({ "schema": super::deck_model::SCHEMA, "taintOnPlay": { "A": 1 } }),
-                vec!["taintOnPlay 的条目 A"],
+                &["taintOnPlay 的条目 A"],
             ),
             (
                 "deckAffect.json",
                 serde_json::json!({ "schema": super::deck_affect::SCHEMA, "rules": { "A": "costReduce" } }),
-                vec!["rules 的条目 A"],
+                &["rules 的条目 A"],
             ),
             (
                 "poolRules.json",
                 serde_json::json!({ "schema": super::pools::SCHEMA, "pool": { "rules": ["murloc"] } }),
-                vec!["段 pool.rules"],
+                &["段 pool.rules"],
             ),
             (
                 "genPool.json",
@@ -774,12 +774,12 @@ mod tests {
                     "generated": { "rules": { "A": "SPELL" } },
                     "manual": "x",
                 }),
-                vec!["generated.rules 的条目 A", "段 manual"],
+                &["generated.rules 的条目 A", "段 manual"],
             ),
             (
                 "oracles.json",
                 serde_json::json!({ "schema": super::oracles::SCHEMA, "rules": ["tess"] }),
-                vec!["段 rules"],
+                &["段 rules"],
             ),
             (
                 "specialCounters.json",
@@ -788,7 +788,7 @@ mod tests {
                     "tables": { "DRAGON_COUNTER_CARDS": ["X", 3] },
                     "playerCounterTags": [],
                 }),
-                vec![
+                &[
                     "tables.DRAGON_COUNTER_CARDS 含非字符串项",
                     "段 playerCounterTags",
                 ],
@@ -800,7 +800,7 @@ mod tests {
                     "triggers": { "X": "MINION_PLAYED", "Z": ["MINION_PLAYED", 7] },
                     "aliases": { "Y": 1 },
                 }),
-                vec![
+                &[
                     "triggers 的条目 X",
                     "triggers 的条目 Z 含非字符串项",
                     "aliases 的条目 Y",
