@@ -631,7 +631,7 @@ body.solo-panel .resize-grip {
 }
 
 /* ===== 拉伸把手 =====
-   16×16 右下、默认 .35 / panel:hover 1 / 自身 hover accent 全在 tokens.css；
+   16×16 右下、静止态 --hm-text-2 不叠透明度（IR2-F-10）/ 自身 hover accent 全在 components-overlay.css；
    图标已是 overlay.html 内联 sprite 的 <svg class="ic"><use href="#i-resize">。 */
 .resize-grip {
   touch-action: none;
