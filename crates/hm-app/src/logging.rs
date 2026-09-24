@@ -815,10 +815,11 @@ impl Drop for LineWriter {
         if self.buf.is_empty() {
             return;
         }
-        // 毒化的锁不该让一条日志把进程带走：拿不到锁就放弃这一行。
-        if let Ok(mut lg) = self.handle.lock() {
-            lg.append_formatted(&self.buf);
-        }
+        // 毒化的锁不该让一条日志把进程带走，也不该让此后每一行都丢掉（IR2-J-09：旧实现拿不到锁就
+        // 放弃这一行，logger 锁一旦毒化，之后的 tracing 日志全部静默丢弃）：恢复并清掉毒化标记
+        crate::supervise::lock_recover(&self.handle)
+            .0
+            .append_formatted(&self.buf);
     }
 }
 
@@ -1398,6 +1399,39 @@ mod tests {
         .join();
         assert!(handle.is_poisoned());
         assert!(log_panic_line(&handle, "[panic] after poison"));
+    }
+
+    /// IR2-J-09：logger 锁毒化之后，`tracing` 的每一行（经 `LineWriter`）照样落盘，毒化标记随之清掉。
+    /// 旧实现 `if let Ok(..) = handle.lock()`：锁一毒化，此后除 panic 那一行外的日志全部静默丢弃。
+    #[test]
+    fn line_writer_keeps_writing_through_a_poisoned_lock() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 4096, 2),
+        ));
+        let h2 = std::sync::Arc::clone(&handle);
+        let _ = std::thread::spawn(move || {
+            let _g = h2.lock().expect("持锁");
+            panic!("poison");
+        })
+        .join();
+        assert!(handle.is_poisoned(), "夹具：锁已毒化");
+        {
+            let mut w = super::LineWriter {
+                handle: std::sync::Arc::clone(&handle),
+                buf: Vec::new(),
+            };
+            w.write_all(b"2026-09-24T00:00:00.000000Z  WARN hm: line after poison\n")
+                .expect("写缓冲");
+        }
+        assert!(!handle.is_poisoned(), "毒化标记已清");
+        let file = handle.lock().expect("持锁").file();
+        let text = std::fs::read_to_string(file).expect("读日志");
+        assert!(
+            text.contains("line after poison"),
+            "毒化后的日志行丢了：{text}"
+        );
     }
 
     #[test]

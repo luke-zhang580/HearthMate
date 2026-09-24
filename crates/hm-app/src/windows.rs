@@ -1038,12 +1038,10 @@ pub fn refit_on_display_change(app: &AppHandle) {
         return;
     }
     let sig = display_signature(app);
-    let changed = ctx
-        .runtime()
-        .display_watch
-        .lock()
-        .map(|mut w| w.observe(sig))
-        .unwrap_or(false);
+    // 毒化照用（IR2-J-09）：基线只是上一次的显示器指纹，旧实现毒化后恒判「没变」、整会话不再重排
+    let changed = crate::supervise::lock_recover(&ctx.runtime().display_watch)
+        .0
+        .observe(sig);
     if changed {
         tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
         crate::overlay::apply_overlay_geometry(app);

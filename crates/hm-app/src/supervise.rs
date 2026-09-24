@@ -18,12 +18,58 @@
 //! 存储层（各自的锁同样按毒化恢复）与引擎宿主（S5 起不在 `Ctx` 里；引擎槽毒化同样按「继续使用」
 //! 处理）——引擎内部的解析器锁不随循环重建，
 //! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`，C3-04）。
+//! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
+//! （[`lock_recover`]，IR2-J-09：此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
+//!
+//! # 主线程回调（IR2-J-10）
+//!
+//! 上面的续命只覆盖命令线程与这几条循环。事件循环主线程上的回调（托盘菜单、全局热键、窗口事件、
+//! `RunEvent` 各分支）panic 时，tao 先暂存 payload、事件循环退出时再 `resume_unwind`，整个进程
+//! 以 101 退出。这些入口一律经 [`guard_main`] 就地接住。
 
 use std::future::Future;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::task::{Context, Poll};
+
+/// 事件循环主线程上的回调入口（IR2-J-10）：托盘菜单、全局热键、窗口事件、`RunEvent` 分支。
+///
+/// tao 0.35 在回调 panic 时把 payload 暂存，事件循环退出时 `panic::resume_unwind`
+/// （`event_loop/runner.rs` → `event_loop.rs`）：主线程上任何一处 panic 都让整个应用消失，
+/// 而不是只废掉这一个动作。这里就地接住，记一条 error（带入口名），返回 `None`，事件循环照常转。
+///
+/// `AssertUnwindSafe` 的依据同模块头：跨回调共享的只有 `AppContext` 与存储层，二者的锁都按
+/// 毒化恢复；回调自己的局部状态随 panic 一起丢弃。
+pub fn guard_main<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(r) => Some(r),
+        Err(p) => {
+            tracing::error!(
+                "[supervise] 主线程回调「{what}」panic：{}；已接住，事件循环继续",
+                crate::logging::panic_payload_text(p.as_ref()),
+            );
+            None
+        }
+    }
+}
+
+/// 取一把跨拍共享的 `std::sync::Mutex`，毒化时恢复（IR2-J-09）：取回内部数据并**清掉毒化标记**，
+/// 第二个返回值表示这一次是不是从毒化里恢复的（调用方据此重置可能停在半途的状态）。
+///
+/// 只清标记不清数据：数据是否可信由调用方判断（安装目录缓存整份重置，显示器基线照用）。
+/// 本函数不打日志——滚动日志自己的锁也经它取，在这里写日志会递归进同一把锁。
+pub fn lock_recover<T>(m: &Mutex<T>) -> (MutexGuard<'_, T>, bool) {
+    match m.lock() {
+        Ok(guard) => (guard, false),
+        Err(poisoned) => {
+            let guard = poisoned.into_inner();
+            m.clear_poison();
+            (guard, true)
+        }
+    }
+}
 
 /// 常驻循环编号。顺序即状态页 / `hs.loopHealth.loops` 的顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +305,106 @@ impl<R> Future for CatchUnwind<'_, R> {
 #[cfg(test)]
 mod tests {
     use super::{restart_backoff_ms, LoopId, Supervisor, Tick, RESTART_BACKOFF_MAX_MS};
+
+    /// IR2-J-10：主线程入口里的 panic 被就地接住（返回 `None`），之后的调用照常执行。
+    #[test]
+    fn guard_main_swallows_a_panic_and_keeps_going() {
+        let mut ran = Vec::new();
+        for i in 0..3 {
+            let r = super::guard_main("测试入口", || {
+                assert!(i != 1, "注入的 panic");
+                i * 10
+            });
+            ran.push(r);
+        }
+        assert_eq!(ran, vec![Some(0), None, Some(20)]);
+    }
+
+    /// IR2-J-09：毒化的锁经 `lock_recover` 取回数据、报告「恢复过」，并清掉标记——之后再取就是
+    /// 正常的锁（旧实现 `lock() else return` / `.map(..).unwrap_or(false)`：一次 panic 之后整会话失效）。
+    #[test]
+    fn lock_recover_clears_the_poison_flag() {
+        let m = std::sync::Arc::new(std::sync::Mutex::new(7_u32));
+        let m2 = std::sync::Arc::clone(&m);
+        let joined = std::thread::spawn(move || {
+            let _g = m2.lock().expect("持锁");
+            panic!("持锁期间 panic");
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(m.is_poisoned(), "夹具：锁已毒化");
+        {
+            let (mut g, recovered) = super::lock_recover(&m);
+            assert!(recovered);
+            assert_eq!(*g, 7, "数据仍可取回");
+            *g = 8;
+        }
+        assert!(!m.is_poisoned(), "毒化标记已清");
+        let (g, recovered) = super::lock_recover(&m);
+        assert!(!recovered);
+        assert_eq!(*g, 8);
+    }
+
+    /// IR2-J-09 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
+    /// `if let Ok(..) = x.lock()`、`lock().map(..)` / `.ok()` / `.is_ok()`（`smoke.rs` 探针与测试文件除外）。
+    #[test]
+    fn production_locks_never_give_up_on_poison() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("读 src").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        assert!(
+            files.len() > 40,
+            "夹具：应扫到 hm-app 全部源文件（实际 {}）",
+            files.len()
+        );
+        let re = regex::Regex::new(
+            r"\.lock\(\)\s*else|if let Ok\([^)]*\)\s*=\s*[^;{]*\.lock\(\)|\.lock\(\)\s*\.(map|ok|is_ok)\(",
+        )
+        .expect("正则");
+        let mut hits = Vec::new();
+        for path in files {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
+            if name == "smoke.rs" || name == "test_support.rs" || name.ends_with("_tests.rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).expect("读源文件");
+            let prod = src
+                .split("\n#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&src);
+            // 注释行不算（文档里引用旧写法是允许的）
+            let code: String = prod
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("//") {
+                        ""
+                    } else {
+                        l
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            for m in re.find_iter(&code) {
+                let line = code[..m.start()].matches('\n').count() + 1;
+                hits.push(format!("{name}:{line}"));
+            }
+        }
+        assert!(hits.is_empty(), "锁毒化后不自愈的写法：{hits:?}");
+    }
 
     #[test]
     fn backoff_doubles_then_caps() {

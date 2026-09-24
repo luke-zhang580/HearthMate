@@ -297,29 +297,24 @@ pub struct MemoryStore {
 }
 
 impl SecretStore for MemoryStore {
+    // 毒化照用（IR2-J-09）：这是密钥库整体不可用时的最后回落，旧实现锁一毒化就恒返回错误
     fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
-        self.map
-            .lock()
-            .map(|m| m.get(key).cloned())
-            .map_err(|e| secret_err("get", e))
+        Ok(crate::supervise::lock_recover(&self.map)
+            .0
+            .get(key)
+            .cloned())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
-        self.map
-            .lock()
-            .map(|mut m| {
-                m.insert(key.to_owned(), value.to_owned());
-            })
-            .map_err(|e| secret_err("set", e))
+        crate::supervise::lock_recover(&self.map)
+            .0
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
     }
 
     fn delete(&self, key: &str) -> Result<(), IntegrationError> {
-        self.map
-            .lock()
-            .map(|mut m| {
-                m.remove(key);
-            })
-            .map_err(|e| secret_err("delete", e))
+        crate::supervise::lock_recover(&self.map).0.remove(key);
+        Ok(())
     }
 
     fn backend(&self) -> &'static str {

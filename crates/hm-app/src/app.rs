@@ -2274,10 +2274,13 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
     let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
     let now = crate::logging::now_ms();
-    // 缓存住在上下文里（AR-15，原函数内 static）
-    let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
-        return false;
-    };
+    // 缓存住在上下文里（AR-15，原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
+    // 恢复并整份重置缓存再算（IR2-J-09：旧实现 `lock() else return false`，此后整会话不再重算）
+    let (mut cache, poisoned) = crate::supervise::lock_recover(&ctx.runtime().hs_dir_cache);
+    if poisoned {
+        tracing::warn!("[hs-path] 安装目录缓存锁曾被 panic 毒化：已恢复并重置缓存");
+        *cache = crate::hs_path::HsDirCache::default();
+    }
     if cache.fresh_for_pid(&custom, now, pid) {
         return false;
     }
@@ -2440,9 +2443,8 @@ fn close_logger(app: &AppHandle) {
         return;
     };
     if let Some(h) = ctx.logger() {
-        if let Ok(mut lg) = h.lock() {
-            lg.close();
-        }
+        // 毒化也要关（IR2-J-09）：否则折叠计数不结算、最后几行不落盘
+        crate::supervise::lock_recover(h).0.close();
     }
 }
 
@@ -2947,6 +2949,38 @@ mod tests {
             "改回自动探测：拒绝原因消失"
         );
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
+    }
+
+    /// IR2-J-09：进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算
+    /// 照常进行。旧实现 `lock() else return false`：此后整会话恒报「没变」，换了目录状态页也不跟。
+    #[test]
+    fn refresh_hs_install_dir_recovers_from_a_poisoned_cache_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = std::sync::Arc::new(crate::context::test_context(dir.path()));
+        let poison = std::sync::Arc::clone(&ctx);
+        let joined = std::thread::spawn(move || {
+            let _g = poison.runtime().hs_dir_cache.lock().expect("持锁");
+            panic!("探测途中 panic");
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(ctx.runtime().hs_dir_cache.is_poisoned(), "夹具：锁已毒化");
+        let mut patch = serde_json::Map::new();
+        patch.insert("hsPath".to_string(), serde_json::json!(r"C:\no-such-dir"));
+        ctx.write_settings(&patch).expect("写盘");
+        assert!(
+            super::refresh_hs_install_dir_in(&ctx),
+            "锁毒化后仍要重算：手填不存在的目录，拒绝原因出现"
+        );
+        assert_eq!(
+            ctx.with(|c| c.onboard.hs_path_reject),
+            Some(crate::hs_path::HsPathReject::Missing)
+        );
+        assert!(!ctx.runtime().hs_dir_cache.is_poisoned(), "毒化标记已清");
+        assert!(
+            !super::refresh_hs_install_dir_in(&ctx),
+            "恢复之后缓存照常生效：不重算、不报变化"
+        );
     }
 
     #[test]
