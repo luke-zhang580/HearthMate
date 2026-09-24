@@ -39,14 +39,19 @@ pub const BG_POOL_MAX_TIER: i64 = 7;
 /// 酒馆等级未知（无 `techLevel`）时的份数：取 T1 口径。
 pub const BG_POOL_DEFAULT_COPIES: i64 = BG_POOL_COPIES_BY_TIER[0].1;
 
-/// 战棋随从根 id：剥金色后缀 `_G`（TS `bgPoolBaseId`）。
+/// 战棋随从根 id：剥金色后缀 `_G` / `_g`（TS `bgPoolBaseId`；金卡 / 三连体一条算 3 张池份）。
+///
+/// 份数表、本函数与 [`bg_pool_copies_for_tier`] / [`bg_pool_remaining`] 只在这里实现一次
+/// （IR-G3-10：`rules::special_counters` 此前各抄一份，改为再导出本模块）。后缀判定与
+/// [`is_golden_card_id`] 的 `(?i)_G$` 同口径，按字节做、不分配。
 #[must_use]
-pub fn bg_pool_base_id(card_id: &str) -> String {
-    if is_golden_card_id(card_id) {
-        card_id[..card_id.len() - 2].to_string()
-    } else {
-        card_id.to_string()
+pub fn bg_pool_base_id(card_id: &str) -> &str {
+    let b = card_id.as_bytes();
+    if b.len() >= 2 && b[b.len() - 2] == b'_' && (b[b.len() - 1] | 0x20) == b'g' {
+        // 末两字节都是 ASCII，切点必在字符边界上
+        return &card_id[..card_id.len() - 2];
     }
+    card_id
 }
 
 /// 金卡 id 前缀：池内随从的金卡多数是 `TB_BaconUps_<n>`（与普通卡 id 无字面关系）。
@@ -65,7 +70,7 @@ const BACON_UPS_PREFIX: &str = "TB_BaconUps_";
 #[must_use]
 pub fn bg_pool_base_of(card_id: &str, premium: bool, cards: &dyn CardsDb) -> (String, bool) {
     if is_golden_card_id(card_id) {
-        return (bg_pool_base_id(card_id), true);
+        return (bg_pool_base_id(card_id).to_string(), true);
     }
     let ups = card_id.starts_with(BACON_UPS_PREFIX);
     if premium || ups {
@@ -222,7 +227,7 @@ pub fn build_bg_pool_vm(
 fn pool_minion_vm(session: &BgSession, card: &BgCard, copies: Option<i64>) -> BgPoolMinionVM {
     let mine = session
         .bg_pool_seen
-        .get(&bg_pool_base_id(&card.id))
+        .get(bg_pool_base_id(&card.id))
         .copied()
         .unwrap_or(0);
     BgPoolMinionVM {

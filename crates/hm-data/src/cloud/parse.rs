@@ -1565,65 +1565,12 @@ pub fn payload_source_updated_at(json: &Value) -> Option<f64> {
                     numeric
                 }
             }
-            // TS 回落 `Date.parse(raw)`；Rust 侧只认 RFC3339（上游实测就是 ISO-8601）
-            _ => parse_iso8601_ms(s)?,
+            // TS 回落 `Date.parse(raw)`；Rust 侧只认 RFC3339（上游实测就是 ISO-8601）。
+            // 解析器与竞技场补丁日共用 crate 内唯一一份（IR-G3-10）
+            _ => crate::clock::parse_iso8601_ms(s)? as f64,
         }
     };
     (value.is_finite() && value > 0.0).then_some(value)
-}
-
-/// 极简 RFC3339 → epoch 毫秒（`YYYY-MM-DDTHH:MM:SS(.sss)?(Z|±HH:MM)?`）。
-///
-/// 只覆盖上游实测出现过的形态；无法解析返回 `None`（等价于 TS 的 `Date.parse` → `NaN`）。
-fn parse_iso8601_ms(s: &str) -> Option<f64> {
-    let s = s.trim();
-    let bytes = s.as_bytes();
-    if bytes.len() < 10 {
-        return None;
-    }
-    let year: i64 = s.get(0..4)?.parse().ok()?;
-    if bytes.get(4) != Some(&b'-') {
-        return None;
-    }
-    let month: i64 = s.get(5..7)?.parse().ok()?;
-    if bytes.get(7) != Some(&b'-') {
-        return None;
-    }
-    let day: i64 = s.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let (mut hour, mut minute, mut second, mut millis) = (0i64, 0i64, 0i64, 0i64);
-    let mut offset_min = 0i64;
-    if bytes.len() > 10 {
-        if !matches!(bytes.get(10), Some(b'T' | b' ')) {
-            return None;
-        }
-        hour = s.get(11..13)?.parse().ok()?;
-        minute = s.get(14..16)?.parse().ok()?;
-        if bytes.len() >= 19 && bytes.get(16) == Some(&b':') {
-            second = s.get(17..19)?.parse().ok()?;
-        }
-        let rest = s.get(19..).unwrap_or("");
-        let rest = if let Some(frac) = rest.strip_prefix('.') {
-            let digits: String = frac.chars().take_while(char::is_ascii_digit).collect();
-            let scaled = format!("{digits:0<3}");
-            millis = scaled.get(0..3)?.parse().ok()?;
-            &frac[digits.len()..]
-        } else {
-            rest
-        };
-        if let Some(tz) = rest.strip_prefix(['+', '-']) {
-            let sign = if rest.starts_with('-') { -1 } else { 1 };
-            let h: i64 = tz.get(0..2)?.parse().ok()?;
-            let m: i64 = tz.get(3..5).unwrap_or("00").parse().unwrap_or(0);
-            offset_min = sign * (h * 60 + m);
-        }
-    }
-    let days = hm_core::util::days_from_civil(year, month, day);
-    let total = days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis
-        - offset_min * 60_000;
-    Some(total as f64)
 }
 
 /// 一轮云刷新各切片的产出量。

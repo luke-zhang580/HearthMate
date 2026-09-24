@@ -523,7 +523,7 @@ fn render_index(mods: &[Module]) -> String {
 /// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts` / `cardArt.ts`）的对拍向量。
 ///
 /// 口径源是 Rust（`hm_data::matches::record`、`hm_core::card_id`、`hm_core::game_type`、
-/// `hm_data::arena::season`）：这里用 Rust 实现把一组输入算成期望值，生成到
+/// `hm_data::arena::season`、`hm_data::art::url`）：这里用 Rust 实现把一组输入算成期望值，生成到
 /// `src/shared/contract/vectors.ts`（运行期常量，不进 `index.ts` 的类型出口）；
 /// `src/test/contractVectors.test.ts` 用同一组输入跑 TS 复刻逐条比对。任一侧改口径、另一侧没跟，
 /// 不是这里的门禁红（Rust 变了没重新生成），就是那边的 TS 用例红（TS 变了）——此前两边只靠

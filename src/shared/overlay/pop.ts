@@ -1,6 +1,8 @@
 /**
  * 卡牌弹层与生成池浏览器：落位、分页、筛选、卡图 URL、关联卡收纳。
- * 卡图 URL 三家（HSJSON tile / HSJSON render / Firestone）都在这里，改 CSP 时一并看。
+ * 卡图 URL 三家（HSJSON tile / HSJSON render / Firestone）的格式化函数都在这里，改 CSP 时一并看；
+ * 回退链的组合顺序只在 shared/cardArt.cardArtUpstreamUrls 一处（与宿主 Rust 回源对拍，IR-G3-10），
+ * 别在调用方再按品质手拼一串。
  */
 import { stripSetPrefix } from '../cardId.js';
 

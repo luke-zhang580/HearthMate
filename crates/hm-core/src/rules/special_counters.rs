@@ -640,53 +640,14 @@ pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
     i64::from(eye > 0) + i64::from(body > 0) + i64::from(maw > 0) + i64::from(heart > 0)
 }
 
-/// 战棋金卡 / 三连体：一条算 3 张池份，基础 id 去掉 `_G` 后缀。
-#[must_use]
-pub fn bg_pool_base_id(card_id: &str) -> &str {
-    let b = card_id.as_bytes();
-    if b.len() >= 2 && b[b.len() - 2] == b'_' && (b[b.len() - 1] | 0x20) == b'g' {
-        return &card_id[..card_id.len() - 2];
-    }
-    card_id
-}
-
-/// 战棋共享池每酒馆等级份数（T1–T7）。
-///
-/// 出处（2026-09-09 核对）：Hearthstone Wiki「Battlegrounds」条目的
-/// 「Tavern Tier / Copies of each minion」表，本日抓取实读为
-/// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
-/// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录该常量，无法交叉核对；
-/// 本表为单一来源，改版后需重新核对。旧值把 T1 写成 16（2019 上线口径），现行为 15。
-/// 每等级份数（单人与 Duo 同表，D-16）。
-pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
-    [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
-
-/// 表内最高酒馆等级；更高等级视为未知，不再按 T1 口径估计。
-pub const BG_POOL_MAX_TIER: i64 = 7;
-
-/// 酒馆等级未知（无 `techLevel`）时的份数：取 T1 口径。
-pub const BG_POOL_DEFAULT_COPIES: i64 = BG_POOL_COPIES_BY_TIER[0].1;
-
-/// 某等级的池份数。
-///
-/// `tier` 缺省 → 默认份数；表外等级（0、8+）→ `None`，
-/// 调用方应当隐藏「剩余」而不是拿 T1 份数去减。
-#[must_use]
-pub fn bg_pool_copies_for_tier(tier: Option<i64>) -> Option<i64> {
-    let Some(tier) = tier else {
-        return Some(BG_POOL_DEFAULT_COPIES);
-    };
-    BG_POOL_COPIES_BY_TIER
-        .iter()
-        .find(|(t, _)| *t == tier)
-        .map(|(_, copies)| *copies)
-}
-
-/// 剩余份数；份数未知（表外等级）→ `None`，调用方不显示「剩余」。
-#[must_use]
-pub fn bg_pool_remaining(seen: i64, copies: Option<i64>) -> Option<i64> {
-    copies.map(|c| (c - seen.max(0)).max(0))
-}
+/// 战棋共享池的份数表与根 id 归一：实现只在 [`crate::bg::pool`] 一处（IR-G3-10：此前这里与
+/// `bg::pool` 各抄一份常量表与 `bg_pool_base_id`——一份按正则、一份按字节，改版只改一边就分叉）。
+/// 这里原样再导出，`rules::special_counters::*` 的既有调用方（hm-golden 的规则 / 计数器金标）
+/// 不用改路径。
+pub use crate::bg::pool::{
+    bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, BG_POOL_COPIES_BY_TIER,
+    BG_POOL_DEFAULT_COPIES, BG_POOL_MAX_TIER,
+};
 
 /// 泰坦三个技能里已使用的个数。
 #[must_use]

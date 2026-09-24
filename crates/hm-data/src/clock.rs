@@ -159,6 +159,80 @@ pub fn ms_from_civil(civil: &CivilTime, offset_minutes: i32) -> i64 {
         - i64::from(offset_minutes) * 60_000
 }
 
+/// ISO-8601 / RFC3339 文本 → epoch 毫秒：`YYYY-MM-DD`，或
+/// `YYYY-MM-DD[T| ]HH:MM[:SS[.fff…]][Z|±HH[:MM]]`。
+///
+/// crate 内唯一一份（IR-G3-10）：竞技场补丁日（`arena::season::arena_patch_date_ms`）与云统计
+/// 载荷时间戳（`cloud::parse::payload_source_updated_at`）都走这里。此前两边各写一份，赛季那份
+/// 忽略时区偏移——`+08:00` 的补丁日晚算 8 小时，窗口边界附近的轮次归属与云统计对不上。
+///
+/// 口径：只有日期、或有时刻但没写偏移的，都按 UTC（与上游实测形状一致；TS `Date.parse` 对
+/// 无偏移的日期时刻按本地时区，这一点不跟）；小数秒取前三位；时 / 分 / 秒越界返回 `None`；
+/// 偏移之后的尾随字符不看。无法解析返回 `None`（等价于 TS `Date.parse` → `NaN`）。
+#[must_use]
+pub fn parse_iso8601_ms(text: &str) -> Option<i64> {
+    let s = text.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() < 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: u32 = s.get(5..7)?.parse().ok()?;
+    let day: u32 = s.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (mut hour, mut minute, mut second, mut millis) = (0u32, 0u32, 0u32, 0u32);
+    let mut offset_minutes = 0i32;
+    if bytes.len() > 10 {
+        if !matches!(bytes.get(10), Some(b'T' | b' ')) {
+            return None;
+        }
+        hour = s.get(11..13)?.parse().ok()?;
+        if bytes.get(13) != Some(&b':') {
+            return None;
+        }
+        minute = s.get(14..16)?.parse().ok()?;
+        let mut rest = s.get(16..).unwrap_or("");
+        if let Some(sec) = rest.strip_prefix(':') {
+            second = sec.get(0..2)?.parse().ok()?;
+            rest = sec.get(2..).unwrap_or("");
+        }
+        if let Some(frac) = rest.strip_prefix('.') {
+            let digits: String = frac.chars().take_while(char::is_ascii_digit).collect();
+            let scaled = format!("{digits:0<3}");
+            millis = scaled.get(0..3)?.parse().ok()?;
+            rest = frac.get(digits.len()..).unwrap_or("");
+        }
+        if let Some(tz) = rest.strip_prefix(['+', '-']) {
+            let sign = if rest.starts_with('-') { -1 } else { 1 };
+            let h: i32 = tz.get(0..2)?.parse().ok()?;
+            let m_text = tz.get(2..).unwrap_or("");
+            let m_text = m_text.strip_prefix(':').unwrap_or(m_text);
+            let m: i32 = m_text.get(0..2).and_then(|t| t.parse().ok()).unwrap_or(0);
+            if h > 23 || m > 59 {
+                return None;
+            }
+            offset_minutes = sign * (h * 60 + m);
+        }
+        if hour > 23 || minute > 59 || second > 59 {
+            return None;
+        }
+    }
+    Some(ms_from_civil(
+        &CivilTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            millis,
+        },
+        offset_minutes,
+    ))
+}
+
 /// 该时刻所在**本地**自然日的 00:00（epoch 毫秒）。
 ///
 /// 对应 TS `todayRecordFrom` 里的 `start.setHours(0,0,0,0)`。
@@ -228,5 +302,35 @@ mod tests {
             local_day_start_ms(ts, LocalTz::Fixed(480)),
             ts - 20 * 3_600_000
         );
+    }
+
+    /// IR-G3-10：crate 内唯一的 ISO 解析器——日期 / 日期时刻 / 小数秒 / Z / ±HH:MM / ±HHMM / ±HH。
+    #[test]
+    fn iso8601_parses_dates_times_and_offsets() {
+        let midnight = 1_788_220_800_000; // 2026-09-01T00:00:00Z
+        for (text, expected) in [
+            ("2026-09-01", Some(midnight)),
+            ("  2026-09-01  ", Some(midnight)),
+            ("2026-09-01T00:00:00Z", Some(midnight)),
+            ("2026-09-01T00:00:00.000Z", Some(midnight)),
+            ("2026-09-01 00:00:00", Some(midnight)),
+            ("2026-09-01T00:00Z", Some(midnight)),
+            ("2026-09-01T12:34:56.7Z", Some(midnight + 45_296_700)),
+            ("2026-09-01T12:34:56.789123Z", Some(midnight + 45_296_789)),
+            ("2026-09-01T08:00:00+08:00", Some(midnight)),
+            ("2026-09-01T08:00:00+0800", Some(midnight)),
+            ("2026-09-01T08:00:00+08", Some(midnight)),
+            ("2026-08-31T19:00:00-05:00", Some(midnight)),
+            ("2026-09-01T05:30:00.000+05:30", Some(midnight)),
+            ("nope", None),
+            ("2026/09/01", None),
+            ("2026-13-01", None),
+            ("2026-09-01X00:00:00Z", None),
+            ("2026-09-01T24:00:00Z", None),
+            ("2026-09-01T00:60:00Z", None),
+            ("2026-09-01T00:00:00+24:00", None),
+        ] {
+            assert_eq!(parse_iso8601_ms(text), expected, "{text:?}");
+        }
     }
 }

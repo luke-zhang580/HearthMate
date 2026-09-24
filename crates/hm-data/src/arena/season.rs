@@ -133,58 +133,17 @@ pub fn arena_run_score_avg(picks: &[(Option<f64>, Option<f64>)]) -> Option<f64> 
 
 /// 补丁日文本 → epoch ms（TS `arenaPatchDateMs`）；非法 / 未来一律 `None`。
 ///
-/// 只接受 `YYYY-MM-DD` 与 `YYYY-MM-DDTHH:MM:SS(.mmm)?Z` 两种（TS 那边是 `Date.parse`，
-/// 云端补丁日字段就这两种形状）。
+/// 解析走 crate 内唯一的 [`crate::clock::parse_iso8601_ms`]（与云统计载荷时间戳同一口径，
+/// 带 `±HH:MM` 偏移时按偏移换算，IR-G3-10）；云端补丁日字段实测是 `YYYY-MM-DD` 或
+/// `YYYY-MM-DDTHH:MM:SS(.mmm)?Z`。
 #[must_use]
 pub fn arena_patch_date_ms(date: Option<&str>, now: i64) -> Option<i64> {
     let text = date?.trim();
     if text.is_empty() {
         return None;
     }
-    let ts = parse_iso_utc(text)?;
+    let ts = crate::clock::parse_iso8601_ms(text)?;
     (ts > 0 && ts <= now).then_some(ts)
-}
-
-fn parse_iso_utc(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
-    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let year: i64 = text.get(0..4)?.parse().ok()?;
-    let month: u32 = text.get(5..7)?.parse().ok()?;
-    let day: u32 = text.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let (mut hour, mut minute, mut second, mut millis) = (0u32, 0u32, 0u32, 0u32);
-    if bytes.len() > 10 {
-        if bytes[10] != b'T' && bytes[10] != b' ' {
-            return None;
-        }
-        hour = text.get(11..13)?.parse().ok()?;
-        minute = text.get(14..16)?.parse().ok()?;
-        if bytes.len() >= 19 {
-            second = text.get(17..19)?.parse().ok()?;
-        }
-        if bytes.len() >= 23 && bytes[19] == b'.' {
-            millis = text.get(20..23)?.parse().ok()?;
-        }
-        if hour > 23 || minute > 59 || second > 59 {
-            return None;
-        }
-    }
-    Some(crate::clock::ms_from_civil(
-        &crate::clock::CivilTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            millis,
-        },
-        0,
-    ))
 }
 
 /// 赛季起点（TS `arenaSeasonStartTs`）：补丁日可用且不在未来就用它，否则回退 30 天。

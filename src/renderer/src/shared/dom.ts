@@ -3,19 +3,25 @@
  *
  * 卡图一律先走 `card-art://`（shared/cardArt.cardArtUrl）：主进程命中磁盘缓存即本地读，
  * 未命中才回源并落盘，于是同一张卡在牌库面板 / 对手面板 / 悬停浮窗里只走一次网络，
- * 离线时也还有图。CDN 直连（shared/overlay.ts 的三家地址）保留为回退链的后几档。
+ * 离线时也还有图。CDN 直连保留为回退链的后几档，一律取 shared/cardArt.cardArtUpstreamUrls
+ * ——与宿主回源同一份口径（IR-G3-10，Rust 对拍见 src/test/rendererCardArt.test.ts）。
  */
-import { cardArtCss, cardArtUrl } from '../../../shared/cardArt.js';
 import {
-  firestoneCardRenderUrl,
-  hsArtRenderUrl,
-  hsArtTileCss,
-  hsArtTileUrl,
-} from '../../../shared/overlay.js';
+  cardArtCss,
+  cardArtUpstreamUrls,
+  cardArtUrl,
+  normalizeCardArt,
+} from '../../../shared/cardArt.js';
+import { hsArtTileCss } from '../../../shared/overlay.js';
 
-// 整卡渲染的两个 CDN 口径由本模块转发给 cardPop（回退链里仍要直连）；
-// tile 一侧只在本文件内部当回退用，不再转发。
-export { firestoneCardRenderUrl, hsArtRenderUrl };
+type CardArtReq = Parameters<typeof normalizeCardArt>[0];
+
+/** `card-art://` 在前、上游 CDN 回源链在后；cardId 不过白名单时为空（拼不出合法地址）。 */
+function cardArtUrlChain(req: CardArtReq): string[] {
+  const art = normalizeCardArt(req);
+  if (!art) return [];
+  return [cardArtUrl(req), ...cardArtUpstreamUrls(art)];
+}
 
 /**
  * 列表行的小图背景。
@@ -30,7 +36,7 @@ export function cardArtTileCss(cardId: string): string {
 
 /** 小图 `<img>` 的安全回退链：本地缓存协议失败后退 HearthstoneJSON。 */
 export function cardArtTileUrls(cardId: string): string[] {
-  return [cardArtUrl({ cardId, kind: 'tile' }), hsArtTileUrl(cardId)].filter(Boolean);
+  return cardArtUrlChain({ cardId, kind: 'tile' });
 }
 
 /**
@@ -52,9 +58,9 @@ export function pageStickyOffsetPx(tabId: string): number {
 
 /**
  * 整卡渲染图的回退链（交给 bindImgSrcFallback 逐档尝试）：
- * `card-art://` → 品质卡的 Firestone 两档 → HearthstoneJSON 普图。
- * 第一档在协议不可用或宿主回源全失败时才轮空，随后的 CDN 直连
- * 与接这一版之前的行为逐字相同。
+ * `card-art://` → 品质卡的 Firestone 两档 → HearthstoneJSON 普图（按请求尺寸）。
+ * 第一档在协议不可用或宿主回源全失败时才轮空；后面几档就是宿主回源的那一串
+ * （IR-G3-10：此前这里自拼一份，HearthstoneJSON 普图恒为 256x，宿主按 512 请求时拼 512x）。
  */
 export function cardArtRenderUrls(
   locale: string,
@@ -62,16 +68,21 @@ export function cardArtRenderUrls(
   premium = 0,
   size: 256 | 512 = 512,
 ): string[] {
-  const plain = hsArtRenderUrl(locale, cardId);
-  const cdn =
-    premium > 0
-      ? [
-          firestoneCardRenderUrl(locale, cardId, { size: 512, premium }),
-          firestoneCardRenderUrl(locale, cardId, { size: 256, premium }),
-          plain,
-        ]
-      : [plain];
-  return [cardArtUrl({ cardId, kind: 'render', premium, locale, size }), ...cdn].filter(Boolean);
+  return cardArtUrlChain({ cardId, kind: 'render', premium, locale, size });
+}
+
+/**
+ * 只要 CDN 那一段（不含 `card-art://`）：cardPop 的品质卡浮窗优先直连 Firestone 品质图时用。
+ * 与 {@link cardArtRenderUrls} 的后几档同一份口径；cardId 不合法时为空。
+ */
+export function cardArtCdnRenderUrls(
+  locale: string,
+  cardId: string,
+  premium = 0,
+  size: 256 | 512 = 256,
+): string[] {
+  const art = normalizeCardArt({ cardId, kind: 'render', premium, locale, size });
+  return art ? cardArtUpstreamUrls(art) : [];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

@@ -1,6 +1,11 @@
 /**
  * 卡图地址与磁盘缓存键的渲染层纯函数实现（Rust 宿主的 `card-art` 协议按同一键口径落盘）。
  *
+ * 回源链（{@link cardArtUpstreamUrls}）是渲染层唯一一份（IR-G3-10）：renderer `shared/dom.ts` 的
+ * `<img>` 回退链与 cardPop 的品质卡直连都经它，URL 各段的拼法取 `overlay/pop.ts` 的三家 CDN
+ * 格式化函数；与宿主 `hm_data::art::url::card_art_upstream_urls` 按
+ * `src/shared/contract/vectors.ts` 的 `cardArtUpstreamUrls`（Rust 算的期望值）逐条对拍。
+ *
  * 现状：渲染层每次渲染都直接指向 CDN（art.hearthstonejson.com / static.firestoneapp.com），
  * 同一张卡在牌库面板、对手面板、悬停浮窗里反复走网络；离线时整屏空白。
  * 本模块给出稳定的缓存键（cardId + 品质 + 语言 + 尺寸），宿主按键落盘到
@@ -9,6 +14,8 @@
  * 注意：小图（tile）没有语言也没有品质维度，键里不带这两项——否则同一张小图会被
  * 按语言 × 品质缓存出 8 份。
  */
+
+import { firestoneCardRenderUrl, hsArtRenderUrl, hsArtTileUrl } from './overlay/pop.js';
 
 /** 卡图种类：列表行背景小图 / 整卡渲染图 */
 type CardArtKind = 'tile' | 'render';
@@ -126,39 +133,33 @@ export function cardArtCacheKey(art: NormalizedCardArt): string {
   return `render/${art.locale}/${art.size}/${art.cardId}${cardArtPremiumSuffix(art.premium)}`;
 }
 
-const HS_ART_TILE_BASE = 'https://art.hearthstonejson.com/v1/tiles/';
-const HS_ART_RENDER_BASE = 'https://art.hearthstonejson.com/v1/render/latest/';
-const FIRESTONE_CARD_RENDER_BASE = 'https://static.firestoneapp.com/cards/';
-
 /**
- * 回源候选（按优先级）。品质卡先试 Firestone 的品质渲染图，再退回 HearthstoneJSON 普图——
- * 与渲染层现有的 bindImgSrcFallback 链同一口径，只是把「逐个试」搬到了主进程。
+ * 回源候选（按优先级）：tile 只有 HearthstoneJSON 小图；render 普通卡是 HearthstoneJSON 按请求尺寸
+ * 的整卡图，品质卡先试 Firestone 的 512 / 256 品质渲染图，再退回 HearthstoneJSON 普图。
+ * 宿主 `card-art` 协议未命中时按同一顺序回源（Rust `card_art_upstream_urls`），渲染层在协议那一档
+ * 失败后接着试的也是这一串——两边不一致时，同一张图宿主取得到、渲染层回退取不到（或反过来）。
  */
 export function cardArtUpstreamUrls(art: NormalizedCardArt): string[] {
-  if (art.kind === 'tile') {
-    return [`${HS_ART_TILE_BASE}${encodeURIComponent(art.cardId)}.png`];
-  }
-  const plain = `${HS_ART_RENDER_BASE}${art.locale}/${art.size}x/${encodeURIComponent(art.cardId)}.png`;
-  const suffix = cardArtPremiumSuffix(art.premium);
-  if (!suffix) return [plain];
-  const premiumFile = `${encodeURIComponent(art.cardId)}${suffix}.png`;
+  if (art.kind === 'tile') return [hsArtTileUrl(art.cardId)];
+  const plain = hsArtRenderUrl(art.locale, art.cardId, `${art.size}x`);
+  if (art.premium === 0) return [plain];
   return [
-    `${FIRESTONE_CARD_RENDER_BASE}${art.locale}/512/${premiumFile}`,
-    `${FIRESTONE_CARD_RENDER_BASE}${art.locale}/256/${premiumFile}`,
+    firestoneCardRenderUrl(art.locale, art.cardId, { size: 512, premium: art.premium }),
+    firestoneCardRenderUrl(art.locale, art.cardId, { size: 256, premium: art.premium }),
     plain,
   ];
 }
 
 /**
- * 渲染层用的卡图地址。
- * - 默认给 `card-art://` 协议地址：主进程命中磁盘缓存即本地读，未命中才回源，离线也有图；
- * - `direct: true` 时直接给上游 CDN 地址（协议未注册、或调用方自己要做回退链时用）。
- * 参数非法返回空串——调用方据此跳过渲染，不要拼出半截 URL。
+ * 渲染层用的卡图地址：`card-art://` 协议地址，主进程命中磁盘缓存即本地读，未命中才回源，
+ * 离线也有图。参数非法返回空串——调用方据此跳过渲染，不要拼出半截 URL。
+ *
+ * IR-G3-10：此前还有一个 `direct: true` 直接给上游 CDN 地址的分支，全仓没有调用方，
+ * 却是与宿主回源口径逐行对应的第三份副本；已删。要 CDN 直连的一律经 {@link cardArtUpstreamUrls}。
  */
-export function cardArtUrl(req: CardArtRequest, opts?: { direct?: boolean }): string {
+export function cardArtUrl(req: CardArtRequest): string {
   const art = normalizeCardArt(req);
   if (!art) return '';
-  if (opts?.direct) return cardArtUpstreamUrls(art)[0] ?? '';
   return `${artScheme()}${cardArtCacheKey(art)}.png`;
 }
 
@@ -166,7 +167,7 @@ export function cardArtUrl(req: CardArtRequest, opts?: { direct?: boolean }): st
  * 背景图 CSS 值。双引号包裹的理由同 shared/overlay.hsArtTileCss：
  * encodeURIComponent 不转义 `(` `)` `'`，裸 url(...) 里一个 `)` 就能截断声明。
  */
-export function cardArtCss(req: CardArtRequest, opts?: { direct?: boolean }): string {
-  const url = cardArtUrl(req, opts);
+export function cardArtCss(req: CardArtRequest): string {
+  const url = cardArtUrl(req);
   return url ? `url("${url}")` : '';
 }
