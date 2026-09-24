@@ -105,10 +105,13 @@ nav {
    摁进第 2 列——导航空出的第 1 列变成一条谁都不占的空白，卡片整体偏右。
    `:not(:has(.settings-nav.hidden))` 让普通模式落回 `.tab` 的通用 12 栏网格
    （`.settings` 此时已经是 `.col-12`，天然占满整行，专家模式不受影响）。 */
-/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页的两列断点降到容器宽 ≥900（其余页维持 1100，
-   见下面两块）——出厂 1000×700 主窗（侧栏 196 之后内容区约 804px）仍够不到，但常见的
-   900+ 宽窗口（含用户随手拉宽到 1000 出头）已经能用两列，不必再等到 1100/1280。 */
-@container (min-width: 900px) {
+/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页的两列断点降到容器宽 ≥780（其余页维持 1100，
+   见下面两块）。2026-09-24 用户拍板由 900 再降到 780：出厂 1000×700 主窗侧栏 196 之后内容区
+   约 804px，减去 10px 滚动条仍有 794，开箱即是两列，不必先拉宽窗口。
+   780 宽时各栏的最窄值（.tab 左右内边距 28、列距 16）：卡组 7/5 ≈ 416 / 293，竞技场 8/4 ≈
+   477 / 231，设置页 168 导航 + 正文 ≈ 540——窄栏里的定宽件已按此放开（竞技场职业榜细条、
+   设置行说明另起一行，见各自规则）。 */
+@container (min-width: 780px) {
   #tab-settings:not(:has(.settings-nav.hidden)) {
     grid-template-columns: 168px minmax(0, 1fr);
   }
@@ -121,8 +124,8 @@ nav {
 }
 
 /* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7）。
-   卡组 / 竞技场 / 设置三页断点已降到 900（单列折叠在下一块，阈值 899），
-   这里排除它们，避免两条规则在 900–1099 区间打架。 */
+   卡组 / 竞技场 / 设置三页断点已降到 780（单列折叠在下一块，阈值 779），
+   这里排除它们，避免两条规则在 780–1099 区间打架。 */
 @container (max-width: 1099px) {
   .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
   .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-5,
@@ -136,8 +139,8 @@ nav {
   }
 }
 
-/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页各自的单列折叠，断点降到 899（其余页仍用上面的 1099）。 */
-@container (max-width: 899px) {
+/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页各自的单列折叠，断点降到 779（其余页仍用上面的 1099）。 */
+@container (max-width: 779px) {
   #tab-deck > .col-7,
   #tab-deck > .col-5,
   #tab-arena > .col-8,
@@ -165,6 +168,23 @@ nav {
 
   #tab-settings > .settings-nav .nav-btn {
     width: auto;
+  }
+}
+
+/* D2-30（780 口径）：容器 ≤1099 时设置页正文只剩约 500–820px（780–1099 两列时再减 168 导航）。
+   设置行是「不折行的标签 + 说明（flex:1、min-width:0）+ 控件」一排：说明夹在标签与 240px 下拉
+   之间只分到几十像素——英文「Battlegrounds time window」那行 84 字的说明会被挤成约 30px 宽、
+   十几行高的竖条。窄宽下允许换行：说明另起一行占满整行，标签过长时控件也整体落到下一行，
+   而不是顶出卡片。列式行（.row.col：地址 / 令牌类，本就竖排）不动。 */
+@container (max-width: 1099px) {
+  #tab-settings .setting-row:not(.col) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  #tab-settings .setting-row:not(.col) > .hnt {
+    order: 1;
+    flex-basis: 100%;
   }
 }
 
@@ -2457,10 +2477,12 @@ tr.match-detail-row td {
 }
 
 .arena-ladder-name {
-  flex: 1;
+  /* 按内容宽参与收缩（原 flex:1 的基准是 0：窄栏里细条先吃满 100px，职业名一个字都分不到） */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .arena-ladder-wr {
@@ -2468,9 +2490,12 @@ tr.match-detail-row td {
   font-size: 12px;
 }
 
+/* 细条宽 100px 是上限：竞技场两列断点降到 780 后右栏最窄约 231px（卡内约 200），名次 16 + 职业
+   tile 20 + 胜率 + 4 个 8px 间距 + 100px 细条已经超出，职业名被挤成 0 宽。细条按 3 倍权重先让、
+   最窄 32px，把位置留给职业名（D2-30 · 780 口径）。 */
 .arena-ladder-track {
-  flex: none;
-  width: 100px;
+  flex: 0 3 100px;
+  min-width: 32px;
 }
 
 .arena-ladder-fill {

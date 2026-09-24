@@ -202,50 +202,99 @@ test('窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库
   const query = containerBlock(main, '(max-width: 1099px)');
   assert.ok(query, 'main.css 缺窄屏容器查询');
   assert.match(query, /\.is-sticky\s*\{\s*position:\s*static/, '窄屏未取消粘顶');
-  // D2-30 #1+#8：卡组 / 竞技场 / 设置三页断点降到 900，此处必须排除它们，
-  // 否则两条规则会在 900–1099 区间同时命中、打架
+  // D2-30 #1+#8：卡组 / 竞技场 / 设置三页断点降到 780，此处必须排除它们，
+  // 否则两条规则会在 780–1099 区间同时命中、打架
   for (const id of ['#tab-deck', '#tab-arena', '#tab-settings'])
     assert.match(
       query,
       new RegExp(`:not\\(${id}\\)`),
-      `1099px 断点必须排除 ${id}——它已降到 900（D2-30 #1+#8）`,
+      `1099px 断点必须排除 ${id}——它已降到 780（D2-30 #1+#8）`,
     );
 });
 
-test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 900，设置页单列改横排的规则挪到同一断点', () => {
+test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 780（出厂 1000×700 即两列），设置页单列改横排的规则挪到同一断点', () => {
   const main = read('src/renderer/styles/main.css');
-  // ≥900 两列网格（原 ≥1100）
-  const wideBlock = containerBlock(main, '(min-width: 900px)');
-  assert.ok(wideBlock, 'main.css 缺 D2-30 的 ≥900 两列网格断点');
+  // 用户 2026-09-24 拍板 900 → 780：旧阈值不得残留成真规则
+  for (const stale of ['(min-width: 900px)', '(max-width: 899px)'])
+    assert.equal(containerBlock(main, stale), '', `D2-30 旧断点 ${stale} 还在`);
+
+  // ≥780 两列网格（原 ≥1100，r5 先降到 900）
+  const wideBlock = containerBlock(main, '(min-width: 780px)');
+  assert.ok(wideBlock, 'main.css 缺 D2-30 的 ≥780 两列网格断点');
   for (const sel of [
     '#tab-settings:not(:has(.settings-nav.hidden))',
     '#tab-settings:not(:has(.settings-nav.hidden)) > .settings-nav',
     '#tab-settings:not(:has(.settings-nav.hidden)) > .settings',
   ])
-    assert.ok(wideBlock.includes(sel), `D2-30：≥900 断点缺 ${sel}`);
+    assert.ok(wideBlock.includes(sel), `D2-30：≥780 断点缺 ${sel}`);
+  // 正文列必须能压到内容宽以下（minmax(0, 1fr)），否则 780 宽时长行把导航挤扁 / 顶出横向滚动
+  assert.match(
+    wideBlock,
+    /grid-template-columns:\s*168px minmax\(0, 1fr\)/,
+    'D2-30：设置页两列的正文列必须是 minmax(0, 1fr)',
+  );
 
-  // ≤899 单列折叠 + 设置页横排导航（原挂在 ≤1099，现降到 899）
-  const narrowBlock = containerBlock(main, '(max-width: 899px)');
-  assert.ok(narrowBlock, 'main.css 缺 D2-30 的 ≤899 单列折叠断点');
-  for (const sel of ['#tab-deck > .col-7', '#tab-arena > .col-8', '#tab-settings > .col-8'])
-    assert.ok(narrowBlock.includes(sel), `D2-30：≤899 断点缺 ${sel}`);
+  // ≤779 单列折叠 + 设置页横排导航（原挂在 ≤1099）
+  const narrowBlock = containerBlock(main, '(max-width: 779px)');
+  assert.ok(narrowBlock, 'main.css 缺 D2-30 的 ≤779 单列折叠断点');
+  for (const sel of [
+    '#tab-deck > .col-7',
+    '#tab-deck > .col-5',
+    '#tab-arena > .col-8',
+    '#tab-arena > .col-4',
+    '#tab-settings > .col-8',
+    '#tab-settings > .col-4',
+  ])
+    assert.ok(narrowBlock.includes(sel), `D2-30：≤779 断点缺 ${sel}`);
   assert.match(
     narrowBlock,
     /#tab-deck > \.is-sticky,\s*\n\s*#tab-arena > \.is-sticky,\s*\n\s*#tab-settings > \.is-sticky\s*\{\s*position:\s*static/,
-    'D2-30：≤899 断点未取消这三页的粘顶',
+    'D2-30：≤779 断点未取消这三页的粘顶',
   );
   // 单列后左栏竖着摆会在正文上方白占一屏三分之一；.nav-btn 基础规则是 width:100%，
   // 横排时必须一并放开，否则 flex-wrap 每行只放得下一枚
   assert.match(
     narrowBlock,
     /#tab-settings > \.settings-nav\b[\s\S]*?flex-direction:\s*row/,
-    'D2-30：≤899 断点里设置页左栏未改横排',
+    'D2-30：≤779 断点里设置页左栏未改横排',
   );
   assert.match(
     narrowBlock,
     /#tab-settings > \.settings-nav \.nav-btn\b[\s\S]*?width:\s*auto/,
     'D2-30：横排未放开按钮宽度',
   );
+});
+
+test('D2-30（780 口径）：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜细条可让位', () => {
+  const main = read('src/renderer/styles/main.css');
+  // 设置页正文 ≤1099 时只剩约 500–820px：说明（flex:1、min-width:0）夹在不折行标签与 240px 下拉
+  // 之间会被挤成几十像素宽的竖条，必须允许换行、说明占满整行；列式行本就竖排，不在此列
+  const wrapAt = main.search(
+    /^@container \(max-width: 1099px\) \{\n\s*#tab-settings \.setting-row/m,
+  );
+  assert.ok(wrapAt > 0, 'main.css 缺设置行 ≤1099 换行规则');
+  const wrapBlock = main.slice(wrapAt, main.indexOf('\n}\n', wrapAt));
+  assert.match(
+    wrapBlock,
+    /#tab-settings \.setting-row:not\(\.col\)\s*\{[^}]*flex-wrap:\s*wrap/,
+    '设置行窄宽下未允许换行',
+  );
+  assert.match(
+    wrapBlock,
+    /#tab-settings \.setting-row:not\(\.col\) > \.hnt\s*\{[^}]*flex-basis:\s*100%/,
+    '设置行说明窄宽下未另起一行',
+  );
+
+  // 竞技场右栏 780 时约 231px（卡内约 200）：名次 16 + tile 20 + 胜率 + 间距 + 定宽 100 的细条已超出
+  const rule = (sel: string): string => {
+    const at = main.indexOf(`\n${sel} {`);
+    assert.ok(at >= 0, `main.css 缺 ${sel}`);
+    return main.slice(at, main.indexOf('}', at));
+  };
+  const track = rule('.arena-ladder-track');
+  assert.doesNotMatch(track, /flex:\s*none|(?<!-)width:\s*100px/, '职业榜细条仍是不可收缩的 100px');
+  assert.match(track, /min-width:\s*\d+px/, '职业榜细条收缩要有下限');
+  assert.match(rule('.arena-ladder-name'), /flex:\s*1 1 auto/, '职业名要按内容宽参与收缩');
 });
 
 test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则取消规则够不着它', () => {
