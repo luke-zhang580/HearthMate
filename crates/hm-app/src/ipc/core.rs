@@ -475,6 +475,8 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             ctx.with(|c| c.i18n = loaded);
             // 托盘文案要重建（菜单是不可变模板）
             crate::tray::sync_tray_menu(app);
+            // 独立面板窗的标题只在建窗时取一次：任务栏 / Alt+Tab 跟着换语言（IR2-J-15）
+            crate::windows::retitle_extra_panels(app);
             crate::app::broadcast(app);
             // 卡库按新语言重载（TS `applyLanguageToCards`）：出网的那一半放后台，
             // 拉完推一份新快照给 Tracker（卡名随语言变）并再试一轮待绑定的竞技场开局码。

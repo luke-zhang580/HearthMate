@@ -582,6 +582,36 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     Ok(())
 }
 
+/// 四个独立面板窗当前语言的标题（设置键 → 字典，缺失回落内置中文）。
+pub(crate) fn extra_panel_titles(ctx: &AppContext) -> Vec<(ExtraPanel, String)> {
+    ctx.with(|c| {
+        EXTRA_PANELS
+            .iter()
+            .map(|p| (*p, c.i18n.t(p.title_key(), p.title_fallback()).to_string()))
+            .collect()
+    })
+}
+
+/// 切换界面语言后，把存活的独立面板窗标题换成新语言（IR2-J-15）：标题只在建窗时取一次，
+/// 面板 `skip_taskbar(false)`，任务栏与 Alt+Tab 里一直是旧语言，直到关掉重开或重启。
+/// 返回改了几扇（设标题失败的只记日志）。
+pub fn retitle_extra_panels<R: tauri::Runtime>(app: &AppHandle<R>) -> usize {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return 0;
+    };
+    let mut done = 0;
+    for (panel, title) in extra_panel_titles(&ctx) {
+        let Some(win) = app.get_webview_window(panel.label()) else {
+            continue;
+        };
+        match win.set_title(&title) {
+            Ok(()) => done += 1,
+            Err(e) => tracing::warn!("[windows] 面板 {} 换标题失败：{e}", panel.label()),
+        }
+    }
+    done
+}
+
 /// 悬浮层 / 独立面板收到关闭请求（`CloseRequested`：Alt+F4、任务栏「关闭窗口」、外部 `WM_CLOSE`）
 /// 时怎么办（IR2-J-02）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1292,6 +1322,52 @@ mod tests {
             close.contains("CloseRequestPlan::Prevent => api.prevent_close()"),
             "悬浮层的关闭请求没有拦下：Alt+F4 会销毁悬浮层（IR2-J-02）"
         );
+    }
+
+    /// IR2-J-15：切换界面语言后，存活的独立面板窗逐个换成新语言的标题；没开的面板不动。
+    /// MockRuntime 的 `set_title` / `title` 是空实现，标题内容在 `extra_panel_titles` 上断言，
+    /// 「对每扇存活面板都设了」由返回的扇数断言；`ApplyLanguage` 的接线在源码上钉住。
+    #[test]
+    fn language_switch_retitles_live_panel_windows() {
+        use tauri::Manager as _;
+        let (app, dir) =
+            crate::test_support::mock_app_with_ctx(&["main", "panel-deck", "panel-bg"]);
+        let locales = dir.path().join("locales-j15");
+        std::fs::create_dir_all(&locales).expect("建字典目录");
+        std::fs::write(
+            locales.join("en-US.json"),
+            r#"{"win.extraDeckTitle":"HearthMate — Deck","win.extraBgTitle":"HearthMate — Battlegrounds"}"#,
+        )
+        .expect("写字典");
+        let ctx = app.state::<crate::context::AppContext>();
+        let before = super::extra_panel_titles(&ctx);
+        ctx.with(|c| c.i18n = crate::context::I18n::read(&locales, "en-US"));
+        let after = super::extra_panel_titles(&ctx);
+        let title = |v: &[(ExtraPanel, String)], p: ExtraPanel| {
+            v.iter()
+                .find(|(q, _)| *q == p)
+                .map(|(_, t)| t.clone())
+                .expect("四个面板都有标题")
+        };
+        assert_ne!(title(&before, ExtraPanel::Deck), "HearthMate — Deck");
+        assert_eq!(title(&after, ExtraPanel::Deck), "HearthMate — Deck");
+        assert_eq!(title(&after, ExtraPanel::Bg), "HearthMate — Battlegrounds");
+        assert_eq!(
+            super::retitle_extra_panels(app.handle()),
+            2,
+            "两扇存活的面板都换标题，没开的不算"
+        );
+        let core = include_str!("ipc/core.rs");
+        let apply = core
+            .split("SideEffect::ApplyLanguage(lang) => {")
+            .nth(1)
+            .and_then(|s| s.split("SideEffect::ClickThroughLocked").next())
+            .expect("ApplyLanguage 分支");
+        let swap = apply.find("c.i18n = loaded").expect("换字典");
+        let retitle = apply
+            .find("crate::windows::retitle_extra_panels(app)")
+            .expect("切语言没有给独立面板换标题（IR2-J-15）");
+        assert!(swap < retitle, "先换字典再换标题");
     }
 
     /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；
