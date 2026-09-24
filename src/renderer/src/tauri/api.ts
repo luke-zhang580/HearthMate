@@ -10,7 +10,7 @@
  * 与原 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
- *    （`rename_all` 改的是参数名），所以 62 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （`rename_all` 改的是参数名），所以 63 条 kebab-case 通道名在这里统一做 `-`→`_`
  *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
  * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
@@ -135,7 +135,7 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 62 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
+ * 63 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
  * `hm-app::ipc` 的通道登记（`src/test/tauriBridge.test.ts` 按对拍向量 `ipcArgNames` 逐条比对；TS 时代的对照面是
  * `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。数组下标 i 即第 i 个位置参数的名字。
  *
@@ -208,6 +208,8 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   // WP-4E / F1-10：战绩回放（本机片段重放）与环境卡组（云统计开关下）
   'get-match-replay': ['key'],
   'get-meta-decks': ['query'],
+  // IR2-C-06：悬浮层工具条「下一套卡组」（宿主唯一实现，与热键同走）
+  'deck-lib-next': [],
 };
 
 /**
@@ -709,9 +711,10 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
 }
 
 /**
- * 悬浮层 / 独立面板窗口的最小暴露面（15 个成员：`archive/electron-ts:src/main/preload-overlay.ts`
+ * 悬浮层 / 独立面板窗口的最小暴露面（16 个成员：`archive/electron-ts:src/main/preload-overlay.ts`
  * 的 15 个，减去 D-5 删掉的 `simulateBgBattle`，加上 WP-3A 的 `onOverlayPeek`——锁定态 Alt
- * 临时交互是 Tauri 宿主独有的，Electron 靠 `forward:true` 转发鼠标，不需要这条推送）。
+ * 临时交互是 Tauri 宿主独有的，Electron 靠 `forward:true` 转发鼠标，不需要这条推送——与 IR2-C-06 的
+ * `deckLibNext`：工具条「下一套卡组」交给宿主，与热键同一份实现）。
  * 特权 API（文件对话框 / 导出 / 备份 / 卡组库写 / 剪贴板订阅）一概不在此面上——
  * Rust 侧还会按窗口 label 再拒一次（`ipc/mod.rs` 的 `role_of` / `OVERLAY_WINDOWS`），构成纵深。
  */
@@ -764,5 +767,7 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     toggleSecret: (cardId) => call('toggle-secret', cardId),
     deckLibList: () => call('deck-lib-list'),
     importDeck: (text) => call('import-deck', text),
+    // IR2-C-06：「下一套」在宿主定位与导入（热键同一个函数），渲染层不再自己在卡组库里找下一套
+    deckLibNext: () => call('deck-lib-next'),
   };
 }

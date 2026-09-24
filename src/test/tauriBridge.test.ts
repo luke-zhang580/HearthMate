@@ -334,7 +334,7 @@ for (const which of ['main', 'overlay'] as const) {
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 
-test('暴露面：主窗 ≥61 个成员、悬浮层恰好 15 个成员，特权面不下发悬浮层', async () => {
+test('暴露面：主窗 ≥61 个成员、悬浮层恰好 16 个成员，特权面不下发悬浮层', async () => {
   const mod = await loadApi();
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
@@ -350,10 +350,14 @@ test('暴露面：主窗 ≥61 个成员、悬浮层恰好 15 个成员，特权
   assert.equal(main.includes('overlaySetIgnore'), false, 'overlaySetIgnore 不得出现在主窗暴露面');
   assert.ok(overlay.includes('overlaySetIgnore'));
   // 14 个与归档 preload-overlay.ts 同名（D-5 删了 simulateBgBattle）+ WP-3A 的 onOverlayPeek（锁定态 Alt 临时交互，D-12）
+  // + IR2-C-06 的 deckLibNext（工具条「下一套卡组」改走宿主，与热键同一份实现；宿主 ACL 只放行悬浮层 /
+  // 独立面板，不是特权面）。
   // 悬浮层维持等值：这是安全边界（特权命令绝不能多下发到这个角色），比合并冲突更值得较真，
   // 且这个面远比主窗稳定，历史上几乎不受其它包并行开发影响。
-  assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
+  assert.equal(overlay.length, 16, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
   assert.ok(overlay.includes('onOverlayPeek'));
+  assert.ok(overlay.includes('deckLibNext'));
+  assert.equal(main.includes('deckLibNext'), false, '「下一套卡组」只有悬浮层工具条的入口');
   assert.equal(main.includes('onOverlayPeek'), false, 'Alt 临时交互只推给悬浮层');
   for (const privileged of [
     'exportMatchesCsv',

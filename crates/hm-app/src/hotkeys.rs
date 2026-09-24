@@ -334,27 +334,18 @@ fn run_hotkey(app: &AppHandle, payload: Option<OverlayHotkeyPayload>) -> Result<
     Ok(())
 }
 
-/// 切换到卡组库里的下一套（O5）；库为空时什么也不做。
+/// 切换到卡组库里的下一套（O5）：与悬浮层工具条的 `deck-lib-next` 同走
+/// [`crate::ipc::deck::switch_to_next_deck`]（IR2-C-06，「下一套卡组」只剩宿主这一份实现）；
+/// 库为空 / 库里没有别的牌表时什么也不做。
 fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    // 卡组码取自卡组库（锁外：DeckLibrary 的读会碰磁盘缓存）；「当前是哪套 → 换下一套」在同一次
-    // 引擎持锁内（S5：不进 `Ctx`）
-    let codes: Vec<String> = ctx
-        .stores()
-        .with_deck_lib(|lib| lib.list().into_iter().map(|d| d.code).collect());
-    let err = ctx
-        .engine()
-        .with(|e| {
-            let code = policy::next_deck_code(&codes, e.deck_code().as_deref())?;
-            e.import_deck(&code)
-        })
-        .flatten();
-    if let Some(e) = err {
+    if let crate::ipc::deck::NextDeckOutcome::Failed(e) =
+        crate::ipc::deck::switch_to_next_deck(app, &ctx)
+    {
         return Err(e);
     }
-    crate::app::broadcast(app);
     Ok(())
 }
 

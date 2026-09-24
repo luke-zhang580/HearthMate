@@ -1083,6 +1083,10 @@ export const CONTRACT_VECTORS = {
       [
         "query"
       ]
+    ],
+    [
+      "deck-lib-next",
+      []
     ]
   ],
   "contractTypeNames": [

@@ -876,25 +876,34 @@ pub fn update_check_should_schedule(check_updates: bool, already_scheduled: bool
     check_updates && !already_scheduled
 }
 
-/// 卡组库里的下一套：当前不在库里（或库为空）时回到第一套（TS `nextDeckCode`）。
+/// 卡组库里的下一套（「下一套卡组」的**唯一**实现：热键与悬浮层工具条都经宿主走到这里，IR2-C-06）。
 ///
-/// 当前卡组按**牌表指纹**在库里定位（IR-G-04，与渲染层 `shared/overlay.nextDeckIndex` 同口径）：
-/// 同一副牌的另一种写法（游戏收藏复制的官方码、旧码缺尾 0x00、多 owner 备牌排序）文本不同，
-/// 按文本比较会认不出、回到第一套。
+/// - 库为空 → `None`；当前卡组不在库里（手动粘贴的临时牌表、竞技场套牌）→ 库里第一套。
+/// - 当前卡组先按码文本、认不出再按**牌表指纹**在库里定位（IR-G-04：同一副牌的另一种写法——游戏收藏
+///   复制的官方码、旧码缺尾 0x00、多 owner 备牌排序——文本不同，按文本比较会认不出、回到第一套）。
+/// - 从当前位置往后（到底回绕）找第一套**牌表与当前不同**的：库里同一牌表存了多份（连点两次「保存
+///   当前卡组」即得同码两份；游戏码与组卡器码各存一份即同牌表两份）时，旧实现「下一套」恰好是另一份
+///   同牌表、导入后什么都没变，原地打转、永远到不了真正的下一套（IR2-C-06）。
+/// - 库里每一套都与当前同牌表（只存了这一套，或存了它的几份）→ `None`：没有可换的。
 #[must_use]
 pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<String> {
-    if decks.is_empty() {
-        return None;
-    }
-    let idx = current_code
-        .and_then(|c| {
-            decks.iter().position(|d| {
-                hm_core::deckstring::matches_share_deck_list(Some(d.as_str()), Some(c))
-            })
-        })
-        .map_or(0, |i| (i + 1) % decks.len());
-    // findIndex 找不到时 TS 得到 -1，(-1+1)%n = 0 → 第一套
-    decks.get(idx).cloned()
+    let first = decks.first()?;
+    let Some(current) = current_code.filter(|c| !c.is_empty()) else {
+        return Some(first.clone());
+    };
+    let same_list =
+        |d: &String| hm_core::deckstring::matches_share_deck_list(Some(d.as_str()), Some(current));
+    let Some(at) = decks
+        .iter()
+        .position(|d| d == current)
+        .or_else(|| decks.iter().position(same_list))
+    else {
+        return Some(first.clone());
+    };
+    (1..decks.len())
+        .map(|step| &decks[(at + step) % decks.len()])
+        .find(|d| !same_list(d))
+        .cloned()
 }
 
 /* ───────────────────────────── 独立面板 ───────────────────────────── */
@@ -2433,7 +2442,71 @@ mod tests {
         assert_eq!(next_deck_code(&decks, Some("c")).as_deref(), Some("a"));
         assert_eq!(next_deck_code(&decks, Some("zz")).as_deref(), Some("a"));
         assert_eq!(next_deck_code(&decks, None).as_deref(), Some("a"));
+        assert_eq!(next_deck_code(&decks, Some("")).as_deref(), Some("a"));
         assert_eq!(next_deck_code(&[], Some("a")), None);
+    }
+
+    /// IR2-C-06：卡组库里同一牌表存了多份时，「下一套」前进到真正的下一套，不在两份之间原地打转。
+    ///
+    /// 审阅复现的两组输入：`[a, b, c]` 里 a、b 同牌表不同写法（游戏收藏码 vs 组卡器码），当前 = b——
+    /// 旧实现单遍按「文本或指纹相同」取首个，在 a 处命中 → 下一套 = b → 导入 b 无变化，永远到不了 c；
+    /// `[x, x, c]` 两份文本完全相同（连点两次「保存当前卡组」），当前 = x——旧实现在第一份命中 → 下一套 =
+    /// 第二份 → 同码导入无变化。两组都应得 c。热键（`hotkeys::switch_to_next_deck`）与工具条
+    ///（`deck-lib-next`）都走这一个函数，渲染层不再有自己的一份。
+    #[test]
+    fn next_deck_code_skips_copies_of_the_current_deck_list() {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        // a / b：同英雄、同三张单卡，卡牌写入顺序不同（同牌表、不同文本）；c / d：各差一张
+        let a = b64(&[0, 1, 1, 1, 7, 3, 9, 10, 11, 0, 0, 0]);
+        let b = b64(&[0, 1, 1, 1, 7, 3, 11, 10, 9, 0, 0, 0]);
+        let c = b64(&[0, 1, 1, 1, 7, 3, 9, 10, 12, 0, 0, 0]);
+        let d = b64(&[0, 1, 1, 1, 7, 3, 9, 10, 13, 0, 0, 0]);
+        assert_ne!(a, b, "夹具：同牌表、不同写法");
+        assert!(hm_core::deckstring::matches_share_deck_list(
+            Some(a.as_str()),
+            Some(b.as_str())
+        ));
+        assert!(!hm_core::deckstring::matches_share_deck_list(
+            Some(a.as_str()),
+            Some(c.as_str())
+        ));
+
+        // ① 同牌表不同写法：当前 = b（库里第 2 份）→ c
+        let lib = vec![a.clone(), b.clone(), c.clone()];
+        assert_eq!(next_deck_code(&lib, Some(b.as_str())), Some(c.clone()));
+        // 当前 = a（第 1 份）同样跳过 b → c；从 c 回绕到 a（同牌表的两份只算一套）
+        assert_eq!(next_deck_code(&lib, Some(a.as_str())), Some(c.clone()));
+        assert_eq!(next_deck_code(&lib, Some(c.as_str())), Some(a.clone()));
+
+        // ② 同码两份：当前 = x → c
+        let x = a.clone();
+        let lib = vec![x.clone(), x.clone(), c.clone()];
+        assert_eq!(next_deck_code(&lib, Some(x.as_str())), Some(c.clone()));
+        // 两份在尾部时回绕跳过：[c, x, x]，当前 = x → c
+        let lib = vec![c.clone(), x.clone(), x.clone()];
+        assert_eq!(next_deck_code(&lib, Some(x.as_str())), Some(c.clone()));
+
+        // 多套里夹着副本：[a, c, b, d]，当前 = b（a 的另一种写法）→ 下一套 d；当前 = d → 回绕到 a
+        let lib = vec![a.clone(), c.clone(), b.clone(), d.clone()];
+        assert_eq!(next_deck_code(&lib, Some(b.as_str())), Some(d.clone()));
+        assert_eq!(next_deck_code(&lib, Some(d.as_str())), Some(a.clone()));
+        assert_eq!(next_deck_code(&lib, Some(c.as_str())), Some(b.clone()));
+
+        // 库里只有当前这一套（或它的几份）：没有可换的，不假装换成功
+        assert_eq!(
+            next_deck_code(std::slice::from_ref(&a), Some(a.as_str())),
+            None
+        );
+        assert_eq!(
+            next_deck_code(&[a.clone(), b.clone()], Some(b.as_str())),
+            None
+        );
+        // 当前不在库里：库里第一套（哪怕库里全是同一牌表的副本）
+        assert_eq!(
+            next_deck_code(&[a.clone(), b.clone()], Some(c.as_str())),
+            Some(a.clone())
+        );
     }
 
     #[test]

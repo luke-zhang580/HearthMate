@@ -489,4 +489,9 @@ interface OverlayApi {
   deckLibList(): Promise<SavedDeck[]>;
   /** 悬浮层内切换卡组：换上指定一套（入参仍由主进程 parseDeckText 校验） */
   importDeck(text: string): Promise<IpcResult>;
+  /**
+   * 悬浮层内切换卡组：换上卡组库的下一套（宿主 `deck-lib-next`，与「下一套卡组」热键同一份实现，
+   * IR2-C-06）。失败信封：库为空 `empty`、库里只有与当前同牌表的卡组 `noOther`、导入失败的错误码
+   */
+  deckLibNext(): Promise<IpcResult>;
 }
