@@ -12,7 +12,7 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use hm_core::types::GraveKind;
+use hm_core::types::{BgHpCurvePointVM, BgOfferKind, GraveKind, MatchBgOfferPick};
 
 /* ─────────────── 替身 ─────────────── */
 
@@ -633,4 +633,66 @@ fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
         !t.cs.active_secrets.contains_key(&51),
         "快照里没有的奥秘不留幽灵"
     );
+}
+
+/* ─────────────── IR2-I-03：战棋局离场后重连保留战棋会话 ─────────────── */
+
+fn bg_meta() -> PowerEvent {
+    PowerEvent::GameMeta {
+        build_number: None,
+        game_type: Some("GT_BATTLEGROUNDS".into()),
+        format_type: None,
+        scenario_id: None,
+    }
+}
+
+/// IR2-I-03：战棋局「断线先回主界面再重连」——整份战棋会话随快照回来（饰品 / 黑暗赠礼选择、
+/// 血线、英雄候选、各英雄的历史阵容与升本记录），战绩的 `bgOfferPicks` 不只剩重连后的部分。
+#[test]
+fn ir2_i_03_battlegrounds_reconnect_after_leave_keeps_the_session() {
+    let mut t = Tracker::new(Box::new(MapCardsDb::default()))
+        .with_bg(Box::new(hm_core::bg::BgOps::new()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(&mut t, &[game_start(None), bg_meta(), local_player()]);
+    assert!(t.bg.bg_mode, "前置：战棋局");
+    t.bg.bg_offer_picks.push(MatchBgOfferPick {
+        kind: BgOfferKind::Trinket,
+        offered: vec!["T1".into(), "T2".into()],
+        chosen: "T1".into(),
+    });
+    t.bg.bg_hp_curve.push(BgHpCurvePointVM {
+        turn: 4,
+        mine: 30,
+        opp: Some(25),
+    });
+    t.bg.bg_hero_picks.insert(90, "TB_BaconShop_HERO_01".into());
+    let curve = t.bg.bg_hp_curve.clone();
+
+    t.on_scene(Some("HUB".into()));
+    assert!(t.bg.bg_offer_picks.is_empty(), "前置：离场即清场");
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(&mut t, &[game_start(Some(true)), bg_meta(), local_player()]);
+    assert!(t.cs.game.in_game);
+    assert_eq!(t.bg.bg_offer_picks.len(), 1, "断线前的饰品选择随快照回来");
+    assert_eq!(t.bg.bg_hp_curve, curve, "血线保留断线前各点");
+    assert_eq!(
+        t.bg.bg_hero_picks.get(&90).map(String::as_str),
+        Some("TB_BaconShop_HERO_01")
+    );
+}
+
+/// IR2-I-03 的反面：离场后开的是新局（不是重连），战棋会话不继承。
+#[test]
+fn ir2_i_03_new_game_after_leave_does_not_inherit_the_session() {
+    let mut t = Tracker::new(Box::new(MapCardsDb::default()))
+        .with_bg(Box::new(hm_core::bg::BgOps::new()))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(&mut t, &[game_start(None), bg_meta(), local_player()]);
+    t.bg.bg_offer_picks.push(MatchBgOfferPick::default());
+    t.on_scene(Some("HUB".into()));
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(&mut t, &[game_start(None), bg_meta(), local_player()]);
+    assert!(t.bg.bg_offer_picks.is_empty(), "新局不吸入上一局的快照");
 }

@@ -26,7 +26,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::session::ConstructedSession;
+use super::session::{BgSession, ConstructedSession};
 
 /// 重连快照的会话 / 时间印记（T-03）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -73,6 +73,11 @@ pub struct ReconnectSnapshot {
     /// 只用来认出「断线期间从牌库抽到」的牌（重放成 `CREATED→HAND`，牌库侧的扣账等不到），
     /// 且只在卡组组命中时启用（否则牌库扣账本来就对不上）。
     pub my_hand_entities: IndexSet<i64>,
+    /// 断线前的整份战棋会话（IR2-I-03；只在战棋局由 Tracker 补填）。离场时 `reset_bg` 会把它整份
+    /// 换新：各对手的历史阵容 / 升本记录、血线、英雄候选、饰品与黑暗赠礼选择都在这里，全量实体快照
+    /// 只重建得出「此刻」的血量 / 名次 / 酒馆等级与场面。恢复后与客户端内重连同一口径（L2：模型
+    /// 原样保留，快照重放在它上面走一遍）。
+    pub bg: Option<BgSession>,
 }
 
 /// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
@@ -418,6 +423,8 @@ pub fn capture_reconnect_snapshot(
         game_start_wall: 0,
         my_turn: cs.game.my_turn,
         my_hand_entities: cs.my_hand.keys().copied().collect(),
+        // 战棋会话不在 ConstructedSession 上，由 Tracker 补填
+        bg: None,
     }
 }
 

@@ -664,6 +664,8 @@ impl Tracker {
         snapshot.match_source_key = self.cs.match_source_key.clone();
         snapshot.game_start_log_ts = self.game_start_log_ts;
         snapshot.game_start_wall = self.game_start_wall;
+        // 战棋局连整份战棋会话一起存（IR2-I-03）：离场清场的 reset_bg 会把它整份换新
+        snapshot.bg = self.bg.bg_mode.then(|| self.bg.clone());
         self.reconnect_snapshot = Some(snapshot);
     }
 
@@ -938,6 +940,10 @@ impl Tracker {
             .and_then(|s| (s.game_start_wall > 0).then_some(s.game_start_wall));
         // 一份快照三张白名单
         if let Some(snapshot) = snapshot {
+            // 战棋会话整份还原（IR2-I-03）：之后与客户端内重连同一口径，快照重放在它上面走一遍
+            if let Some(bg) = &snapshot.bg {
+                self.bg = bg.clone();
+            }
             let active_code = self.active_code.clone();
             let deck_restore = reconnect::restore_reconnect_snapshot(
                 &mut self.cs,
