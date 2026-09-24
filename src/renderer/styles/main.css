@@ -850,7 +850,11 @@ td.loss {
   font-weight: 700;
 }
 
+/* 模式（2）与结果（5）列也不折行：出厂 1000×700 英文下「Place #8」「Underground Arena」折成两行，
+   战棋 / 地下竞技场行 48px、其余 36px，行高参差（IR2-E-24）。两列都是短词组，整表仍放得下 */
 #matches-table td:nth-child(1),
+#matches-table td:nth-child(2),
+#matches-table td:nth-child(5),
 #matches-table td:nth-child(6),
 #matches-table td:nth-child(7) {
   white-space: nowrap;
@@ -2179,6 +2183,19 @@ tr.match-detail-row td {
   min-width: 0;
   font: 400 12px/1.4 var(--hm-font);
   color: var(--hm-text-2);
+}
+
+/* 战绩页页顶的读取失败横幅（IR2-E-08）：.banner 本是窗顶通栏，这里落在页栅格里，补一圈边与圆角 */
+#matches-load-error {
+  border: 1px solid var(--st-line);
+  border-radius: var(--hm-radius-md);
+}
+
+/* 筛选栏末尾的两颗按钮编成一组，放不下时整组换行（IR2-E-24） */
+.fb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 战绩筛选栏的「小标题 + 控件」一格（.filter-bar 里横排，窄屏跟着换行） */

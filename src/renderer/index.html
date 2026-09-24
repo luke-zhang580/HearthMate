@@ -2907,6 +2907,16 @@
             <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
             ><span data-i18n="stats.activeScopeHint"></span>
           </p>
+          <!-- 首页拉取失败且手上没有记录（IR2-E-08）：错误与「重试」放在页顶，不再只在页底的战绩卡里；
+               与下方「无对局」长得一样的四格「—」指标此时整行收起 -->
+          <div id="matches-load-error" class="banner err col-12 hidden" role="alert">
+            <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg
+            ><span class="txt" data-i18n="matches.empty.loadFailed"></span>
+            <button type="button" id="btn-matches-load-retry" class="btn secondary">
+              <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+              ><span data-i18n="act.retry"></span>
+            </button>
+          </div>
           <div class="card col-12">
             <div class="filter-bar matches-filters">
               <label class="fb-field">
@@ -2930,14 +2940,17 @@
                   <option value="TIED" data-i18n="matches.filter.tied"></option>
                 </select>
               </label>
-              <button type="button" id="btn-filter-more" class="btn secondary">
-                <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg
-                ><span data-i18n="matches.filterMore"></span>
-              </button>
-              <button type="button" id="btn-filter-clear" class="btn ghost">
-                <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
-                ><span data-i18n="matches.clearFilters"></span>
-              </button>
+              <!-- 「更多筛选」「清除筛选」一组：放不下时整组换行，不再把「清除筛选」单独甩到第二行（IR2-E-24） -->
+              <div class="fb-actions">
+                <button type="button" id="btn-filter-more" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg
+                  ><span data-i18n="matches.filterMore"></span>
+                </button>
+                <button type="button" id="btn-filter-clear" class="btn ghost">
+                  <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                  ><span data-i18n="matches.clearFilters"></span>
+                </button>
+              </div>
               <div class="filter-bar filter-bar-more hidden">
                 <label class="fb-field">
                   <span class="t-meta t-3" data-i18n="matches.filter.format"></span>
@@ -2997,7 +3010,7 @@
             </div>
             <p class="hint" data-i18n="matches.exportScope"></p>
           </div>
-          <div class="metric-row col-12">
+          <div id="matches-metrics" class="metric-row col-12">
             <div class="metric">
               <span class="label" data-i18n="matches.metric.winrate"></span>
               <div id="winrate" class="value winrate"></div>

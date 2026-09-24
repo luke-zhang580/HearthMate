@@ -327,13 +327,15 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
 
   const overview = host.$('#matches-bg-overview');
   overview.innerHTML = '';
+  // IR2-E-23：只打 Duo（单人桶 0 局）时不再先摆一行 0 / — / — / — 的单人四格，Duo 汇总自有一组
+  overview.classList.toggle('hidden', !bgGames);
   const stats: [string, string][] = [
     [t('matches.bgGames'), String(bgGames)],
     [t('matches.bgAvgPlace'), n ? avgPlace.toFixed(1) : '—'],
     [t('matches.bgTop4'), n ? `${pct(top4, n)}%` : '—'],
     [t('matches.bgTop1'), n ? `${pct(top1, n)}%` : '—'],
   ];
-  for (const [label, value] of stats) {
+  for (const [label, value] of bgGames ? stats : []) {
     const cell = document.createElement('div');
     cell.className = 'metric mini';
     const lab = document.createElement('div');

@@ -321,6 +321,15 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const rate = decided ? Math.round((w / decided) * 100) : 0;
   const shown = recs.slice(0, st.matchesDisplayLimit);
   renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length, bg: bgGames });
+  // IR2-E-08：首页拉取失败且手上没有记录——页顶出错误横幅 +「重试」（页底战绩卡里的错误空态照旧），
+  // 与「无对局」同形的四格「—」指标整行收起，首屏就读得出「读取失败」
+  const loadFailed = st.matchesLoadError && st.matchesCache.length === 0;
+  q('#matches-load-error')?.classList.toggle('hidden', !loadFailed);
+  // IR2-E-23：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）——构筑四格恒「—」、原型对阵只统计构筑，
+  // 两块都收起；战棋的场次 / 场均 / 前四 / 第一在下面的战棋统计卡（此时它就是首屏第一组指标）
+  const bgOnly = !total && bgGames > 0;
+  q('#matches-metrics')?.classList.toggle('hidden', loadFailed || bgOnly);
+  q('#matches-archetype-matrix')?.classList.toggle('hidden', bgOnly);
   renderMatchCharts(filtered, summary ?? undefined);
   // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
   renderMulliganStats(summary ?? undefined);
@@ -747,12 +756,14 @@ export function bindMatchesEvents(): void {
   };
   q('#btn-filter-clear')?.addEventListener('click', clearFilters);
   q('#btn-matches-empty-clear')?.addEventListener('click', clearFilters);
-  // 错误空态的「重试」（IR-E-14）：立即重拉，不等退避定时器
-  q('#btn-matches-empty-retry')?.addEventListener('click', () => {
+  // 错误空态的「重试」（IR-E-14）与页顶错误横幅的「重试」（IR2-E-08）：立即重拉，不等退避定时器
+  const retryNow = (): void => {
     setMatchesLoading(true);
     renderMatches();
     void maybeRefetchMatches(true);
-  });
+  };
+  q('#btn-matches-empty-retry')?.addEventListener('click', retryNow);
+  q('#btn-matches-load-retry')?.addEventListener('click', retryNow);
   syncFilterMoreLabel();
 
   bindMatchesIoButtons();
