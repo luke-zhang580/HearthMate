@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(rules.gen_pool().generated().len(), 451);
         assert_eq!(rules.gen_pool().manual().len(), 123);
         assert_eq!(rules.oracles().rules().len(), 10);
-        assert_eq!(rules.deck_affect().rules().len(), 16);
+        assert_eq!(rules.deck_affect().rules().len(), 15);
         assert_eq!(rules.special_counters().tables().len(), 50);
         assert_eq!(rules.special_counters().player_counter_tags().len(), 19);
         assert_eq!(rules.deck_model().sideboards().len(), 4);

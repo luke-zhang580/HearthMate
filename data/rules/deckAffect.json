@@ -19,7 +19,7 @@
       "affect": "costReduce",
       "source": "hand"
     },
-    "AV_109": {
+    "AV_119": {
       "affect": "costReduce",
       "source": "hand",
       "type": "MINION"
@@ -61,12 +61,6 @@
       "affect": "buff",
       "source": "hand",
       "type": "MINION"
-    },
-    "ONY_017": {
-      "affect": "costReduce",
-      "source": "deck",
-      "type": "MINION",
-      "race": "DRAGON"
     },
     "ULD_726": {
       "affect": "costReduce",
