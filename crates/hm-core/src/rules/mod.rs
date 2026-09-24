@@ -596,7 +596,10 @@ mod tests {
                 "heldCap": { "B": 0, "C": "3", "D": 3 },
             }),
         );
-        assert!(has(&issues, "oracle A"), "未知 oracle 种类要留痕：{issues:?}");
+        assert!(
+            has(&issues, "oracle A"),
+            "未知 oracle 种类要留痕：{issues:?}"
+        );
         assert!(has(&issues, "heldCap B"), "非正上限要留痕：{issues:?}");
         assert!(has(&issues, "heldCap C"), "非数值上限要留痕：{issues:?}");
         assert!(rules.oracles().rules().contains_key("B"));
