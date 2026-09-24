@@ -49,7 +49,7 @@ const RARITY_CLASS: ReadonlySet<string> = new Set(['FREE', 'COMMON', 'RARE', 'EP
  * 此前拼大写 `r-LEGENDARY`，CSS 只好补大写别名块（只补了底色），传说宝石右上角的星标
  * （`.gem.r-legendary::after`）因此从未显示（C2-17）。
  */
-function rarityClass(rarity?: string): string {
+export function rarityClass(rarity?: string): string {
   return rarity && RARITY_CLASS.has(rarity) ? ` r-${rarity.toLowerCase()}` : '';
 }
 
