@@ -13,10 +13,17 @@
  * `cargo test` 门禁路径上，也不需要实现代理跑它来验证自己的改动。
  *
  * 用法：`node scripts/cascade-smoke/run.mjs`（需要先 `npm run build && npm run stage:tauri`
- * 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，见工作流文件）。
- * 退出码：任一断言未过 → 1（工作流用 `continue-on-error: true` 兜底，见其头注释）。
+ * 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，见工作流文件）；
+ * 跑完 `node scripts/cascade-smoke/summarize.mjs` 把 `out/summary.json` 汇总成 PASS / FAIL 表。
+ * 退出码：任一断言未过 → 1。工作流里本步是 step 级 continue-on-error，失败由 summarize.mjs
+ * 写进作业摘要与 ::error 注解（IR-E2-08-r2：此前作业级兜底让失败在 PR 上显示成绿）。
+ *
+ * IR-E2-03 的判据（IR-E2-08-r2 / R5-X1）：两张长表（战绩表、战棋英雄表）× 1000×700 / 1000×2600，
+ * 未滚动与滚动后（表顶刚滚过页头 12px、滚进表内约一半）各量一次——表头始终在页头底之下、
+ * 不压首行，滚动后吸在页头正下方且在最上层；820×600（页头不粘顶一档）只量未滚动。
+ * 旧判据只要求滚动后 `th.top >= -1`：吸在 0（被 56px 页头盖住）或恒定下推压行都判过。
  */
-/* global document, getComputedStyle -- page.evaluate 的回调被 Playwright 序列化后在浏览器页面里执行，用的是页面全局（本文件其余部分是 Node） */
+/* global document, getComputedStyle, window -- page.evaluate 的回调被 Playwright 序列化后在浏览器页面里执行，用的是页面全局（本文件其余部分是 Node） */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +61,112 @@ async function withPage(browser, origin, name, opts, run) {
 async function gotoTab(page, tab) {
   await page.locator(`.nav-btn[data-tab="${tab}"]`).click();
   await settle(page, 400);
+}
+
+/**
+ * IR-E2-03 / R5-X1：两张长表 × 视口 × 滚动状态。
+ * 1000×700（出厂窗口）与 1000×2600（验收复现用的高视口）三态全测；820×600 的 #content ≤640，
+ * 页头本身不粘顶、表头也不吸顶（main.css 同档容器查询），只测「未滚动时不压首行」。
+ */
+const STICKY_TABLES = [
+  { scenario: 'matches-table', table: '#matches-table', ready: '#matches-body tr.match-row' },
+  {
+    scenario: 'matches-bg',
+    table: '#matches-bg-heroes',
+    ready: '#matches-bg-heroes-body tr[data-card-id]',
+  },
+];
+const STICKY_VIEWPORTS = [
+  { viewport: { width: 1000, height: 700 }, states: ['top', 'shallow', 'deep'] },
+  { viewport: { width: 1000, height: 2600 }, states: ['top', 'shallow', 'deep'] },
+  { viewport: { width: 820, height: 600 }, states: ['top'] },
+];
+
+/** 读当前滚动位置下表头 / 页头 / 行的几何（回调在页面里执行） */
+function readSticky(page, table) {
+  return page.evaluate((sel) => {
+    const content = document.getElementById('content');
+    const tbl = document.querySelector(sel);
+    const th = tbl && tbl.querySelector('thead th');
+    const rows = tbl ? [...tbl.querySelectorAll('tbody tr')] : [];
+    const head = document.querySelector('#tab-matches .page-head');
+    if (!content || !tbl || !th || !rows.length || !head)
+      return { missing: { table: !!tbl, th: !!th, rows: rows.length, head: !!head } };
+    const t = th.getBoundingClientRect();
+    const tb = tbl.getBoundingClientRect();
+    const h = head.getBoundingClientRect();
+    const firstRowTop = rows[0].getBoundingClientRect().top;
+    // 表头下方第一条完整可见的行（滚进表内以后「首行」指它，不是早已滚出视口的第 1 行）
+    const below = rows.map((r) => r.getBoundingClientRect().top).find((y) => y >= t.bottom - 1);
+    const inView = t.top >= 0 && t.bottom <= window.innerHeight;
+    const hit = inView
+      ? document.elementFromPoint(t.left + Math.min(t.width / 2, 24), t.top + t.height / 2)
+      : null;
+    return {
+      scrollTop: content.scrollTop,
+      headBottom: h.bottom,
+      headPosition: getComputedStyle(head).position,
+      thTop: t.top,
+      thBottom: t.bottom,
+      tableTop: tb.top,
+      tableHeight: tb.height,
+      firstRowTop,
+      firstVisibleRowTop: below ?? null,
+      thOnTop: !!hit && tbl.contains(hit) && !!hit.closest('thead'),
+    };
+  }, table);
+}
+
+/** 把 #content 滚到「表顶 = 页头底 - offset」处；返回滚动后的实测 */
+async function scrollTableUnderHead(page, table, offsetOf) {
+  const before = await readSticky(page, table);
+  if (before.missing) return before;
+  const offset = offsetOf(before);
+  const target = before.scrollTop + (before.tableTop - before.headBottom) + offset;
+  await page.evaluate((y) => {
+    document.getElementById('content').scrollTop = y;
+  }, target);
+  await settle(page, 200);
+  const after = await readSticky(page, table);
+  // 滚动被夹住（页面不够长）时几何前提不成立：记下来判失败，别让它静默通过
+  return { ...after, wantTableTop: before.headBottom - offset, targetScrollTop: target };
+}
+
+/** 一个滚动状态的量取 + 判定 */
+async function stickyState(page, table, state) {
+  let m;
+  if (state === 'top') {
+    await page.evaluate(() => {
+      document.getElementById('content').scrollTop = 0;
+    });
+    await settle(page, 200);
+    m = await readSticky(page, table);
+  } else if (state === 'shallow') {
+    m = await scrollTableUnderHead(page, table, () => 12);
+  } else {
+    m = await scrollTableUnderHead(page, table, (b) =>
+      Math.max(40, Math.min(600, Math.floor((b.tableHeight - (b.thBottom - b.thTop)) / 2))),
+    );
+  }
+  if (m.missing) return { state, pass: false, ...m };
+  const reasons = [];
+  if (m.thTop < m.headBottom - 1) reasons.push('表头钻到页头底下（thTop < 页头底）');
+  if (state === 'top') {
+    if (!(m.thTop < m.firstRowTop)) reasons.push('表头压在首行上（thTop >= 首行.top）');
+    if (m.thBottom > m.firstRowTop + 2) reasons.push('表头下缘盖住首行');
+  } else {
+    if (m.wantTableTop !== undefined && Math.abs(m.tableTop - m.wantTableTop) > 2)
+      reasons.push(
+        `滚动被夹住（表顶 ${m.tableTop.toFixed(1)}，应为 ${m.wantTableTop.toFixed(1)}）`,
+      );
+    if (Math.abs(m.thTop - m.headBottom) > 1)
+      reasons.push('没有吸在页头正下方（|thTop-页头底|>1）');
+    if (!m.thOnTop) reasons.push('表头中点被别的元素盖住');
+    if (state === 'shallow' && !(m.thTop < m.firstRowTop)) reasons.push('表头压在首行上');
+    if (state === 'deep' && !(m.firstVisibleRowTop !== null && m.thTop < m.firstVisibleRowTop))
+      reasons.push('表头下方找不到完整可见的行');
+  }
+  return { state, pass: reasons.length === 0, reasons, ...m };
 }
 
 const checks = [
@@ -116,40 +229,35 @@ const checks = [
   },
   {
     id: 'IR-E2-03',
-    title: '战绩表表头 sticky（滚动 #content 后表头仍可见，不随行滚走）',
+    title:
+      '表头 sticky（R5-X1：战绩表 / 战棋英雄表，滚动前后表头都在页头之下且不压首行，滚动后吸在页头正下方）',
     async run(browser, origin) {
-      return withPage(
-        browser,
-        origin,
-        'matches-table',
-        { viewport: { width: 1280, height: 900 } },
-        async (page) => {
-          await gotoTab(page, 'matches');
-          await page.evaluate(() => {
-            document.getElementById('content').scrollTop = 1500;
+      const detail = [];
+      for (const { scenario, table, ready } of STICKY_TABLES) {
+        for (const { viewport, states } of STICKY_VIEWPORTS) {
+          const rows = await withPage(browser, origin, scenario, { viewport }, async (page) => {
+            await gotoTab(page, 'matches');
+            await page.waitForFunction((sel) => !!document.querySelector(sel), ready, {
+              timeout: 10_000,
+            });
+            await settle(page, 200);
+            const out = [];
+            for (const state of states) out.push(await stickyState(page, table, state));
+            return out;
           });
-          await settle(page, 200);
-          const r = await page.evaluate(() => {
-            const th = document.querySelector('#matches-table th');
-            const pageHead = document.querySelector('#tab-matches .page-head');
-            return {
-              thTop: th ? th.getBoundingClientRect().top : null,
-              pageHeadBottom: pageHead ? pageHead.getBoundingClientRect().bottom : 0,
-              scrollTop: document.getElementById('content').scrollTop,
-            };
-          });
-          const pass =
-            r.scrollTop > 0 &&
-            r.thTop !== null &&
-            r.thTop >= -1 &&
-            r.thTop <= r.pageHeadBottom + 120;
-          return {
-            pass,
-            detail: r,
-            expect: `scrollTop>0 && 0<=thTop<=pageHeadBottom(${r.pageHeadBottom})+120（IR-E2-03：现状 thTop 会滚成深负数）`,
-          };
-        },
-      );
+          for (const r of rows)
+            detail.push({ table, viewport: `${viewport.width}x${viewport.height}`, ...r });
+        }
+      }
+      return {
+        pass: detail.length > 0 && detail.every((d) => d.pass),
+        detail,
+        expect:
+          'top：thTop>=页头底-1 且 thTop<首行.top 且 thBottom<=首行.top+2（R5-X1 现状 thTop 比首行低 25px）；' +
+          'shallow（表顶滚到页头底上方 12px）：|thTop-页头底|<=1 且 thTop<首行.top 且表头在最上层；' +
+          'deep（滚进表内约一半）：|thTop-页头底|<=1 且表头在最上层 且表头下方第一条完整可见行在它之下；' +
+          '820 宽（页头不粘顶一档）只测 top',
+      };
     },
   },
   {

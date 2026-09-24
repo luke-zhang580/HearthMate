@@ -1766,6 +1766,8 @@
   "arena.seasonAvgWins.one": "场均 {n} 胜",
   "matches.rankTrendOtherFormats": "只画最近一局所在赛制（{format}）的段位；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
   "matches.rankTrendOtherFormats.one": "只画最近一局所在赛制（{format}）的段位；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
+  "matches.rankTrendFallback": "只画{format}的段位：最近一局所在赛制（{latest}）段位点不足 2 个，画不成折线；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
+  "matches.rankTrendFallback.one": "只画{format}的段位：最近一局所在赛制（{latest}）段位点不足 2 个，画不成折线；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
   "matches.empty.loadFailed": "战绩读取失败 · 正在自动重试",
   "matches.empty.loadFailedDesc": "读取本地战绩库时出错，这不代表没有对局记录；稍后会自动重试，也可以现在重试",
   "deck.import.unavailable": "追踪引擎还没就绪，请稍后再试",

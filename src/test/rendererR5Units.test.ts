@@ -2,7 +2,8 @@
  * r5 主窗修复的模块级用例（不起主窗入口）：
  * IR-H2-11（卡库下载字节可读）、IR-G1c-05（race.* 覆盖构筑 / 竞技场种族）、IR-E-04（计数器 tone 表与
  * 悬浮层同表）、IR-H2-10（带计数的键补 `.one` 并走复数）、IR-H2-09（竞技场参考榜空态按原因分文案）、
- * IR-E-14 ③（竞技场轮次模式改写失败有提示）、IR-E-10（段位折线不混画标准 / 狂野）。
+ * IR-E-14 ③（竞技场轮次模式改写失败有提示）、IR-E-10（段位折线不混画标准 / 狂野）、
+ * IR-E-10-r1（最近一局所在赛制点数不足时改画上一个点数够的赛制并写明）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -379,5 +380,90 @@ test('IR-E-10：段位折线只画最近一局所在赛制，标准 / 狂野不�
       { ...std, ts: 1_750_000_200_000, rank: { league: 3, stars: 1 } },
     ]);
     assert.equal(doc.querySelector('#matches-rank-chart .rank-spark-note'), null);
+  });
+});
+
+test('IR-E-10-r1：最近一局所在赛制不足 2 个段位点时改画上一个点数够的赛制并写明，不再整块消失', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<{ initSharedState(g: () => unknown): void }>(
+      'shared/context.js',
+    );
+    ctx.initSharedState(() => ({
+      lang: 'zh-CN',
+      i18n: {
+        'matches.rankTrend': '段位走势',
+        'matches.rankTrendAria': '段位走势：{n} 个点，最近 {last}',
+        'matches.rankTrendOtherFormats': '只画{format}；另有 {n} 局',
+        'matches.rankTrendFallback': '改画{format}：最近一局的{latest}不足 2 点；另有 {n} 局',
+        'ft.FT_STANDARD': '标准',
+        'ft.FT_WILD': '狂野',
+        'ft.FT_CLASSIC': '经典',
+      },
+      settings: {},
+    }));
+    const state = await importRenderer<{ setHost(h: Record<string, unknown>): void }>(
+      'appMatches/state.js',
+    );
+    state.setHost({ $: (sel: string) => doc.querySelector(sel) });
+    const charts = await importRenderer<{ renderMatchCharts(recs: unknown[]): void }>(
+      'appMatches/charts.js',
+    );
+    const base = {
+      result: 'WON',
+      myClass: 'MAGE',
+      oppClass: 'HUNTER',
+      turns: 5,
+      gameType: 'GT_RANKED',
+    };
+    const at = (i: number): number => 1_750_000_000_000 + i * 100_000;
+    const chart = doc.querySelector('#matches-rank-chart');
+    assert.ok(chart, 'index.html 缺 #matches-rank-chart');
+    const pointCount = (): number => {
+      const poly = doc.querySelector('#matches-rank-chart svg.rank-spark polyline');
+      return poly ? (poly.getAttribute('points') ?? '').trim().split(/\s+/).length : 0;
+    };
+    const noteText = (): string =>
+      (doc.querySelector('#matches-rank-chart .rank-spark-note')?.textContent ?? '').trim();
+
+    // 验收复现：23 局标准 + 最近 1 局狂野——修前 points.length<2 早退，整块隐藏、也没有说明
+    const recs: Record<string, unknown>[] = [];
+    for (let i = 0; i < 23; i += 1)
+      recs.push({
+        ...base,
+        formatType: 'FT_STANDARD',
+        ts: at(i),
+        rank: { league: 3, stars: (i % 10) + 1 },
+      });
+    recs.push({ ...base, formatType: 'FT_WILD', ts: at(23), rank: { legend: 500 } });
+    charts.renderMatchCharts(recs);
+    assert.ok(!chart.classList.contains('hidden'), '最近一局所在赛制只有 1 点时段位走势整块消失了');
+    assert.equal(pointCount(), 23, '应改画标准的 23 个点');
+    assert.equal(noteText(), '改画标准：最近一局的狂野不足 2 点；另有 1 局');
+
+    // 多个赛制都够 2 点：取「自己最近一局」最晚的那个（狂野 3 点），不是点数最多的（标准 10 点）
+    const mixed: Record<string, unknown>[] = [];
+    for (let i = 0; i < 10; i += 1)
+      mixed.push({ ...base, formatType: 'FT_STANDARD', ts: at(i), rank: { league: 4, stars: 2 } });
+    for (let i = 10; i < 13; i += 1)
+      mixed.push({ ...base, formatType: 'FT_WILD', ts: at(i), rank: { league: 2, stars: 3 } });
+    mixed.push({ ...base, formatType: 'FT_CLASSIC', ts: at(13), rank: { league: 5, stars: 1 } });
+    charts.renderMatchCharts(mixed);
+    assert.equal(pointCount(), 3, '应改画「上一个点数够的赛制」狂野的 3 个点');
+    assert.equal(noteText(), '改画狂野：最近一局的经典不足 2 点；另有 11 局');
+
+    // 最近一局所在赛制本身够 2 点：维持 IR-E-10 的原样（只画它 + 原说明）
+    charts.renderMatchCharts([
+      ...mixed,
+      { ...base, formatType: 'FT_CLASSIC', ts: at(14), rank: { league: 5, stars: 2 } },
+    ]);
+    assert.equal(pointCount(), 2);
+    assert.equal(noteText(), '只画经典；另有 13 局');
+
+    // 所有赛制都不足 2 点：确实没有线可画，照旧隐藏
+    charts.renderMatchCharts([
+      { ...base, formatType: 'FT_STANDARD', ts: at(0), rank: { league: 3, stars: 2 } },
+      { ...base, formatType: 'FT_WILD', ts: at(1), rank: { legend: 900 } },
+    ]);
+    assert.ok(chart.classList.contains('hidden'), '两种赛制各 1 点时不该硬画一条线');
   });
 });

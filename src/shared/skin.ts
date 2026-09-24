@@ -1243,6 +1243,25 @@ export function resolvedSurfaceTone(skin: SkinJson): SkinBase {
 }
 
 /**
+ * 卡图行（tile）所在面板面的明暗档（IR-H2-02-r2）。
+ *
+ * 卡图行的「浅面配方」——白字卡名垫 55% 黑底片、行态卡名垫面板面色底片、未知宝石「?」改白字——
+ * 原先只挂在 `html[data-base='light']` 上，而 `data-base` 看的是**主窗底色**（resolvedSurfaceTone）。
+ * 悬浮层 / 独立面板窗里卡图行压的是面板面 `overlay.surfaceRgb`，它可以与主窗底色不同档：
+ * 「象牙」预设配深色基底（含「跟随系统」+ 系统深色）时，fitPaletteToBase 只把主窗底色翻回深色，
+ * 面板面仍是 244 244 248——白字卡名压浅色名牌区只有 1.22:1，全屏层与独立窗同样不可读。
+ *
+ * 主窗：与 data-base 同口径（卡组页 / 竞技场参考的卡图行就压在主窗底色上）；
+ * 悬浮层 / 独立面板窗：面板面 RGB 的明暗。宿主注入器把它写成 `html[data-tile-tone]`，
+ * tokens.css 的浅面配方同时认 `data-base='light'` 与 `data-tile-tone='light'`（两者取并集：
+ * 「浅基底 + 深面板」的石板浅色维持原样，不因面板面是深色而撤掉底片）。
+ */
+export function tileSurfaceTone(skin: SkinJson, host: SkinHost): SkinBase {
+  if (host === 'main') return resolvedSurfaceTone(skin);
+  return toneOf(skin.overlay.surfaceRgb) ?? resolvedSurfaceTone(skin);
+}
+
+/**
  * SkinJson → `--hm-*` 表。
  * `host` 决定表面 RGB 与底图层取主窗还是悬浮层的那一份；`solo` 与 `overlay` 同表，
  * 区别只在调用方是否额外钳 `--panel-alpha`（§7.7）。
@@ -1354,7 +1373,13 @@ export function skinToCssVars(
   out['--hm-gem-text-shadow'] = light
     ? '0 1px 0 #3a3a3c, 0 -1px 0 #3a3a3c, 1px 0 0 #3a3a3c, -1px 0 0 #3a3a3c'
     : out['--hm-text-shadow'];
-  out['--hm-tile-text-bg'] = light ? 'rgba(0,0,0,.55)' : 'transparent';
+  // 底片的**值**要覆盖浅面配方可能生效的全部情形（名义浅色、主窗底色是浅的、卡图行所在面板面是浅的），
+  // 挂不挂由 tokens.css 按 data-base / data-tile-tone 决定（IR-H2-02-r2：象牙 + 深色基底时面板是浅面，
+  // 此前这里按名义 base 给了 transparent，底片规则即便命中也是空的）
+  out['--hm-tile-text-bg'] =
+    light || surfBase === 'light' || tileSurfaceTone(skin, host) === 'light'
+      ? 'rgba(0,0,0,.55)'
+      : 'transparent';
 
   /* ---- 语义方案（先定 ok / err / sample / warn，accent 守卫要用） ---- */
   const scheme = SEMANTIC_SCHEMES[skin.semantic.semanticScheme] ?? SEMANTIC_SCHEMES.default;

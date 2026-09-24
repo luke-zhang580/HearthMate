@@ -830,12 +830,21 @@ dialog.hm-modal.hm-info .actions {
 }
 
 /* ---- 表格 .table ---- */
-.table-wrap {
+/* R5-X1 / IR-E2-03：表头 `position:sticky` 相对**最近的滚动容器**计算。按 CSS Overflow 3，只有
+   overflow 取 visible / clip 的盒子不是滚动容器——auto / scroll / hidden 都是（hidden 只是不画
+   滚动条），而且一个轴写了非 visible 值、另一个轴的 visible 会被换算成 auto。85bab62 给包裹写
+   `overflow-x:auto; overflow-y:hidden`，包裹仍是滚动容器、自身又从不纵向滚动，sticky 于是
+   相对它计算：th 的 `top:56px` 变成恒定下推 56px，盖住第 1–2 行，而且从不吸顶。
+   现在 .table-wrap / .table-scroll 在宽内容区（页头粘顶的那一档）不写 overflow，表头的滚动容器
+   就是 #content，吸在 56px 页头正下方；横向溢出交给外层（#content 本就 overflow:auto）。
+   ≤640 那一档页头本身不粘顶，包裹恢复成横向滚动容器、表头 top 回 0（见 main.css 同档容器查询）。
+   只有注定很宽的表（原型对阵矩阵，列数随原型数增长）另挂 .table-scroll-x 走卡内横向滚动——
+   它的表头因此不吸顶，top 必须为 0，否则同样会被下推。 */
+.table-scroll-x {
   overflow-x: auto;
-  /* IR-E2-03：同 main.css 的 .table-scroll 注释——只写 x 轴会把 y 轴隐式换算成 auto，
-     这层包裹就会抢在 #content 前面被当成 sticky 表头的滚动容器，而它自己从不纵向滚动，
-     表头因此永远吸不住顶。显式给 y 一个非 visible 值以外的值就不会触发换算。 */
-  overflow-y: hidden;
+}
+.table-scroll-x .table th {
+  top: 0;
 }
 .table {
   width: 100%;
@@ -844,9 +853,13 @@ dialog.hm-modal.hm-info .actions {
 }
 .table th {
   position: sticky;
-  /* 真正的滚动容器现在是 #content，它自己的页头是 56px sticky（--hm-page-head-h）；
-     top:0 会让表头正好吸在页头正下方边缘、被页头压住半行，改按页头高让位（IR-E2-03）。 */
+  /* 滚动容器是 #content（包裹不再是滚动容器，见上），它自己的页头是 56px sticky
+     （--hm-page-head-h）；top:0 会让表头吸到页头底下、被整半行压住，改按页头高让位（IR-E2-03）。
+     这个让位量只在「滚动容器 = #content 且页头粘顶」时成立，layoutLocks 的 R5-X1 用例按层叠核这条。 */
   top: var(--hm-page-head-h, 56px);
+  /* 吸顶后行从它底下滚过：行里的定位元素（明细行的 sticky 回合头、卡牌行 z-index:1 的子项）
+     按树序画在它上面，给表头一个层级压住它们；仍低于页头（z-index 5） */
+  z-index: 2;
   text-align: left;
   padding: 8px 10px;
   font: 500 11px/14px var(--hm-font);
@@ -864,7 +877,12 @@ dialog.hm-modal.hm-info .actions {
 .table tbody tr:hover {
   background: var(--hm-surface-hover);
 }
-/* 战绩行键盘焦点（D1-21）：行在 .table-scroll（overflow-x:auto）里，全局 outline 会被左右裁掉；
+/* 键盘聚焦 / scrollIntoView 把行滚进视口时，给粘顶页头 + 粘顶表头（约 32px）让出位置，
+   否则焦点行正好停在两层 sticky 底下（R5-X1 附带的 X-2，WCAG 2.4.11）。≤640 两层都不粘顶，归 0（main.css）。 */
+.table tbody tr {
+  scroll-margin-top: calc(var(--hm-page-head-h, 56px) + 40px);
+}
+/* 战绩行键盘焦点（D1-21）：窄内容区（≤640）行在横向滚动的 .table-wrap 里，全局 outline 会被左右裁掉；
    改在格子里画 inset 线——上下两条每格都画，左右只画首尾格，拼成一个完整的框 */
 tr.match-row:focus-visible {
   outline: none;

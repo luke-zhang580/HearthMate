@@ -136,10 +136,11 @@
      .res-loss）但漏了这两条，一并改指 -text。 */
   --hm-wr-high-text: var(--hm-ok-text);
   --hm-wr-low-text: var(--hm-err-text);
-  --hm-tie: #8e8e93; /* 平局 */
-  --hm-tie-text: var(
-    --hm-tie
-  ); /* 深色下 --hm-tie 本身作字已 ≥4.7:1（卡片/悬停/展开行），无需再提亮 */
+  --hm-tie: #8e8e93; /* 平局（背景口径：趋势柱 / 条形填充） */
+  /* IR-E2-05（r5 验收打回）：战绩表在 .card 里，行底是「base + 卡片 + 悬停 / 展开」三层叠加，
+     --hm-tie 直接作字在卡片 + 悬停行只有 3.96:1、卡片 + 展开行 4.18:1（此前按两层算得 4.5 / 4.7，
+     漏了卡片那层）。作字提一档：卡片 6.36 / 卡片 + 悬停 5.02 / 卡片 + 展开 5.29。 */
+  --hm-tie-text: #a1a1a6;
 
   /* 派生：-soft / -line（color-mix，§2.1.3 表头公式） */
   --hm-accent-soft: color-mix(in srgb, var(--hm-accent) 14%, transparent);
@@ -303,7 +304,7 @@ html[data-base='light'] {
   --hm-tone-resource: #1f7fa8;
   --hm-tie: #6b6b70;
   /* IR-E2-05：浅色下 --hm-tie 直接作字（.res-tie）只有约 4.4:1（展开行更低），
-     -text 深一档到卡片 5.6 / 悬停 5.3 / 展开行（accent-soft）5.0，同 -text 家族口径 */
+     -text 深一档到卡片 6.24 / 卡片 + 悬停 5.47 / 卡片 + 展开行（accent-soft）5.20，同 -text 家族口径 */
   --hm-tie-text: #54545a;
 }
 /* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4。
@@ -1246,11 +1247,19 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
    这张名单要与上面 `color: var(--hm-text-on-tile)` 的那组一一对应：此前只写了 `.row`
    （悬浮层的行），于是主窗的 .deck-row / .hm-cardrow（卡组页、竞技场高胜率参考）、
    .pop-rel-row（卡牌弹层关联卡）、.secret-row、.mull-row 全是白字无底片。
-   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。 */
+   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。
+   IR-H2-02-r2：「浅」要按卡图行真正压着的面来判——data-base 看主窗底色，悬浮层 / 独立面板窗的
+   面板面（overlay.surfaceRgb）可以与它不同档（「象牙」+ 深色基底 / 跟随系统深色：主窗深、面板浅，
+   白字压浅名牌区 1.22:1）。宿主注入器按面板面另挂 data-tile-tone（shared/skin.tileSurfaceTone），
+   下面三组浅面配方两个属性都认。 */
 html[data-base='light'] .row .name > span,
 html[data-base='light'] .hm-cardrow .name > span,
 html[data-base='light'] .deck-row .name > span,
-html[data-base='light'] .secret-row .name > span {
+html[data-base='light'] .secret-row .name > span,
+html[data-tile-tone='light'] .row .name > span,
+html[data-tile-tone='light'] .hm-cardrow .name > span,
+html[data-tile-tone='light'] .deck-row .name > span,
+html[data-tile-tone='light'] .secret-row .name > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
   border-radius: 3px;
@@ -1266,14 +1275,24 @@ html[data-base='light'] .row.unknown .name > span,
 html[data-base='light'] .row.depleted .name > span,
 html[data-base='light'] .deck-row.unknown .name > span,
 html[data-base='light'] .deck-row.depleted .name > span,
-html[data-base='light'] .hm-cardrow.depleted .name > span {
+html[data-base='light'] .hm-cardrow.depleted .name > span,
+html[data-tile-tone='light'] .row.linked .name > span,
+html[data-tile-tone='light'] .row.known .name > span,
+html[data-tile-tone='light'] .row.unknown .name > span,
+html[data-tile-tone='light'] .row.depleted .name > span,
+html[data-tile-tone='light'] .deck-row.unknown .name > span,
+html[data-tile-tone='light'] .deck-row.depleted .name > span,
+html[data-tile-tone='light'] .hm-cardrow.depleted .name > span {
   background: rgba(var(--hm-surface-rgb) / 0.94);
 }
 /* 未知宝石「?」：--hm-gem-unknown 深灰渐变不随浅色翻面，字却取了浅色调色板的深灰（1.5:1）。
    浅色下宝石一律白字（B 段 --hm-gem-text-shadow 注释「gem 仍白字」），未知宝石不例外 */
 html[data-base='light'] .gem.r-unknown,
 html[data-base='light'] .row.unknown .gem,
-html[data-base='light'] .deck-row.unknown .gem {
+html[data-base='light'] .deck-row.unknown .gem,
+html[data-tile-tone='light'] .gem.r-unknown,
+html[data-tile-tone='light'] .row.unknown .gem,
+html[data-tile-tone='light'] .deck-row.unknown .gem {
   color: #fff;
 }
 .deck-row .marks,

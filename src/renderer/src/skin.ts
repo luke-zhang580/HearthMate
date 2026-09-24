@@ -14,6 +14,7 @@ import {
   deriveSimple,
   resolvedSurfaceTone,
   skinToCssVars,
+  tileSurfaceTone,
   validateSkin,
   type SkinHost,
   type SkinIssue,
@@ -224,6 +225,13 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   const light = resolvedSurfaceTone(result.skin) === 'light';
   if (light) root.dataset.base = 'light';
   else delete root.dataset.base;
+  // 卡图行的浅面配方（卡名底片 / 行态底片 / 未知宝石白字）另按**卡图行所在面板面**的明暗挂
+  // （IR-H2-02-r2）：悬浮层 / 独立面板窗的面板面是 overlay.surfaceRgb，可以与主窗底色不同档——
+  // 「象牙」+ 深色基底时主窗深底、面板浅面，只看 data-base 会让白字卡名压浅底（1.22:1）。
+  // 首屏预写（primeSkinFromCache）不预挂它：缓存是各宿主共用的一份，面板面明暗按宿主而异，
+  // 首帧 render 注入即更正。
+  if (tileSurfaceTone(result.skin, currentHost()) === 'light') root.dataset.tileTone = 'light';
+  else delete root.dataset.tileTone;
   root.dataset.classScheme = result.skin.semantic.classScheme;
   root.dataset.semanticScheme = result.skin.semantic.semanticScheme;
   // color-scheme 不必再用 JS 内联覆盖（IR-E2-08）：`html[data-base='light']` /
@@ -330,6 +338,7 @@ export function clearSkin(): void {
   for (const key of lastKeys) root.style.removeProperty(key);
   lastKeys = [];
   delete root.dataset.base;
+  delete root.dataset.tileTone;
   delete root.dataset.classScheme;
   delete root.dataset.semanticScheme;
   root.style.colorScheme = '';
