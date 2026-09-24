@@ -108,13 +108,180 @@ function buildBgMatches(now) {
   return records;
 }
 
+/* ───────────── 悬浮层场景（IR2 r7-overlay：贴屏部件与面板的几何互避） ─────────────
+   与 src/test/fixtures/overlayHost.ts 的 baseOverlayState 同构：出厂设置夹具
+   （crates/hm-app/tests/fixtures/ts-default-settings.json，settings_compat.rs 锁着与 Rust 出厂值一致）
+   + 只填渲染层真正读到的 VM 字段。不用 appstate.sample.json：那份「每个可选字段都有值」，
+   战棋 / 选秀 / 不支持模式同时在，悬浮层会被切到别的模式。 */
+
+/** 真实金标形态的 9 张对手手牌（D2 ovl-constructed 同源；下标 2 是生成、已预备、被增益的已揭示牌） */
+function goldenOppHand() {
+  const turns = [1, 3, 3, 5, 7, 9, 11, 11, 11];
+  return turns.map((turn, i) => {
+    const base = { turn, origin: 'drawn', pos: i + 1 };
+    if (i === 2)
+      return {
+        ...base,
+        origin: 'created',
+        prepared: true,
+        cardId: 'EX1_012',
+        name: 'Bloodmage Thalnos',
+        cost: 2,
+        buffs: [{ cardId: 'EX1_009e', name: 'Enrage' }],
+        turnsInHand: 3,
+      };
+    if (i === 4 || i === 7) return { ...base, origin: 'created', creatorCardId: 'TLC_461' };
+    if (i === 6)
+      return { ...base, cardId: 'EX1_287', name: 'Counterspell', cost: 3, markers: ['SECRET'] };
+    return base;
+  });
+}
+
+/** n 张的构筑卡组 VM（卡名 / 卡图不依赖卡库：卡图 404 时行照常排版） */
+function smokeDeck(n, extra = {}) {
+  const cards = Array.from({ length: n }, (_, i) => ({
+    cardId: `SMOKE_${String(i).padStart(3, '0')}`,
+    name: `Smoke Card ${i + 1}`,
+    cost: i % 8,
+    remaining: 1,
+    initial: 1,
+    rarity: 'COMMON',
+  }));
+  return {
+    name: 'Smoke Deck',
+    code: 'AAA',
+    source: 'manual',
+    unknownCount: 0,
+    sideboards: [],
+    createdCards: [],
+    cards,
+    totalRemaining: n,
+    handSize: 0,
+    hand: [],
+    topKnown: [],
+    bottomKnown: [],
+    ...extra,
+  };
+}
+
+function overlayBase(repoRoot, lang, i18n, settings = {}) {
+  const defaults = loadJson(repoRoot, 'crates/hm-app/tests/fixtures/ts-default-settings.json');
+  return {
+    seq: 1,
+    arenaRevision: 0,
+    matchesRevision: 0,
+    lang,
+    i18n,
+    settings: { ...defaults, lang, ...settings },
+    hs: {
+      processRunning: true,
+      scene: 'GAMEPLAY',
+      updateSourceConfigured: false,
+      hsWindow: { client: {}, updatedAt: 1 },
+    },
+    cardsDb: {},
+    deck: null,
+    opp: {
+      handSize: 0,
+      deckCount: 30,
+      played: [],
+      summoned: [],
+      hand: [],
+      deck: [],
+      mulliganCount: 0,
+      deckImported: false,
+      deckModelReliable: false,
+    },
+    game: { inGame: false },
+    secrets: null,
+    grave: null,
+    board: null,
+    counters: null,
+    effects: null,
+    discover: null,
+    session: null,
+    bg: null,
+    bgPool: null,
+    metaStats: null,
+    metaStatsSources: null,
+    metaStatsSample: false,
+    cloud: null,
+  };
+}
+
+const OVERLAY_GAME = {
+  inGame: true,
+  turn: 7,
+  myTurn: true,
+  myThinkSec: 0,
+  oppThinkSec: 0,
+  gameType: 'GT_RANKED',
+  formatType: 'FT_STANDARD',
+  matchStartedAt: Date.UTC(2026, 8, 24, 11, 50, 0),
+};
+
+const OVERLAY_SECRETS = {
+  count: 1,
+  known: [],
+  candidates: [
+    {
+      cardId: 'EX1_287',
+      name: 'Counterspell',
+      cost: 3,
+      possible: true,
+      triggers: ['SPELL_PLAYED'],
+    },
+    {
+      cardId: 'EX1_294',
+      name: 'Mirror Entity',
+      cost: 3,
+      possible: true,
+      triggers: ['MINION_PLAYED'],
+    },
+    { cardId: 'EX1_289', name: 'Ice Barrier', cost: 3, possible: true, triggers: ['ATTACK'] },
+  ],
+};
+
+/** 悬浮层场景：ovl-constructed | ovl-mulligan | ovl-waiting；opts.settings 覆盖出厂设置 */
+function overlayScenario(name, repoRoot, lang, i18n, settings) {
+  const st = overlayBase(repoRoot, lang, i18n, settings);
+  if (name === 'ovl-waiting') {
+    st.hs.scene = 'HUB';
+    return { label: 'overlay', state: st, matches: [], archived: [] };
+  }
+  st.game = { ...OVERLAY_GAME };
+  st.deck = smokeDeck(30);
+  st.opp = { ...st.opp, klass: 'MAGE', handSize: 9, deckCount: 17, hand: goldenOppHand() };
+  st.secrets = OVERLAY_SECRETS;
+  if (name === 'ovl-mulligan') {
+    st.game = { ...st.game, turn: 1, myTurn: false, duringMulligan: true };
+    st.opp = { ...st.opp, handSize: 3, hand: goldenOppHand().slice(0, 3) };
+    st.secrets = null;
+    st.deck = smokeDeck(30, {
+      mulliganHand: [0, 1, 2, 3].map((i) => ({
+        cardId: `SMOKE_${String(i).padStart(3, '0')}`,
+        name: `Smoke Card ${i + 1}`,
+        cost: i,
+        pos: i + 1,
+      })),
+    });
+  }
+  return { label: 'overlay', state: st, matches: [], archived: [] };
+}
+
 /**
  * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export
- * @param {object} opts { repoRoot, lang }
+ *   | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层，配合 openScenario 的 page: 'overlay'）
+ * @param {object} opts { repoRoot, lang, settings? }（settings 只作用于悬浮层场景）
  */
 export function scenario(name, opts) {
   const repoRoot = opts.repoRoot;
   const lang = opts.lang || 'zh-CN';
+  if (name.startsWith('ovl-')) {
+    const localeFile = lang === 'en-US' ? 'en-US.json' : 'zh-CN.json';
+    const i18n = loadJson(repoRoot, path.join('locales', localeFile));
+    return overlayScenario(name, repoRoot, lang, i18n, opts.settings || {});
+  }
   const base = loadJson(repoRoot, 'crates/hm-core/tests/fixtures/appstate.sample.json');
   const localeFile = lang === 'en-US' ? 'en-US.json' : 'zh-CN.json';
   const i18n = loadJson(repoRoot, path.join('locales', localeFile));

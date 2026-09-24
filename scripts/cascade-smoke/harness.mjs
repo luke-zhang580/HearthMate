@@ -22,7 +22,9 @@ export async function launch() {
 
 /**
  * 按场景开页。
- * opts: { origin, scenario, viewport, colorScheme }
+ * opts: { origin, scenario, viewport, colorScheme, page?, query? }
+ *   page：'index'（主窗，缺省）或 'overlay'（悬浮层 / 独立面板窗，IR2 r7-overlay 起）；
+ *   query：独立面板窗用 'panel=deck' 之类（入口在 import 期读 location.search）。
  */
 export async function openScenario(browser, opts) {
   const { origin, scenario } = opts;
@@ -42,7 +44,9 @@ export async function openScenario(browser, opts) {
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
   await page.addInitScript({ content: `window.__HM_SCENARIO__ = ${JSON.stringify(scenario)};` });
   await page.addInitScript({ content: MOCK_JS });
-  await page.goto(`${origin}/renderer/index.html`, { waitUntil: 'load' });
+  const html = opts.page === 'overlay' ? 'overlay.html' : 'index.html';
+  const qs = opts.query ? `?${opts.query}` : '';
+  await page.goto(`${origin}/renderer/${html}${qs}`, { waitUntil: 'load' });
   await settle(page);
   return { page, context, logs };
 }
