@@ -978,6 +978,50 @@ mod tests {
         }
     }
 
+    /// IR-D-18-r1：r5 的两级判据还漏三种形态——纯数字密码后接 `/?#`、密码里的 `@` 在 `/?#`
+    /// 之前、只有用户名（或用户名为空）。旧判据下第一、三种原样落盘，第二种只打掉一半
+    /// （`http://***@ss#x@h:1`，密码尾段 `ss#x` 带出）。
+    #[test]
+    fn redaction_masks_userinfo_forms_missed_by_the_two_level_rule() {
+        for (input, want) in [
+            // 纯数字密码：最后一个 `@` 之后是带端口的 host:port
+            ("http://bob:1234/x@h:1", "http://***@h:1"),
+            // 密码里的 `@` 在 `/?#` 之前
+            ("http://bob:p@ss#x@h:1", "http://***@h:1"),
+            (
+                r#"{"obsUrl":"ws://bob:p@ss#x@127.0.0.1:4455"}"#,
+                r#"{"obsUrl":"ws://***@127.0.0.1:4455"}"#,
+            ),
+            // 只有用户名（令牌型代理）/ 用户名为空
+            ("http://tok#en@h:1", "http://***@h:1"),
+            (
+                "proxy=http://tok/en@[::1]:8080, next",
+                "proxy=http://***@[::1]:8080, next",
+            ),
+            ("http://:p#ss@h:1", "http://***@h:1"),
+            // 句末标点不妨碍端口判定
+            ("url http://bob:1234/x@h:1. end", "url http://***@h:1. end"),
+        ] {
+            assert_eq!(redact_log_text(input), want, "{input}");
+        }
+        // authority 里 `@` 之后已是完整的 host:port：路径里再出现 `@host:port` 也不延伸
+        assert_eq!(
+            redact_log_text("http://u:pw@host:8080/a@b:1"),
+            "http://***@host:8080/a@b:1"
+        );
+        // E1-09 / IR-D-18 的保留用例不变。最后一个 `@` 之后不带端口时不延伸：`bob:1234/x@h`
+        // 与 `proxy.lan:8080/path?a=b@c` 逐字节同形，判不出（见 `url_userinfo_at` 的注释）
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "https://host/p@th",
+            "ws://[::1]:4455/x@y",
+            "https://cdn.example/npm/@scope/pkg@1.0/x.js",
+            "http://bob:1234/x@h",
+        ] {
+            assert_eq!(redact_log_text(keep), keep);
+        }
+    }
+
     /// IR-D-19：全角标点 / 汉字紧贴的路径与 `\\?\`、`\\?\UNC\` 前缀同样替换主目录。旧口径要求
     /// 路径前一个字节是 ASCII 空白 / 引号 / 少数标点，这几种形态下 Windows 用户名原样带出。
     #[test]

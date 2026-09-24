@@ -2642,6 +2642,44 @@ mod tests {
         }
     }
 
+    /// IR-D-18-r1：r5 两级判据漏掉的三种形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
+    /// 写入剥离、`patch()` 落盘值与诊断包打码同样生效；E1-09 的保留用例不变。
+    #[test]
+    fn url_userinfo_forms_missed_by_the_two_level_rule_are_stripped_and_masked() {
+        for (input, stripped, masked) in [
+            ("http://bob:1234/x@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:p@ss#x@h:1", "http://h:1", "http://***@h:1"),
+            ("http://tok#en@h:1", "http://h:1", "http://***@h:1"),
+            ("http://:p#ss@h:1", "http://h:1", "http://***@h:1"),
+            ("bob:p@ss#x@proxy:8080", "proxy:8080", "***@proxy:8080"),
+        ] {
+            assert_eq!(super::strip_url_userinfo(input), stripped, "{input}");
+            assert_eq!(super::mask_url_userinfo(input), masked, "{input}");
+            assert_eq!(
+                patch(json!({ "proxyUrl": input }))["proxyUrl"],
+                json!(stripped),
+                "{input}"
+            );
+            let diag = super::redact_settings_for_diagnostics(json!({ "obsUrl": input }));
+            assert_eq!(diag["obsUrl"], json!(masked), "{input}");
+        }
+        // authority 里已是完整的 host:port：只剥 authority 里的 userinfo
+        assert_eq!(
+            super::strip_url_userinfo("http://u:pw@host:8080/a@b:1"),
+            "http://host:8080/a@b:1"
+        );
+        // 保留用例；`bob:1234/x@h`（最后一个 `@` 之后不带端口）与 E1-09 保留用例逐字节同形，判不出
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "https://host/p@th",
+            "ws://[::1]:4455/x@y",
+            "http://bob:1234/x@h",
+        ] {
+            assert_eq!(super::strip_url_userinfo(keep), keep);
+            assert_eq!(super::mask_url_userinfo(keep), keep);
+        }
+    }
+
     /// IR-G1c-09：JSON 文本键的上限按 UTF-8 字节计（渲染层 `snapshotFitsLimit` 同口径）。
     /// `'中'.repeat(6000)` 的快照 UTF-16 只有 6008 个码元、UTF-8 却有 18008 字节：超限，丢这一个键。
     #[test]
