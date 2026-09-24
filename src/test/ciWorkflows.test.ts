@@ -182,7 +182,11 @@ test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作
   assert.match(gate, /checks:\s*read/);
   assert.match(gate, /gh api --paginate "repos\/\$GH_REPO\/commits\/\$sha\/check-runs/);
   assert.doesNotMatch(gate, /actions\/checkout@|npm |cargo /, 'ci-gate 只读 API，不跑门禁');
-  assert.match(jobs.get('build') ?? '', /\n\s+needs:\s*ci-gate\n/, 'CI 不绿就不开 windows 出包');
+  assert.match(
+    jobs.get('build') ?? '',
+    /\n\s+needs:\s*\[ci-gate, golden-audit\]\n/,
+    'CI 不绿就不开 windows 出包',
+  );
   // 必需项清单 = ci.yml 与 rust.yml 全部作业的 check-run 名（有 name: 取 name，否则取作业 id）
   const listed = /done <<'EOF'\n([\s\S]*?)\n\s*EOF\n/.exec(gate)?.[1];
   assert.ok(listed, '找不到必需项清单');
@@ -202,4 +206,20 @@ test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作
     expected.sort(),
     '作业改名 / 增删后要同步 release.yml 的 ci-gate 清单',
   );
+});
+
+test('IR2-B-01：发版前独立按全部历史重跑金标审计（不信历史检查结论），build 等它；push 审计要完整历史', () => {
+  const release = read('.github/workflows/release.yml');
+  const jobs = jobBlocks(release);
+  const audit = jobs.get('golden-audit');
+  assert.ok(audit, [...jobs.keys()].join(', '));
+  assert.match(audit, /fetch-depth:\s*0/);
+  assert.match(audit, /persist-credentials:\s*false/);
+  assert.match(audit, /^\s+run: node scripts\/golden-diff-check\.mjs --audit --full\s*$/m);
+  assert.doesNotMatch(audit, /contents:\s*write|\bcargo |\bnpm /, '只要 Node + git 历史');
+  // ci-gate 只认 tag 提交上最新一次检查，洗绿过的越界 bless 拦不住；出包必须同时等这一作业
+  assert.match(jobs.get('build') ?? '', /\n\s+needs:\s*\[ci-gate, golden-audit\]\n/);
+  const push = jobBlocks(read('.github/workflows/rust.yml')).get('golden-audit') ?? '';
+  assert.match(push, /fetch-depth:\s*0/);
+  assert.match(push, /run: node scripts\/golden-diff-check\.mjs --audit --pr-base "\$PR_BASE"/);
 });
