@@ -5,8 +5,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { EN, ZH } from './fixtures/entry';
 import { SETTING_ROWS } from '../shared/settingsMeta.js';
+
+const ROOT = path.resolve(__dirname, '../..');
+const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const fill = (tpl: string, vars: Record<string, string | number>): string =>
   tpl.replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? `{${k}}`));
@@ -41,4 +46,35 @@ test('IR2-D-12：「战棋时间窗」行的说明是时间窗自己的，不再
     assert.match(hint, /mmr-100/);
   }
   assert.equal(ZH['settings.bgMmrHint'], undefined, '旧键已改名，不该留成孤儿');
+});
+
+test('IR2-G-10：清除确认说明可撤销且撤销会重启；撤销走自己的确认文案，不再与目录恢复同一句', () => {
+  for (const [lang, dict] of [
+    ['zh-CN', ZH],
+    ['en-US', EN],
+  ] as const) {
+    const body = dict['modal.clearMatches.body'] ?? '';
+    assert.match(
+      body,
+      lang === 'zh-CN' ? /撤销[^。]*重启/ : /undo[^.]*restart/i,
+      `${lang} 清除确认没说撤销会重启`,
+    );
+    for (const key of ['title', 'message', 'confirm']) {
+      const undo = dict[`dialog.restore.undoClear.${key}`];
+      assert.ok(undo, `${lang} 缺 dialog.restore.undoClear.${key}`);
+      assert.notEqual(
+        undo,
+        dict[`dialog.restore.${key}`],
+        `${lang} 撤销与目录恢复的 ${key} 同一句`,
+      );
+    }
+    assert.match(
+      dict['dialog.restore.undoClear.message']!,
+      lang === 'zh-CN' ? /撤销.*重启/ : /Undo.*restart/,
+    );
+  }
+  // 宿主按 preClear 选键（行为锁在 hm-app ipc::data::tests::undo_clear_restore_dialog_has_its_own_copy）
+  const rs = read('crates/hm-app/src/ipc/data.rs');
+  assert.ok(rs.includes('"dialog.restore.undoClear.message"'), 'data.rs 没用撤销专用文案键');
+  assert.match(rs, /restore_dialog_keys\(pre_clear\)/, 'restore_data 没按 preClear 选确认文案');
 });
