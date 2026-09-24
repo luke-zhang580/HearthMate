@@ -6,7 +6,7 @@ import { t, fmt, fmtOr, fmtPlural } from '../shared/i18n.js';
 import { contentFp } from '../shared/schedule.js';
 import { restoreScrollTop, makeTileLazyLoader } from '../shared/dom.js';
 import { withTileLoader } from '../shared/tileLoader.js';
-import { lookupOppArchetypeStat } from '../overlayMath.js';
+import { cloudFormatLabel, cloudSliceLabel, lookupOppArchetypeStat } from '../overlayMath.js';
 import {
   drawOddsFor,
   formatDrawPct,
@@ -253,9 +253,9 @@ export function renderOppPanel(): boolean {
       if (source) {
         subTitle += `\n${fmt('cloud.slice', {
           source: source.source,
-          format: source.format,
-          rank: source.rank,
-          time: source.time,
+          format: cloudFormatLabel(source.format),
+          rank: cloudSliceLabel(source.rank),
+          time: cloudSliceLabel(source.time),
         })}`;
       }
     }

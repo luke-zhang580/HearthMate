@@ -6,7 +6,7 @@ import { t, fmt, tOr } from '../shared/i18n.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { renderSubChips, type SubChip } from '../overlayConstructed/ui.js';
 import { cardArtTileCss, svgIcon } from '../shared/dom.js';
-import { bgRound } from '../overlayMath.js';
+import { bgRound, cloudSliceLabel } from '../overlayMath.js';
 import {
   bgEnvRowShouldShow,
   bgHeroHpText,
@@ -160,8 +160,8 @@ export function renderBgMain(bg: BgVM): void {
       details.push(
         fmt('cloud.bgSlice', {
           source: 'Firestone',
-          mmr: liveState()?.settings.bgMmrSlice ?? 'mmr-100',
-          time: liveState()?.settings.bgTimeSlice ?? 'last-patch',
+          mmr: cloudSliceLabel(liveState()?.settings.bgMmrSlice ?? 'mmr-100'),
+          time: cloudSliceLabel(liveState()?.settings.bgTimeSlice ?? 'last-patch'),
         }),
       );
       setTip(cloud, details.join(' · '));
@@ -467,8 +467,8 @@ function renderBgOffer(body: HTMLElement, bg: BgVM): void {
     head,
     cloudOn
       ? fmt('bg.offer.hint', {
-          mmr: settings?.bgMmrSlice ?? 'mmr-100',
-          time: settings?.bgTimeSlice ?? 'last-patch',
+          mmr: cloudSliceLabel(settings?.bgMmrSlice ?? 'mmr-100'),
+          time: cloudSliceLabel(settings?.bgTimeSlice ?? 'last-patch'),
         })
       : t('bg.offer.hintCloudOff'),
   );

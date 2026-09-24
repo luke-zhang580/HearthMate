@@ -1686,5 +1686,6 @@
   "session.duoTop2": "Top 2 {n}",
   "session.duoRating": "Duo MMR {n}",
   "bg.subTavern": "Tavern {n}",
-  "arena.statsMissNoData": "No cloud stats yet: the fetch failed or this pool has no sample"
+  "arena.statsMissNoData": "No cloud stats yet: the fetch failed or this pool has no sample",
+  "slice.mmr-100": "All MMR"
 }
