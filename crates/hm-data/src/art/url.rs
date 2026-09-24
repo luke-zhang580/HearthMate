@@ -160,11 +160,15 @@ pub fn card_art_file_name(key: &str) -> String {
 #[must_use]
 pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
     let trimmed = pathname.trim_start_matches('/');
-    let trimmed = if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".png")
+    // IR-G3-06：按字符边界取后缀——`get` 在下标不落在字符边界上时给 `None`（旧实现直接切片，
+    // 非 ASCII 结尾的路径 panic）；拿到了说明 `cut` 就是边界，前半段同样安全
+    let trimmed = match trimmed
+        .len()
+        .checked_sub(4)
+        .and_then(|cut| trimmed.get(cut..).map(|ext| (cut, ext)))
     {
-        &trimmed[..trimmed.len() - 4]
-    } else {
-        trimmed
+        Some((cut, ext)) if ext.eq_ignore_ascii_case(".png") => &trimmed[..cut],
+        _ => trimmed,
     };
     let parts: Vec<&str> = trimmed.split('/').collect();
     match parts.as_slice() {
