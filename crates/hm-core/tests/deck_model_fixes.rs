@@ -264,6 +264,109 @@ fn b1_09_damage_on_turn_saturates() {
     assert_eq!(t.cs.my_damage_on_turn, i64::MAX);
 }
 
+/* ─────────────── IR-A-08：B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
+
+/// 手牌 / 场上实体的一条标签（`zone` 由调用方给，法术在手里是 `HAND`）。
+fn tag_in(
+    entity_id: i64,
+    controller: i64,
+    card_id: &str,
+    card_type: &str,
+    zone: &str,
+    tag: &str,
+    value: i64,
+) -> PowerEvent {
+    PowerEvent::EntityTag {
+        entity_id,
+        controller,
+        card_id: card_id.into(),
+        tag: tag.into(),
+        value,
+        card_type: Some(card_type.into()),
+        zone: Some(zone.into()),
+    }
+}
+
+/// IR-A-08：法术法力 `my_spell_mana += spent` / `opp_spell_mana += spent` 裸加，`spent` 取自日志
+/// `COST` 标签；畸形日志两张 `COST=i64::MAX` 的法术打出后 debug 档 panic、release 档回绕成负数。
+#[test]
+fn ir_a_08_spell_mana_saturates() {
+    let mut t = started(vec![card("S", 12, "SPELL")]);
+    feed(
+        &mut t,
+        &[
+            zone(40, "S", 1, "DECK", "HAND"),
+            zone(41, "S", 1, "DECK", "HAND"),
+            tag_in(40, 1, "S", "SPELL", "HAND", "COST", i64::MAX),
+            tag_in(41, 1, "S", "SPELL", "HAND", "COST", i64::MAX),
+            played(40, "S", 1, "PLAY"),
+            played(41, "S", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_spell_mana, i64::MAX, "我方法术法力饱和");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_spell_mana, i64::MAX);
+
+    // 对手一侧同口径（`note_opp_play`）
+    feed(
+        &mut t,
+        &[
+            tag_in(50, 2, "S", "SPELL", "HAND", "COST", i64::MAX),
+            tag_in(51, 2, "S", "SPELL", "HAND", "COST", i64::MAX),
+            played(50, "S", 2, "PLAY"),
+            played(51, "S", 2, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.opp_spell_mana, i64::MAX, "对手法术法力饱和");
+}
+
+/// IR-A-08：深渊诅咒 `total += n` 裸加，`n` 取自手牌诅咒的 `TAG_SCRIPT_DATA_NUM_1`。
+#[test]
+fn ir_a_08_abyssal_curse_total_saturates() {
+    let mut t = tracker(vec![card("TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
+    feed(
+        &mut t,
+        &[
+            PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: None,
+                log_time: None,
+            },
+            PowerEvent::LocalPlayer {
+                player_id: 1,
+                name: Some("Me#1".into()),
+            },
+            PowerEvent::Turn {
+                turn: 3,
+                current_player_id: 1,
+            },
+            zone(60, "TSC_955t", 1, "SETASIDE", "HAND"),
+            zone(61, "TSC_955t", 1, "SETASIDE", "HAND"),
+            tag_in(
+                60,
+                1,
+                "TSC_955t",
+                "SPELL",
+                "HAND",
+                "TAG_SCRIPT_DATA_NUM_1",
+                i64::MAX,
+            ),
+            tag_in(
+                61,
+                1,
+                "TSC_955t",
+                "SPELL",
+                "HAND",
+                "TAG_SCRIPT_DATA_NUM_1",
+                i64::MAX,
+            ),
+        ],
+    );
+    assert_eq!(t.cs.my_hand.len(), 2, "前置：两张诅咒在手");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_abyssal_curse, Some(i64::MAX));
+}
+
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
 
 /// B1-03：running=false 时的 CREATE_GAME 要等 GameEntity 头部才定夺；日志恰好停在这一行时，
