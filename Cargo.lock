@@ -5006,10 +5006,14 @@ dependencies = [
  "futures-sink",
  "http",
  "httparse",
+ "ring",
+ "rustls-pki-types",
  "sha1_smol",
  "simdutf8",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
+ "webpki-roots",
 ]
 
 [[package]]

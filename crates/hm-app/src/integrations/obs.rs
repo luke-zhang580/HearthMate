@@ -20,10 +20,13 @@
 //!    没有超时。所以本模块在外面再罩一层同值的 [`OBS_HANDSHAKE_TIMEOUT_MS`]，并让建连与停机
 //!    命令一起 `select!`（[`connect_or_shutdown`]，IR-D-13）——OBS 回了 Hello 之后卡住时任务不再
 //!    永远挂在连接阶段，连接期间关掉集成也能立即退出。
-//! 4. **不支持 `wss://`**（IR-D-14）：`obws` 以 `default-features = false` 编译、没开 `tls`，
-//!    拼出来的永远是 `ws://`——`wss` 地址若照常放行，要么握手永远失败、无限退避，要么对端恰好
-//!    也收明文，用户不知情地走了明文。[`parse_obs_endpoint`] 因此拒绝 `wss`（`ObsBadUrl`，
-//!    设置页的 `settings.obsHint` 写明只支持 `ws://`）。
+//! 4. **`wss://` 真走 TLS**（IR-D-14）：TS 的 `new WebSocket(url)` 按 scheme 选明文 / TLS。
+//!    `obws` 开了 `tls` 特性，[`parse_obs_endpoint`] 把 scheme 记进 [`ObsEndpoint::tls`]，
+//!    [`obs_connect_config`] 原样传给 `ConnectConfig::tls`：`wss` 只走 TLS（rustls + webpki
+//!    根证书，证书须由公共 CA 签发、主机名匹配），TLS 握手失败按普通连接失败退避重试，
+//!    **不会**改用明文 `ws://`；`ws` 照旧明文、不尝试 TLS。旧实现没开 `tls`，`wss` 地址被悄悄
+//!    拼成 `ws://`，对端恰好也收明文时用户不知情地走了明文。
+//!    obs-websocket 自身只提供 `ws://`，`wss://` 只对 TLS 反向代理后面的 OBS 有意义。
 
 use std::{sync::Arc, time::Duration};
 
@@ -159,24 +162,41 @@ pub fn is_loopback_obs_url(raw: &str) -> bool {
             .all(|p| !p.is_empty() && p.len() <= 3 && p.parse::<u16>().is_ok_and(|n| n <= 255))
 }
 
-/// `ws://host:port` → `(host, port)`，供 `obws::Client::connect` 使用。
+/// 解析后的 OBS 端点：`obws` 的 `ConnectConfig` 只收 host + port + tls 开关。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObsEndpoint {
+    /// 主机名或 IP（IPv6 带方括号，`obws` 拼 URI 时原样放进去）
+    pub host: String,
+    /// 端口；地址里没写时是 [`OBS_DEFAULT_PORT`]
+    pub port: u16,
+    /// `wss://` → `true`：只走 TLS，失败也不回落明文（IR-D-14）；`ws://` → `false`
+    pub tls: bool,
+}
+
+/// `ws://host:port` / `wss://host:port` → [`ObsEndpoint`]，供 `obws::Client::connect_with_config` 使用。
 ///
-/// TS 侧把整条 URL 交给 `new WebSocket(url)`；`obws` 只收 host + port，所以这里拆一次。
-/// 没写端口时用 [`OBS_DEFAULT_PORT`]（obs-websocket 的默认值）而不是 ws 的 80。
+/// TS 侧把整条 URL 交给 `new WebSocket(url)`；`obws` 只收 host + port + tls，所以这里拆一次。
+/// 其余 scheme、缺 host、解析不了的地址一律 `None`（调用方回 [`IntegrationError::ObsBadUrl`]）。
 ///
-/// **只收 `ws://`**（IR-D-14）：`obws` 没开 `tls` 特性，`wss://` 会被悄悄降成明文 `ws://`，
-/// 这里直接拒绝（调用方回 [`IntegrationError::ObsBadUrl`]），不在用户不知情时走明文。
+/// 端口：
+/// - `ws://` 没写端口时用 [`OBS_DEFAULT_PORT`]（obs-websocket 自己的默认值）而不是 ws 的 80；
+/// - `wss://` 按 scheme 默认值 443（与 TS 的 `new WebSocket` 一致）：obs-websocket 本身不提供 TLS，
+///   `wss` 端点只会是 TLS 反向代理，惯例就是 443。`url` 会把与 scheme 默认值相同的端口规范化掉
+///   （`wss://h:443` 的 `port()` 是 `None`），所以这里必须用 `port_or_known_default`，否则用户
+///   显式写的 `:443` 会被当成「没写」而连到 4455。
 #[must_use]
-pub fn parse_obs_endpoint(raw: &str) -> Option<(String, u16)> {
+pub fn parse_obs_endpoint(raw: &str) -> Option<ObsEndpoint> {
     let u = url::Url::parse(raw.trim()).ok()?;
-    if u.scheme() != "ws" {
-        return None;
-    }
+    let (tls, port) = match u.scheme() {
+        "ws" => (false, u.port().unwrap_or(OBS_DEFAULT_PORT)),
+        "wss" => (true, u.port_or_known_default()?),
+        _ => return None,
+    };
     let host = u.host_str()?.to_owned();
     if host.is_empty() {
         return None;
     }
-    Some((host, u.port().unwrap_or(OBS_DEFAULT_PORT)))
+    Some(ObsEndpoint { host, port, tls })
 }
 
 /// Windows 上炉石进程必须在跑才允许录像；其它平台不拦
@@ -399,7 +419,8 @@ impl ObsIntegration {
     /// - 配置与正在跑的一致 → 原地不动（TS `configure` 的 `changed` 判断）；
     /// - 非本机地址且未 opt-in → 停机、置 `remote_blocked` 并返回
     ///   [`IntegrationError::ObsRemoteBlocked`]；
-    /// - 地址解析不出 host/port → [`IntegrationError::ObsBadUrl`]。
+    /// - 地址解析不出 `ws://` / `wss://` 的 host/port → [`IntegrationError::ObsBadUrl`]；
+    ///   `wss://` 照常起任务，只走 TLS（IR-D-14）。
     ///
     /// # Errors
     ///
@@ -433,7 +454,7 @@ impl ObsIntegration {
             };
             return Err(IntegrationError::ObsRemoteBlocked(cfg.url.clone()));
         }
-        let Some((obs_host, port)) = parse_obs_endpoint(&cfg.url) else {
+        let Some(endpoint) = parse_obs_endpoint(&cfg.url) else {
             return Err(IntegrationError::ObsBadUrl(cfg.url.clone()));
         };
 
@@ -442,8 +463,7 @@ impl ObsIntegration {
         // 状态变化转进帧（C1-01）：连上 / 断开 / 认证熔断 / 他人录像都要让状态页看见
         super::spawn_status_forwarder(status_rx.clone(), host);
         let task = super::runtime_handle().spawn(obs_task(
-            obs_host,
-            port,
+            endpoint,
             cfg.password.clone(),
             Arc::clone(host),
             status_tx,
@@ -506,28 +526,107 @@ impl ObsIntegration {
 /// 显式跳过 `obws` 的两处版本校验：TS 版只要 obs-websocket 是 v5 就工作，
 /// 而 `obws` 0.15 要求 OBS ≥ 30.2 / 插件 ^5.5，不跳过等于把老用户挡在外面。
 ///
-/// `timeout` 只喂给 `obws` 的 `connect_timeout`（TCP + WS 升级）；整个握手的超时由
-/// [`connect_or_shutdown`] 在外面罩（IR-D-13）。
+/// `timeout` 只喂给 `obws` 的 `connect_timeout`（TCP + TLS + WS 升级）；整个握手的超时由
+/// [`connect_or_shutdown`] 在外面罩（IR-D-13），TLS 路径同样被罩住、同样可被停机打断。
 async fn connect_obs(
-    host: &str,
-    port: u16,
+    endpoint: &ObsEndpoint,
     password: &str,
     timeout: Duration,
 ) -> Result<Client, obws::error::Error> {
-    Client::connect_with_config(ConnectConfig {
-        host,
-        port,
+    if endpoint.tls {
+        ensure_tls_crypto_provider();
+    }
+    Client::connect_with_config(obs_connect_config(endpoint, password, timeout)).await
+}
+
+/// 端点 → `obws` 连接配置。`tls` 只由 scheme 决定（IR-D-14）：`wss` 为真、`ws` 为假，
+/// 没有「TLS 失败再试明文」的第二套配置。
+fn obs_connect_config<'a>(
+    endpoint: &'a ObsEndpoint,
+    password: &'a str,
+    timeout: Duration,
+) -> ConnectConfig<&'a str, &'a str> {
+    ConnectConfig {
+        host: endpoint.host.as_str(),
+        port: endpoint.port,
         password: (!password.is_empty()).then_some(password),
         // `events` 特性未启用时 obws 自己发 EventSubscription::NONE（= OBS_EVENT_SUBSCRIPTIONS）
         event_subscriptions: None,
+        tls: endpoint.tls,
         broadcast_capacity: obws::client::DEFAULT_BROADCAST_CAPACITY,
         connect_timeout: timeout,
         dangerous: Some(DangerousConnectConfig {
             skip_studio_version_check: true,
             skip_websocket_version_check: true,
         }),
-    })
-    .await
+    }
+}
+
+/// `wss` 连接前确保进程级 rustls `CryptoProvider` 已就位。
+///
+/// `obws` 走 tokio-websockets 的 `Connector::new()`，里面是 `ClientConfig::builder()`（取进程默认
+/// provider）。本进程的 rustls 同时开着 `ring`（Twitch 的 tokio-rustls）与 `aws-lc-rs`（reqwest 的
+/// `rustls` 特性），两者都开时 rustls 无法自动选定，**没人装默认就直接 panic**——OBS 任务会悄无声息
+/// 地死掉。这里在第一次 `wss` 连接前装上 ring（与 Twitch 同一实现）；已有默认（别处装过或并发抢先）
+/// 就沿用。副作用：此后新建的 reqwest 客户端也会按「已装的默认」用 ring（reqwest 优先取进程默认），
+/// 对 TLS 1.2 / 1.3 与 webpki / 平台校验没有功能差别。
+fn ensure_tls_crypto_provider() {
+    use tokio_rustls::rustls::crypto::{ring, CryptoProvider};
+    if CryptoProvider::get_default().is_none() {
+        // 并发时另一方可能先装好：返回 Err 只说明已有默认，结果同样可用
+        let _ = ring::default_provider().install_default();
+    }
+}
+
+/// 错误链里的 TLS 层错误（`wss` 握手 / 证书校验失败）。
+///
+/// obws 顶层只说「连不上」（`Error::Connect`），真正的原因在链尾：tokio-rustls 把 rustls 错误
+/// 包成 `io::Error(InvalidData)`，tokio-websockets 也可能直接给 `Error::Rustls`。两种形态都认。
+fn tls_failure(err: &obws::error::Error) -> Option<&tokio_rustls::rustls::Error> {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        if let Some(tls) = e.downcast_ref::<tokio_rustls::rustls::Error>() {
+            return Some(tls);
+        }
+        if let Some(tls) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(|io| io.get_ref())
+            .and_then(|inner| inner.downcast_ref::<tokio_rustls::rustls::Error>())
+        {
+            return Some(tls);
+        }
+        cur = e.source();
+    }
+    None
+}
+
+/// 整条错误链拼成一行（相邻重复的去掉：`#[error(transparent)]` 会让同一句出现两次）。
+fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(e) = cur {
+        let msg = e.to_string();
+        if !out.ends_with(&msg) {
+            out.push_str(": ");
+            out.push_str(&msg);
+        }
+        cur = e.source();
+    }
+    out
+}
+
+/// 非认证类连接失败的日志：带整条错误链；`wss` 的 TLS 层失败单独点名，并写明不会回落明文。
+fn log_connect_failure(err: &obws::error::Error, tls: bool) {
+    let chain = error_chain(err);
+    if let Some(tls_err) = tls_failure(err) {
+        tracing::warn!(
+            error = %chain,
+            tls_error = %tls_err,
+            "OBS wss:// TLS 握手失败（证书须由公共 CA 签发且与主机名匹配；不会改用明文 ws:// 重试），退避后重试"
+        );
+    } else {
+        tracing::warn!(error = %chain, tls, "OBS 连接失败，退避后重试");
+    }
 }
 
 /// 一次建连的结局（IR-D-13）。
@@ -596,9 +695,9 @@ fn obws_close_code_matches_ts() -> bool {
 /// OBS 任务主体：连接 → session → 退避重连；认证熔断则停在原地等停机。
 ///
 /// `handshake_timeout` 生产恒为 [`OBS_HANDSHAKE_TIMEOUT_MS`]，单测注入短值。
+/// 每次重连都用同一个 `endpoint`：`wss` 失败后仍按 TLS 重试，不回落明文（IR-D-14）。
 async fn obs_task(
-    host_name: String,
-    port: u16,
+    endpoint: ObsEndpoint,
     password: String,
     host: Arc<dyn IntegrationHost>,
     status: watch::Sender<ObsStatus>,
@@ -615,7 +714,7 @@ async fn obs_task(
     // （见 `ObsIntegration::start`），所有权天然不会串到别的端点。
     let mut owned = false;
     loop {
-        let connecting = connect_obs(&host_name, port, &password, handshake_timeout);
+        let connecting = connect_obs(&endpoint, &password, handshake_timeout);
         match connect_or_shutdown(connecting, handshake_timeout, &mut cmd).await {
             // IR-D-13：连接期间收到停机——还没连上，也就没有要收尾的录像
             ConnectOutcome::Shutdown => return,
@@ -663,7 +762,7 @@ async fn obs_task(
                     let _ = cmd.recv().await;
                     return;
                 }
-                tracing::warn!(error = %err, "OBS 连接失败，退避后重试");
+                log_connect_failure(&err, endpoint.tls);
             }
         }
         let delay = apply_reconnect_jitter(backoff, rand::random::<f64>());
@@ -847,11 +946,12 @@ mod tests {
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
-        apply_reconnect_jitter, connect_or_shutdown, is_loopback_obs_url, obs_auth_string,
-        obs_awaiting_fresh_after_probe, obs_close_is_fatal_auth, obs_effective_in_game,
-        obs_escalate_on_latch, obs_process_allows_recording, obs_record_transition,
-        obs_should_clear_awaiting_fresh, obs_task, obws_close_code_matches_ts, parse_obs_endpoint,
-        reconcile_after_reconnect, settle_awaiting_fresh, ConnectOutcome, ObsCmd, ObsConfig,
+        apply_reconnect_jitter, classify_auth_error, connect_obs, connect_or_shutdown, error_chain,
+        is_loopback_obs_url, obs_auth_string, obs_awaiting_fresh_after_probe,
+        obs_close_is_fatal_auth, obs_connect_config, obs_effective_in_game, obs_escalate_on_latch,
+        obs_process_allows_recording, obs_record_transition, obs_should_clear_awaiting_fresh,
+        obs_task, obws_close_code_matches_ts, parse_obs_endpoint, reconcile_after_reconnect,
+        settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd, ObsConfig, ObsEndpoint,
         ObsIntegration, ObsRecordAction, ObsStatus, OBS_AUTH_FAILED_I18N,
         OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT,
         OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
@@ -944,55 +1044,295 @@ mod tests {
         assert!(!is_loopback_obs_url("ws://127.0.0.256:4455"));
     }
 
+    fn ep(host: &str, port: u16, tls: bool) -> ObsEndpoint {
+        ObsEndpoint {
+            host: host.to_owned(),
+            port,
+            tls,
+        }
+    }
+
     #[test]
     fn endpoint_parsing() {
         assert_eq!(
             parse_obs_endpoint("ws://127.0.0.1:4455"),
-            Some(("127.0.0.1".to_owned(), 4455))
+            Some(ep("127.0.0.1", 4455, false))
         );
         // 没写端口时用 obs-websocket 的默认 4455，而不是 ws 的 80
         assert_eq!(
             parse_obs_endpoint("ws://127.0.0.1"),
-            Some(("127.0.0.1".to_owned(), OBS_DEFAULT_PORT))
+            Some(ep("127.0.0.1", OBS_DEFAULT_PORT, false))
         );
         assert_eq!(
             parse_obs_endpoint("ws://[::1]:4455"),
-            Some(("[::1]".to_owned(), 4455))
+            Some(ep("[::1]", 4455, false))
         );
+        // wss（IR-D-14）：scheme 大小写不敏感；显式端口原样；没写端口按 443（TLS 反向代理惯例，
+        // 与 TS `new WebSocket` 一致）。`url` 会把 `:443` 规范化掉，显式写了也必须是 443 而不是 4455
+        assert_eq!(
+            parse_obs_endpoint("wss://obs.example.com:4455"),
+            Some(ep("obs.example.com", 4455, true))
+        );
+        assert_eq!(
+            parse_obs_endpoint("WSS://127.0.0.1:4466"),
+            Some(ep("127.0.0.1", 4466, true))
+        );
+        assert_eq!(
+            parse_obs_endpoint("wss://obs.example.com:443"),
+            Some(ep("obs.example.com", 443, true))
+        );
+        assert_eq!(
+            parse_obs_endpoint("wss://obs.example.com"),
+            Some(ep("obs.example.com", 443, true))
+        );
+        assert_eq!(
+            parse_obs_endpoint("wss://[::1]:8443"),
+            Some(ep("[::1]", 8443, true))
+        );
+        // 其余 scheme / 缺 host / 不是 URL 一律拒绝
         assert_eq!(parse_obs_endpoint("http://127.0.0.1:4455"), None);
+        assert_eq!(parse_obs_endpoint("https://127.0.0.1:4455"), None);
+        assert_eq!(parse_obs_endpoint("wss://"), None);
         assert_eq!(parse_obs_endpoint("nonsense"), None);
     }
 
-    /// IR-D-14：`obws` 没开 `tls` 特性，`wss://` 会被悄悄拼成明文 `ws://`。解析直接拒绝，
-    /// `start()` 回 `ObsBadUrl`（本机 wss 与 opt-in 的远程 wss 都一样），不在用户不知情时走明文。
+    /// IR-D-14：`wss://` 选 TLS、`ws://` 选明文，只由 scheme 决定，不再静默降级成明文。
+    /// `start()` 对 `wss` 照常起任务（本机与 opt-in 的远程一样），不再回 `ObsBadUrl`。
     #[tokio::test]
-    async fn wss_is_rejected_instead_of_silently_downgraded() {
-        assert_eq!(parse_obs_endpoint("wss://h:4455"), None);
-        assert_eq!(parse_obs_endpoint("wss://127.0.0.1:4455"), None);
-        assert_eq!(parse_obs_endpoint("WSS://127.0.0.1:4455"), None);
+    async fn wss_selects_tls_and_ws_stays_plaintext() {
+        let timeout = Duration::from_secs(7);
+        let wss = parse_obs_endpoint("wss://obs.example.com:4455").expect("wss 可解析");
+        let cfg = obs_connect_config(&wss, "pw", timeout);
+        assert!(cfg.tls, "wss 必须走 TLS");
+        assert_eq!((cfg.host, cfg.port), ("obs.example.com", 4455));
+        assert_eq!(cfg.password, Some("pw"));
+        assert_eq!(cfg.connect_timeout, timeout);
+        assert!(cfg
+            .dangerous
+            .as_ref()
+            .is_some_and(|d| d.skip_studio_version_check && d.skip_websocket_version_check));
+
+        let ws = parse_obs_endpoint("ws://127.0.0.1:4455").expect("ws 可解析");
+        let cfg = obs_connect_config(&ws, "", timeout);
+        assert!(!cfg.tls, "ws 不得尝试 TLS");
+        assert_eq!((cfg.host, cfg.port), ("127.0.0.1", 4455));
+        assert_eq!(cfg.password, None);
+
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
         let mut obs = ObsIntegration::default();
-        for (url, allow_remote) in [
-            ("wss://127.0.0.1:4455", false),
-            ("wss://obs.lan:4455", true),
-        ] {
-            let err = obs
-                .start(
-                    &ObsConfig {
-                        enabled: true,
-                        url: url.to_owned(),
-                        password: "pw".to_owned(),
-                        allow_remote,
-                    },
-                    &host,
-                )
-                .expect_err("wss 不支持");
-            assert!(
-                matches!(&err, IntegrationError::ObsBadUrl(u) if u == url),
-                "{url}：{err:?}"
-            );
-            assert!(!obs.is_running(), "{url}：不得起任务");
+        // 端口 1 上没有服务：任务起得来、连接失败进退避；远程用 TEST-NET-1 的 IP，免得走 DNS
+        for (url, allow_remote) in [("wss://127.0.0.1:1", false), ("wss://192.0.2.1:1", true)] {
+            obs.start(
+                &ObsConfig {
+                    enabled: true,
+                    url: url.to_owned(),
+                    password: "pw".to_owned(),
+                    allow_remote,
+                },
+                &host,
+            )
+            .unwrap_or_else(|e| panic!("{url}：wss 应照常起任务：{e:?}"));
+            assert!(obs.is_running(), "{url}");
+            assert!(!obs.status().remote_blocked, "{url}");
+            obs.stop();
         }
+    }
+
+    /// 假服务器：每收下一条连接，读到至少 3 个字节后把开头发到 `seen`，再按 `reply` 回一段明文
+    /// 并把连接挂着；`reply` 为 `None` 时一个字节都不回（握手卡住）。
+    async fn fake_server(
+        reply: Option<&'static [u8]>,
+    ) -> (
+        u16,
+        tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::unbounded_channel();
+        let server = super::super::runtime_handle().spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut buf = [0_u8; 1024];
+                while head.len() < 3 {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = seen_tx.send(head);
+                if let Some(bytes) = reply {
+                    let _ = sock.write_all(bytes).await;
+                    let _ = sock.flush().await;
+                }
+                held.push(sock);
+            }
+        });
+        (port, seen_rx, server)
+    }
+
+    /// IR-D-14 失败语义：`wss://` 连到只说明文的服务器（obs-websocket 本身就是）时在 TLS 层失败——
+    /// 服务器收到的首字节是 TLS 握手记录（0x16）而不是 `GET`，错误链里是 rustls 错误、不算认证熔断；
+    /// 任务随后进退避，**不会**马上改用明文 `ws://` 再连一次。对照：`ws://` 直接发明文升级请求，
+    /// 不尝试 TLS。（webpki 根证书不信任自签证书，真 TLS 端点连通列为真机复核项。）
+    #[tokio::test]
+    async fn wss_against_plaintext_server_fails_in_tls_without_plaintext_fallback() {
+        use tokio::sync::{mpsc, watch};
+        const REPLY: &[u8] = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+        let (port, mut seen, server) = fake_server(Some(REPLY)).await;
+        let limit = Duration::from_secs(10);
+
+        // 1. wss：TLS 握手失败，错误链点名 TLS
+        let wss = ep("127.0.0.1", port, true);
+        let res = tokio::time::timeout(limit, connect_obs(&wss, "", Duration::from_secs(5)))
+            .await
+            .expect("TLS 失败要立刻返回，而不是挂到超时");
+        let Err(err) = res else {
+            panic!("wss 连明文服务器不可能成功");
+        };
+        assert!(matches!(err, obws::error::Error::Connect(_)), "{err:?}");
+        assert!(
+            tls_failure(&err).is_some(),
+            "错误链里要有 rustls 错误：{}",
+            error_chain(&err)
+        );
+        assert!(
+            error_chain(&err).len() > err.to_string().len(),
+            "日志要带上链尾的真实原因：{}",
+            error_chain(&err)
+        );
+        assert_eq!(
+            classify_auth_error(&err, false),
+            None,
+            "TLS 失败不是认证熔断，按退避重试"
+        );
+        let head = tokio::time::timeout(limit, seen.recv())
+            .await
+            .expect("服务器收到连接")
+            .expect("通道");
+        assert_eq!(
+            head.first(),
+            Some(&0x16),
+            "wss 首包必须是 TLS 握手记录：{head:?}"
+        );
+        assert!(!head.starts_with(b"GET"), "wss 不得发明文升级请求");
+
+        // 2. ws：明文升级请求，不尝试 TLS；失败原因也与 TLS 无关
+        let ws = ep("127.0.0.1", port, false);
+        let res = tokio::time::timeout(limit, connect_obs(&ws, "", Duration::from_secs(5)))
+            .await
+            .expect("明文失败要立刻返回");
+        let Err(err) = res else {
+            panic!("假服务器回 400，升级不可能成功");
+        };
+        assert!(
+            tls_failure(&err).is_none(),
+            "ws 路径不该出现 TLS 错误：{}",
+            error_chain(&err)
+        );
+        let head = tokio::time::timeout(limit, seen.recv())
+            .await
+            .expect("服务器收到连接")
+            .expect("通道");
+        assert!(
+            head.starts_with(b"GET"),
+            "ws 首包必须是明文 HTTP 升级请求：{head:?}"
+        );
+
+        // 3. 任务层：wss 失败后进退避（下限 8.5 s），不会马上换明文重连
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let (status_tx, status_rx) = watch::channel(ObsStatus::default());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let task = super::super::runtime_handle().spawn(obs_task(
+            wss.clone(),
+            String::new(),
+            host,
+            status_tx,
+            cmd_rx,
+            Duration::from_secs(5),
+        ));
+        let head = tokio::time::timeout(limit, seen.recv())
+            .await
+            .expect("任务发起连接")
+            .expect("通道");
+        assert_eq!(head.first(), Some(&0x16), "任务同样只走 TLS：{head:?}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            seen.try_recv().is_err(),
+            "TLS 失败后不得立刻以明文（或任何形式）重连"
+        );
+        {
+            let st = status_rx.borrow();
+            assert!(!st.connected);
+            assert_eq!(st.auth_error, None, "TLS 失败不是认证失败");
+        }
+        cmd_tx.send(ObsCmd::Shutdown).expect("发送停机");
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("退避期间收到停机要立即退出")
+            .expect("任务不 panic");
+        server.abort();
+    }
+
+    /// IR-D-13 × IR-D-14：TLS 路径同样被整个握手超时罩住、同样可被停机打断。假服务器收下 TCP
+    /// 后一个字节都不回，TLS 卡在等 ServerHello。
+    #[tokio::test]
+    async fn tls_handshake_is_bounded_and_interruptible() {
+        use tokio::sync::{mpsc, watch};
+        let (port, mut seen, server) = fake_server(None).await;
+        let wss = ep("127.0.0.1", port, true);
+
+        // 1. 外层握手超时照样生效（obws 自己的 connect_timeout 给 60 s，不靠它）
+        let (_keep, mut rx) = mpsc::unbounded_channel::<ObsCmd>();
+        let started = std::time::Instant::now();
+        let out = connect_or_shutdown(
+            connect_obs(&wss, "", Duration::from_secs(60)),
+            Duration::from_millis(300),
+            &mut rx,
+        )
+        .await;
+        match out {
+            ConnectOutcome::TimedOut => {}
+            ConnectOutcome::Failed(e) => panic!("应按超时返回而不是失败：{}", error_chain(&e)),
+            ConnectOutcome::Connected(_) => panic!("假服务器不回包，不可能连上"),
+            ConnectOutcome::Shutdown => panic!("没有发停机"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let head = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .expect("服务器收到连接")
+            .expect("通道");
+        assert_eq!(head.first(), Some(&0x16), "确实卡在 TLS 握手：{head:?}");
+
+        // 2. obs_task：TLS 握手卡住期间停机立即退出
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let (status_tx, status_rx) = watch::channel(ObsStatus::default());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let task = super::super::runtime_handle().spawn(obs_task(
+            wss,
+            String::new(),
+            host,
+            status_tx,
+            cmd_rx,
+            Duration::from_secs(60),
+        ));
+        let head = tokio::time::timeout(Duration::from_secs(5), seen.recv())
+            .await
+            .expect("任务发起 TLS 握手")
+            .expect("通道");
+        assert_eq!(head.first(), Some(&0x16), "{head:?}");
+        assert!(!task.is_finished(), "前提：任务卡在 TLS 握手阶段");
+        assert!(!status_rx.borrow().connected);
+        cmd_tx.send(ObsCmd::Shutdown).expect("发送停机");
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("TLS 握手期间收到停机要立即退出，不能等满握手超时")
+            .expect("任务不 panic");
+        server.abort();
     }
 
     /// IR-D-13：整个握手（不只是 TCP + WS 升级）罩在超时里；连接期间收到停机立即返回；
@@ -1078,8 +1418,7 @@ mod tests {
         let (status_tx, status_rx) = watch::channel(ObsStatus::default());
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let task = super::super::runtime_handle().spawn(obs_task(
-            "127.0.0.1".to_owned(),
-            port,
+            ep("127.0.0.1", port, false),
             String::new(),
             host,
             status_tx,

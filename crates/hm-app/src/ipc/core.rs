@@ -775,16 +775,18 @@ mod tests {
         );
         assert!(apply_errors(&report, json!({"twitchEnabled": true})).is_empty());
 
-        // 真正的失败（OBS 地址不支持）只记在 syncObsClient 上，一个补丁碰到两个集成也只记一次
+        // 真正的失败（OBS 地址解析不出 ws/wss 端点）只记在 syncObsClient 上，一个补丁碰到两个集成
+        // 也只记一次。`wss://` 已支持（IR-D-14），这里用 opt-in 远程后的非 ws/wss scheme 触发 ObsBadUrl
         let bad = hm_core::types::AppSettings {
-            obs_url: "wss://127.0.0.1:4455".to_owned(),
+            obs_url: "http://127.0.0.1:4455".to_owned(),
+            obs_allow_remote: true,
             ..settings.clone()
         };
         let report = Ok(integrations.sync(&bad, &host, TOKEN));
         assert_eq!(
             apply_errors(
                 &report,
-                json!({"obsUrl": "wss://127.0.0.1:4455", "twitchChannel": ""})
+                json!({"obsUrl": "http://127.0.0.1:4455", "twitchChannel": ""})
             ),
             vec!["syncObsClient"]
         );
