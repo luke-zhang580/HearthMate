@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-deck-lib-next"
+description = "Enables the deck_lib_next command without any pre-configured scope."
+commands.allow = ["deck_lib_next"]
+
+[[permission]]
+identifier = "deny-deck-lib-next"
+description = "Denies the deck_lib_next command without any pre-configured scope."
+commands.deny = ["deck_lib_next"]

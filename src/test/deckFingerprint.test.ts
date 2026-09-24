@@ -17,7 +17,7 @@ import {
   extractDeckCode,
   sameDeckList,
 } from '../shared/deckFingerprint.js';
-import { deckIndexOf, nextDeckIndex } from '../shared/overlay.js';
+import { deckIndexOf } from '../shared/overlay.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const golden = <T>(name: string): T =>
@@ -189,7 +189,7 @@ test('同一牌表的不同编码：多 owner 备牌区换序 / 有无尾部 0x0
   assert.ok(!sameDeckList(a, null));
 });
 
-test('悬浮层「下一套」：当前卡组以另一种编码存在库里也认得出（A3-07）', () => {
+test('悬浮层切换卡组弹层：当前卡组以另一种编码存在库里也认得出（A3-07）', () => {
   const cards: [number, number][] = [
     [90749, 1],
     [1004, 2],
@@ -209,11 +209,11 @@ test('悬浮层「下一套」：当前卡组以另一种编码存在库里也�
   ];
   const current = encode(1, [930], cards, sbA); // 游戏客户端导出的那份
   assert.notEqual(current, lib[0]!.code);
-  // 旧实现按文本比较：认不出 → 当作「不在库里」回到第一套（又换回了同一套）
-  assert.equal(nextDeckIndex(lib, current), 1, '当前卡组没认出来，「下一套」又切回了它自己');
-  assert.equal(nextDeckIndex(lib, lib[2]!.code), 0);
-  // 切换卡组弹层给当前那套标 .on：同一口径
+  // 切换卡组弹层给当前那套标 .on：按牌表指纹认（旧实现按文本比较，认不出）。
+  // 「下一套」的定位已只在宿主（IR2-C-06：hm-app policy::next_deck_code，热键与工具条同走），
+  // 同一组「另一种编码」输入在 policy::tests::next_deck_code_matches_by_deck_list_not_text 里锁
   assert.equal(deckIndexOf(lib, current), 0);
+  assert.equal(deckIndexOf(lib, lib[2]!.code), 2);
   assert.equal(deckIndexOf(lib, encode(3, [7], [[1004, 2]], [])), -1, '不同格式不是同一套');
   assert.equal(deckIndexOf(lib, null), -1);
 });

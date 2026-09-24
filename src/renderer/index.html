@@ -3048,6 +3048,32 @@
               <span class="sub" id="matches-bg-avg-sub"></span>
             </div>
           </div>
+          <!-- IR2-E-23（用户裁决）：范围里只有战棋局时，同一位置换成战棋四格——局数 / 平均名次 / 前四率 /
+               最佳名次（只打 Duo 按 Duo 桶：Duo 局数 / 前二率），与上面的构筑四格二选一；
+               内容与标签由 appMatches/charts.ts 的 renderBgOnlyMetrics 按摘要写 -->
+          <div id="matches-bg-metrics" class="metric-row col-12 hidden">
+            <div class="metric">
+              <span
+                class="label"
+                id="matches-bgm-games-label"
+                data-i18n="matches.metric.bgGames"
+              ></span>
+              <span class="value" id="matches-bgm-games"></span>
+              <span class="sub" id="matches-bgm-games-sub"></span>
+            </div>
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.bgAvgPlace"></span>
+              <span class="value" id="matches-bgm-avg"></span>
+            </div>
+            <div class="metric">
+              <span class="label" id="matches-bgm-rate-label" data-i18n="matches.bgTop4"></span>
+              <span class="value" id="matches-bgm-rate"></span>
+            </div>
+            <div class="metric">
+              <span class="label" data-i18n="matches.metric.bgBest"></span>
+              <span class="value" id="matches-bgm-best"></span>
+            </div>
+          </div>
           <!-- 今日会话回顾（F1-04，WP-4B）：state.session（「今日会话」开关打开时才有），单人 / Duo 分组 -->
           <div id="matches-session" class="card stats-card matches-session col-12 hidden">
             <div class="trend-head">

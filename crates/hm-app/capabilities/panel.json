@@ -11,6 +11,7 @@
     "allow-set-setting",
     "allow-import-deck",
     "allow-deck-lib-list",
+    "allow-deck-lib-next",
     "allow-get-card-details",
     "allow-toggle-secret",
     "allow-focus-main",

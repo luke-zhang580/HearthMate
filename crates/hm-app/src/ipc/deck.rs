@@ -10,6 +10,7 @@
 //! | `analyze-deck` | `hm_core::deckstring::decode` + `hm_data::cards::analysis::analyze_deck` |
 //! | `encode-deck` / `decode-deck` | `hm_core::deckstring::{encode,decode}_deckstring` |
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
+//! | `deck-lib-next` | [`switch_to_next_deck`]（与热键共用，定位规则 `policy::next_deck_code`） |
 //!
 //! # 卡库的取法
 //!
@@ -25,6 +26,7 @@
 )]
 use std::sync::Arc;
 
+use hm_core::ipc::IpcResult;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
@@ -155,6 +157,73 @@ fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
     guard!(window, "deck-lib-list");
     let decks = ctx.stores().with_deck_lib(|lib| lib.list());
     serde_json::to_value(decks).unwrap_or_else(|_| Value::Array(Vec::new()))
+}
+
+/// 「下一套卡组」的结果（IR2-C-06：热键与 `deck-lib-next` 共用 [`switch_to_next_deck`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NextDeckOutcome {
+    /// 已换上卡组库里的下一套（并已广播）。
+    Switched,
+    /// 卡组库为空。
+    Empty,
+    /// 库里每一套都与当前卡组同牌表（只存了这一套，或它的几份）：没有可换的。
+    NoOther,
+    /// 引擎拒绝导入（导入错误码；引擎未装配为 `unavailable`）。
+    Failed(String),
+}
+
+/// 切到卡组库里的下一套——「下一套卡组」的**唯一**实现（IR2-C-06）：全局热键
+///（`hotkeys::switch_to_next_deck`）与悬浮层工具条（`deck-lib-next`）都走这里，定位规则只在
+/// [`crate::policy::next_deck_code`] 一处（同牌表多份跳过、不原地打转）。
+///
+/// 卡组码取自卡组库（锁外：`DeckLibrary` 的读会碰磁盘缓存）；「当前是哪套 → 换下一套」在同一次
+/// 引擎持锁内（S5：不进 `Ctx`）。真的换了才广播。
+pub(crate) fn switch_to_next_deck(app: &AppHandle, ctx: &AppContext) -> NextDeckOutcome {
+    let codes: Vec<String> = ctx
+        .stores()
+        .with_deck_lib(|lib| lib.list().into_iter().map(|d| d.code).collect());
+    if codes.is_empty() {
+        return NextDeckOutcome::Empty;
+    }
+    let outcome = ctx
+        .engine()
+        .with(
+            |e| match crate::policy::next_deck_code(&codes, e.deck_code().as_deref()) {
+                None => NextDeckOutcome::NoOther,
+                Some(code) => e
+                    .import_deck(&code)
+                    .map_or(NextDeckOutcome::Switched, NextDeckOutcome::Failed),
+            },
+        )
+        .unwrap_or_else(|| NextDeckOutcome::Failed("unavailable".to_string()));
+    if outcome == NextDeckOutcome::Switched {
+        crate::app::broadcast(app);
+    }
+    outcome
+}
+
+/// 通道 `deck-lib-next`：悬浮层 / 独立面板工具条的「下一套卡组」（IR2-C-06）。
+///
+/// 与热键同走 [`switch_to_next_deck`]；此前工具条在渲染层自己定位（TS `nextDeckIndex`，先全表找
+/// 文本相同、再找指纹相同），热键走 Rust（单遍取「文本或指纹相同」的首个），两份规则不同、同牌表
+/// 多份时都会原地打转。回包是契约类型 `IpcResult`：换上 `{ ok: true, error: null }`；库为空
+/// `empty`、库里只有与当前同牌表的卡组 `noOther`、导入失败为引擎的错误码、越权 `forbidden`。
+#[tauri::command]
+pub async fn deck_lib_next(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| deck_lib_next_blocking(&app, &window)).await
+}
+
+fn deck_lib_next_blocking(app: &AppHandle, window: &Window) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-next") {
+        return denied;
+    }
+    let ctx = app.state::<AppContext>();
+    match switch_to_next_deck(app, &ctx) {
+        NextDeckOutcome::Switched => IpcResult::success(),
+        NextDeckOutcome::Empty => IpcResult::failure("empty"),
+        NextDeckOutcome::NoOther => IpcResult::failure("noOther"),
+        NextDeckOutcome::Failed(code) => IpcResult::failure(&code),
+    }
 }
 
 /// 通道 `analyze-deck`：解码卡组码后算曲线 / 类型 / 尘 / 符文；失败返回 `null`。

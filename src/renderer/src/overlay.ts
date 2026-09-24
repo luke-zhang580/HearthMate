@@ -38,7 +38,6 @@ import {
   OVERLAY_HOVER_CONTAINERS,
   OPP_HAND_PREPARED_ICON,
   deckIndexOf,
-  nextDeckIndex,
   overlayFoldFamily,
   parseOverlayHotkey,
   SOLO_PANEL_NAMES,
@@ -1268,15 +1267,16 @@ async function applyDeck(deck: SavedDeck): Promise<void> {
 }
 
 /**
- * 切到卡组库的下一套（工具条按钮与 next-deck 热键共用）。
- * 空库直接返回 false，调用方据此给提示而不是假装成功。
+ * 切到卡组库的下一套（工具条「下一套」）：定位与导入都在宿主（`deck-lib-next`），与「下一套卡组」
+ * 热键同一个函数（IR2-C-06）——此前这里自己在库里找下一套（`nextDeckIndex`，规则与热键不同，库里
+ * 同一牌表存了多份时两边都原地打转）。失败不做局部回滚：state 回推是唯一事实来源。
  */
-async function switchToNextDeck(): Promise<boolean> {
-  const decks = await loadDeckLib();
-  const at = nextDeckIndex(decks, state?.deck?.code);
-  if (at < 0) return false;
-  await applyDeck(decks[at]!);
-  return true;
+async function switchToNextDeck(): Promise<void> {
+  try {
+    await api.deckLibNext();
+  } catch {
+    // 通道失败没有 state 回推：静默即可，面板仍显示原卡组（同 applyDeck）
+  }
 }
 
 /** 切换卡组弹层：首行「下一套」，其后是卡组库逐套（当前那套标 .on） */

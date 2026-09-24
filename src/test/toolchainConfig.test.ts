@@ -446,7 +446,13 @@ test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数�
  * 其余命令随 WASM 批 0（`hm-contract`）逐条类型化，每收一条就把下面的上限减一、名单加一。
  */
 const UNTYPED_COMMANDS_MAX = 59;
-const TYPED_COMMANDS = ['get_archetype_matrix', 'get_deck_stats', 'refresh_archetypes'];
+const TYPED_COMMANDS = [
+  'get_archetype_matrix',
+  'get_deck_stats',
+  'refresh_archetypes',
+  // IR2-C-06（fix7-matches）：新命令直接回契约类型 IpcResult
+  'deck_lib_next',
+];
 
 test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {
   const declared = Number(

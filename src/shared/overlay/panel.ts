@@ -892,20 +892,9 @@ export function deckIndexOf(
   return decks.findIndex((d) => sameDeckList(d.code, currentCode));
 }
 
-/**
- * 「下一套」在卡组库里的下标。
- *
- * 当前这套不在库里（手动粘贴的临时牌表、竞技场套牌）时返回 0——此时「下一套」
- * 的唯一合理解释就是「库里的第一套」。空库返回 -1，调用方据此提示而不是假装成功。
- */
-export function nextDeckIndex(
-  decks: readonly { code: string }[],
-  currentCode?: string | null,
-): number {
-  if (!decks.length) return -1;
-  const at = deckIndexOf(decks, currentCode);
-  return at < 0 ? 0 : (at + 1) % decks.length;
-}
+// 「下一套」在卡组库里的定位不在渲染层：宿主 `deck-lib-next`（hm-app `policy::next_deck_code`）是唯一
+// 实现，热键与工具条同走（IR2-C-06；原 `nextDeckIndex` 与 Rust 规则不同、同牌表多份时原地打转，已删）。
+// 上面的 deckIndexOf 只给切换卡组弹层标当前那套（`.on`）。
 
 /* ---- 主进程 → 悬浮层的热键推送（WP-A 的 `overlay-hotkey` 通道，docs/12 §4.1 O5） ---- */
 

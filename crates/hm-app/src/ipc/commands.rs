@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 62] = [
+pub const IPC_COMMANDS: [&str; 63] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -75,4 +75,6 @@ pub const IPC_COMMANDS: [&str; 62] = [
     // WP-4E / F1-10：战绩回放（本机片段重放）与环境卡组（云统计开关下）
     "get_match_replay",
     "get_meta_decks",
+    // IR2-C-06：「下一套卡组」唯一实现（热键与悬浮层工具条共用）
+    "deck_lib_next",
 ];

@@ -473,7 +473,7 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
     );
 
     await t.test(
-      'IR2-E-23：范围里只有战棋局时收起构筑四格与原型对阵（战棋四格在战棋统计卡），有构筑局时照常',
+      'IR2-E-23（用户裁决）：范围里只有战棋局时顶部四格换成战棋口径（局数 / 平均名次 / 前四率 / 最佳名次），原型对阵收起；有构筑局时照常',
       async () => {
         const bgRec = (i: number, place: number): Record<string, unknown> => ({
           ts: 1_758_500_000_000 + i * 60_000,
@@ -518,9 +518,41 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         await flush();
         h.render();
         const metrics = h.el('#matches-metrics') as unknown as HTMLElement;
+        const bgMetrics = h.el('#matches-bg-metrics') as unknown as HTMLElement;
         const matrix = h.el('#matches-archetype-matrix') as unknown as HTMLElement;
         const bgCard = h.el('#matches-bg-stats') as unknown as HTMLElement;
         assert.ok(metrics.classList.contains('hidden'), '只有战棋局时构筑四格（恒「—」）应收起');
+        // 用户裁决：同一位置换成战棋四格——局数 3 / 平均名次 (6+3+1)/3 = 3.3 / 前四率 2/3 = 67% / 最佳第 1 名
+        //（r7-uicss 的旧口径是整行收起、首屏没有任何指标卡）
+        assert.equal(
+          bgMetrics.classList.contains('hidden'),
+          false,
+          '只有战棋局时顶部应显示战棋四格',
+        );
+        const tab = h.el('#tab-matches') as unknown as HTMLElement;
+        assert.equal(
+          [...tab.children].indexOf(bgMetrics as never),
+          [...tab.children].indexOf(metrics as never) + 1,
+          '战棋四格与构筑四格同一位置（紧挨着、二选一）',
+        );
+        assert.deepEqual(
+          [...bgMetrics.querySelectorAll('.metric > .label')].map((el) =>
+            (el.textContent ?? '').trim(),
+          ),
+          [
+            ZH['matches.metric.bgGames'],
+            ZH['matches.metric.bgAvgPlace'],
+            ZH['matches.bgTop4'],
+            ZH['matches.metric.bgBest'],
+          ],
+        );
+        assert.deepEqual(
+          [...bgMetrics.querySelectorAll('.metric > .value')].map((el) =>
+            (el.textContent ?? '').trim(),
+          ),
+          ['3', '3.3', '67%', '1'],
+        );
+        assert.equal(h.text('#matches-bgm-games-sub'), '', '没有 Duo 局时局数副行留空');
         assert.ok(matrix.classList.contains('hidden'), '只有战棋局时原型对阵（只统计构筑）应收起');
         assert.equal(bgCard.classList.contains('hidden'), false, '战棋统计卡照常');
         assert.equal(
@@ -575,6 +607,10 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         await flush();
         h.render();
         assert.equal(metrics.classList.contains('hidden'), false, '有构筑局时四格照常');
+        assert.ok(
+          bgMetrics.classList.contains('hidden'),
+          '有构筑局时不出战棋四格（战棋在指标卡④）',
+        );
         assert.equal(matrix.classList.contains('hidden'), false, '有构筑局时原型对阵照常');
         (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
       },

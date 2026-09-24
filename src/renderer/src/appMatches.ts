@@ -32,7 +32,11 @@ import {
   refreshMatchSummary,
   refreshMatchFilters,
 } from './appMatches/filters.js';
-import { renderMatchCharts, isBattlegroundsMatch } from './appMatches/charts.js';
+import {
+  renderBgOnlyMetrics,
+  renderMatchCharts,
+  isBattlegroundsMatch,
+} from './appMatches/charts.js';
 import {
   matchesBaseFpInput,
   matchesContentFp,
@@ -358,11 +362,13 @@ function renderMatchesChrome(): MatchRecord[] | null {
   // 与「无对局」同形的四格「—」指标整行收起，首屏就读得出「读取失败」
   const loadFailed = st.matchesLoadError && st.matchesCache.length === 0;
   q('#matches-load-error')?.classList.toggle('hidden', !loadFailed);
-  // IR2-E-23：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）——构筑四格恒「—」、原型对阵只统计构筑，
-  // 两块都收起；战棋的场次 / 场均 / 前四 / 第一在下面的战棋统计卡（此时它就是首屏第一组指标）。
-  // IR2-A-01：只认摘要——摘要缺席（在途 / 失败）时不判，四格照常出「—」骨架
+  // IR2-E-23（用户裁决）：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）——构筑四格恒「—」，同一位置
+  // 换成战棋四格（局数 / 平均名次 / 前四率 / 最佳名次；只打 Duo 按 Duo 桶：前二率），两行二选一；
+  // 原型对阵只统计构筑，照旧收起。
+  // IR2-A-01：只认摘要——摘要缺席（在途 / 失败）时不判，构筑四格照常出「—」骨架、战棋四格不出
   const bgOnly = !!summary && !summary.total && summaryBgGames(summary) > 0;
   q('#matches-metrics')?.classList.toggle('hidden', loadFailed || bgOnly);
+  renderBgOnlyMetrics(bgOnly && !loadFailed ? summary : null);
   q('#matches-archetype-matrix')?.classList.toggle('hidden', bgOnly);
   renderMatchCharts(filtered, summary ?? undefined, { failed });
   // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
@@ -441,6 +447,13 @@ function toggleMatchExpand(m: MatchRecord, tr: HTMLTableRowElement): void {
   host.reconcileMainCardPop();
 }
 
+/** 战棋英雄皮肤 → 基础英雄 id（去掉 `_SKIN_*` 后缀；与 Rust `hm_core::bg::hero_picks::bg_hero_base_id` 同口径） */
+function bgHeroBaseId(cardId: string | undefined): string {
+  if (!cardId) return '';
+  const at = cardId.indexOf('_SKIN_');
+  return at > 0 ? cardId.slice(0, at) : cardId;
+}
+
 /** 一行对局（不含明细行）。展开态由调用方保证与 st.expandedMatchKeys 一致 */
 function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
   const recordKey = matchRecordKey(m);
@@ -464,6 +477,9 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
 
   // IR-H2-04：战棋局没有职业，「我方」列写英雄名（旧实现 tEnum 缺职业 →「未知」）
   const mineText = isBg && m.bgHeroName ? m.bgHeroName : tEnum('class', m.myClass);
+  // IR2-D-14：战棋局「我方」格悬停出英雄大图——与战棋英雄表同一出口（格上 data-card-id，#content 的
+  // 悬停委托接管）。按基础英雄 id（去掉 `_SKIN_*` 后缀，口径同 Rust `bg_hero_base_id` / 摘要的英雄聚合）
+  const heroCardId = isBg ? bgHeroBaseId(m.bgHeroCardId) : '';
 
   const cells: string[] = [
     fmtTime(m.ts),
@@ -492,6 +508,14 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
       td.textContent = text;
     }
     if (i === 3) setTip(td, text);
+    if (i === 2 && heroCardId) {
+      td.dataset.cardId = heroCardId;
+    } else if (i === 1 || i === 2) {
+      // IR2-E-24：固定表格布局下七格一律单行，放不下出省略号——模式 / 我方两格挂「截断才出」的 tip
+      //（战棋英雄格不挂：悬停已出英雄大图，大图上有全名）
+      setTip(td, text);
+      td.setAttribute('data-tip-overflow', '');
+    }
     tr.append(td);
   });
 

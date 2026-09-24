@@ -218,7 +218,7 @@ test('IR2-E-43：卡组库条目头行不换行，卡名收缩出省略号，职
   });
 });
 
-test('IR2-E-24：战绩表模式 / 结果列不折行；「更多筛选」「清除筛选」编成一组整组换行', async () => {
+test('IR2-E-24：战绩表七格单行（固定布局 + 定宽列 + 省略号）；「更多筛选」「清除筛选」编成一组整组换行', async () => {
   const rules = loadRules(hostSheets('index'));
   await withDom(hostBodyHtml('index'), ({ document }) => {
     const body = document.getElementById('matches-body')!;
@@ -227,6 +227,32 @@ test('IR2-E-24：战绩表模式 / 结果列不折行；「更多筛选」「清
     const env: CascadeEnv = { rules, containerWidth: 794 };
     for (const i of [1, 2, 5, 6, 7])
       assert.equal(usedValue(tds[i - 1]!, 'white-space', env), 'nowrap', `第 ${i} 列会折行`);
+    // fix7（cascade-smoke 实测仍 36 / 48 两种行高）：只给 2 / 5 列 nowrap 时，自动表格布局把挤压转给唯一
+    // 还能折行的第 3 列（战棋英雄名 / 两词职业）。改为固定布局 + 五列定宽，七格一律单行、放不下出省略号
+    for (let i = 1; i <= 7; i += 1) {
+      assert.equal(usedValue(tds[i - 1]!, 'white-space', env), 'nowrap', `第 ${i} 列会折行`);
+      assert.equal(
+        usedValue(tds[i - 1]!, 'text-overflow', env),
+        'ellipsis',
+        `第 ${i} 列不出省略号`,
+      );
+    }
+    const table = document.getElementById('matches-table')!;
+    assert.equal(
+      usedValue(table, 'table-layout', env),
+      'fixed',
+      '战绩表仍是自动布局，挤压落到折行列',
+    );
+    const ths = [...table.querySelectorAll('thead th')];
+    assert.equal(ths.length, 7);
+    assert.deepEqual(
+      ths.map((th) => usedValue(th, 'width', env) ?? 'auto'),
+      ['132px', '156px', 'auto', 'auto', '96px', '56px', '72px'],
+      '五列定宽（英文最长内容 + 内边距），我方 / 对方两列平分余下',
+    );
+    // 最小窗口一档（#content ≤640）给表宽下限、在包裹里横向滚动；出厂 1000 宽不设下限（不撑出 #content）
+    assert.equal(usedValue(table, 'min-width', { rules, containerWidth: 614 }), '720px');
+    assert.equal(usedValue(table, 'min-width', env), undefined);
     const group = document.querySelector('.matches-filters > .fb-actions');
     assert.ok(group, '筛选条缺 .fb-actions 按钮组');
     assert.deepEqual(

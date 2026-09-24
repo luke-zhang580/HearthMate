@@ -40,6 +40,7 @@ interface MatchesModule {
 }
 interface ChartsModule {
   renderMatchCharts(recs: unknown[], summary?: unknown): void;
+  renderBgOnlyMetrics(summary: unknown): void;
 }
 interface StripModule {
   renderSessionStrip(session: Record<string, unknown> | null, gameType?: string): void;
@@ -234,6 +235,63 @@ test('IR2-A-01：摘要未到时战棋统计不按已加载记录现算——指
       '只打 Duo：单人总览不该再摆四格空值',
     );
     assert.equal(hidden(doc, 'matches-bg-overview'), true);
+  });
+});
+
+test('IR2-E-23（用户裁决）：只打 Duo 时顶部战棋四格按 Duo 口径——Duo 局数 / 平均名次 / 前二率 / 最佳名次', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setupCharts(doc);
+    charts.renderBgOnlyMetrics(DUO_ONLY_SUMMARY);
+    assert.equal(hidden(doc, 'matches-bg-metrics'), false);
+    const labels = [...doc.querySelectorAll('#matches-bg-metrics .metric > .label')].map((el) =>
+      (el.textContent ?? '').trim(),
+    );
+    assert.deepEqual(labels, [
+      ZH['matches.metric.bgDuoGames'],
+      ZH['matches.metric.bgAvgPlace'],
+      ZH['matches.bgTop2'],
+      ZH['matches.metric.bgBest'],
+    ]);
+    // 切语言靠 data-i18n 重写：标签键跟着桶换，不能还留着单人口径的键
+    assert.equal(
+      (doc.getElementById('matches-bgm-rate-label') as unknown as HTMLElement).dataset.i18n,
+      'matches.bgTop2',
+    );
+    // 3 局名次 1 / 3 / 4：场均 8/3 = 2.7、前二 1/3 = 33%、最佳第 1 名；单人桶 0 局不占位
+    const values = [...doc.querySelectorAll('#matches-bg-metrics .metric > .value')].map((el) =>
+      (el.textContent ?? '').trim(),
+    );
+    assert.deepEqual(values, ['3', '2.7', '33%', '1']);
+    assert.equal(text(doc, '#matches-bgm-games-sub'), '');
+
+    // 两桶都有局：看单人桶（与指标卡④ 同一取舍），局数副行注明另有几局 Duo
+    const soloBucket = {
+      games: 2,
+      placeN: 2,
+      placeSum: 9,
+      top4: 1,
+      top1: 0,
+      places: [0, 0, 1, 0, 0, 1, 0, 0],
+      heroes: {},
+    };
+    charts.renderBgOnlyMetrics({ ...DUO_ONLY_SUMMARY, bg: soloBucket });
+    assert.equal(text(doc, '#matches-bgm-games-label').trim(), ZH['matches.metric.bgGames']);
+    assert.equal(text(doc, '#matches-bgm-rate-label').trim(), ZH['matches.bgTop4']);
+    assert.deepEqual(
+      [...doc.querySelectorAll('#matches-bg-metrics .metric > .value')].map((el) =>
+        (el.textContent ?? '').trim(),
+      ),
+      ['2', '4.5', '50%', '3'],
+      '单人：局数 2 / 场均 9/2 / 前四 1/2 / 最佳第 3 名',
+    );
+    assert.equal(
+      text(doc, '#matches-bgm-games-sub').trim(),
+      ZH['matches.metric.bgDuoExtra']!.replace('{n}', '3'),
+    );
+
+    // 摘要缺席 / 范围里有构筑局（调用方传 null）：整行收起
+    charts.renderBgOnlyMetrics(null);
+    assert.equal(hidden(doc, 'matches-bg-metrics'), true);
   });
 });
 

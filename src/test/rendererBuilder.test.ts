@@ -52,11 +52,11 @@ interface Harness {
 
 type Doc = DomContext['document'];
 
-async function setupBuilder(doc: Doc, harness: Harness): Promise<void> {
+async function setupBuilder(doc: Doc, harness: Harness, lang = 'zh-CN'): Promise<void> {
   const ctx = await importRenderer<ContextModule>('shared/context.js');
   ctx.initSharedState(() => ({
     i18n: I18N,
-    lang: 'zh-CN',
+    lang,
     game: { myClass: '' },
     hs: {},
     settings: {},
@@ -131,6 +131,39 @@ test('载入卡组码：草稿按费用排序，职业与格式跟着卡组码�
     // 载入会让旧卡组码作废，否则复制按钮会把上一份码给出去
     assert.equal(valueOf(doc, 'builder-code'), '');
   });
+});
+
+/**
+ * IR2-A-12：同费卡的顺序与卡组页 / 悬浮层（Rust VM 按 `hm_core::collate::compare_card_name` 排）一致——
+ * ICU zh-Hans-CN 整理序：汉字按拼音、汉字先于拉丁字母，且不随界面语言变（Rust 侧恒用这一口径）。
+ * 期望顺序取自 Rust `collate::tests` 同一组卡名的断言（拔线机 < 爆裂飓风 < 催眠机器人；亡灵随从 <
+ * Stonehill Defender）。旧实现是无参 `localeCompare`：随 WebView2 的默认区域（Windows 显示语言）漂。
+ */
+test('IR2-A-12：载入卡组码后同费卡按 Rust 卡名整理序排（拼音、汉字先于拉丁字母），中英界面同一顺序', async () => {
+  const sameCost = [
+    { dbfId: 5, count: 1, cardId: 'X_005', name: 'Stonehill Defender', cost: 3 },
+    { dbfId: 1, count: 1, cardId: 'X_001', name: '催眠机器人', cost: 3 },
+    { dbfId: 2, count: 1, cardId: 'X_002', name: '爆裂飓风', cost: 3 },
+    { dbfId: 3, count: 1, cardId: 'X_003', name: '亡灵随从', cost: 3 },
+    { dbfId: 4, count: 1, cardId: 'X_004', name: '拔线机', cost: 3 },
+  ];
+  for (const lang of ['zh-CN', 'en-US']) {
+    await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+      const harness: Harness = {
+        decode: { ok: true, format: 2, heroClass: 'MAGE', heroes: [637], cards: sameCost },
+        decodeCalls: [],
+        searchCalls: 0,
+      };
+      await setupBuilder(doc, harness, lang);
+      clickLoad(doc, 'AAECAf0E');
+      await settle();
+      assert.deepEqual(
+        draftNames(doc),
+        ['拔线机 ×1', '爆裂飓风 ×1', '催眠机器人 ×1', '亡灵随从 ×1', 'Stonehill Defender ×1'],
+        `${lang}：草稿同费卡顺序应与 Rust 卡组 VM 行一致`,
+      );
+    });
+  }
 });
 
 test('载入卡组码：卡库没明细时按 dbfId 降级建行，而不是整个拒绝', async () => {
