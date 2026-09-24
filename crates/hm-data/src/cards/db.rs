@@ -35,7 +35,7 @@ use crate::cards::sets::{
 use crate::cards::snapshot::{
     self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
 };
-use crate::net::http_client::{gunzip_limited, HttpClient, HttpRequest};
+use crate::net::http_client::{gunzip_limited, HttpClient, HttpError, HttpRequest};
 use crate::net::sources::DataSourceBases;
 use hm_core::cards_db::{BgCard, BgMinionPool, RelatedGroups};
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
@@ -1800,23 +1800,63 @@ impl CardsLoadPlan {
         parse_hsjson_build(&String::from_utf8_lossy(&body))
     }
 
-    /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表（**无锁**）。
+    /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表（**无锁**）。返回卡表与它**确定**对应的 build。
+    ///
+    /// IR-C-09-r1（2026-09-24 线上核对）：`latest/` 别名与目录索引在 CDN 上各自缓存
+    /// （`max-age=60, stale-while-revalidate=1800`；实抓到索引 `REVALIDATED` 的同时别名卡表
+    /// `UPDATING`、`age: 284`，即正拿旧副本应答），上游发布也要先传 build 目录、约 3 s 后才拷到
+    /// `latest/`。所以「按别名下载、再探一次索引盖章」会把旧卡表盖成新 build，之后直到下一个 build
+    /// 都不再更新。知道线上 build 时改取**该 build 的目录**（`/v1/<build>/<locale>/cards.json`，
+    /// `max-age=600, s-maxage=60`，无 stale 应答），返回 `Some(build)`。
+    ///
+    /// 镜像没有逐 build 目录（403 / 404）或 build 未知时回落到 `latest/` 别名，返回 `None`，由调用方
+    /// 按下载前后两次探测保守盖章。其它失败（超时 / 断网 / 5xx）直接报错，不再多等一轮别名。
     fn download(
         &self,
         http: &dyn HttpClient,
+        build: Option<i64>,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<Vec<CardDataWire>, String> {
-        let req = HttpRequest::new(
-            self.sources.hsjson_cards_url(&self.locale),
-            CARDS_JSON_MAX_BYTES,
-            self.fetch_timeout,
-        )
-        .with_attempts(self.download_max_attempts, self.download_retry_base_delay);
-        let bytes = http
-            .fetch_bytes_limited_with_progress(&req, progress)
-            .map_err(|e| e.to_string())?;
+    ) -> Result<(Vec<CardDataWire>, Option<i64>), String> {
+        let latest_url = self.sources.hsjson_cards_url(&self.locale);
+        let (bytes, stamp) = match build {
+            Some(build) => {
+                let url = self.sources.hsjson_build_cards_url(build, &self.locale);
+                match self.fetch_cards_bytes(http, url, progress) {
+                    Ok(bytes) => (bytes, Some(build)),
+                    Err(HttpError::Status(status @ (403 | 404))) => {
+                        tracing::info!(
+                            "[cards] 数据源没有 build {build} 的目录（HTTP {status}），改取 latest 别名"
+                        );
+                        let bytes = self
+                            .fetch_cards_bytes(http, latest_url, progress)
+                            .map_err(|e| e.to_string())?;
+                        (bytes, None)
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            None => {
+                let bytes = self
+                    .fetch_cards_bytes(http, latest_url, progress)
+                    .map_err(|e| e.to_string())?;
+                (bytes, None)
+            }
+        };
         let json: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        map_hsjson_cards(&json).map_err(|e| e.to_string())
+        let cards = map_hsjson_cards(&json).map_err(|e| e.to_string())?;
+        Ok((cards, stamp))
+    }
+
+    /// 取一份卡表正文（带重试与读体进度，**无锁**）。
+    fn fetch_cards_bytes(
+        &self,
+        http: &dyn HttpClient,
+        url: String,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>, HttpError> {
+        let req = HttpRequest::new(url, CARDS_JSON_MAX_BYTES, self.fetch_timeout)
+            .with_attempts(self.download_max_attempts, self.download_retry_base_delay);
+        http.fetch_bytes_limited_with_progress(&req, progress)
     }
 
     /// mtime TTL：只在探测不到 build 号时兜底（**无锁**）。
@@ -2111,6 +2151,9 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     // B2-09 的追版本刷新每 30 min 一轮：HSJSON 没为某个客户端热修 build 单独发布、或暂时连不上时，
     // 旧实现每轮都整份重读约 10 MB 缓存、重建索引、换只读快照、重推引擎（池缓存全作废）。
     let mut skip_local = force_download;
+    // 本轮探到的线上 build（外层 `Some` = 这一轮探过；内层 `None` = 探测失败）。下载按它的 build 目录取
+    // （IR-C-09-r1），不拿上一轮留下的 `latest_build`（CR-35：会话中途可能已换了补丁）。
+    let mut probed: Option<Option<i64>> = None;
     if !force_download {
         let loaded_build = db.with_db(|d| {
             (d.status == CardsDbStatus::Ready
@@ -2124,6 +2167,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             match latest {
                 Some(latest) if latest > build => {
                     db.with_db(|d| d.latest_build = Some(latest));
+                    probed = Some(Some(latest));
                     skip_local = true;
                 }
                 Some(latest) => {
@@ -2157,21 +2201,26 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             }
         }
         // 过期判定（D2）：以 HearthstoneJSON 的 build 号为准；探测不到才回落 mtime TTL。
+        // IR-C-09-r1：本地 build **不低于**线上即算最新（旧口径要求相等）。build 号就是客户端 build、
+        // 随发布单调增长（2026-09-24 核对：近 45 个 build 的发布时刻与号码同序）；线上比本地旧只会是
+        // CDN 拿旧索引应答（`stale-while-revalidate=1800`）或镜像落后，这时去下载只会换回更旧的卡表
+        // （与上面「已装好先探 build」同口径）。
         let current = if local.upgradable {
             false
         } else {
             let latest = plan.fetch_latest_build(http);
+            probed = Some(latest);
             // 随包快照没有可信 mtime，探测失败时一律当过期继续尝试下载。
             let fresh_by_mtime =
                 latest.is_none() && local.source != CardsDbSource::Bundled && plan.cache_is_fresh();
             db.with_db(|d| d.latest_build = latest);
             match latest {
                 None => fresh_by_mtime,
-                Some(latest) => local.build == Some(latest),
+                Some(latest) => local.build.is_some_and(|b| b >= latest),
             }
         };
         if current {
-            // 随包快照正好等于线上 build：落成用户缓存，之后启动不必再解压一遍。
+            // 随包快照不低于线上 build：落成用户缓存，之后启动不必再解压一遍。
             if let Some(cards) = bundled_cards {
                 let result = plan.persist(&cards, local.build);
                 db.with_db(|d| d.note_persist(result));
@@ -2180,38 +2229,62 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         }
     }
 
+    // 要下载哪个 build：本轮还没探过（强制刷新 / 无本地数据 / v5 旧缓存）就先探一次
+    let target = match probed {
+        Some(latest) => latest,
+        None => {
+            let latest = plan.fetch_latest_build(http);
+            if latest.is_some() {
+                db.with_db(|d| d.latest_build = latest);
+            }
+            latest
+        }
+    };
+
     db.with_db(|d| {
         d.status = CardsDbStatus::Downloading;
         d.mark_changed();
     });
     progress(0, None);
-    let downloaded = plan.download(http, &mut progress).and_then(|raw| {
-        // B4-19：条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
-        // 大量卡名退化成 cardId 直到下个 build；不足当前同语言卡库的 90% 即拒收、保留旧库
-        let current = db.with_db(|d| {
-            if d.loaded_locale.as_deref() == Some(locale) {
-                d.index.cards.len()
-            } else {
-                0
+    let downloaded = plan
+        .download(http, target, &mut progress)
+        .and_then(|(raw, stamp)| {
+            // B4-19：条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
+            // 大量卡名退化成 cardId 直到下个 build；不足当前同语言卡库的 90% 即拒收、保留旧库
+            let current = db.with_db(|d| {
+                if d.loaded_locale.as_deref() == Some(locale) {
+                    d.index.cards.len()
+                } else {
+                    0
+                }
+            });
+            match snapshot_regression("card table", raw.len(), current, CARDS_DOWNLOAD_MIN_RATIO) {
+                Some(reason) => Err(reason),
+                None => Ok((raw, stamp)),
             }
         });
-        match snapshot_regression("card table", raw.len(), current, CARDS_DOWNLOAD_MIN_RATIO) {
-            Some(reason) => Err(reason),
-            None => Ok(raw),
-        }
-    });
     match downloaded {
-        Ok(raw) => {
-            // CR-35：下载成功后**重探** build。启动时缓存的 latest_build 可能已过期
-            // （会话中途上线新补丁再点「刷新卡库」），拿它盖章会让下次启动再整份下载一遍卡库。
-            // 重探失败才回落到已知值。
-            let probed = plan.fetch_latest_build(http);
+        Ok((raw, stamp)) => {
+            // 按 build 目录下载的（IR-C-09-r1）：卡表就是这个 build，直接盖章。
+            // 回落到 `latest/` 别名的（build 未知 / 镜像没有逐 build 目录）：下载后**重探**（CR-35：
+            // 会话中途上线新补丁再点「刷新卡库」，拿旧值盖章会让下次启动再整份下载一遍）；与下载前探到的
+            // 不一致时取**较小**的——下载期间上游换了 build 时别名给的可能仍是旧卡表，盖大号会把它标成新
+            // build、直到下一个 build 都不再更新；盖小号最多让下一轮多下一次。都探不到才回落已知值。
+            let after = if stamp.is_none() {
+                plan.fetch_latest_build(http)
+            } else {
+                None
+            };
             let index = CardIndex::build(raw.clone());
             // D-03：先入内存再 best-effort 落盘。
             let build = db.with_db(|d| {
                 d.install_index(index, locale);
-                let build = probed.or(d.latest_build);
-                d.latest_build = build;
+                let build = match (stamp, target, after) {
+                    (Some(build), _, _) => Some(build),
+                    (None, Some(before), Some(after)) => Some(before.min(after)),
+                    (None, before, after) => after.or(before).or(d.latest_build),
+                };
+                d.latest_build = after.or(target).or(build);
                 d.mark_loaded(CardsDbSource::Network, build);
                 build
             });
@@ -2381,8 +2454,6 @@ fn file_mtime_ms(meta: &std::fs::Metadata) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::net::http_client::StubHttpClient;
-    // 红测提交：实现提交会把 HttpError 并进模块顶部的 import，这一行随之删掉
-    use crate::net::http_client::HttpError;
     use serde_json::json;
 
     fn card(id: &str, dbf: i64, cost: f64) -> CardDataWire {

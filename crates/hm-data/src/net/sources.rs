@@ -6,7 +6,7 @@
 //!
 //! | 键 | 缺省 | 派生地址 |
 //! | --- | --- | --- |
-//! | `cardsApiBase` | `https://api.hearthstonejson.com/v1` | `{base}/latest/{locale}/cards.json`、`{base}/latest/` |
+//! | `cardsApiBase` | `https://api.hearthstonejson.com/v1` | `{base}/{build}/{locale}/cards.json`（回落 `{base}/latest/{locale}/cards.json`）、`{base}/latest/` |
 //! | `cardArtBase` | `https://art.hearthstonejson.com/v1` | `{base}/tiles/{id}.png`、`{base}/render/latest/{locale}/{size}x/{id}.png` |
 //! | `premiumArtBase` | `https://static.firestoneapp.com/cards` | `{base}/{locale}/{size}/{id}{品质后缀}.png` |
 //! | `cnCardsApiBase` | `https://webapi.blizzard.cn/hs-cards-api-server/api` | `{base}/web/cards/constructed`（国服官网卡库兜底） |
