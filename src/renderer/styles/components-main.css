@@ -352,6 +352,13 @@ select {
   background-position: right 8px center;
   background-size: 12px;
 }
+/* IR-E2-05-r1：下拉箭头是非文本 UI 元素（WCAG 1.4.11 ≥3:1）。data URI 里取不到 var()，按底色明暗
+   各给一档：深色 #999 叠输入框 6.3:1 起；浅色 #999 只有 2.1–2.3:1，换成与三级字叠输入框同档的
+   #636366（默认浅色 4.45:1 起，自定义浅底色如 #e8e0d0 最低 3.8:1）。data-base 已按真实底色
+   明暗定（IR-E2-06） */
+html[data-base='light'] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636366' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+}
 select option {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
@@ -441,7 +448,10 @@ select option {
   height: 16px;
   border-radius: 50%;
   background: #fff;
-  border: 1px solid var(--hm-line-strong);
+  /* IR-E2-05-r1：thumb 是滑杆的取值指示（WCAG 1.4.11 ≥3:1）。浅色下白 thumb 对未填轨道 1.44、
+     对卡片 1.21，原 --hm-line-strong 描边也只有 1.44；改控件描边（半透明描边叠在 thumb 自己的白底上，
+     对卡片 4.55 / 对未填轨道 3.81:1；深色下白 thumb 本身已 ≥12:1） */
+  border: 1px solid var(--hm-control-stroke);
   box-shadow: var(--hm-shadow-1);
   transition: transform var(--hm-motion-fast) ease;
 }
@@ -694,15 +704,17 @@ select option {
   font: 600 11px/1 var(--hm-font);
   color: var(--hm-text-2);
 }
+/* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
+   深色只有 2.57 / 4.00:1，改走同色相加深一档的 -fill（tokens.css A 段 / skin.ts 按皮肤派生） */
 #onboard-card .step.done .num {
-  background: var(--hm-ok);
-  border-color: var(--hm-ok);
-  color: #fff;
+  background: var(--hm-ok-fill);
+  border-color: var(--hm-ok-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step.err .num {
-  background: var(--hm-err);
-  border-color: var(--hm-err);
-  color: #fff;
+  background: var(--hm-err-fill);
+  border-color: var(--hm-err-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step .title {
   font: 500 13px/1 var(--hm-font);
@@ -940,13 +952,14 @@ tr.match-row:focus-visible > td:last-child {
 /* ---- 条形统计 .bar-stats / 图表 .bar ---- */
 .bar-stats .bar-row {
   display: grid;
-  /* 每行是独立栅格，列宽必须定值，否则各行轨道起止不齐。标签列 104（英文「Death Knight」
-     「Demon Hunter」+ 16px 职业方块刚好放下，再长省略号 + 行 tip）；数值列 76（「2-0 (100%)▲」
-     此前在 64px 里溢出约 8px，D2-11） */
-  /* IR-E2-02：三列改成 minmax 下限而不是死值——四宫格 ≥1100 四列时每张卡内容区只有约
-     213px，104+40+76+2×8gap=236 会溢出卡片；三列下限 72+32+56 加 2×8gap=176，留出
-     充足余量，宽屏下仍按上限取值 */
-  grid-template-columns: minmax(72px, 104px) minmax(32px, 1fr) minmax(56px, 76px);
+  /* 列线由容器 .bar-stats（main.css）统一给：标签 minmax(56px,104px) / 轨道 minmax(32px,1fr) /
+     数值 max-content，每行 subgrid 共用，各行轨道起止对齐（D2-11 / IR-E2-02）。IR-E2-02-r1 之前
+     每行各自一张 minmax(56px,76px) 的栅格，数值超过 76px 就向左压进进度条。
+     前一条是不认 subgrid 的旧 WebView 的退路：同一套列宽逐行各算，数值不压条、只是各行轨道
+     右端可能差几像素；认 subgrid 的（WebView2 / WebKitGTK 2.38+）取后一条 */
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(56px, 104px) minmax(32px, 1fr) max-content;
+  grid-template-columns: subgrid;
   align-items: center;
   gap: 8px;
   height: 24px;
@@ -1349,5 +1362,25 @@ tr.match-row:focus-visible > td:last-child {
   }
   .status-hero {
     border-left: 3px solid Highlight;
+  }
+  /* UI-18-r2：开关 .switch-knob 的系统色自绘在 main.css 同名段——它的常态规则在 main.css，
+     main.css 后加载，放在这里会被同特异性的常态规则压回去。下面两处常态规则都在本文件：
+     滑杆的渐变轨道在 forced-colors 下被整条丢掉，只剩 thumb；皮肤画廊选中卡只靠 box-shadow +
+     accent 角标，与未选卡长得一样（R5A-UI18-01，同一次仿真里一并露出） */
+  .range-wrap input[type='range'] {
+    forced-color-adjust: none;
+    background: linear-gradient(
+      to right,
+      Highlight 0 var(--fill, 50%),
+      GrayText var(--fill, 50%) 100%
+    );
+  }
+  .range-wrap input[type='range']::-webkit-slider-thumb {
+    background: Canvas;
+    border: 2px solid Highlight;
+  }
+  .skin-card.selected .thumb {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

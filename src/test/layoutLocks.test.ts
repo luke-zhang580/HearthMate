@@ -469,27 +469,54 @@ test('IR-E2-02：.bar-text 挂 .shape 后是 flex 容器，text-align:right 不�
   );
 });
 
-test('IR-E2-02：条形三列改用 minmax 下限，四宫格 ≥1100 四列（每卡约 213px）时不溢出卡片', () => {
-  const css = read('src/renderer/styles/components-main.css');
-  const at = css.indexOf('.bar-stats .bar-row {');
-  assert.ok(at > 0, 'components-main.css 缺 .bar-stats .bar-row');
-  const block = css.slice(at, css.indexOf('\n}', at));
-  assert.ok(block.length > 20, '.bar-stats .bar-row 规则体扫空了，断言不作数');
+test('IR-E2-02 / IR-E2-02-r1：条形三列提到 .bar-stats 容器、数值列按内容定宽，各行 subgrid 共用列线；最长数值也不压进度条、四宫格四列不溢出卡片', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('\n.bar-stats {');
+  assert.ok(at > 0, 'main.css 缺 .bar-stats');
+  const block = main.slice(at, main.indexOf('\n}', at + 1));
+  assert.ok(block.length > 20, '.bar-stats 规则体扫空了，断言不作数');
+  assert.match(block, /display:\s*grid/, '列线要在容器上：.bar-stats 必须是 grid');
   const m =
-    /grid-template-columns:\s*minmax\((\d+)px,\s*\d+px\)\s+minmax\((\d+)px,\s*1fr\)\s+minmax\((\d+)px,\s*\d+px\)/.exec(
+    /grid-template-columns:\s*minmax\((\d+)px,\s*(\d+)px\)\s+minmax\((\d+)px,\s*1fr\)\s+max-content;/.exec(
       block,
     );
-  assert.ok(m, `.bar-row 的三列必须是 minmax(下限, 上限) 而不是死值：${block}`);
-  const [, labelMin, trackMin, textMin] = m.map(Number) as unknown as [
-    number,
-    number,
-    number,
-    number,
-  ];
-  // 8px 列距 × 2 + 三列下限必须留在四宫格单卡内容区（约 213px）以内，
+  assert.ok(
+    m,
+    'IR-E2-02-r1：数值列必须按内容定宽（max-content）——死上限 76px 装不下 `9999-9999 (100%)▲`' +
+      `（实宽约 101px），justify-content:flex-end 让它向左溢出压进进度条：${block}`,
+  );
+  const [labelMin, labelMax, trackMin] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  assert.ok(labelMin < labelMax, '标签列 minmax 下限应小于上限');
+  // 实测（D2 measure，11px tabular 数字 + ::after 形状符 8px + 2px 间距）：`9999-9999 (100%)▲`
+  // 101.1px；两道 8px 列距 + 标签 / 轨道下限 + 这串实宽必须留在四宫格四列单卡内容区（约 213px）内，
   // 否则 1100–1199 宽度会像 D2-11 之前那样把行撑出卡片
-  const totalMin = labelMin + trackMin + textMin + 16;
-  assert.ok(totalMin <= 213, `三列下限合计 ${totalMin}px，超出四宫格单卡内容区（约 213px）`);
+  const LONGEST_VALUE_PX = 102;
+  const total = labelMin + trackMin + LONGEST_VALUE_PX + 16;
+  assert.ok(
+    total <= 213,
+    `标签 / 轨道下限 + 最长数值 + 列距合计 ${total}px，超出单卡内容区约 213px`,
+  );
+  // 非条形行（空态 .hint、卡组库 .note / 旧壳标题）占整行，别被塞进第一列
+  assert.match(
+    main,
+    /\.bar-stats > :not\(\.bar-row\) \{\s*grid-column:\s*1 \/ -1;/,
+    '.bar-stats 的非条形子项要跨满三列',
+  );
+
+  const comp = read('src/renderer/styles/components-main.css');
+  const rowAt = comp.indexOf('.bar-stats .bar-row {');
+  assert.ok(rowAt > 0, 'components-main.css 缺 .bar-stats .bar-row');
+  const row = comp.slice(rowAt, comp.indexOf('\n}', rowAt)).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(row, /grid-column:\s*1 \/ -1;/, '每行要跨满容器的三列');
+  const cols = [...row.matchAll(/grid-template-columns:\s*([^;]+);/g)].map((x) => x[1]!.trim());
+  assert.equal(
+    cols.at(-1),
+    'subgrid',
+    '每行必须以 subgrid 共用容器列线（最后一条生效）——各自一张栅格时数值列逐行定宽，轨道右端对不齐',
+  );
+  // 不认 subgrid 的旧 WebView 退回前一条：同样不能给数值列死上限
+  for (const c of cols.slice(0, -1))
+    assert.doesNotMatch(c, /minmax\(\d+px,\s*\d+px\)\s*$/, `退路列宽的数值列不能是死上限：${c}`);
 });
 
 test('IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽）', () => {
@@ -664,6 +691,80 @@ test('UI-18-r1：主窗专有组件（侧栏导航当前项 / 分段选中项 / 
   }
   assert.match(block, /outline:\s*2px solid Highlight/, '侧栏当前项应改 outline + 系统色');
   assert.match(block, /border-left:\s*3px solid Highlight/, '状态页结论条应有醒目左边框');
+});
+
+test('UI-18-r2：forced-colors 下开关用系统色自绘（轨道描边 + knob 着色、开 / 关两态可分），滑杆轨道与皮肤选中卡不再消失', () => {
+  const MAIN = 'src/renderer/styles/main.css';
+  const main = read(MAIN);
+  const block = forcedColorsBlock(main, MAIN);
+  /** 取 forced-colors 段里某条规则的声明体；找不到就失败 */
+  const rule = (css: string, sel: string): string => {
+    const at = css.indexOf(`${sel} {`);
+    assert.ok(at >= 0, `forced-colors 段漏了 ${sel}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const offTrack = rule(block, '  .switch-knob');
+  const offKnob = rule(block, '  .switch-knob::after');
+  const onTrack = rule(block, '  .switch input:checked + .switch-knob');
+  const onKnob = rule(block, '  .switch input:checked + .switch-knob::after');
+  // 整件退出强制配色，否则轨道与 knob 的背景都会被换成 Canvas（真实仿真：整件不可见）
+  assert.match(offTrack, /forced-color-adjust:\s*none/, '开关要退出强制配色后自绘');
+  const sys = (body: string, prop: string): string => {
+    const m = new RegExp(`${prop}:\\s*([A-Za-z]+);`).exec(body);
+    assert.ok(m, `缺 ${prop}（系统色关键字）：${body}`);
+    return m[1]!;
+  };
+  const SYSTEM =
+    /^(Canvas|CanvasText|ButtonText|ButtonFace|ButtonBorder|Highlight|HighlightText|GrayText)$/;
+  const offTrackBg = sys(offTrack, 'background');
+  const offRing = sys(offTrack, 'border-color');
+  const offDot = sys(offKnob, 'background');
+  const onTrackBg = sys(onTrack, 'background');
+  const onDot = sys(onKnob, 'background');
+  for (const c of [offTrackBg, offRing, offDot, onTrackBg, onDot])
+    assert.match(c, SYSTEM, `forced-colors 下只能用系统色：${c}`);
+  // 轨道轮廓与 knob 都必须和轨道底不同色，否则同色融成一片
+  assert.notEqual(offRing, offTrackBg, '关态描边与轨道底同色，轮廓看不见');
+  assert.notEqual(offDot, offTrackBg, '关态 knob 与轨道底同色');
+  assert.notEqual(onDot, onTrackBg, '开态 knob 与轨道底同色');
+  // 开 / 关两态除了 knob 位置，轨道底也要不同
+  assert.notEqual(onTrackBg, offTrackBg, '开 / 关两态轨道底同色，状态只剩 knob 位置');
+  // 描边要有宽度：常态规则本身得有 1px 实线（forced-colors 段只改颜色）
+  const baseAt = main.indexOf('\n.switch-knob {');
+  assert.ok(baseAt > 0, 'main.css 缺 .switch-knob');
+  assert.match(
+    main.slice(baseAt, main.indexOf('}', baseAt)),
+    /border:\s*1px solid/,
+    '.switch-knob 常态缺 1px 描边，forced-colors 段的 border-color 无处落脚',
+  );
+  // 同特异性按先后定胜负：forced-colors 段必须写在 main.css 开关常态规则之后
+  const lastBase = main.indexOf('\n.switch input:disabled + .switch-knob {');
+  assert.ok(lastBase > 0, 'main.css 缺开关禁用态规则');
+  assert.ok(
+    main.indexOf('@media (forced-colors: active) {') > lastBase,
+    'forced-colors 段写在开关常态规则之前，会被同特异性的常态规则压回去',
+  );
+  assert.match(
+    rule(block, '  .switch input:disabled + .switch-knob'),
+    /border-color:\s*GrayText/,
+    '禁用态用 GrayText 标出',
+  );
+
+  // 同一次仿真里一并露出的两处（常态规则在 components-main.css）
+  const COMP = 'src/renderer/styles/components-main.css';
+  const comp = forcedColorsBlock(read(COMP), COMP);
+  const range = rule(comp, "  .range-wrap input[type='range']");
+  assert.match(
+    range,
+    /forced-color-adjust:\s*none/,
+    '滑杆轨道是渐变，forced-colors 下会被整条丢掉',
+  );
+  assert.match(range, /Highlight/, '滑杆已填段用系统色重画');
+  assert.match(
+    rule(comp, '  .skin-card.selected .thumb'),
+    /outline:\s*2px solid Highlight/,
+    '皮肤画廊选中卡只靠 box-shadow，forced-colors 下与未选卡无差',
+  );
 });
 
 /* ───────────────────────── IR-E-07：普通模式设置页左侧空 168px 列 ───────────────────────── */

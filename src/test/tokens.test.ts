@@ -464,6 +464,147 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
   }
 });
 
+/* ───────── IR-E2-05-r1：非文本 UI 元素（WCAG 1.4.11 ≥3:1；实底圆点上的白字按文字 ≥4.5:1） ───────── */
+
+/**
+ * 颜色一律从 CSS 规则里现取（var() 走令牌表），表面逐层合成、卡片层算全（r5 验收抓到的假绿：
+ * 悬停面漏了卡片那层）。开关 / 滑杆只出现在设置页的 `.card` 里；下拉框另有 base / 页头两种底。
+ * 半透明描边按 background-clip 缺省（border-box）叠在元素自己的底上再比。
+ * 预设 / 基底 / 强调色 / 色盲方案的运行期矩阵在 skin.test.ts 同名用例。
+ */
+test('IR-E2-05-r1：引导圆点白字 ≥4.5，下拉箭头 / 开关 / 滑杆 thumb ≥3（两主题 × 真实表面逐层合成）', () => {
+  const tokens = read(TOKENS);
+  const dark = ruleBody(tokens, ':root {', 'A 段');
+  const light = ruleBody(tokens, "html[data-base='light'] {", 'B 段');
+  const COMP = 'src/renderer/styles/components-main.css';
+  const comp = read(COMP);
+  const main = read(MAIN);
+  const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '');
+  /** 规则体里某条声明的值；缺了就失败（零匹配不许静默通过） */
+  const decl = (body: string, prop: string, label: string): string => {
+    const m = new RegExp(`(?:^|[\\s;])${prop}:\\s*([^;]+);`).exec(strip(body));
+    assert.ok(m, `${label} 缺 ${prop}`);
+    return m[1]!.trim();
+  };
+  const toRgba = (map: Map<string, string>, raw: string, label: string): Rgba => {
+    const short = /^#([0-9a-f]{3})$/i.exec(raw);
+    if (short) return [...[...short[1]!].map((c) => parseInt(c + c, 16)), 1] as Rgba;
+    const ref = /^var\((--[a-z0-9-]+)\)$/.exec(raw);
+    if (ref) return resolveToken(map, ref[1]!);
+    assert.match(raw, /^(#[0-9a-f]{6}|rgba?\([^)]*\))$/i, `${label} 的颜色写法本测试不认识`);
+    return resolveToken(new Map([['--literal', raw]]), '--literal');
+  };
+  const over = (top: Rgba, bottom: Rgba): Rgba => [
+    top[0] * top[3] + bottom[0] * (1 - top[3]),
+    top[1] * top[3] + bottom[1] * (1 - top[3]),
+    top[2] * top[3] + bottom[2] * (1 - top[3]),
+    1,
+  ];
+  const flatten = (layers: Rgba[]): Rgba => {
+    assert.equal(layers[0]![3], 1, '最底层必须不透明');
+    return layers.slice(1).reduce((acc, l) => over(l, acc), layers[0]!);
+  };
+  const solidBorder = (body: string, label: string): string => {
+    const m = /(?:^|[\s;])border:\s*1px solid ([^;]+);/.exec(strip(body));
+    assert.ok(m, `${label} 缺 1px 实线描边`);
+    return m[1]!.trim();
+  };
+
+  // 下拉箭头：data URI 里的 stroke（深色一档在 select 本体，浅色一档按 data-base 覆盖）
+  const strokeOf = (body: string, label: string): Rgba => {
+    const m = /stroke='%23([0-9a-f]{6}|[0-9a-f]{3})'/i.exec(body);
+    assert.ok(m, `${label} 的下拉箭头 data URI 里找不到 stroke 颜色`);
+    return toRgba(new Map(), `#${m[1]}`, label);
+  };
+  const selAt = comp.indexOf('\nselect {\n  appearance: none;');
+  assert.ok(selAt > 0, 'components-main.css 缺 `select { appearance: none; … }`（下拉箭头那条）');
+  const arrows: Record<string, Rgba> = {
+    深: strokeOf(comp.slice(selAt, comp.indexOf('}', selAt)), 'select'),
+    浅: strokeOf(
+      ruleBody(comp, "html[data-base='light'] select {", '浅色下拉箭头'),
+      "html[data-base='light'] select",
+    ),
+  };
+  const done = ruleBody(comp, '#onboard-card .step.done .num {', '引导已完成圆点');
+  const err = ruleBody(comp, '#onboard-card .step.err .num {', '引导出错圆点');
+  const offTrackRule = ruleBody(main, '.switch-knob {', '.switch-knob');
+  const offKnobRule = ruleBody(main, '.switch-knob::after {', '.switch-knob::after');
+  const onTrackRule = ruleBody(main, '.switch input:checked + .switch-knob {', '开态轨道');
+  const onKnobRule = ruleBody(main, '.switch input:checked + .switch-knob::after {', '开态 knob');
+  const thumbRule = ruleBody(
+    comp,
+    "input[type='range']::-webkit-slider-thumb {",
+    '.range-wrap 滑杆 thumb',
+  );
+
+  const themes: [string, Map<string, string>][] = [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ];
+  const rows: string[] = [];
+  let checked = 0;
+  const need = (what: string, r: number, min: number): void => {
+    checked += 1;
+    if (r < min) rows.push(`${what}: ${r.toFixed(2)} < ${min}`);
+  };
+  for (const [label, map] of themes) {
+    const tok = (n: string): Rgba => resolveToken(map, n);
+    const col = (raw: string, what: string): Rgba => toRgba(map, raw, what);
+    const base = tok('--hm-base');
+    const card: Rgba[] = [base, tok('--hm-surface-1')];
+    const input = tok('--hm-surface-3');
+
+    // ① 首启引导圆点：白色图标 / 数字压实底按文字算；圆点本身对卡片按非文本算
+    for (const [name, body] of [
+      ['已完成', done],
+      ['出错', err],
+    ] as const) {
+      const bg = col(decl(body, 'background', name), name);
+      const fg = col(decl(body, 'color', name), name);
+      need(`${label} 引导${name}圆点 字 on 底`, layered(fg, [bg]), 4.5);
+      need(`${label} 引导${name}圆点 底 on 卡片`, layered(bg, card), 3);
+    }
+    // ② 下拉箭头：输入框凹底（surface-3）叠在 base / 卡片 / 页头上
+    const layersOf: [string, Rgba[]][] = [
+      ['base', [base, input]],
+      ['卡片', [...card, input]],
+      ['页头', [tok('--hm-base-elevated'), input]],
+    ];
+    for (const [where, layers] of layersOf)
+      need(`${label} 下拉箭头 on 输入框（${where}）`, layered(arrows[label]!, layers), 3);
+    // ③ 开关：关态轨道描边对卡片、关态 knob 对关态轨道；开态轨道对卡片、开态 knob 对开态轨道
+    const offTrack = [...card, col(decl(offTrackRule, 'background', '.switch-knob'), '关态轨道')];
+    const offRing = flatten([...offTrack, col(solidBorder(offTrackRule, '.switch-knob'), '描边')]);
+    need(`${label} 开关关态描边 on 卡片`, layered(offRing, [flatten(card)]), 3);
+    const offKnob = col(decl(offKnobRule, 'background', '关态 knob'), '关态 knob');
+    need(`${label} 开关关态 knob on 关态轨道`, layered(offKnob, offTrack), 3);
+    const onTrack = col(decl(onTrackRule, 'background', '开态轨道'), '开态轨道');
+    need(`${label} 开关开态轨道 on 卡片`, layered(onTrack, card), 3);
+    const onKnob = col(decl(onKnobRule, 'background', '开态 knob'), '开态 knob');
+    need(`${label} 开关开态 knob on 开态轨道`, layered(onKnob, [...card, onTrack]), 3);
+    // ④ 滑杆 thumb：描边叠在 thumb 自己的底上，对卡片 / 未填轨道（--hm-track）
+    const thumbFill = col(decl(thumbRule, 'background', 'thumb'), 'thumb');
+    const ring = flatten([thumbFill, col(solidBorder(thumbRule, 'thumb'), 'thumb 描边')]);
+    need(`${label} 滑杆 thumb 描边 on 卡片`, layered(ring, [flatten(card)]), 3);
+    const unfilled = flatten([...card, tok('--hm-track')]);
+    need(`${label} 滑杆 thumb 描边 on 未填轨道`, layered(ring, [unfilled]), 3);
+  }
+  assert.ok(checked >= 26, `只核算了 ${checked} 对，扫描不作数`);
+  assert.deepEqual(rows, [], `不达标（非文本 ≥3:1 / 圆点字 ≥4.5:1）：\n${rows.join('\n')}`);
+
+  // 反证：修前的写法在同一套表面上确实不达标（回退任何一处，上面的矩阵就会变红）
+  const d = tokenTable(dark);
+  const l = tokenTable(dark, light);
+  const white: Rgba = [255, 255, 255, 1];
+  assert.ok(layered(white, [resolveToken(d, '--hm-ok')]) < 4.5, '深色 --hm-ok 压白字本应 <4.5');
+  const lightCardInput = [
+    resolveToken(l, '--hm-base'),
+    resolveToken(l, '--hm-surface-1'),
+    resolveToken(l, '--hm-surface-3'),
+  ];
+  assert.ok(layered([153, 153, 153, 1], lightCardInput) < 3, '浅色 #999 箭头本应 <3');
+});
+
 /* ───────── D1-08 / D2-01：静态令牌按三种底色（卡片 / 侧栏 / 输入框）× 两主题核算 ───────── */
 
 /**

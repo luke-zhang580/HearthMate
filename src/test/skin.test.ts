@@ -568,6 +568,182 @@ test('primary 实底 --hm-accent-fill：任何预设 / 强调色 / 基底下白�
   assert.ok(contrastRatio('#ffffff', '#3b8de0')! < 4.5);
 });
 
+test('IR-E2-05-r1：任何预设 / 基底 / 强调色 / 色盲方案下，引导圆点白字 ≥4.5，开关 / 滑杆 / 下拉箭头 ≥3（运行期令牌，卡片层算全）', async () => {
+  // 规则用哪个令牌从 CSS 现取（与 tokens.test.ts 同名用例同一批规则），令牌值换成 skinToCssVars
+  // 的运行期产出，把预设 × 基底 × 强调色 × 色盲方案扫一遍；不经皮肤注入的（两档箭头、关态轨道底、
+  // --hm-control-stroke 这类别名、卡片 / 输入框 / 空轨道薄层）也从 CSS 读，不在这里抄第二份
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = path.resolve(__dirname, '../..');
+  const css = (rel: string): string =>
+    fs
+      .readFileSync(path.join(root, rel), 'utf8')
+      .replace(/\r\n/g, '\n')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+  const comp = css('src/renderer/styles/components-main.css');
+  const main = css('src/renderer/styles/main.css');
+  const tokens = css('src/renderer/styles/tokens.css');
+  const block = (text: string, head: string, label: string): string => {
+    const at = text.indexOf(head);
+    assert.ok(at >= 0, `找不到 ${label}`);
+    return text.slice(at + head.length, text.indexOf('}', at));
+  };
+  const decl = (body: string, prop: string, label: string): string => {
+    const m = new RegExp(`(?:^|[\\s;{])${prop}:\\s*([^;]+);`).exec(body);
+    assert.ok(m, `${label} 缺 ${prop}`);
+    return m[1]!.trim();
+  };
+  const tokenBlocks = {
+    dark: block(tokens, ':root {', 'tokens.css A 段'),
+    light: block(tokens, "html[data-base='light'] {", 'tokens.css B 段'),
+  };
+  /** 颜色写法 → layeredContrast 认得的 `#rrggbb` / `rgba()`：var() 先查运行期令牌，再查 tokens.css */
+  const resolve = (
+    raw: string,
+    vars: Record<string, string>,
+    tone: 'dark' | 'light',
+    label: string,
+    depth = 0,
+  ): string => {
+    assert.ok(depth < 6, `${label}：var() 链过深`);
+    const ref = /^var\((--[a-z0-9-]+)\)$/.exec(raw.trim());
+    if (ref) {
+      const name = ref[1]!;
+      if (vars[name]) return resolve(vars[name]!, vars, tone, label, depth + 1);
+      const own = new RegExp(`${name}:\\s*([^;]+);`);
+      const hit = own.exec(tone === 'light' ? tokenBlocks.light : '') ?? own.exec(tokenBlocks.dark);
+      assert.ok(hit, `${label}：${name} 既不是皮肤注入的令牌，tokens.css 也没有声明`);
+      return resolve(hit[1]!.replace(/\s+/g, ' ').trim(), vars, tone, label, depth + 1);
+    }
+    const c = parseColor(raw.trim());
+    assert.ok(c, `${label}：解析不出颜色 ${raw}`);
+    return `rgba(${c.r},${c.g},${c.b},${c.a})`;
+  };
+  /** 自底向上合成成一个不透明色（最底层必须不透明） */
+  const flat = (layers: string[]): string => {
+    const cs = layers.map((l) => parseColor(l));
+    assert.ok(
+      cs.every((c) => c),
+      `解析不出颜色：${layers.join(' / ')}`,
+    );
+    const [first, ...rest] = cs as NonNullable<(typeof cs)[number]>[];
+    assert.equal(first!.a, 1, `最底层必须不透明：${layers[0]}`);
+    let [r, g, b] = [first!.r, first!.g, first!.b];
+    for (const c of rest) {
+      r = c.r * c.a + r * (1 - c.a);
+      g = c.g * c.a + g * (1 - c.a);
+      b = c.b * c.a + b * (1 - c.a);
+    }
+    return `rgba(${r},${g},${b},1)`;
+  };
+  const solidBorder = (body: string, label: string): string => {
+    const m = /(?:^|[\s;{])border:\s*1px solid ([^;]+);/.exec(body);
+    assert.ok(m, `${label} 缺 1px 实线描边`);
+    return m[1]!.trim();
+  };
+  const strokeOf = (body: string, label: string): string => {
+    const m = /stroke='%23([0-9a-f]{6}|[0-9a-f]{3})'/i.exec(body);
+    assert.ok(m, `${label} 里没有箭头 stroke`);
+    const hex = m[1]!.length === 3 ? [...m[1]!].map((c) => c + c).join('') : m[1]!;
+    return `#${hex}`;
+  };
+  const arrow = {
+    dark: strokeOf(block(comp, '\nselect {\n  appearance: none;', 'select 箭头'), 'select'),
+    light: strokeOf(
+      block(comp, "html[data-base='light'] select {", '浅色 select 箭头'),
+      '浅色 select',
+    ),
+  };
+  const rules = {
+    done: block(comp, '#onboard-card .step.done .num {', '引导已完成圆点'),
+    err: block(comp, '#onboard-card .step.err .num {', '引导出错圆点'),
+    offTrack: block(main, '.switch-knob {', '.switch-knob'),
+    offKnob: block(main, '.switch-knob::after {', '.switch-knob::after'),
+    onTrack: block(main, '.switch input:checked + .switch-knob {', '开态轨道'),
+    onKnob: block(main, '.switch input:checked + .switch-knob::after {', '开态 knob'),
+    thumb: block(comp, "input[type='range']::-webkit-slider-thumb {", '滑杆 thumb'),
+  };
+
+  const cases: { label: string; patch: Partial<SkinSettings> }[] = [];
+  for (const preset of PRESET_IDS) {
+    if (preset === 'photo') continue; // 底色由底图决定（同 D2-01）
+    const own = presetSkin(preset).surface.baseColor;
+    const owns = typeof own === 'string' ? [own] : [own.dark, own.light];
+    for (const skinBase of ['dark', 'light'] as const)
+      for (const skinBgColor of new Set(['#151517', '#f2f2f5', ...owns]))
+        for (const skinAccent of ['#3b8de0', ...ACCENT_POINTS])
+          for (const skinSemanticScheme of [
+            'default',
+            'deuteranopia',
+            'tritanopia',
+            'high-contrast',
+          ] as const)
+            cases.push({
+              label: `${preset} / ${skinBase} / ${skinBgColor} / ${skinAccent} / ${skinSemanticScheme}`,
+              patch: { skinPreset: preset, skinBase, skinBgColor, skinAccent, skinSemanticScheme },
+            });
+  }
+  assert.ok(cases.length >= 400, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  const bad: string[] = [];
+  for (const { label, patch } of cases) {
+    const skin = deriveSimple(simple(patch));
+    const vars = skinToCssVars(skin, 'main', {});
+    // data-base 按真实底色明暗定（IR-E2-06），D2-01 另锁「skin.base 与真实底色同档」
+    const tone = skin.base;
+    const col = (raw: string, what: string): string => resolve(raw, vars, tone, `${label} ${what}`);
+    const base = col('var(--hm-base)', 'base');
+    const card = [base, col('var(--hm-surface-1)', '卡片层')];
+    const input = col('var(--hm-surface-3)', '输入框凹底');
+    const e = parseColor(col('var(--hm-base-elevated)', '页头'))!;
+    const head = `rgba(${e.r},${e.g},${e.b},.86)`;
+    const need = (what: string, r: number, min: number): void => {
+      if (r < min) bad.push(`${label} ${what} → ${r.toFixed(2)}:1`);
+    };
+    // ① 首启引导圆点：白色图标 / 数字按文字算，圆点本身对卡片按非文本算
+    for (const [name, body] of [
+      ['已完成', rules.done],
+      ['出错', rules.err],
+    ] as const) {
+      const bg = col(decl(body, 'background', name), name);
+      need(
+        `引导${name}圆点 字 on ${bg}`,
+        layeredContrast(col(decl(body, 'color', name), name), [bg]),
+        4.5,
+      );
+      need(`引导${name}圆点 ${bg} on 卡片`, layeredContrast(bg, card), 3);
+    }
+    // ② 下拉箭头：输入框凹底叠在 base / 卡片 / 页头上
+    const faces: [string, string[]][] = [
+      ['base', [base, input]],
+      ['卡片', [...card, input]],
+      ['页头', [base, head, input]],
+    ];
+    for (const [where, layers] of faces)
+      need(
+        `下拉箭头 ${arrow[tone]} on 输入框（${where}）`,
+        layeredContrast(arrow[tone], layers),
+        3,
+      );
+    // ③ 开关（设置页卡片里）：半透明描边叠在轨道底上
+    const offTrack = [...card, col(decl(rules.offTrack, 'background', '关态轨道'), '关态轨道')];
+    const offRing = flat([...offTrack, col(solidBorder(rules.offTrack, '.switch-knob'), '描边')]);
+    need('开关关态描边 on 卡片', layeredContrast(offRing, card), 3);
+    const offKnob = col(decl(rules.offKnob, 'background', '关态 knob'), '关态 knob');
+    need('开关关态 knob on 关态轨道', layeredContrast(offKnob, offTrack), 3);
+    const onTrack = col(decl(rules.onTrack, 'background', '开态轨道'), '开态轨道');
+    need(`开关开态轨道 ${onTrack} on 卡片`, layeredContrast(onTrack, card), 3);
+    const onKnob = col(decl(rules.onKnob, 'background', '开态 knob'), '开态 knob');
+    need(`开关开态 knob on ${onTrack}`, layeredContrast(onKnob, [...card, onTrack]), 3);
+    // ④ 滑杆 thumb：描边叠在 thumb 自己的底上（background-clip 缺省 border-box）
+    const thumbFill = col(decl(rules.thumb, 'background', 'thumb'), 'thumb');
+    const ring = flat([thumbFill, col(solidBorder(rules.thumb, 'thumb'), 'thumb 描边')]);
+    need('滑杆 thumb 描边 on 卡片', layeredContrast(ring, card), 3);
+    const unfilled = [...card, col('var(--hm-track)', '空轨道')];
+    need('滑杆 thumb 描边 on 未填轨道', layeredContrast(ring, unfilled), 3);
+  }
+  assert.deepEqual(bad, [], '这些组合的非文本对比度不达标：\n' + bad.join('\n'));
+});
+
 /* ───────────── D2-01：浅色主题进测试矩阵（侧栏 / 页头 / 卡片 / 输入框 × 两种基底） ───────────── */
 
 /** 多层合成后的 WCAG 对比度：layers 自底向上，每层可半透明；独立实现，不复用被测模块 */

@@ -114,6 +114,15 @@
   --hm-warn-text: #e6bb62; /* 10.1:1 */
   --hm-err: #d05a4e; /* 4.6:1；= 语义 bad；rope 段 */
   --hm-err-text: #e88579; /* 7.0:1 */
+  /* 状态色实底（首启引导「已完成 / 出错」步骤的圆点，上压白色图标 / 数字）：--hm-ok / --hm-err
+     本身只保「对底 ≥3:1」，压白字只有 2.57 / 4.00:1（IR-E2-05-r1）。与 accent-fill 同口径往深走到
+     白字 ≥4.5:1；skin.ts 对任何皮肤 / 色盲方案按同一个派生（fillVariant）注入 */
+  --hm-ok-fill: #478352; /* 白字 4.53:1；叠卡片 3.6:1 */
+  --hm-err-fill: #cc4a3e; /* 白字 4.55:1；叠卡片 3.6:1 */
+  /* 控件边界描边（开关轨道 / 滑杆 thumb）：非文本对比度（WCAG 1.4.11）要 ≥3:1，--hm-line-strong
+     叠卡片只有 1.4–1.6:1。借三级字——皮肤层已按「卡片 / 侧栏 / 输入框 ≥4.5:1」给它兜底，
+     任何预设 / 自定义底色都跟着走（IR-E2-05-r1） */
+  --hm-control-stroke: var(--hm-text-3);
   --hm-info: var(--hm-accent); /* 独立 token，值同 accent（§0.2 #10） */
   --hm-info-text: var(--hm-accent-text);
   --hm-sample: #9a8fb0; /* 6.0:1；示例 / 样本不足 / 估算 / 疑似 */
@@ -295,6 +304,8 @@ html[data-base='light'] {
   --hm-warn-text: #7d5214;
   --hm-err: #b5453a;
   --hm-err-text: #9c3a30;
+  --hm-ok-fill: #2e7a40; /* 浅色 ok / err 本身压白字已 5.28 / 5.42:1（IR-E2-05-r1） */
+  --hm-err-fill: #b5453a;
   --hm-sample: #6f6390;
   --hm-sample-text: #5e5380;
   --hm-unknown: #646b78;

@@ -569,10 +569,19 @@ select:focus {
   }
 }
 
+/* IR-E2-02-r1：三列栅格提到容器上，每行 .bar-row 以 subgrid 共用同一套列线——数值列按本卡最长的
+   那一串定宽（max-content），各行轨道起止照样对齐。原先每行各自一张 minmax(56px,76px) 的栅格，
+   `9999-9999 (100%)▲` 实宽 101px，justify-content:flex-end 让它向左溢出压进进度条 17px。
+   标签列下限 56 + 轨道下限 32 + 最长数值 101 + 2×8 列距 = 205，四宫格四列单卡内容区（约 213px）
+   仍放得下；标签超宽照旧省略号 + 行 tip */
 .bar-stats {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(56px, 104px) minmax(32px, 1fr) max-content;
+  gap: 4px 8px;
+}
+/* 空态 .hint、卡组库的 .note / 旧壳标题等非条形行独占一整行，不被塞进第一列 */
+.bar-stats > :not(.bar-row) {
+  grid-column: 1 / -1;
 }
 
 /* 行 24 / label 104 / track 6 / text 右对齐都在 components-main.css 的 .bar-stats 块；
@@ -1444,35 +1453,49 @@ tr.match-detail-row td {
 }
 
 /* ---------- 开关轨道 .switch-knob：静态 HTML 与 settingsRows 生成行同一套结构（IR-E-22，原 .track 一套已删） ---------- */
+/* IR-E2-05-r1（WCAG 1.4.11 非文本 ≥3:1）：关态轨道 rgba(120,120,128,.36) 叠卡片只有 1.49–1.57:1、
+   浅色下白 knob 对关态轨道 1.80:1，开关整件与状态都靠不住。改为：
+     · 轨道一圈 1px 控件描边（--hm-control-stroke，叠在轨道底上后对卡片 ≥5.6:1）；
+     · 关态 knob 用二级字色（对关态轨道 ≥4.8:1），开态换白——位置之外再多一条明暗线索；
+     · 开态轨道走 accent-fill（与 primary 按钮同一档：白 knob ≥4.5、对卡片 ≥3.4:1）：原 --hm-accent
+       在默认浅色（skinAccent #3b8de0）下对卡片只有 2.87:1，金 / 青强调色上白 knob 只有 2.0–2.6:1。
+   描边占 1px，knob 的 top / left 相应收 1px，外沿到 knob 仍是 2px（36×20 外框不变） */
 .switch-knob {
   display: block;
   position: absolute;
   inset: 0;
   border-radius: var(--hm-radius-pill);
   background: rgba(120, 120, 128, 0.36);
+  border: 1px solid var(--hm-control-stroke);
   pointer-events: none;
-  transition: background var(--hm-motion-fast) ease;
+  transition:
+    background var(--hm-motion-fast) ease,
+    border-color var(--hm-motion-fast) ease;
 }
 
 .switch-knob::after {
   content: '';
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 1px;
+  left: 1px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--hm-text-2);
   box-shadow: var(--hm-shadow-1);
-  transition: transform var(--hm-motion-fast) ease;
+  transition:
+    transform var(--hm-motion-fast) ease,
+    background var(--hm-motion-fast) ease;
 }
 
 .switch input:checked + .switch-knob {
-  background: var(--hm-accent);
+  background: var(--hm-accent-fill);
+  border-color: var(--hm-accent-fill);
 }
 
 .switch input:checked + .switch-knob::after {
   transform: translateX(16px);
+  background: var(--hm-text-on-accent);
 }
 
 .switch input:focus-visible + .switch-knob {
@@ -1487,6 +1510,47 @@ tr.match-detail-row td {
 
 .switch input:disabled + .switch-knob {
   opacity: 0.45;
+}
+
+/* UI-18-r2：Windows 高对比度 / 强制配色下，轨道彩底与 knob 白底都会被换成 Canvas，开关整件消失、
+   开 / 关也分不出（真实 forced-colors 仿真实测）。这一件退出强制配色，用系统色自绘：
+     关 = Canvas 底 + ButtonText 描边 + ButtonText knob（左）；
+     开 = Highlight 底 / 描边 + HighlightText knob（右）；禁用 = GrayText（不再叠 .45 透明度）。
+   forced-color-adjust 会继承，::after 随宿主一起退出；焦点环也换成系统色。
+   必须写在本文件、紧跟上面的常态规则之后：components-main.css 先加载，同特异性会被这里压回去 */
+@media (forced-colors: active) {
+  .switch-knob {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: ButtonText;
+  }
+  .switch-knob::after {
+    background: ButtonText;
+    box-shadow: none;
+  }
+  .switch input:checked + .switch-knob {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  .switch input:checked + .switch-knob::after {
+    background: HighlightText;
+  }
+  .switch input:focus-visible + .switch-knob {
+    outline-color: Highlight;
+  }
+  .switch input:disabled + .switch-knob {
+    opacity: 1;
+    border-color: GrayText;
+  }
+  .switch input:disabled + .switch-knob::after {
+    background: GrayText;
+  }
+  .switch input:disabled:checked + .switch-knob {
+    background: GrayText;
+  }
+  .switch input:disabled:checked + .switch-knob::after {
+    background: Canvas;
+  }
 }
 
 /* 滑杆右侧数值：HTML 用 <em>，tokens.css 定义的是 .range-wrap .val */

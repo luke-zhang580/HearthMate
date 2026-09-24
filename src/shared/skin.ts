@@ -1446,6 +1446,11 @@ export function skinToCssVars(
       name === 'warn' && warn === WARN_AMBER_FALLBACK
         ? WARN_AMBER_FALLBACK_TEXT
         : textVariant(rgb, contrastBg);
+    // 实底圆点（首启引导「已完成 / 出错」步骤的 .num）上压白色图标 / 数字：状态色本身只保
+    // 「对底 ≥3:1」，压白字常不到 4.5（深色默认 ok 2.57 / err 4.00，色盲与高对比方案更低），
+    // 与 primary 按钮同一个派生——同色相往深推到白字 ≥4.5:1（IR-E2-05-r1）
+    if (name === 'ok' || name === 'err')
+      out[`--hm-${name}-fill`] = rgbToHex(fillVariant({ ...rgb, a: 1 }));
   }
   out['--hm-wr-high'] = 'var(--hm-ok)';
   out['--hm-wr-mid'] = 'var(--hm-text-2)';
