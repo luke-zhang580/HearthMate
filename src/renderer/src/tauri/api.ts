@@ -443,6 +443,22 @@ export const OVERLAY_RECT_SEL: string = OVERLAY_IGNORE_CLOSEST_SEL;
 export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;
 
 /**
+ * 悬浮层 / 独立面板 `setSetting` 的前端白名单（与宿主 `crates/hm-app/src/settings.rs` 的同名常量
+ * 构成纵深：前端先滤、宿主再滤）。不在表里的键**静默丢弃、回 `undefined`**——宿主那边加了可写键而
+ * 这里没跟，悬浮层点了没反应也不报错（IR2-A-11），所以 `tauriBridge.test.ts` 读 settings.rs 逐项对拍。
+ * WP-4C（F1-05）追加战棋置顶三键。
+ */
+export const OVERLAY_SETTING_KEY_PREFIXES = ['overlayPos', 'overlaySize'] as const;
+export const OVERLAY_INPANEL_KEYS = [
+  'overlayOpacity',
+  'overlayFontScale',
+  'clickThroughLocked',
+  'bgPinnedMinions',
+  'bgPinnedRaces',
+  'bgPinsRemember',
+] as const;
+
+/**
  * 锁定态（窗壳 `html[data-locked='true']`，overlay.ts 每帧写）：拖柄不上报（D-8，WP-3A）。
  * 其余矩形照报——锁定时宿主平时不看它们，只在按住 Alt 临时交互时拿来命中测试（D-12）。
  */
@@ -685,19 +701,14 @@ export function createTauriOverlayApi(g?: TauriGlobal): OverlayApi {
     onState: state.onState,
     rendererLog: (level, message) => call('renderer-log', { level, message }),
     // 键白名单与原 preload-overlay.ts:109-118 逐字相同：悬浮层被注入也改不了集成配置。
-    // WP-4C（F1-05）追加战棋置顶三键（与 Rust `OVERLAY_INPANEL_KEYS` 同步）
+    // 表在模块顶部（OVERLAY_SETTING_KEY_PREFIXES / OVERLAY_INPANEL_KEYS），与 Rust 同名常量对拍
     setSetting: (patch) => {
-      const inPanel = [
-        'overlayOpacity',
-        'overlayFontScale',
-        'clickThroughLocked',
-        'bgPinnedMinions',
-        'bgPinnedRaces',
-        'bgPinsRemember',
-      ];
       const filtered: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(patch ?? {})) {
-        if (k.startsWith('overlayPos') || k.startsWith('overlaySize') || inPanel.includes(k))
+        if (
+          OVERLAY_SETTING_KEY_PREFIXES.some((p) => k.startsWith(p)) ||
+          (OVERLAY_INPANEL_KEYS as readonly string[]).includes(k)
+        )
           filtered[k] = v;
       }
       if (Object.keys(filtered).length === 0) return Promise.resolve(undefined);

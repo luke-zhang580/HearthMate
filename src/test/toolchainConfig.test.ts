@@ -12,6 +12,11 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { MATCH_ACTIVE_RECORDS_MAX } from '../shared/matches';
+import { BG_PINS_MAX } from '../shared/overlay/bg';
+import { TURN_CHIME_VOLUME_MIN, turnChimeVolume } from '../shared/overlay/panel';
+import { PREV_SETTINGS_SNAPSHOT_MAX_BYTES } from '../shared/settingsMeta';
+import { MAX_SKIN_JSON_BYTES } from '../shared/skin';
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 /**
@@ -465,4 +470,40 @@ test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不�
     [...dts.matchAll(/^interface (\w+)/gm)].map((m) => m[1]),
     ['MainApi', 'OverlayApi'],
   );
+});
+
+test('IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（TS 在前先拦、Rust 在后净化，两边不同值就有一边是死分支）', () => {
+  const settings = readText('crates/hm-app/src/settings.rs');
+  // 回合提示音量：宿主 SETTING_NUM_RANGES 的 turnSoundVolume 下沿 / 上沿
+  const vol = /\("turnSoundVolume",\s*([\d.]+),\s*([\d.]+),/.exec(settings);
+  assert.ok(vol, 'settings.rs 里找不到 turnSoundVolume 的范围');
+  assert.equal(TURN_CHIME_VOLUME_MIN, Number(vol[1]));
+  assert.equal(turnChimeVolume(0), Number(vol[1]), '低于下沿夹到宿主下沿（原先 0.05 是死分支）');
+  assert.equal(turnChimeVolume(5), Number(vol[2]));
+  // 置顶名单上限 = 宿主 id 列表键的上限
+  assert.equal(
+    BG_PINS_MAX,
+    Number(/pub const MAX_SETTING_ID_LIST: usize = (\d+);/.exec(settings)?.[1]),
+  );
+  // 活动集上限
+  assert.equal(
+    MATCH_ACTIVE_RECORDS_MAX,
+    Number(
+      /pub const MATCH_ACTIVE_RECORDS_MAX: usize = (\d+);/.exec(
+        readText('crates/hm-data/src/matches/record.rs'),
+      )?.[1],
+    ),
+  );
+  // JSON 文本键体积上限：skinAdvancedJson 64 KB、其余（prevSettingsSnapshot）16 KB
+  const body = /fn setting_json_max_bytes\(key: &str\) -> usize \{([\s\S]*?)\n\}/.exec(
+    settings,
+  )?.[1];
+  assert.ok(body, 'settings.rs 里找不到 setting_json_max_bytes');
+  const kb = (re: RegExp) => {
+    const m = re.exec(body);
+    assert.ok(m, `setting_json_max_bytes 里找不到 ${re}`);
+    return Number(m[1]) * Number(m[2]);
+  };
+  assert.equal(MAX_SKIN_JSON_BYTES, kb(/"skinAdvancedJson" => (\d+) \* (\d+),/));
+  assert.equal(PREV_SETTINGS_SNAPSHOT_MAX_BYTES, kb(/_ => (\d+) \* (\d+),/));
 });
