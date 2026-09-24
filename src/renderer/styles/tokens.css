@@ -1246,11 +1246,19 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
    这张名单要与上面 `color: var(--hm-text-on-tile)` 的那组一一对应：此前只写了 `.row`
    （悬浮层的行），于是主窗的 .deck-row / .hm-cardrow（卡组页、竞技场高胜率参考）、
    .pop-rel-row（卡牌弹层关联卡）、.secret-row、.mull-row 全是白字无底片。
-   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。 */
+   深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。
+   IR-H2-02-r2：「浅」要按卡图行真正压着的面来判——data-base 看主窗底色，悬浮层 / 独立面板窗的
+   面板面（overlay.surfaceRgb）可以与它不同档（「象牙」+ 深色基底 / 跟随系统深色：主窗深、面板浅，
+   白字压浅名牌区 1.22:1）。宿主注入器按面板面另挂 data-tile-tone（shared/skin.tileSurfaceTone），
+   下面三组浅面配方两个属性都认。 */
 html[data-base='light'] .row .name > span,
 html[data-base='light'] .hm-cardrow .name > span,
 html[data-base='light'] .deck-row .name > span,
-html[data-base='light'] .secret-row .name > span {
+html[data-base='light'] .secret-row .name > span,
+html[data-tile-tone='light'] .row .name > span,
+html[data-tile-tone='light'] .hm-cardrow .name > span,
+html[data-tile-tone='light'] .deck-row .name > span,
+html[data-tile-tone='light'] .secret-row .name > span {
   background: var(--hm-tile-text-bg);
   padding: 0 4px;
   border-radius: 3px;
@@ -1266,14 +1274,24 @@ html[data-base='light'] .row.unknown .name > span,
 html[data-base='light'] .row.depleted .name > span,
 html[data-base='light'] .deck-row.unknown .name > span,
 html[data-base='light'] .deck-row.depleted .name > span,
-html[data-base='light'] .hm-cardrow.depleted .name > span {
+html[data-base='light'] .hm-cardrow.depleted .name > span,
+html[data-tile-tone='light'] .row.linked .name > span,
+html[data-tile-tone='light'] .row.known .name > span,
+html[data-tile-tone='light'] .row.unknown .name > span,
+html[data-tile-tone='light'] .row.depleted .name > span,
+html[data-tile-tone='light'] .deck-row.unknown .name > span,
+html[data-tile-tone='light'] .deck-row.depleted .name > span,
+html[data-tile-tone='light'] .hm-cardrow.depleted .name > span {
   background: rgba(var(--hm-surface-rgb) / 0.94);
 }
 /* 未知宝石「?」：--hm-gem-unknown 深灰渐变不随浅色翻面，字却取了浅色调色板的深灰（1.5:1）。
    浅色下宝石一律白字（B 段 --hm-gem-text-shadow 注释「gem 仍白字」），未知宝石不例外 */
 html[data-base='light'] .gem.r-unknown,
 html[data-base='light'] .row.unknown .gem,
-html[data-base='light'] .deck-row.unknown .gem {
+html[data-base='light'] .deck-row.unknown .gem,
+html[data-tile-tone='light'] .gem.r-unknown,
+html[data-tile-tone='light'] .row.unknown .gem,
+html[data-tile-tone='light'] .deck-row.unknown .gem {
   color: #fff;
 }
 .deck-row .marks,
