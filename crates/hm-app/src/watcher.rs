@@ -2005,10 +2005,31 @@ mod tests {
             .all(|o| !matches!(o, super::ReplayOut::DayHint(_))));
     }
 
-    /// IR-A-02-r1 用例的驱动：照 `LogWatcher::run_catchup` 的顺序跑一遍冷启动追赶——LoadingScreen
-    /// 整批交给 Tracker（第 2 步）→ 回放起点之前的观战标记作为追赶开头重放（`replay_spectate_marker`）
-    /// → Power 分块回放（场景行按日志时间插进去）→ 收口。返回追赶补记的战绩数。
+    /// 回放起点之前的观战判定（`tail::plan_catchup_spectate` 的三种结论），驱动里直接给出。
+    #[derive(Debug, Clone, Copy)]
+    enum Head<'a> {
+        /// 窗口内最近的是退出标记，或窗口已到文件头：照常补记
+        Clear,
+        /// 反扫命中的「进入观战」行：作为追赶的开头重放
+        Replay(&'a str),
+        /// 窗口内没有观战标记：挂追赶守卫。`floor` 是反扫窗口下界之后的第一行（读不到为 `None`）
+        Guard { floor: Option<&'a str> },
+    }
+
+    /// IR-A-02-r1 用例的驱动（`marker` = 反扫重放的观战标记，没有即 `Head::Clear`）。
     async fn catchup_matches(power_text: &str, loading: &[String], marker: Option<&str>) -> usize {
+        catchup_matches_with(
+            power_text,
+            loading,
+            marker.map_or(Head::Clear, Head::Replay),
+        )
+        .await
+    }
+
+    /// 照 `LogWatcher::run_catchup` 的顺序跑一遍冷启动追赶——LoadingScreen 整批交给 Tracker（第 2 步）
+    /// → 回放起点之前的观战判定（`replay_spectate_marker`：重放标记行 / 挂守卫）→ Power 分块回放
+    /// （场景行按日志时间插进去）→ 撤守卫、收口（`finish_catchup`）。返回追赶补记的战绩数。
+    async fn catchup_matches_with(power_text: &str, loading: &[String], head: Head<'_>) -> usize {
         // 2026-09-10 21:45（UTC，引擎按 UTC 折日：epoch 与墙钟同值）
         const MTIME: i64 = 1_789_076_700_000;
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2030,9 +2051,19 @@ mod tests {
             hm_core::log::arena::SessionAnchor::default(),
         );
         e.feed_loading(loading);
-        if let Some(line) = marker {
-            e.feed_power(&[line.to_string()], true);
-        }
+        let guarded = match head {
+            Head::Clear => false,
+            Head::Replay(line) => {
+                e.feed_power(&[line.to_string()], true);
+                false
+            }
+            Head::Guard { floor } => {
+                // 生产侧尚未读反扫窗口下界那一行
+                let _ = floor;
+                e.set_spectate_guard(true);
+                true
+            }
+        };
         let tz = e.local_offset().clone();
         let size = power_text.len() as u64;
         let mut reader = std::io::Cursor::new(power_text.as_bytes().to_vec());
@@ -2065,6 +2096,9 @@ mod tests {
         )
         .await
         .expect("回放");
+        if guarded {
+            e.set_spectate_guard(false);
+        }
         e.finish_power_catchup();
         e.take_matches().len()
     }
@@ -2187,6 +2221,97 @@ mod tests {
             .await,
             0,
             "被观战的那一局不得因更早的场景切换被当成自己的对局"
+        );
+    }
+
+    /// IR-A-02-r2：观战那一局整段早于回放起点（它的 CREATE_GAME 不在 64 MiB 窗口里，窗口内最早的一局
+    /// 就是自己排队的这一局）时，反扫只重放 `Begin Spectating`，其后「回主界面 → 竞技场 → 自己排队」的
+    /// 场景切换也全都早于回放起点。r1 以「回放区间第一批 Power 行」为界，这些切换一律只推进场景状态、
+    /// 不喂兜底，窗口内第一局仍按观战拦下。修后按日志时间、以重放的观战标记为界：晚于标记的切换照常喂兜底。
+    /// 对照：在竞技场界面点开好友观战、标记同样早于回放起点——标记之后的第一次切换看到的是「新」标记，
+    /// 不得清（只按时间判「活」、却把标记之前的切换也记成「见过标记」的写法会在这里把观战落成战绩）。
+    #[tokio::test]
+    async fn catchup_first_own_game_after_pre_replay_spectating_is_recorded() {
+        let game = own_arena_game();
+        let loading = [
+            scene("20:59:58", "HUB", "GAMEPLAY"),
+            scene("21:20:05", "GAMEPLAY", "HUB"),
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(
+                &game,
+                &loading,
+                Some(&mark("21:00:00", "Begin Spectating 1st player")),
+            )
+            .await,
+            1,
+            "观战标记与自己排队的场景切换都早于回放起点：窗口内第一局是自己的，必须补记"
+        );
+
+        // 对照 4：竞技场界面点开好友观战，标记与两次切换都早于回放起点（被观战的那局即窗口内第一局）
+        let draft_loading = [
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(
+                &game,
+                &draft_loading,
+                Some(&mark("21:37:29", "Begin Spectating 2nd player")),
+            )
+            .await,
+            0,
+            "回放起点之前刚点开的观战不得被兜底清掉"
+        );
+    }
+
+    /// IR-A-02-r3：回放起点之前 64 MiB 内找不到任何观战标记（窗口又没到文件头）时挂追赶守卫，整次追赶
+    /// 一律不补记——自己排队进的对局也拦。守卫是「无法确认」，比「确知在观战」更弱：反扫窗口之内（按日志
+    /// 时间晚于窗口下界那一行）从自己排队的界面进对局、其间没有观战标记，此后的对局就是自己的，撤守卫照常补记。
+    /// 对照：早于窗口下界的「自己排队 → 对局」不能撤（它与窗口下界之间可能有没扫到的观战标记）；
+    /// 读不到窗口下界那一行时退回「首批 Power」为界，照旧不补记。
+    #[tokio::test]
+    async fn catchup_guard_is_released_by_a_self_queued_game_inside_the_scanned_window() {
+        let game = own_arena_game();
+        let floor = "D 21:00:00.0000000 PowerTaskList.DebugPrintPower() - BLOCK_END";
+        let queued = [
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches_with(&game, &queued, Head::Guard { floor: Some(floor) }).await,
+            1,
+            "反扫窗口之内自己排队进的对局不是观战，必须补记"
+        );
+
+        // 对照 5：「自己排队 → 对局」早于窗口下界（21:35），此后从主界面被拉进对局
+        let late_floor = "D 21:35:00.0000000 PowerTaskList.DebugPrintPower() - BLOCK_END";
+        let old_queue = [
+            scene("21:00:00", "HUB", "DRAFT"),
+            scene("21:30:00", "DRAFT", "GAMEPLAY"),
+            scene("21:36:00", "GAMEPLAY", "HUB"),
+            scene("21:37:30", "HUB", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches_with(
+                &game,
+                &old_queue,
+                Head::Guard {
+                    floor: Some(late_floor)
+                },
+            )
+            .await,
+            0,
+            "早于反扫窗口的自己排队不能撤守卫"
+        );
+
+        // 对照 6：读不到窗口下界那一行
+        assert_eq!(
+            catchup_matches_with(&game, &queued, Head::Guard { floor: None }).await,
+            0,
+            "无法确认边界时照旧不补记"
         );
     }
 
