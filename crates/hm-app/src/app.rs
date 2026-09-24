@@ -2102,26 +2102,56 @@ pub fn schedule_settings_flush(app: &AppHandle) {
 }
 
 /// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
+///
+/// 闪哪扇窗（IR2-D-03，[`crate::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
+/// 「关窗 = 收进托盘」时主窗没有任务栏按钮、闪了也看不见，改闪炉石窗口（玩家切回炉石即停）。
 pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
     // 引擎发布的事实（S5：不在 `Ctx` 锁内去等引擎）
     let my_turn = ctx.engine().facts().my_turn;
-    let should = ctx.with(|c| {
+    let (should, hs_hwnd) = ctx.with(|c| {
         let should = crate::policy::should_flash_turn(
             c.settings.flag("notifyTurnFlash"),
             my_turn,
             c.last_my_turn,
         );
         c.last_my_turn = my_turn;
-        should
+        (should, hs_window_handle(c))
     });
-    if should {
-        if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
-            tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
+    if !should {
+        return;
+    }
+    // 窗口 getter 在 `Ctx` 锁外问（要往返主线程）；最小化的主窗仍算「在任务栏上」
+    let main_on_taskbar = crate::windows::main_window(app)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    match crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd) {
+        crate::policy::TurnFlashTarget::Main => {
+            if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
+                tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
+            }
+        }
+        crate::policy::TurnFlashTarget::Hearthstone(hwnd) => {
+            crate::windows::flash_window_handle(hwnd, true);
+        }
+        crate::policy::TurnFlashTarget::Nothing => {
+            tracing::debug!("[windows] 我方回合：主窗在托盘里且读不到炉石窗口，不闪");
         }
     }
+}
+
+/// 跟窗线程记下的炉石窗口句柄（炉石在跑、窗口在时才给，免得闪到一个已被系统回收的句柄）。
+fn hs_window_handle(c: &Ctx) -> Option<isize> {
+    if !c.hs_process_running {
+        return None;
+    }
+    c.hs_window
+        .as_ref()
+        .filter(|w| w.present)
+        .and_then(|w| w.hwnd.as_deref())
+        .and_then(crate::policy::parse_hwnd)
 }
 
 /// 炉石进程探测循环（TS `checkHsProcess`）。
@@ -3097,6 +3127,49 @@ mod tests {
             "改回自动探测：拒绝原因消失"
         );
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
+    }
+
+    /// IR2-D-03：主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
+    /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
+    #[test]
+    fn turn_flash_falls_back_to_the_hearthstone_window_when_main_is_in_the_tray() {
+        use crate::policy::{parse_hwnd, turn_flash_target, TurnFlashTarget as T};
+        assert_eq!(turn_flash_target(true, Some(0xA0B2C)), T::Main);
+        assert_eq!(
+            turn_flash_target(false, Some(0xA0B2C)),
+            T::Hearthstone(0xA0B2C),
+            "主窗在托盘里：改闪炉石窗口"
+        );
+        assert_eq!(turn_flash_target(false, None), T::Nothing);
+        assert_eq!(parse_hwnd("0x000A0B2C"), Some(0xA0B2C));
+        assert_eq!(parse_hwnd(" 0X1f "), Some(0x1F));
+        assert_eq!(parse_hwnd("0x0"), None, "空句柄");
+        assert_eq!(parse_hwnd("A0B2C"), None);
+        assert_eq!(parse_hwnd("0xZZ"), None);
+        let dir = tempfile::tempdir().expect("临时目录");
+        let with_window = |c: &mut Ctx, running: bool, present: bool| {
+            c.hs_process_running = running;
+            c.hs_window = Some(hm_memory::protocol::HsWindow {
+                present,
+                hwnd: Some("0x000A0B2C".to_string()),
+                ..hm_memory::protocol::HsWindow::absent(0)
+            });
+        };
+        let mut c = ctx(dir.path());
+        with_window(&mut c, true, true);
+        assert_eq!(super::hs_window_handle(&c), Some(0xA0B2C));
+        with_window(&mut c, false, true);
+        assert_eq!(super::hs_window_handle(&c), None, "炉石没在跑");
+        with_window(&mut c, true, false);
+        assert_eq!(super::hs_window_handle(&c), None, "窗口不在");
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn maybe_flash_turn(app: &AppHandle) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("maybe_flash_turn 的函数体");
+        assert!(body.contains("crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd)"));
+        assert!(body.contains("crate::windows::flash_window_handle(hwnd, true)"));
     }
 
     /// IR2-J-13：退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；

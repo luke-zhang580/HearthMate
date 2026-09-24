@@ -471,25 +471,9 @@ pub fn overlay_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWi
 /// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
 #[cfg(windows)]
 pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
-
     let window = main_window(app).ok_or(WindowError::MainMissing)?;
     let hwnd = window.hwnd()?;
-    let spec = taskbar_flash_spec(flashing);
-    let info = FLASHWINFO {
-        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-        hwnd: hwnd.0 as windows_sys::Win32::Foundation::HWND,
-        dwFlags: spec.flags,
-        uCount: spec.count,
-        dwTimeout: 0,
-    };
-    // SAFETY:
-    // - hwnd 来自仍存活的 Tauri 主窗；
-    // - info 在调用期间有效，cbSize 是当前结构大小；
-    // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
-    unsafe {
-        let _ = FlashWindowEx(&info);
-    }
+    flash_hwnd(hwnd.0 as windows_sys::Win32::Foundation::HWND, flashing);
     Ok(())
 }
 
@@ -497,6 +481,41 @@ pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), 
 pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
     let _ = (app, flashing);
     Ok(())
+}
+
+/// 让任意顶层窗口（按句柄）的任务栏按钮闪烁（IR2-D-03：主窗收进托盘时改闪炉石窗口）。
+/// 句柄可能已失效（炉石刚退出）：`FlashWindowEx` 对无效句柄只是失败，不影响本进程。
+#[cfg(windows)]
+pub fn flash_window_handle(hwnd: isize, flashing: bool) {
+    flash_hwnd(hwnd as windows_sys::Win32::Foundation::HWND, flashing);
+}
+
+#[cfg(not(windows))]
+pub fn flash_window_handle(hwnd: isize, flashing: bool) {
+    let _ = (hwnd, flashing);
+}
+
+/// `FlashWindowEx` 本体：开始时闪标题栏与任务栏直到窗口回到前台，停止时复原（[`taskbar_flash_spec`]）。
+#[cfg(windows)]
+fn flash_hwnd(hwnd: windows_sys::Win32::Foundation::HWND, flashing: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
+
+    let spec = taskbar_flash_spec(flashing);
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: spec.flags,
+        uCount: spec.count,
+        dwTimeout: 0,
+    };
+    // SAFETY:
+    // - hwnd 是按值传入的窗口句柄（本进程主窗，或跟窗线程记下的炉石窗口）；句柄失效时
+    //   FlashWindowEx 只返回失败，不解引用调用方内存；
+    // - info 在调用期间有效，cbSize 是当前结构大小；
+    // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
+    unsafe {
+        let _ = FlashWindowEx(&info);
+    }
 }
 
 /// 把主窗拉到前台（TS `showMainWindow`）。

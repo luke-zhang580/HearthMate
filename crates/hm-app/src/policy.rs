@@ -815,6 +815,39 @@ pub fn tray_disabled_should_reveal_main(window_open: bool, visible: bool, smoke:
     window_open && !visible && !smoke
 }
 
+/// 「我方回合」提醒闪哪扇窗的任务栏按钮（IR2-D-03）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnFlashTarget {
+    /// 主窗在任务栏上（可见，含最小化）：闪主窗（TS `mainWin.flashFrame(true)` 同口径）
+    Main,
+    /// 主窗收在托盘里（出厂「关窗 = 收进托盘」，没有任务栏按钮，闪了也看不见）：改闪炉石窗口的
+    /// 任务栏按钮，玩家切回炉石即停（`FLASHW_TIMERNOFG`）
+    Hearthstone(isize),
+    /// 两者都不行（主窗不在任务栏、读不到炉石窗口）：不闪
+    Nothing,
+}
+
+/// [`TurnFlashTarget`] 的判定（纯函数）。
+#[must_use]
+pub fn turn_flash_target(main_on_taskbar: bool, hs_hwnd: Option<isize>) -> TurnFlashTarget {
+    match (main_on_taskbar, hs_hwnd) {
+        (true, _) => TurnFlashTarget::Main,
+        (false, Some(h)) => TurnFlashTarget::Hearthstone(h),
+        (false, None) => TurnFlashTarget::Nothing,
+    }
+}
+
+/// 跟窗帧里的窗口句柄串（`hm_memory` 写成 `0x000A0B2C`）→ 整数值；空句柄 / 读不懂返回 `None`。
+#[must_use]
+pub fn parse_hwnd(raw: &str) -> Option<isize> {
+    let raw = raw.trim();
+    let hex = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))?;
+    match u64::from_str_radix(hex, 16) {
+        Ok(0) | Err(_) => None,
+        Ok(v) => isize::try_from(v).ok(),
+    }
+}
+
 /// `inGame` 且 `myTurn` 从 false→true 时任务栏闪烁（TS `shouldFlashTurn`）。
 #[must_use]
 pub fn should_flash_turn(notify_enabled: bool, my_turn: bool, last_my_turn: bool) -> bool {
