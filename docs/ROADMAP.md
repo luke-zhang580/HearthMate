@@ -117,3 +117,47 @@
   **顺序是先 npm 后 cargo，且 `npm run build` 之后必须补一次 `npm run stage:tauri`**：
   `build` 的 clean 步骤会连 `dist/tauri` 一起删掉，而 `tauri::generate_context!` 在**编译期**校验该目录，
   缺了就是 `hm-app` 直接编译失败（报错是 proc macro panicked，看不出跟 npm 有关）。
+- **重型测试一律经 `heavy.sh`**（全机 `flock`、`jobs=2`、`nice 10`），并叠加内存看门狗：node 进程限堆 4 GB
+  （`--max-old-space-size`），外层再用 systemd `--user` scope 设 `MemoryMax=9500M`（禁 swap，cgroup 内 OOM 会以退出码
+  137 收场，进程归属不变）。单进程 node + happy-dom 离线跑用例（绕开 `run-tests.mjs` 的分文件隔离）**禁止**，会吃满
+  单进程内存且没有上限；09-24 已有一次因此触发内存看门狗 3 击的先例，见 FIX-r5e 报告 §6。
+- **第三方声明（`THIRD-PARTY-NOTICES.txt`）重新生成需要联网**：`cargo about generate`（`npm run notices:third-party`）
+  的 `clarify.git` 会从 `raw.githubusercontent.com` 取部分 crate 包内没带的 LICENSE 原文；离线时 cargo-about 会静默
+  回退到模板占位（`<year> <owner>` 之类），`src/test/licenseNotices.test.ts` 的占位自检会拒绝写盘。**任何合并只要改了
+  `Cargo.lock` 里的外部包（增删或升版）就要重新生成一次**（经 `heavy.sh`，内部会跑 `cargo metadata --filter-platform`），
+  否则 `licenseNotices.test` 与 `npm run build` 的同步断言会红；升级 `webview2-com-sys` 时还要按其 CHANGELOG 的
+  WebView2 SDK 版本号替换 `scripts/licenses/Microsoft.Web.WebView2-<版本>-LICENSE.txt` 与脚本里的版本号 / SHA-256。
+- **rustls 加密实现（crypto provider）现状**：本进程 rustls 同时挂了 `ring`（`tokio-rustls` 的 hm-app 直接依赖）与
+  `aws-lc-rs`（reqwest 间接依赖），两者都在场时 `CryptoProvider::get_default_or_install_from_crate_features()` 拿不到
+  默认值会直接 `expect` panic；目前只在 Twitch（`twitch.rs`）与 OBS `wss://`（`obs::ensure_tls_crypto_provider`，
+  r5-tls）两处各自在**首次用到 TLS 前**显式装 `ring`，进程里其余走 `ClientConfig::builder()` 的新代码必须确认这两处
+  已经跑过，否则同样会 panic。副作用：一旦连过一次 OBS wss，之后新建的 reqwest 客户端也会跟着用 ring（功能等价，
+  仅少 aws-lc-rs 的后量子密钥交换）。**r7-integ 计划把这一步改成启动时统一安装一次**（不再分散在两个集成点），
+  在那之前新增任何走 rustls 默认 provider 的功能都要照抄现有两处的显式安装写法。
+- **悬浮层 `focusable(false)` 的两个已知取舍**（IR2-J-02，FIX-r5d `4d73713c`）：① 全屏悬浮层设了
+  `WS_EX_NOACTIVATE`（tao `focusable(false)`）后**永远收不到键盘消息**，`makeKeyboardClickable`（折叠标题 Enter /
+  空格）与 Tab 导航在全屏层用不了，键盘可达性只能靠独立面板窗（面板仍可聚焦）承担——这是规格既定约束
+  （UI-DESIGN-SPEC §6.1 / §6.11），不是缺陷；② 全屏层里滚奥秘候选 / 长列表靠 Windows「悬停时滚动非活动窗口」
+  （Win10/11 默认打开），用户若关闭该系统选项，鼠标停在悬浮层上滚轮会失效（与 Electron 版行为一致）。新增任何
+  依赖悬浮层键盘或滚轮事件的交互前，先确认这两条边界是否适用。
+- **cascade-smoke 真层叠冒烟怎么跑**（IR-E2-08-r1，r5-infra `dd00d9f`）：不在 `npm test` / `cargo test` 门禁路径上，
+  单独的 CI 工作流 `.github/workflows/cascade-smoke.yml`（step 级 `continue-on-error`，不进 `ci.yml`/`rust.yml`，不算
+  `release.yml` 的 ci-gate 清单）。本机手动跑：先 `npm run build && npm run stage:tauri`，再软链审阅工具的
+  `playwright-core`（`ln -sfn /data/build/hm-review-shots/D2/node_modules scripts/cascade-smoke/node_modules`，
+  `.gitignore` 的无斜杠 `node_modules` 会忽略它，**不要**往主仓共享 `node_modules` 里 `npm install`），
+  `HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome nice -n 10 node
+scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mjs` 打印 Markdown 汇总（本机无
+  `GITHUB_STEP_SUMMARY` 时直接打印到终端）；跑完记得删掉软链的 `node_modules`。当前套件覆盖 IR-H-01/H-02/E2-02/
+  E2-03/E2-04/E2-01/E2-02 七类断言，在 `15b9e4a4` 上绿 7/7，红仅 IR2-E-01、IR2-E-02、IR-E2-03 三条（符合预期，
+  判据针对 `4fe3aac` 之前的旧实现）。
+- **WASM 重写的批次概览**（D-IR2-1，2026-09-24 用户拍板；完整依据见 `ir2/raw/C.md` §5）：渲染层终态从 Rust/Tauri
+  IPC 改为 Rust → WASM（`hm-ui` crate，Leptos CSR + trunk，逻辑随页面下沉），批 0 先抽 `hm-contract` + 62 条命令
+  类型化请求/回包 + 状态流改每窗 Channel + 建 `xtask`（吸收 genpool/rule-fixture/contract-fixture/golden-diff/
+  i18n-audit/notices/versions/installer-size/sidecar/cross-win/cascade-smoke 等脚本）+ `hm-ui` 骨架，顺手先修
+  IR2-C-01/C-02/C-06（与重写无关、用户正在受害）；批 1 主窗壳 + 轻页 + 公共卡牌部件；批 2 主窗重页（状态页 / 首启 /
+  卡组库 / 组卡器 / 战绩页）；批 3 设置页 + 皮肤引擎下沉 + **主窗整窗切换到 WASM 发布**；批 4 悬浮层壳 + 构筑 + 留牌 +
+  独立窗；批 5 悬浮层战棋 + 竞技场 + **悬浮层整窗切换** + 删除全部 npm 物件（`package.json`/`node_modules`/
+  `src/renderer/src/**`/`src/test/**` 等）。每批验收底线：`cargo test --workspace --all-features` 全绿、
+  `cargo clippy -D warnings`（native + wasm32）、D2 全矩阵重截与上一批零解释外像素差、对比度扫描 CSV 前后对比。
+  WP-2C（业务下沉）与 IR2 C 组的 npm 残留台账（158 行）不再单独排期，随这一批次一次性迁移（见改进计划 §11.4
+  D-IR2-1/D-IR2-2）。
