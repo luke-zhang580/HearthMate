@@ -1684,5 +1684,6 @@
   "session.duoAvg": "Duo avg {n}",
   "session.duoTop1": "Duo 1st {n}",
   "session.duoTop2": "Top 2 {n}",
-  "session.duoRating": "Duo MMR {n}"
+  "session.duoRating": "Duo MMR {n}",
+  "bg.subTavern": "Tavern {n}"
 }

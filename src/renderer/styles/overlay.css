@@ -1096,7 +1096,8 @@ body.solo-panel .resize-grip {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-xs);
   padding: 1px 5px;
-  max-width: 120px;
+  /* 环境区单列之后一行有整面板宽（IR-F-10 收口）：原 120px 上限把多数英文卡名截成省略号 */
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1122,32 +1123,56 @@ body.solo-panel .resize-grip {
   padding: 1px 5px;
 }
 
+/* 生命曲线（D2-30 #4，用户拍板「改折线」）：左侧折线画布拉满、右侧两色图例带最新值。
+   原来的柱对在全 40 血时是一排等高红绿竖条（像条形码），也读不出哪根是谁。
+   线色 / 线宽在 components-overlay.css 的 `.bg-hp-curve .me / .opp`（我方 ok 实线、对手 err 虚线）；
+   画布 preserveAspectRatio=none 横向拉伸，线宽靠 non-scaling-stroke 保持屏上像素。 */
 .bg-hp-curve {
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
   height: 28px;
   padding: 2px 0;
 }
-.bg-hp-col {
-  flex: 1;
-  min-width: 3px;
-  height: 100%;
-  display: flex;
-  align-items: flex-end;
-  gap: 1px;
-  background: var(--hm-track);
-  border-radius: 2px 2px 0 0;
-}
-.bg-hp-col i {
-  display: block;
+.bg-hp-plot {
   flex: 1;
   min-width: 0;
-  background: var(--hm-ok);
-  border-radius: 1px 1px 0 0;
+  height: 100%;
+  overflow: visible;
+  border-bottom: 1px solid var(--hm-line);
 }
-.bg-hp-col i.opp {
-  background: var(--hm-err);
+.bg-hp-plot polyline {
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.bg-hp-legend {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  --fs: 0.77em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  line-height: 1.15;
+  color: var(--hm-text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bg-hp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 色标与折线同形：我方实线、对手虚线（线型是颜色以外的第二通道，色盲 / 投屏下仍分得清） */
+.bg-hp-key i {
+  display: block;
+  width: 10px;
+  height: 0;
+  border-top: 2px solid var(--hm-ok);
+}
+.bg-hp-key.k-opp i {
+  border-top: 2px dashed var(--hm-err);
 }
 /* 差一张三连：通道 ⑤ 1px accent 外框，不再用金色 */
 .bg-env-trinket.want {

@@ -1684,5 +1684,6 @@
   "session.duoAvg": "Duo 场均 {n}",
   "session.duoTop1": "Duo 第一 {n}",
   "session.duoTop2": "前二 {n}",
-  "session.duoRating": "Duo 分 {n}"
+  "session.duoRating": "Duo 分 {n}",
+  "bg.subTavern": "酒馆 {n}"
 }

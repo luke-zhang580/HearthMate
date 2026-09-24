@@ -200,7 +200,8 @@
   color: var(--hm-sample-text);
 }
 #deck-sub,
-#opp-sub {
+#opp-sub,
+#bg-sub {
   display: flex;
   gap: 4px;
   min-width: 0;
@@ -671,6 +672,7 @@ body[data-phase='nodeck'] #deck-counters {
 .bg-hp-curve .opp {
   stroke: var(--hm-err);
   stroke-width: 3;
+  stroke-dasharray: 4 3; /* 对手虚线：与图例色标同形（D2-30 #4） */
   fill: none;
 }
 .bg-hero-row {
