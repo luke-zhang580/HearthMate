@@ -8,7 +8,7 @@
  */
 
 import { t, fmt, artLocale } from './i18n.js';
-import { cardArtCdnRenderUrls, cardArtRenderUrls, bindImgSrcFallback, svgIcon } from './dom.js';
+import { cardArtPopUrls, cardArtRenderUrls, bindImgSrcFallback, svgIcon } from './dom.js';
 import { premiumTier } from './cardRow.js';
 import { registerTextPopHost } from './cardPopText.js';
 import { setTip } from '../ui/tip.js';
@@ -483,11 +483,12 @@ function anchorCardMeta(
 }
 
 /**
- * 卡图区（`.pop-art` + `<img>`）与它的回退链。
+ * 卡图区（`.pop-art` + `<img>`）与它的回退链（{@link cardArtPopUrls}，IR2-A-15）。
  *
  * 普通卡：card-art:// 磁盘缓存 → HSJSON 普图 → 文字兜底。
- * 品质卡刻意仍直连 CDN：`upgradePremiumArt` 要靠 `img.currentSrc` 判断 Firestone 有没有落空，
- * 而缓存协议把 Firestone → HSJSON 这条链藏在主进程里，渲染层分辨不出落在了哪一档。
+ * 品质卡：品质图的 card-art://（宿主品质键只收 Firestone 品质图，没有就 404）→ 普通卡的 card-art://
+ * → CDN 直连回退 → 文字兜底。首档恒为缓存协议，手动代理 / 国服镜像 / 磁盘缓存对品质卡同样生效；
+ * 落到普图那一档时 `upgradePremiumArt` 据 `plainUrls` 认出来，再改挂官网品质图。
  */
 function buildPopArt(opts: {
   cardId: string;
@@ -496,7 +497,7 @@ function buildPopArt(opts: {
   premium: number;
   asyncArt: boolean;
   onLoad: () => void;
-}): { art: HTMLElement; img: HTMLImageElement; hsJsonUrl: string } {
+}): { art: HTMLElement; img: HTMLImageElement; plainUrls: string[] } {
   const { cardId, rowName, rowCost, premium } = opts;
   const art = document.createElement('div');
   art.className = 'pop-art' + (premium > 0 ? ` pq-${premium}` : '');
@@ -507,25 +508,25 @@ function buildPopArt(opts: {
     img.onload = opts.onLoad;
   }
   const locale = artLocale();
-  // 品质卡浮窗沿用既有行为：直接从 Firestone 品质图起试，不先走缓存协议。这一串就是宿主回源的
-  // 那一份（IR-G3-10），末档恒为 HearthstoneJSON 256x 普图——upgradePremiumArt 据它判断「还停在普图」
-  const cdn = cardArtCdnRenderUrls(locale, cardId, premium, 256);
-  const hsJsonUrl = cdn[cdn.length - 1] ?? '';
-  const artUrls = premium > 0 ? cdn : cardArtRenderUrls(locale, cardId, 0);
+  // 普图那一档（普通卡的缓存协议地址 + HSJSON 普图）：品质卡落到这里说明 Firestone 没有品质图
+  const plainUrls = cardArtRenderUrls(locale, cardId, 0);
   img.alt = rowName;
-  bindImgSrcFallback(img, artUrls, () => {
+  bindImgSrcFallback(img, cardArtPopUrls(locale, cardId, premium), () => {
     art.innerHTML = '';
     art.append(fallbackText(rowName, rowCost));
   });
   art.append(img);
-  return { art, img, hsJsonUrl };
+  return { art, img, plainUrls };
 }
 
-/** Firestone 未命中且仍停在 HSJSON 普图时，改挂官网品质图（如金色 imageGold） */
+/**
+ * Firestone 未命中、仍停在普图那一档时，改挂官网品质图（如金色 imageGold）。
+ * 官网品质图的地址来自官网接口（`get-card-details`），没有 card-art 键，仍由 WebView 直连（IR2-A-15 余项）。
+ */
 function upgradePremiumArt(opts: {
   art: HTMLElement;
   img: HTMLImageElement;
-  hsJsonUrl: string;
+  plainUrls: string[];
   premium: number;
   det: CardDetailVM;
   name: string;
@@ -533,16 +534,12 @@ function upgradePremiumArt(opts: {
 }): void {
   const { art, img, premium, det } = opts;
   const officialPremium = det.premiumImage || (premium === 1 ? det.goldImage : undefined);
-  if (
-    premium <= 0 ||
-    !officialPremium ||
-    !img.isConnected ||
-    img.naturalWidth <= 0 ||
-    !img.currentSrc.includes('hearthstonejson.com')
-  ) {
+  const loaded = img.currentSrc || img.src;
+  const onPlain = opts.plainUrls.includes(loaded) || loaded.includes('hearthstonejson.com');
+  if (premium <= 0 || !officialPremium || !img.isConnected || img.naturalWidth <= 0 || !onPlain) {
     return;
   }
-  bindImgSrcFallback(img, [officialPremium, opts.hsJsonUrl], () => {
+  bindImgSrcFallback(img, [officialPremium, ...opts.plainUrls], () => {
     art.innerHTML = '';
     art.append(fallbackText(opts.name, opts.cost));
   });
@@ -794,7 +791,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     pop.innerHTML = '';
     // 卡牌模式与文字模式共用 #card-pop：进卡牌模式先摘掉文字模式的宽度类（§6.10）
     pop.classList.remove('text-mode', 'has-related');
-    const { art, img, hsJsonUrl } = buildPopArt({
+    const { art, img, plainUrls } = buildPopArt({
       cardId,
       rowName,
       rowCost,
@@ -828,7 +825,7 @@ export function createCardPop(cfg: CardPopConfig): CardPopController {
     const name = det.card?.name ?? rowName;
     const cost = det.card?.cost ?? rowCost;
     img.alt = name;
-    upgradePremiumArt({ art, img, hsJsonUrl, premium, det, name, cost });
+    upgradePremiumArt({ art, img, plainUrls, premium, det, name, cost });
 
     clearPopRelated(pop);
     mountPopRelated(

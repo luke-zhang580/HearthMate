@@ -6,7 +6,8 @@
  * 缺的只是渲染层这一侧。这里在真实 DOM 上锁住三件事：
  *   · 列表行的小图背景与英雄行背景写的是 card-art:// 地址，且 url() 仍被引号包裹（R-24）；
  *   · 整卡浮窗的 `<img>` 第一档是 card-art://，后面仍挂着原来的 CDN 直连作回退；
- *   · 品质卡的 Firestone 两档仍完整留在回退链里（浮窗里它们甚至仍是首选，见 cardPop 注释）。
+ *   · 品质卡的 Firestone 两档仍完整留在回退链里；品质卡浮窗的首档同样是 card-art://（IR2-A-15：
+ *     此前品质卡首档直连 CDN，手动代理 / 国服镜像 / 磁盘缓存对它无效）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +19,7 @@ interface DomModule {
   cardArtTileCss(cardId: string): string;
   cardArtTileUrls(cardId: string): string[];
   cardArtRenderUrls(locale: string, cardId: string, premium?: number, size?: 256 | 512): string[];
+  cardArtPopUrls(locale: string, cardId: string, premium?: number): string[];
   makeTileLazyLoader(rootMargin?: string): {
     prepare(row: unknown, cardId: string): void;
     reset(): void;
@@ -120,4 +122,88 @@ test('IR-G3-10：渲染层 <img> 回退链在 card-art:// 之后的 CDN 段与�
     }
     assert.ok(checked >= 6, `只核对了 ${checked} 条向量`);
   });
+});
+
+/* ───────────────────────── IR2-A-15：品质卡浮窗也先走 card-art:// ───────────────────────── */
+
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
+interface CardPopModule {
+  createCardPop(cfg: Record<string, unknown>): { bindHoverContainer(el: HTMLElement): void };
+}
+
+test('IR2-A-15：浮窗回退链首档恒为 card-art://，品质卡先品质键、再普通键、最后才是 CDN', async () => {
+  await withDom('<div></div>', async () => {
+    const dom = await importRenderer<DomModule>('shared/dom.js');
+    assert.deepEqual(
+      dom.cardArtPopUrls('zhCN', 'EX1_145', 0),
+      dom.cardArtRenderUrls('zhCN', 'EX1_145', 0),
+      '普通卡与既有整卡链相同',
+    );
+    for (const premium of [1, 2, 3]) {
+      const chain = dom.cardArtPopUrls('zhCN', 'EX1_145', premium);
+      const premiumChain = dom.cardArtRenderUrls('zhCN', 'EX1_145', premium, 256);
+      const plainChain = dom.cardArtRenderUrls('zhCN', 'EX1_145', 0);
+      assert.deepEqual(
+        chain,
+        [premiumChain[0], plainChain[0], ...premiumChain.slice(1)],
+        `premium ${premium}`,
+      );
+      assert.match(chain[0]!, /^card-art:\/\/localhost\/render\/zhCN\/256\/EX1_145_/);
+      assert.equal(chain[1], 'card-art://localhost/render/zhCN/512/EX1_145.png');
+      assert.ok(
+        chain.slice(2).some((u) => u.startsWith(CDN_FIRESTONE)),
+        'CDN 回退仍在',
+      );
+    }
+    assert.deepEqual(dom.cardArtPopUrls('zhCN', 'a)b', 1), [], '非法 cardId 不拼地址');
+  });
+});
+
+test('IR2-A-15：悬停品质卡时浮窗 <img> 第一档是品质键的 card-art://，失败先退普通键', async () => {
+  await withDom(
+    `<div id="host">
+       <div class="row" data-card-id="EX1_145" data-premium="1"><div class="name"><span>伺机待发</span></div></div>
+     </div>
+     <div id="card-pop" class="hidden"></div>`,
+    async ({ document, window }) => {
+      const { initSharedState } = await importRenderer<ContextModule>('shared/context.js');
+      initSharedState(() => ({ lang: 'zh-CN', i18n: {} }));
+      const mod = await importRenderer<CardPopModule>('shared/cardPop.js');
+      const pop = document.getElementById('card-pop') as unknown as HTMLElement;
+      const ctl = mod.createCardPop({
+        pop,
+        popSelector: '#card-pop',
+        position: () => {},
+        findAnchor: () => null,
+        // 详情一直挂着：只看卡图回退链，不触发官网品质图升级
+        getCardDetails: () => new Promise(() => {}),
+        hideWhenDetailAnchorLost: false,
+        possiblePool: false,
+        genPoolSearch: false,
+        clickToPin: true,
+        mouseCtrlPin: false,
+      });
+      const host = document.getElementById('host') as unknown as HTMLElement;
+      ctl.bindHoverContainer(host);
+      const row = host.querySelector('.row') as unknown as HTMLElement;
+      row.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      const img = pop.querySelector('.pop-art img') as unknown as HTMLElement | null;
+      assert.ok(img, '浮窗没有卡图');
+      assert.equal(
+        img.getAttribute('src'),
+        'card-art://localhost/render/zhCN/256/EX1_145_golden.png',
+        '品质卡首档必须走缓存协议（宿主经代理 / 镜像 / 磁盘缓存回源）',
+      );
+      img.dispatchEvent(new window.Event('error'));
+      assert.equal(
+        img.getAttribute('src'),
+        'card-art://localhost/render/zhCN/512/EX1_145.png',
+        '品质图落空先退普通卡的缓存协议地址，而不是直连 CDN',
+      );
+    },
+  );
 });

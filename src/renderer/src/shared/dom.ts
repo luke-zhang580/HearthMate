@@ -72,17 +72,17 @@ export function cardArtRenderUrls(
 }
 
 /**
- * 只要 CDN 那一段（不含 `card-art://`）：cardPop 的品质卡浮窗优先直连 Firestone 品质图时用。
- * 与 {@link cardArtRenderUrls} 的后几档同一份口径；cardId 不合法时为空。
+ * 悬停浮窗的整卡图回退链（IR2-A-15）。普通卡就是 {@link cardArtRenderUrls}；品质卡：
+ * 品质图的 `card-art://`（宿主经手动代理 / 国服镜像 / 磁盘缓存回源；品质键只收 Firestone 品质图，
+ * 没有就 404）→ 普通卡的 `card-art://`（与普通浮窗同一张缓存）→ 品质卡的 CDN 直连回退
+ * （Firestone 两档 → HearthstoneJSON 普图，与宿主回源同一份口径）。
+ * 首档恒为缓存协议：此前品质卡首档就直连 CDN，手动代理与镜像覆盖对它无效。cardId 不合法时为空。
  */
-export function cardArtCdnRenderUrls(
-  locale: string,
-  cardId: string,
-  premium = 0,
-  size: 256 | 512 = 256,
-): string[] {
-  const art = normalizeCardArt({ cardId, kind: 'render', premium, locale, size });
-  return art ? cardArtUpstreamUrls(art) : [];
+export function cardArtPopUrls(locale: string, cardId: string, premium = 0): string[] {
+  const plain = cardArtRenderUrls(locale, cardId, 0);
+  if (premium <= 0) return plain;
+  const [premiumCached, ...premiumCdn] = cardArtRenderUrls(locale, cardId, premium, 256);
+  return [premiumCached, plain[0], ...premiumCdn].filter((u): u is string => !!u);
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
