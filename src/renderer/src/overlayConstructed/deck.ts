@@ -424,7 +424,7 @@ export function renderDeckPanel(): boolean {
 }
 
 /**
- * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（≤12 字 + 「+n」）。
+ * §6.4 告警：原先散落 body 的四条 .placeholder 合并成 header 下的一行（最紧要一条 + 「+n」，放不下时 CSS 按宽度省略，IR-F-12）。
  * header 下那一行不存在（旧 HTML / 独立面板窗）时退回 body 里的 .placeholder。
  */
 function buildDeckAlerts(body: HTMLElement, game: GameVM, deck: DeckVM | null): void {

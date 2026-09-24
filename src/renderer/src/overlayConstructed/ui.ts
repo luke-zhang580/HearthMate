@@ -106,11 +106,11 @@ const ALERT_RANK: Readonly<Record<AlertState, number>> = {
   info: 2,
   ok: 1,
 };
-/** §6.4：行内文案 ≤12 字，超出省略（完整文案进 tooltip） */
-const ALERT_MAX_CHARS = 12;
-
 /**
- * 把一组告警压成一行：图标按六态换 use、≤12 字正文、「+n」。
+ * 把一组告警压成一行：图标按六态换 use、最紧要一条正文、「+n」。
+ * 正文整句写进 `.txt`，放不下时由 CSS（`.alert-line .txt` 的 ellipsis）按**实际宽度**在行尾省略，
+ * 完整的全部告警进 tooltip。§6.4「≤12 字」是中文口径：此前 JS 按 12 个 UTF-16 单元硬截，
+ * 英文只剩「Log issue · …」「Local player…」，行里还空着一大截（IR-F-12）。
  * 空集合时整行 `.hidden`（CSS `:empty` 折 0 对带常驻子节点的行不生效）。
  */
 export function renderAlertLine(
@@ -134,10 +134,7 @@ export function renderAlertLine(
   line.dataset.state = top.state;
   setIconId(line.querySelector('.ic'), ALERT_ICON[top.state]);
   const txt = line.querySelector<HTMLElement>('.txt');
-  if (txt) {
-    txt.textContent =
-      top.text.length > ALERT_MAX_CHARS ? `${top.text.slice(0, ALERT_MAX_CHARS)}…` : top.text;
-  }
+  if (txt) txt.textContent = top.text;
   const more = line.querySelector<HTMLElement>('.more');
   if (more) more.textContent = sorted.length > 1 ? `+${sorted.length - 1}` : '';
   setTipFn?.(line, sorted.map((a) => a.text).join(' · '));

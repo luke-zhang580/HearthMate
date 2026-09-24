@@ -435,7 +435,9 @@ body.solo-panel .panel-tools {
   height: 14px;
   color: var(--st);
 }
+/* 正文整句写进来（IR-F-12），放不下时按实际宽度在行尾省略：min-width:0 让 flex 子项可收缩 */
 .alert-line .txt {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
