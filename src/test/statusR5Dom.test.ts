@@ -407,6 +407,8 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
       (h.el('.nav-btn[data-tab="decklib"]') as unknown as HTMLElement).click();
       h.render();
       const Ev = (ctx.window as unknown as { Event: new (type: string) => unknown }).Event;
+      // 搜索词 ≥ 2 字：不依赖职业下拉的缺省值也会真的发 search-cards（change 路径不走 200 ms 防抖）
+      (h.el('#builder-search') as unknown as HTMLElement & { value: string }).value = 'fire';
       h.el('#builder-type').dispatchEvent(new Ev('change') as never);
       await flush();
       const row = (): string => h.text('#builder-results [data-card-id="CS2_029"]');
