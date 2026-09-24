@@ -3774,7 +3774,7 @@ impl Stores {
 
     /// `clear-matches` 的事务体（TS `runClearMatchesAfterFlush` + `runClearMatches`）。
     ///
-    /// 顺序：冲刷重试队列 → 备份 `matches.json` / WAL → `clear_all`（含 journal 回滚）
+    /// 顺序：冲刷重试队列 → 标准备份包（唯一的用户可见备份，IR2-I-06）→ `clear_all`（含 journal 回滚）
     /// → 丢弃内存挂起队列 → 抬 `matchesRevision` / `arenaRevision`。
     #[must_use]
     pub fn clear_matches(&self) -> hm_data::matches::clear::ClearMatchesResult {
@@ -3816,9 +3816,12 @@ impl Stores {
                         return out;
                     }
                 };
+                // IR2-I-06：备份包就是唯一的用户可见备份——不再在 userData 根目录另写旧式快照 / WAL
+                // 副本（永不修剪、且与「撤销」恢复的不是同一份），结果里的备份路径即此包
                 let mut out = clear_mod::run_clear_matches(
                     &file,
                     now,
+                    Some(undo.as_path()),
                     || {
                         // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
                         self.with_matches(|m| {

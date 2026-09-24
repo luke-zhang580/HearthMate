@@ -1267,6 +1267,44 @@ mod tests {
         );
     }
 
+    /// IR2-I-06：每次清除只留一份用户可见备份（标准包，按 keep=3 修剪）——不再在 userData 根目录
+    /// 另写 `matches.pre-clear-<ts>.json(.wal)`（旧实现每次都写、永不修剪）；结果里的「备份」路径
+    /// 就是「撤销」要恢复的那个包。
+    #[test]
+    fn repeated_clears_leave_no_legacy_root_copies() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        for i in 0..5_i64 {
+            if i > 0 {
+                // 备份包目录名到毫秒：错开一点，免得同名
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                assert!(
+                    s.on_match(&record(1_700_000_120_000 + i, "WON", "Carol#3"), false)
+                        .appended
+                );
+            }
+            let out = s.clear_matches();
+            assert!(out.ok, "{out:?}");
+            assert_eq!(
+                out.backup_path, out.undo_backup,
+                "界面「备份」与「撤销」必须是同一份"
+            );
+            assert_eq!(out.backups.as_ref().map(Vec::len), Some(1), "{out:?}");
+        }
+        let legacy: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("readdir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("matches.pre-clear-"))
+            .collect();
+        assert!(legacy.is_empty(), "根目录不该再有旧式副本：{legacy:?}");
+        let packages = hm_data::fs::backup::discover_backup_dirs(dir.path())
+            .into_iter()
+            .filter(|d| d.to_string_lossy().ends_with("-pre-clear"))
+            .count();
+        assert_eq!(packages, hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP);
+    }
+
     /// F2-13：清除前另写一份标准备份包，「从备份恢复」认得出、能一键撤销——
     /// 旧实现只写 userData 根下的改名文件，恢复入口认不出，撤销只能手工改名。
     #[test]
