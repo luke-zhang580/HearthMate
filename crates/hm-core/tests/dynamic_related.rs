@@ -112,6 +112,9 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("TLC_446t2", 924, "邪能野兽甲", 3, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t3", 925, "邪能野兽乙", 4, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t4", 926, "邪能野兽丙", 5, "MINION"), "WARLOCK"),
+        // IR-A2-04：星际研究员（GDB_728）「抽一张圣契」；卡库按界面语言装卡名（缺省 zh-CN）
+        with_class(card("GDB_728", 930, "星际研究员", 2, "MINION"), "PALADIN"),
+        with_class(card("BT_011", 931, "正义圣契", 1, "SPELL"), "PALADIN"),
     ]
 }
 
@@ -308,6 +311,23 @@ fn tlc_479_fel_beast_pool_is_the_three_named_tokens() {
         names(&vm),
         vec!["TLC_446t2", "TLC_446t3", "TLC_446t4"],
         "邪能野兽是固定 3 token，不是「类型+种族+学派」的自相矛盾过滤器（恒空）"
+    );
+}
+
+/// IR-A2-04：`GDB_728` 星际研究员「战吼和法术迸发：抽一张圣契」。抽牌池原写成
+/// `namePrefix: "Libram of"`，拿英文前缀比**本地化**卡名——中文界面（缺省语言）下圣契叫
+/// 「正义圣契 / 智慧圣契……」，池恒空。改按 id 登记后与卡名语言无关。
+#[test]
+fn gdb_728_libram_pool_ignores_localized_names() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(931, 2), (101, 1)]);
+    let vm = t.dynamic_related("GDB_728").expect("应出抽牌池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(
+        names(&vm),
+        vec!["BT_011"],
+        "中文卡名「正义圣契」不以 Libram of 开头，照样按 id 进池；随从 M_1 不进"
     );
 }
 
