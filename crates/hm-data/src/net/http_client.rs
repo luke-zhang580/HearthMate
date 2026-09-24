@@ -63,18 +63,6 @@ impl RedirectPolicy {
     pub fn hops(&self) -> u32 {
         self.max_hops.unwrap_or(MAX_REDIRECTS)
     }
-
-    /// 目标主机是否放行（起始主机或白名单内；两侧都按小写比较）。
-    #[must_use]
-    pub fn allows_host(&self, origin_host: &str, target_host: &str) -> bool {
-        let target = target_host.to_ascii_lowercase();
-        if target == origin_host.to_ascii_lowercase() {
-            return true;
-        }
-        self.extra_hosts
-            .iter()
-            .any(|h| h.to_ascii_lowercase() == target)
-    }
 }
 
 /// 请求方法。绝大多数数据源是 GET；国服官网卡牌浏览器的检索接口只收 POST JSON（F1-08 / WP-4F）。
@@ -572,21 +560,43 @@ mod reqwest_client {
 mod tests {
     use super::*;
 
+    /// IR2-B-02（C2-12 ⑥）：原先测的是只在测试里用的 `RedirectPolicy::allows_host` 副本；生产跟随
+    /// 重定向走 `HttpRequest::fetch_policy()` → [`crate::net::policy::redirect_target`]，这里直接打生产入口。
     #[test]
     fn redirect_policy_allows_same_host_case_insensitively() {
-        let policy = RedirectPolicy::same_host();
-        assert!(policy.allows_host("api.example.com", "API.Example.com"));
-        assert!(!policy.allows_host("api.example.com", "evil.example.com"));
+        let req = HttpRequest::new("https://api.example.com/a", 1024, Duration::from_secs(1));
+        let policy = req.fetch_policy();
+        let from = "https://api.example.com/a";
+        assert!(
+            crate::net::policy::redirect_target(from, "https://API.Example.com/b", &policy).is_ok()
+        );
+        assert!(
+            crate::net::policy::redirect_target(from, "https://evil.example.com/b", &policy)
+                .is_err()
+        );
+        // 同主机也只跟 https
+        assert!(
+            crate::net::policy::redirect_target(from, "http://api.example.com/b", &policy).is_err()
+        );
     }
 
     #[test]
     fn redirect_policy_allows_listed_extra_hosts() {
-        let policy = RedirectPolicy {
-            extra_hosts: vec!["cdn.example.com".into()],
+        let mut req = HttpRequest::new("https://api.example.com/a", 1024, Duration::from_secs(1));
+        req.redirect = RedirectPolicy {
+            extra_hosts: vec!["CDN.example.com".into()],
             max_hops: Some(2),
         };
-        assert!(policy.allows_host("api.example.com", "cdn.example.com"));
-        assert_eq!(policy.hops(), 2);
+        let policy = req.fetch_policy();
+        let from = "https://api.example.com/a";
+        assert!(
+            crate::net::policy::redirect_target(from, "https://cdn.example.com/x", &policy).is_ok()
+        );
+        assert!(
+            crate::net::policy::redirect_target(from, "https://img.example.com/x", &policy)
+                .is_err()
+        );
+        assert_eq!(req.redirect.hops(), 2);
         assert_eq!(RedirectPolicy::same_host().hops(), MAX_REDIRECTS);
     }
 

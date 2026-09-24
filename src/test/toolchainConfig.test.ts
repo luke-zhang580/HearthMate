@@ -390,3 +390,40 @@ test('IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同
   }
   assert.doesNotMatch(readme, /对手手牌标记与奥秘提示照常贴在游戏上/);
 });
+
+/** crates/ 下全部 .rs（递归，含 tests/）→ [相对路径, 内容]。 */
+const allRustSources = (): [string, string][] => {
+  const out: [string, string][] = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.rs'))
+        out.push([path.relative(REPO_ROOT, full), fs.readFileSync(full, 'utf8')]);
+    }
+  };
+  walk(path.join(REPO_ROOT, 'crates'));
+  return out;
+};
+
+test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数器模式清洗只剩 hm-core 一份（金标对拍的就是生产那份）', () => {
+  const sources = allRustSources();
+  assert.ok(sources.length >= 150, `只扫到 ${sources.length} 个 .rs`);
+  const defs = (re: RegExp) => sources.filter(([, src]) => re.test(src)).map(([rel]) => rel);
+  assert.deepEqual(defs(/\bfn sanitize_counter_modes\b/), [
+    'crates/hm-core/src/counters.rs'.replace(/\//g, path.sep),
+  ]);
+  // C2-12 ② / ③ / ⑤ / ⑥：生产零调用、只被单测调用的副本
+  for (const re of [
+    /\bstruct HandEnchantState\b/,
+    /\bfn restore_user_data_files\b/,
+    /\bfn apply_bacon_subset_tag\b/,
+    /\bfn allows_host\b/,
+  ]) {
+    assert.deepEqual(defs(re), [], `${re} 又出现了`);
+  }
+  // hm-app 的设置净化调 hm-core 那份
+  const settings = fs.readFileSync(path.join(REPO_ROOT, 'crates/hm-app/src/settings.rs'), 'utf8');
+  assert.match(settings, /hm_core::counters::sanitize_counter_modes\(Some\(value\)\)/);
+  assert.match(settings, /SettingKind::CounterModes => counter_modes_setting_value\(value\)/);
+});
