@@ -2112,6 +2112,37 @@
           stroke-linejoin="round"
         />
       </symbol>
+      <symbol id="i-globe" viewBox="0 0 20 20">
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M10 3c-1.9 1.9-2.9 4.3-2.9 7s1 5.1 2.9 7c1.9-1.9 2.9-4.3 2.9-7s-1-5.1-2.9-7z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <line
+          x1="3"
+          y1="10"
+          x2="17"
+          y2="10"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
     </svg>
     <!-- icons:end -->
     <div id="app">
@@ -2169,7 +2200,8 @@
             data-i18n-aria="a11y.langSwitch"
             data-i18n-tip="a11y.langSwitch"
           >
-            <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg>
+            <!-- 语言语义图标（IR2-G-18）：此前是「外链」图标，看不出是切换语言 -->
+            <svg class="ic" aria-hidden="true"><use href="#i-globe"></use></svg>
           </button>
         </div>
       </aside>
@@ -2202,7 +2234,8 @@
             <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg>
             <span class="txt" id="update-banner-text"></span>
             <button type="button" id="btn-update-view" class="btn secondary">
-              <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg>
+              <!-- 打开的是应用内「关于」，不是外部链接（IR2-G-18） -->
+              <svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg>
               <span data-i18n="banner.updateView"></span>
             </button>
             <button
@@ -2528,8 +2561,8 @@
             </div>
           </div>
 
-          <!-- ⑤ 提示 -->
-          <p class="note info col-12">
+          <!-- ⑤ 提示：只在窗口模式未知或为独占全屏时出现（IR2-G-21，app.ts renderStatus） -->
+          <p class="note info col-12" id="status-tip">
             <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
             ><span data-i18n="status.tip"></span>
           </p>
@@ -2637,18 +2670,14 @@
           </div>
           <div class="card-grid col-8">
             <div id="decklib-list"></div>
+            <!-- 空态只留一句说明 + 一颗「新增卡组」（IR2-E-36）：「保存当前卡组」就在右侧表单里 -->
             <div id="decklib-empty" class="empty-state">
               <svg class="ic" aria-hidden="true"><use href="#i-library"></use></svg>
               <div class="title" data-i18n="decklib.empty"></div>
-              <div class="desc" data-i18n="decklib.emptyDesc"></div>
               <div class="btn-row">
                 <button type="button" id="btn-decklib-empty-add" class="btn primary">
                   <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg
                   ><span data-i18n="decklib.add"></span>
-                </button>
-                <button type="button" id="btn-decklib-empty-save-current" class="btn secondary">
-                  <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
-                  ><span data-i18n="decklib.saveCurrent"></span>
                 </button>
               </div>
             </div>
@@ -2869,7 +2898,7 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.exportCsv"></span>
               </button>
-              <!-- 备份 = 写出一份（下载图标）；恢复 = 读回来（上传图标）。此前两者同一枚上传图标（IR2-G-05） -->
+              <!-- 备份 = 写出（与导出同向 i-download），恢复 = 读入（i-upload）；此前两者同一枚上传图标（IR2-G-05 / IR2-G-18） -->
               <button type="button" id="btn-backup" class="btn secondary">
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.backup"></span>
@@ -3534,7 +3563,7 @@
                 <p class="hnt hint" data-i18n="settings.clearMatchesHint3"></p>
                 <div class="btn-row">
                   <button type="button" id="btn-restore-doc" class="btn ghost">
-                    <svg class="ic" aria-hidden="true"><use href="#i-external"></use></svg
+                    <svg class="ic" aria-hidden="true"><use href="#i-note"></use></svg
                     ><span data-i18n="settings.restoreHint"></span>
                   </button>
                 </div>

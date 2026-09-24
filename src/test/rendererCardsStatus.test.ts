@@ -36,7 +36,7 @@ const plural = (key: string, n: number, vars: Record<string, string | number>): 
 const READY = { status: 'ready', locale: 'zhCN', count: 1000, build: 100 };
 const NEXT_AT = Date.UTC(2026, 8, 24, 12, 30);
 
-test('落后于游戏：等待数据源 / 连不上是 info（不计入待处理）并给下次时刻与立即刷新', async () => {
+test('落后于游戏：等待数据源是 info（不计入待处理）、连不上是 warn（IR2-E-18 数据降级），都给下次时刻与立即刷新', async () => {
   const { cardsReadyRow } = await importRenderer<CardsStatusModule>('ui/cardsStatus.js');
   const waiting = cardsReadyRow(
     { ...READY, gameBuild: 101, latestBuild: 100, catchupNextAt: NEXT_AT },
@@ -50,7 +50,9 @@ test('落后于游戏：等待数据源 / 连不上是 info（不计入待处理
   assert.equal(waiting.refresh, true, '给「立即刷新」');
 
   const offline = cardsReadyRow({ ...READY, gameBuild: 101 }, 'zh-CN', plural, fmt);
-  assert.equal(offline.kind, 'info');
+  // IR2-E-18：落后且连不上数据源是数据降级（新卡显示成编号、不会自己好）——至少 warn，计入待处理
+  assert.equal(offline.kind, 'warn');
+  assert.equal(offline.refresh, true);
   assert.ok(offline.text.startsWith('cards.behindGameOffline:'), offline.text);
   assert.ok(!offline.text.includes('cards.nextCheck'), '还没试过就不编一个时刻');
 

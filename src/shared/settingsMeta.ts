@@ -46,6 +46,33 @@ export function hsPathShapeValid(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(trimmed);
 }
 
+/** 出网代理支持的协议：与 Rust `hm_data::net::policy::sanitize_proxy_url` 同一份白名单 */
+const PROXY_SCHEMES: readonly string[] = ['http', 'https', 'socks4', 'socks5'];
+
+/**
+ * 手动代理地址的**形状**校验（IR2-G-17）：与 Rust `sanitize_proxy_url` 同口径——去首尾空白、
+ * ≤512 字节、缺协议按 `http://` 补、协议只收 http / https / socks4 / socks5、必须有主机、端口
+ * 可缺省（有就得 ≤65535，与 url crate 同口径）。宿主在用时净化失败会静默退回「跟随系统」，设置页据此就地说出来，
+ * 不再让「保存成功」掩盖一条从没生效的代理。
+ *
+ * 只校验形状，不做完整 URL 解析（src/shared 按 `lib: ES2022` 编译，没有 URL 全局）。
+ */
+export function proxyUrlShapeValid(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  const withScheme = /^([A-Za-z0-9+.-]+):\/\/(.*)$/.exec(trimmed);
+  const scheme = (withScheme?.[1] ?? 'http').toLowerCase();
+  if (!PROXY_SCHEMES.includes(scheme)) return false;
+  const rest = withScheme ? (withScheme[2] ?? '') : trimmed;
+  const authority = rest.split(/[/?#]/, 1)[0] ?? '';
+  // 账号密码（user:pass@）由宿主剥掉，不影响主机是否合法
+  const hostPort = authority.slice(authority.lastIndexOf('@') + 1);
+  const m = /^(\[[0-9A-Fa-f:.]+\]|[^\s:[\]@]+)(?::(\d{1,5}))?$/.exec(hostPort);
+  if (!m) return false;
+  const port = m[2];
+  return port === undefined || Number(port) <= 65535;
+}
+
 /** 形如 http(s)://host… 才认；其余一律当非法地址整段占位 */
 const HTTP_URL_SHAPE = /^https?:\/\/[^\s/?#]+[^\s]*$/i;
 
@@ -162,7 +189,11 @@ export type SettingControl =
       readonly kind: 'hotkey';
       readonly clearId: string;
       readonly clearLabelKey: string;
-      readonly placeholder: string;
+      /**
+       * 空值时的占位文案键（IR2-E-37：此前 7 行里 6 行 `placeholder: ''`、第一行是字面量
+       * 「Alt+H」——清空后看着像已设置）。走 `data-i18n-placeholder`，换语言跟着变
+       */
+      readonly placeholderKey: string;
     };
 
 /** 行前后夹带的说明段落 / 小标题（原先直接写在 HTML 里，跟着行一起生成才不会走散） */
@@ -187,6 +218,11 @@ export interface SettingRowMeta {
   readonly hintId?: string;
   /** 说明槽的附加类（默认只有 `hnt`） */
   readonly hintClass?: string;
+  /**
+   * 「更多说明」（IR2-G-20）：行内说明压到 ≤60 字，其余细节进说明后的一枚 ⓘ 按钮
+   * （悬停 tip，读屏读 aria-label），不再把实现口径整段铺在设置行里
+   */
+  readonly hintTipKey?: string;
   /** 行根附加类：`col` 竖排、`dep dep-xxx` 依赖灰显 */
   readonly rowClass?: string;
   /** 行根标签：点击目标唯一的用 `label`（点标签即切开关），分段 / 多按钮行用 `div` */
@@ -333,33 +369,6 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     },
   },
   {
-    key: 'overlayOpacity',
-    id: 'set-opacity',
-    group: 'appearance',
-    labelKey: 'settings.overlayOpacity',
-    rowClass: 'dep dep-overlay',
-    tag: 'label',
-    control: { kind: 'range', min: 0.4, max: 1, step: 0.02 },
-  },
-  {
-    key: 'overlayScale',
-    id: 'set-scale',
-    group: 'appearance',
-    labelKey: 'settings.overlayScale',
-    rowClass: 'dep dep-overlay',
-    tag: 'label',
-    control: { kind: 'range', min: 0.7, max: 1.6, step: 0.05 },
-  },
-  {
-    key: 'overlayFontScale',
-    id: 'set-font-scale',
-    group: 'appearance',
-    labelKey: 'settings.fontScale',
-    rowClass: 'dep dep-overlay',
-    tag: 'label',
-    control: { kind: 'range', min: 0.85, max: 1.3, step: 0.05 },
-  },
-  {
     key: 'skinClassScheme',
     id: 'set-skin-class-scheme',
     group: 'appearance',
@@ -398,7 +407,35 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     labelKey: 'settings.overlayEnabled',
     tag: 'label',
     control: { kind: 'switch' },
-    after: [{ kind: 'note', tone: 'info', labelKey: 'settings.movedToAppearance' }],
+  },
+  // IR2-G-23：不透明度 / 大小 / 字号在两种模式下都属于悬浮层组——此前专家模式把它们放在外观组
+  // （悬浮层组只剩一句「已移到外观组」），普通模式又排在「启用游戏内悬浮层」下面，同一设置两个位置
+  {
+    key: 'overlayOpacity',
+    id: 'set-opacity',
+    group: 'overlay',
+    labelKey: 'settings.overlayOpacity',
+    rowClass: 'dep dep-overlay',
+    tag: 'label',
+    control: { kind: 'range', min: 0.4, max: 1, step: 0.02 },
+  },
+  {
+    key: 'overlayScale',
+    id: 'set-scale',
+    group: 'overlay',
+    labelKey: 'settings.overlayScale',
+    rowClass: 'dep dep-overlay',
+    tag: 'label',
+    control: { kind: 'range', min: 0.7, max: 1.6, step: 0.05 },
+  },
+  {
+    key: 'overlayFontScale',
+    id: 'set-font-scale',
+    group: 'overlay',
+    labelKey: 'settings.fontScale',
+    rowClass: 'dep dep-overlay',
+    tag: 'label',
+    control: { kind: 'range', min: 0.85, max: 1.3, step: 0.05 },
   },
   {
     key: 'extraWindows',
@@ -406,6 +443,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.extraWindows',
     hintKey: 'settings.extraWindowsHint',
+    hintTipKey: 'settings.extraWindowsHintMore',
     rowClass: 'dep dep-overlay',
     tag: 'label',
     control: { kind: 'switch' },
@@ -434,13 +472,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkey',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: 'Alt+H',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -449,13 +487,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyLock',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-lock',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -464,13 +502,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelDeck',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-panel-deck',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -479,13 +517,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelOpp',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-panel-opp',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -494,13 +532,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelBg',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-panel-bg',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -509,13 +547,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelArena',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-panel-arena',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -524,13 +562,13 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'overlay',
     labelKey: 'settings.hotkeyNextDeck',
     keywordsKey: 'settings.hotkey.keywords',
-    rowClass: 'col dep dep-overlay',
+    rowClass: 'dep dep-overlay',
     tag: 'label',
     control: {
       kind: 'hotkey',
       clearId: 'btn-hotkey-clear-next-deck',
       clearLabelKey: 'settings.hotkeyClear',
-      placeholder: '',
+      placeholderKey: 'settings.hotkeyUnset',
     },
   },
   {
@@ -793,7 +831,8 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-proxy-url',
     group: 'system',
     labelKey: 'settings.proxyUrl',
-    rowClass: 'col',
+    // IR2-G-17：只在「出网代理 = 手动指定」时可填（DEP_RULES 的 dep-proxy-manual）
+    rowClass: 'col dep dep-proxy-manual',
     tag: 'label',
     control: { kind: 'text', placeholder: 'http://127.0.0.1:7890' },
   },
@@ -804,6 +843,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'system',
     labelKey: 'settings.cnCardsFallback',
     hintKey: 'settings.cnCardsFallback.tip',
+    hintTipKey: 'settings.cnCardsFallback.tipMore',
     hintClass: 'hint',
     tag: 'label',
     control: { kind: 'switch' },
@@ -893,6 +933,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     labelKey: 'settings.memoryReader',
     hintKey: 'settings.memoryReaderHint',
     keywordsKey: 'settings.memoryReader.keywords',
+    hintTipKey: 'settings.memoryReaderHintMore',
     tag: 'label',
     badgeKey: 'settings.experimental',
     control: { kind: 'switch' },
@@ -933,6 +974,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'streamer',
     labelKey: 'settings.obsUrl',
     hintKey: 'settings.obsHint',
+    hintTipKey: 'settings.obsHintMore',
     rowClass: 'col dep dep-obs',
     tag: 'label',
     control: { kind: 'text', placeholder: 'ws://127.0.0.1:4455' },
@@ -952,6 +994,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'streamer',
     labelKey: 'settings.obsAllowRemote',
     hintKey: 'settings.obsAllowRemoteHint',
+    hintTipKey: 'settings.obsAllowRemoteHintMore',
     rowClass: 'dep dep-obs',
     tag: 'label',
     control: { kind: 'switch' },
@@ -989,6 +1032,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'streamer',
     labelKey: 'settings.streamer.twitchOauth',
     hintKey: 'settings.streamer.twitchOauthHint',
+    hintTipKey: 'settings.streamer.twitchOauthHintMore',
     rowClass: 'col dep dep-twitch',
     tag: 'label',
     control: {

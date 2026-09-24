@@ -230,6 +230,8 @@ test('历史轮次每一抓：tooltip 的样本行读宿主产出的 n（C2-07�
       }),
     ]);
     await arena.maybeRefetchArena(true);
+    // IR2-E-40：已结束的轮次默认折叠，先点「选牌 N 张」展开
+    (doc.querySelector('[data-run-id="done-run"] .arena-picks-toggle') as HTMLElement).click();
     const row = doc.querySelector(
       '[data-run-id="done-run"] .arena-picks .hm-cardrow',
     ) as HTMLElement | null;

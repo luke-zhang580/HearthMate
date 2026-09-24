@@ -99,6 +99,10 @@ export function renderSessionStrip(
             : fmtPlural('session.gamesToday', decided);
   }
   const bucket = sessionBgBucket(session, gameType);
+  // IR2-G-21：今天没打战棋（两桶都没有）时三格战棋指标整组收起——此前纯构筑玩家常驻三格「—」
+  document
+    .querySelectorAll<HTMLElement>('#status-session-strip > .metric.mini')
+    .forEach((cell) => cell.classList.toggle('hidden', bucket === null));
   setMetricLabels(bucket === 'duo');
   const duo = bucket === 'duo';
   const games = !session || !bucket ? 0 : duo ? (session.bgDuoGames ?? 0) : (session.bgGames ?? 0);

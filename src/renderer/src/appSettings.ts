@@ -48,6 +48,7 @@ import type { PresetId, SkinIssue, SkinJson, UserSkinPreset } from '../../shared
 import {
   hsPathShapeValid,
   OVERLAY_LAYOUT_RESET_PATCH,
+  proxyUrlShapeValid,
   snapshotFitsLimit,
 } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
@@ -249,12 +250,16 @@ export function renderSettings(): void {
     hotkeyErr: liveState()!.hs.hotkeyRegisterError ?? null,
     hotkeyFails: liveState()!.hs.hotkeyRegisterFailures ?? null,
     hsPathRejected: liveState()!.hs.hsPathRejected ?? null,
+    // 「本版本新增」按应用版本判（IR2-G-16）
+    appVersion: liveState()!.hs.appVersion ?? null,
     writes: settingWriteFingerprint(settingWrites),
   });
   if (fp === lastSettingsFp) return;
   lastSettingsFp = fp;
   const s = liveState()!.settings;
   ensureSettingsChrome();
+  // 「新」角标 / chip 先定，后面的形态切换与过滤才按新口径算
+  syncNewInUi(liveState()!.hs.appVersion);
   // 形态先定（普通模式要搬行、建「显示内容」行），再铺值 —— 新建的行才吃得到这一轮回显
   applyUiModeLayout(s);
   refreshSettingsFilterLanguage(liveState()!.lang);
@@ -267,6 +272,7 @@ export function renderSettings(): void {
   syncHotkeyUi();
   syncSecretUi(s);
   syncHsPathUi(s);
+  syncProxyUrlUi(s);
   syncGuideUi(s);
 
   // 语言不是 AppSettings 的 data-setting 键，走专用 setLang
@@ -352,10 +358,9 @@ async function runClearMatches(): Promise<void> {
   try {
     const res = await withButtonLoading(btn, () => ui.api.clearMatches());
     const text = clearMatchesResultText(res);
-    if (msg) {
-      msg.className = res.ok ? 'hint ok' : 'hint';
-      msg.textContent = text;
-    }
+    // IR2-E-41：结果只写一处。成功走 toast（带「撤销」），行内清空——此前行内与 15 秒 toast
+    // 各写一遍、toast 正好盖住行内；失败只写行内（紧挨着按钮，带路径的长句也放得下）
+    setClearMatchesMsg(msg, res.ok ? '' : text);
     // 确认在上面的 modal 里做完了，主进程不再回 'cancel'：走到这里就是真失败
     if (res.ok && res.undoBackup) {
       // F2-13：清除前另写了标准备份包，toast 直接给「撤销」（两段式恢复，会自动重启）
@@ -364,14 +369,11 @@ async function runClearMatches(): Promise<void> {
         durationMs: 15_000,
       });
     } else if (res.ok) toastOk(text);
-    else notifyErr(text, btn);
+    else if (!msg) notifyErr(text, btn);
   } catch (err) {
     console.warn('[settings] clear matches failed', err);
-    if (msg) {
-      msg.className = 'hint';
-      msg.textContent = t('settings.clearMatches.err');
-    }
-    notifyErr(t('settings.clearMatches.err'), btn);
+    setClearMatchesMsg(msg, t('settings.clearMatches.err'));
+    if (!msg) notifyErr(t('settings.clearMatches.err'), btn);
   }
 }
 
@@ -397,8 +399,17 @@ function bindDataBackupRow(): void {
   }
 }
 
+/** 「清除全部战绩」旁的行内结果槽：只放失败原因；空串 = 清空（IR2-E-41） */
+function setClearMatchesMsg(msg: HTMLElement | null, text: string): void {
+  if (!msg) return;
+  msg.className = 'hint';
+  msg.textContent = text;
+}
+
 /** 清除战绩的「撤销」：恢复最新一份清除前备份包（主进程确认后暂存并自动重启换入，F2-13） */
 async function undoClearMatches(): Promise<void> {
+  // IR2-E-41：撤销的结果由下面的 toast 说；行内不能还挂着「已清除 30 条」
+  setClearMatchesMsg(document.getElementById('clear-matches-msg'), '');
   try {
     const res = await ui.api.restoreData({ preClear: true });
     if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
@@ -499,6 +510,7 @@ export function bindSettingsEvents(): void {
   bindHotkeyCapture();
   bindSecretEyes();
   bindHsPathValidation();
+  bindProxyUrlValidation();
   bindGuideEvents();
   // 底图加载失败 → 回退纯色并提示（§7.6）
   onSkinImageFailed(() => toast('warn', tOr('skin.imageFailed', 'Background image failed')));
@@ -625,7 +637,45 @@ function filterHosts(): HTMLElement[] {
 
 /** 单个单元是否命中当前查询面（搜索词 + 「本版本新增」两项条件同时成立） */
 function unitMatches(unit: HTMLElement, q: string): boolean {
-  return (!q || unitText(unit).includes(q)) && (!filterNewOnly || unit.hasAttribute('data-new-in'));
+  return (!q || unitText(unit).includes(q)) && (!filterNewOnly || unitIsNew(unit));
+}
+
+/** 单元是不是「本版本新增」：只认 syncNewInUi 按应用版本打上的 data-new-current（IR2-G-16） */
+function unitIsNew(unit: HTMLElement): boolean {
+  return unit.hasAttribute('data-new-current') || !!unit.querySelector('[data-new-current]');
+}
+
+/** 版本号里的 major.minor.patch（`v0.9.1-beta.2` → `0.9.1`）；取不到返回空串 */
+function versionCore(version: string | undefined): string {
+  return /(\d+\.\d+\.\d+)/.exec(version ?? '')?.[1] ?? '';
+}
+
+/**
+ * 「本版本新增」与「新」角标（IR2-G-16）：只认 `newIn` 等于当前应用版本的行。此前过滤只看
+ * 有没有 `data-new-in`——标 0.9.1 的十行在 0.9.0 里算「本版本」，升级之后也永远算，
+ * 被标记的行上也没有任何可见标记。一行都不命中时 chip 整个藏起来（并退出「只看新增」）。
+ */
+function syncNewInUi(appVersion: string | undefined): void {
+  const current = versionCore(appVersion);
+  let any = false;
+  document.querySelectorAll<HTMLElement>('[data-new-in]').forEach((row) => {
+    const isNew = !!current && versionCore(row.dataset.newIn) === current;
+    if (isNew) {
+      row.dataset.newCurrent = '';
+      any = true;
+    } else {
+      delete row.dataset.newCurrent;
+    }
+    row.querySelector<HTMLElement>(':scope > .new-in')?.classList.toggle('hidden', !isNew);
+  });
+  const chip = byId('btn-settings-new');
+  if (!chip) return;
+  setHidden(chip, !any);
+  if (any || !filterNewOnly) return;
+  filterNewOnly = false;
+  chip.classList.remove('active');
+  chip.setAttribute('aria-pressed', 'false');
+  applySettingsFilter();
 }
 
 /**
@@ -787,6 +837,31 @@ function settingsStickyOffsetPx(): number {
   return pageStickyOffsetPx('tab-settings');
 }
 
+/**
+ * 点左栏分组后的「导航锁」（IR2-E-14）：smooth 滚动途中 IntersectionObserver 会按观察带把高亮
+ * 改回途经 / 停靠处的别组——「数据」组短且在页底，滚到底时观察带（视口上 40%）里只剩「主播工具」
+ * 的尾巴，点「数据」最终高亮「主播工具」。锁定期间忽略观察回调；滚动还在进行就顺延，停下后才解锁。
+ */
+let navLockUntil = 0;
+const NAV_LOCK_MS = 900;
+const NAV_LOCK_SETTLE_MS = 200;
+
+/** 设置页的滚动容器（#content）是否已滚到底；没有可滚动余量（内容不足一屏）不算到底 */
+function settingsScrolledToBottom(): boolean {
+  const scroller = document.getElementById('content');
+  if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return false;
+  return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+}
+
+/** 最后一个露着的分组（滚到底时高亮它：再短的末组也够不到观察带） */
+function lastVisibleGroup(folds: readonly HTMLElement[]): string {
+  for (let i = folds.length - 1; i >= 0; i -= 1) {
+    const fold = folds[i]!;
+    if (!fold.hidden && !fold.classList.contains('hidden')) return fold.dataset.group ?? '';
+  }
+  return '';
+}
+
 function bindSettingsNav(): void {
   const nav = document.querySelector<HTMLElement>('.settings-nav');
   if (!nav || nav.dataset.bound) return;
@@ -798,16 +873,40 @@ function bindSettingsNav(): void {
       if (!fold) return;
       fold.open = true;
       fold.style.scrollMarginTop = `${settingsStickyOffsetPx()}px`;
+      navLockUntil = Date.now() + NAV_LOCK_MS;
       fold.scrollIntoView({ behavior: 'smooth', block: 'start' });
       markNav(group);
     });
   });
   const folds = [...document.querySelectorAll<HTMLElement>('.settings-fold[data-group]')];
+  // 滚动中顺延导航锁；没锁时滚到底就高亮最后一组（观察带够不到页底的短组，IR2-E-14）
+  document.getElementById('content')?.addEventListener(
+    'scroll',
+    () => {
+      const now = Date.now();
+      if (now < navLockUntil) {
+        navLockUntil = Math.max(navLockUntil, now + NAV_LOCK_SETTLE_MS);
+        return;
+      }
+      if (!document.querySelector('#tab-settings.active') || !settingsScrolledToBottom()) return;
+      const last = lastVisibleGroup(folds);
+      if (last) markNav(last);
+    },
+    { passive: true },
+  );
   if (!folds.length || typeof IntersectionObserver !== 'function') return;
   // 页头高与栅格间距分别是 56 / 16；观察线与 sticky/锚点共用计算值，避免 56/72 漂移。
   const stickyOffset = settingsStickyOffsetPx();
   const io = new IntersectionObserver(
     (entries) => {
+      if (Date.now() < navLockUntil) return;
+      if (settingsScrolledToBottom()) {
+        const last = lastVisibleGroup(folds);
+        if (last) {
+          markNav(last);
+          return;
+        }
+      }
       const top = entries
         .filter((e) => e.isIntersecting)
         .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
@@ -1122,12 +1221,74 @@ function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
 }
 
 /**
- * `prevSettingsSnapshot` 是单槽（IR-E-02）：外观预设 / 「全部重置外观」与引导选档 / 专家
- * 开关三处写、皮肤画廊「恢复上一个」与系统组「恢复上次设置」两处按不同语义读。单纯分字段
- * 需要同步改 Rust `AppSettings` / `SETTING_SCHEMA` 与四方对拍，风险和收益不成比例；改为在
- * 同一个槽位的 JSON 里带一个 `__kind` 标记，两个读者互不越界：写错时槽位对另一侧形同空。
+ * `prevSettingsSnapshot` 两类快照（IR-E-02 → IR2-G-25）：外观预设 / 「全部重置外观」写 `skin`，
+ * 引导选档 / 专家开关写 `mode`；皮肤画廊「恢复上一个」与系统组「恢复上次设置」各读各的。
+ *
+ * IR-E-02 用同一个槽位 + `__kind` 标记解决了「越界读」，但仍是单槽：选一次皮肤预设就把引导 / 专家
+ * 开关留下的快照覆盖掉，系统组「恢复上次设置」静默变灰（IR2-G-25）。现在同一个 JSON 里按类分键
+ * `{"__v":2,"mode":{…},"skin":{…}}`，写一类时保留另一类。Rust 侧只把它当 ≤16 KB 的 JSON 对象文本，
+ * 不解释内容，不需要改 schema。旧格式（`{"__kind":"mode",…}`）照常读成对应那一类（R2）。
  */
 type SnapshotKind = 'mode' | 'skin';
+const SNAPSHOT_KINDS: readonly SnapshotKind[] = ['mode', 'skin'];
+type SnapshotSlot = Partial<Record<SnapshotKind, Record<string, unknown>>>;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** 解析槽位：新格式按类取；旧格式按 `__kind` 归到那一类；认不出（含 IR-E-02 之前的无标记快照）当空 */
+function parseSnapshotSlot(raw: string): SnapshotSlot {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || '{}');
+  } catch {
+    return {};
+  }
+  if (!isPlainObject(parsed)) return {};
+  if (parsed.__v === 2) {
+    const slot: SnapshotSlot = {};
+    for (const kind of SNAPSHOT_KINDS) {
+      const part = parsed[kind];
+      if (isPlainObject(part)) slot[kind] = part;
+    }
+    return slot;
+  }
+  const legacy = parsed.__kind;
+  if (legacy !== 'mode' && legacy !== 'skin') return {};
+  const { __kind: _kind, ...rest } = parsed;
+  return { [legacy]: rest };
+}
+
+/** 槽位 → JSON；两类都空时写 `{}`（与旧的「清空槽位」同值） */
+function serializeSnapshotSlot(slot: SnapshotSlot): string {
+  const out: Record<string, unknown> = { __v: 2 };
+  let any = false;
+  for (const kind of SNAPSHOT_KINDS) {
+    const part = slot[kind];
+    if (!part || !Object.keys(part).length) continue;
+    out[kind] = part;
+    any = true;
+  }
+  return any ? JSON.stringify(out) : '{}';
+}
+
+/**
+ * 把 `kind` 这一类换成 `body`、另一类原样保留，返回新槽位 JSON（IR2-G-25）。上限按 UTF-8 字节计、
+ * 与 Rust 净化同口径（IR-G1c-09）：两类合起来超限时先舍掉另一类；这一类自己都放不下返回 null
+ * （调用方提示用户，槽位保持原样——不写半截，也不拿 `{}` 把另一类冲掉）。
+ */
+export function composeSnapshot(
+  prevRaw: string,
+  kind: SnapshotKind,
+  body: Record<string, unknown>,
+): string | null {
+  const slot = parseSnapshotSlot(prevRaw);
+  slot[kind] = body;
+  const json = serializeSnapshotSlot(slot);
+  if (snapshotFitsLimit(json)) return json;
+  const alone = serializeSnapshotSlot({ [kind]: body });
+  return snapshotFitsLimit(alone) ? alone : null;
+}
 
 /** 快照超限：这次不保留「恢复上一个」，并告诉用户（IR-G1c-09：此前静默放弃） */
 function noteSnapshotTooLarge(): void {
@@ -1138,33 +1299,25 @@ function noteSnapshotTooLarge(): void {
 }
 
 /**
- * 被改动键的快照（§5.2 / §7.8「恢复上一个」）。超 16 KB 直接放弃、不写半截；上限按 UTF-8 字节计，
- * 与 Rust 净化同口径（IR-G1c-09，`snapshotFitsLimit`），超限时提示用户。
+ * 被改动键的快照（§5.2 / §7.8「恢复上一个」），写进 `kind` 那一类、另一类保留。超 16 KB 直接放弃、
+ * 不写半截；上限按 UTF-8 字节计，与 Rust 净化同口径（IR-G1c-09，`snapshotFitsLimit`），超限时提示用户
+ * 并返回原槽位不变。
  */
 function snapshotOf(s: AppSettings, keys: readonly string[], kind: SnapshotKind): string {
-  const out: Record<string, unknown> = { __kind: kind };
+  const body: Record<string, unknown> = {};
   for (const key of keys) {
     if (key === 'prevSettingsSnapshot') continue;
-    out[key] = settingField(s, key);
+    body[key] = settingField(s, key);
   }
-  const json = JSON.stringify(out);
-  if (snapshotFitsLimit(json)) return json;
+  const json = composeSnapshot(s.prevSettingsSnapshot, kind, body);
+  if (json !== null && snapshotFitsLimit(json)) return json;
   noteSnapshotTooLarge();
-  return '{}';
+  return s.prevSettingsSnapshot || '{}';
 }
 
-/** 按 `kind` 取快照；标记不匹配（槽位是另一侧写的）一律当空，不越界读 */
+/** 按 `kind` 取快照；槽位里没有这一类（或是另一侧写的旧格式）一律当空，不越界读 */
 function readSnapshot(s: AppSettings, kind: SnapshotKind): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(s.prevSettingsSnapshot || '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const obj = parsed as Record<string, unknown>;
-    if (obj.__kind !== kind) return {};
-    const { __kind, ...rest } = obj;
-    return rest;
-  } catch {
-    return {};
-  }
+  return parseSnapshotSlot(s.prevSettingsSnapshot)[kind] ?? {};
 }
 
 function hasSnapshot(s: AppSettings, kind: SnapshotKind): boolean {
@@ -1172,7 +1325,7 @@ function hasSnapshot(s: AppSettings, kind: SnapshotKind): boolean {
 }
 
 /**
- * 「恢复上一个 / 恢复上次设置」：把匹配 `kind` 的快照键写回，并清空槽位。
+ * 「恢复上一个 / 恢复上次设置」：把匹配 `kind` 的快照键写回，并只清掉这一类（另一类留着，IR2-G-25）。
  * 只在写入确认成功后才提示与刷新皮肤（IR-E-02 附带修：此前写入结果返回前就弹了「已保存」）；
  * 写入失败保留快照原样，允许用户再点一次。
  */
@@ -1184,7 +1337,9 @@ async function restorePrev(kind: SnapshotKind): Promise<void> {
   if (!keys.length) return;
   const patch: Record<string, unknown> = {};
   for (const key of keys) patch[key] = snap[key];
-  patch.prevSettingsSnapshot = '{}';
+  const rest = parseSnapshotSlot(s.prevSettingsSnapshot);
+  delete rest[kind];
+  patch.prevSettingsSnapshot = serializeSnapshotSlot(rest);
   const ok = await writeSettings(patch as Partial<AppSettings>);
   if (!ok) return;
   applyLiveSkin({ ...s, ...patch } as AppSettings);
@@ -1549,6 +1704,29 @@ function renderPresetGallery(s: AppSettings): void {
   });
   const restoreBtn = host.querySelector<HTMLButtonElement>('.skin-card[data-role="restore"]');
   if (restoreBtn) restoreBtn.disabled = !hasSnapshot(s, 'skin');
+  // IR2-E-33：选中项滚进画廊可视区——选了「象牙」（排在后面的唯一浅色预设）后，1280 宽看不到
+  // 任何选中标记、1000 宽只露前 3 张。只在选中项变了时滚一次：每轮 render 都滚会跟用户手动横拖打架
+  const selected = host.querySelector<HTMLElement>('.skin-card.selected');
+  const selectedKey = selected?.dataset.preset ?? '';
+  if (selected && selectedKey !== lastRevealedPreset && revealInScroller(host, selected)) {
+    lastRevealedPreset = selectedKey;
+  }
+}
+
+/** 上次滚进画廊可视区的预设（IR2-E-33） */
+let lastRevealedPreset = '';
+
+/**
+ * 把横向滚动容器里的一项滚进可视区（只动容器自己的 scrollLeft，不牵动页面竖向滚动——
+ * scrollIntoView 会把整页也拽过去）。容器没有布局（设置页没露出来）时返回 false，下一轮再试。
+ */
+function revealInScroller(host: HTMLElement, item: HTMLElement): boolean {
+  const box = host.getBoundingClientRect();
+  if (box.width <= 0) return false;
+  const rect = item.getBoundingClientRect();
+  if (rect.left < box.left) host.scrollLeft -= box.left - rect.left;
+  else if (rect.right > box.right) host.scrollLeft += rect.right - box.right;
+  return true;
 }
 
 /** `#skin-preview`：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板（纯 div + 变量） */
@@ -1970,6 +2148,8 @@ const DEP_RULES: { cls: string; on: (s: AppSettings) => boolean }[] = [
   // 「启动时最小化到托盘」只在有托盘时才有意义
   { cls: 'dep-tray', on: (s) => s.minimizeToTray },
   { cls: 'dep-streamer', on: (s) => s.streamerMode },
+  // 代理地址只在「出网代理 = 手动指定」时生效（宿主只在 manual 时读它，IR2-G-17）
+  { cls: 'dep-proxy-manual', on: (s) => s.proxyMode === 'manual' },
   // 背景两组没有 :has 规则，`.off` 由这里挂（CSS 只提供 `.dep.off`）
   { cls: 'dep-skin-color', on: (s) => s.skinBgMode === 'color' },
   { cls: 'dep-skin-image', on: (s) => s.skinBgMode === 'image' },
@@ -2123,17 +2303,60 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
         stop();
+        // 本来就没设置：没有什么可清的，不弹确认（IR2-E-37）
+        if (!input.value.trim()) {
+          input.blur();
+          return;
+        }
         void confirmHotkeyClear(input, settingKey);
         return;
       }
       const accel = accelFromEvent(e);
       if (!accel) return;
+      // IR2-G-22：与本应用另一行重复时就地说「已被『X』使用」且不写入——此前照写，宿主后注册
+      // 的那一行报「可能被其它程序占用」，用户去找别的程序
+      const clash = hotkeyClashLabel(input, accel);
+      if (clash !== null) {
+        hotkeyDupErrors.set(settingKey, fmt('settings.hotkeyDuplicate', { accel, name: clash }));
+        syncHotkeyUi();
+        stop();
+        input.blur();
+        return;
+      }
+      hotkeyDupErrors.delete(settingKey);
       input.value = accel;
       writeSetting(settingKey, accel);
+      syncHotkeyUi();
       stop();
       input.blur();
     });
   }
+}
+
+/** 本应用内的热键重复（IR2-G-22）：按设置键记，直到这一行录进一个不重复的组合或被清空 */
+const hotkeyDupErrors = new Map<string, string>();
+
+/** 规范化加速键：修饰键排序 + 不分大小写（`Ctrl+Alt+H` 与 `alt+ctrl+h` 是同一组合） */
+function normAccel(accel: string): string {
+  const parts = accel
+    .split('+')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  const key = parts.pop() ?? '';
+  return [...parts.sort(), key].join('+');
+}
+
+/** 另一行热键已占用这个组合时返回那一行的标签（没有标签退回组合本身），否则 null */
+function hotkeyClashLabel(self: HTMLInputElement, accel: string): string | null {
+  const want = normAccel(accel);
+  for (const other of document.querySelectorAll<HTMLInputElement>('[data-hotkey-capture]')) {
+    if (other === self) continue;
+    const value = other.value.trim();
+    if (!value || normAccel(value) !== want) continue;
+    const label = other.closest('.setting-row, .row')?.querySelector('.lbl')?.textContent?.trim();
+    return label || value;
+  }
+  return null;
 }
 
 /**
@@ -2161,6 +2384,8 @@ async function confirmHotkeyClear(
   input: HTMLInputElement | null,
   settingKey: keyof AppSettings = 'hotkeyToggleOverlay',
 ): Promise<void> {
+  // IR2-E-37：没设置的行没有什么可清，不弹「清空热键」确认，也不发补丁
+  if (input && !input.value.trim()) return;
   const confirmed = await confirmModal({
     title: t('modal.hotkeyClear.title'),
     body: fmt('modal.hotkeyClear.bodyFor', { action: hotkeyActionLabel(input, settingKey) }),
@@ -2172,7 +2397,9 @@ async function confirmHotkeyClear(
     return;
   }
   if (input) input.value = '';
+  hotkeyDupErrors.delete(settingKey);
   writeSetting(settingKey, '');
+  syncHotkeyUi();
 }
 
 /**
@@ -2183,9 +2410,17 @@ async function confirmHotkeyClear(
 function syncHotkeyUi(): void {
   const failures = hotkeyFailuresOf(liveState()?.hs);
   document.querySelectorAll<HTMLInputElement>('[data-hotkey-capture]').forEach((input) => {
-    const failed = failures.find((f) => f.key === input.dataset.setting);
-    input.classList.toggle('is-invalid', !!failed);
-    setRowError(input, failed ? fmt('status.hotkeyRegisterFailed', { accel: failed.accel }) : '');
+    const key = input.dataset.setting ?? '';
+    const failed = failures.find((f) => f.key === key);
+    const dup = hotkeyDupErrors.get(key) ?? '';
+    input.classList.toggle('is-invalid', !!failed || !!dup);
+    setRowError(input, failed ? fmt('status.hotkeyRegisterFailed', { accel: failed.accel }) : dup);
+    // IR2-E-37：没设置的行「清除」不可点（此前照样可点，还弹「清空热键」确认）；
+    // 依赖未开（悬浮层关着）时仍由 syncDepDisabled 的结论说了算
+    const clear = document.querySelector<HTMLButtonElement>(
+      `[data-hotkey-clear="${CSS.escape(input.id)}"]`,
+    );
+    if (clear) clear.disabled = !!input.closest('.dep.off') || !input.value.trim();
   });
 }
 
@@ -2308,6 +2543,38 @@ function syncHsPathUi(s: AppSettings): void {
   const input = byId<HTMLInputElement>('set-hspath');
   if (!input || document.activeElement === input) return;
   showHsPathState(input, s.hsPath);
+}
+
+/* ═══════════════════ 手动代理地址校验（IR2-G-17） ═══════════════════ */
+
+/**
+ * 「手动指定」下地址非法（ftp:// / socks6:// / 空）时就地说出来：宿主在用时净化失败会静默退回
+ * 「跟随系统」（`resolve_proxy_config`，宁可走系统代理也不掐断出网），此前保存点照样显示成功，
+ * 用户以为代理生效了。只在 manual 下判：其余模式宿主根本不读这个地址。
+ */
+function showProxyUrlState(input: HTMLInputElement, value: string, mode: string): void {
+  const bad = mode === 'manual' && !proxyUrlShapeValid(value);
+  input.classList.toggle('is-invalid', bad);
+  setRowError(
+    input,
+    !bad ? '' : value.trim() ? t('settings.proxyUrlInvalid') : t('settings.proxyUrlEmpty'),
+  );
+}
+
+function bindProxyUrlValidation(): void {
+  const input = byId<HTMLInputElement>('set-proxy-url');
+  if (!input || input.dataset.boundProxy) return;
+  input.dataset.boundProxy = '1';
+  const check = (): void =>
+    showProxyUrlState(input, input.value, liveState()?.settings.proxyMode ?? '');
+  input.addEventListener('input', check);
+  input.addEventListener('change', check);
+}
+
+function syncProxyUrlUi(s: AppSettings): void {
+  const input = byId<HTMLInputElement>('set-proxy-url');
+  if (!input || document.activeElement === input) return;
+  showProxyUrlState(input, s.proxyUrl, s.proxyMode);
 }
 
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
@@ -2642,6 +2909,16 @@ function setHidden(el: HTMLElement | null, hide: boolean): void {
   el.classList.toggle('hidden', hide);
 }
 
+/**
+ * 这一行在当前构建的普通模式里该不该出现（IR2-G-15）：出厂构建没配置更新源，「启动时检查更新」
+ * 永远灰着并挂「此功能暂不可用」——普通模式只有十几行，不该拿一行放死开关。专家模式保留这一行
+ * 与说明（系统组原位）。
+ */
+function normalRowWanted(sel: string): boolean {
+  if (sel === '#set-updates') return !!liveState()?.hs.updateSourceConfigured;
+  return true;
+}
+
 function normalRow(sel: string): HTMLElement | null {
   if (sel === DETAIL_ROW_SEL) return ensureDetailRow();
   // 一项专家设置都没在生效时整行不出（不是藏：藏起来的行会被搜索过滤重新放出来）
@@ -2676,12 +2953,22 @@ function enterNormalLayout(card: HTMLElement): boolean {
     host.id = NORMAL_HOST_ID;
     card.prepend(host);
   }
-  const want = NORMAL_ROWS.map((sel) => normalRow(sel)).filter(
-    (row): row is HTMLElement => !!row, // 旧 HTML / 独立面板窗缺节点：跳过，不抛
-  );
+  const want = NORMAL_ROWS.filter(normalRowWanted)
+    .map((sel) => normalRow(sel))
+    .filter(
+      (row): row is HTMLElement => !!row, // 旧 HTML / 独立面板窗缺节点：跳过，不抛
+    );
   const kids = [...host.children];
   const same = !host.hidden && kids.length === want.length && want.every((r, i) => kids[i] === r);
   if (same) return false;
+  // 不再需要的行（如更新源的配置状态翻转）按锚点归位，别滞留在平铺容器里
+  for (const kid of kids) {
+    if (!(kid instanceof HTMLElement) || want.includes(kid)) continue;
+    const anchor = expertHome.get(kid);
+    if (!anchor?.isConnected) continue;
+    anchor.replaceWith(kid);
+    expertHome.delete(kid);
+  }
   for (const row of want) {
     if (row.parentElement && row.parentElement !== host && !expertHome.has(row)) {
       const anchor = document.createComment('hm-expert-home');

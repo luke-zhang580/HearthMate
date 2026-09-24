@@ -31,8 +31,14 @@ test('按 UTF-8 字节判上限：UTF-16 码元没超、UTF-8 字节超了也算
   assert.equal(snapshotFitsLimit(JSON.stringify({ a: 'x'.repeat(16 * 1024 - 7) })), false);
 });
 
-test('两处写快照都走 snapshotFitsLimit（不再按 json.length），超限时提示', () => {
-  for (const rel of ['src/renderer/src/appSettings.ts', 'src/renderer/src/app.ts']) {
+// IR2-G-03（r7-ui-a）起引导第 5 步 / 模式开关只写 uiMode、不再写快照，app.ts 已没有写快照的地方；
+// 写快照的只剩 appSettings.ts（composeSnapshot 单源，IR2-G-25）。app.ts 反过来锁「不再写」。
+test('写快照走 snapshotFitsLimit（不再按 json.length），超限时提示', () => {
+  assert.ok(
+    !read('src/renderer/src/app.ts').includes('prevSettingsSnapshot ='),
+    'app.ts 又开始写快照（IR2-G-03：模式开关只写 uiMode）',
+  );
+  for (const rel of ['src/renderer/src/appSettings.ts']) {
     const src = read(rel);
     assert.ok(src.includes('snapshotFitsLimit(json)'), `${rel}：没走 UTF-8 字节口径`);
     assert.ok(!/json\.length\s*<=\s*16\s*\*\s*1024/.test(src), `${rel}：仍按 UTF-16 码元计`);

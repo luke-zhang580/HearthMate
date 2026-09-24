@@ -157,14 +157,19 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
           '挤出去的按钮应进「更多」',
         );
 
-        // 安装目录未找到：行上「手动指定」+「去设置」（登记了 set-hspath）+ 预览
+        // 安装目录未找到：行上「手动指定」就是去设置页安装目录行——结论条按目标去重，不再并排一颗
+        // 同去处的「去设置」（IR2-E-16）；其余名额给常驻的预览 / 刷新
         h.show(baseState({ hs: { hsPath: undefined } }));
         main = heroMain(h);
-        assert.deepEqual(main.slice(0, 2).map(label), [ZH['act.manualPath'], ZH['act.goSettings']]);
+        assert.equal(label(main[0]!), ZH['act.manualPath']);
+        assert.ok(
+          !main.map(label).includes(ZH['act.goSettings']!),
+          '「手动指定」「去设置」跳同一锚点',
+        );
         assert.equal(main.length, 3);
-        main[1]!.click();
+        main[0]!.click();
         await flush();
-        assert.ok(h.el('#tab-settings').classList.contains('active'), '「去设置」没切到设置页');
+        assert.ok(h.el('#tab-settings').classList.contains('active'), '「手动指定」没切到设置页');
         (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
         h.show(baseState());
         assert.deepEqual(
@@ -253,9 +258,12 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         const text = h.text('#st-mem');
         const attached = ZH['status.memReader.attached']!;
         assert.equal(text.split(attached).length - 1, 1, `「${attached}」出现不止一次：${text}`);
+        // IR2-G-21：内存场景不再与「当前场景」（日志）并列上屏；与日志不一致时按译名进悬停
+        const sceneText = fill(ZH['status.memReader.scene']!, { scene: ZH['scene.HUB']! });
+        assert.ok(!text.includes(sceneText), `内存场景仍并列上屏：${text}`);
         assert.ok(
-          text.includes(fill(ZH['status.memReader.scene']!, { scene: ZH['scene.HUB']! })),
-          `场景没按译名显示：${text}`,
+          (h.el('#st-mem').getAttribute('data-tip') ?? '').includes(sceneText),
+          '与日志不一致的内存场景应按译名进悬停',
         );
         assert.doesNotMatch(text, /场景 3|scene 3/, text);
         const miss = text.indexOf(ZH['status.memReader.arenaMiss']!);

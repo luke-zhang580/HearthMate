@@ -66,6 +66,18 @@ let arenaShowAll = false;
 const ARENA_LIST_LIMIT = 50; // 与 arenaPickScore.ARENA_LIST_LIMIT 同口径
 /** 高胜率参考区块折叠（内存即可；render 重建时保留） */
 let arenaRefCollapsed = false;
+/**
+ * 已展开选牌的历史轮次（IR2-E-40）：已结束的轮次默认折叠成一行摘要（时间 · 英雄 · 战绩 · 套分），
+ * 点「选牌 N 张」才铺开 26–30 张卡图行——此前一律整段展开，50 局就是上千行卡图。
+ * 进行中的轮次始终展开。内存即可，render 重建时保留。
+ */
+const expandedArenaRuns = new Set<string>();
+
+function toggleArenaRunPicks(runId: string): void {
+  if (expandedArenaRuns.has(runId)) expandedArenaRuns.delete(runId);
+  else expandedArenaRuns.add(runId);
+  renderArena();
+}
 
 /** 竞技场缓存拉取版本号 */
 let arenaRev = 0;
@@ -156,21 +168,13 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   wrap.className = 'arena-draft-meta';
   const picked = document.createElement('div');
   picked.className = 'arena-picked';
-  const modeLabel =
-    run.statsMode === 'underground'
-      ? tOr('arena.mode.underground', 'Underground')
-      : run.statsMode === 'normal'
-        ? tOr('arena.mode.normal', 'Arena')
-        : '';
-  const pickedN = arenaRunDisplayCount(run);
-  picked.textContent = modeLabel
-    ? `${fmt('arena.picked', { n: pickedN })} · ${modeLabel}`
-    : fmt('arena.picked', { n: pickedN });
+  // IR2-G-24：只写已选张数——统计口径就在旁边的下拉里，此前「已选 26 张 · 地下竞技场统计」与下拉值重复
+  picked.textContent = fmt('arena.picked', { n: arenaRunDisplayCount(run) });
   const modeWrap = document.createElement('label');
   modeWrap.className = 'arena-mode-wrap';
   const modeLab = document.createElement('span');
   modeLab.className = 'arena-mode-label';
-  modeLab.textContent = t('arena.mode.choose');
+  modeLab.textContent = t('arena.mode.label');
   const mode = document.createElement('select');
   mode.className = 'arena-mode-select';
   mode.dataset.focusKey = `arena:mode:${run.id}`;
@@ -186,17 +190,16 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     option.selected = (run.mode ?? '') === value;
     mode.append(option);
   }
-  // 尚未选择时用占位项，选中后不再显示空值以免下拉白字难辨
+  // 尚未确定时显示「自动（首局后确定）」：宿主在首局开打（或内存读到地下标记）时自动回写模式，
+  // 选秀期间参考数据先按普通竞技场统计回落（IR2-G-24）。此前这里是 warn 边 + 警告图标「选择本轮
+  // 模式」，把一个会自己确定的状态呈现成「待你处理的警告」
   if (!run.mode) {
     const ph = document.createElement('option');
     ph.value = '';
-    ph.textContent = t('arena.mode.choose');
+    ph.textContent = t('arena.mode.auto');
     ph.selected = true;
     ph.disabled = true;
     mode.prepend(ph);
-    // 未选模式（§5.6）：warn 边 + `i-warn-f`，提醒这一轮的统计口径还没定
-    modeWrap.classList.add('warn');
-    modeLab.prepend(mkIcon('i-warn-f', 'ic sm'));
   }
   modeWrap.append(modeLab, mode);
   onAsync(mode, 'change', async () => {
@@ -268,16 +271,17 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
     // 三种空态各带深链（§5.6 / §4.2）：侧车未开 / 云统计关 → info +「去开启」；等待选牌 → unknown
     if (!liveState()?.settings.memoryReaderEnabled) {
       wrap.append(
-        // 引号里的名字取设置行本身的标签（IR2-G-06：此前写「只读内存侧车」，设置页并无此名）
+        // 引号里的名字取设置行本身的标签（IR2-G-06：此前写「只读内存侧车」，设置页并无此名）；
+        // 按钮只跳设置行，文案「去设置」（IR2-E-39）
         mkNote('info', fmt('arena.offerNeedMemory', { name: t('settings.memoryReader') }), {
-          label: t('act.enable'),
+          label: t('act.goSettings'),
           onClick: () => deepLinkSetting('set-memory-reader'),
         }),
       );
     } else if (!liveState()?.settings.cloudStatsEnabled) {
       wrap.append(
         mkNote('info', t('arena.offerNeedCloud'), {
-          label: t('act.enable'),
+          label: t('act.goSettings'),
           onClick: () => deepLinkSetting('set-cloud-stats'),
         }),
       );
@@ -435,7 +439,7 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
   if (!offer.cards.some((c) => c.wr != null) && !liveState()?.settings.cloudStatsEnabled) {
     wrap.append(
       mkNote('info', t('arena.offerNeedCloud'), {
-        label: t('act.enable'),
+        label: t('act.goSettings'),
         onClick: () => deepLinkSetting('set-cloud-stats'),
       }),
     );
@@ -529,6 +533,11 @@ function mkArenaRedraftPanel(redraft: ArenaRedraftVM): HTMLElement {
  * 参考榜为空的原因（IR-H2-09）：此前一律「数据源未就绪」+「请开启云端环境数据并选择模式」，
  * 已开云统计、已选模式、只是该职业表还没拉到的用户也被叫去做这两件事，且没有重试入口。
  * 顺序即优先级：云统计关 → 拉取失败 → 该职业无数据（宿主给了空表）→ 未选模式 → 还在拉取 / 未就绪。
+ *
+ * IR2-E-39：按钮文案与行为一致——云统计关着时那颗按钮只是跳到设置行（不替用户直接开联网），
+ * 文案是「去设置」而不是「重新启用」；「拉取中」不再同时给「重试」（真失败有云端降级那一支，带重试）。
+ * IR2-G-24：模式未定是「首局后自动确定」，不是待处理的警告：宿主选秀期按普通竞技场统计回落，
+ * 表还没拉到时说「拉取中」并注明回落口径。
  */
 function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLElement } {
   const state = liveState();
@@ -538,7 +547,7 @@ function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLEl
       sub: t('arena.refUnavailable'),
       note: () =>
         mkNote('info', t('arena.refEmpty.cloudOff'), {
-          label: t('act.enable'),
+          label: t('act.goSettings'),
           onClick: () => deepLinkSetting('set-cloud-stats'),
         }),
     };
@@ -558,13 +567,13 @@ function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLEl
   }
   if (!run.mode) {
     return {
-      sub: t('arena.refEmpty.noModeSub'),
-      note: () => mkNote('warn', t('arena.refEmpty.noMode')),
+      sub: t('arena.refEmpty.loadingSub'),
+      note: () => mkNote('info', t('arena.refEmpty.autoMode')),
     };
   }
   return {
     sub: t('arena.refEmpty.loadingSub'),
-    note: () => mkNote('info', t('arena.refEmpty.loading'), retry),
+    note: () => mkNote('info', t('arena.refEmpty.loading')),
   };
 }
 
@@ -607,6 +616,8 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   if (!cards || !cards.length) {
     body.append(arenaRefEmptyReason(run).note());
   } else {
+    // IR2-G-24：模式还没定时，宿主按普通竞技场统计回落——注明口径与「首局后自动校正」
+    if (!run.mode) body.append(mkNote('info', t('arena.ref.autoModeNote')));
     const list = document.createElement('div');
     list.className = 'deck-list arena-picks arena-ref-list';
     // ≤30 行（§5.6）：参考列表只是旁证，不做无限长表
@@ -669,6 +680,8 @@ export function renderArena(): void {
     }),
     // 参考榜空态按原因分文案（IR-H2-09）：云端降级翻转也要重画
     cloudDegraded: !!state.cloud?.degraded,
+    // 历史轮次的展开集（IR2-E-40）
+    expanded: [...expandedArenaRuns].sort().join(','),
   });
   if (fp === lastArenaFp) return;
   lastArenaFp = fp;
@@ -794,6 +807,31 @@ function mkLadderRow(
   return line;
 }
 
+/**
+ * 「选牌 N 张」标题：进行中的轮次是普通小标题；已结束的轮次是展开 / 收起开关（IR2-E-40），
+ * 带 `data-focus-key`，整块重建后 preserveFocus 能把键盘焦点找回来。
+ */
+function mkArenaPicksTitle(run: ArenaRunVM, collapsible: boolean, expanded: boolean): HTMLElement {
+  const text = fmt('arena.picks', { n: arenaRunDisplayCount(run) });
+  if (!collapsible) {
+    const title = document.createElement('div');
+    title.className = 'arena-picks-title';
+    title.textContent = text;
+    return title;
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'arena-picks-title arena-picks-toggle';
+  btn.dataset.focusKey = `arena:picks:${run.id}`;
+  btn.setAttribute('aria-expanded', String(expanded));
+  btn.append(mkIcon(expanded ? 'i-chevron-down' : 'i-chevron-right', 'ic sm'));
+  const label = document.createElement('span');
+  label.textContent = text;
+  btn.append(label);
+  btn.addEventListener('click', () => toggleArenaRunPicks(run.id));
+  return btn;
+}
+
 function renderArenaContent(state: AppState): void {
   const list = document.getElementById('arena-list');
   if (!list) return;
@@ -868,13 +906,17 @@ function renderArenaContent(state: AppState): void {
         .filter(Boolean)
         .join(' · ');
       row.addEventListener('click', () => {
+        // 历史轮次默认折叠（IR2-E-40）：点高胜条目顺带把那一轮的选牌展开
+        const wasExpanded = expandedArenaRuns.has(run.id);
+        expandedArenaRuns.add(run.id);
         const target = list.querySelector(`[data-run-id="${CSS.escape(run.id)}"]`);
-        if (target) {
+        if (target && wasExpanded) {
           // 已渲染行：直接跳转，不改 arenaShowAll（改了不重渲染会让指纹与 DOM 脱节，R-19）
           target.scrollIntoView({ block: 'nearest' });
           return;
         }
-        arenaShowAll = true;
+        // 展开集进指纹，renderArena 必然重建；不在列表里才需要放开 50 条上限
+        if (!target) arenaShowAll = true;
         renderArena();
         list.querySelector(`[data-run-id="${CSS.escape(run.id)}"]`)?.scrollIntoView({
           block: 'nearest',
@@ -959,10 +1001,14 @@ function renderArenaContent(state: AppState): void {
       card.append(mkArenaRefPanel(run));
     }
 
-    const picksTitle = document.createElement('div');
-    picksTitle.className = 'arena-picks-title';
-    picksTitle.textContent = fmt('arena.picks', { n: arenaRunDisplayCount(run) });
-    card.append(picksTitle);
+    // 已结束的轮次默认只剩头行摘要，「选牌 N 张」是展开 / 收起开关（IR2-E-40）
+    const collapsible = !!run.done;
+    const expanded = !collapsible || expandedArenaRuns.has(run.id);
+    card.append(mkArenaPicksTitle(run, collapsible, expanded));
+    if (!expanded) {
+      list.append(card);
+      continue;
+    }
 
     if (!run.picks.length) {
       card.append(mkNote('unknown', t('arena.noPicks')));
