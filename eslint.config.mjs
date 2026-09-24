@@ -109,4 +109,12 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
   },
+  {
+    // IR-E2-08-r1：cascade-smoke 的 Tauri 宿主替身经 Playwright addInitScript 注入浏览器页面
+    // 执行（不是 Node 脚本），用到 window / location / performance 等浏览器全局。
+    files: ['scripts/cascade-smoke/tauri-mock.js'],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
 );

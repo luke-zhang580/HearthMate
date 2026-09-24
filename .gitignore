@@ -26,3 +26,5 @@ data/archetypes.draft.json
 # 而 git worktree 里 node_modules 常是指向主仓库的符号链接（此时只有无斜杠写法能忽略它）。
 node_modules
 .idea/
+# IR-E2-08-r1：cascade-smoke 冒烟套件的运行产物（summary.json / 失败截图），CI 只传 artifact
+scripts/cascade-smoke/out/

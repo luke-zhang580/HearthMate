@@ -1,0 +1,74 @@
+# 真层叠冒烟（可选，IR-E2-08-r1）：起真实 Chromium 测量层叠 / 布局，覆盖 happy-dom 单测
+# 看不到的一类回归——独立审阅 raw/E2.md 的 IR-E2-08 指出：主窗 11 个测试文件 217 个用例里
+# 跑层叠 / 布局的为 0（`src/test/fixtures/dom.ts` 从不给 happy-dom 加载 CSS），模态框贴左上
+# （IR-H-01）、结论条溢出（IR-H-02）等缺陷都是在全绿门禁下合入的。本作业只覆盖验收标准点名的
+# 5 类：模态框居中、结论条不溢出、表头 sticky、条形数值列右对齐、页头无横向溢出
+# （见 scripts/cascade-smoke/run.mjs）。
+#
+# 不进 release.yml 的 ci-gate 清单：`src/test/ciWorkflows.test.ts` 的必需项清单只扫描
+# ci.yml / rust.yml 两个文件，本工作流刻意单开一个文件，不在扫描范围内，两头都不用为它改动。
+# 另加 `continue-on-error: true`：Chromium 渲染 + 字体度量比源码锁脆弱，先作为可选信号跑几轮
+# 观察稳定性，失败只在本工作流本身标红，不影响 ci.yml / rust.yml 的必需检查，也不阻塞合并/发版。
+#
+# E1-02：uses: 一律钉 40 位 commit SHA，行尾注释写版本号。
+name: Cascade smoke
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ['**']
+    paths:
+      - 'src/renderer/**'
+      - 'src/shared/**'
+      - 'locales/**'
+      - 'scripts/cascade-smoke/**'
+      - '.github/workflows/cascade-smoke.yml'
+  pull_request:
+    paths:
+      - 'src/renderer/**'
+      - 'src/shared/**'
+      - 'locales/**'
+      - 'scripts/cascade-smoke/**'
+      - '.github/workflows/cascade-smoke.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cascade-smoke-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  cascade-smoke:
+    name: cascade smoke (chromium, optional)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 可选信号，见头注释：内部断言失败不让工作流标红。
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install node deps
+        run: npm ci --ignore-scripts
+      # frontendDist（dist/tauri）：同 rust.yml linux 作业，冒烟要加载真实构建产物，不是源码。
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
+      # 只给这一个可选作业装 Playwright：--no-save 不改 package.json / package-lock.json，
+      # 不影响 ci.yml 的 `npm ci --ignore-scripts` 锁文件一致性。
+      - name: Install Playwright (chromium only, not persisted to lockfile)
+        run: |
+          npm install --no-save playwright-core@1.61.1
+          npx --yes playwright-core install --with-deps chromium
+      - name: Run cascade smoke
+        run: node scripts/cascade-smoke/run.mjs
+      - name: Upload smoke output (screenshots / summary.json)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cascade-smoke-${{ github.run_id }}
+          path: scripts/cascade-smoke/out/
+          if-no-files-found: ignore
+          overwrite: true
