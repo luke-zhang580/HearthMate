@@ -22,6 +22,12 @@ import type {
 } from '../shared/contract/index.js';
 
 const ZH = zhDict();
+/** 取中文文案并填占位；键不存在直接判失败（新文案漏收录时报在这里，而不是比对出一串 undefined） */
+function fill(key: string, vars: Record<string, string | number> = {}): string {
+  const tpl = ZH[key];
+  assert.ok(tpl, `zh-CN 缺文案键 ${key}`);
+  return tpl.replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? `{${k}}`));
+}
 
 const MATCH_AT = 1_758_600_000_000;
 
@@ -179,6 +185,87 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
           // ⑤ 无告警：各告警行都收起
           await host.push(() => constructed());
           assert.ok(hidden('#deck-alert') && hidden('#opp-alert'));
+        },
+      );
+
+      await t.test(
+        'D2-30 #4：战棋面板 #bg-sub 放「回合 N · 酒馆 T · 金币 g」三枚胶囊，金币行移出环境区；生命曲线改折线 + 两色图例',
+        async () => {
+          const HP_CURVE = [
+            { turn: 1, mine: 40, opp: 40 },
+            { turn: 3, mine: 34, opp: 38 },
+            { turn: 5, mine: 28, opp: 30 },
+          ];
+          const bgOf = (turn: number, gold: number): AppState =>
+            battlegrounds({
+              game: { turn },
+              bg: {
+                gold,
+                goldNext: 2,
+                bloodGemAtk: 2,
+                bloodGemHealth: 3,
+                availableRaces: ['BEAST', 'MURLOC'],
+                hpCurve: HP_CURVE,
+              },
+            });
+          await host.push(() => bgOf(13, 7));
+          assert.equal(hidden('#bg-panel'), false, '前置：战棋面板可见');
+          const subChips = (): string[] =>
+            [...document.querySelectorAll('#bg-sub .sub-chip')].map((e) => e.textContent ?? '');
+          // ① 头部三枚胶囊，次序即拍板口径：回合（半回合 13 → 第 7 轮）· 酒馆（我方英雄等级）· 金币
+          assert.deepEqual(subChips(), [
+            fill('bg.turnLabel', { n: 7 }),
+            fill('bg.subTavern', { n: 4 }),
+            fill('bg.gold', { n: 7 }),
+          ]);
+          // 下回合金币 / 血宝石放不进胶囊：完整一句进金币胶囊的说明
+          assert.equal(
+            tipOf('#bg-sub .bg-sub-gold'),
+            [
+              fill('bg.gold', { n: 7 }),
+              fill('bg.goldNext', { n: 2 }),
+              fill('bg.bloodGem', { atk: 2, hp: 3 }),
+            ].join(' · '),
+          );
+          // ② 金币行从环境区移除（环境区只剩部落等行；金币不再出现两处）
+          assert.equal(document.querySelector('#bg-main .bg-gold-row'), null, '环境区仍有金币行');
+          const env = el('#bg-main .bg-env');
+          assert.ok(!(env.textContent ?? '').includes(fill('bg.gold', { n: 7 })), '金币仍在环境区');
+          // ③ 生命曲线：折线（我方 / 对手两条 polyline），不再是柱对；两色图例带最新值
+          const curve = el('#bg-main .bg-hp-curve');
+          assert.equal(curve.querySelectorAll('.bg-hp-col').length, 0, '仍是柱对（像条形码）');
+          const mine = curve.querySelector('svg polyline.me');
+          const oppLine = curve.querySelector('svg polyline.opp');
+          assert.ok(mine && oppLine, '生命曲线不是我方 / 对手两条折线');
+          assert.equal((mine.getAttribute('points') ?? '').trim().split(/\s+/).length, 3);
+          assert.equal((oppLine.getAttribute('points') ?? '').trim().split(/\s+/).length, 3);
+          const legend = curve.querySelector('.bg-hp-legend');
+          assert.ok(legend, '生命曲线没有图例');
+          const legendText = legend.textContent ?? '';
+          assert.ok(
+            legendText.includes(`${ZH['bg.myBoard']} 28`),
+            `图例缺我方最新值：${legendText}`,
+          );
+          assert.ok(
+            legendText.includes(`${ZH['bg.oppBoard']} 30`),
+            `图例缺对手最新值：${legendText}`,
+          );
+          assert.ok(legend.querySelector('.k-me') && legend.querySelector('.k-opp'), '图例缺色标');
+
+          // ④ 只变金币：胶囊跟着变，英雄列表不整建（同一个节点）
+          const heroRow = el('#bg-main .bg-hero-row');
+          await host.push(() => bgOf(13, 9));
+          assert.equal(el('#bg-sub .bg-sub-gold').textContent, fill('bg.gold', { n: 9 }));
+          assert.equal(el('#bg-main .bg-hero-row'), heroRow, '金币变化整建了英雄列表');
+          // ⑤ 只变回合：回合不在战棋主区指纹里，头部胶囊也要跟上
+          await host.push(() => bgOf(15, 9));
+          assert.equal(subChips()[0], fill('bg.turnLabel', { n: 8 }));
+          // ⑥ 没有数据的那一枚不出（不留空胶囊）
+          await host.push(() =>
+            battlegrounds({ game: { turn: 3 }, bg: { heroes: [BG_HEROES[1]!] } as Partial<BgVM> }),
+          );
+          assert.deepEqual(subChips(), [fill('bg.turnLabel', { n: 2 })]);
+          await host.push(() => constructed());
         },
       );
 
