@@ -846,3 +846,26 @@ fn duo_vm_marks_the_teammate_row() {
     assert_eq!(solo.is_duo, None);
     assert!(solo.heroes.iter().all(|h| h.is_teammate.is_none()));
 }
+
+/// IR-B-09：血线曲线每轮一点（同一轮的商店 / 战斗两次采样合并），整局都在曲线上。
+/// 修前上限 16 点、每个 `TURN` 都采样，139963 只剩 TURN 22–32、36393 只剩 TURN 14–24，
+/// 前中期掉血完全看不到，同一轮还重复两三根柱。
+#[test]
+fn hp_curve_covers_the_whole_game_one_point_per_round() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    for case in ["real-bg-139963", "real-bg-36393"] {
+        let bg = finished(case).bg();
+        let curve = bg.hp_curve.unwrap_or_default();
+        assert!(curve.len() > 6, "{case}：血线只有 {} 点", curve.len());
+        let first = curve.first().map(|p| p.turn);
+        assert!(
+            first.is_some_and(|t| t <= 2),
+            "{case}：血线首点 TURN {first:?}，开局几轮被挤掉了"
+        );
+        let rounds: Vec<i64> = curve.iter().map(|p| (p.turn + 1) / 2).collect();
+        let mut distinct = rounds.clone();
+        distinct.dedup();
+        assert_eq!(rounds, distinct, "{case}：同一轮只留一点");
+    }
+}
