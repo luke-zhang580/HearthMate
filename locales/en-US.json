@@ -394,7 +394,7 @@
   "settings.obsEnabled": "Auto start/stop OBS recording with matches",
   "settings.obsUrl": "OBS WebSocket URL",
   "settings.obsPassword": "OBS WebSocket password",
-  "settings.obsHint": "Enable OBS → Tools → WebSocket Server Settings (v5, default port 4455). Starts recording when a match begins and stops ~3s after it ends.",
+  "settings.obsHint": "Enable OBS → Tools → WebSocket Server Settings (v5, default port 4455). Starts recording when a match begins and stops ~3s after it ends. Only ws:// addresses are supported (wss:// is not).",
   "settings.obsAllowRemote": "Allow a remote OBS address",
   "settings.obsAllowRemoteHint": "By default only 127.0.0.1 / localhost is accepted; other addresses are refused and flagged on the status page. When on, the address may point to another machine on your LAN; the password is sent to that host, so make sure the network is trusted.",
   "settings.streamer.twitchEnabled": "Enable Twitch chat bot",

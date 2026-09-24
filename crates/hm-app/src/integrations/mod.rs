@@ -234,8 +234,8 @@ pub enum IntegrationError {
     /// OBS 地址不是本机且未 opt-in `obsAllowRemote`（A-18）。
     #[error("OBS 地址非本机且未开启 obsAllowRemote：{0}")]
     ObsRemoteBlocked(String),
-    /// OBS 地址不是合法的 `ws://host:port`。
-    #[error("OBS 地址无法解析为 ws/wss 端点：{0}")]
+    /// OBS 地址不是合法的 `ws://host:port`（`wss://` 不支持：obws 未开 `tls`，IR-D-14）。
+    #[error("OBS 地址无法解析为 ws:// 端点（不支持 wss://）：{0}")]
     ObsBadUrl(String),
     /// Twitch 频道 / 昵称 / 令牌没通过白名单。
     #[error(
