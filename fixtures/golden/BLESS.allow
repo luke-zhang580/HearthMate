@@ -12,17 +12,19 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：int-r5 集成 bless（r5-core IR-B-09 血线每轮一点 + IR-B-07 Duo 标记；FIX-r5 提交）
+# 本轮：IR-H2-04（战棋拆出总胜负）
 #
-# r5-core 分支上两条改动都要求 bless，但实现代理不跑 cargo、分支门禁也没 bless 到，合并后
-# 集成门禁（int5 @ 0ff825c）的 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`
-# 改出这 8 份 vm.json；本提交原样收下（fix/r5 相对 0ff825c 没有动 hm-core / hm-golden 的实现）。
-#   - IR-B-09：同一游戏回合的血线采样覆盖末点、每轮一点、上限 16 → 40 轮——多回合战棋 case 的
-#     bg.hpCurve 从「只剩末 16 个采样（同轮重复）」变成「从开局起每轮一点」（5 份：real-bg-139963 /
-#     -combat / -shop、real-bg-36393、real-bg-duo-206605）；
-#   - IR-B-07：BgVM.isDuo（4 份 Duo case：battlegrounds-1d90f4068efc、bgPool-6d16331fcb39、
-#     powerLog-82150f2b7c2f 三份合成 GT_BATTLEGROUNDS_DUO，外加真实 real-bg-duo-206605）与
-#     BgHeroVM.isTeammate（real-bg-duo-206605 的队友行）。
-changed:bg.hpCurve
-added:bg.isDuo
-added:bg.heroes[*].isTeammate
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）。
+# 用户拍板：战绩汇总的顶层胜负 / 场次 / 月份 / 先后手 / 连胜只算非战棋局，战棋只进 bg / bgDuo。
+# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，result LOST、bgPlace 2、2026-01）退出
+# 顶层与月份桶：summary / summary_with_archive 的 l 3→2、total 5→4，months.2026-01 的 l 3→2、total 5→4；
+# w（2）、streak（最新构筑局仍是 LOST ×1）、byCoin（本就为空）、firstTs / lastTs（仍覆盖全部记录）、
+# facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。逐条：
+matches changed:summary.l
+matches changed:summary.total
+matches changed:summary.months.2026-01.l
+matches changed:summary.months.2026-01.total
+matches changed:summary_with_archive.l
+matches changed:summary_with_archive.total
+matches changed:summary_with_archive.months.2026-01.l
+matches changed:summary_with_archive.months.2026-01.total

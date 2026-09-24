@@ -3558,6 +3558,9 @@ contract! {
     /// TS：`interface MatchSummary extends MatchSummaryBucket`——父字段在此平铺。
     pub struct MatchSummary {
         // ── MatchSummaryBucket ──
+        // IR-H2-04：w / l / tied / total 与 months / byCoin / byDuration / byClass / vsClass / streak
+        // 只统计非战棋局（战棋前四不算胜）；战棋只进 bg / bgDuo。全部局数 = total + bg.games + bgDuo.games。
+        // （用行注释而不是 `///`：doc 注释会进 ts-rs 生成物。）
         pub w: i64,
         pub l: i64,
         pub tied: i64,
