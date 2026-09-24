@@ -18,6 +18,7 @@ import {
 } from './appMatches.js';
 import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
+import { openBackupsFolder, runBackupData, runRestoreData } from './ui/backup.js';
 import { setTip } from './ui/tip.js';
 import { hotkeyFailuresOf } from './ui/hostIssues.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
@@ -379,6 +380,28 @@ async function runClearMatches(): Promise<void> {
   }
 }
 
+/**
+ * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，与战绩页页头、状态页
+ * 「更多」共用 ui/backup.ts 的动作。普通模式平铺也带这一行（NORMAL_ROWS），不必再去三个页找。
+ */
+function bindDataBackupRow(): void {
+  const backup = document.getElementById('btn-settings-backup') as HTMLButtonElement | null;
+  if (backup && !backup.dataset.bound) {
+    backup.dataset.bound = '1';
+    onAsync(backup, 'click', () => runBackupData(ui.api, backup));
+  }
+  const restore = document.getElementById('btn-settings-restore') as HTMLButtonElement | null;
+  if (restore && !restore.dataset.bound) {
+    restore.dataset.bound = '1';
+    onAsync(restore, 'click', () => runRestoreData(ui.api, restore));
+  }
+  const open = document.getElementById('btn-settings-open-backups') as HTMLButtonElement | null;
+  if (open && !open.dataset.bound) {
+    open.dataset.bound = '1';
+    onAsync(open, 'click', () => openBackupsFolder(ui.api));
+  }
+}
+
 /** 清除战绩的「撤销」：恢复最新一份清除前备份包（主进程确认后暂存并自动重启换入，F2-13） */
 async function undoClearMatches(): Promise<void> {
   try {
@@ -477,6 +500,7 @@ export function bindSettingsEvents(): void {
 
   bindSettingsHeader();
   bindAppearanceEvents();
+  bindDataBackupRow();
   bindHotkeyCapture();
   bindSecretEyes();
   bindHsPathValidation();
@@ -2481,6 +2505,7 @@ const NORMAL_ROWS: readonly string[] = [
   '#set-cloud-stats', // 上传匿名统计（现有键是「联网拉取环境统计」）
   '#set-memory-reader', // 内存读取：D-19 放行进普通模式，与云统计并列（F2-07 / F2-19）
   '#set-updates', // 自动检查更新
+  '#set-data-backup-row', // 数据与备份：备份 / 恢复 / 打开备份目录（IR2-G-05）
   '[data-ui-mode-row]', // 专家模式开关
 ];
 

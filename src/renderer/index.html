@@ -2869,8 +2869,9 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.exportCsv"></span>
               </button>
+              <!-- 备份 = 写出一份（下载图标）；恢复 = 读回来（上传图标）。此前两者同一枚上传图标（IR2-G-05） -->
               <button type="button" id="btn-backup" class="btn secondary">
-                <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
+                <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.backup"></span>
               </button>
               <button type="button" id="btn-share-image" class="btn secondary">
@@ -3496,6 +3497,28 @@
               <!-- 设置行由 shared/settingsMeta.SETTING_ROWS 生成（见 renderer/src/settingsRows.ts）。
                    本组若要加手写行，请写在这个宿主之外——生成器只管宿主里的内容。 -->
               <div data-setting-rows="data"></div>
+
+              <!-- 数据与备份（IR2-G-05）：备份 / 恢复 / 打开备份目录同处一行，普通模式平铺也带这一行
+                   （appSettings NORMAL_ROWS）；动作与战绩页、状态页「更多」共用 ui/backup.ts -->
+              <div class="setting-row row" id="set-data-backup-row">
+                <span class="lbl" data-i18n="settings.dataBackup"></span>
+                <span class="hnt" data-i18n="settings.dataBackupHint"></span>
+                <span class="ctl">
+                  <button type="button" id="btn-settings-backup" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
+                    ><span data-i18n="btn.backup"></span>
+                  </button>
+                  <button type="button" id="btn-settings-restore" class="btn secondary">
+                    <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
+                    ><span data-i18n="btn.restoreData"></span>
+                  </button>
+                  <button type="button" id="btn-settings-open-backups" class="btn ghost">
+                    <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
+                    ><span data-i18n="btn.openBackups"></span>
+                  </button>
+                </span>
+                <span class="save-dot"></span>
+              </div>
 
               <div class="btn-row clear-matches-row">
                 <button type="button" id="btn-clear-matches" class="btn danger">

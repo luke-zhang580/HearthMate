@@ -416,6 +416,67 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
       },
     );
 
+    await t.test(
+      'IR2-G-05：普通模式设置页同一行可达备份 / 恢复 / 打开备份目录；备份成功说出目录；备份与恢复图标不同',
+      async () => {
+        h.show(baseState({ settings: { uiMode: 'normal' } }));
+        h.tab('settings');
+        const row = h.el('#settings-normal #set-data-backup-row');
+        assert.deepEqual(
+          [...row.querySelectorAll('button')].map((b) => b.id),
+          ['btn-settings-backup', 'btn-settings-restore', 'btn-settings-open-backups'],
+          '三枚按钮应同处「数据与备份」一行',
+        );
+        const iconOf = (sel: string): string =>
+          h.el(sel).querySelector('use')?.getAttribute('href') ?? '';
+        assert.notEqual(
+          iconOf('#btn-backup'),
+          iconOf('#btn-restore-data'),
+          '战绩页备份与恢复同一枚图标',
+        );
+        assert.notEqual(iconOf('#btn-settings-backup'), iconOf('#btn-settings-restore'));
+        assert.equal(
+          iconOf('#btn-settings-backup'),
+          iconOf('#btn-backup'),
+          '两处「备份」图标应一致',
+        );
+
+        const dir = 'C:\\Users\\me\\AppData\\Roaming\\HearthMate\\backups\\hearthmate-backup-2026';
+        h.bridge.reply('backupData', () =>
+          Promise.resolve({ ok: true, copied: ['matches.json', 'settings.json'], path: dir }),
+        );
+        h.el('#btn-settings-backup').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('backupData').length, 1);
+        const saved = h.toasts().at(-1) ?? '';
+        assert.equal(
+          saved,
+          fill(ZH['matches.backup.ok']!, { n: 2, path: dir }),
+          '备份结果没说存在哪',
+        );
+        const action = h.ctx.document.querySelector(
+          '#toast-host .toast:last-child button.action',
+        ) as unknown as HTMLElement | null;
+        assert.equal((action?.textContent ?? '').trim(), ZH['btn.openBackups']);
+        const opens = h.bridge.argsOf('openBackupsDir').length;
+        action!.click();
+        await flush();
+        assert.equal(h.bridge.argsOf('openBackupsDir').length, opens + 1, '「打开备份目录」没打开');
+
+        h.el('#btn-settings-restore').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('restoreData').length, 1, '「从备份恢复」没走恢复');
+        h.el('#btn-settings-open-backups').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('openBackupsDir').length, opens + 2);
+        h.tab('status');
+        h.show(baseState());
+        h.ctx.document
+          .querySelectorAll('#toast-host .toast')
+          .forEach((n) => (n as unknown as HTMLElement).remove());
+      },
+    );
+
     await flush();
   });
 });

@@ -71,6 +71,7 @@ import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
+import { runRestoreData } from './ui/backup.js';
 import {
   initAppSettings,
   renderSettings,
@@ -2275,22 +2276,9 @@ function bindStatusEvents(): void {
   onAsync(diagBtn, 'click', () => runExportDiagnostics(diagBtn));
   // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
   // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
+  // 与设置页「数据与备份」同一份动作（IR2-G-05，ui/backup.ts）
   const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
-  onAsync(restoreBtn, 'click', async () => {
-    await withButtonLoading(restoreBtn, async () => {
-      let error = '';
-      try {
-        const res = await api.restoreData();
-        if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
-        else if (res.error === 'empty')
-          error = tOr('status.restoreEmpty', 'No data in that folder');
-        else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');
-      } catch (err) {
-        error = errorText(err);
-      }
-      if (error) statusFail(restoreBtn, error);
-    });
-  });
+  onAsync(restoreBtn, 'click', () => runRestoreData(api, restoreBtn));
   // 结论条「更多」菜单（D2-30 #7）：点完一项即收起
   const heroMore = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
   const heroMenu = heroMore?.querySelector('.menu');
