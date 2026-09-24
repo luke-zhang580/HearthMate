@@ -1510,6 +1510,36 @@ mod tests {
         );
     }
 
+    /// IR2-D-04：战棋记录的 `bgLastCombat`（最后一战双方阵容）不随分页下发（IR-G1c-11），它唯一的出口是
+    /// 单局「导出回放」——按键取整条记录（`find_match_record`，活动集 / 归档都取完整行），导出件的
+    /// `record.bgLastCombat` 就是外部模拟器要粘的盘面。锁住「分页不带、整条记录带」：谁把整条记录也
+    /// 轻量化，这个每局都写的字段就彻底无人可读了。
+    #[test]
+    fn bg_last_combat_reaches_the_replay_export_but_not_the_page() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let mut rec = record(1_700_000_000_000, "WON", "Carol#3");
+        rec["gameType"] = json!("GT_BATTLEGROUNDS");
+        rec["bgPlace"] = json!(1);
+        rec["bgLastCombat"] = json!({
+            "mine": [{ "cardId": "BG_TEST_1", "atk": 3, "health": 4 }],
+            "opp": [{ "cardId": "BG_TEST_2", "atk": 2, "health": 2 }],
+            "myHero": "TB_BaconShop_HERO_01",
+        });
+        assert!(s.on_match(&rec, false).appended);
+        let q = validate::parse_match_page_query(None);
+        let page = match_page_payload(&s, &q, false, None);
+        let row = &page["records"][0];
+        assert!(row.get("bgLastCombat").is_none(), "分页不下发盘面：{row}");
+        let key = row["recordKey"].as_str().expect("recordKey").to_string();
+        let full = find_match_record(&s, &key).expect("按键取整条记录");
+        let board = full
+            .bg_last_combat
+            .expect("导出回放取的整条记录带最后一战阵容");
+        assert_eq!((board.mine.len(), board.opp.len()), (1, 1));
+        assert_eq!(board.my_hero.as_deref(), Some("TB_BaconShop_HERO_01"));
+    }
+
     /// CR-44：恢复只暂存 + 写标记，**不动** userData——内存里的旧 store 在重启前的任何回写
     /// （退出 flush / 设置变更 / 下一局落库）都写不到恢复结果上；下次启动 store 打开前才换入。
     #[test]
