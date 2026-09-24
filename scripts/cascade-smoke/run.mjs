@@ -3,10 +3,11 @@
  *
  * 背景（独立审阅 raw/E2.md IR-E2-08）：主窗 11 个测试文件 217 个用例里，跑层叠 / 布局的用例
  * 为 0——happy-dom 从不加载 CSS，源码锁只能核「声明长什么样」。这份套件起真实 Chromium 加载
- * **已构建**的渲染层，替身 Tauri 的 IPC 面（`tauri-mock.js`），核对 5 类此前全绿门禁下也能
+ * **已构建**的渲染层，替身 Tauri 的 IPC 面（`tauri-mock.js`），核对此前全绿门禁下也能
  * 合入的层叠回归：
  *   H-01 模态框居中 / H-02 结论条不溢出 / E2-03 表头 sticky /
- *   E2-02 条形数值列右对齐 / E2-04 页头无横向溢出
+ *   E2-02 条形数值列右对齐 / E2-04 页头无横向溢出 /
+ *   IR2-E-01 结论条文案可见（按钮行先折、文案最多两行）
  *
  * 用户硬性要求「实现代理不跑测试/编译」，所以这份套件只由 CI 的可选作业
  * （`.github/workflows/cascade-smoke.yml`）或人工本机执行，不在本仓库任何 `npm test` /
@@ -141,6 +142,125 @@ async function scrollTableUnderHead(page, table, offsetOf) {
   return { ...after, wantTableTop: after.headBottom - offset, targetScrollTop: target };
 }
 
+/**
+ * IR2-E-01：结论条文案的可见性（回调在页面里执行）。
+ * - 全部可见：scrollWidth <= clientWidth 且 scrollHeight <= clientHeight（两行截断时 scrollHeight 更高）；
+ * - 可见比例：逐字取 Range 的包围盒，落在 .lead 盒内的非空白字符 / 全部非空白字符
+ *   （单行省略时右侧越界、两行截断时第三行越出下沿，都算不可见）；
+ * - 错误原因可见：结论条复述的那条 err 行短因（.kv.err 的 .v 文案），其前 16 个字落在盒内；
+ * - 计数可见：多条 err 时，侧栏胶囊的「n 项错误 / n errors」在结论条文案里的那一段落在盒内；
+ * - 可见行数：(clientHeight − padding-top) / line-height。
+ */
+function readHeroLead(page) {
+  return page.evaluate(() => {
+    const hero = document.querySelector('.status-hero');
+    const lead = document.getElementById('status-hero-lead');
+    const ic = hero && hero.querySelector(':scope > .ic');
+    const row = hero && hero.querySelector(':scope > .btn-row');
+    if (!hero || !lead || !ic || !row)
+      return { missing: { hero: !!hero, lead: !!lead, ic: !!ic, row: !!row } };
+    const hr = hero.getBoundingClientRect();
+    const lr = lead.getBoundingClientRect();
+    const ir = ic.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const cs = getComputedStyle(lead);
+    const text = lead.textContent || '';
+    const node = lead.firstChild && lead.firstChild.nodeType === 3 ? lead.firstChild : null;
+    const inBox = (r) =>
+      r.left >= lr.left - 1.5 &&
+      r.right <= lr.right + 1.5 &&
+      r.top >= lr.top - 2 &&
+      r.bottom <= lr.bottom + 2;
+    const rects = (start, end) => {
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      return [...range.getClientRects()].filter((r) => r.width > 0);
+    };
+    const spanVisible = (start, len) => {
+      if (!node || start < 0 || len <= 0) return false;
+      const got = rects(start, Math.min(text.length, start + len));
+      return got.length > 0 && got.every(inBox);
+    };
+    let chars = 0;
+    let visibleChars = 0;
+    if (node) {
+      for (let i = 0; i < text.length; i += 1) {
+        if (/\s/.test(text[i])) continue;
+        chars += 1;
+        if (spanVisible(i, 1)) visibleChars += 1;
+      }
+    }
+    const errKvs = [...document.querySelectorAll('#tab-status .st-group .kv.err:not(.hidden)')];
+    const reasons = errKvs
+      .map((kv) => ((kv.querySelector('.v') || {}).textContent || '').trim())
+      .filter(Boolean);
+    const reason = reasons.find((r) => text.includes(r)) || null;
+    const pill = document.querySelector('#health-pill .txt');
+    const countPhrase = errKvs.length > 1 && pill ? (pill.textContent || '').trim() : '';
+    const lineHeight = parseFloat(cs.lineHeight) || 20;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    return {
+      kind: ['ok', 'warn', 'err'].find((k) => hero.classList.contains(k)) || '',
+      text,
+      clientWidth: lead.clientWidth,
+      scrollWidth: lead.scrollWidth,
+      clientHeight: lead.clientHeight,
+      scrollHeight: lead.scrollHeight,
+      visibleRatio: chars ? visibleChars / chars : 0,
+      visibleLines: Math.round((lead.clientHeight - padTop) / lineHeight),
+      errRows: errKvs.length,
+      reason,
+      reasonVisible: reason ? spanVisible(text.indexOf(reason), Math.min(16, reason.length)) : null,
+      countPhrase,
+      countVisible: countPhrase ? spanVisible(text.indexOf(countPhrase), countPhrase.length) : null,
+      heroRight: hr.right,
+      heroHeight: hr.height,
+      leadRight: lr.right,
+      leadWidth: lr.width,
+      icTop: ir.top,
+      leadTop: lr.top,
+      buttonsWrapped: rr.top >= lr.bottom - 1,
+    };
+  });
+}
+
+/** IR2-E-01：结论条 × 场景 × 语言 × 视口 */
+const HERO_CASES = [
+  { scenario: 'status-ok', lang: 'zh-CN', viewport: { width: 820, height: 600 } },
+  { scenario: 'status-ok', lang: 'en-US', viewport: { width: 1000, height: 700 } },
+  { scenario: 'status-ok', lang: 'zh-CN', viewport: { width: 1000, height: 700 } },
+  { scenario: 'status-ok', lang: 'en-US', viewport: { width: 820, height: 600 } },
+  { scenario: 'status-err-many', lang: 'zh-CN', viewport: { width: 1000, height: 700 } },
+  { scenario: 'status-err-many', lang: 'en-US', viewport: { width: 1000, height: 700 } },
+  { scenario: 'status-err-many', lang: 'zh-CN', viewport: { width: 820, height: 600 } },
+  { scenario: 'status-err-many', lang: 'en-US', viewport: { width: 820, height: 600 } },
+];
+
+/** 一个结论条用例的判定 */
+function judgeHero(c, m) {
+  if (m.missing) return { pass: false, reasons: ['结论条节点缺失'] };
+  const reasons = [];
+  const full = m.scrollWidth <= m.clientWidth && m.scrollHeight <= m.clientHeight;
+  if (c.scenario === 'status-ok') {
+    if (m.kind !== 'ok') reasons.push(`健康态场景的结论条不是 ok（${m.kind}）——替身数据漂移`);
+    if (!full) reasons.push('文案没有完整显示（scrollWidth > clientWidth 或被截行）');
+  } else {
+    if (m.kind !== 'err') reasons.push(`多错误场景的结论条不是 err（${m.kind}）`);
+    if (m.errRows < 2) reasons.push(`多错误场景只有 ${m.errRows} 条 err 行——替身数据漂移`);
+    if (!full) {
+      if (m.visibleRatio < 0.6)
+        reasons.push(`文案可见比例 ${(m.visibleRatio * 100).toFixed(0)}% < 60%`);
+      if (!m.reasonVisible) reasons.push('复述的错误原因不在可见区域');
+      if (!m.countVisible) reasons.push(`错误计数「${m.countPhrase}」不在可见区域`);
+    }
+  }
+  if (m.visibleLines > 2) reasons.push(`文案可见 ${m.visibleLines} 行（上限 2 行）`);
+  if (m.leadRight > m.heroRight + 1) reasons.push('文案越出卡片右缘');
+  if (Math.abs(m.icTop - m.leadTop) > 4) reasons.push('图标与文案不在同一行（IR-H-02）');
+  return { pass: reasons.length === 0, reasons };
+}
+
 /** 一个滚动状态的量取 + 判定 */
 async function stickyState(page, table, state) {
   let m;
@@ -234,6 +354,38 @@ const checks = [
           return { pass, detail: r, expect: 'leadRight<=heroRight && icTop≈leadTop（同一行）' };
         },
       );
+    },
+  },
+  {
+    id: 'IR2-E-01',
+    title:
+      '结论条文案可见（最小 820×600 / 出厂 1000×700 × 中英 × 健康态 / 多错误态；放不下时按钮行先折，文案最多两行）',
+    async run(browser, origin) {
+      const detail = [];
+      for (const c of HERO_CASES) {
+        const m = await withPage(
+          browser,
+          origin,
+          c.scenario,
+          { viewport: c.viewport, lang: c.lang },
+          (page) => readHeroLead(page),
+        );
+        detail.push({
+          scenario: c.scenario,
+          lang: c.lang,
+          viewport: `${c.viewport.width}x${c.viewport.height}`,
+          ...judgeHero(c, m),
+          ...m,
+        });
+      }
+      return {
+        pass: detail.length === HERO_CASES.length && detail.every((d) => d.pass),
+        detail,
+        expect:
+          '健康态：.lead scrollWidth<=clientWidth 且 scrollHeight<=clientHeight（文案完整）；' +
+          '多错误态：文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；' +
+          '所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）',
+      };
     },
   },
   {

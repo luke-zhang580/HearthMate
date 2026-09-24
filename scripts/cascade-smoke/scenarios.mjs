@@ -108,8 +108,93 @@ function buildBgMatches(now) {
   return records;
 }
 
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+/**
+ * IR2-E-01：健康态的宿主面。夹具是「每个可选字段都有值」的契约样本，照它渲染状态页
+ * 几乎每一行都是 err；这里只留健康态需要的字段（口径同审阅替身 hm-review-shots/D2/lib/scenarios.mjs
+ * 的 healthyHs：炉石在跑、日志配置就绪、侧车已附加、无边框窗口在前台、云端数据刚拉取过）。
+ */
+function healthyHs(base, now, overrides = {}) {
+  const mr = base.hs.memReader;
+  return {
+    appVersion: base.hs.appVersion,
+    hsPath: 'C:\\Program Files (x86)\\Hearthstone',
+    logsDir: 'C:\\Program Files (x86)\\Hearthstone\\Logs\\Hearthstone_2026_09_23_19_42_11',
+    scene: 'HUB',
+    processRunning: true,
+    updateSourceConfigured: false,
+    cloudStatsUpdatedAt: now - 3 * HOUR,
+    cloudStatsFetchedAt: now - 18 * MIN,
+    memReader: {
+      attached: true,
+      scene: mr.scene,
+      rankDetail: mr.rankDetail,
+      sidecarVersion: mr.sidecarVersion,
+      sidecarImpl: mr.sidecarImpl,
+      offsetsSource: mr.offsetsSource,
+      offsetsSchema: mr.offsetsSchema,
+      capabilities: mr.capabilities,
+    },
+    hsWindow: { ...base.hs.hsWindow, mode: 'borderless', foreground: true, minimized: false },
+    arenaRunsTotal: 6,
+    arenaSeason: {
+      games: 34,
+      wins: 21,
+      losses: 13,
+      avgWins: 4.2,
+      avgScore: 56.3,
+      highWins: 9,
+      startTs: now - 19 * DAY,
+    },
+    ...overrides,
+  };
+}
+
+/**
+ * 出厂用户的健康态 AppState：引导已走完、不在对局、可选集成（OBS / Twitch / 浏览器源）关闭，
+ * 状态页全绿，结论条是「一切正常 · 等待对局」+ 常驻三颗主动作 +「更多」（D2-30 #7）。
+ */
+function healthyState(base, state, lang, now) {
+  const db = base.cardsDb;
+  return {
+    ...state,
+    settings: {
+      ...base.settings,
+      lang,
+      uiMode: 'normal',
+      onboardingDone: true,
+      onboardingStep: 5,
+      overlayHintsSeen: 9,
+      lastSeenVersion: base.hs.appVersion,
+      overlayEnabled: true,
+      clickThroughLocked: false,
+      overlayPreview: false,
+      obsEnabled: false,
+      twitchEnabled: false,
+      httpOverlayEnabled: false,
+      memoryReaderEnabled: true,
+      cloudStatsEnabled: true,
+    },
+    hs: healthyHs(base, now),
+    cardsDb: {
+      status: 'ready',
+      locale: lang === 'en-US' ? 'enUS' : 'zhCN',
+      count: db.count,
+      source: db.source,
+      build: db.build,
+      firestone: db.firestone,
+    },
+    game: { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 },
+    cloud: { ...base.cloud, degraded: false, archetypesStale: false },
+  };
+}
+
 /**
  * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export
+ *   | status-ok | status-err-many
  * @param {object} opts { repoRoot, lang }
  */
 export function scenario(name, opts) {
@@ -158,6 +243,57 @@ export function scenario(name, opts) {
     case 'matches-bg':
       // IR-E2-08-r2：战棋「按英雄」表的表头 sticky（R5-X1 两张表都中）
       return { label: 'main', state, matches: buildBgMatches(now), archived: [] };
+    case 'status-ok':
+      // IR2-E-01：出厂健康态的结论条——短文案 + 3 颗主动作 +「更多」
+      return {
+        label: 'main',
+        state: healthyState(base, state, lang, now),
+        matches: [],
+        archived: [],
+      };
+    case 'status-err-many': {
+      // IR2-E-01：故障叠满（同审阅替身 err-many）。err 行 5 条：进程检测 / 热键 / 开机自启 /
+      // 战绩落库 / 存档；按优先级复述「存档」这一条（原因最长：两条存档问题 + 备份文件名），
+      // 另有 warn（日志配置待重启 / 循环重启 / 原型库过期）与 unknown（本地玩家未识别）
+      const healthy = healthyState(base, state, lang, now);
+      return {
+        label: 'main',
+        state: {
+          ...healthy,
+          hs: healthyHs(base, now, {
+            logConfigChanged: true,
+            processDetectionError: true,
+            hotkeyRegisterError: 'Control+Shift+Alt+F12',
+            autoLaunchError: 'registry write denied',
+            pendingMatchWrites: { retrying: 2, failed: 1, spillError: 'EACCES: permission denied' },
+            storeIssues: [
+              {
+                store: 'matches',
+                kind: 'corrupt',
+                ts: now - HOUR,
+                backup: 'matches.json.corrupt-1789819200000',
+                dropped: 3,
+                total: 1204,
+              },
+              { store: 'decks', kind: 'persist-failed', ts: now - HOUR, detail: 'disk full' },
+            ],
+            loopHealth: {
+              restarts: 3,
+              loops: [
+                { name: 'watcher', restarts: 2, lastTickAt: now - 5000 },
+                { name: 'memory', restarts: 1 },
+              ],
+            },
+            updateAvailable: 'v0.9.3',
+            updateSourceConfigured: true,
+          }),
+          cloud: { ...healthy.cloud, archetypesStale: true, archetypesPatch: '36.2' },
+          game: { ...healthy.game, localUnresolved: true },
+        },
+        matches: [],
+        archived: [],
+      };
+    }
     default:
       throw new Error(`unknown scenario: ${name}`);
   }

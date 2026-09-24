@@ -617,10 +617,16 @@ select option {
   font: 400 11px/1 var(--hm-font);
   color: var(--hm-text-3);
 }
+/* 健康总览结论条（§5.2 ②）：28px 图标 + 结论文案 + 右侧主动作（最多 3 颗 +「更多」，D2-30 #7）。
+   [FIX] IR2-E-01：一行放不下时，按钮行整体折到第二行（靠右），而不是压缩文案。
+   此前 .lead 是 `flex: 1 1 0`（IR-H-02 r1），换行判断时文案的假想宽度恒为 0，按钮行永远排在第一行，
+   文案只分到「卡片内宽 − 图标 − 按钮行」：820×600 中文只剩 15px（一个「一」字），1000×700 英文
+   98px，多错误态的原因与错误计数在 1920 下也看不全。现在换行判断按文案的真实宽度做（见 .lead）。
+   各项顶端对齐，再用固定偏移对齐到 32px 按钮的中线；文案折成两行时图标对齐首行，不居中到两行中间。 */
 .status-hero {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 16px 18px;
 }
@@ -628,26 +634,37 @@ select option {
   width: 28px;
   height: 28px;
   flex: none;
+  /* (32 − 28) / 2：与 32px 按钮同一中线 */
+  margin-top: 2px;
   color: var(--st, var(--hm-ok));
 }
 .status-hero .lead {
-  /* nowrap 保证不会按字换行，按钮优先去 .btn-row 里折行，文案保持横向。
-     [FIX] IR-H-02：flex-shrink 原来钉死为 0——短文案没问题，但复述的错误原因
-     可以很长（含路径 / 技术串），按钮折完行之后 .lead 自己仍会溢出卡片与窗口。
-     允许收缩到 0 并配 ellipsis：短文案不受影响，真正超长时省略号收口，
-     悬停看全文（下面 setTip 已经在做）。
-     [FIX] IR-H-02 验收打回（r1）：basis 原写 auto——`.status-hero` 本身
-     flex-wrap:wrap，换行判断按各项的假想主尺寸（flex-basis）求和，
-     basis:auto 在长文案下取内容宽度（900+px），比图标行剩余空间还宽，
-     `.lead` 在换行判断阶段就被单独挤到第二行（图标留第一行）。
-     basis 改 0：假想尺寸恒为 0，永远排得进第一行，再靠 flex-grow:1
-     撑满剩余空间；shrink + ellipsis 收超长文案的逻辑不变。 */
-  flex: 1 1 0;
+  /* 换行判断看假想宽度 = flex-basis（auto 即文案本身宽）夹在 min / max 之间：
+     - 文案 + 按钮行放得下 → 同一行，文案 flex-grow 撑满剩余空间；
+     - 放不下 → 按钮行折到第二行，文案独占第一行（图标之后的整行宽）。
+     max-width = 行宽 − 图标 28 − 间距 12：长文案的假想宽度被夹在这里，永远排得进图标所在的
+     第一行（IR-H-02 r1 担心的「图标留第一行、文案被单独挤到第二行」不会发生）；所以文案的
+     实际宽度下限就是 min(文案本身宽, 行宽 − 40px)，不会被按钮挤成竖排。
+     超长（错误原因含路径 / 技术串）时最多两行、第二行末尾省略；长串可任意断开，不撑出卡片。
+     悬停看全文（app.ts renderStatusHero 的 setTip）。
+     padding-top 6 = (32 − 20) / 2：首行文字与 32px 按钮同一中线。只加在上边——line-clamp 按
+     「内边距盒」裁切，下内边距会露出第三行的上半截。 */
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: calc(100% - 40px);
+  padding-top: 6px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font: 600 15px/20px var(--hm-font);
+}
+/* 与文案同一行时文案已撑满剩余空间，margin-left:auto 为 0；折到第二行时靠右（§5.2「右三按钮」），
+   按钮行自身再折行（820 英文）时也靠右排 */
+.status-hero > .btn-row {
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 /* 结论条「更多」菜单（D2-30 #7）：主动作之外的按钮由 app.ts 挪进 .menu，保留 .btn 外壳、去掉按钮底色 */
