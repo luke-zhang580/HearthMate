@@ -447,6 +447,13 @@ function toggleMatchExpand(m: MatchRecord, tr: HTMLTableRowElement): void {
   host.reconcileMainCardPop();
 }
 
+/** 战棋英雄皮肤 → 基础英雄 id（去掉 `_SKIN_*` 后缀；与 Rust `hm_core::bg::hero_picks::bg_hero_base_id` 同口径） */
+function bgHeroBaseId(cardId: string | undefined): string {
+  if (!cardId) return '';
+  const at = cardId.indexOf('_SKIN_');
+  return at > 0 ? cardId.slice(0, at) : cardId;
+}
+
 /** 一行对局（不含明细行）。展开态由调用方保证与 st.expandedMatchKeys 一致 */
 function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
   const recordKey = matchRecordKey(m);
@@ -470,6 +477,9 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
 
   // IR-H2-04：战棋局没有职业，「我方」列写英雄名（旧实现 tEnum 缺职业 →「未知」）
   const mineText = isBg && m.bgHeroName ? m.bgHeroName : tEnum('class', m.myClass);
+  // IR2-D-14：战棋局「我方」格悬停出英雄大图——与战棋英雄表同一出口（格上 data-card-id，#content 的
+  // 悬停委托接管）。按基础英雄 id（去掉 `_SKIN_*` 后缀，口径同 Rust `bg_hero_base_id` / 摘要的英雄聚合）
+  const heroCardId = isBg ? bgHeroBaseId(m.bgHeroCardId) : '';
 
   const cells: string[] = [
     fmtTime(m.ts),
@@ -498,8 +508,11 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
       td.textContent = text;
     }
     if (i === 3) setTip(td, text);
-    // IR2-E-24：固定表格布局下七格一律单行，放不下出省略号——模式 / 我方两格挂「截断才出」的 tip
-    if (i === 1 || i === 2) {
+    if (i === 2 && heroCardId) {
+      td.dataset.cardId = heroCardId;
+    } else if (i === 1 || i === 2) {
+      // IR2-E-24：固定表格布局下七格一律单行，放不下出省略号——模式 / 我方两格挂「截断才出」的 tip
+      //（战棋英雄格不挂：悬停已出英雄大图，大图上有全名）
       setTip(td, text);
       td.setAttribute('data-tip-overflow', '');
     }

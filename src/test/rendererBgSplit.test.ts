@@ -230,6 +230,14 @@ test('IR-H2-04：战绩页总胜负 / 场次 / 趋势 / 连胜只算非战棋，
       assert.equal(el(doc, '#matches-bg-stats').classList.contains('hidden'), false, label);
       // 表格照常列出全部五局（结果列战棋写名次）
       assert.equal(doc.querySelectorAll('#matches-body tr.match-row').length, 5, label);
+      // IR2-D-14：战棋局「我方」格带英雄 id（悬停出英雄大图，与战棋英雄表同一出口），构筑局不带
+      assert.deepEqual(
+        [...doc.querySelectorAll('#matches-body tr.match-row > td:nth-child(3)')].map(
+          (td) => (td as unknown as HTMLElement).dataset.cardId ?? '',
+        ),
+        ['TB_BaconShop_HERO_56', 'TB_BaconShop_HERO_56', 'TB_BaconShop_HERO_56', '', ''],
+        `${label}：新→旧三局战棋、两局构筑`,
+      );
     }
   });
 });
@@ -284,6 +292,17 @@ test('IR-H2-04：只有战棋局——胜率格空态并说明战棋按名次统
     show(h, MIXED, MIXED_SUMMARY, 5);
     assert.equal(el(doc, '#matches-bg-metrics').classList.contains('hidden'), true);
     assert.equal(el(doc, '#matches-metrics').classList.contains('hidden'), false);
+    // IR2-D-14：英雄皮肤 id 归到基础英雄（口径同 Rust bg_hero_base_id / 摘要的英雄聚合）
+    show(
+      h,
+      [{ ...BG_ONLY[0]!, sourceKey: 'bg-skin', bgHeroCardId: 'TB_BaconShop_HERO_49_SKIN_A' }],
+      BG_ONLY_SUMMARY,
+      6,
+    );
+    assert.equal(
+      el(doc, '#matches-body tr.match-row > td:nth-child(3)').dataset.cardId,
+      'TB_BaconShop_HERO_49',
+    );
   });
 });
 
