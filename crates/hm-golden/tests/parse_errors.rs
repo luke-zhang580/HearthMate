@@ -1,5 +1,5 @@
-//! B1-13：Power.log「无法识别行」计数的反向护栏——全部金标输入（含唯一的真实日志与
-//! 真实格式夹具）上计数必须为 0。
+//! B1-13：Power.log「无法识别行」计数的反向护栏——全部金标输入（含真实日志与
+//! 真实格式夹具，明文 `input.log` 与压缩存放的 `input.log.gz` 都扫，IR-A-06）上计数必须为 0。
 //!
 //! 计数口径是「已知结构前缀命中、正则失配」（`PowerLogParser::note_malformed`）：
 //! 客户端改版微调行格式时它才该涨；正常日志里一旦误报，状态页与悬浮层就会长期挂着
@@ -53,7 +53,8 @@ fn golden_power_inputs_have_no_malformed_lines() {
         .expect("读 fixtures/golden/power")
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.join("input.log").is_file())
+        // 明文或 `.gz` 都算（IR-A-06：唯一的真实整局 real-bg-139963 只有 input.log.gz）
+        .filter(|p| hm_golden::case_file_exists(p, "input.log"))
         .collect();
     dirs.sort();
     // B3-18 退役 91 个合成战棋 case 后 336 个；扫描面塌了要红
@@ -68,7 +69,8 @@ fn golden_power_inputs_have_no_malformed_lines() {
     let mut offenders: Vec<String> = Vec::new();
     let mut lines_total = 0usize;
     for dir in &dirs {
-        let text = std::fs::read_to_string(dir.join("input.log")).expect("读 input.log");
+        let text = hm_golden::read_case_text(dir, "input.log")
+            .unwrap_or_else(|e| panic!("读 {} 的 input.log：{e}", dir.display()));
         let mut parser = PowerLogParser::new();
         let mut last_bad: Option<String> = None;
         for line in text
