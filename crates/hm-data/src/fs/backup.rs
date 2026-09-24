@@ -332,16 +332,21 @@ pub fn backup_manifest_json(
 
 /// 清除战绩前自动写的标准备份包，目录名后缀（F2-13）：`hearthmate-backup-<stamp>-pre-clear`。
 ///
-/// 仍以 [`is_backup_dir_name`] 的前缀开头，「从备份恢复」能认出它；只含战绩那几个文件，
-/// 恢复它只撤销清除，不动设置 / 卡组库 / 竞技场。
+/// 仍以 [`is_backup_dir_name`] 的前缀开头，「从备份恢复」能认出它；只含战绩那几个文件与竞技场轮次档，
+/// 恢复它只撤销清除，不动设置 / 卡组库。
 pub const PRE_CLEAR_BACKUP_SUFFIX: &str = "-pre-clear";
 
-/// 清除前备份里的文件（战绩快照 + WAL + 归档 + 待重投队列）。
-pub const PRE_CLEAR_BACKUP_FILES: [&str; 4] = [
+/// 清除前备份里的文件（战绩快照 + WAL + 归档 + 待重投队列 + 竞技场轮次档）。
+///
+/// `arena.json`（IR2-I-05，用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零，
+/// 撤销清除要一并恢复——撤销换回的就是这份清除前的轮次档（同一时刻的战绩与轮次，口径一致）。
+/// 代价：清除与撤销之间新记下的轮次改动随之回到清除前（冷启动追赶会从 Arena.log 补回当前会话的选牌）。
+pub const PRE_CLEAR_BACKUP_FILES: [&str; 5] = [
     "matches.json",
     "matches.json.wal",
     "matches.archive.jsonl",
     "pending-matches.json",
+    "arena.json",
 ];
 
 /// 清除前备份包最多留几份（IR-C-17：每次清除一份整库归档，永不修剪时漫游配置越滚越大）。

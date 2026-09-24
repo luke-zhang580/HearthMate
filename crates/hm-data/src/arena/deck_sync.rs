@@ -19,6 +19,19 @@
 //! 解码在 [`decode_arena_deckstring`]（dbfId → cardId 查表由调用方注入，卡库读锁在它外面取），
 //! 完整才整表替换（[`super::store::ArenaStore::bind_decoded_arena_deck`]），不完整挂起、
 //! 卡库就绪 / 刷新 / 切语言时重投（C2-03；TS `arenaDeckSync.ts:bindArenaQueueDeck`）。
+//!
+//! # 备牌区（IR2-I-08）
+//!
+//! 开局码的备牌区随主牌区一起解出、存在 `ArenaRun.sideboards`。**「组卡时并入牌库」类**
+//! （`deckModel.json` 的 `merge`，指挥官贝阿特丽克丝：每张 ×10）按份数并入轮次的牌表——竞技场页
+//! 牌表展示、逐抓评分 / 套分、三选一的卡组修正都用 [`arena_deck_with_sideboards`] 的结果，与悬浮层
+//! 记牌（tracker `apply_active_deck` 同样按份数并入牌库）同口径；`separate` / `attached` 类
+//! （E.T.C. 的乐队、奇利亚斯的模块、下水道之王的违禁野兽）不进牌库，单列展示。
+//!
+//! `ArenaRun.deck` 本身存**并入前的主牌区**：侧车 `m_draftDeck` 的牌表带不带并入的复制还待真机
+//! 确认（⏳），重抽快照同理。凡是写入 / 比对牌集的地方（权威牌集写入、重抽守卫、侧车指纹）一律先经
+//! [`strip_merged_sideboard_copies`] 归一到并入前的口径——两种口径的同一副牌读成同一副，不来回翻、
+//! 不误判陈旧。
 
 use hm_core::types::{ArenaDeckEntry, ArenaPick, ArenaSideboardEntry};
 use indexmap::IndexMap;
@@ -117,9 +130,9 @@ pub fn decode_arena_deckstring(
 ///
 /// 36.0 起竞技场可以选到带备牌区的卡（改进计划 §3.5：E.T.C. 的乐队、奇利亚斯豪华版 3000 的模块、
 /// 指挥官贝阿特丽克丝的并入随从、下水道之王的违禁野兽），此前开局码的备牌区段整段丢弃，竞技场页
-/// 牌表与悬浮层记牌（tracker 按 `deckModel.json` 处理备牌区）口径不一。备牌区单列在
-/// [`ArenaDeckDecode::sideboards`]，**不**并进主牌区的 `slots`——主牌区是选牌评分、重抽守卫与
-/// 侧车权威牌集比对的对象，侧车 `m_draftDeck` 是否带备牌区还待真机核实（⏳）。
+/// 牌表与悬浮层记牌（tracker 按 `deckModel.json` 处理备牌区）口径不一。解码层把备牌区放在
+/// [`ArenaDeckDecode::sideboards`]、`slots` 只含主牌区（存进 `ArenaRun.deck` 的就是这份并入前的
+/// 主牌区）；「组卡时并入牌库」类按份数并入牌表在取数时做（[`arena_deck_with_sideboards`]，见模块文档）。
 #[must_use]
 pub fn decode_arena_deckstring_full(
     code: &str,
@@ -173,6 +186,92 @@ pub fn decode_arena_deckstring_full(
         }
     }
     out
+}
+
+/// 一条「组卡时并入牌库」的备牌区条目并入牌库的张数（张数 × 份数，夹到
+/// [`hm_core::rules::deck_model::MERGE_COPIES_MAX`] 以内）；不是并入类返回 `None`。
+fn merged_copies_of(entry: &ArenaSideboardEntry) -> Option<i64> {
+    let copies = entry.merge_copies?;
+    let n = entry
+        .count
+        .max(0)
+        .saturating_mul(copies.max(0))
+        .min(hm_core::rules::deck_model::MERGE_COPIES_MAX);
+    (n > 0).then_some(n)
+}
+
+/// 并入前的主牌区 + 「组卡时并入牌库」类备牌区按份数并入（IR2-I-08）：竞技场页牌表、逐抓评分 / 套分、
+/// 三选一卡组修正用的牌表。
+///
+/// 只并主人还在主牌区里的条目（重抽把主人换掉后，旧开局码留下的备牌区不再算数）；同一张牌已在主牌区
+/// 时加到那一条上，否则追加在末尾。`separate` / `attached` 类（没有 `merge_copies`）不进牌库，不并。
+#[must_use]
+pub fn arena_deck_with_sideboards(
+    deck: &[ArenaDeckEntry],
+    sideboards: &[ArenaSideboardEntry],
+) -> Vec<ArenaDeckEntry> {
+    let mut out = deck.to_vec();
+    for entry in sideboards {
+        let Some(merged) = merged_copies_of(entry) else {
+            continue;
+        };
+        if !deck
+            .iter()
+            .any(|d| d.card_id == entry.owner_card_id && d.count > 0)
+        {
+            continue;
+        }
+        match out.iter_mut().find(|d| d.card_id == entry.card_id) {
+            Some(row) => row.count = row.count.saturating_add(merged),
+            None => out.push(ArenaDeckEntry {
+                card_id: entry.card_id.clone(),
+                count: merged,
+            }),
+        }
+    }
+    out
+}
+
+/// 把牌表归一到**并入前的主牌区**（IR2-I-08；[`arena_deck_with_sideboards`] 的逆）。
+///
+/// 侧车 `m_draftDeck` / 重抽快照的牌表带不带贝阿特丽克丝组卡并入的复制还待真机确认（⏳），两种口径都要
+/// 读成同一副：某条并入类条目的主人在牌表里、且那张牌的张数 ≥ 并入张数时，认为并入的复制在表里、减掉；
+/// 不够就是不含并入的口径，原样保留。同名牌合并成一条，顺序按首次出现，减到 0 的条目去掉。
+///
+/// 局限：主牌区里本来就有 ≥ 并入张数（10）的同一张牌时会被误减——竞技场一副 30 张里同名 10 张以上
+/// 只可能是坏数据。
+#[must_use]
+pub fn strip_merged_sideboard_copies(
+    deck: &[ArenaDeckEntry],
+    sideboards: &[ArenaSideboardEntry],
+) -> Vec<ArenaDeckEntry> {
+    let mut counts: IndexMap<String, i64> = IndexMap::new();
+    for row in deck {
+        *counts.entry(row.card_id.clone()).or_insert(0) += row.count;
+    }
+    for entry in sideboards {
+        let Some(merged) = merged_copies_of(entry) else {
+            continue;
+        };
+        if counts
+            .get(entry.owner_card_id.as_str())
+            .copied()
+            .unwrap_or(0)
+            <= 0
+        {
+            continue;
+        }
+        if let Some(have) = counts.get_mut(entry.card_id.as_str()) {
+            if *have >= merged {
+                *have -= merged;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(card_id, count)| ArenaDeckEntry { card_id, count })
+        .collect()
 }
 
 /* ───────────────────────── 选牌规范化 ───────────────────────── */
@@ -347,7 +446,8 @@ mod tests {
     }
 
     /// IR2-I-08：开局码的备牌区不再整段丢弃——E.T.C. 的三张乐队成员、贝阿特丽克丝的并入随从都解出来，
-    /// 单列在 `sideboards`（不并进主牌区 `slots`，完整性照旧只看主牌区）；并入类带份数。
+    /// 放在 `sideboards`（解码层 `slots` 只含主牌区、存进 `ArenaRun.deck` 的是并入前的口径，完整性照旧只看
+    /// 主牌区；并入牌表在取数时做，见 `merged_sideboard_copies_join_the_deck_and_strip_back_both_ways`）；并入类带份数。
     #[test]
     fn deckstring_decode_keeps_sideboards_apart_from_main_slots() {
         use hm_core::deckstring::SideboardCard;
@@ -427,6 +527,67 @@ mod tests {
         let partial = decode_arena_deckstring_full(&code, &no_band, &merge);
         assert!(partial.complete);
         assert_eq!(partial.sideboards.len(), 1);
+    }
+
+    /// IR2-I-08（用户裁决）：「组卡时并入牌库」类按份数并进牌表，其余类型不并；主人不在主牌区时不并。
+    /// 归一到并入前的主牌区对「含 / 不含并入复制」两种口径给出同一副——侧车与重抽快照的口径待真机，
+    /// 重抽守卫拿归一后的主牌区与开局码比，两种口径都不把重抽后的新码误判成陈旧码。
+    #[test]
+    fn merged_sideboard_copies_join_the_deck_and_strip_back_both_ways() {
+        let sb = |owner: &str, card: &str, copies: Option<i64>| ArenaSideboardEntry {
+            owner_card_id: owner.to_string(),
+            card_id: card.to_string(),
+            count: 1,
+            merge_copies: copies,
+        };
+        let sideboards = vec![
+            sb("ETC_080", "BAND_1", None),
+            sb("ETC_080", "BAND_2", None),
+            sb("JAIL_397", "MINI", Some(10)),
+        ];
+        let main = vec![entry("ETC_080", 1), entry("JAIL_397", 1), entry("C2", 2)];
+        let with = arena_deck_with_sideboards(&main, &sideboards);
+        assert_eq!(
+            with,
+            vec![
+                entry("ETC_080", 1),
+                entry("JAIL_397", 1),
+                entry("C2", 2),
+                entry("MINI", 10)
+            ],
+            "贝阿特丽克丝 ×10 并进牌表，E.T.C. 的乐队不进牌库"
+        );
+        // 两种口径归一到同一副主牌区
+        assert_eq!(strip_merged_sideboard_copies(&with, &sideboards), main);
+        assert_eq!(strip_merged_sideboard_copies(&main, &sideboards), main);
+        // 主牌区本来就有同一张：并入加在那一条上，剥回来还是原张数
+        let main_with_mini = vec![entry("JAIL_397", 1), entry("MINI", 1)];
+        let joined = arena_deck_with_sideboards(&main_with_mini, &sideboards);
+        assert_eq!(joined, vec![entry("JAIL_397", 1), entry("MINI", 11)]);
+        assert_eq!(
+            strip_merged_sideboard_copies(&joined, &sideboards),
+            main_with_mini
+        );
+        // 主人不在主牌区（重抽换掉了）：旧开局码的备牌区不并、也不剥
+        let no_owner = vec![entry("C2", 2), entry("MINI", 10)];
+        assert_eq!(arena_deck_with_sideboards(&no_owner, &sideboards), no_owner);
+        assert_eq!(
+            strip_merged_sideboard_copies(&no_owner, &sideboards),
+            no_owner
+        );
+        // 重抽守卫：轮次牌集按两种口径之一存着，重抽后的新开局码（主牌区）都算覆盖
+        let incoming = vec![entry("ETC_080", 1), entry("JAIL_397", 1), entry("C2", 2)];
+        for existing in [&main, &with] {
+            let existing_main = strip_merged_sideboard_copies(existing, &sideboards);
+            assert!(deckstring_covers_deck(
+                &incoming,
+                Some(existing_main.as_slice())
+            ));
+        }
+        assert!(
+            !deckstring_covers_deck(&incoming, Some(with.as_slice())),
+            "不归一就会把新码误判成陈旧码（少 10 张并入牌）"
+        );
     }
 
     #[derive(Debug)]

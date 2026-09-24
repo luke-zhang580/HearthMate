@@ -77,7 +77,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::deck_sync::{deckstring_covers_deck, normalize_arena_picks, ArenaDeckDecode};
+use super::deck_sync::{
+    deckstring_covers_deck, normalize_arena_picks, strip_merged_sideboard_copies, ArenaDeckDecode,
+};
 use super::packages::{arena_package_book_file, ArenaPackageBook, ArenaPackageIndex};
 use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
@@ -1185,6 +1187,24 @@ impl ArenaStore {
         true
     }
 
+    /// 清掉全部轮次的胜负固化快照（IR2-I-05，「清除全部战绩」成功之后调）；返回清掉的轮数。
+    ///
+    /// 用户裁决：清除全部战绩时竞技场轮次的胜负一并清零——活动集已空，取数回到现算即 0-0。
+    /// 撤销清除时一并恢复：清除前的标准备份包带着 `arena.json`（`hm_data::fs::backup::PRE_CLEAR_BACKUP_FILES`），
+    /// 撤销换回的就是清除前的快照。
+    pub fn clear_run_tallies(&mut self) -> usize {
+        let mut cleared = 0;
+        for run in &mut self.runs {
+            if run.tally.take().is_some() {
+                cleared += 1;
+            }
+        }
+        if cleared > 0 {
+            self.persist();
+        }
+        cleared
+    }
+
     /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
 
     /// 开始一批牌集快照（TS `beginContains`）。
@@ -1352,6 +1372,25 @@ impl ArenaStore {
             .take(100)
         {
             *incoming.entry(id).or_insert(0) += 1;
+        }
+        // IR2-I-08：轮次存并入前的主牌区。侧车 / 重抽快照的牌表带不带贝阿特丽克丝组卡并入的复制
+        // 还待真机确认——带着的先剥掉，两种口径的同一副牌写进来是同一份，不来回翻
+        if let Some(sideboards) = self.runs[index]
+            .sideboards
+            .as_deref()
+            .filter(|s| s.iter().any(|e| e.merge_copies.is_some()))
+        {
+            let rows: Vec<ArenaDeckEntry> = incoming
+                .iter()
+                .map(|(card_id, count)| ArenaDeckEntry {
+                    card_id: card_id.clone(),
+                    count: *count,
+                })
+                .collect();
+            incoming = strip_merged_sideboard_copies(&rows, sideboards)
+                .into_iter()
+                .map(|row| (row.card_id, row.count))
+                .collect();
         }
         let counts =
             merge_arena_snapshot_counts(&incoming, self.runs[index].deck.as_deref(), replace);
@@ -1580,9 +1619,20 @@ impl ArenaStore {
             self.pending_queued_slots.shift_remove(&deck_id);
             let sideboards = self.pending_queued_sideboards.shift_remove(&deck_id);
             let run = &self.runs[index];
+            // IR2-I-08：守卫按并入前的主牌区比对——开局码的 `slots` 只有主牌区，轮次牌集若带着
+            // 贝阿特丽克丝组卡并入的复制（侧车 / 重抽快照口径待真机，或备牌区尚未知时写进来的）
+            // 先剥掉，否则重抽后的新码会因「少 10 张并入牌」被误判成陈旧码丢掉
+            let merge_ctx: &[ArenaSideboardEntry] = run
+                .sideboards
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or(sideboards.as_deref())
+                .unwrap_or_default();
+            let existing_main =
+                strip_merged_sideboard_copies(run.deck.as_deref().unwrap_or_default(), merge_ctx);
             let stale = run.redrafted == Some(true)
                 && run.deck.as_ref().is_some_and(|d| !d.is_empty())
-                && !deckstring_covers_deck(&slots, run.deck.as_deref());
+                && !deckstring_covers_deck(&slots, Some(existing_main.as_slice()));
             if stale {
                 continue;
             }
@@ -2065,6 +2115,54 @@ mod tests {
             .all(|r| r.tally.is_none()));
     }
 
+    /// IR2-I-05（用户裁决）：「清除全部战绩」时各轮的胜负固化快照一并清零——`clear_run_tallies`
+    /// 清掉每一轮的 `tally`（轮次本身、选牌、模式原样），落盘读回也没有；没有快照可清时不置脏。
+    #[test]
+    fn clear_run_tallies_drops_every_snapshot_and_persists() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(&file, opts());
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.add_pick("CS2_029", "火球术", Some(110));
+        store.begin_run(Some("draft:2"), Some(200), false);
+        let ids: Vec<String> = store.list().iter().map(|r| r.id.clone()).collect();
+        assert_eq!(ids.len(), 2);
+        for (i, id) in ids.iter().enumerate() {
+            let tally = ArenaRunTally {
+                normal_wins: 3 + i as i64,
+                normal_losses: 1,
+                underground_wins: 0,
+                underground_losses: 0,
+            };
+            assert!(store.set_run_tally(id, tally));
+        }
+        store.flush();
+        let on_disk = || std::fs::read_to_string(&file).expect("读盘");
+        assert!(on_disk().contains("normalWins"), "前提：快照已落盘");
+        assert_eq!(store.clear_run_tallies(), 2);
+        assert!(store.list().iter().all(|r| r.tally.is_none()));
+        // opts() 是立即写：清零当场落盘
+        assert!(
+            !on_disk().contains("normalWins"),
+            "清零要落盘：{}",
+            on_disk()
+        );
+        assert_eq!(store.clear_run_tallies(), 0, "没有快照可清");
+        store.flush();
+        let reopened = ArenaStore::open(&file, opts());
+        assert_eq!(reopened.list().len(), 2, "轮次本身保留");
+        assert!(reopened.list().iter().all(|r| r.tally.is_none()));
+        assert_eq!(
+            reopened
+                .list()
+                .iter()
+                .find(|r| r.id == ids[0])
+                .map(|r| r.picks.len()),
+            Some(1),
+            "选牌不受影响"
+        );
+    }
+
     #[test]
     fn element_corruption_backs_up_before_rewriting() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2296,6 +2394,122 @@ mod tests {
             .and_then(|r| r.deck.clone())
             .expect("有牌集");
         assert_eq!(deck.len(), 2);
+    }
+
+    /// IR2-I-08（用户裁决）：备牌区的「组卡时并入牌库」类（贝阿特丽克丝 ×10）——侧车 / 重抽快照的牌表
+    /// 含不含这些复制还待真机确认（⏳），两种口径都要不误报：
+    /// - 权威牌集写入先归一到并入前的主牌区（含口径的同一副牌写进来不改动轮次、不来回翻）；
+    /// - 重抽守卫按归一后的主牌区与开局码比（轮次牌集即便带着并入复制，重抽后的新码也不被误判成陈旧码），
+    ///   真陈旧的码（缺重抽换进来的牌）照样丢弃。
+    #[test]
+    fn merged_sideboard_copies_read_the_same_under_both_readings() {
+        let beatrix = ArenaSideboardEntry {
+            owner_card_id: "JAIL_397".into(),
+            card_id: "MINI".into(),
+            count: 1,
+            merge_copies: Some(10),
+        };
+        let e = |id: &str, count: i64| ArenaDeckEntry {
+            card_id: id.into(),
+            count,
+        };
+        let decoded = |slots: Vec<ArenaDeckEntry>| {
+            let total: i64 = slots.iter().map(|s| s.count).sum();
+            ArenaDeckDecode {
+                slots,
+                total_cards: total,
+                mapped_cards: total,
+                missing_dbfs: Vec::new(),
+                complete: true,
+                sideboards: vec![beatrix.clone()],
+            }
+        };
+        let deck_of = |store: &ArenaStore| store.current().and_then(|r| r.deck.clone());
+        let ids = |cards: &[(&str, usize)]| -> Vec<String> {
+            cards
+                .iter()
+                .flat_map(|(id, n)| std::iter::repeat_n((*id).to_string(), *n))
+                .collect()
+        };
+        fn sidecar(run_id: &str) -> AuthoritativeDeckOpts<'_> {
+            AuthoritativeDeckOpts {
+                run_id: Some(run_id),
+                ts: None,
+                clear_redrafting: false,
+                create_run: false,
+                replace: true,
+            }
+        }
+        for with_merged in [false, true] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let mut store = ArenaStore::open(&dir.path().join("arena.json"), opts());
+            store.begin_run(Some("draft:1"), Some(100), false);
+            // 首局开局码：主牌区 + 备牌区
+            store.bind_decoded_arena_deck(
+                "1",
+                "CODE1",
+                &decoded(vec![e("JAIL_397", 1), e("OLD", 1)]),
+            );
+            let run_id = store.current().map(|r| r.id.clone()).expect("轮次");
+            assert_eq!(deck_of(&store), Some(vec![e("JAIL_397", 1), e("OLD", 1)]));
+            // 侧车给出同一副牌（含 / 不含并入复制）：归一后相同，不改动
+            let same: &[(&str, usize)] = if with_merged {
+                &[("JAIL_397", 1), ("OLD", 1), ("MINI", 10)]
+            } else {
+                &[("JAIL_397", 1), ("OLD", 1)]
+            };
+            assert!(
+                !store.apply_authoritative_card_ids(&ids(same), sidecar(&run_id)),
+                "同一副牌（含并入复制 = {with_merged}）不算变化"
+            );
+            assert_eq!(deck_of(&store), Some(vec![e("JAIL_397", 1), e("OLD", 1)]));
+            // 重抽：OLD 换成 NEW，重抽快照按其中一种口径给出
+            store.begin_redraft(Some(150));
+            store.begin_contains(None, None, Some(200));
+            let redrafted: &[(&str, usize)] = if with_merged {
+                &[("JAIL_397", 1), ("NEW", 1), ("MINI", 10)]
+            } else {
+                &[("JAIL_397", 1), ("NEW", 1)]
+            };
+            for id in ids(redrafted) {
+                store.add_contains(&id);
+            }
+            store.finish_contains();
+            assert_eq!(
+                deck_of(&store),
+                Some(vec![e("JAIL_397", 1), e("NEW", 1)]),
+                "轮次存并入前的主牌区（含并入复制 = {with_merged}）"
+            );
+            // 备牌区还不知道时写进来的牌集可能带着并入复制：守卫也要归一后再比
+            if with_merged {
+                let index = store.current_index().expect("轮次");
+                store.runs[index].deck = Some(vec![e("JAIL_397", 1), e("NEW", 1), e("MINI", 10)]);
+            }
+            // 重抽前的陈旧开局码（有 OLD 没 NEW）：丢弃
+            store.bind_decoded_arena_deck(
+                "1",
+                "CODE1",
+                &decoded(vec![e("JAIL_397", 1), e("OLD", 1)]),
+            );
+            assert!(
+                deck_of(&store)
+                    .unwrap_or_default()
+                    .iter()
+                    .all(|d| d.card_id != "OLD"),
+                "陈旧开局码不得把换掉的牌加回来（含并入复制 = {with_merged}）"
+            );
+            // 重抽后的新开局码（主牌区覆盖当前牌组）：写入
+            store.bind_decoded_arena_deck(
+                "1",
+                "CODE2",
+                &decoded(vec![e("JAIL_397", 1), e("NEW", 1), e("EXTRA", 1)]),
+            );
+            assert_eq!(
+                deck_of(&store),
+                Some(vec![e("JAIL_397", 1), e("NEW", 1), e("EXTRA", 1)]),
+                "重抽后的新码不被误判成陈旧码（含并入复制 = {with_merged}）"
+            );
+        }
     }
 
     #[test]

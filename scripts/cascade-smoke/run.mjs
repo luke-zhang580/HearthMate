@@ -936,6 +936,10 @@ const checks = [
           { viewport: vp, lang: 'en-US' },
           async (page) => {
             await gotoTab(page, 'arena');
+            // IR2-E-40（r7-ui-b）起已结束的轮次默认折叠成一行摘要，选牌卡名行要点开「选牌 N 张」才渲染；
+            // 替身里唯一的一轮是已结束的，旧判据「页面上直接有 ≥20 个选牌卡名」在折叠后不再成立
+            //（int/r7 79f6409e 实测超时）。本条量的是选牌卡名的排版，照用户的操作先展开这一轮，判据不变
+            await page.locator('[data-run-id="run-smoke-1"] .arena-picks-toggle').click();
             await page.waitForFunction(
               () => document.querySelectorAll('.arena-picks .name').length >= 20,
               null,

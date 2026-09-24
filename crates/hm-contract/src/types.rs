@@ -4030,7 +4030,7 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hero_card_id: Option<String>,
         pub picks: Vec<ArenaPick>,
-        /// 权威牌集快照
+        /// 权威牌集快照（并入前的主牌区，IR2-I-08）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub deck: Option<Vec<ArenaDeckEntry>>,
         /// 地下竞技场重抽进行中（OnRedraftBegin 置位）
@@ -4047,10 +4047,10 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,
         /// 本轮胜负的固化快照（IR2-I-05）：每局竞技场落库后按当时的活动集记一次，只增不减。
-        /// 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算
+        /// 活动集滚动归档之后，现算的胜负少于它时以它为准；旧存档缺省走现算。清除全部战绩时清零（撤销清除时恢复）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tally: Option<ArenaRunTally>,
-        /// 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌；不并进 `deck`
+        /// 开局码里的备牌区（IR2-I-08）：主牌区之外、随主人一起带进对局的牌。`deck` 存并入前的主牌区，「组卡时并入牌库」类在取数时按份数并入牌表
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sideboards: Option<Vec<ArenaSideboardEntry>>,
     }
@@ -4061,7 +4061,8 @@ contract! {
     ///
     /// 36.0 起竞技场可以选到带备牌区的卡（E.T.C. / 奇利亚斯豪华版 3000 / 指挥官贝阿特丽克丝 / 下水道之王…），
     /// 开局码的备牌区段此前整段丢弃。这里原样记下「主人 → 牌 × 张数」；是否进牌库按 `deckModel.json` 的
-    /// 类型而定——只有「组卡时并入牌库」类（贝阿特丽克丝）带 `mergeCopies`（每张并入的份数）。
+    /// 类型而定——只有「组卡时并入牌库」类（贝阿特丽克丝）带 `mergeCopies`（每张并入的份数），取数时按份数
+    /// 并入牌表（`hm_data::arena::arena_deck_with_sideboards`，用户裁决）；其余类型不进牌库、单列展示。
     pub struct ArenaSideboardEntry {
         pub owner_card_id: String,
         pub card_id: String,
@@ -4076,6 +4077,7 @@ contract! {
     ///
     /// 只存分账、不存「取哪个模式」：轮次模式可在界面上改（`set-arena-mode`），取数时按当时的
     /// 模式与 `hm_data::arena::runs::arena_run_record_from_split` 同口径重算。
+    /// 「清除全部战绩」时清零（用户裁决）；撤销清除换回清除前备份包里的 `arena.json`，一并恢复。
     pub struct ArenaRunTally {
         pub normal_wins: i64,
         pub normal_losses: i64,

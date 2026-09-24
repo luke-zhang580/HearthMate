@@ -453,7 +453,7 @@ ownerName: string, cardId: string,
  */
 name: string, cost: number, count: number, 
 /**
- * 「组卡时并入牌库」类（指挥官贝阿特丽克丝）每张并入的份数；其余类型缺省
+ * 「组卡时并入牌库」类（指挥官贝阿特丽克丝）每张并入的份数（已按份数并进本行 `picks`，只供写出处说明）；其余类型缺省
  */
 mergeCopies?: number, };
 
@@ -471,11 +471,11 @@ runKeyAliases?: Array<string>, startTs: number, heroCardId?: string,
  */
 heroName?: string, 
 /**
- * 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示）
+ * 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示，「组卡时并入牌库」类备牌区按份数并入）
  */
 picks: Array<ArenaOfferCard>, 
 /**
- * 权威牌集快照
+ * 权威牌集快照（并入前的主牌区，IR2-I-08）
  */
 deck?: Array<ArenaDeckEntry>, 
 /**
