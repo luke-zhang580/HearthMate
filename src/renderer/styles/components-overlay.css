@@ -126,11 +126,16 @@
   overflow: hidden;
   padding-right: calc(92px * var(--bz));
 } /* 为工具条常驻预留 4×20 + 3×2 + 6；#deck-sub 从右截断 */
+/* 卡组面板的工具条是 5 枚（2026-09-19 加了「切换卡组」）：5×20 + 4×2 + 6 = 114（IR2-F-24）。
+   按 4 枚预留时副标题 chip 能伸进「切换卡组」图标下方 14px */
+#deck-panel .panel-sub-row {
+  padding-right: calc(114px * var(--bz));
+}
 /* D2-04：胶囊组可收缩（原 `flex: none` 压过 overlay.css 的 `.panel-hp { flex: 0 1 auto }`，
    对手有护甲 + 手牌 + 牌库 + 奥秘时 298px 塞进 262px 的行，标题宽 0、末枚越出面板）。
    放不下的胶囊整枚折到第二行，被单行高度裁掉——不出半枚。DOM 次序即删减次序：
-   生命 → 攻 / 法伤 / 法力 → 手牌 → 牌库 → 奥秘，队尾的牌库数、奥秘数与底栏 / 奥秘框重复，
-   先让出去；完整数值仍在胶囊组的键值表 tooltip 里。 */
+   生命 → 攻 / 法伤 / 法力 → 手牌 → 牌库 → 奥秘，队尾的奥秘数与奥秘框重复、牌库数最不常看，
+   先让出去；完整数值仍在胶囊组的键值表 tooltip 里（对手底栏已不再重复手牌 / 牌库数，IR2-F-19）。 */
 .hud-pills,
 #deck-hp,
 #opp-hp {
@@ -212,7 +217,10 @@
   gap: 2px;
 }
 
-/* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4 枚 20px ghost，默认 .35 ---- */
+/* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4–5 枚 20px ghost ----
+   静止态不再压到 .35（IR2-F-10）：工具条只在解锁态出现（锁定态 display:none），解锁态正是用户要找工具
+   的时候，.35 叠 --hm-text-2 只有 1.5:1，静止态就是它的全部发现性。常显 --hm-text-2（非文本 ≥3:1），
+   它也是解锁态与锁定态在屏上最直接的区别之一（IR2-F-23）。 */
 .panel-tools {
   position: absolute;
   top: calc(22px * var(--bz));
@@ -221,7 +229,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 0.35;
+  opacity: 1;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
 }
@@ -367,10 +375,11 @@ body.solo-panel .panel-tools {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+/* 12px 细线图标压在回合行上，--hm-text-2 实测只有 2.6–2.7:1（IR2-F-10）：图标用正文色 */
 .turn-elapsed .ic {
   width: 12px;
   height: 12px;
-  color: var(--hm-text-2);
+  color: var(--hm-text);
 }
 .turn-elapsed.warn {
   color: var(--hm-warn-text);
@@ -542,7 +551,8 @@ body.solo-panel .panel-tools {
   margin-left: auto;
 }
 
-/* ---- ⑧ resize grip ---- */
+/* ---- ⑧ resize grip ----
+   静止态 --hm-text-2、不再叠 .35 透明度（IR2-F-10：原先 1.5–1.7:1）；锁定态整块收起（overlay.css） */
 .resize-grip {
   position: absolute;
   right: 0;
@@ -552,8 +562,8 @@ body.solo-panel .panel-tools {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--hm-text-3);
-  opacity: 0.35;
+  color: var(--hm-text-2);
+  opacity: 1;
   cursor: nwse-resize;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
@@ -765,11 +775,12 @@ body[data-phase='nodeck'] #deck-counters {
   gap: 4px;
   padding: 4px 0;
 }
+/* 标题行只剩「折叠箭头 + 上次战斗」两个子元素（右侧胜率 / 模拟入口随 TD-06 / D-5 删除）：
+   不再 space-between，否则标签被推到行最右，与下一行「› 随从池」对不齐（IR2-F-15） */
 .bg-combat-block .head {
   height: 20px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   font-weight: 600;
   font-size: 0.81em;
 }

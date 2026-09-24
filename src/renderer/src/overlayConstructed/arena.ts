@@ -10,6 +10,7 @@ import {
   arenaDraftStageRect,
   arenaOfferScoreLabel,
   arenaSynergyI18nKey,
+  overlayStageScale,
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
@@ -174,7 +175,7 @@ function arenaOfferTip(p: ArenaOfferCardView): string {
           n: p.synergies.map((s) => tOr(arenaSynergyI18nKey(s), s)).join(', '),
         })
       : '',
-    p.lowData ? t('arena.offerLowData') : '',
+    p.lowData ? t('arena.offerLowDeckSampleTip') : '',
     arenaPackageScoreText(p),
   ]
     .filter(Boolean)
@@ -220,10 +221,13 @@ function appendArenaCardHead(
   }
   head.append(sample);
   if (p.lowData) {
+    // 左边「样本 5.9k」是胜率样本、低样本判据是入组局数（hm-data arena_pick_score：in_starting_deck
+    // → deck_n → drawn_n），两个「样本」口径不同（IR2-F-17）：右边写明「入组样本少」，
+    // 格子的提示（独立窗列表的胜率格提示同源）写全两个口径
     const low = document.createElement('span');
     low.className = 'low';
     low.append(shape('sample', 'pre'));
-    low.append(document.createTextNode(t('state.lowSample')));
+    low.append(document.createTextNode(t('arena.lowDeckSample')));
     head.append(low);
   }
   stats.append(head);
@@ -588,8 +592,12 @@ export function renderArenaDraftPanel(): { drafting: boolean; dirty: boolean } {
   ui.oppPanel.classList.add('hidden');
   if (ui.bgPanel) ui.bgPanel.classList.add('hidden');
 
-  const fontScale = state.settings.overlayFontScale ?? 1;
   const underCards = !ui.soloPanel;
+  // 全屏舞台格内字号 = 字号倍率 × 悬浮层大小（IR2-F-18）：此前只乘字号倍率，「悬浮层大小」四档截图
+  // 逐字节相同。独立竞技场窗由系统缩放、全屏层的用户倍率不适用，只乘字号倍率（与列表面板同口径）
+  const fontScale = underCards
+    ? overlayStageScale(state.settings.overlayFontScale, state.settings.overlayScale)
+    : (state.settings.overlayFontScale ?? 1);
   // 舞台已在屏上时每帧核对几何：窗口尺寸变化 / 拖拽落盘后的新坐标不受内容指纹早退影响
   const liveStage = ui.arenaDraftStage;
   if (underCards && liveStage && !liveStage.classList.contains('hidden')) {

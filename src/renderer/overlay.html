@@ -2139,6 +2139,10 @@
           <span class="lock-badge" data-i18n-tip="status.overlay.locked" aria-hidden="true"
             ><svg class="ic xs" aria-hidden="true"><use href="#i-lock"></use></svg
           ></span>
+          <!-- IR2-F-23：解锁态常驻角标（CSS html[data-locked='false'] 才显示）——面板此刻会接住点击 -->
+          <span class="unlock-badge" data-i18n-tip="overlay.unlockedTip" aria-hidden="true"
+            ><svg class="ic xs" aria-hidden="true"><use href="#i-unlock"></use></svg
+          ></span>
           <span class="hud-pills panel-hp" id="deck-hp"></span>
         </div>
         <div class="panel-sub-row">
@@ -2239,6 +2243,10 @@
           <span class="lock-badge" data-i18n-tip="status.overlay.locked" aria-hidden="true"
             ><svg class="ic xs" aria-hidden="true"><use href="#i-lock"></use></svg
           ></span>
+          <!-- IR2-F-23：解锁态常驻角标（CSS html[data-locked='false'] 才显示）——面板此刻会接住点击 -->
+          <span class="unlock-badge" data-i18n-tip="overlay.unlockedTip" aria-hidden="true"
+            ><svg class="ic xs" aria-hidden="true"><use href="#i-unlock"></use></svg
+          ></span>
           <span class="hud-pills panel-hp" id="opp-hp"></span>
         </div>
         <div class="panel-sub-row">
@@ -2327,6 +2335,8 @@
         data-i18n-aria="a11y.dragArenaScores"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
+        <!-- 文字角标（IR2-F-22）：三枚拖柄外观一样，调度期留牌舞台与手牌标记的两枚并排在屏顶 -->
+        <span class="handle-label" data-i18n="overlay.handleLabel.arena" aria-hidden="true"></span>
       </div>
       <div id="arena-draft-options" class="arena-draft-options"></div>
     </div>
@@ -2342,6 +2352,11 @@
         data-i18n-aria="a11y.dragMulliganScores"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
+        <span
+          class="handle-label"
+          data-i18n="overlay.handleLabel.mulligan"
+          aria-hidden="true"
+        ></span>
       </div>
       <div id="mulligan-options" class="mulligan-options"></div>
     </div>
@@ -2353,6 +2368,10 @@
           <!-- UX-3：锁定态常驻小锁角标（CSS html[data-locked='true'] 才显示；按住 Alt 悬停读说明） -->
           <span class="lock-badge" data-i18n-tip="status.overlay.locked" aria-hidden="true"
             ><svg class="ic xs" aria-hidden="true"><use href="#i-lock"></use></svg
+          ></span>
+          <!-- IR2-F-23：解锁态常驻角标（CSS html[data-locked='false'] 才显示）——面板此刻会接住点击 -->
+          <span class="unlock-badge" data-i18n-tip="overlay.unlockedTip" aria-hidden="true"
+            ><svg class="ic xs" aria-hidden="true"><use href="#i-unlock"></use></svg
           ></span>
         </div>
         <div class="panel-sub-row">
@@ -2436,6 +2455,11 @@
         data-i18n-aria="overlay.dragHandle"
       >
         <svg class="ic xs" aria-hidden="true"><use href="#i-drag"></use></svg>
+        <span
+          class="handle-label"
+          data-i18n="overlay.handleLabel.oppHand"
+          aria-hidden="true"
+        ></span>
       </div>
       <div class="ohm-chips" id="opp-hand-markers-chips"></div>
     </div>

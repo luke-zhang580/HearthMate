@@ -701,7 +701,11 @@ export function updateTurnElapsed(): void {
  */
 function tLabel(key: string, ph = 'n'): string {
   const raw = t(key);
-  const label = raw.replaceAll(`{${ph}}`, '').trim();
+  // 「Top 4 ×{n}」这类行内短句（IR2-F-21）：作键值表的键时去掉尾部 ×
+  const label = raw
+    .replaceAll(`{${ph}}`, '')
+    .replace(/\s*×\s*$/, '')
+    .trim();
   return label || raw;
 }
 
@@ -1396,6 +1400,17 @@ function visibleCounters(side: 'mine' | 'opp'): CounterBadgeItem[] {
 /** §6.6 默认最多 6 枚，其余进「+N」；锁定穿透或用户展开后全显 */
 const COUNTER_MAX_SHOWN = 6;
 const countersExpanded: Record<'deck' | 'opp', boolean> = { deck: false, opp: false };
+/** 上次看到的本局键（matchStartedAt|inGame）：换局就把「展开」复位（IR2-F-13 跨局复位） */
+let countersMatchKey = '';
+
+function syncCountersExpandedForMatch(): void {
+  const g = liveState()?.game;
+  const key = `${g?.matchStartedAt ?? 0}|${g?.inGame ? 1 : 0}`;
+  if (key === countersMatchKey) return;
+  countersMatchKey = key;
+  countersExpanded.deck = false;
+  countersExpanded.opp = false;
+}
 
 function counterShownCount(total: number, key: 'deck' | 'opp'): number {
   if (countersExpanded[key]) return total;
@@ -1408,6 +1423,11 @@ function counterMoreBtn(host: HTMLElement): HTMLElement | null {
   return host.querySelector<HTMLElement>('.counter-more');
 }
 
+/**
+ * 「+N」/「收起」开关（IR2-F-13）：展开后按钮留着、文案换成「收起」，再点回到 6 枚。此前展开后
+ * `hidden = 0` 按钮被判「无溢出」隐藏，本会话再也收不回（状态还跨局保留）。锁定态本就全显、点不到，
+ * 那时不出按钮。
+ */
 function syncCounterMore(
   host: HTMLElement,
   total: number,
@@ -1417,10 +1437,18 @@ function syncCounterMore(
   const btn = counterMoreBtn(host);
   if (!btn) return;
   const hidden = total - shown;
-  btn.classList.toggle('hidden', hidden <= 0);
-  if (hidden <= 0) return;
-  btn.textContent = `+${hidden}`;
-  setTip(btn, `+${hidden}`);
+  const collapsible =
+    hidden <= 0 &&
+    countersExpanded[key] &&
+    total > COUNTER_MAX_SHOWN &&
+    !liveState()?.settings.clickThroughLocked;
+  btn.classList.toggle('hidden', hidden <= 0 && !collapsible);
+  btn.classList.toggle('expanded', collapsible);
+  if (hidden <= 0 && !collapsible) return;
+  const label = collapsible ? t('overlay.countersCollapse') : `+${hidden}`;
+  btn.textContent = label;
+  setTip(btn, label);
+  btn.setAttribute('aria-expanded', String(collapsible));
   if (btn.dataset.bound === '1') return;
   btn.dataset.bound = '1';
   btn.addEventListener('click', (e) => {
@@ -1634,6 +1662,7 @@ const lastCounterItems: { deck: CounterBadgeItem[] | null; opp: CounterBadgeItem
 export function patchCounters(): { deck: boolean; opp: boolean } {
   const changed = { deck: false, opp: false };
   const lang = liveState()?.lang ?? '';
+  syncCountersExpandedForMatch();
   const patchHost = (
     hostId: 'deck-counters' | 'opp-counters',
     side: 'mine' | 'opp',

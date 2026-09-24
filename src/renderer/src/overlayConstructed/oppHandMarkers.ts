@@ -28,7 +28,9 @@ import {
   gameRound,
   handArcOffsetVh,
   handMarkersStageRect,
-  oppHandMarkerDensity,
+  oppHandMarkerCompact,
+  oppHandMarkerDrops,
+  oppHandMarkerFontPx,
   oppHandAged,
   oppHandKnown,
   oppHandMarkerName,
@@ -100,11 +102,14 @@ function chipTipRows(c: OppHandCardVM): [string, string][] {
 
 /**
  * 一枚标记胶囊。落位由调用方写（弧形表与 z 轴叠序都跟张数有关，逐张算不出来）。
- * `compact`：手牌拥挤时揭示牌不放卡名（D2-07），卡名仍在悬停提示的标题行里。
+ * `compact`：手牌拥挤时（D2-07 / IR2-F-02）揭示牌只留「回合 + 宝石」、身份未知的牌只留「回合 + 来源」；
+ * 卡名、预备、增益与揭示牌的来源角标都进悬停提示（{@link chipTipRows} 本来就逐项列着）。
+ * D2-07 只去了卡名，角标全留着——真实金标里被增益的已揭示牌胶囊仍有 109px 宽，把邻居整枚盖住。
  */
 function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
   const chip = document.createElement('div');
   chip.className = 'ohm-chip';
+  const known = oppHandKnown(c);
 
   // 入手回合：起手 / turn 未落地归调度期，其余是游戏回合数
   const turn = oppHandMarkerTurn(c);
@@ -117,14 +122,14 @@ function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
   chip.append(turnEl);
 
   const src = sourceIcon(c);
-  if (src) {
+  if (src && !(compact && known)) {
     const badge = document.createElement('span');
     badge.className = 'ohm-src';
     badge.append(icon(src));
     chip.append(badge);
   }
   // 已预备（下回合减费）：与来源角标同款的单色小图标，图标与对手面板行 / 图例同源（IR-F-16）
-  if (c.prepared) {
+  if (c.prepared && !compact) {
     const prep = document.createElement('span');
     prep.className = 'ohm-src ohm-prep';
     prep.append(icon(OPP_HAND_PREPARED_ICON));
@@ -133,7 +138,7 @@ function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
 
   // 身份已知：费用宝石 + 卡名缩写。这是标记层唯一「能直接改打法」的一格；
   // 手牌拥挤时只留宝石（D2-07：带卡名的胶囊比相邻手牌间距宽几倍，会把邻居整枚盖住）
-  if (oppHandKnown(c)) {
+  if (known) {
     chip.classList.add('known');
     const gem = document.createElement('span');
     gem.className = 'ohm-gem';
@@ -147,7 +152,7 @@ function buildMarkerChip(c: OppHandCardVM, compact: boolean): HTMLElement {
     }
   }
 
-  if (c.buffs?.length) {
+  if (c.buffs?.length && !compact) {
     const buff = document.createElement('span');
     buff.className = 'ohm-buff';
     buff.append(icon('i-buff'));
@@ -208,6 +213,77 @@ export function hideOppHandMarkers(): void {
   hideStage(document.getElementById(STAGE_ID));
 }
 
+/** 字符宽（em）：CJK 全宽按 1em，其余按 0.6em（胶囊字重 600、等宽数字） */
+function textEm(text: string): number {
+  let em = 0;
+  for (const ch of text) em += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? 1 : 0.6;
+  return em;
+}
+
+/** 胶囊里的图标（`.ic`）是 16px 定宽，不随胶囊字号缩放（tokens.css `.ic`） */
+const OHM_ICON_PX = 16;
+
+/**
+ * 胶囊的布局尺寸（像素，未乘 `--ohm-scale`）。浏览器里直接量 offsetWidth / offsetHeight；量不到时
+ * （窗口还没排版、happy-dom）按 overlay.css 的盒模型估：左右内距 0.4em×2、上下 0.16em×2、1px 边，
+ * 各格间距 0.25em，宝石至少 1.35em 见方，图标 16px，文字按字符估，整枚不超过 max-width 14em。
+ */
+function chipLayoutSize(chip: HTMLElement, fontPx: number): { w: number; h: number } {
+  const measuredW = chip.offsetWidth;
+  const measuredH = chip.offsetHeight;
+  if (measuredW > 0 && measuredH > 0) return { w: measuredW, h: measuredH };
+  let w = 0.8 * fontPx + 2;
+  let content = fontPx;
+  const parts = [...chip.children] as HTMLElement[];
+  parts.forEach((el, i) => {
+    if (i > 0) w += 0.25 * fontPx;
+    const text = el.textContent ?? '';
+    if (el.classList.contains('ohm-gem')) {
+      w += Math.max(1.35 * fontPx, (textEm(text) + 0.4) * fontPx);
+      content = Math.max(content, 1.35 * fontPx);
+    } else if (el.classList.contains('ohm-src')) {
+      w += OHM_ICON_PX;
+      content = Math.max(content, OHM_ICON_PX);
+    } else if (el.classList.contains('ohm-buff')) {
+      w += OHM_ICON_PX + 0.12 * fontPx + textEm(text) * fontPx;
+      content = Math.max(content, OHM_ICON_PX);
+    } else {
+      w += textEm(text) * fontPx;
+    }
+  });
+  return { w: Math.min(w, 14 * fontPx + 2), h: content + 0.32 * fontPx + 2 };
+}
+
+/**
+ * 拥挤态错排（IR2-F-02）：量每枚胶囊、换算成屏上矩形（胶囊以中心为原点乘 `--ohm-scale`），交给
+ * shared 的 {@link oppHandMarkerDrops} 按几何排；结果写成 margin-top 像素——`transform` 那两条是
+ * [LOCK]（P2-23），margin 平移的是布局盒，屏上正好下移同样的像素。只在胶囊重建时跑一次（指纹早退）。
+ */
+function layoutChipRows(
+  chips: readonly HTMLElement[],
+  n: number,
+  fontScale: number,
+  userScale: number,
+): void {
+  if (!chips.length) return;
+  const vh = Math.max(1, innerHeight) / 100;
+  const scale = Number.isFinite(userScale) && userScale > 0 ? userScale : 1;
+  const fontPx = oppHandMarkerFontPx(innerHeight, fontScale, scale);
+  const boxes = chips.map((chip, i) => {
+    const { leftVh, topVh } = handArcOffsetVh(n, i);
+    const { w, h } = chipLayoutSize(chip, fontPx);
+    return { cx: leftVh * vh, top: topVh * vh + (h * (1 - scale)) / 2, w: w * scale, h: h * scale };
+  });
+  const rowStep = Math.max(...boxes.map((b) => b.h)) + 2;
+  const drops = oppHandMarkerDrops(boxes, rowStep);
+  chips.forEach((chip, i) => {
+    const d = drops[i] ?? 0;
+    chip.dataset.drop = String(d);
+    chip.classList.toggle('lower', d > 0);
+    chip.style.marginTop = d > 0 ? `${Math.round(d * rowStep)}px` : '';
+  });
+}
+
 /**
  * 每帧渲染一次。
  * @returns 本帧是否重建了胶囊 DOM（调用方据此决定要不要 reconcile 卡图弹层）
@@ -233,8 +309,8 @@ export function renderOppHandMarkers(): boolean {
 
   // 跟窗快照缺省时悬浮层是按显示器铺满的，vh 坐标系与炉石客户区对不上，必须拖一次
   const tracked = !!state.hs.hsWindow;
-  const fp = contentFp(
-    oppHandMarkersFpSlice({
+  const fp = contentFp({
+    slice: oppHandMarkersFpSlice({
       lang: state.lang,
       hand,
       inGame: state.game.inGame,
@@ -246,7 +322,10 @@ export function renderOppHandMarkers(): boolean {
       },
       hsWindowTracked: tracked,
     }),
-  );
+    // 错排按胶囊屏上尺寸算（IR2-F-02）：客户区高与字号倍率一变，胶囊宽高跟着变，要重排
+    innerH: innerHeight,
+    fontScale: s.overlayFontScale ?? 1,
+  });
 
   stage.classList.remove('hidden');
   stage.setAttribute('aria-hidden', 'false');
@@ -260,12 +339,11 @@ export function renderOppHandMarkers(): boolean {
   const chips = document.getElementById(CHIPS_ID) ?? stage;
   chips.innerHTML = '';
   const n = hand.length;
+  const compact = oppHandMarkerCompact(n);
+  const built: HTMLElement[] = [];
   hand.forEach((c, i) => {
     // 排位按数组下标（已按 ZONE_POSITION 排好）：pos 可能缺省或不连续，直接当索引会错位
-    const { compact, lower } = oppHandMarkerDensity(n, i);
     const chip = buildMarkerChip(c, compact);
-    // 拥挤态错层（D2-07）：下移量随胶囊字号与 --ohm-scale 走，写在 CSS（.ohm-chip.lower）
-    if (lower) chip.classList.add('lower');
     const { leftVh, topVh } = handArcOffsetVh(n, i);
     chip.style.left = `calc(50% + ${leftVh}vh)`;
     chip.style.top = `${topVh}vh`;
@@ -273,7 +351,9 @@ export function renderOppHandMarkers(): boolean {
     // 内联声明压过任何选择器，`.ohm-chip:hover` 的抬层就再也生效不了（CSS 侧同注）
     chip.style.setProperty('--ohm-z', String(1 + Math.min(i, n - 1 - i)));
     chips.append(chip);
+    built.push(chip);
   });
+  layoutChipRows(built, n, s.overlayFontScale ?? 1, s.overlayScale);
 
   const handle = document.getElementById(HANDLE_ID);
   if (handle) {
