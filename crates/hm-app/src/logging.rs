@@ -130,7 +130,7 @@ pub fn redact_log_text(text: &str) -> String {
             }
         }
         // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
-        // 密码里含 `/`、`?`、`#` 时 userinfo 延伸到记号内最后一个 `@`（IR-D-18）
+        // 密码里含 `/`、`?`、`#`、`@` 时 userinfo 的边界按 `url_userinfo_at` 的三级判据定（IR-D-18 / -r1）
         if bytes[i] == b':' && text[i..].starts_with("://") {
             let auth = i + 3;
             let limit = auth + span(bytes, auth, is_url_token_byte);
@@ -171,34 +171,78 @@ fn is_url_token_byte(b: u8) -> bool {
 /// URL 里 userinfo 结尾那个 `@` 的字节下标（E1-09 / IR-D-18）；没有 userinfo 返回 `None`。
 ///
 /// `auth` 是 `://` 之后（或无 scheme 时整串开头）的下标，`limit` 是这个 URL 记号的边界
-/// （设置值取第一个空白，日志取 [`is_url_token_byte`] 的截止处）。两级判据：
+/// （设置值取第一个空白，日志取 [`is_url_token_byte`] 的截止处）。下面的 authority 指记号里
+/// 第一个 `/`、`?`、`#` 之前的部分。三级判据（写入剥离、诊断包打码、日志脱敏三道共用）：
 ///
-/// 1. authority（到第一个 `/`、`?`、`#` 为止）里有 `@` → 取其中最后一个（E1-09 原口径）；
-/// 2. 否则，若 authority 形如 `user:xxx`、`xxx` 不是纯数字端口、且其后还有 `/?#`——这是密码里
-///    含 `/?#` 的形态（`http://bob:p#ss@h:1`），userinfo 延伸到记号内最后一个 `@`。
-///    `host:8080/path?a=b@c`（端口后面是路径）与 `[::1]:4455/…` 不算，原样保留。
+/// 1. authority 里有 `@` → 取其中最后一个（E1-09 原口径）。例外（IR-D-18-r1）：authority 里
+///    `@` 之后不是 `host:port`、记号后段还有 `@`、且最后一个 `@` 之后是 `host:port`——密码里的
+///    `@` 出现在 `/?#` 之前（`bob:p@ss#x@h:1`），延伸到最后一个 `@`。authority 里已是完整的
+///    `host:port` 时不延伸（`u:pw@host:8080/a@b:1` 的路径里的 `@` 不是 userinfo）。
+/// 2. authority 里没有 `@`、但它不可能是主机：用户名为空（`:p#ss@h:1`），或冒号后不是纯数字
+///    端口（`bob:p#ss@h:1`）——密码里含 `/?#`，取记号内最后一个 `@`（IR-D-18）。
+/// 3. authority 形如 `host:port` 或 `host` → 与 `host:8080/path?a=b@c`、`https://host/p@th` 同形，
+///    只有最后一个 `@` 之后是带显式端口的 `host:port` 才算 userinfo（纯数字密码 `bob:1234/x@h:1`、
+///    只有用户名的 `tok#en@h:1`，IR-D-18-r1）。`[` 开头的 IPv6 字面量主机不延伸（`[::1]:4455/x@y`）。
 ///
-/// 旧实现只有第 1 级：明文密码里一旦含 `/?#`，找不到 userinfo，写入剥离、诊断包打码、
-/// 日志脱敏三道防线全部原样放过。
+/// 有意放过的残留：第 3 级里最后一个 `@` 之后不带端口的形态，如 `http://bob:1234/x@h`（纯数字
+/// 密码）、`http://tok/en@h`（只有用户名）。它们与 E1-09 的保留用例 `http://proxy.lan:8080/path?a=b@c`、
+/// `https://host/p@th` 逐字节同形（`名字:数字/…@名字`、`名字/…@名字`），只看记号本身的判据分不开；
+/// 代理 / OBS 地址几乎都带端口，判据以「`@` 之后有没有显式端口」为界。
 #[must_use]
 pub fn url_userinfo_at(text: &str, auth: usize, limit: usize) -> Option<usize> {
     let token = text.get(auth..limit)?;
+    let last_at = token.rfind('@')?;
     let authority_end = token.find(['/', '?', '#']).unwrap_or(token.len());
     let authority = &token[..authority_end];
+    let tail_is_host_port = starts_with_host_port(&token[last_at + 1..]);
     if let Some(at) = authority.rfind('@') {
-        return Some(auth + at);
+        let extend =
+            last_at > at && tail_is_host_port && !starts_with_host_port(&authority[at + 1..]);
+        return Some(auth + if extend { last_at } else { at });
     }
-    if authority_end == token.len() {
-        return None; // 整个记号就是 authority，里面没有 `@`
+    if authority.starts_with('[') {
+        return None; // IPv6 字面量主机：`@` 在路径 / 查询里
     }
-    let (user, rest) = authority.split_once(':')?;
-    if user.is_empty() || user.starts_with('[') {
-        return None;
+    match authority.split_once(':') {
+        Some((user, port))
+            if user.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            Some(auth + last_at)
+        }
+        _ => tail_is_host_port.then_some(auth + last_at),
     }
-    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
-        return None; // `host:port/…`：端口后面是路径，不是密码
+}
+
+/// `s` 是否以带显式端口的 `host:port` 开头（IR-D-18-r1）：主机名（或 `[IPv6]`）、冒号、1–5 位
+/// 数字，其后是结尾、非主机名字节（`/`、`?`、`#`、`,`、`)` 等），或句末的一个 `.`。
+fn starts_with_host_port(s: &str) -> bool {
+    let b = s.as_bytes();
+    let host_len = if b.first() == Some(&b'[') {
+        match b.iter().position(|&c| c == b']') {
+            Some(i) => i + 1,
+            None => return false,
+        }
+    } else {
+        b.iter().take_while(|&&c| is_host_byte(c)).count()
+    };
+    if host_len == 0 || b.get(host_len) != Some(&b':') {
+        return false;
     }
-    token.rfind('@').map(|at| auth + at)
+    let port = &b[host_len + 1..];
+    let digits = port.iter().take_while(|c| c.is_ascii_digit()).count();
+    if !(1..=5).contains(&digits) {
+        return false;
+    }
+    match &port[digits..] {
+        [] => true,
+        [b'.', rest @ ..] => rest.first().is_none_or(|&c| !is_host_byte(c)),
+        [c, ..] => !is_host_byte(*c),
+    }
+}
+
+/// 主机名里可能出现的字节：字母数字、`-._~`、百分号编码，以及国际化域名的非 ASCII 字节。
+fn is_host_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%') || b >= 0x80
 }
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。

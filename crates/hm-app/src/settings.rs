@@ -785,9 +785,9 @@ pub fn redact_settings(mut s: Value) -> Value {
 /// URL 里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
 /// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
 ///
-/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18）：记号到第一个空白为止，
-/// 密码里含 `/`、`?`、`#` 时 userinfo 延伸到最后一个 `@`——旧实现在第一个 `/?#` 处截 authority，
-/// `http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
+/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18 / IR-D-18-r1）：记号到第一个
+/// 空白为止，密码里含 `/`、`?`、`#`、`@` 时按它的三级判据延伸到真正的 userinfo 结尾——旧实现在第一个
+/// `/?#` 处截 authority，`http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
 fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
     let start = url.find("://").map_or(0, |p| p + 3);
     let limit = url[start..]
