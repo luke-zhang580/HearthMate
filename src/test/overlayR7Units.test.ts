@@ -310,14 +310,30 @@ test('IR2-F-10 / F-23：解锁态工具条 / 拉伸把手常显、回合计时�
     html.dataset.locked = 'false';
     assert.equal(usedValue(unlock, 'display', env), 'inline-flex', '解锁态没有开锁角标');
     assert.equal(usedValue(lock, 'display', env), 'none');
-    html.dataset.locked = 'true';
-    assert.equal(usedValue(unlock, 'display', env), 'none', '锁定态不该挂开锁角标');
-    assert.equal(usedValue(lock, 'display', env), 'inline-flex');
     // 三块面板标题行都有开锁角标，说明文案两种语言都在
     for (const id of ['deck-title', 'opp-title', 'bg-title']) {
       const row = q(doc, `#${id}`).parentElement;
       assert.ok(row?.querySelector('.unlock-badge[data-i18n-tip="overlay.unlockedTip"]'), id);
     }
+  });
+  // 锁定态另起一份文档来测（而不是复用上面那份改 data-locked）：happy-dom 的
+  // Element.matches() 按 (元素, 选择器字符串) 缓存匹配结果，只在结构变动（appendChild /
+  // removeChild）时清缓存，`html.dataset.locked = …` 这类纯属性改写不会使其失效
+  // （happy-dom 20.14.5 `nodes/element/Element.ts` 的 `onSetAttribute` 只报告 MutationRecord，
+  // 不调用 `Node.ts` 的 `[PropertySymbol.clearCache]`）。上面那份文档已经在 locked='false' 时对
+  // `unlock`/`lock` 两个元素求过 `html[data-locked=…] …` 的匹配并缓存；若接着在同一文档里把
+  // data-locked 改成 'true' 再问一次，两个元素都会读到解锁态缓存下的陈旧匹配结果——`.unlock-badge`
+  // 命中 `html[data-locked='false']` 被缓存成「真」，锁定后 usedValue 仍报 'inline-flex'（本条目
+  // 复现的正是这个假红：CSS 本身在 overlay.css:2494-2503 是对的，`.unlock-badge` 默认
+  // `display:none`，只有 `html[data-locked='false']` 才覆写为 `inline-flex`，没有任何规则让锁定态
+  // 命中）。全新文档没有这份陈旧缓存，能拿到真实计算结果。
+  await cascade((doc, env) => {
+    const html = doc.documentElement as unknown as HTMLElement;
+    html.dataset.locked = 'true';
+    const unlock = q(doc, '#deck-panel .unlock-badge');
+    const lock = q(doc, '#deck-panel .lock-badge');
+    assert.equal(usedValue(unlock, 'display', env), 'none', '锁定态不该挂开锁角标');
+    assert.equal(usedValue(lock, 'display', env), 'inline-flex');
   });
   const zh = locale('zh-CN');
   const en = locale('en-US');
