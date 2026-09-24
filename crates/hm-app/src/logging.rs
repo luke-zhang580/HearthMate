@@ -893,6 +893,10 @@ pub fn init_logging_once(dir: Option<PathBuf>) -> Option<LogHandle> {
 /// 崩溃兜底（TS `main.ts` 的 `uncaughtException` / `unhandledRejection` 续命分支）：
 /// panic 落盘后**不**中止进程——Electron 版是抓住异常继续跑的，而 `panic = "unwind"`
 /// 下单条 Tauri 命令 panic 只该废掉那条命令。
+///
+/// hook 本身只负责落盘；「不中止」靠各入口自己接住：命令线程（`ipc::blocking`）与常驻循环
+/// （[`crate::supervise`]）本来隔离，事件循环主线程上的回调经 [`crate::supervise::guard_main`]
+/// （IR2-J-10：此前主线程回调的 panic 会被 tao 攒到事件循环退出时 `resume_unwind`，进程退出）。
 pub fn install_panic_hook(handle: Option<LogHandle>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

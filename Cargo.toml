@@ -98,6 +98,9 @@ opt-level = 2
 # 注意：工作区成员 manifest 里的 [profile.*] 会被 cargo 忽略，只有本表生效。
 # 原 sidecar-rs 的 `panic = "abort"` **刻意没有搬过来**：Tauri 命令里的 panic 若直接 abort
 # 会整个应用崩掉，而 Electron 版是抓住异常继续跑的；侧车 exe 因此略大几十 KB，可接受。
+# 「续命」的范围：命令线程与常驻循环本来就隔离；事件循环主线程上的回调（托盘 / 热键 / 窗口事件 /
+# RunEvent）由 `hm_app::supervise::guard_main` 接住（IR2-J-10）——tao 会把主线程回调的 panic
+# 攒到事件循环退出时 resume_unwind，不接住就是整个进程退出。
 [profile.release]
 opt-level = "z"
 lto = true

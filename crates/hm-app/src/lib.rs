@@ -176,7 +176,7 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）
-            windows::show_main_window(app);
+            supervise::guard_main("单实例回调", || windows::show_main_window(app));
         }));
     }
 
@@ -208,7 +208,13 @@ pub fn run() {
                 dispatch(invoke)
             }
         })
-        .on_menu_event(|app, event| tray::on_menu_event(app, event.id().as_ref()))
+        // 事件循环主线程上的入口一律经 guard_main 兜住 panic（IR2-J-10：tao 会把回调 panic 攒到
+        // 事件循环退出时 resume_unwind，整个进程随之退出）
+        .on_menu_event(|app, event| {
+            supervise::guard_main("托盘菜单", || {
+                tray::on_menu_event(app, event.id().as_ref())
+            });
+        })
         .setup(move |tauri_app| {
             app::boot(&tauri_app.handle().clone(), smoke);
             if smoke {
@@ -230,10 +236,16 @@ pub fn run() {
     };
     tauri_app.run(move |app, event| match event {
         // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
-        tauri::RunEvent::Ready => app::boot_runtime(app),
-        tauri::RunEvent::ExitRequested { code, api, .. } => app::on_exit_requested(app, code, &api),
+        tauri::RunEvent::Ready => {
+            supervise::guard_main("RunEvent::Ready", || app::boot_runtime(app));
+        }
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            supervise::guard_main("RunEvent::ExitRequested", || {
+                app::on_exit_requested(app, code, &api);
+            });
+        }
         tauri::RunEvent::Exit => {
-            app::shutdown(app);
+            supervise::guard_main("RunEvent::Exit", || app::shutdown(app));
             // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果
             if let Some((dir, parent)) = &smoke_user_data {
                 if !smoke::remove_smoke_user_data_dir(dir, parent) {
@@ -437,6 +449,45 @@ mod tests {
         assert!(
             blocks >= 7,
             "夹具：应扫到 hm-app 的全部 unsafe 块（实际 {blocks}）"
+        );
+    }
+
+    /// IR2-J-10 接线守卫：事件循环主线程上的入口（托盘菜单 / 托盘图标、全局热键、窗口事件、
+    /// `RunEvent` 各分支、单实例回调）一律经 `supervise::guard_main` 进入。MockRuntime 不派发这些
+    /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。
+    #[test]
+    fn main_thread_entry_points_are_guarded() {
+        let lib = include_str!("lib.rs");
+        for entry in [
+            "supervise::guard_main(\"单实例回调\"",
+            "supervise::guard_main(\"托盘菜单\"",
+            "supervise::guard_main(\"RunEvent::Ready\"",
+            "supervise::guard_main(\"RunEvent::ExitRequested\"",
+            "supervise::guard_main(\"RunEvent::Exit\"",
+        ] {
+            assert!(lib.contains(entry), "lib.rs 缺主线程入口守卫：{entry}");
+        }
+        let windows = include_str!("windows.rs");
+        let prod = windows
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(windows);
+        let head = "on_window_event(move |event| {";
+        let closures: Vec<&str> = prod.split(head).skip(1).collect();
+        assert!(
+            closures.len() >= 2,
+            "夹具：主窗与悬浮层 / 面板各一个窗口事件闭包"
+        );
+        for body in closures {
+            assert!(
+                body.trim_start()
+                    .starts_with("crate::supervise::guard_main("),
+                "窗口事件闭包没有经 guard_main 进入"
+            );
+        }
+        assert!(
+            !prod.contains("on_window_event(move |event| match"),
+            "还有未经 guard_main 的窗口事件闭包"
         );
     }
 

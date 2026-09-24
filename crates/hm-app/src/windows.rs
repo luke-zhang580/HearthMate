@@ -371,35 +371,38 @@ pub fn attach_main_window(app: &AppHandle) {
         return;
     };
     let handle = app.clone();
-    win.on_window_event(move |event| match event {
-        tauri::WindowEvent::CloseRequested { api, .. } => {
-            let Some(ctx) = handle.try_state::<AppContext>() else {
-                return;
-            };
-            let hide = ctx.with(|c| {
-                crate::policy::main_window_close_should_hide(
-                    c.is_quitting,
-                    c.settings.flag("minimizeToTray"),
-                    c.tray_present,
-                )
-            });
-            if hide {
-                api.prevent_close();
-                if let Some(w) = main_window(&handle) {
-                    let _ = w.hide();
+    // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
+    win.on_window_event(move |event| {
+        crate::supervise::guard_main("主窗窗口事件", || match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                let hide = ctx.with(|c| {
+                    crate::policy::main_window_close_should_hide(
+                        c.is_quitting,
+                        c.settings.flag("minimizeToTray"),
+                        c.tray_present,
+                    )
+                });
+                if hide {
+                    api.prevent_close();
+                    if let Some(w) = main_window(&handle) {
+                        let _ = w.hide();
+                    }
+                    crate::clipboard::sync_clipboard_watch(&handle);
                 }
-                crate::clipboard::sync_clipboard_watch(&handle);
             }
-        }
-        // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
-        // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
-        tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
-        tauri::WindowEvent::Focused(true) => {
-            if let Err(e) = set_main_taskbar_flashing(&handle, false) {
-                tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+            // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
+            // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
+            tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
+            tauri::WindowEvent::Focused(true) => {
+                if let Err(e) = set_main_taskbar_flashing(&handle, false) {
+                    tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+                }
             }
-        }
-        _ => {}
+            _ => {}
+        });
     });
 }
 
@@ -604,58 +607,61 @@ const fn close_request_plan(panel: Option<ExtraPanel>) -> CloseRequestPlan {
 fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Option<ExtraPanel>) {
     let handle = app.clone();
     let label = win.label().to_string();
-    win.on_window_event(move |event| match event {
-        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-            if let Some(p) = panel {
-                schedule_save_bounds(&handle, p);
-            } else {
+    // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
+    win.on_window_event(move |event| {
+        crate::supervise::guard_main("悬浮层 / 面板窗口事件", || match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                if let Some(p) = panel {
+                    schedule_save_bounds(&handle, p);
+                } else {
+                    note_overlay_geometry_event(&handle, event);
+                }
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
                 note_overlay_geometry_event(&handle, event);
             }
-        }
-        tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
-            note_overlay_geometry_event(&handle, event);
-        }
-        tauri::WindowEvent::CloseRequested { api, .. } => match close_request_plan(panel) {
-            // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
-            // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
-            CloseRequestPlan::Prevent => api.prevent_close(),
-            CloseRequestPlan::UserClose(p) => {
-                // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
+            tauri::WindowEvent::CloseRequested { api, .. } => match close_request_plan(panel) {
+                // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
+                // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
+                CloseRequestPlan::Prevent => api.prevent_close(),
+                CloseRequestPlan::UserClose(p) => {
+                    // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
+                    if let Some(ctx) = handle.try_state::<AppContext>() {
+                        ctx.recovery()
+                            .note_user_close(crate::policy::LostWindow::Panel(p));
+                    }
+                    // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
+                    // 在途的防抖定时器随之作废这一轮
+                    BOUNDS_SAVE.cancel(p);
+                    save_panel_bounds_now(&handle, p);
+                }
+            },
+            tauri::WindowEvent::Destroyed => {
                 if let Some(ctx) = handle.try_state::<AppContext>() {
-                    ctx.recovery()
-                        .note_user_close(crate::policy::LostWindow::Panel(p));
+                    // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
+                    ctx.set_own_overlay_hwnd(&label, None);
+                    if panel.is_none() {
+                        ctx.update_overlay_geom(|g| *g = None);
+                    }
+                    // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
+                    if crate::app::note_extra_deck_window(&ctx, &label, false) {
+                        crate::app::broadcast(&handle);
+                    }
                 }
-                // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
-                // 在途的防抖定时器随之作废这一轮
-                BOUNDS_SAVE.cancel(p);
-                save_panel_bounds_now(&handle, p);
+                // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
+                // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。
+                // 悬浮层另有 overlay::update_overlay_visibility 的「该显示却没有窗口」兜底，
+                // 走的是同一道闸门。
+                match panel {
+                    None => {
+                        let show = crate::overlay::overlay_should_show(&handle);
+                        crate::overlay::request_overlay_rebuild(&handle, show);
+                    }
+                    Some(p) => request_panel_rebuild(&handle, p),
+                }
             }
-        },
-        tauri::WindowEvent::Destroyed => {
-            if let Some(ctx) = handle.try_state::<AppContext>() {
-                // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
-                ctx.set_own_overlay_hwnd(&label, None);
-                if panel.is_none() {
-                    ctx.update_overlay_geom(|g| *g = None);
-                }
-                // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
-                if crate::app::note_extra_deck_window(&ctx, &label, false) {
-                    crate::app::broadcast(&handle);
-                }
-            }
-            // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
-            // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。
-            // 悬浮层另有 overlay::update_overlay_visibility 的「该显示却没有窗口」兜底，
-            // 走的是同一道闸门。
-            match panel {
-                None => {
-                    let show = crate::overlay::overlay_should_show(&handle);
-                    crate::overlay::request_overlay_rebuild(&handle, show);
-                }
-                Some(p) => request_panel_rebuild(&handle, p),
-            }
-        }
-        _ => {}
+            _ => {}
+        });
     });
 }
 
