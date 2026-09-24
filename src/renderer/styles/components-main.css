@@ -1189,6 +1189,11 @@ tr.match-row:focus-visible > td:last-child {
 .setting-row.dep {
   padding-left: 16px;
 }
+/* 依赖未开启的行（IR2-E-04）：此前整行 opacity .45，行里的「启用前须知」说明（OBS 在哪开 WebSocket、
+   Twitch 令牌怎么取）跟着降到 1.87（浅）/ 2.0（深），行名 2.74——用户在打开总开关前读不清怎么配。
+   现在只有控件本身弱化（input / select / .btn / 开关 / 滑杆各自的 :disabled 规则，syncDepDisabled 置
+   disabled；WCAG 1.4.3 的「非活动组件」例外只覆盖控件）；行名、数值、键值行降到三级字（≥4.5，
+   高于压暗行 3:1 的下限，仍比正常行淡一档），说明段（.hnt 本就是三级字）不再额外压暗。 */
 .settings-fold:has(#set-obs-enabled:not(:checked)) .dep-obs,
 .settings-fold:has(#set-twitch:not(:checked)) .dep-twitch,
 .settings-fold:has(#set-http-overlay:not(:checked)) .dep-http,
@@ -1197,8 +1202,13 @@ tr.match-row:focus-visible > td:last-child {
 .settings-fold:has(#set-streamer-mode:not(:checked)) .dep-streamer,
 #tab-settings:has(#set-overlay:not(:checked)) .dep-overlay,   /* 跨三个折叠组 → 页级作用域（§5.7） */
 .dep.off {
-  opacity: 0.45;
   pointer-events: none;
+}
+.dep.off .lbl,
+.dep.off .val,
+.dep.off > .k,
+.dep.off > .v {
+  color: var(--hm-text-3);
 }
 .deeplink-hit {
   animation: hm-deeplink 1200ms ease-out;

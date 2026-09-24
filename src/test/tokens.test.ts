@@ -487,6 +487,50 @@ test('IR2-E-10：四种稀有度宝石渐变的两端色标对白色费用数字
     assert.ok(wcag('#ffffff', old) < 4.5, `${old} 压白字本应 <4.5`);
 });
 
+test('IR2-E-04：依赖未开启的设置行不再整行 opacity，行名 / 数值 / 键值降到三级字（≥4.5，高于压暗行 3:1 下限），说明段不再额外压暗', () => {
+  const COMP = 'src/renderer/styles/components-main.css';
+  const comp = read(COMP);
+  const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '');
+  // 压暗规则：选择器组以 `.dep.off {` 收尾（前面是 :has() 的无 JS 兜底）
+  const at = comp.indexOf('\n.dep.off {');
+  assert.ok(at > 0, `${COMP} 缺 .dep.off 规则`);
+  const body = strip(comp.slice(at, comp.indexOf('}', at)));
+  assert.match(body, /pointer-events:\s*none/, '依赖行仍要挡住指针');
+  assert.doesNotMatch(
+    body,
+    /opacity/,
+    '整行 opacity 回来了：说明段又会降到 1.87 / 2.0（IR2-E-04）',
+  );
+  // 行内文字降一档：行名 / 滑杆数值 / 键值行（浏览器源地址）
+  const dim = ruleBody(comp, '.dep.off .lbl,', '压暗行文字');
+  assert.match(dim, /color:\s*var\(--hm-text-3\)/);
+  const sel = comp.slice(
+    comp.indexOf('.dep.off .lbl,'),
+    comp.indexOf('{', comp.indexOf('.dep.off .lbl,')),
+  );
+  for (const part of ['.dep.off .lbl', '.dep.off .val', '.dep.off > .k', '.dep.off > .v'])
+    assert.ok(sel.includes(part), `压暗行文字规则缺 ${part}`);
+  // 说明段本就是三级字，不得在压暗行里再被 opacity / 更淡的颜色压一次
+  assert.match(ruleBody(comp, '.setting-row .hnt {', '.hnt'), /color:\s*var\(--hm-text-3\)/);
+  assert.doesNotMatch(strip(comp), /\.dep\.off[^{]*\.hnt[^{]*\{/, '压暗行不该再单独改 .hnt');
+
+  // 数值：三级字在卡片上两主题 ≥4.5（设置页整页在 .card 里）；修前整行 .45 的说明段确实 <3
+  const tokens = read(TOKENS);
+  const dark = ruleBody(tokens, ':root {', 'A 段');
+  const light = ruleBody(tokens, "html[data-base='light'] {", 'B 段');
+  for (const [label, map] of [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ] as const) {
+    const card = [resolveToken(map, '--hm-base'), resolveToken(map, '--hm-surface-1')];
+    const t3 = resolveToken(map, '--hm-text-3');
+    const r = layered(t3, card);
+    assert.ok(r >= 4.5, `${label} 压暗行三级字在卡片上 ${r.toFixed(2)} < 4.5`);
+    const old = layered([t3[0], t3[1], t3[2], t3[3] * 0.45], card);
+    assert.ok(old < 3, `${label} 修前整行 .45 的说明段本应 <3（实测 ${old.toFixed(2)}）`);
+  }
+});
+
 /* ───────── IR-E2-05-r1：非文本 UI 元素（WCAG 1.4.11 ≥3:1；实底圆点上的白字按文字 ≥4.5:1） ───────── */
 
 /**
