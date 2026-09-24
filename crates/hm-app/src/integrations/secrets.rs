@@ -53,7 +53,10 @@ pub const KEY_HTTP_OVERLAY_TOKEN: &str = "httpOverlayToken";
 /// 所有登记在册的密钥键（用于诊断导出时的「有 / 无」列举，绝不导出值）。
 pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_HTTP_OVERLAY_TOKEN];
 
-/// 凭据管理器里的服务名（Windows 凭据的 Target Name 前缀）。
+/// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
+/// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
+/// （IR2-J-17：旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子与
+/// `installerHardening.test.ts` 按这个形态核对。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
 /// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
@@ -125,7 +128,10 @@ fn secret_err(op: &'static str, detail: impl std::fmt::Display) -> IntegrationEr
 #[cfg(windows)]
 mod keyring_store {
     //! `keyring` 后端。Windows 上落在凭据管理器（Generic Credential，
-    //! Target Name = `HearthMate.<key>`）。
+    //! Target Name = `<key>.HearthMate`，见 [`super::KEYRING_SERVICE`]）。
+    //!
+    //! 这是 `keyring::Entry` 的**唯一**构造点（E1-10 / IR2-J-17）：设置那一侧的
+    //! `crate::settings::KeyringSecretStore` 也委托到这里。
 
     use super::{secret_err, IntegrationError, SecretStore, KEYRING_SERVICE};
 
