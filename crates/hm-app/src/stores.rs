@@ -3901,8 +3901,8 @@ impl Stores {
                 let spill_error = lock_or_recover(&self.queue).spill_error.clone();
                 let quality_ok = self.flush_quality().0;
                 // IR2-I-05：竞技场轮次档随清除前备份包一起留底（撤销时恢复轮次胜负），先落盘；
-                // 写不成（拒写 / 磁盘错误）不阻断清除，包里是盘上现有的那份
-                if !self.flush_arena() {
+                // 写不成不阻断清除，包里是盘上现有的那份（拒写是保护盘上原文件，不算失败，同 B4-10）
+                if !self.flush_arena() && !self.with_arena(|a| a.write_blocked()) {
                     tracing::warn!("[matches] 清除前竞技场轮次档落盘失败，备份包里是盘上的旧版");
                 }
                 Ok(clear_mod::PersistFlushView {
