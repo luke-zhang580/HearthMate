@@ -118,11 +118,16 @@ test('IR2-G-24：模式未定显示「自动（首局后确定）」且无警告
     assert.equal(wrap.querySelector('use[href="#i-warn-f"]'), null);
     assert.equal(text(wrap.querySelector('.arena-mode-label')), 'arena.mode.label');
     const select = wrap.querySelector('.arena-mode-select') as unknown as {
+      value: string;
       options: ArrayLike<{ textContent: string | null; value: string; selected: boolean }>;
     };
     assert.equal(select.options[0]!.value, '');
     assert.equal(select.options[0]!.textContent, 'arena.mode.auto');
-    assert.equal(select.options[0]!.selected, true);
+    // 门禁第 2 轮红在这里：占位项是在两个真实选项之后才 prepend 的——插入第一个真实选项时 <select>
+    // 还没有选中项，按 HTML selectedness 算法自动选中了「普通」，再插入预选的占位项就成了两个选中项、
+    // 留后一个，下拉显示「普通」。占位项改为最先插入（appArena.mkArenaDraftMeta）
+    assert.equal(select.options[0]!.selected, true, '「自动」占位项没被选中');
+    assert.equal(select.value, '', '下拉当前值不是「自动」');
     assert.equal(
       text(card.querySelector('.arena-picked')),
       'arena.picked',

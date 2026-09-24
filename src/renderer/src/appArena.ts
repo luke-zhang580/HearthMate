@@ -180,6 +180,20 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
   mode.dataset.focusKey = `arena:mode:${run.id}`;
   setTip(mode, t('arena.mode.choose'));
   mode.setAttribute('aria-label', t('arena.mode.choose'));
+  // 尚未确定时显示「自动（首局后确定）」：宿主在首局开打（或内存读到地下标记）时自动回写模式，
+  // 选秀期间参考数据先按普通竞技场统计回落（IR2-G-24）。此前这里是 warn 边 + 警告图标「选择本轮
+  // 模式」，把一个会自己确定的状态呈现成「待你处理的警告」。
+  // 占位项必须**先**插入：<select> 在「没有任何选中项」时插入第一个可选项会自动选中它（HTML
+  // selectedness 算法），之后再 prepend 一个预选的占位项就成了两个选中项、按规范留最后一个——
+  // 下拉显示的是「普通竞技场」而不是「自动」（门禁 r7UiBArena IR2-G-24 即此红）
+  if (!run.mode) {
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = t('arena.mode.auto');
+    ph.selected = true;
+    ph.disabled = true;
+    mode.append(ph);
+  }
   for (const [value, label] of [
     ['normal', t('arena.mode.normal')],
     ['underground', t('arena.mode.underground')],
@@ -189,17 +203,6 @@ function mkArenaDraftMeta(run: ArenaRunVM): HTMLElement {
     option.textContent = label;
     option.selected = (run.mode ?? '') === value;
     mode.append(option);
-  }
-  // 尚未确定时显示「自动（首局后确定）」：宿主在首局开打（或内存读到地下标记）时自动回写模式，
-  // 选秀期间参考数据先按普通竞技场统计回落（IR2-G-24）。此前这里是 warn 边 + 警告图标「选择本轮
-  // 模式」，把一个会自己确定的状态呈现成「待你处理的警告」
-  if (!run.mode) {
-    const ph = document.createElement('option');
-    ph.value = '';
-    ph.textContent = t('arena.mode.auto');
-    ph.selected = true;
-    ph.disabled = true;
-    mode.prepend(ph);
   }
   modeWrap.append(modeLab, mode);
   onAsync(mode, 'change', async () => {
