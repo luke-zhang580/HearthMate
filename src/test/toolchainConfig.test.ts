@@ -427,3 +427,42 @@ test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数�
   assert.match(settings, /hm_core::counters::sanitize_counter_modes\(Some\(value\)\)/);
   assert.match(settings, /SettingKind::CounterModes => counter_modes_setting_value\(value\)/);
 });
+
+/**
+ * IR2-A-04 / IR2-C-05：命令回包类型化的棘轮。仍返回 `Result<Value, ()>`（手拼 JSON、形状只在渲染层手写）的
+ * 命令只许减少；已改为具名回包类型（`IpcReply<T>` / `ArchetypeRefreshReply` 等，`hm_core::ipc`）的不许回退。
+ * 其余命令随 WASM 批 0（`hm-contract`）逐条类型化，每收一条就把下面的上限减一、名单加一。
+ */
+const UNTYPED_COMMANDS_MAX = 59;
+const TYPED_COMMANDS = ['get_archetype_matrix', 'get_deck_stats', 'refresh_archetypes'];
+
+test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {
+  const declared = Number(
+    /IPC_COMMANDS:\s*\[&str;\s*(\d+)\]/.exec(readText('crates/hm-app/src/ipc/commands.rs'))?.[1],
+  );
+  const dir = path.join(REPO_ROOT, 'crates', 'hm-app', 'src', 'ipc');
+  const untyped: string[] = [];
+  const typed: string[] = [];
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.rs'))) {
+    const src = fs.readFileSync(path.join(dir, file), 'utf8');
+    for (const m of src.matchAll(
+      /#\[tauri::command\]\s*pub async fn (\w+)\(([^)]*)\)\s*->\s*([^{]+?)\s*\{/g,
+    )) {
+      (m[3]!.replace(/\s+/g, '') === 'Result<Value,()>' ? untyped : typed).push(m[1]!);
+    }
+  }
+  assert.equal(untyped.length + typed.length, declared, '扫到的命令数与 IPC_COMMANDS 不一致');
+  for (const name of TYPED_COMMANDS) {
+    assert.ok(typed.includes(name), `${name} 的回包已类型化，不能退回 Result<Value, ()>`);
+  }
+  assert.ok(
+    untyped.length <= UNTYPED_COMMANDS_MAX,
+    `仍返回 Result<Value, ()> 的命令 ${untyped.length} 条，超过上限 ${UNTYPED_COMMANDS_MAX}：新命令请直接用具名回包类型`,
+  );
+  // renderer 的 types.d.ts 只手写宿主桥两张接口，IPC 载荷一律来自生成物（IR2-A-04 验收 ②）
+  const dts = readText('src/renderer/src/types.d.ts');
+  assert.deepEqual(
+    [...dts.matchAll(/^interface (\w+)/gm)].map((m) => m[1]),
+    ['MainApi', 'OverlayApi'],
+  );
+});

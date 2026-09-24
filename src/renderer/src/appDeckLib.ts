@@ -250,19 +250,8 @@ let deckLibCache: SavedDeck[] = [];
 let deckLibState: DeckLibLoadState = 'idle';
 /** 重载请求的序号 / 在途位（判定逻辑在 shared/deckLibReload，X-06） */
 const deckLibReloadCtl = newDeckLibReloadCtl();
-type DeckStatsVM = {
-  scope: 'active';
-  activeLimit: number;
-  listKey: string;
-  w: number;
-  l: number;
-  tied: number;
-  total: number;
-  rate: number;
-  byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
-  /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
-  byNameCount: number;
-};
+/** 一套卡组的战绩：Rust 契约 `DeckStats`（IR2-C-05 起由生成物给出，此前在这里手写形状） */
+type DeckStatsVM = DeckStatsReply['stats'];
 /**
  * 统计缓存的键：`卡组码\u0000卡组名`。
  * 统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计，光用卡组码当键会串味（U8）。

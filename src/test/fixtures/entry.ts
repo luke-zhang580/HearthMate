@@ -13,12 +13,13 @@ import * as path from 'node:path';
 import type {
   AppSettings,
   AppState,
+  ArchetypeMatrix,
   ArchiveSummaryReply,
   CardDetailVM,
   DeckAnalysis,
+  DeckStatsReply,
   MatchPageReply,
   MatchSummary,
-  MatchSummaryBucket,
   SavedDeck,
 } from '../../shared/contract/index.js';
 
@@ -137,27 +138,6 @@ export interface FakeBridge<Api> {
   argsOf(method: string): unknown[][];
 }
 
-/**
- * `get-deck-stats` 的回包（`crates/hm-app/src/ipc/cards.rs` 的 `get_deck_stats`：`{ ok, error, stats }`，
- * `stats` 是 `hm_data::matches::store::DeckStats`）。不是契约生成物，这里照 Rust 逐字段写。
- */
-interface DeckStatsReply {
-  ok: true;
-  error: null;
-  stats: {
-    scope: 'active';
-    activeLimit: number;
-    listKey: string;
-    w: number;
-    l: number;
-    tied: number;
-    total: number;
-    rate: number;
-    byOpp: Record<string, MatchSummaryBucket>;
-    byNameCount: number;
-  };
-}
-
 /** `backup-data` 的回包（`crates/hm-app/src/ipc/data.rs` 的 `run_backup_with`：成功 `{ ok, copied, path }`） */
 interface BackupReply {
   ok: boolean;
@@ -230,14 +210,15 @@ const DEFAULT_REPLIES: Record<string, () => unknown> = {
     }) satisfies DeckStatsReply,
   backupData: () => ({ ok: true, copied: [], path: '' }) satisfies BackupReply,
   // WP-4A：对阵矩阵是裸对象；刷新原型库缺省按「云统计关着」回
-  getArchetypeMatrix: () => ({
-    decks: [],
-    rows: [],
-    total: 0,
-    identified: 0,
-    backfilled: 0,
-    scope: 'active',
-  }),
+  getArchetypeMatrix: () =>
+    ({
+      decks: [],
+      rows: [],
+      total: 0,
+      identified: 0,
+      backfilled: 0,
+      scope: 'active',
+    }) satisfies ArchetypeMatrix,
   refreshArchetypes: () => ({ ok: false, error: 'cloudDisabled' }),
 };
 

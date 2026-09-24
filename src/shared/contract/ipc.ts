@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { MatchRecord, MatchSide, MatchSummaryBucket } from './records.js';
+import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -213,3 +213,290 @@ firstMonth?: string,
  * `months` 里最晚的月份；没有非战棋归档时缺省
  */
 lastMonth?: string, };
+
+export type ArchetypeOrigin = "none" | "bundled" | "user" | "refreshed";
+
+export type ArchetypeLibraryInfo = { origin: ArchetypeOrigin, 
+/**
+ * 原型条目数。
+ */
+count: number, 
+/**
+ * 标注的补丁号（如 `36.6`）。
+ */
+patch?: string, };
+
+export type ArchetypeMatrixDeck = { 
+/**
+ * 牌表指纹（解不出时是卡组码原文；没有卡组码时是 `name:<卡组名>`；都没有为空串）。
+ */
+key: string, 
+/**
+ * 最近一局用的卡组名。
+ */
+name?: string, 
+/**
+ * 我方职业（最近一局）。
+ */
+klass?: string, 
+/**
+ * 这套卡组在范围内的场次。
+ */
+games: number, 
+/**
+ * 「其他卡组」合并列。
+ */
+other?: boolean, };
+
+export type ArchetypeMatrixRow = { id: string, 
+/**
+ * 当前原型库里的名字；库里没有这个 id 时就是 id；未识别行为空串（界面给文案）。
+ */
+name: string, klass?: string, 
+/**
+ * 这一行合计。
+ */
+total: MatchSummaryBucket, 
+/**
+ * 与 `decks` 逐列对齐。
+ */
+cells: Array<MatchSummaryBucket>, 
+/**
+ * 其中离线回填的局数。
+ */
+backfilled: number, 
+/**
+ * 其中判定存疑的局数。
+ */
+ambiguous: number, };
+
+export type ArchetypeMatrix = { 
+/**
+ * 列：我的卡组。
+ */
+decks: Array<ArchetypeMatrixDeck>, 
+/**
+ * 行：对手原型（按场次降序，「未识别」在最后）。
+ */
+rows: Array<ArchetypeMatrixRow>, 
+/**
+ * 进入统计的构筑 PvP 对局数。
+ */
+total: number, 
+/**
+ * 其中判出了原型的。
+ */
+identified: number, 
+/**
+ * 其中原型来自离线回填的。
+ */
+backfilled: number, 
+/**
+ * 统计范围：`active` / `all`（含归档）。
+ */
+scope: string, 
+/**
+ * 当前原型库（界面写明来源与补丁号）。
+ */
+library?: ArchetypeLibraryInfo, };
+
+export type DraftSlice = { format: string, rank: string, time: string, };
+
+export type DraftAdditionCard = { id: string, name?: string, perGame: number, };
+
+export type DraftAddition = { id: string, cloudId: number, klass: string, name: string, coreCards: Array<DraftAdditionCard>, totalGames: number, winrate?: number, 
+/**
+ * 因与同职业已有原型重叠而去掉的核心卡；没有时缺省（原为「空数组不写出」的 `Vec`，
+ * IR2-C-05 改 `Option` 让生成物是 `droppedOverlap?: Array<string>`，线上字节不变）。
+ */
+droppedOverlap?: Array<string>, };
+
+export type DraftSkipReason = "detail" | "class" | "cores" | "invalid";
+
+export type DraftSkipped = { cloudId: number, name: string, totalGames: number, reason: DraftSkipReason, };
+
+export type StaleLocal = { id: string, nameEn?: string, };
+
+export type MissingLocal = { cloudId: number, name: string, totalGames: number, };
+
+export type UnknownCoreCard = { archetypeId: string, cardId: string, };
+
+export type ArchetypeDiffReport = { 
+/**
+ * 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇。
+ */
+likelyStale: Array<StaleLocal>, 
+/**
+ * 云端 top 中本地没有的原型——候选新增。
+ */
+missingLocally: Array<MissingLocal>, 
+/**
+ * 本地 `coreCards` 里 HSJSON 查不到的 id——多半是笔误或已轮换。
+ */
+unknownCoreCards: Array<UnknownCoreCard>, };
+
+export type ArchetypeRefreshReport = { 
+/**
+ * 恒 `true`（TS 生成字面量，渲染层按 `ok` 区分成功报告与失败信封）
+ */
+ok: true, 
+/**
+ * 候选库内容的摘要（确认时核对：界面看到的就是要写入的）。
+ */
+draftId: string, generatedAt: number, source: string, slice: DraftSlice, 
+/**
+ * 刷新前原型库标注的补丁号。
+ */
+basePatch?: string, 
+/**
+ * 上游当前构筑补丁号（写进候选库的 `patch`）。
+ */
+upstreamPatch?: string, 
+/**
+ * 刷新前的原型数。
+ */
+localCount: number, 
+/**
+ * 这次看了云端多少个原型。
+ */
+cloudCount: number, report: ArchetypeDiffReport, additions: Array<DraftAddition>, skipped: Array<DraftSkipped>, 
+/**
+ * 明细拉取失败的云端原型 id。
+ */
+detailFailures: Array<number>, };
+
+export type ArchetypeRefreshApplied = { 
+/**
+ * 恒 `true`
+ */
+ok: true, added: number, count: number, };
+
+export type ArchetypeRefreshReverted = { 
+/**
+ * 恒 `true`
+ */
+ok: true, origin: ArchetypeOrigin, };
+
+export type DeckStats = { 
+/**
+ * 始终基于活动集（`active`），不复用战绩页当前筛选。
+ */
+scope: string, 
+/**
+ * 活动集上限（前端据此解释 scope）。
+ */
+activeLimit: number, 
+/**
+ * 牌表指纹；解不出时回退卡组码原文。
+ */
+listKey: string, 
+/**
+ * 胜。
+ */
+w: number, 
+/**
+ * 负。
+ */
+l: number, 
+/**
+ * 平。
+ */
+tied: number, 
+/**
+ * 总场次。
+ */
+total: number, 
+/**
+ * 胜率（百分比整数）。
+ */
+rate: number, 
+/**
+ * 按对手职业分桶。
+ */
+byOpp: Record<string, MatchSummaryBucket>, 
+/**
+ * 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
+ */
+byNameCount: number, };
+
+export type DeckStatsReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * 恒 `null`（恒写出：渲染层按键存在判定）
+ */
+error: null, stats: DeckStats, };
+
+export type ArenaRefCard = { cardId: string, name: string, cost: number, klass: string, wr: number, pickRate?: number, 
+/**
+ * `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
+ */
+wrKind: string, 
+/**
+ * 当前 `wr` 对应的真实样本数。
+ */
+n: number, deckN?: number, drawnN?: number, offeredN: number, 
+/**
+ * 排序使用的 95% Wilson 下界（0–100）。
+ */
+wrLowerBound: number, };
+
+export type ArenaRunRow = { id: string, 
+/**
+ * Arena.log 派生的稳定键（宿主自用：轮次绑定；渲染层不读）
+ */
+runKey?: string, 
+/**
+ * 同一轮的其他稳定 ID（宿主自用）
+ */
+runKeyAliases?: Array<string>, startTs: number, heroCardId?: string, 
+/**
+ * 英雄卡名（卡库里查得到时）
+ */
+heroName?: string, 
+/**
+ * 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示）
+ */
+picks: Array<ArenaOfferCard>, 
+/**
+ * 权威牌集快照
+ */
+deck?: Array<ArenaDeckEntry>, 
+/**
+ * 地下竞技场重抽进行中
+ */
+redrafting?: boolean, 
+/**
+ * 本轮发生过重抽（宿主自用）
+ */
+redrafted?: boolean, 
+/**
+ * 本轮用过的开局卡组码（宿主自用：归轮）
+ */
+deckCodes?: Array<string>, mode?: ArenaMode, done?: boolean, wins: number, losses: number, 
+/**
+ * 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断
+ */
+format: ArenaMode, 
+/**
+ * 本地三选一投影套分均值；无评分缺省
+ */
+score?: number, 
+/**
+ * 实际使用的云统计模式；缺失表示没有可用统计表
+ */
+statsMode?: ArenaStatsMode, 
+/**
+ * 实际使用的统计表：`global` 全职业表或职业分表
+ */
+statsContext?: ArenaStatContext, 
+/**
+ * 进行中轮次的云端高胜率参考（职业 + 中立，按 wr 降序最多 30）
+ */
+refCards?: Array<ArenaRefCard>, 
+/**
+ * 当前三选一评分（仅进行中且内存读到候选）
+ */
+offer?: ArenaOfferVM, };

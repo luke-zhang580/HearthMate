@@ -438,3 +438,35 @@ fn store_flush_loop_is_supervised_and_never_awaits_the_cloud_round() {
         "构筑刷新要另起任务跑"
     );
 }
+
+/// IR2-C-05 / IR2-A-04：`get-arena-runs` 的行以契约类型 [`hm_core::ipc::ArenaRunRow`] 为准——
+/// 真实构建出的行（`build_arena_run_rows`：`ArenaRun` 各键 + 逐抓评分 + 宿主派生键）按该类型读回再
+/// 写出必须逐键相等。构建处新增 / 改名一个键而契约没跟（渲染层手写形状时 `statsContext` 就这样漂移过），
+/// 或类型不符，这里红。
+#[test]
+fn arena_rows_conform_to_contract() {
+    let (_dir, stores) = stores_with_run();
+    stores.with_arena(|a| {
+        a.add_pick("CS2_029", "Fireball", Some(hm_data::clock::system_now_ms()));
+        a.add_pick("CS2_213", "Kodo", Some(hm_data::clock::system_now_ms()));
+    });
+    stores.bump_arena_revision();
+    let payload = stores.arena_runs_payload(true);
+    let rows = payload.as_array().expect("轮次行是数组");
+    assert!(!rows.is_empty(), "夹具里应有一轮：{payload}");
+    for row in rows {
+        let typed: hm_core::ipc::ArenaRunRow = serde_json::from_value(row.clone())
+            .unwrap_or_else(|e| panic!("轮次行读不回 ArenaRunRow：{e}\n{row}"));
+        assert_eq!(
+            serde_json::to_value(&typed).expect("序列化"),
+            *row,
+            "轮次行与契约 ArenaRunRow 不逐键相等（有未声明的键或缺省口径不同）"
+        );
+    }
+    let first = rows[0].as_object().expect("对象");
+    assert_eq!(
+        first.get("picks").and_then(|p| p.as_array()).map(Vec::len),
+        Some(2),
+        "逐抓评分覆盖到 picks：{payload}"
+    );
+}

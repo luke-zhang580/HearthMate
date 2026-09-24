@@ -13,9 +13,8 @@
 use hm_core::game_type::is_archetype_eligible;
 use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
 
-use super::db::{ArchetypeLabel, ArchetypeOrigin};
+use super::db::ArchetypeLabel;
 use crate::matches::archive::add_summary_result;
 
 /// 最多几列具名卡组（其余并入「其他」）。
@@ -23,76 +22,11 @@ pub const MATRIX_MAX_DECKS: usize = 8;
 /// 「其他卡组」列的键。
 pub const OTHER_DECKS_KEY: &str = "*";
 
-/// 对阵矩阵（`get-archetype-matrix` IPC 的返回，裸对象）。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchetypeMatrix {
-    /// 列：我的卡组。
-    pub decks: Vec<ArchetypeMatrixDeck>,
-    /// 行：对手原型（按场次降序，「未识别」在最后）。
-    pub rows: Vec<ArchetypeMatrixRow>,
-    /// 进入统计的构筑 PvP 对局数。
-    pub total: i64,
-    /// 其中判出了原型的。
-    pub identified: i64,
-    /// 其中原型来自离线回填的。
-    pub backfilled: i64,
-    /// 统计范围：`active` / `all`（含归档）。
-    pub scope: String,
-    /// 当前原型库（界面写明来源与补丁号）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library: Option<ArchetypeLibraryInfo>,
-}
-
-/// 当前生效的原型库。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchetypeLibraryInfo {
-    pub origin: ArchetypeOrigin,
-    /// 原型条目数。
-    pub count: i64,
-    /// 标注的补丁号（如 `36.6`）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub patch: Option<String>,
-}
-
-/// 矩阵的一列（一套卡组，同牌表的多个卡组码已合并）。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchetypeMatrixDeck {
-    /// 牌表指纹（解不出时是卡组码原文；没有卡组码时是 `name:<卡组名>`；都没有为空串）。
-    pub key: String,
-    /// 最近一局用的卡组名。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// 我方职业（最近一局）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub klass: Option<String>,
-    /// 这套卡组在范围内的场次。
-    pub games: i64,
-    /// 「其他卡组」合并列。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other: Option<bool>,
-}
-
-/// 矩阵的一行（一个对手原型；`id` 为空串 = 未识别）。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchetypeMatrixRow {
-    pub id: String,
-    /// 当前原型库里的名字；库里没有这个 id 时就是 id；未识别行为空串（界面给文案）。
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub klass: Option<String>,
-    /// 这一行合计。
-    pub total: MatchSummaryBucket,
-    /// 与 `decks` 逐列对齐。
-    pub cells: Vec<MatchSummaryBucket>,
-    /// 其中离线回填的局数。
-    pub backfilled: i64,
-    /// 其中判定存疑的局数。
-    pub ambiguous: i64,
-}
+/// 对阵矩阵的四个结构体是 IPC 契约（`get-archetype-matrix` 的返回，TS 由它生成）：定义在
+/// `hm_core::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_core::ipc::{
+    ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
+};
 
 /// 一条输入：记录 + 调用方算好的卡组键（牌表指纹）。
 #[derive(Debug, Clone, Copy)]

@@ -354,20 +354,9 @@ fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
-/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ArchetypeOrigin {
-    /// 没有任何可用文件（库为空）。
-    #[default]
-    None,
-    /// 随包 `data/archetypes.json`（人工策展）。
-    Bundled,
-    /// 用户目录里手工放的 `archetypes.json`。
-    User,
-    /// 用户目录里由应用内「刷新原型库」确认写入的文件（带 `_source` 标记）。
-    Refreshed,
-}
+/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。IPC 契约
+/// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_core::ipc`（IR2-C-05）。
+pub use hm_core::ipc::ArchetypeOrigin;
 
 /// 原型的显示信息（WP-4A：战绩里只存 id，读取时按当前库解析名字）。
 #[derive(Debug, Clone, PartialEq, Eq)]

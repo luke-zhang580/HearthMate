@@ -42,65 +42,11 @@ pub const DRAFT_MIN_CORE_CARDS: usize = 2;
 /// 数据来源名（界面与文件里如实标注）。
 pub const REFRESH_SOURCE_NAME: &str = "Firestone";
 
-/// 云端切片。
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftSlice {
-    pub format: String,
-    pub rank: String,
-    pub time: String,
-}
-
-/// 将新增的一个原型（已转成正式条目的形状）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftAddition {
-    pub id: String,
-    pub cloud_id: i64,
-    pub klass: String,
-    pub name: String,
-    pub core_cards: Vec<DraftAdditionCard>,
-    pub total_games: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub winrate: Option<f64>,
-    /// 因与同职业已有原型重叠而去掉的核心卡。
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dropped_overlap: Vec<String>,
-}
-
-/// [`DraftAddition::core_cards`] 的元素。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftAdditionCard {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub per_game: f64,
-}
-
-/// 云端有、本地没有、但没法直接收录的原型。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DraftSkipped {
-    pub cloud_id: i64,
-    pub name: String,
-    pub total_games: f64,
-    pub reason: DraftSkipReason,
-}
-
-/// [`DraftSkipped::reason`]。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DraftSkipReason {
-    /// 明细没拉到（没有核心卡可用）。
-    Detail,
-    /// 核心卡多数职业推不出来（并列或全中立）。
-    Class,
-    /// 去掉与同职业已有原型重叠的牌后不足 [`DRAFT_MIN_CORE_CARDS`] 张。
-    Cores,
-    /// 拼出来的条目过不了加载器校验。
-    Invalid,
-}
+/// 草稿里给界面看的几类条目（切片 / 新增 / 未收录）是 IPC 契约（`refresh-archetypes` 草稿报告），
+/// 定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_core::ipc::{
+    DraftAddition, DraftAdditionCard, DraftSkipReason, DraftSkipped, DraftSlice,
+};
 
 /// 刷新草稿（`archetypes.draft.json` 的形状，也是 IPC 回给界面的报告来源）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -381,7 +327,7 @@ pub fn build_refresh_draft(
             core_cards: kept,
             total_games: row.total_games,
             winrate: row.winrate,
-            dropped_overlap: dropped,
+            dropped_overlap: (!dropped.is_empty()).then_some(dropped),
         });
     }
 
@@ -657,7 +603,7 @@ mod tests {
         );
         assert_eq!(
             add.dropped_overlap,
-            vec!["D1".to_string(), "CORE_D2".into()]
+            Some(vec!["D1".to_string(), "CORE_D2".into()])
         );
         let reasons: Vec<(i64, DraftSkipReason)> =
             d.skipped.iter().map(|s| (s.cloud_id, s.reason)).collect();

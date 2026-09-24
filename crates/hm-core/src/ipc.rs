@@ -349,3 +349,557 @@ mod tests {
         assert_eq!(ArchiveSummaryReply::from_index(2, odd).bg_total, 0);
     }
 }
+
+/* ═══════════════ IR2-A-04 / IR2-C-05：命令回包类型化（r7-infra 追加段） ═══════════════
+ *
+ * 本段整体追加在文件末尾，便于 r7-wasm0a 抽 `hm-contract` 时整段迁走（与上面的类型同一个模块）。
+ *
+ * - `IpcReply<T>`：「本命令的数据形状 `T`，或失败信封 `IpcResult`」——命令体改为返回它之后，
+ *   宿主侧的回包形状在编译期落到具名类型上（此前 62 条命令全是 `Result<Value, ()>`，IR2-A-04）。
+ * - 四类此前渲染层手写形状的回包（IR2-C-05）：竞技场轮次行、卡组战绩、原型对阵矩阵、原型库刷新
+ *   报告。矩阵 / 刷新两族的结构体原在 `hm-data`（`archetypes::{db, matrix, draft, refresh}`），
+ *   卡组战绩原在 `hm-data::matches::store`，竞技场参考榜条目原在 `hm-data::cloud::parse`：定义移到这里
+ *   （契约只在一处），`hm-data` 经 `pub use` 保留旧路径，字段与 serde 口径逐字照搬（线上字节不变）。
+ */
+
+/// 一条命令的回包：本命令的数据形状 `T`，或失败信封 [`IpcResult`]（越权 `forbidden`、入参非法
+/// `invalid`、存储不可用等）。
+///
+/// `untagged`：线上字节就是 `T` 或 `{ ok: false, error }` 本身，与改造前手拼的 `Value` 逐字节相同。
+/// 反序列化（WASM 前端）按声明顺序先试 `Data`：本段各 `T` 都有 `IpcResult` 没有的必填字段，失败信封
+/// 不会被误读成数据。泛型不导出到 TS——TS 宿主桥按数据形状声明返回类型（失败信封只在越权 / 非法入参
+/// 时出现，渲染层按 `ok === false` 兜底）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum IpcReply<T> {
+    /// 本命令的数据形状。
+    Data(T),
+    /// 失败信封。
+    Failed(IpcResult),
+}
+
+impl<T> IpcReply<T> {
+    /// `{ ok: false, error: <code> }`
+    #[must_use]
+    pub fn failed(code: &str) -> Self {
+        Self::Failed(IpcResult::failure(code))
+    }
+}
+
+/* ───────────── 原型对阵矩阵（`get-archetype-matrix`，原 `hm_data::archetypes::matrix` / `db`） ───────────── */
+
+/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ArchetypeOrigin {
+    /// 没有任何可用文件（库为空）。
+    #[default]
+    None,
+    /// 随包 `data/archetypes.json`（人工策展）。
+    Bundled,
+    /// 用户目录里手工放的 `archetypes.json`。
+    User,
+    /// 用户目录里由应用内「刷新原型库」确认写入的文件（带 `_source` 标记）。
+    Refreshed,
+}
+
+ipc_contract! {
+    /// 对阵矩阵（`get-archetype-matrix` 的返回，裸对象）。
+    pub struct ArchetypeMatrix {
+        /// 列：我的卡组。
+        pub decks: Vec<ArchetypeMatrixDeck>,
+        /// 行：对手原型（按场次降序，「未识别」在最后）。
+        pub rows: Vec<ArchetypeMatrixRow>,
+        /// 进入统计的构筑 PvP 对局数。
+        pub total: i64,
+        /// 其中判出了原型的。
+        pub identified: i64,
+        /// 其中原型来自离线回填的。
+        pub backfilled: i64,
+        /// 统计范围：`active` / `all`（含归档）。
+        pub scope: String,
+        /// 当前原型库（界面写明来源与补丁号）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub library: Option<ArchetypeLibraryInfo>,
+    }
+}
+
+ipc_contract! {
+    /// 当前生效的原型库。
+    pub struct ArchetypeLibraryInfo {
+        pub origin: ArchetypeOrigin,
+        /// 原型条目数。
+        pub count: i64,
+        /// 标注的补丁号（如 `36.6`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub patch: Option<String>,
+    }
+}
+
+ipc_contract! {
+    /// 矩阵的一列（一套卡组，同牌表的多个卡组码已合并）。
+    pub struct ArchetypeMatrixDeck {
+        /// 牌表指纹（解不出时是卡组码原文；没有卡组码时是 `name:<卡组名>`；都没有为空串）。
+        pub key: String,
+        /// 最近一局用的卡组名。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String>,
+        /// 我方职业（最近一局）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub klass: Option<String>,
+        /// 这套卡组在范围内的场次。
+        pub games: i64,
+        /// 「其他卡组」合并列。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub other: Option<bool>,
+    }
+}
+
+ipc_contract! {
+    /// 矩阵的一行（一个对手原型；`id` 为空串 = 未识别）。
+    pub struct ArchetypeMatrixRow {
+        pub id: String,
+        /// 当前原型库里的名字；库里没有这个 id 时就是 id；未识别行为空串（界面给文案）。
+        pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub klass: Option<String>,
+        /// 这一行合计。
+        pub total: MatchSummaryBucket,
+        /// 与 `decks` 逐列对齐。
+        pub cells: Vec<MatchSummaryBucket>,
+        /// 其中离线回填的局数。
+        pub backfilled: i64,
+        /// 其中判定存疑的局数。
+        pub ambiguous: i64,
+    }
+}
+
+/* ───────────── 原型库刷新（`refresh-archetypes`，原 `hm_data::archetypes::draft` / `refresh`） ───────────── */
+
+/// 云端切片。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSlice {
+    pub format: String,
+    pub rank: String,
+    pub time: String,
+}
+
+/// 将新增的一个原型（已转成正式条目的形状）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftAddition {
+    pub id: String,
+    pub cloud_id: i64,
+    pub klass: String,
+    pub name: String,
+    pub core_cards: Vec<DraftAdditionCard>,
+    pub total_games: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winrate: Option<f64>,
+    /// 因与同职业已有原型重叠而去掉的核心卡；没有时缺省（原为「空数组不写出」的 `Vec`，
+    /// IR2-C-05 改 `Option` 让生成物是 `droppedOverlap?: Array<string>`，线上字节不变）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_overlap: Option<Vec<String>>,
+}
+
+/// [`DraftAddition::core_cards`] 的元素。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftAdditionCard {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub per_game: f64,
+}
+
+/// 云端有、本地没有、但没法直接收录的原型。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSkipped {
+    pub cloud_id: i64,
+    pub name: String,
+    pub total_games: f64,
+    pub reason: DraftSkipReason,
+}
+
+/// [`DraftSkipped::reason`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum DraftSkipReason {
+    /// 明细没拉到（没有核心卡可用）。
+    Detail,
+    /// 核心卡多数职业推不出来（并列或全中立）。
+    Class,
+    /// 去掉与同职业已有原型重叠的牌后不足 `DRAFT_MIN_CORE_CARDS` 张（`hm_data::archetypes::draft`）。
+    Cores,
+    /// 拼出来的条目过不了加载器校验。
+    Invalid,
+}
+
+/// 对账报告。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ArchetypeDiffReport {
+    /// 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇。
+    pub likely_stale: Vec<StaleLocal>,
+    /// 云端 top 中本地没有的原型——候选新增。
+    pub missing_locally: Vec<MissingLocal>,
+    /// 本地 `coreCards` 里 HSJSON 查不到的 id——多半是笔误或已轮换。
+    pub unknown_core_cards: Vec<UnknownCoreCard>,
+}
+
+/// [`ArchetypeDiffReport::likely_stale`] 的元素。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct StaleLocal {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_en: Option<String>,
+}
+
+/// [`ArchetypeDiffReport::missing_locally`] 的元素。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MissingLocal {
+    pub cloud_id: i64,
+    pub name: String,
+    pub total_games: f64,
+}
+
+/// [`ArchetypeDiffReport::unknown_core_cards`] 的元素。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnknownCoreCard {
+    pub archetype_id: String,
+    pub card_id: String,
+}
+
+/// `refresh-archetypes { action: "draft" }` 的报告：草稿（`archetypes.draft.json`）去掉候选库本体
+/// `library` 与 `_draft` / `_comment` 两个文件内标记，加 `ok: true`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct ArchetypeRefreshReport {
+    /// 恒 `true`（TS 生成字面量，渲染层按 `ok` 区分成功报告与失败信封）
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    /// 候选库内容的摘要（确认时核对：界面看到的就是要写入的）。
+    pub draft_id: String,
+    pub generated_at: i64,
+    pub source: String,
+    pub slice: DraftSlice,
+    /// 刷新前原型库标注的补丁号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_patch: Option<String>,
+    /// 上游当前构筑补丁号（写进候选库的 `patch`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_patch: Option<String>,
+    /// 刷新前的原型数。
+    pub local_count: i64,
+    /// 这次看了云端多少个原型。
+    pub cloud_count: i64,
+    pub report: ArchetypeDiffReport,
+    pub additions: Vec<DraftAddition>,
+    pub skipped: Vec<DraftSkipped>,
+    /// 明细拉取失败的云端原型 id。
+    pub detail_failures: Vec<i64>,
+}
+
+/// `refresh-archetypes { action: "apply" }` 成功：写入了几个新增原型、写入后的原型库条目数。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ArchetypeRefreshApplied {
+    /// 恒 `true`
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    pub added: i64,
+    pub count: i64,
+}
+
+/// `refresh-archetypes { action: "revert" }` 成功：撤销后生效的原型库来源。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ArchetypeRefreshReverted {
+    /// 恒 `true`
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    pub origin: ArchetypeOrigin,
+}
+
+/// `refresh-archetypes` 的回包：三种动作各自的成功形状，或失败信封（`cloudDisabled` /
+/// `cardsNotReady` / `fetchFailed` / `writeFailed` / `noDraft` / `stale` / `invalid` / `notRefreshed` /
+/// `forbidden`）。`untagged`，线上字节即各变体本身。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ArchetypeRefreshReply {
+    Report(ArchetypeRefreshReport),
+    Applied(ArchetypeRefreshApplied),
+    Reverted(ArchetypeRefreshReverted),
+    Failed(IpcResult),
+}
+
+impl ArchetypeRefreshReply {
+    /// `{ ok: false, error: <code> }`
+    #[must_use]
+    pub fn failed(code: &str) -> Self {
+        Self::Failed(IpcResult::failure(code))
+    }
+
+    /// 是否成功（渲染层同样只看 `ok`）。
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        !matches!(self, Self::Failed(r) if !r.ok)
+    }
+}
+
+/* ───────────── 卡组战绩（`get-deck-stats`，原 `hm_data::matches::store::DeckStats`） ───────────── */
+
+/// 一套卡组的战绩（TS `DeckStats`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeckStats {
+    /// 始终基于活动集（`active`），不复用战绩页当前筛选。
+    pub scope: String,
+    /// 活动集上限（前端据此解释 scope）。
+    pub active_limit: i64,
+    /// 牌表指纹；解不出时回退卡组码原文。
+    pub list_key: String,
+    /// 胜。
+    pub w: i64,
+    /// 负。
+    pub l: i64,
+    /// 平。
+    pub tied: i64,
+    /// 总场次。
+    pub total: i64,
+    /// 胜率（百分比整数）。
+    pub rate: i64,
+    /// 按对手职业分桶。
+    pub by_opp: IndexMap<String, MatchSummaryBucket>,
+    /// 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
+    pub by_name_count: i64,
+}
+
+/// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeckStatsReply {
+    /// 恒 `true`
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    /// 恒 `null`（恒写出：渲染层按键存在判定）
+    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
+    pub error: Option<String>,
+    pub stats: DeckStats,
+}
+
+impl DeckStatsReply {
+    /// `{ ok: true, error: null, stats }`
+    #[must_use]
+    pub fn of(stats: DeckStats) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            stats,
+        }
+    }
+}
+
+/* ───────────── 竞技场轮次行（`get-arena-runs` 的元素，IR2-C-05 / IR2-A-04） ───────────── */
+
+/// 竞技场选牌参考条目（`wr` 已是 0–100；原 `hm_data::cloud::parse::ArenaRefCard`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaRefCard {
+    pub card_id: String,
+    pub name: String,
+    pub cost: f64,
+    pub klass: String,
+    pub wr: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pick_rate: Option<f64>,
+    /// `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
+    pub wr_kind: String,
+    /// 当前 `wr` 对应的真实样本数。
+    pub n: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_n: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn_n: Option<f64>,
+    pub offered_n: f64,
+    /// 排序使用的 95% Wilson 下界（0–100）。
+    pub wr_lower_bound: f64,
+}
+
+/// `get-arena-runs` 的一行：持久化的 [`crate::types::ArenaRun`] 各键，`picks` 换成逐抓评分，再挂上
+/// 宿主算的胜负、赛制、评分、统计口径与参考榜（`hm-app` 的 `Stores::build_arena_run_rows`）；
+/// 进行中且内存读到三选一时另挂 `offer`（`get-arena-runs` 命令体）。
+///
+/// 行此前由 `serde_json::to_value(run)` 逐键 `insert` 拼成、渲染层手写 `ArenaRunVM`——`statsContext`
+/// 宿主一直在下发、TS 没有（IR2-A-04 所说的已漂移）。现在形状以本类型为准：`hm-app` 的
+/// `arena_rows_conform_to_contract` 用例把真实构建出的行按本类型读回再写出，必须逐键相等（多一个未声明
+/// 的键、少一个必填键、类型不符都红）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+#[serde(rename_all = "camelCase")]
+pub struct ArenaRunRow {
+    pub id: String,
+    /// Arena.log 派生的稳定键（宿主自用：轮次绑定；渲染层不读）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_key: Option<String>,
+    /// 同一轮的其他稳定 ID（宿主自用）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_key_aliases: Option<Vec<String>>,
+    pub start_ts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hero_card_id: Option<String>,
+    /// 英雄卡名（卡库里查得到时）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hero_name: Option<String>,
+    /// 逐抓评分（第 i 张只看见前 i-1 张；有权威牌集时按它展示）
+    pub picks: Vec<crate::types::ArenaOfferCard>,
+    /// 权威牌集快照
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck: Option<Vec<crate::types::ArenaDeckEntry>>,
+    /// 地下竞技场重抽进行中
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redrafting: Option<bool>,
+    /// 本轮发生过重抽（宿主自用）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redrafted: Option<bool>,
+    /// 本轮用过的开局卡组码（宿主自用：归轮）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_codes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::types::ArenaMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    pub wins: i64,
+    pub losses: i64,
+    /// 赛制（D-15）：轮次模式 → 对局 gameType → 战绩推断
+    pub format: crate::types::ArenaMode,
+    /// 本地三选一投影套分均值；无评分缺省
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    /// 实际使用的云统计模式；缺失表示没有可用统计表
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats_mode: Option<crate::types::ArenaStatsMode>,
+    /// 实际使用的统计表：`global` 全职业表或职业分表
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats_context: Option<crate::types::ArenaStatContext>,
+    /// 进行中轮次的云端高胜率参考（职业 + 中立，按 wr 降序最多 30）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ref_cards: Option<Vec<ArenaRefCard>>,
+    /// 当前三选一评分（仅进行中且内存读到候选）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer: Option<crate::types::ArenaOfferVM>,
+}
+
+#[cfg(test)]
+mod r7_infra_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// 失败信封与数据形状各自原样写出（untagged）；读回时数据形状不被误读成信封，反之亦然。
+    #[test]
+    fn ipc_reply_is_wire_transparent() {
+        let failed: IpcReply<DeckStatsReply> = IpcReply::failed("forbidden");
+        assert_eq!(
+            serde_json::to_value(&failed).expect("序列化"),
+            json!({ "ok": false, "error": "forbidden" })
+        );
+        let stats = DeckStats {
+            scope: "active".into(),
+            active_limit: 2000,
+            list_key: "k".into(),
+            w: 1,
+            l: 0,
+            tied: 0,
+            total: 1,
+            rate: 100,
+            by_opp: IndexMap::new(),
+            by_name_count: 0,
+        };
+        let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
+        let v = serde_json::to_value(&ok).expect("序列化");
+        assert_eq!(v["ok"], json!(true));
+        assert_eq!(v["error"], serde_json::Value::Null, "error 恒写出 null");
+        assert_eq!(v["stats"]["activeLimit"], json!(2000));
+        let back: IpcReply<DeckStatsReply> = serde_json::from_value(v).expect("读回");
+        assert_eq!(back, ok);
+        let back_failed: IpcReply<DeckStatsReply> =
+            serde_json::from_value(json!({ "ok": false, "error": "baddata" })).expect("读回");
+        assert_eq!(back_failed, IpcReply::failed("baddata"));
+    }
+
+    /// 刷新三种成功形状与失败信封的线上字节（与改造前 `json!` 手拼同键）。
+    #[test]
+    fn archetype_refresh_replies_serialize_like_the_hand_built_json() {
+        assert_eq!(
+            serde_json::to_value(ArchetypeRefreshReply::Applied(ArchetypeRefreshApplied {
+                ok: true,
+                added: 2,
+                count: 31,
+            }))
+            .expect("序列化"),
+            json!({ "ok": true, "added": 2, "count": 31 })
+        );
+        assert_eq!(
+            serde_json::to_value(ArchetypeRefreshReply::Reverted(ArchetypeRefreshReverted {
+                ok: true,
+                origin: ArchetypeOrigin::Bundled,
+            }))
+            .expect("序列化"),
+            json!({ "ok": true, "origin": "bundled" })
+        );
+        let failed = ArchetypeRefreshReply::failed("cloudDisabled");
+        assert!(!failed.is_ok());
+        assert_eq!(
+            serde_json::to_value(&failed).expect("序列化"),
+            json!({ "ok": false, "error": "cloudDisabled" })
+        );
+    }
+
+    /// `droppedOverlap` 由「空 Vec 不写出」改为 `Option`：旧草稿文件（有 / 无该键）都能读回，写出口径不变。
+    #[test]
+    fn draft_addition_dropped_overlap_stays_wire_compatible() {
+        let with = json!({
+            "id": "a", "cloudId": 1, "klass": "MAGE", "name": "n",
+            "coreCards": [{ "id": "C1", "perGame": 1.0 }], "totalGames": 10.0,
+            "droppedOverlap": ["D1"]
+        });
+        let a: DraftAddition = serde_json::from_value(with.clone()).expect("读回");
+        assert_eq!(a.dropped_overlap, Some(vec!["D1".to_string()]));
+        assert_eq!(serde_json::to_value(&a).expect("序列化"), with);
+        let without = json!({
+            "id": "a", "cloudId": 1, "klass": "MAGE", "name": "n",
+            "coreCards": [], "totalGames": 10.0
+        });
+        let b: DraftAddition = serde_json::from_value(without.clone()).expect("读回");
+        assert_eq!(b.dropped_overlap, None);
+        assert_eq!(serde_json::to_value(&b).expect("序列化"), without);
+    }
+}
