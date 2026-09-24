@@ -154,6 +154,17 @@ function hiddenUnlessTruncated(target: HTMLElement): boolean {
   return target.hasAttribute('data-tip-overflow') && target.scrollWidth <= target.clientWidth;
 }
 
+/**
+ * `data-tip-when-iconic`：按钮文案可见时不出 tip，只在窄宽规则把文案裁成 1px、按钮只剩图标时才出
+ * （IR2-E-11：战绩页页头「导出 CSV / 备份 / 分享图」在最小尺寸 820×600 只剩三枚图标、又没有 tip；
+ * 文案可见时再叠一个同文 tip 只是重复，同 D2-28 的取舍）。文案槽是按钮的直接子 span（§2.4）。
+ */
+function hiddenWhileLabelShown(target: HTMLElement): boolean {
+  if (!target.hasAttribute('data-tip-when-iconic')) return false;
+  const label = target.querySelector<HTMLElement>(':scope > span');
+  return !!label && label.getBoundingClientRect().width > 1;
+}
+
 /** hover 期间摘掉原生 title（移开时 hideTip 装回去）：自绘 tip 与系统气泡不能同时 / 替补出现 */
 function stashNativeTitle(target: HTMLElement): void {
   const native = target.getAttribute('title');
@@ -166,7 +177,7 @@ function stashNativeTitle(target: HTMLElement): void {
 function showFor(target: HTMLElement): void {
   const el = ensureEl();
   if (!el) return;
-  if (hiddenUnlessTruncated(target)) {
+  if (hiddenUnlessTruncated(target) || hiddenWhileLabelShown(target)) {
     // 不出自绘 tip，也不让原生 title 在 ~1 s 后顶上来当替补
     stashNativeTitle(target);
     return;
