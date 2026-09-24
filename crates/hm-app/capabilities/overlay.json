@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "overlay",
-  "description": "全屏悬浮层（对应 ipcSchema.ts 的 IpcRole='overlay'）。插件面一律不下发，core 只放行 event.listen / unlisten（EN-08）；应用命令只放行最小暴露面。",
+  "description": "全屏悬浮层（对应 archive/electron-ts:src/main/ipcSchema.ts 的 IpcRole='overlay'）。插件面一律不下发，core 只放行 event.listen / unlisten（EN-08）；应用命令只放行最小暴露面。",
   "windows": ["overlay"],
   "permissions": [
     "core:event:allow-listen",

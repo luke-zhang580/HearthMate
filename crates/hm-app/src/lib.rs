@@ -15,7 +15,7 @@
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 56 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 62 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
 //! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
 //! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |

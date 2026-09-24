@@ -49,7 +49,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 56 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 62 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -103,7 +103,7 @@ pub fn role_of(label: &str) -> Option<IpcRole> {
     }
 }
 
-/// `ipcSchema.ts` 的 `ipcSenderAllowed`：未登记角色一律 false。
+/// `archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcSenderAllowed`：未登记角色一律 false。
 #[must_use]
 pub fn role_allowed(role: Option<IpcRole>, allowed: &[IpcRole]) -> bool {
     role.is_some_and(|r| allowed.contains(&r))
@@ -139,7 +139,7 @@ impl ChannelPolicy {
 /// 通道策略表：**唯一登记面**。
 ///
 /// 新增通道必须先在此登记，否则 `tests::command_list_matches_policy` 会红。
-/// 顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
+/// 顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
 pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "get-state",
@@ -703,7 +703,7 @@ mod tests {
     }
 
     /// 62 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
-    /// 与 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
+    /// 与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
         /// (通道, main, overlay, extra)

@@ -254,21 +254,21 @@ C2-09（17 个无读者 VM 字段逐字段定性）批 1 未做，顺延批 2 �
 
 **运行时与存储层面**：
 
-| 项                  | 差异                                                                                                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 密钥存储            | `safeStorage` → `keyring`（Windows 凭据管理器）。Electron 的 `safeStorage:v1:` 密文不是公开契约，Rust 解不开 → 视为缺失要求重填，**不删原值**，便于回退 Electron |
-| 非 Windows 密钥     | 走 `secrets.json`（0600）并 `warn`，不拉 libsecret 依赖                                                                                                          |
-| 任务栏闪烁          | 已接 `FlashWindowEx`；真实任务栏观感仍待对局中手验                                                                                                               |
-| 置顶层级            | Electron 有 `screen-saver` 档，Tauri 只有布尔 `always_on_top`                                                                                                    |
-| 日志                | 去掉 300 ms 批量队列，每条直接 append；其余口径一致（2 MB × 5、连续 5 次失败停写、落盘前脱敏）                                                                   |
-| 定时器与运行时      | `hm-core` 无运行时：4 个定时器、`fs.statSync`、本地时区、`console.warn`、`power.reset()` 全部改注入或搬到宿主；存储的 250 ms 防抖与失败退避由 hm-app 驱动        |
-| 折日                | 一律 UTC（TS 用 `new Date(y,m,d)` 走本地时区）。金标钉 `TZ=UTC`，故对拍一致，但**真机跨时区行为与 TS 版不同**                                                    |
-| 并发                | `inflight` / `loadGeneration` / `endpointInflight` 等单飞与代际提交整体取消，改阻塞式 + 调用方串行调度                                                           |
-| `matches.json`      | 字段顺序与 TS 不同（快照字节数不同）；WAL v2 检查点靠 `count+bytes` 自洽，双向互读有金标                                                                         |
-| 解析器细节          | 事件出口由回调改返回 `Vec`；`dispatchErrorCount` 恒 0；`parseInt` 的 `NaN` → `0`；规则条目结构非法时直接丢弃该条（TS 留脏条目让匹配函数判否）                    |
-| `bgLastCombat` 读回 | 只做结构校验（TS 走 `bgSimSanitize`，属不移植的一族）——写入侧口径已与 TS 对齐                                                                                    |
-| Twitch / OBS        | 手写最小 IRC；obws 的 OBS ≥30.2 版本校验用 `DangerousConnectConfig` 跳过（每连一行 warn）                                                                        |
-| 非 Windows          | 一律占位实现，返回「不可用」而非 panic                                                                                                                           |
+| 项                  | 差异                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 密钥存储            | `safeStorage` → `keyring`（Windows 凭据管理器）。Electron 的 `safeStorage:v1:` 密文不是公开契约，Rust 解不开 → 视为缺失要求重填，**不删原值**，便于回退 Electron          |
+| 非 Windows 密钥     | 走 `secrets.json`（0600）并 `warn`，不拉 libsecret 依赖                                                                                                                   |
+| 任务栏闪烁          | 已接 `FlashWindowEx`；真实任务栏观感仍待对局中手验                                                                                                                        |
+| 置顶层级            | Electron 有 `screen-saver` 档，Tauri 只有布尔 `always_on_top`                                                                                                             |
+| 日志                | 去掉 300 ms 批量队列，每条直接 append；其余口径一致（2 MB × 5、连续 5 次失败停写、落盘前脱敏）                                                                            |
+| 定时器与运行时      | `hm-core` 无运行时：4 个定时器、`fs.statSync`、本地时区、`console.warn`、`power.reset()` 全部改注入或搬到宿主；存储的 250 ms 防抖与失败退避由 hm-app 驱动                 |
+| 折日                | 按系统本地时区（`hm-data::clock::LocalTz::System`，`offset_minutes` 读系统时区偏移），与前端 `new Date()` 同口径——WP-1D 之后已从早期的「一律 UTC」改回本地时区（IR-E-21） |
+| 并发                | `inflight` / `loadGeneration` / `endpointInflight` 等单飞与代际提交整体取消，改阻塞式 + 调用方串行调度                                                                    |
+| `matches.json`      | 字段顺序与 TS 不同（快照字节数不同）；WAL v2 检查点靠 `count+bytes` 自洽，双向互读有金标                                                                                  |
+| 解析器细节          | 事件出口由回调改返回 `Vec`；`dispatchErrorCount` 恒 0；`parseInt` 的 `NaN` → `0`；规则条目结构非法时直接丢弃该条（TS 留脏条目让匹配函数判否）                             |
+| `bgLastCombat` 读回 | 只做结构校验（TS 走 `bgSimSanitize`，属不移植的一族）——写入侧口径已与 TS 对齐                                                                                             |
+| Twitch / OBS        | 手写最小 IRC；obws 的 OBS ≥30.2 版本校验用 `DangerousConnectConfig` 跳过（每连一行 warn）                                                                                 |
+| 非 Windows          | 一律占位实现，返回「不可用」而非 panic                                                                                                                                    |
 
 ---
 
@@ -277,9 +277,13 @@ C2-09（17 个无读者 VM 字段逐字段定性）批 1 未做，顺延批 2 �
 > 2026-09-22 批次的可执行测试计划（步骤 / 预期 / 记录方式）见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)（第二轮批 1 的复核项在该文 §3.2）；结论回填本节，编号沿用。
 
 **CI 已自动覆盖、不必人工重列的**：`rust.yml` ubuntu 作业跑 fmt / clippy / `cargo test --workspace --all-features`；
-windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(windows)]` 分支并出 msi / nsis 产物——
-但**不安装、不启动、不跑 smoke**。`windows-verify.yml` 在 2026-09-22 删掉了 electron-builder 的打包 /
-NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与侧车产物，同样不覆盖「装上并启动 Tauri 包」。
+windows-latest 作业**真编译 + 真跑** `hm-memory` 与 `hm-app` 的 `#[cfg(windows)]` 分支并出 msi / nsis 产物，
+**且已装包 + 启动 + 跑 smoke**（IR-G-06：此前「不安装、不启动、不跑 smoke」的说法已过时）——`rust.yml` 的
+windows 作业依次静默安装 NSIS 包、`--smoke` 起真实进程等主窗 + 悬浮层到齐、`--replay` 跑金标重放、
+最后静默卸载并核对目录清空（步骤名分别是 `Install NSIS package (silent)` / `Smoke (installed build)` /
+`Replay golden (installed build)` / `Uninstall (silent) and verify clean`）。`windows-verify.yml` 在
+2026-09-22 删掉了 electron-builder 的打包 / NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与
+侧车产物，这一份确实不覆盖「装上并启动 Tauri 包」，但 `rust.yml` 已经覆盖，不是空白。
 
 每条结案都要记录：版本、输入样本、预期、实际、日志或截图、操作者。「未观察到问题」不算结案；
 真机发现的缺陷转成最小匿名化回归样本再进夹具。
@@ -295,7 +299,7 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 7. 收尾不留孤儿：stdin 写 `exit` 后 0 退出；主进程被杀时随 EOF 退出。
 8. 进程权限 / 杀软：普通账户下 `OpenProcess(VM_READ|QUERY_INFORMATION)` 是否成功；被拦截时按「读不到窗口」降级。
 9. 进程内线程 ≠ 侧车进程：hm-app 进程内读取的采样节奏（疑点 5 s / 热态 200 ms / 有数据 1 s / 心跳 2 s）与独立 `HmReader.exe` 一致。
-10. pid 定位：`find_hearthstone` 在闪屏期就能给 `ProcessOnly(pid)`，使跟窗先于 mono 加载起效。
+10. pid 定位：`hearthstone_pid`（IR-D-29：模块头旧名 `find_hearthstone` 已不存在）在闪屏期就能给 `ProcessOnly(pid)`，使跟窗先于 mono 加载起效。
 11. **Q6 的度量数据**：侧车在非选秀场景读 `m_draftDeck` 的实际影响（`hs.memReader.arenaDeckFrameStats`），跑一段时间后据此裁决是否去掉。
 
 ### 4.2 悬浮层与窗口
@@ -431,7 +435,7 @@ NSIS 装卸作业，现在只在真机上跑一遍 TS 单测、前端构建与�
 | R5  | `bgLastCombat` 在 Tauri 版的实际价值                               | 数据已按 TS 口径写入，但「复制盘面」的唯一站内消费者（手动模拟）不移植（2026-09-22 WP-4C：Tauri 下本就不渲染的「复制盘面」按钮与悬浮层重摆 / 盘面导入导出交互代码已删）。若用户只往外部模拟器粘贴，现状够用；否则要重新审视裁决 R1                                                                                        |
 | A10 | 首启是否要先征得同意再开云统计 / 内存侧车、再改游戏的 `log.config` | 产品拍板。现状：`defaultSettings` 的 `cloudStatsEnabled` / `memoryReaderEnabled` 都是 `true`（Rust `crates/hm-app/src/settings.rs` 的 `AppSettings::default()`），`ensureLogConfig` 在启动时就写。五步引导是**事后**告知（「已写入 · 重启炉石后生效」），不是事前确认。要么补首启开关，要么把「自动开启」写成一条正式裁决 |
 | A11 | 主播模式该不该延伸到导出（CSV / 回放）                             | 产品拍板。现状：CSV 导出**有意不脱敏**，理由写在 `mainIpcHandlers.ts:1056` 的注释里（「用户主动发起的本地数据导出 = 完整个人存档」），但界面没有任何提示。屏幕上打了码、导出的文件里却是真名，这个落差目前只有读代码的人知道                                                                                              |
-| R6  | 折日改 UTC 对跨时区用户的影响                                      | 真机在非 UTC 时区跑一遍，看「今日会话」「月度趋势」的分界是否符合预期（§3.2）                                                                                                                                                                                                                                             |
+| R6  | 折日按系统本地时区对跨时区用户的影响                               | 真机改系统时区后跑一遍，看「今日会话」「月度趋势」的分界与缓存是否随之正确失效（§3.2；IR-E-21：此前写成「一律 UTC」已过时，现按 `LocalTz::System`）                                                                                                                                                                       |
 
 ---
 
@@ -464,6 +468,6 @@ docs 下现存文件：
 | [`侧车协议v2.md`](侧车协议v2.md)                             | 规格：内存侧车的 stdout 协议（`crates/hm-memory` 引用）                 |
 | [`rust/00-架构与阶段.md`](rust/00-架构与阶段.md)             | 规格：crate 划分、序列化契约、金标口径                                  |
 | [`rust/01-前端桥.md`](rust/01-前端桥.md)                     | 规格：`window.api` shim、`IPC_ARG_NAMES` 登记面、CSP                    |
-| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md)     | 记录：装配现状、49 条命令状态、Windows 出包、用户升级说明               |
+| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md)     | 记录：装配现状、62 条命令状态、Windows 出包、用户升级说明               |
 | [`rust/03-补丁日与规则维护.md`](rust/03-补丁日与规则维护.md) | 规程：补丁日 / 新扩展上线前后的录日志、检查清单与待更新文件（F1-R3）    |
 | `ui-design/`                                                 | 规格：设计规范、画板与原型（`tokens.test.ts` 会读 `tokens.css` 与画板） |
