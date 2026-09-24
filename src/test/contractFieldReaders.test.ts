@@ -1,0 +1,159 @@
+/**
+ * IR2-D-14：契约（`src/shared/contract/*.ts`，Rust 经 ts-rs 生成）里渲染层零读取的字段必须有归类。
+ *
+ * 审阅按词法统计出 44 个字段在 `src/renderer` 与 `src/shared`（去掉生成物与测试）里一次都不出现，其中
+ * 5 个意味着界面少一条应有的提示，其余是宿主自用 / 诊断 / 导出件专用——但哪一类都没写，新加的死字段
+ * 也不会有人发现。这里用同一口径（字段名作为标识符在渲染层源码里出现过即算有读者；`types.d.ts` 只是
+ * 声明、不算读者）重算：零读取的字段必须登记在 {@link UNREAD_CONTRACT_FIELDS} 并写明归类，登记项必须
+ * 还是契约里真实存在的字段。归类写在这里而不是 Rust 定义处：`hm-core/src/types.rs` 正被 r7-wasm0a 整体
+ * 迁进 `hm-contract`，逐字段加注释会与迁移大面积冲突；WASM 重写后渲染层即 Rust，按读点重新定性。
+ *
+ * 词法口径只会少报（同名字段在别处被读就算有读者），不会误报。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const REPO_ROOT = path.join(__dirname, '..', '..');
+
+type Category =
+  '宿主自用' | '诊断' | '导出件专用' | '宿主专用设置键' | '待接：界面缺提示' | '待接或删';
+
+/** 渲染层零读取的契约字段 → 归类（`类型.字段`）。有了读点就从这里删掉。 */
+const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
+  // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
+  'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
+  'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」
+  'MatchReplayVM.turnsCapped': '待接：界面缺提示', // 回放超 240 回合截断不提示
+  'ArenaOfferVM.classWr': '待接或删', // 选秀三选一的职业胜率基线
+  'NetHealthVM.slowSince': '待接或删', // 网络变慢的起始时刻
+  // ── 导出件专用：战棋最后一战盘面，只随单局「导出回放」的整条记录导出（IR2-D-04） ──
+  'MatchRecord.bgLastCombat': '导出件专用',
+  'MatchBgCombat.myHero': '导出件专用',
+  'MatchBgCombat.oppHero': '导出件专用',
+  'MatchBgCombat.myTier': '导出件专用',
+  'MatchBgCombat.oppTier': '导出件专用',
+  'MatchBgCombat.myHealth': '导出件专用',
+  'MatchBgCombat.oppHealth': '导出件专用',
+  'MatchBgCombatMinion.venomous': '导出件专用',
+  'MatchBgCombatMinion.cleave': '导出件专用',
+  'MatchBgCombatMinion.megaWindfury': '导出件专用',
+  'MatchBgCombatMinion.enchantScriptNums': '导出件专用',
+  'MatchBgCombatMinion.enchantScriptNums2': '导出件专用',
+  'MatchBgCombatMinion.enchantCardIds': '导出件专用',
+  // ── 宿主自用：持久化 / 归轮 / 打分的中间量，渲染层不需要 ──
+  'MatchRecord.scenarioId': '宿主自用',
+  'MatchRecord.myName': '宿主自用',
+  'MatchRecord.bgOfferPicks': '宿主自用', // bg/offers.rs 用
+  'MatchOppArchetype.cloudId': '宿主自用', // 原型回填 / 云端对照
+  'ArenaOfferCard.packageOf': '宿主自用',
+  'ArenaOfferCard.wrLowerBound': '宿主自用', // 排序依据
+  'ArenaRun.runKey': '宿主自用', // 轮次绑定
+  'ArenaRun.runKeyAliases': '宿主自用',
+  'ArenaRun.redrafted': '宿主自用',
+  'ArenaRun.deckCodes': '宿主自用', // 开局码归轮
+  'ArenaRunRow.runKey': '宿主自用',
+  'ArenaRunRow.runKeyAliases': '宿主自用',
+  'ArenaRunRow.redrafted': '宿主自用',
+  'ArenaRunRow.deckCodes': '宿主自用',
+  'ArenaRefCard.deckN': '宿主自用',
+  'ArenaRefCard.drawnN': '宿主自用',
+  'ArenaRefCard.wrLowerBound': '宿主自用', // 参考榜按它排序
+  'BgOfferCandidateVM.statId': '宿主自用',
+  'DeckStats.listKey': '宿主自用', // 统计缓存键
+  'ArchetypeRefreshReport.generatedAt': '宿主自用',
+  'ArchetypeDiffReport.missingLocally': '宿主自用', // 候选新增另有 additions / skipped 两栏
+  'MissingLocal.cloudId': '宿主自用',
+  'DraftAddition.cloudId': '宿主自用',
+  'DraftAddition.droppedOverlap': '宿主自用',
+  'DraftAdditionCard.perGame': '宿主自用',
+  'DraftSkipped.cloudId': '宿主自用',
+  // ── 宿主专用设置键：窗口几何 / 迁移水位，只由宿主读写 ──
+  'AppSettings.extraWinDeckBounds': '宿主专用设置键',
+  'AppSettings.extraWinOppBounds': '宿主专用设置键',
+  'AppSettings.extraWinBgBounds': '宿主专用设置键',
+  'AppSettings.extraWinArenaBounds': '宿主专用设置键',
+  'AppSettings.settingsVersion': '宿主专用设置键',
+  // ── 诊断：进诊断包 / 日志，界面不展示 ──
+  'HsWindowVM.monitorWork': '诊断',
+  'HsWindowVM.dpi': '诊断',
+  'MemReaderVM.arenaPackages': '诊断',
+  'MemReaderVM.arenaPackagePopup': '诊断',
+  'MemReaderVM.bgShop': '诊断',
+  'MemReaderVM.bgRaces': '诊断',
+  'MemReaderVM.sidecarVersion': '诊断',
+  'MemReaderVM.offsetsSchema': '诊断',
+  'MemReaderVM.capabilities': '诊断',
+  'MemReaderVM.sidecarImpl': '诊断',
+  'MemReaderVM.offsetsSource': '诊断',
+  'LoopHealthEntryVM.lastTickAt': '诊断',
+};
+
+/** 生成物里全部对象类型的顶层字段：`类型.字段`（`__` 起头的品牌字段只在编译期存在，不算）。 */
+function contractFields(): string[] {
+  const dir = path.join(REPO_ROOT, 'src', 'shared', 'contract');
+  const out: string[] = [];
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.endsWith('.ts') || file === 'index.ts' || file === 'vectors.ts') continue;
+    const src = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of src.matchAll(/export type (\w+) = \{([\s\S]*?)\};/g)) {
+      let depth = 0;
+      let cur = '';
+      const parts: string[] = [];
+      for (const ch of m[2]!) {
+        if ('{[(<'.includes(ch)) depth++;
+        else if ('}])>'.includes(ch)) depth--;
+        if (ch === ',' && depth === 0) {
+          parts.push(cur);
+          cur = '';
+        } else cur += ch;
+      }
+      parts.push(cur);
+      for (const part of parts) {
+        const f = /^\s*(?:readonly\s+)?"?([A-Za-z_]\w*)"?\??\s*:/.exec(part)?.[1];
+        if (f && !f.startsWith('__')) out.push(`${m[1]}.${f}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** 渲染层源码（`src/renderer`、`src/shared`，去掉生成物、测试与只做声明的 `types.d.ts`）里出现过的标识符。 */
+function rendererIdentifiers(): Set<string> {
+  const ids = new Set<string>();
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name !== 'contract') walk(full);
+        continue;
+      }
+      if (!/\.(ts|html)$/.test(ent.name) || ent.name === 'types.d.ts') continue;
+      for (const tok of fs.readFileSync(full, 'utf8').match(/[A-Za-z_]\w*/g) ?? []) ids.add(tok);
+    }
+  };
+  walk(path.join(REPO_ROOT, 'src', 'renderer'));
+  walk(path.join(REPO_ROOT, 'src', 'shared'));
+  return ids;
+}
+
+test('IR2-D-14：契约里渲染层零读取的字段都有归类（新加的死字段要么接上读点，要么登记理由）', () => {
+  const fields = contractFields();
+  assert.ok(fields.length > 1000, `只解析出 ${fields.length} 个契约字段，扫描不作数`);
+  const ids = rendererIdentifiers();
+  assert.ok(ids.has('renderArena') && ids.has('cardId'), '渲染层源码扫描失灵');
+  const unread = fields.filter((f) => !ids.has(f.slice(f.indexOf('.') + 1)));
+  const unregistered = unread.filter((f) => !(f in UNREAD_CONTRACT_FIELDS));
+  assert.deepEqual(
+    unregistered,
+    [],
+    '这些契约字段渲染层一次都没读：接上读点，或登记进 UNREAD_CONTRACT_FIELDS 并写明归类',
+  );
+  // 登记项必须是契约里真实存在的字段（字段删了 / 改名了就把登记也删掉）
+  const known = new Set(fields);
+  const stale = Object.keys(UNREAD_CONTRACT_FIELDS).filter((f) => !known.has(f));
+  assert.deepEqual(stale, [], '这些登记项在契约里已不存在');
+  // 验收口径：零读取数 ≤ 已归类数
+  assert.ok(unread.length <= Object.keys(UNREAD_CONTRACT_FIELDS).length);
+});
