@@ -112,7 +112,7 @@ test('IR2-E-04：依赖未开启的行不再整行 opacity——行名降三级�
   });
 });
 
-test('IR2-E-31：依赖行缩进——键值行 / 按钮行与设置行同为 16px，外观组里依赖悬浮层开关的三行不缩进', async () => {
+test('IR2-E-31：依赖行缩进——键值行 / 按钮行与设置行同为 16px；不透明度 / 缩放 / 字号归悬浮层组、与组内依赖行同一缩进，外观组不再有依赖悬浮层开关的行', async () => {
   const rules = loadRules(hostSheets('index'));
   await withDom(hostBodyHtml('index'), async ({ document }) => {
     await fillRows();
@@ -124,15 +124,24 @@ test('IR2-E-31：依赖行缩进——键值行 / 按钮行与设置行同为 16
     assert.equal(pad(document.querySelector('.kv.dep.dep-http')!), '16px');
     assert.equal(pad(document.querySelector('.btn-row.dep.dep-http')!), '16px');
     assert.equal(pad(rowOf(document, 'set-http-overlay-port')), '16px');
-    // 外观组：不透明度 / 缩放 / 字号依赖的是悬浮层组的总开关，不挂在「强调色」下缩进
+    // 不透明度 / 缩放 / 字号：审阅时在外观组、缩进挂在「强调色」下（像强调色的子项）。IR2-G-23 起两种模式
+    // 都归悬浮层组、紧跟「启用游戏内悬浮层」——raw 验收的另一条路「挪到悬浮层组」；依赖的就是同组总开关，
+    // 与组内其它依赖行同一缩进
+    const sibling = pad(rowOf(document, 'set-extra-windows'));
     for (const id of ['set-opacity', 'set-scale', 'set-font-scale']) {
       const row = rowOf(document, id);
       assert.ok(
-        row.closest('.settings-fold[data-group="appearance"]'),
-        `${id} 不在外观组，前提变了`,
+        row.closest('.settings-fold[data-group="overlay"]'),
+        `${id} 不在悬浮层组（IR2-G-23）`,
       );
-      assert.equal(pad(row), '0', `${id} 仍缩进在「强调色」下`);
+      assert.equal(pad(row), sibling, `${id} 与悬浮层组其它依赖行缩进不一致`);
     }
+    assert.equal(
+      document.querySelectorAll('.settings-fold[data-group="appearance"] .setting-row.dep-overlay')
+        .length,
+      0,
+      '外观组里仍有依赖悬浮层开关的行（会像强调色的子项）',
+    );
     // 普通模式搬进平铺列表后（紧跟「显示悬浮层」），缩进语义成立，照旧 16px
     const flat = document.createElement('div');
     flat.id = 'settings-normal';
