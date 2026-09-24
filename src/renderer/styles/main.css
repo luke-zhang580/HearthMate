@@ -1198,7 +1198,10 @@ tr.match-detail-row td {
 
 .decklib-head {
   display: flex;
-  flex-wrap: wrap;
+  /* 单行（D2-30 #2 规范 56px）：此前 flex-wrap:wrap，长名卡组在最小尺寸 820×600 中文下把「使用 / ⋯」
+     折到第二行最左侧，与其余各行右对齐的按钮列错开（IR2-E-43）。不再换行，只让卡名收缩出省略号
+     （全名与标签 / 备注在卡名 tip 里），职业 / 战绩 / 动作按内容宽不收缩、由战绩的 margin-left:auto 推到行尾 */
+  flex-wrap: nowrap;
   /* D2-30 #2：单行收进「使用」+「更多」按钮之后改用 center——baseline 只适合纯文字对齐，
      按钮没有像样的文字基线，center 让名称 / 职业点 / 战绩胶囊 / 按钮在 56px 行内齐平。 */
   align-items: center;
@@ -1206,6 +1209,7 @@ tr.match-detail-row td {
 }
 
 .decklib-name {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1214,11 +1218,13 @@ tr.match-detail-row td {
 }
 
 .decklib-klass {
+  flex: none;
   color: var(--hm-text-2);
   font: 400 12px/16px var(--hm-font);
 }
 
 .decklib-record {
+  flex: none;
   margin-left: auto;
   /* 「50%●」与「○样本 24」两个形状字形此前紧贴重叠（D2-13） */
   display: inline-flex;
@@ -1237,6 +1243,7 @@ tr.match-detail-row td {
 /* D2-30 #2：标签 / 备注不再单独占行——appDeckLib 把它们折进 .decklib-name 的 tip
    （原 .decklib-tags / .decklib-tag / .decklib-notes 三条已随之删除，改动见提交说明）。 */
 .decklib-actions {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
