@@ -30,6 +30,10 @@ const mx = {
   seq: 0,
   /** 数据版本：每到一份新矩阵 +1，进渲染指纹 */
   rev: 0,
+  /** 有请求在途（IR2-E-28：首拉未返回时出骨架，不再只剩一段说明） */
+  loading: false,
+  /** 最近一次拉取失败（IPC 拒绝 / 回包形状不对）；手上还没有任何一份矩阵时出错误态 +「重试」 */
+  failed: false,
   lastFp: '',
 };
 
@@ -39,6 +43,9 @@ export async function refreshArchetypeMatrix(): Promise<void> {
   // 独立面板窗 / 测试替身里没有这条桥：直接跳过
   if (!api || typeof api.getArchetypeMatrix !== 'function') return;
   const mySeq = ++mx.seq;
+  mx.loading = true;
+  renderArchetypeMatrix();
+  let ok = false;
   try {
     const data = await api.getArchetypeMatrix({
       ...matchFilterQuery(),
@@ -46,13 +53,18 @@ export async function refreshArchetypeMatrix(): Promise<void> {
     });
     if (mySeq !== mx.seq) return;
     // 形状不对（旧宿主 / 替身回了别的东西）就当没拿到：不让半截对象进渲染
-    if (!data || !Array.isArray(data.rows) || !Array.isArray(data.decks)) return;
-    mx.data = data;
-    mx.rev++;
-    renderArchetypeMatrix();
+    if (data && Array.isArray(data.rows) && Array.isArray(data.decks)) {
+      mx.data = data;
+      mx.rev++;
+      ok = true;
+    }
   } catch {
-    // 瞬时 IPC 失败：保留上一份矩阵
+    // 瞬时 IPC 失败：保留上一份矩阵；一份都没有时由渲染出错误态
+    if (mySeq !== mx.seq) return;
   }
+  mx.loading = false;
+  mx.failed = !ok;
+  renderArchetypeMatrix();
 }
 
 /** 胜率（百分比整数）；没有分出胜负的局时为 null */
@@ -199,10 +211,14 @@ export function renderArchetypeMatrix(): void {
   const card = q('#matches-archetype-matrix');
   if (!card) return;
   syncMatrixButtons();
-  const fp = `${mx.rev}|${liveState()?.lang ?? ''}`;
+  const fp = `${mx.rev}|${mx.loading}|${mx.failed}|${liveState()?.lang ?? ''}`;
   if (fp === mx.lastFp) return;
   mx.lastFp = fp;
   const data = mx.data;
+  // IR2-E-28：手上还没有矩阵时三态之一——在途出骨架、失败出错误态 +「重试」（拉到了但范围里
+  // 没有构筑对战才是下面的空态）；已有一份矩阵时重拉不闪骨架、失败也继续显示旧的那份
+  q('#matrix-loading')?.classList.toggle('hidden', !(data === null && mx.loading));
+  q('#matrix-error')?.classList.toggle('hidden', !(data === null && !mx.loading && mx.failed));
   const source = q('#matrix-source');
   if (source) source.textContent = data ? libraryText(data.library) : '';
   const head = q('#matrix-head');
@@ -419,5 +435,7 @@ export function bindArchetypeMatrix(): void {
   onAsync(refresh, 'click', () => startRefresh(refresh));
   const revert = q<HTMLButtonElement>('#btn-archetypes-revert');
   onAsync(revert, 'click', () => revertLibrary(revert));
+  // 首拉失败的「重试」（IR2-E-28）
+  onAsync(q<HTMLButtonElement>('#btn-matrix-retry'), 'click', () => refreshArchetypeMatrix());
   syncMatrixButtons();
 }

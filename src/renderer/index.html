@@ -3106,6 +3106,16 @@
             </div>
             <p id="matrix-summary" class="hint"></p>
             <p id="matrix-empty" class="hint hidden" data-i18n="matrix.empty"></p>
+            <!-- 首拉未返回 / 失败（IR2-E-28）：骨架与错误态 +「重试」，由 archetypeMatrix.ts 切换 -->
+            <div id="matrix-loading" class="skel-row hidden" aria-hidden="true"></div>
+            <p id="matrix-error" class="form-msg err hidden">
+              <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span data-i18n="matrix.loadFailed"></span>
+              <button type="button" id="btn-matrix-retry" class="btn ghost">
+                <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                ><span data-i18n="act.retry"></span>
+              </button>
+            </p>
           </div>
           <!-- 留牌统计（F1-02，WP-4B）：get-match-summary 的 mulligan；没有带调度记录的对局时整卡隐藏 -->
           <div id="matches-mulligan" class="card stats-card matches-mulligan col-12 hidden">

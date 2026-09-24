@@ -1654,6 +1654,7 @@
   "matrix.rowAmbiguous": "其中 {n} 局判定存疑（与次名原型分差很小）",
   "matrix.summary": "{total} 局构筑对战 · 识别出原型 {identified} 局 · 其中回填 {backfilled} 局",
   "matrix.empty": "当前范围内没有天梯 / 休闲 / 好友对战记录",
+  "matrix.loadFailed": "原型对阵读取失败",
   "matrix.library.none": "原型库为空：对手原型无法判定",
   "matrix.library.bundled": "原型库：随包（标注补丁 {patch}，{n} 个原型；人工维护，部分参考 Firestone 公开统计，未获授权、仅供个人使用）",
   "matrix.library.bundled.one": "原型库：随包（标注补丁 {patch}，{n} 个原型；人工维护，部分参考 Firestone 公开统计，未获授权、仅供个人使用）",

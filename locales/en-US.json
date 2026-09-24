@@ -1654,6 +1654,7 @@
   "matrix.rowAmbiguous": "Close calls (runner-up archetype almost as likely): {n}",
   "matrix.summary": "Constructed games: {total} · archetype identified: {identified} · backfilled: {backfilled}",
   "matrix.empty": "No Ranked / Casual / Friendly games in the current range",
+  "matrix.loadFailed": "Couldn't load the archetype matchups",
   "matrix.library.none": "The archetype library is empty: opponent archetypes can't be identified",
   "matrix.library.bundled": "Archetype library: bundled (patch {patch}, {n} archetypes; hand-curated, partly based on Firestone public stats — unlicensed, personal use only)",
   "matrix.library.bundled.one": "Archetype library: bundled (patch {patch}, {n} archetype; hand-curated, partly based on Firestone public stats — unlicensed, personal use only)",
