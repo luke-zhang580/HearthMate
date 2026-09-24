@@ -2815,15 +2815,16 @@ impl BgOps {
 /* ═════════════════════ 自由函数 ═════════════════════ */
 
 /// `pid` 是否与我同队（TS `isBgTeammate`），按显式会话。
+///
+/// 与 [`BgSession::bg_teammate_of`] 同一个口径（IR-B-08）：`BACON_DUO_TEAMMATE_PLAYER_ID` /
+/// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 合成夹具才有意义的 `TEAM_ID`。
+/// 此前这里只比 `TEAM_ID`（真实日志恒等于 PlayerID），`resolve_opp_pid` 会把队友当成对手。
 #[must_use]
 pub fn is_bg_teammate_of(session: &BgSession, pid: i64, ctx: &BgContext<'_>) -> bool {
-    if pid == 0 || pid == ctx.my_player_id {
+    if pid <= 0 || pid == ctx.my_player_id {
         return false;
     }
-    let Some(mine) = session.bg_team_by_pid.get(&ctx.my_player_id) else {
-        return false;
-    };
-    session.bg_team_by_pid.get(&pid) == Some(mine)
+    session.bg_teammate_of(ctx.my_player_id) == pid
 }
 
 /// 对手最近阵容（TS `latestOppBoardCards`），按显式会话。
