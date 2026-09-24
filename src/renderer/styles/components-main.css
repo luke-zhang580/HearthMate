@@ -628,6 +628,31 @@ select option {
   font: 600 15px/20px var(--hm-font);
 }
 
+/* 结论条「更多」菜单（D2-30 #7）：主动作之外的按钮由 app.ts 挪进 .menu，保留 .btn 外壳、去掉按钮底色 */
+.hero-more {
+  position: relative;
+}
+.hero-more > summary {
+  list-style: none;
+}
+.hero-more > summary::-webkit-details-marker {
+  display: none;
+}
+.hero-more > .menu {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hero-more > .menu .btn {
+  width: 100%;
+  justify-content: flex-start;
+  border-color: transparent;
+  background: transparent;
+}
+
 /* ---- 就绪旅程 #onboard-card ---- */
 #onboard-card .step {
   display: flex;

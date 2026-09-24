@@ -2314,6 +2314,14 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-upload"></use></svg
                 ><span data-i18n="btn.restoreData"></span>
               </button>
+              <!-- 主动作最多 3 个，其余由 app.ts layoutHeroActions 挪进这里（D2-30 #7） -->
+              <details class="hero-more" id="status-hero-more">
+                <summary class="btn ghost" aria-haspopup="menu">
+                  <svg class="ic" aria-hidden="true"><use href="#i-more"></use></svg
+                  ><span data-i18n="status.hero.more"></span>
+                </summary>
+                <div class="menu" role="menu"></div>
+              </details>
             </div>
           </div>
 

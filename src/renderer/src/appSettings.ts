@@ -2141,8 +2141,8 @@ function syncSecretUi(s: AppSettings): void {
 
 /* ═══════════════════ 炉石安装目录校验（§5.7） ═══════════════════ */
 
-/** 安装目录不被采用的原因码 → 文案（F2-05）；未知码按「不是炉石目录」说 */
-function hsPathRejectText(code: string): string {
+/** 安装目录不被采用的原因码 → 文案（F2-05）；未知码按「不是炉石目录」说（状态页「重新选择」也用它） */
+export function hsPathRejectText(code: string): string {
   const known = code === 'shape' || code === 'missing' || code === 'notHs';
   return t(`settings.hsPath.reject.${known ? code : 'notHs'}`);
 }

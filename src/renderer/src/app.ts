@@ -74,6 +74,7 @@ import {
   bindSettingsEvents,
   bindPrivacyEvents,
   clearRevealedSettingFolds,
+  hsPathRejectText,
   uiModePatch,
 } from './appSettings.js';
 import { refreshCounterModesLabels } from './settingsCounters.js';
@@ -135,6 +136,101 @@ function sceneLabel(raw?: string): string {
   const key = sceneI18nKey(raw);
   if (!raw) return t(key);
   return state?.i18n[key] ?? fmtOr('scene.unknown', 'Unknown scene ({raw})', { raw });
+}
+
+/**
+ * 侧车读到的 SceneMgr.Mode 编号 → `scene.*` 键名（HDT / Firestone 的枚举；DRAFT = 10、
+ * FRIENDLY = 8 与 hm-memory 的 SCENE_DRAFT 同表）。认不出的编号不上屏，只进悬停（IR-H2-07）。
+ */
+const MEM_SCENE_NAMES: Readonly<Record<number, string>> = {
+  1: 'STARTUP',
+  2: 'LOGIN',
+  3: 'HUB',
+  4: 'GAMEPLAY',
+  5: 'COLLECTIONMANAGER',
+  6: 'PACKOPENING',
+  7: 'TOURNAMENT',
+  8: 'FRIENDLY',
+  10: 'DRAFT',
+  13: 'ADVENTURE',
+  16: 'BACON',
+};
+
+function memSceneName(scene: number | undefined): string {
+  if (typeof scene !== 'number') return '';
+  return MEM_SCENE_NAMES[scene] ?? '';
+}
+
+/** 游戏窗口模式 → 文案键（IR-H2-07：原先把宿主枚举 borderless / windowed 原样拼进中文界面） */
+function hsWindowModeKey(mode: string | undefined): string {
+  switch (mode) {
+    case 'windowed':
+      return 'status.hsWindow.mode.windowed';
+    case 'borderless':
+      return 'status.hsWindow.mode.borderless';
+    case 'fullscreen':
+      return 'status.hsWindow.mode.fullscreen';
+    default:
+      return 'status.hsWindow.mode.unknown';
+  }
+}
+
+/**
+ * 用户手填的安装目录被主进程拒绝的原因码（F2-05 / IR-H2-08）；只在确实没找到炉石时才算数
+ * （自动探测兜底找到了就是正常态）。
+ */
+function hsPathRejectedCode(): string {
+  if (!state || state.hs.hsPath) return '';
+  return state.hs.hsPathRejected ?? '';
+}
+
+/** 被拒原因 → 状态行 / 首启第 1 步的短句（带用户填的那条路径）；未知码按「不是炉石目录」说 */
+function hsPathRejectedText(code: string): string {
+  const path = state?.settings.hsPath ?? '';
+  if (code === 'shape') return fmt('status.hsPathRejected.shape', { path });
+  if (code === 'missing') return fmt('status.hsPathRejected.missing', { path });
+  return fmt('status.hsPathRejected.notHs', { path });
+}
+
+/**
+ * 没找到炉石时安装目录行的文案（IR-H2-08）：用户手动指定过、且被拒了，就说「已指定的目录不是
+ * 炉石目录：D:\…」，不再一律「未找到」——那与他已经做过的操作矛盾。
+ */
+function hsPathMissingText(): string {
+  const code = hsPathRejectedCode();
+  return code ? hsPathRejectedText(code) : t('status.notFound');
+}
+
+/** 安装目录行 / 首启第 1 步的动作：被拒 →「重新选择」（直接弹目录选择）；未指定 →「手动指定」 */
+function hsPathAct(): KvAct {
+  return hsPathRejectedCode()
+    ? { labelKey: 'act.repick', run: () => void repickHsPath() }
+    : { labelKey: 'act.manualPath', run: goHsPathSetting };
+}
+
+/** 「重新选择」：与设置页「浏览…」同一条 IPC（主进程校验并写设置），结果走 toast */
+async function repickHsPath(): Promise<void> {
+  try {
+    const res = await api.pickHsInstallDir();
+    if (res.ok) {
+      toast('ok', fmt('settings.hsPath.picked', { path: res.path ?? '' }));
+      return;
+    }
+    if (res.error === 'cancel') return;
+    if (res.error === 'shape' || res.error === 'missing' || res.error === 'notHs') {
+      toast(
+        'err',
+        fmt('settings.hsPath.rejectWithPath', {
+          reason: hsPathRejectText(res.error),
+          path: res.path ?? '',
+        }),
+      );
+      return;
+    }
+    toast('err', SAVE_FAILED());
+  } catch {
+    toast('err', SAVE_FAILED());
+  }
 }
 
 function applyI18n(): void {
@@ -208,6 +304,12 @@ function mkActButton(act: KvAct): HTMLButtonElement {
 
 /** 一行的修复动作：多数一个，少数两个（如 log.config 写失败的「重试 / 复制配置」，F2-01） */
 type KvActs = KvAct | readonly KvAct[] | null;
+
+/**
+ * 各行 `.kv-act` 上挂的修复动作（按 `.v` 的 id 记）：结论条在 err 态复用第一条 err 行的动作
+ * （IR-H-07 / D2-30 #7：此前结论条恒以「预览悬浮层」为主按钮，与错误无关）。
+ */
+const rowActs = new Map<string, readonly KvAct[]>();
 
 /** 填 `.kv-act` 插槽；传 null 清空。行或插槽不存在时跳过（铁律 5） */
 function setKvAct(row: Element | null | undefined, act: KvActs): void {
@@ -427,8 +529,12 @@ async function retryMemoryReader(): Promise<void> {
 interface HealthCounts {
   err: number;
   warn: number;
+  /** unknown 行数（如「本地玩家未识别」：整局事件不可信、本局不记战绩） */
+  unknown: number;
   /** 结论条 / 侧栏胶囊要复述的那条 err 行（按 ERR_PRIORITY 取；无 err 为 null，F2-03） */
   firstErr: ErrRowSummary | null;
+  /** 没有 err 时结论条复述的那条 unknown 行（IR-E-12：此前 unknown 只进组标题，结论条仍全绿） */
+  firstUnknown: ErrRowSummary | null;
 }
 
 /** 一条 err 行的摘要：行 id（`.v` 的 id）、行名（`.k`）、短因（`.v` 的文案） */
@@ -460,7 +566,17 @@ function pickFirstErr(rows: readonly ErrRowSummary[]): ErrRowSummary | null {
 function summarizeStatusRows(): HealthCounts {
   let err = 0;
   let warn = 0;
+  let unknown = 0;
   const errRows: ErrRowSummary[] = [];
+  const unknownRows: ErrRowSummary[] = [];
+  const summaryOf = (kv: HTMLElement): ErrRowSummary => {
+    const v = kv.querySelector<HTMLElement>('.v');
+    return {
+      id: v?.id ?? '',
+      row: (kv.querySelector('.k')?.textContent ?? '').trim(),
+      reason: (v?.textContent ?? '').trim(),
+    };
+  };
   document.querySelectorAll<HTMLElement>('#tab-status .st-group').forEach((group) => {
     let attention = 0;
     group.querySelectorAll<HTMLElement>('.kv').forEach((kv) => {
@@ -468,17 +584,14 @@ function summarizeStatusRows(): HealthCounts {
       if (kv.classList.contains('err')) {
         err++;
         attention++;
-        const v = kv.querySelector<HTMLElement>('.v');
-        errRows.push({
-          id: v?.id ?? '',
-          row: (kv.querySelector('.k')?.textContent ?? '').trim(),
-          reason: (v?.textContent ?? '').trim(),
-        });
+        errRows.push(summaryOf(kv));
       } else if (kv.classList.contains('warn')) {
         warn++;
         attention++;
       } else if (kv.classList.contains('unknown')) {
+        unknown++;
         attention++;
+        unknownRows.push(summaryOf(kv));
       }
     });
     const normal = group.querySelector<HTMLElement>(':scope > h2 .normal');
@@ -488,7 +601,13 @@ function summarizeStatusRows(): HealthCounts {
         : t('status.normal');
     }
   });
-  return { err, warn, firstErr: pickFirstErr(errRows) };
+  return {
+    err,
+    warn,
+    unknown,
+    firstErr: pickFirstErr(errRows),
+    firstUnknown: unknownRows[0] ?? null,
+  };
 }
 
 /**
@@ -497,7 +616,9 @@ function summarizeStatusRows(): HealthCounts {
  */
 function heroErrText(health: HealthCounts): string {
   const first = health.firstErr;
-  if (!first || first.id === 'st-hspath') return t('status.hero.err');
+  // 用户手填的目录被拒（IR-H2-08）时不能再叫人「去设置中指定安装目录」——他指定过了；
+  // 改复述这一行（「炉石安装目录：已指定的目录不是炉石目录：…」）
+  if (!first || (first.id === 'st-hspath' && !hsPathRejectedCode())) return t('status.hero.err');
   const vars = { row: first.row, reason: first.reason };
   return health.err > 1
     ? fmtPlural('status.hero.errRows', health.err, vars)
@@ -506,36 +627,124 @@ function heroErrText(health: HealthCounts): string {
 
 /** 侧栏胶囊的 err 文案：安装目录报错说「未找到炉石」，其余只报错误条数（F2-03） */
 function pillErrText(health: HealthCounts): string {
-  if (health.firstErr?.id === 'st-hspath') return t('status.health.err');
+  if (health.firstErr?.id === 'st-hspath' && !hsPathRejectedCode()) return t('status.health.err');
   return fmtPlural('status.health.errors', health.err);
+}
+
+/** 汇总档位：unknown 与 warn 同档（IR-E-12：「本地玩家未识别」时结论条 / 胶囊不能仍全绿） */
+function healthKind(health: HealthCounts): StateKind {
+  return health.err ? 'err' : health.warn || health.unknown ? 'warn' : 'ok';
 }
 
 /** 健康总览结论条（§5.2 ②） */
 function renderStatusHero(health: HealthCounts): void {
   const hero = document.querySelector<HTMLElement>('.status-hero');
   if (!hero) return;
-  const kind: StateKind = health.err ? 'err' : health.warn ? 'warn' : 'ok';
+  const kind = healthKind(health);
   setStateClass(hero, kind);
   setIcon(hero.querySelector(':scope > .ic'), STATE_ICON[kind]);
+  layoutHeroActions(health);
   const lead = document.getElementById('status-hero-lead');
   if (!lead) return;
+  const unknownRow = health.firstUnknown;
   const text = health.err
     ? heroErrText(health)
-    : health.warn
-      ? fmtPlural('status.hero.warn', health.warn)
-      : t('status.hero.ok');
+    : unknownRow
+      ? fmt('status.hero.errRow', { row: unknownRow.row, reason: unknownRow.reason })
+      : health.warn
+        ? fmtPlural('status.hero.warn', health.warn)
+        : t('status.hero.ok');
   lead.textContent = text;
   // 复述的短因可能很长（存档问题会串起多条）：单行省略，悬停看全文
   setTip(lead, text);
+}
+
+/**
+ * 结论条右侧常驻三颗（规范 §5.2「右三按钮」：预览 / 刷新卡牌数据 / 打开日志目录），
+ * 其余（备份目录 / 导出诊断包 / 从备份恢复）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。
+ */
+const HERO_STATIC_IDS: readonly string[] = [
+  'btn-preview',
+  'btn-refresh-cards',
+  'btn-open-logs',
+  'btn-open-backups',
+  'btn-export-diagnostics',
+  'btn-restore-data',
+];
+const HERO_MAX_ACTIONS = 3;
+
+/** err 行 → 「去设置」落到哪一行；没登记的只切到设置页 */
+const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
+  'st-hspath': 'set-hspath',
+  'st-hotkey': 'set-hotkey',
+  'st-obs': 'set-obs-password',
+  'st-twitch': 'set-twitch-oauth',
+  'st-http-overlay': 'set-http-overlay',
+  'st-http-token': 'set-http-overlay',
+  'st-mem': 'set-memory-reader',
+  'st-cloud': 'set-cloud-stats',
+  'st-related': 'set-proxy-mode',
+  'st-cards': 'set-proxy-mode',
+  'st-autolaunch': 'set-autolaunch',
+  'st-update': 'set-updates',
+};
+
+/**
+ * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）。
+ * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），再固定带「去设置」，
+ * 剩下的名额才轮到常驻三颗；ok / warn 态就是常驻三颗。
+ */
+function layoutHeroActions(health: HealthCounts): void {
+  const row = document.querySelector<HTMLElement>('.status-hero > .btn-row');
+  const more = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
+  const menu = more?.querySelector<HTMLElement>('.menu');
+  if (!row || !more || !menu) return;
+  row.querySelectorAll('[data-hero-fix]').forEach((el) => el.remove());
+  const fixes: HTMLElement[] = [];
+  if (health.err) {
+    const first = health.firstErr;
+    const acts: KvAct[] = [...(first ? (rowActs.get(first.id) ?? []) : [])];
+    if (!acts.some((a) => a.labelKey === 'act.goSettings')) {
+      const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
+      acts.push({ labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) });
+    }
+    acts.forEach((act, i) => {
+      const btn = mkActButton(act);
+      btn.className = i === 0 ? 'btn primary' : 'btn';
+      btn.dataset.heroFix = '1';
+      fixes.push(btn);
+    });
+  }
+  const statics = HERO_STATIC_IDS.map((id) => document.getElementById(id)).filter(
+    (el): el is HTMLElement => !!el,
+  );
+  const ordered = [...fixes, ...statics];
+  ordered.forEach((btn, i) => {
+    const inMenu = i >= HERO_MAX_ACTIONS;
+    btn.classList.toggle('item', inMenu);
+    if (inMenu) btn.setAttribute('role', 'menuitem');
+    else btn.removeAttribute('role');
+    // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary
+    if (health.err && !btn.dataset.heroFix && btn.classList.contains('primary')) {
+      btn.classList.remove('primary');
+      btn.classList.add('secondary');
+    }
+    if (inMenu) menu.append(btn);
+    else row.insertBefore(btn, more);
+  });
+  more.classList.toggle('hidden', ordered.length <= HERO_MAX_ACTIONS);
+  if (ordered.length <= HERO_MAX_ACTIONS) more.open = false;
 }
 
 /** 今日会话指标条（§5.2 ④）：首格 W-L 大数 + 副行场数，三个 mini 格无数据写「—」（ui/sessionStrip） */
 function renderSessionMetrics(): void {
   if (!state) return;
   // IR-B-06：两桶都有时按当前对局的 GameType 选单人 / Duo 桶
+  // IR-E-12：关掉「今日会话」时副行写「今日会话已关闭」，不再把「已关闭」说成「还没有对局记录」
   renderSessionStrip(
     state.settings.showSession ? (state.session ?? null) : null,
     state.game.gameType,
+    !state.settings.showSession,
   );
 }
 
@@ -545,13 +754,13 @@ function syncSidebarHealth(health: HealthCounts, readySteps: number): void {
   const pill = document.getElementById('health-pill');
   if (pill) {
     pill.classList.toggle('hidden', onboarding);
-    const kind: StateKind = health.err ? 'err' : health.warn ? 'warn' : 'ok';
+    const kind = healthKind(health);
     setStateClass(pill, kind);
     setIcon(pill.querySelector('.ic'), STATE_ICON[kind]);
     const text = health.err
       ? pillErrText(health)
-      : health.warn
-        ? fmt('status.health.pending', { n: health.warn })
+      : health.warn || health.unknown
+        ? fmt('status.health.pending', { n: health.warn + health.unknown })
         : t('status.health.ok');
     const txt = pill.querySelector<HTMLElement>('.txt');
     if (txt) txt.textContent = text;
@@ -601,13 +810,42 @@ function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
   return changes;
 }
 
+/**
+ * `onboardingStep` 里记两件互相独立的事（IR-E-06）：第 4 步「悬浮层预览」与第 5 步「选档」。
+ * 此前两步共用一个递增计数（预览 = ≥4、选档 = 5），直接在第 5 步选档就写 5，第 4 步随之变绿、
+ * 五步全绿后折叠——从没打开过预览。Rust 侧只把它夹在 0–5 的整数里，不解释含义，
+ * 所以不加新键，用这三个值编码两位：
+ *   4 = 只完成预览（旧值原义）、3 = 只选了档（新）、5 = 两步都完成（旧值：旧数据里的 5 一律按两步都完成读，R2）。
+ */
+const STEP_PREVIEW_ONLY = 4;
+const STEP_MODE_ONLY = 3;
+const STEP_BOTH = 5;
+
+function onboardFlags(step: number): { preview: boolean; mode: boolean } {
+  return {
+    preview: step === STEP_PREVIEW_ONLY || step === STEP_BOTH,
+    mode: step === STEP_MODE_ONLY || step === STEP_BOTH,
+  };
+}
+
+function onboardStepValue(flags: { preview: boolean; mode: boolean }): number {
+  if (flags.preview && flags.mode) return STEP_BOTH;
+  if (flags.preview) return STEP_PREVIEW_ONLY;
+  return flags.mode ? STEP_MODE_ONLY : 0;
+}
+
 /** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
 async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
   if (!state) return;
   if (raw !== 'normal' && raw !== 'expert') return;
   const mode: AppSettings['uiMode'] = raw;
   const settings = state.settings;
-  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep: 5 };
+  // 只点亮第 5 步；第 4 步（预览）是否完成照旧由它自己的条件决定（IR-E-06）
+  const onboardingStep = onboardStepValue({
+    preview: onboardFlags(settings.onboardingStep).preview || markedPreview,
+    mode: true,
+  });
+  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep };
   if (!settings.onboardingDone) {
     const changes = uiModeSettings(mode);
     Object.assign(patch, changes);
@@ -642,31 +880,36 @@ interface OnboardStep {
   act: KvAct | null;
 }
 
-/** 预览步骤的本地进度：曾打开又关掉 / 曾进入对局即算完成，落盘到 onboardingStep */
+/** 预览步骤的本地进度：曾打开又关掉 / 曾进入对局即算完成，落盘到 onboardingStep（编码见 onboardFlags） */
 let previewOpenSeen = false;
-let markedStep = 0;
+/** 本会话已发出「预览完成」写入（回流前不重复写） */
+let markedPreview = false;
 
-function markOnboardStep(step: number): void {
+function markPreviewDone(): void {
   if (!state || state.settings.onboardingDone) return;
-  if (state.settings.onboardingStep >= step || markedStep >= step) return;
-  markedStep = step;
-  void api.setSetting({ onboardingStep: step }).catch(() => {
-    // 进度记录失败不打扰用户：下次满足条件会再写一次
-    markedStep = 0;
-  });
+  const flags = onboardFlags(state.settings.onboardingStep);
+  if (flags.preview || markedPreview) return;
+  markedPreview = true;
+  // 保留「已选档」那一位：只加上预览这一位
+  void api
+    .setSetting({ onboardingStep: onboardStepValue({ preview: true, mode: flags.mode }) })
+    .catch(() => {
+      // 进度记录失败不打扰用户：下次满足条件会再写一次
+      markedPreview = false;
+    });
 }
 
 function trackPreviewProgress(): void {
   if (!state) return;
   if (state.settings.overlayPreview) previewOpenSeen = true;
-  else if (previewOpenSeen) markOnboardStep(4);
-  if (state.game.inGame) markOnboardStep(4);
+  else if (previewOpenSeen) markPreviewDone();
+  if (state.game.inGame) markPreviewDone();
 }
 
 function previewStepDone(): boolean {
   if (!state) return false;
   return (
-    state.settings.onboardingStep >= 4 ||
+    onboardFlags(state.settings.onboardingStep).preview ||
     state.game.inGame ||
     (previewOpenSeen && !state.settings.overlayPreview)
   );
@@ -681,13 +924,19 @@ function onboardStepModels(): OnboardStep[] {
   const logErr = !!hs.logConfigError;
   const logChanged = !!hs.logConfigChanged;
   const logSilent = !logErr && !logChanged && !!hs.logsSilent;
+  const hsPathRejected = !hsPathOk && !!hsPathRejectedCode();
   return [
     {
       done: hsPathOk,
       err: !hsPathOk,
       loading: false,
-      text: hsPathOk ? hs.hsPath! : t('status.notFound'),
-      act: hsPathOk ? null : { labelKey: 'onboard.act.manualPath', run: goHsPathSetting },
+      // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次（IR-H2-08）
+      text: hsPathOk ? hs.hsPath! : hsPathMissingText(),
+      act: hsPathOk
+        ? null
+        : hsPathRejected
+          ? hsPathAct()
+          : { labelKey: 'onboard.act.manualPath', run: goHsPathSetting },
     },
     {
       done: !logErr && !logChanged && !logSilent,
@@ -728,7 +977,7 @@ function onboardStepModels(): OnboardStep[] {
       act: previewStepDone() ? null : { labelKey: 'onboard.act.preview', run: runTogglePreview },
     },
     {
-      done: state.settings.onboardingStep >= 5,
+      done: onboardFlags(state.settings.onboardingStep).mode,
       err: false,
       loading: false,
       text: t(`onboard.uiMode.${state.settings.uiMode}`),
@@ -767,7 +1016,7 @@ function collapseOnboardCard(card: HTMLElement): void {
 /**
  * 摘掉折叠态并复位本地进度（D1-11）：同一会话里折叠之后点「重新显示引导」，此前
  * `onboardCollapsed` 没有任何复位点，renderOnboard 第一行就早退，卡片保持折叠直到重启；
- * 预览步骤的本地进度（markedStep / previewOpenSeen）也不复位，第 4 步不会重新落盘。
+ * 预览步骤的本地进度（markedPreview / previewOpenSeen）也不复位，第 4 步不会重新落盘。
  */
 function resetOnboardCard(card: HTMLElement): void {
   onboardCollapsed = false;
@@ -775,7 +1024,7 @@ function resetOnboardCard(card: HTMLElement): void {
     window.clearTimeout(onboardCollapseTimer);
     onboardCollapseTimer = 0;
   }
-  markedStep = 0;
+  markedPreview = false;
   previewOpenSeen = false;
   card.classList.remove('collapsed');
   card.querySelector('[data-onboard-collapsed]')?.remove();
@@ -1063,6 +1312,8 @@ function renderStatus(): void {
     twitchAuth: state.hs.twitchAuthError ?? '',
     obsRemoteBlocked: state.hs.obsRemoteBlocked ?? false,
     localUnresolved: state.game.localUnresolved ?? false,
+    // 安装目录被拒时状态行 / 结论条要复述用户填的那条路径（IR-H2-08）
+    hsPathSetting: state.settings.hsPath,
     // 就绪旅程 / 侧栏胶囊 / 更新横幅都由本模块汇总，它们的输入也要进指纹
     inGame: state.game.inGame,
     showSession: state.settings.showSession,
@@ -1104,14 +1355,16 @@ function renderStatus(): void {
     setStateClass(row, kind);
     setIcon(row?.querySelector(':scope > .ic.state'), STATE_ICON[kind]);
     setKvAct(row, act ?? null);
+    const acts: readonly KvAct[] = !act ? [] : Array.isArray(act) ? act : [act as KvAct];
+    rowActs.set(el.id, acts);
   };
 
   setV(
     '#st-hspath',
-    hs.hsPath ?? t('status.notFound'),
+    hs.hsPath ?? hsPathMissingText(),
     hs.hsPath ? 'ok' : 'err',
-    // N14「未找到炉石」→ 深链设置页安装目录行
-    hs.hsPath ? null : { labelKey: 'act.manualPath', run: goHsPathSetting },
+    // N14「未找到炉石」→ 深链设置页安装目录行；手填的目录被拒 →「重新选择」（IR-H2-08）
+    hs.hsPath ? null : hsPathAct(),
   );
   setV('#st-logsdir', hs.logsDir ?? t('status.notFound'), hs.logsDir ? 'ok' : 'warn');
   const processKind = statusProcessKind(!!hs.processRunning, hs.processDetectionError);
@@ -1155,7 +1408,11 @@ function renderStatus(): void {
             attempts: relErr.attempts ?? 1,
           })
         : '';
-    setV('#st-related', fmt('cards.relatedError', { err: `${relErr.message}${extra}` }), 'err');
+    // IR-H-07：「重试」= 刷新卡牌数据（refresh-cards 顺带重拉衍生关系）；结论条 err 态复用它
+    setV('#st-related', fmt('cards.relatedError', { err: `${relErr.message}${extra}` }), 'err', {
+      labelKey: 'act.retry',
+      run: runRefreshCards,
+    });
   } else {
     relatedRow.classList.add('hidden');
   }
@@ -1409,16 +1666,20 @@ function renderStatus(): void {
       setV('#st-mem', t('status.memReader.detached'), 'warn', retryAct);
     } else {
       const bits: string[] = [t('status.memReader.attached')];
-      if (typeof mr.scene === 'number') bits.push(fmt('status.memReader.scene', { n: mr.scene }));
+      // IR-H2-07：告警类短因排在段位之前——行宽不够时省略号截掉的是段位，不是「选秀没读到候选」；
+      // offsetsSuspect 文案不再以「已附加」起句（行首已经有了）
+      if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
+      // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
+      if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
+      // 场景按 SceneMgr.Mode 译名显示（原先原样拼「场景 2」）；认不出的编号只进悬停
+      const sceneName = memSceneName(mr.scene);
+      if (sceneName) bits.push(fmt('status.memReader.scene', { scene: sceneLabel(sceneName) }));
       // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
       const rankLine = rankDetailText(mr.rankDetail);
       if (rankLine) bits.push(rankLine);
       // IR-B-06：Duo 局写 Duo 分（侧车 bgDuosRating），其余写单人分
       const bgRatingLine = memBgRatingText(mr, state.game.gameType);
       if (bgRatingLine) bits.push(bgRatingLine);
-      if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
-      // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
-      if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
       const warn = !!mr.offsetsSuspect || !!mr.arenaMiss;
       // 「等待适配」给出去向：新版本从哪里来看「关于」（F2-14）
       setV(
@@ -1427,7 +1688,12 @@ function renderStatus(): void {
         warn ? 'warn' : 'ok',
         mr.offsetsSuspect ? { labelKey: 'act.about', run: runOpenAbout } : null,
       );
-      if (mr.arenaMiss) setTip($('#st-mem'), `${bits.join(' · ')}\n${mr.arenaMiss}`);
+      // 原值（场景编号 / 选秀诊断串）只进悬停
+      const diag = [
+        typeof mr.scene === 'number' ? `scene=${mr.scene}` : '',
+        mr.arenaMiss ?? '',
+      ].filter(Boolean);
+      if (diag.length) setTip($('#st-mem'), `${bits.join(' · ')}\n${diag.join('\n')}`);
     }
   } else {
     memRow.classList.add('hidden');
@@ -1446,15 +1712,14 @@ function renderStatus(): void {
     } else if (win.foreground === false) {
       setV('#st-hswindow', t('status.hsWindow.background'), 'warn');
     } else {
-      setV(
-        '#st-hswindow',
-        fmt('status.hsWindow.tracking', {
-          mode: win.mode ?? '?',
-          w: win.client.width,
-          h: win.client.height,
-        }),
-        'ok',
-      );
+      // IR-H2-07：窗口模式按 i18n 显示（原先原样拼 borderless / windowed），原值进悬停
+      const text = fmt('status.hsWindow.tracking', {
+        mode: t(hsWindowModeKey(win.mode)),
+        w: win.client.width,
+        h: win.client.height,
+      });
+      setV('#st-hswindow', text, 'ok');
+      setTip($('#st-hswindow'), `${text}\nmode=${win.mode ?? '?'}`);
     }
   } else {
     hsWinRow.classList.add('hidden');
@@ -1865,6 +2130,14 @@ function bindStatusEvents(): void {
       if (error) statusFail(restoreBtn, error);
     });
   });
+  // 结论条「更多」菜单（D2-30 #7）：点完一项即收起
+  const heroMore = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
+  const heroMenu = heroMore?.querySelector('.menu');
+  if (heroMore && heroMenu) {
+    heroMenu.addEventListener('click', () => {
+      heroMore.open = false;
+    });
+  }
   bindOnboardEvents();
   bindRestoreGuide();
 }
