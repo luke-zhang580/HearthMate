@@ -1,0 +1,24 @@
+# hm-ui PoC 的 trunk 配置（工作目录 crates/hm-ui；`trunk build --release`）。实测步骤见 README.md。
+#
+# release 参数分三处（trunk 不在本文件里管 rustc / wasm-opt 级别）：
+#   · rustc：Cargo.toml [profile.release]  opt-level = "z"、lto = true、codegen-units = 1、panic = "abort"；
+#   · wasm-opt：index.html 的 <link data-trunk rel="rust" data-wasm-opt="z">（只在 --release 时跑）；
+#   · 下面 [build] 的产物形态与 [tools] 的工具版本。
+
+trunk-version = ">=0.21.14"
+
+[build]
+target = "index.html"
+dist = "dist"
+# 与 Tauri 前端产物一样从站点根取资源；实测脚本 tools/measure.mjs 把 dist 挂在根上
+public_url = "/"
+filehash = true
+minify = "on_release"
+# CSP `script-src 'self'` 下内联脚本不执行：把 trunk 默认注入的内联 <script type="module"> 换成外链的
+# boot.js（index.html 用 copy-file 拷进 dist），胶水 JS / wasm 的真实文件名（带 hash）经 data-* 传过去。
+pattern_script = "<script type=\"module\" src=\"{base}boot.js\" data-hm-boot data-js=\"{base}{js}\" data-wasm=\"{base}{wasm}\"></script>"
+
+[tools]
+# wasm-bindgen-cli 的版本 trunk 按 hm-ui 自己的 Cargo.lock 取（Cargo.toml 钉 =0.2.128），这里不写。
+# wasm-opt 钉 trunk 0.21.14 的缺省版本：PATH 上有同版就用，否则首次构建从 GitHub 下载 binaryen。
+wasm_opt = "version_123"
