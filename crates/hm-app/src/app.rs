@@ -2659,7 +2659,8 @@ mod drain_tests;
 mod tests {
     use super::{
         apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups, build_hs_vm,
-        build_state_map, os_locale, pick_os_locale, portable_autostart_command, DataPlane,
+        build_hs_vm_with, build_state_map, os_locale, pick_os_locale, portable_autostart_command,
+        DataPlane, EngineHsInput,
     };
     use crate::context::{Ctx, I18n};
     use crate::settings::{FileSecretStore, SettingsStore};
@@ -4212,9 +4213,16 @@ mod tests {
     fn extra_deck_window_ready_follows_panel_lifecycle() {
         let dir = tempfile::tempdir().expect("临时目录");
         let app = crate::context::test_context(dir.path());
+        // [lock-order] `hs_json`/`build_hs_vm` 是给裸 `Ctx`（未经 `AppContext::with` 上锁）用的
+        // 测试/兼容入口，内部经 `c.tracker` 现取引擎（迁移期适配，Ctx → 引擎嵌套）。这里的 `app`
+        // 是真的 `AppContext`，engine 秩排在 Ctx 之前（IR2-A-08：Ctx 是叶子秩），若在 `app.with`
+        // 闭包里再走 `build_hs_vm` 会反序取锁。按生产 `serial_frame` 的顺序：先在 Ctx 锁外取引擎，
+        // 再持 Ctx 走 `build_hs_vm_with`。
         let frame_flag = |app: &crate::context::AppContext| {
             let data = DataPlane::collect(app);
-            app.with(|c| hs_json(c, &data))["extraDeckWindowReady"].clone()
+            let engine = EngineHsInput::collect(app.engine());
+            let hs = app.with(|c| build_hs_vm_with(c, &engine, &data));
+            serde_json::to_value(hs).expect("hs 序列化")["extraDeckWindowReady"].clone()
         };
         assert_eq!(
             frame_flag(&app),
