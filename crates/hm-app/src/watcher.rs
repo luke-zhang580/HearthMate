@@ -2190,6 +2190,65 @@ mod tests {
         );
     }
 
+    /// IR-A-02-r1：场景切换按日志时间插进 Power 回放（批次标 Loading）：回放起点之前的排在最前、
+    /// 两行 Power 之间的插在中间、最后一行 Power 之后的收尾补发；没有场景行时批次与只插 Decks 相同。
+    #[tokio::test]
+    async fn catchup_scene_lines_interleave_by_log_time() {
+        use hm_core::log::tail::LogKind;
+        const MTIME: i64 = 1_789_076_700_000; // 2026-09-10 21:45（UTC）
+        let text = "D 20:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n\
+                    D 20:10:00.0000000 GameState.DebugPrintPower() - A\n";
+        let size = text.len() as u64;
+        let run = |scene_lines: Vec<String>| async move {
+            let mut reader = std::io::Cursor::new(text.as_bytes().to_vec());
+            let mut decks: Vec<String> = Vec::new();
+            let utc = super::LocalOffset::utc();
+            let mut kinds: Vec<(LogKind, usize)> = Vec::new();
+            super::replay_power_stream_with_scenes(
+                &mut reader,
+                super::ReplayRange {
+                    start: 0,
+                    end: size,
+                },
+                &mut decks,
+                super::CatchupScenes {
+                    lines: &scene_lines,
+                    anchor: MTIME,
+                },
+                super::ReplayClock {
+                    tz: &utc,
+                    decks_anchor: 0,
+                    power_anchor: MTIME,
+                },
+                &mut |out| {
+                    if let super::ReplayOut::Batches(b) = out {
+                        kinds.extend(b.into_iter().map(|x| (x.kind, x.lines.len())));
+                    }
+                },
+                &mut |_| {},
+            )
+            .await
+            .expect("回放");
+            kinds
+        };
+        let scenes = vec![
+            scene("19:59:00", "HUB", "TOURNAMENT"),
+            scene("20:05:00", "TOURNAMENT", "GAMEPLAY"),
+            scene("20:30:00", "GAMEPLAY", "HUB"),
+        ];
+        assert_eq!(
+            run(scenes).await,
+            vec![
+                (LogKind::Loading, 1),
+                (LogKind::Power, 1),
+                (LogKind::Loading, 1),
+                (LogKind::Power, 1),
+                (LogKind::Loading, 1),
+            ]
+        );
+        assert_eq!(run(Vec::new()).await, vec![(LogKind::Power, 2)]);
+    }
+
     /// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，
     /// Power 20:00 与 Loading 21:00 必须按 Power → Loading 发出；锚点不换进墙钟帧时
     /// 单次午夜回卷的 6 h 窗口切在错的位置，21:00 的离场被折到前一天、排到对局之前。
