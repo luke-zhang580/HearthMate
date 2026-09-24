@@ -10,7 +10,7 @@
 //! | 通道 | 返回 |
 //! | --- | --- |
 //! | `get-match-summary` | `MatchSummary` 本体 |
-//! | `get-archive-summary` | `{ total, months }` |
+//! | `get-archive-summary` | `ArchiveSummaryReply`（`{ total, months, nonBgTotal, bgTotal, firstMonth?, lastMonth? }`） |
 //! | `get-arena-runs` | 轮次数组（倒序） |
 //! | `set-match-note` | 裸 `bool` |
 //! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notfound"` |
@@ -197,7 +197,8 @@ fn get_match_summary_blocking(
     serde_json::to_value(summary).unwrap_or(Value::Null)
 }
 
-/// 通道 `get-archive-summary`（**裸 `{ total, months }`**）。
+/// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
+/// 的数据源（r6-archive，IR2-D-05 / C2-11）。
 #[tauri::command]
 pub async fn get_archive_summary(app: AppHandle, window: Window) -> Result<Value, ()> {
     crate::ipc::blocking(app, move |app| {
@@ -212,12 +213,14 @@ fn get_archive_summary_blocking(window: Window, ctx: State<'_, AppContext>) -> V
 }
 
 /// `get-archive-summary` 的业务体。
+///
+/// 只读归档按月聚合索引（一次 `archive_index()`，命中内存 / 盘上索引就不重读归档）：`total` 含战棋、
+/// `months` 只算非战棋（IR-H2-04③），其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
+/// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> Value {
-    let (total, months) = stores.with_matches(|m| (m.archived_count(), m.archive_months()));
-    json!({
-        "total": total,
-        "months": serde_json::to_value(months).unwrap_or(Value::Null),
-    })
+    let index = stores.with_matches(|m| m.archive_index());
+    let reply = hm_core::ipc::ArchiveSummaryReply::from_index(index.total, index.months);
+    serde_json::to_value(reply).unwrap_or(Value::Null)
 }
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
@@ -1110,6 +1113,113 @@ mod tests {
         assert_eq!(out["total"], json!(0));
         assert!(out["months"].is_object());
         assert!(out.get("ok").is_none(), "这一条没有 ok 信封");
+        // r6-archive：没有归档时派生字段照给 0、月份范围缺省
+        assert_eq!(out["nonBgTotal"], json!(0));
+        assert_eq!(out["bgTotal"], json!(0));
+        assert!(
+            out.get("firstMonth").is_none() && out.get("lastMonth").is_none(),
+            "{out}"
+        );
+    }
+
+    /// 往归档文件里追加几局（清洗后写 JSONL，与滚动归档同一个写入口）。
+    fn archive(dir: &std::path::Path, rows: &[serde_json::Value]) {
+        let recs: Vec<_> = rows
+            .iter()
+            .map(|r| hm_data::matches::sanitize_match_record(r).expect("清洗"))
+            .collect();
+        hm_data::matches::append_match_archive(
+            &hm_data::matches::match_archive_path(&dir.join("matches.json")),
+            &recs,
+        )
+        .expect("归档");
+    }
+
+    /// 一局战棋（单人 / Duo 按 `game_type` 区分）。
+    fn bg_record(ts: i64, game_type: &str, place: i64) -> serde_json::Value {
+        let result = if place <= 4 { "WON" } else { "LOST" };
+        json!({
+            "ts": ts,
+            "result": result,
+            "gameType": game_type,
+            "bgPlace": place,
+            "sourceKey": format!("bg:{ts}"),
+        })
+    }
+
+    /// r6-archive（IR2-D-05 / C2-11，回包契约化 IR2-C-05 一类）：`get-archive-summary` 回
+    /// `ArchiveSummaryReply`——原有 `total`（含战棋）/ `months`（只算非战棋，升序）不变，另给非战棋 /
+    /// 战棋局数与非战棋的月份范围；只有战棋归档时 `months` 为空、范围缺省。月中 12:00 UTC 的时间戳在
+    /// 任何时区都落在同一个自然月。
+    #[test]
+    fn archive_summary_reply_splits_battlegrounds_and_gives_month_range() {
+        const DEC: i64 = 1_765_800_000_000; // 2025-12-15T12:00:00Z
+        const JAN: i64 = 1_768_478_400_000; // 2026-01-15T12:00:00Z
+        const FEB: i64 = 1_771_156_800_000; // 2026-02-15T12:00:00Z
+        const MIN: i64 = 60_000;
+
+        // ① 混合归档：天梯 / 平局 / 单人战棋 / Duo 战棋，二月只有战棋
+        let dir = tempfile::tempdir().expect("临时目录");
+        archive(
+            dir.path(),
+            &[
+                record(JAN, "WON", "A#1"),
+                record(JAN + MIN, "LOST", "B#2"),
+                record(DEC, "TIED", "C#3"),
+                bg_record(JAN + 2 * MIN, "GT_BATTLEGROUNDS", 2),
+                bg_record(FEB, "GT_BATTLEGROUNDS_DUO", 3),
+            ],
+        );
+        let s = seeded(dir.path());
+        let out = archive_summary_payload(&s);
+        assert!(out.get("ok").is_none(), "裸回包，没有 ok 信封：{out}");
+        assert_eq!(out["total"], json!(5), "total 含战棋：{out}");
+        assert_eq!(out["nonBgTotal"], json!(3));
+        assert_eq!(out["bgTotal"], json!(2));
+        assert_eq!(
+            out["months"],
+            json!({
+                "2025-12": { "w": 0, "l": 0, "tied": 1, "total": 1 },
+                "2026-01": { "w": 1, "l": 1, "tied": 0, "total": 2 },
+            }),
+            "months 只算非战棋，只打了战棋的二月不出现：{out}"
+        );
+        let month_keys: Vec<&str> = out["months"]
+            .as_object()
+            .expect("months")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(month_keys, vec!["2025-12", "2026-01"], "月份升序");
+        assert_eq!(out["firstMonth"], json!("2025-12"));
+        assert_eq!(out["lastMonth"], json!("2026-01"));
+        // 与「含归档」范围、分页回报的归档局数同口径（不含归档的分页带 archived）
+        let page = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
+        assert_eq!(page["archived"], out["total"]);
+        // 形状由契约类型定义：能按 ArchiveSummaryReply 反序列化回来
+        let typed: hm_core::ipc::ArchiveSummaryReply =
+            serde_json::from_value(out.clone()).expect("契约形状");
+        assert_eq!(typed.bg_total, 2);
+
+        // ② 只有战棋归档：months 为空、范围缺省，全部记作战棋
+        let dir = tempfile::tempdir().expect("临时目录");
+        archive(
+            dir.path(),
+            &[
+                bg_record(JAN, "GT_BATTLEGROUNDS", 5),
+                bg_record(FEB, "GT_BATTLEGROUNDS", 1),
+            ],
+        );
+        let s = seeded(dir.path());
+        let out = archive_summary_payload(&s);
+        assert_eq!(out["total"], json!(2));
+        assert_eq!(out["nonBgTotal"], json!(0));
+        assert_eq!(out["bgTotal"], json!(2));
+        assert_eq!(out["months"], json!({}));
+        assert!(
+            out.get("firstMonth").is_none() && out.get("lastMonth").is_none(),
+            "索引不记战棋的月份，只有战棋时不给范围：{out}"
+        );
     }
 
     /// 备注写入与查不到的区别（裸 bool）。

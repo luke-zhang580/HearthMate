@@ -191,6 +191,7 @@ type IpcOpenResult = import('../../shared/contract/index.js').IpcOpenResult;
 type MatchPageReply = import('../../shared/contract/index.js').MatchPageReply;
 type SearchCardsReply = import('../../shared/contract/index.js').SearchCardsReply;
 type HeroDbfReply = import('../../shared/contract/index.js').HeroDbfReply;
+type ArchiveSummaryReply = import('../../shared/contract/index.js').ArchiveSummaryReply;
 
 /* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IPC 返回形状，定义在 hm-data） ---- */
 
@@ -326,8 +327,11 @@ interface MainApi {
     /** D4：摘要是否含已归档历史 */
     includeArchived?: boolean;
   }): Promise<MatchSummary>;
-  /** 归档概览（D4）：局数与按月胜负，读的是按月聚合索引而非整份归档 */
-  getArchiveSummary(): Promise<{ total: number; months: Record<string, MatchSummaryBucket> }>;
+  /**
+   * 归档概览（D4；r6-archive 起战绩页「归档概览」卡在用，IR2-D-05）：局数（含战棋）、非战棋按月胜负与
+   * 月份范围，读的是按月聚合索引而非整份归档
+   */
+  getArchiveSummary(): Promise<ArchiveSummaryReply>;
   getArenaRuns(): Promise<ArenaRunVM[]>;
   /** R-21：'ok' 已写入 / 'unchanged' 轮次在但值没变 / 'notfound' 轮次不存在（UI 回滚下拉） */
   setArenaMode(
