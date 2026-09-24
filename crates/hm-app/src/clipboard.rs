@@ -206,6 +206,27 @@ mod tests {
         assert!(w.is_current(a3) && !w.is_current(a2));
     }
 
+    /// IR-G-14 接线守卫：主窗渲染层就绪（`renderer-ready`）时补扫一次剪贴板。`clipboard-deck` 是
+    /// 单播事件，主窗订阅之前发出即丢，而发出前已记账——冷启动前复制好的卡组码永远等不到横幅。
+    /// 命令体绑死 `AppHandle<Wry>` 与真实剪贴板插件，只能在源码上钉住这一跳。
+    #[test]
+    fn main_renderer_ready_rescans_the_clipboard() {
+        let src = include_str!("ipc/core.rs");
+        let body = src
+            .split("fn renderer_ready_blocking(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("renderer_ready_blocking 的函数体");
+        assert!(
+            body.contains("crate::clipboard::on_main_renderer_ready(&app)"),
+            "主窗就绪后没有补扫剪贴板"
+        );
+        assert!(
+            body.contains("crate::windows::MAIN_LABEL"),
+            "只在主窗就绪时补扫（悬浮层 / 面板不收 clipboard-deck）"
+        );
+    }
+
     /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。
     #[test]
     fn shape_alone_is_not_enough() {
