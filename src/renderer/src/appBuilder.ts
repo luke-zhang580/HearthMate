@@ -318,7 +318,8 @@ let builderResultsLangKey = '';
 
 function builderLangKey(): string {
   const st = liveState();
-  return `${st?.lang ?? ''}|${st?.cardsDb.locale ?? ''}`;
+  // cardsDb 也可能缺（首帧前 / 测试替身只给部分 state），链到底，别让搜索整条链抛 TypeError
+  return `${st?.lang ?? ''}|${st?.cardsDb?.locale ?? ''}`;
 }
 
 /**

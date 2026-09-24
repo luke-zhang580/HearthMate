@@ -64,12 +64,7 @@ import {
   renderNetHealthRow,
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
-import {
-  hotkeyFailuresOf,
-  hotkeyRowId,
-  ingestText,
-  ingestTip,
-} from './ui/hostIssues.js';
+import { hotkeyFailuresOf, hotkeyRowId, ingestText, ingestTip } from './ui/hostIssues.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText, cardsReadyRow } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
@@ -171,7 +166,8 @@ function memSceneName(scene: number | undefined): string {
 
 /** 游戏窗口模式 → 文案键（IR-H2-07：原先把宿主枚举 borderless / windowed 原样拼进中文界面） */
 function hsWindowModeKey(mode: string | undefined): string {
-  switch (mode) {
+  // 先归一成 string：`string | undefined` 是联合类型，switch-exhaustiveness-check 不认 default 兜 undefined
+  switch (mode ?? '') {
     case 'windowed':
       return 'status.hsWindow.mode.windowed';
     case 'borderless':
