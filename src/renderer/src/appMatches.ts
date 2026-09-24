@@ -18,6 +18,7 @@ import {
   mergeRefreshedMatchPage,
   replayArrowTarget,
 } from '../../shared/matches.js';
+import { summaryBgGames, wlMatches } from '../../shared/matchInsights.js';
 import { host, st, hooks, setHost, type AppMatchesHost } from './appMatches/state.js';
 import {
   wlOf,
@@ -193,6 +194,10 @@ function syncFilterMoreLabel(): void {
 /**
  * 指标卡（§5.5 四格）：胜率大数 + 形状 + 副行战绩、场次 + 范围副行。
  * 连胜与战棋场均名次由 charts.ts 写（数据在那边算）。
+ *
+ * IR-H2-04（用户拍板：战棋拆出总胜负）：w / l / tied / total 只算非战棋局，`bg` 是同一筛选范围里的
+ * 战棋局数。只有战棋局（或筛到「只看战棋」）时胜率格走空态并说明「战棋按名次统计」，场次格写「—」、
+ * 副行说明另有 n 局战棋不计入胜负；战棋的场均名次 / 前四率在指标卡④ 与战棋统计卡。
  */
 function renderMatchMetrics(wl: {
   w: number;
@@ -202,8 +207,10 @@ function renderMatchMetrics(wl: {
   decided: number;
   rate: number;
   shown: number;
+  bg: number;
 }): void {
-  const { w, l, tied, total, decided, rate } = wl;
+  const { w, l, tied, total, decided, rate, bg } = wl;
+  const bgOnly = !total && bg > 0;
   const wrEl = q('#winrate');
   if (wrEl) {
     // 大数一位小数（§5.5「56.3%」）；无对局时空值态「—」而不是隐藏
@@ -218,7 +225,9 @@ function renderMatchMetrics(wl: {
         ? tied
           ? fmt('matches.winrateWithTies', { rate, won: w, lost: l, tied, decided, total })
           : fmtPlural('matches.winrate', decided, { rate, won: w, total: decided })
-        : '',
+        : bgOnly
+          ? t('matches.bgNoWinrate')
+          : '',
     );
   }
   const wrSub = q('#winrate-sub');
@@ -230,6 +239,11 @@ function renderMatchMetrics(wl: {
       wrSub.append(record);
       // 样本不足：○ +「样本 n」，数值本身不变灰（§4.2）
       if (decided < SAMPLE_MIN) wrSub.append(' ', sampleMark(decided));
+    } else if (bgOnly) {
+      // 空态说明：不是「没有对局」，是战棋不计胜负
+      const note = document.createElement('span');
+      note.textContent = t('matches.bgNoWinrate');
+      wrSub.append(note);
     }
   }
   const games = q('#matches-games');
@@ -240,9 +254,14 @@ function renderMatchMetrics(wl: {
   }
   const gamesSub = q('#matches-games-sub');
   if (gamesSub) {
-    gamesSub.textContent = total
-      ? fmtPlural('matches.showingLatest', total, { n: wl.shown, total })
-      : '';
+    // 有战棋局时副行说明「另有 n 局战棋不计入胜负」（「显示最近 n 场」那句的 n 含战棋行，
+    // 与只数非战棋的场次对不上；截断提示仍在表格下方 #matches-cap）
+    gamesSub.textContent =
+      bg > 0
+        ? fmtPlural('matches.gamesExclBg', bg)
+        : total
+          ? fmtPlural('matches.showingLatest', total, { n: wl.shown, total })
+          : '';
   }
 }
 
@@ -286,7 +305,11 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const canLoadOlder = matchesCanLoadOlder(st.matchesCache.length, st.matchesTotal);
   more?.classList.toggle('hidden', recs.length <= st.matchesDisplayLimit && !canLoadOlder);
 
-  const localWl = wlOf(filtered);
+  // IR-H2-04：总胜负只算非战棋局（摘要同口径）；战棋局数单独带给指标卡与截断提示
+  const localWl = wlOf(wlMatches(filtered));
+  const bgGames = summary
+    ? summaryBgGames(summary)
+    : filtered.filter((m) => isBattlegroundsMatch(m)).length;
   const w = summary?.w ?? localWl.w;
   const l = summary?.l ?? localWl.l;
   const tied = summary?.tied ?? localWl.tied;
@@ -294,7 +317,7 @@ function renderMatchesChrome(): MatchRecord[] | null {
   const decided = w + l;
   const rate = decided ? Math.round((w / decided) * 100) : 0;
   const shown = recs.slice(0, st.matchesDisplayLimit);
-  renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length });
+  renderMatchMetrics({ w, l, tied, total, decided, rate, shown: shown.length, bg: bgGames });
   renderMatchCharts(filtered, summary ?? undefined);
   // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏
   renderMulliganStats(summary ?? undefined);
@@ -310,7 +333,8 @@ function renderMatchesChrome(): MatchRecord[] | null {
   if (cap) {
     if (recs.length > st.matchesDisplayLimit || st.matchesCache.length < st.matchesTotal) {
       cap.classList.remove('hidden');
-      const capTotal = summary?.total ?? Math.max(recs.length, st.matchesTotal);
+      // 截断提示数的是表格行（含战棋）：摘要的 total 只算非战棋，加回战棋局数（IR-H2-04）
+      const capTotal = summary ? summary.total + bgGames : Math.max(recs.length, st.matchesTotal);
       const capText = fmtPlural('matches.showingLatest', capTotal, {
         n: shown.length,
         total: capTotal,

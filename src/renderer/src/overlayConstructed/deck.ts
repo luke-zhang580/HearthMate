@@ -24,9 +24,11 @@ import {
   OWN_HAND_SOURCE_I18N,
   ingestAlertKeys,
   secretsFallbackToDeck,
+  sessionPillFace,
   timesCountLabel,
   turnElapsedShouldShow,
   turnLineMode,
+  type SessionPillFace,
 } from '../../../shared/overlay.js';
 import {
   oppCreatedLinkKeys,
@@ -104,8 +106,11 @@ type DeckStructureMustCover = {
   /** 身份已知的对手奥秘；漏进指纹会导致已确认列表静默不同步。 */
   secretsKnown: NonNullable<SecretVM['known']> | null;
   preview: boolean;
-  /** 今日会话只有 W-L 上卡组面板底栏（D2-24 / IR-F-13）：[wins, losses] */
-  session: readonly [number, number] | null;
+  /**
+   * 今日会话只有底栏「今日」胶囊一处（D2-24 / IR-F-13）：胶囊的面——W-L，或当天只打了战棋时的
+   * 战棋场均 / 前四率（IR-H2-04）
+   */
+  session: SessionPillFace | null;
   board: BoardMinionVM[] | null;
   discover: DiscoverVM | null;
   showDiscover: boolean;
@@ -209,8 +214,9 @@ function deckStructureSlice(): unknown {
     // effects / grave 的内容不进结构指纹：它们各有常驻宿主与自己的指纹（sections.ts）。
     // 开关仍要进——关掉时宿主虽在、内容为空，但空宿主折 0 高不影响布局，
     // 留着开关是为了让「关掉时其它区块的 order 计算」这类未来改动不至于悄悄失效。
-    // 底栏「今日」胶囊只放 W-L（战棋四项在战棋面板，D2-24；正文不再重复一行，IR-F-13）：四项变了不必整建
-    session: st.showSession && s.session ? ([s.session.wins, s.session.losses] as const) : null,
+    // 底栏「今日」胶囊只放 W-L（战棋四项在战棋面板，D2-24；正文不再重复一行，IR-F-13）：四项变了不必整建；
+    // 当天只打了战棋时面上改写战棋场均 / 前四率（IR-H2-04），指纹跟着面走
+    session: st.showSession && s.session ? sessionPillFace(s.session, s.game.gameType) : null,
     board: st.showPlayOrder ? (s.board?.mine ?? null) : null,
     // 发现区块：整段显隐 + 卡序 / 展示字段（sourceName、wr、inArenaPool）；不回退 metaStats
     discover: st.showDiscover ? (s.discover ?? null) : null,

@@ -179,3 +179,58 @@ export function bgBucketFromRecords(
   if (duo) bucket.top2 = top2;
   return bucket;
 }
+
+/* ───────────────────────── 战棋拆出总胜负（IR-H2-04） ───────────────────────── */
+
+/**
+ * 摘要里的战棋局数（单人 + Duo）。用户拍板「战棋从总胜负里拆出来」之后，宿主摘要的顶层
+ * w / l / tied / total 与 months / streak 只算非战棋局（Rust `MatchStore::summary`），
+ * 筛选范围内的全部局数 = `total + summaryBgGames(summary)`。
+ */
+export function summaryBgGames(summary: {
+  bg?: { games: number } | null;
+  bgDuo?: { games: number } | null;
+}): number {
+  return (summary.bg?.games ?? 0) + (summary.bgDuo?.games ?? 0);
+}
+
+/** 进总胜负的对局（非战棋；与 Rust `compute_summary` 同口径）——摘要未到时的本地回退用 */
+export function wlMatches<T extends { gameType?: string }>(recs: readonly T[]): T[] {
+  return recs.filter((m) => !isBattlegroundsType(m.gameType));
+}
+
+/** 战棋名次指标：场均名次 + 前四率（Duo 为前二率）+ 样本局数（有名次的局） */
+export interface BgPlaceHeadline {
+  avg: number;
+  /** 0–100 的整数百分比：单人前四率 / Duo 前二率 */
+  rate: number;
+  n: number;
+  duo: boolean;
+}
+
+/**
+ * 战绩页指标卡④ / 分享图的战棋一格：有单人名次看单人（前四率），只打 Duo 时看 Duo（前二率，
+ * 与 B3-11 / IR-B-06 的 Duo 口径一致）；两桶都没有有名次的局时返回 null（写「—」）。
+ */
+export function bgPlaceHeadline(
+  solo: { placeN: number; placeSum: number; top4: number } | null | undefined,
+  duo: { placeN: number; placeSum: number; top2?: number } | null | undefined,
+): BgPlaceHeadline | null {
+  if (solo && solo.placeN > 0) {
+    return {
+      avg: solo.placeSum / solo.placeN,
+      rate: Math.round((solo.top4 / solo.placeN) * 100),
+      n: solo.placeN,
+      duo: false,
+    };
+  }
+  if (duo && duo.placeN > 0) {
+    return {
+      avg: duo.placeSum / duo.placeN,
+      rate: Math.round(((duo.top2 ?? 0) / duo.placeN) * 100),
+      n: duo.placeN,
+      duo: true,
+    };
+  }
+  return null;
+}

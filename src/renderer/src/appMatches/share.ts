@@ -4,6 +4,15 @@
 import { currentState as liveState } from '../shared/context.js';
 import { t, fmt } from '../shared/i18n.js';
 import { tEnum } from '../shared/format.js';
+import { isBattlegroundsType } from '../../../shared/matches.js';
+import {
+  bgBucketFromRecords,
+  bgPlaceHeadline,
+  isBattlegroundsDuoType,
+  summaryBgGames,
+  wlMatches,
+} from '../../../shared/matchInsights.js';
+import { bgHeadlineSub } from './charts.js';
 import { wlOf, monthKey } from './filters.js';
 import { cssVarColor } from './ui.js';
 
@@ -61,7 +70,13 @@ function sharePalette(): {
   };
 }
 
-/** 离屏 canvas 绘制 900×500 战绩分享图（底色/强调色跟随当前皮肤） */
+/**
+ * 离屏 canvas 绘制 900×500 战绩分享图（底色/强调色跟随当前皮肤）。
+ *
+ * IR-H2-04（用户拍板：战棋拆出总胜负）：场次 / 胜率 / 分职业 / 月度趋势只算非战棋局（摘要同口径，
+ * 本地回退先滤掉战棋）；有战棋局时右上另起一块写战棋场均名次 + 前四率（只打 Duo 时写前二率）与样本局数。
+ * 只有战棋局时胜负两块写「—」。
+ */
 export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSummary): string {
   const W = SHARE_W;
   const H = SHARE_H;
@@ -95,12 +110,29 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.font = f(20, 600);
   ctx.fillText('HearthMate', 48, 64);
 
-  const local = wlOf(recs);
+  const wlRecs = wlMatches(recs);
+  const local = wlOf(wlRecs);
   const w = summary?.w ?? local.w;
   const l = summary?.l ?? local.l;
   const tied = summary?.tied ?? local.tied;
   const total = summary?.total ?? local.total;
   const rate = w + l ? Math.round((w / (w + l)) * 100) : 0;
+  // 战棋：摘要有就用摘要的两个桶（全量），否则按本地已加载记录现算（同 charts.ts 的回退口径）
+  const bgRecs = recs.filter((m) => isBattlegroundsType(m.gameType));
+  const bgGames = summary ? summaryBgGames(summary) : bgRecs.length;
+  const bgHead = summary
+    ? bgPlaceHeadline(summary.bg, summary.bgDuo)
+    : bgPlaceHeadline(
+        bgBucketFromRecords(
+          bgRecs.filter((m) => !isBattlegroundsDuoType(m.gameType)),
+          8,
+        ),
+        bgBucketFromRecords(
+          bgRecs.filter((m) => isBattlegroundsDuoType(m.gameType)),
+          4,
+        ),
+      );
+  const bgOnly = !total && bgGames > 0;
   let rangeText = t('share.noData');
   const firstTs = summary?.firstTs;
   const lastTs = summary?.lastTs;
@@ -130,11 +162,12 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.stroke();
   ctx.fillStyle = muted;
   ctx.font = f(14);
-  ctx.fillText(t('share.games'), 68, 148);
+  // 有战棋局时场次不含战棋，标签如实写明（IR-H2-04）
+  ctx.fillText(t(bgGames > 0 ? 'share.gamesExclBg' : 'share.games'), 68, 148);
   // 两大数（§5.5：40/600）
   ctx.fillStyle = text;
   ctx.font = f(40, 600);
-  ctx.fillText(String(total), 68, 204);
+  ctx.fillText(bgOnly ? '—' : String(total), 68, 204);
 
   ctx.fillStyle = panel;
   roundRect(ctx, 308, 120, 240, 110, 10);
@@ -146,13 +179,37 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
   ctx.fillText(t('share.winrate'), 328, 148);
   ctx.fillStyle = gold;
   ctx.font = f(40, 600);
-  const rateText = `${rate}%`;
+  const rateText = bgOnly ? '—' : `${rate}%`;
   const rateWidth = ctx.measureText(rateText).width;
   ctx.fillText(rateText, 328, 204);
-  ctx.fillStyle = muted;
-  ctx.font = f(14);
-  const record = tied ? `${w}-${l}-${tied}T` : `${w}-${l}`;
-  ctx.fillText(record, 328 + rateWidth + 16, 204);
+  if (!bgOnly) {
+    ctx.fillStyle = muted;
+    ctx.font = f(14);
+    const record = tied ? `${w}-${l}-${tied}T` : `${w}-${l}`;
+    ctx.fillText(record, 328 + rateWidth + 16, 204);
+  }
+
+  // 战棋块（IR-H2-04）：场均名次大数 + 前四率（Duo 前二率）· 样本局数；没有战棋局不画
+  if (bgGames > 0) {
+    ctx.fillStyle = panel;
+    roundRect(ctx, 568, 120, 284, 110, 10);
+    ctx.fill();
+    ctx.strokeStyle = goldDim;
+    ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.font = f(14);
+    ctx.fillText(t(bgHead?.duo ? 'share.bgDuo' : 'share.bg'), 588, 148);
+    ctx.fillStyle = text;
+    ctx.font = f(40, 600);
+    const avgText = bgHead ? bgHead.avg.toFixed(1) : '—';
+    const avgWidth = ctx.measureText(avgText).width;
+    ctx.fillText(avgText, 588, 204);
+    if (bgHead) {
+      ctx.fillStyle = muted;
+      ctx.font = f(14);
+      ctx.fillText(bgHeadlineSub(bgHead), 588 + avgWidth + 16, 204);
+    }
+  }
 
   // 分职业胜率前 5
   ctx.fillStyle = gold;
@@ -163,7 +220,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     string,
     MatchSummaryBucket
   >;
-  for (const m of recs) {
+  for (const m of wlRecs) {
     const k = m.myClass || '_';
     const bucket = (localByClass[k] ??= { w: 0, l: 0, tied: 0, total: 0 });
     bucket.total++;
@@ -215,7 +272,7 @@ export function buildShareImageDataUrl(recs: MatchRecord[], summary?: MatchSumma
     string,
     MatchSummaryBucket
   >;
-  for (const m of recs) {
+  for (const m of wlRecs) {
     const k = monthKey(m.ts);
     const bucket = (localByMonth[k] ??= { w: 0, l: 0, tied: 0, total: 0 });
     bucket.total++;

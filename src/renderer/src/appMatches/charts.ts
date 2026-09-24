@@ -16,7 +16,13 @@ import { host, st } from './state.js';
 import { wlOf, monthKey } from './filters.js';
 import { buildSparkline } from './sparkline.js';
 import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
-import { bgBucketFromRecords, isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
+import {
+  bgBucketFromRecords,
+  bgPlaceHeadline,
+  isBattlegroundsDuoType,
+  wlMatches,
+  type BgPlaceHeadline,
+} from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
@@ -132,7 +138,11 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
   // 0 记录：整体隐藏趋势/职业图表空壳，避免只剩标题框
   const trendCard = document.querySelector('.matches-trend') as HTMLElement | null;
   const statsGrid = document.querySelector('.stats-grid') as HTMLElement | null;
-  if (!(summary?.total ?? recs.length)) {
+  // IR-H2-04（用户拍板：战棋拆出总胜负）：趋势 / 连胜 / 分职业 / 对阵职业 / 先后手 / 按时长只算非战棋局
+  //（与宿主摘要同口径：摘要的 total 已不含战棋）；只有战棋局或筛到「只看战棋」时这两块整体隐藏，
+  // 战棋看指标卡④ 与战棋统计卡
+  const constructed = wlMatches(recs);
+  if (!(summary?.total ?? constructed.length)) {
     if (trendCard) trendCard.style.display = 'none';
     if (statsGrid) statsGrid.style.display = 'none';
     // 趋势卡整块隐藏，但指标卡③④ 还在页面上：写空值态而不是留旧值
@@ -149,7 +159,6 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
   const vsClass = new Map<string, MatchRecord[]>();
   // IR-H2-04：分职业 / 对阵职业 / 按时长只统计非战棋局（与宿主摘要同口径）——战棋没有职业、
   // 前四记 WON，旧实现全落「未知」并混进按时长；战棋另有战棋统计卡
-  const constructed = recs.filter((m) => !isBattlegroundsMatch(m));
   for (const m of constructed) {
     const mine = m.myClass || '_';
     const opp = m.oppClass || '_';
@@ -211,24 +220,37 @@ export function isBattlegroundsMatch(m: MatchRecord): boolean {
   return isBattlegroundsType(m.gameType);
 }
 
+/** 战棋名次指标的副行「前四率 67% · 3 局」（Duo 写前二率）：指标卡④ 与分享图共用（IR-H2-04） */
+export function bgHeadlineSub(head: BgPlaceHeadline): string {
+  const vars = { rate: head.rate };
+  return head.duo
+    ? fmtPlural('matches.bgAvgSubDuo', head.n, vars)
+    : fmtPlural('matches.bgAvgSub', head.n, vars);
+}
+
 /**
  * 指标卡④ 战棋场均名次（§5.5）。无战棋数据写「—」+ `.value.empty`，
  * **不再 display:none**：四格指标卡不能塌成三格。
+ *
+ * IR-H2-04：战棋拆出总胜负后，这一格就是战棋在指标行里的唯一出口——副行补「前四率 · 样本局数」
+ *（只打 Duo 时写 Duo 场均与前二率），与胜率格的胜负口径分开。
  */
-function renderBgAvgMetric(avg: number | null, duo = false): void {
+function renderBgAvgMetric(head: BgPlaceHeadline | null): void {
   const el = q('#matches-bg-avg');
+  const sub = q('#matches-bg-avg-sub');
+  if (sub) sub.textContent = head ? bgHeadlineSub(head) : '';
   if (!el) return;
   el.replaceChildren();
-  if (avg == null) {
+  if (!head) {
     el.className = 'value empty';
     el.textContent = '—';
     setTip(el, '');
     return;
   }
   // ≤3.5 ok / ≥5 err / 其余中（§3.6）
-  el.className = `value shape ${placeShape(avg)}`;
-  el.textContent = avg.toFixed(1);
-  setTip(el, t(duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
+  el.className = `value shape ${placeShape(head.avg)}`;
+  el.textContent = head.avg.toFixed(1);
+  setTip(el, t(head.duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
 }
 
 /** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态） */
@@ -253,11 +275,13 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   const n = bgSummary?.placeN ?? withPlace.length;
   const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
   const avgPlace = n ? placeSum / n : 0;
-  // 指标卡④：有单人局写单人场均；只打 Duo 时写 Duo 场均（提示里注明，IR-B-06），不再恒「—」
-  const duoN = duoBucket?.placeN ?? 0;
-  if (modeIsNonBg || (!n && !duoN)) renderBgAvgMetric(null);
-  else if (n) renderBgAvgMetric(avgPlace);
-  else renderBgAvgMetric((duoBucket?.placeSum ?? 0) / duoN, true);
+  const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
+  const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
+  // 指标卡④：有单人局写单人场均；只打 Duo 时写 Duo 场均（提示里注明，IR-B-06），不再恒「—」；
+  // IR-H2-04：副行带前四率（Duo 前二率）与样本局数
+  renderBgAvgMetric(
+    modeIsNonBg ? null : bgPlaceHeadline({ placeN: n, placeSum, top4 }, duoBucket ?? null),
+  );
   if (!wrap) return;
   // 显隐走 .hidden 类：初始态写在 HTML 的 class 上（CSP 去掉 'unsafe-inline' 后不再有内联 style，D1-19）
   if ((!bgGames && !duoGames) || modeIsNonBg) {
@@ -269,8 +293,6 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   renderBgDuoOverview(duoBucket);
   renderBgRatingCurves(allBgRecs);
 
-  const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
-  const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0); // pctOf
 
   const overview = host.$('#matches-bg-overview');
@@ -512,14 +534,21 @@ function renderStreakMetric(
   badgeEl.append(text);
 }
 
-/** 按月柱状趋势：柱高=场次，柱内绿/平/红比例=胜负构成 */
+/**
+ * 按月柱状趋势：柱高=场次，柱内绿/平/红比例=胜负构成。
+ * IR-H2-04：月份与连胜只算非战棋局（摘要同口径；本地回退先滤掉战棋）；段位折线照常吃全部已加载记录。
+ */
 function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   const chart = q('#matches-trend-chart');
   const streakN = q('#matches-streak-n');
   const streakBadge = q('#matches-streak');
-  const streak = summary?.streak
-    ? { kind: summary.streak.result, n: summary.streak.count }
-    : computeStreak(recs);
+  const wlRecs = wlMatches(recs);
+  // 摘要到了就只认摘要：它的 streak 缺省 = 非战棋局里没有连串，不回退本地（本地会把战棋前四算成连胜）
+  const streak = summary
+    ? summary.streak
+      ? { kind: summary.streak.result, n: summary.streak.count }
+      : null
+    : computeStreak(wlRecs);
   // 连胜指标卡不依赖柱图节点是否存在（独立面板窗可能只有指标卡）
   if (streakN && streakBadge) renderStreakMetric(streakN, streakBadge, streak);
   if (!chart) return;
@@ -529,7 +558,7 @@ function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   chart.removeAttribute('aria-label');
 
   const byMonth = new Map<string, MatchRecord[]>();
-  for (const m of recs) {
+  for (const m of wlRecs) {
     const k = monthKey(m.ts);
     if (!byMonth.has(k)) byMonth.set(k, []);
     byMonth.get(k)!.push(m);

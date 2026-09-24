@@ -5,6 +5,8 @@
  *   单人 / Duo 两条 MMR 曲线（本地已加载记录的 `bgRating`，与段位曲线同口径标注样本范围）；
  * - 战绩页的「今日会话回顾」卡：`state.session`（「今日会话」开关打开时才有）的胜负、连胜，
  *   单人 / Duo 各一组的场次 / 场均名次 / 前四（Duo 前二）/ 第一率 / MMR 变化与名次墙。
+ *   IR-H2-04：胜负 / 连胜只算非战棋局（宿主同口径）；当天只打了战棋时卡片照样出现，
+ *   头部写「今日战棋 n 局，不计胜负」，下面只有战棋两组。
  *
  * 各宿主节点缺失时一律跳过（独立面板窗 / 旧 HTML，铁律 5）。
  */
@@ -213,18 +215,22 @@ export function renderSessionReview(): void {
   const state = liveState();
   const s = state?.settings.showSession ? (state.session ?? null) : null;
   const total = s ? s.wins + s.losses + s.tied : 0;
-  const fp = contentFp({ lang: state?.lang ?? '', s: total ? s : null });
+  // IR-H2-04：wins / losses / tied 只算非战棋；只打了战棋的一天也要出卡（战棋两组）
+  const bgToday = s ? (s.bgGames ?? 0) + (s.bgDuoGames ?? 0) : 0;
+  const fp = contentFp({ lang: state?.lang ?? '', s: total || bgToday ? s : null });
   if (card.dataset.fp === fp) return;
   card.dataset.fp = fp;
   const recordEl = q('#matches-session-record');
   body.replaceChildren();
-  if (!s || !total) {
+  if (!s || (!total && !bgToday)) {
     card.classList.add('hidden');
     if (recordEl) recordEl.textContent = '';
     return;
   }
   card.classList.remove('hidden');
-  if (recordEl) recordEl.textContent = sessionRecordText(s);
+  if (recordEl) {
+    recordEl.textContent = total ? sessionRecordText(s) : fmtPlural('session.bgOnlyToday', bgToday);
+  }
   if (s.bgGames > 0) {
     body.append(
       sessionBucket(

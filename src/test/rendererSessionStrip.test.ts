@@ -45,7 +45,8 @@ test('D2-09：首格只写 W-L 大数，副行「n games today」，战棋四项
     assert.equal(value.textContent, '5-3');
     assert.equal(value.classList.contains('empty'), false);
     const sub = doc.getElementById('st-session-sub') as unknown as HTMLElement;
-    assert.equal(sub.textContent, '8 games today');
+    // IR-H2-04：宿主的 wins / losses 已只算非战棋——8 局构筑之外另有 3 局战棋，副行如实补上
+    assert.equal(sub.textContent, '8 games today · +3 Battlegrounds games');
     assert.doesNotMatch(sub.textContent, /Today's session/i, '副行不该再重复卡片标题');
     assert.equal(
       (doc.getElementById('st-session-bgavg') as unknown as HTMLElement).textContent,
@@ -70,6 +71,55 @@ test('D2-09：首格只写 W-L 大数，副行「n games today」，战棋四项
     mod.renderSessionStrip(null);
     assert.equal(value.textContent, '—');
     assert.ok(value.classList.contains('empty'));
+  });
+});
+
+test('IR-H2-04：当天只打了战棋——首格 W-L 走空态，副行写「今日战棋 n 局，不计胜负」，三格照常写战棋指标', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ lang: 'en-US', i18n: EN }));
+    const mod = await importRenderer<StripModule>('ui/sessionStrip.js');
+    const value = doc.getElementById('st-session') as unknown as HTMLElement;
+    const sub = doc.getElementById('st-session-sub') as unknown as HTMLElement;
+    const cell = (id: string): string =>
+      (doc.getElementById(id) as unknown as HTMLElement).textContent ?? '';
+
+    // 宿主新口径：3 局战棋（前四 2 局）不再记成 2-1
+    mod.renderSessionStrip({
+      wins: 0,
+      losses: 0,
+      tied: 0,
+      bgGames: 3,
+      bgAvgPlace: 3.3,
+      bgTop1: 1,
+      bgTop4: 2,
+    });
+    assert.equal(value.textContent, '—', '只打了战棋：首格不写「0-0」');
+    assert.ok(value.classList.contains('empty'));
+    assert.equal(sub.textContent, EN['session.bgOnlyToday']!.replace('{n}', '3'));
+    assert.equal(cell('st-session-bgavg'), '3.3');
+    assert.equal(cell('st-session-bgtop4'), '67%');
+    assert.equal(cell('st-session-bgtop1'), '33%');
+
+    // 只打 Duo 同理（Duo 桶的三格）
+    mod.renderSessionStrip({
+      wins: 0,
+      losses: 0,
+      tied: 0,
+      bgGames: 0,
+      bgDuoGames: 2,
+      bgDuoAvgPlace: 2.5,
+      bgDuoTop1: 0,
+      bgDuoTop2: 1,
+    });
+    assert.equal(value.textContent, '—');
+    assert.equal(sub.textContent, EN['session.bgOnlyToday']!.replace('{n}', '2'));
+    assert.equal(cell('st-session-bgtop4'), '50%', 'Duo 前二率');
+
+    // 一局没打（也没有战棋）仍是原样的 0-0 / 今日 0 场
+    mod.renderSessionStrip({ wins: 0, losses: 0, tied: 0, bgGames: 0 });
+    assert.equal(value.textContent, '0-0');
+    assert.equal(sub.textContent, '0 games today');
   });
 });
 

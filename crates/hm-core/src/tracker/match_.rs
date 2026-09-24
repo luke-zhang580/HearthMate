@@ -506,6 +506,9 @@ pub struct SessionMatchRow<'a> {
     pub bg_rating: Option<i64>,
     /// 战棋 Duo 局（B3-11：名次 1–4、独立的 Duo 分，汇总单独分桶）
     pub duo: bool,
+    /// 战棋局（单人或 Duo；IR-H2-04）：今日胜负 / 连胜不数它（`result` 的「前四记 WON」不算胜），
+    /// 战棋只进单人 / Duo 两个名次桶。`duo = true` 也按战棋算。
+    pub battlegrounds: bool,
 }
 
 /// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
@@ -550,18 +553,24 @@ pub fn session_recap_from(
     let mut tied = 0;
     let mut solo = BgRecapBucket::new(8);
     let mut duo = BgRecapBucket::new(4);
+    // IR-H2-04（用户拍板：战棋拆出总胜负）：胜负 / 连胜只数非战棋局；当天只打了战棋时三者全 0，
+    // 界面走空态、只显示战棋指标（与战绩页、悬浮层「今日 W-L」同口径）
+    let mut decided: Vec<SessionMatchRow<'_>> = Vec::with_capacity(today.len());
     for m in &today {
-        match m.result {
-            "WON" => wins += 1,
-            "LOST" => losses += 1,
-            "TIED" => tied += 1,
-            _ => {}
+        if !(m.battlegrounds || m.duo) {
+            match m.result {
+                "WON" => wins += 1,
+                "LOST" => losses += 1,
+                "TIED" => tied += 1,
+                _ => {}
+            }
+            decided.push(*m);
         }
         // B3-11：Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
         let bucket = if m.duo { &mut duo } else { &mut solo };
         bucket.add(m);
     }
-    let streak = match_streak_from(&today);
+    let streak = match_streak_from(&decided);
     SessionRecapVM {
         wins,
         losses,
@@ -709,6 +718,7 @@ mod session_tests {
                 bg_place: Some(1),
                 bg_rating: Some(8000),
                 duo: false,
+                battlegrounds: true,
             },
             SessionMatchRow {
                 ts: today + 2,
@@ -716,6 +726,7 @@ mod session_tests {
                 bg_place: Some(4),
                 bg_rating: None,
                 duo: false,
+                battlegrounds: true,
             },
             SessionMatchRow {
                 ts: today + 3,
@@ -723,6 +734,7 @@ mod session_tests {
                 bg_place: Some(7),
                 bg_rating: Some(8120),
                 duo: false,
+                battlegrounds: true,
             },
         ];
         let vm = session_recap_from(&rows, now, &day_start_ms);
@@ -737,8 +749,62 @@ mod session_tests {
             Some(vec![1, 0, 0, 1, 0, 0, 1, 0]),
             "名次墙下标 0 = 第 1 名"
         );
-        let s = vm.streak.expect("最新是 LOST");
-        assert_eq!((s.result, s.count), (StreakResult::Lost, 1));
+        // IR-H2-04：三局全是战棋——前四记 WON 不再算胜，今日胜负为空、没有连串（界面走空态）
+        assert_eq!((vm.wins, vm.losses, vm.tied), (0, 0, 0));
+        assert!(vm.streak.is_none(), "战棋局不进连胜 / 连败");
+    }
+
+    /// IR-H2-04（用户拍板：战棋拆出总胜负）：今日胜负与连胜只数非战棋局——战棋前四（`WON`）不算胜，
+    /// 也不接在构筑连胜后面；战棋照常进单人 / Duo 两个名次桶。
+    #[test]
+    fn session_recap_wl_and_streak_exclude_battlegrounds() {
+        let rows = [
+            SessionMatchRow {
+                ts: 10,
+                result: "WON",
+                ..SessionMatchRow::default()
+            },
+            SessionMatchRow {
+                ts: 20,
+                result: "LOST",
+                ..SessionMatchRow::default()
+            },
+            // 两局最新的战棋都是前四（WON）：旧实现今日 3-1、连胜 2
+            SessionMatchRow {
+                ts: 30,
+                result: "WON",
+                bg_place: Some(2),
+                bg_rating: None,
+                duo: false,
+                battlegrounds: true,
+            },
+            SessionMatchRow {
+                ts: 40,
+                result: "WON",
+                bg_place: Some(1),
+                bg_rating: None,
+                duo: true,
+                battlegrounds: true,
+            },
+        ];
+        let vm = session_recap_from(&rows, 100, &|_| 0);
+        assert_eq!((vm.wins, vm.losses, vm.tied), (1, 1, 0), "今日胜负只数构筑");
+        let s = vm.streak.expect("最新一局构筑是负");
+        assert_eq!(
+            (s.result, s.count),
+            (StreakResult::Lost, 1),
+            "战棋前四不算连胜"
+        );
+        assert_eq!(vm.bg_games, 1, "单人战棋照常进名次桶");
+        assert_eq!(vm.bg_top4, Some(1));
+        assert_eq!(vm.bg_duo_games, Some(1));
+        assert_eq!(vm.bg_duo_top2, Some(1));
+
+        // 当天只打了战棋：胜负全 0、无连串（界面据此走空态），战棋指标照常
+        let vm = session_recap_from(&rows[2..], 100, &|_| 0);
+        assert_eq!((vm.wins, vm.losses, vm.tied), (0, 0, 0));
+        assert!(vm.streak.is_none());
+        assert_eq!(vm.bg_avg_place, Some(2.0));
     }
 
     /// B3-11：今日摘要按单人 / Duo 分桶——Duo 名次 1–4、以前二为胜、分数是另一套，不混进单人的
@@ -752,6 +818,7 @@ mod session_tests {
                 bg_place: Some(6),
                 bg_rating: Some(6000),
                 duo: false,
+                battlegrounds: true,
             },
             SessionMatchRow {
                 ts: 20,
@@ -759,6 +826,7 @@ mod session_tests {
                 bg_place: Some(3),
                 bg_rating: Some(6050),
                 duo: false,
+                battlegrounds: true,
             },
             SessionMatchRow {
                 ts: 30,
@@ -766,6 +834,7 @@ mod session_tests {
                 bg_place: Some(2),
                 bg_rating: Some(4200),
                 duo: true,
+                battlegrounds: true,
             },
             SessionMatchRow {
                 ts: 40,
@@ -773,6 +842,7 @@ mod session_tests {
                 bg_place: Some(4),
                 bg_rating: Some(4150),
                 duo: true,
+                battlegrounds: true,
             },
         ];
         let vm = session_recap_from(&rows, 100, &|_| 0);

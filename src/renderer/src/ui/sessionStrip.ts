@@ -9,6 +9,10 @@
  * IR-B-06：B3-11 把今日摘要按单人 / Duo 分桶后，右边三格只读单人桶，只打 Duo 的玩家三格恒「—」。
  * 现在按桶选：当前对局是 Duo 且今天有 Duo 局 → Duo 桶；否则有单人局看单人桶，只有 Duo 局看 Duo 桶。
  * Duo 桶的三格写 Duo 场均 / 前二率 / 第一率，标签（`data-i18n`）跟着换，切语言时 applyI18n 仍写对。
+ *
+ * IR-H2-04（用户拍板：战棋从总胜负里拆出来）：宿主的 wins / losses / tied 只算非战棋局。首格 W-L 与
+ * 副行「今日 n 场」只数非战棋，有战棋局时副行补「另有战棋 n 局」；当天只打了战棋时首格走空态「—」、
+ * 副行写「今日战棋 n 局，不计胜负」，只看右边三格的战棋指标（与战绩页、悬浮层「今日」胶囊同口径）。
  */
 import type { SessionRecapVM } from '../../../shared/contract/index.js';
 import { isBattlegroundsDuoType } from '../../../shared/matchInsights.js';
@@ -66,25 +70,33 @@ export function renderSessionStrip(
   gameType?: string,
   off = false,
 ): void {
+  const decided = session ? session.wins + session.losses + session.tied : 0;
+  const bgToday = session ? (session.bgGames ?? 0) + (session.bgDuoGames ?? 0) : 0;
+  const bgOnly = !!session && decided === 0 && bgToday > 0;
   const value = document.getElementById('st-session');
   if (value) {
-    value.classList.toggle('empty', !session);
-    value.textContent = !session
-      ? '—'
-      : session.tied > 0
-        ? fmtPlural('matches.recordWithTies', session.tied, {
-            w: session.wins,
-            l: session.losses,
-          })
-        : `${session.wins}-${session.losses}`;
+    value.classList.toggle('empty', !session || bgOnly);
+    value.textContent =
+      !session || bgOnly
+        ? '—'
+        : session.tied > 0
+          ? fmtPlural('matches.recordWithTies', session.tied, {
+              w: session.wins,
+              l: session.losses,
+            })
+          : `${session.wins}-${session.losses}`;
   }
   const sub = document.getElementById('st-session-sub');
   if (sub) {
     sub.textContent = off
       ? t('session.off')
-      : session
-        ? fmtPlural('session.gamesToday', session.wins + session.losses + session.tied)
-        : t('matches.empty.none');
+      : !session
+        ? t('matches.empty.none')
+        : bgOnly
+          ? fmtPlural('session.bgOnlyToday', bgToday)
+          : bgToday > 0
+            ? `${fmtPlural('session.gamesToday', decided)} · ${fmtPlural('session.bgGamesExtra', bgToday)}`
+            : fmtPlural('session.gamesToday', decided);
   }
   const bucket = sessionBgBucket(session, gameType);
   setMetricLabels(bucket === 'duo');

@@ -533,6 +533,8 @@ pub struct SessionRow {
     pub bg_rating: Option<i64>,
     /// 战棋 Duo 局（B3-11：今日摘要按单人 / Duo 分桶）
     pub duo: bool,
+    /// 战棋局（单人或 Duo；IR-H2-04：今日胜负 / 连胜不数战棋）
+    pub battlegrounds: bool,
 }
 
 impl std::fmt::Debug for Engine {
@@ -1339,6 +1341,7 @@ impl Engine {
                 bg_place: r.bg_place,
                 bg_rating: r.bg_rating,
                 duo: r.duo,
+                battlegrounds: r.battlegrounds,
             })
             .collect();
         let session = self

@@ -835,13 +835,16 @@ pub fn match_streak_from(records: &[MatchRecord]) -> Option<StreakVM> {
 }
 
 /// 今日战绩（TS `todayRecordFrom`）：按**本地**日历日（now 所在日 00:00）过滤。
+///
+/// IR-H2-04：与战绩页 / 今日会话 / 悬浮层「今日 W-L」同口径，只数非战棋局（战棋「前四记 WON」
+/// 不算胜）；Twitch `!wr` 的「今日 xW-yL」读的就是它。
 #[must_use]
 pub fn today_record_from(records: &[MatchRecord], now_ms: i64, tz: LocalTz) -> (i64, i64) {
     let start = local_day_start_ms(now_ms, tz);
     let mut w = 0;
     let mut l = 0;
     for m in records {
-        if m.ts < start {
+        if m.ts < start || is_battlegrounds_type(m.game_type.as_deref()) {
             continue;
         }
         match m.result.as_str() {
@@ -873,6 +876,32 @@ mod tests {
             format_type: Some("FT_STANDARD".to_string()),
             ..MatchRecord::default()
         }
+    }
+
+    /// IR-H2-04：今日战绩（Twitch `!wr`）只数非战棋局——战棋前四记 WON 不再算进「今日 xW-yL」，
+    /// 与悬浮层「今日 W-L」同口径；昨天的局照旧不计。
+    #[test]
+    fn today_record_excludes_battlegrounds() {
+        let now = 1_789_819_200_000; // 2026-09-19T12:00:00Z
+        let mut won = rec(now - 1_000);
+        won.result = "WON".to_string();
+        let lost = rec(now - 2_000);
+        let mut bg = rec(now - 3_000);
+        bg.result = "WON".to_string();
+        bg.game_type = Some("GT_BATTLEGROUNDS".to_string());
+        bg.bg_place = Some(3);
+        let mut duo = rec(now - 4_000);
+        duo.result = "WON".to_string();
+        duo.game_type = Some("GT_BATTLEGROUNDS_DUO".to_string());
+        duo.bg_place = Some(1);
+        let mut yesterday = rec(now - 24 * 60 * 60 * 1000);
+        yesterday.result = "WON".to_string();
+        let records = [won, lost, bg, duo, yesterday];
+        assert_eq!(
+            today_record_from(&records, now, LocalTz::Fixed(0)),
+            (1, 1),
+            "两局战棋前四不算胜（旧实现 3-1）"
+        );
     }
 
     /// 每个具名字段都给值的一条战绩（IR-C-04 的登记表核对用）。

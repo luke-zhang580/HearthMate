@@ -1066,6 +1066,10 @@ impl MatchStore {
 
     /// 汇总统计（TS `summary()`）。
     ///
+    /// IR-H2-04：顶层胜负（`w` / `l` / `tied` / `total`）、`months`、`byCoin`、`byDuration`、
+    /// `byClass` / `vsClass` 与 `streak` 只统计**非战棋**局；战棋局只进 `bg` / `bgDuo`。
+    /// 筛选范围内的全部局数 = `total + bg.games + bgDuo.games`（`firstTs` / `lastTs` 仍覆盖全部）。
+    ///
     /// `byClass` / `vsClass` / `months` / `byDeck` 均只统计筛选后的记录（同一口径）；
     /// `facets` 刻意为**全集**（筛选下拉需要列出所有出现过的模式 / 职业，与聚合口径无关）。
     pub fn summary(
@@ -1202,14 +1206,17 @@ impl MatchStore {
             if record.mulligan.is_some() {
                 mulligan_scope.push(record);
             }
-            add_summary_result_top(&mut out, &record.result);
+            // 日期范围照常覆盖全部筛选后的记录：分享图的战棋块与胜负块同一时间段
             out.first_ts = Some(out.first_ts.map_or(record.ts, |v| v.min(record.ts)));
             out.last_ts = Some(out.last_ts.map_or(record.ts, |v| v.max(record.ts)));
             // IR-H2-04：战棋局没有我方 / 对手职业，`result` 又是「前四记 WON」——旧实现把它们一律记进
-            // `_`（界面叫「未知」），分职业 / 对阵职业各多一行「未知 2-1」，按时长也混进前四率。
-            // 这三个构筑向的分项只统计非战棋局；战棋另有 `bg` / `bgDuo` 两个桶。
+            // `_`（界面叫「未知」），分职业 / 对阵职业各多一行「未知 2-1」，按时长也混进前四率；
+            // 总胜负 / 场次 / 月份 / 连胜同样把「前四」当胜。用户拍板：战棋从总胜负里拆出来——
+            // 总胜负、场次、月份、先后手、按时长、分职业 / 对阵职业、连胜只统计非战棋局；
+            // 战棋另有 `bg` / `bgDuo` 两个桶（场均名次 / 前四率，Duo 前二）。持久化的 `result` 不变（R2）。
             let battlegrounds = is_battlegrounds_type(record.game_type.as_deref());
             if !battlegrounds {
+                add_summary_result_top(&mut out, &record.result);
                 let mine = record
                     .my_class
                     .as_deref()
@@ -1228,20 +1235,18 @@ impl MatchStore {
                     out.vs_class.entry(opp.to_string()).or_default(),
                     &record.result,
                 );
-            }
-            let month = match_month_key(record.ts, tz);
-            add_summary_result(out.months.entry(month).or_default(), &record.result);
-            if let Some(coin) = record.coin_play {
-                let key = match coin {
-                    hm_core::types::CoinPlay::Coin => "coin",
-                    hm_core::types::CoinPlay::Play => "play",
-                };
-                add_summary_result(
-                    out.by_coin.entry(key.to_string()).or_default(),
-                    &record.result,
-                );
-            }
-            if !battlegrounds {
+                let month = match_month_key(record.ts, tz);
+                add_summary_result(out.months.entry(month).or_default(), &record.result);
+                if let Some(coin) = record.coin_play {
+                    let key = match coin {
+                        hm_core::types::CoinPlay::Coin => "coin",
+                        hm_core::types::CoinPlay::Play => "play",
+                    };
+                    add_summary_result(
+                        out.by_coin.entry(key.to_string()).or_default(),
+                        &record.result,
+                    );
+                }
                 add_summary_result(
                     out.by_duration
                         .entry(match_duration_bucket(record.duration_sec).to_string())
@@ -1349,10 +1354,12 @@ impl MatchStore {
             opp_classes,
         };
         // 结果筛选只影响列表 / 汇总，不能删除中间败局后伪造连续胜负。
+        // IR-H2-04：连胜 / 连败与总胜负同口径，只数非战棋局（战棋「前四」不算胜，也不打断构筑连胜）
         let streak_filter = filter.map(MatchFilter::without_result);
         let mut newest: Vec<&MatchRecord> = scope
             .iter()
             .copied()
+            .filter(|r| !is_battlegrounds_type(r.game_type.as_deref()))
             .filter(|r| matches_filter(r, streak_filter.as_ref(), tz))
             .collect();
         newest.sort_by_key(|r| std::cmp::Reverse(r.ts));
@@ -2729,7 +2736,8 @@ mod tests {
     }
 
     /// IR-H2-04：战棋局不进分职业 / 对阵职业 / 按时长三个构筑向分项——旧实现全落 `_`（界面「未知」），
-    /// 前四按 WON 混进按时长的胜负。总场次照常含战棋，战棋桶照常统计；缺职业的构筑局仍记 `_`。
+    /// 前四按 WON 混进按时长的胜负。战棋桶照常统计；缺职业的构筑局仍记 `_`。
+    /// （用户拍板后总场次也不含战棋，见 `summary_totals_months_coin_and_streak_exclude_battlegrounds`。）
     #[test]
     fn summary_class_and_duration_breakdowns_exclude_battlegrounds() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2751,7 +2759,7 @@ mod tests {
             ))
             .expect("Duo");
         let summary = store.summary(None, false);
-        assert_eq!(summary.total, 4, "总场次照常含战棋");
+        assert_eq!(summary.total, 2, "总场次只数两局构筑（战棋拆出总胜负）");
         assert_eq!(summary.by_class.get("MAGE").map(|b| b.total), Some(1));
         assert_eq!(
             summary.by_class.get("_").map(|b| b.total),
@@ -2770,6 +2778,68 @@ mod tests {
         );
         assert_eq!(summary.bg.games, 1);
         assert_eq!(summary.bg_duo.as_ref().map(|b| b.games), Some(1));
+    }
+
+    /// IR-H2-04（用户拍板：战棋拆出总胜负）：顶层 w / l / tied / total、月份、先后手与连胜只数非战棋局；
+    /// 战棋前四（`result = WON`）既不算胜也不打断构筑连胜，只进 `bg` / `bgDuo`。
+    /// 全部局数 = total + bg.games + bgDuo.games；日期范围仍覆盖全部筛选后的记录。
+    #[test]
+    fn summary_totals_months_coin_and_streak_exclude_battlegrounds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        let mut won = rec_json(1);
+        won["coinPlay"] = json!("coin");
+        store.append(&won).expect("构筑胜");
+        let mut lost = rec_json(2);
+        lost["result"] = json!("LOST");
+        lost["coinPlay"] = json!("play");
+        store.append(&lost).expect("构筑负");
+        // 两局战棋都是「前四记 WON」，且排在最新：旧实现把它们算成 3-1 / 月份 4 场 / 连胜 2
+        let mut solo = bg_json(3, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 3);
+        solo["coinPlay"] = json!("coin");
+        store.append(&solo).expect("战棋");
+        store
+            .append(&bg_json(
+                4,
+                "GT_BATTLEGROUNDS_DUO",
+                "TB_BaconShop_HERO_15",
+                1,
+            ))
+            .expect("Duo");
+
+        let summary = store.summary(None, false);
+        assert_eq!(
+            (summary.w, summary.l, summary.tied, summary.total),
+            (1, 1, 0, 2),
+            "总胜负只数构筑"
+        );
+        let month = summary.months.get("1970-01").expect("有这个月");
+        assert_eq!((month.w, month.l, month.total), (1, 1, 2), "月份同口径");
+        assert_eq!(summary.months.len(), 1);
+        let coin_total: i64 = summary.by_coin.values().map(|b| b.total).sum();
+        assert_eq!(coin_total, 2, "先后手只数构筑：{:?}", summary.by_coin);
+        let streak = summary.streak.as_ref().expect("最新一局构筑是负");
+        assert_eq!(
+            (streak.result, streak.count),
+            (hm_core::types::StreakResult::Lost, 1),
+            "连胜只看构筑局：战棋前四不算连胜"
+        );
+        let bg_all = summary.bg.games + summary.bg_duo.as_ref().map_or(0, |b| b.games);
+        assert_eq!(bg_all, 2, "战棋另进 bg / bgDuo");
+        assert_eq!(summary.total + bg_all, 4, "全部局数由三桶相加");
+        assert_eq!((summary.first_ts, summary.last_ts), (Some(1), Some(4)));
+
+        // 只看战棋：胜负格为空（0 场、无连胜、无月份），战棋桶照常
+        let bg_only = MatchFilter {
+            game_type: Some("GT_BATTLEGROUNDS".to_string()),
+            ..MatchFilter::default()
+        };
+        let summary = store.summary(Some(&bg_only), false);
+        assert_eq!((summary.w, summary.l, summary.total), (0, 0, 0));
+        assert!(summary.months.is_empty(), "只看战棋时没有胜负月份");
+        assert!(summary.streak.is_none(), "只看战棋时没有连胜 / 连败");
+        assert_eq!(summary.bg.games, 1);
+        assert_eq!(summary.bg.top4, 1);
     }
 
     /// B3-11：Duo（名次 1–4）与单人分桶，前四率 / 场均名次不再混算；Duo 以前二为胜。
