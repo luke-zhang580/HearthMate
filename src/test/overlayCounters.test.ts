@@ -255,7 +255,7 @@ test('playedThisTurnVisible：只在对局中且出过牌时显示', () => {
   assert.equal(secretsUseDemo(false, true, false), true);
   assert.equal(secretsUseDemo(true, true, false), false);
   assert.equal(turnChimeVolume(undefined), 0.5);
-  assert.equal(turnChimeVolume(0), 0.05);
+  assert.equal(turnChimeVolume(0), 0.1, '与宿主 turnSoundVolume 下沿同为 0.1（IR2-A-11）');
   assert.equal(turnChimeVolume(2), 1);
   assert.equal(overlayResizeWidth(280, 200), 420);
   assert.equal(overlayResizeWidth(280, -100), 220);
