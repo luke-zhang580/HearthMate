@@ -582,6 +582,10 @@ pub struct ArchetypeRefreshReverted {
 /// `forbidden`）。`untagged`，线上字节即各变体本身。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "一次性 IPC 回包，按值即发即弃；装箱会让 ts-rs 与线上字节形状之外多一层间接，收益为零"
+)]
 pub enum ArchetypeRefreshReply {
     Report(ArchetypeRefreshReport),
     Applied(ArchetypeRefreshApplied),

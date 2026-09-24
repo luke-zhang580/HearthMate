@@ -46,10 +46,14 @@ export const TEST_ROOT = '.test-dist/test';
  *     多少，不再靠下一轮审阅发现。合并后超出时按报错把 `MEASURED` 与两个下限回写到新实测。
  * 调低必须是一次有意的、写进提交信息的决定。
  */
-export const MEASURED = Object.freeze({ files: 111, tests: 813, at: 'b2bcb1aa（int/r6 门禁）' });
+export const MEASURED = Object.freeze({
+  files: 128,
+  tests: 813,
+  at: 'int/r7 531d3a2（文件数；用例数待本轮门禁实测后回写）',
+});
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
-export const MIN_TEST_FILES = 105;
+export const MIN_TEST_FILES = 121;
 export const MIN_TESTS = 772;
 
 /**

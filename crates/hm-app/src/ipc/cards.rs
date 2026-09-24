@@ -204,7 +204,8 @@ fn allow_art_fetch(app: &AppHandle) -> bool {
     };
     let now = crate::logging::now_ms();
     // 毒化照用（IR2-J-09 源码守卫口径：不写 `lock().map(..)`）
-    crate::supervise::lock_recover(&limiter.0).0.allow(now)
+    let (mut guard, _) = crate::supervise::lock_recover(&limiter.0);
+    guard.allow(now)
 }
 
 /// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘。

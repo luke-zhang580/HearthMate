@@ -177,7 +177,7 @@ fn set_setting_blocking(
 #[derive(Debug)]
 pub(crate) struct PatchWrite<'a> {
     /// 设置类命令的串行闸守卫（纯几何补丁为 `None`）：调用方**持到副作用跑完**
-    pub serial: Option<std::sync::MutexGuard<'a, ()>>,
+    pub serial: Option<crate::lock_order::Ranked<std::sync::MutexGuard<'a, ()>>>,
     /// 写之前的 `hotkeyToggleOverlay`（副作用据此判「热键变了没有」）
     pub prev_hotkey: String,
     /// 纯几何补丁（面板拖动 / 缩放）：走合并写，调用方随后排一次落盘
