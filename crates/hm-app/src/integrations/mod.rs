@@ -234,8 +234,8 @@ pub enum IntegrationError {
     /// OBS 地址不是本机且未 opt-in `obsAllowRemote`（A-18）。
     #[error("OBS 地址非本机且未开启 obsAllowRemote：{0}")]
     ObsRemoteBlocked(String),
-    /// OBS 地址不是合法的 `ws://host:port`（`wss://` 不支持：obws 未开 `tls`，IR-D-14）。
-    #[error("OBS 地址无法解析为 ws:// 端点（不支持 wss://）：{0}")]
+    /// OBS 地址不是合法的 `ws://host:port` / `wss://host:port`（`wss` 走 TLS，IR-D-14）。
+    #[error("OBS 地址无法解析为 ws/wss 端点：{0}")]
     ObsBadUrl(String),
     /// Twitch 频道 / 昵称 / 令牌没通过白名单。
     #[error(
@@ -845,9 +845,11 @@ mod tests {
         assert!(report.failure(IntegrationKind::Obs).is_none());
         assert!(report.failures().is_empty(), "{report:?}");
 
-        // 真正的失败（wss 不支持 → ObsBadUrl）只归 OBS
+        // 真正的失败（地址解析不出 ws/wss 端点 → ObsBadUrl）只归 OBS。`wss://` 已支持（IR-D-14），
+        // 解析失败只剩非 ws/wss 的 scheme：要先 opt-in 远程，才越得过本机判定走到解析这一步
         let bad = hm_core::types::AppSettings {
-            obs_url: "wss://127.0.0.1:4455".to_owned(),
+            obs_url: "http://127.0.0.1:4455".to_owned(),
+            obs_allow_remote: true,
             ..base.clone()
         };
         let report = integrations.sync(&bad, &host, TOKEN);

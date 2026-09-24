@@ -57,9 +57,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 # ── integrations（W1-integrations；跨包改动只有本文件）────────────────────────────
-# OBS：obs-websocket v5 客户端。不开 `tls`（只连 ws:// 本机）也不开 `events`
-# （TS 的 eventSubscriptions = 0，关掉 events 时 obws 正好发 EventSubscription::NONE）。
-obws = { version = "0.15", default-features = false }
+# OBS：obs-websocket v5 客户端。开 `tls`（IR-D-14：`wss://` 真走 TLS，= tokio-websockets 的
+# `ring` + `rustls-webpki-roots`，ring / rustls / webpki-roots 本就经 Twitch 与 reqwest 在树里）；
+# 不开 `events`（TS 的 eventSubscriptions = 0，关掉 events 时 obws 正好发 EventSubscription::NONE）。
+obws = { version = "0.15", default-features = false, features = ["tls"] }
 # HTTP 覆盖页：axum 路由 + hyper 连接层（为了 headersTimeout / maxConnections 自己接 accept 循环）
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 hyper = { version = "1", features = ["server", "http1"] }
