@@ -66,6 +66,11 @@ import {
   shape,
   type ShapeTone,
 } from './overlayConstructed/ui.js';
+import {
+  buildSecretCandidateRow,
+  buildSecretKnownRow,
+  type SecretRowDeps,
+} from './overlayConstructed/secretRows.js';
 import { cardIdLookupKeys } from '../../shared/cardId.js';
 import {
   streamerMaskBgVisible,
@@ -205,71 +210,16 @@ export function secretSection(): HTMLElement | null {
   ui.bindOverlayFold(head, 'secrets');
   wrap.append(head);
   if (ui.overlayFold.secrets) return wrap;
-  for (const k of sec.known ?? []) {
-    const row = ui.mkRow({ cost: k.cost, name: k.name, right: '', cardId: k.cardId });
-    row.classList.add('secret-row', 'secret-known');
-    // 通道①：左缘 2px ok 线（CSS）+ marks 槽的 i-ok-f，不再用 ✓ 字符拼名字
-    addMarks(row, ['i-ok-f']);
-    setTip(row, t('overlay.secretConfirmed'));
-    wrap.append(row);
-  }
-  const ordered = sortSecretCandidates(sec.candidates);
-  for (const c of ordered) {
-    const row = ui.mkRow({ cost: c.cost, name: c.name, right: '', cardId: c.cardId });
-    row.classList.add('secret-row');
-    if (!c.possible) row.classList.add('excluded');
-    if (c.manual) row.classList.add('manual');
-    if (c.manualOnly) row.classList.add('manual-only');
-    const tips: string[] = [];
-    // 触发提示 chip：会被哪些我方动作检验；条件型带 ?；仅手动带 ✋
-    const trigs = document.createElement('span');
-    trigs.className = 'secret-trigs';
-    if (c.manualOnly) {
-      const chip = document.createElement('span');
-      chip.className = 'secret-trig manual';
-      chip.append(icon('i-undo'));
-      trigs.append(chip);
-      tips.push(t('overlay.secretManualOnly'));
-    } else {
-      const names: string[] = [];
-      for (const tr of c.triggers ?? []) {
-        const chip = document.createElement('span');
-        chip.className = 'secret-trig';
-        const name = tOr(`secretTrig.${tr}`, tr);
-        chip.textContent = name;
-        names.push(name);
-        trigs.append(chip);
-      }
-      if (names.length) tips.push(fmt('overlay.secretTrigHint', { list: names.join(' / ') }));
-      if (c.conditional) {
-        const chip = document.createElement('span');
-        chip.className = 'secret-trig cond';
-        // 「?」是数据语义形状：走 .shape.unknown（CSS ::after），不写字符
-        chip.append(shape('unknown'));
-        trigs.append(chip);
-        tips.push(t('overlay.secretConditional'));
-      }
-    }
-    if (trigs.childElementCount) {
-      const cnt = row.querySelector('.cnt');
-      if (cnt) row.insertBefore(trigs, cnt);
-      else row.append(trigs);
-    }
-    if (!c.possible)
-      tips.push(c.manual ? t('overlay.secretManualExcluded') : t('overlay.secretAutoExcluded'));
-    tips.push(t('overlay.secretHint'));
-    setTip(row, tips.join(' · '));
-    ui.makeKeyboardClickable(row);
-    row.addEventListener('click', (e) => {
-      e.stopPropagation();
-      // 乐观更新：点击即本地切换排除态，state 回推后以服务端结果为准重建
-      row.classList.toggle('excluded');
-      ui.api.toggleSecret(c.cardId).catch(() => {
-        // IPC 失败不会有 state 回推：回滚本地切换，避免显示与主进程排除态背离
-        row.classList.toggle('excluded');
-      });
-    });
-    wrap.append(row);
+  // 行构建与交互单源 overlayConstructed/secretRows（IR-F-21：与普通模式贴屏浮窗同一套）；
+  // 面板行由悬停委托出大图，不挂右键
+  const deps: SecretRowDeps = {
+    mkRow: (opts) => ui.mkRow(opts),
+    makeKeyboardClickable: (el) => ui.makeKeyboardClickable(el),
+    toggleSecret: (cardId) => ui.api.toggleSecret(cardId),
+  };
+  for (const k of sec.known ?? []) wrap.append(buildSecretKnownRow(k, deps));
+  for (const c of sortSecretCandidates(sec.candidates)) {
+    wrap.append(buildSecretCandidateRow(c, deps));
   }
   return wrap;
 }

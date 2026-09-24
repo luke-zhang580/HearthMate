@@ -3,17 +3,18 @@ import { initSharedState } from './shared/context.js';
 import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
 import { hideTip, installTips, setTip, setTipKv } from './ui/tip.js';
-import { icon, setIconId, shape, type ShapeTone } from './overlayConstructed/ui.js';
+import {
+  icon,
+  OVERLAY_ROW_STYLE,
+  setIconId,
+  shape,
+  type ShapeTone,
+} from './overlayConstructed/ui.js';
 import { makeRenderScheduler } from './shared/schedule.js';
 import { refocusKey } from './shared/dom.js';
 import { initOverlayBoard, renderSecretCandidates } from './overlayBoard.js';
 import { activeTileLoader } from './shared/tileLoader.js';
-import {
-  buildCardRow,
-  buildUnknownRow,
-  type CardRowOpts,
-  type CardRowStyle,
-} from './shared/cardRow.js';
+import { buildCardRow, buildUnknownRow, type CardRowOpts } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
 import { initOverlayBg, renderBgPanel } from './overlayBg.js';
 import { metaOf, metaNum } from './overlayMath.js';
@@ -215,13 +216,6 @@ function tEnum(prefix: string, raw?: string): string {
   return tEnumOr(prefix, raw, t('misc.unknown'));
 }
 
-/** 悬浮层卡牌行样式：行根 class 与品质卡名 title 文案（与主窗 mkDeckRow 的差异点） */
-const ROW_STYLE: CardRowStyle = {
-  rowClass: 'row',
-  premiumNameTitle: (name, quality) =>
-    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
-};
-
 /* ---------- 卡行 tile 背景懒加载（P2-15c，战棋池方案共享化） ---------- */
 /**
  * 面板 build 期间由 withTileLoader 把共享槽位指到自己的 loader（shared/tileLoader.ts，
@@ -229,7 +223,7 @@ const ROW_STYLE: CardRowStyle = {
  * 槽位为 null 时 mkRow 保持同步写背景（战棋主区、弹层等小列表）。
  */
 function mkRow(opts: CardRowOpts): HTMLElement {
-  return buildCardRow(ROW_STYLE, opts, activeTileLoader());
+  return buildCardRow(OVERLAY_ROW_STYLE, opts, activeTileLoader());
 }
 
 /**

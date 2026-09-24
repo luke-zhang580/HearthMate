@@ -11,7 +11,18 @@
  */
 
 import { svgIcon } from '../shared/dom.js';
-import { marksShownCount } from '../shared/cardRow.js';
+import { fmtOr } from '../shared/i18n.js';
+import { marksShownCount, type CardRowStyle } from '../shared/cardRow.js';
+
+/**
+ * 悬浮层卡牌行样式：行根 class 与品质卡名 title 文案（与主窗 mkDeckRow 的差异点）。
+ * overlay.ts 的 mkRow 与贴屏奥秘浮窗共用这一份（IR-F-21：浮窗原先抄了一份）。
+ */
+export const OVERLAY_ROW_STYLE: CardRowStyle = {
+  rowClass: 'row',
+  premiumNameTitle: (name, quality) =>
+    fmtOr('overlay.premiumName', '{name} ({quality})', { name, quality }),
+};
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

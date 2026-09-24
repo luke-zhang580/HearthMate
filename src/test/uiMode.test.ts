@@ -300,9 +300,12 @@ test('普通模式的搜索会告诉用户「还有 N 项在专家模式下」',
 /* ───────────────── 已排除候选复用现成类名（D9） ───────────────── */
 
 test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同义类名', () => {
+  // IR-F-21：浮窗与专家面板的候选行收成一份（overlayConstructed/secretRows.ts）
+  const rows = read('src/renderer/src/overlayConstructed/secretRows.ts');
+  assert.match(rows, /excluded: !c\.possible/, '候选行没用 buildCardRow 的 excluded');
   const board = read('src/renderer/src/overlayBoard.ts');
-  assert.match(board, /excluded: !c\.possible/, 'buildSecretRow 没用 buildCardRow 的 excluded');
-  assert.doesNotMatch(board, /classList\.add\('out'\)/, '仍在造平行类名 .out');
+  for (const src of [rows, board])
+    assert.doesNotMatch(src, /classList\.add\('out'\)/, '仍在造平行类名 .out');
   assert.doesNotMatch(read('src/renderer/styles/overlay.css'), /\.secret-cands \.row\.out/);
 });
 
