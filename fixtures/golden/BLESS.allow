@@ -12,11 +12,12 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：r5-core IR-A-05（星舰零件计数金标恢复正向断言）
+# 本轮：r5-core IR-A2-04（抽牌池 namePrefix 退役，GDB_728 改按 id 登记）
 #
-# counters-890dadc5a7dd「奥秘打出 / 神圣法术 / 场上星舰零件」：4bbcc1b 把零件改判 STARSHIP_PIECE 后
-# 没改夹具，而是把期望 bless 成 0。本轮改夹具卡 SC_403a 的 mechanics（STARSHIP → STARSHIP_PIECE，
-# 与 HSJSON 零件同口径），期望 counters.myStarshipPieces 0 → 1；输入日志 / 事件流不变。
-# cards.json 是夹具卡库（非 bless 产物，JSON 比对管不到），走 raw。
-changed:counters.myStarshipPieces
-raw power/counters-890dadc5a7dd/cards.json
+# poolRules.json 的 GDB_728「抽一张圣契」原写 {namePrefix:"Libram of"}，拿英文前缀比本地化卡名，
+# 中文界面恒空；改 {ids:[7 张可收藏圣契]}。rules/pools.json 里只有这张卡的两处探针随之变：
+#   poolKinds[GDB_728].drawPool         removed .namePrefix / added .ids
+#   drawPoolMatches[GDB_728].filter     removed .namePrefix / added .ids（8 张样例卡都无 id，matches 全 false 不变）
+# 手工改写（非 cargo bless），结构与 rules.rs 的序列化口径一致。
+rules added+removed:poolKinds[*].drawPool
+rules added+removed:drawPoolMatches[*].filter

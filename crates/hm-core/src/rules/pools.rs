@@ -104,9 +104,12 @@ pub struct DrawPoolFilter {
     /// 法术学派精确匹配（如 Herald of Lokholar 抽冰霜法术）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_school: Option<String>,
-    /// 名称前缀（如 `Libram of …`）；大小写不敏感。
+    /// 精确卡牌 id 集（剥 `CORE_` / `VAN_` 后比较），如「抽一张圣契」列出全部圣契。
+    ///
+    /// 取代原先的 `namePrefix`（IR-A2-04）：卡库按界面语言装卡名，英文前缀比本地化卡名在
+    /// 中文界面下恒不命中。过滤器拒未知键，旧写法 `namePrefix` 装表即留痕、整条不用。
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub name_prefix: Option<String>,
+    pub ids: Option<Vec<String>>,
     /// OR 子池（如 Countess 的突袭 / 吸血 / 亡语）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<DrawPoolFilter>>,
@@ -127,7 +130,7 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 12] = [
     "health",
     "hasRace",
     "spellSchool",
-    "namePrefix",
+    "ids",
     "any",
 ];
 
@@ -150,7 +153,7 @@ impl DrawPoolFilter {
                 .spell_school
                 .clone()
                 .or_else(|| self.spell_school.clone()),
-            name_prefix: sub.name_prefix.clone().or_else(|| self.name_prefix.clone()),
+            ids: sub.ids.clone().or_else(|| self.ids.clone()),
             // 父的 `any` 被显式清掉；子若自带 `any` 则带上（递归再展开）。
             any: sub.any.clone(),
         }
@@ -161,6 +164,9 @@ impl DrawPoolFilter {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawPoolCard {
+    /// 卡牌 id（`ids` 过滤器用；缺省时 `ids` 过滤器一律不命中）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub card_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,6 +188,7 @@ pub struct DrawPoolCard {
 #[must_use]
 pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
     DrawPoolCard {
+        id: Some(c.id.clone()),
         card_type: c.card_type.clone(),
         mechanics: c.mechanics.clone(),
         races: c.races.clone(),
@@ -232,14 +239,9 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
     if filter.spell_school.is_some() && card.spell_school != filter.spell_school {
         return false;
     }
-    if let Some(prefix) = &filter.name_prefix {
-        if !card
-            .name
-            .as_deref()
-            .unwrap_or_default()
-            .to_lowercase()
-            .starts_with(&prefix.to_lowercase())
-        {
+    if let Some(ids) = filter.ids.as_deref().filter(|i| !i.is_empty()) {
+        let id = card.id.as_deref().map(strip_set_prefix).unwrap_or_default();
+        if id.is_empty() || !ids.iter().any(|x| strip_set_prefix(x) == id) {
             return false;
         }
     }
@@ -450,17 +452,24 @@ mod tests {
         assert!(!card_matches_draw_pool(&spell, &f));
     }
 
+    /// IR-A2-04：`ids` 按剥前缀后的 id 比，与卡名（界面语言）无关；旧写法 `namePrefix` 不再认。
     #[test]
-    fn name_prefix_is_case_insensitive() {
+    fn exact_ids_ignore_names_and_normalize_prefix() {
         let f = DrawPoolFilter {
-            name_prefix: Some("Libram of".to_owned()),
+            ids: Some(vec!["BT_011".to_owned()]),
             ..DrawPoolFilter::default()
         };
         let mut card = beast(1);
-        card.name = Some("LIBRAM OF WISDOM".to_owned());
+        card.name = Some("正义圣契".to_owned());
+        card.id = Some("CORE_BT_011".to_owned());
         assert!(card_matches_draw_pool(&card, &f));
-        card.name = Some("Lightforged".to_owned());
+        card.id = Some("BT_024".to_owned());
         assert!(!card_matches_draw_pool(&card, &f));
+        card.id = None;
+        assert!(!card_matches_draw_pool(&card, &f), "没有 id 的卡不命中 ids");
+        let legacy: Result<DrawPoolFilter, _> =
+            serde_json::from_value(serde_json::json!({ "namePrefix": "Libram of" }));
+        assert!(legacy.is_err(), "namePrefix 已退役，装表时按未知键拒收");
     }
 
     /// [`super::DRAW_POOL_FILTER_KEYS`] 与结构体的序列化键同集（新增字段忘了加会红）。
@@ -477,7 +486,7 @@ mod tests {
             health: Some(1),
             has_race: Some(true),
             spell_school: Some("FIRE".to_owned()),
-            name_prefix: Some("X".to_owned()),
+            ids: Some(vec!["X".to_owned()]),
             any: Some(Vec::new()),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");

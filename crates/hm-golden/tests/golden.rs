@@ -76,6 +76,9 @@ fn watched_counters_keep_a_positive_golden_case() {
         }
     }
     for (key, n) in WATCHED.iter().zip(hits) {
-        assert!(n > 0, "金标里 counters.{key} 非零的 case 一份都没有（正向断言丢失）");
+        assert!(
+            n > 0,
+            "金标里 counters.{key} 非零的 case 一份都没有（正向断言丢失）"
+        );
     }
 }

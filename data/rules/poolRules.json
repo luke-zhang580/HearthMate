@@ -957,7 +957,7 @@
         "race": "BEAST"
       },
       "GDB_728": {
-        "namePrefix": "Libram of"
+        "ids": ["BT_011", "BT_024", "BT_025", "GDB_137", "GDB_138", "GDB_139", "YOP_011"]
       }
     }
   }
