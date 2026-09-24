@@ -336,6 +336,58 @@ pub fn overlay_target_bounds(
     fallback_work_area.clone()
 }
 
+/// 跟窗目标怎么下发给悬浮层（IR-D-23）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum OverlayPlacement {
+    /// 贴炉石客户区：直接下发**物理**像素（炉石的客户区本来就是物理像素，不绕逻辑坐标）。
+    /// `scale` 是炉石窗口所在屏的缩放（客户区物理宽 / DIP 宽），几何缓存还没有更准的值时用它。
+    Physical {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        scale: f64,
+    },
+    /// 回落主显示器工作区：逻辑像素（按悬浮层当前所在屏换算，与改造前相同）。
+    Logical(DipRect),
+}
+
+impl OverlayPlacement {
+    /// 下发之后窗口的物理外框 `(x, y, w, h)`。物理目标原样；逻辑目标按 `overlay_scale`
+    /// （悬浮层**当前所在屏**的缩放）换算——tao 的 `set_position(LogicalPosition)` 正是这么换回物理的，
+    /// 与炉石窗口在哪块屏无关。
+    #[must_use]
+    pub fn physical_bounds(&self, overlay_scale: f64) -> (i32, i32, u32, u32) {
+        match self {
+            OverlayPlacement::Physical {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => (*x, *y, *width, *height),
+            OverlayPlacement::Logical(r) => {
+                let g = OverlayGeom::from_logical(r, overlay_scale, false);
+                (g.x, g.y, g.width, g.height)
+            }
+        }
+    }
+}
+
+/// 跟窗目标（IR-D-23）：能跟窗（同 [`overlay_target_bounds`] 的新鲜度与尺寸门槛）时给炉石客户区。
+///
+/// 现状：一律逻辑坐标（炉石 DPI 换算出的 DIP），由 tao 按悬浮层当前所在屏换回物理。
+#[must_use]
+pub fn overlay_placement(
+    hs_window: Option<&HsWindowVM>,
+    hs_raw: Option<&HsWindow>,
+    fallback_work_area: &DipRect,
+    now: i64,
+) -> OverlayPlacement {
+    let _ = hs_raw;
+    OverlayPlacement::Logical(overlay_target_bounds(hs_window, fallback_work_area, now))
+}
+
 /// 两个矩形是否已经相等（TS `overlayBoundsMatchWorkArea`）：相等就别再 `set_bounds`。
 #[must_use]
 pub fn overlay_bounds_match(current: &DipRect, target: &DipRect) -> bool {
@@ -1633,6 +1685,63 @@ mod tests {
             1920.0
         );
         assert_eq!(overlay_target_bounds(None, &fallback, 1).height, 1040.0);
+    }
+
+    /// IR-D-23：跟窗目标按炉石窗口的 DPI 从物理换成逻辑，tao 却按悬浮层**当前所在屏**的缩放换回
+    /// 物理。笔记本 150% 屏 + 外接 100% 屏、炉石开在外接屏（客户区物理 (2880,0,1920,1080)、DPI 96）、
+    /// 悬浮层此刻还在 150% 屏上：旧口径首次贴窗落到 (4320,0,2880,1620)，之后几何缓存按同一换算判
+    /// 「已相等」不再下发。修后直接下发炉石客户区的物理像素，与悬浮层在哪块屏无关。
+    #[test]
+    fn overlay_follows_the_hs_client_in_physical_pixels_across_dpi() {
+        use super::{overlay_placement, OverlayPlacement};
+        let raw = HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 2880,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            }),
+            dpi: Some(96),
+            ts: 1,
+            ..HsWindow::default()
+        };
+        // 跟窗线程按炉石 DPI（96 → 1.0）换成 DIP
+        let vm = hs_window_to_vm(Some(&raw), |r| r, 1_000).expect("VM");
+        let fallback = rect(0.0, 0.0, 1280.0, 680.0);
+        let placement = overlay_placement(Some(&vm), Some(&raw), &fallback, 1_100);
+        let overlay_scale = 1.5; // 悬浮层此刻所在的笔记本屏
+        assert_eq!(
+            placement.physical_bounds(overlay_scale),
+            (2880, 0, 1920, 1080),
+            "悬浮层要落在炉石客户区上，不随自己所在屏的缩放偏移"
+        );
+        assert!(matches!(placement, OverlayPlacement::Physical { .. }));
+        // 150% 的炉石屏（DPI 144）：DIP 是物理 / 1.5，下发的仍是原始物理像素
+        let hidpi = HsWindow {
+            dpi: Some(144),
+            ..raw.clone()
+        };
+        let vm = hs_window_to_vm(
+            Some(&hidpi),
+            |r| rect(r.x / 1.5, r.y / 1.5, r.width / 1.5, r.height / 1.5),
+            1_000,
+        )
+        .expect("VM");
+        let placement = overlay_placement(Some(&vm), Some(&hidpi), &fallback, 1_100);
+        assert_eq!(placement.physical_bounds(1.0), (2880, 0, 1920, 1080));
+        match placement {
+            OverlayPlacement::Physical { scale, .. } => assert!((scale - 1.5).abs() < 1e-9),
+            OverlayPlacement::Logical(_) => panic!("跟窗时应下发物理像素"),
+        }
+        // 跟不上（快照过期）：回落工作区，仍按逻辑坐标（悬浮层所在屏换算）
+        let stale = overlay_placement(Some(&vm), Some(&hidpi), &fallback, 1_000 + 15_000);
+        assert_eq!(stale, OverlayPlacement::Logical(fallback.clone()));
+        assert_eq!(stale.physical_bounds(1.5), (0, 0, 1920, 1020));
+        assert_eq!(
+            overlay_placement(None, None, &fallback, 1),
+            OverlayPlacement::Logical(fallback)
+        );
     }
 
     #[test]
