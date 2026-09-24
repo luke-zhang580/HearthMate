@@ -185,6 +185,82 @@ fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
     assert_eq!(bg.bg_rating, Some(7000), "已补过的不再覆盖");
 }
 
+/// IR2-I-02：竞技场 / 休闲 / 乱斗 / 好友局与幻变天梯落库时不叠此刻的天梯徽章，
+/// 也不进补录队列（旧实现一律按段位写：打完一局竞技场，段位折线就换成竞技场局组成的「狂野」线）。
+#[test]
+fn non_ladder_matches_never_take_the_ladder_rank() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let now = now_ms();
+    let with_format = |ts: i64, game_type: &str, format_type: &str| MatchRecord {
+        format_type: Some(format_type.to_string()),
+        ..record(ts, game_type)
+    };
+    let both = |stars: i64| hm_core::types::RankDetail {
+        standard: Some(medal(5, stars)),
+        wild: Some(medal(5, stars + 1)),
+    };
+    let skipped = [
+        with_format(now - 6, "GT_ARENA", "FT_WILD"),
+        with_format(now - 5, "GT_CASUAL", "FT_STANDARD"),
+        with_format(now - 4, "GT_TAVERNBRAWL", "FT_WILD"),
+        with_format(now - 3, "GT_VS_FRIEND", "FT_STANDARD"),
+        with_format(now - 2, "GT_RANKED", "FT_TWIST"),
+    ];
+    let mut matches: Vec<(MatchRecord, bool)> =
+        skipped.iter().cloned().map(|r| (r, false)).collect();
+    matches.push((with_format(now - 1, "GT_RANKED", "FT_WILD"), false));
+    let drain = EngineDrain {
+        matches,
+        mem: Some(MemReaderVM {
+            attached: true,
+            rank_detail: Some(both(46)),
+            ..MemReaderVM::default()
+        }),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &drain));
+    let rows = stores.with_matches(|m| m.list());
+    assert_eq!(rows.len(), 6);
+    for row in &rows {
+        if row.game_type.as_deref() == Some("GT_RANKED")
+            && row.format_type.as_deref() == Some("FT_WILD")
+        {
+            assert_eq!(row.rank, Some(medal(5, 47)), "狂野天梯取狂野徽章");
+        } else {
+            assert!(
+                row.rank.is_none(),
+                "{:?} / {:?} 落库不得带天梯段位",
+                row.game_type,
+                row.format_type
+            );
+        }
+    }
+
+    // 落库时没读到分数：非天梯局不进补录队列，之后的帧读到段位也不补写
+    let dir2 = tempfile::tempdir().expect("临时目录");
+    let stores2 = test_stores(dir2.path());
+    let drain = EngineDrain {
+        matches: skipped.iter().cloned().map(|r| (r, false)).collect(),
+        mem: Some(mem(None, None)),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores2, &drain));
+    let later = EngineDrain {
+        mem: Some(MemReaderVM {
+            attached: true,
+            rank_detail: Some(both(30)),
+            ..MemReaderVM::default()
+        }),
+        ..EngineDrain::default()
+    };
+    assert!(!deliver_drain(&stores2, &later), "没有可补的对局，不报变化");
+    assert!(stores2
+        .with_matches(|m| m.list())
+        .iter()
+        .all(|r| r.rank.is_none()));
+}
+
 /// 追赶重放的**旧**对局（超出补录窗口）既不叠当前帧、也不挂补录队列：
 /// 否则每次冷启动都会把此刻的 MMR 写进几天前的战棋局。
 #[test]

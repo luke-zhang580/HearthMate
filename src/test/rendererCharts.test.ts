@@ -221,3 +221,40 @@ test('D2-30 #5：连胜指标卡补大数，与同排「场次」「战棋场均
     assert.ok(badgeEl().classList.contains('hidden'), '无连胜时副行胶囊应重新隐藏');
   });
 });
+
+test('IR2-I-02：段位折线只取天梯标准 / 狂野局，旧记录里竞技场 / 休闲 / 幻变局带的天梯徽章不进点集', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const charts = await setup(doc);
+    const ranked = {
+      result: 'WON',
+      myClass: 'MAGE',
+      oppClass: 'HUNTER',
+      turns: 5,
+      gameType: 'GT_RANKED',
+      formatType: 'FT_STANDARD',
+    };
+    const at = (i: number): number => 1_750_000_000_000 + i * 100_000;
+    const medal = (stars: number) => ({ league: 5, stars, starScale: 50 });
+    charts.renderMatchCharts(
+      [
+        { ...ranked, ts: at(0), rank: medal(20) },
+        { ...ranked, ts: at(1), rank: medal(21) },
+        { ...ranked, gameType: 'GT_CASUAL', ts: at(2), rank: medal(21) },
+        { ...ranked, formatType: 'FT_TWIST', ts: at(3), rank: medal(21) },
+        { ...ranked, ts: at(4), rank: medal(22) },
+        // 最近一局是竞技场（日志赛制 FT_WILD）：旧实现把它当作「狂野」线的末点，折线整条换成狂野
+        { ...ranked, gameType: 'GT_ARENA', formatType: 'FT_WILD', ts: at(5), rank: medal(40) },
+      ],
+      summaryOf({ '2025-06': bucket(6, 0) }),
+    );
+    const poly = doc.querySelector('#matches-rank-chart svg.rank-spark polyline');
+    assert.ok(poly, '标准天梯 3 个点应画出折线');
+    const points = (poly.getAttribute('points') ?? '').trim().split(/\s+/);
+    assert.equal(points.length, 3, '只剩 3 局标准天梯');
+    assert.equal(
+      doc.querySelector('#matches-rank-chart .rank-spark-note'),
+      null,
+      '非天梯局不算「其他赛制」',
+    );
+  });
+});

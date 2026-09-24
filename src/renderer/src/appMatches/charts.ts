@@ -634,12 +634,22 @@ function rankEndLabel(rank: MatchRankMedal | undefined): string {
   return rankText(rank);
 }
 
+/**
+ * 这条记录的段位能不能进段位折线（IR2-I-02）：只认天梯（`GT_RANKED`）的标准 / 狂野局。
+ * 宿主新落库的记录只有这两类带段位；旧记录里竞技场 / 休闲 / 乱斗 / 好友局与幻变 / 经典天梯
+ * 带的是「当时的标准 / 狂野天梯徽章」，读侧一并滤掉。缺赛制的旧记录判不出档，照旧保留。
+ */
+function rankPointEligible(m: MatchRecord): boolean {
+  if (!m.rank || m.gameType !== 'GT_RANKED') return false;
+  return m.formatType == null || m.formatType === 'FT_STANDARD' || m.formatType === 'FT_WILD';
+}
+
 function renderRankSparkline(recs: MatchRecord[]): void {
   const chartEl = q('#matches-rank-chart');
   if (!chartEl) return;
   chartEl.innerHTML = '';
   const all = recs
-    .filter((m) => m.rank)
+    .filter(rankPointEligible)
     .sort((a, b) => a.ts - b.ts)
     .map((m) => ({
       ts: m.ts,

@@ -507,17 +507,48 @@ pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
     }
 }
 
-/// 按赛制取段位（TS `rankForFormat`）：狂野取 `wild`，其余取 `standard`，缺哪个退另一个。
+/// 这一局该不该带天梯段位（IR2-I-02）：只有天梯（`GT_RANKED`）的标准 / 狂野局。
+///
+/// 内存里的段位只有标准 / 狂野两档天梯徽章（[`hm_core::types::RankDetail`]）。竞技场 / 休闲 /
+/// 乱斗 / 好友 / 练习局没有段位可言，写进去就是「此刻的天梯徽章」冒充这局的段位——段位折线
+/// 打完一局竞技场（日志赛制 `FT_WILD`）就换成由竞技场局组成的「狂野」线；幻变（`FT_TWIST`）/
+/// 经典（`FT_CLASSIC`）天梯各有自己的徽章、内存没读，写标准徽章同样是错值。缺赛制的判不出档，也不写。
+#[must_use]
+pub fn ladder_rank_applies(game_type: Option<&str>, format_type: Option<&str>) -> bool {
+    hm_core::game_type::GameType::Ranked.is(game_type)
+        && matches!(format_type, Some("FT_STANDARD" | "FT_WILD"))
+}
+
+/// 这一局落库时要补哪一种侧车分数（IR2-I-02）：战棋按单人 / Duo 补 MMR，天梯标准 / 狂野局补段位，
+/// 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变 / 经典…）什么都不补——既不叠当前帧，也不进补录队列。
+#[must_use]
+pub fn sidecar_enrich_kind_for(
+    game_type: Option<&str>,
+    format_type: Option<&str>,
+) -> Option<SidecarEnrichKind> {
+    match sidecar_enrich_kind(game_type) {
+        SidecarEnrichKind::Ladder => {
+            ladder_rank_applies(game_type, format_type).then_some(SidecarEnrichKind::Ladder)
+        }
+        bg => Some(bg),
+    }
+}
+
+/// 按赛制取段位（TS `rankForFormat`）：狂野局取 `wild`、标准局取 `standard`。
+///
+/// IR2-I-02：不再「缺哪个退另一个」——狂野局没读到狂野徽章时退标准徽章，落库后标签写「狂野」、
+/// 数值却是标准天梯；宁可这一局缺段位（补录窗口内还会再试），也不写别的天梯的徽章。
+/// 标准 / 狂野以外的赛制一律不取。
 #[must_use]
 pub fn rank_for_format(
     detail: Option<&hm_core::types::RankDetail>,
     format_type: Option<&str>,
 ) -> Option<hm_core::types::RankMedal> {
     let detail = detail?;
-    if format_type == Some("FT_WILD") {
-        detail.wild.clone().or_else(|| detail.standard.clone())
-    } else {
-        detail.standard.clone().or_else(|| detail.wild.clone())
+    match format_type {
+        Some("FT_WILD") => detail.wild.clone(),
+        Some("FT_STANDARD") => detail.standard.clone(),
+        _ => None,
     }
 }
 
@@ -548,21 +579,24 @@ pub fn bg_rating_for(
 /// 落库前叠内存帧的 `bgRating` / `rank`（TS `bootTracker.onMatch` 的补写段）。返回是否改了记录。
 ///
 /// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；Duo 局由调用方传 Duo 分（见 [`bg_rating_for`]）；
-/// - 其余（天梯 / 竞技场 / 好友…，TS 的 `else` 分支同样不分模式）：按赛制取段位徽章。
+/// - 天梯标准 / 狂野局：按赛制取段位徽章；
+/// - 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变…）不写（IR2-I-02：TS 的 `else` 分支不分模式，
+///   把此刻的天梯徽章写进了这些局）。
 pub fn enrich_match_from_sidecar(
     record: &mut MatchRecord,
     bg_rating: Option<i64>,
     rank_detail: Option<&hm_core::types::RankDetail>,
 ) -> bool {
-    match sidecar_enrich_kind(record.game_type.as_deref()) {
-        SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
+    match sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref()) {
+        None => false,
+        Some(SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo) => {
             let Some(rating) = bg_rating.filter(|r| *r > 0) else {
                 return false;
             };
             record.bg_rating = Some(rating.clamp(0, 30_000));
             true
         }
-        SidecarEnrichKind::Ladder => {
+        Some(SidecarEnrichKind::Ladder) => {
             let Some(medal) = rank_for_format(rank_detail, record.format_type.as_deref()) else {
                 return false;
             };
@@ -873,12 +907,91 @@ mod tests {
             standard: Some(medal(5)),
             wild: None,
         };
+        // IR2-I-02：狂野局缺狂野徽章时不再退标准徽章（落库后标签「狂野」、数值却是标准天梯）
         assert_eq!(
             rank_for_format(Some(&only_std), Some("FT_WILD")),
-            Some(medal(5)),
-            "缺 wild 退 standard"
+            None,
+            "缺 wild 不退 standard"
+        );
+        assert_eq!(
+            rank_for_format(Some(&only_std), Some("FT_STANDARD")),
+            Some(medal(5))
         );
         assert_eq!(rank_for_format(None, Some("FT_STANDARD")), None);
+    }
+
+    /// IR2-I-02：只有天梯标准 / 狂野局写段位；竞技场 / 休闲 / 乱斗 / 好友 / 练习与幻变 / 经典天梯
+    /// 既不叠当前帧的天梯徽章，也不进补录队列（旧实现一律按 `Ladder` 写「此刻的标准 / 狂野徽章」）。
+    #[test]
+    fn only_ranked_standard_or_wild_takes_a_rank() {
+        use hm_core::types::{RankDetail, RankMedal};
+        let medal = |stars: i64| RankMedal {
+            league: Some(5),
+            stars: Some(stars),
+            legend: None,
+            star_scale: Some(50),
+        };
+        let detail = RankDetail {
+            standard: Some(medal(46)),
+            wild: Some(medal(12)),
+        };
+        let with = |gt: &str, ft: Option<&str>| MatchRecord {
+            game_type: Some(gt.to_string()),
+            format_type: ft.map(str::to_string),
+            ..rec(1)
+        };
+        for (gt, ft) in [
+            ("GT_ARENA", Some("FT_WILD")),
+            ("GT_UNDERGROUND_ARENA", Some("FT_WILD")),
+            ("GT_CASUAL", Some("FT_STANDARD")),
+            ("GT_TAVERNBRAWL", Some("FT_WILD")),
+            ("GT_VS_FRIEND", Some("FT_STANDARD")),
+            ("GT_VS_AI", Some("FT_STANDARD")),
+            ("GT_RANKED", Some("FT_TWIST")),
+            ("GT_RANKED", Some("FT_CLASSIC")),
+            ("GT_RANKED", None),
+        ] {
+            let mut r = with(gt, ft);
+            assert!(
+                !enrich_match_from_sidecar(&mut r, Some(6000), Some(&detail)),
+                "{gt} / {ft:?} 不该叠段位"
+            );
+            assert!(r.rank.is_none(), "{gt} / {ft:?} 落库不得带段位");
+            assert!(r.bg_rating.is_none(), "{gt} / {ft:?} 也不写 MMR");
+            assert_eq!(
+                sidecar_enrich_kind_for(Some(gt), ft),
+                None,
+                "{gt} / {ft:?} 不进补录队列"
+            );
+            assert!(!ladder_rank_applies(Some(gt), ft));
+        }
+        let mut std_ranked = with("GT_RANKED", Some("FT_STANDARD"));
+        assert!(enrich_match_from_sidecar(
+            &mut std_ranked,
+            None,
+            Some(&detail)
+        ));
+        assert_eq!(std_ranked.rank, Some(medal(46)), "标准天梯取标准徽章");
+        let mut wild_ranked = with("GT_RANKED", Some("FT_WILD"));
+        assert!(enrich_match_from_sidecar(
+            &mut wild_ranked,
+            None,
+            Some(&detail)
+        ));
+        assert_eq!(wild_ranked.rank, Some(medal(12)), "狂野天梯取狂野徽章");
+        assert_eq!(
+            sidecar_enrich_kind_for(Some("GT_RANKED"), Some("FT_WILD")),
+            Some(SidecarEnrichKind::Ladder)
+        );
+        // 战棋照旧按单人 / Duo 补 MMR，与赛制无关
+        assert_eq!(
+            sidecar_enrich_kind_for(Some("GT_BATTLEGROUNDS"), Some("FT_WILD")),
+            Some(SidecarEnrichKind::Bg)
+        );
+        assert_eq!(
+            sidecar_enrich_kind_for(Some("GT_BATTLEGROUNDS_DUO"), None),
+            Some(SidecarEnrichKind::Bgduo)
+        );
     }
 
     /// 追赶重放只对补录窗口内的对局叠当前帧；实时局一律叠。

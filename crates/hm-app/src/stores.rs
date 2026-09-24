@@ -150,7 +150,7 @@ use hm_data::decklib::DeckLibrary;
 use hm_data::matches::pending::{
     classify_match_write_failure, counts_toward_attempts, enqueue_pending_sidecar_enrichment,
     partition_sidecar_enrichment, pending_match_key, rank_for_format, revive_parked_matches,
-    should_enqueue_sidecar_enrichment, sidecar_enrich_kind, stamp_sidecar_enrichment,
+    should_enqueue_sidecar_enrichment, sidecar_enrich_kind_for, stamp_sidecar_enrichment,
     FailedMatchReason, FailedMatchWrite, MatchDeliverOutcome, PendingContext, PendingMatchSpill,
     PendingMatchWrite, PendingSidecarEnrichment, SidecarEnrichKind, MAX_MATCH_WRITE_ATTEMPTS,
     MAX_PENDING_MATCH_WRITES, PENDING_MATCHES_FILE, SIDECAR_ENRICH_MAX_AGE_MS,
@@ -2015,8 +2015,15 @@ impl Stores {
     }
 
     /// 结束不足补录窗口且缺分数的对局登记进补录队列（TS `rememberPendingSidecarEnrichment`）。
+    ///
+    /// IR2-I-02：只有战棋（补 MMR）与天梯标准 / 狂野局（补段位）登记；竞技场 / 休闲 / 乱斗 /
+    /// 好友 / 幻变…没有可补的分数，不排队（旧实现一律按段位排队，5 分钟内补写此刻的天梯徽章）。
     fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
-        let kind = sidecar_enrich_kind(record.game_type.as_deref());
+        let Some(kind) =
+            sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref())
+        else {
+            return;
+        };
         if !should_enqueue_sidecar_enrichment(
             record.ts,
             now,
