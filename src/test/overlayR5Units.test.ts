@@ -245,3 +245,28 @@ test('IR-F-17：独立竞技场窗的列表复用舞台的五档原因（不再�
     assert.equal(note.textContent, zh['arena.offerNeedCloud']);
   });
 });
+
+test('IR-F-14：竞技场「推荐」胶囊只在一处定义，高度随 vh 字号走（不再钉 18px，4K 下字高溢出底色）', () => {
+  const comp = read('src/renderer/styles/components-overlay.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const ovl = read('src/renderer/styles/overlay.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const heads = (css: string): number =>
+    [...css.matchAll(/(^|[},]\s*)\.arena-draft-card-badge\s*[,{]/g)].length;
+  assert.equal(
+    heads(comp),
+    0,
+    'components-overlay.css 仍有一份 .arena-draft-card-badge（与 overlay.css 冲突）',
+  );
+  assert.equal(heads(ovl), 1, 'overlay.css 应恰有一条 .arena-draft-card-badge 主规则');
+  const badge = ruleBody(ovl, '.arena-draft-card-badge {');
+  assert.doesNotMatch(badge, /(^|;)\s*height:/, '胶囊仍钉死高度（px 高度压不住 vh 字号）');
+  assert.match(badge, /font-size: calc\(1\.05vh \* var\(--arena-draft-font-scale, 1\)\);/);
+  assert.match(badge, /padding: 0\.15vh 0\.7vh;/, '胶囊内距要随 vh 走');
+  // 置格顶中央（§6.12「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
+  assert.match(badge, /position: absolute;/);
+  assert.match(badge, /top: -0\.8vh;/);
+  // overlay.css 头注释不再说骨架在 tokens.css（实际在 components-overlay.css）
+  assert.doesNotMatch(
+    read('src/renderer/styles/overlay.css'),
+    /骨架（宽高、玻璃底[^）]*）\s*\n\s*全在 tokens\.css/,
+  );
+});

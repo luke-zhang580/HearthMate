@@ -569,26 +569,12 @@ test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、
 /* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
 /**
- * 悬浮层舞台与 HUD 区的几条死选择器 / 冲突组与 WP-1J（悬浮层 UI：D1-13 舞台低样本出口、D2-04 HUD 胶囊）
- * 同批改动，本包不动，登记在这里交接；修掉后必须从表里删（表里的项一旦有了来源 / 不再冲突，本测试即红）。
+ * 悬浮层舞台与 HUD 区的死选择器 / 冲突组交接表：2026-09-24 IR-F-14（r5-overlay）已清零——
+ * 死选择器（.hud-pill.sp / .arena-draft-cards / .arena-draft-stats / .nm / .l）删除，
+ * 8 组同名选择器的重叠属性各留一份。表保留为空：再有交接项登记进来，修掉后照旧必须删。
  */
-const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set([
-  'sp',
-  'arena-draft-cards',
-  'arena-draft-stats',
-  'nm',
-  'l',
-]);
-const PENDING_DUP_OVERLAY: ReadonlySet<string> = new Set([
-  '.panel-title',
-  '.hud-pill',
-  '.hud-pill.hp[data-hp-low]',
-  '.hud-pill.hp.low',
-  '.arena-draft-stage',
-  '.arena-draft-card-widget',
-  '.arena-draft-stat',
-  '.arena-draft-card-badge',
-]);
+const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set<string>();
+const PENDING_DUP_OVERLAY: ReadonlySet<string> = new Set<string>();
 
 /** 渲染层能产出的 class 名：HTML 属性值、TS 字符串 / 模板静态段（含动态前后缀）、Rust 输出的 HTML */
 async function classProducers(): Promise<{
