@@ -1426,9 +1426,12 @@ tr.match-detail-row td {
   bottom: 14px;
 }
 
+/* 表头（#counter-modes）与五个 tone 小节的行（.counter-tone-rows）分属不同的 grid 容器，
+   `auto` 列不共享轨道宽：表头两列按「我 / 对手」字宽排在最右，行里两列按 88px 下拉排——「我 / 对手」
+   两个字都落在右列上方，左列没有表头（IR2-E-07）。两处都定成与下拉同宽的 88px，表头文字在列内居中 */
 .counter-modes {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) 88px 88px;
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 10px;
@@ -1436,9 +1439,14 @@ tr.match-detail-row td {
 }
 
 .counter-modes .cm-head,
-.counter-modes .cm-label {
+.counter-modes .cm-label,
+.counter-modes > span {
   color: var(--hm-text-2);
   font: 400 13px/18px var(--hm-font);
+}
+
+.counter-modes > span:not(.cm-head) {
+  text-align: center;
 }
 
 .counter-modes .cm-row {
@@ -2240,10 +2248,11 @@ tr.match-detail-row td {
   background-repeat: no-repeat;
 }
 
-/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格（行由 settingsCounters.ts 分进来） */
+/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格（行由 settingsCounters.ts 分进来）；
+   两个下拉列必须与表头同为定宽 88px，写 auto 就各算各的（IR2-E-07） */
 .counter-tone-rows {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) 88px 88px;
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 8px;

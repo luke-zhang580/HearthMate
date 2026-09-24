@@ -181,7 +181,7 @@ test('专用控件：分段带 role=radiogroup、密钥带眼睛、热键只读�
   });
 });
 
-test('夹带节点跟着行一起生成：模块组两条小标题、悬浮层组的说明、主播组三条提示', async () => {
+test('夹带节点跟着行一起生成：模块组两条小标题 + 卡组面板说明、奥秘助手说明挂在开关行上、主播组三条提示', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const { fillAllSettingRows } = await loadRows();
     fillAllSettingRows();
@@ -197,9 +197,22 @@ test('夹带节点跟着行一起生成：模块组两条小标题、悬浮层�
       rowOf(doc, 'set-show-secrets'),
     );
 
-    const note = doc.querySelector('[data-setting-rows="overlay"] p.note.info') as HTMLElement;
-    assert.ok(note, '「已挪到外观」那条说明丢了');
-    assert.equal(rowOf(doc, 'set-overlay').nextElementSibling, note);
+    // IR2-E-20：常驻的一次性迁移提示「不透明度 / 缩放 / 字号已移到外观组」已删；
+    // 奥秘助手说明挂在「显示奥秘助手」行上，「点卡牌看大图」挪到「卡组面板」小标题下
+    assert.equal(doc.querySelector('[data-setting-rows="overlay"] p.note'), null);
+    assert.equal(
+      rowOf(doc, 'set-show-secrets').querySelector('.hnt')?.getAttribute('data-i18n'),
+      'settings.hint4',
+    );
+    const deckTip = (titles[0] as unknown as HTMLElement).nextElementSibling as HTMLElement | null;
+    assert.equal(deckTip?.getAttribute('data-i18n'), 'settings.hint3');
+    assert.equal(doc.querySelectorAll('[data-i18n="settings.hint3"]').length, 1);
+    assert.equal(doc.querySelectorAll('[data-i18n="settings.hint4"]').length, 1);
+    assert.equal(
+      rowOf(doc, 'set-skin-bg-blur').querySelector('.hnt'),
+      null,
+      '「模糊仅作用于底图」应已删',
+    );
 
     const hints = [...doc.querySelectorAll('[data-setting-rows="streamer"] p.hnt.hint')];
     assert.deepEqual(
