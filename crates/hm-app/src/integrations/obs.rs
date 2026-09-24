@@ -1895,7 +1895,10 @@ mod tests {
             name == "StopRecord" || name == FAKE_CONNECTED
         })
         .await;
-        assert_eq!(early, None, "对局中改设置不得停录、不得立刻换连接");
+        assert!(
+            early.is_none(),
+            "对局中改设置不得停录、不得立刻换连接：{early:?}"
+        );
         assert!(obs.recording.load(Ordering::SeqCst), "这一局还在录");
         assert!(integration.status().connected, "旧连接照常工作");
 
