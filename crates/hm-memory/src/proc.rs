@@ -42,8 +42,9 @@ pub enum FindOutcome {
     Attached(Box<Attached>),
     /// 进程在但 mono 尚未加载（v1：pid 有值、attached=false）
     ProcessOnly(u32),
-    /// 进程在，但每个候选都 `OpenProcess` 被拒（ERROR_ACCESS_DENIED）：炉石 / 战网以管理员运行、
-    /// 或安全软件拦了 `PROCESS_VM_READ`（F2-10：此前与「未加载 mono」混成一种）
+    /// 进程在，但每个候选都读不了：`OpenProcess` 被拒（ERROR_ACCESS_DENIED，炉石 / 战网以管理员运行、
+    /// 或安全软件拦了 `PROCESS_VM_READ`），或打开成功却被剥掉了 `VM_READ`、模块枚举被拒（IR-D-27）
+    /// （F2-10：此前与「未加载 mono」混成一种）
     Denied(u32),
     NotRunning,
 }
@@ -63,19 +64,56 @@ pub enum CandidateProbe {
 
 /// 候选进程都没附着上时该报哪一种（跨平台纯函数，便于在非 Windows 上测）：
 /// 没有一个「打开了、只是还没就绪」、且至少一个被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
+///
+/// 句柄被剥权（[`CandidateProbe::RightsStripped`]）与 `OpenProcess` 被拒同样算「被拒」（IR-D-27）：
+/// 打开是成功了，可拿到的句柄读不了内存，对用户来说是同一件事、同一句提示。
 #[must_use]
 pub fn unattached_outcome(first_pid: u32, probes: &[(u32, CandidateProbe)]) -> FindOutcome {
-    let opened_any = probes
-        .iter()
-        .any(|(_, p)| matches!(p, CandidateProbe::NotReady | CandidateProbe::RightsStripped));
+    let opened_any = probes.iter().any(|(_, p)| *p == CandidateProbe::NotReady);
     let denied_pid = probes
         .iter()
-        .find(|(_, p)| *p == CandidateProbe::OpenDenied)
+        .find(|(_, p)| {
+            matches!(
+                p,
+                CandidateProbe::OpenDenied | CandidateProbe::RightsStripped
+            )
+        })
         .map(|(pid, _)| *pid);
     match denied_pid {
         Some(pid) if !opened_any => FindOutcome::Denied(pid),
         _ => FindOutcome::ProcessOnly(first_pid),
     }
+}
+
+/// 模块枚举（`EnumProcessModulesEx`）失败的分类（IR-D-27）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleEnumError {
+    /// ERROR_ACCESS_DENIED：句柄没有 `VM_READ`（安全软件剥权）
+    AccessDenied,
+    /// 其它失败（进程刚起、模块表还没建好时的 ERROR_PARTIAL_COPY 等）：按「还没就绪」处理
+    Failed,
+}
+
+/// Win32 `ERROR_ACCESS_DENIED`（winerror.h）；放在平台无关层，分类函数在 host 上也能测。
+const WIN32_ERROR_ACCESS_DENIED: u32 = 5;
+
+/// `EnumProcessModulesEx` 失败后 `GetLastError()` → 分类。
+#[must_use]
+pub fn classify_module_enum_error(last_error: u32) -> ModuleEnumError {
+    if last_error == WIN32_ERROR_ACCESS_DENIED {
+        ModuleEnumError::AccessDenied
+    } else {
+        ModuleEnumError::Failed
+    }
+}
+
+/// 进程已经活了多少秒：`created_ms` / `now_ms` 都是 epoch 毫秒；时钟倒拨时按 0。
+///
+/// 附着前的「活满 8 s」判定在带 `QUERY_INFORMATION` 的句柄上读不到进程时间时（剥权），
+/// 退回用只要 `QUERY_LIMITED_INFORMATION` 的 [`process_created_ms`] 算（IR-D-27）。
+#[must_use]
+pub fn age_sec_since(created_ms: i64, now_ms: i64) -> u64 {
+    u64::try_from(now_ms.saturating_sub(created_ms)).unwrap_or(0) / 1000
 }
 
 #[cfg(windows)]
@@ -129,8 +167,17 @@ mod imp {
             unsafe { GetExitCodeProcess(self.handle, &mut code) != 0 && code == STILL_ACTIVE }
         }
 
-        /// 枚举模块，找指定名字的那个。
+        /// 枚举模块，找指定名字的那个（枚举失败与没找到都是 `None`）。
         pub fn find_module(&self, want: &str) -> Option<ModuleInfo> {
+            self.find_module_checked(want).ok().flatten()
+        }
+
+        /// 同 [`ProcMem::find_module`]，但把枚举失败按原因分开（IR-D-27）：剥权类安全软件让
+        /// `OpenProcess` 成功、句柄却没有 `VM_READ`，`EnumProcessModulesEx` 以 ERROR_ACCESS_DENIED 失败。
+        pub fn find_module_checked(
+            &self,
+            want: &str,
+        ) -> Result<Option<ModuleInfo>, ModuleEnumError> {
             let mut mods: Vec<HANDLE> = vec![std::ptr::null_mut(); 1024];
             let mut needed: u32 = 0;
             let cb = (mods.len() * std::mem::size_of::<HANDLE>()) as u32;
@@ -147,7 +194,9 @@ mod imp {
                 )
             };
             if listed == 0 {
-                return None;
+                // SAFETY: GetLastError 无参数、只读本线程的错误码；紧跟在失败的 EnumProcessModulesEx 之后调用。
+                let code = unsafe { GetLastError() };
+                return Err(classify_module_enum_error(code));
             }
             let count = (needed as usize / std::mem::size_of::<HANDLE>()).min(mods.len());
             for &m in mods.iter().take(count) {
@@ -187,13 +236,13 @@ mod imp {
                 if got == 0 {
                     continue;
                 }
-                return Some(ModuleInfo {
+                return Ok(Some(ModuleInfo {
                     base: mi.lpBaseOfDll as u64,
                     size: mi.SizeOfImage as i64,
                     path,
-                });
+                }));
             }
-            None
+            Ok(None)
         }
     }
 
@@ -371,8 +420,20 @@ mod imp {
                 ));
                 continue;
             };
-            // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）
-            if process_age_sec(&mem).unwrap_or(0) < MIN_PROCESS_AGE_SEC {
+            // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）。
+            // 剥权句柄读不到进程时间时退回只要 QUERY_LIMITED 的创建时间（IR-D-27），
+            // 否则永远卡在「还年轻」、走不到下面的模块枚举，也就判不出被剥权
+            let age = process_age_sec(&mem).or_else(|| {
+                let created = process_created_ms(pid)?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?;
+                Some(super::age_sec_since(
+                    created,
+                    i64::try_from(now.as_millis()).unwrap_or(i64::MAX),
+                ))
+            });
+            if age.unwrap_or(0) < MIN_PROCESS_AGE_SEC {
                 probes.push((pid, CandidateProbe::NotReady));
                 continue;
             }
@@ -380,9 +441,17 @@ mod imp {
                 probes.push((pid, CandidateProbe::NotReady));
                 continue;
             }
-            let Some(mono) = mem.find_module(MONO_DLL) else {
-                probes.push((pid, CandidateProbe::NotReady));
-                continue;
+            let mono = match mem.find_module_checked(MONO_DLL) {
+                Ok(Some(m)) => m,
+                // 句柄被剥掉 VM_READ：与 OpenProcess 被拒同一句提示（IR-D-27）
+                Err(ModuleEnumError::AccessDenied) => {
+                    probes.push((pid, CandidateProbe::RightsStripped));
+                    continue;
+                }
+                Ok(None) | Err(ModuleEnumError::Failed) => {
+                    probes.push((pid, CandidateProbe::NotReady));
+                    continue;
+                }
             };
             let unity_version = mem
                 .find_module(UNITY_DLL)
@@ -571,6 +640,19 @@ mod tests {
             unattached_outcome(7, &[(7, NotReady), (9, RightsStripped)]),
             FindOutcome::ProcessOnly(7)
         ));
+    }
+
+    /// IR-D-27：模块枚举失败按 `GetLastError()` 分类——只有 ERROR_ACCESS_DENIED 算剥权；
+    /// 进程刚起时的 ERROR_PARTIAL_COPY（299）等仍按「还没就绪」。
+    #[test]
+    fn module_enum_errors_are_classified_by_last_error() {
+        assert_eq!(classify_module_enum_error(5), ModuleEnumError::AccessDenied);
+        assert_eq!(classify_module_enum_error(299), ModuleEnumError::Failed);
+        assert_eq!(classify_module_enum_error(0), ModuleEnumError::Failed);
+        // 进程时间读不到时退回创建时间算年龄；时钟倒拨按 0
+        assert_eq!(age_sec_since(1_000, 10_999), 9);
+        assert_eq!(age_sec_since(10_000, 1_000), 0);
+        assert!(age_sec_since(0, 8_000) >= MIN_PROCESS_AGE_SEC);
     }
 
     #[test]
