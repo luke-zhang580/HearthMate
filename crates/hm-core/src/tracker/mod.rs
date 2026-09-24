@@ -1047,6 +1047,10 @@ impl Tracker {
                 return;
             }
         }
+        if current_player_id == 0 {
+            self.on_turn_without_current_player(turn);
+            return;
+        }
         let was_my_turn = self.cs.game.my_turn;
         let prev_turn = self.cs.game.turn;
         let turn_advanced = prev_turn > 0 && turn != prev_turn;
@@ -1108,6 +1112,22 @@ impl Tracker {
             self.cs.current_player_at_turn = current_player_id;
         }
         // 战棋：阶段按 GameEntity TURN 奇偶切换（B3-03），开战 / 收战与血线采样都在战棋包里
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
+        }
+    }
+
+    /// 「当前玩家 = 0」的回合事件（IR2-I2-01）。
+    ///
+    /// 重连快照重放时解析器已 reset（`current_player_id = 0`），先按 GameEntity 块发出 `TURN`，
+    /// `CURRENT_PLAYER` 要等其后的 Player 块才到。这一条不是回合翻转：不判翻转、不触发「我方回合
+    /// 结束」奥秘排除、不滚回合计数器、不结算思考计时，只记回合号。与「非我方回合收到 0」时
+    /// [`Tracker::on_turn`] 的旧行为逐项等价——旧实现只在 `my_turn` 为真时把它误判成一次翻转。
+    fn on_turn_without_current_player(&mut self, turn: i64) {
+        if turn != self.cs.game.turn {
+            self.cs.current_player_at_turn = 0;
+        }
+        self.cs.game.turn = turn;
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.on_bg_turn(ctx));
         }

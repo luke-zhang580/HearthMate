@@ -1,0 +1,355 @@
+//! 重连快照重放的回归（IR2 第二轮审阅 I2 / I 组，r7-core）。
+//!
+//! 仓库里没有真实的「客户端内重连」Power.log（`fixtures/golden/power/reconnect*` 都是合成的，
+//! 见 `impl/r7/reports/r7-core.md` 的真机项）；这里按解析器的真实产出构造：重连的日志行走
+//! [`PowerLogParser`]，断言它发出的事件形态，再喂 [`Tracker`]。不经解析器、手写事件的旧用例
+//! （`constructed_fixes.rs` 的 CR-45）恰好漏掉了 `Turn{N, 0}` 这一条（IR2-I2-01）。
+//!
+//! 每条先按旧行为写成红测，再修到绿。
+
+use hm_core::cards_db::CardData;
+use hm_core::events::PowerEvent;
+use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::{MapCardsDb, SecretPoolRule};
+use hm_core::tracker::Tracker;
+
+/* ─────────────── 替身 ─────────────── */
+
+/// 「我方回合结束」会排除的奥秘（规则桩 [`TriggerRules`] 的产出）。
+const END_TURN_SECRET: &str = "S_END";
+
+/// 只有一条规则的桩：我方回合结束 → 排除 [`END_TURN_SECRET`]；其余同 `NoRules`。
+struct TriggerRules(hm_core::tracker::rules_api::NoRules);
+
+mod trigger_rules {
+    use super::{TriggerRules, END_TURN_SECRET};
+    use hm_core::cards_db::CardData;
+    use hm_core::tracker::rules_api::{
+        CounterTable, PlayerCounterTagKind, PoolKind, RulesProvider, SecretTrigger,
+        SecretTriggerCtx, SecretTriggerInfo,
+    };
+    use hm_core::types::OracleKind;
+
+    impl RulesProvider for TriggerRules {
+        fn oracle_base_id(&self, c: &str) -> String {
+            self.0.oracle_base_id(c)
+        }
+        fn oracle_of(&self, c: &str) -> Option<OracleKind> {
+            self.0.oracle_of(c)
+        }
+        fn held_oracle_cap(&self, c: &str) -> Option<usize> {
+            self.0.held_oracle_cap(c)
+        }
+        fn secrets_eliminated_by(&self, t: SecretTrigger, _c: &SecretTriggerCtx) -> Vec<String> {
+            if t == SecretTrigger::EndMyTurn {
+                vec![END_TURN_SECRET.to_string()]
+            } else {
+                Vec::new()
+            }
+        }
+        fn normalize_secret_id(&self, c: &str) -> String {
+            self.0.normalize_secret_id(c)
+        }
+        fn secret_ids_from_related_cards(&self, r: &[CardData]) -> Option<Vec<String>> {
+            self.0.secret_ids_from_related_cards(r)
+        }
+        fn secret_source_eliminations(&self, p: &[String], a: Option<&[String]>) -> Vec<String> {
+            self.0.secret_source_eliminations(p, a)
+        }
+        fn secret_trigger_info(&self, c: &str) -> SecretTriggerInfo {
+            self.0.secret_trigger_info(c)
+        }
+        fn player_counter_tag(&self, t: &str) -> Option<PlayerCounterTagKind> {
+            self.0.player_counter_tag(t)
+        }
+        fn counter_table_contains(&self, t: CounterTable, c: &str) -> bool {
+            self.0.counter_table_contains(t, c)
+        }
+        fn libram_reduction_on_play(&self, c: &str) -> Option<i64> {
+            self.0.libram_reduction_on_play(c)
+        }
+        fn libram_reduction_on_death(&self, c: &str) -> Option<i64> {
+            self.0.libram_reduction_on_death(c)
+        }
+        fn pool_kind_of(&self, c: &str, n: Option<&str>, t: Option<&str>) -> Option<PoolKind> {
+            self.0.pool_kind_of(c, n, t)
+        }
+    }
+}
+
+fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
+    CardData {
+        id: id.into(),
+        dbf_id,
+        name: format!("卡{id}"),
+        cost: 2,
+        card_type: Some(card_type.into()),
+        collectible: true,
+        ..CardData::default()
+    }
+}
+
+fn tracker(cards: Vec<CardData>) -> Tracker {
+    // 共用替身（C3-14）：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
+    let db = MapCardsDb {
+        class_lookup: true,
+        secrets_by_mechanic: SecretPoolRule::AllMechanic,
+        ..MapCardsDb::from_cards(cards)
+    };
+    Tracker::new(Box::new(db))
+        .with_now(Box::new(|| 1_789_819_200_000))
+        .with_rules(Box::new(TriggerRules(hm_core::tracker::rules_api::NoRules)))
+}
+
+fn zone(entity_id: i64, card_id: &str, controller: i64, from: &str, to: &str) -> PowerEvent {
+    PowerEvent::Zone {
+        entity_id,
+        card_id: card_id.into(),
+        controller,
+        from: from.into(),
+        to: to.into(),
+        during_mulligan: false,
+        being_played: false,
+        setup_phase: false,
+        premium: 0,
+        creator_card_id: None,
+        creator_dbf_id: None,
+        from_controller: None,
+        secret_triggered: None,
+        dormant: None,
+        deathrattle: None,
+        reborn: None,
+        card_type: None,
+        identity_changed: None,
+        synthesized_snapshot: None,
+        secret_triggered_in_play: None,
+        block_ctx: None,
+    }
+}
+
+/// 经 PLAY 块打出（`being_played`）。
+fn played(entity_id: i64, card_id: &str, controller: i64, to: &str) -> PowerEvent {
+    let mut ev = zone(entity_id, card_id, controller, "HAND", to);
+    if let PowerEvent::Zone { being_played, .. } = &mut ev {
+        *being_played = true;
+    }
+    ev
+}
+
+fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
+    t.feed_power_events(evs, false, true);
+}
+
+fn game_start(reconnect: Option<bool>) -> PowerEvent {
+    PowerEvent::GameStart {
+        synthesized: None,
+        reconnect,
+        log_time: None,
+    }
+}
+
+fn local_player() -> PowerEvent {
+    PowerEvent::LocalPlayer {
+        player_id: 1,
+        name: Some("Me#1".into()),
+    }
+}
+
+fn turn(turn: i64, current_player_id: i64) -> PowerEvent {
+    PowerEvent::Turn {
+        turn,
+        current_player_id,
+    }
+}
+
+/// 构筑局进行到第 7 回合、轮到我方（本地 = 1、对手 = 2）：对手 1 个未知奥秘（实体 50）在场，
+/// 我方本回合已打出 1 张法术（实体 12），元素连击 2 且本回合打过元素。
+fn my_turn_mid_game() -> Tracker {
+    let mut t = tracker(vec![card("FB", 13, "SPELL")]);
+    feed(
+        &mut t,
+        &[
+            game_start(None),
+            local_player(),
+            turn(7, 1),
+            zone(50, "", 2, "HAND", "SECRET"),
+            zone(12, "FB", 1, "DECK", "HAND"),
+            played(12, "FB", 1, "PLAY"),
+        ],
+    );
+    t.cs.my_elemental_streak = 2;
+    t.cs.my_elementals_this_turn = 1;
+    assert!(t.cs.game.my_turn, "前置：轮到我方");
+    assert_eq!(t.cs.my_cards_played_this_turn, 1, "前置：本回合打过 1 张");
+    assert!(
+        t.cs.active_secrets
+            .get(&50)
+            .is_some_and(|s| !s.contains(END_TURN_SECRET)),
+        "前置：对手奥秘在场、尚未按「我方回合结束」排除"
+    );
+    t
+}
+
+/* ─────────────── 日志行工具 ─────────────── */
+
+const P: &str = "D 10:00:00.0000000 GameState.DebugPrintPower() - ";
+
+fn pw(s: &str) -> String {
+    format!("{P}{s}")
+}
+
+/// 一批行过一个新解析器（批尾 `end_batch_into`，与宿主同口径）。
+fn parse(lines: &[String]) -> Vec<PowerEvent> {
+    let mut parser = PowerLogParser::new();
+    let mut out = Vec::new();
+    for l in lines {
+        parser.handle_line_into(l, &mut out);
+    }
+    parser.end_batch_into(&mut out);
+    out
+}
+
+/// 重连快照的头部：`CREATE_GAME` + GameEntity（当前回合 / STEP）+ 两个 Player（当前玩家标在
+/// Player 块里），与真实日志同序——`TURN` 在 GameEntity 块、`CURRENT_PLAYER` 在其后的 Player 块。
+fn reconnect_head(turn_no: i64, current_player: i64) -> Vec<String> {
+    let cp = |pid: i64| if pid == current_player { 1 } else { 0 };
+    vec![
+        pw("CREATE_GAME"),
+        pw("    GameEntity EntityID=1"),
+        pw(&format!("        tag=TURN value={turn_no}")),
+        pw("        tag=STEP value=MAIN_ACTION"),
+        pw("    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=1]"),
+        pw("        tag=CONTROLLER value=1"),
+        pw(&format!("        tag=CURRENT_PLAYER value={}", cp(1))),
+        pw("    Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=2]"),
+        pw("        tag=CONTROLLER value=2"),
+        pw(&format!("        tag=CURRENT_PLAYER value={}", cp(2))),
+    ]
+}
+
+/// 快照里的一个实体（`FULL_ENTITY - Creating`）。
+fn snapshot_entity(
+    id: i64,
+    card_id: &str,
+    zone: &str,
+    controller: i64,
+    card_type: &str,
+) -> Vec<String> {
+    vec![
+        pw(&format!("FULL_ENTITY - Creating ID={id} CardID={card_id}")),
+        pw(&format!("    tag=ZONE value={zone}")),
+        pw(&format!("    tag=CONTROLLER value={controller}")),
+        pw(&format!("    tag=CARDTYPE value={card_type}")),
+    ]
+}
+
+/// 快照之后的第一行常规日志：收尾最后一个定义块。
+fn after_snapshot() -> String {
+    pw("TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION")
+}
+
+fn turns_of(evs: &[PowerEvent]) -> Vec<(i64, i64)> {
+    evs.iter()
+        .filter_map(|e| match e {
+            PowerEvent::Turn {
+                turn,
+                current_player_id,
+            } => Some((*turn, *current_player_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/* ─────────────── IR2-I2-01：重放的 Turn{N, 0} 不是回合翻转 ─────────────── */
+
+/// IR2-I2-01：我方回合里收到「当前玩家 = 0」的回合事件——不判翻转、不触发「我方回合结束」
+/// 奥秘排除、不滚本回合 / 元素连击计数器。
+#[test]
+fn ir2_i2_01_turn_without_current_player_is_not_a_flip() {
+    let mut t = my_turn_mid_game();
+    feed(&mut t, &[turn(7, 0)]);
+    assert!(t.cs.game.my_turn, "仍是我方回合");
+    assert_eq!(t.cs.game.turn, 7);
+    assert!(
+        !t.cs.active_secrets[&50].contains(END_TURN_SECRET),
+        "没有回合结束，不得排除「我方回合结束」类奥秘"
+    );
+    assert_eq!(t.cs.my_cards_played_this_turn, 1, "本回合出牌数不归零");
+    assert_eq!(t.cs.my_elemental_streak, 2, "元素连击不提前滚动");
+    assert_eq!(t.cs.my_elementals_this_turn, 1);
+}
+
+/// IR2-I2-01：客户端内重连（断线时是我方回合），重连日志过真实解析器：先 `Turn{7, 0}`
+/// （GameEntity 块的 TURN）再 `Turn{7, 1}`（Player 块的 CURRENT_PLAYER）。追踪器不得当成
+/// 两次回合翻转。
+#[test]
+fn ir2_i2_01_in_client_reconnect_on_my_turn_is_not_an_end_of_turn() {
+    let mut t = my_turn_mid_game();
+    let mut lines = reconnect_head(7, 1);
+    lines.extend(snapshot_entity(50, "", "SECRET", 2, "SPELL"));
+    lines.push(after_snapshot());
+    let evs = parse(&lines);
+    assert!(
+        matches!(
+            evs.first(),
+            Some(PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            })
+        ),
+        "头部 STEP=MAIN_ACTION：按重连发出：{evs:?}"
+    );
+    assert_eq!(
+        turns_of(&evs),
+        vec![(7, 0), (7, 1)],
+        "解析器真实产出：GameEntity 的 TURN 先于 Player 块的 CURRENT_PLAYER"
+    );
+    feed(&mut t, &evs);
+    assert!(t.cs.game.in_game, "客户端内重连不清场");
+    assert!(t.cs.game.my_turn, "重连后仍是我方回合");
+    assert!(
+        t.cs.active_secrets
+            .get(&50)
+            .is_some_and(|s| !s.contains(END_TURN_SECRET)),
+        "重放不得凭空触发「我方回合结束」排除：{:?}",
+        t.cs.active_secrets
+    );
+    assert_eq!(
+        t.cs.my_cards_played_this_turn, 1,
+        "本回合出牌数重连前后不变"
+    );
+    assert_eq!(t.cs.my_elemental_streak, 2, "元素连击重连前后不变");
+}
+
+/// IR2-I2-01 ③：「断线先回主界面再重连」——快照恢复的对手元素连击与延系「上回合」不得被
+/// 重放里的 `Turn{N, 我}` 当成「对手回合结束」滚掉（清场后的 `my_turn = false` 曾让它判成翻转）。
+#[test]
+fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
+    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(&mut t, &[game_start(None), local_player(), turn(3, 1)]);
+    t.cs.opp_elemental_streak = 2;
+    t.cs.opp_kindred.races_last_turn.insert("BEAST".into());
+
+    // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
+    t.on_scene(Some("HUB".into()));
+    assert!(!t.cs.game.in_game, "前置：离场即清场");
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            local_player(),
+            turn(3, 0),
+            turn(3, 1),
+        ],
+    );
+    assert!(t.cs.game.in_game);
+    assert!(t.cs.game.my_turn, "断线时轮到我方，重连后仍是");
+    assert_eq!(t.cs.opp_elemental_streak, 2, "对手元素连击不被滚掉");
+    assert!(
+        t.cs.opp_kindred.races_last_turn.contains("BEAST"),
+        "对手延系「上回合」不被清空：{:?}",
+        t.cs.opp_kindred
+    );
+}

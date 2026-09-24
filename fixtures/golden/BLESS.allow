@@ -12,19 +12,13 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR-H2-04（战棋拆出总胜负）
+# 本轮：IR2-I2-01（重连快照重放的 Turn{N, 0} 不再判成回合翻转）
 #
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）。
-# 用户拍板：战绩汇总的顶层胜负 / 场次 / 月份 / 先后手 / 连胜只算非战棋局，战棋只进 bg / bgDuo。
-# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，result LOST、bgPlace 2、2026-01）退出
-# 顶层与月份桶：summary / summary_with_archive 的 l 3→2、total 5→4，months.2026-01 的 l 3→2、total 5→4；
-# w（2）、streak（最新构筑局仍是 LOST ×1）、byCoin（本就为空）、firstTs / lastTs（仍覆盖全部记录）、
-# facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。逐条：
-matches changed:summary.l
-matches changed:summary.total
-matches changed:summary.months.2026-01.l
-matches changed:summary.months.2026-01.total
-matches changed:summary_with_archive.l
-matches changed:summary_with_archive.total
-matches changed:summary_with_archive.months.2026-01.l
-matches changed:summary_with_archive.months.2026-01.total
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test tracker_vm` 通过即可）。
+# 唯一受影响的 case 是 reconnectSnapshot-6fa2cbf50ea9（客户端内重连、断线时是我方第 5 回合）：
+# 重连头部 GameEntity 的 TURN 先于 CURRENT_PLAYER 到达，解析器发 Turn{5, 0}，旧追踪器把它当成
+# 「我方回合结束」——my_turn 置假、本回合抽牌 / 阵亡计数清零。修后仍是我方回合，断线前本回合
+# 抽的 1 张（A1）与阵亡的 1 个（A1）照旧计在「本回合」。逐条：
+changed:game.myTurn
+changed:counters.myCardsDrawnThisTurn
+changed:counters.myMinionsDiedThisTurn

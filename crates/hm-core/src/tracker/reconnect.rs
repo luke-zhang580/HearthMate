@@ -61,6 +61,10 @@ pub struct ReconnectSnapshot {
     pub game_start_log_ts: Option<i64>,
     /// 断线前这一局的开局墙钟（`GameVM.matchStartedAt` 的兜底）。
     pub game_start_wall: i64,
+    /// 断线时是否轮到我方（`cs.game.my_turn`，IR2-I2-01）。`game` 整体由全量实体快照重建，唯独
+    /// 这一位不能：快照重放的 `CURRENT_PLAYER` 只会把「当前玩家」再报一遍，清场后的 `my_turn = false`
+    /// 会把它当成一次回合翻转，把刚恢复的对手元素连击 / 延系「上回合」滚掉。
+    pub my_turn: bool,
 }
 
 /// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
@@ -388,6 +392,7 @@ pub fn capture_reconnect_snapshot(
         match_source_key: None,
         game_start_log_ts: None,
         game_start_wall: 0,
+        my_turn: cs.game.my_turn,
     }
 }
 
@@ -424,6 +429,9 @@ pub fn restore_reconnect_snapshot(
     cs.mulligan_capture = snapshot.oracle.mulligan_capture.clone();
     cs.mulligan_capture.freeze();
     cs.reconnect_held_replay = snapshot.held_in_hand.clone();
+    // 调用方已先 `cs.game = empty_game(true)`：只回填回合归属（IR2-I2-01），回合号等其余字段由
+    // 快照重放的 TURN / CURRENT_PLAYER 重建
+    cs.game.my_turn = snapshot.my_turn;
     restore_reconnect_history(cs, &snapshot.history);
     deck_restore
 }
@@ -509,6 +517,7 @@ mod tests {
             reconnect_held_replay: _, reconnect_opp_hand_replay: _,
             reconnect_my_hand_gained_replay: _, opp_dbf_by_card_id: _,
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
+            // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01）
             my_player_id: _, entity_pos: _, my_hand: _, heroes: _, counts: _, game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, active_secrets: _, secret_creators: _,
             opp_known_secrets: _, my_secret_cards: _, minions_in_play: _,
