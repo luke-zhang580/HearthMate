@@ -2092,18 +2092,25 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
 ///
 /// 并发的两次 load 由调用方串行（hm-app 的 `cards_load_gate`）；本函数不自带互斥，
 /// 以免读者被加载者挡住。
+///
+/// 返回卡表有没有换（装了新索引）：`false` 时工作库的卡表原样，调用方不必换只读快照、不必重推
+/// 引擎（IR-C-09：追版本刷新每 30 min 一轮，旧实现每轮都换快照，引擎池缓存全作废）。
 pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     db: &A,
     http: &dyn HttpClient,
     locale: &str,
     force_download: bool,
     mut progress: impl FnMut(u64, Option<u64>),
-) {
+) -> bool {
     let plan = db.with_db(|d| d.begin_load(locale));
 
-    // IR-C-09：已按这个语言装好、线上 build 也还是当前这个——不重读缓存、不重建索引、不换快照。
-    // B2-09 的追版本刷新每 30 min 一轮：HSJSON 没为某个客户端热修 build 单独发布时，旧实现每轮都
-    // 整份重读约 10 MB 缓存、重建索引、换只读快照、重推引擎（池缓存全作废）。探测失败照旧走下面。
+    // IR-C-09：已按这个语言装好（Ready）时先探 build，不重读缓存、不重建索引：
+    // - 线上与当前相同 / 更旧（镜像落后）/ 探测失败（离线）→ 只记 `latest_build` 返回——内存里的
+    //   已是此刻能拿到的最好一份；线上不比当前新时上次的失败原因也作废；
+    // - 线上更新 → 跳过读盘，直接下载（失败 / 被 B4-19 拒收时保留旧库，同样不重建索引）。
+    // B2-09 的追版本刷新每 30 min 一轮：HSJSON 没为某个客户端热修 build 单独发布、或暂时连不上时，
+    // 旧实现每轮都整份重读约 10 MB 缓存、重建索引、换只读快照、重推引擎（池缓存全作废）。
+    let mut skip_local = force_download;
     if !force_download {
         let loaded_build = db.with_db(|d| {
             (d.status == CardsDbStatus::Ready
@@ -2113,18 +2120,28 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             .flatten()
         });
         if let Some(build) = loaded_build {
-            if plan.fetch_latest_build(http) == Some(build) {
-                db.with_db(|d| d.latest_build = Some(build));
-                return;
+            let latest = plan.fetch_latest_build(http);
+            match latest {
+                Some(latest) if latest > build => {
+                    db.with_db(|d| d.latest_build = Some(latest));
+                    skip_local = true;
+                }
+                Some(latest) => {
+                    db.with_db(|d| {
+                        d.latest_build = Some(latest);
+                        d.error = None;
+                    });
+                    return false;
+                }
+                None => {
+                    db.with_db(|d| d.latest_build = None);
+                    return false;
+                }
             }
         }
     }
 
-    let local = if force_download {
-        None
-    } else {
-        plan.read_local()
-    };
+    let local = if skip_local { None } else { plan.read_local() };
     if let Some(local) = local {
         let bundled_cards = (local.source == CardsDbSource::Bundled).then(|| local.cards.clone());
         let index = CardIndex::build(local.cards);
@@ -2159,7 +2176,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 let result = plan.persist(&cards, local.build);
                 db.with_db(|d| d.note_persist(result));
             }
-            return;
+            return true;
         }
     }
 
@@ -2203,6 +2220,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 d.note_persist(result);
                 d.mark_changed();
             });
+            true
         }
         Err(e) => {
             let kept = db.with_db(|d| {
@@ -2215,8 +2233,10 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 }
                 kept
             });
+            // 旧卡表原样留着（下载失败 / 被 B4-19 拒收）：卡表没换。读盘的那一段（skip_local 为假时）
+            // 已经在上面装过本地索引，那种情况返回 true
             if kept {
-                return;
+                return !skip_local;
             }
             let fallback = read_cards_cache_file(&plan.cache).map(CardIndex::build);
             let build = fallback
@@ -2235,6 +2255,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 }
                 d.mark_changed();
             });
+            true
         }
     }
 }

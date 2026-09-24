@@ -1376,15 +1376,16 @@ impl Stores {
         f(&mut self.cards_write())
     }
 
-    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。
+    /// （重新）加载卡库（本地缓存 → 随包快照 → 网络）。返回卡表有没有换（IR-C-09：`false` 时
+    /// 调用方不必换只读快照、不必重推引擎，见 [`hm_data::cards::db::load_cards_phased`]）。
     ///
     /// AR-02：分段执行（[`hm_data::cards::db::load_cards_phased`]），出网与读盘都不持写锁——
     /// 下载期间广播、`get-state`、组卡器搜索照常读，且能读到 `downloading`。
-    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) {
+    pub fn load_cards(&self, http: &dyn HttpClient, locale: &str, force_download: bool) -> bool {
         let _gate = lock_or_recover(&self.cards_load_gate);
         let locale = self.target_cards_locale(locale);
         // 进度回调写原子量（C2-06）：`cards_db_vm` 在 downloading 期间透出，flush 循环定时广播
-        hm_data::cards::db::load_cards_phased(
+        let replaced = hm_data::cards::db::load_cards_phased(
             self.cards.as_ref(),
             http,
             locale,
@@ -1392,6 +1393,7 @@ impl Stores {
             |received, total| self.note_cards_progress(Some((received, total))),
         );
         self.note_cards_progress(None);
+        replaced
     }
 
     /// 设置语言变了（切语言）：记下卡库目标语言（IR-C-08）。**在发起重载之前调**——
@@ -1474,7 +1476,7 @@ impl Stores {
     ///
     /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
-        self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
+        let _ = self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
     }
 
@@ -2776,6 +2778,11 @@ impl Stores {
         use hm_data::cards::db::{CardsDbSource, CardsDbStatus};
         // 卡库落后于游戏（B2-09）：自己要取卡库读锁，放在下面那次取锁之前（不重入）
         let game_build = self.cards_behind_game();
+        // 下一次自动追版本（IR-E-13）：只在为这个游戏 build 试过之后给出（节流 30 min）
+        let catchup_next_at = game_build.and_then(|game| {
+            (self.cards_catchup_build.load(Ordering::Relaxed) == game)
+                .then(|| self.cards_catchup_at.load(Ordering::Relaxed) + CARDS_CATCHUP_INTERVAL_MS)
+        });
         self.with_cards(|db| hm_core::types::CardsDbVM {
             status: match db.status {
                 CardsDbStatus::Idle => St::Idle,
@@ -2813,6 +2820,8 @@ impl Stores {
             }),
             build: db.build,
             game_build,
+            latest_build: db.latest_build,
+            catchup_next_at,
         })
     }
 
@@ -4536,15 +4545,21 @@ pub fn ensure_cards_current(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let stores_bg = Arc::clone(&stores);
         let loc = locale.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        let replaced = tauri::async_runtime::spawn_blocking(move || {
             let http = stores_bg.http();
-            stores_bg.load_cards(http.as_ref(), &loc, false);
+            stores_bg.load_cards(http.as_ref(), &loc, false)
         })
-        .await;
+        .await
+        // 任务 panic：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
+        .unwrap_or(true);
         stores.cards_loading.store(false, Ordering::Release);
-        push_cards_snapshot(&handle, &locale);
-        // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
-        stores.retry_pending_arena_decks();
+        // IR-C-09：线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
+        // （旧实现每 30 min 换一次快照，引擎池缓存全作废）；状态帧照常广播（latestBuild / 下次重试时刻）
+        if replaced {
+            push_cards_snapshot(&handle, &locale);
+            // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
+            stores.retry_pending_arena_decks();
+        }
         crate::app::broadcast(&handle);
     });
 }
@@ -5272,10 +5287,12 @@ mod tests {
                 attempts: Some(2),
             });
             db.firestone_version = Some("v1".to_string());
+            db.latest_build = Some(1);
         });
         s.note_cards_progress(Some((1024, Some(4096))));
-        // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在
+        // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在；试过一次追版本后给下次重试时刻（IR-E-13）
         s.note_game_build(Some(2));
+        assert!(s.claim_cards_catchup(1_800_000_000_000));
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         let got: std::collections::BTreeSet<String> =
             vm.as_object().expect("对象").keys().cloned().collect();
@@ -5747,6 +5764,80 @@ exports.RELATED_CARDS_DATA = {
             "线上 build 没变：索引与快照不换"
         );
         assert_eq!(s.with_cards(|db| db.latest_build), Some(build));
+    }
+
+    /// IR-C-09 ②③：追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
+    /// 不重建索引），`load_cards` 报「没换」，追版本任务据此不换只读快照、不重推引擎；拒收原因留在
+    /// `cardsDb.error`，线上 build 与下次自动重试时刻进帧（状态页区分「等待数据源」与「更新失败」）。
+    /// 旧实现两种情况都整份重读缓存、重建索引、换快照（引擎池缓存全作废），每 30 min 一次。
+    #[test]
+    fn catchup_reload_keeps_the_index_when_offline_or_rejected() {
+        use hm_data::net::http_client::{OfflineHttpClient, StubHttpClient};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(
+            s.load_cards(&OfflineHttpClient, "zhCN", false),
+            "冷启动装上随包卡表"
+        );
+        let old = s.refresh_cards_snapshot("zhCN");
+        let build = old.build.expect("随包快照有 build");
+        s.note_game_build(Some(build + 1));
+        let t0 = 1_800_000_000_000;
+        assert!(s.claim_cards_catchup(t0), "游戏 build 更新：该追版本");
+
+        // 离线：探测失败
+        assert!(
+            !s.load_cards(&OfflineHttpClient, "zhCN", false),
+            "离线：卡表没换"
+        );
+        assert!(
+            s.with_cards(|db| db.shares_index_with(&old)),
+            "离线不重读缓存、不重建索引"
+        );
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.latest_build, None, "探测失败：线上 build 未知");
+        assert_eq!(
+            vm.catchup_next_at,
+            Some(t0 + super::CARDS_CATCHUP_INTERVAL_MS),
+            "下次自动重试时刻进帧"
+        );
+
+        // 线上有新 build，但发布残缺（B4-19 拒收）
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{}/\">", build + 1).into_bytes(),
+        );
+        stub.route_json(
+            hm_data::cards::snapshot::hsjson_cards_url("zhCN"),
+            &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 }]),
+        );
+        assert!(!s.load_cards(&stub, "zhCN", false), "拒收：卡表没换");
+        assert!(
+            s.with_cards(|db| db.shares_index_with(&old)),
+            "拒收前不再先整份重读缓存"
+        );
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.status, hm_core::types::CardsDbStatus::Ready, "保留旧库");
+        assert!(
+            vm.error
+                .as_deref()
+                .is_some_and(|e| e.contains("card table")),
+            "拒收原因留在 cardsDb.error：{:?}",
+            vm.error
+        );
+        assert_eq!(vm.latest_build, Some(build + 1));
+        assert_eq!(vm.game_build, Some(build + 1));
+
+        // 线上回到与卡库相同（数据源没为这个客户端 build 发布）：旧的失败原因作废
+        stub.route_bytes(
+            hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
+            format!("<a href=\"/v1/{build}/\">").into_bytes(),
+        );
+        assert!(!s.load_cards(&stub, "zhCN", false));
+        let vm = s.cards_db_vm();
+        assert_eq!(vm.error, None);
+        assert_eq!(vm.latest_build, Some(build), "等待数据源：线上不比卡库新");
     }
 
     /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库

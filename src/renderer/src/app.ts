@@ -69,7 +69,7 @@ import {
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
-import { cardsDownloadingText } from './ui/cardsStatus.js';
+import { cardsDownloadingText, cardsReadyRow } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
@@ -1299,16 +1299,16 @@ function renderStatus(): void {
   renderLogConfigRow(setV);
 
   const db = state.cardsDb;
-  if (db.status === 'ready' && db.gameBuild)
-    // B2-09：补丁日卡库落后于游戏，新卡会暂时显示成编号；后台已在刷新
+  if (db.status === 'ready') {
+    // B2-09 / IR-E-13：落后于游戏时区分「等待数据源」「连不上」「更新失败」；ready 下的失败原因上屏（IR-C-09 ③）
+    const row = cardsReadyRow(db, state.lang, t, fmt);
     setV(
       '#st-cards',
-      fmt('cards.behindGame', { count: db.count, game: db.gameBuild, cards: db.build ?? '?' }),
-      'warn',
+      row.text,
+      row.kind,
+      row.refresh ? { labelKey: 'act.refreshNow', run: runRefreshCards } : null,
     );
-  else if (db.status === 'ready')
-    setV('#st-cards', fmt('cards.ready', { count: db.count, locale: db.locale }), 'ok');
-  else if (db.status === 'downloading')
+  } else if (db.status === 'downloading')
     setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
   else if (db.status === 'error')
     setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
