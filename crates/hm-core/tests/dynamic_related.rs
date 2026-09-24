@@ -115,6 +115,8 @@ fn deck_cards() -> Vec<CardData> {
         // IR-A2-04：星际研究员（GDB_728）「抽一张圣契」；卡库按界面语言装卡名（缺省 zh-CN）
         with_class(card("GDB_728", 930, "星际研究员", 2, "MINION"), "PALADIN"),
         with_class(card("BT_011", 931, "正义圣契", 1, "SPELL"), "PALADIN"),
+        // IR-A2-05：洗进牌库的已知法术（职业不是法师，免得混进 CORE_EDR_001 那条法师法术池）
+        with_class(card("S_2", 202, "洗入的法术", 3, "SPELL"), "PRIEST"),
     ]
 }
 
@@ -329,6 +331,41 @@ fn gdb_728_libram_pool_ignores_localized_names() {
         vec!["BT_011"],
         "中文卡名「正义圣契」不以 Libram of 开头，照样按 id 进池；随从 M_1 不进"
     );
+}
+
+/// IR-A2-05：B2-19 只把「已知身份的洗入牌」并进了生成池 `Deck` 源；同语义的抽牌池
+/// （「抽一张 X / 从牌库召唤 X」）与 `deckAffect source:deck` 仍只看卡组条目。
+/// `DAL_173` / `TIME_870` 等 5 张同时登记了抽牌池与生成池 `Deck` 源，抽牌池先命中，
+/// B2-19 的修复对它们整段不可达。
+#[test]
+fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2), (201, 1)]);
+    t.feed_power_events(
+        &[
+            zone(15, "M_2", 1, "", "DECK"),
+            zone(16, "S_2", 1, "", "DECK"),
+        ],
+        false,
+        true,
+    );
+    for id in ["TIME_870", "DAL_173"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出抽牌池"));
+        assert_eq!(vm.kind, DynamicRelatedKind::Drawpool, "{id}");
+        assert_eq!(
+            names(&vm),
+            vec!["M_1", "M_2"],
+            "{id}：洗入的已知随从 M_2 也在牌库里（与生成池 Deck 源同口径）"
+        );
+    }
+    // `BT_002` 咒术洪流：deckAffect { source: deck, costReduce, type: SPELL }
+    let vm = t.dynamic_related("BT_002").expect("应出受影响列表");
+    assert_eq!(vm.kind, DynamicRelatedKind::Affected);
+    assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
+    assert_eq!(names(&vm), vec!["S_1", "S_2"], "洗入的已知法术同样受影响");
 }
 
 /* ─────────── 来源谓词（gained / foreign / includeDeck） ─────────── */
