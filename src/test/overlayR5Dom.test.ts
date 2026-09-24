@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { HTMLElement } from 'happy-dom';
+import type { Element, HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
 import { SETTING_ROWS } from '../shared/settingsMeta';
@@ -405,6 +405,64 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
           );
           btn.click();
           assert.ok(pop.classList.contains('hidden'));
+        },
+      );
+
+      await t.test(
+        'IR-F-16：「已预备」进手牌标记层与图例（与对手面板行同一枚图标，且不再借用 HUD 的法力图标），具名池进标记说明',
+        async () => {
+          const hand = [
+            {
+              turn: 4,
+              origin: 'drawn',
+              pos: 1,
+              cardId: 'CS2_029',
+              name: '火球术',
+              cost: 4,
+              prepared: true,
+            },
+            {
+              turn: 6,
+              origin: 'created',
+              pos: 2,
+              creatorCardId: 'EX1_050',
+              poolKey: 'CONCOCTIONS',
+            },
+          ] as unknown as OppVM['hand'];
+          await host.push(() =>
+            constructed({ extra: { opp: opp({ handSize: 2, hand }) } as Partial<AppState> }),
+          );
+          const hrefs = (root: Element | null, sel: string): string[] =>
+            [...(root?.querySelectorAll(sel) ?? [])].map((u) => u.getAttribute('href') ?? '');
+          // ① 对手面板行：预备标记不再是 i-mana（那是 HUD 法力胶囊的图标，语义撞车）
+          const rows = [...document.querySelectorAll('#opp-body .row[data-opp-hand]')];
+          assert.equal(rows.length, 2, '前置：对手手牌两行');
+          const rowMarks = hrefs(rows[0]!, '.marks svg use');
+          assert.equal(rowMarks.length, 1, `预备牌行应只有一枚标记：${rowMarks.join(',')}`);
+          const prepIcon = rowMarks[0]!;
+          assert.notEqual(prepIcon, '#i-mana', '「已预备」仍借用 HUD 的法力图标');
+          // ② 手牌标记层：预备牌的胶囊带同一枚图标，说明里写明「已预备」
+          const chips = [...document.querySelectorAll('#opp-hand-markers-chips .ohm-chip')];
+          assert.equal(chips.length, 2, '前置：标记层两枚胶囊');
+          const prep = chips[0]!.querySelector('.ohm-prep');
+          assert.ok(prep, '标记层胶囊没有「已预备」标记');
+          assert.deepEqual(hrefs(prep, 'svg use'), [prepIcon], '标记层与面板行的预备图标不同源');
+          const kv0 = chips[0]!.getAttribute('data-tip-kv') ?? '';
+          assert.ok(kv0.includes(ZH['legend.mark.prepared']!), `标记说明缺「已预备」：${kv0}`);
+          assert.ok(kv0.includes(ZH['overlay.oppHandPrepared']!), '标记说明缺预备的含义');
+          assert.equal(chips[1]!.querySelector('.ohm-prep'), null, '没预备的牌不该挂预备标记');
+          // ③ 具名生成池：标记说明里给出池名（药剂），与面板行同口径
+          const kv1 = chips[1]!.getAttribute('data-tip-kv') ?? '';
+          assert.ok(kv1.includes(ZH['pool.CONCOCTIONS']!), `标记说明缺具名池：${kv1}`);
+          assert.ok(kv1.includes(ZH['pop.possiblePool']!), '具名池那一行缺标签');
+          // ④ 图例：标记一栏补「已预备」，图标与面板行 / 标记层一致
+          el('#deck-panel [data-tool="legend"]').click();
+          const legendRows = [...document.querySelectorAll('#card-pop .legend-row')];
+          const prepRow = legendRows.find((r) => r.textContent === ZH['legend.mark.prepared']);
+          assert.ok(prepRow, '图例里没有「已预备」');
+          assert.deepEqual(hrefs(prepRow, 'svg use'), [prepIcon], '图例的预备图标与面板行不一致');
+          document.dispatchEvent(new window.Event('pointerdown', { bubbles: true }) as never);
+          await host.push(() => constructed());
         },
       );
 
