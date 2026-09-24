@@ -118,6 +118,40 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
       },
     );
 
+    await t.test(
+      'IR2-G-08：剪贴板横幅「导入为当前卡组」成功给 toast，文案与卡组库「使用」同一个键',
+      async () => {
+        h.show(baseState());
+        const before = h.toasts().length;
+        h.bridge.emit(
+          'onClipboardDeck',
+          'AAECAR8GxwPJBLsFmQfZB/gIDI0B2AGoArUDhwSSBe0G6wfbCe0JgQr+DAA=',
+        );
+        assert.equal(h.el('#clipboard-banner').classList.contains('hidden'), false, '横幅没出');
+        h.el('#clipboard-import').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('importDeck').length, 1);
+        assert.ok(h.el('#clipboard-banner').classList.contains('hidden'), '成功后横幅应收起');
+        const added = h.toasts().slice(before);
+        assert.deepEqual(added, [ZH['decklib.used']], `状态页上没有任何成功反馈：${added}`);
+        // 失败：横幅保留并就地说原因，同时给错误 toast
+        h.bridge.reply('importDeck', () => Promise.resolve({ ok: false, error: 'invalid' }));
+        h.bridge.emit('onClipboardDeck', 'NOT-A-DECK-CODE');
+        h.el('#clipboard-import').click();
+        await flush();
+        assert.equal(h.el('#clipboard-banner').classList.contains('hidden'), false);
+        assert.ok(
+          h.el('#toast-host').querySelector('.toast.err'),
+          '导入失败没有错误 toast（另两个入口都有）',
+        );
+        h.el('#clipboard-dismiss').click();
+        h.bridge.reply('importDeck', () => Promise.resolve({ ok: true, error: null }));
+        h.ctx.document
+          .querySelectorAll('#toast-host .toast')
+          .forEach((n) => (n as unknown as HTMLElement).remove());
+      },
+    );
+
     await flush();
   });
 });

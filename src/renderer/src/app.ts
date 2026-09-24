@@ -2280,6 +2280,9 @@ async function main(): Promise<void> {
     const code = pendingClipboardCode;
     const btn = $('#clipboard-import') as HTMLButtonElement;
     btn.disabled = true;
+    // 三个「导入为当前卡组」入口（卡组页导入 / 卡组库「使用」/ 这条横幅）同一套反馈（IR2-G-08）：
+    // toast + 卡组页行内提示。此前这里只写卡组页的行内槽——横幅在状态页，成功后横幅一收，
+    // 当前页上什么都没说
     try {
       const res = await api.importDeck(code);
       const msg = $('#import-msg');
@@ -2287,9 +2290,11 @@ async function main(): Promise<void> {
       msg.className = 'form-msg ' + (res.ok ? 'ok' : 'err');
       if (res.ok) {
         hideClipboardBanner();
+        toast('ok', t('decklib.used'));
       } else {
         // 导入失败：保留 banner 并就地给出失败提示，避免无反馈（原因码见 deckImportErrText）
         $('#clipboard-banner-text').textContent = deckImportErrText(res.error);
+        toast('err', deckImportErrText(res.error));
       }
     } catch {
       // IPC 拒绝同样就地提示（R-07）
@@ -2297,6 +2302,7 @@ async function main(): Promise<void> {
       msg.textContent = t('deck.import.err');
       msg.className = 'form-msg err';
       $('#clipboard-banner-text').textContent = t('deck.import.err');
+      toast('err', t('deck.import.err'));
     } finally {
       btn.disabled = false;
     }
