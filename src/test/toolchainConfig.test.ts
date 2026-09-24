@@ -362,3 +362,31 @@ test('IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = �
     assert.ok(eventsLine.includes(`\`${ch}\``), `docs/rust/00 §2.2 缺事件 ${ch}`);
   assert.match(eventsLine, new RegExp(`共 ${emitted.size} 条`));
 });
+
+test('IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径（计数器数、跟窗不依赖内存读取、独立窗不贴奥秘）', () => {
+  const readme = readText('README.md');
+  // D-07：计数器数 = SPECIAL_COUNTER_IDS 长度（中英两段各写一次）；09-15 已删的费用段徽章 / 法力曲线不再宣称
+  const counters = readText('src/shared/counters.ts');
+  const ids = counters.slice(
+    counters.indexOf('export const SPECIAL_COUNTER_IDS = ['),
+    counters.indexOf('] as const satisfies readonly SpecialCounterId[]'),
+  );
+  const n = (ids.match(/^\s*'[A-Za-z]+',$/gm) ?? []).length;
+  assert.ok(n >= 50, `SPECIAL_COUNTER_IDS 只解析出 ${n} 项`);
+  assert.match(readme, new RegExp(`\\*\\*机制计数器\\*\\*（${n} 项；`));
+  assert.match(readme, new RegExp(`\\b${n} mechanic counters\\b`));
+  assert.doesNotMatch(readme, /top-deck 概率徽章|法力曲线迷你图|draw odds and mana curve/);
+  // D-06：跟窗 / 失焦隐藏走 Win32 窗口 API，与内存读取开关无关（D-19）
+  assert.doesNotMatch(
+    readme,
+    /失焦隐藏随之失效|宿主据此实现真跟窗|memory-reader window rect drives/,
+  );
+  // D-09：独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗——提示不能说奥秘照常贴在游戏上
+  for (const lang of ['zh-CN', 'en-US']) {
+    const hint =
+      readJson<Record<string, string>>(`locales/${lang}.json`)['settings.extraWindowsHint'] ?? '';
+    assert.ok(hint.length > 0, `${lang} 缺 settings.extraWindowsHint`);
+    assert.doesNotMatch(hint, /奥秘提示|secret hints stay/, `${lang}：${hint}`);
+  }
+  assert.doesNotMatch(readme, /对手手牌标记与奥秘提示照常贴在游戏上/);
+});
