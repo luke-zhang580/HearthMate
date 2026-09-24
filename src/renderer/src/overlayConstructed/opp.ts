@@ -19,6 +19,7 @@ import {
   oppPanelHiddenForBg,
   i18nKeyOrRaw,
   ingestAlertKeys,
+  OPP_HAND_PREPARED_ICON,
   OPP_HAND_SOURCE_I18N,
   timesCountLabel,
   oppPanelFpSlice,
@@ -53,7 +54,7 @@ const oppTiles = makeTileLazyLoader();
  * （野兽 / 法术 / 2 攻…），语义不同，不混用。
  * 表里没有这个池时退回原始键名：显示 `CREWMATES` 也比一片空白说得出更多。
  */
-function poolKeyLabel(poolKey: string): string {
+export function poolKeyLabel(poolKey: string): string {
   const key = `pool.${poolKey}`;
   return i18nKeyOrRaw(t(key), key, poolKey);
 }
@@ -400,8 +401,8 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
     if (source === 'created') marks.push({ id: 'i-sparkle', label: t('legend.mark.created') });
     if (source === 'stolen') marks.push({ id: 'i-steal', label: t('legend.mark.stolen') });
     if (c.forged) marks.push({ id: 'i-forge', label: t('legend.mark.forged') });
-    // 对手做过「预备」（B2-20）：下回合这张牌减费
-    if (c.prepared) marks.push({ id: 'i-mana', label: t('legend.mark.prepared') });
+    // 对手做过「预备」（B2-20）：下回合这张牌减费；图标与标记层 / 图例同源（IR-F-16）
+    if (c.prepared) marks.push({ id: OPP_HAND_PREPARED_ICON, label: t('legend.mark.prepared') });
     if (c.gift) marks.push({ id: 'i-gift', label: t('legend.mark.gift') });
     if (c.buffs?.length) {
       marks.push({ id: 'i-buff', label: fmt('overlay.handBuffs', { n: c.buffs.length }) });

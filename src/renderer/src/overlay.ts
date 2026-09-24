@@ -26,6 +26,7 @@ import {
   isSoloPanelName,
   autoExpandKeys,
   OVERLAY_HOVER_CONTAINERS,
+  OPP_HAND_PREPARED_ICON,
   deckIndexOf,
   nextDeckIndex,
   overlayFoldFamily,
@@ -1265,6 +1266,8 @@ const LEGEND_MARKS: readonly [string, string][] = [
   ['i-forge', 'legend.mark.forged'],
   ['i-steal', 'legend.mark.stolen'],
   ['i-buff', 'legend.mark.buffed'],
+  // 对手手牌「已预备」（IR-F-16）：图标与对手面板行 / 手牌标记层同源
+  [OPP_HAND_PREPARED_ICON, 'legend.mark.prepared'],
   ['i-link', 'legend.mark.linked'],
 ];
 const LEGEND_SHAPES: readonly [ShapeTone, string][] = [

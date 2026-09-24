@@ -705,6 +705,12 @@ export const OPP_HAND_SOURCE_I18N: Readonly<Record<OppHandSource, string>> = {
   stolen: 'legend.mark.stolen',
 };
 
+/**
+ * 对手手牌「已预备」（B2-20）的标记图标：对手面板行、手牌标记层胶囊与图例三处同源（IR-F-16）。
+ * 不用 `i-mana`——那是 HUD 法力胶囊的图标，同屏两种语义撞车。
+ */
+export const OPP_HAND_PREPARED_ICON = 'i-bolt';
+
 /** 久持角标是否上屏；turnsInHand 单位为游戏回合（契约 1），缺省（刚入手 / 无 tag）按 0 计 */
 export function oppHandAged(turnsInHand?: number): boolean {
   return (turnsInHand ?? 0) >= OPP_HAND_AGED_TURNS;
