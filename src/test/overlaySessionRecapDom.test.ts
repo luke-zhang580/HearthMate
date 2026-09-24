@@ -1,5 +1,6 @@
 /**
- * 「今日会话」在悬浮层的两个出口（D2-24）：构筑卡组面板只放 W-L，战棋四项只进战棋面板。
+ * 「今日会话」在悬浮层的两个出口（D2-24）：构筑卡组面板只放 W-L（IR-F-13 起只在底栏「今日」胶囊，
+ * 正文不再重复一行），战棋四项只进战棋面板。
  *
  * 旧行为：构筑卡组面板的 `.session-recap` 一行拼进「战棋场均 · 吃鸡 · 前四 · 段位」，
  * `.sep` 又 nowrap 无省略号——英文或字号 1.15 时「… Top 4 2 · MMR +86」被硬裁成「MMI」；
@@ -22,7 +23,7 @@ import type {
 const ZH = zhDict();
 const fill = (key: string, n: string | number): string => ZH[key]!.replace('{n}', String(n));
 
-test('今日会话：构筑面板只放 W-L（带省略号结构与 tip），战棋四项进战棋面板', async () => {
+test('今日会话：构筑面板只在底栏胶囊放 W-L（IR-F-13），战棋四项进战棋面板', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ window, document }) => {
     const session: SessionRecapVM = {
       wins: 5,
@@ -59,14 +60,19 @@ test('今日会话：构筑面板只放 W-L（带省略号结构与 tip），战
     };
     const host = await bootOverlay(window, initial);
     try {
-      const recap = document.querySelector('#deck-body .session-recap') as HTMLElement | null;
-      assert.ok(recap, '构筑面板没有今日会话行');
-      const text = recap.textContent ?? '';
+      // IR-F-13：构筑面板的今日 W-L 只在底栏「今日」胶囊（§6.1 槽⑦），正文不再另起一行重复同一个数
+      assert.equal(
+        document.querySelector('#deck-body .session-recap'),
+        null,
+        '正文仍有今日会话行（与底栏重复）',
+      );
+      const pill = document.querySelector('#deck-footer .foot-pill.today') as HTMLElement | null;
+      assert.ok(pill, '构筑面板底栏没有「今日」胶囊');
+      const text = pill.textContent ?? '';
       assert.equal(text, ZH['session.today']!.replace('{w}', '5').replace('{l}', '3'));
       for (const key of ['session.bgAvg', 'session.bgTop1', 'session.bgTop4', 'session.bgRating'])
-        assert.ok(!text.includes(ZH[key]!.split(' ')[0]!), `构筑面板混进了战棋项：${text}`);
-      assert.ok(recap.querySelector('.txt'), '文字要进内层 span 才能省略号截断');
-      assert.equal(recap.getAttribute('data-tip'), text, '截断后完整内容在 tip 里');
+        assert.ok(!text.includes(ZH[key]!.split(' ')[0]!), `构筑面板胶囊面上混进了战棋项：${text}`);
+      assert.ok(pill.querySelector('span'), '文字进内层 span（胶囊图标 + 文案）');
       assert.ok(document.getElementById('bg-session')?.classList.contains('hidden'));
 
       // 进战棋：卡组面板隐藏，战棋面板顶部出四项
