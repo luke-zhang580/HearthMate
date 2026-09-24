@@ -668,6 +668,8 @@ function renderStatusHero(health: HealthCounts): void {
 /**
  * 结论条右侧常驻三颗（规范 §5.2「右三按钮」：预览 / 刷新卡牌数据 / 打开日志目录），
  * 其余（备份目录 / 导出诊断包 / 从备份恢复）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。
+ * 收成 3 颗后按钮行仍可能放不下（820 宽、英文、错误态长文案）：这时由 CSS 把按钮行整体折到第二行，
+ * 文案保持完整（IR2-E-01，components-main.css `.status-hero`），不再压缩文案给按钮让位。
  */
 const HERO_STATIC_IDS: readonly string[] = [
   'btn-preview',
