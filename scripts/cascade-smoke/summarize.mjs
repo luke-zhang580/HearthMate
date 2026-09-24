@@ -42,7 +42,7 @@ try {
 }
 
 const lines = ['## Cascade smoke（可选作业，不阻塞 ci-gate）', ''];
-let failed = 0;
+let failed;
 if (!results) {
   failed = 1;
   lines.push(

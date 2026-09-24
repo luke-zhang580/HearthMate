@@ -122,14 +122,23 @@ async function scrollTableUnderHead(page, table, offsetOf) {
   const before = await readSticky(page, table);
   if (before.missing) return before;
   const offset = offsetOf(before);
-  const target = before.scrollTop + (before.tableTop - before.headBottom) + offset;
-  await page.evaluate((y) => {
-    document.getElementById('content').scrollTop = y;
-  }, target);
-  await settle(page, 200);
-  const after = await readSticky(page, table);
+  const scrollTo = async (y) => {
+    await page.evaluate((v) => {
+      document.getElementById('content').scrollTop = v;
+    }, y);
+    await settle(page, 200);
+    return readSticky(page, table);
+  };
+  // 页头在 #content 顶部时与吸顶后的位置不同（未滚动时它下面还压着一段，滚动后贴到视口顶），
+  // 所以按滚动前量到的页头底算一次目标后，再按滚动后实测的页头底校正一次
+  let target = before.scrollTop + (before.tableTop - before.headBottom) + offset;
+  let after = await scrollTo(target);
+  if (Math.abs(after.tableTop - (after.headBottom - offset)) > 1) {
+    target = after.scrollTop + (after.tableTop - after.headBottom) + offset;
+    after = await scrollTo(target);
+  }
   // 滚动被夹住（页面不够长）时几何前提不成立：记下来判失败，别让它静默通过
-  return { ...after, wantTableTop: before.headBottom - offset, targetScrollTop: target };
+  return { ...after, wantTableTop: after.headBottom - offset, targetScrollTop: target };
 }
 
 /** 一个滚动状态的量取 + 判定 */
@@ -280,16 +289,29 @@ const checks = [
               const range = document.createRange();
               range.selectNodeContents(el);
               const textBox = range.getBoundingClientRect();
+              // 数字后面紧跟 .shape::after 的趋势标记（规范：8px 宽、间距 2px），Range 量不到伪元素，
+              // 列右缘要先扣掉它才是「数字文字」应贴齐的位置
+              const pseudo = getComputedStyle(el, '::after');
+              const hasMark = pseudo.content !== 'none' && pseudo.content !== 'normal';
+              const mark = hasMark
+                ? (parseFloat(pseudo.width) || 0) +
+                  (parseFloat(getComputedStyle(el).columnGap) || 0)
+                : 0;
               return {
                 text: el.textContent,
                 boxRight: box.right,
+                markWidth: mark,
                 textRight: textBox.right,
-                gap: box.right - textBox.right,
+                gap: box.right - mark - textBox.right,
               };
             });
           });
           const pass = r.length > 0 && r.every((row) => row.gap <= 2);
-          return { pass, detail: r, expect: '每行 .bar-text 的文字右缘 == 列右缘（gap<=2px）' };
+          return {
+            pass,
+            detail: r,
+            expect: '每行 .bar-text 的文字右缘 == 列右缘减去 ::after 趋势标记（gap<=2px）',
+          };
         },
       );
     },
