@@ -318,6 +318,104 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
       },
     );
 
+    /** 引导卡第 n 步（1 起） */
+    const step = (n: number): HTMLElement =>
+      ([...h.ctx.document.querySelectorAll('#onboard-card .step')] as unknown as HTMLElement[])[
+        n - 1
+      ]!;
+    const stepText = (n: number): string =>
+      (step(n).querySelector('.state')?.textContent ?? '').trim();
+    const stepAct = (n: number): string =>
+      (step(n).querySelector('.act button')?.textContent ?? '').trim();
+
+    await t.test(
+      'IR2-G-12：总开关关着时预览键与第 4 步改为「启用并预览」、一次写两个键；只开关预览不算完成',
+      async () => {
+        const pending = { onboardingDone: false, onboardingStep: 0 };
+        h.show(
+          baseState({ settings: { ...pending, overlayEnabled: false, overlayPreview: false } }),
+        );
+        assert.equal(h.text('#btn-preview span'), ZH['btn.overlayPreview.enable']);
+        assert.equal(stepText(4), ZH['onboard.hint.previewDisabled']);
+        assert.equal(stepAct(4), ZH['onboard.act.previewEnable']);
+        h.el('#btn-preview').click();
+        await flush();
+        assert.deepEqual(
+          h.lastPatchWith('overlayPreview'),
+          { overlayEnabled: true, overlayPreview: true },
+          '总开关关着时应一次打开总开关并预览',
+        );
+        // 旧数据：总开关关着但预览残留 true，之后关掉预览——游戏里从没出现过，第 4 步不该打勾
+        h.show(
+          baseState({ settings: { ...pending, overlayEnabled: false, overlayPreview: true } }),
+        );
+        assert.equal(
+          h.text('#btn-preview span'),
+          ZH['btn.overlayPreview.enable'],
+          '总开关关着时按钮不该翻成「关闭悬浮层预览」',
+        );
+        h.show(
+          baseState({ settings: { ...pending, overlayEnabled: false, overlayPreview: false } }),
+        );
+        assert.equal(
+          step(4).classList.contains('done'),
+          false,
+          '没见过任何悬浮层却算完成了第 4 步',
+        );
+        // 总开关开着：照常「预览悬浮层」、只翻预览
+        h.show(baseState({ settings: { ...pending, overlayPreview: false } }));
+        assert.equal(h.text('#btn-preview span'), ZH['btn.overlayPreview.off']);
+        h.el('#btn-preview').click();
+        await flush();
+        assert.deepEqual(h.lastPatchWith('overlayPreview'), { overlayPreview: true });
+        h.show(baseState());
+      },
+    );
+
+    await t.test(
+      'IR2-G-11：出厂第 5 步两项都不预选；引导卡展开时状态页只有一枚「我已重启」；第 1 / 3 步不复述状态行',
+      () => {
+        h.show(
+          baseState({
+            hs: { hsPath: undefined, logConfigChanged: true },
+            cardsDb: { status: 'idle' },
+            settings: { onboardingDone: false, onboardingStep: 0, uiMode: 'normal' },
+          }),
+        );
+        const checked = (): string[] =>
+          [...h.ctx.document.querySelectorAll('#onboard-ui-mode .seg-item')].map(
+            (b) =>
+              `${(b as unknown as HTMLElement).dataset.level}:${b.getAttribute('aria-checked')}`,
+          );
+        assert.deepEqual(checked(), ['normal:false', 'expert:false'], '出厂「普通」看着像已经选过');
+        assert.equal(stepText(5), ZH['onboard.hint.uiModePick']);
+        assert.notEqual(stepText(5), ZH['onboard.uiMode.normal']);
+        // 同屏「我已重启」≤ 1 枚（第 2 步留着，日志配置行这期间不再挂）
+        const restarted = [...h.ctx.document.querySelectorAll('#tab-status button')].filter((b) =>
+          [ZH['act.restarted'], ZH['onboard.act.restarted']].includes((b.textContent ?? '').trim()),
+        );
+        assert.equal(restarted.length, 1, `同屏有 ${restarted.length} 个「我已重启」`);
+        assert.equal(stepAct(2), ZH['onboard.act.restarted']);
+        // 第 1 / 3 步说这一步要做什么，不与下方状态行逐字重复
+        assert.equal(stepText(1), ZH['onboard.hint.hsPath']);
+        assert.notEqual(stepText(1), h.text('#st-hspath'));
+        assert.equal(stepText(3), ZH['onboard.hint.cards']);
+        assert.notEqual(stepText(3), h.text('#st-cards'));
+        // 选过档（onboardingStep 3 = 只选了档）之后才高亮当前档、写档名
+        h.show(
+          baseState({
+            settings: { onboardingDone: false, onboardingStep: 3, uiMode: 'normal' },
+          }),
+        );
+        assert.deepEqual(checked(), ['normal:true', 'expert:false']);
+        assert.equal(stepText(5), ZH['onboard.uiMode.normal']);
+        // 引导完成后，日志配置行恢复自己的「我已重启」
+        h.show(baseState({ hs: { logConfigChanged: true } }));
+        assert.deepEqual(rowActs(h, '#st-logconfig'), [ZH['act.restarted']]);
+        h.show(baseState());
+      },
+    );
+
     await flush();
   });
 });

@@ -881,11 +881,16 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
 /** 引导档位分段的取值口径：`data-level`（其余分段用 `data-value`） */
 const uiModeLevel = (item: HTMLElement): string => item.dataset.level ?? '';
 
-/** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
+/**
+ * 第 5 步 `.seg` 的选中态（CSS 认 aria-checked）。本步没做之前两项都不选中（IR2-G-11）：
+ * 出厂 `uiMode = normal`，此前「普通」一上来就高亮、左侧也写「普通」，看着像已经选过，
+ * 就绪条却停在 4/5，要再点一次已选中的项才算完成。
+ */
 function syncUiModeSeg(): void {
   const seg = document.getElementById('onboard-ui-mode');
   if (!seg || !state) return;
-  syncSeg(seg, state.settings.uiMode, uiModeLevel);
+  const chosen = onboardFlags(state.settings.onboardingStep).mode;
+  syncSeg(seg, chosen ? state.settings.uiMode : '', uiModeLevel);
 }
 
 interface OnboardStep {
@@ -917,8 +922,10 @@ function markPreviewDone(): void {
 
 function trackPreviewProgress(): void {
   if (!state) return;
-  if (state.settings.overlayPreview) previewOpenSeen = true;
-  else if (previewOpenSeen) markPreviewDone();
+  const s = state.settings;
+  // 总开关关着时预览什么也不出现（宿主 overlay_should_show 先看总开关），开过也不算看过（IR2-G-12）
+  if (s.overlayPreview && s.overlayEnabled) previewOpenSeen = true;
+  else if (previewOpenSeen && !s.overlayPreview) markPreviewDone();
   if (state.game.inGame) markPreviewDone();
 }
 
@@ -946,8 +953,9 @@ function onboardStepModels(): OnboardStep[] {
       done: hsPathOk,
       err: !hsPathOk,
       loading: false,
-      // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次（IR-H2-08）
-      text: hsPathOk ? hs.hsPath! : hsPathMissingText(),
+      // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次（IR-H2-08）；
+      // 只是没找到时说这一步要做什么，不复述下方状态行的「未找到」（IR2-G-11）
+      text: hsPathOk ? hs.hsPath! : hsPathRejected ? hsPathMissingText() : t('onboard.hint.hsPath'),
       act: hsPathOk
         ? null
         : hsPathRejected
@@ -982,7 +990,8 @@ function onboardStepModels(): OnboardStep[] {
             ? cardsDownloadingText(db, state.lang, t, fmt)
             : db.status === 'error'
               ? fmt('cards.error', { err: db.error ?? '?' })
-              : t('cards.idle'),
+              : // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」（IR2-G-11）
+                t('onboard.hint.cards'),
       act: db.status === 'error' ? { labelKey: 'act.retry', run: runRefreshCards } : null,
     },
     {
@@ -990,14 +999,21 @@ function onboardStepModels(): OnboardStep[] {
       err: false,
       loading: false,
       // 按钮文案随预览开关切换、与点击动作一致（IR2-G-01）：此前预览打开后状态格写「关闭悬浮层预览」
-      // （那是按钮文案），按钮却仍写「打开预览」，再点一次实际是关闭并打勾
-      text: state.settings.overlayPreview ? t('onboard.hint.previewOn') : t('onboard.hint.preview'),
+      // （那是按钮文案），按钮却仍写「打开预览」，再点一次实际是关闭并打勾。
+      // 总开关关着时预览无效（IR2-G-12）：说明原因，动作改为「启用并预览」（一次写两个键）
+      text: !state.settings.overlayEnabled
+        ? t('onboard.hint.previewDisabled')
+        : state.settings.overlayPreview
+          ? t('onboard.hint.previewOn')
+          : t('onboard.hint.preview'),
       act: previewStepDone()
         ? null
         : {
-            labelKey: state.settings.overlayPreview
-              ? 'onboard.act.previewClose'
-              : 'onboard.act.preview',
+            labelKey: !state.settings.overlayEnabled
+              ? 'onboard.act.previewEnable'
+              : state.settings.overlayPreview
+                ? 'onboard.act.previewClose'
+                : 'onboard.act.preview',
             run: runTogglePreview,
           },
     },
@@ -1005,13 +1021,21 @@ function onboardStepModels(): OnboardStep[] {
       done: onboardFlags(state.settings.onboardingStep).mode,
       err: false,
       loading: false,
-      text: t(`onboard.uiMode.${state.settings.uiMode}`),
+      // 没选之前不写当前档名（出厂的「普通」不是用户选的，IR2-G-11）
+      text: onboardFlags(state.settings.onboardingStep).mode
+        ? t(`onboard.uiMode.${state.settings.uiMode}`)
+        : t('onboard.hint.uiModePick'),
       act: null,
     },
   ];
 }
 
 let onboardCollapsed = false;
+
+/** 就绪旅程卡正展开在状态页上（未完成、未折叠）：状态行不再重复挂它已经给出的动作 */
+function onboardCardOpen(): boolean {
+  return !!state && !state.settings.onboardingDone && !onboardCollapsed;
+}
 let onboardCollapseTimer = 0;
 /** 上一次渲染看到的 onboardingDone：true → false 的那一跳就是「重新显示引导」（D1-11） */
 let lastOnboardingDone: boolean | null = null;
@@ -1133,11 +1157,22 @@ function runRefreshCards(): void {
   });
 }
 
+/**
+ * 预览是总开关之内的子状态（宿主 overlay_should_show 先看 overlayEnabled）。总开关关着时
+ * 此前照样翻 overlayPreview，按钮翻成「关闭悬浮层预览」但什么也不出现（IR2-G-12）；
+ * 现在一次写 `{overlayEnabled: true, overlayPreview: true}`——「启用并预览」。
+ */
+function previewTogglePatch(): Partial<AppSettings> {
+  const s = state?.settings;
+  if (s && !s.overlayEnabled) return { overlayEnabled: true, overlayPreview: true };
+  return { overlayPreview: !s?.overlayPreview };
+}
+
 function runTogglePreview(): void {
   const btn = document.getElementById('btn-preview') as HTMLButtonElement | null;
   void withButtonLoading(btn, async () => {
     try {
-      const res = await api.setSetting({ overlayPreview: !state?.settings.overlayPreview });
+      const res = await api.setSetting(previewTogglePatch());
       if (!res.ok) statusFail(btn, SAVE_FAILED());
     } catch {
       statusFail(btn, SAVE_FAILED());
@@ -1163,11 +1198,14 @@ function renderLogConfigRow(setV: StatusRowSetter): void {
       { labelKey: 'act.copyConfig', run: () => void copyLogConfig() },
     ]);
   } else if (hs.logConfigChanged) {
-    // N14「需重启炉石」→「我已重启」触发重检
-    setV('#st-logconfig', t('logConfig.changed'), 'warn', {
-      labelKey: 'act.restarted',
-      run: runRecheck,
-    });
+    // N14「需重启炉石」→「我已重启」触发重检。引导卡展开期间第 2 步已经给了同一个键，
+    // 这里不再挂第二枚（IR2-G-11：同屏两个「我已重启」）
+    setV(
+      '#st-logconfig',
+      t('logConfig.changed'),
+      'warn',
+      onboardCardOpen() ? null : { labelKey: 'act.restarted', run: runRecheck },
+    );
   } else if (hs.logsSilent) {
     setV('#st-logconfig', t('logConfig.silent'), 'warn');
   } else {
@@ -1538,11 +1576,15 @@ function renderStatus(): void {
 
   const previewBtn = document.getElementById('btn-preview');
   if (previewBtn) {
-    const on = state.settings.overlayPreview;
+    // 总开关关着时预览无效：按钮写「启用并预览悬浮层」，点了一次打开两者（IR2-G-12）
+    const disabled = !state.settings.overlayEnabled;
+    const on = state.settings.overlayPreview && !disabled;
     // 文案只写内层 <span>：兄弟 <svg> 图标不能被抹掉（§2.4）
-    btnLabel(previewBtn).textContent = on
-      ? t('btn.overlayPreview.on')
-      : t('btn.overlayPreview.off');
+    btnLabel(previewBtn).textContent = disabled
+      ? t('btn.overlayPreview.enable')
+      : on
+        ? t('btn.overlayPreview.on')
+        : t('btn.overlayPreview.off');
     previewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     previewBtn.classList.toggle('primary', !on);
     previewBtn.classList.toggle('secondary', on);
