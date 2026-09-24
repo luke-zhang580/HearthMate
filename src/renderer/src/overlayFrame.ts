@@ -3,13 +3,13 @@
  */
 import { currentState as liveState } from './shared/context.js';
 import { hideTip, showTipAtPoint } from './ui/tip.js';
-import { clampBodyZoom } from './overlayMath.js';
 import { svgIcon } from './shared/dom.js';
 import {
-  bodyZoomFromMeasure,
+  bodyZoomFit,
   bodyZoomNeedsFix,
+  bodyZoomRefit,
   clampOverlayPanelPos,
-  measureContentSpan,
+  measureVisibleSpan,
   migrateOverlayPixelPos,
   nextIgnoreSend,
   overlayAnchorFromPixel,
@@ -62,9 +62,19 @@ let drag: {
   anchor: OverlayAnchorMode;
   dx: number;
   dy: number;
+  /** 按下点：位移不到 {@link DRAG_THRESHOLD_PX} 算单击，不挪面板、不提交（IR2-F-14） */
+  startX: number;
+  startY: number;
+  moved: boolean;
   pointerId?: number;
   captureEl?: HTMLElement;
 } | null = null;
+
+/**
+ * 拖拽门槛（IR2-F-14）：按下后任一轴位移 ≥3px 才算拖。此前标题栏上零位移的单击也走完整提交，
+ * 把「用缺省」的 `{x:-1,y:-1}` 改写成当前像素 + 锚点并落盘，面板从此不再跟随缺省落位算法。
+ */
+export const DRAG_THRESHOLD_PX = 3;
 /** 拉伸提交时一并重记位置的键（D-7）：贴右的面板拉宽后左缘不动，右缘锚点跟着更新 */
 const SIZE_POS_KEY: Record<'overlaySizeDeck' | 'overlaySizeOpp', OverlayPixelPosKey> = {
   overlaySizeDeck: 'overlayPosDeck',
@@ -222,19 +232,32 @@ export function applyAutoMaxHeight(panel: HTMLElement, top: number, scale: numbe
   panel.style.maxHeight = `${overlayPanelAutoMaxHeight(top, innerHeight, scale)}px`;
 }
 
-/** 内容区自然高度（首尾子元素跨度 + 上下内边距）。scrollHeight 不会小于容器高，不能用于"内容比面板矮"的场景 */
-function measureContentH(body: HTMLElement): number {
-  const first = body.firstElementChild as HTMLElement | null;
-  const last = body.lastElementChild as HTMLElement | null;
-  if (!first || !last) return 0;
+/**
+ * 内容区自然高度（可见子元素跨度 + 上下内边距，IR2-F-06）。scrollHeight 不会小于容器高，不能用于
+ * 「内容比面板矮」的场景。旧量法取 DOM 首尾子元素：`display:none` 的末尾空宿主（墓地 / 持续物）
+ * offsetTop / offsetHeight 都是 0，开局自然高被量成 ≈8px；CSS `order` 又让 DOM 首尾不是视觉首尾。
+ * 判据单源：shared/overlay.measureVisibleSpan。
+ */
+export function measureContentH(body: HTMLElement): number {
+  const items: { top: number; height: number; visible: boolean }[] = [];
+  for (const child of body.children) {
+    const el = child as HTMLElement;
+    items.push({
+      top: el.offsetTop,
+      height: el.offsetHeight,
+      visible: getComputedStyle(el).display !== 'none',
+    });
+  }
+  if (!items.length) return 0;
   const cs = getComputedStyle(body);
-  const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-  return measureContentSpan(first.offsetTop, last.offsetTop, last.offsetHeight, pad);
+  const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  return measureVisibleSpan(items, pad);
 }
 
 /**
  * 固定高度面板：先全部写 zoom=1，再全部读自然高，再全部写目标 zoom，再校正。
  * 多面板同一帧内不交错读写，避免多次强制同步布局。
+ * 只缩不放（IR2-F-06）：装得下就 1，缩到 0.7 也装不下就不缩、滚动（shared/overlay.bodyZoomFit）。
  */
 export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]): void {
   const active: { panel: HTMLElement; body: HTMLElement }[] = [];
@@ -260,11 +283,12 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
 
   const second: { panel: HTMLElement; body: HTMLElement; z: number; avail: number }[] = [];
   for (const m of measured) {
-    if (m.natural <= 0 || m.avail <= 0) {
+    const z = bodyZoomFit(m.avail, m.natural);
+    // 不缩（装得下 / 缩到下限也装不下）：摘掉变量，CSS 回到 1，不做二次校正
+    if (z >= 1) {
       m.panel.style.removeProperty('--body-zoom');
       continue;
     }
-    const z = bodyZoomFromMeasure(m.avail, m.natural);
     m.panel.style.setProperty('--body-zoom', z.toFixed(3));
     second.push({ panel: m.panel, body: m.body, z, avail: m.avail });
   }
@@ -272,9 +296,9 @@ export function fitBodiesZoom(jobs: { panel: HTMLElement; explicitH: boolean }[]
   const fixes: { panel: HTMLElement; z: number }[] = [];
   for (const m of second) {
     const now = measureContentH(m.body);
-    // 偏差 > 2px 才二次校正（单源：shared/overlay.bodyZoomNeedsFix）
+    // 偏差 > 2px 才二次校正（单源：shared/overlay.bodyZoomNeedsFix）；校正后仍只缩不放
     if (bodyZoomNeedsFix(now, m.avail)) {
-      fixes.push({ panel: m.panel, z: clampBodyZoom((m.z * m.avail) / now) });
+      fixes.push({ panel: m.panel, z: bodyZoomRefit(m.z, m.avail, now) });
     }
   }
   for (const f of fixes) f.panel.style.setProperty('--body-zoom', f.z.toFixed(3));
@@ -402,6 +426,9 @@ function startDrag(
     anchor,
     dx: e.clientX - panel.offsetLeft,
     dy: e.clientY - panel.offsetTop,
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
     pointerId: e.pointerId,
     captureEl,
   };
@@ -497,9 +524,11 @@ function anchoredPos(el: HTMLElement, mode: OverlayAnchorMode, width?: number): 
 /** 提交拖拽（保存位置）。pointerup / blur / 丢失 up 的自愈路径统一走这里，幂等 */
 function commitDrag(): void {
   if (!drag) return;
-  const { el, key, anchor, pointerId, captureEl } = drag;
+  const { el, key, anchor, pointerId, captureEl, moved } = drag;
   drag = null;
   releaseCapture(pointerId, captureEl);
+  // 单击（位移不到门槛）：面板没挪过，什么都不写（IR2-F-14）
+  if (!moved) return;
   // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关；其余面板沿用像素坐标（量纲由类型区分，O-12）
   if (isRatioPosKey(key)) {
     const ratio: OverlayRatioPos = {
@@ -608,6 +637,14 @@ function bindOverlayPointerChrome(): void {
       }
     }
     if (drag) {
+      if (!drag.moved) {
+        const far =
+          Math.abs(e.clientX - drag.startX) >= DRAG_THRESHOLD_PX ||
+          Math.abs(e.clientY - drag.startY) >= DRAG_THRESHOLD_PX;
+        // 门槛以内不挪面板：单击不抖、也不留 1–2px 的偏移等下一帧才被设置值拽回
+        if (!far) return;
+        drag.moved = true;
+      }
       const { x, y } = overlayDragPos(
         e.clientX,
         e.clientY,

@@ -209,14 +209,23 @@ export function overlayEdgeGap(innerH: number): number {
 }
 
 /**
- * 面板默认落位（UI-02）：按客户区比例、让开结束回合按钮与出牌历史栏。
+ * 我方面板贴边后压住结束回合按钮估算区的比例达到这一档，默认上缘就改到按钮下方（IR2-F-05）。
+ * 16:9（1080p 15%）、21:9（0）不动；16:10（1280×800 88%）、4:3、1366×768（37%）让到按钮下方。
+ */
+const END_TURN_YIELD_RATIO = 0.25;
+
+/**
+ * 面板默认落位（UI-02 / IR2-F-05）：按客户区比例贴紧屏边，我方面板必要时整块让到结束回合按钮下方。
  *
  * - 我方记牌器贴右、对手 / 战棋 / 竞技场面板贴左；上缘 10% 客户区高（再往上是对手手牌与英雄簇）。
- * - 结束回合按钮在牌桌右缘内侧、历史栏贴牌桌左缘，两者都占了大半个纵向——面板只能在**横向**让：
- *   贴紧屏边。屏边留白放得下面板（21:9、面板窄）就整块落在留白里、一点不压；放不下（16:9 上 280px
- *   的面板、16:10、4:3）也是贴边压得最少。旧版固定 28 / 110px：1080p 上我方面板左缘 1612，
- *   压住结束回合按钮右缘约 46px，对手面板压住历史栏约 90px。
- * - 首启默认锁定穿透（D-6），压住的那一小条也不吃游戏点击；要挪开在解锁态拖，避让区会画出来（UX-1）。
+ * - 横向只能贴紧屏边：屏边留白放得下面板（21:9、面板窄）就整块落在留白里、一点不压。
+ * - 16:10 / 4:3 / 1366×768 这类屏边留白窄于面板的比例上，贴边的我方面板仍盖住结束回合按钮估算区
+ *   的 37–100%（绿色「结束回合」/ 黄色「无可用操作」是出牌节奏的核心提示，穿透也看不见）：
+ *   横向压住 ≥{@link END_TURN_YIELD_RATIO} 时上缘改到按钮区下方（面板变矮、列表可滚动）。
+ * - 出牌历史栏贴牌桌左缘、纵向 12%–86% 几乎通高，只有 ≥21:9 时对手面板能整块让开；
+ *   16:9 及更窄的比例上对手面板仍会压住它（1080p 约 2/3、16:10 整列），这是有意保留——让开它就只能把
+ *   对手面板压成一小截。要挪开在解锁态拖，避让区会画出来（UX-1）。
+ * - 首启默认锁定穿透（D-6），压住的部分不吃游戏点击。
  */
 export function overlayDefaultPanelPos(
   side: 'left' | 'right',
@@ -227,8 +236,140 @@ export function overlayDefaultPanelPos(
   const W = Math.max(1, innerW);
   const H = Math.max(1, innerH);
   const gap = overlayEdgeGap(H);
-  const x = side === 'right' ? W - gap - Math.max(0, width) : gap;
-  return { x: Math.max(0, Math.round(x)), y: Math.round(H * 0.1) };
+  const w = Math.max(0, width);
+  const x = Math.max(0, Math.round(side === 'right' ? W - gap - w : gap));
+  let y = Math.round(H * 0.1);
+  if (side === 'right') {
+    const endTurn = overlayAvoidZones(W, H).find((z) => z.id === 'endTurn');
+    if (endTurn && endTurn.w > 0) {
+      const covered = Math.max(0, Math.min(x + w, endTurn.x + endTurn.w) - Math.max(x, endTurn.x));
+      if (covered >= END_TURN_YIELD_RATIO * endTurn.w) y = endTurn.y + endTurn.h + gap;
+    }
+  }
+  return { x, y };
+}
+
+/** 屏上矩形（像素）：避让计算的公共形状 */
+export interface OverlayScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 面板上缘避让（IR2-F-04）：面板横向与任一矩形相交、且上缘在它底边之上时，把上缘压到它下方 `gap` 处。
+ * 面板高度随内容（最高 82vh），只要上缘在矩形底边之上就按「会压住」算。只往下挪，不改横向。
+ */
+export function overlayPanelTopAvoiding(
+  panel: { x: number; y: number; w: number },
+  rects: readonly OverlayScreenRect[],
+  gap = 6,
+): number {
+  let y = panel.y;
+  for (const r of rects) {
+    const xOverlap = Math.min(panel.x + panel.w, r.x + r.w) - Math.max(panel.x, r.x);
+    if (xOverlap <= 0) continue;
+    if (y < r.y + r.h) y = Math.max(y, Math.ceil(r.y + r.h + gap));
+  }
+  return y;
+}
+
+/**
+ * 三选一 / 留牌舞台格内字号倍率（IR2-F-18）= 字号倍率 × 「悬浮层大小」。舞台几何仍是 1.4H × H、
+ * 按 vh 对位游戏卡牌，只放大格内字与格宽；此前只乘字号倍率，「悬浮层大小」对两块舞台完全无效，
+ * 而同为贴屏部件的奥秘浮窗与手牌标记都吃它。取三位小数：它进内容指纹。
+ */
+export function overlayStageScale(
+  fontScale: number | undefined,
+  userScale: number | undefined,
+): number {
+  const font =
+    fontScale !== undefined && Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const user =
+    userScale !== undefined && Number.isFinite(userScale) && userScale > 0 ? userScale : 1;
+  return Math.round(font * user * 1000) / 1000;
+}
+
+/**
+ * 留牌评分格在屏上的估算矩形（IR2-F-04），与 overlay.css 的留牌舞台同一套 vh 公式：
+ * 选项区 `top 16vh`，4 张时 `left 6vh / width 128vh`、3 张时 `left 20vh / width 100vh`，等分列、列内
+ * 左右 0.4vh 内距；评分格宽 `min(列宽 − 0.8vh, 22vh × k)` 居中，k = 字号倍率 × 悬浮层大小（IR2-F-18）。
+ * 高度 = 徽章（1.05vh·k 字 × 1.3 行高 + 0.3vh 内距 + 0.4vh 间距）+ 评分格（0.7vh×2 内距 + 头行 1.3vh·k +
+ * 0.55vh 行距 + 两行数字 3.04vh·k + 0.15vh + 2px 边），另加 0.6vh 余量（字体度量与真机的差）。
+ * 舞台落位 `stageX / stageY` 由调用方按 {@link arenaDraftStagePos} 算好传入。
+ */
+export function mulliganStatsRects(opts: {
+  innerH: number;
+  stageX: number;
+  stageY: number;
+  count: number;
+  scale: number;
+}): OverlayScreenRect[] {
+  const vh = Math.max(1, opts.innerH) / 100;
+  const k = Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1;
+  const n = opts.count >= 4 ? 4 : Math.max(1, opts.count);
+  const optLeft = (n === 4 ? 6 : 20) * vh;
+  const optWidth = (n === 4 ? 128 : 100) * vh;
+  const cellW = optWidth / n;
+  const statsW = Math.min(cellW - 0.8 * vh, 22 * vh * k);
+  const top = opts.stageY + 16 * vh;
+  const badge = (1.05 * 1.3 * k + 0.3 + 0.4) * vh;
+  const stats = (0.7 * 2 + 1.3 * k + 0.55 + 3.0425 * k + 0.15) * vh + 2;
+  const h = Math.ceil(badge + stats + 0.6 * vh);
+  const out: OverlayScreenRect[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const cellLeft = opts.stageX + optLeft + i * cellW;
+    out.push({
+      x: Math.round(cellLeft + (cellW - statsW) / 2),
+      y: Math.round(top),
+      w: Math.round(statsW),
+      h,
+    });
+  }
+  return out;
+}
+
+/**
+ * 奥秘候选浮窗落位（IR2-F-03）。缺省与 overlay.css 同口径：左缘 `50% + 24vh`（让过对手英雄簇）、
+ * 宽 19em、字号 `max(1.3vh × 字号倍率 × 悬浮层大小, 9px)`。浮窗与我方面板都往屏幕中间长、此前谁也
+ * 不知道谁：4:3 出厂即压卡组面板 91px，「悬浮层大小」≥1.3 时压住面板头部与前两行。
+ *
+ * `avoid` = 我方面板屏上矩形（上缘 y、面板往下长；不在屏上时 null）。面板上缘高于浮窗底边、左缘落在
+ * 浮窗右半边以内时，浮窗先缩宽（不窄于 13em），仍放不下再整体左移——左移可能压到英雄簇右缘，那是
+ * 极端缩放（1280×800 × 1.6）下的取舍：面板头部与卡名比英雄簇右侧的空地更要紧。面板被拖到浮窗左侧、
+ * 或整块在浮窗下方（16:10 / 4:3 默认让到结束回合按钮下方，IR2-F-05）时不动。
+ */
+export function secretCandsPlacement(opts: {
+  innerW: number;
+  innerH: number;
+  fontScale: number;
+  userScale: number;
+  avoid: { x: number; y: number } | null;
+  gap?: number;
+}): { left: number; width: number; fontPx: number } {
+  const W = Math.max(1, opts.innerW);
+  const H = Math.max(1, opts.innerH);
+  const font = Number.isFinite(opts.fontScale) && opts.fontScale > 0 ? opts.fontScale : 1;
+  const user = Number.isFinite(opts.userScale) && opts.userScale > 0 ? opts.userScale : 1;
+  const fontPx = Math.max((1.3 * H * font * user) / 100, 9);
+  const gap = opts.gap ?? 4;
+  let left = W / 2 + 0.24 * H;
+  let width = 19 * fontPx;
+  // 浮窗底边：上缘 11vh + 最大高度 20vh（overlay.css）+ 内距与边
+  const bottom = 0.31 * H + fontPx;
+  const a = opts.avoid;
+  if (a && Number.isFinite(a.x) && Number.isFinite(a.y) && a.y < bottom) {
+    const limit = a.x - gap;
+    if (a.x > left + gap && left + width > limit) {
+      width = Math.max(13 * fontPx, limit - left);
+      left = Math.min(left, limit - width);
+    }
+  }
+  // 左右缘各自取整再相减：分别取整宽与左缘会让右缘多出 1px、越过 gap
+  const L = Math.max(0, Math.round(left));
+  const R = Math.max(L, Math.round(left + width));
+  return { left: L, width: R - L, fontPx: Math.round(fontPx * 100) / 100 };
 }
 
 /** overlay 面板坐标：负值走默认，夹进视口并留 60px 边 */
@@ -455,19 +596,76 @@ export function handArcOffsetVh(
 }
 
 /**
- * 对手手牌标记的密排口径（D2-07）。上表的扇形里相邻两张牌在 9 张时只隔约 4vh（1080p 上 ~42px），
- * 带卡名的揭示牌胶囊约 150px，会把旁边的回合胶囊整枚盖住（真实金标 9 张手牌时 4 对互相压盖）：
- *  · `compact`：≥7 张时揭示牌胶囊只放回合 + 宝石，卡名进悬停提示；
- *  · `lower`：≥9 张时奇数下标向下错一排，同一排相邻间距翻倍。扇形贴着客户区顶边，只能往下错。
+ * 对手手牌标记的拥挤口径（D2-07 / IR2-F-02）：≥7 张时胶囊只留「回合 + 宝石」（身份未知的牌留
+ * 「回合 + 来源」），卡名、预备、增益与已知牌的来源角标进悬停提示——上表的扇形里相邻两张牌在 9 张时
+ * 只隔约 3.6–4vh（1080p 上 39–43px），带卡名或角标的胶囊宽 100px 上下，会把邻居整枚盖住。
  */
-export function oppHandMarkerDensity(
-  handSize: number,
-  index: number,
-): { compact: boolean; lower: boolean } {
-  return {
-    compact: handSize >= 7,
-    lower: handSize >= 9 && index % 2 === 1,
-  };
+export function oppHandMarkerCompact(handSize: number): boolean {
+  return handSize >= 7;
+}
+
+/**
+ * 胶囊字号（像素，未乘 `--ohm-scale`），与 overlay.css 同口径：舞台 `max(1.15vh × 字号倍率, 9px)`，
+ * 胶囊 `max(0.95em, 9px / --ohm-scale)`——屏上字号 = 它 × 悬浮层大小，不低于 9px。
+ */
+export function oppHandMarkerFontPx(innerH: number, fontScale: number, userScale: number): number {
+  const font = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const user = Number.isFinite(userScale) && userScale > 0 ? userScale : 1;
+  const stage = Math.max((1.15 * Math.max(1, innerH) * font) / 100, 9);
+  return Math.max(0.95 * stage, 9 / user);
+}
+
+/** 一枚标记胶囊在舞台坐标系里的**屏上**矩形（像素，已乘 `--ohm-scale`）：cx 中心横坐标，top 上缘（未错排） */
+export interface OhmChipBox {
+  cx: number;
+  top: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 对手手牌标记的错排（IR2-F-02）：按胶囊**实际宽高**从左到右逐张排，与已排好的胶囊相交就往下错一排，
+ * 返回每张下移的排数（0 = 原位）。每排下移 `rowStep` 像素（调用方取最高胶囊的屏上高度 + 间隙）。
+ *
+ * D2-07 的旧口径是「≥9 张时奇数下标下移 1.8em」：与扇形本身的纵向落差叠加后，下标 1 恰好落到下标 2
+ * 同一排、横向只差 39px，真实金标形态（下标 2 是带角标的已知牌）下被 100% 盖住。现在不看奇偶只看几何：
+ * 放得下就不动，放不下才错排；`maxDrop` 排都放不下时取压得最少的那一排。扇形贴着客户区顶边，只往下错。
+ */
+export function oppHandMarkerDrops(
+  boxes: readonly OhmChipBox[],
+  rowStep: number,
+  maxDrop = 4,
+): number[] {
+  const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  const out: number[] = [];
+  const step = Math.max(1, rowStep);
+  for (const b of boxes) {
+    const at = (d: number) => ({
+      x0: b.cx - b.w / 2,
+      x1: b.cx + b.w / 2,
+      y0: b.top + d * step,
+      y1: b.top + d * step + b.h,
+    });
+    let best = 0;
+    let bestCost = Number.POSITIVE_INFINITY;
+    for (let d = 0; d <= maxDrop; d += 1) {
+      const r = at(d);
+      let cost = 0;
+      for (const p of placed) {
+        const ix = Math.min(r.x1, p.x1) - Math.max(r.x0, p.x0);
+        const iy = Math.min(r.y1, p.y1) - Math.max(r.y0, p.y0);
+        if (ix > 0 && iy > 0) cost += ix * iy;
+      }
+      if (cost < bestCost) {
+        best = d;
+        bestCost = cost;
+      }
+      if (cost === 0) break;
+    }
+    out.push(best);
+    placed.push(at(best));
+  }
+  return out;
 }
 
 /**
@@ -562,6 +760,53 @@ export function overlayDragPos(
 
 export function bodyZoomFromMeasure(avail: number, natural: number): number {
   return clampBodyZoom(avail / natural);
+}
+
+/**
+ * 内容区自然高度（IR2-F-06）：**可见**子元素里最低的下缘 − 最高的上缘 + 上下内距。
+ *
+ * 旧量法取 DOM 首尾子元素的 offsetTop：`display:none` 的子元素 offsetTop / offsetHeight 都是 0，
+ * 开局到第一个随从进墓地之前 body 末尾是空的墓地宿主（`:empty` → none），自然高被量成 ≈8px、
+ * 缩放夹到 2.2 倍；CSS `order` 又让 DOM 首尾与视觉首尾不一致。这里不看顺序只取极值，隐藏的不算。
+ */
+export function measureVisibleSpan(
+  items: readonly { top: number; height: number; visible: boolean }[],
+  pad: number,
+): number {
+  let top = Number.POSITIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const it of items) {
+    if (!it.visible) continue;
+    top = Math.min(top, it.top);
+    bottom = Math.max(bottom, it.top + it.height);
+  }
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) return 0;
+  return bottom - top + pad;
+}
+
+/** 固定高度面板内容缩小的下限：再小字就读不清了，宁可滚动 */
+export const BODY_ZOOM_FIT_MIN = 0.7;
+
+/**
+ * 固定高度面板（独立卡组 / 对手窗、工具条「固定高度」）的内容缩放（IR2-F-06）：只缩不放。
+ *
+ * - 装得下：1（此前放大到 2.2 倍：开局 / 等待态行高 66px、头部 97px、只见 5 行）；
+ * - 缩到 ≥0.7 能装下：按比例缩小；
+ * - 缩到 0.7 也装不下（30 张牌的中局）：不缩、滚动——此前夹在 0.7 仍要滚动，副标题行压到 11px 高。
+ */
+export function bodyZoomFit(avail: number, natural: number): number {
+  if (!(natural > 0) || !(avail > 0) || natural <= avail) return 1;
+  const z = avail / natural;
+  return z >= BODY_ZOOM_FIT_MIN ? Math.round(z * 1000) / 1000 : 1;
+}
+
+/**
+ * 首轮缩放后的二次校正（{@link bodyZoomFit} 同口径）：上一轮不缩（1）就不校正；否则按实测高度
+ * 等比修正，仍夹在 [0.7, 1]。
+ */
+export function bodyZoomRefit(z: number, avail: number, now: number): number {
+  if (z >= 1 || !(now > 0) || !(avail > 0)) return z;
+  return Math.max(BODY_ZOOM_FIT_MIN, Math.min(1, Math.round(((z * avail) / now) * 1000) / 1000));
 }
 
 export function bodyZoomNeedsFix(now: number, avail: number, slop = 2): boolean {

@@ -819,9 +819,9 @@ function deckRowPct(
 function renderDeckFooter(deck: DeckVM): void {
   const foot = ui.$('#deck-footer');
   foot.replaceChildren();
-  // §6.1 槽⑦：牌库 / 手牌 / 今日 / 思考，四枚 .foot-pill（图标 + 数字）
+  // §6.1 槽⑦：牌库 / 今日 / 思考（图标 + 数字）。手牌数不再重复（IR2-F-19）：手牌分区标题
+  // 「手牌 6 张」已经写了，底栏第二处同数只占宽度——280px 底栏放三枚已经吃紧
   foot.append(footPill('i-deck', `${t('overlay.deck')} ${deck.totalRemaining}`, 'deck'));
-  foot.append(footPill('i-hand', `${t('overlay.hand')} ${deck.handSize}`, 'hand'));
   const today = ui.sessionFootPill();
   if (today) foot.append(today);
   if (liveState()?.settings.showTimer) ui.fillFooterThink(foot);

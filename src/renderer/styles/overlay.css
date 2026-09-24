@@ -225,14 +225,29 @@ body.solo-panel .resize-grip {
   order: 1;
 }
 
-/* 底栏 26 高 / padding / 底与线在 tokens.css；这里只留换行与两端对齐。 */
+/* 底栏 26 高 / padding / 底与线在 tokens.css；这里只留单行与两端对齐。
+   不换行（IR2-F-20）：定高 26px 却 flex-wrap: wrap，长文案 / 英文下折到第二行的胶囊被面板
+   overflow:hidden 整枚裁掉（「Today 3-2」消失）。改单行、胶囊可收缩、文字省略，谁也不整枚消失。 */
 .panel-footer {
   flex-shrink: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   justify-content: space-between;
   font-weight: 500;
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
+}
+
+.panel-footer .foot-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.panel-footer .foot-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel-footer:empty {
@@ -289,6 +304,15 @@ body.solo-panel .resize-grip {
   color: var(--hm-ok-text);
   border-color: var(--hm-ok-line);
   background: var(--hm-ok-soft);
+}
+
+/* 分区标题里的次级小字（「调度换 3 张」）：tokens.css 那条是 .81em 裸写，`.sep` 自身又是 .81em，
+   屏上只剩 8.5px、缩放 0.8 时 6.8px，跌破 §2.2「悬浮层任何字 ≥9px」（IR2-F-11）。面板里补上兜底公式，
+   字色提到二级字（三级字小字像素实测不到 4.5:1）。主窗那份不动 */
+.panel .sep .sample-tag {
+  --fs: 0.81em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  color: var(--hm-text-2);
 }
 
 /* 对手传说组提示（WP-4D，F1-06 c）：「对手打出了 X，同组可能还有：」一句，行列表之前 */
@@ -446,13 +470,21 @@ body.solo-panel .resize-grip {
   background: var(--hm-sample-soft);
 }
 
-/* 触发提示 chip：会被哪些我方动作检验；? = 条件型；✋ = 仅手动 */
+/* 触发提示 chip：会被哪些我方动作检验；? = 条件型；✋ = 仅手动。
+   主信息是卡名（IR2-F-20）：此前触发标签 flex-shrink:0，长文案 / 英文下卡名被挤成「Rat…」「捕…」而
+   「Minion / Spell」完整。现在卡名至少留 6 个字宽，标签先收缩（整枚裁在右侧，全文在行提示里） */
 .secret-trigs {
   position: relative;
   display: inline-flex;
   gap: 2px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   margin-right: calc(4px * var(--body-zoom, 1));
+}
+
+.row.secret-row .name {
+  min-width: min(6em, 45%);
 }
 
 /* 触发 chip 进 marks 槽语义：单色 --hm-mark，不再每种触发一个彩色底（§6.8） */
@@ -605,7 +637,7 @@ body.solo-panel .resize-grip {
 }
 
 /* ===== 拉伸把手 =====
-   16×16 右下、默认 .35 / panel:hover 1 / 自身 hover accent 全在 tokens.css；
+   16×16 右下、静止态 --hm-text-2 不叠透明度（IR2-F-10）/ 自身 hover accent 全在 components-overlay.css；
    图标已是 overlay.html 内联 sprite 的 <svg class="ic"><use href="#i-resize">。 */
 .resize-grip {
   touch-action: none;
@@ -813,13 +845,12 @@ body.solo-panel .resize-grip {
   font-weight: 700;
 }
 
+/* 思考计时是底栏里一枚普通胶囊（fillFooterThink）：此前沿用旧「独占一行」的写法（width 100% + 居中 +
+   三级字），在 26px 定高底栏里被挤到第二行裁掉，浅色下三级字只有 2.84:1（IR2-F-11 / IR2-F-20）。
+   字色回到 .foot-pill 的二级字、底用 --hm-chip-bg，不再单独换行 */
 .panel-footer .think-line {
-  width: 100%;
-  margin-top: 3px;
   --fs: 0.81em;
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
-  color: var(--hm-text-3);
-  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1389,7 +1420,7 @@ body.solo-panel .resize-grip {
 /* 未知牌（无 cardId 的复制 / 隐藏洗入）：通道 ④ + 1px dashed 「?」宝石 */
 .row.unknown .gem {
   background: var(--hm-gem-unknown);
-  color: var(--hm-text-2);
+  color: var(--hm-text); /* 二级字压深灰渐变只有 4.1:1（IR2-F-12） */
   outline: 1px dashed rgba(255, 255, 255, 0.35);
   outline-offset: -2px;
 }
@@ -1517,6 +1548,15 @@ body.solo-panel .resize-grip {
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   color: var(--hm-text-2);
   line-height: 1.45;
+}
+
+/* 独立竞技场窗胜率格（IR2-F-16）：低样本「○」跟在胜率后（§6.12），tokens.css 的 .pct 定宽 34px 又不禁
+   换行，「51%」与 ○ 折成两行、越出格底（长文案「58% stress」同样）。这里改成至少 34px、不换行：
+   数字仍右对齐，带 ○ 的那格向左多出一个字形宽 */
+#arena-draft-body .row .pct {
+  width: auto;
+  min-width: 34px;
+  white-space: nowrap;
 }
 
 /* 竞技场三选一卡下评分：对齐 Firestone 140vh 舞台 + 13/55/80 vh 三列区。
@@ -1657,7 +1697,8 @@ body.solo-panel .resize-grip {
   grid-template-columns: 1fr 1fr;
   gap: 0.55vh 0.7vh;
   width: 100%;
-  max-width: 22vh;
+  /* 格宽随格内字号倍率（字号 × 悬浮层大小，IR2-F-18）放大，列宽（80vh ÷ 3）封顶 */
+  max-width: calc(22vh * var(--arena-draft-font-scale, 1));
   padding: 0.7vh 0.85vh;
   border-radius: var(--hm-radius-sm);
   background: var(--hm-stage-bg);
@@ -1829,7 +1870,8 @@ body.solo-panel .resize-grip {
   grid-template-columns: 1fr 1fr;
   gap: 0.55vh 0.7vh;
   width: 100%;
-  max-width: 22vh;
+  /* 格宽随格内字号倍率放大（IR2-F-18）；layoutPanels 按同一公式估评分格矩形让开两侧面板（IR2-F-04） */
+  max-width: calc(22vh * var(--mulligan-font-scale, 1));
   padding: 0.7vh 0.85vh;
   border-radius: var(--hm-radius-sm);
   background: var(--hm-stage-bg);
@@ -1889,7 +1931,8 @@ body.solo-panel .resize-grip {
   gap: 0.5vh;
   min-height: 1.3em;
   line-height: 1.2;
-  color: var(--hm-text-3);
+  /* 1vh 小字压舞台深底：三级字像素实测 4.0–4.3:1（IR2-F-11），用二级字（舞台内映射到 --hm-stage-text-2） */
+  color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -2262,6 +2305,27 @@ body.solo-panel .resize-grip {
   cursor: grabbing;
 }
 
+/* 三枚舞台拖柄：带文字角标、静止态不再半透明（IR2-F-22 / IR2-F-10）。
+   调度期留牌舞台与对手手牌标记的两枚同款无标签圆点并排在屏顶，外观分不出各拖什么；.5 透明度叠
+   --hm-text-2 静止态只有 2.1–2.2:1。拖柄只在解锁态出现（锁定态淡出、不接指针，见下方 D-8 规则），
+   常显不影响直播画面。圆点改成「图标 + 9px 起的短标签」胶囊；放在三条主规则之后以覆盖宽度与透明度。 */
+.arena-draft-stage .arena-draft-handle,
+.mulligan-stage .mulligan-handle,
+.ohm-stage .ohm-handle {
+  width: auto;
+  padding: 0 6px 0 4px;
+  gap: 3px;
+  opacity: 1;
+}
+
+.handle-label {
+  --fs: 0.9em;
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .ohm-chips {
   position: absolute;
   inset: 0;
@@ -2287,8 +2351,10 @@ body.solo-panel .resize-grip {
   border-radius: 999px;
   border: 1px solid var(--hm-line);
   background: rgba(var(--hm-surface-rgb) / 0.9);
+  /* 下限分母是胶囊自己的缩放 --ohm-scale（屏上字号 = 字号 × --ohm-scale ≥ 9px）。此前借用面板的
+     --overlay-scale（含客户区高的自动基准，800 高时 0.8）：窄屏上胶囊无故放大 25%，挤得更满（IR2-F-02） */
   --fs: 0.95em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-size: max(var(--fs), calc(9px / var(--ohm-scale, 1)));
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2365,12 +2431,10 @@ body.solo-panel .resize-grip {
   color: var(--hm-text-3);
 }
 
-/* D2-07：对手手牌 ≥9 张时奇数位胶囊向下错一排（JS 打 .lower，口径 shared/overlay.oppHandMarkerDensity）。
-   胶囊高约 1.7em（宝石 1.35em + 上下内距 + 边框），scale 以中心为原点：错 1.8em × --ohm-scale 两排不相交。
+/* 拥挤态错排（IR2-F-02）：下移量由 JS 按胶囊屏上尺寸逐张算（shared/overlay.oppHandMarkerDrops），
+   写成行内 margin-top 像素，.lower 只是「下移过」的标记。D2-07 的「奇数位固定下移 1.8em」与扇形
+   本身的纵向落差叠加后，下标 1 恰好落到下标 2 同一排，被带角标的已知牌整枚盖住。
    用 margin-top 而不是改 transform——上面那两条 transform 是 [LOCK]（P2-23）。 */
-.ohm-chips .ohm-chip.lower {
-  margin-top: calc(1.8em * var(--ohm-scale, 1));
-}
 
 /* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
    锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
@@ -2402,11 +2466,13 @@ html[data-locked='true'] .panel > .resize-grip {
   border: 0;
   background: none;
   font: inherit;
-  color: var(--hm-text-3);
+  /* --hm-text-3 叠透明度后只有约 2:1（IR2-F-23）：提到二级字 */
+  color: var(--hm-text-2);
   cursor: pointer;
 }
 
-.lock-badge .ic {
+.lock-badge .ic,
+.unlock-badge .ic {
   width: 12px;
   height: 12px;
 }
@@ -2419,6 +2485,21 @@ html[data-locked='true'] .lock-badge {
 html[data-peek='true'] .lock-badge {
   pointer-events: auto;
   color: var(--hm-accent);
+}
+
+/* IR2-F-23：解锁态在屏上与锁定态几乎无差别（唯一可见差异是低对比的工具条 / 拉伸把手），
+   解锁后忘了锁回，点面板盖住的牌桌区域没反应却看不出原因。解锁态标题行常挂开锁角标（warn 色，
+   非文本 ≥3:1；说明走 data-i18n-tip），工具条静止态也改成常显（components-overlay.css）。
+   出厂即解锁，不再给整块面板描框，免得常驻噪音。独立面板窗不写 data-locked，角标不出。 */
+.unlock-badge {
+  display: none;
+  flex: none;
+  align-items: center;
+  color: var(--hm-warn-text);
+}
+
+html[data-locked='false'] .unlock-badge {
+  display: inline-flex;
 }
 
 /* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
@@ -2571,4 +2652,24 @@ html[data-locked='true'] .calib-zones {
   .calib-zone {
     border-color: Highlight;
   }
+}
+
+/* ===== IR2-F-20：长文案 / 英文下主信息先让位的修正（战棋英雄行） =====
+   英雄行右端 .bg-meta（血量 + 酒馆胶囊 +「Avg x.xx」）此前 flex-shrink:0 固定占 ≈120px，英文英雄名
+   只剩 ≈110px（「Ambassador …」「Mutanus the Dev…」）——要辨认的恰恰是这一行。名字至少留约 12 个
+   拉丁字符宽，场均先省略（完整值与出处在它的提示里）。单列一段放在文件末尾，覆盖前面的英雄行主规则。 */
+.bg-hero-row .name {
+  min-width: min(7.5em, 50%);
+}
+
+.bg-hero-row .bg-meta {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.bg-hero-row .bg-meta .bg-cloud-avg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

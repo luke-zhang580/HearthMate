@@ -33,7 +33,6 @@ import { setTip, setTipKv } from '../ui/tip.js';
 import {
   addMarks,
   fallbackAlertPlaceholders,
-  footPill,
   renderAlertLine,
   renderSubChips,
   setOrder,
@@ -277,11 +276,13 @@ export function renderOppPanel(): boolean {
 
 /**
  * 数值指纹变化时的原位 patch：行集合与顺序由结构指纹保证不变，
- * 只回写「已使用」的 ×N、导入卡组的 ×N / 概率 / 压暗，以及底栏两枚计数胶囊。
+ * 只回写「已使用」的 ×N、导入卡组的 ×N / 概率 / 压暗，以及对手手牌分区的「已知 M / N」。
  * DOM 与 VM 对不上（防御性兜底）时返回 false，调用方落回整面板重建。
  */
 function patchOppPanelValues(opp: OppVM): boolean {
   const body = ui.$('#opp-body');
+  const handHead = body.querySelector<HTMLElement>('.sep[data-opp-hand-head]');
+  if (handHead) syncOppHandCount(handHead, opp);
   const playedRows = body.querySelectorAll<HTMLElement>('.row[data-opp-played]');
   if (playedRows.length !== opp.played.length) return false;
   for (let i = 0; i < opp.played.length; i++) {
@@ -338,17 +339,48 @@ function patchOppPanelValues(opp: OppVM): boolean {
     return false;
   }
 
-  renderOppFooter(opp);
+  renderOppFooter();
   return true;
 }
 
-/** 对手面板底栏（整建与原位 patch 共用，保证两条路径一致） */
-function renderOppFooter(opp: OppVM): void {
-  const foot = ui.$('#opp-footer');
-  foot.replaceChildren();
-  // §6.7 底栏顺序保留（手牌左、牌库右）
-  foot.append(footPill('i-hand', `${t('overlay.hand')} ${opp.handSize}`, 'hand'));
-  foot.append(footPill('i-deck', `${t('overlay.deck')} ${opp.deckCount}`, 'deck'));
+/**
+ * 对手面板底栏（整建与原位 patch 共用，保证两条路径一致）。
+ *
+ * 手牌 / 牌库数只留头部胶囊一处（IR2-F-19）：此前头部胶囊「手牌 9」、分区计数「对手手牌 ×9」、
+ * 底栏「手牌 9」三处写同一个数，280px 面板的纵向空间又最紧。底栏现在没有头部没有的量，
+ * 清空后由 `.panel-footer:empty` 收起，把 26px 还给列表。
+ */
+function renderOppFooter(): void {
+  ui.$('#opp-footer').replaceChildren();
+}
+
+/**
+ * 对手手牌分区的计数（IR2-F-19）：手牌总数只在头部胶囊写一次（「手牌 9」），这里只在逐张列表
+ * 漏了牌时直说「已知 M / N」——此前一致时也写「×9」，与头部、底栏凑成同一个数三处。
+ * 计数以 `handSize`（对手实际手牌数）为准：逐张列表可能漏掉未跟踪的牌（重连、日志缺口）。
+ */
+function oppHandCountText(opp: OppVM): string | null {
+  const known = (opp.hand ?? []).length;
+  const total = Math.max(opp.handSize, known);
+  return known < total ? fmt('overlay.oppHandKnownOf', { m: known, n: total }) : null;
+}
+
+/** 分区标题上的计数胶囊按 {@link oppHandCountText} 增删改（整建与原位 patch 共用） */
+function syncOppHandCount(sep: HTMLElement, opp: OppVM): void {
+  const text = oppHandCountText(opp);
+  let count = sep.querySelector<HTMLElement>('.sep-count');
+  if (!text) {
+    count?.remove();
+    return;
+  }
+  if (!count) {
+    count = document.createElement('span');
+    count.className = 'sep-count';
+    const label = sep.querySelector('.sep-label');
+    if (label) label.after(count);
+    else sep.prepend(count);
+  }
+  count.textContent = text;
 }
 
 /**
@@ -367,20 +399,12 @@ function buildOppHandSection(body: HTMLElement, opp: OppVM): void {
   const block: HTMLElement[] = [];
   const sep = document.createElement('div');
   sep.className = 'sep';
+  sep.dataset.oppHandHead = '1';
   const label = document.createElement('span');
   label.className = 'sep-label';
   label.textContent = t('overlay.oppHand');
   sep.append(label);
-  const count = document.createElement('span');
-  count.className = 'sep-count';
-  // 计数以 `handSize`（对手实际手牌数）为准：逐张列表可能漏掉未跟踪的牌
-  // （重连、日志缺口），此前写 hand.length，于是面板说「×3」而底栏说「手牌 5」。
-  // 两个数不一致时直说「已知 M / N」，不拿已知数冒充总数。
-  const known = hand.length;
-  const total = Math.max(opp.handSize, known);
-  count.textContent =
-    known < total ? fmt('overlay.oppHandKnownOf', { m: known, n: total }) : timesCountLabel(total);
-  sep.append(count);
+  syncOppHandCount(sep, opp);
   // 调度换了几张：只在真换过牌时出，0 张不占位
   if (opp.mulliganCount > 0) {
     const mull = document.createElement('span');
@@ -738,5 +762,5 @@ function buildOppBody(body: HTMLElement, s: AppSettings, opp: OppVM): void {
   if (!renderAlertLine(document.getElementById('opp-alert'), alerts, setTip)) {
     fallbackAlertPlaceholders(body, alerts, OPP_ORDER.placeholder);
   }
-  renderOppFooter(opp);
+  renderOppFooter();
 }

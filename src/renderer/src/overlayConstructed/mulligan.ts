@@ -13,6 +13,9 @@ import {
   mullKeepTone as mullKeepToneOf,
   mulliganOfferCards,
   mulliganSectionVisible,
+  mulliganStatsRects,
+  overlayStageScale,
+  type OverlayScreenRect,
 } from '../../../shared/overlay.js';
 import { ui, lastFp } from './state.js';
 import { setTip } from '../ui/tip.js';
@@ -215,6 +218,43 @@ function renderMulliganOnCards(
 }
 
 /**
+ * 留牌期评分格在屏上的估算矩形（IR2-F-04）；调度舞台不显示时为空。
+ *
+ * 评分格与游戏换牌卡对位、不能挪；两侧面板贴屏边、宽 280 × 缩放——16:10 / 4:3 与放大后的 1080p 上
+ * 最左 / 最右一格压住对手面板与卡组面板的头部（1280×800 压 61px、1024×768 压 169px）。overlay.ts 的
+ * layoutPanels 据此把压到的面板上缘挪到评分格下方（只在留牌期，不落盘）。几何按 CSS 同一套 vh 公式估
+ * （shared/overlay.mulliganStatsRects），与舞台当前落位（含拖过的位置）一致。
+ */
+export function mulliganAvoidRects(): OverlayScreenRect[] {
+  const state = liveState();
+  const stage = ui.mulliganStage;
+  if (!state || !stage || ui.soloPanel) return [];
+  const offer = mulliganOfferCards(state.deck?.mulliganHand);
+  const active = mulliganSectionVisible(
+    state.game.inGame,
+    state.game.duringMulligan,
+    offer.length,
+    state.game.turn,
+  );
+  if (!active) return [];
+  const pos = isPointerHeld(stage)
+    ? { x: stage.offsetLeft, y: stage.offsetTop }
+    : arenaDraftStagePos(
+        resolvePendingPos(stage, state.settings.overlayPosMulligan),
+        arenaDraftStageRect(innerWidth, innerHeight),
+        innerWidth,
+        innerHeight,
+      );
+  return mulliganStatsRects({
+    innerH: innerHeight,
+    stageX: pos.x,
+    stageY: pos.y,
+    count: offer.length,
+    scale: overlayStageScale(state.settings.overlayFontScale, state.settings.overlayScale),
+  });
+}
+
+/**
  * 换牌展示期把留牌建议叠在游戏卡上方；进入回合或独立面板窗则隐藏。
  * 返回 active（是否处于换牌展示）与 dirty（本帧是否重建了评分 DOM）。
  */
@@ -242,7 +282,8 @@ export function renderMulliganStage(): { active: boolean; dirty: boolean } {
     return { active: false, dirty: false };
   }
 
-  const fontScale = state.settings.overlayFontScale ?? 1;
+  // 格内字号 = 字号倍率 × 悬浮层大小（IR2-F-18）；舞台几何仍按 vh 对位游戏换牌卡
+  const fontScale = overlayStageScale(state.settings.overlayFontScale, state.settings.overlayScale);
   const liveStage = ui.mulliganStage;
   if (liveStage && !liveStage.classList.contains('hidden')) {
     layoutMulliganStage(liveStage);

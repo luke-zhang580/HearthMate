@@ -50,8 +50,11 @@ import {
   overlayDefaultPanelPos,
   overlayEffectiveScale,
   overlayFontPx,
+  overlayPanelTopAvoiding,
   overlayPanelWidth,
   overlayTextHaloOn,
+  secretCandsPlacement,
+  type OverlayScreenRect,
   overlayPhase,
   overlaySettling,
   fitPopExtraRows,
@@ -70,6 +73,7 @@ import {
 import {
   initOverlayConstructed,
   invalidateOverlayFps,
+  mulliganAvoidRects,
   renderArenaDraftPanel,
   renderMulliganStage,
   renderDeckPanel,
@@ -86,6 +90,7 @@ import {
   bindBodyLoadRefit,
   bindDrag,
   bindResize,
+  isPointerHeld,
   migrateLegacyPositions,
   syncClickThroughLock,
   type LegacyPosJob,
@@ -476,11 +481,37 @@ function hideDetachedPanels(): void {
   if (arenaDraftPanel) arenaDraftPanel.classList.add('hidden');
 }
 
+/** layoutPanels 的产出：两块主面板是否固定高度 + 我方面板屏上矩形（贴屏部件据此让位） */
+interface PanelLayout {
+  deckExplicitH: boolean;
+  oppExplicitH: boolean;
+  /** 我方面板屏上左上角与宽（全屏层；独立面板窗为 null） */
+  deckRect: { x: number; y: number; w: number } | null;
+}
+
+/**
+ * 留牌期让位（IR2-F-04）：面板横向压住评分格、上缘又在评分格底边之上时，本帧把上缘挪到评分格下方
+ * （不落盘，留牌结束即回到原位）。拖动 / 拉伸中的面板归指针管，不动。
+ * @returns 本帧面板实际上缘（没有落位时 undefined）
+ */
+function yieldToMulligan(
+  panel: HTMLElement,
+  pos: { x: number; y: number } | null,
+  width: number,
+  rects: readonly OverlayScreenRect[],
+): number | undefined {
+  if (!pos) return undefined;
+  if (!rects.length || isPointerHeld(panel)) return pos.y;
+  const y = overlayPanelTopAvoiding({ x: pos.x, y: pos.y, w: width }, rects);
+  if (y !== pos.y) panel.style.top = `${y}px`;
+  return y;
+}
+
 /**
  * 面板几何：独立面板窗铺满窗口，全屏层按设置落位 / 缩放 / 定高。
- * @returns 两块主面板是不是被用户拖成了固定高度（决定后面要不要测内容缩放）
+ * @returns 两块主面板是不是被用户拖成了固定高度（决定后面要不要测内容缩放）与我方面板屏上矩形
  */
-function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: boolean } {
+function layoutPanels(s: AppSettings): PanelLayout {
   if (isSoloPanelName(soloPanel)) {
     for (const name of SOLO_PANEL_NAMES) {
       const el = panelByName[name];
@@ -498,7 +529,11 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
         el.classList.add('hidden');
       }
     }
-    return { deckExplicitH: soloPanel === 'deck', oppExplicitH: soloPanel === 'opp' };
+    return {
+      deckExplicitH: soloPanel === 'deck',
+      oppExplicitH: soloPanel === 'opp',
+      deckRect: null,
+    };
   } else {
     // UI-06：面板实际缩放 = 自动基准（客户区高 / 1080，夹 0.8–2）× 用户倍率
     const scale = overlayEffectiveScale(s.overlayScale, innerHeight);
@@ -506,11 +541,15 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
     const deckW = overlayPanelWidth(s.overlaySizeDeck.w) * scale;
     const oppW = overlayPanelWidth(s.overlaySizeOpp.w) * scale;
     const listW = 280 * scale;
-    // UI-02：没拖过的面板按客户区比例落位、贴紧屏边让开结束回合按钮与出牌历史栏
+    // 留牌期评分格（IR2-F-04）：压住它的面板本帧让到它下方
+    const mullRects = mulliganAvoidRects();
+    // UI-02 / IR2-F-05：没拖过的面板按客户区比例落位、贴紧屏边；16:10 / 4:3 上我方面板让到结束回合下方
     const deckDef = overlayDefaultPanelPos('right', deckW, innerWidth, innerHeight);
     const oppDef = overlayDefaultPanelPos('left', oppW, innerWidth, innerHeight);
     const deckPos = positionPanel(deckPanel, s.overlayPosDeck, deckDef.x, deckDef.y, deckW);
     const oppPos = positionPanel(oppPanel, s.overlayPosOpp, oppDef.x, oppDef.y, oppW);
+    const deckTop = yieldToMulligan(deckPanel, deckPos, deckW, mullRects);
+    const oppTop = yieldToMulligan(oppPanel, oppPos, oppW, mullRects);
     if (bgPanel) {
       const bgDef = overlayDefaultPanelPos('left', listW, innerWidth, innerHeight);
       const bgPos = positionPanel(
@@ -520,10 +559,11 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
         bgDef.y,
         listW,
       );
+      const bgTop = yieldToMulligan(bgPanel, bgPos, listW, mullRects);
       bgPanel.style.width = '280px';
       bgPanel.style.transform = `scale(${scale})`;
       // 战棋面板只有自动高度：上限按上缘与缩放折算，拖低 / 放大后底部不掉出屏外（IR-F-08）
-      applyAutoMaxHeight(bgPanel, bgPos?.y ?? bgPanel.offsetTop, scale);
+      applyAutoMaxHeight(bgPanel, bgTop ?? bgPanel.offsetTop, scale);
     }
     // 全屏选秀用卡下舞台（CSS vh），不再定位可拖列表面板
     if (arenaDraftPanel && !arenaDraftPanel.classList.contains('hidden')) {
@@ -537,14 +577,46 @@ function layoutPanels(s: AppSettings): { deckExplicitH: boolean; oppExplicitH: b
       arenaDraftPanel.style.width = '280px';
       arenaDraftPanel.style.transform = `scale(${scale})`;
     }
-    applySize(deckPanel, s.overlaySizeDeck, deckPos?.y);
-    applySize(oppPanel, s.overlaySizeOpp, oppPos?.y);
+    applySize(deckPanel, s.overlaySizeDeck, deckTop);
+    applySize(oppPanel, s.overlaySizeOpp, oppTop);
     deckPanel.style.transform = `scale(${scale})`;
     oppPanel.style.transform = `scale(${scale})`;
     // D-7：旧版绝对像素位置迁移成锚边 + 比例（只在客户区可信时，每键每会话至多一次）
     if (positionsTrusted(s)) migrateLegacyPositions(s, legacyPosJobs(deckW, oppW, listW));
-    return { deckExplicitH: s.overlaySizeDeck.h > 0, oppExplicitH: s.overlaySizeOpp.h > 0 };
+    return {
+      deckExplicitH: s.overlaySizeDeck.h > 0,
+      oppExplicitH: s.overlaySizeOpp.h > 0,
+      deckRect: deckPos ? { x: deckPos.x, y: deckTop ?? deckPos.y, w: deckW } : null,
+    };
   }
+}
+
+/** 上次写进奥秘浮窗的落位（left,width）：没变就不碰 style（样式写入会触发命中矩形重采） */
+let lastSecretGeom = '';
+
+/**
+ * 奥秘候选浮窗与我方面板互避（IR2-F-03）：浮窗左缘固定在中线 +24vh、宽随「字号 × 悬浮层大小」长，
+ * 我方面板贴右缘往左长，此前谁也不知道谁（4:3 出厂压 91px，缩放 ≥1.3 盖住面板头部与前两行）。
+ * 面板在屏上且挡在浮窗右侧时，按 shared/overlay.secretCandsPlacement 先缩宽、再左移；
+ * 面板被热键收起 / 在独立窗 / 整块在浮窗下方时照缺省。独立面板窗不出浮窗。
+ */
+function placeSecretCands(s: AppSettings, deckRect: PanelLayout['deckRect']): void {
+  const el = document.getElementById('secret-cands');
+  if (!el || soloPanel || el.classList.contains('hidden')) return;
+  const deckOnScreen =
+    !!deckRect && !deckPanel.classList.contains('hidden') && !hotkeyHiddenPanels.has('deck');
+  const p = secretCandsPlacement({
+    innerW: innerWidth,
+    innerH: innerHeight,
+    fontScale: s.overlayFontScale ?? 1,
+    userScale: s.overlayScale ?? 1,
+    avoid: deckOnScreen ? deckRect : null,
+  });
+  const geom = `${p.left},${p.width}`;
+  if (geom === lastSecretGeom && el.style.left) return;
+  lastSecretGeom = geom;
+  el.style.left = `${p.left}px`;
+  el.style.width = `${p.width}px`;
 }
 
 /**
@@ -592,7 +664,7 @@ function renderOverlayFrame(): void {
     if (cardPopCtl.activeCardId()) hideCardPop();
   }
 
-  const { deckExplicitH, oppExplicitH } = layoutPanels(s);
+  const { deckExplicitH, oppExplicitH, deckRect } = layoutPanels(s);
 
   const { drafting, dirty: arenaDirty } = renderArenaDraftPanel();
   const { dirty: mullDirty } = renderMulliganStage();
@@ -606,6 +678,7 @@ function renderOverlayFrame(): void {
   // 对局结束回到炉石主界面时它会继续糊在屏幕中央。showSecrets 关掉时也必须真的不出。
   const boardBase = normal && !soloPanel && !drafting && !!s.overlayEnabled && state.game.inGame;
   renderOverlayBoard(boardBase && !!s.showSecrets);
+  placeSecretCands(s, deckRect);
   // 对手手牌标记层：显隐口径在 shared/overlay.oppHandMarkersShouldShow（普通 / 专家两档都出，
   // ROADMAP U2「对手手牌是对局事实类」）；选秀期整屏是三选一舞台，标记层让位
   const handMarksDirty = drafting ? false : renderOppHandMarkers();
@@ -1355,9 +1428,15 @@ function hideLegend(): void {
 /**
  * 卡牌大图接管弹层：内容已被 cardPop 控制器换掉，这里只摘掉图例的 `.text-mode`
  * 宽度类（220 → 280），不能再动显隐，否则会把刚弹出的卡图一起藏掉。
+ *
+ * 只在指针真的落到卡牌锚点（会弹卡图的行 / 胶囊）上时让位（IR2-F-07）：此前 body 上任何 mouseover
+ * 都让位，指针掠过「手牌 6 张」这类分区标题或行间空隙时图例被摘掉宽度类（220 → 280，右溢 47px），
+ * 而卡图永远不会来接管——`legendOpen` 已置 false，此后点面板任何位置 / 再点图例按钮都收不掉它。
  */
-function releaseLegend(): void {
+function releaseLegend(e: Event): void {
   if (!legendOpen) return;
+  const el = e.target instanceof Element ? e.target : null;
+  if (!el?.closest('[data-card-id], [data-possible-pool]')) return;
   legendOpen = false;
   cardPop.classList.remove('text-mode');
 }
@@ -1393,7 +1472,9 @@ function onToolClick(
 ): void {
   if (kind === 'legend') {
     closeToolPops();
-    showLegend(btn);
+    // 再点一次收起（IR2-F-07：此前只会重开，图例按钮不是开关）
+    if (legendOpen) hideLegend();
+    else showLegend(btn);
     return;
   }
   hideLegend();

@@ -545,12 +545,37 @@ function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
     else setTimeout(send, 0);
   };
 
+  /**
+   * 这条 style 变更会不会改动命中矩形（IR2-H-17）：只有命中元素自己、或它的祖先（舞台 / 浮窗宿主、
+   * 窗壳 html / body）上的样式写入才可能挪动矩形。命中元素**内部**的样式写入——回合计时器每秒写
+   * `--p`、卡条懒加载回填 `background-image`——不改外框，此前每次都触发一轮全量
+   * `querySelectorAll` + 逐元素 `getBoundingClientRect`（强制布局）。
+   */
+  const styleMovesRects = (target: Node): boolean => {
+    if (typeof Element === 'undefined' || !(target instanceof Element)) return true;
+    if (target === document.documentElement || target === document.body) return true;
+    try {
+      return target.matches(OVERLAY_RECT_SEL) || target.querySelector(OVERLAY_RECT_SEL) !== null;
+    } catch {
+      return true;
+    }
+  };
+
+  const onMutations = (records: MutationRecord[]): void => {
+    for (const r of records) {
+      if (r.type !== 'attributes' || r.attributeName !== 'style' || styleMovesRects(r.target)) {
+        schedule();
+        return;
+      }
+    }
+  };
+
   const observe = (): void => {
     if (observing) return;
     observing = true;
     try {
       if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
-        new MutationObserver(schedule).observe(document.documentElement, {
+        new MutationObserver(onMutations).observe(document.documentElement, {
           subtree: true,
           childList: true,
           attributes: true,

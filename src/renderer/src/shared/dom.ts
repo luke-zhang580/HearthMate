@@ -260,6 +260,12 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
       reset(): void {},
     };
   }
+  /**
+   * 本宿主已经回填过的卡图（IR2-H-14）：面板整建（手牌进出、入场序攻血变化都会触发）后同一张牌的
+   * 新行直接写背景，不再先清空、等观察器下一帧回填——此前每次整建整批图块闪一下空底。
+   * 只记 cardId（字符串，上限 = 本局出现过的不同卡牌数），reset() 不清：它断开的是旧 DOM 节点。
+   */
+  const loaded = new Set<string>();
   const observer = new IntersectionObserver(
     (entries) => {
       for (const en of entries) {
@@ -268,6 +274,7 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
         const id = el.dataset.tileSrc;
         if (id) {
           el.style.backgroundImage = cardArtTileCss(id);
+          loaded.add(id);
           delete el.dataset.tileSrc;
         }
         observer.unobserve(el);
@@ -277,6 +284,11 @@ export function makeTileLazyLoader(rootMargin = '120px'): TileLazyLoader {
   );
   return {
     prepare(row: HTMLElement, cardId: string): void {
+      if (loaded.has(cardId)) {
+        row.style.backgroundImage = cardArtTileCss(cardId);
+        delete row.dataset.tileSrc;
+        return;
+      }
       row.style.backgroundImage = '';
       row.dataset.tileSrc = cardId;
       observer.observe(row);

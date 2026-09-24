@@ -22,7 +22,13 @@ let lastFp = '';
 /** 键值表的键：短句模板去掉 `{n}`（与卡组面板底栏「今日」胶囊的键值表同一口径） */
 function label(key: string): string {
   const raw = t(key);
-  return raw.replaceAll('{n}', '').trim() || raw;
+  // 行内短句写「Top 4 ×{n}」（IR2-F-21：数字不再贴在「Top 4」后读成「前 42」），键值表的键去掉尾部 ×
+  return (
+    raw
+      .replaceAll('{n}', '')
+      .replace(/\s*×\s*$/, '')
+      .trim() || raw
+  );
 }
 
 const signed = (n: number | undefined): string | null =>
