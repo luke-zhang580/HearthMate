@@ -2522,7 +2522,7 @@ contract! {
         /// 卡库落后于游戏而它不比 `build` 新 = 数据源还没发布这个客户端 build（等待数据源，不是在下载）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub latest_build: Option<i64>,
-        /// 卡库落后于游戏时下一次自动追版本的时刻（epoch ms，30 min 节流，IR-E-13）；不落后 / 还没试过时缺省
+        /// 卡库落后于游戏时下一次自动追版本的时刻（epoch ms，IR-E-13；同一游戏 build 前 12 h 每 30 min、之后每 3 h，IR-C-09-r1）；不落后 / 还没试过时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub catchup_next_at: Option<i64>,
     }
