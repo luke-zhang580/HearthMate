@@ -102,6 +102,33 @@
     else if (r.result === 'LOST') b.l += 1;
     else b.tied += 1;
   }
+  /* 战棋单人桶（口径同 hm-data MatchSummaryBg：名次 1..8 计 placeN / 前四 / 吃鸡 / 名次墙，英雄按 cardId 聚合）。
+     IR-E2-08-r2：cascade-smoke 的 IR-E2-03 要量 #matches-bg-heroes 的表头，英雄表只在摘要有单人战棋局时出现。 */
+  const isBgSolo = (gt) =>
+    !!gt && gt.startsWith('GT_BATTLEGROUNDS') && !gt.includes('BATTLEGROUNDS_DUO');
+  function addBg(bg, r) {
+    const place = Number.isInteger(r.bgPlace) && r.bgPlace >= 1 && r.bgPlace <= 8 ? r.bgPlace : 0;
+    bg.games += 1;
+    const hero = r.bgHeroCardId
+      ? (bg.heroes[r.bgHeroCardId] ||= {
+          name: r.bgHeroName || r.bgHeroCardId,
+          games: 0,
+          placeN: 0,
+          placeSum: 0,
+          top4: 0,
+          top1: 0,
+        })
+      : null;
+    if (hero) hero.games += 1;
+    if (!place) return;
+    bg.places[place - 1] += 1;
+    for (const b of hero ? [bg, hero] : [bg]) {
+      b.placeN += 1;
+      b.placeSum += place;
+      if (place <= 4) b.top4 += 1;
+      if (place === 1) b.top1 += 1;
+    }
+  }
   function summary(q = {}) {
     const recs = filterRecords(q);
     const s = {
@@ -148,6 +175,7 @@
       add((s.months[monthKey(r.ts)] ||= bucket()), r);
       if (r.coinPlay) add((s.byCoin[r.coinPlay] ||= bucket()), r);
       add((s.byDuration[durBucket(r.durationSec || 0)] ||= bucket()), r);
+      if (isBgSolo(r.gameType)) addBg(s.bg, r);
     }
     for (const k of Object.keys(s.facets)) s.facets[k].sort();
     if (recs.length) {

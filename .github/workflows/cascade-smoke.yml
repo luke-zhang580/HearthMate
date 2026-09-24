@@ -7,8 +7,12 @@
 #
 # 不进 release.yml 的 ci-gate 清单：`src/test/ciWorkflows.test.ts` 的必需项清单只扫描
 # ci.yml / rust.yml 两个文件，本工作流刻意单开一个文件，不在扫描范围内，两头都不用为它改动。
-# 另加 `continue-on-error: true`：Chromium 渲染 + 字体度量比源码锁脆弱，先作为可选信号跑几轮
-# 观察稳定性，失败只在本工作流本身标红，不影响 ci.yml / rust.yml 的必需检查，也不阻塞合并/发版。
+# 可选但失败可见（IR-E2-08-r2）：Chromium 渲染 + 字体度量比源码锁脆弱，先作为可选信号跑几轮观察
+# 稳定性，所以不做必需检查——但也不能再像作业级 `continue-on-error: true` 那样让失败在 PR 检查面上
+# 显示成绿。现在拆成两步：「Run cascade smoke」是 step 级 continue-on-error（作业不红、不进
+# release.yml 的 ci-gate、不阻塞合并 / 发版）；紧接着「Summarize」无条件执行 summarize.mjs，
+# 把每条断言的 PASS / FAIL 写进作业摘要（$GITHUB_STEP_SUMMARY，FAIL 加粗并附期望与实测），
+# 每条 FAIL 发一条 ::error 注解（PR 的 Checks 页列出），有失败时这一步自己也标红。
 #
 # E1-02：uses: 一律钉 40 位 commit SHA，行尾注释写版本号。
 name: Cascade smoke
@@ -43,8 +47,7 @@ jobs:
     name: cascade smoke (chromium, optional)
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # 可选信号，见头注释：内部断言失败不让工作流标红。
-    continue-on-error: true
+    # 不再是作业级 continue-on-error（见头注释）：只有下面两步各自 continue-on-error。
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -58,12 +61,23 @@ jobs:
         run: npm run build && npm run stage:tauri
       # 只给这一个可选作业装 Playwright：--no-save 不改 package.json / package-lock.json，
       # 不影响 ci.yml 的 `npm ci --ignore-scripts` 锁文件一致性。
+      # 装不上（镜像 / 网络抖动）也不让作业红：下一步跑不起来，summary.json 缺失由 Summarize 报成 FAIL。
       - name: Install Playwright (chromium only, not persisted to lockfile)
+        continue-on-error: true
         run: |
           npm install --no-save playwright-core@1.61.1
           npx --yes playwright-core install --with-deps chromium
       - name: Run cascade smoke
+        id: smoke
+        continue-on-error: true
         run: node scripts/cascade-smoke/run.mjs
+      # 失败可见：作业摘要逐条 PASS / FAIL + 每条 FAIL 一条 ::error 注解；有失败时本步标红（作业不红）。
+      - name: Summarize cascade smoke (job summary + annotations)
+        if: always()
+        continue-on-error: true
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: node scripts/cascade-smoke/summarize.mjs
       - name: Upload smoke output (screenshots / summary.json)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
