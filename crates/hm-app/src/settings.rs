@@ -1239,6 +1239,9 @@ pub struct SettingsWriteDone {
     rollback: Option<SetRollback>,
     /// 这次落盘时的脏密钥（成功后只清这些）
     written_dirty: BTreeMap<String, ()>,
+    /// 失败时：凭据后端已被本次改写、又没能补偿回去的密钥（IR-D-20）——记账时从同步缓存里
+    /// 移除，下一次保存按内存值重写
+    unsynced: Vec<String>,
 }
 
 impl SettingsWriteDone {
@@ -1251,23 +1254,35 @@ impl SettingsWriteDone {
 
 impl SettingsWrite {
     /// 做 IO（**在 `Ctx` 锁外调**）：密钥进凭据管理器、`settings.json` 原子写。
+    ///
+    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件没写成（或第二个密钥写失败）时，
+    /// 已经改写的后端条目按写入前确定存着的值补回去；补偿不了的交给记账从同步缓存里移除——
+    /// 否则内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是这个值」
+    /// 而跳过重写，重启读到的是那个「没保存上」的新值。
     #[must_use]
     pub fn run(self) -> SettingsWriteDone {
-        let result = self.persist();
+        let mut touched = Vec::new();
+        let result = self.persist(&mut touched);
+        let unsynced = if result.is_err() {
+            self.compensate_secrets(&touched)
+        } else {
+            Vec::new()
+        };
         SettingsWriteDone {
             result,
             rollback: self.rollback,
             written_dirty: self.dirty_secrets,
+            unsynced,
         }
     }
 
-    fn persist(&self) -> Result<WrittenSecrets, SettingsError> {
+    fn persist(&self, touched: &mut Vec<String>) -> Result<WrittenSecrets, SettingsError> {
         if self.load_failed {
             return Err(SettingsError::LoadFailed);
         }
         #[cfg(test)]
         io_probe::note();
-        let (body, next_secrets, next_synced) = self.persist_payload()?;
+        let (body, next_secrets, next_synced) = self.persist_payload(touched)?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
             .map_err(|e| SettingsError::Write(e.to_string()))?;
         write_settings_file(&self.file, text.as_bytes())
@@ -1275,11 +1290,45 @@ impl SettingsWrite {
         Ok((next_secrets, next_synced))
     }
 
+    /// 落盘失败后把本次改写过的凭据后端条目补回写入前的值（IR-D-20）。返回补偿不了的键。
+    ///
+    /// 写入前的值：同步缓存里有 → 那就是后端里确定存着的明文；缓存里没有、盘上也不是
+    /// `keyring:v1:` 占位（空 / 明文 / Electron 密文）→ 写入前后端里没有这一项，删掉；
+    /// 盘上是占位却不知道原值（加载时后端读失败）→ 补偿不了。
+    fn compensate_secrets(&self, touched: &[String]) -> Vec<String> {
+        let mut unsynced = Vec::new();
+        for key in touched {
+            let previous = match self.synced_secrets.get(key) {
+                Some(v) => Some(v.as_str()),
+                None if !self
+                    .persisted_secrets
+                    .get(key)
+                    .is_some_and(|v| v.starts_with(KEYRING_SECRET_PREFIX)) =>
+                {
+                    Some("")
+                }
+                None => None,
+            };
+            match previous.map(|v| self.secrets.set(key, v)) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    tracing::warn!("[settings] 落盘失败后补偿凭据失败 {key}：{e}");
+                    unsynced.push(key.clone());
+                }
+                None => {
+                    tracing::warn!("[settings] 落盘失败，凭据 {key} 写入前的值未知，下次保存重写");
+                    unsynced.push(key.clone());
+                }
+            }
+        }
+        unsynced
+    }
+
     /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
     ///
     /// AR-11：只有**值确实变了**（或盘上还不是 `keyring:v1:` 占位，需要迁移）的密钥才进后端；
-    /// 已空又被清空一次的也不再删第二遍。
-    fn persist_payload(&self) -> Result<PersistPayload, SettingsError> {
+    /// 已空又被清空一次的也不再删第二遍。`touched` 记下本次真的改写了后端的键（IR-D-20）。
+    fn persist_payload(&self, touched: &mut Vec<String>) -> Result<PersistPayload, SettingsError> {
         let mut persisted = self.data.clone();
         let mut next_secrets = BTreeMap::new();
         let mut next_synced = self.synced_secrets.clone();
@@ -1296,6 +1345,7 @@ impl SettingsWrite {
                 // 读不出来产生的运行时空值 ≠ 用户主动清空
                 if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
                     self.secrets.set(key, "").map_err(SettingsError::Write)?;
+                    touched.push(key.to_string());
                     next_synced.remove(key);
                     String::new()
                 } else if dirty {
@@ -1312,6 +1362,7 @@ impl SettingsWrite {
             } else {
                 match self.secrets.set(key, &plain) {
                     Ok(()) => {
+                        touched.push(key.to_string());
                         next_synced.insert(key.to_string(), plain.clone());
                         placeholder
                     }
@@ -1834,7 +1885,12 @@ impl SettingsStore {
             result,
             rollback,
             written_dirty,
+            unsynced,
         } = done;
+        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存必须按内存值重写
+        for key in &unsynced {
+            self.synced_secrets.remove(key);
+        }
         match result {
             Ok(written) => {
                 self.commit_written(written, &written_dirty);
@@ -1897,6 +1953,10 @@ impl SettingsStore {
     /// 就地落盘（启动期的机会主义回写用）：失败不回滚、不记账，由调用方处理。
     fn save(&mut self) -> Result<(), SettingsError> {
         let done = self.write_job(None).run();
+        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存按内存值重写
+        for key in &done.unsynced {
+            self.synced_secrets.remove(key);
+        }
         let written = done.result?;
         self.commit_written(written, &done.written_dirty);
         Ok(())
@@ -3350,6 +3410,117 @@ mod tests {
         let (again, _) = counting_store_in(dir.path());
         assert_eq!(again.text("twitchOauth"), "oauth:new");
         assert_eq!(again.text("obsPassword"), "");
+    }
+
+    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件写失败时后端要补回写入前的值——
+    /// 旧实现不补偿：内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是
+    /// 这个值」而跳过重写，重启读到的是那条「保存失败」的新令牌。清空密钥同理。
+    #[test]
+    fn failed_settings_write_restores_the_secret_backend() {
+        use super::SecretStore as _;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        {
+            let mut s = store_in(dir.path());
+            s.set(&patch(
+                json!({"twitchOauth": "oauth:old", "obsPassword": "pw"}),
+            ))
+            .expect("写盘");
+            // settings.json 被同名目录占住：原子写的 rename 必失败
+            std::fs::remove_file(&file).expect("删文件");
+            std::fs::create_dir(&file).expect("占位目录");
+            assert!(s.set(&patch(json!({"twitchOauth": "oauth:new"}))).is_err());
+            assert!(
+                s.set(&patch(json!({"obsPassword": ""}))).is_err(),
+                "清空也失败"
+            );
+            let backend = FileSecretStore::new(dir.path());
+            assert_eq!(
+                backend.get("twitchOauth").expect("读后端").as_deref(),
+                Some("oauth:old"),
+                "写失败后后端要补回旧值"
+            );
+            assert_eq!(
+                backend.get("obsPassword").expect("读后端").as_deref(),
+                Some("pw"),
+                "清空失败后后端要补回旧值"
+            );
+            assert_eq!(s.text("twitchOauth"), "oauth:old", "内存已回滚");
+            std::fs::remove_dir(&file).expect("移除占位");
+            // 之后别的设置保存成功
+            s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        }
+        let again = store_in(dir.path());
+        assert_eq!(
+            again.text("twitchOauth"),
+            "oauth:old",
+            "重启读到的是保存成功的值"
+        );
+        assert_eq!(again.text("obsPassword"), "pw");
+    }
+
+    /// 补偿写也失败的后端：第 `fail_from` 次起的 `set` 一律失败（IR-D-20）。
+    #[derive(Debug)]
+    struct FlakySecrets {
+        inner: FileSecretStore,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        fail_from: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl super::SecretStore for FlakySecrets {
+        fn backend(&self) -> &'static str {
+            "flaky"
+        }
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            self.inner.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let n = self.calls.fetch_add(1, SeqCst) + 1;
+            if n >= self.fail_from.load(SeqCst) {
+                return Err(format!("第 {n} 次写被拒"));
+            }
+            self.inner.set(key, value)
+        }
+    }
+
+    /// IR-D-20 的兜底：补偿写也失败时，把这个密钥从同步缓存里移除，下一次成功保存按内存值重写。
+    #[test]
+    fn uncompensated_secret_is_rewritten_by_the_next_save() {
+        use std::sync::atomic::Ordering::SeqCst;
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fail_from = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let mut s = SettingsStore::load(
+            file.clone(),
+            Box::new(FlakySecrets {
+                inner: FileSecretStore::new(dir.path()),
+                calls: Arc::clone(&calls),
+                fail_from: Arc::clone(&fail_from),
+            }),
+            1_700_000_000_000,
+        );
+        s.set(&patch(json!({"twitchOauth": "oauth:old"})))
+            .expect("写盘");
+        std::fs::remove_file(&file).expect("删文件");
+        std::fs::create_dir(&file).expect("占位目录");
+        // 下一次写（新令牌）成功进后端，紧跟着的补偿写被拒
+        fail_from.store(calls.load(SeqCst) + 2, SeqCst);
+        assert!(s.set(&patch(json!({"twitchOauth": "oauth:new"}))).is_err());
+        fail_from.store(usize::MAX, SeqCst);
+        std::fs::remove_dir(&file).expect("移除占位");
+        let before = calls.load(SeqCst);
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        assert_eq!(
+            calls.load(SeqCst),
+            before + 1,
+            "同步缓存已作废：按内存值重写一次"
+        );
+        drop(s);
+        let again = store_in(dir.path());
+        assert_eq!(again.text("twitchOauth"), "oauth:old");
     }
 
     /// AR-11 的反面：盘上还是明文（老形态）时，第一次保存必须把它搬进凭据后端。
