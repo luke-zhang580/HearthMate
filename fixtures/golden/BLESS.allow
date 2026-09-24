@@ -12,26 +12,17 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：r5-core IR-G3-07（云统计金标 arena-discover-pool 补正向输入）
+# 本轮：int-r5 集成 bless（r5-core IR-B-09 血线每轮一点 + IR-B-07 Duo 标记；FIX-r5 提交）
 #
-# 原 4 个输入没有一个是解析器认的形状（{cardIds:[…]} 等），期望全是 []，对正向路径零约束。
-# 在 input.json / parsed.json 末尾追加 3 条（原 4 条不动）：
-#   {cards:[有效行 / 重复 / 空串 / 非对象 / null / 超长 81 字符 / 缺 cardId / 非字符串 cardId / CORE_ 变体]}
-#     → ["CS2_029","EX1_116","CORE_EX1_116"]（去重、按出现序、丢掉非法行）
-#   {cards:[]} → []；{cards:"nope"} → []
-# 两份文件都是根数组变长（4 → 7），golden-diff-check 记成根路径的 changed（长度变化）。
-# 手工改写（非 cargo bless），期望值按 hm-data parse_arena_discover_pool 的逐行口径推出。
-cloud changed:
-#
-# 本轮：r5-data IR-H2-04（战绩汇总的分职业 / 对阵职业 / 按时长三个分项不再统计战棋局）
-#
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）：
-# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，myClass 缺省、oppClass ROGUE、LOST、300 s）
-# 退出三个分项——byClass 删掉 `_` 桶、vsClass.ROGUE 与 byDuration.mid 各少 1 场 1 负；w / l / total、
-# months、facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。
-matches changed+removed:summary.byClass._
-matches changed:summary.vsClass.ROGUE
-matches changed:summary.byDuration.mid
-matches changed+removed:summary_with_archive.byClass._
-matches changed:summary_with_archive.vsClass.ROGUE
-matches changed:summary_with_archive.byDuration.mid
+# r5-core 分支上两条改动都要求 bless，但实现代理不跑 cargo、分支门禁也没 bless 到，合并后
+# 集成门禁（int5 @ 0ff825c）的 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`
+# 改出这 8 份 vm.json；本提交原样收下（fix/r5 相对 0ff825c 没有动 hm-core / hm-golden 的实现）。
+#   - IR-B-09：同一游戏回合的血线采样覆盖末点、每轮一点、上限 16 → 40 轮——多回合战棋 case 的
+#     bg.hpCurve 从「只剩末 16 个采样（同轮重复）」变成「从开局起每轮一点」（5 份：real-bg-139963 /
+#     -combat / -shop、real-bg-36393、real-bg-duo-206605）；
+#   - IR-B-07：BgVM.isDuo（4 份 Duo case：battlegrounds-1d90f4068efc、bgPool-6d16331fcb39、
+#     powerLog-82150f2b7c2f 三份合成 GT_BATTLEGROUNDS_DUO，外加真实 real-bg-duo-206605）与
+#     BgHeroVM.isTeammate（real-bg-duo-206605 的队友行）。
+changed:bg.hpCurve
+added:bg.isDuo
+added:bg.heroes[*].isTeammate
