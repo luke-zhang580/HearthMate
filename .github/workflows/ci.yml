@@ -25,7 +25,11 @@ permissions:
 concurrency:
   # PR 运行的 github.ref 是 refs/pull/N/merge，与分支 push 的 refs/heads/X 不同，两者不会互相取消。
   # 用 head_ref 兜底把同一分支的 push 与 PR 运行归进同一组，开 PR 后每次推送只跑一次。
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # IR-G2-03：光有 head_ref 兜底还不够——PR 的 head_ref 是裸分支名（无前缀），
+  # push 的 github.ref 却带 `refs/heads/` 前缀，两个表达式算出来的组名仍然对不上，
+  # 开着 PR 的分支每推一次两套各跑一遍（windows 作业按 2x 计费重复计费）。
+  # 用 github.ref_name（push 时同样是裸分支名）而不是 github.ref 才能真正归并。
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
