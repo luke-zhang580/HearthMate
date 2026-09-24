@@ -295,9 +295,18 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
             cardsDb: { relatedError: { message: 'getaddrinfo ENOTFOUND api.example.com' } },
           }),
         );
-        assert.doesNotMatch(h.text('#st-related'), /getaddrinfo|ENOTFOUND/, h.text('#st-related'));
-        assert.ok(h.text('#st-related').includes(ZH['err.kind.net']!));
-        assert.ok((h.el('#st-related').getAttribute('data-tip') ?? '').includes('getaddrinfo'));
+        // 不绑定具体哪一行：并行包 r7-ui-a（IR2-G-02）把衍生关系并进「网络」一行——任何露着的状态行
+        // 与结论条都不得出现宿主原文
+        const shown = [...doc.querySelectorAll('#tab-status .kv:not(.hidden) .v')]
+          .map(label)
+          .join('\n');
+        assert.doesNotMatch(shown, /getaddrinfo|ENOTFOUND/, shown);
+        assert.doesNotMatch(h.text('#status-hero-lead'), /getaddrinfo|ENOTFOUND/);
+        const related = doc.getElementById('st-related') as unknown as HTMLElement | null;
+        if (related && !related.closest('.hidden')) {
+          assert.ok(label(related).includes(ZH['err.kind.net']!), label(related));
+          assert.ok((related.getAttribute('data-tip') ?? '').includes('getaddrinfo'));
+        }
 
         h.show(
           baseState({
@@ -331,13 +340,15 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
       },
     );
 
-    await t.test('IR2-G-15：更新检查失败记 info，不把结论条与侧栏胶囊染红', () => {
+    await t.test('IR2-G-15：更新检查失败不按 err 计，不把结论条与侧栏胶囊染红', () => {
       h.show(baseState({ hs: { updateCheckError: 'timeout', updateSourceConfigured: true } }));
-      const row = h.el('#st-update').closest('.kv') as unknown as HTMLElement;
-      assert.equal(row.classList.contains('hidden'), false);
-      assert.ok(row.classList.contains('info'), '更新检查失败仍按 err 计');
-      assert.ok(h.el('.status-hero').classList.contains('ok'));
-      assert.equal(h.text('#health-pill .txt'), ZH['status.health.ok']);
+      // 验收口径：行级别 info / warn、不进结论条 err。并行包 r7-ui-a（IR2-G-02）把联网增强失败并进
+      // 「网络」一行后，更新行可能整行不出——只要露着就不得是 err
+      const row = doc.getElementById('st-update-row') as unknown as HTMLElement | null;
+      if (row && !row.classList.contains('hidden'))
+        assert.equal(row.classList.contains('err'), false, '更新检查失败仍按 err 计');
+      assert.equal(h.el('.status-hero').classList.contains('err'), false, '结论条被染红');
+      assert.equal(h.el('#health-pill').classList.contains('err'), false, '侧栏胶囊被染红');
       h.show(baseState());
     });
 
