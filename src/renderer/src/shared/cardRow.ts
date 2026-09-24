@@ -106,11 +106,21 @@ export interface CardRowStyle {
   premiumNameTitle: (name: string, qualityLabel: string) => string;
 }
 
-/** marks 槽：最多 2 枚 14px 图标，超出的合成「+n」（§6.3） */
+/**
+ * marks 槽里实际画几枚图标（§6.3）：≤2 枚原样；超过 2 枚时只画 1 枚、其余合成「+n」。
+ * 槽宽上限 32px（tokens.css）只放得下两枚 14px 图标（14 + 2 + 14 = 30），再挂「+n」就越过槽、
+ * 压到右侧计数胶囊上（IR-H2-06：「+1」只露出一个「+」）。1 枚 + 「+n」≈ 28px，留在槽内。
+ * 两窗共用：主窗卡牌行与悬浮层事后补标记（overlayConstructed/ui.addMarks）同一口径。
+ */
+export function marksShownCount(total: number): number {
+  return total <= 2 ? total : 1;
+}
+
+/** marks 槽：≤2 枚 14px 图标原样，超出时 1 枚 + 「+n」（§6.3，IR-H2-06） */
 function buildMarks(marks: readonly RowMark[]): HTMLElement {
   const host = document.createElement('div');
   host.className = 'marks';
-  const shown = marks.slice(0, 2);
+  const shown = marks.slice(0, marksShownCount(marks.length));
   for (const m of shown) {
     const cls = m.quality ? `ic q q-${m.quality}` : 'ic';
     const svg = svgIcon(m.id, cls);

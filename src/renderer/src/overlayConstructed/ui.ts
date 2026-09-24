@@ -11,6 +11,7 @@
  */
 
 import { svgIcon } from '../shared/dom.js';
+import { marksShownCount } from '../shared/cardRow.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -58,25 +59,34 @@ export function chevronize(head: HTMLElement | null, collapsed: boolean): void {
 }
 
 /**
- * 行内标记槽（§6.3 `.marks`，最多 2 枚 14px 单色图标，其余进「+n」）。
- * `buildCardRow` 在 shared/ 里不归本轮改动，故标记由调用方事后插在 `.cnt` 之前。
+ * 行内标记槽（§6.3 `.marks`）：事后补的标记插在 `.cnt` 之前，与行里已有的标记合并计数——
+ * ≤2 枚原样，超过 2 枚只留 1 枚图标、其余合成「+n」（口径单源 shared/cardRow.marksShownCount，IR-H2-06）。
  */
 export function addMarks(row: HTMLElement | null, iconIds: readonly string[]): void {
   if (!row || !iconIds.length) return;
-  let marks = row.querySelector<HTMLElement>('.marks');
-  if (!marks) {
-    marks = document.createElement('span');
-    marks.className = 'marks';
+  let found = row.querySelector<HTMLElement>('.marks');
+  if (!found) {
+    found = document.createElement('span');
+    found.className = 'marks';
     const cnt = row.querySelector('.cnt');
-    if (cnt) row.insertBefore(marks, cnt);
-    else row.append(marks);
+    if (cnt) row.insertBefore(found, cnt);
+    else row.append(found);
   }
-  const shown = iconIds.slice(0, 2);
-  for (const id of shown) marks.append(icon(id));
-  if (iconIds.length > shown.length) {
+  const marks: HTMLElement = found;
+  const oldMore = marks.querySelector<HTMLElement>('.more');
+  const hiddenBefore = oldMore ? Number((oldMore.textContent ?? '').replace('+', '')) || 0 : 0;
+  oldMore?.remove();
+  const icons: Element[] = [...marks.querySelectorAll('svg'), ...iconIds.map((id) => icon(id))];
+  const total = icons.length + hiddenBefore;
+  const shown = marksShownCount(total);
+  icons.forEach((svg, i) => {
+    if (i < shown) marks.append(svg);
+    else svg.remove();
+  });
+  if (total > shown) {
     const more = document.createElement('span');
     more.className = 'more';
-    more.textContent = `+${iconIds.length - shown.length}`;
+    more.textContent = `+${total - shown}`;
     marks.append(more);
   }
 }
