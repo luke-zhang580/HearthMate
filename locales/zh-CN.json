@@ -1729,5 +1729,6 @@
   "deck.import.unavailable": "追踪引擎还没就绪，请稍后再试",
   "deck.clear.err": "清除手动卡组失败",
   "decklib.err.delete": "删除卡组失败",
-  "decklib.err.copy": "复制卡组码失败（剪贴板不可用）"
+  "decklib.err.copy": "复制卡组码失败（剪贴板不可用）",
+  "race.TOTEM": "图腾"
 }

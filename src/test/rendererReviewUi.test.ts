@@ -12,7 +12,7 @@ const interpolate = (key: string, vars: Record<string, string | number>): string
     .map(([k, v]) => `${k}=${v}`)
     .join(',')}`;
 
-test('卡库状态：下载中展示真实字节与百分比，未知总量不伪造百分比', async () => {
+test('卡库状态：下载中展示可读字节（KB / MB，IR-H2-11）与百分比，未知总量不伪造百分比', async () => {
   const status = await importRenderer<{
     cardsDownloadingText(
       db: Record<string, unknown>,
@@ -36,7 +36,7 @@ test('卡库状态：下载中展示真实字节与百分比，未知总量不�
       t,
       interpolate,
     ),
-    'cards.downloadingProgress:received=12,345 B,total=50,000 B,percent=24',
+    'cards.downloadingProgress:received=12.1 KB,total=48.8 KB,percent=24',
   );
   assert.equal(
     status.cardsDownloadingText(
@@ -45,7 +45,7 @@ test('卡库状态：下载中展示真实字节与百分比，未知总量不�
       t,
       interpolate,
     ),
-    'cards.downloadingBytes:received=12,345 B',
+    'cards.downloadingBytes:received=12.1 KB',
   );
   assert.equal(
     status.cardsDownloadingText(
