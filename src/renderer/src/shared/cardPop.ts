@@ -46,9 +46,9 @@ function fallbackText(name: string, cost: number | string): HTMLElement {
   return fb;
 }
 
-/** 生成池标题 / 空态 / 分支标签的键：单源 shared/overlay */
-function genPoolHeading(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  return t(genPoolHeadingKey(dyn.poolSource));
+/** 生成池标题 / 空态 / 分支标签的键：单源 shared/overlay；有分支时按当前分支的来源（IR-A2-07） */
+function genPoolHeading(poolSource: string | undefined): string {
+  return t(genPoolHeadingKey(poolSource));
 }
 
 function genPoolBranchLabel(label: string): string {
@@ -56,8 +56,8 @@ function genPoolBranchLabel(label: string): string {
   return i18nKeyOrRaw(t(key), key, label);
 }
 
-function genPoolEmptyText(dyn: NonNullable<CardDetailVM['dynamic']>): string {
-  return t(genPoolEmptyKey(dyn.poolSource));
+function genPoolEmptyText(poolSource: string | undefined): string {
+  return t(genPoolEmptyKey(poolSource));
 }
 
 function appendChip(
@@ -153,6 +153,8 @@ export function appendGenPoolSection(
 
   const activeCards = (): CardLiteVM[] =>
     branches.length > 0 ? (branches[branchIdx]?.cards ?? []) : dyn.cards;
+  const activeSource = (): string | undefined =>
+    branches.length > 0 ? branches[branchIdx]?.poolSource : dyn.poolSource;
 
   const paint = (): void => {
     const cards = activeCards();
@@ -169,7 +171,7 @@ export function appendGenPoolSection(
     const pages = genPoolPageCount(shown.length);
     page = genPoolPageClamp(page, shown.length);
     const slice = genPoolPageSlice(shown, page);
-    const heading = `${genPoolHeading(dyn)} ×${shown.length}`;
+    const heading = `${genPoolHeading(activeSource())} ×${shown.length}`;
     listHost.replaceChildren();
     if (slice.length > 0) {
       listHost.append(...popRelGroup(heading, slice));
@@ -179,7 +181,7 @@ export function appendGenPoolSection(
       head.textContent = heading;
       const empty = document.createElement('div');
       empty.className = 'pop-rel-more';
-      empty.textContent = genPoolEmptyText(dyn);
+      empty.textContent = genPoolEmptyText(activeSource());
       listHost.append(head, empty);
     }
 

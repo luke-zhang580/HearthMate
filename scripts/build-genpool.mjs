@@ -454,6 +454,14 @@ for (const c of cards) {
         if (p.filter) branches.push({ label: branchLabel(p.filter), filter: p.filter });
       }
       if (branches.length >= 2) {
+        // 两支同名（EDR_872 生命火花：法师法术 / 德鲁伊法术都判成 spell）时按单一职业区分，
+        // 否则弹层两个页签都叫「法术」（IR-A2-07；label 走 pop.pool_<label> 文案）
+        const labels = branches.map((b) => b.label);
+        if (new Set(labels).size !== labels.length) {
+          for (const b of branches) {
+            if (b.filter.poolClasses?.length === 1) b.label = b.filter.poolClasses[0].toLowerCase();
+          }
+        }
         const id = tableId(c.id);
         if (!matched.has(id)) {
           matched.set(id, { id: c.id, name: c.name, filter: { branches }, text, set: c.set });

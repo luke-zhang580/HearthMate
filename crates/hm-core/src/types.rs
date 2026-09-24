@@ -810,6 +810,9 @@ contract! {
     pub struct DynamicRelatedBranchVM {
         pub label: String,
         pub cards: Vec<CardLiteVM>,
+        /// 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pool_source: Option<PoolSource>,
     }
 }
 

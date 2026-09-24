@@ -143,7 +143,11 @@ export type AffectKind = "costReduce" | "buff";
 
 export type PoolSource = "collectible" | "deck" | "hand" | "died" | "oppDied" | "oppDeck" | "oppClass" | "played" | "oppPlayed" | "discarded";
 
-export type DynamicRelatedBranchVM = { label: string, cards: Array<CardLiteVM>, };
+export type DynamicRelatedBranchVM = { label: string, cards: Array<CardLiteVM>, 
+/**
+ * 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
+ */
+poolSource?: PoolSource, };
 
 export type DynamicRelatedVM = { kind: DynamicRelatedKind, oracleKind?: OracleKind, 
 /**

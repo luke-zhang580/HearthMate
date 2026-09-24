@@ -298,12 +298,15 @@ impl Tracker {
                 out.push(DynamicRelatedBranchVM {
                     label: b.label.clone(),
                     cards: cards.iter().map(CardData::to_lite).collect(),
+                    // 分支各有来源（`TIME_432` 我方 / 对手牌库），不能丢（IR-A2-07）
+                    pool_source: b.filter.source.map(pool_source_of),
                 });
             }
             let first = out.first()?.clone();
             return Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Genpool,
                 cards: first.cards,
+                pool_source: first.pool_source,
                 branches: Some(out),
                 ..DynamicRelatedVM::default()
             });

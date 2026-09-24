@@ -258,6 +258,35 @@ fn gen_pool_reads_the_graveyard() {
     assert_eq!(names(&vm), vec!["M_DR"], "只有亡语随从进复活池");
 }
 
+/// IR-A2-07：分支结果各带自己的来源。`VAC_457` 两支分别取我方 / 对手墓地，旧 VM 的分支
+/// 没有 `poolSource`，弹层标题退回「发现/生成池」、空态退回收藏池那句文案。
+#[test]
+fn gen_pool_branches_carry_their_pool_source() {
+    let mut t = tracker();
+    start(&mut t);
+    let vm = t.dynamic_related("VAC_457").expect("应出分支生成池");
+    assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
+    let got: Vec<(String, Option<PoolSource>)> = vm
+        .branches
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|b| (b.label.clone(), b.pool_source))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("mine".to_owned(), Some(PoolSource::Died)),
+            ("opp".to_owned(), Some(PoolSource::OppDied)),
+        ]
+    );
+    assert_eq!(
+        vm.pool_source,
+        Some(PoolSource::Died),
+        "顶层 cards 是第一支，来源随之"
+    );
+}
+
 /// 分派顺序（修过的语义差异）：`DAL_173` 同时登记了
 /// `drawPool { type: MINION }` 与 `genPool { source: deck, … }`。
 /// 抽牌池在前，命中就 `return`；继续往后派会显示生成池，是错的。

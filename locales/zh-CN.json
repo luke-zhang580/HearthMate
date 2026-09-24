@@ -638,7 +638,6 @@
   "pop.genPoolDiscarded": "本局弃牌",
   "pop.genPoolDiscardedEmpty": "本局尚未弃掉符合条件的牌",
   "pop.genPoolNeedOppDeck": "导入对手卡组后才显示剩余牌",
-  "pop.genPoolNeedOppClass": "对手职业未知，不猜测",
   "pop.pool_minion": "随从",
   "pop.pool_spell": "法术",
   "pop.pool_weapon": "武器",
@@ -1684,5 +1683,11 @@
   "session.duoAvg": "Duo 场均 {n}",
   "session.duoTop1": "Duo 第一 {n}",
   "session.duoTop2": "前二 {n}",
-  "session.duoRating": "Duo 分 {n}"
+  "session.duoRating": "Duo 分 {n}",
+  "pop.genPoolDeckEmpty": "牌库里已没有符合条件的牌",
+  "pop.genPoolHandEmpty": "手牌中没有符合条件的牌",
+  "pop.genPoolDiedEmpty": "本局还没有符合条件的随从阵亡",
+  "pop.genPoolOppDiedEmpty": "对手本局还没有符合条件的随从阵亡",
+  "pop.pool_mage": "法师",
+  "pop.pool_druid": "德鲁伊"
 }

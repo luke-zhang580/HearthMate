@@ -638,7 +638,6 @@
   "pop.genPoolDiscarded": "Discarded this game",
   "pop.genPoolDiscardedEmpty": "No matching cards discarded this game",
   "pop.genPoolNeedOppDeck": "Import the opponent's deck to see remaining cards",
-  "pop.genPoolNeedOppClass": "Opponent class unknown; not guessing",
   "pop.pool_minion": "Minion",
   "pop.pool_spell": "Spell",
   "pop.pool_weapon": "Weapon",
@@ -1684,5 +1683,11 @@
   "session.duoAvg": "Duo avg {n}",
   "session.duoTop1": "Duo 1st {n}",
   "session.duoTop2": "Top 2 {n}",
-  "session.duoRating": "Duo MMR {n}"
+  "session.duoRating": "Duo MMR {n}",
+  "pop.genPoolDeckEmpty": "No matching cards left in your deck",
+  "pop.genPoolHandEmpty": "No matching cards in hand",
+  "pop.genPoolDiedEmpty": "No matching minion has died this game",
+  "pop.genPoolOppDiedEmpty": "No matching enemy minion has died this game",
+  "pop.pool_mage": "Mage",
+  "pop.pool_druid": "Druid"
 }

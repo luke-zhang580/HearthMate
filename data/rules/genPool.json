@@ -724,7 +724,7 @@
       "EDR_872": {
         "branches": [
           {
-            "label": "spell",
+            "label": "mage",
             "filter": {
               "poolClasses": [
                 "MAGE"
@@ -733,7 +733,7 @@
             }
           },
           {
-            "label": "spell",
+            "label": "druid",
             "filter": {
               "poolClasses": [
                 "DRUID"
