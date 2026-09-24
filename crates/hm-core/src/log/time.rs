@@ -636,12 +636,9 @@ mod tests {
         assert_eq!(log_time_of_day_ms(None), tod_by_regex(None));
     }
 
-    /// B1-05 计时回归（相对口径，免受机器负载影响）：同一批真实形态的行，手写路径
-    /// 必须比正则路径快 2 倍以上（release 实测约 30 倍；调试档工作区代码 opt-level 0、
-    /// 正则库按 `opt-level = 2` 编译，2026-09-23 实测约 3 倍）。两边交替测三轮取各自最小值。
-    #[test]
-    fn fast_split_is_several_times_faster_than_the_regex() {
-        let lines: Vec<String> = (0..4000)
+    /// B1-05 计时基准的输入：一半 PowerTaskList 短行、一半带中文实体名的 GameState 长行。
+    fn bench_lines() -> Vec<String> {
+        (0..4000)
             .map(|i| {
                 if i % 2 == 0 {
                     format!(
@@ -659,7 +656,28 @@ mod tests {
                     )
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// 基准输入逐行对拍（门禁里只留这一半，IR-A2-11）：手写路径与正则逐字等价。
+    #[test]
+    fn fast_split_agrees_with_the_regex_on_bench_lines() {
+        for l in bench_lines() {
+            assert_eq!(log_time_ticks(&l), ticks_by_regex(&l), "{l}");
+        }
+    }
+
+    /// B1-05 计时回归（相对口径）：同一批真实形态的行，手写路径必须比正则路径快 2 倍以上
+    /// （release 实测约 30 倍；调试档工作区代码 opt-level 0、正则库按 `opt-level = 2` 编译，
+    /// 2026-09-23 实测约 3 倍）。两边交替测三轮取各自最小值。
+    ///
+    /// 不进门禁（IR-A2-11）：`cargo test` 默认多线程并行、CI 是 2 核共享 runner，调试档只有
+    /// 1.5 倍余量，被抢占时偶发红，与功能无关。按需跑：
+    /// `cargo test -p hm-core --lib fast_split_is_several -- --ignored`（最好加 `--release`）。
+    #[test]
+    #[ignore = "计时基准，门禁并行下会被抢占偶发红（IR-A2-11）；按需 --ignored 跑"]
+    fn fast_split_is_several_times_faster_than_the_regex() {
+        let lines = bench_lines();
         let run = |f: &dyn Fn(&str) -> Option<i64>| {
             let t = std::time::Instant::now();
             let mut acc = 0_i64;

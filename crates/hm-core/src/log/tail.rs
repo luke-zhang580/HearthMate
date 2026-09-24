@@ -928,6 +928,10 @@ pub fn scan_marker_offsets_with<R: Read + Seek>(
 
 /// [`scan_marker_offsets`] 的固定口径封装：正向收集窗口内**全部** `CREATE_GAME` 偏移，
 /// 上限 [`MAX_CATCHUP_CREATE_GAMES`]（200 局）。追赶起点取结果里最早的一个。
+///
+/// 仅测试可达（IR-A2-11）：生产冷启动走 [`locate_power_catchup_start_with`]（C1-07 按块回调），
+/// 这个不回调的包装只剩单测在护，留成 `cfg(test)` 以免「单测护副本」。
+#[cfg(test)]
 pub fn scan_create_game_offsets<R: Read + Seek>(
     reader: &mut R,
     size: u64,
@@ -1028,13 +1032,25 @@ pub fn scan_last_gamestate_game_entity<R: Read + Seek>(
     Ok(None)
 }
 
-/// 冷启动 Power 追赶的起点（[`locate_power_catchup_start`] 的结果）。
+/// 冷启动 Power 追赶的起点（[`locate_power_catchup_start_with`] 的结果）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PowerCatchupStart {
     /// 回放起点（行首字节偏移）。
     pub line_start: u64,
     /// 窗口内找到的 `CREATE_GAME` 局数（0 = 走了 `GameEntity` 回退）。
     pub create_games: usize,
+}
+
+/// 同 [`locate_power_catchup_start_with`]，不回调扫描进度。
+///
+/// 仅测试可达（IR-A2-11）：生产入口是带回调的 `_with`（C1-07），这个包装只剩单测在护。
+#[cfg(test)]
+pub fn locate_power_catchup_start<R: Read + Seek>(
+    reader: &mut R,
+    size: u64,
+    scan_min: u64,
+) -> Result<Option<PowerCatchupStart>, TailError> {
+    locate_power_catchup_start_with(reader, size, scan_min, &mut |_| {})
 }
 
 /// 定位冷启动 Power 追赶的回放起点（TS `catchupPowerLog` 的定位那一半）：
@@ -1044,17 +1060,8 @@ pub struct PowerCatchupStart {
 ///    （续写日志的重连快照；PowerTaskList 的回显不算，见 [`scan_last_gamestate_game_entity`]）；
 /// 3. 都没有 / 行首超出有界窗口 → `None`（调用方跳到文件尾）。
 ///
-/// `scan_min` 是有界反扫的下界（`size - MAX_REVERSE_SCAN_BYTES`）。
-pub fn locate_power_catchup_start<R: Read + Seek>(
-    reader: &mut R,
-    size: u64,
-    scan_min: u64,
-) -> Result<Option<PowerCatchupStart>, TailError> {
-    locate_power_catchup_start_with(reader, size, scan_min, &mut |_| {})
-}
-
-/// 同 [`locate_power_catchup_start`]，正扫 `CREATE_GAME` 时每扫完一块回调一次推进的字节数
-/// （C1-07，见 [`scan_marker_offsets_with`]；各块之和 = `size - scan_min`）。
+/// `scan_min` 是有界反扫的下界（`size - MAX_REVERSE_SCAN_BYTES`）。正扫 `CREATE_GAME` 时每扫完
+/// 一块回调一次推进的字节数（C1-07，见 [`scan_marker_offsets_with`]；各块之和 = `size - scan_min`）。
 pub fn locate_power_catchup_start_with<R: Read + Seek>(
     reader: &mut R,
     size: u64,

@@ -344,7 +344,10 @@ fn deck_model_ids_exist_in_card_snapshot() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 11, "三段共 11 条（taintOnPlay 补狂野同效 4 张，IR-A2-10）");
+    assert_eq!(
+        checked, 11,
+        "三段共 11 条（taintOnPlay 补狂野同效 4 张，IR-A2-10）"
+    );
     for (dbf, kind) in model.sideboards_by_dbf() {
         let card = db
             .get_by_dbf(*dbf)
