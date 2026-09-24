@@ -3,12 +3,14 @@
 //! HearthMate 的**纯逻辑层**：不做任何 IO，不依赖 Tauri / 文件系统 / 网络。
 //! 输入是日志文本行与卡库查询（经 [`CardsDb`] trait 抽象），输出是
 //! [`types`] 里的视图模型——渲染契约的唯一来源，TS 由它生成（`src/shared/contract/`，D-1）。
+//! 契约类型本身定义在纯类型 crate `hm-contract`（可编到 wasm32，2026-09-24 抽出），
+//! [`types`] / [`ipc`] 全量重导出，旧路径不变。
 //!
 //! 模块划分见 `docs/rust/00-架构与阶段.md` §3：
 //!
 //! | 模块 | TS 对应 | 阶段 |
 //! | --- | --- | --- |
-//! | [`types`]  | 原 `src/shared/types.ts`（D-1 起反向生成到 `src/shared/contract/`） | P0-A |
+//! | [`types`]  | 原 `src/shared/types.ts`（D-1 起反向生成到 `src/shared/contract/`；定义在 `hm-contract`） | P0-A |
 //! | [`events`] | `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
 //! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A，后随 tracker / 战棋扩面 |
 //! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | 战棋起步 |
@@ -57,10 +59,13 @@ pub mod rules;
 /// 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。
 pub mod tracker;
 
-/// 渲染契约（唯一来源；`src/shared/contract/*.ts` 由它生成，D-1）。
-pub mod types;
+/// 渲染契约（D-1）：定义在 [`hm_contract::types`]（纯类型 crate，WASM 重写批 0 抽出），
+/// 这里全量重导出，`hm_core::types::X` 旧路径照旧可用。
+pub mod types {
+    pub use hm_contract::types::*;
+}
 
-/// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。
+/// IPC 返回形状（D-1 / S7）：类型在 [`hm_contract::ipc`]，这里全量重导出并补宿主侧的派生构造。
 pub mod ipc;
 
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。

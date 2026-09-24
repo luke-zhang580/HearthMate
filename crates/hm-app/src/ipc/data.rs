@@ -219,7 +219,7 @@ fn get_archive_summary_blocking(window: Window, ctx: State<'_, AppContext>) -> V
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> Value {
     let index = stores.with_matches(|m| m.archive_index());
-    let reply = hm_core::ipc::ArchiveSummaryReply::from_index(index.total, index.months);
+    let reply = hm_core::ipc::archive_summary_from_index(index.total, index.months);
     serde_json::to_value(reply).unwrap_or(Value::Null)
 }
 

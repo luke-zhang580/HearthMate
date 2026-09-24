@@ -160,17 +160,6 @@ pub fn entity_matches_deck_affect(entity: &HandAffectEntity, rule: &DeckAffectRu
     true
 }
 
-impl AffectKind {
-    /// 序列化名。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AffectKind::CostReduce => "costReduce",
-            AffectKind::Buff => "buff",
-        }
-    }
-}
-
 /// 卡是否落在该联动规则的过滤器里（与抽牌池同口径）。
 #[must_use]
 pub fn card_matches_deck_affect(card: &DrawPoolCard, rule: &DeckAffectRule) -> bool {

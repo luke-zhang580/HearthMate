@@ -3,7 +3,7 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`TRACKED_MECHANICS`] / [`TrackedMechanic`]（在 [`crate::types`]） |
+//! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`TRACKED_MECHANICS`] / [`TrackedMechanic`]（在 [`crate::types`]；`as_str` 随类型在 `hm-contract`） |
 //! | `MARKER_I18N` / `isTrackedMechanic` / `showPossibleCount` | 只在渲染层（`shared/cardMarkers.ts`），不在 Rust 侧重复 |
 //! | `mechanicMarkers` | [`mechanic_markers`] |
 //! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
@@ -29,34 +29,6 @@ pub const MECHANIC_MARKER_MAX: usize = 3;
 
 /// 可能牌池展示上限（TS `firestonePack.POSSIBLE_POOL_MAX`）。
 pub const POSSIBLE_POOL_MAX: usize = 16;
-
-impl TrackedMechanic {
-    /// 日志里的 mechanic 名（全大写下划线）。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        use TrackedMechanic as M;
-        match self {
-            M::Taunt => "TAUNT",
-            M::Deathrattle => "DEATHRATTLE",
-            M::DivineShield => "DIVINE_SHIELD",
-            M::Poisonous => "POISONOUS",
-            M::Lifesteal => "LIFESTEAL",
-            M::Rush => "RUSH",
-            M::Charge => "CHARGE",
-            M::Stealth => "STEALTH",
-            M::Secret => "SECRET",
-            M::Reborn => "REBORN",
-            M::Windfury => "WINDFURY",
-            M::Discover => "DISCOVER",
-            M::Overload => "OVERLOAD",
-            M::Combo => "COMBO",
-            M::Outcast => "OUTCAST",
-            M::Forge => "FORGE",
-            M::Tradeable => "TRADEABLE",
-            M::Titan => "TITAN",
-        }
-    }
-}
 
 /// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序取前 `max` 个。
 ///

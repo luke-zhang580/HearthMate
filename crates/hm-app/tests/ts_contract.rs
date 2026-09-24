@@ -3,7 +3,8 @@
 //! # 单源
 //!
 //! 渲染层与宿主之间的全部形状（`state` 帧 `AppState` 及其子 VM、设置、战绩 / 竞技场 / 卡组库记录、
-//! 卡面详情）只在 Rust 里定义一次：`crates/hm-core/src/types.rs`。本测试用 ts-rs 把它们渲染成 TS，
+//! 卡面详情）只在 Rust 里定义一次：`crates/hm-contract/src/{types,ipc}.rs`（2026-09-24 从 hm-core 抽出，
+//! `hm_core::types` / `hm_core::ipc` 全量重导出，本文件照旧按旧路径 import）。本测试用 ts-rs 把它们渲染成 TS，
 //! 按领域拆成几份模块文件（减少并行开发时的合并冲突），外加汇总出口 `index.ts`。手写的
 //! `src/shared/types.ts` 随之删除；渲染层私有的声明（宿主桥 `MainApi` / `OverlayApi`）留在
 //! `src/renderer/src/types.d.ts`。

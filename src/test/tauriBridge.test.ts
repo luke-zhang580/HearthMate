@@ -117,9 +117,12 @@ const loadApi = (): Promise<TauriApiModule> =>
 const call = <T>(api: AnyApi, name: string, ...args: unknown[]): T =>
   (api[name] as (...a: unknown[]) => T)(...args);
 
-/** Rust 侧的分片键单源（`hm_core::types::STATE_SHARD_KEYS`），按源码文本读 */
+/**
+ * Rust 侧的分片键单源（`hm_core::types::STATE_SHARD_KEYS`，定义在 hm-contract——2026-09-24
+ * 契约类型从 hm-core 抽出，hm_core::types 全量重导出），按源码文本读
+ */
 function rustShardKeys(): string[] {
-  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-core/src/types.rs'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-contract/src/types.rs'), 'utf8');
   const m = /pub const STATE_SHARD_KEYS: \[&str; (\d+)\] = \[([\s\S]*?)\];/.exec(src);
   assert.ok(m, 'types.rs 里找不到 STATE_SHARD_KEYS');
   const keys = [...m[2]!.matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]!);

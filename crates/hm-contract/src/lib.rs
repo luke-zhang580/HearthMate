@@ -1,0 +1,30 @@
+//! # hm-contract
+//!
+//! HearthMate 的**渲染契约**：宿主（`hm-app`）与渲染层之间跨 IPC 的全部形状——`state` 帧
+//! `AppState` 及其子 VM、设置 `AppSettings`、战绩 / 竞技场 / 卡组库记录、卡面详情（[`types`]），
+//! 以及宿主自己拼的 IPC 回包（[`ipc`]）。TS 由它经 ts-rs 生成（`src/shared/contract/`，D-1）。
+//!
+//! 2026-09-24 从 `hm-core` 抽出（WASM 重写批 0，台账 `ir2/raw/C.md` §4.4 / §5.1）：将来的
+//! `hm-ui`（Leptos → wasm32）只依赖本 crate，与宿主共用同一份 Rust 类型。所以这里只放**纯类型**：
+//!
+//! - 依赖只有 serde / serde_json / indexmap，ts-rs 由 `ts-export` feature 门控；不得引入 regex、
+//!   icu 或任何 IO——本 crate 要能编到 wasm32；
+//! - 类型上的方法只留 `Default`、serde 名往返（`names` 模块里的 `as_str` / `from_key`）与不含业务
+//!   计算的构造辅助（`IpcResult::success` 一类）；带业务计算的派生留在 `hm-core`
+//!   （如 `hm_core::ipc::archive_summary_from_index`）。
+//!
+//! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
+//! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
+//! 见 [`types`] 模块头。
+
+#![deny(unsafe_code)]
+#![deny(missing_debug_implementations)]
+
+/// 渲染契约（唯一来源；`src/shared/contract/*.ts` 由它生成，D-1）。
+pub mod types;
+
+/// IPC 返回形状（契约的一部分，生成到 `src/shared/contract/ipc.ts`；D-1 / S7）。
+pub mod ipc;
+
+/// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
+mod names;

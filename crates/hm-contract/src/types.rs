@@ -6,6 +6,9 @@
 //! import），手写的 `types.ts` 已删。改这里的类型要重新生成（`HM_TS_BLESS=1 cargo test -p hm-app
 //! --test ts_contract`），生成物与提交内容不一致时该测试失败。
 //!
+//! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/types.rs`，WASM 重写批 0）：
+//! 这里只放纯类型，`hm_core::types` 全量重导出、旧路径照旧可用。
+//!
 //! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`（ts-rs 一并跳过，C2-09）；
 //! 序列化出 `null` 的可空字段标 `ts(optional = false)`，生成物里是 `T | null`。
 //!
@@ -768,6 +771,17 @@ pub enum OracleKind {
     #[serde(rename = "macaw")]
     Macaw,
 }
+
+/// 与 TS `ORACLE_KINDS` 同集；未知 kind 一律丢弃，不让脏数据进查询路径。
+///
+/// 原在 `hm_core::rules::oracles`（那里仍重导出）；随 [`OracleKind`] 迁来，`OracleKind::from_key` 靠它反查。
+pub const ORACLE_KINDS: [OracleKind; 5] = [
+    OracleKind::Tess,
+    OracleKind::Mixtape,
+    OracleKind::Held3,
+    OracleKind::Fizzle,
+    OracleKind::Macaw,
+];
 
 /// `DynamicRelatedVM.affectKind`：减费 / 牌库加成。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

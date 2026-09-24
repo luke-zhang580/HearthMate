@@ -1,0 +1,26 @@
+[package]
+name = "hm-contract"
+description = "HearthMate 渲染契约：VM / 设置 / 记录 / IPC 回包的纯类型（serde + indexmap，无 IO，可编到 wasm32）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# ts-rs 导出只在契约生成时开启（hm-app `tests/ts_contract.rs`；经 hm-core 的同名 feature 转发）：
+# 平时编译不必把 ts-rs 拉进依赖图（它会带 syn/quote 一整套过程宏）。
+ts-export = ["dep:ts-rs"]
+
+# 依赖白名单（WASM 重写批 0，台账 ir2/raw/C.md §4.4）：只许 serde / serde_json / indexmap，
+# ts-rs 由上面的 feature 门控。本 crate 以后要编到 wasm32（hm-ui 只依赖它）：不得引入 regex、
+# icu、任何 IO 或平台 crate——卡名排序、幸运币判定这类由宿主在 hm-core 里算完再随 VM 下发。
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+ts-rs = { workspace = true, optional = true }
