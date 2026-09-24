@@ -872,11 +872,17 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
 }
 
 /// 把面板几何合并写进设置（只改内存，落盘由调用方排队）。返回是否写了。
+///
+/// 按「此刻到达」领号、经 [`AppContext::write_settings_ordered`] 的合并写（IR-D-17-r1）：剔除与记账
+/// 在同一次持锁内完成。以前直接 `set_deferred`、不领号不记账——更早到达、命令体却排在后面的同键
+/// 写不会被剔除，会把刚关掉的面板的几何盖回去。
 fn record_panel_bounds(ctx: &AppContext, panel: ExtraPanel, b: SavedBounds) -> bool {
     let mut patch = serde_json::Map::new();
     patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
-    ctx.with(|c| c.settings.set_deferred(&patch));
-    true
+    let seq = ctx.settings_order().fresh();
+    // 合并写只改内存、不写盘，不会失败
+    ctx.write_settings_ordered(&mut patch, seq, true)
+        .unwrap_or(false)
 }
 
 /// 窗口当前几何（逻辑像素）。
