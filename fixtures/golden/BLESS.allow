@@ -12,11 +12,16 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR2-I-04（Hero 事件转发英雄实体自己的 CLASS 标签，卡库查不到英雄卡时做职业兜底）
+# 本轮：IR2-I2-05（战棋血线在结算时补采终局一点）
 #
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test power_events` 通过即可）。
-# 逐事件金标里只有真实日志 real-arena-underground-2026-09-10 的英雄实体带 CLASS 标签（其余合成
-# case 的英雄 FULL_ENTITY 都没有这一行）：两条 hero 事件新增 cardClass（HERO_01q → WARRIOR、
-# HERO_08b → MAGE，与 input.log 第 287 / 320 行实体的 `tag=CLASS` 一致）。VM 不变：卡库查得到
-# 这两张英雄卡时仍以卡库为准（vm.json 的 game.myClass / opp.klass 本来就是 WARRIOR / MAGE）。
-raw power/real-arena-underground-2026-09-10/events.jsonl
+# 手工改写（实现代理不跑 cargo）。血线只在 TURN 事件采样，最后一场战斗后没有下一个 TURN，
+# 旧曲线停在上一轮开战前的血量，与同一份 VM 的英雄表（我方 0 血）自相矛盾；修后 on_game_over
+# 补采一次，同一轮就地覆盖末点（长度不变）。只有两份以出局收尾的真实整局受影响：
+#   real-bg-36393       hpCurve[12] {mine 4, opp 0, turn 24} → {mine 0, opp 22, turn 24}
+#   real-bg-duo-206605  hpCurve[9]  {mine 11, opp 39, turn 18} → {mine 0, opp 38, turn 18}
+# opp 取结算时刻「上一场交手对手」的有效生命，与同一时刻落库的 records.json
+# bgLastCombat.oppHealth（HERO_28 = 22、BG20_HERO_202 = 38）同源同值；real-bg-139963（吃鸡）
+# 补采的一点与末点三项全等（{40, 0, 32}），不改写。若测试代理核对与手算不符，按 README 流程
+# `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写后以本清单复核。逐条：
+changed:bg.hpCurve[*].mine
+changed:bg.hpCurve[*].opp

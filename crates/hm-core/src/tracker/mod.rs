@@ -1167,6 +1167,12 @@ impl Tracker {
         }
         self.cs.game.in_game = false;
         self.cs.game.result = Some(result.clone());
+        // 战棋血线的终局一点（IR2-I2-05）：血线只在 TURN 事件采样，最后一场战斗之后没有下一个
+        // TURN，这一场的伤害只能在结算时补采（同一轮就地覆盖末点）——否则出局时曲线停在上一轮
+        // 开战前的血量，与同一份 VM 的英雄表（0 血）自相矛盾
+        if self.bg.bg_mode {
+            self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
+        }
         self.cs.my_cards_played_this_turn = 0;
         self.cs.opp_cards_played_this_turn = 0;
         if my_name.is_some() {
