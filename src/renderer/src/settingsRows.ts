@@ -257,6 +257,8 @@ function labelNativeControl(meta: SettingRowMeta, lbl: HTMLElement, ctl: HTMLEle
 export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
   const row = el(meta.tag, ['setting-row', 'row', meta.rowClass].filter(Boolean).join(' '));
   if (meta.newIn) row.dataset.newIn = meta.newIn;
+  // 搜索别名按键存、匹配时按当前语言取（appSettings.unitText），切语言不必重建行（IR2-G-06）
+  if (meta.keywordsKey) row.dataset.keywordsKey = meta.keywordsKey;
   // 控件自己不带 id 的行（底图那种只有按钮的），把 id 落到行根上——
   // 深链与「哪一行」的定位都按 meta.id 走，不能有一行是找不着的。
   if (meta.control.kind === 'image') row.id = meta.id;

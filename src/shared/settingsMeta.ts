@@ -195,6 +195,12 @@ export interface SettingRowMeta {
   readonly newIn?: string;
   /** 行内角标，如「实验性」 */
   readonly badgeKey?: string;
+  /**
+   * 搜索别名（§5.7 `data-keywords`）的文案键：值是空格分隔的别名串，按当前语言取。
+   * 同一功能在状态页 / 竞技场 / 确认框里另有叫法时，按那些叫法在设置页也搜得到（IR2-G-06：
+   * 此前别名机制从未填充，按状态页「内存侧车」「云端数据」、确认框「快捷键」搜都是 0 命中）。
+   */
+  readonly keywordsKey?: string;
   readonly control: SettingControl;
   readonly before?: readonly SettingAside[];
   readonly after?: readonly SettingAside[];
@@ -427,6 +433,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey',
     group: 'overlay',
     labelKey: 'settings.hotkey',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -441,6 +448,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-lock',
     group: 'overlay',
     labelKey: 'settings.hotkeyLock',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -455,6 +463,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-panel-deck',
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelDeck',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -469,6 +478,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-panel-opp',
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelOpp',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -483,6 +493,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-panel-bg',
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelBg',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -497,6 +508,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-panel-arena',
     group: 'overlay',
     labelKey: 'settings.hotkeyPanelArena',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -511,6 +523,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-hotkey-next-deck',
     group: 'overlay',
     labelKey: 'settings.hotkeyNextDeck',
+    keywordsKey: 'settings.hotkey.keywords',
     rowClass: 'col dep dep-overlay',
     tag: 'label',
     control: {
@@ -801,6 +814,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'system',
     labelKey: 'settings.cloudStats',
     hintKey: 'settings.cloudStatsHint',
+    keywordsKey: 'settings.cloudStats.keywords',
     tag: 'label',
     control: { kind: 'switch' },
   },
@@ -878,6 +892,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'system',
     labelKey: 'settings.memoryReader',
     hintKey: 'settings.memoryReaderHint',
+    keywordsKey: 'settings.memoryReader.keywords',
     tag: 'label',
     badgeKey: 'settings.experimental',
     control: { kind: 'switch' },

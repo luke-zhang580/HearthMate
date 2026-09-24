@@ -606,9 +606,14 @@ function settingUnits(fold: HTMLElement): HTMLElement[] {
   return all.filter((unit) => !all.some((other) => other !== unit && other.contains(unit)));
 }
 
-/** 匹配面：可见文本 + `data-keywords` 别名（§5.7） */
+/**
+ * 匹配面：可见文本 + `data-keywords` 别名（§5.7）+ `data-keywords-key` 指向的别名文案
+ * （settingsMeta.keywordsKey，按当前语言取；IR2-G-06）。
+ */
 function unitText(unit: HTMLElement): string {
-  return `${unit.textContent ?? ''} ${unit.dataset.keywords ?? ''}`.toLowerCase();
+  const aliasKey = unit.dataset.keywordsKey;
+  const alias = aliasKey ? t(aliasKey) : '';
+  return `${unit.textContent ?? ''} ${unit.dataset.keywords ?? ''} ${alias}`.toLowerCase();
 }
 
 function filterSettings(raw: string): void {

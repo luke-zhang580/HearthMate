@@ -74,6 +74,14 @@ async function bootMain(ctx: DomContext, initial: AppState): Promise<Harness> {
   };
 }
 
+/** 派发一次冒泡的普通事件（input / change）：取本窗口的 Event 构造器 */
+function dispatch(ctx: DomContext, el: HTMLElement, type: string): void {
+  const Ev = (
+    ctx.window as unknown as { Event: new (type: string, init: { bubbles: boolean }) => unknown }
+  ).Event;
+  el.dispatchEvent(new Ev(type, { bubbles: true }) as never);
+}
+
 /** 行上的修复动作按钮文案 */
 function rowActs(h: Harness, valueSel: string): string[] {
   const row = h.el(valueSel).closest('.kv');
@@ -474,6 +482,42 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         h.ctx.document
           .querySelectorAll('#toast-host .toast')
           .forEach((n) => (n as unknown as HTMLElement).remove());
+      },
+    );
+
+    await t.test(
+      'IR2-G-06：按状态页 / 确认框的叫法在设置页搜得到对应行；状态行与设置行同一个词；竞技场提示点名的就是设置行',
+      () => {
+        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        h.tab('settings');
+        const search = h.el('#settings-search') as unknown as HTMLElement & { value: string };
+        const hits = (q: string): string[] => {
+          search.value = q;
+          dispatch(h.ctx, search, 'input');
+          return [...h.ctx.document.querySelectorAll('.settings-fold .setting-row')]
+            .filter((r) => !r.classList.contains('hidden') && !r.closest('.hidden'))
+            .map((r) => r.querySelector('input, select')?.id ?? '');
+        };
+        // 审阅实测：「侧车 / 云端数据 / 快捷键」三个词在设置页都是 0 命中
+        assert.ok(hits('侧车').includes('set-memory-reader'), '搜「侧车」找不到内存读取那一行');
+        assert.ok(hits('云端数据').includes('set-cloud-stats'), '搜「云端数据」找不到云统计那一行');
+        const hotkeys = hits('快捷键');
+        for (const id of ['set-hotkey', 'set-hotkey-lock', 'set-hotkey-next-deck'])
+          assert.ok(hotkeys.includes(id), `搜「快捷键」找不到 #${id}：${hotkeys}`);
+        assert.ok(hits('').length > hotkeys.length, '清空搜索后应全部回来');
+
+        // 状态行标签与设置行标签取同一个词
+        assert.ok(ZH['settings.memoryReader']!.includes(ZH['status.memReader']!));
+        assert.equal(ZH['status.cloudStats'], ZH['settings.cloudStats']);
+        // 面向用户的文案里不再有「侧车」（只剩设置页的搜索别名）
+        const sidecar = Object.entries(ZH).filter(
+          ([k, v]) => v.includes('侧车') && !k.endsWith('.keywords'),
+        );
+        assert.deepEqual(sidecar, [], '仍有面向用户的「侧车」');
+        // 竞技场提示引号里的名字 == 设置行标签（取标签本身，改名也跟着走）
+        assert.match(ZH['arena.offerNeedMemory']!, /\{name\}/);
+        h.tab('status');
+        h.show(baseState());
       },
     );
 
