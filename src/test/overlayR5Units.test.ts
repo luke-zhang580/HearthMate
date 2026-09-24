@@ -142,3 +142,40 @@ test('IR-H2-06：标记槽超过两枚时只放 1 枚图标 +「+n」，不再�
     /max-width: 32px;/,
   );
 });
+
+test('IR-F-19：教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键）', () => {
+  // 实现只有右下角 16px 把手（.resize-grip），没有「拖右缘 / 下缘」的边
+  const grip = ruleBody(read('src/renderer/styles/components-overlay.css'), '.resize-grip {');
+  assert.match(grip, /right: 0;/);
+  assert.match(grip, /bottom: 0;/);
+  assert.match(grip, /cursor: nwse-resize;/);
+  const zh = locale('zh-CN');
+  const en = locale('en-US');
+  for (const key of ['waiting.coach1', 'settings.hint2']) {
+    assert.doesNotMatch(zh[key]!, /右缘|下缘|边缘/, `zh ${key} 仍说拖边缘：${zh[key]}`);
+    assert.match(zh[key]!, /右下角/, `zh ${key} 没说右下角把手：${zh[key]}`);
+    assert.doesNotMatch(en[key]!, /\bedge\b/i, `en ${key} still says edge: ${en[key]}`);
+    assert.match(en[key]!, /bottom-right/i, `en ${key} lacks the bottom-right grip: ${en[key]}`);
+  }
+  // 锁定后的解锁路径：托盘菜单 / 主窗 / 「锁定 / 解锁鼠标穿透」热键（此前漏了热键）
+  for (const key of ['tools.lockHint', 'tools.lockedToast']) {
+    assert.ok(zh[key]!.includes('托盘菜单') && zh[key]!.includes('主窗'), `zh ${key}`);
+    assert.ok(zh[key]!.includes(zh['settings.hotkeyLock']!), `zh ${key} 漏了锁定热键：${zh[key]}`);
+    assert.match(en[key]!, /tray menu/i);
+    assert.match(en[key]!, /main window/i);
+    assert.ok(en[key]!.includes(en['settings.hotkeyLock']!), `en ${key} lacks the lock hotkey`);
+    // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」（F2-02，overlayEntryDom 同锁）
+    assert.doesNotMatch(zh[key]!, /Alt\+H|热键解锁/);
+  }
+});
+
+test('IR-F-11：竞技场局奥秘标题不再写「(全卡池)」——B2-05 起竞技场卡组奥秘走本赛季竞技场池', () => {
+  const zh = locale('zh-CN')['overlay.secretsArenaNote']!;
+  const en = locale('en-US')['overlay.secretsArenaNote']!;
+  assert.doesNotMatch(zh, /全卡池/, `zh 仍写全卡池：${zh}`);
+  assert.doesNotMatch(en, /full pool/i, `en still says full pool: ${en}`);
+  assert.match(zh, /竞技场/);
+  assert.match(en, /arena/i);
+  // 注释同步：不再说「竞技场未建模轮换池，助手用狂野全集」
+  assert.doesNotMatch(read('src/renderer/src/overlayHud.ts'), /狂野全集/);
+});
