@@ -12,12 +12,13 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：r5-core IR-A2-04（抽牌池 namePrefix 退役，GDB_728 改按 id 登记）
+# 本轮：r5-core IR-G3-07（云统计金标 arena-discover-pool 补正向输入）
 #
-# poolRules.json 的 GDB_728「抽一张圣契」原写 {namePrefix:"Libram of"}，拿英文前缀比本地化卡名，
-# 中文界面恒空；改 {ids:[7 张可收藏圣契]}。rules/pools.json 里只有这张卡的两处探针随之变：
-#   poolKinds[GDB_728].drawPool         removed .namePrefix / added .ids
-#   drawPoolMatches[GDB_728].filter     removed .namePrefix / added .ids（8 张样例卡都无 id，matches 全 false 不变）
-# 手工改写（非 cargo bless），结构与 rules.rs 的序列化口径一致。
-rules added+removed:poolKinds[*].drawPool
-rules added+removed:drawPoolMatches[*].filter
+# 原 4 个输入没有一个是解析器认的形状（{cardIds:[…]} 等），期望全是 []，对正向路径零约束。
+# 在 input.json / parsed.json 末尾追加 3 条（原 4 条不动）：
+#   {cards:[有效行 / 重复 / 空串 / 非对象 / null / 超长 81 字符 / 缺 cardId / 非字符串 cardId / CORE_ 变体]}
+#     → ["CS2_029","EX1_116","CORE_EX1_116"]（去重、按出现序、丢掉非法行）
+#   {cards:[]} → []；{cards:"nope"} → []
+# 两份文件都是根数组变长（4 → 7），golden-diff-check 记成根路径的 changed（长度变化）。
+# 手工改写（非 cargo bless），期望值按 hm-data parse_arena_discover_pool 的逐行口径推出。
+cloud changed:
