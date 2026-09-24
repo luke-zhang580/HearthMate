@@ -50,7 +50,7 @@
 //! | --- | --- | --- |
 //! | `recordingIntentGeneration` | 193 | 只用来让端点迁移不覆盖更新的意图；迁移已砍，意图退化为单一 `desired` 布尔 |
 //! | `recordingIntentBlocked` | 195 | 退出收尾期拒新 `StartRecord`；改为 `stop()` 直接结束任务，任务结束后没有消费者 |
-//! | `recordingStarting` | 199 | `StartRecord` 响应可能随断线丢失时的「半所有权」；`obws` 的请求在断线时直接 `Err`，改为断线即放弃所有权并在重连后按实况收敛 |
+//! | `recordingStarting` | 199 | `StartRecord` 响应可能随断线丢失时的「半所有权」；`obws` 的请求在断线时直接 `Err`。所有权与上下沿基准跨重连保留，重连后先按 `GetRecordStatus` 实况收敛所有权（IR-D-08），第一拍再按「此刻是否应在录」补断线期间错过的沿（IR2-J-04，TS 的 `desiredRecording` 收敛同口径） |
 //! | `recordingStartingStopAttempts` | 201 | 上条的有界收敛计数，随之消失 |
 //! | `recordingEndpoint` | 202 | 所有权绑端点；连接换端点时任务整个重启，所有权天然随之失效 |
 //! | `endpointMigration` + `deferConfiguration` + `deferredConfigureTimer` | 204 / 340 / 211 | 「把本应用的录像从旧端点迁到新端点」；改设置即重启任务，不做迁移 |

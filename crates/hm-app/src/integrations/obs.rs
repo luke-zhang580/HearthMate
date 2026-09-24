@@ -340,6 +340,33 @@ fn reconcile_after_reconnect(owned_prev: bool, active: bool) -> (bool, bool) {
     (owned, foreign)
 }
 
+/// 一拍的录像动作（IR2-J-04）。
+///
+/// - 上下沿以 `state.last_in_game`（上一拍**已落实**的 in_game，跨重连存活）为基准：对局中断线、
+///   断线期间终局，重连后第一拍照样看到 `(true, false)` 的下沿；断线期间开局同理补 `Start`；
+/// - 本次连接的第一拍（`first_tick`）另补一条：本端仍拥有录像、此刻却不在对局中、又没有沿 →
+///   立即停。接住随上一段连接一起丢掉的延迟停录（`stop_at` 只活在一段连接里）与发失败的 `StopRecord`；
+/// - 闩生效时照旧升级为立即停（[`obs_escalate_on_latch`]）。
+///
+/// TS 靠 `desiredRecording` + 重连后 `reconcileRecording()` 收敛到同一结果。
+#[must_use]
+fn obs_tick_action(
+    state: &ObsTaskState,
+    in_game: bool,
+    has_result: bool,
+    awaiting: bool,
+    stop_pending: bool,
+    first_tick: bool,
+) -> ObsRecordAction {
+    let edge = obs_record_transition(state.last_in_game, in_game, has_result);
+    let edge = if first_tick && edge == ObsRecordAction::None && state.owned && !in_game {
+        ObsRecordAction::StopNow
+    } else {
+        edge
+    };
+    obs_escalate_on_latch(edge, awaiting, stop_pending)
+}
+
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
 /// `obs.ts:100 obsClientConfigFromSettings` 的产物。
@@ -411,6 +438,17 @@ enum SessionExit {
     Shutdown,
     /// 与 OBS 的连接出问题，走重连
     Disconnected,
+}
+
+/// 跨连接存活的录制状态（IR-D-08 / IR2-J-04）：断线只断 WebSocket，对局与 OBS 那头的录像都还在走，
+/// 这些位必须活过重连。由 [`obs_task`] 持有，[`run_session`] 只在一段连接期间读写。
+#[derive(Debug, Default)]
+struct ObsTaskState {
+    /// 本端是否拥有当前这段录像（砍剩的唯一所有权位，IR-D-08）
+    owned: bool,
+    /// 上一拍**已落实**的 in_game：上下沿判定的基准（IR2-J-04）。开录 / 停录失败而断线时不落实，
+    /// 重连后同一条沿再判一次
+    last_in_game: bool,
 }
 
 #[derive(Debug)]
@@ -717,10 +755,11 @@ async fn obs_task(
     );
     let handshake_timeout = timings.handshake;
     let mut backoff = timings.reconnect_min_ms;
-    // IR-D-08：所有权提到任务作用域，跨重连存活——`run_session` 每次断线都会退出，
-    // 局部变量会把「我们自己开的录像」的记忆一起丢掉。端点变化时整个任务重启
-    // （见 `ObsIntegration::start`），所有权天然不会串到别的端点。
-    let mut owned = false;
+    // IR-D-08 / IR2-J-04：所有权与上下沿基准提到任务作用域，跨重连存活——`run_session` 每次断线
+    // 都会退出，局部变量会把「我们自己开的录像」与「断线前正在对局中」一起忘掉（旧实现重连后
+    // `last_in_game` 从 false 起算，断线期间的终局下沿永远补不上，录像一直录下去）。端点变化时整个
+    // 任务重启（见 `ObsIntegration::start`），两者天然不会串到别的端点。
+    let mut state = ObsTaskState::default();
     loop {
         let connecting = connect_obs(&endpoint, &password, handshake_timeout);
         match connect_or_shutdown(connecting, handshake_timeout, &mut cmd).await {
@@ -740,8 +779,8 @@ async fn obs_task(
                         false
                     }
                 };
-                let (next_owned, foreign) = reconcile_after_reconnect(owned, active);
-                owned = next_owned;
+                let (owned, foreign) = reconcile_after_reconnect(state.owned, active);
+                state.owned = owned;
                 status.send_modify(|s| {
                     s.connected = true;
                     s.auth_error = None;
@@ -752,12 +791,12 @@ async fn obs_task(
                     &host,
                     &status,
                     &mut cmd,
-                    &mut owned,
+                    &mut state,
                     timings.status_poll,
                 )
                 .await;
                 // 断线后无法观察对端录像状态：不保留可能过时的他人录像提示
-                // （`owned` 本身留着——下次重连按上面的收敛逻辑重新对账）
+                // （`state` 本身留着——下次重连按上面的收敛逻辑重新对账，第一拍补错过的沿）
                 status.send_modify(|s| {
                     s.connected = false;
                     s.foreign_recording = false;
@@ -793,19 +832,20 @@ async fn obs_task(
 
 /// 已连接期间的主循环：按节拍判上下沿，按较慢的节拍对账录像实况。
 ///
-/// `owned`（本端是否拥有当前这段录像，砍剩的唯一所有权位）由调用方
-/// （[`obs_task`]）持有并跨重连存活（IR-D-08）：本函数只在这一段连接期间读写它，
-/// 断线退出时把当前值留给调用方，重连前先按 [`reconcile_after_reconnect`] 收敛。
+/// `state`（所有权位 + 上下沿基准）由调用方（[`obs_task`]）持有并跨重连存活（IR-D-08 /
+/// IR2-J-04）：本函数只在这一段连接期间读写它，断线退出时把当前值留给调用方，重连前先按
+/// [`reconcile_after_reconnect`] 收敛所有权，第一拍按 [`obs_tick_action`] 补断线期间错过的沿。
 async fn run_session(
     client: &Client,
     host: &Arc<dyn IntegrationHost>,
     status: &watch::Sender<ObsStatus>,
     cmd: &mut mpsc::UnboundedReceiver<ObsCmd>,
-    owned: &mut bool,
+    state: &mut ObsTaskState,
     poll_every: Duration,
 ) -> SessionExit {
-    let mut last_in_game = false;
     let mut stop_at: Option<Instant> = None;
+    // IR2-J-04：本次连接的第一拍
+    let mut first_tick = true;
 
     let mut tick = tokio::time::interval(OBS_RECONCILE_TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -819,7 +859,7 @@ async fn run_session(
             // IR-D-13：停机优先——与首拍 tick 同时就绪时不再随机挑一个先跑
             biased;
             _ = cmd.recv() => {
-                if *owned {
+                if state.owned {
                     // 退出前 best-effort 停掉本端开的录像（TS settleAndDisconnect 的核心）
                     if let Err(e) = client.recording().stop().await {
                         tracing::warn!(error = %e, "退出前停止 OBS 录像失败");
@@ -829,7 +869,7 @@ async fn run_session(
             }
             () = tokio::time::sleep_until(stop_deadline), if stop_at.is_some() => {
                 stop_at = None;
-                if stop_recording(client, owned, status).await.is_err() {
+                if stop_recording(client, &mut state.owned, status).await.is_err() {
                     return SessionExit::Disconnected;
                 }
             }
@@ -844,16 +884,19 @@ async fn run_session(
                     ),
                     awaiting,
                 );
-                let action = obs_escalate_on_latch(
-                    obs_record_transition(last_in_game, in_game, host.game_has_result()),
+                let action = obs_tick_action(
+                    state,
+                    in_game,
+                    host.game_has_result(),
                     awaiting,
                     stop_at.is_some(),
+                    first_tick,
                 );
-                last_in_game = in_game;
+                first_tick = false;
                 match action {
                     ObsRecordAction::Start => {
                         stop_at = None;
-                        if start_recording(client, owned, status).await.is_err() {
+                        if start_recording(client, &mut state.owned, status).await.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -862,33 +905,18 @@ async fn run_session(
                     }
                     ObsRecordAction::StopNow => {
                         stop_at = None;
-                        if stop_recording(client, owned, status).await.is_err() {
+                        if stop_recording(client, &mut state.owned, status).await.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
                     ObsRecordAction::None => {}
                 }
+                // 动作落实之后才记下这一拍（IR2-J-04）：开录 / 停录失败而断线时，重连后同一条沿再判一次
+                state.last_in_game = in_game;
             }
             _ = poll.tick() => {
                 match client.recording().status().await {
-                    Ok(st) => {
-                        if st.active {
-                            // 想录但正在跑的录像不是本端启动的：不认领 / 不打断，只置提示位（P3-28）
-                            status.send_if_modified(|s| {
-                                let next = !*owned;
-                                let changed = s.foreign_recording != next;
-                                s.foreign_recording = next;
-                                changed
-                            });
-                        } else {
-                            *owned = false;
-                            status.send_if_modified(|s| {
-                                let changed = s.foreign_recording;
-                                s.foreign_recording = false;
-                                changed
-                            });
-                        }
-                    }
+                    Ok(st) => note_record_status(st.active, &mut state.owned, status),
                     Err(e) => {
                         tracing::warn!(error = %e, "OBS GetRecordStatus 失败，按断线处理");
                         return SessionExit::Disconnected;
@@ -896,6 +924,26 @@ async fn run_session(
                 }
             }
         }
+    }
+}
+
+/// 对账节拍的一次 `GetRecordStatus` 结果：在录但不是本端开的 → 置「他人录像」提示（不认领、
+/// 不打断，P3-28）；不在录 → 所有权作废、撤提示。
+fn note_record_status(active: bool, owned: &mut bool, status: &watch::Sender<ObsStatus>) {
+    if active {
+        let next = !*owned;
+        status.send_if_modified(|s| {
+            let changed = s.foreign_recording != next;
+            s.foreign_recording = next;
+            changed
+        });
+    } else {
+        *owned = false;
+        status.send_if_modified(|s| {
+            let changed = s.foreign_recording;
+            s.foreign_recording = false;
+            changed
+        });
     }
 }
 
@@ -967,12 +1015,13 @@ mod tests {
         is_loopback_obs_url, obs_auth_string, obs_awaiting_fresh_after_probe,
         obs_close_is_fatal_auth, obs_connect_config, obs_effective_in_game, obs_escalate_on_latch,
         obs_process_allows_recording, obs_record_transition, obs_should_clear_awaiting_fresh,
-        obs_task, obws_close_code_matches_ts, parse_obs_endpoint, reconcile_after_reconnect,
-        settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd, ObsConfig, ObsEndpoint,
-        ObsIntegration, ObsRecordAction, ObsStatus, ObsTimings, OBS_AUTH_FAILED_I18N,
-        OBS_CLOSE_ALREADY_IDENTIFIED, OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT,
-        OBS_EVENT_SUBSCRIPTIONS, OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS,
-        OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
+        obs_task, obs_tick_action, obws_close_code_matches_ts, parse_obs_endpoint,
+        reconcile_after_reconnect, settle_awaiting_fresh, tls_failure, ConnectOutcome, ObsCmd,
+        ObsConfig, ObsEndpoint, ObsIntegration, ObsRecordAction, ObsStatus, ObsTaskState,
+        ObsTimings, OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED,
+        OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS,
+        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS,
+        OBS_STOP_DELAY_MS,
     };
 
     /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算）。
@@ -1780,6 +1829,55 @@ mod tests {
         assert_eq!(
             obs_record_transition(false, false, true),
             ObsRecordAction::None
+        );
+    }
+
+    /// IR2-J-04：上下沿以跨重连存活的 `last_in_game` 为基准；本次连接的第一拍另补
+    /// 「本端在录、此刻却不在对局中」的立即停（丢掉的延迟停录 / 发失败的 StopRecord）。
+    #[test]
+    fn tick_action_catches_up_edges_missed_while_disconnected() {
+        let st = |owned, last_in_game| ObsTaskState {
+            owned,
+            last_in_game,
+        };
+        // 断线前在对局中、重连时已终局：照样有下沿（有结果时延后 3 s）
+        assert_eq!(
+            obs_tick_action(&st(true, true), false, false, false, false, true),
+            ObsRecordAction::StopNow
+        );
+        assert_eq!(
+            obs_tick_action(&st(true, true), false, true, false, false, true),
+            ObsRecordAction::StopDelayed
+        );
+        // 延迟停录随上一段连接丢了（下沿已落实）：第一拍补立即停
+        assert_eq!(
+            obs_tick_action(&st(true, false), false, false, false, false, true),
+            ObsRecordAction::StopNow
+        );
+        // 不是第一拍不补：延迟停录还排着，交给 stop_at
+        assert_eq!(
+            obs_tick_action(&st(true, false), false, false, false, true, false),
+            ObsRecordAction::None
+        );
+        // 不拥有录像：不停别人的
+        assert_eq!(
+            obs_tick_action(&st(false, false), false, false, false, false, true),
+            ObsRecordAction::None
+        );
+        // 仍在对局中（WebSocket 只是抖了一下）：不动
+        assert_eq!(
+            obs_tick_action(&st(true, true), true, false, false, false, true),
+            ObsRecordAction::None
+        );
+        // 断线期间开局：重连后补开录
+        assert_eq!(
+            obs_tick_action(&st(false, false), true, false, false, false, true),
+            ObsRecordAction::Start
+        );
+        // 闩生效：延迟停录照旧升级为立即停
+        assert_eq!(
+            obs_tick_action(&st(true, true), false, true, true, false, false),
+            ObsRecordAction::StopNow
         );
     }
 
