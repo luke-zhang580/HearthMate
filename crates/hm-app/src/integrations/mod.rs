@@ -267,6 +267,87 @@ pub enum IntegrationError {
     NotStarted,
 }
 
+impl IntegrationError {
+    /// 「预期态」（IR-D-12）：已经经 `AppState.hs` 的字段呈现给用户，不算设置副作用失败。
+    ///
+    /// | 变体 | 呈现在 |
+    /// | --- | --- |
+    /// | `ObsRemoteBlocked`（非本机地址且未 opt-in） | `hs.obsRemoteBlocked` |
+    /// | `TwitchBadConfig`（频道 / 令牌还没填，或没过白名单） | `hs.twitchConnected = false` |
+    /// | `HttpOverlayListen`（端口被占用等） | `hs.httpOverlayReady = false` |
+    ///
+    /// TS 的三个 `sync*` 用 try/catch 吞掉这些情形、只打 warn。Rust 旧实现让它们把整次同步标成
+    /// 失败：刚打开 Twitch、还没填频道时，每改一次集成设置都弹「已保存，但部分功能未生效」。
+    #[must_use]
+    pub fn is_expected_state(&self) -> bool {
+        matches!(
+            self,
+            Self::ObsRemoteBlocked(_) | Self::TwitchBadConfig | Self::HttpOverlayListen { .. }
+        )
+    }
+}
+
+/// 三个集成之一（IR-D-12：同步失败按集成归属到设置副作用的步骤名）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegrationKind {
+    /// OBS 自动录制（`syncObsClient`）
+    Obs,
+    /// Twitch 聊天机器人（`syncTwitchBot`）
+    Twitch,
+    /// OBS 浏览器源 HTTP 覆盖页（`syncHttpOverlay`）
+    HttpOverlay,
+}
+
+impl IntegrationKind {
+    /// 三个集成，按 TS 的同步顺序。
+    pub const ALL: [IntegrationKind; 3] = [
+        IntegrationKind::Obs,
+        IntegrationKind::Twitch,
+        IntegrationKind::HttpOverlay,
+    ];
+}
+
+/// 一次三集成同步的逐项结果（IR-D-12）。
+///
+/// 旧实现把三个集成的错误拍平成一个列表、再整体当作「当前这一步」的失败：Twitch 配置不完整时
+/// 改 OBS 密码，报的却是 `syncObsClient`；一个补丁同时碰到两个集成还会重复记。
+#[derive(Debug, Default)]
+pub struct IntegrationsSyncReport {
+    /// OBS 那一项（含预期态）
+    pub obs: Option<IntegrationError>,
+    /// Twitch 那一项（含预期态）
+    pub twitch: Option<IntegrationError>,
+    /// 覆盖页那一项（含预期态）
+    pub http_overlay: Option<IntegrationError>,
+}
+
+impl IntegrationsSyncReport {
+    /// 某个集成的原始错误（含只经 `hs` 字段呈现的预期态）。
+    #[must_use]
+    pub fn error(&self, kind: IntegrationKind) -> Option<&IntegrationError> {
+        match kind {
+            IntegrationKind::Obs => self.obs.as_ref(),
+            IntegrationKind::Twitch => self.twitch.as_ref(),
+            IntegrationKind::HttpOverlay => self.http_overlay.as_ref(),
+        }
+    }
+
+    /// 某个集成**真正的**失败：剔除预期态（[`IntegrationError::is_expected_state`]）。
+    #[must_use]
+    pub fn failure(&self, kind: IntegrationKind) -> Option<&IntegrationError> {
+        self.error(kind).filter(|e| !e.is_expected_state())
+    }
+
+    /// 全部真正的失败，按 OBS / Twitch / 覆盖页的顺序。
+    #[must_use]
+    pub fn failures(&self) -> Vec<&IntegrationError> {
+        IntegrationKind::ALL
+            .into_iter()
+            .filter_map(|kind| self.failure(kind))
+            .collect()
+    }
+}
+
 /// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
 ///
 /// 字段名与契约 `HsVM`（生成物 `src/shared/contract/state.ts`）逐条对应（见 `hm_core::types` 里
@@ -378,33 +459,32 @@ impl Integrations {
     /// 按当前设置重新拉起三个集成（设置变更时调用；等价 TS 的
     /// `syncObsClient()` + `syncTwitchBot()` + `syncHttpOverlay()`）。
     ///
-    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个，失败原因按序返回。
+    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个。结果**逐集成**返回
+    /// （IR-D-12），预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
     pub fn sync(
         &mut self,
         settings: &hm_core::types::AppSettings,
         host: &std::sync::Arc<dyn IntegrationHost>,
         token: &str,
-    ) -> Vec<IntegrationError> {
-        let mut errs = Vec::new();
-        if let Err(e) = self
-            .obs
-            .start(&obs::ObsConfig::from_settings(settings), host)
-        {
-            errs.push(e);
+    ) -> IntegrationsSyncReport {
+        // 结构体字面量按书写顺序求值：OBS → Twitch → 覆盖页，与 TS 同序
+        IntegrationsSyncReport {
+            obs: self
+                .obs
+                .start(&obs::ObsConfig::from_settings(settings), host)
+                .err(),
+            twitch: self
+                .twitch
+                .start(&twitch::TwitchConfig::from_settings(settings), host)
+                .err(),
+            http_overlay: self
+                .http_overlay
+                .start(
+                    &http_overlay::HttpOverlayConfig::from_settings(settings, token),
+                    host,
+                )
+                .err(),
         }
-        if let Err(e) = self
-            .twitch
-            .start(&twitch::TwitchConfig::from_settings(settings), host)
-        {
-            errs.push(e);
-        }
-        if let Err(e) = self.http_overlay.start(
-            &http_overlay::HttpOverlayConfig::from_settings(settings, token),
-            host,
-        ) {
-            errs.push(e);
-        }
-        errs
     }
 
     /// 三个集成的当前状态。
@@ -533,8 +613,11 @@ mod tests {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
         let settings = hm_core::types::AppSettings::default();
         let mut integrations = super::Integrations::default();
-        let errs = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
-        assert!(errs.is_empty(), "三个开关都是关的，不该有错：{errs:?}");
+        let report = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
+        assert!(
+            report.obs.is_none() && report.twitch.is_none() && report.http_overlay.is_none(),
+            "三个开关都是关的，不该有错：{report:?}"
+        );
         assert_eq!(integrations.status(), super::IntegrationsStatus::default());
         integrations.stop_all();
         integrations.stop_all();
@@ -682,7 +765,11 @@ mod tests {
                 ..hm_core::types::AppSettings::default()
             };
             let mut integrations = super::Integrations::default();
-            let errs = integrations.sync(&settings, &host, TOKEN);
+            let report = integrations.sync(&settings, &host, TOKEN);
+            let errs = super::IntegrationKind::ALL
+                .into_iter()
+                .filter(|kind| report.error(*kind).is_some())
+                .count();
             let status = integrations.status();
             // 服务确实在跑：同步 socket 发一个带 token 的请求
             let reply = (|| -> std::io::Result<String> {
@@ -699,7 +786,7 @@ mod tests {
                 Ok(out)
             })();
             integrations.stop_all();
-            (errs.len(), status, reply)
+            (errs, status, reply)
         })
         .join();
         let (errs, status, reply) =
@@ -712,6 +799,82 @@ mod tests {
             reply.starts_with("HTTP/1.1 200"),
             "服务任务要真的跑在运行时上：{reply}"
         );
+    }
+
+    /// IR-D-12：三个集成的同步结果逐项归属。Twitch 开着但频道还没填、OBS 地址非本机未 opt-in、
+    /// 端口被占——这些「预期态」经 `hs` 字段呈现，不算副作用失败；真正的失败（地址解析不出）
+    /// 只记在自己那一项上，不串到别的集成。
+    #[tokio::test]
+    async fn sync_report_attributes_errors_per_integration_and_skips_expected_states() {
+        use super::{IntegrationError, IntegrationKind};
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+        let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
+        let base = hm_core::types::AppSettings {
+            // 端口 1 上不会有 obs-websocket：任务起得来、连接失败进退避
+            obs_enabled: true,
+            obs_url: "ws://127.0.0.1:1".to_owned(),
+            // 刚打开 Twitch、还没填频道
+            twitch_enabled: true,
+            twitch_channel: String::new(),
+            ..hm_core::types::AppSettings::default()
+        };
+        let mut integrations = super::Integrations::default();
+
+        let report = integrations.sync(&base, &host, TOKEN);
+        assert!(
+            matches!(report.twitch, Some(IntegrationError::TwitchBadConfig)),
+            "{report:?}"
+        );
+        assert!(
+            report.failure(IntegrationKind::Twitch).is_none(),
+            "配置不完整是预期态"
+        );
+        assert!(report.error(IntegrationKind::Obs).is_none());
+        assert!(report.failures().is_empty(), "{report:?}");
+
+        // 远程被拒：同样是预期态（hs.obsRemoteBlocked）
+        let remote = hm_core::types::AppSettings {
+            obs_url: "ws://192.168.1.4:4455".to_owned(),
+            ..base.clone()
+        };
+        let report = integrations.sync(&remote, &host, TOKEN);
+        assert!(matches!(
+            report.obs,
+            Some(IntegrationError::ObsRemoteBlocked(_))
+        ));
+        assert!(report.failure(IntegrationKind::Obs).is_none());
+        assert!(report.failures().is_empty(), "{report:?}");
+
+        // 真正的失败（wss 不支持 → ObsBadUrl）只归 OBS
+        let bad = hm_core::types::AppSettings {
+            obs_url: "wss://127.0.0.1:4455".to_owned(),
+            ..base.clone()
+        };
+        let report = integrations.sync(&bad, &host, TOKEN);
+        assert!(matches!(
+            report.failure(IntegrationKind::Obs),
+            Some(IntegrationError::ObsBadUrl(_))
+        ));
+        assert!(report.failure(IntegrationKind::Twitch).is_none());
+        assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
+        assert_eq!(report.failures().len(), 1);
+
+        // 端口被占：预期态（hs.httpOverlayReady = false）
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("占端口");
+        let port = busy.local_addr().expect("端口").port();
+        let overlay = hm_core::types::AppSettings {
+            http_overlay_enabled: true,
+            http_overlay_port: i64::from(port),
+            ..base.clone()
+        };
+        let report = integrations.sync(&overlay, &host, TOKEN);
+        assert!(matches!(
+            report.http_overlay,
+            Some(IntegrationError::HttpOverlayListen { .. })
+        ));
+        assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
+        assert!(integrations.status().http_overlay.failed, "经 hs 字段呈现");
+        integrations.stop_all();
     }
 
     /// A2-01 源码守卫：要求调用线程自带 Tokio 上下文的几种写法（裸 `tokio::spawn` /
