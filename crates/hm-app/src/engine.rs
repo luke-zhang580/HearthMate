@@ -748,6 +748,13 @@ impl Engine {
         }
     }
 
+    /// 冷启动追赶 Power 回放的一批（watcher 的 `replay_power_stream_with_scenes` 交出的批次）。
+    ///
+    /// 现状：与 `feed_batches(batches, true)` 相同。
+    pub fn feed_catchup_batches(&mut self, batches: &[LineBatch]) {
+        self.feed_batches(batches, true);
+    }
+
     /// TS `feedPower(lines, catchup, false)`。
     pub fn feed_power(&mut self, lines: &[String], catchup: bool) {
         if lines.is_empty() {

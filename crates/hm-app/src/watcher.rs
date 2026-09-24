@@ -1021,7 +1021,7 @@ impl LogWatcher {
                 ReplayOut::Batches(batches) => {
                     with_engine(app, |e| {
                         e.set_log_anchor(power_anchor);
-                        e.feed_batches(&batches, true);
+                        e.feed_catchup_batches(&batches);
                     });
                 }
                 ReplayOut::RestDecks(rest) => {
@@ -1128,6 +1128,15 @@ pub struct ReplayClock<'a> {
     pub power_anchor: i64,
 }
 
+/// 追赶期交错回放的 LoadingScreen 场景行（IR-A-02-r1）：只喂观战兜底，不重放场景。
+#[derive(Debug, Clone, Copy)]
+pub struct CatchupScenes<'a> {
+    /// `LoadingScreen.OnSceneLoaded` 行（追赶第 2 步整读得到、已整批交给 Tracker 的那一份）
+    pub lines: &'a [String],
+    /// LoadingScreen.log 的 mtime（**epoch**；按 [`ReplayClock::tz`] 换进墙钟帧）
+    pub anchor: i64,
+}
+
 /// 一拍读出的三路行（Arena 不参与归并）。
 #[derive(Debug, Clone, Copy)]
 pub struct PollLines<'a> {
@@ -1177,6 +1186,28 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     feed: &mut (dyn FnMut(ReplayOut) + Send),
     on_chunk: &mut (dyn FnMut(u64) + Send),
 ) -> Result<u64, CatchupError> {
+    let scenes = CatchupScenes {
+        lines: &[],
+        anchor: 0,
+    };
+    replay_power_stream_with_scenes(reader, range, decks, scenes, clock, feed, on_chunk).await
+}
+
+/// 同 [`replay_power_stream`]，外加把 LoadingScreen 的场景切换按日志时间插进 Power 回放
+/// （IR-A-02-r1：追赶窗口内「陈旧观战 → 自己排队」的观战兜底）。插进来的是 `LogKind::Loading`
+/// 批次，只交给 [`crate::engine::Engine::feed_catchup_batches`] 的观战兜底，不重放场景。
+///
+/// 现状：场景行尚未插入（与 [`replay_power_stream`] 相同）。
+pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    range: ReplayRange,
+    decks: &mut Vec<String>,
+    scenes: CatchupScenes<'_>,
+    clock: ReplayClock<'_>,
+    feed: &mut (dyn FnMut(ReplayOut) + Send),
+    on_chunk: &mut (dyn FnMut(u64) + Send),
+) -> Result<u64, CatchupError> {
+    let _ = scenes;
     let ReplayRange { start, end } = range;
     let decks_anchor = clock.tz.anchor_to_wall(clock.decks_anchor);
     let power_anchor = clock.tz.anchor_to_wall(clock.power_anchor);
@@ -1895,6 +1926,191 @@ mod tests {
         assert!(fed[1..]
             .iter()
             .all(|o| !matches!(o, super::ReplayOut::DayHint(_))));
+    }
+
+    /// IR-A-02-r1 用例的驱动：照 `LogWatcher::run_catchup` 的顺序跑一遍冷启动追赶——LoadingScreen
+    /// 整批交给 Tracker（第 2 步）→ 回放起点之前的观战标记作为追赶开头重放（`replay_spectate_marker`）
+    /// → Power 分块回放（场景行按日志时间插进去）→ 收口。返回追赶补记的战绩数。
+    async fn catchup_matches(power_text: &str, loading: &[String], marker: Option<&str>) -> usize {
+        // 2026-09-10 21:45（UTC，引擎按 UTC 折日：epoch 与墙钟同值）
+        const MTIME: i64 = 1_789_076_700_000;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let db = hm_data::cards::CardsDb::new(
+            dir.path().join("cards"),
+            hm_data::cards::db::CardsDbOptions::default(),
+        );
+        let rules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules");
+        let mut e = crate::engine::Engine::with_local_tz(
+            std::sync::Arc::new(db),
+            "zhCN",
+            &rules,
+            hm_data::clock::LocalTz::Fixed(0),
+        );
+        // 会话目录（炉石启动时刻）早于所有用例里的日志行
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_18_00_00",
+            MTIME,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        e.feed_loading(loading);
+        if let Some(line) = marker {
+            e.feed_power(&[line.to_string()], true);
+        }
+        let tz = e.local_offset().clone();
+        let size = power_text.len() as u64;
+        let mut reader = std::io::Cursor::new(power_text.as_bytes().to_vec());
+        let mut decks: Vec<String> = Vec::new();
+        super::replay_power_stream_with_scenes(
+            &mut reader,
+            super::ReplayRange {
+                start: 0,
+                end: size,
+            },
+            &mut decks,
+            super::CatchupScenes {
+                lines: loading,
+                anchor: MTIME,
+            },
+            super::ReplayClock {
+                tz: &tz,
+                decks_anchor: 0,
+                power_anchor: MTIME,
+            },
+            &mut |out| match out {
+                super::ReplayOut::DayHint(hint) => e.set_catchup_day_hint(hint),
+                super::ReplayOut::Batches(batches) => {
+                    e.set_log_anchor(MTIME);
+                    e.feed_catchup_batches(&batches);
+                }
+                super::ReplayOut::RestDecks(rest) => e.feed_decks(&rest),
+            },
+            &mut |_| {},
+        )
+        .await
+        .expect("回放");
+        e.finish_power_catchup();
+        e.take_matches().len()
+    }
+
+    /// 真实竞技场对局（21:37:31 起，自己排队进的那一局）。
+    fn own_arena_game() -> String {
+        std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具")
+    }
+
+    fn scene(at: &str, prev: &str, curr: &str) -> String {
+        format!("D {at}.0000000 LoadingScreen.OnSceneLoaded() - prevMode={prev} currMode={curr}")
+    }
+
+    fn mark(at: &str, token: &str) -> String {
+        format!("D {at}.0000000 ================== {token} ==================")
+    }
+
+    /// IR-A-02-r1：IR-A-02 只兜住实时路径——冷启动追赶时 LoadingScreen 先于 Power 整段回放、不与
+    /// Power 交错，场景兜底在观战标记被回放出来之前就跑完了。追赶窗口内「观战一局 → 只打
+    /// End Spectator Game → 回主界面 → 竞技场 → 自己排队」的那一局仍按观战拦下，重启 HearthMate
+    /// 后追赶补记不出来。修后场景切换按日志时间插进 Power 回放，只喂观战兜底：这一局照常补记。
+    /// 对照：连看同一好友、在竞技场界面点开好友观战、回放起点之前的旧场景切换，三种都不得被误伤。
+    #[tokio::test]
+    async fn catchup_clears_stale_spectating_when_queueing_an_own_game() {
+        let game = own_arena_game();
+        // 夹具：没有观战时这一局在追赶里照常补记
+        let plain = catchup_matches(
+            &game,
+            &[
+                scene("21:30:00", "HUB", "DRAFT"),
+                scene("21:37:30", "DRAFT", "GAMEPLAY"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(plain, 1, "夹具：无观战时追赶补记 1 局");
+
+        // 陈旧观战：观战标记在回放区间里
+        let stale = format!(
+            "{}\n{}\n{game}",
+            mark("21:00:00", "Begin Spectating 1st player"),
+            mark("21:20:00", "End Spectator Game"),
+        );
+        let loading = [
+            scene("20:59:58", "HUB", "GAMEPLAY"),
+            scene("21:20:05", "GAMEPLAY", "HUB"),
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(&stale, &loading, None).await,
+            1,
+            "追赶窗口里自己排队进的对局不是观战，必须补记"
+        );
+        // 陈旧观战：观战标记在回放起点之前（反扫命中、作为追赶开头重放）
+        let after_marker = format!("{}\n{game}", mark("21:20:00", "End Spectator Game"));
+        assert_eq!(
+            catchup_matches(
+                &after_marker,
+                &loading,
+                Some(&mark("21:00:00", "Begin Spectating 1st player")),
+            )
+            .await,
+            1,
+            "反扫重放的旧观战标记之后自己排队的对局也要补记"
+        );
+
+        // 对照 1：连看同一好友——局间回主界面、Start Spectator Game 把人拉进下一局
+        let rewatch = format!(
+            "{}\n{}\n{}\n{game}",
+            mark("21:00:00", "Begin Spectating 1st player"),
+            mark("21:20:00", "End Spectator Game"),
+            mark("21:37:00", "Start Spectator Game"),
+        );
+        let rewatch_loading = [
+            scene("20:59:58", "HUB", "GAMEPLAY"),
+            scene("21:20:05", "GAMEPLAY", "HUB"),
+            scene("21:37:30", "HUB", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(&rewatch, &rewatch_loading, None).await,
+            0,
+            "连看好友仍是观战"
+        );
+
+        // 对照 2：在竞技场界面点开好友观战（观战标记先于进入 GAMEPLAY）
+        let from_draft = format!(
+            "{}\n{game}",
+            mark("21:37:29", "Begin Spectating 2nd player")
+        );
+        let draft_loading = [
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(&from_draft, &draft_loading, None).await,
+            0,
+            "刚点开的观战不得被兜底清掉"
+        );
+
+        // 对照 3：回放起点之前的旧场景切换（早于反扫重放的观战标记）不得触发兜底——
+        // 观战标记是提前单独重放的，时间上更早的「对战模式 → 对局」若按回放顺序喂兜底，
+        // 会把真实的观战当成陈旧的清掉，被观战的那一局落成自己的战绩
+        let old_loading = [
+            scene("19:00:00", "HUB", "TOURNAMENT"),
+            scene("20:00:00", "TOURNAMENT", "GAMEPLAY"),
+            scene("20:30:00", "GAMEPLAY", "HUB"),
+            scene("21:37:30", "HUB", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(
+                &game,
+                &old_loading,
+                Some(&mark("21:37:00", "Begin Spectating 1st player"))
+            )
+            .await,
+            0,
+            "被观战的那一局不得因更早的场景切换被当成自己的对局"
+        );
     }
 
     /// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，
