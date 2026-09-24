@@ -174,10 +174,14 @@ pub(crate) fn apply_window_frame(
 
 /// 进程探测给不出 pid（炉石退出 / 快照单拍失败）：清掉上一帧；返回此前是否有帧（有则调用方
 /// 重置跟踪器、刷显隐并广播）。
+///
+/// 指纹一并复位成「从没采过」的哨兵（IR-D-25，同 `Ctx` 的初值）：只清 VM 不清指纹的话，
+/// pid 恢复后同一几何的帧被 [`apply_window_frame`] 判成「没变」，VM 一直是 None。
 pub(crate) fn clear_window_frame(c: &mut crate::context::Ctx) -> bool {
     let had = c.hs_window.is_some();
     c.hs_window = None;
     c.hs_window_vm = None;
+    c.hs_window_key = "\u{0}".to_string();
     had
 }
 
