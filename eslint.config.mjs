@@ -30,6 +30,8 @@ export default tseslint.config(
       'src/shared/generated/**',
       // D-1 契约生成物：ts-rs 原样排版，门禁逐字节比对，不做 lint
       'src/shared/contract/**',
+      // hm-ui（WASM 渲染层 PoC）的 trunk 产物：wasm-bindgen 生成的 JS 胶水（上面的 'dist/**' 只管仓库根）
+      'crates/*/dist/**',
     ],
   },
   js.configs.recommended,
