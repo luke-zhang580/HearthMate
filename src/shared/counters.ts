@@ -116,3 +116,76 @@ export function counterSideAvailable(id: SpecialCounterId, side: 'mine' | 'opp')
   if (side === 'mine') return true;
   return !SINGLETON_COUNTER_IDS.has(id) && !OPP_UNAVAILABLE_COUNTER_IDS.has(id);
 }
+
+/**
+ * 设置页「计数器」组的五个小节（规范 §5.7：回合 / 对局 / 资源 / 部落 / 卡牌，IR-E-04 / D2-30 #3）。
+ * 顺序即页面顺序，也与悬浮层徽章的优先级 turn > game > resource > tribe > card 一致（§6.6）。
+ * 悬浮层 overlayHud 的 `CounterTone` 把「对局」叫 `game`，这里沿用 index.html 的 `data-tone="match"`。
+ */
+export type CounterTone = 'turn' | 'match' | 'resource' | 'tribe' | 'card';
+
+export const COUNTER_TONES: readonly CounterTone[] = ['turn', 'match', 'resource', 'tribe', 'card'];
+
+/**
+ * 每个计数器归哪一节。键集由 `Record<SpecialCounterId, …>` 在编译期锁齐（少一项编不过）；
+ * 取值与悬浮层 COUNTER_SPECS 的 `tone` 逐项一致（`game` ≡ `match`），由 settingsCountersDom.test 对拍。
+ */
+export const SPECIAL_COUNTER_TONE: Readonly<Record<SpecialCounterId, CounterTone>> = {
+  fatigue: 'resource',
+  died: 'match',
+  drawn: 'match',
+  played: 'turn',
+  atk: 'turn',
+  schools: 'match',
+  corpses: 'resource',
+  corpsesSpent: 'resource',
+  excavate: 'card',
+  dragons: 'tribe',
+  maxResources: 'resource',
+  overload: 'resource',
+  spells: 'turn',
+  elementals: 'tribe',
+  heroPower: 'match',
+  menagerie: 'tribe',
+  classPlayed: 'match',
+  cthun: 'card',
+  jade: 'card',
+  galakrond: 'card',
+  cthunShattered: 'card',
+  pogo: 'card',
+  watchPost: 'card',
+  libram: 'card',
+  relic: 'card',
+  abyssalCurse: 'card',
+  imbue: 'card',
+  starship: 'card',
+  secrets: 'match',
+  holy: 'match',
+  starshipPieces: 'card',
+  spellsPlayed: 'match',
+  combo: 'match',
+  otherClass: 'match',
+  shuffled: 'match',
+  discovers: 'match',
+  heroAttacks: 'match',
+  elementalStreak: 'tribe',
+  locationsUsed: 'match',
+  damageOnTurn: 'match',
+  dragonsSummoned: 'tribe',
+  piratesSummoned: 'tribe',
+  treants: 'tribe',
+  treantsDead: 'tribe',
+  earthenGolem: 'tribe',
+  volatileSkeleton: 'card',
+  elwynnBoar: 'card',
+  chaoticTendril: 'card',
+  ceaseless: 'card',
+  dragonsInHand: 'tribe',
+  notInDeck: 'match',
+  overloadGame: 'resource',
+  spellMana: 'resource',
+  libramReduction: 'card',
+  herald: 'card',
+  kindred: 'tribe',
+  rafaam: 'card',
+};
