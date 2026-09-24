@@ -1687,5 +1687,6 @@
   "session.duoRating": "Duo 分 {n}",
   "bg.subTavern": "酒馆 {n}",
   "arena.statsMissNoData": "暂无云端统计：拉取失败或本卡池还没有样本",
-  "slice.mmr-100": "全分段"
+  "slice.mmr-100": "全分段",
+  "meta.wrArenaLowSample": "胜率 —（竞技场样本不足）"
 }

@@ -1,6 +1,15 @@
 import { reportRendererError, setRendererLogSink } from './shared/fatal.js';
 import { initSharedState } from './shared/context.js';
-import { applyI18nAttrs, t, fmt, fmtOr, tEnumOr, tOr, displayDeckName } from './shared/i18n.js';
+import {
+  applyI18nAttrs,
+  t,
+  fmt,
+  fmtOr,
+  tEnumOr,
+  tOr,
+  displayDeckName,
+  isArenaGameType,
+} from './shared/i18n.js';
 import { applySkinIfChanged } from './skin.js';
 import { hideTip, installTips, setTip, setTipKv } from './ui/tip.js';
 import {
@@ -1460,10 +1469,24 @@ function reconcileCardPop(): void {
 /** 弹层底部本地 meta 行（有数据才显示） */
 function buildPopMetaLine(cardId: string): HTMLElement | null {
   const meta = metaOf(cardId);
-  if (!meta || (meta.wr == null && meta.mullKeep == null)) return null;
+  if (!meta) return null;
+  const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
+  // IR-C-14：竞技场对局里 wr 只留竞技场口径——表外 / 样本不足的牌宿主已清掉构筑胜率并标
+  // wrReliable=false，这里写「胜率 —（竞技场样本不足）」（与卡组行 tooltip 同一句），不再只剩「—」或整行不出。
+  // 云统计关着 / 没有竞技场表时宿主只清 wr、不标 wrReliable=false：不写「样本不足」
+  if (meta.wr == null && meta.wrReliable === false && isArenaGameType(state?.game.gameType)) {
+    const line = document.createElement('div');
+    line.className = 'pop-meta';
+    const bits = [t('meta.wrArenaLowSample')];
+    if (meta.wrN) bits.push(fmt('meta.sampleN', { n: meta.wrN }));
+    if (meta.mullKeep != null)
+      bits.push(`${t('overlay.mullKeepLabel')} ${metaNum(meta.mullKeep)}%`);
+    line.textContent = bits.join(' · ') + sample;
+    return line;
+  }
+  if (meta.wr == null && meta.mullKeep == null) return null;
   const line = document.createElement('div');
   line.className = 'pop-meta';
-  const sample = state?.metaStatsSample ? ` · ${t('meta.sampleTag')}` : '';
   line.textContent =
     fmt('meta.line', {
       wr: meta.wr != null ? metaNum(meta.wr) : '—',
