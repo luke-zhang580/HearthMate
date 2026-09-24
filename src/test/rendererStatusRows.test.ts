@@ -46,9 +46,17 @@ interface StatusRowsModule {
       t(k: string): string;
       fmt(k: string, v: Record<string, string | number>): string;
     },
-    input: { slow: boolean; cnFallbackError?: string } | undefined,
-    act?: { labelKey: string; run: () => void } | null,
-  ): void;
+    input:
+      | {
+          slow: boolean;
+          cnFallbackError?: string;
+          relatedError?: string;
+          cloudDegraded?: boolean;
+          updateCheckError?: string;
+        }
+      | undefined,
+    act?: { labelKey: string; run: () => void } | { labelKey: string; run: () => void }[] | null,
+  ): string;
 }
 
 /** 记录 setV 调用；文案用 `键|参数` 形式，便于断言「说了哪一句、填了什么」 */
@@ -102,7 +110,7 @@ test('云端数据：抓到新鲜数据后回到「更新于 …」，时间取�
   ]);
 });
 
-test('云端数据：降级优先于其它三档；全无时间戳时是「拉取中」', async () => {
+test('云端数据：降级优先于其它三档（IR2-G-02：按 info 指去「网络」行，不再计 err）；全无时间戳时是「拉取中」', async () => {
   const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
   const degraded = writer();
   mod.renderCloudStatsRow(degraded.write, I18N, {
@@ -110,7 +118,7 @@ test('云端数据：降级优先于其它三档；全无时间戳时是「拉�
     staleAt: 1_600_000_000_000,
   });
   assert.deepEqual(degraded.calls, [
-    { sel: '#st-cloud', text: 'status.cloudStats.degraded', cls: 'err' },
+    { sel: '#st-cloud', text: 'status.cloudStats.degraded', cls: 'info' },
   ]);
 
   const pending = writer();
@@ -197,7 +205,7 @@ test('网络行（WP-4F / F1-08）：离线快照模式按 warn 露出并带去�
   });
 });
 
-test('网络行（WP-4F / F1-08）：国服官网卡库不可用按 err 如实露出原因；与离线快照模式同时成立时两句都写', async () => {
+test('网络行（WP-4F / F1-08 + IR2-G-02）：国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
     const row = doc.querySelector('#st-net-row')!;
@@ -205,7 +213,7 @@ test('网络行（WP-4F / F1-08）：国服官网卡库不可用按 err 如实�
     mod.renderNetHealthRow(cnOnly.write, I18N, { slow: false, cnFallbackError: 'HTTP 503' });
     assert.equal(row.classList.contains('hidden'), false);
     assert.deepEqual(cnOnly.calls, [
-      { sel: '#st-net', text: 'status.net.cnFallbackUnavailable|err=HTTP 503', cls: 'err' },
+      { sel: '#st-net', text: 'status.net.cnFallbackUnavailable|err=HTTP 503', cls: 'warn' },
     ]);
     const both = writer();
     mod.renderNetHealthRow(both.write, I18N, { slow: true, cnFallbackError: 'HTTP 503' });
@@ -216,5 +224,56 @@ test('网络行（WP-4F / F1-08）：国服官网卡库不可用按 err 如实�
         cls: 'warn',
       },
     ]);
+  });
+});
+
+test('IR2-G-02：衍生关系 / 云统计 / 更新检查联网失败合并进「网络」一行按 warn 计，宿主原文只进悬停', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const row = doc.querySelector('#st-net-row')!;
+    assert.equal(doc.querySelector('#st-related-row'), null, '「衍生关系」单独一行已并入网络行');
+    const calls: { sel: string; text: string; cls?: string; act?: unknown }[] = [];
+    const acts = [
+      { labelKey: 'act.retry', run: () => {} },
+      { labelKey: 'act.goSettings', run: () => {} },
+    ];
+    const tip = mod.renderNetHealthRow(
+      (sel, text, cls, a) => calls.push({ sel, text, cls, act: a }),
+      I18N,
+      {
+        slow: false,
+        relatedError: 'getaddrinfo ENOTFOUND api.hearthstonejson.com',
+        cloudDegraded: true,
+        updateCheckError: 'network timeout',
+      },
+      acts,
+    );
+    assert.equal(row.classList.contains('hidden'), false);
+    assert.equal(calls.length, 1, '同类失败只写一行');
+    assert.deepEqual(calls[0], {
+      sel: '#st-net',
+      text: 'status.net.enhancementsDown|items=status.net.item.related / status.net.item.cloud / status.net.item.update',
+      cls: 'warn',
+      act: acts,
+    });
+    // 正文不带英文系统串；原文作为返回值交给调用方挂进悬停
+    assert.doesNotMatch(calls[0]!.text, /getaddrinfo|timeout/);
+    assert.match(tip, /getaddrinfo ENOTFOUND/);
+    assert.match(tip, /network timeout/);
+
+    // 只有一项失败也露出；全都恢复即收起
+    const one = writer();
+    mod.renderNetHealthRow(one.write, I18N, { slow: false, cloudDegraded: true });
+    assert.deepEqual(one.calls, [
+      {
+        sel: '#st-net',
+        text: 'status.net.enhancementsDown|items=status.net.item.cloud',
+        cls: 'warn',
+      },
+    ]);
+    const healthy = writer();
+    assert.equal(mod.renderNetHealthRow(healthy.write, I18N, { slow: false }), '');
+    assert.ok(row.classList.contains('hidden'));
+    assert.deepEqual(healthy.calls, []);
   });
 });

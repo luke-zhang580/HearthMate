@@ -381,7 +381,8 @@ export function bindDeckEvents(): void {
         res.ok,
         res.ok ? t('deck.import.ok') : deckImportErrText(res.error),
       );
-      toast(res.ok ? 'ok' : 'err', res.ok ? t('toast.imported') : deckImportErrText(res.error));
+      // 成功文案与卡组库「使用」、剪贴板横幅同一个键（IR2-G-08）
+      toast(res.ok ? 'ok' : 'err', res.ok ? t('decklib.used') : deckImportErrText(res.error));
       if (res.ok) ta.value = '';
     } catch {
       setFormMsg('#import-msg', false, t('deck.import.err'));

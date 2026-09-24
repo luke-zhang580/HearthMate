@@ -1191,6 +1191,12 @@ tr.match-row:focus-visible > td:last-child {
   align-items: center;
   gap: 8px;
 }
+/* IR2-G-05：「数据与备份」一行三枚按钮（英文最长约 410px）——窄窗（820 × 普通模式平铺）放不下时折行，
+   不横向溢出设置卡 */
+#set-data-backup-row .ctl {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 /* IR-H2-13：全局 input[type=text/search/…] 有 10px margin-bottom（main.css，[LOCK] P2-25，
    别去改那条），`.ctl` 按 align-items:center 对齐时，这份下外边距会把输入框的视觉中心
    往上顶，「清除」「浏览…」这些同行按钮就比输入框低了 5px（44px 行高的一半差不多正好是

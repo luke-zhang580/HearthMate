@@ -408,6 +408,8 @@ interface MainApi {
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 `tauri/api.ts` 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
+  /** 关窗被拦成「藏进托盘」时回调（宿主 `main-hidden-to-tray`，IR2-G-13）；返回 unsubscribe */
+  onMainHiddenToTray(cb: () => void): () => void;
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
   /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
   skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;

@@ -268,7 +268,8 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
     // 三种空态各带深链（§5.6 / §4.2）：侧车未开 / 云统计关 → info +「去开启」；等待选牌 → unknown
     if (!liveState()?.settings.memoryReaderEnabled) {
       wrap.append(
-        mkNote('info', t('arena.offerNeedMemory'), {
+        // 引号里的名字取设置行本身的标签（IR2-G-06：此前写「只读内存侧车」，设置页并无此名）
+        mkNote('info', fmt('arena.offerNeedMemory', { name: t('settings.memoryReader') }), {
           label: t('act.enable'),
           onClick: () => deepLinkSetting('set-memory-reader'),
         }),

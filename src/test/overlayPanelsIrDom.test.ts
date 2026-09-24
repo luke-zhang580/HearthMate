@@ -442,13 +442,40 @@ test('悬浮层独立审阅 P2：面板显隐口径与锁定 / 热键收起', as
       ];
       assert.equal(badges.length, 3, '卡组 / 对手 / 战棋三块面板各一枚锁定角标');
       for (const b of badges) {
-        assert.equal(b.getAttribute('data-tip'), ZH['status.overlay.locked'], '角标没有说明 tip');
+        // IR2-G-04：说明改为「按住 Alt 点这枚锁即可解锁」，读屏名是「解锁悬浮层」
+        assert.equal(b.getAttribute('data-tip'), ZH['overlay.lockBadge.tip'], '角标没有说明 tip');
+        assert.equal(b.getAttribute('aria-label'), ZH['overlay.lockBadge.aria']);
       }
       h.show(baseState({ settings: { clickThroughLocked: true } }));
       assert.equal(html.dataset.locked, 'true');
       h.show(baseState());
       assert.equal(html.dataset.locked, 'false');
     });
+
+    await t.test(
+      'IR2-G-04：锁定后按住 Alt 点标题行的锁即解锁（写 clickThroughLocked:false），不必离开游戏',
+      async () => {
+        const html = ctx.document.documentElement as unknown as HTMLElement;
+        h.show(baseState({ settings: { clickThroughLocked: true } }));
+        // 宿主推「按住 Alt」：面板此刻接得住指针（CSS html[data-peek] 下角标 pointer-events:auto）
+        h.bridge.emit('onOverlayPeek', true);
+        assert.equal(html.dataset.peek, 'true');
+        const badge = h.el('#deck-panel .lock-badge');
+        assert.equal(badge.tagName, 'BUTTON', '锁定角标不是可点的按钮');
+        const before = h.bridge.argsOf('setSetting').length;
+        badge.click();
+        await flush();
+        const writes = h.bridge.argsOf('setSetting').slice(before);
+        assert.deepEqual(writes, [[{ clickThroughLocked: false }]], '点锁没有解锁');
+        // 没锁时点它什么也不做（角标本就不显示，防误触）
+        h.bridge.emit('onOverlayPeek', false);
+        h.show(baseState());
+        const idle = h.bridge.argsOf('setSetting').length;
+        h.el('#opp-panel .lock-badge').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('setSetting').length, idle, '未锁定时点角标不该写设置');
+      },
+    );
 
     await flush();
   });

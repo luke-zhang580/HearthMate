@@ -8,6 +8,7 @@ import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host } from './state.js';
 import { includeArchivedSelected, matchFilterQuery, readyMatchSummary } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
+import { runBackupData } from '../ui/backup.js';
 import { icon, q } from './ui.js';
 import { setTip } from '../ui/tip.js';
 
@@ -73,25 +74,9 @@ export function bindMatchesIoButtons(): void {
   });
 
   onAsync(q('#btn-backup'), 'click', async () => {
-    const btn = q<HTMLButtonElement>('#btn-backup');
+    // 与设置页「数据与备份」同一份动作（IR2-G-05）：成功说出备份目录、toast 带「打开备份目录」
     try {
-      const res = await withButtonLoading(btn, () => host.api.backupData());
-      if (res.ok && res.copied.length) {
-        setIoMsg('ok', fmt('matches.backup.ok', { files: res.copied.join(', ') }));
-        toastOk(t('toast.backedUp'));
-      } else if (res.ok) {
-        setIoMsg('info', t('matches.backup.empty'));
-        toast('info', t('matches.backup.empty'));
-      } else if (res.error === 'cancel') {
-        setIoMsg('info', t('matches.backup.cancel'));
-        toast('info', t('matches.backup.cancel'));
-      } else {
-        setIoMsg('err', t('matches.backup.err'));
-        toastErr(t('matches.backup.err'));
-      }
-    } catch {
-      setIoMsg('err', t('matches.backup.err'));
-      toastErr(t('matches.backup.err'));
+      await runBackupData(host.api, q<HTMLButtonElement>('#btn-backup'), setIoMsg);
     } finally {
       // #btn-backup 不在 syncActionButtons 里：withButtonLoading 已就地复位，
       // 这里只负责让别的按钮跟上（R-03）

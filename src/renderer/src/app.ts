@@ -3,7 +3,7 @@ import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
-import { maskedHttpOverlayUrl, snapshotFitsLimit } from '../../shared/settingsMeta.js';
+import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -73,6 +73,7 @@ import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
+import { runRestoreData } from './ui/backup.js';
 import {
   initAppSettings,
   renderSettings,
@@ -685,7 +686,7 @@ const HERO_STATIC_IDS: readonly string[] = [
 ];
 const HERO_MAX_ACTIONS = 3;
 
-/** err 行 → 「去设置」落到哪一行；没登记的只切到设置页 */
+/** err 行 → 「去设置」落到哪一行；没登记的（没有设置项可改）结论条不补「去设置」（IR2-E-27） */
 const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
   'st-hspath': 'set-hspath',
   'st-hotkey': 'set-hotkey',
@@ -693,17 +694,15 @@ const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
   'st-twitch': 'set-twitch-oauth',
   'st-http-overlay': 'set-http-overlay',
   'st-http-token': 'set-http-overlay',
-  'st-mem': 'set-memory-reader',
-  'st-cloud': 'set-cloud-stats',
-  'st-related': 'set-proxy-mode',
+  // 内存读取 / 云统计 / 衍生关系 / 更新检查的失败按 warn 计、不会成为 err 行（IR2-G-02），不再登记
   'st-cards': 'set-proxy-mode',
   'st-autolaunch': 'set-autolaunch',
-  'st-update': 'set-updates',
 };
 
 /**
  * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）。
- * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），再固定带「去设置」，
+ * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），该行在
+ * ERR_SETTING_ANCHOR 里登记了设置行时再带「去设置」（IR2-E-27），
  * 剩下的名额才轮到常驻三颗；ok / warn 态就是常驻三颗。
  */
 function layoutHeroActions(health: HealthCounts): void {
@@ -716,8 +715,10 @@ function layoutHeroActions(health: HealthCounts): void {
   if (health.err) {
     const first = health.firstErr;
     const acts: KvAct[] = [...(first ? (rowActs.get(first.id) ?? []) : [])];
-    if (!acts.some((a) => a.labelKey === 'act.goSettings')) {
-      const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
+    // 只有登记了对应设置行的错误才补「去设置」（IR2-E-27）：日志摄入、存档、追踪线程这类
+    // 没有设置项可改的错误，此前补一颗只会跳到设置页顶
+    const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
+    if (anchor && !acts.some((a) => a.labelKey === 'act.goSettings')) {
       acts.push({ labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) });
     }
     acts.forEach((act, i) => {
@@ -736,8 +737,9 @@ function layoutHeroActions(health: HealthCounts): void {
     btn.classList.toggle('item', inMenu);
     if (inMenu) btn.setAttribute('role', 'menuitem');
     else btn.removeAttribute('role');
-    // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary
-    if (health.err && !btn.dataset.heroFix && btn.classList.contains('primary')) {
+    // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary；
+    // 没有修复动作可放（IR2-E-27 不再硬补「去设置」）时预览照旧是主按钮
+    if (health.err && fixes.length && !btn.dataset.heroFix && btn.classList.contains('primary')) {
       btn.classList.remove('primary');
       btn.classList.add('secondary');
     }
@@ -811,18 +813,6 @@ function syncUpdateBanner(): void {
 /* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
 
 /**
- * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts，包装也只有一份
- * （IR-E-22）：设置页那个开关与这里都吃 appSettings.uiModePatch——counterModes 以
- * 「state ⊕ 待确认层」为底（settingsCounters.counterModeValue），此前这里叠待确认层、
- * 设置页那份不叠。`uiMode` 本身由调用方另写，这里只取被改写的模块键。
- * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
- */
-function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
-  const { uiMode: _mode, ...changes } = uiModePatch(mode);
-  return changes;
-}
-
-/**
  * `onboardingStep` 里记两件互相独立的事（IR-E-06）：第 4 步「悬浮层预览」与第 5 步「选档」。
  * 此前两步共用一个递增计数（预览 = ≥4、选档 = 5），直接在第 5 步选档就写 5，第 4 步随之变绿、
  * 五步全绿后折叠——从没打开过预览。Rust 侧只把它夹在 0–5 的整数里，不解释含义，
@@ -846,7 +836,11 @@ function onboardStepValue(flags: { preview: boolean; mode: boolean }): number {
   return flags.mode ? STEP_MODE_ONLY : 0;
 }
 
-/** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
+/**
+ * 引导第 5 步写模式。补丁与设置页开关同一份（appSettings.uiModePatch，IR-E-22），只有 `uiMode`
+ * 本身（IR2-G-03）：此前首次引导时还按模式整张改写 show* 与计数器表并存单槽快照——模式开关
+ * 只管界面复杂度，模块开关由用户在设置里亲手改。
+ */
 async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
   if (!state) return;
   if (raw !== 'normal' && raw !== 'expert') return;
@@ -857,27 +851,7 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
     preview: onboardFlags(settings.onboardingStep).preview || markedPreview,
     mode: true,
   });
-  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep };
-  if (!settings.onboardingDone) {
-    const changes = uiModeSettings(mode);
-    Object.assign(patch, changes);
-    // IR-E-02：带 __kind，与 appSettings.ts 的 snapshotOf/readSnapshot 同口径，
-    // 皮肤画廊的「恢复上一个」按 kind 过滤，不会读到这里写的模式/展示档位快照。
-    const snapshot: Record<string, unknown> = { __kind: 'mode' };
-    for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
-    const json = JSON.stringify(snapshot);
-    // 上限 16 KB，按 UTF-8 字节计、与 Rust 净化同口径（IR-G1c-09）；超了就不写，宁可不能回滚，
-    // 但要让用户知道「恢复上次设置」这次不可用
-    if (snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
-    else
-      toast(
-        'warn',
-        tOr(
-          'toast.snapshotTooLarge',
-          'Too many settings changed to keep an undo snapshot this time',
-        ),
-      );
-  }
+  const patch: Partial<AppSettings> = { ...uiModePatch(mode), onboardingStep };
   await withButtonLoading(btn, async () => {
     await writeSetting(patch);
   });
@@ -886,11 +860,16 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
 /** 引导档位分段的取值口径：`data-level`（其余分段用 `data-value`） */
 const uiModeLevel = (item: HTMLElement): string => item.dataset.level ?? '';
 
-/** 第 5 步 `.seg` 的选中态（CSS 认 aria-checked） */
+/**
+ * 第 5 步 `.seg` 的选中态（CSS 认 aria-checked）。本步没做之前两项都不选中（IR2-G-11）：
+ * 出厂 `uiMode = normal`，此前「普通」一上来就高亮、左侧也写「普通」，看着像已经选过，
+ * 就绪条却停在 4/5，要再点一次已选中的项才算完成。
+ */
 function syncUiModeSeg(): void {
   const seg = document.getElementById('onboard-ui-mode');
   if (!seg || !state) return;
-  syncSeg(seg, state.settings.uiMode, uiModeLevel);
+  const chosen = onboardFlags(state.settings.onboardingStep).mode;
+  syncSeg(seg, chosen ? state.settings.uiMode : '', uiModeLevel);
 }
 
 interface OnboardStep {
@@ -922,8 +901,10 @@ function markPreviewDone(): void {
 
 function trackPreviewProgress(): void {
   if (!state) return;
-  if (state.settings.overlayPreview) previewOpenSeen = true;
-  else if (previewOpenSeen) markPreviewDone();
+  const s = state.settings;
+  // 总开关关着时预览什么也不出现（宿主 overlay_should_show 先看总开关），开过也不算看过（IR2-G-12）
+  if (s.overlayPreview && s.overlayEnabled) previewOpenSeen = true;
+  else if (previewOpenSeen && !s.overlayPreview) markPreviewDone();
   if (state.game.inGame) markPreviewDone();
 }
 
@@ -951,8 +932,9 @@ function onboardStepModels(): OnboardStep[] {
       done: hsPathOk,
       err: !hsPathOk,
       loading: false,
-      // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次（IR-H2-08）
-      text: hsPathOk ? hs.hsPath! : hsPathMissingText(),
+      // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次（IR-H2-08）；
+      // 只是没找到时说这一步要做什么，不复述下方状态行的「未找到」（IR2-G-11）
+      text: hsPathOk ? hs.hsPath! : hsPathRejected ? hsPathMissingText() : t('onboard.hint.hsPath'),
       act: hsPathOk
         ? null
         : hsPathRejected
@@ -987,7 +969,8 @@ function onboardStepModels(): OnboardStep[] {
             ? cardsDownloadingText(db, state.lang, t, fmt)
             : db.status === 'error'
               ? fmt('cards.error', { err: db.error ?? '?' })
-              : t('cards.idle'),
+              : // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」（IR2-G-11）
+                t('onboard.hint.cards'),
       act: db.status === 'error' ? { labelKey: 'act.retry', run: runRefreshCards } : null,
     },
     {
@@ -995,14 +978,21 @@ function onboardStepModels(): OnboardStep[] {
       err: false,
       loading: false,
       // 按钮文案随预览开关切换、与点击动作一致（IR2-G-01）：此前预览打开后状态格写「关闭悬浮层预览」
-      // （那是按钮文案），按钮却仍写「打开预览」，再点一次实际是关闭并打勾
-      text: state.settings.overlayPreview ? t('onboard.hint.previewOn') : t('onboard.hint.preview'),
+      // （那是按钮文案），按钮却仍写「打开预览」，再点一次实际是关闭并打勾。
+      // 总开关关着时预览无效（IR2-G-12）：说明原因，动作改为「启用并预览」（一次写两个键）
+      text: !state.settings.overlayEnabled
+        ? t('onboard.hint.previewDisabled')
+        : state.settings.overlayPreview
+          ? t('onboard.hint.previewOn')
+          : t('onboard.hint.preview'),
       act: previewStepDone()
         ? null
         : {
-            labelKey: state.settings.overlayPreview
-              ? 'onboard.act.previewClose'
-              : 'onboard.act.preview',
+            labelKey: !state.settings.overlayEnabled
+              ? 'onboard.act.previewEnable'
+              : state.settings.overlayPreview
+                ? 'onboard.act.previewClose'
+                : 'onboard.act.preview',
             run: runTogglePreview,
           },
     },
@@ -1010,13 +1000,21 @@ function onboardStepModels(): OnboardStep[] {
       done: onboardFlags(state.settings.onboardingStep).mode,
       err: false,
       loading: false,
-      text: t(`onboard.uiMode.${state.settings.uiMode}`),
+      // 没选之前不写当前档名（出厂的「普通」不是用户选的，IR2-G-11）
+      text: onboardFlags(state.settings.onboardingStep).mode
+        ? t(`onboard.uiMode.${state.settings.uiMode}`)
+        : t('onboard.hint.uiModePick'),
       act: null,
     },
   ];
 }
 
 let onboardCollapsed = false;
+
+/** 就绪旅程卡正展开在状态页上（未完成、未折叠）：状态行不再重复挂它已经给出的动作 */
+function onboardCardOpen(): boolean {
+  return !!state && !state.settings.onboardingDone && !onboardCollapsed;
+}
 let onboardCollapseTimer = 0;
 /** 上一次渲染看到的 onboardingDone：true → false 的那一跳就是「重新显示引导」（D1-11） */
 let lastOnboardingDone: boolean | null = null;
@@ -1138,11 +1136,22 @@ function runRefreshCards(): void {
   });
 }
 
+/**
+ * 预览是总开关之内的子状态（宿主 overlay_should_show 先看 overlayEnabled）。总开关关着时
+ * 此前照样翻 overlayPreview，按钮翻成「关闭悬浮层预览」但什么也不出现（IR2-G-12）；
+ * 现在一次写 `{overlayEnabled: true, overlayPreview: true}`——「启用并预览」。
+ */
+function previewTogglePatch(): Partial<AppSettings> {
+  const s = state?.settings;
+  if (s && !s.overlayEnabled) return { overlayEnabled: true, overlayPreview: true };
+  return { overlayPreview: !s?.overlayPreview };
+}
+
 function runTogglePreview(): void {
   const btn = document.getElementById('btn-preview') as HTMLButtonElement | null;
   void withButtonLoading(btn, async () => {
     try {
-      const res = await api.setSetting({ overlayPreview: !state?.settings.overlayPreview });
+      const res = await api.setSetting(previewTogglePatch());
       if (!res.ok) statusFail(btn, SAVE_FAILED());
     } catch {
       statusFail(btn, SAVE_FAILED());
@@ -1168,11 +1177,14 @@ function renderLogConfigRow(setV: StatusRowSetter): void {
       { labelKey: 'act.copyConfig', run: () => void copyLogConfig() },
     ]);
   } else if (hs.logConfigChanged) {
-    // N14「需重启炉石」→「我已重启」触发重检
-    setV('#st-logconfig', t('logConfig.changed'), 'warn', {
-      labelKey: 'act.restarted',
-      run: runRecheck,
-    });
+    // N14「需重启炉石」→「我已重启」触发重检。引导卡展开期间第 2 步已经给了同一个键，
+    // 这里不再挂第二枚（IR2-G-11：同屏两个「我已重启」）
+    setV(
+      '#st-logconfig',
+      t('logConfig.changed'),
+      'warn',
+      onboardCardOpen() ? null : { labelKey: 'act.restarted', run: runRecheck },
+    );
   } else if (hs.logsSilent) {
     setV('#st-logconfig', t('logConfig.silent'), 'warn');
   } else {
@@ -1221,6 +1233,66 @@ function renderOverlaySwitchRow(setV: StatusRowSetter): void {
     labelKey: 'act.unlock',
     run: () => void writeSetting({ clickThroughLocked: false }),
   });
+}
+
+/**
+ * OBS 行的修复动作（N14 + IR2-G-14）：只有密钥 / 认证问题才「去填密码」；地址被拒去开
+ * 「允许连接非本机 OBS 地址」那一行；只是没连上（OBS 没开 / 地址不对）去看地址。
+ * 此前后两种也给「去填密码」，跳到一个本来就填对了的密码框。
+ */
+function obsRowAct(hs: AppState['hs']): KvAct | null {
+  if (hs.obsSecretIssue || hs.obsAuthError)
+    return { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') };
+  if (hs.obsRemoteBlocked)
+    return { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-obs-allow-remote') };
+  if (!hs.obsConnected)
+    return { labelKey: 'act.checkObsAddress', run: () => deepLink('settings', 'set-obs-url') };
+  return null;
+}
+
+/**
+ * 网络行（IR2-G-02）：各路联网增强的失败合成一行。动作按成因给：衍生关系失败给【重试】
+ * （refresh-cards 顺带重拉衍生关系，IR-H-07 同一条路）；只有国服兜底不可用去兜底开关，
+ * 其余（离线快照 / 云统计 / 更新检查，多半是网络或代理）去代理设置。
+ */
+function renderNetRow(setV: StatusRowSetter): void {
+  if (!state) return;
+  const hs = state.hs;
+  const net = hs.netHealth;
+  const relErr = state.cardsDb.relatedError;
+  const relatedError = relErr
+    ? `${relErr.message}${
+        relErr.page != null
+          ? fmt('cards.relatedErrorExtra', { page: relErr.page, attempts: relErr.attempts ?? 1 })
+          : ''
+      }`
+    : undefined;
+  const cloudDegraded = cloudStatusDegraded(
+    state.settings.cloudStatsEnabled,
+    state.cloud?.degraded,
+  );
+  const onlyCn =
+    !!net?.cnFallbackError && !net.slow && !relatedError && !cloudDegraded && !hs.updateCheckError;
+  const acts: KvAct[] = [];
+  if (relatedError) acts.push({ labelKey: 'act.retry', run: runRefreshCards });
+  acts.push({
+    labelKey: 'act.goSettings',
+    run: () => deepLink('settings', onlyCn ? 'set-cn-cards-fallback' : 'set-proxy-mode'),
+  });
+  const detail = renderNetHealthRow(
+    setV,
+    { t, fmt },
+    {
+      slow: !!net?.slow,
+      cnFallbackError: net?.cnFallbackError,
+      relatedError,
+      cloudDegraded,
+      updateCheckError: hs.updateCheckError,
+    },
+    acts,
+  );
+  const v = document.getElementById('st-net');
+  if (v && detail) setTip(v, `${v.textContent ?? ''}\n${detail}`);
 }
 
 /** 字节 → MB（一位小数）：追赶进度行用 */
@@ -1424,28 +1496,12 @@ function renderStatus(): void {
   } else if (db.status === 'downloading')
     setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
   else if (db.status === 'error')
-    setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
-  else setV('#st-cards', t('cards.idle'));
-
-  const relatedRow = $('#st-related-row');
-  const relErr = db.relatedError;
-  if (relErr) {
-    relatedRow.classList.remove('hidden');
-    const extra =
-      relErr.page != null
-        ? fmt('cards.relatedErrorExtra', {
-            page: relErr.page,
-            attempts: relErr.attempts ?? 1,
-          })
-        : '';
-    // IR-H-07：「重试」= 刷新卡牌数据（refresh-cards 顺带重拉衍生关系）；结论条 err 态复用它
-    setV('#st-related', fmt('cards.relatedError', { err: `${relErr.message}${extra}` }), 'err', {
+    // 首启第 3 步同一错误有「重试」，状态行此前没有（IR2-G-14）
+    setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err', {
       labelKey: 'act.retry',
       run: runRefreshCards,
     });
-  } else {
-    relatedRow.classList.add('hidden');
-  }
+  else setV('#st-cards', t('cards.idle'));
 
   const obsRow = $('#st-obs-row');
   if (state.settings.obsEnabled) {
@@ -1476,10 +1532,7 @@ function renderStatus(): void {
           : hs.obsConnected
             ? 'ok'
             : 'warn',
-      // N14「OBS 断开 / 认证失败」→ 深链设置页 OBS 密码行
-      hs.obsConnected && !hs.obsSecretIssue && !hs.obsAuthError && !hs.obsRemoteBlocked
-        ? null
-        : { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') },
+      obsRowAct(hs),
     );
   } else {
     // 可选集成统一口径（R-22）：关闭即整行隐藏，与 Twitch / HTTP / 侧车一致
@@ -1490,10 +1543,11 @@ function renderStatus(): void {
   const localUnresolvedRow = $('#st-local-unresolved-row');
   if (state.game.localUnresolved) {
     localUnresolvedRow.classList.remove('hidden');
-    // N14「本地玩家未识别」= unknown（不是 warn），动作是「了解原因」
+    // N14「本地玩家未识别」= unknown（不是 warn），动作是「了解原因」——给的是原因与去向，
+    // 不是把行内那句原样再弹一遍（IR2-G-14）
     setV('#st-local-unresolved', t('overlay.localUnresolved'), 'unknown', {
       labelKey: 'act.why',
-      run: () => toast('unknown', t('overlay.localUnresolved')),
+      run: () => toast('unknown', t('status.localUnresolved.why')),
     });
   } else {
     localUnresolvedRow.classList.add('hidden');
@@ -1501,11 +1555,15 @@ function renderStatus(): void {
 
   const previewBtn = document.getElementById('btn-preview');
   if (previewBtn) {
-    const on = state.settings.overlayPreview;
+    // 总开关关着时预览无效：按钮写「启用并预览悬浮层」，点了一次打开两者（IR2-G-12）
+    const disabled = !state.settings.overlayEnabled;
+    const on = state.settings.overlayPreview && !disabled;
     // 文案只写内层 <span>：兄弟 <svg> 图标不能被抹掉（§2.4）
-    btnLabel(previewBtn).textContent = on
-      ? t('btn.overlayPreview.on')
-      : t('btn.overlayPreview.off');
+    btnLabel(previewBtn).textContent = disabled
+      ? t('btn.overlayPreview.enable')
+      : on
+        ? t('btn.overlayPreview.on')
+        : t('btn.overlayPreview.off');
     previewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     previewBtn.classList.toggle('primary', !on);
     previewBtn.classList.toggle('secondary', on);
@@ -1531,6 +1589,10 @@ function renderStatus(): void {
                 ? t('status.twitch.connected')
                 : t('status.twitch.disconnected'),
       hs.twitchSecretIssue || hs.twitchAuthError ? 'err' : hs.twitchConnected ? 'ok' : 'warn',
+      // 登录失败 / 令牌读不出：去重填令牌（IR2-G-14：此前 err 行没有任何去向）
+      hs.twitchSecretIssue || hs.twitchAuthError
+        ? { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-twitch-oauth') }
+        : null,
     );
   } else {
     twitchRow.classList.add('hidden');
@@ -1540,7 +1602,11 @@ function renderStatus(): void {
   if (state.settings.httpOverlayEnabled) {
     httpRow.classList.remove('hidden');
     if (!hs.httpOverlayReady) {
-      setV('#st-http-overlay', t('status.httpOverlay.failed'), 'err');
+      // 启动失败多半是端口被占：去端口那一行（IR2-G-14）
+      setV('#st-http-overlay', t('status.httpOverlay.failed'), 'err', {
+        labelKey: 'act.goSettings',
+        run: () => deepLink('settings', 'set-http-overlay-port'),
+      });
     } else if (httpOverlayUrl) {
       setV('#st-http-overlay', maskedHttpOverlayUrl(httpOverlayUrl), 'ok');
     } else {
@@ -1555,11 +1621,9 @@ function renderStatus(): void {
   if (hs.updateAvailable) {
     updateRow.classList.remove('hidden');
     setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'info');
-  } else if (hs.updateCheckError) {
-    // 检查失败不弹窗，只在状态页给出可诊断信息
-    updateRow.classList.remove('hidden');
-    setV('#st-update', t('status.updateCheckFailed'), 'err');
   } else {
+    // 检查失败并进「网络」一行按 warn 计（IR2-G-02）：后台检查失败是可忽略的联网增强，
+    // 此前按 err 计，与「未找到炉石」同级把结论条与侧栏胶囊染红
     updateRow.classList.add('hidden');
   }
 
@@ -1585,7 +1649,11 @@ function renderStatus(): void {
   const autoLaunchRow = $('#st-autolaunch-row');
   if (hs.autoLaunchError) {
     autoLaunchRow.classList.remove('hidden');
-    setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err');
+    // 文案说「可重试或改用手动方式」：去开关那一行重试（IR2-G-14）
+    setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err', {
+      labelKey: 'act.goSettings',
+      run: () => deepLink('settings', 'set-autolaunch'),
+    });
   } else {
     autoLaunchRow.classList.add('hidden');
   }
@@ -1593,7 +1661,11 @@ function renderStatus(): void {
   const httpTokenRow = $('#st-http-token-row');
   if (hs.httpOverlayTokenReset) {
     httpTokenRow.classList.remove('hidden');
-    setV('#st-http-token', t('status.httpOverlay.tokenReset'), 'err');
+    // 旧地址已失效：去浏览器源那一行复制新地址（IR2-G-14）
+    setV('#st-http-token', t('status.httpOverlay.tokenReset'), 'err', {
+      labelKey: 'act.goSettings',
+      run: () => deepLink('settings', 'set-http-overlay'),
+    });
   } else {
     httpTokenRow.classList.add('hidden');
   }
@@ -1607,26 +1679,23 @@ function renderStatus(): void {
   ingestRow.classList.toggle('hidden', !ingest);
   if (ingest) {
     const shown = fmt('status.logIngestError', { err: ingest });
-    setV('#st-ingest', shown, 'err');
+    // 没有可改的设置项，能做的是导出诊断包反馈（IR2-G-14 / IR2-E-27）
+    setV('#st-ingest', shown, 'err', DIAGNOSTICS_ACT);
     setTip($('#st-ingest'), ingestTip(shown, hs));
   }
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
-  renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
-
-  // 离线快照模式 / 国服官网卡库兜底不可用（WP-4F / F1-08）：出事才显示行
-  const net = hs.netHealth;
-  renderNetHealthRow(
+  // 文案叫人「反复出现请导出诊断包反馈」，行上就给导出键（IR2-G-14）
+  renderLoopHealthRow(
     setV,
-    { t, fmt },
-    net,
-    net
-      ? {
-          labelKey: 'act.goSettings',
-          run: () => deepLink('settings', net.slow ? 'set-proxy-mode' : 'set-cn-cards-fallback'),
-        }
-      : null,
+    { t, fmt, fmtPlural },
+    { restarts: hs.loopHealth?.restarts ?? 0 },
+    DIAGNOSTICS_ACT,
   );
+
+  // 网络行（WP-4F / F1-08 + IR2-G-02）：离线快照模式、国服官网卡库兜底不可用，以及衍生关系 /
+  // 云统计 / 更新检查这几项可选联网增强的失败，同类合并为一行按 warn 计；宿主原文只进悬停
+  renderNetRow(setV);
 
   // 战绩落库重试 / 永久失败 / spill 文件异常（T-02）：有挂起才显示行
   const pendingMatchesRow = $('#st-pending-matches-row');
@@ -1643,6 +1712,8 @@ function renderStatus(): void {
         ? `${detail}; ${fmt('status.pendingMatchesSpillError', { err: pendingMatches.spillError })}`
         : detail,
       pendingMatches.failed || pendingMatches.spillError ? 'err' : 'warn',
+      // 文案指向 pending-matches.json：给打开数据目录的键（IR2-G-14）
+      { labelKey: 'act.openDataDir', run: () => void openDataDirectory() },
     );
   } else {
     pendingMatchesRow.classList.add('hidden');
@@ -1697,9 +1768,11 @@ function renderStatus(): void {
     if (!mr) {
       setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
-      // IR-H-10：宿主给的是英文诊断常量（sidecar error），正文按 i18n 说，原文进悬停
+      // IR-H-10：宿主给的是英文诊断常量（sidecar error），正文按 i18n 说，原文进悬停。
+      // 按 warn（IR2-G-02）：内存读取是可选的实验性增强，出错时记牌与战绩照常（走日志），
+      // 与「未找到炉石」「存档损坏」这类核心链路错误不同档
       const text = t('status.memReader.sidecarError');
-      setV('#st-mem', text, 'err', retryAct);
+      setV('#st-mem', text, 'warn', retryAct);
       setTip($('#st-mem'), `${text}\n${mr.error}`);
     } else if (mr.accessDenied) {
       // F2-10：权限被拒（炉石 / 战网以管理员运行、安全软件拦截）此前也说成「炉石未运行」
@@ -2113,6 +2186,42 @@ function flashStatusButton(btn: HTMLElement, message: string): void {
   );
 }
 
+/** 打开数据目录（pending-matches.json 等所在的 userData；「关于」页同一条 IPC） */
+async function openDataDirectory(): Promise<void> {
+  let error = '';
+  try {
+    const res = await api.openAppDir('data');
+    if (!res.ok) error = tOr('status.openDataDirFailed', 'Could not open the data folder');
+  } catch (err) {
+    error = errorText(err);
+  }
+  if (error) statusFail(null, error);
+}
+
+/** 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道；结论条按钮与状态行动作共用 */
+async function runExportDiagnostics(btn?: HTMLButtonElement | null): Promise<void> {
+  const button =
+    btn ?? (document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null);
+  await withButtonLoading(button, async () => {
+    let error = '';
+    try {
+      const res = await api.exportDiagnostics();
+      if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
+      else if (res.error !== 'cancel')
+        error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
+    } catch (err) {
+      error = errorText(err);
+    }
+    if (error) statusFail(button, error);
+  });
+}
+
+/** 「反复出现请导出诊断包反馈」一类行的动作（IR2-G-14） */
+const DIAGNOSTICS_ACT: KvAct = {
+  labelKey: 'btn.exportDiagnostics',
+  run: () => void runExportDiagnostics(),
+};
+
 async function openBackupsDirectory(button?: HTMLElement): Promise<void> {
   let error = '';
   try {
@@ -2148,38 +2257,12 @@ function bindStatusEvents(): void {
   });
   // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
   const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
-  onAsync(diagBtn, 'click', async () => {
-    await withButtonLoading(diagBtn, async () => {
-      let error = '';
-      try {
-        const res = await api.exportDiagnostics();
-        if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
-        else if (res.error !== 'cancel')
-          error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
-      } catch (err) {
-        error = errorText(err);
-      }
-      if (error) statusFail(diagBtn, error);
-    });
-  });
+  onAsync(diagBtn, 'click', () => runExportDiagnostics(diagBtn));
   // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
   // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
+  // 与设置页「数据与备份」同一份动作（IR2-G-05，ui/backup.ts）
   const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
-  onAsync(restoreBtn, 'click', async () => {
-    await withButtonLoading(restoreBtn, async () => {
-      let error = '';
-      try {
-        const res = await api.restoreData();
-        if (res.ok) toast('ok', fmtPlural('status.restoreDone', res.restored?.length ?? 0));
-        else if (res.error === 'empty')
-          error = tOr('status.restoreEmpty', 'No data in that folder');
-        else if (res.error !== 'cancel') error = tOr('status.restoreFailed', 'Restore failed');
-      } catch (err) {
-        error = errorText(err);
-      }
-      if (error) statusFail(restoreBtn, error);
-    });
-  });
+  onAsync(restoreBtn, 'click', () => runRestoreData(api, restoreBtn));
   // 结论条「更多」菜单（D2-30 #7）：点完一项即收起
   const heroMore = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
   const heroMenu = heroMore?.querySelector('.menu');
@@ -2242,6 +2325,35 @@ function bindOnboardEvents(): void {
   });
 }
 
+/**
+ * 「仍在托盘运行」的一次性提示（IR2-G-13）。出厂开着「关闭窗口时最小化到托盘」，点 × 静默藏进托盘，
+ * 托盘图标在 Windows 默认收进溢出区——新用户以为已经退出，悬浮层与内存读取却仍在运行。
+ * 宿主每次拦下关窗都推一次 `main-hidden-to-tray`；这里只在第一次给一条常驻 toast（窗口此刻已隐藏，
+ * 常驻才能等到主窗下次露面），带「去设置」直达那个开关。已提示过记在本机 localStorage
+ * （每台机器一次、不进 settings.json；读写失败时退回本次运行内只提示一次）。
+ */
+const TRAY_HINT_KEY = 'hm.trayHintShown';
+let trayHintShownThisRun = false;
+
+function maybeShowTrayHint(): void {
+  if (trayHintShownThisRun) return;
+  trayHintShownThisRun = true;
+  try {
+    if (localStorage.getItem(TRAY_HINT_KEY) === '1') return;
+    localStorage.setItem(TRAY_HINT_KEY, '1');
+  } catch {
+    /* 存储不可用：按本次运行只提示一次 */
+  }
+  toast(
+    'info',
+    fmt('tray.hint.stillRunning', { quit: t('tray.quit'), setting: t('settings.tray') }),
+    {
+      sticky: true,
+      action: { label: t('act.goSettings'), onClick: () => deepLink('settings', 'set-tray') },
+    },
+  );
+}
+
 let pendingClipboardCode = '';
 
 function hideClipboardBanner(): void {
@@ -2293,11 +2405,16 @@ async function main(): Promise<void> {
   api.onClipboardDeck((code) => {
     showClipboardBanner(code);
   });
+  // 关窗被拦成「藏进托盘」（IR2-G-13）：第一次给一条常驻提示，主窗下次露面时就在那儿
+  api.onMainHiddenToTray(() => maybeShowTrayHint());
   onAsync($('#clipboard-import'), 'click', async () => {
     if (!pendingClipboardCode) return;
     const code = pendingClipboardCode;
     const btn = $('#clipboard-import') as HTMLButtonElement;
     btn.disabled = true;
+    // 三个「导入为当前卡组」入口（卡组页导入 / 卡组库「使用」/ 这条横幅）同一套反馈（IR2-G-08）：
+    // toast + 卡组页行内提示。此前这里只写卡组页的行内槽——横幅在状态页，成功后横幅一收，
+    // 当前页上什么都没说
     try {
       const res = await api.importDeck(code);
       const msg = $('#import-msg');
@@ -2305,9 +2422,11 @@ async function main(): Promise<void> {
       msg.className = 'form-msg ' + (res.ok ? 'ok' : 'err');
       if (res.ok) {
         hideClipboardBanner();
+        toast('ok', t('decklib.used'));
       } else {
         // 导入失败：保留 banner 并就地给出失败提示，避免无反馈（原因码见 deckImportErrText）
         $('#clipboard-banner-text').textContent = deckImportErrText(res.error);
+        toast('err', deckImportErrText(res.error));
       }
     } catch {
       // IPC 拒绝同样就地提示（R-07）
@@ -2315,6 +2434,7 @@ async function main(): Promise<void> {
       msg.textContent = t('deck.import.err');
       msg.className = 'form-msg err';
       $('#clipboard-banner-text').textContent = t('deck.import.err');
+      toast('err', t('deck.import.err'));
     } finally {
       btn.disabled = false;
     }

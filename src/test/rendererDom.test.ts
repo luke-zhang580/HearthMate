@@ -358,6 +358,38 @@ test('toast：最多叠 3 条，第 4 条挤掉最旧的一条', async () => {
   });
 });
 
+test('IR2-G-09：叠满时只挤可自动消失、无动作的条，常驻错误与「撤销」不被随后的「已保存」挤掉', async () => {
+  await withDom('<div id="toast-host"></div>', async ({ byId }) => {
+    const { toast } = await loadToast();
+    const host = byId('toast-host');
+    const texts = (): string[] =>
+      [...host.children].map((c) => c.querySelector('.txt')!.textContent ?? '');
+
+    // 审阅复现：toast('err','E') 之后连着三条 ok —— 修前 #toast-host 里已经没有 E
+    toast('err', 'E');
+    toast('ok', 'a');
+    toast('ok', 'b');
+    toast('ok', 'c');
+    assert.ok(texts().includes('E'), `常驻错误被挤掉了：${texts().join(' / ')}`);
+    assert.deepEqual(texts(), ['E', 'b', 'c'], '挤掉的应是最旧的那条 ok');
+
+    // 带动作的条（清除战绩后的「撤销」）同样受保护
+    host.replaceChildren();
+    toast('ok', '已清除', { action: { label: '撤销', onClick: () => {} }, durationMs: 15000 });
+    for (const text of ['一', '二', '三', '四']) toast('ok', text);
+    assert.ok(texts().includes('已清除'), `「撤销」被挤掉了：${texts().join(' / ')}`);
+    assert.ok(host.querySelector('.toast button.action'), '撤销按钮不在了');
+    assert.equal(host.children.length, 3);
+
+    // 全是受保护的条：允许暂时超过 3 条，但有硬上限，不会无限刷屏
+    host.replaceChildren();
+    for (let i = 0; i < 8; i += 1) toast('err', `E${i}`);
+    assert.ok(host.children.length > 3, '全是常驻错误时不该互相挤掉到只剩 3 条');
+    assert.ok(host.children.length <= 5, `受保护的条叠到了 ${host.children.length} 条`);
+    assert.equal(texts().at(-1), 'E7', '最新的一条总要显示出来');
+  });
+});
+
 test('toast：err 常驻并带关闭键，点关闭才收起；action 点完自动收起', async () => {
   await withDom('<div id="toast-host"></div>', async ({ byId, query }) => {
     const { toast } = await loadToast();

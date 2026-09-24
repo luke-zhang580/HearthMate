@@ -655,6 +655,8 @@ export function createTauriMainApi(g?: TauriGlobal): MainApi {
     onClipboardDeck: createEventFanout<string>(tauri, 'clipboard-deck', (raw) =>
       typeof raw === 'string' ? raw : undefined,
     ),
+    // IR2-G-13：宿主把关窗拦成「藏进托盘」时推（无载荷，windows.rs MAIN_HIDDEN_TO_TRAY_EVENT）
+    onMainHiddenToTray: createEventFanout<true>(tauri, 'main-hidden-to-tray', () => true),
     skinPickImage: () => call('skin-pick-image'),
     skinRemoveImage: () => call('skin-remove-image'),
     skinExport: (payload) => call('skin-export', payload),

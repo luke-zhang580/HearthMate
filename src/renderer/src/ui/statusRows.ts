@@ -13,8 +13,13 @@ interface StatusRowAct {
   run: () => void;
 }
 
-/** 六态写行；与 app.ts 的 setV 同签名 */
-type StatusRowWriter = (sel: string, text: string, cls?: string, act?: StatusRowAct | null) => void;
+/** 六态写行；与 app.ts 的 setV 同签名（动作可以是一个或一组） */
+type StatusRowWriter = (
+  sel: string,
+  text: string,
+  cls?: string,
+  act?: StatusRowAct | readonly StatusRowAct[] | null,
+) => void;
 
 interface StatusRowsI18n {
   t(key: string): string;
@@ -40,6 +45,10 @@ interface CloudStatsRowInput {
  * 云端数据行。四档顺序即优先级：
  *   degraded → 离线缓存 → 已启用（更新于 …）→ 拉取中。
  *
+ * degraded 按 info 写、不计入待处理（IR2-G-02）：云统计是可选的联网增强，连不上时功能降级而非
+ * 不可用；失败本身并进「数据 · 网络」一行（renderNetHealthRow）按 warn 计一次，这里只指个去向，
+ * 免得一次断网在状态页记成好几条「错误」。
+ *
  * 「离线缓存」这一档（D-04）必须排在时间戳那一档前面：staleAt 有值且 fetchedAt 缺省，说明
  * 本轮一次也没抓到新鲜数据，手上只有一份过期缓存；此时即使数据源自报了 updatedAt，
  * 也不能写成「更新于 …」——那正是契约（hm_core::types 的 HsVM.cloudStatsStaleAt 注释）上明令禁止的「用 stale 时间冒充抓取时间」。
@@ -50,7 +59,7 @@ export function renderCloudStatsRow(
   input: CloudStatsRowInput,
 ): void {
   if (input.degraded) {
-    write('#st-cloud', i18n.t('status.cloudStats.degraded'), 'err');
+    write('#st-cloud', i18n.t('status.cloudStats.degraded'), 'info');
     return;
   }
   if (input.staleAt != null && input.fetchedAt == null) {
@@ -103,6 +112,8 @@ export function renderLoopHealthRow(
   write: StatusRowWriter,
   i18n: Pick<StatusRowsI18n, 't' | 'fmt' | 'fmtPlural'>,
   input: { restarts: number },
+  /** 行尾动作：文案叫人「反复出现请导出诊断包反馈」，就给导出键（IR2-G-14） */
+  act?: StatusRowAct | null,
 ): void {
   const row = document.querySelector('#st-loops-row');
   if (!(input.restarts > 0)) {
@@ -111,34 +122,49 @@ export function renderLoopHealthRow(
   }
   row?.classList.remove('hidden');
   // 走复数（D1-10）：英文此前读作「restarted 1 times」
-  write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn');
+  write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn', act ?? null);
 }
 
-/** `HsVM.netHealth` 里状态页要用的两项（WP-4F / F1-08） */
+/** 网络行的输入：`HsVM.netHealth` 两项 + 各路可选联网增强的失败（IR2-G-02） */
 interface NetHealthRowInput {
   /** 离线快照模式 */
   slow: boolean;
   /** 国服官网卡库兜底已开启、但最近一次请求失败的原因 */
   cnFallbackError?: string;
+  /** 卡牌衍生关系联网刷新失败：宿主原文（英文系统串），只进悬停 */
+  relatedError?: string;
+  /** 云统计任一端点降级 */
+  cloudDegraded?: boolean;
+  /** 更新检查失败：宿主原文，只进悬停 */
+  updateCheckError?: string;
 }
 
 /**
- * 网络行（WP-4F / F1-08）：离线快照模式、或国服官网卡库兜底不可用时露出，一切正常时收起。
+ * 网络行（WP-4F / F1-08 + IR2-G-02）：离线快照模式、国服官网卡库兜底不可用、以及衍生关系 /
+ * 云统计 / 更新检查这几项可选联网增强失败时露出，一切正常时收起。
  *
- * 离线快照模式影响所有数据源，排在前面、按 warn；只有国服兜底不可用时按 err——那是用户
- * 自己打开的功能没生效，要如实说，不能静默。两件事同时成立时两句都写。
+ * 一律按 warn：这些都是联网增强，卡牌数据已从随包快照加载，记牌与战绩不受影响。此前衍生关系、
+ * 云统计、更新检查、国服兜底各自判 err，一次断网就让侧栏胶囊变红「N 项错误」，结论条首句还是
+ * `getaddrinfo ENOTFOUND …` 这类英文系统串。现在同类合并为一行，正文只说「哪几项暂不可用」，
+ * 宿主原文作为返回值交给调用方挂进悬停。
+ *
+ * @returns 悬停用的原始诊断（没有则空串）；行收起时也返回空串
  */
 export function renderNetHealthRow(
   write: StatusRowWriter,
   i18n: Pick<StatusRowsI18n, 't' | 'fmt'>,
   input: NetHealthRowInput | undefined,
-  /** 行尾去向：离线快照模式 → 代理设置；国服兜底不可用 → 兜底开关 */
-  act?: StatusRowAct | null,
-): void {
+  /** 行尾去向：重试 / 代理设置 / 兜底开关（调用方按成因给） */
+  act?: StatusRowAct | readonly StatusRowAct[] | null,
+): string {
   const row = document.querySelector('#st-net-row');
-  if (!input || (!input.slow && !input.cnFallbackError)) {
+  const items: string[] = [];
+  if (input?.relatedError) items.push(i18n.t('status.net.item.related'));
+  if (input?.cloudDegraded) items.push(i18n.t('status.net.item.cloud'));
+  if (input?.updateCheckError) items.push(i18n.t('status.net.item.update'));
+  if (!input || (!input.slow && !input.cnFallbackError && !items.length)) {
     row?.classList.add('hidden');
-    return;
+    return '';
   }
   row?.classList.remove('hidden');
   const parts: string[] = [];
@@ -146,5 +172,8 @@ export function renderNetHealthRow(
   if (input.cnFallbackError) {
     parts.push(i18n.fmt('status.net.cnFallbackUnavailable', { err: input.cnFallbackError }));
   }
-  write('#st-net', parts.join(' · '), input.slow ? 'warn' : 'err', act ?? null);
+  if (items.length)
+    parts.push(i18n.fmt('status.net.enhancementsDown', { items: items.join(' / ') }));
+  write('#st-net', parts.join(' · '), 'warn', act ?? null);
+  return [input.relatedError, input.updateCheckError].filter(Boolean).join('\n');
 }

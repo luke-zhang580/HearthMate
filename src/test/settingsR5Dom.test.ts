@@ -326,7 +326,7 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
       );
 
       await t.test(
-        'IR-E-22：模式补丁一份包装，设置页开关也叠计数器待确认层；计数器表不在 app.ts',
+        'IR-E-22 + IR2-G-03：模式补丁一份包装且只写 uiMode，刚改的计数器（待确认层）不被模式开关冲掉；计数器表不在 app.ts',
         async () => {
           const normal = uiModeCounterModes('normal', () => 'auto');
           h.show(baseState({ settings: { uiMode: 'normal', counterModes: normal } }));
@@ -342,13 +342,12 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
           await flush();
           const patch = h.lastPatchWith('uiMode')!;
           assert.equal(patch.uiMode, 'expert');
-          const modes = patch.counterModes as AppSettings['counterModes'];
-          assert.equal(
-            modes.fatigue.mine,
-            'never',
-            '设置页模式补丁没叠待确认层，刚改的一格被冲成 always',
-          );
-          assert.equal(modes.played.mine, 'always');
+          // IR2-G-03：模式开关只写 uiMode（+「恢复上次设置」的快照），不带计数器表与 show*
+          assert.deepEqual(Object.keys(patch).sort(), ['prevSettingsSnapshot', 'uiMode']);
+          // 刚改的那一格走自己的写入，模式开关不会把它冲回去
+          const counters = h.lastPatchWith('counterModes')!
+            .counterModes as AppSettings['counterModes'];
+          assert.equal(counters.fatigue.mine, 'never');
           const app = read('src/renderer/src/app.ts');
           assert.doesNotMatch(
             app,
@@ -357,7 +356,11 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
           );
           assert.doesNotMatch(app, /pendingCounterModes|function visSelect/, '计数器表仍在 app.ts');
           const settings = read('src/renderer/src/appSettings.ts');
-          assert.equal(settings.match(/uiModeCounterModes\(/g)?.length, 1, '模式补丁包装不止一份');
+          assert.doesNotMatch(
+            settings,
+            /uiModeCounterModes\(|uiModeShowPatch\(/,
+            '设置页模式开关仍在按模式改写计数器表 / show*',
+          );
           h.show(
             expertState({
               counterModes: { ...expertCounters(), fatigue: { mine: 'never', opp: 'always' } },

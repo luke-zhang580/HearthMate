@@ -18,6 +18,7 @@ import {
 } from './appMatches.js';
 import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
+import { openBackupsFolder, runBackupData, runRestoreData } from './ui/backup.js';
 import { setTip } from './ui/tip.js';
 import { hotkeyFailuresOf } from './ui/hostIssues.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
@@ -50,13 +51,8 @@ import {
   snapshotFitsLimit,
 } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
-import { counterModeValue, initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
-import {
-  UI_MODE_SHOW_KEYS,
-  uiModeCounterModes,
-  uiModeShowPatch,
-  type UiMode,
-} from '../../shared/uiMode.js';
+import { initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
+import { UI_MODE_SHOW_KEYS, type UiMode } from '../../shared/uiMode.js';
 
 interface AppSettingsHost {
   $(sel: string): HTMLElement;
@@ -379,6 +375,28 @@ async function runClearMatches(): Promise<void> {
   }
 }
 
+/**
+ * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，与战绩页页头、状态页
+ * 「更多」共用 ui/backup.ts 的动作。普通模式平铺也带这一行（NORMAL_ROWS），不必再去三个页找。
+ */
+function bindDataBackupRow(): void {
+  const backup = document.getElementById('btn-settings-backup') as HTMLButtonElement | null;
+  if (backup && !backup.dataset.bound) {
+    backup.dataset.bound = '1';
+    onAsync(backup, 'click', () => runBackupData(ui.api, backup));
+  }
+  const restore = document.getElementById('btn-settings-restore') as HTMLButtonElement | null;
+  if (restore && !restore.dataset.bound) {
+    restore.dataset.bound = '1';
+    onAsync(restore, 'click', () => runRestoreData(ui.api, restore));
+  }
+  const open = document.getElementById('btn-settings-open-backups') as HTMLButtonElement | null;
+  if (open && !open.dataset.bound) {
+    open.dataset.bound = '1';
+    onAsync(open, 'click', () => openBackupsFolder(ui.api));
+  }
+}
+
 /** 清除战绩的「撤销」：恢复最新一份清除前备份包（主进程确认后暂存并自动重启换入，F2-13） */
 async function undoClearMatches(): Promise<void> {
   try {
@@ -477,6 +495,7 @@ export function bindSettingsEvents(): void {
 
   bindSettingsHeader();
   bindAppearanceEvents();
+  bindDataBackupRow();
   bindHotkeyCapture();
   bindSecretEyes();
   bindHsPathValidation();
@@ -582,9 +601,14 @@ function settingUnits(fold: HTMLElement): HTMLElement[] {
   return all.filter((unit) => !all.some((other) => other !== unit && other.contains(unit)));
 }
 
-/** 匹配面：可见文本 + `data-keywords` 别名（§5.7） */
+/**
+ * 匹配面：可见文本 + `data-keywords` 别名（§5.7）+ `data-keywords-key` 指向的别名文案
+ * （settingsMeta.keywordsKey，按当前语言取；IR2-G-06）。
+ */
 function unitText(unit: HTMLElement): string {
-  return `${unit.textContent ?? ''} ${unit.dataset.keywords ?? ''}`.toLowerCase();
+  const aliasKey = unit.dataset.keywordsKey;
+  const alias = aliasKey ? t(aliasKey) : '';
+  return `${unit.textContent ?? ''} ${unit.dataset.keywords ?? ''} ${alias}`.toLowerCase();
 }
 
 function filterSettings(raw: string): void {
@@ -2113,6 +2137,22 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
 }
 
 /**
+ * 确认框里点名的动作（IR2-G-07）：此前 7 行热键共用一句「将无法用快捷键显示 / 隐藏悬浮层」，
+ * 清「切换到下一套卡组」也这么说。整层开关那一行的标签带「（留空禁用）」，单给一句动作名；
+ * 其余行的标签本身就是动作（「锁定 / 解锁鼠标穿透」「显隐：对手面板」「切换到下一套卡组」）。
+ */
+const HOTKEY_ACTION_KEYS: Partial<Record<keyof AppSettings, string>> = {
+  hotkeyToggleOverlay: 'modal.hotkeyClear.actionOverlay',
+};
+
+function hotkeyActionLabel(input: HTMLInputElement | null, settingKey: keyof AppSettings): string {
+  const own = HOTKEY_ACTION_KEYS[settingKey];
+  if (own) return t(own);
+  const lbl = input?.closest('.setting-row')?.querySelector('.lbl')?.textContent?.trim();
+  return lbl || t('modal.hotkeyClear.actionOverlay');
+}
+
+/**
  * 清空热键前先确认。
  * 捕获框里 Backspace / Delete 原本当场落盘，而这个框是聚焦即进入捕获态的——
  * 想改键的人按退格是常见动作，一按就把唯一的键盘通道删了，且没有撤销入口。
@@ -2121,7 +2161,13 @@ async function confirmHotkeyClear(
   input: HTMLInputElement | null,
   settingKey: keyof AppSettings = 'hotkeyToggleOverlay',
 ): Promise<void> {
-  if (!(await confirmByKey('hotkeyClear'))) {
+  const confirmed = await confirmModal({
+    title: t('modal.hotkeyClear.title'),
+    body: fmt('modal.hotkeyClear.bodyFor', { action: hotkeyActionLabel(input, settingKey) }),
+    confirmLabel: tOr('modal.hotkeyClear.confirm', t('modal.confirm')),
+    danger: true,
+  });
+  if (!confirmed) {
     input?.focus();
     return;
   }
@@ -2267,30 +2313,28 @@ function syncHsPathUi(s: AppSettings): void {
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
 /**
- * 模式 → 设置补丁。口径单源在 shared/uiMode.ts，包装也只此一份（IR-E-22）：引导第 5 步
- * （app.ts）与设置页开关都调它。此前两处各包一层，一处叠计数器的待确认层、一处不叠——
- * 这里统一按 settingsCounters.counterModeValue（state ⊕ 待确认层）读。
+ * 模式 → 设置补丁：**只有 `uiMode` 本身**（IR2-G-03）。引导第 5 步（app.ts）与设置页开关都调它。
+ *
+ * 模式开关只管界面复杂度——设置页平铺 / 分组、侧栏页、悬浮层里由渲染层按 `uiMode` 直接不出的
+ * 助手类区块（关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率，见 overlayConstructed）。
+ * 此前每次切换都把 12 个 `show*` 与 57×2 个计数器模式按模式整张改写：专家用户切一次普通再切回，
+ * 自己关掉的回合计时 / 持续物回来、设成「从不」的计数器变成「始终」，单槽快照随之被覆盖、
+ * 无从找回。现在模块开关与计数器表只由用户在「模块开关」「计数器」「显示内容」里亲手改。
+ * 已有设置原样读（R2）：不迁移、不重写任何模块键。
  */
 export function uiModePatch(mode: UiMode): Partial<AppSettings> {
-  const s = liveState()?.settings;
-  return {
-    uiMode: mode,
-    ...uiModeShowPatch(mode),
-    counterModes: uiModeCounterModes(mode, (id, side) => counterModeValue(s, id, side)),
-  } as Partial<AppSettings>;
+  return { uiMode: mode };
 }
 
-/** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
+/** 设置页里每次切换只写 `uiMode`，改写前先把旧值刷新进 prevSettingsSnapshot（§5.7，「恢复上次设置」回退的就是模式本身） */
 function writeUiMode(mode: UiMode): void {
   const s = liveState()?.settings;
   if (!s) return;
   const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch), 'mode');
   void writeSettings(patch);
-  const next = { ...s, ...patch } as AppSettings;
-  syncCounterModesUi(next);
   // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
-  applyUiModeLayout(next);
+  applyUiModeLayout({ ...s, ...patch } as AppSettings);
 }
 
 function bindGuideEvents(): void {
@@ -2328,7 +2372,7 @@ function syncGuideUi(s: AppSettings): void {
 /**
  * 「显示内容」档位收编的 13 个 show* 开关 = SHOW_KEYS 去掉 showSession。
  * showSession 同时管状态页的今日会话摘要，不只是悬浮层信息量，档位不碰它
- *（与 uiModePatch 里「普通特意不动 showSession」同一理由）。
+ *（与 shared/uiMode.uiModeShowPatch 里普通不给 showSession 同一理由）。
  */
 const DETAIL_KEYS: readonly string[] = UI_MODE_SHOW_KEYS.filter((key) => key !== 'showSession');
 
@@ -2454,6 +2498,103 @@ function syncDetailUi(s: AppSettings): void {
 
 const NORMAL_HOST_ID = 'settings-normal';
 
+/* ───────── 普通模式下仍在生效的专家设置（IR2-D-13） ───────── */
+
+/**
+ * 只在专家模式露出、却在普通模式照常生效的高影响设置：键、出厂值（与 Rust `AppSettings::default()`
+ * 一致，mainR7aDom.test.ts 对拍 ts-default-settings.json）、设置行锚点。
+ * 模式开关不回收这些键（IR2-G-03 起连模块开关也不改写），用户切回普通模式后游戏画面上没有面板
+ * （都在独立面板窗里）、对手名一直被遮，普通设置页却找不到开关——所以在平铺页上明说
+ * 「有 N 项专家设置正在生效」，并给一个就地露出这些行的「查看」。
+ */
+const EXPERT_ACTIVE: readonly { key: keyof AppSettings; factory: boolean; anchor: string }[] = [
+  { key: 'extraWindows', factory: false, anchor: 'set-extra-windows' },
+  { key: 'overlayHideWhenUnfocused', factory: true, anchor: 'set-hide-unfocused' },
+  { key: 'streamerMode', factory: false, anchor: 'set-streamer-mode' },
+  { key: 'streamerMaskAlways', factory: false, anchor: 'set-streamer-mask-always' },
+  { key: 'recordFriendlyMatches', factory: true, anchor: 'set-record-friendly' },
+  { key: 'autoDetectDeck', factory: true, anchor: 'set-autodetect' },
+  { key: 'clipboardWatch', factory: false, anchor: 'set-clipboard' },
+  { key: 'turnSound', factory: false, anchor: 'set-turn-sound' },
+  { key: 'obsEnabled', factory: false, anchor: 'set-obs-enabled' },
+  { key: 'twitchEnabled', factory: false, anchor: 'set-twitch' },
+  { key: 'httpOverlayEnabled', factory: false, anchor: 'set-http-overlay' },
+  { key: 'showEffects', factory: false, anchor: 'set-show-effects' },
+  { key: 'showPlayOrder', factory: false, anchor: 'set-show-playorder' },
+  { key: 'showDiscover', factory: false, anchor: 'set-show-discover' },
+  { key: 'showCounters', factory: false, anchor: 'set-show-counters' },
+];
+
+/** 偏离出厂值的专家专属键 → 各自设置行的锚点（按表序） */
+export function expertActiveAnchors(s: AppSettings | undefined): string[] {
+  if (!s) return [];
+  return EXPERT_ACTIVE.filter(({ key, factory }) => Boolean(settingField(s, key)) !== factory).map(
+    ({ anchor }) => anchor,
+  );
+}
+
+const EXPERT_ACTIVE_ROW_SEL = '#set-expert-active';
+let expertActiveRow: HTMLElement | null = null;
+/** 本次排版所依据的「正在生效的专家设置」（applyUiModeLayout 开头按传入的 settings 算） */
+let expertActiveNow: string[] = [];
+
+function anchorLabel(anchor: string): string {
+  const row = document.getElementById(anchor)?.closest<HTMLElement>('.setting-row');
+  return (row?.querySelector('.lbl')?.textContent ?? '').trim() || anchor;
+}
+
+/** 就地露出这些行（普通模式深链逃生口，同 revealSettingAnchor），滚到第一行 */
+function revealExpertActive(): void {
+  let first: HTMLElement | null = null;
+  for (const anchor of expertActiveNow) {
+    if (revealSettingAnchor(anchor) && !first) first = document.getElementById(anchor);
+  }
+  first?.closest<HTMLElement>('.setting-row')?.scrollIntoView({ block: 'center' });
+}
+
+/** 普通模式专属的一行（index.html 里没有它，同「显示内容」）；不挂 data-setting，它不写任何键 */
+function ensureExpertActiveRow(): HTMLElement {
+  if (expertActiveRow) return expertActiveRow;
+  const row = document.createElement('div');
+  row.className = 'setting-row row';
+  row.id = EXPERT_ACTIVE_ROW_SEL.slice(1);
+  const lbl = document.createElement('span');
+  lbl.className = 'lbl';
+  lbl.dataset.i18n = 'settings.expertActive';
+  lbl.textContent = t('settings.expertActive');
+  const hnt = document.createElement('span');
+  hnt.className = 'hnt';
+  const ctl = document.createElement('span');
+  ctl.className = 'ctl';
+  const view = document.createElement('button');
+  view.type = 'button';
+  view.className = 'btn secondary';
+  view.id = 'btn-expert-active-view';
+  const viewText = document.createElement('span');
+  viewText.dataset.i18n = 'settings.expertActive.view';
+  viewText.textContent = t('settings.expertActive.view');
+  view.append(viewText);
+  view.addEventListener('click', revealExpertActive);
+  ctl.append(view);
+  const dot = document.createElement('span');
+  dot.className = 'save-dot';
+  row.append(lbl, hnt, ctl, dot);
+  expertActiveRow = row;
+  return row;
+}
+
+/** 说明写出条数与各行的名字（取设置行标签本身，切语言跟着 applyI18n 走的标签一起变） */
+function syncExpertActiveUi(): void {
+  const row = expertActiveRow;
+  if (!row || !expertActiveNow.length) return;
+  const hnt = row.querySelector<HTMLElement>('.hnt');
+  if (hnt) {
+    hnt.textContent = fmtPlural('settings.expertActive.hint', expertActiveNow.length, {
+      names: expertActiveNow.map(anchorLabel).join(t('list.sep')),
+    });
+  }
+}
+
 /** 普通模式保留的平铺行，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
 const NORMAL_ROWS: readonly string[] = [
   '#set-lang', // 语言
@@ -2469,6 +2610,8 @@ const NORMAL_ROWS: readonly string[] = [
   '#set-cloud-stats', // 上传匿名统计（现有键是「联网拉取环境统计」）
   '#set-memory-reader', // 内存读取：D-19 放行进普通模式，与云统计并列（F2-07 / F2-19）
   '#set-updates', // 自动检查更新
+  '#set-data-backup-row', // 数据与备份：备份 / 恢复 / 打开备份目录（IR2-G-05）
+  EXPERT_ACTIVE_ROW_SEL, // 正在生效的专家设置（本文件生成；一项都没有时不出，IR2-D-13）
   '[data-ui-mode-row]', // 专家模式开关
 ];
 
@@ -2501,6 +2644,8 @@ function setHidden(el: HTMLElement | null, hide: boolean): void {
 
 function normalRow(sel: string): HTMLElement | null {
   if (sel === DETAIL_ROW_SEL) return ensureDetailRow();
+  // 一项专家设置都没在生效时整行不出（不是藏：藏起来的行会被搜索过滤重新放出来）
+  if (sel === EXPERT_ACTIVE_ROW_SEL) return expertActiveNow.length ? ensureExpertActiveRow() : null;
   return document.querySelector<HTMLElement>(sel)?.closest<HTMLElement>('.setting-row') ?? null;
 }
 
@@ -2545,6 +2690,8 @@ function enterNormalLayout(card: HTMLElement): boolean {
     }
     host.append(row);
   }
+  // 专家设置全部回到出厂值：那一行从平铺里撤掉（它没有专家原位，直接摘下）
+  if (expertActiveRow && !want.includes(expertActiveRow)) expertActiveRow.remove();
   applyNormalLabels(true);
   setHidden(host, false);
   // 深链临时露出的那一组不在这里收回（它由 clearRevealedSettingFolds 负责），
@@ -2577,6 +2724,8 @@ function exitNormalLayout(card: HTMLElement): boolean {
     card.append(row);
   }
   expertHome.clear();
+  // 「正在生效的专家设置」只属于普通模式：专家模式下那些行本来就都露着
+  expertActiveRow?.remove();
   setHidden(byId(NORMAL_HOST_ID), true);
   card.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => setHidden(fold, false));
   setHidden(document.querySelector<HTMLElement>('.settings-nav'), false);
@@ -2627,11 +2776,15 @@ function applyUiModeLayout(s: AppSettings): void {
   const card = settingsCard();
   if (!card) return;
   const normal = s.uiMode !== 'expert'; // 缺值时按普通（跨文件契约）
+  expertActiveNow = normal ? expertActiveAnchors(s) : [];
   // 搬 DOM 会让正在操作的控件失焦（键盘按空格切模式最明显）：搬完再还回去
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const changed = normal ? enterNormalLayout(card) : exitNormalLayout(card);
   normalLayoutOn = normal;
-  if (normal) syncDetailUi(s);
+  if (normal) {
+    syncDetailUi(s);
+    syncExpertActiveUi();
+  }
   if (!changed) return;
   // 搬完行 / 显隐折叠组之后，搜索与「本版本新增」的过滤面变了，重跑一遍
   applySettingsFilter();

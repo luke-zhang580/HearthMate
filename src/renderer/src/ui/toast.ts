@@ -7,6 +7,11 @@
  * 停留：ok / info 4s、warn 6s、**err 常驻带关闭键**；hover 暂停；最多叠 3 条；
  * `aria-live=polite`（err 用 assertive）。
  *
+ * 叠满时挤掉的是**最旧的一条可自动消失、无动作**的 toast（IR2-G-09）：常驻条（err / sticky）
+ * 是错误的唯一通道，带动作的条（清除战绩后的「撤销」、锁定后的「解锁」）是那个动作唯一的
+ * 就地入口——此前按 DOM 顺序无条件删第一条，随后三句「已保存」就能把它们静默顶掉。
+ * 全是受保护的条时允许暂时超过 3 条，到 {@link HARD_MAX_STACK} 才挤最旧的一条。
+ *
  * 它替换的是 `flashStatusButton` / `flashElementText` 那种「把按钮文字换成结果」的反馈：
  * 按钮文字不再变，只进 loading 态（§4.3）。没有 `#toast-host` 时（老 HTML / solo 窗）
  * 回退到调用方给的 fallback，不静默吞掉消息。
@@ -50,6 +55,8 @@ const DURATION: Record<ToastKind, number> = {
 };
 
 const MAX_STACK = 3;
+/** 受保护的条（常驻 / 带动作）全挤在栈里时的硬上限：再多就只能挤最旧的一条，免得刷屏 */
+const HARD_MAX_STACK = 5;
 
 function host(): HTMLElement | null {
   return document.getElementById('toast-host');
@@ -67,8 +74,8 @@ export function toast(kind: ToastKind, text: string, opts: ToastOptions = {}): (
     return () => {};
   }
 
-  // 超过 3 条先挤掉最旧的一条（§4.3「最多叠 3 条」）
-  while (stack.children.length >= MAX_STACK) stack.firstElementChild?.remove();
+  // 超过 3 条先挤掉最旧的一条可自动消失、无动作的（§4.3「最多叠 3 条」+ IR2-G-09）
+  makeRoom(stack);
 
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
@@ -95,6 +102,8 @@ export function toast(kind: ToastKind, text: string, opts: ToastOptions = {}): (
   }
 
   const duration = opts.sticky ? 0 : (opts.durationMs ?? DURATION[kind]);
+  // 常驻条（err / sticky）与带动作的条受保护：叠满时不被后来的「已保存」之类挤掉
+  if (duration <= 0 || opts.action) el.dataset.keep = '1';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
@@ -129,6 +138,24 @@ export function toast(kind: ToastKind, text: string, opts: ToastOptions = {}): (
 
   stack.append(el);
   return dismiss;
+}
+
+/**
+ * 叠满时腾位置：先挤最旧的一条可挤的（非 `data-keep`）；一条可挤的都没有时，
+ * 受保护的条允许叠到 {@link HARD_MAX_STACK}，再多才挤最旧的一条。
+ */
+function makeRoom(stack: HTMLElement): void {
+  while (stack.children.length >= MAX_STACK) {
+    const evictable = [...stack.children].find(
+      (c): c is HTMLElement => c instanceof HTMLElement && c.dataset.keep !== '1',
+    );
+    if (evictable) {
+      evictable.remove();
+      continue;
+    }
+    if (stack.children.length < HARD_MAX_STACK) return;
+    stack.firstElementChild?.remove();
+  }
 }
 
 /** 常用简写：成功 / 失败 */

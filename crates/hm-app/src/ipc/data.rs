@@ -804,7 +804,8 @@ pub async fn restore_data(
         return Ok(denied);
     }
     let user_data = ctx.paths().user_data.clone();
-    let dir = if validate::parse_restore_opts(opts.as_ref()) {
+    let pre_clear = validate::parse_restore_opts(opts.as_ref());
+    let dir = if pre_clear {
         match hm_data::fs::backup::latest_pre_clear_backup(&user_data) {
             Some(dir) => dir,
             None => return Ok(json!({ "ok": false, "error": "empty" })),
@@ -816,16 +817,12 @@ pub async fn restore_data(
         };
         dir
     };
+    let [title_key, message_key, confirm_key] = restore_dialog_keys(pre_clear);
     let (title, message, confirm, cancel) = ctx.with(|c| {
         (
-            c.i18n.t("dialog.restore.title", "恢复备份").to_string(),
-            c.i18n
-                .t(
-                    "dialog.restore.message",
-                    "确定要用该备份覆盖当前数据吗？HearthMate 会随即自动重启以完成恢复。",
-                )
-                .to_string(),
-            c.i18n.t("dialog.restore.confirm", "覆盖并恢复").to_string(),
+            c.i18n.t(title_key.0, title_key.1).to_string(),
+            c.i18n.t(message_key.0, message_key.1).to_string(),
+            c.i18n.t(confirm_key.0, confirm_key.1).to_string(),
             c.i18n.t("dialog.restore.cancel", "取消").to_string(),
         )
     });
@@ -847,6 +844,33 @@ pub async fn restore_data(
         });
     }
     Ok(out)
+}
+
+/// 恢复确认框的文案键与缺省文案：`[标题, 正文, 确认键]`。
+///
+/// 清除战绩后的「撤销」（`preClear`）单列一套（IR2-G-10）：此前与目录恢复同一句
+/// 「确定要用该备份覆盖当前数据吗」，点了「撤销」弹出一个外观完全不同的系统框，却看不出
+/// 这是「撤销刚才的清除」，也没说确认后整应用会重启。
+pub(crate) fn restore_dialog_keys(pre_clear: bool) -> [(&'static str, &'static str); 3] {
+    if pre_clear {
+        [
+            ("dialog.restore.undoClear.title", "撤销清除战绩"),
+            (
+                "dialog.restore.undoClear.message",
+                "要撤销刚才的「清除全部战绩」吗？将用清除前自动留下的备份换回全部战绩，HearthMate 会随即自动重启以完成恢复。",
+            ),
+            ("dialog.restore.undoClear.confirm", "撤销并重启"),
+        ]
+    } else {
+        [
+            ("dialog.restore.title", "恢复备份"),
+            (
+                "dialog.restore.message",
+                "确定要用该备份覆盖当前数据吗？HearthMate 会随即自动重启以完成恢复。",
+            ),
+            ("dialog.restore.confirm", "覆盖并恢复"),
+        ]
+    }
 }
 
 /// 暂存成功到自动重启之间留给渲染层显示 toast 的时间。
@@ -1669,5 +1693,29 @@ mod tests {
         std::fs::create_dir_all(&empty).expect("mkdir");
         let out = super::restore_backup_blocking(&empty, &ud);
         assert_eq!(out, json!({ "ok": false, "error": "empty" }));
+    }
+
+    /// IR2-G-10：清除战绩后的「撤销」走自己的一套确认文案（标题 / 正文 / 确认键），
+    /// 正文说明这是撤销清除、且会重启；目录恢复仍是原来那套。
+    #[test]
+    fn undo_clear_restore_dialog_has_its_own_copy() {
+        let undo = super::restore_dialog_keys(true);
+        let plain = super::restore_dialog_keys(false);
+        for ((undo_key, _), (plain_key, _)) in undo.iter().zip(plain.iter()) {
+            assert_ne!(undo_key, plain_key, "撤销清除与目录恢复共用了 {undo_key}");
+        }
+        assert!(
+            undo.iter()
+                .all(|(key, _)| key.starts_with("dialog.restore.undoClear.")),
+            "{undo:?}"
+        );
+        assert!(
+            undo[1].1.contains("撤销") && undo[1].1.contains("重启"),
+            "{}",
+            undo[1].1
+        );
+        assert_eq!(plain[0].0, "dialog.restore.title");
+        assert_eq!(plain[1].0, "dialog.restore.message");
+        assert_eq!(plain[2].0, "dialog.restore.confirm");
     }
 }
