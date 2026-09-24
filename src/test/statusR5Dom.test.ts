@@ -4,7 +4,8 @@
  * 覆盖：D2-30 #7（结论条最多 3 个主动作 +「更多」，错误态固定带「去设置」）、IR-H-07（衍生关系行
  * 「重试」并被结论条复用）、IR-E-12（今日会话关闭 / 本地玩家未识别）、IR-H2-07（内存侧车行与游戏窗口行
  * 不把宿主枚举原样上屏）、IR-H2-08（手填安装目录被拒）、IR-E-06（第 5 步选档不点亮第 4 步）、
- * IR-E-14 ④（战绩首页拉取失败的空态）、IR-E-11（切语言后组卡器搜索结果重画）。
+ * IR2-G-01（第 4 步按钮文案随预览开关切换）、IR-E-14 ④（战绩首页拉取失败的空态）、
+ * IR-E-11（切语言后组卡器搜索结果重画）。
  *
  * 渲染层入口是页级单例：一个文件只建一次主窗，子用例按顺序推进。
  */
@@ -355,6 +356,49 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         h.show(baseState());
       },
     );
+
+    // 放在 IR-E-06 之后：本用例会让页级单例记下「开过预览」（previewOpenSeen / markedPreview），
+    // 放在前面会让 IR-E-06 的选档补丁带上预览位
+    await t.test('IR2-G-01：第 4 步按钮文案随预览开关切换，与点击动作一致', async () => {
+      const step4 = (): HTMLElement =>
+        (
+          [...h.ctx.document.querySelectorAll('#onboard-card .step')] as unknown as HTMLElement[]
+        )[3]!;
+      const btn = (): HTMLElement | null =>
+        step4().querySelector('.act button') as unknown as HTMLElement | null;
+      const stateText = (): string => (step4().querySelector('.state')?.textContent ?? '').trim();
+      const previewPatch = (): unknown => h.lastPatchWith('overlayPreview')?.overlayPreview;
+      const pending = { onboardingDone: false, onboardingStep: 0 };
+
+      // 预览关着：按钮「打开预览」，点了写 overlayPreview: true
+      h.show(baseState({ settings: { ...pending, overlayPreview: false } }));
+      assert.equal(step4().classList.contains('done'), false, '前提：第 4 步未完成');
+      assert.equal(label(btn()!), ZH['onboard.act.preview']);
+      assert.equal(stateText(), ZH['onboard.hint.preview']);
+      btn()!.click();
+      await flush();
+      assert.equal(previewPatch(), true, '「打开预览」应打开预览');
+
+      // 宿主回流「预览已打开」：按钮改写「关闭预览」；状态格写下一步，不再把按钮文案塞进状态格
+      h.show(baseState({ settings: { ...pending, overlayPreview: true } }));
+      assert.equal(step4().classList.contains('done'), false, '预览开着时这一步还没完成');
+      assert.equal(
+        label(btn()!),
+        ZH['onboard.act.previewClose'],
+        '预览已打开，按钮仍写「打开预览」',
+      );
+      assert.equal(stateText(), ZH['onboard.hint.previewOn']);
+      assert.notEqual(stateText(), ZH['btn.overlayPreview.on']);
+      btn()!.click();
+      await flush();
+      assert.equal(previewPatch(), false, '「关闭预览」应关闭预览');
+
+      // 宿主回流「预览已关闭」：开过又关掉即完成，这一步打勾、按钮收起
+      h.show(baseState({ settings: { ...pending, overlayPreview: false } }));
+      assert.ok(step4().classList.contains('done'), '开过又关掉应算完成');
+      assert.equal(btn(), null, '完成后不再给按钮');
+      h.show(baseState());
+    });
 
     await t.test(
       'IR-E-14：战绩首页拉取失败显示错误空态 + 重试，不冒充「还没有对局记录」',
