@@ -51,8 +51,10 @@ function appendMiniMetrics(host: HTMLElement, cells: readonly [string, string][]
 /**
  * 名次墙：`counts[i]` = 第 i+1 名的局数；`winCut` 之后的名次柱标 `.bottom`（单人 4、Duo 2）。
  * 柱高按像素算（shared/overlay.bgPlaceBarHeightPx，P2-27）。
+ * 「今日会话」与「战棋统计」两处共用这一份（IR2-E-17：统计卡原先内联再写一遍、从不挂 `.bottom`，
+ * 同一页上会话墙第 5–8 名是红柱、统计墙同一张图全绿）。
  */
-function buildPlaceWall(counts: readonly number[], winCut: number): HTMLElement {
+export function buildPlaceWall(counts: readonly number[], winCut: number): HTMLElement {
   const wall = document.createElement('div');
   wall.className = 'bg-place-wall';
   setTip(wall, t('matches.bgPlaceWall'));

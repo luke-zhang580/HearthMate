@@ -57,6 +57,14 @@ interface StatusRowsModule {
       | undefined,
     act?: { labelKey: string; run: () => void } | { labelKey: string; run: () => void }[] | null,
   ): string;
+  renderRestoreRow(
+    write: (sel: string, text: string, cls?: string, act?: unknown) => void,
+    i18n: { fmt(k: string, v: Record<string, string | number>): string },
+    notice:
+      | { kind: 'applied' | 'deferred' | 'failed' | 'discarded'; attempts: number; error?: string }
+      | undefined,
+    act?: { labelKey: string; run: () => void } | null,
+  ): void;
 }
 
 /** 记录 setV 调用；文案用 `键|参数` 形式，便于断言「说了哪一句、填了什么」 */
@@ -275,5 +283,45 @@ test('IR2-G-02：衍生关系 / 云统计 / 更新检查联网失败合并进「
     assert.equal(mod.renderNetHealthRow(healthy.write, I18N, { slow: false }), '');
     assert.ok(row.classList.contains('hidden'));
     assert.deepEqual(healthy.calls, []);
+  });
+});
+
+test('IR2-E-09：「从备份恢复」延期 / 丢弃按 warn、失败按 err 常驻「数据」组（带打开备份目录），成功不占行', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const row = doc.querySelector('#st-restore-row')!;
+    assert.ok(row, 'index.html 里要有「从备份恢复」结论行');
+    assert.ok(
+      row.closest('.st-group[data-group="data"]'),
+      '结论行应在「数据」组（计入组头与结论条）',
+    );
+    assert.ok(row.classList.contains('hidden'), '默认应当是收起的');
+    const act = { labelKey: 'act.openBackup', run: () => {} };
+    const cases = [
+      ['deferred', 'status.restoreNotice.deferred|n=2,error=EBUSY', 'warn'],
+      ['discarded', 'status.restoreNotice.discarded|n=2,error=EBUSY', 'warn'],
+      ['failed', 'status.restoreNotice.failed|n=2,error=EBUSY', 'err'],
+    ] as const;
+    for (const [kind, text, cls] of cases) {
+      const calls: { sel: string; text: string; cls?: string; act?: unknown }[] = [];
+      mod.renderRestoreRow(
+        (sel, t, c, a) => calls.push({ sel, text: t, cls: c, act: a }),
+        { fmt: I18N_FMT },
+        { kind, attempts: 2, error: 'EBUSY' },
+        act,
+      );
+      assert.equal(
+        row.classList.contains('hidden'),
+        false,
+        `${kind}：应露出（修前只有 6 秒 toast）`,
+      );
+      assert.deepEqual(calls, [{ sel: '#st-restore', text, cls, act }], kind);
+    }
+    const applied = writer();
+    mod.renderRestoreRow(applied.write, { fmt: I18N_FMT }, { kind: 'applied', attempts: 0 });
+    assert.ok(row.classList.contains('hidden'), '成功只 toast，不占状态行');
+    assert.deepEqual(applied.calls, []);
+    mod.renderRestoreRow(applied.write, { fmt: I18N_FMT }, undefined);
+    assert.ok(row.classList.contains('hidden'));
   });
 });

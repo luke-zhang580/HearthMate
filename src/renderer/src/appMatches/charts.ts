@@ -7,10 +7,9 @@ import { tEnum, wrTone } from '../shared/format.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { SAMPLE_MIN, icon, placeShape, q, wrShape } from './ui.js';
 import { isBattlegroundsType, matchRankScore } from '../../../shared/matches.js';
-import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
 import { buildSparkline } from './sparkline.js';
-import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
+import { buildPlaceWall, renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
 import { bgPlaceHeadline, type BgPlaceHeadline } from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
@@ -67,6 +66,17 @@ function appendNoStats(container: HTMLElement): void {
   hint.className = 'hint';
   hint.textContent = t('matches.noStats');
   container.append(hint);
+}
+
+/** 按时长桶的固定顺序（短 / 中 / 长，口径同 shared/matches.matchDurationBucket） */
+const DURATION_ORDER: readonly string[] = ['short', 'mid', 'long'];
+
+/** 把按时长分的桶排成 短 / 中 / 长（其余未知键按原序跟在后面）；只重排，不增删 */
+function durationOrdered<T>(groups: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const key of DURATION_ORDER) if (key in groups) out[key] = groups[key]!;
+  for (const [key, value] of Object.entries(groups)) if (!(key in out)) out[key] = value;
+  return out;
 }
 
 /**
@@ -237,7 +247,14 @@ export function renderMatchCharts(
   renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass, (key) => key);
   renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass, (key) => key);
   renderBarSummary(host.$('#stats-by-coin'), summary.byCoin ?? {}, labelCoin);
-  renderBarSummary(host.$('#stats-by-duration'), summary.byDuration ?? {}, labelDuration);
+  // 时长是有序类别：固定按 短 / 中 / 长 排，不按样本数（IR2-E-25：原先显示成「5–15 / >15 / <5」）
+  renderBarSummary(
+    host.$('#stats-by-duration'),
+    durationOrdered(summary.byDuration ?? {}),
+    labelDuration,
+    undefined,
+    true,
+  );
   renderMatchTrend(recs, summary);
   renderBgStats(recs, summary);
 }
@@ -317,13 +334,15 @@ function renderBgStats(filtered: MatchRecord[], summary: MatchSummary): void {
 
   const overview = host.$('#matches-bg-overview');
   overview.innerHTML = '';
+  // IR2-E-23：只打 Duo（单人桶 0 局）时不再先摆一行 0 / — / — / — 的单人四格，Duo 汇总自有一组
+  overview.classList.toggle('hidden', !bgGames);
   const stats: [string, string][] = [
     [t('matches.bgGames'), String(bgGames)],
     [t('matches.bgAvgPlace'), n ? avgPlace.toFixed(1) : '—'],
     [t('matches.bgTop4'), n ? `${pct(top4, n)}%` : '—'],
     [t('matches.bgTop1'), n ? `${pct(top1, n)}%` : '—'],
   ];
-  for (const [label, value] of stats) {
+  for (const [label, value] of bgGames ? stats : []) {
     const cell = document.createElement('div');
     cell.className = 'metric mini';
     const lab = document.createElement('div');
@@ -343,21 +362,8 @@ function renderBgStats(filtered: MatchRecord[], summary: MatchSummary): void {
       ? summaryPlaces.map((n) => Math.max(0, n))
       : [];
   if (wallCounts.some((n) => n > 0)) {
-    const wall = document.createElement('div');
-    wall.className = 'bg-place-wall';
-    setTip(wall, t('matches.bgPlaceWall'));
-    const max = Math.max(1, ...wallCounts);
-    wallCounts.forEach((count, i) => {
-      const col = document.createElement('span');
-      col.className = 'col';
-      const bar = document.createElement('i');
-      // 像素高度（单源：shared/overlay.bgPlaceBarHeightPx）；百分比在 auto 高度的父列里失效（P2-27）
-      bar.style.height = `${bgPlaceBarHeightPx(count, max)}px`;
-      const lab = document.createElement('span');
-      lab.textContent = String(i + 1);
-      col.append(bar, lab);
-      wall.append(col);
-    });
+    // 与「今日会话」同一份名次墙（IR2-E-17）：单人第 5–8 名挂 .bottom（红柱），两处口径一致
+    const wall = buildPlaceWall(wallCounts, 4);
     overview.append(wall);
   }
 
@@ -506,11 +512,12 @@ function renderStreakMetric(
   numEl.className = 'value';
   numEl.textContent = String(streak.n);
   setTip(numEl, fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n }));
-  // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则
+  // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则。
+  // 胶囊只说方向（连胜 / 连败），不再复述大数（IR2-E-25：大数「1」下面又挂一枚「连胜 1」）
   badgeEl.className = `sub pill ${won ? 'ok' : 'err'} streak-badge ${won ? 'win' : 'loss'}`;
   badgeEl.append(icon(won ? 'i-ok-f' : 'i-err-f', 'ic sm f'));
   const text = document.createElement('span');
-  text.textContent = fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n });
+  text.textContent = t(won ? 'matches.streakDirWin' : 'matches.streakDirLoss');
   badgeEl.append(text);
 }
 

@@ -109,7 +109,9 @@ export function buildShareImageDataUrl(summary: MatchSummary): string {
   const rate = w + l ? Math.round((w / (w + l)) * 100) : 0;
   // 战棋：摘要的单人 / Duo 两个桶（全量）
   const bgGames = summaryBgGames(summary);
-  const bgHead = bgPlaceHeadline(summary.bg, summary.bgDuo);
+  const soloBucket = summary.bg;
+  const duoBucket = summary.bgDuo;
+  const bgHead = bgPlaceHeadline(soloBucket, duoBucket);
   const bgOnly = !total && bgGames > 0;
   let rangeText = t('share.noData');
   const { firstTs, lastTs } = summary;
@@ -182,6 +184,23 @@ export function buildShareImageDataUrl(summary: MatchSummary): string {
       ctx.font = f(14);
       ctx.fillText(bgHeadlineSub(bgHead), 588 + avgWidth + 16, 204);
     }
+  }
+
+  // 只有战棋局：下半幅换成战棋内容（IR2-E-22）——此前「分职业胜率」「月度趋势」两块写「暂无对局数据」，
+  // 与同图右上的「战棋场均名次 · 30 局」并存
+  // IR2-A-01：只读摘要的两个桶（不再按已加载记录现算回退）
+  const lowerBucket = bgHead?.duo ? duoBucket : soloBucket;
+  if (bgOnly && lowerBucket) {
+    drawBgLowerHalf(
+      ctx,
+      {
+        heroes: lowerBucket.heroes,
+        places: lowerBucket.places ?? [],
+        duo: !!bgHead?.duo,
+      },
+      { f, gold, text, muted, track: palette.track, ok: palette.ok, err: palette.err },
+    );
+    return canvas.toDataURL('image/png');
   }
 
   // 分职业胜率前 5
@@ -265,6 +284,92 @@ export function buildShareImageDataUrl(summary: MatchSummary): string {
   }
 
   return canvas.toDataURL('image/png');
+}
+
+/** 按像素宽度截断（末尾省略号）；measureText 量不出宽度时原样返回 */
+function clipText(ctx: CanvasRenderingContext2D, s: string, maxW: number): string {
+  if (!(ctx.measureText(s).width > maxW)) return s;
+  let cut = s;
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxW) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+/**
+ * 只有战棋局时的下半幅（IR2-E-22）：左「英雄 · 前四率（Duo 前二率）」按局数取前 5，条长 = 该率、
+ * 行尾写场均名次与率；右名次墙（单人 8 档 / Duo 4 档，胜线之后的名次标红，与战绩页名次墙同口径）。
+ */
+function drawBgLowerHalf(
+  ctx: CanvasRenderingContext2D,
+  data: { heroes: MatchSummary['bg']['heroes']; places: readonly number[]; duo: boolean },
+  p: {
+    f: (size: number, weight?: number) => string;
+    gold: string;
+    text: string;
+    muted: string;
+    track: string;
+    ok: string;
+    err: string;
+  },
+): void {
+  const { duo } = data;
+  ctx.fillStyle = p.gold;
+  ctx.font = p.f(16, 600);
+  ctx.fillText(t(duo ? 'share.bgHeroesDuo' : 'share.bgHeroes'), 48, 270);
+  const heroes = Object.values(data.heroes)
+    .filter((h) => h.placeN > 0)
+    .sort((a, b) => b.games - a.games)
+    .slice(0, 5);
+  let y = 292;
+  for (const h of heroes) {
+    const top = duo ? (h.top2 ?? 0) : h.top4;
+    const rate = Math.round((top / h.placeN) * 100);
+    ctx.fillStyle = p.text;
+    ctx.font = p.f(13);
+    ctx.fillText(clipText(ctx, h.name, 104), 48, y + 12);
+    ctx.fillStyle = p.track;
+    roundRect(ctx, 160, y, 280, 14, 4);
+    ctx.fill();
+    if (rate > 0) {
+      // 过半即进前四 / 前二的多数：与胜率条同样绿 / 红两档，不设中档
+      ctx.fillStyle = rate >= 50 ? p.ok : p.err;
+      roundRect(ctx, 160, y, Math.max(4, (280 * rate) / 100), 14, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = p.muted;
+    ctx.fillText(
+      fmt('share.bgHeroLine', { avg: (h.placeSum / h.placeN).toFixed(1), rate }),
+      450,
+      y + 12,
+    );
+    y += 28;
+  }
+
+  ctx.fillStyle = p.gold;
+  ctx.font = p.f(16, 600);
+  ctx.fillText(t('matches.bgPlaceWall'), 580, 270);
+  const slots = duo ? 4 : 8;
+  const winCut = duo ? 2 : 4;
+  const counts = Array.from({ length: slots }, (_, i) => Math.max(0, data.places[i] ?? 0));
+  const maxN = Math.max(1, ...counts);
+  const barW = 26;
+  const gap = 8;
+  const baseY = 430;
+  const maxH = 120;
+  counts.forEach((n, i) => {
+    const x = 580 + i * (barW + gap);
+    const h = Math.max(4, Math.round((n / maxN) * maxH));
+    ctx.fillStyle = p.track;
+    roundRect(ctx, x, baseY - maxH, barW, maxH, 4);
+    ctx.fill();
+    if (n > 0) {
+      ctx.fillStyle = i + 1 > winCut ? p.err : p.ok;
+      roundRect(ctx, x, baseY - h, barW, h, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = p.muted;
+    ctx.font = p.f(11);
+    ctx.fillText(String(i + 1), x + 9, baseY + 16);
+  });
 }
 
 function roundRect(

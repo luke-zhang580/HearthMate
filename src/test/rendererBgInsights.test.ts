@@ -150,10 +150,16 @@ test('战棋统计卡：只有 Duo 局也出现，Duo 汇总四格 + 4 档名次
       [false, false, true, true],
       'Duo 以前二为胜',
     );
+    // IR2-E-23：单人 0 局时不再先摆一行 0 / — / — / — 的单人四格（Duo 也不混进来）
     assert.equal(
       doc.querySelectorAll('#matches-bg-overview > .metric.mini').length,
-      4,
-      '单人总览仍是四格，Duo 不混进来',
+      0,
+      '只打 Duo：单人总览不该再摆四格空值',
+    );
+    assert.ok(
+      (doc.getElementById('matches-bg-overview') as unknown as HTMLElement).classList.contains(
+        'hidden',
+      ),
     );
 
     const rating = doc.getElementById('matches-bg-rating') as unknown as HTMLElement;

@@ -205,6 +205,7 @@ type SearchHit = {
   name: string;
   cost: number;
   cardClass?: string;
+  rarity?: string;
 };
 type SearchReply = { cards: SearchHit[]; truncated: boolean };
 const hits = (cards: SearchHit[], truncated = false): SearchReply => ({ cards, truncated });
@@ -448,5 +449,56 @@ test('D2-21：组卡器首屏就渲染「0 / 30」计数，首次进入视口按
     const tile = sel.parentElement!.querySelector(':scope > .klass-tile');
     assert.ok(tile, '职业方块要和下拉放在同一个行内容器里');
     assert.ok(sel.parentElement!.classList.contains('builder-hero-pick'));
+  });
+});
+
+test('IR2-E-19：组卡器搜索结果与草稿行的法力宝石按稀有度上色（传说带星标的 r-legendary），不再全是灰色普通宝石', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({
+      i18n: I18N,
+      lang: 'zh-CN',
+      game: { myClass: '' },
+      hs: {},
+      settings: {},
+    }));
+    const builder = await importRenderer<BuilderModule>('appBuilder.js', { fresh: true });
+    builder.initAppBuilder({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        searchCards: () =>
+          Promise.resolve(
+            hits([
+              {
+                dbfId: 21,
+                cardId: 'EX1_021',
+                name: '传说甲',
+                cost: 5,
+                cardClass: 'NEUTRAL',
+                rarity: 'LEGENDARY',
+              },
+              { dbfId: 22, cardId: 'EX1_022', name: '普通乙', cost: 1, rarity: 'COMMON' },
+              { dbfId: 23, cardId: 'EX1_023', name: '无稀有度', cost: 2 },
+            ]),
+          ),
+        decodeDeck: () => Promise.resolve({ ok: false }),
+      },
+      scheduleRender: () => {},
+    });
+    builder.bindBuilderEvents();
+    (doc.getElementById('builder-search') as unknown as HTMLInputElement).value = '甲';
+    doc.getElementById('builder-type')!.dispatchEvent(new Event('change'));
+    await settle();
+
+    const gems = [...doc.querySelectorAll('#builder-results .card-row .gem')].map(
+      (g) => g.className,
+    );
+    assert.deepEqual(gems, ['gem r-legendary', 'gem r-common', 'gem'], '搜索结果宝石按稀有度上色');
+
+    // 加进草稿后，草稿行的宝石同样带稀有度
+    (doc.querySelector('#builder-results .card-row') as unknown as HTMLElement).click();
+    await settle();
+    const draftGem = doc.querySelector('#builder-list .card-row .gem');
+    assert.equal(draftGem?.className, 'gem r-legendary', '草稿行宝石按稀有度上色');
   });
 });

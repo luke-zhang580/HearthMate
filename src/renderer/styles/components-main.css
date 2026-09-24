@@ -1209,9 +1209,25 @@ tr.match-row:focus-visible > td:last-child {
   height: 16px;
   color: var(--st, transparent);
 }
-.setting-row.dep {
+/* 依赖行缩进 16px，表示「挂在上面那个总开关下」。两处例外（IR2-E-31）：
+   · 键值行 / 按钮行（浏览器源地址、复制 / 换新地址）不是 .setting-row，原先拿不到缩进，文字起点比同组
+     依赖行少 12px——补上同一缩进；
+   · 外观组里的「悬浮层不透明度 / 缩放 / 字号」依赖的是**悬浮层组**的总开关，缩进挂在「强调色」下
+     看起来像强调色的子项——专家模式下不缩进（压暗联动照旧）；普通模式它们被搬到平铺列表、紧跟
+     「显示悬浮层」，缩进语义成立，不受这条影响。 */
+.setting-row.dep,
+.kv.dep,
+.btn-row.dep {
   padding-left: 16px;
 }
+.settings-fold[data-group='appearance'] .setting-row.dep-overlay {
+  padding-left: 0;
+}
+/* 依赖未开启的行（IR2-E-04）：此前整行 opacity .45，行里的「启用前须知」说明（OBS 在哪开 WebSocket、
+   Twitch 令牌怎么取）跟着降到 1.87（浅）/ 2.0（深），行名 2.74——用户在打开总开关前读不清怎么配。
+   现在只有控件本身弱化（input / select / .btn / 开关 / 滑杆各自的 :disabled 规则，syncDepDisabled 置
+   disabled；WCAG 1.4.3 的「非活动组件」例外只覆盖控件）；行名、数值、键值行降到三级字（≥4.5，
+   高于压暗行 3:1 的下限，仍比正常行淡一档），说明段（.hnt 本就是三级字）不再额外压暗。 */
 .settings-fold:has(#set-obs-enabled:not(:checked)) .dep-obs,
 .settings-fold:has(#set-twitch:not(:checked)) .dep-twitch,
 .settings-fold:has(#set-http-overlay:not(:checked)) .dep-http,
@@ -1220,8 +1236,13 @@ tr.match-row:focus-visible > td:last-child {
 .settings-fold:has(#set-streamer-mode:not(:checked)) .dep-streamer,
 #tab-settings:has(#set-overlay:not(:checked)) .dep-overlay,   /* 跨三个折叠组 → 页级作用域（§5.7） */
 .dep.off {
-  opacity: 0.45;
   pointer-events: none;
+}
+.dep.off .lbl,
+.dep.off .val,
+.dep.off > .k,
+.dep.off > .v {
+  color: var(--hm-text-3);
 }
 .deeplink-hit {
   animation: hm-deeplink 1200ms ease-out;
@@ -1285,11 +1306,6 @@ tr.match-row:focus-visible > td:last-child {
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.35);
   cursor: pointer;
-}
-.color-dot.reset {
-  width: 8px;
-  height: 8px;
-  align-self: center;
 }
 #set-skin-json {
   font:

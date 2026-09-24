@@ -323,7 +323,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-skin-bg-blur',
     group: 'appearance',
     labelKey: 'skin.blur',
-    hintKey: 'skin.blurNote',
+    // 「模糊仅作用于底图」这行说明已删（IR2-E-20）：标签「模糊（仅底图）」原话复述
     rowClass: 'dep dep-skin-image',
     tag: 'div',
     newIn: '0.9.1',
@@ -616,7 +616,12 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     rowClass: 'dep dep-overlay',
     tag: 'label',
     control: { kind: 'switch' },
-    before: [{ kind: 'sectionTitle', labelKey: 'settings.modules.deckPanel' }],
+    // 「点击卡牌可查看大图与它生成的牌」原挂在模块组末尾，与哪一行都不挨着（IR2-E-20）：
+    // 挪到「卡组面板」小标题下，说的就是这块面板里的卡牌行
+    before: [
+      { kind: 'sectionTitle', labelKey: 'settings.modules.deckPanel' },
+      { kind: 'hint', labelKey: 'settings.hint3' },
+    ],
   },
   {
     key: 'showGrave',
@@ -677,6 +682,9 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     id: 'set-show-secrets',
     group: 'modules',
     labelKey: 'settings.showSecrets',
+    // 奥秘助手说明原挂在「计数器」组末尾，与这个开关不同组（IR2-E-20）
+    hintKey: 'settings.hint4',
+    hintClass: 'hint',
     rowClass: 'dep dep-overlay',
     tag: 'label',
     control: { kind: 'switch' },

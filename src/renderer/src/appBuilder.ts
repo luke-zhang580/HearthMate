@@ -7,6 +7,7 @@ import { mkCurveChart, mkIcon, mkKlassTile, reloadDeckLib } from './appDeckLib.j
 import { fillSelect, onAsync, preserveFocus } from './shared/dom.js';
 import { tEnum } from './shared/format.js';
 import { setTip } from './ui/tip.js';
+import { rarityClass } from './shared/cardRow.js';
 import { toast } from './ui/toast.js';
 import { picksToCurve } from '../../shared/curve.js';
 import {
@@ -82,6 +83,8 @@ function setBuilderMsg(
  * 组卡器行：.gem 费用 + .name 卡名子节点（悬停弹层卡图失败时回退读取，R-23）。
  * `suffixMuted`（IR-H2-01）：搜索结果行的职业后缀拆成独立的 `.t-3` 小字并加分隔，
  * 不再与卡名糊成一个文本节点、同色同底；草稿列表的「×N」份数后缀不受影响。
+ * `rarity`（IR2-E-19）：宝石按稀有度上色、传说右上角星标，与卡组页 / 悬浮层同类行一致——
+ * 「传说最多 1 张」的规则提示下，传说卡此前没有任何标识（全部灰色普通宝石）。
  */
 function builderRowBody(
   row: HTMLElement,
@@ -89,10 +92,11 @@ function builderRowBody(
   name: string,
   suffix = '',
   suffixMuted = false,
+  rarity?: string,
 ): void {
   row.replaceChildren();
   const gem = document.createElement('span');
-  gem.className = 'gem';
+  gem.className = `gem${rarityClass(rarity)}`;
   gem.textContent = String(cost);
   const nameEl = document.createElement('span');
   nameEl.className = 'name';
@@ -136,7 +140,7 @@ function fillBuilderList(host: HTMLElement): void {
     const row = document.createElement('div');
     row.className = 'card-row';
     row.dataset.cardId = c.cardId;
-    builderRowBody(row, c.cost, c.name, `×${c.count}`);
+    builderRowBody(row, c.cost, c.name, `×${c.count}`, false, c.rarity);
     const minus = document.createElement('button');
     minus.type = 'button';
     // 图标按钮，不用「−」字符当图标（§2.4 / 铁律 4）
@@ -406,7 +410,7 @@ async function runBuilderSearch(): Promise<void> {
     row.className = 'card-row hm-cardrow';
     row.dataset.cardId = c.cardId;
     const klass = c.cardClass ? tEnum('class', c.cardClass) : '';
-    builderRowBody(row, c.cost, c.name, klass, true);
+    builderRowBody(row, c.cost, c.name, klass, true, c.rarity);
     row.addEventListener('click', () => {
       // 总量与单卡份数上限（R-11）：满了给提示而不是静默不加
       const verdict = builderCanAdd(builderCards, dbfId, c.rarity);

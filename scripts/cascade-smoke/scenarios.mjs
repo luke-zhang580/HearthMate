@@ -207,8 +207,131 @@ function healthyState(base, state, lang, now) {
 }
 
 /**
+ * IR2（r7-uicss）：模式 / 结果列最容易折行的三类行混排——地下竞技场（「Underground Arena」）、
+ * 战棋（「Place #8」）、天梯，英文 1000×700 下量行高是否参差（IR2-E-24）。
+ */
+function buildMixedMatches(now) {
+  const records = [];
+  let ts = now - 1000 * 60 * 60 * 24 * 7;
+  for (let i = 0; i < 24; i += 1) {
+    ts += 1000 * 60 * (29 + (i % 9));
+    const kind = i % 3;
+    if (kind === 0) {
+      records.push({
+        ts,
+        sourceKey: `mix-bg-${i}`,
+        gameType: 'GT_BATTLEGROUNDS',
+        formatType: 'FT_WILD',
+        myName: 'Player',
+        oppName: '',
+        result: i % 2 ? 'WON' : 'LOST',
+        turns: 11,
+        durationSec: 1100,
+        bgPlace: (i % 8) + 1,
+        bgHeroCardId: `BG_SMOKE_HERO_${i}`,
+        bgHeroName: `Smoke Hero ${i}`,
+      });
+    } else {
+      records.push({
+        ts,
+        sourceKey: `mix-${kind === 1 ? 'ua' : 'rk'}-${i}`,
+        gameType: kind === 1 ? 'GT_UNDERGROUND_ARENA' : 'GT_RANKED',
+        formatType: 'FT_STANDARD',
+        myClass: CLASSES[i % CLASSES.length],
+        oppClass: CLASSES[(i + 4) % CLASSES.length],
+        myName: 'Player',
+        oppName: `Opp${i}`,
+        result: i % 2 ? 'WON' : 'LOST',
+        turns: 9,
+        durationSec: 480,
+        coinPlay: i % 2 ? 'coin' : 'noCoin',
+      });
+    }
+  }
+  return records;
+}
+
+/** IR2-E-32 / IR2-E-12：一轮已结束的 26 张选牌，含 1280 宽三列时会被截的英文长卡名 */
+const ARENA_PICK_NAMES = [
+  'Afflicted Devastator',
+  'Ominous Nightmares',
+  'Sir Finley, Sea Guide',
+  'Frostbitten Freebooter',
+  'Mistress of Mixtures',
+  'Flame Imp',
+  'Sunfury Protector',
+  'Reliquary of Souls',
+  'Cathedral of Atonement',
+  'Nightshade Tea',
+  'Brann Bronzebeard',
+  'Snowfury Giant',
+  'Ravenous Felhunter',
+  'Crystalsmith Kangor',
+  'Stormpike Quartermaster',
+  'Frost Nova',
+  'Arcane Intellect',
+  'Nerubian Egg',
+  'Tomb Warden',
+  'Loatheb',
+  'Devouring Ectoplasm',
+  'Demolisher',
+  'Infested Watcher',
+  'Plague Scientist',
+  'Earthen Ring Farseer',
+  'Dragonbane Shot',
+];
+
+function buildArenaRuns(now) {
+  return [
+    {
+      id: 'run-smoke-1',
+      startTs: now - 1000 * 60 * 60 * 26,
+      heroCardId: 'HERO_08',
+      heroName: 'Jaina Proudmoore',
+      picks: ARENA_PICK_NAMES.map((name, i) => ({
+        cardId: `SMOKE_PICK_${i}`,
+        name,
+        cost: (i % 9) + 1,
+        wr: 45 + (i % 13),
+        n: 900 + i * 17,
+        wrKind: 'deck',
+        rankScore: 48 + (i % 9),
+      })),
+      done: true,
+      mode: 'normal',
+      format: 'normal',
+      wins: 5,
+      losses: 3,
+      score: 55.2,
+    },
+  ];
+}
+
+/** IR2-E-43：卡组库长短名混排（含最小尺寸 820×600 中文下会把按钮挤到第二行的英文长名） */
+function buildDeckLib(now) {
+  const names = [
+    ['冰法 · 天梯上分', 'MAGE'],
+    ['Cannon Warrior (Legend #412 list, updated after patch 36.4)', 'WARRIOR'],
+    ['亡语牧', 'PRIEST'],
+    ['奥秘骑 — 狂野实验版（别删）', 'PALADIN'],
+    ['Rogue', 'ROGUE'],
+  ];
+  return names.map(([name, klass], i) => ({
+    id: `smoke-deck-${i}`,
+    name,
+    code: `AAECAf0EBsmoke${i}`,
+    klass,
+    tags: [],
+    notes: '',
+    createdAt: now - (40 - i * 5) * 86_400_000,
+    updatedAt: now - (10 - i) * 86_400_000,
+  }));
+}
+
+/**
  * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export
- *   | status-ok | status-err-many | arena-ladder
+ *   | status-ok | status-err-many | arena-ladder | settings-expert | matches-fail | matches-mixed
+ *   | arena-runs | decklib-long
  * @param {object} opts { repoRoot, lang }
  */
 export function scenario(name, opts) {
@@ -320,6 +443,44 @@ export function scenario(name, opts) {
         arenaRuns: [],
       };
     }
+    case 'settings-expert':
+      // IR2-E-04 / 05 / 07 / 31：专家模式设置页（夹具里 OBS / Twitch / 浏览器源 / 提示音都关着 → 依赖行压暗）
+      return {
+        label: 'main',
+        state: { ...state, settings: { ...state.settings, uiMode: 'expert' } },
+        matches: [],
+        archived: [],
+      };
+    case 'matches-fail':
+      // IR2-E-08：战绩首页拉取失败（本地战绩库读失败），且手上没有任何记录
+      return {
+        label: 'main',
+        state,
+        matches: [],
+        archived: [],
+        fail: { get_match_page: 'reject' },
+      };
+    case 'matches-mixed':
+      // IR2-E-24：地下竞技场 / 战棋 / 天梯混排
+      return { label: 'main', state, matches: buildMixedMatches(now), archived: [] };
+    case 'arena-runs':
+      // IR2-E-12 / IR2-E-32：竞技场页（专家模式才在侧栏）
+      return {
+        label: 'main',
+        state: { ...state, settings: { ...state.settings, uiMode: 'expert' } },
+        matches: [],
+        archived: [],
+        arenaRuns: buildArenaRuns(now),
+      };
+    case 'decklib-long':
+      // IR2-E-43：卡组库（专家模式才在侧栏）
+      return {
+        label: 'main',
+        state: { ...state, settings: { ...state.settings, uiMode: 'expert' } },
+        matches: [],
+        archived: [],
+        deckLib: buildDeckLib(now),
+      };
     default:
       throw new Error(`unknown scenario: ${name}`);
   }

@@ -218,12 +218,18 @@ function appendControl(meta: SettingRowMeta, ctl: SettingControl, host: HTMLElem
         b.setAttribute('aria-label', t(dot.ariaKey));
         dotHost.append(b);
       }
-      const reset = el('button', 'color-dot reset');
+      // 「恢复默认」是 24×24 的图标按钮（IR2-E-05）：此前是 8×8 无字圆点、底色就是出厂色本身——
+      // 背景色的复位点在深色卡面上 ≈1.1:1 几乎看不见，没有 tooltip；浅色基底下画成黑点，点下去却复位成
+      // 浅色预设底色（所见与所得相反）。现在只画复位图标，不再冒充色块；可见名与读屏名同一个键
+      const reset = el('button', 'btn ghost icon sm color-reset');
       reset.type = 'button';
       reset.id = ctl.resetId;
       reset.dataset.color = ctl.resetColor;
       reset.dataset.i18nAria = ctl.resetAriaKey;
+      reset.dataset.i18nTip = ctl.resetAriaKey;
       reset.setAttribute('aria-label', t(ctl.resetAriaKey));
+      reset.setAttribute('data-tip', t(ctl.resetAriaKey));
+      reset.append(svgIcon('i-reset'));
       dotHost.append(reset);
       if (dotHost !== host) host.append(dotHost);
       return;

@@ -422,9 +422,10 @@ export const DEFAULT_SKIN: SkinJson = {
   text: {
     primary: { dark: '#f2f2f4', light: '#1c1c1e' },
     // 浅色二 / 三级：.62 的三级字叠到卡片 / 侧栏 / 输入框上只有 4.41–4.47:1（D1-08），提到 .66；
-    // 二级同步提到 .74，保持「二级比三级深」的层级
+    // 二级同步提到 .74，保持「二级比三级深」的层级。深色三级 .5 → .55：卡片里再叠一层卡片
+    //（指标小卡、组卡器过滤区）只有 4.39:1（IR2-E-03），与 tokens.css A 段同值
     secondary: { dark: 'rgba(242,242,244,.64)', light: 'rgba(28,28,30,.74)' },
-    tertiary: { dark: 'rgba(242,242,244,.5)', light: 'rgba(28,28,30,.66)' },
+    tertiary: { dark: 'rgba(242,242,244,.55)', light: 'rgba(28,28,30,.66)' },
     onTile: '#ffffff',
     tileShadow: 'auto',
   },
@@ -1080,7 +1081,8 @@ function fillVariant(color: Rgb): Rgb {
 
 /**
  * tokens.css A / B 段里不经 JS 注入的两种薄叠加层：卡片（`--hm-surface-1`）与输入框凹底
- * （`--hm-surface-3`）。文字最常压在它们上面，AA 护栏按「底 + 这一层」核算。
+ * （`--hm-surface-3`）。文字最常压在它们上面，AA 护栏按「底 + 这一层」核算；第一项（卡片）
+ * 另按「卡片里再叠一层卡片」再算一次（IR2-E-03，见 skinToCssVars 的主窗护栏）。
  */
 const THIN_LAYERS: Record<SkinBase, Rgb[]> = {
   dark: [
@@ -1123,6 +1125,42 @@ function ensureContrast(
   }
   warnings?.push(issue('contrastFallback', { path }));
   return fallback;
+}
+
+/** 非文本（图标 / 细线 / 折线）的对比度门槛（WCAG 1.4.11） */
+const NON_TEXT_MIN_CONTRAST = 3;
+
+/**
+ * 主窗里 accent 当图标 / 细线用时压着的两种薄叠加层（tokens.css A / B 段静态值，不经 JS 注入）：
+ * 侧栏当前项（`--hm-surface-active`）与卡片（`--hm-surface-1`）。
+ */
+const ACCENT_FACE_LAYERS: Record<SkinBase, { active: Rgb; card: Rgb }> = {
+  dark: {
+    active: { r: 255, g: 255, b: 255, a: 0.12 },
+    card: { r: 255, g: 255, b: 255, a: 0.045 },
+  },
+  light: {
+    active: { r: 0, g: 0, b: 0, a: 0.09 },
+    card: { r: 0, g: 0, b: 0, a: 0.035 },
+  },
+};
+
+/**
+ * 图标 / 细线色在一组承载面上都 ≥3:1（IR2-E-06）：不够时同色相逐档（L ±.02）朝远离这组面的方向走，
+ * 按落盘后的十六进制判定（同 fillVariant）；走到明度边界仍不够就停在边界。承载面第一项定方向。
+ */
+function ensureNonTextOnFaces(value: string, faces: readonly Rgb[]): string {
+  const c = parseColor(value);
+  const first = faces[0];
+  if (!c || !first) return value;
+  const snap = (x: Rgb): Rgb => parseColor(rgbToHex(x)) ?? x;
+  const worst = (x: Rgb): number => Math.min(...faces.map((f) => contrast(x, f)));
+  let cur = snap({ ...c, a: 1 });
+  if (worst(cur) >= NON_TEXT_MIN_CONTRAST) return value;
+  const towardsLight = luminance(first) < 0.5;
+  for (let i = 0; i < 48 && worst(cur) < NON_TEXT_MIN_CONTRAST; i += 1)
+    cur = snap(adjustLightness(cur, towardsLight, 0.02));
+  return rgbToHex(cur);
 }
 
 /** 舞台格上会用到的语义状态（info 走 accent，舞台上没有） */
@@ -1384,7 +1422,12 @@ export function skinToCssVars(
   // （如偏亮的深绿 #1e2a1e）下 .5 的三级字只剩 4.16:1。悬浮层压在游戏画面上，另由 UI-07 定数。
   if (host === 'main') {
     const layers = [bgRgb, parseColor(out['--hm-base-sidebar']) ?? bgRgb];
-    for (const thin of THIN_LAYERS[light ? 'light' : 'dark']) layers.push(over(thin, bgRgb));
+    const thinLayers = THIN_LAYERS[light ? 'light' : 'dark'];
+    for (const thin of thinLayers) layers.push(over(thin, bgRgb));
+    // 卡片里再叠一层卡片（战绩 / 对局详情的指标小卡、组卡器过滤区、竞技场摘要块）：每叠一层
+    // --hm-surface-1 底色就抬一档，深色出厂三级字 .5 到这一层只剩 4.39:1（IR2-E-03）
+    const card = thinLayers[0];
+    if (card) layers.push(over(card, over(card, bgRgb)));
     for (const key of ['--hm-text-2', '--hm-text-3'] as const)
       out[key] = ensureAaAlpha(out[key]!, layers);
   }
@@ -1452,6 +1495,22 @@ export function skinToCssVars(
     warnings,
     fixed,
   );
+  // IR2-E-06：主窗里 accent 还当图标 / 细线用——侧栏当前项图标（侧栏 + --hm-surface-active）、logo（侧栏）、
+  // 卡片与卡片里的小卡上的 info 图标、段位 / MMR 折线。上面只对基底校了 3:1：普通模式「外观 · 浅色」
+  // （石板预设 + 浅色基底）与「跟随系统 + 系统浅色」沿用出厂 #3b8de0，对基底 3.10，侧栏当前项只有 2.34、
+  // 卡片 2.87。按这几层里最难的一层逐档调到 ≥3:1；深色出厂值与六个预校验色点在深色各层本就 ≥3.6，不动。
+  if (host === 'main') {
+    const sidebar = parseColor(out['--hm-base-sidebar']) ?? bgRgb;
+    const thin = ACCENT_FACE_LAYERS[surfBase];
+    const card = over(thin.card, bgRgb);
+    accent = ensureNonTextOnFaces(accent, [
+      bgRgb,
+      sidebar,
+      over(thin.active, sidebar),
+      card,
+      over(thin.card, card),
+    ]);
+  }
   const accentRgb2 = parseColor(accent) ?? { r: 59, g: 141, b: 224, a: 1 };
 
   out['--hm-accent'] = accent;

@@ -78,12 +78,10 @@
   --hm-track: rgba(255, 255, 255, 0.08); /* 进度 / 胜率条 / 柱图的空轨道 */
   --hm-text: #f2f2f4; /* 一级文字 16.3:1 */
   --hm-text-2: rgba(242, 242, 244, 0.64); /* 二级（实效 #a2a2a4，7.2:1） */
-  --hm-text-3: rgba(
-    242,
-    242,
-    244,
-    0.5
-  ); /* 三级（实效 #848486，4.9:1；11px 标注 / 版本号 / 指标标签 / 表头用它，须 ≥4.5:1） */
+  /* 三级：11px 标注 / 版本号 / 指标标签 / 表头用它，须 ≥4.5:1——而且要按「卡片里再叠一层卡片」算
+     （指标小卡、组卡器过滤区、竞技场摘要块：base + 两层 --hm-surface-1）。原 .5 在 base 上 4.85，
+     嵌套卡面只剩 4.39（IR2-E-03）；.55：base 5.62 · 卡片 5.35 · 嵌套卡面 4.99 · 卡片 + 悬停 4.67 */
+  --hm-text-3: rgba(242, 242, 244, 0.55);
   --hm-text-on-accent: #ffffff;
   --hm-text-on-tile: #ffffff;
   --hm-text-shadow:
@@ -201,11 +199,14 @@
   --klass-soft: color-mix(in srgb, var(--klass) var(--klass-soft-pct), transparent);
   --klass-line: color-mix(in srgb, var(--klass) 55%, transparent);
 
-  /* ---- §3.2 稀有度宝石（上 → 下） ---- */
-  --hm-gem-common: linear-gradient(180deg, #8a9099, #5d636c);
-  --hm-gem-rare: linear-gradient(180deg, #4a8ee8, #2b64c4);
-  --hm-gem-epic: linear-gradient(180deg, #9a5bc9, #6b3a94);
-  --hm-gem-legendary: linear-gradient(180deg, #e0a13a, #a86e14);
+  /* ---- §3.2 稀有度宝石（上 → 下） ----
+     宝石上压 13px 粗体白字（费用），两端色标对白字都要 ≥4.5:1（IR2-E-10，按不计投影 / 描边的严格口径）。
+     修前上段白字：普通 3.22 / 稀有 3.32 / 史诗 4.45 / 传说 2.25（像素实测中段 3.82 / 3.69 / — / 2.58）；
+     现上段 4.71 / 4.87 / 4.73 / 4.72，下段 7.50 / 6.66 / 7.90 / 8.22。同色相压暗，稀有度仍一眼可分 */
+  --hm-gem-common: linear-gradient(180deg, #6e747d, #50555d);
+  --hm-gem-rare: linear-gradient(180deg, #2d6fd2, #2459b3);
+  --hm-gem-epic: linear-gradient(180deg, #9557c4, #6b3a94);
+  --hm-gem-legendary: linear-gradient(180deg, #9e6816, #6f4608);
   --hm-gem-unknown: linear-gradient(180deg, #48484a, #3a3a3c);
   --hm-gem-star: #f0c348; /* 传说宝石右上 6px i-star-f */
 

@@ -227,11 +227,13 @@ test('IR2-A-01：摘要未到时战棋统计不按已加载记录现算——指
       (el) => el.textContent,
     );
     assert.deepEqual(values, ['3', '2.7', '33%', '33%']);
+    // IR2-E-23：无单人局时单人总览整块收起，不再摆 0 / — / — / —
     assert.equal(
       doc.querySelectorAll('#matches-bg-overview > .metric.mini').length,
-      4,
-      '单人总览照旧四格（无单人局写「—」）',
+      0,
+      '只打 Duo：单人总览不该再摆四格空值',
     );
+    assert.equal(hidden(doc, 'matches-bg-overview'), true);
   });
 });
 

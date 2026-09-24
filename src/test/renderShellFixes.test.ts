@@ -324,12 +324,13 @@ test('P2-27：名次分布柱按像素算高，柱高与局数成正比而不是
   assert.equal(bgPlaceBarHeightPx(5, 5), TRACK);
   assert.equal(bgPlaceBarHeightPx(1, 2, 100), 50, '轨道可注入');
 
+  // 名次墙只剩 bgInsights.buildPlaceWall 一份（IR2-E-17：战棋统计卡原先在 charts.ts 内联再写一遍）
+  const wall = readSrc('src/renderer/src/appMatches/bgInsights.ts');
+  assert.match(wall, /bar\.style\.height = `\$\{bgPlaceBarHeightPx\(count, max\)\}px`/);
+  assert.doesNotMatch(wall, /bar\.style\.height = `\$\{Math\.round\(\(count \/ max\) \* 100\)\}%`/);
   const charts = readSrc('src/renderer/src/appMatches/charts.ts');
-  assert.match(charts, /bar\.style\.height = `\$\{bgPlaceBarHeightPx\(count, max\)\}px`/);
-  assert.doesNotMatch(
-    charts,
-    /bar\.style\.height = `\$\{Math\.round\(\(count \/ max\) \* 100\)\}%`/,
-  );
+  assert.match(charts, /buildPlaceWall\(wallCounts, 4\)/);
+  assert.doesNotMatch(charts, /className = 'bg-place-wall'/);
   const css = readSrc('src/renderer/styles/main.css');
   // 轨道 40 + 2 间距 + 一行 11px 标签，墙高必须容得下满格柱
   assert.match(css, /\.bg-place-wall \{[^}]*height: 60px;/);

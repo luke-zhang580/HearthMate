@@ -744,13 +744,14 @@ select:focus {
 /* 段位折线（UI-13）：svg 按 preserveAspectRatio="none" 铺满卡宽，线宽用 non-scaling-stroke
    保持 2px；末点圆与段位标注会被非等比缩放拉成椭圆 / 扁字，改成 HTML 按百分比定位。
    polyline / .area 两条规则 f6b9e23 误当重复删掉过（折线变成默认黑色填充），这里补回。 */
+/* 64px：顶部 14/48 是末点标注带（sparkline.ts LABEL_BAND，IR2-E-13），折线区仍约 40px 高 */
 .rank-spark-wrap {
   position: relative;
-  height: 56px;
+  height: 64px;
 }
 .rank-spark {
   width: 100%;
-  height: 56px;
+  height: 64px;
   display: block;
 }
 .rank-spark-wrap > .rank-spark {
@@ -783,6 +784,9 @@ select:focus {
   position: absolute;
   transform: translate(-100%, -100%);
   font: 400 11px/1 var(--hm-font);
+  /* 11px 文字按正文 4.5:1 算：原先继承 .rank-chart 的 --hm-accent（图标 / 线色口径只保 3:1），
+     石板 + 浅色基底下只有 2.87（IR2-E-06）；折线与末点圆仍走 --hm-accent */
+  color: var(--hm-accent-text);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -846,7 +850,11 @@ td.loss {
   font-weight: 700;
 }
 
+/* 模式（2）与结果（5）列也不折行：出厂 1000×700 英文下「Place #8」「Underground Arena」折成两行，
+   战棋 / 地下竞技场行 48px、其余 36px，行高参差（IR2-E-24）。两列都是短词组，整表仍放得下 */
 #matches-table td:nth-child(1),
+#matches-table td:nth-child(2),
+#matches-table td:nth-child(5),
 #matches-table td:nth-child(6),
 #matches-table td:nth-child(7) {
   white-space: nowrap;
@@ -1195,7 +1203,10 @@ tr.match-detail-row td {
 
 .decklib-head {
   display: flex;
-  flex-wrap: wrap;
+  /* 单行（D2-30 #2 规范 56px）：此前 flex-wrap:wrap，长名卡组在最小尺寸 820×600 中文下把「使用 / ⋯」
+     折到第二行最左侧，与其余各行右对齐的按钮列错开（IR2-E-43）。不再换行，只让卡名收缩出省略号
+     （全名与标签 / 备注在卡名 tip 里），职业 / 战绩 / 动作按内容宽不收缩、由战绩的 margin-left:auto 推到行尾 */
+  flex-wrap: nowrap;
   /* D2-30 #2：单行收进「使用」+「更多」按钮之后改用 center——baseline 只适合纯文字对齐，
      按钮没有像样的文字基线，center 让名称 / 职业点 / 战绩胶囊 / 按钮在 56px 行内齐平。 */
   align-items: center;
@@ -1203,6 +1214,7 @@ tr.match-detail-row td {
 }
 
 .decklib-name {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1211,11 +1223,13 @@ tr.match-detail-row td {
 }
 
 .decklib-klass {
+  flex: none;
   color: var(--hm-text-2);
   font: 400 12px/16px var(--hm-font);
 }
 
 .decklib-record {
+  flex: none;
   margin-left: auto;
   /* 「50%●」与「○样本 24」两个形状字形此前紧贴重叠（D2-13） */
   display: inline-flex;
@@ -1234,6 +1248,7 @@ tr.match-detail-row td {
 /* D2-30 #2：标签 / 备注不再单独占行——appDeckLib 把它们折进 .decklib-name 的 tip
    （原 .decklib-tags / .decklib-tag / .decklib-notes 三条已随之删除，改动见提交说明）。 */
 .decklib-actions {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1423,9 +1438,12 @@ tr.match-detail-row td {
   bottom: 14px;
 }
 
+/* 表头（#counter-modes）与五个 tone 小节的行（.counter-tone-rows）分属不同的 grid 容器，
+   `auto` 列不共享轨道宽：表头两列按「我 / 对手」字宽排在最右，行里两列按 88px 下拉排——「我 / 对手」
+   两个字都落在右列上方，左列没有表头（IR2-E-07）。两处都定成与下拉同宽的 88px，表头文字在列内居中 */
 .counter-modes {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) 88px 88px;
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 10px;
@@ -1433,9 +1451,14 @@ tr.match-detail-row td {
 }
 
 .counter-modes .cm-head,
-.counter-modes .cm-label {
+.counter-modes .cm-label,
+.counter-modes > span {
   color: var(--hm-text-2);
   font: 400 13px/18px var(--hm-font);
+}
+
+.counter-modes > span:not(.cm-head) {
+  text-align: center;
 }
 
 .counter-modes .cm-row {
@@ -2119,10 +2142,32 @@ tr.match-detail-row td {
   background: var(--hm-surface-hover);
 }
 
+/* 选牌格：一行里还要放宝石 28 + 评分 + 胜率胶囊 ≈56 + 间距，列最窄 200px 时卡名只剩约 80px——
+   1280 宽英文排成三列，26 张里 11 张被截（「Afflicted Devast…」，IR2-E-32）。列下限提到 240；
+   内容区 ≤1099 那档（出厂 1000 宽、两列 8/4 布局下主栏约 450px）固定两列（约 221px，实测卡名完整），
+   否则 240 的下限会把出厂尺寸挤成单列、列表高度翻倍。 */
 .arena-picks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 4px 8px;
+}
+
+@container (max-width: 1099px) {
+  .arena-picks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 竞技场两栏（8/4）的栅格子项默认 min-width:auto：右栏里任何一行的 min-content 比列宽一宽，整列就被
+   撑出栅格、贴到视口右缘（出厂 1000×700 英文右栏溢出 24px，1.5× 文案下被视口裁掉，IR2-E-12）。
+   两栏都按列宽收，右栏内部的单列栅格也改成 minmax(0, 1fr)，卡片跟着列宽走 */
+#arena-main,
+#arena-side {
+  min-width: 0;
+}
+
+#arena-side {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* prefers-reduced-motion 的全 0ms 兜底在 tokens.css H 段，这里不重复。 */
@@ -2155,6 +2200,19 @@ tr.match-detail-row td {
   min-width: 0;
   font: 400 12px/1.4 var(--hm-font);
   color: var(--hm-text-2);
+}
+
+/* 战绩页页顶的读取失败横幅（IR2-E-08）：.banner 本是窗顶通栏，这里落在页栅格里，补一圈边与圆角 */
+#matches-load-error {
+  border: 1px solid var(--st-line);
+  border-radius: var(--hm-radius-md);
+}
+
+/* 筛选栏末尾的两颗按钮编成一组，放不下时整组换行（IR2-E-24） */
+.fb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 战绩筛选栏的「小标题 + 控件」一格（.filter-bar 里横排，窄屏跟着换行） */
@@ -2254,10 +2312,11 @@ tr.match-detail-row td {
   background-repeat: no-repeat;
 }
 
-/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格（行由 settingsCounters.ts 分进来） */
+/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格（行由 settingsCounters.ts 分进来）；
+   两个下拉列必须与表头同为定宽 88px，写 auto 就各算各的（IR2-E-07） */
 .counter-tone-rows {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) 88px 88px;
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 8px;

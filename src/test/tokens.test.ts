@@ -464,6 +464,73 @@ test('UI-09：四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（
   }
 });
 
+test('IR2-E-10：四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边）', () => {
+  const dark = ruleBody(read(TOKENS), ':root {', 'A 段');
+  const gem = ruleBody(read(TOKENS), '.gem {', '.gem');
+  // 宝石数字恒白：主窗 / 悬浮层 / 弹层都是这一条（浅色基底也不换字色）
+  assert.match(gem, /(?:^|[\s;])color:\s*#fff;/, '.gem 的数字色不再是白色，本用例的前提变了');
+  const rows: string[] = [];
+  for (const rarity of ['common', 'rare', 'epic', 'legendary']) {
+    const m = new RegExp(
+      `--hm-gem-${rarity}:\\s*linear-gradient\\(180deg,\\s*(#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`,
+      'i',
+    ).exec(dark);
+    assert.ok(m, `A 段缺 --hm-gem-${rarity} 两色标渐变`);
+    for (const stop of [m[1]!, m[2]!]) {
+      const r = wcag('#ffffff', stop);
+      if (r < 4.5) rows.push(`--hm-gem-${rarity} 色标 ${stop}: 白字 ${r.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(rows, [], `宝石白字不达 AA：\n${rows.join('\n')}`);
+  // 反证：修前的上段色标确实不达标（传说 #e0a13a 2.25、普通 #8a9099 3.22、稀有 #4a8ee8 3.32）
+  for (const old of ['#e0a13a', '#8a9099', '#4a8ee8'])
+    assert.ok(wcag('#ffffff', old) < 4.5, `${old} 压白字本应 <4.5`);
+});
+
+test('IR2-E-04：依赖未开启的设置行不再整行 opacity，行名 / 数值 / 键值降到三级字（≥4.5，高于压暗行 3:1 下限），说明段不再额外压暗', () => {
+  const COMP = 'src/renderer/styles/components-main.css';
+  const comp = read(COMP);
+  const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '');
+  // 压暗规则：选择器组以 `.dep.off {` 收尾（前面是 :has() 的无 JS 兜底）
+  const at = comp.indexOf('\n.dep.off {');
+  assert.ok(at > 0, `${COMP} 缺 .dep.off 规则`);
+  const body = strip(comp.slice(at, comp.indexOf('}', at)));
+  assert.match(body, /pointer-events:\s*none/, '依赖行仍要挡住指针');
+  assert.doesNotMatch(
+    body,
+    /opacity/,
+    '整行 opacity 回来了：说明段又会降到 1.87 / 2.0（IR2-E-04）',
+  );
+  // 行内文字降一档：行名 / 滑杆数值 / 键值行（浏览器源地址）
+  const dim = ruleBody(comp, '.dep.off .lbl,', '压暗行文字');
+  assert.match(dim, /color:\s*var\(--hm-text-3\)/);
+  const sel = comp.slice(
+    comp.indexOf('.dep.off .lbl,'),
+    comp.indexOf('{', comp.indexOf('.dep.off .lbl,')),
+  );
+  for (const part of ['.dep.off .lbl', '.dep.off .val', '.dep.off > .k', '.dep.off > .v'])
+    assert.ok(sel.includes(part), `压暗行文字规则缺 ${part}`);
+  // 说明段本就是三级字，不得在压暗行里再被 opacity / 更淡的颜色压一次
+  assert.match(ruleBody(comp, '.setting-row .hnt {', '.hnt'), /color:\s*var\(--hm-text-3\)/);
+  assert.doesNotMatch(strip(comp), /\.dep\.off[^{]*\.hnt[^{]*\{/, '压暗行不该再单独改 .hnt');
+
+  // 数值：三级字在卡片上两主题 ≥4.5（设置页整页在 .card 里）；修前整行 .45 的说明段确实 <3
+  const tokens = read(TOKENS);
+  const dark = ruleBody(tokens, ':root {', 'A 段');
+  const light = ruleBody(tokens, "html[data-base='light'] {", 'B 段');
+  for (const [label, map] of [
+    ['深', tokenTable(dark)],
+    ['浅', tokenTable(dark, light)],
+  ] as const) {
+    const card = [resolveToken(map, '--hm-base'), resolveToken(map, '--hm-surface-1')];
+    const t3 = resolveToken(map, '--hm-text-3');
+    const r = layered(t3, card);
+    assert.ok(r >= 4.5, `${label} 压暗行三级字在卡片上 ${r.toFixed(2)} < 4.5`);
+    const old = layered([t3[0], t3[1], t3[2], t3[3] * 0.45], card);
+    assert.ok(old < 3, `${label} 修前整行 .45 的说明段本应 <3（实测 ${old.toFixed(2)}）`);
+  }
+});
+
 /* ───────── IR-E2-05-r1：非文本 UI 元素（WCAG 1.4.11 ≥3:1；实底圆点上的白字按文字 ≥4.5:1） ───────── */
 
 /**
@@ -702,9 +769,24 @@ test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、
           rows.push(`${label} --hm-${st}-text on ${st}-soft（${bgName}）: ${r.toFixed(2)}`);
       }
     }
+    // IR2-E-03：卡片里再叠一层卡片（战绩 / 对局详情的指标小卡、组卡器过滤区、竞技场摘要块）——
+    // 每叠一层 --hm-surface-1 底色抬一档，上面的矩阵只算到一层；三档文字在这一层也要 ≥4.5
+    const nested: Rgba[] = [base, tok('--hm-surface-1'), tok('--hm-surface-1')];
+    for (const fg of ['--hm-text', '--hm-text-2', '--hm-text-3']) {
+      const r = layered(tok(fg), nested);
+      checked += 1;
+      if (r < 4.5) rows.push(`${label} ${fg} on 嵌套卡面: ${r.toFixed(2)}`);
+    }
   }
-  assert.ok(checked >= 80, `只核算了 ${checked} 对，扫描不作数`);
+  assert.ok(checked >= 86, `只核算了 ${checked} 对，扫描不作数`);
   assert.deepEqual(rows, [], `不达 AA：\n${rows.join('\n')}`);
+  // 反证：修前深色三级字 rgba(242,242,244,.5) 在嵌套卡面上确实不达标（回退令牌这里就会变红）
+  const dark0 = tokenTable(dark);
+  const card0 = resolveToken(dark0, '--hm-surface-1');
+  assert.ok(
+    layered([242, 242, 244, 0.5], [resolveToken(dark0, '--hm-base'), card0, card0]) < 4.5,
+    '深色 .5 三级字在嵌套卡面上本应 <4.5（IR2-E-03 实测 4.42）',
+  );
 });
 
 /* ───────── IR-E2-05：胜率 / 胜负原色作字，D1-08 矩阵没覆盖的表面（悬停行 / 展开行） ───────── */

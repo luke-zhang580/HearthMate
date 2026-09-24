@@ -8,6 +8,9 @@
  *   H-01 模态框居中 / H-02 结论条不溢出 / E2-03 表头 sticky /
  *   E2-02 条形数值列右对齐 / E2-04 页头无横向溢出 /
  *   IR2-E-01 结论条文案可见（按钮行先折、文案最多两行）/ IR2-E-02 竞技场职业梯队职业名不截断
+ * 以及 IR2 第五波（r7-uicss）的 8 项：计数器表头对列（IR2-E-07）、压暗行透明度链（E-04）、依赖行缩进（E-31）、
+ * 取色复位按钮尺寸（E-05）、战绩首拉失败横幅在首屏（E-08）、战绩表行高一致（E-24）、卡组库按钮列右对齐（E-43）、
+ * 竞技场右栏不溢出 / 选牌卡名不截（E-12 / E-32）。
  *
  * 用户硬性要求「实现代理不跑测试/编译」，所以这份套件只由 CI 的可选作业
  * （`.github/workflows/cascade-smoke.yml`）或人工本机执行，不在本仓库任何 `npm test` /
@@ -570,6 +573,386 @@ const checks = [
           return { pass, detail: r, expect: 'contentScroll<=contentClient（#content 无横向溢出）' };
         },
       );
+    },
+  },
+  /* ───────── IR2（r7-uicss，第五波）：主窗布局 / 对比度的真层叠复核 ───────── */
+  {
+    id: 'IR2-E-07',
+    title: '计数器表头「我 / 对手」各落在对应下拉列正上方（专家模式设置页，1000×700 zh / en）',
+    async run(browser, origin) {
+      const detail = [];
+      for (const lang of ['zh-CN', 'en-US']) {
+        const r = await withPage(
+          browser,
+          origin,
+          'settings-expert',
+          { viewport: { width: 1000, height: 700 }, lang },
+          async (page) => {
+            await gotoTab(page, 'settings');
+            await page.evaluate(() => {
+              const fold = document.querySelector('details.fold[data-tone="turn"]');
+              if (fold) fold.open = true;
+              document.getElementById('counter-modes')?.scrollIntoView({ block: 'start' });
+            });
+            await settle(page, 300);
+            return page.evaluate(() => {
+              const head = document.getElementById('counter-modes');
+              const spans = head ? [...head.children].filter((c) => c.tagName === 'SPAN') : [];
+              const textCenter = (el) => {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const b = range.getBoundingClientRect();
+                return b.left + b.width / 2;
+              };
+              const row = [...document.querySelectorAll('.counter-tone-rows .cm-row')].find(
+                (r) => r.getBoundingClientRect().height > 0,
+              );
+              const sels = row ? [...row.querySelectorAll('select')] : [];
+              if (spans.length < 3 || sels.length < 2) return { missing: true };
+              const box = (el) => {
+                const b = el.getBoundingClientRect();
+                return [b.left, b.right];
+              };
+              return {
+                mine: textCenter(spans[1]),
+                opp: textCenter(spans[2]),
+                mineSel: box(sels[0]),
+                oppSel: box(sels[1]),
+              };
+            });
+          },
+        );
+        const inside = (x, [a, b]) => x >= a && x <= b;
+        const pass = !r.missing && inside(r.mine, r.mineSel) && inside(r.opp, r.oppSel);
+        detail.push({ lang, pass, ...r });
+      }
+      return {
+        pass: detail.every((d) => d.pass),
+        detail,
+        expect: '表头「我」文字中心落在首行第一个下拉 [left,right] 内，「对手」落在第二个下拉内',
+      };
+    },
+  },
+  {
+    id: 'IR2-E-04',
+    title:
+      '设置页依赖未开启的行：说明段 / 行名的透明度链为 1（不再整行 .45），行名与说明同为三级字色',
+    async run(browser, origin) {
+      return withPage(
+        browser,
+        origin,
+        'settings-expert',
+        { viewport: { width: 1280, height: 800 }, lang: 'zh-CN' },
+        async (page) => {
+          await gotoTab(page, 'settings');
+          await settle(page, 300);
+          const r = await page.evaluate(() => {
+            const chain = (el) => {
+              let o = 1;
+              for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement)
+                o *= Number(getComputedStyle(cur).opacity);
+              return Math.round(o * 1000) / 1000;
+            };
+            const rows = [...document.querySelectorAll('.dep.off')].filter(
+              (r) => r.getBoundingClientRect().height > 0,
+            );
+            const normalHint = document.querySelector('.setting-row:not(.dep) .hnt');
+            const text3 = normalHint ? getComputedStyle(normalHint).color : null;
+            return {
+              rows: rows.length,
+              text3,
+              items: rows.slice(0, 12).map((row) => {
+                const lbl = row.querySelector('.lbl, .k');
+                const hnt = row.querySelector('.hnt');
+                return {
+                  row: row.className,
+                  lblOpacity: lbl ? chain(lbl) : null,
+                  hntOpacity: hnt ? chain(hnt) : null,
+                  lblColor: lbl ? getComputedStyle(lbl).color : null,
+                };
+              }),
+            };
+          });
+          const pass =
+            r.rows > 0 &&
+            r.items.every(
+              (it) =>
+                (it.lblOpacity === null || it.lblOpacity === 1) &&
+                (it.hntOpacity === null || it.hntOpacity === 1) &&
+                (it.lblColor === null || it.lblColor === r.text3),
+            );
+          return {
+            pass,
+            detail: r,
+            expect:
+              '.dep.off 行里 .lbl / .hnt 的祖先 opacity 连乘 = 1；行名颜色 = 普通行说明段颜色（--hm-text-3）',
+          };
+        },
+      );
+    },
+  },
+  {
+    id: 'IR2-E-31',
+    title:
+      '依赖行缩进：外观组「悬浮层不透明度」与「强调色」行名同一起点；浏览器源地址键值行与同组依赖行同一起点',
+    async run(browser, origin) {
+      return withPage(
+        browser,
+        origin,
+        'settings-expert',
+        { viewport: { width: 1280, height: 800 }, lang: 'en-US' },
+        async (page) => {
+          await gotoTab(page, 'settings');
+          await settle(page, 300);
+          const r = await page.evaluate(() => {
+            const lblLeft = (id) =>
+              document
+                .getElementById(id)
+                ?.closest('.setting-row')
+                ?.querySelector('.lbl')
+                ?.getBoundingClientRect().left ?? null;
+            const kv = document.querySelector('.kv.dep.dep-http .k');
+            return {
+              opacity: lblLeft('set-opacity'),
+              accent: lblLeft('set-skin-accent'),
+              kv: kv ? kv.getBoundingClientRect().left : null,
+              port: lblLeft('set-http-overlay-port'),
+            };
+          });
+          const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 1;
+          return {
+            pass: near(r.opacity, r.accent) && near(r.kv, r.port),
+            detail: r,
+            expect:
+              '|不透明度.lbl.left − 强调色.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1',
+          };
+        },
+      );
+    },
+  },
+  {
+    id: 'IR2-E-05',
+    title: '取色行「恢复默认」是 ≥24×24 的图标按钮且带 tooltip（强调色 / 背景色两枚）',
+    async run(browser, origin) {
+      return withPage(
+        browser,
+        origin,
+        'settings-expert',
+        { viewport: { width: 1000, height: 700 }, lang: 'zh-CN' },
+        async (page) => {
+          await gotoTab(page, 'settings');
+          await settle(page, 300);
+          const r = await page.evaluate(() =>
+            ['btn-skin-accent-reset', 'btn-skin-bg-color-reset'].map((id) => {
+              const el = document.getElementById(id);
+              const b = el ? el.getBoundingClientRect() : null;
+              return {
+                id,
+                w: b ? b.width : 0,
+                h: b ? b.height : 0,
+                tip: el ? el.getAttribute('data-tip') : null,
+                icon: !!el?.querySelector('svg use'),
+              };
+            }),
+          );
+          return {
+            pass: r.every((x) => x.w >= 24 && x.h >= 24 && !!x.tip && x.icon),
+            detail: r,
+            expect: '两枚复位控件 ≥24×24、有复位图标、data-tip 非空（修前 8×8 无字圆点）',
+          };
+        },
+      );
+    },
+  },
+  {
+    id: 'IR2-E-08',
+    title: '战绩首页拉取失败：页顶错误横幅与「重试」在出厂 1000×700 首屏内，四格「—」指标收起',
+    async run(browser, origin) {
+      const detail = [];
+      for (const lang of ['zh-CN', 'en-US']) {
+        const r = await withPage(
+          browser,
+          origin,
+          'matches-fail',
+          { viewport: { width: 1000, height: 700 }, lang },
+          async (page) => {
+            await gotoTab(page, 'matches');
+            await settle(page, 600);
+            return page.evaluate(() => {
+              const banner = document.getElementById('matches-load-error');
+              const retry = document.getElementById('btn-matches-load-retry');
+              const metrics = document.getElementById('matches-metrics');
+              const vis = (el) => !!el && getComputedStyle(el).display !== 'none';
+              return {
+                bannerVisible: vis(banner),
+                bannerBottom: banner ? banner.getBoundingClientRect().bottom : null,
+                retryBottom: retry ? retry.getBoundingClientRect().bottom : null,
+                metricsVisible: vis(metrics),
+                innerHeight: window.innerHeight,
+              };
+            });
+          },
+        );
+        const pass =
+          r.bannerVisible &&
+          r.bannerBottom !== null &&
+          r.bannerBottom <= r.innerHeight &&
+          r.retryBottom !== null &&
+          r.retryBottom <= r.innerHeight &&
+          !r.metricsVisible;
+        detail.push({ lang, pass, ...r });
+      }
+      return {
+        pass: detail.every((d) => d.pass),
+        detail,
+        expect:
+          '横幅可见且 bottom<=innerHeight、「重试」bottom<=innerHeight、#matches-metrics 不显示',
+      };
+    },
+  },
+  {
+    id: 'IR2-E-24',
+    title:
+      '战绩表（地下竞技场 / 战棋 / 天梯混排，1000×700 英文）行高一致、无横向溢出；筛选条两颗按钮同一行',
+    async run(browser, origin) {
+      return withPage(
+        browser,
+        origin,
+        'matches-mixed',
+        { viewport: { width: 1000, height: 700 }, lang: 'en-US' },
+        async (page) => {
+          await gotoTab(page, 'matches');
+          await page.waitForFunction(
+            () => !!document.querySelector('#matches-body tr.match-row'),
+            null,
+            {
+              timeout: 10_000,
+            },
+          );
+          await settle(page, 300);
+          const r = await page.evaluate(() => {
+            const rows = [...document.querySelectorAll('#matches-body tr.match-row')].slice(0, 24);
+            const hs = rows.map((tr) => Math.round(tr.getBoundingClientRect().height));
+            const content = document.getElementById('content');
+            const more = document.getElementById('btn-filter-more').getBoundingClientRect();
+            const clear = document.getElementById('btn-filter-clear').getBoundingClientRect();
+            return {
+              rows: rows.length,
+              minH: Math.min(...hs),
+              maxH: Math.max(...hs),
+              contentScroll: content.scrollWidth,
+              contentClient: content.clientWidth,
+              moreTop: more.top,
+              clearTop: clear.top,
+            };
+          });
+          const pass =
+            r.rows > 0 &&
+            r.maxH - r.minH <= 1 &&
+            r.contentScroll <= r.contentClient + 1 &&
+            Math.abs(r.moreTop - r.clearTop) <= 2;
+          return {
+            pass,
+            detail: r,
+            expect:
+              '行高 max−min ≤1（修前战棋 / 地下竞技场行 48、其余 36）；#content 无横向溢出；两颗按钮 top 相差 ≤2',
+          };
+        },
+      );
+    },
+  },
+  {
+    id: 'IR2-E-43',
+    title:
+      '卡组库（最小尺寸 820×600 中文）每行「使用 / ⋯」贴行右缘，长名卡组不再把按钮挤到第二行最左',
+    async run(browser, origin) {
+      return withPage(
+        browser,
+        origin,
+        'decklib-long',
+        { viewport: { width: 820, height: 600 }, lang: 'zh-CN' },
+        async (page) => {
+          await gotoTab(page, 'decklib');
+          await page.waitForFunction(
+            () => document.querySelectorAll('.decklib-head').length >= 5,
+            null,
+            {
+              timeout: 10_000,
+            },
+          );
+          await settle(page, 300);
+          const r = await page.evaluate(() =>
+            [...document.querySelectorAll('.decklib-head')].map((head) => {
+              const h = head.getBoundingClientRect();
+              const a = head.querySelector('.decklib-actions').getBoundingClientRect();
+              const n = head.querySelector('.decklib-name').getBoundingClientRect();
+              return {
+                gap: Math.round(h.right - a.right),
+                sameLine: Math.abs(a.top - n.top) < n.height,
+              };
+            }),
+          );
+          return {
+            pass: r.length >= 5 && r.every((x) => x.gap <= 12 && x.sameLine),
+            detail: r,
+            expect: '每行 .decklib-actions 右缘与行右缘差 ≤12px，且与卡名同一行',
+          };
+        },
+      );
+    },
+  },
+  {
+    id: 'IR2-E-12/32',
+    title: '竞技场：1000×700 英文右栏不溢出栅格 / 视口；1280×800 英文选牌卡名截断 ≤5%',
+    async run(browser, origin) {
+      const detail = [];
+      for (const vp of [
+        { width: 1000, height: 700 },
+        { width: 1280, height: 800 },
+      ]) {
+        const r = await withPage(
+          browser,
+          origin,
+          'arena-runs',
+          { viewport: vp, lang: 'en-US' },
+          async (page) => {
+            await gotoTab(page, 'arena');
+            await page.waitForFunction(
+              () => document.querySelectorAll('.arena-picks .name').length >= 20,
+              null,
+              {
+                timeout: 10_000,
+              },
+            );
+            await settle(page, 300);
+            return page.evaluate(() => {
+              const tab = document.getElementById('tab-arena').getBoundingClientRect();
+              const side = document.getElementById('arena-side').getBoundingClientRect();
+              const names = [...document.querySelectorAll('.arena-picks .name')];
+              const cut = names.filter((n) => n.scrollWidth > n.clientWidth + 1).length;
+              return {
+                tabRight: tab.right,
+                sideRight: side.right,
+                pageScroll: document.documentElement.scrollWidth,
+                innerWidth: window.innerWidth,
+                names: names.length,
+                cut,
+              };
+            });
+          },
+        );
+        const pass =
+          r.sideRight <= r.tabRight - 27 &&
+          r.pageScroll <= r.innerWidth &&
+          (vp.width < 1280 || r.cut <= Math.floor(r.names * 0.05));
+        detail.push({ viewport: `${vp.width}x${vp.height}`, pass, ...r });
+      }
+      return {
+        pass: detail.every((d) => d.pass),
+        detail,
+        expect:
+          '右栏右缘 ≤ 页栅格内缘（tab.right − 28 + 1）且页面无横向滚动；1280 宽截断的卡名 ≤5%',
+      };
     },
   },
 ];

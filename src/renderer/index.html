@@ -2460,6 +2460,13 @@
               ><span class="v warn" id="st-local-unresolved"><span class="skel"></span></span
               ><span class="kv-act"></span>
             </div>
+            <!-- 「从备份恢复」延期 / 丢弃 / 失败（IR2-E-09）：本次会话一直挂着，不再只有一条 6 秒 toast -->
+            <div class="kv hidden" id="st-restore-row">
+              <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
+              ><span class="k" data-i18n="btn.restoreData"><span class="skel"></span></span
+              ><span class="v warn" id="st-restore"><span class="skel"></span></span
+              ><span class="kv-act"></span>
+            </div>
             <!-- 原型库过期提醒（D12）：只在 cloud.archetypesStale 为真时露出 -->
             <div class="kv hidden" id="st-archetypes-row">
               <svg class="ic state" aria-hidden="true"><use href="#i-warn-f"></use></svg
@@ -2894,16 +2901,34 @@
                 <input id="matches-preserve-real-names" type="checkbox" />
                 <span data-i18n="matches.preserveRealNames"></span>
               </label>
-              <button type="button" id="btn-export-csv" class="btn secondary">
+              <button
+                type="button"
+                id="btn-export-csv"
+                class="btn secondary"
+                data-i18n-tip="btn.exportCsv"
+                data-tip-when-iconic
+              >
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.exportCsv"></span>
               </button>
               <!-- 备份 = 写出（与导出同向 i-download），恢复 = 读入（i-upload）；此前两者同一枚上传图标（IR2-G-05 / IR2-G-18） -->
-              <button type="button" id="btn-backup" class="btn secondary">
+              <button
+                type="button"
+                id="btn-backup"
+                class="btn secondary"
+                data-i18n-tip="btn.backup"
+                data-tip-when-iconic
+              >
                 <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg
                 ><span data-i18n="btn.backup"></span>
               </button>
-              <button type="button" id="btn-share-image" class="btn secondary">
+              <button
+                type="button"
+                id="btn-share-image"
+                class="btn secondary"
+                data-i18n-tip="matches.shareImage"
+                data-tip-when-iconic
+              >
                 <svg class="ic" aria-hidden="true"><use href="#i-share"></use></svg
                 ><span data-i18n="matches.shareImage"></span>
               </button>
@@ -2914,6 +2939,16 @@
             <svg class="ic" aria-hidden="true"><use href="#i-info-f"></use></svg
             ><span data-i18n="stats.activeScopeHint"></span>
           </p>
+          <!-- 首页拉取失败且手上没有记录（IR2-E-08）：错误与「重试」放在页顶，不再只在页底的战绩卡里；
+               与下方「无对局」长得一样的四格「—」指标此时整行收起 -->
+          <div id="matches-load-error" class="banner err col-12 hidden" role="alert">
+            <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg
+            ><span class="txt" data-i18n="matches.empty.loadFailed"></span>
+            <button type="button" id="btn-matches-load-retry" class="btn secondary">
+              <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+              ><span data-i18n="act.retry"></span>
+            </button>
+          </div>
           <div class="card col-12">
             <div class="filter-bar matches-filters">
               <label class="fb-field">
@@ -2937,14 +2972,17 @@
                   <option value="TIED" data-i18n="matches.filter.tied"></option>
                 </select>
               </label>
-              <button type="button" id="btn-filter-more" class="btn secondary">
-                <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg
-                ><span data-i18n="matches.filterMore"></span>
-              </button>
-              <button type="button" id="btn-filter-clear" class="btn ghost">
-                <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
-                ><span data-i18n="matches.clearFilters"></span>
-              </button>
+              <!-- 「更多筛选」「清除筛选」一组：放不下时整组换行，不再把「清除筛选」单独甩到第二行（IR2-E-24） -->
+              <div class="fb-actions">
+                <button type="button" id="btn-filter-more" class="btn secondary">
+                  <svg class="ic" aria-hidden="true"><use href="#i-filter"></use></svg
+                  ><span data-i18n="matches.filterMore"></span>
+                </button>
+                <button type="button" id="btn-filter-clear" class="btn ghost">
+                  <svg class="ic" aria-hidden="true"><use href="#i-reset"></use></svg
+                  ><span data-i18n="matches.clearFilters"></span>
+                </button>
+              </div>
               <div class="filter-bar filter-bar-more hidden">
                 <label class="fb-field">
                   <span class="t-meta t-3" data-i18n="matches.filter.format"></span>
@@ -3004,7 +3042,7 @@
             </div>
             <p class="hint" data-i18n="matches.exportScope"></p>
           </div>
-          <div class="metric-row col-12">
+          <div id="matches-metrics" class="metric-row col-12">
             <div class="metric">
               <span class="label" data-i18n="matches.metric.winrate"></span>
               <div id="winrate" class="value winrate"></div>
@@ -3100,6 +3138,16 @@
             </div>
             <p id="matrix-summary" class="hint"></p>
             <p id="matrix-empty" class="hint hidden" data-i18n="matrix.empty"></p>
+            <!-- 首拉未返回 / 失败（IR2-E-28）：骨架与错误态 +「重试」，由 archetypeMatrix.ts 切换 -->
+            <div id="matrix-loading" class="skel-row hidden" aria-hidden="true"></div>
+            <p id="matrix-error" class="form-msg err hidden">
+              <svg class="ic" aria-hidden="true"><use href="#i-err-f"></use></svg
+              ><span data-i18n="matrix.loadFailed"></span>
+              <button type="button" id="btn-matrix-retry" class="btn ghost">
+                <svg class="ic" aria-hidden="true"><use href="#i-refresh"></use></svg
+                ><span data-i18n="act.retry"></span>
+              </button>
+            </p>
           </div>
           <!-- 留牌统计（F1-02，WP-4B）：get-match-summary 的 mulligan；没有带调度记录的对局时整卡隐藏 -->
           <div id="matches-mulligan" class="card stats-card matches-mulligan col-12 hidden">
@@ -3424,8 +3472,6 @@
               <!-- 设置行由 shared/settingsMeta.SETTING_ROWS 生成（见 renderer/src/settingsRows.ts）。
                    本组若要加手写行，请写在这个宿主之外——生成器只管宿主里的内容。 -->
               <div data-setting-rows="modules"></div>
-
-              <p class="hnt hint" data-i18n="settings.hint3"></p>
             </details>
             <details class="settings-fold" data-group="counters" open>
               <summary><h2 data-i18n="settings.group.counters"></h2></summary>
@@ -3467,7 +3513,6 @@
                   <div class="counter-tone-rows" data-tone="card"></div>
                 </details>
               </fieldset>
-              <p class="hnt hint" data-i18n="settings.hint4"></p>
             </details>
             <details class="settings-fold" data-group="system" open>
               <summary><h2 data-i18n="settings.group.system">系统</h2></summary>

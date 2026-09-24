@@ -1777,11 +1777,11 @@ function syncAppearanceUi(s: AppSettings): void {
     blurV.textContent = `${Math.round(s.skinBgBlur)}px`;
   }
 
+  // 只画六个预置色点；「恢复默认」是图标按钮（.color-reset，IR2-E-05），不再拿出厂色当底色
   document.querySelectorAll<HTMLElement>('.color-dot[data-color]').forEach((dot) => {
     const color = dot.dataset.color ?? '';
     dot.style.background = color;
-    const isAccentDot = !dot.classList.contains('reset');
-    const on = isAccentDot && color.toLowerCase() === s.skinAccent.toLowerCase();
+    const on = color.toLowerCase() === s.skinAccent.toLowerCase();
     dot.setAttribute('aria-pressed', String(on));
   });
 
@@ -2111,29 +2111,31 @@ function bindSkinLivePreview(): void {
   });
 }
 
-/** 六个预置色点 + 单项重置点（背景色行的重置点写 skinBgColor） */
+/** 六个预置色点 + 单项「恢复默认」图标按钮（背景色行的那颗写 skinBgColor） */
 function bindColorDots(): void {
-  document.querySelectorAll<HTMLElement>('.color-dot[data-color]').forEach((dot) => {
-    if (dot.dataset.bound) return;
-    dot.dataset.bound = '1';
-    const row = dot.closest('.setting-row, .row');
-    const key = row?.querySelector('#set-skin-bg-color') ? 'skinBgColor' : 'skinAccent';
-    dot.addEventListener('click', () => {
-      const s = liveState()?.settings;
-      let color = dot.dataset.color ?? '';
-      // 背景色的「恢复默认」取当前预设在当前基底下的底色：浅色基底下复位成出厂深色没有意义（D2-01）
-      if (key === 'skinBgColor' && dot.classList.contains('reset') && s)
-        color = presetBgColor(s.skinPreset, resolveSkinBase(s.skinBase, prefersLightScheme()));
-      if (!color) return;
-      writeSetting(key, color);
-      if (key === 'skinBgColor') syncBgColorUi(color);
-      else {
-        const input = byId<HTMLInputElement>('set-skin-accent');
-        if (input) input.value = color;
-      }
-      if (s) applyLiveSkin({ ...s, [key]: color } as AppSettings);
+  document
+    .querySelectorAll<HTMLElement>('.color-dot[data-color], .color-reset[data-color]')
+    .forEach((dot) => {
+      if (dot.dataset.bound) return;
+      dot.dataset.bound = '1';
+      const row = dot.closest('.setting-row, .row');
+      const key = row?.querySelector('#set-skin-bg-color') ? 'skinBgColor' : 'skinAccent';
+      dot.addEventListener('click', () => {
+        const s = liveState()?.settings;
+        let color = dot.dataset.color ?? '';
+        // 背景色的「恢复默认」取当前预设在当前基底下的底色：浅色基底下复位成出厂深色没有意义（D2-01）
+        if (key === 'skinBgColor' && dot.classList.contains('color-reset') && s)
+          color = presetBgColor(s.skinPreset, resolveSkinBase(s.skinBase, prefersLightScheme()));
+        if (!color) return;
+        writeSetting(key, color);
+        if (key === 'skinBgColor') syncBgColorUi(color);
+        else {
+          const input = byId<HTMLInputElement>('set-skin-accent');
+          if (input) input.value = color;
+        }
+        if (s) applyLiveSkin({ ...s, [key]: color } as AppSettings);
+      });
     });
-  });
 }
 
 /* ═══════════════════ 依赖子项（第 3 档：补 disabled 阻断键盘） ═══════════════════ */

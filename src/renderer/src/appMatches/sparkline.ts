@@ -9,6 +9,15 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
+ * 顶部留给末点标注的带（viewBox 单位，高 48）。标注一律放在它右下角那一截折线的**上方**：此前固定放在
+ * 末点左上方、且顶端夹到 10——末点就是最高点、末段缓升时（MMR 连涨），标注被夹到末点**下方**，
+ * 折线从「6506」字面上穿过（IR2-E-13）。数据改画在带下方，标注总放得进这条带。
+ */
+const LABEL_BAND = 14;
+/** 标注横向可能盖住的末段宽度（viewBox 宽 320 的 30%，按最长的「Legend #1234」在窄卡上的宽度取） */
+const LABEL_SPAN = 96;
+
+/**
  * 画一条折线（至少两个值才有意义；一个值时画成一点）。
  * @param values 按时间顺序的数值（越大画得越高）
  * @param ariaLabel 整张图的文字替代
@@ -33,7 +42,7 @@ export function buildSparkline(
   const steps = Math.max(1, values.length - 1);
   const coords = values.map((v, i) => ({
     x: (i / steps) * (w - 4) + 2,
-    y: h - 4 - ((v - min) / span) * (h - 8),
+    y: h - 4 - ((v - min) / span) * (h - 4 - LABEL_BAND),
   }));
   const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`);
   // 折线下 12% 面积（§5.5）：首尾垂到底边闭合
@@ -72,8 +81,11 @@ export function buildSparkline(
     const text = document.createElement('span');
     text.className = 'rank-spark-label';
     text.setAttribute('aria-hidden', 'true');
+    // 标注右缘贴末点左侧、底边落在它横向跨度内（末段 LABEL_SPAN）最高那个点之上 2 个单位：
+    // 这一截折线整段都在标注下面，缓升 / 陡升 / 下跌都不相交（IR2-E-13）
+    const peak = Math.min(...coords.filter((c) => c.x >= last.x - LABEL_SPAN).map((c) => c.y));
     text.style.left = pct(last.x - 4, w);
-    text.style.top = pct(Math.max(10, last.y - 6), h);
+    text.style.top = pct(peak - 2, h);
     text.textContent = endLabel;
     wrap.append(text);
   }
