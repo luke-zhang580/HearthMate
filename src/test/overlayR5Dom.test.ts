@@ -334,6 +334,34 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-F-18：热键收起的面板只管本局——同一局内保持收起，下一局开始时复位（不跨局、不跨天残留）',
+        async () => {
+          await host.push(() => constructed());
+          await hotkey('opp');
+          await hotkey('deck');
+          assert.ok(hidden('#opp-panel') && hidden('#deck-panel'), '前置：两块面板被热键收起');
+          // 同一局的后续帧：保持收起（热键收起不落盘，也不因为推了新帧就弹回来）
+          await host.push(() => constructed({ game: { turn: 9, myTurn: false } }));
+          assert.ok(hidden('#opp-panel') && hidden('#deck-panel'), '同一局内热键收起被复位了');
+          // 这一局结束（结算画面）：仍算本局
+          await host.push(() => constructed({ game: { inGame: false, turn: 9, result: 'WON' } }));
+          assert.ok(hidden('#opp-panel'), '结算画面就把热键收起复位了');
+          // 下一局开局：复位，面板按设置照常显示（此前整个进程生命周期都不复位，设置页却显示开启）
+          await host.push(() =>
+            constructed({ game: { turn: 1, matchStartedAt: MATCH_AT + 900_000 } }),
+          );
+          assert.equal(hidden('#opp-panel'), false, '下一局对手面板仍被上一局的热键收着');
+          assert.equal(hidden('#deck-panel'), false, '下一局卡组面板仍被上一局的热键收着');
+          // 新一局里再按，照样只收这一局
+          await hotkey('opp');
+          assert.ok(hidden('#opp-panel'));
+          await hotkey('opp');
+          assert.equal(hidden('#opp-panel'), false);
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
