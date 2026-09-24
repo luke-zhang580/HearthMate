@@ -1,5 +1,5 @@
 /**
- * IO 按钮：导出 CSV / 备份 / 分享图。
+ * IO 按钮：导出 CSV / 分享图（备份 / 恢复只在设置页「数据与备份」一行，IR2-G-05 用户裁决）。
  * 结果一律走 toast（§4.3 四通道），`#matches-io-msg` 行内双写保留（详细路径留在页面上）。
  */
 import { t, fmt } from '../shared/i18n.js';
@@ -8,7 +8,6 @@ import { toast, toastErr, toastOk, withButtonLoading } from '../ui/toast.js';
 import { host } from './state.js';
 import { includeArchivedSelected, matchFilterQuery, readyMatchSummary } from './filters.js';
 import { buildShareImageDataUrl } from './share.js';
-import { runBackupData } from '../ui/backup.js';
 import { icon, q } from './ui.js';
 import { setTip } from '../ui/tip.js';
 
@@ -36,7 +35,7 @@ export function setIoMsg(kind: 'ok' | 'err' | 'info' | 'none', text: string): vo
   setTip(msg, text);
 }
 
-/** IO 按钮：导出 CSV / 备份 / 分享图。 */
+/** IO 按钮：导出 CSV / 分享图。 */
 export function bindMatchesIoButtons(): void {
   onAsync(q('#btn-export-csv'), 'click', async () => {
     const btn = q<HTMLButtonElement>('#btn-export-csv');
@@ -69,17 +68,6 @@ export function bindMatchesIoButtons(): void {
       setIoMsg('err', t('matches.export.err'));
       toastErr(t('matches.export.err'));
     } finally {
-      host.syncActionButtons();
-    }
-  });
-
-  onAsync(q('#btn-backup'), 'click', async () => {
-    // 与设置页「数据与备份」同一份动作（IR2-G-05）：成功说出备份目录、toast 带「打开备份目录」
-    try {
-      await runBackupData(host.api, q<HTMLButtonElement>('#btn-backup'), setIoMsg);
-    } finally {
-      // #btn-backup 不在 syncActionButtons 里：withButtonLoading 已就地复位，
-      // 这里只负责让别的按钮跟上（R-03）
       host.syncActionButtons();
     }
   });

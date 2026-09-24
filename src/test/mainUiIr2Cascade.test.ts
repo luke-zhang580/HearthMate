@@ -295,9 +295,11 @@ interface TipModule {
   showTipAtPoint(x: number, y: number): boolean;
 }
 
-test('IR2-E-11：页头三颗按钮带与文案同键的 tip，且只在文案被窄宽规则裁成图标时才出', async () => {
+test('IR2-E-11：页头两颗按钮带与文案同键的 tip，且只在文案被窄宽规则裁成图标时才出', async () => {
   await withDom(hostBodyHtml('index'), async ({ window, document }) => {
-    for (const id of ['btn-export-csv', 'btn-backup', 'btn-share-image']) {
+    // IR2-G-05 用户裁决：「备份数据」只留设置页，战绩页页头只剩导出 CSV 与分享图
+    assert.equal(document.getElementById('btn-backup'), null, '战绩页页头仍有备份按钮');
+    for (const id of ['btn-export-csv', 'btn-share-image']) {
       const btn = document.getElementById(id) as unknown as HTMLElement;
       const label = btn.querySelector(':scope > span[data-i18n]') as HTMLElement;
       assert.ok(label, `${id} 缺文案槽`);

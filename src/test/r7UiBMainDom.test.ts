@@ -153,8 +153,13 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
         '「查看更新」打开的是应用内「关于」',
       );
       assert.notEqual(icon('#btn-restore-doc'), '#i-external', '「查看恢复说明」是应用内说明框');
-      assert.notEqual(icon('#btn-backup'), icon('#btn-restore-data'), '备份与恢复同一图标');
-      assert.equal(icon('#btn-backup'), icon('#btn-export-csv'), '备份是写出，与导出同向');
+      // 备份按钮只留设置页「数据与备份」一行（IR2-G-05 用户裁决）
+      assert.notEqual(
+        icon('#btn-settings-backup'),
+        icon('#btn-restore-data'),
+        '备份与恢复同一图标',
+      );
+      assert.equal(icon('#btn-settings-backup'), icon('#btn-export-csv'), '备份是写出，与导出同向');
     });
 
     await t.test('IR2-E-36：卡组库空态只留一句说明 + 一颗按钮；名称占位是示例值', () => {

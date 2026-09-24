@@ -138,7 +138,7 @@ test('要带图标的按钮，data-i18n 已从 <button> 移进内层 <span>（§
     'btn-builder-copy',
     'btn-builder-clear',
     'btn-export-csv',
-    'btn-backup',
+    'btn-settings-backup',
     'btn-share-image',
     'btn-clear-matches',
     'btn-matches-more',

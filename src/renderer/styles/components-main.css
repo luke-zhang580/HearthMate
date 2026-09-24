@@ -249,7 +249,7 @@
 .page-tools .fb-check-row {
   white-space: nowrap;
 }
-/* IR-E2-04：结果路径（导出 CSV / 备份）是不可断行的长词，56px 定高、不折行的页头放不下
+/* IR-E2-04：结果路径（导出 CSV / 分享图）是不可断行的长词，56px 定高、不折行的页头放不下
    一整条 —— toast 已经报过结果，这里收成单行省略，完整路径进 tooltip。 */
 #matches-io-msg {
   min-width: 0;

@@ -1,6 +1,6 @@
 /**
- * 备份 / 恢复 / 打开备份目录（IR2-G-05）：战绩页页头、状态页结论条「更多」与设置页「数据与备份」
- * 一行共用这一份动作，反馈口径只有一套。
+ * 备份 / 恢复 / 打开备份目录（IR2-G-05）：设置页「数据与备份」一行与状态页结论条「更多」共用这一份
+ * 动作，反馈口径只有一套。战绩页页头的「备份数据」按钮已按用户裁决去掉（备份只留设置页）。
  *
  * 此前「备份」只在战绩页页头、成功时只写一串文件名（不知道存在哪）；「恢复」藏在状态页「更多」里，
  * 与「备份」同一枚上传图标。现在设置页那一行三个按钮并排（普通 / 专家两种形态都在），
@@ -11,7 +11,7 @@ import { toast, toastErr, withButtonLoading } from './toast.js';
 
 type BackupApi = Pick<MainApi, 'backupData' | 'openBackupsDir' | 'restoreData'>;
 
-/** 行内结果槽（战绩页 `#matches-io-msg`）；没有就只走 toast */
+/** 行内结果槽（可选）；没有就只走 toast */
 type BackupReport = (kind: 'ok' | 'info' | 'err', text: string) => void;
 
 /** 打开 `userData/backups`；失败走错误 toast */

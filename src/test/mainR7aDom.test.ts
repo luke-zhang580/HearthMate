@@ -438,7 +438,7 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
     );
 
     await t.test(
-      'IR2-G-05：普通模式设置页同一行可达备份 / 恢复 / 打开备份目录；备份成功说出目录；备份与恢复图标不同',
+      'IR2-G-05：普通模式设置页同一行可达备份 / 恢复 / 打开备份目录；战绩页页头不再有备份（用户裁决）；备份成功说出目录；备份与恢复图标不同',
       async () => {
         h.show(baseState({ settings: { uiMode: 'normal' } }));
         h.tab('settings');
@@ -450,16 +450,18 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         );
         const iconOf = (sel: string): string =>
           h.el(sel).querySelector('use')?.getAttribute('href') ?? '';
-        assert.notEqual(
-          iconOf('#btn-backup'),
-          iconOf('#btn-restore-data'),
-          '战绩页备份与恢复同一枚图标',
+        // 用户裁决：备份 / 恢复只留设置页——战绩页页头只剩导出与分享
+        assert.equal(h.ctx.document.getElementById('btn-backup'), null, '战绩页页头仍有备份按钮');
+        assert.deepEqual(
+          [...h.ctx.document.querySelectorAll('#tab-matches .page-tools button')].map((b) => b.id),
+          ['btn-export-csv', 'btn-share-image'],
+          '战绩页页头只该留导出与分享',
         );
         assert.notEqual(iconOf('#btn-settings-backup'), iconOf('#btn-settings-restore'));
-        assert.equal(
+        assert.notEqual(
           iconOf('#btn-settings-backup'),
-          iconOf('#btn-backup'),
-          '两处「备份」图标应一致',
+          iconOf('#btn-restore-data'),
+          '设置页备份与状态页恢复同一枚图标',
         );
 
         const dir = 'C:\\Users\\me\\AppData\\Roaming\\HearthMate\\backups\\hearthmate-backup-2026';
