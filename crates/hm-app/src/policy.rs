@@ -324,16 +324,18 @@ pub fn overlay_target_bounds(
     fallback_work_area: &DipRect,
     now: i64,
 ) -> DipRect {
-    if hs_window_fresh(hs_window, now, HS_WINDOW_STALE_MS) {
-        if let Some(vm) = hs_window {
-            if vm.client.width >= HS_WINDOW_MIN_FOLLOW_SIDE
-                && vm.client.height >= HS_WINDOW_MIN_FOLLOW_SIDE
-            {
-                return vm.client.clone();
-            }
-        }
-    }
-    fallback_work_area.clone()
+    followable_hs_window(hs_window, now)
+        .map_or_else(|| fallback_work_area.clone(), |vm| vm.client.clone())
+}
+
+/// 能跟的炉石窗口快照：新鲜（[`HS_WINDOW_STALE_MS`]）且客户区两边都不小于
+/// [`HS_WINDOW_MIN_FOLLOW_SIDE`]；否则 `None`（回落工作区）。
+fn followable_hs_window(hs_window: Option<&HsWindowVM>, now: i64) -> Option<&HsWindowVM> {
+    hs_window.filter(|vm| {
+        hs_window_fresh(Some(*vm), now, HS_WINDOW_STALE_MS)
+            && vm.client.width >= HS_WINDOW_MIN_FOLLOW_SIDE
+            && vm.client.height >= HS_WINDOW_MIN_FOLLOW_SIDE
+    })
 }
 
 /// 跟窗目标怎么下发给悬浮层（IR-D-23）。
@@ -374,9 +376,12 @@ impl OverlayPlacement {
     }
 }
 
-/// 跟窗目标（IR-D-23）：能跟窗（同 [`overlay_target_bounds`] 的新鲜度与尺寸门槛）时给炉石客户区。
+/// 跟窗目标（IR-D-23）：能跟窗（同 [`overlay_target_bounds`] 的新鲜度与尺寸门槛）时直接给炉石
+/// 客户区的**物理**像素（`hs_raw` 是同一帧的原始快照），否则回落工作区（逻辑像素）。
 ///
-/// 现状：一律逻辑坐标（炉石 DPI 换算出的 DIP），由 tao 按悬浮层当前所在屏换回物理。
+/// 旧口径把炉石 DPI 换算出的 DIP 交给 tao 的 `set_position(LogicalPosition)`，tao 再按悬浮层
+/// **当前所在屏**的缩放换回物理：两块屏缩放不同时首次贴窗落错位置与尺寸，且几何缓存按同一换算判
+/// 「已相等」，要等 ScaleFactorChanged 之类的事件才纠正。
 #[must_use]
 pub fn overlay_placement(
     hs_window: Option<&HsWindowVM>,
@@ -384,8 +389,37 @@ pub fn overlay_placement(
     fallback_work_area: &DipRect,
     now: i64,
 ) -> OverlayPlacement {
-    let _ = hs_raw;
-    OverlayPlacement::Logical(overlay_target_bounds(hs_window, fallback_work_area, now))
+    let client = hs_raw.filter(|r| r.present).and_then(|r| r.client);
+    let physical = followable_hs_window(hs_window, now)
+        .zip(client)
+        .and_then(|(vm, c)| {
+            let width = u32::try_from(c.w).ok().filter(|w| *w > 0)?;
+            let height = u32::try_from(c.h).ok().filter(|h| *h > 0)?;
+            let scale = if vm.client.width > 0.0 {
+                f64::from(c.w) / vm.client.width
+            } else {
+                1.0
+            };
+            Some(OverlayPlacement::Physical {
+                x: c.x,
+                y: c.y,
+                width,
+                height,
+                scale,
+            })
+        });
+    physical.unwrap_or_else(|| {
+        OverlayPlacement::Logical(overlay_target_bounds(hs_window, fallback_work_area, now))
+    })
+}
+
+/// 几何缓存是否已与跟窗目标一致（一致就别再下发）。
+///
+/// 按**物理**外框比（IR-D-23）：缓存的几何来自窗口事件（物理像素）与设几何后的回写；逻辑比对在
+/// 混合 DPI 下会把「落在错误位置」判成「已相等」。逻辑目标按缓存里的缩放换算（同 tao）。
+#[must_use]
+pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacement) -> bool {
+    (geom.x, geom.y, geom.width, geom.height) == placement.physical_bounds(geom.scale)
 }
 
 /// 两个矩形是否已经相等（TS `overlayBoundsMatchWorkArea`）：相等就别再 `set_bounds`。
@@ -1742,6 +1776,36 @@ mod tests {
             overlay_placement(None, None, &fallback, 1),
             OverlayPlacement::Logical(fallback)
         );
+    }
+
+    /// IR-D-23：几何缓存按物理外框与跟窗目标比对。旧口径落错的位置（按悬浮层 150% 换算出的
+    /// (4320,0,2880,1620)）不得被判成「已相等」；设完物理几何后的缓存与目标相等，不再重复下发。
+    #[test]
+    fn overlay_geometry_cache_compares_physical_bounds() {
+        use super::{overlay_placement_matches, OverlayGeom, OverlayPlacement};
+        let target = OverlayPlacement::Physical {
+            x: 2880,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+        };
+        let misplaced = OverlayGeom::from_logical(&rect(2880.0, 0.0, 1920.0, 1080.0), 1.5, true);
+        assert!(!overlay_placement_matches(&misplaced, &target));
+        let placed = OverlayGeom {
+            visible: true,
+            scale: 1.5,
+            x: 2880,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        assert!(overlay_placement_matches(&placed, &target));
+        // 回落工作区（逻辑）：按缓存里的缩放换算后比
+        let fallback = OverlayPlacement::Logical(rect(0.0, 0.0, 1280.0, 680.0));
+        let at_150 = OverlayGeom::from_logical(&rect(0.0, 0.0, 1280.0, 680.0), 1.5, true);
+        assert!(overlay_placement_matches(&at_150, &fallback));
+        assert!(!overlay_placement_matches(&placed, &fallback));
     }
 
     #[test]

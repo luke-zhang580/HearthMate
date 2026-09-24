@@ -487,12 +487,18 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
             c.overlay_ignoring = true;
             c.overlay_ignoring_applied = None;
         });
-        // 几何缓存（AR-09）：建窗时问一次缩放，之后全靠事件与设几何时写入
-        let scale = win.scale_factor().unwrap_or(1.0);
+        // 几何缓存（AR-09）：建窗时问一次窗口的真实物理几何，之后全靠事件与设几何时写入。
+        // 取真实值而不是按建窗时的逻辑目标反推（IR-D-23）：建窗落在哪块屏、按哪块屏的缩放换算
+        // 由 tao 决定，反推值在混合 DPI 下可能恰好「等于」跟窗目标而让首次贴窗被跳过
+        let geom = crate::overlay::current_physical_geom(&win).unwrap_or_else(|| {
+            crate::policy::OverlayGeom::from_logical(
+                &target,
+                win.scale_factor().unwrap_or(1.0),
+                false,
+            )
+        });
         ctx.update_overlay_geom(|g| {
-            *g = Some(crate::policy::OverlayGeom::from_logical(
-                &target, scale, false,
-            ));
+            *g = Some(geom);
         });
         ctx.recovery()
             .note_created(crate::policy::LostWindow::Overlay);

@@ -36,7 +36,8 @@
 //! # 待真机复验（Windows）
 //!
 //! - 采样需要炉石进程 pid：`hm_memory::proc` 的进程枚举只在 Windows 上有实现；
-//! - DPI 换算：跟窗帧是物理像素，Tauri 用逻辑像素，按悬浮层所在显示器的 `scale_factor` 换；
+//! - DPI 换算：`hs.hsWindow` 按炉石窗口自己的 DPI 换成 DIP（状态页 / 渲染层用）；悬浮层跟窗
+//!   直接下发炉石客户区的物理像素（IR-D-23，见 [`crate::policy::overlay_placement`]），
 //!   混合 DPI 多显示器下要在真机核对；
 //! - 附着失败（权限 / 杀软）时按「读不到窗口」处理，悬浮层回落显示器工作区。
 
