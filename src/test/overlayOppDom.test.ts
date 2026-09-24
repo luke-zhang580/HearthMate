@@ -307,14 +307,19 @@ test('对手手牌逐张：入手回合 / 来源 / 已知高亮 / 久持角标 /
     ) as unknown as HTMLElement;
     const shown = [...marked.querySelectorAll('.marks use')].map((u) => u.getAttribute('href'));
     const overflow = marked.querySelector('.marks .more');
-    // marks 槽最多摆 2 枚，其余进「+n」——但一枚都不能丢
-    assert.deepEqual(shown, ['#i-sparkle', '#i-forge'], `前两枚标记不对：${shown.join(',')}`);
+    // marks 槽 ≤2 枚原样；超过 2 枚只摆优先级最高的 1 枚 +「+n」（IR-H2-06：32px 槽放不下
+    // 两枚 14px 图标再加「+n」，「+n」会越界压到右端胶囊）——但一枚都不能丢
+    assert.deepEqual(shown, ['#i-sparkle'], `溢出时只留第一枚标记：${shown.join(',')}`);
     assert.ok(overflow, '溢出的标记必须进「+n」，不能被悄悄吃掉');
     assert.equal(
       overflow?.textContent,
-      '+3',
-      `礼物 / 增益 / 久持三枚应进溢出：${overflow?.textContent}`,
+      '+4',
+      `锻造 / 礼物 / 增益 / 久持四枚应进溢出：${overflow?.textContent}`,
     );
+    const overflowTip = overflow?.getAttribute('data-tip') ?? '';
+    for (const key of ['legend.mark.forged', 'legend.mark.gift']) {
+      assert.ok(overflowTip.includes(ZH[key]!), `「+n」说明缺 ${ZH[key]}：${overflowTip}`);
+    }
     /* WP-4b #14：附魔只靠 marks 槽说得出「有几个」，名字必须在键值表里给全 */
     const kv = JSON.parse(marked.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
     assert.deepEqual(
