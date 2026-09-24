@@ -653,8 +653,26 @@ function renderRankSparkline(recs: MatchRecord[]): void {
     );
   // IR-E-10：标准局记标准段位、狂野局记狂野段位，混在一条线上就是两条天梯交错的锯齿、
   // 末点标注的也只是最后一局那条天梯。只画最近一局所在赛制，其余局数在下面一行说明（按「赛制」筛选可看各自曲线）
-  const format = all.length ? all[all.length - 1]!.format : '';
-  const points = all.filter((p) => p.format === format);
+  const latestFormat = all.length ? all[all.length - 1]!.format : '';
+  const byFormat = new Map<string, typeof all>();
+  for (const p of all) {
+    const list = byFormat.get(p.format);
+    if (list) list.push(p);
+    else byFormat.set(p.format, [p]);
+  }
+  // IR-E-10-r1：最近一局所在赛制点数不足 2（一直打标准、刚打了 1 局狂野）时整块消失、也没有说明——
+  // 改画上一个点数够的赛制（各赛制按自己最近一局的时间倒序，取第一个 ≥2 点的），说明行写明画的是
+  // 哪个赛制、为什么不是最近一局那个。选「改画」而不是「留卡片 + 一行说明」：用户最常见的就是主打
+  // 一个赛制、偶尔换一局，隐藏会让主赛制的走势无故消失；所有赛制都不足 2 点才真的没有线可画。
+  let format = latestFormat;
+  if ((byFormat.get(latestFormat)?.length ?? 0) < 2) {
+    const lastTs = (list: typeof all): number => list[list.length - 1]!.ts;
+    const fallback = [...byFormat.entries()]
+      .filter(([, list]) => list.length >= 2)
+      .sort((a, b) => lastTs(b[1]) - lastTs(a[1]))[0];
+    if (fallback) format = fallback[0];
+  }
+  const points = byFormat.get(format) ?? [];
   const otherFormats = all.length - points.length;
   if (points.length < 2) {
     chartEl.classList.add('hidden');
@@ -680,9 +698,14 @@ function renderRankSparkline(recs: MatchRecord[]): void {
   if (otherFormats > 0) {
     const note = document.createElement('div');
     note.className = 'hint rank-spark-note';
-    note.textContent = fmtPlural('matches.rankTrendOtherFormats', otherFormats, {
-      format: format ? tEnum('ft', format) : t('misc.unknown'),
-    });
+    const formatName = (ft: string): string => (ft ? tEnum('ft', ft) : t('misc.unknown'));
+    note.textContent =
+      format === latestFormat
+        ? fmtPlural('matches.rankTrendOtherFormats', otherFormats, { format: formatName(format) })
+        : fmtPlural('matches.rankTrendFallback', otherFormats, {
+            format: formatName(format),
+            latest: formatName(latestFormat),
+          });
     chartEl.append(note);
   }
 }

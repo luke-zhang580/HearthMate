@@ -40,7 +40,13 @@ const locale = (lang: string): Record<string, string> =>
 // IR-G1c-12 / IR-G3-04：本轮净减 2（删 3 个孤儿键 skin.group / state.sample /
 // settings.clearMatchesHint，新增 1 个 about.licensesDir），有意调低下限——按本文件头的
 // 注释，调低是一次有意的决定，写在这里：改进计划 r5-infra 包的提交信息里有完整理由。
-export const EXPECTED_I18N_KEYS = 1684;
+// IR-G2-06-r1：下限要在每轮集成合并后按实数回填，否则它会随各包加键越来越松——r5 合并
+// （int/r5 @ 4fe3aac）后实数已是 1777，下限还停在 1684，一次误删 93 个键都不红。这里按
+// 合并后的实数回填：4fe3aac 的 1777 + 本修复分支 IR-E-10-r1 新增 2 个（matches.rankTrendFallback
+// 及其 .one）= 1779，zh-CN / en-US 各 1779、键集合相同（node 直接数两个 locales 文件所得）。
+// 集成合入 FIX-r5b-rs（Twitch !wr 战棋名次 8 键）后再回填：int/r5 两语种各 1787、键集合相同。
+// FIX-r5c（IR2-G-01）新增 onboard.act.previewClose / onboard.hint.previewOn：两语种各 1789。
+export const EXPECTED_I18N_KEYS = 1789;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -153,7 +159,7 @@ test('要带图标的按钮，data-i18n 已从 <button> 移进内层 <span>（§
 
 /* ───────────────────────── 2. i18n 键集合 ───────────────────────── */
 
-test('zh-CN 与 en-US 键集合完全一致，且总数等于期望常量', () => {
+test('zh-CN 与 en-US 键集合完全一致，且总数不低于合并后回填的下限', () => {
   const zh = locale('zh-CN');
   const en = locale('en-US');
   const zhKeys = Object.keys(zh);

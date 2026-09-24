@@ -63,7 +63,53 @@ function buildMatches(now) {
 }
 
 /**
- * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-export
+ * IR-E2-08-r2：战棋单人局——36 个英雄各 2 局，名次 1..8 轮转，让「按英雄」表（#matches-bg-heroes）
+ * 有 36 行、比 700 高的视口还长，滚动后表头吸顶与否才量得出来；再配 40 局构筑，战绩表照样可滚。
+ */
+function buildBgMatches(now) {
+  const records = [];
+  let ts = now - 1000 * 60 * 60 * 24 * 30;
+  for (let i = 0; i < 72; i += 1) {
+    ts += 1000 * 60 * (31 + (i % 7));
+    const hero = String((i % 36) + 1).padStart(2, '0');
+    const place = (i % 8) + 1;
+    records.push({
+      ts,
+      sourceKey: `smoke-bg-${i}`,
+      gameType: 'GT_BATTLEGROUNDS',
+      formatType: 'FT_WILD',
+      myName: 'Player',
+      oppName: '',
+      result: place <= 4 ? 'WON' : 'LOST',
+      turns: 10 + (i % 6),
+      durationSec: 900 + (i % 5) * 120,
+      bgPlace: place,
+      bgHeroCardId: `BG_SMOKE_HERO_${hero}`,
+      bgHeroName: `Smoke Hero ${hero}`,
+    });
+  }
+  for (let i = 0; i < 40; i += 1) {
+    ts += 1000 * 60 * (37 + (i % 11));
+    records.push({
+      ts,
+      sourceKey: `smoke-bg-ranked-${i}`,
+      gameType: 'GT_RANKED',
+      formatType: 'FT_STANDARD',
+      myClass: CLASSES[i % CLASSES.length],
+      oppClass: CLASSES[(i + 3) % CLASSES.length],
+      myName: 'Player',
+      oppName: `Opp${i}`,
+      result: i % 3 === 0 ? 'LOST' : 'WON',
+      turns: 8 + (i % 6),
+      durationSec: 300 + (i % 5) * 240,
+      coinPlay: i % 2 === 0 ? 'coin' : 'noCoin',
+    });
+  }
+  return records;
+}
+
+/**
+ * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export
  * @param {object} opts { repoRoot, lang }
  */
 export function scenario(name, opts) {
@@ -109,6 +155,9 @@ export function scenario(name, opts) {
       }
       return sc;
     }
+    case 'matches-bg':
+      // IR-E2-08-r2：战棋「按英雄」表的表头 sticky（R5-X1 两张表都中）
+      return { label: 'main', state, matches: buildBgMatches(now), archived: [] };
     default:
       throw new Error(`unknown scenario: ${name}`);
   }

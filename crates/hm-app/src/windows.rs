@@ -454,7 +454,20 @@ pub(crate) mod destroy_probe {
 
 /// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
 ///
-/// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false)`（规格 §2.4）。
+/// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false) + focused(false)`
+/// （规格 §2.4，与 Electron 的 `focusable: false` 同口径）。两个焦点参数各管一件事：
+///
+/// - `focusable(false)`：Windows 上 tao 给窗口加 `WS_EX_NOACTIVATE`，**点它也不激活**——
+///   未锁定时点面板，前台与键盘焦点仍留在炉石（IR2-J-02；此前只有 `focused(false)`，
+///   一点面板前台就换成悬浮层，炉石丢键盘，此时按 Alt+F4 关掉的是悬浮层）。
+///   tao 每次按自己的标志位重建扩展样式（穿透开关 `set_ignore_cursor_events` 每拍都可能触发）
+///   都会重新加上它，不会被穿透切换冲掉；鼠标消息照常送达 WebView（悬停 / 点击 / 指针捕获拖拽），
+///   D-12 的 Alt 读的是全局键态（`GetAsyncKeyState`），与焦点无关。
+///   代价：全屏层永远收不到键盘，输入框 / 需要键盘的交互只放独立面板窗（`pop.ts` 的
+///   `genPoolSearchEnabled` 等前端设计本就按此约束）。
+/// - `focused(false)`：建窗与之后每次 `show()` 都走 `SW_SHOWNOACTIVATE`（显示不抢焦点）。
+///
+/// 悬浮层不是用户能关的窗：`CloseRequested` 一律拦下（见 `close_request_plan`）。
 /// 建窗即贴炉石客户区（跟窗已就绪时），读不到窗口才回落主显示器工作区。
 ///
 /// # Errors
@@ -472,6 +485,8 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
             .decorations(false)
             .resizable(false)
             .skip_taskbar(true)
+            // 点击不激活（WS_EX_NOACTIVATE）+ 显示不激活，理由见函数文档（IR2-J-02）
+            .focusable(false)
             .focused(false)
             .shadow(false)
             .visible(false)
@@ -510,6 +525,11 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
 
 /// 建一个独立面板窗（TS `createExtraPanelWindow`）。
 ///
+/// `focused(false)`（IR2-J-03）：tao 据此记下「不聚焦」标记，建窗与之后**每次** `show()` 都走
+/// `SW_SHOWNOACTIVATE`，等同 Electron 的 `showInactive()`。否则 Alt-Tab 回炉石、切换对局模式时
+/// 面板每次重新显示都走 `SW_SHOW`：要么抢走炉石前台，要么任务栏按钮闪个不停。
+/// 面板**不**设 `focusable(false)`：用户主动点它（搜索框、Tab 键导航）时照常激活、照常收键盘。
+///
 /// # Errors
 ///
 /// 同 [`create_overlay_window`]。
@@ -544,6 +564,8 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .decorations(false)
     .resizable(true)
     .skip_taskbar(false)
+    // 显示不激活（IR2-J-03）；仍可聚焦，理由见函数文档
+    .focused(false)
     .visible(false)
     .inner_size(b.width, b.height)
     .position(b.x, b.y)
@@ -555,6 +577,26 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
     Ok(())
+}
+
+/// 悬浮层 / 独立面板收到关闭请求（`CloseRequested`：Alt+F4、任务栏「关闭窗口」、外部 `WM_CLOSE`）
+/// 时怎么办（IR2-J-02）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseRequestPlan {
+    /// 全屏悬浮层：`prevent_close`。它不是用户能关的窗（Electron 版 `focusable: false` 本就轮不到
+    /// 它收 Alt+F4），显隐走托盘 / 热键 / 设置；这里是 `focusable(false)` 之外的第二道闸。
+    /// 我方收尾（主窗关闭 / 退出）一律 `destroy()`，不经 `CloseRequested`，不受影响。
+    Prevent,
+    /// 独立面板：放行（TS 同）。记「用户关闭」让随后的 `Destroyed` 不补建，并同步落一次几何。
+    UserClose(ExtraPanel),
+}
+
+/// [`CloseRequestPlan`] 的判定：`panel = None` 即全屏悬浮层。
+const fn close_request_plan(panel: Option<ExtraPanel>) -> CloseRequestPlan {
+    match panel {
+        None => CloseRequestPlan::Prevent,
+        Some(p) => CloseRequestPlan::UserClose(p),
+    }
 }
 
 /// 面板 move / resize 的落盘、悬浮层几何缓存、窗口丢失后的补建
@@ -573,19 +615,22 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
         tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
             note_overlay_geometry_event(&handle, event);
         }
-        tauri::WindowEvent::CloseRequested { .. } => {
-            // 用户关的（Alt+F4 等）：记下来，随后的 Destroyed 不补建
-            if let (Some(p), Some(ctx)) = (panel, handle.try_state::<AppContext>()) {
-                ctx.recovery()
-                    .note_user_close(crate::policy::LostWindow::Panel(p));
-            }
-            // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
-            // 在途的防抖定时器随之作废这一轮
-            if let Some(p) = panel {
+        tauri::WindowEvent::CloseRequested { api, .. } => match close_request_plan(panel) {
+            // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
+            // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
+            CloseRequestPlan::Prevent => api.prevent_close(),
+            CloseRequestPlan::UserClose(p) => {
+                // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
+                if let Some(ctx) = handle.try_state::<AppContext>() {
+                    ctx.recovery()
+                        .note_user_close(crate::policy::LostWindow::Panel(p));
+                }
+                // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
+                // 在途的防抖定时器随之作废这一轮
                 BOUNDS_SAVE.cancel(p);
                 save_panel_bounds_now(&handle, p);
             }
-        }
+        },
         tauri::WindowEvent::Destroyed => {
             if let Some(ctx) = handle.try_state::<AppContext>() {
                 // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
@@ -1046,7 +1091,8 @@ pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
     use crate::policy::WindowVisibilityAction as A;
     let visible = win.is_visible().unwrap_or(false);
     match crate::policy::window_visibility_action(should_show, visible) {
-        // 悬浮层不能抢焦点：Tauri 的 show() 不聚焦（focused(false) 已在建窗时设过）
+        // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 IR2-J-03），
+        // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（= Electron showInactive）
         A::Show => {
             if win.show().is_ok() {
                 note_overlay_visible(win, true);
@@ -1183,6 +1229,65 @@ mod tests {
             "更早到达的同键写不得盖回去"
         );
         ctx.with(|c| assert_eq!(c.settings.get(key), Some(&now.to_value())));
+    }
+
+    /// 源码里 `head` 起、到下一个顶格 `}` 为止的函数体（接线守卫用）。
+    fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("找不到 {head} 的函数体"))
+    }
+
+    /// IR2-J-02 / IR2-J-03 接线守卫：全屏悬浮层**点击不激活**（`focusable(false)`，Windows 上即
+    /// `WS_EX_NOACTIVATE`）且**显示不激活**（`focused(false)`）；独立面板显示不激活，但**仍可聚焦**
+    /// （搜索框、键盘导航要收键盘）。两个建窗函数绑死 `AppHandle<Wry>`，MockRuntime 的 builder
+    /// 又把这两个参数直接丢掉，只能在源码上钉住。
+    #[test]
+    fn overlay_and_panel_windows_do_not_steal_focus() {
+        let src = include_str!("windows.rs");
+        let overlay = fn_body(src, "pub fn create_overlay_window(");
+        assert!(
+            overlay.contains(".focusable(false)"),
+            "悬浮层可被点击激活：未锁定时点面板会抢走炉石前台，Alt+F4 关掉的是悬浮层（IR2-J-02）"
+        );
+        assert!(overlay.contains(".focused(false)"), "悬浮层显示时会抢焦点");
+        let panel = fn_body(src, "pub fn create_extra_panel_window(");
+        assert!(
+            panel.contains(".focused(false)"),
+            "面板每次重新显示都走 SW_SHOW：抢炉石前台或让任务栏按钮闪烁（IR2-J-03）"
+        );
+        assert!(
+            !panel.contains(".focusable("),
+            "独立面板必须保持可聚焦（搜索框、键盘导航只放在面板窗）"
+        );
+    }
+
+    /// IR2-J-02：全屏悬浮层的关闭请求一律拦下（放行 = 销毁后 400 ms 补建，钉住的大图 / 展开的弹层
+    /// 全丢）；独立面板照常放行并记为用户关闭（TS 同，随后的 `Destroyed` 不补建）。
+    /// 事件回调绑死 `AppHandle<Wry>`、MockRuntime 也不派发窗口事件，接线那一跳在源码上钉住。
+    #[test]
+    fn overlay_close_request_is_prevented_panels_close_as_user() {
+        use super::{close_request_plan, CloseRequestPlan};
+        assert_eq!(close_request_plan(None), CloseRequestPlan::Prevent);
+        for p in crate::policy::EXTRA_PANELS {
+            assert_eq!(close_request_plan(Some(p)), CloseRequestPlan::UserClose(p));
+        }
+        let src = include_str!("windows.rs");
+        let watcher = fn_body(src, "fn attach_lost_window_watcher(");
+        let close = watcher
+            .split("tauri::WindowEvent::CloseRequested")
+            .nth(1)
+            .and_then(|s| s.split("tauri::WindowEvent::Destroyed").next())
+            .expect("CloseRequested 分支");
+        assert!(
+            close.contains("close_request_plan(panel)"),
+            "CloseRequested 没有按 close_request_plan 分流"
+        );
+        assert!(
+            close.contains("CloseRequestPlan::Prevent => api.prevent_close()"),
+            "悬浮层的关闭请求没有拦下：Alt+F4 会销毁悬浮层（IR2-J-02）"
+        );
     }
 
     /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；

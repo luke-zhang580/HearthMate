@@ -46,34 +46,55 @@ export const RANK_TIERS = ['bronze', 'silver', 'gold', 'platinum', 'diamond'] as
 export type RankTier = (typeof RANK_TIERS)[number];
 
 /**
+ * StarLevel 上界：1 = 青铜 10 … 50 = 钻石 1（IR2-C-01）。也是量程标记 `starScale` 唯一认的值
+ *（口径源 Rust `hm_data::matches::record::RANK_STAR_LEVEL_MAX`）。
+ */
+export const RANK_STAR_LEVEL_MAX = 50;
+
+/**
+ * 段位徽章是否不可靠（IR2-C-01，R2 只读兼容）。旧版本落库把 `stars` 夹到 0–10，白银及以上全被压成 10；
+ * 本版起宿主写入时带量程标记 `starScale: 50`。判据：没有传说名次、`stars === 10`、且没有量程标记——
+ * 分不清是真青铜 1 还是被夹过的更高段位，不按它编段位。
+ * 旧记录的 `stars` 1–9 没被夹过（StarLevel 1–9 本就 ≤ 10），照常可信；11–50 只可能是新口径写的。
+ * 不用「league 缺失」作判据：侧车每次都读 LeagueId，旧记录的 league 与新记录一样都在，被夹的是 stars。
+ */
+export function rankMedalUnreliable(rank: RankMedal | undefined): boolean {
+  if (!rank) return false;
+  if (rank.legend != null && rank.legend > 0) return false;
+  return rank.stars === 10 && rank.starScale !== RANK_STAR_LEVEL_MAX;
+}
+
+/**
  * 段位徽章 → 可读的段位（D1-20 / D2-10）：侧车读的 `stars` 是 HS 的 StarLevel（1 = 青铜 10 …
- * 50 = 钻石 1，51 起传说），`league` 是天梯联赛 id，不是段位。传说名次优先；
- * 缺值 / 越界（含「传说但没名次」）返回 null，不凭空编段位。
+ * 50 = 钻石 1，51 起传说），`league` 是天梯联赛 id（LeagueId），不是段位。传说名次优先；
+ * 缺值 / 越界（含「传说但没名次」）/ 不可靠的旧记录（见 rankMedalUnreliable）返回 null，不凭空编段位。
  */
 export function rankMedalParts(
   rank: RankMedal | undefined,
 ): { legend: number } | { tier: RankTier; n: number } | null {
   if (!rank) return null;
   if (rank.legend != null && rank.legend > 0) return { legend: rank.legend };
+  if (rankMedalUnreliable(rank)) return null;
   const level = rank.stars;
-  if (level == null || !Number.isInteger(level) || level < 1 || level > 50) return null;
+  if (level == null || !Number.isInteger(level) || level < 1 || level > RANK_STAR_LEVEL_MAX) {
+    return null;
+  }
   return { tier: RANK_TIERS[Math.floor((level - 1) / 10)]!, n: 10 - ((level - 1) % 10) };
 }
 
-/** 传奇名次的 sanitize 上限（与 stats.sanitizeMatchRank 的 clamp(legend, 1, 20_000) 同源）。 */
+/** 传奇名次的 sanitize 上限（与 Rust sanitize_match_rank 的 clamp(legend, 1, 20_000) 同源）。 */
 const MATCH_RANK_LEGEND_MAX = 20_000;
-/** 非传奇分域上界：league 上限 10 × 10 − stars 0。 */
-const MATCH_RANK_LEAGUE_SCORE_MAX = 100;
 /**
  * 传奇分基数（P2-31）：任何传奇名次的分数都严格高于任何非传奇分数。
- * 旧实现用 10_000 − legend，与非传奇的 league×10 − stars 在 legend ≥ 9900 起撞区、
- * legend > 10_000 直接变负，于是传奇 #12000 会被段位折线画在青铜之下。
+ * 非传奇分域是 StarLevel 1–50（IR2-C-01），传奇分恒 ≥ 基数 − 20_000 = 51。
  */
-export const MATCH_RANK_LEGEND_BASE = MATCH_RANK_LEGEND_MAX + MATCH_RANK_LEAGUE_SCORE_MAX + 1;
+export const MATCH_RANK_LEGEND_BASE = MATCH_RANK_LEGEND_MAX + RANK_STAR_LEVEL_MAX + 1;
 
 /**
- * 段位曲线：传奇名次越小越好；非传奇用段位×10−星。缺样本返回 undefined。
- * 两个分域互不重叠（传奇恒 ≥ 101，非传奇恒 ≤ 100），折线的高低与真实段位序一致。
+ * 段位曲线：传奇名次越小越好；非传奇按 StarLevel 单调（1 = 青铜 10 … 50 = 钻石 1，越高越好）。
+ * 两个分域互不重叠（传奇恒 ≥ 51，非传奇恒 ≤ 50），折线的高低与真实段位序一致。
+ * `league` 是联赛 id、不是段位，不参与打分（IR2-C-01：旧实现按 league×10−stars 打分，
+ * 青铜段方向是反的，且同联赛里一律画成直线）。读不出段位 / 不可靠的旧记录返回 undefined（不进折线）。
  * legend 超出 sanitize 上限（未净化的侧车脏值）先夹到上限，避免掉出传奇域。
  */
 export function matchRankScore(rank: RankMedal | undefined): number | undefined {
@@ -81,8 +102,7 @@ export function matchRankScore(rank: RankMedal | undefined): number | undefined 
   if (rank.legend != null && rank.legend > 0) {
     return MATCH_RANK_LEGEND_BASE - Math.min(rank.legend, MATCH_RANK_LEGEND_MAX);
   }
-  if (rank.league == null || !Number.isFinite(rank.league)) return undefined;
-  return rank.league * 10 - (rank.stars ?? 0);
+  return rankMedalParts(rank) ? rank.stars : undefined;
 }
 
 /**

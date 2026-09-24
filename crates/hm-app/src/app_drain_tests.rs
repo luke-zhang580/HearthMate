@@ -74,11 +74,13 @@ fn friendly_match_lands_when_setting_on() {
     assert_eq!(stores.with_matches(|m| m.len()), 1);
 }
 
+/// 侧车读到的段位（`stars` 是 StarLevel 1–50，宿主带量程标记，IR2-C-01）。
 fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
     hm_core::types::RankMedal {
         league: Some(league),
         stars: Some(stars),
         legend: None,
+        star_scale: Some(50),
     }
 }
 
@@ -104,7 +106,8 @@ fn match_lands_with_sidecar_bg_rating_and_rank() {
     bg.bg_place = Some(2);
     let drain = EngineDrain {
         matches: vec![(bg, false), (record(now + 1, "GT_RANKED"), false)],
-        mem: Some(mem(Some(6543), Some(medal(5, 3)))),
+        // StarLevel 25 = 黄金 6（IR2-C-01：旧实现落库夹成 10，读回是「青铜 1」）
+        mem: Some(mem(Some(6543), Some(medal(5, 25)))),
         ..EngineDrain::default()
     };
     assert!(deliver_drain(&stores, &drain));
@@ -119,7 +122,11 @@ fn match_lands_with_sidecar_bg_rating_and_rank() {
         .iter()
         .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
         .expect("天梯局");
-    assert_eq!(ranked.rank, Some(medal(5, 3)), "天梯局该带段位徽章");
+    assert_eq!(
+        ranked.rank,
+        Some(medal(5, 25)),
+        "天梯局该带段位徽章，StarLevel 与量程标记原样落库"
+    );
     assert!(ranked.bg_rating.is_none());
 }
 
@@ -146,7 +153,8 @@ fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
 
     let revision = stores.matches_revision();
     let later = EngineDrain {
-        mem: Some(mem(Some(7000), Some(medal(4, 1)))),
+        // StarLevel 45 = 钻石 6（IR2-C-01：补录路径同样不得夹到 10）
+        mem: Some(mem(Some(7000), Some(medal(5, 45)))),
         ..EngineDrain::default()
     };
     assert!(deliver_drain(&stores, &later), "补写要报有变化");
@@ -161,7 +169,7 @@ fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
         .iter()
         .find(|r| r.game_type.as_deref() == Some("GT_RANKED"))
         .expect("天梯局");
-    assert_eq!(ranked.rank, Some(medal(4, 1)));
+    assert_eq!(ranked.rank, Some(medal(5, 45)));
 
     // 队列已清空：再来一帧不同分数也不覆盖
     let again = EngineDrain {

@@ -709,7 +709,7 @@ test('D1-08：两主题的文字 / 状态徽章在卡片、侧栏、输入框、
 
 /* ───────── IR-E2-05：胜率 / 胜负原色作字，D1-08 矩阵没覆盖的表面（悬停行 / 展开行） ───────── */
 
-test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡片 / 悬停行 / 展开行三种表面达 AA', () => {
+test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡片、卡片 + 悬停行、卡片 + 展开行三种表面达 AA', () => {
   const css = read(TOKENS);
   const dark = ruleBody(css, ':root {', 'A 段');
   const light = ruleBody(css, "html[data-base='light'] {", 'B 段');
@@ -743,7 +743,10 @@ test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡
   const tdWin = ruleBody(main, 'td.win {', 'td.win');
   assert.match(tdWin, /var\(--hm-ok-text\)/, 'td.win 应作 -text（IR-E2-05，UI-08 当时漏了这条）');
 
-  // 对比度：卡片 / 悬停行 / 展开行（accent-soft 叠 base）三种表面，两主题
+  // 对比度：卡片 / 卡片 + 悬停行 / 卡片 + 展开行三种表面，两主题。战绩表、竞技场职业榜都在 .card 里，
+  // 行底是 base 之上先叠卡片（--hm-surface-1）再叠悬停 / 展开色——r5 验收打回：此前悬停与展开两种表面
+  // 漏了卡片那层（[base, hover] / [base, accent-soft]），深色 --hm-tie-text 算得 4.53 / 4.71 假绿，
+  // 真实 DOM 逐层合成是 3.98 / 4.20（raw/E2.md IR-E2-05 的口径就是「卡片 + 悬停」）
   const themes: [string, Map<string, string>][] = [
     ['深', tokenTable(dark)],
     ['浅', tokenTable(dark, light)],
@@ -755,10 +758,11 @@ test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡
     const base = tok('--hm-base');
     const accent = tok('--hm-accent');
     const accentSoft: Rgba = [accent[0], accent[1], accent[2], 0.14];
+    const card = tok('--hm-surface-1');
     const surfaces: [string, Rgba[]][] = [
-      ['卡片', [base, tok('--hm-surface-1')]],
-      ['悬停行', [base, tok('--hm-surface-hover')]],
-      ['展开行', [base, accentSoft]],
+      ['卡片', [base, card]],
+      ['卡片 + 悬停行', [base, card, tok('--hm-surface-hover')]],
+      ['卡片 + 展开行', [base, card, accentSoft]],
     ];
     for (const [surfName, layers] of surfaces) {
       for (const fg of ['--hm-wr-high-text', '--hm-wr-low-text', '--hm-ok-text', '--hm-tie-text']) {

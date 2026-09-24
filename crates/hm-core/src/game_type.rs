@@ -10,6 +10,7 @@
 //! | [`is_battlegrounds_duo`] | 含 `BATTLEGROUNDS_DUO` | `bg/session.rs::bg_is_duo`，外加 `tracker/{mod,constructed}.rs` 内联 |
 //! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs` |
 //! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `tracker/model.rs` |
+//! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增（IR2-I-01） |
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,6 +120,19 @@ pub fn is_mercenaries_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.starts_with("GT_MERCENARIES"))
 }
 
+/// 不使用玩家构筑卡组的模式（IR2-I-01）：战棋全部变体、佣兵。
+///
+/// 这类对局排队不写 Decks.log，追踪器手上的「当前卡组」只是上一局构筑留下的，落库时
+/// `deckCode` / `deckName` 必须为空；读侧（卡组战绩 / 卡组库统计）也按它排除已落库的旧记录，
+/// 否则战棋「前四记 WON」会算进那副构筑卡组的胜负。
+///
+/// 竞技场（选牌卡组经 `Starting Arena Game With Deck` 排队）、乱斗（`drop_stale_brawl_deck`
+/// 另有守卫）、练习 / 好友对战都用真实卡组，不在此列；缺 `gameType` 的旧记录判不出，也不算。
+#[must_use]
+pub fn is_deckless_type(game_type: Option<&str>) -> bool {
+    is_battlegrounds_type(game_type) || is_mercenaries_type(game_type)
+}
+
 /// 适合按对手原型归类的对局（WP-4A / F1-03）：构筑 PvP——天梯、休闲、好友对战。
 ///
 /// 竞技场 / 乱斗 / 练习 / 战棋里对手的牌不来自任何构筑原型：不判定、不回填、不进对阵矩阵。
@@ -135,8 +149,37 @@ pub fn is_archetype_eligible(game_type: Option<&str>) -> bool {
 mod tests {
     use super::{
         is_archetype_eligible, is_arena_type, is_battlegrounds_duo, is_battlegrounds_type,
-        is_mercenaries_type, GameType,
+        is_deckless_type, is_mercenaries_type, GameType,
     };
+
+    /// IR2-I-01：只有战棋与佣兵算「不用构筑卡组」；竞技场 / 乱斗 / 构筑 / 缺类型的旧记录都不算。
+    #[test]
+    fn deckless_types_are_battlegrounds_and_mercenaries_only() {
+        for gt in [
+            "GT_BATTLEGROUNDS",
+            "GT_BATTLEGROUNDS_FRIENDLY",
+            "GT_BATTLEGROUNDS_DUO",
+            "GT_BATTLEGROUNDS_DUO_FRIENDLY",
+            "GT_MERCENARIES_PVP",
+        ] {
+            assert!(is_deckless_type(Some(gt)), "{gt}");
+        }
+        for gt in [
+            "GT_RANKED",
+            "GT_CASUAL",
+            "GT_VS_FRIEND",
+            "GT_ARENA",
+            "GT_UNDERGROUND_ARENA",
+            "GT_TAVERNBRAWL",
+            "GT_VS_AI",
+        ] {
+            assert!(!is_deckless_type(Some(gt)), "{gt} 用的是真实卡组");
+        }
+        assert!(
+            !is_deckless_type(None),
+            "缺 gameType 的旧记录判不出，不排除"
+        );
+    }
 
     /// WP-4A：只有构筑 PvP 进原型统计。
     #[test]

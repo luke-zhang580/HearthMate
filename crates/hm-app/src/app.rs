@@ -1347,9 +1347,13 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
         if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
             // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
             let code_fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            // IR2-I-01：战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
+            // （盘上不动，R2），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
+            // 主窗「当前卡组」与悬浮层卡组面板读的都是这一个 `deck.record`。
             let results: Vec<&str> = lk
                 .matches
                 .iter()
+                .filter(|m| !hm_core::game_type::is_deckless_type(m.game_type.as_deref()))
                 .filter(|m| m.shares_deck_list(code, code_fingerprint.as_deref()))
                 .map(|m| m.result.as_str())
                 .collect();
@@ -1370,6 +1374,10 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
         let mut losses = 0_i64;
         for m in &lk.matches {
             if m.opp_name.as_deref() != Some(name.as_str()) {
+                continue;
+            }
+            // 战棋没有「对手」（L-21），名次换算的 WON / LOST 也不是胜负：旧记录若带了大厅玩家名也不算
+            if hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()) {
                 continue;
             }
             match m.result.as_str() {
@@ -3036,6 +3044,7 @@ mod tests {
             deck_code: deck.map(str::to_owned),
             opp_name: opp.map(str::to_owned),
             result: result.to_string(),
+            game_type: None,
         };
         StoreLookups {
             matches: vec![
@@ -3092,6 +3101,62 @@ mod tests {
         };
         attach_store_lookups(&mut snap, &lookups());
         assert!(snap.deck.as_ref().and_then(|d| d.record.as_ref()).is_none());
+    }
+
+    /// IR2-I-01：旧版本「同一次启动先构筑后战棋」时，把构筑卡组码写进了战棋记录（佣兵同理）。
+    /// `deck.record`（主窗「当前卡组」与悬浮层卡组面板共用这一个出口）读时排除这类记录；
+    /// 战棋名次换算的 WON / LOST 也不进重逢战绩。
+    #[test]
+    fn deck_record_and_opp_history_skip_deckless_game_types() {
+        use crate::stores::MatchLite;
+        let row =
+            |gt: Option<&str>, deck: Option<&str>, opp: Option<&str>, result: &str| MatchLite {
+                deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(deck),
+                deck_code: deck.map(str::to_owned),
+                opp_name: opp.map(str::to_owned),
+                result: result.to_string(),
+                game_type: gt.map(str::to_owned),
+            };
+        let lk = StoreLookups {
+            matches: vec![
+                row(Some("GT_RANKED"), Some(DECK_A), Some("Foo#1234"), "LOST"),
+                row(Some("GT_ARENA"), Some(DECK_A), None, "WON"),
+                // 旧数据：战棋前四 / Duo 前二记 WON、佣兵胜，都带着上一局构筑的卡组码
+                row(
+                    Some("GT_BATTLEGROUNDS"),
+                    Some(DECK_A),
+                    Some("Foo#1234"),
+                    "WON",
+                ),
+                row(Some("GT_BATTLEGROUNDS_DUO"), Some(DECK_A), None, "WON"),
+                row(Some("GT_MERCENARIES_PVP"), Some(DECK_A), None, "WON"),
+            ],
+            ..StoreLookups::default()
+        };
+        let mut snap = hm_core::types::AppState {
+            deck: Some(hm_core::types::DeckVM {
+                code: Some(DECK_A.to_string()),
+                ..hm_core::types::DeckVM::default()
+            }),
+            opp: hm_core::types::OppVM {
+                name: Some("Foo#1234".to_string()),
+                ..hm_core::types::OppVM::default()
+            },
+            ..hm_core::types::AppState::default()
+        };
+        attach_store_lookups(&mut snap, &lk);
+        let record = snap
+            .deck
+            .as_ref()
+            .and_then(|d| d.record.clone())
+            .expect("构筑 + 竞技场两局");
+        assert_eq!(
+            (record.w, record.l),
+            (1, 1),
+            "只数天梯负 + 竞技场胜（竞技场有自己的卡组，不误伤）；旧实现 4-1"
+        );
+        let h = snap.opp.history.clone().expect("天梯交手过一局");
+        assert_eq!((h.wins, h.losses), (0, 1), "战棋那条同名记录不算重逢");
     }
 
     #[test]

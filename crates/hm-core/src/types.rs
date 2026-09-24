@@ -2066,7 +2066,10 @@ contract! {
 }
 
 contract! {
-    /// 段位徽章（标准 / 狂野各一份）：league 段位、stars 星数、legend 传奇名次。
+    /// 段位徽章（标准 / 狂野各一份），字段取自游戏的 `MedalInfo`（IR2-C-01 核对）：
+    /// - `league`：`LeagueId`，联赛表 id（新手联赛 / 常规天梯之类），**不是段位**、没有大小序，只存不解读；
+    /// - `stars`：`StarLevel`，1 = 青铜 10 … 50 = 钻石 1（每 10 级一段）；传说看 `legend`；
+    /// - `legend`：传说名次（`LegendRank`，> 0 才有效）。
     pub struct RankMedal {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub league: Option<i64>,
@@ -2074,6 +2077,12 @@ contract! {
         pub stars: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub legend: Option<i64>,
+        // IR2-C-01：`stars` 的量程标记。`Some(50)` = 本版起写入，`stars` 是 1–50 的 StarLevel；
+        // 缺省 = 旧版本写的记录——那时落库把 `stars` 夹到 0–10，旧记录的 `stars == 10` 分不清是
+        // 青铜 1 还是被夹过的更高段位，渲染层按「不可靠」处理、不编段位（R2：读时兼容，不改盘）。
+        // 用 `//` 不用 `///`：字段文档会进 ts-rs 生成物。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub star_scale: Option<i64>,
     }
 }
 

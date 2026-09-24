@@ -30,6 +30,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { hostBodyHtml, withDom } from './fixtures/dom';
+import {
+  describe as describeEl,
+  hostSheets,
+  isScrollContainer,
+  loadRules,
+  usedValue,
+  type CascadeEnv,
+} from './fixtures/cssCascade';
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => {
@@ -529,39 +538,98 @@ test('IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列
   assert.doesNotMatch(zh['matches.barLine']!, /[（）]/, '不得再含全角括号');
 });
 
-/* ───────────────────────── IR-E2-03：表头 sticky 被 overflow-x:auto 吞掉 ───────────────────────── */
+/* ───────────────────────── R5-X1 / IR-E2-03：表头 sticky 的滚动容器与让位量 ───────────────────────── */
 
-test('IR-E2-03：.table-wrap / .table-scroll 只写 overflow-x 会被隐式换算出 overflow-y:auto，必须显式声明', () => {
-  const comp = read('src/renderer/styles/components-main.css');
-  const wrapAt = comp.indexOf('.table-wrap {');
-  assert.ok(wrapAt > 0, 'components-main.css 缺 .table-wrap');
-  const wrapBlock = comp.slice(wrapAt, comp.indexOf('\n}', wrapAt));
-  assert.match(
-    wrapBlock,
-    /overflow-y:\s*hidden/,
-    'IR-E2-03：.table-wrap 只写 overflow-x 时，UA 会把未声明的 overflow-y 换算成 auto，' +
-      '这层包裹就会变成离 th 最近的滚动容器（它自己从不纵向滚动），sticky 表头永远吸不住顶',
-  );
+/**
+ * `#content` 的内联尺寸（`@container` 量的就是它）：≥1100 一档、1280 宽窗口（≈1084，两列断点之下）、
+ * 出厂 1000 宽（≈794）、最小 820 宽（≈614，≤640 页头不再粘顶）。
+ */
+const CONTENT_WIDTHS = [1500, 1084, 794, 614] as const;
+/** 长列表：页头粘顶的宽度下，表头必须以 #content 为滚动容器、吸在页头正下方 */
+const LONG_TABLES: readonly string[] = [
+  'matches-table',
+  'matches-bg-heroes',
+  'matches-bg-duo-heroes',
+  'matches-mulligan-table',
+];
 
-  const main = read('src/renderer/styles/main.css');
-  const scrollAt = main.indexOf('.table-scroll {');
-  assert.ok(scrollAt > 0, 'main.css 缺 .table-scroll');
-  const scrollBlock = main.slice(scrollAt, main.indexOf('\n}', scrollAt));
-  assert.match(scrollBlock, /overflow-y:\s*hidden/, 'IR-E2-03：.table-scroll 同样缺 overflow-y');
-});
+/** `56px` / `0` → 数值；解析不出为 NaN（让下面的比较必然失败并写明原值） */
+function pxOf(v: string | undefined): number {
+  if (v === undefined) return Number.NaN;
+  const t = v.trim();
+  if (t === '0') return 0;
+  const m = /^(-?[\d.]+)px$/.exec(t);
+  return m ? Number(m[1]) : Number.NaN;
+}
 
-test('IR-E2-03：表头 sticky 的 top 必须让位给 #content 的 56px sticky 页头，不能是裸 0', () => {
-  const comp = read('src/renderer/styles/components-main.css');
-  const at = comp.indexOf('.table th {');
-  assert.ok(at > 0, 'components-main.css 缺 .table th');
-  const block = comp.slice(at, comp.indexOf('\n}', at));
-  assert.match(block, /position:\s*sticky/, '.table th 必须仍是 sticky（前一条已修好滚动容器）');
-  assert.match(
-    block,
-    /top:\s*var\(--hm-page-head-h/,
-    'IR-E2-03：top 必须用 --hm-page-head-h 让位，裸 top:0 会被 56px 的页头整半行压住',
-  );
-  assert.doesNotMatch(block, /top:\s*0;/, '不得回退成裸 top:0');
+/*
+ * 行为断言（原先两条源码锁只核「写了 overflow-y:hidden」「top 用了 --hm-page-head-h」，把缺陷锁成了规格）：
+ * sticky 相对**最近的滚动容器**计算，而 overflow 只有 visible / clip 不建滚动容器（CSS Overflow 3），
+ * `overflow-x:auto; overflow-y:hidden` 的包裹照样是滚动容器、自己又从不纵向滚动——85bab62 的
+ * `top:56px` 于是成了恒定下推，表头压住首行、从不吸顶（R5-X1：1000×2600 实测 th.top=1999 > 首行 1974）。
+ * 这里按宿主真实加载的三张样式表做层叠（fixtures/cssCascade），逐张表、逐个内容区宽度求：
+ *   ① 表头最近的滚动容器是谁；② 所在页的页头此时粘不粘顶、多高；③ 表头 top 的使用值。
+ * 不变量：滚动容器 = #content 且页头粘顶 → top = 页头高（停在页头正下方）；否则 top = 0。
+ * 另外长列表在页头粘顶的宽度下必须以 #content 为滚动容器（吸顶本身生效）。
+ * 真实像素（th.top 与页头底 / 首行的相对位置，滚动前后各一次）在 scripts/cascade-smoke 的 IR-E2-03 里量。
+ */
+test('R5-X1 / IR-E2-03：表头 sticky 的让位量与它真实的滚动容器一致——吸在 #content 的粘顶页头下；包裹若是滚动容器则 top 必须为 0', async () => {
+  const rules = loadRules(hostSheets('index'));
+  await withDom(hostBodyHtml('index'), ({ document }) => {
+    const content = document.getElementById('content');
+    assert.ok(content, 'index.html 缺 #content');
+    const tables = [...document.querySelectorAll('table.table')];
+    assert.ok(tables.length >= 5, `只找到 ${tables.length} 张 .table，扫描不作数`);
+    const bad: string[] = [];
+    let checked = 0;
+    for (const containerWidth of CONTENT_WIDTHS) {
+      const env: CascadeEnv = { rules, containerWidth };
+      // 反证：#content 自己必须是滚动容器，否则「滚动容器 = #content」的判定是空转
+      assert.ok(
+        isScrollContainer(content, env),
+        `@${containerWidth}：#content 不是滚动容器，扫描不作数`,
+      );
+      for (const table of tables) {
+        const label = table.id || describeEl(table);
+        if (!table.querySelector('th')) {
+          // 原型矩阵的表头由 appMatches/archetypeMatrix.ts 渲染：补一个探针格，层叠只看结构
+          const thead = table.querySelector('thead');
+          assert.ok(thead, `${label}：既没有 th 也没有 thead`);
+          thead.innerHTML = '<tr><th>probe</th></tr>';
+        }
+        const th = table.querySelector('th');
+        assert.ok(th, `${label}：找不到表头格`);
+        assert.equal(
+          usedValue(th, 'position', env),
+          'sticky',
+          `${label} @${containerWidth}：表头不再是 sticky`,
+        );
+        let port = th.parentElement;
+        while (port && port !== content && !isScrollContainer(port, env)) port = port.parentElement;
+        assert.ok(port, `${label}：表头不在 #content 里`);
+        const head = table.closest('.tab')?.querySelector('.page-head');
+        assert.ok(head, `${label}：找不到所在页的 .page-head`);
+        const headSticky = usedValue(head, 'position', env) === 'sticky';
+        const headH = pxOf(usedValue(head, 'height', env));
+        assert.ok(headH > 0, `${label} @${containerWidth}：页头高度解析不出，扫描不作数`);
+        const top = pxOf(usedValue(th, 'top', env));
+        const expected = port === content && headSticky ? headH : 0;
+        checked += 1;
+        if (top !== expected)
+          bad.push(
+            `${label} @${containerWidth}：滚动容器 ${describeEl(port)}、页头${headSticky ? '粘顶' : '不粘顶'}，` +
+              `th.top=${usedValue(th, 'top', env)} 应为 ${expected}px`,
+          );
+        if (headSticky && LONG_TABLES.includes(table.id) && port !== content)
+          bad.push(
+            `${label} @${containerWidth}：页头粘顶时表头的滚动容器应是 #content，实为 ${describeEl(port)}` +
+              '（它从不纵向滚动，表头吸不住顶）',
+          );
+      }
+    }
+    assert.ok(checked >= 20, `只核算了 ${checked} 组，扫描不作数`);
+    assert.deepEqual(bad, [], '表头 sticky 的让位量与滚动容器对不上（压行 / 不吸顶）：');
+  });
 });
 
 /* ───────────────────────── IR-E2-11：筛选下拉定宽裁英文长选项 ───────────────────────── */

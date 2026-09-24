@@ -988,8 +988,17 @@ function onboardStepModels(): OnboardStep[] {
       done: previewStepDone(),
       err: false,
       loading: false,
-      text: state.settings.overlayPreview ? t('btn.overlayPreview.on') : t('onboard.hint.preview'),
-      act: previewStepDone() ? null : { labelKey: 'onboard.act.preview', run: runTogglePreview },
+      // 按钮文案随预览开关切换、与点击动作一致（IR2-G-01）：此前预览打开后状态格写「关闭悬浮层预览」
+      // （那是按钮文案），按钮却仍写「打开预览」，再点一次实际是关闭并打勾
+      text: state.settings.overlayPreview ? t('onboard.hint.previewOn') : t('onboard.hint.preview'),
+      act: previewStepDone()
+        ? null
+        : {
+            labelKey: state.settings.overlayPreview
+              ? 'onboard.act.previewClose'
+              : 'onboard.act.preview',
+            run: runTogglePreview,
+          },
     },
     {
       done: onboardFlags(state.settings.onboardingStep).mode,

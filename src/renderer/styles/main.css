@@ -205,6 +205,19 @@ nav {
     padding: 0 20px;
   }
 
+  /* R5-X1：页头不粘顶的这一档，表格回到卡内横向滚动（最小窗口下英文长列可能放不下）。
+     包裹因此成了表头的滚动容器、而它从不纵向滚动——表头吸不住顶，top 必须回 0，
+     否则就是 85bab62 那种「表头恒定下推 56px 压住首行」。页头与表头都不粘顶，行也不必让位。 */
+  .table-wrap {
+    overflow-x: auto;
+  }
+  .table th {
+    top: 0;
+  }
+  .table tbody tr {
+    scroll-margin-top: 0;
+  }
+
   /* 窄宽导出类按钮只留图标，文案保留给读屏（D2-22） */
   .page-tools .btn > span {
     position: absolute;
@@ -820,16 +833,6 @@ select:focus {
   font: 400 11px/14px var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
-}
-
-.table-scroll {
-  overflow-x: auto;
-  /* IR-E2-03：只显式声明 x 轴会让 UA 把没写的 y 轴也算成 auto（CSS Overflow §3），
-     .table-scroll 就会被当成最近的滚动容器，表头的 `position:sticky` 相对它计算——
-     而它自身从不纵向滚动（高度随内容长，没什么可滚的），sticky 于是从未真正生效。
-     显式给 y 轴一个非 visible 的值（hidden，而不是让它保持隐式 visible）就不会触发这条换算规则；
-     .table-scroll 高度是 auto，hidden 不会裁掉任何东西。 */
-  overflow-y: hidden;
 }
 
 /* 结果列：胜 ok / 负 err，700（§5.5）；作字走 -text（IR-E2-05：--hm-ok 直接作字在浅色卡片 / 悬停 /

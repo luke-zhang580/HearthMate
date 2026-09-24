@@ -1639,12 +1639,18 @@ fn format_rank(rank: &hm_memory::protocol::Rank) -> Option<String> {
 }
 
 /// TS `rankDetailFromLine`：`legend <= 0` 不算数；三项全无即整档缺省。
+///
+/// 侧车的 `stars` 是 `StarLevel`（1–50）：带上量程标记 `starScale = 50`（IR2-C-01），落库后据此与
+/// 旧版本夹到 0–10 的记录区分开。
 fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
     let medal = |m: &hm_memory::protocol::RankMedal| -> Option<RankMedal> {
         let out = RankMedal {
             league: m.league.map(i64::from),
             stars: m.stars.map(i64::from),
             legend: m.legend.filter(|l| *l > 0).map(i64::from),
+            star_scale: m
+                .stars
+                .map(|_| hm_data::matches::record::RANK_STAR_LEVEL_MAX),
         };
         (out.league.is_some() || out.stars.is_some() || out.legend.is_some()).then_some(out)
     };
@@ -1973,6 +1979,9 @@ mod tests {
         let d = rank_detail(&rank).expect("有结构化段位");
         assert_eq!(d.standard.as_ref().and_then(|m| m.league), Some(3));
         assert_eq!(d.wild.as_ref().and_then(|m| m.legend), Some(120));
+        // IR2-C-01：有 StarLevel 就带量程标记（落库后与旧版本夹到 0–10 的记录区分）；没有星级不带
+        assert_eq!(d.standard.as_ref().and_then(|m| m.star_scale), Some(50));
+        assert_eq!(d.wild.as_ref().and_then(|m| m.star_scale), None);
         // 三项全无 → 整档缺省
         let empty = Rank::default();
         assert!(format_rank(&empty).is_none());

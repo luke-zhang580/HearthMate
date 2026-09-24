@@ -836,6 +836,7 @@ mod tests {
             league: Some(league),
             stars: Some(3),
             legend: None,
+            star_scale: Some(50),
         };
         let detail = RankDetail {
             standard: Some(medal(5)),

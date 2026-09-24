@@ -54,7 +54,7 @@ dpi?: number,
  */
 updatedAt: number, };
 
-export type RankMedal = { league?: number, stars?: number, legend?: number, };
+export type RankMedal = { league?: number, stars?: number, legend?: number, starScale?: number, };
 
 export type RankDetail = { standard?: RankMedal, wild?: RankMedal, };
 
