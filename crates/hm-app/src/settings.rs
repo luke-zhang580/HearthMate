@@ -738,14 +738,18 @@ pub fn redact_settings(mut s: Value) -> Value {
     s
 }
 
-/// URL 的 authority 段里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
+/// URL 里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
 /// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
+///
+/// 边界口径与日志脱敏共用 [`crate::logging::url_userinfo_at`]（IR-D-18）：记号到第一个空白为止，
+/// 密码里含 `/`、`?`、`#` 时 userinfo 延伸到最后一个 `@`——旧实现在第一个 `/?#` 处截 authority，
+/// `http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
 fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
     let start = url.find("://").map_or(0, |p| p + 3);
-    let end = url[start..]
-        .find(['/', '?', '#'])
+    let limit = url[start..]
+        .find(char::is_whitespace)
         .map_or(url.len(), |i| start + i);
-    url[start..end].rfind('@').map(|at| (start, start + at + 1))
+    crate::logging::url_userinfo_at(url, start, limit).map(|at| (start, at + 1))
 }
 
 /// 剥掉 URL 里的账号密码（E1-09）：`http://user:pass@proxy:8080` → `http://proxy:8080`。
@@ -2497,6 +2501,31 @@ mod tests {
         );
         let stored = sanitize_stored_settings(&json!({"proxyUrl": "https://a:b@p.lan:3128"}));
         assert_eq!(stored["proxyUrl"], json!("https://p.lan:3128"));
+    }
+
+    /// IR-D-18：明文密码里含 `#`、`?`、`/` 时，写入剥离与诊断包打码同样生效。旧实现按第一个
+    /// `/?#` 截 authority、找不到 `@`，三种输入都原样通过（密码明文落盘、下发、带进诊断包）。
+    #[test]
+    fn url_userinfo_with_delimiters_in_password_is_stripped_and_masked() {
+        for (input, stripped, masked) in [
+            ("http://bob:p#ss@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:p?ss@h:1", "http://h:1", "http://***@h:1"),
+            ("http://bob:pa/ss@h:1", "http://h:1", "http://***@h:1"),
+        ] {
+            assert_eq!(super::strip_url_userinfo(input), stripped, "{input}");
+            assert_eq!(super::mask_url_userinfo(input), masked, "{input}");
+            assert_eq!(
+                patch(json!({ "proxyUrl": input }))["proxyUrl"],
+                json!(stripped)
+            );
+            let diag = super::redact_settings_for_diagnostics(json!({ "obsUrl": input }));
+            assert_eq!(diag["obsUrl"], json!(masked), "{input}");
+        }
+        // 端口后面是路径：`@` 在路径 / 查询里，不是 userinfo
+        for keep in ["http://proxy.lan:8080/path?a=b@c", "socks5://10.0.0.1:1080"] {
+            assert_eq!(super::strip_url_userinfo(keep), keep);
+            assert_eq!(super::mask_url_userinfo(keep), keep);
+        }
     }
 
     /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。

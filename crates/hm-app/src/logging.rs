@@ -129,13 +129,14 @@ pub fn redact_log_text(text: &str) -> String {
                 continue;
             }
         }
-        // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）
+        // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
+        // 密码里含 `/`、`?`、`#` 时 userinfo 延伸到记号内最后一个 `@`（IR-D-18）
         if bytes[i] == b':' && text[i..].starts_with("://") {
             let auth = i + 3;
-            let n = span(bytes, auth, is_url_authority_byte);
-            if let Some(at) = text[auth..auth + n].rfind('@') {
+            let limit = auth + span(bytes, auth, is_url_token_byte);
+            if let Some(at) = url_userinfo_at(text, auth, limit) {
                 out.push_str("://***@");
-                i = auth + at + 1;
+                i = at + 1;
                 continue;
             }
         }
@@ -157,15 +158,47 @@ pub fn redact_log_text(text: &str) -> String {
     redact_home_paths(&out, process_homes())
 }
 
-/// URL authority 段（`userinfo@host:port`）里可能出现的字节：遇到路径 / 查询 / 片段分隔符、
-/// 空白、引号、尖括号、反斜杠就截止（E1-09 的扫描边界）。
-fn is_url_authority_byte(b: u8) -> bool {
+/// 日志里一个 URL 记号可能包含的字节：遇到空白、控制字符、引号、尖括号、反斜杠就截止。
+///
+/// 不在 `/`、`?`、`#` 处截止（IR-D-18）：密码里可以有这三个字符，authority 的边界由
+/// [`url_userinfo_at`] 在记号内部判断。
+fn is_url_token_byte(b: u8) -> bool {
     !(b.is_ascii_whitespace()
         || b.is_ascii_control()
-        || matches!(
-            b,
-            b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'
-        ))
+        || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
+}
+
+/// URL 里 userinfo 结尾那个 `@` 的字节下标（E1-09 / IR-D-18）；没有 userinfo 返回 `None`。
+///
+/// `auth` 是 `://` 之后（或无 scheme 时整串开头）的下标，`limit` 是这个 URL 记号的边界
+/// （设置值取第一个空白，日志取 [`is_url_token_byte`] 的截止处）。两级判据：
+///
+/// 1. authority（到第一个 `/`、`?`、`#` 为止）里有 `@` → 取其中最后一个（E1-09 原口径）；
+/// 2. 否则，若 authority 形如 `user:xxx`、`xxx` 不是纯数字端口、且其后还有 `/?#`——这是密码里
+///    含 `/?#` 的形态（`http://bob:p#ss@h:1`），userinfo 延伸到记号内最后一个 `@`。
+///    `host:8080/path?a=b@c`（端口后面是路径）与 `[::1]:4455/…` 不算，原样保留。
+///
+/// 旧实现只有第 1 级：明文密码里一旦含 `/?#`，找不到 userinfo，写入剥离、诊断包打码、
+/// 日志脱敏三道防线全部原样放过。
+#[must_use]
+pub fn url_userinfo_at(text: &str, auth: usize, limit: usize) -> Option<usize> {
+    let token = text.get(auth..limit)?;
+    let authority_end = token.find(['/', '?', '#']).unwrap_or(token.len());
+    let authority = &token[..authority_end];
+    if let Some(at) = authority.rfind('@') {
+        return Some(auth + at);
+    }
+    if authority_end == token.len() {
+        return None; // 整个记号就是 authority，里面没有 `@`
+    }
+    let (user, rest) = authority.split_once(':')?;
+    if user.is_empty() || user.starts_with('[') {
+        return None;
+    }
+    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None; // `host:port/…`：端口后面是路径，不是密码
+    }
+    token.rfind('@').map(|at| auth + at)
 }
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
@@ -219,8 +252,12 @@ fn process_homes() -> &'static [String] {
 /// 路径开头允许出现的前一个字节：行首、空白、引号、赋值 / 括号 / 分隔标点，以及 `/`
 /// （`file:///C:/Users/…`）。前一个是字母数字时不算路径开头——`https://x.com/home/page`
 /// 里的 `/home/` 是 URL 路径段，不是主目录。
+///
+/// 前一个字节 ≥ 0x80（非 ASCII 字符的尾字节）也算（IR-D-19）：本仓日志大量用全角 `：`、`（`
+/// 紧贴路径（`切换会话目录：C:\Users\张三\…`），旧口径下这些路径的用户名原样带出。
 fn path_start_ok(bytes: &[u8], at: usize) -> bool {
     at == 0
+        || bytes[at - 1] >= 0x80
         || matches!(
             bytes[at - 1],
             b' ' | b'\t'
@@ -299,11 +336,31 @@ fn generic_user_dir_len(text: &str, at: usize) -> Option<usize> {
     (seg > 0).then_some(j + seg - at)
 }
 
+/// Windows 扩展长度路径前缀（IR-D-19）：`\\?\`、`\\?\UNC\` 及其 `{:?}` / JSON 转义形态
+/// （`paths.rs` 的 canonicalize 产出的就是 `\\?\C:\Users\…`）。返回 `(前缀字节数, 是否 UNC)`；
+/// 不是前缀返回 `(0, false)`。
+fn device_prefix_len(text: &str, at: usize) -> (usize, bool) {
+    for (prefix, unc) in [
+        (r"\\\\?\\UNC\\", true),
+        (r"\\?\UNC\", true),
+        (r"\\\\?\\", false),
+        (r"\\?\", false),
+    ] {
+        if match_prefix_ci(text, at, prefix).is_some() {
+            return (prefix.len(), unc);
+        }
+    }
+    (0, false)
+}
+
 /// 把主目录前缀换成 [`HOME_PLACEHOLDER`]（EN-12）。
 ///
 /// 两种来源：`homes`（本进程的 `%USERPROFILE%` / `$HOME` 及其变体，覆盖改过位置的主目录）
 /// 与通用的 `X:\Users\<名>` / `/home/<名>` / `/Users/<名>`（覆盖别的账户、别的机器的路径）。
 /// 不在主目录下的绝对路径（如 `D:\Games\Hearthstone`）保留——安装目录是排查要看的。
+///
+/// IR-D-19：全角标点 / 汉字紧贴的路径（[`path_start_ok`]）与 `\\?\`、`\\?\UNC\` 前缀
+/// （[`device_prefix_len`]，前缀原样保留）同样替换。
 #[must_use]
 pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
     let bytes = text.as_bytes();
@@ -311,12 +368,31 @@ pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
     let mut i = 0usize;
     while i < bytes.len() {
         if text.is_char_boundary(i) && path_start_ok(bytes, i) {
-            let env_hit = homes
-                .iter()
-                .find_map(|h| match_prefix_ci(text, i, h).filter(|n| path_boundary(bytes, i + n)));
-            if let Some(len) = env_hit.or_else(|| generic_user_dir_len(text, i)) {
+            let (lead, unc) = device_prefix_len(text, i);
+            let at = i + lead;
+            let env_hit = homes.iter().find_map(|h| {
+                // `\\?\UNC\server\share\…` 对应的主目录写作 `\\server\share\…`：去掉开头的分隔符再比
+                let h = if unc {
+                    h.trim_start_matches(['\\', '/'])
+                } else {
+                    h.as_str()
+                };
+                if h.is_empty() {
+                    return None;
+                }
+                match_prefix_ci(text, at, h).filter(|n| path_boundary(bytes, at + n))
+            });
+            let generic = || {
+                if unc {
+                    None
+                } else {
+                    generic_user_dir_len(text, at)
+                }
+            };
+            if let Some(len) = env_hit.or_else(generic) {
+                out.push_str(&text[i..at]);
                 out.push_str(HOME_PLACEHOLDER);
-                i += len;
+                i = at + len;
                 continue;
             }
         }
@@ -875,6 +951,70 @@ mod tests {
         ] {
             assert_eq!(redact_log_text(keep), keep);
         }
+    }
+
+    /// IR-D-18：密码里含 `#`、`?`、`/` 时 userinfo 同样打码。旧实现按第一个 `/?#` 截 authority，
+    /// 找不到 `@`，密码原样落进日志与诊断包。
+    #[test]
+    fn redaction_masks_userinfo_with_delimiters_in_password() {
+        for (input, want) in [
+            ("http://bob:p#ss@h:1", "http://***@h:1"),
+            ("http://bob:p?ss@h:1", "http://***@h:1"),
+            ("http://bob:pa/ss@h:1", "http://***@h:1"),
+            (
+                r#"{"proxyUrl":"http://bob:p#ss@proxy:8080"} next"#,
+                r#"{"proxyUrl":"http://***@proxy:8080"} next"#,
+            ),
+        ] {
+            assert_eq!(redact_log_text(input), want, "{input}");
+        }
+        // 端口后面的路径 / 查询里的 `@` 不是 userinfo：原样保留（与 E1-09 的保留用例同口径）
+        for keep in [
+            "http://proxy.lan:8080/path?a=b@c",
+            "https://host/p@th",
+            "ws://[::1]:4455/x@y",
+        ] {
+            assert_eq!(redact_log_text(keep), keep);
+        }
+    }
+
+    /// IR-D-19：全角标点 / 汉字紧贴的路径与 `\\?\`、`\\?\UNC\` 前缀同样替换主目录。旧口径要求
+    /// 路径前一个字节是 ASCII 空白 / 引号 / 少数标点，这几种形态下 Windows 用户名原样带出。
+    #[test]
+    fn home_redaction_covers_fullwidth_prefix_and_device_paths() {
+        assert_eq!(
+            redact_home_paths("（C:\\Users\\张三\\x）", &[]),
+            "（<HOME>\\x）"
+        );
+        assert_eq!(redact_home_paths("：C:\\Users\\张三", &[]), "：<HOME>");
+        assert_eq!(
+            redact_home_paths("[watcher] 切换会话目录：C:\\Users\\张三\\Logs", &[]),
+            "[watcher] 切换会话目录：<HOME>\\Logs"
+        );
+        assert_eq!(
+            redact_home_paths("\\\\?\\C:\\Users\\张三\\x", &[]),
+            "\\\\?\\<HOME>\\x"
+        );
+        // `{:?}` / JSON 转义形态
+        assert_eq!(
+            redact_home_paths(r#"path="\\\\?\\C:\\Users\\dave\\x""#, &[]),
+            r#"path="\\\\?\\<HOME>\\x""#
+        );
+        // `\\?\UNC\server\share\…` 形态的漫游主目录
+        let homes = home_variants(r"\\fileserver\profiles\eve");
+        assert_eq!(
+            redact_home_paths(r"a \\?\UNC\fileserver\profiles\eve\AppData b", &homes),
+            r"a \\?\UNC\<HOME>\AppData b"
+        );
+        // 仍不误伤：URL 路径段与不在主目录下的安装目录
+        assert_eq!(
+            redact_home_paths("见 https://example.com/home/page", &[]),
+            "见 https://example.com/home/page"
+        );
+        assert_eq!(
+            redact_home_paths(r"安装目录：D:\Games\Hearthstone", &[]),
+            r"安装目录：D:\Games\Hearthstone"
+        );
     }
 
     #[test]
