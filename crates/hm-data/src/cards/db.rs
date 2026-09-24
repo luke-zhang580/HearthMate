@@ -2124,8 +2124,9 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
 /// | 读本地 | 否 | v6 → v5 → 随包快照；坏文件就地删 |
 /// | 建索引 | 否 | [`CardIndex::build`] |
 /// | commit 本地 | 是 | 换索引 + `mark_loaded` |
-/// | 探 build | 否 | 8 KB 目录索引 |
-/// | 标 `Downloading` | 是 | 读者此刻能看到「下载中」 |
+/// | 探 build | 否 | 8 KB 目录索引（有本地数据时：决定要不要下载） |
+/// | 标 `Downloading` | 是 | 读者此刻能看到「下载中」（此后一定出网下载） |
+/// | 补探 build | 否 | 强制刷新 / 无本地数据 / v5 旧缓存：选取哪个 build 目录 |
 /// | 下载 + 重探 build + 建索引 | 否 | 最长 3×15 s |
 /// | commit 下载 | 是 | 换索引 + `mark_loaded(Network)` |
 /// | 落盘 | 否 | 卡表 + meta，结果回锁内记账 |
@@ -2229,6 +2230,17 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         }
     }
 
+    // 走到这里就一定下载：**先**标 `Downloading`、报 0 字节，再补探 build（int-r6）。
+    // 补探只是在选取哪个 build 目录，属于下载这一段。先探再标的话，强制刷新 / 无本地数据 /
+    // v5 升级时，界面在这次出网（最长 8 s 超时）期间停在旧状态：点「重试」后「卡牌数据错误」
+    // 原样挂着，无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」
+    // （C2-06 / AR-02）不一致。
+    db.with_db(|d| {
+        d.status = CardsDbStatus::Downloading;
+        d.mark_changed();
+    });
+    progress(0, None);
+
     // 要下载哪个 build：本轮还没探过（强制刷新 / 无本地数据 / v5 旧缓存）就先探一次
     let target = match probed {
         Some(latest) => latest,
@@ -2241,11 +2253,6 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         }
     };
 
-    db.with_db(|d| {
-        d.status = CardsDbStatus::Downloading;
-        d.mark_changed();
-    });
-    progress(0, None);
     let downloaded = plan
         .download(http, target, &mut progress)
         .and_then(|(raw, stamp)| {
@@ -3013,6 +3020,19 @@ mod tests {
         assert_eq!(db.count(), 1);
         assert_eq!(stub.call_count(snapshot::HSJSON_LATEST_INDEX_URL), 0);
         assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
+        // IR-C-09-r1 之后卡表先按 build 目录取：这一请求同样走镜像（镜像没登记 build 目录
+        // → 404 → 回落镜像别名）。只查别名的话，build 目录误打缺省地址也会被 404 回落掩住、
+        // 照样绿（int-r6）。
+        assert_eq!(
+            stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
+            1,
+            "build 目录走镜像"
+        );
+        assert_eq!(
+            stub.call_count(&snapshot::hsjson_build_cards_url(251_952, "zhCN")),
+            0,
+            "build 目录也不碰缺省地址"
+        );
         assert_eq!(db.snapshot_copy().sources, mirror);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -5363,6 +5363,8 @@ mod tests {
     /// C2-06：首启下载 20 MB 卡库时状态页要看得到字节进度——下载在途时 `cardsDb` 带
     /// `downloadedBytes`（有总长再带 `totalBytes`），下载结束即撤掉；旧实现传空进度闭包，
     /// `cards.downloadingBytes` / `cards.downloadingProgress` 两个文案永远不可达。
+    /// 强制刷新时闸门先拦下的是下载前补探 build 的那次请求（IR-C-09-r1），
+    /// 这时也必须已进入下载（int-r6）。
     #[test]
     fn card_download_progress_reaches_the_frame() {
         use crate::test_support::GatedHttp;
@@ -5391,6 +5393,7 @@ mod tests {
 
     /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程 100 ms 内读得到卡库状态，
     /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
+    /// 闸门先拦下的是下载前补探 build 的请求（IR-C-09-r1），这段出网同样算下载中（int-r6）。
     #[test]
     fn card_download_does_not_block_readers() {
         use crate::test_support::{within, GatedHttp};
@@ -6082,6 +6085,17 @@ exports.RELATED_CARDS_DATA = {
             stub.call_count("https://api.hearthstonejson.com/v1/latest/zhCN/cards.json"),
             0,
             "配了镜像就不打缺省地址"
+        );
+        // IR-C-09-r1 之后卡表先按 build 目录取：同样走镜像，缺省地址一次都不碰（int-r6）
+        assert_eq!(
+            stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
+            1,
+            "build 目录走镜像"
+        );
+        assert_eq!(
+            stub.call_count("https://api.hearthstonejson.com/v1/251952/zhCN/cards.json"),
+            0,
+            "build 目录也不打缺省地址"
         );
 
         // 老文件 / 没有覆盖文件：四项全缺省
