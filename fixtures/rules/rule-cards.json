@@ -40,6 +40,17 @@
       "text": "Battlecry: If you have a Beast, summon a random Beast."
     },
     {
+      "id": "AT_015",
+      "name": "Convert",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "rarity": "RARE",
+      "set": "TGT",
+      "collectible": true,
+      "text": "Put a copy of an enemy minion into your hand. It costs (1)."
+    },
+    {
       "id": "AT_018",
       "name": "Confessor Paletress",
       "type": "MINION",
@@ -410,6 +421,18 @@
       "set": "ALTERAC_VALLEY",
       "collectible": true,
       "text": "Battlecry: Summon a Beast from your deck and give it Rush . If it kills a minion this turn, repeat."
+    },
+    {
+      "id": "AV_402",
+      "name": "The Lobotomizer",
+      "type": "WEAPON",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": ["HONORABLE_KILL", "TRIGGER_VISUAL"],
+      "rarity": "EPIC",
+      "set": "ALTERAC_VALLEY",
+      "collectible": true,
+      "text": "Honorable Kill: Get a copy of the top card of your opponent's deck."
     },
     {
       "id": "AV_405",
@@ -971,6 +994,18 @@
       "set": "BOOMSDAY",
       "collectible": true,
       "text": "While in your hand, this is a 3/4 copy of the last minion you played."
+    },
+    {
+      "id": "BOT_435",
+      "name": "Cloning Device",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": ["DISCOVER", "GEARS"],
+      "rarity": "COMMON",
+      "set": "BOOMSDAY",
+      "collectible": true,
+      "text": "Discover a copy of a minion in your opponent's deck."
     },
     {
       "id": "BOT_438",
@@ -2643,6 +2678,18 @@
       "text": "Secret: After your opponent casts a spell, destroy a random enemy minion."
     },
     {
+      "id": "CS2_003",
+      "name": "Mind Vision",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "FREE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Put a copy of a random card in your opponent's hand into your hand."
+    },
+    {
       "id": "CS3_005",
       "name": "Vanessa VanCleef",
       "type": "MINION",
@@ -3016,6 +3063,18 @@
       "text": "Summon 3 friendly minions that died this game."
     },
     {
+      "id": "DAL_729",
+      "name": "Madame Lazul",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY", "DISCOVER"],
+      "rarity": "LEGENDARY",
+      "set": "DALARAN",
+      "collectible": true,
+      "text": "Battlecry: Discover a copy of a card in your opponent's hand."
+    },
+    {
       "id": "DAL_736",
       "name": "Archivist Elysiana",
       "type": "MINION",
@@ -3129,6 +3188,28 @@
       "set": "STORMWIND",
       "collectible": true,
       "text": "Tradeable Resurrect 1 friendly Deathrattle minion. (Upgrades when Traded !)"
+    },
+    {
+      "id": "DED_514",
+      "name": "Copycat",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "races": ["BEAST"],
+      "rarity": "RARE",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "Battlecry: Add a copy of the next card your opponent plays to your hand."
+    },
+    {
+      "id": "DED_514e",
+      "name": "Copycat",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "STORMWIND",
+      "text": "Add a copy of the next card your opponent plays to your hand."
     },
     {
       "id": "DED_515",
@@ -4139,6 +4220,18 @@
       "text": "Battlecry: Invoke Galakrond."
     },
     {
+      "id": "DRG_306",
+      "name": "Envoy of Lazul",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Battlecry: Look at 3 cards. Guess which one is in your opponent's hand to get a copy of it."
+    },
+    {
       "id": "DRG_308",
       "name": "Mindflayer Kaahrj",
       "type": "MINION",
@@ -4668,6 +4761,55 @@
       "text": "Battlecry: Imbue your Hero Power, then trigger it."
     },
     {
+      "id": "EDR_521",
+      "name": "Tricky Satyr",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DEMON"],
+      "rarity": "COMMON",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Battlecry: Get a copy of the lowest Cost card in your opponent's hand."
+    },
+    {
+      "id": "EDR_522",
+      "name": "Mimicry",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "rarity": "COMMON",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Your opponent draws 2 cards. You get copies of them."
+    },
+    {
+      "id": "EDR_527",
+      "name": "Ashamane",
+      "type": "MINION",
+      "cost": 9,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY"],
+      "races": ["BEAST"],
+      "rarity": "LEGENDARY",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Battlecry: Fill your hand with copies of cards from your opponent's deck. They cost (3) less."
+    },
+    {
+      "id": "EDR_528",
+      "name": "Nightmare Fuel",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": ["COMBO", "DISCOVER"],
+      "rarity": "COMMON",
+      "set": "EMERALD_DREAM",
+      "collectible": true,
+      "text": "Discover a copy of a minion in your opponent's deck. Combo: With a Dark Gift ."
+    },
+    {
       "id": "EDR_530",
       "name": "Daydreaming Pixie",
       "type": "MINION",
@@ -5177,6 +5319,18 @@
       "text": "Tradeable Resurrect all friendly Beasts that cost (5) or more."
     },
     {
+      "id": "ETC_316",
+      "name": "Fight Over Me",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "EPIC",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Choose two enemy minions. They fight! Add copies of any that die to your hand."
+    },
+    {
       "id": "ETC_318",
       "name": "Boogie Down",
       "type": "SPELL",
@@ -5332,6 +5486,19 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "After you cast a spell, add a random Fire spell to your hand."
+    },
+    {
+      "id": "ETC_541",
+      "name": "Tony, King of Piracy",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["PIRATE"],
+      "rarity": "LEGENDARY",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: Replace your deck with a copy of your opponent's. Finale: Draw a card."
     },
     {
       "id": "ETC_832",
@@ -5497,6 +5664,19 @@
       "set": "LEGACY",
       "collectible": true,
       "text": "Battlecry: Summon all friendly minions that died this turn."
+    },
+    {
+      "id": "EX1_193",
+      "name": "Psychic Conjurer",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "races": ["UNDEAD"],
+      "rarity": "FREE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Battlecry: Copy a card in your opponent’s deck and add it to your hand."
     },
     {
       "id": "EX1_287",
@@ -6561,6 +6741,19 @@
       "text": "Battlecry: Discover a Secret . Put it into the battlefield."
     },
     {
+      "id": "GIL_198",
+      "name": "Azalina Soulthief",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Battlecry: Replace your hand with a copy of your opponent's."
+    },
+    {
       "id": "GIL_212",
       "name": "Ravencaller",
       "type": "MINION",
@@ -6906,6 +7099,18 @@
       "text": "Deal $3 damage to a character. If it dies, draw a Shadow spell."
     },
     {
+      "id": "GVG_028",
+      "name": "Trade Prince Gallywix",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "ROGUE",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "rarity": "LEGENDARY",
+      "set": "GVG",
+      "collectible": true,
+      "text": "Whenever your opponent casts a spell, gain a copy of it and give them a Coin."
+    },
+    {
       "id": "GVG_042",
       "name": "Neptulon",
       "type": "MINION",
@@ -7084,6 +7289,18 @@
       "set": "ICECROWN",
       "collectible": true,
       "text": "Discover a friendly minion that died this game. Summon it."
+    },
+    {
+      "id": "ICC_215",
+      "name": "Archbishop Benedictus",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "ICECROWN",
+      "collectible": true,
+      "text": "Battlecry: Shuffle a copy of your opponent's deck into your deck."
     },
     {
       "id": "ICC_281",
@@ -7310,6 +7527,19 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Prepare After you play a card, get a random Battlecry minion. It costs (2) less."
+    },
+    {
+      "id": "JAIL_430",
+      "name": "Azalina Soulsever",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY", "START_OF_GAME_KEYWORD"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Your starting Health is 40. Your deck is 20 cards, plus 20 copied from your enemy. Battlecry: Draw until your hand is full."
     },
     {
       "id": "JAIL_434",
@@ -7616,6 +7846,20 @@
       "set": "BATTLE_OF_THE_BANDS",
       "collectible": true,
       "text": "Secret: When your opponent ends their turn with no Mana, summon a random 3-Cost minion."
+    },
+    {
+      "id": "JAM_023",
+      "name": "Plagiarizarrr",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "classes": ["PRIEST", "ROGUE"],
+      "mechanics": ["BATTLECRY"],
+      "races": ["PIRATE"],
+      "rarity": "RARE",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: Get a copy of the top card of your opponent's deck."
     },
     {
       "id": "KAR_004",
@@ -8381,6 +8625,19 @@
       "text": "Secret: When your turn starts, Discover and cast a Secret from another class."
     },
     {
+      "id": "MAW_022",
+      "name": "Incriminating Psychic",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PRIEST",
+      "mechanics": ["DEATHRATTLE", "TAUNT"],
+      "races": ["DRAGON"],
+      "rarity": "COMMON",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Taunt Deathrattle: Copy two random cards from your opponent's hand."
+    },
+    {
       "id": "MAW_029",
       "name": "Weapons Expert",
       "type": "MINION",
@@ -8529,6 +8786,17 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Add 5 random cards from other classes to your hand. They are Temporary ."
+    },
+    {
+      "id": "MIS_919",
+      "name": "Puppet Theatre",
+      "type": "LOCATION",
+      "cost": 4,
+      "cardClass": "PRIEST",
+      "rarity": "COMMON",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Choose an enemy minion. Get a 1/1 copy of it that costs (1)."
     },
     {
       "id": "NEW1_016",
@@ -9026,6 +9294,15 @@
       "text": "Battlecry: If you played 4 other Dragons this game, craft a custom deck of Treasures.@ ({0} left!) @ (Ready!)"
     },
     {
+      "id": "ONY_005ta10",
+      "name": "Spyglass",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "set": "ALTERAC_VALLEY",
+      "text": "Put a copy of a random card in your opponent's hand into yours. It costs (3) less."
+    },
+    {
       "id": "ONY_009",
       "name": "Pet Collector",
       "type": "MINION",
@@ -9137,6 +9414,19 @@
       "text": "Battlecry: Discover a weapon. If your opponent guesses your choice, they get a copy."
     },
     {
+      "id": "REV_022",
+      "name": "Murloc Holmes",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["MURLOC"],
+      "rarity": "LEGENDARY",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: Solve 3 Clues about your opponent's cards to get copies of them."
+    },
+    {
       "id": "REV_246",
       "name": "Mysterious Visitor",
       "type": "MINION",
@@ -9147,6 +9437,19 @@
       "set": "REVENDRETH",
       "collectible": true,
       "text": "Battlecry: Reduce the Cost of cards copied from your opponent by (3)."
+    },
+    {
+      "id": "REV_253",
+      "name": "Identity Theft",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["DISCOVER"],
+      "spellSchool": "SHADOW",
+      "rarity": "COMMON",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Discover a copy of a card from your opponent's hand and deck."
     },
     {
       "id": "REV_308",
@@ -9738,6 +10041,18 @@
       "text": "Discover a Demon. Your next one costs (1) less."
     },
     {
+      "id": "SCH_159",
+      "name": "Mindrender Illucia",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "SCHOLOMANCE",
+      "collectible": true,
+      "text": "Battlecry: Replace your hand with a copy of your opponent's until end of turn."
+    },
+    {
       "id": "SCH_160",
       "name": "Wandmaker",
       "type": "MINION",
@@ -10041,6 +10356,18 @@
       "set": "SCHOLOMANCE",
       "collectible": true,
       "text": "Deathrattle: Summon a random 7-Cost minion."
+    },
+    {
+      "id": "SCH_717",
+      "name": "Keymaster Alabaster",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "rarity": "LEGENDARY",
+      "set": "SCHOLOMANCE",
+      "collectible": true,
+      "text": "Whenever your opponent draws a card, add a copy to your hand that costs (1)."
     },
     {
       "id": "SC_400",
@@ -10749,6 +11076,18 @@
       "text": "Rewind Battlecry: Cast 2 random Nature spells."
     },
     {
+      "id": "TIME_036",
+      "name": "Royal Informant",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Battlecry: Look at the right- most card in your opponent's hand. Either get a copy of it or increase its Cost by (2)."
+    },
+    {
       "id": "TIME_037",
       "name": "Disciple of the Dove",
       "type": "MINION",
@@ -10772,6 +11111,18 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Rewind , Rewind , Rewind Battlecry: Summon 2 random Legendary minions."
+    },
+    {
+      "id": "TIME_039",
+      "name": "Deja Vu",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": ["DISCOVER"],
+      "rarity": "RARE",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Discover a copy of a card in your opponent's hand."
     },
     {
       "id": "TIME_102",
@@ -11881,6 +12232,15 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Miniaturize Battlecry: Discover a Demon. Set its stats and Cost to this minion's."
+    },
+    {
+      "id": "TOY_700t5",
+      "name": "Copycat Deck",
+      "type": "SPELL",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "WHIZBANGS_WORKSHOP",
+      "text": "This deck is a copy of your opponent's."
     },
     {
       "id": "TOY_703",
@@ -13144,6 +13504,18 @@
       "text": "Deathrattle: Copy a card from your opponent's deck and add it to your hand."
     },
     {
+      "id": "UNG_035",
+      "name": "Curious Glimmerroot",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "UNGORO",
+      "collectible": true,
+      "text": "Battlecry: Look at 3 cards. Guess which one started in your opponent's deck to get a copy of it."
+    },
+    {
       "id": "UNG_072",
       "name": "Stonehill Defender",
       "type": "MINION",
@@ -13565,6 +13937,15 @@
       "set": "ISLAND_VACATION",
       "collectible": true,
       "text": "Your cards from another class cost (1) less."
+    },
+    {
+      "id": "VAC_464t10",
+      "name": "Spyglass",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "set": "ISLAND_VACATION",
+      "text": "Put a copy of a random card in your opponent's hand into yours. It costs (3) less."
     },
     {
       "id": "VAC_506",
@@ -14354,6 +14735,17 @@
       "set": "WONDERS",
       "collectible": true,
       "text": "Gain 4 Armor. Summon a random 4-Cost minion."
+    },
+    {
+      "id": "WON_342",
+      "name": "Convert",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "rarity": "RARE",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "Put a copy of an enemy minion into your hand. It costs (1)."
     },
     {
       "id": "WON_344",

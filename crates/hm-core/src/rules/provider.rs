@@ -28,6 +28,7 @@
 //! | `libram_reduction_on_play` / `_on_death` | [`LIBRAM_REDUCTION_ON_PLAY`] / [`LIBRAM_REDUCTION_ON_DEATH`] |
 //! | `pool_kind_of` | [`RuleSet::pool_kind_of`] |
 //! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
+//! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
 //!
 //! 四个默认方法（`ids_touch_counter` / `count_played_against` / `count_died_against` /
@@ -253,6 +254,10 @@ impl RulesProvider for RuleSet {
 
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         RuleSet::deck_affect_of(self, card_id)
+    }
+
+    fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
+        self.deck_affect().copies_from_opponent(creator_card_id)
     }
 
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {

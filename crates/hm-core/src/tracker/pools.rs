@@ -234,7 +234,9 @@ impl Tracker {
     ///
     /// 「从对手复制」与「另一职业」分开判（IR-A2-06，原先合成一个 `foreign` 并集）：
     ///
-    /// * `copied_from_opponent`：来源确定的敌方复制（`HandGained.foreign`，内战同职业也算）；
+    /// * `copied_from_opponent`：来源确定的敌方复制（内战同职业也算）——`HandGained.foreign`，
+    ///   或手牌实体的 CREATOR 是「复制对手牌」的卡（[`Tracker::creator_copies_from_opponent`]，
+    ///   IR-A2-06-r2：身份窃贼 / 思维窃取这类直接进手的复制）；
     ///   `created` 里的已知洗入牌没有逐张来源，一律不算；
     /// * `other_class`：[`card_is_other_class`]（与 tess 同一个判定；我方职业或卡牌职业未知时不算）。
     fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
@@ -248,6 +250,10 @@ impl Tracker {
                 .and_then(|c| card_is_other_class(c, my_klass))
                 .unwrap_or(false)
         };
+        // 手牌实体的 CREATOR 是「复制对手牌」的卡（IR-A2-06-r2）
+        let copied_by_creator = |eid: &i64| {
+            self.creator_copies_from_opponent(self.cs.my_hand_creator.get(eid).map(String::as_str))
+        };
         let mut out: Vec<HandAffectEntity> = Vec::new();
         for (eid, card_id) in &self.cs.my_hand {
             if card_id.is_empty() {
@@ -257,7 +263,7 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: gained.is_some(),
-                copied_from_opponent: gained.is_some_and(|g| g.foreign),
+                copied_from_opponent: gained.is_some_and(|g| g.foreign) || copied_by_creator(eid),
                 other_class: other_class(card_id),
                 in_hand: true,
             });
@@ -269,7 +275,7 @@ impl Tracker {
             out.push(HandAffectEntity {
                 card_id: g.card_id.clone(),
                 gained: true,
-                copied_from_opponent: g.foreign,
+                copied_from_opponent: g.foreign || copied_by_creator(eid),
                 other_class: other_class(&g.card_id),
                 in_hand: false,
             });
@@ -289,6 +295,16 @@ impl Tracker {
             });
         }
         out
+    }
+
+    /// 这个创建者是不是「复制对手牌」的卡（IR-A2-06-r1 / r2）：规则表的
+    /// `copiedFromOpponentCreators`，外加裂魂者阿扎莉娜（[`Tracker::is_azalina_copy`] 的
+    /// 既有口径，空规则表下也认）。
+    fn creator_copies_from_opponent(&self, creator: Option<&str>) -> bool {
+        creator.is_some_and(|c| {
+            !c.is_empty()
+                && (self.is_azalina_copy(Some(c), None) || self.rules.copies_from_opponent(c))
+        })
     }
 
     /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */

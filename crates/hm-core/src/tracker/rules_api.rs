@@ -495,6 +495,14 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// CREATOR 是这张卡的实体算不算来源确定的敌方复制（`deckAffect.json` 的
+    /// `copiedFromOpponentCreators`，IR-A2-06-r1 / r2；Rust 新增，TS 无对应）。
+    /// 默认 `false` = 不认任何 creator（裂魂者阿扎莉娜另由 tracker 的既有口径认）。
+    fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
+        let _ = creator_card_id;
+        false
+    }
+
     /* ─────── 卡组模型（`data/rules/deckModel.json`，WP-1B；都带「不知道」的默认实现） ─────── */
 
     /// 备牌区主人的类型（B2-02 / B2-18）。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，

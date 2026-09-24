@@ -18,6 +18,18 @@
 //! 只能在 `trackerPools.ts` 里硬编码一支分支。Rust 侧把来源提成三个可选谓词，
 //! 那支分支随之收敛成 `deckAffect.json` 里的一条普通规则——要不要进「受影响」
 //! 列表，从此只由规则表说了算。
+//!
+//! # 「从对手复制」的证据：creator 表（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2）
+//!
+//! 日志里没有「这张是复制自对手」的标签，能用的证据是实体的 CREATOR：身份窃贼、思维窃取、
+//! 心灵咒术师……这类卡造出来的牌必定是对手牌的复制。同文件的 `copiedFromOpponentCreators`
+//! 段登记这些卡（卡牌 id → 说明），tracker 按实体的 CREATOR 查表：手牌侧看手牌实体的创建者，
+//! 牌库侧看已知洗入牌逐张记下的创建者（大主教本尼迪塔斯、裂魂者阿扎莉娜……）。
+//!
+//! 收录口径：卡文说「把对手 / 敌方的牌复制进你的手牌或牌库」（登记表的卡文断言即此）。
+//! 不收：复制进场 / 直接施放的（`EX1_345` 心灵游戏、`BT_198` 灵魂之镜等，不在手牌 / 牌库）；
+//! 同一张卡造出的牌来源混杂的（`TIME_432` 一张取自己牌库、一张取对手；「可疑的」系列与
+//! `JAIL_861` 是把复制给对手，造给自己的是发现选项）——分不清逐张来源的一律不收，宁可少列。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -111,8 +123,9 @@ pub struct HandAffectEntity {
     pub card_id: String,
     /// 非本人牌库起始牌（登记在 `myHandGained` / `created` 上）
     pub gained: bool,
-    /// 来源确定的敌方复制（`HandGained.foreign`：裂魂者复制，或从自己牌库抽到却不在卡组码里）。
-    /// 牌库侧已知的洗入牌（`created`）没有逐张来源，一律不算（宁可少列，不猜）。
+    /// 来源确定的敌方复制：`HandGained.foreign`（裂魂者复制，或从自己牌库抽到却不在卡组码里），
+    /// 或实体的 CREATOR 在「复制对手牌」表里（IR-A2-06-r2；牌库侧的已知洗入牌按逐张记下的
+    /// CREATOR 判，IR-A2-06-r1）。没有证据的一律不算（宁可少列，不猜）。
     pub copied_from_opponent: bool,
     /// 另一职业的牌（`tracker::related::card_is_other_class`；职业未知不算）。
     pub other_class: bool,
@@ -168,6 +181,43 @@ const FILE: &str = "deckAffect.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.deckAffect/1";
 
+/// 「复制对手牌」creator 表在规则文件里的键（IR-A2-06-r1 / r2）。
+pub const COPY_CREATORS_KEY: &str = "copiedFromOpponentCreators";
+
+/// creator 表的卡文断言：卡文须说到「复制」与「对手 / 敌方」（登记进 `rule_tables` 由规则表校验核对）。
+pub const COPY_CREATOR_TEXT: &str =
+    r"(?i)(opponent|enemy).*\bcop(y|ies|ied)\b|\bcop(y|ies|ied)\b.*(opponent|enemy)";
+
+/// `copiedFromOpponentCreators` 段：卡牌 id（去系列前缀）→ 说明。
+///
+/// 值须是非空字符串（给人看的卡名 + 复制去向）；不是的条目丢弃并留痕（IR-A-07 口径：
+/// 装表前的非法项一律留痕，不静默吞掉）。
+fn copy_creators(
+    loader: &mut RuleLoader,
+    raw: Option<&serde_json::Value>,
+) -> IndexMap<String, String> {
+    let mut out = IndexMap::new();
+    let Some(raw) = raw else {
+        return out;
+    };
+    let Some(map) = raw.as_object() else {
+        loader.note(FILE, format!("{COPY_CREATORS_KEY} 不是对象，已忽略"));
+        return out;
+    };
+    for (id, note) in map {
+        match note.as_str().filter(|s| !s.is_empty()) {
+            Some(note) => {
+                out.insert(strip_set_prefix(id).to_owned(), note.to_owned());
+            }
+            None => loader.note(
+                FILE,
+                format!("{COPY_CREATORS_KEY} 条目 {id} 的说明须为非空字符串，已丢弃"),
+            ),
+        }
+    }
+    out
+}
+
 /// 联动规则表（`data/rules/deckAffect.json`）。
 ///
 /// 与抽牌池重叠时，tracker 在抽牌池结果上挂 affect，不另造一份假列表。
@@ -175,6 +225,8 @@ pub const SCHEMA: &str = "hearthmate.rules.deckAffect/1";
 #[derive(Debug, Clone, Default)]
 pub struct DeckAffectTables {
     rules: IndexMap<String, DeckAffectRule>,
+    /// 「复制对手牌」的生成者（去系列前缀的 id → 说明，IR-A2-06-r1 / r2）。
+    copied_from_opponent_creators: IndexMap<String, String>,
     src: String,
     verified: String,
 }
@@ -216,9 +268,12 @@ impl DeckAffectTables {
                 Err(err) => loader.note(FILE, format!("条目 {key} 结构非法（{err}），已丢弃")),
             }
         }
+        let copied_from_opponent_creators =
+            copy_creators(loader, raw.and_then(|v| v.get(COPY_CREATORS_KEY)));
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             rules,
+            copied_from_opponent_creators,
             src: src.unwrap_or_else(|| "HSJSON enUS cards.json".to_owned()),
             verified: verified.unwrap_or_else(|| "2026-09-09".to_owned()),
         }
@@ -236,22 +291,51 @@ impl DeckAffectTables {
         self.rules.get(strip_set_prefix(card_id))
     }
 
+    /// 「复制对手牌」的生成者表（去系列前缀的 id → 说明）。
+    #[must_use]
+    pub fn copied_from_opponent_creators(&self) -> &IndexMap<String, String> {
+        &self.copied_from_opponent_creators
+    }
+
+    /// CREATOR 是这张卡的实体是不是来源确定的敌方复制（id 归一化，IR-A2-06-r1 / r2）。
+    #[must_use]
+    pub fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
+        self.copied_from_opponent_creators
+            .contains_key(strip_set_prefix(creator_card_id))
+    }
+
     /// 规则表登记（C-12）。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        vec![rule_table(
-            "DECK_AFFECT_RULES",
-            &self.src,
-            &self.verified,
-            self.rules.keys().cloned(),
-            // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
-            // 这类 TS 继承的错条目只查类型照样过）
-            Some(RuleExpect {
-                text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give".to_owned()),
-                ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
-            }),
-            None,
-            game_build,
-        )]
+        vec![
+            rule_table(
+                "DECK_AFFECT_RULES",
+                &self.src,
+                &self.verified,
+                self.rules.keys().cloned(),
+                // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
+                // 这类 TS 继承的错条目只查类型照样过）
+                Some(RuleExpect {
+                    text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give".to_owned()),
+                    ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
+                }),
+                None,
+                game_build,
+            ),
+            // 「复制对手牌」的生成者（IR-A2-06-r1 / r2）：卡文须说到复制对手 / 敌方的牌。
+            // 含宝藏 / 套牌这类不可收藏 token 与 Copycat 的延时附魔（DED_514e）
+            rule_table(
+                "COPIED_FROM_OPPONENT_CREATORS",
+                &self.src,
+                &self.verified,
+                self.copied_from_opponent_creators.keys().cloned(),
+                Some(RuleExpect {
+                    text_pattern: Some(COPY_CREATOR_TEXT.to_owned()),
+                    ..RuleExpect::types(&["MINION", "SPELL", "WEAPON", "LOCATION", "ENCHANTMENT"])
+                }),
+                None,
+                game_build,
+            ),
+        ]
     }
 }
 
@@ -428,5 +512,50 @@ mod tests {
         let back = serde_json::to_value(&rule).expect("应能序列化");
         assert_eq!(back["type"], "MINION");
         assert_eq!(back["affect"], "costReduce");
+    }
+
+    /// IR-A2-06-r1 / r2：「复制对手牌」creator 表登记与查询都按去前缀 id；
+    /// 说明不是非空字符串的条目丢弃并留痕；登记成一张独立的规则表。
+    #[test]
+    fn copy_creators_normalize_ids_and_record_bad_entries() {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "rules": {},
+                "copiedFromOpponentCreators": {
+                    "EX1_339": "Thoughtsteal",
+                    "CORE_REV_253": "Identity Theft",
+                    "BAD_1": 1,
+                    "BAD_2": ""
+                }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::DeckAffectTables::load(&mut loader);
+        assert!(t.copies_from_opponent("EX1_339"));
+        assert!(t.copies_from_opponent("VAN_EX1_339"), "查询剥前缀");
+        assert!(t.copies_from_opponent("REV_253"), "登记时同样剥前缀");
+        assert!(!t.copies_from_opponent("LOOT_537"));
+        assert!(!t.copies_from_opponent("BAD_1"), "说明非法的条目不进表");
+        assert_eq!(t.copied_from_opponent_creators().len(), 2);
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(
+            issues.iter().all(|i| i.contains(super::COPY_CREATORS_KEY)),
+            "{issues:?}"
+        );
+        let names: Vec<String> = t
+            .rule_tables("251952")
+            .into_iter()
+            .filter_map(Result::ok)
+            .map(|table| table.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["DECK_AFFECT_RULES", "COPIED_FROM_OPPONENT_CREATORS"]
+        );
     }
 }
