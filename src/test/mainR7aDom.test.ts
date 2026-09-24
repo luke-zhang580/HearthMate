@@ -104,7 +104,7 @@ function rowActs(h: Harness, valueSel: string): string[] {
 
 /** 点行上的第 i 个修复动作 */
 function clickRowAct(h: Harness, valueSel: string, i = 0): void {
-  const btn = h.el(valueSel).closest('.kv')?.querySelectorAll('.kv-act button')[i];
+  const btn = [...(h.el(valueSel).closest('.kv')?.querySelectorAll('.kv-act button') ?? [])][i];
   assert.ok(btn, `${valueSel} 行没有第 ${i + 1} 个动作`);
   (btn as unknown as HTMLElement).click();
 }
