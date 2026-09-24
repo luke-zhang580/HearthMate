@@ -113,12 +113,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
     let Some(pid) = ctx.with(|c| c.hs_pid) else {
         // 炉石没在跑：与上面同理，清掉上一帧
-        let had = ctx.with(|c| {
-            let had = c.hs_window.is_some();
-            c.hs_window = None;
-            c.hs_window_vm = None;
-            had
-        });
+        let had = ctx.with(clear_window_frame);
         if had {
             tracker.reset();
             crate::overlay::update_overlay_visibility(handle);
@@ -175,6 +170,15 @@ pub(crate) fn apply_window_frame(
     }
     c.hs_window = Some(frame);
     changed
+}
+
+/// 进程探测给不出 pid（炉石退出 / 快照单拍失败）：清掉上一帧；返回此前是否有帧（有则调用方
+/// 重置跟踪器、刷显隐并广播）。
+pub(crate) fn clear_window_frame(c: &mut crate::context::Ctx) -> bool {
+    let had = c.hs_window.is_some();
+    c.hs_window = None;
+    c.hs_window_vm = None;
+    had
 }
 
 /// 悬浮层所在显示器的缩放系数（物理 → 逻辑）。读不到按 1.0。
@@ -951,6 +955,39 @@ mod tests {
         let vm = app.with(|c| c.hs_window_vm.clone()).expect("有 VM");
         assert_eq!(vm.updated_at, 10_000, "updatedAt 也按 5 s 取整");
         assert!((vm.client.width - 1920.0).abs() < f64::EPSILON);
+    }
+
+    /// IR-D-25：pid 被置 None 的那一拍（跟窗尚未采到 absent 的竞态，或进程快照单拍失败）清掉了
+    /// VM，却留着旧指纹；下一拍 pid 恢复、同一几何的帧再到时 `apply_window_frame` 判「没变」，
+    /// `hs_window_vm` 一直是 None——悬浮层回落显示器工作区、状态页「未跟随」，直到窗口任一字段变化。
+    #[test]
+    fn window_vm_is_rebuilt_after_a_pid_gap_with_the_same_geometry() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = crate::context::test_context(dir.path());
+        let frame = HsWindow {
+            present: true,
+            client: Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1600,
+                h: 900,
+            }),
+            ts: 1,
+            ..HsWindow::default()
+        };
+        assert!(app.with(|c| apply_window_frame(c, frame.clone(), 1.0, 10_000)));
+        assert!(app.with(|c| c.hs_window_vm.is_some()), "夹具：首帧建出 VM");
+        // pid 空缺的那一拍
+        assert!(app.with(super::clear_window_frame), "此前有帧");
+        assert!(app.with(|c| c.hs_window_vm.is_none()));
+        // pid 恢复，窗口没动：同一几何的帧再到
+        let again = HsWindow { ts: 2, ..frame };
+        let changed = app.with(|c| apply_window_frame(c, again, 1.0, 10_300));
+        assert!(
+            app.with(|c| c.hs_window_vm.is_some()),
+            "同一几何也要重建 VM，否则悬浮层停在回落位置"
+        );
+        assert!(changed, "VM 从无到有要广播");
     }
 
     #[test]
