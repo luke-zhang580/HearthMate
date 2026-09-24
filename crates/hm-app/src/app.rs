@@ -2925,6 +2925,9 @@ mod tests {
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
+            // IR2-J-12：可选字段也填满
+            reason: Some(hm_core::types::HotkeyFailureReason::Duplicate),
+            conflicts_with: Some("hotkeyNextDeck".to_string()),
         }];
         c.auto_launch_error = Some("reg".to_string());
         c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());

@@ -1,5 +1,5 @@
 /**
- * 宿主结构化问题在主窗上的本地化（IR-H-10 / IR-E-05 / IR-E-08）。
+ * 宿主结构化问题在主窗上的本地化（IR-H-10 / IR-E-05 / IR-E-08 / IR2-J-12）。
  *
  * 宿主此前下发拼好的展示串：内存侧车失败是英文常量 `sidecar error`；日志摄入是 watcher 英文串 +
  * 解析器英文串 + 竞技场积压中文串（全角分号）拼成的一句；热键注册失败只给第一个失败的加速键，
@@ -192,6 +192,63 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
         h.render();
         assert.equal(msg('set-hotkey-lock'), '');
         assert.equal(h.el('#set-hotkey-lock').classList.contains('is-invalid'), false);
+      },
+    );
+
+    await t.test(
+      'IR2-J-12：宿主判为本应用内重复的热键说「与本应用另一项热键重复」，不再归因于其它程序；设置页点名先占用的那一行',
+      () => {
+        h.show(
+          baseState({
+            settings: {
+              uiMode: 'expert',
+              hotkeyToggleOverlay: 'Alt+H',
+              hotkeyPanelOpp: 'Alt+H',
+              hotkeyToggleLock: 'Ctrl+L',
+            },
+            hs: {
+              hotkeyRegisterError: 'Ctrl+L',
+              hotkeyRegisterFailures: [
+                { key: 'hotkeyToggleLock', accel: 'Ctrl+L' },
+                {
+                  key: 'hotkeyPanelOpp',
+                  accel: 'Alt+H',
+                  reason: 'duplicate',
+                  conflictsWith: 'hotkeyToggleOverlay',
+                },
+              ],
+            },
+          }),
+        );
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.render();
+        const status = h.text('#st-hotkey');
+        const occupied = (accel: string): string =>
+          fill(ZH['status.hotkeyRegisterFailed']!, { accel });
+        assert.ok(status.includes(occupied('Ctrl+L')), `系统拒绝的那一个照旧说：${status}`);
+        assert.ok(
+          status.includes(fill(ZH['status.hotkeyDuplicate']!, { accel: 'Alt+H' })),
+          `重复的没说「与本应用另一项热键重复」：${status}`,
+        );
+        assert.ok(!status.includes(occupied('Alt+H')), `重复的仍说「被其它程序占用」：${status}`);
+
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
+        const rowOf = (id: string): HTMLElement =>
+          h.el(`#${id}`).closest('.setting-row') as unknown as HTMLElement;
+        const msg = (id: string): string =>
+          (rowOf(id).querySelector('.setting-error-msg')?.textContent ?? '').trim();
+        assert.equal(
+          msg('set-hotkey-panel-opp'),
+          fill(ZH['settings.hotkeyDuplicate']!, { accel: 'Alt+H', name: ZH['settings.hotkey']! }),
+          '设置页没点名先占用这个组合的那一行',
+        );
+        assert.ok(h.el('#set-hotkey-panel-opp').classList.contains('is-invalid'));
+        assert.equal(msg('set-hotkey'), '', '先占用的那一行照常注册，不挂错误');
+        assert.equal(msg('set-hotkey-lock'), occupied('Ctrl+L'));
+        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.render();
       },
     );
   });

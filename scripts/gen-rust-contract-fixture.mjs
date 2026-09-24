@@ -139,8 +139,16 @@ const state = {
     updateCheckError: 'timeout',
     updateSourceConfigured: true,
     hotkeyRegisterError: 'Alt+H',
-    // IR-E-08：每个注册失败的热键各一条
-    hotkeyRegisterFailures: [{ key: 'hotkeyToggleOverlay', accel: 'Alt+H' }],
+    // IR-E-08：每个注册失败的热键各一条；IR2-J-12：本应用内重复的带 reason / conflictsWith
+    hotkeyRegisterFailures: [
+      { key: 'hotkeyToggleOverlay', accel: 'Alt+H' },
+      {
+        key: 'hotkeyNextDeck',
+        accel: 'Alt+H',
+        reason: 'duplicate',
+        conflictsWith: 'hotkeyToggleOverlay',
+      },
+    ],
     autoLaunchError: 'denied',
     pendingMatchWrites: { retrying: 2, failed: 1, spillError: 'EACCES' },
     storeIssues: [

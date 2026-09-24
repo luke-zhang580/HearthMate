@@ -1204,6 +1204,7 @@ export const CONTRACT_VECTORS = {
     "GravePoolsVM",
     "GraveVM",
     "HeroDbfReply",
+    "HotkeyFailureReason",
     "HotkeyRegisterFailure",
     "HsVM",
     "HsWindowMode",

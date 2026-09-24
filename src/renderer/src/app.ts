@@ -67,7 +67,13 @@ import {
   renderRestoreRow,
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
-import { hotkeyFailuresOf, hotkeyRowId, ingestText, ingestTip } from './ui/hostIssues.js';
+import {
+  hotkeyFailuresOf,
+  hotkeyRowId,
+  hotkeyStatusText,
+  ingestText,
+  ingestTip,
+} from './ui/hostIssues.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText, cardsReadyRow } from './ui/cardsStatus.js';
 import { userErrText } from './ui/errText.js';
@@ -1746,7 +1752,9 @@ function renderStatus(): void {
   }
 
   // 热键/自启注册失败透出（D4）：失败才显示行，问题即诊断信息。
-  // IR-E-08：报全部失败的加速键，「去设置」深链到第一个失败的那一行（此前只认「显示 / 隐藏」）
+  // IR-E-08：报全部失败的加速键，「去设置」深链到第一个失败的那一行（此前只认「显示 / 隐藏」）。
+  // IR2-J-12：本应用两项同一组合的（宿主 reason = duplicate）说「与本应用另一项热键重复」，
+  // 不再一律「可能被其它程序占用」
   const hotkeyRow = $('#st-hotkey-row');
   const hotkeyFails = hotkeyFailuresOf(hs);
   if (hotkeyFails.length) {
@@ -1754,9 +1762,7 @@ function renderStatus(): void {
     const anchor = hotkeyRowId(hotkeyFails[0]?.key);
     setV(
       '#st-hotkey',
-      fmt('status.hotkeyRegisterFailed', {
-        accel: hotkeyFails.map((f) => f.accel).join(t('list.sep')),
-      }),
+      hotkeyStatusText(hotkeyFails),
       'err',
       // §5.2「hotkey 注册失败 → 去设置」
       { labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) },

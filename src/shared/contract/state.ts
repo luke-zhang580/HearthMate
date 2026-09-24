@@ -172,6 +172,8 @@ file?: string,
  */
 detail?: string, };
 
+export type HotkeyFailureReason = "duplicate";
+
 export type HotkeyRegisterFailure = { 
 /**
  * 设置键（`hotkeyToggleOverlay` / `hotkeyToggleLock` / …）：设置页据此把错误挂到那一行
@@ -180,7 +182,16 @@ key: string,
 /**
  * 加速键串（如 `Alt+H`）
  */
-accel: string, };
+accel: string, 
+/**
+ * 失败原因（IR2-J-12）：缺省 = 系统拒绝注册（多为被其它程序占用）；`duplicate` = 与本应用
+ * 另一项热键同一组合（见 `conflictsWith`）。i18n: status.hotkeyDuplicate / settings.hotkeyDuplicate
+ */
+reason?: HotkeyFailureReason, 
+/**
+ * `reason = duplicate` 时先用了这个组合的那一项设置键（设置页据此点名那一行）
+ */
+conflictsWith?: string, };
 
 export type HsVM = { appVersion?: string, hsPath?: string, logsDir?: string, scene?: string, processRunning: boolean, 
 /**

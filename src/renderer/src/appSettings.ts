@@ -20,7 +20,7 @@ import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { openBackupsFolder, runBackupData, runRestoreData } from './ui/backup.js';
 import { setTip } from './ui/tip.js';
-import { hotkeyFailuresOf } from './ui/hostIssues.js';
+import { hotkeyFailuresOf, hotkeyRowErrorText } from './ui/hostIssues.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import {
   applySkinFromSettings,
@@ -2410,7 +2410,7 @@ async function confirmHotkeyClear(
 }
 
 /**
- * 注册失败（被别的程序占用）：失败的那一行挂 `.setting-error-msg` + `i-err-f`。
+ * 注册失败（被别的程序占用 / 与本应用另一项重复，IR2-J-12）：失败的那一行挂 `.setting-error-msg` + `i-err-f`。
  * IR-E-08：按设置键挂到各自那一行——此前只挂在「显示 / 隐藏悬浮层」行，把「锁定」设成被占用的
  * 组合，变红的却是好好的 Alt+H，而真正失败的那一行（普通模式下还不可见）什么都不说。
  */
@@ -2421,7 +2421,8 @@ function syncHotkeyUi(): void {
     const failed = failures.find((f) => f.key === key);
     const dup = hotkeyDupErrors.get(key) ?? '';
     input.classList.toggle('is-invalid', !!failed || !!dup);
-    setRowError(input, failed ? fmt('status.hotkeyRegisterFailed', { accel: failed.accel }) : dup);
+    // IR2-J-12：宿主判为本应用内重复的，点名先占用这个组合的那一行（不说「被其它程序占用」）
+    setRowError(input, failed ? hotkeyRowErrorText(failed) : dup);
     // IR2-E-37：没设置的行「清除」不可点（此前照样可点，还弹「清空热键」确认）；
     // 依赖未开（悬浮层关着）时仍由 syncDepDisabled 的结论说了算
     const clear = document.querySelector<HTMLButtonElement>(
