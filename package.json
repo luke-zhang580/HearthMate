@@ -38,9 +38,6 @@
   "engines": {
     "node": ">=26.8.1"
   },
-  "hearthmate": {
-    "updateRepo": ""
-  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@firestone-hs/reference-data": "3.0.211",

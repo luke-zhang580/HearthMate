@@ -7,6 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# 更新检查源（D3 / EN-04）：GitHub `owner/repo`，空 = 不检查更新（出厂即空）。build.rs 按行读出、经
+# `HM_UPDATE_REPO` 编进二进制（`update::BUNDLED_UPDATE_REPO`）；运行期环境变量 `HEARTHMATE_UPDATE_REPO`
+# 优先，填了非法值即明确关闭。原在仓库根 package.json 的 `hearthmate.updateRepo`（r7-wasm0a：Rust 不再
+# include_str! npm 物件）。只写一行 `update-repo = "owner/repo"`，不要跨行、不要转义。
+[package.metadata.hearthmate]
+update-repo = ""
+
 [lints]
 workspace = true
 
