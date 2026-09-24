@@ -17,15 +17,33 @@ interface Installer {
   file: string;
   bytes: number;
 }
+interface InstallerBaseline {
+  installers: { msi?: number; nsis?: number };
+  headroom: number;
+  measuredAt: string | null;
+}
 interface InstallerSizeLib {
   INSTALLER_MAX_BYTES: number;
   listInstallers(bundleDir: string): Installer[];
-  oversizedInstallers(installers: Installer[], maxBytes?: number): Installer[];
+  oversizedInstallers(
+    installers: Installer[],
+    limit?: number | InstallerBaseline | null,
+  ): Installer[];
+  parseBaseline(text: string): InstallerBaseline | null;
+  installerLimit(file: string, baseline: InstallerBaseline | null): number;
 }
 const loadSizeLib = () =>
   import(
     pathToFileURL(path.join(REPO_ROOT, 'scripts', 'check-installer-size.mjs')).href
   ) as Promise<InstallerSizeLib>;
+
+interface BundleGuardLib {
+  forbiddenBundlePaths(paths: Iterable<string>): string[];
+}
+const loadBundleGuard = () =>
+  import(
+    pathToFileURL(path.join(REPO_ROOT, 'scripts', 'lib', 'bundleGuard.mjs')).href
+  ) as Promise<BundleGuardLib>;
 
 interface TauriConf {
   bundle: {
@@ -54,6 +72,86 @@ test('E1-11：安装包体积预算——超上限的挑出来，恰好等于上
     over.map((i) => i.file),
     ['b-setup.exe', 'c-setup.exe'],
   );
+});
+
+test('IR2-H-16：登记了实测基线时按「实测 + 20%」收紧（不超过总闸），坏基线按没有处理', async () => {
+  const lib = await loadSizeLib();
+  const mib = 1024 * 1024;
+  const baseline = lib.parseBaseline(
+    JSON.stringify({ installers: { nsis: 10 * mib, msi: 12 * mib }, measuredAt: '2026-09-25' }),
+  );
+  assert.ok(baseline, '合法基线');
+  assert.equal(baseline.headroom, 0.2, '缺省 20% 余量');
+  assert.equal(lib.installerLimit('HearthMate_0.9.0_x64-setup.exe', baseline), 12 * mib);
+  assert.equal(
+    lib.installerLimit('HearthMate_0.9.0_x64_zh-CN.msi', baseline),
+    Math.floor(12 * mib * 1.2),
+  );
+  assert.equal(lib.installerLimit('other.zip', baseline), lib.INSTALLER_MAX_BYTES);
+  const over = lib.oversizedInstallers(
+    [
+      { file: 'a-setup.exe', bytes: 12 * mib },
+      { file: 'b-setup.exe', bytes: 12 * mib + 1 },
+      { file: 'c.msi', bytes: 14 * mib },
+    ],
+    baseline,
+  );
+  assert.deepEqual(
+    over.map((i) => i.file),
+    ['b-setup.exe'],
+    '40 MiB 以内但超出实测 + 20% 的要红',
+  );
+  // 总闸封顶：基线本身接近 40 MiB 时不因 20% 放宽
+  const big = lib.parseBaseline(JSON.stringify({ installers: { nsis: 39 * mib } }));
+  assert.equal(lib.installerLimit('x-setup.exe', big), lib.INSTALLER_MAX_BYTES);
+  // 没有基线：总闸
+  assert.equal(lib.installerLimit('x-setup.exe', null), lib.INSTALLER_MAX_BYTES);
+  for (const bad of [
+    '{not json',
+    '{}',
+    JSON.stringify({ installers: {} }),
+    JSON.stringify({ installers: { nsis: -1 } }),
+    JSON.stringify({ installers: { nsis: 1.5 } }),
+    JSON.stringify({ installers: { nsis: 10 }, headroom: 3 }),
+  ]) {
+    assert.equal(lib.parseBaseline(bad), null, bad);
+  }
+});
+
+test('IR2-H-16：随包资源与前端产物的「禁止进包」清单——测试夹具 / 测试文件 / 测试目录 / sourcemap', async () => {
+  const { forbiddenBundlePaths } = await loadBundleGuard();
+  assert.deepEqual(
+    forbiddenBundlePaths([
+      'data/rules/secrets.json',
+      'locales/zh-CN.json',
+      'renderer/js/app.js',
+      'fixtures/golden/power/real-bg-1.log',
+      'crates/hm-app/../../fixtures/x',
+      'src/test/rendererDeckLib.test.ts',
+      'renderer\\js\\app.js.map',
+      'renderer/js/foo.test.js',
+    ]).map((p) => p.split('（')[0]),
+    [
+      'fixtures/golden/power/real-bg-1.log',
+      'crates/hm-app/../../fixtures/x',
+      'src/test/rendererDeckLib.test.ts',
+      'renderer/js/app.js.map',
+      'renderer/js/foo.test.js',
+    ],
+  );
+  // 当前的 bundle.resources 映射干净（verify-production-build 在构建期逐文件再核一遍）
+  const resources = (
+    JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
+      bundle: { resources: Record<string, string> };
+    }
+  ).bundle.resources;
+  assert.deepEqual(
+    forbiddenBundlePaths([...Object.keys(resources), ...Object.values(resources)]),
+    [],
+  );
+  // 两个构建脚本都接了这张清单
+  assert.match(read('scripts/verify-production-build.mjs'), /forbiddenBundlePaths\(candidates\)/);
+  assert.match(read('scripts/stage-tauri-frontend.mjs'), /forbiddenBundlePaths\(/);
 });
 
 test('E1-11：只认 msi/*.msi 与 nsis/*-setup.exe（与发版收集口径一致）', async () => {
