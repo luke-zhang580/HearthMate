@@ -27,7 +27,7 @@ import {
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
 
-/** 单行条形统计（§5.5 / §8）：label 104（min 72） + track 6 + text 76（min 56） tabular 右 + 形状（D2-11 / IR-E2-02） */
+/** 单行条形统计（§5.5 / §8）：label 104（min 56） + track 6 + text 按本卡最长数值定宽 tabular 右 + 形状（D2-11 / IR-E2-02 / IR-E2-02-r1：列线在 .bar-stats 容器上，行走 subgrid） */
 function appendBarRow(
   container: HTMLElement,
   label: string,
@@ -60,8 +60,8 @@ function appendBarRow(
   text.className = `bar-text shape ${wrShape(rate)} ${wrTone(rate)}`;
   text.textContent = fmt('matches.barLine', { w, l, rate });
   row.append(lab, track, text);
-  // [FIX] IR-E2-12：.bar-row 现在是 minmax(72,104)/minmax(32,1fr)/minmax(56,76) 三列栅格
-  //（下限留给四宫格 ≥1100 四列时的窄卡片，IR-E2-02）；样本量不另占一格，进 tooltip（§5.5 四宫格示例无 ○）
+  // [FIX] IR-E2-12：.bar-row 是 .bar-stats 三列栅格（minmax(56,104)/minmax(32,1fr)/max-content）的 subgrid
+  //（下限留给四宫格 ≥1100 四列时的窄卡片，IR-E2-02 / -r1）；样本量不另占一格，进 tooltip（§5.5 四宫格示例无 ○）
   const rows: [string, string][] = [
     [t('matches.filter.won'), String(w)],
     [t('matches.filter.lost'), String(l)],

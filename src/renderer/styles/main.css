@@ -569,10 +569,19 @@ select:focus {
   }
 }
 
+/* IR-E2-02-r1：三列栅格提到容器上，每行 .bar-row 以 subgrid 共用同一套列线——数值列按本卡最长的
+   那一串定宽（max-content），各行轨道起止照样对齐。原先每行各自一张 minmax(56px,76px) 的栅格，
+   `9999-9999 (100%)▲` 实宽 101px，justify-content:flex-end 让它向左溢出压进进度条 17px。
+   标签列下限 56 + 轨道下限 32 + 最长数值 101 + 2×8 列距 = 205，四宫格四列单卡内容区（约 213px）
+   仍放得下；标签超宽照旧省略号 + 行 tip */
 .bar-stats {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(56px, 104px) minmax(32px, 1fr) max-content;
+  gap: 4px 8px;
+}
+/* 空态 .hint、卡组库的 .note / 旧壳标题等非条形行独占一整行，不被塞进第一列 */
+.bar-stats > :not(.bar-row) {
+  grid-column: 1 / -1;
 }
 
 /* 行 24 / label 104 / track 6 / text 右对齐都在 components-main.css 的 .bar-stats 块；

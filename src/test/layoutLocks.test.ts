@@ -469,27 +469,54 @@ test('IR-E2-02：.bar-text 挂 .shape 后是 flex 容器，text-align:right 不�
   );
 });
 
-test('IR-E2-02：条形三列改用 minmax 下限，四宫格 ≥1100 四列（每卡约 213px）时不溢出卡片', () => {
-  const css = read('src/renderer/styles/components-main.css');
-  const at = css.indexOf('.bar-stats .bar-row {');
-  assert.ok(at > 0, 'components-main.css 缺 .bar-stats .bar-row');
-  const block = css.slice(at, css.indexOf('\n}', at));
-  assert.ok(block.length > 20, '.bar-stats .bar-row 规则体扫空了，断言不作数');
+test('IR-E2-02 / IR-E2-02-r1：条形三列提到 .bar-stats 容器、数值列按内容定宽，各行 subgrid 共用列线；最长数值也不压进度条、四宫格四列不溢出卡片', () => {
+  const main = read('src/renderer/styles/main.css');
+  const at = main.indexOf('\n.bar-stats {');
+  assert.ok(at > 0, 'main.css 缺 .bar-stats');
+  const block = main.slice(at, main.indexOf('\n}', at + 1));
+  assert.ok(block.length > 20, '.bar-stats 规则体扫空了，断言不作数');
+  assert.match(block, /display:\s*grid/, '列线要在容器上：.bar-stats 必须是 grid');
   const m =
-    /grid-template-columns:\s*minmax\((\d+)px,\s*\d+px\)\s+minmax\((\d+)px,\s*1fr\)\s+minmax\((\d+)px,\s*\d+px\)/.exec(
+    /grid-template-columns:\s*minmax\((\d+)px,\s*(\d+)px\)\s+minmax\((\d+)px,\s*1fr\)\s+max-content;/.exec(
       block,
     );
-  assert.ok(m, `.bar-row 的三列必须是 minmax(下限, 上限) 而不是死值：${block}`);
-  const [, labelMin, trackMin, textMin] = m.map(Number) as unknown as [
-    number,
-    number,
-    number,
-    number,
-  ];
-  // 8px 列距 × 2 + 三列下限必须留在四宫格单卡内容区（约 213px）以内，
+  assert.ok(
+    m,
+    'IR-E2-02-r1：数值列必须按内容定宽（max-content）——死上限 76px 装不下 `9999-9999 (100%)▲`' +
+      `（实宽约 101px），justify-content:flex-end 让它向左溢出压进进度条：${block}`,
+  );
+  const [labelMin, labelMax, trackMin] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  assert.ok(labelMin < labelMax, '标签列 minmax 下限应小于上限');
+  // 实测（D2 measure，11px tabular 数字 + ::after 形状符 8px + 2px 间距）：`9999-9999 (100%)▲`
+  // 101.1px；两道 8px 列距 + 标签 / 轨道下限 + 这串实宽必须留在四宫格四列单卡内容区（约 213px）内，
   // 否则 1100–1199 宽度会像 D2-11 之前那样把行撑出卡片
-  const totalMin = labelMin + trackMin + textMin + 16;
-  assert.ok(totalMin <= 213, `三列下限合计 ${totalMin}px，超出四宫格单卡内容区（约 213px）`);
+  const LONGEST_VALUE_PX = 102;
+  const total = labelMin + trackMin + LONGEST_VALUE_PX + 16;
+  assert.ok(
+    total <= 213,
+    `标签 / 轨道下限 + 最长数值 + 列距合计 ${total}px，超出单卡内容区约 213px`,
+  );
+  // 非条形行（空态 .hint、卡组库 .note / 旧壳标题）占整行，别被塞进第一列
+  assert.match(
+    main,
+    /\.bar-stats > :not\(\.bar-row\) \{\s*grid-column:\s*1 \/ -1;/,
+    '.bar-stats 的非条形子项要跨满三列',
+  );
+
+  const comp = read('src/renderer/styles/components-main.css');
+  const rowAt = comp.indexOf('.bar-stats .bar-row {');
+  assert.ok(rowAt > 0, 'components-main.css 缺 .bar-stats .bar-row');
+  const row = comp.slice(rowAt, comp.indexOf('\n}', rowAt)).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(row, /grid-column:\s*1 \/ -1;/, '每行要跨满容器的三列');
+  const cols = [...row.matchAll(/grid-template-columns:\s*([^;]+);/g)].map((x) => x[1]!.trim());
+  assert.equal(
+    cols.at(-1),
+    'subgrid',
+    '每行必须以 subgrid 共用容器列线（最后一条生效）——各自一张栅格时数值列逐行定宽，轨道右端对不齐',
+  );
+  // 不认 subgrid 的旧 WebView 退回前一条：同样不能给数值列死上限
+  for (const c of cols.slice(0, -1))
+    assert.doesNotMatch(c, /minmax\(\d+px,\s*\d+px\)\s*$/, `退路列宽的数值列不能是死上限：${c}`);
 });
 
 test('IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽）', () => {
