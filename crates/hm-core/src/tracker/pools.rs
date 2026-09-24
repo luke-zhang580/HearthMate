@@ -6,7 +6,7 @@
 //! （`deckAffectOf` + `drawPoolOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
 //!
 //! 曾经排在第二位的 `REV_246`（神秘访客）硬编码分支已收敛成 `deckAffect.json`
-//! 里的一条普通规则（`{ costReduce, hand, gained, foreign, includeDeck }`），
+//! 里的一条普通规则（`{ costReduce, hand, gained, copiedFromOpponent, includeDeck }`），
 //! 于是第三支就能覆盖它——一张卡要不要进「受影响」列表，从此只由规则表说了算。
 //! 分派位置随之从第二位移到第三位：`REV_246` 不在 `poolRules` / `genPool` 里，
 //! 卡名「神秘访客 / Mysterious Visitor」也不命中墓地池的名称兜底正则，
@@ -222,7 +222,7 @@ impl Tracker {
         )
     }
 
-    /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `foreign` 的输入）。
+    /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `copiedFromOpponent` / `otherClass` 的输入）。
     ///
     /// 三段来源，与它取代的 `REV_246` 硬编码分支逐条对应：
     ///
@@ -236,8 +236,9 @@ impl Tracker {
     ///
     /// * `copied_from_opponent`：来源确定的敌方复制（内战同职业也算）——`HandGained.foreign`，
     ///   或手牌实体的 CREATOR 是「复制对手牌」的卡（[`Tracker::creator_copies_from_opponent`]，
-    ///   IR-A2-06-r2：身份窃贼 / 思维窃取这类直接进手的复制）；
-    ///   `created` 里的已知洗入牌没有逐张来源，一律不算；
+    ///   IR-A2-06-r2：身份窃贼 / 思维窃取这类直接进手的复制）；`created` 里的已知洗入牌按
+    ///   逐张记下的牌库创建者判（[`Tracker::deck_copies_from_opponent`]，IR-A2-06-r1：大主教
+    ///   本尼迪塔斯 / 裂魂者这类洗进牌库的复制），同一张卡里有证据的与没证据的分开各出一条；
     /// * `other_class`：[`card_is_other_class`]（与 tess 同一个判定；我方职业或卡牌职业未知时不算）。
     fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
         let my_klass = self.class_of_player(self.cs.my_player_id);
@@ -281,18 +282,46 @@ impl Tracker {
             });
         }
         // '?' 是隐藏洗入（身份未知），并入 unknownCount 而不是逐张列
+        let deck_copies = self.deck_copies_from_opponent();
         for (card_id, n) in &self.cs.created {
             if card_id == "?" || *n <= 0 {
                 continue;
             }
-            out.push(HandAffectEntity {
+            // 有「从对手复制」证据的张数（IR-A2-06-r1）；其余张数没有来源证据，不算（宁可少列，不猜）
+            let copied = deck_copies.get(card_id).copied().unwrap_or(0).min(*n);
+            let entity = |copied_from_opponent: bool| HandAffectEntity {
                 card_id: card_id.clone(),
                 gained: true,
-                // 牌库侧的已知洗入牌没有逐张来源：不当成「从对手复制」（宁可少列，不猜）
-                copied_from_opponent: false,
+                copied_from_opponent,
                 other_class: other_class(card_id),
                 in_hand: false,
-            });
+            };
+            if copied > 0 {
+                out.push(entity(true));
+            }
+            if *n > copied {
+                out.push(entity(false));
+            }
+        }
+        out
+    }
+
+    /// 牌库里仍在的已知洗入牌中，有「从对手复制」证据的张数（cardId → 张数，IR-A2-06-r1）。
+    ///
+    /// 与 `created` 同一本账的口径：身份记在 `my_deck_origin`，未扣账（不在 `my_deck_debited`）
+    /// 即仍算在库；证据是入库时 / 入库后记下的创建者（`my_deck_creator`）。
+    fn deck_copies_from_opponent(&self) -> IndexMap<String, i64> {
+        let mut out: IndexMap<String, i64> = IndexMap::new();
+        for (eid, creator) in &self.cs.my_deck_creator {
+            if self.cs.my_deck_debited.contains(eid)
+                || !self.creator_copies_from_opponent(Some(creator.as_str()))
+            {
+                continue;
+            }
+            let Some(card_id) = self.cs.my_deck_origin.get(eid).filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            *out.entry(card_id.clone()).or_insert(0) += 1;
         }
         out
     }

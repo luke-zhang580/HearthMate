@@ -463,7 +463,7 @@ fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
 /// `REV_246` 神秘访客（PRIEST 随从 2 费，随包快照 zhCN）：
 /// 「<b>战吼：</b>使你从对手处复制的卡牌的法力值消耗减少（3）点。」
 ///
-/// 卡文不限区域，所以 `{ gained, foreign, includeDeck }` 三项全开：手牌里的敌方
+/// 卡文不限区域，所以 `{ gained, copiedFromOpponent, includeDeck }` 三项全开：手牌里的敌方
 /// 复制 + 牌库里已知的复制 + 身份未知的复制数。这条规则取代了 `tracker/pools.rs`
 /// 原先的硬编码分支，列表与 `unknownCount` 的语义都与它一致。
 #[test]
@@ -494,7 +494,7 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
 /// `JAIL_434` 被奴役的影魔（PRIEST 随从 2 费）：
 /// 「<b>亡语：</b>使你手牌中\n从对手处复制的牌的法力值消耗减少（1）点。」
 ///
-/// 与神秘访客同样是 `gained + foreign`，但卡文写死了「手牌中」——所以**不开**
+/// 与神秘访客同样是 `gained + copiedFromOpponent`，但卡文写死了「手牌中」——所以**不开**
 /// `includeDeck`：洗进牌库的那张 `P_2` 不进列表，也不报未知数。
 #[test]
 fn jail434_stays_inside_the_hand() {
@@ -783,13 +783,13 @@ fn without_rules_the_three_branches_stay_silent() {
 /// 全部走真事件，不直接写 `cs`：`myHandGained.foreign` 只有在
 /// 「从自己牌库抽到、却不在卡组码里」这条路径上才会被置真，写死会把它绕过去。
 ///
-/// | 实体 | 卡 | 怎么来的 | gained | foreign |
-/// | --- | --- | --- | --- | --- |
-/// | 11 | `M_1` 法师 | 卡组码里的牌，正常抽到 | 否 | 否 |
-/// | 12 | `COPY_M` 法师 | 从牌库抽到但不在卡组码里（敌方复制） | 是 | **是**（来源确定） |
-/// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成） | 是 | 是（异职业启发式） |
-/// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否（中立不算异职业） |
-/// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入的复制） | 是 | 是 |
+/// | 实体 | 卡 | 怎么来的 | gained | copiedFromOpponent | otherClass |
+/// | --- | --- | --- | --- | --- | --- |
+/// | 11 | `M_1` 法师 | 卡组码里的牌，正常抽到 | 否 | 否 | 否 |
+/// | 12 | `COPY_M` 法师 | 从牌库抽到但不在卡组码里（敌方复制） | 是 | **是**（来源确定） | 否 |
+/// | 13 | `P_1` 牧师 | 凭空进手（发现 / 生成，没有 CREATOR 证据） | 是 | 否 | 是 |
+/// | 14 | `N_1` 中立 | 凭空进手 | 是 | 否 | 否（中立不算他职业） |
+/// | 15 | `P_2` 牧师 | 凭空进**牌库**（洗入，没有 CREATOR 证据） | 是 | 否 | 是 |
 fn seed_mixed_hand(t: &mut Tracker) {
     start(t);
     t.feed_power_events(
