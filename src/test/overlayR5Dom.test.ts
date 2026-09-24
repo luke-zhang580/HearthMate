@@ -269,6 +269,55 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-F-13：卡组面板里「今日 W-L」只出现一处（底栏「今日」胶囊，§6.1 槽⑦）',
+        async () => {
+          const session = {
+            wins: 5,
+            losses: 3,
+            tied: 0,
+            bgGames: 2,
+            bgAvgPlace: 3.5,
+            bgTop1: 0,
+            bgTop4: 1,
+            bgRatingDelta: 20,
+          };
+          await host.push(() =>
+            constructed({
+              settings: { showSession: true },
+              extra: { session } as Partial<AppState>,
+            }),
+          );
+          const today = fill('session.today', { w: 5, l: 3 });
+          const panelText = el('#deck-panel').textContent ?? '';
+          assert.equal(
+            panelText.split(today).length - 1,
+            1,
+            `「${today}」在卡组面板里出现了不止一次`,
+          );
+          // 留下的是底栏胶囊：战棋四项进它的键值表说明（§6.1 槽⑦）
+          const pill = el('#deck-footer .foot-pill.today');
+          assert.equal(pill.textContent, today);
+          assert.ok(
+            (pill.getAttribute('data-tip-kv') ?? '').includes(ZH['session.bgAvg']!.split(' ')[0]!),
+          );
+          assert.equal(
+            document.querySelector('#deck-body .session-recap'),
+            null,
+            '正文里仍有今日会话行',
+          );
+          // 关掉会话摘要：一处都不出
+          await host.push(() =>
+            constructed({
+              settings: { showSession: false },
+              extra: { session } as Partial<AppState>,
+            }),
+          );
+          assert.ok(!(el('#deck-panel').textContent ?? '').includes(today));
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
