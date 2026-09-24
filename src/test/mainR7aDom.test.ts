@@ -27,6 +27,11 @@ interface MainAppModule {
   createMainApp(api: unknown): { start(): Promise<void>; render(): void };
 }
 
+/** appSettings 的导出面（与主窗同一个模块实例：ESM 缓存，不是第二次起入口） */
+interface AppSettingsModule {
+  expertActiveAnchors(s: AppSettings | undefined): string[];
+}
+
 const fill = (tpl: string, vars: Record<string, string | number>): string =>
   tpl.replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? `{${k}}`));
 
@@ -591,6 +596,57 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         const step5 = h.lastPatchWith('onboardingStep')!;
         assert.deepEqual(Object.keys(step5).sort(), ['onboardingStep', 'uiMode']);
         assert.equal(step5.uiMode, 'expert');
+        h.show(baseState());
+      },
+    );
+
+    await t.test(
+      'IR2-D-13：普通模式下专家专属设置偏离出厂值时，平铺页露出「有 N 项专家设置正在生效 · 查看」',
+      async () => {
+        const mod = await importRenderer<AppSettingsModule>('appSettings.js');
+        // 表里的出厂值与 Rust 缺省一致：出厂设置一项都不算「正在生效」
+        assert.deepEqual(mod.expertActiveAnchors(defaultSettings()), []);
+
+        h.show(baseState({ settings: { uiMode: 'normal' } }));
+        h.tab('settings');
+        assert.equal(
+          h.ctx.document.querySelector('#settings-normal #set-expert-active'),
+          null,
+          '没有偏离出厂值时不该出这一行',
+        );
+        // 审阅场景：专家模式开过独立面板窗、主播模式，重看引导选了「普通」
+        h.show(
+          baseState({ settings: { uiMode: 'normal', extraWindows: true, streamerMode: true } }),
+        );
+        const row = h.el('#settings-normal #set-expert-active');
+        assert.equal(row.classList.contains('hidden'), false);
+        assert.equal(
+          (row.querySelector('.hnt')?.textContent ?? '').trim(),
+          fill(ZH['settings.expertActive.hint']!, {
+            n: 2,
+            names: `${ZH['settings.extraWindows']}${ZH['list.sep']}${ZH['settings.streamerMode']}`,
+          }),
+        );
+        // 「查看」：就地露出这些行（普通模式下它们所在的折叠组整体收着）
+        const extra = (): HTMLElement =>
+          h.el('#set-extra-windows').closest('.setting-row') as unknown as HTMLElement;
+        assert.ok(extra().closest('.hidden'), '前提：普通模式下独立面板窗那一行不可见');
+        h.el('#btn-expert-active-view').click();
+        await flush();
+        assert.equal(extra().closest('.hidden'), null, '「查看」没把独立面板窗那一行露出来');
+        assert.equal(h.el('#set-streamer-mode').closest('.hidden'), null);
+        // 关回出厂值：这一行撤掉；切到专家模式时本来就不出
+        h.show(baseState({ settings: { uiMode: 'normal' } }));
+        assert.equal(
+          h.ctx.document.getElementById('set-expert-active')?.isConnected ?? false,
+          false,
+        );
+        h.show(baseState({ settings: { uiMode: 'expert', extraWindows: true } }));
+        assert.equal(
+          h.ctx.document.getElementById('set-expert-active')?.isConnected ?? false,
+          false,
+        );
+        h.tab('status');
         h.show(baseState());
       },
     );

@@ -2488,6 +2488,103 @@ function syncDetailUi(s: AppSettings): void {
 
 const NORMAL_HOST_ID = 'settings-normal';
 
+/* ───────── 普通模式下仍在生效的专家设置（IR2-D-13） ───────── */
+
+/**
+ * 只在专家模式露出、却在普通模式照常生效的高影响设置：键、出厂值（与 Rust `AppSettings::default()`
+ * 一致，mainR7aDom.test.ts 对拍 ts-default-settings.json）、设置行锚点。
+ * 模式开关不回收这些键（IR2-G-03 起连模块开关也不改写），用户切回普通模式后游戏画面上没有面板
+ * （都在独立面板窗里）、对手名一直被遮，普通设置页却找不到开关——所以在平铺页上明说
+ * 「有 N 项专家设置正在生效」，并给一个就地露出这些行的「查看」。
+ */
+const EXPERT_ACTIVE: readonly { key: keyof AppSettings; factory: boolean; anchor: string }[] = [
+  { key: 'extraWindows', factory: false, anchor: 'set-extra-windows' },
+  { key: 'overlayHideWhenUnfocused', factory: true, anchor: 'set-hide-unfocused' },
+  { key: 'streamerMode', factory: false, anchor: 'set-streamer-mode' },
+  { key: 'streamerMaskAlways', factory: false, anchor: 'set-streamer-mask-always' },
+  { key: 'recordFriendlyMatches', factory: true, anchor: 'set-record-friendly' },
+  { key: 'autoDetectDeck', factory: true, anchor: 'set-autodetect' },
+  { key: 'clipboardWatch', factory: false, anchor: 'set-clipboard' },
+  { key: 'turnSound', factory: false, anchor: 'set-turn-sound' },
+  { key: 'obsEnabled', factory: false, anchor: 'set-obs-enabled' },
+  { key: 'twitchEnabled', factory: false, anchor: 'set-twitch' },
+  { key: 'httpOverlayEnabled', factory: false, anchor: 'set-http-overlay' },
+  { key: 'showEffects', factory: false, anchor: 'set-show-effects' },
+  { key: 'showPlayOrder', factory: false, anchor: 'set-show-playorder' },
+  { key: 'showDiscover', factory: false, anchor: 'set-show-discover' },
+  { key: 'showCounters', factory: false, anchor: 'set-show-counters' },
+];
+
+/** 偏离出厂值的专家专属键 → 各自设置行的锚点（按表序） */
+export function expertActiveAnchors(s: AppSettings | undefined): string[] {
+  if (!s) return [];
+  return EXPERT_ACTIVE.filter(({ key, factory }) => Boolean(settingField(s, key)) !== factory).map(
+    ({ anchor }) => anchor,
+  );
+}
+
+const EXPERT_ACTIVE_ROW_SEL = '#set-expert-active';
+let expertActiveRow: HTMLElement | null = null;
+/** 本次排版所依据的「正在生效的专家设置」（applyUiModeLayout 开头按传入的 settings 算） */
+let expertActiveNow: string[] = [];
+
+function anchorLabel(anchor: string): string {
+  const row = document.getElementById(anchor)?.closest<HTMLElement>('.setting-row');
+  return (row?.querySelector('.lbl')?.textContent ?? '').trim() || anchor;
+}
+
+/** 就地露出这些行（普通模式深链逃生口，同 revealSettingAnchor），滚到第一行 */
+function revealExpertActive(): void {
+  let first: HTMLElement | null = null;
+  for (const anchor of expertActiveNow) {
+    if (revealSettingAnchor(anchor) && !first) first = document.getElementById(anchor);
+  }
+  first?.closest<HTMLElement>('.setting-row')?.scrollIntoView({ block: 'center' });
+}
+
+/** 普通模式专属的一行（index.html 里没有它，同「显示内容」）；不挂 data-setting，它不写任何键 */
+function ensureExpertActiveRow(): HTMLElement {
+  if (expertActiveRow) return expertActiveRow;
+  const row = document.createElement('div');
+  row.className = 'setting-row row';
+  row.id = EXPERT_ACTIVE_ROW_SEL.slice(1);
+  const lbl = document.createElement('span');
+  lbl.className = 'lbl';
+  lbl.dataset.i18n = 'settings.expertActive';
+  lbl.textContent = t('settings.expertActive');
+  const hnt = document.createElement('span');
+  hnt.className = 'hnt';
+  const ctl = document.createElement('span');
+  ctl.className = 'ctl';
+  const view = document.createElement('button');
+  view.type = 'button';
+  view.className = 'btn secondary';
+  view.id = 'btn-expert-active-view';
+  const viewText = document.createElement('span');
+  viewText.dataset.i18n = 'settings.expertActive.view';
+  viewText.textContent = t('settings.expertActive.view');
+  view.append(viewText);
+  view.addEventListener('click', revealExpertActive);
+  ctl.append(view);
+  const dot = document.createElement('span');
+  dot.className = 'save-dot';
+  row.append(lbl, hnt, ctl, dot);
+  expertActiveRow = row;
+  return row;
+}
+
+/** 说明写出条数与各行的名字（取设置行标签本身，切语言跟着 applyI18n 走的标签一起变） */
+function syncExpertActiveUi(): void {
+  const row = expertActiveRow;
+  if (!row || !expertActiveNow.length) return;
+  const hnt = row.querySelector<HTMLElement>('.hnt');
+  if (hnt) {
+    hnt.textContent = fmtPlural('settings.expertActive.hint', expertActiveNow.length, {
+      names: expertActiveNow.map(anchorLabel).join(t('list.sep')),
+    });
+  }
+}
+
 /** 普通模式保留的平铺行，数组顺序即页面顺序；专家模式开关固定收尾（要求 3） */
 const NORMAL_ROWS: readonly string[] = [
   '#set-lang', // 语言
@@ -2504,6 +2601,7 @@ const NORMAL_ROWS: readonly string[] = [
   '#set-memory-reader', // 内存读取：D-19 放行进普通模式，与云统计并列（F2-07 / F2-19）
   '#set-updates', // 自动检查更新
   '#set-data-backup-row', // 数据与备份：备份 / 恢复 / 打开备份目录（IR2-G-05）
+  EXPERT_ACTIVE_ROW_SEL, // 正在生效的专家设置（本文件生成；一项都没有时不出，IR2-D-13）
   '[data-ui-mode-row]', // 专家模式开关
 ];
 
@@ -2536,6 +2634,8 @@ function setHidden(el: HTMLElement | null, hide: boolean): void {
 
 function normalRow(sel: string): HTMLElement | null {
   if (sel === DETAIL_ROW_SEL) return ensureDetailRow();
+  // 一项专家设置都没在生效时整行不出（不是藏：藏起来的行会被搜索过滤重新放出来）
+  if (sel === EXPERT_ACTIVE_ROW_SEL) return expertActiveNow.length ? ensureExpertActiveRow() : null;
   return document.querySelector<HTMLElement>(sel)?.closest<HTMLElement>('.setting-row') ?? null;
 }
 
@@ -2580,6 +2680,8 @@ function enterNormalLayout(card: HTMLElement): boolean {
     }
     host.append(row);
   }
+  // 专家设置全部回到出厂值：那一行从平铺里撤掉（它没有专家原位，直接摘下）
+  if (expertActiveRow && !want.includes(expertActiveRow)) expertActiveRow.remove();
   applyNormalLabels(true);
   setHidden(host, false);
   // 深链临时露出的那一组不在这里收回（它由 clearRevealedSettingFolds 负责），
@@ -2612,6 +2714,8 @@ function exitNormalLayout(card: HTMLElement): boolean {
     card.append(row);
   }
   expertHome.clear();
+  // 「正在生效的专家设置」只属于普通模式：专家模式下那些行本来就都露着
+  expertActiveRow?.remove();
   setHidden(byId(NORMAL_HOST_ID), true);
   card.querySelectorAll<HTMLElement>('.settings-fold').forEach((fold) => setHidden(fold, false));
   setHidden(document.querySelector<HTMLElement>('.settings-nav'), false);
@@ -2662,11 +2766,15 @@ function applyUiModeLayout(s: AppSettings): void {
   const card = settingsCard();
   if (!card) return;
   const normal = s.uiMode !== 'expert'; // 缺值时按普通（跨文件契约）
+  expertActiveNow = normal ? expertActiveAnchors(s) : [];
   // 搬 DOM 会让正在操作的控件失焦（键盘按空格切模式最明显）：搬完再还回去
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const changed = normal ? enterNormalLayout(card) : exitNormalLayout(card);
   normalLayoutOn = normal;
-  if (normal) syncDetailUi(s);
+  if (normal) {
+    syncDetailUi(s);
+    syncExpertActiveUi();
+  }
   if (!changed) return;
   // 搬完行 / 显隐折叠组之后，搜索与「本版本新增」的过滤面变了，重跑一遍
   applySettingsFilter();
