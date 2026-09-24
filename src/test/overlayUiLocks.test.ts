@@ -167,19 +167,25 @@ test('UI-07：悬浮层面板不再用 backdrop-filter；低不透明度时的�
   assert.match(halo, /text-shadow: var\(--hm-text-halo\);/);
 });
 
-test('UX-3：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示', () => {
+test('UX-3 + IR2-G-04：卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示，且是可点的解锁键', () => {
   const html = read('src/renderer/overlay.html');
   for (const id of ['deck-title', 'opp-title', 'bg-title']) {
     const at = html.indexOf(`id="${id}"`);
     assert.ok(at > 0, `找不到 #${id}`);
     const row = html.slice(at, html.indexOf('</div>', at));
     assert.match(row, /class="lock-badge"/, `#${id} 所在标题行没有锁定角标`);
-    assert.match(row, /data-i18n-tip="status\.overlay\.locked"/);
+    // IR2-G-04：角标是 <button>（此前 aria-hidden 的 span，锁定后悬浮层里没有任何解锁点）
+    assert.match(row, /<button\s+type="button"\s+class="lock-badge"/, `#${id} 的锁定角标不是按钮`);
+    assert.doesNotMatch(row, /class="lock-badge"[^>]*aria-hidden/, '解锁键不能对读屏隐藏');
+    assert.match(row, /data-i18n-tip="overlay\.lockBadge\.tip"/);
+    assert.match(row, /data-i18n-aria="overlay\.lockBadge\.aria"/);
     assert.match(row, /href="#i-lock"/);
   }
   const css = read(OVERLAY);
   assert.match(ruleBody(css, '\n.lock-badge {'), /display: none;/, '解锁态不该常挂锁标');
   assert.match(ruleBody(css, "html[data-locked='true'] .lock-badge {"), /display: inline-flex;/);
+  // 按住 Alt（data-peek）时接指针并亮起
+  assert.match(ruleBody(css, "html[data-peek='true'] .lock-badge {"), /pointer-events: auto;/);
 });
 
 /** 取 `@media (forced-colors: active) { … }` 整段（按花括号配对）；找不到直接失败 */

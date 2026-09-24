@@ -1782,6 +1782,25 @@ function flashPanelTools(ms = 2600): void {
  * 退出：收起 Alt 唤出的说明与卡牌大图（钉住的也收）——窗口已回到穿透，它们等不来 mouseout，
  * 留着就是一块点不掉、也解不开钉的浮层压在游戏上。
  */
+/**
+ * 锁定角标即解锁键（IR2-G-04）：锁定只需在悬浮层点两下，解锁此前却必须离开游戏——锁定后
+ * 工具条连同 Alt 窥视一起消失、角标是 aria-hidden 的 span，只剩托盘 / 主窗 / 出厂未绑的热键。
+ * 按住 Alt 时宿主临时取消穿透（D-12），面板接得住指针，点标题行这枚锁即写
+ * `clickThroughLocked: false`（悬浮层写入白名单里本就有这一键）。没锁时角标不显示，点击也不做事。
+ */
+function bindLockBadges(): void {
+  document.querySelectorAll<HTMLElement>('.panel .lock-badge').forEach((badge) => {
+    if (badge.dataset.bound) return;
+    badge.dataset.bound = '1';
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!state?.settings.clickThroughLocked) return;
+      hideTip();
+      void api.setSetting({ clickThroughLocked: false });
+    });
+  });
+}
+
 function handleOverlayPeek(active: boolean): void {
   if (active) {
     document.documentElement.dataset.peek = 'true';
@@ -1882,6 +1901,7 @@ async function main(): Promise<void> {
   bindBodyLoadRefit(oppPanel);
   if (bgPanel) bindBodyLoadRefit(bgPanel);
   bindPanelTools();
+  bindLockBadges();
   // 自绘 tooltip（§6.10）：未锁定时走 hover 事件委托；锁定时按住 Alt，宿主临时取消穿透
   // （D-12），事件委托照常工作，overlayFrame 另在 mousemove 上按 altKey 立即唤出（不等 350ms）
   installTips();

@@ -2374,13 +2374,21 @@ html[data-locked='true'] .panel > .resize-grip {
 }
 
 /* UX-3：锁定态常驻小锁角标（标题行，i-lock）。锁定后工具条整体隐藏，这是面板上唯一能看出
-   「现在点不到、要按住 Alt / 去托盘解锁」的标识；说明走 data-i18n-tip，按住 Alt 悬停可读。
+   「现在点不到、要按住 Alt 解锁」的标识；说明走 data-i18n-tip，按住 Alt 悬停可读。
+   IR2-G-04：它是 <button>——按住 Alt 时宿主临时取消穿透，点它即解锁（overlay.ts bindLockBadges），
+   此前是 aria-hidden 的 span，悬浮层里没有任何解锁点，只能离开游戏去托盘 / 主窗。
    独立面板窗不写 data-locked（没有穿透语义），角标不出。 */
 .lock-badge {
   display: none;
   flex: none;
   align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   color: var(--hm-text-3);
+  cursor: pointer;
 }
 
 .lock-badge .ic {
@@ -2390,6 +2398,12 @@ html[data-locked='true'] .panel > .resize-grip {
 
 html[data-locked='true'] .lock-badge {
   display: inline-flex;
+}
+
+/* 按住 Alt 时锁角标亮起为解锁键（与 settings.clickThrough「按住 Alt 临时交互」的承诺一致） */
+html[data-peek='true'] .lock-badge {
+  pointer-events: auto;
+  color: var(--hm-accent);
 }
 
 /* 按住 Alt 临时交互（html[data-peek]，宿主 overlay-peek 推送）：面板内描一圈提示线——
