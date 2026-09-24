@@ -2,7 +2,7 @@
  * 主窗设置页。
  */
 import { currentState as liveState } from './shared/context.js';
-import { btnLabel, onAsync, svgIcon } from './shared/dom.js';
+import { btnLabel, onAsync, pageStickyOffsetPx, svgIcon } from './shared/dom.js';
 import { t, tOr, fmt, fmtOr, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
 import {
@@ -78,6 +78,22 @@ function setIfIdle(el: HTMLInputElement | HTMLSelectElement, value: string): voi
   if (document.activeElement !== el) el.value = value;
 }
 
+/**
+ * 滑杆已填段百分比（IR-E2-01）：min/max 就地读 DOM 属性（appendControl 建行时已写），
+ * 与 CSS 里 `--fill, 50%` 的缺省同一份口径——没算出来之前视觉上不变。
+ */
+function rangeFillPercent(el: HTMLInputElement): string {
+  const min = Number.parseFloat(el.min);
+  const max = Number.parseFloat(el.max);
+  const value = Number.parseFloat(el.value);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min || !Number.isFinite(value))
+    return '50%';
+  // 取整到 1%：160px 的轨道上 1% ≈ 1.6px，肉眼看不出锯齿，但能避开浮点误差
+  // （比如 0.6/0.30000000000000004 这类算不出整数 50 的减法链）
+  const pct = Math.round(((value - min) / (max - min)) * 100);
+  return `${Math.min(100, Math.max(0, pct))}%`;
+}
+
 /** 滑条 + 百分比标签成对回写：拖动中（滑条持焦）两者一起跳过，
     避免 bindRange input 里写入的本地预览标签被旧 settings 覆盖回旧值 */
 function setRangeIfIdle(
@@ -88,6 +104,7 @@ function setRangeIfIdle(
 ): void {
   if (document.activeElement === input) return;
   input.value = value;
+  input.style.setProperty('--fill', rangeFillPercent(input));
   if (label) label.textContent = labelText;
 }
 
@@ -734,14 +751,9 @@ function markNav(group: string): void {
   });
 }
 
-/** 页头 56px + 栅格间距 16px；两值与 CSS 自定义属性同源，缺样式环境退回 72。 */
+/** 设置页的粘顶偏移（IR-E2-10：与卡组库共用 `pageStickyOffsetPx`，别再各自硬编码）。 */
 function settingsStickyOffsetPx(): number {
-  const tab = document.getElementById('tab-settings');
-  if (!tab) return 72;
-  const style = getComputedStyle(tab);
-  const head = Number.parseFloat(style.getPropertyValue('--hm-page-head-h')) || 56;
-  const gap = Number.parseFloat(style.getPropertyValue('--hm-tab-gap')) || 16;
-  return head + gap;
+  return pageStickyOffsetPx('tab-settings');
 }
 
 function bindSettingsNav(): void {
@@ -862,6 +874,7 @@ function bindRangeInput(el: HTMLInputElement, key: string): void {
   };
   el.addEventListener('input', () => {
     if (label) label.textContent = rangeLabelText(el, parseFloat(el.value));
+    el.style.setProperty('--fill', rangeFillPercent(el));
     if (timer != null) window.clearTimeout(timer);
     timer = window.setTimeout(commit, 200);
   });

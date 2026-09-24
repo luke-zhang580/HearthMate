@@ -241,7 +241,38 @@ test('renderDeckLib：四个次级动作收进 i-more 菜单，主操作保持�
   });
 });
 
-test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮', async () => {
+test('D2-30 #2：条目改单行——「使用」+「更多」并入头行，标签 / 备注不再单独占行、折进名称 tip', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const h: Harness = {
+      decks: [deck({ tags: ['天梯', '标准'], notes: '后手留寒冰箭' })],
+      fail: false,
+      statsCalls: [],
+      statsResolvers: [],
+    };
+    const mod = await setupDeckLib(doc, h);
+    await mod.reloadDeckLib({ force: true });
+
+    const item = items(doc)[0]!;
+    const head = item.querySelector('.decklib-head') as HTMLElement;
+    assert.ok(head, '缺 .decklib-head');
+    // 「使用」+「更多」现在是头行本身的子节点（而不是 body 的另一行）
+    assert.ok(
+      head.querySelector(':scope > .decklib-actions'),
+      'D2-30 #2：.decklib-actions 应该并入 .decklib-head，形成单行',
+    );
+    // 标签 / 备注不再渲染成独立元素
+    assert.equal(item.querySelector('.decklib-tags'), null, '标签不该再单独占一行');
+    assert.equal(item.querySelector('.decklib-notes'), null, '备注不该再单独占一行');
+    // 折进名称的 tooltip
+    const nameEl = item.querySelector('.decklib-name') as HTMLElement;
+    const tip = nameEl.getAttribute('data-tip') ?? '';
+    assert.match(tip, /天梯/);
+    assert.match(tip, /标准/);
+    assert.match(tip, /后手留寒冰箭/);
+  });
+});
+
+test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮；避让量按页头是否 sticky 定（IR-E2-10）', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const h: Harness = { decks: [], fail: false, statsCalls: [], statsResolvers: [] };
     await setupDeckLib(doc, h);
@@ -256,10 +287,20 @@ test('#decklib-nav：点击锚点会滚动目标并切换当前区高亮', async
     const button = doc.querySelector(
       '#decklib-nav [data-anchor="decklib-form"]',
     ) as unknown as HTMLElement;
+    const head = doc.querySelector('#tab-decklib .page-head') as unknown as HTMLElement;
+
+    // 页头仍 sticky（≥640 宽常态）：避让 56+16=72px，不再是硬编码的裸 72
+    head.style.position = 'sticky';
     button.click();
     assert.deepEqual(scrollOptions, { behavior: 'smooth', block: 'start' });
     assert.ok(button.classList.contains('active'));
     assert.equal(button.getAttribute('aria-current'), 'true');
+    assert.equal(target.style.scrollMarginTop, '72px');
+
+    // 页头已改 position:relative（≤640 宽，§2.3）：只留 16px 呼吸位
+    head.style.position = 'relative';
+    button.click();
+    assert.equal(target.style.scrollMarginTop, '16px', 'IR-E2-10：窄宽下不该还避让 72px');
   });
 });
 

@@ -21,7 +21,7 @@ import { bgBucketFromRecords, isBattlegroundsDuoType } from '../../../shared/mat
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
 
-/** 单行条形统计（§5.5 / §8）：label 72 + track 6 + text 11 tabular 右 + 形状 */
+/** 单行条形统计（§5.5 / §8）：label 104（min 72） + track 6 + text 76（min 56） tabular 右 + 形状（D2-11 / IR-E2-02） */
 function appendBarRow(
   container: HTMLElement,
   label: string,
@@ -54,7 +54,8 @@ function appendBarRow(
   text.className = `bar-text shape ${wrShape(rate)} ${wrTone(rate)}`;
   text.textContent = fmt('matches.barLine', { w, l, rate });
   row.append(lab, track, text);
-  // .bar-row 是 72px/1fr/64px 三列栅格：样本量不另占一格，进 tooltip（§5.5 四宫格示例无 ○）
+  // [FIX] IR-E2-12：.bar-row 现在是 minmax(72,104)/minmax(32,1fr)/minmax(56,76) 三列栅格
+  //（下限留给四宫格 ≥1100 四列时的窄卡片，IR-E2-02）；样本量不另占一格，进 tooltip（§5.5 四宫格示例无 ○）
   const rows: [string, string][] = [
     [t('matches.filter.won'), String(w)],
     [t('matches.filter.lost'), String(l)],
@@ -135,8 +136,9 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
     if (trendCard) trendCard.style.display = 'none';
     if (statsGrid) statsGrid.style.display = 'none';
     // 趋势卡整块隐藏，但指标卡③④ 还在页面上：写空值态而不是留旧值
-    const streakEl = q('#matches-streak');
-    if (streakEl) renderStreakMetric(streakEl, null);
+    const streakN = q('#matches-streak-n');
+    const streakBadge = q('#matches-streak');
+    if (streakN && streakBadge) renderStreakMetric(streakN, streakBadge, null);
     renderBgStats(recs, summary);
     return;
   }
@@ -478,37 +480,45 @@ function renderTrendGrid(chart: HTMLElement, maxN: number): void {
   chart.append(tickHost);
 }
 
-/** 连胜 / 连败胶囊（§5.5 指标卡③）：`.pill.ok` + `i-ok-f`；无连胜写空值态「—」 */
+/**
+ * 连胜 / 连败指标卡（§5.5 指标卡③，D2-30 #5）：大数与同排「场次」「战棋场均」一致，
+ * `.pill.ok/.err` 胶囊降为副行（`i-ok-f`）；无连胜写空值态「—」，胶囊隐藏。
+ */
 function renderStreakMetric(
-  streakEl: HTMLElement,
+  numEl: HTMLElement,
+  badgeEl: HTMLElement,
   streak: { kind: string; n: number } | null,
 ): void {
-  streakEl.replaceChildren();
-  streakEl.style.display = '';
+  badgeEl.replaceChildren();
   if (!streak) {
-    streakEl.className = 'value empty';
-    streakEl.textContent = '—';
-    setTip(streakEl, '');
+    numEl.className = 'value empty';
+    numEl.textContent = '—';
+    setTip(numEl, '');
+    badgeEl.className = 'sub streak-badge hidden';
     return;
   }
   const won = streak.kind === 'WON';
+  numEl.className = 'value';
+  numEl.textContent = String(streak.n);
+  setTip(numEl, fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n }));
   // .pill.ok/.err 走 --st-* 六态；保留 .streak-badge.win/.loss 兼容旧规则
-  streakEl.className = `pill ${won ? 'ok' : 'err'} streak-badge ${won ? 'win' : 'loss'}`;
-  streakEl.append(icon(won ? 'i-ok-f' : 'i-err-f', 'ic sm f'));
+  badgeEl.className = `sub pill ${won ? 'ok' : 'err'} streak-badge ${won ? 'win' : 'loss'}`;
+  badgeEl.append(icon(won ? 'i-ok-f' : 'i-err-f', 'ic sm f'));
   const text = document.createElement('span');
   text.textContent = fmt(won ? 'matches.streakWin' : 'matches.streakLoss', { n: streak.n });
-  streakEl.append(text);
+  badgeEl.append(text);
 }
 
 /** 按月柱状趋势：柱高=场次，柱内绿/平/红比例=胜负构成 */
 function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
   const chart = q('#matches-trend-chart');
-  const streakEl = q('#matches-streak');
+  const streakN = q('#matches-streak-n');
+  const streakBadge = q('#matches-streak');
   const streak = summary?.streak
     ? { kind: summary.streak.result, n: summary.streak.count }
     : computeStreak(recs);
   // 连胜指标卡不依赖柱图节点是否存在（独立面板窗可能只有指标卡）
-  if (streakEl) renderStreakMetric(streakEl, streak);
+  if (streakN && streakBadge) renderStreakMetric(streakN, streakBadge, streak);
   if (!chart) return;
   chart.innerHTML = '';
   // 空态 / 重建：上一轮的文字替代作废，有数据时在末尾重写

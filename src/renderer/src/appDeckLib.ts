@@ -4,7 +4,13 @@
 import { currentState as liveState } from './shared/context.js';
 import { t, fmt, fmtPlural } from './shared/i18n.js';
 import { contentFpVolatile as contentFp } from './shared/schedule.js';
-import { preserveFocus, restoreScrollTop, onAsync, svgIcon } from './shared/dom.js';
+import {
+  pageStickyOffsetPx,
+  preserveFocus,
+  restoreScrollTop,
+  onAsync,
+  svgIcon,
+} from './shared/dom.js';
 import { tEnum, wrTone } from './shared/format.js';
 import { setTip, setTipKv } from './ui/tip.js';
 import { toast, setButtonLoading } from './ui/toast.js';
@@ -61,7 +67,9 @@ function bindDeckLibNav(): void {
       const anchor = item.dataset.anchor ?? '';
       const target = anchor ? document.getElementById(anchor) : null;
       if (!target) return;
-      target.style.scrollMarginTop = '72px';
+      // IR-E2-10：与设置页共用同一份口径，不再硬编码 72——≤640 宽度页头不再 sticky 时
+      // 应让位 16px 而不是 72px（否则目标停在视口下方 72px，露出上一段的尾巴）
+      target.style.scrollMarginTop = `${pageStickyOffsetPx('tab-decklib')}px`;
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       markDeckLibNav(anchor);
     });
@@ -80,7 +88,8 @@ function bindDeckLibNav(): void {
       const id = (current?.target as HTMLElement | undefined)?.id;
       if (id) markDeckLibNav(id);
     },
-    { rootMargin: '-72px 0px -55% 0px', threshold: 0 },
+    // IR-E2-10：观察线口径与上面的锚点滚动同源，别再各自硬编码 72
+    { rootMargin: `-${pageStickyOffsetPx('tab-decklib')}px 0px -55% 0px`, threshold: 0 },
   );
   targets.forEach((target) => io.observe(target));
 }
@@ -678,7 +687,12 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     const nameEl = document.createElement('div');
     nameEl.className = 'decklib-name';
     nameEl.textContent = d.name;
-    setTip(nameEl, d.name);
+    // D2-30 #2：条目改单行 56px（规范），标签 / 备注这类次要信息不再单独占行，
+    // 折进名称的 tip 里（悬停 / 长按可读，行高不再随内容长短抖动）。
+    const secondary: string[] = [];
+    if (d.tags.length) secondary.push(d.tags.join(' · '));
+    if (d.notes) secondary.push(d.notes);
+    setTip(nameEl, secondary.length ? [d.name, ...secondary].join('\n') : d.name);
     const klassEl = document.createElement('div');
     klassEl.className = 'decklib-klass';
     klassEl.textContent = tEnum('class', d.klass);
@@ -688,34 +702,6 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     head.append(nameEl, klassEl, recEl);
 
     body.append(head);
-
-    if (d.tags.length) {
-      const tags = document.createElement('div');
-      tags.className = 'decklib-tags';
-      // §5.4：最多 3 枚，其余折成「+N」（整串进 data-tip）
-      for (const tag of d.tags.slice(0, 3)) {
-        const badge = document.createElement('span');
-        badge.className = 'decklib-tag';
-        badge.textContent = tag;
-        tags.append(badge);
-      }
-      if (d.tags.length > 3) {
-        const more = document.createElement('span');
-        more.className = 'decklib-tag';
-        more.textContent = `+${d.tags.length - 3}`;
-        setTip(more, d.tags.slice(3).join(' · '));
-        tags.append(more);
-      }
-      body.append(tags);
-    }
-
-    if (d.notes) {
-      const notes = document.createElement('div');
-      notes.className = 'decklib-notes';
-      notes.textContent = d.notes;
-      setTip(notes, d.notes);
-      body.append(notes);
-    }
 
     const actions = document.createElement('div');
     actions.className = 'decklib-actions';
@@ -846,7 +832,9 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     );
     more.append(moreToggle, menu);
     actions.append(btnUse, more);
-    body.append(actions);
+    // D2-30 #2：右侧「使用」+「更多」并入头行本身（而不是另起一行），
+    // 与 .decklib-record 的 margin-left:auto 一起被推到行尾，收起态就是规范要求的单行。
+    head.append(actions);
 
     if (expandedAnalyzeIds.has(d.id)) {
       body.append(renderAnalysisPanel(peekDeckAnalysis(d.code)));
