@@ -19,14 +19,19 @@ interface CardsStatusModule {
   cardsReadyRow(
     db: Record<string, unknown>,
     lang: string,
-    t: (key: string) => string,
+    plural: (key: string, n: number, vars: Record<string, string | number>) => string,
     fmt: (key: string, vars: Record<string, string | number>) => string,
   ): Row;
 }
 
-const t = (key: string): string => key;
 const fmt = (key: string, vars: Record<string, string | number>): string =>
   `${key}:${Object.keys(vars).sort().join(',')}`;
+/** 复数插值替身：记下传进来的计数，文案形状同 fmt（便于断言调用点确实走复数路径） */
+const pluralCalls: Array<[string, number]> = [];
+const plural = (key: string, n: number, vars: Record<string, string | number>): string => {
+  pluralCalls.push([key, n]);
+  return fmt(key, vars);
+};
 
 const READY = { status: 'ready', locale: 'zhCN', count: 1000, build: 100 };
 const NEXT_AT = Date.UTC(2026, 8, 24, 12, 30);
@@ -36,7 +41,7 @@ test('落后于游戏：等待数据源 / 连不上是 info（不计入待处理
   const waiting = cardsReadyRow(
     { ...READY, gameBuild: 101, latestBuild: 100, catchupNextAt: NEXT_AT },
     'zh-CN',
-    t,
+    plural,
     fmt,
   );
   assert.equal(waiting.kind, 'info', '等待数据源不是需要用户处理的问题');
@@ -44,12 +49,17 @@ test('落后于游戏：等待数据源 / 连不上是 info（不计入待处理
   assert.ok(waiting.text.includes('cards.nextCheck:time'), `要给下次自动检查时刻：${waiting.text}`);
   assert.equal(waiting.refresh, true, '给「立即刷新」');
 
-  const offline = cardsReadyRow({ ...READY, gameBuild: 101 }, 'zh-CN', t, fmt);
+  const offline = cardsReadyRow({ ...READY, gameBuild: 101 }, 'zh-CN', plural, fmt);
   assert.equal(offline.kind, 'info');
   assert.ok(offline.text.startsWith('cards.behindGameOffline:'), offline.text);
   assert.ok(!offline.text.includes('cards.nextCheck'), '还没试过就不编一个时刻');
 
-  const updating = cardsReadyRow({ ...READY, gameBuild: 101, latestBuild: 101 }, 'zh-CN', t, fmt);
+  const updating = cardsReadyRow(
+    { ...READY, gameBuild: 101, latestBuild: 101 },
+    'zh-CN',
+    plural,
+    fmt,
+  );
   assert.ok(updating.text.startsWith('cards.behindGame:'), '数据源已有新 build：正在后台更新');
   assert.equal(updating.kind, 'info');
 });
@@ -65,7 +75,7 @@ test('上次更新失败（B4-19 拒收 / 下载失败）：ready 下也把原�
       error: 'card table: entry count collapsed',
     },
     'zh-CN',
-    t,
+    plural,
     fmt,
   );
   assert.equal(behind.kind, 'warn');
@@ -73,11 +83,13 @@ test('上次更新失败（B4-19 拒收 / 下载失败）：ready 下也把原�
   assert.ok(behind.text.includes('err'), '文案要带原因');
   assert.equal(behind.refresh, true);
 
-  const current = cardsReadyRow({ ...READY, error: 'HTTP 503' }, 'zh-CN', t, fmt);
+  const current = cardsReadyRow({ ...READY, error: 'HTTP 503' }, 'zh-CN', plural, fmt);
   assert.equal(current.kind, 'warn');
   assert.ok(current.text.startsWith('cards.readyWithError:'), current.text);
   assert.ok(current.text.includes('err'));
+  // D1-10：带计数的 readyWithError 走复数插值（英文 n = 1 取 .one），计数就是卡库张数
+  assert.deepEqual(pluralCalls.at(-1), ['cards.readyWithError', 1000]);
 
-  const ok = cardsReadyRow(READY, 'zh-CN', t, fmt);
+  const ok = cardsReadyRow(READY, 'zh-CN', plural, fmt);
   assert.deepEqual(ok, { text: 'cards.ready:count,locale', kind: 'ok', refresh: false });
 });

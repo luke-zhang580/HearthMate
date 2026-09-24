@@ -3,6 +3,8 @@ import type { CardsDbVM } from '../../../shared/contract/index.js';
 
 type Translate = (key: string) => string;
 type Interpolate = (key: string, vars: Record<string, string | number>) => string;
+/** 带复数的插值（渲染层传 `fmtPlural`）：按 `n` 取 `<key>.one` 等变体。 */
+type PluralInterpolate = (key: string, n: number, vars: Record<string, string | number>) => string;
 
 /** 卡库下载在途：真实字节 + 可计算时的百分比。 */
 export function cardsDownloadingText(
@@ -54,7 +56,7 @@ function clockText(ms: number, lang: string | undefined): string {
 export function cardsReadyRow(
   db: CardsDbVM,
   lang: string | undefined,
-  _t: Translate,
+  plural: PluralInterpolate,
   fmt: Interpolate,
 ): CardsReadyRow {
   const next = db.catchupNextAt
@@ -79,7 +81,11 @@ export function cardsReadyRow(
   }
   if (db.error) {
     return {
-      text: fmt('cards.readyWithError', { count: db.count, locale: db.locale, err: db.error }),
+      text: plural('cards.readyWithError', db.count, {
+        count: db.count,
+        locale: db.locale,
+        err: db.error,
+      }),
       kind: 'warn',
       refresh: true,
     };

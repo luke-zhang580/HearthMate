@@ -79,6 +79,7 @@
   "cards.behindGameOffline": "Card data is behind the game (game {game} / cards {cards}): the card data source can't be reached right now; new cards may show as ids ({count} loaded)",
   "cards.behindGameFailed": "Card data is behind the game (game {game} / cards {cards}); the last update failed: {err} ({count} loaded)",
   "cards.readyWithError": "{count} cards loaded ({locale}); the last refresh failed: {err}",
+  "cards.readyWithError.one": "{count} card loaded ({locale}); the last refresh failed: {err}",
   "cards.nextCheck": "; retrying automatically at {time}",
   "cards.downloading": "Loading card data…",
   "cards.downloadingBytes": "Loading card data… · {received}",

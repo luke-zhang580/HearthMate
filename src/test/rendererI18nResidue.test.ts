@@ -156,8 +156,6 @@ test('战绩明细：「标签：值」走 locale 模板，英文是半角冒号
  */
 const PLURAL_EXEMPT: Readonly<Record<string, string>> = {
   'cards.ready': '卡库张数恒为上万',
-  'cards.readyWithError':
-    '同 cards.ready：ready 态的同一个 db.count（卡库张数恒为上万），只多挂失败原因',
   'builder.count': '{cap} 是 30 / 40 上限',
   'builder.full': '{cap} 是 30 / 40 上限',
   'matches.cacheFull': '本地列表上限（数千）',

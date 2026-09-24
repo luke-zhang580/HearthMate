@@ -79,6 +79,7 @@
   "cards.behindGameOffline": "卡牌数据落后于游戏版本（游戏 {game} / 卡库 {cards}）：暂时连不上卡牌数据源，新卡可能暂时显示为编号（已加载 {count} 张）",
   "cards.behindGameFailed": "卡牌数据落后于游戏版本（游戏 {game} / 卡库 {cards}），上次更新未成功：{err}（已加载 {count} 张）",
   "cards.readyWithError": "已加载 {count} 张卡牌（{locale}）；上次刷新未成功：{err}",
+  "cards.readyWithError.one": "已加载 {count} 张卡牌（{locale}）；上次刷新未成功：{err}",
   "cards.nextCheck": "；{time} 自动再试",
   "cards.downloading": "正在加载卡牌数据…",
   "cards.downloadingBytes": "正在加载卡牌数据… · {received}",

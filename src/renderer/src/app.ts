@@ -1399,7 +1399,7 @@ function renderStatus(): void {
   const db = state.cardsDb;
   if (db.status === 'ready') {
     // B2-09 / IR-E-13：落后于游戏时区分「等待数据源」「连不上」「更新失败」；ready 下的失败原因上屏（IR-C-09 ③）
-    const row = cardsReadyRow(db, state.lang, t, fmt);
+    const row = cardsReadyRow(db, state.lang, fmtPlural, fmt);
     setV(
       '#st-cards',
       row.text,
