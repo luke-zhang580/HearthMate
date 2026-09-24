@@ -918,7 +918,12 @@ function reportCoachHintIfShown(): void {
 /* ---------- §6.1 面板内工具条 ---------- */
 /** §6.1 ①：就地缩放档默认关闭（overlayScale 是否放行为 §11 单列议题） */
 const INPANEL_SCALE = false;
-const OPACITY_STEPS = [0.4, 0.55, 0.7, 0.85, 1];
+/**
+ * 不透明度档位必须落在设置页滑杆的栅格上（settingsMeta：0.4–1、step 0.02，IR-G1c-07）：
+ * 旧档 .55 / .85 不在栅格上，工具条点完设置页滑杆吸附到 .56 / .86、标签却写 55%。
+ * .56 恰在浅色皮肤的下限 .55 之上（不会被钳），.86 与 --panel-alpha 的 CSS 缺省同值。
+ */
+const OPACITY_STEPS = [0.4, 0.56, 0.7, 0.86, 1];
 const FONT_STEPS = [0.9, 1, 1.15];
 const SCALE_STEPS = [0.8, 0.9, 1, 1.15, 1.3];
 
