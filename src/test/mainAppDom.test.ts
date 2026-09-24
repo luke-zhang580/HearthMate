@@ -687,6 +687,8 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         assert.equal(clearBtn().disabled, true, '自动识别的卡组下「清除手动卡组」不该可点');
         assert.equal(saveBtn().disabled, false);
         assert.equal(emptySaveBtn().disabled, false, '空态保存按钮应跟着 save-current 同步');
+        // IR-H2-14：有卡组时「本套对阵」卡应该在
+        assert.equal(h.el('#deck-matchup-card').classList.contains('hidden'), false);
 
         // 手动粘贴的卡组：可以清
         h.show(withDeck('manual', 'AAECAR8AAAA='));
@@ -700,6 +702,13 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
           emptySaveBtn().disabled,
           true,
           '没有当前卡组时，空态「保存当前卡组」点了也不该有反应',
+        );
+        // IR-H2-14：D2-20 只处理了「有卡组、无对局」的空态，无卡组时「本套对阵」卡
+        // 之前只清了内容、卡片本身还在，变成一张只剩标题的空卡——现在应整卡收起
+        assert.equal(
+          h.el('#deck-matchup-card').classList.contains('hidden'),
+          true,
+          'IR-H2-14：无卡组时「本套对阵」卡应该跟着卡组信息 / 列表一起收起',
         );
         h.show(baseState());
       },
