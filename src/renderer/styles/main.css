@@ -744,13 +744,14 @@ select:focus {
 /* 段位折线（UI-13）：svg 按 preserveAspectRatio="none" 铺满卡宽，线宽用 non-scaling-stroke
    保持 2px；末点圆与段位标注会被非等比缩放拉成椭圆 / 扁字，改成 HTML 按百分比定位。
    polyline / .area 两条规则 f6b9e23 误当重复删掉过（折线变成默认黑色填充），这里补回。 */
+/* 64px：顶部 14/48 是末点标注带（sparkline.ts LABEL_BAND，IR2-E-13），折线区仍约 40px 高 */
 .rank-spark-wrap {
   position: relative;
-  height: 56px;
+  height: 64px;
 }
 .rank-spark {
   width: 100%;
-  height: 56px;
+  height: 64px;
   display: block;
 }
 .rank-spark-wrap > .rank-spark {
