@@ -1031,9 +1031,8 @@ async fn run_session(
             }
             () = tokio::time::sleep_until(stop_deadline), if stop_at.is_some() => {
                 stop_at = None;
-                if stop_recording(client, &mut state.owned, status, timings.request)
-                    .await
-                    .is_err() {
+                let stopped = stop_recording(client, &mut state.owned, status, timings.request).await;
+                if stopped.is_err() {
                     return SessionExit::Disconnected;
                 }
             }
@@ -1060,9 +1059,9 @@ async fn run_session(
                 match action {
                     ObsRecordAction::Start => {
                         stop_at = None;
-                        if start_recording(client, &mut state.owned, status, timings.request)
-                            .await
-                            .is_err() {
+                        let started =
+                            start_recording(client, &mut state.owned, status, timings.request).await;
+                        if started.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
@@ -1071,9 +1070,9 @@ async fn run_session(
                     }
                     ObsRecordAction::StopNow => {
                         stop_at = None;
-                        if stop_recording(client, &mut state.owned, status, timings.request)
-                    .await
-                    .is_err() {
+                        let stopped =
+                            stop_recording(client, &mut state.owned, status, timings.request).await;
+                        if stopped.is_err() {
                             return SessionExit::Disconnected;
                         }
                     }
