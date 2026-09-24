@@ -791,9 +791,12 @@ function deckRowPct(
   const meta = metaOf(c.cardId);
   const wrSource = metaSourceOf(c.cardId, 'wr');
   if (meta?.wr != null) {
+    // IR-G1c-04：胜率从非切片的原型总表补回（wrSliced=false）时，来源行不再标「后手 · 对阵 X」；
+    // 宿主判定样本不可信（wrReliable=false）时胜率后面挂「样本少」
     lines.push(
       fmt('meta.wr', { wr: metaNum(meta.wr) }) +
-        metaSampleSuffix(wrSource) +
+        (meta.wrReliable === false ? ` · ${t('state.lowSample')}` : '') +
+        metaSampleSuffix(wrSource, { sliced: meta.wrSliced }) +
         (meta.wrN ? ` · ${fmt('meta.sampleN', { n: meta.wrN })}` : ''),
     );
   }
