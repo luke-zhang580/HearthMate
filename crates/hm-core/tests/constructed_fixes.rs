@@ -580,3 +580,55 @@ fn cr46_resolved_spell_still_eliminates() {
     );
     assert!(t.cs.active_secrets[&50].contains("S_CAT"));
 }
+
+/* ─────────────── IR2-I2-06：幸运币的「非起始卡组牌」口径两侧一致 ─────────────── */
+
+/// 开局（setup 阶段）的区移动。
+fn setup(mut ev: PowerEvent) -> PowerEvent {
+    if let PowerEvent::Zone { setup_phase, .. } = &mut ev {
+        *setup_phase = true;
+    }
+    ev
+}
+
+/// IR2-I2-06：后手的幸运币打出——两侧都计入「非起始卡组牌」（对手侧 setup 阶段 CREATED→HAND 记
+/// 「生成」，旧实现的我方却挡在 setup 判定外，两侧口径相反）。
+#[test]
+fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
+    let mut t = started(vec![card("GAME_005", 1746, "SPELL")]);
+    feed(
+        &mut t,
+        &[
+            setup(zone(70, "GAME_005", 1, "CREATED", "HAND")),
+            played(70, "GAME_005", 1, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.my_not_in_deck_played, 1, "我方幸运币计入");
+    feed(
+        &mut t,
+        &[
+            setup(zone(71, "GAME_005", 2, "CREATED", "HAND")),
+            played(71, "GAME_005", 2, "PLAY"),
+        ],
+    );
+    assert_eq!(t.cs.opp_not_in_deck_played, 1, "对手幸运币计入（口径不变）");
+}
+
+/// IR2-I2-06：我方在手的幸运币带「获得」标记，与对手面板的「生成」对称；开局以 CREATED→HAND
+/// 放进手里的其它牌（合成夹具的起手写法）照旧不算。
+#[test]
+fn ir2_i2_06_opening_coin_in_hand_is_marked_gained() {
+    let mut t = started(vec![
+        card("GAME_005", 1746, "SPELL"),
+        card("A", 11, "MINION"),
+    ]);
+    feed(
+        &mut t,
+        &[
+            setup(zone(70, "GAME_005", 1, "CREATED", "HAND")),
+            setup(zone(71, "A", 1, "CREATED", "HAND")),
+        ],
+    );
+    assert!(t.cs.my_hand_gained.contains_key(&70), "幸运币带「获得」");
+    assert!(!t.cs.my_hand_gained.contains_key(&71));
+}

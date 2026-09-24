@@ -462,6 +462,9 @@ impl Tracker {
             opp_elwynn_boars: r.count_died_against(&cs.opp_grave, T::ElwynnBoarIds),
             my_chaotic_tendrils: r.count_played_against(&cs.my_played, T::ChaoticTendrilIds),
             opp_chaotic_tendrils: r.count_played_against(&cs.opp_played, T::ChaoticTendrilIds),
+            // 「非起始卡组牌」打出数，两侧同一口径（IR2-I2-06）：本局生成 / 获得进手的牌打出即计；
+            // 幸运币两侧都计——对手侧 setup 阶段 CREATED→HAND 记「生成」，我方开局 CREATED→HAND 的
+            // 幸运币登记「获得」。游戏口径（「未在卡组里开局」的牌是否含幸运币）⏳ 真机 / 卡文核实
             my_not_in_deck: cs.my_not_in_deck_played,
             opp_not_in_deck: cs.opp_not_in_deck_played,
             my_overload_game: my_of(&cs.overload_this_game),

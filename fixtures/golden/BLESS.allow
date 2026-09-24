@@ -12,16 +12,12 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR2-I2-05（战棋血线在结算时补采终局一点）
+# 本轮：IR2-I2-06（幸运币的「非起始卡组牌」口径两侧一致：我方开局幸运币也登记「获得」）
 #
-# 手工改写（实现代理不跑 cargo）。血线只在 TURN 事件采样，最后一场战斗后没有下一个 TURN，
-# 旧曲线停在上一轮开战前的血量，与同一份 VM 的英雄表（我方 0 血）自相矛盾；修后 on_game_over
-# 补采一次，同一轮就地覆盖末点（长度不变）。只有两份以出局收尾的真实整局受影响：
-#   real-bg-36393       hpCurve[12] {mine 4, opp 0, turn 24} → {mine 0, opp 22, turn 24}
-#   real-bg-duo-206605  hpCurve[9]  {mine 11, opp 39, turn 18} → {mine 0, opp 38, turn 18}
-# opp 取结算时刻「上一场交手对手」的有效生命，与同一时刻落库的 records.json
-# bgLastCombat.oppHealth（HERO_28 = 22、BG20_HERO_202 = 38）同源同值；real-bg-139963（吃鸡）
-# 补采的一点与末点三项全等（{40, 0, 32}），不改写。若测试代理核对与手算不符，按 README 流程
-# `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写后以本清单复核。逐条：
-changed:bg.hpCurve[*].mine
-changed:bg.hpCurve[*].opp
+# 手工改写（实现代理不跑 cargo）。对手侧 setup 阶段 CREATED→HAND 一直记「生成」、打出计入
+# oppNotInDeck；我方的幸运币此前被 setup 判定挡掉。修后我方开局 CREATED→HAND 的幸运币同样登记：
+#   mulligan-317595e522fa / mulligan-58b28aec0e74 / mulligan-8ca6d6a8804d：在手的幸运币
+#     deck.hand[0] 新增 gained: true（其余起手牌不变——合成夹具以 CREATED→HAND 写起手，只认幸运币）；
+#   real-arena-underground-2026-09-10：后手打出了 REV_COIN2，counters.myNotInDeck 4 → 5。
+added:deck.hand[*].gained
+changed:counters.myNotInDeck

@@ -16,7 +16,7 @@
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::card_id::strip_set_prefix;
+use crate::card_id::{is_the_coin, strip_set_prefix};
 use crate::cards_db::CardPoolFormat;
 use crate::events::{PowerEvent, ZoneBlockCtx};
 use crate::types::{
@@ -2136,8 +2136,12 @@ impl Tracker {
             }
         } else if ev.to == "HAND"
             && !ev.card_id.is_empty()
-            && (az_copy || (!ev.setup_phase && !ev.during_mulligan))
+            && (az_copy
+                || (!ev.setup_phase && !ev.during_mulligan)
+                || (ev.from == "CREATED" && is_the_coin(&ev.card_id)))
         {
+            // 幸运币开局（setup / 调度期）CREATED→HAND 也登记「获得」：与对手侧（setup 阶段
+            // CREATED→HAND 记「生成」）同一口径计「非起始卡组牌」（IR2-I2-06，见 counters.rs）
             let own_draw = ev.from == "DECK" && from_mine;
             // 卡库还没收录的新卡（B2-09）：不知道是不是卡组里那张，记「未知」而不是「获得·异职业」
             let unresolved = own_draw && self.cs.my_unresolved_draws.contains_key(&ev.entity_id);
