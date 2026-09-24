@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Map, Value};
@@ -244,6 +244,9 @@ pub struct RuntimeFlags {
     pub display_watch: Mutex<crate::policy::DisplayWatch>,
     /// 退出途中又被双击启动（IR2-J-13）：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
     restart_after_exit: AtomicBool,
+    /// 四个独立面板窗的可见性记账（IR2-H-12；0 未知 / 1 隐藏 / 2 显示）：广播后的显隐刷新先读它，
+    /// 缺失才问窗口（`is_visible` 是跨线程往返主线程的 getter）。全屏悬浮层的在几何缓存里
+    panel_visible: [AtomicU8; 4],
 }
 
 impl Default for RuntimeFlags {
@@ -257,6 +260,7 @@ impl Default for RuntimeFlags {
             obs_quit_settled: AtomicBool::new(false),
             display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
             restart_after_exit: AtomicBool::new(false),
+            panel_visible: std::array::from_fn(|_| AtomicU8::new(0)),
         }
     }
 }
@@ -306,6 +310,37 @@ impl RuntimeFlags {
     #[must_use]
     pub fn restart_after_exit(&self) -> bool {
         self.restart_after_exit.load(Ordering::Acquire)
+    }
+
+    /// 独立面板窗的可见性记账（IR2-H-12）；`None` = 不知道（还没建 / 已销毁）。
+    #[must_use]
+    pub fn panel_visibility(&self, panel: crate::policy::ExtraPanel) -> Option<bool> {
+        match self.panel_visible[panel_slot(panel)].load(Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// 记一扇独立面板窗的可见性（建窗 = 隐藏、show / hide 成功、销毁 = 不知道）。
+    pub fn note_panel_visibility(&self, panel: crate::policy::ExtraPanel, visible: Option<bool>) {
+        let v = match visible {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        self.panel_visible[panel_slot(panel)].store(v, Ordering::Release);
+    }
+}
+
+/// 面板 → 记账槽位。
+fn panel_slot(panel: crate::policy::ExtraPanel) -> usize {
+    use crate::policy::ExtraPanel;
+    match panel {
+        ExtraPanel::Deck => 0,
+        ExtraPanel::Opp => 1,
+        ExtraPanel::Bg => 2,
+        ExtraPanel::Arena => 3,
     }
 }
 

@@ -740,6 +740,8 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
         let _ = win.set_size(LogicalSize::new(b.width, b.height));
     }
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    // 建窗时 visible(false)：显隐刷新从记账起步，不必再问窗口（IR2-H-12）
+    ctx.runtime().note_panel_visibility(panel, Some(false));
     ctx.recovery()
         .note_created(crate::policy::LostWindow::Panel(panel));
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
@@ -835,8 +837,10 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                 if let Some(ctx) = handle.try_state::<AppContext>() {
                     // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
                     ctx.set_own_overlay_hwnd(&label, None);
-                    if panel.is_none() {
-                        ctx.update_overlay_geom(|g| *g = None);
+                    match panel {
+                        None => ctx.update_overlay_geom(|g| *g = None),
+                        // 可见性记账随窗口作废（IR2-H-12）：补建出来的新窗从「隐藏」重新起步
+                        Some(p) => ctx.runtime().note_panel_visibility(p, None),
                     }
                     // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
                     if crate::app::note_extra_deck_window(&ctx, &label, false) {
@@ -1296,38 +1300,95 @@ pub fn refit_extra_windows_to_displays(app: &AppHandle) {
     }
 }
 
+/// 显隐刷新用到的窗口操作（IR2-H-12：生产是 `WebviewWindow`，单测用计数替身）。
+pub(crate) trait VisibilityTarget {
+    fn label(&self) -> &str;
+    /// 问窗口此刻是否可见（跨线程往返主线程的 getter）。
+    fn query_visible(&self) -> bool;
+    /// 显示；返回是否成功。
+    fn show_window(&self) -> bool;
+    /// 隐藏；返回是否成功。
+    fn hide_window(&self) -> bool;
+}
+
+impl<R: tauri::Runtime> VisibilityTarget for WebviewWindow<R> {
+    fn label(&self) -> &str {
+        WebviewWindow::label(self)
+    }
+
+    fn query_visible(&self) -> bool {
+        self.is_visible().unwrap_or(false)
+    }
+
+    fn show_window(&self) -> bool {
+        self.show().is_ok()
+    }
+
+    fn hide_window(&self) -> bool {
+        self.hide().is_ok()
+    }
+}
+
 /// 按策略显隐一个窗口（避免无变化时反复调用）。
+///
+/// 可见性先读记账（全屏悬浮层在几何缓存里，独立面板在 `RuntimeFlags`），缺失才问窗口（IR2-H-12：
+/// 旧实现每次都 `is_visible()`，每次广播对悬浮层 + 每扇面板各一次跨线程往返；AR-09 只把穿透轮询
+/// 改成了读缓存）。
 pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
+    let ctx = win.try_state::<AppContext>();
+    apply_visibility_with(win, ctx.as_deref(), should_show);
+}
+
+/// [`apply_window_visibility`] 的主体（可注入窗口与上下文）。
+pub(crate) fn apply_visibility_with(
+    win: &impl VisibilityTarget,
+    ctx: Option<&AppContext>,
+    should_show: bool,
+) {
     use crate::policy::WindowVisibilityAction as A;
-    let visible = win.is_visible().unwrap_or(false);
+    let label = win.label().to_string();
+    let visible = ctx
+        .and_then(|c| cached_visibility(c, &label))
+        .unwrap_or_else(|| win.query_visible());
     match crate::policy::window_visibility_action(should_show, visible) {
         // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 IR2-J-03），
         // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（= Electron showInactive）
         A::Show => {
-            if win.show().is_ok() {
-                note_overlay_visible(win, true);
+            if win.show_window() {
+                note_visibility(ctx, &label, true);
             }
         }
         A::Hide => {
-            if win.hide().is_ok() {
-                note_overlay_visible(win, false);
+            if win.hide_window() {
+                note_visibility(ctx, &label, false);
             }
         }
-        A::None => note_overlay_visible(win, visible),
+        A::None => note_visibility(ctx, &label, visible),
     }
 }
 
-/// 悬浮层显隐 → 几何缓存（AR-09）。别的窗口不记。
-fn note_overlay_visible(win: &WebviewWindow, visible: bool) {
-    if win.label() != OVERLAY_LABEL {
-        return;
+/// 记账里的可见性：全屏悬浮层读几何缓存（AR-09），独立面板读 `RuntimeFlags`；别的窗口 / 没记过 `None`。
+fn cached_visibility(ctx: &AppContext, label: &str) -> Option<bool> {
+    if label == OVERLAY_LABEL {
+        return ctx.overlay_geom().map(|g| g.visible);
     }
-    if let Some(ctx) = win.try_state::<AppContext>() {
+    let panel = EXTRA_PANELS.into_iter().find(|p| p.label() == label)?;
+    ctx.runtime().panel_visibility(panel)
+}
+
+/// 显隐之后记账（悬浮层 → 几何缓存，面板 → `RuntimeFlags`；别的窗口不记）。
+fn note_visibility(ctx: Option<&AppContext>, label: &str, visible: bool) {
+    let Some(ctx) = ctx else {
+        return;
+    };
+    if label == OVERLAY_LABEL {
         ctx.update_overlay_geom(|g| {
             if let Some(geom) = g.as_mut() {
                 geom.visible = visible;
             }
         });
+    } else if let Some(panel) = EXTRA_PANELS.into_iter().find(|p| p.label() == label) {
+        ctx.runtime().note_panel_visibility(panel, Some(visible));
     }
 }
 
@@ -1549,6 +1610,107 @@ mod tests {
             .find("crate::windows::retitle_extra_panels(app)")
             .expect("切语言没有给独立面板换标题（IR2-J-15）");
         assert!(swap < retitle, "先换字典再换标题");
+    }
+
+    /// 显隐刷新的计数替身：记下跨线程 getter（`is_visible`）与 show / hide 的次数。
+    struct CountingWindow {
+        label: &'static str,
+        visible: std::cell::Cell<bool>,
+        getter_calls: std::cell::Cell<usize>,
+        shows: std::cell::Cell<usize>,
+        hides: std::cell::Cell<usize>,
+    }
+
+    impl CountingWindow {
+        fn new(label: &'static str, visible: bool) -> Self {
+            CountingWindow {
+                label,
+                visible: std::cell::Cell::new(visible),
+                getter_calls: std::cell::Cell::new(0),
+                shows: std::cell::Cell::new(0),
+                hides: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl super::VisibilityTarget for CountingWindow {
+        fn label(&self) -> &str {
+            self.label
+        }
+
+        fn query_visible(&self) -> bool {
+            self.getter_calls.set(self.getter_calls.get() + 1);
+            self.visible.get()
+        }
+
+        fn show_window(&self) -> bool {
+            self.shows.set(self.shows.get() + 1);
+            self.visible.set(true);
+            true
+        }
+
+        fn hide_window(&self) -> bool {
+            self.hides.set(self.hides.get() + 1);
+            self.visible.set(false);
+            true
+        }
+    }
+
+    /// IR2-H-12：广播之后的显隐刷新（悬浮层 + 四扇独立面板）在可见性记账命中时一次 `is_visible`
+    /// 都不问（旧实现每扇窗每次广播一次跨线程往返 = 5 次）；显 / 隐照常下发、记账随之更新。
+    #[test]
+    fn visibility_refresh_reads_the_cache_instead_of_asking_windows() {
+        use super::apply_visibility_with;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        // 建窗时的记账：悬浮层几何缓存（visible = false）、面板「隐藏」
+        ctx.update_overlay_geom(|g| {
+            *g = Some(crate::policy::OverlayGeom::from_logical(&wa(), 1.0, false));
+        });
+        for p in crate::policy::EXTRA_PANELS {
+            ctx.runtime().note_panel_visibility(p, Some(false));
+        }
+        let windows: Vec<CountingWindow> = std::iter::once("overlay")
+            .chain(crate::policy::EXTRA_PANELS.iter().map(|p| p.label()))
+            .map(|l| CountingWindow::new(l, false))
+            .collect();
+        for round in [true, true, false, false, true] {
+            for w in &windows {
+                apply_visibility_with(w, Some(&ctx), round);
+            }
+        }
+        for w in &windows {
+            assert_eq!(w.getter_calls.get(), 0, "{} 问了窗口可见性", w.label);
+            assert_eq!(w.shows.get(), 2, "{}：两次由隐到显", w.label);
+            assert_eq!(w.hides.get(), 1, "{}：一次由显到隐", w.label);
+        }
+        assert_eq!(ctx.overlay_geom().map(|g| g.visible), Some(true));
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Deck), Some(true));
+    }
+
+    /// IR2-H-12：记账缺失（窗口刚销毁重建、未知窗口）时才问窗口，问过就记下，下一次不再问。
+    #[test]
+    fn visibility_refresh_asks_the_window_only_when_the_cache_is_missing() {
+        use super::apply_visibility_with;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let w = CountingWindow::new("panel-opp", true);
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Opp), None);
+        apply_visibility_with(&w, Some(&ctx), true);
+        assert_eq!(w.getter_calls.get(), 1, "记账缺失：问一次");
+        assert_eq!(w.shows.get(), 0, "本来就可见：不重复 show");
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Opp), Some(true));
+        apply_visibility_with(&w, Some(&ctx), true);
+        assert_eq!(w.getter_calls.get(), 1, "记下之后不再问");
+        // 销毁即作废（Destroyed 分支）→ 重新问
+        ctx.runtime().note_panel_visibility(ExtraPanel::Opp, None);
+        apply_visibility_with(&w, Some(&ctx), false);
+        assert_eq!(w.getter_calls.get(), 2);
+        assert_eq!(w.hides.get(), 1);
+        // 没有上下文（启动极早期）：照旧问窗口
+        let lone = CountingWindow::new("overlay", false);
+        apply_visibility_with(&lone, None, true);
+        assert_eq!((lone.getter_calls.get(), lone.shows.get()), (1, 1));
     }
 
     /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；
