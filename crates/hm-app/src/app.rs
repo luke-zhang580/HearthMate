@@ -711,7 +711,8 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     {
         return false;
     }
-    // 锁内只投影五列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶）
+    // 锁内只投影六列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶；
+    // IR-H2-04：今日胜负 / 连胜不数战棋）
     let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
         m.records()
             .iter()
@@ -721,6 +722,7 @@ fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
                 bg_place: m.bg_place,
                 bg_rating: m.bg_rating,
                 duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
+                battlegrounds: hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()),
             })
             .collect()
     });

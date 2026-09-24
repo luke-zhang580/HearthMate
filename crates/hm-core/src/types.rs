@@ -1870,6 +1870,8 @@ contract! {
 contract! {
     /// 今日会话摘要。
     pub struct SessionRecapVM {
+        // IR-H2-04：wins / losses / tied / streak 只算非战棋局（战棋前四不算胜）；战棋看 bg* / bgDuo*。
+        // 当天只打了战棋时三者全 0，界面走空态、只显示战棋指标。（行注释：doc 注释会进 ts-rs 生成物。）
         pub wins: i64,
         pub losses: i64,
         pub tied: i64,
