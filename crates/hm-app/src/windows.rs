@@ -866,10 +866,17 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
+    if record_panel_bounds(&ctx, panel, b) {
+        crate::app::schedule_settings_flush(app);
+    }
+}
+
+/// 把面板几何合并写进设置（只改内存，落盘由调用方排队）。返回是否写了。
+fn record_panel_bounds(ctx: &AppContext, panel: ExtraPanel, b: SavedBounds) -> bool {
     let mut patch = serde_json::Map::new();
     patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
     ctx.with(|c| c.settings.set_deferred(&patch));
-    crate::app::schedule_settings_flush(app);
+    true
 }
 
 /// 窗口当前几何（逻辑像素）。
@@ -1138,6 +1145,38 @@ mod tests {
             close.contains("save_panel_bounds_now(&handle, p)"),
             "关面板时没有同步落几何"
         );
+    }
+
+    /// IR-D-17-r1：面板几何的即时写（拖动防抖到点 / 关面板时的 `save_panel_bounds_now`）也要按
+    /// 「此刻到达」领号记账。复现：更早到达的同键写（号先领）命令体排在后面，期间关面板先把当前几何
+    /// 写了进去——旧实现直接 `set_deferred`、不领号不记账，那次更早的写照写不误，最后留下的是旧几何。
+    #[test]
+    fn panel_bounds_writes_are_sequenced_by_arrival() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let key = ExtraPanel::Deck.bounds_setting_key();
+        let fp = "set_setting|main|early-bounds".to_string();
+        ctx.settings_order().issue(fp.clone());
+        let now = SavedBounds {
+            x: 10.0,
+            y: 20.0,
+            w: 300.0,
+            h: 400.0,
+        };
+        assert!(super::record_panel_bounds(&ctx, ExtraPanel::Deck, now));
+        // 更早到达的那次写这才跑到：同键已被更晚的写覆盖 → 剔除，整个补丁作废
+        let seq = ctx.settings_order().claim(&fp);
+        let mut stale = serde_json::Map::new();
+        stale.insert(
+            key.to_string(),
+            json!({"x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0}),
+        );
+        assert!(
+            !ctx.write_settings_ordered(&mut stale, seq, true)
+                .expect("合并写"),
+            "更早到达的同键写不得盖回去"
+        );
+        ctx.with(|c| assert_eq!(c.settings.get(key), Some(&now.to_value())));
     }
 
     /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；

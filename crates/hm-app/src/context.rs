@@ -1316,6 +1316,8 @@ mod tests {
     /// 生产代码不许再直接调 `settings.set(` / `settings.flush(`——它们在调用处同步做文件与凭据 IO，
     /// 而调用处几乎总在 `ctx.with` 里。一律走 `AppContext::write_settings` / `flush_settings` /
     /// `write_settings_ordered` / `toggle_setting_flag`（锁内备作业、锁外写、回锁记账）。
+    /// 合并写 `settings.set_deferred(` 只许 `write_settings_ordered` 自己调（IR-D-17-r1：直接调它
+    /// 不领号不记账，更早到达、命令体排在后面的同键写会把它盖回去）。
     /// 只扫生产部分（`#[cfg(test)] mod tests` 之前）；`settings.rs` 自己与纯测试文件不扫。
     #[test]
     fn settings_writes_never_bypass_the_out_of_lock_path() {
@@ -1349,10 +1351,31 @@ mod tests {
                 .next()
                 .unwrap_or(&text);
             scanned += 1;
-            for needle in [".settings.set(", ".settings.flush("] {
+            // 合并写（`set_deferred`）只许经 `write_settings_ordered` 自己调：剔除过期键与到达序记账
+            // 在同一次持锁内完成（IR-D-17-r1：面板几何的即时写曾直接调它，不领号不记账）
+            let ordered_body = if rel == "context.rs" {
+                prod.find("pub fn write_settings_ordered(")
+                    .and_then(|start| {
+                        prod[start..]
+                            .find("\n    }\n")
+                            .map(|len| start..start + len)
+                    })
+            } else {
+                None
+            };
+            for needle in [
+                ".settings.set(",
+                ".settings.flush(",
+                ".settings.set_deferred(",
+            ] {
                 for (at, _) in prod.match_indices(needle) {
                     let line_start = prod[..at].rfind('\n').map_or(0, |i| i + 1);
                     if prod[line_start..at].trim_start().starts_with("//") {
+                        continue;
+                    }
+                    if needle == ".settings.set_deferred("
+                        && ordered_body.as_ref().is_some_and(|r| r.contains(&at))
+                    {
                         continue;
                     }
                     let line = prod[..at].matches('\n').count() + 1;
@@ -1363,7 +1386,7 @@ mod tests {
         assert!(scanned > 30, "扫描器失灵：只扫了 {scanned} 个文件");
         assert!(
             offenders.is_empty(),
-            "设置写盘绕开了锁外路径（C1-06：会在 Ctx 锁内做文件 / 凭据 IO）：{offenders:#?}"
+            "设置写入绕开了锁外 / 到达序路径（C1-06：会在 Ctx 锁内做文件 / 凭据 IO；IR-D-17-r1：合并写不领号不记账）：{offenders:#?}"
         );
     }
 
