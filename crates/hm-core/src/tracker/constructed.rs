@@ -1989,7 +1989,8 @@ impl Tracker {
                 self.note_class_played(&ev.card_id, true);
                 if card_type.as_deref() == Some("SPELL") && !countered {
                     let spent = self.spell_mana_spent(ev.entity_id, card.as_ref().map(|c| c.cost));
-                    self.cs.my_spell_mana += spent;
+                    // COST 取自日志：畸形值下裸加会回绕（IR-A-08，B1-09 同口径）
+                    self.cs.my_spell_mana = self.cs.my_spell_mana.saturating_add(spent);
                 }
                 self.begin_secret_action();
                 let entered = self.cs.my_hand_enter_turn.get(&ev.entity_id).copied();
@@ -2135,7 +2136,7 @@ impl Tracker {
                 if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") && !countered
                 {
                     let spent = self.spell_mana_spent(ev.entity_id, card.as_ref().map(|c| c.cost));
-                    self.cs.opp_spell_mana += spent;
+                    self.cs.opp_spell_mana = self.cs.opp_spell_mana.saturating_add(spent);
                 }
             }
             if card.as_ref().and_then(|c| c.card_type.as_deref()) == Some("SPELL") && !countered {
