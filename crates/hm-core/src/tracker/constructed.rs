@@ -518,9 +518,15 @@ impl Tracker {
     ///
     /// 类型未知的在场实体没有可还原的内容，直接清掉：重放命中时由管线第 7 步重新登记。
     /// 手牌只留实体集合作基线——重放的 `CREATED→HAND` 由管线重新登记（CR-45 的入手回合 /
-    /// 获得标记另有 replay 表）。战棋局不设抽牌基线（没有卡组模型）。
+    /// 获得标记另有 replay 表）。
+    ///
+    /// 战棋局不做：战棋会话按 L2 原样保留、由战棋包自己维护（阶段切换时按场上 + 手牌重算随从池，
+    /// 这里清掉手牌会让重放前那一拍算少），追踪器这几张在场表在战棋局也不上屏；战棋侧
+    /// `bg_my_play_minions` 的同类幽灵见报告（战斗期副本语义待真实日志）。
     pub(crate) fn begin_reconnect_board_replay(&mut self) {
-        let bg_mode = self.bg.bg_mode;
+        if self.bg.bg_mode {
+            return;
+        }
         let cs = &mut self.cs;
         let hand = std::mem::take(&mut cs.my_hand);
         cs.reconnect_board_replay = ReconnectBoardReplay {
@@ -532,7 +538,7 @@ impl Tracker {
             secret_locked: std::mem::take(&mut cs.secret_locked),
             my_secret_cards: std::mem::take(&mut cs.my_secret_cards),
             effects: std::mem::take(&mut cs.effects),
-            hand_baseline: (!bg_mode).then(|| hand.keys().copied().collect()),
+            hand_baseline: Some(hand.keys().copied().collect()),
         };
         cs.unknown_type_in_play.clear();
     }
@@ -595,7 +601,7 @@ impl Tracker {
         if let Some(e) = effect.filter(|_| effect_stays) {
             self.cs.effects.insert(eid, e);
         }
-        if mine && ev.to == "HAND" && in_hand_before == Some(false) {
+        if mine && !self.bg.bg_mode && ev.to == "HAND" && in_hand_before == Some(false) {
             self.note_drawn_while_disconnected(ev);
         }
     }
