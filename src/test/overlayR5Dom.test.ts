@@ -610,6 +610,76 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-G1c-03：卡组胜率 / 对手副标题 / 战棋场均三处 tooltip 的切片名按界面语言显示，不再是 slug',
+        async () => {
+          const slugs = ['legend-diamond', 'last-patch', 'standard', 'mmr-100'];
+          const noSlug = (tip: string, where: string): void => {
+            for (const slug of slugs)
+              assert.ok(!tip.includes(slug), `${where} 仍是 slug「${slug}」：${tip}`);
+          };
+          const cloudConstructed = {
+            source: 'Firestone',
+            format: 'standard',
+            rank: 'legend-diamond',
+            time: 'last-patch',
+            aggregate: true,
+            fetchedAt: MATCH_AT,
+          };
+          // ① 卡组面板胜率（概率列的提示，overlayMath.metaSampleSuffix）
+          await host.push(() =>
+            constructed({
+              extra: {
+                metaStats: { CS2_029: { wr: 55.5, wrN: 1200, wrSliced: true, wrReliable: true } },
+                metaStatsSources: { CS2_029: { wr: 'cloud' } },
+                cloud: { constructed: cloudConstructed },
+              } as unknown as Partial<AppState>,
+            }),
+          );
+          const pctTip = tipOf('#deck-body .row[data-card-id="CS2_029"] .pct');
+          for (const want of [
+            ZH['ft.FT_STANDARD']!,
+            ZH['slice.legend-diamond']!,
+            ZH['slice.last-patch']!,
+          ])
+            assert.ok(pctTip.includes(want), `卡组胜率提示缺「${want}」：${pctTip}`);
+          noSlug(pctTip, '卡组胜率提示');
+          // ② 对手副标题：原型环境胜率下面那行切片（cloud.slice）
+          await host.push(() =>
+            constructed({
+              extra: {
+                opp: opp({
+                  klass: 'MAGE',
+                  archetype: { name: '快攻法', matchedCount: 6, cloudKey: 'aggro-mage' },
+                } as unknown as Partial<OppVM>),
+                cloud: {
+                  constructed: cloudConstructed,
+                  archetypes: { 'aggro-mage': { wr: 52.3, n: 3400 } },
+                },
+              } as unknown as Partial<AppState>,
+            }),
+          );
+          const subTip = tipOf('#opp-sub');
+          assert.ok(subTip.includes(ZH['slice.legend-diamond']!), `对手副标题缺段位名：${subTip}`);
+          assert.ok(subTip.includes(ZH['slice.last-patch']!), `对手副标题缺时间窗名：${subTip}`);
+          noSlug(subTip, '对手副标题提示');
+          // ③ 战棋英雄场均（cloud.bgSlice）：mmr / time 两个切片
+          await host.push(() =>
+            battlegrounds({
+              settings: { bgMmrSlice: 'mmr-100', bgTimeSlice: 'last-patch' },
+              bg: {
+                heroes: [{ ...BG_HEROES[0]!, avgPlace: 4.12, top4Pct: 52, cloudN: 900 }],
+              } as unknown as Partial<BgVM>,
+            }),
+          );
+          const avgTip = tipOf('#bg-main .bg-cloud-avg');
+          assert.ok(avgTip.includes(fill('slice.mmr-100')), `战棋场均提示缺分段名：${avgTip}`);
+          assert.ok(avgTip.includes(ZH['slice.last-patch']!), `战棋场均提示缺时间窗名：${avgTip}`);
+          noSlug(avgTip, '战棋场均提示');
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
