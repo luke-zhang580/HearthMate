@@ -209,7 +209,12 @@ impl DeckAffectTables {
             &self.src,
             &self.verified,
             self.rules.keys().cloned(),
-            Some(RuleExpect::types(&["MINION", "SPELL", "WEAPON"])),
+            // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
+            // 这类 TS 继承的错条目只查类型照样过）
+            Some(RuleExpect {
+                text_pattern: Some(r"(?i)cost|\+\d+/\+\d+|give".to_owned()),
+                ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
+            }),
             None,
             game_build,
         )]
