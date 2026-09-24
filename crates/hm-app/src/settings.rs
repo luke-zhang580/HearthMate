@@ -614,6 +614,42 @@ pub fn sanitize_counter_modes(value: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21，B4-18 / D-14 的嵌套层）。
+///
+/// [`sanitize_counter_modes`] 只遍历本构建的默认表，新版本新增的计数器 id 在旧构建里被丢掉，
+/// 任何一次保存都会把它们删掉——用户在新版里把某个新计数器设成 never，回退旧版保存一次再升级
+/// 回来，该项被重置为 auto。`CounterModes` 以枚举为键、放不进内存数据，所以侧存在
+/// [`SettingsStore`] 里、落盘时并回（[`merge_unknown_counter_modes`]）。只收对象形态的项。
+#[must_use]
+pub fn collect_unknown_counter_modes(raw: &Map<String, Value>) -> Map<String, Value> {
+    let Some(modes) = raw.get("counterModes").and_then(Value::as_object) else {
+        return Map::new();
+    };
+    let Ok(Value::Object(known)) = serde_json::to_value(hm_core::types::default_counter_modes())
+    else {
+        return Map::new();
+    };
+    modes
+        .iter()
+        .filter(|(id, row)| !known.contains_key(id.as_str()) && row.is_object())
+        .map(|(id, row)| (id.clone(), row.clone()))
+        .collect()
+}
+
+/// 把侧存的未知计数器 id 并回落盘体的 `counterModes`（IR-D-21）；本构建认识的 id 以内存值为准。
+pub fn merge_unknown_counter_modes(body: &mut Map<String, Value>, unknown: &Map<String, Value>) {
+    if unknown.is_empty() {
+        return;
+    }
+    if let Some(Value::Object(modes)) = body.get_mut("counterModes") {
+        for (id, row) in unknown {
+            if !modes.contains_key(id) {
+                modes.insert(id.clone(), row.clone());
+            }
+        }
+    }
+}
+
 /// 设置补丁净化的核心（TS `sanitizeSettings`）。
 ///
 /// `drop_secret_placeholders = true` 即 IPC 路径：额外丢弃等于 [`SECRET_PLACEHOLDER`] 的密钥值
@@ -1214,6 +1250,8 @@ pub struct SettingsWrite {
     secrets: Arc<dyn SecretStore>,
     data: Map<String, Value>,
     future_unknown: Map<String, Value>,
+    /// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21）
+    counter_modes_unknown: Map<String, Value>,
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
     synced_secrets: BTreeMap<String, String>,
@@ -1381,6 +1419,8 @@ impl SettingsWrite {
         for (k, v) in persisted {
             body.insert(k, v);
         }
+        // IR-D-21：新版本加的计数器 id 原样写回
+        merge_unknown_counter_modes(&mut body, &self.counter_modes_unknown);
         Ok((body, next_secrets, next_synced))
     }
 }
@@ -1429,6 +1469,8 @@ pub struct SettingsStore {
     synced_secrets: BTreeMap<String, String>,
     /// 未来版本文件里 sanitize 会丢掉的未知键；保存时原样写回
     future_unknown: Map<String, Value>,
+    /// 盘上 `counterModes` 里本构建不认识的计数器 id；保存时并回（IR-D-21）
+    counter_modes_unknown: Map<String, Value>,
     load_failed: bool,
     load_failed_at: Option<i64>,
     corrupt_backup: Option<String>,
@@ -1482,6 +1524,7 @@ impl SettingsStore {
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
             future_unknown: Map::new(),
+            counter_modes_unknown: Map::new(),
             load_failed: false,
             load_failed_at: None,
             corrupt_backup: None,
@@ -1566,6 +1609,8 @@ impl SettingsStore {
         } else {
             collect_unknown_settings(&migrated.data)
         };
+        // IR-D-21：嵌套一层——`counterModes` 里新版本新增的计数器 id 同样保留
+        store.counter_modes_unknown = collect_unknown_counter_modes(&migrated.data);
 
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
         let needs_write = fresh || migrated.migrated || store.has_plaintext_secret();
@@ -1861,6 +1906,7 @@ impl SettingsStore {
             secrets: Arc::clone(&self.secrets),
             data: self.data.clone(),
             future_unknown: self.future_unknown.clone(),
+            counter_modes_unknown: self.counter_modes_unknown.clone(),
             persisted_secrets: self.persisted_secrets.clone(),
             dirty_secrets: self.dirty_secrets.clone(),
             synced_secrets: self.synced_secrets.clone(),
@@ -3521,6 +3567,84 @@ mod tests {
         drop(s);
         let again = store_in(dir.path());
         assert_eq!(again.text("twitchOauth"), "oauth:old");
+    }
+
+    /// IR-D-21（R2）：`counterModes` 里新版本新增的计数器 id，旧构建保存时原样写回。旧实现
+    /// 只保住了顶层未知键：用户在新版里把某个新计数器设成 never，回退到旧版保存一次再升级回来，
+    /// 该项被重置为 auto。未知 id 不进内存、不下发渲染层；本构建认识的 id 以内存值为准。
+    #[test]
+    fn unknown_counter_ids_survive_a_save_by_an_older_build() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("settings.json");
+        let known = sanitize_counter_modes(&json!({}))
+            .expect("对象")
+            .as_object()
+            .expect("对象")
+            .keys()
+            .next()
+            .expect("至少一项")
+            .clone();
+        std::fs::write(
+            &file,
+            json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "counterModes": {
+                    &known: {"mine": "never", "opp": "always"},
+                    "futureCounter": {"mine": "never", "opp": "auto"},
+                },
+            })
+            .to_string(),
+        )
+        .expect("写夹具");
+        let read_back = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(&file).expect("读")).expect("json")
+        };
+        let mut s = store_in(dir.path());
+        assert!(
+            s.raw()["counterModes"].get("futureCounter").is_none(),
+            "未知 id 不进内存"
+        );
+        assert!(s.redacted()["counterModes"].get("futureCounter").is_none());
+        assert_eq!(
+            s.raw()["counterModes"][&known],
+            json!({"mine": "never", "opp": "always"})
+        );
+
+        s.set(&patch(json!({"showGrave": false}))).expect("写盘");
+        let v = read_back();
+        assert_eq!(
+            v["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"}),
+            "旧构建保存一次，新版本的计数器 id 仍在"
+        );
+        assert_eq!(
+            v["counterModes"][&known],
+            json!({"mine": "never", "opp": "always"})
+        );
+
+        // 在旧构建里改了认识的 id：以内存值为准，未知 id 照旧保留
+        s.set(&patch(
+            json!({"counterModes": { &known: {"mine": "auto", "opp": "auto"} }}),
+        ))
+        .expect("写盘");
+        let v = read_back();
+        assert_eq!(
+            v["counterModes"][&known],
+            json!({"mine": "auto", "opp": "auto"})
+        );
+        assert_eq!(
+            v["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"})
+        );
+
+        // 再加载、再保存（往返）
+        drop(s);
+        let mut again = store_in(dir.path());
+        again.set(&patch(json!({"showGrave": true}))).expect("写盘");
+        assert_eq!(
+            read_back()["counterModes"]["futureCounter"],
+            json!({"mine": "never", "opp": "auto"})
+        );
     }
 
     /// AR-11 的反面：盘上还是明文（老形态）时，第一次保存必须把它搬进凭据后端。
