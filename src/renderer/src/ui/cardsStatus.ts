@@ -46,7 +46,7 @@ function clockText(ms: number, lang: string | undefined): string {
  *
  * - 落后于游戏（`gameBuild`）且上次更新失败（下载失败 / 被条数闸门拒收，`error`）→ warn + 原因 + 立即刷新；
  * - 落后，但数据源还没发布这个客户端 build（`latestBuild` 不比 `build` 新）→ info「等待数据源」+ 下次自动检查时刻；
- * - 落后，连不上数据源（`latestBuild` 缺省）→ info + 下次自动重试时刻；
+ * - 落后，连不上数据源（`latestBuild` 缺省）→ warn + 下次自动重试时刻 + 立即刷新（IR2-E-18：数据降级，计入待处理）；
  * - 落后，数据源已有新 build、后台正要更新 → info「正在后台更新」；
  * - 不落后但上次刷新失败 → warn + 原因 + 立即刷新（旧实现 ready 下 error 不上屏）；其余 ok。
  *
@@ -72,7 +72,9 @@ export function cardsReadyRow(
       };
     }
     if (db.latestBuild == null) {
-      return { text: fmt('cards.behindGameOffline', vars) + next, kind: 'info', refresh: true };
+      // IR2-E-18：落后且连不上数据源是数据降级（新卡会显示成编号，且不会自己好）——至少 warn，
+      // 计入「待处理」；此前与「正在后台更新」同记 info，结论条照样「一切正常」
+      return { text: fmt('cards.behindGameOffline', vars) + next, kind: 'warn', refresh: true };
     }
     if (db.build != null && db.latestBuild <= db.build) {
       return { text: fmt('cards.behindGameWaiting', vars) + next, kind: 'info', refresh: true };

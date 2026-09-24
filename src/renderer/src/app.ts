@@ -67,6 +67,8 @@ import { rankDetailText } from './ui/rankText.js';
 import { hotkeyFailuresOf, hotkeyRowId, ingestText, ingestTip } from './ui/hostIssues.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText, cardsReadyRow } from './ui/cardsStatus.js';
+import { userErrText } from './ui/errText.js';
+import { installDisclosureMenus } from './ui/disclosure.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
@@ -77,6 +79,7 @@ import {
   bindSettingsEvents,
   bindPrivacyEvents,
   clearRevealedSettingFolds,
+  composeSnapshot,
   hsPathRejectText,
   uiModePatch,
 } from './appSettings.js';
@@ -133,6 +136,19 @@ function maybeRefetchHttpOverlayUrl(): void {
 const lastFp = { status: '', statusSidebar: '' };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => document.querySelector(sel) as T;
+
+/** 宿主错误原文 → 可见短因（IR2-E-35：EPERM / getaddrinfo / 完整路径不上屏，原文进悬停） */
+const userErr = (raw: string): string => userErrText(raw, t);
+
+/** 可见文案换成了短因时，把宿主原文补进悬停（IR2-E-35：诊断信息不丢，只是不上屏） */
+function tipRaw(sel: string, raw: string | undefined): void {
+  const el = document.querySelector<HTMLElement>(sel);
+  const original = raw?.trim();
+  if (!el || !original) return;
+  const shown = (el.textContent ?? '').trim();
+  if (shown.includes(original)) return;
+  setTip(el, `${shown}\n${original}`);
+}
 
 /** 场景显示：locale 无 scene.X 键时回退「未知场景（{raw}）」而非裸英文枚举（键单源：shared/overlay.sceneI18nKey） */
 function sceneLabel(raw?: string): string {
@@ -209,7 +225,7 @@ function hsPathMissingText(): string {
 function hsPathAct(): KvAct {
   return hsPathRejectedCode()
     ? { labelKey: 'act.repick', run: () => void repickHsPath() }
-    : { labelKey: 'act.manualPath', run: goHsPathSetting };
+    : { labelKey: 'act.manualPath', run: goHsPathSetting, anchor: 'set-hspath' };
 }
 
 /** 「重新选择」：与设置页「浏览…」同一条 IPC（主进程校验并写设置），结果走 toast */
@@ -293,6 +309,11 @@ function setStateClass(el: Element | null | undefined, kind: StateKind | ''): vo
 interface KvAct {
   labelKey: string;
   run: () => void;
+  /**
+   * 动作深链到的设置行 id（有才写）：结论条按「目标」去重（IR2-E-16）——行动作已经去往某一
+   * 设置行时，不再补一颗去同一处的「去设置」
+   */
+  anchor?: string;
 }
 
 /** `.btn.ghost` + 内层 `<span>`（图标槽结构，btnLabel 兼容）；data-i18n 让换语言自动跟上 */
@@ -517,7 +538,7 @@ async function recheckStatus(): Promise<void> {
   render();
   // 「需要重启」由 Rust 按进程创建时间判定：仍为真说明当前这个炉石就是写入前开的那个（F2-01）
   if (state?.hs.logConfigError)
-    toast('err', fmt('logConfig.error', { err: state.hs.logConfigError }));
+    toast('err', fmt('logConfig.error', { err: userErr(state.hs.logConfigError) }));
   else if (state?.hs.logConfigChanged) toast('warn', t('logConfig.stillPending'));
   // IR-H-06：`logConfig.ok` 是状态行里的短值（「正常」），拿来单独当 toast 正文时看不出
   // 是哪件事正常——重探成功换一句完整话，状态行继续用短值
@@ -537,9 +558,13 @@ interface HealthCounts {
   warn: number;
   /** unknown 行数（如「本地玩家未识别」：整局事件不可信、本局不记战绩） */
   unknown: number;
+  /** 可见的 err 行（页面顺序）：结论条在首启旅程展开时要剔掉旅程已列出的行（IR2-E-16） */
+  errRows: readonly ErrRowSummary[];
   /** 结论条 / 侧栏胶囊要复述的那条 err 行（按 ERR_PRIORITY 取；无 err 为 null，F2-03） */
   firstErr: ErrRowSummary | null;
-  /** 没有 err 时结论条复述的那条 unknown 行（IR-E-12：此前 unknown 只进组标题，结论条仍全绿） */
+  /** 没有 err 时结论条复述的那条 warn 行（IR2-E-18：此前 warn 态只给计数不给原因） */
+  firstWarn: ErrRowSummary | null;
+  /** 没有 err / warn 时结论条复述的那条 unknown 行（IR-E-12；IR2-E-18 起排在 warn 之后） */
   firstUnknown: ErrRowSummary | null;
 }
 
@@ -566,14 +591,30 @@ function pickFirstErr(rows: readonly ErrRowSummary[]): ErrRowSummary | null {
 }
 
 /**
+ * 组标题上的计数（IR2-E-18）：错误与待处理分开说——此前 err 与 warn / unknown 一律「N 项注意」
+ * （英文「N to check」），2 条错误的组头与 2 条进行中提示读起来一样。复数走 `.one`。
+ */
+function groupAttentionText(err: number, pending: number): string {
+  if (!err && !pending) return t('status.normal');
+  const parts: string[] = [];
+  if (err) parts.push(fmtPlural('status.health.errors', err));
+  if (pending) parts.push(fmt('status.health.pending', { n: pending }));
+  return parts.join(' · ');
+}
+
+/**
  * 扫描四组里可见的 `.kv`：err / warn 计入健康度，unknown 计入「需注意」。
  * 读 DOM 而不是在 setV 里累加，是为了让「行被隐藏」这件事只有一个真相来源。
+ *
+ * 行态 → 计入口径（IR2-E-18）：进行中类（卡库首次下载、日志追赶、卡库后台更新 / 等待数据源）记 info，
+ * 不计入；数据降级（卡库落后且连不上 / 更新失败）至少 warn；只有核心链路出错才 err。
  */
 function summarizeStatusRows(): HealthCounts {
   let err = 0;
   let warn = 0;
   let unknown = 0;
   const errRows: ErrRowSummary[] = [];
+  const warnRows: ErrRowSummary[] = [];
   const unknownRows: ErrRowSummary[] = [];
   const summaryOf = (kv: HTMLElement): ErrRowSummary => {
     const v = kv.querySelector<HTMLElement>('.v');
@@ -584,34 +625,34 @@ function summarizeStatusRows(): HealthCounts {
     };
   };
   document.querySelectorAll<HTMLElement>('#tab-status .st-group').forEach((group) => {
-    let attention = 0;
+    let groupErr = 0;
+    let groupPending = 0;
     group.querySelectorAll<HTMLElement>('.kv').forEach((kv) => {
       if (kv.classList.contains('hidden')) return;
       if (kv.classList.contains('err')) {
         err++;
-        attention++;
+        groupErr++;
         errRows.push(summaryOf(kv));
       } else if (kv.classList.contains('warn')) {
         warn++;
-        attention++;
+        groupPending++;
+        warnRows.push(summaryOf(kv));
       } else if (kv.classList.contains('unknown')) {
         unknown++;
-        attention++;
+        groupPending++;
         unknownRows.push(summaryOf(kv));
       }
     });
     const normal = group.querySelector<HTMLElement>(':scope > h2 .normal');
-    if (normal) {
-      normal.textContent = attention
-        ? fmt('status.attention', { n: attention })
-        : t('status.normal');
-    }
+    if (normal) normal.textContent = groupAttentionText(groupErr, groupPending);
   });
   return {
     err,
     warn,
     unknown,
+    errRows,
     firstErr: pickFirstErr(errRows),
+    firstWarn: warnRows[0] ?? null,
     firstUnknown: unknownRows[0] ?? null,
   };
 }
@@ -620,8 +661,7 @@ function summarizeStatusRows(): HealthCounts {
  * err 态的结论条文案（§5.2 ② / F2-03）：安装目录报错仍用「未找到炉石 · 请在设置中指定安装目录」
  * （它自带去向）；其余复述第一条 err 行「{行名}：{短因}」，多条时带总数。
  */
-function heroErrText(health: HealthCounts): string {
-  const first = health.firstErr;
+function heroErrText(health: HealthCounts, first: ErrRowSummary | null): string {
   // 用户手填的目录被拒（IR-H2-08）时不能再叫人「去设置中指定安装目录」——他指定过了；
   // 改复述这一行（「炉石安装目录：已指定的目录不是炉石目录：…」）
   if (!first || (first.id === 'st-hspath' && !hsPathRejectedCode())) return t('status.hero.err');
@@ -629,6 +669,18 @@ function heroErrText(health: HealthCounts): string {
   return health.err > 1
     ? fmtPlural('status.hero.errRows', health.err, vars)
     : fmt('status.hero.errRow', vars);
+}
+
+/**
+ * 没有 err 时的结论条文案（IR2-E-18）：与 err 态同式复述首条待处理行（warn 优先于 unknown），
+ * 多条时带总数——此前 warn 态只给「有 N 项需要处理」、不说是什么，优先级更低的 unknown 反倒复述原因。
+ */
+function heroPendingText(health: HealthCounts): string {
+  const row = health.firstWarn ?? health.firstUnknown;
+  if (!row) return t('status.hero.ok');
+  const n = health.warn + health.unknown;
+  const vars = { row: row.row, reason: row.reason };
+  return n > 1 ? fmtPlural('status.hero.warnRows', n, vars) : fmt('status.hero.errRow', vars);
 }
 
 /** 侧栏胶囊的 err 文案：安装目录报错说「未找到炉石」，其余只报错误条数（F2-03） */
@@ -642,24 +694,41 @@ function healthKind(health: HealthCounts): StateKind {
   return health.err ? 'err' : health.warn || health.unknown ? 'warn' : 'ok';
 }
 
-/** 健康总览结论条（§5.2 ②） */
-function renderStatusHero(health: HealthCounts): void {
+/** 首启旅程卡第 1–3 步逐条列出的状态行（错误原因与修复按钮都在旅程卡上） */
+const JOURNEY_ROW_IDS: readonly string[] = ['st-hspath', 'st-logconfig', 'st-cards'];
+
+/** 首启旅程卡此刻的样子：展开着没有、五步里就绪了几步 */
+interface JourneyInfo {
+  active: boolean;
+  ready: number;
+}
+
+/**
+ * 健康总览结论条（§5.2 ②）。
+ *
+ * IR2-E-16：首启旅程卡展开时，安装目录 / 日志配置 / 卡牌数据三行的错误与修复按钮已经在旅程卡上
+ * （状态行里也有一份）——结论条再复述一遍就是一屏三颗「重新选择」。这三行之外的错误照常复述；
+ * 错误全在旅程卡上时，结论条只说「就绪 n / 5，按上方步骤完成」，不再挂修复按钮。
+ */
+function renderStatusHero(health: HealthCounts, journey: JourneyInfo): void {
   const hero = document.querySelector<HTMLElement>('.status-hero');
   if (!hero) return;
   const kind = healthKind(health);
   setStateClass(hero, kind);
   setIcon(hero.querySelector(':scope > .ic'), STATE_ICON[kind]);
-  layoutHeroActions(health);
+  const rows = journey.active
+    ? health.errRows.filter((r) => !JOURNEY_ROW_IDS.includes(r.id))
+    : health.errRows;
+  const first = health.err ? pickFirstErr(rows) : null;
+  const journeyOnly = health.err > 0 && !first;
+  layoutHeroActions(first);
   const lead = document.getElementById('status-hero-lead');
   if (!lead) return;
-  const unknownRow = health.firstUnknown;
-  const text = health.err
-    ? heroErrText(health)
-    : unknownRow
-      ? fmt('status.hero.errRow', { row: unknownRow.row, reason: unknownRow.reason })
-      : health.warn
-        ? fmtPlural('status.hero.warn', health.warn)
-        : t('status.hero.ok');
+  const text = journeyOnly
+    ? fmt('status.hero.journey', { n: journey.ready })
+    : health.err
+      ? heroErrText(health, first)
+      : heroPendingText(health);
   lead.textContent = text;
   // 复述的短因可能很长（存档问题会串起多条）：单行省略，悬停看全文
   setTip(lead, text);
@@ -697,22 +766,26 @@ const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
 
 /**
  * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）。
- * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），再固定带「去设置」，
- * 剩下的名额才轮到常驻三颗；ok / warn 态就是常驻三颗。
+ * err 态：先放复述的那条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），再补「去设置」，
+ * 剩下的名额才轮到常驻三颗；ok / warn 态（以及错误全在首启旅程卡上时）就是常驻三颗。
+ * 「去设置」按目标去重（IR2-E-16）：行动作已经深链到同一设置行（「手动指定」= 设置页安装目录行）
+ * 时不再补——此前「未找到炉石」态「手动指定」「去设置」两颗按钮跳到同一锚点。
  */
-function layoutHeroActions(health: HealthCounts): void {
+function layoutHeroActions(first: ErrRowSummary | null): void {
   const row = document.querySelector<HTMLElement>('.status-hero > .btn-row');
   const more = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
   const menu = more?.querySelector<HTMLElement>('.menu');
   if (!row || !more || !menu) return;
   row.querySelectorAll('[data-hero-fix]').forEach((el) => el.remove());
   const fixes: HTMLElement[] = [];
-  if (health.err) {
-    const first = health.firstErr;
-    const acts: KvAct[] = [...(first ? (rowActs.get(first.id) ?? []) : [])];
-    if (!acts.some((a) => a.labelKey === 'act.goSettings')) {
-      const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
-      acts.push({ labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) });
+  if (first) {
+    const acts: KvAct[] = [...(rowActs.get(first.id) ?? [])];
+    const anchor = ERR_SETTING_ANCHOR[first.id];
+    const covered = acts.some(
+      (a) => a.labelKey === 'act.goSettings' || (!!anchor && a.anchor === anchor),
+    );
+    if (!covered) {
+      acts.push({ labelKey: 'act.goSettings', run: () => deepLink('settings', anchor), anchor });
     }
     acts.forEach((act, i) => {
       const btn = mkActButton(act);
@@ -731,7 +804,7 @@ function layoutHeroActions(health: HealthCounts): void {
     if (inMenu) btn.setAttribute('role', 'menuitem');
     else btn.removeAttribute('role');
     // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary
-    if (health.err && !btn.dataset.heroFix && btn.classList.contains('primary')) {
+    if (fixes.length && !btn.dataset.heroFix && btn.classList.contains('primary')) {
       btn.classList.remove('primary');
       btn.classList.add('secondary');
     }
@@ -855,14 +928,14 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
   if (!settings.onboardingDone) {
     const changes = uiModeSettings(mode);
     Object.assign(patch, changes);
-    // IR-E-02：带 __kind，与 appSettings.ts 的 snapshotOf/readSnapshot 同口径，
-    // 皮肤画廊的「恢复上一个」按 kind 过滤，不会读到这里写的模式/展示档位快照。
-    const snapshot: Record<string, unknown> = { __kind: 'mode' };
+    // IR-E-02 → IR2-G-25：写进快照槽位的 `mode` 一类，皮肤画廊「恢复上一个」的 `skin` 一类原样保留
+    // （appSettings.composeSnapshot 单源）——此前单槽，选一次皮肤就把这里的快照冲掉
+    const snapshot: Record<string, unknown> = {};
     for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
-    const json = JSON.stringify(snapshot);
+    const json = composeSnapshot(settings.prevSettingsSnapshot, 'mode', snapshot);
     // 上限 16 KB，按 UTF-8 字节计、与 Rust 净化同口径（IR-G1c-09）；超了就不写，宁可不能回滚，
     // 但要让用户知道「恢复上次设置」这次不可用
-    if (snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
+    if (json !== null && snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
     else
       toast(
         'warn',
@@ -958,7 +1031,7 @@ function onboardStepModels(): OnboardStep[] {
       err: logErr,
       loading: false,
       text: logErr
-        ? fmt('logConfig.error', { err: hs.logConfigError! })
+        ? fmt('logConfig.error', { err: userErr(hs.logConfigError!) })
         : logChanged
           ? t('onboard.hint.logConfigChanged')
           : logSilent
@@ -980,7 +1053,7 @@ function onboardStepModels(): OnboardStep[] {
           : db.status === 'downloading'
             ? cardsDownloadingText(db, state.lang, t, fmt)
             : db.status === 'error'
-              ? fmt('cards.error', { err: db.error ?? '?' })
+              ? fmt('cards.error', { err: userErr(db.error ?? '?') })
               : t('cards.idle'),
       act: db.status === 'error' ? { labelKey: 'act.retry', run: runRefreshCards } : null,
     },
@@ -1127,7 +1200,10 @@ function runRefreshCards(): void {
     try {
       await api.refreshCards();
     } catch (err: unknown) {
-      statusFail(btn, fmtOr('cards.error', 'Card data error: {err}', { err: errorText(err) }));
+      statusFail(
+        btn,
+        fmtOr('cards.error', 'Card data error: {err}', { err: userErr(errorText(err)) }),
+      );
     }
   });
 }
@@ -1157,10 +1233,11 @@ function renderLogConfigRow(setV: StatusRowSetter): void {
   if (!state) return;
   const hs = state.hs;
   if (hs.logConfigError) {
-    setV('#st-logconfig', fmt('logConfig.error', { err: hs.logConfigError }), 'err', [
+    setV('#st-logconfig', fmt('logConfig.error', { err: userErr(hs.logConfigError) }), 'err', [
       { labelKey: 'act.retry', run: runRecheck },
       { labelKey: 'act.copyConfig', run: () => void copyLogConfig() },
     ]);
+    tipRaw('#st-logconfig', hs.logConfigError);
   } else if (hs.logConfigChanged) {
     // N14「需重启炉石」→「我已重启」触发重检
     setV('#st-logconfig', t('logConfig.changed'), 'warn', {
@@ -1257,7 +1334,7 @@ function storeIssueText(issue: NonNullable<AppState['hs']['storeIssues']>[number
     backup: issue.backup ?? '',
     dropped: String(issue.dropped ?? 0),
     total: String(issue.total ?? 0),
-    detail: issue.detail ?? '',
+    detail: userErr(issue.detail ?? ''),
   };
   // IR-C-06：用户可编辑的配置文件不是 UTF-8（记事本另存 ANSI）——已有损读入，不是拒写
   if (issue.detail?.startsWith('invalid-utf8:'))
@@ -1296,7 +1373,7 @@ function maybeToastRestoreNotice(hs: AppState['hs'] | undefined): void {
   }
   const vars = {
     n: String(notice.kind === 'applied' ? notice.files : notice.attempts),
-    error: notice.error ?? '',
+    error: userErr(notice.error ?? ''),
   };
   if (notice.kind === 'applied')
     toast('ok', fmtPlural('status.restoreNotice.applied', notice.files, { error: vars.error }));
@@ -1408,18 +1485,23 @@ function renderStatus(): void {
   const db = state.cardsDb;
   if (db.status === 'ready') {
     // B2-09 / IR-E-13：落后于游戏时区分「等待数据源」「连不上」「更新失败」；ready 下的失败原因上屏（IR-C-09 ③）
-    const row = cardsReadyRow(db, state.lang, fmtPlural, fmt);
+    // IR2-E-35：失败原因换成短因上屏，宿主原文进悬停
+    const shownDb = db.error ? { ...db, error: userErr(db.error) } : db;
+    const row = cardsReadyRow(shownDb, state.lang, fmtPlural, fmt);
     setV(
       '#st-cards',
       row.text,
       row.kind,
       row.refresh ? { labelKey: 'act.refreshNow', run: runRefreshCards } : null,
     );
-  } else if (db.status === 'downloading')
-    setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
-  else if (db.status === 'error')
-    setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
-  else setV('#st-cards', t('cards.idle'));
+    tipRaw('#st-cards', db.error);
+  } else if (db.status === 'downloading') {
+    // IR2-E-18：首次下载是进行中的过程提示——与日志追赶同口径记 info，不计入「待处理」
+    setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'info');
+  } else if (db.status === 'error') {
+    setV('#st-cards', fmt('cards.error', { err: userErr(db.error ?? '?') }), 'err');
+    tipRaw('#st-cards', db.error);
+  } else setV('#st-cards', t('cards.idle'));
 
   const relatedRow = $('#st-related-row');
   const relErr = db.relatedError;
@@ -1433,10 +1515,17 @@ function renderStatus(): void {
           })
         : '';
     // IR-H-07：「重试」= 刷新卡牌数据（refresh-cards 顺带重拉衍生关系）；结论条 err 态复用它
-    setV('#st-related', fmt('cards.relatedError', { err: `${relErr.message}${extra}` }), 'err', {
-      labelKey: 'act.retry',
-      run: runRefreshCards,
-    });
+    // IR2-E-35：getaddrinfo ENOTFOUND … 这类宿主原文不上屏，换成短因、原文进悬停
+    setV(
+      '#st-related',
+      fmt('cards.relatedError', { err: `${userErr(relErr.message)}${extra}` }),
+      'err',
+      {
+        labelKey: 'act.retry',
+        run: runRefreshCards,
+      },
+    );
+    tipRaw('#st-related', relErr.message);
   } else {
     relatedRow.classList.add('hidden');
   }
@@ -1550,9 +1639,12 @@ function renderStatus(): void {
     updateRow.classList.remove('hidden');
     setV('#st-update', fmt('status.updateAvailable', { v: hs.updateAvailable }), 'info');
   } else if (hs.updateCheckError) {
-    // 检查失败不弹窗，只在状态页给出可诊断信息
+    // 检查失败不弹窗，只在状态页给出可诊断信息。IR2-G-15：可忽略的后台事件（下次启动自动重试、
+    // 用户无事可做），记 info 不计入——此前按 err 计，一次断网就把结论条与侧栏胶囊染红，
+    // 与「未找到炉石」同级
     updateRow.classList.remove('hidden');
-    setV('#st-update', t('status.updateCheckFailed'), 'err');
+    setV('#st-update', t('status.updateCheckFailed'), 'info');
+    tipRaw('#st-update', hs.updateCheckError);
   } else {
     updateRow.classList.add('hidden');
   }
@@ -1634,10 +1726,11 @@ function renderStatus(): void {
     setV(
       '#st-pending-matches',
       pendingMatches.spillError
-        ? `${detail}; ${fmt('status.pendingMatchesSpillError', { err: pendingMatches.spillError })}`
+        ? `${detail}; ${fmt('status.pendingMatchesSpillError', { err: userErr(pendingMatches.spillError) })}`
         : detail,
       pendingMatches.failed || pendingMatches.spillError ? 'err' : 'warn',
     );
+    tipRaw('#st-pending-matches', pendingMatches.spillError);
   } else {
     pendingMatchesRow.classList.add('hidden');
   }
@@ -1650,6 +1743,14 @@ function renderStatus(): void {
       labelKey: 'act.openBackup',
       run: () => void openBackupsDirectory(),
     });
+    // IR2-E-35：各条的宿主原文（EBUSY … / disk full）换成了短因，原文进悬停
+    tipRaw(
+      '#st-store',
+      hs.storeIssues
+        .map((issue) => issue.detail ?? '')
+        .filter(Boolean)
+        .join('\n'),
+    );
   } else {
     storeRow.classList.add('hidden');
   }
@@ -1704,12 +1805,27 @@ function renderStatus(): void {
       const bits: string[] = [t('status.memReader.attached')];
       // IR-H2-07：告警类短因排在段位之前——行宽不够时省略号截掉的是段位，不是「选秀没读到候选」；
       // offsetsSuspect 文案不再以「已附加」起句（行首已经有了）
-      if (mr.offsetsSuspect) bits.push(t('status.memReader.offsetsSuspect'));
+      // IR2-G-15（附）：出厂构建没配置发行来源，「关于」答不出有没有新版本——不再承诺「在『关于』
+      // 查看是否有新版本」，改说新版本的获取方式见「关于」
+      if (mr.offsetsSuspect) {
+        bits.push(
+          t(
+            hs.updateSourceConfigured
+              ? 'status.memReader.offsetsSuspect'
+              : 'status.memReader.offsetsSuspectNoSource',
+          ),
+        );
+      }
       // 选秀期没读到三张候选（F2-10）：短因进正文，诊断串进悬停
       if (mr.arenaMiss) bits.push(t('status.memReader.arenaMiss'));
-      // 场景按 SceneMgr.Mode 译名显示（原先原样拼「场景 2」）；认不出的编号只进悬停
+      // 场景按 SceneMgr.Mode 译名（原先原样拼「场景 2」）；认不出的编号只进悬停。
+      // IR2-G-21：状态页已有「当前场景」（日志）一行，内存场景不再并列上屏——一致时不重复，
+      // 不一致时只进悬停（两个来源并列且可不一致，读者不知道信哪个）
       const sceneName = memSceneName(mr.scene);
-      if (sceneName) bits.push(fmt('status.memReader.scene', { scene: sceneLabel(sceneName) }));
+      const sceneDiff =
+        sceneName && sceneName !== (hs.scene ?? '')
+          ? fmt('status.memReader.scene', { scene: sceneLabel(sceneName) })
+          : '';
       // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
       const rankLine = rankDetailText(mr.rankDetail);
       if (rankLine) bits.push(rankLine);
@@ -1724,8 +1840,9 @@ function renderStatus(): void {
         warn ? 'warn' : 'ok',
         mr.offsetsSuspect ? { labelKey: 'act.about', run: runOpenAbout } : null,
       );
-      // 原值（场景编号 / 选秀诊断串）只进悬停
+      // 原值（与日志不一致的内存场景 / 场景编号 / 选秀诊断串）只进悬停
       const diag = [
+        sceneDiff,
         typeof mr.scene === 'number' ? `scene=${mr.scene}` : '',
         mr.arenaMiss ?? '',
       ].filter(Boolean);
@@ -1760,9 +1877,19 @@ function renderStatus(): void {
   } else {
     hsWinRow.classList.add('hidden');
   }
-  // A-01 影响度量：侧车牌集帧计数（有/无进行中轮次 × 快照 × 场景），有数据才显示
+  // IR2-G-21：页脚「独占全屏下悬浮层无法显示」只在窗口模式未知或确为独占全屏时出现——
+  // 此前无条件常驻，与「已跟随（无边框窗口）」同屏
+  const winMode = hs.hsWindow?.mode;
+  document
+    .getElementById('status-tip')
+    ?.classList.toggle('hidden', winMode === 'windowed' || winMode === 'borderless');
+  // A-01 影响度量：侧车牌集帧计数（有/无进行中轮次 × 快照 × 场景），有数据才显示。
+  // IR2-G-21：这是给开发者的诊断度量（Q6 的裁决依据），只在专家模式出现，不对所有人上屏
   const memArenaRow = $('#st-mem-arena-row');
-  const frames = state.settings.memoryReaderEnabled ? hs.memReader?.arenaDeckFrameStats : undefined;
+  const frames =
+    state.settings.memoryReaderEnabled && state.settings.uiMode === 'expert'
+      ? hs.memReader?.arenaDeckFrameStats
+      : undefined;
   const frameText = arenaDeckFrameStatsText(frames);
   if (frameText) {
     memArenaRow.classList.remove('hidden');
@@ -1772,13 +1899,18 @@ function renderStatus(): void {
   }
 
   // 汇总：组标题计数 → 结论条 → 指标条 → 就绪旅程 → 侧栏胶囊 → 更新横幅（§5.1 / §5.2）
+  // 旅程五步先算：结论条要知道旅程卡展开着没有、已列出哪几行（IR2-E-16）
   const health = summarizeStatusRows();
-  renderStatusHero(health);
-  renderSessionMetrics();
   trackPreviewProgress();
   const steps = onboardStepModels();
+  const readySteps = steps.filter((step) => step.done).length;
+  renderStatusHero(health, {
+    active: !state.settings.onboardingDone && !onboardCollapsed && steps.length > 0,
+    ready: readySteps,
+  });
+  renderSessionMetrics();
   renderOnboard(steps);
-  syncSidebarHealth(health, steps.filter((step) => step.done).length);
+  syncSidebarHealth(health, readySteps);
   syncUpdateBanner();
 }
 
@@ -1879,10 +2011,12 @@ function syncActionButtons(): void {
   // IR-E-16：只有手动粘贴的卡组才有「清除手动卡组」可清；自动识别的卡组下点了它
   // 会弹「已清除」toast 却什么都没变——用户以为清空了自动检测，其实原样还在
   ($('#btn-clear-manual') as HTMLButtonElement).disabled = state?.deck?.source !== 'manual';
+  // IR2-E-15：兄弟按钮同口径——没导入过对手卡组时「清除对手卡组」无可清，此前照样弹确认、
+  // 确认后还提示「已清除」
+  ($('#btn-clear-opp') as HTMLButtonElement).disabled = !state?.opp?.deckImported;
   ($('#btn-decklib-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
-  // 卡组库空态的「保存当前卡组」代理点击这颗按钮；没同步禁用态时，代理点击一个
-  // disabled 按钮不会触发任何反馈，用户会觉得按钮坏了（IR-E-16）
-  ($('#btn-decklib-empty-save-current') as HTMLButtonElement).disabled = !state?.deck?.code;
+  // IR2-E-36：卡组库空态只留一颗「新增卡组」，「保存当前卡组」只在右侧表单里（此前空态两颗按钮
+  // 与紧挨着的表单重复）
   ($('#btn-decklib-add') as HTMLButtonElement).disabled = !libCode.value.trim();
   ($('#btn-export-csv') as HTMLButtonElement).disabled = getMatchesCache().length === 0;
   ($('#btn-share-image') as HTMLButtonElement).disabled = filteredMatches().length === 0;
@@ -2248,6 +2382,8 @@ async function main(): Promise<void> {
   // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
   primeSkinFromCache();
   installTips();
+  // 「更多」/「⋯」下拉：点别处、Esc、焦点离开都收起（IR2-G-19）
+  installDisclosureMenus();
   // 深链的切页动作：activateTab 还要管滚动复位、懒加载重拉与按指纹补渲染
   initDeepLink(activateTab);
   onSkinImageFailed(() => {
