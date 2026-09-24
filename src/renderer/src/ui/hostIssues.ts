@@ -8,22 +8,23 @@
  */
 import { SETTING_ROWS } from '../../../shared/settingsMeta.js';
 import type { HotkeyRegisterFailure, HsVM, IngestIssue } from '../../../shared/contract/index.js';
-import { fmt, t } from '../shared/i18n.js';
+import { fmt, fmtPlural, t } from '../shared/i18n.js';
 
 /** 一条日志摄入故障 → 本地化短句（原始诊断 `detail` 不进正文，见 {@link ingestTip}） */
 function ingestIssueText(issue: IngestIssue): string {
-  const vars = { n: issue.n, file: issue.file ?? '' };
+  // 五句都带计数 {n}：走 fmtPlural，英文 n = 1 取 `.one`（「1 line」而不是「1 lines」，D1-10）
+  const vars = { file: issue.file ?? '' };
   switch (issue.kind) {
     case 'catchup-skipped':
-      return fmt('status.ingest.catchupSkipped', vars);
+      return fmtPlural('status.ingest.catchupSkipped', issue.n, vars);
     case 'read-failing':
-      return fmt('status.ingest.readFailing', vars);
+      return fmtPlural('status.ingest.readFailing', issue.n, vars);
     case 'parse-errors':
-      return fmt('status.ingest.parseErrors', vars);
+      return fmtPlural('status.ingest.parseErrors', issue.n, vars);
     case 'power-silent':
-      return fmt('status.ingest.powerSilent', vars);
+      return fmtPlural('status.ingest.powerSilent', issue.n, vars);
     case 'arena-dropped':
-      return fmt('status.ingest.arenaDropped', vars);
+      return fmtPlural('status.ingest.arenaDropped', issue.n, vars);
   }
 }
 
