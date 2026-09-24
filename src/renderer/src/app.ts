@@ -2001,8 +2001,10 @@ function initTabModules(): void {
     api,
     syncActionButtons,
     reconcileMainCardPop,
+    // 只在卡组库页签可见时补渲染（IR2-H-02）：页签不可见时战绩回包不再顺带为每套卡组发统计 IPC，
+    // 切回卡组库时 renderActivePanels 按需补取
     renderDeckLibIfLoaded: () => {
-      if (isDeckLibLoaded()) renderDeckLib();
+      if (isDeckLibLoaded() && activeTab() === 'decklib') renderDeckLib();
     },
     // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
     scheduleRender,

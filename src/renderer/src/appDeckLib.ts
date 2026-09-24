@@ -271,6 +271,11 @@ function deckStatsKey(code: string, name: string): string {
   return `${code}\u0000${name}`;
 }
 const deckStatsByCode = new Map<string, DeckStatsVM>();
+/**
+ * 每条统计取到时的 matchesRevision（IR2-H-02）：版本号变了不再清空缓存——旧值接着显示、后台按需重取，
+ * 卡组库不再每局都整表退回骨架条；回包数字真变了才触发重建。
+ */
+const deckStatsRevOf = new Map<string, number>();
 let deckStatsStoreRev = -1;
 const deckStatsInflight = new Map<string, Promise<void>>();
 /** 卡组码 → 失败时的 matchesRevision；同一修订内不再自动重发 */
@@ -300,42 +305,65 @@ function rememberDeckStatsFailure(key: string, rev: number): void {
 }
 
 /**
- * 取一套卡组的战绩统计（缺失时按需发一次 IPC）。
+ * 取一套卡组的战绩统计（缺失或过期时按需发一次 IPC）。
  * @param name 卡组库里那套牌的名字：主进程据此按「同名 ∪ 同牌表」聚合，
  *   换一张牌统计不再归零（U8）。名字为空时退回纯牌表匹配。
+ *
+ * IR2-H-02：matchesRevision 变了只作废失败记忆，已有的数字留作旧值照常返回（在途期间不回骨架态）；
+ * 回包与旧值相同就不触发重建——一局落库后每套卡组各回一包，旧实现每个回包都清指纹、整表重建。
  */
 function ensureDeckStats(code: string, name = ''): DeckStatsVM | undefined {
   if (!code) return undefined;
   const rev = deckStoreRev();
   if (deckStatsStoreRev !== rev) {
-    deckStatsByCode.clear();
     deckStatsFailed.clear();
     deckStatsStoreRev = rev;
     touchDeckStats();
   }
   const key = deckStatsKey(code, name);
   const hit = deckStatsByCode.get(key);
-  if (hit) return hit;
-  if (deckStatsFailed.has(key)) return undefined;
+  if (hit && deckStatsRevOf.get(key) === rev) return hit;
+  if (deckStatsFailed.has(key)) return hit;
   if (!deckStatsInflight.has(key)) {
+    let changed = false;
     const req = ui.api
       .getDeckStats(code, name)
       .then((res) => {
         if (res.ok && 'stats' in res && res.stats) {
+          const prev = deckStatsByCode.get(key);
           deckStatsByCode.set(key, res.stats);
+          deckStatsRevOf.set(key, rev);
           deckStatsFailed.delete(key);
-          touchDeckStats();
-        } else rememberDeckStatsFailure(key, rev);
+          if (!prev || JSON.stringify(prev) !== JSON.stringify(res.stats)) {
+            touchDeckStats();
+            changed = true;
+          }
+        } else {
+          rememberDeckStatsFailure(key, rev);
+          changed = true;
+        }
       })
-      .catch(() => rememberDeckStatsFailure(key, rev))
+      .catch(() => {
+        rememberDeckStatsFailure(key, rev);
+        changed = true;
+      })
       .finally(() => {
         deckStatsInflight.delete(key);
+        if (!changed) return;
         lastDeckLibFp = '';
         ui.scheduleRender();
       });
     deckStatsInflight.set(key, req);
   }
-  return undefined;
+  return hit;
+}
+
+/**
+ * 卡组库每套卡组的统计按需补取（IR2-H-02）：版本号变了由这里发起重取，而不是靠整表重建时逐行
+ * 顺带触发——列表只在回包数字真变了时重建一次。
+ */
+function refreshDeckLibStats(): void {
+  for (const d of deckLibCache) ensureDeckStats(d.code, d.name);
 }
 let editingDeckId: string | null = null;
 /** 卡组库中已展开分析面板的卡组 id */
@@ -616,6 +644,7 @@ function renderAnalysisPanel(a: DeckAnalysis | null | undefined): HTMLElement {
 
 export function renderDeckLib(): void {
   if (!liveState()) return;
+  refreshDeckLibStats();
   const fp = contentFp({
     lang: liveState()!.lang,
     decks: deckLibCache,
@@ -626,7 +655,7 @@ export function renderDeckLib(): void {
       const d = deckLibCache.find((x) => x.id === id);
       return d ? (peekDeckAnalysis(d.code) ?? null) : null;
     }),
-    storeRev: deckStoreRev(),
+    // 不含 matchesRevision（IR2-H-02）：版本号变化本身不重建，统计回包数字变了才变指纹
     loadState: deckLibState,
     stats: [...deckStatsByCode.entries()],
   });
