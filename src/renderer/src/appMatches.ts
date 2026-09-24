@@ -67,6 +67,7 @@ import {
   refreshArchetypeMatrix,
   renderArchetypeMatrix,
 } from './appMatches/archetypeMatrix.js';
+import { refreshArchiveSummary, renderArchiveOverview } from './appMatches/archiveOverview.js';
 
 export type { AppMatchesHost } from './appMatches/state.js';
 export { filteredMatches, wlOf } from './appMatches/filters.js';
@@ -116,6 +117,8 @@ export function renderMatches(): void {
   renderArchetypeMatrix();
   // 今日会话回顾（F1-04）按自己的指纹更新：会话随落库 / 开关变化，不进战绩表指纹
   renderSessionReview();
+  // 归档概览（r6-archive）同样自带指纹：只描述归档本身，不随筛选 / 「含归档」变
+  renderArchiveOverview();
   // 指纹含 replay 游标：整表重建（筛选/展开/rev）按当前步进画时间轴。
   // 回放 tick / 单步走 applyMatchReplayDom 并 syncMatchesReplayFp，避免步进把整表标 dirty。
   const fp = matchesContentFp();
@@ -613,6 +616,8 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
     renderMatches();
     void refreshMatchSummary();
     void refreshArchetypeMatrix();
+    // 归档概览按战绩版本号去重：筛选变化引起的重拉不会再问一遍（IR2-D-05）
+    void refreshArchiveSummary();
     host.renderDeckLibIfLoaded();
     host.syncActionButtons();
     // 卡组页对阵分布读战绩缓存：当前 tab 按指纹补渲染（R-15）

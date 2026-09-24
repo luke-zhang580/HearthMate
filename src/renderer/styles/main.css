@@ -641,15 +641,18 @@ select:focus {
   white-space: nowrap;
 }
 
-/* 战棋统计卡的 Duo 汇总 / MMR 曲线与「今日会话回顾」的单人 / Duo 分组（F1-04，WP-4B） */
+/* 战棋统计卡的 Duo 汇总 / MMR 曲线与「今日会话回顾」的单人 / Duo 分组（F1-04，WP-4B）；
+   归档概览的按月区（r6-archive）沿用同一套间距与小标题 */
 .bg-duo-block,
 .bg-rating-block,
-.session-bucket {
+.session-bucket,
+.archive-months-block {
   margin-top: 12px;
 }
 .bg-duo-block h3,
 .bg-rating-block h3,
-.session-bucket h3 {
+.session-bucket h3,
+.archive-months-block h3 {
   font: 600 13px/18px var(--hm-font);
   color: var(--hm-text-2);
   margin: 0 0 6px;

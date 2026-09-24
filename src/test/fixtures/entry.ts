@@ -13,6 +13,7 @@ import * as path from 'node:path';
 import type {
   AppSettings,
   AppState,
+  ArchiveSummaryReply,
   CardDetailVM,
   DeckAnalysis,
   MatchPageReply,
@@ -198,7 +199,8 @@ const DEFAULT_REPLIES: Record<string, () => unknown> = {
       },
       scope: 'active',
     }) satisfies MatchSummary,
-  getArchiveSummary: () => ({ total: 0, months: {} }),
+  getArchiveSummary: () =>
+    ({ total: 0, months: {}, nonBgTotal: 0, bgTotal: 0 }) satisfies ArchiveSummaryReply,
   getArenaRuns: () => [],
   deckLibList: () => [] satisfies SavedDeck[],
   getHttpOverlayUrl: () => null,

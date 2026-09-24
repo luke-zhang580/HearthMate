@@ -330,6 +330,8 @@ fn modules() -> Vec<Module> {
                 MatchReplayVM,
                 MetaDeckVM,
                 MetaDecksVM,
+                // r6-archive（IR2-D-05 / C2-11）：get-archive-summary 的返回体（战绩页「归档概览」）
+                ArchiveSummaryReply,
             ],
         },
     ]

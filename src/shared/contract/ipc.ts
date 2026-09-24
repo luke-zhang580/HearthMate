@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { MatchRecord, MatchSide } from './records.js';
+import type { MatchRecord, MatchSide, MatchSummaryBucket } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -187,3 +187,29 @@ stale: boolean,
  * 数据来源标注（恒 `firestone`，界面按它写出处与「未获授权、仅供个人使用」）
  */
 source: string, };
+
+export type ArchiveSummaryReply = { 
+/**
+ * 全部归档局数（含战棋；与「含归档」范围同口径按键去重，IR-C-07）
+ */
+total: number, 
+/**
+ * 按月胜负，键 `YYYY-MM` 升序：只算非战棋局（IR-H2-04③，战棋按名次统计、不计胜负）
+ */
+months: Record<string, MatchSummaryBucket>, 
+/**
+ * 非战棋归档局数（`months` 各桶 `total` 之和）
+ */
+nonBgTotal: number, 
+/**
+ * 战棋归档局数（`total − nonBgTotal`，单人与 Duo 合计）
+ */
+bgTotal: number, 
+/**
+ * `months` 里最早的月份；没有非战棋归档时缺省
+ */
+firstMonth?: string, 
+/**
+ * `months` 里最晚的月份；没有非战棋归档时缺省
+ */
+lastMonth?: string, };
