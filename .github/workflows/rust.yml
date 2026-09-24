@@ -32,7 +32,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # IR-G2-03：与 ci.yml 同一毛病——head_ref（PR，裸分支名）与 github.ref（push，带
+  # refs/heads/ 前缀）算出的组名对不上，开着 PR 的分支每推一次 windows 作业跑两遍。
+  # 用 github.ref_name（push 时同样是裸分支名）。
+  group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

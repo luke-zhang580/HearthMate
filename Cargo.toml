@@ -64,7 +64,18 @@ unwrap_used = "deny"
 # （nursery 组），此前那行阈值配置实际不生效。开启时（2026-09-23）超标的只有
 # `hm-core::log::power::PowerLogParser::handle_power`（43/40），以 `#[expect]` 记为基线；
 # 新增超标函数会红，基线函数拆分到阈值以下后 `#[expect]` 未触发同样会红，届时删掉它。
+# IR-G2-04：这条基线只登记「降」不登记「升」——`#[expect(cognitive_complexity)]` 站点数
+# 目前是 2（`power.rs` 的 `handle_power` 43/40 与另一处 42/40），新增第 3 处必须同时把这条
+# 注释和 `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
+# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。
 cognitive_complexity = "warn"
+# IR-G2-04：C3-10 之后当天就有 4 处 `#[allow]` 回流（1 处属 pedantic 从未开启的死注解，已删；
+# 其余 3 处已改 `#[expect(…, reason)]`）。原本想在这里顺手加 `allow_attributes` /
+# `allow_attributes_without_reason`（warn）逼全仓库都写明理由、优先用 `#[expect]`，但
+# `hm-memory` 还有 10 处 `#[cfg_attr(not(windows), allow(dead_code | unused_imports))]`
+# 平台占位没写 reason（那个 crate 是另一个包的领地，且这两条 lint 配 `-D warnings` 一旦漏改
+# 一处就让 windows-clippy 作业整个红，没法在不能跑 clippy 的前提下确认改对）——先不加，
+# 留给下一轮或负责 hm-memory 的包一并做。
 
 # 依赖在测试 / 开发档也做优化（C3-06）：金标回放等重测试从约 212 s 降到约 19 s（实测），
 # 工作区 crate 仍是 opt-level 0，断言、溢出检查与增量编译不受影响。

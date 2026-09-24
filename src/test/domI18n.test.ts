@@ -26,8 +26,21 @@ import { BG_TRIBE_RACES } from '../shared/bgTribes';
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
 
-/** 文案总键数。改 §10 文案表必须同步改这里，否则测试挡住（防止漏收 zh/en 成对键）。 */
-export const EXPECTED_I18N_KEYS = 1686;
+/**
+ * 文案总键数下限（IR-G2-06：从「等值常量」改成「下限」）。
+ *
+ * 缺一种语言的键已经由下面两条 `deepEqual`（zh 的键都在 en 里、en 的键都在 zh 里）
+ * 双向锁死——两条都过就已经证明两个键集合完全相等，这条数字本身拦不住「漏收一种语言」，
+ * 它拦的是另一件事：键集合有没有被大幅误删。用等值常量做这件事的代价是，
+ * 并行开发的多个包各自新增文案键时，谁先合并这个数字都会跟后合并的分支冲突
+ * （已实测同一区间 30 次改动），改成下限：各包新增键不再互相冲突（更高的数字总能
+ * 通过下限判断），只有键数量明显下降（漏合并 / 误删一大片）才会红。调低这个数字
+ * 仍然必须是一次有意的、写进提交信息的决定。
+ */
+// IR-G1c-12 / IR-G3-04：本轮净减 2（删 3 个孤儿键 skin.group / state.sample /
+// settings.clearMatchesHint，新增 1 个 about.licensesDir），有意调低下限——按本文件头的
+// 注释，调低是一次有意的决定，写在这里：改进计划 r5-infra 包的提交信息里有完整理由。
+export const EXPECTED_I18N_KEYS = 1684;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -155,12 +168,12 @@ test('zh-CN 与 en-US 键集合完全一致，且总数等于期望常量', () =
     [],
     'zh-CN 缺键',
   );
-  assert.equal(
-    zhKeys.length,
-    EXPECTED_I18N_KEYS,
-    `文案键数变了（${zhKeys.length}）——改 §10 文案表必须同步改 EXPECTED_I18N_KEYS`,
+  // 两个键集合相等已由上面两条 deepEqual 证明；这里只核对总数不低于下限
+  // （IR-G2-06：改等值为下限，避免并行包各自加键时在这个数字上互相冲突）。
+  assert.ok(
+    zhKeys.length >= EXPECTED_I18N_KEYS,
+    `文案键数从 ${EXPECTED_I18N_KEYS} 降到了 ${zhKeys.length}——像是漏合并或误删了一批键`,
   );
-  assert.equal(enKeys.length, EXPECTED_I18N_KEYS);
   // 值不得为空串 / 非字符串
   for (const [lang, dict] of [
     ['zh-CN', zh],
@@ -226,7 +239,9 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'tools.adjust',
     'tools.lockedToast',
     'legend.title',
-    'skin.group',
+    // IR-G1c-12：原来这里的 'skin.group' 已被 'settings.group.appearance' 取代（同一句
+    // 「外观」），生产代码零引用，只有这份抽样表自己在钉住它、掩盖它其实已经是孤儿——
+    // 删这一行后随之从两份 locales 删掉那个键，'skin.*' 前缀仍有下面两条覆盖
     'skin.preset.slate.name',
     'toast.imported',
     'modal.confirm',
@@ -240,7 +255,8 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'deck.matchupTitle',
     'arena.loadMoreRuns',
     'overlay.secretHint',
-    'state.sample',
+    // IR-G1c-12：同理，'state.sample' 生产零引用（生产用的是带 {n} 的 'state.sampleN'），
+    // 只被这份抽样表自己钉住，一并删掉键；'state.*' 前缀仍有下面这条覆盖
     'state.lowSample',
     'settings.group.appearance',
     'settings.hotkeyCapture',

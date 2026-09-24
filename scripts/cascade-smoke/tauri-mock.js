@@ -1,0 +1,328 @@
+/*
+ * HearthMate 主窗渲染层的 Tauri 宿主替身（起真实 Chromium 前，经 Playwright
+ * `addInitScript` 注入，早于 index.html 的任何脚本执行）。
+ *
+ * 用途：IR-E2-08-r1（独立审阅 raw/E2.md）——主窗 217 个用例里跑层叠 / 布局的为 0
+ * （`src/test/fixtures/dom.ts` 的 happy-dom 从不加载 CSS），层叠类回归（模态框不居中、
+ * 结论条溢出、表头 sticky 失效、条形数值列不右对齐、页头横向溢出）全绿门禁下也能合入。
+ * 本文件配合 harness.mjs 起真实浏览器加载**已构建**的渲染层（`dist/tauri`），只替身
+ * Tauri 的 IPC 面，CSS 层叠与字体度量全部走真实渲染，不是 happy-dom 近似。
+ *
+ * 移植自审阅期间的一次性截图工具（同构，非逐字复制）：
+ * `/data/build/hm-review-shots/D2/mock/tauri-mock.js`（IR-H / IR-E2 等条目的复现证据用的
+ * 就是那份脚本）。相对原版删掉了对审阅专用卡表服务（`/__mock/data/cards-<locale>.json`）
+ * 的 fetch 依赖：本仓库自己的冒烟场景不需要真实卡库，`window.__HM_SCENARIO__.cardsTable`
+ * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。
+ *
+ * 前置：window.__HM_SCENARIO__ = { label, state, matches, archived, deckLib, analyses,
+ *        arenaRuns, aboutInfo, exportPath, fail: {cmd: 'reject'|value} }
+ * 实现 src/renderer/src/tauri/api.ts 用到的最小面：
+ *   window.__TAURI__.core.invoke / convertFileSrc、event.listen、webviewWindow.getCurrentWebviewWindow
+ *   window.__TAURI_INTERNALS__.metadata.currentWebview.label
+ * 命令名 = 通道名 kebab → snake（ipcCommandName），参数 = IPC_ARG_NAMES 的具名对象
+ * （见 crates/hm-app/src/ipc/mod.rs 头注释、src/renderer/src/tauri/api.ts 头注释）。
+ *
+ * 调试钩子：window.__HM_CALLS__（调用记录）、window.__HM_MOCK__.emit / pushState / patchState。
+ */
+(() => {
+  'use strict';
+  const SC = window.__HM_SCENARIO__ || {};
+  const label = SC.label || 'main';
+  const origin = location.origin;
+  const calls = [];
+  const rlog = [];
+  const unhandled = [];
+  window.__HM_CALLS__ = calls;
+  window.__HM_RLOG__ = rlog;
+  window.__HM_UNHANDLED__ = unhandled;
+
+  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  let state = SC.state;
+  const listeners = [];
+  let listenerSeq = 1;
+
+  function emit(event, payload) {
+    for (const l of listeners.slice()) {
+      if (l.event !== event) continue;
+      if (l.target && l.target.kind === 'WebviewWindow' && l.target.label !== label) continue;
+      try {
+        l.handler({ event, id: l.id, payload: clone(payload) });
+      } catch (err) {
+        unhandled.push(`listener ${event}: ${err && err.stack ? err.stack : err}`);
+      }
+    }
+  }
+
+  function pushState() {
+    state = { ...state, seq: (state.seq || 0) + 1 };
+    emit('state', state);
+  }
+
+  window.__HM_MOCK__ = {
+    emit,
+    pushState,
+    getState: () => state,
+  };
+
+  /* ───────── 战绩：分页 + 摘要（口径近似 Rust hm-data MatchStore） ───────── */
+  const monthKey = (ts) => {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const durBucket = (s) => (s < 300 ? 'short' : s <= 900 ? 'mid' : 'long');
+  const recKey = (r) => (r.sourceKey ? `source:${r.sourceKey}` : `ts:${r.ts}`);
+  function allRecords(includeArchived) {
+    const act = SC.matches || [];
+    return includeArchived ? act.concat(SC.archived || []) : act.slice();
+  }
+  function filterRecords(q = {}) {
+    const recs = allRecords(!!q.includeArchived);
+    const oppQ = (q.oppName || '').toLowerCase();
+    const noteQ = (q.note || '').toLowerCase();
+    return recs
+      .filter((m) => {
+        if (q.gameType && m.gameType !== q.gameType) return false;
+        if (q.myClass && m.myClass !== q.myClass) return false;
+        if (q.result && m.result !== q.result) return false;
+        if (q.formatType && m.formatType !== q.formatType) return false;
+        if (q.month && monthKey(m.ts) !== q.month) return false;
+        if (q.oppClass && m.oppClass !== q.oppClass) return false;
+        if (noteQ && !(m.note || '').toLowerCase().includes(noteQ)) return false;
+        if (q.coinPlay && m.coinPlay !== q.coinPlay) return false;
+        if (q.duration && durBucket(m.durationSec || 0) !== q.duration) return false;
+        if (oppQ && !(m.oppName || '').toLowerCase().includes(oppQ)) return false;
+        return true;
+      })
+      .sort((a, b) => b.ts - a.ts);
+  }
+  const bucket = () => ({ w: 0, l: 0, tied: 0, total: 0 });
+  function add(b, r) {
+    b.total += 1;
+    if (r.result === 'WON') b.w += 1;
+    else if (r.result === 'LOST') b.l += 1;
+    else b.tied += 1;
+  }
+  function summary(q = {}) {
+    const recs = filterRecords(q);
+    const s = {
+      ...bucket(),
+      byClass: {},
+      vsClass: {},
+      months: {},
+      byDeck: {},
+      byCoin: {},
+      byDuration: {},
+      byDeckList: {},
+      deckListKeys: {},
+      facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
+      bg: {
+        games: 0,
+        placeN: 0,
+        placeSum: 0,
+        top4: 0,
+        top1: 0,
+        places: [0, 0, 0, 0, 0, 0, 0, 0],
+        heroes: {},
+      },
+      scope: q.includeArchived ? 'all' : 'active',
+    };
+    const facet = (k, v) => {
+      if (v && !s.facets[k].includes(v)) s.facets[k].push(v);
+    };
+    for (const r of allRecords(!!q.includeArchived)) {
+      facet('gameTypes', r.gameType);
+      facet('myClasses', r.myClass);
+      facet('formatTypes', r.formatType);
+      facet('months', monthKey(r.ts));
+      facet('oppClasses', r.oppClass);
+    }
+    for (const r of recs) {
+      add(s, r);
+      add((s.byClass[r.myClass || '_'] ||= bucket()), r);
+      add((s.vsClass[r.oppClass || '_'] ||= bucket()), r);
+      if (r.deckCode) {
+        add((s.byDeck[r.deckCode] ||= bucket()), r);
+        s.deckListKeys[r.deckCode] = `list:${r.deckCode.slice(0, 12)}`;
+        add((s.byDeckList[s.deckListKeys[r.deckCode]] ||= bucket()), r);
+      }
+      add((s.months[monthKey(r.ts)] ||= bucket()), r);
+      if (r.coinPlay) add((s.byCoin[r.coinPlay] ||= bucket()), r);
+      add((s.byDuration[durBucket(r.durationSec || 0)] ||= bucket()), r);
+    }
+    for (const k of Object.keys(s.facets)) s.facets[k].sort();
+    if (recs.length) {
+      s.firstTs = recs[recs.length - 1].ts;
+      s.lastTs = recs[0].ts;
+    }
+    return s;
+  }
+  function matchPage(q = {}) {
+    const recs = filterRecords(q).slice().reverse();
+    const total = recs.length;
+    const limit = Math.min(1000, Math.max(1, q.limit || 500));
+    let end = Math.max(0, total - Math.max(0, q.offset || 0));
+    if (q.before) {
+      for (let i = recs.length - 1; i >= 0; i -= 1) {
+        if (
+          recKey(recs[i]) === q.before ||
+          (!recs[i].sourceKey && q.before === `ts:${recs[i].ts}`)
+        ) {
+          end = i;
+          break;
+        }
+      }
+    }
+    const start = Math.max(0, end - limit);
+    const page = recs.slice(start, end).map((r) => ({ ...r, recordKey: recKey(r) }));
+    return q.includeArchived
+      ? { records: page, total }
+      : { records: page, total, archived: (SC.archived || []).length };
+  }
+
+  /* ───────── 命令表（只实现本冒烟套件用到的最小面；其余按「未知命令」拒绝，
+     由调用方自己的 try/catch 兜底——现有渲染层对所有 IPC 调用都有 catch，见
+     src/renderer/src/appMatches/io.ts 等） ───────── */
+  const ok = { ok: true, error: null };
+  const handlers = {
+    get_state: () => clone(state),
+    renderer_ready: () => {
+      setTimeout(() => emit('state', state), 0);
+      return null;
+    },
+    get_about_info: () =>
+      SC.aboutInfo ?? {
+        version: '0.9.0',
+        commit: 'cascade-smoke',
+        buildDate: '2026-09-24',
+        dataDir: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate',
+        logsDir: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate\\logs',
+        updateRepo: '',
+      },
+    open_app_dir: ({ kind }) =>
+      kind === 'data' || kind === 'logs'
+        ? { ok: true, error: null }
+        : { ok: false, error: 'invalid' },
+    renderer_log: ({ payload }) => {
+      rlog.push(payload);
+      return { ok: true };
+    },
+    set_lang: ({ lang }) => {
+      state = { ...state, lang, settings: { ...state.settings, lang } };
+      pushState();
+      return { ...ok };
+    },
+    set_setting: ({ patch }) => {
+      state = { ...state, settings: { ...state.settings, ...(patch || {}) } };
+      pushState();
+      return { ...ok };
+    },
+    get_match_page: ({ query }) => matchPage(query),
+    get_match_summary: ({ query }) => summary(query),
+    get_archive_summary: () => {
+      const months = {};
+      for (const r of SC.archived || []) add((months[monthKey(r.ts)] ||= bucket()), r);
+      return { total: (SC.archived || []).length, months };
+    },
+    get_arena_runs: () => clone(SC.arenaRuns || []),
+    deck_lib_list: () => clone(SC.deckLib || []),
+    analyze_deck: ({ code }) => clone((SC.analyses || {})[code] ?? null),
+    overlay_set_ignore: () => null,
+    open_logs_dir: () => ({ ok: true }),
+    open_backups_dir: () => ({ ok: true }),
+    recheck_log_config: () => ({
+      ok: true,
+      error: (state && state.hs && state.hs.logConfigError) || null,
+      changed: false,
+      path: 'C:\\Users\\player\\AppData\\Local\\Blizzard\\Hearthstone\\log.config',
+      config: '',
+    }),
+    get_card_details: () => ({ card: null, parents: [], related: [], dynamic: null }),
+    get_http_overlay_url: () => null,
+    export_matches_csv: () =>
+      SC.exportPath === undefined
+        ? { ok: true, path: 'C:\\Users\\player\\Documents\\HearthMate\\matches.csv' }
+        : { ok: true, path: SC.exportPath },
+    backup_data: () => ({
+      ok: true,
+      copied: ['settings.json', 'matches.json'],
+      path: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate\\backups',
+    }),
+    export_diagnostics: () => ({
+      ok: true,
+      path: 'C:\\Users\\player\\Desktop\\hm-diag',
+      files: [],
+    }),
+    save_share_image: () => ({ ok: true, path: 'C:\\Users\\player\\Pictures\\share.png' }),
+    search_cards: () => ({ cards: [], truncated: false }),
+    get_deck_stats: () => ({
+      ok: true,
+      error: null,
+      stats: {
+        scope: 'active',
+        activeLimit: 2000,
+        listKey: 'list:x',
+        w: 0,
+        l: 0,
+        tied: 0,
+        total: 0,
+        rate: 0,
+        byOpp: {},
+        byNameCount: 0,
+      },
+    }),
+    skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: [] }),
+    focus_main: () => ({ ok: true }),
+    overlay_hint_shown: () => ({ ok: true }),
+    overlay_notify: () => ({ ok: true }),
+  };
+
+  function invoke(cmd, args) {
+    calls.push({ cmd, args: clone(args), t: Math.round(performance.now()) });
+    const fail =
+      SC.fail && Object.prototype.hasOwnProperty.call(SC.fail, cmd) ? SC.fail[cmd] : undefined;
+    if (fail === 'reject') return Promise.reject(new Error(`mock: ${cmd} rejected`));
+    if (fail !== undefined) return Promise.resolve(clone(fail));
+    const h = handlers[cmd];
+    if (!h) return Promise.reject(new Error(`mock: unknown command ${cmd}`));
+    try {
+      return Promise.resolve(h(args || {}));
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+
+  function convertFileSrc(filePath, protocol) {
+    const proto = protocol || 'asset';
+    const p = String(filePath || '')
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return `${origin}/__proto/${proto}/${p}`;
+  }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWebview: { label }, currentWindow: { label } },
+  };
+  window.__TAURI__ = {
+    core: { invoke, convertFileSrc },
+    event: {
+      listen(event, handler, options) {
+        const id = listenerSeq++;
+        const entry = { event, handler, target: options && options.target, id };
+        listeners.push(entry);
+        return Promise.resolve(() => {
+          const i = listeners.indexOf(entry);
+          if (i >= 0) listeners.splice(i, 1);
+        });
+      },
+    },
+    webviewWindow: { getCurrentWebviewWindow: () => ({ label }) },
+  };
+
+  window.addEventListener('unhandledrejection', (e) => {
+    unhandled.push(`unhandledrejection: ${e.reason && e.reason.stack ? e.reason.stack : e.reason}`);
+  });
+  window.addEventListener('error', (e) => {
+    unhandled.push(`error: ${e.message} @ ${e.filename}:${e.lineno}`);
+  });
+})();

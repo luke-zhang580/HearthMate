@@ -2,9 +2,12 @@
 <html lang="zh-CN" data-host="overlay">
   <head>
     <meta charset="utf-8" />
-    <!-- 此处 CSP 是 Electron 宿主的最小面。Tauri 宿主另需 ipc: / tauri: / *.localhost 等来源，
-         由 scripts/stage-tauri-frontend.mjs 在装配 dist/tauri 时按 TAURI_CSP_ADDITIONS 追加，
-         不写进源码以免白白扩大 Electron 侧的来源面；依据与差异表见 docs/rust/01-前端桥.md。 -->
+    <!-- IR-G-16：此处是源码树里的最小 CSP 基线（Electron 宿主已归档到
+         archive/electron-ts，不再是要兼顾的口径）。Tauri 宿主另需 ipc: / tauri: / *.localhost
+         等来源，由 scripts/stage-tauri-frontend.mjs 在装配 dist/tauri 时按 TAURI_CSP_ADDITIONS
+         追加，不写进这份源码是为了让本文件保持「最小可读基线」；装配后的 CSP 与
+         tauri.conf.json 逐字相同（D1-19，src/test/tauriBridge.test.ts 里的 CSP 用例锁死）。依据与差异表见
+         docs/rust/01-前端桥.md。 -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'"

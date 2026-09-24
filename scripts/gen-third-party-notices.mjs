@@ -43,6 +43,17 @@ const LOCK_LINE_PREFIX = 'Cargo.lock external packages SHA-256: ';
  * 只取外部包：工作区成员（本仓库的 hm-*，没有 `source`）之间的依赖连线改动——比如给某个 crate
  * 加一条 path 依赖或 dev 自依赖——不影响第三方声明，不该逼人重新生成；外部包的增删与升版
  * 一律算。按行解析，CRLF / LF 都认（Windows 检出的 core.autocrlf 不该让哈希变）。
+ *
+ * IR-G3-05（已知盲区，未做）：这只是「Cargo.lock 里有没有这个包」，不是「Windows msvc 目标下
+ * hm-app 实际会链进二进制的依赖闭包」。`cargo metadata` 按全平台、全特性解析 Cargo.lock，
+ * 现有约 38 个已锁但按特性 / 平台裁剪掉的 crate（`image` 的 tiff 支持、`reqwest` 的 http3/quinn、
+ * `ts-rs` 的 dev 特性等）不在声明里也不会被这个哈希盯上——只要谁给某个依赖加一个特性（不新增
+ * / 删除 Cargo.lock 条目），这些 crate 就可能被链进 Windows 二进制，而这里的哈希不变、
+ * `noticesProblems` 照样判「同步」。正确的口径应该是 `cargo metadata --filter-platform
+ * x86_64-pc-windows-msvc` 算出的 hm-app normal 依赖闭包（或 CI 里 windows 作业直接跑
+ * `cargo about generate` 与仓库文件 diff）。本轮没做：这需要在脚本里现场跑 `cargo metadata`，
+ * 而这一轮改动的环境只允许只读脚本、不允许跑 cargo 子命令，写了也验证不了结果对不对，
+ * 留给下一轮或专门跑得了 cargo 的环境处理。
  * @param {string} text
  */
 export function lockHash(text) {
@@ -138,6 +149,21 @@ Components not pulled in as crates / 非 crate 形式引入的组件
    Firestone 应用本体（https://github.com/Zero-to-Heroes/firestone）没有开源许可证，本程序未包含其
    代码。随包数据与在线统计的授权状态见 NOTICE。 No code from the Firestone application itself is
    included; see NOTICE for the status of bundled data and online statistics.
+
+3. Microsoft Edge WebView2 Runtime Loader (WebView2LoaderStatic.lib) — https://aka.ms/webview2
+   随 crate webview2-com-sys（Cargo.lock 记录的 crate 本身是 MIT）附带的预编译静态库，来自
+   Microsoft.Web.WebView2 NuGet 包，静态链接进 hearthmate.exe（tauri-runtime-wry 的
+   Windows 后端依赖），不是以源码 crate 形式引入。 A precompiled static library shipped inside
+   the webview2-com-sys crate (the crate itself is MIT), sourced from the Microsoft.Web.WebView2
+   NuGet package and statically linked into hearthmate.exe; not itself a source-form crate.
+
+   IR-G3-04：本仓库离线环境未接入网络，无法核对 NuGet 包 LICENSE.txt 的当前原文，这里不代填
+   猜测的许可证文本（避免声明一份没有核对过的法律文件）。发行前必须人工从
+   https://developer.microsoft.com/microsoft-edge/webview2/license/（或对应版本的 NuGet 包
+   LICENSE.txt）取得原文替换本段，并把版权行按原文逐字抄录。
+   This entry is a placeholder: the exact WebView2 SDK license text has not been verified against
+   the NuGet package (no network access in this environment). Before any public release, replace
+   this section with the verbatim license text and copyright notice from the source above.
 
 `;
 

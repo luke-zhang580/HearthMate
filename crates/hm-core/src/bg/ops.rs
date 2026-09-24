@@ -1811,7 +1811,12 @@ impl BgOps {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    // IR-G2-04：改 `#[expect]`（C3-10 的口径）——战棋玩家态标签的归属判定需要 entity_id /
+    // controller / card_type / tag / value / ctx 一起看，拆结构体不会让调用点变清楚。
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "战棋玩家态标签归属判定需要这些字段一起看"
+    )]
     fn apply_bg_player_tag(
         &mut self,
         entity_id: i64,

@@ -10,7 +10,7 @@
  * 与原 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
- *    （`rename_all` 改的是参数名），所以 56 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （`rename_all` 改的是参数名），所以 62 条 kebab-case 通道名在这里统一做 `-`→`_`
  *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
  * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
@@ -135,7 +135,7 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 56 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
+ * 62 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
  * `hm-app::ipc` 的通道登记（`arg_names_match_frontend_shim` 逐条比对；TS 时代的对照面是
  * `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。数组下标 i 即第 i 个位置参数的名字。
  *
@@ -567,7 +567,7 @@ function requireTauri(g?: TauriGlobal): TauriGlobal {
 }
 
 /**
- * 主窗口暴露面（55 个成员，与 `archive/electron-ts:src/main/preload.ts` 的
+ * 主窗口暴露面（62 个成员，与 `archive/electron-ts:src/main/preload.ts` 的
  * `contextBridge.exposeInMainWorld('api', …)` 键集逐字相同）。
  */
 export function createTauriMainApi(g?: TauriGlobal): MainApi {

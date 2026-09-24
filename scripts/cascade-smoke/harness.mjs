@@ -1,0 +1,56 @@
+/**
+ * IR-E2-08-r1：Playwright 驱动的公共部分（起浏览器、按场景开页、等渲染稳定）。
+ * 结构对齐审阅期间的 `measure.mjs`/`harness.mjs`（`/data/build/hm-review-shots/D2/`），
+ * 不逐字复制：本仓库版本去掉了审阅专用的字体替身与截图直方图，只留冒烟套件需要的最小面。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MOCK_JS = fs.readFileSync(path.join(HERE, 'tauri-mock.js'), 'utf8');
+
+export async function launch() {
+  // 不钉具体 revision 路径：CI 步骤用同一个 playwright-core 版本装的 chromium，
+  // 让库自己按已安装的 registry 找可执行文件；HM_CHROMIUM 留给本机手动指定调试用。
+  const opts = { headless: true, args: ['--font-render-hinting=none', '--disable-gpu'] };
+  if (process.env.HM_CHROMIUM) opts.executablePath = process.env.HM_CHROMIUM;
+  return chromium.launch(opts);
+}
+
+/**
+ * 按场景开页。
+ * opts: { origin, scenario, viewport, colorScheme }
+ */
+export async function openScenario(browser, opts) {
+  const { origin, scenario } = opts;
+  const context = await browser.newContext({
+    viewport: opts.viewport ?? { width: 1280, height: 800 },
+    colorScheme: opts.colorScheme ?? 'dark',
+    locale: scenario.state?.lang ?? 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+    reducedMotion: 'reduce',
+  });
+  const page = await context.newPage();
+  const logs = [];
+  page.on('console', (m) => {
+    const type = m.type();
+    if (type === 'error' || type === 'warning') logs.push(`[console.${type}] ${m.text()}`);
+  });
+  page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+  await page.addInitScript({ content: `window.__HM_SCENARIO__ = ${JSON.stringify(scenario)};` });
+  await page.addInitScript({ content: MOCK_JS });
+  await page.goto(`${origin}/renderer/index.html`, { waitUntil: 'load' });
+  await settle(page);
+  return { page, context, logs };
+}
+
+/** 等渲染稳定：rAF 两拍 + 字体加载 + 短等（真实布局需要真实一帧，happy-dom 测不到这一层） */
+export async function settle(page, ms = 250) {
+  await page.evaluate(async () => {
+    await document.fonts?.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  await page.waitForTimeout(ms);
+}

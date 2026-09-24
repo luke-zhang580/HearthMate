@@ -485,7 +485,7 @@ interface MainApi {
   /** 「关于」页（F2-14）：版本 / 构建提交与日期 / 数据与应用日志目录 / 发布源（未配置为空串） */
   getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
   /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
-  openAppDir(kind: 'data' | 'logs'): Promise<IpcOpenResult>;
+  openAppDir(kind: 'data' | 'logs' | 'licenses'): Promise<IpcOpenResult>;
   /** WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 getMatchSummary */
   getArchetypeMatrix(query: {
     gameType?: string;

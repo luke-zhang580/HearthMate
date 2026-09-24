@@ -203,12 +203,23 @@ test('Q1：CI 在所有分支的 push 上触发，且 push 与 PR 归并到同�
   // 只在 master push / PR 上跑意味着 feature 分支推送零 CI（docs/12 §5 Q1）
   assert.match(ci, /on:\s*\n\s*push:\s*\n\s*branches:\s*\['\*\*'\]/);
   assert.match(ci, /\n\s*pull_request:/);
-  // PR 运行的 github.ref 是 refs/pull/N/merge，不用 head_ref 兜底就会与分支 push 各跑一次
+  // PR 运行的 github.ref 是 refs/pull/N/merge，不用 head_ref 兜底就会与分支 push 各跑一次；
+  // IR-G2-03：兜底目标必须是 github.ref_name（裸分支名），不能是 github.ref（push 时带
+  // refs/heads/ 前缀，与 PR 的裸 head_ref 对不上，两套各跑一遍）。
   assert.match(
     ci,
-    /group:\s*ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
+    /group:\s*ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref_name \}\}/,
   );
   assert.match(ci, /cancel-in-progress:\s*true/);
+});
+
+test('IR-G2-03：rust.yml 的 concurrency 组同样用 github.ref_name 兜底，push 与 PR 归并', () => {
+  const rust = readText('.github/workflows/rust.yml');
+  assert.match(
+    rust,
+    /group:\s*rust-\$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref_name \}\}/,
+  );
+  assert.match(rust, /cancel-in-progress:\s*true/);
 });
 
 test('Q2：CI 与仓库里不再有任何 Electron 面（归档到 archive/electron-ts 之后）', () => {

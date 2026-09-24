@@ -8,7 +8,8 @@
 // `&'static [&'static str]`，而 `String` 算不出 `'static`；build 脚本也拿不到库里的表。
 // 这里只能用普通注释：`include!` 进来的是条目，内层文档注释（`//!`）会编译失败。
 
-/// 全部应用命令名（snake_case），顺序照抄 `ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`。
+/// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
+/// `IPC_CHANNEL_POLICY`。
 pub const IPC_COMMANDS: [&str; 62] = [
     "get_state",
     "renderer_ready",

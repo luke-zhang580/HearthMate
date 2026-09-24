@@ -14,6 +14,7 @@ interface AuditModule {
   rustProductionText(text: string): string;
   placeholderMismatches(zh: Record<string, string>, en: Record<string, string>): string[];
   familyDomainProblems(prefix: string, domain: string[], keys: string[]): string[];
+  isTestFile(file: string): boolean;
   analyzeI18n(): {
     families: { prefix: string; keys: string[] }[];
     unused: string[];
@@ -71,12 +72,41 @@ test('i18n-audit ④：值域对拍——漏译与孤儿都报，复数变体按
   ]);
 });
 
-test('i18n-audit：本仓库门禁零问题，skin.issue. / rank. 两族按代码值域登记', async () => {
+test('i18n-audit：本仓库门禁零问题，skin.issue. / rank. / marker. / bg.poolRemainingDoubt. 按代码值域登记', async () => {
   const { analyzeI18n, gateProblems } = await load();
   const report = analyzeI18n();
   assert.deepEqual(gateProblems(report), []);
   const byPrefix = new Map(report.families.map((f) => [f.prefix, f.keys]));
   assert.ok((byPrefix.get('skin.issue.') ?? []).length >= 19, 'skin.issue. 族没登记上');
   assert.equal((byPrefix.get('rank.') ?? []).length, 5);
-  assert.ok(!report.unused.some((k) => k.startsWith('skin.issue.') || k.startsWith('rank.')));
+  // IR-G1c-12：marker. 此前 source 登记指向一个从不构造这个前缀的文件，且没有 domain；
+  // bg.poolRemainingDoubt. 此前完全没有 domain，族前缀本身遮蔽了孤儿判定
+  assert.equal((byPrefix.get('marker.') ?? []).length, 18, 'marker. 族值域应等于 18 个机制');
+  assert.equal((byPrefix.get('bg.poolRemainingDoubt.') ?? []).length, 1);
+  assert.ok(
+    !report.unused.some(
+      (k) =>
+        k.startsWith('skin.issue.') ||
+        k.startsWith('rank.') ||
+        k.startsWith('marker.') ||
+        k.startsWith('bg.poolRemainingDoubt.'),
+    ),
+  );
+});
+
+test('IR-G1c-12：#[path="…_tests.rs"] 挂进来的整份测试文件与外部 cfg(test-support) 登记的文件都判定为测试文件', async () => {
+  const { isTestFile } = await load();
+  const abs = (rel: string) => path.resolve(__dirname, '../..', rel);
+  for (const testFile of [
+    'crates/hm-app/src/stores_lock_tests.rs',
+    'crates/hm-app/src/wiring_tests.rs',
+    'crates/hm-app/src/app_drain_tests.rs',
+    'crates/hm-data/src/matches/store_archetype_tests.rs',
+    'crates/hm-core/src/test_support.rs',
+  ]) {
+    assert.ok(isTestFile(abs(testFile)), `${testFile} 应判定为测试文件`);
+  }
+  // 反证：真正的生产文件不能被这条新规则误伤
+  assert.equal(isTestFile(abs('crates/hm-app/src/stores.rs')), false);
+  assert.equal(isTestFile(abs('crates/hm-core/src/markers.rs')), false);
 });

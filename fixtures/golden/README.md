@@ -270,10 +270,10 @@ Duo 下余 n 隐藏」——种族改由内存侧车给，D-16 放开 Duo 余 n�
 
 ## Power case 是怎么收集来的
 
-既有约 1.5 万行引擎测试用 `src/main/test/fixtures/powerLog.ts` 的 DSL 就地拼行，
-`feedPower(` 有近 700 处调用点，没有任何集中的 case 表。因此用**录制钩子**而不是手抄：
+TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts:src/main/test/fixtures/powerLog.ts` 的 DSL 就地拼行，
+`feedPower(` 有近 700 处调用点，没有任何集中的 case 表。因此当时用**录制钩子**而不是手抄：
 
-1. `src/main/tools/goldenRecord.ts` 被 `node --import` 预载进 `node --test` 的每个子进程；
+1. `archive/electron-ts:src/main/tools/goldenRecord.ts` 被 `node --import` 预载进 `node --test` 的每个子进程；
 2. 它包装 `Tracker.prototype.feedPower` 与 `PowerLogParser.prototype.handleLine`，
    把行序列（连同 `catchup` / `catchupFinal` 标志）按实例累积；
    用 `node:test` 的**根级 beforeEach/afterEach** 取当前用例名与文件；
@@ -309,8 +309,8 @@ Duo 下余 n 隐藏」——种族改由内存侧车给，D-16 放开 Duo 余 n�
 | 临时目录名 | 不进金标（仅用于构造 MatchStore / ArenaStore 的磁盘状态） |
 | gzip 头 MTIME | Node `zlib.gzipSync` 恒写 0，同输入同档位输出逐字节确定 |
 
-交叉校验见 `src/main/test/goldenSelfCheck.test.ts`：随机抽 20 个 power case 重放并断言与
-落盘一致，且同一 case 连续重放两次字节相同。
+交叉校验当年见 `archive/electron-ts:src/main/test/goldenSelfCheck.test.ts`（随机抽 20 个 power case 重放并断言与
+落盘一致，且同一 case 连续重放两次字节相同）；该测试随 TS 主进程一起归档，现由 Rust 侧的金标 bless / 审计流程（R7）承担同等作用。
 
 ## 初版导出（TS，2026-09-19）
 

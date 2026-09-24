@@ -411,7 +411,12 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
 ///
 /// # Errors
 /// 建暂存目录 / 复制 / 写 manifest / 改名任一失败。
-#[allow(clippy::too_many_arguments)]
+// IR-G2-04：改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
+// 拆结构体会让调用点（备份 / 清除战绩前置备份两处）各自多包一层，暂不做。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "8 参数：路径三段 + 版本/时间戳/后缀 + 开关 + 复制回调"
+)]
 pub fn publish_backup(
     parent: &Path,
     user_data: &Path,

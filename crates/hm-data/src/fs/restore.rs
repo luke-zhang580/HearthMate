@@ -141,7 +141,10 @@ pub struct RestoreMarker {
     pub trees: Vec<String>,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde 的 skip_serializing_if 签名
+// IR-G2-04：`trivially_copy_pass_by_ref` 属 `clippy::pedantic` 组，工作区从未开启该组
+// （`Cargo.toml` 只开默认组，rust.yml 的 `cargo clippy` 也没加 `-W clippy::pedantic`），
+// 这条 lint 从不会触发——之前这里的 `#[allow]` 是个死注解，删掉不影响任何构建。
+// 签名保持 `&u32` 是 serde 的 `skip_serializing_if` 硬约束（必须接引用）。
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -231,7 +234,13 @@ fn clear_readonly(file: &Path) {
     }
     #[cfg(not(unix))]
     {
-        #[allow(clippy::permissions_set_readonly_false)] // Windows：只读是单个属性位
+        // IR-G2-04：C3-10 之后 `#[allow]` 回流，改回 `#[expect]`——这条在
+        // windows-clippy 交叉编译作业里确实会触发（suspicious 组默认开），
+        // 属有效豁免，不是像上面 `is_zero` 那样的死注解。
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows：只读是单个属性位"
+        )]
         perms.set_readonly(false);
     }
     if let Err(e) = fs::set_permissions(file, perms) {

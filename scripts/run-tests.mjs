@@ -36,10 +36,13 @@ export const TEST_ROOT = '.test-dist/test';
  * 下限。2026-09-22 归档 Electron 主进程后实测 42 个文件 / 349 个用例（此前 108 / 1394——
  * 那套数字里有 128 个只测 src/main 的用例文件，已随主进程移到 archive/electron-ts），当时下限
  * 定在 40 / 320。2026-09-23（C3-14）实测 54 / 421，旧下限松到删掉约 80 条用例都不红，收紧到
- * 50 / 400。调低必须是一次有意的、写进提交信息的决定。
+ * 50 / 400。IR-G2-05：这条下限又过时了——批 2–4 + 独立审阅两波修复之后（r5 起点 `3cb9208`）
+ * `src/test/*.test.ts` 已到 91 个文件、`test(` 调用约 613 处，旧下限松到能再删掉约 40 个文件、
+ * 200 多条用例都不红。收紧到实测的约 90%（其余包仍在并行加测试，合并后只会更多，不会更少）。
+ * 调低必须是一次有意的、写进提交信息的决定。
  */
-export const MIN_TEST_FILES = 50;
-export const MIN_TESTS = 400;
+export const MIN_TEST_FILES = 80;
+export const MIN_TESTS = 550;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的

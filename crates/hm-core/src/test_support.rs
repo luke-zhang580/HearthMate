@@ -9,7 +9,7 @@
 //! | [`alias_lookup`](MapCardsDb::alias_lookup) | 关：`get_by_alias` 只认精确 id | 走 [`card_id_lookup_keys`]（剥 `CORE_` / `VAN_` 等） |
 //! | [`dbf_lookup`](MapCardsDb::dbf_lookup) | 开：按 `dbf_id` 线性查 | 关：`get_by_dbf` 恒 `None` |
 //! | [`class_lookup`](MapCardsDb::class_lookup) | 关：`class_of` 恒 `None` | 取 `get_by_alias(id).card_class` |
-//! | [`secrets_by_mechanic`](MapCardsDb::secrets_by_mechanic) | 关：奥秘池为空 | 卡库里全部带 `SECRET` 机制的牌（不分职业） |
+//! | [`secrets_by_mechanic`](MapCardsDb::secrets_by_mechanic) | [`SecretPoolRule::Empty`]：奥秘池为空 | [`SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤（IR-G2-05：从布尔开关扩成三态，收编 `secrets_counters.rs` 手抄的 `TinyDb`） |
 //! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，卡名）排序 |
 //! | [`dark_gifts`](MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
 //! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案 |
@@ -39,6 +39,25 @@ pub enum BgPoolRule {
     TechLevelExcept(Vec<String>),
 }
 
+/// 奥秘池（`secrets_of_class`）的口径（IR-G2-05：从布尔开关扩成三态，收编
+/// `crates/hm-core/tests/secrets_counters.rs` 原先手抄的 `TinyDb::secrets_of_class`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SecretPoolRule {
+    /// 恒为空池。
+    #[default]
+    Empty,
+    /// 卡库里全部带 `SECRET` 机制的牌，不分职业 / 赛制（原布尔开关 `true` 的口径）。
+    AllMechanic,
+    /// 按职业精确匹配 + 赛制过滤：`VANILLA` 系列只在 [`CardPoolFormat::Classic`] 下出现，
+    /// [`CardPoolFormat::Standard`] / [`CardPoolFormat::Arena`] 各自只认自己的系列白名单，
+    /// [`CardPoolFormat::Wild`] 与 `Classic`（非 VANILLA）不设白名单，[`CardPoolFormat::None`]
+    /// 恒不命中。
+    ByClassAndFormat {
+        standard_sets: Vec<String>,
+        arena_sets: Vec<String>,
+    },
+}
+
 /// [`CardsDb`] 的内存实现；字段全公开，测试里按需改。
 #[derive(Debug, Clone)]
 pub struct MapCardsDb {
@@ -47,7 +66,7 @@ pub struct MapCardsDb {
     pub alias_lookup: bool,
     pub dbf_lookup: bool,
     pub class_lookup: bool,
-    pub secrets_by_mechanic: bool,
+    pub secrets_by_mechanic: SecretPoolRule,
     pub gen_pool: bool,
     pub dark_gifts: Vec<String>,
     pub standard_sets: bool,
@@ -64,7 +83,7 @@ impl Default for MapCardsDb {
             alias_lookup: false,
             dbf_lookup: true,
             class_lookup: false,
-            secrets_by_mechanic: false,
+            secrets_by_mechanic: SecretPoolRule::Empty,
             gen_pool: false,
             dark_gifts: Vec::new(),
             standard_sets: true,
@@ -115,15 +134,37 @@ impl CardsDb for MapCardsDb {
         RelatedGroups::default()
     }
 
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        if !self.secrets_by_mechanic {
-            return Vec::new();
+    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+        match &self.secrets_by_mechanic {
+            SecretPoolRule::Empty => Vec::new(),
+            SecretPoolRule::AllMechanic => self
+                .cards
+                .values()
+                .filter(|c| c.has_mechanic("SECRET"))
+                .cloned()
+                .collect(),
+            SecretPoolRule::ByClassAndFormat {
+                standard_sets,
+                arena_sets,
+            } => self
+                .cards
+                .values()
+                .filter(|c| c.has_mechanic("SECRET") && c.card_class.as_deref() == Some(class))
+                .filter(|c| {
+                    let set = c.set.as_deref().unwrap_or("");
+                    if (set == "VANILLA") != (format == CardPoolFormat::Classic) {
+                        return false;
+                    }
+                    match format {
+                        CardPoolFormat::Standard => standard_sets.iter().any(|s| s == set),
+                        CardPoolFormat::Arena => arena_sets.iter().any(|s| s == set),
+                        CardPoolFormat::Wild | CardPoolFormat::Classic => true,
+                        CardPoolFormat::None => false,
+                    }
+                })
+                .cloned()
+                .collect(),
         }
-        self.cards
-            .values()
-            .filter(|c| c.has_mechanic("SECRET"))
-            .cloned()
-            .collect()
     }
 
     /// 口径同 `hm_data` / 夹具库：可收藏、格式合法、过滤器命中，按（费用，卡名）排序。

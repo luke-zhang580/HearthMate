@@ -98,6 +98,32 @@ test('E1-12：仓库里的 THIRD-PARTY-NOTICES.txt 与当前 Cargo.lock 同步�
   assert.doesNotMatch(notices, /^ {2}- hm-(core|data|app|memory|golden) /m);
 });
 
+test('IR-G3-04：第三方声明不含 cargo-about 的模板占位，且含 WebView2 静态库条目', async () => {
+  const lib = await loadNotices();
+  const notices = readText(lib.THIRD_PARTY_NOTICES);
+  // cargo-about 找不到 crate 自带的许可证文件时会回退到 SPDX 模板或源码头注释，
+  // 这几个占位符是这条回退路径留下的痕迹（不是真实版权人）：出现即说明生成物没人核过正文质量。
+  for (const placeholder of [
+    'Internet Systems Consortium',
+    '<year>',
+    '<copyright holders>',
+    '<owner>',
+  ]) {
+    assert.ok(
+      !notices.includes(placeholder),
+      `${lib.THIRD_PARTY_NOTICES} 里出现了 cargo-about 的模板占位符「${placeholder}」——` +
+        '需要在 scripts/licenses/about.toml 给对应 crate 加 [[<crate>.clarify]]，' +
+        '指向 crate 真实 LICENSE 文本后重新生成',
+    );
+  }
+  // 静态链接进 hearthmate.exe 的 WebView2LoaderStatic.lib 不以 crate 形式出现在 Cargo.lock 里，
+  // 只能靠 NON_CRATE_NOTICES 补登记（本条目前是占位说明，不是核对过的 SDK 许可证原文，见该常量注释）。
+  assert.ok(
+    notices.includes('WebView2'),
+    `${lib.THIRD_PARTY_NOTICES} 缺 WebView2（静态链接的微软组件，随 webview2-com-sys 分发但不是它的一部分）`,
+  );
+});
+
 test('E1-12：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 进安装包资源根目录', () => {
   const conf = JSON.parse(readText('crates/hm-app/tauri.conf.json')) as {
     bundle: { resources: Record<string, string> };
