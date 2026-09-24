@@ -11,6 +11,11 @@ export interface AppMatchesHost {
   renderDeckLibIfLoaded(): void;
   /** 战绩缓存/摘要变化后让当前 tab 按指纹补渲染（卡组页对阵分布读战绩，R-15） */
   scheduleRender(): void;
+  /**
+   * 战绩页此刻是否可见（页签激活且主窗未隐藏，IR2-H-05）：不可见时版本号 / 终局刷新只标脏，
+   * 切回再拉。缺省（单测宿主）按可见处理。
+   */
+  matchesVisible?(): boolean;
 }
 
 /** 注入的宿主（app.ts）；initAppMatches 时写入 */
@@ -62,6 +67,8 @@ export const st = {
    * 不再冒充「还没有对局记录」。拉取成功即清。
    */
   matchesLoadError: false,
+  /** 战绩页不可见期间攒下的刷新（IR2-H-05）：切回战绩页 / 主窗重新可见时补拉一次 */
+  matchesStale: false,
   /** 战绩表展开中的稳定记录键（sourceKey；旧记录回退 ts）。 */
   expandedMatchKeys: new Set<string>(),
   /** 战绩缓存拉取版本号：整表 JSON 不进指纹，重新拉取处自增 */

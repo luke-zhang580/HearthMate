@@ -20,6 +20,7 @@ import {
   initAppMatches,
   renderMatches,
   maybeRefetchMatches,
+  refetchMatchesIfStale,
   bindMatchesEvents,
   getMatchesCache,
   filteredMatches,
@@ -437,6 +438,8 @@ function activateTab(want: string): void {
   if (content) content.scrollTop = 0;
   if (tab === 'decklib' && deckLibLoadState() !== 'ready') void reloadDeckLib();
   if (tab === 'arena') void maybeRefetchArena(true);
+  // 战绩页不可见期间攒下的刷新（IR2-H-05）
+  if (tab === 'matches') refetchMatchesIfStale();
   // 隐藏期间跳过的更新，切回该 tab 时按指纹补渲染
   renderActivePanels();
 }
@@ -2008,6 +2011,8 @@ function initTabModules(): void {
     },
     // 战绩缓存/摘要变化：当前 tab（含卡组页对阵分布）按指纹补渲染（R-15）
     scheduleRender,
+    // IR2-H-05：战绩页签激活且主窗没被隐藏才算可见
+    matchesVisible: () => activeTab() === 'matches' && document.visibilityState !== 'hidden',
   });
 }
 
@@ -2258,6 +2263,12 @@ async function main(): Promise<void> {
   // 「基底 = 跟随系统」时，系统换深浅色不会带来任何 state 变化，只能自己听
   onSystemSchemeChange(() => {
     scheduleRender();
+  });
+  // 主窗从托盘 / 最小化恢复：停在战绩页时补上隐藏期间攒下的刷新（IR2-H-05）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden' && activeTab() === 'matches') {
+      refetchMatchesIfStale();
+    }
   });
   state = await api.getState();
   maybeToastRestoreNotice(state?.hs);

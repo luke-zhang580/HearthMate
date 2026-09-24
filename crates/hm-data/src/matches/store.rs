@@ -769,6 +769,13 @@ impl MatchStore {
         }
     }
 
+    /// 内容修订号：任何一次写入（追加 / 合并 / 补录 / 笔记 / 回填 / 清空 / 归档滚动）都 +1。
+    /// hm-app 的派生视图（对阵矩阵，IR2-H-05）据此记忆化。
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// issues 的变更计数：没变就不必再克隆（hm-app 的存档问题快照据此发布，B4-02）。
     #[must_use]
     pub fn issues_revision(&self) -> u64 {

@@ -663,6 +663,10 @@ struct StateMemo {
     lookups: Option<(String, Arc<StoreLookups>)>,
     /// 查表面重建时现算的牌表指纹累计（IR2-H-06 回归：追加一局只补算新行）
     lookups_fingerprints: u64,
+    /// 对阵矩阵的记忆化（IR2-H-05 ④，`archetype_ops`）：键 → 结果
+    archetype_matrix: Option<(String, hm_data::archetypes::matrix::ArchetypeMatrix)>,
+    /// 对阵矩阵真正重算的次数（回归测试）
+    archetype_matrix_builds: u64,
 }
 
 /* ─────────────────── 锁外查表面（build_state_map 用） ─────────────────── */
