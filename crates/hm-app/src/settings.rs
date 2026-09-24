@@ -2652,6 +2652,12 @@ mod tests {
             ("http://tok#en@h:1", "http://h:1", "http://***@h:1"),
             ("http://:p#ss@h:1", "http://h:1", "http://***@h:1"),
             ("bob:p@ss#x@proxy:8080", "proxy:8080", "***@proxy:8080"),
+            // userinfo 之后的查询里还有 `@`：旧口径取最后一个 `@`，把代理主机剥成 `b`
+            (
+                "http://bob:p/ss@h:1/p?q=a@b",
+                "http://h:1/p?q=a@b",
+                "http://***@h:1/p?q=a@b",
+            ),
         ] {
             assert_eq!(super::strip_url_userinfo(input), stripped, "{input}");
             assert_eq!(super::mask_url_userinfo(input), masked, "{input}");
