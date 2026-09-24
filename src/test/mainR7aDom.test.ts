@@ -473,10 +473,16 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
           '战绩页页头只该留导出与分享',
         );
         assert.notEqual(iconOf('#btn-settings-backup'), iconOf('#btn-settings-restore'));
-        assert.notEqual(
-          iconOf('#btn-settings-backup'),
-          iconOf('#btn-restore-data'),
-          '设置页备份与状态页恢复同一枚图标',
+        // 状态页结论条也不再放「打开备份目录 / 从备份恢复」（同一裁决：只留设置页）
+        assert.equal(
+          h.ctx.document.getElementById('btn-open-backups'),
+          null,
+          '状态页仍有打开备份目录',
+        );
+        assert.equal(
+          h.ctx.document.getElementById('btn-restore-data'),
+          null,
+          '状态页仍有从备份恢复',
         );
 
         const dir = 'C:\\Users\\me\\AppData\\Roaming\\HearthMate\\backups\\hearthmate-backup-2026';

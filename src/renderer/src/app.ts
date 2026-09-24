@@ -82,7 +82,6 @@ import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
-import { runRestoreData } from './ui/backup.js';
 import {
   initAppSettings,
   renderSettings,
@@ -748,7 +747,8 @@ function renderStatusHero(health: HealthCounts, journey: JourneyInfo): void {
 
 /**
  * 结论条右侧常驻三颗（规范 §5.2「右三按钮」：预览 / 刷新卡牌数据 / 打开日志目录），
- * 其余（备份目录 / 导出诊断包 / 从备份恢复）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。
+ * 其余（导出诊断包）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。备份目录 / 从备份恢复
+ * 按用户裁决只留设置页「数据与备份」一行（IR2-G-05），结论条不再放。
  * 收成 3 颗后按钮行仍可能放不下（820 宽、英文、错误态长文案）：这时由 CSS 把按钮行整体折到第二行，
  * 文案保持完整（IR2-E-01，components-main.css `.status-hero`），不再压缩文案给按钮让位。
  */
@@ -756,9 +756,7 @@ const HERO_STATIC_IDS: readonly string[] = [
   'btn-preview',
   'btn-refresh-cards',
   'btn-open-logs',
-  'btn-open-backups',
   'btn-export-diagnostics',
-  'btn-restore-data',
 ];
 const HERO_MAX_ACTIONS = 3;
 
@@ -2421,18 +2419,9 @@ function bindStatusEvents(): void {
       if (error) statusFail(logsBtn, error);
     });
   });
-  const backupsBtn = document.getElementById('btn-open-backups') as HTMLButtonElement | null;
-  onAsync(backupsBtn, 'click', async () => {
-    await withButtonLoading(backupsBtn, () => openBackupsDirectory(backupsBtn ?? undefined));
-  });
   // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
   const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
   onAsync(diagBtn, 'click', () => runExportDiagnostics(diagBtn));
-  // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
-  // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
-  // 与设置页「数据与备份」同一份动作（IR2-G-05，ui/backup.ts）
-  const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
-  onAsync(restoreBtn, 'click', () => runRestoreData(api, restoreBtn));
   // 结论条「更多」菜单（D2-30 #7）：点完一项即收起
   const heroMore = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
   const heroMenu = heroMore?.querySelector('.menu');
@@ -2466,9 +2455,10 @@ function bindRestoreGuide(): void {
       actions: [
         { labelKey: 'btn.openBackups', run: () => openBackupsDirectory() },
         {
-          labelKey: 'settings.restoreGuide.goStatus',
+          // 同页「数据与备份」一行的同一颗按钮（IR2-G-05 用户裁决：恢复只留设置页，不再跳状态页）
+          labelKey: 'btn.restoreData',
           closes: true,
-          run: () => deepLink('status', 'btn-restore-data'),
+          run: () => document.getElementById('btn-settings-restore')?.click(),
         },
       ],
     });

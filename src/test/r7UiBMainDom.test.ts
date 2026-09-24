@@ -156,7 +156,7 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
       // 备份按钮只留设置页「数据与备份」一行（IR2-G-05 用户裁决）
       assert.notEqual(
         icon('#btn-settings-backup'),
-        icon('#btn-restore-data'),
+        icon('#btn-settings-restore'),
         '备份与恢复同一图标',
       );
       assert.equal(icon('#btn-settings-backup'), icon('#btn-export-csv'), '备份是写出，与导出同向');
