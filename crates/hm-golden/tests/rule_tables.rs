@@ -884,7 +884,6 @@ fn collectible_pool_ids(
 /// 「该卡本职业」：多职业卡取 `classes`，单职业卡取 `cardClass`；中立（或查不到职业）取全部职业，
 /// 任一职业下非空即可。
 fn own_classes(db: &hm_data::cards::CardsDb, card_id: &str) -> Vec<String> {
-    use hm_core::CardsDb as _;
     let card = db.get(card_id).or_else(|| db.get_by_alias(card_id));
     let multi: Vec<String> = card
         .and_then(|c| c.classes.clone())
