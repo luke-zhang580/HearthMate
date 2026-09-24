@@ -264,6 +264,39 @@ fn turns_in_hand_counts_game_rounds_not_half_turns() {
     assert_eq!(hand(&t)[0].turns_in_hand, Some(5), "不是 11");
 }
 
+/// F6（REVIEW §2.1）：调度期入手的牌同样按入手 TURN 算滞留。
+///
+/// 真实日志（`real-arena-underground-2026-09-10/input.log:359` 的 `TURN=1` 早于 `:367` 起的起手发牌）
+/// 里调度期入手 TURN 恒为 1；旧实现对 `from_mulligan` 的牌丢弃入手 TURN、退到
+/// `NUM_TURNS_IN_HAND`（零点在 2，进手当回合即记 2），终局 TURN 12 时高报成 7 而不是 5。
+/// 调度期入手的 `turn` 仍记 0（Firestone 的「M」标），只有滞留时长改走精确口径。
+#[test]
+fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2), (102, 1)]);
+    start(&mut t, 1);
+    let mut dealt = zone(11, "A1", "DECK", "HAND");
+    if let PowerEvent::Zone {
+        during_mulligan, ..
+    } = &mut dealt
+    {
+        *during_mulligan = true;
+    }
+    t.feed_power_events(&[dealt], false, true);
+    turn_to(&mut t, 12);
+    // 标签按真实日志的零点：(12 − 1) + 2 = 13
+    t.feed_power_events(&[tag(11, "A1", "NUM_TURNS_IN_HAND", 13)], false, true);
+
+    let list = hand(&t);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].turn, Some(0), "调度期入手仍标 0（M）");
+    assert_eq!(
+        list[0].turns_in_hand,
+        Some(5),
+        "ceil(12/2) − ceil(1/2) = 5，不是按标签折算的 7"
+    );
+}
+
 /// 对手手牌走同一条口径（`OppHandCardVM.turnsInHand`），与我方手牌一个单位。
 #[test]
 fn opp_hand_turns_in_hand_uses_the_same_unit() {
