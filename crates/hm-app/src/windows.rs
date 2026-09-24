@@ -24,10 +24,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hm_core::types::DipRect;
 use serde_json::{json, Value};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow};
 
 use crate::context::AppContext;
-use crate::policy::{ExtraPanel, MonitorArea, EXTRA_PANELS};
+use crate::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 
 /// 建窗 / 任务栏闪烁的失败原因（TD-12）。`Display` 只进日志（与改造前的错误串同文），
 /// 设置副作用在 `ipc::core` 里只记步骤名进 `applyErrors`。
@@ -239,6 +239,175 @@ pub fn resolve_extra_panel_bounds_on_displays(
     resolve_extra_panel_bounds(saved, offset_x, work)
 }
 
+/// 面板左上角的**物理**像素（IR2-J-05），与逻辑 `x / y / w / h` 一起落在 `extraWin*Bounds` 里
+/// （`px` / `py`；TS 版不认识这两项，照旧只读逻辑四项）。
+///
+/// 为什么要存：逻辑坐标 = 物理 / **面板所在屏**的缩放，混合 DPI（低 DPI 主屏 + 高 DPI 副屏）下
+/// 副屏左段的逻辑坐标同时落在主屏的逻辑矩形里，重启时选屏（`display_matching` 与 tao 建窗）都取
+/// 枚举靠前的主屏，面板被搬到主屏、正压在炉石上。物理像素没有这种歧义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysAnchor {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl PhysAnchor {
+    /// 从设置值读：`px` / `py` 都在且是有限数才算；缺任一项 = 旧形状（按逻辑坐标走旧路径）。
+    #[must_use]
+    pub fn from_value(v: Option<&Value>) -> Option<Self> {
+        let n = |k: &str| -> Option<f64> { v?.get(k)?.as_f64().filter(|n| n.is_finite()) };
+        Some(PhysAnchor {
+            x: px_of(n("px")?),
+            y: px_of(n("py")?),
+        })
+    }
+}
+
+/// 物理像素取整（设置里的值已由净化层限在 ±1e9 内；`as` 在越界时饱和，不会回绕）。
+fn px_of(v: f64) -> i32 {
+    v.round() as i32
+}
+
+/// 面板几何的落盘形状：逻辑四项（TS `extraPanelBoundsPatch` 同形）+ 物理左上角（IR2-J-05）。
+#[must_use]
+pub fn panel_bounds_value(b: SavedBounds, anchor: Option<PhysAnchor>) -> Value {
+    let mut v = b.to_value();
+    if let Some(a) = anchor {
+        v["px"] = json!(a.x);
+        v["py"] = json!(a.y);
+    }
+    v
+}
+
+/// 面板按物理像素该落在哪（IR2-J-05）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelTarget {
+    /// 夹进所在屏工作区之后的物理左上角
+    pub anchor: PhysAnchor,
+    /// 同一位置按所在屏缩放换成的逻辑矩形（建窗器与 `set_size` 用）
+    pub logical: DipRect,
+    /// 所在屏在显示器列表里的下标
+    pub display: usize,
+}
+
+/// 物理左上角落在哪块屏：按「假设就在这块屏上」的物理外框（逻辑尺寸 × 该屏缩放）与该屏重叠面积
+/// 取大者；都不重叠（屏被拔掉 / 坐标漂出去）取空隙最近的；同分取枚举靠前的。
+fn physical_display_matching(
+    anchor: PhysAnchor,
+    w: f64,
+    h: f64,
+    displays: &[DisplaySig],
+) -> Option<usize> {
+    let rect_on = |d: &DisplaySig| DipRect {
+        x: f64::from(anchor.x),
+        y: f64::from(anchor.y),
+        width: w * d.scale(),
+        height: h * d.scale(),
+    };
+    let mut best: Option<(usize, f64)> = None;
+    for (i, d) in displays.iter().enumerate() {
+        let area = crate::policy::overlap_area(&rect_on(d), &d.physical_bounds());
+        if area > 0.0 && best.is_none_or(|(_, a)| area > a) {
+            best = Some((i, area));
+        }
+    }
+    if let Some((i, _)) = best {
+        return Some(i);
+    }
+    displays
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            (
+                i,
+                crate::policy::gap_distance_sq(&rect_on(d), &d.physical_bounds()),
+            )
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// 面板按物理左上角复位（IR2-J-05）：找所在屏 → 按该屏缩放换成逻辑坐标、夹进该屏工作区 →
+/// 换回物理。没有显示器时 `None`（调用方走旧路径）。
+#[must_use]
+pub fn physical_panel_target(
+    saved: SavedBounds,
+    anchor: PhysAnchor,
+    displays: &[DisplaySig],
+) -> Option<PanelTarget> {
+    let (rw, rh) = extra_panel_requested_size(saved);
+    let display = physical_display_matching(anchor, rw, rh, displays)?;
+    let d = &displays[display];
+    let scale = d.scale();
+    let logical = fit_bounds_to_work_area(
+        f64::from(anchor.x) / scale,
+        f64::from(anchor.y) / scale,
+        rw,
+        rh,
+        &d.monitor_area().work,
+        EXTRA_WIN_MIN_WIDTH,
+        EXTRA_WIN_MIN_HEIGHT,
+    );
+    Some(PanelTarget {
+        anchor: PhysAnchor {
+            x: px_of(logical.x * scale),
+            y: px_of(logical.y * scale),
+        },
+        logical,
+        display,
+    })
+}
+
+/// tao 建窗时会把逻辑位置放到哪块屏（`tao 0.35.3` `platform_impl/windows/window.rs` 的
+/// `create_window`）：按枚举顺序找第一块「逻辑坐标 × 该屏缩放（取整）落在该屏物理外框内（含边）」
+/// 的屏；都不满足时 tao 用主屏 + 系统默认位置（`None`）。忽略 tao 对带阴影窗口左缘的边框补偿。
+#[must_use]
+pub fn tao_creation_display(x: f64, y: f64, displays: &[DisplaySig]) -> Option<usize> {
+    displays.iter().position(|d| {
+        let s = d.scale();
+        let (px, py) = ((x * s).round(), (y * s).round());
+        let b = d.physical_bounds();
+        b.x <= px && px <= b.x + b.width && b.y <= py && py <= b.y + b.height
+    })
+}
+
+/// 独立面板的建窗位置（IR2-J-05）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelPlacement {
+    /// 交给建窗器的逻辑矩形
+    pub logical: DipRect,
+    /// 建窗后还要按物理像素摆一次的左上角：tao 按逻辑坐标挑中的屏不是面板保存时那块屏
+    /// （混合 DPI 下逻辑坐标同时落在两块屏里）时才有
+    pub physical_fix: Option<PhysAnchor>,
+}
+
+/// 面板建窗位置（IR2-J-05 + A2-03）：有物理左上角就按物理像素复位到保存时那块屏
+/// （[`physical_panel_target`]），并预判 tao 会不会挑错屏（[`tao_creation_display`]）；
+/// 旧数据（只有逻辑四项）与哨兵走 [`resolve_extra_panel_bounds_on_displays`]。
+#[must_use]
+pub fn resolve_extra_panel_placement(
+    saved: SavedBounds,
+    anchor: Option<PhysAnchor>,
+    offset_x: f64,
+    displays: &[DisplaySig],
+    primary: &DipRect,
+) -> PanelPlacement {
+    if !saved.is_sentinel() {
+        if let Some(t) = anchor.and_then(|a| physical_panel_target(saved, a, displays)) {
+            let tao_pick = tao_creation_display(t.logical.x, t.logical.y, displays);
+            return PanelPlacement {
+                logical: t.logical,
+                physical_fix: (tao_pick != Some(t.display)).then_some(t.anchor),
+            };
+        }
+    }
+    let areas: Vec<MonitorArea> = displays.iter().map(DisplaySig::monitor_area).collect();
+    PanelPlacement {
+        logical: resolve_extra_panel_bounds_on_displays(saved, offset_x, &areas, primary),
+        physical_fix: None,
+    }
+}
+
 /* ─────────────────────────── 窗口操作 ─────────────────────────── */
 
 /// 一台显示器的物理几何 → 逻辑（按该屏自己的缩放，见 [`MonitorArea`]）。
@@ -260,20 +429,6 @@ fn monitor_area(m: &tauri::window::Monitor) -> MonitorArea {
         ),
         work: dip(wa.position.x, wa.position.y, wa.size.width, wa.size.height),
     }
-}
-
-/// 当前全部显示器的逻辑几何（读不到给空表，调用方回落主屏）。
-///
-/// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
-fn display_areas(app: &AppHandle) -> Vec<MonitorArea> {
-    let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
-        return Vec::new();
-    };
-    win.available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(monitor_area)
-        .collect()
 }
 
 /// 主显示器工作区（DIP）。取不到时给一个保守的 1280×720 —— 宁可窗口小一点，
@@ -316,25 +471,9 @@ pub fn overlay_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWi
 /// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
 #[cfg(windows)]
 pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
-
     let window = main_window(app).ok_or(WindowError::MainMissing)?;
     let hwnd = window.hwnd()?;
-    let spec = taskbar_flash_spec(flashing);
-    let info = FLASHWINFO {
-        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-        hwnd: hwnd.0 as windows_sys::Win32::Foundation::HWND,
-        dwFlags: spec.flags,
-        uCount: spec.count,
-        dwTimeout: 0,
-    };
-    // SAFETY:
-    // - hwnd 来自仍存活的 Tauri 主窗；
-    // - info 在调用期间有效，cbSize 是当前结构大小；
-    // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
-    unsafe {
-        let _ = FlashWindowEx(&info);
-    }
+    flash_hwnd(hwnd.0 as windows_sys::Win32::Foundation::HWND, flashing);
     Ok(())
 }
 
@@ -342,6 +481,41 @@ pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), 
 pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
     let _ = (app, flashing);
     Ok(())
+}
+
+/// 让任意顶层窗口（按句柄）的任务栏按钮闪烁（IR2-D-03：主窗收进托盘时改闪炉石窗口）。
+/// 句柄可能已失效（炉石刚退出）：`FlashWindowEx` 对无效句柄只是失败，不影响本进程。
+#[cfg(windows)]
+pub fn flash_window_handle(hwnd: isize, flashing: bool) {
+    flash_hwnd(hwnd as windows_sys::Win32::Foundation::HWND, flashing);
+}
+
+#[cfg(not(windows))]
+pub fn flash_window_handle(hwnd: isize, flashing: bool) {
+    let _ = (hwnd, flashing);
+}
+
+/// `FlashWindowEx` 本体：开始时闪标题栏与任务栏直到窗口回到前台，停止时复原（[`taskbar_flash_spec`]）。
+#[cfg(windows)]
+fn flash_hwnd(hwnd: windows_sys::Win32::Foundation::HWND, flashing: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FlashWindowEx, FLASHWINFO};
+
+    let spec = taskbar_flash_spec(flashing);
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: spec.flags,
+        uCount: spec.count,
+        dwTimeout: 0,
+    };
+    // SAFETY:
+    // - hwnd 是按值传入的窗口句柄（本进程主窗，或跟窗线程记下的炉石窗口）；句柄失效时
+    //   FlashWindowEx 只返回失败，不解引用调用方内存；
+    // - info 在调用期间有效，cbSize 是当前结构大小；
+    // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
+    unsafe {
+        let _ = FlashWindowEx(&info);
+    }
 }
 
 /// 把主窗拉到前台（TS `showMainWindow`）。
@@ -370,36 +544,41 @@ pub fn attach_main_window(app: &AppHandle) {
         tracing::error!("[windows] 主窗不存在，tauri.conf.json 的 app.windows 被改坏了？");
         return;
     };
+    // WebView2 渲染进程挂了之后的恢复（IR2-D-01）：主窗 reload
+    attach_process_failed_watch(&win);
     let handle = app.clone();
-    win.on_window_event(move |event| match event {
-        tauri::WindowEvent::CloseRequested { api, .. } => {
-            let Some(ctx) = handle.try_state::<AppContext>() else {
-                return;
-            };
-            let hide = ctx.with(|c| {
-                crate::policy::main_window_close_should_hide(
-                    c.is_quitting,
-                    c.settings.flag("minimizeToTray"),
-                    c.tray_present,
-                )
-            });
-            if hide {
-                api.prevent_close();
-                if let Some(w) = main_window(&handle) {
-                    let _ = w.hide();
+    // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
+    win.on_window_event(move |event| {
+        crate::supervise::guard_main("主窗窗口事件", || match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                let hide = ctx.with(|c| {
+                    crate::policy::main_window_close_should_hide(
+                        c.is_quitting,
+                        c.settings.flag("minimizeToTray"),
+                        c.tray_present,
+                    )
+                });
+                if hide {
+                    api.prevent_close();
+                    if let Some(w) = main_window(&handle) {
+                        let _ = w.hide();
+                    }
+                    crate::clipboard::sync_clipboard_watch(&handle);
                 }
-                crate::clipboard::sync_clipboard_watch(&handle);
             }
-        }
-        // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
-        // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
-        tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
-        tauri::WindowEvent::Focused(true) => {
-            if let Err(e) = set_main_taskbar_flashing(&handle, false) {
-                tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+            // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
+            // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
+            tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
+            tauri::WindowEvent::Focused(true) => {
+                if let Err(e) = set_main_taskbar_flashing(&handle, false) {
+                    tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+                }
             }
-        }
-        _ => {}
+            _ => {}
+        });
     });
 }
 
@@ -520,6 +699,8 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
+    // 渲染进程挂了之后销毁重建（IR2-D-01）
+    attach_process_failed_watch(&win);
     Ok(())
 }
 
@@ -540,21 +721,25 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(WindowError::NoContext);
     };
-    let (saved, title) = ctx.with(|c| {
+    let (saved, anchor, title) = ctx.with(|c| {
+        let v = c.settings.get(panel.bounds_setting_key());
         (
-            SavedBounds::from_value(c.settings.get(panel.bounds_setting_key())),
+            SavedBounds::from_value(v),
+            PhysAnchor::from_value(v),
             c.i18n
                 .t(panel.title_key(), panel.title_fallback())
                 .to_string(),
         )
     });
-    // A2-03：按面板所在的显示器夹（显示器几何在锁外取：问的是主线程）
-    let b = resolve_extra_panel_bounds_on_displays(
+    // A2-03 / IR2-J-05：按面板保存时所在的显示器复位（显示器几何在锁外取：问的是主线程）
+    let placement = resolve_extra_panel_placement(
         saved,
+        anchor,
         panel.offset_x(),
-        &display_areas(app),
+        &display_signature(app),
         &primary_work_area(app),
     );
+    let b = placement.logical;
     let win = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
@@ -571,12 +756,52 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .position(b.x, b.y)
     .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
     .build()?;
+    if let Some(fix) = placement.physical_fix {
+        // tao 按逻辑坐标挑的不是保存时那块屏（IR2-J-05）：按物理像素摆回去，再按逻辑尺寸设一次
+        // （换屏后按新屏缩放）。窗口此刻还没显示，用户看不到这一跳
+        let _ = win.set_position(PhysicalPosition::new(fix.x, fix.y));
+        let _ = win.set_size(LogicalSize::new(b.width, b.height));
+    }
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    // 建窗时 visible(false)：显隐刷新从记账起步，不必再问窗口（IR2-H-12）
+    ctx.runtime().note_panel_visibility(panel, Some(false));
     ctx.recovery()
         .note_created(crate::policy::LostWindow::Panel(panel));
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
+    // 渲染进程挂了之后销毁重建（IR2-D-01）
+    attach_process_failed_watch(&win);
     Ok(())
+}
+
+/// 四个独立面板窗当前语言的标题（设置键 → 字典，缺失回落内置中文）。
+pub(crate) fn extra_panel_titles(ctx: &AppContext) -> Vec<(ExtraPanel, String)> {
+    ctx.with(|c| {
+        EXTRA_PANELS
+            .iter()
+            .map(|p| (*p, c.i18n.t(p.title_key(), p.title_fallback()).to_string()))
+            .collect()
+    })
+}
+
+/// 切换界面语言后，把存活的独立面板窗标题换成新语言（IR2-J-15）：标题只在建窗时取一次，
+/// 面板 `skip_taskbar(false)`，任务栏与 Alt+Tab 里一直是旧语言，直到关掉重开或重启。
+/// 返回改了几扇（设标题失败的只记日志）。
+pub fn retitle_extra_panels<R: tauri::Runtime>(app: &AppHandle<R>) -> usize {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return 0;
+    };
+    let mut done = 0;
+    for (panel, title) in extra_panel_titles(&ctx) {
+        let Some(win) = app.get_webview_window(panel.label()) else {
+            continue;
+        };
+        match win.set_title(&title) {
+            Ok(()) => done += 1,
+            Err(e) => tracing::warn!("[windows] 面板 {} 换标题失败：{e}", panel.label()),
+        }
+    }
+    done
 }
 
 /// 悬浮层 / 独立面板收到关闭请求（`CloseRequested`：Alt+F4、任务栏「关闭窗口」、外部 `WM_CLOSE`）
@@ -604,59 +829,256 @@ const fn close_request_plan(panel: Option<ExtraPanel>) -> CloseRequestPlan {
 fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Option<ExtraPanel>) {
     let handle = app.clone();
     let label = win.label().to_string();
-    win.on_window_event(move |event| match event {
-        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-            if let Some(p) = panel {
-                schedule_save_bounds(&handle, p);
-            } else {
+    // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
+    win.on_window_event(move |event| {
+        crate::supervise::guard_main("悬浮层 / 面板窗口事件", || match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                if let Some(p) = panel {
+                    schedule_save_bounds(&handle, p);
+                } else {
+                    note_overlay_geometry_event(&handle, event);
+                }
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
                 note_overlay_geometry_event(&handle, event);
             }
-        }
-        tauri::WindowEvent::ScaleFactorChanged { .. } if panel.is_none() => {
-            note_overlay_geometry_event(&handle, event);
-        }
-        tauri::WindowEvent::CloseRequested { api, .. } => match close_request_plan(panel) {
-            // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
-            // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
-            CloseRequestPlan::Prevent => api.prevent_close(),
-            CloseRequestPlan::UserClose(p) => {
-                // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
+            tauri::WindowEvent::CloseRequested { api, .. } => match close_request_plan(panel) {
+                // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
+                // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
+                CloseRequestPlan::Prevent => api.prevent_close(),
+                CloseRequestPlan::UserClose(p) => {
+                    // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
+                    if let Some(ctx) = handle.try_state::<AppContext>() {
+                        ctx.recovery()
+                            .note_user_close(crate::policy::LostWindow::Panel(p));
+                    }
+                    // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
+                    // 在途的防抖定时器随之作废这一轮
+                    BOUNDS_SAVE.cancel(p);
+                    save_panel_bounds_now(&handle, p);
+                }
+            },
+            tauri::WindowEvent::Destroyed => {
                 if let Some(ctx) = handle.try_state::<AppContext>() {
-                    ctx.recovery()
-                        .note_user_close(crate::policy::LostWindow::Panel(p));
+                    // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
+                    ctx.set_own_overlay_hwnd(&label, None);
+                    match panel {
+                        None => ctx.update_overlay_geom(|g| *g = None),
+                        // 可见性记账随窗口作废（IR2-H-12）：补建出来的新窗从「隐藏」重新起步
+                        Some(p) => ctx.runtime().note_panel_visibility(p, None),
+                    }
+                    // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
+                    if crate::app::note_extra_deck_window(&ctx, &label, false) {
+                        crate::app::broadcast(&handle);
+                    }
                 }
-                // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
-                // 在途的防抖定时器随之作废这一轮
-                BOUNDS_SAVE.cancel(p);
-                save_panel_bounds_now(&handle, p);
+                // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
+                // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。
+                // 悬浮层另有 overlay::update_overlay_visibility 的「该显示却没有窗口」兜底，
+                // 走的是同一道闸门。
+                match panel {
+                    None => {
+                        let show = crate::overlay::overlay_should_show(&handle);
+                        crate::overlay::request_overlay_rebuild(&handle, show);
+                    }
+                    Some(p) => request_panel_rebuild(&handle, p),
+                }
             }
-        },
-        tauri::WindowEvent::Destroyed => {
-            if let Some(ctx) = handle.try_state::<AppContext>() {
-                // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
-                ctx.set_own_overlay_hwnd(&label, None);
-                if panel.is_none() {
-                    ctx.update_overlay_geom(|g| *g = None);
-                }
-                // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
-                if crate::app::note_extra_deck_window(&ctx, &label, false) {
-                    crate::app::broadcast(&handle);
-                }
+            _ => {}
+        });
+    });
+}
+
+/// 给一扇 webview 挂 WebView2 的 `ProcessFailed`（IR2-D-01）。
+///
+/// 渲染进程崩溃 / 被杀 / OOM、或整个 WebView2 浏览器进程退出时，Tauri 窗口本身**不销毁**——
+/// 不会有 `Destroyed`，AR-10 的补建闸门永远不触发，窗口白屏或冻结在最后一帧直到重启，日志里也
+/// 没有记录。这里接住事件，交给 [`on_render_process_failed`]。`with_webview` 的闭包在主线程上跑
+/// （COM 调用都要在 UI 线程）；挂不上只记日志（老 WebView2 运行时 / 窗口正在销毁）。
+#[cfg(windows)]
+fn attach_process_failed_watch(win: &WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2ProcessFailedEventArgs,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+
+    let handle = win.app_handle().clone();
+    let label = win.label().to_string();
+    let attached = win.with_webview(move |webview| {
+        // SAFETY: controller 来自 Tauri 在主线程上交给本闭包的存活 webview；CoreWebView2 只取回
+        // 一个带引用计数的接口指针，失败时返回 Err（不解引用空指针）。
+        let core = match unsafe { webview.controller().CoreWebView2() } {
+            Ok(core) => core,
+            Err(e) => {
+                tracing::warn!(
+                    "[process] {label} 取不到 CoreWebView2，渲染进程失败将无法恢复：{e}"
+                );
+                return;
             }
-            // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
-            // 我方主动销毁 / 用户关闭 / 退出中 / 此刻不该显示时不补建并写明理由。
-            // 悬浮层另有 overlay::update_overlay_visibility 的「该显示却没有窗口」兜底，
-            // 走的是同一道闸门。
-            match panel {
-                None => {
-                    let show = crate::overlay::overlay_should_show(&handle);
-                    crate::overlay::request_overlay_rebuild(&handle, show);
+        };
+        let who = label.clone();
+        let handler = ProcessFailedEventHandler::create(Box::new(
+            move |_sender: Option<ICoreWebView2>,
+                  args: Option<ICoreWebView2ProcessFailedEventArgs>|
+                  -> windows_core::Result<()> {
+                let failure = args.as_ref().map(read_process_failure).unwrap_or_default();
+                crate::supervise::guard_main("WebView2 ProcessFailed", || {
+                    on_render_process_failed(&handle, &who, failure);
+                });
+                Ok(())
+            },
+        ));
+        let mut token = 0_i64;
+        // SAFETY: core 是上面取到的存活接口；handler 是刚建好的 COM 事件处理器（add_ProcessFailed
+        // 自己 AddRef 一份，事件随 webview 一起释放）；token 是本栈帧上的出参。
+        if let Err(e) = unsafe { core.add_ProcessFailed(&handler, &mut token) } {
+            tracing::warn!("[process] {label} 挂 ProcessFailed 失败：{e}");
+        }
+    });
+    if let Err(e) = attached {
+        tracing::warn!("[process] 挂 ProcessFailed 失败：{e}");
+    }
+}
+
+/// 非 Windows（WebKitGTK）没有 WebView2 的 `ProcessFailed`：不挂。
+#[cfg(not(windows))]
+fn attach_process_failed_watch(win: &WebviewWindow) {
+    let _ = win;
+}
+
+/// 读 `ProcessFailed` 的取证信息：种类（基础接口），原因与退出码（`Args2`，老运行时没有就缺省）。
+#[cfg(windows)]
+fn read_process_failure(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
+) -> crate::policy::RenderProcessFailure {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_REASON,
+    };
+    use windows_core::Interface as _;
+
+    let mut raw_kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+    // SAFETY: args 是 WebView2 交给回调、回调期间存活的接口；raw_kind 是本栈帧上的出参。
+    let kind = match unsafe { args.ProcessFailedKind(&mut raw_kind) } {
+        Ok(()) => raw_kind.0,
+        Err(_) => -1,
+    };
+    let (reason, exit_code) = match args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+        Ok(args2) => {
+            let mut raw_reason = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+            let mut raw_code = 0_i32;
+            // SAFETY: args2 由 QueryInterface 成功得到、回调期间存活；出参在本栈帧上。
+            let reason = unsafe { args2.Reason(&mut raw_reason) }
+                .ok()
+                .map(|()| raw_reason.0);
+            // SAFETY: 同上。
+            let exit_code = unsafe { args2.ExitCode(&mut raw_code) }
+                .ok()
+                .map(|()| raw_code);
+            (reason, exit_code)
+        }
+        Err(_) => (None, None),
+    };
+    crate::policy::RenderProcessFailure {
+        kind,
+        reason,
+        exit_code,
+    }
+}
+
+/// WebView2 渲染进程失败一次（IR2-D-01）：先落取证日志，再按窗口类别恢复
+/// （[`crate::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
+/// 补建闸门重建，崩溃风暴时停手并告警一次。
+///
+/// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
+pub fn on_render_process_failed<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    failure: crate::policy::RenderProcessFailure,
+) -> crate::policy::RenderFailurePlan {
+    use crate::policy::RenderFailurePlan as P;
+    tracing::error!(
+        "[process] render-process-gone window={label} kind={} reason={} exit={}",
+        failure.kind_name(),
+        failure.reason_name(),
+        failure
+            .exit_code
+            .map_or_else(|| "n/a".to_string(), |c| c.to_string()),
+    );
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return P::Skip(crate::policy::SKIP_UNKNOWN_WINDOW);
+    };
+    let quitting = ctx.with(|c| c.is_quitting);
+    let now = crate::logging::now_ms();
+    let plan = {
+        let mut recovery = ctx.recovery();
+        crate::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
+    };
+    match plan {
+        P::ReloadMain(ms) => {
+            tracing::warn!("[process] 主窗渲染进程失败，{ms} ms 后重新载入");
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let Some(ctx) = handle.try_state::<AppContext>() else {
+                    return;
+                };
+                ctx.recovery().fire_main_reload();
+                if ctx.with(|c| c.is_quitting) {
+                    return;
                 }
-                Some(p) => request_panel_rebuild(&handle, p),
+                if let Some(w) = main_window(&handle) {
+                    if let Err(e) = w.reload() {
+                        // 浏览器进程整个没了时 reload 也救不回来：告诉用户重启
+                        tracing::error!("[process] 主窗重新载入失败：{e}");
+                        announce_main_render_failure();
+                    }
+                }
+            });
+        }
+        P::Rebuild(which) => {
+            tracing::warn!("[process] {} 渲染进程失败：销毁后补建", which.label());
+            let handle = app.clone();
+            // 不在 WebView2 的回调里销毁它自己：挪到下一拍。不记「我方销毁」，随后的 Destroyed
+            // 走 AR-10 补建闸门（400 ms 防抖、60 s 内至多 5 次）
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = handle.get_webview_window(which.label()) {
+                    let _ = w.destroy();
+                }
+            });
+        }
+        P::Storm { announce } => {
+            if announce {
+                tracing::error!("[process] 主窗渲染进程 60 s 内反复失败，不再重新载入");
+                announce_main_render_failure();
             }
         }
-        _ => {}
-    });
+        P::AlreadyPending => {}
+        P::Skip(reason) => tracing::info!("[process] {label} 不处理：{reason}"),
+    }
+    plan
+}
+
+/// 主窗救不回来时告诉用户（Electron 版 `announceMainLoadFailure` 的对位）：Windows 上另起线程弹
+/// 原生错误框（不占主线程），文案固定双语（此刻页面可能已死，不走渲染层 i18n）。
+fn announce_main_render_failure() {
+    let text = format!(
+        "HearthMate 的界面进程反复崩溃，已停止自动恢复。请退出后重新打开 HearthMate。\n\
+         HearthMate's UI process keeps crashing; automatic recovery has stopped. Please quit and reopen HearthMate.\n\n\
+         日志 / Logs: {}",
+        crate::paths::early_logs_dir().display()
+    );
+    #[cfg(windows)]
+    {
+        let spawned = std::thread::Builder::new()
+            .name("render-failure-dialog".to_string())
+            .spawn(move || crate::show_native_error(crate::STARTUP_FAILURE_TITLE, &text));
+        if let Err(e) = spawned {
+            tracing::warn!("[process] 弹错误框失败：{e}");
+        }
+    }
+    #[cfg(not(windows))]
+    tracing::error!("{text}");
 }
 
 /// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
@@ -905,13 +1327,13 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
     let Some(win) = app.get_webview_window(panel.label()) else {
         return;
     };
-    let Some(b) = current_bounds(&win) else {
+    let Some((b, anchor)) = current_bounds(&win) else {
         return;
     };
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    if record_panel_bounds(&ctx, panel, b) {
+    if record_panel_bounds(&ctx, panel, b, Some(anchor)) {
         crate::app::schedule_settings_flush(app);
     }
 }
@@ -921,26 +1343,37 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
 /// 按「此刻到达」领号、经 [`AppContext::write_settings_ordered`] 的合并写（IR-D-17-r1）：剔除与记账
 /// 在同一次持锁内完成。以前直接 `set_deferred`、不领号不记账——更早到达、命令体却排在后面的同键
 /// 写不会被剔除，会把刚关掉的面板的几何盖回去。
-fn record_panel_bounds(ctx: &AppContext, panel: ExtraPanel, b: SavedBounds) -> bool {
+fn record_panel_bounds(
+    ctx: &AppContext,
+    panel: ExtraPanel,
+    b: SavedBounds,
+    anchor: Option<PhysAnchor>,
+) -> bool {
     let mut patch = serde_json::Map::new();
-    patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+    patch.insert(
+        panel.bounds_setting_key().to_string(),
+        panel_bounds_value(b, anchor),
+    );
     let seq = ctx.settings_order().fresh();
     // 合并写只改内存、不写盘，不会失败
     ctx.write_settings_ordered(&mut patch, seq, true)
         .unwrap_or(false)
 }
 
-/// 窗口当前几何（逻辑像素）。
-fn current_bounds<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<SavedBounds> {
+/// 窗口当前几何：逻辑四项（按窗口自己所在屏的缩放）+ 物理左上角（IR2-J-05）。
+fn current_bounds<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<(SavedBounds, PhysAnchor)> {
     let scale = win.scale_factor().ok()?;
     let pos = win.outer_position().ok()?;
     let size = win.inner_size().ok()?;
-    Some(SavedBounds {
-        x: f64::from(pos.x) / scale,
-        y: f64::from(pos.y) / scale,
-        w: f64::from(size.width) / scale,
-        h: f64::from(size.height) / scale,
-    })
+    Some((
+        SavedBounds {
+            x: f64::from(pos.x) / scale,
+            y: f64::from(pos.y) / scale,
+            w: f64::from(size.width) / scale,
+            h: f64::from(size.height) / scale,
+        },
+        PhysAnchor { x: pos.x, y: pos.y },
+    ))
 }
 
 /// 按 `extraWindows` 开关建 / 拆四个面板（TS `syncExtraWindows`）。
@@ -979,8 +1412,11 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
         let Some(win) = app.get_webview_window(panel.label()) else {
             continue;
         };
-        if let Some(b) = current_bounds(&win) {
-            patch.insert(panel.bounds_setting_key().to_string(), b.to_value());
+        if let Some((b, anchor)) = current_bounds(&win) {
+            patch.insert(
+                panel.bounds_setting_key().to_string(),
+                panel_bounds_value(b, Some(anchor)),
+            );
         }
         open.push(win);
     }
@@ -1003,8 +1439,10 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 当前显示器布局的指纹（读不到给空表）。
-fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
+/// 当前显示器布局（物理几何 + 缩放，枚举顺序 = tao 建窗时挑屏的顺序；读不到给空表）。
+///
+/// 问的是主线程（`available_monitors` 是跨线程 getter）：**不得在 [`AppContext::with`] 闭包里调**。
+fn display_signature(app: &AppHandle) -> Vec<DisplaySig> {
     let Some(win) = main_window(app).or_else(|| overlay_window(app)) else {
         return Vec::new();
     };
@@ -1013,7 +1451,7 @@ fn display_signature(app: &AppHandle) -> Vec<crate::policy::DisplaySig> {
         .iter()
         .map(|m| {
             let wa = m.work_area();
-            crate::policy::DisplaySig {
+            DisplaySig {
                 x: m.position().x,
                 y: m.position().y,
                 width: m.size().width,
@@ -1038,12 +1476,10 @@ pub fn refit_on_display_change(app: &AppHandle) {
         return;
     }
     let sig = display_signature(app);
-    let changed = ctx
-        .runtime()
-        .display_watch
-        .lock()
-        .map(|mut w| w.observe(sig))
-        .unwrap_or(false);
+    // 毒化照用（IR2-J-09）：基线只是上一次的显示器指纹，旧实现毒化后恒判「没变」、整会话不再重排
+    let changed = crate::supervise::lock_recover(&ctx.runtime().display_watch)
+        .0
+        .observe(sig);
     if changed {
         tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
         crate::overlay::apply_overlay_geometry(app);
@@ -1052,72 +1488,124 @@ pub fn refit_on_display_change(app: &AppHandle) {
 }
 
 /// 显示器增删 / 分辨率变化后：把每个面板按当前坐标重新夹进工作区（M-05）。
+///
+/// A2-03 / IR2-J-05：每个面板按它**当前所在**的显示器夹（物理左上角定屏，不按逻辑矩形猜），
+/// 副屏上的不再被拽回主屏。读不到显示器时不动（旧实现按 1280×720 的兜底主屏夹，会把面板乱挪）。
 pub fn refit_extra_windows_to_displays(app: &AppHandle) {
-    // A2-03：每个面板按它**当前所在**的显示器夹，副屏上的不再被拽回主屏
-    let monitors = display_areas(app);
-    let primary = primary_work_area(app);
+    let displays = display_signature(app);
+    if displays.is_empty() {
+        return;
+    }
     for panel in EXTRA_PANELS {
         let Some(win) = app.get_webview_window(panel.label()) else {
             continue;
         };
-        let Some(b) = current_bounds(&win) else {
+        let Some((b, anchor)) = current_bounds(&win) else {
             continue;
         };
-        let next = resolve_extra_panel_bounds_on_displays(
-            SavedBounds {
-                x: b.x,
-                y: b.y,
-                w: b.w,
-                h: b.h,
-            },
-            panel.offset_x(),
-            &monitors,
-            &primary,
-        );
-        if (next.x - b.x).abs() < f64::EPSILON
-            && (next.y - b.y).abs() < f64::EPSILON
-            && (next.width - b.w).abs() < f64::EPSILON
-            && (next.height - b.h).abs() < f64::EPSILON
+        let Some(t) = physical_panel_target(b, anchor, &displays) else {
+            continue;
+        };
+        if t.anchor == anchor
+            && (t.logical.width - b.w).abs() < f64::EPSILON
+            && (t.logical.height - b.h).abs() < f64::EPSILON
         {
             continue;
         }
-        let _ = win.set_position(LogicalPosition::new(next.x, next.y));
-        let _ = win.set_size(LogicalSize::new(next.width, next.height));
+        let _ = win.set_position(PhysicalPosition::new(t.anchor.x, t.anchor.y));
+        let _ = win.set_size(LogicalSize::new(t.logical.width, t.logical.height));
+    }
+}
+
+/// 显隐刷新用到的窗口操作（IR2-H-12：生产是 `WebviewWindow`，单测用计数替身）。
+pub(crate) trait VisibilityTarget {
+    fn label(&self) -> &str;
+    /// 问窗口此刻是否可见（跨线程往返主线程的 getter）。
+    fn query_visible(&self) -> bool;
+    /// 显示；返回是否成功。
+    fn show_window(&self) -> bool;
+    /// 隐藏；返回是否成功。
+    fn hide_window(&self) -> bool;
+}
+
+impl<R: tauri::Runtime> VisibilityTarget for WebviewWindow<R> {
+    fn label(&self) -> &str {
+        WebviewWindow::label(self)
+    }
+
+    fn query_visible(&self) -> bool {
+        self.is_visible().unwrap_or(false)
+    }
+
+    fn show_window(&self) -> bool {
+        self.show().is_ok()
+    }
+
+    fn hide_window(&self) -> bool {
+        self.hide().is_ok()
     }
 }
 
 /// 按策略显隐一个窗口（避免无变化时反复调用）。
+///
+/// 可见性先读记账（全屏悬浮层在几何缓存里，独立面板在 `RuntimeFlags`），缺失才问窗口（IR2-H-12：
+/// 旧实现每次都 `is_visible()`，每次广播对悬浮层 + 每扇面板各一次跨线程往返；AR-09 只把穿透轮询
+/// 改成了读缓存）。
 pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
+    let ctx = win.try_state::<AppContext>();
+    apply_visibility_with(win, ctx.as_deref(), should_show);
+}
+
+/// [`apply_window_visibility`] 的主体（可注入窗口与上下文）。
+pub(crate) fn apply_visibility_with(
+    win: &impl VisibilityTarget,
+    ctx: Option<&AppContext>,
+    should_show: bool,
+) {
     use crate::policy::WindowVisibilityAction as A;
-    let visible = win.is_visible().unwrap_or(false);
+    let label = win.label().to_string();
+    let visible = ctx
+        .and_then(|c| cached_visibility(c, &label))
+        .unwrap_or_else(|| win.query_visible());
     match crate::policy::window_visibility_action(should_show, visible) {
         // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 IR2-J-03），
         // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（= Electron showInactive）
         A::Show => {
-            if win.show().is_ok() {
-                note_overlay_visible(win, true);
+            if win.show_window() {
+                note_visibility(ctx, &label, true);
             }
         }
         A::Hide => {
-            if win.hide().is_ok() {
-                note_overlay_visible(win, false);
+            if win.hide_window() {
+                note_visibility(ctx, &label, false);
             }
         }
-        A::None => note_overlay_visible(win, visible),
+        A::None => note_visibility(ctx, &label, visible),
     }
 }
 
-/// 悬浮层显隐 → 几何缓存（AR-09）。别的窗口不记。
-fn note_overlay_visible(win: &WebviewWindow, visible: bool) {
-    if win.label() != OVERLAY_LABEL {
-        return;
+/// 记账里的可见性：全屏悬浮层读几何缓存（AR-09），独立面板读 `RuntimeFlags`；别的窗口 / 没记过 `None`。
+fn cached_visibility(ctx: &AppContext, label: &str) -> Option<bool> {
+    if label == OVERLAY_LABEL {
+        return ctx.overlay_geom().map(|g| g.visible);
     }
-    if let Some(ctx) = win.try_state::<AppContext>() {
+    let panel = EXTRA_PANELS.into_iter().find(|p| p.label() == label)?;
+    ctx.runtime().panel_visibility(panel)
+}
+
+/// 显隐之后记账（悬浮层 → 几何缓存，面板 → `RuntimeFlags`；别的窗口不记）。
+fn note_visibility(ctx: Option<&AppContext>, label: &str, visible: bool) {
+    let Some(ctx) = ctx else {
+        return;
+    };
+    if label == OVERLAY_LABEL {
         ctx.update_overlay_geom(|g| {
             if let Some(geom) = g.as_mut() {
                 geom.visible = visible;
             }
         });
+    } else if let Some(panel) = EXTRA_PANELS.into_iter().find(|p| p.label() == label) {
+        ctx.runtime().note_panel_visibility(panel, Some(visible));
     }
 }
 
@@ -1215,7 +1703,12 @@ mod tests {
             w: 300.0,
             h: 400.0,
         };
-        assert!(super::record_panel_bounds(&ctx, ExtraPanel::Deck, now));
+        assert!(super::record_panel_bounds(
+            &ctx,
+            ExtraPanel::Deck,
+            now,
+            None
+        ));
         // 更早到达的那次写这才跑到：同键已被更晚的写覆盖 → 剔除，整个补丁作废
         let seq = ctx.settings_order().claim(&fp);
         let mut stale = serde_json::Map::new();
@@ -1288,6 +1781,204 @@ mod tests {
             close.contains("CloseRequestPlan::Prevent => api.prevent_close()"),
             "悬浮层的关闭请求没有拦下：Alt+F4 会销毁悬浮层（IR2-J-02）"
         );
+    }
+
+    /// IR2-D-01：`ProcessFailed` 的接线——悬浮层 / 主窗 / 面板建窗（或接线）时都挂上，Windows 回调
+    /// 交给 `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 不处理（伪造事件驱动，
+    /// MockRuntime 下 reload / destroy 是空实现）。状态机本身见 `policy::tests`。
+    #[test]
+    fn render_process_failure_is_wired_and_routed_by_window() {
+        use crate::policy::{process_failed_kind as k, LostWindow, RenderFailurePlan as P};
+        let src = include_str!("windows.rs");
+        for head in [
+            "pub fn attach_main_window(",
+            "pub fn create_overlay_window(",
+            "pub fn create_extra_panel_window(",
+        ] {
+            assert!(
+                fn_body(src, head).contains("attach_process_failed_watch(&win);"),
+                "{head} 没有挂 ProcessFailed（IR2-D-01）"
+            );
+        }
+        let win_impl = fn_body(src, "#[cfg(windows)]\nfn attach_process_failed_watch(");
+        assert!(win_impl.contains("core.add_ProcessFailed(&handler, &mut token)"));
+        assert!(win_impl.contains("on_render_process_failed(&handle, &who, failure)"));
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay", "panel-opp"]);
+        let crash = crate::policy::RenderProcessFailure {
+            kind: k::RENDER_PROCESS_EXITED,
+            reason: Some(3),
+            exit_code: Some(1),
+        };
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "overlay", crash),
+            P::Rebuild(LostWindow::Overlay)
+        );
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "panel-opp", crash),
+            P::Rebuild(LostWindow::Panel(ExtraPanel::Opp))
+        );
+        assert!(matches!(
+            super::on_render_process_failed(app.handle(), "main", crash),
+            P::ReloadMain(_)
+        ));
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "main", crash),
+            P::AlreadyPending
+        );
+        use tauri::Manager as _;
+        app.state::<crate::context::AppContext>()
+            .with(|c| c.is_quitting = true);
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "overlay", crash),
+            P::Skip(crate::policy::SKIP_QUITTING)
+        );
+    }
+
+    /// IR2-J-15：切换界面语言后，存活的独立面板窗逐个换成新语言的标题；没开的面板不动。
+    /// MockRuntime 的 `set_title` / `title` 是空实现，标题内容在 `extra_panel_titles` 上断言，
+    /// 「对每扇存活面板都设了」由返回的扇数断言；`ApplyLanguage` 的接线在源码上钉住。
+    #[test]
+    fn language_switch_retitles_live_panel_windows() {
+        use tauri::Manager as _;
+        let (app, dir) =
+            crate::test_support::mock_app_with_ctx(&["main", "panel-deck", "panel-bg"]);
+        let locales = dir.path().join("locales-j15");
+        std::fs::create_dir_all(&locales).expect("建字典目录");
+        std::fs::write(
+            locales.join("en-US.json"),
+            r#"{"win.extraDeckTitle":"HearthMate — Deck","win.extraBgTitle":"HearthMate — Battlegrounds"}"#,
+        )
+        .expect("写字典");
+        let ctx = app.state::<crate::context::AppContext>();
+        let before = super::extra_panel_titles(&ctx);
+        ctx.with(|c| c.i18n = crate::context::I18n::read(&locales, "en-US"));
+        let after = super::extra_panel_titles(&ctx);
+        let title = |v: &[(ExtraPanel, String)], p: ExtraPanel| {
+            v.iter()
+                .find(|(q, _)| *q == p)
+                .map(|(_, t)| t.clone())
+                .expect("四个面板都有标题")
+        };
+        assert_ne!(title(&before, ExtraPanel::Deck), "HearthMate — Deck");
+        assert_eq!(title(&after, ExtraPanel::Deck), "HearthMate — Deck");
+        assert_eq!(title(&after, ExtraPanel::Bg), "HearthMate — Battlegrounds");
+        assert_eq!(
+            super::retitle_extra_panels(app.handle()),
+            2,
+            "两扇存活的面板都换标题，没开的不算"
+        );
+        let core = include_str!("ipc/core.rs");
+        let apply = core
+            .split("SideEffect::ApplyLanguage(lang) => {")
+            .nth(1)
+            .and_then(|s| s.split("SideEffect::ClickThroughLocked").next())
+            .expect("ApplyLanguage 分支");
+        let swap = apply.find("c.i18n = loaded").expect("换字典");
+        let retitle = apply
+            .find("crate::windows::retitle_extra_panels(app)")
+            .expect("切语言没有给独立面板换标题（IR2-J-15）");
+        assert!(swap < retitle, "先换字典再换标题");
+    }
+
+    /// 显隐刷新的计数替身：记下跨线程 getter（`is_visible`）与 show / hide 的次数。
+    struct CountingWindow {
+        label: &'static str,
+        visible: std::cell::Cell<bool>,
+        getter_calls: std::cell::Cell<usize>,
+        shows: std::cell::Cell<usize>,
+        hides: std::cell::Cell<usize>,
+    }
+
+    impl CountingWindow {
+        fn new(label: &'static str, visible: bool) -> Self {
+            CountingWindow {
+                label,
+                visible: std::cell::Cell::new(visible),
+                getter_calls: std::cell::Cell::new(0),
+                shows: std::cell::Cell::new(0),
+                hides: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl super::VisibilityTarget for CountingWindow {
+        fn label(&self) -> &str {
+            self.label
+        }
+
+        fn query_visible(&self) -> bool {
+            self.getter_calls.set(self.getter_calls.get() + 1);
+            self.visible.get()
+        }
+
+        fn show_window(&self) -> bool {
+            self.shows.set(self.shows.get() + 1);
+            self.visible.set(true);
+            true
+        }
+
+        fn hide_window(&self) -> bool {
+            self.hides.set(self.hides.get() + 1);
+            self.visible.set(false);
+            true
+        }
+    }
+
+    /// IR2-H-12：广播之后的显隐刷新（悬浮层 + 四扇独立面板）在可见性记账命中时一次 `is_visible`
+    /// 都不问（旧实现每扇窗每次广播一次跨线程往返 = 5 次）；显 / 隐照常下发、记账随之更新。
+    #[test]
+    fn visibility_refresh_reads_the_cache_instead_of_asking_windows() {
+        use super::apply_visibility_with;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        // 建窗时的记账：悬浮层几何缓存（visible = false）、面板「隐藏」
+        ctx.update_overlay_geom(|g| {
+            *g = Some(crate::policy::OverlayGeom::from_logical(&wa(), 1.0, false));
+        });
+        for p in crate::policy::EXTRA_PANELS {
+            ctx.runtime().note_panel_visibility(p, Some(false));
+        }
+        let windows: Vec<CountingWindow> = std::iter::once("overlay")
+            .chain(crate::policy::EXTRA_PANELS.iter().map(|p| p.label()))
+            .map(|l| CountingWindow::new(l, false))
+            .collect();
+        for round in [true, true, false, false, true] {
+            for w in &windows {
+                apply_visibility_with(w, Some(&ctx), round);
+            }
+        }
+        for w in &windows {
+            assert_eq!(w.getter_calls.get(), 0, "{} 问了窗口可见性", w.label);
+            assert_eq!(w.shows.get(), 2, "{}：两次由隐到显", w.label);
+            assert_eq!(w.hides.get(), 1, "{}：一次由显到隐", w.label);
+        }
+        assert_eq!(ctx.overlay_geom().map(|g| g.visible), Some(true));
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Deck), Some(true));
+    }
+
+    /// IR2-H-12：记账缺失（窗口刚销毁重建、未知窗口）时才问窗口，问过就记下，下一次不再问。
+    #[test]
+    fn visibility_refresh_asks_the_window_only_when_the_cache_is_missing() {
+        use super::apply_visibility_with;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let w = CountingWindow::new("panel-opp", true);
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Opp), None);
+        apply_visibility_with(&w, Some(&ctx), true);
+        assert_eq!(w.getter_calls.get(), 1, "记账缺失：问一次");
+        assert_eq!(w.shows.get(), 0, "本来就可见：不重复 show");
+        assert_eq!(ctx.runtime().panel_visibility(ExtraPanel::Opp), Some(true));
+        apply_visibility_with(&w, Some(&ctx), true);
+        assert_eq!(w.getter_calls.get(), 1, "记下之后不再问");
+        // 销毁即作废（Destroyed 分支）→ 重新问
+        ctx.runtime().note_panel_visibility(ExtraPanel::Opp, None);
+        apply_visibility_with(&w, Some(&ctx), false);
+        assert_eq!(w.getter_calls.get(), 2);
+        assert_eq!(w.hides.get(), 1);
+        // 没有上下文（启动极早期）：照旧问窗口
+        let lone = CountingWindow::new("overlay", false);
+        apply_visibility_with(&lone, None, true);
+        assert_eq!((lone.getter_calls.get(), lone.shows.get()), (1, 1));
     }
 
     /// IR-D-22：连发 100 个 Moved / Resized 事件只起一个定时器、只落盘一次；落完之后再动又能起新的；
@@ -1579,30 +2270,171 @@ mod tests {
         assert_eq!((b.x, b.y), (640.0, 220.0));
     }
 
-    /// A2-03 接线守卫：建窗与 refit 都走显示器匹配，不再直接按主屏工作区夹。
+    /// A2-03 / IR2-J-05 接线守卫：建窗与 refit 都按面板所在显示器复位（建窗走
+    /// `resolve_extra_panel_placement` 并按需物理修正，refit 按物理左上角定屏），不再直接按主屏工作区夹。
     /// 两个函数绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住。
     #[test]
     fn panel_creation_and_refit_use_display_matching() {
         let src = include_str!("windows.rs");
-        for head in [
-            "pub fn create_extra_panel_window(",
-            "pub fn refit_extra_windows_to_displays(",
-        ] {
-            let body = src
-                .split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体");
-            assert!(
-                body.contains("resolve_extra_panel_bounds_on_displays(")
-                    && body.contains("display_areas(app)"),
-                "{head} 没有按面板所在显示器夹取"
-            );
+        let create = fn_body(src, "pub fn create_extra_panel_window(");
+        assert!(
+            create.contains("resolve_extra_panel_placement(")
+                && create.contains("display_signature(app)")
+        );
+        assert!(
+            create.contains("if let Some(fix) = placement.physical_fix {")
+                && create.contains("win.set_position(PhysicalPosition::new(fix.x, fix.y))"),
+            "建窗后没有按物理像素修正（IR2-J-05）"
+        );
+        let refit = fn_body(src, "pub fn refit_extra_windows_to_displays(");
+        assert!(
+            refit.contains("physical_panel_target(") && refit.contains("display_signature(app)")
+        );
+        for body in [create, refit] {
             assert!(
                 !body.contains("resolve_extra_panel_bounds("),
-                "{head} 仍直接按单一（主屏）工作区夹取"
+                "仍直接按单一（主屏）工作区夹取"
             );
         }
+        // 落盘带物理左上角
+        let save = fn_body(src, "fn save_panel_bounds_now(");
+        assert!(save.contains("record_panel_bounds(&ctx, panel, b, Some(anchor))"));
+        let destroy = fn_body(src, "pub fn destroy_extra_windows<");
+        assert!(destroy.contains("panel_bounds_value(b, Some(anchor))"));
+    }
+
+    /// IR2-J-05 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
+    /// 3840×2160@150%（物理 1920–5760，逻辑矩形 1280–3840 与主屏逻辑矩形重叠）。
+    fn mixed_dpi() -> Vec<crate::policy::DisplaySig> {
+        let sig = |x: i32, w: u32, h: u32, work_h: u32, scale: f64| crate::policy::DisplaySig {
+            x,
+            y: 0,
+            width: w,
+            height: h,
+            work_x: x,
+            work_y: 0,
+            work_width: w,
+            work_height: work_h,
+            scale_bits: scale.to_bits(),
+        };
+        vec![
+            sig(0, 1920, 1080, 1040, 1.0),
+            sig(1920, 3840, 2160, 2100, 1.5),
+        ]
+    }
+
+    /// 按生产的两步（建窗器按逻辑坐标 + tao 挑屏，必要时再按物理像素修正）算出面板最终的物理左上角。
+    fn effective_physical(
+        placement: &super::PanelPlacement,
+        displays: &[crate::policy::DisplaySig],
+    ) -> (i32, i32) {
+        if let Some(fix) = placement.physical_fix {
+            return (fix.x, fix.y);
+        }
+        let pick = super::tao_creation_display(placement.logical.x, placement.logical.y, displays)
+            .expect("夹具：落在某块屏里");
+        let s = displays[pick].scale();
+        (
+            (placement.logical.x * s).round() as i32,
+            (placement.logical.y * s).round() as i32,
+        )
+    }
+
+    /// IR2-J-05：混合 DPI 下副屏左段的面板，保存 → 重启复位后物理坐标不变（旧实现只存逻辑坐标：
+    /// 1333 同时落在主屏逻辑矩形里，选屏与 tao 建窗都取主屏，面板跳到主屏物理 (1333, 66)）。
+    #[test]
+    fn mixed_dpi_panel_restores_to_its_saved_physical_position() {
+        use super::{panel_bounds_value, resolve_extra_panel_placement, PhysAnchor};
+        let displays = mixed_dpi();
+        // 面板在副屏物理 (2000, 99)、逻辑尺寸 300×600：落盘（逻辑 = 物理 / 1.5）
+        let saved = SavedBounds {
+            x: 2000.0 / 1.5,
+            y: 99.0 / 1.5,
+            w: 300.0,
+            h: 600.0,
+        };
+        let anchor = PhysAnchor { x: 2000, y: 99 };
+        let value = panel_bounds_value(saved, Some(anchor));
+        // 设置净化层保留物理坐标（与生产同一条路径）
+        let stored =
+            crate::settings::sanitize_settings_patch(&json!({ "extraWinDeckBounds": value }));
+        let stored = stored.get("extraWinDeckBounds");
+        let (saved2, anchor2) = (
+            SavedBounds::from_value(stored),
+            PhysAnchor::from_value(stored),
+        );
+        assert_eq!(anchor2, Some(anchor), "物理左上角随设置落盘");
+        let primary = displays[0].monitor_area().work;
+        let placement = resolve_extra_panel_placement(
+            saved2,
+            anchor2,
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(
+            effective_physical(&placement, &displays),
+            (2000, 99),
+            "重启后应回到副屏物理 (2000, 99)"
+        );
+        assert!(
+            placement.physical_fix.is_some(),
+            "tao 会把逻辑 (1333, 66) 挑到主屏：必须按物理像素修正"
+        );
+        // 旧数据（只有逻辑四项）照旧路径：tao 放到主屏（这正是旧行为，按主屏缩放解读）
+        let legacy = resolve_extra_panel_placement(
+            saved2,
+            None,
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(legacy.physical_fix, None);
+        assert_eq!(effective_physical(&legacy, &displays), (1333, 66));
+    }
+
+    /// IR2-J-05：副屏右段（逻辑坐标只落在副屏里）不需要修正；反向布局（高 DPI 主屏）同样不需要。
+    #[test]
+    fn panel_outside_the_ambiguous_band_needs_no_physical_fix() {
+        use super::{resolve_extra_panel_placement, PhysAnchor};
+        let displays = mixed_dpi();
+        let primary = displays[0].monitor_area().work;
+        let saved = SavedBounds {
+            x: 4000.0 / 1.5,
+            y: 300.0 / 1.5,
+            w: 300.0,
+            h: 600.0,
+        };
+        let p = resolve_extra_panel_placement(
+            saved,
+            Some(PhysAnchor { x: 4000, y: 300 }),
+            ExtraPanel::Deck.offset_x(),
+            &displays,
+            &primary,
+        );
+        assert_eq!(p.physical_fix, None);
+        assert_eq!(effective_physical(&p, &displays), (4000, 300));
+    }
+
+    /// IR2-J-05：保存时那块屏被拔掉 → 按物理坐标取最近的屏并夹进它的工作区。
+    #[test]
+    fn panel_on_an_unplugged_display_is_clamped_into_the_nearest_one() {
+        use super::{physical_panel_target, PhysAnchor};
+        let primary_only = vec![mixed_dpi()[0]];
+        let t = physical_panel_target(
+            SavedBounds {
+                x: 2000.0 / 1.5,
+                y: 66.0,
+                w: 300.0,
+                h: 600.0,
+            },
+            PhysAnchor { x: 2000, y: 99 },
+            &primary_only,
+        )
+        .expect("有显示器");
+        assert_eq!(t.display, 0);
+        assert_eq!(t.anchor, PhysAnchor { x: 1620, y: 99 }, "夹回主屏右缘");
+        assert_eq!((t.logical.width, t.logical.height), (300.0, 600.0));
     }
 
     #[test]

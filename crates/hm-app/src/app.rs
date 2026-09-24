@@ -186,6 +186,8 @@ fn apply_fresh_install_lang(settings: &mut SettingsStore, os_locale: &str) {
 
 /// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
 pub fn boot(app: &AppHandle, smoke: bool) {
+    // 分段耗时进 `[boot]` 日志（IR2-H-09：setup 在事件循环之前同步跑，WebView2 要等它返回才开始导航）
+    let started = std::time::Instant::now();
     let paths = resolve_paths(app);
     // 1. 日志（`run()` 已在建 Builder 之前装好，EN-07；这里拿回同一个句柄）
     let logger = crate::logging::init_logging_once(Some(paths.logs.clone()));
@@ -224,10 +226,12 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     // 4. 数据层存储（bootStores 顺序；坏档走 .corrupt-* 并记进 hs.storeIssues）
     let user_data_for_integrations = paths.user_data.clone();
     let snapshot = crate::stores::SettingsSnapshot::of(&settings);
+    let stores_started = std::time::Instant::now();
     let stores = crate::stores::Stores::open(
         crate::stores::StorePaths::new(&paths.user_data, &bundled_data_dir(app)),
         &snapshot,
     );
+    let stores_ms = stores_started.elapsed().as_millis();
     if let Some(notice) = restore_notice {
         stores.set_restore_notice(notice);
     }
@@ -255,7 +259,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
 
     // 5.5 卡库与对局引擎（卡库本体在 `Stores`，这里只取一份快照）
     tracing::debug!("[boot] 对局引擎");
+    let engine_started = std::time::Instant::now();
     install_engine(app);
+    let engine_ms = engine_started.elapsed().as_millis();
     // 落库链的单一持久化线程（AR-08）：`--replay` 也要走它，故在重放之前起
     spawn_drain_persister(app);
     maybe_replay(app);
@@ -273,11 +279,15 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         tracing::warn!("[boot] 热键注册：{e}");
     }
     tracing::debug!("[boot] 自启");
-    if let Err(e) = apply_auto_launch(app) {
+    // 启动期只修 Run 值，不改任务管理器里的「已禁用」（IR2-J-06）
+    if let Err(e) = apply_auto_launch(app, AutoLaunchSource::Boot) {
         tracing::warn!("[boot] 自启：{e}");
     }
     apply_start_visibility(app);
-    tracing::info!("[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启）");
+    tracing::info!(
+        "[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启），用时 {} ms（存储 {stores_ms} ms、卡库与引擎 {engine_ms} ms）",
+        started.elapsed().as_millis()
+    );
 }
 
 /// 第二阶段（`RunEvent::Ready`，即事件循环已经跑起来之后）：悬浮层、独立面板、常驻服务。
@@ -302,20 +312,13 @@ pub fn boot_runtime(app: &AppHandle) {
         return;
     }
 
-    // 6. 悬浮层与独立面板
+    let started = std::time::Instant::now();
+    // 6. 悬浮层（主线程上建，建完即可下发穿透态）
     tracing::debug!("[boot] 悬浮层");
     crate::overlay::update_overlay_visibility(app);
-    tracing::debug!("[boot] 独立面板");
-    if let Err(e) = crate::windows::sync_extra_windows(app) {
-        tracing::warn!("[boot] 独立面板：{e}");
-    }
 
-    // 7. 常驻服务
+    // 7. 常驻服务：这里只起线程 / 排任务（都是非阻塞的 spawn）
     tracing::debug!("[boot] 常驻服务");
-    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
-    let log_config = crate::log_config::run_hs_log_config(smoke);
-    let now = crate::logging::now_ms();
-    ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
     // 日志轮询 / 内存读取 / 引擎定时器
     crate::watcher::spawn_log_watcher(app);
     crate::engine::spawn_engine_timers(app);
@@ -325,16 +328,18 @@ pub fn boot_runtime(app: &AppHandle) {
     crate::clipboard::sync_clipboard_watch(app);
     spawn_hs_process_check(app);
     crate::update::schedule_update_check(app);
-    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）
-    let replayed = ctx.stores().replay_pending_matches();
-    if replayed > 0 {
-        tracing::info!("[boot] 重投上次未落库的战绩 {replayed} 条");
-    }
+    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）：交持久化线程，与落库链
+    // 同一条 FIFO，投完由它广播（IR2-H-09：旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
+    schedule_pending_replay(app);
     crate::stores::spawn_store_tasks(app);
-    if let Err(e) = crate::integrations::host::sync(app) {
-        tracing::warn!("[boot] 集成同步：{e}");
-    }
-    tracing::info!("[boot] 就绪");
+    // 文件 IO 与建窗挪出 Ready 回调（IR2-H-09）：log.config 读改写、独立面板建窗（每扇一个 webview）、
+    // 集成同步（读凭据管理器）都在阻塞池里做，事件循环先把主窗与悬浮层亮出来
+    let background = app.clone();
+    tauri::async_runtime::spawn_blocking(move || boot_runtime_background(&background, smoke));
+    tracing::info!(
+        "[boot] 就绪（Ready 回调用时 {} ms）",
+        started.elapsed().as_millis()
+    );
     broadcast(app);
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
@@ -343,6 +348,59 @@ pub fn boot_runtime(app: &AppHandle) {
     if !start_hidden_now(&ctx) {
         crate::windows::show_main_window(app);
     }
+}
+
+/// 第二阶段里挪出事件循环主线程的那一半（IR2-H-09）：独立面板建窗（从阻塞线程建窗由 Tauri 转交
+/// 主线程，主线程此刻空着）、`log.config` 自检（读改写炉石配置）、三个集成的同步。做完广播一次。
+fn boot_runtime_background(app: &AppHandle, smoke: bool) {
+    let started = std::time::Instant::now();
+    tracing::debug!("[boot] 独立面板");
+    if let Err(e) = crate::windows::sync_extra_windows(app) {
+        tracing::warn!("[boot] 独立面板：{e}");
+    }
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    let log_config = crate::log_config::run_hs_log_config(smoke);
+    let now = crate::logging::now_ms();
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
+    }
+    if let Err(e) = crate::integrations::host::sync(app) {
+        tracing::warn!("[boot] 集成同步：{e}");
+    }
+    tracing::info!(
+        "[boot] 后台启动项完成，用时 {} ms",
+        started.elapsed().as_millis()
+    );
+    broadcast(app);
+}
+
+/// 上次退出时 spill 的战绩重投（IR2-H-09）：排进持久化线程（与落库链同一条 FIFO，投完由它广播）；
+/// 线程不在时退到阻塞池。重投本身逐条 `append_unique` → WAL `sync_all`，不能在事件循环主线程上做。
+fn schedule_pending_replay(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let stores = ctx.stores();
+    let job: crate::drain::PersistJob = Box::new(move || {
+        let replayed = stores.replay_pending_matches();
+        if replayed > 0 {
+            tracing::info!("[boot] 重投上次未落库的战绩 {replayed} 条");
+        }
+        replayed > 0
+    });
+    let job = match app.try_state::<crate::drain::DrainPersister>() {
+        Some(persister) => match persister.run_job(job) {
+            Ok(()) => return,
+            Err(job) => job,
+        },
+        None => job,
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if job() {
+            broadcast(&handle);
+        }
+    });
 }
 
 /// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
@@ -897,12 +955,22 @@ fn apply_start_visibility(app: &AppHandle) {
     }
 }
 
+/// 这次自启对账从哪来（IR2-J-06）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoLaunchSource {
+    /// 每次启动的例行对账：只修 Run 值（缺失 / 不带引号 / 路径过期），**不动**用户在任务管理器
+    /// 「启动应用」里设的「已禁用」（Electron 版的 `autoLaunchNeedsWrite` 同样不看 StartupApproved）
+    Boot,
+    /// 用户在设置页主动改了「开机自启」：打开时连同 StartupApproved 一起置回启用
+    UserToggle,
+}
+
 /// 开机自启（M8）：只在值真的变化时写登录项。
 ///
 /// # Errors
 ///
 /// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
+pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
@@ -919,11 +987,12 @@ pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {
                 .map(|p| p.to_string_lossy().into_owned())
         });
         let desired = crate::settings::auto_launch_login_settings(want, exe.as_deref());
-        apply_windows_auto_launch(&desired)
+        apply_windows_auto_launch(&desired, source)
     };
     #[cfg(not(windows))]
     let result = {
-        let _ = portable;
+        // 插件口径没有 StartupApproved：两种来源一样处理
+        let _ = (portable, source);
         apply_plugin_auto_launch(app, want)
     };
     let message = result.as_ref().err().cloned();
@@ -995,28 +1064,42 @@ fn windows_path_is_absolute(path: &str) -> bool {
 pub enum WindowsAutostartPlan {
     /// 注册表已是期望状态
     Keep,
-    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用
+    /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用（只在用户主动打开自启时）
     Write,
+    /// 只写（或改写）Run 值，StartupApproved 原样保留（启动期对账，IR2-J-06）
+    RepairRun,
     /// 删 Run 值（连同 StartupApproved 残留）
     Delete,
 }
 
 /// Windows 自启计划（E1-07）：Run 值必须**逐字**等于带引号的命令
 /// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
-/// 旧路径都会被改写；任务管理器里被禁用时与插件 `is_enabled()` 同口径视为未启用、重新启用。
-/// 要开却没有可用命令（exe 路径不合规）时不写半截值。
+/// 旧路径都会被改写。要开却没有可用命令（exe 路径不合规）时不写半截值。
+///
+/// 任务管理器里的「已禁用」（IR2-J-06）：启动期对账（[`AutoLaunchSource::Boot`]）只修 Run 值、
+/// 不碰 StartupApproved——用户在任务管理器里禁用之后，下一次手动打开应用不会把它静默改回「已启用」
+/// （旧实现按插件 `is_enabled()` 口径视为未启用、每次启动都重新启用，相对 Electron 版回归）；
+/// 只有用户在设置页主动打开自启（[`AutoLaunchSource::UserToggle`]）才一并置回启用。
 #[must_use]
 pub fn windows_autostart_plan(
     current_value: Option<&str>,
     task_manager_disabled: bool,
     want: bool,
     command: Option<&str>,
+    source: AutoLaunchSource,
 ) -> WindowsAutostartPlan {
     match (want, command) {
-        (true, Some(cmd)) if current_value == Some(cmd) && !task_manager_disabled => {
-            WindowsAutostartPlan::Keep
+        (true, Some(cmd)) => {
+            let run_ok = current_value == Some(cmd);
+            match source {
+                AutoLaunchSource::Boot if run_ok => WindowsAutostartPlan::Keep,
+                AutoLaunchSource::Boot => WindowsAutostartPlan::RepairRun,
+                AutoLaunchSource::UserToggle if run_ok && !task_manager_disabled => {
+                    WindowsAutostartPlan::Keep
+                }
+                AutoLaunchSource::UserToggle => WindowsAutostartPlan::Write,
+            }
         }
-        (true, Some(_)) => WindowsAutostartPlan::Write,
         (true, None) => WindowsAutostartPlan::Keep,
         (false, _) if current_value.is_some() => WindowsAutostartPlan::Delete,
         (false, _) => WindowsAutostartPlan::Keep,
@@ -1032,7 +1115,10 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 
 /// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
-fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Result<(), String> {
+fn apply_windows_auto_launch(
+    desired: &crate::settings::LoginItemSettings,
+    source: AutoLaunchSource,
+) -> Result<(), String> {
     use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, RegValue};
 
@@ -1057,19 +1143,25 @@ fn apply_windows_auto_launch(desired: &crate::settings::LoginItemSettings) -> Re
         None if desired.open_at_login => return Err("自启路径缺失".to_string()),
         None => None,
     };
-    match windows_autostart_plan(
+    let plan = windows_autostart_plan(
         current_value.as_deref(),
         task_manager_disabled,
         desired.open_at_login,
         command.as_deref(),
-    ) {
+        source,
+    );
+    match plan {
         WindowsAutostartPlan::Keep => Ok(()),
-        WindowsAutostartPlan::Write => {
+        WindowsAutostartPlan::Write | WindowsAutostartPlan::RepairRun => {
             let command = command.ok_or("自启命令缺失")?;
             let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
             key.set_value(value_name, &command)
                 .map_err(|e| e.to_string())?;
-            // 任务管理器里禁用过：置回启用（键可能不存在，不存在就不建）
+            if plan == WindowsAutostartPlan::RepairRun {
+                // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改（IR2-J-06）
+                return Ok(());
+            }
+            // 用户主动打开：任务管理器里禁用过就置回启用（键可能不存在，不存在就不建）
             if let Ok(approved) = hkcu.open_subkey_with_flags(APPROVED_KEY, KEY_SET_VALUE) {
                 let _ = approved.set_raw_value(
                     value_name,
@@ -2067,26 +2159,56 @@ pub fn schedule_settings_flush(app: &AppHandle) {
 }
 
 /// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
+///
+/// 闪哪扇窗（IR2-D-03，[`crate::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
+/// 「关窗 = 收进托盘」时主窗没有任务栏按钮、闪了也看不见，改闪炉石窗口（玩家切回炉石即停）。
 pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
     // 引擎发布的事实（S5：不在 `Ctx` 锁内去等引擎）
     let my_turn = ctx.engine().facts().my_turn;
-    let should = ctx.with(|c| {
+    let (should, hs_hwnd) = ctx.with(|c| {
         let should = crate::policy::should_flash_turn(
             c.settings.flag("notifyTurnFlash"),
             my_turn,
             c.last_my_turn,
         );
         c.last_my_turn = my_turn;
-        should
+        (should, hs_window_handle(c))
     });
-    if should {
-        if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
-            tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
+    if !should {
+        return;
+    }
+    // 窗口 getter 在 `Ctx` 锁外问（要往返主线程）；最小化的主窗仍算「在任务栏上」
+    let main_on_taskbar = crate::windows::main_window(app)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    match crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd) {
+        crate::policy::TurnFlashTarget::Main => {
+            if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
+                tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
+            }
+        }
+        crate::policy::TurnFlashTarget::Hearthstone(hwnd) => {
+            crate::windows::flash_window_handle(hwnd, true);
+        }
+        crate::policy::TurnFlashTarget::Nothing => {
+            tracing::debug!("[windows] 我方回合：主窗在托盘里且读不到炉石窗口，不闪");
         }
     }
+}
+
+/// 跟窗线程记下的炉石窗口句柄（炉石在跑、窗口在时才给，免得闪到一个已被系统回收的句柄）。
+fn hs_window_handle(c: &Ctx) -> Option<isize> {
+    if !c.hs_process_running {
+        return None;
+    }
+    c.hs_window
+        .as_ref()
+        .filter(|w| w.present)
+        .and_then(|w| w.hwnd.as_deref())
+        .and_then(crate::policy::parse_hwnd)
 }
 
 /// 炉石进程探测循环（TS `checkHsProcess`）。
@@ -2150,6 +2272,33 @@ async fn hs_process_check_tick(handle: &AppHandle) {
         changed |= note_hs_launch(c, pid, created_ms);
         (changed, exited)
     });
+    // 文件 IO（log.config 读改写、Logs 目录探测、安装目录候选与 product.db）与跨线程窗口 getter
+    // 整体进阻塞池（IR2-J-08）：断开的映射网络盘上 `exists` 可同步阻塞数十秒，不能占住与穿透轮询 /
+    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启（AR-05）
+    let io_handle = handle.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        hs_process_io_tick(&io_handle, exited, smoke)
+    })
+    .await
+    {
+        Ok(changed) => should_broadcast |= changed,
+        Err(tauri::Error::JoinError(e)) if e.is_panic() => {
+            std::panic::resume_unwind(e.into_panic())
+        }
+        Err(e) => tracing::warn!("[hs-process] 探测 IO 未完成：{e}"),
+    }
+    if should_broadcast {
+        crate::clipboard::sync_clipboard_watch(handle);
+        broadcast(handle);
+    }
+}
+
+/// 进程探测一拍里的文件 IO 与显示器轮询（阻塞池里，IR2-J-08）；返回是否该广播。
+fn hs_process_io_tick(handle: &AppHandle, exited: bool, smoke: bool) -> bool {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return false;
+    };
+    let mut should_broadcast = false;
     // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）。
     // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
     if exited {
@@ -2167,10 +2316,7 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     should_broadcast |= refresh_hs_install_dir(handle);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
     crate::windows::refit_on_display_change(handle);
-    if should_broadcast {
-        crate::clipboard::sync_clipboard_watch(handle);
-        broadcast(handle);
-    }
+    should_broadcast
 }
 
 /// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
@@ -2274,10 +2420,13 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
     let (custom, pid) = ctx.with(|c| (c.settings.text("hsPath").to_string(), c.hs_pid));
     let now = crate::logging::now_ms();
-    // 缓存住在上下文里（AR-15，原函数内 static）
-    let Ok(mut cache) = ctx.runtime().hs_dir_cache.lock() else {
-        return false;
-    };
+    // 缓存住在上下文里（AR-15，原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
+    // 恢复并整份重置缓存再算（IR2-J-09：旧实现 `lock() else return false`，此后整会话不再重算）
+    let (mut cache, poisoned) = crate::supervise::lock_recover(&ctx.runtime().hs_dir_cache);
+    if poisoned {
+        tracing::warn!("[hs-path] 安装目录缓存锁曾被 panic 毒化：已恢复并重置缓存");
+        *cache = crate::hs_path::HsDirCache::default();
+    }
     if cache.fresh_for_pid(&custom, now, pid) {
         return false;
     }
@@ -2289,7 +2438,11 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
         Ok(dir) => (dir, None),
         Err(r) => (None, Some(r)),
     };
-    let candidates = crate::hs_path::hs_install_candidates(custom_dir.as_deref());
+    // 静态候选只探本地固定盘（IR2-J-08：空读卡器 / 断开的网络盘上 `exists` 会弹框或阻塞数十秒）
+    let candidates = crate::hs_path::hs_install_candidates_on_drives(
+        custom_dir.as_deref(),
+        crate::hs_path::probe_safe_drives(),
+    );
     let dir = crate::hs_path::pick_hs_install_dir(
         &candidates,
         &exists,
@@ -2374,6 +2527,39 @@ pub fn handle_exit_request(
     plan
 }
 
+/// 单实例插件的回调（第二个实例把参数转交过来并已自行退出，IR2-J-13）。
+///
+/// 常态把主窗拉到前台；本进程正在退出时（托盘「退出」后等 OBS 收尾 / 同步清理中）拉主窗没有意义——
+/// 收尾完就没有任何实例在跑了，所以改为记下「收尾完重启一次」（`lib.rs` 的 `RunEvent::Exit` 分支
+/// 在清理之后执行）。单实例互斥量在 `RunEvent::Exit` 里先由插件释放，重启出来的进程能拿到它。
+pub fn on_second_instance(app: &AppHandle) {
+    let plan = match app.try_state::<AppContext>() {
+        Some(ctx) => note_second_instance(&ctx),
+        None => crate::policy::SecondInstancePlan::ShowMain,
+    };
+    if plan == crate::policy::SecondInstancePlan::ShowMain {
+        crate::windows::show_main_window(app);
+    }
+}
+
+/// [`on_second_instance`] 的可测主体：按「是否正在退出」定去向；退出中记下「收尾完重启」。
+pub(crate) fn note_second_instance(ctx: &AppContext) -> crate::policy::SecondInstancePlan {
+    let quitting = ctx.with(|c| c.is_quitting);
+    let plan = crate::policy::second_instance_plan(quitting, ctx.smoke());
+    if plan == crate::policy::SecondInstancePlan::RestartAfterExit {
+        ctx.runtime().note_restart_after_exit();
+        tracing::info!("[shutdown] 退出途中又被启动：收尾完重启一次");
+    }
+    plan
+}
+
+/// `RunEvent::Exit` 清理之后要不要重启一次（IR2-J-13，见 [`on_second_instance`]）。
+#[must_use]
+pub fn restart_after_exit_requested<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<AppContext>()
+        .is_some_and(|ctx| ctx.runtime().restart_after_exit())
+}
+
 /// 生产的 [`ExitEffects`]：Tauri 的退出 API + 真的清理 / OBS 收尾。
 struct TauriExit<'a> {
     app: &'a AppHandle,
@@ -2426,8 +2612,9 @@ pub fn shutdown(app: &AppHandle) {
     crate::integrations::host::stop_all(app);
     // 面板几何先收齐再一次原子写（M-16）
     crate::windows::destroy_extra_windows(app);
-    use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
-    let _ = app.global_shortcut().unregister_all();
+    // 热键注销投到主线程（IR2-J-01）：`SettleObsThenExit` 在 tokio 线程上走到这里，旧实现在此
+    // 持插件锁等主线程，期间按一下热键进程就挂在退出途中
+    crate::hotkeys::unregister_overlay_hotkeys(app);
     crate::tray::destroy_tray(app);
     tracing::info!("[shutdown] 清理完成");
     // 日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件
@@ -2440,9 +2627,8 @@ fn close_logger(app: &AppHandle) {
         return;
     };
     if let Some(h) = ctx.logger() {
-        if let Ok(mut lg) = h.lock() {
-            lg.close();
-        }
+        // 毒化也要关（IR2-J-09）：否则折叠计数不结算、最后几行不落盘
+        crate::supervise::lock_recover(h).0.close();
     }
 }
 
@@ -2545,7 +2731,11 @@ mod tests {
     /// 任务管理器里被禁用时与插件同口径重新启用；关掉时有值才删。
     #[test]
     fn windows_autostart_plan_rewrites_unquoted_or_stale_run_values() {
-        use super::{windows_autostart_plan as plan, WindowsAutostartPlan as P};
+        use super::{AutoLaunchSource, WindowsAutostartPlan as P};
+        // 设置页主动打开（UserToggle）的口径；启动期对账见下一条
+        let plan = |cur, disabled, want, cmd| {
+            super::windows_autostart_plan(cur, disabled, want, cmd, AutoLaunchSource::UserToggle)
+        };
         let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
         assert_eq!(plan(Some(cmd), false, true, Some(cmd)), P::Keep);
         // 插件写的旧值：没引号、尾随空格
@@ -2572,12 +2762,59 @@ mod tests {
         assert_eq!(
             plan(Some(cmd), true, true, Some(cmd)),
             P::Write,
-            "任务管理器禁用"
+            "设置页主动打开 + 任务管理器禁用：一并置回启用"
         );
         assert_eq!(plan(Some(cmd), false, false, Some(cmd)), P::Delete);
         assert_eq!(plan(None, false, false, None), P::Keep);
         // 要开却拿不到可用路径：不写半截值
         assert_eq!(plan(None, false, true, None), P::Keep);
+    }
+
+    /// IR2-J-06：启动期对账不把任务管理器里的「已禁用」改回「已启用」，只修 Run 值。
+    /// 旧实现 `windows_autostart_plan(Some(cmd), true, true, Some(cmd)) == Write`：用户在任务管理器
+    /// 里禁用之后手动打开一次应用，此后每次开机它又自动启动（相对 Electron 版回归）。
+    #[test]
+    fn boot_reconcile_respects_task_manager_disabled() {
+        use super::{
+            windows_autostart_plan as plan, AutoLaunchSource as S, WindowsAutostartPlan as P,
+        };
+        let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
+        let stale = r"C:\Program Files\HearthMate\hearthmate.exe ";
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd), S::Boot),
+            P::Keep,
+            "启动 + 任务管理器禁用：什么都不改"
+        );
+        assert_eq!(
+            plan(Some(stale), true, true, Some(cmd), S::Boot),
+            P::RepairRun,
+            "启动 + Run 值过期 + 任务管理器禁用：只修 Run 值，禁用保留"
+        );
+        assert_eq!(plan(None, false, true, Some(cmd), S::Boot), P::RepairRun);
+        assert_eq!(plan(Some(cmd), false, true, Some(cmd), S::Boot), P::Keep);
+        assert_eq!(
+            plan(Some(cmd), true, true, Some(cmd), S::UserToggle),
+            P::Write,
+            "设置页主动打开 + 任务管理器禁用：一并置回启用"
+        );
+        // 关掉自启：两种来源都删 Run 值
+        assert_eq!(plan(Some(cmd), true, false, Some(cmd), S::Boot), P::Delete);
+        assert_eq!(
+            plan(Some(cmd), true, false, Some(cmd), S::UserToggle),
+            P::Delete
+        );
+        // 设置页那条副作用走 UserToggle，启动走 Boot（接线）
+        let core = include_str!("ipc/core.rs");
+        assert!(core.contains(
+            "SideEffect::ApplyAutoLaunch => {\n            crate::app::apply_auto_launch(app, crate::app::AutoLaunchSource::UserToggle)"
+        ));
+        let src = include_str!("app.rs");
+        let boot = src
+            .split("pub fn boot(app: &AppHandle, smoke: bool) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("boot 的函数体");
+        assert!(boot.contains("apply_auto_launch(app, AutoLaunchSource::Boot)"));
     }
 
     /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
@@ -2599,7 +2836,7 @@ mod tests {
     fn windows_autostart_never_goes_through_the_plugin() {
         let src = include_str!("app.rs");
         let body = src
-            .split("pub fn apply_auto_launch(app: &AppHandle) -> Result<(), String> {")
+            .split("pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {")
             .nth(1)
             .and_then(|s| s.split("\n}\n").next())
             .expect("apply_auto_launch 的函数体");
@@ -2947,6 +3184,164 @@ mod tests {
             "改回自动探测：拒绝原因消失"
         );
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
+    }
+
+    /// IR2-H-09 接线守卫：`RunEvent::Ready` 回调（事件循环主线程）里不再同步做待写队列重投（逐条
+    /// fsync）、`log.config` 读改写、独立面板建窗与集成同步——重投交持久化线程，其余进阻塞池；
+    /// `setup()` 里的分段耗时进日志。
+    #[test]
+    fn ready_callback_keeps_file_io_and_panel_creation_off_the_main_thread() {
+        let src = include_str!("app.rs");
+        let body = |head: &str| {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("找不到 {head}"))
+        };
+        let ready = body("pub fn boot_runtime(app: &AppHandle) {");
+        for forbidden in [
+            "replay_pending_matches(",
+            "run_hs_log_config(",
+            "sync_extra_windows(",
+            "integrations::host::sync(",
+        ] {
+            assert!(
+                !ready.contains(forbidden),
+                "Ready 回调里直接做了 {forbidden}"
+            );
+        }
+        assert!(ready.contains("schedule_pending_replay(app);"));
+        assert!(
+            ready.contains("spawn_blocking(move || boot_runtime_background(&background, smoke))")
+        );
+        let replay = body("fn schedule_pending_replay(app: &AppHandle) {");
+        assert!(
+            replay.contains("persister.run_job(job)"),
+            "重投要交持久化线程"
+        );
+        let background = body("fn boot_runtime_background(app: &AppHandle, smoke: bool) {");
+        for step in [
+            "crate::windows::sync_extra_windows(app)",
+            "crate::log_config::run_hs_log_config(smoke)",
+            "crate::integrations::host::sync(app)",
+        ] {
+            assert!(background.contains(step), "后台启动项缺 {step}");
+        }
+        let boot = body("pub fn boot(app: &AppHandle, smoke: bool) {");
+        assert!(
+            boot.contains("started.elapsed().as_millis()"),
+            "setup 分段耗时要进日志"
+        );
+    }
+
+    /// IR2-D-03：主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
+    /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
+    #[test]
+    fn turn_flash_falls_back_to_the_hearthstone_window_when_main_is_in_the_tray() {
+        use crate::policy::{parse_hwnd, turn_flash_target, TurnFlashTarget as T};
+        assert_eq!(turn_flash_target(true, Some(0xA0B2C)), T::Main);
+        assert_eq!(
+            turn_flash_target(false, Some(0xA0B2C)),
+            T::Hearthstone(0xA0B2C),
+            "主窗在托盘里：改闪炉石窗口"
+        );
+        assert_eq!(turn_flash_target(false, None), T::Nothing);
+        assert_eq!(parse_hwnd("0x000A0B2C"), Some(0xA0B2C));
+        assert_eq!(parse_hwnd(" 0X1f "), Some(0x1F));
+        assert_eq!(parse_hwnd("0x0"), None, "空句柄");
+        assert_eq!(parse_hwnd("A0B2C"), None);
+        assert_eq!(parse_hwnd("0xZZ"), None);
+        let dir = tempfile::tempdir().expect("临时目录");
+        let with_window = |c: &mut Ctx, running: bool, present: bool| {
+            c.hs_process_running = running;
+            c.hs_window = Some(hm_memory::protocol::HsWindow {
+                present,
+                hwnd: Some("0x000A0B2C".to_string()),
+                ..hm_memory::protocol::HsWindow::absent(0)
+            });
+        };
+        let mut c = ctx(dir.path());
+        with_window(&mut c, true, true);
+        assert_eq!(super::hs_window_handle(&c), Some(0xA0B2C));
+        with_window(&mut c, false, true);
+        assert_eq!(super::hs_window_handle(&c), None, "炉石没在跑");
+        with_window(&mut c, true, false);
+        assert_eq!(super::hs_window_handle(&c), None, "窗口不在");
+        let src = include_str!("app.rs");
+        let body = src
+            .split("pub fn maybe_flash_turn(app: &AppHandle) {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("maybe_flash_turn 的函数体");
+        assert!(body.contains("crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd)"));
+        assert!(body.contains("crate::windows::flash_window_handle(hwnd, true)"));
+    }
+
+    /// IR2-J-13：退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；
+    /// 冒烟从不重启。接线（单实例回调 → `on_second_instance`，Exit 分支末尾按标记重启）在源码上钉住。
+    #[test]
+    fn second_instance_during_quit_restarts_after_exit() {
+        use crate::policy::SecondInstancePlan as P;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        assert_eq!(super::note_second_instance(&ctx), P::ShowMain);
+        assert!(!ctx.runtime().restart_after_exit(), "常态不记重启");
+        ctx.with(|c| c.is_quitting = true);
+        assert_eq!(super::note_second_instance(&ctx), P::RestartAfterExit);
+        assert!(
+            ctx.runtime().restart_after_exit(),
+            "退出中收到第二实例：收尾完重启"
+        );
+        assert_eq!(
+            crate::policy::second_instance_plan(true, true),
+            P::ShowMain,
+            "冒烟从不重启"
+        );
+        let lib = include_str!("lib.rs");
+        assert!(
+            lib.contains("supervise::guard_main(\"单实例回调\", || app::on_second_instance(app))")
+        );
+        let exit = lib
+            .split("tauri::RunEvent::Exit => {")
+            .nth(1)
+            .and_then(|s| s.split("\n        }\n").next())
+            .expect("Exit 分支");
+        let cleanup = exit.find("app::shutdown(app)").expect("先清理");
+        let restart = exit.find("tauri::process::restart(").expect("按标记重启");
+        assert!(cleanup < restart, "清理之后才重启");
+        assert!(exit.contains("app::restart_after_exit_requested(app)"));
+    }
+
+    /// IR2-J-09：进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算
+    /// 照常进行。旧实现 `lock() else return false`：此后整会话恒报「没变」，换了目录状态页也不跟。
+    #[test]
+    fn refresh_hs_install_dir_recovers_from_a_poisoned_cache_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = std::sync::Arc::new(crate::context::test_context(dir.path()));
+        let poison = std::sync::Arc::clone(&ctx);
+        let joined = std::thread::spawn(move || {
+            let _g = poison.runtime().hs_dir_cache.lock().expect("持锁");
+            panic!("探测途中 panic");
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(ctx.runtime().hs_dir_cache.is_poisoned(), "夹具：锁已毒化");
+        let mut patch = serde_json::Map::new();
+        patch.insert("hsPath".to_string(), serde_json::json!(r"C:\no-such-dir"));
+        ctx.write_settings(&patch).expect("写盘");
+        assert!(
+            super::refresh_hs_install_dir_in(&ctx),
+            "锁毒化后仍要重算：手填不存在的目录，拒绝原因出现"
+        );
+        assert_eq!(
+            ctx.with(|c| c.onboard.hs_path_reject),
+            Some(crate::hs_path::HsPathReject::Missing)
+        );
+        assert!(!ctx.runtime().hs_dir_cache.is_poisoned(), "毒化标记已清");
+        assert!(
+            !super::refresh_hs_install_dir_in(&ctx),
+            "恢复之后缓存照常生效：不重算、不报变化"
+        );
     }
 
     #[test]

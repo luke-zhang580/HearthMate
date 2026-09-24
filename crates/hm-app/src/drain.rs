@@ -43,9 +43,14 @@ pub enum PersistEvent<'a> {
     },
 }
 
+/// 交给持久化线程的一件杂务（IR2-H-09）：返回是否有数据变化（变了由 `after` 广播）。
+pub type PersistJob = Box<dyn FnOnce() -> bool + Send>;
+
 enum DrainMsg {
     Deliver(Box<EngineDrain>),
     Flush(mpsc::Sender<()>),
+    /// 与投递同一条 FIFO 的杂务（启动时的待写队列重投等），panic 同样只丢这一件
+    Job(PersistJob),
 }
 
 /// 单一持久化线程的句柄（`app.manage` 一份）。
@@ -59,6 +64,7 @@ impl std::fmt::Debug for DrainMsg {
         match self {
             DrainMsg::Deliver(_) => f.write_str("Deliver"),
             DrainMsg::Flush(_) => f.write_str("Flush"),
+            DrainMsg::Job(_) => f.write_str("Job"),
         }
     }
 }
@@ -102,6 +108,16 @@ impl DrainPersister {
                                 }
                             }
                             DrainMsg::Flush(ack) => acks.push(ack),
+                            DrainMsg::Job(job) => match catch_unwind(AssertUnwindSafe(job)) {
+                                Ok(c) => changed |= c,
+                                Err(payload) => {
+                                    changed = true;
+                                    health(PersistEvent::Panicked {
+                                        what: "杂务",
+                                        payload: payload.as_ref(),
+                                    });
+                                }
+                            },
                         }
                         next = rx.try_recv().ok();
                     }
@@ -131,8 +147,18 @@ impl DrainPersister {
             .send(DrainMsg::Deliver(Box::new(drain)))
             .map_err(|e| match e.0 {
                 DrainMsg::Deliver(d) => d,
-                DrainMsg::Flush(_) => Box::default(),
+                DrainMsg::Flush(_) | DrainMsg::Job(_) => Box::default(),
             })
+    }
+
+    /// 把一件杂务排进持久化线程（与投递同一条 FIFO；IR2-H-09：启动时的待写队列重投不在
+    /// 事件循环主线程上逐条 fsync）。线程已退出时把原件退回（`Err`），调用方自己找地方跑。
+    pub fn run_job(&self, job: PersistJob) -> Result<(), PersistJob> {
+        self.tx.send(DrainMsg::Job(job)).map_err(|e| match e.0 {
+            DrainMsg::Job(job) => job,
+            // 送进去的就是 Job，退回来的也只会是它
+            DrainMsg::Deliver(_) | DrainMsg::Flush(_) => Box::new(|| false),
+        })
     }
 
     /// 等此刻之前入队的全部投完（含 `after`）；超时返回 `false`。
@@ -164,6 +190,68 @@ mod tests {
             )],
             ..EngineDrain::default()
         }
+    }
+
+    /// IR2-H-09：杂务与投递同一条 FIFO（先入队先执行），返回的「有变化」汇进这一批的 `after`；
+    /// 杂务 panic 只丢这一件、计一次健康事件，线程接着处理后面的消息。
+    #[test]
+    fn jobs_share_the_fifo_with_drains_and_feed_after() {
+        let order: Arc<Mutex<Vec<String>>> = Arc::default();
+        let afters: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let panics: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let gate_rx = Mutex::new(gate_rx);
+        let persister = {
+            let (order, afters, panics) =
+                (Arc::clone(&order), Arc::clone(&afters), Arc::clone(&panics));
+            DrainPersister::spawn(
+                move |d| {
+                    let ts = d.matches[0].0.ts;
+                    if ts == 1 {
+                        // 第一批投递时等用例把后面的消息都排好，保证它们落在同一批里
+                        let _ = gate_rx
+                            .lock()
+                            .expect("锁")
+                            .recv_timeout(Duration::from_secs(5));
+                    }
+                    order.lock().expect("锁").push(format!("drain{ts}"));
+                    false
+                },
+                move |changed| afters.lock().expect("锁").push(changed),
+                move |event| {
+                    if let PersistEvent::Panicked { what, .. } = event {
+                        panics.lock().expect("锁").push(what);
+                    }
+                },
+            )
+            .expect("起线程")
+        };
+        persister.send(batch(1)).expect("入队");
+        let job_order = Arc::clone(&order);
+        persister
+            .run_job(Box::new(move || {
+                job_order.lock().expect("锁").push("job".to_string());
+                true
+            }))
+            .map_err(|_| "线程已退出")
+            .expect("排杂务");
+        persister
+            .run_job(Box::new(|| -> bool { panic!("坏杂务") }))
+            .map_err(|_| "线程已退出")
+            .expect("排杂务");
+        persister.send(batch(2)).expect("入队");
+        let _ = gate_tx.send(());
+        assert!(persister.flush(Duration::from_secs(5)), "排空");
+        assert_eq!(
+            *order.lock().expect("锁"),
+            vec!["drain1", "job", "drain2"],
+            "杂务按入队顺序夹在两份投递之间"
+        );
+        assert_eq!(*panics.lock().expect("锁"), vec!["杂务"]);
+        assert!(
+            afters.lock().expect("锁").iter().any(|c| *c),
+            "杂务报了变化：这一批的 after 要广播"
+        );
     }
 
     /// AR-08：两个调用方并发 drain，落库顺序 == 取走顺序。

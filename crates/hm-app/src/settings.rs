@@ -717,12 +717,23 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 finite_num(value.get("w")),
                 finite_num(value.get("h")),
             ) {
-                (Some(x), Some(y), Some(w), Some(h)) => Some(serde_json::json!({
-                    "x": setting_num_value(x),
-                    "y": setting_num_value(y),
-                    "w": setting_num_value(w),
-                    "h": setting_num_value(h),
-                })),
+                (Some(x), Some(y), Some(w), Some(h)) => {
+                    let mut bounds = serde_json::json!({
+                        "x": setting_num_value(x),
+                        "y": setting_num_value(y),
+                        "w": setting_num_value(w),
+                        "h": setting_num_value(h),
+                    });
+                    // 独立面板的物理左上角（IR2-J-05，混合 DPI 下重启复位到原屏）：两项都合法才留，
+                    // 按整像素存；缺了就是旧形状，读的一方按逻辑 x / y 走旧路径（R2 兼容）
+                    if let (Some(px), Some(py)) =
+                        (finite_num(value.get("px")), finite_num(value.get("py")))
+                    {
+                        bounds["px"] = setting_num_value(px.round());
+                        bounds["py"] = setting_num_value(py.round());
+                    }
+                    Some(bounds)
+                }
                 _ => None,
             },
             SettingKind::CounterModes => sanitize_counter_modes(value),
@@ -1105,7 +1116,9 @@ pub trait SecretStore: std::fmt::Debug + Send + Sync {
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
 }
 
-/// Windows 凭据管理器（`keyring`）。
+/// Windows 凭据管理器（`keyring`）：薄包装 [`crate::integrations::secrets::KeyringStore`]
+/// （E1-10 / IR2-J-17：`keyring::Entry` 只在那一处构造，两套门面不再各写一份；Target Name 形态
+/// `<key>.HearthMate` 见 [`crate::integrations::secrets::KEYRING_SERVICE`]）。
 #[cfg(windows)]
 #[derive(Debug, Default)]
 pub struct KeyringSecretStore;
@@ -1117,29 +1130,34 @@ impl SecretStore for KeyringSecretStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        // SAFETY 注记：keyring 内部才有 FFI，本层没有 unsafe。
-        let entry =
-            keyring::Entry::new(crate::paths::PRODUCT_NAME, key).map_err(|e| e.to_string())?;
-        match entry.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => {
+        use crate::integrations::secrets::SecretStore as _;
+        crate::integrations::secrets::KeyringStore
+            .get(key)
+            .map_err(|e| {
                 tracing::warn!("[settings] 读凭据失败 {key}: {e}");
-                Err(e.to_string())
-            }
-        }
+                keyring_error_detail(e)
+            })
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        let entry =
-            keyring::Entry::new(crate::paths::PRODUCT_NAME, key).map_err(|e| e.to_string())?;
+        use crate::integrations::secrets::SecretStore as _;
+        let store = crate::integrations::secrets::KeyringStore;
+        // 空串 = 删除（不存在视为成功，与旧实现同）
         if value.is_empty() {
-            return match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(e.to_string()),
-            };
+            store.delete(key)
+        } else {
+            store.set(key, value)
         }
-        entry.set_password(value).map_err(|e| e.to_string())
+        .map_err(keyring_error_detail)
+    }
+}
+
+/// 集成那一侧的密钥错误 → 设置这一侧的错误串（保持旧实现的文案：只要后端给的原因）。
+#[cfg(windows)]
+fn keyring_error_detail(e: crate::integrations::IntegrationError) -> String {
+    match e {
+        crate::integrations::IntegrationError::Secret { detail, .. } => detail,
+        other => other.to_string(),
     }
 }
 
@@ -2098,6 +2116,82 @@ mod tests {
         assert_eq!(setting_num_value(0.94), serde_json::json!(0.94));
         assert!(setting_num_value(4.0).is_i64());
         assert!(setting_num_value(0.94).is_f64());
+    }
+
+    /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`integrations::secrets::KeyringStore`），
+    /// 设置那一侧委托过去；凭据 Target Name 的注释写对形态（`<key>.HearthMate`，keyring 3 的
+    /// `format!("{user}.{service}")`）。
+    #[test]
+    fn keyring_entries_are_built_in_one_place_with_the_documented_target_name() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("读 src").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let needle = concat!("keyring::Entry", "::new(");
+        let hits: Vec<String> = files
+            .iter()
+            .filter_map(|p| {
+                let n = std::fs::read_to_string(p)
+                    .expect("读源文件")
+                    .matches(needle)
+                    .count();
+                (n > 0).then(|| format!("{}×{n}", p.display()))
+            })
+            .collect();
+        assert_eq!(hits.len(), 1, "keyring::Entry 的构造点：{hits:?}");
+        assert!(hits[0].contains("secrets.rs×1"), "{hits:?}");
+        let secrets = include_str!("integrations/secrets.rs");
+        assert!(secrets.contains("Target Name = `<key>.HearthMate`"));
+        assert!(
+            !secrets.contains(concat!("Target Name = `HearthMate", ".<key>`")),
+            "旧的（写反的）形态"
+        );
+        assert_eq!(
+            crate::paths::PRODUCT_NAME,
+            crate::integrations::secrets::KEYRING_SERVICE,
+            "两侧服务名同源"
+        );
+    }
+
+    /// IR2-J-05：独立面板几何的物理左上角（`px` / `py`）随逻辑四项一起留下（整像素）；只给一半、
+    /// 非数值时丢掉这两项、逻辑四项照留（旧形状 = 旧路径）；逻辑四项不全时整项作废（与旧口径同）。
+    #[test]
+    fn panel_bounds_keep_the_physical_anchor() {
+        let patch = super::sanitize_settings_patch(&serde_json::json!({
+            "extraWinDeckBounds": { "x": 1333.3333, "y": 66.0, "w": 300.0, "h": 600.0, "px": 2000.0, "py": 99.4 },
+            "extraWinOppBounds": { "x": 10.0, "y": 20.0, "w": 300.0, "h": 600.0, "px": 15.0 },
+            "extraWinBgBounds": { "x": 10.0, "y": 20.0, "w": 300.0, "h": 600.0, "px": "a", "py": 1.0 },
+            "extraWinArenaBounds": { "x": 10.0, "px": 5.0, "py": 5.0 },
+        }));
+        assert_eq!(
+            patch["extraWinDeckBounds"],
+            serde_json::json!({ "x": 1333.3333, "y": 66, "w": 300, "h": 600, "px": 2000, "py": 99 })
+        );
+        assert!(patch["extraWinDeckBounds"]["px"].is_i64());
+        assert_eq!(
+            patch["extraWinOppBounds"],
+            serde_json::json!({ "x": 10, "y": 20, "w": 300, "h": 600 }),
+            "只有一半物理坐标：按旧形状"
+        );
+        assert_eq!(
+            patch["extraWinBgBounds"],
+            serde_json::json!({ "x": 10, "y": 20, "w": 300, "h": 600 })
+        );
+        assert!(
+            patch.get("extraWinArenaBounds").is_none(),
+            "逻辑四项不全：整项作废"
+        );
     }
 
     /// 几何四项（PosPx / PosRatio / Size / Bounds）的分量同样不许落成 `12.0`。

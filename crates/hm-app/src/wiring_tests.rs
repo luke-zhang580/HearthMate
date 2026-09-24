@@ -322,15 +322,43 @@ fn click_through_panic_falls_back_to_force_click_through() {
 #[test]
 fn process_check_tick_polls_display_changes() {
     let src = include_str!("app.rs");
-    let body = src
+    let body = |head: &str| {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("找不到 {head}"))
+    };
+    // IR2-J-08：文件 IO 与窗口 getter 整体在阻塞池里的 hs_process_io_tick
+    assert!(
+        body("async fn hs_process_check_tick(")
+            .contains("hs_process_io_tick(&io_handle, exited, smoke)"),
+        "进程探测一拍没有把 IO 交给阻塞池"
+    );
+    assert!(
+        body("fn hs_process_io_tick(").contains("crate::windows::refit_on_display_change(handle);"),
+        "进程探测一拍没有检查显示器变化（CR-54）"
+    );
+}
+
+/// IR2-J-08：进程探测的 async 拍体里不直接做文件 IO（安装目录候选 / log.config / Logs 探测都在
+/// `spawn_blocking` 里的 `hs_process_io_tick`），tokio 工作线程不会被断开的网络盘挂住。
+#[test]
+fn process_check_tick_keeps_file_io_off_the_async_worker() {
+    let src = include_str!("app.rs");
+    let tick = src
         .split("async fn hs_process_check_tick(")
         .nth(1)
         .and_then(|s| s.split("\n}\n").next())
         .expect("hs_process_check_tick 的函数体");
-    assert!(
-        body.contains("crate::windows::refit_on_display_change(handle);"),
-        "进程探测一拍没有检查显示器变化（CR-54）"
-    );
+    for io in [
+        "refresh_hs_install_dir(",
+        "run_hs_log_config(",
+        "refresh_hs_logs_silent(",
+        "refit_on_display_change(",
+    ] {
+        assert!(!tick.contains(io), "async 拍体里直接调了 {io}");
+    }
+    assert!(tick.contains("spawn_blocking(move ||"));
 }
 
 /// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
@@ -340,11 +368,12 @@ fn process_check_tick_polls_display_changes() {
 #[test]
 fn process_check_tick_broadcasts_install_dir_changes() {
     let src = include_str!("app.rs");
+    // IR2-J-08 起重算在阻塞池里的 hs_process_io_tick，结论并回拍体后广播
     let body = src
-        .split("async fn hs_process_check_tick(")
+        .split("fn hs_process_io_tick(")
         .nth(1)
         .and_then(|s| s.split("\n}\n").next())
-        .expect("hs_process_check_tick 的函数体");
+        .expect("hs_process_io_tick 的函数体");
     assert!(
         body.contains("should_broadcast |= refresh_hs_install_dir(handle);"),
         "进程探测一拍重算安装目录后没有按结果广播（IR-D-07）"

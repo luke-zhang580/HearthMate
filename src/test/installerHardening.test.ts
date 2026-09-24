@@ -136,6 +136,37 @@ test('IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里�
   }
 });
 
+test('IR2-J-16：静默卸载可经 /DELETEAPPDATA 走「删除应用程序数据」，CI 真跑一遍并断言数据目录与凭据已删', () => {
+  const hooks = tauriConf().bundle.windows.nsis?.installerHooks;
+  assert.ok(hooks, '缺 bundle.windows.nsis.installerHooks');
+  const text = read(path.posix.join('crates/hm-app', hooks));
+  const pre = /!macro NSIS_HOOK_PREUNINSTALL\n([\s\S]*?)!macroend/.exec(text)?.[1] ?? '';
+  assert.match(
+    pre,
+    /\$\{GetOptions\} \$CMDLINE "\/DELETEAPPDATA" \$R0/,
+    'PREUNINSTALL 要认 /DELETEAPPDATA',
+  );
+  assert.match(pre, /\$\{IfNot\} \$\{Errors\}\n\s*StrCpy \$DeleteAppDataCheckboxState 1/);
+  assert.match(pre, /Push \$R0[\s\S]*Pop \$R0/, '借用的寄存器要还原');
+  // README 写明按机器安装 + 过肩提权卸载的限制
+  assert.match(read('README.md'), /过肩提权/);
+  // CI：同一个卸载步骤带上开关，卸前种标记目录与凭据、卸后断言两者都没了
+  const rust = read('.github/workflows/rust.yml');
+  const at = rust.indexOf('name: Uninstall (silent) and verify clean');
+  assert.ok(at > 0, '找不到卸载步骤');
+  const step = rust.slice(
+    at,
+    rust.indexOf('\n      - name:', at + 1) > 0
+      ? rust.indexOf('\n      - name:', at + 1)
+      : undefined,
+  );
+  assert.match(step, /-ArgumentList '\/CURRENTUSER', '\/S', '\/DELETEAPPDATA'/);
+  assert.match(step, /cmdkey "\/generic:\$cred"/);
+  assert.match(step, /\$cred = 'twitchOauth\.HearthMate'/);
+  assert.match(step, /卸载后用户数据目录仍在/);
+  assert.match(step, /卸载后凭据 \$cred 仍在/);
+});
+
 test('E1-16：交叉编译脚本不替开发者接受微软 SDK 许可', () => {
   const text = read('scripts/cross-build-windows.mjs');
   assert.doesNotMatch(

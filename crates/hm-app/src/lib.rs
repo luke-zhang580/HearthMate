@@ -157,6 +157,8 @@ pub mod integrations;
 /// 插件初始化 panic 与 `Builder::build` 失败（WebView2 缺失、窗口创建失败）此前都不落盘。
 /// `build` 失败时写日志、在 Windows 上弹原生错误框，然后以退出码 1 结束。
 pub fn run() {
+    // 最先：关掉「驱动器中没有磁盘」之类的系统模态框（IR2-J-08），之后的任何文件探测都不会弹框
+    suppress_critical_error_dialogs();
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
     // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
@@ -175,8 +177,9 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）
-            windows::show_main_window(app);
+            // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）；本进程正在退出时
+            // 改为收尾完重启一次（IR2-J-13，见 app::on_second_instance）
+            supervise::guard_main("单实例回调", || app::on_second_instance(app));
         }));
     }
 
@@ -208,7 +211,13 @@ pub fn run() {
                 dispatch(invoke)
             }
         })
-        .on_menu_event(|app, event| tray::on_menu_event(app, event.id().as_ref()))
+        // 事件循环主线程上的入口一律经 guard_main 兜住 panic（IR2-J-10：tao 会把回调 panic 攒到
+        // 事件循环退出时 resume_unwind，整个进程随之退出）
+        .on_menu_event(|app, event| {
+            supervise::guard_main("托盘菜单", || {
+                tray::on_menu_event(app, event.id().as_ref())
+            });
+        })
         .setup(move |tauri_app| {
             app::boot(&tauri_app.handle().clone(), smoke);
             if smoke {
@@ -230,20 +239,48 @@ pub fn run() {
     };
     tauri_app.run(move |app, event| match event {
         // 事件循环已经跑起来：这时才建悬浮层 / 独立面板并起常驻服务（见 app::boot_runtime）
-        tauri::RunEvent::Ready => app::boot_runtime(app),
-        tauri::RunEvent::ExitRequested { code, api, .. } => app::on_exit_requested(app, code, &api),
+        tauri::RunEvent::Ready => {
+            supervise::guard_main("RunEvent::Ready", || app::boot_runtime(app));
+        }
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            supervise::guard_main("RunEvent::ExitRequested", || {
+                app::on_exit_requested(app, code, &api);
+            });
+        }
         tauri::RunEvent::Exit => {
-            app::shutdown(app);
+            supervise::guard_main("RunEvent::Exit", || app::shutdown(app));
             // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果
             if let Some((dir, parent)) = &smoke_user_data {
                 if !smoke::remove_smoke_user_data_dir(dir, parent) {
                     eprintln!("[smoke] 临时 userData 未删净：{}", dir.display());
                 }
             }
+            // 退出途中又被双击启动（IR2-J-13）：第二实例已转交参数并退出，这里收尾完重启一次。
+            // 单实例插件的 Exit 处理先于本回调执行（互斥量已释放），重启出来的进程是新的第一实例
+            if app::restart_after_exit_requested(app) {
+                tauri::process::restart(&tauri::Manager::env(app));
+            }
         }
         _ => {}
     });
 }
+
+/// 进程错误模式（IR2-J-08）：`SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
+///
+/// 安装目录探测、日志目录轮询会对不存在 / 无介质的盘符调 `exists`；未设这两位时空读卡器、无盘光驱
+/// 会弹系统模态框「驱动器中没有磁盘」（Node 主进程里 libuv 初始化时替 Electron 版设过，Rust 版要自己设）。
+#[cfg(windows)]
+fn suppress_critical_error_dialogs() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+    };
+    // SAFETY: SetErrorMode 只改本进程的错误模式标志位，没有指针参数、没有前置条件；返回值是旧模式。
+    let _previous = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX) };
+}
+
+/// 非 Windows 没有这类系统弹框。
+#[cfg(not(windows))]
+fn suppress_critical_error_dialogs() {}
 
 /// `--smoke`：在 `HEARTHMATE_SMOKE_USER_DATA`（缺省系统临时目录）下新建独占的临时 userData，
 /// 设为进程级覆盖。返回 `(临时目录, 父目录)` 供退出时删除；建不出来时退回真实 userData 并告警。
@@ -288,9 +325,10 @@ fn report_startup_failure(detail: &str) {
     show_native_error(STARTUP_FAILURE_TITLE, &text);
 }
 
-/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。
+/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。也给渲染进程反复崩溃的告警用（IR2-D-01，
+/// 另起线程调，不占主线程）。
 #[cfg(windows)]
-fn show_native_error(title: &str, text: &str) {
+pub(crate) fn show_native_error(title: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let (title, text) = (wide(title), wide(text));
@@ -437,6 +475,72 @@ mod tests {
         assert!(
             blocks >= 7,
             "夹具：应扫到 hm-app 的全部 unsafe 块（实际 {blocks}）"
+        );
+    }
+
+    /// IR2-J-08：进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
+    /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
+    #[test]
+    fn critical_error_dialogs_are_suppressed_first_thing() {
+        let lib = include_str!("lib.rs");
+        let run = lib
+            .split("pub fn run() {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("run 的函数体");
+        let first = run
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("//"))
+            .unwrap_or_default();
+        assert_eq!(
+            first, "suppress_critical_error_dialogs();",
+            "run() 的第一步"
+        );
+        let win = lib
+            .split("#[cfg(windows)]\nfn suppress_critical_error_dialogs() {")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("Windows 实现");
+        assert!(win.contains("SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX)"));
+    }
+
+    /// IR2-J-10 接线守卫：事件循环主线程上的入口（托盘菜单 / 托盘图标、全局热键、窗口事件、
+    /// `RunEvent` 各分支、单实例回调）一律经 `supervise::guard_main` 进入。MockRuntime 不派发这些
+    /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。
+    #[test]
+    fn main_thread_entry_points_are_guarded() {
+        let lib = include_str!("lib.rs");
+        for entry in [
+            "supervise::guard_main(\"单实例回调\"",
+            "supervise::guard_main(\"托盘菜单\"",
+            "supervise::guard_main(\"RunEvent::Ready\"",
+            "supervise::guard_main(\"RunEvent::ExitRequested\"",
+            "supervise::guard_main(\"RunEvent::Exit\"",
+        ] {
+            assert!(lib.contains(entry), "lib.rs 缺主线程入口守卫：{entry}");
+        }
+        let windows = include_str!("windows.rs");
+        let prod = windows
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(windows);
+        let head = "on_window_event(move |event| {";
+        let closures: Vec<&str> = prod.split(head).skip(1).collect();
+        assert!(
+            closures.len() >= 2,
+            "夹具：主窗与悬浮层 / 面板各一个窗口事件闭包"
+        );
+        for body in closures {
+            assert!(
+                body.trim_start()
+                    .starts_with("crate::supervise::guard_main("),
+                "窗口事件闭包没有经 guard_main 进入"
+            );
+        }
+        assert!(
+            !prod.contains("on_window_event(move |event| match"),
+            "还有未经 guard_main 的窗口事件闭包"
         );
     }
 

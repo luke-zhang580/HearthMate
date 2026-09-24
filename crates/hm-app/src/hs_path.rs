@@ -305,6 +305,111 @@ pub fn hs_install_candidates(custom: Option<&str>) -> Vec<String> {
     out
 }
 
+/// 本机可以放心探测的盘符（位 `i` = 盘符 `'A' + i`，IR2-J-08）。
+///
+/// 安装目录候选要对 C–Z 每个盘各试 5 个布局：空读卡器 / 无盘光驱上 `exists` 可能弹系统模态框
+/// 「驱动器中没有磁盘」（进程另设了 `SEM_FAILCRITICALERRORS`，见 `lib.rs`），断开的映射网络盘上
+/// 可同步阻塞数十秒。所以静态候选只探本地固定盘（与 RAM 盘）；装在可移动盘 / 网络盘上的炉石仍由
+/// 自定义路径、`product.db` 与运行中进程的映像路径三条来源找到。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriveMask(u32);
+
+impl DriveMask {
+    /// 全部盘符都可探测（非 Windows 宿主：候选本来就不存在，探了也无害）。
+    #[must_use]
+    pub const fn all() -> Self {
+        DriveMask((1 << 26) - 1)
+    }
+
+    /// 只放行给定盘符（单测用；大小写不敏感，非字母忽略）。
+    #[must_use]
+    pub fn from_letters(letters: &[char]) -> Self {
+        DriveMask(
+            letters
+                .iter()
+                .filter_map(|c| drive_bit(*c))
+                .fold(0, |m, bit| m | bit),
+        )
+    }
+
+    /// 这个盘符能不能探。
+    #[must_use]
+    pub fn allows(self, letter: char) -> bool {
+        drive_bit(letter).is_some_and(|bit| self.0 & bit != 0)
+    }
+}
+
+/// 盘符对应的位；不是 ASCII 字母返回 `None`。
+fn drive_bit(letter: char) -> Option<u32> {
+    let up = letter.to_ascii_uppercase();
+    if up.is_ascii_uppercase() {
+        Some(1u32 << (u32::from(up) - u32::from('A')))
+    } else {
+        None
+    }
+}
+
+/// 候选目录的盘符（`X:\…` / `X:/…` 形态），不是这种形态返回 `None`。
+fn candidate_drive(dir: &str) -> Option<char> {
+    match dir.as_bytes() {
+        [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic() => {
+            Some(char::from(*d).to_ascii_uppercase())
+        }
+        _ => None,
+    }
+}
+
+/// 可以放心探测的盘符（IR2-J-08）：`GetLogicalDrives` 里存在、且 `GetDriveTypeW` 为本地固定盘
+/// 或 RAM 盘的；可移动（读卡器 / U 盘）、光驱、网络盘、未知类型一律不探。
+#[cfg(windows)]
+#[must_use]
+pub fn probe_safe_drives() -> DriveMask {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_RAMDISK};
+    // SAFETY: GetLogicalDrives 无参数、无前置条件，只返回一个位掩码（0 = 失败，此时一个盘都不探）。
+    let present = unsafe { GetLogicalDrives() };
+    let mut mask = 0u32;
+    for letter in b'C'..=b'Z' {
+        let bit = 1u32 << (letter - b'A');
+        if present & bit == 0 {
+            continue;
+        }
+        let root: Vec<u16> = format!("{}:\\", char::from(letter))
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: root 是以 NUL 结尾的 UTF-16 串，调用期间存活；GetDriveTypeW 只读它、不持有指针。
+        // 它只查卷的类型，不访问介质（不会因空读卡器阻塞或弹框）。
+        let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+        if kind == DRIVE_FIXED || kind == DRIVE_RAMDISK {
+            mask |= bit;
+        }
+    }
+    DriveMask(mask)
+}
+
+/// 非 Windows：全部放行（候选都是 Windows 盘符路径，本来就不存在）。
+#[cfg(not(windows))]
+#[must_use]
+pub fn probe_safe_drives() -> DriveMask {
+    DriveMask::all()
+}
+
+/// [`hs_install_candidates`] 按盘符过滤（IR2-J-08）：静态候选只留 `drives` 放行的盘；用户手填的
+/// 自定义路径（排第一）原样保留——那是用户明确指定的位置，哪怕在可移动盘上。
+#[must_use]
+pub fn hs_install_candidates_on_drives(custom: Option<&str>, drives: DriveMask) -> Vec<String> {
+    let has_custom = custom.map(str::trim).is_some_and(|s| !s.is_empty());
+    hs_install_candidates(custom)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, dir)| {
+            (*i == 0 && has_custom) || candidate_drive(dir).is_none_or(|d| drives.allows(d))
+        })
+        .map(|(_, dir)| dir)
+        .collect()
+}
+
 /// 读 `product.db` 兜底探测（L-15）。
 ///
 /// 只在静态候选全落空时调用：Agent 数据库可达数 MB，不能每次解析安装目录都整读。
@@ -507,6 +612,34 @@ mod tests {
         assert_eq!(
             hs_install_candidates(Some("   ")).len(),
             hs_install_candidates_static().len()
+        );
+    }
+
+    /// IR2-J-08：静态候选只探放行的盘（本地固定盘），自定义路径哪怕在可移动盘上也保留在第一位。
+    #[test]
+    fn candidates_skip_unsafe_drives_but_keep_the_custom_path() {
+        use super::{hs_install_candidates_on_drives, DriveMask};
+        let only_c = DriveMask::from_letters(&['c']);
+        assert!(only_c.allows('C') && only_c.allows('c'));
+        assert!(!only_c.allows('D') && !only_c.allows('Z') && !only_c.allows('1'));
+        let c = hs_install_candidates_on_drives(Some(r"F:\Games\Hearthstone"), only_c);
+        assert_eq!(c[0], r"F:\Games\Hearthstone", "自定义路径保留且排第一");
+        assert!(
+            c[1..].iter().all(|d| d.starts_with("C:")),
+            "静态候选只剩 C 盘：{c:?}"
+        );
+        // C 盘五种布局（与常见五条里的两条 C 盘项去重）
+        assert_eq!(c.len(), 1 + 5, "{c:?}");
+        // 旧行为（不过滤）是 C–Z 全枚举：一百多条
+        assert!(hs_install_candidates(None).len() > 100);
+        assert_eq!(
+            hs_install_candidates_on_drives(None, DriveMask::all()),
+            hs_install_candidates(None),
+            "全放行时与不过滤一致"
+        );
+        assert!(
+            hs_install_candidates_on_drives(None, DriveMask::from_letters(&[])).is_empty(),
+            "一个盘都不放行（GetLogicalDrives 失败）时一条都不探"
         );
     }
 

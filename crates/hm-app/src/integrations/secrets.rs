@@ -53,7 +53,10 @@ pub const KEY_HTTP_OVERLAY_TOKEN: &str = "httpOverlayToken";
 /// 所有登记在册的密钥键（用于诊断导出时的「有 / 无」列举，绝不导出值）。
 pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_HTTP_OVERLAY_TOKEN];
 
-/// 凭据管理器里的服务名（Windows 凭据的 Target Name 前缀）。
+/// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
+/// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
+/// （IR2-J-17：旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子与
+/// `installerHardening.test.ts` 按这个形态核对。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
 /// Electron `safeStorage` 密文的前缀（`archive/electron-ts:src/main/settings.ts:17`）。
@@ -125,7 +128,10 @@ fn secret_err(op: &'static str, detail: impl std::fmt::Display) -> IntegrationEr
 #[cfg(windows)]
 mod keyring_store {
     //! `keyring` 后端。Windows 上落在凭据管理器（Generic Credential，
-    //! Target Name = `HearthMate.<key>`）。
+    //! Target Name = `<key>.HearthMate`，见 [`super::KEYRING_SERVICE`]）。
+    //!
+    //! 这是 `keyring::Entry` 的**唯一**构造点（E1-10 / IR2-J-17）：设置那一侧的
+    //! `crate::settings::KeyringSecretStore` 也委托到这里。
 
     use super::{secret_err, IntegrationError, SecretStore, KEYRING_SERVICE};
 
@@ -297,29 +303,24 @@ pub struct MemoryStore {
 }
 
 impl SecretStore for MemoryStore {
+    // 毒化照用（IR2-J-09）：这是密钥库整体不可用时的最后回落，旧实现锁一毒化就恒返回错误
     fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
-        self.map
-            .lock()
-            .map(|m| m.get(key).cloned())
-            .map_err(|e| secret_err("get", e))
+        Ok(crate::supervise::lock_recover(&self.map)
+            .0
+            .get(key)
+            .cloned())
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), IntegrationError> {
-        self.map
-            .lock()
-            .map(|mut m| {
-                m.insert(key.to_owned(), value.to_owned());
-            })
-            .map_err(|e| secret_err("set", e))
+        crate::supervise::lock_recover(&self.map)
+            .0
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
     }
 
     fn delete(&self, key: &str) -> Result<(), IntegrationError> {
-        self.map
-            .lock()
-            .map(|mut m| {
-                m.remove(key);
-            })
-            .map_err(|e| secret_err("delete", e))
+        crate::supervise::lock_recover(&self.map).0.remove(key);
+        Ok(())
     }
 
     fn backend(&self) -> &'static str {
