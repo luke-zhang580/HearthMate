@@ -11,7 +11,7 @@ import type { HotkeyRegisterFailure, HsVM, IngestIssue } from '../../../shared/c
 import { fmt, t } from '../shared/i18n.js';
 
 /** 一条日志摄入故障 → 本地化短句（原始诊断 `detail` 不进正文，见 {@link ingestTip}） */
-export function ingestIssueText(issue: IngestIssue): string {
+function ingestIssueText(issue: IngestIssue): string {
   const vars = { n: issue.n, file: issue.file ?? '' };
   switch (issue.kind) {
     case 'catchup-skipped':
