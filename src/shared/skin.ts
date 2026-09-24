@@ -1127,6 +1127,42 @@ function ensureContrast(
   return fallback;
 }
 
+/** 非文本（图标 / 细线 / 折线）的对比度门槛（WCAG 1.4.11） */
+const NON_TEXT_MIN_CONTRAST = 3;
+
+/**
+ * 主窗里 accent 当图标 / 细线用时压着的两种薄叠加层（tokens.css A / B 段静态值，不经 JS 注入）：
+ * 侧栏当前项（`--hm-surface-active`）与卡片（`--hm-surface-1`）。
+ */
+const ACCENT_FACE_LAYERS: Record<SkinBase, { active: Rgb; card: Rgb }> = {
+  dark: {
+    active: { r: 255, g: 255, b: 255, a: 0.12 },
+    card: { r: 255, g: 255, b: 255, a: 0.045 },
+  },
+  light: {
+    active: { r: 0, g: 0, b: 0, a: 0.09 },
+    card: { r: 0, g: 0, b: 0, a: 0.035 },
+  },
+};
+
+/**
+ * 图标 / 细线色在一组承载面上都 ≥3:1（IR2-E-06）：不够时同色相逐档（L ±.02）朝远离这组面的方向走，
+ * 按落盘后的十六进制判定（同 fillVariant）；走到明度边界仍不够就停在边界。承载面第一项定方向。
+ */
+function ensureNonTextOnFaces(value: string, faces: readonly Rgb[]): string {
+  const c = parseColor(value);
+  const first = faces[0];
+  if (!c || !first) return value;
+  const snap = (x: Rgb): Rgb => parseColor(rgbToHex(x)) ?? x;
+  const worst = (x: Rgb): number => Math.min(...faces.map((f) => contrast(x, f)));
+  let cur = snap({ ...c, a: 1 });
+  if (worst(cur) >= NON_TEXT_MIN_CONTRAST) return value;
+  const towardsLight = luminance(first) < 0.5;
+  for (let i = 0; i < 48 && worst(cur) < NON_TEXT_MIN_CONTRAST; i += 1)
+    cur = snap(adjustLightness(cur, towardsLight, 0.02));
+  return rgbToHex(cur);
+}
+
 /** 舞台格上会用到的语义状态（info 走 accent，舞台上没有） */
 export const STAGE_STATUS_NAMES = ['ok', 'warn', 'err', 'sample', 'unknown'] as const;
 
@@ -1438,6 +1474,22 @@ export function skinToCssVars(
     warnings,
     fixed,
   );
+  // IR2-E-06：主窗里 accent 还当图标 / 细线用——侧栏当前项图标（侧栏 + --hm-surface-active）、logo（侧栏）、
+  // 卡片与卡片里的小卡上的 info 图标、段位 / MMR 折线。上面只对基底校了 3:1：普通模式「外观 · 浅色」
+  // （石板预设 + 浅色基底）与「跟随系统 + 系统浅色」沿用出厂 #3b8de0，对基底 3.10，侧栏当前项只有 2.34、
+  // 卡片 2.87。按这几层里最难的一层逐档调到 ≥3:1；深色出厂值与六个预校验色点在深色各层本就 ≥3.6，不动。
+  if (host === 'main') {
+    const sidebar = parseColor(out['--hm-base-sidebar']) ?? bgRgb;
+    const thin = ACCENT_FACE_LAYERS[surfBase];
+    const card = over(thin.card, bgRgb);
+    accent = ensureNonTextOnFaces(accent, [
+      bgRgb,
+      sidebar,
+      over(thin.active, sidebar),
+      card,
+      over(thin.card, card),
+    ]);
+  }
   const accentRgb2 = parseColor(accent) ?? { r: 59, g: 141, b: 224, a: 1 };
 
   out['--hm-accent'] = accent;

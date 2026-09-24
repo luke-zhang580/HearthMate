@@ -900,6 +900,79 @@ test('D2-01：自定义背景色与基底明暗相反时，底色说了算 —�
   assert.deepEqual(bad, [], bad.join('\n'));
 });
 
+test('IR2-E-06：主窗强调色当图标 / 细线用时，侧栏 / 侧栏当前项 / 卡片 / 嵌套卡片都 ≥3:1，段位标注字（--hm-accent-text）在卡片上 ≥4.5', () => {
+  // 普通模式「外观 · 浅色」= 石板预设 + 浅色基底、「跟随系统 + 系统浅色」：强调色沿用出厂 #3b8de0，
+  // 只对基底校过 3:1（3.10），侧栏当前项图标 2.34、logo 2.86、卡片上的 info 图标 / 段位折线 2.87
+  const cases: { label: string; patch: Partial<SkinSettings>; light: boolean }[] = [];
+  for (const preset of PRESET_IDS) {
+    if (preset === 'photo') continue; // 底色由底图决定（同 D2-01）
+    for (const [skinBase, light] of [
+      ['dark', false],
+      ['light', false],
+      ['auto', true],
+      ['auto', false],
+    ] as const)
+      for (const skinAccent of new Set(['#3b8de0', '#2468c4', ...ACCENT_POINTS]))
+        cases.push({
+          label: `${preset} / ${skinBase}${skinBase === 'auto' ? (light ? '(系统浅)' : '(系统深)') : ''} / ${skinAccent}`,
+          patch: { skinPreset: preset, skinBase, skinAccent },
+          light,
+        });
+  }
+  assert.ok(cases.length >= 200, `只生成了 ${cases.length} 个组合，扫描不作数`);
+  const bad: string[] = [];
+  for (const { label, patch, light } of cases) {
+    const skin = deriveSimple(simple(patch), light);
+    const vars = skinToCssVars(skin, 'main', {});
+    const tone = skin.base;
+    const base = vars['--hm-base']!;
+    const side = vars['--hm-base-sidebar']!;
+    const faces: [string, string[]][] = [
+      ['base', [base]],
+      ['侧栏', [side]],
+      ['侧栏当前项', [side, THIN[tone].active]],
+      ['卡片', [base, THIN[tone].card]],
+      ['嵌套卡片', [base, THIN[tone].card, THIN[tone].card]],
+    ];
+    for (const [where, layers] of faces) {
+      const r = layeredContrast(vars['--hm-accent']!, layers);
+      if (r < 3)
+        bad.push(`${label} --hm-accent ${vars['--hm-accent']} on ${where} → ${r.toFixed(2)}`);
+    }
+    for (const [where, layers] of faces.slice(3)) {
+      const r = layeredContrast(vars['--hm-accent-text']!, layers);
+      if (r < 4.5)
+        bad.push(
+          `${label} --hm-accent-text ${vars['--hm-accent-text']} on ${where} → ${r.toFixed(2)}`,
+        );
+    }
+  }
+  assert.deepEqual(bad, [], '这些组合的强调色图标 / 标注看不清：\n' + bad.join('\n'));
+
+  // 深色出厂值不受护栏影响（六个预校验色点在深色各层本就 ≥3.6）
+  assert.equal(skinToCssVars(deriveSimple(simple()), 'main', {})['--hm-accent'], '#3b8de0');
+  // 反证：修前石板 + 浅色基底原样沿用 #3b8de0，压在侧栏当前项上确实 <3
+  const slateLight = skinToCssVars(deriveSimple(simple({ skinBase: 'light' })), 'main', {});
+  assert.ok(
+    layeredContrast('#3b8de0', [slateLight['--hm-base-sidebar']!, THIN.light.active]) < 3,
+    '#3b8de0 在浅色侧栏当前项上本应 <3（IR2-E-06 实测 2.34）',
+  );
+  assert.notEqual(slateLight['--hm-accent'], '#3b8de0', '石板 + 浅色基底的强调色应已压暗');
+});
+
+test('IR2-E-06：段位 / MMR 折线的末点标注是 11px 文字，走 --hm-accent-text 而不是继承 --hm-accent', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const css = fs.readFileSync(
+    path.join(path.resolve(__dirname, '../..'), 'src/renderer/styles/main.css'),
+    'utf8',
+  );
+  const at = css.indexOf('.rank-spark-label {');
+  assert.ok(at > 0, 'main.css 缺 .rank-spark-label');
+  const body = css.slice(at, css.indexOf('}', at));
+  assert.match(body, /color:\s*var\(--hm-accent-text\)/);
+});
+
 test('D2-01：高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页头 / 线跟真实底色走', () => {
   const res = validateSkin(
     JSON.stringify({ base: 'light', surface: { baseColor: '#161820' } }),

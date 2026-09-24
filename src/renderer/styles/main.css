@@ -783,6 +783,9 @@ select:focus {
   position: absolute;
   transform: translate(-100%, -100%);
   font: 400 11px/1 var(--hm-font);
+  /* 11px 文字按正文 4.5:1 算：原先继承 .rank-chart 的 --hm-accent（图标 / 线色口径只保 3:1），
+     石板 + 浅色基底下只有 2.87（IR2-E-06）；折线与末点圆仍走 --hm-accent */
+  color: var(--hm-accent-text);
   white-space: nowrap;
   pointer-events: none;
 }
