@@ -1684,5 +1684,12 @@
   "session.duoAvg": "Duo avg {n}",
   "session.duoTop1": "Duo 1st {n}",
   "session.duoTop2": "Top 2 {n}",
-  "session.duoRating": "Duo MMR {n}"
+  "session.duoRating": "Duo MMR {n}",
+  "status.memReader.sidecarError": "Memory reader error (hover for details)",
+  "status.ingest.catchupSkipped": "{file}: startup catch-up failed {n} times in a row; skipped, reading new lines only",
+  "status.ingest.readFailing": "{file}: {n} reads failed in a row",
+  "status.ingest.parseErrors": "{file}: {n} lines could not be parsed this game",
+  "status.ingest.powerSilent": "{n} {file} lines during the game produced no events (log format changed?)",
+  "status.ingest.arenaDropped": "Arena event backlog: dropped the {n} oldest events",
+  "status.ingest.unknown": "Log ingestion problem (hover for details)"
 }

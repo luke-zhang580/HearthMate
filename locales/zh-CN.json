@@ -1684,5 +1684,12 @@
   "session.duoAvg": "Duo 场均 {n}",
   "session.duoTop1": "Duo 第一 {n}",
   "session.duoTop2": "前二 {n}",
-  "session.duoRating": "Duo 分 {n}"
+  "session.duoRating": "Duo 分 {n}",
+  "status.memReader.sidecarError": "内存读取出错（悬停查看诊断）",
+  "status.ingest.catchupSkipped": "{file} 冷启动追赶连续读取失败 {n} 次，已跳过追赶、只读新内容",
+  "status.ingest.readFailing": "{file} 连续 {n} 次读取失败",
+  "status.ingest.parseErrors": "{file} 本局有 {n} 行无法解析",
+  "status.ingest.powerSilent": "对局中读到 {n} 行 {file}，却没有识别出任何事件（日志格式可能变了）",
+  "status.ingest.arenaDropped": "竞技场事件积压，已丢弃 {n} 条最旧事件",
+  "status.ingest.unknown": "日志读取异常（悬停查看诊断）"
 }

@@ -68,6 +68,13 @@ import {
   renderNetHealthRow,
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
+import {
+  hotkeyFailuresOf,
+  hotkeyRowId,
+  ingestText,
+  ingestTip,
+  memSceneText,
+} from './ui/hostIssues.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText } from './ui/cardsStatus.js';
 import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
@@ -1446,16 +1453,21 @@ function renderStatus(): void {
     updateRow.classList.add('hidden');
   }
 
-  // 热键/自启注册失败透出（D4）：失败才显示行，问题即诊断信息
+  // 热键/自启注册失败透出（D4）：失败才显示行，问题即诊断信息。
+  // IR-E-08：报全部失败的加速键，「去设置」深链到第一个失败的那一行（此前只认「显示 / 隐藏」）
   const hotkeyRow = $('#st-hotkey-row');
-  if (hs.hotkeyRegisterError) {
+  const hotkeyFails = hotkeyFailuresOf(hs);
+  if (hotkeyFails.length) {
     hotkeyRow.classList.remove('hidden');
+    const anchor = hotkeyRowId(hotkeyFails[0]?.key);
     setV(
       '#st-hotkey',
-      fmt('status.hotkeyRegisterFailed', { accel: hs.hotkeyRegisterError }),
+      fmt('status.hotkeyRegisterFailed', {
+        accel: hotkeyFails.map((f) => f.accel).join(t('list.sep')),
+      }),
       'err',
       // §5.2「hotkey 注册失败 → 去设置」
-      { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-hotkey') },
+      { labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) },
     );
   } else {
     hotkeyRow.classList.add('hidden');
@@ -1478,11 +1490,15 @@ function renderStatus(): void {
 
   renderCatchupRow(setV);
 
-  // 日志摄入故障（L-02 追赶降级 / L-20 解析异常超阈值）：失败才显示行
+  // 日志摄入故障（L-02 追赶降级 / L-20 解析异常超阈值）：失败才显示行。
+  // IR-E-05：按结构化问题逐条本地化（宿主诊断串是英文，只进悬停），两种语言都不再混语言
   const ingestRow = $('#st-ingest-row');
-  ingestRow.classList.toggle('hidden', !hs.logIngestError);
-  if (hs.logIngestError) {
-    setV('#st-ingest', fmt('status.logIngestError', { err: hs.logIngestError }), 'err');
+  const ingest = ingestText(hs);
+  ingestRow.classList.toggle('hidden', !ingest);
+  if (ingest) {
+    const shown = fmt('status.logIngestError', { err: ingest });
+    setV('#st-ingest', shown, 'err');
+    setTip($('#st-ingest'), ingestTip(shown, hs));
   }
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
@@ -1571,7 +1587,10 @@ function renderStatus(): void {
     if (!mr) {
       setV('#st-mem', t('status.memReader.pending'), 'warn', retryAct);
     } else if (mr.error) {
-      setV('#st-mem', mr.error, 'err', retryAct);
+      // IR-H-10：宿主给的是英文诊断常量（sidecar error），正文按 i18n 说，原文进悬停
+      const text = t('status.memReader.sidecarError');
+      setV('#st-mem', text, 'err', retryAct);
+      setTip($('#st-mem'), `${text}\n${mr.error}`);
     } else if (mr.accessDenied) {
       // F2-10：权限被拒（炉石 / 战网以管理员运行、安全软件拦截）此前也说成「炉石未运行」
       setV('#st-mem', t('status.memReader.accessDenied'), 'warn', retryAct);
@@ -1579,7 +1598,8 @@ function renderStatus(): void {
       setV('#st-mem', t('status.memReader.detached'), 'warn', retryAct);
     } else {
       const bits: string[] = [t('status.memReader.attached')];
-      if (typeof mr.scene === 'number') bits.push(fmt('status.memReader.scene', { n: mr.scene }));
+      // 场景按名字说（IR-E-05：此前上屏裸场景号「场景 2」）
+      if (typeof mr.scene === 'number') bits.push(memSceneText(mr.scene));
       // 段位按 locale 拼（D2-10）：宿主的 mr.rank 是中文诊断串，只留作诊断
       const rankLine = rankDetailText(mr.rankDetail);
       if (rankLine) bits.push(rankLine);
