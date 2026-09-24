@@ -170,8 +170,8 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
       assert.ok(install < firstCargo, `${rel} ${id}：cargo 跑在装工具链之前`);
     }
   }
-  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test
-  assert.equal(jobsWithCargo, 5);
+  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08）
+  assert.equal(jobsWithCargo, 6);
 });
 
 test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
@@ -222,4 +222,28 @@ test('IR2-B-01：发版前独立按全部历史重跑金标审计（不信历史
   const push = jobBlocks(read('.github/workflows/rust.yml')).get('golden-audit') ?? '';
   assert.match(push, /fetch-depth:\s*0/);
   assert.match(push, /run: node scripts\/golden-diff-check\.mjs --audit --pr-base "\$PR_BASE"/);
+});
+
+test('IR2-H-08：#[ignore] 的性能基准有工作流跑（手动 / 每周），且不进 push 门禁与发版 ci-gate', () => {
+  const bench = read('.github/workflows/bench.yml');
+  assert.match(bench, /\n {2}workflow_dispatch:/);
+  assert.match(bench, /\n {2}schedule:\n\s+- cron: /);
+  assert.doesNotMatch(bench, /\n {2}(push|pull_request):/, '基准不在 push / PR 上跑');
+  for (const target of [
+    '-p hm-data --test matches_volume -- --ignored',
+    '-p hm-golden --test power_events -- --ignored real_log_parse_benchmark',
+    '-p hm-golden --test tracker_vm -- --ignored tracker_end_to_end_benchmark',
+  ]) {
+    assert.ok(bench.includes(`cargo test --locked --release ${target}`), target);
+  }
+  // matches_volume 按渲染层单页 200 条量（此前 50 条，与生产差 4 倍）
+  const volume = read('crates/hm-data/tests/matches_volume.rs');
+  assert.match(volume, /^const PAGE: i64 = 200;$/m);
+  for (const probe of [
+    'store.summary(Some(&filter), true)',
+    'store.archetype_matrix(',
+    'store.deck_stats(',
+  ]) {
+    assert.ok(volume.includes(probe), `matches_volume 基准缺 ${probe}`);
+  }
 });

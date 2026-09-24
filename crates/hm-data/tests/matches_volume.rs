@@ -91,6 +91,10 @@ fn archived_env() -> usize {
         .unwrap_or(10_000)
 }
 
+/// 渲染层单页条数（`src/shared/matches.ts` 的 `MATCH_PAGE_SIZE`）：战绩页按 200 条一页拉，基准按同一
+/// 口径量（IR2-H-08：此前按 50 条量，与生产差 4 倍）。
+const PAGE: i64 = 200;
+
 fn time<R>(label: &str, f: impl FnOnce() -> R) -> (R, Duration) {
     let t = Instant::now();
     let out = f();
@@ -108,28 +112,56 @@ fn bench_matches_volume() {
     let rss0 = vm_rss_kb();
     let (mut store, _) = time("open", || MatchStore::open(&file, opts()));
     let (p, _) = time("page(不含归档) 首次", || {
-        store.page(0, 50, None, None, false)
+        store.page(0, PAGE, None, None, false)
     });
     eprintln!("  total={} archived={:?}", p.total, p.archived);
     time("page(不含归档) ×10", || {
         for _ in 0..10 {
-            let _ = store.page(0, 50, None, None, false);
+            let _ = store.page(0, PAGE, None, None, false);
         }
     });
     let (p, _) = time("page(含归档) 首次", || {
-        store.page(0, 50, None, None, true)
+        store.page(0, PAGE, None, None, true)
     });
     eprintln!("  total={}", p.total);
     time(
         "page(含归档) ×10（「加载更早」连点十次）",
         || {
             for k in 0..10 {
-                let _ = store.page(50 * k, 50, None, None, true);
+                let _ = store.page(PAGE * k, PAGE, None, None, true);
             }
         },
     );
     let (s, _) = time("summary(含归档) 首次", || store.summary(None, true));
     eprintln!("  total={}", s.total);
+    // IR2-H-08：战绩页带筛选的摘要、原型对阵矩阵、卡组库一屏 200 套各算一次战绩
+    let filter = hm_data::matches::filter::MatchFilter {
+        result: Some("WON".to_string()),
+        my_class: Some("MAGE".to_string()),
+        ..hm_data::matches::filter::MatchFilter::default()
+    };
+    let (s, _) = time("summary(含归档, 带筛选) 首次", || {
+        store.summary(Some(&filter), true)
+    });
+    eprintln!("  total={}", s.total);
+    time("summary(含归档, 带筛选) 命中缓存", || {
+        store.summary(Some(&filter), true)
+    });
+    let label_of = |_: &str| -> Option<hm_data::archetypes::db::ArchetypeLabel> { None };
+    let (m, _) = time("archetype_matrix(含归档)", || {
+        store.archetype_matrix(None, true, &label_of)
+    });
+    eprintln!("  rows={} total={}", m.rows.len(), m.total);
+    time(
+        "deck_stats ×200（卡组库一屏 200 套，各不相同）",
+        || {
+            for k in 0..200 {
+                let code = format!("AAECAf0E{k:04}");
+                let name = format!("卡组{k}");
+                let _ = store.deck_stats(&code, Some(name.as_str()));
+            }
+        },
+    );
     let (all, _) = time("all_records(含归档) + CSV", || {
         let all = store.all_records(true);
         let _csv = hm_data::matches::matches_to_csv(&all, LocalTz::Fixed(480));
@@ -152,9 +184,9 @@ fn bench_page_after_each_new_match() {
     let file = build_big_userdata(dir.path(), 2000, archived);
     let mut store = MatchStore::open(&file, opts());
     // 预热：索引落盘、缓存就绪（稳态）
-    let _ = store.page(0, 50, None, None, false);
+    let _ = store.page(0, PAGE, None, None, false);
     time("稳态 page(不含归档)", || {
-        store.page(0, 50, None, None, false)
+        store.page(0, PAGE, None, None, false)
     });
     time("list()", || store.list().len());
     for round in 0..3 {
@@ -165,7 +197,7 @@ fn bench_page_after_each_new_match() {
         let _ = landed;
         let (p, _) = time(
             &format!("第 {} 局后 page(不含归档)", round + 1),
-            || store.page(0, 50, None, None, false),
+            || store.page(0, PAGE, None, None, false),
         );
         eprintln!("  archived={:?}", p.archived);
     }
@@ -174,7 +206,7 @@ fn bench_page_after_each_new_match() {
         let i = 1_000_000 + round;
         store.append_unique(&heavy_rec(i)).expect("落库");
         time(&format!("第 {} 局后 page(含归档)", round + 1), || {
-            store.page(0, 50, None, None, true)
+            store.page(0, PAGE, None, None, true)
         });
     }
     eprintln!("VmRSS {:.0} MB", vm_rss_kb() as f64 / 1024.0);
