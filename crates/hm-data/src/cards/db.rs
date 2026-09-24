@@ -33,7 +33,7 @@ use crate::cards::sets::{
     STANDARD_SETS_MIN_MATCHED,
 };
 use crate::cards::snapshot::{
-    self, cards_snapshot_file_name, is_valid_cards_array, map_hsjson_cards, parse_hsjson_build,
+    self, cards_snapshot_file_name, map_hsjson_cards, parse_hsjson_build,
 };
 use crate::net::http_client::{gunzip_limited, HttpClient, HttpError, HttpRequest};
 use crate::net::sources::DataSourceBases;
@@ -1902,17 +1902,33 @@ fn read_cards_cache_file(cache: &Path) -> Option<Vec<CardDataWire>> {
             return None;
         }
     };
-    let parsed = serde_json::from_str::<Value>(&text).ok();
-    if !parsed.as_ref().is_some_and(is_valid_cards_array) {
-        let _ = std::fs::remove_file(cache);
-        return None;
+    // 直接反序列化成类型化结构（IR2-H-10）：旧实现先整棵 `serde_json::Value` 校验、再 `from_value`
+    // 二次反序列化，读盘瞬时文本 + Value 树 + 类型化三份并存（卡库常驻数十 MB 的量级）
+    match serde_json::from_str::<Vec<CardDataWire>>(&text) {
+        Ok(cards) if is_valid_wire_cards(&cards) => Some(cards),
+        _ => {
+            let _ = std::fs::remove_file(cache);
+            None
+        }
     }
-    let Some(cards) = parsed.and_then(|v| serde_json::from_value::<Vec<CardDataWire>>(v).ok())
-    else {
-        let _ = std::fs::remove_file(cache);
-        return None;
-    };
-    Some(cards)
+}
+
+/// 缓存卡表的类型化校验（IR2-H-10）。字段类型（字符串 / 布尔 / 数值 / 字符串数组 / 符文对象）由
+/// serde 反序列化把关，这里补上类型表达不了的几条，与 [`snapshot::is_valid_card_data`] 同口径：
+/// 非空数组、非空 id / name、dbfId 与两个衍生 dbfId 为安全正整数。`null` 按缺省读（本程序写缓存时
+/// 缺省字段一律不写，见 [`CardDataWire`] 的 `skip_serializing_if`）。
+fn is_valid_wire_cards(cards: &[CardDataWire]) -> bool {
+    const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+    let safe_positive = |n: i64| n > 0 && n <= MAX_SAFE_INT;
+    !cards.is_empty()
+        && cards.iter().all(|c| {
+            !c.id.is_empty()
+                && !c.name.is_empty()
+                && safe_positive(c.dbf_id)
+                && c.cost.is_finite()
+                && c.counterpart_dbf_id.is_none_or(safe_positive)
+                && c.deck_duplicate_dbf_id.is_none_or(safe_positive)
+        })
 }
 
 /// 缓存元数据（build 号）；缺失 / 损坏返回 `None`。
@@ -3374,6 +3390,41 @@ mod tests {
         std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o644)).expect("chmod");
         assert!(cache.exists(), "读失败不删缓存");
         assert!(db.load_cache_only("zhCN"), "恢复可读后照常用");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// IR2-H-10：缓存直接反序列化成类型化卡表（不再先建整棵 `Value` 树再二次反序列化）；
+    /// 类型表达不了的几条（空数组、空 id / name、非正 dbfId / 衍生 dbfId）与字段类型不符照旧判坏、删除自愈。
+    #[test]
+    fn cache_reads_typed_in_one_pass_and_rejects_bad_rows() {
+        let dir = tmp_dir("typed-cache");
+        let path = dir.join("cards-zhCN-v6.json");
+        std::fs::write(
+            &path,
+            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":["TAUNT"],"counterpartDbfId":2}]"#,
+        )
+        .expect("write");
+        let cards = read_cards_cache_file(&path).expect("合法缓存");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            cards[0].mechanics.as_deref(),
+            Some(&["TAUNT".to_string()][..])
+        );
+        assert_eq!(cards[0].counterpart_dbf_id, Some(2));
+        for bad in [
+            r#"[]"#,
+            r#"[{"id":"A","dbfId":0,"name":"甲","cost":1}]"#,
+            r#"[{"id":"","dbfId":1,"name":"甲","cost":1}]"#,
+            r#"[{"id":"A","dbfId":1,"name":"","cost":1}]"#,
+            r#"[{"id":"A","dbfId":1,"name":"甲","cost":"1"}]"#,
+            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"mechanics":"TAUNT"}]"#,
+            r#"[{"id":"A","dbfId":1,"name":"甲","cost":1,"counterpartDbfId":-3}]"#,
+            r#"{"id":"A"}"#,
+        ] {
+            std::fs::write(&path, bad).expect("write");
+            assert!(read_cards_cache_file(&path).is_none(), "{bad}");
+            assert!(!path.exists(), "坏缓存删除自愈：{bad}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
