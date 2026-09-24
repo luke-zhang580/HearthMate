@@ -1362,4 +1362,24 @@ tr.match-row:focus-visible > td:last-child {
   .status-hero {
     border-left: 3px solid Highlight;
   }
+  /* UI-18-r2：开关 .switch-knob 的系统色自绘在 main.css 同名段——它的常态规则在 main.css，
+     main.css 后加载，放在这里会被同特异性的常态规则压回去。下面两处常态规则都在本文件：
+     滑杆的渐变轨道在 forced-colors 下被整条丢掉，只剩 thumb；皮肤画廊选中卡只靠 box-shadow +
+     accent 角标，与未选卡长得一样（R5A-UI18-01，同一次仿真里一并露出） */
+  .range-wrap input[type='range'] {
+    forced-color-adjust: none;
+    background: linear-gradient(
+      to right,
+      Highlight 0 var(--fill, 50%),
+      GrayText var(--fill, 50%) 100%
+    );
+  }
+  .range-wrap input[type='range']::-webkit-slider-thumb {
+    background: Canvas;
+    border: 2px solid Highlight;
+  }
+  .skin-card.selected .thumb {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
